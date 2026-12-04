@@ -37,6 +37,8 @@ import { toolContext } from '../fixtures/tool-call.js';
 // - onebot_get_msg 取到的消息按它所在的窗口找会话交判定；判不出对端的（她自己发的私聊消息）、那个窗口还没有会话的按判不出拒绝
 // - onebot_recall_self 交指定的目标会话的判定，不放行时在读发出记录之前报错：报错里没有她在那里说的话，也不撤回；指定的群或人
 //   还没有会话时同样报错
+// - onebot_get_essence_msg_list 与 onebot_get_group_notice 交目标群的会话的判定（没写 group_id 时是当前群），过了才向实现端取；
+//   那个群还没有会话的报错，不取
 // - onebot_get_forward_msg 取的转发在收到它的几处里挑一处交：在范围内的优先，其次判得出来历的；命中适配器缓存的与没展开过、要按
 //   id 当场获取的一样，当场获取的过了才获取；没记会话的（从没收到过的、别的适配器交回的原始数据）按判不出拒绝
 // - 跨会话历史：被动注入与 recent_messages 同一种判法，范围外的不带。查询超取后逐条过规则，被拒的再多也不占名额
@@ -197,6 +199,74 @@ describe('读历史的工具与 onebot_get_msg 过规则', () => {
     const { call } = await setup([], async () => ({ ok: false, reason: '<取用判定给的原因>' }));
     expect(JSON.parse(await call('session_get_history', { session_id: PB }))).toEqual({ error: '<取用判定给的原因>' });
     await expect(call('onebot_get_msg', { message_id: '102' })).rejects.toThrow('<取用判定给的原因>');
+  });
+});
+
+describe('精华与公告列表过规则', () => {
+  const LISTS = ['onebot_get_essence_msg_list', 'onebot_get_group_notice'];
+
+  /** sessionScoped 里的会话本会话层的取用范围设成本会话；approveFor 给了时代替工具调用上下文的取用判定 */
+  async function setup(sessionScoped: string[] = [], approveFor?: ToolCallContext['approveFor']) {
+    const recorder = toolRecorder();
+    /** 向实现端取的动作与群号 */
+    const fetched: string[] = [];
+    const started = await startSettings({
+      adapters: [
+        {
+          platform: 'onebot',
+          sessionTypes: ONEBOT_TYPES,
+          getConnections: () => ACCOUNT,
+          callActionAs: async (_selfId: string, action: string, params: Record<string, unknown>) => {
+            fetched.push(`${action} ${params.group_id}`);
+            const text = `<群 ${params.group_id} 里的>`;
+            if (action === 'get_essence_msg_list')
+              return [{ message_id: 1, content: [{ type: 'text', data: { text } }] }];
+            if (action === '_get_group_notice') return [{ notice_id: 'n1', message: { text } }];
+            throw new Error(`没有动作 ${action}`);
+          },
+        } as Partial<PlatformAdapter>,
+      ],
+      owners: [OWNER],
+      stored: Object.fromEntries([G1, G2].map(id => [id, storedRoom(id)])),
+      first: [recorder.plugin],
+      plugins: [toolOnebot],
+    });
+    apps.push(started.app);
+    await scopeToSession(started.admin, sessionScoped);
+    const { callCtx, judged } = judgedContext(A.userId, approveFor);
+    return {
+      judged,
+      fetched,
+      call: (name: string, args: Record<string, unknown>) => recorder.call(name, args, callCtx),
+    };
+  }
+
+  it('交目标群的会话的判定（没写 group_id 时是当前群），过了才向实现端取；那个群还没有会话的报错，不取', async () => {
+    const { call, judged, fetched } = await setup();
+    for (const name of LISTS) {
+      expect(await call(name, {})).toContain('<群 20001 里的>');
+      expect(await call(name, { group_id: '20002' })).toContain('<群 20002 里的>');
+      await expect(call(name, { group_id: '20009' })).rejects.toThrow('还没有会话');
+    }
+    expect(judged).toEqual([[IN], [IN], [IN], [IN]]);
+    expect(fetched).toEqual([
+      'get_essence_msg_list 20001',
+      'get_essence_msg_list 20002',
+      '_get_group_notice 20001',
+      '_get_group_notice 20002',
+    ]);
+  });
+
+  it('范围按取的一方判；取用判定拒绝时照它拒绝，回它给的原因，不向实现端取', async () => {
+    const scoped = await setup([G1]);
+    for (const name of LISTS) await scoped.call(name, { group_id: '20002' });
+    expect(scoped.judged).toEqual([[OUT], [OUT]]);
+    const refused = await setup([], async () => ({ ok: false, reason: '<取用判定给的原因>' }));
+    for (const name of LISTS) {
+      await expect(refused.call(name, {})).rejects.toThrow('<取用判定给的原因>');
+      await expect(refused.call(name, { group_id: '20002' })).rejects.toThrow('<取用判定给的原因>');
+    }
+    expect(refused.fetched).toEqual([]);
   });
 });
 

@@ -875,6 +875,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - 新包 @aalis/plugin-memory-files：`memory` 服务的又一个后端，消息与元数据存成能直接打开、搜索、手改的文件，位置向存储要（配置项 `path`，缺省 `data:/memory`）。每个会话一个 `messages/<文件名>.jsonl`，一行一条消息（全部字段原样，归档的带 `"archived": true`），新消息追加一行，归档、改正文、按时间戳换与删先写同目录的临时文件再换上；每个命名空间一个 `metadata/<文件名>.json`，键到 `{ data, updatedAt }`，两格缩进，同样先写临时文件再换上。文件名由 id 转义：小写字母、数字、`-` 与 `_` 原样，其余按 UTF-8 每个字节写成 `%XX`。不缓存，运行中手改下一次读就生效；同一个文件上的读与改在本进程里排队，手改与程序同时写同一个文件时可能丢掉一边的改动。读不出的消息行、不是 JSON 对象的元数据文件报错点名，不跳过。不提供跨会话最近消息，换成它时跨会话历史不注入；一次 `commitMetadata` 写到几个命名空间时逐个文件换上，不是全成或全不成。注册优先级 1，记忆后端同一时间只启用一个，与 sqlite 同时启用时选中 sqlite。
 - create-aalis：`--advanced` 的记忆后端多一项「明文文件」，full 档也装上它。
 
+### QQ 工具：表情回应、合并转发、精华、群公告、禁言名单与待处理的加群申请
+
+- @aalis/plugin-tool-onebot：新增 9 个工具。列精华与列公告读的是那个群里的内容，同取消息等取别的会话的工具：声明 `scoped`，目标群（没写 `group_id` 时是当前群）的会话的取用判定经 `approveFor` 交给权限守卫，过了才向实现端取，范围内 0 级、普通门槛只有 owner，那个群还没有会话时报错；其余 7 个 0 级、不确认，同本插件已有的群管与查询工具。`onebot-daily` 组：`onebot_set_msg_emoji_like`（给群消息贴表情或取消，`set` 没写时为 `true`，照样写明）、`onebot_send_forward_msg`（发合并转发，`group_id` 发到群、`user_id` 发到私聊，都不写时发到当前会话；每条写纯文字的 `content` 或嵌套的 `messages`，文字作文字段发出、不当 CQ 码解析，每一条的发送人都是机器人账号与实例记下的它的昵称，不能指定成别人）、`onebot_get_essence_msg_list`、`onebot_get_group_notice`、`onebot_get_group_shut_list`（QQ 的成员对象与 `{ user_id, nickname, shut_up_time }` 两种回包都认，只列禁言没到期的）、`onebot_get_group_join_requests`（`{ join_requests, invited_requests }` 与平铺的数组两种回包都认，只列这个群里没处理的）。`onebot-group` 组：`onebot_set_essence_msg`（设、取消精华）、`onebot_send_group_notice`（纯文字公告；`pinned`、`confirm_required` 没写时为 0，另写明普通公告、不弹窗、不引导改群名片）、`onebot_delete_group_notice`，发、删公告之前与禁言等工具一样预检机器人在群里的角色。两个组的概述加上这些。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

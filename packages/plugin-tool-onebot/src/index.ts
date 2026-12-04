@@ -9,7 +9,7 @@ import {
 } from '@aalis/api-platform';
 import { type SessionHistoryReadResult, sessionHistory } from '@aalis/api-session-history';
 import { type RoomAddress, roomAddressOf, sessionManager, TAKE_UNKNOWN, takeFrom } from '@aalis/api-session-manager';
-import type { BoundTools, ToolCallContext } from '@aalis/api-tools';
+import type { BoundTools, ToolCallContext, ToolFunction } from '@aalis/api-tools';
 import { tools, withToolGroups } from '@aalis/api-tools';
 import { type BoundOf, config, definePlugin, logger, optional } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
@@ -96,8 +96,9 @@ const uses = {
   media: optional(media),
   sessionHistory: optional(sessionHistory),
   /**
-   * 当前会话的账号与群、私聊按它记下的取；按群号或 QQ 号找会话（解析会话 id、读历史、撤回自己的消息、取消息）查它的记录。
-   * onebot_get_msg 取到的消息所在的会话、onebot_recall_self 的目标会话与 onebot_get_forward_msg 取的转发收到它的会话按它的
+   * 当前会话的账号与群、私聊按它记下的取；按群号或 QQ 号找会话（解析会话 id、读历史、撤回自己的消息、取消息、列精华与公告）查它的
+   * 记录。onebot_get_msg 取到的消息所在的会话、onebot_recall_self 的目标会话、精华与公告列表的目标群的会话与
+   * onebot_get_forward_msg 取的转发收到它的会话按它的
    * 规则给取用判定（takeFrom），交给工具调用上下文的 approveFor。不在时判不出当前会话是哪个群或私聊，要找会话的工具照实报错；
    * 只有同一个会话 id 判得出来历（takeFrom 的退路）：撤回与取转发只取得到当前会话里的，onebot_get_msg 认不出取到的消息在哪个
    * 会话，一律按判不出来历拒绝
@@ -248,6 +249,38 @@ async function callAction(
     );
   }
   return adapter.callActionAs(selfId, action, params);
+}
+
+/** 实现端回的列表：每项都是对象，不是时报返回格式认不出（what 是列表的名字） */
+function listOf(data: unknown, what: string): Record<string, unknown>[] {
+  if (!Array.isArray(data) || !data.every(item => item !== null && typeof item === 'object')) {
+    throw new Error(`${what}的返回格式认不出`);
+  }
+  return data;
+}
+
+/**
+ * 要发的合并转发的节点（NapCat 的写法）：每条写 content（文字作一个文字段发出，不当 CQ 码解析）或嵌套的 messages（这一条是一个
+ * 合并转发），二选一；发送人一律是 sender（机器人账号与它的昵称），不能冒用别人。没有一条、或哪一条两样都写或都没写时报错，
+ * 一条也不发
+ */
+function forwardNodes(items: unknown, sender: { userId: string; nickname: string }): Record<string, unknown>[] {
+  if (!Array.isArray(items) || items.length === 0) throw new Error('合并转发至少要有一条');
+  return items.map((item, index) => {
+    const node = (item !== null && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+    const nested = node.messages !== undefined;
+    const text = typeof node.content === 'string' && node.content !== '' ? node.content : undefined;
+    if (nested === (text !== undefined))
+      throw new Error(`合并转发的第 ${index + 1} 条要写 content 或 messages，二选一`);
+    return {
+      type: 'node',
+      data: {
+        user_id: Number(sender.userId),
+        nickname: sender.nickname,
+        content: nested ? forwardNodes(node.messages, sender) : [{ type: 'text', data: { text } }],
+      },
+    };
+  });
 }
 
 /** 适配器的动作失败：实现端回「不支持该动作」时带 unsupported（OneBot 适配器按协议的返回码标） */
@@ -588,8 +621,8 @@ async function assertAdminPermission(
 
 /**
  * OneBot 工具按职责语义拆成三组（彼此互不重叠）：
- * - onebot-daily：只读查询 + 日常低风险互动（戳一戳、点赞）
- * - onebot-group：群务管理（禁言/踢人/撤回/改群名/设管理员/群打卡/审批加群申请 等）
+ * - onebot-daily：只读查询 + 日常低风险互动（戳一戳、点赞、表情回应、发合并转发）
+ * - onebot-group：群务管理（禁言/踢人/撤回/改群名/设管理员/设精华/发删群公告/群打卡/审批加群申请 等）
  * - onebot-personal：影响 bot 账号本身的人际关系（退群/删好友/处理好友申请/接受入群邀请）
  */
 interface OneBotToolBundle {
@@ -633,13 +666,15 @@ export default definePlugin({
         name: 'onebot-daily',
         label: t('dailyGroup'),
         summary: t('dailyGroupSummary'),
-        description: '只读查询（群信息/成员/好友列表/历史/登录信息）+ 日常低风险互动（戳一戳、好友赞）',
+        description:
+          '只读查询（群信息/成员/精华/公告/禁言名单/待处理加群申请/好友列表/历史/登录信息）+ 日常低风险互动（戳一戳、好友赞、表情回应、发合并转发）',
       });
       tools.use.registerGroup({
         name: 'onebot-group',
         label: t('groupGroup'),
         summary: t('groupGroupSummary'),
-        description: '群务管理：禁言/全员禁言/踢人/撤回消息/设置群名片/改群名/设管理员/群打卡/审批加群申请 等',
+        description:
+          '群务管理：禁言/全员禁言/踢人/撤回消息/设置群名片/改群名/设管理员/设精华/发删群公告/群打卡/审批加群申请 等',
       });
       tools.use.registerGroup({
         name: 'onebot-personal',
@@ -1077,6 +1112,110 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
     },
   });
 
+  // ---- 设置/取消精华消息 ----
+  group.register({
+    definition: {
+      type: 'function',
+      function: {
+        name: 'onebot_set_essence_msg',
+        description:
+          '把一条群消息设为精华，或取消精华（需要机器人是管理员）。需要 message_id（来自历史消息或精华列表）。',
+        parameters: {
+          type: 'object',
+          properties: {
+            message_id: { type: 'string', description: '消息 ID' },
+            enable: { type: 'boolean', description: 'true = 设为精华，false = 取消精华' },
+            self_id: SELF_ID_PARAM,
+          },
+          required: ['message_id', 'enable'],
+        },
+      },
+    },
+    policy: { level: 0, confirm: false },
+    handler: async (args, callCtx) => {
+      const selfId = resolveSelfId(caps, callCtx, args);
+      await callAction(platform, selfId, args.enable ? 'set_essence_msg' : 'delete_essence_msg', {
+        message_id: Number(args.message_id),
+      });
+      return args.enable ? `已把消息 ${args.message_id} 设为精华` : `已取消消息 ${args.message_id} 的精华`;
+    },
+  });
+
+  // ---- 发布群公告 ----
+  group.register({
+    definition: {
+      type: 'function',
+      function: {
+        name: 'onebot_send_group_notice',
+        description: '发布一条纯文字的群公告。可传 group_id 跨群操作；不传则默认当前群。',
+        parameters: {
+          type: 'object',
+          properties: {
+            content: { type: 'string', description: '公告正文' },
+            pinned: { type: 'boolean', description: '是否置顶，默认 false' },
+            confirm_required: { type: 'boolean', description: '是否要群成员确认收到，默认 false' },
+            group_id: { type: 'string', description: '可选：目标群号。不传则使用当前群会话的群号。' },
+            self_id: SELF_ID_PARAM,
+          },
+          required: ['content'],
+        },
+      },
+    },
+    policy: { level: 0, confirm: false },
+    handler: async (args, callCtx) => {
+      const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
+
+      await assertAdminPermission(platform, selfId, groupId);
+      callCtx.signal?.throwIfAborted();
+
+      // 可选的开关都写明，不靠实现端的缺省（各家不同）：普通公告，不弹窗，不引导群成员改群名片
+      await callAction(platform, selfId, '_send_group_notice', {
+        group_id: Number(groupId),
+        content: String(args.content),
+        pinned: args.pinned === true ? 1 : 0,
+        type: 1,
+        confirm_required: args.confirm_required === true ? 1 : 0,
+        is_show_edit_card: 0,
+        tip_window_type: 1,
+      });
+      return `已在群 ${groupId} 发布公告`;
+    },
+  });
+
+  // ---- 删除群公告 ----
+  group.register({
+    definition: {
+      type: 'function',
+      function: {
+        name: 'onebot_delete_group_notice',
+        description:
+          '删除一条群公告（notice_id 来自 onebot_get_group_notice）。可传 group_id 跨群操作；不传则默认当前群。',
+        parameters: {
+          type: 'object',
+          properties: {
+            notice_id: { type: 'string', description: '公告 ID' },
+            group_id: { type: 'string', description: '可选：目标群号。不传则使用当前群会话的群号。' },
+            self_id: SELF_ID_PARAM,
+          },
+          required: ['notice_id'],
+        },
+      },
+    },
+    policy: { level: 0, confirm: false },
+    handler: async (args, callCtx) => {
+      const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
+
+      await assertAdminPermission(platform, selfId, groupId);
+      callCtx.signal?.throwIfAborted();
+
+      await callAction(platform, selfId, '_del_group_notice', {
+        group_id: Number(groupId),
+        notice_id: String(args.notice_id),
+      });
+      return `已删除群 ${groupId} 的公告 ${args.notice_id}`;
+    },
+  });
+
   logger.use.info('OneBot 群管理工具已注册');
 }
 
@@ -1492,6 +1631,157 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
     },
   });
 
+  /** 只要群号的查询工具的参数 */
+  const groupOnly: ToolFunction['parameters'] = {
+    type: 'object',
+    properties: {
+      group_id: { type: 'string', description: '可选：目标群号。不传则使用当前群会话的群号。' },
+      self_id: SELF_ID_PARAM,
+    },
+    required: [],
+  };
+
+  // ---- 精华消息列表 ----
+  daily.register({
+    definition: {
+      type: 'function',
+      function: {
+        name: 'onebot_get_essence_msg_list',
+        description:
+          '列出群的精华消息（发送人、设精华的人与时间、内容）。可传 group_id 跨群查询；不传则默认当前群。能读哪些群按会话管理的跨会话规则（默认同平台）。',
+        parameters: groupOnly,
+      },
+    },
+    policy: { level: 'owner', inScope: 0, confirm: false },
+    scoped: true,
+    handler: async (args, callCtx) => {
+      const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
+      // 精华是那个群里的消息：那个群的会话的取用判定交给 approveFor（同 onebot_get_msg），过了才向实现端取
+      const target = findRoomId(sessionManager, selfId, 'group', groupId);
+      const verdict = await callCtx.approveFor([takeFrom(sessionManager, callCtx.sessionId, target)]);
+      if (!verdict.ok) throw new Error(toSource(verdict.reason));
+      const data = await callAction(platform, selfId, 'get_essence_msg_list', { group_id: Number(groupId) });
+      const essences = listOf(data, '精华消息列表').map(e => ({
+        message_id: e.message_id,
+        sender_id: e.sender_id,
+        sender_nick: e.sender_nick,
+        operator_id: e.operator_id,
+        operator_time: e.operator_time,
+        content: formatMessageContent(e.content),
+      }));
+      return JSON.stringify({ groupId, count: essences.length, essences });
+    },
+  });
+
+  // ---- 群公告列表 ----
+  daily.register({
+    definition: {
+      type: 'function',
+      function: {
+        name: 'onebot_get_group_notice',
+        description:
+          '列出群公告（公告 ID、发布人、发布时间、文字与图片张数）。可传 group_id 跨群查询；不传则默认当前群。能读哪些群按会话管理的跨会话规则（默认同平台）。',
+        parameters: groupOnly,
+      },
+    },
+    policy: { level: 'owner', inScope: 0, confirm: false },
+    scoped: true,
+    handler: async (args, callCtx) => {
+      const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
+      // 公告是那个群里的内容：取用判定同精华列表
+      const target = findRoomId(sessionManager, selfId, 'group', groupId);
+      const verdict = await callCtx.approveFor([takeFrom(sessionManager, callCtx.sessionId, target)]);
+      if (!verdict.ok) throw new Error(toSource(verdict.reason));
+      const data = await callAction(platform, selfId, '_get_group_notice', { group_id: Number(groupId) });
+      const notices = listOf(data, '群公告列表').map(n => {
+        const message = (n.message ?? {}) as Record<string, unknown>;
+        // 图片列表各实现端写在 images 或 image 里（有的两个都写、内容相同）
+        const images = message.images ?? message.image;
+        return {
+          notice_id: n.notice_id,
+          sender_id: n.sender_id,
+          publish_time: n.publish_time,
+          text: message.text,
+          images: Array.isArray(images) ? images.length : 0,
+        };
+      });
+      return JSON.stringify({ groupId, count: notices.length, notices });
+    },
+  });
+
+  // ---- 群禁言名单 ----
+  daily.register({
+    definition: {
+      type: 'function',
+      function: {
+        name: 'onebot_get_group_shut_list',
+        description:
+          '列出群里当前被禁言的成员与解禁时间（禁言到期的秒级时间戳与剩余秒数）。可传 group_id 跨群查询；不传则默认当前群。',
+        parameters: groupOnly,
+      },
+    },
+    policy: { level: 0, confirm: false },
+    handler: async (args, callCtx) => {
+      const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
+      const data = await callAction(platform, selfId, 'get_group_shut_list', { group_id: Number(groupId) });
+      // 两种回包：QQ 的成员对象（uin、nick、cardName、shutUpTime）与 { user_id, nickname, shut_up_time }；到期时刻都是秒级时间戳。
+      // 有的实现端只列没到期的，这里统一只留没到期的
+      const now = Math.floor(Date.now() / 1000);
+      const members = listOf(data, '禁言名单')
+        .map(m => {
+          const userId = m.user_id ?? m.uin;
+          const until = Number(m.shut_up_time ?? m.shutUpTime);
+          if (userId == null || !Number.isFinite(until)) throw new Error('禁言名单的返回格式认不出');
+          return {
+            user_id: String(userId),
+            nickname: String(m.nickname ?? (m.cardName || m.nick) ?? ''),
+            shut_up_time: until,
+            remaining_seconds: until - now,
+          };
+        })
+        .filter(m => m.remaining_seconds > 0);
+      return JSON.stringify({ groupId, count: members.length, members });
+    },
+  });
+
+  // ---- 待处理的加群申请 ----
+  daily.register({
+    definition: {
+      type: 'function',
+      function: {
+        name: 'onebot_get_group_join_requests',
+        description:
+          '列出群里还没处理的加群申请（申请人与验证信息）。处理用 onebot_approve_join_request。可传 group_id 跨群查询；不传则默认当前群。',
+        parameters: groupOnly,
+      },
+    },
+    policy: { level: 0, confirm: false },
+    handler: async (args, callCtx) => {
+      const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
+      // 按群号与「只要没处理的」筛、条数，都写明：有的实现端照这几个参数筛，不认的回全部（各群、处理过的也在），下面再筛一遍
+      const data = await callAction(platform, selfId, 'get_group_system_msg', {
+        group_id: Number(groupId),
+        only_pending: true,
+        count: 100,
+      });
+      // 两种回包：{ join_requests, invited_requests }，与平铺的一个数组。申请人多写在 requester_uin，有的实现端写在 invitor_uin
+      const list = Array.isArray(data) ? data : (data as Record<string, unknown> | null)?.join_requests;
+      const requests = listOf(list, '加群申请列表')
+        .filter(r => String(r.group_id) === groupId && r.checked !== true)
+        .map(r => {
+          const userId = r.requester_uin ?? r.invitor_uin;
+          if (userId == null) throw new Error('加群申请列表的返回格式认不出');
+          return {
+            request_id: r.request_id,
+            user_id: String(userId),
+            nickname: String(r.requester_nick ?? ''),
+            message: String(r.message ?? ''),
+          };
+        });
+      return JSON.stringify({ groupId, count: requests.length, requests });
+    },
+  });
+
   logger.use.info('OneBot 群信息查询工具已注册');
 }
 
@@ -1827,6 +2117,110 @@ function registerInteractionTools(caps: ToolCaps, bundle: OneBotToolBundle): voi
         group_id: Number(groupId),
       });
       return '打卡成功';
+    },
+  });
+
+  // ---- 表情回应 ----
+  daily.register({
+    definition: {
+      type: 'function',
+      function: {
+        name: 'onebot_set_msg_emoji_like',
+        description:
+          '给一条群消息贴表情（表情回应），或取消自己贴的。只有群消息能贴；需要 message_id（来自历史消息或事件）。',
+        parameters: {
+          type: 'object',
+          properties: {
+            message_id: { type: 'string', description: '消息 ID' },
+            emoji_id: {
+              type: 'string',
+              description:
+                '表情 ID：QQ 表情写它的 ID（消息里 [表情:ID] 中的 ID），Unicode 表情写码点的十进制（如 128077）',
+            },
+            set: { type: 'boolean', description: 'true = 贴上，false = 取消，默认 true' },
+            self_id: SELF_ID_PARAM,
+          },
+          required: ['message_id', 'emoji_id'],
+        },
+      },
+    },
+    policy: { level: 0, confirm: false },
+    handler: async (args, callCtx) => {
+      const selfId = resolveSelfId(caps, callCtx, args);
+      // 开关写明，不靠实现端的缺省
+      const set = args.set !== false;
+      await callAction(platform, selfId, 'set_msg_emoji_like', {
+        message_id: Number(args.message_id),
+        emoji_id: String(args.emoji_id),
+        set,
+      });
+      return set
+        ? `已给消息 ${args.message_id} 贴上表情 ${args.emoji_id}`
+        : `已取消消息 ${args.message_id} 上的表情 ${args.emoji_id}`;
+    },
+  });
+
+  // ---- 发合并转发 ----
+  daily.register({
+    definition: {
+      type: 'function',
+      function: {
+        name: 'onebot_send_forward_msg',
+        description:
+          '发一条合并转发（聊天记录）消息。messages 按先后列出其中各条：每条写纯文字的 content，或写嵌套的 messages' +
+          '（这一条是一个合并转发，写法同外层），二选一。传 group_id 发到那个群，传 user_id 发到那个人的私聊；都不传时发到当前会话。',
+        parameters: {
+          type: 'object',
+          properties: {
+            messages: {
+              type: 'array',
+              description: '合并转发里的各条，按先后排',
+              items: {
+                type: 'object',
+                properties: {
+                  content: { type: 'string', description: '这一条的文字，按纯文字发出' },
+                  messages: {
+                    type: 'array',
+                    items: { type: 'object' },
+                    description: '嵌套的合并转发，写法同外层 messages；与 content 二选一',
+                  },
+                },
+              },
+            },
+            group_id: { type: 'string', description: '可选：发到这个群。' },
+            user_id: { type: 'string', description: '可选：发到这个 QQ 号的私聊。' },
+            self_id: SELF_ID_PARAM,
+          },
+          required: ['messages'],
+        },
+      },
+    },
+    policy: { level: 0, confirm: false },
+    handler: async (args, callCtx) => {
+      const selfId = resolveSelfId(caps, callCtx, args);
+      const current = currentRoom(sessionManager, callCtx);
+      const argGroupId = args.group_id != null && String(args.group_id).trim() ? String(args.group_id).trim() : '';
+      const argUserId = args.user_id != null && String(args.user_id).trim() ? String(args.user_id).trim() : '';
+      // 写了 group_id 发到群，写了 user_id 发到私聊，都没写时发到当前的群或私聊
+      const groupId = argGroupId || (!argUserId && current?.type === 'group' ? current.targetId : '');
+      const userId = argUserId || (current?.type === 'private' ? current.targetId : '');
+      if (!groupId && !userId) {
+        throw notInRoom(sessionManager, '当前不在 OneBot 群或私聊会话中，请用 group_id 或 user_id 指定发到哪里');
+      }
+      // 发送人是账号与实例记下的它的昵称：各实现端对没写名字的节点各有缺省，这里写明
+      const nickname =
+        accountInstance(platform, selfId)
+          .getConnections()
+          .find(c => c.selfId === selfId)?.selfNickname ?? selfId;
+      const messages = forwardNodes(args.messages, { userId: selfId, nickname });
+      const data = (await callAction(
+        platform,
+        selfId,
+        groupId ? 'send_group_forward_msg' : 'send_private_forward_msg',
+        groupId ? { group_id: Number(groupId), messages } : { user_id: Number(userId), messages },
+      )) as Record<string, unknown> | null;
+      const sent = groupId ? `已在群 ${groupId} 发出合并转发` : `已在与 ${userId} 的私聊里发出合并转发`;
+      return data?.message_id != null ? `${sent}（message_id=${data.message_id}）` : sent;
     },
   });
 

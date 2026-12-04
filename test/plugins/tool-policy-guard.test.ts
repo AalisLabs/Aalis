@@ -191,7 +191,7 @@ describe('放大开销或跨会话生效的：只有 owner、要确认', () => {
 });
 
 describe('取别的会话的工具：普通门槛只有 owner，范围内门槛照原先的门槛', () => {
-  it('读历史的两个 1 级；取消息、取转发、撤回自己的 0 级；跨会话近期消息与向量召回 1 级', async () => {
+  it('读历史的两个 1 级；取消息、取转发、撤回自己、列精华与公告的 0 级；跨会话近期消息与向量召回 1 级', async () => {
     const found = {
       ...pick(await policiesOf(sessionTools), ['session_get_history']),
       ...pick(await policiesOf(toolOnebot, {}, onebotOnline), [
@@ -199,6 +199,8 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
         'onebot_get_msg',
         'onebot_get_forward_msg',
         'onebot_recall_self',
+        'onebot_get_essence_msg_list',
+        'onebot_get_group_notice',
       ]),
       ...pick(await policiesOf(memoryHistory, {}, memoryAndModel), ['recent_messages']),
       ...pick(await policiesOf(memoryVector, {}, vectorBackends), ['memory_recall']),
@@ -209,12 +211,14 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
       onebot_get_msg: ['owner', 0],
       onebot_get_forward_msg: ['owner', 0],
       onebot_recall_self: ['owner', 0],
+      onebot_get_essence_msg_list: ['owner', 0],
+      onebot_get_group_notice: ['owner', 0],
       recent_messages: ['owner', 1],
       memory_recall: ['owner', 1],
     });
   });
 
-  it('取别的会话的九个都声明了 scoped：执行器不在处理函数之前过守卫，守卫只在处理函数交判定时判（不取别的会话的照旧在处理函数之前判）', async () => {
+  it('取别的会话的十一个都声明了 scoped：执行器不在处理函数之前过守卫，守卫只在处理函数交判定时判（不取别的会话的照旧在处理函数之前判）', async () => {
     /** 每个插件的这几个工具各调一次（参数过得了参数表），交出守卫收到的 [工具名, 带没带判定] */
     const guardedOf = async (definition: PluginDefinition, calls: Record<string, object>, around: Around = {}) => {
       const registry = await plugins.boot(definition, {}, around);
@@ -238,6 +242,8 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
           onebot_get_msg: { message_id: '1' },
           onebot_get_forward_msg: { id: '1' },
           onebot_recall_self: { group_id: '1' },
+          onebot_get_essence_msg_list: { group_id: '1' },
+          onebot_get_group_notice: { group_id: '1' },
           onebot_get_login_info: {},
         },
         onebotOnline,
@@ -253,11 +259,18 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
     );
   });
 
-  it('onebot 的其余 27 个（群管、资料、互动、请求处理）0 级、不确认', async () => {
+  it('onebot 的其余 34 个（群管、资料、互动、请求处理）0 级、不确认', async () => {
     const onebot = await policiesOf(toolOnebot, {}, onebotOnline);
-    const take = ['onebot_get_session_history', 'onebot_get_msg', 'onebot_get_forward_msg', 'onebot_recall_self'];
+    const take = [
+      'onebot_get_session_history',
+      'onebot_get_msg',
+      'onebot_get_forward_msg',
+      'onebot_recall_self',
+      'onebot_get_essence_msg_list',
+      'onebot_get_group_notice',
+    ];
     const rest = [...onebot].filter(([name]) => name.startsWith('onebot_') && !take.includes(name));
-    expect(rest).toHaveLength(27);
+    expect(rest).toHaveLength(34);
     for (const [name, policy] of rest) expect(policy, name).toEqual({ level: 0, confirm: false });
   });
 });
@@ -326,7 +339,14 @@ describe('声明了 scoped 的工具', () => {
       workflow: ['workflow_define', 'workflow_remove'],
       mcpClient: ['mcp_set_server_enabled'],
       sessionTools: ['session_get_history'],
-      toolOnebot: ['onebot_get_forward_msg', 'onebot_get_msg', 'onebot_get_session_history', 'onebot_recall_self'],
+      toolOnebot: [
+        'onebot_get_essence_msg_list',
+        'onebot_get_forward_msg',
+        'onebot_get_group_notice',
+        'onebot_get_msg',
+        'onebot_get_session_history',
+        'onebot_recall_self',
+      ],
       memoryHistory: ['recent_messages'],
       memoryVector: ['memory_recall'],
     });

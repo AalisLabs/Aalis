@@ -26,10 +26,10 @@ export default defineLocale<Source>()({
   defaultLimitDescription: 'Used when the model gives no limit; cannot exceed “Max messages per read”.',
   dailyGroup: 'OneBot read-only and everyday',
   dailyGroupSummary:
-    'Read-only queries (group info, members, friend list, history, login info) plus low-risk everyday interactions (poke, friend likes)',
+    'Read-only queries (group info, members, essence messages, announcements, mute list, pending join requests, friend list, history, login info) plus low-risk everyday interactions (poke, friend likes, emoji reactions, sending forwarded chats)',
   groupGroup: 'OneBot group administration',
   groupGroupSummary:
-    'Group administration: mute, mute all, kick, recall messages, set group cards, rename the group, set admins, group check-in, review join requests and more',
+    'Group administration: mute, mute all, kick, recall messages, set group cards, rename the group, set admins, set essence messages, post and delete announcements, group check-in, review join requests and more',
   personalGroup: 'OneBot personal / private chat',
   personalGroupSummary:
     'Relationships of the bot account itself: leave groups, delete friends, handle friend requests, accept or decline group invitations',

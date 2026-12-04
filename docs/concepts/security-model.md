@@ -271,10 +271,10 @@ commands.use.command('profile.clear.nuke', '【危险】清空所有用户档案
 
 ### 官方插件里刻意设成 0 级的那些
 
-`plugin-tool-onebot` 的群管与查询工具（27 个，含 `onebot_group_ban` / `onebot_group_kick` /
+`plugin-tool-onebot` 的群管与查询工具（34 个，含 `onebot_group_ban` / `onebot_group_kick` /
 `onebot_set_group_admin` / `onebot_delete_msg` / `onebot_approve_join_request`）、
 `plugin-office` 不碰本机文件的工具、`plugin-maimai` 的全部工具声明 `{ level: 0, confirm: false }`
-（任意群成员，含等级 0，都能经自然语言驱动）。onebot 取别的会话的四个工具（见下文「跨会话读取」）与 office 读写本机文件的
+（任意群成员，含等级 0，都能经自然语言驱动）。onebot 取别的会话的六个工具（见下文「跨会话读取」）与 office 读写本机文件的
 工具（各格式的保存、插图、`pdf_convert`）普通门槛只有 owner，不在此列。
 
 这是**明确的取舍，不是遗漏**。对 onebot 而言尤其是设计核心而非疏忽：
@@ -347,14 +347,16 @@ close_page）是 1 级：会话里在场的人共用这个会话的页面与登�
 它管 `session_get_history`、`onebot_get_session_history`（`onebot_resolve_session_id` 只查会话 id、不读）、`onebot_get_msg`、
 `onebot_recall_self`（指到的目标会话：结果与报错带回她在那里发过的话的预览）、`onebot_get_forward_msg`（取的转发按
 收到它的会话：几处收到的是同一份，挑一处判，对这一轮的授权身份在范围内的优先；没展开过的过了才向实现端当场获取，从没收到过的
-判不出）、`recent_messages`、`memory_recall`（命中按所在的会话判）、跨会话历史（`plugin-memory-history`）的被动注入，
+判不出）、`onebot_get_essence_msg_list` 与 `onebot_get_group_notice`（目标群的会话）、`recent_messages`、
+`memory_recall`（命中按所在的会话判）、跨会话历史（`plugin-memory-history`）的被动注入，
 以及发媒体、看图取别的会话的媒体（`send_attachment`、`analyze_image` 与她回复里存储地址的媒体标记，按媒体所在的会话目录
 反查会话，见 §5「媒体工具的取用范围」）与取文件（`file_take`）。判定怎么用分四种：
 
-- **取用工具**：取一样东西的七个工具声明了 `scoped`，取之前把判定经 `approveFor` 交给权限守卫。判不出来历的拒、
+- **取用工具**：取一样东西的九个工具声明了 `scoped`，取之前把判定经 `approveFor` 交给权限守卫。判不出来历的拒、
   不出卡；要取的全部对这一轮的授权身份在范围内（有主人的，授权身份就是主人；没主人的，在取用范围内）时按范围内门槛
   （`session_get_history`、`onebot_get_session_history` 1 级，`onebot_get_msg`、`onebot_get_forward_msg`、`onebot_recall_self`、
-  `send_attachment`、`analyze_image` 0 级），否则按普通门槛（只有 owner），都不确认。门槛不够的照轴 B 的条件出卡：范围外的都
+  `onebot_get_essence_msg_list`、`onebot_get_group_notice`、`send_attachment`、`analyze_image` 0 级），否则按普通门槛
+  （只有 owner），都不确认。门槛不够的照轴 B 的条件出卡：范围外的都
   属于同一个主人、又不是 owner 的，他本人也能批，卡上写在要什么人批后面；几个不同主人或夹着没主人的，只有够门槛的人能批。
   范围外的不是拒：owner 取范围外的直接取到。
 - **按条过滤的搜索**：`recent_messages` 与 `memory_recall` 声明 `scoped`，没有单独一样要批的东西：处理函数交空列表，守卫按

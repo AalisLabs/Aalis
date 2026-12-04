@@ -35,6 +35,9 @@ import { toolContext } from '../fixtures/tool-call.js';
 //   图片段里写的只有网址与 base64 的 data URL 当来源，别的只交给 get_image 换地址，换不出就不识别。
 // - 停下之后不再发出变更：查权限之后，戳一戳换动作名之前，都看这次调用的信号，停下了就不发；已经发出的照旧等回执。
 //   撤回自己的消息撤过之后停下，不再撤下一条，撤过的照实交回、写明剩下的没撤；一条都还没撤时以中止原因结束。
+// - 表情回应、发合并转发、精华、群公告、禁言名单与待处理的加群申请：动作名与参数照实现端的写法，可选的开关都写明、不靠实现端的
+//   缺省；合并转发的文字作文字段发出（不当 CQ 码），发送人缺省为账号与它记下的昵称；禁言名单与加群申请两种回包形状都认，认不出
+//   的报错。
 // 群请求与转发缓存两组启动真适配器加本地的假 OneBot 实现端（记忆用内存实现，转发缓存的持久化层落在里面），其余各组的平台是
 // 宿主桩（tools 同样是只记处理函数的桩）。
 // ════════════════════════════════════════════════════════════
@@ -388,6 +391,273 @@ describe('账号', () => {
   });
 });
 
+/** 宿主桩上收下的动作与参数，各动作回 replies 里此刻给的数据（没给的回空对象） */
+async function recording(replies: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) {
+  const sent: Array<[string, Record<string, unknown>]> = [];
+  const stub = await withStub(async (action, params) => {
+    sent.push([action, params]);
+    return replies[action] ?? {};
+  }, extra);
+  return { ...stub, sent };
+}
+
+/** 一个纯文字段 */
+const text = (s: string) => [{ type: 'text', data: { text: s } }];
+
+describe('表情回应与合并转发', () => {
+  it('贴表情：没写 set 时显式带 set=true，写了 false 带 false', async () => {
+    const { call, sent } = await recording();
+    expect(await call('onebot_set_msg_emoji_like', { message_id: '501', emoji_id: '76' })).toContain('贴上');
+    expect(await call('onebot_set_msg_emoji_like', { message_id: '501', emoji_id: 128077, set: false })).toContain(
+      '取消',
+    );
+    expect(sent).toEqual([
+      ['set_msg_emoji_like', { message_id: 501, emoji_id: '76', set: true }],
+      ['set_msg_emoji_like', { message_id: 501, emoji_id: '128077', set: false }],
+    ]);
+  });
+
+  it('合并转发：群会话缺省发到当前群；文字作文字段、不当 CQ 码；发送人一律是账号与它的昵称（写了别人的也不用）；嵌套的 messages 作这一条的内容', async () => {
+    const { call, sent } = await recording(
+      { send_group_forward_msg: { message_id: 801 } },
+      {
+        getConnections: () => [
+          { id: `onebot:${SELF}`, platform: 'onebot', selfId: SELF, selfNickname: '<她的昵称>', status: 'online' },
+        ],
+      },
+    );
+    const result = await call('onebot_send_forward_msg', {
+      messages: [
+        { content: '[CQ:image,file=file:///zz/a.png]' },
+        { user_id: '30001', nickname: '甲', messages: [{ content: '里面一条' }] },
+      ],
+    });
+    expect(result).toContain('message_id=801');
+    const self = { user_id: Number(SELF), nickname: '<她的昵称>' };
+    expect(sent).toEqual([
+      [
+        'send_group_forward_msg',
+        {
+          group_id: 20002,
+          messages: [
+            { type: 'node', data: { ...self, content: text('[CQ:image,file=file:///zz/a.png]') } },
+            {
+              type: 'node',
+              data: { ...self, content: [{ type: 'node', data: { ...self, content: text('里面一条') } }] },
+            },
+          ],
+        },
+      ],
+    ]);
+  });
+
+  it('合并转发：写了 user_id 发到那个人的私聊，写了 group_id 发到那个群；私聊会话缺省发到对端；账号没记昵称时名字写账号', async () => {
+    const { call, sent } = await recording();
+    const messages = [{ content: '一' }];
+    expect(await call('onebot_send_forward_msg', { messages, user_id: '30003' })).toBe(
+      '已在与 30003 的私聊里发出合并转发',
+    );
+    await call('onebot_send_forward_msg', { messages, group_id: '20009' }, PRIVATE);
+    await call('onebot_send_forward_msg', { messages }, PRIVATE);
+    expect(sent.map(([action, params]) => [action, params.group_id ?? params.user_id])).toEqual([
+      ['send_private_forward_msg', 30003],
+      ['send_group_forward_msg', 20009],
+      ['send_private_forward_msg', 30001],
+    ]);
+    expect(sent[0][1].messages).toEqual([
+      { type: 'node', data: { user_id: Number(SELF), nickname: SELF, content: text('一') } },
+    ]);
+  });
+
+  it('合并转发：不在 OneBot 会话里又没写 group_id、user_id：报错，不发出', async () => {
+    const { call, sent } = await recording();
+    const args = { messages: [{ content: '一' }], self_id: SELF };
+    await expect(Promise.resolve(call('onebot_send_forward_msg', args, 'zz-not-a-room'))).rejects.toThrow(
+      '请用 group_id 或 user_id 指定发到哪里',
+    );
+    expect(sent).toEqual([]);
+  });
+
+  it.each([
+    ['messages 为空', { messages: [] }],
+    ['一条没写 content 也没写 messages', { messages: [{ nickname: '甲' }] }],
+    ['一条的 content 是空串', { messages: [{ content: '' }] }],
+    ['一条两样都写', { messages: [{ content: '一', messages: [{ content: '二' }] }] }],
+    ['嵌套的 messages 为空', { messages: [{ messages: [] }] }],
+  ])('合并转发：%s：报错，不发出', async (_, args) => {
+    const { call, sent } = await recording();
+    await expect(Promise.resolve(call('onebot_send_forward_msg', args))).rejects.toThrow('合并转发');
+    expect(sent).toEqual([]);
+  });
+});
+
+describe('精华与群公告', () => {
+  it('设与取消精华各调各的动作', async () => {
+    const { call, sent } = await recording();
+    await call('onebot_set_essence_msg', { message_id: '501', enable: true });
+    await call('onebot_set_essence_msg', { message_id: '501', enable: false });
+    expect(sent).toEqual([
+      ['set_essence_msg', { message_id: 501 }],
+      ['delete_essence_msg', { message_id: 501 }],
+    ]);
+  });
+
+  it('发公告：可选的开关都写明（不置顶、不要确认、普通公告、不弹窗、不引导改群名片），写了的照写；删公告带群号与公告 id', async () => {
+    const { call, sent } = await recording();
+    await call('onebot_send_group_notice', { content: '<公告一>' });
+    await call('onebot_send_group_notice', {
+      content: '<公告二>',
+      pinned: true,
+      confirm_required: true,
+      group_id: '20009',
+    });
+    await call('onebot_delete_group_notice', { notice_id: 'zz-notice' });
+    const notice = (fields: Record<string, unknown>) => ({
+      type: 1,
+      is_show_edit_card: 0,
+      tip_window_type: 1,
+      ...fields,
+    });
+    expect(sent.filter(([action]) => action !== 'get_group_member_info')).toEqual([
+      ['_send_group_notice', notice({ group_id: 20002, content: '<公告一>', pinned: 0, confirm_required: 0 })],
+      ['_send_group_notice', notice({ group_id: 20009, content: '<公告二>', pinned: 1, confirm_required: 1 })],
+      ['_del_group_notice', { group_id: 20002, notice_id: 'zz-notice' }],
+    ]);
+  });
+
+  it.each([
+    ['onebot_send_group_notice', { content: 'zz' }],
+    ['onebot_delete_group_notice', { notice_id: 'zz' }],
+  ])('%s：机器人不是管理员时报错，不发出动作', async (name, args) => {
+    const { call, sent } = await recording({ get_group_member_info: { role: 'member' } });
+    await expect(Promise.resolve(call(name, args))).rejects.toThrow('不是管理员');
+    expect(sent.map(([action]) => action)).toEqual(['get_group_member_info']);
+  });
+
+  it('列精华：内容渲染成文字；回包不是对象的列表时报错', async () => {
+    const replies: Record<string, unknown> = {
+      get_essence_msg_list: [
+        {
+          message_id: 501,
+          sender_id: 30001,
+          sender_nick: '甲',
+          operator_id: 30002,
+          operator_time: 100,
+          content: [
+            { type: 'text', data: { text: '看' } },
+            { type: 'image', data: { url: 'https://example.invalid/a.png' } },
+          ],
+        },
+      ],
+    };
+    const { call, sent } = await recording(replies);
+    expect(JSON.parse(String(await call('onebot_get_essence_msg_list', {})))).toEqual({
+      groupId: '20002',
+      count: 1,
+      essences: [
+        {
+          message_id: 501,
+          sender_id: 30001,
+          sender_nick: '甲',
+          operator_id: 30002,
+          operator_time: 100,
+          content: '看[图片]',
+        },
+      ],
+    });
+    expect(sent).toEqual([['get_essence_msg_list', { group_id: 20002 }]]);
+    replies.get_essence_msg_list = [null];
+    await expect(Promise.resolve(call('onebot_get_essence_msg_list', {}))).rejects.toThrow('返回格式认不出');
+  });
+
+  it('列公告：只留 id、发布人、时间、文字与图片张数，image 与 images 都认', async () => {
+    const image = [{ id: 'zz', height: 1, width: 1 }];
+    const { call, sent } = await recording({
+      _get_group_notice: [
+        { notice_id: 'n1', sender_id: 30001, publish_time: 100, message: { text: '一', image, images: image } },
+        { notice_id: 'n2', sender_id: 30002, publish_time: 200, message: { text: '二', image } },
+        { notice_id: 'n3', sender_id: 30003, publish_time: 300, message: { text: '三' }, read_num: 5 },
+      ],
+    });
+    expect(JSON.parse(String(await call('onebot_get_group_notice', {})))).toEqual({
+      groupId: '20002',
+      count: 3,
+      notices: [
+        { notice_id: 'n1', sender_id: 30001, publish_time: 100, text: '一', images: 1 },
+        { notice_id: 'n2', sender_id: 30002, publish_time: 200, text: '二', images: 1 },
+        { notice_id: 'n3', sender_id: 30003, publish_time: 300, text: '三', images: 0 },
+      ],
+    });
+    expect(sent).toEqual([['_get_group_notice', { group_id: 20002 }]]);
+  });
+});
+
+describe('禁言名单与待处理的加群申请：两种回包形状都认', () => {
+  it('禁言名单：成员对象（uin、nick、cardName、shutUpTime）与 { user_id, nickname, shut_up_time } 都认，只列没到期的；认不出的报错', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const replies: Record<string, unknown> = {
+      get_group_shut_list: [
+        { uin: '30001', nick: '甲', cardName: '', shutUpTime: now + 600 },
+        { uin: '30002', nick: '乙', cardName: '乙的群名片', shutUpTime: now + 60 },
+        { uin: '30003', nick: '丙', cardName: '', shutUpTime: now - 1 },
+        { user_id: 30004, nickname: '丁', shut_up_time: now + 30 },
+      ],
+    };
+    const { call, sent } = await recording(replies);
+    const { groupId, count, members } = JSON.parse(String(await call('onebot_get_group_shut_list', {})));
+    expect(sent).toEqual([['get_group_shut_list', { group_id: 20002 }]]);
+    expect([groupId, count]).toEqual(['20002', 3]);
+    expect(members.map((m: Record<string, unknown>) => [m.user_id, m.nickname, m.shut_up_time])).toEqual([
+      ['30001', '甲', now + 600],
+      ['30002', '乙的群名片', now + 60],
+      ['30004', '丁', now + 30],
+    ]);
+    // 到期时刻按秒算，跑用例途中跨了一秒时剩余秒数少 1
+    for (const m of members) expect([0, 1]).toContain(m.shut_up_time - m.remaining_seconds - now);
+    for (const bad of [{ zz: 1 }, [{ nick: '甲', shutUpTime: now + 60 }], [{ uin: '30001', nick: '甲' }]]) {
+      replies.get_group_shut_list = bad;
+      await expect(Promise.resolve(call('onebot_get_group_shut_list', {}))).rejects.toThrow('返回格式认不出');
+    }
+  });
+
+  it('加群申请：{ join_requests } 与平铺的数组都认，只列这个群里没处理的（没写 checked 的算没处理）；申请人取 requester_uin，没有时取 invitor_uin；请求写明群号、只要没处理的与条数', async () => {
+    const pending = { group_id: 20002, checked: false, message: '求加' };
+    const first = { request_id: 1, user_id: '30001', nickname: '甲', message: '求加' };
+    const shapes: Array<[unknown, unknown[]]> = [
+      [
+        {
+          invited_requests: [{ ...pending, request_id: 9, invitor_uin: 30009 }],
+          join_requests: [
+            { ...pending, request_id: 1, invitor_uin: 30001, requester_nick: '甲' },
+            { ...pending, request_id: 2, requester_uin: 30002, invitor_uin: 30008, requester_nick: '' },
+            { ...pending, request_id: 3, invitor_uin: 30003, checked: true },
+            { ...pending, request_id: 4, invitor_uin: 30004, group_id: 20009 },
+          ],
+        },
+        [first, { request_id: 2, user_id: '30002', nickname: '', message: '求加' }],
+      ],
+      [
+        [
+          { ...pending, request_id: 1, requester_uin: 30001, requester_nick: '甲', target_uin: 30001, flag: 'zz' },
+          { ...pending, request_id: 3, requester_uin: 30003, checked: true },
+          { group_id: 20002, request_id: 6, requester_uin: 30006 },
+        ],
+        [first, { request_id: 6, user_id: '30006', nickname: '', message: '' }],
+      ],
+    ];
+    for (const [reply, expected] of shapes) {
+      const { call, sent } = await recording({ get_group_system_msg: reply });
+      const { groupId, count, requests } = JSON.parse(String(await call('onebot_get_group_join_requests', {})));
+      expect(sent).toEqual([['get_group_system_msg', { group_id: 20002, only_pending: true, count: 100 }]]);
+      expect([groupId, count, requests]).toEqual(['20002', expected.length, expected]);
+    }
+    for (const bad of [{ invited_requests: [] }, [{ ...pending, request_id: 5, requester_nick: '戊' }]]) {
+      const { call } = await recording({ get_group_system_msg: bad });
+      await expect(Promise.resolve(call('onebot_get_group_join_requests', {}))).rejects.toThrow('返回格式认不出');
+    }
+  });
+});
+
 describe('会话管理不在', () => {
   it('onebot_get_msg 认不出取到的消息在哪个会话：当前群里的消息也按判不出来历拒绝，报错不带原文', async () => {
     const app = new App({ logLevel: 'error' });
@@ -420,6 +690,8 @@ describe('停下之后不再发出变更', () => {
     ['onebot_set_group_name', 'set_group_name', { group_name: 'zz' }],
     ['onebot_set_group_special_title', 'set_group_special_title', { user_id: '30001', special_title: 'zz' }],
     ['onebot_set_group_admin', 'set_group_admin', { user_id: '30001', enable: true }],
+    ['onebot_send_group_notice', '_send_group_notice', { content: 'zz' }],
+    ['onebot_delete_group_notice', '_del_group_notice', { notice_id: 'zz' }],
   ])('%s：查机器人自身信息途中停下，查询随后失败（照常跳过权限检查），不发出 %s', async (name, _action, args) => {
     let fail = () => {};
     const { call, actions } = await withStub(async (act, params) => {
