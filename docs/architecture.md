@@ -38,14 +38,14 @@ Aalis 核心遵循**忒修斯之船**原则：Core 只提供最小化基础设�
 
 `startAalis` 的装配顺序见 [@aalis/runtime](architecture/runtime.md)。
 
-另外 `@aalis/runtime` 的 `startAalis` 还负责 stdout/stderr console-sink、文件日志、终端状态恢复、SIGINT 优雅退出 —— 这些都是**纯宿主关切**，core 完全不知情。
+另外 `@aalis/runtime` 的 `startAalis` 还负责 stdout/stderr console-sink、文件日志、SIGINT 优雅退出 —— 这些都是**纯宿主关切**，core 完全不知情。
 
 ## 系统分层
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
 │                    平台层 (Platform Layer)                    │
-│   CLI  ·  WebUI (Express+WS+React)  ·  OneBot v11/v12       │
+│   WebUI (Express+WS+React)  ·  OneBot v11/v12               │
 ├──────────────────────────────────────────────────────────────┤
 │                  网关入站相位 (Gateway Phases)               │
 │   confirm → command → trigger → flow → dispatch              │
@@ -79,7 +79,7 @@ Aalis 核心遵循**忒修斯之船**原则：Core 只提供最小化基础设�
 ## 消息处理完整流程
 
 ```
-用户输入 (CLI / WebUI / OneBot)
+用户输入 (WebUI / OneBot)
   │
   ▼
 Platform 适配器接收 → 发出 inbound:message 事件

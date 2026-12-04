@@ -302,7 +302,7 @@ function runBrowserTools(caps: Caps): void {
 
     logger.info('Chrome 未安装，正在自动下载...');
     // 装法（先装进缓存里的临时目录、装完整体改名到位）归 util-chromium，这里只跑它给的命令行：走 ProcessService，避免直接
-    // import node:child_process。停用时由 process 服务停掉下载。输出按管道收，不写进宿主的终端（全屏界面会被写花），全文进
+    // import node:child_process。停用时由 process 服务停掉下载。输出按管道收，不写进宿主的终端，全文进
     // 调试日志；失败的报错带上 stderr 的结尾与手动安装的命令
     await installBundledChrome(async ({ args, env, timeoutMs }) => {
       const result = await proc

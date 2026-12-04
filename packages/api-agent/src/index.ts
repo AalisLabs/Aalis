@@ -371,7 +371,7 @@ declare module '@aalis/api-events' {
     /**
      * 请求 agent 重发某会话的最新 token:usage 快照。
      * 发射方：会话服务（订阅时还没有这个会话的用量、手动压缩之后；房间不填，其余填连接的入口平台）。
-     * platform 是调用方的入口平台，没有出生平台的会话（WebUI、CLI 等）的快照按它选档；缺省时 agent 对
+     * platform 是调用方的入口平台，没有出生平台的会话（WebUI 的会话等）的快照按它选档；缺省时 agent 对
      * IM 房间按会话管理记下的出生平台（子会话取根会话的）、其余按 'webui' 兜底。
      */
     'token:request': [req: { sessionId: string; platform?: string }];

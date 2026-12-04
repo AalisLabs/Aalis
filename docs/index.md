@@ -16,7 +16,7 @@ hero:
       link: https://github.com/AalisLabs/Aalis
 features:
   - title: 多平台接入
-    details: OneBot（QQ）、WebUI、CLI 开箱即用；适配器本身也是插件，可再接更多平台。
+    details: OneBot（QQ）、WebUI 开箱即用；适配器本身也是插件，可再接更多平台。
   - title: 按需装插件
     details: 聊天、记忆、工具调用、定时任务、联网搜索……想要什么装什么，不用的不占地方。
   - title: 接多家大模型
@@ -34,4 +34,4 @@ npm create aalis@latest my-bot
 ```
 
 脚手架问对话模型（可当场粘贴 key）、接入平台与要不要长期语义记忆，装好依赖后进入目录 `npm start` 即可；本机在跑 Ollama 时默认用它，不要任何 key。`data/` 是这个实例的数据目录，配置、数据与日志都在里面，已写进生成的 `.gitignore`。
-建项目的完整步骤见 [脚手架上手指南](/guide/scaffolding)；启动之后怎么用（要准备什么、未启动的插件怎么看、CLI 与 WebUI 两个入口）见 [第一次运行](/guide/first-run)；无法安装或无法启动见 [安装与启动排障](/guide/troubleshooting)。
+建项目的完整步骤见 [脚手架上手指南](/guide/scaffolding)；启动之后怎么用（要准备什么、未启动的插件怎么看、终端里看日志、浏览器里登录 WebUI）见 [第一次运行](/guide/first-run)；无法安装或无法启动见 [安装与启动排障](/guide/troubleshooting)。

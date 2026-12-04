@@ -9,7 +9,7 @@
 //   - ToolCall：助手消息的 tool_calls 载荷（同为 OpenAI chat 协议字段）
 //
 // 2. 平台适配层（Aalis 边界消息形态）：
-//   - IncomingMessage：从平台适配器（OneBot / WebUI / CLI 等）流入的原始消息
+//   - IncomingMessage：从平台适配器（OneBot / WebUI 等）流入的原始消息
 //   - OutgoingMessage：发往平台的回复消息
 //   - StreamChunkMessage：流式回复片段（用于 WebUI 等支持流式的前端）
 //
@@ -187,7 +187,7 @@ export interface IncomingMessage {
   messageId?: string;
   /**
    * 多模态附件统一载体（唯一入口）。
-   * 所有平台适配器（OneBot / WebUI / CLI 等）都应只填此字段；
+   * 所有平台适配器（OneBot / WebUI 等）都应只填此字段；
    * 预处理时各插件为自己负责的 attachment 生成文本描述，写入 _attachmentDescriptions。
    */
   attachments?: MessageAttachment[];

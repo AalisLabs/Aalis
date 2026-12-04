@@ -68,7 +68,7 @@ export interface InboundPhaseData {
 }
 ```
 
-网关过了指令相位把这条交给 agent 的 `arrive`，群里（有聊天窗口的会话）不带来源的话在这里记进聊天记录，记下的时间戳写在消息的 `recordedAt` 上（schema-message）；本机会话的话、带来源的注入与 agent 不在时没有。之后的相位判定时，这一条与之后到的话已在聊天记录里：读聊天记录当判定上下文的一方按 `recordedAt` 截到这一条之前（api-memory 的 `recentBefore`，plugin-trigger-laya 这样做）。同一个会话交给 agent 的先后照过了指令相位的先后：`arrive` 等前一条定了位置（记进了聊天记录；没记的到交给 agent 为止），`inbound:dispatch` 等前一条判完（被相位挡下、处理出错、按代号放掉，或调了 `handleMessage`），别的会话不等。读历史的一方据此只按位置截：一轮第一条输入之前到的话在它交给 agent 时都已判完（schema-message 的 `placeOf`、`afterCut`）。处理到此为止时（被相位挡下、放掉、交给 agent 的那一轮结束）还没标交接完的，网关在消息上标交接完的时刻（`handedOver`），交给 agent 的在它进通道时已标上。
+网关过了指令相位把这条交给 agent 的 `arrive`，群里（有聊天窗口的会话）不带来源的话在这里记进聊天记录，记下的时间戳写在消息的 `recordedAt` 上（schema-message）；IM 房间以外的会话里的话、带来源的注入与 agent 不在时没有。之后的相位判定时，这一条与之后到的话已在聊天记录里：读聊天记录当判定上下文的一方按 `recordedAt` 截到这一条之前（api-memory 的 `recentBefore`，plugin-trigger-laya 这样做）。同一个会话交给 agent 的先后照过了指令相位的先后：`arrive` 等前一条定了位置（记进了聊天记录；没记的到交给 agent 为止），`inbound:dispatch` 等前一条判完（被相位挡下、处理出错、按代号放掉，或调了 `handleMessage`），别的会话不等。读历史的一方据此只按位置截：一轮第一条输入之前到的话在它交给 agent 时都已判完（schema-message 的 `placeOf`、`afterCut`）。处理到此为止时（被相位挡下、放掉、交给 agent 的那一轮结束）还没标交接完的，网关在消息上标交接完的时刻（`handedOver`），交给 agent 的在它进通道时已标上。
 
 相位 hook 与出站 hook 经 declaration merging 注入 `@aalis/api-hooks` 的 `HookContextMap`（`packages/api-gateway/src/index.ts`）：四个 `inbound:*` 相位载荷均为 `InboundPhaseData`；`outbound:dispatch` 载荷为 `{ message: OutgoingMessage; metadata: Record<string, unknown> }`。
 
@@ -114,7 +114,7 @@ gateway 不持有消息类型，只搬运。`IncomingMessage` / `OutgoingMessage
 
 **最小必须实现**：`ingressMessage` 与 `dispatchOutbound` 两个方法 + 监听 `inbound:message` 把消息送入 `ingressMessage`。**可选但强烈建议**：保留相位调度与 `gateway:phase:done` 遥测，否则现有 `plugin-commands` / `plugin-flow-control` 等相位插件会失效；保留结构性放行，否则 owner 自己的会话会被触发判定与流控挡住。
 
-会话管理在场时还要做两件事。进入相位之前先等它收录这条入站（[api-session-manager](../api/api-session-manager.md) 的 `recordInbound`）：适配器经 `openRoom` 找或建的新房间，记录落盘、建档通知与窗口的场所记录在交回 id 之后才落定，不等的话第一条消息在相位里可能还读不到它们；收录交回 `false` 的（带着删过的 id，是删除之前的一代；建档没能落盘）放掉，不进相位、不回兜底的系统提示：只看代号的话，这个房间建档还没落定时开始删除，在收录里等着的那一条会在删完之后按新的一代交给 agent。收录之后按 `generationOf` 记下这个会话的代号，每个前置相位之前与交给 agent 之前再取一次比对，不一致的是删除开始之前已收录的旧一代（新旧两代见 [api-session-manager](../api/api-session-manager.md) 的 `deleteSession`），放掉，不再跑之后的相位，不交给 agent，也不回兜底的系统提示：只在交给 agent 之前比的话，触发判定与流控照样跑完，按删掉的会话 id 建状态、排定时器、影子归档；代号记在收录之前的话，按固定 id 建档的本机会话删除期间到、在收录里等删除做完的新一代会被当成旧一代放掉。
+会话管理在场时还要做两件事。进入相位之前先等它收录这条入站（[api-session-manager](../api/api-session-manager.md) 的 `recordInbound`）：适配器经 `openRoom` 找或建的新房间，记录落盘、建档通知与窗口的场所记录在交回 id 之后才落定，不等的话第一条消息在相位里可能还读不到它们；收录交回 `false` 的（带着删过的 id，是删除之前的一代；建档没能落盘）放掉，不进相位、不回兜底的系统提示：只看代号的话，这个房间建档还没落定时开始删除，在收录里等着的那一条会在删完之后按新的一代交给 agent。收录之后按 `generationOf` 记下这个会话的代号，每个前置相位之前与交给 agent 之前再取一次比对，不一致的是删除开始之前已收录的旧一代（新旧两代见 [api-session-manager](../api/api-session-manager.md) 的 `deleteSession`），放掉，不再跑之后的相位，不交给 agent，也不回兜底的系统提示：只在交给 agent 之前比的话，触发判定与流控照样跑完，按删掉的会话 id 建状态、排定时器、影子归档；代号记在收录之前的话，按调用方给的 id 建档的会话删除期间到、在收录里等删除做完的新一代会被当成旧一代放掉。
 
 交给 agent 的 `arrive`（[api-agent](../api/api-agent.md)，代号没变的才交，等它返回）、同一个会话的排队与补标交接完照 §2.2 做。不调 `arrive` 的话群里的话要等进了一轮、被吞掉或被放掉才记进聊天记录，聊天记录按落定的先后排，读聊天记录的触发判定也拿不到截断点（消息不带 `recordedAt`）。不排的话带图的一句在判定里等识别时，后到的话先交给 agent，她收到的先后与聊天记录相反；读历史的一方按位置截也就不成立，排着、还在判定的话会进上文或被压进摘要。指令相位不排：等意图确认可能等 60 秒，排进去会挡住后到的。不补标交接完的话没交给 agent 的（被相位挡下的）在收到它的写入方眼里一直在路上，附件清理时不删。
 

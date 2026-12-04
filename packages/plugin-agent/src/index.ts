@@ -1863,7 +1863,7 @@ class DefaultAgent implements AgentService {
       ],
     });
 
-    // 节流日志：与 WebUI 看到的同一份数据，让 CLI / 文件日志使用者也能看见预算消耗。
+    // 节流日志：与 WebUI 看到的同一份数据，让看控制台与日志文件的人也能看见预算消耗。
     // 跨过 0.5 / 0.7 / 0.85 阈值必输出，否则每 10 轮一次。
     const bucket = usageRatio >= 0.85 ? 3 : usageRatio >= 0.7 ? 2 : usageRatio >= 0.5 ? 1 : 0;
     const st = this.tokenLogState.get(sessionId) ?? { count: 0, lastRatioBucket: -1 };

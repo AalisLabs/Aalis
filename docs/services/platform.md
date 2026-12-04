@@ -8,7 +8,7 @@
 - 契约包：`@aalis/api-platform`（`packages/api-platform/src/index.ts`）。
 - 该契约包**既是 runtime 服务契约也带聚合/路由 helper 纯函数**：`PlatformAdapter` 接口是要 `provide.use(platform, …)` 注册的真实服务；而 `getPlatform*` / `resolvePlatformBySession` / `sendPlatformMessage` / `callPlatformAction` 等是消费方应优先使用的纯函数 helper（传 `caps.platform` 即可，没有 entry、无自递归隐患，取代了历史上的 `PlatformRouter` facade，见 `src/index.ts`）。
 
-> 关键认知：**`platform` 是天然的多实例服务**。同时跑 CLI + OneBot 时，`'platform'` 名下有两个 entry。消费方几乎从不用 `platform.use` 打「选中的那一家」，而是用 helper 按 `platform` 名或按 `sessionId` 路由到正确的 adapter。
+> 关键认知：**`platform` 是天然的多实例服务**。同时跑 WebUI + OneBot 时，`'platform'` 名下有两个 entry。消费方几乎从不用 `platform.use` 打「选中的那一家」，而是用 helper 按 `platform` 名或按 `sessionId` 路由到正确的 adapter。
 
 ## 2. 契约
 
@@ -16,7 +16,7 @@
 
 ```ts
 export interface PlatformAdapter {
-  adapterName: string;                       // 显示名，如 'OneBot' / 'CLI'
+  adapterName: string;                       // 显示名，如 'OneBot' / 'WebUI'
   platform: string;                          // 平台标识，如 'onebot'/'webui'
   sessionTypes?: readonly SessionTypeDecl[]; // 平台类型：类型名与一对一还是多方；不声明的平台整个算一个一对一类型 private
 

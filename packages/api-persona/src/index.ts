@@ -31,7 +31,7 @@ export interface PersonaService {
   getVolatilePrompt?(options?: PersonaSessionOptions): string;
   /**
    * 角色卡的名字：按 options 这个会话的「人设」取卡（找不到该卡时与其它方法一样回落主卡）。触发插件按会话取它做点名识别，
-   * 终端按自己的会话取它作署名。卡没取名时返回空串，不给兜底的名字：要显示名字的一方自己兜底，点名识别跳过空串。
+   * 提取画像与关系的一方按会话取它称呼她。卡没取名时返回空串，不给兜底的名字：要显示名字的一方自己兜底，点名识别跳过空串。
    */
   getPersonaName(options?: PersonaSessionOptions): string;
   /** 列出可用的人设卡（用于前端下拉框） */

@@ -41,7 +41,7 @@ interface SchedulerJobConfig {
   /**
    * 代理身份的 platform（authority 查表用），与 `platform` 解耦。
    * 由创建路径 snapshot 真实调用者身份；触发时回填到 IncomingMessage.actor.platform。
-   * - WebUI/CLI/AI 调用工具创建：来自调用者 callCtx，**调用者匿名则留空**
+   * - 计划任务页新建、模型调用工具创建：取发起的身份（页面请求的身份、工具调用这一轮的授权身份），**调用者匿名则留空**
    * - 静态 yaml jobs：与 actorUserId 成对填写；都不写为 webui:console（owner 级，因为编辑配置文件本身就是 owner 行为）；
    *   只写一项是配置错误，这条任务不载入
    * - 老 dynamic jobs 缺省：**留空 = 匿名**（带启动 warning，便于审计）
@@ -1139,7 +1139,8 @@ async function run(caps: Caps): Promise<void> {
   /** 动态任务（不是配置文件里的） */
   const dynamicOnly = (rts: readonly JobRuntime[]) => rts.filter(rt => !configJobNames.has(rt.config.name));
 
-  // 删除事件来时，动态任务不论是哪种会话的都删掉、落盘（按固定 id 建档的本机会话之后会补建，指着它的动态任务照样随这次删除删掉）；
+  // 删除事件来时，动态任务不论是哪种会话的都删掉、落盘（按调用方给的 id 建档的会话，如在会话表里没有的会话上写设置时建的，
+  // 删掉之后还能按同一个 id 建回来，指着它的动态任务照样随这次删除删掉）；
   // 配置文件里的不改配置文件，目标删过、不会再回来的到点不执行并提示改目标会话（见 targetRetired）。子会话随父会话删掉时各自发一次
   // 删除事件
   events.use.on('session:deleted', sessionId => {
@@ -1149,7 +1150,7 @@ async function run(caps: Caps): Promise<void> {
   });
   // 删除事件只在删的那一刻发，那时本插件不在（停用、重载、依赖停下）就收不到。会话管理上线（含本插件激活、它晚到或换了一家）时按它
   // 记下的删过的 id 理一遍：目标删过的动态任务删掉、落盘，配置文件里的发提示。会话表里没有的 id 不算删过：判不出是删掉了还是从没
-  // 建过档（发往按固定 id 的本机会话的任务，目标常常还没建档）。之后答案变了的（换后端）到点与立即执行时认出来（见 skipRetiredTarget）
+  // 建过档（任务的目标可以是会话管理没给过的 id，如配置文件里写的内部会话，常常还没建档）。之后答案变了的（换后端）到点与立即执行时认出来（见 skipRetiredTarget）
   sessionManager.follow(() => {
     dropDeleted(dynamicOnly([...runtimes.values()].filter(targetRetired)));
   });

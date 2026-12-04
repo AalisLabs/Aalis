@@ -152,7 +152,7 @@ export class CheckpointServiceImpl implements CheckpointService {
   /**
    * 提交一个回合：补 endedAt + 抓消息时间戳 + 落盘 manifest + 触发 GC。无改动则跳过。
    * 消息只记属于这一轮的：这一轮收下的各条输入（received 交出的，不看时间），与这一轮开始之后（不设上界）元数据的回合 id 是这一轮
-   * 的（工具调用组、回复、带回合 id 的出站记录与投递失败记录，经工具发出的也带它；本机会话的输入也带）。同一段时间里别的来源的输入
+   * 的（工具调用组、回复、带回合 id 的出站记录与投递失败记录，经工具发出的也带它；IM 房间以外的会话里的输入与带来源的注入进了这一轮才记，也带）。同一段时间里别的来源的输入
    * 与别的回合的产出不记，回滚时不连带删掉
    */
   private async commitTurn(turn: ActiveTurn): Promise<void> {

@@ -9,7 +9,7 @@ export type { LogEntry, LogLevel };
 // 行格式：`@aalis/log:1 {JSON 日志记录}\n`，字符串中的换行与反斜杠分别编码。
 // 纯字符串变换，不感知文件、路径或编码；不持有日志通道与运行状态。
 //
-// 唯一权威：runtime 写日志，WebUI / CLI 读历史，全部复用这一对函数，
+// 唯一权威：runtime 写日志、读历史，全部复用这一对函数，
 // 避免格式契约在多个插件里各抄一份后悄然漂移。
 
 const VERSION_PREFIX = '@aalis/log:1 ';

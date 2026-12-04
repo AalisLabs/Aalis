@@ -300,7 +300,7 @@ export interface AuthorityService {
 
   /**
    * 设置 target 外部身份的等级（覆盖式整数；level=0 默认值且记录里没有备注等别的内容则清记录）。
-   * 单 owner 终态：权限只由 owner 管理。调用方（WebUI action / CLI 指令）自行确保仅 owner 可达（防自授）。
+   * 单 owner 终态：权限只由 owner 管理。调用方（WebUI action、指令）自行确保仅 owner 可达（防自授）。
    */
   setUserLevel(target: UserIdentity, level: number): void;
 

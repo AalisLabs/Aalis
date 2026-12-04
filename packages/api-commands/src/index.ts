@@ -121,7 +121,7 @@ export interface Command {
   isGroup: boolean;
 }
 
-/** 命令服务消费方（CLI / 适配器）传入的执行输入 */
+/** 执行一条指令的输入：入站消息里的指令由命令服务在指令相位按那条消息填，直接调 execute 的一方自己填 */
 export interface ExecutionInput {
   sessionId: string;
   /** 会话的平台（指令所在的那条消息的平台） */

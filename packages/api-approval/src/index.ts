@@ -8,7 +8,7 @@
  * 三类使用方：
  * - 发起方（执行守卫）：`request(req, signal)` 发起一个审批并等它结算，拒绝时结果里带着回给模型的话。能不能出卡（这一轮是不是
  *   人亲手发起的、写没写原因等）由发起方判，审批服务只管在场、排队、等待、应答与结算；
- * - 审批面（WebUI、终端、聊天窗口）：经绑定门面 `registerSurface(name)` 登记，随激活撤回。每个客户端 `attend`
+ * - 审批面（WebUI、聊天窗口）：经绑定门面 `registerSurface(name)` 登记，随激活撤回。每个客户端 `attend`
  *   一次，在场上报与应答都经它，审计里的审批面取登记身份，不取调用方自报。推给谁、算谁在场、认谁的应答是一条规则：
  *   客户端的身份能批这一张（canAnswer），且它的接入覆盖这张审批（{@link AttendScope}）；
  * - 展示方：`list()` 与 `approval:created`、`approval:settled` 事件。
@@ -170,7 +170,7 @@ export type ApprovalRefusal = 'forbidden' | 'not-found' | 'approval-settled' | '
 export type ApprovalResponse = { ok: true } | { ok: false; refusal: ApprovalRefusal; message: string | TextRef };
 
 /**
- * 审批面的一个客户端（WebUI 的一条连接、终端、聊天窗口里的一个人）：在场上报与应答都记在它接入的审批面的登记身份名下
+ * 审批面的一个客户端（WebUI 的一条连接，浏览器与终端客户端各算一条；聊天窗口里的一个人）：在场上报与应答都记在它接入的审批面的登记身份名下
  */
 export interface ApprovalAttendance {
   /**
@@ -214,7 +214,7 @@ export interface ApprovalSurface {
   readonly name: string;
   /**
    * 接入一个客户端。给了限定的只覆盖限定的那些审批（{@link AttendScope}：聊天窗口每个窗口与发言者一份）：只因它们算在场、只收
-   * 和只能应答它们；不给的覆盖全部，只给 owner 的面（WebUI 的连接、终端）：别的身份不限定地接入会收到各会话里它能批的审批，
+   * 和只能应答它们；不给的覆盖全部，只给 owner 的面（WebUI 的连接，含终端客户端的）：别的身份不限定地接入会收到各会话里它能批的审批，
    * 别人的接入一律限定聊天窗口。推给它、算它在场另要接入的身份能批这一张；应答另要能批，这一轮的那个人拒绝自己这张除外
    */
   attend(who: ApprovalIdentity, sink: ApprovalSink, scope?: AttendScope): ApprovalAttendance;

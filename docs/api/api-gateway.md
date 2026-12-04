@@ -30,7 +30,7 @@ interface InboundPhaseData {
 
 `chat` 由网关对没有 `source` 的入站按这个平台适配器的类型声明算一次（`chatScopeOf`），平台服务缺席时按没声明类型算（`private` 与不带类型名的按一对一，其余按多方）；带 `source` 的内部注入没有。回复策略按它的多方标记判生效范围。
 
-网关过了 `inbound:command` 把这条交给 agent 的 `arrive`：群里（有聊天窗口的会话）不带来源的话一到就记进聊天记录，记下的时间戳写在消息的 `recordedAt` 上（schema-message）。之后的相位判定时，这一条与之后到的话已在聊天记录里，读聊天记录当上下文的相位按它截到这一条之前（api-memory 的 `recentBefore`）；本机会话的话、带来源的注入与没记成的没有 `recordedAt`，读到的照用。
+网关过了 `inbound:command` 把这条交给 agent 的 `arrive`：群里（有聊天窗口的会话）不带来源的话一到就记进聊天记录，记下的时间戳写在消息的 `recordedAt` 上（schema-message）。之后的相位判定时，这一条与之后到的话已在聊天记录里，读聊天记录当上下文的相位按它截到这一条之前（api-memory 的 `recentBefore`）；IM 房间以外的会话里的话、带来源的注入与没记成的没有 `recordedAt`，读到的照用。
 
 ## 按会话保序交出
 

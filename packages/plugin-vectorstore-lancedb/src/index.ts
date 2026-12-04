@@ -272,7 +272,7 @@ export class LanceDBVectorStore implements VectorStoreService {
   async deleteByFilter(filter: Record<string, unknown>): Promise<number> {
     // 走串行链：与写入、后台压实、clear 互斥。用 LanceDB 原生 delete(SQL 谓词) 原地删除 ——
     // 绝不把整表读进 JS：query().toArray() 全表载入 + 复制重建，在大库（十万+条向量）上
-    // 直接 OOM 硬崩（进程被杀、不留日志、终端未复原），且逐轮回滚会 N 次触发。
+    // 直接 OOM 硬崩（进程被杀、不留日志），且逐轮回滚会 N 次触发。
     return this.serialize(async () => {
       if (!this.table) return 0;
       const predicate = filterPredicate(filter);
