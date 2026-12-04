@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -61,21 +61,7 @@ describe('workflow 拆卸取消在飞 run（真 fs + 真卸载）', () => {
     app = new App({ logLevel: 'error' });
     await registerHubs(app);
     provideHostPaths(app, base);
-    await app.plugin(storageLocalPlugin, {
-      // data:/ 是内部根（数据目录的 state/），用户 roots 里只声明工作根
-      roots: [
-        {
-          name: 'workspace',
-          path: join(base, 'workspace'),
-          label: 'workspace',
-          kind: 'workspace',
-          browsable: true,
-          readable: true,
-          writable: true,
-          deletable: true,
-        },
-      ],
-    });
+    await app.plugin(storageLocalPlugin);
     // tools 的必需依赖：会话设置的替身，各会话没有自己的值
     await app.plugin(sessionValuesPlugin({}));
     await app.plugin(toolsPlugin, {});
@@ -112,7 +98,6 @@ describe('workflow 拆卸取消在飞 run（真 fs + 真卸载）', () => {
 
   beforeEach(() => {
     base = mkdtempSync(join(tmpdir(), 'aalis-wf-dispose-'));
-    mkdirSync(join(base, 'workspace'), { recursive: true });
   });
 
   afterEach(async () => {

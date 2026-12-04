@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
-import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
@@ -111,16 +110,6 @@ describe('归档', () => {
     await app.plugins.register(memoryInMemory, {});
     await app.plugins.register(messageArchivePlugin, { debugLogs: false });
     const host = app.bind({ provide, messageArchive });
-    // 归档只问存储服务有哪些根
-    const root = (name: 'data' | 'workspace') => ({
-      name,
-      kind: name,
-      browsable: true,
-      readable: true,
-      writable: true,
-      deletable: true,
-    });
-    host.provide.use(storage, { listRoots: () => [root('data'), root('workspace')] } as unknown as StorageService);
     return host.messageArchive.use;
   }
 
@@ -137,7 +126,7 @@ describe('归档', () => {
     expect(message.content).toBe('[甲(30001)]: 看这个\n[引用 乙(30002) 的消息: 原话]\n[图片: 一只猫 | ref:data/a.png]');
   });
 
-  it('另记发言人写的话与附件清单：附件的地址取 data（网址与存储地址，相对路径不算），data 不是地址的取预处理时写在附件 ref 上的落盘地址，描述里的引用不算，都没有的只记种类与名字；存储地址只认存储服务根表里的根', async () => {
+  it('另记发言人写的话与附件清单：附件的地址取 data（网址与存储地址，相对路径不算），data 不是地址的取预处理时写在附件 ref 上的落盘地址，描述里的引用不算，都没有的只记种类与名字；存储地址只认存储根', async () => {
     const K = WellKnownMetadataKeys;
     const archived = await (await archiveService()).archiveIncoming(
       group({

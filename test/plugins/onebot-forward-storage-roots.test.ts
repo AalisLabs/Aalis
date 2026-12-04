@@ -23,7 +23,7 @@ import { fixedRef } from '../fixtures/service-ref.js';
 //
 // 展开器曾只拿到 workspace 根去写 `data:/images/...`：写入抛错被下载阶段的 try 吞掉，回退原始 src——
 // 转发里的图片仍按会过期的 rkey URL 排队识别。单根假 storage 接受任意 URI，测不出这条；这里用真实
-// storage-local 配多根（workspace 排第一）。
+// storage-local（有 data、workspace 等多个根）。
 // ════════════════════════════════════════════════════════════
 
 const CFG: ForwardConfig = {
@@ -56,20 +56,10 @@ describe('合并转发媒体落盘按 URI 路由（真实 storage-local 多根�
 
   beforeEach(async () => {
     base = mkdtempSync(join(tmpdir(), 'aalis-onebot-fwd-roots-'));
-    const root = (name: string) => ({
-      name,
-      path: join(base, name),
-      label: name,
-      kind: name,
-      browsable: false,
-      readable: true,
-      writable: true,
-      deletable: true,
-    });
     app = new App({ logLevel: 'error' });
     provideHostPaths(app, base);
-    // workspace 排第一：与默认配置同序，胜者即 workspace；data、tmp 是内部根（data 映射到数据目录的 state/），排在用户根之后
-    await app.plugins.register(storageLocalPlugin, { roots: [root('workspace')] });
+    // data 根映射到数据目录的 state/
+    await app.plugins.register(storageLocalPlugin);
     expect(app.plugins.getPlugin(storageLocalPlugin.name)?.state, 'storage-local 未激活').toBe('active');
     storageRef = app.bind({ storage }).storage;
   });
@@ -79,12 +69,7 @@ describe('合并转发媒体落盘按 URI 路由（真实 storage-local 多根�
     rmSync(base, { recursive: true, force: true });
   });
 
-  it('workspace 排第一时，转发内图片落盘到 data 根，识别拿到落盘 ref 而非原始 src', async () => {
-    // 前提锚：storage 只有一家，workspace 排第一、data 也由它在内部路由
-    const roots = storageRef.use.listRoots().map(r => r.name);
-    expect(roots[0]).toBe('workspace');
-    expect(roots).toContain('data');
-
+  it('转发内图片落盘到 data 根，识别拿到落盘 ref 而非原始 src', async () => {
     const described: string[] = [];
     const media: Partial<MediaService> = {
       describeImage: async (src: string) => {

@@ -35,25 +35,25 @@ vi.mock('node:fs/promises', async importOriginal => {
 /** 序号 64、记录号 1000 的文件 ID；加 1 后转成 number 与它相同 */
 const BIG = (64n << 48n) + 1000n;
 const realIno = (path: string) => statSync(path, { bigint: true }).ino;
-const rw = { readable: true, writable: true, deletable: true };
 
 describe('storage-local 宿主控制文件兜底：超过 2^53 的文件 ID', () => {
   let base: string;
   let home: string;
+  let ws: string;
   let app: App;
   let storage: StorageService;
 
   beforeEach(async () => {
     base = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-guard-ino-')));
     home = join(base, 'home');
-    mkdirSync(join(base, 'other', 'sub'), { recursive: true });
-    mkdirSync(home);
+    ws = join(home, 'workspace');
+    mkdirSync(join(ws, 'sub'), { recursive: true });
     writeFileSync(join(home, 'secrets.yaml'), 'key: SECRET-VALUE\n');
     writeFileSync(join(home, 'aalis.config.yaml'), 'logLevel: info\n');
-    writeFileSync(join(base, 'other', 'notes.txt'), 'hello');
+    writeFileSync(join(ws, 'notes.txt'), 'hello');
     app = new App({ logLevel: 'error' });
     provideHostPaths(app, home);
-    await app.plugin(storageLocal, { roots: [{ name: 'other', path: join(base, 'other'), ...rw }] });
+    await app.plugin(storageLocal);
     storage = app.bind({ storage: storageService }).storage.use;
   });
 
@@ -65,7 +65,7 @@ describe('storage-local 宿主控制文件兜底：超过 2^53 的文件 ID', ()
 
   it('前提：替身生效，两个文件按 number 取 stat 撞号、按 bigint 取不撞', async () => {
     const secrets = join(home, 'secrets.yaml');
-    const notes = join(base, 'other', 'notes.txt');
+    const notes = join(ws, 'notes.txt');
     fakeIno.set(realIno(secrets), BIG);
     fakeIno.set(realIno(notes), BIG + 1n);
     const { stat } = await import('node:fs/promises');
@@ -76,8 +76,8 @@ describe('storage-local 宿主控制文件兜底：超过 2^53 的文件 ID', ()
 
   it('无关文件的号与密钥文件只差低位时照常可读', async () => {
     fakeIno.set(realIno(join(home, 'secrets.yaml')), BIG);
-    fakeIno.set(realIno(join(base, 'other', 'notes.txt')), BIG + 1n);
-    expect(await storage.readFile('other:/notes.txt', 'utf-8')).toBe('hello');
+    fakeIno.set(realIno(join(ws, 'notes.txt')), BIG + 1n);
+    expect(await storage.readFile('workspace:/notes.txt', 'utf-8')).toBe('hello');
   });
 
   // 两个方向都要：祖先目录的号大 1 时，只有祖先一侧按 number 取（丢低位）才会撞上目标目录的号
@@ -86,8 +86,8 @@ describe('storage-local 宿主控制文件兜底：超过 2^53 的文件 ID', ()
     ['祖先目录的号大 1', BIG + 1n, BIG],
   ])('无关目录的号与控制文件的祖先目录只差低位时照常可删：%s', async (_label, homeIno, subIno) => {
     fakeIno.set(realIno(home), homeIno);
-    fakeIno.set(realIno(join(base, 'other', 'sub')), subIno);
-    await storage.delete('other:/sub');
-    expect((await storage.list('other:/')).entries.map(e => e.name)).toEqual(['notes.txt']);
+    fakeIno.set(realIno(join(ws, 'sub')), subIno);
+    await storage.delete('workspace:/sub');
+    expect((await storage.list('workspace:/')).entries.map(e => e.name)).toEqual(['notes.txt']);
   });
 });

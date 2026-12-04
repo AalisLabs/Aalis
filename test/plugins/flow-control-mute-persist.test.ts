@@ -15,7 +15,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 禁言表持久化：storage 是 required，激活时读回整表，禁言改动整表写回；storage 下线时本插件随之停下，重新上线后重新读回。
-// 真 storage-local 多根（用户根 workspace 在前、内部根 data 在后，映射到数据目录的 state/），禁言表落在 data 根。
+// 真 storage-local，禁言表落在 data 根（数据目录的 state/）。
 // ════════════════════════════════════════════════════════════
 
 const MUTES = 'flow-control-mutes.json';
@@ -24,19 +24,7 @@ describe('flow-control 禁言表持久化', () => {
   let base: string;
   let app: App;
 
-  const storageLocal = () =>
-    app.plugin(storageLocalPlugin, {
-      roots: ['workspace'].map(name => ({
-        name,
-        path: join(base, name),
-        label: name,
-        kind: name,
-        browsable: true,
-        readable: true,
-        writable: true,
-        deletable: true,
-      })),
-    });
+  const storageLocal = () => app.plugin(storageLocalPlugin);
 
   const readMutes = (): Record<string, { mutedUntil: number }> =>
     JSON.parse(readFileSync(join(base, 'state', MUTES), 'utf-8'));
@@ -58,15 +46,11 @@ describe('flow-control 禁言表持久化', () => {
     return svc;
   };
 
-  /** 登记了 data 根的 storage 实例：用例替换它的 writeFile 来控制写盘的快慢 */
-  const dataRootOf = () => {
-    const root = app
-      .bind({ services })
-      .services.use.all(storage)
-      .map(view => view.instance)
-      .find(instance => instance.listRoots().some(r => r.name === 'data'));
-    if (!root) throw new Error('data 根未登记');
-    return root;
+  /** storage-local 的实例：用例替换它的 writeFile 来控制写盘的快慢 */
+  const storageOf = () => {
+    const local = app.bind({ services }).services.use.get(storage);
+    if (!local) throw new Error('storage 未登记');
+    return local;
   };
 
   const URI = `data:/${MUTES}`;
@@ -138,11 +122,11 @@ describe('flow-control 禁言表持久化', () => {
     await Promise.all([storageLocal(), app.plugin(gatewayPlugin, {})]);
     await app.plugin(flowControlPlugin, {});
     const svc = svcOf();
-    // 让 data 根的第一次写变慢，第二次写就排在写链上
-    const dataRoot = dataRootOf();
-    const write = dataRoot.writeFile.bind(dataRoot);
+    // 让第一次写变慢，第二次写就排在写链上
+    const local = storageOf();
+    const write = local.writeFile.bind(local);
     let delayed = false;
-    dataRoot.writeFile = async (...args: Parameters<typeof write>) => {
+    local.writeFile = async (...args: Parameters<typeof write>) => {
       if (!delayed) {
         delayed = true;
         await new Promise(resolve => setTimeout(resolve, 200));

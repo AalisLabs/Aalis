@@ -100,8 +100,8 @@ beforeAll(async () => {
   app = new App({ logLevel: 'error' });
   provideEvents(app);
   provideHostPaths(app, base);
-  // tmp 是 storage-local 的内部根，映射到数据目录的 tmp/
-  await app.plugins.register(storageLocal, {});
+  // tmp 根映射到数据目录的 tmp/
+  await app.plugins.register(storageLocal);
   host = app.bind(hostUses);
   handlers = {};
   pages = pageHost();
@@ -185,11 +185,8 @@ describe('browser_screenshot 的交付形态', () => {
 
   it('落盘失败：接得住图的仍拿到图（只丢 ref），只读 content 的拿到明确错误而非 base64', async () => {
     const pageId = await navigate('zzz-fail');
-    // 真 storage 的写口上挂失败：落盘那一步失败，其余全真。storage-local 按根逐条提供，取登记了 tmp 根的那个
-    const storageSvc = host.services.use
-      .all(storage)
-      .map(view => view.instance)
-      .find(instance => instance.listRoots().some(r => r.name === 'tmp'))!;
+    // 真 storage 的写口上挂失败：落盘那一步失败，其余全真
+    const storageSvc = host.services.use.get(storage)!;
     const spy = vi.spyOn(storageSvc, 'writeFile').mockRejectedValue(new Error('zz-写盘失败'));
     try {
       const withImg = (await handlers.browser_screenshot(

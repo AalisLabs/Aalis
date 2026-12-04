@@ -96,7 +96,6 @@ async function boot() {
     return f;
   };
   host.provide.use(storage, {
-    listRoots: () => [{ name: 'data', kind: 'data' }],
     async stat(uri: string) {
       return { size: read(uri).byteLength, isDirectory: false };
     },

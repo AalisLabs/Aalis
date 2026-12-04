@@ -51,9 +51,6 @@ interface StorageOpts {
 function fakeStorage(seed: Record<string, string>, { readError, readGate, writeGate }: StorageOpts) {
   const files = new Map(Object.entries(seed));
   const service = {
-    listRoots: () => [
-      { name: 'data', label: 'data', kind: 'data', browsable: true, readable: true, writable: true, deletable: true },
-    ],
     async readFile(uri: string) {
       if (readError) throw new Error(readError);
       const v = files.get(uri);

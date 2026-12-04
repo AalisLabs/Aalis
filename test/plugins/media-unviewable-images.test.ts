@@ -155,8 +155,6 @@ describe('没有能看图的模型', () => {
     await app.plugins.register(memoryInMemory, {});
     await app.plugins.register(messageArchivePlugin, { debugLogs: false });
     const host = app.bind({ provide, events, messageArchive });
-    const dataRoot = { name: 'data', kind: 'data', browsable: true, readable: true, writable: true, deletable: true };
-    host.provide.use(storage, { listRoots: () => [dataRoot] } as unknown as StorageService);
     host.provide.use(media, new MediaServiceImpl(emptyMediaCaps(logger), cfg(true)));
     const archived: Message[] = [];
     host.events.use.on('inbound:message:archived', ({ archivedMessage }) => void archived.push(archivedMessage));
@@ -292,9 +290,7 @@ function seer(): LLMModel {
 
 async function bootWithDoctor() {
   const files = new Map<string, Buffer>();
-  const dataRoot = { name: 'data', label: 'data', kind: 'data', readable: true, writable: true, deletable: true };
   const store = {
-    listRoots: () => [dataRoot],
     async readFile(uri: string) {
       const data = files.get(uri);
       if (!data) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });

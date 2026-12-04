@@ -65,7 +65,7 @@ let actors: Array<UserIdentity | undefined>;
 let ownerOnlyRuns: number;
 
 const defFile = () => join(base, 'workspace', 'workflows', `${ID}.yaml`);
-// data:/ 是内部根，按数据目录布局在 state/ 下
+// data:/ 在数据目录的 state/ 下
 const runsFile = () => join(base, 'state', 'workflow-runs.json');
 
 /** 审批替身：把每个审批请求记进 requests，一律由 OWNER 批准 */
@@ -110,20 +110,7 @@ async function boot({
   hosts.push(pages);
   app.bind({ provide }).provide.use(webuiServer, pages.service);
   provideHostPaths(app, base);
-  await app.plugin(storageLocalPlugin, {
-    roots: [
-      {
-        name: 'workspace',
-        path: join(base, 'workspace'),
-        label: 'workspace',
-        kind: 'workspace',
-        browsable: true,
-        readable: true,
-        writable: true,
-        deletable: true,
-      },
-    ],
-  });
+  await app.plugin(storageLocalPlugin);
   // tools 的必需依赖：会话设置的替身，各会话没有自己的值
   await app.plugin(sessionValuesPlugin({}));
   await app.plugin(toolsPlugin, {});

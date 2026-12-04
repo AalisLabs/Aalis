@@ -142,7 +142,7 @@ async function run(caps: Caps): Promise<void> {
   const given = caps.paths.use;
   const app = await canonicalPath(given.app, process.platform);
   const userHome = await canonicalPath(homedir(), process.platform);
-  // 存储定的几处按它的根取：状态（data 根）、缓存、临时区、默认工作区（workspace 根，owner 配到别处时跟着去）、聊天窗口的文件夹
+  // 存储定的几处按它的根取：状态（data 根）、缓存、临时区、默认工作区（workspace 根）、聊天窗口的文件夹
   // 与存下来就生效的内容（self 根）
   const [state, cache, tmp, workspace, places, self] = await Promise.all(
     ['data:/', 'cache:/', 'tmp:/', 'workspace:/', 'places:/', 'self:/'].map(uri =>

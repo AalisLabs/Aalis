@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Logger } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
-import { type StorageRootInfo, type StorageService, storage } from '../../packages/api-storage/src/index.js';
+import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { webuiClient } from '../../packages/api-webui/src/index.js';
 import { App, definePlugin, provide } from '../../packages/core/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
@@ -28,11 +28,7 @@ function silentLogger(): Logger {
 }
 
 function makeFakeStorage(): StorageService {
-  const roots: StorageRootInfo[] = [
-    { name: 'data', label: 'Data', kind: 'data', browsable: false, readable: true, writable: true, deletable: true },
-  ] as unknown as StorageRootInfo[];
   return {
-    listRoots: () => roots,
     async writeFile() {},
     async readFile(uri: string) {
       throw new Error(`ENOENT: ${uri}`);

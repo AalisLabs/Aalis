@@ -169,7 +169,7 @@ owner 自己的会话与房间的子会话不标：会话服务本身就是 owne
 - **形状**：`<载荷>.<签名>`，两段都是 base64url。载荷是存储地址与文件名，签名是密钥对会话 id 与载荷的 HMAC-SHA256。核验时先认形状，再比签名（定长比较），都过了才读载荷。
 - **用签名，不用服务端的表**：同一会话同一文件每次算出同一个句柄，快照与历史翻多少遍都不必记下什么，内存不随之增长。
 - **重启即失效**：密钥每次启动随机生成，只在内存里，不落盘。会话服务重启（停用后重新启用、重载）之后旧句柄一律核验不过；这时 `epoch` 也变了，客户端本来就要重新订阅，快照里是新句柄。
-- **不签发的**（api-storage 的 `canIssueFileHandle`，页面单元格的文件句柄同用这一条）：不是存储地址的来源（网址、data URL）、存储服务里没有的根，以及种类为 `data`、`pluginData`、`logs` 的根。`data` 根映射到数据目录的 `state/`，里面有 WebUI 的访问 token 与审计；`pluginData` 在 `state/plugins` 下；`logs` 里写着聊天内容与调用记录。这些附件只有名字。owner 自己在 storage-local 里加的直通根（如指向 `/` 的 `host`）不按路径区分，种类不是这三种的照常签发。
+- **不签发的**（api-storage 的 `canIssueFileHandle`，页面单元格的文件句柄同用这一条）：不是存储地址的来源（网址、data URL）、根名不是存储根的，以及 `data`、`pluginData`、`logs` 三个根。`data` 根放插件状态，里面有 WebUI 的访问 token 与审计；`pluginData` 在它下面；`logs` 里写着聊天内容与调用记录。这些附件只有名字。
 - **核验**：`resolveFile(sessionId, handle)` 回存储地址与文件名，传输层自己读出、当附件下发（WebUI 见 [plugin-webui-server](./plugin-webui-server.md#rest-api) 的 `/api/session-file`）。会话 id 不是签发时那个的、载荷或签名改动过的、重启之前签发的，都回 `undefined`。核验不看文件还在不在，删掉的文件由传输层读取时报出。
 
 ## 已读记录

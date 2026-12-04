@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -22,24 +22,10 @@ describe('storage.move (真 fs)', () => {
 
   beforeEach(async () => {
     base = mkdtempSync(join(tmpdir(), 'aalis-move-'));
-    ws = join(base, 'ws'); // 绝对根路径（root.path 相对数据目录解析，这里直接给临时目录下的绝对路径）
-    mkdirSync(ws, { recursive: true });
+    ws = join(base, 'workspace');
     app = new App({ logLevel: 'error' });
     provideHostPaths(app, base);
-    await app.plugin(storageLocal, {
-      roots: [
-        {
-          name: 'ws',
-          path: ws,
-          label: 'ws',
-          kind: 'workspace',
-          browsable: true,
-          readable: true,
-          writable: true,
-          deletable: true,
-        },
-      ],
-    });
+    await app.plugin(storageLocal);
     // 停在 pending 会让「没有提供者」看起来像路由出错，先把激活闸的结果钉死
     expect(app.plugins.getPlugin(storageLocal.name)?.state, 'storage-local 未激活').toBe('active');
     storage = app.bind({ storage: storageService }).storage.use;
@@ -52,8 +38,8 @@ describe('storage.move (真 fs)', () => {
 
   it('跨目录移动：自动建目标父目录 + 源消失', async () => {
     writeFileSync(join(ws, 'a.txt'), 'hello');
-    const result = await storage.move('ws:/a.txt', 'ws:/笔记/a.txt');
-    expect(result).toBe('ws:/笔记/a.txt');
+    const result = await storage.move('workspace:/a.txt', 'workspace:/笔记/a.txt');
+    expect(result).toBe('workspace:/笔记/a.txt');
     expect(existsSync(join(ws, '笔记', 'a.txt'))).toBe(true); // 移到位，父目录自动创建
     expect(existsSync(join(ws, 'a.txt'))).toBe(false); // 源消失
   });
@@ -61,25 +47,25 @@ describe('storage.move (真 fs)', () => {
   it('目标已存在 → 拒绝（不覆盖），源未动', async () => {
     writeFileSync(join(ws, 'a.txt'), 'x');
     writeFileSync(join(ws, 'b.txt'), 'y');
-    await expect(storage.move('ws:/a.txt', 'ws:/b.txt')).rejects.toThrow(/已存在/);
+    await expect(storage.move('workspace:/a.txt', 'workspace:/b.txt')).rejects.toThrow(/已存在/);
     expect(existsSync(join(ws, 'a.txt'))).toBe(true);
   });
 
   it('.. 逃逸目标 → 拒绝（约束在根内）', async () => {
     writeFileSync(join(ws, 'a.txt'), 'x');
-    await expect(storage.move('ws:/a.txt', 'ws:/../escape.txt')).rejects.toThrow();
+    await expect(storage.move('workspace:/a.txt', 'workspace:/../escape.txt')).rejects.toThrow();
     expect(existsSync(join(base, 'escape.txt'))).toBe(false);
   });
 
   it('mkdir：递归建目录 + 幂等（已存在无错）', async () => {
-    const r = await storage.mkdir('ws:/笔记/2026（草稿）');
-    expect(r).toBe('ws:/笔记/2026（草稿）');
+    const r = await storage.mkdir('workspace:/笔记/2026（草稿）');
+    expect(r).toBe('workspace:/笔记/2026（草稿）');
     expect(existsSync(join(ws, '笔记', '2026（草稿）'))).toBe(true); // 递归建父目录
-    await expect(storage.mkdir('ws:/笔记/2026（草稿）')).resolves.toBe('ws:/笔记/2026（草稿）'); // 幂等
+    await expect(storage.mkdir('workspace:/笔记/2026（草稿）')).resolves.toBe('workspace:/笔记/2026（草稿）'); // 幂等
   });
 
   it('mkdir：.. 逃逸 → 拒绝（不在根外建目录）', async () => {
-    await expect(storage.mkdir('ws:/../escape')).rejects.toThrow();
+    await expect(storage.mkdir('workspace:/../escape')).rejects.toThrow();
     expect(existsSync(join(base, 'escape'))).toBe(false);
   });
 });

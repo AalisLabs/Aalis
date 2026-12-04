@@ -10,10 +10,9 @@
 
 // biome-ignore lint/style/noRestrictedImports: 条目在拼出的同一拍里带上句柄，推送按 seq 排序、历史按页同步归并，签名与核验都要同步；Web Crypto 的 HMAC 只有异步接口
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { canIssueFileHandle, type StorageRootInfo } from '@aalis/api-storage';
+import { canIssueFileHandle } from '@aalis/api-storage';
 
-/** roots 现取存储服务的根表：签发时按地址的根名查它的种类 */
-export function createFileHandles(roots: () => StorageRootInfo[]) {
+export function createFileHandles() {
   const key = crypto.getRandomValues(new Uint8Array(32));
   const signature = (sessionId: string, payload: string) =>
     createHmac('sha256', key)
@@ -23,7 +22,7 @@ export function createFileHandles(roots: () => StorageRootInfo[]) {
   return {
     /** 给这个会话里的一个文件签发句柄；不是存储地址、根不认识或在不签发的根里时回 undefined */
     sign(sessionId: string, uri: string, name: string): string | undefined {
-      if (!canIssueFileHandle(roots(), uri)) return undefined;
+      if (!canIssueFileHandle(uri)) return undefined;
       const payload = Buffer.from(JSON.stringify([uri, name])).toString('base64url');
       return `${payload}.${signature(sessionId, payload).toString('base64url')}`;
     },

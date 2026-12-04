@@ -21,17 +21,6 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 // selfNames 按会话取见 trigger-laya.test.ts。
 // ════════════════════════════════════════════════════════════
 
-const root = (name: string, path: string) => ({
-  name,
-  path,
-  label: name,
-  kind: name,
-  browsable: true,
-  readable: true,
-  writable: true,
-  deletable: true,
-});
-
 /** 会话甲改用卡 bob，会话乙沿用主卡 */
 const SESSION_BOB = 'onebot:10000:group:20001';
 const SESSION_MAIN = 'onebot:10000:group:20002';
@@ -66,7 +55,6 @@ afterEach(async () => {
 async function boot() {
   base = mkdtempSync(join(tmpdir(), 'aalis-trigger-persona-session-'));
   const cardsDir = join(base, 'self', 'persona');
-  mkdirSync(join(base, 'workspace'), { recursive: true });
   mkdirSync(cardsDir, { recursive: true });
   writeFileSync(join(cardsDir, 'default.yaml'), 'name: 主卡名\nnick_name: [主卡昵称]\ndescription: d\nprompt: p\n');
   writeFileSync(join(cardsDir, 'bob.yaml'), 'name: 副卡名\nnick_name: [副卡昵称]\ndescription: d\nprompt: p\n');
@@ -75,7 +63,7 @@ async function boot() {
   provideHostPaths(app, base);
   await Promise.all([
     ...HUB_PLUGINS.map(definition => app!.plugin(definition)),
-    app.plugin(storageLocal, { roots: [root('workspace', join(base, 'workspace'))] }),
+    app.plugin(storageLocal),
     app.plugin(sessionValuesPlugin({ [SESSION_BOB]: { persona: 'bob' } })),
   ]);
   // 存储已发布再登记 persona：它激活完两张卡都已载入

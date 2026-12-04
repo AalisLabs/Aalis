@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { authority } from '../../packages/api-authority/src/index.js';
-import { type StorageRootInfo, type StorageService, storage } from '../../packages/api-storage/src/index.js';
+import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { type App, definePlugin, type Logger, lifecycle, optional, provide } from '../../packages/core/src/index.js';
 import { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
@@ -27,19 +27,8 @@ function slowStorage(done: { written: boolean }): StorageService {
   } as unknown as StorageService;
 }
 
-const DATA_ROOT: StorageRootInfo = {
-  name: 'data',
-  label: 'data',
-  kind: 'data',
-  browsable: true,
-  readable: true,
-  writable: true,
-  deletable: true,
-};
-
 function pluginSlowStorage(done: { written: boolean; uri?: string }): StorageService {
   return {
-    listRoots: () => [DATA_ROOT],
     async readFile() {
       throw new Error('不存在');
     },
@@ -201,7 +190,6 @@ describe('authority 落盘必须可被拆卸路径等待', () => {
   it('storage 提供者经 optional 依赖用到 authority、两者成环：停机时等级表照样写进 storage', async () => {
     const payloads: string[] = [];
     const store = {
-      listRoots: () => [DATA_ROOT],
       async readFile() {
         throw new Error('不存在');
       },

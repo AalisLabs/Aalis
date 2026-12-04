@@ -100,7 +100,7 @@ describe('send_attachment 发送存储库内的文件前核对文件头', () => 
 
   beforeEach(async () => {
     base = mkdtempSync(join(tmpdir(), 'aalis-imgsend-sig-'));
-    // data 是 storage-local 的内部根，映射到数据目录的 state/
+    // data 根映射到数据目录的 state/
     const dataDir = join(base, 'state');
     mkdirSync(join(dataDir, 'images', 's'), { recursive: true });
     writeFileSync(join(dataDir, 'images', 's', 'cat.png'), PNG);
@@ -311,9 +311,6 @@ describe('send_attachment 只读文件头，不整份载入', () => {
     const big = new Uint8Array(8 * 1024 * 1024);
     big.set(PNG);
     const fake: Partial<StorageService> = {
-      listRoots: () => [
-        { name: 'data', kind: 'data', browsable: false, readable: true, writable: false, deletable: false },
-      ],
       readFileRange: async (uri, start, end) => {
         reads.push([uri, start, end]);
         return Buffer.from(big.subarray(start, end));

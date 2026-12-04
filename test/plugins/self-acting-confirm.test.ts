@@ -143,20 +143,7 @@ async function boot(
   } as never);
   // agent 的替身：定时任务必需它，用例不执行任务
   provideAgent(host.provide.use);
-  await app.plugin(storageLocalPlugin, {
-    roots: [
-      {
-        name: 'workspace',
-        path: join(base, 'workspace'),
-        label: 'workspace',
-        kind: 'workspace',
-        browsable: true,
-        readable: true,
-        writable: true,
-        deletable: true,
-      },
-    ],
-  });
+  await app.plugin(storageLocalPlugin);
   await app.plugin(toolsPlugin, {});
   await app.plugin(cronEnginePlugin, {});
   if (opts.approvals) await app.plugin(approvalsDouble(opts.approvals), {});

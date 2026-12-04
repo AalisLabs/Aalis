@@ -174,7 +174,7 @@ async function boot(protocol: 'v11' | 'v12' = 'v11', opts: { commands?: boolean;
   const host = app.bind({ provide, events, gateway, platform });
   const outgoing: OutgoingMessage[] = [];
   host.events.use.on('outbound:message', msg => void outgoing.push(msg));
-  host.provide.use(storage, { listRoots: () => [] } as never);
+  host.provide.use(storage, {} as never);
   host.provide.use(processService, {} as never);
   // 适配器必需网关：要跑指令的装真的，其余装替身；必需的会话管理装按旧写法 id 找房间的替身
   if (!opts.commands) provideGateway(app);

@@ -34,9 +34,6 @@ afterEach(async () => {
 const notFound = (uri: string) => Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
 /** data 根的存储替身：什么文件都不存在 */
 const STORAGE = {
-  listRoots: () => [
-    { name: 'data', label: 'data', kind: 'data', browsable: true, readable: true, writable: true, deletable: true },
-  ],
   async readFile(uri: string) {
     throw notFound(uri);
   },

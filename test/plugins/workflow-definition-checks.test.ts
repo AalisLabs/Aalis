@@ -23,7 +23,7 @@ import { toolRequest } from '../fixtures/tool-call.js';
 // ════════════════════════════════════════════════════════════
 // 编排定义的当场校验。
 // 一、新定义的 id 是新定义文件的文件名（<id>.yaml），只收各种文字的字母（含组合符号）、数字、下划线与连字符，不收看不见的
-//    韩文填充字母：带 ../ 的 id 把写与删引到定义目录之外（workspace 根默认可删）。新定义不合规的报错、不保存；要写的 <id>.yaml
+//    韩文填充字母：带 ../ 的 id 把写与删引到定义目录之外（workspace 根可删）。新定义不合规的报错、不保存；要写的 <id>.yaml
 //    已经存在、存的是另一个 id 的定义（另一条定义的文件，或不分大小写与字形的卷上另一个 id 的文件）的同样拒收。定义目录里的定义
 //    按文件载入，只拒空 id 与带 / \ NUL 的；改写与删除对的都是载入时的文件，不按 id 拼路径；删除只对已载入的定义动存储，
 //    别的 id 回 false、不碰文件。
@@ -32,7 +32,7 @@ import { toolRequest } from '../fixtures/tool-call.js';
 //    定义目录里触发器写错的照常载入，按同一条规则不注册、不触发（间隔超上限、是负数、是 0、写成字符串的都一样），工作流页上
 //    写触发源不可用与原因。
 // 三、wait 节点的 seconds 与 agent 节点的 timeoutSeconds 同样交给定时器，不超过同一个上限，超过的报错、不保存。
-// 真 storage-local（workspace 根指向临时目录、可删）、真 tools 与 cron-engine；工具调用经放行一切的执行守卫。
+// 真 storage-local（workspace 根在临时数据目录下、可删）、真 tools 与 cron-engine；工具调用经放行一切的执行守卫。
 // ════════════════════════════════════════════════════════════
 
 const yamlOf = (id: string, trigger = '  type: manual') => `id: ${JSON.stringify(id)}
@@ -72,20 +72,7 @@ async function boot(): Promise<WorkflowService> {
   pages = pageHost();
   app.bind({ provide }).provide.use(webuiServer, pages.service);
   provideHostPaths(app, base);
-  await app.plugin(storageLocalPlugin, {
-    roots: [
-      {
-        name: 'workspace',
-        path: workspaceFile(),
-        label: 'workspace',
-        kind: 'workspace',
-        browsable: true,
-        readable: true,
-        writable: true,
-        deletable: true,
-      },
-    ],
-  });
+  await app.plugin(storageLocalPlugin);
   // tools 的必需依赖：会话设置的替身，各会话没有自己的值
   await app.plugin(sessionValuesPlugin({}));
   await app.plugin(toolsPlugin, {});

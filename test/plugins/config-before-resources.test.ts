@@ -39,7 +39,6 @@ async function activate(plugin: PluginDefinition, config: Record<string, unknown
   const calls: string[] = [];
   const host = app.bind({ provide });
   host.provide.use(storage, {
-    listRoots: () => [{ name: 'data', readable: true, writable: true, deletable: true }],
     readFile: async (uri: string) => {
       calls.push(`read:${uri}`);
       throw new Error('fake storage is empty');

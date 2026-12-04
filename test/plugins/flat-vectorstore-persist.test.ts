@@ -3,7 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type StorageRootInfo, type StorageService, storage } from '../../packages/api-storage/src/index.js';
+import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { type VectorStoreService, vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { App, type BoundOf, definePlugin, lifecycle, provide, services } from '../../packages/core/src/index.js';
 import vectorstoreFlat, { FlatVectorStore } from '../../packages/plugin-vectorstore-flat/src/index.js';
@@ -21,24 +21,13 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 让「不等待」可被确定性观察（否则 void 化也可能碰巧写完）。
 // ════════════════════════════════════════════════════════════
 
-const ROOT: StorageRootInfo = {
-  name: 'ws',
-  label: 'ws',
-  kind: 'workspace',
-  browsable: true,
-  readable: true,
-  writable: true,
-  deletable: true,
-};
-
 /**
- * 真 fs 存储服务：只实现 flat 用到的 listRoots/readFile/writeFile。
+ * 真 fs 存储服务：只实现 flat 用到的 readFile/writeFile。
  * `state.closed` 置位后写入抛错——用来坐实落盘确实发生在 storage 关停之前。
  */
 function makeStorage(dir: () => string, state: { closed: boolean } = { closed: false }): StorageService {
   const toPath = (uri: string): string => join(dir(), basename(uri));
   return {
-    listRoots: () => [ROOT],
     async readFile(uri: string): Promise<string> {
       return await readFile(toPath(uri), 'utf-8');
     },

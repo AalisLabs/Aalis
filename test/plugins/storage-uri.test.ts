@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { isStorageUri, isWebUrl, parseUriRoot, toStorageUri } from '../../packages/api-storage/src/index.js';
+import {
+  canIssueFileHandle,
+  isStorageUri,
+  isWebUrl,
+  storageRootOf,
+  toStorageUri,
+} from '../../packages/api-storage/src/index.js';
 import { resolveText, type TextRef, textOf } from '../../packages/schema-i18n/src/index.js';
 
 // ════════════════════════════════════════════════════════════
-// storage URI 权威文法（isStorageUri / parseUriRoot）—— 收口 onebot/media/asr 6 处重抄。
+// storage URI 权威文法（isStorageUri / storageRootOf）—— 收口 onebot/media/asr 6 处重抄。
 // 关键：data:/（storage 根 data）vs data:<mime>;base64,（标准 data-URI）必须分清，
 // 否则真 data:/ 附件被误当 data-URI → 解码失败返回 null（旧 blind-spot）。
 // ════════════════════════════════════════════════════════════
@@ -60,14 +66,40 @@ describe('isWebUrl', () => {
   });
 });
 
-describe('parseUriRoot', () => {
-  it('取根名', () => {
-    expect(parseUriRoot('data:/images/x.jpg')).toBe('data');
-    expect(parseUriRoot('workspace:/a/b')).toBe('workspace');
+describe('storageRootOf', () => {
+  it('取根名：根在固定的根表里', () => {
+    expect(storageRootOf('data:/images/x.jpg')).toBe('data');
+    expect(storageRootOf('workspace:/a/b')).toBe('workspace');
+    expect(storageRootOf('pluginData:/x')).toBe('pluginData');
   });
-  it('非法形态抛错', () => {
-    expect(() => parseUriRoot('/abs')).toThrow();
-    expect(() => parseUriRoot('justtext')).toThrow();
+  it('不是存储地址、形似存储地址而根不在表里的交回 undefined', () => {
+    for (const value of [
+      '/abs',
+      'justtext',
+      'https://h/x',
+      'data:image/png;base64,AA',
+      'aalis-file://abc',
+      'host:/etc',
+    ]) {
+      expect(storageRootOf(value), value).toBeUndefined();
+    }
+  });
+});
+
+describe('canIssueFileHandle', () => {
+  it('data、pluginData、logs 里的不签发，其余根里的签发；不是存储地址的不签发', () => {
+    for (const uri of ['workspace:/a.pdf', 'tmp:/b.png', 'cache:/c', 'places:/d', 'self:/skills/e.md']) {
+      expect(canIssueFileHandle(uri), uri).toBe(true);
+    }
+    for (const uri of [
+      'data:/files/a.pdf',
+      'pluginData:/x/y',
+      'logs:/aalis.log',
+      'host:/etc/passwd',
+      'https://h/a.pdf',
+    ]) {
+      expect(canIssueFileHandle(uri), uri).toBe(false);
+    }
   });
 });
 
@@ -110,13 +142,9 @@ describe('toStorageUri（配置路径归一）', () => {
     const error = thrown as Error;
     expect(error.name).toBe('ConfigError');
     expect(error.stack).toBeUndefined();
-    expect(error.message).toBe(
-      `这里要写 storage URI（<根名>:/<路径>，如 ${example}），不能写本机路径 "${input}"；` +
-        '要用存储根以外的目录，先在「本地存储根」的 roots 里加一个指向它的根，并打开它的「允许写」；这个根文件工具也能访问',
-    );
+    expect(error.message).toBe(`这里要写 storage URI（<根名>:/<路径>，如 ${example}），不能写本机路径 "${input}"`);
     expect(resolveText(textOf(error) as TextRef, ['en'])).toBe(
-      `Enter a storage URI here (<root>:/<path>, e.g. ${example}), not a local path “${input}”; ` +
-        'to use a directory outside the storage roots, first add a root pointing to it under roots in “Local storage roots” and turn on its “Allow writes”; file tools can access that root too',
+      `Enter a storage URI here (<root>:/<path>, e.g. ${example}), not a local path “${input}”`,
     );
   });
 });

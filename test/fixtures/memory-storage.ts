@@ -11,17 +11,6 @@ export function memoryStorage(seed: Record<string, string> = {}) {
   return {
     files,
     service: {
-      listRoots: () => [
-        {
-          name: 'data',
-          label: 'data(内存)',
-          kind: 'data',
-          browsable: true,
-          readable: true,
-          writable: true,
-          deletable: true,
-        },
-      ],
       async readFile(uri: string) {
         knownRoot(uri);
         const v = files.get(uri);

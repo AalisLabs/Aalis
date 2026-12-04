@@ -10,7 +10,7 @@ import {
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { hostConfig } from '../../packages/api-host-config/src/index.js';
 import { type SessionFieldEntry, sessionSettings } from '../../packages/api-session-settings/src/index.js';
-import { type StorageRootInfo, storage } from '../../packages/api-storage/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { type ToolService, tools } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { type App, provide, services } from '../../packages/core/src/index.js';
@@ -96,16 +96,6 @@ interface BootOptions {
   settings?: SessionFieldEntry[];
 }
 
-const DATA_ROOT: StorageRootInfo = {
-  name: 'data',
-  label: 'data',
-  kind: 'data',
-  browsable: true,
-  readable: true,
-  writable: true,
-  deletable: true,
-};
-
 async function boot(opts: BootOptions = {}) {
   const { app } = hostedApp(opts.config);
   const pages = pageHost();
@@ -118,7 +108,6 @@ async function boot(opts: BootOptions = {}) {
   host.provide.use(webuiServer, pages.service);
   // 等级表落盘用；多数用例不验持久化，读到「无文件」即空表
   host.provide.use(storage, {
-    listRoots: () => [DATA_ROOT],
     readFile:
       opts.readFile ??
       (async () => {
@@ -700,7 +689,6 @@ describe('users.json 读不出来时的提示', () => {
     app.bind({ provide }).provide.use(
       storage,
       {
-        listRoots: () => [DATA_ROOT],
         readFile: async () => JSON.stringify({ version: 5, users: {} }),
         writeFile: async () => undefined,
       } as never,

@@ -87,9 +87,6 @@ function memStorage(files: Map<string, Buffer>, reads: string[]) {
     return f;
   };
   return {
-    listRoots: () => [
-      { name: 'data', label: 'data', kind: 'data', browsable: true, readable: true, writable: true, deletable: false },
-    ],
     async stat(uri: string) {
       reads.push(uri);
       return { size: get(uri).byteLength, isDirectory: false };

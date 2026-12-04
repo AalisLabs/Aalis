@@ -15,19 +15,9 @@ const RUNS_FILE = 'data:/workflow-runs.json';
 function fakeStorage(listError: string) {
   const files = new Map<string, string>();
   files.set(RUNS_FILE, JSON.stringify({ runs: [], onceFired: { 'zz-old': 1 } }));
-  const root = (name: string, kind: string) => ({
-    name,
-    label: name,
-    kind,
-    browsable: true,
-    readable: true,
-    writable: true,
-    deletable: true,
-  });
   return {
     files,
     service: {
-      listRoots: () => [root('data', 'data'), root('workspace', 'workspace')],
       async list(uri: string): Promise<never> {
         throw new Error(`${listError} ${uri}`);
       },

@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -24,24 +24,10 @@ describe('storage.writeFile 权限位（真 fs）', () => {
 
   beforeEach(async () => {
     base = mkdtempSync(join(tmpdir(), 'aalis-wmode-'));
-    ws = join(base, 'ws');
-    mkdirSync(ws, { recursive: true });
+    ws = join(base, 'workspace');
     app = new App({ logLevel: 'error' });
     provideHostPaths(app, base);
-    await app.plugin(storageLocal, {
-      roots: [
-        {
-          name: 'ws',
-          path: ws,
-          label: 'ws',
-          kind: 'workspace',
-          browsable: true,
-          readable: true,
-          writable: true,
-          deletable: true,
-        },
-      ],
-    });
+    await app.plugin(storageLocal);
     // 停在 pending 会让「没有提供者」看起来像路由出错，先把激活闸的结果钉死
     expect(app.plugins.getPlugin(storageLocal.name)?.state, 'storage-local 未激活').toBe('active');
     storage = app.bind({ storage: storageService }).storage.use;
@@ -56,7 +42,7 @@ describe('storage.writeFile 权限位（真 fs）', () => {
     const abs = join(ws, 'run.sh');
     writeFileSync(abs, '#!/bin/sh\necho old\n');
     chmodSync(abs, 0o755);
-    await storage.writeFile('ws:/run.sh', '#!/bin/sh\necho new\n');
+    await storage.writeFile('workspace:/run.sh', '#!/bin/sh\necho new\n');
     expect(mode(abs)).toBe(0o755);
     expect(readFileSync(abs, 'utf8')).toContain('echo new');
   });
@@ -65,14 +51,14 @@ describe('storage.writeFile 权限位（真 fs）', () => {
     const abs = join(ws, 'ro.txt');
     writeFileSync(abs, 'old');
     chmodSync(abs, 0o444);
-    await storage.writeFile('ws:/ro.txt', 'new');
+    await storage.writeFile('workspace:/ro.txt', 'new');
     expect(mode(abs)).toBe(0o444);
   });
 
   it('新文件：走默认 mode（与 fs.writeFile 同 umask 结果一致）', async () => {
     const baseline = join(ws, 'baseline.txt');
     writeFileSync(baseline, 'x');
-    await storage.writeFile('ws:/fresh.txt', 'x');
+    await storage.writeFile('workspace:/fresh.txt', 'x');
     expect(mode(join(ws, 'fresh.txt'))).toBe(mode(baseline));
   });
 
@@ -80,8 +66,8 @@ describe('storage.writeFile 权限位（真 fs）', () => {
     const existing = join(ws, 'old-token');
     writeFileSync(existing, 'old');
     chmodSync(existing, 0o644);
-    await storage.writeFile('ws:/old-token', 'new', { secret: true });
-    await storage.writeFile('ws:/token', 'new', { secret: true });
+    await storage.writeFile('workspace:/old-token', 'new', { secret: true });
+    await storage.writeFile('workspace:/token', 'new', { secret: true });
     expect(mode(existing)).toBe(0o600);
     expect(readFileSync(existing, 'utf-8')).toBe('new');
     expect(mode(join(ws, 'token'))).toBe(0o600);
@@ -89,7 +75,7 @@ describe('storage.writeFile 权限位（真 fs）', () => {
 
   it('并发覆盖同一路径：tmp 名互不相撞，写入全部成功且落盘内容是其中之一', async () => {
     const contents = Array.from({ length: 10 }, (_, i) => `v${i}`);
-    await Promise.all(contents.map(c => storage.writeFile('ws:/c.txt', c)));
+    await Promise.all(contents.map(c => storage.writeFile('workspace:/c.txt', c)));
     expect(contents).toContain(readFileSync(join(ws, 'c.txt'), 'utf-8'));
   });
 });

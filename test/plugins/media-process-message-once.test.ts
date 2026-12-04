@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import type { MediaProcessor } from '../../packages/api-media/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { type StorageRootInfo, type StorageService, storage } from '../../packages/api-storage/src/index.js';
+import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import fileReaderPlugin from '../../packages/plugin-file-reader/src/index.js';
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
@@ -172,16 +172,6 @@ describe('processMessage 对同一条消息只处理一次', () => {
   });
 });
 
-const PLUGIN_DATA_ROOT: StorageRootInfo = {
-  name: 'pluginData',
-  label: '插件数据',
-  kind: 'pluginData',
-  browsable: false,
-  readable: true,
-  writable: true,
-  deletable: true,
-};
-
 const booted: App[] = [];
 
 afterEach(async () => {
@@ -198,7 +188,6 @@ async function bootFileReader() {
   const files = new Map<string, Buffer>();
   const writes: { gate?: Promise<void> } = {};
   host.provide.use(storage, {
-    listRoots: () => [PLUGIN_DATA_ROOT],
     async list(uri: string) {
       throw new Error(`目录不存在: ${uri}`);
     },

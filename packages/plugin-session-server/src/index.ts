@@ -61,7 +61,7 @@ const uses = {
   /** 会话表与增删改都经它；审批按根会话的机器人账号认限定了账号的接入 */
   sessionManager,
   /**
-   * 已读时间落在本插件的插件数据里；发来的附件存在会话媒体目录里；签发文件句柄时按存储根的种类挡掉插件状态；
+   * 已读时间落在本插件的插件数据里；发来的附件存在会话媒体目录里；签发文件句柄时按存储根的名字挡掉插件状态；
    * 审批的审计写在 data:/audit 下
    */
   storage,
@@ -151,7 +151,7 @@ async function run(caps: Caps): Promise<void> {
   const uploads = (host && uploadsOf.get(host)) ?? inboundMedia(MEDIA_WRITER);
   if (host) uploadsOf.set(host, uploads);
   const seen = await openSeenStore(store.own, logger.use);
-  const files = createFileHandles(() => store.listRoots());
+  const files = createFileHandles();
   const isOwner: IsOwner = (platformName, userId) =>
     userId !== undefined && (caps.authority.present ? caps.authority.use.isOwner(platformName, userId) : false);
   const displaySpec = (tool: string) =>

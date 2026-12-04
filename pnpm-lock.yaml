@@ -3197,9 +3197,6 @@ importers:
       '@aalis/api-storage':
         specifier: workspace:>=0.9.0 <1.0.0
         version: link:../api-storage
-      '@aalis/schema-config':
-        specifier: workspace:>=0.16.0 <1.0.0
-        version: link:../schema-config
       '@aalis/schema-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type MetadataOp, memory } from '../../packages/api-memory/src/index.js';
-import { type StorageRootInfo, type StorageService, storage } from '../../packages/api-storage/src/index.js';
+import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, provide, services } from '../../packages/core/src/index.js';
 import memorySqlite, { SQLiteMemoryService } from '../../packages/plugin-memory-sqlite/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
@@ -61,9 +61,7 @@ afterEach(async () => {
 async function activate(): Promise<{ app: App; mem: SQLiteMemoryService }> {
   const app = new App({ logLevel: 'error' });
   apps.push(app);
-  const roots = [{ name: 'data', readable: true, writable: true, deletable: true }] as unknown as StorageRootInfo[];
   app.bind({ provide }).provide.use(storage, {
-    listRoots: () => roots,
     resolveLocalPath: async () => join(dir, 'aalis.db'),
   } as unknown as StorageService);
   await app.plugins.register(memorySqlite, {});

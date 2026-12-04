@@ -31,9 +31,6 @@ describe('plugin-media: 识图不带发送者画像', () => {
     host.provide.use(processService, {} as never);
     host.provide.use(sessionManager, sessionTableManager([]));
     host.provide.use(storage, {
-      listRoots: () => [
-        { name: 'data', label: 'data', kind: 'data', browsable: true, readable: true, writable: true, deletable: true },
-      ],
       async readFile(uri: string) {
         throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
       },

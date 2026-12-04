@@ -325,7 +325,6 @@ describe('analyze_image：存储里的图先过媒体判据、读一次、核文
     const calls = withFakeVision(svc);
     const reads: string[] = [];
     const storageStub = {
-      listRoots: () => [{ name: 'data', kind: 'data' }],
       readFile: async (uri: string) => {
         reads.push(uri);
         const data = files[uri];

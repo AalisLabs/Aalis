@@ -33,9 +33,7 @@ const WAITED = { turn: { id: 'turn-1' } };
 /** 内存里的 tmp 与 data 两个根；进程替身写的文件也落在这里 */
 function memoryStorage() {
   const files = new Map<string, Buffer>();
-  const root = (name: string) => ({ name, label: name, kind: name, readable: true, writable: true, deletable: true });
   const service = {
-    listRoots: () => [root('tmp'), root('data')],
     async readFile(uri: string) {
       const data = files.get(uri);
       if (!data) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });

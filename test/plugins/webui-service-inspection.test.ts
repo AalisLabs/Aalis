@@ -46,7 +46,6 @@ it('服务目录与偏好校验：核心服务可见，偏好只认已登记的�
   const token = 'service-inspection-test-token-0000';
   const headers = { Cookie: `aalis_webui_token=${token}`, 'Content-Type': 'application/json' };
   const fakeStorage = {
-    listRoots: () => [],
     readFile: async () => '',
     writeFile: async () => {},
     mkdir: async () => {},

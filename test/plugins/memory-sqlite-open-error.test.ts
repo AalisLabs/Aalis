@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Logger } from '@aalis/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type StorageRootInfo, type StorageService, storage } from '../../packages/api-storage/src/index.js';
+import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import memorySqlite from '../../packages/plugin-memory-sqlite/src/index.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -32,9 +32,7 @@ afterEach(async () => {
 });
 
 function fakeStorage(path: string, resolveError?: Error): StorageService {
-  const roots = [{ name: 'data', readable: true, writable: true, deletable: true }] as unknown as StorageRootInfo[];
   return {
-    listRoots: () => roots,
     resolveLocalPath: async () => {
       if (resolveError) throw resolveError;
       return path;
@@ -118,8 +116,7 @@ describe('plugin-memory-sqlite 开库失败', () => {
 
     expect(entry?.state).toBe('error');
     expect(entry?.error).toBe(
-      '这里要写 storage URI（<根名>:/<路径>，如 data:/aalis.db），不能写本机路径 "/private/tmp/x/aalis.db"；' +
-        '要用存储根以外的目录，先在「本地存储根」的 roots 里加一个指向它的根，并打开它的「允许写」；这个根文件工具也能访问',
+      '这里要写 storage URI（<根名>:/<路径>，如 data:/aalis.db），不能写本机路径 "/private/tmp/x/aalis.db"',
     );
     expect(thrown?.name).toBe('ConfigError');
     expect(thrown?.stack).toBeUndefined();

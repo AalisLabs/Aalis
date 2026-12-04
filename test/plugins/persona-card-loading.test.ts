@@ -24,7 +24,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 //      热改非主卡的 outputFormat 要重启才生效（此时 outputFormatPrompt 已是新文本，两边对不上）。
 //      现按卡对象缓存，重扫换入新卡对象后旧缓存自然失效。
 //   3. 热改主卡：监听触发重扫，经 reloadPrimaryCardFromCache 换入新卡，人设名与提示词不必重启即更新。
-// 真 storage-local（workspace 根 + 内置 self 根）+ 真 persona；会话用哪张卡由会话设置的替身给（会话 id 即卡名）。
+// 真 storage-local（人设卡在它的 self 根里）+ 真 persona；会话用哪张卡由会话设置的替身给（会话 id 即卡名）。
 // ════════════════════════════════════════════════════════════
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
@@ -36,17 +36,6 @@ const waitUntil = async (pred: () => boolean, timeoutMs = 3000): Promise<boolean
   }
   return pred();
 };
-
-const root = (name: string, path: string) => ({
-  name,
-  path,
-  label: name,
-  kind: name,
-  browsable: true,
-  readable: true,
-  writable: true,
-  deletable: true,
-});
 
 /** 带结构化输出的卡：replyKey 为回复字段名 */
 const formatCard = (name: string, replyKey: string, description = 'd'): string =>
@@ -109,10 +98,6 @@ describe('persona 角色卡载入（真 storage-local）', () => {
       // 人设卡在存储的内容目录 self:/persona/，即数据目录的 self/persona
       config: { timeInjection: false, ...config },
     };
-    const storageEntry = {
-      definition: storageLocal,
-      config: { roots: [root('workspace', join(base, 'workspace'))] },
-    };
     app = new App({ logLevel: logHub ? 'warn' : 'error', logHub });
     provideHostPaths(app, base, base, 'aalis', displayName);
     // 跟随人设服务：它一发布就同步挂上
@@ -121,7 +106,7 @@ describe('persona 角色卡载入（真 storage-local）', () => {
       ...HUB_PLUGINS.map(definition => app.plugin(definition)),
       app.plugin(sessionValuesPlugin(SESSIONS)),
       ...(storageFirst ? [] : [app.plugin(personaEntry.definition, personaEntry.config)]),
-      app.plugin(storageEntry.definition, storageEntry.config),
+      app.plugin(storageLocal),
     ]);
     if (storageFirst) await app.plugin(personaEntry.definition, personaEntry.config);
     // 连着登记时 persona 等 storage-local 发布存储才开始初始化，登记返回时它可能还在初始化
@@ -132,7 +117,6 @@ describe('persona 角色卡载入（真 storage-local）', () => {
 
   beforeEach(() => {
     base = mkdtempSync(join(tmpdir(), 'aalis-persona-load-'));
-    mkdirSync(join(base, 'workspace'), { recursive: true });
     mkdirSync(cardsDir(), { recursive: true });
   });
 

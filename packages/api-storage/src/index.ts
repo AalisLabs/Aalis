@@ -2,26 +2,13 @@
 
 import type { Readable } from 'node:stream';
 import type { ReachCredential, ReachRequest, ReachService } from '@aalis/api-reach';
-import type { TextRef } from '@aalis/schema-i18n';
 
-export type StorageRootKind = 'workspace' | 'data' | 'tmp' | 'pluginData' | 'logs' | string;
-
-export interface StorageRootInfo {
-  /** 根 ID，如 workspace、data、tmp */
-  name: string;
-  /** 展示名称：可以是文字对象（@aalis/schema-i18n），给人看的经出口渲染，交给模型的取 toSource */
-  label?: string | TextRef;
-  /** 语义类型，用于权限 UI 和策略判断 */
-  kind: StorageRootKind;
-  /** 是否允许通过通用文件浏览 UI 展示 */
-  browsable: boolean;
-  /** 默认是否允许读 */
-  readable: boolean;
-  /** 默认是否允许写 */
-  writable: boolean;
-  /** 默认是否允许删除 */
-  deletable: boolean;
-}
+/**
+ * 存储根：一张固定的表，提供者都要有。data 是插件状态，pluginData 是各插件的私有目录，tmp、cache 是临时区与缓存，places 是
+ * 聊天窗口的文件夹，logs 是宿主写的日志（只读），self 是存下来就生效的内容（人设、技能等），workspace 是默认工作区
+ */
+export const STORAGE_ROOTS = ['data', 'pluginData', 'tmp', 'cache', 'places', 'logs', 'self', 'workspace'] as const;
+export type StorageRoot = (typeof STORAGE_ROOTS)[number];
 
 export interface StorageEntry {
   name: string;
@@ -45,7 +32,6 @@ export interface StorageStat {
 }
 
 export interface StorageListResult {
-  root: StorageRootInfo;
   path: string;
   entries: StorageEntry[];
 }
@@ -123,8 +109,7 @@ export interface LocalFiles {
 /**
  * StorageService 的职责定位：
  *
- * 1) **命名根**：把项目里的几个目录起一个稳定名字（workspace / data / tmp /
- *    pluginData / logs，以及用户自定义根），让上层用 URI（`name:/path`）表示文件，
+ * 1) **命名根**：把几个目录起一个稳定名字（{@link STORAGE_ROOTS}），让上层用 URI（`name:/path`）表示文件，
  *    而不是把绝对路径硬编码到配置或工具调用里。
  * 2) **路径解析**：对 storage URI 做规范化、根内 `..` 穿越保护、symlink realpath 校验。
  *    这是为防止上层代码意外越界（防 bug），不是用来对抗恶意子进程。
@@ -135,7 +120,6 @@ export interface LocalFiles {
  * 不应该指望这一层。
  */
 export interface StorageService {
-  listRoots(): StorageRootInfo[];
   list(uri: string): Promise<StorageListResult>;
   stat(uri: string): Promise<StorageStat>;
   /**
@@ -234,22 +218,23 @@ export function isStorageNotFound(err: unknown): boolean {
   return /ENOENT|not found|不存在/i.test(typeof message === 'string' ? message : String(err));
 }
 
-/** 从 storage URI 取根名（`data:/images/x.jpg` → `data`）。非 `<根名>:/...` 形态抛错。 */
-export function parseUriRoot(uri: string): string {
-  const idx = uri.indexOf(':/');
-  if (idx <= 0) throw new Error(`存储 URI 不合法: ${uri}（应为 <根名>:/<相对路径>）`);
-  return uri.slice(0, idx);
+/**
+ * 存储地址的根（`data:/images/x.jpg` → `data`）。不是存储地址的，与形似存储地址而根不在 {@link STORAGE_ROOTS} 里的
+ * （如预处理换上的私有引用 `aalis-file://…`）交回 undefined
+ */
+export function storageRootOf(value: string): StorageRoot | undefined {
+  if (!isStorageUri(value)) return undefined;
+  const root = value.slice(0, value.indexOf(':'));
+  return (STORAGE_ROOTS as readonly string[]).includes(root) ? (root as StorageRoot) : undefined;
 }
 
-/**
- * 能不能给这个存储地址签发界面下载用的句柄：是存储地址、根认识，且不是宿主自己的记录的根。data 根映射到数据目录的 state/
- * （里面有 WebUI 的 token 与审计），pluginData 是各插件的私有目录，logs 里写着聊天内容与调用记录，这三类根里的文件不签发。
- * 按根的种类判、不按路径：owner 自己加的指到数据目录的根里，state/ 下的文件照常签发。会话条目与页面单元格的文件句柄共用这一条
- */
-export function canIssueFileHandle(roots: readonly StorageRootInfo[], uri: string): boolean {
-  if (!isStorageUri(uri)) return false;
-  const root = roots.find(r => r.name === parseUriRoot(uri));
-  return root !== undefined && !['data', 'pluginData', 'logs'].includes(root.kind);
+/** 文件不签发界面下载句柄的根：data 里有 WebUI 的 token 与审计，pluginData 是各插件的私有目录，logs 里写着聊天内容与调用记录 */
+const UNSIGNED_ROOTS: ReadonlySet<StorageRoot> = new Set(['data', 'pluginData', 'logs']);
+
+/** 能不能给这个存储地址签发界面下载用的句柄：根在表里，且不是上面三个。会话条目与页面单元格的文件句柄共用这一条 */
+export function canIssueFileHandle(uri: string): boolean {
+  const root = storageRootOf(uri);
+  return root !== undefined && !UNSIGNED_ROOTS.has(root);
 }
 
 /**
@@ -422,7 +407,7 @@ type StorageMethods = StorageService &
  * 相对这个目录：规范化之后越出目录的（`..` 越过目录）、宿主机绝对路径与存储地址都抛错，空路径即目录本身
  * （`own.delete('')` 删掉整个私有目录）；返回值里的地址是完整的存储地址。
  */
-export type PluginDirStorage = Omit<StorageMethods, 'listRoots' | 'local'> & {
+export type PluginDirStorage = Omit<StorageMethods, 'local'> & {
   /** 相对路径对应的完整存储地址（要交给别处、写进记录时用）；不给即目录本身 */
   uri(path?: string): string;
 };

@@ -279,7 +279,6 @@ function definePages(webui: BoundWebui, frameModule: string) {
 /** 存储的替身：只记下写进去的文件 */
 function memoryStorage(written: Map<string, string>): StorageService {
   return {
-    listRoots: () => [],
     writeFile: async (uri: string, data: string) => void written.set(uri, data),
     readFile: async (uri: string) => {
       throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });

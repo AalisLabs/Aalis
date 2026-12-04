@@ -81,7 +81,7 @@ declare module '@aalis/api-contributions' {
 领域能力是服务实例 / model handle 上的元数据，不是 core 扩展点：
 
 - 有领域能力的 api 包定义自己的能力枚举（如 `api-llm` 的 `LLMCapability` = `chat | tool_calling | vision | thinking | audio | …`），但**不**把它声明进任何 core 接口。
-- 能力是**服务实例 / model handle 上的元数据**：provider 在 `provide.use(llm, modelHandle, …)` 时，`modelHandle.capabilities` 诚实反映该 model 能干啥；storage 的读写删由根的 `readable/writable/deletable` 权限位携带，提供者在每个操作前核对，不按能力挑提供者。
+- 能力是**服务实例 / model handle 上的元数据**：provider 在 `provide.use(llm, modelHandle, …)` 时，`modelHandle.capabilities` 诚实反映该 model 能干啥；storage 的根是契约里的固定集合（`STORAGE_ROOTS`），只有 logs 只读，不按能力挑提供者。
 - 按能力筛选由各领域 `*-api` 的 **helper 函数**完成，在选择层的 `list()` 上读条目的 `use.capabilities`，与 core DI 无关：
 
 ```ts

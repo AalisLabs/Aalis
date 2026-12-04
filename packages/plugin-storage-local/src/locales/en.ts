@@ -4,23 +4,6 @@ import type { Source } from '../texts.js';
 export default defineLocale<Source>()({
   displayName: 'Local storage roots (naming + path resolution)',
   provideLabel: 'Local storage',
-  rootsLabel: 'Storage roots',
-  rootsDescription:
-    'Roots that file tools and the model use to reach files; only workspace by default. Remove or change entries, or add custom roots or a host:/ passthrough root; entries named like an internal root are skipped.',
-  nameLabel: 'Root name',
-  nameDescription:
-    'The name before the colon in a storage URI, such as workspace or share. Only letters, digits, underscores and hyphens, starting with a letter',
-  pathLabel: 'Local path',
-  pathDescription:
-    'Absolute, or relative to the data directory; leave it empty for the default workspace directory; created if missing. Pointing it at / registers a host passthrough root (high risk).',
-  labelLabel: 'Display name',
-  kindLabel: 'Kind tag',
-  kindDescription: 'Semantic hint: workspace / data / tmp / pluginData / logs / custom / external / shared / host',
-  browsableLabel: 'Visible in file browsers',
-  browsableDescription: 'hint: for file-browser interfaces; WebUI does not read it',
-  readableLabel: 'Allow reads',
-  writableLabel: 'Allow writes',
-  deletableLabel: 'Allow deletes',
   badUri: 'Invalid storage URI: {uri}',
   readSecrets: "The host's secrets file cannot be read through storage (only the host reads and writes it)",
   writeSecrets: "The host's secrets file cannot be modified through storage (only the host reads and writes it)",
@@ -42,7 +25,7 @@ export default defineLocale<Source>()({
   deleteRoot: 'Cannot delete the root directory',
   badPath: 'Invalid path',
   otherRoot: 'URI root “{root}” is not storage root {name} (cannot move across roots)',
-  notAllowed: 'Storage root {name} does not allow this operation ({permission})',
+  readOnly: 'Storage root {name} is read-only',
   symlink: 'Writing to a symbolic link is not allowed',
   notAbsolute: 'Local paths must be absolute: {path}',
   localReadRefused: 'This session can’t read {path} right now',
@@ -50,8 +33,6 @@ export default defineLocale<Source>()({
   noCredential: 'Opening the local file view needs a credential issued by the reach plugin',
   parentNotDirectory: 'The parent path is not a directory',
   unknownRoot: 'Unknown storage root: {root} (registered roots: {roots})',
-  unknownRootNone: 'Unknown storage root: {root} (registered roots: none)',
-  noWritableRoots: 'No writable storage roots',
   rootWritable: 'Root {name} ({dir}) is writable',
   rootNotWritable: 'Root {name} ({dir}) is not writable',
 });

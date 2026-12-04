@@ -60,7 +60,6 @@ afterEach(async () => {
 });
 
 const fileStorage = {
-  listRoots: () => [{ name: 'data', kind: 'data' }],
   readFile: async (uri: string) => read(uri),
   readFileRange: async (uri: string, start: number, end: number) => read(uri).subarray(start, end),
 } as unknown as StorageService;

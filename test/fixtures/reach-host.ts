@@ -89,8 +89,6 @@ export async function startReach(
     logger?: Logger;
     /** 宿主应用的名字（HostPaths 的 name），缺省 aalis */
     name?: string;
-    /** 本地存储的配置，缺省不给 */
-    storage?: Record<string, unknown>;
   } = {},
 ) {
   const { app, store } = hostedApp(
@@ -106,7 +104,7 @@ export async function startReach(
   const mem = fakeMemory(opts.stored);
   if (opts.rooms) await seedRooms(mem, opts.rooms);
   host.provide.use(memory, mem as never);
-  await app.plugin(storageLocalPlugin, opts.storage);
+  await app.plugin(storageLocalPlugin);
   await app.plugin(processLocalPlugin);
   // 找或建按平台的类型声明记下聊天窗口
   await app.plugin(adapterPlugin('zz-onebot', { platform: 'onebot', sessionTypes: ONEBOT_TYPES }));

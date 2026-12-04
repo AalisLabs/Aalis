@@ -40,9 +40,6 @@ async function opensOverStartAndBounce(
     },
   } as unknown as ProcessService;
   const fakeStorage = {
-    listRoots: () => [
-      { name: 'data', label: 'Data', kind: 'data', browsable: false, readable: true, writable: true, deletable: true },
-    ],
     async readFile(uri: string) {
       const value = disk.get(uri);
       if (value === undefined) throw new Error(`ENOENT: ${uri}`);

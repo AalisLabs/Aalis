@@ -12,7 +12,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 //
 // 旁路：`root:/sub/..` 经 resolve 得到根本身，isInside 对 rel===''
 // 判内、normalizeRelPath 只剥前导斜杠不中和 `..`——原先只有字面空路径的守卫，
-// 该路径会把整个根 rm -rf。data 根默认可删后，这一守卫的量级不一样了。
+// 该路径会把整个根 rm -rf。data 根可删，这一守卫的量级不一样了。
 // ════════════════════════════════════════════════════════════
 
 describe('storage.delete 删根守卫 (真 fs)', () => {
@@ -24,7 +24,7 @@ describe('storage.delete 删根守卫 (真 fs)', () => {
 
   beforeEach(async () => {
     base = mkdtempSync(join(tmpdir(), 'aalis-delroot-'));
-    ws = join(base, 'ws');
+    ws = join(base, 'workspace');
     mkdirSync(join(ws, 'sub'), { recursive: true });
     writeFileSync(join(ws, 'keep.txt'), 'survivor');
     logs = [];
@@ -32,20 +32,7 @@ describe('storage.delete 删根守卫 (真 fs)', () => {
     logHub.onEntry(entry => void logs.push(entry));
     app = new App({ logLevel: 'info', logHub });
     provideHostPaths(app, base);
-    await app.plugin(storageLocal, {
-      roots: [
-        {
-          name: 'ws',
-          path: ws,
-          label: 'ws',
-          kind: 'workspace',
-          browsable: true,
-          readable: true,
-          writable: true,
-          deletable: true,
-        },
-      ],
-    });
+    await app.plugin(storageLocal);
     // 插件没激活的话 storage 没有提供者，测出来的「拒绝」就与守卫无关了
     const state = app.plugins.getPlugin(storageLocal.name)?.state;
     if (state !== 'active') throw new Error(`storage-local 未激活（state=${state}）`);
@@ -58,23 +45,23 @@ describe('storage.delete 删根守卫 (真 fs)', () => {
   });
 
   it('字面根 URI → 拒绝', async () => {
-    await expect(gateway.delete('ws:/')).rejects.toThrow(/不能删除根目录/);
+    await expect(gateway.delete('workspace:/')).rejects.toThrow(/不能删除根目录/);
     expect(existsSync(join(ws, 'keep.txt'))).toBe(true);
   });
 
   it('解析回根的路径（sub/..）→ 拒绝，根内容原样幸存', async () => {
-    await expect(gateway.delete('ws:/sub/..')).rejects.toThrow(/不能删除根目录|路径不合法/);
+    await expect(gateway.delete('workspace:/sub/..')).rejects.toThrow(/不能删除根目录|路径不合法/);
     expect(existsSync(join(ws, 'keep.txt'))).toBe(true);
     expect(existsSync(join(ws, 'sub'))).toBe(true);
   });
 
   it('正常子路径删除不受影响，按 info 记一行审计日志', async () => {
     writeFileSync(join(ws, 'sub', 'x.txt'), 'x');
-    await gateway.delete('ws:/sub/x.txt');
+    await gateway.delete('workspace:/sub/x.txt');
     expect(existsSync(join(ws, 'sub', 'x.txt'))).toBe(false);
     expect(existsSync(join(ws, 'keep.txt'))).toBe(true);
     // 与 write / rename 同级：/clear、更新预检等正常删除不该出成 WARN
     const deleteLogs = logs.filter(e => e.message.includes('storage.delete'));
-    expect(deleteLogs.map(e => [e.level, e.message])).toEqual([['info', 'storage.delete ws:/sub/x.txt']]);
+    expect(deleteLogs.map(e => [e.level, e.message])).toEqual([['info', 'storage.delete workspace:/sub/x.txt']]);
   });
 });

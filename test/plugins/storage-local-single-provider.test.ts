@@ -2,7 +2,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { storage } from '../../packages/api-storage/src/index.js';
+import { STORAGE_ROOTS, storage } from '../../packages/api-storage/src/index.js';
 import { App, definePlugin, type Logger, services } from '../../packages/core/src/index.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
@@ -14,7 +14,6 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
-const INTERNAL = ['data', 'pluginData', 'tmp', 'cache', 'places', 'logs', 'self'];
 
 describe('storage-local 整体登记一个提供者', () => {
   let home: string;
@@ -32,26 +31,28 @@ describe('storage-local 整体登记一个提供者', () => {
   });
 
   it('依赖方激活时就看得到每一个根；服务里只有这一家', async () => {
-    let seen: string[] = [];
+    const seen: string[] = [];
     await app.plugin(
       definePlugin({
         name: 'zz-storage-dependant',
         uses: { storage },
-        apply(caps) {
-          seen = caps.storage.use.listRoots().map(root => root.name);
+        async apply(caps) {
+          for (const root of STORAGE_ROOTS) {
+            if ((await caps.storage.use.stat(`${root}:/`)).isDirectory) seen.push(root);
+          }
         },
       }),
     );
-    await app.plugin(storageLocal, { roots: [] });
+    await app.plugin(storageLocal);
     await pluginsSettled(app);
     expect(app.plugins.getPlugin('zz-storage-dependant')?.state).toBe('active');
-    expect(seen.sort()).toEqual([...INTERNAL, 'workspace'].sort());
+    expect(seen).toEqual([...STORAGE_ROOTS]);
     expect(app.bind({ services }).services.use.inspect(storage)).toHaveLength(1);
   });
 
-  it('根名不认识：报「未知存储根」并列出已有的根', async () => {
-    await app.plugin(storageLocal, { roots: [] });
+  it('根名不认识：报「未知存储根」并列出存储根', async () => {
+    await app.plugin(storageLocal);
     const local = app.bind({ storage }).storage.use;
-    expect(() => local.stat('nope:/a')).toThrow(/^未知存储根：nope（已注册根：.*workspace.*）$/);
+    expect(() => local.stat('nope:/a')).toThrow(`未知存储根：nope（已注册根：${STORAGE_ROOTS.join(', ')}）`);
   });
 });

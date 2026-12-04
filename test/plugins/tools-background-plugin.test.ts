@@ -34,20 +34,9 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 
-/** 只有 pluginData 一个根的内存存储 */
+/** 内存存储：按完整的存储地址存 */
 function pluginDataStorage(files = new Map<string, string>()): StorageService {
   return {
-    listRoots: () => [
-      {
-        name: 'pluginData',
-        label: '插件数据',
-        kind: 'pluginData',
-        browsable: false,
-        readable: true,
-        writable: true,
-        deletable: true,
-      },
-    ],
     async readFile(uri: string) {
       const text = files.get(uri);
       if (text === undefined) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });

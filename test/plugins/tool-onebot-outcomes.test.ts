@@ -554,7 +554,7 @@ async function withAdapter(
   provideGateway(app);
   provideRooms(app);
   const host = app.bind({ provide, events });
-  host.provide.use(storage, { listRoots: () => [] } as never);
+  host.provide.use(storage, {} as never);
   host.provide.use(processService, {} as never);
   const call = toolRecorder(app);
   const inbound: IncomingMessage[] = [];

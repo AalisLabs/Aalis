@@ -75,24 +75,10 @@ describe('draw 动画（真浏览器 + 真 ffmpeg）', () => {
 
   beforeEach(async () => {
     base = mkdtempSync(join(tmpdir(), 'aalis-draw-anim-'));
-    mkdirSync(join(base, 'ws'), { recursive: true });
     mkdirSync(join(base, 'tmp'), { recursive: true });
     app = new App({ logLevel: 'error' });
     provideHostPaths(app, base);
-    await app.plugin(storageLocal, {
-      roots: [
-        {
-          name: 'ws',
-          path: join(base, 'ws'),
-          label: 'ws',
-          kind: 'workspace',
-          browsable: true,
-          readable: true,
-          writable: true,
-          deletable: true,
-        },
-      ],
-    });
+    await app.plugin(storageLocal);
     await app.plugin(processLocal);
     await pluginsSettled(app);
     files = app.bind({ storage }).storage.use;
@@ -142,7 +128,6 @@ describe('draw 动画（真浏览器 + 真 ffmpeg）', () => {
 describe('draw_animation 工具全流（真运行时：检查帧落盘）', () => {
   it('自转加沿路径、来回播放的动画：结果不带 warnings，check_frames 两张已落盘、GIF 可 stat', async () => {
     const base2 = mkdtempSync(join(tmpdir(), 'aalis-draw-tool-'));
-    mkdirSync(join(base2, 'ws'), { recursive: true });
     mkdirSync(join(base2, 'tmp'), { recursive: true });
     mkdirSync(join(base2, 'state'), { recursive: true });
     const app2 = new App({ logLevel: 'error' });

@@ -15,7 +15,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 // persist 模式的 token 存在 storage 里：storage 是必需依赖，它不在时本插件不起；起来时先读回持久化的 token（没有就写下这次
 // 生成的），再监听、写 access.txt，第一个请求起认的就是它。
-// 真 storage-local 多根（用户根 workspace 在前、内部根 data 在后，映射到数据目录的 state/），token 落在 data 根。
+// 真 storage-local，token 落在 data 根（数据目录的 state/）。
 // token 与 access.txt 是凭据：只给本机用户读（0600），已有的 token 文件读回后一并收紧。
 // ════════════════════════════════════════════════════════════
 
@@ -38,19 +38,7 @@ describe('webui-server 的 token 与访问凭据文件', () => {
     return /^Token: (.+)$/m.exec(readFileSync(accessFile(), 'utf-8'))?.[1];
   };
 
-  const storageLocal = () =>
-    app.plugin(storageLocalPlugin, {
-      roots: ['workspace'].map(name => ({
-        name,
-        path: join(base, name),
-        label: name,
-        kind: name,
-        browsable: true,
-        readable: true,
-        writable: true,
-        deletable: true,
-      })),
-    });
+  const storageLocal = () => app.plugin(storageLocalPlugin);
   const webui = () => app.plugin(webuiServerPlugin, { port, host: '127.0.0.1', autoOpen: false });
 
   /** `?token=` 一键登录的状态码：302 = token 被认，401 = 不认 */
@@ -78,7 +66,6 @@ describe('webui-server 的 token 与访问凭据文件', () => {
   beforeEach(async () => {
     base = mkdtempSync(join(tmpdir(), 'aalis-webui-token-'));
     mkdirSync(join(base, 'state'), { recursive: true });
-    mkdirSync(join(base, 'workspace'), { recursive: true });
     port = await freePort();
     app = new App({ logLevel: 'error' });
     provideEvents(app);
@@ -150,7 +137,6 @@ describe('webui-server 的 token 与访问凭据文件', () => {
     });
     const accessWrites: string[] = [];
     const fake = {
-      listRoots: () => [{ name: 'data', label: 'Data', kind: 'data', readable: true, writable: true }],
       async readFile(uri: string) {
         if (uri !== 'data:/webui/token') throw new Error(`ENOENT: ${uri}`);
         await readGate;

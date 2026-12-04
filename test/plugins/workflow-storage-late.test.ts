@@ -21,7 +21,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 //   第一次运行就用 {runs:[新], onceFired:{}} 覆盖文件——下次启动所有过期 once 全部重放。
 // - AI 工具经 tools 登记口挂上：提供者晚上线时登记先记下、上线后补挂；曾用 tools.current
 //   判在场，tools 晚于 workflow 上线时工具永不出现。
-// 真 storage-local 多根（workspace 在前、data 在后），运行历史落在 data 根。
+// 真 storage-local，运行历史落在 data 根（数据目录的 state/）。
 // ════════════════════════════════════════════════════════════
 
 const RUNS = 'workflow-runs.json';
@@ -32,27 +32,13 @@ describe('workflow：依赖晚于本插件上线或中途下线', () => {
   let base: string;
   let app: App;
 
-  const registerStorage = () =>
-    app.plugin(storageLocalPlugin, {
-      roots: [
-        {
-          name: 'workspace',
-          path: join(base, 'workspace'),
-          label: 'workspace',
-          kind: 'workspace',
-          browsable: true,
-          readable: true,
-          writable: true,
-          deletable: true,
-        },
-      ],
-    });
+  const registerStorage = () => app.plugin(storageLocalPlugin);
   const svcOf = (): WorkflowService => {
     const svc = app.bind({ services }).services.use.get(workflow);
     if (!svc) throw new Error('workflow 服务未注册');
     return svc;
   };
-  // data:/ 是内部根，按数据目录布局在 state/ 下
+  // data:/ 在数据目录的 state/ 下
   const runsFile = () => join(base, 'state', RUNS);
 
   /** 跑一次只含一个 tool 节点的手动工作流，等它执行完毕 */

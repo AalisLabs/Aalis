@@ -68,9 +68,6 @@ async function boot(url: string) {
   const host = app.bind({ provide, events });
   const files = new Map<string, Buffer>();
   host.provide.use(storage, {
-    listRoots: () => [
-      { name: 'data', label: 'data', kind: 'data', browsable: true, readable: true, writable: true, deletable: false },
-    ],
     async writeFile(uri: string, data: Uint8Array | string) {
       files.set(uri, Buffer.from(data));
     },

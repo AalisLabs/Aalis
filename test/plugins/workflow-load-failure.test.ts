@@ -184,7 +184,7 @@ describe('workflow：once 记录读不出时不安排 once', () => {
   /** webui-server 的真实登记表：经闸门调工作流页的动作，看回执 */
   let pages: PageHost;
 
-  // data 是 storage-local 的内部根，映射到数据目录的 state/
+  // data 根在数据目录的 state/ 下
   const runsPath = () => join(base, 'state', 'workflow-runs.json');
 
   const boot = async (enableTools = false): Promise<WorkflowService> => {
@@ -193,18 +193,7 @@ describe('workflow：once 记录读不出时不安排 once', () => {
     pages = pageHost();
     app.bind({ provide }).provide.use(webuiServer, pages.service);
     provideHostPaths(app, base);
-    await app.plugin(storageLocalPlugin, {
-      roots: ['workspace'].map(name => ({
-        name,
-        path: join(base, name),
-        label: name,
-        kind: name,
-        browsable: true,
-        readable: true,
-        writable: true,
-        deletable: true,
-      })),
-    });
+    await app.plugin(storageLocalPlugin);
     // tools 的必需依赖：会话设置的替身，各会话没有自己的值
     await app.plugin(sessionValuesPlugin({}));
     await app.plugin(toolsPlugin, {});

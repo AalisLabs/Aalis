@@ -89,7 +89,6 @@ async function setup(opts: SetupOptions = {}) {
   if (opts.files) {
     const files = opts.files;
     host.provide.use(storage, {
-      listRoots: () => [{ name: 'data', kind: 'data' }],
       readFileRange: async (uri: string) => {
         const data = files.get(uri);
         if (!data) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });

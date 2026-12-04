@@ -23,10 +23,11 @@ import {
   type LocalEntry,
   type LocalFiles,
   type LocalStat,
+  STORAGE_ROOTS,
   type StorageEntry,
   type StorageListResult,
   type StorageReadStreamResult,
-  type StorageRootInfo,
+  type StorageRoot,
   type StorageService,
   type StorageStat,
   type StorageUnwatch,
@@ -35,18 +36,7 @@ import {
   type StorageWriteOptions,
   storage,
 } from '@aalis/api-storage';
-import {
-  config,
-  definePlugin,
-  type Logger,
-  lifecycle,
-  logger,
-  optional,
-  provide,
-  type Services,
-  services,
-} from '@aalis/core';
-import { defineConfig, parseConfig } from '@aalis/schema-config';
+import { definePlugin, type Logger, lifecycle, logger, optional, provide, type Services, services } from '@aalis/core';
 import { TextError, textOf } from '@aalis/schema-i18n';
 import { t } from './texts.js';
 
@@ -55,8 +45,8 @@ const PLUGIN_NAME = '@aalis/plugin-storage-local';
 /**
  * 这个插件不是沙箱。它做四件事：
  *
- * 1. 给若干本机目录起稳定的名字：插件自己的数据在数据目录下的内部根里，文件工具用的根在 roots 数组里声明
- *    （缺省只有 workspace），让上层用 URI 表示文件，避免到处写宿主机绝对路径。
+ * 1. 给数据目录下的几个目录起稳定的名字（api-storage 的 STORAGE_ROOTS，位置见 {@link rootPaths}），让上层用 URI
+ *    表示文件，避免到处写宿主机绝对路径。
  * 2. 在每条 API 内对 `..` 穿越做规范化与校验，防止"workspace:/../../etc/passwd"
  *    这类逻辑越界 bug。
  * 3. 把所有读/写/删过一道 logger，作为统一审计点。
@@ -64,129 +54,39 @@ const PLUGIN_NAME = '@aalis/plugin-storage-local';
  * 5. 按触及凭据开本机文件视图（{@link LocalView}）：文件工具按真实路径读写，每次操作按凭据再核一次，改动交检查点。
  *
  * 它无法阻止子进程在拿到 cwd 之后访问 OS 用户可访问的任何文件——
- * 这种隔离只能靠 OS 用户权限或容器层。请按这个边界来理解和配置。
- *
- * 关于 browsable：仅是给"文件浏览器类 UI"的 hint。WebUI 没有文件浏览页，不读它；
- * 这些根供 agent 与工具按 URI 寻址。
- *
- * 当 agent 需要访问默认根之外的目录时：
- *   - 推荐：在 roots 里加一条具名根（如 share / project_x），路径限定到目标目录
- *   - 一刀切：在 roots 里加 { name: host, path: '/' }，agent 即可用 host:/绝对路径 访问
- *     宿主机任何位置（高危，启动时会有 WARN 日志）
+ * 这种隔离只能靠 OS 用户权限或容器层。
  */
 
 /**
- * 用户 roots 缺省时注册的根：只有文件工具的工作根，没写 path，指向默认工作区目录（host-paths 的 workspace）。插件自己的数据
- * 都在下面的内部路由根里
- */
-const DEFAULT_ROOTS: RootEntryConfig[] = [
-  {
-    name: 'workspace',
-    label: 'Workspace',
-    kind: 'workspace',
-    browsable: true,
-    readable: true,
-    writable: true,
-    deletable: true,
-  },
-  // 高危直通：取消注释或改 enabled 字段无意义——存在即注册。如需 host:/ 直通根，把下行加进 roots：
-  // { name: 'host', path: '/', label: '宿主机根', kind: 'host', browsable: false, readable: true, writable: false, deletable: false },
-];
-
-/** 插件读写、可删的内部根的权限位 */
-const PRIVATE = { browsable: false, readable: true, writable: true, deletable: true } as const;
-
-/**
- * 插件内置的内部路由根，不受用户 roots 影响，不在文件页出现。位置由本插件定，都在宿主给的数据目录下（state、tmp、cache、places、
- * self）；logs 是宿主自己的目录，位置取自 host-paths。在用户根之后注册；
- * 用户 roots 里与内部根同名的项被跳过并告警（内部根优先）。见计划书「插件数据约定」。
- * - data：插件状态（数据库、向量库、checkpoint、会话与附件……）。附件句柄里的根名 data 保留，映射到 state/，
- *   不改写历史。可删：/clear 的附件清理依赖它；删除面由各工具自身档位把关。
- * - pluginData：各插件的私有数据目录 state/plugins。
+ * 各根的位置都由本插件定，在宿主给的数据目录下；logs 是宿主自己的日志目录，取自 host-paths。见计划书「插件数据约定」。
+ * - data：插件状态（数据库、向量库、checkpoint、会话与附件……）。附件句柄里的根名 data 保留，映射到 state/，不改写历史。
+ * - pluginData：各插件的私有目录 state/plugins。
  * - tmp、cache：临时区与缓存；logs：runtime 写文件日志的目录，只读。
  * - places：聊天窗口的文件夹，各窗口在它下面各占一个目录；是给她干活的地方，改动照工作区记。
  * - self：存下来就会自己生效、owner 与她都会读改的内容（人设、技能等），各插件经 api-storage 的 content 在里面按目录名分开。
  *   原来按用途分开的人设卡、技能、编排定义三个根合成了这一个，self:/persona/../skills/x 仍在 self 根里：一个插件的路径
  *   拼接失误能碰到另一个插件的内容，这层隔离是有意放弃的。
+ * - workspace：默认工作区。
  */
-function internalRoots(paths: HostPaths): Array<RootEntryConfig & { path: string }> {
+function rootPaths(paths: HostPaths): Record<StorageRoot, string> {
   const state = join(paths.data, 'state');
-  return [
-    { name: 'data', path: state, label: '状态', kind: 'data', ...PRIVATE },
-    { name: 'pluginData', path: join(state, 'plugins'), label: '插件数据', kind: 'pluginData', ...PRIVATE },
-    { name: 'tmp', path: join(paths.data, 'tmp'), label: '临时文件', kind: 'tmp', ...PRIVATE },
-    { name: 'cache', path: join(paths.data, 'cache'), label: '缓存', kind: 'cache', ...PRIVATE },
-    { name: 'places', path: join(paths.data, 'places'), label: '聊天窗口', kind: 'places', ...PRIVATE },
-    {
-      name: 'logs',
-      path: paths.logs,
-      label: '日志',
-      kind: 'logs',
-      browsable: false,
-      readable: true,
-      writable: false,
-      deletable: false,
-    },
-    { name: 'self', path: join(paths.data, 'self'), label: '内容', kind: 'self', ...PRIVATE },
-  ];
+  return {
+    data: state,
+    pluginData: join(state, 'plugins'),
+    tmp: join(paths.data, 'tmp'),
+    cache: join(paths.data, 'cache'),
+    places: join(paths.data, 'places'),
+    logs: paths.logs,
+    self: join(paths.data, 'self'),
+    workspace: join(paths.data, 'workspace'),
+  };
 }
 
-const configSchema = defineConfig({
-  roots: {
-    type: 'array',
-    label: t('rootsLabel'),
-    description: t('rootsDescription'),
-    default: DEFAULT_ROOTS,
-    onInvalid: 'error',
-    items: {
-      name: {
-        type: 'string',
-        label: t('nameLabel'),
-        required: true,
-        onInvalid: 'error',
-        description: t('nameDescription'),
-      },
-      path: {
-        type: 'string',
-        label: t('pathLabel'),
-        onInvalid: 'error',
-        description: t('pathDescription'),
-      },
-      label: { type: 'string', label: t('labelLabel'), default: '' },
-      kind: {
-        type: 'string',
-        label: t('kindLabel'),
-        default: 'custom',
-        description: t('kindDescription'),
-      },
-      browsable: {
-        type: 'boolean',
-        label: t('browsableLabel'),
-        default: false,
-        onInvalid: 'error',
-        description: t('browsableDescription'),
-      },
-      readable: { type: 'boolean', label: t('readableLabel'), default: true, onInvalid: 'error' },
-      writable: { type: 'boolean', label: t('writableLabel'), default: false, onInvalid: 'error' },
-      deletable: { type: 'boolean', label: t('deletableLabel'), default: false, onInvalid: 'error' },
-    },
-  },
-});
-
-interface RootEntryConfig {
-  name: string;
-  /** 没写时指向默认工作区目录 */
-  path?: string;
-  label?: string;
-  kind?: string;
-  browsable?: boolean;
-  readable?: boolean;
-  writable?: boolean;
-  deletable?: boolean;
-}
-
-interface RootDefinition extends StorageRootInfo {
+/** 一个根：名字与目录的真实路径；只有 logs 不可写 */
+interface Root {
+  name: StorageRoot;
   realPath: string;
+  writable: boolean;
 }
 
 function isInside(parent: string, child: string): boolean {
@@ -293,12 +193,11 @@ async function ancestorIds(real: string): Promise<Set<string>> {
 }
 
 /**
- * 一个根的存储操作：真实权限由 StorageRootInfo 的 readable/writable/deletable 位携带，每个操作先核对。
- * 不单独登记：{@link LocalStorage} 按 URI 的根名分给它。
+ * 一个根的存储操作：不可写的根（logs）写、删一律拒。不单独登记：{@link LocalStorage} 按 URI 的根名分给它。
  */
 class ScopedStorageService implements StorageService {
   constructor(
-    private readonly root: RootDefinition,
+    private readonly root: Root,
     private readonly guard: HostFileGuard,
     private readonly logger: Logger,
     /** 本次激活的清理登记：watch 建的 fs 监听器归提供者所有，提供者关闭时一并关闭 */
@@ -332,13 +231,8 @@ class ScopedStorageService implements StorageService {
     this.logger.debug(msg);
   }
 
-  listRoots(): StorageRootInfo[] {
-    return [this.publicRoot()];
-  }
-
   async list(uri: string): Promise<StorageListResult> {
     const relPath = this.parseSelfUri(uri);
-    this.requirePermission('readable');
     const abs = await this.resolveExisting(relPath);
     const s = await stat(abs);
     if (!s.isDirectory()) throw new TextError(t('notDirectory'));
@@ -372,7 +266,6 @@ class ScopedStorageService implements StorageService {
     });
 
     return {
-      root: this.publicRoot(),
       path: normalizeRelPath(relPath),
       entries: result,
     };
@@ -380,7 +273,6 @@ class ScopedStorageService implements StorageService {
 
   async stat(uri: string): Promise<StorageStat> {
     const relPath = this.parseSelfUri(uri);
-    this.requirePermission('readable');
     const abs = await this.resolveExisting(relPath);
     const dispUri = toUri(this.root.name, relPath);
     this.debugSampled(`stat:${dispUri}`, `storage.stat ${dispUri}`);
@@ -389,7 +281,6 @@ class ScopedStorageService implements StorageService {
 
   async readFile(uri: string, encoding?: BufferEncoding): Promise<string | Buffer> {
     const relPath = this.parseSelfUri(uri);
-    this.requirePermission('readable');
     const abs = await this.resolveExisting(relPath);
     await this.guard.check(abs, 'read');
     const s = await stat(abs);
@@ -402,7 +293,6 @@ class ScopedStorageService implements StorageService {
   /** 字节区间读取（[start, end) 半开）——大文件窗口化访问，绝不整文件载入 */
   async readFileRange(uri: string, start: number, end: number): Promise<Buffer> {
     const relPath = this.parseSelfUri(uri);
-    this.requirePermission('readable');
     const abs = await this.resolveExisting(relPath);
     await this.guard.check(abs, 'read');
     const s = await stat(abs);
@@ -422,7 +312,6 @@ class ScopedStorageService implements StorageService {
 
   async createReadStream(uri: string): Promise<StorageReadStreamResult> {
     const relPath = this.parseSelfUri(uri);
-    this.requirePermission('readable');
     const abs = await this.resolveExisting(relPath);
     await this.guard.check(abs, 'read');
     const fileStat = await this.statFromAbs(abs, relPath);
@@ -433,7 +322,7 @@ class ScopedStorageService implements StorageService {
 
   async writeFile(uri: string, data: string | Buffer, options?: StorageWriteOptions): Promise<void> {
     const relPath = this.parseSelfUri(uri);
-    this.requirePermission('writable');
+    this.requireWritable();
     if (!relPath) throw new TextError(t('overwriteRoot'));
     const abs = await this.resolveForWrite(relPath);
     await this.guard.check(abs, 'write');
@@ -454,7 +343,7 @@ class ScopedStorageService implements StorageService {
       throw new TextError(t('badFileName'));
     }
     const relPath = this.parseSelfUri(uri);
-    this.requirePermission('writable');
+    this.requireWritable();
     if (!relPath) throw new TextError(t('renameRoot'));
     const abs = await this.resolveExisting(relPath);
     const newRel = normalizeRelPath(`${dirname(relPath) === '.' ? '' : dirname(relPath)}/${newName}`);
@@ -480,7 +369,7 @@ class ScopedStorageService implements StorageService {
   async move(fromUri: string, targetUri: string): Promise<string> {
     const fromRel = this.parseSelfUri(fromUri);
     const toRel = this.parseSelfUri(targetUri); // 跨根 → root 不匹配抛错
-    this.requirePermission('writable');
+    this.requireWritable();
     if (!fromRel) throw new TextError(t('moveRoot'));
     if (!toRel) throw new TextError(t('targetRoot'));
     const absFrom = await this.resolveExisting(fromRel);
@@ -505,7 +394,7 @@ class ScopedStorageService implements StorageService {
    */
   async mkdir(uri: string): Promise<string> {
     const relPath = this.parseSelfUri(uri);
-    this.requirePermission('writable');
+    this.requireWritable();
     if (!relPath) throw new TextError(t('rootExists'));
     const abs = await this.resolveForWrite(relPath);
     await this.guard.check(abs, 'write');
@@ -516,7 +405,7 @@ class ScopedStorageService implements StorageService {
 
   async delete(uri: string): Promise<void> {
     const relPath = this.parseSelfUri(uri);
-    this.requirePermission('deletable');
+    this.requireWritable();
     if (!relPath) throw new TextError(t('deleteRoot'));
     const abs = await this.resolveExisting(relPath);
     // `sub/..` 这类解析回根本身的路径同样是删根——上面的字面空路径守卫挡不住
@@ -529,8 +418,7 @@ class ScopedStorageService implements StorageService {
 
   async resolveLocalPath(uri: string, access: 'read' | 'write' | 'delete' = 'read'): Promise<string> {
     const relPath = this.parseSelfUri(uri);
-    const permission = access === 'delete' ? 'deletable' : access === 'write' ? 'writable' : 'readable';
-    this.requirePermission(permission);
+    if (access !== 'read') this.requireWritable();
     const abs = access === 'write' ? await this.resolveForWrite(relPath) : await this.resolveExisting(relPath);
     // 以写、删的方式交出目录时连子树一起查。以读的方式交出目录（命令的工作目录等）不查子树：拿到目录的工具
     // 本来就能按绝对路径读任何文件，挡它们靠沙箱的拒读清单，在这里拒只会让数据目录的上级目录用不了
@@ -548,7 +436,6 @@ class ScopedStorageService implements StorageService {
    */
   watch(uri: string, listener: StorageWatchListener): StorageUnwatch {
     const relPath = this.parseSelfUri(uri);
-    this.requirePermission('readable');
     const absBase = resolve(this.root.realPath, normalizeRelPath(relPath));
     if (!isInside(this.root.realPath, absBase)) {
       throw new TextError(t('badPath'));
@@ -649,10 +536,8 @@ class ScopedStorageService implements StorageService {
     return relPath;
   }
 
-  private requirePermission(permission: 'readable' | 'writable' | 'deletable'): void {
-    if (!this.root[permission]) {
-      throw new TextError(t('notAllowed', { name: this.root.name, permission }));
-    }
+  private requireWritable(): void {
+    if (!this.root.writable) throw new TextError(t('readOnly', { name: this.root.name }));
   }
 
   private async resolveExisting(relPath: string): Promise<string> {
@@ -708,11 +593,6 @@ class ScopedStorageService implements StorageService {
       birthtime: s.birthtime.toISOString(),
       ext: s.isDirectory() ? '' : extname(abs).toLowerCase(),
     };
-  }
-
-  private publicRoot(): StorageRootInfo {
-    const { realPath: _realPath, ...info } = this.root;
-    return info;
   }
 }
 
@@ -921,18 +801,10 @@ class LocalStorage implements StorageService {
   private route(uri: string): ScopedStorageService {
     const { root } = parseUri(uri);
     const scoped = this.roots.get(root);
-    if (!scoped) {
-      const names = [...this.roots.keys()];
-      throw new TextError(
-        names.length > 0 ? t('unknownRoot', { root, roots: names.join(', ') }) : t('unknownRootNone', { root }),
-      );
-    }
+    if (!scoped) throw new TextError(t('unknownRoot', { root, roots: STORAGE_ROOTS.join(', ') }));
     return scoped;
   }
 
-  listRoots(): StorageRootInfo[] {
-    return [...this.roots.values()].flatMap(scoped => scoped.listRoots());
-  }
   list(uri: string) {
     return this.route(uri).list(uri);
   }
@@ -976,158 +848,46 @@ class LocalStorage implements StorageService {
   }
 }
 
-async function createRoot(
-  dataDir: string,
-  name: string,
-  label: string,
-  kind: string,
-  rootPath: string,
-  options: Omit<StorageRootInfo, 'name' | 'label' | 'kind'>,
-): Promise<RootDefinition> {
-  // 相对路径按数据目录解析：进程的 cwd 不带语义
-  const abs = resolve(dataDir, rootPath);
-  // path 已是文件系统根（'/'）等存在的目录时不需要创建；其它情况 mkdir -p
-  if (rootPath !== '/') {
-    await mkdir(abs, { recursive: true });
+/** 建各根的目录、取真实路径；建不出来的抛错，存储随之不登记 */
+async function openRoots(paths: HostPaths, logger: Logger): Promise<Root[]> {
+  const dirs = rootPaths(paths);
+  const roots: Root[] = [];
+  for (const name of STORAGE_ROOTS) {
+    await mkdir(dirs[name], { recursive: true });
+    const root: Root = { name, realPath: await realpath(dirs[name]), writable: name !== 'logs' };
+    logger.info(`root ${name}:/ -> ${root.realPath}${root.writable ? '' : '（只读）'}`);
+    roots.push(root);
   }
-  return {
-    name,
-    label,
-    kind,
-    realPath: await realpath(abs),
-    ...options,
-  };
+  return roots;
 }
 
-const ROOT_NAME_RE = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
-
-/** 按一条根配置建目录、解析真实路径并打注册日志；失败时告警并返回 undefined */
-async function openRoot(
-  dataDir: string,
-  item: RootEntryConfig & { path: string },
-  logger: Logger,
-): Promise<RootDefinition | undefined> {
-  const { name } = item;
-  try {
-    const root = await createRoot(dataDir, name, item.label || name, item.kind || 'custom', item.path, {
-      browsable: item.browsable === true,
-      readable: item.readable !== false,
-      writable: item.writable === true,
-      deletable: item.deletable === true,
-    });
-    // 按路径**深度**判定，不按字符串长度：`/x` 只是个普通目录却因为长度 2 被误报，
-    // 而 `/etc`（长度 4）这种真该提醒的反而漏报。深度 ≤ 1 才是「根或根下一层」。
-    // 这只影响日志级别与提示文案，不参与任何 grant/deny —— 能访问什么由 realPath
-    // 加根的 read/write/delete 位决定，与本判断无关。
-    const depth = root.realPath.split('/').filter(Boolean).length;
-    const isHostScope = depth <= 1;
-    const log = isHostScope ? logger.warn.bind(logger) : logger.info.bind(logger);
-    log(
-      `root ${name}:/ -> ${root.realPath}` +
-        ` (browsable=${root.browsable} read=${root.readable} write=${root.writable} delete=${root.deletable})` +
-        (isHostScope ? '  注意：该根接近/等于文件系统根，agent 通过此根可访问宿主机大量文件' : ''),
-    );
-    return root;
-  } catch {
-    logger.warn(`root ${name} 注册失败，请检查 path 与目录权限`);
-    return undefined;
-  }
-}
-
-/**
- * 从已校验的 roots 构造用户根；空数组时注册默认的 workspace 根。没写 path 的项指向默认工作区目录。与内部根同名的项跳过并
- * 告警，告警里写明配置的路径与内部根实际指向的位置：升级前把 data、tmp 等根指到别处的配置，那里的数据要搬过去。
- */
-async function buildRoots(
-  paths: HostPaths,
-  parsedRoots: RootEntryConfig[],
-  internal: ReadonlyMap<string, string>,
-  logger: Logger,
-): Promise<RootDefinition[]> {
-  let entries = parsedRoots.slice();
-  if (entries.length === 0) {
-    logger.warn('storage roots 配置为空，将注册默认根 workspace');
-    entries = DEFAULT_ROOTS.slice();
-  }
-
-  const out: RootDefinition[] = [];
-  const seen = new Set<string>();
-  for (const item of entries) {
-    const name = item.name.trim();
-    const path = item.path?.trim() || join(paths.data, 'workspace');
-    if (!name) {
-      logger.warn('roots 跳过无效项：name 为空');
-      continue;
-    }
-    if (!ROOT_NAME_RE.test(name)) {
-      logger.warn('roots 跳过非法根名（仅允许字母/数字/下划线/连字符，且需以字母开头）');
-      continue;
-    }
-    const internalPath = internal.get(name);
-    if (internalPath !== undefined) {
-      logger.warn(
-        `roots 跳过 ${name}（配置的 path：${path}）：与插件内部根同名，${name}:/ 指向 ${internalPath}；` +
-          '配置里的这一项可以删掉，原来放在别处的数据要搬到这里',
-      );
-      continue;
-    }
-    if (seen.has(name)) {
-      logger.warn(`roots 跳过重复根名 ${name}`);
-      continue;
-    }
-    seen.add(name);
-    const root = await openRoot(paths.data, { ...item, name, path }, logger);
-    if (root) out.push(root);
-  }
-  return out;
-}
-
-const uses = { provide, services, logger, lifecycle, config, paths: hostPaths, doctor: optional(doctor) };
+const uses = { provide, services, logger, lifecycle, paths: hostPaths, doctor: optional(doctor) };
 
 export default definePlugin({
   name: PLUGIN_NAME,
   displayName: t('displayName'),
   subsystem: 'storage',
-  configSchema,
   uses,
   async apply(caps) {
     const logger = caps.logger.use.child('storage');
-    const cfg = parseConfig(configSchema, caps.config.use, logger);
     const paths = caps.paths.use;
     const guard = new HostFileGuard({ secrets: paths.secrets, config: paths.config });
-    const internal = internalRoots(paths);
-    const roots = await buildRoots(paths, cfg.roots, new Map(internal.map(r => [r.name, r.path])), logger);
-    // 插件自己的数据都在内部根里；用户根一个都没有时只是缺了文件工具的工作根，照常提供存储
-    if (roots.length === 0) logger.warn('没有可用的用户根（文件工具的工作根），请检查 roots 配置');
-    for (const item of internal) {
-      const root = await openRoot(paths.data, item, logger);
-      if (root) roots.push(root);
-    }
+    const roots = await openRoots(paths, logger);
 
     // 全部根就绪之后整体登记一个提供者，根在它内部路由：依赖方激活时就看得到每一个根
     const scoped = new Map<string, ScopedStorageService>();
     for (const root of roots) {
-      if (!root.readable && !root.writable && !root.deletable) {
-        logger.warn(`root ${root.name} 没有任何权限位，跳过注册`);
-        continue;
-      }
       scoped.set(root.name, new ScopedStorageService(root, guard, logger, caps.lifecycle.use.onDispose));
     }
     caps.provide.use(storage, new LocalStorage(scoped, guard, logger, caps.services.use), { label: t('provideLabel') });
 
-    // 诊断检查项：探测每个 writable root 是否真的可写。
-    // 由 storage 插件按全部根（含内部根）上报，而非 doctor 硬编码 fs.data：
-    // 按根上报才能反映用户自定义根（如 host:/、project_x）的真实状态。
+    // 诊断检查项：可写的各根真的写得进去，按根各报一项
     caps.doctor.use.registerCheck({
       id: 'storage.roots',
       category: 'filesystem',
       async run() {
-        const targets = roots.filter(r => r.writable);
-        if (targets.length === 0) {
-          return { id: 'storage.roots', category: 'filesystem', level: 'warn', message: t('noWritableRoots') };
-        }
         const results: CheckResult[] = [];
-        for (const root of targets) {
+        for (const root of roots.filter(r => r.writable)) {
           results.push(await probeRootWritable(root.name, root.realPath));
         }
         return results;

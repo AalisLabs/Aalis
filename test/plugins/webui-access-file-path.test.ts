@@ -1,6 +1,6 @@
 import type { Logger } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
-import { type StorageRootInfo, type StorageService, storage } from '../../packages/api-storage/src/index.js';
+import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
@@ -27,21 +27,9 @@ function makeFakeStorage(
 ): StorageService & { written: Set<string>; writing: Set<string> } {
   const written = new Set<string>();
   const writing = new Set<string>();
-  const roots: StorageRootInfo[] = [
-    {
-      name: 'data',
-      label: 'Data',
-      kind: 'data',
-      browsable: false,
-      readable: true,
-      writable: true,
-      deletable: true,
-    } as unknown as StorageRootInfo,
-  ];
   const svc = {
     written,
     writing,
-    listRoots: () => roots,
     async writeFile(uri: string) {
       // 真实 storage 写盘要跨若干次事件循环才落地。这里必须同样推迟：写入若在调用时
       // 同步完成，就复现不出「解析绝对路径时文件还不存在」这个前提，测试会恒绿。

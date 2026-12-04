@@ -18,17 +18,6 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 // 回复的结构化解析（agent:reply:before）同样按这一轮的会话取。会话的设置由会话设置的替身给。
 // ════════════════════════════════════════════════════════════
 
-const root = (name: string, path: string) => ({
-  name,
-  path,
-  label: name,
-  kind: name,
-  browsable: true,
-  readable: true,
-  writable: true,
-  deletable: true,
-});
-
 /** 带结构化输出的卡，clientSide 为卡上的「客户端渲染 JSON」 */
 const formatCard = (name: string, clientSide?: boolean): string =>
   [
@@ -55,7 +44,6 @@ afterEach(async () => {
 async function boot(sessions: Record<string, Record<string, unknown>>) {
   base = mkdtempSync(join(tmpdir(), 'aalis-persona-fields-'));
   const dir = join(base, 'self', 'persona');
-  mkdirSync(join(base, 'workspace'), { recursive: true });
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'default.yaml'), formatCard('主卡'));
   writeFileSync(join(dir, 'client.yaml'), formatCard('客户端卡', true));
@@ -64,7 +52,7 @@ async function boot(sessions: Record<string, Record<string, unknown>>) {
   await Promise.all([
     ...HUB_PLUGINS.map(definition => app!.plugin(definition)),
     app.plugin(sessionValuesPlugin(sessions)),
-    app.plugin(storageLocal, { roots: [root('workspace', join(base, 'workspace'))] }),
+    app.plugin(storageLocal),
   ]);
   // 存储已发布再登记 persona：它激活完各张卡都已载入
   await app.plugin(personaPlugin, { timeInjection: false });

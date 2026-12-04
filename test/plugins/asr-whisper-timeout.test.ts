@@ -33,7 +33,6 @@ function makeApp(calls: Call[]) {
     readExternalFile: async () => new Uint8Array(),
   } as never);
   host.provide.use(storage, {
-    listRoots: () => [{ name: 'tmp', readable: true, writable: true, deletable: true }],
     writeFile: async () => {},
     readFile: async () => {
       throw new Error('无 txt 产物，回退 stdout');

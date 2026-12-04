@@ -4,7 +4,6 @@ import { contributions } from '../../packages/api-contributions/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import {
   type StorageEntry,
-  type StorageRootInfo,
   type StorageService,
   type StorageStat,
   storage,
@@ -43,15 +42,6 @@ interface MemoryStorage extends StorageService {
  */
 function createMemoryStorage(): MemoryStorage {
   const files = new Map<string, string>();
-  const root: StorageRootInfo = {
-    name: 'self',
-    label: 'self(内存)',
-    kind: 'self',
-    browsable: true,
-    readable: true,
-    writable: true,
-    deletable: true,
-  };
   const byteLen = (s: string): number => new TextEncoder().encode(s).length;
   const dirPrefix = (uri: string): string => (uri.endsWith('/') ? uri : `${uri}/`);
   const pathOf = (uri: string): string => uri.slice(uri.indexOf(':/') + 1);
@@ -71,7 +61,6 @@ function createMemoryStorage(): MemoryStorage {
     seed(uri, content) {
       files.set(uri, content);
     },
-    listRoots: () => [root],
     async list(uri) {
       const prefix = dirPrefix(uri);
       const seen = new Map<string, StorageEntry>();
@@ -94,7 +83,7 @@ function createMemoryStorage(): MemoryStorage {
       }
       // 与真实实现一致：不存在的目录抛错（safeListFiles / rescan 各自吞掉）
       if (seen.size === 0) throw new Error(`ENOENT: ${uri}`);
-      return { root, path: pathOf(uri), entries: [...seen.values()] };
+      return { path: pathOf(uri), entries: [...seen.values()] };
     },
     async stat(uri) {
       const content = files.get(uri);

@@ -76,7 +76,7 @@ describe('plugin-adapter-onebot：请求事件的系统通知', () => {
     provideGateway(app);
     provideRooms(app);
     const host = app.bind({ provide, events });
-    host.provide.use(storage, { listRoots: () => [] } as never);
+    host.provide.use(storage, {} as never);
     host.provide.use(processService, {} as never);
     const inbound: IncomingMessage[] = [];
     host.events.use.on('inbound:message', (m: IncomingMessage) => {

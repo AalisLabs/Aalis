@@ -299,19 +299,7 @@ describe('checkpoint 用 agent 的回合 id', () => {
       },
       async app => {
         provideHostPaths(app, base);
-        await app.plugin(storageLocalPlugin, {
-          roots: [
-            {
-              name: 'ws',
-              path: ws,
-              kind: 'workspace',
-              browsable: true,
-              readable: true,
-              writable: true,
-              deletable: true,
-            },
-          ],
-        });
+        await app.plugin(storageLocalPlugin);
         await app.plugin(checkpointPlugin, { rootDir: 'data:/checkpoints', coverage: 'all', keepSessions: 0 });
       },
     );

@@ -61,8 +61,7 @@
       "optional": [
         "authority",
         "media",
-        "session-manager",
-        "storage"
+        "session-manager"
       ],
       "provides": [
         "message-archive"

@@ -114,7 +114,7 @@ async function boot(protocol: 'v11' | 'v12') {
   provideGateway(app);
   provideRooms(app);
   const host = app.bind({ provide, events });
-  host.provide.use(storage, { listRoots: () => [] } as never);
+  host.provide.use(storage, {} as never);
   host.provide.use(processService, {} as never);
   await app.plugins.register(memoryInMemoryPlugin, {});
   await registerNetwork(app);

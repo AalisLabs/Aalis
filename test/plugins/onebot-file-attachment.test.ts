@@ -155,19 +155,10 @@ async function until(cond: () => boolean, ms = 8000): Promise<void> {
 }
 
 /**
- * 内存 storage：data 根可写（出站附件落盘用），aalis 根只读（占位的配置文件所在）；别的根抛 storage-local 的「未知存储根」
+ * 内存 storage：只认 data（出站附件落盘用）与 aalis（占位的配置文件所在）两个根；别的根抛 storage-local 的「未知存储根」
  * （它的字典里同一句，TextError）。reads 记整份读取的在途数与峰值，每次读等 delayMs
  */
 function memStorage(files: Map<string, Buffer>, reads: { delayMs: number; inFlight: number; peak: number }) {
-  const root = (name: string, writable: boolean) => ({
-    name,
-    label: name,
-    kind: name,
-    browsable: true,
-    readable: true,
-    writable,
-    deletable: false,
-  });
   const get = (uri: string) => {
     const name = uri.slice(0, uri.indexOf(':/'));
     if (name !== 'data' && name !== 'aalis') {
@@ -178,7 +169,6 @@ function memStorage(files: Map<string, Buffer>, reads: { delayMs: number; inFlig
     return f;
   };
   return {
-    listRoots: () => [root('data', true), root('aalis', false)],
     async stat(uri: string) {
       return { size: get(uri).byteLength, isDirectory: false };
     },

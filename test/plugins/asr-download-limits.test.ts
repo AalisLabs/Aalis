@@ -89,9 +89,6 @@ async function bootAsr(plugin: PluginDefinition, config: Record<string, unknown>
     },
   } as never);
   host.provide.use(storage, {
-    listRoots: () => [
-      { name: 'tmp', label: 'tmp', kind: 'tmp', browsable: false, readable: true, writable: true, deletable: true },
-    ],
     writeFile: async () => {
       probe.downstream++;
     },

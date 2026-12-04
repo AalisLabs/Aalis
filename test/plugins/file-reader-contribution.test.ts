@@ -12,7 +12,6 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import {
   type StorageEntry,
   type StorageListResult,
-  type StorageRootInfo,
   type StorageService,
   type StorageStat,
   storage,
@@ -55,17 +54,6 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 const FIXED_TIME = '2026-01-01T00:00:00.000Z';
 
-const PLUGIN_DATA_ROOT: StorageRootInfo = {
-  name: 'pluginData',
-  label: '插件数据',
-  kind: 'pluginData',
-  browsable: false,
-  readable: true,
-  writable: true,
-  deletable: true,
-};
-/** 适配器落盘入站附件的根（QQ 发来的文件在这里） */
-const DATA_ROOT: StorageRootInfo = { ...PLUGIN_DATA_ROOT, name: 'data', label: '数据', kind: 'data' };
 /** 网络服务的配置：关掉只放行公网地址，只为连本机的上游桩 */
 const LOCAL_UPSTREAM = { policy: { blockPrivate: false } };
 
@@ -98,7 +86,6 @@ function createMemoryStorage(): StorageService & { reads: string[] } {
 
   return {
     reads,
-    listRoots: () => [PLUGIN_DATA_ROOT, DATA_ROOT],
     async list(uri: string): Promise<StorageListResult> {
       const prefix = `${uri}/`;
       const seen = new Map<string, StorageEntry>();
@@ -110,7 +97,7 @@ function createMemoryStorage(): StorageService & { reads: string[] } {
         if (!seen.has(childUri)) seen.set(childUri, makeEntry(childUri, slash !== -1, slash === -1 ? buf.length : 0));
       }
       if (seen.size === 0) throw new Error(`目录不存在: ${uri}`);
-      return { root: PLUGIN_DATA_ROOT, path: relPath(uri), entries: [...seen.values()] };
+      return { path: relPath(uri), entries: [...seen.values()] };
     },
     async stat(uri: string): Promise<StorageStat> {
       const buf = files.get(uri);

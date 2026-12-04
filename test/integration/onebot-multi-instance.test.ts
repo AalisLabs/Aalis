@@ -78,7 +78,7 @@ async function world(accounts: { a: Account[]; b: Account[] }) {
   await registerHubs(app);
   provideGateway(app);
   const host = app.bind({ provide, events, platform, sessionManager });
-  host.provide.use(storage, { listRoots: () => [] } as never);
+  host.provide.use(storage, {} as never);
   host.provide.use(processService, {} as never);
   host.provide.use(memory, fakeMemory(Object.fromEntries(ROOMS.map(id => [id, storedRoom(id)]))) as never);
   const handlers = new Map<string, RegisteredTool['handler']>();

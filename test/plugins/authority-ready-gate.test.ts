@@ -5,7 +5,7 @@ import { setImmediate } from 'node:timers';
 import { definePlugin, type Logger, LogHub, optional, provide } from '@aalis/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authority } from '../../packages/api-authority/src/index.js';
-import { type StorageRootInfo, type StorageService, storage } from '../../packages/api-storage/src/index.js';
+import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { type ToolService, tools } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
@@ -27,16 +27,6 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 一等它就让出宏任务、把所有异步收尾都等掉，这条回归会被静默掩盖。
 // ════════════════════════════════════════════════════════════
 
-const ROOT: StorageRootInfo = {
-  name: 'data',
-  label: 'data',
-  kind: 'data',
-  browsable: true,
-  readable: true,
-  writable: true,
-  deletable: true,
-};
-
 let dir = '';
 const hosts: PageHost[] = [];
 
@@ -54,7 +44,6 @@ const removeUser = (pages: PageHost, userId: string) => act(pages, 'deleteUser',
 function fsStorage(): StorageService {
   const toPath = (uri: string): string => join(dir, basename(uri));
   return {
-    listRoots: () => [ROOT],
     readFile: (uri: string) => readFile(toPath(uri), 'utf-8'),
     writeFile: (uri: string, data: string) => writeFile(toPath(uri), data),
   } as unknown as StorageService;
@@ -312,7 +301,6 @@ function heldStore(text: string | undefined) {
   const gate = deferred();
   const reading = deferred();
   const service = {
-    listRoots: () => [ROOT],
     readFile: async (uri: string) => {
       reading.resolve();
       await gate.promise;
@@ -347,7 +335,6 @@ async function bootReading() {
   });
   let writes = 0;
   host.provide.use(storage, {
-    listRoots: () => [ROOT],
     readFile: async (uri: string) => {
       markReading();
       await gate;

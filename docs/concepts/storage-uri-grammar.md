@@ -14,7 +14,9 @@ Aalis 里所有「文件」都不用宿主机绝对路径表示，而是用一�
 
 `<root>` 是一个**命名根**（named root）：存储后端给宿主机某个目录起一个稳定的名字，
 上层只认这个名字，不知道也无需知道它落在磁盘哪里。配置、工具调用、消息附件因此不必
-硬编码 `/Users/xxx/...`，跨机器、跨部署也不会失效。
+硬编码 `/Users/xxx/...`，跨机器、跨部署也不会失效。根名是契约里的固定集合 `STORAGE_ROOTS`
+（data、pluginData、tmp、cache、places、logs、self、workspace），每个存储后端都要提供，各根的语义见
+[storage 服务](../services/storage.md)。
 
 作为插件作者，你会在三处场景遇到它：
 
@@ -41,12 +43,9 @@ checkpoint …）都复用它们。自行重写一份正则，迟早与它们漂
 const STORAGE_URI_RE = /^[a-zA-Z][a-zA-Z0-9_-]*:\//;
 ```
 
-- 根名（scheme）**以字母开头**，后接字母/数字/下划线/连字符。配置路径（`toStorageUri`）把 `X:/…` 这种单字母形态判为 Windows 盘符绝对路径并拒绝，所以单字母根名不可达——给根起名至少用两个字符。
+- 根名（scheme）**以字母开头**，后接字母/数字/下划线/连字符。配置路径（`toStorageUri`）把 `X:/…` 这种单字母形态判为 Windows 盘符绝对路径并拒绝。
 - 紧跟 `:/`（冒号 + 斜杠）——这一点是整套歧义消解的关键（见下文 data 根）。
 - `:/` 之后是根内相对路径。前导斜杠会被各后端归一掉（`plugin-storage-local` 的 `normalizeRelPath`，`index.ts`）。
-
-后端对根名的合法性还有一道更严的校验（`plugin-storage-local` 的 `ROOT_NAME_RE`，`index.ts`，
-等价于 `/^[a-zA-Z][a-zA-Z0-9_-]*$/`），非法根名会被跳过并打 warn。
 
 ### 2. 保留 scheme：`http` / `https` / `file` 不是 storage URI
 
@@ -66,7 +65,7 @@ const RESERVED_URI_SCHEMES = new Set(['http', 'https', 'file']);
 
 ### 3. `data:/` 与标准 data-URI（易混淆的一处）
 
-存储根名 `data`（`plugin-storage-local` 的内部根之一，对应数据目录的 `state/`，见 `index.ts`）和
+存储根名 `data`（插件状态，参考实现映射到数据目录的 `state/`）和
 浏览器/WebUI 上传常见的 base64 **data-URI** 前缀冲突。文法靠 `:/` 天然区分二者：
 
 | 字符串 | 形态 | 是 storage URI？ |
@@ -107,19 +106,17 @@ if (isStorageUri(data)) {
 `index.ts`。`http://`、`https://` 开头的是网址，协议名按 URL 规范不分大小写（`HTTPS://…` 也是）。分流时与
 `isStorageUri` 配对用，不各写 `startsWith('http://')`：只认小写的写法会把大写协议名的网址当成别的形态。
 
-### `parseUriRoot(uri: string): string` — 取根名
+### `storageRootOf(value: string): StorageRoot | undefined` — 取根名
 
-`index.ts`。`data:/images/x.jpg` → `'data'`。**非 `<根名>:/...` 形态会抛错**
-（按 `:/` 的位置判定，`idx <= 0` 即非法）。
+`index.ts`。是存储地址、且根名在 `STORAGE_ROOTS` 里时回根名，否则回 `undefined`，不抛错。用来判一个字符串能不能当存储地址：
+形似存储地址、根名不在表里的（如预处理换上的私有引用）得 `undefined`。
 
 ```ts
-import { parseUriRoot } from '@aalis/api-storage';
-parseUriRoot('workspace:/a/b.txt'); // 'workspace'
-parseUriRoot('not-a-uri');          // throws: 存储 URI 不合法
+import { storageRootOf } from '@aalis/api-storage';
+storageRootOf('workspace:/a/b.txt'); // 'workspace'
+storageRootOf('zz:/a');              // undefined（不是存储根）
+storageRootOf('not-a-uri');          // undefined
 ```
-
-> 取根名后想拿到根内相对路径，用 `uri.slice(root.length + 2)`（跳过 `root` + `:/`），
-> 见 `plugin-media/src/service.ts`。
 
 ### `toStorageUri(input, fallbackRoot = 'data'): string` — 归一
 
@@ -142,8 +139,7 @@ toStorageUri('persona', 'data');    // 'data:/persona'
 ```
 
 输入还会先 `trim()` 并剥掉前导 `./`。本机路径直接报配置错误：若按首段当根名，首段与某个根同名时（如 `/data/x`）会悄悄落到那个根里，
-不同名时只会撞上「未知存储根」。要用存储根以外的目录，先在本地存储插件的 `roots` 里加一个指向它的根，并打开它的「允许写」
-（数据库、索引等要写入）；这个根文件工具也能访问。
+不同名时只会撞上「未知存储根」。存储根是固定的几个，数据库、索引等的位置只能写成其中某个根里的路径，通常在 data 根下。
 真实用法：`plugin-memory-sqlite/src/index.ts` 的 `toUri`（非空走 `toStorageUri(s)`，留空按实例派生 `data:/aalis.db` / `data:/aalis-<后缀>.db`）。
 
 > **单段裸名归一的设计动机**（`index.ts`）：如果把单段裸名当**根名**处理（→ `name:/`），
@@ -160,8 +156,7 @@ await storage.use.readFile('workspace:/a.txt');        // 落到 workspace 根
 ```
 
 URI 即标识 + 路由 key，调用方无需关心根落在磁盘哪里。根名不认识时抛
-「未知存储根：X（已注册根：...）」；根的权限位不允许这次操作（如只读根上的写）时抛
-「存储根 X 不允许该操作 (writable)」一类的错误（`plugin-storage-local/src/index.ts`）。业务层恒定义 `resolveLocalPath` / `readFileRange` / `watch`，
+「未知存储根：X（已注册根：...）」；在只读的 logs 根上写、删时抛「存储根 logs 只读」（`plugin-storage-local/src/index.ts`）。业务层恒定义 `resolveLocalPath` / `readFileRange` / `watch`，
 提供者不支持时由调用本身抛错。插件自己的私有数据经 `caps.storage.use.own` 读写：它是 `pluginData:/<目录名>/` 上的视图（目录名的规则见 [api-storage](../api/api-storage.md)），
 路径参数相对这个目录，见 [storage 服务](../services/storage.md)。
 
@@ -179,14 +174,13 @@ caps.provide.use(storage, new LocalStorage(scoped), { label: '本地存储' });
 
 URI → 根的路由在提供者内部完成。后端只要：
 
-- `listRoots()` 返回自己提供的全部根（含权限位）。
-- 每个数据方法收到 URI 后按根名分给对应的根，再 parse 出相对路径并校验（参考实现每个根的 `parseSelfUri`，`index.ts`）；根名不认识时抛「未知存储根」并列出已有的根。
+- 提供 `STORAGE_ROOTS` 里的每一个根，位置由后端自己定（参考实现的位置见 [plugin-storage-local](../plugins/plugin-storage-local.md)）。
+- 每个数据方法收到 URI 后按根名分给对应的根，再 parse 出相对路径并校验（参考实现每个根的 `parseSelfUri`，`index.ts`）；根名不认识时抛「未知存储根」并列出存储根。
 
-### 权限位携带在 `StorageRootInfo` 上
+### 只读的根
 
-根的真实权限由 `StorageRootInfo` 的 `readable` / `writable` / `deletable` 位携带（`index.ts`），
-**不是**靠 DI 能力声明（0.5.0 的能力选择层已删除）。提供者在每个操作前按这些位核对，不允许就抛错；
-消费方不按能力挑提供者。
+logs 是宿主写的日志，只读：写、删、改名、移动、建目录与按写或删解析本机路径都拒。其余各根可读、可写、可删，写什么、删什么由各工具自己的门槛把关。
+消费方不按能力挑提供者（0.5.0 的能力选择层已删除）。
 
 ---
 
@@ -215,7 +209,7 @@ const cwd = await caps.storage.use.resolveLocalPath('workspace:/proj', 'read');
 
 ## 常见错误与边界情形
 
-1. **勿各自重写正则**。`isStorageUri`/`isWebUrl`/`parseUriRoot`/`toStorageUri` 是权威文法，全体消费者复用。
+1. **勿各自重写正则**。`isStorageUri`/`isWebUrl`/`storageRootOf`/`toStorageUri` 是权威文法，全体消费者复用。
    自行用 `s.includes(':')` 之类判别，会把 `data:image/...;base64,` 误判成 storage URI（漏了 `:/`），
    或让 `http://` 漏过保留 scheme 检查。
 
@@ -225,30 +219,26 @@ const cwd = await caps.storage.use.resolveLocalPath('workspace:/proj', 'read');
 3. **单段裸名不当根名**。`toStorageUri('checkpoints')` → `data:/checkpoints`（data 根相对路径），
    不是 `checkpoints:/`。想让它当根名，需显式写 `checkpoints/`（带斜杠）或 `checkpoints:/`。
 
-4. **`parseUriRoot` 会抛**。对非 `<根名>:/...` 形态（`idx <= 0`）直接抛错（`index.ts`）；
-   不确定输入时先 `isStorageUri` 守卫，或包 try/catch。
-
-5. **未知根抛错**。存储提供者找不到根名时抛「未知存储根」（`plugin-storage-local/src/index.ts`）。
+4. **未知根抛错**。存储提供者找不到根名时抛「未知存储根」（`plugin-storage-local/src/index.ts`）。
    `toStorageUri` 的单段裸名归到 `data` 根，正是为了避免把裸名当根名后必然命中这个错误。
 
-6. **同名根与多个提供者**：参考实现在一个提供者里管全部根，`roots` 里与内部根同名或重复的项被跳过并告警
-   （`plugin-storage-local/src/index.ts`），不存在同名根遮蔽。装了多个 storage 提供者时，`caps.storage.use` 只打到
+5. **多个提供者**：参考实现在一个提供者里管全部根。装了多个 storage 提供者时，`caps.storage.use` 只打到
    选中的那一家，另一家的根要经 `caps.storage.list()` 里那一家的条目访问。
 
-7. **不是所有后端都支持 `resolveLocalPath` / `watch`**：远程协议或纯虚拟根的后端可能不实现这两个可选方法
+6. **不是所有后端都支持 `resolveLocalPath` / `watch`**：远程协议或纯虚拟根的后端可能不实现这两个可选方法
    （`index.ts`）。业务层（`caps.storage.use`）上这两个方法恒存在，提供者不支持时由调用本身抛错（`index.ts`），
    需用 try/catch 处理，不要假定所有根都能落地到本地路径；只有经 `services.use.get(storage)` 直接持有提供者实例时，才需要判断方法是否存在。
 
-8. **路径分隔符**：URI 路径统一用 `/`；后端在归一时会把 `\\` 转成 `/`（`plugin-storage-local` 的 `toUri`，`index.ts`）。
+7. **路径分隔符**：URI 路径统一用 `/`；后端在归一时会把 `\\` 转成 `/`（`plugin-storage-local` 的 `toUri`，`index.ts`）。
 
 ---
 
 ## 交叉链接
 
-- 服务用法、各根的语义与配置：**`docs/services/storage.md`**（forward-ref，存储服务详解）与 [plugin-storage-local](../plugins/plugin-storage-local.md)。
+- 服务用法与各根的语义：**`docs/services/storage.md`**（forward-ref，存储服务详解）与 [plugin-storage-local](../plugins/plugin-storage-local.md)。
 - DI 服务模型（同名多 provider 选优、per-entry 粒度、`provide.use` / 选择层 / `services.get` 仅取 name）：
   `docs/core/service.md`。
-- 鉴权（数字等级 + HITL 确认；deniedCapabilities 硬禁；与存储根权限位正交）：
+- 鉴权（数字等级 + HITL 确认；deniedCapabilities 硬禁）：
   `docs/plugins/plugin-authority.md`、`docs/services/authority.md`。
 - SSRF 守卫出网通道 `fetchUntrusted`（`http(s)://` 分支去向）：network 服务（`docs/services/network.md`）。
 - OS 级沙箱（与「存储不是沙箱」对照）：`docs/plugins/plugin-code-sandbox-os.md`。

@@ -10,24 +10,13 @@ const sizeOf = (value: string | Uint8Array) =>
   typeof value === 'string' ? Buffer.byteLength(value) : value.byteLength;
 
 /**
- * pluginData 与 workspace 两个根的内存 storage：读写、列目录、stat、按前缀删目录；不存在的一律抛 ENOENT。
+ * 内存 storage（不分根，按完整 URI 存）：读写、列目录、stat、按前缀删目录；不存在的一律抛 ENOENT。
  * 目录不单独存，有文件在它下面就算存在。给了数据目录 `dataDir` 时另认 `data:/` 的地址换成本机路径
  * （`<dataDir>/state/...`，与本机存储插件定的位置相同）：给自己按路径打开文件的插件（只追加的记录）用，那些文件落在磁盘上。
  */
 export function memoryStorage(files: MemoryFiles, dataDir?: string): StorageService {
-  const roots = ['pluginData', 'workspace'].map(name => ({
-    name,
-    label: `${name}(内存)`,
-    kind: name,
-    browsable: true,
-    readable: true,
-    writable: true,
-    deletable: true,
-  }));
   const under = (uri: string) => `${uri.replace(/\/+$/, '')}/`;
-  const rootOf = (uri: string) => roots.find(r => uri.startsWith(`${r.name}:`)) ?? roots[0];
   return {
-    listRoots: () => roots,
     async readFile(uri: string, encoding?: BufferEncoding) {
       const value = files.get(uri);
       if (value === undefined) throw notFound(uri);
@@ -59,7 +48,6 @@ export function memoryStorage(files: MemoryFiles, dataDir?: string): StorageServ
       }
       if (entries.size === 0) throw notFound(uri);
       return {
-        root: rootOf(uri),
         path: uri,
         entries: [...entries].map(([name, e]) => ({
           name,

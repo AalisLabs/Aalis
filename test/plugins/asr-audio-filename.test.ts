@@ -70,9 +70,6 @@ function procService(tmpDir: string, onExec?: () => void): Record<string, unknow
 /** 只记 uri 的 storage 面（本用例断言的就是写路径本身） */
 function storageService(written: string[]): Record<string, unknown> {
   return {
-    listRoots: () => [
-      { name: 'tmp', label: 'tmp', kind: 'tmp', browsable: false, readable: true, writable: true, deletable: true },
-    ],
     writeFile: async (uri: string) => void written.push(uri),
     readFile: async () => MP3,
     resolveLocalPath: async () => undefined,

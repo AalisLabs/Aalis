@@ -67,9 +67,6 @@ function home() {
   return { dir, workspace, outside };
 }
 
-const STORAGE_CONFIG = (workspace: string) => ({
-  roots: [{ name: 'workspace', path: workspace, readable: true, writable: true, deletable: true }],
-});
 const CHECKPOINT_CONFIG = { coverage: 'all', maxFileSize: 1024 };
 /** 宿主配置文档：coverage 是按会话字段，全局层读文档里本实例的那一段 */
 const doc = (language?: string[]) => ({
@@ -107,7 +104,7 @@ describe('回滚结果里的原因按全局层的语言', () => {
     app.bind({ provide }).provide.use(memory, standIn as never);
     app.bind({ provide }).provide.use(reach, { forCall: async () => fullCredential() } as never);
     const plugins: Array<{ definition: PluginDefinition; config?: Record<string, unknown> }> = [
-      { definition: storageLocalPlugin, config: STORAGE_CONFIG(paths.workspace) },
+      { definition: storageLocalPlugin },
       { definition: checkpointPlugin, config: CHECKPOINT_CONFIG },
       { definition: sessionManagerPlugin },
       { definition: sessionServerPlugin },
@@ -225,7 +222,7 @@ describe('/clear 清检查点的结果行按房间的语言', () => {
     await app.plugin(memoryInMemory);
     await seedRooms(app.bind({ memory }).memory.use, { [ROOM]: ROOM });
     const plugins: Array<{ definition: PluginDefinition; config?: Record<string, unknown> }> = [
-      { definition: storageLocalPlugin, config: STORAGE_CONFIG(paths.workspace) },
+      { definition: storageLocalPlugin },
       { definition: checkpointPlugin, config: CHECKPOINT_CONFIG },
       { definition: sessionManagerPlugin },
       { definition: sessionSettingsPlugin },

@@ -9,17 +9,16 @@
 // ============================================================
 
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { canIssueFileHandle, type StorageRootInfo } from '@aalis/api-storage';
+import { canIssueFileHandle } from '@aalis/api-storage';
 
-/** roots 现取存储服务的根表：签发时按地址的根名查它的种类 */
-export function createPageFiles(roots: () => StorageRootInfo[]) {
+export function createPageFiles() {
   const key = crypto.getRandomValues(new Uint8Array(32));
   const signature = (payload: string) => createHmac('sha256', key).update(payload).digest();
 
   return {
     /** 签发句柄；不是存储地址、根不认识或在不签发的根里时回 undefined */
     sign(uri: string, name: string): string | undefined {
-      if (!canIssueFileHandle(roots(), uri)) return undefined;
+      if (!canIssueFileHandle(uri)) return undefined;
       const payload = Buffer.from(JSON.stringify([uri, name])).toString('base64url');
       return `${payload}.${signature(payload).toString('base64url')}`;
     },

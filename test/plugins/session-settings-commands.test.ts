@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { commands } from '../../packages/api-commands/src/index.js';
-import { type StorageRootInfo, storage } from '../../packages/api-storage/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { type App, definePlugin, type PluginDefinition, provide } from '../../packages/core/src/index.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
@@ -28,23 +28,12 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-const DATA_ROOT: StorageRootInfo = {
-  name: 'data',
-  label: 'data',
-  kind: 'data',
-  browsable: true,
-  readable: true,
-  writable: true,
-  deletable: true,
-};
-
 /** 权限插件的等级表落盘用：读到的一律是「没有这个文件」 */
 const storagePlugin = definePlugin({
   name: 'zz-storage',
   uses: { provide },
   apply: ({ provide }) => {
     provide.use(storage, {
-      listRoots: () => [DATA_ROOT],
       readFile: async () => {
         throw new Error('不存在');
       },

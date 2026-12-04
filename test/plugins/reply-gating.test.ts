@@ -1,5 +1,5 @@
 import { gateway } from '@aalis/api-gateway';
-import { type StorageRootInfo, storage } from '@aalis/api-storage';
+import { storage } from '@aalis/api-storage';
 import { App, provide } from '@aalis/core';
 import type { IncomingMessage } from '@aalis/schema-message';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -108,19 +108,8 @@ interface SetupOptions {
   sessions?: Record<string, Record<string, unknown>>;
 }
 
-const DATA_ROOT: StorageRootInfo = {
-  name: 'data',
-  label: 'data',
-  kind: 'data',
-  browsable: true,
-  readable: true,
-  writable: true,
-  deletable: true,
-};
-
 function memoryStorage(files: Map<string, string>): never {
   return {
-    listRoots: () => [DATA_ROOT],
     async readFile(uri: string) {
       const data = files.get(uri);
       if (data === undefined) throw new Error(`不存在: ${uri}`);

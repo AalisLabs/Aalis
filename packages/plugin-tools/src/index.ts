@@ -105,11 +105,11 @@ export default definePlugin({
     // 关闭时：经门面登记的工具在开始关时已随撤回中止，它们在跑的后台任务已落成 aborted（原因是工具撤回登记）；这里中止余下
     // 在跑的，落成 aborted，等写盘落定。存储是 optional，这时不保证还在
     lifecycle.use.onDispose(() => tasks.close());
-    // 登记表读回一次：optional 依赖不在激活条件里，存储可能晚于本插件上线，有了插件数据根才读
+    // 登记表读回一次：optional 依赖不在激活条件里，存储可能晚于本插件上线，上线时才读
     const store = caps.storage.use;
     let restoring = false;
     caps.storage.follow(() => {
-      if (restoring || !store.listRoots().some(root => root.name === 'pluginData')) return;
+      if (restoring) return;
       restoring = true;
       void tasks.restore(store.own);
     });

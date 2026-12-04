@@ -53,16 +53,6 @@ function gatedStorage(seed: Record<string, string>) {
   const listCalls = new Map<string, number>();
   const listeners = new Set<StorageWatchListener>();
   let hold: { uri: string; gate: ReturnType<typeof deferred<StorageListResult | undefined>> } | undefined;
-  const rootInfo = {
-    name: 'self',
-    label: 'self(内存)',
-    kind: 'self',
-    browsable: true,
-    readable: true,
-    writable: true,
-    deletable: true,
-  };
-
   const children = (uri: string): StorageEntry[] => {
     const prefix = `${uri}/`;
     const seen = new Map<string, StorageEntry>();
@@ -87,12 +77,11 @@ function gatedStorage(seed: Record<string, string>) {
   };
 
   const service = {
-    listRoots: () => [rootInfo],
     async list(uri: string): Promise<StorageListResult> {
       listCalls.set(uri, (listCalls.get(uri) ?? 0) + 1);
       const entries = children(uri);
       if (entries.length === 0) throw new Error(`ENOENT: ${uri}`);
-      const result: StorageListResult = { root: rootInfo, path: uri.slice('data:/'.length), entries };
+      const result: StorageListResult = { path: uri.slice('data:/'.length), entries };
       if (hold?.uri === uri) {
         const { gate } = hold;
         hold = undefined;

@@ -51,6 +51,6 @@ export default definePlugin({
 
 | 插件 | 用途 | 宿主不提供时 |
 |---|---|---|
-| `plugin-storage-local` | 用户根的相对路径按数据目录解析；放插件数据的各处（`state`、`tmp`、`cache`、`places`、`self` 与缺省的 `workspace` 根）定在数据目录下；内部根 `logs` 取宿主的同名目录；拦住经存储访问 `secrets` 与改写 `config` | 停在 pending（required） |
+| `plugin-storage-local` | 各根（`state`、`tmp`、`cache`、`places`、`self`、`workspace`）定在数据目录下；`logs` 根取宿主的同名目录；拦住经存储访问 `secrets` 与改写 `config` | 停在 pending（required） |
 | `plugin-package-manager` | 往安装集里装卸插件（与插件加载器读同一份 `package.json`） | 停在 pending（required） |
 | `plugin-webui-server` | 市场、系统组件与前端发现读安装集（可选依赖） | 市场与系统组件接口回 503，发现不到前端，只剩 HTTP 接口 |

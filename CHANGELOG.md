@@ -667,6 +667,17 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-authority：权限组页的说明里，组能放行的本机工具举例改为 `file_read`、`file_write`。
 - 只改注释与包说明：@aalis/api-code-sandbox、@aalis/plugin-storage-local。
 
+### 存储根改成固定的一张表
+
+存储根是契约里固定的几个，本地存储插件去掉根的配置。原先可以在 `roots` 里加指向别处的根、改 `workspace` 的位置、开直通宿主机的根；碰本机的工具已改用真实路径并经判定读写，不再经这些根。
+
+- @aalis/api-storage（破坏性）：加 `STORAGE_ROOTS`（data、pluginData、tmp、cache、places、logs、self、workspace）、`StorageRoot` 与 `storageRootOf(value)`（是存储地址、根名在表里时回根名，否则回 `undefined`）；`canIssueFileHandle` 只收地址，按根名判（data、pluginData、logs 不签发）。删除 `StorageService.listRoots`、`StorageRootInfo`、`StorageRootKind`、`StorageListResult.root` 与 `parseUriRoot`。配置项要写存储地址、却写了本机路径时的报错不再建议加根。
+- @aalis/plugin-storage-local（破坏性）：去掉配置项 `roots`（连同根的种类、展示名、权限位与直通根），配置文档里留着的不再认。根都在数据目录下，`workspace` 在 `<数据目录>/workspace`；只有 `logs` 只读，在它上面写、删、改名、移动、建目录报「存储根 logs 只读」；有一个根的目录建不出来时激活失败（原先跳过这个根）。诊断 `storage.roots` 探测除 `logs` 以外的各根。不再依赖 @aalis/schema-config。
+- @aalis/plugin-message-archive：附件地址按根名认（`storageRootOf`），不再向存储要根表；可选依赖去掉存储。
+- @aalis/plugin-session-server、@aalis/plugin-webui-server：签发文件句柄按根名判，不再向存储要根表。
+- @aalis/plugin-tools：存储上线就读回后台任务的登记表，不再先查有没有 pluginData 根。
+- 只改注释：@aalis/plugin-reach。
+
 ### 会话删除途中与落盘的修复
 
 - @aalis/plugin-session-manager：删除按开始时认出的会话记录删，不在轮到时按 id 现取。删一个会话（连同它的子会话）、删全部子会话都要等（停回合、清数据），原先等的期间排在后面的会话被单独删掉、又按同一个 id 建回来（按 id 兜底建档，或在它的 id 上开子会话）时，轮到它删掉的是建回来的那一条，连同它下面新开的子会话与消息历史；现在建回来的留着，也不算进「已删除 N 个子会话」。取消登记工作区删会话树同样。

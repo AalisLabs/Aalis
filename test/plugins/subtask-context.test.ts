@@ -65,7 +65,7 @@ describe('office 的工具说明写子任务怎么用文档', () => {
       },
       registerGroup: () => () => {},
     } as never);
-    host.provide.use(storage, { listRoots: () => [] } as never);
+    host.provide.use(storage, {} as never);
     // office 的必需依赖，只要在场：用例只读工具说明
     host.provide.use(reach, {} as never);
     await registerNetwork(app);

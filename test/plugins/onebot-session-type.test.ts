@@ -86,7 +86,7 @@ async function boot(protocol: 'v11' | 'v12') {
   await registerHubs(app);
   provideGateway(app);
   const host = app.bind({ provide, events, sessionManager });
-  host.provide.use(storage, { listRoots: () => [] } as never);
+  host.provide.use(storage, {} as never);
   host.provide.use(processService, {} as never);
   host.provide.use(memory, fakeMemory() as never);
   const inbound: IncomingMessage[] = [];

@@ -76,7 +76,7 @@ async function boot() {
   await registerHubs(app);
   provideGateway(app);
   const host = app.bind({ provide, events, platform, sessionManager });
-  host.provide.use(storage, { listRoots: () => [] } as never);
+  host.provide.use(storage, {} as never);
   host.provide.use(processService, {} as never);
   host.provide.use(memory, fakeMemory({ [GROUP]: storedRoom(GROUP) }) as never);
   await registerNetwork(app);

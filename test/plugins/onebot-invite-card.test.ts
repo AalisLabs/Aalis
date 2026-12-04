@@ -81,7 +81,7 @@ async function boot() {
   provideGateway(app);
   provideRooms(app);
   const host = app.bind({ provide, events });
-  host.provide.use(storage, { listRoots: () => [] } as never);
+  host.provide.use(storage, {} as never);
   host.provide.use(processService, {} as never);
   const inbound: IncomingMessage[] = [];
   host.events.use.on('inbound:message', (m: IncomingMessage) => void inbound.push(m));

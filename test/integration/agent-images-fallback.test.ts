@@ -36,37 +36,22 @@ const STORED = 'data:/images/onebot_t_group_1/onebot/0123456789abcdef.png';
 const HTTP_URL = 'https://example.invalid/pic.jpg';
 
 /**
- * `storageRoots` 给出目录时改用真实 storage-local，以它为数据目录：用户根只配 workspace（排第一），data 是内部根（映射到 state/）；
- * 否则按 `storage` 决定是否提供单根假 storage。主模型缺省登记视觉能力，`vision: false` 时不登记
+ * `dataDir` 给出目录时改用真实 storage-local，以它为数据目录（data 根映射到 state/）；否则按 `storage` 决定是否提供单根假
+ * storage。主模型缺省登记视觉能力，`vision: false` 时不登记
  */
 async function loadStack(
   recorder: ChatModelRequest[],
-  opts: { media?: boolean; storage?: boolean; storageRoots?: string; vision?: boolean } = {},
+  opts: { media?: boolean; storage?: boolean; dataDir?: string; vision?: boolean } = {},
 ) {
   const app = new App({ logLevel: 'error' });
   await registerHubs(app);
   const host = app.bind({ provide, agent: agentService });
   await app.plugin(createMockLLMPlugin({ responses: [{ content: 'ok' }], recorder, vision: opts.vision ?? true }));
-  if (opts.storageRoots !== undefined) {
-    const base = opts.storageRoots;
-    const root = (name: string) => ({
-      name,
-      path: join(base, name),
-      label: name,
-      kind: name,
-      browsable: false,
-      readable: true,
-      writable: true,
-      deletable: true,
-    });
-    provideHostPaths(app, base);
-    await app.plugin(storageLocalPlugin, { roots: [root('workspace')] });
+  if (opts.dataDir !== undefined) {
+    provideHostPaths(app, opts.dataDir);
+    await app.plugin(storageLocalPlugin);
   } else if (opts.storage !== false) {
     const fakeStorage = {
-      // agent 按根读取，假 storage 须声明自己服务 data 根
-      listRoots: () => [
-        { name: 'data', kind: 'data', browsable: false, readable: true, writable: false, deletable: false },
-      ],
       readFile: async (uri: string) => {
         if (uri !== STORED) throw new Error(`unexpected uri: ${uri}`);
         return PNG_BYTES;
@@ -174,17 +159,10 @@ describe('media 缺席时的 images 兜底（真实 storage-local 多根）', ()
     rmSync(base, { recursive: true, force: true });
   });
 
-  it('workspace 排第一：存储地址按根路由读 data 根，不丢图', async () => {
+  it('存储地址按根路由读 data 根，不丢图', async () => {
     const recorder: ChatModelRequest[] = [];
-    const stack = await loadStack(recorder, { storageRoots: base });
+    const stack = await loadStack(recorder, { dataDir: base });
     app = stack.app;
-    // 前提锚：storage 只有一家，workspace 排第一、data 也由它在内部路由
-    const roots = app
-      .bind({ storage })
-      .storage.use.listRoots()
-      .map(r => r.name);
-    expect(roots[0]).toBe('workspace');
-    expect(roots).toContain('data');
     await stack.agent.handleMessage(incomingWith([STORED]));
     expect(lastUserImages(recorder), 'data 根里的落盘图应物化为 data URI').toEqual([PNG_DATA_URI]);
   });

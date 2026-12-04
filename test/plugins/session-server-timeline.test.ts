@@ -123,13 +123,10 @@ async function setup({
     memory,
     compression,
   });
-  // 工作区与插件数据之外再有 data 根：媒体识别把图片落在这里，归档只把根表里有的根记成附件地址
   const stored: MemoryFiles = new Map();
   const files = memoryStorage(stored, home);
-  const dataRoot = { name: 'data', kind: 'data', browsable: true, readable: true, writable: true, deletable: true };
   host.provide.use(storage, {
     ...files,
-    listRoots: () => [...files.listRoots(), dataRoot],
     async writeFile(uri: string, data: string | Buffer) {
       await beforeWrite?.(uri);
       await files.writeFile(uri, data);

@@ -133,9 +133,6 @@ async function boot({
   });
   cleanups.push(async () => release());
   host.provide.use(storage, {
-    listRoots: () => [
-      { name: 'data', label: 'data', kind: 'data', browsable: true, readable: true, writable: true, deletable: false },
-    ],
     async stat(uri: string) {
       return { size: files.get(uri)?.byteLength ?? 0, isDirectory: false };
     },

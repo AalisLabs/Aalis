@@ -9,7 +9,7 @@ import {
   doctor,
   failureText,
 } from '../../packages/api-doctor/src/index.js';
-import { type StorageRootInfo, type StorageService, storage } from '../../packages/api-storage/src/index.js';
+import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, type LifecycleCap, type Logger, type Provide, provide } from '../../packages/core/src/index.js';
 import embeddingOllama from '../../packages/plugin-embedding-ollama/src/index.js';
 import { openAndProvide } from '../../packages/plugin-memory-mongodb/src/index.js';
@@ -68,9 +68,7 @@ const SQLITE = '@aalis/plugin-memory-sqlite';
 async function sqliteClash() {
   const app = new App({ logger: silent });
   apps.push(app);
-  const roots = [{ name: 'data', readable: true, writable: true, deletable: true }] as unknown as StorageRootInfo[];
   app.bind({ provide }).provide.use(storage, {
-    listRoots: () => roots,
     resolveLocalPath: async () => SQLITE_DB,
   } as unknown as StorageService);
   for (const id of [SQLITE, `${SQLITE}:c`]) {

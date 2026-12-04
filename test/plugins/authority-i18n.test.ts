@@ -7,7 +7,7 @@ import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
-import { type StorageRootInfo, storage } from '../../packages/api-storage/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { type App, type Logger, provide } from '../../packages/core/src/index.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
@@ -172,15 +172,6 @@ describe('/authority 与 /level 的回复', () => {
 
 describe('权限页与 users.json 读不出的提示按全局层的语言', () => {
   const TOKEN = 'zz-authority-i18n-token-placeholder';
-  const DATA_ROOT: StorageRootInfo = {
-    name: 'data',
-    label: 'data',
-    kind: 'data',
-    browsable: true,
-    readable: true,
-    writable: true,
-    deletable: true,
-  };
 
   /** users.json 是 version 4（读不懂、拒写）；工具服务替身登记着 zz-a 的一个工具 */
   async function page() {
@@ -189,7 +180,6 @@ describe('权限页与 users.json 读不出的提示按全局层的语言', () =
     apps.push(app);
     const host = app.bind({ provide });
     host.provide.use(storage, {
-      listRoots: () => [DATA_ROOT],
       readFile: async () => JSON.stringify({ version: 4, users: {} }),
       writeFile: async () => undefined,
     } as never);

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Logger } from '@aalis/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type StorageRootInfo, type StorageService, storage } from '../../packages/api-storage/src/index.js';
+import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import memorySqlite from '../../packages/plugin-memory-sqlite/src/index.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -73,9 +73,7 @@ const caseInsensitive = (() => {
 let dir: string;
 
 function fakeStorage(): StorageService {
-  const roots = [{ name: 'data', readable: true, writable: true, deletable: true }] as unknown as StorageRootInfo[];
   return {
-    listRoots: () => roots,
     resolveLocalPath: async (uri: string) => join(dir, uri.slice('data:/'.length)),
   } as unknown as StorageService;
 }

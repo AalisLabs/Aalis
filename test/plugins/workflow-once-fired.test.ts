@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -44,27 +44,16 @@ describe('workflow once 触发器只触发一次（真 fs 持久化）', () => {
   let apps: App[];
   let calls: number;
 
-  /** workspaceDeletable=false：定义目录所在根不可删，删除定义文件必然失败 */
-  const boot = async (workspaceDeletable = true): Promise<{ app: App; svc: WorkflowService }> => {
+  /** 定义目录（workspace:/workflows），即数据目录的 workspace/workflows */
+  const defsDir = () => join(base, 'workspace', 'workflows');
+
+  const boot = async (): Promise<{ app: App; svc: WorkflowService }> => {
     const app = new App({ logLevel: 'error' });
     apps.push(app);
     await registerHubs(app);
     provideHostPaths(app, base);
-    // runsFile 落在内置的 data 根（数据目录的 state/），定义目录在用户根 workspace
-    await app.plugin(storageLocalPlugin, {
-      roots: [
-        {
-          name: 'workspace',
-          path: join(base, 'workspace'),
-          label: 'workspace',
-          kind: 'workspace',
-          browsable: true,
-          readable: true,
-          writable: true,
-          deletable: workspaceDeletable,
-        },
-      ],
-    });
+    // runsFile 落在 data 根（数据目录的 state/），定义目录在 workspace 根
+    await app.plugin(storageLocalPlugin);
     // tools 的必需依赖：会话设置的替身，各会话没有自己的值
     await app.plugin(sessionValuesPlugin({}));
     await app.plugin(toolsPlugin, {});
@@ -113,13 +102,14 @@ describe('workflow once 触发器只触发一次（真 fs 持久化）', () => {
   beforeEach(() => {
     base = mkdtempSync(join(tmpdir(), 'aalis-wf-once-'));
     mkdirSync(join(base, 'state'), { recursive: true });
-    mkdirSync(join(base, 'workspace'), { recursive: true });
+    mkdirSync(defsDir(), { recursive: true });
     apps = [];
     calls = 0;
   });
 
   afterEach(async () => {
     for (const a of apps) await a.stop();
+    chmodSync(defsDir(), 0o755);
     rmSync(base, { recursive: true, force: true });
   });
 
@@ -160,7 +150,7 @@ describe('workflow once 触发器只触发一次（真 fs 持久化）', () => {
     await first.app.stop();
 
     // 绕开 removeWorkflow 直接删定义文件：这条路清不掉记录，启动扫描时才补清
-    rmSync(join(base, 'workspace', 'workflows', `${id}.yaml`));
+    rmSync(join(defsDir(), `${id}.yaml`));
 
     const second = await boot();
     expect(await waitUntil(() => readLedger()[id] === undefined), '定义不存在，记录应随之清除').toBe(true);
@@ -169,34 +159,39 @@ describe('workflow once 触发器只触发一次（真 fs 持久化）', () => {
     expect(await waitUntil(() => calls >= 2), '同 id 重建算新工作流，应再触发一次').toBe(true);
   });
 
-  it('定义文件删不掉时 removeWorkflow 报错，定义与 once 记录都保留，重启不重放；只在内存里的定义照常删除', async () => {
-    const id = 'zz-once-undeletable';
-    const first = await boot(false);
-    await first.svc.defineWorkflow(pastOnce(id), { persist: true });
-    expect(await waitUntil(() => calls >= 1)).toBe(true);
-    expect(await waitLedger(id)).toBe(true);
+  // 定义写下之后把定义目录改成只读，里面的定义文件删不掉（EACCES）；root 不受目录权限约束，按 root 跑时跳过
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    '定义文件删不掉时 removeWorkflow 报错，定义与 once 记录都保留，重启不重放；只在内存里的定义照常删除',
+    async () => {
+      const id = 'zz-once-undeletable';
+      const first = await boot();
+      await first.svc.defineWorkflow(pastOnce(id), { persist: true });
+      expect(await waitUntil(() => calls >= 1)).toBe(true);
+      expect(await waitLedger(id)).toBe(true);
+      chmodSync(defsDir(), 0o555);
 
-    const removing = first.svc.removeWorkflow(id);
-    await expect(removing).rejects.toThrow(`删除 workflow 文件 ${id}.yaml 失败`);
-    await expect(removing).rejects.toMatchObject({ text: { key: 'deleteFileFailed' } });
-    expect(first.svc.getWorkflow(id), '文件还在，定义不得从列表消失').toBeDefined();
-    // 只在内存里的定义没有文件会被重新载入：根不可删也照常删除
-    await first.svc.defineWorkflow(
-      { id: 'zz-mem', trigger: { type: 'manual' }, nodes: [{ id: 'a', type: 'tool', tool: 'zz_count' }] },
-      { persist: false },
-    );
-    expect(await first.svc.removeWorkflow('zz-mem')).toBe(true);
-    expect(first.svc.getWorkflow('zz-mem')).toBeUndefined();
-    await first.app.stop(); // 拆卸等排队的落盘写完
-    expect(readLedger()[id], 'once 记录不得清掉').toBeTypeOf('number');
+      const removing = first.svc.removeWorkflow(id);
+      await expect(removing).rejects.toThrow(`删除 workflow 文件 ${id}.yaml 失败`);
+      await expect(removing).rejects.toMatchObject({ text: { key: 'deleteFileFailed' } });
+      expect(first.svc.getWorkflow(id), '文件还在，定义不得从列表消失').toBeDefined();
+      // 只在内存里的定义没有文件会被重新载入：定义目录只读也照常删除
+      await first.svc.defineWorkflow(
+        { id: 'zz-mem', trigger: { type: 'manual' }, nodes: [{ id: 'a', type: 'tool', tool: 'zz_count' }] },
+        { persist: false },
+      );
+      expect(await first.svc.removeWorkflow('zz-mem')).toBe(true);
+      expect(first.svc.getWorkflow('zz-mem')).toBeUndefined();
+      await first.app.stop(); // 拆卸等排队的落盘写完
+      expect(readLedger()[id], 'once 记录不得清掉').toBeTypeOf('number');
 
-    // 定义文件还在：新实例重新载入它，记录仍在就不得重放
-    const second = await boot(false);
-    await new Promise(r => setTimeout(r, 200));
-    expect(calls, '重启后 once 不得重放').toBe(1);
-    // 启动时从文件载入的定义同样算有文件：删不掉照样报错
-    await expect(second.svc.removeWorkflow(id)).rejects.toThrow(`删除 workflow 文件 ${id}.yaml 失败`);
-  });
+      // 定义文件还在：新实例重新载入它，记录仍在就不得重放
+      const second = await boot();
+      await new Promise(r => setTimeout(r, 200));
+      expect(calls, '重启后 once 不得重放').toBe(1);
+      // 启动时从文件载入的定义同样算有文件：删不掉照样报错
+      await expect(second.svc.removeWorkflow(id)).rejects.toThrow(`删除 workflow 文件 ${id}.yaml 失败`);
+    },
+  );
 });
 
 // ════════════════════════════════════════════════════════════

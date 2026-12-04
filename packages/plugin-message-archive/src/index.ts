@@ -5,7 +5,7 @@ import { type MemoryService, memory, readRecent } from '@aalis/api-memory';
 import type { ArchiveIncomingResult, ArchiveNoticeOptions, MessageArchiveService } from '@aalis/api-message-archive';
 import { messageArchive, outboundAddress, speakerOf, unaddressedText } from '@aalis/api-message-archive';
 import { sessionManager } from '@aalis/api-session-manager';
-import { isStorageUri, isWebUrl, parseUriRoot, storage } from '@aalis/api-storage';
+import { isWebUrl, storageRootOf } from '@aalis/api-storage';
 import {
   type BoundOf,
   config,
@@ -52,31 +52,29 @@ const configSchema = defineConfig({
 });
 
 /**
- * 能当地址的写法：网址，以及根在存储服务根表里的存储地址。预处理换上的私有引用（形似存储地址、根不存在）与相对路径
- * 不算
+ * 能当地址的写法：网址，以及根是存储根之一的存储地址。预处理换上的私有引用（形似存储地址、根不是存储根）与相对路径不算
  */
-function addressOf(value: string | undefined, roots: ReadonlySet<string>): string | undefined {
+function addressOf(value: string | undefined): string | undefined {
   if (!value) return undefined;
-  if (isWebUrl(value)) return value;
-  return isStorageUri(value) && roots.has(parseUriRoot(value)) ? value : undefined;
+  return isWebUrl(value) || storageRootOf(value) ? value : undefined;
 }
 
 /**
  * 一个入站附件的地址：取它的 data；data 不是地址（内联数据、本机路径、预处理换上的私有引用）时，取预处理时写在附件 ref 上的
  * 落盘地址（如媒体识别把上传的图片落盘后、文件读取把 data 换成文件引用前写的）
  */
-function attachmentAddress({ data, ref }: MessageAttachment, roots: ReadonlySet<string>): string | undefined {
-  return addressOf(data, roots) ?? addressOf(ref, roots);
+function attachmentAddress({ data, ref }: MessageAttachment): string | undefined {
+  return addressOf(data) ?? addressOf(ref);
 }
 
 /**
  * 入站附件的清单，地址见 {@link attachmentAddress}。不从附件描述里取：描述里有群友起的文件名，媒体判据把这份清单当作系统记下的
  * 引用
  */
-function attachmentList(incoming: IncomingMessage, roots: ReadonlySet<string>): ArchivedAttachment[] {
+function attachmentList(incoming: IncomingMessage): ArchivedAttachment[] {
   return (incoming.attachments ?? []).map(attachment => {
     const { kind, name } = attachment;
-    const ref = attachmentAddress(attachment, roots);
+    const ref = attachmentAddress(attachment);
     return { kind, ...(name ? { name } : {}), ...(ref ? { ref } : {}) };
   });
 }
@@ -85,16 +83,13 @@ function attachmentList(incoming: IncomingMessage, roots: ReadonlySet<string>): 
  * 附件描述位，描述还没写好（识别还没落定）的图先写成它的引用：读上文的一方看得到这里有张图、按需看找得到它，识别落定之后存档补成
  * 带描述的样子。地址见 {@link attachmentAddress}；地址不明的，与正文里已有它的引用的（适配器按消息段写下的）不写
  */
-function describedOrReferenced(
-  incoming: IncomingMessage,
-  roots: ReadonlySet<string>,
-): IncomingMessage['_attachmentDescriptions'] {
+function describedOrReferenced(incoming: IncomingMessage): IncomingMessage['_attachmentDescriptions'] {
   const descriptions = incoming._attachmentDescriptions;
   const attachments = incoming.attachments ?? [];
   const inContent = new Set(parseAttachmentRefs(incoming.content).map(r => r.ref));
   const slots = attachments.map((attachment, i) => {
     if (descriptions?.[i] || attachment.kind !== 'image') return descriptions?.[i];
-    const ref = attachmentAddress(attachment, roots);
+    const ref = attachmentAddress(attachment);
     return ref && !inContent.has(ref) ? formatAttachmentRef({ kind: AttachmentRefKind.Image, ref }) : undefined;
   });
   return slots.some(Boolean) ? slots : descriptions;
@@ -178,7 +173,6 @@ async function describeWithin(
 const uses = {
   memory,
   media: optional(media),
-  storage: optional(storage),
   /**
    * 认出子会话：它的出站没人认领时由这里认领；入站的发送者前缀按根会话的房间类别给（speakerOf）；删过、不会再回来的会话不往里写
    * （isRetired）。不在时判不出，不认领，入站一律写这条消息自己的说话人；没有会话管理就没有删除，照常写
@@ -249,7 +243,7 @@ type Stamped = Message & { timestamp: number };
 const hosts = new WeakMap<object, Map<string, number>>();
 
 function createArchiveService(
-  { memory, media, storage, sessionManager, authority, events, logger, lifecycle, services }: Caps,
+  { memory, media, sessionManager, authority, events, logger, lifecycle, services }: Caps,
   debugLogs: boolean,
   /** 记下本插件自己发起的后台写，清理时等它们落定 */
   track: (work: Promise<unknown>) => void,
@@ -396,11 +390,10 @@ function createArchiveService(
     incoming: IncomingMessage,
     { turn, arrived = false }: { turn?: ArchiveTurn; arrived?: boolean } = {},
   ): { working: IncomingMessage; message: Message; content: string } {
-    const roots = new Set(storage.present ? storage.use.listRoots().map(root => root.name) : []);
     const working: IncomingMessage = {
       ...incoming,
       attachments: incoming.attachments ? incoming.attachments.map(a => ({ ...a })) : incoming.attachments,
-      _attachmentDescriptions: describedOrReferenced(incoming, roots),
+      _attachmentDescriptions: describedOrReferenced(incoming),
     };
 
     const speaker = speakerOf(working, {
@@ -430,7 +423,7 @@ function createArchiveService(
     // 加了发送者前缀时记下用的标签：把归档正文重排给模型或界面看的一方按它去掉这一层
     const label = speaker && getSenderLabel(speaker.nickname, speaker.userId);
     if (label) meta[WellKnownMetadataKeys.SenderLabel] = label;
-    const attachments = attachmentList(working, roots);
+    const attachments = attachmentList(working);
     if (attachments.length > 0) meta[WellKnownMetadataKeys.Attachments] = attachments;
     // 触发与来源溯源：用于区分真实用户消息 vs proactive 代发任务/调度等系统注入，也方便事后审计"agent 在 X 群做过什么"
     if (working.triggerType) meta[WellKnownMetadataKeys.TriggerType] = working.triggerType;

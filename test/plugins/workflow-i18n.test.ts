@@ -82,20 +82,7 @@ async function boot() {
   apps.push(app);
   await registerHubs(app);
   provideHostPaths(app, base);
-  await app.plugin(storageLocalPlugin, {
-    roots: [
-      {
-        name: 'workspace',
-        path: join(base, 'workspace'),
-        label: 'workspace',
-        kind: 'workspace',
-        browsable: true,
-        readable: true,
-        writable: true,
-        deletable: true,
-      },
-    ],
-  });
+  await app.plugin(storageLocalPlugin);
   // tools 的必需依赖：会话设置的替身，各会话没有自己的值
   await app.plugin(sessionValuesPlugin({}));
   await app.plugin(toolsPlugin, {});

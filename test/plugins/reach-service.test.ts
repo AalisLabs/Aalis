@@ -297,25 +297,6 @@ describe('主目录、附加目录与档位', () => {
     expect((await svc.forCall(ownerTurn(webui))).at('a.md')).toBe('/a.md');
   });
 
-  it('默认工作区是存储的 workspace 根：owner 把它配到别处时，默认工作区里的会话的主目录跟着去那里', async () => {
-    const elsewhere = dir(join(dirs.base, 'zz-docs'));
-    const { sm, svc, webui } = await start({
-      storage: { roots: [{ name: 'workspace', path: elsewhere, readable: true, writable: true }] },
-    });
-    expect(svc.homeOf(sm.placeOf(webui))).toBe(elsewhere);
-    expect((await svc.forCall(ownerTurn(webui))).home).toBe(elsewhere);
-  });
-
-  it('存储没有 workspace 根时触及不激活：给不出默认工作区，不另找一处', async () => {
-    const elsewhere = dir(join(dirs.base, 'zz-docs'));
-    const { app } = await startReach(dirs, {
-      storage: { roots: [{ name: 'docs', path: elsewhere, readable: true, writable: true }] },
-    });
-    apps.push(app);
-    await pluginsSettled(app);
-    expect(app.plugins.getPlugin('@aalis/plugin-reach')?.state).toBe('error');
-  });
-
   it('窗口键的各段转义之后才拼进主目录：目标里有 ..、分隔符与大写时，主目录仍在 places 里', async () => {
     const { paths, sm, svc } = await start();
     const { id } = sm.openRoom({ platform: 'onebot', type: 'group', targetId: '../../X' });

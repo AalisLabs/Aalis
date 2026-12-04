@@ -20,7 +20,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // storage 是 required：晚于本插件上线时等它上线再激活，原有动态任务照常读回。
 // 契约：只有文件不存在算全新；其它失败本次运行拒写，原文件一字不动。
 // 拒写期间 scheduler_create_job 的回执注明新任务仅本次运行生效，别让用户以为已经存下。
-// 真 storage-local 多根（用户根 workspace 在前、内部根 data 在后，映射到数据目录的 state/），任务文件落在 data 根。
+// 真 storage-local，任务文件落在 data 根（数据目录的 state/）。
 // ════════════════════════════════════════════════════════════
 
 const JOBS = 'scheduler-jobs.json';
@@ -41,19 +41,7 @@ describe('scheduler 动态任务：加载失败后拒绝整表回写', () => {
   let base: string;
   let app: App;
 
-  const registerStorage = () =>
-    app.plugin(storageLocalPlugin, {
-      roots: ['workspace'].map(name => ({
-        name,
-        path: join(base, name),
-        label: name,
-        kind: name,
-        browsable: true,
-        readable: true,
-        writable: true,
-        deletable: true,
-      })),
-    });
+  const registerStorage = () => app.plugin(storageLocalPlugin);
   const registerScheduler = async () => {
     await provideSchedulerDeps(app);
     await app.plugin(toolsPlugin, {});
@@ -71,7 +59,6 @@ describe('scheduler 动态任务：加载失败后拒绝整表回写', () => {
   beforeEach(() => {
     base = mkdtempSync(join(tmpdir(), 'aalis-sched-load-'));
     mkdirSync(join(base, 'state'), { recursive: true });
-    mkdirSync(join(base, 'workspace'), { recursive: true });
     app = new App({ logLevel: 'error' });
     provideEvents(app);
     provideHostPaths(app, base);

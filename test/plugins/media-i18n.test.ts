@@ -46,9 +46,6 @@ const notFound = (uri: string) => Object.assign(new Error(`ENOENT: ${uri}`), { c
 
 /** data 根的存储替身：描述快照读不出，其余文件都不存在 */
 const STORAGE = {
-  listRoots: () => [
-    { name: 'data', label: 'data', kind: 'data', browsable: true, readable: true, writable: true, deletable: true },
-  ],
   async readFile(uri: string) {
     throw uri === SNAPSHOT ? new Error('EACCES: permission denied') : notFound(uri);
   },

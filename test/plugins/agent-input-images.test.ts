@@ -97,10 +97,7 @@ async function boot({
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks, memory, messageArchive, agent });
-  // 会话媒体在 data 根里：存档只把根表里有的根认作附件地址
-  const files = memoryStorage(new Map());
-  const dataRoot = { name: 'data', kind: 'data', browsable: true, readable: true, writable: true, deletable: true };
-  host.provide.use(storage, { ...files, listRoots: () => [...files.listRoots(), dataRoot] });
+  host.provide.use(storage, memoryStorage(new Map()));
   const local = { id: LOCAL, children: [], status: 'waiting', config: {}, createdAt: 0, updatedAt: 0 };
   host.provide.use(sessionManager, {
     ...sessionTableManager([local, storedRoom(ROOM)]),

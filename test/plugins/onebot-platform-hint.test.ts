@@ -39,7 +39,7 @@ async function boot() {
   provideGateway(app);
   provideRooms(app);
   const host = app.bind({ provide, contributions, logger, platform });
-  host.provide.use(storage, { listRoots: () => [] } as never);
+  host.provide.use(storage, {} as never);
   host.provide.use(processService, {} as never);
   await app.plugin(memoryInMemoryPlugin);
   await registerNetwork(app);
