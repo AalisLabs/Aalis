@@ -67,17 +67,18 @@ interface StorageService {
 
 ```ts
 interface LocalEntry { name; path; isDirectory; size; mtime; ext; } // path 是真实路径
-interface LocalStat extends LocalEntry { birthtime; }
+interface LocalStat extends LocalEntry { birthtime; mode; } // mode：权限位（低 9 位）
 
 interface LocalFiles {
   list(path: string): Promise<LocalEntry[]>;
   stat(path: string): Promise<LocalStat>;
   readFile(path: string, encoding?: BufferEncoding): Promise<string | Buffer>;
   createReadStream(path: string): Promise<Readable>;
-  writeFile(path: string, data: string | Buffer, options?: { exclusive?: true }): Promise<string>; // exclusive：目标已存在就抛错、不覆盖（同 move）
+  writeFile(path: string, data: string | Buffer, options?: { exclusive?: true; mode?: number }): Promise<string>;
   move(from: string, to: string): Promise<{ from: string; to: string }>;
   mkdir(path: string): Promise<string>;
   delete(path: string): Promise<string>;
+  rmdir(path: string): Promise<void>;
 }
 ```
 
@@ -86,8 +87,9 @@ interface LocalFiles {
 - 路径一律是绝对路径，相对路径抛错。读取跟随符号链接取真实路径；写、移动、删除与建目录取上级目录的真实路径接上最后一段，最后一段是链接时不跟随：移动、删除的是链接本身，写的目标是链接时抛错。
 - 每次操作按凭据此刻的判定（`credential.allows`）再核一次，不行的抛错。工具在调用之前已经经 `require` 交过判定，这里兜住判定之后路径换成链接、指到别处的情形；移动的两端与删除按整个换掉判（`whole`）。凭据认这次调用批过的一次性目标。
 - 列目录不列读不得的项（拒读清单里的、经链接指到范围外的）；各项的 `path` 是目录的真实路径接上名字，先目录后文件，各按名字排。
-- 写入、建目录与删除交回那个真实路径，移动交回两端的真实路径；写入自动建上级目录、原子写，覆写沿用原文件的权限位；移动的目标已存在时抛错。
-- 写入、移动与删除之前交检查点快照（[api-checkpoint](./api-checkpoint.md)，在场时），路径是真实路径。存储地址的各方法不交检查点。
+- 写入、建目录与删除交回那个真实路径，移动交回两端的真实路径；写入自动建上级目录、原子写，覆写沿用原文件的权限位，新建时用 `options.mode`（低 9 位，不给时按默认）；`exclusive` 为真时目标已存在就抛错、不覆盖；移动的目标已存在时抛错。
+- `delete` 把目录连同其下一起删；`rmdir` 只删空目录，不存在、不是目录、不空时分别抛 `code` 为 `ENOENT`、`ENOTDIR`、`ENOTEMPTY` 的错，什么都不动。
+- 写入、移动、删除与新建目录之前交检查点快照（[api-checkpoint](./api-checkpoint.md)，在场时），路径是真实路径：写入、移动顺带建的上级目录与 `mkdir` 要新建的每一级各交一次（op 为 `mkdir`，从上往下），原内容由检查点经这个视图读。存储地址的各方法不交检查点。
 - 密钥文件与主配置照旧按身份拦。
 
 ## 业务层

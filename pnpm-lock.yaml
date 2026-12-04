@@ -208,6 +208,9 @@ importers:
       '@aalis/api-reach':
         specifier: workspace:>=0.4.1 <1.0.0
         version: link:../api-reach
+      '@aalis/api-storage':
+        specifier: workspace:>=0.10.2 <1.0.0
+        version: link:../api-storage
       '@aalis/schema-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n

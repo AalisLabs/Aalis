@@ -11,6 +11,7 @@ export default defineLocale<Source>()({
   containsControl:
     "The directory contains the host's secrets file or main config, so it cannot be deleted, moved or handed out for writing through storage",
   notDirectory: 'Not a directory',
+  notEmpty: 'The directory is not empty',
   readDirectory: 'Cannot read a directory',
   downloadDirectory: 'Cannot download a directory',
   overwriteRoot: 'Cannot overwrite the root directory',

@@ -10,6 +10,7 @@
  */
 
 import type { ReachCredential } from '@aalis/api-reach';
+import type { LocalFiles } from '@aalis/api-storage';
 import { defineService } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
 import type { Message } from '@aalis/schema-message';
@@ -20,14 +21,15 @@ export interface CheckpointService {
    * 同一会话里同时有几轮在跑时，按写入发生在哪一轮的异步上下文里归属，不在任何一轮里的改动不记。
    * 同一 path 在这一轮里已快照过就不再备份内容（保留最早的原始内容）；
    * 但 op='rename' 仍会补记一条不带备份的条目，否则「先改写再移走」的移动会整条丢失。
-   * loadOriginal 按需读取原内容，首次需要快照时才调用；只有「不存在」与「是目录」返回 null，读不出来要抛出。
+   * op='mkdir' 是视图要新建这个目录（此刻不存在）：自动建的上级目录要新建的每一级各调一次、从上往下，回滚时目录已空才删。
+   * files 是这次改动所经的视图，原内容经它读：先 stat（不存在时抛 code 为 ENOENT 的错）看大小与权限位，超过大小上限的不读内容。
    * toPath 只对 op='rename' 有意义：改动后的目标路径，回滚时据它把文件原路移回
    * （缺省则退化为「只把原内容写回源路径」，目标端会留一份重复）。
    */
   beforeMutate(
     path: string,
-    op: 'write' | 'delete' | 'rename',
-    loadOriginal: () => Promise<{ data: Buffer; size: number } | null>,
+    op: 'write' | 'delete' | 'rename' | 'mkdir',
+    files: Pick<LocalFiles, 'stat' | 'readFile'>,
     toPath?: string,
   ): Promise<void>;
   /**

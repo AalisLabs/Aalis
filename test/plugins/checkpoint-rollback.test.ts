@@ -191,7 +191,7 @@ describe('checkpoint 回滚动作不记进此刻在跑的回合', () => {
 // ════════════════════════════════════════════════════════════
 // 「读不出来」不等于「文件不存在」。
 //
-// storage-local 的 loadOriginal 曾用裸 catch 把两者压成同一个 null，beforeMutate 拿到
+// storage-local 读原内容时曾用裸 catch 把两者压成同一个 null，beforeMutate 拿到
 // null 后按 write 记成 write-new（本回合新建），而 rollback 的 write-new 分支是无条件
 // 删除——于是一个回合开始前就存在、且没有任何备份的用户文件，在回滚时被直接
 // 删掉，且 rollback 仍返回 ok:true。可达场景：只写权限(0200)、fd 打满(EMFILE)、
@@ -215,6 +215,31 @@ describe('checkpoint：清单里没有备份的原因', () => {
     const { svc, disk } = makeService();
     disk.set(`${ROOT}/sess-a/turn-a/manifest.json`, JSON.stringify(manifest));
     expect((await svc.rollback('sess-a', 'turn-a', CREDENTIAL)).errors).toEqual([{ path: '/w/big.bin', reason }]);
+  });
+});
+
+describe('checkpoint：这一轮建的目录', () => {
+  it('删不掉的：不在、不是目录、不空的不动也不报，别的原因如实报', async () => {
+    const manifest: TurnManifest = {
+      turnId: 'turn-a',
+      sessionId: 'sess-a',
+      startedAt: 1,
+      endedAt: 2,
+      files: ['/w/gone', '/w/file', '/w/full', '/w/locked'].map(path => ({ path, action: 'mkdir' as const })),
+    };
+    const { svc, disk, files } = makeService();
+    disk.set(`${ROOT}/sess-a/turn-a/manifest.json`, JSON.stringify(manifest));
+    disk.set('/w/file', 'f');
+    disk.set('/w/full/x', 'x');
+    const rmdir = files.rmdir;
+    files.rmdir = async (path: string) => {
+      if (path === '/w/locked') throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      return rmdir(path);
+    };
+
+    const result = await svc.rollback('sess-a', 'turn-a', CREDENTIAL);
+    expect(result.errors).toEqual([{ path: '/w/locked', reason: 'EACCES: permission denied' }]);
+    expect(result.ok).toBe(false);
   });
 });
 

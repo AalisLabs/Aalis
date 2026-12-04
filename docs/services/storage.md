@@ -256,7 +256,7 @@ root 名不认识时抛「未知存储根」并附存储根列表；在只读的
 
 1. **rename 仅同目录改名**。同根跨目录移动改用 `move`。
 2. **watch 去抖 + 平台降级**：事件统一为 `change`。消费者不应假定「一次写 = 一次事件」。参考实现的监听器归提供者的这次激活所有，提供者关闭（重启、改配置、卸载）时一并关闭；需要持续监听的消费者用 `caps.storage.follow` 在新提供者上重挂。
-3. **checkpoint 写前快照耦合**：自定义后端若希望兼容 checkpoint 回滚，需在本机文件视图（`local`）的写入、移动、删除之前复刻 `beforeMutate` 钩子：经 `services.use.get(checkpoint)`（描述符来自 `@aalis/api-checkpoint`）取服务，在场就按真实路径调 `beforeMutate`（写入不在回合里时它直接返回，不读原文件），见 [api-checkpoint](../api/api-checkpoint.md)；存储地址的各方法不交。checkpoint 按路径决定是否记录：数据目录的 `tmp` 下不记录（移动要两端都在它下面），其余记录。
+3. **checkpoint 写前快照耦合**：自定义后端若希望兼容 checkpoint 回滚，需在本机文件视图（`local`）的写入、移动、删除与新建目录之前复刻 `beforeMutate` 钩子：经 `services.use.get(checkpoint)`（描述符来自 `@aalis/api-checkpoint`）取服务，在场就按真实路径调 `beforeMutate` 并交出这个视图（写入不在回合里时它直接返回，不读原文件；原内容经视图的 `stat` 与 `readFile` 读，超过大小上限的不读内容），每次新建目录（含写入、移动时顺带建的上级目录）先对要新建的每一级调一次 op 为 `mkdir` 的，见 [api-checkpoint](../api/api-checkpoint.md)；存储地址的各方法不交。checkpoint 按路径决定是否记录：数据目录的 `tmp` 下不记录（移动要两端都在它下面），其余记录。
 
 ---
 

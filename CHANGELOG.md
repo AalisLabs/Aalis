@@ -994,6 +994,13 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-checkpoint（破坏性）：检查点的目录名改为与会话 id、回合 id 一一对应：只留小写字母、数字与 `-`，其余每个 UTF-16 码元写成 `_` 加四位十六进制。此前 `_` 不转义、不分大小写，字面带 `_3a` 的 id 与带 `:` 的 id、只差大小写的 id 可能落到同一个目录，会话 id 为 `..` 时清单落在 `rootDir` 之外。升级前记下的检查点不能再回滚；留在 `rootDir` 下的旧目录按 `keepSessions` 淘汰，或用 `/clear.all -t checkpoint` 清掉。
 - @aalis/plugin-checkpoint：进程崩溃或被杀时在跑的回合留下的备份（没有清单），在这个会话下一次提交回合时删掉；此前要等整个会话被清理或淘汰。停用时还在跑的几轮一起提交，先提交完的一轮触发的清理不会删掉还没提交的。
 
+### 检查点的写前快照：新建的目录、权限位与大文件
+
+- @aalis/api-checkpoint（破坏性）：`beforeMutate` 的第三个参数由读原内容的函数 `loadOriginal` 改成这次改动所经的本机文件视图（`Pick<LocalFiles, 'stat' | 'readFile'>`），原内容由检查点经它读；op 多一种 `mkdir`（视图要新建这个目录）。自定义存储后端要照改。新增依赖 `@aalis/api-storage`。
+- @aalis/api-storage：`LocalStat` 加 `mode`（权限位）；`LocalFiles.writeFile` 的选项加 `mode`（新建文件时的权限位，覆写已有文件时照旧沿用原文件的）；`LocalFiles` 加 `rmdir`（只删空目录，不存在、不是目录、不空时分别抛 `ENOENT`、`ENOTDIR`、`ENOTEMPTY`）。别的本机文件视图实现要补上 `rmdir` 与 `mode`。
+- @aalis/plugin-storage-local：本机文件视图要新建目录时（写文件、移动时顺带建的上级目录与 `mkdir`），对要新建的每一级从上往下先交检查点；实现 `rmdir`、`mode`。
+- @aalis/plugin-checkpoint：回滚删掉这一轮新建的文件时，连同这一轮建的、已经空了的目录一起删；此前留下空目录。恢复这一轮删掉或移走的文件时照原来的权限位，此前按默认权限新建，可执行脚本丢掉执行位，0600 的凭据文件变成别人读得到。超过 `maxFileSize` 的文件不再整份读进内存，这类文件读不出时，清单里的原因从「原文件读取失败」变成「文件过大」。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

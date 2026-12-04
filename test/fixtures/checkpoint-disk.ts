@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { expect } from 'vitest';
 import type { ReachCredential } from '../../packages/api-reach/src/index.js';
+import type { LocalStat } from '../../packages/api-storage/src/index.js';
 import { CheckpointServiceImpl } from '../../packages/plugin-checkpoint/src/service.js';
 
 /** checkpoint 自己的备份与清单所在的存储地址 */
@@ -44,22 +45,18 @@ export function makeCheckpointService({ keepTurns = 0 }: { keepTurns?: number } 
     disk.delete(from);
   };
 
-  // storage-local 的写前快照：只有目录与不存在返回 null，其余读取失败抛出去；回合外的写入由 checkpoint 跳过
+  // storage-local 的写前快照：交出这个视图，原内容经它读；回合外的写入由 checkpoint 跳过
   const snapshot = (path: string, op: 'write' | 'delete' | 'rename', toPath?: string) =>
-    svc.beforeMutate(
-      path,
-      op,
-      async () => {
-        if (unreadable.has(path)) throw new Error('EACCES: permission denied');
-        const cur = disk.get(path);
-        if (cur === undefined) return null;
-        const data = Buffer.from(cur);
-        return { data, size: data.length };
-      },
-      toPath,
-    );
+    svc.beforeMutate(path, op, files, toPath);
 
   const files = {
+    /** 有这个键是文件（权限位一律 644），有以它加 / 开头的键是目录；unreadable 里的照样 stat 得到、读内容抛错 */
+    stat: async (path: string) => {
+      const cur = disk.get(path);
+      if (cur !== undefined) return { isDirectory: false, size: Buffer.byteLength(cur), mode: 0o644 } as LocalStat;
+      if ([...disk.keys()].some(key => key.startsWith(`${path}/`))) return { isDirectory: true } as LocalStat;
+      throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' });
+    },
     writeFile: async (path: string, data: string | Uint8Array) => {
       await snapshot(path, 'write');
       disk.set(path, typeof data === 'string' ? data : Buffer.from(data).toString());
@@ -69,6 +66,15 @@ export function makeCheckpointService({ keepTurns = 0 }: { keepTurns?: number } 
     delete: async (path: string) => {
       await snapshot(path, 'delete');
       remove(path);
+    },
+    /** 内存磁盘没有空目录：有这个键是文件，有以它加 / 开头的键是不空的目录，都没有是不存在 */
+    rmdir: async (path: string) => {
+      const code = disk.has(path)
+        ? 'ENOTDIR'
+        : [...disk.keys()].some(key => key.startsWith(`${path}/`))
+          ? 'ENOTEMPTY'
+          : 'ENOENT';
+      throw Object.assign(new Error(`${code}: ${path}`), { code });
     },
     move: async (from: string, to: string) => {
       await snapshot(from, 'rename', to);

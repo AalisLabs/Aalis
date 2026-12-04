@@ -91,6 +91,8 @@ export interface LocalEntry {
 /** 本机文件视图里一个路径的信息 */
 export interface LocalStat extends LocalEntry {
   birthtime: string;
+  /** 权限位（低 9 位） */
+  mode: number;
 }
 
 /**
@@ -98,7 +100,7 @@ export interface LocalStat extends LocalEntry {
  * 删除与建目录取上级目录的真实路径接上最后一段，最后一段是链接时不跟随（移动、删除的是链接本身，写的目标是链接时抛错）。每次
  * 操作按凭据此刻的判定（{@link ReachCredential.allows}）再核一次，不行的抛错：工具在调用之前已经交过判定，这里兜住判定之后
  * 路径换成链接、指到别处的情形；移动的两端与删除按整个换掉判。密钥文件与主配置照旧按身份拦。交回与结果里的路径都是真实路径。
- * 写入、移动与删除之前交检查点快照（在场时）
+ * 写入、移动、删除与新建目录之前交检查点快照（在场时），自动建的上级目录要新建的每一级各交一次
  */
 export interface LocalFiles {
   /** 列目录：读不得的项（拒读清单里的、经链接指到范围外的）不列；path 是目录的真实路径接上名字；先目录后文件，各按名字排 */
@@ -107,14 +109,23 @@ export interface LocalFiles {
   /** 目标不存在时抛带 `code: 'ENOENT'` 的错误（{@link isStorageNotFound} 认） */
   readFile(path: string, encoding?: BufferEncoding): Promise<string | Buffer>;
   createReadStream(path: string): Promise<Readable>;
-  /** 自动建上级目录，原子写；交回写入的真实路径。exclusive 为真时目标已存在就抛错、不覆盖（同 move） */
-  writeFile(path: string, data: string | Buffer, options?: { readonly exclusive?: true }): Promise<string>;
+  /**
+   * 自动建上级目录，原子写；交回写入的真实路径。exclusive 为真时目标已存在就抛错、不覆盖（同 move）；mode 是新建文件时的权限位
+   * （低 9 位），覆写已有文件时不用它，照旧沿用原文件的
+   */
+  writeFile(
+    path: string,
+    data: string | Buffer,
+    options?: { readonly exclusive?: true; readonly mode?: number },
+  ): Promise<string>;
   /** 目标已存在时抛错，自动建目标的上级目录；交回两端的真实路径 */
   move(from: string, to: string): Promise<{ from: string; to: string }>;
   /** 递归建，已存在时不做什么；交回真实路径 */
   mkdir(path: string): Promise<string>;
   /** 目录连同其下一起删；交回删掉的真实路径 */
   delete(path: string): Promise<string>;
+  /** 只删空目录：不存在、不是目录、不空时分别抛 code 为 ENOENT、ENOTDIR、ENOTEMPTY 的错，什么都不动 */
+  rmdir(path: string): Promise<void>;
 }
 
 /**

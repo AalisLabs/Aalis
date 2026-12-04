@@ -8,7 +8,14 @@ import type {
 } from '@aalis/api-checkpoint';
 import type { MemoryService } from '@aalis/api-memory';
 import type { ReachCredential } from '@aalis/api-reach';
-import { isStorageNotFound, isStorageUri, type StorageEntry, type StorageService } from '@aalis/api-storage';
+import {
+  isStorageNotFound,
+  isStorageUri,
+  type LocalFiles,
+  type LocalStat,
+  type StorageEntry,
+  type StorageService,
+} from '@aalis/api-storage';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { configError } from '@aalis/schema-config';
 import { type TextRef, textOf, toSource } from '@aalis/schema-i18n';
@@ -19,14 +26,16 @@ import { t } from './texts.js';
 interface CheckpointFileRecord {
   /** 真实路径 */
   path: string;
-  /** write=覆盖已有, write-new=新创建, delete=删除, rename=改名或移动 */
-  action: 'write' | 'write-new' | 'delete' | 'rename';
+  /** write=覆盖已有, write-new=新创建, delete=删除, rename=改名或移动, mkdir=新建的目录（回滚时已空才删） */
+  action: 'write' | 'write-new' | 'delete' | 'rename' | 'mkdir';
   /** rename 的目标路径（回滚时原路移回；存储实现没给目标时缺省） */
   toPath?: string;
   /** 原始大小（有快照时） */
   originalSize?: number;
   /** 备份文件名（相对于回合目录） */
   blob?: string;
+  /** 原文件的权限位（有快照时）：写回删掉或移走的文件时照它新建 */
+  mode?: number;
   /**
    * 没有备份的原因（过大、读取失败、目录等），这一条不可回滚。可以是文字对象（旧清单是字符串），回滚时原样放进
    * RollbackResult.errors
@@ -211,8 +220,8 @@ export class CheckpointServiceImpl implements CheckpointService {
 
   async beforeMutate(
     path: string,
-    op: 'write' | 'delete' | 'rename',
-    loadOriginal: () => Promise<{ data: Buffer; size: number } | null>,
+    op: 'write' | 'delete' | 'rename' | 'mkdir',
+    files: Pick<LocalFiles, 'stat' | 'readFile'>,
     toPath?: string,
   ): Promise<void> {
     // 只记进写入所在的那一轮：异步上下文带着的回合还没结束才算。回合外的改动（WebUI 发起的回滚、别的插件在后台的写入）
@@ -232,58 +241,64 @@ export class CheckpointServiceImpl implements CheckpointService {
       return;
     }
     turn.snapshotted.add(path);
+    if (op === 'mkdir') {
+      turn.manifest.files.push({ path, action: 'mkdir' });
+      return;
+    }
 
-    let original: { data: Buffer; size: number } | null = null;
-    // 「读不出来」必须与「本就不存在」区分：前者记成 write-new 的话，回滚会把一个回合
-    // 开始前就存在、且没有备份的文件直接删掉（rollback 的 write-new 分支无条件删除）。
-    let loadFailed = false;
+    // 原内容经这次改动所经的视图读，超过上限的不读内容。只有「不存在」与「是目录」算没有原内容；「读不出来」必须与「本就不存在」
+    // 区分：前者记成 write-new 的话，回滚会把一个回合开始前就存在、且没有备份的文件直接删掉（rollback 的 write-new 分支无条件
+    // 删除），所以读取失败的 write 记成 'write' + skipped，回滚时如实报「不可回滚」
+    let original: { stat: LocalStat; data?: string | Buffer } | null;
     try {
-      original = await loadOriginal();
+      const stat = await files.stat(path);
+      original = stat.isDirectory
+        ? null
+        : { stat, data: stat.size > this.cfg.maxFileSize ? undefined : await files.readFile(path) };
     } catch (err) {
-      loadFailed = true;
-      this.logger.warn(`checkpoint 加载原文件失败 ${path}: ${(err as Error).message}`);
+      if (!isStorageNotFound(err)) {
+        this.logger.warn(`checkpoint 加载原文件失败 ${path}: ${(err as Error).message}`);
+        turn.manifest.files.push({ path, action: op, toPath, skipped: t('notSnapshotUnreadable') });
+        return;
+      }
+      original = null;
     }
 
     // 情况 1：write 且原文件不存在 → 标记为新创建（回滚时需要删除）；
-    // 情况 2：delete/rename 拿不到内容（目录，或读取失败）→ 仍要记一条：
+    // 情况 2：delete/rename 拿不到内容（目录）→ 仍要记一条：
     //   否则目录递归删除零记录，UI 却照样渲染「回滚本轮对话（含文件）」并报回滚完成。
     //   rename 有 toPath 时回滚仍能原路移回；delete 则如实标为不可回滚。
     if (!original) {
-      if (op === 'write' && !loadFailed) {
-        turn.manifest.files.push({ path, action: 'write-new' });
-      } else {
-        // 读取失败的 write 记成 'write' + skipped：回滚时落到 skipped 分支如实报
-        // 「不可回滚」并计入 errors，而不是当作本回合新建删掉。
-        turn.manifest.files.push({
-          path,
-          action: op,
-          toPath,
-          skipped: loadFailed ? t('notSnapshotUnreadable') : t('notSnapshotDirectory'),
-        });
-      }
+      turn.manifest.files.push(
+        op === 'write'
+          ? { path, action: 'write-new' }
+          : { path, action: op, toPath, skipped: t('notSnapshotDirectory') },
+      );
       return;
     }
-    // 情况 3：过大 → 跳过快照但记录为「skipped」
-    if (original.size > this.cfg.maxFileSize) {
+    const { stat, data } = original;
+    // 情况 3：过大 → 没读内容，记录为「skipped」
+    if (data === undefined) {
       turn.manifest.files.push({
         path,
         action: op,
         toPath,
-        originalSize: original.size,
-        skipped: t('tooLarge', { size: original.size, max: this.cfg.maxFileSize }),
+        originalSize: stat.size,
+        skipped: t('tooLarge', { size: stat.size, max: this.cfg.maxFileSize }),
       });
       return;
     }
     // 情况 4：正常快照
     const blobName = `${turn.blobIndex++}.bin`;
     const turnDir = this.turnDir(turn.manifest.sessionId, turn.manifest.turnId);
-    await this.storage.writeFile(joinUri(turnDir, `blobs/${blobName}`), original.data);
+    await this.storage.writeFile(joinUri(turnDir, `blobs/${blobName}`), data);
     turn.manifest.files.push({
       path,
       action: op,
       toPath,
-      originalSize: original.size,
+      originalSize: stat.size,
       blob: blobName,
+      mode: stat.mode,
     });
   }
 
@@ -386,7 +401,8 @@ export class CheckpointServiceImpl implements CheckpointService {
       const turnDir = this.turnDir(sessionId, manifest.turnId);
       for (const { path, action, toPath, blob } of manifest.files) {
         const key = toPath ?? path;
-        if (changes.has(key)) continue;
+        // 新建的目录不是文件的改动
+        if (action === 'mkdir' || changes.has(key)) continue;
         const original = async () => {
           if (action === 'write-new') return null;
           if (blob === undefined) return undefined;
@@ -449,7 +465,7 @@ export class CheckpointServiceImpl implements CheckpointService {
           } catch (moveErr) {
             if (!file.blob) throw moveErr;
             const data = await this.storage.readFile(joinUri(turnDir, `blobs/${file.blob}`));
-            await files.writeFile(file.path, Buffer.from(data as Uint8Array));
+            await files.writeFile(file.path, Buffer.from(data as Uint8Array), { mode: file.mode });
             result.restored.push(file.path);
             // 源端复原即算成功；删目标是善后动作，单独 try：目标已不在（ENOENT——重复回滚、
             // 别处已清）就是期望状态，才忽略；其它失败（权限被拒等）如实入 errors，也不谎报 deleted。
@@ -465,12 +481,18 @@ export class CheckpointServiceImpl implements CheckpointService {
               }
             }
           }
+        } else if (file.action === 'mkdir') {
+          // 这一轮建的目录：在它下面建的已先撤掉（逆序），空了才删；不在了、不是目录了、里面还有东西的（不是这一轮留下的，或已另
+          // 报在 errors 里）不动，也不报
+          await files.rmdir(file.path).catch(err => {
+            if (!['ENOENT', 'ENOTDIR', 'ENOTEMPTY'].includes((err as { code?: string }).code ?? '')) throw err;
+          });
         } else if (file.skipped) {
           // 跳过快照的，无法恢复
           result.errors.push({ path: file.path, reason: file.skipped });
         } else if (file.blob) {
           const data = await this.storage.readFile(joinUri(turnDir, `blobs/${file.blob}`));
-          await files.writeFile(file.path, Buffer.from(data as Uint8Array));
+          await files.writeFile(file.path, Buffer.from(data as Uint8Array), { mode: file.mode });
           result.restored.push(file.path);
         }
       } catch (err) {

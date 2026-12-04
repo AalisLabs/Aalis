@@ -154,6 +154,9 @@ describe('本机文件视图', () => {
     await expect(files.readFile(join(outside, 'x.txt'))).rejects.toThrow(join(outside, 'x.txt'));
     await expect(files.writeFile(join(outside, 'y.txt'), 'y')).rejects.toThrow(join(outside, 'y.txt'));
     await expect(files.mkdir(join(outside, 'd'))).rejects.toThrow(join(outside, 'd'));
+    mkdirSync(join(outside, 'e'));
+    await expect(files.rmdir(join(outside, 'e'))).rejects.toThrow(join(outside, 'e'));
+    expect(existsSync(join(outside, 'e'))).toBe(true);
     writeFileSync(join(project, 'm.txt'), 'm');
     await expect(files.move(join(project, 'm.txt'), join(outside, 'm.txt'))).rejects.toThrow(join(outside, 'm.txt'));
     expect(existsSync(join(outside, 'd')) || existsSync(join(outside, 'm.txt'))).toBe(false);
@@ -217,23 +220,59 @@ describe('本机文件视图', () => {
     expect(mutations).toEqual([]);
   });
 
-  it('密钥文件按身份照旧拦：全权档读它的真实路径也拒', async () => {
+  it('密钥文件按身份照旧拦：全权档读它的真实路径也拒；它的位置上是个空目录时也删不得', async () => {
     const files = storage.local!(credentialOf('full'));
     await expect(files.readFile(join(data, 'secrets.yaml'))).rejects.toThrow();
+    rmSync(join(data, 'secrets.yaml'));
+    mkdirSync(join(data, 'secrets.yaml'));
+    await expect(files.rmdir(join(data, 'secrets.yaml'))).rejects.toThrow(/密钥文件/);
   });
 
-  it('经视图的写入、移动、删除交检查点，按真实路径；建目录与存储地址的写入不交', async () => {
+  it('经视图的写入、建目录、移动、删除交检查点，按真实路径；要新建的每一级目录从上往下各交一次；存储地址的写入不交', async () => {
     const files = storage.local!(credentialOf('isolated'));
     await files.writeFile(join(project, 'a.md'), 'a');
     await files.mkdir(join(project, 'd'));
     await files.move(join(project, 'a.md'), join(project, 'd', 'b.md'));
+    await files.writeFile(join(project, 'x', 'y', 'c.md'), 'c');
+    await files.move(join(project, 'd', 'b.md'), join(project, 'm', 'b.md'));
+    await files.mkdir(join(project, 'x'));
     await files.delete(join(project, 'd'));
     await storage.writeFile('workspace:/w.md', 'w');
     expect(mutations).toEqual([
       [join(project, 'a.md'), 'write'],
+      [join(project, 'd'), 'mkdir'],
       [join(project, 'a.md'), 'rename', join(project, 'd', 'b.md')],
+      [join(project, 'x'), 'mkdir'],
+      [join(project, 'x', 'y'), 'mkdir'],
+      [join(project, 'x', 'y', 'c.md'), 'write'],
+      [join(project, 'm'), 'mkdir'],
+      [join(project, 'd', 'b.md'), 'rename', join(project, 'm', 'b.md')],
       [join(project, 'd'), 'delete'],
     ]);
+  });
+
+  it('rmdir 只删空目录：不空的、不是目录的抛错且不交检查点，不存在的抛「不存在」；删得了的交检查点同删除', async () => {
+    const files = storage.local!(credentialOf('isolated'));
+    mkdirSync(join(project, 'empty'));
+    mkdirSync(join(project, 'full'));
+    writeFileSync(join(project, 'full', 'keep.txt'), 'k');
+    await files.rmdir(join(project, 'empty'));
+    await expect(files.rmdir(join(project, 'full'))).rejects.toThrow(/不是空的/);
+    await expect(files.rmdir(join(project, 'full', 'keep.txt'))).rejects.toThrow(/不是目录/);
+    await expect(files.rmdir(join(project, 'none'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(existsSync(join(project, 'empty'))).toBe(false);
+    expect(readFileSync(join(project, 'full', 'keep.txt'), 'utf8')).toBe('k');
+    expect(mutations).toEqual([[join(project, 'empty'), 'delete']]);
+  });
+
+  it('stat 带权限位；新建文件可指定权限位，覆写已有文件照旧沿用它的', async () => {
+    const files = storage.local!(credentialOf('isolated'));
+    await files.writeFile(join(project, 'run.sh'), 'x', { mode: 0o700 });
+    expect(statSync(join(project, 'run.sh')).mode & 0o777).toBe(0o700);
+    expect((await files.stat(join(project, 'run.sh'))).mode).toBe(0o700);
+    chmodSync(join(project, 'run.sh'), 0o755);
+    await files.writeFile(join(project, 'run.sh'), 'y', { mode: 0o600 });
+    expect(statSync(join(project, 'run.sh')).mode & 0o777).toBe(0o755);
   });
 });
 

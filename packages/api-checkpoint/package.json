@@ -24,6 +24,7 @@
   },
   "dependencies": {
     "@aalis/api-reach": "workspace:>=0.4.1 <1.0.0",
+    "@aalis/api-storage": "workspace:>=0.10.2 <1.0.0",
     "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0",
     "@aalis/schema-message": "workspace:>=0.12.2 <1.0.0"
   },

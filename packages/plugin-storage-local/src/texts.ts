@@ -11,6 +11,7 @@ const SOURCE = {
   writeConfig: '不能经存储修改宿主的主配置（只经宿主修改）',
   containsControl: '目录里有宿主的密钥文件或主配置，不能经存储删除、移动或交出写权限',
   notDirectory: '不是目录',
+  notEmpty: '目录不是空的',
   readDirectory: '不能读取目录',
   downloadDirectory: '不能下载目录',
   overwriteRoot: '不能覆盖根目录',

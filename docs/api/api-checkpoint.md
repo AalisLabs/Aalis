@@ -21,8 +21,8 @@
 interface CheckpointService {
   beforeMutate(
     path: string,
-    op: 'write' | 'delete' | 'rename',
-    loadOriginal: () => Promise<{ data: Buffer; size: number } | null>,
+    op: 'write' | 'delete' | 'rename' | 'mkdir',
+    files: Pick<LocalFiles, 'stat' | 'readFile'>,
     toPath?: string,
   ): Promise<void>;
   rollback(sessionId: string, turnId: string, credential?: ReachCredential): Promise<RollbackResult>;
@@ -31,7 +31,7 @@ interface CheckpointService {
 }
 ```
 
-- `beforeMutate`：本机文件视图每次改动前都调它，写入不在任何一轮里时直接返回，不读原文件。改动记进调用所在的那一轮：几轮同时在跑时（不同会话的回合并发），按写入发生在哪一轮的异步上下文里归属。同一路径在一轮里只备份最早的原内容；`loadOriginal` 只有「不存在」与「是目录」返回 `null`，读不出来要抛出，否则回合前就存在的文件会被记成本轮新建、回滚时被删掉。`toPath` 只对 `rename` 有意义，回滚时据它原路移回。
+- `beforeMutate`：本机文件视图每次改动前都调它，写入不在任何一轮里时直接返回，不读原文件。改动记进调用所在的那一轮：几轮同时在跑时（不同会话的回合并发），按写入发生在哪一轮的异步上下文里归属。同一路径在一轮里只备份最早的原内容。`files` 是这次改动所经的视图（[api-storage](./api-storage.md#本机文件视图) 的 `LocalFiles`），原内容经它读：先 `stat` 看大小与权限位，超过大小上限的不读内容；`stat` 抛 `code` 为 `ENOENT` 的错是不存在，别的读取失败不当成不存在，否则回合前就存在的文件会被记成本轮新建、回滚时被删掉。op 为 `mkdir` 是视图要新建这个目录（此刻不存在），写入、移动顺带建的上级目录要新建的每一级各调一次、从上往下，回滚时目录已空才删。`toPath` 只对 `rename` 有意义，回滚时据它原路移回。
 - `rollback`：经 `credential`（[api-reach](./api-reach.md) 的触及凭据）开的本机文件视图写回，按凭据此刻的判定：写不了的如实报进 `errors`，会话改成关闭本机读写的档位之后就回滚不了。没给凭据、或存储没有本机文件视图时，每一条都报进 `errors`，文件不动。会话服务按发起回滚的那条连接（入口平台与身份）经触及服务签发凭据。
 - `rollbackWithChat`：先回滚文件，再按这一轮记下的消息时间戳删除这一轮的对话消息，并发出 `memory:messages-deleted` 与 `history:changed`。记下的只是属于这一轮的消息：这一轮收下的各条输入与元数据的回合 id 是这一轮的（参考实现的判法见 [plugin-checkpoint](../plugins/plugin-checkpoint.md)），同一时间段里别的回合与别人的消息不删。
 - `changes`：这个会话保留着的回合（含结束了、清单还在落盘的）与还在跑的回合里改过的路径，每个路径一条（`CheckpointChange`，见下）。回合按开始的时刻排、回合里按改动的先后，每个路径取最早的一次，改名按目标路径算（没有目标路径的按源路径）。回滚不删记录，回滚过的照列。会话服务据此列出改过的文件、取改动前的内容。

@@ -10,6 +10,7 @@ import {
   realpath,
   rename,
   rm,
+  rmdir,
   stat,
   unlink,
   writeFile,
@@ -667,7 +668,7 @@ class LocalView implements LocalFiles {
   async stat(path: string): Promise<LocalStat> {
     const real = await this.readable(path);
     const s = await stat(real);
-    return { ...localEntry(basename(real), real, s), birthtime: s.birthtime.toISOString() };
+    return { ...localEntry(basename(real), real, s), birthtime: s.birthtime.toISOString(), mode: s.mode & 0o777 };
   }
 
   async readFile(path: string, encoding?: BufferEncoding): Promise<string | Buffer> {
@@ -682,7 +683,11 @@ class LocalView implements LocalFiles {
     return createReadStream(real);
   }
 
-  async writeFile(path: string, data: string | Buffer, options?: { readonly exclusive?: true }): Promise<string> {
+  async writeFile(
+    path: string,
+    data: string | Buffer,
+    options?: { readonly exclusive?: true; readonly mode?: number },
+  ): Promise<string> {
     const target = await landing(path);
     const existing = await lstatOf(target);
     if (existing?.isSymbolicLink()) throw new TextError(t('symlink'));
@@ -690,10 +695,11 @@ class LocalView implements LocalFiles {
     await this.permit(target);
     await this.guard.check(target, 'write');
     if (existing && options?.exclusive) throw new TextError(t('targetExists'));
+    // 先建目录再快照文件：清单里目录排在文件之前，回滚逆序先删文件、再删空了的目录
+    await this.makeDir(dirname(target));
     await this.snapshot(target, 'write');
-    await mkdir(dirname(target), { recursive: true });
-    // 覆盖已有文件时沿用它的权限位，否则可执行脚本写一次就从 755 掉到 644
-    await atomicWrite(target, data, existing ? existing.mode & 0o777 : undefined);
+    // 覆盖已有文件时沿用它的权限位，否则可执行脚本写一次就从 755 掉到 644；新建时用调用方给的（检查点恢复删掉的文件）
+    await atomicWrite(target, data, existing ? existing.mode & 0o777 : options?.mode);
     this.logger.info(`storage.local.write ${target} size=${Buffer.byteLength(data)}`);
     return target;
   }
@@ -707,7 +713,7 @@ class LocalView implements LocalFiles {
     await this.guard.check(source, 'write', true);
     await this.guard.check(target, 'write');
     if (await lstatOf(target)) throw new TextError(t('targetExists'));
-    await mkdir(dirname(target), { recursive: true });
+    await this.makeDir(dirname(target));
     await this.snapshot(source, 'rename', target);
     await rename(source, target);
     this.logger.info(`storage.local.move ${source} -> ${target}`);
@@ -718,7 +724,7 @@ class LocalView implements LocalFiles {
     const target = await landing(path);
     await this.permit(target);
     await this.guard.check(target, 'write');
-    await mkdir(target, { recursive: true });
+    await this.makeDir(target);
     this.logger.info(`storage.local.mkdir ${target}`);
     return target;
   }
@@ -732,6 +738,18 @@ class LocalView implements LocalFiles {
     await rm(target, { recursive: true, force: false });
     this.logger.info(`storage.local.delete ${target}`);
     return target;
+  }
+
+  async rmdir(path: string): Promise<void> {
+    const target = await landing(path);
+    const s = await lstat(target);
+    await this.permit(target, true);
+    await this.guard.check(target, 'write', true);
+    if (!s.isDirectory()) throw Object.assign(new TextError(t('notDirectory')), { code: 'ENOTDIR' });
+    if ((await readdir(target)).length > 0) throw Object.assign(new TextError(t('notEmpty')), { code: 'ENOTEMPTY' });
+    await this.snapshot(target, 'delete');
+    await rmdir(target);
+    this.logger.info(`storage.local.rmdir ${target}`);
   }
 
   /** 读的路径：跟随链接取真实路径，凭据此刻许读，不是密钥文件 */
@@ -748,31 +766,22 @@ class LocalView implements LocalFiles {
       throw new TextError(t('localWriteRefused', { path: target }));
   }
 
-  /** 懒解析 checkpoint 服务，在场就调 beforeMutate：写入是否处在回合里、要不要快照由它判断 */
-  private async snapshot(path: string, op: 'write' | 'delete' | 'rename', toPath?: string): Promise<void> {
+  /** 建目录连同还不在的上级：要新建的每一级从上往下先交检查点，回滚时空了才删 */
+  private async makeDir(dir: string): Promise<void> {
+    const missing: string[] = [];
+    for (let at = dir; !(await lstatOf(at)); at = dirname(at)) missing.unshift(at);
+    for (const path of missing) await this.snapshot(path, 'mkdir');
+    await mkdir(dir, { recursive: true });
+  }
+
+  /**
+   * 懒解析 checkpoint 服务，在场就调 beforeMutate：写入是否处在回合里、要不要快照由它判断。交出这个视图，原内容经它读，
+   * 按这张凭据此刻的判定
+   */
+  private async snapshot(path: string, op: 'write' | 'delete' | 'rename' | 'mkdir', toPath?: string): Promise<void> {
     // 动态查而不写进 uses：checkpoint 自己要用存储，声明它会让两者互为依赖。动态查到的不算声明依赖，
     // 与这里需要的语义一致（快照能力有就用、没有就直接落盘，不设激活闸）。
-    const cp = this.services.get(checkpoint);
-    if (!cp) return;
-    await cp.beforeMutate(
-      path,
-      op,
-      async () => {
-        // 只有「目录」与「文件不存在」才返回 null —— checkpoint 据此判定为本回合新建。
-        // 其余读取失败（EACCES / EMFILE / 超过单次 readFile 上限…）必须抛出去：压成 null
-        // 会让一个回合开始前就存在、且没有任何备份的文件被记成 write-new，回滚时直接删掉。
-        let s: Stats;
-        try {
-          s = await stat(path);
-        } catch (err) {
-          if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
-          throw err;
-        }
-        if (s.isDirectory()) return null;
-        return { data: await readFile(path), size: s.size };
-      },
-      toPath,
-    );
+    await this.services.get(checkpoint)?.beforeMutate(path, op, this, toPath);
   }
 }
 

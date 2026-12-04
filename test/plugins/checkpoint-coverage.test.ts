@@ -45,6 +45,9 @@ function recordingStorage() {
   return { plugin, recorded: (turnId: string) => written.some(uri => uri.endsWith(`/${turnId}/manifest.json`)) };
 }
 
+/** 改动所经的本机文件视图：路径都不存在 */
+const ABSENT = { stat: () => Promise.reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' })) } as never;
+
 /** 跑一轮：这一轮里经本机文件视图改一个文件 */
 function turnsOf(app: App) {
   const host = app.bind({ hooks, checkpoint });
@@ -52,7 +55,7 @@ function turnsOf(app: App) {
     host.hooks.use.run(
       'agent:turn:before',
       { turnId, sessionId: message.sessionId, inputs: [{ message: { content: '', ...message } }] },
-      () => host.checkpoint.use.beforeMutate('/w/a.txt', 'write', async () => null),
+      () => host.checkpoint.use.beforeMutate('/w/a.txt', 'write', ABSENT),
     );
 }
 
