@@ -29,6 +29,7 @@ const WHITELIST = new Map<string, string>([
   ['fetch plugin-network/egress.ts', '网络服务替调用方连固定服务：时限由调用方经 init.signal 给（契约写明），不另设'],
   // spawn：契约、实现方、以及寿命由外部决定的进程
   ['spawn api-process/index.ts', '契约声明，无实现'],
+  ['spawn api-sandbox/index.ts', '契约声明，无实现'],
   ['spawn plugin-process-local/index.ts', 'ProcessService 实现方，timeout 的武装逻辑在此'],
   ['spawn runtime/providers.ts', '进程自重生与回滚安装：寿命由用户/外部决定，不设超时'],
   [

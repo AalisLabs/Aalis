@@ -14,7 +14,7 @@
 | [vectorstore](vectorstore.md) | 向量库 add/search/deleteByFilter；维度不匹配处理；flat 与 lancedb 的 score 均为余弦相似度、跨后端量纲对齐（边界处微小浮点漂移）。 |
 | [embedding](embedding.md) | 文本 → 向量 provider。 |
 | [process](process.md) | 子进程执行 + `readExternalFile`；输出缓冲须有界；**非沙箱**。参考实现 process-local。 |
-| [code-sandbox](code-sandbox.md) | OS 级沙箱（bwrap/seatbelt）、fail-closed；v1 非强隔离、不挡读。参考实现 code-sandbox-os。 |
+| [sandbox](sandbox.md) | 系统沙箱：按触及凭据起命令，策略与环境都由触及给；这一版只有 macOS 的实现 plugin-sandbox-os。 |
 
 ## 消息与平台
 | 服务 | 定位 |

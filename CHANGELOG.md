@@ -678,6 +678,16 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-tools：存储上线就读回后台任务的登记表，不再先查有没有 pluginData 根。
 - 只改注释：@aalis/plugin-reach。
 
+### 沙箱按触及凭据起命令，改名 sandbox
+
+沙箱的契约与后端改名，形状换成按触及凭据起命令：隔离到哪一步只由触及按会话的档位生成，沙箱照着翻成系统的规则。这一版只有 macOS 的后端。
+
+- @aalis/api-sandbox（新包，取代 @aalis/api-code-sandbox）：服务名 `sandbox`。`SandboxService` 有 `status`（能用，或不能用的原因）与 `spawn({ cmd, args, cwd, credential, signal })`：策略取凭据的 `sandboxPolicy()`、环境取 `processEnv('sandbox')`，回进程服务的进程句柄。删除 `CodeSandboxService`、`SandboxRunRequest`、契约自带的 `SandboxPolicy`（策略在 @aalis/api-reach）与 `run`、`available`、`backend`。
+- @aalis/plugin-sandbox-os（新包，取代 @aalis/plugin-code-sandbox-os）：按 @aalis/api-reach 的沙箱策略生成 `sandbox-exec` 的规则：读可限在根里（另放系统目录与按 PATH 推出的工具链目录），拒读清单、落点与宿主控制面按规则拒，拒写规则的根在可写范围里时它的各级上级不能改名、删除；联网可关，开时拒连本机端口；unix socket 只放给的目录；系统服务只给证书校验、用户名、系统日志与网络配置几样。Linux 的 bubblewrap 后端去掉，别的系统上服务照样提供、状态为不能用。去掉诊断项 `code-sandbox.backend`，不再依赖 @aalis/api-doctor。
+- @aalis/api-reach：路径规则的 `rest` 要以 `^` 开头（沙箱的生成器据此翻成锚在目录上的正则），现有清单都是。
+- @aalis/create-aalis：standard 与 full 档带的沙箱换成 @aalis/plugin-sandbox-os；插件目录照样剔除系统沙箱，连同改名前的旧包。
+- 只改注释：@aalis/plugin-tool-system。
+
 ### 会话删除途中与落盘的修复
 
 - @aalis/plugin-session-manager：删除按开始时认出的会话记录删，不在轮到时按 id 现取。删一个会话（连同它的子会话）、删全部子会话都要等（停回合、清数据），原先等的期间排在后面的会话被单独删掉、又按同一个 id 建回来（按 id 兜底建档，或在它的 id 上开子会话）时，轮到它删掉的是建回来的那一条，连同它下面新开的子会话与消息历史；现在建回来的留着，也不算进「已删除 N 个子会话」。取消登记工作区删会话树同样。

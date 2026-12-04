@@ -40,7 +40,7 @@ function items(subdir: string) {
 // 键=目录，值=[{ text:子组名, files:[文件名(不含 .md)] }]。README 置顶为链接；未列入的文件回落「其它」子组（不丢）。
 const SUBGROUPS: Record<string, { text: string; files: string[] }[]> = {
   services: [
-    { text: '基础设施', files: ['storage', 'memory', 'vectorstore', 'embedding', 'process', 'code-sandbox'] },
+    { text: '基础设施', files: ['storage', 'memory', 'vectorstore', 'embedding', 'process', 'sandbox'] },
     { text: '消息与平台', files: ['gateway', 'platform', 'message', 'message-archive', 'trigger', 'flow-control'] },
     { text: '智能体核心', files: ['agent', 'llm', 'persona', 'commands', 'session-manager'] },
     { text: '安全与确认', files: ['authority'] },
@@ -54,7 +54,7 @@ const SUBGROUPS: Record<string, { text: string; files: string[] }[]> = {
     { text: '模型与嵌入', files: ['plugin-llm-openai', 'plugin-llm-deepseek', 'plugin-llm-ollama', 'plugin-usage-stats', 'plugin-embedding-openai', 'plugin-embedding-ollama', 'plugin-asr-openai', 'plugin-asr-whisper-cpp'] },
     { text: '记忆与向量存储', files: ['plugin-memory-sqlite', 'plugin-memory-mongodb', 'plugin-memory-inmemory', 'plugin-memory-vector', 'plugin-memory-summary', 'plugin-vectorstore-lancedb', 'plugin-vectorstore-flat', 'plugin-memory-history', 'plugin-message-archive'] },
     { text: '智能体与人设', files: ['plugin-agent', 'plugin-persona', 'plugin-session-manager', 'plugin-session-settings', 'plugin-session-server', 'plugin-subtask', 'plugin-skills', 'plugin-todo-list', 'plugin-prompt-budget', 'plugin-trigger-policy', 'plugin-user-profile', 'user-relation', 'user-relation-graph'] },
-    { text: '工具与 MCP', files: ['plugin-tools', 'plugin-tool-system', 'plugin-tool-browser', 'plugin-tool-search', 'plugin-websearch-serper', 'plugin-code-sandbox-os', 'plugin-tool-math', 'plugin-tool-onebot', 'plugin-tool-session', 'plugin-file-reader', 'plugin-office', 'plugin-okx-trading', 'mcp', 'plugin-mcp-client', 'plugin-mcp-server', 'plugin-maimai'] },
+    { text: '工具与 MCP', files: ['plugin-tools', 'plugin-tool-system', 'plugin-tool-browser', 'plugin-tool-search', 'plugin-websearch-serper', 'plugin-sandbox-os', 'plugin-tool-math', 'plugin-tool-onebot', 'plugin-tool-session', 'plugin-file-reader', 'plugin-office', 'plugin-okx-trading', 'mcp', 'plugin-mcp-client', 'plugin-mcp-server', 'plugin-maimai'] },
     { text: '存储与媒体', files: ['plugin-storage-local', 'plugin-checkpoint', 'plugin-media', 'plugin-draw'] },
     { text: '权限与确认', files: ['plugin-authority', 'plugin-reach', 'plugin-chat-approval'] },
     { text: '调度、网关与运维', files: ['plugin-scheduler', 'plugin-workflow', 'plugin-gateway', 'plugin-flow-control', 'plugin-commands'] },

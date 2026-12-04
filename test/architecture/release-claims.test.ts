@@ -24,12 +24,12 @@ const CORE_PEER_021_COUNT = 44;
 /** 留在更早下限的：用不到之后各版 core 的新东西 */
 const EARLIER = [
   'api-asr = >=0.20.0 <1.0.0',
-  'api-code-sandbox = >=0.20.0 <1.0.0',
   'api-contributions = >=0.20.0 <1.0.0',
   'api-flow-control = >=0.20.0 <1.0.0',
   'api-host-logs = >=0.20.0 <1.0.0',
   'api-host-paths = >=0.20.0 <1.0.0',
   'api-plugin-source = >=0.20.0 <1.0.0',
+  'api-sandbox = >=0.20.0 <1.0.0',
   'api-vectorstore = >=0.20.0 <1.0.0',
   'schema-log = >=0.18.0 <1.0.0',
 ];

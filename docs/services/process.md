@@ -8,7 +8,7 @@
 - 契约包：`@aalis/api-process`（`packages/api-process/src/index.ts`）。
 - 默认实现：`@aalis/plugin-process-local`（`packages/plugin-process-local/src/index.ts`）。
 
-> 注意：**process 不是沙箱**。`spawn` 产生的子进程拥有宿主进程的完整 OS 权限（默认继承宿主全量 `process.env`），`readExternalFile` 可读任意 OS 路径。需要隔离的不可信代码执行请看 [code-sandbox 服务](./code-sandbox.md) 与第 6 节。
+> 注意：**process 不是沙箱**。`spawn` 产生的子进程拥有宿主进程的完整 OS 权限（默认继承宿主全量 `process.env`），`readExternalFile` 可读任意 OS 路径。替模型跑的命令要隔离，请看 [sandbox 服务](./sandbox.md) 与第 6 节。
 
 > 路径来自外部时请传 `maxBytes`。典型场景是 OneBot 实现端动作应答里交回的附件路径——不传上限就意味着把对方指定的任意大小文件整份读进堆。`readExternalFile` 在给了 `maxBytes` 时会先 `stat` 再决定读不读。
 
@@ -96,9 +96,9 @@ interface TempDirHandle {
 
 ### 典型消费点（均经业务句柄 `use` 调用）
 
-`plugin-tool-system`、`plugin-code-sandbox-os`、`plugin-media`、`plugin-office`、`plugin-adapter-onebot`、`plugin-asr-*`、`plugin-llm-ollama`、`plugin-package-manager`、`plugin-tool-browser`、`plugin-webui-server`。
+`plugin-tool-system`、`plugin-sandbox-os`、`plugin-media`、`plugin-office`、`plugin-adapter-onebot`、`plugin-asr-*`、`plugin-llm-ollama`、`plugin-package-manager`、`plugin-tool-browser`、`plugin-webui-server`。
 
-传 `signal` 的消费点：`plugin-tool-system` 的 `exec`、`plugin-office` 的 `pdf_convert` 与 `plugin-draw` 的动图编码传工具执行器给这次调用的中止信号（这些工具都声明可转后台：在前台时随回合中止，停止键即停掉命令；转到后台之后随停止、工具撤回登记与执行器停用中止，见 [plugin-tools](../plugins/plugin-tools.md#转后台与后台任务)），不另设超时；`plugin-code-sandbox-os` 的沙箱内运行交调用方的信号与本次激活的 `lifecycle.use.signal` 合成的那个（调用方不给时只交后者）、启动探测传本次激活的。
+传 `signal` 的消费点：`plugin-tool-system` 的 `exec`、`plugin-office` 的 `pdf_convert` 与 `plugin-draw` 的动图编码传工具执行器给这次调用的中止信号（这些工具都声明可转后台：在前台时随回合中止，停止键即停掉命令；转到后台之后随停止、工具撤回登记与执行器停用中止，见 [plugin-tools](../plugins/plugin-tools.md#转后台与后台任务)），不另设超时；`plugin-sandbox-os` 的 `spawn` 交调用方的信号与本次激活的 `lifecycle.use.signal` 合成的那个（调用方不给时只交后者）、启动探测传本次激活的。
 
 ---
 
@@ -191,7 +191,7 @@ process 是框架里**权限最高的能力**之一。约束分两层：
 
 ### Consumer 侧
 
-process 本身**没有内核级鉴权门**——风险控制落在**调用它的工具**上。`plugin-tool-system` 的 `exec` 声明 `{ level: 'owner', inScope: 0, confirm: true }`；转到后台的 `exec` 由执行器的 `background_stop` 按中止契约停掉，只停得了同一会话里的任务，`background_stop` 本身只有 owner、要确认。shell 工具**继承宿主完整环境**。需要环境隔离的执行走 code-sandbox-os。
+process 本身**没有内核级鉴权门**——风险控制落在**调用它的工具**上。`plugin-tool-system` 的 `exec` 声明 `{ level: 'owner', inScope: 0, confirm: true }`；转到后台的 `exec` 由执行器的 `background_stop` 按中止契约停掉，只停得了同一会话里的任务，`background_stop` 本身只有 owner、要确认。shell 工具**继承宿主完整环境**。需要隔离的执行走 [sandbox 服务](./sandbox.md)。
 
 ### 不是沙箱
 
@@ -227,5 +227,5 @@ process 本身**没有内核级鉴权门**——风险控制落在**调用它的
 - [存储 URI 文法](../concepts/storage-uri-grammar.md)
 - [安全模型](../concepts/security-model.md) / [authority](../plugins/plugin-authority.md)
 - [storage 服务](./storage.md)
-- [code-sandbox 服务](./code-sandbox.md)
+- [sandbox 服务](./sandbox.md)
 - [tools](../plugins/plugin-tools.md) / [context](../core/context.md)

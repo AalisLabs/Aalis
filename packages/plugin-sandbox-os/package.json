@@ -1,22 +1,22 @@
 {
-  "name": "@aalis/api-code-sandbox",
-  "version": "0.7.1",
+  "name": "@aalis/plugin-sandbox-os",
+  "version": "0.1.0",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/AalisLabs/Aalis.git",
-    "directory": "packages/api-code-sandbox"
+    "directory": "packages/plugin-sandbox-os"
   },
   "author": "Ace Nyan <ace@acenyan.com>",
   "bugs": {
     "url": "https://github.com/AalisLabs/Aalis/issues"
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
-  "description": "代码沙箱契约：在 OS 隔离下执行不可信代码的服务接口",
+  "description": "系统沙箱：按触及给的策略在 macOS 的 sandbox-exec 里跑命令",
   "type": "module",
   "keywords": [
     "aalis",
-    "aalis-api"
+    "aalis-plugin"
   ],
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -28,7 +28,10 @@
     "dev": "tsc --watch"
   },
   "dependencies": {
-    "@aalis/api-process": "workspace:>=0.9.0 <1.0.0"
+    "@aalis/api-process": "workspace:>=0.10.2 <1.0.0",
+    "@aalis/api-reach": "workspace:>=0.4.1 <1.0.0",
+    "@aalis/api-sandbox": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/schema-i18n": "workspace:>=0.1.2 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",
@@ -36,6 +39,19 @@
     "typescript": "^5.7.0"
   },
   "peerDependencies": {
-    "@aalis/core": ">=0.20.0 <1.0.0"
+    "@aalis/core": ">=0.21.0 <1.0.0"
+  },
+  "aalis": {
+    "service": {
+      "required": [
+        "lifecycle",
+        "logger",
+        "process",
+        "provide"
+      ],
+      "provides": [
+        "sandbox"
+      ]
+    }
   }
 }

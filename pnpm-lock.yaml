@@ -225,22 +225,6 @@ importers:
         specifier: ^5.7.0
         version: 5.9.3
 
-  packages/api-code-sandbox:
-    dependencies:
-      '@aalis/api-process':
-        specifier: workspace:>=0.9.0 <1.0.0
-        version: link:../api-process
-    devDependencies:
-      '@aalis/core':
-        specifier: workspace:*
-        version: link:../core
-      '@types/node':
-        specifier: ^22.0.0
-        version: 22.19.15
-      typescript:
-        specifier: ^5.7.0
-        version: 5.9.3
-
   packages/api-commands:
     dependencies:
       '@aalis/api-authority':
@@ -670,6 +654,28 @@ importers:
       '@aalis/api-host-paths':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-host-paths
+      '@aalis/schema-i18n':
+        specifier: workspace:>=0.1.2 <1.0.0
+        version: link:../schema-i18n
+    devDependencies:
+      '@aalis/core':
+        specifier: workspace:*
+        version: link:../core
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.19.15
+      typescript:
+        specifier: ^5.7.0
+        version: 5.9.3
+
+  packages/api-sandbox:
+    dependencies:
+      '@aalis/api-process':
+        specifier: workspace:>=0.10.2 <1.0.0
+        version: link:../api-process
+      '@aalis/api-reach':
+        specifier: workspace:>=0.4.1 <1.0.0
+        version: link:../api-reach
       '@aalis/schema-i18n':
         specifier: workspace:>=0.1.2 <1.0.0
         version: link:../schema-i18n
@@ -1378,31 +1384,6 @@ importers:
       '@aalis/api-agent':
         specifier: workspace:*
         version: link:../api-agent
-      '@aalis/core':
-        specifier: workspace:*
-        version: link:../core
-      '@types/node':
-        specifier: ^22.0.0
-        version: 22.19.15
-      typescript:
-        specifier: ^5.7.0
-        version: 5.9.3
-
-  packages/plugin-code-sandbox-os:
-    dependencies:
-      '@aalis/api-code-sandbox':
-        specifier: workspace:>=0.7.0 <1.0.0
-        version: link:../api-code-sandbox
-      '@aalis/api-doctor':
-        specifier: workspace:>=0.9.0 <1.0.0
-        version: link:../api-doctor
-      '@aalis/api-process':
-        specifier: workspace:>=0.10.0 <1.0.0
-        version: link:../api-process
-      '@aalis/schema-i18n':
-        specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../schema-i18n
-    devDependencies:
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -2881,6 +2862,31 @@ importers:
         version: link:../schema-config
       '@aalis/schema-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../schema-i18n
+    devDependencies:
+      '@aalis/core':
+        specifier: workspace:*
+        version: link:../core
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.19.15
+      typescript:
+        specifier: ^5.7.0
+        version: 5.9.3
+
+  packages/plugin-sandbox-os:
+    dependencies:
+      '@aalis/api-process':
+        specifier: workspace:>=0.10.2 <1.0.0
+        version: link:../api-process
+      '@aalis/api-reach':
+        specifier: workspace:>=0.4.1 <1.0.0
+        version: link:../api-reach
+      '@aalis/api-sandbox':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../api-sandbox
+      '@aalis/schema-i18n':
+        specifier: workspace:>=0.1.2 <1.0.0
         version: link:../schema-i18n
     devDependencies:
       '@aalis/core':

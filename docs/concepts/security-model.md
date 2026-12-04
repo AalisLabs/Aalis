@@ -29,7 +29,7 @@ Aalis 是**单 owner 的本地优先（local-first）个人 bot 框架**。整�
 - **云端 / 多租户 / 多用户隔离**：Aalis 不是 SaaS。没有账户密码、没有跨平台账户绑定、没有能力委托树。
   多用户身份是一个被搁置的调研方向，当前代码按单 owner 收口。
 - **对抗能在本机执行代码的攻击者**：能 spawn 进程、能读你磁盘的人已经是 owner 级别，在威胁模型内无从防御。
-  code-sandbox 提供的是 OS 级边界，而不是强隔离（见 §4）。
+  系统沙箱提供的是操作系统的隔离，而不是强隔离（见 §4）。
 - **对抗已装插件**：插件与内核同进程、同权限。它可以用高 `priority` 覆盖 `authority` / `llm` /
   `storage` 等既有服务（[服务模型](./service-model.md)的选择规则如此设计），下游的业务句柄
   `use` 下一次调用就改了路由；也可以直接 monkey-patch 任何护栏。**这是特性不是漏洞** ——
@@ -501,33 +501,15 @@ const res = await network.use.fetchUntrusted(url, { signal: AbortSignal.timeout(
 
 ---
 
-## 4. code-sandbox-os：OS 级边界，不是强隔离
+## 4. 系统沙箱：操作系统的隔离，不是强隔离
 
-要执行不可信代码（LLM 生成的脚本）的插件，可以经 `@aalis/plugin-code-sandbox-os`
-把子进程包进 OS 原生沙箱：Linux 上是 `bubblewrap`（bwrap），macOS 上是 `sandbox-exec`（Seatbelt）。
+替模型跑命令的工具经 [sandbox 服务](../services/sandbox.md) 在操作系统的沙箱里跑。隔离到哪一步由触及按会话的档位生成（读写的范围、拒读清单与落点、联网与本机端口），沙箱照着翻成系统的规则；命令的环境变量同样由触及给。参考实现 [`plugin-sandbox-os`](../plugins/plugin-sandbox-os.md) 这一版只有 macOS 的（`sandbox-exec`），各条保护做到哪一步、哪些做不到见它的文档。
 
-它**强制**以下约束：
+它不防内核漏洞与沙箱逃逸，不等于虚拟机。
 
-- **写限定**：只放行 `policy.fsWrite` 白名单目录，其余目录只读。
-  实现上，Seatbelt 用 `deny default` 加 `allow file-write*` 仅对白名单放行；
-  bwrap 用 `--ro-bind / /` 加 `--bind` 白名单。
-- **网络粗粒度开关**：`policy.network` 为 `'deny'` 时默认断网（Seatbelt 用 `(deny network*)`，
-  bwrap 用 `--unshare-all`，含 net 命名空间隔离），为 `'allow'` 时才放开——**无法按域名过滤**。
-- **env 清零仅留白名单**：`sandbox-exec ... env -i <白名单>` 或 bwrap 的 `--clearenv --setenv`，
-  防止宿主 secrets 泄漏给不可信代码。
+沙箱不能用时不退回在本机直接跑：命令出不出沙箱由触及判，在本机执行是要人批准的申请。
 
-它**不防**以下情形（`@aalis/api-code-sandbox` 契约写明的 v1 语义）：
-
-- **读取本机其它文件**——v1 对读放开（解释器需要系统库）。要防读需要更强的 WASM / microVM 实现。
-- 内核漏洞 / 提权 / sandbox 逃逸——这是 OS 级边界，不是 gVisor / 虚拟机级别的强隔离。
-
-**fail-closed 是不变量**：当操作要求隔离（`policy` 非空）但本机没有可用后端时，
-消费方必须**拒绝执行**，而不是静默地裸跑。后端可用性靠**功能性试跑**探测——
-真正执行一次最小沙箱命令，同时覆盖「命令存在」和「Linux unprivileged userns 真能用」两点。
-
-> 如果你的插件要执行不可信代码，请在 `uses` 里声明 `codeSandbox: optional(codeSandbox)`，先看 `codeSandbox.present` 再读 `codeSandbox.use.available`，不在场或为假时就 fail-closed，
-> 不要自己 `child_process.spawn` 裸跑（参见 [`code-sandbox` 服务](../services/code-sandbox.md)、
-> [`code-sandbox-os` 文档](../plugins/plugin-code-sandbox-os.md)）。
+> 插件要替模型跑命令时，在 `uses` 里声明 `sandbox: optional(sandbox)`，把这次调用的触及凭据交给它；不能用时不要自己经进程服务裸跑。
 
 ---
 
@@ -678,7 +660,7 @@ ASR / ollama 探测本地文件等。现有消费者包括 onebot 适配器、as
 1. **任何用户 / LLM 影响的 URL → 网络服务的 `fetchUntrusted`**，绝不使用裸 `fetch`；带凭据的请求，URL 不能来自用户或模型（§3）。
 2. **权限声明写对门槛与确认**：碰本机的普通门槛写 `'owner'`；不可逆 / 外泄 / 改系统的写高门槛加 `confirm: true`
    （§2「插件作者怎么写权限声明」）。写低了会让被注入的 LLM 直接放行。
-3. **执行不可信代码 → 取 code-sandbox 服务，`available` 为假就 fail-closed**，不要裸跑（§4）。
+3. **替模型跑命令 → 交触及凭据给 sandbox 服务**，不能用时不裸跑（§4）。
 4. **`resolveLocalPath` 不是沙箱边界**，只当工作目录起点使用（§5）。
 5. **`readExternalFile` 只传入可信来源的路径**，永不传入用户 / LLM 提供的字符串（§6）。
 6. **抓取类工具的外部内容回灌 LLM 时套 `wrapUntrustedContent`**：网页正文 / 搜索结果 /
@@ -697,7 +679,7 @@ ASR / ollama 探测本地文件等。现有消费者包括 onebot 适配器、as
   forward-ref [DI 服务模型](./service-model.md)
 - forward-ref 服务文档：[`services/authority`](../services/authority.md)（裁决服务全量 API）·
   [`services/storage`](../services/storage.md) · [`services/process`](../services/process.md)
-- 相关插件文档：[`plugin-code-sandbox-os`](../plugins/plugin-code-sandbox-os.md) · [`plugin-authority`](../plugins/plugin-authority.md)
+- 相关插件文档：[`plugin-sandbox-os`](../plugins/plugin-sandbox-os.md) · [`plugin-authority`](../plugins/plugin-authority.md)
 - 多用户 / 云端：搁置（未实现）
 
 ## WebUI 的插件前端

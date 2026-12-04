@@ -202,7 +202,7 @@ const cwd = await caps.storage.use.resolveLocalPath('workspace:/proj', 'read');
 // 一旦 shell 等子进程拿到 cwd，就能访问当前 OS 用户可访问的任何文件
 ```
 
-真正的隔离必须依赖 **OS 用户权限或容器**（参考 `code-sandbox-os`，也只是 OS 级 bwrap/seatbelt，非强隔离），
+真正的隔离必须依赖 **操作系统的隔离**（替模型跑的命令经 [sandbox 服务](../services/sandbox.md) 进系统沙箱，也不是强隔离），
 不能指望 storage 这一层。把 `resolveLocalPath` 的返回值当沙箱边界用，就是这类「困惑代理」（confused-deputy）漏洞的来源。
 
 ---
@@ -241,5 +241,5 @@ const cwd = await caps.storage.use.resolveLocalPath('workspace:/proj', 'read');
 - 鉴权（数字等级 + HITL 确认；deniedCapabilities 硬禁）：
   `docs/plugins/plugin-authority.md`、`docs/services/authority.md`。
 - SSRF 守卫出网通道 `fetchUntrusted`（`http(s)://` 分支去向）：network 服务（`docs/services/network.md`）。
-- OS 级沙箱（与「存储不是沙箱」对照）：`docs/plugins/plugin-code-sandbox-os.md`。
+- 系统沙箱（与「存储不是沙箱」对照）：`docs/plugins/plugin-sandbox-os.md`。
 - 消费侧示例：`docs/plugins/plugin-adapter-onebot.md`、`docs/plugins/plugin-file-reader.md`、`docs/plugins/plugin-persona.md`。

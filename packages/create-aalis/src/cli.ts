@@ -80,7 +80,7 @@ export const STANDARD_EXTRA = [
   '@aalis/plugin-file-reader',
   '@aalis/plugin-tool-system',
   '@aalis/plugin-reach',
-  '@aalis/plugin-code-sandbox-os',
+  '@aalis/plugin-sandbox-os',
   '@aalis/plugin-tool-search',
   '@aalis/plugin-media',
   '@aalis/plugin-scheduler',
@@ -444,20 +444,18 @@ interface Found {
  * 故此处不按包名剔除 `*-api` 与 `webui-client*`：关键词收敛（包按类型打词）之后那就是死代码，
  * 且按名判定会被改名打穿：`plugin-*-api` → `api-*` 之后 `/-api$/` 全部失配。
  *
- * 剩下的 `code-sandbox` 是**真功能插件**（带 aalis-plugin），排除理由与类型无关：它是
- * 隔离执行的基建，随 standard 档装上，不是用户「选功能」时该看到的条目。
+ * 剩下的系统沙箱是**真功能插件**（带 aalis-plugin），排除理由与类型无关：它是隔离执行的
+ * 基建，随 standard 档装上，不是用户「选功能」时该看到的条目。改名前的 plugin-code-sandbox-os
+ * 在 npm 上标了弃用，检索结果里仍可能有，一并剔除。
  * 纯函数，便于单测。
  */
 export function toPluginCatalog(data: { objects?: Array<{ package: { name: string } }> }): CatalogEntry[] {
-  return (
-    (data.objects ?? [])
-      // 短名仍带 `plugin-` 前缀（如 plugin-code-sandbox-os），故用非锚定匹配，勿用 /^code-sandbox/。
-      .filter(o => !/code-sandbox/.test(o.package.name.replace(/^@[^/]+\//, '')))
-      .map(o => ({
-        name: o.package.name,
-        official: o.package.name.startsWith('@aalis/'),
-      }))
-  );
+  return (data.objects ?? [])
+    .filter(o => !/^plugin-(code-)?sandbox-/.test(o.package.name.replace(/^@[^/]+\//, '')))
+    .map(o => ({
+      name: o.package.name,
+      official: o.package.name.startsWith('@aalis/'),
+    }));
 }
 
 // ── 输入校验（纯函数，便于单测；交互层在出错时重问而非静默吞）──────────

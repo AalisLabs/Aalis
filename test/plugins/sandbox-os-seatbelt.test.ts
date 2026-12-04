@@ -1,0 +1,365 @@
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { SandboxPolicy } from '../../packages/api-reach/src/index.js';
+import { seatbeltProfile } from '../../packages/plugin-sandbox-os/src/seatbelt.js';
+
+// ════════════════════════════════════════════════════════════
+// macOS 沙箱（Seatbelt）：触及给的沙箱策略经 seatbeltProfile 翻成规则，用真实的 sandbox-exec 跑，与沙箱服务的 spawn 同一份规则；
+// 只在 macOS 上测。各段按策略的先后：
+// - 写：只有可写的根；拒写（目录、整条路径的正则、目录加余下一截的正则，规则自带的例外）→ 放回 → 宿主控制面拒写压过放回；
+//   拒写规则的根在可写的根里时，根的各级上级不能改名、删除；硬链接与符号链接写不到根外。正则不分大小写。
+// - 读：默认可读，拒读清单读不到、放回的读得到；读限在根里时根外读不到、列不出，系统命令照常，给的工具链目录里读得到。
+// - 联网：关时连不上本机端口，开时连得上、拒连的端口连不上；unix socket 只连得上、建得出给的目录里的；联网时连得上解析主机名的
+//   socket。
+// - 系统服务（mach）只给证书校验、用户名、系统日志与网络配置几样：名单外的按名字查不到，用户名照常取得到。
+// - 信号只能发给同一沙箱里的进程；POSIX 信号量按建它的进程放行；POSIX 共享内存不放行。
+// ════════════════════════════════════════════════════════════
+
+const darwin = process.platform === 'darwin';
+const python3 = darwin && spawnSync('python3', ['-c', 'pass'], { timeout: 10_000 }).status === 0;
+const NODE = process.execPath;
+
+let root = '';
+/** 可写的根 */
+let W = '';
+/** 根外 */
+let O = '';
+
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'zz-sbx-')));
+  W = join(root, 'w');
+  O = join(root, 'out');
+  mkdirSync(W);
+  mkdirSync(O);
+});
+
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+/** 只放可写的根、别的都空的策略 */
+const policy = (over: Partial<SandboxPolicy> = {}): SandboxPolicy => ({
+  readDeny: [],
+  readAllowWithin: [],
+  write: [W],
+  writeDeny: [],
+  writeExceptions: [],
+  controlDeny: [],
+  network: 'off',
+  localPorts: [],
+  unixSockets: [],
+  ...over,
+});
+
+/** 在沙箱里用 sh 跑一段脚本：工作目录是可写的根，环境只留 PATH 与指向可写的根的 HOME、TMPDIR */
+function run(p: SandboxPolicy, script: string, toolchain: readonly string[] = []) {
+  return spawnSync('/usr/bin/sandbox-exec', ['-p', seatbeltProfile(p, toolchain), '/bin/sh', '-c', script], {
+    cwd: W,
+    encoding: 'utf-8',
+    env: { PATH: '/usr/bin:/bin', HOME: W, TMPDIR: W },
+  });
+}
+
+/** 在沙箱里往一个路径写一个字节，回写成没有 */
+const writes = (p: SandboxPolicy, path: string) => run(p, `printf x > '${path}'`).status === 0;
+/** 在沙箱里读一个文件，回读成没有 */
+const reads = (p: SandboxPolicy, path: string) => run(p, `cat '${path}' > /dev/null`).status === 0;
+/** 在沙箱里经 node 连一个 TCP 端口或 unix socket，回连上没有 */
+const connects = (p: SandboxPolicy, target: number | string) =>
+  run(
+    p,
+    `'${NODE}' -e "require('net').connect(${typeof target === 'number' ? target : `'${target}'`}).on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"`,
+  ).status === 0;
+
+/** 起一个只接受连接的服务：TCP（本机回环、随机端口）或 unix socket */
+async function listen(at?: string): Promise<{ server: Server; port: number }> {
+  const server = createServer(socket => socket.end());
+  servers.push(server);
+  if (at) server.listen(at);
+  else server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  return { server, port: typeof address === 'object' && address ? address.port : 0 };
+}
+const servers: Server[] = [];
+afterEach(async () => {
+  for (const server of servers.splice(0)) await new Promise(resolve => server.close(resolve));
+});
+
+describe.skipIf(!darwin)('Seatbelt 沙箱的写', () => {
+  it('可写的根里能写，根外写不到；硬链接与符号链接也写不到根外', () => {
+    const p = policy();
+    expect(writes(p, join(W, 'a'))).toBe(true);
+    expect(writes(p, join(O, 'a'))).toBe(false);
+    writeFileSync(join(O, 's'), 'secret');
+    expect(run(p, `ln '${join(O, 's')}' '${join(W, 'hard')}'`).status, '建不出指向根外的硬链接').not.toBe(0);
+    expect(run(p, `ln -s '${join(O, 's')}' '${join(W, 'soft')}' && printf x >> '${join(W, 'soft')}'`).status).not.toBe(
+      0,
+    );
+    expect(readFileSync(join(O, 's'), 'utf-8')).toBe('secret');
+  });
+
+  it('拒写的三种写法：目录、整条路径的正则、目录加余下一截的正则；正则不分大小写', () => {
+    for (const dir of ['deny', 'x', 'proj/dist', 'proj/src']) mkdirSync(join(W, dir), { recursive: true });
+    const p = policy({
+      writeDeny: [{ path: join(W, 'deny') }, { pattern: '/\\.envrc$' }, { under: W, rest: '^/proj/(dist|build)(/|$)' }],
+    });
+    expect(writes(p, join(W, 'deny', 'f'))).toBe(false);
+    expect(writes(p, join(W, 'x', '.envrc'))).toBe(false);
+    expect(writes(p, join(W, '.ENVRC')), '大小写混写的照样拦').toBe(false);
+    expect(writes(p, join(W, 'proj', 'dist', 'a'))).toBe(false);
+    expect(writes(p, join(W, 'proj', 'src', 'a'))).toBe(true);
+    expect(writes(p, join(W, 'envrc'))).toBe(true);
+  });
+
+  it('目录加余下一截的规则：目录名里的正则字符按字面比', () => {
+    const odd = join(W, 'p.q+r');
+    mkdirSync(join(odd, 'x'), { recursive: true });
+    mkdirSync(join(W, 'pzqqr', 'x'), { recursive: true });
+    const p = policy({ writeDeny: [{ under: odd, rest: '^/x(/|$)' }] });
+    expect(writes(p, join(odd, 'x', 'f'))).toBe(false);
+    expect(writes(p, join(W, 'pzqqr', 'x', 'f'))).toBe(true);
+  });
+
+  it('规则自带的例外不拦；拒写之后放回的照写；宿主控制面压过放回', () => {
+    mkdirSync(join(W, 'locked', 'node_modules', 'ctl'), { recursive: true });
+    const p = policy({
+      writeDeny: [
+        { pattern: '/\\.env[^/]*(/|$)', except: [{ pattern: '/\\.env\\.example$' }] },
+        { path: join(W, 'locked') },
+      ],
+      writeExceptions: [{ under: W, rest: '^/locked/node_modules/' }],
+      controlDeny: [{ path: join(W, 'locked', 'node_modules', 'ctl') }],
+    });
+    expect(writes(p, join(W, '.env.local'))).toBe(false);
+    expect(writes(p, join(W, '.env.example'))).toBe(true);
+    expect(writes(p, join(W, 'locked', 'a'))).toBe(false);
+    expect(writes(p, join(W, 'locked', 'node_modules', 'm'))).toBe(true);
+    expect(writes(p, join(W, 'locked', 'node_modules', 'ctl', 'x'))).toBe(false);
+  });
+
+  it('拒写规则的根在可写的根里：根的各级上级与余下一截开头的固定目录不能改名、删除，里面照常新建', () => {
+    mkdirSync(join(W, 'app', 'node_modules'), { recursive: true });
+    mkdirSync(join(W, 'app', 'packages', 'a', 'dist'), { recursive: true });
+    const p = policy({
+      controlDeny: [
+        { path: join(W, 'app', 'node_modules') },
+        { under: join(W, 'app'), rest: '^/packages/[^/]+/(dist|node_modules)(/|$)' },
+      ],
+    });
+    expect(run(p, `mv '${join(W, 'app')}' '${join(W, 'app2')}'`).status).not.toBe(0);
+    expect(run(p, `mv '${join(W, 'app', 'packages')}' '${join(W, 'app', 'pk')}'`).status).not.toBe(0);
+    expect(writes(p, join(W, 'app', 'new.txt'))).toBe(true);
+    expect(writes(p, join(W, 'app', 'packages', 'a', 'x.ts'))).toBe(true);
+    expect(writes(p, join(W, 'app', 'node_modules', 'x'))).toBe(false);
+    expect(writes(p, join(W, 'app', 'packages', 'a', 'dist', 'x'))).toBe(false);
+  });
+});
+
+describe.skipIf(!darwin)('Seatbelt 沙箱的读', () => {
+  it('默认可读；拒读清单里的读不到，放回的读得到', () => {
+    mkdirSync(join(O, 'back'));
+    writeFileSync(join(O, 's'), 'secret');
+    writeFileSync(join(O, 'back', 't'), 'ok');
+    writeFileSync(join(W, 'a'), 'ok');
+    const p = policy({ readDeny: [{ path: O }], readAllowWithin: [join(O, 'back')] });
+    expect(reads(p, join(W, 'a'))).toBe(true);
+    expect(reads(p, join(O, 's'))).toBe(false);
+    expect(reads(p, join(O, 'back', 't'))).toBe(true);
+  });
+
+  it('读限在根里：根外读不到、列不出；系统命令照常，工具链目录给了才跑得起来', () => {
+    writeFileSync(join(O, 's'), 'secret');
+    writeFileSync(join(W, 'a'), 'ok');
+    const p = policy({ readWithin: [W] });
+    expect(reads(p, join(W, 'a'))).toBe(true);
+    expect(reads(p, join(O, 's'))).toBe(false);
+    expect(run(p, `ls '${O}'`).status).not.toBe(0);
+    expect(run(p, 'cd "$HOME" && pwd -P').stdout.trim()).toBe(W);
+    // 工具链里的脚本（如 npm 的）在根外：给了它所在的目录才读得到。可执行文件本身不用读权限也能执行
+    mkdirSync(join(O, 'tool'));
+    writeFileSync(join(O, 'tool', 'hello.js'), "console.log('tool')");
+    const tool = `'${NODE}' '${join(O, 'tool', 'hello.js')}'`;
+    expect(run(p, tool).status).not.toBe(0);
+    expect(run(p, tool, [join(O, 'tool')]).stdout.trim()).toBe('tool');
+  });
+});
+
+describe.skipIf(!darwin)('Seatbelt 沙箱的联网', () => {
+  it('关：连不上本机端口；开：连得上，拒连的端口连不上', async () => {
+    const open = await listen();
+    const denied = await listen();
+    expect(connects(policy(), open.port)).toBe(false);
+    const on = policy({ network: 'on', localPorts: [denied.port] });
+    expect(connects(on, open.port)).toBe(true);
+    expect(connects(on, denied.port)).toBe(false);
+  });
+
+  it('unix socket 只连得上给的目录里的，联网开关都一样；联网时连得上解析主机名的 socket', async () => {
+    await listen(join(W, 's.sock'));
+    await listen(join(O, 's.sock'));
+    for (const network of ['off', 'on'] as const) {
+      const p = policy({ network, unixSockets: [W] });
+      expect(connects(p, join(W, 's.sock')), network).toBe(true);
+      expect(connects(p, join(O, 's.sock')), network).toBe(false);
+    }
+    // 在沙箱里建 socket 同样只建得出给的目录里的：可写的根里、给的目录之外的也建不出
+    const socks = join(W, 'socks');
+    mkdirSync(socks);
+    const serve = (p: SandboxPolicy, path: string) =>
+      run(
+        p,
+        `'${NODE}' -e "require('net').createServer().listen('${path}',function(){this.close();process.exit(0)}).on('error',()=>process.exit(1))"`,
+      ).status === 0;
+    for (const network of ['off', 'on'] as const) {
+      const p = policy({ network, unixSockets: [socks] });
+      expect(serve(p, join(socks, `${network}.sock`)), network).toBe(true);
+      expect(serve(p, join(W, `${network}.sock`)), network).toBe(false);
+    }
+    expect(connects(policy({ network: 'on' }), '/private/var/run/mDNSResponder')).toBe(true);
+    expect(connects(policy(), '/private/var/run/mDNSResponder')).toBe(false);
+  });
+});
+
+describe.skipIf(!darwin)('Seatbelt 沙箱的系统服务', () => {
+  it.skipIf(!python3)('名单外的系统服务按名字查不到（剪贴板、打开应用、偏好设置），名单里的查得到', () => {
+    // bootstrap_look_up 回 0 是查到，1100 是沙箱不许查
+    const probe = [
+      'import ctypes, sys',
+      "lib = ctypes.CDLL('/usr/lib/libSystem.B.dylib')",
+      "bp = ctypes.c_uint.in_dll(lib, 'bootstrap_port')",
+      'for name in sys.argv[1:]: print(lib.bootstrap_look_up(bp, name.encode(), ctypes.byref(ctypes.c_uint(0))))',
+    ].join('\n');
+    writeFileSync(join(W, 'probe.py'), probe);
+    const names = [
+      'com.apple.trustd',
+      'com.apple.pasteboard.1',
+      'com.apple.coreservices.launchservicesd',
+      'com.apple.cfprefsd.agent',
+    ];
+    const r = run(policy(), `python3 -I probe.py ${names.join(' ')}`);
+    expect(r.stdout.trim().split('\n'), r.stderr).toEqual(['0', '1100', '1100', '1100']);
+  });
+
+  it('用户名取得到', () => {
+    const p = policy();
+    expect(run(p, '/usr/bin/id -un').stdout.trim()).toBe(
+      spawnSync('/usr/bin/id', ['-un'], { encoding: 'utf-8' }).stdout.trim(),
+    );
+  });
+});
+
+/** 在沙箱里同步跑一条命令：断网、只写可写的根，环境只留 PATH */
+function sandboxed(cmd: string, args: string[]) {
+  return spawnSync('/usr/bin/sandbox-exec', ['-p', seatbeltProfile(policy(), []), cmd, ...args], {
+    encoding: 'utf-8',
+    env: { PATH: '/usr/bin:/bin' },
+  });
+}
+
+const outsiders: ChildProcess[] = [];
+afterEach(() => {
+  for (const child of outsiders.splice(0)) child.kill('SIGKILL');
+});
+
+describe.skipIf(!darwin)('Seatbelt 沙箱的信号范围', () => {
+  it('给沙箱外的进程发 SIGTERM 被拒，那个进程不受影响', async () => {
+    const outsider = spawn('/bin/sleep', ['30'], { stdio: 'ignore' });
+    outsiders.push(outsider);
+    const exited = once(outsider, 'exit');
+    const r = sandboxed('/bin/kill', ['-TERM', String(outsider.pid)]);
+    expect(r.status, '沙箱里的 kill 应被拒').not.toBe(0);
+    expect(r.stderr).toContain('Operation not permitted');
+    // 由这里补一个 SIGKILL 收掉：它是被这个 SIGKILL 结束的，沙箱里发的 SIGTERM 没落到它身上
+    outsider.kill('SIGKILL');
+    expect(await exited).toEqual([null, 'SIGKILL']);
+  });
+
+  it('杀自己启动的子进程照常', () => {
+    const r = sandboxed('/bin/sh', ['-c', 'sleep 30 & child=$!; kill -TERM "$child"; wait "$child"; echo "status=$?"']);
+    // 被 SIGTERM 结束的子进程，wait 回报 128+15
+    expect(r.stdout.trim()).toBe('status=143');
+  });
+});
+
+describe.skipIf(!python3)('Seatbelt 沙箱的 POSIX 信号量', () => {
+  it('Python 的 multiprocessing：父进程建的 Queue，子进程照常往里放', () => {
+    // Queue 里的锁是 POSIX 信号量：父进程建，子进程按名字打开
+    const script = [
+      'import multiprocessing as mp',
+      "if __name__ == '__main__':",
+      '    q = mp.Queue()',
+      "    p = mp.Process(target=q.put, args=('child',)); p.start(); print(q.get(timeout=5)); p.join(); print(p.exitcode)",
+    ].join('\n');
+    const r = sandboxed('python3', ['-I', '-c', script]);
+    expect(r.stdout.trim().split('\n'), r.stderr).toEqual(['child', '0']);
+  });
+
+  it('沙箱外仍在运行的进程建的信号量，沙箱里按名字打不开', async () => {
+    // 沙箱外的进程用 _multiprocessing 的底层接口建一个具名信号量，标准输入关闭时删掉它再退出
+    const name = `/zz-sem-${process.pid}`;
+    const holder = spawn(
+      'python3',
+      [
+        '-I',
+        '-c',
+        `import _multiprocessing as m, sys; s = m.SemLock(1, 1, 1, '${name}', False); print('ready', flush=True); sys.stdin.read(); m.sem_unlink('${name}')`,
+      ],
+      { stdio: ['pipe', 'pipe', 'inherit'] },
+    );
+    outsiders.push(holder);
+    const exited = once(holder, 'exit');
+    await once(holder.stdout, 'data');
+    const r = sandboxed('python3', [
+      '-I',
+      '-c',
+      `import _multiprocessing as m; m.SemLock._rebuild(0, 1, 1, '${name}')`,
+    ]);
+    expect(r.stderr).toContain('PermissionError');
+    holder.stdin.end();
+    expect(await exited).toEqual([0, null]);
+  });
+});
+
+describe.skipIf(!python3)('Seatbelt 沙箱的 POSIX 共享内存', () => {
+  it('沙箱外的进程建的共享内存，沙箱里按名字打不开，里面的内容不变', async () => {
+    // 沙箱外的进程建一块具名共享内存、写进 holder；标准输入关闭时读出内容、删掉名字再退出
+    const name = `/zz-shm-${process.pid}`;
+    const holder = spawn(
+      'python3',
+      [
+        '-I',
+        '-c',
+        [
+          'import _posixshmem, mmap, os, sys',
+          `fd = _posixshmem.shm_open('${name}', os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600); os.ftruncate(fd, 16)`,
+          "m = mmap.mmap(fd, 16); m[:6] = b'holder'; print('ready', flush=True)",
+          `sys.stdin.read(); print(bytes(m[:6]).decode(), flush=True); _posixshmem.shm_unlink('${name}')`,
+        ].join('\n'),
+      ],
+      { stdio: ['pipe', 'pipe', 'inherit'] },
+    );
+    outsiders.push(holder);
+    let out = '';
+    holder.stdout.setEncoding('utf-8').on('data', chunk => {
+      out += chunk;
+    });
+    const closed = once(holder, 'close');
+    await once(holder.stdout, 'data');
+    const r = sandboxed('python3', [
+      '-I',
+      '-c',
+      `import _posixshmem, mmap, os; mmap.mmap(_posixshmem.shm_open('${name}', os.O_RDWR, 0), 16)[:6] = b'inside'`,
+    ]);
+    // 先让持有者读出内容、删掉名字再断言：断言失败也不留下这块共享内存
+    holder.stdin.end();
+    expect(await closed).toEqual([0, null]);
+    expect(r.stderr).toContain('PermissionError');
+    expect(out).toBe('ready\nholder\n');
+  });
+});

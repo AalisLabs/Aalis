@@ -24,11 +24,11 @@ describe('toPluginCatalog（npm search → 插件目录）', () => {
     expect(toPluginCatalog({ objects: [] })).toEqual([]);
   });
 
-  it('剔除 code-sandbox 沙箱基建（不该单独可选）', () => {
+  it('剔除系统沙箱基建（不该单独可选），连同改名前的旧包', () => {
     const data = {
       objects: [
         { package: { name: '@aalis/plugin-llm-openai', description: 'LLM' } },
-        // 短名仍带 plugin- 前缀，故 -os 不能靠锚定 /^code-sandbox/ 剔除（曾漏过）
+        { package: { name: '@aalis/plugin-sandbox-os', description: '系统沙箱' } },
         { package: { name: '@aalis/plugin-code-sandbox-os', description: 'OS 沙箱' } },
         { package: { name: '@aalis/plugin-mcp-client', description: 'MCP 客户端' } }, // 功能插件，保留
       ],
