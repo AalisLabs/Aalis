@@ -13,6 +13,7 @@ import {
   THEME_TOKENS,
 } from '../../packages/api-webui/src/index.js';
 import { clock, stubPlatform, stubViewport } from '../helpers/browser.js';
+import { deferred } from '../helpers/deferred.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
   type FakeRest,
@@ -509,19 +510,28 @@ describe('界面的语言与插件的字典', () => {
     expect((await connect()).init.languages).toEqual(['en']);
   });
 
-  it('字典没取到：写明没取到，不挂框架；重试取到后挂上', async () => {
+  it('字典没取到：写明没取到，不挂框架；重试期间是加载态、不再写上次的错误，取到后挂上', async () => {
     let failing = true;
+    const retried = deferred();
     app = await renderApp(
       pagePath(BOARD),
       {},
       boardRest({
-        [textsPath(BOARD)]: () => (failing ? Response.json({ error: '服务端出错' }, { status: 500 }) : TEXTS),
+        [textsPath(BOARD)]: async () => {
+          if (failing) return Response.json({ error: '服务端出错' }, { status: 500 });
+          await retried.promise;
+          return TEXTS;
+        },
       }),
     );
     expect(await screen.findByText('插件前端的字典没取到')).toBeTruthy();
     expect(frame()).toBeNull();
     failing = false;
     fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    expect(screen.getByRole('status', { name: '正在加载' })).toBeTruthy();
+    expect(screen.queryByText('插件前端的字典没取到')).toBeNull();
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
+    retried.resolve();
     expect((await connect()).init).toMatchObject(TEXTS);
   });
 

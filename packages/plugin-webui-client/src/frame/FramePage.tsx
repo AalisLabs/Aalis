@@ -7,7 +7,7 @@ import {
 } from '@aalis/api-webui';
 import { truncateChars } from '@aalis/util-text-normalize';
 import { LoaderCircle } from 'lucide-react';
-import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Button } from '../components/Button';
 import { Dialog, useArmed } from '../components/Dialog';
@@ -65,25 +65,30 @@ export function FramePage({ page, sessionId, reloads, reload }: FramePageProps) 
   const names = usePluginNames();
   // IPv6 字面地址写不进框架响应头里的来源：不挂框架，也不取字典
   const ipv6 = location.hostname.startsWith('[');
-  const path = `/api/pages/${encodeURIComponent(page.instance)}/${encodeURIComponent(page.key)}/texts`;
-  /** 这一次挂载：框架地址与刷新次数，变了就重取字典、重新挂载 */
-  const mount = `${page.frame.src}:${reloads}`;
-  // 重取时 useJson 还给着上一次的值：字典记下它是哪一次挂载取的，不是这一次的不用
-  const parse = useCallback((body: unknown) => ({ mount, texts: parseTexts(body) }), [mount]);
-  const fetched = useJson(ipv6 ? undefined : path, parse, mount);
-  let body: ReactNode;
-  if (ipv6) body = <EmptyState title={tr('frameNeedsHostName')} />;
-  else if (fetched.error) body = <FetchError what={tr('frameTexts')} error={fetched.error} retry={reload} />;
-  else if (fetched.value?.mount !== mount) body = <FrameArea loading />;
-  else body = <Frame key={mount} page={page} sessionId={sessionId} texts={fetched.value.texts} reload={reload} />;
   return (
     <div className="frame-page">
       <p className="frame-source">
         {tr('frameSource', { plugin: names.instances.get(page.instance)?.label ?? page.instance })}
       </p>
-      {body}
+      {ipv6 ? (
+        <EmptyState title={tr('frameNeedsHostName')} />
+      ) : (
+        <Mount key={`${page.frame.src}:${reloads}`} page={page} sessionId={sessionId} reload={reload} />
+      )}
     </div>
   );
+}
+
+/**
+ * 一次挂载：按框架地址与刷新次数挂上（外面的 key），每次从头取这一次的字典，取回之前是加载态（重试也是重新挂载，不留上一次的
+ * 错误），取到后挂框架
+ */
+function Mount({ page, sessionId, reload }: Omit<FramePageProps, 'reloads'>) {
+  const path = `/api/pages/${encodeURIComponent(page.instance)}/${encodeURIComponent(page.key)}/texts`;
+  const fetched = useJson(path, parseTexts, 0);
+  if (fetched.error) return <FetchError what={tr('frameTexts')} error={fetched.error} retry={reload} />;
+  if (!fetched.value) return <FrameArea loading />;
+  return <Frame page={page} sessionId={sessionId} texts={fetched.value} reload={reload} />;
 }
 
 /** 框架所在的区域：加载中时上面盖着宿主的加载态 */
@@ -109,7 +114,7 @@ interface Asking {
   answer(confirmed: boolean): void;
 }
 
-/** 一次挂载：按框架地址与刷新次数挂上（外面的 key），挂着时页面表重取回来的是同一次登记 */
+/** 挂着的框架：随所在的那一次挂载卸下，挂着时页面表重取回来的是同一次登记 */
 function Frame({ page, sessionId, texts, reload }: Omit<FramePageProps, 'reloads'> & { texts: FrameTexts }) {
   const { session, admin } = useConnection();
   const navigate = useNavigate();
