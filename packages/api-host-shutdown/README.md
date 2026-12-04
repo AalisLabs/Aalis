@@ -24,4 +24,4 @@ import { hostShutdown } from '@aalis/api-host-shutdown';
 if (shutdown.present) shutdown.use.shutdown();
 ```
 
-详见 [docs/api/api-host-shutdown.md](../../docs/api/api-host-shutdown.md)。
+详见 [docs/api/api-host-shutdown.md](https://github.com/AalisLabs/Aalis/blob/main/docs/api/api-host-shutdown.md)。

@@ -25,4 +25,4 @@ import { hostRestart } from '@aalis/api-host-restart';
 if (restart.present) restart.use.restart();
 ```
 
-详见 [docs/api/api-host-restart.md](../../docs/api/api-host-restart.md)。
+详见 [docs/api/api-host-restart.md](https://github.com/AalisLabs/Aalis/blob/main/docs/api/api-host-restart.md)。

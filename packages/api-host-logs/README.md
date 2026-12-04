@@ -24,4 +24,4 @@ import { hostLogs } from '@aalis/api-host-logs';
 logs.use.subscribe(entry => render(entry), { history: 500 });
 ```
 
-详见 [docs/api/api-host-logs.md](../../docs/api/api-host-logs.md)。
+详见 [docs/api/api-host-logs.md](https://github.com/AalisLabs/Aalis/blob/main/docs/api/api-host-logs.md)。
