@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { hooks } from '../../packages/api-hooks/src/index.js';
 import { persona } from '../../packages/api-persona/src/index.js';
 import {
   type StorageEntry,
@@ -20,9 +19,9 @@ import { deferred } from '../helpers/deferred.js';
 // storage 层的去抖只按路径，不同文件的变化会各触发一次重扫；以前这些重扫并发执行：
 //   - persona：先列目录、后收尾的那次按自己的旧清单剔掉另一次刚载入的卡，新卡要等下一次改动才出现；
 //   - skills：并发重扫共用一个 skillsCache，冒出虚假的「重复 skill 名称」告警。
-// skills 的每次扫描先写进局部 Map、扫完整体替换缓存，并同时作废按名字缓存的已编译 triggers：
+// skills 的每次扫描先写进局部 Map、扫完整体替换缓存：
 //   - 以前扫描一开始就清空缓存，扫描期间 list_skills / load_skill / 贡献点读到的是空的或半截的缓存；
-//   - 以前只有 service.rescan 清已编译的 triggers，load_skill / list_skills 的按需重扫之后仍用旧正则；
+//   - load_skill 的按需重扫与 service.rescan 是同一次扫描，盘上改过的技能随之更新；
 //   - 扫描在飞时经服务的写入会被收尾替换盖掉，写入时排一次尾随重扫按盘上实况重建。
 // 根目录列不出（读错误，不是「不存在」）时整次扫描失败：以前按空目录处理，
 // skills 用空结果替换缓存、persona 剔掉全部非主卡，且不留日志。
@@ -321,10 +320,10 @@ describe('persona / skills 的目录重扫', () => {
     ).toEqual(['s1', 's3']);
   });
 
-  it('skills：load_skill 的按需重扫同样作废已编译的 triggers，改过的触发正则随之生效', async () => {
+  it('skills：load_skill 的按需重扫更新整张技能表，盘上改过的技能随之生效', async () => {
     const DIR = 'self:/skills';
-    const wx = (trigger: string) => `---\nname: wx\ndescription: d\ntriggers:\n  - ${trigger}\n---\nbody\n`;
-    const fake = gatedStorage({ [`${DIR}/wx/SKILL.md`]: wx('天气') });
+    const wx = (description: string) => `---\nname: wx\ndescription: ${description}\n---\nbody\n`;
+    const fake = gatedStorage({ [`${DIR}/wx/SKILL.md`]: wx('查天气') });
     await bootWith(fake);
     const handlers = new Map<string, RegisteredTool['handler']>();
     app.bind({ provide }).provide.use(tools, {
@@ -335,25 +334,16 @@ describe('persona / skills 的目录重扫', () => {
       registerGroup: () => () => {},
     } as never);
     await app.plugin(skillsPlugin, {});
-    const host = app.bind({ services, hooks });
-    const svc = host.services.use.get(skills);
+    const svc = app.bind({ services }).services.use.get(skills);
     const loadSkill = handlers.get('load_skill');
     if (!svc || !loadSkill) throw new Error('skills 服务或 load_skill 未就绪');
     await svc.rescan();
-    const say = (sessionId: string, content: string) =>
-      host.hooks.use.run('agent:input:before', { message: { sessionId, content } } as never);
 
-    await say('s-1', '今天天气怎么样'); // 编译并缓存 wx 的 triggers
-    expect(svc.getLoadedSkills('s-1')).toEqual(['wx']);
-
-    fake.files.set(`${DIR}/wx/SKILL.md`, wx('下雨'));
+    fake.files.set(`${DIR}/wx/SKILL.md`, wx('查天气与空气质量'));
     fake.files.set(`${DIR}/late/SKILL.md`, skillMd('late'));
     // late 不在缓存里：load_skill 先按需重扫一次
     const out = JSON.parse(String(await loadSkill({ name: 'late' }, {} as never)));
     expect(out.ok).toBe(true);
-    expect(svc.getSkill('wx')?.triggers).toEqual(['下雨']);
-
-    await say('s-2', '明天会下雨吗');
-    expect(svc.getLoadedSkills('s-2'), '仍在用旧的已编译正则').toEqual(['wx']);
+    expect(svc.getSkill('wx')?.description).toBe('查天气与空气质量');
   });
 });

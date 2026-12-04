@@ -20,7 +20,6 @@ export default definePlugin({
     sessionFields,
     document: optional(ownHostConfig),
     contributions,
-    hooks,
     logger,
     config,
     provide,
@@ -36,7 +35,6 @@ export default definePlugin({
 | `maxSkills` | number | `200` | 技能数量上限：扫描时最多加载的 skill 数量。 |
 | `enabledSkills` | multiselect | `['*']` | 启用的技能：`*` 即全部技能，空列表一个都不启用；可选项是现有的技能。可按会话设（平台档、平台类型档、群与会话），只有 owner 能改 |
 | `discoveryEnabled` | boolean | `true` | 启用 Discovery 注入：在系统提示里加一行技能库指引，提示模型检索与加载技能；关闭时已激活技能的正文也不再注入。 |
-| `triggersEnabled` | boolean | `true` | 启用 triggers 自动激活：用户消息里出现 SKILL.md frontmatter 中的某个 triggers 词（不分大小写）时自动加载该 skill。 |
 
 ## 注册工具
 
@@ -45,7 +43,7 @@ export default definePlugin({
 | `list_skills` | 列出可用技能（只列这个会话启用的），可按关键词模糊匹配 name/description，支持 offset 翻页 |
 | `load_skill` | 激活指定技能（这个会话没启用的拒绝）：从下一次模型调用起，向该会话注入其 SKILL.md 正文（不含 frontmatter）与附属资源清单（需 `discoveryEnabled` 开启）；无会话上下文时直接在工具结果中返回正文与资源清单 |
 | `skill_create` | 创建技能（在技能目录下生成 `<name>/SKILL.md`，目录名经字符清洗；可一次性写入附属文件） |
-| `skill_update` | 更新已有技能的 description / body / triggers / license / frontmatter / files。`frontmatter` 里传的 `name` 会被忽略：技能名在创建时钉死（技能目录名就是由它清洗而来），改名请重建技能 |
+| `skill_update` | 更新已有技能的 description / body / license / frontmatter / files。`frontmatter` 里传的 `name` 会被忽略：技能名在创建时钉死（技能目录名就是由它清洗而来），改名请重建技能 |
 | `skill_delete` | 删除技能（连同整个文件夹） |
 | `skill_add_file` | 为指定技能写入一个附属文件，同名覆盖 |
 | `skill_remove_file` | 删除技能下的一个附属文件（不能是 SKILL.md） |
@@ -58,14 +56,14 @@ export default definePlugin({
 ## 工作方式
 
 1. Discovery：`discoveryEnabled` 开启时，通过 `agent:prompt` 贡献点向 system prompt 注入一行静态路标，提示 agent 用 `list_skills` 检索、`load_skill` 加载；不注入技能清单本身。这个会话一个技能都没启用时不注入
-2. Activation：调用 `load_skill(name)`，或在 `triggersEnabled` 开启时由 `agent:input:before` 中间件在用户消息里找 frontmatter `triggers` 的各个词，出现其中一个（不分大小写的子串，不按正则解释）就自动激活（只在这个会话启用的技能里找）
+2. Activation：模型调用 `load_skill(name)`，或别的插件调技能服务的 `loadSkillForSession(sessionId, name)`
 3. Execution：`discoveryEnabled` 开启时，已激活技能的 SKILL.md 正文与附属资源清单（写技能目录的真实路径，`scripts/` 下的提示可用 `exec` 执行）经 `agent:prompt` 贡献注入该会话后续的模型调用，agent 按指令使用 scripts/references；关闭时不注入激活正文
 
 `storage` 是必需依赖：有存储在场本插件才激活；选中的存储要能把存储地址解析成本机路径（`resolveLocalPath`），不能的一个技能也载入不了（逐个记警告）。初始化里扫完技能目录才发布服务、挂钩子、登记工具与贡献；选中的存储换成另一家时在新的一家上重挂监听并重扫。技能目录登记给[触及](plugin-reach.md)当给命令只读的根（`shareReadRoot`）：隔离档里命令读得到技能自带的脚本、写不进；换存储时撤回、在新的一家上重新登记；存储给不出本机路径时记一条警告、不登记。各会话已激活的技能记在这次激活里：本插件重启（改它的配置，或没有别的存储可用时存储提供者重启、改配置）后，会话要重新激活技能。
 
 ## 技能的设置页
 
-WebUI 设置里的「技能」一节（`key: 'skills'`，位置 `settings`）：一张技能表（名称、描述、自动触发、附属文件数），选中一个在详情里看它的属性（名称、描述、自动触发、许可证、位置与附属文件，空的不列；位置是技能目录的真实路径）与 SKILL.md 正文。行动作「删除」（确认框）删掉整个技能目录；技能不存在或目录删不掉时回错误，原因显示给 owner。经工具或服务增删改技能、重扫目录后页面重取；手改技能目录靠打开时取一次与手动刷新。
+WebUI 设置里的「技能」一节（`key: 'skills'`，位置 `settings`）：一张技能表（名称、描述、附属文件数），选中一个在详情里看它的属性（名称、描述、许可证、位置与附属文件，空的不列；位置是技能目录的真实路径）与 SKILL.md 正文。行动作「删除」（确认框）删掉整个技能目录；技能不存在或目录删不掉时回错误，原因显示给 owner。经工具或服务增删改技能、重扫目录后页面重取；手改技能目录靠打开时取一次与手动刷新。
 
 ## 配置校验
 

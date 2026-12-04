@@ -273,7 +273,6 @@ describe('skills / persona 的目录监听跟随 storage 提供者', () => {
     expect(early, '另一家上还没扫完就对外了').toEqual({ published: 0, contributed: false, hooked: [], tooled: [] });
     expect(published).toEqual([['zz-other']]);
     expect(contributed()).toBe(true);
-    expect(hooked).toContain('agent:input:before');
     expect(tooled).toEqual(expect.arrayContaining(['分组 skills', 'load_skill']));
   });
 

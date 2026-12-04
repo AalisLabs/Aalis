@@ -187,7 +187,6 @@
 - @aalis/plugin-agent：交给模型的历史照存的原文给：开着结构化输出时，她的回复在历史里是整串 JSON 信封。原先一律换成可见正文，历史里攒到几条之后模型照着写纯文本、解码失败，重试用尽后回复被静默丢弃。可见正文照旧另记在元数据里，供检索与摘要用；schema-message 的 `VisibleContent` 说明随之改。
 - @aalis/plugin-media、@aalis/api-media：`processMessage` 报告里的 `successCount` 只数拿到识别文字的附件。原先描述位有内容就算：只留引用的图、转写为空的语音、没读出来的视频也算成功，存档的调试日志「附件识别完成: N/M 个成功」随之偏高。
 - @aalis/api-storage：`canIssueFileHandle` 对种类为 `logs` 的根也不签发：日志里写着聊天内容与调用记录，会话里出现日志的存储地址时只显示名字。原先照常签发，能在网页上看这个会话的人能把日志下载下来。
-- @aalis/plugin-skills（破坏性）：技能的触发词改成不分大小写的子串匹配，不再按正则解释，消息里哪里出现都算（原先只看开头 2000 字）。写成正则的触发词要改写成词。原先按正则匹配，写得不好的正则遇到特定的一句话要匹配几秒到几分钟，匹配是同步的，这期间整个程序卡住。
 - @aalis/plugin-llm-deepseek、@aalis/plugin-llm-openai：流式工具调用的缓冲按位次只建一次。上游在同一次调用的后续帧里重发 id 时，原先缓冲被重建、已拼的参数被清空，这次调用按 JSON 解析失败、被退回重新生成参数。
 - @aalis/runtime：配置热重载时，「配置校验」的告警只对同步后的配置段或停用标记变了的实例记；原先每次重载都对每个配置有问题的实例再记一条。
 - @aalis/runtime：两个插件加载器重新导入一个包时（热扫描），包目录里的 ES 模块整份重新求值、读盘上现在的文件，包目录之外的依赖仍是全进程一份。原先只有入口文件重新导入，它引用的包内文件仍是进程里缓存的旧内容。每重新导入一次，换下的那一份模块留在进程里。
@@ -218,6 +217,10 @@
 - @aalis/plugin-mcp-client：MCP 工具返回里带 `data` 与 `mimeType` 的 `image` 块，在这次调用的主模型能看图、返回不是错误时转成 data URL 交给主模型，文字里原位置照旧写 `[image]`。原先文本以外的块一律只写成 `[<类型>]`，图丢掉。
 - @aalis/runtime（破坏性）：重启时新进程沿用本进程的可执行文件、node 层参数与脚本参数，入口是 `.ts` 时不再改用安装集里或 PATH 上的 tsx：Node 直接跑 `.ts` 的部署没装它，插件一请求重启，新进程起不来，本进程以 1 退出。新进程启动出错（可执行文件找不到等）时，失败与回滚的那一句带上出错的原因。`buildRespawnCommand` 去掉参数 `appDir`，`RespawnOptions` 去掉 `appDir`。
 - @aalis/runtime：插件入口按 import 条件解析时，条件取 Node 此刻用的那一组，启动参数与 `NODE_OPTIONS` 里 `--conditions` 给的也算在内。原先写死 `node`、`import`、`default` 与 `module-sync`：带 `--conditions` 启动时，加载器装载的可能不是 Node 自己解析到的那个文件，只在那个条件下才有入口的包被当成解不出入口而跳过。
+
+### 技能不再按触发词自动加载
+
+- @aalis/plugin-skills（破坏性）：删掉技能的触发词。用户消息里出现 SKILL.md frontmatter 的 `triggers` 里的词不再自动加载技能，技能只由模型调 `load_skill` 或插件调 `loadSkillForSession` 加载；frontmatter 里留着的 `triggers` 当作普通的额外键，改技能时照原样保留。删配置项 `triggersEnabled`；`skill_create`、`skill_update` 去掉参数 `triggers`，`SkillsService` 的 `createSkill`、`updateSkill` 去掉 `triggers`，`SkillDefinition` 去掉 `triggers`；`list_skills` 的结果去掉 `hasTriggers`；技能页的表格与详情去掉「自动触发」。不再声明 `hooks`。
 
 ### 只去掉 `provides` 声明的包
 

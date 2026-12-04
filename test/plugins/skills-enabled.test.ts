@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { contributions } from '../../packages/api-contributions/src/index.js';
-import { hooks } from '../../packages/api-hooks/src/index.js';
 import type { ConfigDocument } from '../../packages/api-host-config/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import type {} from '../../packages/api-webui/src/index.js';
@@ -22,8 +21,8 @@ import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
 // 启用的技能是技能插件自己的按会话字段 enabledSkills：作者默认 ['*']（全部技能），空列表一个都不启用，能按平台档、平台类型档、
-// 场所与会话设，只有 owner 能改；不再读人设卡。list_skills、load_skill、技能发现那一行与按触发词自动激活都按调用所在的会话
-// 取生效值。可选项来源 skills 列出 '*'（全部技能）与各技能。
+// 场所与会话设，只有 owner 能改；不再读人设卡。list_skills、load_skill 与技能发现那一行都按调用所在的会话取生效值。可选项来源
+// skills 列出 '*'（全部技能）与各技能。
 // ════════════════════════════════════════════════════════════
 
 const SKILLS = '@aalis/plugin-skills';
@@ -44,7 +43,7 @@ async function setup(enabledSkills?: string[]) {
     mkdirSync(join(base, 'self', 'skills', name), { recursive: true });
     writeFileSync(
       join(base, 'self', 'skills', name, 'SKILL.md'),
-      `---\nname: ${name}\ndescription: ${name} 技能\ntriggers:\n  - 天气\n---\n正文\n`,
+      `---\nname: ${name}\ndescription: ${name} 技能\n---\n正文\n`,
     );
   }
   const doc: Partial<ConfigDocument> = {
@@ -78,7 +77,7 @@ async function setup(enabledSkills?: string[]) {
   /** 这个会话里 list_skills 列出的技能名 */
   const listed = async (sessionId: string, platform: string) =>
     (await call('list_skills', {}, sessionId, platform)).skills.map((s: { name: string }) => s.name);
-  const caps = app.bind({ contributions, logger, hooks });
+  const caps = app.bind({ contributions, logger });
   /** 这个会话这一轮组装出的技能发现那一行 */
   const discovery = async (sessionId: string, platform: string) => {
     const messages: Message[] = [
@@ -88,14 +87,7 @@ async function setup(enabledSkills?: string[]) {
     await assemblePromptContributions(caps, { messages, sessionId, platform }, []);
     return messages.find(m => String(m.metadata?.injector ?? '').endsWith('/skills-discovery'));
   };
-  /** 这个会话收到一条消息：触发词命中的技能自动激活，返回这个会话已激活的技能 */
-  const say = async (sessionId: string, platform: string, content: string) => {
-    await caps.hooks.use.run('agent:input:before', {
-      message: { sessionId, platform, content },
-    } as never);
-    return service.getLoadedSkills(sessionId);
-  };
-  return { ...started, call, listed, discovery, say, caps };
+  return { ...started, call, listed, discovery, caps };
 }
 
 describe('启用的技能字段', () => {
@@ -132,19 +124,18 @@ describe('按会话过滤技能', () => {
     expect((await call('load_skill', { name: 'beta' }, web.id, 'webui')).ok).toBe(true);
   });
 
-  it('空列表：一个都不启用，list_skills 为空、load_skill 拒绝，没有技能发现那一行，触发词不激活', async () => {
-    const { sm, listed, call, discovery, say } = await setup([]);
+  it('空列表：一个都不启用，list_skills 为空、load_skill 拒绝，没有技能发现那一行', async () => {
+    const { sm, listed, call, discovery } = await setup([]);
     const web = await sm.createSession({}, { createdFrom: 'webui' });
     expect(await listed(web.id, 'webui')).toEqual([]);
     expect((await call('load_skill', { name: 'alpha' }, web.id, 'webui')).error).toBe(
       'skill "alpha" 不在这个会话启用的技能里',
     );
     expect(await discovery(web.id, 'webui')).toBeUndefined();
-    expect(await say(web.id, 'webui', '今天天气怎么样')).toEqual([]);
   });
 
-  it('按群设能生效：群的场所只启用 alpha，群里只列 alpha、加载不了 beta、触发词只激活 alpha；别的会话照常全部', async () => {
-    const { sm, admin, listed, call, discovery, say } = await setup();
+  it('按群设能生效：群的场所只启用 alpha，群里只列 alpha、加载不了 beta；别的会话照常全部', async () => {
+    const { sm, admin, listed, call, discovery } = await setup();
     const group = await openRoom(sm, GROUP, '群');
     await admin.update(
       { layer: { scope: 'place', key: GROUP_PLACE } },
@@ -157,7 +148,6 @@ describe('按会话过滤技能', () => {
       'skill "beta" 不在这个会话启用的技能里',
     );
     expect(await discovery(group, 'onebot')).toBeDefined();
-    expect(await say(group, 'onebot', '今天天气怎么样')).toEqual(['alpha']);
     expect(await listed(web.id, 'webui')).toEqual(['alpha', 'beta']);
   });
 });

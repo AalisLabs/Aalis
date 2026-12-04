@@ -23,8 +23,7 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 //   - discovery（knowledge 槽）：一行静态路标（不列技能名，具体技能靠 list_skills 检索）
 //   - activation（knowledge 槽）：每个被激活过的技能一份，按 view.sessionId
 //     判断本会话是否已 load_skill —— 未 load 的会话不应看到正文
-// 驱动面全部走公开面：宿主提供假 storage + skills 服务 + 组装器直驱 +
-// hooks.run('agent:input:before') 驱动 triggers 自动激活。
+// 驱动面全部走公开面：宿主提供假 storage + skills 服务 + 组装器直驱。
 // ════════════════════════════════════════════════════════════
 
 /** 固定时间戳：storage stat/entry 的 mtime 不参与断言，但保持确定性 */
@@ -301,38 +300,19 @@ describe('plugin-skills: agent:prompt 贡献', () => {
     expect(messages.some(activationOf('alpha'))).toBe(false);
   });
 
-  it('triggers 命中用户消息：agent:input:before 自动激活，该会话组装注入正文', async () => {
-    const { skills, assembly, hooks } = await setup();
-    await skills.createSkill({ name: 'wx', description: '查询天气', triggers: ['天气'], body: 'WX-BODY' });
-
-    // contributeActivation 的第二入口：用户消息里出现触发词时自动激活
-    await hooks.use.run('agent:input:before', {
-      message: { sessionId: 's-wx', content: '今天天气怎么样' },
-    } as never);
-    expect(skills.getLoadedSkills('s-wx')).toEqual(['wx']);
+  it('SKILL.md 里写了 triggers 的技能：用户消息里出现那个词也不加载', async () => {
+    const { store, skills, assembly, hooks } = await setup();
+    store.seed(
+      'self:/skills/wx/SKILL.md',
+      '---\nname: wx\ndescription: 查询天气\ntriggers:\n  - 天气\n---\n\nWX-BODY\n',
+    );
+    await skills.rescan();
+    await hooks.use.run('agent:input:before', { message: { sessionId: 's-wx', content: '今天天气怎么样' } } as never);
+    expect(skills.getLoadedSkills('s-wx')).toEqual([]);
 
     const messages = baseMessages();
     await assemblePromptContributions(assembly, { messages, sessionId: 's-wx' }, []);
-    const content = String(messages.find(activationOf('wx'))?.content ?? '');
-    expect(content).toContain('Skill 已激活: wx');
-    expect(content).toContain('WX-BODY');
-  });
-
-  it('触发词按不分大小写的子串认：消息里哪里出现都算，写成正则的照字面找，不按正则解释', async () => {
-    const { skills, hooks } = await setup();
-    await skills.createSkill({ name: 'cpp', description: '写 C++', triggers: ['C++'], body: 'B' });
-    await skills.createSkill({ name: 'dot', description: '点号', triggers: ['a.b'], body: 'B' });
-    await skills.createSkill({ name: 'wx', description: '查询天气', triggers: ['天气'], body: 'B' });
-    const say = (sessionId: string, content: string) =>
-      hooks.use.run('agent:input:before', { message: { sessionId, content } } as never);
-    await say('s-cpp', '我在学 c++');
-    await say('s-dot', 'axb 与 A.B');
-    await say('s-far', `${'x'.repeat(2100)}天气`);
-    await say('s-none', 'axb');
-    expect(skills.getLoadedSkills('s-cpp')).toEqual(['cpp']);
-    expect(skills.getLoadedSkills('s-dot')).toEqual(['dot']);
-    expect(skills.getLoadedSkills('s-far')).toEqual(['wx']);
-    expect(skills.getLoadedSkills('s-none')).toEqual([]);
+    expect(messages.some(activationOf('wx'))).toBe(false);
   });
 
   it('激活块附带 scripts/references/assets 资源清单与技能目录的真实路径', async () => {

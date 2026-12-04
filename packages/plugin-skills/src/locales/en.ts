@@ -11,9 +11,6 @@ export default defineLocale<Source>()({
   discoveryEnabledLabel: 'Enable discovery injection',
   discoveryEnabledDescription:
     'Add a line pointing to the skill library to the system prompt, telling the model to search for and load skills; turning it off also stops injecting the bodies of activated skills.',
-  triggersEnabledLabel: 'Enable trigger-based activation',
-  triggersEnabledDescription:
-    'Load a skill automatically when the user message contains one of the triggers in its SKILL.md frontmatter (case-insensitive).',
   skills: 'Skills',
   delete: 'Delete',
   deleteConfirm: "Delete this skill's whole directory (including scripts, references and assets)?",
@@ -23,7 +20,6 @@ export default defineLocale<Source>()({
   noSkills: 'No skills yet',
   name: 'Name',
   description: 'Description',
-  triggers: 'Triggers',
   files: 'Attached files',
   fileCounts: 'Scripts {scripts, number} / References {references, number} / Assets {assets, number}',
   list: '{items, list}',
@@ -38,6 +34,6 @@ export default defineLocale<Source>()({
     'Query, load, create, update and delete reusable Agent Skills (compatible with the Anthropic SKILL.md standard)',
   enabledLabel: 'Enabled skills',
   enabledDescription:
-    'Which skills this session can use: * means all skills, an empty list enables none. Listing, loading, the skill library hint and trigger-based activation only see the enabled ones',
+    'Which skills this session can use: * means all skills, an empty list enables none. Listing, loading and the skill library hint only see the enabled ones',
   allSkills: 'All skills',
 });

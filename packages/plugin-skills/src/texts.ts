@@ -12,9 +12,6 @@ const SOURCE = {
   discoveryEnabledLabel: '启用 Discovery 注入',
   discoveryEnabledDescription:
     '在系统提示里加一行技能库指引，提示模型检索与加载技能；关闭时已激活技能的正文也不再注入。',
-  triggersEnabledLabel: '启用 triggers 自动激活',
-  triggersEnabledDescription:
-    '用户消息里出现 SKILL.md frontmatter 中的某个 triggers 词（不分大小写）时自动加载该 skill。',
   skills: '技能',
   delete: '删除',
   deleteConfirm: '删除这个技能的整个目录（含脚本、引用与资源）？',
@@ -24,7 +21,6 @@ const SOURCE = {
   noSkills: '还没有技能',
   name: '名称',
   description: '描述',
-  triggers: '自动触发',
   files: '附属文件',
   fileCounts: '脚本 {scripts, number} / 引用 {references, number} / 资源 {assets, number}',
   list: '{items, list}',
@@ -38,7 +34,7 @@ const SOURCE = {
   groupSummary: '查询、加载、创建、更新和删除可复用的 Agent Skills（兼容 Anthropic SKILL.md 标准）',
   enabledLabel: '启用的技能',
   enabledDescription:
-    '这个会话能用哪些技能：* 即全部技能，空列表一个都不启用。技能列表、加载、技能库路标与按触发词自动激活都只认这里启用的',
+    '这个会话能用哪些技能：* 即全部技能，空列表一个都不启用。技能列表、加载与技能库路标都只认这里启用的',
   allSkills: '全部技能',
 } as const;
 export type Source = typeof SOURCE;

@@ -381,6 +381,11 @@ const REMOVED: Array<[string, string]> = [
   ['personasDir', 'plugin-persona 可配置的人设目录：人设卡固定在存储的内容目录 self:/persona/'],
   ['skillsUri', 'plugin-skills 可配置的技能目录：技能固定在存储的内容目录 self:/skills/'],
   [
+    'triggersEnabled',
+    'plugin-skills 按触发词自动加载技能的开关：技能只由模型调 load_skill 或插件调 loadSkillForSession 加载',
+  ],
+  ['hasTriggers', 'list_skills 结果里的有无触发词：技能的触发词已删'],
+  [
     'OWNER_PLATFORM',
     '--init 与 create-aalis 给 cli、webui 写的平台档（OWNER_PLATFORM_PROFILES、OWNER_PLATFORMS）：工具分组没设时由 plugin-tools 按根会话的创建来源给',
   ],

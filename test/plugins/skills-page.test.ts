@@ -67,7 +67,7 @@ async function boot(reachService: ReachService = passingReach): Promise<SkillsSe
   mkdirSync(join(base, 'self', 'skills', 'zz-demo', 'scripts'), { recursive: true });
   writeFileSync(
     join(base, 'self', 'skills', 'zz-demo', 'SKILL.md'),
-    '---\nname: zz-demo\ndescription: 演示技能\ntriggers:\n  - 演示\nlicense: MIT\n---\n# 用法\n\n照做即可\n',
+    '---\nname: zz-demo\ndescription: 演示技能\nlicense: MIT\n---\n# 用法\n\n照做即可\n',
   );
   writeFileSync(join(base, 'self', 'skills', 'zz-demo', 'scripts', 'run.sh'), 'echo hi');
   app = new App({ logLevel: 'error' });
@@ -101,12 +101,11 @@ describe('技能的设置页', () => {
     expect(pages.logs).toEqual([]);
     expect(toSource(pages.view('skills'))).toMatchObject({ title: '技能', placement: 'settings', icon: 'sparkles' });
     expect(toSource(await pages.data('skills', 'skills'))).toEqual([
-      { name: 'zz-demo', description: '演示技能', triggers: '演示', files: '脚本 1 / 引用 0 / 资源 0' },
+      { name: 'zz-demo', description: '演示技能', files: '脚本 1 / 引用 0 / 资源 0' },
     ]);
     expect(toSource(await pages.data('skills', 'skill', { rowKey: 'zz-demo' }))).toEqual([
       { label: '名称', value: 'zz-demo' },
       { label: '描述', value: '演示技能' },
-      { label: '自动触发', value: '演示' },
       { label: '许可证', value: 'MIT' },
       { label: '位置', value: demoDir(), kind: 'code' },
       { label: '脚本', value: 'run.sh' },
@@ -154,33 +153,34 @@ describe('技能的设置页', () => {
 describe('技能的设置页按读者的语言', () => {
   const CASES = {
     en: {
-      row: { triggers: 'zz-a, zz-b', files: 'Scripts 1 / References 1 / Assets 2' },
+      files: 'Scripts 1 / References 1 / Assets 2',
+      assets: 'a.json, b.json',
       missing: 'Skill zz-none does not exist',
       deleteFailed: 'Failed to delete the skill directory',
     },
     'zh-CN': {
-      row: { triggers: 'zz-a、zz-b', files: '脚本 1 / 引用 1 / 资源 2' },
+      files: '脚本 1 / 引用 1 / 资源 2',
+      assets: 'a.json、b.json',
       missing: '技能 zz-none 不存在',
       deleteFailed: '删除技能目录失败',
     },
   };
 
   it.skipIf(asRoot).each(Object.entries(CASES))(
-    '%s：触发词与附属文件两列，技能不存在与目录删不掉的报错',
+    '%s：附属文件一列、详情里的资源列表，技能不存在与目录删不掉的报错',
     async (language, expected) => {
       const svc = await boot();
       await svc.updateSkill('zz-demo', {
-        triggers: ['zz-a', 'zz-b'],
         files: [
           { relPath: 'references/api.md', content: '' },
           { relPath: 'assets/a.json', content: '{}' },
           { relPath: 'assets/b.json', content: '{}' },
         ],
       });
-      const [row] = await pages.data<Array<{ triggers: string; files: string }>>('skills', 'skills');
-      expect({ triggers: renderIn(row.triggers, language), files: renderIn(row.files, language) }).toEqual(
-        expected.row,
-      );
+      const [row] = await pages.data<Array<{ files: string }>>('skills', 'skills');
+      expect(renderIn(row.files, language)).toBe(expected.files);
+      const detail = await pages.data<Array<{ value: string }>>('skills', 'skill', { rowKey: 'zz-demo' });
+      expect(renderIn(detail.at(-1)?.value, language), '详情末项是资源').toBe(expected.assets);
       lockDemo();
       const missing = await pages.act('skills', 'deleteSkill', { rowKey: 'zz-none' });
       expect(renderIn((missing.body as { error: string }).error, language)).toBe(expected.missing);
@@ -196,6 +196,19 @@ describe('技能的设置页按读者的语言', () => {
     lockDemo();
     const result = await registry.execute('skill_delete', { name: 'zz-demo' }, toolRequest({ sessionId: 'zz-s' }));
     expect(JSON.parse(result.content as string).error).toContain(`删除技能目录失败 ${demoDir()}: EACCES`);
+  });
+});
+
+describe('写入工具的参数', () => {
+  it('skill_create 与 skill_update 不收触发词', async () => {
+    await boot();
+    const params = (name: string) =>
+      registry.getDefinitions({ groups: ['*'] }).find(def => def.function.name === name)?.function.parameters
+        .properties;
+    expect(params('skill_create')).toHaveProperty('body');
+    expect(params('skill_create')).not.toHaveProperty('triggers');
+    expect(params('skill_update')).toHaveProperty('body');
+    expect(params('skill_update')).not.toHaveProperty('triggers');
   });
 });
 

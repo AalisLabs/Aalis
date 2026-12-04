@@ -3218,9 +3218,6 @@ importers:
       '@aalis/api-contributions':
         specifier: workspace:>=0.2.0 <1.0.0
         version: link:../api-contributions
-      '@aalis/api-hooks':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-hooks
       '@aalis/api-host-config':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-host-config

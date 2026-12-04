@@ -1,7 +1,6 @@
 import { Buffer } from 'node:buffer';
 import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging 激活点（agent:* 钩子与 agent:prompt 贡献点）——删掉会丢键类型，不可删
 import { contributions } from '@aalis/api-contributions';
-import { hooks } from '@aalis/api-hooks';
 import { ownHostConfig } from '@aalis/api-host-config';
 import { reach } from '@aalis/api-reach';
 import { sessionFields } from '@aalis/api-session-settings';
@@ -18,7 +17,7 @@ import { t } from './texts.js';
 // plugin-skills — Agent Skills（兼容 Anthropic Agent Skills 标准）
 //
 // 每个 skill 是技能目录下的 <name>/SKILL.md 文件夹（缺省为存储的内容目录 self:/skills/，即数据目录的 self/skills），包含：
-//   - SKILL.md（必需）：YAML frontmatter（name, description, triggers?, license?）
+//   - SKILL.md（必需）：YAML frontmatter（name, description, license?）
 //     + Markdown 正文
 //   - scripts/（可选）：可执行脚本
 //   - references/（可选）：参考文档
@@ -26,7 +25,7 @@ import { t } from './texts.js';
 //
 // 渐进披露三阶段：
 //   1. Discovery: system prompt 只注入一行静态路标，具体技能靠 list_skills 检索
-//   2. Activation: 调用 load_skill(name)，或用户消息里出现某个触发词（triggers，不分大小写的子串）时自动激活
+//   2. Activation: 调用 load_skill(name)
 //   3. Execution: SKILL.md body 注入下一轮，agent 按指令使用 scripts/references
 //
 // 启用哪些技能是按会话字段 enabledSkills（'*' 即全部技能），以上三阶段都按调用所在的会话取。
@@ -37,7 +36,6 @@ import { t } from './texts.js';
 interface SkillFrontmatter {
   name: string;
   description: string;
-  triggers?: string[];
   license?: string;
   [key: string]: unknown;
 }
@@ -47,7 +45,6 @@ interface SkillDefinition {
   description: string;
   /** SKILL.md 去掉 frontmatter 后的 markdown 正文 */
   body: string;
-  triggers?: string[];
   license?: string;
   /** skill 文件夹 storage URI（如 self:/skills/foo）：读写都经它 */
   uri: string;
@@ -80,7 +77,6 @@ export interface SkillsService {
     name: string;
     description: string;
     body?: string;
-    triggers?: string[];
     license?: string;
     frontmatter?: Record<string, unknown>;
     files?: SkillFileInput[];
@@ -91,7 +87,6 @@ export interface SkillsService {
     updates: {
       description?: string;
       body?: string;
-      triggers?: string[];
       license?: string;
       frontmatter?: Record<string, unknown>;
       files?: SkillFileInput[];
@@ -138,12 +133,6 @@ const configSchema = defineConfig({
     label: t('discoveryEnabledLabel'),
     default: true,
     description: t('discoveryEnabledDescription'),
-  },
-  triggersEnabled: {
-    type: 'boolean',
-    label: t('triggersEnabledLabel'),
-    default: true,
-    description: t('triggersEnabledDescription'),
   },
   // 按会话字段：'*' 即全部技能（与工具分组同一写法），空列表一个都不启用；只有 owner 能改
   enabledSkills: {
@@ -280,7 +269,6 @@ const uses = {
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
   document: optional(ownHostConfig),
   contributions,
-  hooks,
   logger,
   config,
   provide,
@@ -297,7 +285,7 @@ export default definePlugin({
 });
 
 async function run(caps: Caps): Promise<void> {
-  const { tools, webui, contributions, hooks, provide } = caps;
+  const { tools, webui, contributions, provide } = caps;
   const logger = caps.logger.use.child('skills');
   const config: SkillsConfig = parseConfig(configSchema, caps.config.use, logger);
   const fields = caps.sessionFields.use.fields(configSchema, caps);
@@ -337,7 +325,6 @@ async function run(caps: Caps): Promise<void> {
         columns: [
           { key: 'name', label: t('name'), primary: true },
           { key: 'description', label: t('description'), kind: 'long-text', primary: true },
-          { key: 'triggers', label: t('triggers') },
           { key: 'files', label: t('files') },
         ],
         rowActions: [{ action: 'deleteSkill' }],
@@ -345,7 +332,6 @@ async function run(caps: Caps): Promise<void> {
           service.listSkills().map(s => ({
             name: s.name,
             description: s.description,
-            triggers: s.triggers ? t('list', { items: s.triggers }) : '',
             files: t('fileCounts', {
               scripts: s.scripts.length,
               references: s.references.length,
@@ -364,7 +350,6 @@ async function run(caps: Caps): Promise<void> {
               return [
                 { label: t('name'), value: s.name },
                 { label: t('description'), value: s.description },
-                ...listed(t('triggers'), s.triggers),
                 ...(s.license ? [{ label: t('license'), value: s.license }] : []),
                 { label: t('location'), value: s.path, kind: 'code' as const },
                 ...listed(t('scripts'), s.scripts),
@@ -402,12 +387,10 @@ async function run(caps: Caps): Promise<void> {
         logger.warn(`SKILL.md frontmatter 缺少 name/description: ${dirUri}`);
         return null;
       }
-      const triggers = Array.isArray(fm.triggers) ? fm.triggers.filter(t => typeof t === 'string') : undefined;
       return {
         name: fm.name,
         description: fm.description,
         body,
-        triggers,
         license: typeof fm.license === 'string' ? fm.license : undefined,
         uri: dirUri,
         path: await storage.resolveLocalPath(dirUri),
@@ -599,7 +582,6 @@ async function run(caps: Caps): Promise<void> {
         ...(input.frontmatter ?? {}),
         name: input.name,
         description: input.description,
-        ...(input.triggers && input.triggers.length > 0 ? { triggers: input.triggers } : {}),
         ...(input.license ? { license: input.license } : {}),
       };
       const md = buildSkillMd(fm, input.body ?? '');
@@ -623,12 +605,11 @@ async function run(caps: Caps): Promise<void> {
       const existing = skillsCache.get(skillName);
       if (!existing) return false;
       const { fm: oldFm } = parseSkillMd(existing.raw);
-      // 新值压过旧值（反过来的话除 description/triggers/license 外任何已存在的键都改不动）
+      // 新值压过旧值（反过来的话除 description/license 外任何已存在的键都改不动）
       const fm: SkillFrontmatter = {
         ...(oldFm ?? {
           name: existing.name,
           description: existing.description,
-          ...(existing.triggers ? { triggers: existing.triggers } : {}),
           ...(existing.license ? { license: existing.license } : {}),
         }),
         ...(updates.frontmatter ?? {}),
@@ -636,7 +617,6 @@ async function run(caps: Caps): Promise<void> {
       // 名字钉死：目录名由创建时的 sanitizeFolderName(name) 决定，改名会让卡片脱离自己的目录
       fm.name = existing.name;
       if (updates.description !== undefined) fm.description = updates.description;
-      if (updates.triggers !== undefined) fm.triggers = updates.triggers;
       if (updates.license !== undefined) fm.license = updates.license;
       const body = updates.body !== undefined ? updates.body : existing.body;
       const md = buildSkillMd(fm, body);
@@ -814,28 +794,6 @@ async function run(caps: Caps): Promise<void> {
     });
   }
 
-  // ── 自动激活：agent:input:before 看用户消息里有没有某个触发词（不分大小写的子串，不按正则解释） ──
-  if (config.triggersEnabled) {
-    hooks.use.middleware('agent:input:before', async (data, next) => {
-      const sessionId = data.message?.sessionId;
-      const text = data.message?.content;
-      if (sessionId && typeof text === 'string' && text.length > 0) {
-        const visible = getAllowedSkills(sessionId, data.message.platform);
-        const session = ensureSessionSet(sessionId);
-        const lowered = text.toLowerCase();
-        for (const skill of visible) {
-          if (session.has(skill.name)) continue;
-          const hit = skill.triggers?.find(trigger => lowered.includes(trigger.toLowerCase()));
-          if (hit === undefined) continue;
-          session.add(skill.name);
-          contributeActivation(skill.name);
-          logger.info(`skill "${skill.name}" 已自动激活 (session=${sessionId}, trigger=${hit})`);
-        }
-      }
-      await next();
-    });
-  }
-
   provide.use(skills, service);
 
   // ── 注册工具分组与工具 ──
@@ -902,7 +860,7 @@ async function run(caps: Caps): Promise<void> {
     },
   });
 
-  // 2. list_skills —— 按关键词/triggers 状态筛选
+  // 2. list_skills —— 按关键词筛选
   tools.use.register({
     policy: { level: 0, confirm: false },
     groups: ['skills'],
@@ -944,7 +902,6 @@ async function run(caps: Caps): Promise<void> {
         skills: page.map(s => ({
           name: s.name,
           description: s.description,
-          hasTriggers: !!(s.triggers && s.triggers.length > 0),
           scripts: s.scripts.length,
           references: s.references.length,
           assets: s.assets.length,
@@ -975,8 +932,8 @@ async function run(caps: Caps): Promise<void> {
     return refused && JSON.stringify({ error: refused });
   }
 
-  // 写入类（建、改、删技能与它的附属文件）：写本机的技能目录，写下的技能构成持久注入面（triggers 命中自动激活 + load_skill
-  // 正文注入）。碰本机、没有范围内门槛，只限 owner；写之前交判定（声明 scoped），问不问看档位与判定，不另声明确认。
+  // 写入类（建、改、删技能与它的附属文件）：写本机的技能目录，写下的技能构成持久注入面（load_skill 正文注入）。碰本机、
+  // 没有范围内门槛，只限 owner；写之前交判定（声明 scoped），问不问看档位与判定，不另声明确认。
 
   // 3. skill_create
   tools.use.register({
@@ -989,7 +946,7 @@ async function run(caps: Caps): Promise<void> {
         name: 'skill_create',
         description:
           '创建一个新的 Agent Skill（在技能目录下生成 <name>/SKILL.md 文件夹）。' +
-          'name 与 description 必填；description 应包含"何时使用"以提高自动激活准确率。' +
+          'name 与 description 必填；description 应包含"何时使用"，模型按它判断要不要加载这个技能。' +
           '可选 files 数组用于一次性写入 scripts/、references/、assets/、LICENSE.txt 等附属资源，' +
           '符合 Anthropic Agent Skills 完整目录结构。',
         parameters: {
@@ -1001,10 +958,6 @@ async function run(caps: Caps): Promise<void> {
               description: 'skill 描述（含何时使用）。这是 LLM 决定是否激活该 skill 的主要依据。',
             },
             body: { type: 'string', description: 'SKILL.md 正文（markdown 指令）' },
-            triggers: {
-              type: 'array',
-              description: '可选：触发词列表；用户消息里出现其中一个（不分大小写）时自动激活该 skill',
-            },
             license: { type: 'string', description: '可选：许可证说明' },
             frontmatter: {
               type: 'object',
@@ -1038,7 +991,6 @@ async function run(caps: Caps): Promise<void> {
           name: args.name as string,
           description: args.description as string,
           body: args.body as string | undefined,
-          triggers: args.triggers as string[] | undefined,
           license: args.license as string | undefined,
           frontmatter: args.frontmatter as Record<string, unknown> | undefined,
           files: args.files as SkillFileInput[] | undefined,
@@ -1059,14 +1011,13 @@ async function run(caps: Caps): Promise<void> {
       type: 'function',
       function: {
         name: 'skill_update',
-        description: '更新一个已有 skill 的 description / body / triggers / license / frontmatter / files。',
+        description: '更新一个已有 skill 的 description / body / license / frontmatter / files。',
         parameters: {
           type: 'object',
           properties: {
             name: { type: 'string', description: '要更新的 skill 名称' },
             description: { type: 'string', description: '新的描述' },
             body: { type: 'string', description: '新的 SKILL.md 正文' },
-            triggers: { type: 'array', description: '新的触发词列表' },
             license: { type: 'string', description: '新的 license' },
             frontmatter: {
               type: 'object',
@@ -1096,7 +1047,6 @@ async function run(caps: Caps): Promise<void> {
         const ok = await service.updateSkill(args.name as string, {
           description: args.description as string | undefined,
           body: args.body as string | undefined,
-          triggers: args.triggers as string[] | undefined,
           license: args.license as string | undefined,
           frontmatter: args.frontmatter as Record<string, unknown> | undefined,
           files: args.files as SkillFileInput[] | undefined,
