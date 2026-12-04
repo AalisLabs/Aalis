@@ -97,8 +97,8 @@ const DEFAULT_ROOTS: RootEntryConfig[] = [
 const PRIVATE = { browsable: false, readable: true, writable: true, deletable: true } as const;
 
 /**
- * 插件内置的内部路由根，不受用户 roots 影响，不在文件页出现。位置由本插件定，都在宿主给的数据目录下（state、tmp、cache、places）；
- * logs 与 self 是宿主自己的目录，位置取自 host-paths。在用户根之后注册；
+ * 插件内置的内部路由根，不受用户 roots 影响，不在文件页出现。位置由本插件定，都在宿主给的数据目录下（state、tmp、cache、places、
+ * self）；logs 是宿主自己的目录，位置取自 host-paths。在用户根之后注册；
  * 用户 roots 里与内部根同名的项被跳过并告警（内部根优先）。见计划书「插件数据约定」。
  * - data：插件状态（数据库、向量库、checkpoint、会话与附件……）。附件句柄里的根名 data 保留，映射到 state/，
  *   不改写历史。可删：/clear 的附件清理依赖它；删除面由各工具自身档位把关。
@@ -127,7 +127,7 @@ function internalRoots(paths: HostPaths): Array<RootEntryConfig & { path: string
       writable: false,
       deletable: false,
     },
-    { name: 'self', path: paths.self, label: '内容', kind: 'self', ...PRIVATE },
+    { name: 'self', path: join(paths.data, 'self'), label: '内容', kind: 'self', ...PRIVATE },
   ];
 }
 

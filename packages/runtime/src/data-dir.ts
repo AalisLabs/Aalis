@@ -38,7 +38,7 @@ const SECRETS_FILE = 'secrets.yaml';
  * `--init` 只在空目录、或只有宿主自己的条目（上次初始化中途失败留下的）的目录里做。插件的数据所在的目录不在其列：
  * 主配置不在而它们在，是一个用过的数据目录丢了主配置，不往上面铺默认配置
  */
-const LAYOUT_ENTRIES: ReadonlySet<string> = new Set(['logs', 'run', 'self', SECRETS_FILE, '.DS_Store']);
+const LAYOUT_ENTRIES: ReadonlySet<string> = new Set(['logs', 'run', SECRETS_FILE, '.DS_Store']);
 
 /**
  * 绝对路径。Windows 上还要带盘符或 UNC 前缀：`\aalis` 这类按当前盘解析，仍然依赖 cwd。
@@ -179,7 +179,6 @@ export function derivePaths(
     secrets: join(data, SECRETS_FILE),
     logs: join(data, 'logs'),
     run: join(data, 'run'),
-    self: join(data, 'self'),
   });
 }
 
@@ -206,7 +205,7 @@ export function initDataDir(paths: HostPaths): void {
   }
   mkdirSync(paths.data, { recursive: true, mode: 0o700 });
   chmodSync(paths.data, 0o700);
-  for (const dir of [paths.logs, paths.run, paths.self]) mkdirSync(dir, { recursive: true });
+  for (const dir of [paths.logs, paths.run]) mkdirSync(dir, { recursive: true });
   // 密钥文件先建：主配置是初始化的判据，最后写，中途失败时下次仍能重新初始化
   if (existsSync(paths.secrets)) chmodSync(paths.secrets, 0o600);
   else writeFileSync(paths.secrets, '', { mode: 0o600, flag: 'wx' });

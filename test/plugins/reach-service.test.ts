@@ -130,6 +130,22 @@ describe('上限：不看这一轮是谁', () => {
     expect(await verdict(cred, write(join(elsewhere, 'state', 'db')))).toContain(CONTROL_PLANE);
   });
 
+  it('存下来就会自己生效的内容所在的目录按存储的 self 根取：写它归落点、读它放行；链接到别处时按真实路径算', async () => {
+    const elsewhere = dir(join(dirs.base, 'elsewhere', 'self'));
+    for (const linked of [false, true]) {
+      if (linked) symlinkSync(elsewhere, join(dirs.data, 'self'));
+      const started = await start();
+      const cred = await started.svc.forCall(ownerTurn(started.webui));
+      const skill = join(linked ? elsewhere : join(dirs.data, 'self'), 'skills', 's', 'SKILL.md');
+      mkdirSync(join(skill, '..'), { recursive: true });
+      writeFileSync(skill, '');
+      expect(await verdict(cred, write(skill)), `linked=${linked}`).toContain('自动执行');
+      expect(await verdict(cred, read(skill)), `linked=${linked}`).toBe('allow');
+      await started.app.stop();
+      rmSync(join(dirs.data, 'self'), { recursive: true, force: true });
+    }
+  });
+
   it('布局里的目录按激活时的真实路径算：主目录运行中被换成指到别处的链接，围栏不跟过去，经它写的按范围外写判', async () => {
     const { paths, svc } = await start();
     const home = join(paths.places, 'onebot', 'group', '20001');

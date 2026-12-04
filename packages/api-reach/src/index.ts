@@ -156,6 +156,8 @@ export type ReachPaths = HostPaths & {
   readonly workspace: string;
   /** 聊天窗口的文件夹各在它下面 */
   readonly places: string;
+  /** 存下来就会自己生效的内容（人设、技能、她写的插件等） */
+  readonly self: string;
 };
 
 export interface ProtectedListsInput {

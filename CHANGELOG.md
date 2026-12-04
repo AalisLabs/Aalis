@@ -383,11 +383,11 @@ WebUI 时间线里提问与通知下面的那一行（「开了这一轮 · 被�
 
 ### 触及向存储要状态、缓存、临时区、默认工作区与窗口文件夹的位置
 
-触及不再按宿主的数据目录布局拼这几处，改向存储要：状态（`data` 根）、缓存、临时区、默认工作区（`workspace` 根）与聊天窗口的文件夹（新的内部根 `places`）。缺省配置下位置都没变。
+触及不再按宿主的数据目录布局拼这几处，改向存储要：状态（`data` 根）、缓存、临时区、默认工作区（`workspace` 根）、聊天窗口的文件夹（新的内部根 `places`）与存下来就会自己生效的内容（`self` 根）。缺省配置下位置都没变。
 
 - @aalis/plugin-storage-local：加内部根 `places`（`<数据目录>/places`，kind `places`，不在文件页出现，改动照工作区由检查点记录）。`roots` 里叫 `places` 的用户根按与内部根同名跳过并告警。
-- @aalis/plugin-reach（破坏性）：必需存储服务，激活时经 `resolveLocalPath` 取 `data:/`、`cache:/`、`tmp:/`、`workspace:/` 与 `places:/` 的本机路径，取不到其中哪一处（如 `roots` 里没有 `workspace` 根）时不激活。默认工作区跟着存储的 `workspace` 根走：在 `roots` 里给它改了路径时，默认工作区里会话的主目录跟着去。
-- @aalis/api-reach（破坏性）：加 `ReachPaths`（`HostPaths` 加上 `state`、`cache`、`tmp`、`workspace`、`places`），`protectedLists` 的 `paths` 改收它；`ReachInput` 去掉没被读过的 `paths`。
+- @aalis/plugin-reach（破坏性）：必需存储服务，激活时经 `resolveLocalPath` 取 `data:/`、`cache:/`、`tmp:/`、`workspace:/`、`places:/` 与 `self:/` 的本机路径，取不到其中哪一处（如 `roots` 里没有 `workspace` 根）时不激活。默认工作区跟着存储的 `workspace` 根走：在 `roots` 里给它改了路径时，默认工作区里会话的主目录跟着去。
+- @aalis/api-reach（破坏性）：加 `ReachPaths`（`HostPaths` 加上 `state`、`cache`、`tmp`、`workspace`、`places`、`self`），`protectedLists` 的 `paths` 改收它；`ReachInput` 去掉没被读过的 `paths`。
 
 ### 数据目录下加 `places`
 
@@ -397,11 +397,11 @@ WebUI 时间线里提问与通知下面的那一行（「开了这一轮 · 被�
 
 ### 底座的路径集只留宿主自己用的，放插件数据的各处由存储插件定位置
 
-宿主交给插件的路径集（`host-paths`）原先带着数据目录下放插件数据的几处（`state`、`cache`、`tmp`、`workspace`），宿主自己并不用它们，只在初始化时建目录。现在位置由提供存储的插件定，别的插件经存储服务取用；各处在磁盘上的位置不变。
+宿主交给插件的路径集（`host-paths`）原先带着数据目录下放插件数据的几处（`state`、`cache`、`tmp`、`workspace`、`self`），宿主自己并不用它们，只在初始化时建目录。现在位置由提供存储的插件定，别的插件经存储服务取用；各处在磁盘上的位置不变。
 
-- @aalis/api-host-paths（破坏性）：`HostPaths` 去掉 `state`、`cache`、`tmp`、`workspace`，留下 `name`、`displayName`、`data`、`profile`、`app`、`config`、`secrets`、`logs`、`run`、`self`。原先读这几项的插件改经存储服务：按存储地址读写，要本机路径时用 `resolveLocalPath`（如 `data:/…` 就是原先的 `state/…`）。
-- @aalis/runtime（破坏性）：`derivePaths` 不再给出这四项；`--init` 只建 `logs/`、`run/`、`self/` 与两个文件，不再建 `state/`、`cache/`、`tmp/`、`workspace/`。目录里没有主配置、却有这几个目录中的任何一个时，`--init` 拒绝（「The directory is not empty…」）：原先把它们当作上次初始化中途失败留下的，照常初始化，会往用过的数据目录上铺一份默认配置。
-- @aalis/plugin-storage-local：四个内部根（`data`、`pluginData`、`tmp`、`cache`）与没写 `path` 的 `workspace` 根的位置由它自己定，仍是数据目录下的 `state`、`state/plugins`、`tmp`、`cache`、`workspace`，激活时自己建。`tmp` 不再单独以 0700 建（数据目录本身是 0700）。
+- @aalis/api-host-paths（破坏性）：`HostPaths` 去掉 `state`、`cache`、`tmp`、`workspace`、`self`，留下 `name`、`displayName`、`data`、`profile`、`app`、`config`、`secrets`、`logs`、`run`。原先读这几项的插件改经存储服务：按存储地址读写，要本机路径时用 `resolveLocalPath`（如 `data:/…` 就是原先的 `state/…`）。
+- @aalis/runtime（破坏性）：`derivePaths` 不再给出这五项；`--init` 只建 `logs/`、`run/` 与两个文件，不再建 `state/`、`cache/`、`tmp/`、`workspace/`、`self/`。目录里没有主配置、却有这几个目录中的任何一个时，`--init` 拒绝（「The directory is not empty…」）：原先把它们当作上次初始化中途失败留下的，照常初始化，会往用过的数据目录上铺一份默认配置。
+- @aalis/plugin-storage-local：五个内部根（`data`、`pluginData`、`tmp`、`cache`、`self`）与没写 `path` 的 `workspace` 根的位置由它自己定，仍是数据目录下的 `state`、`state/plugins`、`tmp`、`cache`、`self`、`workspace`，激活时自己建。`tmp` 不再单独以 0700 建（数据目录本身是 0700）。
 - @aalis/plugin-session-server：审批审计的位置改向存储服务要（`data:/audit/approvals.jsonl`，装着本机存储插件时位置不变），不再用 `host-paths`。存储的提供者不支持 `resolveLocalPath` 时激活失败。
 - @aalis/plugin-usage-stats（破坏性）：新增 required `storage`，不再用 `host-paths`；账本的位置向存储服务要（`data:/usage/llm-calls.jsonl`，装着本机存储插件时位置不变）。存储的提供者不支持 `resolveLocalPath` 时激活失败。
 

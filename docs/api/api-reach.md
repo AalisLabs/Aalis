@@ -127,7 +127,7 @@ type PathMatcher =
 type PathRule = PathMatcher & { except?: readonly PathMatcher[] };
 
 // 数据目录布局：宿主给的，加上存储定的几处位置
-type ReachPaths = HostPaths & { state: string; cache: string; tmp: string; workspace: string; places: string };
+type ReachPaths = HostPaths & { state: string; cache: string; tmp: string; workspace: string; places: string; self: string };
 
 function protectedLists(input: {
   paths: ReachPaths;

@@ -38,7 +38,7 @@ export default definePlugin({
 
 ## 内部根
 
-插件另注册一组内部根，存放各插件自己的数据与聊天窗口的文件夹。位置由本插件定，都在 `host-paths` 给的数据目录下，不能配置（都是 `browsable: false`）；`logs` 与 `self` 两个是宿主自己用的目录，位置取自 `host-paths`：
+插件另注册一组内部根，存放各插件自己的数据与聊天窗口的文件夹。位置由本插件定，都在 `host-paths` 给的数据目录下，不能配置（都是 `browsable: false`）；`logs` 是宿主自己用的目录，位置取自 `host-paths`：
 
 | 根 | 路径 | kind | 权限 | 用途 |
 |---|---|---|---|---|

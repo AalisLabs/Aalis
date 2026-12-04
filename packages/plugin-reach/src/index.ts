@@ -108,8 +108,8 @@ const uses = {
   /** 宿主的数据目录布局：三张清单按它与存储给的几处 */
   paths: hostPaths,
   /**
-   * 状态、缓存、临时区、默认工作区与聊天窗口的文件夹这几处位置向它要，激活时取一次。必需：没有它给不出默认工作区、窗口的
-   * 文件夹与本会话临时区
+   * 状态、缓存、临时区、默认工作区、聊天窗口的文件夹与存下来就生效的内容这几处位置向它要，激活时取一次。必需：没有它给不出
+   * 默认工作区、窗口的文件夹与本会话临时区
    */
   storage,
   /** 会话记录、场所与工作区 */
@@ -142,9 +142,12 @@ async function run(caps: Caps): Promise<void> {
   const given = caps.paths.use;
   const app = await canonicalPath(given.app, process.platform);
   const userHome = await canonicalPath(homedir(), process.platform);
-  // 存储定的几处按它的根取：状态（data 根）、缓存、临时区、默认工作区（workspace 根，owner 配到别处时跟着去）与聊天窗口的文件夹
-  const [state, cache, tmp, workspace, places] = await Promise.all(
-    ['data:/', 'cache:/', 'tmp:/', 'workspace:/', 'places:/'].map(uri => caps.storage.use.resolveLocalPath(uri)),
+  // 存储定的几处按它的根取：状态（data 根）、缓存、临时区、默认工作区（workspace 根，owner 配到别处时跟着去）、聊天窗口的文件夹
+  // 与存下来就生效的内容（self 根）
+  const [state, cache, tmp, workspace, places, self] = await Promise.all(
+    ['data:/', 'cache:/', 'tmp:/', 'workspace:/', 'places:/', 'self:/'].map(uri =>
+      caps.storage.use.resolveLocalPath(uri),
+    ),
   );
   // 业务句柄是转发句柄，展开得不到成员：在它之上换掉 app、加上存储给的几处，其余沿原型链读
   const paths: ReachPaths = Object.assign(Object.create(given) as HostPaths, {
@@ -154,6 +157,7 @@ async function run(caps: Caps): Promise<void> {
     tmp,
     workspace,
     places,
+    self,
   });
   const declared = protectedLists({
     paths,
