@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type ChatModelRequest, llm } from '../../packages/api-llm/src/index.js';
+import { type ChatModelRequest, llm, type ThinkingLevels } from '../../packages/api-llm/src/index.js';
 import { type ToolCallContext, tools, wrapUntrustedContent } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import serper from '../../packages/plugin-websearch-serper/src/index.js';
@@ -9,7 +9,8 @@ import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
 // 网页搜索的结果压缩：输出上限只防失控，模型在上限处停下（模型插件报 finishReason 'length'）时末尾标出截断，不重试；
-// 压缩模型读的是网页原文，它的输出由代码包上不可信标记；提示词的占位符一次换完。搜索接口与压缩模型都是替身
+// 压缩模型读的是网页原文，它的输出由代码包上不可信标记；提示词的占位符一次换完；压缩按模型的后台档位思考。搜索接口与压缩
+// 模型都是替身
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
@@ -28,6 +29,8 @@ interface Setup {
   snippet?: string;
   /** 压缩走不通的两种：模型抛错、没有能对话的模型 */
   broken?: 'throws' | 'no-model';
+  /** 压缩模型的思考档位 */
+  thinking?: ThinkingLevels;
 }
 
 /** 启动搜索插件（开压缩），压缩模型按 finishReason 回给定的正文；返回调一次 web_search 的函数与模型收到的请求 */
@@ -37,6 +40,7 @@ async function setup({
   query = '<关键词>',
   snippet = '<摘要>',
   broken,
+  thinking,
 }: Setup = {}) {
   vi.stubGlobal(
     'fetch',
@@ -65,7 +69,7 @@ async function setup({
     return { content, finishReason };
   };
   if (broken !== 'no-model')
-    host.provide.use(llm, { id: 'chat', contextLength: 8192, capabilities: ['chat'], chat } as never);
+    host.provide.use(llm, { id: 'chat', contextLength: 8192, capabilities: ['chat'], chat, thinking } as never);
   await registerNetwork(app);
   await app.plugin(serper, { apiKey: '<密钥>', enableCompression: true });
   return { search: () => handlers.get('web_search')!({ query }, toolContext({ sessionId: 's' })), requests };
@@ -76,6 +80,23 @@ describe('网页搜索的结果压缩：上限只防失控，截断处标出，�
     const { search, requests } = await setup({ finishReason: 'length' });
     expect(await search()).toBe(wrapUntrustedContent('<压缩后的结果>（已在长度上限处截断）', '网络搜索结果'));
     expect(requests.map(r => r.maxTokens)).toEqual([2048]);
+  });
+
+  it('压缩是后台调用：按模型的后台档位思考；模型不能调档时不带档位', async () => {
+    const levels: ThinkingLevels = {
+      levels: [
+        { id: 'off', label: '关' },
+        { id: 'high', label: '高' },
+      ],
+      default: 'high',
+      background: 'off',
+    };
+    const tuned = await setup({ thinking: levels });
+    await tuned.search();
+    expect(tuned.requests.map(r => r.think)).toEqual(['off']);
+    const plain = await setup();
+    await plain.search();
+    expect(plain.requests.map(r => r.think)).toEqual([undefined]);
   });
 
   it('压缩后的结果包上不可信标记', async () => {

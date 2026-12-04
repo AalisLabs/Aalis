@@ -270,6 +270,7 @@ function registerSerper({ tools, network, logger, config, lifecycle, provide, ll
     try {
       const response = await entry.use.chat({
         messages,
+        think: entry.use.thinking?.background,
         maxTokens: 2048,
         signal,
       });
