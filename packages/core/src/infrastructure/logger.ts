@@ -164,7 +164,7 @@ export class DefaultLogger implements Logger {
     if (LEVEL_PRIORITY[level] < LEVEL_PRIORITY[this.#minLevel]) return;
 
     // 本地时区 ISO 时间戳（YYYY-MM-DDTHH:mm:ss.sss±HH:mm）——信息保真且贴近人读。
-    // sink（console / CLI / WebUI）按显示需求自行截取，不在源头丢日期。
+    // sink（console / WebUI）按显示需求自行截取，不在源头丢日期。
     const timestamp = formatLocalIso(this.#now());
     // 将额外参数（错误对象 / 上下文等）序列化并拼到 message 末尾，
     // 避免 sink 只读 message 时丢失错误细节。**保持运行时中立**：只用纯 ES
