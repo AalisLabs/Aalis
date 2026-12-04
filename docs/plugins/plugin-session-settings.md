@@ -57,6 +57,7 @@ sessionConfig:
       group: { '@aalis/plugin-agent': { think: <档位 id> } }
 ```
 
+- 本插件在定义的 `hostConfigKeys` 里声明 `sessionConfig` 与 `platforms`、`platformTypes` 两段的标签与说明（中英两份），宿主据它向人说明这个顶层键（见 [api-host-config](../api/api-host-config.md#顶层键的说明)）。
 - 会话与场所记录里一项一条（`{ plugin, key, value }`），不拿实例 id 当对象键；删掉一项就删掉这一条。值随会话管理落盘，随记录删除。
 - 读宿主文档时核形状：`sessionConfig` 只认 `platforms`、`platformTypes` 两段，不认识的段（如 `types`）、名字不合层标识写法的平台名与类型名、不是对象的实例值告警一次后忽略；既没登记、配置文档的 `plugins` 里也没有的实例 id 告警一次，值留着不生效。留空的段（只剩键名、读出来是 `null`）与没有这一段同样处理，不告警。
 - 读会话、场所记录时：`values` 不是数组、条目缺 `plugin`、`key` 或 `value`（`value` 为 `null` 也算缺）的按没设处理，每条记录告警一次。

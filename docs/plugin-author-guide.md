@@ -194,6 +194,7 @@ required 的服务在 `onDispose` 时都还在，交接给它们放这里。opti
 - 写宿主文件路径的 `string` / `textarea` 字段声明 `format`：`'absolute-path'` 只收绝对路径，`'executable'` 另收按 PATH 查找的命令名（不含路径分隔符，`C:foo` 这类带盘符的相对写法不算）；判定忽略首尾空白，交给插件的值也去掉首尾空白，空串与只有空白都表示未填（`required` 字段算缺失）；只看写法、与宿主平台无关，Windows 形状的绝对路径在 POSIX 宿主上同样通过。配置里的相对路径没有可靠的基准：宿主进程的 cwd 不带语义（数据目录与安装集经 `host-paths` 取得，见 [api-host-paths](./api/api-host-paths.md)）
 - 用 `ConfigOf<typeof configSchema>` 推导配置类型；解析后的派生列表等另行计算，不重复维护默认值对象或取值断言
 - 嵌套对象用 `SchemaGroup`，数组用 `SchemaArray`，不要用裸 JSON 字符串字段
+- 插件经 `hostConfig` 写进配置文档顶层的键（插件配置段之外的）没有 schema，在 `definePlugin` 的 `hostConfigKeys` 里声明它们的标签与说明，值是映射时可以带各子键的说明（见 [api-host-config](./api/api-host-config.md#顶层键的说明)）
 
 ### 配置变更如何触发 reload
 

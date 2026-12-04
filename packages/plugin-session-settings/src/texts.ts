@@ -1,9 +1,16 @@
-// 本插件自己的原文字典：写入被拒的原因、指令的说明与回执、取值写成的文字
+// 本插件自己的原文字典：配置文档顶层键的说明、写入被拒的原因、指令的说明与回执、取值写成的文字
 import { defineTexts, type TextRef } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
 const SOURCE = {
   displayName: '会话设置',
+  // 配置文档顶层键 sessionConfig 的说明
+  sessionConfigLabel: '会话设置的平台档与平台类型档',
+  sessionConfigDescription: '按平台、按聊天窗口的类型覆盖插件配置里可按会话设的项',
+  platformsLabel: '平台档',
+  platformsDescription: '每个平台下按插件实例 id 写各项的值，对这个平台上的会话生效',
+  platformTypesLabel: '平台类型档',
+  platformTypesDescription: '每个平台下按聊天窗口的类型（如 group）、再按插件实例 id 写各项的值，压过平台档',
   // 写入被拒（协议与指令共用）
   notRegistered: '没有这一项：{item}（提供它的插件没装或没启用）',
   notSessionField: '{item} 不能按会话设',

@@ -625,6 +625,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/schema-config（破坏性）：`defaultsFrom` 给必填的 `string`、`textarea` 字段产出空串占位，条件是字段是密钥或没有默认值。宿主同步插件配置时把占位写进配置文档：必填的 API key 写成 `apiKey: ""`；带默认值的必填密钥（如 @aalis/plugin-memory-mongodb 的 `uri`）同样写成空串，默认值不写进文件。在 WebUI 把这类字段提交成 `null` 时回到空串，`GET /api/plugins` 的 `defaultConfig` 也带上占位。`required` 字段的空串与没写同义：没有默认值的照旧激活失败、进「需要处理」，有默认值的照旧用默认值。`select`、数字、列表等别的类型，与数组元素里的字段，都不产出。原先密钥字段一律不产出，没写默认值的字段不产出，WebUI 提交 `null` 时删掉没有默认值的键。
 - @aalis/api-host-config：插件定义上加可选的 `hostConfigKeys`（类型 `HostConfigKeyNote`），声明插件写进配置文档顶层的键的标签与说明，值是映射时可以带各子键的说明。
+- @aalis/plugin-session-settings：定义里声明它写进配置文档顶层的 `sessionConfig` 与 `platforms`、`platformTypes` 两段的说明，中英两份。
 
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 

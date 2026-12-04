@@ -12,6 +12,17 @@ export default definePlugin({
   name: '@aalis/plugin-session-settings',
   displayName: t('displayName'),
   subsystem: 'session',
+  // 平台档、平台类型档写在配置文档顶层的 sessionConfig 里
+  hostConfigKeys: {
+    sessionConfig: {
+      label: t('sessionConfigLabel'),
+      description: t('sessionConfigDescription'),
+      fields: {
+        platforms: { label: t('platformsLabel'), description: t('platformsDescription') },
+        platformTypes: { label: t('platformTypesLabel'), description: t('platformTypesDescription') },
+      },
+    },
+  },
   uses,
   apply(caps: Caps) {
     const provider = new SessionSettingsProvider(caps);

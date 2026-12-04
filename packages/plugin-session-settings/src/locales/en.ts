@@ -3,6 +3,13 @@ import type { Source } from '../texts.js';
 
 export default defineLocale<Source>()({
   displayName: 'Session settings',
+  sessionConfigLabel: 'Platform and platform-type profiles of session settings',
+  sessionConfigDescription: 'Override per-session settings from plugin config by platform and by chat-window type',
+  platformsLabel: 'Platform profile',
+  platformsDescription: 'Per platform, values keyed by plugin instance id; apply to sessions on that platform',
+  platformTypesLabel: 'Platform-type profile',
+  platformTypesDescription:
+    'Per platform and chat-window type (such as group), values keyed by plugin instance id; override the platform profile',
   notRegistered: 'No such setting: {item} (the plugin that provides it is not installed or enabled)',
   notSessionField: '{item} cannot be set per session',
   invalidValue: 'Invalid value for {item}: {reason}',
