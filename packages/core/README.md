@@ -29,7 +29,7 @@ export default definePlugin({
 });
 ```
 
-`apply` 返回即激活完成；登记的清理属于这次激活，关闭时执行。参见 [插件定义与生命周期](../../docs/core/context.md)、[服务](../../docs/core/service.md) 和 [第三方插件指南](../../docs/guide/third-party-plugin.md)。
+`apply` 返回即激活完成；登记的清理属于这次激活，关闭时执行。参见 [插件定义与生命周期](https://github.com/AalisLabs/Aalis/blob/main/docs/core/context.md)、[服务](https://github.com/AalisLabs/Aalis/blob/main/docs/core/service.md) 和 [第三方插件指南](https://github.com/AalisLabs/Aalis/blob/main/docs/guide/third-party-plugin.md)。
 
 ## 许可
 
