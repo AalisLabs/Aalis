@@ -971,7 +971,7 @@ describe('事实与内容哈希', () => {
     expect(approval.facts).toEqual({ command, cwd: 'workspace:/proj', params: { timeout: 5000 } });
   });
 
-  it('声明了改文件的工具（file_edit、file_write、file_append）按声明的两侧生成 diff，内容像密钥、改的是 .env 也照给；没声明的不生成', async () => {
+  it('声明了改文件的工具（file_edit、file_write、file_append）按声明的两侧生成统一差异的行（共有的行作上下文，行首是空格、-、+，没有行号），内容像密钥、改的是 .env 也照给；没声明的不生成', async () => {
     const { mine, connect, request, flush } = await setup();
     const c = await connect();
     const facts = async (tool: string, args: Record<string, unknown>) => {
@@ -985,6 +985,17 @@ describe('事实与内容哈希', () => {
     };
     expect(await facts('file_edit', { path: 'workspace:/a.md', oldText: '一\n二', newText: '三' })).toEqual({
       diff: { path: 'workspace:/a.md', patch: '-一\n-二\n+三' },
+      params: {},
+    });
+    expect(await facts('file_edit', { path: 'workspace:/a.md', oldText: '前\n一\n后', newText: '前\n二\n后' })).toEqual(
+      {
+        diff: { path: 'workspace:/a.md', patch: ' 前\n-一\n+二\n 后' },
+        params: {},
+      },
+    );
+    // 只加行、带锚点：锚点那一行是上下文
+    expect(await facts('file_edit', { path: 'workspace:/a.md', oldText: 'foo', newText: 'foo\nbar' })).toEqual({
+      diff: { path: 'workspace:/a.md', patch: ' foo\n+bar' },
       params: {},
     });
     expect(await facts('file_write', { path: 'workspace:/b.md', content: '新文件\n第二行' })).toEqual({

@@ -14,7 +14,7 @@ owner 的客户端（WebUI 与终端客户端）与守护进程之间的线上�
 
 与 [api-platform](../services/platform.md) 的分工：平台契约管 Aalis 接入外部聊天平台（连接、账号、按会话发消息），每个 IM 适配器一个实例；会话协议管 owner 自己的客户端怎么看到和操作会话，IM 房间经平台契约产生会话，owner 经会话协议看到同一批会话。
 
-**版本**：`SESSION_PROTOCOL_VERSION` 现为 `0.4.1`，标 experimental。协议号只跟协议自己的变化走，不跟包版本：没到 1.0 写成 0.x 三段，不兼容的修改升第二位，只做加法升第三位，握手比前两段；1.0 以后不兼容的修改升第一位，握手比第一段。对象 schema 不拒多余的键，旧客户端读到新加的字段照常解析。0.20 发布的那一代报两段的 `1.0`。
+**版本**：`SESSION_PROTOCOL_VERSION` 现为 `0.5.0`，标 experimental。协议号只跟协议自己的变化走，不跟包版本：没到 1.0 写成 0.x 三段，不兼容的修改升第二位，只做加法升第三位，握手比前两段；1.0 以后不兼容的修改升第一位，握手比第一段。对象 schema 不拒多余的键，旧客户端读到新加的字段照常解析。0.20 发布的那一代报两段的 `1.0`。
 
 ## 帧
 
@@ -265,15 +265,23 @@ interface SettingLayerInfo {
 - **有效范围**：句柄绑定签发它的会话与文件，换个会话 id 用不了；只在签发它的那次启动（同一个 `epoch`）内有效，会话服务重启之后 `epoch` 变了，客户端重新订阅，快照里是新的句柄。
 - **不签发的**：插件状态、插件私有数据与日志的存储根（`data` 映射到数据目录的 `state/`，里面有访问 token 与审计；`logs` 里写着聊天内容与调用记录）里的文件、不是存储地址的来源，以及这个会话取不到的会话附件（别的会话的附件目录里、不在这个会话的取用范围里的）。这些附件只有名字。
 
-**工具卡的展示**（`display`，按 `kind` 区分）：种类是宿主维护的封闭集合，以后按加法加。各项从参数里逐字取出，命令的退出码从结果里取：
+**工具卡的展示**（`display`，按 `kind` 区分）：种类是宿主维护的封闭集合，以后按加法加。各项从参数里逐字取出，命令的退出码与改动的起始行从结果里取：
 
 ```ts
 type ToolDisplay =
-  | { kind: 'command'; command: string; cwd?: string; exitCode?: number }    // 命令、工作目录与结果里的退出码
-  | { kind: 'file-change'; path: string; removed?: string; added?: string }; // 路径与删、加两侧的文本
+  | { kind: 'command'; command: string; cwd?: string; exitCode?: number } // 命令、工作目录与结果里的退出码
+  | { kind: 'file-change'; path: string; hunks: DiffHunk[] };             // 路径与删、加两侧按行求出的差异
+
+interface DiffHunk {
+  oldStart?: number; // 这一块在改前一侧的起始行号（从 1 起），知道才有
+  newStart?: number; // 这一块在改后一侧的起始行号，知道才有
+  lines: { op: 'context' | 'removed' | 'added'; text: string }[]; // 上下文（两侧共有）、删、加的行，文字不含 \n
+}
 ```
 
 工具没声明、种类不认识、声明的命令或路径不是字符串时没有 `display`。`exitCode` 只在工具声明了退出码取自结果的哪个键（api-tools 的 `ToolDisplay.result`）、调用已结束、结果是 JSON 对象且那一项是整数时才有。
+
+`hunks` 是删、加两侧（如 `file_edit` 的 `oldText` 与 `newText`；整份写入与追加只有加的一侧）按 `\n` 切成行求出的差异：两侧共有的行作上下文，整段一块，两侧都没有行时为空；增删太多时会话服务不求差异，整段删、整段加。差异无损：上下文行与删的行依次用 `\n` 接起来是删的一侧，上下文行与加的行接起来是加的一侧。工具声明了起始行取自结果的哪个键、调用已结束、结果是 JSON 对象且那一项是整数时，这一块带 `oldStart` 与 `newStart`，都是这一行；调用结束之前没有。
 
 **审批的结算**（`settlement`，与 `approval/settled` 同形）：
 

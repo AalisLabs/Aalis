@@ -29,7 +29,20 @@ const tool = (itemId: string, name: string, fields: Partial<ToolCall> = {}): Too
 const command = (itemId: string, line: string, fields: Partial<ToolCall> = {}) =>
   tool(itemId, 'exec', { display: { kind: 'command', command: line }, ...fields });
 const edit = (itemId: string, path: string) =>
-  tool(itemId, 'file_edit', { display: { kind: 'file-change', path, removed: 'a', added: 'b' } });
+  tool(itemId, 'file_edit', {
+    display: {
+      kind: 'file-change',
+      path,
+      hunks: [
+        {
+          lines: [
+            { op: 'removed', text: 'a' },
+            { op: 'added', text: 'b' },
+          ],
+        },
+      ],
+    },
+  });
 const unknown = (itemId: string) =>
   tool(itemId, 'zz_fetch', { display: { kind: 'zz-fetch' } as unknown as ToolCall['display'] });
 const reasoning = (itemId: string): Item => ({ kind: 'reasoning', itemId, turnId: 't1', at: AT, text: '想' });

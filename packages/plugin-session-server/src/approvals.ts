@@ -118,9 +118,12 @@ interface ApprovalDeps {
 
 // ───────── 事实与哈希 ─────────
 
+/** 统一差异的行首：上下文、删、加 */
+const MARK = { context: ' ', removed: '-', added: '+' } as const;
+
 /**
  * 卡片上的事实：按工具声明的展示种类从参数里取，各项逐字；用掉的参数不在 params 里重复。没声明（或解析不出）的，
- * 全部参数都在 params 里
+ * 全部参数都在 params 里。改文件的差异写成统一差异的行；审批在执行之前，差异没有行号，不带 @@ 行
  */
 function factsOf(spec: ToolDisplay | undefined, args: Record<string, unknown>): ApprovalFacts {
   const params: Record<string, unknown> = { ...args };
@@ -131,9 +134,8 @@ function factsOf(spec: ToolDisplay | undefined, args: Record<string, unknown>): 
   if (display.kind === 'command') {
     return { command: display.command, ...(display.cwd === undefined ? {} : { cwd: display.cwd }), params };
   }
-  const { path, removed, added } = display;
-  const lines = (text: string | undefined, sign: '-' | '+') => text?.split('\n').map(line => sign + line) ?? [];
-  return { diff: { path, patch: [...lines(removed, '-'), ...lines(added, '+')].join('\n') }, params };
+  const patch = display.hunks.flatMap(hunk => hunk.lines.map(line => MARK[line.op] + line.text)).join('\n');
+  return { diff: { path: display.path, patch }, params };
 }
 
 /** 请求内容的哈希：会话、回合、调用、工具与参数 */

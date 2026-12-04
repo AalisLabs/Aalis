@@ -107,12 +107,12 @@ type ApprovalOutcome =
 interface ApprovalFacts {
   command?: string;                         // 命令类工具声明的命令
   cwd?: string;                             // 命令类工具声明的工作目录
-  diff?: { path: string; patch: string };   // 改文件类工具声明的路径与删、加两侧
+  diff?: { path: string; patch: string };   // 改文件类工具声明的路径，与删、加两侧的统一差异
   params: Record<string, unknown>;          // 其余参数，逐字
 }
 ```
 
-`diff.patch` 里删的行以 `-` 开头、加的行以 `+` 开头，例如 `file_edit` 声明 `oldText` 为删的一侧、`newText` 为加的一侧，`file_write` 与 `file_append` 只有加的一侧 `content`（不读原文件）。用掉的参数不在 `params` 里重复。没声明展示种类的工具（参数名叫 `command`、`path` 也一样）全部参数都在 `params` 里。
+`diff.patch` 是删、加两侧按行求出的统一差异：两侧共有的行以空格开头、删的行以 `-` 开头、加的行以 `+` 开头，行间用 `\n` 隔开；去掉行首，上下文行与删的行依次用 `\n` 接起来是删的一侧，上下文行与加的行接起来是加的一侧。例如 `file_edit` 声明 `oldText` 为删的一侧、`newText` 为加的一侧，`file_write` 与 `file_append` 只有加的一侧 `content`（不读原文件）。用掉的参数不在 `params` 里重复。没声明展示种类的工具（参数名叫 `command`、`path` 也一样）全部参数都在 `params` 里。
 
 ## 审批面
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { SESSION_PROTOCOL_VERSION } from '../../packages/api-session-protocol/src/index.js';
 import {
   type Approval,
   ConnectionLost,
@@ -219,7 +220,10 @@ describe('终端客户端的会话视图：握手、后台任务与连接', () =
     const fake = fakeServer(v.view);
     await v.view.attach(fake.link);
     expect(fake.requests.map(r => r.method)).toEqual(['initialize', 'background/watch', 'background/list']);
-    expect(fake.requests[0].params).toMatchObject({ protocolVersion: '0.4.1', client: { name: '@aalis/cli' } });
+    expect(fake.requests[0].params).toMatchObject({
+      protocolVersion: SESSION_PROTOCOL_VERSION,
+      client: { name: '@aalis/cli' },
+    });
   });
 
   it('取后台任务列表期间到的增量，取完之后补上；没有后台任务登记时按没有任务', async () => {

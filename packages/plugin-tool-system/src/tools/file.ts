@@ -666,7 +666,11 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     },
     policy: LOCAL_POLICY,
     scoped: true,
-    display: { kind: 'file-change', fields: { path: 'path', added: 'content' } },
+    display: {
+      kind: 'file-change',
+      fields: { path: 'path', added: 'content' },
+      result: { line: 'writtenLines.start' },
+    },
     handler: async (args, callCtx) => {
       try {
         const content = args.content as string;
@@ -679,7 +683,9 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         const files = await local.open([{ effect: 'write', path }]);
         return await withFileLock([path], async () => {
           const written = await files.writeFile(path, content);
-          return JSON.stringify({ path: written, size, message: '文件写入成功' });
+          // 整份内容从第 1 行起；行数的算法同 file_edit 的 editedLines
+          const writtenLines = { start: 1, count: content.split(/\r?\n/).length };
+          return JSON.stringify({ path: written, size, writtenLines, message: '文件写入成功' });
         });
       } catch (err) {
         return jsonError(err);
@@ -782,7 +788,11 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     },
     policy: LOCAL_POLICY,
     scoped: true,
-    display: { kind: 'file-change', fields: { path: 'path', removed: 'oldText', added: 'newText' } },
+    display: {
+      kind: 'file-change',
+      fields: { path: 'path', removed: 'oldText', added: 'newText' },
+      result: { line: 'editedLines.start' },
+    },
     handler: async (args, callCtx) => {
       try {
         const oldText = args.oldText as string;

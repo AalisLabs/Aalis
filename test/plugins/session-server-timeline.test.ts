@@ -81,6 +81,11 @@ type Outcome = HookContextMap['agent:turn:after']['outcome'];
 
 const ROOM = 'onebot:10000:group:1';
 
+/** 差异里的一行：上下文、删、加 */
+const context = (text: string) => ({ op: 'context', text });
+const removed = (text: string) => ({ op: 'removed', text });
+const added = (text: string) => ({ op: 'added', text });
+
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 const adapterPlugin = (name: string, adapter: Partial<PlatformAdapter>) =>
@@ -1066,7 +1071,7 @@ describe('条目', () => {
     });
   });
 
-  it('工具卡带按工具定义上声明的展示种类解析好的展示：命令与工作目录、路径与两侧逐字取自参数；没声明的不给，历史里同样解析', async () => {
+  it('工具卡带按工具定义上声明的展示种类解析好的展示：命令与工作目录逐字取自参数，改文件的是路径与两侧按行求出的差异（共有的行作上下文，调用没结束时没有行号）；没声明的不给，历史里同样解析', async () => {
     const { app, server, sm, archive, openTurn } = await setup();
     await app.plugin(sessionSettingsPlugin, {});
     await app.plugin(toolsPlugin, {});
@@ -1080,6 +1085,11 @@ describe('条目', () => {
     await t.toolStart('c2', 'exec', { command: 'pwd' });
     await t.toolStart('c3', 'file_edit', { path: 'workspace:/a.md', oldText: '旧', newText: '新' });
     await t.toolStart('c4', 'file_write', { path: 'workspace:/b.md', content: '全文' });
+    await t.toolStart('c7', 'file_edit', { path: 'workspace:/a.md', oldText: '前\n旧\n后', newText: '前\n新\n后' });
+    await t.toolStart('c8', 'file_append', { path: 'workspace:/c.md', content: '一\n二' });
+    // 空串的一侧没有行：删掉一段的编辑只有删的行，写入空文件没有块
+    await t.toolStart('c9', 'file_edit', { path: 'workspace:/a.md', oldText: '旧', newText: '' });
+    await t.toolStart('c10', 'file_write', { path: 'workspace:/d.md', content: '' });
     await t.toolStart('c5', 'probe', { command: 'ls' });
     // 声明的必填字段（命令、路径）不是字符串：解析不出，走通用卡
     await t.toolStart('c6', 'exec', { command: ['ls'] });
@@ -1087,8 +1097,26 @@ describe('条目', () => {
     expect(c.timeline(s.id, sub).flatMap(i => (i.kind === 'tool-call' ? [[i.itemId, i.display]] : []))).toEqual([
       ['c1', { kind: 'command', command: 'ls -a', cwd: 'workspace:/' }],
       ['c2', { kind: 'command', command: 'pwd' }],
-      ['c3', { kind: 'file-change', path: 'workspace:/a.md', removed: '旧', added: '新' }],
-      ['c4', { kind: 'file-change', path: 'workspace:/b.md', added: '全文' }],
+      [
+        'c3',
+        {
+          kind: 'file-change',
+          path: 'workspace:/a.md',
+          hunks: [{ lines: [removed('旧'), added('新')] }],
+        },
+      ],
+      ['c4', { kind: 'file-change', path: 'workspace:/b.md', hunks: [{ lines: [added('全文')] }] }],
+      [
+        'c7',
+        {
+          kind: 'file-change',
+          path: 'workspace:/a.md',
+          hunks: [{ lines: [context('前'), removed('旧'), added('新'), context('后')] }],
+        },
+      ],
+      ['c8', { kind: 'file-change', path: 'workspace:/c.md', hunks: [{ lines: [added('一'), added('二')] }] }],
+      ['c9', { kind: 'file-change', path: 'workspace:/a.md', hunks: [{ lines: [removed('旧')] }] }],
+      ['c10', { kind: 'file-change', path: 'workspace:/d.md', hunks: [] }],
       ['c5', undefined],
       ['c6', undefined],
     ]);
@@ -1104,6 +1132,122 @@ describe('条目', () => {
     });
     const history = await c.call('session/history', { sessionId: s.id });
     expect(history.items.find(i => i.itemId === 'h1')).toMatchObject({ display: { kind: 'command', command: 'pwd' } });
+  });
+
+  it('改文件的差异：结束了的调用按声明从结果里取起始行（键可以是 a.b），两侧都从这一行编号；结果里取不到的、没声明的没有行号', async () => {
+    const { app, server, sm, archive } = await setup();
+    await app.plugin(sessionSettingsPlugin, {});
+    await app.plugin(toolsPlugin, {});
+    declareToolSystemDisplays(app.bind({ tools }).tools.use);
+    const s = await sm.createSession({ name: 'S' });
+    const c = client(server());
+    await c.init();
+    const edit = { path: 'workspace:/a.md', oldText: '前\n旧', newText: '前\n新' };
+    const calls: Array<[string, string, Record<string, unknown>, string]> = [
+      ['h1', 'file_edit', edit, '{"path":"/a.md","editedLines":{"start":7,"count":2}}'],
+      ['h2', 'file_edit', edit, '{"error":"在文件中未找到 oldText"}'],
+      ['h3', 'file_write', { path: 'workspace:/b.md', content: '一\n二' }, '{"writtenLines":{"start":1,"count":2}}'],
+      ['h4', 'file_append', { path: 'workspace:/c.md', content: '三' }, '{"path":"/c.md","size":3}'],
+      ['h5', 'file_edit', edit, '{"editedLines":null}'],
+    ];
+    await archive.saveMessage(s.id, {
+      role: 'assistant',
+      content: '好',
+      timestamp: 9,
+      segments: [
+        ...calls.map(([callId, name, args, result]) => ({ type: 'tool_call' as const, name, args, result, callId })),
+        { type: 'text', content: '好' },
+      ],
+    });
+    const history = await c.call('session/history', { sessionId: s.id });
+    const hunks = (itemId: string) => {
+      const item = history.items.find(i => i.itemId === itemId);
+      return item?.kind === 'tool-call' && item.display?.kind === 'file-change' ? item.display.hunks : undefined;
+    };
+    const editLines = [context('前'), removed('旧'), added('新')];
+    expect(hunks('h1')).toEqual([{ oldStart: 7, newStart: 7, lines: editLines }]);
+    expect(hunks('h2')).toEqual([{ lines: editLines }]);
+    expect(hunks('h3')).toEqual([{ oldStart: 1, newStart: 1, lines: [added('一'), added('二')] }]);
+    expect(hunks('h4')).toEqual([{ lines: [added('三')] }]);
+    expect(hunks('h5')).toEqual([{ lines: editLines }]);
+  });
+
+  it('改文件的差异：实时的工具卡在调用结束时换成按结果算的展示，带上起始行；行号不进结果的元数据', async () => {
+    const { app, server, sm, openTurn } = await setup();
+    await app.plugin(sessionSettingsPlugin, {});
+    await app.plugin(toolsPlugin, {});
+    declareToolSystemDisplays(app.bind({ tools }).tools.use);
+    const s = await sm.createSession({ name: 'S' });
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(s.id);
+    const edit = { path: 'workspace:/a.md', oldText: '前\n旧', newText: '前\n新' };
+    const t = openTurn(s.id);
+    await t.toolStart('c1', 'file_edit', edit);
+    const recorded = await t.toolReturns('c1', 'file_edit', '{"editedLines":{"start":7,"count":2}}', edit);
+    await t.toolStart('c2', 'file_edit', edit);
+    await t.toolReturns('c2', 'file_edit', '{"error":"在文件中未找到 oldText"}', edit);
+    await t.finish('silent');
+    expect(recorded).toEqual({});
+    const hunks = (itemId: string) => {
+      const item = c.timeline(s.id, sub).find(i => i.itemId === itemId);
+      return item?.kind === 'tool-call' && item.display?.kind === 'file-change' ? item.display.hunks : undefined;
+    };
+    const editLines = [context('前'), removed('旧'), added('新')];
+    expect(hunks('c1')).toEqual([{ oldStart: 7, newStart: 7, lines: editLines }]);
+    expect(hunks('c2')).toEqual([{ lines: editLines }]);
+  });
+
+  it('调用途中工具撤了登记、结束时解析不出展示的，工具卡留着开始时的展示', async () => {
+    const { app, server, sm, openTurn } = await setup();
+    await app.plugin(sessionSettingsPlugin, {});
+    await app.plugin(toolsPlugin, {});
+    const unregister = app.bind({ tools }).tools.use.register({
+      definition: {
+        type: 'function',
+        function: { name: 'zz_edit', description: 'zz', parameters: { type: 'object', properties: {} } },
+      },
+      handler: async () => '',
+      display: { kind: 'file-change', fields: { path: 'path', added: 'text' } },
+    });
+    const s = await sm.createSession({ name: 'S' });
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(s.id);
+    const args = { path: 'workspace:/a.md', text: '新' };
+    const t = openTurn(s.id);
+    await t.toolStart('c1', 'zz_edit', args);
+    unregister();
+    await t.toolReturns('c1', 'zz_edit', '{}', args);
+    await t.finish('silent');
+    const item = c.timeline(s.id, sub).find(i => i.itemId === 'c1');
+    expect(item?.kind === 'tool-call' && item.display).toEqual({
+      kind: 'file-change',
+      path: 'workspace:/a.md',
+      hunks: [{ lines: [added('新')] }],
+    });
+  });
+
+  it('改文件的差异：增删的行数超过上限时不再求差异，整段删、整段加，仍与参数逐字一致', async () => {
+    const { app, server, sm, openTurn } = await setup();
+    await app.plugin(sessionSettingsPlugin, {});
+    await app.plugin(toolsPlugin, {});
+    declareToolSystemDisplays(app.bind({ tools }).tools.use);
+    const s = await sm.createSession({ name: 'S' });
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(s.id);
+    const t = openTurn(s.id);
+    const side = (mark: string) => ['同', ...Array.from({ length: 600 }, (_, i) => `${mark}${i}`)];
+    await t.toolStart('c1', 'file_edit', {
+      path: 'workspace:/a.md',
+      oldText: side('旧').join('\n'),
+      newText: side('新').join('\n'),
+    });
+    await t.finish('silent');
+    const item = c.timeline(s.id, sub).find(i => i.itemId === 'c1');
+    const lines = item?.kind === 'tool-call' && item.display?.kind === 'file-change' ? item.display.hunks[0].lines : [];
+    expect(lines).toEqual([...side('旧').map(removed), ...side('新').map(added)]);
   });
 
   it('模型生成参数期间工具卡已出现：只有工具名，状态 generating；开始执行时同一张卡转为 running；生成了却没执行的在回合结束时以失败收尾，标 notExecuted、没有结果', async () => {

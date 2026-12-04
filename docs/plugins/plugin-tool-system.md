@@ -80,7 +80,7 @@ export default definePlugin({
 
 ## shell 工具：exec 的停止与转后台
 
-shell 工具只有 `exec`。`exec` 声明命令类展示（命令在 `command`，工作目录在 `cwd`，退出码在结果的 `exitCode`，不为 0 时工具卡记为失败、写明退出码），`file_edit`、`file_write`、`file_append` 声明改文件类展示（路径在 `path`；`file_edit` 删的一侧是 `oldText`、加的一侧是 `newText`，另两个只有加的一侧 `content`），会话的工具卡与审批卡据此显示命令或 diff，见 [api-tools](../api/api-tools.md#展示种类)。
+shell 工具只有 `exec`。`exec` 声明命令类展示（命令在 `command`，工作目录在 `cwd`，退出码在结果的 `exitCode`，不为 0 时工具卡记为失败、写明退出码），`file_edit`、`file_write`、`file_append` 声明改文件类展示（路径在 `path`；`file_edit` 删的一侧是 `oldText`、加的一侧是 `newText`，另两个只有加的一侧 `content`；起始行在结果的 `editedLines.start`、`writtenLines.start`，`file_write` 的结果写明写进的行 `writtenLines: { start: 1, count }`，行数的算法同 `file_edit` 的 `editedLines`，`file_append` 不写），会话的工具卡与审批卡据此显示命令或差异，见 [api-tools](../api/api-tools.md#展示种类)。
 
 `exec` 声明可转后台（`background`，让出时限用执行器的默认 30 秒），等多久交给 [plugin-tools](plugin-tools.md) 的执行器：在前台等满让出时限还没结束，执行器把这次调用登记成后台任务、先回给模型，命令照常运行，正常结束时向发起它的会话发结束通知；模型可以用执行器补的 `waitSeconds` 改前台等多久，用 `runInBackground` 立即转后台。查看输出、等待与停止用执行器的后台任务工具（`background_list`、`background_output`、`background_wait`、`background_stop`）。参数里没有超时，没有「到时就杀」；不在对话回合里的调用（编排的工具节点、mcp-server）到让出时限还没结束，由执行器中止并回报已有输出。
 

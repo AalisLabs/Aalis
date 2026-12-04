@@ -26,7 +26,7 @@ import { asText, isTextRef, type TextRef } from '@aalis/schema-i18n';
 import { z } from 'zod';
 
 /** 协议版本（0.x 三段，见文件头）：握手时比的部分不同即断开。0.20 那一代报两段的 1.0 */
-export const SESSION_PROTOCOL_VERSION = '0.4.1';
+export const SESSION_PROTOCOL_VERSION = '0.5.0';
 
 /** 给人看的文字：服务端交出字符串或文字对象，发出前按全局层的语言渲染成字符串 */
 const TextSchema = z.union([z.string(), z.custom<TextRef>(isTextRef)]);
@@ -502,9 +502,22 @@ export const ApprovalSettlementSchema = z.object({
 });
 
 /**
+ * 统一差异的一块：lines 依次是两侧共有的上下文行、删的行与加的行，一行的文字不含 `\n`；oldStart、newStart 是这一块在改前、
+ * 改后两侧的起始行号（从 1 起），知道才有
+ */
+export const DiffHunkSchema = z.object({
+  oldStart: z.number().int().optional(),
+  newStart: z.number().int().optional(),
+  lines: z.array(z.object({ op: z.enum(['context', 'removed', 'added']), text: z.string() })),
+});
+export type DiffHunk = z.infer<typeof DiffHunkSchema>;
+
+/**
  * 工具卡的展示：会话服务按工具定义上声明的展示种类，从参数里逐字取出各字段的值。种类是宿主维护的封闭集合，
  * 以后按加法加：command 是命令与工作目录，以及结果里的退出码（工具声明了取自结果的哪个键、调用已结束且取得到时才有），
- * file-change 是路径与删、加两侧的文本
+ * file-change 是路径与删、加两侧按行求出的差异：两侧共有的行作上下文，整段一块（两侧都没有行时没有块）；工具声明了起始行
+ * 取自结果的哪个键、调用已结束且取得到时，两侧都从这一行编号。差异无损：上下文行与删的行依次用 `\n` 接起来是删的一侧，
+ * 上下文行与加的行接起来是加的一侧
  */
 export const ToolDisplaySchema = z.discriminatedUnion('kind', [
   z.object({
@@ -516,8 +529,7 @@ export const ToolDisplaySchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('file-change'),
     path: z.string(),
-    removed: z.string().optional(),
-    added: z.string().optional(),
+    hunks: z.array(DiffHunkSchema),
   }),
 ]);
 

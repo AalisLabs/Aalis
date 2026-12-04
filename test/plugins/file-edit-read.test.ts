@@ -18,6 +18,7 @@ import { localDeps } from '../fixtures/local-deps.js';
 //    行号会指到前面那处。
 // 4. file_read 的 maxReadSize 闸在读取前且不看 startLine/endLine：错误提示让模型
 //    「用 startLine/endLine 读部分内容」，模型照做后撞上同一个闸——死胡同。
+// 5. file_write 的结果同 file_edit 写明写进的行（writtenLines），工具卡据此给差异编行号。
 // ════════════════════════════════════════════════════════════
 
 /** 内存里的本机文件视图：只实现 file_* 用到的几个方法，键是绝对路径（场所的主目录是 /zz，用例给相对路径） */
@@ -117,6 +118,16 @@ describe('file_edit：行尾与行号', () => {
     const { call } = setup(files);
     const r = await call('file_edit', { path: 'dup.ts', oldText: 'MARK', newText: 'foo' });
     expect(r.editedLines).toEqual({ start: 4, count: 1 });
+  });
+});
+
+describe('file_write：结果写明写进的行', () => {
+  it('整份内容从第 1 行起，行数按换行数（同 editedLines）', async () => {
+    const files: Record<string, string> = {};
+    const { call } = setup(files);
+    const r = await call('file_write', { path: 'w.txt', content: 'a\r\nb\nc' });
+    expect(r).toMatchObject({ path: '/zz/w.txt', writtenLines: { start: 1, count: 3 } });
+    expect(files['/zz/w.txt']).toBe('a\r\nb\nc');
   });
 });
 

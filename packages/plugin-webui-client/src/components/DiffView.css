@@ -1,0 +1,32 @@
+/* 统一差异：行号栏（有时才有）、增删标记与这一行各占一列、逐行对齐；长行在最后一列里折行 */
+.diff-view {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.diff-view[data-numbered] {
+  grid-template-columns: auto auto auto minmax(0, 1fr);
+}
+
+.diff-line {
+  display: contents;
+}
+
+.diff-number {
+  padding-inline-end: var(--space-2);
+  text-align: end;
+  color: var(--color-text-3);
+}
+
+.diff-line[data-op="removed"] {
+  color: var(--color-danger-text);
+}
+
+.diff-line[data-op="added"] {
+  color: var(--color-success-text);
+}

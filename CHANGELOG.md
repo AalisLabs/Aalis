@@ -932,6 +932,16 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-webui-client：设置的「外观」里加「界面大小」：标准、大、特大三档，改根字号，字、图标与控件一起放大；存在本浏览器的 `aalis.appearance`（新字段 `size`），首帧就按它画。
 - @aalis/plugin-session-settings、@aalis/plugin-agent：输入框旁的快捷切换（`composer`）一个会话最多三项，原先两项，多出的照旧按先后退到 `common`；契约里写的上限（api-session-protocol 的 `SettingRowSchema` 注释、api-session-settings 的 `prominence` 说明）随之改成三项。对话代理的「深度思考」改成 `composer`、排在「模型」后面（「模型」带上 `order: 10`），原先只在会话的「设置」里；装了触及时它的档位照旧在输入框旁。
 
+### 工具卡与审批卡上的统一差异
+
+- @aalis/api-session-protocol（破坏性）：协议号由 `0.4.1` 升到 `0.5.0`，`0.4` 的客户端握手会被拒（握手比前两段）。工具卡的展示 `ToolDisplay` 的 `file-change` 去掉 `removed`、`added`，改成 `hunks: DiffHunk[]`：删、加两侧按行求出的差异，两侧共有的行作上下文；新增 `DiffHunkSchema` 与类型 `DiffHunk`（`oldStart?`、`newStart?` 与 `lines`，每行的 `op` 是 `context`、`removed` 或 `added`）。
+- @aalis/plugin-webui-client：实现的协议号随之升到 `0.5.0`。
+- @aalis/api-tools：`ToolDisplay` 的 `file-change` 加可选的 `result: { line }`，写明改动的起始行取自结果的哪个键；`result` 里的键与 `integerIn` 的 `key` 可以写 `a.b` 取嵌套的键。
+- @aalis/plugin-tool-system：`file_edit` 声明起始行在结果的 `editedLines.start`；`file_write` 的结果多一项 `writtenLines: { start: 1, count }`（行数的算法同 `file_edit` 的 `editedLines`），声明起始行在 `writtenLines.start`。
+- @aalis/plugin-session-server：改文件的差异由会话服务用新增的依赖 `diff`（jsdiff）按行求出，两侧共有的行作上下文；原先删的一侧整段写成删、加的一侧整段写成加。增删的行数超过 1000 时不求差异，整段删、整段加。调用结束后在结果里取得到起始行时两侧都从这一行编号，实时的工具卡与历史里的一样。审批卡的 `facts.diff.patch` 改成同一份差异的统一差异的行（两侧共有的行以空格开头，没有行号），聊天审批照旧原样发。
+- @aalis/api-approval：`facts.diff.patch` 的说明改成统一差异的行，形状不变。
+- @aalis/plugin-webui-client：工具卡与审批卡的差异由新组件 `DiffView` 画：一行一个增删标记，块带起始行号时左边是两侧的行号栏。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

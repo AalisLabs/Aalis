@@ -98,7 +98,6 @@
 }
 
 .tool-output,
-.tool-diff,
 .approval-command,
 .approval-params {
   margin: 0;
@@ -110,22 +109,10 @@
 
 /* 工具卡的细节限高、在框内滚动；审批卡上的事实完整列出，不限高 */
 .tool-details > .tool-output,
-.tool-details > .tool-diff {
+.tool-details > .diff-view {
   max-height: 20rem;
   overflow: auto;
   scrollbar-gutter: stable;
-}
-
-.tool-diff > span {
-  display: block;
-}
-
-.tool-diff > [data-change="removed"] {
-  color: var(--color-danger-text);
-}
-
-.tool-diff > [data-change="added"] {
-  color: var(--color-success-text);
 }
 
 /* 审批卡：等你决定的东西，不用卡片样式的例外（另一处是指令的回复） */

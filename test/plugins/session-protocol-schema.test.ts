@@ -555,9 +555,46 @@ const items: SessionItem[] = [
     name: 'file_edit',
     args: { path: 'workspace:/a.txt', oldText: '旧', newText: '新' },
     status: 'denied',
-    display: { kind: 'file-change', path: 'workspace:/a.txt', removed: '旧', added: '新' },
+    display: {
+      kind: 'file-change',
+      path: 'workspace:/a.txt',
+      hunks: [
+        {
+          lines: [
+            { op: 'removed', text: '旧' },
+            { op: 'added', text: '新' },
+          ],
+        },
+      ],
+    },
     approvalId: 'ap-2',
     settlement: { state: 'expired', source: 'absent', at: 6 },
+  },
+  // 改文件的调用结束后：差异带两侧的起始行号
+  {
+    kind: 'tool-call',
+    itemId: 'c6',
+    turnId: 't1',
+    at: 4,
+    name: 'file_edit',
+    args: { path: 'workspace:/a.txt', oldText: '前\n旧', newText: '前\n新' },
+    status: 'completed',
+    result: '{"editedLines":{"start":3,"count":2}}',
+    display: {
+      kind: 'file-change',
+      path: 'workspace:/a.txt',
+      hunks: [
+        {
+          oldStart: 3,
+          newStart: 3,
+          lines: [
+            { op: 'context', text: '前' },
+            { op: 'removed', text: '旧' },
+            { op: 'added', text: '新' },
+          ],
+        },
+      ],
+    },
   },
   // 模型还在生成参数：只有工具名
   { kind: 'tool-call', itemId: 'c3', turnId: 't1', at: 4, name: 'exec', args: {}, status: 'generating' },
@@ -634,6 +671,33 @@ const invalidItems: unknown[] = [
     args: {},
     status: 'failed',
     display: { kind: 'command', command: 'ls', exitCode: '3' },
+  },
+  {
+    kind: 'tool-call',
+    itemId: 'c5',
+    at: 4,
+    name: 'file_edit',
+    args: {},
+    status: 'completed',
+    display: { kind: 'file-change', path: 'a', hunks: [{ lines: [{ op: 'moved', text: 'x' }] }] },
+  },
+  {
+    kind: 'tool-call',
+    itemId: 'c6',
+    at: 4,
+    name: 'file_edit',
+    args: {},
+    status: 'completed',
+    display: { kind: 'file-change', path: 'a' },
+  },
+  {
+    kind: 'tool-call',
+    itemId: 'c7',
+    at: 4,
+    name: 'file_edit',
+    args: {},
+    status: 'completed',
+    display: { kind: 'file-change', path: 'a', hunks: [{ oldStart: 1.5, lines: [] }] },
   },
   {
     kind: 'tool-call',

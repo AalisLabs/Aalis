@@ -93,10 +93,10 @@ type SandboxEscape = {
 ```ts
 type ToolDisplay =
   | { kind: 'command'; fields: { command: string; cwd?: string }; result?: { exitCode: string } }
-  | { kind: 'file-change'; fields: { path: string; removed?: string; added?: string } };
+  | { kind: 'file-change'; fields: { path: string; removed?: string; added?: string }; result?: { line: string } };
 ```
 
-`fields` 写明各项取自哪个参数（参数名）：`command` 是命令与工作目录；`file-change` 是路径，以及删、加两侧的文本，只有一侧的只写那一侧（`file_edit` 是 `{ path: 'path', removed: 'oldText', added: 'newText' }`，`file_write` 是 `{ path: 'path', added: 'content' }`）。`command` 的 `result` 写明退出码取自结果（JSON 对象）的哪个键（`exec` 是 `{ exitCode: 'exitCode' }`）：退出码不为 0 时工具卡记为失败、写明退出码；没写 `result`、结果不是 JSON 对象或那一项不是整数时不看退出码。种类是宿主维护的封闭集合，以后按加法加。
+`fields` 写明各项取自哪个参数（参数名）：`command` 是命令与工作目录；`file-change` 是路径，以及删、加两侧的文本，只有一侧的只写那一侧（`file_edit` 是 `{ path: 'path', removed: 'oldText', added: 'newText' }`，`file_write` 是 `{ path: 'path', added: 'content' }`）。`result` 写明各项取自结果（JSON 对象）的哪个键，`a.b` 取嵌套的键：`command` 的是退出码（`exec` 是 `{ exitCode: 'exitCode' }`），退出码不为 0 时工具卡记为失败、写明退出码，没写 `result`、结果不是 JSON 对象或那一项不是整数时不看退出码；`file-change` 的是改动的起始行（`file_edit` 是 `{ line: 'editedLines.start' }`，`file_write` 是 `{ line: 'writtenLines.start' }`），调用结束后差异的两侧都从这一行编号，没写 `result` 或取不到整数时不编号。种类是宿主维护的封闭集合，以后按加法加。
 
 会话服务（[plugin-session-server](../plugins/plugin-session-server.md)）经 `getAll()` 取声明，从参数里逐字取出各项、工具返回时从结果里取退出码（取在 agent 截断过长的结果之前）：工具卡带解析好的展示（会话协议 tool-call 条目的 `display`），审批卡的事实按它取命令、工作目录与 diff。没声明、种类不认识、声明的命令或路径不是字符串时，界面走通用卡，审批卡逐字列出全部参数；前端不写工具名清单。
 
@@ -228,6 +228,8 @@ function withToolGroups(bound: BoundTools, groups: string[]): BoundTools;
 function integerIn(result: string, key: string): number | undefined;
 function toolFailed(result: string, exitCode?: number): boolean;
 ```
+
+`integerIn`：结果（JSON 对象）里 `key` 那一项的整数值，`a.b` 取嵌套的键；结果不是 JSON、那一项不是整数时没有。
 
 `toolFailed`：结果是带 `error` 的 JSON 对象（工具与执行器报失败的约定），或退出码不为 0，即为失败。退出码按展示种类取：`command` 种类写明了取自结果的哪个键时，用 `integerIn(result, display.result.exitCode)` 取。执行器判后台任务的结局、记每次调用的执行日志（失败记「执行失败」与原因，成功才记「执行成功」；调用已中止的，如停掉的后台命令，记「执行中止」，与后台任务落成 `stopped` 同一口径）与会话服务判工具卡的状态共用这一份，模型、日志与界面看到同一个结局。
 

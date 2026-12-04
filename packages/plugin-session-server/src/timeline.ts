@@ -571,9 +571,11 @@ export function createTimeline(deps: TimelineDeps) {
   /**
    * agent:tool:after：这次工具结果落库时要带的元数据，历史据此还原工具卡：审批的结算（approval），房间里经它发出、
    * 平台已收下的消息（sentToRoom），回合停止时这次调用还没结束（aborted，stopped 为工具返回时回合的中止信号已触发，
-   * 工具卡同时落成 aborted），命令的退出码（exitCode，工具卡的展示同时带上），这次调用转到了后台时的任务 id
-   * （backgroundTask，工具卡同时带上 taskId）。退出码在这里取：agent 等这个钩子执行完毕才把过长的结果截断，截断后的结果
-   * 不再是 JSON。送达结果只取已经到了的：发消息的工具都等过确认，没等到的不再等
+   * 工具卡同时落成 aborted），命令的退出码（exitCode），这次调用转到了后台时的任务 id（backgroundTask，工具卡同时带上
+   * taskId）。工具卡的展示换成带结果解析的（命令的退出码、改文件的起始行）。退出码在这里取：agent 等这个钩子执行完毕才把
+   * 过长的结果截断，截断后的结果不再是 JSON。改文件的起始行不进元数据：带起始行的结果是很短的 JSON（路径、说明与行号），
+   * 到不了截断的长度，历史从落库的结果取得出同一行；真被截断的，历史里那张卡只是没有行号。送达结果只取已经到了的：发消息的
+   * 工具都等过确认，没等到的不再等
    */
   async function toolMetadata(
     turnId: string,
@@ -595,10 +597,8 @@ export function createTimeline(deps: TimelineDeps) {
       metadata.backgroundTask = taskId;
     }
     const display = deps.displayOf(item.name, item.args, result);
-    if (display?.kind === 'command' && display.exitCode !== undefined) {
-      item.display = display;
-      metadata.exitCode = display.exitCode;
-    }
+    if (display) item.display = display;
+    if (display?.kind === 'command' && display.exitCode !== undefined) metadata.exitCode = display.exitCode;
     if (item.approvalId && item.settlement) metadata.approval = { id: item.approvalId, ...item.settlement };
     const delivery = turn.room ? turn.sent.get(callId)?.delivery : undefined;
     if (delivery && (await awaitDelivery(delivery, undefined, 0).catch(() => undefined))?.ok) {

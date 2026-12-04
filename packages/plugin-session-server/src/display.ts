@@ -1,10 +1,12 @@
 // ════════════════════════════════════════════════════════════
-// 工具卡的展示：按工具定义上声明的展示种类（api-tools 的 display），从参数里逐字取出各项，调用结束后再从结果里取退出码。
+// 工具卡的展示：按工具定义上声明的展示种类（api-tools 的 display），从参数里逐字取出各项（改文件的两侧求成差异），调用结束后
+// 再从结果里取退出码与改动的起始行。
 // 实时的工具卡、历史里的工具卡与审批卡上的事实共用这一份解析。
 // ════════════════════════════════════════════════════════════
 
 import type { SessionItem } from '@aalis/api-session-protocol';
 import { integerIn, type ToolDisplay } from '@aalis/api-tools';
+import { diffHunks } from './diff.js';
 
 /** 工具卡上解析好的展示 */
 export type ResolvedDisplay = NonNullable<Extract<SessionItem, { kind: 'tool-call' }>['display']>;
@@ -15,8 +17,8 @@ export type DisplayOf = (tool: string, args: Record<string, unknown>, result?: s
 const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
 
 /**
- * 没声明、种类不认识、必填的项（命令、路径）不是字符串时没有展示；可选的项（工作目录、删与加的两侧）不是字符串的不给。
- * 命令的退出码只在声明了取自结果的哪个键、给了结果且取得到整数时给
+ * 没声明、种类不认识、必填的项（命令、路径）不是字符串时没有展示；可选的项（工作目录、删与加的两侧）不是字符串的不给，
+ * 差异里当作没有这一侧。命令的退出码、差异的起始行只在声明了取自结果的哪个键、给了结果且取得到整数时给
  */
 export function resolveDisplay(
   spec: ToolDisplay | undefined,
@@ -38,14 +40,9 @@ export function resolveDisplay(
   }
   if (spec?.kind === 'file-change') {
     const path = pick(spec.fields.path);
-    const [removed, added] = [pick(spec.fields.removed), pick(spec.fields.added)];
+    const line = spec.result && result !== undefined ? integerIn(result, spec.result.line) : undefined;
     if (path === undefined) return undefined;
-    return {
-      kind: 'file-change',
-      path,
-      ...(removed === undefined ? {} : { removed }),
-      ...(added === undefined ? {} : { added }),
-    };
+    return { kind: 'file-change', path, hunks: diffHunks(pick(spec.fields.removed), pick(spec.fields.added), line) };
   }
   return undefined;
 }

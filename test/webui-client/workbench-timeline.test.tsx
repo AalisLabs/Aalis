@@ -71,6 +71,11 @@ afterEach(() => {
 });
 
 const timeline = () => main().findByRole('region', { name: '对话' });
+/** 差异里某段文字所在的那一行：增删与各格的文字（有行号栏时先是两侧的行号，再是增删标记与这一行） */
+const diffRow = (text: HTMLElement) => {
+  const row = text.closest<HTMLElement>('[data-op]');
+  return { op: row?.dataset.op, cells: [...(row?.children ?? [])].map(cell => cell.textContent) };
+};
 
 describe('时间线', () => {
   it('条目按种类渲染：提问、回复（Markdown，下面一行写模型与这一轮的 token）、默认折叠的思考、宿主通知；头部写标题与所在场所', async () => {
@@ -148,7 +153,7 @@ describe('时间线', () => {
     expect(await log.findByTestId('chart')).toBeTruthy();
   });
 
-  it('工具卡按 display 渲染：命令与工作目录、改文件的两侧，没声明的走通用卡并逐字列出参数；失败写在行上', async () => {
+  it('工具卡按 display 渲染：命令与工作目录、改文件的差异，没声明的走通用卡并逐字列出参数；失败写在行上', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
         snapshot([
@@ -160,7 +165,18 @@ describe('时间线', () => {
           }),
           toolCall('c2', 'file_edit', {
             args: { path: 'src/a.ts', oldText: 'old line', newText: 'new line' },
-            display: { kind: 'file-change', path: 'src/a.ts', removed: 'old line', added: 'new line' },
+            display: {
+              kind: 'file-change',
+              path: 'src/a.ts',
+              hunks: [
+                {
+                  lines: [
+                    { op: 'removed', text: 'old line' },
+                    { op: 'added', text: 'new line' },
+                  ],
+                },
+              ],
+            },
           }),
           toolCall('c3', 'web_search', { args: { query: '天气', limit: 3 }, result: '晴' }),
           toolCall('c5', 'send_group_message', { sentToRoom: true, durationMs: 300 }),
@@ -180,8 +196,8 @@ describe('时间线', () => {
     expect(log.getByText('/repo')).toBeTruthy();
 
     fireEvent.click(log.getByRole('button', { name: /修改 src\/a\.ts/ }));
-    expect(log.getByText('-old line')).toBeTruthy();
-    expect(log.getByText('+new line')).toBeTruthy();
+    expect(diffRow(log.getByText('old line'))).toEqual({ op: 'removed', cells: ['-', 'old line'] });
+    expect(diffRow(log.getByText('new line'))).toEqual({ op: 'added', cells: ['+', 'new line'] });
 
     fireEvent.click(log.getByRole('button', { name: /调用 web_search/ }));
     expect(log.getByText(/"query": "天气"/)).toBeTruthy();
@@ -246,7 +262,7 @@ describe('时间线', () => {
         toolCall('c1', 'file_write', {
           status: 'running',
           args: { path: 'a.md', content: '全文' },
-          display: { kind: 'file-change', path: 'a.md', added: '全文' },
+          display: { kind: 'file-change', path: 'a.md', hunks: [{ lines: [{ op: 'added', text: '全文' }] }] },
         }),
       ),
     );
@@ -254,7 +270,7 @@ describe('时间线', () => {
     expect(running.textContent).toContain('运行中');
     expect(log.queryByText('正在生成')).toBeNull();
     fireEvent.click(running);
-    expect(log.getByText('+全文')).toBeTruthy();
+    expect(diffRow(log.getByText('全文'))).toEqual({ op: 'added', cells: ['+', '全文'] });
   });
 
   it('工具行上来自参数的文字经过清洗：看不见的字符显示出来', async () => {
@@ -267,19 +283,94 @@ describe('时间线', () => {
     expect(line.textContent).not.toContain('\u202E');
   });
 
-  it('改文件的细节：两侧经过清洗；只有新增一侧时不多出一行删除', async () => {
+  it('改文件的细节：差异里的文字经过清洗；只有加的一侧时没有删的行', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
         snapshot([
           toolCall('c1', 'file_write', {
-            display: { kind: 'file-change', path: 'a.txt', added: 'ok\u202Egnp.exe' },
+            display: {
+              kind: 'file-change',
+              path: 'a.txt',
+              hunks: [{ lines: [{ op: 'added', text: 'ok\u202Egnp.exe' }] }],
+            },
           }),
         ]),
     });
     const log = within(await timeline());
     fireEvent.click(log.getByRole('button', { name: /写入 a\.txt/ }));
-    const diff = log.getByText(/^\+ok/).parentElement as HTMLElement;
+    const diff = log.getByText(/^ok/).closest('pre') as HTMLElement;
     expect([...diff.children].map(row => row.textContent)).toEqual(['+ok⟨U+202E⟩gnp.exe']);
+  });
+
+  it('改文件的差异带起始行号时左边是两侧的行号栏：上下文两侧都编，删的只编改前一侧，加的只编改后一侧；只知道一侧的起点时只编那一侧', async () => {
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([
+          toolCall('c1', 'file_edit', {
+            display: {
+              kind: 'file-change',
+              path: 'a.ts',
+              hunks: [
+                {
+                  oldStart: 3,
+                  newStart: 3,
+                  lines: [
+                    { op: 'context', text: 'one' },
+                    { op: 'removed', text: 'two' },
+                    { op: 'added', text: 'three' },
+                    { op: 'context', text: 'four' },
+                  ],
+                },
+              ],
+            },
+          }),
+          toolCall('c2', 'file_write', {
+            display: {
+              kind: 'file-change',
+              path: 'b.ts',
+              hunks: [{ newStart: 1, lines: [{ op: 'added', text: 'five' }] }],
+            },
+          }),
+        ]),
+    });
+    const log = within(await timeline());
+    fireEvent.click(log.getByRole('button', { name: /修改 a\.ts/ }));
+    fireEvent.click(log.getByRole('button', { name: /写入 b\.ts/ }));
+    expect(diffRow(log.getByText('five'))).toEqual({ op: 'added', cells: ['', '1', '+', 'five'] });
+    expect(['one', 'two', 'three', 'four'].map(text => diffRow(log.getByText(text)))).toEqual([
+      { op: 'context', cells: ['3', '3', ' ', 'one'] },
+      { op: 'removed', cells: ['4', '', '-', 'two'] },
+      { op: 'added', cells: ['', '4', '+', 'three'] },
+      { op: 'context', cells: ['5', '5', ' ', 'four'] },
+    ]);
+  });
+
+  it('只加行、带锚点的编辑（改前那一侧只有上下文行）写「修改」，全是加的行写「写入」', async () => {
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([
+          toolCall('c1', 'file_edit', {
+            display: {
+              kind: 'file-change',
+              path: 'a.ts',
+              hunks: [
+                {
+                  lines: [
+                    { op: 'context', text: 'foo' },
+                    { op: 'added', text: 'bar' },
+                  ],
+                },
+              ],
+            },
+          }),
+          toolCall('c2', 'file_append', {
+            display: { kind: 'file-change', path: 'b.ts', hunks: [{ lines: [{ op: 'added', text: 'baz' }] }] },
+          }),
+        ]),
+    });
+    const log = within(await timeline());
+    expect(log.getByRole('button', { name: /修改 a\.ts/ })).toBeTruthy();
+    expect(log.getByRole('button', { name: /写入 b\.ts/ })).toBeTruthy();
   });
 
   it('相隔超过 10 分钟的两段之间插一行时间，挨得近的不插', async () => {
@@ -1135,7 +1226,20 @@ describe('收起、没有回复与运行指示', () => {
   const command = (itemId: string, line: string, fields: Parameters<typeof toolCall>[2] = {}) =>
     toolCall(itemId, 'exec', { display: { kind: 'command', command: line }, ...fields });
   const edit = (itemId: string, path: string) =>
-    toolCall(itemId, 'file_edit', { display: { kind: 'file-change', path, removed: 'a', added: 'b' } });
+    toolCall(itemId, 'file_edit', {
+      display: {
+        kind: 'file-change',
+        path,
+        hunks: [
+          {
+            lines: [
+              { op: 'removed', text: 'a' },
+              { op: 'added', text: 'b' },
+            ],
+          },
+        ],
+      },
+    });
 
   it('连续 3 个以上的工具调用收成一行（按展示种类计数，夹着的思考一起收），点开看每一条；2 个不收；收起的内容不在页面上；写给用户的正文不收', async () => {
     app = await renderApp('/s/s1', {

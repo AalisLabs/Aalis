@@ -154,7 +154,9 @@ export function toolLine(call: ToolCallItem, taskRunning: (taskId: string) => bo
         : t('toolRunClipped', { head: inline(head), count: omitted, tail: inline(tail) });
   } else if (display?.kind === 'file-change') {
     const path = inline(sanitizeForCard(display.path));
-    summary = display.removed === undefined ? t('toolWrite', { path }) : t('toolEdit', { path });
+    // 改前那一侧有内容（差异里有删的行或上下文行）是修改，全是加的行是写入
+    const edits = display.hunks.some(hunk => hunk.lines.some(line => line.op !== 'added'));
+    summary = edits ? t('toolEdit', { path }) : t('toolWrite', { path });
   } else summary = t('toolCall', { tool: inline(sanitizeForCard(call.name)) });
   return { summary, status: statusOf(call, taskRunning, language) };
 }

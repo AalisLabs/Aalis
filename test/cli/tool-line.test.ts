@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import type { DiffHunk } from '../../packages/api-session-protocol/src/index.js';
 import { languageOf, type ToolCallItem, toolLine } from '../../packages/cli/src/fold.js';
 import { resolveSource, resolveText } from '../../packages/schema-i18n/src/index.js';
 
 // ════════════════════════════════════════════════════════════
 // 终端聊天区工具调用的一行（@aalis/cli 的 fold.ts 的 toolLine）。前半写做了什么：声明了命令展示的写「执行 <命令第一行>」，超过
-// 60 字保留首尾、写明省略几个字；改文件的不带 removed 写「写入 <路径>」、带的写「修改 <路径>」；其余与认不出的展示种类写「调用
-// <工具名>」。来自参数与模型的文字经审批契约的清洗，换行与制表符同样写成转义：一个调用只占一行。后半按状态写，等你批准的醒目、
-// 失败的危险色；完成的写用时（一分钟以内到十分之一秒，数字按聊天区实际用的语言写），转到后台、任务还在跑的写明。按原文渲染
+// 60 字保留首尾、写明省略几个字；改文件的差异里全是加的行写「写入 <路径>」，有删的行或上下文行（改前那一侧有内容）写「修改
+// <路径>」；其余与认不出的展示种类写「调用 <工具名>」。来自参数与模型的文字经审批契约的清洗，换行与制表符同样写成转义：一个
+// 调用只占一行。后半按状态写，等你批准的醒目、失败的危险色；完成的写用时（一分钟以内到十分之一秒，数字按聊天区实际用的语言
+// 写），转到后台、任务还在跑的写明。按原文渲染
 // ════════════════════════════════════════════════════════════
 
 const call = (fields: Partial<ToolCallItem> = {}): ToolCallItem => ({
@@ -22,6 +24,8 @@ const call = (fields: Partial<ToolCallItem> = {}): ToolCallItem => ({
 const command = (line: string, fields: Partial<ToolCallItem> = {}) =>
   call({ name: 'exec', display: { kind: 'command', command: line }, ...fields });
 const settled = (state: 'approved' | 'denied') => ({ state, source: 'answer' as const, at: 0 });
+const fileChange = (path: string, lines: DiffHunk['lines'] = [{ op: 'added', text: 'x' }]) =>
+  call({ display: { kind: 'file-change', path, hunks: [{ lines }] } });
 
 /** 原文渲染的一行；running 是还在跑的后台任务 */
 function rendered(item: ToolCallItem, running: string[] = []) {
@@ -37,8 +41,23 @@ describe('终端工具调用的一行：做了什么', () => {
       command(`${'x'.repeat(30)}${'y'.repeat(40)}`),
       `执行 ${'x'.repeat(30)}…（省略 10 字）…${'y'.repeat(30)}`,
     ],
-    ['新写的文件', call({ display: { kind: 'file-change', path: 'a.txt' } }), '写入 a.txt'],
-    ['改动的文件', call({ display: { kind: 'file-change', path: 'a.txt', removed: 'x', added: 'y' } }), '修改 a.txt'],
+    ['新写的文件', fileChange('a.txt'), '写入 a.txt'],
+    [
+      '改动的文件',
+      fileChange('a.txt', [
+        { op: 'removed', text: 'x' },
+        { op: 'added', text: 'y' },
+      ]),
+      '修改 a.txt',
+    ],
+    [
+      '只加行、带锚点的编辑：改前那一侧有上下文行，是修改',
+      fileChange('a.txt', [
+        { op: 'context', text: 'foo' },
+        { op: 'added', text: 'bar' },
+      ]),
+      '修改 a.txt',
+    ],
     ['没声明展示的写工具名', call(), '调用 zz_tool'],
     [
       '认不出的展示种类按没声明的写',
@@ -46,13 +65,9 @@ describe('终端工具调用的一行：做了什么', () => {
       '调用 zz_tool',
     ],
     ['工具名里的控制符显示出来', call({ name: 'zz\x1b[31m' }), '调用 zz\\x1B[31m'],
-    ['路径里的控制符显示出来', call({ display: { kind: 'file-change', path: 'a\x1b[2J.txt' } }), '写入 a\\x1B[2J.txt'],
+    ['路径里的控制符显示出来', fileChange('a\x1b[2J.txt'), '写入 a\\x1B[2J.txt'],
     ['工具名里的换行写成转义', call({ name: 'zz\nx' }), '调用 zz\\x0Ax'],
-    [
-      '路径里的换行与制表符写成转义，不拆行',
-      call({ display: { kind: 'file-change', path: 'a.txt\nb\tc' } }),
-      '写入 a.txt\\x0Ab\\x09c',
-    ],
+    ['路径里的换行与制表符写成转义，不拆行', fileChange('a.txt\nb\tc'), '写入 a.txt\\x0Ab\\x09c'],
     ['命令第一行里的制表符写成转义', command('ls\t-la'), '执行 ls\\x09-la'],
   ] as const)('%s', (_name, item, summary) => {
     expect(rendered(item).summary).toBe(summary);

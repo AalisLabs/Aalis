@@ -131,7 +131,7 @@ describe('审批卡', () => {
     expect(plain.queryByText(/申请的项/)).toBeNull();
   });
 
-  it('改文件的审批给出路径与 diff；没声明展示的逐字列出全部参数，显示前经过清洗', async () => {
+  it('改文件的审批给出路径与差异（行首的空格、-、+ 是上下文、删、加，画成增删标记）；没声明展示的逐字列出全部参数，显示前经过清洗', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
         snapshot(
@@ -144,7 +144,7 @@ describe('审批卡', () => {
             approvals: [
               approval('ap1', {
                 tool: 'file_write',
-                facts: { diff: { path: 'src/a.ts', patch: '-old\n+new' }, params: {} },
+                facts: { diff: { path: 'src/a.ts', patch: ' keep\n-old\n+new\u202E' }, params: {} },
               }),
               approval('ap3', {
                 tool: 'web_fetch',
@@ -159,12 +159,31 @@ describe('审批卡', () => {
     const [diff, generic] = screen.getAllByRole('region', { name: '审批' }).map(node => within(node));
     expect(diff.getByText('要改动文件 · file_write')).toBeTruthy();
     expect(diff.getByText('src/a.ts')).toBeTruthy();
-    expect(diff.getByText('-old')).toBeTruthy();
-    expect(diff.getByText('+new')).toBeTruthy();
+    const rows = [...(diff.getByText('keep').closest('pre')?.children ?? [])];
+    expect(rows.map(row => [(row as HTMLElement).dataset.op, row.textContent])).toEqual([
+      ['context', ' keep'],
+      ['removed', '-old'],
+      ['added', '+new⟨U+202E⟩'],
+    ]);
     expect(generic.getByText('要调用 web_fetch')).toBeTruthy();
     const params = generic.getByText(/"depth": 2/).textContent ?? '';
     expect(params).toContain('⟨U+202E⟩');
     expect(params).not.toContain('‮');
+  });
+
+  it('改文件的审批差异为空（写入空文件）时只有路径，没有差异的行', async () => {
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([turn('t1'), toolCall('c1', 'file_write', { status: 'running', approvalId: 'ap1' })], {
+          approvals: [
+            approval('ap1', { tool: 'file_write', facts: { diff: { path: 'empty.txt', patch: '' }, params: {} } }),
+          ],
+        }),
+    });
+    await timeline();
+    const card = screen.getByRole('region', { name: '审批' });
+    expect(within(card).getByText('empty.txt')).toBeTruthy();
+    expect(card.querySelector('.diff-view')?.children).toHaveLength(0);
   });
 
   it('卡上的命令、参数与 diff 完整显示，不设行数上限、不在框内滚动：长串空白后面的半截照样在卡上', async () => {
@@ -201,7 +220,7 @@ describe('审批卡', () => {
     const [long, lines, diff, generic] = cards.map(node => within(node));
     expect(long.getByText(hidden, { normalizer: text => text })).toBeTruthy();
     expect(lines.getByText(script, { normalizer: text => text })).toBeTruthy();
-    expect(diff.getAllByText(/^\+line \d+$/)).toHaveLength(30);
+    expect(diff.getAllByText(/^line \d+$/)).toHaveLength(30);
     expect(generic.getByText(/"key19": 19/)).toBeTruthy();
     for (const card of cards) expect(card.textContent).not.toMatch(/滚动|共 \d+ 行/);
   });

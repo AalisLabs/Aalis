@@ -175,17 +175,19 @@ export interface ToolExecutionResult {
 }
 
 /**
- * 工具卡与审批卡上的展示种类，声明在工具定义上，fields 写明各项取自哪个参数（参数名）：
- * - `command`：命令与工作目录；result 写明退出码取自结果（JSON 对象）的哪个键，退出码不为 0 时工具卡记为失败、写明退出码。
+ * 工具卡与审批卡上的展示种类，声明在工具定义上，fields 写明各项取自哪个参数（参数名），result 写明各项取自结果（JSON 对象）
+ * 的哪个键（`a.b` 取嵌套的键）：
+ * - `command`：命令与工作目录；result 写明退出码，退出码不为 0 时工具卡记为失败、写明退出码。
  *   没写 result、结果不是 JSON 对象或那个键不是整数时不看退出码；
- * - `file-change`：路径，以及删、加两侧的文本（如 file_edit 的 oldText 与 newText，整份写入只有加的一侧）。
+ * - `file-change`：路径，以及删、加两侧的文本（如 file_edit 的 oldText 与 newText，整份写入只有加的一侧）；result 写明
+ *   改动的起始行，调用结束后差异的两侧都从这一行编号。没写 result、取不到整数时不编号。
  *
  * 种类是宿主维护的封闭集合，以后按加法加。会话服务按它从参数与结果里取出各项，交给界面与审批卡；没声明或种类不认识的，
  * 界面走通用卡、审批卡逐字列出全部参数。
  */
 export type ToolDisplay =
   | { kind: 'command'; fields: { command: string; cwd?: string }; result?: { exitCode: string } }
-  | { kind: 'file-change'; fields: { path: string; removed?: string; added?: string } };
+  | { kind: 'file-change'; fields: { path: string; removed?: string; added?: string }; result?: { line: string } };
 
 /**
  * 已注册的工具：函数声明 + 处理器 + 权限声明/分组元信息。
@@ -340,15 +342,17 @@ export function wrapUntrustedContent(content: string, source: string): string {
 // ===== 工具结果的结局 =====
 // 执行器（后台任务的结局）与会话服务（工具卡的状态）共用，模型与界面看到同一个结局。
 
-/** 结果（JSON 对象）里 key 那一项的整数值；结果不是 JSON、那一项不是整数时没有 */
+/** 结果（JSON 对象）里 key 那一项的整数值，`a.b` 取嵌套的键；结果不是 JSON、那一项不是整数时没有 */
 export function integerIn(result: string, key: string): number | undefined {
-  let parsed: unknown;
+  let value: unknown;
   try {
-    parsed = JSON.parse(result);
+    value = JSON.parse(result);
   } catch {
     return undefined;
   }
-  const value: unknown = typeof parsed === 'object' && parsed !== null ? Reflect.get(parsed, key) : undefined;
+  for (const part of key.split('.')) {
+    value = typeof value === 'object' && value !== null ? Reflect.get(value, part) : undefined;
+  }
   return Number.isInteger(value) ? (value as number) : undefined;
 }
 

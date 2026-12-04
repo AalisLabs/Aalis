@@ -1,10 +1,12 @@
 import { clipForCard, sanitizeForCard } from '@aalis/api-approval';
+import type { DiffHunk } from '@aalis/api-session-protocol';
 import type { TextRef } from '@aalis/schema-i18n';
 import { FilePen, LoaderCircle, SquareTerminal, Wrench } from 'lucide-react';
 import { useState } from 'react';
 import { TaskFoot, taskTone, useTaskStatusText } from '../background/Background';
 import { useBackground } from '../background/tasks';
 import { Button } from '../components/Button';
+import { DiffView } from '../components/DiffView';
 import { StatusText } from '../components/StatusText';
 import { type Approval, useSessionClient } from '../connection';
 import { clockTime, duration, speakerName } from '../format';
@@ -57,7 +59,9 @@ function summaryOf(item: ToolCallItem): string {
   }
   if (display?.kind === 'file-change') {
     const path = sanitizeForCard(display.path);
-    return display.removed === undefined ? tr('toolWrite', { path }) : tr('toolEdit', { path });
+    // 改前那一侧有内容（差异里有删的行或上下文行）是修改，全是加的行是写入
+    const edits = display.hunks.some(hunk => hunk.lines.some(line => line.op !== 'added'));
+    return edits ? tr('toolEdit', { path }) : tr('toolWrite', { path });
   }
   return tr('toolCall', { tool: sanitizeForCard(item.name) });
 }
@@ -146,14 +150,6 @@ function LineStatus({ tone, busy, status, task }: LineStatusProps) {
   );
 }
 
-/** 改动的一侧逐行加上正负号，显示前清洗；没有这一侧时没有行 */
-const side = (text: string | undefined, sign: '-' | '+') =>
-  text === undefined
-    ? []
-    : sanitizeForCard(text)
-        .split('\n')
-        .map(line => sign + line);
-
 function ToolDetails({ item }: { item: ToolCallItem }) {
   const display = displayOf(item);
   const output = item.output ?? item.result ?? (item.notExecuted ? tr('notExecuted') : undefined);
@@ -176,7 +172,7 @@ function ToolDetails({ item }: { item: ToolCallItem }) {
       {display?.kind === 'file-change' && (
         <>
           <p className="tool-path">{sanitizeForCard(display.path)}</p>
-          <Diff lines={[...side(display.removed, '-'), ...side(display.added, '+')]} />
+          <DiffView hunks={display.hunks} />
         </>
       )}
       {!display && <pre className="tool-output">{sanitizeForCard(JSON.stringify(item.args, null, 2))}</pre>}
@@ -187,19 +183,12 @@ function ToolDetails({ item }: { item: ToolCallItem }) {
   );
 }
 
-/** 改动的两侧，一行一个元素：删的以 - 开头，加的以 + 开头 */
-function Diff({ lines: rows }: { lines: string[] }) {
-  return (
-    <pre className="tool-diff">
-      {rows.map((row, index) => (
-        // 行随条目整份替换，不会重排
-        <span key={index} data-change={row.startsWith('-') ? 'removed' : 'added'}>
-          {row}
-        </span>
-      ))}
-    </pre>
-  );
-}
+/** 审批事实里的统一差异按行首（空格、-、+）拆回一块；审批在执行之前，没有行号 */
+const OPS = { ' ': 'context', '-': 'removed', '+': 'added' } as const;
+const hunksOf = (patch: string): DiffHunk[] =>
+  patch === ''
+    ? []
+    : [{ lines: patch.split('\n').map(row => ({ op: OPS[row[0] as keyof typeof OPS], text: row.slice(1) })) }];
 
 /** 卡上「要什么人批」：几级以上或只有 owner；带着来源私聊的对方的，写他也能批 */
 function whoCanApprove({ approver, holder }: Approval): string {
@@ -272,7 +261,7 @@ function ApprovalCard({ approval }: { approval: Approval }) {
       {facts.diff && (
         <>
           <p className="approval-path">{sanitizeForCard(facts.diff.path)}</p>
-          <Diff lines={sanitizeForCard(facts.diff.patch).split('\n')} />
+          <DiffView hunks={hunksOf(facts.diff.patch)} />
         </>
       )}
       {params !== undefined && (
