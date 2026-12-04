@@ -651,6 +651,9 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-user-relation：提取的窗口改成这个会话上一批之后到这一批最后一条为止的全部对话：每满 `triggerEveryNMessages` 条真人入站记一批，压缩归档过的也读；开头另带上一批末尾两条对话，标明只作上文，证据与发言人不认它们。窗口里只有真人的发言、她的可见回复与平台通知，她调工具时说的话、插件与指令发的附件不再进窗口。原先每次读最近 `readWindowSize`（默认 30）条未归档的消息（`mode` 为 `all-new` 时读 `allNewMaxMessages` 条，默认 200），相邻两次靠重叠衔接，两次之间多出窗口的部分不提取。
 - @aalis/plugin-user-relation：同一会话的提取在跑时又满了一批，跑完立刻补一次；原先这一次不提取。提取失败（模型调用出错、重试后仍不是合法 JSON）的一批记一条告警，留到下一批一起提取；攒着没提取成的多于两批时丢掉最早的一批，告警「关系图提取攒了两批以上，丢掉最早的一批 (<会话>)」。原先模型调用出错后跳过之后的 1、3、7 次触发（逐次加倍，封顶每 8 次试一次），成功一次复原，出错的那一批不补；重试后仍不合法的一批放弃。
 - @aalis/plugin-user-relation：受众只有 owner 的会话（WebUI 与终端建的会话、对端是 owner 的平台私聊）里的话不计数，也不提取进关系图；按会话管理记下的房间类别判，新增可选依赖 `authority`，判私聊的对端是不是 owner。会话管理不在时判不出，照常提取。图里已有的不删。原先所有会话都计数、提取。
+- @aalis/plugin-user-relation：注入的关系图速览里，每位主发言者的末尾多一节「同社群活跃成员」：他所在社群的人数（含他自己）与社群里 PageRank 最高的 5 位（不含他自己）；社群标签与 PageRank 是按配额清理时写进节点的，没有社群标签或社群里只有他一人时不出这一节，「仅本会话」的会话里照出；他在图里没有自己的事件与关系、只有同社群的人时，速览里只有这一节，原先这样的人不注入速览。
+- @aalis/plugin-user-profile：注入的档案里不再有「同社群活跃成员」一行，不再声明可选依赖 `user-relation`；原先关系图插件在时，有生效事实的主发言者的档案块里另写一行「同社群活跃成员（共 N 人）：…。」。
+- @aalis/plugin-user-relation、@aalis/api-user-relation（破坏性）：关系图插件不再提供服务 `user-relation`，契约包 `@aalis/api-user-relation`（描述符 `userRelation` 与只有 `getCommunityPeers` 一个方法的接口 `UserRelationService`）删掉。
 
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 

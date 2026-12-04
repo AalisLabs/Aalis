@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { contributions } from '../../packages/api-contributions/src/index.js';
+import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { userRelation } from '../../packages/api-user-relation/src/index.js';
 import { App, logger, provide } from '../../packages/core/src/index.js';
 import { assemblePromptContributions } from '../../packages/plugin-agent/src/prompt-assembly.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
-import userRelationPlugin, { type RelationService } from '../../packages/plugin-user-relation/src/index.js';
+import userRelationPlugin, { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
@@ -50,8 +50,9 @@ async function boot(sessions: readonly Record<string, unknown>[] | undefined) {
   });
   if (app.plugins.getPlugin(userRelationPlugin.name)?.state !== 'active')
     throw new Error('plugin-user-relation 未激活');
-  const host = app.bind({ contributions, logger, relation: userRelation });
-  const service = host.relation.use as RelationService;
+  const host = app.bind({ contributions, logger });
+  // 插件不对外提供服务：图直接写进它用的同一个记忆（存储不带缓存，写入即读到）
+  const service = new RelationService(new RelationStore(app.bind({ memory }).memory.use));
   await service.observePerson('onebot', 'u1', 'Alice');
   await service.observePerson('onebot', 'u2', 'Bob');
   await service.observePerson('webui', 'console', 'Owner');

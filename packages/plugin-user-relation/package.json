@@ -43,7 +43,6 @@
     "@aalis/util-json-repair": "workspace:>=0.6.0 <1.0.0",
     "@aalis/api-hooks": "workspace:>=0.3.0 <1.0.0",
     "@aalis/api-contributions": "workspace:>=0.2.0 <1.0.0",
-    "@aalis/api-user-relation": "workspace:>=0.2.0 <1.0.0",
     "@aalis/api-host-config": "workspace:>=0.3.0 <1.0.0",
     "@aalis/api-session-settings": "workspace:>=0.1.0 <1.0.0",
     "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0",
@@ -69,7 +68,6 @@
         "lifecycle",
         "logger",
         "memory",
-        "provide",
         "session-settings"
       ],
       "optional": [
@@ -84,9 +82,6 @@
         "session-manager",
         "authority",
         "i18n"
-      ],
-      "provides": [
-        "user-relation"
       ]
     }
   }

@@ -28,7 +28,6 @@ export default definePlugin({
     logger,
     tools: optional(tools),
     commands: optional(commands),
-    userRelation: optional(userRelation),
     persona: optional(persona),
     i18n: optional(i18n),
     webui: optional(webuiServer),
@@ -80,6 +79,6 @@ export default definePlugin({
 - LLM 服务契约：[api/api-llm.md](../api/api-llm.md)
 - 工具服务契约：[api/api-tools.md](../api/api-tools.md)
 - 命令服务契约：[api/api-commands.md](../api/api-commands.md)
-- 关系图（可选注入 `user-relation`）：[user-relation.md](./user-relation.md)
+- 关系图：[user-relation.md](./user-relation.md)
 - 入站消息归档（`inbound:message:archived` 事件来源）：[plugin-message-archive.md](./plugin-message-archive.md)
 - 页面契约（「用户档案」页）：[api/api-webui.md](../api/api-webui.md)

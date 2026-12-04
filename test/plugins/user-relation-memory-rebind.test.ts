@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { commands } from '../../packages/api-commands/src/index.js';
 import { type MemoryService, type MetadataOp, memory } from '../../packages/api-memory/src/index.js';
-import { userRelation } from '../../packages/api-user-relation/src/index.js';
 import { App, definePlugin, provide, services } from '../../packages/core/src/index.js';
-import userRelationPlugin, { type RelationService } from '../../packages/plugin-user-relation/src/index.js';
+import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
+import userRelationPlugin from '../../packages/plugin-user-relation/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { ref } from '../fixtures/service-ref.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -40,6 +42,20 @@ class StubMemory {
   }
 }
 
+/** 关系图里的一个人，直写进替身 */
+function seedPerson(m: StubMemory, userId: string): void {
+  m.data.set(`user-relation/person:onebot:${userId}`, {
+    id: `onebot:${userId}`,
+    platform: 'onebot',
+    userId,
+    displayName: userId,
+    firstSeenAt: 1,
+    lastSeenAt: 1,
+    lastMentionedAt: 1,
+    mentionCount: 1,
+  });
+}
+
 function memoryProvider(name: string, priority: number, instance: StubMemory) {
   return definePlugin({
     name,
@@ -57,12 +73,17 @@ afterEach(async () => {
 });
 
 describe('plugin-user-relation: memory 换胜者后读写跟随当前胜者', () => {
-  it('偏好切到另一个提供者后，新写入落到新胜者，插件不重启', async () => {
+  it('偏好切到另一个提供者后，指令的读写落到新胜者，插件不重启', async () => {
     const app = new App({ logLevel: 'error' });
     apps.push(app);
     await registerHubs(app);
     const low = new StubMemory();
     const high = new StubMemory();
+    for (const m of [low, high]) for (const userId of ['u1', 'u2']) seedPerson(m, userId);
+    const silent = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
+    const registry = new CommandRegistry(silent as never, ref(), ref());
+    registry.setExecutionGuard(async () => ({ ok: true }));
+    app.bind({ provide }).provide.use(commands, registry);
     await app.plugin(memoryProvider('mem-low', 0, low));
     await app.plugin(memoryProvider('mem-high', 10, high));
     // 会话设置是 user-relation 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
@@ -70,22 +91,32 @@ describe('plugin-user-relation: memory 换胜者后读写跟随当前胜者', ()
     await app.plugin(userRelationPlugin, { enabled: true, extractionEnabled: false });
     expect(app.plugins.getPlugin(userRelationPlugin.name)?.state).toBe('active');
 
-    const host = app.bind({ services });
-    // 契约只开放消费方用到的查询面；写入经实现类，提供的实例即插件内的 RelationService。
-    // 比的是提供的实例本身：绑定的 use 是转发到当前实例的活句柄，插件重启前后是同一个对象。
-    // 比较结果取布尔值：失败时打印实例会碰到其中缺席服务的活句柄而抛错，盖掉这条断言
-    const before = host.services.use.get(userRelation) as RelationService;
-    await before.observePerson('onebot', 'u1');
+    const cleanup = (userId: string) =>
+      registry.execute('relation.cleanup.person', {
+        args: [`onebot:${userId}`],
+        raw: `/relation cleanup person onebot:${userId}`,
+        sessionId: 'zz-session',
+        platform: 'test',
+        userId: 'zz-user',
+        actor: { platform: 'test', userId: 'zz-user' },
+        sessionType: 'private',
+      });
+    // 插件重启会重新登记指令，处理函数随之换新：同一个处理函数即没有重启
+    const handler = () => registry.get('relation.cleanup.person')?.handler;
+    const before = handler();
+    expect(before).toBeTypeOf('function');
+    await cleanup('u1');
 
+    const host = app.bind({ services });
     host.services.use.prefer(memory, 'mem-low');
     await pluginsSettled(app);
-    expect(host.services.use.get(userRelation) === before, '换胜者不应重启 user-relation').toBe(true);
+    expect(handler() === before, '换胜者不应重启 user-relation').toBe(true);
 
-    await before.observePerson('onebot', 'u2');
+    await cleanup('u2');
     const persons = (m: StubMemory) => [...m.data.keys()].filter(k => k.includes('person'));
     expect({ low: persons(low), high: persons(high) }).toEqual({
-      low: ['user-relation/person:onebot:u2'],
-      high: ['user-relation/person:onebot:u1'],
+      low: ['user-relation/person:onebot:u1'],
+      high: ['user-relation/person:onebot:u2'],
     });
   });
 });

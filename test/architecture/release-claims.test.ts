@@ -30,7 +30,6 @@ const EARLIER = [
   'api-host-logs = >=0.20.0 <1.0.0',
   'api-host-paths = >=0.20.0 <1.0.0',
   'api-plugin-source = >=0.20.0 <1.0.0',
-  'api-user-relation = >=0.20.0 <1.0.0',
   'api-vectorstore = >=0.20.0 <1.0.0',
   'schema-log = >=0.18.0 <1.0.0',
 ];

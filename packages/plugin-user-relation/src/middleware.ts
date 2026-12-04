@@ -3,13 +3,14 @@
  * - 主发言者（这一轮点名她的各条输入的发言者）各自的子图速览（按 BFS 深度/宽度展开），合在一块里
  * - 每个事件的"其他参与者"（揭示群体动态）
  * - 高频共现伙伴（基于事件桥的隐式二跳）
+ * - 同社群活跃成员（按配额清理写进节点的社群标签，按 PageRank 列前几位）
  *
  * 设计原则：
  * - 仅为 direct/immediate 触发（或没经触发判定）的输入的发言者注入（避免 idle/interval 占用 token）
  * - 与 plugin-user-profile 解耦：profile 侧重"是谁/喜好"，relation 侧重"经历过什么/与谁有关系"
  * - 深度 / 宽度由配置控制；带 visited 防环
  * - 当前会话的关系图范围（本插件的按会话字段 recallScope）限于本会话时，跳过全局热点与跨会话事件
- *   （别的会话里抽出的事件、所属跨会话话题），只留本会话的事件；人际关系与关注的事物照常注入
+ *   （别的会话里抽出的事件、所属跨会话话题），只留本会话的事件；人际关系、关注的事物与同社群活跃成员照常注入
  * - 失败不阻断 agent 流程：构建抛错由组装器记 warn，本贡献本轮缺席
  */
 
@@ -147,7 +148,7 @@ async function buildBlock(
 }
 
 /**
- * 一位主发言者的几个小节（近期事件、人际关系、关注的事物、共现伙伴）；他在关系图里什么都没有时为 undefined。labeled 为真时
+ * 一位主发言者的几个小节（近期事件、人际关系、关注的事物、共现伙伴、同社群活跃成员）；他在关系图里什么都没有时为 undefined。labeled 为真时
  * 各小节标题注明是谁的（这一轮有几个主发言者）
  */
 async function personSection(
@@ -190,7 +191,11 @@ async function personSection(
   // 自己的人-实体边
   const selfPentEdges = personEntityEdges.filter(e => e.fromPersonId === personId);
 
-  if (selfEvents.length === 0 && selfPpEdges.length === 0 && selfPentEdges.length === 0) return undefined;
+  // 同社群活跃成员（社群标签与 PageRank 由按配额清理写进节点；人不按会话收窄）
+  const community = await service.getCommunityPeers(personId, 5, graph);
+
+  if (selfEvents.length === 0 && selfPpEdges.length === 0 && selfPentEdges.length === 0 && community.peers.length === 0)
+    return undefined;
 
   /** 各小节的标题：几个主发言者时注明是谁的 */
   const who = labeled ? displayLabel(self, personId) : undefined;
@@ -323,6 +328,12 @@ async function personSection(
         lines.push(`- ${label} 共现 ${v.count} 次（如：${sampleTitles}）${sharedTxt}`);
       }
     }
+  }
+
+  // ---- 同社群活跃成员 ----
+  if (community.peers.length > 0) {
+    lines.push(heading('同社群活跃成员'));
+    lines.push(`- 共 ${community.communitySize} 人：${community.peers.map(p => p.displayName).join('、')}`);
   }
 
   return lines;

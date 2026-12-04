@@ -2,14 +2,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { type AuthorityService, thresholdRank } from '../../packages/api-authority/src/index.js';
 import { commands } from '../../packages/api-commands/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
+import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
-import { userRelation } from '../../packages/api-user-relation/src/index.js';
 import { App, definePlugin, type Logger, logger, provide } from '../../packages/core/src/index.js';
 import { assemblePromptContributions } from '../../packages/plugin-agent/src/prompt-assembly.js';
 import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
-import userRelationPlugin, { type RelationService } from '../../packages/plugin-user-relation/src/index.js';
+import userRelationPlugin, { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
@@ -34,6 +34,11 @@ const apps: App[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
+
+/** 插件不对外提供服务：图直接写进它用的同一个记忆（存储不带缓存，写入即读到） */
+function graphOf(app: App): RelationService {
+  return new RelationService(new RelationStore(app.bind({ memory }).memory.use));
+}
 
 /**
  * 装上关系图插件（只开注入），备好图，跑一次当前群里 u1 的注入，返回注入块正文；sessions 是会话设置的替身按会话 id 交的
@@ -66,8 +71,8 @@ async function inject(
   });
   if (app.plugins.getPlugin(userRelationPlugin.name)?.state !== 'active')
     throw new Error('plugin-user-relation 未激活');
-  const host = app.bind({ contributions, logger, relation: userRelation });
-  const service = host.relation.use as RelationService;
+  const host = app.bind({ contributions, logger });
+  const service = graphOf(app);
 
   await service.observePerson('onebot', 'u1', 'Alice');
   await service.observePerson('onebot', 'u2', 'Bob');
@@ -167,7 +172,7 @@ async function relationTools(sessions: Record<string, Record<string, unknown>>) 
   });
   if (app.plugins.getPlugin(userRelationPlugin.name)?.state !== 'active')
     throw new Error('plugin-user-relation 未激活');
-  const service = app.bind({ relation: userRelation }).relation.use as RelationService;
+  const service = graphOf(app);
   for (const [userId, name] of [
     ['u1', 'Alice'],
     ['u2', 'Bob'],
@@ -292,7 +297,7 @@ async function relationCommands(sessions: Record<string, Record<string, unknown>
   });
   if (app.plugins.getPlugin(userRelationPlugin.name)?.state !== 'active')
     throw new Error('plugin-user-relation 未激活');
-  const service = app.bind({ relation: userRelation }).relation.use as RelationService;
+  const service = graphOf(app);
   await service.observePerson('onebot', 'u1', 'Alice');
   await service.observePerson('onebot', 'u2', 'Bob');
   await service.observePerson('onebot', 'u3', 'Carol');

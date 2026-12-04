@@ -5,7 +5,7 @@
 
 ## 概述
 
-用 LLM 从对话中提取人物、事件、实体及其关系，维护一张人物关系图。每个会话累计 `triggerEveryNMessages` 条入站消息后自动提取一次，受众只有 owner 的会话不提取；开启 `agentInjection` 时，把这一轮点名她的各位发言者（真人输入里 triggerType 为 direct、immediate 或没经触发判定的输入的发言者；带来源的注入不算）的子图速览合在一块里，经 `agent:prompt` 贡献点的 `turn-context` 槽注入；有几位时各小节标题注明是谁的。另提供 Agent 工具、`/relation` 指令与 WebUI 的关系图页与原始数据页（见文末），并登记清理类型 `user-relation`、参与 `memory:clear`：仅 scope 为 all 时清空整张图；会话级清理不动它，显式选了 `user-relation` 时回一行未清理，写明是跨会话数据、只在清理全部会话时清。字段与术语对照见 [关系图 · 字段含义速查](./user-relation-graph.md)。
+用 LLM 从对话中提取人物、事件、实体及其关系，维护一张人物关系图。每个会话累计 `triggerEveryNMessages` 条入站消息后自动提取一次，受众只有 owner 的会话不提取；开启 `agentInjection` 时，把这一轮点名她的各位发言者（真人输入里 triggerType 为 direct、immediate 或没经触发判定的输入的发言者；带来源的注入不算）的子图速览合在一块里，经 `agent:prompt` 贡献点的 `turn-context` 槽注入；有几位时各小节标题注明是谁的。每位的速览末尾有「同社群活跃成员」一节：他所在社群的人数（含他自己）与社群里 PageRank 最高的 5 位（不含他自己）；社群标签与 PageRank 是按配额清理时写进节点的，没有社群标签或社群里只有他一人时不出这一节；他在图里没有自己的事件与关系、只有同社群的人时，速览里只有这一节。另提供 Agent 工具、`/relation` 指令与 WebUI 的关系图页与原始数据页（见文末），并登记清理类型 `user-relation`、参与 `memory:clear`：仅 scope 为 all 时清空整张图；会话级清理不动它，显式选了 `user-relation` 时回一行未清理，写明是跨会话数据、只在清理全部会话时清。字段与术语对照见 [关系图 · 字段含义速查](./user-relation-graph.md)。
 
 ## 插件声明
 
@@ -22,7 +22,6 @@ export default definePlugin({
     events,
     hooks,
     contributions,
-    provide,
     llm: optional(llm),
     persona: optional(persona),
     platform: optional(platform),
@@ -54,7 +53,7 @@ export default definePlugin({
 
 `/relation` 的长任务（consolidate、rewrite-weights、event-duplicates、compress、maintain）开始执行时先往当前会话推一句「正在……，请稍候」的回执，只推给有平台适配器认领的会话，定时任务发进群里的也照推；没有认领者的会话（如编排的内部会话）不推。
 
-「关系图范围」`recallScope`（`session` 仅本会话 / `all` 全部，默认 `all`）可按会话设（[api-session-settings](../api/api-session-settings.md)，只有 owner 能改），开着注入（`agentInjection`）、工具（`toolsEnabled`）或 `/relation` 指令（`commandsEnabled`）时才登记，三者都关着时会话设置里不列它。不是 `all` 的（含填错的）一律按仅本会话：注入只留本会话的内容：近期事件只列 `sessionScope` 等于当前会话的事件（全局事件与别的会话的事件都不列，共现伙伴随之收窄），不出「所属跨会话话题」行，也不出「最近热点（全局）」整节；人际关系与关注的事物照常注入。带会话作用域参数 `session_scope` 的六个工具（`user_relation_expand_node`、`user_relation_search_events`、`user_relation_timeline`、`user_relation_recommend_persons`、`user_relation_gossip`、`user_relation_community_overview`）的会话作用域只能是本会话，`user_relation_expand_node` 与 `user_relation_recommend_persons` 随之在去掉别的会话事件的图上展开（只经别的会话的事件才连上的人不在子图与候选里），推荐的分数、共同邻居与解释路径也在这张图上算；没有这个参数的工具同样只取本会话的事件：`user_relation_resolve_node` 不列别的会话的事件，`user_relation_find_path`、`user_relation_score`、`user_relation_shared`、`user_relation_list_edges` 在去掉别的会话的事件（连同连着它们的边）的图上算，路径、分数、共同邻居与边都不经过它们。按节点 id 取单个节点的工具（如 `user_relation_node_score`）给了别的会话的事件 id 时照样取到它。公开指令 `/relation show` 与 `/relation orphans` 与读工具同一判据，只列本会话的事件：`show person` 不列别的会话的事件与连着它们的边，`show event` 给了别的会话的事件 id 回未找到；`orphans` 仍按全图判孤立，事件一节只列本会话的；人、人际关系与实体照常。需 owner 授予的 `/relation event-duplicates` 取自全图，不按范围收窄。范围每轮现读。会话设置是必需依赖，不在时本插件停下：只取插件配置里的值会绕过某个会话设的仅本会话。
+「关系图范围」`recallScope`（`session` 仅本会话 / `all` 全部，默认 `all`）可按会话设（[api-session-settings](../api/api-session-settings.md)，只有 owner 能改），开着注入（`agentInjection`）、工具（`toolsEnabled`）或 `/relation` 指令（`commandsEnabled`）时才登记，三者都关着时会话设置里不列它。不是 `all` 的（含填错的）一律按仅本会话：注入只留本会话的内容：近期事件只列 `sessionScope` 等于当前会话的事件（全局事件与别的会话的事件都不列，共现伙伴随之收窄），不出「所属跨会话话题」行，也不出「最近热点（全局）」整节；人际关系、关注的事物与同社群活跃成员照常注入。带会话作用域参数 `session_scope` 的六个工具（`user_relation_expand_node`、`user_relation_search_events`、`user_relation_timeline`、`user_relation_recommend_persons`、`user_relation_gossip`、`user_relation_community_overview`）的会话作用域只能是本会话，`user_relation_expand_node` 与 `user_relation_recommend_persons` 随之在去掉别的会话事件的图上展开（只经别的会话的事件才连上的人不在子图与候选里），推荐的分数、共同邻居与解释路径也在这张图上算；没有这个参数的工具同样只取本会话的事件：`user_relation_resolve_node` 不列别的会话的事件，`user_relation_find_path`、`user_relation_score`、`user_relation_shared`、`user_relation_list_edges` 在去掉别的会话的事件（连同连着它们的边）的图上算，路径、分数、共同邻居与边都不经过它们。按节点 id 取单个节点的工具（如 `user_relation_node_score`）给了别的会话的事件 id 时照样取到它。公开指令 `/relation show` 与 `/relation orphans` 与读工具同一判据，只列本会话的事件：`show person` 不列别的会话的事件与连着它们的边，`show event` 给了别的会话的事件 id 回未找到；`orphans` 仍按全图判孤立，事件一节只列本会话的；人、人际关系与实体照常。需 owner 授予的 `/relation event-duplicates` 取自全图，不按范围收窄。范围每轮现读。会话设置是必需依赖，不在时本插件停下：只取插件配置里的值会绕过某个会话设的仅本会话。
 
 ## 存储结构
 

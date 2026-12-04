@@ -253,3 +253,68 @@ describe('plugin-user-relation: middleware', () => {
     expect(content).toContain('文明6');
   });
 });
+
+describe('plugin-user-relation: middleware 的同社群一节', () => {
+  /**
+   * 七个人同一个社群（u1 到 u7，PageRank 依次是 0.1 到 0.7），另有独占一个社群的 u8；u1 与 u2 是朋友，别的人没有边。
+   * 社群标签与 PageRank 由按配额清理写进节点，这里直写存储
+   */
+  async function seedCommunity() {
+    const { host, service } = await setup();
+    const store = new RelationStore(host.memory.use);
+    for (let i = 1; i <= 8; i++) {
+      await store.upsertPerson({
+        id: `onebot:u${i}`,
+        platform: 'onebot',
+        userId: `u${i}`,
+        displayName: `<成员${i}>`,
+        firstSeenAt: 1,
+        lastSeenAt: 1,
+        lastMentionedAt: 1,
+        mentionCount: 1,
+        lastPageRank: i / 10,
+        communityId: i === 8 ? 'c1' : 'c0',
+      });
+    }
+    await service.addPersonPersonEdge({ fromPersonId: 'onebot:u1', toPersonId: 'onebot:u2', relationType: 'friend' });
+    return { host, service };
+  }
+
+  it('主发言者有社群标签：写明社群人数（含他自己），按 PageRank 列前 5 位，不含他自己与别的社群的人', async () => {
+    const { host, service } = await seedCommunity();
+    const messages = await runMiddleware(host, service, { inputs: [said('u1', 'direct')] });
+    const injected = messages.find(m => String(m.metadata?.injector ?? '').endsWith('/user-relation'));
+    const content = typeof injected?.content === 'string' ? injected.content : '';
+    expect(content).toMatch(/## 同社群活跃成员\n- 共 7 人：<成员7>、<成员6>、<成员5>、<成员4>、<成员3>$/m);
+    expect(content).not.toContain('<成员8>');
+  });
+
+  it('社群里只有他自己：不出同社群一节，别的小节照出', async () => {
+    const { host, service } = await seedCommunity();
+    await service.addPersonPersonEdge({ fromPersonId: 'onebot:u8', toPersonId: 'onebot:u7', relationType: 'friend' });
+    const messages = await runMiddleware(host, service, { inputs: [said('u8', 'direct')] });
+    const content = messages.map(m => String(m.content)).join('\n');
+    expect(content).toContain('## 与其他人的关系');
+    expect(content).not.toContain('同社群活跃成员');
+  });
+
+  it('关系图里只有社群标签、没有自己的事件与关系：只出同社群一节', async () => {
+    const { host, service } = await seedCommunity();
+    const messages = await runMiddleware(host, service, { inputs: [said('u3', 'direct')] });
+    const injected = messages.find(m => String(m.metadata?.injector ?? '').endsWith('/user-relation'));
+    const content = typeof injected?.content === 'string' ? injected.content : '';
+    expect(content).toMatch(/## 同社群活跃成员\n- 共 7 人：<成员7>、<成员6>、<成员5>、<成员4>、<成员2>$/m);
+    expect(content).not.toContain('## 与其他人的关系');
+  });
+
+  it('一轮注入只读一次全图：同社群一节用这一轮已经读好的那一份', async () => {
+    const { host, service } = await seedCommunity();
+    const loadAll = vi.spyOn(RelationStore.prototype, 'loadAll');
+    try {
+      await runMiddleware(host, service, { inputs: [said('u1', 'direct')] });
+      expect(loadAll).toHaveBeenCalledTimes(1);
+    } finally {
+      loadAll.mockRestore();
+    }
+  });
+});

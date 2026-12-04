@@ -30,9 +30,8 @@ import { platform } from '@aalis/api-platform';
 import { originChatOf, roomClass, sessionManager } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
 import { tools } from '@aalis/api-tools';
-import { userRelation } from '@aalis/api-user-relation';
 import { webuiServer } from '@aalis/api-webui';
-import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
+import { type BoundOf, config, definePlugin, lifecycle, logger, optional } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { textOf } from '@aalis/schema-i18n';
 import { type EvictionConfig, registerRelationCommands } from './commands.js';
@@ -379,8 +378,6 @@ function start(caps: Caps): void {
   // 清理：等在途的整理与事件查重落定（/relation 指令、工具与抽取器调进来的都在内）
   caps.lifecycle.use.onDispose(() => service.settled(), '等在途的关系图整理');
 
-  caps.provide.use(userRelation, service);
-
   // 平台 displayName 同步：与 extractionEnabled 解耦，即便关掉写入提取，
   // 改名也应反映到已存在的 Person 节点（仅同步，不创建新节点）。
   startRenameWatcher({ events: caps.events.use, logger: caps.logger.use }, service);
@@ -593,7 +590,6 @@ const uses = {
   events,
   hooks,
   contributions,
-  provide,
   llm: optional(llm),
   /** 提取提示里机器人的称呼取人设名；缺席时用中性称呼 */
   persona: optional(persona),

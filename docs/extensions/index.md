@@ -27,7 +27,7 @@
 一方契约包各导出一条描述符，服务名即包名去掉 `api-` 前缀（`agent` / `asr` / `authority` / `checkpoint` / `code-sandbox` / `commands` /
 `contributions` / `cron-engine` / `doctor` / `embedding` / `events` / `flow-control` / `gateway` / `hooks` / `host-config` / `host-logs` / `host-paths` / `host-restart` / `host-shutdown` / `llm` / `media` /
 `memory` / `message-archive` / `package-manager` / `persona` / `platform` / `plugin-source` / `process` /
-`session-history` / `session-manager` / `session-protocol` / `storage` / `todo-list` / `tools` / `trigger` / `user-relation` / `vectorstore` / `workflow`），两个例外：
+`session-history` / `session-manager` / `session-protocol` / `storage` / `todo-list` / `tools` / `trigger` / `vectorstore` / `workflow`），两个例外：
 `@aalis/api-webui` 导出 `webui-server` 与 `webui-client` 两条；`@aalis/api-approval` 的服务名是 `approvals`。
 
 没有独立契约包、在自己 `src/index.ts` 里就地 `defineService` 的插件：

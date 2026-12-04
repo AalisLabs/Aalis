@@ -198,7 +198,6 @@ describe('每个服务名只有一处 defineService', () => {
     for (const name of ['lifecycle', 'logger', 'config', 'provide', 'services', 'plugins']) {
       expect(byName.has(name), `core 的 ${name} 应被识别`).toBe(true);
     }
-    expect(byName.get('user-relation')).toEqual([expect.stringMatching(/^packages\/api-user-relation\/src\//)]);
     expect(byName.get('package-manager')).toEqual([expect.stringMatching(/^packages\/api-package-manager\/src\//)]);
     expect(byName.get('session-history')).toEqual([expect.stringMatching(/^packages\/api-session-history\/src\//)]);
     // 完整描述符与登记过的只读窄面同名，写在同一个文件里

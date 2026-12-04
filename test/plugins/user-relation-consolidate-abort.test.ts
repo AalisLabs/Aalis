@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { commands } from '../../packages/api-commands/src/index.js';
 import { type EmbeddingService, embedding } from '../../packages/api-embedding/src/index.js';
-import type { ChatModelRequest, LLMModel } from '../../packages/api-llm/src/index.js';
+import { type ChatModelRequest, type ChatResponse, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { userRelation } from '../../packages/api-user-relation/src/index.js';
 import { App, definePlugin, LogHub, provide } from '../../packages/core/src/index.js';
+import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import {
   inferEntityHierarchy,
@@ -12,10 +13,7 @@ import {
   verifyAliasPair,
   verifyEventPair,
 } from '../../packages/plugin-user-relation/src/consolidate-llm.js';
-import userRelationPlugin, {
-  type RelationService,
-  RelationStore,
-} from '../../packages/plugin-user-relation/src/index.js';
+import userRelationPlugin, { RelationStore } from '../../packages/plugin-user-relation/src/index.js';
 import type { EntityNode, EventNode } from '../../packages/plugin-user-relation/src/types.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { ref } from '../fixtures/service-ref.js';
@@ -23,8 +21,8 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 
 // ════════════════════════════════════════════════════════════
 // 关系图整理（consolidate）是本插件自己发起的：别名核验、事件核验、合并后的摘要重写、层级推断、侧向父实体推断五种模型调用
-// 与实体、事件的向量化都接本插件这次激活的中止信号。停用时在飞的那一次随之停下，整理抛中止原因、停在这一步，之前做完的
-// 写入留着，不记告警。模型按系统提示认出是哪一种调用：目标那一种一直不回、只在收到的信号断开时按中止原因落定，其余照给的
+// 与实体、事件的向量化都接本插件这次激活的中止信号。停用时在飞的那一次随之停下，整理停在这一步、`/relation consolidate`
+// 回已中止，之前做完的写入留着，不记告警。模型按系统提示认出是哪一种调用：目标那一种一直不回、只在收到的信号断开时按中止原因落定，其余照给的
 // 答复回；向量化的替身同样一直不回。图数据直写存储，绕开建时去重。
 // ════════════════════════════════════════════════════════════
 
@@ -81,9 +79,9 @@ afterEach(async () => {
 });
 
 /**
- * 真插件装进 App，存储里放好给的实体与事件，接着开始执行一次带模型的整理（run）。hang 是一直不回的那一步（一种模型调用，或
- * 向量化，这时另登记向量化服务；给了 embed 时向量化按它回）；answers 是其余模型调用的答复。signals 记下一直不回的那一步每次
- * 收到的中止信号
+ * 真插件装进 App，存储里放好给的实体与事件，接着发一次 `/relation consolidate --auto-link`（run 是它的回复），整理用的模型由
+ * 配置指定。hang 是一直不回的那一步（一种模型调用，或向量化，这时另登记向量化服务；给了 embed 时向量化按它回）；answers 是
+ * 其余模型调用的答复，respond 换掉之后的答复。signals 记下一直不回的那一步每次收到的中止信号
  */
 async function boot(opts: {
   hang: Kind | 'embed';
@@ -126,32 +124,52 @@ async function boot(opts: {
       }),
     );
   }
+  let answer = async (request: ChatModelRequest): Promise<ChatResponse> => {
+    const kind = kindOf(request);
+    if (kind === opts.hang) return stall(request.signal);
+    return { content: opts.answers?.[kind] ?? '{}' };
+  };
+  const model = {
+    id: 'consolidate',
+    capabilities: ['chat'],
+    chat: (request: ChatModelRequest) => answer(request),
+  } as unknown as LLMModel;
+  const root = app.bind({ provide });
+  root.provide.use(llm, model, { entryId: 'zz/consolidate' });
+  const silent = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
+  const registry = new CommandRegistry(silent as never, ref(), ref());
+  registry.setExecutionGuard(async () => ({ ok: true }));
+  root.provide.use(commands, registry);
   await app.plugin(memoryInMemory);
   // 会话设置是 user-relation 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
   await app.plugin(sessionValuesPlugin({}));
-  await app.plugin(userRelationPlugin, { extractionEnabled: false });
-  const bound = app.bind({ memory, userRelation });
-  if (!bound.userRelation.present) throw new Error('关系图插件没有激活');
-  const store = new RelationStore(bound.memory.use);
+  await app.plugin(userRelationPlugin, {
+    extractionEnabled: false,
+    consolidationModel: { provider: 'zz', model: 'consolidate' },
+    consolidationSkipLowScorePairs: false,
+  });
+  if (app.plugins.getPlugin(userRelationPlugin.name)?.state !== 'active') throw new Error('关系图插件没有激活');
+  const store = new RelationStore(app.bind({ memory }).memory.use);
   for (const node of opts.entities ?? []) await store.upsertEntity(node);
   for (const node of opts.events ?? []) await store.upsertEvent(node);
-  const model = {
-    id: 'zz-consolidate',
-    capabilities: ['chat'],
-    chat: async (request: ChatModelRequest) => {
-      const kind = kindOf(request);
-      if (kind === opts.hang) return stall(request.signal);
-      return { content: opts.answers?.[kind] ?? '{}' };
-    },
-  } as unknown as LLMModel;
-  const service = bound.userRelation.use as unknown as RelationService;
-  const run = service.consolidate({
-    autoLink: true,
-    skipLowScorePairs: false,
-    llm: { models: ref<LLMModel>([{ instance: model, contextId: 'zz/consolidate' }]), modelRef: {} },
-  });
-  return { app, store, signals, warns, run };
+  const consolidate = () =>
+    registry.execute('relation.consolidate', {
+      args: ['--auto-link'],
+      raw: '/relation consolidate --auto-link',
+      sessionId: 'zz-session',
+      platform: 'test',
+      userId: 'zz-user',
+      actor: { platform: 'test', userId: 'zz-user' },
+      sessionType: 'private',
+    });
+  const run = consolidate();
+  const respond = (next: typeof answer) => {
+    answer = next;
+  };
+  return { app, store, signals, warns, run, consolidate, respond };
 }
+
+const ABORTED = '指令 /relation.consolidate 已中止';
 
 const SAME = '{"verdict": "same", "reason": "同一对象"}';
 const DIFFERENT = '{"verdict": "different", "reason": "不同对象"}';
@@ -181,16 +199,16 @@ describe('关系图整理随停用中止', () => {
     ['事件核验', { hang: 'event' as const, events: [event('讨论夏天炎热'), event('讨论夏天很热')] }],
     ['实体的向量化', { hang: 'embed' as const, entities: [entity('橘猫', 'thing'), entity('柯基', 'thing')] }],
     ['事件的向量化', { hang: 'embed' as const, events: [event('讨论夏天炎热')] }],
-  ])('%s途中停用：交给它的中止信号随之断开，整理抛中止原因，不告警', async (_label, opts) => {
+  ])('%s途中停用：交给它的中止信号随之断开，指令回已中止，不告警', async (_label, opts) => {
     const t = await boot(opts);
     await expect.poll(() => t.signals.length).toBeGreaterThan(0);
     await t.app.plugins.disable(userRelationPlugin.name);
     expect(t.signals.map(signal => signal?.aborted)).toEqual(t.signals.map(() => true));
-    await expect(t.run).rejects.toMatchObject({ name: 'AbortError' });
+    expect(await t.run).toBe(ABORTED);
     expect(t.warns).toEqual([]);
   });
 
-  it('合并后的摘要重写途中停用：之前做完的合并留着，摘要重写收到的信号断开，整理抛中止原因，不告警；重新启用后的下一次整理（这次没有合并）补写留下的那个实体的摘要，写成之后不再重写', async () => {
+  it('合并后的摘要重写途中停用：之前做完的合并留着，摘要重写收到的信号断开，指令回已中止，不告警；重新启用后的下一次整理（这次没有合并）补写留下的那个实体的摘要，写成之后不再重写', async () => {
     const t = await boot({
       hang: 'summary',
       answers: { alias: SAME },
@@ -199,35 +217,25 @@ describe('关系图整理随停用中止', () => {
     await expect.poll(() => t.signals.length).toBe(1);
     await t.app.plugins.disable(userRelationPlugin.name);
     expect(t.signals[0]?.aborted).toBe(true);
-    await expect(t.run).rejects.toMatchObject({ name: 'AbortError' });
+    expect(await t.run).toBe(ABORTED);
     expect((await t.store.loadAll()).entities.map(e => e.name)).toEqual(['三角洲行动']);
     expect(t.warns).toEqual([]);
 
     await t.app.plugins.enable(userRelationPlugin.name);
     const rewrites: string[] = [];
-    const model = {
-      id: 'zz-consolidate',
-      capabilities: ['chat'],
-      chat: async (request: ChatModelRequest) => {
-        const kind = kindOf(request);
-        if (kind === 'summary') rewrites.push(kind);
-        return { content: kind === 'summary' ? '一款战术射击游戏' : '{}' };
-      },
-    } as unknown as LLMModel;
-    const service = t.app.bind({ userRelation }).userRelation.use as unknown as RelationService;
-    const consolidate = () =>
-      service.consolidate({
-        autoLink: true,
-        llm: { models: ref<LLMModel>([{ instance: model, contextId: 'zz/consolidate' }]), modelRef: {} },
-      });
-    expect((await consolidate()).summariesRewritten).toBe(1);
+    t.respond(async request => {
+      const kind = kindOf(request);
+      if (kind === 'summary') rewrites.push(kind);
+      return { content: kind === 'summary' ? '一款战术射击游戏' : '{}' };
+    });
+    expect(await t.consolidate()).toContain('摘要重写 1 条');
     expect(rewrites).toEqual(['summary']);
     expect((await t.store.loadAll()).entities.map(e => e.summary)).toEqual(['一款战术射击游戏']);
-    await consolidate();
+    await t.consolidate();
     expect(rewrites, '写成之后去掉了待重写标记').toEqual(['summary']);
   });
 
-  it('事件向量预热途中停用：同批已拿到向量的那条写完 hash 与向量之后，整理才抛中止原因，之后不再有写入', async () => {
+  it('事件向量预热途中停用：同批已拿到向量的那条写完 hash 与向量之后，指令才回已中止，之后不再有写入', async () => {
     const order: string[] = [];
     const upsertVector = RelationStore.prototype.upsertVector;
     vi.spyOn(RelationStore.prototype, 'upsertVector').mockImplementation(async function (this: RelationStore, ...args) {
@@ -249,15 +257,15 @@ describe('关系图整理随停用中止', () => {
           ),
         ),
     });
-    const rejected = t.run.catch((err: unknown) => {
-      order.push('整理已拒绝');
-      return err;
+    const replied = t.run.then(reply => {
+      order.push('指令已回');
+      return reply;
     });
     await expect.poll(() => t.signals.length).toBe(2);
     await t.app.plugins.disable(userRelationPlugin.name);
-    expect(await rejected).toMatchObject({ name: 'AbortError' });
+    expect(await replied).toBe(ABORTED);
     await vi.waitFor(() => expect(order).toHaveLength(2));
-    expect(order).toEqual(['向量已写', '整理已拒绝']);
+    expect(order).toEqual(['向量已写', '指令已回']);
   });
 });
 

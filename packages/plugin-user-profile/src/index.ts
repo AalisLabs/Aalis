@@ -8,7 +8,6 @@ import { type ChatResponse, chatModelPicker, llm } from '@aalis/api-llm';
 import { clearMetadataNamespaces, type MemoryService, memory, readSince } from '@aalis/api-memory';
 import { persona } from '@aalis/api-persona';
 import { tools } from '@aalis/api-tools';
-import { userRelation } from '@aalis/api-user-relation';
 import { webuiServer } from '@aalis/api-webui';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
@@ -321,7 +320,6 @@ const uses = {
   lifecycle,
   tools: optional(tools),
   commands: optional(commands),
-  userRelation: optional(userRelation),
   /** 提取提示里机器人的称呼取人设名；缺席时用中性称呼 */
   persona: optional(persona),
   /** 事实的语言：取全局层的语言列表（读者是 owner），缺席时按中文 */
@@ -351,7 +349,6 @@ function registerUserProfile({
   lifecycle,
   tools,
   commands,
-  userRelation,
   persona,
   i18n,
   webui,
@@ -1260,30 +1257,13 @@ function registerUserProfile({
         if (profile?.facts.some(isFactActive)) {
           const body = renderProfileBlock(profile.facts, userId, false);
           const relationLine = renderRelationLine(profile);
-          // 可选：从 user-relation 服务取「同社群活跃成员」（按配置的社群发现算法所得标签 + PageRank 排序）。
-          // 服务不存在 / 节点没社群标签 / 报错都静默跳过；该字段是锦上添花，不破坏档案主体。
-          let communityLine = '';
-          try {
-            const relation = userRelation.present ? userRelation.use : undefined;
-            if (relation) {
-              const r = await relation.getCommunityPeers(userKey, 5);
-              if (r.peers.length > 0) {
-                const names = r.peers.map(p => p.displayName).join('、');
-                communityLine = `同社群活跃成员（共 ${r.communitySize} 人）：${names}。`;
-              }
-            }
-          } catch (err) {
-            logger.use.debug(`读取 community peers 失败: ${err instanceof Error ? err.message : String(err)}`);
-          }
           const block =
             `# 关于当前对话者（${userId}）的已知事实\n` +
             '以下是你跨会话长期积累的关于该用户的事实，用于让回应更自然贴合其个性。' +
             '不要主动罗列这些事实，也不要让用户觉得你在「读档案」，而是让它自然影响你的语气和话题选择。' +
             '这些事实来自零散对话的推断，未必完全准确；也不要把它们与对话历史片段拼接成新的强陈述，' +
             '若用户否认应坦然接受、不要硬撑：\n\n' +
-            (relationLine ? `${relationLine}\n` : '') +
-            (communityLine ? `${communityLine}\n` : '') +
-            (relationLine || communityLine ? '\n' : '') +
+            (relationLine ? `${relationLine}\n\n` : '') +
             body;
           blocksToInsert.push(block);
         }

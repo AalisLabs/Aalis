@@ -3,14 +3,10 @@ import { commands } from '../../packages/api-commands/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { type ChatModelRequest, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { userRelation } from '../../packages/api-user-relation/src/index.js';
 import { App, LogHub, provide } from '../../packages/core/src/index.js';
 import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
-import userRelationPlugin, {
-  type RelationService,
-  RelationStore,
-} from '../../packages/plugin-user-relation/src/index.js';
+import userRelationPlugin, { RelationStore } from '../../packages/plugin-user-relation/src/index.js';
 import type { EntityNode, EventNode, PersonNode } from '../../packages/plugin-user-relation/src/types.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -209,9 +205,12 @@ describe('关系图插件停用时等在途的提取与指令', () => {
     expect(order.at(-1)).toBe('停用落定');
   });
 
-  it('事件查重的核验途中停用：核验这时回来、写下否决缓存，停用等写完才落定，之后不再有写入', async () => {
+  it('/relation event-duplicates 的核验途中停用：核验这时回来、写下否决缓存，停用等写完才落定，之后不再有写入', async () => {
     const order: string[] = [];
-    const { app, calls, store } = await boot({ extractionEnabled: false, commandsEnabled: false });
+    const { app, calls, registry, store } = await boot({
+      extractionEnabled: false,
+      consolidationModel: { provider: 'zz', model: 'model' },
+    });
     const now = Date.now();
     for (const [i, title] of ['讨论夏天炎热', '讨论夏天很热'].entries()) {
       const node: EventNode = {
@@ -229,9 +228,14 @@ describe('关系图插件停用时等在途的提取与指令', () => {
       await store.upsertEvent(node);
     }
     const { gate, reached } = gateWrites(order);
-    const service = app.bind({ userRelation }).userRelation.use as unknown as RelationService;
-    const run = service.findEventDuplicates({
-      llm: { models: app.bind({ llm }).llm, modelRef: { provider: 'zz', model: 'model' } },
+    const reply = registry.run('relation.event-duplicates', {
+      args: [],
+      raw: '/relation event-duplicates',
+      sessionId: 'zz-session',
+      platform: 'test',
+      userId: 'zz-user',
+      actor: { platform: 'test', userId: 'zz-user' },
+      sessionType: 'private',
     });
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     const disabled = disable(app, order);
@@ -239,7 +243,7 @@ describe('关系图插件停用时等在途的提取与指令', () => {
     await new Promise(resolve => setImmediate(resolve));
     gate.resolve();
     await disabled;
-    await run;
+    await reply;
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(order).toContain('写完');
     expect(order.at(-1)).toBe('停用落定');

@@ -4829,7 +4829,7 @@ export class RelationService {
   /**
    * 同社群活跃成员（Louvain 社群标签由 evictByQuota 写入；未跑过则返回空）。
    *
-   * 用途：profile 注入 / agent 工具——「跟 X 同一个圈子的高活跃成员是谁」。
+   * 用途：关系图注入 / agent 工具——「跟 X 同一个圈子的高活跃成员是谁」。
    *
    * - personId 必须是 `<platform>:<userId>` 完整 ID；
    * - 仅返回 person 类型的同社群成员（事件/实体也有 communityId 但用户视角无意义）；
@@ -4840,13 +4840,15 @@ export class RelationService {
   async getCommunityPeers(
     personId: string,
     limit = 5,
+    /** 复用调用方已加载的全图，省掉一次 `loadAll()`（同 traverseSubgraph 的 `_snapshot`） */
+    _snapshot?: RelationGraphSnapshot,
   ): Promise<{
     personId: string;
     communityId: string | null;
     communitySize: number;
     peers: Array<{ id: string; displayName: string; pagerank: number; communityId: string }>;
   }> {
-    const snap = await this.store.loadAll();
+    const snap = _snapshot ?? (await this.store.loadAll());
     const me = snap.persons.find(p => p.id === personId);
     if (!me?.communityId) {
       return { personId, communityId: me?.communityId ?? null, communitySize: 0, peers: [] };
