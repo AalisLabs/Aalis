@@ -157,10 +157,11 @@ function runGateway({
    * 前三相位任一被 swallow 即视为"消息已被中间件处理"，不进入 dispatch。
    * 指令相位放行、会话代号没变时，判定之前先交给 agent 的 arrive（群里不带来源的话在这里记进聊天记录，记下的时间戳写在消息的
    * recordedAt 上，读聊天记录当上下文的相位据它截到这一条之前）。
-   * 同一个会话的入站过了指令相位就排进这个会话的队（指令相位里可能等意图确认，不挡后到的），交给 agent 的先后就是过了指令相位的
-   * 先后，与它们在聊天记录里的先后一致：arrive 等前一条定了位置（记进了聊天记录；没记的交给了 agent）；dispatch 相位等排在它前面的都判完
-   * （被相位挡下、处理出错、按代号放掉，或调了 agent 的 handleMessage：agent 按调用的先后交进通道）。前一条在判定相位里等识别、
-   * 等判定时，后到的照样记下、照样判，判完了也等它；它被挡下或交给 agent 之后才往下交。别的会话不等。
+   * 同一个会话的入站收录之后就排进这个会话的队，交给 agent 的先后就是排进队的先后，与它们在聊天记录里的先后一致：arrive 等前一条
+   * 定了位置（记进了聊天记录；没记的交给了 agent、在指令相位里经 preceding 处理掉，或这次入站处理结束）；dispatch 相位等排在它前面的
+   * 都判完（被相位挡下、处理出错、按代号放掉，或调了 agent 的 handleMessage：agent 按调用的先后交进通道）。前一条在判定相位里等识别、
+   * 等判定时，后到的照样记下、照样判，判完了也等它；它被挡下或交给 agent 之后才往下交。排队的指令在指令相位里经 preceding 等前面的
+   * 都处理完（判完，agent 那里这个会话也空了）再执行，它执行完、这次入站处理结束之前后到的不交给 agent。别的会话不等。
    * 房间类别为 owner-only 的会话跳过 trigger 与 flow（结构性放行），这两个相位不运行、不发 gateway:phase:done。
    * 会话管理在场时先等它收录（recordInbound）：适配器找或建的新房间等建档落定（记录落盘、建档通知与窗口的场所记录），各读取方在
    * 相位里按记下的字段取；收录交回 false 的（带着删过的 id，是删除之前的一代；建档没能落盘）放掉，不进相位、不回兜底的那句。
@@ -173,15 +174,7 @@ function runGateway({
    */
   async function processInbound(message: IncomingMessage): Promise<void> {
     message.arrival = ++arrivals;
-    // 每条消息重新取当前胜者：agent 换人后下一条消息即跟上
-    const data: InboundPhaseData = {
-      message,
-      metadata: {},
-      agent: agent.present ? agent.use : undefined,
-      chat: chatOf(message),
-    };
-
-    /** 这一条在会话队里的位子：过了指令相位才有 */
+    /** 这一条在会话队里的位子：收录之后才有 */
     let line: ReturnType<typeof enqueue> | undefined;
     try {
       if (sessionManager.present && !(await sessionManager.use.recordInbound(message))) {
@@ -198,6 +191,22 @@ function runGateway({
           `[${phase}] 会话删除之前的一代${arrivalTag(message)}，放掉、未触达 agent: session=${message.sessionId} platform=${message.platform}`,
         );
         return true;
+      };
+      line = enqueue(message.sessionId);
+      logger.use.debug(`排进会话的队${arrivalTag(message)}: session=${message.sessionId}`);
+      const { before, place, hand } = line;
+      // 每条消息重新取当前胜者：agent 换人后下一条消息即跟上
+      const data: InboundPhaseData = {
+        message,
+        metadata: {},
+        agent: agent.present ? agent.use : undefined,
+        chat: chatOf(message),
+        preceding: async () => {
+          place();
+          await before?.handed;
+          await data.agent?.idle(message.sessionId);
+          return generationOf(message.sessionId) === generation;
+        },
       };
       // 前置相位 = INBOUND_PHASE_ORDER 中除终相 DISPATCH 外的全部（单一真相：新增相位只改 gateway-api）。
       // 任一相位被 swallow 即停止后续调度。
@@ -225,23 +234,21 @@ function runGateway({
           );
           return;
         }
-        // 过了指令相位：排进会话的队，等前一条定了位置再交给 agent 记下这一条（群里的话一到就进聊天记录），记完再判要不要回。
-        // 会话删除之前的一代不记、不再往下走
+        // 过了指令相位：等前一条定了位置再交给 agent 记下这一条（群里的话一到就进聊天记录），记完再判要不要回。会话删除之前的
+        // 一代不记、不再往下走
         if (phase === INBOUND_PHASE.COMMAND) {
-          line = enqueue(message.sessionId);
-          logger.use.debug(`[${phase}] 排进会话的队${arrivalTag(message)}: session=${message.sessionId}`);
-          await line.before?.placed;
+          await before?.placed;
           if (stale(phase)) return;
           await data.agent?.arrive(data.message);
-          if (data.message.recordedAt !== undefined) line.place();
+          if (data.message.recordedAt !== undefined) place();
         }
       }
-      if (line?.before && !line.before.settled) {
+      if (before && !before.settled) {
         logger.use.debug(
           `[${INBOUND_PHASE.DISPATCH}] 判完了，等前面的话${arrivalTag(message)}: session=${message.sessionId}`,
         );
       }
-      await line?.before?.handed;
+      await before?.handed;
 
       // 终相：dispatch —— 默认动作为调用 agent
       const t0 = performance.now();
@@ -249,7 +256,7 @@ function runGateway({
         if (stale(INBOUND_PHASE.DISPATCH)) return;
         // 调了 handleMessage 就算判完（agent 按调用的先后交进通道），不等它返回：它在这条所在的一轮结束之后才返回
         const handled = data.agent?.handleMessage(data.message);
-        line?.hand();
+        hand();
         await (handled ?? replyUnavailable(data.message));
       });
       events.use.emit('gateway:phase:done', {

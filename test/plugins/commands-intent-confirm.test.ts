@@ -99,22 +99,28 @@ describe('人亲手输入的指令：向发出者本人确认意图', () => {
     expect(s.passed).toEqual([]);
   });
 
-  const notCounted: Array<[string, Partial<IncomingMessage>]> = [
-    ['同一会话里别人回 y', { sessionId: GROUP, ...OTHER, sessionType: 'group' }],
-    ['本人在另一个会话回 y', { sessionId: `onebot:10000:private:${OTHER.userId}` }],
-    ['带 source 的注入（同一个人）回 y', { source: 'workflow:wf:n1' }],
+  const notCounted: Array<[string, Partial<IncomingMessage>, boolean]> = [
+    ['同一会话里别人回 y', { sessionId: GROUP, ...OTHER, sessionType: 'group' }, true],
+    ['本人在另一个会话回 y', { sessionId: `onebot:10000:private:${OTHER.userId}` }, false],
+    ['带 source 的注入（同一个人）回 y', { source: 'workflow:wf:n1' }, true],
   ];
-  it.each(notCounted)('%s：不算应答，照常往下走；本人之后仍能确认', async (_label, reply) => {
+  it.each(
+    notCounted,
+  )('%s：不算应答，照常往下走（同一会话里的排在等确认的这条指令之后）；本人之后仍能确认', async (_label, reply, sameSession) => {
     const s = await setup();
     const origin = reply.sessionId === GROUP ? { sessionId: GROUP, sessionType: 'group' as const } : {};
     await s.say({ content: '/probe', ...origin });
     const where = origin.sessionId ?? DM;
     await vi.waitFor(() => expect(s.to(where)).toHaveLength(1));
     await s.say({ content: 'y', ...reply });
-    await vi.waitFor(() => expect(s.passed.map(m => m.content)).toEqual(['y']));
+    if (sameSession) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(s.passed, '这条指令处理完之前不往下交').toEqual([]);
+    } else await vi.waitFor(() => expect(s.passed.map(m => m.content)).toEqual(['y']));
     expect(s.runs()).toBe(0);
     await s.say({ content: 'y', ...origin });
     await vi.waitFor(() => expect(s.runs()).toBe(1));
+    await vi.waitFor(() => expect(s.passed.map(m => m.content)).toEqual(['y']));
   });
 
   it('超时不回：取消，不执行', async () => {

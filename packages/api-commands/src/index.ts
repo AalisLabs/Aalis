@@ -99,6 +99,11 @@ export interface CommandMeta {
   usage?: string;
   /** 示例：同 usage，不翻译 */
   examples?: string[];
+  /**
+   * 不排队：入站消息里的这条指令当场执行。不给即排队：等这个会话里排在它前面的消息与指令都处理完（在跑的一轮与排着的输入
+   * 开的几轮都结束）才执行，它执行完之前后到的不交给 agent。同名的几层按栈顶（跑的那一份实现）的声明
+   */
+  immediate?: boolean;
 }
 
 /** 已注册命令（运行期完整态） */

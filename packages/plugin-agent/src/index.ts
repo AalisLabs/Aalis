@@ -237,6 +237,8 @@ class DefaultAgent implements AgentService {
   readonly queues: SessionQueues;
   /** 各会话正在写的「一到就记」（见 arrive）：清消息历史在清之前等它们写完 */
   private readonly arriving = new Map<string, Set<Promise<unknown>>>();
+  /** 各会话按住期间交来、还在等放开的输入（见 handleMessage）：idle 等它们交进通道 */
+  private readonly handing = new Map<string, Set<Promise<boolean>>>();
   /** 逐条处理完、带的图识别已落定（识别完或失败）的输入：主模型不能看图时插入点只取落定了的（见 runTurn 的 insertJoined） */
   private readonly described = new WeakSet<IncomingMessage>();
 
@@ -347,6 +349,13 @@ class DefaultAgent implements AgentService {
     } finally {
       release();
     }
+  }
+
+  /** 这个会话某一刻空闲时落定：先等按住期间交来的交进通道（交进去的可能开轮），再等通道空了 */
+  async idle(sessionId: string): Promise<void> {
+    for (let handing = this.handing.get(sessionId); handing; handing = this.handing.get(sessionId))
+      await Promise.all(handing);
+    await this.queues.idle(sessionId);
   }
 
   /**
@@ -599,11 +608,20 @@ class DefaultAgent implements AgentService {
   /** 交给通道，等这条落定（所在的一轮结束，或它被放掉、被丢掉）才返回 */
   async handleMessage(incoming: IncomingMessage): Promise<void> {
     const { sessionId } = incoming;
-    // 清消息历史与删会话期间按住的会话等放开再交给通道；删除之前的一代放掉、不归档
+    // 清消息历史与删会话期间按住的会话等放开再交给通道；删除之前的一代放掉、不归档。等的期间记在 handing 里，放开之后与交进通道
+    // 同一拍移出：idle 看得到它，不会在它交进通道之前当作空闲
     const held = this.queues.held(sessionId);
-    if (held && (await this.replacedAfter(held, sessionId))) {
-      this.logRoute(incoming, '放掉');
-      return;
+    if (held) {
+      const waiting = this.replacedAfter(held, sessionId);
+      const set = this.handing.get(sessionId) ?? new Set();
+      this.handing.set(sessionId, set.add(waiting));
+      const replaced = await waiting;
+      set.delete(waiting);
+      if (set.size === 0) this.handing.delete(sessionId);
+      if (replaced) {
+        this.logRoute(incoming, '放掉');
+        return;
+      }
     }
     // 一到就交给通道。新消息进来的方式在这条到的时候读，按它的入口平台（与开轮时读设置同一种读法）。逐条处理由通道开始：开轮的
     // 那一条在这一轮的第一步，别的当场开始
@@ -2386,11 +2404,12 @@ function run(caps: Caps): void {
       return renderPaged(names, String(keyword ?? ''), page, t('personasLabel'), '/persona');
     });
 
-  // /stop 同停止键：只停本会话在跑的一轮，排着的照常开下一轮。不看等级：发出者（指令的授权身份）是这一轮里说过话的人（进了
-  // 这一轮的某条输入的授权身份 actorOf，平台与账号字面相同：真人的话是发言者，续做与子任务是发起它的那一轮的授权身份，定时任务
-  // 与编排是它的授权身份），或是 owner；排队与待插入的不算，没有账号的发出者不算任何人
+  // /stop 同停止键：只停本会话在跑的一轮，排着的照常开下一轮。不排队：别的指令等前面的都处理完才执行，它要停的正是前面的。
+  // 不看等级：发出者（指令的授权身份）是这一轮里说过话的人（进了这一轮的某条输入的授权身份 actorOf，平台与账号字面相同：真人的话
+  // 是发言者，续做与子任务是发起它的那一轮的授权身份，定时任务与编排是它的授权身份），或是 owner；排队与待插入的不算，没有账号的
+  // 发出者不算任何人
   caps.commands.use
-    .command('stop', t('stopDescription'), { policy: { level: 0, confirm: false } })
+    .command('stop', t('stopDescription'), { policy: { level: 0, confirm: false }, immediate: true })
     .action(({ session }) => {
       const { sessionId } = session;
       const { platform, userId } = session.actor;

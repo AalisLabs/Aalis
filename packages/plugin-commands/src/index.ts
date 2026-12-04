@@ -212,6 +212,8 @@ function registerCommands({
     // 解析到 "<prefix>foo" 但没有任何插件注册过该指令 → 当作普通消息处理
     // （归档、trigger、agent 等下游相位继续工作），避免对错字/打字噪音回显"未知指令"。
     if (!registry.hasMatch(parsed.name, parsed.args)) return next();
+    // 排队的指令等这个会话里排在前面的都处理完再执行（执行完之前后到的不交给 agent）；等的期间会话删了的不执行、不回话
+    if (!registry.immediate(parsed.name, parsed.args) && !(await data.preceding())) return;
 
     try {
       // 授权身份按 actorOf（系统触发器注入的是建立者的身份，真人的话是发言者），与 agent 工具调用路径同语义；平台与发言者

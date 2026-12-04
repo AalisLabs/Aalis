@@ -115,6 +115,7 @@ async function setup({ registry = true }: { registry?: boolean } = {}) {
     async clearing(_sessionIds, clear) {
       await clear();
     },
+    idle: async () => {},
   };
   host.provide.use(agent, agentDouble);
   if (registry) await app.plugin(toolsPlugin, {});

@@ -309,6 +309,16 @@ describe('同名指令（声明栈）', () => {
     expect(warns).toEqual(['指令 /ping 重名：A 的声明生效，B 的声明被压住（生效的卸载后顶上；权限取各层里最严的）']);
   });
 
+  it.each([
+    ['A', true],
+    ['B', false],
+  ])('不排队看栈顶那一层（跑的那一份实现）的声明：%s 声明不排队时交回 %s；没命中的不算', (declaredBy, expected) => {
+    const r = reg();
+    for (const who of ['A', 'B']) r.command('ping', `${who} 的`, { pluginName: who, immediate: who === declaredBy });
+    expect(r.immediate('ping', [])).toBe(expected);
+    expect(r.immediate('nope', [])).toBe(false);
+  });
+
   it('同一位次的两层：后登记的生效', async () => {
     const r = reg();
     r.command('ping', '第一次', { pluginName: 'A' }).action(async () => 'first');

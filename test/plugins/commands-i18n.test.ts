@@ -133,7 +133,12 @@ async function setup({
   if (stubGateway) {
     host.provide.use(gateway, {
       ingressMessage: async message => {
-        await host.hooks.use.run(INBOUND_PHASE.COMMAND, { message, metadata: {}, agent: undefined });
+        await host.hooks.use.run(INBOUND_PHASE.COMMAND, {
+          message,
+          metadata: {},
+          agent: undefined,
+          preceding: async () => true,
+        });
       },
       dispatchOutbound: async message => {
         await host.events.use.emit('outbound:message', message);

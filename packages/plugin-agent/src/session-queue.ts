@@ -338,6 +338,15 @@ export class SessionQueues {
     return this.#channels.get(sessionId)?.running?.done ?? Promise.resolve();
   }
 
+  /** 这个会话没有在跑的一轮时落定：一轮落定时排着的当场开下一轮，等到通道空了为止 */
+  async idle(sessionId: string): Promise<void> {
+    let running = this.#channels.get(sessionId)?.running;
+    while (running) {
+      await running.done;
+      running = this.#channels.get(sessionId)?.running;
+    }
+  }
+
   /** 停下这些会话在跑的一轮、放掉排队与待插入的，返回它们都落定的 Promise */
   stopAll(sessionIds: readonly string[], options: { archive: boolean; reason: string }): Promise<void> {
     for (const sessionId of sessionIds) this.stop(sessionId, { ...options, queued: true });

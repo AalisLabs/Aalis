@@ -69,6 +69,8 @@ interface Decl {
   usage?: string;
   examples: string[];
   handler?: CommandHandler;
+  /** 不排队（见 CommandMeta.immediate） */
+  immediate?: boolean;
   /** 声明者。卸载按它精确摘层。 */
   pluginName: string;
   /** 声明者的位次：栈里按它叠放 */
@@ -169,6 +171,7 @@ export class CommandRegistry implements CommandService {
       options: [],
       usage: meta?.usage,
       examples: meta?.examples ? [...meta.examples] : [],
+      immediate: meta?.immediate,
       pluginName: meta?.pluginName ?? 'unknown',
       seat: meta?.seat ?? meta?.pluginName ?? 'unknown',
     };
@@ -340,6 +343,12 @@ export class CommandRegistry implements CommandService {
    */
   hasMatch(head: string, tokens: string[] = []): boolean {
     return this.resolve(head, tokens) !== null;
+  }
+
+  /** head + tokens 命中的指令不排队（命中节点栈顶的声明，跟跑的那一份实现走；只管先后，不管授权） */
+  immediate(head: string, tokens: string[]): boolean {
+    const resolved = this.resolve(head, tokens);
+    return resolved !== null && this.nodes.get(resolved.name)?.at(-1)?.immediate === true;
   }
 
   async execute(name: string, input: ExecutionInput): Promise<string | undefined> {

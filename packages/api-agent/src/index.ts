@@ -71,6 +71,11 @@ export interface AgentService {
    * 回合结束那一行日志
    */
   clearing(sessionIds: readonly string[] | undefined, clear: () => Promise<unknown>, reason?: string): Promise<void>;
+  /**
+   * 这个会话某一刻空闲时落定：调用之前交来的输入都落定了，没有在跑的一轮、排着与待插入的，也没有按住期间交来、还没交进通道的。
+   * 网关让排队的指令等它
+   */
+  idle(sessionId: string): Promise<void>;
 
   /**
    * 把这个会话本会话层的对话模型设成 model（写进会话设置）：子任务插件给子会话指定模型时，在建好之后、发首条消息之前调。

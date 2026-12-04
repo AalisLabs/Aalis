@@ -2190,6 +2190,41 @@ describe('逐条处理是这一轮的第一步', () => {
   });
 });
 
+describe('等会话空闲（idle）', () => {
+  it('没有在跑的一轮时当场落定；有时等它与排着的输入开的几轮都结束', async () => {
+    const s = await boot({ whileBusy: 'queue' });
+    let settled = false;
+    await s.agent.idle(WEBUI.sessionId);
+    const held = s.model.hold(1);
+    const a = s.say(WEBUI, '<甲>');
+    await held.entered;
+    const b = s.say(WEBUI, '<乙>');
+    await s.untilWaiting(WEBUI.sessionId, 1);
+    const idle = s.agent.idle(WEBUI.sessionId).then(() => {
+      settled = true;
+      s.order.push('空闲');
+    });
+    await settle();
+    expect(settled).toBe(false);
+    held.release();
+    await Promise.all([a, b, idle]);
+    expect(s.order).toEqual(['开 <甲>', '结 <甲>', '开 <乙>', '结 <乙>', '空闲']);
+  });
+
+  it('清消息历史期间交来、还没交进通道的输入也等：清完交进通道、它开的一轮结束才落定', async () => {
+    const s = await boot();
+    const gate = deferred();
+    const clearing = s.agent.clearing([WEBUI.sessionId], () => gate.promise);
+    const a = s.say(WEBUI, '<甲>');
+    const idle = s.agent.idle(WEBUI.sessionId).then(() => void s.order.push('空闲'));
+    await settle();
+    expect(s.order).toEqual([]);
+    gate.resolve();
+    await Promise.all([clearing, a, idle]);
+    expect(s.order).toEqual(['开 <甲>', '结 <甲>', '空闲']);
+  });
+});
+
 describe('通道队列', () => {
   const input = (content: string, extra: Partial<IncomingMessage> = {}): IncomingMessage => ({
     content,

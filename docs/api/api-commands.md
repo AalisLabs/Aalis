@@ -56,6 +56,7 @@ interface CommandMeta {
   policy?: CommandPolicy;  // 权限声明，见下文「权限声明」
   usage?: string;
   examples?: string[];
+  immediate?: boolean;     // 不排队，见下文「先后」
 }
 ```
 
@@ -84,6 +85,10 @@ interface CommandMeta {
 `policy` 写门槛（`level`：整数，或 `'owner'` 即只有 owner）与要不要确认（`confirm`：向发出者本人核对意图），含义同 [api-authority 的「权限声明」](./api-authority.md#权限声明)。点路径上各层（含同名的几层）写了的声明取最严：门槛取高、要确认的取要，子节点写低了也放不宽父分组的；一路都没写的按 `UNDECLARED_POLICY`（2 级、要确认）。`Command.policy` 是取最严之后的结果。owner 可在 authority 配置的 `authorityOverrides` 里按能力键改（键形如 `command:clear.all`，值形如 `{ level: 1, confirm: false }`）。
 
 帮助怎么按调用者过滤、怎么排版，见 [plugin-commands 的「帮助」](../plugins/plugin-commands.md#帮助)。
+
+### 先后
+
+入站消息里的指令默认排队：等这个会话里排在它前面的消息与指令都处理完（在跑的一轮与排着的输入开的几轮都结束）才执行，它执行完之前后到的不交给 agent；等的期间会话被删了的不执行、不回话。`immediate: true` 的不排队、当场执行，给要停下前面的那一类用（第一方只有 `/stop`）。同名的几层按栈顶（跑的那一份实现）的声明，只管先后，不管授权。直接调 `execute` 的一方不经这条先后。
 
 ## 绑定门面
 

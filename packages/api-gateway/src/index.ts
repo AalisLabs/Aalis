@@ -37,6 +37,13 @@ export interface InboundPhaseData {
    * 按没声明类型算；带 source 的内部注入没有。回复策略据它的多方标记判生效范围
    */
   chat?: ChatScope;
+  /**
+   * 在这个会话的入站先后里等前面的都处理完：排在这一条前面的都判完（交给了 agent，或被相位挡下、放掉），再等 agent 那里这个会话
+   * 空闲（AgentService 的 idle）。交回这时会话是不是还是这一条到时的那一代（会话管理的 generationOf；删除开始了为假）。只给在指令
+   * 相位里处理掉这一条（不往下走）的一方用：调用即定下它的位置，它不记进聊天记录，后到的不再等它记；后到的照常记、照常判，
+   * 到这一条的入站处理结束之后才交给 agent
+   */
+  preceding(): Promise<boolean>;
 }
 
 // ----- Gateway 域钩子声明 -----

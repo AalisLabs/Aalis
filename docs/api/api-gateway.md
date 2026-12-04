@@ -23,10 +23,13 @@ interface InboundPhaseData {
   metadata: Record<string, unknown>;
   agent: AgentService | undefined;
   chat?: ChatScope;   // 这条入站所在的聊天窗口；带 source 的内部注入没有
+  preceding(): Promise<boolean>;
 }
 ```
 
 四个入站相位的 payload 都是 `InboundPhaseData`，**同一消息在各相位间共享同一对象引用**——可以在 command 相位写入 metadata 让 trigger 读到。中间件就地改消息，不换成别的对象：交给 agent 的 `arrive` 与 `handleMessage` 的都是它（一到就记下的时间戳 `recordedAt` 写在它上面，见 [message-archive](../services/message-archive.md)）；网关处理完时还没标交接完的在它上面标上（`handedOver`）。
+
+`preceding` 让指令相位里处理掉这一条（不往下走）的一方在这个会话的入站先后里等前面的都处理完：排在这一条前面的都判完（交给了 agent，或被相位挡下、放掉），再等 agent 那里这个会话空闲（[api-agent](./api-agent.md) 的 `idle`）。交回这时会话是不是还是这一条到时的那一代（[api-session-manager](./api-session-manager.md) 的 `generationOf`；删除开始了为假），为假时不该再做。调用即定下这一条的位置：它不记进聊天记录，后到的不再等它记；后到的照常记、照常判，到这一条的入站处理结束之后才交给 agent。排队的指令用它（[api-commands](./api-commands.md) 的 `immediate`）。
 
 `chat` 由网关对没有 `source` 的入站按这个平台适配器的类型声明算一次（`chatScopeOf`），平台服务缺席时按没声明类型算（`private` 与不带类型名的按一对一，其余按多方）；带 `source` 的内部注入没有。回复策略按它的多方标记判生效范围。
 
