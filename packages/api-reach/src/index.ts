@@ -729,6 +729,12 @@ export interface ReachService {
    */
   forCall(call: Omit<OriginTurn, 'platform'> & { readonly platform?: string }): Promise<ReachCredential>;
   /**
+   * 收客户端报的环境快照（在本机开的客户端订阅会话时报它所在 shell 的环境）：按根会话存在内存，新的替换旧的，根会话删除时清掉，
+   * 不落盘；找不到根会话的不存。之后这棵会话树里的子进程以它为基础环境，代替 owner 的 login shell 环境，按谁的一轮与档位留哪些
+   * 的规则不变（见 {@link ReachCredential.processEnv}）。调用方只交 owner 自己的客户端报的
+   */
+  reportEnv(sessionId: string, env: Readonly<Record<string, string>>): void;
+  /**
    * 这个会话此刻生效的档位与越界策略，按会话与入口平台读：执行守卫据它判确认问不问（{@link confirmsIn}）、要人批的出不出卡，
    * 并在卡没结时比较它有没有变
    */

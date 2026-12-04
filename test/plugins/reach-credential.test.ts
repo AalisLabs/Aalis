@@ -17,18 +17,18 @@ const deps = {
   userHome: '/u',
   instancePrefix: 'AALIS_',
   owner: true,
-  loginEnv: async () => ({ PATH: '/usr/bin' }),
+  baseEnv: async () => ({ PATH: '/usr/bin' }),
   canonical: async (path: string) => path,
 };
 
-/** 一张凭据与换档的把手；loginEnv 不给时取环境当场交回 */
+/** 一张凭据与换档的把手；baseEnv 不给时取环境当场交回 */
 function issue(
   first: AccessTier,
   input: Parameters<typeof reachOf>[0] = {},
-  loginEnv: () => Promise<Record<string, string>> = deps.loginEnv,
+  baseEnv: () => Promise<Record<string, string>> = deps.baseEnv,
 ) {
   let tier = first;
-  const credential = issueCredential(() => reachOf({ ...PROJECT, ...input, tier }), { ...deps, loginEnv });
+  const credential = issueCredential(() => reachOf({ ...PROJECT, ...input, tier }), { ...deps, baseEnv });
   return {
     credential,
     set(next: AccessTier) {

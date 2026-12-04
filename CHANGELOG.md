@@ -693,6 +693,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-sandbox：新增 `spawnCommand`，起命令的工具共用：凭据此刻在沙箱里执行、沙箱在且能用时交「在沙箱里执行」的判定、经沙箱起；全权档，或沙箱不在、不能用时交「在沙箱外执行」的判定（沙箱档里要问），批了经进程服务在本机起，环境取凭据的宿主环境。判定不准时抛出它回的话。
 - @aalis/plugin-tool-system（破坏性）：`exec` 经 `spawnCommand` 起命令，只读、隔离、工作区档在沙箱里，全权档在本机；沙箱不在或不能用时每条命令都要问在沙箱外执行，批了在本机跑。删掉确认声明（原先每条命令都要 owner 确认），改为声明 `scoped`、经判定，隔离档里在沙箱里跑的按范围内门槛。环境取触及凭据给的，原先继承守护进程的环境。可选依赖加 `sandbox`。
 - @aalis/plugin-reach（破坏性）：凭据的 `processEnv` 按这一轮是谁与档位给：owner 自己的一轮带登录环境；别人的一轮，以及隔离档在沙箱里，只留 `PATH`、`HOME`、`USER`、`LOGNAME`、`SHELL`、`TMPDIR`、`LANG` 与 `LC_` 开头的几项，原先一律是 owner 的登录环境。沙箱里 `TMPDIR` 指向本会话临时区，隔离档的 `HOME` 同样指向它。判是不是 owner 经权限服务（新增可选依赖 `authority`），不在时按不是。
+- @aalis/api-reach：`ReachService` 新增 `reportEnv`，收客户端报的环境快照。@aalis/plugin-reach：快照按根会话存在内存，新的替换旧的，根会话删除时清掉；报过快照的会话树里子进程以它为基础环境，代替 owner 的 login shell 环境，其余规则不变。
 
 ### 会话删除途中与落盘的修复
 

@@ -25,8 +25,8 @@ interface CredentialDeps {
   userHome: string;
   /** 本实例环境变量名的前缀（api-host-paths 的 envPrefix）：这样开头的不交给沙箱里的命令 */
   instancePrefix: string;
-  /** 在场所的主目录下取的 login shell 环境 */
-  loginEnv(home: string): Promise<Record<string, string>>;
+  /** 子进程的基础环境：客户端报的环境快照，没有时在场所的主目录下取的 login shell 环境 */
+  baseEnv(home: string): Promise<Readonly<Record<string, string>>>;
   /** 这一轮是 owner 自己的：子进程才带登录环境 */
   owner: boolean;
   /** 规整后的真实路径，不存在的按它之后会落在的地方取：要判的路径先经它 */
@@ -103,10 +103,10 @@ export function issueCredential(
         if (!local || reach.exec === 'none') throw new Error('这次调用没有本地效果，没有子进程环境');
         return reach;
       };
-      const login = await deps.loginEnv(live().home);
+      const base = await deps.baseEnv(live().home);
       // 读限在围栏内的档位，沙箱里读不到用户主目录：不带登录环境，HOME 指到本会话临时区
       const fenced = mode === 'sandbox' && live().traits.read === 'fence';
-      const given = deps.owner && !fenced ? login : basicEnv(login);
+      const given = deps.owner && !fenced ? base : basicEnv(base);
       const env =
         mode === 'host'
           ? { ...given }

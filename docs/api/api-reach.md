@@ -258,6 +258,7 @@ type Place = { kind: 'window' | 'workspace'; key: string };
 
 interface ReachService {
   forCall(call: Omit<OriginTurn, 'platform'> & { platform?: string }): Promise<ReachCredential>;
+  reportEnv(sessionId: string, env: Readonly<Record<string, string>>): void;
   homeOf(place: Place): string;
   checkDir(given: string): Promise<DirCheck>;
   addDir(place: Place, given: string): Promise<DirCheck>;
@@ -269,6 +270,7 @@ const reach = defineService<ReachService>('reach');
 ```
 
 - `forCall`：按一次工具调用签发凭据。`OriginTurn` 是 api-authority 的回合信息（会话、平台、发言者、授权身份、入站回合），与执行守卫上下文同一口径；档位与判定只用其中的会话与平台，授权身份只用来认这一轮是不是 owner 自己的（子进程带不带登录环境）。入口平台缺省时按 `'unknown'` 读，与执行器交给守卫的写法相同：工具把调用上下文原样交来，读到的档位与守卫读的一致。档位没有本地效果的调用拿到 `exec` 为 `none` 的凭据，子会话不挂在会话树上时同样（见开头）。
+- `reportEnv`：收客户端报的环境快照（在本机开的客户端订阅会话时报它所在 shell 的环境）。按根会话存在内存（子会话随根会话），新的替换旧的，根会话删除时清掉，不落盘；找不到根会话的不存。之后这棵会话树里的子进程以它为基础环境，代替 owner 的 login shell 环境，留哪些、去哪些的规则不变（见 `processEnv`）。调用方只交 owner 自己的客户端报的：它进的是 owner 那一轮的命令环境。
 - `homeOf`、`addDir`、`removeDir` 收场所（种类与场所键），不收会话 id：房间的会话 id 本身拆得成窗口键，把它当场所键传进来会悄悄算出别的文件夹；收的是对象，把会话 id 这样的字符串传进来过不了类型检查；种类与键由调用方给对，对不上的照没有这个场所处理。会话所在的场所由调用方经会话管理的 `placeOf` 取（子会话随根会话）。
 - `homeOf`：场所的主目录，即场所的文件夹：窗口按窗口键的三段算，默认工作区是默认工作区目录，项目工作区是登记的目录。按此刻登记的工作区现算，文件夹不保证已经建出；窗口键拆不成三段、工作区对不上任何登记着的工作区（键不对、已取消登记）时抛错，不落回默认工作区目录。签发的凭据带的 `home` 是按会话此刻的场所取的它，`addDir` 判重叠时用的主目录也是它。
 - `checkDir`：判人给的一个目录能不能当项目工作区（下文第 1 到 5 条），只判不写：能用时由调用方把 `path` 记到场所上（会话管理的 `addWorkspace` 不碰文件系统、不校验）。

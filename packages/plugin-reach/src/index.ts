@@ -208,6 +208,8 @@ async function run(caps: Caps): Promise<void> {
 
   /** 删会话时在后台删着的临时区 */
   const deleting = new Map<string, Promise<void>>();
+  /** 客户端报的环境快照，按根会话 */
+  const snapshots = new Map<string, Readonly<Record<string, string>>>();
 
   /**
    * 子会话不挂在会话树上：沿父会话链往上，有一级父会话不在会话表里、或它的子会话列表里没有这一个。根会话正在删、
@@ -276,7 +278,11 @@ async function run(caps: Caps): Promise<void> {
       const deps = {
         userHome,
         instancePrefix,
-        loginEnv,
+        // 快照在取环境的那一刻读：签发之后才报的同样用上
+        baseEnv: async (home: string) => {
+          const root = rootSessionOf(sm.getSession(call.sessionId), lookup);
+          return (root && snapshots.get(root.id)) ?? loginEnv(home);
+        },
         owner: caps.authority.present && caps.authority.use.isOwner(actor.platform, actor.userId),
         canonical: (path: string) => realOf(path, lists.platform),
         currentDir: session?.currentDir,
@@ -294,6 +300,10 @@ async function run(caps: Caps): Promise<void> {
         if (sm.placeOf(call.sessionId).kind === 'window') await mkdir(credential.home, { recursive: true });
       }
       return credential;
+    },
+    reportEnv(sessionId, env) {
+      const root = rootSessionOf(sm.getSession(sessionId), lookup);
+      if (root) snapshots.set(root.id, env);
     },
     boundaryOf(sessionId, platform) {
       const { tier, onBoundary } = fields.get(sessionId, { platform });
@@ -426,8 +436,9 @@ async function run(caps: Caps): Promise<void> {
       return (await caps.sessionSettings.use.setAs(actor, sessionId, item, String(given))).text;
     });
 
-  // 删会话时在后台删它的临时区，不阻塞删会话；删不掉记 warn
+  // 删会话时在后台删它的临时区，不阻塞删会话；删不掉记 warn。它是根会话时连同环境快照
   events.use.on('session:deleted', sessionId => {
+    snapshots.delete(sessionId);
     const dir = sessionTmpOf(paths.tmp, sessionId);
     const done = rm(dir, { recursive: true, force: true })
       .catch(err => logger.use.warn(`删不掉会话 ${sessionId} 的临时区 ${dir}:`, err))

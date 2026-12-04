@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   readdirSync,
@@ -276,6 +277,48 @@ describe('按这一轮是谁与档位给的环境', () => {
         loginOnly.filter(key => key in env),
         mode,
       ).toEqual([]);
+    }
+  });
+});
+
+describe('客户端报的环境快照', () => {
+  const SNAPSHOT = { PATH: '/zz/snap/bin', ZZ_SNAP: '1', AALIS_PROFILE: 'zz-profile', LC_CTYPE: 'zz-locale' };
+
+  it('报了快照：这棵会话树里的子进程以它为基础环境，不起 login shell；宿主执行原样，沙箱里照规则去掉本实例变量；别人的一轮只留那几项', async () => {
+    process.env.SHELL = fakeShell();
+    const { sm, svc, webui } = await start();
+    const child = (await sm.createSession({ name: 'c', parentId: webui })).id;
+    svc.reportEnv(webui, SNAPSHOT);
+    const owner = await svc.forCall(ownerTurn(child));
+    expect(await owner.processEnv('host')).toEqual(SNAPSHOT);
+    const sandbox = await owner.processEnv('sandbox');
+    expect(sandbox).toMatchObject({ PATH: '/zz/snap/bin', ZZ_SNAP: '1', TMPDIR: sessionTmpIn(dirs.data, child) });
+    expect('AALIS_PROFILE' in sandbox).toBe(false);
+    expect(await (await svc.forCall(otherTurn(webui))).processEnv('host')).toEqual({
+      PATH: '/zz/snap/bin',
+      LC_CTYPE: 'zz-locale',
+    });
+    expect(existsSync(log), '没起 login shell').toBe(false);
+  });
+
+  it('新报的替换旧的', async () => {
+    process.env.SHELL = fakeShell();
+    const { svc, webui } = await start();
+    svc.reportEnv(webui, SNAPSHOT);
+    svc.reportEnv(webui, { PATH: '/zz/newer/bin' });
+    expect(await (await svc.forCall(ownerTurn(webui))).processEnv('host')).toEqual({ PATH: '/zz/newer/bin' });
+  });
+
+  it('根会话删除时快照清掉：同一个 id 建回来用 login shell 的环境；找不到根会话的不存', async () => {
+    process.env.SHELL = fakeShell();
+    const { sm, svc } = await start();
+    await sm.ensureSession('zz-root', { name: 'r' });
+    svc.reportEnv('zz-root', SNAPSHOT);
+    await sm.deleteSession('zz-root');
+    svc.reportEnv('zz-later', SNAPSHOT);
+    for (const id of ['zz-root', 'zz-later']) {
+      await sm.ensureSession(id, { name: id });
+      expect(await (await svc.forCall(ownerTurn(id))).processEnv('host'), id).toMatchObject(RC_KEPT);
     }
   });
 });

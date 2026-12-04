@@ -23,7 +23,7 @@ type Env = Record<string, string>;
 const BASIC = new Set(['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG']);
 
 /** 登录环境里只留 BASIC 的几项：owner 导出的别的变量（令牌、连接串这类）不给 */
-export const basicEnv = (login: Env): Env =>
+export const basicEnv = (login: Readonly<Env>): Env =>
   Object.fromEntries(Object.entries(login).filter(([name]) => BASIC.has(name) || name.startsWith('LC_')));
 
 /** 取环境的时限：rc 文件卡住（等输入、连网）时按取不到处理 */
@@ -114,7 +114,7 @@ export function loginEnvs(deps: {
  * 的安装直接复用），SSH 地址的拉取走 HTTPS。homeInTmp 时 HOME 也指向本会话临时区（随 HOME 走的配置与缓存一起过去）
  */
 export async function sandboxEnv(
-  given: Env,
+  given: Readonly<Env>,
   sessionTmp: string,
   userHome: string,
   instancePrefix: string,

@@ -100,7 +100,7 @@ export function fullCredential(): ReachCredential {
     userHome: USER,
     instancePrefix: 'AALIS_',
     owner: true,
-    loginEnv: async () => ({}),
+    baseEnv: async () => ({}),
     canonical: async path => path,
   });
 }
