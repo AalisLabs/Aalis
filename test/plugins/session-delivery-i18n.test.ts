@@ -82,7 +82,7 @@ async function setup() {
   provideHostPaths(app, home);
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks, memory, messageArchive, sessionManager, sessionProtocol });
-  host.provide.use(storage, memoryStorage(new Map()));
+  host.provide.use(storage, memoryStorage(new Map(), home));
   host.provide.use(authority, { isOwner: () => false } as never);
   await app.plugin(adapterPlugin);
   await app.plugin(memoryInMemory);

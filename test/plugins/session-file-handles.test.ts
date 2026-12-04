@@ -75,9 +75,9 @@ async function setup() {
 
   /** 存储根在数据目录里的位置：workspace 是默认工作区，data 是 state/，pluginData 是 state/plugins，logs 是日志目录 */
   const rootDirs: Record<string, string> = {
-    workspace: paths.workspace,
-    data: paths.state,
-    pluginData: join(paths.state, 'plugins'),
+    workspace: join(paths.data, 'workspace'),
+    data: join(paths.data, 'state'),
+    pluginData: join(paths.data, 'state', 'plugins'),
     logs: paths.logs,
   };
   const fileOf = (uri: string) => {

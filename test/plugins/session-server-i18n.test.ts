@@ -210,7 +210,7 @@ async function setup({
   // 会话表里预置的房间（旧写法 id）：两个适配器实例各接管一个
   await seedRooms(mem, { [ROOM]: '读书会', [POOL_ROOM]: '群二' });
   host.provide.use(memory, mem as never);
-  host.provide.use(storage, memoryStorage(new Map()));
+  host.provide.use(storage, memoryStorage(new Map(), home));
   host.provide.use(authority, {
     isOwner: (p: string, u?: string) => p === OWNER.platform && u === OWNER.userId,
   } as never);

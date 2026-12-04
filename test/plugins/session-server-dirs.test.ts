@@ -75,7 +75,7 @@ describe('各组的目录', () => {
     await sm.createChildSession(project, {});
 
     expect((await c.list()).workspaces.map(group => group.dirs)).toEqual([
-      { home: paths.workspace, extra: [] },
+      { home: join(paths.data, 'workspace'), extra: [] },
       { home: proj, extra: [notes] },
     ]);
     await c.call('session/create', {});
@@ -244,6 +244,6 @@ describe('触及服务上下线', () => {
     const offline = pushes();
     await app.plugins.enable(reachPlugin.name);
     await vi.waitFor(() => expect(pushes()).toBeGreaterThan(offline));
-    expect(pushedDirs(DEFAULT_KEY)).toEqual({ home: paths.workspace, extra: [] });
+    expect(pushedDirs(DEFAULT_KEY)).toEqual({ home: join(paths.data, 'workspace'), extra: [] });
   });
 });

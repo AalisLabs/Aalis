@@ -15,7 +15,7 @@ import type { AalisConfig } from '../../packages/api-host-config/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
-import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallRequest, tools } from '../../packages/api-tools/src/index.js';
 import { type App, definePlugin, optional, provide } from '../../packages/core/src/index.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
@@ -28,6 +28,7 @@ import { hostedApp } from './app.js';
 import { provideGateway } from './gateway.js';
 import { provideHostPaths } from './host-paths.js';
 import { registerHubs } from './hubs.js';
+import { memoryStorage } from './memory-files.js';
 import { seedRooms } from './rooms.js';
 import { client } from './session-client.js';
 
@@ -73,14 +74,12 @@ export async function cardOf(attendee: { requested: Approval[] }, n = 1): Promis
 
 export async function approvalApp({
   config,
-  files,
   rooms,
   before = [],
   after = [],
 }: {
   /** 宿主配置文档（owners、确认覆盖、插件配置的全局层等） */
   config: Partial<AalisConfig>;
-  files: StorageService;
   /** 会话表里预置的房间（旧写法 id） */
   rooms: readonly string[];
   /** 装在四个插件之前（适配器）与之后（用这些服务的工具插件）的插件 */
@@ -94,9 +93,10 @@ export async function approvalApp({
   await app.plugin(memoryInMemoryPlugin);
   const home = mkdtempSync(join(tmpdir(), 'aalis-approvals-'));
   homes.push(home);
-  const { state } = provideHostPaths(app, home);
+  provideHostPaths(app, home);
+  const state = join(home, 'state');
   const host = app.bind({ provide, events, memory, tools, sessionManager, sessionProtocol, authority });
-  host.provide.use(storage, files);
+  host.provide.use(storage, memoryStorage(new Map(), home));
   await seedRooms(host.memory.use, Object.fromEntries(rooms.map(id => [id, undefined])));
   const out: { webui?: ApprovalSurface; chat?: ApprovalSurface } = {};
   for (const plugin of [

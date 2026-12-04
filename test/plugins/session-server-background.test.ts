@@ -95,7 +95,7 @@ async function setup({ registry = true }: { registry?: boolean } = {}) {
   await app.plugin(memoryInMemoryPlugin);
   await app.plugin(messageArchivePlugin, { debugLogs: false });
   const host = app.bind({ provide, events, hooks, tools, backgroundTasks, sessionManager, sessionProtocol });
-  host.provide.use(storage, memoryStorage(new Map()));
+  host.provide.use(storage, memoryStorage(new Map(), home));
 
   /** agent.abort 收到的会话与选项 */
   const aborted: Array<[string, Parameters<AgentService['abort']>[1]]> = [];
@@ -525,7 +525,7 @@ async function setupWithAgent(responses: ChatResponse[]) {
   await app.plugin(messageArchivePlugin, { debugLogs: false });
   await app.plugin(agentPlugin, { systemPrompt: 'test' });
   const host = app.bind({ provide, tools, backgroundTasks, agent, sessionManager, sessionProtocol, memory });
-  host.provide.use(storage, memoryStorage(new Map()));
+  host.provide.use(storage, memoryStorage(new Map(), home));
   const runs: Run[] = [];
   registerBackgroundTool(host, runs);
   await app.plugin(sessionManagerPlugin, {});

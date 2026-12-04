@@ -8,7 +8,7 @@ import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 
 // ════════════════════════════════════════════════════════════
-// storage-local 的内部路由根按数据目录布局派生（host-paths），不受用户 roots 影响：
+// storage-local 的内部路由根都在 host-paths 给的数据目录下，位置由它定，不受用户 roots 影响：
 // 附件句柄里的 data 根映射到 state/，self 根映射到 self/（人设、技能这类存下来就生效的内容）。
 // 用户 roots 里同名的旧条目（升级前持久化的 data、tmp、pluginData、logs）被跳过并告警。
 // ════════════════════════════════════════════════════════════

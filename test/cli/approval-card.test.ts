@@ -52,9 +52,10 @@ async function setup({ owner = isOwner }: { owner?: (platform: string, userId?: 
   await registerHubs(app);
   provideGateway(app);
   await app.plugin(memoryInMemoryPlugin);
-  const { state } = provideHostPaths(app, home);
+  provideHostPaths(app, home);
+  const state = join(home, 'state');
   const host = app.bind({ provide, events, approvals, tools, sessionManager });
-  host.provide.use(storage, memoryStorage(new Map()));
+  host.provide.use(storage, memoryStorage(new Map(), home));
   host.provide.use(authority, { isOwner: owner } as never);
   // 卡上的事实按工具声明的展示种类取
   await app.plugin(toolsPlugin, {});

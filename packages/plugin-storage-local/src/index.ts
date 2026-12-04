@@ -51,7 +51,7 @@ const PLUGIN_NAME = '@aalis/plugin-storage-local';
 /**
  * 这个插件不是沙箱。它做四件事：
  *
- * 1. 给若干本机目录起稳定的名字：插件自己的数据在按数据目录布局派生的内部根里，文件工具用的根在 roots 数组里声明
+ * 1. 给若干本机目录起稳定的名字：插件自己的数据在数据目录下的内部根里，文件工具用的根在 roots 数组里声明
  *    （缺省只有 workspace），让上层用 URI 表示文件，避免到处写宿主机绝对路径。
  * 2. 在每条 API 内对 `..` 穿越做规范化与校验，防止"workspace:/../../etc/passwd"
  *    这类逻辑越界 bug。
@@ -92,7 +92,8 @@ const DEFAULT_ROOTS: RootEntryConfig[] = [
 const PRIVATE = { browsable: false, readable: true, writable: true, deletable: true } as const;
 
 /**
- * 插件内置的内部路由根：按数据目录布局（host-paths）派生，不受用户 roots 影响，不在文件页出现。在用户根之后注册；
+ * 插件内置的内部路由根，不受用户 roots 影响，不在文件页出现。位置由本插件定，都在宿主给的数据目录下（state、tmp、cache、places）；
+ * logs 与 self 是宿主自己的目录，位置取自 host-paths。在用户根之后注册；
  * 用户 roots 里与内部根同名的项被跳过并告警（内部根优先）。见计划书「插件数据约定」。
  * - data：插件状态（数据库、向量库、checkpoint、会话与附件……）。附件句柄里的根名 data 保留，映射到 state/，
  *   不改写历史。可删：/clear 的附件清理依赖它；删除面由各工具自身档位把关。
@@ -106,12 +107,13 @@ const PRIVATE = { browsable: false, readable: true, writable: true, deletable: t
  * （self 等访问层限定写入者后再记，见 plugin-checkpoint）。
  */
 function internalRoots(paths: HostPaths): Array<RootEntryConfig & { path: string }> {
+  const state = join(paths.data, 'state');
   return [
-    { name: 'data', path: paths.state, label: '状态', kind: 'data', ...PRIVATE },
-    { name: 'pluginData', path: join(paths.state, 'plugins'), label: '插件数据', kind: 'pluginData', ...PRIVATE },
-    { name: 'tmp', path: paths.tmp, label: '临时文件', kind: 'tmp', ...PRIVATE },
-    { name: 'cache', path: paths.cache, label: '缓存', kind: 'cache', ...PRIVATE },
-    { name: 'places', path: paths.places, label: '聊天窗口', kind: 'places', ...PRIVATE },
+    { name: 'data', path: state, label: '状态', kind: 'data', ...PRIVATE },
+    { name: 'pluginData', path: join(state, 'plugins'), label: '插件数据', kind: 'pluginData', ...PRIVATE },
+    { name: 'tmp', path: join(paths.data, 'tmp'), label: '临时文件', kind: 'tmp', ...PRIVATE },
+    { name: 'cache', path: join(paths.data, 'cache'), label: '缓存', kind: 'cache', ...PRIVATE },
+    { name: 'places', path: join(paths.data, 'places'), label: '聊天窗口', kind: 'places', ...PRIVATE },
     {
       name: 'logs',
       path: paths.logs,
@@ -899,7 +901,7 @@ async function buildRoots(
   const seen = new Set<string>();
   for (const item of entries) {
     const name = item.name.trim();
-    const path = item.path?.trim() || paths.workspace;
+    const path = item.path?.trim() || join(paths.data, 'workspace');
     if (!name) {
       logger.warn('roots 跳过无效项：name 为空');
       continue;

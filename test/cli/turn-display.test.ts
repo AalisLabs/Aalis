@@ -89,7 +89,7 @@ async function setup(decide: (n: number) => ChatResponse, { rows = 40, columns =
   await app.plugin(memoryInMemoryPlugin);
   provideHostPaths(app, home);
   const host = app.bind({ provide, events, tools, sessionManager, approvals, messageArchive });
-  host.provide.use(storage, memoryStorage(new Map()));
+  host.provide.use(storage, memoryStorage(new Map(), home));
   let snapshotGate: { entered: Gate; release: Gate } | undefined;
   host.provide.use(todoList, {
     get: async () => {

@@ -108,7 +108,7 @@ async function setup(options: { home?: string; pluginPages?: number; panelPages?
     });
     return events;
   };
-  const file = join(paths.state, 'plugins', 'webui-server', 'layout.json');
+  const file = join(paths.data, 'state', 'plugins', 'webui-server', 'layout.json');
   return { app, home, file, warns, read, op, pin, tab, admin };
 }
 

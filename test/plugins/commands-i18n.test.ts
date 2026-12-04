@@ -124,7 +124,7 @@ async function setup({
     sessionSettings,
     sessionProtocol,
   });
-  host.provide.use(storage, memoryStorage(new Map()));
+  host.provide.use(storage, memoryStorage(new Map(), home));
   if (i18nService) host.provide.use(i18n, i18nService);
   host.provide.use(authority, {
     isOwner: (p: string, u?: string) => p === OWNER.platform && u === OWNER.userId,

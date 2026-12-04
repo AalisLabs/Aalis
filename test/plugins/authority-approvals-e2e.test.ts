@@ -88,9 +88,10 @@ async function setup({ withoutApprovals = false, appConfig = {}, level = 0, conf
   await app.plugin(memoryInMemoryPlugin);
   const home = mkdtempSync(join(tmpdir(), 'aalis-guard-approvals-'));
   homes.push(home);
-  const { state } = provideHostPaths(app, home);
+  provideHostPaths(app, home);
+  const state = join(home, 'state');
   const host = app.bind({ provide, events, memory, tools, sessionManager, sessionProtocol, authority, reach });
-  host.provide.use(storage, memoryStorage(new Map()));
+  host.provide.use(storage, memoryStorage(new Map(), home));
   if (boundary) host.provide.use(reach, { boundaryOf: () => ({ ...boundary }) } as never);
   await app.plugin(toolsPlugin, {});
   await app.plugin(authorityPlugin, {});

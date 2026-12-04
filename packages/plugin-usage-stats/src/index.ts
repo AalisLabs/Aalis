@@ -1,18 +1,18 @@
 // ════════════════════════════════════════════════════════════
-// 用量统计：订阅 api-llm 的 llm:usage，每次模型调用在数据目录的 state/usage/llm-calls.jsonl 里追加一行（时刻、服务商、模型、
+// 用量统计：订阅 api-llm 的 llm:usage，每次模型调用在 data:/usage/llm-calls.jsonl 里追加一行（时刻、服务商、模型、
 // 调用方、会话、用途与三种 token），启动时读回、按天与模型合计。「用量统计」页按天、按周、按模型列出输入、缓存命中与输出；
 // 配置里填了单价才有费用一列；有服务商的模型实现了余额查询（LLMModel.balance）才有「余额」一页，服务商上下线时随之增减
 // ════════════════════════════════════════════════════════════
 
 // biome-ignore lint/style/noRestrictedImports: 启动时按行流式读回账本，存储服务没有按行读
 import { createReadStream } from 'node:fs';
-// biome-ignore lint/style/noRestrictedImports: 账本是只追加的记录，存储服务没有追加写；位置取自 host-paths 给的数据目录
+// biome-ignore lint/style/noRestrictedImports: 账本是只追加的记录，存储服务没有追加写；位置向存储服务要（data:/usage）
 import { appendFile, mkdir } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 import { createInterface } from 'node:readline';
 import { events } from '@aalis/api-events';
-import { hostPaths } from '@aalis/api-host-paths';
 import { type LLMBalance, type LLMUsageEvent, llm } from '@aalis/api-llm';
+import { storage } from '@aalis/api-storage';
 import { type InfoItem, type TableColumn, type TableRow, webuiServer } from '@aalis/api-webui';
 import {
   type BoundOf,
@@ -43,8 +43,8 @@ const uses = {
   logger,
   lifecycle,
   events,
-  /** 账本在数据目录的 state 下 */
-  paths: hostPaths,
+  /** 账本在 data:/usage 下 */
+  storage,
   /** 「用量统计」页；不在时照样记账 */
   webui: optional(webuiServer),
   /** 余额：服务商的模型实现了余额查询才有 */
@@ -153,7 +153,7 @@ async function run(caps: Caps): Promise<void> {
   const prices = parsePrices(cfg.prices);
   /** 填了单价才有费用一列 */
   const priced = prices.size > 0;
-  const file = join(caps.paths.use.state, 'usage', 'llm-calls.jsonl');
+  const file = await caps.storage.use.resolveLocalPath('data:/usage/llm-calls.jsonl', 'write');
 
   /** 日期（本地时区）→ 模型（JSON 写的 [服务商, 模型]）→ 合计 */
   const days = new Map<string, Map<string, Totals>>();

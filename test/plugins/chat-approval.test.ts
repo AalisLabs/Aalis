@@ -148,10 +148,11 @@ async function setup({
   apps.push(app);
   const home = mkdtempSync(join(tmpdir(), 'aalis-chat-approval-'));
   homes.push(home);
-  const { state } = provideHostPaths(app, home);
+  provideHostPaths(app, home);
+  const state = join(home, 'state');
   await registerHubs(app);
   const host = app.bind({ provide, events, tools, memory, authority, sessionManager, approvals });
-  host.provide.use(storage, memoryStorage(new Map()));
+  host.provide.use(storage, memoryStorage(new Map(), home));
   // 房间要在会话管理读表之前预置进记忆后端
   await app.plugin(memoryInMemoryPlugin);
   await seedRooms(host.memory.use, rooms);

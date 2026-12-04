@@ -46,7 +46,7 @@ async function setup({ withI18n = true, language }: { withI18n?: boolean; langua
   provideHostPaths(app, home);
   await registerHubs(app);
   const host = app.bind({ provide, tools, sessionManager, sessionProtocol });
-  host.provide.use(storage, memoryStorage(new Map()));
+  host.provide.use(storage, memoryStorage(new Map(), home));
   const plugins = [
     memoryInMemoryPlugin,
     toolsPlugin,

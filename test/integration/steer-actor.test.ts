@@ -12,7 +12,6 @@ import type { AuthorityManager } from '../../packages/plugin-authority/src/autho
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { answerOf, approvalApp, cardOf, closeApprovalApps } from '../fixtures/approval-app.js';
-import { memoryStorage } from '../fixtures/memory-files.js';
 import { callTool, StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 import { deferred } from '../helpers/deferred.js';
 
@@ -47,7 +46,6 @@ async function setup(decide: (n: number) => ChatResponse, config: Partial<AalisC
   const model = new StepModel((_request, n) => decide(n));
   const s = await approvalApp({
     config: { owners: [OWNER_QQ], ...config },
-    files: memoryStorage(new Map()),
     rooms: [ROOM, PRIVATE],
     after: [stepModelPlugin(model), messageArchivePlugin, agentPlugin],
   });

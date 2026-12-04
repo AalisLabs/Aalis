@@ -1,4 +1,14 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DefaultLogger } from '@aalis/core';
@@ -229,7 +239,7 @@ describe('nameForms', () => {
 });
 
 describe('derivePaths', () => {
-  it('布局全部挂在数据目录下，安装集单独给', () => {
+  it('宿主自己用的各处都挂在数据目录下，安装集单独给', () => {
     const p = derivePaths('/h', '/app', { name: 'aalis', profile: 'p' });
     expect(p).toEqual({
       name: 'aalis',
@@ -239,15 +249,9 @@ describe('derivePaths', () => {
       app: '/app',
       config: '/h/aalis.config.yaml',
       secrets: '/h/secrets.yaml',
-      state: '/h/state',
       logs: '/h/logs',
-      cache: '/h/cache',
       run: '/h/run',
-      tmp: '/h/tmp',
       self: '/h/self',
-      workspace: '/h/workspace',
-      places: '/h/places',
-      attachments: '/h/attachments',
     });
     expect('profile' in derivePaths('/h', '/app', { name: 'aalis' })).toBe(false);
   });
@@ -283,14 +287,11 @@ describe('initDataDir', () => {
     initDataDir(paths);
     expect(isDataDirInitialized(paths)).toBe(true);
     expect(statSync(paths.data).mode & 0o777).toBe(0o700);
-    expect(statSync(paths.tmp).mode & 0o777).toBe(0o700);
     expect(statSync(paths.config).mode & 0o777).toBe(0o600);
     expect(statSync(paths.secrets).mode & 0o777).toBe(0o600);
     expect(readFileSync(paths.secrets, 'utf-8')).toBe('');
-    expect(statSync(paths.workspace).isDirectory()).toBe(true);
-    expect(statSync(paths.self).isDirectory()).toBe(true);
-    expect(statSync(paths.places).isDirectory()).toBe(true);
-    expect(statSync(paths.attachments).isDirectory()).toBe(true);
+    // 只建宿主自己用的：存放插件数据的各个目录由提供存储的一方定位置、自己建
+    expect(readdirSync(paths.data).sort()).toEqual(['aalis.config.yaml', 'logs', 'run', 'secrets.yaml', 'self']);
   });
 
   it('已存在的空目录沿用并收紧为 0700', () => {
@@ -314,11 +315,9 @@ describe('initDataDir', () => {
 
   it('上次初始化中途失败（布局与 secrets.yaml 在、主配置没写）时可以重来：不清掉 secrets.yaml，并收紧它的权限', () => {
     const paths = derivePaths(tmp(), '/app', { name: 'aalis' });
-    mkdirSync(paths.state);
+    mkdirSync(paths.logs);
+    mkdirSync(paths.run);
     mkdirSync(paths.self);
-    mkdirSync(paths.workspace);
-    mkdirSync(paths.places);
-    mkdirSync(join(paths.data, 'attachments'));
     writeFileSync(paths.secrets, 'k: v\n');
     chmodSync(paths.secrets, 0o644);
     writeFileSync(join(paths.data, '.DS_Store'), '');
@@ -326,6 +325,13 @@ describe('initDataDir', () => {
     expect(isDataDirInitialized(paths)).toBe(true);
     expect(readFileSync(paths.secrets, 'utf-8')).toBe('k: v\n');
     expect(statSync(paths.secrets).mode & 0o777).toBe(0o600);
+  });
+
+  it('主配置不在、插件的数据目录在时拒绝：不往已有的数据上铺一份默认配置', () => {
+    const paths = derivePaths(tmp(), '/app', { name: 'aalis' });
+    mkdirSync(join(paths.data, 'state'));
+    expect(() => initDataDir(paths)).toThrow('not empty (it contains state)');
+    expect(existsSync(paths.secrets)).toBe(false);
   });
 
   it('主配置只写名字、日志级别与空的插件段，不写平台档', () => {
@@ -351,7 +357,7 @@ describe('initDataDir', () => {
       'not empty (it contains notes.txt, src)',
     );
     expect(statSync(dataDir).mode & 0o777).toBe(0o755);
-    expect(existsSync(join(dataDir, 'state'))).toBe(false);
+    expect(existsSync(join(dataDir, 'logs'))).toBe(false);
     expect(existsSync(join(dataDir, 'secrets.yaml'))).toBe(false);
   });
 });

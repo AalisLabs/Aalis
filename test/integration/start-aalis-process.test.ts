@@ -473,9 +473,8 @@ describe('startAalis 数据目录（真实子进程）', () => {
       logLevel: 'info',
       plugins: {},
     });
-    for (const sub of ['state', 'logs', 'run', 'tmp', 'self', 'workspace']) {
-      expect(existsSync(join(dataDir, sub)), sub).toBe(true);
-    }
+    // 只建宿主自己用的三个目录；放插件数据的各处由提供存储的插件建
+    expect(readdirSync(dataDir).sort()).toEqual(['aalis.config.yaml', 'logs', 'run', 'secrets.yaml', 'self']);
     expect(existsSync(join(dir, 'first-config.json'))).toBe(false);
     rmSync(join(dir, 'gen.txt'));
     const started = await run(dir, [], { AALIS_DATA: dataDir });

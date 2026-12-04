@@ -5,7 +5,6 @@ import { type Judgment, withinScope } from '../../packages/api-authority/src/ind
 import type { ToolCallContext } from '../../packages/api-tools/src/index.js';
 import type { FromTurn, IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { answerOf, approvalApp, cardOf, closeApprovalApps } from '../fixtures/approval-app.js';
-import { memoryStorage } from '../fixtures/memory-files.js';
 
 // ════════════════════════════════════════════════════════════
 // 一轮的授权身份与审批（真的工具注册表、权限插件与会话服务）：
@@ -45,7 +44,6 @@ afterEach(closeApprovalApps);
 async function setup() {
   const s = await approvalApp({
     config: { owners: [OWNER_QQ] },
-    files: memoryStorage(new Map()),
     rooms: [ROOM],
   });
   const { host } = s;

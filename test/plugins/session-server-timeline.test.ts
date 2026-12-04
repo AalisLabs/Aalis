@@ -67,10 +67,11 @@ const apps: App[] = [];
 /** 每个 App 一个临时数据目录：会话服务的审批审计写在它下面 */
 const homes: string[] = [];
 /** 像 runtime 一样在根上提供 host-paths，数据目录是新建的临时目录 */
-function provideHome(app: App): void {
+function provideHome(app: App): string {
   const home = mkdtempSync(join(tmpdir(), 'aalis-session-server-'));
   homes.push(home);
   provideHostPaths(app, home);
+  return home;
 }
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -107,7 +108,7 @@ async function setup({
 } = {}) {
   const app = new App({ logLevel: 'error', logger: silent });
   apps.push(app);
-  provideHome(app);
+  const home = provideHome(app);
   await registerHubs(app);
   await app.plugin(memoryInMemoryPlugin);
   await app.plugin(messageArchivePlugin, { debugLogs: false });
@@ -123,7 +124,7 @@ async function setup({
   });
   // 工作区与插件数据之外再有 data 根：媒体识别把图片落在这里，归档只把根表里有的根记成附件地址
   const stored: MemoryFiles = new Map();
-  const files = memoryStorage(stored);
+  const files = memoryStorage(stored, home);
   const dataRoot = { name: 'data', kind: 'data', browsable: true, readable: true, writable: true, deletable: true };
   host.provide.use(storage, {
     ...files,
@@ -3249,11 +3250,11 @@ describe('回合控制', () => {
   it('没有网关、agent、检查点、待办服务时，对应的方法回 unsupported；网关不在时不发入站消息', async () => {
     const app = new App({ logLevel: 'error', logger: silent });
     apps.push(app);
-    provideHome(app);
+    const home = provideHome(app);
     await registerHubs(app);
     await app.plugin(memoryInMemoryPlugin);
     const host = app.bind({ provide, events, sessionManager, sessionProtocol });
-    host.provide.use(storage, memoryStorage(new Map()));
+    host.provide.use(storage, memoryStorage(new Map(), home));
     await app.plugin(sessionManagerPlugin, {});
     await app.plugin(sessionServerPlugin, {});
     const s = await host.sessionManager.use.createSession({ name: 'S' });
@@ -3277,11 +3278,11 @@ describe('回合控制', () => {
   it('功能位：握手回发送、回滚、压缩、会话设置、登记工作区五项，前四项各看对话、检查点、压缩、会话设置服务在不在；服务上下线时推 features/changed', async () => {
     const app = new App({ logLevel: 'error', logger: silent });
     apps.push(app);
-    provideHome(app);
+    const home = provideHome(app);
     await registerHubs(app);
     await app.plugin(memoryInMemoryPlugin);
     const host = app.bind({ provide, sessionProtocol });
-    host.provide.use(storage, memoryStorage(new Map()));
+    host.provide.use(storage, memoryStorage(new Map(), home));
     await app.plugin(sessionManagerPlugin, {});
     await app.plugin(sessionServerPlugin, {});
     const c = client(host.sessionProtocol.use);
@@ -3405,7 +3406,7 @@ async function startAgent(
 ) {
   const app = new App({ logLevel: 'error', logger: silent });
   apps.push(app);
-  provideHome(app);
+  const home = provideHome(app);
   await registerHubs(app);
   await app.plugin(createMockLLMPlugin({ responses }));
   await app.plugin(toolsPlugin, {});
@@ -3415,7 +3416,7 @@ async function startAgent(
   await app.plugin(agentPlugin, { systemPrompt: 'test' });
   const host = app.bind({ provide, tools, sessionManager, sessionProtocol, hooks, agent: agentService, memory });
   const stored: MemoryFiles = new Map();
-  host.provide.use(storage, memoryStorage(stored));
+  host.provide.use(storage, memoryStorage(stored, home));
   host.tools.use.register({
     definition: {
       type: 'function',

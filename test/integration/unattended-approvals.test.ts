@@ -55,9 +55,10 @@ describe('无人值守的多步任务', () => {
     await app.plugin(memoryInMemoryPlugin);
     const home = mkdtempSync(join(tmpdir(), 'aalis-unattended-'));
     homes.push(home);
-    const { state } = provideHostPaths(app, home);
+    provideHostPaths(app, home);
+    const state = join(home, 'state');
     const host = app.bind({ provide, events, hooks, tools, agent, approvals, sessionManager });
-    host.provide.use(storage, memoryStorage(new Map()));
+    host.provide.use(storage, memoryStorage(new Map(), home));
 
     const recorder: ChatModelRequest[] = [];
     const responses = [

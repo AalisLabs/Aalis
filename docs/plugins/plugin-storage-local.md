@@ -5,7 +5,7 @@
 
 ## 概述
 
-`@aalis/api-storage` 契约的本地文件系统实现，提供 `storage` 服务：只登记一个提供者，各根在它内部按 URI 的根名路由，全部根就绪之后才登记，依赖方激活时每个根都在；根名不认识时抛「未知存储根：x（已注册根：…）」。它给若干本机目录起稳定的名字（插件自己的数据在按数据目录布局派生的内部根里，文件工具用的根在 `roots` 数组里声明，缺省只有 workspace），让上层用 URI 表示文件而不写宿主机绝对路径；在每条 API 内对 `..` 穿越做规范化与校验；写入、删除、重命名、移动、建目录和下载都会记一行 info 日志，作为统一审计点；不管经哪个根，都不能读写宿主的密钥文件、不能改写主配置（见「宿主控制文件」）；`writeFile` 在快照之前先判目标类型，目标是目录就直接报「不能覆盖目录」——既然写目录本就必然失败，就不能让它先在 checkpoint 里留下一条「新建文件」记录，否则回滚会把整棵目录删掉；写入先写临时文件再 rename，覆写沿用原文件的权限位，凭据（`secret`）一律 0600，权限位在建临时文件时就给上；`list` / `stat` / `readFile` 只记 debug，同一操作对同一 URI 在 1 秒内只记一次。它不是沙箱：无法阻止 shell、run_python 等工具启动的子进程在拿到 cwd 之后访问 OS 用户可访问的任何文件，这种隔离只能靠 OS 用户权限、容器或 OS 级沙箱。`browsable` 只是给文件浏览器类 UI 的 hint，WebUI 没有文件浏览页，不读它；这些根供 agent 与工具按 URI 寻址。需要访问 workspace 之外的目录时，在 `roots` 里加一条路径限定到目标目录的具名根；加 `{ name: 'host', path: '/' }` 则可通过 `host:/` 访问宿主机任何位置（未显式设置 `writable` / `deletable` 时仅可读），注册时会输出 WARN 日志。
+`@aalis/api-storage` 契约的本地文件系统实现，提供 `storage` 服务：只登记一个提供者，各根在它内部按 URI 的根名路由，全部根就绪之后才登记，依赖方激活时每个根都在；根名不认识时抛「未知存储根：x（已注册根：…）」。它给若干本机目录起稳定的名字（插件自己的数据在内部根里，位置由本插件定、都在数据目录下，文件工具用的根在 `roots` 数组里声明，缺省只有 workspace），让上层用 URI 表示文件而不写宿主机绝对路径；在每条 API 内对 `..` 穿越做规范化与校验；写入、删除、重命名、移动、建目录和下载都会记一行 info 日志，作为统一审计点；不管经哪个根，都不能读写宿主的密钥文件、不能改写主配置（见「宿主控制文件」）；`writeFile` 在快照之前先判目标类型，目标是目录就直接报「不能覆盖目录」——既然写目录本就必然失败，就不能让它先在 checkpoint 里留下一条「新建文件」记录，否则回滚会把整棵目录删掉；写入先写临时文件再 rename，覆写沿用原文件的权限位，凭据（`secret`）一律 0600，权限位在建临时文件时就给上；`list` / `stat` / `readFile` 只记 debug，同一操作对同一 URI 在 1 秒内只记一次。它不是沙箱：无法阻止 shell、run_python 等工具启动的子进程在拿到 cwd 之后访问 OS 用户可访问的任何文件，这种隔离只能靠 OS 用户权限、容器或 OS 级沙箱。`browsable` 只是给文件浏览器类 UI 的 hint，WebUI 没有文件浏览页，不读它；这些根供 agent 与工具按 URI 寻址。需要访问 workspace 之外的目录时，在 `roots` 里加一条路径限定到目标目录的具名根；加 `{ name: 'host', path: '/' }` 则可通过 `host:/` 访问宿主机任何位置（未显式设置 `writable` / `deletable` 时仅可读），注册时会输出 WARN 日志。
 
 ## 插件声明
 
@@ -34,11 +34,11 @@ export default definePlugin({
 |---|---|---|---|
 | `roots` | array | `[{"name":"workspace","label":"Workspace","kind":"workspace","browsable":true,"readable":true,"writable":true,"deletable":true}]` | 存储根目录：文件工具与模型访问文件用的根，默认只有 workspace。可删改、加自定义根或 host:/ 直通根；与内部根同名的项会被跳过。 |
 
-`path` 可写绝对路径，也可写相对路径；相对路径按数据目录（`host-paths` 的 `data`）解析，与进程的 cwd 无关；留空时指向默认工作区目录（`host-paths` 的 `workspace`）。插件以 required 声明 `host-paths`，宿主不提供时停在 pending。条目的 `name` 是存储 URI 冒号前的根名（URI scheme）。
+`path` 可写绝对路径，也可写相对路径；相对路径按数据目录（`host-paths` 的 `data`）解析，与进程的 cwd 无关；留空时是数据目录下的 `workspace`。插件以 required 声明 `host-paths`，宿主不提供时停在 pending。条目的 `name` 是存储 URI 冒号前的根名（URI scheme）。
 
 ## 内部根
 
-插件另注册一组内部根，存放各插件自己的数据与聊天窗口的文件夹。它们按 `host-paths` 给出的数据目录布局派生，不能配置（都是 `browsable: false`）：
+插件另注册一组内部根，存放各插件自己的数据与聊天窗口的文件夹。位置由本插件定，都在 `host-paths` 给的数据目录下，不能配置（都是 `browsable: false`）；`logs` 与 `self` 两个是宿主自己用的目录，位置取自 `host-paths`：
 
 | 根 | 路径 | kind | 权限 | 用途 |
 |---|---|---|---|---|
@@ -57,7 +57,7 @@ export default definePlugin({
 - `self` 是一个根，不按插件分开：`self:/persona/../skills/x` 仍在 `self` 根里，一个插件的路径拼接失误能碰到另一个插件的内容，这层隔离是有意放弃的。
 - kind 为 `data`、`pluginData`、`tmp`、`cache`、`logs`、`self` 的根不被 checkpoint 记录（见 [plugin-checkpoint](./plugin-checkpoint.md)）。
 
-默认的 `workspace` 根不写 `path`，指向默认工作区目录（`host-paths` 的 `workspace`，`<数据目录>/workspace`），不另写一份位置；`roots` 显式为 `[]` 时同样注册它。写了 `path` 的以用户的为准：把 `workspace` 根的 `path` 改到别处，文件工具的 `workspace:/` 就跟着走；触及（[plugin-reach](./plugin-reach.md)）的默认工作区就是这个根，同样跟着走。显式数组中的根必须有 `name`；`path`、权限位或数组元素形态无效时整组配置拒绝激活，不会把坏条目删光后误用默认根。
+默认的 `workspace` 根不写 `path`，在 `<数据目录>/workspace`；`roots` 显式为 `[]` 时同样注册它。写了 `path` 的以用户的为准：把 `workspace` 根的 `path` 改到别处，文件工具的 `workspace:/` 就跟着走；触及（[plugin-reach](./plugin-reach.md)）的默认工作区就是这个根，同样跟着走。显式数组中的根必须有 `name`；`path`、权限位或数组元素形态无效时整组配置拒绝激活，不会把坏条目删光后误用默认根。
 
 ## 宿主控制文件
 

@@ -99,31 +99,36 @@ WebUI 的历史分页依赖这一点。运行中写不进去（磁盘满、目�
 
 profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_DATA` 选中的数据目录没有 profile，不论它叫什么，插件按 profile 派生的名字（如 MongoDB 记忆库的库名）也按没有 profile 算，要固定就在插件配置里写明（如 memory-mongodb 的 `database`）。数据目录初始化之后，交给插件的路径取真实路径：符号链接、大小写与末尾分隔符不同的写法指向同一个目录时，插件拿到的是同一个字符串。
 
-数据目录没有初始化（里面没有 `aalis.config.yaml`）就拒绝启动，只提示怎样初始化，不会静默创建一个空的家。在启动命令里加上 `--init` 运行一次即可初始化：建目录（0700）、建布局里的子目录（含默认工作区 `workspace`、放聊天窗口文件夹的 `places` 与放会话里收到的文件的 `attachments`）、写空的 `secrets.yaml` 与默认的 `aalis.config.yaml`（0600），然后退出；主配置最后写，它是初始化的判据。默认配置只有日志级别与空的插件段，不写平台档，与 `npm create aalis` 生成的一致：工具分组哪一层都没设时，在本机（WebUI、终端）建的会话开全部分组，别的会话不开（plugin-tools 按根会话的创建来源判，见 [plugin-tools](../plugins/plugin-tools.md)）。插件段为空，不写语言列表：`--init` 不看系统语言，装了 `@aalis/plugin-i18n` 时按它的默认英文显示，要改在设置里改。目标目录已存在时，里面只能有 `--init` 自己会建的条目（上次初始化中途失败留下的：`state`、`logs`、`cache`、`run`、`tmp`、`self`、`workspace`、`places`、`attachments`、`secrets.yaml`）与 macOS 的 `.DS_Store`，有其它内容（包括已初始化的数据目录里的 `aalis.config.yaml`）就拒绝，不覆盖任何文件；已有的 `secrets.yaml` 保留，权限收紧为 0600。
+数据目录没有初始化（里面没有 `aalis.config.yaml`）就拒绝启动，只提示怎样初始化，不会静默创建一个空的家。在启动命令里加上 `--init` 运行一次即可初始化：建目录（0700）、建宿主自己用的子目录（`logs`、`run`、`self`）、写空的 `secrets.yaml` 与默认的 `aalis.config.yaml`（0600），然后退出；主配置最后写，它是初始化的判据。默认配置只有日志级别与空的插件段，不写平台档，与 `npm create aalis` 生成的一致：工具分组哪一层都没设时，在本机（WebUI、终端）建的会话开全部分组，别的会话不开（plugin-tools 按根会话的创建来源判，见 [plugin-tools](../plugins/plugin-tools.md)）。插件段为空，不写语言列表：`--init` 不看系统语言，装了 `@aalis/plugin-i18n` 时按它的默认英文显示，要改在设置里改。目标目录已存在时，里面只能有 `--init` 自己会建的条目（上次初始化中途失败留下的：`logs`、`run`、`self`、`secrets.yaml`）与 macOS 的 `.DS_Store`，有其它内容（包括已初始化的数据目录里的 `aalis.config.yaml`，以及主配置不在了的数据目录里 `state` 这类放插件数据的目录）就拒绝，不覆盖任何文件；已有的 `secrets.yaml` 保留，权限收紧为 0600。
 
 启动命令只认宿主参数（`--data`、`--profile`、`--init`、`--service`），如 `node index.mjs --data <目录>`。`--` 跳过（`pnpm dev -- --init` 会把它原样传进来）；别的参数一律报错退出（退出码 2），不启动：带着不认识的参数照常启动，打错参数时就进了不该进的实例。经 `npm start` 启动时，额外参数要放在 `--` 之后才会传给入口：`npm start -- --data <目录>`、`npm start -- --init`。
 
 安装集（`appDir`）是放 `package.json` 与 `node_modules` 的目录，也就是部署目录，由入口显式传：脚手架生成的 `index.mjs` 传它所在的项目目录，本仓库的 `src/index.ts` 传仓库根。没有传自定义 `pluginLoader`、而 `<安装集>/package.json` 不存在时，`startAalis` 拒绝启动（exit 1），提示把入口文件所在的目录作为 `appDir` 传入。
 
-解析结果作为 `host-paths` 服务（`@aalis/api-host-paths`）独占登记在根上，插件要定位安装集或数据目录布局时在 `uses` 里声明它，不读 `process.cwd()`（有 architecture 守卫）。布局：
+解析结果作为 `host-paths` 服务（`@aalis/api-host-paths`）独占登记在根上，插件要定位安装集或数据目录时在 `uses` 里声明它，不读 `process.cwd()`（有 architecture 守卫）。它只给出宿主自己用的各处：`--init` 建出它们，位置如下。
 
 ```
 <数据目录>/
   aalis.config.yaml            主配置，密钥字段只放引用
   secrets.yaml                 密钥的值（0600）
-  state/                       实例状态：数据库、向量库、会话、附件、checkpoint、WebUI 凭据等
-  state/plugins/               各插件的私有数据
   logs/                        文件日志 latest.log
-  cache/                       缓存
   run/                         实例锁；WebUI 服务的运行文件 webui.json（本机客户端连接用的地址与凭据）
-  tmp/                         临时文件
   self/                        存下来就会自己生效的内容：人设、技能等，各插件按目录名分开（如 self/persona、self/skills）；self/plugins 归宿主，下面是数据目录里的插件包
-  workspace/                   默认工作区：owner 本机默认工作区的真实文件夹；storage-local 缺省的 workspace 根指向它，触及的默认工作区取这个根
-  places/                      聊天窗口各自的文件夹（places/<平台段>/<类型段>/<目标段>/，各段由窗口键转义而来），是 storage-local 的内部根 places:/，触及向它要
-  attachments/                 会话里收到的文件：图片、音频、视频与别的文件
 ```
 
-插件经 `@aalis/plugin-storage-local` 的内部根访问这些目录：`state/` 是 `data:/`，`state/plugins/` 是 `pluginData:/`，`tmp/`、`cache/`、`places/`、`logs/`、`self/` 分别是 `tmp:/`、`cache:/`、`places:/`、`logs:/`（`logs:/` 只读）、`self:/`；插件经 api-storage 的 `content` 取 `self:/<目录名>/`。内部根的位置不能配置；`run/` 不经存储访问：实例锁归 runtime，运行文件 `webui.json` 归 WebUI 服务（见 [plugin-webui-server 的「运行文件」](../plugins/plugin-webui-server.md#运行文件)）；`workspace/` 是没写 `path` 的用户根（`roots` 缺省时的 `workspace` 根）的位置。见 [plugin-storage-local](../plugins/plugin-storage-local.md)。
+数据目录下放插件数据的各处不归宿主：位置由提供存储的插件定，它激活时自己建。装着 `@aalis/plugin-storage-local` 时是：
+
+```
+<数据目录>/
+  state/                       实例状态：数据库、向量库、会话、附件、checkpoint、WebUI 凭据等
+  state/plugins/               各插件的私有数据
+  cache/                       缓存
+  tmp/                         临时文件
+  workspace/                   默认工作区：owner 本机默认工作区的真实文件夹；storage-local 缺省的 workspace 根指向它，触及的默认工作区取这个根
+  places/                      聊天窗口各自的文件夹（places/<平台段>/<类型段>/<目标段>/，各段由窗口键转义而来），是 storage-local 的内部根 places:/，触及向它要
+```
+
+插件经 `@aalis/plugin-storage-local` 的内部根访问这两组目录：`state/` 是 `data:/`，`state/plugins/` 是 `pluginData:/`，`tmp/`、`cache/`、`places/`、`logs/`、`self/` 分别是 `tmp:/`、`cache:/`、`places:/`、`logs:/`（`logs:/` 只读）、`self:/`；插件经 api-storage 的 `content` 取 `self:/<目录名>/`。内部根的位置不能配置；`run/` 不经存储访问：实例锁归 runtime，运行文件 `webui.json` 归 WebUI 服务（见 [plugin-webui-server 的「运行文件」](../plugins/plugin-webui-server.md#运行文件)）；`workspace/` 是没写 `path` 的用户根（`roots` 缺省时的 `workspace` 根）的位置。见 [plugin-storage-local](../plugins/plugin-storage-local.md)。
 
 `secrets.yaml` 是「键 → 值」的映射，存 schema 里 `secret: true` 的字段的值，`aalis.config.yaml` 里只写引用 `{ $secret: '<键>' }`。runtime 启动时读它并监听改动，把配置交给插件之前解析引用；直接写进 `aalis.config.yaml` 的明文在同步插件配置时被移进来；保存时先写它、再写主配置。引用的键不在里面时记一条错误，用 `parseConfig` 读配置的插件激活失败，诊断检查 `config.secrets` 也会报出。键名、写入与清理规则见 [运行态与配置文档](../core/config.md#密钥配置)。这两个文件由 runtime 负责读写：经 storage 读写 `secrets.yaml`、改写 `aalis.config.yaml` 都会被拒绝（见 [plugin-storage-local 的「宿主控制文件」](../plugins/plugin-storage-local.md#宿主控制文件)）。
 

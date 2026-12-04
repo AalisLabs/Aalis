@@ -71,7 +71,7 @@ async function setup({
   await app.plugin(memoryInMemoryPlugin);
   provideHostPaths(app, home);
   const host = app.bind({ provide, approvals, tools, hostConfig, i18n: optional(i18n) });
-  host.provide.use(storage, memoryStorage(new Map()));
+  host.provide.use(storage, memoryStorage(new Map(), home));
   // 终端身份是不是 owner：demote 之后不再是，应答被拒
   let consoleIsOwner = true;
   host.provide.use(authority, {

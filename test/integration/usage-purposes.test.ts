@@ -7,6 +7,7 @@ import { events } from '../../packages/api-events/src/index.js';
 import { LLMCapabilities, type LLMModel, llm, metered } from '../../packages/api-llm/src/index.js';
 import { compression, memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { App, definePlugin, type Logger, provide } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import { scanLLMProcessors } from '../../packages/plugin-media/src/llm-adapter.js';
@@ -17,8 +18,8 @@ import messageArchivePlugin from '../../packages/plugin-message-archive/src/inde
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import usageStatsPlugin from '../../packages/plugin-usage-stats/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
-import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-files.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { emptyMediaCaps } from '../fixtures/service-ref.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -78,7 +79,7 @@ describe('模型调用的用途与会话', () => {
     const app = new App({ logLevel: 'error' });
     apps.push(app);
     await registerHubs(app);
-    provideHostPaths(app, home);
+    app.bind({ provide }).provide.use(storage, memoryStorage(new Map(), home));
     await app.plugin(memoryInMemoryPlugin);
     await app.plugin(messageArchivePlugin, { debugLogs: false });
     await app.plugin(sessionManagerPlugin);

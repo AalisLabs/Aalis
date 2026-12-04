@@ -34,20 +34,11 @@ export function nameForms(given: string): Pick<HostPaths, 'name' | 'displayName'
 
 const SECRETS_FILE = 'secrets.yaml';
 
-/** `--init` 只在空目录、或只有布局自己的条目（上次初始化中途失败留下的）的目录里做 */
-const LAYOUT_ENTRIES: ReadonlySet<string> = new Set([
-  'state',
-  'logs',
-  'cache',
-  'run',
-  'tmp',
-  'self',
-  'workspace',
-  'places',
-  'attachments',
-  SECRETS_FILE,
-  '.DS_Store',
-]);
+/**
+ * `--init` 只在空目录、或只有宿主自己的条目（上次初始化中途失败留下的）的目录里做。插件的数据所在的目录不在其列：
+ * 主配置不在而它们在，是一个用过的数据目录丢了主配置，不往上面铺默认配置
+ */
+const LAYOUT_ENTRIES: ReadonlySet<string> = new Set(['logs', 'run', 'self', SECRETS_FILE, '.DS_Store']);
 
 /**
  * 绝对路径。Windows 上还要带盘符或 UNC 前缀：`\aalis` 这类按当前盘解析，仍然依赖 cwd。
@@ -164,7 +155,10 @@ function toAbsolute(value: string, userHome: string, cwd: string | undefined): s
   return resolve(cwd, value);
 }
 
-/** 由数据目录、安装集与应用名派生全部路径（数据目录布局见计划书「数据目录布局」）；显示名原样带上，没给时是契约包的缺省显示名。 */
+/**
+ * 由数据目录、安装集与应用名派生宿主自己用的各处路径；显示名原样带上，没给时是契约包的缺省显示名。
+ * 数据目录下放插件数据的各处不在这里：位置由提供存储的一方定
+ */
 export function derivePaths(
   data: string,
   app: string,
@@ -183,15 +177,9 @@ export function derivePaths(
     app,
     config: join(data, `${name}.config.yaml`),
     secrets: join(data, SECRETS_FILE),
-    state: join(data, 'state'),
     logs: join(data, 'logs'),
-    cache: join(data, 'cache'),
     run: join(data, 'run'),
-    tmp: join(data, 'tmp'),
     self: join(data, 'self'),
-    workspace: join(data, 'workspace'),
-    places: join(data, 'places'),
-    attachments: join(data, 'attachments'),
   });
 }
 
@@ -201,8 +189,8 @@ export function isDataDirInitialized(paths: HostPaths): boolean {
 }
 
 /**
- * 建数据目录：目录 0700，写默认主配置与空的密钥文件（0600），建布局里的子目录。主配置只有日志级别与空的插件段。
- * 已初始化时拒绝，不覆盖任何文件。目录已存在时只接受空目录，或只有布局自己条目的目录（上次初始化中途失败），
+ * 建数据目录：目录 0700，写默认主配置与空的密钥文件（0600），建宿主自己用的子目录。主配置只有日志级别与空的插件段。
+ * 已初始化时拒绝，不覆盖任何文件。目录已存在时只接受空目录，或只有宿主自己条目的目录（上次初始化中途失败），
  * 沿用并收紧为 0700：`--data ~ --init` 这类笔误不能把用户主目录改成 0700、再往里铺一层布局。
  */
 export function initDataDir(paths: HostPaths): void {
@@ -218,19 +206,7 @@ export function initDataDir(paths: HostPaths): void {
   }
   mkdirSync(paths.data, { recursive: true, mode: 0o700 });
   chmodSync(paths.data, 0o700);
-  for (const dir of [
-    paths.state,
-    paths.logs,
-    paths.cache,
-    paths.run,
-    paths.self,
-    paths.workspace,
-    paths.places,
-    paths.attachments,
-  ]) {
-    mkdirSync(dir, { recursive: true });
-  }
-  mkdirSync(paths.tmp, { recursive: true, mode: 0o700 });
+  for (const dir of [paths.logs, paths.run, paths.self]) mkdirSync(dir, { recursive: true });
   // 密钥文件先建：主配置是初始化的判据，最后写，中途失败时下次仍能重新初始化
   if (existsSync(paths.secrets)) chmodSync(paths.secrets, 0o600);
   else writeFileSync(paths.secrets, '', { mode: 0o600, flag: 'wx' });

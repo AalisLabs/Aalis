@@ -76,7 +76,7 @@ async function setup(language: string) {
   };
   host.provide.use(vectorstore, store);
   host.provide.use(embedding, { modelId: 'zz', embed: async () => [1, 0] });
-  host.provide.use(storage, memoryStorage(new Map()));
+  host.provide.use(storage, memoryStorage(new Map(), home));
   const plugins = [
     memorySummary,
     memoryVector,

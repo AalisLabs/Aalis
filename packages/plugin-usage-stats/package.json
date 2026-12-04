@@ -29,11 +29,11 @@
   },
   "dependencies": {
     "@aalis/api-events": "workspace:>=0.1.0 <1.0.0",
-    "@aalis/api-host-paths": "workspace:>=0.1.0 <1.0.0",
     "@aalis/api-llm": "workspace:>=0.15.0 <1.0.0",
     "@aalis/api-webui": "workspace:>=0.13.0 <1.0.0",
     "@aalis/schema-config": "workspace:>=0.16.0 <1.0.0",
-    "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0"
+    "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/api-storage": "workspace:>=0.10.2 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",
@@ -48,9 +48,9 @@
       "required": [
         "config",
         "events",
-        "host-paths",
         "lifecycle",
-        "logger"
+        "logger",
+        "storage"
       ],
       "optional": [
         "llm",

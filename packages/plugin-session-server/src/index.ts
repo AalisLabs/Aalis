@@ -1,4 +1,3 @@
-import { join } from 'node:path';
 import { agent } from '@aalis/api-agent';
 import { approvals } from '@aalis/api-approval';
 import { authority } from '@aalis/api-authority';
@@ -7,7 +6,6 @@ import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
-import { hostPaths } from '@aalis/api-host-paths';
 import { i18n } from '@aalis/api-i18n';
 import { type InboundMedia, inboundMedia } from '@aalis/api-media';
 import { compression, memory } from '@aalis/api-memory';
@@ -61,10 +59,11 @@ import { createTurnControl } from './turns.js';
 const uses = {
   /** 会话表与增删改都经它；审批按根会话的机器人账号认限定了账号的接入 */
   sessionManager,
-  /** 已读时间落在本插件的插件数据里；发来的附件存在会话媒体目录里；签发文件句柄时按存储根的种类挡掉插件状态 */
+  /**
+   * 已读时间落在本插件的插件数据里；发来的附件存在会话媒体目录里；签发文件句柄时按存储根的种类挡掉插件状态；
+   * 审批的审计写在 data:/audit 下
+   */
   storage,
-  /** 审批的审计写在数据目录的 state/audit 下 */
-  paths: hostPaths,
   /** 历史从存档归并 */
   memory,
   /**
@@ -203,7 +202,7 @@ async function run(caps: Caps): Promise<void> {
   const approval = createApprovals({
     events: events.use,
     logger: logger.use,
-    auditFile: join(caps.paths.use.state, 'audit', 'approvals.jsonl'),
+    auditFile: await store.resolveLocalPath('data:/audit/approvals.jsonl', 'write'),
     displaySpec,
     // 来源链是根会话以下的各级父会话与它自己。找得到根会话时父会话链完整、不成环，ancestorsOf 的第一级就是它
     rootOf: sessionId => {

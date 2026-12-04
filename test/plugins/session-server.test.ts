@@ -58,10 +58,11 @@ const apps: App[] = [];
 /** 每个 App 一个临时数据目录：会话服务的审批审计写在它下面 */
 const homes: string[] = [];
 /** 像 runtime 一样在根上提供 host-paths，数据目录是新建的临时目录 */
-function provideHome(app: App): void {
+function provideHome(app: App): string {
   const home = mkdtempSync(join(tmpdir(), 'aalis-session-server-'));
   homes.push(home);
   provideHostPaths(app, home);
+  return home;
 }
 /** 一个临时文件夹（真实路径），用例结束时删掉 */
 function folder(): string {
@@ -148,11 +149,11 @@ async function setup({
   };
   const { app, store } = hostedApp(doc, { logger, provider: save ? { save } : undefined });
   apps.push(app);
-  provideHome(app);
+  const home = provideHome(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks, services, sessionManager, sessionProtocol });
   host.provide.use(memory, mem as never);
-  const disk = memoryStorage(files);
+  const disk = memoryStorage(files, home);
   const readFile = disk.readFile.bind(disk);
   disk.readFile = (async (uri: string, encoding?: BufferEncoding) => {
     if (unreadable.includes(uri)) throw Object.assign(new Error(`EACCES: ${uri}`), { code: 'EACCES' });

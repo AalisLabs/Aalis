@@ -65,7 +65,7 @@ describe('重启之后的后台任务', () => {
       provideHostPaths(app, home);
       await registerHubs(app);
       const host = app.bind({ provide, services, tools, backgroundTasks, agent, sessionManager, sessionProtocol });
-      host.provide.use(storage, memoryStorage(files));
+      host.provide.use(storage, memoryStorage(files, home));
       if (archive) host.provide.use(memory, archive);
       else await app.plugin(memoryInMemoryPlugin);
       await app.plugin(createMockLLMPlugin({ responses }));

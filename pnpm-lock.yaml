@@ -2986,9 +2986,6 @@ importers:
       '@aalis/api-host-config':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-host-config
-      '@aalis/api-host-paths':
-        specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../api-host-paths
       '@aalis/api-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-i18n
@@ -3683,12 +3680,12 @@ importers:
       '@aalis/api-events':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-events
-      '@aalis/api-host-paths':
-        specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../api-host-paths
       '@aalis/api-llm':
         specifier: workspace:>=0.15.0 <1.0.0
         version: link:../api-llm
+      '@aalis/api-storage':
+        specifier: workspace:>=0.10.2 <1.0.0
+        version: link:../api-storage
       '@aalis/api-webui':
         specifier: workspace:>=0.13.0 <1.0.0
         version: link:../api-webui

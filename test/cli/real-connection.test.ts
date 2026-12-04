@@ -44,7 +44,7 @@ async function startInstance() {
   await registerHubs(app);
   provideGateway(app);
   await app.plugin(memoryInMemoryPlugin);
-  app.bind({ provide }).provide.use(storage, memoryStorage(new Map()));
+  app.bind({ provide }).provide.use(storage, memoryStorage(new Map(), home));
   for (const definition of [i18nPlugin, sessionManagerPlugin, sessionServerPlugin]) await app.plugin(definition, {});
   await registerNetwork(app);
   await app.plugin(webuiServer, WEBUI);

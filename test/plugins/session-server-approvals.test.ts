@@ -109,9 +109,10 @@ async function setup() {
   await app.plugin(memoryInMemoryPlugin);
   const home = mkdtempSync(join(tmpdir(), 'aalis-approvals-'));
   homes.push(home);
-  const { state } = provideHostPaths(app, home);
+  provideHostPaths(app, home);
+  const state = join(home, 'state');
   const host = app.bind({ provide, events, hooks, memory, sessionManager, sessionProtocol, approvals, tools });
-  host.provide.use(storage, memoryStorage(new Map()));
+  host.provide.use(storage, memoryStorage(new Map(), home));
   // 会话表里预置的房间（旧写法 id）：群与 owner 与机器人的私聊
   const rooms = [ROOM, OWNER_DM];
   await seedRooms(

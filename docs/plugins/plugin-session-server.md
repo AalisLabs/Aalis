@@ -42,7 +42,6 @@ definePlugin({
   uses: {
     sessionManager,
     storage,
-    paths: hostPaths,
     memory,
     hooks,
     events,
@@ -206,7 +205,7 @@ owner 自己的会话与房间的子会话不标：会话服务本身就是 owne
 
 ### 审计
 
-请求与决定成对追加到数据目录的 `state/audit/approvals.jsonl`（经 host-paths 取数据目录），每行一个 JSON 对象，同一个 `id` 的请求总在它的决定之前。不进模型上下文。
+请求与决定成对追加到存储地址 `data:/audit/approvals.jsonl`（位置向存储服务要；装着本机存储插件时是数据目录的 `state/audit/approvals.jsonl`），每行一个 JSON 对象，同一个 `id` 的请求总在它的决定之前。不进模型上下文。
 
 ```jsonc
 { "type": "request", "id": "…", "at": 1760000000000, "sessionId": "…", "turnId": "…", "callId": "…",

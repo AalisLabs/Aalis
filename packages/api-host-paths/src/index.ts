@@ -30,7 +30,10 @@ export function envPrefix(name: string): string {
   return `${name.toUpperCase()}_`;
 }
 
-/** 宿主解析出的路径，全部是绝对路径。 */
+/**
+ * 宿主解析出的路径，全部是绝对路径。只有宿主自己用的各处；数据目录下放插件数据的各处由提供存储的一方定位置，
+ * 插件经存储服务取用
+ */
 export interface HostPaths {
   /**
    * 应用名：宿主应用给自己起的名字，只有小写字母与数字，没另给时是 `aalis`。主配置文件名、环境变量名的前缀
@@ -49,22 +52,12 @@ export interface HostPaths {
   readonly config: string;
   /** 密钥文件 `secrets.yaml` */
   readonly secrets: string;
-  /** 插件状态：数据库、向量库、checkpoint、各插件的数据目录 */
-  readonly state: string;
+  /** 文件日志所在的目录 */
   readonly logs: string;
-  readonly cache: string;
   /** 运行期文件：runtime 的实例锁，以及让本机客户端找到这个实例的运行文件（连接地址与凭据，只给本机用户读写） */
   readonly run: string;
-  /** 临时区，按会话分子目录 */
-  readonly tmp: string;
   /** 存下来就会自己生效、owner 与她都会读改的内容（人设、技能等），各插件在里面按目录名分开（api-storage 的 content） */
   readonly self: string;
-  /** 默认工作区：owner 本机默认工作区的真实文件夹，`<数据目录>/workspace` */
-  readonly workspace: string;
-  /** 聊天窗口各自的文件夹所在的目录，`<数据目录>/places`；窗口自己的文件夹在第一次要用时才建 */
-  readonly places: string;
-  /** 会话里收到的文件（图片、音频、视频与别的文件）存放的目录，`<数据目录>/attachments` */
-  readonly attachments: string;
 }
 
 export const hostPaths = defineService<HostPaths>('host-paths');

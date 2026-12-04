@@ -57,7 +57,7 @@ async function setup() {
   homes.push(home);
   provideHostPaths(app, home);
   const host = app.bind({ provide, sessionManager, approvals });
-  host.provide.use(storage, memoryStorage(new Map()));
+  host.provide.use(storage, memoryStorage(new Map(), home));
   host.provide.use(authority, { isOwner } as never);
   await app.plugin(toolsPlugin, {});
   await app.plugin(sessionManagerPlugin, {});

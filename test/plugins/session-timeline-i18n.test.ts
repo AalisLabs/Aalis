@@ -105,7 +105,7 @@ async function setup({ summaryFails = false } = {}) {
     sessionManager,
     sessionProtocol,
   });
-  host.provide.use(storage, memoryStorage(new Map()));
+  host.provide.use(storage, memoryStorage(new Map(), home));
   host.provide.use(authority, {
     isOwner: (p: string, u?: string) => p === OWNER.platform && u === OWNER.userId,
   } as never);

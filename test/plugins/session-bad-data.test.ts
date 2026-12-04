@@ -53,7 +53,7 @@ async function setup(
   await registerHubs(app);
   await app.plugin(memoryInMemoryPlugin);
   const host = app.bind({ provide, events, memory, sessionManager, sessionProtocol });
-  host.provide.use(storage, memoryStorage(new Map()));
+  host.provide.use(storage, memoryStorage(new Map(), home));
   host.provide.use(authority, { isOwner: (p: string, u?: string) => p === 'webui' && u === 'console' } as never);
   const mem = host.memory.use;
   for (const [key, data] of Object.entries(records)) await mem.saveMetadata('sessions', key, data as never);

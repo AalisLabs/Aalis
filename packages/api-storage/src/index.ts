@@ -128,7 +128,8 @@ export interface StorageService {
   mkdir(uri: string): Promise<string>;
   delete(uri: string): Promise<void>;
   /**
-   * 把 storage URI 解析为本机绝对路径，给必须使用本地路径的子进程（shell、code-runner）用。
+   * 把 storage URI 解析为本机绝对路径，给必须按本机路径读写的一方用：子进程（shell、code-runner），以及自己打开文件的插件
+   * （数据库文件、只追加的记录）。
    *
    * 注意：解析过程会校验目标位于声明的根内，但**不会限制后续子进程的访问范围**。
    * 调用方必须自觉只把这条路径用作"工作目录/起点"，不要把它当成沙箱边界。

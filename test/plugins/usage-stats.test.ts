@@ -11,12 +11,13 @@ import {
   llm,
   metered,
 } from '../../packages/api-llm/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { type InfoItem, type PageTab, type TableRow, webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, definePlugin, type Logger, provide } from '../../packages/core/src/index.js';
 import usageStats from '../../packages/plugin-usage-stats/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
-import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-files.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -77,7 +78,7 @@ async function start(home: string, config: Record<string, unknown> = {}) {
   const app = new App({ logLevel: 'warn', logger });
   provideEvents(app);
   apps.push(app);
-  provideHostPaths(app, home);
+  app.bind({ provide }).provide.use(storage, memoryStorage(new Map(), home));
   const pages = pageHost();
   hosts.push(pages);
   app.bind({ provide }).provide.use(webuiServer, pages.service);

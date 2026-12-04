@@ -85,7 +85,7 @@ async function startStack({ withSessionServer = true } = {}) {
   await app.plugin(messageArchivePlugin, { debugLogs: false });
   await app.plugin(gatewayPlugin);
   await app.plugin(agentPlugin, { systemPrompt: 'test' });
-  app.bind({ provide }).provide.use(storage, memoryStorage(new Map()));
+  app.bind({ provide }).provide.use(storage, memoryStorage(new Map(), paths.data));
   await app.plugin(sessionManagerPlugin, {});
   const sessionServer = async () => {
     await app.plugin(sessionServerPlugin, {});
@@ -254,7 +254,7 @@ describe('/session 接上真的会话服务', () => {
     });
     expect(await outcome).toEqual({ approvalId: approval.id, approved: true });
 
-    const audit = join(paths.state, 'audit', 'approvals.jsonl');
+    const audit = join(paths.data, 'state', 'audit', 'approvals.jsonl');
     const lines = await vi.waitFor(() => {
       const read = readFileSync(audit, 'utf8').split('\n').filter(Boolean);
       expect(read).toHaveLength(2);

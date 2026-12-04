@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
 
@@ -10,9 +11,10 @@ const sizeOf = (value: string | Uint8Array) =>
 
 /**
  * pluginData 与 workspace 两个根的内存 storage：读写、列目录、stat、按前缀删目录；不存在的一律抛 ENOENT。
- * 目录不单独存，有文件在它下面就算存在。
+ * 目录不单独存，有文件在它下面就算存在。给了数据目录 `dataDir` 时另认 `data:/` 的地址换成本机路径
+ * （`<dataDir>/state/...`，与本机存储插件定的位置相同）：给自己按路径打开文件的插件（只追加的记录）用，那些文件落在磁盘上。
  */
-export function memoryStorage(files: MemoryFiles): StorageService {
+export function memoryStorage(files: MemoryFiles, dataDir?: string): StorageService {
   const roots = ['pluginData', 'workspace'].map(name => ({
     name,
     label: `${name}(内存)`,
@@ -75,6 +77,14 @@ export function memoryStorage(files: MemoryFiles): StorageService {
       if (hits.length === 0) throw notFound(uri);
       for (const key of hits) files.delete(key);
     },
+    ...(dataDir === undefined
+      ? {}
+      : {
+          async resolveLocalPath(uri: string) {
+            if (!uri.startsWith('data:/')) throw new Error(`内存 storage 只给 data 根的本机路径: ${uri}`);
+            return join(dataDir, 'state', uri.slice('data:/'.length));
+          },
+        }),
   } as unknown as StorageService;
 }
 
