@@ -538,6 +538,8 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - 新包 @aalis/plugin-network：网络服务的实现。具名出口（HTTP 代理）与默认出口（初始直连），按插件实例指定出口；连本机回环的一律直连；出口策略（只放行公网地址、另外拒绝的网段、只允许的端口、不判地址的主机）在这里配，写错一项时取不可信网址一律拒绝。本机代理每个出口一个，在 127.0.0.1 的随机端口上，只收 CONNECT 与绝对地址形式的 http 请求，按出口策略判目标、按调用方的出口转出，不认证。入站（主机白名单、允许监听本机以外的地址，默认关）在这里配：监听地址不是本机回环又没打开开关的拒绝、不监听；每个请求先核对主机名（IP 地址、localhost、监听地址或主机白名单里的，不是的回 421）与来源（改状态的请求与升级请求带了 Origin 的要与 Host 同源，不是的回 403）。环境变量里的代理设置不起作用，启动日志写明。独占登记，不能开第二个实例。
 - @aalis/api-process：新增 `withoutProxyVariables(env)`，去掉代理变量一族（名字不分大小写为 `http_proxy`、`https_proxy`、`all_proxy`、`ftp_proxy`、`no_proxy`、`npm_config_proxy`、`npm_config_https_proxy`、`npm_config_noproxy`），交回新对象。
 - create-aalis：`minimal` 起各档多装 `@aalis/plugin-network`。
+- @aalis/plugin-file-reader、@aalis/plugin-office、@aalis/plugin-tool-system：新增必需依赖 `network`，没有网络服务时停在等待。取模型、用户或外来消息给的网址（file-reader 的网址附件、office 插图的网址、`http_request` 与 `http_download`）改经网络服务的 `fetchUntrusted`，走本插件实例的出口，目标按网络服务配置里的出口策略判；原先经 @aalis/util-network-guard 的 `safeFetch` 直连，策略取宿主配置顶层的 `network`。目标被拒时的报错改成网络服务的文字，`http_request`、`http_download` 回给模型的 `error` 与 file-reader 附件描述里「处理失败：」之后的原因随之改变，如「拒绝访问：<主机> 解析得到 <地址>，不是公网单播地址。」（原先 IP 写法的目标是「拒绝访问私网/回环地址: <主机>」，域名是「拒绝访问：<主机> 解析得到私网地址 <地址>」）、「只能取 http 与 https 的网址，收到的是 <协议>。」（原先「仅支持 http/https，收到 <协议>」）、「跳转超过 5 次。」（原先「重定向次数超过上限 (5)」）。三个包不再依赖 @aalis/util-network-guard。
+- @aalis/plugin-memory-mongodb：新增必需依赖 `network`，没有网络服务时停在等待。连接前按网络服务的 `routeFor` 看连接串里每个数据库主机的走法（`mongodb+srv` 看 SRV 域名）：本实例的出口是 HTTP 代理、又有数据库主机不在本机回环上时不连，激活失败，报一行配置错误「MongoDB 驱动经不了 HTTP 代理：实例 <实例> 的网络出口是 HTTP 代理，而数据库主机 <主机> 不在本机（不是 localhost 或回环地址），不连。…」（驱动只支持 SOCKS5 代理）；直连的与数据库在本机回环上的照常连。原先一律直连。
 
 ### 终端客户端
 

@@ -23,6 +23,8 @@ const SOURCE = {
   databaseInUse:
     'MongoDB 库 {database} 已被实例 {holder} 使用（同一连接串），两个实例不能共用一个库：请给 {instance} 另配 database',
   connectFailed: 'MongoDB 连接失败（确认 MongoDB 在运行、配置项 uri 写对）：{error}',
+  httpProxyUnsupported:
+    'MongoDB 驱动经不了 HTTP 代理：实例 {instance} 的网络出口是 HTTP 代理，而数据库主机 {host} 不在本机（不是 localhost 或回环地址），不连。要连它，在网络出口的「按实例指定出口」里给 {instance} 指定 direct。',
   unownedData:
     'MongoDB 库 {database} 里已有数据，但没有记录它归哪个数据目录。若这就是本数据目录的数据，在 {instance} 的配置里写 claimFrom: unowned 后重启认领；否则给它另配 database',
   ownerRecordBroken:

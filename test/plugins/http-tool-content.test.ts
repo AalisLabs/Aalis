@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { registerHttpTools } from '../../packages/plugin-tool-system/src/tools/http.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
@@ -11,17 +11,15 @@ import { toolContext } from '../fixtures/tool-call.js';
 // 没写 Content-Type（任何大小写）时补 application/json。按 Content-Length 判超限后取消响应体，不占着连接。
 // ════════════════════════════════════════════════════════════
 
-const net = vi.hoisted(() => ({
+/** 网络服务的替身：取不可信网址时记下请求、就地回 respond 给的响应，不联网 */
+const net = {
   respond: (): Response => new Response(''),
   requests: [] as Array<{ url: string; init: RequestInit }>,
-}));
-vi.mock(import('../../packages/util-network-guard/src/index.js'), async importOriginal => ({
-  ...(await importOriginal()),
-  safeFetch: async (url: string, init: RequestInit = {}) => {
+  fetchUntrusted: async (url: string, init: RequestInit = {}) => {
     net.requests.push({ url, init });
     return net.respond();
   },
-}));
+};
 
 const MAX = 4096;
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52]);
@@ -34,7 +32,12 @@ describe('http_request：正文按内容判、请求正文的两个参数', () =
         handlers[t.definition.function.name] = t.handler;
       },
     }),
-    { defaultTimeout: 30000, maxResponseSize: MAX, storage: fixedRef({ writeFile: async () => undefined } as never) },
+    {
+      defaultTimeout: 30000,
+      maxResponseSize: MAX,
+      storage: fixedRef({ writeFile: async () => undefined } as never),
+      network: net,
+    },
   );
   const call = async (name: string, args: Record<string, unknown>) =>
     JSON.parse((await handlers[name](args, toolContext({ sessionId: 's' }))) as string);

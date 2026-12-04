@@ -2,13 +2,15 @@ import { Buffer } from 'node:buffer';
 import { createServer, type Server } from 'node:http';
 import { Readable } from 'node:stream';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { Network } from '../../packages/api-network/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
+import { App } from '../../packages/core/src/index.js';
 import { DocSessionManager } from '../../packages/plugin-office/src/session.js';
 import { registerDocxTools } from '../../packages/plugin-office/src/tools/docx.js';
 import { registerPptTools } from '../../packages/plugin-office/src/tools/pptx.js';
 import { loadImage } from '../../packages/plugin-office/src/utils.js';
-import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
+import { networkFor, registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -26,13 +28,17 @@ const WEBP = Buffer.concat([Buffer.from('RIFF'), Buffer.from([26, 0, 0, 0]), Buf
 /** 'BM'、文件长度、保留字、像素偏移与 40 字节的 DIB 头长度 */
 const BMP = Buffer.from('424d3a0000000000000036000000280000000000', 'hex');
 
+let app: App;
+let network: Network;
 let server: Server;
 let base: string;
 /** /hang 只收不回：收到与断开了的次数 */
 const hang = { requested: 0, closed: 0 };
 
 beforeAll(async () => {
-  setNetworkPolicy({ blockPrivate: false }); // 只为连本机测试服务；afterAll 复原
+  app = new App({ logLevel: 'error' });
+  await registerNetwork(app, { policy: { blockPrivate: false } }); // 只为连本机测试服务
+  network = await networkFor(app, 'office-images');
   server = createServer((req, res) => {
     if (req.url === '/hang') {
       hang.requested++;
@@ -74,13 +80,12 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  setNetworkPolicy({ blockPrivate: true });
   server.closeAllConnections();
   await new Promise<void>(resolve => server.close(() => resolve()));
+  await app.stop();
 });
 
 afterEach(() => {
-  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -90,7 +95,7 @@ describe('office loadImage：远程图片下载', () => {
   it('超过 20 MiB 的响应在读完之前被拒（无 Content-Length 按流式累计，有则按声明值）', async () => {
     // 只取错误文案断言：若误放行，把 21 MiB 的 Buffer 交给断言库会在格式化失败信息时耗尽内存
     const failure = (path: string) =>
-      loadImage(noStorage, `${base}${path}`, 'data:/docs').then(
+      loadImage(noStorage, network, `${base}${path}`, 'data:/docs').then(
         () => '未拒绝',
         (err: unknown) => (err instanceof Error ? err.message : String(err)),
       );
@@ -99,17 +104,15 @@ describe('office loadImage：远程图片下载', () => {
   });
 
   it('下载请求带 15 秒超时信号；正常大小照常返回内容与格式', async () => {
-    const realFetch = globalThis.fetch;
     let signal: AbortSignal | undefined;
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string | URL, init?: RequestInit) => {
+    const watched = {
+      fetchUntrusted: (url: string, init?: RequestInit) => {
         signal = init?.signal ?? undefined;
-        return realFetch(url, init);
-      }),
-    );
+        return network.fetchUntrusted(url, init);
+      },
+    };
     const timeoutSpy = vi.spyOn(AbortSignal, 'timeout');
-    const r = await loadImage(noStorage, `${base}/ok.png`, 'data:/docs');
+    const r = await loadImage(noStorage, watched, `${base}/ok.png`, 'data:/docs');
     expect(r.buffer.equals(PNG)).toBe(true);
     expect(r.format.format).toBe('PNG');
     expect(signal, '下载未带 AbortSignal，慢速对端会让整轮工具调用一直阻塞').toBeInstanceOf(AbortSignal);
@@ -119,7 +122,7 @@ describe('office loadImage：远程图片下载', () => {
   });
 
   it('协议名大写的网址同样按网址下载（协议名不分大小写），不当成相对路径去读存储', async () => {
-    const r = await loadImage(noStorage, `${base.replace('http://', 'HTTP://')}/ok.png`, 'data:/docs');
+    const r = await loadImage(noStorage, network, `${base.replace('http://', 'HTTP://')}/ok.png`, 'data:/docs');
     expect(r.buffer.equals(PNG)).toBe(true);
   });
 
@@ -131,11 +134,10 @@ describe('office loadImage：远程图片下载', () => {
         cancelled = true;
       },
     });
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response(body, { status: 404 })),
+    const notFound = { fetchUntrusted: async () => new Response(body, { status: 404 }) };
+    await expect(loadImage(noStorage, notFound, `${base}/missing.png`, 'data:/docs')).rejects.toThrow(
+      '图片下载失败: 404',
     );
-    await expect(loadImage(noStorage, `${base}/missing.png`, 'data:/docs')).rejects.toThrow('图片下载失败: 404');
     expect(cancelled, '没读的响应体没有取消').toBe(true);
   });
 });
@@ -157,19 +159,19 @@ function storageWith(files: Record<string, Buffer>) {
 describe('office loadImage：格式按文件头认', () => {
   it('扩展名写成 .png 的 JPEG：存储与网址来源都按 JPEG 收下', async () => {
     const { storage } = storageWith({ 'data:/docs/pic.png': JPEG });
-    expect((await loadImage(storage, 'data:/docs/pic.png', 'data:/docs')).format.format).toBe('JPEG');
-    expect((await loadImage(noStorage, `${base}/mislabeled.png`, 'data:/docs')).format.format).toBe('JPEG');
+    expect((await loadImage(storage, network, 'data:/docs/pic.png', 'data:/docs')).format.format).toBe('JPEG');
+    expect((await loadImage(noStorage, network, `${base}/mislabeled.png`, 'data:/docs')).format.format).toBe('JPEG');
   });
 
   it('类型头写着 image/png、内容是文本：报不是图片', async () => {
-    await expect(loadImage(noStorage, `${base}/text.png`, 'data:/docs')).rejects.toThrow('不是图片');
+    await expect(loadImage(noStorage, network, `${base}/text.png`, 'data:/docs')).rejects.toThrow('不是图片');
   });
 
   it('相对路径落在输出目录下；宿主机绝对路径（含 C:/）报错，不当存储地址读', async () => {
     const { storage, reads } = storageWith({ 'data:/docs/a/pic.png': PNG });
-    expect((await loadImage(storage, 'a/pic.png', 'data:/docs')).format.format).toBe('PNG');
-    await expect(loadImage(storage, 'C:/x.png', 'data:/docs')).rejects.toThrow('宿主机绝对路径');
-    await expect(loadImage(storage, '/abs/x.png', 'data:/docs')).rejects.toThrow('宿主机绝对路径');
+    expect((await loadImage(storage, network, 'a/pic.png', 'data:/docs')).format.format).toBe('PNG');
+    await expect(loadImage(storage, network, 'C:/x.png', 'data:/docs')).rejects.toThrow('宿主机绝对路径');
+    await expect(loadImage(storage, network, '/abs/x.png', 'data:/docs')).rejects.toThrow('宿主机绝对路径');
     expect(reads).toEqual(['data:/docs/a/pic.png']);
   });
 });
@@ -187,6 +189,7 @@ describe('doc_add_image / ppt_add_image：嵌不进的格式明确报错', () =>
       }),
       sessions,
       storageWith(files).storage,
+      network,
       'data:/docs',
       'Aalis',
     );
@@ -234,7 +237,7 @@ describe('doc_add_image / ppt_add_image：下载随这次调用中止', () => {
     const onRegister = (t: Omit<RegisteredTool, 'pluginName'>) => {
       out[t.definition.function.name] = t;
     };
-    register(stubBoundTools({ onRegister }), sessions, noStorage, 'data:/docs', 'Aalis');
+    register(stubBoundTools({ onRegister }), sessions, noStorage, network, 'data:/docs', 'Aalis');
     const ctx = toolContext({ sessionId: 's' });
     const { docId } = JSON.parse((await out[create].handler({ filename }, ctx)) as string);
     if (name === 'ppt_add_image') await out.ppt_add_slide.handler({ docId }, ctx);

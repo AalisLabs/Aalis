@@ -15,6 +15,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { i18nSection, renderIn } from '../fixtures/host-language.js';
 import { provideEvents, registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { roomCommands, seedRooms } from '../fixtures/rooms.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -40,6 +41,7 @@ async function room(language: string) {
   const { app } = hostedApp(i18nSection([language]), { logger: silent });
   apps.push(app);
   await registerHubs(app);
+  await registerNetwork(app);
   await app.plugin(memoryInMemory);
   const host = app.bind({ memory });
   await seedRooms(host.memory.use, { [ROOM]: ROOM });

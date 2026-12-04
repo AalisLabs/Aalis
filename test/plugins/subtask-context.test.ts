@@ -4,6 +4,7 @@ import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import office from '../../packages/plugin-office/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { startSubtaskHub } from '../fixtures/subtask.js';
 
 // ════════════════════════════════════════════════════════════
@@ -64,6 +65,7 @@ describe('office 的工具说明写子任务怎么用文档', () => {
       registerGroup: () => () => {},
     } as never);
     host.provide.use(storage, { listRoots: () => [] } as never);
+    await registerNetwork(app);
     await app.plugins.register(office, {});
     return out;
   }

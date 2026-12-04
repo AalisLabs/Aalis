@@ -9,6 +9,7 @@ import fileReaderPlugin from '../../packages/plugin-file-reader/src/index.js';
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { emptyMediaCaps, fixedRef } from '../fixtures/service-ref.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { deferred } from '../helpers/deferred.js';
@@ -212,6 +213,7 @@ async function bootFileReader() {
       files.set(uri, typeof data === 'string' ? Buffer.from(data, 'utf-8') : Buffer.from(data));
     },
   } as unknown as StorageService);
+  await registerNetwork(app);
   await app.plugins.register(fileReaderPlugin, {});
   const run = (message: IncomingMessage) => host.hooks.use.run('agent:input:before', { message }, async () => {});
   return { run, writes };

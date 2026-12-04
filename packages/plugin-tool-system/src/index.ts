@@ -1,4 +1,5 @@
 import { commands } from '@aalis/api-commands';
+import { network } from '@aalis/api-network';
 import { processService } from '@aalis/api-process';
 import { storage } from '@aalis/api-storage';
 import { tools, withToolGroups } from '@aalis/api-tools';
@@ -81,6 +82,7 @@ const uses = {
   tools: optional(tools),
   logger,
   config,
+  network,
   commands: optional(commands),
   storage: optional(storage),
   process: optional(processService),
@@ -152,7 +154,7 @@ function registerSystemToolset(caps: Caps): void {
   }
 
   if (cfg.http.enabled) {
-    registerHttpTools(systemTools, { ...cfg.http, storage: caps.storage });
+    registerHttpTools(systemTools, { ...cfg.http, storage: caps.storage, network: caps.network.use });
     registered.push('http');
     logger.use.info('HTTP 工具已启用');
   }

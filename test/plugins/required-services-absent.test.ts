@@ -22,6 +22,7 @@ import userRelationPlugin from '../../packages/plugin-user-relation/src/index.js
 import { provideAgent } from '../fixtures/agent.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -128,6 +129,7 @@ describe('依赖的服务不在时插件跟着停下', () => {
     apps.push(app);
     await registerHubs(app);
     provideMemoryStorage(app);
+    await registerNetwork(app);
     const state = () => app.plugins.getPlugin(plugin.name)?.state;
     for (const extra of extras) await app.plugin(extra);
     await app.plugin(source);

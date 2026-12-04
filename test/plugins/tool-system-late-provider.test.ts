@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { network } from '../../packages/api-network/src/index.js';
 import { type ExecResult, processService } from '../../packages/api-process/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
@@ -9,13 +10,8 @@ import { toolContext } from '../fixtures/tool-call.js';
 // ════════════════════════════════════════════════════════════
 // storage、process 是 tool-system 的 optional 依赖：不在激活的条件里，本插件激活时它们在不在只看时机。之后才上线的，
 // shell、文件、cwd、cd 与 http_download 也要用得上；提供者换一家也不撤工具（撤工具会中止这条登记上在跑的调用）。替身服务，
-// 不启动进程、不碰磁盘；安全取数换成就地回响应体，不联网。
+// 不启动进程、不碰磁盘；网络服务就地回响应体，不联网。
 // ════════════════════════════════════════════════════════════
-
-vi.mock(import('../../packages/util-network-guard/src/index.js'), async importOriginal => ({
-  ...(await importOriginal()),
-  safeFetch: async () => new Response('zz-body', { headers: { 'content-type': 'text/plain' } }),
-}));
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -45,7 +41,7 @@ const fakeProcess = (out: string) => ({
 const parse = (out: Awaited<ReturnType<RegisteredTool['handler']>>) =>
   JSON.parse(typeof out === 'string' ? out : out.content) as Record<string, unknown>;
 
-/** 只装 tool-system（storage、process 都不在）；call 直接调登记下来的工具，withdrawn 记下被撤的工具名 */
+/** 只装 tool-system 与网络服务的替身（storage、process 都不在）；call 直接调登记下来的工具，withdrawn 记下被撤的工具名 */
 async function boot() {
   const app = new App({ logLevel: 'error', logHub: new LogHub() });
   apps.push(app);
@@ -59,6 +55,9 @@ async function boot() {
       return () => withdrawn.push(name);
     },
     registerGroup: () => () => {},
+  } as never);
+  host.provide.use(network, {
+    fetchUntrusted: async () => new Response('zz-body', { headers: { 'content-type': 'text/plain' } }),
   } as never);
   await app.plugins.register(toolSystem);
   expect(app.plugins.getPlugin(toolSystem.name)?.state).toBe('active');

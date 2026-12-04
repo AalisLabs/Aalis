@@ -14,10 +14,10 @@ const MAX = 4096;
 const CHUNK = 1024;
 
 /** 响应体桩：每次 pull 吐 1KB、不带 Content-Length；有限流（16 块后结束），回归时快速失败而不是一直阻塞到超时 */
-const stream = vi.hoisted(() => ({ pulled: 0, cancelled: false }));
-vi.mock(import('../../packages/util-network-guard/src/index.js'), async importOriginal => ({
-  ...(await importOriginal()),
-  safeFetch: async () =>
+const stream = { pulled: 0, cancelled: false };
+/** 网络服务的替身：取不可信网址时就地回上面的响应体，不联网 */
+const network = {
+  fetchUntrusted: async () =>
     new Response(
       new ReadableStream<Uint8Array>({
         pull(controller) {
@@ -31,7 +31,7 @@ vi.mock(import('../../packages/util-network-guard/src/index.js'), async importOr
       }),
       { headers: { 'content-type': 'text/plain' } },
     ),
-}));
+};
 
 describe('http 工具：响应体流式限额', () => {
   const writeFile = vi.fn(async () => undefined);
@@ -42,7 +42,7 @@ describe('http 工具：响应体流式限额', () => {
         handlers[t.definition.function.name] = t.handler;
       },
     }),
-    { defaultTimeout: 30000, maxResponseSize: MAX, storage: fixedRef({ writeFile } as never) },
+    { defaultTimeout: 30000, maxResponseSize: MAX, storage: fixedRef({ writeFile } as never), network },
   );
 
   beforeEach(() => {

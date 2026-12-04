@@ -16,6 +16,7 @@ export default definePlugin({
     tools: optional(tools),
     logger,
     config,
+    network,
     commands: optional(commands),
     storage: optional(storage),
     process: optional(processService),
@@ -101,6 +102,8 @@ shell 工具只有 `exec`。`exec` 声明命令类展示（命令在 `command`�
 
 `http_request` 的请求正文有两个参数，只给一个：`body` 是字符串，原样发出，不补任何请求头（fetch 按字符串给 `text/plain;charset=UTF-8`）；`json` 是对象，按 `JSON.stringify` 发出，请求头里没写 `Content-Type`（不分大小写）时补 `application/json`；给的不是对象（字符串、数组、`null`）报错，字符串正文用 `body`。两个都给的报错。响应正文是不是文本按内容判：按服务端声明的 charset（`Content-Type` 的 `charset` 参数，没声明的与认不出的按 UTF-8）解得开、不含 NUL 字节的给出正文（服务端声明的类型不常见也照样给），否则（二进制，或编码与声明的不符）只给「不是 <编码> 文本」与字节数、声明的 `Content-Type`；声明是 `application/json` 的正文美化后给出。`Content-Length` 超过 `http.maxResponseSize` 的不读，取消响应体，不占着连接；`http_download` 上游回错误状态时同样取消。
 
+两个工具取的网址来自模型或用户，经 [network 服务](../services/network.md)当不可信网址取：按网络出口的出口策略判目标（默认只放行公网地址），走本插件实例的出口。目标被拒时工具回 `error`，写「请求失败: 」或「下载失败: 」加网络服务的报错，如「请求失败: 拒绝访问：<主机> 解析得到 <地址>，不是公网单播地址。」
+
 `http_download` 声明可转后台：下载只认执行器给这次调用的中止信号，参数里没有超时，等多久同样由执行器的让出时限管；中止时下载停住、不写盘。`http.defaultTimeout` 只给 `http_request`：它另接执行器给这次调用的中止信号（随回合中止），与超时谁先到按谁停。
 
 ## file 工具：exclude/include 与 file_search 行为
@@ -185,7 +188,7 @@ V8 的正则回溯是同步执行的，超时与 abort 都打不断，`(a+)+$` �
 
 ## 共享 runtime 工具
 
-storage URI 规范化（`toStorageUri` / `resolveAgainstCwd` / `parseStorageUri`）已**抽取到** [@aalis/api-storage](../api/api-storage.md)，SSRF 私网判定（`isPrivateHost` / `isPrivateAddress`）已**抽取到** [@aalis/util-network-guard](../utils/network-guard.md)；本包内部以及 `plugin-tool-browser` / `plugin-tool-code-runner` 都直接复用，不再各写一份。`api-tools` 现为纯契约包，原 `utils` 已删除。
+storage URI 规范化（`toStorageUri` / `resolveAgainstCwd` / `parseStorageUri`）已**抽取到** [@aalis/api-storage](../api/api-storage.md)，本包内部与 `plugin-tool-code-runner` 都直接复用，不再各写一份；取不可信网址的目标判定在网络服务里（见上文 http 工具一节）。`api-tools` 现为纯契约包，原 `utils` 已删除。
 
 ## 指令
 

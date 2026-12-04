@@ -3,6 +3,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, LogHub, provide } from '../../packages/core/src/index.js';
 import office from '../../packages/plugin-office/src/index.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -33,6 +34,7 @@ async function activate(outputDir: string) {
     registerGroup: () => () => {},
   } as never);
   host.provide.use(storage, { listRoots: () => [] } as never);
+  await registerNetwork(app);
   await app.plugins.register(office, { outputDir });
   await pluginsSettled(app);
   return { entry: app.plugins.getPlugin(office.name), registered, errors };

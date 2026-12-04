@@ -1,3 +1,4 @@
+import type { Network } from '@aalis/api-network';
 import type { StorageService } from '@aalis/api-storage';
 import type { BoundTools } from '@aalis/api-tools';
 import type { MediaFormatName } from '@aalis/util-file-signature';
@@ -137,6 +138,7 @@ export function registerDocxTools(
   tools: BoundTools,
   sessions: DocSessionManager,
   storage: StorageService,
+  network: Pick<Network, 'fetchUntrusted'>,
   outputUri: string,
   author: string,
 ) {
@@ -455,7 +457,7 @@ export function registerDocxTools(
     policy: { level: 'owner', inScope: 0, confirm: false },
     async handler(args, callCtx) {
       const { state } = sessions.require(String(args.docId), 'docx').doc as { state: DocState };
-      const { buffer, format } = await loadImage(storage, String(args.source), outputUri, callCtx.signal);
+      const { buffer, format } = await loadImage(storage, network, String(args.source), outputUri, callCtx.signal);
       const imgType = DOCX_IMAGE_TYPES[format.format];
       if (!imgType) throw new Error(`Word 文档不支持 ${format.format} 图片`);
       const width = Number(args.width || 400);

@@ -9,6 +9,7 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { textPdf } from '../fixtures/file-heads.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { toolContext } from '../fixtures/tool-call.js';
@@ -95,6 +96,7 @@ async function uploaded(data: Buffer, sessionId = GROUP) {
     },
     registerGroup: () => () => {},
   } as never);
+  await registerNetwork(app);
   await app.plugin(fileReaderPlugin, {});
   const message: IncomingMessage = {
     content: '看看这个',

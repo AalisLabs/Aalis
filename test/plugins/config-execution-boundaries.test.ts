@@ -6,6 +6,7 @@ import { App, provide } from '../../packages/core/src/index.js';
 import draw from '../../packages/plugin-draw/src/index.js';
 import codeRunner from '../../packages/plugin-tool-code-runner/src/index.js';
 import toolSystem from '../../packages/plugin-tool-system/src/index.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -27,6 +28,7 @@ async function start(plugin: typeof codeRunner | typeof toolSystem | typeof draw
     host.provide.use(storage, {} as never);
     host.provide.use(processService, {} as never);
   }
+  if (plugin === toolSystem) await registerNetwork(app);
   await app.plugin(plugin, config);
   await pluginsSettled(app);
   return {

@@ -5,6 +5,7 @@ import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { hooks } from '@aalis/api-hooks';
 import { media } from '@aalis/api-media';
+import { network } from '@aalis/api-network';
 import { roomClass, sessionManager } from '@aalis/api-session-manager';
 import { isStorageNotFound, isStorageUri, isWebUrl, storage } from '@aalis/api-storage';
 import { type ToolCallContext, tools } from '@aalis/api-tools';
@@ -20,7 +21,6 @@ import {
   FILE_HEAD_BYTES,
   MEDIA_KIND_LABEL,
 } from '@aalis/util-file-signature';
-import { safeFetch } from '@aalis/util-network-guard';
 import { truncateChars } from '@aalis/util-text-normalize';
 import type { getDocumentProxy } from 'unpdf';
 import { formatImageSection, recognizeImages } from './doc-images.js';
@@ -179,6 +179,7 @@ function sanitizeFileName(name: string): string {
 
 const uses = {
   storage,
+  network,
   config,
   logger,
   lifecycle,
@@ -356,8 +357,8 @@ async function run(caps: Caps): Promise<void> {
   // ===== 附件的字节 =====
 
   /**
-   * 按来源取附件的字节：base64 data URL 解码；存储地址（QQ 发来的文件落盘在这里）先看大小，没超上限才读；网址经受保护的下载
-   * （拒内网地址）。别的来源（file://、本机路径）不读本机文件；没有来源的（实现端没给文件地址）如实写没给
+   * 按来源取附件的字节：base64 data URL 解码；存储地址（QQ 发来的文件落盘在这里）先看大小，没超上限才读；网址经网络服务
+   * 当不可信网址取（按出口策略判目标）。别的来源（file://、本机路径）不读本机文件；没有来源的（实现端没给文件地址）如实写没给
    */
   async function attachmentBytes(data: string): Promise<Source> {
     const dataUrl = /^data:[^,]*;base64,/.exec(data);
@@ -381,7 +382,9 @@ async function run(caps: Caps): Promise<void> {
    */
   async function download(url: string): Promise<Source> {
     const timeout = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS);
-    const response = await safeFetch(url, { signal: AbortSignal.any([timeout, lifecycle.use.signal]) });
+    const response = await caps.network.use.fetchUntrusted(url, {
+      signal: AbortSignal.any([timeout, lifecycle.use.signal]),
+    });
     if (!response.ok) {
       await response.body?.cancel();
       throw new Error(`下载失败：HTTP ${response.status}`);

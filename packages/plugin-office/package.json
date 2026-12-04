@@ -35,12 +35,12 @@
     "@aalis/api-storage": "workspace:>=0.9.0 <1.0.0",
     "@aalis/api-tools": "workspace:>=0.12.0 <1.0.0",
     "@aalis/util-bounded-map": "workspace:>=0.6.1 <1.0.0",
-    "@aalis/util-network-guard": "workspace:>=0.7.0 <1.0.0",
     "docx": "^9.5.0",
     "exceljs": "^4.4.0",
     "pdf-lib": "^1.17.1",
     "pptxgenjs": "^3.12.0",
-    "@aalis/util-file-signature": "workspace:>=0.1.0 <1.0.0"
+    "@aalis/util-file-signature": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",
@@ -56,6 +56,7 @@
         "config",
         "lifecycle",
         "logger",
+        "network",
         "storage",
         "tools"
       ],

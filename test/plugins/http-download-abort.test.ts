@@ -1,23 +1,23 @@
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { Network } from '../../packages/api-network/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
+import { App } from '../../packages/core/src/index.js';
 import { registerHttpTools } from '../../packages/plugin-tool-system/src/tools/http.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
+import { networkFor, registerNetwork } from '../fixtures/network.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
 // http_download 声明可转后台，只认执行器给这次调用的中止信号，不另设超时：本地测试服务器先回响应头与一段正文、
 // 之后一直不结束，中止时下载停住、不写盘。http_request 另有超时，同样接这次调用的中止信号，谁先到按谁停。
-// 安全取数换成普通 fetch，只为连本机的测试服务器。
+// 网络服务关掉只放行公网地址，只为连本机的测试服务器。
 // ════════════════════════════════════════════════════════════
 
-vi.mock(import('../../packages/util-network-guard/src/index.js'), async importOriginal => ({
-  ...(await importOriginal()),
-  safeFetch: (url: string, init?: RequestInit) => fetch(url, init),
-}));
-
+let app: App;
+let network: Network;
 let server: Server;
 let base: string;
 const hanging: ServerResponse[] = [];
@@ -26,6 +26,9 @@ const requested: string[] = [];
 const closed: string[] = [];
 
 beforeAll(async () => {
+  app = new App({ logLevel: 'error' });
+  await registerNetwork(app, { policy: { blockPrivate: false } });
+  network = await networkFor(app, 'http-tools');
   server = createServer((req, res) => {
     requested.push(req.url ?? '');
     req.on('close', () => closed.push(req.url ?? ''));
@@ -41,6 +44,7 @@ afterAll(async () => {
   for (const res of hanging) res.destroy();
   server.closeAllConnections();
   await new Promise<void>(resolve => server.close(() => resolve()));
+  await app.stop();
 });
 
 function register() {
@@ -52,7 +56,7 @@ function register() {
         registered[t.definition.function.name] = t;
       },
     }),
-    { defaultTimeout: 30_000, maxResponseSize: 1_048_576, storage: fixedRef({ writeFile } as never) },
+    { defaultTimeout: 30_000, maxResponseSize: 1_048_576, storage: fixedRef({ writeFile } as never), network },
   );
   return { download: registered.http_download, request: registered.http_request, writeFile };
 }

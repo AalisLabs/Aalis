@@ -26,6 +26,7 @@ import {
 import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { roomsDouble } from '../fixtures/rooms.js';
 
 // ════════════════════════════════════════════════════════════
@@ -138,6 +139,7 @@ async function boot(
   const app = new App({ logLevel: 'error' });
   cleanups.push(() => app.stop());
   await registerHubs(app);
+  await registerNetwork(app);
   provideGateway(app);
   const host = app.bind({ provide, events, hooks });
   const files = new Map<string, Buffer>();

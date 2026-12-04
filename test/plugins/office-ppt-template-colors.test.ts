@@ -52,6 +52,7 @@ async function mastersOf(template: string): Promise<MasterProps[]> {
     }),
     sessions,
     {} as never,
+    {} as never,
     'workspace:/',
   );
   const ctx = toolContext({ sessionId: 's', enabledGroups: undefined });

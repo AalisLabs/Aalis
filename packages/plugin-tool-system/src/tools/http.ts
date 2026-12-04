@@ -6,18 +6,20 @@
  * - http_download: 下载文件到 storage 受控路径
  */
 
+import type { Network } from '@aalis/api-network';
 import type { StorageService } from '@aalis/api-storage';
 import { parseUriRoot, resolveAgainstCwd } from '@aalis/api-storage';
 import { type BoundTools, wrapUntrustedContent } from '@aalis/api-tools';
 import type { ServiceSelection } from '@aalis/core';
 import { decodeUtf8Text } from '@aalis/util-file-signature';
-import { safeFetch } from '@aalis/util-network-guard';
 
 interface HttpConfig {
   defaultTimeout: number;
   maxResponseSize: number;
   /** storage 的选择层，调用时现查：http_download 写到当时选中的那一家，不在时回错 */
   storage: Pick<ServiceSelection<StorageService>, 'present' | 'use'>;
+  /** 两个工具取的网址来自模型或用户：经网络服务当不可信网址取 */
+  network: Pick<Network, 'fetchUntrusted'>;
 }
 
 /** 流式读取响应体，累计超过 maxBytes 立即中止并抛错——防无 Content-Length 时全量缓冲耗尽内存。 */
@@ -142,7 +144,7 @@ export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
           }
         }
 
-        const response = await safeFetch(url, fetchOptions);
+        const response = await config.network.fetchUntrusted(url, fetchOptions);
         const contentType = response.headers.get('content-type') || '';
         const contentLength = parseInt(response.headers.get('content-length') || '0', 10);
 
@@ -235,7 +237,7 @@ export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
       const storage = config.storage.use;
 
       try {
-        const response = await safeFetch(url, { signal: callCtx.signal });
+        const response = await config.network.fetchUntrusted(url, { signal: callCtx.signal });
 
         // 不下的响应体一律取消，不占着连接
         if (!response.ok) {

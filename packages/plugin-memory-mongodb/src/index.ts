@@ -7,6 +7,7 @@ import {
   type RecentMessageRecord,
   type RecentMessagesAcrossSessionsQuery,
 } from '@aalis/api-memory';
+import { network } from '@aalis/api-network';
 import {
   type BoundOf,
   config,
@@ -404,7 +405,7 @@ export function redactMongoUri(uri: string): string {
   return uri.replace(/^(mongodb(?:\+srv)?:\/\/[^:@/]+:)[^@]*(@)/i, '$1***$2');
 }
 
-const uses = { logger, config, lifecycle, provide, paths: optional(hostPaths) };
+const uses = { logger, config, lifecycle, provide, network, paths: optional(hostPaths) };
 type Caps = BoundOf<typeof uses>;
 
 export default definePlugin({
@@ -428,6 +429,14 @@ async function connectAndProvide(caps: Caps): Promise<void> {
     serverSelectionTimeoutMS: mongoConfig.connectTimeoutMs,
     connectTimeoutMS: mongoConfig.connectTimeoutMs,
   });
+  // 驱动只认 SOCKS5 代理：本实例的出口是 HTTP 代理时，本机回环以外的数据库主机连不了，不连、报错写明。主机取驱动解析好的
+  // 连接串（mongodb+srv 的是 SRV 域名）；域套接字没有主机，不经网络
+  const { hosts, srvHost } = client.options;
+  for (const host of srvHost ? [srvHost] : hosts.flatMap(address => address.host ?? [])) {
+    if (caps.network.use.routeFor(host).kind === 'proxy') {
+      throw configError(t('httpProxyUnsupported', { host, instance: lifecycle.use.id }));
+    }
+  }
   await openAndProvide(
     client,
     mongoConfig,
@@ -450,7 +459,7 @@ const openedBy = new Map<string, LifecycleCap>();
 export async function openAndProvide(
   client: MongoClient,
   mongoConfig: MongoMemoryConfig,
-  { logger, lifecycle, provide }: Omit<Caps, 'config' | 'paths'>,
+  { logger, lifecycle, provide }: Omit<Caps, 'config' | 'paths' | 'network'>,
   /** 本次激活所在的应用与数据目录（宿主经 host-paths 给出；宿主不提供时按缺省的应用名，不做归属检查） */
   owner?: Pick<HostPaths, 'name' | 'data' | 'profile'>,
 ): Promise<void> {

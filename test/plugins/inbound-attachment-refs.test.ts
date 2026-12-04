@@ -23,6 +23,7 @@ import {
 } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { roomsDouble } from '../fixtures/rooms.js';
 
 // ════════════════════════════════════════════════════════════
@@ -126,6 +127,7 @@ async function boot() {
     rememberDescriptionAlias() {},
     processMessage: async () => ({ total: 0, successCount: 0, items: [] }),
   } as never);
+  await registerNetwork(app);
   await app.plugins.register(fileReaderPlugin, {});
   await app.plugins.register(archivePlugin, { debugLogs: false });
   const inbound: IncomingMessage[] = [];

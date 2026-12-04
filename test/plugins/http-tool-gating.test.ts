@@ -16,7 +16,7 @@ function captureRegistered(): Record<string, Omit<RegisteredTool, 'pluginName'>>
       tools[t.definition.function.name] = t;
     },
   });
-  registerHttpTools(svc, { defaultTimeout: 30000, maxResponseSize: 1048576, storage: ref() });
+  registerHttpTools(svc, { defaultTimeout: 30000, maxResponseSize: 1048576, storage: ref(), network: {} as never });
   return tools;
 }
 

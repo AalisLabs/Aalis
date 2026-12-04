@@ -35,9 +35,9 @@ import {
   type MessageAttachment,
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
-import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
 import { png, storedZip, textPdf } from '../fixtures/file-heads.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
@@ -66,6 +66,8 @@ const PLUGIN_DATA_ROOT: StorageRootInfo = {
 };
 /** 适配器落盘入站附件的根（QQ 发来的文件在这里） */
 const DATA_ROOT: StorageRootInfo = { ...PLUGIN_DATA_ROOT, name: 'data', label: '数据', kind: 'data' };
+/** 网络服务的配置：关掉只放行公网地址，只为连本机的上游桩 */
+const LOCAL_UPSTREAM = { policy: { blockPrivate: false } };
 
 /** 最小内存 storage：只实现 file-reader 实际调用的 list/stat/readFile/writeFile/delete；reads 记下读过的地址。 */
 function createMemoryStorage(): StorageService & { reads: string[] } {
@@ -173,7 +175,7 @@ interface Fixture {
 
 /**
  * 会话表桩一律登记，sessions 是表里的记录（房间记录用 storedRoom，不给时是空表）；owners 给了时登记只实现 isOwner 的权限桩。
- * 不在表里的会话判不出受众，按 internal 照旧内联
+ * 不在表里的会话判不出受众，按 internal 照旧内联。网络服务一律登记，network 是它的配置
  */
 async function setup(
   config: Record<string, unknown> = {},
@@ -181,10 +183,12 @@ async function setup(
     media?: Partial<MediaService>;
     sessions?: Record<string, unknown>[];
     owners?: Array<{ platform: string; userId: string }>;
+    network?: Record<string, unknown>;
   } = {},
 ): Promise<Fixture> {
   const app = new App({ logLevel: 'error' });
   await registerHubs(app);
+  await registerNetwork(app, opts.network);
   const host = app.bind({ provide, services, events, contributions, hooks, logger });
   const store = createMemoryStorage();
   host.provide.use(storage, store);
@@ -1005,8 +1009,7 @@ describe('plugin-file-reader: 受众里有别人的会话不内联', () => {
   it('群里经存储地址与网址来的文件（QQ 群文件的来路）：同样不内联，描述带上地址', async () => {
     const server = createServer((_req, res) => res.end('hi'));
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-    setNetworkPolicy({ blockPrivate: false }); // 只为连本机的上游桩；结束时复原
-    const fx = await setup({}, { sessions: ROOMS, owners: OWNERS });
+    const fx = await setup({}, { sessions: ROOMS, owners: OWNERS, network: LOCAL_UPSTREAM });
     try {
       /** 带地址的描述压成一行（见 formatAttachmentRef），地址写在末尾 */
       const withRef = (id: string, ref: string) =>
@@ -1020,7 +1023,6 @@ describe('plugin-file-reader: 受众里有别人的会话不内联', () => {
       expect(fetched.desc).toBe(withRef(await computeFileId(GROUP, Buffer.from('hi')), url));
     } finally {
       await fx.dispose();
-      setNetworkPolicy({ blockPrivate: true });
       await new Promise(resolve => server.close(resolve));
     }
   });
@@ -1195,8 +1197,7 @@ describe('plugin-file-reader: 存储地址与网址的文件附件', () => {
       res.end('hi');
     });
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-    setNetworkPolicy({ blockPrivate: false }); // 只为连本机的上游桩；结束时复原
-    const fx = await setup();
+    const fx = await setup({}, { network: LOCAL_UPSTREAM });
     try {
       const { port } = server.address() as AddressInfo;
       const { desc } = await fx.attach('s-q', {
@@ -1215,7 +1216,6 @@ describe('plugin-file-reader: 存储地址与网址的文件附件', () => {
       expect(gone).toBe('[文件: gone.txt - 处理失败：下载失败：HTTP 404]');
     } finally {
       await fx.dispose();
-      setNetworkPolicy({ blockPrivate: true });
       await new Promise(resolve => server.close(resolve));
     }
   });
@@ -1233,8 +1233,7 @@ describe('plugin-file-reader: 存储地址与网址的文件附件', () => {
       res.write('x'.repeat(600));
     });
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-    setNetworkPolicy({ blockPrivate: false }); // 只为连本机的上游桩；结束时复原
-    const fx = await setup({ maxFileSizeMB: 0.001 });
+    const fx = await setup({ maxFileSizeMB: 0.001 }, { network: LOCAL_UPSTREAM });
     try {
       const { port } = server.address() as AddressInfo;
       for (const path of ['/declared.txt', '/chunked.txt']) {
@@ -1247,7 +1246,6 @@ describe('plugin-file-reader: 存储地址与网址的文件附件', () => {
       }
     } finally {
       await fx.dispose();
-      setNetworkPolicy({ blockPrivate: true });
       server.closeAllConnections();
       await new Promise(resolve => server.close(resolve));
     }
@@ -1262,8 +1260,7 @@ describe('plugin-file-reader: 存储地址与网址的文件附件', () => {
       });
     });
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-    setNetworkPolicy({ blockPrivate: false }); // 只为连本机的上游桩；结束时复原
-    const fx = await setup();
+    const fx = await setup({}, { network: LOCAL_UPSTREAM });
     try {
       const { port } = server.address() as AddressInfo;
       const later = `data:text/plain;base64,${Buffer.from('hi').toString('base64')}`;
@@ -1289,7 +1286,6 @@ describe('plugin-file-reader: 存储地址与网址的文件附件', () => {
       expect(message.attachments?.[1]?.data).toBe(later);
     } finally {
       await fx.dispose();
-      setNetworkPolicy({ blockPrivate: true });
       server.closeAllConnections();
       await new Promise(resolve => server.close(resolve));
     }

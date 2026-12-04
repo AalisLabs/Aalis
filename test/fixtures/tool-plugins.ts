@@ -13,6 +13,7 @@ import { provideAgent } from './agent.js';
 import { provideGateway } from './gateway.js';
 import { registerHubs } from './hubs.js';
 import { memoryStorage } from './memory-files.js';
+import { registerNetwork } from './network.js';
 import { type PageHost, pageHost } from './page-host.js';
 import { sessionValuesPlugin } from './session-settings.js';
 import { sessionTableManager } from './session-table.js';
@@ -20,7 +21,7 @@ import { makeToolRegistry } from './tool-registry.js';
 
 // ════════════════════════════════════════════════════════════
 // 逐个启动工具插件，看它登记了什么：每个插件单独一个 App，存储是内存替身，进程服务、会话管理（空会话表）、会话设置（不带值）、
-// 网关与 agent 是空替身（只为让要它们的插件激活），WebUI 是测试台，另有真的 cron-engine（定时与编排要它）。
+// 网关与 agent 是空替身（只为让要它们的插件激活），WebUI 是测试台，另有真的 cron-engine（定时与编排要它）与网络服务（默认配置）。
 // 要别的服务的插件由 Around 在激活之前或之后另做。
 // ════════════════════════════════════════════════════════════
 
@@ -78,6 +79,7 @@ export function toolPlugins() {
       provideAgent(host.provide.use);
       await app.plugin(sessionValuesPlugin({}));
       await app.plugin(cronEnginePlugin, {});
+      await registerNetwork(app);
       await around.before?.(app);
       await app.plugin(definition, config);
       const state = app.plugins.getPlugin(definition.name)?.state;

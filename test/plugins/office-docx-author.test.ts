@@ -6,6 +6,7 @@ import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.j
 import { App, LogHub, provide } from '../../packages/core/src/index.js';
 import office from '../../packages/plugin-office/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { readZipEntries } from '../fixtures/zip-entries.js';
 
@@ -39,6 +40,7 @@ async function savedCreator(displayName?: string): Promise<string | undefined> {
       written = data;
     },
   } as never);
+  await registerNetwork(app);
   await app.plugins.register(office, {});
   const call = async (name: string, args: Record<string, unknown>) => {
     const tool = registered.get(name);

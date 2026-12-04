@@ -12,6 +12,7 @@ import { png } from '../fixtures/file-heads.js';
 import { renderIn } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { sessionInfoOf } from '../fixtures/rooms.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
@@ -60,6 +61,7 @@ async function boot({ refuse, seed = {}, config = {} }: BootOptions = {}) {
   } as StorageService);
   host.provide.use(webuiServer, pages.service);
   host.provide.use(sessionManager, sessionTableManager([]));
+  await registerNetwork(app);
   await app.plugin(fileReaderPlugin, config);
   const upload = async (sessionId: string, name: string, content: string | Buffer) => {
     const data = Buffer.from(content);

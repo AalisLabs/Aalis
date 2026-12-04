@@ -4,6 +4,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { App, LogHub, provide } from '../../packages/core/src/index.js';
 import office from '../../packages/plugin-office/src/index.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -32,6 +33,7 @@ describe('office：process 晚于本插件上线', () => {
     host.provide.use(storage, {
       resolveLocalPath: async (uri: string) => `/zz-host/${uri.replace(':/', '/')}`,
     } as never);
+    await registerNetwork(app);
     await app.plugins.register(office, {});
     if (!convert) throw new Error('pdf_convert 没有登记');
 

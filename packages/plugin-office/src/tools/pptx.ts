@@ -1,3 +1,4 @@
+import type { Network } from '@aalis/api-network';
 import type { StorageService } from '@aalis/api-storage';
 import type { BoundTools } from '@aalis/api-tools';
 import type { MediaFormatName } from '@aalis/util-file-signature';
@@ -273,6 +274,7 @@ export function registerPptTools(
   tools: BoundTools,
   sessions: DocSessionManager,
   storage: StorageService,
+  network: Pick<Network, 'fetchUntrusted'>,
   outputUri: string,
 ) {
   function requireState(docId: string): PptState {
@@ -559,7 +561,7 @@ export function registerPptTools(
     async handler(args, callCtx) {
       const state = requireState(String(args.docId));
       const slide = getSlide(state, args.slideNumber as number | undefined);
-      const { buffer, format } = await loadImage(storage, String(args.source), outputUri, callCtx.signal);
+      const { buffer, format } = await loadImage(storage, network, String(args.source), outputUri, callCtx.signal);
       if (!PPTX_IMAGE_FORMATS.has(format.format)) throw new Error(`PPT 不支持 ${format.format} 图片`);
 
       const bounds = clampBounds(state, args.x as number, args.y as number, args.w as number, args.h as number, {

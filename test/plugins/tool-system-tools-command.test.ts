@@ -9,6 +9,7 @@ import toolSystem from '../../packages/plugin-tool-system/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 
 // ════════════════════════════════════════════════════════════
@@ -30,6 +31,7 @@ describe('/tools', () => {
     host.provide.use(tools, makeToolRegistry(app.logger));
     host.provide.use(storage, memoryStorage().service as never);
     await app.plugin(commandsPlugin, {});
+    await registerNetwork(app);
     await app.plugin(toolSystem);
 
     const cmd = host.commands.use.getAll().find(c => c.name === 'tools');

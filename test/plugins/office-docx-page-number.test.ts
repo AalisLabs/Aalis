@@ -27,6 +27,7 @@ async function saveWithFooter(meta: Record<string, unknown>): Promise<string> {
     }),
     new DocSessionManager(),
     storage as never,
+    {} as never,
     'workspace:/',
     'Aalis',
   );

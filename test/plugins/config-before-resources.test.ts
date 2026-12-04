@@ -15,6 +15,7 @@ import todo from '../../packages/plugin-todo-list/src/index.js';
 import flat from '../../packages/plugin-vectorstore-flat/src/index.js';
 import lancedb from '../../packages/plugin-vectorstore-lancedb/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 const dbConnect = vi.hoisted(() =>
@@ -62,6 +63,8 @@ async function activate(plugin: PluginDefinition, config: Record<string, unknown
   host.provide.use(contributions, new ContributionRegistry());
   // todo-list 的必需依赖
   await app.plugin(memoryInMemoryPlugin);
+  // office 的必需依赖
+  await registerNetwork(app);
   await app.plugin(plugin, config);
   await pluginsSettled(app);
   return { entry: app.plugins.getPlugin(plugin.name), calls };

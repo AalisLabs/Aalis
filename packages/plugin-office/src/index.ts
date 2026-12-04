@@ -1,4 +1,5 @@
 import { DEFAULT_APP_NAMES, hostPaths } from '@aalis/api-host-paths';
+import { network } from '@aalis/api-network';
 import { processService } from '@aalis/api-process';
 import { isStorageUri, storage } from '@aalis/api-storage';
 import { tools, withToolGroups } from '@aalis/api-tools';
@@ -52,6 +53,7 @@ const configSchema = defineConfig({
 const uses = {
   tools,
   storage,
+  network,
   processService: optional(processService),
   paths: optional(hostPaths),
   logger,
@@ -90,7 +92,7 @@ function registerOffice(caps: Caps): void {
 
   if (cfg.docx.enabled) {
     const author = (caps.paths.present ? caps.paths.use : DEFAULT_APP_NAMES).displayName;
-    registerDocxTools(tools, sessions, storage, outputUri, author);
+    registerDocxTools(tools, sessions, storage, caps.network.use, outputUri, author);
     logger.use.info('Word (docx) 工具已启用');
   }
 
@@ -100,7 +102,7 @@ function registerOffice(caps: Caps): void {
   }
 
   if (cfg.pptx.enabled) {
-    registerPptTools(tools, sessions, storage, outputUri);
+    registerPptTools(tools, sessions, storage, caps.network.use, outputUri);
     logger.use.info('PPT (pptx) 工具已启用');
   }
 
