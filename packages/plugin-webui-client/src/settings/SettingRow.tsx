@@ -10,8 +10,8 @@ import { type Dependency, type Field, formatValue, isModelField, type Option, op
 import { useFieldOptions } from './options';
 import './SettingRow.css';
 
-// 设置的一行：名称、徽标（来源或「默认」）、生效时机与生效值，值下面另写一句（「来自：…」、作者默认等），点这一行就地修改、
-// 改完即存；开关直接拨。编辑控件就是表单用的 FieldInput，
+// 设置的一行：名称、徽标（来源或「默认」）、生效时机、所属插件与生效值，值下面另写一句（「来自：…」、作者默认等），
+// 点这一行就地修改、改完即存；开关直接拨。编辑控件就是表单用的 FieldInput，
 // 可选项由这一行取一次交给它：选择与多选选了即存，其余回车或离开时存，Esc 放弃；数字清空、选择选空的一项写 null，与行尾的
 // 恢复按钮一样回到下一层，文字与列表清空写的是空值。存的时候编辑控件不可用；写进去了、只是没落盘时写回来的那一句。
 // 值与作者默认按可选项的标签显示（动态可选项一并取来，不在可选项里的按来源另给的名字）；没有值时写可选项接口标了默认的那一项，
@@ -34,6 +34,8 @@ interface SettingRowProps {
   defaultNote?(options: readonly Option[]): string | undefined;
   /** 什么时候生效，例如要重启的写「重启后生效」 */
   timing?: string;
+  /** 声明这一项的插件的名字，写在名称旁 */
+  plugin?: string;
   /** 这一处写了值时行尾的恢复按钮上的字（恢复继承、恢复默认），点了写 null */
   reset?: string;
   /** 可选项依赖的另一项（设置项的 dependsOn） */
@@ -53,6 +55,7 @@ export function SettingRow({
   note: extra,
   defaultNote,
   timing,
+  plugin,
   reset,
   dependency,
   unset,
@@ -116,6 +119,7 @@ export function SettingRow({
       </span>
       {source && <Badge>{source}</Badge>}
       {timing && <span className="setting-row-timing">{timing}</span>}
+      {plugin && <span className="setting-row-plugin">{plugin}</span>}
     </>
   );
 

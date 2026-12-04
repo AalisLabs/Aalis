@@ -234,6 +234,12 @@ describe('会话默认', () => {
     { layer: { scope: 'place', key: 'workspace:default' }, label: '默认工作区' },
     { layer: { scope: 'place', key: 'workspace:w1' }, label: '工作区「论文」' },
     { layer: WINDOW, label: '群「读书会」', platform: 'onebot', type: 'group' },
+    {
+      layer: { scope: 'place', key: 'onebot:channel:30001:40001' },
+      label: '频道「公告」',
+      platform: 'onebot',
+      type: 'channel',
+    },
   ];
   const MODEL = { type: 'llm-ref', label: '模型', session: { preference: 'llm', unset: '跟随服务偏好' } } as const;
   const chat = (model: string) => ({ provider: 'zz-llm', model });
@@ -308,15 +314,18 @@ describe('会话默认', () => {
       ]);
   const settingRow = (label: string) => within(section().getByRole('group', { name: label }));
 
-  it('第一步选层：全局、平台档、平台类型档、场所四组，组名取自层表，平台类型写声明的显示名（没有时写类型名），窗口场所在称呼后用括号补平台；第二步改这一层的项，所选的层记进地址；宽屏左右并排', async () => {
+  it('第一步选层：全局、平台档、平台类型档、场所四组，组名取自层表，平台类型写声明的显示名（没有时写类型名），窗口场所在第二行写平台与目标（场所键第二个冒号之后的全部，目标里可以有冒号）；第二步改这一层的项，所选的层记进地址；宽屏左右并排', async () => {
     app = await renderApp('/settings/session-defaults', handlers(), settingsRest());
     await layerList().findByRole('link', { name: '全局（插件配置）' });
     expect(groups()).toEqual([
       ['全局（插件配置）', ['全局（插件配置）']],
       ['平台档', ['cli', 'onebot', 'webui']],
       ['平台类型档', ['onebot · channel', 'onebot · 群', 'onebot · 私聊']],
-      ['场所', ['默认工作区', '工作区「论文」', '群「读书会」（onebot）']],
+      ['场所', ['默认工作区', '工作区「论文」', '群「读书会」onebot · 20001', '频道「公告」onebot · 30001:40001']],
     ]);
+    const window = layerList().getByRole('link', { name: /读书会/ });
+    expect(window.querySelector('.list-item-title')?.textContent).toBe('群「读书会」');
+    expect(window.querySelector('.list-item-detail')?.textContent).toBe('onebot · 20001');
     expect(section().getByText('先在左边选一层')).toBeTruthy();
     expect(requests('session/config/layer/get')).toEqual([]);
 
@@ -413,21 +422,23 @@ describe('会话默认', () => {
     expect(await settingRow('人设').findByText('来自：平台类型档「onebot · 群」')).toBeTruthy();
   });
 
-  it('搜索：按层的称呼、平台名、类型名与类型的显示名、场所名与场所键过滤', async () => {
+  it('搜索：按层的称呼、平台名、类型名与类型的显示名、场所名、窗口场所第二行的平台与目标与场所键过滤', async () => {
     app = await renderApp('/settings/session-defaults', handlers(), settingsRest());
     const search = await section().findByRole('searchbox', { name: '搜索层' });
     fireEvent.change(search, { target: { value: 'onebot' } });
     expect(groups()).toEqual([
       ['平台档', ['onebot']],
       ['平台类型档', ['onebot · channel', 'onebot · 群', 'onebot · 私聊']],
-      ['场所', ['群「读书会」（onebot）']],
+      ['场所', ['群「读书会」onebot · 20001', '频道「公告」onebot · 30001:40001']],
     ]);
     fireEvent.change(search, { target: { value: 'private' } });
     expect(groups()).toEqual([['平台类型档', ['onebot · 私聊']]]);
     fireEvent.change(search, { target: { value: '私聊' } });
     expect(groups()).toEqual([['平台类型档', ['onebot · 私聊']]]);
     fireEvent.change(search, { target: { value: 'group:20001' } });
-    expect(groups()).toEqual([['场所', ['群「读书会」（onebot）']]]);
+    expect(groups()).toEqual([['场所', ['群「读书会」onebot · 20001']]]);
+    fireEvent.change(search, { target: { value: 'onebot · 20001' } });
+    expect(groups()).toEqual([['场所', ['群「读书会」onebot · 20001']]]);
   });
 
   it('全局层：每项写作者默认，等于默认标「默认」，不等写「默认：<值>」（空列表、空文字写「无」），行尾「恢复默认」写 null；模型没设时写「跟随全局偏好（此刻：<模型名>）」', async () => {
@@ -446,6 +457,30 @@ describe('会话默认', () => {
         { layer: GLOBAL, plugin: 'zz-agent', key: 'iterations', value: null },
       ]),
     );
+  });
+
+  it('常用区每一行在名字旁写所属插件的显示名（后缀实例写「显示名 · 实例名」，插件列表里没有的写实例 id）；「高级」里的行归在插件的组下，不另写', async () => {
+    const rows = [
+      row('llm', { field: MODEL, plugin: 'zz-agent', prominence: 'composer' }),
+      row('persona', { field: { type: 'string', label: '人设' }, plugin: 'zz-persona:alt' }),
+      row('extra', { field: { type: 'string', label: '额外提示' }, plugin: 'zz-gone' }),
+      row('iterations', { field: ITERATIONS, plugin: 'zz-agent', prominence: 'advanced' }),
+    ];
+    app = await renderApp(
+      '/settings/session-defaults?layer=global',
+      { ...handlers(), 'session/config/layer/get': () => ({ items: rows }) },
+      settingsRest({}, [
+        SESSIONS,
+        plugin('zz-agent', { displayName: '对话代理' }),
+        plugin('zz-persona:alt', { displayName: '人设插件' }),
+      ]),
+    );
+    expect(await settingRow('模型').findByText('对话代理')).toBeTruthy();
+    expect(settingRow('人设').getByText('人设插件 · alt')).toBeTruthy();
+    expect(settingRow('额外提示').getByText('zz-gone')).toBeTruthy();
+    fireEvent.click(section().getByRole('button', { name: '高级' }));
+    const advanced = within(section().getByRole('region', { name: '对话代理' }));
+    expect(advanced.getByRole('group', { name: '最大工具迭代' }).textContent).not.toContain('对话代理');
   });
 
   it('全局层：可选项是动态的字段，「默认：<值>」与值按同一份可选项写称呼', async () => {

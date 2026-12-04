@@ -166,6 +166,21 @@
   width: 100%;
 }
 
+/*
+ * 宽屏时左边贴住滚动区（设置页的 .panel-body）的顶边、留出与页边一样的距离，右边再长也不带走它；高度按视口减头部与上下页边算
+ * （同声明式页面宽时的详情），层多了在列表里自己滚，滚到头不带动右边，搜索框留在顶上
+ */
+.session-defaults > .session-defaults-layers {
+  position: sticky;
+  top: var(--space-4);
+  max-height: calc(100dvh - var(--header-h) - 2 * var(--space-4));
+}
+
+.session-defaults .session-defaults-list {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 .session-defaults-rows {
   display: flex;
   flex-direction: column;

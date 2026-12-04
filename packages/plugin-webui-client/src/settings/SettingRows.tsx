@@ -7,7 +7,8 @@ import { authorDefault, dependencyOf, type Row, unsetOf } from './field';
 import { SettingRow } from './SettingRow';
 
 // 会话设置的一组行，会话的「设置」标签、设置的「会话默认」与房间的「场所设置」共用：composer 与 common 在前，advanced 收进默认
-// 折叠的「高级」，按声明它的插件实例分组，组名取插件显示名（后缀实例写「显示名 · 实例名」）。每行写生效值；生效值出自写入的
+// 折叠的「高级」，按声明它的插件实例分组；会话之上一层的行（会话默认、场所设置）在 composer 与 common 的每行名字旁也写插件实例。
+// 插件实例都写插件显示名（后缀实例写「显示名 · 实例名」）。每行写生效值；生效值出自写入的
 // 这一层的行有恢复按钮（全局层叫「恢复默认」，值已等于作者默认的不出；其余层「恢复继承」），其余写来源（称呼由调用方按层表
 // 给）。全局层自己的各行（设置的「会话默认」选了全局）写作者默认：等于默认标「默认」，不等写「默认：<值>」与「恢复默认」；
 // 会话的「设置」改到全局时，生效值出自全局层或作者默认、又等于作者默认的行同样标「默认」。别的层自己的各行，这一层存着值、
@@ -20,6 +21,8 @@ interface SettingRowsProps {
   layer: string;
   /** 行是这一层自己的（value 是这一层写的值），不是一个会话的 */
   own?: boolean;
+  /** composer 与 common 的每行在名字旁写声明它的插件实例（advanced 已按插件实例分组） */
+  labelPlugins?: boolean;
   /** 来源写成值下面的一句 */
   originOf(source: string): string;
   /** 这一层存的值不合法、按 source 那一层生效的一句（别的层自己的各行用） */
@@ -28,7 +31,7 @@ interface SettingRowsProps {
   update(row: Row, value: unknown): Promise<string | undefined>;
 }
 
-export function SettingRows({ rows, layer, own = false, originOf, invalidOf, update }: SettingRowsProps) {
+export function SettingRows({ rows, layer, own = false, labelPlugins, originOf, invalidOf, update }: SettingRowsProps) {
   const names = usePluginNames();
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const global = layer === 'global';
@@ -44,7 +47,7 @@ export function SettingRows({ rows, layer, own = false, originOf, invalidOf, upd
     if (invalid(row) && invalidOf) return invalidOf(row.source ?? 'default');
     return !authored && row.source !== undefined && row.source !== layer ? originOf(row.source) : undefined;
   };
-  const line = (row: Row) => {
+  const line = (row: Row, plugin?: string) => {
     const fallback = authored ? authorDefault(row.field, row.value) : undefined;
     const reset = global ? tr('resetDefault') : tr('resetInherit');
     const resettable = authored
@@ -54,6 +57,7 @@ export function SettingRows({ rows, layer, own = false, originOf, invalidOf, upd
       <SettingRow
         key={`${row.plugin}/${row.key}`}
         field={row.field}
+        plugin={plugin}
         value={row.effective}
         source={(authored ? fallback?.isDefault : global && atDefault(row)) ? tr('sourceDefault') : undefined}
         note={note(row)}
@@ -71,13 +75,15 @@ export function SettingRows({ rows, layer, own = false, originOf, invalidOf, upd
   const advanced = rows.filter(row => row.prominence === 'advanced');
   const groups = new Map<string, Row[]>();
   for (const row of advanced) groups.set(row.plugin, [...(groups.get(row.plugin) ?? []), row]);
-  const groupLabel = (plugin: string) => {
+  const pluginLabel = (plugin: string) => {
     const named = names.instances.get(plugin);
     return named ? withInstance(named.label, plugin) : plugin;
   };
   return (
     <>
-      {rows.filter(row => row.prominence !== 'advanced').map(line)}
+      {rows
+        .filter(row => row.prominence !== 'advanced')
+        .map(row => line(row, labelPlugins ? pluginLabel(row.plugin) : undefined))}
       {advanced.length > 0 && (
         <div className="settings-advanced">
           <Disclosure expanded={advancedOpen} onToggle={() => setAdvancedOpen(!advancedOpen)}>
@@ -90,9 +96,9 @@ export function SettingRows({ rows, layer, own = false, originOf, invalidOf, upd
           )}
           {advancedOpen &&
             [...groups].map(([plugin, group]) => (
-              <section key={plugin} aria-label={groupLabel(plugin)}>
-                <h3 className="settings-group">{groupLabel(plugin)}</h3>
-                {group.map(line)}
+              <section key={plugin} aria-label={pluginLabel(plugin)}>
+                <h3 className="settings-group">{pluginLabel(plugin)}</h3>
+                {group.map(row => line(row))}
               </section>
             ))}
         </div>

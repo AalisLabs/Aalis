@@ -46,7 +46,8 @@ button.setting-row-main:focus-visible {
   min-width: 0;
 }
 
-.setting-row-timing {
+.setting-row-timing,
+.setting-row-plugin {
   font-size: var(--text-xs);
   line-height: var(--leading-xs);
   color: var(--color-text-3);

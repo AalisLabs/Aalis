@@ -640,6 +640,23 @@ const railNames = (page: Page) =>
 /** 插件区左栏里一个实例的链接 */
 const pluginLink = (instance: string) => `nav[aria-label="插件"] a[href="/plugins/${encodeURIComponent(instance)}"]`;
 
+/**
+ * 横向放不下的元素：横向滚得动的页面或滚动区，与伸出视口右边的元素（外壳裁掉溢出，伸出去的既看不到也滚不到）。都没有时为空
+ */
+const sideways = (page: Page) =>
+  page.evaluate(() => {
+    const all = [...document.querySelectorAll('body *')];
+    const scrolling = [document.documentElement, ...all].filter(
+      element =>
+        (element === document.documentElement || /auto|scroll/.test(getComputedStyle(element).overflowX)) &&
+        element.scrollWidth > element.clientWidth,
+    );
+    const outside = all.filter(element => element.getBoundingClientRect().right > innerWidth + 1);
+    return [...scrolling, ...outside].map(
+      element => `${element.tagName.toLowerCase()}.${[...element.classList].join('.')}`,
+    );
+  });
+
 /** 显示着的列 */
 const shownColumns = (page: Page, scope: string) =>
   page.$$eval(`${scope} .table th[data-column]`, cells =>
@@ -1389,6 +1406,62 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     );
     expect(refused.status).toBe(409);
     expect(stack.app.plugins.getPlugin('@aalis/plugin-webui-server')?.state).toBe('active');
+    expect(problems).toEqual([]);
+  }, 60_000);
+
+  it('会话默认：常用区的行写所属插件，窗口场所写出群号；宽屏时左边的层列表贴住、不随右边滚走，层多了在列表里自己滚、搜索框一直在顶上，滚到头不带动右边；手机上不横向滚动', async () => {
+    const rooms = Object.fromEntries(
+      Array.from({ length: 30 }, (_, i) => [`onebot:10000:group:${20001 + i}`, `<群${i + 1}>`]),
+    );
+    const many = fieldsPlugin(
+      'zz-e2e-many',
+      Object.fromEntries(
+        Array.from({ length: 20 }, (_, i) => [
+          `f${i + 1}`,
+          { type: 'string' as const, label: `<项${i + 1}>`, default: '', session: { prominence: 'common' as const } },
+        ]),
+      ),
+    ).definition;
+    const stack = await startStack({}, [many], rooms);
+    const { page, problems } = await openPage(stack, viewport, '/settings/session-defaults');
+    const layers = 'main nav[aria-label="会话设置的层"]';
+    /** 第 n 个窗口场所在列表里的第二行：平台与群号 */
+    const window = (n: number) => `${layers} ${text(`onebot · ${20000 + n}`)}`;
+    await page.waitForSelector(window(1));
+    if (phone) expect(await sideways(page)).toEqual([]);
+    await page.locator(`${layers} ${aria('全局（插件配置）', 'link')}`).click();
+    await page.waitForSelector(`main .setting-row[aria-label="<项1>"] ${text('zz-e2e-many')}`);
+    if (phone) {
+      expect(await sideways(page)).toEqual([]);
+    } else {
+      const search = `${layers} ${aria('搜索层', 'searchbox')}`;
+      const top = () => page.$eval(search, element => element.getBoundingClientRect().top);
+      const before = await top();
+      const body = 'main .panel-body';
+      expect(await page.$eval(body, element => element.scrollHeight > element.clientHeight), '右边比一屏长').toBe(true);
+      await page.$eval(body, element => {
+        element.scrollTop = element.scrollHeight;
+      });
+      expect(await top(), '右边滚到底，搜索框还在原处').toBe(before);
+      await page.$eval(window(30), element => element.scrollIntoView({ block: 'end' }));
+      expect(await top(), '列表滚到最后一层，搜索框还在原处').toBe(before);
+      const last = await page.$eval(window(30), element => element.getBoundingClientRect().bottom);
+      expect(last, '最后一层滚得进视野').toBeLessThanOrEqual(viewport.height);
+      // 右边回到顶、列表停在底：再往下滚轮，列表到了头，右边不跟着滚
+      await page.$eval(body, element => {
+        element.scrollTop = 0;
+      });
+      const list = `${layers} .session-defaults-list`;
+      const { x, y } = await page.$eval(list, element => {
+        element.scrollTop = element.scrollHeight;
+        const { left, right, top, bottom } = element.getBoundingClientRect();
+        return { x: (left + right) / 2, y: (top + bottom) / 2 };
+      });
+      await page.mouse.move(x, y);
+      await page.mouse.wheel({ deltaY: 400 });
+      await new Promise(resolve => setTimeout(resolve, 500));
+      expect(await page.$eval(body, element => element.scrollTop), '列表滚到头不带动右边').toBe(0);
+    }
     expect(problems).toEqual([]);
   }, 60_000);
 

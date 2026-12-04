@@ -37,6 +37,7 @@ export function LayerRows({
           rows={rows}
           layer={layer.scope}
           own
+          labelPlugins
           originOf={source => tr('originFrom', { layer: sourceTitle(order, source, at) })}
           invalidOf={source =>
             source === 'default'
