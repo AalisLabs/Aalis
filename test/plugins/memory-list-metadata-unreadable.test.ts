@@ -121,3 +121,40 @@ describe('listMetadataKeys 连读不出的条目一并列出', () => {
     expect(warns).toEqual([]);
   });
 });
+
+// 单读一条读不出的条目：报错点名 namespace 与 key，不交回不是对象的值；当作没有的话，调用方随后的保存会把这条盖掉
+describe('getMetadata 读到读不出的条目时报错点名', () => {
+  it('sqlite：data 不是 JSON 对象的行报错点名；读得出的照常返回，没有的为 undefined', async () => {
+    const db = new DatabaseSync(':memory:');
+    const svc = new SQLiteMemoryService(db, recordingWarn());
+    await svc.saveMetadata('sessions', 'good', { id: 'good' });
+    const insert = db.prepare("INSERT INTO metadata (namespace, key, data) VALUES ('sessions', ?, ?)");
+    insert.run('broken', '{not json');
+    insert.run('null', 'null');
+    insert.run('array', '[1,2]');
+
+    for (const key of ['broken', 'null', 'array']) {
+      await expect(svc.getMetadata('sessions', key)).rejects.toThrow(`元数据 sessions/${key} 不是 JSON 对象`);
+    }
+    expect(await svc.getMetadata('sessions', 'good')).toEqual({ id: 'good' });
+    expect(await svc.getMetadata('sessions', 'absent')).toBeUndefined();
+  });
+
+  it('mongodb：data 不是对象的文档报错点名；读得出的照常返回，没有的为 undefined', async () => {
+    const docs: Record<string, unknown> = {
+      null: { namespace: 'sessions', key: 'null', data: null },
+      array: { namespace: 'sessions', key: 'array', data: [1, 2] },
+      missing: { namespace: 'sessions', key: 'missing' },
+      good: { namespace: 'sessions', key: 'good', data: { id: 'good' } },
+    };
+    const meta = { findOne: async ({ key }: { key: string }) => docs[key] ?? null };
+    type Ctor = ConstructorParameters<typeof MongoMemoryService>;
+    const svc = new MongoMemoryService({} as Ctor[0], meta as unknown as Ctor[1], recordingWarn());
+
+    for (const key of ['null', 'array', 'missing']) {
+      await expect(svc.getMetadata('sessions', key)).rejects.toThrow(`元数据 sessions/${key} 的 data 不是对象`);
+    }
+    expect(await svc.getMetadata('sessions', 'good')).toEqual({ id: 'good' });
+    expect(await svc.getMetadata('sessions', 'absent')).toBeUndefined();
+  });
+});

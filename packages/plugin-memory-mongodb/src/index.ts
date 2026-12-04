@@ -128,6 +128,10 @@ async function limited<T>(cursor: FindCursor<T>, limit: number): Promise<T[]> {
 const SAID = { kind: { $nin: [...CONTROL_KINDS] } };
 
 /** @internal 只为测试导出：以替身集合直接构造（经 apply 会连真实的 mongod），不是公开 API */
+/** 元数据条目的 data 读得出：是对象（不是 null、数组与别的值） */
+const isMetadataObject = (data: unknown): data is Record<string, unknown> =>
+  typeof data === 'object' && data !== null && !Array.isArray(data);
+
 export class MongoMemoryService implements MemoryService {
   private collection: Collection<MessageDocument>;
   private meta: Collection<MetadataDocument>;
@@ -305,7 +309,10 @@ export class MongoMemoryService implements MemoryService {
 
   async getMetadata(namespace: string, key: string): Promise<Record<string, unknown> | undefined> {
     const doc = await this.meta.findOne({ namespace, key });
-    return doc?.data;
+    if (!doc) return undefined;
+    // 外部写入的文档 data 不是对象的报错点名：当作没有的话，调用方随后的保存会把这份文档盖掉
+    if (!isMetadataObject(doc.data)) throw new TextError(t('metadataUnreadable', { namespace, key }));
+    return doc.data;
   }
 
   async listMetadata(namespace: string): Promise<MetadataEntry[]> {
@@ -314,8 +321,7 @@ export class MongoMemoryService implements MemoryService {
     // 经 listMetadataKeys 列键，这些文档照样删掉）；写入时间缺失或不是日期的照常返回，updatedAt 记 0
     const entries: MetadataEntry[] = [];
     for (const d of docs) {
-      const data: unknown = d.data;
-      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      if (!isMetadataObject(d.data)) {
         this.logger.warn(`元数据 ${namespace}/${d.key} 的 data 不是对象，已跳过`);
         continue;
       }

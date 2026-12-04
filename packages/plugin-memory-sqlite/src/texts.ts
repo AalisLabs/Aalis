@@ -19,6 +19,7 @@ const SOURCE = {
   sharedDbVia:
     '数据库文件 {path} 已被实例 {holder} 使用（经路径 {via} 打开），两个实例不能共用一个库：请给 {instance} 另配 path',
   openFailed: 'SQLite 打开失败：{error}',
+  metadataUnreadable: '元数据 {namespace}/{key} 不是 JSON 对象',
 } as const;
 export type Source = typeof SOURCE;
 

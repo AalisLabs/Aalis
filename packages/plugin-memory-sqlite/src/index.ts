@@ -89,6 +89,10 @@ const configSchema = defineConfig({
 
 // ===== SQLite MemoryService 实现 =====
 
+/** 元数据条目的 data 读得出：是对象（不是 null、数组与别的值） */
+const isMetadataObject = (data: unknown): data is Record<string, unknown> =>
+  typeof data === 'object' && data !== null && !Array.isArray(data);
+
 export class SQLiteMemoryService implements MemoryService {
   private db: DatabaseSync;
   private readonly rangeQueryLimit: number;
@@ -371,7 +375,11 @@ export class SQLiteMemoryService implements MemoryService {
   async getMetadata(namespace: string, key: string): Promise<Record<string, unknown> | undefined> {
     const stmt = this.db.prepare('SELECT data FROM metadata WHERE namespace = ? AND key = ?');
     const row = stmt.get(namespace, key) as { data: string } | undefined;
-    return row ? JSON.parse(row.data) : undefined;
+    if (!row) return undefined;
+    // 读不出的行（手改或损坏）报错点名：当作没有的话，调用方随后的保存会把这一行盖掉
+    const data: unknown = SQLiteMemoryService.parseMetadata(row.data);
+    if (!isMetadataObject(data)) throw new TextError(t('metadataUnreadable', { namespace, key }));
+    return data;
   }
 
   async listMetadata(namespace: string): Promise<MetadataEntry[]> {
@@ -384,8 +392,8 @@ export class SQLiteMemoryService implements MemoryService {
     // 写入时间读不出（手改成别的文本或 BLOB）的行照常返回，updatedAt 记 0
     const entries: MetadataEntry[] = [];
     for (const row of rows) {
-      const data = SQLiteMemoryService.parseMetadata(row.data);
-      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      const data: unknown = SQLiteMemoryService.parseMetadata(row.data);
+      if (!isMetadataObject(data)) {
         this.logger.warn(`元数据 ${namespace}/${row.key} 不是 JSON 对象，已跳过`);
         continue;
       }

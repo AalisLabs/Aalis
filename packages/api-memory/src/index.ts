@@ -175,7 +175,7 @@ export interface MemoryService {
 
   /** 保存结构化元数据（namespace 隔离，key 唯一） */
   saveMetadata(namespace: string, key: string, data: Record<string, unknown>): Promise<void>;
-  /** 读取元数据 */
+  /** 读取元数据，没有这一条时为 undefined。条目读不出（数据损坏、不是对象）时抛错，点名 namespace 与 key */
   getMetadata(namespace: string, key: string): Promise<Record<string, unknown> | undefined>;
   /**
    * 列出指定 namespace 下所有元数据条目。

@@ -22,4 +22,5 @@ export default defineLocale<Source>()({
   sharedDbVia:
     'Database file {path} is already used by instance {holder} (opened through the path {via}); two instances cannot share a database: give {instance} another path',
   openFailed: 'SQLite failed to open: {error}',
+  metadataUnreadable: 'Metadata {namespace}/{key} is not a JSON object',
 });

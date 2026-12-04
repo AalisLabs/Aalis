@@ -176,6 +176,7 @@
 - @aalis/api-vectorstore：`search` 加可选的第三个参数 `filter`：给了时只在 metadata 各字段都等于给定值的向量里找最近邻，匹配规则与 `deleteByFilter` 相同；没给或给空对象时在全部向量里找。提供向量存储的实现要认这个参数，调用方靠它收窄检索的范围。@aalis/plugin-vectorstore-flat 先按它筛出条目再打分；@aalis/plugin-vectorstore-lancedb 把它转成与 `deleteByFilter` 同样的谓词加在检索上，先筛后找。
 - @aalis/plugin-memory-vector：可见范围是本会话时，检索带上 `{ sessionId: 当前会话 }` 的 `filter`，由向量存储只在本会话的向量里找。原先先取全库最近的 topK×4 条（`recallRoles: others-only` 时 ×8）再按可见范围筛：别的会话的高分向量占满这一批时，本会话分数够的向量排不进来就召回不到，别的会话越多越活跃漏得越多。按平台可见时仍是先取全库最近的再筛，别的平台的向量占多数时召回会少于 topK，甚至为零。
 - @aalis/plugin-memory-vector：向量存储不支持会话级清空时的提示里，指令写法改成 `/clear all -t vector`；原先写的是指令的登记名 `/clear.all`，照着发不认。
+- @aalis/plugin-memory-sqlite、@aalis/plugin-memory-mongodb：`getMetadata` 读到读不出的条目（sqlite 里不是 JSON 对象的行，mongodb 里 `data` 不是对象的文档）时报错并点名 namespace 与 key。原先 sqlite 遇到坏 JSON 抛解析错误、不说是哪一条，遇到不是对象的 JSON 值原样交回；mongodb 把不是对象的 `data` 原样交回。
 
 ### 只去掉 `provides` 声明的包
 

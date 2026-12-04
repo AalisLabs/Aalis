@@ -26,6 +26,7 @@ export default defineLocale<Source>()({
   databaseInUse:
     'MongoDB database {database} is already used by instance {holder} (same connection string); two instances cannot share a database: give {instance} another database',
   connectFailed: 'MongoDB connection failed (make sure MongoDB is running and the uri config item is right): {error}',
+  metadataUnreadable: 'The data of metadata {namespace}/{key} is not an object',
   httpProxyUnsupported:
     'The MongoDB driver cannot go through an HTTP proxy: the network egress of instance {instance} is an HTTP proxy and database host {host} is not on this machine (not localhost or a loopback address), so no connection is made. To reach it, assign direct to {instance} under Egress per instance in Network egress.',
   unownedData:
