@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-skills
 
 ## 文档
 
-详见 [docs/plugins/plugin-skills.md](../../docs/plugins/plugin-skills.md)。
+详见 [docs/plugins/plugin-skills.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-skills.md)。
 
 ## 许可
 

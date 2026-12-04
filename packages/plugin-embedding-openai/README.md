@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-embedding-openai
 
 ## 文档
 
-详见 [docs/plugins/plugin-embedding-openai.md](../../docs/plugins/plugin-embedding-openai.md)。
+详见 [docs/plugins/plugin-embedding-openai.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-embedding-openai.md)。
 
 ## 许可
 

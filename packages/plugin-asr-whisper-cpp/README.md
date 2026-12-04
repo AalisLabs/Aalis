@@ -17,7 +17,7 @@ pnpm add @aalis/plugin-asr-whisper-cpp
 
 ## 文档
 
-详见 [docs/plugins/plugin-asr-whisper-cpp.md](../../docs/plugins/plugin-asr-whisper-cpp.md)。
+详见 [docs/plugins/plugin-asr-whisper-cpp.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-asr-whisper-cpp.md)。
 
 ## 许可
 

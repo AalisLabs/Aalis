@@ -24,4 +24,4 @@ import { checkpoint } from '@aalis/api-checkpoint';
 const result = await caps.checkpoint.use.rollback(sessionId, turnId, credential);
 ```
 
-详见 [docs/api/api-checkpoint.md](../../docs/api/api-checkpoint.md)。
+详见 [docs/api/api-checkpoint.md](https://github.com/AalisLabs/Aalis/blob/main/docs/api/api-checkpoint.md)。

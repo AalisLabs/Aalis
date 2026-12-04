@@ -36,4 +36,4 @@ const attendance = surface.attend({ platform: '<平台>', userId: '<账号>' }, 
 attendance.presence(true);
 ```
 
-详见 [docs/api/api-approval.md](../../docs/api/api-approval.md)。
+详见 [docs/api/api-approval.md](https://github.com/AalisLabs/Aalis/blob/main/docs/api/api-approval.md)。

@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-tool-onebot
 
 ## 文档
 
-详见 [docs/plugins/plugin-tool-onebot.md](../../docs/plugins/plugin-tool-onebot.md)。
+详见 [docs/plugins/plugin-tool-onebot.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-tool-onebot.md)。
 
 ## 许可
 

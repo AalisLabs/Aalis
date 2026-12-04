@@ -6,4 +6,4 @@
 - uses：`config`、`lifecycle`、`logger`、`provide`，可选 `contributions`、`plugins`
 - 环境变量里的代理设置不起作用，出站连接只按这里配的出口走；激活时日志写明各实例的出口。
 
-配置项、出口与出口策略见 [docs/plugins/plugin-network.md](../../docs/plugins/plugin-network.md)。
+配置项、出口与出口策略见 [docs/plugins/plugin-network.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-network.md)。

@@ -17,7 +17,7 @@ pnpm add @aalis/plugin-usage-stats
 
 ## 文档
 
-详见 [docs/plugins/plugin-usage-stats.md](../../docs/plugins/plugin-usage-stats.md)。
+详见 [docs/plugins/plugin-usage-stats.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-usage-stats.md)。
 
 ## 许可
 

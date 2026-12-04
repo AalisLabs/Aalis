@@ -2,7 +2,7 @@
 
 会话历史读取工具。提供 `session_get_history` 工具与 `session-history` 服务，按 Aalis sessionId 读取指定会话最近若干条消息，能读哪些会话按会话管理的跨会话规则。
 
-详见 [docs/plugins/plugin-tool-session.md](../../docs/plugins/plugin-tool-session.md)。
+详见 [docs/plugins/plugin-tool-session.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-tool-session.md)。
 
 ## 安装
 

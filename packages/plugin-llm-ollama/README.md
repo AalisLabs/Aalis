@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-llm-ollama
 
 ## 文档
 
-详见 [docs/plugins/plugin-llm-ollama.md](../../docs/plugins/plugin-llm-ollama.md)。
+详见 [docs/plugins/plugin-llm-ollama.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-llm-ollama.md)。
 
 ## 许可
 

@@ -16,7 +16,7 @@ pnpm add @aalis/plugin-user-relation
 
 ## 文档
 
-详见 [docs/plugins/user-relation.md](../../docs/plugins/user-relation.md)。
+详见 [docs/plugins/user-relation.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/user-relation.md)。
 
 ## 许可
 

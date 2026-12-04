@@ -20,7 +20,7 @@ import { persona } from '@aalis/api-persona';
 
 ## 文档
 
-详见 [docs/services/persona.md](../../docs/services/persona.md)。
+详见 [docs/services/persona.md](https://github.com/AalisLabs/Aalis/blob/main/docs/services/persona.md)。
 
 ## 许可
 

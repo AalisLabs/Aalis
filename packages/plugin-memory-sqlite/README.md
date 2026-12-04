@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-memory-sqlite
 
 ## 文档
 
-详见 [docs/plugins/plugin-memory-sqlite.md](../../docs/plugins/plugin-memory-sqlite.md)。
+详见 [docs/plugins/plugin-memory-sqlite.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-memory-sqlite.md)。
 
 ## 许可
 

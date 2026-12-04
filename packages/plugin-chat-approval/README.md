@@ -14,7 +14,7 @@ pnpm add @aalis/plugin-chat-approval
 
 ## 使用
 
-参考 [docs/plugins/plugin-chat-approval.md](../../docs/plugins/plugin-chat-approval.md) 与 [docs/api/api-approval.md](../../docs/api/api-approval.md)。
+参考 [docs/plugins/plugin-chat-approval.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-chat-approval.md) 与 [docs/api/api-approval.md](https://github.com/AalisLabs/Aalis/blob/main/docs/api/api-approval.md)。
 
 ## 许可
 

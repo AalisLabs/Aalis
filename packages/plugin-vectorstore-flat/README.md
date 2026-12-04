@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-vectorstore-flat
 
 ## 文档
 
-详见 [docs/plugins/plugin-vectorstore-flat.md](../../docs/plugins/plugin-vectorstore-flat.md)。
+详见 [docs/plugins/plugin-vectorstore-flat.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-vectorstore-flat.md)。
 
 ## 许可
 

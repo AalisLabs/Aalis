@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-tool-browser
 
 ## 文档
 
-详见 [docs/plugins/plugin-tool-browser.md](../../docs/plugins/plugin-tool-browser.md)。
+详见 [docs/plugins/plugin-tool-browser.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-tool-browser.md)。
 
 ## 许可
 

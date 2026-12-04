@@ -20,7 +20,7 @@ import { workflow } from '@aalis/api-workflow';
 
 ## 文档
 
-详见 [docs/services/workflow.md](../../docs/services/workflow.md)。
+详见 [docs/services/workflow.md](https://github.com/AalisLabs/Aalis/blob/main/docs/services/workflow.md)。
 
 ## 许可
 

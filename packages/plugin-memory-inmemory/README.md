@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-memory-inmemory
 
 ## 文档
 
-详见 [docs/plugins/plugin-memory-inmemory.md](../../docs/plugins/plugin-memory-inmemory.md)。
+详见 [docs/plugins/plugin-memory-inmemory.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-memory-inmemory.md)。
 
 ## 许可
 

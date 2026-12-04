@@ -17,7 +17,7 @@ pnpm add @aalis/plugin-asr-openai
 
 ## 文档
 
-详见 [docs/plugins/plugin-asr-openai.md](../../docs/plugins/plugin-asr-openai.md)。
+详见 [docs/plugins/plugin-asr-openai.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-asr-openai.md)。
 
 ## 许可
 

@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-vectorstore-lancedb
 
 ## 文档
 
-详见 [docs/plugins/plugin-vectorstore-lancedb.md](../../docs/plugins/plugin-vectorstore-lancedb.md)。
+详见 [docs/plugins/plugin-vectorstore-lancedb.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-vectorstore-lancedb.md)。
 
 ## 许可
 

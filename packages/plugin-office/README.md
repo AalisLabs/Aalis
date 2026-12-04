@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-office
 
 ## 文档
 
-详见 [docs/plugins/plugin-office.md](../../docs/plugins/plugin-office.md)。
+详见 [docs/plugins/plugin-office.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-office.md)。
 
 ## 许可
 

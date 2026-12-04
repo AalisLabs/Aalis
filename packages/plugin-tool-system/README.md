@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-tool-system
 
 ## 文档
 
-详见 [docs/plugins/plugin-tool-system.md](../../docs/plugins/plugin-tool-system.md)。
+详见 [docs/plugins/plugin-tool-system.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-tool-system.md)。
 
 ## 许可
 

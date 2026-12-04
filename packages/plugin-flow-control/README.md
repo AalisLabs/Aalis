@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-flow-control
 
 ## 文档
 
-详见 [docs/plugins/plugin-flow-control.md](../../docs/plugins/plugin-flow-control.md)。
+详见 [docs/plugins/plugin-flow-control.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-flow-control.md)。
 
 ## 许可
 

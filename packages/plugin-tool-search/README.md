@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-tool-search
 
 ## 文档
 
-详见 [docs/plugins/plugin-tool-search.md](../../docs/plugins/plugin-tool-search.md)。
+详见 [docs/plugins/plugin-tool-search.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-tool-search.md)。
 
 ## 许可
 

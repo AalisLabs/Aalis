@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-memory-mongodb
 
 ## 文档
 
-详见 [docs/plugins/plugin-memory-mongodb.md](../../docs/plugins/plugin-memory-mongodb.md)。
+详见 [docs/plugins/plugin-memory-mongodb.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-memory-mongodb.md)。
 
 ## 许可
 

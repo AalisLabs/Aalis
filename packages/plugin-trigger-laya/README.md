@@ -1,12 +1,12 @@
 # @aalis/plugin-trigger-laya
 
-Laya 触发判定：一个自成一体的[触发插件](../../docs/services/trigger.md)。经本机 HTTP 调用 laya-listener 侧车，由 Laya 模型判定一条入站消息要不要开口。
+Laya 触发判定：一个自成一体的[触发插件](https://github.com/AalisLabs/Aalis/blob/main/docs/services/trigger.md)。经本机 HTTP 调用 laya-listener 侧车，由 Laya 模型判定一条入站消息要不要开口。
 
 本包 `private: true`，只随仓库源码提供，不发布到 npm。从仓库源码运行时，工作区加载器按 `aalis-plugin` 关键词发现它并与其它插件一样默认启用，但默认不生效：它的优先级（-10，插件里的常量）低于 trigger-policy（0），两者都启用、没有偏好时由 trigger-policy 判定，本插件什么都不做。要用本插件，在配置文件的 `servicePreferences` 写 `trigger: "@aalis/plugin-trigger-laya"`（随配置热重载生效），或在 WebUI 设置「系统」的服务偏好里把 `trigger` 切到「Laya 模型」（见「切换与回滚」）。它生效而本机没有侧车时判定不可用，群里只回点名（见「后备判定与故障观测」）。
 
 ## 定位
 
-- 向 `trigger` 服务提供自己的实例（标签「Laya 模型」，优先级 -10），并在 `inbound:trigger` 相位挂中间件。与规则触发插件 [plugin-trigger-policy](../../docs/plugins/plugin-trigger-policy.md)（优先级 0）二选一：`trigger` 服务的胜者生效，两个都启用、没有偏好时 trigger-policy 生效，本插件对每条消息直接放行、什么都不做；偏好指向本插件时本插件生效，trigger-policy 对每条消息直接放行，计数与闲置都停下。
+- 向 `trigger` 服务提供自己的实例（标签「Laya 模型」，优先级 -10），并在 `inbound:trigger` 相位挂中间件。与规则触发插件 [plugin-trigger-policy](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-trigger-policy.md)（优先级 0）二选一：`trigger` 服务的胜者生效，两个都启用、没有偏好时 trigger-policy 生效，本插件对每条消息直接放行、什么都不做；偏好指向本插件时本插件生效，trigger-policy 对每条消息直接放行，计数与闲置都停下。
 - 没有计数：生效范围内的每条消息都交给模型判定，`logit ≥ 阈值` 即开口。
 - **@、叫名字、戳一戳不强制开口**：开不开口由模型决定。点名只决定开口后的类别（点名为 `immediate`，否则为 `interval`），以及判定不了时的后备判定；授权身份都是说这句话的人。
 - 模型判定不了时用后备判定：**只回点名**，其余消息吞掉并归档。不回退到 trigger-policy：本插件出问题不牵连它，它也不替本插件判定。
@@ -14,7 +14,7 @@ Laya 触发判定：一个自成一体的[触发插件](../../docs/services/trig
 ## 依赖
 
 - 服务：`config`、`events`（监听 `inbound:message:archived` 做运行期自检）、`hooks`、`logger`、`provide`、`message-archive`（吞掉时归档）、`network`（连侧车按本实例的出口走）；optional：`trigger`（判断自己是否生效）、`memory`（历史窗口，缺席时判定不可用）、`flow-control`（禁言）、`persona`（名字检测与发给侧车的 `selfNames`，缺席时只用 `triggerNames`）、`session-manager`（消息不带机器人账号时取房间记下的，判从别的平台往房间里插话，判当前消息的发送者前缀）、`authority`（当前消息的发送者前缀判谁是 owner，缺席时没有人是 owner）、`session-settings` 与 `host-config`（按会话读生效范围与阈值，缺席时取插件配置）、`media`（附件识别，缺席时带附件的消息判定时没有描述）、`doctor`（诊断项）、`process`（托管侧车时由它启动侧车进程，缺席时无法启动，判定不可用）。`message-archive` 的提供者要离开时本插件先关完：这时在判的消息按后备判定吞掉后照样归档。
-- 侧车 laya-listener：本机 HTTP 服务，只监听 127.0.0.1。配置了 `sidecarDir` 时由本插件托管（见「托管侧车」），否则由外部运行，本插件只按 `endpoint` 连接。连接经 [network 服务](../../docs/services/network.md)按本实例的出口走，`endpoint` 在本机回环上时直连。构建、换版本与回滚见本机 `models/listener-sidecar/README.md`（`models/` 在 `.gitignore` 里，不随仓库分发）。
+- 侧车 laya-listener：本机 HTTP 服务，只监听 127.0.0.1。配置了 `sidecarDir` 时由本插件托管（见「托管侧车」），否则由外部运行，本插件只按 `endpoint` 连接。连接经 [network 服务](https://github.com/AalisLabs/Aalis/blob/main/docs/services/network.md)按本实例的出口走，`endpoint` 在本机回环上时直连。构建、换版本与回滚见本机 `models/listener-sidecar/README.md`（`models/` 在 `.gitignore` 里，不随仓库分发）。
 
 ## 判定流程
 
@@ -26,7 +26,7 @@ Laya 触发判定：一个自成一体的[触发插件](../../docs/services/trig
 6. 识别点名：戳一戳按 `triggerOnPoke`；其余消息按 `triggerOnAt`（@ 自己）与名字检测。禁言关键词与名字检测都只看发言人自己写的话，随消息转发来的聊天记录不算。名字表是 `triggerNames` 与在用的人设的名字、昵称的并集（`@aalis/api-trigger` 的 `createBotNames`）。人设按会话取：会话与入口平台传给人设的 `getPersonaName` / `getNickNames`，人设插件经会话设置取这个会话用的角色卡（`persona`），与 agent 同一取法；会话改用别的角色卡时，算点名的是那张卡的名字、昵称，主卡的不算，别的会话不受影响。会话设置缺席时取人设插件配置里的卡。在用的人设是本插件按服务偏好选出的人设提供者：同时装了多个人设插件时，只有它的名字算点名；给 agent 单设了人设偏好时，本插件要设同一个。人设读名字抛错时名字表只剩 `triggerNames`，照常判定，记一条 warn（同一原因只记一次）。
 7. 判定前检查：bot 自己的账号 `selfId` 取消息上收到它的机器人账号（`IncomingMessage.selfId`，由适配器填，OneBot 填 `self_id`），不看平台与类型名；消息不带它的（适配器没填）取 session-manager 在房间建档时记下的机器人账号（`originChat.selfId`，子会话取根会话的）；都没有的用后备判定，每类消息（平台与类型名）首次遇到时记一条 warn；memory 缺席或侧车处于熔断期时用后备判定；托管的侧车还在启动或等重启时用后备判定（见「托管侧车」）。
 8. 取窗口：这一条之前最近 `historyRows` 行 `role` 为 `user` / `assistant` 且正文是字符串的（api-memory 的 `recentBefore`：读 `getFullHistory`，没有该方法时回落 `getHistory`，头一次读 `historyRows × 2` 行，截完、滤完不够且还有更早的就读的行数加倍再读）。这一条过了指令相位已一到就记进聊天记录（消息带 `recordedAt`）时，读到的行里已有它与之后到的话，截到它之前。投影为 `{role, content, userId, nick}`：`userId` 取 `metadata.userId`，`nick` 取 `metadata.nickname`，缺失时回落 `name`。先过滤再取行，与侧车渲染回归（`replay_data.py`）的取法一致：只有工具调用的 assistant 行以空串落库，两边都计入窗口，到侧车渲染时才丢弃；正文不是字符串的行只有本插件滤掉，目前只有 subtask 在子任务会话里合成的 report 行是这样。整段历史里够格的行不足 `historyRows` 时窗口才不足 `historyRows` 行。
-9. 带附件的先等这句的附件识别落定（识别完，或识别失败；出错的告警由 media 记），不另设上限：识别在这句过了指令相位、交给 agent 的 `arrive` 时就已由存档交给 media 开始（与一到就记进聊天记录同一步；记忆后端不能按时间戳改、不一到就记时同样开始），没经它开始的（agent 或存档不在）在这里开始；media 对同一条消息（同一个对象与它的展开拷贝）只识别一次，这里、输入阶段的中间件与归档拿到的是同一次；一条消息的识别由 media 的 `recognitionTimeoutMs` 限时（图、语音、视频共用），到时没识别完的按识别失败处理。再用 `@aalis/schema-message` 的 `buildIncomingContent` 拼当前消息 `cur`，发送者前缀里的说话人按 `@aalis/api-message-archive` 的 `speakerOf` 给（受众只有 owner 的会话不带前缀，见 [services/message-archive.md](../../docs/services/message-archive.md) 的「发送者前缀」）。归档用的是同一个函数与同一条规则，两者不一致的情况见「已知局限」。
+9. 带附件的先等这句的附件识别落定（识别完，或识别失败；出错的告警由 media 记），不另设上限：识别在这句过了指令相位、交给 agent 的 `arrive` 时就已由存档交给 media 开始（与一到就记进聊天记录同一步；记忆后端不能按时间戳改、不一到就记时同样开始），没经它开始的（agent 或存档不在）在这里开始；media 对同一条消息（同一个对象与它的展开拷贝）只识别一次，这里、输入阶段的中间件与归档拿到的是同一次；一条消息的识别由 media 的 `recognitionTimeoutMs` 限时（图、语音、视频共用），到时没识别完的按识别失败处理。再用 `@aalis/schema-message` 的 `buildIncomingContent` 拼当前消息 `cur`，发送者前缀里的说话人按 `@aalis/api-message-archive` 的 `speakerOf` 给（受众只有 owner 的会话不带前缀，见 [services/message-archive.md](https://github.com/AalisLabs/Aalis/blob/main/docs/services/message-archive.md) 的「发送者前缀」）。归档用的是同一个函数与同一条规则，两者不一致的情况见「已知局限」。
 10. 取历史与等识别期间侧车已熔断的，本条用后备判定、不发请求。第 6 步的名字表作为 `selfNames` 随请求发出（见「侧车接口」）。请求体里字符串的孤代理换成 U+FFFD（侧车的分词器不接受孤代理：整条回 422 `bad_text`，这一条只能用后备判定；更早的侧车回 500 并计入熔断）。请求体按 UTF-8 字节数超过侧车的上限 1 MiB 时不发请求，本条用后备判定；否则记下 `cur` 的摘要供运行期自检（见「日志」），再 `POST {endpoint}/v1/score`，超时 `timeoutMs`（含读完响应体）。
 11. `speak = logit ≥ 阈值`，阈值取这个会话生效的 `threshold`（按会话现读），没设时用侧车随响应返回的模型阈值。开口则写 `triggerType` 放行；不开口则归档后吞掉。
 

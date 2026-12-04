@@ -17,7 +17,7 @@ pnpm add @aalis/plugin-cron-engine
 
 ## 文档
 
-详见 [docs/services/cron-engine.md](../../docs/services/cron-engine.md)。
+详见 [docs/services/cron-engine.md](https://github.com/AalisLabs/Aalis/blob/main/docs/services/cron-engine.md)。
 
 ## 许可
 

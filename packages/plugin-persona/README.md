@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-persona
 
 ## 文档
 
-详见 [docs/plugins/plugin-persona.md](../../docs/plugins/plugin-persona.md)。
+详见 [docs/plugins/plugin-persona.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-persona.md)。
 
 ## 许可
 

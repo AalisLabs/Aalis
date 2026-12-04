@@ -25,7 +25,7 @@ pnpm add @aalis/plugin-package-manager
 
 ## 文档
 
-服务契约见 [docs/api/api-package-manager.md](../../docs/api/api-package-manager.md)，扩展总览见 [docs/extensions/index.md](../../docs/extensions/index.md)。
+服务契约见 [docs/api/api-package-manager.md](https://github.com/AalisLabs/Aalis/blob/main/docs/api/api-package-manager.md)，扩展总览见 [docs/extensions/index.md](https://github.com/AalisLabs/Aalis/blob/main/docs/extensions/index.md)。
 
 ## 许可
 

@@ -14,7 +14,7 @@ pnpm add @aalis/plugin-webui-client
 
 ## 文档
 
-详见 [docs/plugins/plugin-webui-client.md](../../docs/plugins/plugin-webui-client.md)。
+详见 [docs/plugins/plugin-webui-client.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-webui-client.md)。
 
 ## 许可
 

@@ -20,7 +20,7 @@ import { messageArchive } from '@aalis/api-message-archive';
 
 ## 文档
 
-详见 [docs/services/message-archive.md](../../docs/services/message-archive.md)。
+详见 [docs/services/message-archive.md](https://github.com/AalisLabs/Aalis/blob/main/docs/services/message-archive.md)。
 
 ## 许可
 

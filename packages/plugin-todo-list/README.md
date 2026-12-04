@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-todo-list
 
 ## 文档
 
-详见 [docs/plugins/plugin-todo-list.md](../../docs/plugins/plugin-todo-list.md)。
+详见 [docs/plugins/plugin-todo-list.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-todo-list.md)。
 
 ## 许可
 

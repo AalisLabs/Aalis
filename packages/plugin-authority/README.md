@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-authority
 
 ## 文档
 
-详见 [docs/plugins/plugin-authority.md](../../docs/plugins/plugin-authority.md)。
+详见 [docs/plugins/plugin-authority.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-authority.md)。
 
 ## 许可
 

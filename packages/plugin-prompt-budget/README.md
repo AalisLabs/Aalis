@@ -17,7 +17,7 @@ pnpm add @aalis/plugin-prompt-budget
 
 ## 文档
 
-详见 [docs/plugins/plugin-prompt-budget.md](../../docs/plugins/plugin-prompt-budget.md)。
+详见 [docs/plugins/plugin-prompt-budget.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-prompt-budget.md)。
 
 ## 许可
 

@@ -20,7 +20,7 @@ import { codeSandbox } from '@aalis/api-code-sandbox';
 
 ## 文档
 
-详见 [docs/services/code-sandbox.md](../../docs/services/code-sandbox.md)。
+详见 [docs/services/code-sandbox.md](https://github.com/AalisLabs/Aalis/blob/main/docs/services/code-sandbox.md)。
 
 ## 许可
 

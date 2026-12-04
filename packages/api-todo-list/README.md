@@ -23,4 +23,4 @@ import { todoList } from '@aalis/api-todo-list';
 const items = caps.todoList.present ? await caps.todoList.use.get(sessionId) : [];
 ```
 
-详见 [docs/api/api-todo-list.md](../../docs/api/api-todo-list.md)。
+详见 [docs/api/api-todo-list.md](https://github.com/AalisLabs/Aalis/blob/main/docs/api/api-todo-list.md)。

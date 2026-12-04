@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-file-reader
 
 ## 文档
 
-详见 [docs/plugins/plugin-file-reader.md](../../docs/plugins/plugin-file-reader.md)。
+详见 [docs/plugins/plugin-file-reader.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-file-reader.md)。
 
 ## 许可
 

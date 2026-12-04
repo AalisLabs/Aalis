@@ -17,7 +17,7 @@ pnpm add @aalis/plugin-media
 
 ## 文档
 
-详见 [docs/plugins/plugin-media.md](../../docs/plugins/plugin-media.md)。
+详见 [docs/plugins/plugin-media.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-media.md)。
 
 ## 许可
 

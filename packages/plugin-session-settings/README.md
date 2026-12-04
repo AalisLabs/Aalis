@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-session-settings
 
 ## 文档
 
-详见 [docs/plugins/plugin-session-settings.md](../../docs/plugins/plugin-session-settings.md)。
+详见 [docs/plugins/plugin-session-settings.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-session-settings.md)。
 
 ## 许可
 

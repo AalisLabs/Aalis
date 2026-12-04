@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-commands
 
 ## 文档
 
-详见 [docs/plugins/plugin-commands.md](../../docs/plugins/plugin-commands.md)。
+详见 [docs/plugins/plugin-commands.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-commands.md)。
 
 ## 许可
 

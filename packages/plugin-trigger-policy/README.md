@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-trigger-policy
 
 ## 文档
 
-详见 [docs/plugins/plugin-trigger-policy.md](../../docs/plugins/plugin-trigger-policy.md)。
+详见 [docs/plugins/plugin-trigger-policy.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-trigger-policy.md)。
 
 ## 许可
 

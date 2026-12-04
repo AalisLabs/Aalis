@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-user-profile
 
 ## 使用
 
-参考 [docs/architecture.md](../../docs/architecture.md) 与 [docs/guide/third-party-plugin.md](../../docs/guide/third-party-plugin.md)。
+参考 [docs/architecture.md](https://github.com/AalisLabs/Aalis/blob/main/docs/architecture.md) 与 [docs/guide/third-party-plugin.md](https://github.com/AalisLabs/Aalis/blob/main/docs/guide/third-party-plugin.md)。
 
 ## 许可
 

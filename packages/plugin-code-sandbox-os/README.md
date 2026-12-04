@@ -17,7 +17,7 @@ pnpm add @aalis/plugin-code-sandbox-os
 
 ## 文档
 
-详见 [docs/plugins/plugin-code-sandbox-os.md](../../docs/plugins/plugin-code-sandbox-os.md)。
+详见 [docs/plugins/plugin-code-sandbox-os.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-code-sandbox-os.md)。
 
 ## 许可
 

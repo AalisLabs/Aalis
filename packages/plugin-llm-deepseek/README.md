@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-llm-deepseek
 
 ## 文档
 
-详见 [docs/plugins/plugin-llm-deepseek.md](../../docs/plugins/plugin-llm-deepseek.md)。
+详见 [docs/plugins/plugin-llm-deepseek.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-llm-deepseek.md)。
 
 ## 许可
 

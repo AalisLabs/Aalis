@@ -34,4 +34,4 @@ socket.on('message', data => void conn.receive(String(data)));
 socket.on('close', () => conn.close());
 ```
 
-详见 [docs/api/api-session-protocol.md](../../docs/api/api-session-protocol.md)。
+详见 [docs/api/api-session-protocol.md](https://github.com/AalisLabs/Aalis/blob/main/docs/api/api-session-protocol.md)。

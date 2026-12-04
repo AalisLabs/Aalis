@@ -17,7 +17,7 @@ pnpm add @aalis/plugin-webui-server
 
 ## 文档
 
-详见 [docs/plugins/plugin-webui-server.md](../../docs/plugins/plugin-webui-server.md)。
+详见 [docs/plugins/plugin-webui-server.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-webui-server.md)。
 
 ## 许可
 

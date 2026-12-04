@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-okx-trading
 
 ## 文档
 
-详见 [docs/plugins/plugin-okx-trading.md](../../docs/plugins/plugin-okx-trading.md)。
+详见 [docs/plugins/plugin-okx-trading.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-okx-trading.md)。
 
 ## 许可
 

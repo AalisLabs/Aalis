@@ -17,7 +17,7 @@ pnpm add @aalis/plugin-memory-history
 
 ## 文档
 
-详见 [docs/plugins/plugin-memory-history.md](../../docs/plugins/plugin-memory-history.md)。
+详见 [docs/plugins/plugin-memory-history.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-memory-history.md)。
 
 ## 许可
 

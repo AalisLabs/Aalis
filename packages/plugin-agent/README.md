@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-agent
 
 ## 文档
 
-详见 [docs/plugins/plugin-agent.md](../../docs/plugins/plugin-agent.md)。
+详见 [docs/plugins/plugin-agent.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-agent.md)。
 
 ## 许可
 

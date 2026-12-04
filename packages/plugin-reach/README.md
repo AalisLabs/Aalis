@@ -14,7 +14,7 @@ pnpm add @aalis/plugin-reach
 
 ## 使用
 
-参考 [docs/plugins/plugin-reach.md](../../docs/plugins/plugin-reach.md) 与 [docs/api/api-reach.md](../../docs/api/api-reach.md)。
+参考 [docs/plugins/plugin-reach.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-reach.md) 与 [docs/api/api-reach.md](https://github.com/AalisLabs/Aalis/blob/main/docs/api/api-reach.md)。
 
 ## 许可
 

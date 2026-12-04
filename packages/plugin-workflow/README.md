@@ -17,7 +17,7 @@ pnpm add @aalis/plugin-workflow
 
 ## 文档
 
-详见 [docs/plugins/plugin-workflow.md](../../docs/plugins/plugin-workflow.md)。
+详见 [docs/plugins/plugin-workflow.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-workflow.md)。
 
 ## 许可
 

@@ -17,7 +17,7 @@ pnpm add @aalis/plugin-draw
 
 ## 文档
 
-详见 [docs/plugins/plugin-draw.md](../../docs/plugins/plugin-draw.md)。
+详见 [docs/plugins/plugin-draw.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-draw.md)。
 
 ## 许可
 

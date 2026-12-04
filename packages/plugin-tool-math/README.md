@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-tool-math
 
 ## 文档
 
-详见 [docs/plugins/plugin-tool-math.md](../../docs/plugins/plugin-tool-math.md)。
+详见 [docs/plugins/plugin-tool-math.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-tool-math.md)。
 
 ## 许可
 

@@ -20,7 +20,7 @@ import { asr } from '@aalis/api-asr';
 
 ## 文档
 
-详见 [docs/services/asr.md](../../docs/services/asr.md)。
+详见 [docs/services/asr.md](https://github.com/AalisLabs/Aalis/blob/main/docs/services/asr.md)。
 
 ## 许可
 

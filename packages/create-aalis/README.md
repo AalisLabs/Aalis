@@ -19,7 +19,7 @@ npm create aalis@latest my-bot -- --yes --lang zh-CN,en        # 指定 Aalis �
 
 ## 文档
 
-详见 [docs/guide/scaffolding.md](../../docs/guide/scaffolding.md)。
+详见 [docs/guide/scaffolding.md](https://github.com/AalisLabs/Aalis/blob/main/docs/guide/scaffolding.md)。
 
 ## 许可
 

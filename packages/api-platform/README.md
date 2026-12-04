@@ -20,7 +20,7 @@ import { platform } from '@aalis/api-platform';
 
 ## 文档
 
-详见 [docs/services/platform.md](../../docs/services/platform.md)。
+详见 [docs/services/platform.md](https://github.com/AalisLabs/Aalis/blob/main/docs/services/platform.md)。
 
 ## 许可
 

@@ -27,4 +27,4 @@ const res = await network.use.fetchFixed(`${baseUrl}/models`, { signal });
 const page = await network.use.fetchUntrusted(urlFromModel, { signal });
 ```
 
-详见 [docs/services/network.md](../../docs/services/network.md)。
+详见 [docs/services/network.md](https://github.com/AalisLabs/Aalis/blob/main/docs/services/network.md)。

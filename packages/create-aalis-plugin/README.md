@@ -20,7 +20,7 @@ npm create aalis-plugin@latest my-plugin -- --yes --lang en              # 原�
 
 ## 文档
 
-详见 [docs/guide/scaffolding.md](../../docs/guide/scaffolding.md)。
+详见 [docs/guide/scaffolding.md](https://github.com/AalisLabs/Aalis/blob/main/docs/guide/scaffolding.md)。
 
 ## 许可
 

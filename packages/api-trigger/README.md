@@ -25,7 +25,7 @@ import { trigger } from '@aalis/api-trigger';
 
 ## 文档
 
-详见 [docs/services/trigger.md](../../docs/services/trigger.md)。
+详见 [docs/services/trigger.md](https://github.com/AalisLabs/Aalis/blob/main/docs/services/trigger.md)。
 
 ## 许可
 

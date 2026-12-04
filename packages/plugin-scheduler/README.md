@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-scheduler
 
 ## 文档
 
-详见 [docs/plugins/plugin-scheduler.md](../../docs/plugins/plugin-scheduler.md)。
+详见 [docs/plugins/plugin-scheduler.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-scheduler.md)。
 
 ## 许可
 

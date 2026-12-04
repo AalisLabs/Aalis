@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-memory-vector
 
 ## 文档
 
-详见 [docs/plugins/plugin-memory-vector.md](../../docs/plugins/plugin-memory-vector.md)。
+详见 [docs/plugins/plugin-memory-vector.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-memory-vector.md)。
 
 ## 许可
 

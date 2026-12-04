@@ -20,7 +20,7 @@ import { sessionHistory } from '@aalis/api-session-history';
 
 ## 文档
 
-详见 [docs/services/tool-session.md](../../docs/services/tool-session.md)。
+详见 [docs/services/tool-session.md](https://github.com/AalisLabs/Aalis/blob/main/docs/services/tool-session.md)。
 
 ## 许可
 

@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-memory-summary
 
 ## 文档
 
-详见 [docs/plugins/plugin-memory-summary.md](../../docs/plugins/plugin-memory-summary.md)。
+详见 [docs/plugins/plugin-memory-summary.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-memory-summary.md)。
 
 ## 许可
 

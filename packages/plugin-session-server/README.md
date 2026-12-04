@@ -14,7 +14,7 @@ pnpm add @aalis/plugin-session-server
 
 ## 使用
 
-参考 [docs/plugins/plugin-session-server.md](../../docs/plugins/plugin-session-server.md)、[docs/api/api-session-protocol.md](../../docs/api/api-session-protocol.md) 与 [docs/api/api-approval.md](../../docs/api/api-approval.md)。
+参考 [docs/plugins/plugin-session-server.md](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-session-server.md)、[docs/api/api-session-protocol.md](https://github.com/AalisLabs/Aalis/blob/main/docs/api/api-session-protocol.md) 与 [docs/api/api-approval.md](https://github.com/AalisLabs/Aalis/blob/main/docs/api/api-approval.md)。
 
 ## 许可
 
