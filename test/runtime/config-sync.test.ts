@@ -471,6 +471,152 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
     await app.stop();
   });
 
+  describe('停用名单以配置文件为准：这一轮新列进去的停用，拿掉的启用', () => {
+    /**
+     * 起 p1、p2 两个实例（doc 里各有配置段），记下各自每次 apply 拿到的配置与宿主这一层的 info 日志；push 推一份外部改过的文档并等这一轮
+     * 热重载走完。withPrevious 为 false 时不把改动前的文档交给热重载。failing 里的实例 apply 抛错
+     */
+    async function listed(disabledPlugins: string[], { withPrevious = true, failing = [] as string[] } = {}) {
+      let emit: ((next: Record<string, unknown>) => void) | undefined;
+      const { app, store } = hostedApp(
+        { plugins: { p1: { known: 1 }, p2: { known: 1 } }, disabledPlugins },
+        {
+          provider: {
+            save: () => {},
+            watch: cb => {
+              emit = cb as (next: Record<string, unknown>) => void;
+              return () => {};
+            },
+          },
+        },
+      );
+      const seen: Record<string, Array<Record<string, unknown>>> = { p1: [], p2: [] };
+      for (const name of ['p1', 'p2']) {
+        const definition = definePlugin({
+          name,
+          configSchema: { known: { type: 'number', label: 'K', default: 0 } },
+          uses: { config },
+          apply({ config: value }) {
+            seen[name].push(structuredClone(value.use));
+            if (failing.includes(name)) throw new Error('<起不来>');
+          },
+        });
+        await registerFromDoc(app, store, definition);
+      }
+      const infos: string[] = [];
+      const info = app.logger.info.bind(app.logger);
+      app.logger.info = (msg: string, ...rest: unknown[]) => {
+        infos.push(String(msg));
+        info(msg, ...rest);
+      };
+      const discovery = createPluginDiscovery(app, NO_PLUGINS, store);
+      let round: Promise<void> = Promise.resolve();
+      store.watch(previous => {
+        round = handleConfigChanged(app, store, discovery, undefined, withPrevious ? previous : undefined);
+      });
+      const push = async (plugins: Record<string, Record<string, unknown>>, disabled: string[]) => {
+        emit?.({ logLevel: 'error', plugins, disabledPlugins: disabled });
+        await round;
+      };
+      const stateOf = (id: string) => app.plugins.getPlugin(id)?.state;
+      return { app, seen, infos, push, stateOf };
+    }
+    const SAME = { p1: { known: 1 }, p2: { known: 1 } };
+
+    it('新列进名单的实例停用，别的实例不重起；再从名单里拿掉：按当时的配置启用', async () => {
+      const { app, seen, push, stateOf } = await listed([]);
+      expect([stateOf('p1'), stateOf('p2')]).toEqual(['active', 'active']);
+
+      await push(SAME, ['p1']);
+      expect([stateOf('p1'), stateOf('p2')]).toEqual(['disabled', 'active']);
+
+      await push(SAME, []);
+      expect([stateOf('p1'), stateOf('p2')]).toEqual(['active', 'active']);
+      expect(seen).toEqual({ p1: [{ known: 1 }, { known: 1 }], p2: [{ known: 1 }] });
+      await app.stop();
+    });
+
+    it('同一次改动里列进名单又改了配置段：停下之后只换配置，不带着新配置再起一次，日志如实说明', async () => {
+      const { app, seen, infos, push, stateOf } = await listed([]);
+      await push({ ...SAME, p1: { known: 2 } }, ['p1']);
+      expect(stateOf('p1')).toBe('disabled');
+      expect(seen.p1).toEqual([{ known: 1 }]);
+      expect(app.plugins.getPlugin('p1')?.config).toEqual({ known: 2 });
+      expect(infos.filter(m => m.includes('p1'))).toEqual(['插件 p1 配置已变更；插件已禁用，启用时按新配置激活']);
+      await app.stop();
+    });
+
+    it('同一次改动里从名单拿掉又改了配置段：只激活一次，起来就是新配置', async () => {
+      const { app, seen, push, stateOf } = await listed(['p1']);
+      expect(stateOf('p1')).toBe('disabled');
+      await push({ ...SAME, p1: { known: 2 } }, []);
+      expect(stateOf('p1')).toBe('active');
+      expect(seen.p1).toEqual([{ known: 2 }]);
+      await app.stop();
+    });
+
+    it('名单没变的实例不碰：记着失败的不重试，管理动作停用了、名单里还没有的不被启用', async () => {
+      const { app, seen, push, stateOf } = await listed([], { failing: ['p1'] });
+      expect(stateOf('p1')).toBe('error');
+      await app.plugins.disable('p2');
+
+      await push(SAME, []);
+      expect([stateOf('p1'), stateOf('p2')]).toEqual(['error', 'disabled']);
+      expect(seen).toEqual({ p1: [{ known: 1 }], p2: [{ known: 1 }] });
+      await app.stop();
+    });
+
+    it('停着的后缀实例，配置段与名单里它那一项一起删掉：卸载它，不借名单的变化把它起起来', async () => {
+      let emit: ((next: Record<string, unknown>) => void) | undefined;
+      const { app, store } = hostedApp(
+        { plugins: { multi: {}, 'multi:b': {} }, disabledPlugins: ['multi:b'] },
+        {
+          provider: {
+            save: () => {},
+            watch: cb => {
+              emit = cb as (next: Record<string, unknown>) => void;
+              return () => {};
+            },
+          },
+        },
+      );
+      const applied: string[] = [];
+      const multi = definePlugin({
+        name: 'multi',
+        reusable: true,
+        uses: { lifecycle },
+        apply({ lifecycle }) {
+          applied.push(lifecycle.use.id);
+        },
+      });
+      await registerFromDoc(app, store, multi);
+      await registerFromDoc(app, store, multi, 'multi:b');
+      expect(app.plugins.getPlugin('multi:b')?.state).toBe('disabled');
+      const discovery = createPluginDiscovery(app, NO_PLUGINS, store);
+      let round: Promise<void> = Promise.resolve();
+      store.watch(previous => {
+        round = handleConfigChanged(app, store, discovery, undefined, previous);
+      });
+
+      emit?.({ logLevel: 'error', plugins: { multi: {} }, disabledPlugins: [] });
+      await round;
+      await pluginsSettled(app);
+      expect(app.plugins.getPlugin('multi:b')).toBeUndefined();
+      expect(applied).toEqual(['multi']);
+      await app.stop();
+    });
+
+    it('不给改动前的文档：列着的停用，没列的不动', async () => {
+      const { app, seen, push, stateOf } = await listed([], { withPrevious: false });
+      await app.plugins.disable('p2');
+
+      await push(SAME, ['p1']);
+      expect([stateOf('p1'), stateOf('p2')]).toEqual(['disabled', 'disabled']);
+      expect(seen).toEqual({ p1: [{ known: 1 }], p2: [{ known: 1 }] });
+      await app.stop();
+    });
+  });
+
   it('外部新增已登记模块的后缀实例：热重载按政策补默认值后直接登记，首次 apply 即带默认值', async () => {
     let push: ((next: Record<string, unknown>) => void) | undefined;
     const { app, store } = hostedApp(

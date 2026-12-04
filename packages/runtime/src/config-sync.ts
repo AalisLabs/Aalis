@@ -2,7 +2,8 @@
 // config-sync —— 插件配置同步政策 + 配置热重载编排（宿主政策层）
 //
 //   - syncPluginDefaults：schema 派生默认值回填 + 按 configSchema 裁剪未知字段 + 密钥字段上的明文移进密钥存储
-//   - handleConfigChanged / installConfigHotReload：配置外部变更的 diff 与重载编排（后缀实例随文件增删登记或卸载）
+//   - handleConfigChanged / installConfigHotReload：配置外部变更的 diff 与重载编排（后缀实例随文件增删登记或卸载，
+//     停用名单里进出的实例随之停用或启用）
 //
 // 这些是**政策**（要不要裁剪、怎么合并、何时重载）。配置文档在 config-store，core 只持有
 // 运行态与 reload 机制。不接本模块的嵌入式宿主将没有自动配置同步与热重载——需要时用
@@ -148,9 +149,9 @@ export function withPluginConfigSync(app: App, store: ConfigStore, opts?: Config
 
 /**
  * 配置外部变更时的处理：先核对服务偏好（全局与本插件），按启动路径同一政策同步，再把各实例的动作一起发出、一起等：
- * 卸载文件里已没有配置段的 `name:suffix` 实例，热重载配置有差异的（reload 换配置），经发现驱动登记文件里新出现的后缀实例
- * （判据同冷启动与热扫描）。`previous` 是变更前的文档：核对偏好的基线（不给时只应用新文档里的），也交给同步作拆密钥的基线
- * （见 {@link syncPluginDefaults}）。
+ * 卸载文件里已没有配置段的 `name:suffix` 实例，热重载配置有差异的（reload 换配置），停用名单里这一轮进出的实例停用或启用，
+ * 经发现驱动登记文件里新出现的后缀实例（判据同冷启动与热扫描）。`previous` 是变更前的文档：核对偏好与停用名单的基线
+ * （不给时只应用新文档里的：偏好全部应用，名单里列着的停用），也交给同步作拆密钥的基线（见 {@link syncPluginDefaults}）。
  * 结束时（成功与失败都一样）文档与 `previous` 不同就通知 host-config 的 watch：热重载换下整份文档，不经 host-config
  * 的写方法。只换了密钥文件、文档没换时不通知；不给 `previous` 时按变了处理。配置文件解析失败的变更到不了这里
  */
@@ -179,10 +180,26 @@ export async function handleConfigChanged(
 
     // 启用中的插件由 reload 引起的状态变化通知 plugins.watch 的订阅；禁用插件只换配置、状态不变，这里都不必再补发。
     // 密钥文件的变更也走这里，只有解析结果变了的实例才重载
-    const changed: Array<[string, Record<string, unknown>]> = [];
-    for (const status of app.plugins.getStatus()) {
-      const next = configToReload(app, store, status.instanceId, '配置已变更');
-      if (next) changed.push([status.instanceId, next]);
+    /** 配置与运行态不同的：此刻判定、记日志，交回换配置的动作；相同的没有 */
+    const swapOf = (id: string): (() => Promise<unknown>) | undefined => {
+      const next = configToReload(app, store, id, '配置已变更');
+      return next && (() => app.plugins.reload(id, { config: next }));
+    };
+    // 停用名单同样以文件为准，只碰这一轮在名单里进出的实例：名单没变的，记着失败的不借此重试，管理动作改了运行态、还没写进
+    // 文档的不改回。新列进去的先停、停下再看配置（那时它停着，只换不起，日志照此说明）；拿掉的先换配置再启用，起来就是新配置。
+    // 等着卸载的不另判：下面先发出它的卸载，卸载在途的登记内核不再接启停
+    const was = new Set(previous?.disabledPlugins);
+    const actions: Array<() => Promise<unknown>> = [];
+    for (const { instanceId: id } of app.plugins.getStatus()) {
+      const off = store.isPluginDisabled(id);
+      const flipped = off !== was.has(id);
+      if (flipped && off) {
+        actions.push(() => app.plugins.disable(id).then(() => swapOf(id)?.()));
+        continue;
+      }
+      const swap = swapOf(id);
+      if (flipped) actions.push(() => Promise.resolve(swap?.()).then(() => app.plugins.enable(id)));
+      else if (swap) actions.push(swap);
     }
 
     // 各实例的动作到这里才一起发出、一起等：一个清理不返回的实例只拖住它自己的动作，以及这一轮最后的「配置热重载完成」
@@ -193,7 +210,7 @@ export async function handleConfigChanged(
         app.logger.info(`实例 ${id} 已不在配置文件中，正在卸载...`);
         return app.plugins.unload(id).then(() => discovery.registerConfiguredInstances());
       }),
-      ...changed.map(([id, config]) => app.plugins.reload(id, { config })),
+      ...actions.map(act => act()),
       discovery.registerConfiguredInstances(),
     ]);
     app.logger.info('配置热重载完成');

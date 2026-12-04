@@ -178,6 +178,7 @@
 
 ### 其余修复
 
+- @aalis/runtime：配置热重载处理停用名单的进出：运行中手改配置文件，新列进 `disabledPlugins` 的实例停用，从里面拿掉的启用；同一次改动里它的配置段也改了的，停用的停下之后只换配置，启用的按新配置起一次。名单没变的实例不碰。原先名单的改动要到重启才生效，日志照样写「配置热重载完成」。
 - @aalis/plugin-session-manager：自动生成的标题在模型返回时核对会话还在表里，不在就不写、不发 `session:updated`；原先写到已删的会话对象上并通知订阅方。
 - @aalis/plugin-webui-server：会话管理不在时不认领 `webui` 平台的出站消息，原先照样认领：消息存档在时把该发到房间的消息记成已送达，不在时回执失败。
 - @aalis/plugin-webui-server：启动日志里 token 的说明照实说：没有持久化时写「token 尚未持久化，仅本次启动有效」；「token 来自配置 fixedToken」只在真用了配置里的 token 时说；「首次访问 URL」那一条不再预告 access.txt，写成了另有一条给出位置；写不成时，没有 storage 的提示启用提供 storage 的插件后重启。
