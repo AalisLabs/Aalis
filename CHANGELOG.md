@@ -645,6 +645,8 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-user-profile（破坏性）：删配置项 `historyForExtraction`（提取参考历史条数，默认 8），配置文件里留着的由 runtime 按 schema 裁掉并写回，记一条 warn；新增 `extractionContextMessages`（提取时每句带的前后条数，默认 2，取非负整数）。一次提取改看这个人在这个会话里上次提取之后说的全部话（压缩归档过的也读），每句带前后各 `extractionContextMessages` 条对话，重叠的并成一段，段与段之间一行写明中间隔了几条，核对原话认这些段里他自己的话；原先只看触发那一刻会话里最近的 `historyForExtraction` 条，热闹的群里他前几句常常不在里面。只读对话：工具记录、事件标记与带来源的消息不算，也不占前后文的条数；原先只滤掉指令类消息。启动日志里的 `history=` 改为 `context=`。
 - @aalis/plugin-user-profile：提取在跑时他又说满 N 条的，跑完立刻再跑一次；原先这一次跳过，要等他再说满 N 条。同一个人在几个会话里的提取一前一后跑；原先后到的那次跳过。模型调用失败、重试后仍不是合法 JSON、读写档案出错时，这一批留到下一次一起提取，最多留两批（2N 条），再多丢掉最早的并记一条 warn「事实提取攒下的发言超过 2 批，丢掉最早的 K 条 (…)」；原先这一批就此丢掉。重试后仍不合格时的那条 warn 由「放弃本批次」改为「这一批留到下一次」。
 - @aalis/plugin-media（破坏性）：删配置组 `senderContext`（`enabled`、`profileMaxChars`），配置文件里留着的由 runtime 按 schema 裁掉并写回，记一条 warn。识图的上下文只有这条消息、引用的消息与最近前文，不再带发送者的用户画像；原先默认开着，直接从画像插件的存储读这个人的事实（已过期、不再注入的近况也在内），截到 200 字，作为识别上下文的最后一行。
+- @aalis/plugin-user-relation（破坏性）：人物之间不再有别名、小号关系。提取提示不再让模型对人物输出 `is-alias-of`、`alt-account-of`；模型给了的，规整后是这两个词的人际关系不落库，人物不再因此合并；推荐词表 `RecommendedPersonRelationTypes` 去掉这两个词，`RelationService.mergeAlias` 的 `kind` 不再收 `person`。实体与事件的别名合并照旧。原先这两种边一落库，就把前者并进后者，并删掉前者的人物节点。
+- @aalis/plugin-user-relation：工具 `user_relation_correct_edge` 与 `user_relation_delete_edge` 的保护门只拒绝实体之间、事件之间的 `is-alias-of` 边，图里留着的人物之间的这两种边当普通关系，能修也能删；`user_relation_delete_edge` 拒绝时说「会破坏别名合并」。原先人物之间的这两种边也拒绝，`user_relation_correct_edge` 不拒绝事件之间的 `is-alias-of`，`user_relation_delete_edge` 拒绝任何关系词是这两个词的边、说「会破坏身份合并」。
 
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 

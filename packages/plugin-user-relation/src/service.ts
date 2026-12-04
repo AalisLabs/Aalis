@@ -990,8 +990,8 @@ export class RelationService {
     // 'familiar' 是行为观察兜底标签（"两人常一起说话但不知道具体关系"）；
     // 一旦同一对人之间出现任何**身份性**关系（friend/cp/mentor/colleague/rival/...），
     // familiar 就不再有信息量。在新建或加强非 familiar 关系时同时删除同对的 familiar 边，
-    // 避免视觉冗余。不动 is-alias-of / alt-account-of（别名声明正交于亲密度）。
-    if (normalizedType !== 'familiar' && normalizedType !== 'is-alias-of' && normalizedType !== 'alt-account-of') {
+    // 避免视觉冗余。
+    if (normalizedType !== 'familiar') {
       for (const e of snapshot.edges) {
         if (e.kind !== 'person-person') continue;
         if (e.relationType !== 'familiar') continue;
@@ -1033,9 +1033,6 @@ export class RelationService {
       evidence: trimEvidence(input.evidence ?? []),
     };
     await this.store.upsertEdge(fresh);
-    if (normalizedType === 'is-alias-of' || normalizedType === 'alt-account-of') {
-      await this.mergeAlias({ aliasId: fresh.fromPersonId, canonicalId: fresh.toPersonId, kind: 'person' });
-    }
     return fresh;
   }
 
@@ -3901,7 +3898,7 @@ export class RelationService {
    *   - weight ≥ 0.5：只允许 weaken；想 remove 需先反复 weaken 到 < 0.5
    *   - 0.3 ≤ weight < 0.5：可 weaken 或 remove
    *   - weight < 0.3：自由（含 strengthen 重建）
-   * - **alias 边禁操作**：is-alias-of / alt-account-of 是结构性边，
+   * - **alias 边禁操作**：实体之间、事件之间的 is-alias-of 是结构性边，
    *   修改会破坏 mergeAlias 不变量。alias 边目前没有纠错入口（splitAlias 只处理 entity.aliases 字符串）。
    * - **必填 reason**（≤80 字），写入 weightHistory[] 留痕
    * - **物理删除清理干净**：deleteEdge 直接落盘，不留墓碑（避免脏数据）
@@ -3930,14 +3927,10 @@ export class RelationService {
     const edge = await this.store.getEdge(opts.edgeId);
     if (!edge) throw new Error(`correctEdge: edge ${opts.edgeId} 不存在`);
 
-    // alias / alt-account 边禁操作
-    if (edge.kind === 'person-person' || edge.kind === 'entity-entity') {
-      const rt = edge.relationType;
-      if (rt === 'is-alias-of' || rt === 'alt-account-of') {
-        throw new Error(
-          `correctEdge: 禁止操作 alias 边 (relationType=${rt})。alias 是结构性边，不要直接 weaken/remove；alias 边目前没有纠错入口（split_alias 只处理 entity.aliases 字符串）。`,
-        );
-      }
+    if (isAliasMarkerEdge(edge)) {
+      throw new Error(
+        'correctEdge: 禁止操作 alias 边 (relationType=is-alias-of)。alias 是结构性边，不要直接 weaken/remove；alias 边目前没有纠错入口（split_alias 只处理 entity.aliases 字符串）。',
+      );
     }
 
     const by = opts.by ?? 'llm';
@@ -3991,21 +3984,20 @@ export class RelationService {
 
   // ============================================================
   //  Alias merging（真合并：rewire 边 + 合并 aliases + 删 alias 节点）
-  //  is-alias-of / alt-account-of 边写入后立即触发：
+  //  实体之间、事件之间的 is-alias-of 边写入后立即触发（人物之间没有别名，不合并）：
   //    - 照调用方给的方向：aliasId 并进 canonicalId（提取按模型给的边方向，整理在没有方向时先按合并分挑）
   //    - 将所有引用 aliasId 的其它边重写为指向 canonicalId
   //    - 同 dedup key 冲突时合并 evidence/weight 并删除冗余
-  //    - 合并 alias 的 name + aliases 到 canonical.aliases（仅 entity/event；
-  //      PersonNode 无 aliases 字段，留作未来扩展点）
+  //    - 合并 alias 的 name（或 title）+ aliases 到 canonical.aliases
   //    - 级联删除 alias 节点本身（含 alias↔canonical 的 is-alias-of 标记边，
   //      由 cascade 自动清掉）
   //  设计对齐：docs/plugins/user-relation.md §3 合并语义
   // ============================================================
-  async mergeAlias(opts: { aliasId: string; canonicalId: string; kind: 'person' | 'entity' | 'event' }): Promise<{
+  async mergeAlias(opts: { aliasId: string; canonicalId: string; kind: 'entity' | 'event' }): Promise<{
     edgesRewritten: number;
     edgesMerged: number;
     edgesDeleted: number;
-    /** alias 节点是否被物理删除（即"真合并"是否完成）。person 当前总为 true（无 aliases 字段需合并） */
+    /** alias 节点是否被物理删除（即"真合并"是否完成） */
     aliasDeleted: boolean;
   }> {
     const { aliasId, canonicalId } = opts;
@@ -4015,8 +4007,7 @@ export class RelationService {
 
     const snapshot = await this.store.loadAll();
     // 两端都要是活节点：一端已被删（本 pass 前面的合并删掉的、调用方拿着旧 id 的）时什么都不改，免得把活节点的边改指到死 id 上
-    const nodes: ReadonlyArray<{ id: string }> =
-      opts.kind === 'entity' ? snapshot.entities : opts.kind === 'event' ? snapshot.events : snapshot.persons;
+    const nodes: ReadonlyArray<{ id: string }> = opts.kind === 'entity' ? snapshot.entities : snapshot.events;
     if (!nodes.some(n => n.id === aliasId) || !nodes.some(n => n.id === canonicalId)) return noop;
 
     // 索引：未被 alias 引用的现有边按 dedupKey 入索引，用于冲突检测
@@ -4072,8 +4063,7 @@ export class RelationService {
     // ─── 真合并：合并 aliases + 级联删除 alias 节点 ───
     //  说明：mergeAlias 自身只 rewire 边，不能依赖此时的 snapshot 看到 canonical 节点最新状态
     //  （上面已对 store 做了若干 upsertEdge / deleteEdge）。重新 loadAll 以拿到最新 nodes。
-    //  Person 节点目前没有 aliases 字段（PersonNode 见 types.ts L45），只删壳子。
-    //  Entity/Event 节点把 alias.name(或 title) + alias.aliases 并入 canonical.aliases。
+    //  把 alias.name(或 title) + alias.aliases 并入 canonical.aliases。
     let aliasDeleted = false;
     try {
       const fresh = await this.store.loadAll();
@@ -4090,7 +4080,7 @@ export class RelationService {
           await this.store.deleteEntityCascade(aliasId);
           aliasDeleted = true;
         }
-      } else if (opts.kind === 'event') {
+      } else {
         const aliasNode = fresh.events.find(e => e.id === aliasId);
         const canonicalNode = fresh.events.find(e => e.id === canonicalId);
         if (aliasNode && canonicalNode) {
@@ -4102,18 +4092,6 @@ export class RelationService {
           }
           await this.store.deleteEventCascade(aliasId);
           aliasDeleted = true;
-        }
-      } else {
-        // person：复合 id `${platform}:${userId}`
-        const idx = aliasId.indexOf(':');
-        if (idx > 0) {
-          const platform = aliasId.slice(0, idx);
-          const userId = aliasId.slice(idx + 1);
-          const aliasNode = fresh.persons.find(p => p.id === aliasId);
-          if (aliasNode) {
-            await this.store.deletePersonCascade(platform, userId);
-            aliasDeleted = true;
-          }
         }
       }
     } catch (err) {
@@ -4133,7 +4111,7 @@ export class RelationService {
   //  设计要点（与 correctEdge / renameNode 对称）：
   //    - Person 节点禁止 agent 物理删除（platform 身份由入站消息归档时的昵称同步（rename-watcher）并由提取阶段 observePerson 维护）
   //    - 阶梯保护：weight ≥ 0.8 或 evidence ≥ 5 视为强节点 / 强边 → 拒绝
-  //    - alias 边（is-alias-of / alt-account-of）禁删（破坏身份合并）
+  //    - alias 边（实体之间、事件之间的 is-alias-of）禁删（破坏别名合并）
   //    - 全部 logger.warn 记审计（含 by / reason / 影响范围）
   // ============================================================
 
@@ -4219,7 +4197,7 @@ export class RelationService {
   }
 
   /**
-   * 物理删除一条边（带保护门，供 agent 调用）。alias 边（is-alias-of / alt-account-of）禁删；
+   * 物理删除一条边（带保护门，供 agent 调用）。alias 边（实体之间、事件之间的 is-alias-of）禁删；
    * weight ≥ 0.8 或 evidence ≥ 5 拒绝（请先 correctEdge weaken）。
    */
   async deleteEdgeWithGuard(opts: {
@@ -4233,8 +4211,8 @@ export class RelationService {
     const edge = await this.store.getEdge(opts.edgeId);
     if (!edge) throw new Error(`deleteEdgeWithGuard: edge ${opts.edgeId} 不存在`);
     const rt = String((edge as { relationType?: string }).relationType ?? '');
-    if (rt === 'is-alias-of' || rt === 'alt-account-of') {
-      throw new Error(`alias 边（${rt}）禁止删除——会破坏身份合并。请走 /relation cleanup 人工命令。`);
+    if (isAliasMarkerEdge(edge)) {
+      throw new Error('alias 边（is-alias-of）禁止删除——会破坏别名合并。请走 /relation cleanup 人工命令。');
     }
     if ((edge.weight ?? 0) >= 0.8) {
       throw new Error(`边权重 ${(edge.weight ?? 0).toFixed(2)} ≥ 0.8（强边保护）。请先用 correctEdge weaken 衰减。`);
@@ -4251,7 +4229,7 @@ export class RelationService {
 
   /**
    * 物理合并：把 aliasIds 全部并入 canonicalId，并物理删除 aliasIds。
-   * 仅支持 event / entity（person 合并请走 mergeAlias，保留 alias 标记边）。
+   * 仅支持 event / entity（人物不合并）。
    *
    * 内部分两步：
    *  1) 复用 mergeAlias 把每个 alias 的边改写到 canonical（保留同名 alias 标记边以便回溯）；

@@ -269,6 +269,7 @@ export interface PersonEventEdge {
  * 人 → 人 关系类型 —— **半开放词表**。
  *
  * LLM 提取时会被推荐优先使用下列高频词，必要时可自创新词；落库前只做大小写与空白规整，自创词原样保存。
+ * 人物之间没有别名：提取时规整后是 `is-alias-of`、`alt-account-of` 的边不落库，人物不合并。
  */
 export const RecommendedPersonRelationTypes = [
   'friend',
@@ -279,8 +280,6 @@ export const RecommendedPersonRelationTypes = [
   'familiar',
   'antagonist',
   'admirer',
-  'is-alias-of', // 「A 是 B 的别名 / 小号」（有向）
-  'alt-account-of', // 「A 是 B 的小号」（有向）
 ] as const;
 
 export type RecommendedPersonRelationType = (typeof RecommendedPersonRelationTypes)[number];

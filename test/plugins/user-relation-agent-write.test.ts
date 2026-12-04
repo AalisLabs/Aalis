@@ -105,17 +105,6 @@ describe('user-relation: mergeAlias 照调用方给的方向', () => {
     expect(kept?.name).toBe('航天模式');
     expect(kept?.aliases).toEqual(expect.arrayContaining(['绝密航天模式（三角洲行动）', '绝密航天', '航天']));
   });
-
-  it('人物同样照方向：小号并进大号，不因小号的昵称更长把大号删掉', async () => {
-    const { store, service } = await makeService();
-    await service.observePerson('onebot', 'alt', '一个很长很长的小号昵称');
-    await service.observePerson('onebot', 'main', '大号');
-
-    await service.mergeAlias({ aliasId: 'onebot:alt', canonicalId: 'onebot:main', kind: 'person' });
-
-    const ids = (await store.loadAll()).persons.map(p => p.id);
-    expect(ids).toEqual(['onebot:main']);
-  });
 });
 
 describe('user-relation: event-event is-alias-of 跨 sessionScope 防护', () => {

@@ -143,10 +143,8 @@ const ROLE_DEFAULT_WEIGHT = {
     visitor: 0.2,
     mentioned: 0.1,
   } as Record<PersonEntityEdge['role'], number>,
-  /** person-person：is-alias-of/alt-account-of 是强声明；friend/cp/mentor 是稳态关系 */
+  /** person-person：friend/cp/mentor 是稳态关系 */
   personPerson: {
-    'is-alias-of': 0.7,
-    'alt-account-of': 0.7,
     friend: 0.5,
     cp: 0.5,
     mentor: 0.5,
@@ -491,13 +489,9 @@ export function trimDescription(d: string | undefined): string | undefined {
 //  Alias merge helpers
 // ============================================================
 
-const ALIAS_MARKER_RELATIONS = new Set<string>(['is-alias-of', 'alt-account-of']);
-
+/** 别名合并的标记边：实体之间、事件之间的 is-alias-of。人物之间没有别名 */
 export function isAliasMarkerEdge(e: RelationEdge): boolean {
-  if (e.kind === 'entity-entity' || e.kind === 'person-person' || e.kind === 'event-event') {
-    return ALIAS_MARKER_RELATIONS.has(e.relationType);
-  }
-  return false;
+  return (e.kind === 'entity-entity' || e.kind === 'event-event') && e.relationType === 'is-alias-of';
 }
 
 /** 判断边是否在任意字段引用了某 id（覆盖 6 种 edge kind） */
@@ -645,14 +639,12 @@ export function getEdgeOtherEnd(
 
 export function isAliasEdgeDirectionCorrect(e: RelationEdge, aliasId: string, canonicalId: string): boolean {
   if (e.kind === 'entity-entity') return e.fromEntityId === aliasId && e.toEntityId === canonicalId;
-  if (e.kind === 'person-person') return e.fromPersonId === aliasId && e.toPersonId === canonicalId;
   if (e.kind === 'event-event') return e.fromEventId === aliasId && e.toEventId === canonicalId;
   return true;
 }
 
 export function flipDirectedEdge(e: RelationEdge, aliasId: string, canonicalId: string): RelationEdge | null {
   if (e.kind === 'entity-entity') return { ...e, fromEntityId: aliasId, toEntityId: canonicalId };
-  if (e.kind === 'person-person') return { ...e, fromPersonId: aliasId, toPersonId: canonicalId };
   if (e.kind === 'event-event') return { ...e, fromEventId: aliasId, toEventId: canonicalId };
   return null;
 }

@@ -46,7 +46,7 @@ import {
   RecommendedPersonEntityRoles,
   RecommendedPersonRelationTypes,
 } from './types.js';
-import { normalizeName } from './utils.js';
+import { normalizeName, normalizeRelationType } from './utils.js';
 
 export type ExtractorReadScope = 'same-session' | 'same-platform' | 'cross-platform';
 
@@ -274,6 +274,8 @@ const VALID_ROLES: PersonEventRole[] = ['initiator', 'participant', 'witness', '
 const VALID_SENTIMENTS: Sentiment[] = ['positive', 'negative', 'neutral', 'mixed'];
 const VALID_CATEGORIES: EventCategory[] = ['discussion', 'conflict', 'collaboration', 'incident', 'milestone', 'other'];
 const VALID_ENTITY_KINDS: EntityKind[] = ['topic', 'place', 'thing', 'work'];
+/** 人物之间的别名关系词（规整后）：提取时不落库 */
+const PERSON_ALIAS_RELATIONS = new Set(['is-alias-of', 'alt-account-of']);
 
 /** 人设服务不在、或卡没取名时，提取提示里对机器人的称呼 */
 const BOT_FALLBACK_NAME = '机器人';
@@ -716,6 +718,17 @@ export class RelationExtractor {
             .slice(0, 3)
             .join(', ')}`,
       );
+    }
+    // 人物之间没有别名：两个账号是不是同一个人，凭对话里的一句话判不准，合并又删掉一方、不可逆。模型自创的关系词原样落库，
+    // 只删提示里的说法挡不住，规整后是这两个词的人际关系在这里丢掉，也就不算引用了两端的人
+    if (parsed.personPersonEdges?.length) {
+      const kept = parsed.personPersonEdges.filter(
+        pp =>
+          typeof pp.relationType !== 'string' || !PERSON_ALIAS_RELATIONS.has(normalizeRelationType(pp.relationType)),
+      );
+      const dropped = parsed.personPersonEdges.length - kept.length;
+      if (dropped > 0) this.caps.logger.use.debug(`[user-relation] LLM 输出含 ${dropped} 条人物之间的别名关系，已丢弃`);
+      parsed.personPersonEdges = kept;
     }
     // 证据核对：消息 id 要在这次窗口里，给了 quote 的要是这些消息之一的子串（去掉空白比），否则这条证据作废（模型会编消息 id
     // 和引文）。作废只丢证据：人际关系边（strictSelfAssertion）因此不建，其余节点和边照建，只是不带证据
@@ -1490,11 +1503,10 @@ function buildExtractionPrompt(
       '  · **降级不允许**：本轮没有更强信号时，**不要**主动把已有的强 role 写成弱 role（如把 enthusiast 写成 mentioned）；省略该边即可，后端会照常衰减。',
       '- **event-entity / entity-entity 边不要求严格自证**（无 fromPerson），但仍需 evidence + quote。仅在明显能从原文看出【事件关于/使用 某实体】、【实体 part-of/contains 实体】时才输出。',
       '- **description 字段是可选注释**（≤ 40 字中文/英文），只在 role / relationType 代号不足以表达语义时与以补充（例：「绝巴 part-of 三角洲」可加 description="三角洲的高难度关卡"）。能靠 role/relationType 表达清楚的别冗余加。',
-      '- **别名识别（is-alias-of）**：当窗口内同一句或紧邻句出现「A 又叫 / 也叫 / 别名 / 就是 B」「A 是 B 的小号 / 马甲」等等同表述时：',
-      '  · 若 A、B 都是人物 → personPersonEdges 输出 relationType="is-alias-of"（或 "alt-account-of" 用于小号），directed=true（A 是 B 的别名/小号）。',
+      '- **实体别名（is-alias-of）**：当窗口内同一句或紧邻句出现「A 又叫 / 也叫 / 别名 / 就是 B」等等同表述时：',
       '  · 若 A、B 都是实体 → entityEntityEdges 输出 relationType="is-alias-of"，directed=true。',
       '  · **eventEventEdges 严禁使用 `is-alias-of`**：事件天然带 sessionScope，不同会话/群里同名事件（"群A 聊三角洲" vs "群B 聊三角洲"）是**不同事件**而非别名。若想表达"同一主题在多个群发生"，请按上文"跨会话共享主题"规则建 `scope=global` hub event 并用 `part-of` 挂接。后端会拒绝跨 scope 的 event is-alias-of。',
-      '  · 不要直接合并两个 entity / person 节点，让用户决定是否合并。',
+      '  · 不要直接合并两个 entity 节点，让用户决定是否合并。',
       `- **part-of 强制挂载（hub-first 落地）**：若事件标题中含有任何具名对象（作品 / 游戏 / 地点 / 物品 / 话题 / 关卡 / mod / 比赛名…），**必须**：(1) 把它单独抽成 entity；(2) 同时输出一条 eventEntityEdges relationType="part-of" 把事件挂在该 entity 下。即便该 entity 在本窗口里只出现一次也要抽，因为它可能被未来的其他窗口复用，从而把"打X / 讨论X / 安利X / 吐槽X" 等围绕同一对象的事件串成一张可遍历的网。**漏挂 part-of = 制造孤岛 = ${botName} 失忆的最大单一原因**。`,
       '  · 挂载对象必须是**具名专有对象**。裸类目词（「书籍」「图片」「音乐」「游戏」这类无所指的通用名）不建实体也不挂边——「收到书籍」挂在「书籍」下不产生任何可遍历价值，只造 hub 噪音。',
       '- **消息载体不是话题（媒介停用词）**：「表情包 / 梗图 / 截图 / 图片 / 语音 / 视频 / 文件」是消息的**载体**——人人都在发，共同指向它们的连接信息量为零。裸类目词一律不建实体、不建任何边。仅当某个**具体形象**在群里反复出现、被成员指名讨论（如某只被起了名的玩偶/角色）时才按其具体名建实体，且**不要**与「表情包」等类目词建 part-of/层级——具体形象直接作为独立实体存在即可。',

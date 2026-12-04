@@ -610,6 +610,50 @@ describe('plugin-user-relation: extractor', () => {
     ]);
   });
 
+  it('人物之间的 is-alias-of、alt-account-of 不落库（按规整后的写法认）：人物不合并，两人与其余边照旧', async () => {
+    const llmJson = JSON.stringify({
+      persons: [
+        { platform: 'onebot', userId: 'a', displayName: 'Alice' },
+        { platform: 'onebot', userId: 'b', displayName: 'Bob' },
+      ],
+      personPersonEdges: [
+        ['is-alias-of', 'a', 'b'],
+        [' Alt-Account-Of ', 'b', 'a'],
+        ['friend', 'a', 'b'],
+      ].map(([relationType, from, to]) => ({
+        fromPlatform: 'onebot',
+        fromUserId: from,
+        toPlatform: 'onebot',
+        toUserId: to,
+        relationType,
+        evidence: { messageIds: ['m1'], quote: '小号' },
+      })),
+    });
+    const { mem, service, extractor } = await setup(llmJson);
+    await mem.saveMessage('sess1', mkUserMsg('m1', 'a', '这是我小号', 'Alice'));
+    await mem.saveMessage('sess1', mkUserMsg('m2', 'b', '对', 'Bob'));
+    await extractNow(extractor, 'sess1');
+
+    const snap = await service.loadAll();
+    expect(snap.persons.map(p => p.id).sort()).toEqual(['onebot:a', 'onebot:b']);
+    const personEdges = snap.edges.flatMap(e =>
+      e.kind === 'person-person' ? [[e.fromPersonId, e.relationType, e.toPersonId]] : [],
+    );
+    expect(personEdges).toEqual([['onebot:a', 'friend', 'onebot:b']]);
+  });
+
+  it('提取提示不让模型对人物输出别名：没有 alt-account-of，人际关系的推荐词里没有 is-alias-of', async () => {
+    const { mem, extractor, calls } = await setup('{}');
+    await mem.saveMessage('sess1', mkUserMsg('m1', 'a', '在吗'));
+    await extractNow(extractor, 'sess1');
+
+    const prompt = calls[0].messages.map(m => String(m.content)).join('\n');
+    expect(prompt).not.toContain('alt-account-of');
+    const recommended = prompt.split('\n').find(line => line.includes('person-person relationType 优先使用'));
+    expect(recommended).toBeDefined();
+    expect(recommended).not.toContain('is-alias-of');
+  });
+
   it('跨会话的窗口里被 @ 的账号按各自那条消息的平台收下', async () => {
     const llmJson = JSON.stringify({
       persons: [

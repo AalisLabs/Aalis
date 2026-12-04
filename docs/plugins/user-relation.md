@@ -151,7 +151,6 @@ $$
 
 ### 触发路径
 
-- `personPersonEdges` 含 `relationType ∈ {is-alias-of, alt-account-of}` ⇒ `mergeAlias({kind: 'person'})`
 - `entityEntityEdges` 含 `relationType = is-alias-of` ⇒ `mergeAlias({kind: 'entity'})`
 - `eventEventEdges` 含 `relationType = is-alias-of` ⇒ `mergeAlias({kind: 'event'})`
 - consolidate 跑同名核验也走 `mergeAlias`
@@ -159,21 +158,14 @@ $$
 ### 合并语义 (`mergeAlias`)
 
 1. 方向：留下的一方由调用方定。提取按模型给的边方向（`A is-alias-of B` 即 A 并进 B），整理在没有方向时（严格等价、宽召回与事件重复合并）按合并分（`pickCanonicalByMergeScore`）挑，会话里与全局事件同名的事件并进全局事件，`user_relation_merge_nodes` 工具按调用方指定的 canonical；任一端已不在图里时什么都不改
-2. 仅 entity / event：`canonical.aliases ← uniq(canonical.aliases ∪ {alias.name 或 alias.title} ∪ alias.aliases) \ {canonical 名称}`；PersonNode 没有 `aliases` 字段，person 合并不保留被合并方的昵称
+2. `canonical.aliases ← uniq(canonical.aliases ∪ {alias.name 或 alias.title} ∪ alias.aliases) \ {canonical 名称}`
 3. 所有引用 `alias.id` 的边 ⇒ rewire 到 `canonical.id`
 4. 删除 `alias` 节点
 5. 节点层面不保留合并记录，合并不可逆（经 `user_relation_merge_nodes` 工具合并时会在日志中写一条审计记录）
 
 ### 大号 / 小号
 
-`alt-account-of` 走的是合并通道，不是层级通道。
-
-- LLM extractor 输出 `personPersonEdges: { relationType: 'alt-account-of', directed: true }`（A 是 B 的小号）
-- service 在新建该边时立即调用 `mergeAlias({kind: 'person'})`：照边的方向把小号 A 并进大号 B，被合并账号的边 rewire 到 B，并删除 A 的 PersonNode
-- PersonNode 没有 `aliases` 字段，被合并方的昵称不保留
-- **结果：图里只剩一个 PersonNode，不会出现"主-从"两个节点**
-
-因此大号/小号不会表达为 `hierarchy`，而是在别名合并阶段就合为同一节点。
+人物之间没有别名，人物节点不合并：两个账号是不是同一个人，凭对话里的一句话判不准，合并又删掉一方、不可逆。提取提示不让模型对人物输出 `is-alias-of`、`alt-account-of`，推荐词表里也没有这两个词；模型给了的，规整后是这两个词的人际关系在落库前丢掉，不当成普通关系记下。同一个人的几个账号在图里是几个人物节点。
 
 ---
 
@@ -238,10 +230,6 @@ $$
 $$
 
 这样模糊判断可以升级为具体判断，也不会被后续没有信息量的观察抹平。
-
-### 大号 / 小号 ≠ hierarchy
-
-大号 / 小号是**同一人**的两个账号，走 `is-alias-of` / `alt-account-of` → `mergeAlias({kind: 'person'})`，把 alias 账号的边重写到 canonical，并删除 alias 账号的 PersonNode。**不要**用 `hierarchy: superior` 表达"大号是小号的主人"，那是别名问题不是层级问题。
 
 ---
 

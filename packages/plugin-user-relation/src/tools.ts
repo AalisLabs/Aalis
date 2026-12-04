@@ -1156,7 +1156,7 @@ export function registerRelationTools(
           '- weight ≥ 0.5：禁止直接 remove，必须先 weaken 到 < 0.5（建议反复 weaken 至 < 0.3 再 remove）',
           '- 0.3 ≤ weight < 0.5：可 weaken / remove',
           '- weight < 0.3：自由',
-          '禁止操作 **alias 边**（relationType = is-alias-of / alt-account-of）—— 这是结构性边，不要 weaken/remove；alias 边目前没有纠错入口（split_alias 只处理 entity.aliases 字符串）。',
+          '禁止操作 **alias 边**（实体之间、事件之间 relationType = is-alias-of）—— 这是结构性边，不要 weaken/remove；alias 边目前没有纠错入口（split_alias 只处理 entity.aliases 字符串）。',
           '使用准则：必须先用 list_edges / find_path 拿到具体 edge id；必填 reason（≤80 字）说明判断依据。',
         ].join('\n'),
         parameters: {
@@ -1278,7 +1278,7 @@ export function registerRelationTools(
         description: [
           '物理删除一条关系边（与 correct_edge.remove 不同：本工具适用于「确信彻底无效」的场景，直接删；correct_edge 适用于「权重需要调整」的场景）。',
           '保护门（任一命中则拒绝）：',
-          '- relationType = is-alias-of / alt-account-of → alias 边禁删（破坏身份合并）',
+          '- 实体之间、事件之间 relationType = is-alias-of → alias 边禁删（破坏别名合并）',
           '- weight ≥ 0.8 → 强边保护，请先 correct_edge weaken',
           '- evidence.length ≥ 5 → 强证据保护',
           '使用准则：先用 list_edges / find_path 拿到 edge_id；必填 reason（≤120 字）。',
@@ -1319,7 +1319,6 @@ export function registerRelationTools(
         description: [
           '把多个 **event / entity** 节点物理合并到一个 canonical 节点（搬移所有边并物理删除 alias 节点）。',
           '语义：所有 alias 节点的边被改写指向 canonical，重复边自动 dedup；alias 节点本身被删除（无残留）。',
-          'Person 合并由 is-alias-of / alt-account-of 边触发 mergeAlias（物理合并），本工具不支持。',
           '使用场景：',
           '- 同一事件被 LLM 分成多个 title（"那次吵架" / "群里吵架" / "上周冲突"）→ 合并到一个 canonical',
           '- 同一实体（"DLT" / "三角洲行动" / "三角洲"）→ 合并到正式名',

@@ -540,21 +540,21 @@ describe('plugin-user-relation: 多层遍历', () => {
       expect(await store.getEdge(e.id)).toBeUndefined();
     });
 
-    it('alias 边禁操作', async () => {
+    it('实体之间的别名边禁操作：修边与删边都拒绝', async () => {
       const svc = await setup();
-      await svc.observePerson('onebot', 'a');
-      await svc.observePerson('onebot', 'b');
-      // 直接绕过 addPersonPersonEdge（会触发 mergeAlias 把 alias 边一并 cascade 删掉），
-      // 用 store.upsertEdge 直接落一条 alias 边来测 correctEdge 的拒绝路径。
+      const a = await svc.createEntity({ name: '绝巴', entityKind: 'work', evidence: [] });
+      const b = await svc.createEntity({ name: '绝密公司上巴谷', entityKind: 'work', evidence: [] });
+      // 直接绕过 addEntityEntityEdge（会触发 mergeAlias 把 alias 边一并 cascade 删掉），
+      // 用 store.upsertEdge 直接落一条 alias 边来测拒绝路径。
       // biome-ignore lint/suspicious/noExplicitAny: 测试中直接访问私有 store
       const store = (svc as any).store as RelationStore;
       const now = Date.now();
       const e = {
         id: globalThis.crypto.randomUUID(),
-        kind: 'person-person' as const,
-        fromPersonId: 'onebot:a',
-        toPersonId: 'onebot:b',
-        relationType: 'is-alias-of' as const,
+        kind: 'entity-entity' as const,
+        fromEntityId: a.id,
+        toEntityId: b.id,
+        relationType: 'is-alias-of',
         directed: true,
         weight: 0.2,
         firstSeenAt: now,
@@ -563,6 +563,33 @@ describe('plugin-user-relation: 多层遍历', () => {
       };
       await store.upsertEdge(e);
       await expect(svc.correctEdge({ edgeId: e.id, action: 'weaken', reason: 'x' })).rejects.toThrow(/alias/);
+      await expect(svc.deleteEdgeWithGuard({ edgeId: e.id, reason: 'x' })).rejects.toThrow(/别名合并/);
+    });
+
+    it('图里留着的人物之间的别名边当普通关系：修边与删边照常', async () => {
+      const svc = await setup();
+      await svc.observePerson('onebot', 'a');
+      await svc.observePerson('onebot', 'b');
+      // biome-ignore lint/suspicious/noExplicitAny: 测试中直接访问私有 store
+      const store = (svc as any).store as RelationStore;
+      const now = Date.now();
+      const [alias, alt] = ['is-alias-of', 'alt-account-of'].map(relationType => ({
+        id: globalThis.crypto.randomUUID(),
+        kind: 'person-person' as const,
+        fromPersonId: 'onebot:a',
+        toPersonId: 'onebot:b',
+        relationType,
+        directed: true,
+        weight: 0.2,
+        firstSeenAt: now,
+        lastReinforcedAt: now,
+        evidence: [],
+      }));
+      await store.upsertEdge(alias);
+      await store.upsertEdge(alt);
+      expect((await svc.correctEdge({ edgeId: alias.id, action: 'weaken', reason: 'x' })).action).toBe('weakened');
+      await svc.deleteEdgeWithGuard({ edgeId: alt.id, reason: 'x' });
+      expect(await store.getEdge(alt.id)).toBeUndefined();
     });
 
     it('reason 缺失 / 不存在的 edge → 报错', async () => {

@@ -63,10 +63,8 @@
 | `familiar`       | 熟人 |
 | `antagonist`     | 敌对 |
 | `admirer`        | 仰慕者 |
-| `is-alias-of`    | A 是 B 的别名 / 小号 |
-| `alt-account-of` | A 是 B 的小号 |
 
-`relation` 只做大小写与空白规整（去首尾空白、转小写、空白换成下划线），模型自创的词原样保存，不归并成上表的词。
+`relation` 只做大小写与空白规整（去首尾空白、转小写、空白换成下划线），模型自创的词原样保存，不归并成上表的词。人物之间没有别名：提取时规整后是 `is-alias-of`、`alt-account-of` 的不落库。
 
 ### `sentiment` 字段（可附加在任意角色边上）
 
