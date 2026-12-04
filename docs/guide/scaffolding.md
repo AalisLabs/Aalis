@@ -139,13 +139,13 @@ import { fileURLToPath } from 'node:url';
 import { start } from '@aalis/runtime';
 
 const here = dirname(fileURLToPath(import.meta.url));
-start({ appDir: here }).catch(err => {
+start({ name: 'Aalis', appDir: here }).catch(err => {
   console.error('Aalis failed to start:', err);
   process.exit(1);
 });
 ```
 
-`start()` 是 `@aalis/runtime` 的总入口（`packages/runtime/src/start.ts`）：`appDir` 是安装集（这个项目目录），数据目录缺省是它下面的 `data/`；在同一个项目里另开一个实例用 `npm start -- --profile <名>`，数据目录是 `data-<名>/`；设 `AALIS_DATA` 或用 `npm start -- --data <目录>` 启动可以把数据目录放到别处（规则见 [runtime 的「数据目录」](../architecture/runtime.md#数据目录)）。新位置第一次要加 `--init` 初始化，如 `npm start -- --profile <名> --init`，它写的配置与脚手架一样不写平台档（见下文「配置约定」）；它不写语言列表，装了 plugin-i18n 时按它的默认英文显示，要改在设置里改。经 npm 启动时这些参数要放在 `--` 之后，如 `npm start -- --data <目录>`。它读数据目录里的 `aalis.config.yaml`，用 node_modules 加载器扫项目依赖、按 `keywords` 含 `aalis-plugin` 发现插件并加载。
+`start()` 是 `@aalis/runtime` 的总入口（`packages/runtime/src/start.ts`）：`name` 是应用的名字（主配置文件名与环境变量名的前缀由它来）；`appDir` 是安装集（这个项目目录），数据目录缺省是它下面的 `data/`；在同一个项目里另开一个实例用 `npm start -- --profile <名>`，数据目录是 `data-<名>/`；设 `AALIS_DATA` 或用 `npm start -- --data <目录>` 启动可以把数据目录放到别处（规则见 [runtime 的「数据目录」](../architecture/runtime.md#数据目录)）。新位置第一次要加 `--init` 初始化，如 `npm start -- --profile <名> --init`，它写的配置与脚手架一样不写平台档（见下文「配置约定」）；它不写语言列表，装了 plugin-i18n 时按它的默认英文显示，要改在设置里改。经 npm 启动时这些参数要放在 `--` 之后，如 `npm start -- --data <目录>`。它读数据目录里的 `aalis.config.yaml`，用 node_modules 加载器扫项目依赖、按 `keywords` 含 `aalis-plugin` 发现插件并加载。
 
 `package.json` 的依赖版本由脚手架逐包向源查：能查到最新版就写 `^<最新版>`，查不到的写 `"latest"`（`npm install` 时再取最新）。
 

@@ -45,7 +45,7 @@ core 是环境无关的逻辑，runtime 是承载它的 Node 实现。要在 Den
 
 两种重启都沿用原来的环境变量：前台重启的新进程继承当前进程的环境，服务形态由服务管理器按服务配置里的环境重新启动进程，都不重读 shell 的配置。改了环境变量要从改过的环境重新启动 Aalis：前台运行的先停掉，再从新开的终端启动；服务形态改了服务配置要让服务管理器重新载入（launchd 先 `bootout` 再 `bootstrap`，systemd 先 `daemon-reload` 再 `restart`）。这样重启不会丢掉启动时在命令前临时给的变量，也不与服务管理器给的环境冲突。
 
-`start` 的 `opts`：`name`（应用给自己的名字，缺省 `Aalis`，见「应用名」）、`appDir`（安装集，即部署目录，绝对路径，必填；不传时在解析数据目录之前报错并以 2 退出；数据目录缺省在它下面）、`pluginLoader`、`consoleSink` / `fileLog`（默认开）、`argv`（默认 `process.argv.slice(2)`）、`configSync`。
+`start` 的 `opts`：`name`（应用给自己的名字，必填，见「应用名」）、`appDir`（安装集，即部署目录，绝对路径，必填；数据目录缺省在它下面；这两项不传时在解析数据目录之前报错并以 2 退出）、`pluginLoader`、`consoleSink` / `fileLog`（默认开）、`argv`（默认 `process.argv.slice(2)`）、`configSync`。
 
 停机的等待上限是配置文档的顶层键 `stopTimeoutSeconds`（秒，默认 30，0 表示一直等），管理界面的系统设置里能改。终止信号、输出断开、插件请求的关机（`host-shutdown`）引起的停机与重启（`host-restart`）都至多等这么久，每次停机时现读，改了不用重启。core 不计时：一个插件的清理不返回，`App.stop()` 就一直不落定。到时记一条 error，点出还在关的插件与各自在等谁（`getStatus()` 的 `waitingFor`），然后照常写完日志、退出进程。重启的照常换新进程：服务形态的以 75 退出，进程重生的见上表 `createProcessRespawnStrategy` 一行。
 
@@ -65,7 +65,7 @@ WebUI 的历史分页依赖这一点。运行中写不进去（磁盘满、目�
 
 ## 应用名
 
-以本包为底座的另一个应用经 `start({ name })` 给自己的名字，照给人看的样子写（如 `MyApp`），没给时是 `Aalis`。只许字母与数字、字母开头、32 个字符以内，不合法时报错并以 2 退出。这个名字有两种写法：
+应用经 `start({ name })` 给自己的名字，照给人看的样子写（如 `MyApp`）。只许字母与数字、字母开头、32 个字符以内，没给或不合法时报错并以 2 退出：本包不替应用起名字。这个名字有两种写法：
 
 - **显示名**是它原样的写法（`MyApp`），用在界面标题、横幅与对外自报的名字上；
 - **应用名**是它的小写（`myapp`），由应用名派生：
@@ -76,7 +76,7 @@ WebUI 的历史分页依赖这一点。运行中写不进去（磁盘满、目�
 
 插件经 `host-paths` 服务的 `displayName` 与 `name` 读到这两种写法。
 
-本文其余各处以缺省的 `aalis` 为例（`aalis.config.yaml`、`AALIS_DATA`）。启动日志里 `Aalis Runtime <版本>`、`Aalis Core <版本>` 两行报的是这两个包的版本，不随应用名变。
+本文其余各处以名字 `Aalis` 为例（`aalis.config.yaml`、`AALIS_DATA`）。启动日志里 `Aalis Runtime <版本>`、`Aalis Core <版本>` 两行报的是这两个包的版本，不随应用名变。
 
 ## 数据目录
 
@@ -161,7 +161,7 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
 ## 两种部署模型（同一套契约，两个加载器）
 
 - **独立（纯 npm/pnpm）**：`npm create aalis@latest <dir>` 生成项目——`package.json` 含所选 @aalis 插件、
-  `index.mjs`（`start({ appDir: <项目目录> })`）与数据目录 `data/`。
+  `index.mjs`（`start({ name: 'Aalis', appDir: <项目目录> })`）与数据目录 `data/`。
   运行时 `createNodeModulesPluginLoader` 从项目的 `node_modules` 发现插件。
 - **monorepo 自托管**：本仓库自身，入口 `src/index.ts` 以仓库根为安装集，从 `@aalis/runtime` 引入
   `createFsPluginLoader` 扫 `packages/`。`pnpm dev` 与从源码运行的实例都用仓库里的 `data/` 作数据目录（第一次先

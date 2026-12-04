@@ -6,7 +6,7 @@ import { createFsPluginLoader, start } from '@aalis/runtime';
 // data-<名>/，--data 或 AALIS_DATA 可换到别处。
 // 控制台/文件日志走 start 默认。宿主实现全在 @aalis/runtime。
 const appDir = dirname(dirname(fileURLToPath(import.meta.url)));
-start({ appDir, pluginLoader: createFsPluginLoader(join(appDir, 'packages')) }).catch(err => {
+start({ name: 'Aalis', appDir, pluginLoader: createFsPluginLoader(join(appDir, 'packages')) }).catch(err => {
   console.error('Aalis failed to start:', err);
   process.exit(1);
 });

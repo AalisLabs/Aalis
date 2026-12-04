@@ -1046,19 +1046,16 @@ describe('start 应用名（真实子进程）', () => {
     expect(existsSync(join(dir, 'aalis.config.yaml'))).toBe(false);
   }, 30_000);
 
-  it('没给应用名时照旧：scope 以 aalis 开头，插件读到的应用名是 aalis、显示名是 Aalis', async () => {
+  it('没传 name：动数据目录之前报错，exit 2，不顶着别的应用的名字启动', async () => {
     const dir = tempDir();
-    writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: warning\nplugins: {}\n');
-    const r = await run(dir, []);
-    expect(r.code).toBe(0);
-    expect(JSON.parse(readFileSync(join(dir, 'identity.json'), 'utf8'))).toMatchObject({
-      name: 'aalis',
-      displayName: 'Aalis',
-    });
-    const scopes = scopesOf(dir);
-    expect(scopes).toContain('aalis:config');
-    expect(scopes.filter(scope => scope !== 'aalis' && !scope?.startsWith('aalis:'))).toEqual([]);
-  }, 30_000);
+    writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');
+    const r = await run(dir, [], { AALIS_E2E_MODE: 'no-name' });
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('start() is missing name');
+    expect(existsSync(join(dir, 'logs'))).toBe(false);
+    expect(existsSync(join(dir, 'run'))).toBe(false);
+    expect(existsSync(join(dir, 'first-config.json'))).toBe(false);
+  });
 
   it('早期提示以应用名（给的名字的小写）打头；--init 建出的主配置是 <应用名>.config.yaml，随后能正常启动', async () => {
     const dir = tempDir();

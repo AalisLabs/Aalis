@@ -859,7 +859,7 @@ import { start } from '@aalis/runtime';
 
 ${COPY[ui].entry}
 const here = dirname(fileURLToPath(import.meta.url));
-start({ appDir: here }).catch(err => {
+start({ name: 'Aalis', appDir: here }).catch(err => {
   console.error('Aalis failed to start:', err);
   process.exit(1);
 });

@@ -5,7 +5,7 @@
 //   AALIS_E2E_MODE     'daemon'（默认；start 返回后把宿主装配的结果记进 cwd 下的几个文件，再自发 AALIS_E2E_SIGNAL（缺省 SIGTERM；
 //                      逗号隔开的几个依次发；写成 host-shutdown 的那一项改为经宿主的 host-shutdown 服务请求关机），验证文件日志与优雅退出；给了 AALIS_E2E_OUTPUT_ERROR 时 stdout 的底层写从此以这个错误码
 //                      失败，再经 console.log 写一行，这时只在给了 AALIS_E2E_SIGNAL 时才发信号）|
-//                      'default-loader'（同 'daemon'，但不传插件加载器）| 'no-app-dir'（不传 appDir）|
+//                      'default-loader'（同 'daemon'，但不传插件加载器）| 'no-app-dir'（不传 appDir）| 'no-name'（不传 name）|
 //                      'tty'（守护进程，e2e-probe 收尾时记一条 warn、经控制台日志写到 stderr；未捕获的异常
 //                      当场记进 cwd/uncaught.txt，fatal handler 的崩溃日志是异步追加的，赶不上先落定的停机；start
 //                      返回后写 cwd/ready，不自发信号，由测试关掉它所在的伪终端）|
@@ -13,7 +13,7 @@
 //                      SIGHUP。第二代启动后当即并且之后每 100ms 记一条 warn（经控制台日志写到 stderr），随后写 cwd/ready（内容为本进程与
 //                      父进程的 pid），退出时把退出码记进 cwd/gen2-exit.txt，未捕获的异常同 'tty' 记进 cwd/uncaught.txt）
 //   AALIS_E2E_ARGV     设了就作为显式的 argv 传给 start（空格隔开，可以为空），如 --service；不设则不传，start 读进程的命令行
-//   AALIS_E2E_NAME     设了就作为应用名传给 start；宿主交给插件的应用名与主配置路径记进 cwd/identity.json。
+//   AALIS_E2E_NAME     传给 start 的应用名，不设时是 Aalis；宿主交给插件的应用名与主配置路径记进 cwd/identity.json。
 //                      第二代一进来（start 读走之前）把环境里实例锁的那两种变量的名字记进 cwd/gen2-lock-env.json
 //   AALIS_E2E_ROLLBACK 设了就让 'restart' 模式的第一代请求重启时带上回滚凭据（reason 取这个值，restore 为空）
 //   AALIS_E2E_REINSTALL_MS  设了就让第二代一进来就以 3 退出（新版起不来），回滚凭据另带重装命令：一开始写下 cwd/reinstalling，
@@ -200,12 +200,12 @@ const pluginLoader = {
 };
 
 // 'default-loader'：不传插件加载器，走默认的 node_modules 加载器；安装集取 AALIS_E2E_APP_DIR，不给则取 cwd。
-// 'no-app-dir'：不传 appDir（经类型断言绕过必填）
+// 'no-app-dir'：不传 appDir；'no-name'：不传 name（都经类型断言绕过必填）
 const opts = {
   ...(mode === 'default-loader' ? {} : { pluginLoader }),
   ...(mode === 'no-app-dir' ? {} : { appDir: process.env.AALIS_E2E_APP_DIR ?? process.cwd() }),
   consoleSink: false,
-  ...(process.env.AALIS_E2E_NAME === undefined ? {} : { name: process.env.AALIS_E2E_NAME }),
+  ...(mode === 'no-name' ? {} : { name: process.env.AALIS_E2E_NAME ?? 'Aalis' }),
   ...(process.env.AALIS_E2E_ARGV === undefined ? {} : { argv: process.env.AALIS_E2E_ARGV.split(' ').filter(Boolean) }),
 } as StartOptions;
 const app = await start(opts);

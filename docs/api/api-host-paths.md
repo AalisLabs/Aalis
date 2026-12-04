@@ -8,7 +8,7 @@
 
 数据目录装着一个实例的全部状态：配置、密钥、数据库、日志、人设卡、技能、默认工作区。本契约只给出宿主自己用的各处；放插件数据的各处由提供存储的插件定位置。安装集是放 `package.json` 与 `node_modules` 的目录（源码形态另有 `packages/`），也就是部署目录；没有另行指定时数据目录就在它下面：没有 profile 时是 `data/`，profile `<名>` 是 `data-<名>/`。两者都由宿主在启动时解析一次，之后不变；进程的 cwd 不带任何语义。
 
-本包定义 `hostPaths` 描述符（服务名 `host-paths`）、路径类型 `HostPaths`、缺省数据目录的目录名 `DATA_DIR_NAME`（`'data'`，宿主按它解析数据目录，触及按它认出同一部署下的其他实例）、环境变量名前缀的算法 `envPrefix(name)`（应用名的大写加下划线，`aalis` 的是 `AALIS_`）与宿主没另给时的应用名与显示名 `DEFAULT_APP_NAMES`（`{ name: 'aalis', displayName: 'Aalis' }`，宿主不提供 host-paths 时，用这两个名字的插件按它），不含实现。Node 宿主 `@aalis/runtime` 在根上独占提供它，解析规则见 [runtime 的「数据目录」](../architecture/runtime.md#数据目录)；其他宿主要让插件定位这些目录，需自行 provide 本描述符。插件要用时在 `uses` 里声明，不读 `process.cwd()`（architecture 守卫 `test/architecture/process-cwd.test.ts` 会拦下）。
+本包定义 `hostPaths` 描述符（服务名 `host-paths`）、路径类型 `HostPaths`、缺省数据目录的目录名 `DATA_DIR_NAME`（`'data'`，宿主按它解析数据目录，触及按它认出同一部署下的其他实例）、环境变量名前缀的算法 `envPrefix(name)`（应用名的大写加下划线，`aalis` 的是 `AALIS_`）与 `DEFAULT_APP_NAMES`（`{ name: 'aalis', displayName: 'Aalis' }`，宿主不提供 host-paths 时，要用应用名与显示名的插件按它），不含实现。Node 宿主 `@aalis/runtime` 在根上独占提供它，解析规则见 [runtime 的「数据目录」](../architecture/runtime.md#数据目录)；其他宿主要让插件定位这些目录，需自行 provide 本描述符。插件要用时在 `uses` 里声明，不读 `process.cwd()`（architecture 守卫 `test/architecture/process-cwd.test.ts` 会拦下）。
 
 ## 服务接口
 

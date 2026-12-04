@@ -16,7 +16,7 @@ import { defineService } from '@aalis/core';
  */
 export const DATA_DIR_NAME = 'data';
 
-/** 宿主没另给时的应用名与显示名（{@link HostPaths} 的 name、displayName）；宿主不提供 host-paths 时，用这两个名字的插件按它 */
+/** 宿主不提供 host-paths 时，要用应用名与显示名（{@link HostPaths} 的 name、displayName）的插件按它 */
 export const DEFAULT_APP_NAMES: Pick<HostPaths, 'name' | 'displayName'> = Object.freeze({
   name: 'aalis',
   displayName: 'Aalis',
@@ -36,11 +36,11 @@ export function envPrefix(name: string): string {
  */
 export interface HostPaths {
   /**
-   * 应用名：宿主应用给自己起的名字，只有小写字母与数字，没另给时是 `aalis`。主配置文件名、环境变量名的前缀
+   * 应用名：宿主应用给自己起的名字，只有小写字母与数字。主配置文件名、环境变量名的前缀
    * （{@link envPrefix}）与日志的根 scope 由它派生；插件里要按应用分开的名字也从它取
    */
   readonly name: string;
-  /** 显示名：给人看的应用名字，用在界面标题、横幅与对外自报的名字上，没另给时是 `Aalis`。不参与任何文件名与变量名 */
+  /** 显示名：给人看的应用名字，用在界面标题、横幅与对外自报的名字上。不参与任何文件名与变量名 */
   readonly displayName: string;
   /** 数据目录。Node 宿主给的是真实路径（符号链接已解开），同一个目录不论怎么写都是同一个字符串 */
   readonly data: string;

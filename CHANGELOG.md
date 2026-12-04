@@ -122,9 +122,9 @@
 
 ### 应用名由宿主应用指定
 
-- @aalis/runtime（破坏性）：`start` 多一个选项 `name`：宿主应用给自己的名字，照给人看的样子写（如 `MyApp`），缺省 `Aalis`；只许字母与数字、字母开头、32 个字符以内，不合法时报错并以 2 退出。它原样是显示名，它的小写是应用名（`myapp`）。主配置文件名（`<应用名>.config.yaml`）、环境变量名（`<应用名的大写>_DATA`、`<应用名的大写>_PROFILE`，以及重启的两代进程之间用的 `<应用名的大写>_LOCK_HANDOFF`、`<应用名的大写>_LOCK_WAIT`）、日志的根 scope 与日志装好之前打到终端的提示的前缀都由应用名派生；没给时这些名字与原先相同。导出的函数随之改了参数：`resolveDataDir` 的输入多一项 `name`；`derivePaths(data, app, { name, profile })` 的第三个参数由 profile 改成对象；`createFsYamlConfigProvider`、`createFsSecretsProvider` 的第二个参数是记告警的 `Logger`；`setupFileLogger` 的第二个、`appendCrashLog` 的第四个参数是日志的 scope；`createProcessRespawnStrategy` 与 `createServiceRestartStrategy` 的选项多一项必填的 `name`；`PluginLoader` 的 `discover` / `load` / `reload` 各多收一个 `Logger`，由发现驱动交来 App 日志器下的 `loader` 子日志器，两个加载器不再自建日志器。加载器的告警由此受配置的 `logLevel` 管：设成 `error` 时不出，原先不受这项配置影响。
+- @aalis/runtime（破坏性）：`start` 多一个必填的选项 `name`：应用给自己的名字，照给人看的样子写（如 `MyApp`）；只许字母与数字、字母开头、32 个字符以内，没给或不合法时报错并以 2 退出。它原样是显示名，它的小写是应用名（`myapp`）。主配置文件名（`<应用名>.config.yaml`）、环境变量名（`<应用名的大写>_DATA`、`<应用名的大写>_PROFILE`，以及重启的两代进程之间用的 `<应用名的大写>_LOCK_HANDOFF`、`<应用名的大写>_LOCK_WAIT`）、日志的根 scope 与日志装好之前打到终端的提示的前缀都由应用名派生；名字给 `Aalis` 时这些名字与原先相同。导出的函数随之改了参数：`resolveDataDir` 的输入多一项 `name`；`derivePaths(data, app, { name, profile })` 的第三个参数由 profile 改成对象；`createFsYamlConfigProvider`、`createFsSecretsProvider` 的第二个参数是记告警的 `Logger`；`setupFileLogger` 的第二个、`appendCrashLog` 的第四个参数是日志的 scope；`createProcessRespawnStrategy` 与 `createServiceRestartStrategy` 的选项多一项必填的 `name`；`PluginLoader` 的 `discover` / `load` / `reload` 各多收一个 `Logger`，由发现驱动交来 App 日志器下的 `loader` 子日志器，两个加载器不再自建日志器。加载器的告警由此受配置的 `logLevel` 管：设成 `error` 时不出，原先不受这项配置影响。
 - @aalis/api-host-paths（破坏性）：`HostPaths` 多两项必有的：`name`（应用名）与 `displayName`（显示名，给人看的应用名字）；新增 `envPrefix(name)`（本实例环境变量名的前缀）。自己提供 `host-paths` 的宿主要补上这两项。
-- @aalis/runtime：显示名（`start` 的 `name` 原样的写法，缺省 `Aalis`）经 `host-paths` 的 `displayName` 交给插件；`derivePaths` 第三个参数的对象多一项可选的 `displayName`，没给时就是应用名。
+- @aalis/runtime：显示名（`start` 的 `name` 原样的写法）经 `host-paths` 的 `displayName` 交给插件；`derivePaths` 第三个参数的对象多一项可选的 `displayName`，没给时就是应用名。
 - @aalis/plugin-reach：沙箱里的命令去掉的本实例环境变量按应用名的前缀认（`envPrefix(name)`）：应用名不是 `aalis` 时去掉的是它自己的前缀，`AALIS_*` 照样带上；没给应用名时与原先相同。
 - @aalis/api-host-paths：新增 `DEFAULT_APP_NAMES`（`{ name: 'aalis', displayName: 'Aalis' }`），宿主不提供 `host-paths` 时，用这两个名字的插件按它。
 - @aalis/plugin-webui-server、@aalis/plugin-webui-client：登录页与换前端的恢复页的标题、访问凭据文件的第一行、前端入口页的 `<meta name="application-name">` 写应用的显示名（入口页的 `<title>` 不改），前端的标签页标题与房间里她的回复的说话人从这个 meta 读；恢复页的说明去掉了应用名。登录 cookie 名按应用名派生（`<应用名>_webui_token`），没给应用名时与原先相同。
@@ -172,7 +172,7 @@
 - @aalis/runtime（破坏性）：`startAalis` 改名 `start`，`StartAalisOptions` 改名 `StartOptions`。
 - @aalis/api-host-config（破坏性）：配置文档的类型 `AalisConfig` 改名 `ConfigDocument`；经 declaration merging 往里加字段的，接口名跟着改。
 - @aalis/api-events（破坏性）：事件表 `AalisEvents` 改名 `EventMap`；经 declaration merging 声明事件的，接口名跟着改。
-- create-aalis：生成的 `index.mjs` 调 `start`。
+- create-aalis：生成的 `index.mjs` 调 `start`，并写明 `name: 'Aalis'`。
 
 ### 其余修复
 
