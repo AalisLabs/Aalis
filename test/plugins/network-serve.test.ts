@@ -1,13 +1,14 @@
 import { request, type Server } from 'node:http';
 import { type AddressInfo, connect } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { App } from '../../packages/core/src/index.js';
+import { reach } from '../../packages/api-reach/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import { networkFor, registerNetwork } from '../fixtures/network.js';
 
 // ════════════════════════════════════════════════════════════
 // 网络服务的监听（serve）：每个请求先核对主机名（IP 地址、localhost、监听地址或主机白名单里的），不在的回 421；改状态的请求与
 // 升级请求带了 Origin 的，要与 Host 同源，不是的回 403；不过的不交给处理函数。监听地址不是本机回环时要打开「允许监听本机以外的
-// 地址」，关着时拒绝、不监听。用例只在 127.0.0.1 上听；本机以外的监听地址用文档用地址 192.0.2.1：本机没有这个地址，真去听会失败。
+// 地址」，关着时拒绝、不监听。开出的端口登记给触及（命令在沙箱里拒连），服务关闭时撤回。用例只在 127.0.0.1 上听；本机以外的监听地址用文档用地址 192.0.2.1：本机没有这个地址，真去听会失败。
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
@@ -211,5 +212,24 @@ describe('监听地址', () => {
     const host = `127.0.0.1:${port}`;
     expect((await send(port, { method: 'POST', headers: { host, origin: 'http://evil.example' } })).status).toBe(403);
     expect(seen).toEqual([]);
+  });
+});
+
+describe('开出的端口登记给触及', () => {
+  it('开出的监听端口登记成命令在沙箱里拒连的本机端口，服务关闭时撤回', async () => {
+    const app = await world();
+    const guarded: number[] = [];
+    app.bind({ provide }).provide.use(reach, {
+      guardLocalPort(port: number) {
+        guarded.push(port);
+        return () => guarded.splice(guarded.indexOf(port), 1);
+      },
+    } as never);
+    const net = await networkFor(app, 'web');
+    const server = await net.serve({ host: '127.0.0.1', port: 0 }, { request: () => {} });
+    const { port } = server.address() as AddressInfo;
+    expect(guarded).toEqual([port]);
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    expect(guarded).toEqual([]);
   });
 });

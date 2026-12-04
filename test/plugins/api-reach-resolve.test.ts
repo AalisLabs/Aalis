@@ -232,6 +232,22 @@ describe('读：按档位的属性', () => {
     expect(codeOf(judgeReach(reach, read('/u/code/proj.git/objects/ab/cd')))).toBe(A);
     expect(sandboxPolicyOf(reach).readWithin).toContain('/u/code/proj.git');
   });
+
+  it('隔离档：插件登记的只读根不问就能读，沙箱里也读得到；写照旧按范围外问，也不进可写的根', () => {
+    const shared = '/u/opt/skills';
+    const reach = reachOf({ tier: 'isolated', ...PROJECT, sharedReadRoots: [shared] });
+    expect(codeOf(judgeReach(reach, read(`${shared}/s/run.py`)))).toBe(A);
+    expect(codeOf(judgeReach(reach, write(`${shared}/s/run.py`)))).toBe(W);
+    expect(sandboxPolicyOf(reach).readWithin).toContain(shared);
+    expect(sandboxPolicyOf(reach).write).not.toContain(shared);
+  });
+
+  it('读不限在围栏内的档位：登记的只读根不改变触及', () => {
+    for (const tier of ACCESS_TIERS) {
+      if (tier === 'isolated') continue;
+      expect(reachOf({ tier, ...PROJECT, sharedReadRoots: ['/u/opt/skills'] })).toEqual(reachOf({ tier, ...PROJECT }));
+    }
+  });
 });
 
 describe('写：按档位', () => {

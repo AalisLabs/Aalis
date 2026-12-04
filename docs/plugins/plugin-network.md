@@ -19,6 +19,7 @@ export default definePlugin({
     provide,
     contributions: optional(contributions),
     plugins: optional(pluginsService),
+    reach: optional(reach),
   },
   apply(caps) { /* 见源码 */ },
 });
@@ -108,4 +109,5 @@ plugins:
 - 改出口或出口策略会重载网络服务，把它声明成必需的插件随之重启。
 - 代理出口只有 HTTP 代理。
 - 入站的核对见 [network 服务](../services/network.md) 第 2.6 节；它只管主机名与来源，认证由各个监听端口自己做。
+- 开出的监听端口登记给[触及](plugin-reach.md)（`guardLocalPort`），命令在沙箱里拒连，服务关闭时撤回；触及后来才上线的，上线时补登记。
 - 本机代理不认证：本机任何进程都能经它连判得过的目标，并用上它所属的出口。它拒绝或接不上的连接记 debug 日志。

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   judgeReach,
+  loopbackPort,
   matchesRule,
   type PathRule,
   type Reach,
@@ -282,5 +283,40 @@ describe('与工具边界同源', () => {
     const allowed = (effect: 'read' | 'write', path: string) => judgeReach(reach, { effect, path }).verdict === 'allow';
     expect(paths.filter(path => allowed('write', path) !== canWrite(policy, path))).toEqual([]);
     expect(paths.filter(path => allowed('read', path) !== canRead(policy, path))).toEqual([]);
+  });
+});
+
+describe('loopbackPort：插件连的地址是本机回环时取端口', () => {
+  it.each([
+    ['http://localhost:11434', undefined, 11434],
+    ['http://127.0.0.1:17878/v1', undefined, 17878],
+    ['http://127.8.9.10:81', undefined, 81],
+    ['http://[::1]:8080/', undefined, 8080],
+    ['http://[::ffff:127.0.0.1]:3001', undefined, 3001],
+    ['http://0.0.0.0:3000', undefined, 3000],
+    ['http://[::]:3000', undefined, 3000],
+    ['ws://zz.localhost:3001', undefined, 3001],
+    ['HTTP://LOCALHOST:5', undefined, 5],
+    ['http://localhost', undefined, 80],
+    ['https://localhost/', undefined, 443],
+    ['ws://127.0.0.1', undefined, 80],
+    ['wss://127.0.0.1', undefined, 443],
+    ['mongodb://localhost:27018', 27017, 27018],
+    ['mongodb://localhost', 27017, 27017],
+    ['mongodb://LOCALHOST:27018', undefined, 27018],
+  ] as const)('%s（缺省端口 %s）→ %s', (url, fallback, port) => {
+    expect(loopbackPort(url, fallback)).toBe(port);
+  });
+
+  it.each([
+    ['http://example.com:80'],
+    ['http://192.168.1.2:8080'],
+    ['http://[::2]:8080'],
+    ['http://localhost.example.com:80'],
+    ['mongodb://localhost'],
+    ['mongodb://a:1,b:2/db'],
+    ['不是网址'],
+  ])('%s → 没有', url => {
+    expect(loopbackPort(url)).toBeUndefined();
   });
 });

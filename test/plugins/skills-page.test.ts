@@ -10,8 +10,9 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { reach } from '../../packages/api-reach/src/index.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { type ReachService, reach } from '../../packages/api-reach/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, type Logger, provide, services } from '../../packages/core/src/index.js';
@@ -22,6 +23,7 @@ import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { renderIn } from '../fixtures/host-language.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-files.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { passingReach } from '../fixtures/reach.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
@@ -32,7 +34,7 @@ import { makeToolRegistry } from '../fixtures/tool-registry.js';
 // 技能的设置页：过登记门槛，表格列出技能，选中一行在详情里看属性与 SKILL.md 正文；删除失败（技能不存在、目录删不掉）
 // 回错误而不是当成功；技能增删后推 invalidate。表格、详情与动作报错按读者的语言（测试台不渲染，按语言渲染后比），删不掉的
 // 原因经工具交给模型的照旧是原文，报错里是技能目录的真实路径。真 fs storage，技能在内容目录 self:/skills/ 里，触及放行一切；
-// 删不掉的情形把技能目录整棵改成只读
+// 技能目录登记给触及，当给命令只读的根；选中的存储换成另一家时撤回旧的、登记另一家给的。删不掉的情形把技能目录整棵改成只读
 // （EACCES），root 不受目录权限约束，这几条按 root 跑时跳过。
 // ════════════════════════════════════════════════════════════
 
@@ -60,7 +62,7 @@ const lockDemo = () => {
 };
 const asRoot = process.platform === 'win32' || process.getuid?.() === 0;
 
-async function boot(): Promise<SkillsService> {
+async function boot(reachService: ReachService = passingReach): Promise<SkillsService> {
   base = mkdtempSync(join(tmpdir(), 'aalis-skills-page-'));
   mkdirSync(join(base, 'self', 'skills', 'zz-demo', 'scripts'), { recursive: true });
   writeFileSync(
@@ -76,7 +78,7 @@ async function boot(): Promise<SkillsService> {
   registry = makeToolRegistry(silent);
   registry.setExecutionGuard(async () => ({ ok: true }));
   app.bind({ provide }).provide.use(tools, registry);
-  app.bind({ provide }).provide.use(reach, passingReach);
+  app.bind({ provide }).provide.use(reach, reachService);
   await app.plugins.register(storageLocal, {});
   // skills 的必需依赖：会话设置的替身，各会话没有自己的值
   await app.plugins.register(sessionValuesPlugin({}), {});
@@ -194,5 +196,35 @@ describe('技能的设置页按读者的语言', () => {
     lockDemo();
     const result = await registry.execute('skill_delete', { name: 'zz-demo' }, toolRequest({ sessionId: 'zz-s' }));
     expect(JSON.parse(result.content as string).error).toContain(`删除技能目录失败 ${demoDir()}: EACCES`);
+  });
+});
+
+describe('技能目录给命令只读', () => {
+  /** 记下登记着的只读根的触及 */
+  const sharing = (shared: string[]): ReachService => ({
+    ...passingReach,
+    shareReadRoot(path: string) {
+      shared.push(path);
+      return () => shared.splice(shared.indexOf(path), 1);
+    },
+  });
+
+  it('技能目录（内容目录的本机路径）登记成给命令只读的根，插件停下时撤回', async () => {
+    const shared: string[] = [];
+    await boot(sharing(shared));
+    expect(shared.map(path => realpathSync(path))).toEqual([realpathSync(join(base, 'self', 'skills'))]);
+    await app.plugins.unload(skillsPlugin.name);
+    expect(shared).toEqual([]);
+  });
+
+  it('选中的存储换成另一家：技能插件不停，旧的一家上的技能目录撤回，登记另一家给的本机路径', async () => {
+    const shared: string[] = [];
+    const before = await boot(sharing(shared));
+    const elsewhere = join(base, 'elsewhere');
+    const other = Object.assign(memoryStorage(new Map()), { resolveLocalPath: async () => elsewhere });
+    app.bind({ provide }).provide.use(storage, other, { priority: -10 });
+    await app.plugins.unload(storageLocal.name);
+    await vi.waitFor(() => expect(shared).toEqual([elsewhere]));
+    expect(app.bind({ services }).services.use.get(skills), '技能服务换了实例：插件重启过').toBe(before);
   });
 });

@@ -210,6 +210,19 @@ async function run(caps: Caps): Promise<void> {
   const deleting = new Map<string, Promise<void>>();
   /** 客户端报的环境快照，按根会话 */
   const snapshots = new Map<string, Readonly<Record<string, string>>>();
+  /** 插件登记的本机端口与只读根（按给的写法），各记登记了几次，撤回到零才去掉 */
+  const guardedPorts = new Map<number, number>();
+  const sharedRoots = new Map<string, number>();
+
+  /** 记一次登记，交回撤回。撤回只由登记者绑定里的归属表调用，每条登记至多一次 */
+  function counted<K>(table: Map<K, number>, key: K): () => void {
+    table.set(key, (table.get(key) ?? 0) + 1);
+    return () => {
+      const left = table.get(key)! - 1;
+      if (left === 0) table.delete(key);
+      else table.set(key, left);
+    };
+  }
 
   /**
    * 子会话不挂在会话树上：沿父会话链往上，有一级父会话不在会话表里、或它的子会话列表里没有这一个。根会话正在删、
@@ -247,8 +260,8 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 一个会话的触及，返回每次调用都重算的函数：主目录、场所的附加目录、根会话的 worktree、它们所在仓库的 git 目录（按磁盘找，异步）
-   * 在这里取好，三项设置每次重算时现读（platform 是这次调用的入口平台）。git 目录对主目录、每个附加目录与 worktree 都找，
+   * 一个会话的触及，返回每次调用都重算的函数：主目录、场所的附加目录、根会话的 worktree、它们所在仓库的 git 目录（按磁盘找，异步）、
+   * 插件登记的本机端口与只读根（只读根取真实路径）在这里取好，三项设置每次重算时现读（platform 是这次调用的入口平台）。git 目录对主目录、每个附加目录与 worktree 都找，
    * 往上走到数据目录就停：窗口的文件夹与默认工作区在数据目录里，数据目录在某个仓库里时（源码形态的部署）再往上会找到那个
    * 仓库，不能把它算成可写；默认工作区或它里面的项目自己是仓库时，找到的是它自己的
    */
@@ -256,6 +269,8 @@ async function run(caps: Caps): Promise<void> {
     const { home, extraRoots, worktrees } = dirsOf(sessionId);
     const found = await Promise.all([home, ...extraRoots, ...worktrees].map(dir => gitDirOf(dir, dataDirs)));
     const gitDirs = [...new Set(found.filter(dir => dir !== undefined))];
+    const localPorts = [...guardedPorts.keys()];
+    const sharedReadRoots = await Promise.all([...sharedRoots.keys()].map(root => realOf(root, lists.platform)));
     return () =>
       resolveReach({
         ...fields.get(sessionId, { platform }),
@@ -264,7 +279,8 @@ async function run(caps: Caps): Promise<void> {
         worktrees,
         gitDirs,
         sessionTmp: sessionTmpOf(tmpDir, sessionId),
-        localPorts: [],
+        localPorts,
+        sharedReadRoots,
         lists,
       });
   }
@@ -361,6 +377,8 @@ async function run(caps: Caps): Promise<void> {
       }
       return gone[0];
     },
+    guardLocalPort: port => counted(guardedPorts, port),
+    shareReadRoot: path => counted(sharedRoots, path),
   };
 
   // 给模型的环境说明：档位一行；有本地效果的档位另有主目录、附加目录（有才写）与当前目录（会话字段，没有时是主目录）。

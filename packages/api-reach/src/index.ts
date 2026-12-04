@@ -405,6 +405,8 @@ export interface ReachInput {
   readonly sessionTmp: string;
   /** 沙箱里拒连的本机端口 */
   readonly localPorts: readonly number[];
+  /** 插件登记的只读根：读限在围栏内的档位可读，不可写 */
+  readonly sharedReadRoots: readonly string[];
   readonly lists: ProtectedLists;
 }
 
@@ -424,7 +426,7 @@ interface LocalReachBase {
    * 其余为空
    */
   readonly writable: readonly string[];
-  /** 读限在围栏内的档位可读的根（围栏、仓库的 git 目录、本会话临时区）；其余档位没有这一项 */
+  /** 读限在围栏内的档位可读的根（围栏、仓库的 git 目录、本会话临时区、插件登记的只读根）；其余档位没有这一项 */
   readonly readRoots?: readonly string[];
   /** 不另申请时命令联不联网：属性里的 network 是 on、off 时按设置（设置取「按档位」时照属性），是 never 或没有时为假 */
   readonly commandNetwork: boolean;
@@ -474,7 +476,7 @@ export function resolveReach(input: ReachInput): Reach {
     sessionTmp: input.sessionTmp,
     workRoots,
     writable,
-    ...(traits.read === 'fence' && { readRoots: fenced }),
+    ...(traits.read === 'fence' && { readRoots: [...new Set([...fenced, ...input.sharedReadRoots])] }),
     commandNetwork:
       (network === 'on' || network === 'off') &&
       (input.commandNetwork === 'tier' ? network : input.commandNetwork) === 'on',
@@ -763,7 +765,57 @@ export interface ReachService {
    * undefined。路径比较在 macOS 与 Windows 上不分大小写
    */
   removeDir(place: Place, given: string): Promise<string | undefined>;
+  /**
+   * 登记一个本机端口，命令在沙箱里时拒连它：Aalis 的插件登记自己开的、连的本机服务（数据库、页面、模型服务等）的端口，
+   * 会话里的命令不该直接连这些服务。同一个端口登记几次就要撤回几次才放开。返回撤回
+   */
+  guardLocalPort(port: number): () => void;
+  /**
+   * 登记一个给命令只读的根：读限在围栏内的档位里判定与沙箱都可读、不可写，用于插件交给命令用的文件（如技能自带的脚本）。
+   * 给绝对路径，按它的真实路径算；同一个根登记几次就要撤回几次才去掉。返回撤回
+   */
+  shareReadRoot(path: string): () => void;
 }
 
-/** 调用型服务：业务层就是提供者的形状 */
-export const reach = defineService<ReachService>('reach');
+/** 各协议的缺省端口：网址里没写端口时用 */
+const DEFAULT_PORTS: Readonly<Record<string, number>> = { 'http:': 80, 'https:': 443, 'ws:': 80, 'wss:': 443 };
+
+/**
+ * 插件连的地址是本机回环时交回它的端口，给 {@link ReachService.guardLocalPort} 登记：主机是 localhost、以 .localhost 结尾、
+ * 127.0.0.0/8、::1 与映射成 IPv6 的 127.x，或 0.0.0.0 与 ::（连它们就是连本机）。只看字面，不解析域名。网址里没写端口时
+ * 取 fallback，没给再取 http、https、ws、wss 的缺省端口；解析不了、不是回环或定不出端口的没有
+ */
+export function loopbackPort(url: string, fallback?: number): number | undefined {
+  if (!URL.canParse(url)) return undefined;
+  const { hostname, port, protocol } = new URL(url);
+  const host = hostname.replace(/^\[(.*)\]$/, '$1').toLowerCase();
+  const loopback =
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    /^127\.\d+\.\d+\.\d+$/.test(host) ||
+    /^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/.test(host) ||
+    ['::1', '0.0.0.0', '::'].includes(host);
+  if (!loopback) return undefined;
+  return port === '' ? (fallback ?? DEFAULT_PORTS[protocol]) : Number(port);
+}
+
+/**
+ * 触及的业务层：两种登记在这里校验，归属这次激活，提供者换人自动重挂，随激活撤回；同一次激活重复登记同一个端口或根只算
+ * 一次
+ */
+export const reach = defineService<ReachService, ReachService>('reach', port => {
+  const ports = port.registrar<number>({ key: String, register: (service, local) => service.guardLocalPort(local) });
+  const roots = port.registrar<string>({ key: path => path, register: (service, path) => service.shareReadRoot(path) });
+  return Object.assign(Object.create(port.provider) as ReachService, {
+    guardLocalPort(local: number) {
+      if (!Number.isInteger(local) || local < 1 || local > 65535)
+        throw new Error(`本机端口要是 1 到 65535 的整数：${local}`);
+      return ports.add(local);
+    },
+    shareReadRoot(path: string) {
+      // 绝对路径：POSIX 的 /，Windows 的盘符或 UNC
+      if (!/^(\/|[A-Za-z]:[\\/]|\\\\)/.test(path)) throw new Error(`只读根要给绝对路径：${path}`);
+      return roots.add(path);
+    },
+  });
+});

@@ -507,6 +507,10 @@ const res = await network.use.fetchUntrusted(url, { signal: AbortSignal.timeout(
 
 它不防内核漏洞与沙箱逃逸，不等于虚拟机。
 
+本实例自己的服务（网页、数据库、模型服务、聊天平台的连接端等）的本机端口由各插件登记给触及，命令在沙箱里直连被拒；命令经本机开着的代理去连时由代理替它连，拦不住，这些服务仍要靠自身的认证。
+
+> 插件开了本机端口、或连着替这个实例存数据或持有凭据的本机服务时，经触及的 `guardLocalPort` 登记端口（连的地址用 `loopbackPort` 判是不是本机）；要给命令读的只读文件经 `shareReadRoot` 登记它的根。
+
 沙箱不能用时不退回在本机直接跑：命令出不出沙箱由触及判，在本机执行是要人批准的申请。
 
 > 插件要替模型跑命令时，在 `uses` 里声明 `sandbox: optional(sandbox)`，工具声明 `sandboxed`，经 `prepareCommand` 起命令、交这次调用的触及凭据、`approveFor` 与出沙箱的申请 `escape`：它按档位与申请选在沙箱里还是本机跑，连同申请的读写与联网一起交判定，批过的并进这条命令的沙箱。不要自己经进程服务裸跑。

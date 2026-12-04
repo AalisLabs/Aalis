@@ -71,6 +71,7 @@ interface ReachInput {
   gitDirs: readonly string[];           // 主目录、附加目录与 worktree 所在仓库的 git 目录（common dir）
   sessionTmp: string;                   // 本会话临时区
   localPorts: readonly number[];        // 沙箱里拒连的本机端口
+  sharedReadRoots: readonly string[];   // 插件登记的只读根：读限在围栏内的档位可读，不可写
   lists: ProtectedLists;
 }
 
@@ -80,7 +81,7 @@ function judgeReach(reach: Reach, request: ReachRequest): ReachDecision;
 
 **上限**：档位有本地效果（属性的 `exec` 不是 `none`）时有本地效果，`exec` 照属性为 `sandbox` 或 `host`。没有本地效果的一档解析成冻结的 `NO_LOCAL_EFFECT`（`{ exec: 'none' }`），读写执行联网一律拒（`no-local-effect`），不可申请。
 
-**有本地效果的触及**（`LocalReach`）带这一档的属性 `traits`；围栏 `workRoots`（写不限在围栏内的档位为空）；不问就能写的根 `writable`；读限在围栏内的档位可读的根 `readRoots`（其余档位没有这一项）；不另申请时命令联不联网 `commandNetwork`（属性的 `network` 是 `on`、`off` 时按设置，设置取 `tier` 时照属性；是 `never` 或没有时为假）。判定与沙箱策略的分支只看属性，各根的列表与联网那一项是 `resolveReach` 解析好的数据。
+**有本地效果的触及**（`LocalReach`）带这一档的属性 `traits`；围栏 `workRoots`（写不限在围栏内的档位为空）；不问就能写的根 `writable`；读限在围栏内的档位可读的根 `readRoots`（围栏、仓库的 git 目录、本会话临时区与 `sharedReadRoots`；其余档位没有这一项）；不另申请时命令联不联网 `commandNetwork`（属性的 `network` 是 `on`、`off` 时按设置，设置取 `tier` 时照属性；是 `never` 或没有时为假）。判定与沙箱策略的分支只看属性，各根的列表与联网那一项是 `resolveReach` 解析好的数据。
 
 **这份触及的落点**：`LocalReach.lists` 是输入的三张清单，落点另按 `gitDirs` 补上两类：git 目录不一定叫 `.git`（裸仓库加 worktree、`--separate-git-dir`），每个 git 目录本身与它里面的落点（见下文「三张清单」的 git 一条）照样拦；把目录伪装成裸仓库少不了的 `HEAD` 是落点，`.git` 与这些 git 目录里的除外。
 
@@ -261,9 +262,13 @@ interface ReachService {
   addDir(place: Place, given: string): Promise<DirCheck>;
   removeDir(place: Place, given: string): Promise<string | undefined>;
   boundaryOf(sessionId: string, platform: string): { tier: AccessTier; onBoundary: BoundaryPolicy };
+  guardLocalPort(port: number): () => void;
+  shareReadRoot(path: string): () => void;
 }
 
 const reach = defineService<ReachService>('reach');
+
+function loopbackPort(url: string, fallback?: number): number | undefined;
 ```
 
 - `forCall`：按一次工具调用签发凭据。`OriginTurn` 是 api-authority 的回合信息（会话、平台、发言者、授权身份、入站回合），与执行守卫上下文同一口径；档位与判定只用其中的会话与平台，授权身份只用来认这一轮是不是 owner 自己的（子进程带不带登录环境）。入口平台缺省时按 `'unknown'` 读，与执行器交给守卫的写法相同：工具把调用上下文原样交来，读到的档位与守卫读的一致。档位没有本地效果的调用拿到 `exec` 为 `none` 的凭据，子会话不挂在会话树上时同样（见开头）。
@@ -275,6 +280,10 @@ const reach = defineService<ReachService>('reach');
 - `removeDir`：去掉场所的一个附加目录。人给的写法（`~` 换成用户主目录，去掉尾斜杠与多余的分隔符）与记下的哪几条是同一个目录（`matchesRule` 两个方向都中）就去掉哪几条；没有写法对得上的，再拿它现在的真实路径找（经符号链接给出的；真实路径的取法同「目录的判法」第 2 条）。写法里有 `..` 时只按真实路径找，取不到真实路径的什么都不去掉（经链接再回上级，字面上消掉 `..` 得到的是另一个目录）。交回去掉的第一条记下的写法；没有对得上的交回 `undefined`，什么都不改，写法不收的、场所没有记录的、这个键上记录的种类与给的对不上的也一样。写法对得上的优先：照列出的写法点的是那一条，它的真实路径碰巧是另一条记下的目录时不连带去掉。记下的条目不取真实路径，照记下的写法给一定对得上：目录已从磁盘上删掉、改了大小写、挪走后原处换成链接都一样。
 - 原因是文字对象，写明是哪一条、带上路径（写法不收时是收到的写法），各入口照原样显示。
 - `boundaryOf`：这个会话此刻生效的档位与越界策略，按会话与入口平台现读，与签发凭据同一口径。执行守卫据它判确认问不问、要人批的出不出卡，并在卡没结时比较它有没有变。
+- `guardLocalPort`：登记一个本机端口，命令在沙箱里时拒连它（进沙箱策略的 `localPorts`）。登记的是 Aalis 的插件自己开的服务端口，与替这个实例存数据或持有凭据的本机服务（数据库、模型服务、聊天平台的连接端等）的端口；给命令共用的出口代理不登记。返回撤回。
+- `shareReadRoot`：登记一个给命令只读的根：读限在围栏内的档位里判定与沙箱都可读、不可写（进 `sharedReadRoots`），用于插件交给命令用的文件（如技能自带的脚本）。给绝对路径，按它的真实路径算。返回撤回。
+- 两种登记经描述符的绑定登记（端口要是 1 到 65535 的整数、根要是绝对路径，不是的当场抛错、什么都不登记），归属登记者这次激活：提供者换人自动重挂，激活关闭时撤回；同一次激活重复登记同一个只算一次，不同插件登记同一个，撤完才去掉。签发凭据时取登记的快照，签发之后才登记的不进这张凭据。
+- `loopbackPort`：插件连的地址是本机回环时交回它的端口，给 `guardLocalPort` 用：主机是 `localhost`、以 `.localhost` 结尾、`127.0.0.0/8`、`::1` 与映射成 IPv6 的 `127.x`，或 `0.0.0.0` 与 `::`。只看字面，不解析域名；网址没写端口时取 `fallback`，没给再取 http、https、ws、wss 的缺省端口；解析不了、不是回环或定不出端口的没有。
 
 ### 目录的判法
 

@@ -708,6 +708,13 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-tool-system：`exec` 声明 `sandboxed`，把调用的出沙箱申请交给 `prepareCommand`。
 - @aalis/plugin-office（破坏性）：`pdf_convert` 与 `exec` 同一类，经 `prepareCommand` 按档位在沙箱里或本机起 LibreOffice（原先一律在本机、继承守护进程的环境），声明 `sandboxed`；命令本身、出沙箱的申请、读输入与写输出目录一起交判定；LibreOffice 的配置目录放在本会话临时区，工作目录是输出目录；非零退出的报错带上它的错误输出。可选依赖加 `sandbox`。
 
+### 本机端口与给命令只读的根由插件登记
+
+- @aalis/api-reach（破坏性）：`ReachService` 新增 `guardLocalPort`（命令在沙箱里拒连的本机端口）与 `shareReadRoot`（读限在围栏内的档位里命令可读、不可写的根），经描述符的绑定登记、归属登记者这次激活；`ReachInput` 新增必填的 `sharedReadRoots`，并进隔离档可读的根；新增 `loopbackPort`（连的地址是本机回环时取端口）。
+- @aalis/plugin-reach：记下登记的端口与只读根，签发凭据时取快照（只读根取真实路径）；沙箱里拒连的本机端口原先恒为空。
+- @aalis/plugin-network：`serve` 开出的监听端口登记给触及，服务关闭时撤回；可选依赖 reach。
+- @aalis/plugin-skills：技能目录登记成给命令只读的根，隔离档里命令读得到技能自带的脚本；存储给不出本机路径时记一条警告、不登记。
+
 ### 会话删除途中与落盘的修复
 
 - @aalis/plugin-session-manager：删除按开始时认出的会话记录删，不在轮到时按 id 现取。删一个会话（连同它的子会话）、删全部子会话都要等（停回合、清数据），原先等的期间排在后面的会话被单独删掉、又按同一个 id 建回来（按 id 兜底建档，或在它的 id 上开子会话）时，轮到它删掉的是建回来的那一条，连同它下面新开的子会话与消息历史；现在建回来的留着，也不算进「已删除 N 个子会话」。取消登记工作区删会话树同样。

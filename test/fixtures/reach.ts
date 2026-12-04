@@ -71,6 +71,7 @@ export function reachOf(overrides: Partial<ReachInput> = {}): Reach {
     gitDirs: [],
     sessionTmp: SESSION_TMP,
     localPorts: [],
+    sharedReadRoots: [],
     lists: LISTS,
     ...overrides,
   });
@@ -119,4 +120,6 @@ export const passingReach = {
       },
     }) as Pick<ReachCredential, 'require'> as ReachCredential,
   boundaryOf: () => ({ tier: 'workspace', onBoundary: 'ask' }),
-} as Pick<ReachService, 'forCall' | 'boundaryOf'> as ReachService;
+  guardLocalPort: () => () => {},
+  shareReadRoot: () => () => {},
+} as Pick<ReachService, 'forCall' | 'boundaryOf' | 'guardLocalPort' | 'shareReadRoot'> as ReachService;

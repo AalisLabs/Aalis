@@ -105,6 +105,7 @@ function credentialOf(tier: AccessTier, input: Partial<ReachInput> = {}): ReachC
         gitDirs: [],
         sessionTmp: join(paths.tmp, 'sessions', 'x'),
         localPorts: [],
+        sharedReadRoots: [],
         lists,
         ...input,
       }),

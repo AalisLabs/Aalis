@@ -273,7 +273,7 @@ const uses = {
   tools: optional(tools),
   webui: optional(webuiServer),
   storage: storage,
-  /** 写入类工具写技能目录之前交判定（整个内容目录是落点）；缺席时它们不可用 */
+  /** 写入类工具写技能目录之前交判定（整个内容目录是落点），缺席时它们不可用；技能目录登记成给命令只读的根 */
   reach: optional(reach),
   /** 启用的技能按调用所在的会话读：必需，它不在时只取本插件配置里的值，会话里收窄掉的技能照样能用 */
   sessionFields,
@@ -741,8 +741,9 @@ async function run(caps: Caps): Promise<void> {
     }
   }
   let latest: Promise<void> | undefined;
-  caps.storage.follow(() => {
+  caps.storage.follow(provider => {
     let off: (() => void) | undefined;
+    let shared: (() => void) | undefined;
     let cancelled = false;
     latest = (async () => {
       // 首启目录尚不存在时 watch 会 ENOENT：先补建；与监听分开，mkdir 失败（只读根 / 符号链接）不连带放弃监听
@@ -755,7 +756,16 @@ async function run(caps: Caps): Promise<void> {
           /* 建不了就照旧：下面的监听会给出失败原因 */
         }
       }
+      // 技能自带的脚本给命令读：技能目录登记成给命令只读的根（隔离档里命令读得到、写不进），换存储时撤回。存储给不出本机路径时
+      // 照监听失败的做法记一条告警，命令读不到脚本
+      let local: string | undefined;
+      try {
+        local = await provider.resolveLocalPath(skillsDir, 'read');
+      } catch (err) {
+        logger.warn(`skills 目录取不到本机路径，隔离档里的命令读不到技能自带的脚本: ${err}`);
+      }
       if (cancelled) return;
+      if (local !== undefined) shared = caps.reach.use.shareReadRoot(local);
       // 先挂监听再扫描：扫描期间的改动不会漏掉（由它触发的重扫排在本次扫描之后）。
       // storage 层只按路径去抖，多次触发的合并靠 rescanSkills 的串行化
       try {
@@ -768,6 +778,7 @@ async function run(caps: Caps): Promise<void> {
     return () => {
       cancelled = true;
       off?.();
+      shared?.();
     };
   });
   let scanned: Promise<void> | undefined;

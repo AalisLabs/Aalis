@@ -1,10 +1,12 @@
 import { existsSync, realpathSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Judgment } from '../../packages/api-authority/src/index.js';
+import { type ReachService, reach } from '../../packages/api-reach/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { type RegisteredTool, type SandboxEscape, tools } from '../../packages/api-tools/src/index.js';
-import type { App } from '../../packages/core/src/index.js';
+import { type App, definePlugin } from '../../packages/core/src/index.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import sandboxOsPlugin from '../../packages/plugin-sandbox-os/src/index.js';
 import toolSystemPlugin from '../../packages/plugin-tool-system/src/index.js';
@@ -25,7 +27,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // exec 按档位在哪跑：沙箱档且沙箱能用时在沙箱里（写只进可写的范围，临时目录是本会话临时区），交的判定不问，隔离档里在围栏内；
 // 全权档在本机，不问；沙箱不在时沙箱档的每条命令要问「在沙箱外执行」，批了在本机执行。调用里申请出沙箱的（读、写、在本机
 // 执行）随命令一起问，批了只管这一条命令。起真的触及、系统工具插件与（要沙箱时）系统沙箱插件；工具的处理函数直接调，出沙箱的
-// 申请与取用判定由用例给（记下每次交来的判定）。在沙箱里跑的只在 macOS 上测
+// 申请与取用判定由用例给（记下每次交来的判定）。插件登记的只读根与本机端口经一个探针插件登记。在沙箱里跑的只在 macOS 上测
 // ════════════════════════════════════════════════════════════
 
 const darwin = process.platform === 'darwin';
@@ -33,6 +35,7 @@ const darwin = process.platform === 'darwin';
 let dirs: ReachDirs;
 let savedHome: string | undefined;
 const apps: App[] = [];
+const servers: Server[] = [];
 
 beforeEach(() => {
   dirs = reachDirs();
@@ -42,6 +45,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
+  for (const server of servers.splice(0)) await new Promise(resolve => server.close(resolve));
   process.env.HOME = savedHome;
   removeDirs(dirs);
 });
@@ -88,6 +92,22 @@ async function start(withSandbox: boolean) {
     );
     return JSON.parse(out as string);
   };
+  /** 起一个用触及的探针插件，交回它的绑定（登记归属这个探针） */
+  const registrant = async (): Promise<ReachService> => {
+    let bound: ReachService | undefined;
+    await app.plugin(
+      definePlugin({
+        name: 'zz-registrant',
+        uses: { reach },
+        apply(caps) {
+          bound = caps.reach.use;
+        },
+      }),
+    );
+    await pluginsSettled(app);
+    if (!bound) throw new Error('探针没有激活');
+    return bound;
+  };
   return {
     project,
     outside,
@@ -95,10 +115,19 @@ async function start(withSandbox: boolean) {
     tier,
     cards,
     exec,
+    registrant,
     grantAll: () => {
       grant = true;
     },
   };
+}
+
+/** 在本机回环上起一个只接受连接的服务，交回端口 */
+async function listening(): Promise<number> {
+  const server = createServer(socket => socket.end());
+  servers.push(server);
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  return (server.address() as { port: number }).port;
 }
 
 describe('沙箱不在、全权档：命令在本机执行', () => {
@@ -177,5 +206,26 @@ describe.skipIf(!darwin)('沙箱档、沙箱能用：命令在沙箱里执行', 
     expect(await exec(`touch '${marker}'`, { host: true })).toMatchObject({ exitCode: 0 });
     expect(existsSync(marker)).toBe(true);
     expect(cards).toEqual([[{ ok: true, inRange: false, ask: '在沙箱外执行命令：要在沙箱外执行' }]]);
+  });
+
+  it('隔离档：插件登记的只读根，命令读得到、写不进；没登记时读不到', async () => {
+    const { outside, tier, exec, registrant } = await start(true);
+    await tier('isolated');
+    const file = join(outside, 'run.py');
+    writeFileSync(file, 'print(1)');
+    expect((await exec(`cat '${file}'`)).exitCode).not.toBe(0);
+    (await registrant()).shareReadRoot(outside);
+    expect(await exec(`cat '${file}'`)).toMatchObject({ exitCode: 0, stdout: 'print(1)' });
+    expect((await exec(`touch '${join(outside, 'new.txt')}'`)).exitCode).not.toBe(0);
+    expect(existsSync(join(outside, 'new.txt'))).toBe(false);
+  });
+
+  it('工作区档：登记的本机端口直连被拒，没登记的连得上', async () => {
+    const { exec, registrant } = await start(true);
+    const guarded = await listening();
+    const open = await listening();
+    (await registrant()).guardLocalPort(guarded);
+    expect((await exec(`nc -z -w 2 127.0.0.1 ${guarded}`)).exitCode).not.toBe(0);
+    expect((await exec(`nc -z -w 2 127.0.0.1 ${open}`)).exitCode).toBe(0);
   });
 });
