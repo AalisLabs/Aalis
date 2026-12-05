@@ -375,7 +375,8 @@ class DefaultAgent implements AgentService {
    * 消费流式 LLM 调用，累积完整响应，同时向前端推送增量事件。
    *
    * 同时构建本轮调用的 segments 时间线（按 chunk 到达顺序记录 text / reasoning_text，
-   * 相邻同类合并）——用于上层将多轮调用 + 工具执行交错拼接成统一时间线。
+   * 相邻同类合并）——用于上层将多轮调用 + 工具执行交错拼接成统一时间线。思考段记下它第一个与最后一个增量到的时刻；
+   * 服务商报了这次调用里思考用的 token 的，记在这次调用的最后一段思考上，推过思考的在增量推完之后另推一次。
    *
    * 工具调用的生成进度按调用的序号各配一个 callId 随进度推出，界面在参数生成期间就画出它的工具卡。generating 按序号
    * 记下 callId 与工具名（provider 按序号组装 toolCalls，序号即调用在 toolCalls 里的位置）；没报过进度的调用没有。
@@ -394,13 +395,22 @@ class DefaultAgent implements AgentService {
     let toolCalls: ToolCall[] | undefined;
     let usage: ChatResponse['usage'] | undefined;
     const segments: ContentSegment[] = [];
+    /** 这次调用的最后一段思考 */
+    let thought: Extract<ContentSegment, { type: 'reasoning_text' }> | undefined;
     const appendDelta = (kind: 'text' | 'reasoning_text', delta: string) => {
       const last = segments[segments.length - 1];
-      if (last && last.type === kind) {
-        segments[segments.length - 1] = { type: kind, content: last.content + delta };
-      } else {
-        segments.push({ type: kind, content: delta });
+      const merging = last?.type === kind;
+      const segment: ContentSegment = merging
+        ? { ...last, content: last.content + delta }
+        : { type: kind, content: delta };
+      if (segment.type === 'reasoning_text') {
+        const at = Date.now();
+        segment.startTime ??= at;
+        segment.endTime = at;
+        thought = segment;
       }
+      if (merging) segments[segments.length - 1] = segment;
+      else segments.push(segment);
     };
 
     for await (const chunk of llm.chatStream!({ ...request, sessionId, purpose: this.purposeOf(sessionId) })) {
@@ -447,6 +457,13 @@ class DefaultAgent implements AgentService {
       if (chunk.usage) {
         usage = chunk.usage;
       }
+    }
+    // 服务商回的数运行时没人核：不是非负有限数的当没报
+    const reasoningTokens = usage?.reasoningTokens;
+    if (thought && reasoningTokens !== undefined && reasoningTokens >= 0 && Number.isFinite(reasoningTokens)) {
+      thought.tokens = reasoningTokens;
+      if (emitProgress)
+        await this.caps.events.use.emit('outbound:stream', { sessionId, turnId, platform, reasoningTokens });
     }
 
     // 经 OpenAI 兼容接口接入时，服务端漏进正文的工具调用标记只有这一层会剥：只剥不执行，落库的正文与时间线都过它。

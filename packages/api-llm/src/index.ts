@@ -28,6 +28,8 @@ export interface ChatResponse {
      * 与 `0`（明确无命中）语义不同，消费方不要用 `?? 0` 抹平二者。
      */
     cachedPromptTokens?: number;
+    /** completionTokens 中思考用的部分。服务商不报时省略，`undefined` 表示不可知，与 `0` 不同 */
+    reasoningTokens?: number;
   };
   /**
    * 服务商报的结束原因：length 是在输出上限处停下（正文可能不完整），不在前四种里的原样值记 other（用 {@link finishReasonOf}
@@ -63,6 +65,8 @@ export interface ChatStreamChunk {
     totalTokens: number;
     /** 见 {@link ChatResponse.usage.cachedPromptTokens} */
     cachedPromptTokens?: number;
+    /** 见 {@link ChatResponse.usage.reasoningTokens} */
+    reasoningTokens?: number;
   };
   /** 结束原因，随 done 那一段给出，见 {@link ChatResponse.finishReason} */
   finishReason?: ChatResponse['finishReason'];

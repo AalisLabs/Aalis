@@ -146,6 +146,10 @@ interface Turn {
   replied: number;
   /** 正在流式输出的思考或正文 */
   streaming?: Streamed;
+  /** 它最近一个增量到的时刻：思考收尾时用时算到这里 */
+  lastDelta: number;
+  /** 最近的一段思考：这次模型调用里思考用的 token 后到，记在它上面 */
+  thought?: Item<'reasoning'>;
   /** 最近一次工具调用之后她说的话：最后一版是回复，之前的是重试丢掉的 */
   candidates: Item<'agent-message'>[];
   outcome?: Outcome;
@@ -279,10 +283,12 @@ export function createTimeline(deps: TimelineDeps) {
     turn.unlanded = [];
   }
 
+  /** 流式中的那条收尾：思考带上用时，从第一个到最后一个增量 */
   function closeStream(turn: Turn): void {
     const open = turn.streaming;
     if (!open) return;
     turn.streaming = undefined;
+    if (open.kind === 'reasoning') open.durationMs = turn.lastDelta - open.at;
     complete(turn, open);
   }
 
@@ -299,11 +305,13 @@ export function createTimeline(deps: TimelineDeps) {
     const open = turn.streaming;
     if (open?.kind === kind) {
       open.text += delta;
+      turn.lastDelta = Date.now();
       emitDelta(turn.sessionId, open.itemId, delta);
       return;
     }
     closeStream(turn);
-    const base = { itemId: `${turn.turnId}/${++turn.next}`, turnId: turn.turnId, at: Date.now(), text: delta };
+    turn.lastDelta = Date.now();
+    const base = { itemId: `${turn.turnId}/${++turn.next}`, turnId: turn.turnId, at: turn.lastDelta, text: delta };
     const item: Streamed =
       kind === 'reasoning'
         ? { kind, ...base }
@@ -311,6 +319,7 @@ export function createTimeline(deps: TimelineDeps) {
     produce(turn, item);
     turn.streaming = item;
     if (item.kind === 'agent-message') turn.candidates.push(item);
+    else turn.thought = item;
     push(turn, 'item/started', item);
   }
 
@@ -444,6 +453,7 @@ export function createTimeline(deps: TimelineDeps) {
       landed: new Map(),
       next: 0,
       replied: 0,
+      lastDelta: 0,
       candidates: [],
       replies: [],
       sent: new Map(),
@@ -491,6 +501,12 @@ export function createTimeline(deps: TimelineDeps) {
     if (chunk.reasoningDelta) append(turn, 'reasoning', chunk.reasoningDelta);
     if (chunk.contentDelta) append(turn, 'agent-message', chunk.contentDelta);
     if (chunk.toolCallProgress) generating(turn, chunk.toolCallProgress);
+    // 这次模型调用里思考用的 token：记在最近的一段思考上（就是这次调用推的最后一段），已收尾的再推一次
+    const { thought } = turn;
+    if (chunk.reasoningTokens !== undefined && thought) {
+      thought.tokens = chunk.reasoningTokens;
+      if (thought !== turn.streaming) complete(turn, thought);
+    }
     if (!chunk.done) return;
     closeStream(turn);
     // 达到工具调用上限：这一轮输出的最后一条，与她这一步一起落定

@@ -483,6 +483,82 @@ describe('历史归并', () => {
     ]);
   });
 
+  it('时间线里记了时刻的思考段各是一步（与实时推送一样）：时刻取它第一段到的时刻，带用时与记下的 token；没记时刻的照旧接在前一段思考后面', () => {
+    const items = mergeArchive(
+      [
+        { role: 'user', content: '查一下', timestamp: 1 },
+        {
+          role: 'assistant',
+          content: '好了',
+          timestamp: 9000,
+          segments: [
+            { type: 'reasoning_text', content: '先想', startTime: 1000, endTime: 1800, tokens: 42 },
+            { type: 'reasoning_text', content: '再想', startTime: 3000, endTime: 3300 },
+            { type: 'text', content: '好了' },
+          ],
+        },
+        { role: 'user', content: '再查一下', timestamp: 9100 },
+        {
+          role: 'assistant',
+          content: '旧的',
+          timestamp: 9500,
+          segments: [
+            { type: 'reasoning_text', content: '旧' },
+            { type: 'reasoning_text', content: '数据' },
+            { type: 'text', content: '旧的' },
+          ],
+        },
+      ],
+      context(),
+      new Map(),
+    );
+    expect(
+      items
+        .flatMap(item => (item.kind === 'reasoning' ? [SessionItemSchema.parse(item)] : []))
+        .map(item => {
+          const { itemId: _id, ...rest } = item;
+          return rest;
+        }),
+    ).toEqual([
+      { kind: 'reasoning', at: 1000, text: '先想', durationMs: 800, tokens: 42 },
+      { kind: 'reasoning', at: 3000, text: '再想', durationMs: 300 },
+      { kind: 'reasoning', at: 9500, text: '旧数据' },
+    ]);
+  });
+
+  it('思考段的时刻与 token 按类型取：存档里是 null（存储把 undefined 存成 null）或不是有限数的当没有，条目照样过协议的校验', () => {
+    const reply = (timestamp: number, thought: Record<string, unknown>): Message => ({
+      role: 'assistant',
+      content: '好了',
+      timestamp,
+      segments: [{ type: 'reasoning_text', ...thought } as never, { type: 'text', content: '好了' }],
+    });
+    const items = mergeArchive(
+      [
+        { role: 'user', content: '在吗', timestamp: 1 },
+        reply(2, { content: '甲', startTime: null, endTime: null, tokens: null }),
+        { role: 'user', content: '再问', timestamp: 3 },
+        reply(4, { content: '乙', startTime: 1000, endTime: '1800', tokens: '5' }),
+        { role: 'user', content: '又问', timestamp: 5 },
+        reply(6, { content: '丙', startTime: '1000', endTime: 1800 }),
+      ],
+      context(),
+      new Map(),
+    );
+    expect(
+      items
+        .flatMap(item => (item.kind === 'reasoning' ? [SessionItemSchema.parse(item)] : []))
+        .map(item => {
+          const { itemId: _id, ...rest } = item;
+          return rest;
+        }),
+    ).toEqual([
+      { kind: 'reasoning', at: 2, text: '甲' },
+      { kind: 'reasoning', at: 1000, text: '乙' },
+      { kind: 'reasoning', at: 6, text: '丙' },
+    ]);
+  });
+
   it('系统消息只留压缩分隔线，平台事件按通知显示，孤立的工具结果跳过', () => {
     const entries = merged([
       { role: 'system', content: '对话已压缩', kind: 'event-marker', timestamp: 1 },

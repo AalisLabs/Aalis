@@ -28,10 +28,12 @@ interface ChatResponse {
   content: string | null;
   toolCalls?: ToolCall[];
   reasoningContent?: string | null;
-  usage?: { promptTokens; completionTokens; totalTokens; cachedPromptTokens? };
+  usage?: { promptTokens; completionTokens; totalTokens; cachedPromptTokens?; reasoningTokens? };
   finishReason?: 'stop' | 'length' | 'tool_calls' | 'content_filter' | 'other';
 }
 // ChatStreamChunk 在 done 那一段带同名的 finishReason
+// cachedPromptTokens 是 promptTokens 里前缀缓存命中的部分，reasoningTokens 是 completionTokens 里思考用的部分；
+// 服务商不报时都没有，与 0 不同
 
 export function finishReasonOf(raw: unknown): ChatResponse['finishReason'];
 ```

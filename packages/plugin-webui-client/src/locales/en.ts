@@ -503,7 +503,9 @@ export default defineLocale<Source>()({
   tokensInCached: 'Input {count} ({cached} cached)',
   tokensOut: 'Output {count}',
   writing: 'Writing',
-  reasoningStreaming: 'Thinking…',
+  reasoningStreaming: 'Thinking for {duration}',
+  reasoningDone: 'Thought for {duration}',
+  reasoningDoneTokens: 'Thought for {duration} · {tokens} tokens',
   reasoning: 'Thinking',
   forwardedChat:
     'Forwarded chat: {count, plural, one {# message} other {# messages}}; participants: {names, list}{more, plural, =0 {} one { and # other} other { and # others}}',

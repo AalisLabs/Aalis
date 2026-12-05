@@ -556,8 +556,22 @@ function mergeGroup(
         ...(taskId === undefined ? {} : { taskId }),
       });
     } else if (segment.type === 'reasoning_text') {
-      if (last?.kind === 'reasoning') last.text += segment.content;
-      else items.push({ kind: 'reasoning', itemId: id(), turnId, at: lastAt, text: segment.content });
+      // 记了时刻的思考段各是一条，同实时推送（每次模型调用推的思考各是一条）；没记的旧数据接在前一段思考后面。时刻与 token
+      // 按类型取，不是有限数的当没有
+      const start = finite(segment.startTime);
+      const end = finite(segment.endTime);
+      const tokens = finite(segment.tokens);
+      if (last?.kind === 'reasoning' && start === undefined) last.text += segment.content;
+      else
+        items.push({
+          kind: 'reasoning',
+          itemId: id(),
+          turnId,
+          at: start ?? lastAt,
+          text: segment.content,
+          ...(start !== undefined && end !== undefined ? { durationMs: end - start } : {}),
+          ...(tokens === undefined ? {} : { tokens }),
+        });
     } else {
       items.push({ kind: 'agent-message', itemId: id(), turnId, at: lastAt, text: segment.content, attachments: [] });
     }

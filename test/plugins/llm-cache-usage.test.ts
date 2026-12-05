@@ -12,6 +12,7 @@ import { registerNetwork } from '../fixtures/network.js';
 // DeepSeek 与 OpenAI 的前缀缓存都是自动生效（无需请求侧声明），命中部分按
 // 折扣价计费。适配器若不把它映射进 ChatResponse.usage，缓存收益在系统内就
 // 完全不可观测——针对缓存的优化也无从验收。这里用桩 fetch 驱动真实 chat()。
+// 输出里思考用的 token（completion_tokens_details.reasoning_tokens）同样映射进 usage，界面据此写这一步思考用了多少。
 // ════════════════════════════════════════════════════════════
 
 const realFetch = globalThis.fetch;
@@ -153,5 +154,61 @@ describe('前缀缓存命中量上报', () => {
     });
     expect(res.usage?.cachedPromptTokens).toBe(0);
     expect(res.usage?.cachedPromptTokens).not.toBeUndefined();
+  });
+});
+
+describe('思考用的 token 上报', () => {
+  const usage = (details?: Record<string, unknown>) => ({
+    prompt_tokens: 100,
+    completion_tokens: 60,
+    total_tokens: 160,
+    ...(details ? { completion_tokens_details: details } : {}),
+  });
+
+  /** 流式：一帧正文，usage 挂在 choices 为空的收尾帧上；交回各帧报的 usage 里最后一次的 reasoningTokens */
+  async function streamed(plugin: PluginDefinition, modelId: string, reported: Record<string, unknown>) {
+    const frames = [
+      'data: {"choices":[{"delta":{"content":"好"}}]}',
+      `data: ${JSON.stringify({ choices: [], usage: reported })}`,
+      'data: [DONE]',
+    ].join('\n\n');
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (String(input).includes('/models')) {
+        return new Response(JSON.stringify({ data: [{ id: modelId }] }), { status: 200 });
+      }
+      return new Response(frames, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    }) as typeof fetch;
+    const app = new App({ logLevel: 'error' });
+    provideEvents(app);
+    await registerNetwork(app);
+    await app.plugins.register(plugin, { apiKey: 'test-key' });
+    const model = app.bind({ services }).services.use.get(llm);
+    if (!model?.chatStream) throw new Error('chatStream 不可用');
+    let reasoningTokens: number | undefined;
+    for await (const chunk of model.chatStream({ messages: [{ role: 'user', content: '在吗' }] })) {
+      if (chunk.usage) reasoningTokens = chunk.usage.reasoningTokens;
+    }
+    await app.stop();
+    return reasoningTokens;
+  }
+
+  it.each([
+    ['DeepSeek', deepseekPlugin, 'deepseek-reasoner'],
+    ['OpenAI', openaiPlugin, 'o3-mini'],
+  ] as const)('%s：completion_tokens_details.reasoning_tokens 带进 usage.reasoningTokens，非流式与流式一样', async (_, plugin, modelId) => {
+    const res = await chatWith(plugin, modelId, usage({ reasoning_tokens: 42 }));
+    expect(res.usage?.reasoningTokens).toBe(42);
+    expect(await streamed(plugin, modelId, usage({ reasoning_tokens: 42 }))).toBe(42);
+  });
+
+  it.each([
+    ['DeepSeek', deepseekPlugin, 'deepseek-chat'],
+    ['OpenAI', openaiPlugin, 'gpt-4o'],
+  ] as const)('%s：没报思考 token 时为 undefined（整段 details 没有，或 details 里没有这一项）', async (_, plugin, modelId) => {
+    expect((await chatWith(plugin, modelId, usage())).usage?.reasoningTokens).toBeUndefined();
+    expect((await chatWith(plugin, modelId, usage({ accepted_prediction_tokens: 0 }))).usage?.reasoningTokens).toBe(
+      undefined,
+    );
+    expect(await streamed(plugin, modelId, usage())).toBeUndefined();
   });
 });

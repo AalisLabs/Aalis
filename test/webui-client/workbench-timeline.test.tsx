@@ -21,6 +21,7 @@ import {
   summary,
 } from './harness.js';
 import {
+  AT,
   agentMessage,
   notice,
   push,
@@ -145,6 +146,27 @@ describe('时间线', () => {
     expect(line.textContent).toContain('运行中');
     fireEvent.click(line);
     expect(log.getByText(/a\.txt\s+b\.txt/)).toBeTruthy();
+  });
+
+  it('思考：在想时写「正在思考」与从开始想起走着的用时（每秒一跳，开始的时刻比此刻晚时写 0 秒）；想完写「思考了」与用时，服务商报了思考用的 token 的另写 token；没记用时的（旧的历史）只写「思考」', async () => {
+    // 假时钟另随真实时间走：拨到要比的时刻之后马上画
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot([reasoning('r0', '旧的想法')]) });
+    const log = within(await timeline());
+    const labels = () => log.getAllByRole('button', { name: /思考/ }).map(button => button.textContent);
+    vi.setSystemTime(AT + 3_000);
+    act(() => push('started', reasoning('r1', '想一想')));
+    expect(labels()).toEqual(['思考', '正在思考 3.0 秒']);
+    vi.setSystemTime(AT + 4_000);
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(labels()).toEqual(['思考', '正在思考 5.0 秒']);
+    act(() => push('completed', reasoning('r1', '想一想', { durationMs: 2_500 })));
+    expect(labels()).toEqual(['思考', '思考了 2.5 秒']);
+    act(() => push('completed', reasoning('r1', '想一想', { durationMs: 75_000, tokens: 1_234 })));
+    expect(labels()).toEqual(['思考', '思考了 1 分 15 秒 · 1.2k token']);
+    // 服务端的时钟比这里快：开始的时刻在此刻之后，用时写 0 秒，不写负数
+    act(() => push('started', reasoning('r2', '再想', { at: AT + 60_000 })));
+    expect(labels()).toEqual(['思考', '思考了 1 分 15 秒 · 1.2k token', '正在思考 0.0 秒']);
   });
 
   it('命令太长的工具卡行：保留首尾，中间写明省略了多少字', async () => {

@@ -601,7 +601,8 @@ const itemBase = {
  *   模型交出的是整串信封，流式时照原样推，回复发出时换成平台收到的正文，历史里取 agent 记下的可见正文（schema-message 的
  *   VisibleContent）；房间里没发出去的（工具调用之前说的、重试丢掉的、没回复就收尾的一轮里说的、
  *   平台没收下的）带 undelivered。没回复就收尾的一轮说的话不落库，只在实时推送里，历史里没有这几条；其余几种历史里同样标出；
- * - reasoning：思考文字；
+ * - reasoning：思考文字。想完（流式收尾）时带 durationMs：第一个到最后一个思考增量到的间隔；这次模型调用里思考用的 token 服务商报了
+ *   的另带 tokens，调用结束才知道，记在这次调用最后一段思考上，那时已想完的再推一次。历史里同样还原，存档没记的（旧数据）没有；
  * - tool-call：工具名、参数、状态、流式输出（exec 等）、结果摘要、耗时；display 是按工具声明解析好的展示，没声明的没有，
  *   界面逐字列出参数；sentToRoom 标出房间里经平台工具发出、平台收下的消息；batch 是它所在的一批，模型同一次回复里发出的调用
  *   相同、别的不同（不透明的标识，界面只比相不相同），还在生成参数的、生成了却没有执行的、存档里没记调用 id 的没有；lookup
@@ -689,7 +690,13 @@ export const SessionItemSchema = z.discriminatedUnion('kind', [
       .optional(),
     undelivered: z.object({ reason: TextSchema }).optional(),
   }),
-  z.object({ kind: z.literal('reasoning'), ...itemBase, text: z.string() }),
+  z.object({
+    kind: z.literal('reasoning'),
+    ...itemBase,
+    text: z.string(),
+    durationMs: z.number().optional(),
+    tokens: z.number().optional(),
+  }),
   z.object({
     kind: z.literal('tool-call'),
     ...itemBase,

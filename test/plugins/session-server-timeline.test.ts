@@ -317,6 +317,8 @@ async function setup({
       ask: () => inside(() => archive.archiveIncoming(message, { turnId, entry: 'opened' })),
       text: (contentDelta: string) => stream({ contentDelta }),
       think: (reasoningDelta: string) => stream({ reasoningDelta }),
+      /** 别的流式片段，如这次调用思考用的 token */
+      stream,
       streamDone: (toolLimitReached = false) => stream({ done: true, toolLimitReached }),
       /** 模型正在生成第 index 个工具调用的参数，已生成 chars 个字 */
       generating: (callId: string, name: string, index = 0, chars = 0) =>
@@ -435,7 +437,7 @@ describe('订阅与快照', () => {
       expect.objectContaining({ kind: 'user-message', text: '第一问' }),
       { kind: 'agent-message', text: '第一答', attachments: [] },
       expect.objectContaining({ kind: 'user-message', text: '第二问', entry: 'opened' }),
-      { kind: 'reasoning', text: '想一想' },
+      { kind: 'reasoning', text: '想一想', durationMs: 0 },
       { kind: 'agent-message', text: '我来查', attachments: [] },
       {
         kind: 'tool-call',
@@ -468,7 +470,7 @@ describe('订阅与快照', () => {
     expect(new Set(items.map(i => i.itemId)).size, 'itemId 不重复').toBe(items.length);
     expect(items.slice(2).map(shape)).toEqual([
       expect.objectContaining({ kind: 'user-message', text: '第二问' }),
-      { kind: 'reasoning', text: '想一想' },
+      { kind: 'reasoning', text: '想一想', durationMs: 0 },
       { kind: 'agent-message', text: '我来查', attachments: [] },
       {
         kind: 'tool-call',
@@ -792,6 +794,51 @@ describe('条目', () => {
       { kind: 'turn', outcome: 'silent' },
       { kind: 'turn', source: 'scheduler', outcome: 'silent' },
     ]);
+  });
+
+  it('思考：想完时带用时（第一段到最后一段思考文字到的间隔）；这次调用思考用的 token 之后才到，记在最近的一段思考上，想完了的再推一次、还在想的随想完推出', async () => {
+    const clock = { now: 1000 };
+    vi.spyOn(Date, 'now').mockImplementation(() => clock.now);
+    const { server, sm, openTurn } = await setup();
+    const s = await sm.createSession({ name: 'S' });
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(s.id);
+    const thoughts = () =>
+      c.timeline(s.id, sub).flatMap(i => (i.kind === 'reasoning' ? [[i.text, i.durationMs, i.tokens]] : []));
+    const pushed = () =>
+      c
+        .notifications('item/completed')
+        .flatMap(({ item }) => (item.kind === 'reasoning' ? [[item.text, item.durationMs, item.tokens]] : []));
+
+    const t = openTurn(s.id);
+    await t.ask();
+    await t.think('先查');
+    clock.now = 1800;
+    await t.think('一下');
+    expect(thoughts(), '还在想：没有用时').toEqual([['先查一下', undefined, undefined]]);
+    clock.now = 2500;
+    await t.text('查到了');
+    expect(thoughts(), '用时到最后一段思考，不到正文开始').toEqual([['先查一下', 800, undefined]]);
+    await t.stream({ reasoningTokens: 42 });
+    expect(pushed()).toEqual([
+      ['先查一下', 800, undefined],
+      ['先查一下', 800, 42],
+    ]);
+
+    clock.now = 3000;
+    await t.think('再想想');
+    clock.now = 3300;
+    await t.think('就这样');
+    await t.stream({ reasoningTokens: 7 });
+    expect(pushed(), '还在想的不另推').toHaveLength(2);
+    clock.now = 4000;
+    await t.replyCheck();
+    expect(thoughts()).toEqual([
+      ['先查一下', 800, 42],
+      ['再想想就这样', 300, 7],
+    ]);
+    await t.finish('silent');
   });
 
   it('她的回复带结构化输出的信封：流式时是原样，回复发出时换成发往平台的正文；刷新后的快照与历史里是存档记的可见正文', async () => {

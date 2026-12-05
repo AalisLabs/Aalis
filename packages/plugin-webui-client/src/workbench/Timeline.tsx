@@ -2,7 +2,7 @@ import { sanitizeForCard } from '@aalis/api-approval';
 import { BACKGROUND_TASK_NOTICE, type BackgroundTaskNoticeFacts } from '@aalis/api-tools';
 import { Info, LoaderCircle, RotateCcw } from 'lucide-react';
 import { Fragment, useMemo, useState } from 'react';
-import { ENDING_TONES, endingText } from '../background/Background';
+import { ENDING_TONES, endingText, useNow } from '../background/Background';
 import { useBackground } from '../background/tasks';
 import { Button } from '../components/Button';
 import { Disclosure } from '../components/Disclosure';
@@ -10,7 +10,7 @@ import { Menu } from '../components/Menu';
 import { StatusText } from '../components/StatusText';
 import { useToast } from '../components/Toast';
 import { type Approval, appDisplayName, useFeatures, useSessionClient } from '../connection';
-import { clockTime, compactNumber, speakerName } from '../format';
+import { clockTime, compactNumber, duration, speakerName } from '../format';
 import { text, tr } from '../language';
 import { Markdown } from '../markdown/Markdown';
 import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
@@ -521,11 +521,21 @@ interface ReasoningProps {
   onToggle(): void;
 }
 
+/** 思考：在想时写从开始想起走着的用时，想完写用了多久，服务商报了思考用的 token 的另写 token；没记用时的（旧的历史）只写「思考」 */
 function Reasoning({ item, streaming, open, onToggle }: ReasoningProps) {
+  const now = useNow(streaming);
+  const { durationMs, tokens } = item;
+  const label = streaming
+    ? tr('reasoningStreaming', { duration: duration(Math.max(0, now - item.at)) })
+    : durationMs === undefined
+      ? tr('reasoning')
+      : tokens === undefined
+        ? tr('reasoningDone', { duration: duration(durationMs) })
+        : tr('reasoningDoneTokens', { duration: duration(durationMs), tokens: compactNumber(tokens) });
   return (
     <div className="reasoning">
       <Disclosure expanded={open} onToggle={onToggle}>
-        {streaming ? tr('reasoningStreaming') : tr('reasoning')}
+        {label}
       </Disclosure>
       {open && (
         <div className="reasoning-text">

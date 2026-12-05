@@ -195,6 +195,8 @@ interface OutgoingMessage {
 
 模型生成工具调用的参数时，片段带 `toolCallProgress { index, name, charsAccumulated, callId }`：`index` 是这次模型回复里的第几个调用，`charsAccumulated` 是已生成的参数字数，`callId` 是 agent 给这次调用配的 id，与之后执行它的 `tool:execute` 的 `callId` 相同，同一个调用的几次进度 `callId` 不变。会话服务据此在参数生成期间就给出工具卡。
 
+服务商报了一次模型调用里思考用的 token、这次调用推过思考时，agent 在这次调用的增量都推完之后另推一片 `reasoningTokens`，算在这次调用推的最后一段思考上。存档的时间线（`Message.segments`）里思考段（`reasoning_text`）同样记着它（`tokens`），另记这一段第一个与最后一个增量到的时刻（`startTime`、`endTime`）；会话服务据此给思考条目带上用时与 token。
+
 ## 工具函数（runtime exports）
 
 ```ts

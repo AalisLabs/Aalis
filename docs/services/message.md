@@ -32,7 +32,7 @@
 | --- | --- | --- | --- |
 | `IncomingMessage` | interface | `index.ts` | 从适配器流入的原始消息：会话上下文 + `attachments` + `triggerType` + `people`（代谁执行）等 |
 | `OutgoingMessage` | interface | `index.ts` | 发往平台的回复：`content`/`attachments`/`source`/`modelInfo` |
-| `StreamChunkMessage` | interface | `index.ts` | 流式片段（经 `'outbound:stream'` 事件发往前端）：`turnId`（所在回合）/`contentDelta`/`reasoningDelta`/`toolCallProgress`/`done`/`toolLimitReached` |
+| `StreamChunkMessage` | interface | `index.ts` | 流式片段（经 `'outbound:stream'` 事件发往前端）：`turnId`（所在回合）/`contentDelta`/`reasoningDelta`/`toolCallProgress`/`reasoningTokens`（这次模型调用里思考用的 token）/`done`/`toolLimitReached` |
 | `MessageAttachment` | interface | `index.ts` | v2 多模态附件统一载体：`kind`/`data`/`mimeType`/`description`/`ref` 等 |
 
 ### LLM 出口工具（值导出）— `src/index.ts`

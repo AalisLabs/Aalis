@@ -79,7 +79,7 @@ function subscribeClock(listener: () => void): () => void {
 const stayStill = () => () => {};
 
 /** 此刻；ticking 为假时不跟着时钟重画 */
-const useNow = (ticking = true) => useSyncExternalStore(ticking ? subscribeClock : stayStill, () => clock.now);
+export const useNow = (ticking = true) => useSyncExternalStore(ticking ? subscribeClock : stayStill, () => clock.now);
 
 /** 从 since 走到此刻的耗时 */
 function Elapsed({ since }: { since: number }) {

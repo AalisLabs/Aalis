@@ -222,7 +222,7 @@ describe('agent 定稿：空流重试与可见正文落库（outputFormat 人设
     expect(archived).toHaveLength(1);
     expect(archived[0].reasoningContent).toBe('想一想');
     expect(archived[0].segments).toEqual([
-      { type: 'reasoning_text', content: '想一想' },
+      { type: 'reasoning_text', content: '想一想', startTime: expect.any(Number), endTime: expect.any(Number) },
       { type: 'text', content: '普通回复' },
     ]);
     expect(archived[0].metadata?.modelInfo).toStrictEqual(modelInfo);

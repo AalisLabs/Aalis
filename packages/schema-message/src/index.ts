@@ -47,7 +47,8 @@ export interface ToolCall {
 /**
  * 内容时间线分段（按到达顺序记录助手输出的真实结构）。
  * - text：正常对话文本
- * - reasoning_text：思考/推理文本（部分模型如 DeepSeek-R1、Ollama thinking 会产出）
+ * - reasoning_text：思考/推理文本（部分模型如 DeepSeek-R1、Ollama thinking 会产出）；startTime/endTime 是这一段第一个与最后一个
+ *   增量到的时刻（用于显示想了多久），tokens 是这次模型调用里思考用的 token（服务商报了才有，记在这次调用的最后一段思考上）
  * - tool_call：工具调用片段（startTime/endTime 用于时长展示；callId 同这次调用的 ToolCallContext.callId，
  *   历史里的工具卡据它与实时推送对上，参数没解析成、没有执行的调用没有）
  *
@@ -56,7 +57,7 @@ export interface ToolCall {
  */
 export type ContentSegment =
   | { type: 'text'; content: string }
-  | { type: 'reasoning_text'; content: string }
+  | { type: 'reasoning_text'; content: string; startTime?: number; endTime?: number; tokens?: number }
   | {
       type: 'tool_call';
       name: string;
@@ -590,6 +591,11 @@ export interface StreamChunkMessage {
     charsAccumulated: number;
     callId: string;
   };
+  /**
+   * 这次模型调用里思考用的 token：服务商报了、这次调用推过思考时，在这次调用的增量都推完之后单独推一次，算在这次调用推的最后一段
+   * 思考上
+   */
+  reasoningTokens?: number;
   done?: boolean;
   /** 当工具调用次数达到上限时为 true，前端可据此提示用户继续 */
   toolLimitReached?: boolean;

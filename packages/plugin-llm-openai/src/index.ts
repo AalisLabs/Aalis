@@ -274,6 +274,8 @@ interface APIChatResponse {
      * 命中部分按折扣价计费，故上报以便评估缓存收益。兼容代理端点不返回该字段的情形。
      */
     prompt_tokens_details?: { cached_tokens?: number };
+    /** 输出里思考用的 token 数（思考模型才报） */
+    completion_tokens_details?: { reasoning_tokens?: number };
   };
 }
 
@@ -483,6 +485,7 @@ class OpenAIClient {
         completionTokens: data.usage.completion_tokens,
         totalTokens: data.usage.prompt_tokens + data.usage.completion_tokens,
         cachedPromptTokens: data.usage.prompt_tokens_details?.cached_tokens,
+        reasoningTokens: data.usage.completion_tokens_details?.reasoning_tokens,
       };
     }
 
@@ -627,6 +630,7 @@ class OpenAIClient {
                 completionTokens: data.usage.completion_tokens,
                 totalTokens: data.usage.prompt_tokens + data.usage.completion_tokens,
                 cachedPromptTokens: data.usage.prompt_tokens_details?.cached_tokens,
+                reasoningTokens: data.usage.completion_tokens_details?.reasoning_tokens,
               };
             }
 

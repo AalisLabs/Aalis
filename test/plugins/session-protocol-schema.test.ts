@@ -580,6 +580,7 @@ const items: SessionItem[] = [
     undelivered: { reason: '静默' },
   },
   { kind: 'reasoning', itemId: 'r1', turnId: 't1', at: 3, text: '先读文件' },
+  { kind: 'reasoning', itemId: 'r2', turnId: 't1', at: 3, text: '再想想', durationMs: 2500, tokens: 120 },
   {
     kind: 'tool-call',
     itemId: 'c1',
@@ -715,6 +716,8 @@ const invalidItems: unknown[] = [
   { kind: 'user-message', itemId: 'u1', at: 1, text: 'x', attachments: [] },
   { kind: 'agent-message', itemId: 'a1', at: 2, text: 'x', attachments: [{ kind: 'pdf', src: 'h' }] },
   { kind: 'reasoning', itemId: 'r1', at: 3 },
+  { kind: 'reasoning', itemId: 'r2', at: 3, text: '想', durationMs: '2500' },
+  { kind: 'reasoning', itemId: 'r3', at: 3, text: '想', tokens: '120' },
   { kind: 'tool-call', itemId: 'c1', at: 4, name: 'exec', args: {}, status: 'pending' },
   {
     kind: 'tool-call',

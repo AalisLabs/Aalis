@@ -1476,6 +1476,18 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/plugin-webui-client：触屏上外观页列表行尾的控件之间隔 0.5rem（原先 0.25rem）。开关的点按范围左右各伸出轨道 0.375rem，原先「会话面板标签」一节里「下移」与「显示」开关的点按范围重叠 2 像素。
 
+### 时间线上的思考写明想了多久、用了多少 token
+
+思考在时间线上只写「思考」，看不出在想还是想完了、想了多久。
+
+- @aalis/api-llm：`ChatResponse.usage` 与 `ChatStreamChunk.usage` 加可选的 `reasoningTokens`：`completionTokens` 里思考用的部分，服务商不报时没有。
+- @aalis/plugin-llm-deepseek、@aalis/plugin-llm-openai：用量取应答的 `completion_tokens_details.reasoning_tokens` 填 `reasoningTokens`，流式与非流式都是。Ollama 的接口不报这一项，不变。
+- @aalis/schema-message：时间线的思考段（`reasoning_text`）加可选的 `startTime`、`endTime`（这一段第一个与最后一个增量到的时刻）与 `tokens`（这次模型调用里思考用的 token）；`StreamChunkMessage` 加可选的 `reasoningTokens`。
+- @aalis/plugin-agent：时间线的思考段记下第一个与最后一个增量到的时刻；服务商报了思考用的 token、这次调用推过思考时，记在这次调用的最后一段思考上，并在这次调用的增量推完之后另推一片 `reasoningTokens`。报的不是非负有限数的当没报。
+- @aalis/api-session-protocol：`reasoning` 条目加可选的 `durationMs`（第一个到最后一个思考增量到的间隔）与 `tokens`。
+- @aalis/plugin-session-server：思考收尾时带上用时；片段带的 `reasoningTokens` 记在最近的一段思考上，它已收尾的再推一次。历史里时间线记了时刻的思考段各是一条、带用时与 token，没记的旧数据照旧接在前一段思考后面。
+- @aalis/plugin-webui-client：思考的标题在想时写「正在思考 N 秒」、每秒走一次，想完写「思考了 N 秒」，有 token 的带上 token 数；没记用时的写「思考」。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

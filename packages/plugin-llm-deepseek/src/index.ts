@@ -273,6 +273,8 @@ interface APIChatResponse {
      */
     prompt_cache_hit_tokens?: number;
     prompt_cache_miss_tokens?: number;
+    /** 输出里思考用的 token 数（思考模型才报） */
+    completion_tokens_details?: { reasoning_tokens?: number };
   };
 }
 
@@ -545,6 +547,7 @@ class DeepSeekClient {
         completionTokens: data.usage.completion_tokens,
         totalTokens: data.usage.prompt_tokens + data.usage.completion_tokens,
         cachedPromptTokens: data.usage.prompt_cache_hit_tokens,
+        reasoningTokens: data.usage.completion_tokens_details?.reasoning_tokens,
       };
     }
 
@@ -692,6 +695,7 @@ class DeepSeekClient {
                 completionTokens: data.usage.completion_tokens,
                 totalTokens: data.usage.prompt_tokens + data.usage.completion_tokens,
                 cachedPromptTokens: data.usage.prompt_cache_hit_tokens,
+                reasoningTokens: data.usage.completion_tokens_details?.reasoning_tokens,
               };
             }
 
