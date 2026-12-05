@@ -462,7 +462,7 @@ describe('agent:llm:before 中间件接线', () => {
     expect(data.messages[2].images).toEqual([]);
   });
 
-  it('交不出的图：这条消息（user 与 tool 一样）的正文后面另起一行写明几张、为什么，记一条 error；交得出的照交', async () => {
+  it('交不出的图：这条消息（user 与 tool 一样）的正文后面另起一行写明几张、为什么，不用她自己找原文件或转码，记一条 error；交得出的照交', async () => {
     const { app, host } = await bootMedia('main');
     mocks.materializeBytes.mockResolvedValue(null);
     const bmp = dataUrl('image/bmp', bytes('BM', le32(0), le32(0), le32(54), le32(40)));
@@ -485,7 +485,9 @@ describe('agent:llm:before 中间件接线', () => {
     expect(data.messages[1].images).toEqual([]);
     expect(data.messages[1].content).toMatch(/^\{"ok":true\}\n\[1 张图交不出：格式是 BMP/);
     // 只有图、没写字的：正文就是这一行
-    expect(data.messages[2].content).toBe('[1 张图交不出：格式是 BMP，主模型只收 PNG、JPEG、WebP 与 GIF]');
+    expect(data.messages[2].content).toBe(
+      '[1 张图交不出：格式是 BMP，主模型只收 PNG、JPEG、WebP 与 GIF。不用自己去找原文件或转码，照实告诉用户就行]',
+    );
     expect(errors).toEqual([
       expect.stringContaining('session=s'),
       expect.stringContaining(bmp.slice(0, 40)),

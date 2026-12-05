@@ -102,7 +102,8 @@ export default defineLocale<Source>()({
   unviewableNote: '[{count, plural, one {# image} other {# images}} attached, cannot be seen: {reason}]',
   deliveredNote:
     '[{count, plural, one {# image} other {# images}} delivered with this message; no need to call analyze_image to view again]',
-  undeliverableNote: '[{count, plural, one {# image} other {# images}} could not be delivered: {reasons}]',
+  undeliverableNote:
+    '[{count, plural, one {# image} other {# images}} could not be delivered: {reasons}. No need to look for the original file or convert it yourself; just tell the user as it is]',
   unrecognizedBecause: 'Could not fetch or recognize ({reason}); content unknown',
   snapshotUnreadable:
     '{count, plural, one {# entry was} other {# entries were}} deleted from memory, but this run could not read the description snapshot, so the snapshot on disk was not rewritten and {count, plural, one {it} other {they}} will come back after a restart',
