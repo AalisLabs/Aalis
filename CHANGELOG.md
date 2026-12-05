@@ -1400,6 +1400,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/plugin-office：`doc_save`、`excel_save`、`ppt_save`、`pdf_save` 加可选参数 `filename`：给了存到它（写法同新建文档时的文件名，同样按写交触及的判定），不给存到新建文档时给的位置。原先只能存到新建时给的位置：那里没批时文档虽然留着，换不了位置，只能重建。
 
+### Ollama 回复上限的缺省降到 2048
+
+- @aalis/plugin-llm-ollama：配置 `maxTokens`（单次回复最大生成 token 数，num_predict）的缺省由 4096 改为 2048，`contextLength` 的缺省仍是 8192。回复与系统提示、工具、历史共用上下文窗口，原先缺省的回复上限占去一半窗口，留给其余部分的约 3584 token。配置里写了 `maxTokens` 的不受影响。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

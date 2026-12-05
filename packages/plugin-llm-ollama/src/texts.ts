@@ -35,7 +35,8 @@ const SOURCE = {
   temperatureLabel: '温度',
   temperatureDescription: '0-2，越高越随机',
   maxTokensLabel: '最大 Token',
-  maxTokensDescription: '单次回复最大生成 token 数（num_predict），须为正整数，否则实例转为出错',
+  maxTokensDescription:
+    '单次回复最大生成 token 数（num_predict），须为正整数，否则实例转为出错。与系统提示、工具、历史共用上下文窗口，占得越多，留给它们的越少',
   contextLengthLabel: '上下文长度',
   contextLengthDescription: '模型上下文窗口大小（num_ctx）',
   keepAliveLabel: '模型保活时间',

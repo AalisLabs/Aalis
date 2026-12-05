@@ -144,7 +144,8 @@ const configSchema = defineConfig({
   maxTokens: {
     type: 'number',
     label: t('maxTokensLabel'),
-    default: 4096,
+    // 回复与系统提示、工具、历史共用上下文窗口：缺省的 8192 里回复占四分之一
+    default: 2048,
     min: 1,
     integer: true,
     onInvalid: 'error',

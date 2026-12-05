@@ -35,7 +35,7 @@ export default defineLocale<Source>()({
   temperatureDescription: '0-2; higher is more random',
   maxTokensLabel: 'Max tokens',
   maxTokensDescription:
-    'Maximum tokens generated per reply (num_predict); must be a positive integer, otherwise the instance goes into error',
+    'Maximum tokens generated per reply (num_predict); must be a positive integer, otherwise the instance goes into error. It shares the context window with the system prompt, tools and history: the more it takes, the less is left for them',
   contextLengthLabel: 'Context length',
   contextLengthDescription: "Size of the model's context window (num_ctx)",
   keepAliveLabel: 'Model keep-alive',
