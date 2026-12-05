@@ -38,7 +38,7 @@ export default definePlugin({
 | `defaultTimeout` | number | `30000` | 默认超时（ms）：页面导航和操作的默认超时时间。 |
 | `viewportWidth` | number | `1280` | 视口宽度 |
 | `viewportHeight` | number | `720` | 视口高度 |
-| `maxPages` | number | `5` | 最大页面数：同时打开的最大页面数量。超出后关闭最早打开的页面。 |
+| `maxPages` | number | `5` | 最大页面数：同时打开的最大页面数量，不小于 1。到上限时开新页面先关掉最久没访问、没有调用在用的页面；页面都有调用在用时不开新页面（见「页面与登录态的归属」）。 |
 | `executablePath` | string | `''` | Chrome 路径：Chrome 的绝对路径。留空时用 puppeteer 配置里的可执行文件，没配置时用 puppeteer 自带的 Chrome。 |
 | `sandbox` | boolean | `false` | Chromium 沙箱：打开后 Chromium 带沙箱启动，网页即使攻破渲染进程也出不了沙箱。Linux 上以 root 运行或容器里没有可用的沙箱时，打开后浏览器无法启动。 |
 | `maxContentLength` | number | `50000` | 最大内容长度：返回给 Agent 的页面文本最大字符数。 |
@@ -48,7 +48,7 @@ export default definePlugin({
 
 | 工具 | 说明 |
 |---|---|
-| `browser_navigate` | 打开指定 URL（可用 pageId 复用本会话打开的页面、用 waitFor 等待 CSS 选择器），返回 pageId、标题、URL 和截断后的页面文本；为开新页面关掉了最久没访问的页面时带上 `closedPageId`（见下节） |
+| `browser_navigate` | 打开指定 URL（可用 pageId 复用本会话打开的页面、用 waitFor 等待 CSS 选择器），返回 pageId、标题、URL 和截断后的页面文本；为开新页面关掉了别的页面时带上 `closedPageId`；开了新页面之后出错时这一页随之关掉（见下节） |
 | `browser_get_text` | 获取页面文本，可按 CSS 选择器取特定元素 |
 | `browser_click` | 点击页面元素 |
 | `browser_type` | 在输入框中输入文本（默认先清空，可选回车提交） |
@@ -64,7 +64,9 @@ export default definePlugin({
 
 会话删除时（`session:deleted`）关掉它的上下文，连同页面与登录态；删子会话不动根会话的。
 
-会话里在场的人共用这个会话的页面与登录态：群聊等多人会话里，谁都能操作别人在这个会话里打开的页面、带着别人在这个会话里登录的身份访问网站，所以写类操作（`browser_navigate`、`browser_click`、`browser_type`、`browser_close_page`）是 1 级、不确认。`maxPages` 是进程级的上限，超出时关闭全部页面里最久没访问的那个，可能属于别的会话。`browser_navigate` 为开新页面关掉了它时，结果里以 `closedPageId` 写明关掉的那一页（成功、停下与出错时都带），这个 `pageId` 随之失效。
+会话里在场的人共用这个会话的页面与登录态：群聊等多人会话里，谁都能操作别人在这个会话里打开的页面、带着别人在这个会话里登录的身份访问网站，所以写类操作（`browser_navigate`、`browser_click`、`browser_type`、`browser_close_page`）是 1 级、不确认。`maxPages` 是进程级的上限：开新页面时已到上限，先关掉全部页面里没有调用在用的那些当中最久没访问的那个，可能属于别的会话。有调用正在上面做事（还没返回、也没停下）的页面不关，不论是哪个会话的；开着的页面都有调用在用时一页不关，`browser_navigate` 报错「页数已到上限 N，开着的页面都有调用在用、关不了：…」，不开新页面。`browser_navigate` 为开新页面关掉了一页时，结果里以 `closedPageId` 写明关掉的那一页（成功、停下与出错时都带），这个 `pageId` 随之失效。
+
+`browser_navigate` 开了新页面之后出错（导航失败、超时、等不到 `waitFor` 的选择器等）时，结果里没有新页面的 `pageId`：这一页没有别的调用在用就随之关掉、从页面表里摘掉，不占页数。带 `pageId` 复用的页面出错时照旧开着。
 
 ## 联网与 SSRF 防护
 

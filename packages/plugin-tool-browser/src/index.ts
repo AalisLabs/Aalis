@@ -46,7 +46,7 @@ interface PageSlot {
   url: string;
   title: string;
   lastAccess: number;
-  /** 正在这一页上做事、还没停下的调用数，见 usePage */
+  /** 正在这一页上做事、还没停下的调用数，见 usePage；页数到上限时只关它为 0 的页面，见 useOrOpenPage */
   users: number;
 }
 
@@ -74,6 +74,7 @@ const configSchema = defineConfig({
     type: 'number',
     label: t('maxPagesLabel'),
     default: 5,
+    min: 1,
     description: t('maxPagesDescription'),
   },
   executablePath: {
@@ -445,44 +446,49 @@ function runBrowserTools(caps: Caps): void {
     }
   }
 
-  // ── 获取或创建页面 ──
+  // ── 复用或新开页面 ──
 
   /**
-   * 取调用所在的根会话打开的这个页面；没有给、不存在或是别的会话打开的，都为它开一个新页面。页数到上限时先关掉最久没访问的
-   * 那一页，经 closed 交出它的 pageId：之后开页成功、停下还是出错，这一页都已关掉。开页的每一步都理会调用的中止信号，断开时
-   * 不再等；新开的页面交出之后，调用方在它上面做事时（见 usePage）理会
+   * 在调用所在的根会话打开的这个页面上做事（见 usePage）；没有给、不存在或是别的会话打开的，开一个新页面在上面做。取到页面
+   * （复用的，或新开、登记进页面表的）与 usePage 记上在用在同一拍里，中间不等待：别的调用为开新页面腾位置时，不会把它当成没有
+   * 调用在用。页数到上限时先关掉没有调用在用的页面里最久没访问的那一页，经 closed 交出它的 pageId：之后开页成功、停下还是出错，
+   * 这一页都已关掉；开着的页面都有调用在用时一页不关，报错。开页的每一步都理会调用的中止信号，断开时不再等。新开的页面的 pageId
+   * 只随 work 的结果交出：出错时没有交出，这一页没有别的调用在用就关掉，不留在页面表里占着页数（停下的已在 usePage 里关过）
    */
-  async function getOrCreatePage(
+  async function useOrOpenPage<T>(
     id: string | undefined,
     sessionId: string,
     signal: AbortSignal | undefined,
     closed: (oldest: string) => void,
-  ): Promise<{ id: string; slot: PageSlot }> {
+    work: (send: Send, id: string, slot: PageSlot) => Promise<T>,
+  ): Promise<T> {
     const own = ownPage(id, sessionId);
     if (id && own) {
       own.lastAccess = Date.now();
-      return { id, slot: own };
+      return usePage(id, own, signal, send => work(send, id, own));
     }
 
     // 所属的根会话先定下：下面要等关页面、启动浏览器、建上下文与开页面，这期间会话可能被删
     const pending = { owner: ownerOf(sessionId), deleted: false };
     opening.add(pending);
     try {
-      // 超出最大页面数，关闭最早的
       if (pages.size >= config.maxPages) {
         let oldest: string | null = null;
         let oldestTime = Infinity;
         for (const [k, v] of pages) {
-          if (v.lastAccess < oldestTime) {
+          if (v.users === 0 && v.lastAccess < oldestTime) {
             oldest = k;
             oldestTime = v.lastAccess;
           }
         }
-        // 先从表里摘掉；关闭一直不返回时（那个上下文里有截图在做、浏览器卡住）停下即不再等
-        if (oldest) {
-          closed(oldest);
-          await abortable(closePage(oldest), signal);
+        if (!oldest) {
+          throw new Error(
+            `页数已到上限 ${config.maxPages}，开着的页面都有调用在用、关不了：稍后再开新页面，或带 pageId 在本会话已开的页面上导航`,
+          );
         }
+        // 先从表里摘掉；关闭一直不返回时（那个上下文里有截图在做、浏览器卡住）停下即不再等
+        closed(oldest);
+        await abortable(closePage(oldest), signal);
       }
 
       // 共用的启动与上下文只停止等待、不打断：启动归插件的生命周期管，同时在等的别的调用还要用它们
@@ -516,7 +522,10 @@ function runBrowserTools(caps: Caps): void {
       };
       pages.set(newId, slot);
       browserPage.invalidate();
-      return { id: newId, slot };
+      return usePage(newId, slot, signal, send => work(send, newId, slot)).catch((err: unknown) => {
+        if (slot.users === 0) void closePage(newId);
+        throw err;
+      });
     } finally {
       opening.delete(pending);
     }
@@ -552,8 +561,8 @@ function runBrowserTools(caps: Caps): void {
       function: {
         name: 'browser_navigate',
         description:
-          '在浏览器中打开指定 URL。返回页面标题和文本内容摘要。开新页面时页面数已到上限，先关掉最久没访问的页面，' +
-          '结果里的 closedPageId 写明关了哪一页（停下、出错时也写），那个 pageId 随之失效。',
+          '在浏览器中打开指定 URL。返回页面标题和文本内容摘要。开新页面时页面数已到上限，先关掉最久没访问、没有调用在用的页面，' +
+          '结果里的 closedPageId 写明关了哪一页（停下、出错时也写），那个 pageId 随之失效；页面都有调用在用时不开新页面，报错。',
         parameters: {
           type: 'object',
           properties: {
@@ -572,35 +581,35 @@ function runBrowserTools(caps: Caps): void {
         const targetUrl = args.url as string;
         const urlError = validateUrl(targetUrl, config);
         if (urlError) return JSON.stringify({ error: urlError });
-        const { id, slot } = await getOrCreatePage(
+        return await useOrOpenPage(
           args.pageId as string | undefined,
           callCtx.sessionId,
           callCtx.signal,
           oldest => {
             closedPageId = oldest;
           },
-        );
-        return await usePage(id, slot, callCtx.signal, async send => {
-          await send('goto', () =>
-            slot.page.goto(targetUrl, { waitUntil: 'networkidle2', timeout: config.defaultTimeout }),
-          );
-          if (args.waitFor) {
-            await send('waitForSelector', () =>
-              slot.page.waitForSelector(args.waitFor as string, { timeout: config.defaultTimeout }),
+          async (send, id, slot) => {
+            await send('goto', () =>
+              slot.page.goto(targetUrl, { waitUntil: 'networkidle2', timeout: config.defaultTimeout }),
             );
-          }
-          slot.url = slot.page.url();
-          slot.title = (await send('title', () => slot.page.title())).slice(0, 300); // 截断防超长 <title> 夹带注入
-          browserPage.invalidate();
-          const text = await send('evaluate', () => slot.page.evaluate(() => document.body?.innerText ?? ''));
-          return JSON.stringify({
-            pageId: id,
-            closedPageId,
-            title: slot.title,
-            url: slot.url,
-            text: wrapUntrustedContent(truncate(text), `网页 ${slot.url}`),
-          });
-        });
+            if (args.waitFor) {
+              await send('waitForSelector', () =>
+                slot.page.waitForSelector(args.waitFor as string, { timeout: config.defaultTimeout }),
+              );
+            }
+            slot.url = slot.page.url();
+            slot.title = (await send('title', () => slot.page.title())).slice(0, 300); // 截断防超长 <title> 夹带注入
+            browserPage.invalidate();
+            const text = await send('evaluate', () => slot.page.evaluate(() => document.body?.innerText ?? ''));
+            return JSON.stringify({
+              pageId: id,
+              closedPageId,
+              title: slot.title,
+              url: slot.url,
+              text: wrapUntrustedContent(truncate(text), `网页 ${slot.url}`),
+            });
+          },
+        );
       } catch (err) {
         if (err instanceof StoppedOnPage) return JSON.stringify({ ...err.report, closedPageId });
         // 关掉最早的页面之后、还没有步骤发给新页面时停下：已经关了一页，照停下的结果交回，不报成一件都没做

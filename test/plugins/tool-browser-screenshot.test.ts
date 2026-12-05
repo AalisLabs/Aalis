@@ -252,16 +252,16 @@ describe('浏览器页', () => {
     expect((await pages.data<Array<{ id: string }>>('browser', 'pages')).map(row => row.id)).not.toContain(pageId);
   }, 60_000);
 
-  it('导航失败时开出的页面留在表里，开页那一刻已推 invalidate', async () => {
+  it('导航失败时开出的页面关掉：开页与关页各推一次 invalidate，页面表里没有它', async () => {
     const before = pages.invalidations.length;
     const out = JSON.parse(
       (await handlers.browser_navigate({ url: 'http://127.0.0.1:1/' }, toolContext({ sessionId: 's' }))) as string,
     );
     expect(out.error, '用例前提：本机 1 号端口连不上，导航失败').toBeTruthy();
-    expect(pages.invalidations.slice(before)).toEqual([{ instance: '@aalis/plugin-tool-browser', pageKey: 'browser' }]);
+    const pushed = { instance: '@aalis/plugin-tool-browser', pageKey: 'browser' };
+    expect(pages.invalidations.slice(before)).toEqual([pushed, pushed]);
     const rows = await pages.data<Array<{ url: string }>>('browser', 'pages');
-    expect(rows.map(row => row.url)).toContain('about:blank');
-    expect(await pages.act('browser', 'closeAllPages')).toMatchObject({ status: 200 });
+    expect(rows.map(row => row.url)).not.toContain('about:blank');
   }, 60_000);
 
   it('关不存在的页面回错误，不当成功', async () => {

@@ -11,7 +11,8 @@ const SOURCE = {
   viewportWidthLabel: '视口宽度',
   viewportHeightLabel: '视口高度',
   maxPagesLabel: '最大页面数',
-  maxPagesDescription: '同时打开的最大页面数量。超出后关闭最早打开的页面。',
+  maxPagesDescription:
+    '同时打开的最大页面数量，不小于 1。到上限时开新页面先关掉最久没访问、没有调用在用的页面；页面都有调用在用时不开新页面。',
   executablePathLabel: 'Chrome 路径',
   executablePathDescription:
     'Chrome 的绝对路径。留空时用 puppeteer 配置里的可执行文件，没配置时用 puppeteer 自带的 Chrome。',

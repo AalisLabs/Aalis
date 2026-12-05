@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type ToolCallContext, type ToolExecutionResult, tools } from '../../packages/api-tools/src/index.js';
+import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
@@ -24,6 +26,10 @@ import { settledFlag, within } from '../helpers/settling.js';
 //   开页途中停下的页面开好就关掉；
 // - browser_navigate 页数到上限、为开新页面关掉最早的页面时，成功、停下与出错的结果里都以 closedPageId 写明关掉的那一页；
 //   关掉之后、还没有步骤发给新页面时停下的，也照停下的结果交回（steps 为空），不报成一件都没做。
+// - 页数到上限时只关没有调用在用的页面（其中最久没访问的那个）；开着的页面都有调用在用时一页不关，这次开新页面报错。
+//   browser_navigate 取到页面（复用的或新开登记的）与记上在用在同一拍里，同一拍里另一次导航要开新页面时不会把它当成没人在用。
+// - browser_navigate 开了新页面之后出错：pageId 没有交出，这一页没有别的调用在用就关掉、从页面表里摘掉，不占页数；
+//   复用的页面出错时照旧开着。
 // 插件停用时浏览器还在启动：插件把这次激活的信号交给启动器，启动器随之强杀正在启动的浏览器，发起启动的调用报已停用；启动完成
 // （第一个页面开出来）、还没交出时停用的，这一代关掉，发起启动的调用同样报已停用。启动器强杀卡在握手或等第一个页面的浏览器、
 // 以停下的原因失败，由 test/utils/util-chromium-stop.test.ts 用真的 puppeteer 与真进程守；下载途中停用、调用报已停用，由 tool-browser-chrome-download.test.ts 守。
@@ -32,6 +38,7 @@ import { settledFlag, within } from '../helpers/settling.js';
 // puppeteer 换成替身（按 util-chromium 的依赖路径 mock）：发给页面的每一步都记下来；一直不返回的步骤等用例放行，或在页面关掉
 // 时失败（puppeteer 里页面的会话断开时未返回的命令随之失败），截图期间关页面要等同一上下文里的截图做完（同 puppeteer），关不掉
 // 的浏览器在进程被杀之后关闭才落定。网络服务默认直连，只用来给启动参数里的本机代理；defaultTimeout 除截图超时换代那一条外一律为 0，卡住的操作没有别的时限。
+// 浏览器页接在页面插件的测试台上，用例从它的页面表里读还没交给模型的 pageId。
 // ════════════════════════════════════════════════════════════
 
 type Handler = (args: Record<string, unknown>, ctx: ToolCallContext) => Promise<string | ToolExecutionResult>;
@@ -175,6 +182,7 @@ vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/p
 const URL = 'http://example.zz-test/';
 
 const apps: App[] = [];
+const hosts: PageHost[] = [];
 afterEach(async () => {
   vi.useRealTimers();
   Object.assign(fake.ctl, {
@@ -189,6 +197,7 @@ afterEach(async () => {
     handedOver: null,
   });
   for (const app of apps.splice(0)) await app.stop();
+  for (const host of hosts.splice(0)) host.dispose();
   fake.pages.length = 0;
   fake.launch.mockClear();
   fake.kill.mockClear();
@@ -208,6 +217,9 @@ async function start(config: Record<string, unknown> = {}) {
     },
     registerGroup: () => () => {},
   } as never);
+  const pages = pageHost();
+  hosts.push(pages);
+  host.provide.use(webuiServer, pages.service);
   await registerNetwork(app);
   // executablePath 给了在的文件：跳过「Chrome 未安装就自动下载」那一步，启动由替身接走
   await app.plugins.register(browserPlugin, {
@@ -221,7 +233,9 @@ async function start(config: Record<string, unknown> = {}) {
     return JSON.parse(typeof out === 'string' ? out : out.content) as Record<string, unknown>;
   };
   const open = async () => (await call('browser_navigate', { url: URL })).pageId as string;
-  return { app, call, open };
+  /** 浏览器页的页面表里的 pageId */
+  const listed = async () => (await pages.data<Array<{ id: string }>>('browser', 'pages')).map(row => row.id);
+  return { app, call, open, listed };
 }
 
 /** 等第 index 个页面上在途的最新一步是 name */
@@ -578,6 +592,124 @@ describe('browser_navigate 为开新页面关掉的最早页面写进结果', ()
     fake.ctl.opening = failing;
 
     expect(await call('browser_navigate', { url: URL })).toEqual({ error: 'zz-开页失败', closedPageId: pageId });
+  });
+});
+
+/** 页数到上限 max、开着的页面都有调用在用时，开新页面交回的报错 */
+const allBusy = (max: number) =>
+  `页数已到上限 ${max}，开着的页面都有调用在用、关不了：稍后再开新页面，或带 pageId 在本会话已开的页面上导航`;
+
+describe('页数到上限时只关没有调用在用的页面', () => {
+  it('关掉没有调用在用的页面里最久没访问的那一页；更早的那一页有调用在用，不关', async () => {
+    const { call, open } = await start({ maxPages: 2 });
+    const busy = await open();
+    const idle = await open();
+    fake.ctl.hang = true;
+    const reading = call('browser_get_text', { pageId: busy });
+    await inFlight(0, 'evaluate');
+    fake.ctl.hang = false;
+
+    expect(await call('browser_navigate', { url: URL })).toMatchObject({ closedPageId: idle });
+    await release(0, 'evaluate');
+    expect(await reading).toEqual({ text: expect.stringContaining('zz-body') });
+    expect(fake.pages[0].closed).toBe(false);
+  });
+
+  it('开着的页面都有调用在用：一页不关，这次开新页面报错、写明原因', async () => {
+    const { call, open, listed } = await start({ maxPages: 1 });
+    const pageId = await open();
+    fake.ctl.hang = true;
+    const reading = call('browser_get_text', { pageId });
+    await inFlight(0, 'evaluate');
+    fake.ctl.hang = false;
+
+    expect(await call('browser_navigate', { url: URL })).toEqual({ error: allBusy(1) });
+    expect(await listed()).toEqual([pageId]);
+    expect(fake.pages).toHaveLength(1);
+    await release(0, 'evaluate');
+    expect(await reading).toEqual({ text: expect.stringContaining('zz-body') });
+  });
+
+  it('带 pageId 导航取到的页面当即算在用：同一拍里另一次导航要开新页面时不关它', async () => {
+    const { call, open } = await start({ maxPages: 1 });
+    const pageId = await open();
+    const reusing = call('browser_navigate', { url: URL, pageId });
+    const opening = call('browser_navigate', { url: URL });
+
+    expect(await opening).toEqual({ error: allBusy(1) });
+    expect(await reusing).toMatchObject({ pageId, title: 'zz' });
+  });
+
+  it('新开的页面登记时当即算在用：登记的那一拍之后另一次导航要开新页面时不关它', async () => {
+    const { call, open } = await start({ maxPages: 2 });
+    const busy = await open();
+    fake.ctl.hang = true;
+    void call('browser_get_text', { pageId: busy });
+    await inFlight(0, 'evaluate');
+    fake.ctl.hang = false;
+    // 新页面交给插件时排一个微任务：插件在同一拍里登记这一页，微任务在这一拍之后发起另一次导航
+    let other: Promise<Record<string, unknown>> | undefined;
+    fake.ctl.handedOver = () => {
+      fake.ctl.handedOver = null;
+      queueMicrotask(() => {
+        other = call('browser_navigate', { url: URL });
+      });
+    };
+
+    expect(await call('browser_navigate', { url: URL })).toMatchObject({ pageId: expect.stringMatching(/^page_/) });
+    expect(await other).toEqual({ error: allBusy(2) });
+  });
+
+  it('maxPages 小于 1 的按默认值（5）', async () => {
+    const { call, open } = await start({ maxPages: 0 });
+    for (let i = 0; i < 4; i++) await open();
+
+    expect(await call('browser_navigate', { url: URL })).not.toHaveProperty('closedPageId');
+    expect(await call('browser_navigate', { url: URL })).toHaveProperty('closedPageId');
+  });
+});
+
+describe('browser_navigate 开了新页面之后出错', () => {
+  it('pageId 没有交出：这一页关掉、从页面表里摘掉，不占页数', async () => {
+    const { call, listed } = await start({ maxPages: 1 });
+    fake.ctl.hang = true;
+    const failing = call('browser_navigate', { url: URL });
+    await inFlight(0, 'goto');
+    fake.pages[0].hung.pop()?.reject(new Error('zz-导航失败'));
+
+    expect(await failing).toEqual({ error: 'zz-导航失败' });
+    expect(await listed()).toEqual([]);
+    await vi.waitFor(() => expect(fake.pages[0].closed).toBe(true));
+  });
+
+  it('这一页有别的调用在用（从浏览器页取到了 pageId）时不关', async () => {
+    const { call, listed } = await start();
+    fake.ctl.hang = true;
+    const failing = call('browser_navigate', { url: URL });
+    await inFlight(0, 'goto');
+    const [pageId] = await listed();
+    const reading = call('browser_get_text', { pageId });
+    await inFlight(0, 'evaluate');
+    fake.pages[0].hung.shift()?.reject(new Error('zz-导航失败'));
+
+    expect(await failing).toEqual({ error: 'zz-导航失败' });
+    expect(await listed()).toEqual([pageId]);
+    await release(0, 'evaluate');
+    expect(await reading).toEqual({ text: expect.stringContaining('zz-body') });
+    expect(fake.pages[0].closed).toBe(false);
+  });
+
+  it('复用的页面出错时照旧开着', async () => {
+    const { call, open, listed } = await start();
+    const pageId = await open();
+    fake.ctl.hang = true;
+    const failing = call('browser_navigate', { url: URL, pageId });
+    await inFlight(0, 'goto');
+    fake.pages[0].hung.pop()?.reject(new Error('zz-导航失败'));
+
+    expect(await failing).toEqual({ error: 'zz-导航失败' });
+    expect(await listed()).toEqual([pageId]);
+    expect(fake.pages[0].closed).toBe(false);
   });
 });
 

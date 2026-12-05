@@ -10,7 +10,8 @@ export default defineLocale<Source>()({
   viewportWidthLabel: 'Viewport width',
   viewportHeightLabel: 'Viewport height',
   maxPagesLabel: 'Max pages',
-  maxPagesDescription: 'Maximum number of pages open at once. Beyond it, the earliest opened page is closed.',
+  maxPagesDescription:
+    'Maximum number of pages open at once, at least 1. At the limit, opening a new page first closes the least recently used page that no call is using; if every page is in use, no new page is opened.',
   executablePathLabel: 'Chrome path',
   executablePathDescription:
     'Absolute path to Chrome. Left empty, the executable in the puppeteer configuration is used, or the Chrome bundled with puppeteer if none is configured.',
