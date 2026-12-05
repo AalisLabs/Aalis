@@ -32,6 +32,19 @@
   font-size: var(--text-sm);
 }
 
+/* 表格占满主区的页面：表格在自己的框里滚动，表头吸顶 */
+.table-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: var(--space-4) var(--space-4) 0;
+}
+
+.table-page > .table {
+  flex: 1;
+  min-height: 0;
+}
+
 /* 列放不下时在自己的框里横向滚动，不折行 */
 .table-scroll {
   min-height: 0;

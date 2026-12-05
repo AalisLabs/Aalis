@@ -12,7 +12,7 @@ import { listTime } from '../format';
 import { tr } from '../language';
 import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
 import type { SessionSummary } from '../protocol/session-client';
-import { groupFromParams, inGroup, paths, type RoomGroupAddress } from '../routes';
+import { groupFromParams, inGroup, paths, type RoomGroupAddress, useFilterParams } from '../routes';
 import { LayerRows } from '../settings/LayerRows';
 import { typeText, useLayers } from '../settings/layers';
 import { SessionGate, SessionsFetchError } from '../shell/SessionGate';
@@ -62,7 +62,6 @@ function RoomTable({ query }: { query: RoomGroupAddress }) {
   const list = useSessionList(query);
   const sessions = useProvider(SESSION_PROTOCOL);
   const actions = useSessionActions();
-  const [params, setParams] = useSearchParams();
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const { settings } = useFeatures();
   /** 打开着「场所设置」的那一行 */
@@ -72,6 +71,7 @@ function RoomTable({ query }: { query: RoomGroupAddress }) {
   }, [settings]);
   const layers = useLayers();
   const filterFields = [typeField(list.sessions ?? []), statusField()];
+  const filter = useFilterParams(filterFields.map(field => field.key));
   const group = list.groups.find(g => inGroup(g, query));
   const title = group?.label ?? ('instance' in query ? query.instance : query.platform);
 
@@ -116,33 +116,13 @@ function RoomTable({ query }: { query: RoomGroupAddress }) {
     },
   ];
 
-  const filterValues = Object.fromEntries(
-    filterFields.flatMap(field => {
-      const value = params.get(field.key);
-      return value ? [[field.key, value]] : [];
-    }),
-  );
-
-  const setFilter = (values: Record<string, string>) =>
-    setParams(
-      current => {
-        const next = new URLSearchParams(current);
-        for (const field of filterFields) {
-          if (values[field.key]) next.set(field.key, values[field.key]);
-          else next.delete(field.key);
-        }
-        return next;
-      },
-      { replace: true },
-    );
-
   const rowsOf = (keys: string[]) => (list.sessions ?? []).filter(s => keys.includes(s.id));
 
   return (
     <Main>
       <Panel icon={MessagesSquare} title={title} back={paths.home}>
         <SessionGate>
-          <div className="rooms-page">
+          <div className="table-page">
             {list.error ? (
               <FetchError what={tr('rooms')} error={list.error} retry={list.retry} source={sessions} />
             ) : (
@@ -154,7 +134,7 @@ function RoomTable({ query }: { query: RoomGroupAddress }) {
                   columns={columns}
                   empty={tr('roomsEmpty')}
                   search={s => `${s.title} ${s.id}`}
-                  filter={{ fields: filterFields, values: filterValues, onChange: setFilter }}
+                  filter={{ fields: filterFields, ...filter }}
                   rowActions={s =>
                     settings &&
                     s.place?.kind === 'window' && (

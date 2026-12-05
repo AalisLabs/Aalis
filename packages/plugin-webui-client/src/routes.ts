@@ -1,9 +1,9 @@
 import { HOST_PANEL_TABS, type HostPanelTab, type LogFilter, type PageRef } from '@aalis/api-webui';
-import { matchPath, useParams } from 'react-router';
+import { matchPath, useParams, useSearchParams } from 'react-router';
 
 type LogLevel = NonNullable<LogFilter['level']>;
 
-// 地址表：当前会话、右侧面板的标签、房间表的组、打开的页面、插件详情与日志的筛选都由地址决定，能收藏、能刷新，
+// 地址表：当前会话、右侧面板的标签、房间表的组、表格与日志的筛选、打开的页面与插件详情都由地址决定，能收藏、能刷新，
 // 浏览器后退按地址逐层退回
 
 /** 路由的写法，路由表照它登记 */
@@ -14,6 +14,7 @@ export const routes = {
   sessionTab: '/s/:sessionId/:tab',
   sessionPanel: '/s/:sessionId/p/:instance/:pageKey',
   rooms: '/rooms',
+  archive: '/archive',
   page: '/p/:instance/:pageKey',
   plugins: '/plugins',
   market: '/market',
@@ -46,6 +47,30 @@ export function groupFromParams(params: URLSearchParams): RoomGroupAddress | und
   if (instance !== null) return { instance };
   const platform = params.get('platform');
   return platform === null ? undefined : { platform };
+}
+
+/** 表格的筛选写在查询串里：keys 是各筛选项的键，也是查询串里的名字，空的不写；改筛选替换当前地址，不多一条历史 */
+export function useFilterParams(keys: readonly string[]) {
+  const [params, setParams] = useSearchParams();
+  const values = Object.fromEntries(
+    keys.flatMap(key => {
+      const value = params.get(key);
+      return value ? [[key, value]] : [];
+    }),
+  );
+  const onChange = (next: Record<string, string>) =>
+    setParams(
+      current => {
+        const updated = new URLSearchParams(current);
+        for (const key of keys) {
+          if (next[key]) updated.set(key, next[key]);
+          else updated.delete(key);
+        }
+        return updated;
+      },
+      { replace: true },
+    );
+  return { values, onChange };
 }
 
 /** 地址里认的级别：debug 是最低一级，按它筛与不筛一样，不认 */
@@ -81,6 +106,7 @@ export const paths = {
   session: (sessionId: string, tab?: HostPanelTab) => `/s/${encodeURIComponent(sessionId)}${tab ? `/${tab}` : ''}`,
   sessionPanel: (sessionId: string, ref: PageRef) => `/s/${encodeURIComponent(sessionId)}/p/${pageSegments(ref)}`,
   rooms: (group: RoomGroupAddress) => `/rooms?${new URLSearchParams(group)}`,
+  archive: routes.archive,
   page: (ref: PageRef) => `/p/${pageSegments(ref)}`,
   plugins: routes.plugins,
   market: routes.market,

@@ -18,6 +18,7 @@ import { PluginTree } from './plugins/PluginTree';
 import type { AdminClient } from './protocol/admin-client';
 import type { SessionClient } from './protocol/session-client';
 import { paths, routes } from './routes';
+import { ArchivePage } from './sessions/ArchivePage';
 import { SessionActionsProvider } from './sessions/actions';
 import { MineProvider } from './sessions/mine';
 import { RoomsPage } from './sessions/RoomsPage';
@@ -59,6 +60,7 @@ export function App({ session, admin }: { session: SessionClient; admin: AdminCl
                                   <Route path={routes.sessionTab} element={<SessionRoute />} />
                                   <Route path={routes.sessionPanel} element={<SessionRoute />} />
                                   <Route path={routes.rooms} element={<RoomsPage />} />
+                                  <Route path={routes.archive} element={<ArchivePage />} />
                                 </Route>
                                 <Route path={routes.page} element={<PluginPage />} />
                                 <Route path={routes.health} element={<HealthPage />} />

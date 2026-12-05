@@ -182,6 +182,7 @@ describe.each(Object.entries(VIEWPORTS))('%s，深色', (width, viewport) => {
       '「后台」标签',
     );
     await go('/rooms?platform=onebot', `td[data-column="name"] ${text('读书会')}`, '房间表');
+    await go('/archive', `main ${text('没有归档的会话')}`, '归档页');
     await go('/plugins', 'nav[aria-label="插件"] a[href="/market"]', '插件区');
     await go(`/plugins/${encodeURIComponent(userProfile.name)}`, 'main .plugin-detail', '插件详情');
     // 设置的各节：取目录里列的（桌面上 /settings 落到第一节、目录在左栏，手机上 /settings 就是目录）

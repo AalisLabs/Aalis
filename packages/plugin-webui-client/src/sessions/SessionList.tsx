@@ -4,6 +4,7 @@ import { type ReactNode, useId, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { Badge } from '../components/Badge';
 import { Button } from '../components/Button';
+import { ButtonLink } from '../components/ButtonLink';
 import { Disclosure } from '../components/Disclosure';
 import { IconButton } from '../components/IconButton';
 import { List, ListItem } from '../components/List';
@@ -38,8 +39,8 @@ import { useWorkspaceActions, workspaceHints, workspaceLabel } from './workspace
 import './SessionList.css';
 
 // 左栏的会话列表：只列根会话。「工作区」在上，一个工作区一组（默认工作区在最上），组默认展开；房间按适配器实例分组，组默认
-// 折叠，有需要处理的自动展开；底部是默认折叠的「已归档」，按最后一次对话的日子分组、不再按地点分。子会话不在这里展开，在会话
-// 面板的「后台」标签里按会话树列出；有后台工作的行写「后台 N」。
+// 折叠，有需要处理的自动展开；底部是默认折叠的「已归档」，按最后一次对话的日子分组、不再按地点分，底下的「全部归档」进归档页
+// （表格，可按地点筛）。子会话不在这里展开，在会话面板的「后台」标签里按会话树列出；有后台工作的行写「后台 N」。
 // 手机上它是第一层，没有图标栏，「开始使用」（没有能对话的模型时）、「需要处理」的摘要、宿主的入口（运行状况带数）与固定的页面列在会话上面
 
 /** 组内露出近这么久她开过口的房间，其余收进「其余 N 个」 */
@@ -326,7 +327,8 @@ function GroupRooms({ query, label, accounts }: { query: RoomGroupAddress; label
 }
 
 /**
- * 「已归档」：默认折叠，展开时只取日期组、列组头（只写日期）；组默认折叠，展开一组才取它的会话。往年一年一组，展开出它的月
+ * 「已归档」：默认折叠，展开时只取日期组、列组头（只写日期）；组默认折叠，展开一组才取它的会话。往年一年一组，展开出它的月。
+ * 有归档的会话时组头底下是「全部归档」，进归档页
  */
 function Archive() {
   const [open, setOpen] = useState(false);
@@ -347,12 +349,21 @@ function ArchiveDates() {
   if (dates.error) return <SessionsFetchError what={tr('sessionList')} error={dates.error} retry={dates.retry} />;
   if (!dates.value) return null;
   if (dates.value.length === 0) return <p className="session-list-note">{tr('noArchived')}</p>;
-  return dates.value.map(group =>
-    group.span === 'year' ? (
-      <ArchiveYear key={group.year} group={group} />
-    ) : (
-      <ArchiveDate key={group.span === 'month' ? group.month : group.span} label={dateLabel(group)} range={group} />
-    ),
+  return (
+    <>
+      {dates.value.map(group =>
+        group.span === 'year' ? (
+          <ArchiveYear key={group.year} group={group} />
+        ) : (
+          <ArchiveDate key={group.span === 'month' ? group.month : group.span} label={dateLabel(group)} range={group} />
+        ),
+      )}
+      <div className="session-list-note">
+        <ButtonLink to={paths.archive} variant="text">
+          {tr('allArchived')}
+        </ButtonLink>
+      </div>
+    </>
   );
 }
 
