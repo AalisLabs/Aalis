@@ -1069,6 +1069,11 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-reach（破坏性）：`protectedLists` 只生成宿主控制面与拒读清单（返回 `Omit<ProtectedLists, 'landing'>`），落点由触及服务的提供者给，`ProtectedLists` 不变；新增导出 `GIT_DIR_LANDING`（git 目录里的落点，接在 git 目录后面的正则）。
 - @aalis/plugin-reach：插件配置加 `landing`（受保护的落点，一行一条：`~/` 开头的、绝对路径、存储地址、其余是接在斜杠后面的正则），默认条目就是原先写在 api-reach 里的整张清单（开机自启按平台取）；判定与沙箱的不可写清单都读它，写错了插件不激活。`~/` 开头的条目自动补上装着它的各级目录本身；按正则写的条目在数据目录里只看它下面的那一截，原先只有 `.aalis` 这样认。会话的目录所在仓库的 git 目录照旧按仓库补落点，不受这一项影响。
 
+### 项目指令文件与 `/init`
+
+- @aalis/plugin-reach：插件配置加 `instructionFiles`（项目指令文件名，有序列表，默认 `AALIS.md`、`AGENTS.md`，只收单段的文件名，写错了插件不激活）。项目会话里经 `agent:prompt`（锚点 `knowledge`）把项目指令交给模型：本插件内容目录（`self/reach/`）里全局的 `AALIS.md` 在最前，只在项目会话里读；再从项目根往下到当前目录，每层取列表里第一个存在的文件，按层次排；这个会话读不到的那一层（关闭档、指向拒读清单）不带。加进列表的文件不自动受保护，落点仍只看 `landing`。
+- @aalis/plugin-reach：新增指令 `/init`（只有 owner）：以敲它的人的身份在这个会话里起一轮，请她读项目、在项目根写 `AALIS.md`，写它照判定（默认在落点里，非全权档要申请）；不是项目会话、注入的指令、判定写它直接拒的不起，回原因。可选依赖加 `gateway`。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

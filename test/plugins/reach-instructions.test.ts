@@ -1,0 +1,365 @@
+import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { PromptContribution } from '../../packages/api-agent/src/index.js';
+import { authority } from '../../packages/api-authority/src/index.js';
+import { commands } from '../../packages/api-commands/src/index.js';
+import { contributions } from '../../packages/api-contributions/src/index.js';
+import { gateway } from '../../packages/api-gateway/src/index.js';
+import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
+import { type App, provide } from '../../packages/core/src/index.js';
+import commandsPlugin from '../../packages/plugin-commands/src/index.js';
+import reachPlugin from '../../packages/plugin-reach/src/index.js';
+import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
+import {
+  dir,
+  OWNER_TURN,
+  ownerTurn,
+  projectSession,
+  type ReachDirs,
+  reachDirs,
+  removeDirs,
+  startReach,
+} from '../fixtures/reach-host.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
+
+// ════════════════════════════════════════════════════════════
+// 项目指令文件：项目会话里从项目根往下到当前目录，每层目录取插件配置 instructionFiles 里第一个存在的文件，按层次拼进提示词，
+// 全局的 AALIS.md（存储里触及的内容目录）放在最前、只在项目会话里读；这个会话自己读不到的（关闭档、指向拒读清单）不带。
+// /init 让她在项目根写 AALIS.md：以敲它的人的身份起一轮带说明的输入，写这个文件照判定，非全权档要申请。
+// ════════════════════════════════════════════════════════════
+
+const REACH = reachPlugin.name;
+const MEMBER = { platform: 'onebot', userId: '30001' };
+const GROUP = 'onebot:10000:group:20001';
+
+let dirs: ReachDirs;
+let savedHome: string | undefined;
+const apps: App[] = [];
+
+beforeEach(() => {
+  dirs = reachDirs();
+  savedHome = process.env.HOME;
+  process.env.HOME = dirs.user;
+});
+
+afterEach(async () => {
+  for (const app of apps.splice(0)) await app.stop();
+  process.env.HOME = savedHome;
+  removeDirs(dirs);
+});
+
+/** 写一个文件，连同上级目录 */
+function put(path: string, text: string): string {
+  mkdirSync(join(path, '..'), { recursive: true });
+  writeFileSync(path, text);
+  return path;
+}
+
+/**
+ * 起触及（reach 是它的配置）与指令插件；网关的桩记下注入的入站。项目目录是用户主目录下的 proj。preset 预置会话表与场所记录
+ */
+async function start(
+  reach: Record<string, unknown> = {},
+  preset: Pick<NonNullable<Parameters<typeof startReach>[1]>, 'stored' | 'places'> = {},
+) {
+  const started = await startReach(dirs, { rooms: { [GROUP]: undefined }, reach, ...preset });
+  const { app, host } = started;
+  apps.push(app);
+  const bound = app.bind({ provide, commands, authority, contributions, sessionSettings });
+  const injected: IncomingMessage[] = [];
+  /** 为真时网关的桩记下之后抛错：起这一轮失败 */
+  const gate = { fail: false };
+  bound.provide.use(gateway, {
+    ingressMessage: async (message: IncomingMessage) => {
+      injected.push(message);
+      if (gate.fail) throw new Error('起不了');
+    },
+    dispatchOutbound: async () => {},
+  } as never);
+  await app.plugin(commandsPlugin, {});
+  await pluginsSettled(app);
+  const sm = host.sessionManager.use;
+  const project = dir(join(dirs.user, 'proj'));
+  const session = await projectSession(sm, project);
+  /** 这个会话在 platform（缺省 webui）上的一轮交给模型的项目指令（各块），没有时为 null */
+  const instructions = async (sessionId = session, platform = 'webui') => {
+    const entry = bound.contributions.use.collect('agent:prompt').find(each => each.key === `${REACH}/instructions`);
+    const spec = entry?.spec as PromptContribution | undefined;
+    if (!spec) throw new Error('没有登记项目指令');
+    return spec.build({ sessionId, platform, inputs: [], dryRun: false, messages: [] });
+  };
+  /** 以 who 的身份在 sessionId 里执行一行指令；userId 为 undefined 时是注入的指令 */
+  const run = async (who: { platform: string; userId?: string }, sessionId: string, line: string) => {
+    const parsed = bound.commands.use.parseCommand(`/${line}`);
+    if (!parsed) throw new Error(`不是指令：${line}`);
+    return String(
+      await bound.commands.use.execute(parsed.name, {
+        sessionId,
+        platform: who.platform,
+        ...(who.userId === undefined ? {} : { userId: who.userId }),
+        people: [{ platform: who.platform, userId: who.userId ?? 'console' }],
+        sessionType: 'private',
+        args: parsed.args,
+        raw: parsed.raw,
+        skipConfirm: who.userId === undefined,
+      }),
+    );
+  };
+  /** 全局的 AALIS.md：存储的 self 根下触及的内容目录 */
+  const global = join(dirs.data, 'self', 'reach', 'AALIS.md');
+  /** 改这个会话的一项触及设置（档位或越界策略） */
+  const setReach = (key: 'tier' | 'onBoundary', value: string) =>
+    bound.sessionSettings.use.update({ sessionId: session }, { plugin: REACH, key, value });
+  const setTier = (tier: string) => setReach('tier', tier);
+  /** 在 webui 平台那一层设档位：没有出生平台的会话从 webui 进来时按它 */
+  const setWebuiTier = (tier: string) =>
+    bound.sessionSettings.use.update(
+      { layer: { scope: 'platform', platform: 'webui' } },
+      { plugin: REACH, key: 'tier', value: tier },
+    );
+  return {
+    app,
+    host,
+    sm,
+    project,
+    session,
+    instructions,
+    run,
+    injected,
+    gate,
+    global,
+    setTier,
+    setReach,
+    setWebuiTier,
+    setLevel: (who: { platform: string; userId: string }, level: number) =>
+      bound.authority.use.setUserLevel(who, level),
+  };
+}
+
+describe('项目指令文件', () => {
+  it('从项目根往下到当前目录，每层取列表里第一个存在的文件，按层次拼，全局的在最前', async () => {
+    const { sm, project, session, instructions, global } = await start();
+    put(join(project, 'AALIS.md'), '根的指令');
+    put(join(project, 'AGENTS.md'), '根的另一份，有 AALIS.md 时不取');
+    put(join(project, 'a', 'AGENTS.md'), 'a 的指令');
+    mkdirSync(join(project, 'a', 'b', 'c'), { recursive: true });
+    put(join(project, 'a', 'b', 'c', 'AALIS.md'), 'c 的指令');
+    put(join(project, 'other', 'AALIS.md'), '不在当前目录这条路上');
+    put(global, '全局的指令');
+    await sm.setCurrentDir(session, join(project, 'a', 'b', 'c'));
+    expect(await instructions()).toEqual([
+      `全局指令（${global}）：\n全局的指令`,
+      `项目指令（${join(project, 'AALIS.md')}）：\n根的指令`,
+      `项目指令（${join(project, 'a', 'AGENTS.md')}）：\na 的指令`,
+      `项目指令（${join(project, 'a', 'b', 'c', 'AALIS.md')}）：\nc 的指令`,
+    ]);
+  });
+
+  it('当前目录不在项目根里时只取项目根那一层；没有任何指令文件时不交料', async () => {
+    const { sm, project, session, instructions } = await start();
+    expect(await instructions()).toBeNull();
+    put(join(project, 'AALIS.md'), '根的指令');
+    const elsewhere = dir(join(dirs.base, 'elsewhere'));
+    put(join(elsewhere, 'AALIS.md'), '别处的');
+    await sm.setCurrentDir(session, elsewhere);
+    expect(await instructions()).toEqual([`项目指令（${join(project, 'AALIS.md')}）：\n根的指令`]);
+    // 项目根的上级同样不在项目根里
+    put(join(dirs.user, 'AALIS.md'), '上级的');
+    await sm.setCurrentDir(session, dirs.user);
+    expect(await instructions()).toEqual([`项目指令（${join(project, 'AALIS.md')}）：\n根的指令`]);
+  });
+
+  it('按配置的列表与它的先后取：默认不读 CLAUDE.md，加进列表才读', async () => {
+    const files = async (instructionFiles?: string[]) => {
+      const { project, instructions } = await start(instructionFiles ? { instructionFiles } : {});
+      put(join(project, 'AALIS.md'), 'aalis');
+      put(join(project, 'AGENTS.md'), 'agents');
+      put(join(project, 'CLAUDE.md'), 'claude');
+      return instructions();
+    };
+    expect(await files()).toEqual([expect.stringContaining('aalis')]);
+    expect(await files(['AGENTS.md', 'AALIS.md'])).toEqual([expect.stringContaining('agents')]);
+    expect(await files(['CLAUDE.md'])).toEqual([expect.stringContaining('claude')]);
+  });
+
+  it('只认文件：与列表里的名字同名的目录不算存在，取下一个', async () => {
+    const { project, instructions } = await start();
+    mkdirSync(join(project, 'AALIS.md'));
+    put(join(project, 'AGENTS.md'), 'agents');
+    expect(await instructions()).toEqual([expect.stringContaining('agents')]);
+  });
+
+  it('当前目录被换成了文件：那一层没有，上面的照取；某一层读不到（没有权限）时这一轮不交料，报错', async () => {
+    const { sm, project, session, instructions } = await start();
+    put(join(project, 'AALIS.md'), '根的指令');
+    const a = dir(join(project, 'a'));
+    await sm.setCurrentDir(session, a);
+    rmSync(a, { recursive: true });
+    writeFileSync(a, '');
+    expect(await instructions()).toEqual([expect.stringContaining('根的指令')]);
+    rmSync(a);
+    dir(a);
+    chmodSync(a, 0o000);
+    try {
+      await expect(instructions()).rejects.toThrow('EACCES');
+    } finally {
+      chmodSync(a, 0o755);
+    }
+  });
+
+  it('档位按这一轮的入口平台取：webui 那一层设成关闭档时，从 webui 进来的一轮不带项目的', async () => {
+    const { project, instructions, setWebuiTier } = await start();
+    put(join(project, 'AALIS.md'), '根的指令');
+    await setWebuiTier('off');
+    expect(await instructions()).toBeNull();
+    expect(await instructions(undefined, 'zz-other')).toEqual([expect.stringContaining('根的指令')]);
+  });
+
+  it('全局的只在项目会话里读：默认工作区与聊天窗口的会话不带', async () => {
+    const { sm, instructions, global } = await start();
+    put(global, '全局的指令');
+    const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
+    expect(await instructions(webui)).toBeNull();
+    expect(await instructions(GROUP)).toBeNull();
+  });
+
+  it('子会话随根会话的场所，按它自己的当前目录取', async () => {
+    const { sm, project, session, instructions } = await start();
+    put(join(project, 'AALIS.md'), '根的指令');
+    put(join(project, 'sub', 'AALIS.md'), 'sub 的指令');
+    const child = await sm.createChildSession(session, {});
+    await sm.setCurrentDir(child.id, join(project, 'sub'));
+    expect(await instructions(child.id)).toEqual([
+      expect.stringContaining('根的指令'),
+      expect.stringContaining('sub 的指令'),
+    ]);
+  });
+
+  it('父会话链断了的子会话不带：读回的坏数据里父会话不认它，它的场所虽是项目，它没有本地效果', async () => {
+    const project = join(dirs.user, 'proj');
+    const row = (id: string, more: Record<string, unknown>) => ({
+      id,
+      children: [],
+      status: 'waiting',
+      createdAt: 1,
+      updatedAt: 1,
+      ...more,
+    });
+    const { instructions } = await start(
+      {},
+      {
+        stored: {
+          'zz-root': row('zz-root', { workspace: 'w1' }),
+          'zz-orphan': row('zz-orphan', { parentId: 'zz-root' }),
+        },
+        places: {
+          'workspace:w1': { key: 'workspace:w1', kind: 'workspace', root: project, createdAt: 1, updatedAt: 1 },
+        },
+      },
+    );
+    put(join(project, 'AALIS.md'), '根的指令');
+    expect(await instructions('zz-root')).toEqual([expect.stringContaining('根的指令')]);
+    expect(await instructions('zz-orphan')).toBeNull();
+  });
+
+  it('这个会话自己读不到的不带：指向拒读清单的不带，关闭档里项目的都不带（全局的照带）', async () => {
+    const { project, instructions, global, setTier } = await start();
+    const key = put(join(dirs.user, '.ssh', 'id_ed25519'), 'PRIVATE KEY');
+    symlinkSync(key, join(project, 'AALIS.md'));
+    put(join(project, 'a', 'AALIS.md'), 'a 的指令');
+    expect(await instructions()).toBeNull();
+    put(global, '全局的指令');
+    put(join(project, 'AGENTS.md'), '有 AALIS.md 时不取');
+    expect(await instructions()).toEqual([`全局指令（${global}）：\n全局的指令`]);
+    await setTier('off');
+    expect(await instructions()).toEqual([`全局指令（${global}）：\n全局的指令`]);
+  });
+});
+
+describe('项目指令文件名的配置', () => {
+  it('只收单段的文件名：写了目录或 . 与 .. 的不激活', async () => {
+    for (const bad of ['docs/AI.md', '.', '..', '', 'a\\b.md']) {
+      const { app } = await startReach(dirs, { reach: { instructionFiles: ['AALIS.md', bad] } });
+      apps.push(app);
+      await pluginsSettled(app);
+      const plugin = app.plugins.getPlugin(reachPlugin.name);
+      expect(plugin?.state, bad).toBe('error');
+      expect(plugin?.error).toContain(`只写文件名，不带目录：${bad}`);
+    }
+  });
+});
+
+describe('/init', () => {
+  it('以敲它的人的身份在这个会话里起一轮：不带来源，说明里写明在项目根写 AALIS.md', async () => {
+    const { project, session, run, injected } = await start();
+    expect(await run(OWNER_TURN, session, 'init')).toBe(`已请她读项目、在 ${project} 写 AALIS.md`);
+    expect(injected).toHaveLength(1);
+    const [message] = injected;
+    expect(message).toMatchObject({ sessionId: session, platform: 'webui', userId: 'console', sessionType: 'private' });
+    expect(message.source).toBeUndefined();
+    expect(message.content).toContain(join(project, 'AALIS.md'));
+  });
+
+  it('不是项目会话、关闭档、注入的指令都不起：回原因', async () => {
+    const { sm, session, run, injected, setTier } = await start();
+    const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
+    expect(await run(OWNER_TURN, webui, 'init')).toBe('只在项目工作区的会话里能用');
+    expect(await run({ platform: 'webui' }, session, 'init')).toBe('要亲手敲：这一轮以敲它的人的身份起');
+    await setTier('off');
+    expect(await run(OWNER_TURN, session, 'init')).toBe('这个会话是关闭档，读写不了本机的文件');
+    expect(injected).toHaveLength(0);
+  });
+
+  it('越界策略是直接拒绝的会话不起（写 AALIS.md 要问），全权档照起', async () => {
+    const { session, run, injected, setTier, setReach } = await start();
+    await setReach('onBoundary', 'deny');
+    expect(await run(OWNER_TURN, session, 'init')).toBe('这个会话的越界策略是直接拒绝，写不了受保护的 AALIS.md');
+    expect(injected).toHaveLength(0);
+    await setTier('full');
+    expect(await run(OWNER_TURN, session, 'init')).toContain('已请她读项目');
+    expect(injected).toHaveLength(1);
+  });
+
+  it('判的是 AALIS.md 的真实路径：它链接到不受保护的文件时，越界策略是直接拒绝也照起', async () => {
+    const { project, session, run, injected, setReach } = await start();
+    symlinkSync(put(join(project, 'notes.md'), ''), join(project, 'AALIS.md'));
+    await setReach('onBoundary', 'deny');
+    expect(await run(OWNER_TURN, session, 'init')).toContain('已请她读项目');
+    expect(injected).toHaveLength(1);
+  });
+
+  it('档位按敲它的那条消息的平台取', async () => {
+    const { session, run, injected, setWebuiTier } = await start();
+    await setWebuiTier('off');
+    expect(await run(OWNER_TURN, session, 'init')).toBe('这个会话是关闭档，读写不了本机的文件');
+    expect(injected).toHaveLength(0);
+  });
+
+  it('起这一轮失败时指令照回已请她，失败不留成没接住的拒绝', async () => {
+    const { session, run, injected, gate } = await start();
+    gate.fail = true;
+    expect(await run(OWNER_TURN, session, 'init')).toContain('已请她读项目');
+    await Promise.resolve();
+    expect(injected).toHaveLength(1);
+  });
+
+  it('她在这一轮写 AALIS.md：非全权档要申请，全权档不问', async () => {
+    const { host, project, session, setTier } = await start();
+    const writeIt = async () => {
+      const credential = await host.reach.use.forCall(ownerTurn(session));
+      const result = await credential.require([{ effect: 'write', path: join(project, 'AALIS.md') }]);
+      return result.allowed ? 'allow' : result.message;
+    };
+    expect(await writeIt()).toContain('这里会被自动执行或用于持久化');
+    await setTier('full');
+    expect(await writeIt()).toBe('allow');
+  });
+
+  it('只有 owner 能用：等级再高的人也不行', async () => {
+    const { session, run, injected, setLevel } = await start();
+    setLevel(MEMBER, 1000);
+    expect(await run(MEMBER, session, 'init')).toContain('权限不足');
+    expect(injected).toHaveLength(0);
+  });
+});

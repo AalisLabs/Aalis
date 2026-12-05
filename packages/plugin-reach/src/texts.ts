@@ -1,4 +1,4 @@
-// 本插件自己的原文字典：显示名、按会话设置与配置项（含受保护的落点与它写错时的原因）、目录不能用的原因、/dir 一组与 /mode 的说明与回话、没有可用的沙箱时的说明
+// 本插件自己的原文字典：显示名、按会话设置与配置项（含项目指令文件名、受保护的落点与它们写错时的原因）、目录不能用的原因、/dir 一组、/mode 与 /init 的说明与回话、没有可用的沙箱时的说明
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -35,9 +35,13 @@ const SOURCE = {
   limitFolderLabel: '隔离档：文件夹大小上限（MB）',
   limitFolderDescription:
     '隔离档里聊天窗口的文件夹与本会话临时区合计最多多少：每条命令起之前量，超了不执行；单个文件也不超过它（Windows 上不限单个文件）。附加目录与 worktree 不量',
+  instructionFilesLabel: '项目指令文件名',
+  instructionFilesDescription:
+    '项目会话里，从项目根往下到当前目录，每层目录取这里第一个存在的文件，按层次放进她的提示词；本插件内容目录（self/reach/）里的 AALIS.md 是全局的，放在最前，也只在项目会话里读。一行一个文件名，写在前面的先取。加进这里的文件不会因此受保护：要她改它之前先申请，就把它也加进受保护的落点',
+  instructionFileBadName: '项目指令文件名：只写文件名，不带目录：{entry}',
   landingLabel: '受保护的落点',
   landingDescription:
-    '存下来就会被自动执行或生效的地方。非全权档写它们要申请、owner 批，沙箱里的命令写不了。一行一条：~/ 开头的是用户主目录下的路径，装着它的各级目录本身也算；/ 开头的是绝对路径；self:/ 这类是存储地址；其余是正则，接在路径里的斜杠后面匹配，如 \\.envrc$。默认的几类：self:/ 是她的人设、技能与她写的插件，存下就生效；.git 的钩子与配置在下一次 git 操作时执行；shell 与登录配置、ssh 与 git 的全局配置、开机自启在下一次登录或开机时执行；.envrc、.vscode、.husky 这类项目配置在打开项目、跑工具时执行；AALIS.md、AGENTS.md 与 .aalis/ 是项目指令与项目设置。删掉一条，那一类在非全权档里不问就能改。会话的目录所在仓库的 git 目录另按仓库保护，删掉 .git 那一条也照旧',
+    '存下来就会被自动执行或生效的地方。非全权档写它们要申请、owner 批，沙箱里的命令写不了。一行一条：~/ 开头的是用户主目录下的路径，装着它的各级目录本身也算；/ 开头的是绝对路径；self:/ 这类是存储地址；其余是正则，接在路径里的斜杠后面匹配，如 \\.envrc$。默认的几类：self:/ 是她的人设、技能与她写的插件，存下就生效；.git 的钩子与配置在下一次 git 操作时执行；shell 与登录配置、ssh 与 git 的全局配置、开机自启在下一次登录或开机时执行；.envrc、.vscode、.husky 这类项目配置在打开项目、跑工具时执行；AALIS.md、AGENTS.md 是项目指令，下一轮就读进她的提示词；.aalis/ 是项目设置。删掉一条，那一类在非全权档里不问就能改。会话的目录所在仓库的 git 目录另按仓库保护，删掉 .git 那一条也照旧',
   landingEmpty: '受保护的落点里有空的条目',
   landingNoPath: '受保护的落点：~/ 后面要写路径：{entry}',
   landingNoRoot: '受保护的落点：没有这个存储根：{entry}',
@@ -70,6 +74,13 @@ const SOURCE = {
   modeTier: '{name}（{label}）：{summary}',
   modeHint: '改这个会话的档位：/mode <档位的名字>',
   modeNoSandbox: '这台机器上没有可用的沙箱（{reason}）：{tiers, list}这几档的命令每条都要批准，批了在本机直接执行',
+  // /init
+  initDescription: '让她读项目、在项目根写 AALIS.md。写的是项目说明与约定，已有的按现在的项目改写；非全权档写它要申请',
+  initStarted: '已请她读项目、在 {root} 写 AALIS.md',
+  initNotProject: '只在项目工作区的会话里能用',
+  initNeedsPerson: '要亲手敲：这一轮以敲它的人的身份起',
+  initOff: '这个会话是关闭档，读写不了本机的文件',
+  initDenied: '这个会话的越界策略是直接拒绝，写不了受保护的 AALIS.md',
   // 没有可用的沙箱
   sandboxMissing: '没有插件提供沙箱：装上并启用提供沙箱的插件',
   checkSandbox: '沙箱能用',

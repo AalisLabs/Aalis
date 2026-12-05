@@ -75,7 +75,7 @@ export function removeDirs(dirs: ReachDirs): void {
 }
 
 /**
- * 启动一个实例。`appPath` 是交给 host-paths 的安装集路径（缺省为 dirs.app）；`stored` 预置会话表；`logger` 接住各插件的日志。
+ * 启动一个实例。`appPath` 是交给 host-paths 的安装集路径（缺省为 dirs.app）；`stored` 预置会话表，`places` 预置场所记录；`logger` 接住各插件的日志。
  * 操作系统用户的主目录取 HOME：调用方先把 HOME 指到 dirs.user。交回的 paths 是交给插件的数据目录布局加上本地存储定的几处，
  * store 是宿主的配置文档（要按文档登记的插件用它），memory 是记忆服务的替身（用例可换它的 getHistory）
  */
@@ -84,6 +84,7 @@ export async function startReach(
   opts: {
     appPath?: string;
     stored?: Record<string, Record<string, unknown>>;
+    places?: Record<string, Record<string, unknown>>;
     /** 会话表里预置的房间（旧写法 id → 名字），见 rooms 测试件的 seedRooms */
     rooms?: Record<string, string | undefined>;
     logger?: Logger;
@@ -105,7 +106,7 @@ export async function startReach(
     ...storageDirsIn(dirs.data),
   };
   const host = app.bind({ provide, events, sessionManager, reach });
-  const mem = fakeMemory(opts.stored);
+  const mem = fakeMemory(opts.stored, opts.places);
   if (opts.rooms) await seedRooms(mem, opts.rooms);
   host.provide.use(memory, mem as never);
   await app.plugin(storageLocalPlugin);

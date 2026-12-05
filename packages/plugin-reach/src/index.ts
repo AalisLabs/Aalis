@@ -9,13 +9,14 @@ import { commands } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
 import { doctor } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
-import { parseWindowKey, windowDirSegments } from '@aalis/api-gateway';
+import { gateway, parseWindowKey, windowDirSegments } from '@aalis/api-gateway';
 import { ownHostConfig } from '@aalis/api-host-config';
 import { envPrefix, type HostPaths, hostPaths } from '@aalis/api-host-paths';
 import { processService } from '@aalis/api-process';
 import {
   ACCESS_TIERS,
   type AccessTier,
+  judgeReach,
   NO_LOCAL_EFFECT,
   protectedLists,
   type Reach,
@@ -29,12 +30,13 @@ import {
 import { sandbox } from '@aalis/api-sandbox';
 import { rootSessionOf, type SessionInfo, type SessionPlace, sessionManager } from '@aalis/api-session-manager';
 import { sessionSettings } from '@aalis/api-session-settings';
-import { storage } from '@aalis/api-storage';
+import { isStorageNotFound, storage } from '@aalis/api-storage';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textLines, toSource } from '@aalis/schema-i18n';
 import { issueCredential } from './credential.js';
 import { canonicalPath, codeDirsOf, entryOf, formOf, gitDirOf, realOf, realRootsOf } from './host-dirs.js';
+import { instructionFileProblem, projectInstructions } from './instructions.js';
 import { defaultLanding, landingEntryProblem, landingRules } from './landing.js';
 import { loginEnvs } from './process-env.js';
 import { SWEEP_EVERY_MS, sessionTmpOf, sweepSessionTmp } from './session-tmp.js';
@@ -55,6 +57,14 @@ import { checkWorkDir, dirWord, expandDir, overlapRefusal, sameDir } from './wor
 
 /** 「系统沙箱」诊断的检查项 id */
 const SANDBOX_CHECK = 'reach.sandbox';
+
+/** 全局的项目指令：本插件内容目录里的这个文件 */
+const GLOBAL_INSTRUCTIONS = 'AALIS.md';
+
+/** /init 交给她的说明：file 是项目根下的 AALIS.md */
+const initPrompt = (file: string) =>
+  `请读这个项目，在 ${file} 写一份简短的项目指令：项目是做什么的、目录怎么分、怎么构建与跑测试、写代码要守的约定。` +
+  '先看说明文档、构建与测试的配置和源码目录；这个文件已经有了的，读它、按现在的项目改写。只写在这个项目里做事用得上的。';
 
 /** 五档的名字与一句说明：设置的可选项与 /mode 的列表都按 ACCESS_TIERS 的先后取 */
 const TIER_TEXTS: Record<AccessTier, { label: TextRef; summary: TextRef }> = {
@@ -122,20 +132,22 @@ const configSchema = defineConfig({
     min: 1,
     integer: true,
   },
-  // 写错的整份不用：拒绝激活，不悄悄回落到默认
+  // 下面两项写错的整份不用：拒绝激活，不悄悄回落到默认
+  instructionFiles: {
+    type: 'list',
+    label: t('instructionFilesLabel'),
+    description: t('instructionFilesDescription'),
+    default: ['AALIS.md', 'AGENTS.md'],
+    onInvalid: 'error',
+    validate: value => (value as string[]).map(instructionFileProblem).find(problem => problem !== undefined),
+  },
   landing: {
     type: 'list',
     label: t('landingLabel'),
     description: t('landingDescription'),
     default: defaultLanding(process.platform),
     onInvalid: 'error',
-    validate: value => {
-      for (const entry of value as string[]) {
-        const problem = landingEntryProblem(entry);
-        if (problem) return problem;
-      }
-      return undefined;
-    },
+    validate: value => (value as string[]).map(landingEntryProblem).find(problem => problem !== undefined),
   },
 });
 
@@ -167,8 +179,10 @@ const uses = {
   authority: optional(authority),
   /** /dir 一组与 /mode；缺席时登记留着，它上线后生效 */
   commands: optional(commands),
-  /** 给模型的环境说明；缺席时同样登记留着 */
+  /** 给模型的环境说明与项目指令；缺席时同样登记留着 */
   contributions: optional(contributions),
+  /** /init 经它以敲指令的人的身份起一轮；缺席时 /init 报错 */
+  gateway: optional(gateway),
   /**
    * 命令进不进得了沙箱：不在或报不能用时，命令在沙箱里跑的档位每条命令都按在本机执行来批（prepareCommand 判）；审批卡、/mode、
    * 给模型的环境说明与「系统沙箱」诊断写明原因，每次现看
@@ -487,6 +501,43 @@ async function run(caps: Caps): Promise<void> {
     },
   });
 
+  /** 会话所在的项目工作区的目录；默认工作区、聊天窗口与不挂在会话树上的子会话（没有本地效果）没有 */
+  function projectRootOf(sessionId: string): string | undefined {
+    const session = sm.getSession(sessionId);
+    if (session !== undefined && detached(session)) return undefined;
+    const place = sm.placeOf(sessionId);
+    return sm.listWorkspaces().find(each => place.key === `workspace:${each.id}`)?.root;
+  }
+
+  // 项目指令，只在项目会话里交料：全局的 AALIS.md（本插件的内容目录里，宿主的设置，不经判定）在最前；项目里的按配置的文件名
+  // 逐层取，这个会话读不到的（关闭档、指向拒读清单）不带。会话级、改了文件下一轮才变，放在历史之前
+  caps.contributions.use.contribute('agent:prompt', {
+    id: 'instructions',
+    anchor: 'knowledge',
+    async build(view) {
+      const { sessionId } = view;
+      if (sessionId === undefined) return null;
+      const root = projectRootOf(sessionId);
+      if (root === undefined) return null;
+      const { content } = caps.storage.use;
+      const global = await content.readFile(GLOBAL_INSTRUCTIONS, 'utf8').then(
+        async text => [`全局指令（${await content.resolveLocalPath(GLOBAL_INSTRUCTIONS)}）：\n${text as string}`],
+        err => {
+          if (isStorageNotFound(err)) return [];
+          throw err;
+        },
+      );
+      const reachNow = await reachOf(sessionId, view.platform ?? 'unknown');
+      const cwd = sm.getSession(sessionId)?.currentDir ?? root;
+      const project = await projectInstructions(root, cwd, cfg.instructionFiles, async path => {
+        const real = await realOf(path, lists.platform);
+        return judgeReach(reachNow(), { effect: 'read', path: real }).verdict === 'allow' ? real : undefined;
+      });
+      const blocks = [...global, ...project.map(({ path, text }) => `项目指令（${path}）：\n${text}`)];
+      return blocks.length > 0 ? blocks : null;
+    },
+  });
+
   // 看与增删附加目录：在哪个会话里敲，看与改的是它所在场所（工作区或聊天窗口）的那一份，同一个场所里的会话共用。门槛由
   // 执行守卫按声明判（看 2 级起，增删只限 owner），这里不另判
   const cmds = caps.commands.use;
@@ -540,6 +591,24 @@ async function run(caps: Caps): Promise<void> {
       const item = `${lifecycle.use.id}/tier`;
       return (await caps.sessionSettings.use.setAs(people, sessionId, item, String(given))).text;
     });
+
+  // 让她在项目根写 AALIS.md：以敲它的人的身份在这个会话里起一轮带说明的输入（不带来源，与人亲手发的一样，写它要申请时出卡），
+  // 写不写、怎么写照判定。注入的指令起不了：那一轮没有敲它的人。判定写它直接拒的（关闭档、越界策略是直接拒绝）不起
+  cmds.command('init', t('initDescription'), { policy: { level: 'owner', confirm: false } }).action(async argv => {
+    const { sessionId, platform, userId, sessionType } = argv.session;
+    const root = projectRootOf(sessionId);
+    if (root === undefined) return t('initNotProject');
+    if (userId === undefined) return t('initNeedsPerson');
+    const file = join(root, 'AALIS.md');
+    const write = { effect: 'write', path: await realOf(file, lists.platform) } as const;
+    const decision = judgeReach((await reachOf(sessionId, platform))(), write);
+    if (decision.verdict === 'deny') return decision.rule === 'no-local-effect' ? t('initOff') : t('initDenied');
+    // 不等这一轮：注入的这一条要等敲 /init 的那条入站处理完才交给 agent，在这里等它就互相等住了
+    caps.gateway.use
+      .ingressMessage({ content: initPrompt(file), sessionId, platform, userId, ...(sessionType && { sessionType }) })
+      .catch(err => logger.use.warn('/init 没能起这一轮:', err));
+    return t('initStarted', { root });
+  });
 
   // 「系统沙箱」诊断由触及登记：没有插件提供沙箱时也报
   caps.doctor.use.registerCheck({

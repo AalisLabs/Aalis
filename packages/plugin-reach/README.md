@@ -4,7 +4,7 @@
 
 ## 角色
 
-运行时插件，提供 `reach` 服务（`forCall`、`homeOf`、`checkDir`、`addDir`、`removeDir`），登记 `/dir` 一组（`/dir status`、`/dir add`、`/dir rm`）。
+运行时插件，提供 `reach` 服务（`forCall`、`homeOf`、`checkDir`、`addDir`、`removeDir`），登记 `/dir` 一组（`/dir status`、`/dir add`、`/dir rm`）、`/mode` 与 `/init`；项目会话里把项目指令文件（默认 `AALIS.md`、`AGENTS.md`，逐层取）交给模型。
 
 ## 安装
 

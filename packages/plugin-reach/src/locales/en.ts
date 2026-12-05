@@ -40,9 +40,13 @@ export default defineLocale<Source>()({
   limitFolderLabel: 'Isolated tier: folder size limit (MB)',
   limitFolderDescription:
     'How much the chat window folder and the session temp area may hold together in the isolated tier: measured before each command starts, which is refused when over; no single file may exceed it either (not limited per file on Windows). Extra directories and worktrees are not counted',
+  instructionFilesLabel: 'Project instruction file names',
+  instructionFilesDescription:
+    "In project sessions, each folder from the project root down to the current folder contributes the first of these files that exists, and they go into her prompt layer by layer; the AALIS.md in this plugin's content folder (self/reach/) is global, comes first and is likewise read only in project sessions. One file name per line, earlier ones are tried first. Adding a file here does not protect it: for her to ask before changing it, add it to the protected landing points as well",
+  instructionFileBadName: 'Project instruction file names: write a file name only, without folders: {entry}',
   landingLabel: 'Protected landing points',
   landingDescription:
-    "Places where whatever is saved gets executed or takes effect automatically. Outside full access, writing them needs a request the owner approves, and sandboxed commands cannot write them. One entry per line: entries starting with ~/ are paths under the user's home folder, and every folder holding them counts too; entries starting with / are absolute paths; entries like self:/ are storage addresses; anything else is a regular expression matched right after a slash in the path, such as \\.envrc$. The default kinds: self:/ holds her personas, skills and the plugins she wrote, which take effect once saved; .git hooks and config run on the next git operation; shell and login files, the global ssh and git config and login items run at the next login or boot; project configs such as .envrc, .vscode and .husky run when the project is opened or a tool runs; AALIS.md, AGENTS.md and .aalis/ are project instructions and project settings. Remove an entry and that kind can be changed without asking outside full access. The git folders of the repositories holding the session's folders are protected per repository on top of this, even with the .git entry removed",
+    "Places where whatever is saved gets executed or takes effect automatically. Outside full access, writing them needs a request the owner approves, and sandboxed commands cannot write them. One entry per line: entries starting with ~/ are paths under the user's home folder, and every folder holding them counts too; entries starting with / are absolute paths; entries like self:/ are storage addresses; anything else is a regular expression matched right after a slash in the path, such as \\.envrc$. The default kinds: self:/ holds her personas, skills and the plugins she wrote, which take effect once saved; .git hooks and config run on the next git operation; shell and login files, the global ssh and git config and login items run at the next login or boot; project configs such as .envrc, .vscode and .husky run when the project is opened or a tool runs; AALIS.md and AGENTS.md are project instructions, read into her prompt on the next turn; .aalis/ holds project settings. Remove an entry and that kind can be changed without asking outside full access. The git folders of the repositories holding the session's folders are protected per repository on top of this, even with the .git entry removed",
   landingEmpty: 'Protected landing points contain an empty entry',
   landingNoPath: 'Protected landing points: ~/ must be followed by a path: {entry}',
   landingNoRoot: 'Protected landing points: no such storage root: {entry}',
@@ -78,6 +82,13 @@ export default defineLocale<Source>()({
   modeHint: "Change this session's tier: /mode <tier name>",
   modeNoSandbox:
     'No sandbox is available on this machine ({reason}): in {tiers, list}, every command needs approval and, once approved, runs directly on this machine',
+  initDescription:
+    'Have her write AALIS.md at the project root. She reads the project and writes what it is and its conventions, rewriting an existing file to match the project as it is now; outside full access, writing it needs a request',
+  initStarted: 'Asked her to read the project and write AALIS.md in {root}',
+  initNotProject: 'Only available in sessions of a project workspace',
+  initNeedsPerson: 'Must be typed by hand: the turn starts as the person who typed it',
+  initOff: 'This session is in the off tier and cannot read or write local files',
+  initDenied: "This session's out-of-bounds policy is to refuse, so the protected AALIS.md cannot be written",
   sandboxMissing: 'No plugin provides a sandbox: install and enable one that does',
   checkSandbox: 'Sandbox available',
   checkNoSandbox: 'No sandbox available: {reason}',

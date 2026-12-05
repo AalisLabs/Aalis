@@ -8,7 +8,7 @@
 
 按一次工具调用签发触及凭据。凭据回答「这一次调用能读写哪些文件、命令在哪执行、能不能联网」：工具经 `forCall` 签发凭据后转交给存储与沙箱，路径类目标要先经 `require` 判过（要问的经调用上下文的 `approveFor` 交给权限守卫）。已接入的有：plugin-tool-system 的文件工具（含取文件 `file_take`）、`cd`、`exec`、下载与 `env_get`（见 [plugin-tool-system](./plugin-tool-system.md)），plugin-office 的本机读写，发媒体与看图的 `path` 和回复里本机路径的媒体标记，取文件，技能的写入与删除，编排定义的写与删，开关 MCP 服务器，经 [sandbox 服务](../services/sandbox.md) 的 `prepareCommand` 起命令的 `exec` 与 `pdf_convert`。凭据判定只按会话的档位，不看这一轮是谁：谁能做由权限守卫按门槛判（见 [plugin-authority](./plugin-authority.md)）；只有子进程环境看这一轮是不是 owner 自己的（见「子进程环境」）。群里的一轮，主目录是这个群的窗口文件夹。
 
-另管两样东西：本会话临时区、子进程环境。还给出场所的主目录（`homeOf`，取法见下表「主目录」一行）、判人给的目录能不能当项目工作区（`checkDir`）、给场所增删附加目录（`addDir`、`removeDir`）、会话此刻的档位与越界策略（`boundaryOf`，执行守卫用），并登记在会话里看与改它所在场所的附加目录的 `/dir` 一组。档位、越界策略与命令联网是本插件的三项按会话设置（见下文「设置」），`/mode` 看与改敲它的那个会话的档位。
+另管两样东西：本会话临时区、子进程环境。还给出场所的主目录（`homeOf`，取法见下表「主目录」一行）、判人给的目录能不能当项目工作区（`checkDir`）、给场所增删附加目录（`addDir`、`removeDir`）、会话此刻的档位与越界策略（`boundaryOf`，执行守卫用），并登记在会话里看与改它所在场所的附加目录的 `/dir` 一组。档位、越界策略与命令联网是本插件的三项按会话设置（见下文「设置」），`/mode` 看与改敲它的那个会话的档位。项目会话里另把项目指令文件交给模型（见「项目指令」），`/init` 让她在项目根写一份。
 
 ## 插件声明
 
@@ -17,7 +17,7 @@ definePlugin({
   name: '@aalis/plugin-reach',
   displayName: '触及',
   subsystem: 'authority',
-  configSchema, // tier、onBoundary、commandNetwork、隔离档的上限与受保护的落点，见下文「设置」
+  configSchema, // tier、onBoundary、commandNetwork、隔离档的上限、项目指令文件名与受保护的落点，见下文「设置」
   uses: {
     provide,
     events,
@@ -32,6 +32,7 @@ definePlugin({
     process: optional(processService),
     commands: optional(commands),
     contributions: optional(contributions),
+    gateway: optional(gateway),
     sandbox: optional(sandbox),
     doctor: optional(doctor),
   },
@@ -43,8 +44,9 @@ definePlugin({
 - `storage` 是必需的：状态、缓存、临时区、默认工作区、聊天窗口的文件夹、存下来就会自己生效的内容与会话附件这几处位置向它要，各是它的 `data`、`cache`、`tmp`、`workspace`、`places`、`self`、`attachments` 根，激活时经 `resolveLocalPath` 取一次；给不出其中哪一处时本插件不激活，不另找一处。
 - `document` 是按会话字段的全局层（宿主配置文档里本实例的那一段），缺席时全局层取插件配置。
 - `process` 缺席时取不到 login shell 的环境，子进程用守护进程的环境。
-- `commands` 缺席时 `/dir` 一组与 `/mode` 的登记留着，它上线后生效。
-- `contributions` 缺席时给模型的环境说明（见下文）同样登记留着。
+- `commands` 缺席时 `/dir` 一组、`/mode` 与 `/init` 的登记留着，它上线后生效。
+- `contributions` 缺席时给模型的环境说明与项目指令（见下文）同样登记留着。
+- `gateway` 是 `/init` 起那一轮用的，缺席时 `/init` 报错。
 - `sandbox` 不在或报不能用时，命令在沙箱里跑的几档（只读、隔离、工作区）每条命令都按在本机执行来批（[api-sandbox](../services/sandbox.md) 的 `prepareCommand` 交在沙箱外执行的判定）。本插件每次现看它：审批卡、`/mode`、给模型的环境说明与「系统沙箱」诊断写明没有可用的沙箱与原因（没有插件提供沙箱，或提供的那一家报的原因）。
 - `doctor` 缺席时「系统沙箱」诊断的登记留着，它上线后生效。
 
@@ -101,6 +103,12 @@ definePlugin({
 
 后台任务的个数与输出的长度不另设：同一会话里同时在跑的可转后台调用有执行器的上限（[plugin-tools](plugin-tools.md)），命令的输出有系统工具的截断。
 
+### 项目指令文件名
+
+插件配置 `instructionFiles`（不按会话覆盖）：有序的文件名列表，默认 `AALIS.md`、`AGENTS.md`。项目会话里每层目录取列表里第一个存在的文件（见「项目指令」），写在前面的先取；`CLAUDE.md` 这类别处用的文件名不在默认里，要读就加进来。只收单段的文件名：空的、`.`、`..`、带 `/` 或 `\` 的，整份配置不用，插件不激活、报出是哪一条。
+
+加进这里的文件不会因此受保护：落点只看下面的「受保护的落点」。要她改它之前先申请，就把它也加进落点，配置界面在这一项的说明里写着这一句。
+
 ### 受保护的落点
 
 插件配置 `landing`（不按会话覆盖）是持久化与自动执行落点：存下来就会被自动执行或生效的地方。非全权档写它们要申请、owner 批（判定要问，原因 `landing`），命令在沙箱里跑的档位里沙箱写不了；判定与沙箱的不可写清单都读它。改了配置插件重新激活，按新的算。一行一条，按先后认：
@@ -122,7 +130,7 @@ definePlugin({
 - git：`.git` 本身（目录形式的，与子模块工作树里文件形式的）与它里面的落点（api-reach 的 `GIT_DIR_LANDING`：钩子、配置、`commondir`、整棵 `modules/**`、`worktrees` 的两级目录等），下一次 git 操作时执行。代价是沙箱里的 `git worktree add`、`git worktree prune` 与子模块的拉取、检出写不了这些地方，要宿主执行。会话的主目录、附加目录与 worktree 所在仓库的 git 目录另由触及按仓库补上（含不叫 `.git` 的与伪装裸仓库的 `HEAD`，见 [api-reach](../api/api-reach.md#解析与判定)），删掉这一条也照旧；
 - shell 与登录：各 shell 的 rc 与 profile 文件、`~/.config/fish`、`~/.ssh`、`~/.gitconfig`、`~/.config/git`；macOS 上另有 `~/Library/LaunchAgents`，Linux 上另有 `~/.config/systemd/user` 与 `~/.config/autostart`。下一次登录或开机时执行；装着它们的 `~/.config`（Linux 另有 `~/.config/systemd`，macOS 另有 `~/Library`）本身也算；
 - 项目里会被工具自动执行的配置：`.envrc`、`.vscode/tasks.json`、`.vscode/settings.json`、`*.code-workspace`、`.husky/**`、`.pre-commit-config.yaml`，以及其他代理与编辑器的可执行配置（`.claude/settings.json`、`.claude/settings.local.json`、`.mcp.json`、`.cursor/` 下的 `hooks.json` 等五个、`.codex/` 下的 `config.toml`、`rules/` 与 hooks），打开项目、跑工具时执行；装着它们的 `.vscode`、`.claude`、`.cursor`、`.codex` 本身也算；
-- 项目指令 `AALIS.md`、`AGENTS.md` 与项目级 `.aalis/`。
+- 项目指令 `AALIS.md`、`AGENTS.md`（下一轮就读进她的提示词，见「项目指令」）与项目级 `.aalis/`。
 
 默认条目里只在一个系统上有的开机自启按平台取。
 
@@ -160,6 +168,8 @@ definePlugin({
 
 目录是指令里的一个词，照指令的分词规则写（引号与反斜杠照主机系统终端的写法，见 [plugin-commands](./plugin-commands.md#选项解析形式)）：名字里带空白的要加引号（macOS、Linux 上也可以用反斜杠转义），不加时多出来的词报错、什么都不改；macOS、Linux 上名字里带引号、反斜杠的同样要括起来或转义，Windows 上反斜杠原样写。`/dir status` 列出来的每个目录都写成照抄回去读得回来的一个词：不带空白、引号、反斜杠的原样；其余的在 macOS、Linux 上用单引号括起来（里面的单引号写成 `'\''`），在 Windows 上带空白的用双引号括起来（结尾的反斜杠写两个）。
 
+`/init` 让她在项目根写一份 `AALIS.md`：以敲它的人的身份在这个会话里起一轮带说明的输入（经网关的 `ingressMessage` 注入，不带 `source`，与人亲手发的一样；说明里请她读项目的结构、说明文档与构建测试的配置，写一份简短的项目说明与约定，已有的按现在的项目改写），回「已请她读项目、在 <项目根> 写 AALIS.md」。写这个文件照判定：它在默认的落点里，非全权档写它要申请、owner 批，全权档不问。不起的几种回原因：不是项目工作区的会话（默认工作区、聊天窗口、找不到根会话的子会话）；注入的指令（没有敲它的人，那一轮出不了审批卡）；判定写 `AALIS.md`（按真实路径、这条消息的平台）直接拒的：关闭档，与越界策略是直接拒绝的非全权档（写落点要问，问的一律拒）。门槛只有 owner，不确认。指令不等那一轮：注入的这一条排在敲 `/init` 的那条入站后面，那条处理完才交给 agent。
+
 另有 `/mode`：不带参数时列出这个会话此刻的档位与五档的名字和说明，没有可用的沙箱时另写一行原因与「只读、隔离、工作区这几档的命令每条都要批准，批了在本机直接执行」；`/mode <档位>` 把敲它的那个会话自己那一层的档位改成它，场所与全局不变。写入交给会话设置的 `setAs`，按这条指令那一轮的人（`argv.session.people`），与 `/session.set <实例 id>/tier <档位>` 是同一份实现：档位名的认法、门槛（只有 owner）与回执都是会话设置的。指令本身是 1 级、不确认。
 
 ## 给模型的环境说明
@@ -172,6 +182,15 @@ definePlugin({
 附加目录：/path/to/notes
 当前目录：/path/to/project/sub
 ```
+
+## 项目指令
+
+项目会话（会话所在的场所是登记的项目工作区，子会话随根会话；找不到根会话的子会话不算）里，经 `agent:prompt` 贡献点（锚点 `knowledge`，会话级、改了文件下一轮才变，放在历史之前）把项目指令交给模型，每个文件一块，先后是：
+
+1. 全局的：本插件内容目录（存储的 `self` 根下 `reach/`，[plugin-storage-local](./plugin-storage-local.md) 放在 `<数据目录>/self/reach/`）里的 `AALIS.md`，写成「全局指令（<路径>）：」加正文。它是宿主的设置，不经判定；只在项目会话里读，默认工作区与聊天窗口的会话不带。
+2. 项目里的：从项目根往下到这个会话的当前目录（会话字段 `currentDir`，没有时是项目根；不在项目根里时只有项目根这一层），每层目录取 `instructionFiles` 里第一个存在的文件（链接按指向的算，同名的目录不算），写成「项目指令（<路径>）：」加正文，按层次排。这个会话读不到的那一层不带、也不改取列表里的下一个：按文件的真实路径、这一轮的入口平台判读，判定不放行的（关闭档、指向拒读清单、读限在围栏内而它在围栏外）不读。某一层的目录读不到（没有权限）时这一轮不交料，组装器记 warn。
+
+一个都没有时不交料。
 
 ## 「系统沙箱」诊断
 
