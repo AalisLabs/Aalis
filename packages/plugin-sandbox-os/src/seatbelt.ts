@@ -171,7 +171,10 @@ function networkClauses(policy: SandboxPolicy): string[] {
  * （自己与自己启动的子孙），沙箱外同一用户的进程（包括宿主）杀不到。POSIX 信号量按建它的进程放行：同一沙箱里建的可用（Python
  * 的 multiprocessing 建锁靠它），沙箱外仍在运行的进程建的按名字也打不开；建它的进程已退出、名字没被删的不在此限。POSIX
  * 共享内存不放行：Seatbelt 对它只有按名字的过滤、没有按建它的进程的，放行就能按名字读写、删掉沙箱外同一用户进程建的；代价是
- * Python 的 multiprocessing.shared_memory 在沙箱里不能用（Queue、Pool、Value 不靠它，照常）
+ * Python 的 multiprocessing.shared_memory 在沙箱里不能用（Queue、Pool、Value 不靠它，照常）。sysctl 都能读，只有读进程命令参数
+ * 与环境的 kern.procargs、kern.procargs2 不放：这两项没放行时 Seatbelt 改按目标进程判 process-info-pidinfo，它不写规则时是放行的
+ * （默认拒管不到），所以另拒同一沙箱以外的目标。沙箱外同一用户的进程（终端、编辑器、宿主）与别的沙箱里的进程，命令参数、环境
+ * 与可执行文件的路径、资源用量都查不到；进程列表（pid、短名、属主）照样看得到
  */
 export function seatbeltProfile(policy: SandboxPolicy, toolchain: readonly string[]): string {
   return `${[
@@ -181,7 +184,8 @@ export function seatbeltProfile(policy: SandboxPolicy, toolchain: readonly strin
     '(allow process-exec)',
     '(allow signal (target same-sandbox))',
     '(allow ipc-posix-sem (semaphore-owner same-sandbox))',
-    '(allow sysctl-read)',
+    '(allow sysctl-read (require-not (sysctl-name-prefix "kern.procargs")))',
+    '(deny process-info-pidinfo (require-not (target same-sandbox)))',
     `(allow mach-lookup (global-name ${MACH_SERVICES.map(quote).join(' ')}))`,
     ...readClauses(policy, toolchain),
     ...writeClauses(policy),

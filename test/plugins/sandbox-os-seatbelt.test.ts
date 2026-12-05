@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createConnection, createServer, type Server } from 'node:net';
@@ -21,6 +22,7 @@ import { seatbeltProfile } from '../../packages/plugin-sandbox-os/src/seatbelt.j
 //   开关都连不上。
 // - 系统服务（mach）只给证书校验、用户名、系统日志与网络配置几样：名单外的按名字查不到，用户名照常取得到。
 // - 信号只能发给同一沙箱里的进程；POSIX 信号量按建它的进程放行；POSIX 共享内存不放行。
+// - 进程信息：沙箱外的进程与别的沙箱里的进程，命令参数、环境与可执行文件的路径查不到；自己与自己起的子进程照旧查得到。
 // ════════════════════════════════════════════════════════════
 
 const darwin = process.platform === 'darwin';
@@ -469,5 +471,80 @@ describe.skipIf(!python3)('Seatbelt 沙箱的 POSIX 共享内存', () => {
     expect(await closed).toEqual([0, null]);
     expect(r.stderr).toContain('PermissionError');
     expect(out).toBe('ready\nholder\n');
+  });
+});
+
+describe.skipIf(!python3)('Seatbelt 沙箱的进程信息', () => {
+  // 探针的命令参数与环境里各放一个占位标记；读的一方只交回标记出现的次数，不交回内容
+  const ARG = `zz-probe-arg-${randomUUID()}`;
+  const ENV = `zz-probe-env-${randomUUID()}`;
+  /**
+   * 读进程信息：给的每个目标取 KERN_PROCARGS2、KERN_PROCARGS（命令参数与环境，读不到时是 errno）里两个标记各出现几次，与
+   * proc_pidpath 取不取得到路径。目标 child 是这里起的子进程（参数与环境带标记），self 是自己（参数带标记）
+   */
+  const READER = [
+    'import ctypes, json, os, subprocess, sys',
+    'libc = ctypes.CDLL(None, use_errno=True)',
+    "libproc = ctypes.CDLL('/usr/lib/libproc.dylib', use_errno=True)",
+    'marks = [mark.encode() for mark in sys.argv[1:3]]',
+    'def procargs(pid, which):',
+    '    mib = (ctypes.c_int * 3)(1, which, pid)',
+    '    size = ctypes.c_size_t(1 << 20)',
+    '    buf = ctypes.create_string_buffer(size.value)',
+    '    if libc.sysctl(mib, 3, buf, ctypes.byref(size), None, 0) != 0: return ctypes.get_errno()',
+    '    return [buf.raw[:size.value].count(mark) for mark in marks]',
+    'def info(pid):',
+    '    path = libproc.proc_pidpath(pid, ctypes.create_string_buffer(4096), 4096) > 0',
+    "    return {'procargs2': procargs(pid, 49), 'procargs': procargs(pid, 38), 'path': path}",
+    'out = {}',
+    'for target in sys.argv[3:]:',
+    "    if target == 'child':",
+    '        code = "print(1, flush=True); import sys; sys.stdin.read()"',
+    "        child = subprocess.Popen([sys.executable, '-I', '-c', code, sys.argv[1]], env={'ZZ_PROBE': sys.argv[2]},",
+    '                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE)',
+    '        child.stdout.readline(); out[target] = info(child.pid); child.stdin.close(); child.wait()',
+    "    else: out[target] = info(os.getpid() if target == 'self' else int(target))",
+    'print(json.dumps(out))',
+  ].join('\n');
+
+  /** 起一个探针进程（给 policy 时在那份规则的沙箱里），等它起好，回它的 pid */
+  async function probe(p?: SandboxPolicy) {
+    const args = ['-e', "console.log('ready');setInterval(()=>{},1000)", ARG];
+    const child = p
+      ? spawn('/usr/bin/sandbox-exec', ['-p', seatbeltProfile(p, []), NODE, ...args], {
+          env: { ZZ_PROBE: ENV },
+          stdio: ['ignore', 'pipe', 'inherit'],
+        })
+      : spawn(NODE, args, { env: { ZZ_PROBE: ENV }, stdio: ['ignore', 'pipe', 'inherit'] });
+    outsiders.push(child);
+    await once(child.stdout, 'data');
+    return child.pid as number;
+  }
+
+  /** 读进程信息：给 policy 时在那份规则的沙箱里读，否则在沙箱外读 */
+  function read(targets: readonly (number | string)[], p?: SandboxPolicy) {
+    writeFileSync(join(W, 'reader.py'), READER);
+    const script = `python3 -I reader.py '${ARG}' '${ENV}' ${targets.join(' ')}`;
+    const r = p
+      ? run(p, script)
+      : spawnSync('/bin/sh', ['-c', script], { cwd: W, encoding: 'utf-8', env: { PATH: '/usr/bin:/bin' } });
+    expect(r.status, r.stderr).toBe(0);
+    return JSON.parse(r.stdout);
+  }
+
+  const readable = { procargs2: [1, 1], procargs: [1, 1], path: true };
+  const EPERM = 1;
+  const hidden = { procargs2: EPERM, procargs: EPERM, path: false };
+
+  it('沙箱外的进程与别的沙箱里的进程：命令参数、环境与路径查不到', async () => {
+    const outside = await probe();
+    const elsewhere = await probe(policy());
+    // 对照：在沙箱外读得到两个探针的标记，量法本身没错
+    expect(read([outside, elsewhere])).toEqual({ [outside]: readable, [elsewhere]: readable });
+    expect(read([outside, elsewhere], policy())).toEqual({ [outside]: hidden, [elsewhere]: hidden });
+  });
+
+  it('自己与自己起的子进程照旧查得到', () => {
+    expect(read(['self', 'child'], policy())).toEqual({ self: readable, child: readable });
   });
 });
