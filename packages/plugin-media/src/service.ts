@@ -920,8 +920,11 @@ export class MediaServiceImpl implements MediaService {
   /**
    * 写回交来的消息对象：只补不换，都按写回这一刻的对象读。识别期间 file-reader 可能已把文件附件的 data 换成存成的附件地址、写好
    * 文件描述（输入阶段中间件的先后取决于登记方的位次，file-reader 在前；一到就开始的识别，输入阶段不一定等它），整表覆盖会把地址
-   * 改回原始数据、把文件描述冲掉。attachments 逐项只补 mimeType、落盘的地址（ref）与识图识别出的描述（description），描述位只填
-   * 本插件写了的位（文件、直通音频等保留已有值）。图位与图的描述：前台的写回照写，后台的写回不盖前台落定过的对象
+   * 改回原始数据、把文件描述冲掉。识别期间输入阶段的中间件还可能增、删或换了附件的顺序：写回这一刻的附件按 data 对上这次处理的
+   * 附件（同一个 data 出现几次的按先后一一对上），对不上的（删掉的、新加的、换了 data 的）不写。data 是附件内容的来源，本插件只读
+   * 不改（落盘的地址另写在 ref 上），描述缓存也按它认图。attachments 逐项只补 mimeType、落盘的地址（ref）与识图识别出的描述
+   * （description），描述位只填本插件写了的位（文件、直通音频等保留已有值）。图位与图的描述：前台的写回照写，后台的写回不盖前台
+   * 落定过的对象
    */
   private writeBack(
     { attachments, landed }: Shared,
@@ -929,23 +932,34 @@ export class MediaServiceImpl implements MediaService {
     others: UnitResult,
     images?: { result: UnitResult; role: Role },
   ): void {
-    const slots = attachments.map((_, i) => target._attachmentDescriptions?.[i]);
+    const current = target.attachments ?? [];
+    const unclaimed = new Map<string, number[]>();
+    for (const [i, a] of attachments.entries()) unclaimed.set(a.data, [...(unclaimed.get(a.data) ?? []), i]);
+    /** 写回这一刻的各个附件是这次处理的第几个；对不上的没有 */
+    const origin = current.map(a => unclaimed.get(a.data)?.shift());
+    const slots = current.map((_, j) => target._attachmentDescriptions?.[j]);
     const described = new Map<number, string>();
     const fill = (result: UnitResult, role: Role) => {
-      for (const [i, outcome] of result.outcomes) {
+      origin.forEach((i, j) => {
+        const outcome = i === undefined ? undefined : result.outcomes.get(i);
+        if (!outcome) return;
         const text = outcomeText(outcome, role);
-        if (text !== undefined) slots[i] = text;
-        if ('description' in outcome && outcome.description) described.set(i, outcome.description);
-      }
+        if (text !== undefined) slots[j] = text;
+        if ('description' in outcome && outcome.description) described.set(j, outcome.description);
+      });
     };
     fill(others, 'background');
     if (images && (images.role === 'foreground' || !this.frontSettled.has(target))) fill(images.result, images.role);
-    target.attachments = (target.attachments ?? []).map((a, i) => ({
-      ...a,
-      ...(!a.mimeType && attachments[i]?.mimeType ? { mimeType: attachments[i].mimeType } : {}),
-      ...(landed[i] ? { ref: landed[i] } : {}),
-      ...(described.has(i) ? { description: described.get(i) } : {}),
-    }));
+    target.attachments = current.map((a, j) => {
+      const i = origin[j];
+      if (i === undefined) return a;
+      return {
+        ...a,
+        ...(!a.mimeType && attachments[i].mimeType ? { mimeType: attachments[i].mimeType } : {}),
+        ...(landed[i] ? { ref: landed[i] } : {}),
+        ...(described.has(j) ? { description: described.get(j) } : {}),
+      };
+    });
     target._attachmentDescriptions = slots;
   }
 

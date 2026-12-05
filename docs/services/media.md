@@ -24,7 +24,7 @@ export interface MediaService {
   transcribe(attachment: MessageAttachment, opts?: TranscribeOptions): Promise<string | undefined>;
 
   // ----- 一站式：处理整条入站消息（输入阶段的中间件、触发插件、存档与 agent 用）-----
-  processMessage(msg: IncomingMessage, options?: ProcessMessageOptions): Promise<MediaProcessReport>; // 把每条附件描述写进 msg._attachmentDescriptions；同一条消息（同一个对象与它的展开拷贝）只处理一次，结果写回传进来的对象；options.turn：等它的一轮，要识图模型描述时开始前台识图，这一轮要等的识别报成这一轮里的一步；出错时拒绝，告警由提供者记一条
+  processMessage(msg: IncomingMessage, options?: ProcessMessageOptions): Promise<MediaProcessReport>; // 把每条附件描述写进 msg._attachmentDescriptions；同一条消息（同一个对象与它的展开拷贝）只处理一次，结果写回传进来的对象，按它此刻的附件逐个按 data 对上（处理途中删掉、新加与换了 data 的不写）；options.turn：等它的一轮，要识图模型描述时开始前台识图，这一轮要等的识别报成这一轮里的一步；出错时拒绝，告警由提供者记一条
   turnImages(msg: IncomingMessage, acceptsImages: boolean): TurnImages;          // 这一轮怎么看这条的图：交原图（都不给）、等描述（wait）或看不了（note 是写给主模型的一行原因）
 
   // ----- 单图/单视频主动识别 + 描述缓存 -----

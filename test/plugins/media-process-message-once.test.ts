@@ -1,5 +1,5 @@
 import type { Logger } from '@aalis/core';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { sessionAttachments } from '../../packages/api-media/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
@@ -10,7 +10,7 @@ import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugi
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { fixedRef, pngMediaRuntime, recognitionCaps } from '../fixtures/service-ref.js';
+import { fixedRef, PNG_BYTES, pngMediaRuntime, recognitionCaps } from '../fixtures/service-ref.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { deferred } from '../helpers/deferred.js';
@@ -26,6 +26,9 @@ import { deferred } from '../helpers/deferred.js';
 //
 // 触发判定启动的识别，宿主放行时不等它执行完毕，识别可能与输入阶段的处理并发：两边的写回都按
 // 写回那一刻的消息只补不换，file-reader 换好的附件地址与另一方的描述都保留。
+//
+// 识别途中输入阶段的中间件可能增、删或换了附件的顺序：写回按附件的 data 对上，描述写到它自己身上；
+// 删掉的不写，新加的不写。
 // ════════════════════════════════════════════════════════════
 
 const warns: string[] = [];
@@ -35,8 +38,11 @@ const logger = {
   warn: (...args: unknown[]) => void warns.push(args.map(String).join(' ')),
 } as unknown as Logger;
 
-/** visionGate：识别模型在它落定前不返回，用来把识别卡在途中。processed 记下发出的 media:processed */
-function makeSvc(visionGate?: Promise<void>) {
+/**
+ * visionGate：识别模型在它落定前不返回，用来把识别卡在途中。looks 给了时第 n 次识图回 looks[n-1]（一条消息的图一张接一张识别），
+ * 没给时都回「一只橘猫」。processed 记下发出的 media:processed
+ */
+function makeSvc(visionGate?: Promise<void>, looks?: readonly string[]) {
   const calls = { vision: 0, audio: 0 };
   const processed: Array<{ sessionId: string; report: unknown }> = [];
   const cfg = {
@@ -61,9 +67,9 @@ function makeSvc(visionGate?: Promise<void>) {
   pngMediaRuntime();
   const recognition = recognitionCaps(logger, {
     see: async () => {
-      calls.vision++;
+      const n = calls.vision++;
       await visionGate;
-      return '一只橘猫';
+      return looks?.[n] ?? '一只橘猫';
     },
     hear: () => {
       calls.audio++;
@@ -274,5 +280,96 @@ describe('识别与 file-reader 预处理并发：写回只补不换', () => {
     await reading;
     expect(msg.attachments?.[0].data).toMatch(/^attachments:\//);
     expect(msg.attachments?.[0].mimeType, '识别补上的 mimeType 应保留').toBe('text/plain');
+  });
+});
+
+describe('识别途中附件列表变了：写回按附件的 data 对上', () => {
+  const stored = (name: string) => ({
+    kind: 'image' as const,
+    data: `data:/images/onebot_10000_group_20001/onebot/${name}.jpg`,
+  });
+
+  it('换了顺序：描述、描述位、落盘的地址与 mimeType 跟着附件走', async () => {
+    const vision = deferred();
+    const { svc, calls } = makeSvc(vision.promise, ['图一', '图二']);
+    // 内联交来的图：识别时落盘，写回时补上 ref
+    const inline = {
+      kind: 'image' as const,
+      data: `data:image/png;base64,${Buffer.concat([PNG_BYTES, Buffer.from('<换序>')]).toString('base64')}`,
+    };
+    const voice = { kind: 'audio' as const, data: 'https://example.invalid/voice/reorder.amr' };
+    const later = stored('reorder');
+    const msg = message([inline, voice, later]);
+
+    const recognition = svc.processMessage(msg);
+    await vi.waitFor(() => expect(calls.vision).toBe(1));
+    msg.attachments = [later, inline, voice];
+    vision.resolve();
+    await recognition;
+
+    const [first, second, third] = msg.attachments;
+    expect(first).toEqual({ ...later, mimeType: 'image/jpeg', description: '图二' });
+    expect(second).toEqual({
+      ...inline,
+      mimeType: 'image/png',
+      ref: expect.stringMatching(/^attachments:\//),
+      description: '图一',
+    });
+    expect(third).toEqual({ ...voice, mimeType: 'audio/amr' });
+    expect(msg._attachmentDescriptions).toEqual([
+      expect.stringContaining('图二'),
+      expect.stringContaining(`图一 | ref:${second.ref}`),
+      '[音频] 你好',
+    ]);
+  });
+
+  it('删了一个：它的描述不落到别的附件上，描述位与附件一样长', async () => {
+    const vision = deferred();
+    const { svc, calls } = makeSvc(vision.promise, ['图一', '图二']);
+    const [gone, kept] = [stored('remove-1'), stored('remove-2')];
+    const msg = message([gone, kept]);
+
+    const recognition = svc.processMessage(msg);
+    await vi.waitFor(() => expect(calls.vision).toBe(1));
+    msg.attachments = [kept];
+    vision.resolve();
+    await recognition;
+
+    expect(msg.attachments).toEqual([{ ...kept, mimeType: 'image/jpeg', description: '图二' }]);
+    expect(msg._attachmentDescriptions).toEqual([expect.stringContaining('图二')]);
+  });
+
+  it('新加的一个：不是这次识别的，什么都不补', async () => {
+    const vision = deferred();
+    const { svc, calls } = makeSvc(vision.promise, ['图一']);
+    const [own, added] = [stored('add-1'), stored('add-2')];
+    const msg = message([own]);
+
+    const recognition = svc.processMessage(msg);
+    await vi.waitFor(() => expect(calls.vision).toBe(1));
+    msg.attachments = [added, own];
+    vision.resolve();
+    await recognition;
+
+    expect(msg.attachments).toEqual([added, { ...own, mimeType: 'image/jpeg', description: '图一' }]);
+    expect(msg._attachmentDescriptions).toEqual([undefined, expect.stringContaining('图一')]);
+  });
+
+  it('同一个 data 出现两次：按先后一一对上，各写各的结果', async () => {
+    // 第一次识别没返回内容（失败不进描述缓存），第二张照常识别
+    const { svc } = makeSvc(undefined, ['', '图二']);
+    const twice = stored('twice');
+    const msg = message([twice, { ...twice }]);
+
+    await svc.processMessage(msg);
+
+    expect(msg.attachments).toEqual([
+      { ...twice, mimeType: 'image/jpeg' },
+      { ...twice, mimeType: 'image/jpeg', description: '图二' },
+    ]);
+    expect(msg._attachmentDescriptions).toEqual([
+      expect.stringContaining('获取或识别失败'),
+      expect.stringContaining('图二'),
+    ]);
   });
 });
