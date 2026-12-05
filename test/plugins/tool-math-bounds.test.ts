@@ -528,6 +528,14 @@ describe('math_financial 的期数、年限与现金流在入口限规模', () =
     expect(out.error).toBe('期数（月）取整后必须在 1 到 1200 之间');
   });
 
+  // 期数为 0 时月供是本金除以 0，不是有限数，序列化成 null 当结果交回
+  it.each([0, 0.4, -12, 'x'])('等额本息的期数 %s：当场回错误', async periods => {
+    for (const rate of [0, 0.05]) {
+      const out = await callWithin(1000, financial(), { operation: 'loan_payment', principal: 120000, rate, periods });
+      expect(out).toEqual({ error: '期数（月）取整后必须至少为 1' });
+    }
+  });
+
   it.each([
     ['double_declining', Number.POSITIVE_INFINITY],
     ['double_declining', 101],
@@ -581,6 +589,21 @@ describe('math_financial 的期数、年限与现金流在入口限规模', () =
     expect(out.futureValue).toBeCloseTo(112, 9);
   });
 
+  // 导数一项 2 × 1e308 溢出成无穷，牛顿步长成了 0，迭代当场「收敛」在起点 0.1（正确约 61.8%）
+  it('irr 的中间量溢出成无穷：回错误，不把起点当结果交回', async () => {
+    const out = await callWithin(1000, financial(), { operation: 'irr', cashflows: [-1e308, 1e308, 1e308] });
+    expect(out).toEqual({ error: '无法收敛计算 IRR' });
+  });
+
+  it.each([
+    ['累加溢出', 0, [1e308, 1e308]],
+    ['折现因子为 0', -1, [-100, 110]],
+    ['rate 不是数', 'x', [-100, 110]],
+  ])('npv %s：回错误，不交回 null', async (_, rate, cashflows) => {
+    const out = await callWithin(1000, financial(), { operation: 'npv', rate, cashflows });
+    expect(out).toEqual({ error: 'NPV 算出来不是有限数（数额溢出，或 rate 不是有效的数），算不出结果' });
+  });
+
   it('上界以内照常算', async () => {
     const npv = await callWithin(1000, financial(), { operation: 'npv', rate: 0.1, cashflows: [-100, 110] });
     expect(npv.npv).toBeCloseTo(0, 9);
@@ -593,6 +616,13 @@ describe('math_financial 的期数、年限与现金流在入口限规模', () =
       periods: 1200,
     });
     expect(loan.firstMonthPayment).toBeCloseTo(700, 6);
+    const oneMonth = await callWithin(1000, financial(), {
+      operation: 'loan_payment',
+      principal: 120000,
+      rate: 0.12,
+      periods: 1,
+    });
+    expect(oneMonth.monthlyPayment).toBeCloseTo(121200, 6);
     const dep = await callWithin(1000, financial(), {
       operation: 'depreciation',
       assetCost: 10000,

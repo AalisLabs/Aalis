@@ -104,6 +104,7 @@ export function registerFinancialTools(tools: BoundTools): void {
             const P = Number(args.principal ?? 0);
             const annualRate = Number(args.rate ?? 0);
             const months = Math.round(Number(args.periods ?? 0));
+            if (!(months >= 1)) return JSON.stringify({ error: '期数（月）取整后必须至少为 1' });
             const r = annualRate / 12;
             if (r === 0) {
               const monthly = P / months;
@@ -186,6 +187,10 @@ export function registerFinancialTools(tools: BoundTools): void {
             let npv = 0;
             for (let i = 0; i < cashflows.length; i++) {
               npv += cashflows[i] / (1 + r) ** i;
+            }
+            // 累加溢出、折现因子为 0 或 rate 不是数时结果不是有限数，序列化成 null：如实报错
+            if (!Number.isFinite(npv)) {
+              return JSON.stringify({ error: 'NPV 算出来不是有限数（数额溢出，或 rate 不是有效的数），算不出结果' });
             }
             return JSON.stringify({ rate: r, npv, cashflows: cashflows.length });
           }
@@ -299,7 +304,9 @@ function computeIRR(cashflows: number[]): number | null {
     }
     if (Math.abs(dnpv) < 1e-15) return null;
     const newRate = rate - npv / dnpv;
-    if (Math.abs(newRate - rate) < 1e-10) return newRate;
+    // 导数溢出成无穷时步长是有限数除以无穷、成了 0，看着像收敛：这时算不出，不把当前利率当结果交回。npv 不是有限数时步长
+    // 也不是有限数，不会落进这里
+    if (Math.abs(newRate - rate) < 1e-10) return Number.isFinite(dnpv) ? newRate : null;
     rate = newRate;
   }
   return null;
