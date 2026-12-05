@@ -173,7 +173,7 @@ async function boot({
 
   const archived: Message[] = [];
   host.events.use.on('inbound:message:archived', ({ archivedMessage }) => void archived.push(archivedMessage));
-  const history = async (sessionId = LOCAL) => (await host.memory.use.getFullHistory?.(sessionId, Infinity)) ?? [];
+  const history = (sessionId = LOCAL) => host.memory.use.getFullHistory(sessionId, Infinity);
   /** 交给 agent：它在这一条处理完时才兑现，用例不等它，看主模型收到了什么 */
   const send = (message: IncomingMessage) => host.agent.use.handleMessage(message);
   return { host, model, recognition, archived, history, send };

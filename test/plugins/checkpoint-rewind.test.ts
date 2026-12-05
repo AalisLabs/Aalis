@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { TurnManifest } from '../../packages/plugin-checkpoint/src/service.js';
+import { CheckpointServiceImpl, type TurnManifest } from '../../packages/plugin-checkpoint/src/service.js';
 import { t } from '../../packages/plugin-checkpoint/src/texts.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
-import { CREDENTIAL, makeCheckpointService, CHECKPOINT_ROOT as ROOT } from '../fixtures/checkpoint-disk.js';
+import { CREDENTIAL, makeCheckpointService, CHECKPOINT_ROOT as ROOT, TMP_DIR } from '../fixtures/checkpoint-disk.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
@@ -188,6 +188,22 @@ describe('checkpoint 只回对话', () => {
     expect(deleted).toEqual([[101, 102]]);
     expect(emitted).toEqual(['messages-deleted s', 'history s']);
     expect(disk.get('/w/a.txt')).toBe('a1');
+  });
+
+  it('没注入记忆服务的实例回滚别的实例记下的一轮：对话没有回滚，报没有记忆服务', async () => {
+    const { svc, storage, files } = makeCheckpointService();
+    withMemory(svc, [{ role: 'user', content: '改一下', timestamp: 101, metadata: { turnId: 't1' } }] as Message[]);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(100);
+    await turn(svc, 's', 't1', () => files.writeFile('/w/a.txt', 'a1'));
+    vi.useRealTimers();
+
+    const logger = { debug() {}, info() {}, warn() {}, error() {} };
+    const cfg = { rootUri: ROOT, tmpDir: TMP_DIR, maxFileSize: 1024 * 1024, keepSessions: 0, keepTurns: 0 };
+    const bare = new CheckpointServiceImpl(cfg, logger as never, storage as never);
+    expect(await bare.rollback('s', 't1', 'chat', CREDENTIAL)).toMatchObject({
+      errors: [{ path: '', reason: t('noMemory') }],
+    });
   });
 });
 

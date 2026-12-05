@@ -346,9 +346,7 @@ function registerCommands({
     // 预检：消息历史清不了就整条不执行。各插件的 memory:clear 中间件先于消息清理运行，放行就会清掉摘要、待办、
     // 附件等，留下「消息还在、其余已清」的半截状态。预检只决定执行与否，清理时另取当时的记忆后端
     const clearsMessages = !types || types.includes('context');
-    const memoryAtStart = memory.present ? memory.use : undefined;
-    if (clearsMessages && !memoryAtStart) return t('noMemoryBackend');
-    if (clearsMessages && isGlobal && !memoryAtStart?.clearAll) return t('noGlobalClear');
+    if (clearsMessages && !memory.present) return t('noMemoryBackend');
     const clearData: HookContextMap['memory:clear'] = {
       scope,
       types,
@@ -365,7 +363,6 @@ function registerCommands({
           if (!memory.present) throw new TextError(t('memoryGone'));
           const memoryService = memory.use;
           if (isGlobal) {
-            if (!memoryService.clearAll) throw new TextError(t('noGlobalClearMidway'));
             await memoryService.clearAll();
             clearData.results.push({
               source: 'memory',

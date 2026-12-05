@@ -182,10 +182,10 @@ describe('listMetadataKeys 连读不出的条目一并列出', () => {
   it('files：只列本命名空间的键，读不出的条目也列出，不记 warn', () =>
     withFiles(async ({ mem, warns }) => {
       await mem.saveMetadata('other', 'elsewhere', { id: 'elsewhere' });
-      expect(await mem.listMetadataKeys?.('sessions')).toEqual(
+      expect(await mem.listMetadataKeys('sessions')).toEqual(
         ['good', 'no-time', 'text-time', 'null', 'array', 'bare', 'plain'].toSorted(),
       );
-      expect(await mem.listMetadataKeys?.('none')).toEqual([]);
+      expect(await mem.listMetadataKeys('none')).toEqual([]);
       expect(warns).toEqual([]);
     }));
 });

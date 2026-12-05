@@ -213,7 +213,7 @@ function holdFirstTurn(s: Awaited<ReturnType<typeof boot>>) {
 
 /** 群里她的回复几条 */
 const replies = async (s: Awaited<ReturnType<typeof boot>>) =>
-  ((await s.host.memory.use.getFullHistory?.(ROOM, Infinity)) ?? []).filter(m => m.role === 'assistant').length;
+  (await s.host.memory.use.getFullHistory(ROOM, Infinity)).filter(m => m.role === 'assistant').length;
 
 /** 像 /clear 那样清群里的消息历史：经 agent 按住、停下，再跑清理链 */
 const clearHistory = (s: Awaited<ReturnType<typeof boot>>) =>
@@ -431,22 +431,6 @@ describe('群里的话一到就记', () => {
     expect(users.filter(text => text.includes('<甲>'))).toHaveLength(1);
   });
 
-  it('记忆后端不能按时间戳改：不一到就记，进一轮时记成带识别结果的样子，只有一条', async () => {
-    const s = await boot({ recognize: () => ['一只猫'] });
-    s.host.provide.use(memory, wrapMemory(s.backend(), { replaceMessageAt: undefined }), { priority: 1000 });
-    const first = holdFirstTurn(s);
-    await s.say(ROOM, '<看图>', { attachments: [{ kind: 'image', data: 'https://example.invalid/a.png' }] });
-    await first.entered;
-    expect(await s.users(ROOM), '到的时候不记').toEqual([]);
-    first.release();
-    await vi.waitFor(() => expect(s.model.requests.length).toBe(1));
-    const last = s.model.requests[0].messages.filter(m => m.role === 'user').at(-1);
-    expect(String(last?.content)).toContain('<看图>');
-    expect(String(last?.content)).toContain('一只猫');
-    const stored = (await s.host.memory.use.getHistory(ROOM, Infinity)).filter(m => m.role === 'user');
-    expect(stored).toHaveLength(1);
-    expect(stored[0].content).toContain('一只猫');
-  });
   it('补成最终的样子时存储写失败（这一轮的输入没有归档的那一条）：交给模型时它按一到就记下的时间戳认出，只出现一次', async () => {
     const s = await boot();
     const replaceMessageAt = async () => {
@@ -503,7 +487,7 @@ describe('群里的话一到就记', () => {
   it('注入开着的一轮里群友的话排着，这时手动压缩：压进摘要的只到它之前，下一轮它作为输入只出现一次', async () => {
     const s = await boot({ summary: true });
     const replies = async () =>
-      ((await s.host.memory.use.getFullHistory?.(ROOM, Infinity)) ?? []).filter(m => m.role === 'assistant').length;
+      (await s.host.memory.use.getFullHistory(ROOM, Infinity)).filter(m => m.role === 'assistant').length;
     for (const [n, content] of ['<更早>', '<早先>'].entries()) {
       await s.say(ROOM, content);
       await vi.waitFor(async () => expect(await replies()).toBe(n + 1));
@@ -874,7 +858,7 @@ describe('交给她的先后照到的先后', () => {
       metadata: Record<string, unknown>,
     ) => {
       if (content.includes('<B>')) throw new Error('存储写失败');
-      return inner.replaceMessageAt?.(sessionId, timestamp, content, metadata) ?? 0;
+      return inner.replaceMessageAt(sessionId, timestamp, content, metadata);
     };
     s.host.provide.use(memory, wrapMemory(inner, { replaceMessageAt }), { priority: 1000 });
     const silent = judgeSilent(s, '<B>');

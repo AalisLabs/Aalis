@@ -9,7 +9,6 @@ import {
 } from '../../packages/plugin-session-server/src/history.js';
 import { type TextRef, toSource } from '../../packages/schema-i18n/src/index.js';
 import {
-  CONTROL_KINDS,
   type Message,
   outboundMarkerMessage,
   outboundMediaMessage,
@@ -158,7 +157,7 @@ describe('历史归并', () => {
         metadata: { [K.Source]: 'zz-reporter:1', [K.HostNoticeKind]: 'zz-report' },
       },
     ];
-    const memory = { getHistory: async () => raw } as unknown as MemoryService;
+    const memory = { getFullHistory: async () => raw } as unknown as MemoryService;
     const { items } = await readHistory(
       memory,
       'onebot:1:group:2',
@@ -196,7 +195,7 @@ describe('历史归并', () => {
     for (const item of items) expect(SessionItemSchema.safeParse(item).success, item.itemId).toBe(true);
   });
 
-  it('翻页时读完与否按后端数条数的口径判：getFullHistory 按位置数，事件标记也占条数；没有它时兜底的 getHistory 只数对话消息（kind 不属于 CONTROL_KINDS 的），读回的对话消息少于要的条数就是读完了；字段不对、不进历史的那条两种都数', async () => {
+  it('翻页时读完与否按读回的条数判：getFullHistory 按位置数，事件标记也占条数，字段不对、不进历史的那条也数；读回的少于要的条数就是读完了', async () => {
     const K = WellKnownMetadataKeys;
     const asked = (content: string, timestamp: number): Message => ({ role: 'user', content, timestamp });
     const silent = (turnId: string, timestamp: number): Message => ({
@@ -223,7 +222,6 @@ describe('历史归并', () => {
       { role: 'user', content: 42, timestamp: 6 } as unknown as Message,
       silent('t2', 7),
     ];
-    const said = stored.flatMap((m, i) => (CONTROL_KINDS.includes(m.kind ?? '') ? [] : [i]));
     const shape = (items: SessionItem[]) =>
       items.map(i => (i.kind === 'turn' ? i.turnId : 'text' in i && i.text !== '' ? i.text : i.kind));
     /** 每页 2 条，从最新的翻到头 */
@@ -245,17 +243,14 @@ describe('历史归并', () => {
     }
     const expected = [['t2'], ['<乙>', 'agent-message'], ['<甲>', 't1']];
 
-    const getFullHistory = async (_sessionId: string, limit: number) => stored.slice(-limit);
-    expect(await pages({ getFullHistory })).toEqual(expected);
-    // 只有 getHistory 的后端照契约只数对话消息，读出第 limit+1 新的那条对话消息之后的全部：后两页要 6 条时读回 5 条对话
-    // 消息（连标记 7 条）就是读完了，不再要 12 条
     const reads: number[] = [];
-    const getHistory = async (_sessionId: string, limit: number) => {
+    const getFullHistory = async (_sessionId: string, limit: number) => {
       reads.push(limit);
-      return stored.slice((said[said.length - limit - 1] ?? -1) + 1);
+      return stored.slice(-limit);
     };
-    expect(await pages({ getHistory })).toEqual(expected);
-    expect(reads).toEqual([3, 3, 6, 3, 6]);
+    expect(await pages({ getFullHistory })).toEqual(expected);
+    // 每页先要 limit+1 条，不够往前扩时加倍；最后一页要 12 条读回 7 条，读完了，不再往前要
+    expect(reads).toEqual([3, 6, 3, 6, 3, 6, 12]);
   });
 
   it('存档里的附件清单与发言人写的话按类型取：不是数组、种类不认识、名字与地址不是字符串的项不认，空串的发言照样是发言', () => {

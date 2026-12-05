@@ -56,11 +56,11 @@ describe('文件记忆读文件的次数', () => {
     // 文件还不在时读一次；之后第一条追加建出文件
     expect(await mem.getHistory('s')).toEqual([]);
     for (const m of [msg('m0', 1000), msg('m1', 2000), msg('m2', 3000), msg('m3', 4000)]) await mem.saveMessage('s', m);
-    expect(await mem.countHistory!('s')).toBe(4);
+    expect(await mem.countHistory('s')).toBe(4);
     await mem.archiveSpan('s', { count: 1, keep: [] });
-    await mem.replaceMessageAt!('s', 2000, 'n1', {});
-    await mem.updateMessageContent!('s', 'm2', 'n2');
-    await mem.deleteMessagesByTimestamps!('s', [4000]);
+    await mem.replaceMessageAt('s', 2000, 'n1', {});
+    await mem.updateMessageContent('s', 'm2', 'n2');
+    await mem.deleteMessagesByTimestamps('s', [4000]);
 
     expect(contents(await mem.getHistory('s'))).toEqual(['n1', 'n2']);
     expect(count('readFile', active)).toBe(1);
@@ -71,13 +71,13 @@ describe('文件记忆读文件的次数', () => {
     const archive = join(dir, 'archive', 's.jsonl');
 
     // 文件还不在时读一次；之后第一次归档建出文件
-    expect(await mem.getFullHistory!('s')).toEqual([]);
+    expect(await mem.getFullHistory('s')).toEqual([]);
     for (let i = 0; i < 6; i++) await mem.saveMessage('s', msg(`m${i}`, 1000 * (i + 1)));
     await mem.archiveSpan('s', { count: 2, keep: [] });
     await mem.archiveSpan('s', { count: 2, keep: [] });
 
-    expect(contents(await mem.getFullHistory!('s'))).toEqual(['m0', 'm1', 'm2', 'm3', 'm4', 'm5']);
-    expect(contents(await mem.getMessagesBySessionRange!('s', 2000, 3000))).toEqual(['m1', 'm2']);
+    expect(contents(await mem.getFullHistory('s'))).toEqual(['m0', 'm1', 'm2', 'm3', 'm4', 'm5']);
+    expect(contents(await mem.getMessagesBySessionRange('s', 2000, 3000))).toEqual(['m1', 'm2']);
     expect(count('readFile', archive)).toBe(1);
   });
 
@@ -92,14 +92,14 @@ describe('文件记忆读文件的次数', () => {
       archive,
       `${[msg('a', 1000), ...filler, msg('b', 1001), ...c].map(m => JSON.stringify(m)).join('\n')}\n`,
     );
-    expect(contents(await mem.getFullHistory!('s', 1))).toEqual([filler[99].content]);
+    expect(contents(await mem.getFullHistory('s', 1))).toEqual([filler[99].content]);
 
     let before = count('read', archive);
-    expect(contents(await mem.getMessagesBySessionRange!('s', 1000, 1001))).toEqual(['a', 'b']);
+    expect(contents(await mem.getMessagesBySessionRange('s', 1000, 1001))).toEqual(['a', 'b']);
     expect(count('read', archive) - before).toBe(2);
 
     before = count('read', archive);
-    expect(contents(await mem.getMessagesBySessionRange!('s', 2000, 2009))).toEqual(['c0', 'c1', 'c2']);
+    expect(contents(await mem.getMessagesBySessionRange('s', 2000, 2009))).toEqual(['c0', 'c1', 'c2']);
     expect(count('read', archive) - before).toBe(1);
   });
 
@@ -108,11 +108,11 @@ describe('文件记忆读文件的次数', () => {
     const archive = join(dir, 'archive', 's.jsonl');
     mkdirSync(join(dir, 'archive'));
     writeFileSync(archive, Array.from({ length: 2500 }, (_, i) => `${JSON.stringify(msg(`x${i}`, i + 1))}\n`).join(''));
-    expect(await mem.getFullHistory!('s', 0)).toEqual([]);
+    expect(await mem.getFullHistory('s', 0)).toEqual([]);
 
     const before = count('read', archive);
-    expect(await mem.updateMessageContent!('s', 'x', 'y', 1)).toBe(1);
+    expect(await mem.updateMessageContent('s', 'x', 'y', 1)).toBe(1);
     expect(count('read', archive) - before).toBe(1);
-    expect(contents(await mem.getFullHistory!('s', 2))).toEqual(['x2498', 'y2499']);
+    expect(contents(await mem.getFullHistory('s', 2))).toEqual(['x2498', 'y2499']);
   });
 });

@@ -146,7 +146,7 @@ async function world(backend?: { memory: MemoryService; logHub: LogHub }) {
     const namespaces: Record<string, string[]> = {};
     for (const ns of Object.keys(SEED)) namespaces[ns] = (await mem.listMetadata(ns)).map(e => e.key).sort();
     const messages: Record<string, number> = {};
-    for (const s of ['s-cur', 's-other']) messages[s] = (await mem.getFullHistory!(s)).length;
+    for (const s of ['s-cur', 's-other']) messages[s] = (await mem.getFullHistory(s)).length;
     return { namespaces, messages };
   }
 

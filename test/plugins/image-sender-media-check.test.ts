@@ -63,7 +63,7 @@ function startApp(histories: Record<string, Message[]>) {
     },
     registerGroup: () => () => {},
   } as never);
-  host.provide.use(memory, { getHistory: async (sessionId: string) => histories[sessionId] ?? [] } as never);
+  host.provide.use(memory, { getFullHistory: async (sessionId: string) => histories[sessionId] ?? [] } as never);
   const ownerSession: SessionInfo = {
     id: OWNER_SESSION,
     children: [],

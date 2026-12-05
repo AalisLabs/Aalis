@@ -178,7 +178,7 @@ describe('取文件', () => {
       content: '<占位>',
       metadata: { [WellKnownMetadataKeys.Attachments]: [{ kind: 'file', ref: received(GROUP) }] },
     };
-    memory.getHistory = async (id: string) => (id === session ? [recorded] : []);
+    memory.getFullHistory = async (id: string) => (id === session ? [recorded] : []);
     expect(await take({ ref: received(GROUP), path: 'g.pdf' })).toMatchObject({ ok: true });
     expect(cards).toEqual([[{ ok: true, inRange: false }]]);
     // 按 id 兜底建档的空记录判不出来历

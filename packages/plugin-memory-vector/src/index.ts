@@ -322,12 +322,6 @@ async function run(caps: Caps): Promise<void> {
     config,
     lifecycle,
   } = caps;
-  // memory 是可选依赖，provider 换人不级联重载本插件：引用与能力探测都必须在调用点现算，
-  // 否则 provider 晚于本插件注册时 hasRangeQuery 永久为假，或扩窗落在已关闭的旧实例上。
-  function hasRangeQuery(): boolean {
-    return memory.present && typeof memory.use.getMessagesBySessionRange === 'function';
-  }
-
   const parsed = parseConfig(configSchema, config.use, logger.use);
   const fields = caps.sessionFields.use.fields(configSchema, caps);
 
@@ -347,18 +341,13 @@ async function run(caps: Caps): Promise<void> {
     recallRoles: parsed.recallRoles,
   };
 
-  // 启动日志与下方 warn 都是启动时刻的快照（此后按调用点现算，不再据此判定）
   logger.use.info(
-    `向量记忆已启动: ${await vectorstore.use.size()} 条向量, 范围查询=${hasRangeQuery() ? '可用' : '不可用'}, ` +
+    `向量记忆已启动: ${await vectorstore.use.size()} 条向量, ` +
       `userBoost=${cfg.search.userPriorityBoost}, expandWindow=${cfg.contextExpand.window}, ` +
       `单条截断=${cfg.search.perItemMaxChars > 0 ? `${cfg.search.perItemMaxChars}字` : '不截断'}, minScore=${cfg.search.minScore}, ` +
       `indexConcurrency=${cfg.indexing.concurrency <= 0 ? 'unlimited' : cfg.indexing.concurrency}, ` +
       `indexQueue=${cfg.indexing.maxQueueSize <= 0 ? 'unlimited' : cfg.indexing.maxQueueSize}`,
   );
-
-  if (!hasRangeQuery() && cfg.contextExpand.window > 0) {
-    logger.use.warn('当前 memory 后端不支持范围查询，contextExpand 将退化为仅命中本身');
-  }
 
   provide.use(semanticMemory, { name: 'vector-memory' });
 
@@ -558,7 +547,7 @@ async function run(caps: Caps): Promise<void> {
    * 扩窗取数：按会话聚合命中点，每个会话用覆盖全部命中点的宽时间窗（前后各 4 小时缓冲，足以覆盖
    * 数十条邻居的常见场景）一次范围查询，避免多次小查询；再定位每个命中点，先找同时间戳的 user 消息，
    * 找不到再退回同时间戳的任意角色。
-   * `crossSession` 为 false 时只取当前会话的命中。memory 不在或不支持范围查询时返回空表；
+   * `crossSession` 为 false 时只取当前会话的命中。memory 不在时返回空表；
    * 单个会话查询失败只记告警、该会话缺席，中止则原样抛出。
    */
   async function loadPivotWindows(
@@ -568,8 +557,8 @@ async function run(caps: Caps): Promise<void> {
     signal?: AbortSignal,
   ): Promise<Map<string, PivotWindow>> {
     const windows = new Map<string, PivotWindow>();
-    const mem = memory.present ? memory.use : undefined;
-    if (!mem?.getMessagesBySessionRange) return windows;
+    if (!memory.present) return windows;
+    const mem = memory.use;
 
     const sessionPivots = new Map<string, number[]>();
     for (const r of hits) {
@@ -1225,7 +1214,7 @@ async function run(caps: Caps): Promise<void> {
         }
 
         // 为每个命中按 sessionId 取 ±W 条相邻消息（情景扩展）
-        // 仅当 effectiveWindow > 0 且 memory 服务支持范围查询时启用
+        // 仅当 effectiveWindow > 0 时启用；memory 不在时没有邻居
         type CtxEntry = { ts: number; role: string; text: string };
         const contextBySessionPivot = new Map<string, CtxEntry[]>(); // key = `${sid}|${ts}`
         const windows =

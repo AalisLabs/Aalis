@@ -183,29 +183,21 @@ export function historyStart(count: number, limit: number): number {
 
 /**
  * 读发给模型的会话历史：活跃历史丢掉最早的 historyStart 条对话消息，余下的到末尾；count 是活跃历史里对话消息的条数（条数只数
- * 对话消息，与 api-memory 的 countHistory 同一口径；真实回合与 token:request 的快照共用）。后端有 countHistory 时先数再按条数
- * 只读起点之后的那一段（没超线时读最近条数线那么多条：数完到读之间进来的消息不会挤掉最早那条），没有时读全部再切，两条路是同一段
+ * 对话消息，与 api-memory 的 countHistory 同一口径；真实回合与 token:request 的快照共用）。条数线为 0 时读全部、不另数；不为 0 时
+ * 先数再按条数只读起点之后的那一段（没超线时读最近条数线那么多条：数完到读之间进来的消息不会挤掉最早那条）
  */
 export async function readHistory(
   memory: Pick<MemoryService, 'getHistory' | 'countHistory'>,
   sessionId: string,
   limit = 0,
 ): Promise<{ messages: Message[]; count: number }> {
-  let messages: Message[];
-  let count: number;
-  let start: number;
-  if (limit && memory.countHistory) {
-    count = await memory.countHistory(sessionId);
-    start = historyStart(count, limit);
-    messages = await memory.getHistory(sessionId, start ? count - start : limit);
-  } else {
-    const all = await memory.getHistory(sessionId, Infinity);
-    const said = all.flatMap((m, i) => (CONTROL_KINDS.includes(m.kind ?? '') ? [] : [i]));
-    count = said.length;
-    start = historyStart(count, limit);
-    // 同按条数读：从丢掉的最后一条对话消息之后切，夹在它与下一条对话消息之间的标记留下
-    messages = start ? all.slice(said[start - 1] + 1) : all;
+  if (!limit) {
+    const messages = await memory.getHistory(sessionId, Infinity);
+    return { messages, count: messages.filter(m => !CONTROL_KINDS.includes(m.kind ?? '')).length };
   }
+  const count = await memory.countHistory(sessionId);
+  const start = historyStart(count, limit);
+  const messages = await memory.getHistory(sessionId, start ? count - start : limit);
   // 起点落在工具调用组中间：组首在起点之前已经丢掉，这一组留下的结果（第一组之前组外的结果）随它一起丢，夹在其间的别的消息照留。
   // 之后组外的结果不是起点切出来的，与起点在不在 0 无关，照旧交给读的一方（真实回合的清洗跳过并告警）
   const leftover = new Set<number>();

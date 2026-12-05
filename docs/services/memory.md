@@ -16,9 +16,9 @@ agent 构建 LLM 上下文、checkpoint 回滚、summary 压缩等所有依赖�
 
 接口与类型来自 `@aalis/api-memory`。消息类型 `Message` 来自 `@aalis/schema-message`，包含 `role / content / kind / timestamp / segments / metadata / reasoningContent / toolCalls`。
 
-### 2.1 核心接口（必须实现）
+### 2.1 核心接口
 
-`MemoryService` 的必须实现面由以下方法构成：
+`MemoryService` 的核心是以下方法：
 
 ```ts
 saveMessage(sessionId: string, message: Message): Promise<void>;
@@ -31,23 +31,23 @@ archiveSpan(sessionId: string, span: { count: number; keep: readonly number[] })
 
 带条数的读法（`getHistory`、`getFullHistory` 的 `limit`，`getRecentMessagesAcrossSessions` 的 `query.limit`，`updateMessageContent` 的 `recentLimit`）一个规则：条数是非负整数或 `Infinity`（调用方保证），为 0 时返回空（`updateMessageContent` 一条都不改），为 `Infinity` 时返回全部（跨会话查询照样收窄到 `crossSessionMaxLimit`）。MongoDB 的 `limit(0)` 表示不限条数、SQLite 的 `LIMIT` 绑不了 `Infinity`，自写后端透传条数之前要先处理这两个值。
 
-`archiveSpan` 按与 `getHistory` 相同的顺序（时间，同毫秒按写入序）把最早的 `count` 条活跃消息标为 `archived`，其中 `keep` 列出的位置（这一段里从 0 数的下标）不归档、原样留在活跃历史里，不做物理删除；`count` 与 `keep` 的元素都是非负整数（调用方保证），`count` 为 0 时什么都不归档，大于活跃条数时这一段就是全部活跃消息，`keep` 里落在段外的下标不起作用、重复的与一个相同。位置按调用这一刻的活跃历史算，之后追加的新消息在段外；调用方在调用之前核对快照。原子性按后端分档：sqlite 与 inmemory 全成或全不成，mongodb 是一次 `updateMany`、不是事务。压缩靠它落定，缺了没有降级可走，所以是必填。
+`archiveSpan` 按与 `getHistory` 相同的顺序（时间，同毫秒按写入序）把最早的 `count` 条活跃消息标为 `archived`，其中 `keep` 列出的位置（这一段里从 0 数的下标）不归档、原样留在活跃历史里，不做物理删除；`count` 与 `keep` 的元素都是非负整数（调用方保证），`count` 为 0 时什么都不归档，大于活跃条数时这一段就是全部活跃消息，`keep` 里落在段外的下标不起作用、重复的与一个相同。位置按调用这一刻的活跃历史算，之后追加的新消息在段外；调用方在调用之前核对快照。原子性按后端分档：sqlite 与 inmemory 全成或全不成，mongodb 是一次 `updateMany`、不是事务。
 
-### 2.2 可选方法（`?` 修饰，按需实现）
+### 2.2 其余方法
 
 ```ts
-clearAll?(): Promise<void>;                                          // 清空所有会话 + 归档（不含元数据）
-getFullHistory?(sessionId, limit?): Promise<Message[]>;             // 含已归档，供 UI 展示；事件标记也占条数
-countHistory?(sessionId): Promise<number>;                          // 活跃对话消息的条数（不含 CONTROL_KINDS），与 getHistory 按条数读同一口径
+clearAll(): Promise<void>;                                          // 清空所有会话 + 归档（不含元数据）
+getFullHistory(sessionId, limit?): Promise<Message[]>;             // 含已归档，供 UI 展示；事件标记也占条数
+countHistory(sessionId): Promise<number>;                          // 活跃对话消息的条数（不含 CONTROL_KINDS），与 getHistory 按条数读同一口径
 
 // 范围查询（向量召回时扩展上下文窗口用）
-getMessagesBySessionRange?(
+getMessagesBySessionRange(
   sessionId: string, fromTs: number, toTs: number,
   roles?: Array<Message['role']>, excludeKinds?: string[],
 ): Promise<Message[]>;                                               // [fromTs,toTs] 升序
 
 // 跨会话最近 N 条（跨会话历史注入用）
-getRecentMessagesAcrossSessions?(
+getRecentMessagesAcrossSessions(
   query: RecentMessagesAcrossSessionsQuery,
 ): Promise<RecentMessageRecord[]>;
 
@@ -55,13 +55,13 @@ getRecentMessagesAcrossSessions?(
 saveMetadata(namespace, key, data): Promise<void>;
 getMetadata(namespace, key): Promise<Record<string,unknown>|undefined>;
 listMetadata(namespace): Promise<MetadataEntry[]>;   // MetadataEntry = { key; data; updatedAt }
-listMetadataKeys?(namespace): Promise<string[]>;      // 只列键、不读 data，读不出的条目也列出（按命名空间整体清理用）
+listMetadataKeys(namespace): Promise<string[]>;       // 只列键、不读 data，读不出的条目也列出（按命名空间整体清理用）
 deleteMetadata(namespace, key): Promise<void>;
 commitMetadata(ops): Promise<void>;                  // 批量提交，原子性按后端分档
 
-updateMessageContent?(sessionId, oldText, newText, recentLimit?): Promise<number>; // 含 oldText 的消息（含归档）里最近 N 条做文本替换
-replaceMessageAt?(sessionId, timestamp, content, metadata): Promise<number>; // 这个时间戳的消息（含归档）换成给的正文与元数据
-deleteMessagesByTimestamps?(sessionId, timestamps): Promise<number>; // 按时间戳批删（回滚整轮）
+updateMessageContent(sessionId, oldText, newText, recentLimit?): Promise<number>; // 含 oldText 的消息（含归档）里最近 N 条做文本替换
+replaceMessageAt(sessionId, timestamp, content, metadata): Promise<number>; // 这个时间戳的消息（含归档）换成给的正文与元数据
+deleteMessagesByTimestamps(sessionId, timestamps): Promise<number>; // 按时间戳批删（回滚整轮）
 ```
 
 ### 2.3 跨会话查询类型
@@ -91,37 +91,28 @@ deleteMessagesByTimestamps?(sessionId, timestamps): Promise<number>; // 按时�
 
 | 包 | priority | 说明 |
 |---|---|---|
-| `plugin-memory-sqlite` | `10` | 默认持久化，`uses: { storage }`，全量实现所有可选方法 |
-| `plugin-memory-inmemory` | `-100` | 进程内 fallback，不持久化，同样全量实现可选方法 |
+| `plugin-memory-sqlite` | `10` | 默认持久化，`uses: { storage }` |
+| `plugin-memory-inmemory` | `-100` | 进程内 fallback，不持久化 |
 | `plugin-memory-mongodb` | `5` | MongoDB 后端 |
-| `plugin-memory-files` | `1` | 明文文件后端，`uses: { storage }`，可选方法都实现 |
+| `plugin-memory-files` | `1` | 明文文件后端，`uses: { storage }` |
 
 DI 按名挑选：本插件偏好 > 全局偏好 > priority > 位次（见 `docs/concepts/service-model.md`）。sqlite（10）默认高于 inmemory（-100），两者同时装载且没有偏好时选中 sqlite。
 
 ### 消费方（典型读写点）
 
 - **`plugin-message-archive`**（写入唯一入口）：`saveMessage` 经它封装，是消息进库的标准路径。它声明 `uses: { memory }`。
-- **`plugin-agent`**（构建 LLM 上下文）：按会话设置 `historyLimit` 定发给模型的那一段（活跃历史超过它时成段丢弃最早的，见 [plugin-agent](../plugins/plugin-agent.md#会话设置项)）：后端实现了 `countHistory` 时先数活跃历史里的对话消息，再用 `getHistory` 只读起点之后的那一段；没实现、或 `historyLimit` 为 0 与没设置时用 `getHistory(sessionId, Infinity)` 读全部活跃历史。拼进 messages。
+- **`plugin-agent`**（构建 LLM 上下文）：按会话设置 `historyLimit` 定发给模型的那一段（活跃历史超过它时成段丢弃最早的，见 [plugin-agent](../plugins/plugin-agent.md#会话设置项)）：先用 `countHistory` 数活跃历史里的对话消息，再用 `getHistory` 只读起点之后的那一段，`historyLimit` 为 0 与没设置时读全部活跃历史。拼进 messages。
 - **`plugin-checkpoint`**（回滚）：声明 `uses: { memory }`，经 `use` 调用 `deleteMessagesByTimestamps`，并 emit `memory:messages-deleted` / `history:changed`。
 - **`plugin-memory-summary`**（压缩）：用 `getHistory(sessionId, Infinity)` 读全部活跃历史，压成摘要后用 `archiveSpan` 归档切分点之前的消息（摘要模型挑出、原样保留的不归档），摘要本体存进 `saveMetadata` / `getMetadata`（namespace 为 `SUMMARY_NAMESPACE`）。
 - **`plugin-memory-vector`**（召回）：监听 `memory:messages-deleted` 清除同时间戳的向量，监听 `memory:messages-rewritten` 按改写后的正文重收录，用 `getMessagesBySessionRange` 扩窗，并用 `getMetadata` / `saveMetadata` 存取 embedding 模型的存量标记（namespace `memory-vector`）。
-- **`plugin-message-archive`** 与 **`plugin-media`**（改写已落库的消息）：message-archive 经可选的 `replaceMessageAt` 按时间戳换掉一条（一到就记的入站补成最终的样子、出站附件补描述），media 经可选的 `updateMessageContent` 改正文；补描述与写回描述改到了发 `memory:messages-rewritten`，后端没有实现对应方法时不改写。
+- **`plugin-message-archive`** 与 **`plugin-media`**（改写已落库的消息）：message-archive 经 `replaceMessageAt` 按时间戳换掉一条（一到就记的入站补成最终的样子、出站附件补描述），media 经 `updateMessageContent` 改正文；补描述与写回描述改到了发 `memory:messages-rewritten`。
 - 其余广泛消费：`session-manager`、`user-profile`、`user-relation`、`media`、`commands`、`todo-list`、`tool-session`、`maimai`、`adapter-onebot`、`image-sender` 等。
 
 ## 4. 写一个 provider
 
-### 最小必须 vs 可选
+### 要实现的方法
 
-必须实现 `saveMessage` / `getHistory` / `clearSession` / `archiveSpan`。其余方法带 `?` 可选，但缺失会导致对应功能降级：
-
-- 不实现 `getRecentMessagesAcrossSessions` → 跨会话历史注入功能直接 no-op。
-- 不实现 `clearAll` → 含 `context` 的 `/clear all`（含不带类型的）整条拒绝执行、不清任何类型；不含 `context` 的类型照常清理。
-- 不实现 `deleteMessagesByTimestamps` → checkpoint 回滚失效。
-- 不实现 `replaceMessageAt` → message-archive 不补已记下的那一条：群里一到就记的话留着到的时候的样子（到时还没识别的附件没有描述），她发出的网址图片与视频不补描述。
-- 不实现 `countHistory` → 设了历史条数上限的会话，plugin-agent 每轮读全部活跃历史再切出发给模型的那一段，读量随会话增长。
-- 不实现 `listMetadataKeys` → 各插件经 `/clear` 整体清空命名空间时按 `listMetadata` 枚举键，读不出的条目留在库里。
-
-参考实现（sqlite、inmemory）都完整实现了可选面。如果要实现一个能替换默认 memory 的完整后端，建议对齐它们。**metadata 五方法是必填的**（`saveMetadata` / `getMetadata` / `listMetadata` / `deleteMetadata` / `commitMetadata`）——不实现则无法通过编译；它们没有可用的降级路径（缺少存储后端即功能不可用），消费方直接调用、不带存在性守卫。其余九个方法可选，消费方一律带存在性守卫（如 `if (memory.getFullHistory) … else 回落 getHistory`），缺失只触发功能降级、不会崩溃。`listMetadata` 遇到读不出的条目（数据损坏、不是对象）要跳过并记一条点名 namespace 与 key 的 warn，不让整个命名空间读失败；读不到写入时间时 `updatedAt` 返回 0。`listMetadataKeys` 只列键、不读 `data`，读不出的条目也要列出：插件整体清空命名空间时经 `clearMetadataNamespaces` 按它列键，连这些条目一并删除（见 [api-memory](../api/api-memory.md)）。
+接口里的方法都要实现，消费方直接调用，不判方法在不在；参考实现（sqlite、inmemory）可以对照。`listMetadata` 遇到读不出的条目（数据损坏、不是对象）要跳过并记一条点名 namespace 与 key 的 warn，不让整个命名空间读失败；读不到写入时间时 `updatedAt` 返回 0。`listMetadataKeys` 只列键、不读 `data`，读不出的条目也要列出：插件整体清空命名空间时经 `clearMetadataNamespaces` 按它列键，连这些条目一并删除（见 [api-memory](../api/api-memory.md)）。
 
 ### 双源元数据必须同步
 
@@ -234,7 +225,6 @@ export default definePlugin({
 
 - **硬依赖**：声明 `uses: { memory }`（如 message-archive），缺失时框架不会激活你的插件，调用处不必另写判空。
 - **可选依赖**：`optional(memory)` + 先看 `memory.present` 降级（agent 采用这种方式）。
-- **可选方法守卫**：调用可选方法前先判断存在性 —— `if (memory.use.getFullHistory) await memory.use.getFullHistory(...)`。
 - **有状态资源随换人重挂**：用 `memory.follow(attach)`，见 [follow](../core/context.md#follow)。
 
 ## 6. 能力 / 风险 → 影响

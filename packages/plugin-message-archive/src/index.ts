@@ -343,7 +343,7 @@ function createArchiveService(
   /**
    * 她发的网址图片与视频记完之后补描述：识图拿到描述就按时间戳把这一条的正文换成带描述的，改到了发 memory:messages-rewritten。
    * 是后台识别：按这个会话的后台识图模型，媒体服务不识别（关了生成描述或后台识图、看图方式不识别、模型用不了）时回空串、不补。
-   * 记忆后端不支持按时间戳改或媒体服务不在时不补；识图超时或失败记一条 warn，这一条保持不带描述
+   * 媒体服务不在时不补；识图超时或失败记一条 warn，这一条保持不带描述
    */
   async function describeLater(
     sessionId: string,
@@ -351,7 +351,7 @@ function createArchiveService(
     { kind, url }: NonNullable<OutboundRecord['pending']>,
   ) {
     const mem = memory.use;
-    if (!mem.replaceMessageAt || !media.present) return;
+    if (!media.present) return;
     const service = media.use;
     // 补描述是本插件自己发起的：识别接本插件这次激活的信号，停用、停机时随之停下；时限同样交给识别
     const desc = (
@@ -502,7 +502,7 @@ function createArchiveService(
     let message: Stamped | undefined;
     if (recordedAt === undefined) message = await write(sessionId, entry);
     else {
-      const replaced = (await memory.use.replaceMessageAt?.(sessionId, recordedAt, content, entry.metadata ?? {})) ?? 0;
+      const replaced = await memory.use.replaceMessageAt(sessionId, recordedAt, content, entry.metadata ?? {});
       message = replaced > 0 ? { ...entry, timestamp: recordedAt } : await write(sessionId, entry, { at: recordedAt });
     }
     if (!message) return undefined;
@@ -523,7 +523,7 @@ function createArchiveService(
     const { sessionId } = working;
     const metadata = entry.metadata ?? {};
     if (content !== recorded.content || JSON.stringify(metadata) !== JSON.stringify(recorded.metadata ?? {})) {
-      if (((await memory.use.replaceMessageAt?.(sessionId, recorded.timestamp, content, metadata)) ?? 0) === 0) return;
+      if ((await memory.use.replaceMessageAt(sessionId, recorded.timestamp, content, metadata)) === 0) return;
     }
     announceIncoming(working, { ...entry, timestamp: recorded.timestamp });
   }
@@ -563,14 +563,11 @@ function createArchiveService(
 
     async recordArrival(incoming: IncomingMessage): Promise<void> {
       if (incoming.triggerType === 'idle') return;
-      // 补不了的不一到就记（见契约），照旧在交给 archiveIncoming 时记
-      if (memory.use.replaceMessageAt) {
-        const { working, message } = entryOf(incoming, { arrived: true });
-        const stored = await write(working.sessionId, message);
-        // 删过的会话不记、不识别
-        if (!stored) return;
-        incoming.recordedAt = stored.timestamp;
-      }
+      const { working, message } = entryOf(incoming, { arrived: true });
+      const stored = await write(working.sessionId, message);
+      // 删过的会话不记、不识别
+      if (!stored) return;
+      incoming.recordedAt = stored.timestamp;
       // 附件一到就开始识别，在记下之后（识别读的前文截到这一条之前）。判定、交给 agent 与归档对同一条消息（同一个对象或它的展开
       // 拷贝）等它时命中这一次，出错由媒体服务记一条告警
       if (incoming.attachments?.length && media.present) void media.use.processMessage(incoming).catch(() => {});
@@ -580,14 +577,11 @@ function createArchiveService(
       // 空闲开话题的提示是写给模型的话，不是谁的发言，也不是要留档的事件：不落档、不发 inbound:message:archived
       if (incoming.triggerType === 'idle') return undefined;
       const recognized = recognition(incoming);
-      // 不等识别：先记成这时的样子，识别落定之后按同一个时间戳补上描述，那时才发 inbound:message:archived。记忆后端不能按时间戳改时
-      // 补不了，等识别落定再记
-      const patchable = !!memory.use.replaceMessageAt;
-      if (recognized && !patchable) await recognized;
+      // 不等识别：先记成这时的样子，识别落定之后按同一个时间戳补上描述，那时才发 inbound:message:archived
       const recorded = await record(incoming, turn);
       if (!recorded) return undefined;
       const { working, message, content } = recorded;
-      if (recognized && patchable) {
+      if (recognized) {
         track(
           recognized
             .then(() => complete(incoming, message, turn))

@@ -1574,6 +1574,30 @@ describe('plugin-file-reader: 读与删按附件地址', () => {
     }
   });
 
+  it('别的会话的文件记在调用所在会话已归档的历史里：不过取用判定，照读', async () => {
+    const fx = await setup({}, { sessions: BOTH, take: { ok: false, reason: textLines(['zz-不在范围']) } });
+    try {
+      await fx.app.plugin(memoryInMemoryPlugin);
+      const toolService = await fx.tools();
+      const { ref } = await fx.upload(A, 'secret.txt', 'TOP-SECRET-BODY');
+      const mem = fx.app.bind({ memory }).memory.use;
+      const attachments = [{ kind: 'file', name: 'secret.txt', ref }];
+      await mem.saveMessage(B, {
+        role: 'user',
+        content: '转来的文件',
+        timestamp: 1,
+        metadata: { [WellKnownMetadataKeys.Attachments]: attachments },
+      });
+      await mem.saveMessage(B, { role: 'user', content: '之后的话', timestamp: 2 });
+      await mem.archiveSpan(B, { count: 1, keep: [] });
+
+      const read = await toolService.execute('read_uploaded_file', { ref }, toolRequest({ sessionId: B }));
+      expect(read.content).toContain('TOP-SECRET-BODY');
+    } finally {
+      await fx.dispose();
+    }
+  });
+
   it('不在任何会话附件目录下的地址不读：别的根里的、网址', async () => {
     const fx = await setup();
     try {

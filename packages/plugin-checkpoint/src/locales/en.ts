@@ -31,7 +31,7 @@ export default defineLocale<Source>()({
   noCheckpoint: 'The checkpoint does not exist',
   noLocalFiles:
     'Not written back: no reach credential from whoever is rewinding, or the storage has no local file view',
-  noDeleteByTimestamps: 'The current memory backend does not support deleteMessagesByTimestamps',
+  noMemory: 'No memory service, so the conversation was not rolled back',
   deleteMessagesFailed: 'Deleting messages failed: {error}',
   messagesNotCaptured:
     "This turn's messages were not captured when it was committed; the conversation was not rolled back",

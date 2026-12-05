@@ -1510,6 +1510,14 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-memory-files：提供跨会话最近消息（`getRecentMessagesAcrossSessions`），新增配置 `crossSessionMaxLimit`（默认 1000，调用方要的条数超过它时收窄到它）。会话就是 `messages/` 下的活跃文件，第一次调用时把各会话的活跃文件读进内存，之后只核文件变了没有。跨会话历史（@aalis/plugin-memory-history）在这个后端上随之注入别的会话的近况，原先不注入。
 - @aalis/plugin-memory-files：交给调用方的消息是复制的，调用方改了读回来的对象不影响存下的。
 
+### 记忆接口的方法都必填
+
+- @aalis/api-memory（破坏性）：`MemoryService` 的 `clearAll`、`getFullHistory`、`countHistory`、`getMessagesBySessionRange`、`getRecentMessagesAcrossSessions`、`listMetadataKeys`、`updateMessageContent`、`replaceMessageAt`、`deleteMessagesByTimestamps` 由可选改为必填，第一方的四家后端都实现了。`clearMetadataNamespaces` 一律按 `listMetadataKeys` 列键，原先后端没有它时按 `listMetadata` 枚举、读不出的条目留在库里。`readRecent`、`recentBefore`、`readSince` 只读 `getFullHistory`，参数的类型由 `Pick<MemoryService, 'getHistory' | 'getFullHistory'>` 改为 `Pick<MemoryService, 'getFullHistory'>`，原先没有 `getFullHistory` 时读 `getHistory`。
+- 消费方去掉这些方法缺失时的分支，第一方后端上的行为不变：@aalis/plugin-commands 不再有「记忆后端不支持全局清空消息历史…」与「清理期间换上的记忆后端不支持全局清空」两句回执；@aalis/plugin-message-archive 一律一到就记、按时间戳补描述；@aalis/plugin-agent 设了条数线时一律先数再读；@aalis/plugin-tool-session 的区间检索不再退回扫描 5000 条历史，条数模式回显的 `includeArchived` 就是请求的值；@aalis/plugin-memory-history、@aalis/plugin-media、@aalis/plugin-image-sender、@aalis/plugin-file-reader、@aalis/plugin-tool-system 直接读完整历史与跨会话最近消息。
+- @aalis/plugin-checkpoint：删对话的回滚取不到记忆服务时，原因由「当前 memory 后端不支持 deleteMessagesByTimestamps」改为「没有记忆服务，对话没有回滚」。
+- @aalis/plugin-media：`update_image_description` 在记忆服务不在时回「记忆服务不可用」，原先是「记忆服务不可用或不支持内容更新」。
+- @aalis/plugin-memory-vector：启动日志去掉「范围查询=可用/不可用」，不再有「当前 memory 后端不支持范围查询，contextExpand 将退化为仅命中本身」的 warn；不补收的 warn 只剩「向量存储不支持按条件删除」一种原因。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

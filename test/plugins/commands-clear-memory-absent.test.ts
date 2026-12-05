@@ -10,11 +10,8 @@ import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 
 // ════════════════════════════════════════════════════════════
-// clearAll 是记忆后端的可选方法。后端没实现时，/clear all 曾静默退化为只清当前会话，
-// 还回报「当前会话消息历史已清空」：用户要的是全局清空，得到的是另一件事，且被报成成功。
-// 之后改成回报失败，但各插件的 memory:clear 中间件先于消息清理运行，已按全局清掉摘要、待办、
-// 附件等，留下「消息还在、其余已清」的半截状态。现在消息历史清不了（后端没有 clearAll，
-// 或记忆服务缺席）就整条不执行；不含 context 的类型照常清理；会话级 /clear 不受影响。
+// /clear 的预检：各插件的 memory:clear 中间件先于消息清理运行，放行之后消息历史清不了，就留下「消息还在、摘要、待办、
+// 附件等已清」的半截状态。所以要清消息历史而记忆服务缺席时整条不执行；不含 context 的类型照常清理。
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
@@ -22,14 +19,15 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-/** 记忆后端替身：只有 clearSession，没有 clearAll；withMemory=false 时不提供记忆服务 */
+/** 记忆后端替身：只有两个清理方法；withMemory=false 时不提供记忆服务 */
 async function world(withMemory = true) {
   const app = new App({ logLevel: 'error' });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, commands: commandsService });
   const clearSession = vi.fn(async (_sessionId: string) => {});
-  if (withMemory) host.provide.use(memory, { clearSession } as unknown as MemoryService);
+  const clearAll = vi.fn(async () => {});
+  if (withMemory) host.provide.use(memory, { clearSession, clearAll } as unknown as MemoryService);
   host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
   // 登记 vector 类型，记下每次 memory:clear 中间件被调用时的 scope：代表其它插件的清理是否已经发生
   const middlewareRuns: string[] = [];
@@ -64,25 +62,17 @@ async function world(withMemory = true) {
     });
     return String(toSource(out));
   }
-  return { run, clearSession, middlewareRuns };
+  return { run, clearSession, clearAll, middlewareRuns };
 }
 
-describe('/clear all：记忆后端不支持 clearAll', () => {
-  it('含 context（含不带类型）：整条拒绝，不清任何会话，其它类型的中间件也不运行', async () => {
-    const { run, clearSession, middlewareRuns } = await world();
-    for (const type of [['context'], ['context', 'vector'], undefined]) {
-      expect(await run('clear.all', type), JSON.stringify(type)).toBe(
-        '记忆后端不支持全局清空消息历史，本次未清理任何内容。可用 -t 指定 context 以外的类型单独清理。',
-      );
-    }
-    expect(clearSession).not.toHaveBeenCalled();
-    expect(middlewareRuns).toEqual([]);
-  });
-
-  it('不含 context 的类型照常全局清理', async () => {
-    const { run, middlewareRuns } = await world();
+describe('/clear：记忆服务在', () => {
+  it('/clear all 含 context 时清全部会话的消息历史；不含 context 的类型照常全局清理、不清消息历史', async () => {
+    const { run, clearAll, middlewareRuns } = await world();
+    expect(await run('clear.all', ['context'])).toBe('所有消息历史和归档已清空');
+    expect(clearAll).toHaveBeenCalledTimes(1);
     await run('clear.all', ['vector']);
-    expect(middlewareRuns).toEqual(['all']);
+    expect(clearAll).toHaveBeenCalledTimes(1);
+    expect(middlewareRuns).toEqual(['all', 'all']);
   });
 
   it('会话级 /clear 照常清当前会话', async () => {

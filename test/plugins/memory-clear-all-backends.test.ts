@@ -29,10 +29,10 @@ async function seed(mem: MemoryService): Promise<void> {
 }
 
 async function expectMessagesGoneMetadataKept(mem: MemoryService): Promise<void> {
-  await mem.clearAll!();
+  await mem.clearAll();
   for (const s of ['s1', 's2']) {
     expect(await mem.getHistory(s), `${s} 活跃消息`).toEqual([]);
-    expect(await mem.getFullHistory!(s), `${s} 含归档`).toEqual([]);
+    expect(await mem.getFullHistory(s), `${s} 含归档`).toEqual([]);
   }
   expect(await mem.getMetadata('user:profile', 'onebot:u1')).toEqual({ facts: ['喜欢猫'] });
   expect(await mem.getMetadata('sessions', 's1')).toEqual({ name: '会话一' });
@@ -52,7 +52,7 @@ describe('clearAll 只清消息与归档', () => {
     const mem = app.bind({ services }).services.use.get(memory);
     if (!mem) throw new Error('memory 服务未就绪');
     await seed(mem);
-    expect(await mem.getFullHistory!('s1')).toHaveLength(3);
+    expect(await mem.getFullHistory('s1')).toHaveLength(3);
     await expectMessagesGoneMetadataKept(mem);
     await app.stop();
   });
@@ -61,7 +61,7 @@ describe('clearAll 只清消息与归档', () => {
     const { mem, stop } = await openFilesMemory();
     try {
       await seed(mem);
-      expect(await mem.getFullHistory?.('s1')).toHaveLength(3);
+      expect(await mem.getFullHistory('s1')).toHaveLength(3);
       await expectMessagesGoneMetadataKept(mem);
     } finally {
       await stop();

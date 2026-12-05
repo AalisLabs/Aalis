@@ -212,7 +212,7 @@ export class CheckpointServiceImpl implements CheckpointService {
     // memory 的提供者自己撤回登记之后、本插件关完之前取不到它（访问句柄的成员就抛）：同样算抓取失败，改过文件的照写清单
     try {
       const memory = this._memory?.use;
-      if (memory && typeof memory.getMessagesBySessionRange === 'function') {
+      if (memory) {
         // 从这一轮开始时的墙钟（放宽 200ms 容纳各方取时间的先后）读到末尾：这一轮写下的各条，存档给的时间戳不早于这一轮里的时刻，
         // 却可能远晚于结束时的墙钟（存档按会话错开，这个会话存着的最后一条晚于此刻时之后各条都排在它后面，如重启之前墙钟偏快、
         // 重启之后被校回），按结束时的墙钟截会漏掉
@@ -663,15 +663,15 @@ export class CheckpointServiceImpl implements CheckpointService {
     // memory 取不到时（提供者自己撤回了登记）访问句柄的成员就抛：与删除失败一样报在结果里，文件回滚已经做完
     try {
       const memory = this._memory?.use;
-      if (!memory || typeof memory.deleteMessagesByTimestamps !== 'function') {
-        result.errors.push({ path: '', reason: t('noDeleteByTimestamps') });
+      if (!memory) {
+        result.errors.push({ path: '', reason: t('noMemory') });
         return;
       }
       // 删之前按时间先后逐条读出要删的各条，交给调用方：按整段时间一次读会被记忆后端的条数上限截断，这一轮的输入可能远早于它结束，
       // 中间夹着的别的消息多了，靠后的就读不到
       const removed: Message[] = [];
       for (const at of [...timestamps].sort((a, b) => a - b)) {
-        removed.push(...((await memory.getMessagesBySessionRange?.(sessionId, at, at)) ?? []));
+        removed.push(...(await memory.getMessagesBySessionRange(sessionId, at, at)));
       }
       result.deletedMessages = await memory.deleteMessagesByTimestamps(sessionId, timestamps);
       result.removedMessages = removed;

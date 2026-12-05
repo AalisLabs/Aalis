@@ -61,13 +61,10 @@ export default defineLocale<Source>()({
   unknownClearType: 'Unknown clear type: {type}. Available types: {types}. See {prefix}help clear',
   noMemoryBackend:
     'No memory backend is running, so nothing was cleared: enable one in the WebUI plugin area (such as SQLite memory), or remove it from disabledPlugins in the config file; if it still fails to start, use /doctor to see why.',
-  noGlobalClear:
-    'The memory backend cannot clear the message history of all sessions, so nothing was cleared. Use -t to clear types other than context on their own.',
   unhandledType: '{type}: no enabled plugin handles this type, so it was not cleared',
   nothingCleared: 'No memory module to clear.',
   historyClearedAll: 'Cleared all message history and archives',
   historyClearedSession: "Cleared this session's message history",
   clearFailed: 'Failed to clear: {error}',
   memoryGone: 'The memory service went offline during clearing',
-  noGlobalClearMidway: 'The memory backend that took over during clearing cannot clear all sessions',
 });

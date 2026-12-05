@@ -6,9 +6,9 @@ import { SQLiteMemoryService } from '../../packages/plugin-memory-sqlite/src/ind
 import { openFilesMemory } from '../fixtures/files-memory.js';
 
 // ════════════════════════════════════════════════════════════
-// clearMetadataNamespaces：按命名空间整体清理。listMetadata 跳过读不出的条目，此前各插件按它枚举键清理，
-// 坏条目删不掉、回执条数也不含它们。后端实现了 listMetadataKeys 时按它列键，坏条目一并删除并记一条 info 点名；
-// 没实现时退回 listMetadata。sqlite 用内存库；文件后端经插件开在临时目录里。
+// clearMetadataNamespaces：按命名空间整体清理，按 listMetadataKeys 列键，读不出的条目一并删除并记一条 info 点名
+// （listMetadata 跳过读不出的条目，按它列键会删不掉坏条目、回执条数也不含它们）。
+// sqlite 用内存库；文件后端经插件开在临时目录里。
 // ════════════════════════════════════════════════════════════
 
 const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
@@ -88,23 +88,6 @@ describe('clearMetadataNamespaces', () => {
     expect(infos).toHaveLength(1);
     expect(infos[0].match(/ns\/k\d\d/g)?.toSorted()).toEqual(keys.map(k => `ns/${k}`));
     expect(infos[0]).not.toContain('未列出');
-  });
-
-  it('后端没有实现 listMetadataKeys：按 listMetadata 枚举，读不出的条目留在库里，不记 info', async () => {
-    const { svc, infos, logger, insertRaw, rows } = world();
-    await svc.saveMetadata('ns', 'good', { v: 1 });
-    insertRaw('ns', 'broken', '{not json');
-    const withoutKeys = new Proxy(svc, {
-      get(target, prop) {
-        if (prop === 'listMetadataKeys') return undefined;
-        const value = Reflect.get(target, prop, target);
-        return typeof value === 'function' ? value.bind(target) : value;
-      },
-    }) as MemoryService;
-
-    expect(await clearMetadataNamespaces(withoutKeys, ['ns'], logger)).toEqual([['good']]);
-    expect(rows()).toEqual(['ns/broken']);
-    expect(infos).toEqual([]);
   });
 });
 

@@ -125,7 +125,7 @@ async function boot() {
     async saveMessage(sessionId: string, m: Message) {
       saved.set(sessionId, [...(saved.get(sessionId) ?? []), m]);
     },
-    async getHistory(sessionId: string) {
+    async getFullHistory(sessionId: string) {
       return saved.get(sessionId) ?? [];
     },
   } as never);

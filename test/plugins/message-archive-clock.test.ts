@@ -127,7 +127,7 @@ describe('存档的时钟', () => {
       wrapMemory(inner, {
         getFullHistory: async (sessionId: string, limit: number) => {
           if (sessionId === ROOM) reads++;
-          return inner.getFullHistory?.(sessionId, limit) ?? [];
+          return inner.getFullHistory(sessionId, limit);
         },
       }),
       { priority: 10 },
@@ -186,7 +186,7 @@ describe('存档的时钟', () => {
       wrapMemory(inner, {
         getFullHistory: async (sessionId: string, limit: number) => {
           if (failing) throw new Error('读不出');
-          return inner.getFullHistory?.(sessionId, limit) ?? [];
+          return inner.getFullHistory(sessionId, limit);
         },
       }),
       { priority: 10 },

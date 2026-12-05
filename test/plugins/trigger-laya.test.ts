@@ -417,11 +417,11 @@ describe('plugin-trigger-laya：请求与判定', () => {
     expect(sidecar.requests[0].body.rows.map(r => r.content)).toEqual(['乙: 一', '乙: 二', '乙: 三']);
   });
 
-  it('没有 getFullHistory 的 memory 回落 getHistory；historyRows 可配；无引用时 replyTo 为 null', async () => {
-    const mem = { getHistory: vi.fn(async () => HISTORY) };
+  it('historyRows 可配；无引用时 replyTo 为 null', async () => {
+    const mem = { getFullHistory: vi.fn(async () => HISTORY) };
     const { send } = await setup({ laya: { historyRows: 20 }, memory: mem });
     await send(groupMsg('随便聊聊'));
-    expect(mem.getHistory).toHaveBeenCalledWith(GROUP_SID, 40);
+    expect(mem.getFullHistory).toHaveBeenCalledWith(GROUP_SID, 40);
     expect(sidecar.requests[0].body.rows).toEqual(EXPECTED_ROWS);
     expect(sidecar.requests[0].body.replyTo).toBeNull();
   });

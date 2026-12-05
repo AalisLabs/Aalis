@@ -210,11 +210,7 @@ async function run(caps: Caps): Promise<void> {
 
   /** 调用所在会话最近的历史：记忆不在时为空 */
   async function recentHistory(sessionId: string): Promise<Message[]> {
-    if (!caps.memory.present) return [];
-    const service = caps.memory.use;
-    return service.getFullHistory
-      ? service.getFullHistory(sessionId, HISTORY_LIMIT)
-      : service.getHistory(sessionId, HISTORY_LIMIT);
+    return caps.memory.present ? caps.memory.use.getFullHistory(sessionId, HISTORY_LIMIT) : [];
   }
   /** 附件判据要的服务：每次判时按一次调用交给 attachmentScopeOf */
   const scopeServices = { sessionManager, history: recentHistory };

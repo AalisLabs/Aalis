@@ -216,8 +216,7 @@ async function setup({
   if (slowHistory) {
     // 改提供者交出的实例本身：业务句柄是转发句柄，在它上面改方法落不到提供者
     const mem = app.bind({ services }).services.use.get(memory)!;
-    const read = mem.getFullHistory?.bind(mem);
-    if (!read) throw new Error('内存记忆应有 getFullHistory');
+    const read = mem.getFullHistory.bind(mem);
     mem.getFullHistory = async (sessionId, limit) => {
       if (limit !== 1) await gate.promise;
       return read(sessionId, limit);
@@ -626,8 +625,7 @@ describe('订阅与快照', () => {
     const s = await sm.createSession({ name: 'S' });
     // 改提供者交出的实例本身：业务句柄是转发句柄，在它上面改方法落不到提供者
     const mem = app.bind({ services }).services.use.get(memory)!;
-    const read = mem.getFullHistory?.bind(mem);
-    if (!read) throw new Error('内存记忆应有 getFullHistory');
+    const read = mem.getFullHistory.bind(mem);
     const gate = deferred();
     let reads = 0;
     mem.getFullHistory = async (sessionId, limit) => {

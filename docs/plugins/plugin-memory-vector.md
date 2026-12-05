@@ -85,7 +85,7 @@ export default definePlugin({
      取不到的会话的向量占多数时召回会少于 topK，甚至为零；关着时本会话的检索带上 `filter: { sessionId: 当前会话 }`，由存储只在本会话的向量里找，
      别的会话的向量再多也不占候选，树里还有父会话或子任务时它们另从全库最近的那一批里取；
      这一轮各条输入的发言者本人发言或被 @ 的命中再乘 `search.userPriorityBoost`
-   - 当 `contextExpand.window > 0` 且 memory 服务支持 `getMessagesBySessionRange` 时，命中点经范围查询
+   - 当 `contextExpand.window > 0` 且 memory 服务在时，命中点经范围查询（`getMessagesBySessionRange`）
      扩出前后各 N 条邻居还原情景（只扩留下的命中所在的会话；`contextExpand.crossSession` 关闭时不扩展其他会话的命中）；事件标记（`CONTROL_KINDS`，
      如压缩分隔线、指令的回复）不在范围查询里，role 为 system 的记录（投递回报、停下标记，只写给所在会话下一轮的模型）
      取回后跳过，两者都不带出，也不占 N 条的名额；
@@ -127,7 +127,7 @@ export default definePlugin({
 
 - **记进度**：存档每写下一条（`message-archive:written`），该收录的记进未完成集合，落定才拿掉；进度取未完成里最早的那条之前，没有未完成的取见过的最后一条。进度往前了才写，同一会话同时至多一笔在写。开始关之后不再写。该不该收录与实时收录是同一个判断（见「工作原理」第 1 条）。
 - **补收**：每次启动后在后台逐个会话读进度之后的存量（`getMessagesBySessionRange`），该收录的等收录队列空着时放进去，不经「队满丢最旧」；补收的条目先按会话与时间戳删掉旧条目再写，重扫到已收录过的不留两份，补收处理过的消息随后到的收录事件跳过。会话管理在时读进度记过的会话与会话管理列出的全部会话，不在时只读记过进度的会话（向量记忆停着时才出现的新会话不补收，启动时记一条 info）。存量读完之前这个会话的进度不往前写。启动后先来了新消息的会话当场读它的存量。还没补完的「一到就记下」的那条不在补收里，它补完时照常收录。
-- **不补收的情形**：记忆后端没有 `getMessagesBySessionRange`，或向量存储没有 `deleteByFilter` 时，启动时记一条 warn、不补收，实时收录照常，进度照记；停下或崩溃时排着的消息不进向量库。没有 memory 服务时不记进度、不补收；memory 晚到的，它上线时开始。
+- **不补收的情形**：向量存储没有 `deleteByFilter` 时，启动时记一条 warn、不补收，实时收录照常，进度照记；停下或崩溃时排着的消息不进向量库。没有 memory 服务时不记进度、不补收；memory 晚到的，它上线时开始。
 - **不补的**：队列满了丢掉的最旧消息、向量化失败的消息算落定，下次启动不重试。
 - **清理不动进度**：`/clear` 的各种类型（会话级与全局）都不删收录进度与首次启用的时刻。进度记的是哪些消息已经交给过收录，清掉的向量不会在下次启动时补收回来。
 
@@ -148,7 +148,7 @@ export default definePlugin({
 
 - **vectorstore**: 向量存储服务（如 plugin-vectorstore-flat 或 plugin-vectorstore-lancedb）
 - **embedding**: 文本嵌入服务（如 plugin-embedding-ollama 或 plugin-embedding-openai）
-- **memory**（可选）: 消息存储服务，三个用途：提供 `getMessagesBySessionRange` 时用于命中点的上下文情景扩展，缺失或不支持时退化为仅取命中本身；记忆元数据存放存量标记（见上节），缺失时存量向量按当前模型对待；记忆元数据存放收录进度，`getMessagesBySessionRange` 读补收的存量（见「停下与崩溃之后追上」），缺失时不记进度、不补收。该服务在调用点惰性查询、能力也在调用点判定，故 memory provider 晚于本插件注册或重载后无需重启即生效。plugin-memory-inmemory 的元数据不持久，与持久化向量库（plugin-vectorstore-flat / plugin-vectorstore-lancedb）搭配时，每次重启都会按当时的模型重记存量标记
+- **memory**（可选）: 消息存储服务，三个用途：`getMessagesBySessionRange` 用于命中点的上下文情景扩展，缺失时退化为仅取命中本身；记忆元数据存放存量标记（见上节），缺失时存量向量按当前模型对待；记忆元数据存放收录进度，`getMessagesBySessionRange` 读补收的存量（见「停下与崩溃之后追上」），缺失时不记进度、不补收。该服务在调用点惰性查询，故 memory provider 晚于本插件注册或重载后无需重启即生效。plugin-memory-inmemory 的元数据不持久，与持久化向量库（plugin-vectorstore-flat / plugin-vectorstore-lancedb）搭配时，每次重启都会按当时的模型重记存量标记
 - **session-manager**（可选）: 别的会话的命中按它的取用判定逐条判（经 `takeFrom`），本会话树按它的会话表认，都在调用点现取；缺失时只召回本会话的命中。启动时补收也读它列出的全部会话，缺失时只补收记过进度的会话
 - **platform**（可选）: 召回片段的位置写类型的显示名，取平台声明里的 `label`（原文）；缺失或没声明显示名时写类型名
 - **session-settings**（必需）: 按会话读 `crossSessionRecall`（见「跨会话召回」）。不在时本插件停下：只读得到全局层会绕过某个会话关掉的跨会话召回

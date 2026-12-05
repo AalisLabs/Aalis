@@ -193,11 +193,11 @@ export default definePlugin({
       opts: QueryOptions = {},
     ): Promise<RecentMessageRecord[]> {
       // 每次查询取当前提供者：换后端时下一次查询自然走新实例
-      const backend = memory.present ? memory.use : undefined;
-      if (!backend?.getRecentMessagesAcrossSessions) {
-        logger.use.debug('memory-history: 当前 memory 后端不支持 getRecentMessagesAcrossSessions，跳过');
+      if (!memory.present) {
+        logger.use.debug('memory-history: 记忆服务不在，跳过');
         return [];
       }
+      const backend = memory.use;
 
       const limit = Math.max(1, opts.limit ?? cfg.limit);
       const maxAge = opts.maxAgeMinutes ?? cfg.maxAgeMinutes;

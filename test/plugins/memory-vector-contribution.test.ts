@@ -469,7 +469,7 @@ describe('plugin-memory-vector: agent:prompt 贡献', () => {
     expect(String(injectedBlock(messages)?.content ?? '')).toContain('完全一样的一句话');
   });
 
-  it('contextExpand: memory 支持范围查询时，命中点带出前后各 N 条邻居', async () => {
+  it('contextExpand: 命中点带出前后各 N 条邻居', async () => {
     const { host, assembly } = await setup({
       withMemory: true,
       contextExpand: { window: 1 },

@@ -9,7 +9,7 @@ import {
   type VectorStoreService,
   vectorstore,
 } from '../../packages/api-vectorstore/src/index.js';
-import { App, logger, provide } from '../../packages/core/src/index.js';
+import { App, LogHub, logger, provide } from '../../packages/core/src/index.js';
 import {
   assemblePromptContributions,
   type PromptAssemblyCaps,
@@ -23,8 +23,8 @@ import { inputFromLastUser } from '../fixtures/turn-input.js';
 
 // ════════════════════════════════════════════════════════════
 // memory 是 memory-vector 的 optional 依赖，provider 重载不级联 reload 本插件。
-// apply 时缓存裸引用 + 快照 hasRangeQuery 会让扩窗：
-//   1. provider 晚于本插件注册时永久判为「不支持范围查询」；
+// apply 时缓存裸引用会让扩窗：
+//   1. provider 晚于本插件注册时一直当作没有 memory；
 //   2. provider reload 后仍读已失效的旧实例。
 // 这里把两种形态都钉成常驻用例。
 // ════════════════════════════════════════════════════════════
@@ -63,8 +63,14 @@ function makeRangeMemory(messages: Message[]): MemoryService {
   } as unknown as MemoryService;
 }
 
+/** 日志的 warn 记在 warns 里 */
 async function setup(opts: { memory?: MemoryService } = {}) {
-  const app = new App({ logLevel: 'error' });
+  const hub = new LogHub();
+  const warns: string[] = [];
+  hub.onEntry(entry => {
+    if (entry.level === 'warn') warns.push(entry.message);
+  });
+  const app = new App({ logLevel: 'warn', logHub: hub });
   await registerHubs(app);
   // 宿主侧的根绑定：既用来摆桩服务，也是下面组装 agent:prompt 贡献要的那两样能力
   const host = app.bind({ provide, contributions, logger });
@@ -85,7 +91,7 @@ async function setup(opts: { memory?: MemoryService } = {}) {
     indexing: { concurrency: 1, maxQueueSize: 10 },
     recallRoles: 'all',
   });
-  return { app, host, memoryHandle };
+  return { app, host, memoryHandle, warns };
 }
 
 function baseMessages(): Message[] {
@@ -103,6 +109,14 @@ async function injectedText(caps: PromptAssemblyCaps): Promise<string> {
 }
 
 describe('plugin-memory-vector: memory 惰查', () => {
+  it('memory 不在：召回照给命中本身，不扩窗，也不告警', async () => {
+    const { app, host, warns } = await setup();
+
+    expect(await injectedText(host)).toContain('命中本身');
+    expect(warns).toEqual([]);
+    await app.stop();
+  });
+
   it('memory provider 晚于本插件注册：扩窗立即可用（能力在调用点现算）', async () => {
     const { app, host } = await setup();
     host.provide.use(

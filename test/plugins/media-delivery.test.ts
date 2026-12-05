@@ -18,7 +18,8 @@ import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { registerMediaTools } from '../../packages/plugin-media/src/tools.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
-import type { IncomingMessage, Message } from '../../packages/schema-message/src/index.js';
+import { type IncomingMessage, type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
+import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { fixedRef, ref, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
@@ -322,7 +323,7 @@ describe('analyze_image：存储里的图先过附件判据、读一次、核文
   async function analyze(
     files: Record<string, Uint8Array>,
     image: string,
-    opts: { visionMode: 'main' | 'model'; call?: ToolCallRequest; sessions?: SessionInfo[] },
+    opts: { visionMode: 'main' | 'model'; call?: ToolCallRequest; sessions?: SessionInfo[]; archived?: Message[] },
   ) {
     const app = new App({ logLevel: 'error' });
     provideEvents(app);
@@ -356,6 +357,15 @@ describe('analyze_image：存储里的图先过附件判据、读一次、核文
         } as unknown as SessionManagerService),
         storage: fixedRef(storageStub),
         reach: ref(),
+        // 给了 archived 时它们是已归档的：只在完整历史里，不在活跃历史里
+        ...(opts.archived
+          ? {
+              memory: fixedRef({
+                getHistory: async () => [],
+                getFullHistory: async () => opts.archived,
+              } as unknown as MemoryService),
+            }
+          : {}),
       },
       svc,
     );
@@ -431,6 +441,25 @@ describe('analyze_image：存储里的图先过附件判据、读一次、核文
     expect(calls).toHaveLength(0);
     expect(reads).toEqual([]);
   });
+
+  it('别的会话的图记在调用所在会话已归档的历史里：不过取用规则，照读', async () => {
+    const image = 'attachments:/onebot_10000_group_20002/x.png';
+    const { result, reads } = await analyze({ [image]: PNG }, image, {
+      visionMode: 'main',
+      call: toolRequest({ sessionId: GROUP, platform: 'onebot', userId: '90002', acceptsImages: true }),
+      sessions: [GROUP, 'onebot:10000:group:20002'].map(id => storedRoom(id) as unknown as SessionInfo),
+      archived: [
+        {
+          role: 'user',
+          content: '[图片 | ref:attachments:/onebot_10000_group_20002/x.png]',
+          timestamp: 1,
+          metadata: { [WellKnownMetadataKeys.Attachments]: [{ kind: 'image', ref: image }] },
+        },
+      ],
+    });
+    expect(JSON.parse(result.content).error).toBeUndefined();
+    expect(reads).toEqual([image]);
+  });
 });
 
 describe('update_image_description：只改调用所在会话', () => {
@@ -440,7 +469,7 @@ describe('update_image_description：只改调用所在会话', () => {
     const updates: Array<[string, string, string]> = [];
     const history: Message[] = [{ role: 'user', content: '[图片 | ref:attachments:/s/a.png]', timestamp: 1 }];
     const memoryStub = {
-      getHistory: async () => history,
+      getFullHistory: async () => history,
       updateMessageContent: async (sessionId: string, oldText: string, newText: string) => {
         updates.push([sessionId, oldText, newText]);
         return 1;
@@ -472,5 +501,31 @@ describe('update_image_description：只改调用所在会话', () => {
     );
     await app.stop();
     expect(updates).toEqual([['s', '[图片 | ref:attachments:/s/a.png]', '[图片: 一只猫 | ref:attachments:/s/a.png]']]);
+  });
+
+  it('记忆服务不在时报记忆服务不可用', async () => {
+    const handlers: Record<string, (args: Record<string, unknown>, ctx: { sessionId: string }) => Promise<string>> = {};
+    registerMediaTools(
+      {
+        tools: fixedRef(
+          stubBoundTools({
+            onRegister: tool => {
+              handlers[tool.definition.function.name] = tool.handler as (typeof handlers)[string];
+            },
+          }),
+        ),
+        memory: ref(),
+        events: ref(),
+        sessionManager: ref(),
+        storage: ref(),
+        reach: ref(),
+      },
+      visionService({}).svc,
+    );
+    const result = await handlers.update_image_description(
+      { image_ref: 'attachments:/s/a.png', description: '一只猫' },
+      { sessionId: 's' },
+    );
+    expect(JSON.parse(result)).toEqual({ error: '记忆服务不可用' });
   });
 });

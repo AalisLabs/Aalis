@@ -47,7 +47,7 @@ describe('plugin-memory-inmemory', () => {
     expect((await mem.getHistory('s', 100)).map(m => m.content)).toEqual(['a', 'b1', 'b2', 'c']);
     await mem.archiveSpan('s', { count: 1, keep: [] });
     expect((await mem.getHistory('s', 100)).map(m => m.content)).toEqual(['b1', 'b2', 'c']);
-    expect((await mem.getFullHistory?.('s', 100))?.map(m => m.content)).toEqual(['a', 'b1', 'b2', 'c']);
+    expect((await mem.getFullHistory('s', 100)).map(m => m.content)).toEqual(['a', 'b1', 'b2', 'c']);
   });
 
   it('getHistory limit 取尾部', async () => {
@@ -77,9 +77,9 @@ describe('plugin-memory-inmemory', () => {
     await mem.saveMessage('s', msg('user', 'a', 1000));
     await mem.saveMessage('s', msg('assistant', 'b', 2000));
     await mem.saveMessage('s', msg('user', 'c', 3000));
-    const all = await mem.getMessagesBySessionRange!('s', 1500, 3500);
+    const all = await mem.getMessagesBySessionRange('s', 1500, 3500);
     expect(all.map(m => m.content)).toEqual(['b', 'c']);
-    const onlyUser = await mem.getMessagesBySessionRange!('s', 0, 4000, ['user']);
+    const onlyUser = await mem.getMessagesBySessionRange('s', 0, 4000, ['user']);
     expect(onlyUser.map(m => m.content)).toEqual(['a', 'c']);
   });
 
@@ -94,7 +94,6 @@ describe('plugin-memory-inmemory', () => {
   });
 
   it('updateMessageContent 替换内容', async () => {
-    if (!mem.updateMessageContent) throw new Error('updateMessageContent missing');
     await mem.saveMessage('s', msg('user', 'hello world'));
     await mem.saveMessage('s', msg('user', 'world peace'));
     const n = await mem.updateMessageContent('s', 'world', 'WORLD');
@@ -104,7 +103,6 @@ describe('plugin-memory-inmemory', () => {
   });
 
   it('deleteMessagesByTimestamps 精确删除', async () => {
-    if (!mem.deleteMessagesByTimestamps) throw new Error('missing');
     await mem.saveMessage('s', msg('user', 'a', 100));
     await mem.saveMessage('s', msg('user', 'b', 200));
     await mem.saveMessage('s', msg('user', 'c', 300));
@@ -114,7 +112,6 @@ describe('plugin-memory-inmemory', () => {
   });
 
   it('clearAll 清空所有', async () => {
-    if (!mem.clearAll) throw new Error('clearAll missing');
     await mem.saveMessage('a', msg('user', 'x'));
     await mem.saveMessage('b', msg('user', 'y'));
     await mem.clearAll();
@@ -243,7 +240,7 @@ describe('plugin-memory-inmemory: 与另两家后端的语义对齐', () => {
   it('listMetadataKeys 只列本命名空间的键，按 key 升序；命名空间不存在时为空', async () => {
     for (const k of ['c', 'a', 'b']) await mem.saveMetadata('ord', k, { k });
     await mem.saveMetadata('other', 'x', {});
-    expect(await mem.listMetadataKeys!('ord')).toEqual(['a', 'b', 'c']);
-    expect(await mem.listMetadataKeys!('none')).toEqual([]);
+    expect(await mem.listMetadataKeys('ord')).toEqual(['a', 'b', 'c']);
+    expect(await mem.listMetadataKeys('none')).toEqual([]);
   });
 });

@@ -1,7 +1,7 @@
 import type { Message } from '../../packages/schema-message/src/index.js';
 
 /**
- * 只实现 SessionManager 用到的四个方法的假 memory，元数据按命名空间分开存。initial 预置会话表，places 预置场所记录；
+ * 只实现会话管理用到的四个方法与会话服务读历史用的 getFullHistory 的假 memory，元数据按命名空间分开存。initial 预置会话表，places 预置场所记录；
  * 测试从 meta（会话表）与 places 读落盘结果。存与读都拷一份，与真后端一样不和会话管理手上的对象共用：之后在内存里的改动
  * 不经落盘就不会出现在 meta 里，漏了落盘的用例才会红。
  */
@@ -32,6 +32,7 @@ export function fakeMemory(
       }
     },
     getHistory: async (_sessionId: string): Promise<Message[]> => [],
+    getFullHistory: async (_sessionId: string): Promise<Message[]> => [],
     clearSession: async () => {},
   };
 }

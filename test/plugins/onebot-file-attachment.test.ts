@@ -310,6 +310,7 @@ async function boot(
       notes.push({ sessionId, message });
     },
     getHistory: async (sessionId: string) => notes.filter(n => n.sessionId === sessionId).map(n => n.message),
+    getFullHistory: async (sessionId: string) => notes.filter(n => n.sessionId === sessionId).map(n => n.message),
     clearSession: async () => {},
   } as unknown as MemoryService);
   await app.plugins.register(messageArchivePlugin, { debugLogs: false });
@@ -696,7 +697,7 @@ describe('onebot 出站：发送不重试，停在没发成的那一条', () => 
       lookup: () => false,
     };
     const { items } = await readHistory(
-      { getHistory: async () => archived } as unknown as MemoryService,
+      { getFullHistory: async () => archived } as unknown as MemoryService,
       GROUP,
       { limit: 100, skip: () => false },
       room,

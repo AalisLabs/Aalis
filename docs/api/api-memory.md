@@ -16,41 +16,41 @@ interface MemoryService {
   getHistory(sessionId: string, limit?: number): Promise<Message[]>;
   clearSession(sessionId: string): Promise<void>;
   archiveSpan(sessionId: string, span: { count: number; keep: readonly number[] }): Promise<number>;
-  clearAll?(): Promise<void>;
-  getFullHistory?(sessionId: string, limit?: number): Promise<Message[]>;
-  countHistory?(sessionId: string): Promise<number>;
-  getMessagesBySessionRange?(
+  clearAll(): Promise<void>;
+  getFullHistory(sessionId: string, limit?: number): Promise<Message[]>;
+  countHistory(sessionId: string): Promise<number>;
+  getMessagesBySessionRange(
     sessionId: string,
     fromTs: number,
     toTs: number,
     roles?: Array<Message['role']>,
     excludeKinds?: string[],
   ): Promise<Message[]>;
-  getRecentMessagesAcrossSessions?(query: RecentMessagesAcrossSessionsQuery): Promise<RecentMessageRecord[]>;
+  getRecentMessagesAcrossSessions(query: RecentMessagesAcrossSessionsQuery): Promise<RecentMessageRecord[]>;
 
   saveMetadata(namespace: string, key: string, data: Record<string, unknown>): Promise<void>;
   getMetadata(namespace: string, key: string): Promise<Record<string, unknown> | undefined>;
   listMetadata(namespace: string): Promise<MetadataEntry[]>;
-  listMetadataKeys?(namespace: string): Promise<string[]>;
+  listMetadataKeys(namespace: string): Promise<string[]>;
   deleteMetadata(namespace: string, key: string): Promise<void>;
   commitMetadata(ops: readonly MetadataOp[]): Promise<void>;
 
-  updateMessageContent?(sessionId: string, oldText: string, newText: string, recentLimit?: number): Promise<number>;
-  replaceMessageAt?(sessionId: string, timestamp: number, content: string, metadata: Record<string, unknown>): Promise<number>;
-  deleteMessagesByTimestamps?(sessionId: string, timestamps: number[]): Promise<number>;
+  updateMessageContent(sessionId: string, oldText: string, newText: string, recentLimit?: number): Promise<number>;
+  replaceMessageAt(sessionId: string, timestamp: number, content: string, metadata: Record<string, unknown>): Promise<number>;
+  deleteMessagesByTimestamps(sessionId: string, timestamps: number[]): Promise<number>;
 }
 ```
 
 - **带条数的读法**（`getHistory`、`getFullHistory` 的 `limit`，`getRecentMessagesAcrossSessions` 的 `query.limit`，`updateMessageContent` 的 `recentLimit`）一个规则：条数是非负整数或 `Infinity`（调用方保证），为 0 时返回空（`updateMessageContent` 一条都不改），为 `Infinity` 时返回全部（跨会话查询照样收窄到后端配置的上限）。
 - **`getHistory`**：最近 `limit` 条活跃（未归档）对话消息，按时间升序（同毫秒按写入序）。条数只数对话消息：schema-message 的 `CONTROL_KINDS`（回合记录、压缩分隔线这类事件标记）不发给模型，不占条数。读出的是第 `limit + 1` 新的那条对话消息之后的全部活跃消息，夹在其间的标记一并带回；对话消息不超过 `limit` 条时是全部活跃消息。
-- **`countHistory`**：活跃对话消息的条数，与 `getHistory` 按条数读同一口径（`getHistory(sessionId, Infinity)` 里不属于 `CONTROL_KINDS` 的条数）。可选：缺了它，plugin-agent 读全部活跃历史再数。
+- **`countHistory`**：活跃对话消息的条数，与 `getHistory` 按条数读同一口径（`getHistory(sessionId, Infinity)` 里不属于 `CONTROL_KINDS` 的条数）。
 - **`getFullHistory`**：含已归档的完整历史，给界面画：最近 `limit` 条，事件标记也占条数。
-- **`archiveSpan`**：把最早的 `count` 条活跃消息（顺序与 `getHistory` 相同：时间，同毫秒按写入序；inmemory 只按写入序，假定时间戳随写入递增）标为归档，其中 `keep` 列出的位置（这一段里从 0 数的下标）不归档、原样留在活跃历史里；返回归档条数。`count` 与 `keep` 按位置数，事件标记也占位置（与按条数读不同），即 `getHistory(sessionId, Infinity)` 里的位置。必填：压缩靠它落定，缺了没有降级可走。
+- **`archiveSpan`**：把最早的 `count` 条活跃消息（顺序与 `getHistory` 相同：时间，同毫秒按写入序；inmemory 只按写入序，假定时间戳随写入递增）标为归档，其中 `keep` 列出的位置（这一段里从 0 数的下标）不归档、原样留在活跃历史里；返回归档条数。`count` 与 `keep` 按位置数，事件标记也占位置（与按条数读不同），即 `getHistory(sessionId, Infinity)` 里的位置。
   - `count` 与 `keep` 的元素都是非负整数（调用方保证），`count` 为 0 时什么都不归档；大于活跃条数时这一段就是全部活跃消息。`keep` 里落在这一段之外的下标不起作用，重复的下标与一个相同。
   - 位置按调用这一刻的活跃历史算。调用方读快照之后若有写入插进这一段（时间戳早于段尾的晚到消息、按时间戳删除），归档的会错位：调用方要在调用之前核对快照。之后追加的新消息在这一段之外，不受影响。
   - 原子性按后端分档（与 `commitMetadata` 同一口径）：sqlite 与 inmemory 全成或全不成；mongodb 是一次 `updateMany`，不是事务，中途出错时可能只归档了一部分。
   - 归档的消息不再进 `getHistory`；`getFullHistory` 照样有，按原来的顺序（留下的与归档的照时间交错）。
-- **`replaceMessageAt`**：把指定会话里这个时间戳的消息（含归档的，归档与否不变）的正文与元数据换成给的，返回改到的条数。同一会话里经 message-archive 写下的各条时间戳各不相同，按它认得出是哪一条。可选：缺了它，message-archive 不把后补的内容补进已记下的那一条（群里一到就记的话留着到的时候的样子，她发出的网址图片与视频不补描述）。
+- **`replaceMessageAt`**：把指定会话里这个时间戳的消息（含归档的，归档与否不变）的正文与元数据换成给的，返回改到的条数。同一会话里经 message-archive 写下的各条时间戳各不相同，按它认得出是哪一条。
 
 ## 消费方式
 
@@ -68,7 +68,7 @@ export default definePlugin({
 });
 ```
 
-`readRecent(memory, sessionId, n)`：会话里最近 `n` 条消息，按时间升序，读含归档的历史（`getFullHistory`，没有时读 `getHistory`），另交回 `exhausted`：读回的条数按读法的口径数（`getHistory` 不数事件标记）不到 `n`，没有更早的了。按条数往前翻、不够再加倍读的一方（`recentBefore`、`readSince`，给界面分页读历史的一方）都经它读。
+`readRecent(memory, sessionId, n)`：会话里最近 `n` 条消息，按时间升序，读含归档的历史（`getFullHistory`），另交回 `exhausted`：读回的不到 `n` 条（事件标记也占条数），没有更早的了。按条数往前翻、不够再加倍读的一方（`recentBefore`、`readSince`，给界面分页读历史的一方）都经它读。
 
 `recentBefore(memory, sessionId, { before, limit, keep })`：会话里时间戳早于 `before` 的最近 `limit` 条 `keep`（类型守卫）认的消息，按时间升序；`before` 不给时不截。经 `readRecent` 读，头一次读 `2 × limit` 条，截完、筛完不够 `limit` 条且没读完时，读的条数加倍再读。读聊天记录当上下文的一方（触发判定的窗口、识图的前文）按当前这一条的 `recordedAt`（schema-message）截：它一到就记进了聊天记录，判定与识别期间之后到的话也已在历史里。
 
@@ -149,7 +149,7 @@ function compressionDue(usage: CompressionUsage, lines: CompressionLines): boole
 
 清消息历史的发起方（第一方是 `/clear` 与会话管理删会话）经 agent 的 `AgentService.clearing`（[api-agent](./api-agent.md)）跑整条链：先停下并按住这些会话再清，期间到的输入清完再处理；直接跑这条链的，期间到的输入照常开轮、回了话又被清掉。清空之后要连带做事的中间件在 `next()` 之后用 `historyCleared(data)` 判：这次清了消息历史（没指定类型或类型含 `context`），且结果里消息历史的各行（`type` 为 `context`）都清成了；消息历史没清成就不动。会话管理据此删掉被清空会话的子会话。`clearAll` 只清消息与归档、不清元数据：在元数据里存了数据的插件，要挂这个中间件按 `scope` 与 `types` 清理自己的命名空间。结果行的 `type` 是这一行所属的清理类型。处理某个清理类型的插件经贡献点 `memory:clear-type` 登记它（`id` 是类型名，即 `/clear -t` 的写法与结果行的 `type`；`label` 是显示名，可以是文字对象），并在各行标注它，成败都标：`/clear` 只认登记了的类型，帮助按登记表列出（同一类型几家登记时显示名取收集次序里第一家的），并据结果行判断显式指定的类型有没有处理者，不标注会被回执误报为「没有已启用的插件处理」。只在清理全部会话时清的数据（跨会话的，如用户档案、关系图），由处理它的插件在会话级清理、`types` 显式含它时自己推一行未清理的结果（`success: false`，写明是跨会话数据）；不带类型的会话级清理（含删除会话）不推。结果行的 `message` 给人看，要自己写明成败：`/clear` 每行原样列出，不按 `success` 另加标记。
 
-整体清空自己的命名空间用 `clearMetadataNamespaces(mem, namespaces, logger)`，它在一次 `commitMetadata` 里删掉这些命名空间的全部条目，返回各命名空间删掉的键（与传入顺序相同）。`getMetadata` 读到读不出的条目（数据损坏、不是对象）时抛错，点名 namespace 与 key；`listMetadata` 会跳过这样的条目，按它枚举键删不掉这些条目；后端实现了只列键的 `listMetadataKeys` 时，这个函数按它列键，读不出的条目一并删除、计入返回的键，并经 `logger` 记一条 info 点名（`namespace/key`，超过 10 条只列前 10 条）。后端没有实现时退回 `listMetadata`，读不出的条目留在库里。
+整体清空自己的命名空间用 `clearMetadataNamespaces(mem, namespaces, logger)`，它在一次 `commitMetadata` 里删掉这些命名空间的全部条目，返回各命名空间删掉的键（与传入顺序相同）。`getMetadata` 读到读不出的条目（数据损坏、不是对象）时抛错，点名 namespace 与 key；`listMetadata` 会跳过这样的条目，按它枚举键删不掉这些条目；这个函数按只列键的 `listMetadataKeys` 列键，读不出的条目一并删除、计入返回的键，并经 `logger` 记一条 info 点名（`namespace/key`，超过 10 条只列前 10 条）。
 
 ## 记忆变更事件
 

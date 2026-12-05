@@ -26,7 +26,7 @@ class StubMemory {
   async saveMessage(_sessionId: string, message: Message): Promise<void> {
     this.history.push(message);
   }
-  async getHistory(): Promise<Message[]> {
+  async getFullHistory(): Promise<Message[]> {
     return [...this.history];
   }
   async clearSession(): Promise<void> {}

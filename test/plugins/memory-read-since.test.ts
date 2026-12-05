@@ -11,13 +11,11 @@ const isUser = (m: Message) => m.role === 'user';
 const contents = (messages: Message[]) => messages.map(m => m.content);
 
 /** 最早的 archived 条归档了：完整历史（getFullHistory）照样有，活跃历史（getHistory）没有；都取最近 limit 条 */
-function memoryOf(history: Message[], { archived = 0, full = true } = {}) {
+function memoryOf(history: Message[], { archived = 0 } = {}) {
   const fullRead = vi.fn(async (_sessionId: string, limit: number) => history.slice(-limit));
   const activeRead = vi.fn(async (_sessionId: string, limit: number) => history.slice(archived).slice(-limit));
-  const memory = (full
-    ? { getHistory: activeRead, getFullHistory: fullRead }
-    : { getHistory: activeRead }) as unknown as MemoryService;
-  return { memory, reads: full ? fullRead : activeRead };
+  const memory = { getHistory: activeRead, getFullHistory: fullRead } as unknown as MemoryService;
+  return { memory, reads: fullRead };
 }
 
 describe('readSince', () => {
@@ -57,12 +55,5 @@ describe('readSince', () => {
     const got = await readSince(memory, 's', { since: 3, lead: 1, keep: isUser });
     expect(contents(got.lead)).toEqual(['#2']);
     expect(contents(got.window)).toEqual(['#3', '#4', '#5', '#6', '#7', '#8', '#9', '#10']);
-  });
-
-  it('没有 getFullHistory 时读活跃历史', async () => {
-    const { memory } = memoryOf(upTo(10), { archived: 6, full: false });
-    const got = await readSince(memory, 's', { since: 3, lead: 1, keep: isUser });
-    expect(got.lead).toEqual([]);
-    expect(contents(got.window)).toEqual(['#7', '#8', '#9', '#10']);
   });
 });

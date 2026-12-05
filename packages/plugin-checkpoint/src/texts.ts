@@ -30,7 +30,7 @@ const SOURCE = {
   tooLarge: '文件过大 ({size} > {max})',
   noCheckpoint: 'checkpoint 不存在',
   noLocalFiles: '没有写回：没有回滚方的触及凭据，或存储没有本机文件视图',
-  noDeleteByTimestamps: '当前 memory 后端不支持 deleteMessagesByTimestamps',
+  noMemory: '没有记忆服务，对话没有回滚',
   deleteMessagesFailed: '删除消息失败：{error}',
   messagesNotCaptured: '这一轮提交时没取到这一轮的消息，对话没有回滚',
   alreadyRewound: '这一轮的文件已经回滚过，先撤销上次回滚',

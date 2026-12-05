@@ -4,7 +4,7 @@ import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 
 import type { HookContextMap } from '@aalis/api-hooks'; // 也是 declaration merging 的锚点（下方 HookContextMap 增强）
 import { defineService, type Logger } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
-import { CONTROL_KINDS, type Message } from '@aalis/schema-message';
+import type { Message } from '@aalis/schema-message';
 
 /** 跨会话最近消息查询参数 */
 export interface RecentMessagesAcrossSessionsQuery {
@@ -81,32 +81,18 @@ export interface MemoryService {
    * - 一次调用的原子性按后端分档（与 commitMetadata 同一口径）：sqlite 与 inmemory 全成或全不成；mongodb 是一次
    *   updateMany，不是事务，中途出错时可能只归档了一部分。
    * - 归档的消息不再进 getHistory；getFullHistory 照样有，按原来的顺序（留下的与归档的照时间交错）。
-   * 必填：压缩靠它落定，缺了没有降级可走，只能拒绝压缩
    */
   archiveSpan(sessionId: string, span: { count: number; keep: readonly number[] }): Promise<number>;
-  // ── 为什么这些是可选、而 metadata 五方法是必填 ──
-  //
-  // 判据不是「三家后端有没有全实现」（它们对两组都全实现了），而是**消费方缺了它能不能
-  // 降级**：下面这八个与 metadata 段的 `listMetadataKeys` 共九个，守卫都是有真实降级动作的
-  // 活分支——`deleteMessagesByTimestamps` 缺失把 checkpoint 回滚记成一条 error 返回、
-  // `replaceMessageAt` 缺失时消息存档不把后补的内容补进已记下的那一条、
-  // `getFullHistory` 缺失回落 `getHistory`、`countHistory` 缺失时 agent 读全部活跃历史再数、
-  // `getRecentMessagesAcrossSessions` 缺失就不注入跨会话历史、`listMetadataKeys` 缺失时整体清理
-  // 退回按 `listMetadata` 枚举键。而 metadata 五方法没有可用降级：无处存 = 功能坏，守卫只能抛，
-  // 于是那些守卫全是死分支，留着只会教人照抄一套永远进不去的判断。
-  //
-  // 所以「另九个也补齐必填」不是欠债而是**倒退**：那会删掉这些真实降级路径，
-  // 并把第三方后端的实现门槛一次抬满。要改这条判据，先说明每处降级各自该怎么办。
 
   /**
    * 清空所有会话的所有消息和归档。**不含元数据**：各命名空间由归属插件挂 `memory:clear`
    * 中间件自行清理（后端不知道哪个命名空间属于哪一层，一并删掉会连带清掉用户没选的类型）。
    */
-  clearAll?(): Promise<void>;
+  clearAll(): Promise<void>;
   /** 获取完整历史（含已归档消息），用于 UI 展示：最近 limit 条，事件标记也占条数（界面要画它们） */
-  getFullHistory?(sessionId: string, limit?: number): Promise<Message[]>;
+  getFullHistory(sessionId: string, limit?: number): Promise<Message[]>;
   /** 活跃（未归档）对话消息的条数，与 getHistory 按条数读同一口径：getHistory(sessionId, Infinity) 里不属于 CONTROL_KINDS 的条数 */
-  countHistory?(sessionId: string): Promise<number>;
+  countHistory(sessionId: string): Promise<number>;
 
   // ----- 范围查询（供向量检索的上下文窗口扩展使用） -----
 
@@ -115,7 +101,7 @@ export interface MemoryService {
    * - `roles`：role 白名单，省略=不限。
    * - `excludeKinds`：kind 黑名单（典型："event-marker" 等控制类标记），省略=不排除。
    */
-  getMessagesBySessionRange?(
+  getMessagesBySessionRange(
     sessionId: string,
     fromTs: number,
     toTs: number,
@@ -132,15 +118,10 @@ export interface MemoryService {
    * - 按 `query.platform` / `query.excludeSessionIds` / `query.roles` / `query.sinceTs` 过滤
    * - 返回结果中每条带 `sessionId`，调用方可据此区分来源
    */
-  getRecentMessagesAcrossSessions?(query: RecentMessagesAcrossSessionsQuery): Promise<RecentMessageRecord[]>;
+  getRecentMessagesAcrossSessions(query: RecentMessagesAcrossSessionsQuery): Promise<RecentMessageRecord[]>;
 
   // ═══════════════════════════════════════════════════════════════════════
   // 结构化元数据存储
-  //
-  // 五个方法**必填**，不设可选（`?`）：三家后端从来都是全实现，可选性只产生成本——
-  // 八个消费方各写各的守卫，写法四种（静默 return / 直接 throw / 自定义错误类型 / 有就存没有
-  // 就丢），且都是死分支。第三方 memory 后端本来也必须实现，否则一半插件在它上面无法运行。
-  // 这一段唯一的可选方法是 `listMetadataKeys`：它只服务按命名空间整体清理，缺了能降级（见上方判据）。
   //
   // ── 这一面**刻意停在 KV**，以下四条是经实测的决定，不是尚未做的待办 ──
   //
@@ -188,9 +169,9 @@ export interface MemoryService {
    * 列出指定 namespace 下全部条目的键，不读 data，读不出的条目也列出。
    *
    * 用途是按命名空间整体清理（经 {@link clearMetadataNamespaces}）：listMetadata 跳过读不出的条目，按它枚举键
-   * 会把这些条目留在库里。可选，与上方可选方法同一判据：缺了它清理退回按 listMetadata 枚举，读不出的条目不删。
+   * 会把这些条目留在库里。
    */
-  listMetadataKeys?(namespace: string): Promise<string[]>;
+  listMetadataKeys(namespace: string): Promise<string[]>;
   /** 删除元数据条目 */
   deleteMetadata(namespace: string, key: string): Promise<void>;
   /**
@@ -218,13 +199,13 @@ export interface MemoryService {
   commitMetadata(ops: readonly MetadataOp[]): Promise<void>;
 
   /** 指定会话 content 含 oldText 的消息（含归档）里最近的 recentLimit 条，把 oldText 替换为 newText，返回受影响的条数 */
-  updateMessageContent?(sessionId: string, oldText: string, newText: string, recentLimit?: number): Promise<number>;
+  updateMessageContent(sessionId: string, oldText: string, newText: string, recentLimit?: number): Promise<number>;
 
   /**
    * 把指定会话里这个时间戳的消息（含归档，归档与否不变）的正文与元数据换成给的，返回改到的条数。同一会话里经消息存档写下的
    * 各条时间戳各不相同，按它认得出是哪一条
    */
-  replaceMessageAt?(
+  replaceMessageAt(
     sessionId: string,
     timestamp: number,
     content: string,
@@ -232,7 +213,7 @@ export interface MemoryService {
   ): Promise<number>;
 
   /** 按时间戳批量删除指定会话的消息（用于回滚整轮对话），返回实际删除条数 */
-  deleteMessagesByTimestamps?(sessionId: string, timestamps: number[]): Promise<number>;
+  deleteMessagesByTimestamps(sessionId: string, timestamps: number[]): Promise<number>;
 }
 
 /** clearMetadataNamespaces 的 info 里最多点名几条读不出的条目 */
@@ -242,9 +223,9 @@ const UNREADABLE_NAMED_LIMIT = 10;
  * 整体清空若干命名空间，返回各命名空间删掉的键（与 namespaces 同序）。全部删除在一次 commitMetadata 里提交，
  * 原子性按后端分档（见 commitMetadata）。
  *
- * 后端实现了 listMetadataKeys 时按它列键，读不出的条目与其余条目一并删除，并记一条 info 点名（namespace/key）。
+ * 按 listMetadataKeys 列键，读不出的条目与其余条目一并删除，并记一条 info 点名（namespace/key）。
  * 「读不出」就是 listMetadata 跳过的那些：列出的键里 listMetadata 没有返回的。列键与读取是两次查询，
- * 其间被并发删除的条目也会记为读不出。后端没有实现时按 listMetadata 枚举，读不出的条目留在库里。
+ * 其间被并发删除的条目也会记为读不出。
  */
 export async function clearMetadataNamespaces(
   mem: MemoryService,
@@ -254,14 +235,9 @@ export async function clearMetadataNamespaces(
   const listed: string[][] = [];
   const unreadable: string[] = [];
   for (const namespace of namespaces) {
-    const keys = await mem.listMetadataKeys?.(namespace);
-    const readable = (await mem.listMetadata(namespace)).map(e => e.key);
-    if (!keys) {
-      listed.push(readable);
-      continue;
-    }
-    const readableSet = new Set(readable);
-    for (const key of keys) if (!readableSet.has(key)) unreadable.push(`${namespace}/${key}`);
+    const keys = await mem.listMetadataKeys(namespace);
+    const readable = new Set((await mem.listMetadata(namespace)).map(e => e.key));
+    for (const key of keys) if (!readable.has(key)) unreadable.push(`${namespace}/${key}`);
     listed.push(keys);
   }
   await mem.commitMetadata(
@@ -332,21 +308,16 @@ export function historyCleared(data: HookContextMap['memory:clear']): boolean {
 }
 
 /**
- * 会话里最近 n 条消息，按时间升序：读含归档的历史（getFullHistory），没有时读活跃历史（getHistory）。exhausted 为真时没有更早的了：
- * 读回的条数按读法的口径数不到 n（getFullHistory 事件标记也占条数，getHistory 只数对话消息、夹在其间的标记一并带回）。n 是非负整数
- * 或 Infinity（同带条数的读法）
+ * 会话里最近 n 条消息，按时间升序：读含归档的历史（getFullHistory）。exhausted 为真时没有更早的了：读回的不到 n 条（事件标记也占
+ * 条数）。n 是非负整数或 Infinity（同带条数的读法）
  */
 export async function readRecent(
-  memory: Pick<MemoryService, 'getHistory' | 'getFullHistory'>,
+  memory: Pick<MemoryService, 'getFullHistory'>,
   sessionId: string,
   n: number,
 ): Promise<{ messages: Message[]; exhausted: boolean }> {
-  if (memory.getFullHistory) {
-    const messages = await memory.getFullHistory(sessionId, n);
-    return { messages, exhausted: messages.length < n };
-  }
-  const messages = await memory.getHistory(sessionId, n);
-  return { messages, exhausted: messages.filter(m => !CONTROL_KINDS.includes(m.kind ?? '')).length < n };
+  const messages = await memory.getFullHistory(sessionId, n);
+  return { messages, exhausted: messages.length < n };
 }
 
 /**
@@ -355,7 +326,7 @@ export async function readRecent(
  * 这一条的 recordedAt 截：它一到就记进了聊天记录，判定与识别期间之后到的话也已在历史里。limit 是非负整数或 Infinity（同带条数的读法）
  */
 export async function recentBefore<T extends Message>(
-  memory: Pick<MemoryService, 'getHistory' | 'getFullHistory'>,
+  memory: Pick<MemoryService, 'getFullHistory'>,
   sessionId: string,
   { before, limit, keep }: { before?: number; limit: number; keep: (message: Message) => message is T },
 ): Promise<T[]> {
@@ -373,7 +344,7 @@ export async function recentBefore<T extends Message>(
  * 或 lead 不够、又没读完时，读的条数加倍再读。提取窗口（上一批之后的全部对话、各句的前文）经它读。lead 是非负整数
  */
 export async function readSince(
-  memory: Pick<MemoryService, 'getHistory' | 'getFullHistory'>,
+  memory: Pick<MemoryService, 'getFullHistory'>,
   sessionId: string,
   { since, lead, keep }: { since: number; lead: number; keep: (message: Message) => boolean },
 ): Promise<{ lead: Message[]; window: Message[] }> {

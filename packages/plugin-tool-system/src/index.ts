@@ -91,11 +91,8 @@ export default definePlugin({
 function registerSystemToolset(caps: Caps): void {
   const { tools, logger } = caps;
   /** 某会话最近的历史（第一方取 200 条）：记忆不在时为空 */
-  const recentHistory = async (sessionId: string) => {
-    if (!caps.memory.present) return [];
-    const service = caps.memory.use;
-    return service.getFullHistory ? service.getFullHistory(sessionId, 200) : service.getHistory(sessionId, 200);
-  };
+  const recentHistory = async (sessionId: string) =>
+    caps.memory.present ? caps.memory.use.getFullHistory(sessionId, 200) : [];
   const cfg = parseConfig(configSchema, caps.config.use, logger.use);
   // 碰本机的工具（文件工具、cd、cwd、exec 与下载）共用：触及、写当前目录的会话管理与本机文件视图
   const local = { reach: caps.reach.use, sessions: caps.sessionManager.use, storage: caps.storage.use };

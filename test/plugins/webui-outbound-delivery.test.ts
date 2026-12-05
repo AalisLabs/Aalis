@@ -65,13 +65,13 @@ async function startWebui(opts: StartOptions = {}) {
   apps.push(app);
   const host = app.bind({ provide, events });
   const saved: Array<{ sessionId: string; message: Message }> = [];
-  const store: Pick<MemoryService, 'saveMessage' | 'getHistory' | 'clearSession' | 'replaceMessageAt'> = {
+  const store: Pick<MemoryService, 'saveMessage' | 'getFullHistory' | 'clearSession' | 'replaceMessageAt'> = {
     saveMessage:
       opts.save ??
       (async (sessionId, message) => {
         saved.push({ sessionId, message });
       }),
-    getHistory: async sessionId => saved.filter(s => s.sessionId === sessionId).map(s => s.message),
+    getFullHistory: async sessionId => saved.filter(s => s.sessionId === sessionId).map(s => s.message),
     clearSession: async () => {},
     replaceMessageAt: async () => 0,
   };

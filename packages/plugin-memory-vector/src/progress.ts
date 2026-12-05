@@ -91,14 +91,9 @@ export function createProgress(deps: ProgressDeps) {
       for (const { key, data } of await mem.listMetadata(PROGRESS_NAMESPACE)) {
         if (typeof data.upTo === 'number') persisted.set(key, data.upTo);
       }
-      const missing = [
-        ...(typeof mem.getMessagesBySessionRange === 'function' ? [] : ['记忆后端不支持按范围读']),
-        ...(deps.canReplace() ? [] : ['向量存储不支持按条件删除']),
-      ];
-      if (missing.length > 0) {
-        logger.warn(`${missing.join('、')}，不补收：停下或崩溃时排着的消息不进向量库，实时收录照常`);
-      }
-      return { floor, replay: missing.length === 0 };
+      const replay = deps.canReplace();
+      if (!replay) logger.warn('向量存储不支持按条件删除，不补收：停下或崩溃时排着的消息不进向量库，实时收录照常');
+      return { floor, replay };
     })().catch(err => {
       logger.warn('读向量收录的进度失败，这次不补收、不记进度:', err);
       return undefined;
@@ -127,7 +122,7 @@ export function createProgress(deps: ProgressDeps) {
       for (let from = (persisted.get(sessionId) ?? loaded.floor - 1) + 1; ; ) {
         const to = (state.firstWritten ?? Number.MAX_SAFE_INTEGER) - 1;
         if (from > to) break;
-        const page = (await mem.getMessagesBySessionRange?.(sessionId, from, to)) ?? [];
+        const page = await mem.getMessagesBySessionRange(sessionId, from, to);
         if (signal.aborted) return;
         const rows = page.filter(
           (m): m is Stamped =>

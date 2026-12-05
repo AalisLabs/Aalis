@@ -60,8 +60,7 @@ export interface MessageArchiveService {
   /**
    * 话一到就记：记的是调用时它的样子（不等附件识别）、不带回合，元数据带 Arrived（schema-message）；记下之后把这一条的时间戳写在消息的
    * recordedAt 上，这时不发 inbound:message:archived。之后交给 archiveIncoming 的带着这个 recordedAt（同一个对象或它的拷贝）时补这一条、
-   * 不另记，兑现之前交给 archiveIncoming 的另记一条。记忆后端不支持按时间戳改（没有 replaceMessageAt）时补不了，不一到就记、不写
-   * recordedAt，照旧在交给 archiveIncoming 时记。带附件的在记下之后（不记的照样）交给媒体服务开始识别（api-media 的
+   * 不另记，兑现之前交给 archiveIncoming 的另记一条。带附件的在记下之后（不记的照样）交给媒体服务开始识别（api-media 的
    * processMessage，不等它）：之后对同一条消息（同一个对象或它的展开拷贝）要识别结果的一方（判定、输入阶段、archiveIncoming）命中
    * 这一次。
    *
@@ -72,8 +71,7 @@ export interface MessageArchiveService {
    * 把一条入站消息记成最终的样子，发一次 inbound:message:archived。同一条消息只交给它一次：被相位吞掉的由吞掉它的一方交，交给 agent 的
    * 由 agent 在它进了一轮或被放掉时交。不等附件识别：记下调用时的样子就兑现；附件的识别（api-media 的 processMessage，对传入的消息
    * 对象，识别结果写回入参）还没落定的，落定之后按同一个时间戳把那一条补成带描述的样子，这时才发 inbound:message:archived。补的这一笔
-   * 由存档在后台做完，停用时等它；那一条在这之前已被删掉（清了消息历史、删了会话）的不补、不发。记忆后端不支持按时间戳改（没有
-   * replaceMessageAt）时补不了，等识别落定再记、再兑现。
+   * 由存档在后台做完，停用时等它；那一条在这之前已被删掉（清了消息历史、删了会话）的不补、不发。
    * - 不带 recordedAt 的（没经 recordArrival 记过）记一条新的。turn 是它进的那一轮（agent 开轮或插入时给）：回合 id 与进入方式
    *   （opened 开轮，joined 插进在跑的一轮）记进元数据的 TurnId、TurnEntry；没进一轮的（被触发判定或流控吞掉的、被放掉的）不给。
    * - 带 recordedAt 的按那一条的时间戳把它补成现在的样子（记忆的 replaceMessageAt）：正文与元数据，不再带 Arrived（交到这里的都已
@@ -100,7 +98,7 @@ export interface MessageArchiveService {
    *    不把内容写进正文。
    * 3. 每条记录的元数据带出站的 Source、TurnId 与 CallId，都是有才记。
    * 4. 图、音、视频的描述取附件带的，发出即记、不等识图。她发的网址图片与视频没带描述时，参考实现记完之后在后台识图，补到后经
-   *    记忆的 replaceMessageAt 按时间戳改写这一条、发 memory:messages-rewritten；记忆后端没有 replaceMessageAt 时不补。
+   *    记忆的 replaceMessageAt 按时间戳改写这一条、发 memory:messages-rewritten。
    *
    * 全部记录写完才兑现（不等后台的识图），写失败时以原因拒绝，已写成的几条不撤回。
    */

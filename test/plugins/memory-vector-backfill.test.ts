@@ -42,7 +42,7 @@ const replied = (timestamp: number, content: string, extra: Partial<Message> = {
 });
 
 /** 记忆：会话历史与元数据。按范围读可闸住；进度的写可闸住，并记下同时在写的笔数 */
-function fakeMemory({ range = true }: { range?: boolean } = {}) {
+function fakeMemory() {
   const history = new Map<string, Rec[]>();
   const meta = new Map<string, Record<string, unknown>>();
   const id = (namespace: string, key: string) => `${namespace}\n${key}`;
@@ -82,14 +82,10 @@ function fakeMemory({ range = true }: { range?: boolean } = {}) {
     async deleteMetadata(namespace: string, key: string) {
       meta.delete(id(namespace, key));
     },
-    ...(range
-      ? {
-          async getMessagesBySessionRange(sessionId: string, fromTs: number, toTs: number) {
-            await rangeGate;
-            return (history.get(sessionId) ?? []).filter(m => m.timestamp >= fromTs && m.timestamp <= toTs).slice(0, 2);
-          },
-        }
-      : {}),
+    async getMessagesBySessionRange(sessionId: string, fromTs: number, toTs: number) {
+      await rangeGate;
+      return (history.get(sessionId) ?? []).filter(m => m.timestamp >= fromTs && m.timestamp <= toTs).slice(0, 2);
+    },
   } as unknown as MemoryService;
   return {
     service,
@@ -196,8 +192,8 @@ type Fakes = {
   store: ReturnType<typeof fakeStore>;
   embedder: ReturnType<typeof fakeEmbedder>;
 };
-const fakes = (opts: { range?: boolean; deleteByFilter?: boolean } = {}): Fakes => ({
-  memory: fakeMemory(opts),
+const fakes = (opts: { deleteByFilter?: boolean } = {}): Fakes => ({
+  memory: fakeMemory(),
   store: fakeStore(opts),
   embedder: fakeEmbedder(),
 });
@@ -408,22 +404,19 @@ describe('memory-vector 停下时放掉排着的，下一次启动补收', () =>
     await until(() => expect(withSessions.memory.progress(OTHER)).toBe(BASE + 1));
   });
 
-  for (const [label, opts, reason] of [
-    ['记忆后端没有按范围读', { range: false }, '记忆后端不支持按范围读'],
-    ['向量存储不支持按条件删除', { deleteByFilter: false }, '向量存储不支持按条件删除'],
-  ] as const) {
-    it(`${label}：不补收，warn 一次，实时收录照常、位置照记`, async () => {
-      const f = fakes(opts);
-      f.memory.setFloor(BASE - 100);
-      f.memory.setProgress(S, BASE);
-      f.memory.put(S, said(BASE + 1, '存量'));
-      const w = await start(f);
-      await w.archive.inbound(said(BASE + 2, '新消息'));
-      await until(() => expect(f.memory.progress(S)).toBe(BASE + 2));
-      expect(f.store.contents()).toEqual(['新消息']);
-      expect(w.logs.warn.filter(line => line.includes(reason) && line.includes('不补收'))).toHaveLength(1);
-    });
-  }
+  it('向量存储不支持按条件删除：不补收，warn 一次，实时收录照常、位置照记', async () => {
+    const f = fakes({ deleteByFilter: false });
+    f.memory.setFloor(BASE - 100);
+    f.memory.setProgress(S, BASE);
+    f.memory.put(S, said(BASE + 1, '存量'));
+    const w = await start(f);
+    await w.archive.inbound(said(BASE + 2, '新消息'));
+    await until(() => expect(f.memory.progress(S)).toBe(BASE + 2));
+    expect(f.store.contents()).toEqual(['新消息']);
+    expect(
+      w.logs.warn.filter(line => line.includes('向量存储不支持按条件删除') && line.includes('不补收')),
+    ).toHaveLength(1);
+  });
 
   it('实时与补收对该不该收录的判断一致：存档写出的每一种记录，两条路的结论相同', async () => {
     const at = (i: number) => BASE + i;

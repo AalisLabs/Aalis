@@ -50,9 +50,6 @@ type PluginConfig = ConfigOf<typeof configSchema>;
 
 type SessionHistoryResult = Extract<SessionHistoryReadResult, { ok: true }>;
 
-/** 无原生区间查询的后端：区间检索退回扫描历史的最大条数（best-effort 上界，防 OOM） */
-const RANGE_FALLBACK_SCAN = 5000;
-
 // ===== 时间区间解析（纯函数，单测覆盖见 test/plugins/session-history-range.test.ts） =====
 
 /**
@@ -177,28 +174,10 @@ function createSessionHistoryService(
         if (hasRange) {
           const fromTs = typeof options.sinceTs === 'number' ? options.sinceTs : 0;
           const toTs = typeof options.untilTs === 'number' ? options.untilTs : Date.now();
-          let ranged: Message[];
-          // 区间后端（getMessagesBySessionRange）天然含归档；仅当退化到 getHistory 时才是「仅活跃」。
-          let includesArchived = true;
-          if (store.getMessagesBySessionRange) {
-            ranged = await store.getMessagesBySessionRange(targetSessionId, fromTs, toTs);
-          } else {
-            // 后端不支持原生区间查询：退回扫描历史 + 客户端按时间过滤（best-effort，很早的窗口可能不全）。
-            let base: Message[];
-            if (store.getFullHistory) {
-              base = await store.getFullHistory(targetSessionId, RANGE_FALLBACK_SCAN);
-            } else {
-              base = await store.getHistory(targetSessionId, RANGE_FALLBACK_SCAN);
-              includesArchived = false; // getHistory 不含归档，诚实回显
-            }
-            ranged = base.filter(m => {
-              const ts = m.timestamp ?? 0;
-              return ts >= fromTs && ts <= toTs;
-            });
-          }
+          const ranged = await store.getMessagesBySessionRange(targetSessionId, fromTs, toTs);
           // 区间查询按时间升序返回。窗口内超过 limit 时取**最早**的 limit 条（按阅读顺序、与「区间」语义一致），
           // 并以 truncated 明示「窗口内还有更多、请缩小窗口」——不再静默丢弃。
-          // 注意：原生区间后端通常有约 500 条的硬上限，极大窗口可能在后端那步就已截断，故 truncated 为保守信号。
+          // 注意：记忆后端的区间查询通常有约 500 条的硬上限，极大窗口可能在后端那步就已截断，故 truncated 为保守信号。
           const said = ranged.filter(isSaid);
           const sliced = said.slice(0, limit);
           const truncated = said.length > sliced.length;
@@ -207,7 +186,7 @@ function createSessionHistoryService(
             sessionId: targetSessionId,
             count: sliced.length,
             limit,
-            includeArchived: includesArchived,
+            includeArchived: true,
             range: { fromTs, toTs },
             ...(truncated ? { truncated: true } : {}),
             messages: sliced.map((message, index) => formatHistoryMessage(message, index + 1, cfg.perMessageMaxChars)),
@@ -216,10 +195,9 @@ function createSessionHistoryService(
         }
 
         // 多读一倍再去掉事件标记，取最后 limit 条；还是凑不满时写明略去了几条非对话记录
-        const read =
-          includeArchived && store.getFullHistory
-            ? await store.getFullHistory(targetSessionId, limit * 2)
-            : await store.getHistory(targetSessionId, limit * 2);
+        const read = includeArchived
+          ? await store.getFullHistory(targetSessionId, limit * 2)
+          : await store.getHistory(targetSessionId, limit * 2);
         const said = read.filter(isSaid);
         const history = said.slice(-limit);
         const omitted = history.length < limit ? read.length - said.length : 0;
@@ -228,7 +206,7 @@ function createSessionHistoryService(
           sessionId: targetSessionId,
           count: history.length,
           limit,
-          includeArchived: includeArchived && !!store.getFullHistory,
+          includeArchived,
           ...(omitted > 0 ? { omittedNonConversation: omitted } : {}),
           messages: history.map((message, index) => formatHistoryMessage(message, index + 1, cfg.perMessageMaxChars)),
         };

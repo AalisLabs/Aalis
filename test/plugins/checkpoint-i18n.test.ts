@@ -42,7 +42,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 检查点与本地存储给人看的原因按读者的语言：回滚结果里没回滚成的原因（turn/rewind 的 errors[].reason，会话协议按全局层的
 // 语言）、/clear 清检查点的结果行（网关按房间的语言）。存储的报错两用：经回滚给人看是文字对象，经文件工具给模型的结果是原文。
 // 真的 plugin-storage-local（根在临时目录里）、plugin-checkpoint（每个会话都记、单文件上限 1024 字节）与 plugin-i18n；一轮里
-// 经本机文件视图改文件。回滚那组的记忆是替身，没有 deleteMessagesByTimestamps；触及也是替身，回滚时一律签全权档的凭据。
+// 经本机文件视图改文件。回滚那组的记忆是替身，删消息时报错；触及也是替身，回滚时一律签全权档的凭据。
 // ════════════════════════════════════════════════════════════
 
 const CHAT = 'zz-chat';
@@ -89,7 +89,7 @@ describe('回滚结果里的原因按全局层的语言', () => {
     apps.push(app);
     provideHostPaths(app, paths.dir);
     await registerHubs(app);
-    // 记忆替身：会话管理用的几项，加上提交回合时 checkpoint 读的消息（一条，属于回合 zz-chat）；删不了消息
+    // 记忆替身：会话管理用的几项，加上提交回合时 checkpoint 读的消息（一条，属于回合 zz-chat）；删消息时报错
     const standIn = {
       ...fakeMemory(),
       getMessagesBySessionRange: async (_sessionId: string, from: number) => [
@@ -100,6 +100,9 @@ describe('回滚结果里的原因按全局层的语言', () => {
           metadata: { [WellKnownMetadataKeys.TurnId]: 'zz-chat' },
         },
       ],
+      deleteMessagesByTimestamps: async () => {
+        throw new Error('<删不了>');
+      },
     };
     app.bind({ provide }).provide.use(memory, standIn as never);
     app.bind({ provide }).provide.use(reach, { forCall: async () => fullCredential() } as never);
@@ -128,14 +131,9 @@ describe('回滚结果里的原因按全局层的语言', () => {
       'Writing to a symbolic link is not allowed',
       'File too large (2048 > 1024)',
       'The checkpoint does not exist',
-      'The current memory backend does not support deleteMessagesByTimestamps',
+      'Deleting messages failed: <删不了>',
     ],
-    'zh-CN': [
-      '不允许写入符号链接',
-      '文件过大 (2048 > 1024)',
-      'checkpoint 不存在',
-      '当前 memory 后端不支持 deleteMessagesByTimestamps',
-    ],
+    'zh-CN': ['不允许写入符号链接', '文件过大 (2048 > 1024)', 'checkpoint 不存在', '删除消息失败：<删不了>'],
   };
 
   it.each(

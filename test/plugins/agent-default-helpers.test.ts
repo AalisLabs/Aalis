@@ -89,11 +89,8 @@ describe('readHistory', () => {
     list[10] = { role: 'tool', content: 'ok', toolCallId: call.id, timestamp: 1010 };
     return list;
   };
-  /**
-   * 照契约按条数读的后端：只数对话消息，读出第 limit+1 新的那条对话消息之后的全部。记下 getHistory 收到的条数；counts 为假时
-   * 不带 countHistory
-   */
-  function store(messages: Message[], counts: boolean) {
+  /** 照契约按条数读的后端：只数对话消息，读出第 limit+1 新的那条对话消息之后的全部。记下 getHistory 收到的条数 */
+  function store(messages: Message[]) {
     const limits: number[] = [];
     const said = messages.flatMap((m, i) => (CONTROL_KINDS.includes(m.kind ?? '') ? [] : [i]));
     const memory: Pick<MemoryService, 'getHistory' | 'countHistory'> = {
@@ -101,23 +98,20 @@ describe('readHistory', () => {
         limits.push(limit);
         return messages.slice((said[said.length - limit - 1] ?? -1) + 1);
       },
-      ...(counts ? { countHistory: async () => said.length } : {}),
+      countHistory: async () => said.length,
     };
     return { memory, limits };
   }
   const contents = (messages: Message[]) => messages.map(m => m.content);
 
-  it('后端有 countHistory 时先数再只读起点之后，没有时读全部再切，两条路得到同一段', async () => {
-    const counted = store(users(25), true);
-    const plain = store(users(25), false);
-    const expected = { count: 25, messages: users(25).slice(10) };
+  it('先数再只读起点之后的那一段', async () => {
+    const { memory, limits } = store(users(25));
 
-    expect(await readHistory(counted.memory, 's', 20)).toEqual(expected);
-    expect(await readHistory(plain.memory, 's', 20)).toEqual(expected);
-    expect([counted.limits, plain.limits]).toEqual([[15], [Infinity]]);
+    expect(await readHistory(memory, 's', 20)).toEqual({ count: 25, messages: users(25).slice(10) });
+    expect(limits).toEqual([15]);
   });
 
-  it('只数对话消息：没有 countHistory 时读全部再从起点那条对话消息之后切，与按条数读的同一段', async () => {
+  it('只数对话消息：丢掉最早的几条对话消息，夹在丢掉的最后一条之后的标记留下', async () => {
     // 25 条用户消息，m0、m3、m6……之后各跟一条事件标记
     const list = users(25).flatMap((m, i): Message[] =>
       i % 3 === 0
@@ -128,17 +122,14 @@ describe('readHistory', () => {
     const expected = { count: 25, messages: list.slice(list.findIndex(m => m.content === 'm9') + 1) };
     expect(expected.messages[0].kind).toBe(WellKnownKinds.EventMarker);
 
-    expect(await readHistory(store(list, true).memory, 's', 20)).toEqual(expected);
-    expect(await readHistory(store(list, false).memory, 's', 20)).toEqual(expected);
+    expect(await readHistory(store(list).memory, 's', 20)).toEqual(expected);
   });
 
   it('起点落在工具调用组中间时去掉开头连续的工具结果（组首在起点之前，已一起丢掉）', async () => {
-    for (const counts of [true, false]) {
-      const { memory } = store(withToolGroup(25), counts);
-      const { messages, count } = await readHistory(memory, 's', 20);
-      expect(count).toBe(25);
-      expect(contents(messages)).toEqual(Array.from({ length: 14 }, (_, i) => `m${i + 11}`));
-    }
+    const { memory } = store(withToolGroup(25));
+    const { messages, count } = await readHistory(memory, 's', 20);
+    expect(count).toBe(25);
+    expect(contents(messages)).toEqual(Array.from({ length: 14 }, (_, i) => `m${i + 11}`));
   });
 
   it('按时间戳读历史的存储把别的消息排进了工具调用组：起点落在组里时，这一组留下的结果随组首一起丢，夹进来的照留', async () => {
@@ -147,21 +138,29 @@ describe('readHistory', () => {
     const call = { id: 'call-9', type: 'function' as const, function: { name: 'zz_probe', arguments: '{}' } };
     list[9] = { role: 'assistant', content: null, toolCalls: [call], timestamp: 1009 };
     list[11] = { role: 'tool', content: 'ok', toolCallId: call.id, timestamp: 1010 };
-    for (const counts of [true, false]) {
-      const { memory } = store(list, counts);
-      const { messages } = await readHistory(memory, 's', 20);
-      expect(contents(messages)).toEqual([10, ...Array.from({ length: 13 }, (_, i) => i + 12)].map(i => `m${i}`));
-    }
+    const { memory } = store(list);
+    const { messages } = await readHistory(memory, 's', 20);
+    expect(contents(messages)).toEqual([10, ...Array.from({ length: 13 }, (_, i) => i + 12)].map(i => `m${i}`));
   });
 
   it('没有成段丢弃时开头原样交给清洗；条数线为 0 时读全部，不数条数', async () => {
     const orphan: Message[] = [{ role: 'tool', content: 'ok', toolCallId: 'call-0', timestamp: 999 }, user(0), user(1)];
-    const { memory, limits } = store(orphan, true);
+    const { memory, limits } = store(orphan);
 
     expect(await readHistory(memory, 's', 20)).toEqual({ count: 3, messages: orphan });
     expect(await readHistory(memory, 's', 0)).toEqual({ count: 3, messages: orphan });
     expect(await readHistory(memory, 's', undefined)).toEqual({ count: 3, messages: orphan });
     expect(limits).toEqual([20, Infinity, Infinity]);
+  });
+
+  it('条数线为 0 时条数同样只数对话消息', async () => {
+    const list: Message[] = [
+      user(0),
+      { role: 'system', kind: WellKnownKinds.EventMarker, content: '', timestamp: 1000 },
+      user(1),
+    ];
+
+    expect(await readHistory(store(list).memory, 's', 0)).toEqual({ count: 2, messages: list });
   });
 
   it('没超线时照读最近条数线那么多条：数完到读之间进来的新消息不会把最早那条挤出去', async () => {

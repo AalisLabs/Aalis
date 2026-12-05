@@ -49,13 +49,6 @@ function findImageDescriptionTokens(messages: Message[], imageRef: string): stri
   return [...tokens];
 }
 
-/** 某会话最近的历史：有完整历史就取它 */
-function recentHistory(service: MemoryService, sessionId: string): Promise<Message[]> {
-  return service.getFullHistory
-    ? service.getFullHistory(sessionId, HISTORY_LIMIT)
-    : service.getHistory(sessionId, HISTORY_LIMIT);
-}
-
 /**
  * 工具登记用到的能力：登记门面 tools；update_image_description 回写历史的 memory 与发改写通知的 events；判媒体归属的
  * 会话管理（本插件必需它）与记忆（缺席时历史为空）；读图的存储（本插件必需它）；本机文件的触及（缺席时用不了 path）
@@ -75,7 +68,8 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
   /** 附件判据要的服务：每次判时按一次调用交给 attachmentScopeOf */
   const scopeServices = {
     sessionManager,
-    history: async (sessionId: string) => (caps.memory.present ? recentHistory(caps.memory.use, sessionId) : []),
+    history: async (sessionId: string) =>
+      caps.memory.present ? caps.memory.use.getFullHistory(sessionId, HISTORY_LIMIT) : [],
   };
 
   /**
@@ -273,12 +267,10 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
 
       // 先读历史再改写：固定同一家
       const memory = caps.memory.list().find(p => p.selected)?.use;
-      if (!memory?.updateMessageContent) {
-        return JSON.stringify({ error: '记忆服务不可用或不支持内容更新' });
-      }
+      if (!memory) return JSON.stringify({ error: '记忆服务不可用' });
 
       const newText = formatAttachmentRef({ kind: AttachmentRefKind.Image, desc, ref: imageRef });
-      const history = await recentHistory(memory, sessionId);
+      const history = await memory.getFullHistory(sessionId, HISTORY_LIMIT);
       const oldTexts = findImageDescriptionTokens(history, imageRef);
       if (oldTexts.length === 0) oldTexts.push(formatAttachmentRef({ kind: AttachmentRefKind.Image, ref: imageRef }));
 

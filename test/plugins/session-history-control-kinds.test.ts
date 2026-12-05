@@ -32,8 +32,11 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-/** 存档里是 stored（按时间升序），按条数读取最后 limit 条；返回 session_get_history 的结果 */
-async function readHistory(args: Record<string, unknown>, stored = STORED) {
+/**
+ * 存档里活跃的是 stored、已归档的是 archived（都按时间升序，归档的在前），按条数读取最后 limit 条；返回 session_get_history
+ * 的结果
+ */
+async function readHistory(args: Record<string, unknown>, stored = STORED, archived: Message[] = []) {
   const app = new App({ logLevel: 'error' });
   apps.push(app);
   await registerHubs(app);
@@ -48,7 +51,8 @@ async function readHistory(args: Record<string, unknown>, stored = STORED) {
   } as never);
   host.provide.use(memory, {
     getHistory: async (_sessionId: string, limit: number) => stored.slice(-limit),
-    getMessagesBySessionRange: async () => stored,
+    getFullHistory: async (_sessionId: string, limit: number) => [...archived, ...stored].slice(-limit),
+    getMessagesBySessionRange: async () => [...archived, ...stored],
   } as never);
   await app.plugin(sessionTools);
   const handler = handlers.get('session_get_history');
@@ -97,5 +101,36 @@ describe('session-history：事件标记不交给模型', () => {
     const stored: Message[] = [{ role: 'user', content: '/help', timestamp: 1 }, marker(2), marker(3)];
     expect(await readHistory({ limit: 5 }, stored)).toMatchObject({ count: 1, omittedNonConversation: 2 });
     expect(await readHistory({ limit: 5 }, stored.slice(0, 1))).not.toHaveProperty('omittedNonConversation');
+  });
+});
+
+describe('session-history：含不含归档', () => {
+  const archived: Message[] = [{ role: 'user', content: '归档的', timestamp: 0 }];
+
+  it('按条数读：include_archived 为真时读含归档的历史，为假时只读活跃的；回显的 includeArchived 就是请求的值', async () => {
+    const full = await readHistory({ include_archived: true }, STORED, archived);
+    expect(said(full)).toEqual([
+      ['user', '归档的'],
+      ['user', '/help'],
+      ['assistant', '在'],
+    ]);
+    expect(full.includeArchived).toBe(true);
+
+    const active = await readHistory({ include_archived: false }, STORED, archived);
+    expect(said(active)).toEqual([
+      ['user', '/help'],
+      ['assistant', '在'],
+    ]);
+    expect(active.includeArchived).toBe(false);
+  });
+
+  it('按时间区间读：区间查询含归档，回显 includeArchived 为真', async () => {
+    const result = await readHistory({ since: 0, include_archived: false }, STORED, archived);
+    expect(said(result)).toEqual([
+      ['user', '归档的'],
+      ['user', '/help'],
+      ['assistant', '在'],
+    ]);
+    expect(result.includeArchived).toBe(true);
   });
 });

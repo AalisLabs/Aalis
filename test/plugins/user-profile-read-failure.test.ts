@@ -38,7 +38,7 @@ class FlakyMemory {
   readonly metadata = new Map<string, Record<string, unknown>>();
   /** 下一次 getMetadata 抛错 */
   failNextRead = false;
-  /** 下一次 getHistory 之后的第一次 getMetadata 抛错（命中提取路径 LLM 之前的那次读） */
+  /** 下一次 getFullHistory 之后的第一次 getMetadata 抛错（命中提取路径 LLM 之前的那次读） */
   failReadAfterHistory = false;
 
   constructor(readonly history: Message[] = []) {}
@@ -46,7 +46,7 @@ class FlakyMemory {
   async saveMessage(_sessionId: string, message: Message): Promise<void> {
     this.history.push(message);
   }
-  async getHistory(): Promise<Message[]> {
+  async getFullHistory(): Promise<Message[]> {
     if (this.failReadAfterHistory) {
       this.failReadAfterHistory = false;
       this.failNextRead = true;

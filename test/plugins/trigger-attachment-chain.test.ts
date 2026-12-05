@@ -206,7 +206,7 @@ async function setup(opts: {
     archived,
     curs: sidecar.curs,
     holdBeforeTrigger,
-    history: async () => (await host.memory.use.getFullHistory?.(SESSION, Infinity)) ?? [],
+    history: () => host.memory.use.getFullHistory(SESSION, Infinity),
     send: (msg: IncomingMessage) => host.gateway.use.ingressMessage(msg),
     reply: () =>
       host.gateway.use.dispatchOutbound({ content: '好的', sessionId: SESSION, platform: 'onebot', source: 'agent' }),

@@ -207,7 +207,7 @@ async function runClear(
   const data: HookContextMap['memory:clear'] = { scope, types, sessionId: 's-cur', results: [] };
   const completed = await host.hooks.use.run('memory:clear', data, async () => {
     if (scope === 'all' && (!types || types.includes('context'))) {
-      await mem.clearAll!();
+      await mem.clearAll();
       data.results.push({ source: 'memory', success: true, message: '所有消息历史和归档已清空' });
     }
   });

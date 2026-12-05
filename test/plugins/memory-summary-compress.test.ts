@@ -265,7 +265,7 @@ describe('plugin-memory-summary: 落笔前核对', () => {
       (err: Error) => err.message,
     );
     await expect.poll(() => llm.requests.length).toBe(1);
-    await memory.deleteMessagesByTimestamps?.('s', [1002]);
+    await memory.deleteMessagesByTimestamps('s', [1002]);
     llm.release();
 
     expect(await done).toContain('历史被改动');

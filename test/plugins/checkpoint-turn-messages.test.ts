@@ -155,7 +155,7 @@ describe('连对话回滚只删这一轮的消息', () => {
       '<A 的回复>',
     ]);
 
-    const before = await host.memory.use.getFullHistory?.(session, Infinity);
+    const before = await host.memory.use.getFullHistory(session, Infinity);
     const result = await host.checkpoint.use.rollback(session, turnA as string, 'code-and-chat');
     expect(result.errors).toEqual([]);
     expect(await contents()).toEqual([expect.stringContaining('<B>')]);
@@ -235,7 +235,7 @@ describe('会话的时钟跑在墙钟前面', () => {
     await host.memory.use.saveMessage(SESSION, earlier);
 
     await host.agent.use.handleMessage({ content: '<甲>', sessionId: SESSION, platform: 'test', userId: 'u1' });
-    const history = () => host.memory.use.getFullHistory?.(SESSION, Infinity);
+    const history = () => host.memory.use.getFullHistory(SESSION, Infinity);
     expect((await history())?.map(m => m.content)).toEqual(['<上一次运行>', expect.stringContaining('<甲>'), '<回复>']);
 
     const result = await host.checkpoint.use.rollback(SESSION, turnId as string, 'code-and-chat');

@@ -42,7 +42,7 @@ afterEach(async () => {
 });
 
 interface SetupOptions {
-  /** 记忆后端：缺省用内存记忆（有 replaceMessageAt） */
+  /** 记忆后端：缺省用内存记忆 */
   memory?: MemoryService;
   /** 会话表：给了才登记会话管理 */
   sessions?: Array<Record<string, unknown>>;
@@ -223,6 +223,24 @@ describe('IM 房间的出站在送达之后记进历史', () => {
     expect(after[0].timestamp).toBe(first.timestamp);
   });
 
+  it('媒体服务不在：她发的网址图片照记，不补描述，也不告警', async () => {
+    const { host, history, warns } = await setup();
+    const url = 'https://example.invalid/cat.png';
+    await host.events.use.emit('outbound:message', {
+      sessionId: ROOM,
+      platform: 'onebot',
+      content: '',
+      source: 'agent',
+      attachments: [{ kind: 'image', data: url, ref: url }],
+    });
+    await vi.waitFor(async () => expect(await history(ROOM)).toHaveLength(1));
+    // 补描述排在落库通知之后，都是微任务：等过一轮宏任务它已落定
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect((await history(ROOM))[0].content).toBe(`[图片 | ref:${url}]`);
+    expect(warns).toEqual([]);
+  });
+
   it('她发的图与视频补描述按后台识别、带这个会话：图带 background 与会话，视频带会话', async () => {
     const { host, history, describedFor } = await setup({ describe: async () => '描述' });
     await host.events.use.emit('outbound:message', {
@@ -327,30 +345,6 @@ describe('IM 房间的出站在送达之后记进历史', () => {
     );
   });
 
-  it('记忆后端没有 replaceMessageAt：她发的网址图片照记，不识图，也不记 warn', async () => {
-    const saved: Message[] = [];
-    const plain = {
-      saveMessage: async (_sessionId: string, message: Message) => {
-        saved.push(message);
-      },
-      getHistory: async () => saved,
-      clearSession: async () => {},
-    } as unknown as MemoryService;
-    const { host, described, warns } = await setup({ memory: plain, describe: async () => '一只橘猫' });
-    await host.events.use.emit('outbound:message', {
-      sessionId: ROOM,
-      platform: 'onebot',
-      content: '',
-      source: 'agent',
-      attachments: [{ kind: 'image', data: 'https://example.invalid/cat.png' }],
-    });
-    await vi.waitFor(() => expect(saved).toHaveLength(1));
-    await new Promise(resolve => setTimeout(resolve, 10));
-    expect(saved[0].content).toBe('[图片 | ref:https://example.invalid/cat.png]');
-    expect(described).toEqual([]);
-    expect(warns).toEqual([]);
-  });
-
   it('没有地址的附件（data URL 的图、本机路径的文件）记成事件标记，正文不含 data URL，文字对象按读者语言显示', async () => {
     const { host, history } = await setup();
     await host.events.use.emit('outbound:message', {
@@ -401,7 +395,7 @@ describe('IM 房间的出站在送达之后记进历史', () => {
       saveMessage: async () => {
         throw new Error('磁盘满了');
       },
-      getHistory: async () => [],
+      getFullHistory: async () => [],
       clearSession: async () => {},
     } as unknown as MemoryService;
     const { host, warns } = await setup({ memory: failing });

@@ -167,8 +167,8 @@ describe.each(BACKENDS)('%s：archiveSpan', (_name, open) => {
 
     expect(await mem.archiveSpan('s', { count: 5, keep: [1, 3] })).toBe(3);
     expect(contents(await mem.getHistory('s'))).toEqual(['m1', 'm3', 'm5', 'm6']);
-    expect(contents(await mem.getFullHistory!('s'))).toEqual(['m0', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6']);
-    expect(contents(await mem.getFullHistory!('other'))).toEqual(['别的会话']);
+    expect(contents(await mem.getFullHistory('s'))).toEqual(['m0', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6']);
+    expect(contents(await mem.getFullHistory('other'))).toEqual(['别的会话']);
   });
 
   it('同毫秒的几条里留一条：按写入序数位置，留下的是写入序上的那一条', async () => {
@@ -187,7 +187,7 @@ describe.each(BACKENDS)('%s：archiveSpan', (_name, open) => {
     expect(contents(await mem.getHistory('s'))).toEqual(['m3', 'm4']);
     expect(await mem.archiveSpan('s', { count: 1, keep: [] })).toBe(1);
     expect(contents(await mem.getHistory('s'))).toEqual(['m4']);
-    expect(contents(await mem.getFullHistory!('s'))).toEqual(['m0', 'm1', 'm2', 'm3', 'm4']);
+    expect(contents(await mem.getFullHistory('s'))).toEqual(['m0', 'm1', 'm2', 'm3', 'm4']);
     expect(contents(await mem.getHistory('other'))).toEqual(['别的会话']);
   });
 
@@ -207,7 +207,7 @@ describe.each(BACKENDS)('%s：archiveSpan', (_name, open) => {
     expect(await mem.archiveSpan('s', { count: 3, keep: [1] })).toBe(2);
     expect(await mem.archiveSpan('s', { count: 2, keep: [1] })).toBe(1);
     expect(contents(await mem.getHistory('s'))).toEqual(['m3', 'm4', 'm5']);
-    expect(contents(await mem.getFullHistory!('s'))).toEqual(['m0', 'm1', 'm2', 'm3', 'm4', 'm5']);
+    expect(contents(await mem.getFullHistory('s'))).toEqual(['m0', 'm1', 'm2', 'm3', 'm4', 'm5']);
   });
 
   it('核对通过之后、归档之前又追加了一条（与段尾同一毫秒）：它在段外，不受影响', async () => {
@@ -222,11 +222,11 @@ describe.each(BACKENDS)('%s：archiveSpan', (_name, open) => {
   it('countHistory 只数活跃的，归档后随之变，别的会话不算；没有事件标记时与 getHistory(…, Infinity) 的长度相同', async () => {
     const mem = await seeded(numbered(3));
 
-    expect(await mem.countHistory?.('s')).toBe(3);
+    expect(await mem.countHistory('s')).toBe(3);
     await mem.archiveSpan('s', { count: 2, keep: [] });
-    expect(await mem.countHistory?.('s')).toBe(1);
+    expect(await mem.countHistory('s')).toBe(1);
     expect((await mem.getHistory('s', Infinity)).length).toBe(1);
-    expect([await mem.countHistory?.('other'), await mem.countHistory?.('none')]).toEqual([1, 0]);
+    expect([await mem.countHistory('other'), await mem.countHistory('none')]).toEqual([1, 0]);
   });
 });
 
@@ -269,7 +269,7 @@ describe.each(BACKENDS)('%s：条数只数对话消息，事件标记不占条�
   it('countHistory 只数对话消息', async () => {
     const mem = await seeded();
 
-    expect([await mem.countHistory?.('s'), await mem.countHistory?.('other')]).toEqual([4, 1]);
+    expect([await mem.countHistory('s'), await mem.countHistory('other')]).toEqual([4, 1]);
   });
 
   it('getHistory(…, limit)：第 limit+1 新的对话消息之后的全部活跃消息，夹在其间与之后的标记一并带回；同毫秒按写入序', async () => {
@@ -293,7 +293,7 @@ describe.each(BACKENDS)('%s：条数只数对话消息，事件标记不占条�
     const mem = await seeded();
 
     expect(await mem.archiveSpan('s', { count: 3, keep: [] })).toBe(3);
-    expect(await mem.countHistory?.('s')).toBe(3);
+    expect(await mem.countHistory('s')).toBe(3);
     expect(contents(await mem.getHistory('s', 3))).toEqual(['m1', 'k1b', 'm2', 'k2', 'k3', 'm3', 'k4']);
   });
 });
@@ -330,15 +330,15 @@ describe.each(BACKENDS)('%s：带条数的读法，条数为 0 时返回空、�
   it('getFullHistory（含归档）', async () => {
     const mem = await seeded();
 
-    expect(await mem.getFullHistory!('s', 0)).toEqual([]);
-    expect(contents(await mem.getFullHistory!('s', Infinity))).toEqual(['m0', 'm1', 'm2', 'm3', 'm4']);
+    expect(await mem.getFullHistory('s', 0)).toEqual([]);
+    expect(contents(await mem.getFullHistory('s', Infinity))).toEqual(['m0', 'm1', 'm2', 'm3', 'm4']);
   });
 
   it('getRecentMessagesAcrossSessions（只看活跃的）', async () => {
     const mem = await seeded();
 
-    expect(await mem.getRecentMessagesAcrossSessions!({ limit: 0 })).toEqual([]);
-    const all = await mem.getRecentMessagesAcrossSessions!({ limit: Infinity });
+    expect(await mem.getRecentMessagesAcrossSessions({ limit: 0 })).toEqual([]);
+    const all = await mem.getRecentMessagesAcrossSessions({ limit: Infinity });
     expect(all.map(r => [r.sessionId, r.message.content])).toEqual([
       ['other', '别的会话'],
       ['s', 'm2'],
@@ -351,7 +351,7 @@ describe.each(BACKENDS)('%s：带条数的读法，条数为 0 时返回空、�
     const mem = await fresh({ crossSessionMaxLimit: 2 });
     for (const m of numbered(3)) await mem.saveMessage('s', m);
 
-    const recent = await mem.getRecentMessagesAcrossSessions!({ limit: Infinity });
+    const recent = await mem.getRecentMessagesAcrossSessions({ limit: Infinity });
     expect(recent.map(r => r.message.content)).toEqual(['m1', 'm2']);
   });
 
@@ -359,9 +359,9 @@ describe.each(BACKENDS)('%s：带条数的读法，条数为 0 时返回空、�
     const mem = await fresh();
     for (const m of numbered(3)) await mem.saveMessage('u', m);
 
-    expect(await mem.updateMessageContent!('u', 'm', 'n', 0)).toBe(0);
+    expect(await mem.updateMessageContent('u', 'm', 'n', 0)).toBe(0);
     expect(contents(await mem.getHistory('u'))).toEqual(['m0', 'm1', 'm2']);
-    expect(await mem.updateMessageContent!('u', 'm', 'n', Infinity)).toBe(3);
+    expect(await mem.updateMessageContent('u', 'm', 'n', Infinity)).toBe(3);
     expect(contents(await mem.getHistory('u'))).toEqual(['n0', 'n1', 'n2']);
   });
 
@@ -372,15 +372,15 @@ describe.each(BACKENDS)('%s：带条数的读法，条数为 0 时返回空、�
     }
     await mem.archiveSpan('s', { count: 2, keep: [] });
 
-    expect(await mem.updateMessageContent!('s', '旧', '新', 2)).toBe(2);
-    expect(contents(await mem.getFullHistory!('s'))).toEqual(['旧0', '新1', '无关2', '无关3', '新4']);
+    expect(await mem.updateMessageContent('s', '旧', '新', 2)).toBe(2);
+    expect(contents(await mem.getFullHistory('s'))).toEqual(['旧0', '新1', '无关2', '无关3', '新4']);
   });
 
   it('updateMessageContent 按字面认 oldText：只是通配匹配或大小写不同的不算含，不占条数', async () => {
     const mem = await fresh();
     for (const m of [msg('img_A', 1000), msg('imgXA', 2000), msg('IMG_a', 3000)]) await mem.saveMessage('s', m);
 
-    expect(await mem.updateMessageContent!('s', 'img_A', 'new', 1)).toBe(1);
+    expect(await mem.updateMessageContent('s', 'img_A', 'new', 1)).toBe(1);
     expect(contents(await mem.getHistory('s'))).toEqual(['new', 'imgXA', 'IMG_a']);
   });
 });
@@ -397,9 +397,9 @@ describe.each(BACKENDS)('%s：replaceMessageAt', (_name, open) => {
     await mem.saveMessage('other', { ...msg('别的会话', 2000), metadata: { k: 'old' } });
     await mem.archiveSpan('s', { count: 2, keep: [] });
 
-    expect(await mem.replaceMessageAt?.('s', 2000, '新', { k: 'new' })).toBe(1);
-    expect(await mem.replaceMessageAt?.('s', 9999, '无', {})).toBe(0);
-    expect((await mem.getFullHistory?.('s', Infinity))?.map(m => [m.content, m.metadata])).toEqual([
+    expect(await mem.replaceMessageAt('s', 2000, '新', { k: 'new' })).toBe(1);
+    expect(await mem.replaceMessageAt('s', 9999, '无', {})).toBe(0);
+    expect((await mem.getFullHistory('s', Infinity)).map(m => [m.content, m.metadata])).toEqual([
       ['m0', { k: 'old' }],
       ['新', { k: 'new' }],
       ['m2', { k: 'old' }],
@@ -434,7 +434,7 @@ describe.each(BACKENDS)('%s：getRecentMessagesAcrossSessions', (_name, open) =>
     return opened.mem;
   }
   const recent = async (mem: MemoryService, query: RecentMessagesAcrossSessionsQuery) =>
-    (await mem.getRecentMessagesAcrossSessions!(query)).map(r => `${r.sessionId}:${r.message.content}`);
+    (await mem.getRecentMessagesAcrossSessions(query)).map(r => `${r.sessionId}:${r.message.content}`);
 
   it('只看活跃的，缺省只取 user 与 assistant，按时间升序、各带会话 id；limit 取最近的几条', async () => {
     const mem = await seeded();

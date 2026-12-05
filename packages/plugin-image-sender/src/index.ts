@@ -89,11 +89,7 @@ function registerImageSender(caps: Caps): void {
 
   /** 调用所在会话最近的历史：记忆不在时为空 */
   async function recentHistory(sessionId: string): Promise<Message[]> {
-    if (!memory.present) return [];
-    const service = memory.use;
-    return service.getFullHistory
-      ? service.getFullHistory(sessionId, HISTORY_LIMIT)
-      : service.getHistory(sessionId, HISTORY_LIMIT);
+    return memory.present ? memory.use.getFullHistory(sessionId, HISTORY_LIMIT) : [];
   }
 
   /** 附件判据要的服务：每次判时按一次调用交给 attachmentScopeOf（工具交这次调用，回复里的标记交出站的目标会话） */

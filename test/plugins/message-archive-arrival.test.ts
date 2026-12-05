@@ -83,7 +83,7 @@ async function setup(opts: SetupOptions = {}) {
   const rewritten: Message[][] = [];
   host.events.use.on('inbound:message:archived', ({ archivedMessage }) => void archived.push(archivedMessage));
   host.events.use.on('memory:messages-rewritten', ({ messages }) => void rewritten.push(messages));
-  const history = () => host.memory.use.getFullHistory?.(ROOM, Infinity) ?? Promise.resolve([]);
+  const history = () => host.memory.use.getFullHistory(ROOM, Infinity);
   /** 记忆服务的提供者本身（不经活句柄）：给代理包一层用，经活句柄会打回代理自己 */
   const backend = () => host.services.use.get(memory) as MemoryService;
   /** 像 /clear 那样经清理链清这个会话的消息历史 */
@@ -147,15 +147,6 @@ describe('到了就记（recordArrival）', () => {
     await s.archive.recordArrival(plain);
     expect(s.recognized).toEqual([message]);
     description.resolve('一只猫');
-  });
-
-  it('记忆后端不支持按时间戳改：不记，照样开始识别', async () => {
-    const s = await setup({ recognize: async () => ['一只猫'] });
-    s.host.provide.use(memory, wrapMemory(s.backend(), { replaceMessageAt: undefined }), { priority: 1000 });
-    const message = picture('看图', 'https://example.invalid/a.png');
-    await s.archive.recordArrival(message);
-    expect(await s.history()).toEqual([]);
-    expect(s.recognized).toEqual([message]);
   });
 
   it('空闲开话题的提示不记、不识别', async () => {
@@ -278,21 +269,6 @@ describe('记成最终的样子（archiveIncoming）', () => {
     expect(s.archived.map(m => m.timestamp)).toEqual([first.recordedAt, later.recordedAt]);
   });
 
-  it('记忆后端不支持按时间戳改：到了不记；archiveIncoming 照没记过的记一条补完的样子，入站已归档发一次', async () => {
-    const s = await setup({ recognize: async () => ['一只猫'] });
-    s.host.provide.use(memory, wrapMemory(s.backend(), { replaceMessageAt: undefined }), { priority: 1000 });
-    const message = picture('看图', 'https://example.invalid/a.png');
-    await s.archive.recordArrival(message);
-    expect(message.recordedAt).toBeUndefined();
-    expect(await s.history()).toEqual([]);
-    const final = await s.archive.archiveIncoming(message);
-    expect(final?.content).toContain('一只猫');
-    expect(await s.history()).toEqual([final?.message]);
-    await s.settled();
-    expect(s.archived).toEqual([final?.message]);
-    expect(s.rewritten).toEqual([]);
-  });
-
   it('没到了就记过的：照常记，带回合', async () => {
     const s = await setup();
     const final = await s.archive.archiveIncoming(say('你好'), { turnId: 't1', entry: 'opened' });
@@ -371,7 +347,7 @@ describe('附件识别没落定时归档不等它', () => {
     const backend = s.backend();
     const replaceMessageAt: MemoryService['replaceMessageAt'] = (...args) => {
       replaced++;
-      return backend.replaceMessageAt?.(...args) ?? Promise.resolve(0);
+      return backend.replaceMessageAt(...args);
     };
     s.host.provide.use(memory, wrapMemory(backend, { replaceMessageAt }), { priority: 1000 });
     const message = picture('看图', 'https://example.invalid/a.png');

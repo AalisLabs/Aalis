@@ -1,7 +1,7 @@
 import type { MemoryService } from '../../packages/api-memory/src/index.js';
 
 /**
- * 记忆服务的一层代理：overrides 里的键换掉（给 undefined 即去掉这个可选方法），其余照原样。inner 要是提供者本身，不是业务句柄：
+ * 记忆服务的一层代理：overrides 里的键换掉，其余照原样。inner 要是提供者本身，不是业务句柄：
  * 代理以更高的优先级登记之后，经句柄会打回代理自己
  */
 export function wrapMemory(
