@@ -41,7 +41,10 @@ export interface ApprovalRequest {
   callId?: string;
   /** 这一轮的人（平台与账号），记进审计；推给审批面的「谁要的」由它得出（{@link ApprovalOrigin}） */
   people: readonly ApprovalIdentity[];
+  /** 名字（原名），写在卡上 */
   tool: string;
+  /** 只指这一条登记的写法（api-authority 的 hashedName）：同名的登记有几条时，卡上的事实按它取要执行的那一条的展示种类 */
+  alias: string;
   args: Record<string, unknown>;
   /** 命中的规则（如能力声明的确认要求、门槛），记进审计 */
   rule: string;
@@ -71,7 +74,7 @@ export type SettledState = Exclude<ApprovalState, 'pending'>;
 
 /**
  * 卡片上的事实，按工具定义上声明的展示种类（api-tools 的 `display`）从参数里取，各项逐字、与执行的参数一致：
- * - `command`、`cwd`：命令类工具声明的命令与工作目录；
+ * - `command`、`cwd`：命令类工具声明的命令与工作目录；命令写在工具定义里的，`command` 是定义里的原文，参数全在 `params`；
  * - `diff`：改文件类工具声明的路径，与删、加两侧的参数按行求出的统一差异：两侧共有的行以空格开头、删的行以 `-` 开头、
  *   加的行以 `+` 开头，行间用 `\n` 隔开。去掉行首，上下文行与删的行依次用 `\n` 接起来是删的一侧，上下文行与加的行
  *   接起来是加的一侧；

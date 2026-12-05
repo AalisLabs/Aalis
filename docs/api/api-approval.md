@@ -45,7 +45,8 @@ interface ApprovalRequest {
   turnId?: string;            // 回合结束或中止时，没结的审批按 cancelled 结算
   callId?: string;            // 客户端据它把审批卡挂到工具卡上
   people: readonly ApprovalIdentity[]; // 这一轮的人（平台与账号），记进审计；审批对象的 origin 由它得出
-  tool: string;
+  tool: string;               // 名字（原名），写在卡上
+  alias: string;              // 只指这一条登记的写法（api-authority 的 hashedName）：同名的登记有几条时，卡上的事实按它取要执行的那一条的展示种类
   args: Record<string, unknown>;
   rule: string;               // 命中的规则，记进审计
   approver: number | 'owner'; // 要什么人批：几级以上，或只有 owner
@@ -105,14 +106,14 @@ type ApprovalOutcome =
 
 ```ts
 interface ApprovalFacts {
-  command?: string;                         // 命令类工具声明的命令
+  command?: string;                         // 命令类工具声明的命令（命令写在定义里的是定义里的原文，参数全在 params）
   cwd?: string;                             // 命令类工具声明的工作目录
   diff?: { path: string; patch: string };   // 改文件类工具声明的路径，与删、加两侧的统一差异
   params: Record<string, unknown>;          // 其余参数，逐字
 }
 ```
 
-`diff.patch` 是删、加两侧按行求出的统一差异：两侧共有的行以空格开头、删的行以 `-` 开头、加的行以 `+` 开头，行间用 `\n` 隔开；去掉行首，上下文行与删的行依次用 `\n` 接起来是删的一侧，上下文行与加的行接起来是加的一侧。例如 `file_edit` 声明 `oldText` 为删的一侧、`newText` 为加的一侧，`file_write` 与 `file_append` 只有加的一侧 `content`（不读原文件）。用掉的参数不在 `params` 里重复。没声明展示种类的工具（参数名叫 `command`、`path` 也一样）全部参数都在 `params` 里。
+`diff.patch` 是删、加两侧按行求出的统一差异：两侧共有的行以空格开头、删的行以 `-` 开头、加的行以 `+` 开头，行间用 `\n` 隔开；去掉行首，上下文行与删的行依次用 `\n` 接起来是删的一侧，上下文行与加的行接起来是加的一侧。例如 `file_edit` 声明 `oldText` 为删的一侧、`newText` 为加的一侧，`file_write` 与 `file_append` 只有加的一侧 `content`（不读原文件）。用掉的参数不在 `params` 里重复。展示种类按请求的 `alias` 取要执行的那一条登记上的，同名的别的登记不算。没声明展示种类的工具（参数名叫 `command`、`path` 也一样）全部参数都在 `params` 里。
 
 ## 审批面
 

@@ -110,12 +110,13 @@ type SandboxEscape = {
 ```ts
 type ToolDisplay =
   | { kind: 'command'; fields: { command: string; cwd?: string }; result?: { exitCode: string } }
+  | { kind: 'command'; command: string; result?: { exitCode: string } } // 命令写在定义里
   | { kind: 'file-change'; fields: { path: string; removed?: string; added?: string }; result?: { line: string } };
 ```
 
-`fields` 写明各项取自哪个参数（参数名）：`command` 是命令与工作目录；`file-change` 是路径，以及删、加两侧的文本，只有一侧的只写那一侧（`file_edit` 是 `{ path: 'path', removed: 'oldText', added: 'newText' }`，`file_write` 是 `{ path: 'path', added: 'content' }`）。`result` 写明各项取自结果（JSON 对象）的哪个键，`a.b` 取嵌套的键：`command` 的是退出码（`exec` 是 `{ exitCode: 'exitCode' }`），退出码不为 0 时工具卡记为失败、写明退出码，没写 `result`、结果不是 JSON 对象或那一项不是整数时不看退出码；`file-change` 的是改动的起始行（`file_edit` 是 `{ line: 'editedLines.start' }`，`file_write` 是 `{ line: 'writtenLines.start' }`），调用结束后差异的两侧都从这一行编号，没写 `result` 或取不到整数时不编号。种类是宿主维护的封闭集合，以后按加法加。
+`fields` 写明各项取自哪个参数（参数名）：`command` 是命令与工作目录；命令不经参数交来、写在工具定义里的（按定义跑一条固定命令，参数另经环境变量等途径交给它），不写 `fields`，`command` 直接写命令原文，参数全算其他参数；`file-change` 是路径，以及删、加两侧的文本，只有一侧的只写那一侧（`file_edit` 是 `{ path: 'path', removed: 'oldText', added: 'newText' }`，`file_write` 是 `{ path: 'path', added: 'content' }`）。`result` 写明各项取自结果（JSON 对象）的哪个键，`a.b` 取嵌套的键：`command` 的是退出码（`exec` 是 `{ exitCode: 'exitCode' }`），退出码不为 0 时工具卡记为失败、写明退出码，没写 `result`、结果不是 JSON 对象或那一项不是整数时不看退出码；`file-change` 的是改动的起始行（`file_edit` 是 `{ line: 'editedLines.start' }`，`file_write` 是 `{ line: 'writtenLines.start' }`），调用结束后差异的两侧都从这一行编号，没写 `result` 或取不到整数时不编号。种类是宿主维护的封闭集合，以后按加法加。
 
-会话服务（[plugin-session-server](../plugins/plugin-session-server.md)）经 `getAll()` 取声明，从参数里逐字取出各项、工具返回时从结果里取退出码（取在 agent 截断过长的结果之前）：工具卡带解析好的展示（会话协议 tool-call 条目的 `display`），审批卡的事实按它取命令、工作目录与 diff。没声明、种类不认识、声明的命令或路径不是字符串时，界面走通用卡，审批卡逐字列出全部参数；前端不写工具名清单。
+会话服务（[plugin-session-server](../plugins/plugin-session-server.md)）经 `getAll()` 取声明，在调用所在会话看得见的登记里按 alias 或露出的名字找到那一条，从参数里逐字取出各项、工具返回时从结果里取退出码（取在 agent 截断过长的结果之前）：工具卡带解析好的展示（会话协议 tool-call 条目的 `display`，命令类另带没用在命令与目录上的其他参数），审批卡的事实按它取命令、工作目录与 diff。没声明、种类不认识、声明的命令或路径不是字符串时，界面走通用卡，审批卡逐字列出全部参数；前端不写工具名清单。
 
 ## ToolCallContext
 

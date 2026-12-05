@@ -84,6 +84,7 @@ async function setup() {
         sessionId,
         people: [OWNER],
         tool: 'exec',
+        alias: 'exec',
         args: { command: 'ls' },
         rule: 'tool:exec 声明需确认',
         canAnswer,

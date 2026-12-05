@@ -148,6 +148,7 @@ const requester = definePlugin({
             callId: ctx.callId,
             people: ctx.people,
             tool: PUBLISH,
+            alias: PUBLISH,
             args,
             rule: 'zz-e2e-requester',
             canAnswer: () => true,

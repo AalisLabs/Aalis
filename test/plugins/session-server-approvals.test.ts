@@ -142,6 +142,8 @@ async function setup() {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
 
   const service = () => host.approvals.use;
+  /** 名字对的第一条登记的 alias；没登记的工具就用名字 */
+  const aliasOf = (tool: string) => host.tools.use.getAll().find(entry => entry.name === tool)?.alias ?? tool;
   /** 一条 WebUI 连接：握手，active 为真时上报在场 */
   const connect = async ({ identity = OWNER, active = true }: { identity?: typeof OWNER; active?: boolean } = {}) => {
     const c = client(host.sessionProtocol.use, { identity, surface: surfaces.webui });
@@ -156,6 +158,7 @@ async function setup() {
         sessionId,
         people: [OWNER],
         tool: 'exec',
+        alias: aliasOf(over.tool ?? 'exec'),
         args: { command: 'ls' },
         rule: 'tool:exec 声明需确认',
         approver: 'owner',
@@ -1041,6 +1044,40 @@ describe('事实与内容哈希', () => {
       params: {},
     });
     expect(await facts('file_delete', { path: 'workspace:/e.md' })).toEqual({ params: { path: 'workspace:/e.md' } });
+  });
+
+  it('同名的两条：事实按请求的 alias 取那一条的声明；命令写在定义里的取定义里的原文，参数（含叫 command 的）全列在其他参数里', async () => {
+    const { app, host, mine, connect, request, flush } = await setup();
+    const twin = definePlugin({
+      name: 'zz-twin',
+      uses: { tools },
+      apply: ({ tools }) => {
+        tools.use.register({
+          definition: {
+            type: 'function',
+            function: { name: 'exec', description: 'zz', parameters: { type: 'object', properties: {} } },
+          },
+          handler: async () => '',
+          display: { kind: 'command', command: '<定义里的命令>' },
+          yields: true,
+        });
+      },
+    });
+    await app.plugin(twin);
+    const [system, user] = host.tools.use.getAll().filter(entry => entry.name === 'exec');
+    expect(user.exposed).toBe(user.alias);
+    const c = await connect();
+    const args = { command: '<参数>' };
+    for (const alias of [user.alias, system.alias]) {
+      request(mine, { alias, args });
+      await flush();
+      await approve(c, pushed(c).at(-1)!);
+      await flush();
+    }
+    expect(pushed(c).map(approval => approval.facts)).toEqual([
+      { command: '<定义里的命令>', params: args },
+      { command: '<参数>', params: {} },
+    ]);
   });
 
   it('没声明展示种类的工具：参数名叫 command、path 也不当命令与路径，全部参数逐字列出', async () => {

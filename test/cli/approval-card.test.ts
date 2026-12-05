@@ -76,6 +76,7 @@ async function setup({ owner = isOwner }: { owner?: (platform: string, userId?: 
         sessionId: 'session-a',
         people: [CONSOLE],
         tool: 'exec',
+        alias: over.tool ?? 'exec',
         args: { command: 'ls' },
         rule: 'tool:exec 声明需确认',
         canAnswer: who => owner(who.platform, who.userId),

@@ -19,7 +19,7 @@ const PACKAGES = join(ROOT, 'packages');
 const SESSION_SERVER_SRC = 'packages/plugin-session-server/src/';
 
 /** 会话服务自己写进工具结果元数据、自己读的键：与它实际写的逐条相等 */
-const SELF_WRITTEN_KEYS = ['aborted', 'approval', 'backgroundTask', 'exitCode', 'sentToRoom'];
+const SELF_WRITTEN_KEYS = ['aborted', 'approval', 'backgroundTask', 'command', 'exitCode', 'sentToRoom'];
 
 /** 登记过的键名 */
 const REGISTERED_KEYS: ReadonlySet<string> = new Set(Object.values(WellKnownMetadataKeys));

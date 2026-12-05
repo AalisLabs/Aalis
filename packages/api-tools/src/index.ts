@@ -189,7 +189,8 @@ export interface ToolExecutionResult {
  * 工具卡与审批卡上的展示种类，声明在工具定义上，fields 写明各项取自哪个参数（参数名），result 写明各项取自结果（JSON 对象）
  * 的哪个键（`a.b` 取嵌套的键）：
  * - `command`：命令与工作目录；result 写明退出码，退出码不为 0 时工具卡记为失败、写明退出码。
- *   没写 result、结果不是 JSON 对象或那个键不是整数时不看退出码；
+ *   没写 result、结果不是 JSON 对象或那个键不是整数时不看退出码。命令不经参数交来、写在定义里的（按定义跑一条固定命令、
+ *   参数另经别的途径交给它的）不写 fields，command 直接写命令原文，参数全算其他参数；
  * - `file-change`：路径，以及删、加两侧的文本（如 file_edit 的 oldText 与 newText，整份写入只有加的一侧）；result 写明
  *   改动的起始行，调用结束后差异的两侧都从这一行编号。没写 result、取不到整数时不编号。
  *
@@ -198,6 +199,7 @@ export interface ToolExecutionResult {
  */
 export type ToolDisplay =
   | { kind: 'command'; fields: { command: string; cwd?: string }; result?: { exitCode: string } }
+  | { kind: 'command'; command: string; result?: { exitCode: string } }
   | { kind: 'file-change'; fields: { path: string; removed?: string; added?: string }; result?: { line: string } };
 
 /**

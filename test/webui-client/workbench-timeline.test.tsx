@@ -221,6 +221,35 @@ describe('时间线', () => {
     expect(log.getByRole('button', { name: /调用 send_group_message/ }).textContent).toContain('已发出 · 0.3 秒');
   });
 
+  it('命令卡展开后列出工具名、命令、目录与其他参数（同审批卡的写法）；没有其他参数时不列这一段', async () => {
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([
+          toolCall('c1', 'zz_deploy', {
+            args: { target: 'prod\nstaging' },
+            display: { kind: 'command', command: 'sh ./deploy.sh', params: { target: 'prod\nstaging' } },
+          }),
+          toolCall('c2', 'exec', { args: { command: 'ls' }, display: { kind: 'command', command: 'ls' } }),
+        ]),
+    });
+    const log = within(await timeline());
+    fireEvent.click(log.getByRole('button', { name: /执行 sh \.\/deploy\.sh/ }));
+    const facts = (name: string) =>
+      Object.fromEntries(
+        [...log.getAllByText(name)[0].closest('dl')!.querySelectorAll('dt')].map(dt => [
+          dt.textContent,
+          dt.nextElementSibling?.textContent,
+        ]),
+      );
+    expect(facts('zz_deploy')).toEqual({
+      工具: 'zz_deploy',
+      命令: 'sh ./deploy.sh',
+      其他参数: 'target: prod\n  staging',
+    });
+    fireEvent.click(log.getByRole('button', { name: /执行 ls/ }));
+    expect(facts('exec')).toEqual({ 工具: 'exec', 命令: 'ls' });
+  });
+
   it('工具卡的结局：退出码不为 0 的写退出码、用危险色；停止时还没结束的写「已停止」、不用危险色；没有退出码的失败写「失败」', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>

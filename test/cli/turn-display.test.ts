@@ -139,6 +139,7 @@ async function setup(decide: (n: number) => ChatResponse, { rows = 40, columns =
         callId: ctx.callId,
         people: [{ platform: 'webui', userId: 'console' }],
         tool: ASK,
+        alias: ASK,
         args: {},
         rule: '<要批准>',
         canAnswer: () => true,

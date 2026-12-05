@@ -266,6 +266,54 @@ describe('background/list 与投影', () => {
     );
     expect(ended, '原因不重复写退出码').not.toHaveProperty('reason');
   });
+
+  it('展示按任务所在会话看得见的登记取：两个项目各有一个同名的可转后台工具、命令取自不同的参数，各自的任务按各自的声明', async () => {
+    const w = await setup();
+    const c = await connect(w.server());
+    const args = { first: '<a 的命令>', second: '<b 的命令>', runInBackground: true };
+    const ids: string[] = [];
+    for (const [name, param] of [
+      ['a', 'first'],
+      ['b', 'second'],
+    ]) {
+      const { workspace } = w.sm.addWorkspace(`/zz-${name}`);
+      w.host.tools.use.register({
+        definition: {
+          type: 'function',
+          function: { name: 'zz_bg_place', description: 'zz', parameters: { type: 'object', properties: {} } },
+        },
+        background: {},
+        display: { kind: 'command', fields: { command: param } },
+        place: `workspace:${workspace.id}`,
+        policy: { level: 0, confirm: false },
+        handler: (_args: Record<string, unknown>, ctx: ToolCallContext) =>
+          new Promise<string>(resolve => {
+            w.runs.push({ ctx, finish: resolve });
+          }),
+      } as never);
+      const session = (await w.sm.createSession({ name }, { createdFrom: 'webui', workspace: workspace.id })).id;
+      const result = await w.host.tools.use.execute(
+        'zz_bg_place',
+        args,
+        toolRequest({
+          sessionId: session,
+          platform: 'webui',
+          userId: 'console',
+          selection: { groups: [], switches: {} },
+          inbound: {},
+          turnId: `zz-turn-${name}`,
+          callId: `zz-call-${name}`,
+        }),
+      );
+      ids.push((JSON.parse(result.content) as { taskId: string }).taskId);
+    }
+    const { tasks } = await c.call('background/list', {});
+    expect(ids.map(id => tasks.find(task => task.id === id)?.display)).toEqual([
+      { kind: 'command', command: '<a 的命令>' },
+      { kind: 'command', command: '<b 的命令>' },
+    ]);
+    for (const run of w.runs) run.finish('{}');
+  });
 });
 
 describe('background/watch 之后的推送', () => {

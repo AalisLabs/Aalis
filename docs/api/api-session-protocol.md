@@ -284,7 +284,7 @@ interface SettingLayerInfo {
 
 ```ts
 type ToolDisplay =
-  | { kind: 'command'; command: string; cwd?: string; exitCode?: number } // 命令、工作目录与结果里的退出码
+  | { kind: 'command'; command: string; cwd?: string; exitCode?: number; params?: Record<string, unknown> } // 命令、工作目录、结果里的退出码与其他参数
   | { kind: 'file-change'; path: string; hunks: DiffHunk[] };             // 路径与删、加两侧按行求出的差异
 
 interface DiffHunk {
@@ -294,7 +294,7 @@ interface DiffHunk {
 }
 ```
 
-工具没声明、种类不认识、声明的命令或路径不是字符串时没有 `display`。`exitCode` 只在工具声明了退出码取自结果的哪个键（api-tools 的 `ToolDisplay.result`）、调用已结束、结果是 JSON 对象且那一项是整数时才有。
+工具没声明、种类不认识、声明的命令或路径不是字符串时没有 `display`。`params` 是没用在命令与工作目录上的其他参数（逐字，没有时不带）；命令写在工具定义里的，`command` 是定义里的原文，参数全在 `params` 里。后台任务的 `display` 不带 `params`（不下发模型给的参数）。`exitCode` 只在工具声明了退出码取自结果的哪个键（api-tools 的 `ToolDisplay.result`）、调用已结束、结果是 JSON 对象且那一项是整数时才有。
 
 `hunks` 是删、加两侧（如 `file_edit` 的 `oldText` 与 `newText`；整份写入与追加只有加的一侧）按 `\n` 切成行求出的差异：两侧共有的行作上下文，整段一块，两侧都没有行时为空；增删太多时会话服务不求差异，整段删、整段加。差异无损：上下文行与删的行依次用 `\n` 接起来是删的一侧，上下文行与加的行接起来是加的一侧。工具声明了起始行取自结果的哪个键、调用已结束、结果是 JSON 对象且那一项是整数时，这一块带 `oldStart` 与 `newStart`，都是这一行；调用结束之前没有。
 
@@ -311,7 +311,7 @@ interface ApprovalSettlement {
 
 **刷新之后**：历史与实时推送标出同样的结局。
 
-- **工具结果的元数据**：会话服务在工具结果落库之前（agent 的 `agent:tool:after` 钩子），把审批的结算、「平台已收下经它发出的消息」、「回合停止时这次调用还没结束」、命令的退出码与转到后台的任务 id 写进这次结果的元数据，历史里的工具卡据此带上 `approvalId`、`settlement`、`sentToRoom`、`taskId`，状态为 aborted，`display` 带上退出码（结果过长时 agent 落库的是截断后的结果，从中取不到）。
+- **工具结果的元数据**：会话服务在工具结果落库之前（agent 的 `agent:tool:after` 钩子），把审批的结算、「平台已收下经它发出的消息」、「回合停止时这次调用还没结束」、命令的退出码、命令写在定义里的工具当时的命令与转到后台的任务 id 写进这次结果的元数据，历史里的工具卡据此带上 `approvalId`、`settlement`、`sentToRoom`、`taskId`，状态为 aborted，`display` 带上退出码（结果过长时 agent 落库的是截断后的结果，从中取不到）、按记下的命令显示（工具的定义之后改了或撤了也一样）。
 - **投递失败**：回复平台没收下时，适配器在存档里记一条投递失败（schema-message 的 `OutboundDeliveryFailed`，带这一轮的 `turnId`），历史据此给那一轮的回复标 `undelivered`。
 - **重试与工具调用之前**：重试丢掉的几版与工具调用之前说的话由存档的时间线推出，历史里同样标 `undelivered`。
 - **不落库的**：没回复就收尾的一轮（静默）最后说的话不落库，只在实时推送里，历史里没有这几条。不是她发的外发消息（指令的回复、宿主提示、插件发的附件等）送达之后由 message-archive 记进存档、记下时才推出：送达之前与平台没收下的不出现，没装存档插件时也不出现。

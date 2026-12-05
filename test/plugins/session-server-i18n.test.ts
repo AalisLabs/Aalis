@@ -505,6 +505,7 @@ describe('会话协议按全局默认层的语言渲染', () => {
       sessionId: ROOM,
       people: [OWNER],
       tool: 'exec',
+      alias: 'exec',
       args: { x: FORGED },
       rule: 'test',
       canAnswer: () => true,

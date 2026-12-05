@@ -104,6 +104,7 @@ async function setup({
       sessionId: 'session-a',
       people: [CONSOLE],
       tool: 'exec',
+      alias: 'exec',
       args: { command: 'ls' },
       rule: 'tool:exec 声明需确认',
       canAnswer: who => consoleIsOwner && who.platform === 'webui' && who.userId === 'console',

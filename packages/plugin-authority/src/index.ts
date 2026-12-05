@@ -198,6 +198,7 @@ async function run(caps: Caps): Promise<void> {
           callId: g.callId,
           people: g.people,
           tool: g.name,
+          alias: g.alias,
           args: g.args ?? {},
           rule:
             asks.length > 0

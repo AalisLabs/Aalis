@@ -267,6 +267,25 @@ describe('tool.yaml 登记成工具', () => {
     expect(visible(sessions.q)).not.toContain('zz_local');
   });
 
+  it('工具卡与审批卡的展示：命令写在定义里，是 tool.yaml 的 command 原文，退出码取自结果；改了 command 重新登记后跟着变', async () => {
+    const {
+      specs,
+      roots,
+      turn: again,
+      sessions,
+    } = await start({
+      seed: at => writeTool(at.global, 'zz_run', echo('zz_run', { command: 'sh "$TOOL_DIR/run.sh"' })),
+    });
+    expect(specs.get('zz_run\u0000')?.display).toEqual({
+      kind: 'command',
+      command: 'sh "$TOOL_DIR/run.sh"',
+      result: { exitCode: 'exitCode' },
+    });
+    writeTool(roots.global, 'zz_run', echo('zz_run', { command: 'make -C "$TOOL_DIR"' }));
+    await again(sessions.plain);
+    expect(specs.get('zz_run\u0000')?.display).toMatchObject({ kind: 'command', command: 'make -C "$TOOL_DIR"' });
+  });
+
   it('全局目录登记成给命令只读的根：隔离档的沙箱读得到全局工具的脚本', async () => {
     const { app, sessions, roots, tier } = await start();
     await tier(sessions.plain, 'isolated');

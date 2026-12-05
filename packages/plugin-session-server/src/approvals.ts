@@ -40,7 +40,7 @@ import type { TextRef } from '@aalis/schema-i18n';
 import { onePerson } from '@aalis/schema-message';
 import { createBoundedMap } from '@aalis/util-bounded-map';
 import { failure, type MethodHandlers } from './connection.js';
-import { resolveDisplay } from './display.js';
+import { otherArgs, resolveDisplay } from './display.js';
 import { t } from './texts.js';
 
 /** 推出之后等应答的时限 */
@@ -109,8 +109,8 @@ interface ApprovalDeps {
   logger: Logger;
   /** 审计文件的绝对路径 */
   auditFile: string;
-  /** 工具定义上声明的展示种类：卡片上的事实按它取 */
-  displaySpec(tool: string): ToolDisplay | undefined;
+  /** 这个会话里这一条登记（alias 或露出的名字）在工具定义上声明的展示种类：卡片上的事实按它取 */
+  displaySpec(sessionId: string, tool: string): ToolDisplay | undefined;
   /** 会话的根会话；会话或某一级父会话不在会话表里时为 undefined */
   rootOf(sessionId: string): SessionRoot | undefined;
   /** 一个审批推出或结算了（结算时带上怎样结算的，发起时就结算的也算）：会话列表与工具卡跟着变 */
@@ -124,14 +124,13 @@ const MARK = { context: ' ', removed: '-', added: '+' } as const;
 
 /**
  * 卡片上的事实：按工具声明的展示种类从参数里取，各项逐字；用掉的参数不在 params 里重复。没声明（或解析不出）的，
- * 全部参数都在 params 里。改文件的差异写成统一差异的行；审批在执行之前，差异没有行号，不带 @@ 行
+ * 全部参数都在 params 里；命令写在定义里的取定义里的原文，参数全在 params 里。改文件的差异写成统一差异的行；审批在执行
+ * 之前，差异没有行号，不带 @@ 行
  */
 function factsOf(spec: ToolDisplay | undefined, args: Record<string, unknown>): ApprovalFacts {
-  const params: Record<string, unknown> = { ...args };
   const display = resolveDisplay(spec, args);
-  if (!spec || !display) return { params };
-  for (const key of Object.values(spec.fields))
-    if (key !== undefined && typeof args[key] === 'string') delete params[key];
+  if (!spec || !display) return { params: { ...args } };
+  const params = otherArgs('fields' in spec ? spec.fields : {}, args);
   if (display.kind === 'command') {
     return { command: display.command, ...(display.cwd === undefined ? {} : { cwd: display.cwd }), params };
   }
@@ -407,7 +406,7 @@ export function createApprovals(deps: ApprovalDeps) {
         root: deps.rootOf(req.sessionId),
         signal,
         at,
-        facts: factsOf(deps.displaySpec(req.tool), req.args),
+        facts: factsOf(deps.displaySpec(req.sessionId, req.alias), req.args),
         contentHash: hashOf(req),
         resolve,
         delivered: new Set(),

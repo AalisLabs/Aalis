@@ -50,7 +50,7 @@ import type {
   SessionSummary,
 } from '@aalis/api-session-protocol';
 import type { TodoItem, TodoListService } from '@aalis/api-todo-list';
-import { type ToolExecuteMessage, type ToolOutputMessage, toolFailed } from '@aalis/api-tools';
+import { type ToolDisplay, type ToolExecuteMessage, type ToolOutputMessage, toolFailed } from '@aalis/api-tools';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { type TextRef, textOf } from '@aalis/schema-i18n';
 import {
@@ -64,7 +64,7 @@ import {
   WellKnownMetadataKeys,
 } from '@aalis/schema-message';
 import { type MethodHandlers, type ServerConnection, settlementItem } from './connection.js';
-import type { DisplayOf } from './display.js';
+import { resolveDisplay } from './display.js';
 import {
   archivedItem,
   BEFORE_TOOL_UNSENT,
@@ -165,10 +165,10 @@ interface TimelineDeps {
   isOwner: IsOwner;
   /** 给某个会话里她发出的文件签发下载句柄 */
   signFile(sessionId: string, uri: string, name: string): string | undefined;
-  /** 工具卡的展示 */
-  displayOf: DisplayOf;
-  /** 这个工具只为找工具、本身不做事（登记时声明了 lookup） */
-  lookup(tool: string): boolean;
+  /** 这个会话里这一条登记（alias 或露出的名字）声明的展示种类 */
+  displaySpec(sessionId: string, tool: string): ToolDisplay | undefined;
+  /** 这个会话里这一条登记只为找工具、本身不做事（登记时声明了 lookup） */
+  lookup(sessionId: string, tool: string): boolean;
   requireSession(id: string): SessionInfo;
   summarize(info: SessionInfo): SessionSummary;
   /** 她的话发进房间的会话：房间本身。房间的子会话没有窗口，她在里面说的话不交给平台 */
@@ -248,8 +248,8 @@ export function createTimeline(deps: TimelineDeps) {
     isOwner: deps.isOwner,
     room: deps.isRoom(sessionId),
     signFile: (uri, name) => deps.signFile(sessionId, uri, name),
-    display: deps.displayOf,
-    lookup: deps.lookup,
+    display: (tool, args, result) => resolveDisplay(deps.displaySpec(sessionId, tool), args, result),
+    lookup: tool => deps.lookup(sessionId, tool),
   });
 
   const live = (turnId: string) => {
@@ -523,7 +523,7 @@ export function createTimeline(deps: TimelineDeps) {
       name,
       args: {},
       status: 'generating',
-      ...(deps.lookup(name) ? { lookup: true } : {}),
+      ...(deps.lookup(turn.sessionId, name) ? { lookup: true } : {}),
     });
     push(turn, 'item/started', item);
   }
@@ -535,7 +535,7 @@ export function createTimeline(deps: TimelineDeps) {
       // 工具调用之前说的话不是回复：agent 只把最后的回复交给平台，房间里它们没有发进群。
       // 生成参数时出过的卡由这一条换掉，位置不变
       dropCandidates(turn, turn.room ? BEFORE_TOOL_UNSENT : undefined);
-      const display = deps.displayOf(info.toolName, info.args);
+      const display = resolveDisplay(deps.displaySpec(turn.sessionId, info.toolName), info.args);
       const item = produce(turn, {
         kind: 'tool-call',
         itemId: info.callId,
@@ -546,7 +546,7 @@ export function createTimeline(deps: TimelineDeps) {
         status: 'running',
         ...(display ? { display } : {}),
         batch: `${turn.turnId}/${turn.replied}`,
-        ...(deps.lookup(info.toolName) ? { lookup: true } : {}),
+        ...(deps.lookup(turn.sessionId, info.toolName) ? { lookup: true } : {}),
       });
       push(turn, 'item/started', item);
       return;
@@ -597,7 +597,8 @@ export function createTimeline(deps: TimelineDeps) {
   /**
    * agent:tool:after：这次工具结果落库时要带的元数据，历史据此还原工具卡：审批的结算（approval），房间里经它发出、
    * 平台已收下的消息（sentToRoom），回合停止时这次调用还没结束（aborted，stopped 为工具返回时回合的中止信号已触发，
-   * 工具卡同时落成 aborted），命令的退出码（exitCode），这次调用转到了后台时的任务 id（backgroundTask，工具卡同时带上
+   * 工具卡同时落成 aborted），命令的退出码（exitCode），命令写在定义里的工具当时的命令（command：定义改了、撤了之后历史
+   * 照样是当时跑的那条；取自参数的命令随参数落库，不另记），这次调用转到了后台时的任务 id（backgroundTask，工具卡同时带上
    * taskId）。工具卡的展示换成带结果解析的（命令的退出码、改文件的起始行）。退出码在这里取：agent 等这个钩子执行完毕才把
    * 过长的结果截断，截断后的结果不再是 JSON。改文件的起始行不进元数据：带起始行的结果是很短的 JSON（路径、说明与行号），
    * 到不了截断的长度，历史从落库的结果取得出同一行；真被截断的，历史里那张卡只是没有行号。送达结果只取已经到了的：发消息的
@@ -622,9 +623,11 @@ export function createTimeline(deps: TimelineDeps) {
       item.taskId = taskId;
       metadata.backgroundTask = taskId;
     }
-    const display = deps.displayOf(item.name, item.args, result);
+    const spec = deps.displaySpec(turn.sessionId, item.name);
+    const display = resolveDisplay(spec, item.args, result);
     if (display) item.display = display;
     if (display?.kind === 'command' && display.exitCode !== undefined) metadata.exitCode = display.exitCode;
+    if (spec?.kind === 'command' && 'command' in spec) metadata.command = spec.command;
     if (item.approvalId && item.settlement) metadata.approval = { id: item.approvalId, ...item.settlement };
     const delivery = turn.room ? turn.sent.get(callId)?.delivery : undefined;
     if (delivery && (await awaitDelivery(delivery, undefined, 0).catch(() => undefined))?.ok) {

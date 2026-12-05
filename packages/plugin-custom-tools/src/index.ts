@@ -271,6 +271,8 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         background: {},
         groups: [TOOLS_GROUP],
         yields: true,
+        // 工具卡与审批卡写 tool.yaml 里的命令原文：参数不拼进命令行，只经环境变量交给它，拼出来的不是真正执行的那条
+        display: { kind: 'command', command: def.command, result: { exitCode: 'exitCode' } },
         ...(level.place !== undefined && { place: level.place }),
         handler: handlerOf(folder, def),
       });

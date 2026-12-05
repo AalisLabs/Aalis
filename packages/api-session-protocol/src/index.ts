@@ -551,7 +551,8 @@ export type DiffHunk = z.infer<typeof DiffHunkSchema>;
 
 /**
  * 工具卡的展示：会话服务按工具定义上声明的展示种类，从参数里逐字取出各字段的值。种类是宿主维护的封闭集合，
- * 以后按加法加：command 是命令与工作目录，以及结果里的退出码（工具声明了取自结果的哪个键、调用已结束且取得到时才有），
+ * 以后按加法加：command 是命令与工作目录，结果里的退出码（工具声明了取自结果的哪个键、调用已结束且取得到时才有），以及
+ * 没用在命令与目录上的其他参数（params，逐字，没有时不带；命令写在工具定义里的，参数全在这里），
  * file-change 是路径与删、加两侧按行求出的差异：两侧共有的行作上下文，整段一块（两侧都没有行时没有块）；工具声明了起始行
  * 取自结果的哪个键、调用已结束且取得到时，两侧都从这一行编号。差异无损：上下文行与删的行依次用 `\n` 接起来是删的一侧，
  * 上下文行与加的行接起来是加的一侧
@@ -562,6 +563,7 @@ export const ToolDisplaySchema = z.discriminatedUnion('kind', [
     command: z.string(),
     cwd: z.string().optional(),
     exitCode: z.number().int().optional(),
+    params: z.record(z.unknown()).optional(),
   }),
   z.object({
     kind: z.literal('file-change'),
@@ -956,7 +958,7 @@ export const ChangesFileResultSchema = z.discriminatedUnion('kind', [
 /**
  * 一个后台任务，取自后台任务登记（api-tools 的 backgroundTasks）。kind 是宿主维护的封闭集合，以后按加法加：现在只有
  * tool-call，即转到后台的工具调用。界面按通用字段画，不认种类以外的细节。不下发模型给的参数与工具的结果；display 是
- * 会话服务按工具声明的展示种类从参数解析好的，同工具卡，不带退出码（在 exitCode）
+ * 会话服务按工具声明的展示种类从参数解析好的，同工具卡，不带退出码（在 exitCode）与其他参数
  */
 export const BackgroundTaskSchema = z.object({
   id: z.string(),

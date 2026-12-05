@@ -24,7 +24,6 @@ import { createBackground } from './background.js';
 import { createChanges } from './changes.js';
 import { createSessionServer } from './connection.js';
 import { listDirs } from './dirs.js';
-import { type DisplayOf, resolveDisplay } from './display.js';
 import { createFileHandles } from './files.js';
 import type { IsOwner } from './history.js';
 import { openSeenStore } from './seen.js';
@@ -122,15 +121,20 @@ async function run(caps: Caps): Promise<void> {
   const files = createFileHandles(caps.sessionManager);
   const isOwner: IsOwner = (platformName, userId) =>
     userId !== undefined && (caps.authority.present ? caps.authority.use.isOwner(platformName, userId) : false);
-  /** 模型调用时写的名字对的那条登记：alias 只指一条，先按它找，再按露出的名字 */
-  const declared = (tool: string) => {
-    const all = caps.tools.present ? caps.tools.use.getAll() : [];
-    return all.find(t => t.alias === tool) ?? all.find(t => t.exposed === tool);
+  /**
+   * 模型在这个会话里调用时写的名字对的那条登记：只在这个会话看得见的里找（处处可见的与它的场所的，同执行器），别的场所里同名的
+   * 不算；alias 只指一条，先按它找，再按露出的名字
+   */
+  const declared = (sessionId: string, tool: string) => {
+    const place = sm.placeOf(sessionId).key;
+    const seen = (caps.tools.present ? caps.tools.use.getAll() : []).filter(
+      t => t.place === undefined || t.place === place,
+    );
+    return seen.find(t => t.alias === tool) ?? seen.find(t => t.exposed === tool);
   };
-  /** 工具卡上的展示种类 */
-  const displaySpec = (tool: string) => declared(tool)?.display;
-  const displayOf: DisplayOf = (tool, args, result) => resolveDisplay(displaySpec(tool), args, result);
-  const lookup = (tool: string) => declared(tool)?.lookup === true;
+  /** 工具卡、后台任务与审批卡上的展示种类 */
+  const displaySpec = (sessionId: string, tool: string) => declared(sessionId, tool)?.display;
+  const lookup = (sessionId: string, tool: string) => declared(sessionId, tool)?.lookup === true;
   /**
    * 请 agent 重发某会话的用量。房间与它的子会话不填平台，agent 按出生平台算，与群里真实的回合一致；其余会话填连接的
    * 入口平台，与从这条连接发起的回合一致
@@ -166,7 +170,7 @@ async function run(caps: Caps): Promise<void> {
     reach: caps.reach,
     isOwner,
     signFile: files.sign,
-    displayOf,
+    displaySpec,
     lookup,
     requireSession: sessions.requireSession,
     summarize: sessions.summarize,
@@ -219,7 +223,7 @@ async function run(caps: Caps): Promise<void> {
   const background = createBackground({
     tasks: caps.backgroundTasks,
     agent: caps.agent,
-    displayOf,
+    displaySpec,
     requireSession: sessions.requireSession,
     descendantsOf: sessions.descendantsOf,
     isRunning: id => timeline.isRunning(id),

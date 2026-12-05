@@ -333,6 +333,36 @@ describe('要 owner 确认的出卡：人亲手发起的一轮，不论是谁、
     expect(s.runs()).toBe(0);
   });
 
+  it('同名的两条：审批请求带要执行的那一条的 alias，卡上是它的命令', async () => {
+    const s = await setup();
+    await s.app.plugin(
+      definePlugin({
+        name: 'zz-twin',
+        uses: { tools },
+        apply: ({ tools }) => {
+          tools.use.register({
+            policy: { level: 0, confirm: true },
+            display: { kind: 'command', command: '<另一条的命令>' },
+            yields: true,
+            definition: {
+              type: 'function',
+              function: { name: PROBE, description: '同名的', parameters: { type: 'object', properties: {} } },
+            },
+            handler: async () => 'ran',
+          });
+        },
+      }),
+    );
+    const twin = s.host.tools.use.getAll().find(entry => entry.name === PROBE && entry.pluginName === 'zz-twin');
+    if (!twin) throw new Error('同名的那条没登记上');
+    const ctx: ToolCallRequest = { ...hand(MINE, OWNER), turnId: 'turn-twin', callId: 'call-twin' };
+    const result = s.host.tools.use.execute(twin.alias, ARGS, ctx);
+    const approval = await s.card();
+    expect(approval.facts).toEqual({ command: '<另一条的命令>', params: { command: 'rm -rf build' } });
+    await s.answer(approval, 'deny');
+    await result;
+  });
+
   it('审计的请求行带卡上写的要什么人批与原因', async () => {
     const s = await setup();
     const { result } = s.call(hand(ROOM, MEMBER_QQ));

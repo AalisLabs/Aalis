@@ -1610,6 +1610,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
       sessionId,
       people: [{ platform: 'webui', userId: 'console' }],
       tool: DEPLOY,
+      alias: DEPLOY,
       args: { command: COMMAND },
       rule: 'e2e',
       canAnswer: () => true,

@@ -339,6 +339,7 @@ async function setup({
         sessionId,
         people,
         tool: PROBE,
+        alias: PROBE,
         args,
         rule: '1 级以上能批',
         canAnswer: who => host.authority.use.meetsLevel([who], 1),

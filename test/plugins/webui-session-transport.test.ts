@@ -236,6 +236,7 @@ describe('/session 接上真的会话服务', () => {
       sessionId: session.id,
       people: [{ platform: 'webui', userId: 'console' }],
       tool: 'exec',
+      alias: 'exec',
       args: { command: 'ls' },
       rule: 'tool:exec 声明需确认',
       canAnswer: () => true,

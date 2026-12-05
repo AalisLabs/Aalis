@@ -12,10 +12,11 @@ import type {
   BackgroundTaskService,
   BackgroundTaskStatus,
   BackgroundTask as RegisteredTask,
+  ToolDisplay,
 } from '@aalis/api-tools';
 import type { ServiceSelection } from '@aalis/core';
 import { failure, type MethodHandlers } from './connection.js';
-import type { DisplayOf } from './display.js';
+import { resolveDisplay } from './display.js';
 import { t } from './texts.js';
 
 /** 只有最后一行与最后输出时间变了的，暂存起来按这个节拍推 */
@@ -24,8 +25,8 @@ const COALESCE_MS = 1000;
 interface BackgroundDeps {
   tasks: ServiceSelection<BackgroundTaskService>;
   agent: ServiceSelection<AgentService>;
-  /** 后台任务的展示，同工具卡 */
-  displayOf: DisplayOf;
+  /** 这个会话里这一条登记声明的展示种类：后台任务的展示同工具卡 */
+  displaySpec(sessionId: string, tool: string): ToolDisplay | undefined;
   requireSession(id: string): SessionInfo;
   /** 各级子会话 */
   descendantsOf(info: SessionInfo): SessionInfo[];
@@ -49,9 +50,10 @@ export function createBackground(deps: BackgroundDeps) {
     return deps.tasks.use;
   };
 
-  /** 协议的形状：去掉模型给的参数与工具的结果，展示按工具声明从参数解析；退出码照登记，不随工具是否还在 */
+  /** 协议的形状：去掉模型给的参数与工具的结果，展示按工具声明从参数解析、不带其他参数；退出码照登记，不随工具是否还在 */
   function project({ call, result: _result, ...task }: RegisteredTask): BackgroundTask {
-    const display = deps.displayOf(call.tool, call.args);
+    const display = resolveDisplay(deps.displaySpec(task.sessionId, call.tool), call.args);
+    if (display?.kind === 'command') delete display.params;
     return {
       ...task,
       call: { tool: call.tool, turnId: call.turnId, callId: call.callId },

@@ -1155,7 +1155,7 @@ describe('条目', () => {
     });
   });
 
-  it('工具卡带按工具定义上声明的展示种类解析好的展示：命令与工作目录逐字取自参数，改文件的是路径与两侧按行求出的差异（共有的行作上下文，调用没结束时没有行号）；没声明的不给，历史里同样解析', async () => {
+  it('工具卡带按工具定义上声明的展示种类解析好的展示：命令与工作目录逐字取自参数、其余参数另列（工作目录不是字符串的不显示、留在其余参数里），改文件的是路径与两侧按行求出的差异（共有的行作上下文，调用没结束时没有行号）；没声明的不给，历史里同样解析', async () => {
     const { app, server, sm, archive, openTurn } = await setup();
     await app.plugin(sessionSettingsPlugin, {});
     await app.plugin(toolsPlugin, {});
@@ -1166,7 +1166,7 @@ describe('条目', () => {
     const sub = await c.subscribe(s.id);
     const t = openTurn(s.id);
     await t.toolStart('c1', 'exec', { command: 'ls -a', cwd: 'workspace:/', timeout: 5 });
-    await t.toolStart('c2', 'exec', { command: 'pwd' });
+    await t.toolStart('c2', 'exec', { command: 'pwd', cwd: 7 });
     await t.toolStart('c3', 'file_edit', { path: 'workspace:/a.md', oldText: '旧', newText: '新' });
     await t.toolStart('c4', 'file_write', { path: 'workspace:/b.md', content: '全文' });
     await t.toolStart('c7', 'file_edit', { path: 'workspace:/a.md', oldText: '前\n旧\n后', newText: '前\n新\n后' });
@@ -1179,8 +1179,8 @@ describe('条目', () => {
     await t.toolStart('c6', 'exec', { command: ['ls'] });
     await t.finish('silent');
     expect(c.timeline(s.id, sub).flatMap(i => (i.kind === 'tool-call' ? [[i.itemId, i.display]] : []))).toEqual([
-      ['c1', { kind: 'command', command: 'ls -a', cwd: 'workspace:/' }],
-      ['c2', { kind: 'command', command: 'pwd' }],
+      ['c1', { kind: 'command', command: 'ls -a', cwd: 'workspace:/', params: { timeout: 5 } }],
+      ['c2', { kind: 'command', command: 'pwd', params: { cwd: 7 } }],
       [
         'c3',
         {
@@ -1605,6 +1605,111 @@ describe('条目', () => {
     });
     const history = await c.call('session/history', { sessionId: s.id });
     expect(cards(history.items)).toEqual(expected);
+  });
+
+  it('命令写在定义里的工具：卡上是定义里的命令原文、按退出码标失败，参数另列；历史按落库时记下的命令还原，定义改了、撤了都照旧', async () => {
+    const { app, server, sm, openTurn } = await setup();
+    await app.plugin(sessionSettingsPlugin, {});
+    await app.plugin(toolsPlugin, {});
+    const bound = app.bind({ tools }).tools.use;
+    const declare = (command: string) =>
+      bound.register({
+        definition: {
+          type: 'function',
+          function: { name: 'zz_deploy', description: 'zz', parameters: { type: 'object', properties: {} } },
+        },
+        handler: async () => '',
+        display: { kind: 'command', command, result: { exitCode: 'exitCode' } },
+      });
+    const first = declare('sh ./deploy.sh');
+    const s = await sm.createSession({ name: 'S' });
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(s.id);
+    const t = openTurn(s.id);
+    const args = { target: 'prod' };
+    const result = '{"exitCode":2,"stdout":"","stderr":"坏了"}';
+    await t.toolStart('c1', 'zz_deploy', args);
+    const running = c.timeline(s.id, sub).find(i => i.itemId === 'c1');
+    expect(running?.kind === 'tool-call' && running.display).toEqual({
+      kind: 'command',
+      command: 'sh ./deploy.sh',
+      params: args,
+    });
+    const recorded = await t.toolReturns('c1', 'zz_deploy', result, args);
+    await t.save({
+      role: 'assistant',
+      content: null,
+      toolCalls: [{ id: 'm1', type: 'function', function: { name: 'zz_deploy', arguments: JSON.stringify(args) } }],
+    });
+    await t.save({ role: 'tool', content: result, toolCallId: 'm1', metadata: { callId: 'c1', ...recorded } });
+    await t.finish('silent');
+    expect(recorded).toEqual({ exitCode: 2, command: 'sh ./deploy.sh' });
+    const card = ['c1', 'failed', { kind: 'command', command: 'sh ./deploy.sh', exitCode: 2, params: args }];
+    const cards = (items: SessionItem[]) =>
+      items.flatMap(i => (i.kind === 'tool-call' ? [[i.itemId, i.status, i.display]] : []));
+    expect(cards(c.timeline(s.id, sub))).toEqual([card]);
+    const history = async () => cards((await c.call('session/history', { sessionId: s.id })).items);
+    first();
+    const changed = declare('<改过的命令>');
+    expect(await history()).toEqual([card]);
+    changed();
+    expect(await history()).toEqual([card]);
+  });
+
+  it('工具卡按会话看得见的登记取展示与 lookup：两个项目各有一个同名的，命令取自不同的参数、只有一个声明了 lookup，各自的会话里按各自的声明，生成参数、执行、返回与历史里都一样', async () => {
+    const { app, server, sm, archive, openTurn } = await setup();
+    await app.plugin(sessionSettingsPlugin, {});
+    await app.plugin(toolsPlugin, {});
+    const bound = app.bind({ tools }).tools.use;
+    const c = client(server());
+    await c.init();
+    const args = { first: '<a 的命令>', second: '<b 的命令>' };
+    const result = '{"exitCode":3}';
+    const cards = (items: SessionItem[]) =>
+      items.flatMap(i => (i.kind === 'tool-call' ? [[i.status, i.lookup, i.display]] : []));
+    for (const [name, param, other] of [
+      ['a', 'first', 'second'],
+      ['b', 'second', 'first'],
+    ] as const) {
+      const { workspace } = sm.addWorkspace(`/zz-${name}`);
+      bound.register({
+        definition: {
+          type: 'function',
+          function: { name: 'zz_deploy', description: 'zz', parameters: { type: 'object', properties: {} } },
+        },
+        handler: async () => '',
+        display: { kind: 'command', fields: { command: param }, result: { exitCode: 'exitCode' } },
+        ...(name === 'a' && { lookup: true }),
+        place: `workspace:${workspace.id}`,
+      });
+      const session = (await sm.createSession({ name }, { createdFrom: 'webui', workspace: workspace.id })).id;
+      const sub = await c.subscribe(session);
+      const t = openTurn(session);
+      const callId = `c-${name}`;
+      await t.generating(callId, 'zz_deploy');
+      const generating = cards(c.timeline(session, sub));
+      await t.toolStart(callId, 'zz_deploy', args);
+      const running = cards(c.timeline(session, sub));
+      await t.toolReturns(callId, 'zz_deploy', result, args);
+      await t.finish('silent');
+      const ended = cards(c.timeline(session, sub));
+      await archive.saveMessage(session, {
+        role: 'assistant',
+        content: '好',
+        timestamp: 9,
+        segments: [{ type: 'tool_call', name: 'zz_deploy', args, result, callId }],
+      });
+      const history = cards((await c.call('session/history', { sessionId: session })).items);
+      const lookup = name === 'a' ? true : undefined;
+      const display = { kind: 'command', command: args[param], params: { [other]: args[other] } };
+      expect([generating, running, ended, history]).toEqual([
+        [['generating', lookup, undefined]],
+        [['running', lookup, display]],
+        [['failed', lookup, { ...display, exitCode: 3 }]],
+        [['failed', lookup, { ...display, exitCode: 3 }]],
+      ]);
+    }
   });
 
   it('回合被停止：停止时还没结束的调用落成 aborted，不管之后返回了什么，并写进工具结果的元数据；生成了没执行的同样；停止之前结束的照旧', async () => {
@@ -4670,6 +4775,7 @@ describe('接 agent 与网关', () => {
           callId: ctx.callId,
           people: [{ platform: 'webui', userId: 'console' }],
           tool: PROBE,
+          alias: PROBE,
           args: { q: 1 },
           rule: '<规则>',
           canAnswer: () => true,

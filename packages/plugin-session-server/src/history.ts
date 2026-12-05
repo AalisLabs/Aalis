@@ -39,7 +39,7 @@ import {
   withForwards,
 } from '@aalis/schema-message';
 import { failure } from './connection.js';
-import type { DisplayOf } from './display.js';
+import { type DisplayOf, resolveDisplay } from './display.js';
 import { t } from './texts.js';
 
 /** 说话人是不是 owner */
@@ -519,7 +519,12 @@ function mergeGroup(
       const approval = recordedApproval(metadata);
       const taskId = text(metadata?.backgroundTask);
       const args = isRecord(segment.args) ? segment.args : {};
-      const resolved = context.display(segment.name, args, result);
+      // 命令写在定义里的按落库时记下的命令还原：定义改了、撤了之后照样是当时跑的那条
+      const command = text(metadata?.command);
+      const resolved =
+        command === undefined
+          ? context.display(segment.name, args, result)
+          : resolveDisplay({ kind: 'command', command }, args);
       // 退出码以落库时记下的为准：结果过长时落库的是截断后的，从中取不到。没记下的（会话服务当时没在跑）从结果里取
       const exitCode = metadata?.exitCode;
       const display =

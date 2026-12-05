@@ -1302,6 +1302,16 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-subagent：类型写了工具分组时，父会话单独关的工具照抄进子会话，单独开的只留不属于任何分组或在类型分组里的那几条（写成 `名字_hash`）。
 - @aalis/plugin-mcp-server：暴露面照旧只看自己的配置，不认会话的开关。
 
+### 用户工具卡显示命令
+
+- @aalis/api-tools（破坏性）：`ToolDisplay` 的命令类多一种写法 `{ kind: 'command'; command; result? }`，命令写在工具定义里、不经参数交来的工具用它；按 `kind` 分支、再读 `fields` 的消费方要先看有没有 `fields`。
+- @aalis/api-approval（破坏性）：`ApprovalRequest` 加必填的 `alias`（只指这一条登记的写法），卡上的事实按它取要执行的那一条的展示种类；第三方发起审批的要带上。
+- @aalis/api-session-protocol（破坏性）：tool-call 条目 `display` 的命令类多一项可选的 `params`（没用在命令与目录上的其他参数，逐字）；后台任务的 `display` 不带它。
+- @aalis/plugin-custom-tools：用户工具声明命令展示，工具卡与审批卡写 `tool.yaml` 里的命令原文、参数列在其他参数里，按退出码标失败。
+- @aalis/plugin-session-server：工具卡只在调用所在会话看得见的登记里找展示种类（别的场所里同名的不算），审批卡按请求的 `alias` 找（同名的登记有几条时不再取到别的那一条的展示种类）；命令写在定义里的工具把当时的命令随结果落库，刷新之后照记下的显示，定义改了、撤了也一样。
+- @aalis/plugin-authority：发起审批时带上 `alias`。
+- @aalis/plugin-webui-client：命令卡的细节加工具名与其他参数。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：
