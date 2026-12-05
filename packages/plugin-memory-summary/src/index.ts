@@ -587,10 +587,11 @@ async function run(caps: Caps): Promise<void> {
    * 把归档段连同已有摘要交给摘要模型，得到新摘要与挑中、原样保留的单位。预算按这个会话的压缩线算、不超过这次要压的内容（见
    * summaryBudget），摘要与保留的原文合计约为它；保留上限是 min(预算, ⌊比例 × 这次新压的对话⌋)，不算已有摘要：新压的少时留得
    * 很少。它按 token 算，条数另由落定时的条数规则限住（见 withinHalfLine）。
-   * 请求的输出上限是预算的 1.5 倍：提示词按每 token 4 个英文字符换算，路径、代码这类文本的真实分词更密，推理模型的
-   * 推理 token 也算在输出上限里。每次请求的输入加输出上限都要装进摘要模型的窗口：已有摘要按至多物理上限那么多 token 算（上一份
-   * 可能是按更大的预算写的），系统提示、请求里的固定文字与对话按每字至多 2 token 保守折算，余下的折成每次放对话的字数（容量，
-   * 编号标注与重发的保留单位都算在内）。放不下时分几次请求：每次是上一次挑中的单位（原样、带原编号）加按顺序放得下的新单位，
+   * 请求的输出上限是物理上限，不随预算变：会思考的模型把思考也算在输出上限里，思考多长由模型定，按预算算的上限会被思考用光、
+   * 正文为空。预算不超过物理上限的三分之二：提示词按每 token 4 个英文字符换算，路径、代码这类文本的真实分词更密。每次请求的
+   * 输入加输出上限都要装进摘要模型的窗口：已有摘要按至多物理上限那么多 token 算（上一份可能是按更大的预算写的），输出上限就是
+   * 物理上限，系统提示、请求里的固定文字与对话按每字至多 2 token 保守折算，余下的折成每次放对话的字数（容量，编号标注与重发的
+   * 保留单位都算在内）。放不下时分几次请求：每次是上一次挑中的单位（原样、带原编号）加按顺序放得下的新单位，
    * 上一次的摘要作为已有摘要，与跨压缩时把已保留的原文和新内容一起重挑是同一种做法；腾地方时去掉的保留单位在之前那次的输入里，
    * 摘要覆盖了它。任何一次失败整次失败；每次返回后会话被清空过的，整次作废
    */
@@ -611,20 +612,19 @@ async function run(caps: Caps): Promise<void> {
         units.push({ at: [], text, cost: 0, whole: false });
       }
     }
-    // 物理上限：摘要模型一次写得出的长度，至多它窗口的四分之一（请求里的已有摘要与输出各占至多四分之一，另一半留给提示词与对话）
+    // 物理上限：摘要模型一次写得出的长度，至多它窗口的四分之一（请求里的已有摘要与输出各占至多四分之一，另一半留给提示词与对话），
+    // 也是请求的输出上限
     const physical = Math.min(model.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS, Math.floor(model.contextLength / 4));
     const added = units.reduce((sum, unit) => sum + estimateTextTokens(unit.text), 0);
     const budget = summaryBudget(sessionId, physical, added + estimateTextTokens(previous ?? ''));
     const keepCap = Math.min(budget, Math.floor(cfg.summaryBudgetRatio * added));
-    // 预算不超过物理上限的三分之二，输出上限因此也不超过物理上限
-    const maxTokens = Math.ceil(1.5 * budget);
     const system = instructions(template, budget, keepCap);
-    // 请求里的固定文字按带已有摘要的那一种（较长）算
+    // 请求里的固定文字按带已有摘要的那一种（较长）算；已有摘要与输出各按物理上限算
     const prompt = system.length + summaryRequest('', '').length;
-    const capacity = Math.floor((model.contextLength - physical - maxTokens) / 2) - prompt;
+    const capacity = Math.floor((model.contextLength - 2 * physical) / 2) - prompt;
     // 大单位切成至多容量一半的段：一半至少两个码元，每段才至少有一个字符（代理对不拆开），切分才能前进
     if (capacity < 4) {
-      throw new TextError(t('windowTooSmall', { contextLength: model.contextLength, maxTokens }));
+      throw new TextError(t('windowTooSmall', { contextLength: model.contextLength, maxTokens: physical }));
     }
     const queue = numberUnits(units, keepCap, Math.floor(capacity / 2));
     let summary = previous;
@@ -640,7 +640,7 @@ async function run(caps: Caps): Promise<void> {
         offered.push(queue[next++]);
       }
       const conversation = offered.map(unit => unit.text).join('\n');
-      const reply = await askSummaryModel(model, sessionId, system, maxTokens, summary, conversation);
+      const reply = await askSummaryModel(model, sessionId, system, physical, summary, conversation);
       if (cleared()) throw new TextError(t('clearedDuring'));
       summary = reply.summary;
       kept = keptOf(reply.keep, offered, Math.min(keepCap, budget - estimateTextTokens(summary)), sessionId);

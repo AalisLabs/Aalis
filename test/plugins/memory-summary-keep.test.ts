@@ -15,6 +15,7 @@ import {
   requestTokens,
   setupSummary,
   systemOf,
+  usageEvent,
 } from '../fixtures/memory-summary.js';
 
 // ════════════════════════════════════════════════════════════
@@ -197,6 +198,27 @@ describe('plugin-memory-summary: 单位与编号', () => {
     expect(pieces.join('')).toBe(`用户: ${long.content}`);
     expect(lines).toContain(labeled(1, '用户: 前一问', user('前一问')));
     expect(lines).toContain(labeled(2, '用户: 后一问', user('后一问')));
+  });
+
+  it('输出上限是物理上限、不随预算变，容量按请求里的输出上限算：大单位切出的整段恰是容量的一半', async () => {
+    const { host, memory, compression, llm } = await setup(() => `【保留原文】无\n${SUMMARY}`, {
+      contextLength: 6000,
+      maxOutputTokens: 1024,
+    });
+    // 压缩线 1600 的四分之一把预算压到 400，低于物理上限 1024 的三分之二
+    await host.events.use.emit(
+      'token:usage',
+      usageEvent('s', { used: 1, compressible: 0, contextWindow: 2000, tokenBudget: 2000 }),
+    );
+    await seed(memory, [user(`长消息${'甲'.repeat(3000)}完`)]);
+
+    await compression.compress('s', { reason: 'manual' });
+
+    expect(llm.requests.length).toBeGreaterThan(2);
+    expect(budgetOf(llm.requests[0])).toBe(400);
+    for (const request of llm.requests) expect(request.maxTokens).toBe(1024);
+    const capacity = capacityOf(llm.requests[1], SUMMARY, 6000, 1024);
+    expect(conversationOf(llm.requests[1])).toHaveLength(Math.floor(capacity / 2));
   });
 
   it('原文不超过容量的一半、加上标注之后超过一半的单位不编号，照常压成', async () => {

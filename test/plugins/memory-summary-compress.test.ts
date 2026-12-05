@@ -634,8 +634,8 @@ describe('plugin-memory-summary: 分块', () => {
   });
 
   it('每次请求都装得下：输入（提示词、至多物理上限那么多的已有摘要、这一块）加输出上限不超过摘要模型的窗口', async () => {
-    // 物理上限 min(4096, 8192 / 4) = 2048，预算按下限 1000、输出上限 1500；上一块的摘要可能是按更大的预算写的，
-    // 摘要模型每次都写到物理上限（按每字 2 token 折算）
+    // 物理上限 min(4096, 8192 / 4) = 2048，也是请求的输出上限；上一块的摘要可能是按更大的预算写的，摘要模型每次都写到物理
+    // 上限（按每字 2 token 折算）
     const llm = fakeSummaryLLM({ contextLength: 8192, maxOutputTokens: 4096, reply: () => '摘'.repeat(1024) });
     const { memory, compression } = await setup({}, llm.model);
     for (let i = 0; i < 60; i++) {
@@ -652,11 +652,13 @@ describe('plugin-memory-summary: 分块', () => {
     expect((await active(memory, 's')).map(shape)).toEqual([MARKER]);
   });
 
-  it('摘要模型的窗口装不下输出上限：拒绝并说明，不调模型', async () => {
+  it('摘要模型的窗口装不下输出上限：拒绝并说明（输出上限是物理上限 min(512, 512 / 4) = 128），不调模型', async () => {
     const llm = fakeSummaryLLM({ contextLength: 512, maxOutputTokens: 512 });
     const { memory, compression } = await setup({}, llm.model);
     await seed(memory, 's', 2);
-    await expect(compression.compress('s', { reason: 'manual' })).rejects.toThrow('装不下');
+    await expect(compression.compress('s', { reason: 'manual' })).rejects.toThrow(
+      '摘要模型的上下文窗口（512）装不下提示词、已有摘要与摘要的输出上限（128）',
+    );
     expect(llm.requests).toHaveLength(0);
     expect(await active(memory, 's')).toHaveLength(2);
   });

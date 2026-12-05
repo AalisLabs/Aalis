@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
-import { estimateTextTokens, llm } from '../../packages/api-llm/src/index.js';
+import {
+  type ChatModelRequest,
+  estimateTextTokens,
+  LLMCapabilities,
+  type LLMModel,
+  llm,
+} from '../../packages/api-llm/src/index.js';
 import { compression, type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
@@ -18,8 +24,9 @@ import { budgetOf, endTurn, fakeSummaryLLM, setupSummary, systemOf, usageEvent }
 // 摘要预算：这个会话最近一次用量的压缩线 × summaryBudgetRatio（默认 0.1），不超过这次要压的内容（上一份摘要加新压的对话，按
 // 格式化后的各行估算），这两项合起来不少于 1000；再不超过压缩线的四分之一与物理上限（摘要模型的输出上限、没声明时 4096，与它
 // 窗口的四分之一，取小）的三分之二，两者都压过下限。还没有用量、或用量里的数算不出有限的压缩线时，按要压的内容，同样不少于 1000、
-// 不超过物理上限的三分之二。保留上限是 min(预算, ⌊比例 × 这次新压的对话⌋)。预算写进提示词，请求的输出上限是它的 1.5 倍；摘要
-// 模型报在输出上限处停下（结束原因 length）的，这次压缩算没压成，不按报的用量猜。
+// 不超过物理上限的三分之二。保留上限是 min(预算, ⌊比例 × 这次新压的对话⌋)。预算写进提示词，请求的输出上限是物理上限、不随
+// 预算变（思考算在上限里的模型，按预算算的上限会被思考用光）；摘要模型报在输出上限处停下（结束原因 length）的，这次压缩算没
+// 压成，不按报的用量猜。
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
@@ -65,7 +72,7 @@ describe('plugin-memory-summary: 摘要预算', () => {
     expect(toSource(field?.label)).toBe('摘要预算');
   });
 
-  it('要压的比压缩线的一成多时是这一成，不随压掉多少变；请求的输出上限是它的 1.5 倍', async () => {
+  it('要压的比压缩线的一成多时是这一成，不随压掉多少变；请求的输出上限是物理上限，不随预算变', async () => {
     const llm = fakeSummaryLLM({ contextLength: 200_000, maxOutputTokens: 32_000 });
     const { host, memory, compression } = await setup({}, llm.model);
     for (const id of ['a', 'b']) await host.events.use.emit('token:usage', usageEvent(id, WIDE));
@@ -76,7 +83,7 @@ describe('plugin-memory-summary: 摘要预算', () => {
     await compression.compress('b', { reason: 'manual' });
 
     expect(llm.requests.map(budgetOf)).toEqual([16_000, 16_000]);
-    expect(llm.requests.map(request => request.maxTokens)).toEqual([24_000, 24_000]);
+    expect(llm.requests.map(request => request.maxTokens)).toEqual([32_000, 32_000]);
   });
 
   it('要压的（上一份摘要加新压的对话）在 1000 与压缩线的一成之间时等于它；保留上限仍按比例乘新压的对话', async () => {
@@ -161,7 +168,7 @@ describe('plugin-memory-summary: 摘要预算', () => {
     ['比例乘出来不到 1000 时不少于 1000', { contextLength: 64_000, maxOutputTokens: 8000 }, 1000],
     ['模型输出上限的三分之二压过下限', { contextLength: 64_000, maxOutputTokens: 900 }, 600],
     ['窗口四分之一的三分之二压过下限', { contextLength: 4000, maxOutputTokens: 8000 }, 666],
-  ])('%s，输出上限不超过物理上限', async (_label, limits, budget) => {
+  ])('%s，输出上限是物理上限', async (_label, limits, budget) => {
     const llm = fakeSummaryLLM(limits);
     const { host, memory, compression } = await setup({}, llm.model);
     // 压缩线 8000：比例项 800，四分之一 2000
@@ -175,11 +182,10 @@ describe('plugin-memory-summary: 摘要预算', () => {
 
     const [request] = llm.requests;
     expect(budgetOf(request)).toBe(budget);
-    expect(request.maxTokens).toBe(Math.ceil(1.5 * budget));
-    expect(request.maxTokens).toBeLessThanOrEqual(Math.min(limits.maxOutputTokens, limits.contextLength / 4));
+    expect(request.maxTokens).toBe(Math.min(limits.maxOutputTokens, Math.floor(limits.contextLength / 4)));
   });
 
-  it('摘要模型没声明输出上限时物理上限按 4096：预算至多 2730', async () => {
+  it('摘要模型没声明输出上限时物理上限按 4096：预算至多 2730，请求的输出上限是 4096', async () => {
     const llm = fakeSummaryLLM({ contextLength: 200_000 });
     const { host, memory, compression } = await setup({}, llm.model);
     await host.events.use.emit('token:usage', usageEvent('s', WIDE));
@@ -188,7 +194,7 @@ describe('plugin-memory-summary: 摘要预算', () => {
     await compression.compress('s', { reason: 'manual' });
 
     expect(budgetOf(llm.requests[0])).toBe(2730);
-    expect(llm.requests[0].maxTokens).toBe(4095);
+    expect(llm.requests[0].maxTokens).toBe(4096);
   });
 
   it.each([
@@ -281,6 +287,32 @@ describe('plugin-memory-summary: 在输出上限处停下', () => {
     await compression.compress('s', { reason: 'manual' });
 
     expect((await memory.getMetadata('summary', 's'))?.summary).toMatch(/【未完成的事】END$/);
+  });
+
+  it('思考算在输出上限里的模型：按物理上限请求，思考用掉超过预算 1.5 倍的 token 照样压成', async () => {
+    // 替身照服务商的算法：先想 THOUGHT 个 token，请求的输出上限不比它大时正文为空、报 length。物理上限 min(8000, 64000 / 4)
+    // = 8000，要压的很少、预算是下限 1000
+    const THOUGHT = 3000;
+    const thoughtOnly = (request: ChatModelRequest) => (request.maxTokens ?? 0) <= THOUGHT;
+    const llm = fakeSummaryLLM({
+      contextLength: 64_000,
+      maxOutputTokens: 8000,
+      reply: request => (thoughtOnly(request) ? '' : 'SUMMARY-TEXT'),
+      finishReason: request => (thoughtOnly(request) ? 'length' : 'stop'),
+    });
+    const model: LLMModel = {
+      ...llm.model,
+      capabilities: [LLMCapabilities.Chat, LLMCapabilities.Thinking],
+      thinking: { levels: [{ id: 'low', label: '低' }], default: 'low', background: 'low' },
+    };
+    const { memory, compression } = await setup({}, model);
+    await seed(memory, 's', 2);
+
+    await compression.compress('s', { reason: 'manual' });
+
+    expect(budgetOf(llm.requests[0])).toBe(1000);
+    expect(llm.requests.map(request => request.maxTokens)).toEqual([8000]);
+    expect((await memory.getMetadata('summary', 's'))?.summary).toBe('SUMMARY-TEXT');
   });
 
   it.each([
