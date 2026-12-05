@@ -27,7 +27,7 @@ import { provideHostLogs } from '../fixtures/host-logs.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { freePort, upgrade, waitListening } from '../helpers/net.js';
+import { freePort, upgrade, waitListening, webuiCookie } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -40,7 +40,6 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 type NodeWebSocketCtor = new (url: string, init: { headers: Record<string, string> }) => WebSocket;
 
 const TOKEN = 'admin-channel-test-token-00000000';
-const COOKIE = `aalis_webui_token=${TOKEN}`;
 const WEBUI_CONFIG = { host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN };
 
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
@@ -75,7 +74,7 @@ const quietApp = (options: Partial<AppOptions> = {}) => new App({ logLevel: 'err
 /** 一条 /admin 连接：收到的事件按到达顺序留存 */
 async function openAdmin(port: number) {
   const ws = new (WebSocket as unknown as NodeWebSocketCtor)(`ws://127.0.0.1:${port}/admin`, {
-    headers: { cookie: COOKIE },
+    headers: { cookie: webuiCookie(port, TOKEN) },
   });
   sockets.push(ws);
   const events: WebuiAdminEvent[] = [];
@@ -95,8 +94,8 @@ describe('/admin 管理面推送', () => {
   it('升级请求：没有 token 或 token 不对回 401，带 token 的接受', async () => {
     const port = await start(quietApp());
     expect((await upgrade(port, '/admin', {}, rawSockets)).status).toBe(401);
-    expect((await upgrade(port, '/admin', { cookie: 'aalis_webui_token=wrong' }, rawSockets)).status).toBe(401);
-    expect((await upgrade(port, '/admin', { cookie: COOKIE }, rawSockets)).status).toBe(101);
+    expect((await upgrade(port, '/admin', { cookie: webuiCookie(port, 'wrong') }, rawSockets)).status).toBe(401);
+    expect((await upgrade(port, '/admin', { cookie: webuiCookie(port, TOKEN) }, rawSockets)).status).toBe(101);
   });
 
   it('日志：订阅之后才推、退订之后不推，可以再订阅；认不出的消息只告警，连接照常', async () => {
@@ -183,7 +182,7 @@ describe('/admin 管理面推送', () => {
     const port = await start(app);
     const a = await openAdmin(port);
     const pages = async () => {
-      const res = await fetch(`http://127.0.0.1:${port}/api/pages`, { headers: { cookie: COOKIE } });
+      const res = await fetch(`http://127.0.0.1:${port}/api/pages`, { headers: { cookie: webuiCookie(port, TOKEN) } });
       return ((await res.json()) as { pages: Array<{ key: string }> }).pages.map(p => p.key);
     };
     const service = app.bind({ services }).services.use.get(webuiServer)!;
@@ -230,7 +229,7 @@ describe('/admin 管理面推送', () => {
 
     const res = await fetch(`http://127.0.0.1:${port}/api/services/webui-client/prefer`, {
       method: 'POST',
-      headers: { cookie: COOKIE, 'content-type': 'application/json' },
+      headers: { cookie: webuiCookie(port, TOKEN), 'content-type': 'application/json' },
       body: JSON.stringify({ contextId: client.name }),
     });
     expect(res.status).toBe(200);
@@ -266,7 +265,8 @@ describe('/admin 管理面推送', () => {
     // 开门之前的插件变化不重挂：启动只挂一次
     expect(mounts).toHaveLength(1);
     const a = await openAdmin(port);
-    const mark = async () => (await fetch(`http://127.0.0.1:${port}/mark.txt`, { headers: { cookie: COOKIE } })).text();
+    const mark = async () =>
+      (await fetch(`http://127.0.0.1:${port}/mark.txt`, { headers: { cookie: webuiCookie(port, TOKEN) } })).text();
     /** 做一次插件变化并等它推到页面；交回这时托管的是哪个目录。plugins.changed 先于同一轮的 client.reload 发出，取目录又是一个来回 */
     const change = async (act: () => Promise<unknown>) => {
       const before = a.count('plugins.changed');
@@ -328,8 +328,8 @@ describe('/admin 管理面推送', () => {
     });
     const port = await start(app);
     for (let tab = 0; tab < 8; tab++) {
-      expect((await upgrade(port, '/admin', { cookie: COOKIE }, rawSockets)).status).toBe(101);
-      expect((await upgrade(port, '/session', { cookie: COOKIE }, rawSockets)).status).toBe(101);
+      expect((await upgrade(port, '/admin', { cookie: webuiCookie(port, TOKEN) }, rawSockets)).status).toBe(101);
+      expect((await upgrade(port, '/session', { cookie: webuiCookie(port, TOKEN) }, rawSockets)).status).toBe(101);
     }
   });
 });
@@ -339,11 +339,11 @@ describe('WebSocket 升级的来源校验', () => {
     const port = await start(quietApp());
     const crossOrigins = [`http://127.0.0.1:${port + 1}`, `http://localhost:${port}`, 'https://evil.example', 'null'];
     for (const path of ['/session', '/admin']) {
-      const sameOrigin = { cookie: COOKIE, origin: `http://127.0.0.1:${port}` };
+      const sameOrigin = { cookie: webuiCookie(port, TOKEN), origin: `http://127.0.0.1:${port}` };
       expect((await upgrade(port, path, sameOrigin, rawSockets)).status).toBe(101);
-      expect((await upgrade(port, path, { cookie: COOKIE }, rawSockets)).status).toBe(101);
+      expect((await upgrade(port, path, { cookie: webuiCookie(port, TOKEN) }, rawSockets)).status).toBe(101);
       for (const origin of crossOrigins) {
-        const { status } = await upgrade(port, path, { cookie: COOKIE, origin }, rawSockets);
+        const { status } = await upgrade(port, path, { cookie: webuiCookie(port, TOKEN), origin }, rawSockets);
         expect(status, `${path} ${origin}`).toBe(403);
       }
     }

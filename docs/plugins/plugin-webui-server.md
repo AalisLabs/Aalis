@@ -99,7 +99,7 @@ storage 是必需依赖：它不在时本插件不起，提供它的插件重载
 本机的客户端据它找到这个实例并通过认证。它不经存储，也不是给人看的。
 
 - **路径**：数据目录的 `run/webui.json`（host-paths 的 `run`）。宿主不提供 host-paths 时不写
-- **内容**：一行 JSON，`{"url":"http://127.0.0.1:3000/","cookie":"aalis_webui_token=<TOKEN>"}`。`url` 是上面那个地址；`cookie` 是 Cookie 请求头的值，带着它的 HTTP 请求与 `/session` 的 WebSocket 升级都算已登录，cookie 名按应用名
+- **内容**：一行 JSON，`{"url":"http://127.0.0.1:3000/","cookie":"aalis_webui_token_3000=<TOKEN>"}`。`url` 是上面那个地址；`cookie` 是 Cookie 请求头的值，带着它的 HTTP 请求与 `/session` 的 WebSocket 升级都算已登录，cookie 名按应用名与端口（见下文「Cookie」）
 - **写法**：开始监听时写，换新口令时重写；按凭据写（0600）：先写随机名的临时文件，再改名盖过去，读的一方读不到写了一半的文件；`run/` 不在时按 0700 建出
 - **删除**：停机、停用或重载时删掉；那时文件内容已不是这次写的（别的实例后来写了它）就留着。进程被强杀时文件会留下，客户端连不上它写的地址，按实例没在运行处理
 - **写不进去时**：启动日志写一条告警，WebUI 照常运行，只是本机的客户端找不到这个实例
@@ -169,7 +169,7 @@ default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 
 ### Cookie
 
-- 名称：`<应用名>_webui_token`，应用名取 host-paths 的 `name`（宿主不提供时是 `aalis`）：同一台机器上应用名不同的实例登录互不顶掉。cookie 不分端口，应用名相同的两个实例共用这一个 cookie，登录一个会顶掉另一个的
+- 名称：`<应用名>_webui_token_<端口>`，应用名取 host-paths 的 `name`（宿主不提供时是 `aalis`），端口是实际监听的（配成 0 时是系统挑的那个）。cookie 不分端口，名字里并进端口，同一台机器上的实例只要应用名或端口有一样不同，登录就互不顶掉。改了端口（含配成 0 时重载挑到另一个）之后，原先的 cookie 不再认，要重新登录一次
 - 属性：`HttpOnly; SameSite=Strict; Path=/; Max-Age=30d`
 - 进程重启且 tokenMode=ephemeral 时 cookie 自动失效。
 

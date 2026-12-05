@@ -20,7 +20,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { client } from '../fixtures/session-client.js';
-import { freePort, waitListening } from '../helpers/net.js';
+import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -30,7 +30,6 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 
 const TOKEN = 'zz-session-file-token-placeholder';
-const COOKIE = `aalis_webui_token=${TOKEN}`;
 const PAGE = '<!doctype html><title>zz-page</title>';
 
 /** 告警按到达顺序留存，其余日志不出 */
@@ -106,7 +105,7 @@ async function setup() {
   const download = (sessionId: string, handle: string, cookie = true) =>
     fetch(
       `http://127.0.0.1:${port}/api/session-file?sessionId=${encodeURIComponent(sessionId)}&handle=${encodeURIComponent(handle)}`,
-      { headers: cookie ? { cookie: COOKIE } : {} },
+      { headers: cookie ? { cookie: webuiCookie(port, TOKEN) } : {} },
     );
 
   /** 订阅一个会话；items 是快照叠上之后的推送 */

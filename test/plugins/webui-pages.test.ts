@@ -18,7 +18,7 @@ import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { freePort, waitListening } from '../helpers/net.js';
+import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -27,7 +27,6 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 
 const TOKEN = 'zz-webui-pages-token-placeholder-0';
-const COOKIE = `aalis_webui_token=${TOKEN}`;
 /** 带作用域的插件名：路径里的实例 id 要 encodeURIComponent，斜杠也在其中 */
 const OWNER = '@zz/page-owner';
 
@@ -206,11 +205,11 @@ async function setup() {
   await waitListening(port);
 
   const base = `http://127.0.0.1:${port}`;
-  const get = (path: string) => fetch(`${base}${path}`, { headers: { cookie: COOKIE } });
+  const get = (path: string) => fetch(`${base}${path}`, { headers: { cookie: webuiCookie(port, TOKEN) } });
   const post = (path: string, body: unknown) =>
     fetch(`${base}${path}`, {
       method: 'POST',
-      headers: { cookie: COOKIE, 'content-type': 'application/json' },
+      headers: { cookie: webuiCookie(port, TOKEN), 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
   const at = (pageKey: string, instance = OWNER) =>
@@ -227,7 +226,7 @@ async function setup() {
   const put = (uri: string, content: string) => app.bind({ storage }).storage.use.writeFile(uri, content);
   const admin = async () => {
     const ws = new (WebSocket as unknown as NodeWebSocketCtor)(`ws://127.0.0.1:${port}/admin`, {
-      headers: { cookie: COOKIE },
+      headers: { cookie: webuiCookie(port, TOKEN) },
     });
     sockets.push(ws);
     const events: WebuiAdminEvent[] = [];

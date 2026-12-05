@@ -127,7 +127,7 @@
 - @aalis/runtime：显示名（`start` 的 `name` 原样的写法）经 `host-paths` 的 `displayName` 交给插件；`derivePaths` 第三个参数的对象多一项可选的 `displayName`，没给时就是应用名。
 - @aalis/plugin-reach：沙箱里的命令去掉的本实例环境变量按应用名的前缀认（`envPrefix(name)`）：应用名不是 `aalis` 时去掉的是它自己的前缀，`AALIS_*` 照样带上；没给应用名时与原先相同。
 - @aalis/api-host-paths：新增 `DEFAULT_APP_NAMES`（`{ name: 'aalis', displayName: 'Aalis' }`），宿主不提供 `host-paths` 时，用这两个名字的插件按它。
-- @aalis/plugin-webui-server、@aalis/plugin-webui-client：登录页与换前端的恢复页的标题、访问凭据文件的第一行、前端入口页的 `<meta name="application-name">` 写应用的显示名（入口页的 `<title>` 不改），前端的标签页标题与房间里她的回复的说话人从这个 meta 读；恢复页的说明去掉了应用名。登录 cookie 名按应用名派生（`<应用名>_webui_token`），没给应用名时与原先相同。
+- @aalis/plugin-webui-server、@aalis/plugin-webui-client：登录页与换前端的恢复页的标题、访问凭据文件的第一行、前端入口页的 `<meta name="application-name">` 写应用的显示名（入口页的 `<title>` 不改），前端的标签页标题与房间里她的回复的说话人从这个 meta 读；恢复页的说明去掉了应用名。登录 cookie 名按应用名派生，见「登录 cookie 名带端口」一节。
 - @aalis/plugin-cli：头部与欢迎行写应用的显示名，回复前的署名在没有人设名时也写它。
 - @aalis/plugin-office：Word 文档没给作者时，作者写应用的显示名。
 - @aalis/plugin-persona：找不到主卡时，内置默认角色的名字是应用的显示名。
@@ -1462,6 +1462,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/plugin-package-manager：更新时原地换代码、某个包的新代码导入失败（插件来源记下了原因：导入时抛错、交不出同名的定义）时，照回滚凭据就地装回更新前的版本：还原 package.json 与锁文件，都还原了再钉回旧版装一遍，与重启回滚交给宿主的是同一份；回执 `ok` 为 false，写出导入失败的原因。导入失败的与排在它后面的包还跑着旧代码，不重启；排在它前面、已换上新代码的随一次不带回滚凭据的重启换回，宿主不能重启时回执写明手动重启后换回。装回没做完（文件没还原成就不再装，或钉回旧版的安装失败）时不重启，回执写明怎样手动装回。原先照旧重启，重启后宿主装的是盘上的新版，导入照样失败、插件不在，回滚凭据只管宿主起不来。没换上而插件来源没记下原因的（如内核拒收了新定义）照旧重启。
 - @aalis/api-package-manager：`update` 的说明写明这一情形；`UpdateResult.restarting` 在 `ok` 为 false 时也可能为 true（装回旧版之后为换回已换上的新代码重启），调用方同样要在进程退出前发出响应、进入等待重连。
+
+### 登录 cookie 名带端口
+
+- @aalis/plugin-webui-server（破坏性）：登录 cookie 名由 `aalis_webui_token` 改为 `<应用名>_webui_token_<端口>`：应用名见「应用名由宿主应用指定」一节，端口是实际监听的（配成 0 时是系统挑的那个）；运行文件里的 `cookie` 随之改。cookie 不分端口，应用名相同、端口不同的两个实例（两个数据目录各开一个端口）原先共用一个 cookie，登录一个会把另一个的顶掉，现在各认各的。升级之后与改了端口之后（含配成 0 时重载挑到另一个），原先的 cookie 不再认，浏览器要重新登录一次；自己拼 cookie 名的脚本改用运行文件里的 `cookie`。
 
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 

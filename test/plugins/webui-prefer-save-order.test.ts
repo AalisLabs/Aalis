@@ -10,7 +10,7 @@ import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { freePort } from '../helpers/net.js';
+import { freePort, webuiCookie } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
 // 切换前端偏好的处理器要做三件事：改服务偏好、写配置、重挂静态目录。前两件与第三件同属
@@ -112,7 +112,7 @@ describe('webui-server 前端偏好切换：重挂不依赖落盘成功', () => 
     });
 
     const base = `http://127.0.0.1:${port}`;
-    const headers = { Cookie: `aalis_webui_token=${token}` };
+    const headers = { Cookie: webuiCookie(port, token) };
     const home = async () => (await fetch(`${base}/`, { headers })).text();
     let first = '';
     for (let i = 0; i < 100 && !first.includes('CLIENT-A'); i++) {

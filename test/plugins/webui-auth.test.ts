@@ -104,8 +104,12 @@ const TOKEN = 'test-token-abc';
 /** i18n 缺席的出口：回应里的文字按原文渲染 */
 const LOCALIZER = createLocalizer({ present: false } as never, {} as Logger);
 
+/** 认证所属实例监听的端口，与 cookie 名 */
+const PORT = 3000;
+const COOKIE_NAME = `aalis_webui_token_${PORT}`;
+
 function makeAuth() {
-  return createAuthSystem(TOKEN, LOCALIZER, DEFAULT_APP_NAMES);
+  return createAuthSystem(TOKEN, LOCALIZER, DEFAULT_APP_NAMES, () => PORT);
 }
 
 type Handler = (req: unknown, res: unknown, next: () => Promise<void>) => unknown;
@@ -155,7 +159,7 @@ describe('单 token 登录', () => {
     const { res } = await run(auth, makeReq({ path: '/api/auth/login', method: 'POST', body: { token: TOKEN } }));
     expect(res.statusCode).toBe(200);
     expect(res.jsonBody).toMatchObject({ ok: true, identity: { platform: 'webui', userId: 'console' } });
-    const cookie = extractCookie(res, 'aalis_webui_token');
+    const cookie = extractCookie(res, COOKIE_NAME);
     expect(auth.identify({ headers: { cookie } })).toEqual({ platform: 'webui', userId: 'console' });
     expect(auth.verifyWsClient({ headers: { cookie } } as never)).toBe(true);
     expect((await run(auth, makeReq({ path: '/api/plugins', cookie }))).nexted).toBe(true);
@@ -171,7 +175,7 @@ describe('单 token 登录', () => {
     const auth = makeAuth();
     const { res } = await run(auth, makeReq({ path: '/', query: { token: TOKEN } }));
     expect(res.redirectTo).toBe('/');
-    expect(extractCookie(res, 'aalis_webui_token')).toBeTruthy();
+    expect(extractCookie(res, COOKIE_NAME)).toBeTruthy();
 
     const logs = await run(
       auth,
@@ -185,11 +189,34 @@ describe('单 token 登录', () => {
     const { res } = await run(auth, makeReq({ path: '/api/auth/login', method: 'POST', body: { token: TOKEN } }));
     const logout = await run(
       auth,
-      makeReq({ path: '/api/auth/logout', method: 'POST', cookie: extractCookie(res, 'aalis_webui_token') }),
+      makeReq({ path: '/api/auth/logout', method: 'POST', cookie: extractCookie(res, COOKIE_NAME) }),
     );
-    // 注销返回清空 cookie 头；之后无 cookie 的请求 identify 为 undefined
+    // 注销返回清空 cookie 头（清的是带端口的那个名字）；之后无 cookie 的请求 identify 为 undefined
     expect(logout.res.jsonBody).toMatchObject({ ok: true });
+    expect(extractCookie(logout.res, COOKIE_NAME)).toBe(`${COOKIE_NAME}=`);
     expect(auth.identify({ headers: {} })).toBeUndefined();
+  });
+});
+
+describe('cookie 名', () => {
+  it('按应用名与端口：应用名相同、端口不同的两个实例各认各的 cookie，同一个浏览器登录一个不顶掉另一个', async () => {
+    const a = createAuthSystem(TOKEN, LOCALIZER, DEFAULT_APP_NAMES, () => 3000);
+    const b = createAuthSystem('other-token', LOCALIZER, DEFAULT_APP_NAMES, () => 3001);
+    const signIn = await run(a, makeReq({ path: '/', query: { token: TOKEN } }));
+    expect(extractCookie(signIn.res, 'aalis_webui_token_3000')).toBe(`aalis_webui_token_3000=${TOKEN}`);
+    expect([a.cookie, b.cookie]).toEqual([`aalis_webui_token_3000=${TOKEN}`, 'aalis_webui_token_3001=other-token']);
+    // cookie 不分端口：浏览器给两个实例带的是同一组
+    const jar = `${a.cookie}; ${b.cookie}`;
+    expect(a.identify({ headers: { cookie: jar } })).toBeDefined();
+    expect(b.identify({ headers: { cookie: jar } })).toBeDefined();
+    expect(a.identify({ headers: { cookie: b.cookie } })).toBeUndefined();
+  });
+
+  it('端口在开始监听之后才问：建认证时不问，配成 0 时用系统挑的那个', () => {
+    const port = vi.fn(() => 4567);
+    const auth = createAuthSystem(TOKEN, LOCALIZER, DEFAULT_APP_NAMES, port);
+    expect(port).not.toHaveBeenCalled();
+    expect(auth.cookie).toBe(`aalis_webui_token_4567=${TOKEN}`);
   });
 });
 
@@ -205,7 +232,7 @@ describe('token 比较', () => {
     ] as const) {
       const auth = makeAuth();
       compare.mockClear();
-      expect(auth.verifyWsClient({ headers: { cookie: `aalis_webui_token=${given}` } } as never)).toBe(ok);
+      expect(auth.verifyWsClient({ headers: { cookie: `${COOKIE_NAME}=${given}` } } as never)).toBe(ok);
       const viaQuery = await run(auth, makeReq({ path: '/', query: { token: given } }));
       expect(viaQuery.res.redirectTo === '/').toBe(ok);
       const viaLogin = await run(auth, makeReq({ path: '/api/auth/login', method: 'POST', body: { token: given } }));
@@ -241,7 +268,7 @@ describe('登录失败限速', () => {
     expect(locked.res.statusCode).toBe(429);
     expect(locked.res.headers['Retry-After']).toBe('600');
     expect(locked.res.jsonBody).toEqual({ error: expect.stringContaining('10 分钟') });
-    expect(extractCookie(locked.res, 'aalis_webui_token')).toBeUndefined();
+    expect(extractCookie(locked.res, COOKIE_NAME)).toBeUndefined();
     const lockedQuery = await viaQuery(auth, TOKEN);
     expect(lockedQuery.res.statusCode).toBe(429);
     expect(lockedQuery.res.redirectTo).toBeUndefined();
@@ -290,7 +317,7 @@ describe('登录失败限速', () => {
       }
       const r = await run(auth, makeReq({ path: '/', query: { token: TOKEN }, headers: { 'sec-fetch-site': site } }));
       expect(r.res.redirectTo, `${site} 带着正确的 token 也不设 cookie`).toBeUndefined();
-      expect(extractCookie(r.res, 'aalis_webui_token')).toBeUndefined();
+      expect(extractCookie(r.res, COOKIE_NAME)).toBeUndefined();
     }
     // 已登录的页面被别的站点带着乱写的 token 打开：照常放行
     const authed = await run(
@@ -298,7 +325,7 @@ describe('登录失败限速', () => {
       makeReq({
         path: '/',
         query: { token: 'x' },
-        cookie: `aalis_webui_token=${TOKEN}`,
+        cookie: `${COOKIE_NAME}=${TOKEN}`,
         headers: { 'sec-fetch-site': 'cross-site' },
       }),
     );
@@ -385,7 +412,7 @@ describe('未认证拦截', () => {
     const anon = await run(auth, makeReq({ path: '/api/auth/status' }));
     expect(anon.res.jsonBody).toMatchObject({ authed: false });
     const { res } = await run(auth, makeReq({ path: '/api/auth/login', method: 'POST', body: { token: TOKEN } }));
-    const cookie = extractCookie(res, 'aalis_webui_token');
+    const cookie = extractCookie(res, COOKIE_NAME);
     const authed = await run(auth, makeReq({ path: '/api/auth/status', cookie }));
     expect(authed.res.jsonBody).toMatchObject({ authed: true, identity: { userId: 'console' } });
   });

@@ -16,7 +16,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { freePort, waitListening } from '../helpers/net.js';
+import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -81,7 +81,7 @@ async function serve(home: string, language: string, before: (app: App) => Promi
   await pluginsSettled(app);
   await waitListening(port);
   const request = async (path: string) =>
-    (await fetch(`http://127.0.0.1:${port}${path}`, { headers: { cookie: `aalis_webui_token=${TOKEN}` } })).json();
+    (await fetch(`http://127.0.0.1:${port}${path}`, { headers: { cookie: webuiCookie(port, TOKEN) } })).json();
   return { app, request };
 }
 

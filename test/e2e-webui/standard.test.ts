@@ -34,7 +34,7 @@ import {
   webuiStack,
 } from '../fixtures/webui-e2e.js';
 import { deferred } from '../helpers/deferred.js';
-import { waitListening } from '../helpers/net.js';
+import { waitListening, webuiCookie } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -131,7 +131,13 @@ async function start() {
   for (const name of unstartable) await app.plugin(await load(name), {});
   await pluginsSettled(app);
   await waitListening(port);
-  return { app, origin: `http://127.0.0.1:${port}`, logged, resume: greeting.resolve };
+  return {
+    app,
+    origin: `http://127.0.0.1:${port}`,
+    cookie: webuiCookie(port, TOKEN),
+    logged,
+    resume: greeting.resolve,
+  };
 }
 
 /** 服务端只记了 OpenAI Embedding 缺 apiKey 启动失败的那一行 */
@@ -300,7 +306,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
 
     // 各页面：插件页与设置页打开后都有内容，没有取数失败；会话里的页面在会话面板里
     const pages = (await (
-      await fetch(`${stack.origin}/api/pages`, { headers: { Cookie: `aalis_webui_token=${TOKEN}` } })
+      await fetch(`${stack.origin}/api/pages`, { headers: { Cookie: stack.cookie } })
     ).json()) as WebuiRestResponse<'GET /api/pages'>;
     const opened: string[] = [];
     for (const { instance, key, title, placement, frame } of pages.pages) {

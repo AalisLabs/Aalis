@@ -6,7 +6,7 @@ import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { fakeEgress } from '../helpers/fake-egress.js';
 import { loopbackOnly } from '../helpers/loopback-only.js';
-import { freePort, waitListening } from '../helpers/net.js';
+import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
 // WebUI 替网页做的出站经网络服务、走本实例的出口：插件市场连配置里的插件源（固定服务），图片代理取网页给的网址（不可信网址）。
@@ -46,7 +46,7 @@ it('WebUI 的插件市场与图片代理经它的出口', async () => {
   await waitListening(port);
 
   const get = (path: string) =>
-    fetch(`http://127.0.0.1:${port}${path}`, { headers: { cookie: `aalis_webui_token=${TOKEN}` } });
+    fetch(`http://127.0.0.1:${port}${path}`, { headers: { cookie: webuiCookie(port, TOKEN) } });
   // 本地没有的包：依赖图向插件源取它的清单
   expect((await get('/api/marketplace/depgraph?name=zz-remote-plugin')).status).toBe(200);
   // 假出口答的不是图片

@@ -15,7 +15,7 @@ import { createLayoutStore } from '../../packages/plugin-webui-server/src/layout
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { freePort, waitListening } from '../helpers/net.js';
+import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
 // owner 的布局记录：图标栏上固定的页面与会话面板的标签（宿主标签与插件标签同一张表，各带开关），存在 webui-server 的
@@ -23,7 +23,6 @@ import { freePort, waitListening } from '../helpers/net.js';
 // ════════════════════════════════════════════════════════════
 
 const TOKEN = 'zz-webui-layout-token-placeholder-';
-const COOKIE = `aalis_webui_token=${TOKEN}`;
 const OWNER = 'layout-owner';
 
 type NodeWebSocketCtor = new (url: string, init: { headers: Record<string, string> }) => WebSocket;
@@ -80,13 +79,13 @@ async function setup(options: { home?: string; pluginPages?: number; panelPages?
 
   const base = `http://127.0.0.1:${port}`;
   const read = async () => {
-    const res = await fetch(`${base}/api/layout`, { headers: { cookie: COOKIE } });
+    const res = await fetch(`${base}/api/layout`, { headers: { cookie: webuiCookie(port, TOKEN) } });
     return { status: res.status, body: (await res.json()) as LayoutRecords & { error?: string } };
   };
   const op = async (body: Record<string, unknown>) => {
     const res = await fetch(`${base}/api/layout`, {
       method: 'POST',
-      headers: { cookie: COOKIE, 'content-type': 'application/json' },
+      headers: { cookie: webuiCookie(port, TOKEN), 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
     return { status: res.status, body: (await res.json()) as LayoutRecords & { error?: string } };
@@ -97,7 +96,7 @@ async function setup(options: { home?: string; pluginPages?: number; panelPages?
     op({ op: verb, tab: typeof target === 'string' ? ref(target) : target });
   const admin = async () => {
     const ws = new (WebSocket as unknown as NodeWebSocketCtor)(`ws://127.0.0.1:${port}/admin`, {
-      headers: { cookie: COOKIE },
+      headers: { cookie: webuiCookie(port, TOKEN) },
     });
     sockets.push(ws);
     const events: WebuiAdminEvent[] = [];

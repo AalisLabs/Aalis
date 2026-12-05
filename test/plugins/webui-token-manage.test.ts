@@ -12,6 +12,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { webuiCookie } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
 // 登录口令的查看、换新与改成固定。看要登录，交回口令与口令模式。换新：ephemeral 与 persist 模式当场换成新的随机口令，persist
@@ -26,7 +27,6 @@ type NodeWebSocketCtor = new (url: string, init: { headers: Record<string, strin
 const FIXED = 'zz-fixed-token-placeholder-0000000000';
 /** 正好 32 个字符：固定口令的下限 */
 const NEW_FIXED = 'zz-new-fixed-token-placeholder-1';
-const COOKIE = 'aalis_webui_token';
 const WAIT = { timeout: 3000, interval: 20 };
 
 const apps: App[] = [];
@@ -100,11 +100,14 @@ function holdFirstWrite(stored: ReturnType<typeof memoryStorage>) {
   return { release, holding: () => holding };
 }
 
+/** 地址 url 上那个实例认的登录 cookie */
+const cookieAt = (url: string, token: string) => webuiCookie(Number(new URL(url).port), token);
+
 /** 带 cookie 发一个请求，交回状态码与回应 */
 async function call(url: string, path: string, token: string, init: { method?: string; body?: unknown } = {}) {
   const response = await fetch(new URL(path, url), {
     method: init.method ?? 'GET',
-    headers: { Cookie: `${COOKIE}=${token}`, 'Content-Type': 'application/json' },
+    headers: { Cookie: cookieAt(url, token), 'Content-Type': 'application/json' },
     ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
   });
   return { status: response.status, body: (await response.json()) as Record<string, unknown> };
@@ -118,7 +121,7 @@ async function openSession(url: string, token: string): Promise<() => Promise<vo
   const target = new URL('session', url);
   target.protocol = 'ws:';
   const ws = new (WebSocket as unknown as NodeWebSocketCtor)(target.href, {
-    headers: { cookie: `${COOKIE}=${token}` },
+    headers: { cookie: cookieAt(url, token) },
   });
   sockets.push(ws);
   let closed = false;
@@ -152,7 +155,7 @@ describe('换新', () => {
     expect(next).not.toBe(token);
     expect(files.get('data:/webui/token')).toBe(next);
     expect(accessToken()).toBe(next);
-    expect(run().cookie).toBe(`${COOKIE}=${next}`);
+    expect(run().cookie).toBe(cookieAt(url, next));
     await closed();
     expect(await authed(url, token)).toBe(false);
     expect(await authed(url, next)).toBe(true);
@@ -282,7 +285,7 @@ describe('改成固定', () => {
     expect(body.error).toContain('配置文件写不进去');
     const next = await vi.waitFor(() => {
       const info = run();
-      if (info.cookie !== `${COOKIE}=${NEW_FIXED}`) throw new Error('运行文件还是旧的');
+      if (info.cookie !== cookieAt(info.url, NEW_FIXED)) throw new Error('运行文件还是旧的');
       return info.url;
     }, WAIT);
     expect(await authed(next, NEW_FIXED)).toBe(true);
@@ -307,7 +310,7 @@ describe('改成固定', () => {
     // 端口配的是 0，重载之后重新挑：按运行文件里的新地址
     const next = await vi.waitFor(() => {
       const info = run();
-      if (info.cookie !== `${COOKIE}=${NEW_FIXED}`) throw new Error('运行文件还是旧的');
+      if (info.cookie !== cookieAt(info.url, NEW_FIXED)) throw new Error('运行文件还是旧的');
       return info.url;
     }, WAIT);
     expect(await authed(next, NEW_FIXED)).toBe(true);

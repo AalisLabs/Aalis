@@ -9,7 +9,7 @@ import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { freePort, isListening } from '../helpers/net.js';
+import { freePort, isListening, webuiCookie } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -20,7 +20,6 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 
 const PERSISTED = 'zz-persisted-token-placeholder';
-const COOKIE = 'aalis_webui_token';
 
 describe('webui-server 的 token 与访问凭据文件', () => {
   let base: string;
@@ -46,7 +45,7 @@ describe('webui-server 的 token 与访问凭据文件', () => {
     (await fetch(`http://127.0.0.1:${port}/?token=${token}`, { redirect: 'manual' })).status;
   /** 带 cookie 访问任意受保护 API：认证通过时落到 /api 的 404，不通过是 401 */
   const cookieStatus = async (token: string): Promise<number> =>
-    (await fetch(`http://127.0.0.1:${port}/api/zz-probe`, { headers: { Cookie: `${COOKIE}=${token}` } })).status;
+    (await fetch(`http://127.0.0.1:${port}/api/zz-probe`, { headers: { Cookie: webuiCookie(port, token) } })).status;
 
   async function waitUntil(cond: () => boolean | Promise<boolean>, what: string): Promise<void> {
     for (let i = 0; i < 150; i++) {

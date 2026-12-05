@@ -10,7 +10,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
-import { freePort, waitListening } from '../helpers/net.js';
+import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
 // 宿主回答的可选项来源（/api/models/:service）：工具分组按一条规则列出，已登记的分组与工具上出现过的分组取并集，登记过的写
@@ -70,7 +70,7 @@ async function get(path: string, extra: PluginDefinition[] = []): Promise<unknow
   await registerNetwork(app);
   await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
   await waitListening(port);
-  const res = await fetch(`http://127.0.0.1:${port}${path}`, { headers: { cookie: `aalis_webui_token=${TOKEN}` } });
+  const res = await fetch(`http://127.0.0.1:${port}${path}`, { headers: { cookie: webuiCookie(port, TOKEN) } });
   return res.json();
 }
 

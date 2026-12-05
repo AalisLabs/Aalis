@@ -5,7 +5,7 @@ import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { freePort, upgrade, waitListening } from '../helpers/net.js';
+import { freePort, upgrade, waitListening, webuiCookie } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
 // WebUI 经网络服务监听：WebSocket 的升级请求与普通请求一样先核对主机名，DNS 重绑定的网页带着 cookie 也升级不了。监听地址不是
@@ -14,7 +14,6 @@ import { freePort, upgrade, waitListening } from '../helpers/net.js';
 // ════════════════════════════════════════════════════════════
 
 const TOKEN = 'zz-webui-inbound-token-000000000000';
-const COOKIE = `aalis_webui_token=${TOKEN}`;
 
 const apps: App[] = [];
 const sockets: Socket[] = [];
@@ -47,9 +46,14 @@ describe('WebUI 的入站核对', () => {
     const port = await freePort();
     await start('127.0.0.1', port);
     await waitListening(port);
-    const rebound = await upgrade(port, '/admin', { cookie: COOKIE, host: `evil.example:${port}` }, sockets);
+    const rebound = await upgrade(
+      port,
+      '/admin',
+      { cookie: webuiCookie(port, TOKEN), host: `evil.example:${port}` },
+      sockets,
+    );
     expect(rebound.status).toBe(421);
-    expect((await upgrade(port, '/admin', { cookie: COOKIE }, sockets)).status).toBe(101);
+    expect((await upgrade(port, '/admin', { cookie: webuiCookie(port, TOKEN) }, sockets)).status).toBe(101);
   });
 
   it('监听地址不是本机回环、网络服务没打开开关：记一条 error 写明怎么打开，插件照常激活，不改听回环地址', async () => {

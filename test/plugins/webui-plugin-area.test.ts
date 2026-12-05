@@ -25,7 +25,7 @@ import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
-import { freePort, waitListening } from '../helpers/net.js';
+import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 插件区要的列表字段与管理动作：列表给子系统（插件声明的原样给）、版本、未启动的原因（缺与在等沿链追到根、待配置）与「界面所在」的标记；
@@ -221,7 +221,7 @@ describe('webui-server 自己的配置', () => {
     for (const bad of [{ port: 70000 }, { port: -1 }, { port: 3000.5 }, { host: ' ' }]) {
       const res = await fetch(`http://127.0.0.1:${port}/api/plugins/${encodeURIComponent(webuiServer.name)}/config`, {
         method: 'PUT',
-        headers: { Cookie: `aalis_webui_token=${TOKEN}`, 'Content-Type': 'application/json' },
+        headers: { Cookie: webuiCookie(port, TOKEN), 'Content-Type': 'application/json' },
         body: JSON.stringify({ config: bad }),
       });
       expect(res.status, JSON.stringify(bad)).toBe(400);
@@ -251,7 +251,7 @@ describe('webui-server 自己的配置', () => {
     const send = (method: string, path: string) =>
       new Promise<{ status: number; socket: Socket }>((resolve, reject) => {
         const req = request(
-          { port, host: '127.0.0.1', method, path, agent, headers: { Cookie: `aalis_webui_token=${TOKEN}` } },
+          { port, host: '127.0.0.1', method, path, agent, headers: { Cookie: webuiCookie(port, TOKEN) } },
           res => {
             res.resume();
             res.on('end', () => resolve({ status: res.statusCode ?? 0, socket: req.socket as Socket }));

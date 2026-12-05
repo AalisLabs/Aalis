@@ -12,7 +12,7 @@ import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
-import { freePort, waitListening } from '../helpers/net.js';
+import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
 // WebUI 的可选项接口按全局层的语言渲染产出方交来的文字对象：工具分组的名字与概述、不属于任何分组的工具那一行的名字
@@ -98,7 +98,7 @@ async function setup({ withI18n = true }: { withI18n?: boolean } = {}) {
   await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
   await waitListening(port);
   const get = async (path: string) => {
-    const res = await fetch(`http://127.0.0.1:${port}${path}`, { headers: { cookie: `aalis_webui_token=${TOKEN}` } });
+    const res = await fetch(`http://127.0.0.1:${port}${path}`, { headers: { cookie: webuiCookie(port, TOKEN) } });
     return res.json();
   };
   /** 读者看到的：分组可选项（不含「全部分组」）与不属于任何分组的那一行、档位可选项与 labels */

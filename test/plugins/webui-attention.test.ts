@@ -27,7 +27,7 @@ import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { deferred } from '../helpers/deferred.js';
-import { freePort, waitListening } from '../helpers/net.js';
+import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -42,7 +42,6 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 type NodeWebSocketCtor = new (url: string, init: { headers: Record<string, string> }) => WebSocket;
 
 const TOKEN = 'attention-test-token-000000000000';
-const COOKIE = `aalis_webui_token=${TOKEN}`;
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 const apps: App[] = [];
@@ -206,7 +205,7 @@ async function start(extra: Parameters<App['plugin']>[0][] = [], doc?: Partial<C
   await waitListening(port);
 
   const ws = new (WebSocket as unknown as NodeWebSocketCtor)(`ws://127.0.0.1:${port}/admin`, {
-    headers: { cookie: COOKIE },
+    headers: { cookie: webuiCookie(port, TOKEN) },
   });
   sockets.push(ws);
   const received: WebuiAdminEvent[] = [];
@@ -217,13 +216,15 @@ async function start(extra: Parameters<App['plugin']>[0][] = [], doc?: Partial<C
   });
   const pushes = () => received.filter(e => e.type === 'attention.changed').length;
   const attention = async (): Promise<AttentionItem[]> => {
-    const res = await fetch(`http://127.0.0.1:${port}/api/attention`, { headers: { cookie: COOKIE } });
+    const res = await fetch(`http://127.0.0.1:${port}/api/attention`, {
+      headers: { cookie: webuiCookie(port, TOKEN) },
+    });
     expect(res.status).toBe(200);
     return ((await res.json()) as AttentionResponse).items;
   };
   /** 插件列表的一行：与「需要处理」共用同一份原因 */
   const row = async (instance: string): Promise<PluginListItem | undefined> => {
-    const res = await fetch(`http://127.0.0.1:${port}/api/plugins`, { headers: { cookie: COOKIE } });
+    const res = await fetch(`http://127.0.0.1:${port}/api/plugins`, { headers: { cookie: webuiCookie(port, TOKEN) } });
     return ((await res.json()) as { plugins: PluginListItem[] }).plugins.find(p => p.instanceId === instance);
   };
   /** 等到再推一次 attention.changed，返回推送之后重取的列表 */

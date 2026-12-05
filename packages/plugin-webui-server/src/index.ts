@@ -381,7 +381,9 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   // 读写 token 期间本实例可能已被定下要关（reload、disable、unload）：不再往下登记与监听，否则它成了占着端口的旧实例，
   // 接手的新实例 listen 报 EADDRINUSE，禁用之后端口照样应答
   lifecycle.use.signal.throwIfAborted();
-  const auth = createAuthSystem(authToken, localizer, names);
+  /** 实际监听的端口，开始监听时取定：登录 cookie 的名字并进它 */
+  let listenPort: number;
+  const auth = createAuthSystem(authToken, localizer, names, () => listenPort);
 
   const expressApp = express();
   // 回应里的文字按全局层的语言渲染：中间件最早挂上，之后的路由与中间件回的 JSON 都经过它
@@ -1288,8 +1290,8 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   // 展示/打开一律用回环；局域网访问地址由用户按本机 IP 自行替换。
   const displayHost = uiConfig.host === '0.0.0.0' || uiConfig.host === '::' ? '127.0.0.1' : uiConfig.host;
   // 端口取实际监听的：配成 0 时由系统挑。IPv6 地址在 URL 里要加方括号
-  const { port } = server.address() as AddressInfo;
-  const url = `http://${displayHost.includes(':') ? `[${displayHost}]` : displayHost}:${port}/`;
+  listenPort = (server.address() as AddressInfo).port;
+  const url = `http://${displayHost.includes(':') ? `[${displayHost}]` : displayHost}:${listenPort}/`;
   const accessUrl = `${url}?token=${authToken}`;
   listenUrl = url;
   if (runFile !== undefined) runFileWrite = writeRunFile(runFile, url);

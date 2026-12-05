@@ -17,7 +17,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { freePort, waitListening } from '../helpers/net.js';
+import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
 // 插件经贡献点 webui:theme 提供的主题：webui-server 经 GET /api/themes 列出，与导入的主题走同一套校验（parseTheme），
@@ -25,7 +25,6 @@ import { freePort, waitListening } from '../helpers/net.js';
 // ════════════════════════════════════════════════════════════
 
 const TOKEN = 'zz-webui-themes-token-placeholder-';
-const COOKIE = `aalis_webui_token=${TOKEN}`;
 const OWNER = 'zz-theme-pack';
 
 const apps: App[] = [];
@@ -87,7 +86,7 @@ async function setup(options: { hub?: boolean } = {}) {
   ]);
   await waitListening(port);
   const list = async () => {
-    const res = await fetch(`http://127.0.0.1:${port}/api/themes`, { headers: { cookie: COOKIE } });
+    const res = await fetch(`http://127.0.0.1:${port}/api/themes`, { headers: { cookie: webuiCookie(port, TOKEN) } });
     return { status: res.status, body: (await res.json()) as PluginThemesResponse };
   };
   return { app, list, warns };

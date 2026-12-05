@@ -12,7 +12,7 @@ import { registerMediaRoutes } from '../../packages/plugin-webui-server/src/rout
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { freePort } from '../helpers/net.js';
+import { freePort, webuiCookie } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
 // GET /api/media?uri=<存储地址>：聊天里的图片、视频、音频按存储地址取。只有 owner（cookie）能取；按文件头判定
@@ -76,7 +76,7 @@ describe('WebUI 媒体路由', () => {
 
   const get = (uri: string, cookie = true) =>
     fetch(`http://127.0.0.1:${port}/api/media?uri=${encodeURIComponent(uri)}`, {
-      headers: cookie ? { cookie: `aalis_webui_token=${TOKEN}` } : {},
+      headers: cookie ? { cookie: webuiCookie(port, TOKEN) } : {},
     });
 
   it('按文件头判定为图片的照原样提供，带 nosniff 与 sandbox CSP', async () => {
@@ -137,7 +137,7 @@ describe('WebUI 媒体路由', () => {
 
     const proxied = (path: string) =>
       fetch(`http://127.0.0.1:${port}/api/proxy/image?url=${encodeURIComponent(`${origin}${path}`)}`, {
-        headers: { cookie: `aalis_webui_token=${TOKEN}` },
+        headers: { cookie: webuiCookie(port, TOKEN) },
       });
 
     it('安全：上游类型头写着 image/png、内容是 SVG：415，不转发', async () => {

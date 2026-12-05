@@ -13,7 +13,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { freePort, waitListening } from '../helpers/net.js';
+import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
 // 本插件偏好的管理面：POST / DELETE /api/plugins/:instanceId/services/:name/prefer 与全局偏好的路由同一套校验，
@@ -78,7 +78,7 @@ async function start() {
   const call = async (method: string, path: string, body?: unknown) => {
     const res = await fetch(`http://127.0.0.1:${port}${path}`, {
       method,
-      headers: { cookie: `aalis_webui_token=${TOKEN}`, 'content-type': 'application/json' },
+      headers: { cookie: webuiCookie(port, TOKEN), 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     return { status: res.status, body: (await res.json()) as Record<string, unknown> };

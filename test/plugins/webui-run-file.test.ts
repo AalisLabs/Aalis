@@ -103,6 +103,8 @@ describe('WebUI 服务的运行文件', () => {
     const url = new URL(info.url);
     expect(url.hostname).toBe('127.0.0.1');
     expect(Number(url.port)).toBeGreaterThan(0);
+    // cookie 名并进实际监听的端口（配的是 0）
+    expect(info.cookie).toBe(`aalis_webui_token_${url.port}=${CONFIG.fixedToken}`);
     expect(statSync(runFile).mode & 0o777).toBe(0o600);
     // 先写临时文件再改名：run 目录里不留临时文件
     expect(readdirSync(runDir)).toEqual(['webui.json']);
@@ -147,7 +149,7 @@ describe('WebUI 服务的运行文件', () => {
 
   it('运行文件已被别的实例换掉时，关闭不删它', async () => {
     const { app, runFile } = await start();
-    const other = '{"url":"http://127.0.0.1:1/","cookie":"aalis_webui_token=other"}\n';
+    const other = '{"url":"http://127.0.0.1:1/","cookie":"aalis_webui_token_1=other"}\n';
     writeFileSync(runFile, other);
     apps.splice(apps.indexOf(app), 1);
     await app.stop();

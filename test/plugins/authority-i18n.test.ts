@@ -28,7 +28,7 @@ import { memoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { seedRooms } from '../fixtures/rooms.js';
 import { toolRequest } from '../fixtures/tool-call.js';
-import { freePort, waitListening } from '../helpers/net.js';
+import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -207,7 +207,7 @@ describe('权限页与 users.json 读不出的提示按全局层的语言', () =
       (
         await fetch(`http://127.0.0.1:${port}${path}`, {
           ...init,
-          headers: { cookie: `aalis_webui_token=${TOKEN}`, 'content-type': 'application/json' },
+          headers: { cookie: webuiCookie(port, TOKEN), 'content-type': 'application/json' },
         })
       ).json();
     const at = `/api/pages/${encodeURIComponent(authorityPlugin.name)}/authority`;

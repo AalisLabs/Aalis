@@ -34,6 +34,11 @@ export async function waitListening(port: number): Promise<void> {
   );
 }
 
+/** 带去 webui-server 的登录 cookie（`name=value`）：名字由应用名（缺省 aalis）与监听端口拼成 */
+export function webuiCookie(port: number, token: string): string {
+  return `aalis_webui_token_${port}=${token}`;
+}
+
 /**
  * 发一个 WebSocket 升级请求，headers 是额外的请求头（cookie、Origin）：被接受时给出状态码与升级后的套接字，
  * 被拒时只有状态码。升级后的套接字同时放进 opened，由调用方在用例结束时销毁

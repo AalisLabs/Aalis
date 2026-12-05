@@ -18,7 +18,7 @@ import { provideHostLogs } from '../fixtures/host-logs.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { freePort, waitListening } from '../helpers/net.js';
+import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
 // 日志的筛选：级别（这一级及以上）、插件实例与文字。历史（GET /api/logs/tail、/api/logs/range）与 /admin 上的实时推送
@@ -30,7 +30,6 @@ import { freePort, waitListening } from '../helpers/net.js';
 type NodeWebSocketCtor = new (url: string, init: { headers: Record<string, string> }) => WebSocket;
 
 const TOKEN = 'webui-logs-test-token-000000000000';
-const COOKIE = `aalis_webui_token=${TOKEN}`;
 
 const apps: App[] = [];
 const sockets: WebSocket[] = [];
@@ -97,7 +96,7 @@ async function start(hub = new LogHub()) {
 }
 
 async function get(port: number, path: string) {
-  const res = await fetch(`http://127.0.0.1:${port}${path}`, { headers: { cookie: COOKIE } });
+  const res = await fetch(`http://127.0.0.1:${port}${path}`, { headers: { cookie: webuiCookie(port, TOKEN) } });
   return { status: res.status, body: (await res.json()) as unknown };
 }
 
@@ -149,7 +148,7 @@ describe('日志的历史', () => {
 /** 一条 /admin 连接：收到的日志按到达顺序留存 */
 async function openAdmin(port: number) {
   const ws = new (WebSocket as unknown as NodeWebSocketCtor)(`ws://127.0.0.1:${port}/admin`, {
-    headers: { cookie: COOKIE },
+    headers: { cookie: webuiCookie(port, TOKEN) },
   });
   sockets.push(ws);
   const logs: string[] = [];

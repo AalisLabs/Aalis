@@ -42,7 +42,7 @@ import { provideHostLogs } from '../fixtures/host-logs.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { freePort, waitListening } from '../helpers/net.js';
+import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { runTscProbe } from '../helpers/tsc-probe.js';
 import { contractRoutes } from '../helpers/webui-contract.js';
@@ -56,7 +56,6 @@ import { contractRoutes } from '../helpers/webui-contract.js';
 // ════════════════════════════════════════════════════════════
 
 const TOKEN = 'zz-rest-contract-token-placeholder-0';
-const COOKIE = `aalis_webui_token=${TOKEN}`;
 const PROBE = 'zz-rest-probe';
 const SEARCH = 'https://search.example.invalid';
 const INSTALL = 'https://install.example.invalid';
@@ -444,12 +443,12 @@ describe('管理面 REST 的回应与契约', () => {
     registered = registered.slice();
 
     const base = `http://127.0.0.1:${port}`;
-    /** cookie 为真时带 COOKIE，是字符串时带它 */
+    /** cookie 为真时带 TOKEN 的登录 cookie，是字符串时带它 */
     const send = (key: string, path: string, body?: unknown, cookie: boolean | string = true) =>
       fetch(`${base}${path}`, {
         method: key.slice(0, key.indexOf(' ')),
         headers: {
-          ...(cookie ? { Cookie: cookie === true ? COOKIE : cookie } : {}),
+          ...(cookie ? { Cookie: cookie === true ? webuiCookie(port, TOKEN) : cookie } : {}),
           ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
         },
         body: body === undefined ? undefined : JSON.stringify(body),
@@ -583,7 +582,7 @@ describe('管理面 REST 的回应与契约', () => {
 
     // 换新之后只认新口令：拿它改成固定的 TOKEN（按新配置重载本插件），放在最后
     const { token: next } = await ok('POST /api/auth/token/regenerate', '/api/auth/token/regenerate');
-    await ok('POST /api/auth/token/fixed', '/api/auth/token/fixed', { token: TOKEN }, `aalis_webui_token=${next}`);
+    await ok('POST /api/auth/token/fixed', '/api/auth/token/fixed', { token: TOKEN }, webuiCookie(port, String(next)));
     await ok('POST /api/restart', '/api/restart');
   }, 60_000);
 

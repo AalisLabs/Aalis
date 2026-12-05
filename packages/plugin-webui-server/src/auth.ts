@@ -160,15 +160,17 @@ export interface AuthSystem {
  *   token 都够长（随机生成的 24 字节，固定的至少 32 个字符），按 cookie 逐个猜猜不中；对 cookie 也锁定的话，共用一个来源地址
  *   （同一个反向代理）的已登录页面会被别人一起锁住
  * - 身份恒为 `webui:console`（owner 级，单人模式语义）
- * - 登录页与回应里的文字按全局层的语言（localizer）；登录页的标题写应用的显示名，cookie 名按应用名，同一台机器上不同应用的
- *   登录互不顶掉
+ * - 登录页与回应里的文字按全局层的语言（localizer）；登录页的标题写应用的显示名
+ * - cookie 名按应用名与端口（`<应用名>_webui_token_<端口>`）：cookie 不分端口，同一台机器上的实例只要应用名或端口不同，
+ *   登录互不顶掉。port 交回实际监听的端口（配成 0 时由系统挑），开始监听之后才有请求、才写运行文件，取 cookie 名时才问它
  */
 export function createAuthSystem(
   initial: string,
   localizer: Pick<Localizer, 'render' | 'languages'>,
   app: Pick<HostPaths, 'name' | 'displayName'>,
+  port: () => number,
 ): AuthSystem {
-  const tokenCookie = `${app.name}_webui_token`;
+  const tokenCookie = () => `${app.name}_webui_token_${port()}`;
   const cookieMaxAge = 30 * 24 * 3600; // 30d；token 换了之后无效
   let token = initial;
 
@@ -213,7 +215,7 @@ export function createAuthSystem(
   }
 
   function tokenAuthed(req: Pick<IncomingMessage, 'headers'>): boolean {
-    const cookieToken = parseCookieValue(req.headers.cookie, tokenCookie);
+    const cookieToken = parseCookieValue(req.headers.cookie, tokenCookie());
     return !!cookieToken && tokenEquals(cookieToken, token);
   }
 
@@ -243,7 +245,7 @@ export function createAuthSystem(
       }
       if (tokenEquals(qToken, token)) {
         failures.delete(address);
-        res.setHeader('Set-Cookie', buildSetCookie(tokenCookie, token, cookieMaxAge));
+        res.setHeader('Set-Cookie', buildSetCookie(tokenCookie(), token, cookieMaxAge));
         const rest = new URLSearchParams(req.originalUrl.slice(req.originalUrl.indexOf('?') + 1));
         rest.delete('token');
         const search = rest.toString();
@@ -268,7 +270,7 @@ export function createAuthSystem(
       const body = (req.body as { token?: unknown } | undefined) ?? {};
       if (typeof body.token === 'string' && tokenEquals(body.token, token)) {
         failures.delete(address);
-        res.setHeader('Set-Cookie', buildSetCookie(tokenCookie, token, cookieMaxAge));
+        res.setHeader('Set-Cookie', buildSetCookie(tokenCookie(), token, cookieMaxAge));
         res.json({ ok: true, identity: { platform: 'webui', userId: 'console' } });
       } else {
         recordFailure(address);
@@ -284,7 +286,7 @@ export function createAuthSystem(
 
     // 注销：清 token cookie
     route(expressApp, 'POST /api/auth/logout', (_req, res) => {
-      res.setHeader('Set-Cookie', buildClearCookie(tokenCookie));
+      res.setHeader('Set-Cookie', buildClearCookie(tokenCookie()));
       res.json({ ok: true });
     });
 
@@ -312,7 +314,7 @@ export function createAuthSystem(
     verifyWsClient,
     identify,
     get cookie() {
-      return `${tokenCookie}=${encodeURIComponent(token)}`;
+      return `${tokenCookie()}=${encodeURIComponent(token)}`;
     },
     setToken(next) {
       token = next;

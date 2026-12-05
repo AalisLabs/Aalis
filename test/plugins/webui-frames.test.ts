@@ -21,7 +21,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { ref } from '../fixtures/service-ref.js';
-import { freePort, waitListening } from '../helpers/net.js';
+import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -32,7 +32,6 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 const OWNER = '@zz/frame-owner';
 const TOKEN = 'zz-webui-frames-token-placeholder-00';
-const COOKIE = `aalis_webui_token=${TOKEN}`;
 const INDEX = '<!doctype html><title>看板</title><script type="module" src="app.js"></script>';
 
 /** 插件的字典：日语的译文表恰好只有 i18n、key、source 三个键，形如文字对象，被当成文字渲染就成了「看板」 */
@@ -326,8 +325,11 @@ async function setup({ instance = OWNER } = {}) {
 
   const origin = `http://127.0.0.1:${port}`;
   const pageList = async () =>
-    ((await (await fetch(`${origin}/api/pages`, { headers: { cookie: COOKIE } })).json()) as { pages: PageView[] })
-      .pages;
+    (
+      (await (await fetch(`${origin}/api/pages`, { headers: { cookie: webuiCookie(port, TOKEN) } })).json()) as {
+        pages: PageView[];
+      }
+    ).pages;
   const frameOf = async (key: string) => {
     const page = (await pageList()).find(view => view.key === key) as FramePageView;
     return page.frame;
@@ -335,14 +337,14 @@ async function setup({ instance = OWNER } = {}) {
   const at = (key: string) => `/api/pages/${encodeURIComponent(OWNER)}/${key}`;
   const data = async (key: string, source: string, query: Record<string, string> = {}) => {
     const res = await fetch(`${origin}${at(key)}/data/${source}?${new URLSearchParams(query)}`, {
-      headers: { cookie: COOKIE },
+      headers: { cookie: webuiCookie(port, TOKEN) },
     });
     return { status: res.status, body: (await res.json()) as Record<string, unknown> };
   };
   const act = async (key: string, action: string, body: unknown = {}) => {
     const res = await fetch(`${origin}${at(key)}/actions/${action}`, {
       method: 'POST',
-      headers: { cookie: COOKIE, 'content-type': 'application/json' },
+      headers: { cookie: webuiCookie(port, TOKEN), 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
     return { status: res.status, body: (await res.json()) as Record<string, unknown> };
@@ -397,7 +399,7 @@ describe('GET /api/pages 里的插件前端页面', () => {
   it('插件前端的字典（GET /api/pages/:instance/:pageKey/texts）原样交出：译文表恰好形如文字对象时也不被渲染', async () => {
     const { port } = await setup();
     const res = await fetch(`http://127.0.0.1:${port}/api/pages/${encodeURIComponent(OWNER)}/board/texts`, {
-      headers: { cookie: COOKIE },
+      headers: { cookie: webuiCookie(port, TOKEN) },
     });
     expect(await res.json()).toEqual({ texts: OWNER_TEXTS, packs: {} });
   });
@@ -406,7 +408,7 @@ describe('GET /api/pages 里的插件前端页面', () => {
     const instance = `${OWNER}:2`;
     const { port } = await setup({ instance });
     const res = await fetch(`http://127.0.0.1:${port}/api/pages/${encodeURIComponent(instance)}/board/texts`, {
-      headers: { cookie: COOKIE },
+      headers: { cookie: webuiCookie(port, TOKEN) },
     });
     expect(await res.json()).toEqual({ texts: OWNER_TEXTS, packs: {} });
   });
@@ -486,7 +488,7 @@ describe('/frames/:token/ 的托管', () => {
     expect((await raw(port, `${src.slice(0, -'index.html'.length - 2)}/index.html`)).status).toBe(404);
     expect(await raw(port, '/frames/%E0%A4%A/index.html')).toMatchObject({ status: 404, body: '' });
     for (const method of ['POST', 'PUT', 'DELETE', 'OPTIONS']) {
-      const res = await raw(port, src, { method, headers: { cookie: COOKIE } });
+      const res = await raw(port, src, { method, headers: { cookie: webuiCookie(port, TOKEN) } });
       expect(res.status, method).toBe(405);
       expect(res.headers.allow, method).toBe('GET, HEAD');
     }
@@ -616,7 +618,7 @@ describe('插件前端的数据源与动作走同一道闸门', () => {
     const { port } = await setup();
     const res = await fetch(
       `http://127.0.0.1:${port}/api/pages/${encodeURIComponent(OWNER)}/board/data/card?input=%7B%7D&input=%7B%7D`,
-      { headers: { cookie: COOKIE } },
+      { headers: { cookie: webuiCookie(port, TOKEN) } },
     );
     expect([res.status, await res.json()]).toEqual([400, { error: 'input 要是一个 JSON 字符串' }]);
   });

@@ -377,7 +377,9 @@ async function setup({
         ...init,
         headers: {
           ...(browser ? BROWSER : {}),
-          cookie: [`${host?.name ?? 'aalis'}_webui_token=${TOKEN}`, ...(browser ? [BROWSER.cookie] : [])].join('; '),
+          cookie: [`${host?.name ?? 'aalis'}_webui_token_${port}=${TOKEN}`, ...(browser ? [BROWSER.cookie] : [])].join(
+            '; ',
+          ),
           ...(init.body === undefined ? {} : { 'content-type': 'application/json' }),
           ...(init.headers as Record<string, string> | undefined),
         },
@@ -699,7 +701,7 @@ describe('应用名与显示名', () => {
   const entry =
     '<!doctype html><html><head><title>前端的标题</title><meta name="application-name" content="入口文件里的"></head></html>';
 
-  it('宿主给了：登录页与恢复页的标题、前端入口的 application-name、access.txt 首行写显示名，前端的标题不动；登录 cookie 按应用名', async () => {
+  it('宿主给了：登录页与恢复页的标题、前端入口的 application-name、access.txt 首行写显示名，前端的标题不动；登录 cookie 按应用名与端口', async () => {
     const written = new Map<string, string>();
     const { request, anonymous, port } = await setup({ host: HOST, index: entry, written });
     const login = await (await anonymous()).text();
@@ -716,7 +718,7 @@ describe('应用名与显示名', () => {
     await vi.waitFor(() => expect(written.has('data:/webui/access.txt')).toBe(true));
     expect(written.get('data:/webui/access.txt')?.split('\n')[0]).toBe('# <甲>$& WebUI 访问凭据（自动生成）');
     const signIn = await fetch(`http://127.0.0.1:${port}/?token=${TOKEN}`, { redirect: 'manual' });
-    expect(signIn.headers.get('set-cookie')).toMatch(/^zz_webui_token=/);
+    expect(signIn.headers.get('set-cookie')).toMatch(new RegExp(`^zz_webui_token_${port}=`));
   });
 
   it('宿主不提供 host-paths：按缺省，应用名 aalis、显示名 Aalis', async () => {
@@ -726,7 +728,7 @@ describe('应用名与显示名', () => {
       '<title>前端的标题</title><meta name="application-name" content="Aalis">',
     );
     const signIn = await fetch(`http://127.0.0.1:${port}/?token=${TOKEN}`, { redirect: 'manual' });
-    expect(signIn.headers.get('set-cookie')).toMatch(/^aalis_webui_token=/);
+    expect(signIn.headers.get('set-cookie')).toMatch(new RegExp(`^aalis_webui_token_${port}=`));
   });
 });
 

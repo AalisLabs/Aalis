@@ -11,7 +11,7 @@ import { i18nSection, setHostLanguage } from '../fixtures/host-language.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { freePort, waitListening } from '../helpers/net.js';
+import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -60,7 +60,7 @@ async function setup(servicePreferences: Record<string, string> = {}) {
     (
       await fetch(`http://127.0.0.1:${port}${path}`, {
         ...init,
-        headers: { cookie: `aalis_webui_token=${TOKEN}`, 'content-type': 'application/json' },
+        headers: { cookie: webuiCookie(port, TOKEN), 'content-type': 'application/json' },
       })
     ).json();
   const at = `/api/pages/${encodeURIComponent(DOCTOR)}/doctor`;

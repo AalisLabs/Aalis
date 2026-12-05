@@ -11,7 +11,7 @@ import { HUB_PLUGINS, registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { createInspectableApp } from '../helpers/inspectable-app.js';
 import { loopbackOnly } from '../helpers/loopback-only.js';
-import { waitListening } from '../helpers/net.js';
+import { waitListening, webuiCookie } from '../helpers/net.js';
 
 // 依赖图向安装源 registry.example.invalid 取清单：没截下的几次在连接前拒掉，不解析、不出本机
 loopbackOnly();
@@ -44,7 +44,7 @@ it('服务目录与偏好校验：核心服务可见，偏好只认已登记的�
   // events / hooks / contributions 由插件提供：与宿主一样登记三个默认提供者
   await registerHubs(app);
   const token = 'service-inspection-test-token-0000';
-  const headers = { Cookie: `aalis_webui_token=${token}`, 'Content-Type': 'application/json' };
+  const headers = { Cookie: webuiCookie(port, token), 'Content-Type': 'application/json' };
   const fakeStorage = {
     readFile: async () => '',
     writeFile: async () => {},

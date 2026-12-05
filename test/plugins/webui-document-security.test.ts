@@ -9,7 +9,7 @@ import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { freePort, waitListening } from '../helpers/net.js';
+import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
 // WebUI 的文档级安全：HTML 响应带文档级 CSP（只许同源脚本，样式放开内联给 Mermaid），webui-server 自己直出的页面
@@ -59,12 +59,12 @@ describe('WebUI 的文档级安全', () => {
   });
 
   const url = (path: string) => `http://127.0.0.1:${port}${path}`;
-  const authed = { cookie: `aalis_webui_token=${TOKEN}` };
+  const authed = () => ({ cookie: webuiCookie(port, TOKEN) });
 
   it('前端的 HTML（首页与任意地址上的刷新）带文档级 CSP', async () => {
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     for (const path of ['/', '/s/session-1', '/rooms?instance=x']) {
-      const res = await fetch(url(path), { headers: authed });
+      const res = await fetch(url(path), { headers: authed() });
       expect(res.status, path).toBe(200);
       // i18n 不在：<html lang> 是原文的语言，语言块里的链为空；块是数据（application/json），不是内联脚本
       expect(await res.text(), path).toBe(
@@ -78,10 +78,10 @@ describe('WebUI 的文档级安全', () => {
   });
 
   it('/assets/ 下的文件照常提供；缺失的回 404，不回 index.html', async () => {
-    const hit = await fetch(url('/assets/app.js'), { headers: authed });
+    const hit = await fetch(url('/assets/app.js'), { headers: authed() });
     expect(hit.status).toBe(200);
     expect(await hit.text()).toBe('console.log(1)');
-    const miss = await fetch(url('/assets/gone-1234.js'), { headers: authed });
+    const miss = await fetch(url('/assets/gone-1234.js'), { headers: authed() });
     expect(miss.status).toBe(404);
     expect(await miss.text()).not.toContain('<!doctype html>');
   });
@@ -96,10 +96,10 @@ describe('WebUI 的文档级安全', () => {
     expect(loginScript.status).toBe(200);
     expect(loginScript.headers.get('content-type')).toContain('javascript');
 
-    const clients = await fetch(url('/__clients'), { headers: authed });
+    const clients = await fetch(url('/__clients'), { headers: authed() });
     expect(clients.headers.get('content-security-policy')).toBe(CSP);
     expect(await clients.text()).not.toMatch(/<script>/);
-    const clientsScript = await fetch(url('/__clients.js'), { headers: authed });
+    const clientsScript = await fetch(url('/__clients.js'), { headers: authed() });
     expect(clientsScript.status).toBe(200);
     expect(clientsScript.headers.get('content-type')).toContain('javascript');
     expect(await clientsScript.text()).toContain('/api/services');
@@ -109,7 +109,7 @@ describe('WebUI 的文档级安全', () => {
     const prefer = (origin?: string) =>
       fetch(url('/api/services/webui-client/prefer'), {
         method: 'DELETE',
-        headers: { ...authed, ...(origin && { origin }) },
+        headers: { ...authed(), ...(origin && { origin }) },
       });
     expect((await prefer('http://127.0.0.1:1')).status).toBe(403);
     expect((await prefer(`http://127.0.0.1:${port}`)).status).not.toBe(403);

@@ -34,7 +34,7 @@ import { provideEvents, registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage, provideMemoryStorage } from '../fixtures/memory-files.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { freePort, upgrade, waitListening } from '../helpers/net.js';
+import { freePort, upgrade, waitListening, webuiCookie } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
 // WebUI 的 /session：已认证的 WebSocket 接到会话协议（sessionProtocol.connect）。
@@ -46,7 +46,6 @@ import { freePort, upgrade, waitListening } from '../helpers/net.js';
 type NodeWebSocketCtor = new (url: string, init: { headers: Record<string, string> }) => WebSocket;
 
 const TOKEN = 'session-transport-test-token-0000';
-const COOKIE = `aalis_webui_token=${TOKEN}`;
 const WEBUI_CONFIG = { host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN };
 
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
@@ -128,7 +127,7 @@ type Frame = Record<string, unknown> & { id?: unknown; method?: string; params?:
 /** 一条 /session 连接：收到的帧原文留存，closed 在连接关闭时给出关闭码与原因 */
 async function open(port: number) {
   const ws = new (WebSocket as unknown as NodeWebSocketCtor)(`ws://127.0.0.1:${port}/session`, {
-    headers: { cookie: COOKIE },
+    headers: { cookie: webuiCookie(port, TOKEN) },
   });
   sockets.push(ws);
   const texts: string[] = [];
@@ -292,13 +291,13 @@ describe('/session 的传输', () => {
     const status = async (path: string, cookie?: string) =>
       (await upgrade(port, path, cookie ? { cookie } : {}, rawSockets)).status;
     expect(await status('/session')).toBe(401);
-    expect(await status('/session', 'aalis_webui_token=wrong')).toBe(401);
+    expect(await status('/session', webuiCookie(port, 'wrong'))).toBe(401);
     expect(await status('/nope')).toBe(401);
-    expect(await status('/nope', COOKIE)).toBe(404);
-    expect(await status('/session/x', COOKIE)).toBe(404);
-    expect(await status('/session?v=1', COOKIE)).toBe(101);
-    expect(await status('/admin', COOKIE)).toBe(101);
-    expect(await status('/ws', COOKIE), '旧协议的端点已删').toBe(404);
+    expect(await status('/nope', webuiCookie(port, TOKEN))).toBe(404);
+    expect(await status('/session/x', webuiCookie(port, TOKEN))).toBe(404);
+    expect(await status('/session?v=1', webuiCookie(port, TOKEN))).toBe(101);
+    expect(await status('/admin', webuiCookie(port, TOKEN))).toBe(101);
+    expect(await status('/ws', webuiCookie(port, TOKEN)), '旧协议的端点已删').toBe(404);
   });
 
   it('webui 平台的连接是打开着的 /session 连接，/admin 不算；WebUI 的会话不经平台适配器发消息', async () => {
@@ -311,7 +310,7 @@ describe('/session 的传输', () => {
       return found;
     };
     expect(adapter().getConnections()).toEqual([]);
-    expect((await upgrade(port, '/admin', { cookie: COOKIE }, rawSockets)).status).toBe(101);
+    expect((await upgrade(port, '/admin', { cookie: webuiCookie(port, TOKEN) }, rawSockets)).status).toBe(101);
     const a = await open(port);
     const b = await open(port);
     expect(adapter().getConnections()).toEqual([
@@ -373,7 +372,7 @@ describe('/session 的传输', () => {
     const onUncaught = (err: unknown) => void uncaught.push(err);
     process.on('uncaughtException', onUncaught);
     try {
-      const { status, socket } = await upgrade(port, '/session', { cookie: COOKIE }, rawSockets);
+      const { status, socket } = await upgrade(port, '/session', { cookie: webuiCookie(port, TOKEN) }, rawSockets);
       expect(status).toBe(101);
       await vi.waitFor(() => expect(links).toHaveLength(1));
       const received: Buffer[] = [];

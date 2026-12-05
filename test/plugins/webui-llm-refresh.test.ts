@@ -6,7 +6,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { freePort, waitListening } from '../helpers/net.js';
+import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 
 // 模型选择框的可选项与旁边的「刷新」都按 provider（插件实例 id）认模型。每个模型条目以 `<实例 id>/<模型 id>` 登记：
 // 可选项给的 contextId 要是实例 id，界面拼出的 { provider, model } 才解析得到；刷新按实例 id 找名下带 refresh 的条目，
@@ -75,7 +75,7 @@ function provider(name: string, models: string[], refreshable: boolean, thinking
 async function refresh(port: number, providerId: string): Promise<{ status: number; body: unknown }> {
   const res = await fetch(`http://127.0.0.1:${port}/api/llm-providers/${encodeURIComponent(providerId)}/refresh`, {
     method: 'POST',
-    headers: { Cookie: `aalis_webui_token=${TOKEN}` },
+    headers: { Cookie: webuiCookie(port, TOKEN) },
   });
   return { status: res.status, body: await res.json() };
 }
@@ -83,7 +83,7 @@ async function refresh(port: number, providerId: string): Promise<{ status: numb
 async function thinkingOptions(port: number, dependency?: string): Promise<{ status: number; body: unknown }> {
   const query = dependency === undefined ? '' : `?dependency=${encodeURIComponent(dependency)}`;
   const res = await fetch(`http://127.0.0.1:${port}/api/models/llm-thinking${query}`, {
-    headers: { Cookie: `aalis_webui_token=${TOKEN}` },
+    headers: { Cookie: webuiCookie(port, TOKEN) },
   });
   return { status: res.status, body: await res.json() };
 }
@@ -106,7 +106,7 @@ async function boot(): Promise<{ app: App; port: number }> {
 it('模型的可选项按 provider 给出：contextId 是提供者的实例 id，拼成的引用解析得到这个模型', async () => {
   const { app, port } = await boot();
   const res = await fetch(`http://127.0.0.1:${port}/api/models/llm`, {
-    headers: { Cookie: `aalis_webui_token=${TOKEN}` },
+    headers: { Cookie: webuiCookie(port, TOKEN) },
   });
   const { providers } = (await res.json()) as { providers: Array<{ contextId: string; model: string }> };
   expect(providers.map(({ contextId, model }) => [contextId, model])).toEqual([

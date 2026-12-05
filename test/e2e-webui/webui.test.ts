@@ -46,7 +46,7 @@ import {
   webuiStack,
 } from '../fixtures/webui-e2e.js';
 import { deferred } from '../helpers/deferred.js';
-import { waitListening } from '../helpers/net.js';
+import { waitListening, webuiCookie } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 /** 新建工作区的对话框从用户主目录列起：要它列一个准备好的目录的用例把主目录指过去，其余照旧 */
@@ -616,6 +616,8 @@ async function startStack(
   cleanups.push(proxy.close);
   return {
     origin: `http://127.0.0.1:${proxy.port}`,
+    /** 登录 cookie：名字随实例监听的端口，不随中转的端口 */
+    cookie: webuiCookie(port, TOKEN),
     cut: proxy.cut,
     heard: proxy.heard,
     hold: proxy.hold,
@@ -1287,10 +1289,10 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await page.waitForFunction(() => document.title === 'Aalis');
     expect(await page.$$(aria('需要处理', 'region'))).toHaveLength(0);
     const attention = await fetch(`${stack.origin}/api/attention`, {
-      headers: { Cookie: `aalis_webui_token=${TOKEN}` },
+      headers: { Cookie: stack.cookie },
     });
     expect(await attention.json()).toEqual({ items: [] });
-    const pages = await fetch(`${stack.origin}/api/pages`, { headers: { Cookie: `aalis_webui_token=${TOKEN}` } });
+    const pages = await fetch(`${stack.origin}/api/pages`, { headers: { Cookie: stack.cookie } });
     const { pages: list } = (await pages.json()) as { pages: Array<{ title: string }> };
     expect(list.map(entry => entry.title)).not.toContain('用量统计');
     if (phone) {
@@ -1410,7 +1412,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
       `${stack.origin}/api/plugins/${encodeURIComponent('@aalis/plugin-webui-server')}/disable`,
       {
         method: 'POST',
-        headers: { Cookie: `aalis_webui_token=${TOKEN}` },
+        headers: { Cookie: stack.cookie },
       },
     );
     expect(refused.status).toBe(409);

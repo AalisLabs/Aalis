@@ -7,7 +7,7 @@ import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { freePort, upgrade, waitListening } from '../helpers/net.js';
+import { freePort, upgrade, waitListening, webuiCookie } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
 // WebSocket 连接建立时认不出身份就关掉连接、记 warn，不补成 webui:console（owner）。握手的认证与这里的身份同步相继判同一个
@@ -30,7 +30,6 @@ vi.mock('../../packages/plugin-webui-server/src/auth.js', async importOriginal =
 type NodeWebSocketCtor = new (url: string, init: { headers: Record<string, string> }) => WebSocket;
 
 const TOKEN = 'ws-identity-test-token-000000000000';
-const COOKIE = `aalis_webui_token=${TOKEN}`;
 const WEBUI_CONFIG = { host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN };
 
 const apps: App[] = [];
@@ -73,7 +72,7 @@ describe('WebSocket 连接认不出身份', () => {
   it('带着有效 token 连上：连接被关掉、记一条 warn，没有以 webui:console 接到会话服务', async () => {
     const { port, peers, warns } = await start();
     const ws = new (WebSocket as unknown as NodeWebSocketCtor)(`ws://127.0.0.1:${port}/session`, {
-      headers: { cookie: COOKIE },
+      headers: { cookie: webuiCookie(port, TOKEN) },
     });
     const closed = new Promise<{ code: number; reason: string }>(resolve => {
       ws.onclose = event => resolve({ code: event.code, reason: event.reason });
@@ -92,7 +91,7 @@ describe('WebSocket 连接认不出身份', () => {
 
   it('关掉之前对端发来不合规的帧（不带掩码）：这条连接照常断开，进程不被没人接的 error 终止', async () => {
     const { port } = await start();
-    const { status, socket } = await upgrade(port, '/session', { cookie: COOKIE }, sockets);
+    const { status, socket } = await upgrade(port, '/session', { cookie: webuiCookie(port, TOKEN) }, sockets);
     expect(status).toBe(101);
     if (!socket) throw new Error('没有升级后的套接字');
     const closed = new Promise<'closed'>(resolve => socket.once('close', () => resolve('closed')));
