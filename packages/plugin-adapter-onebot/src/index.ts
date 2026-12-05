@@ -1158,7 +1158,7 @@ function runAdapter(caps: Caps): void {
   }
 
   /**
-   * 发一个实现端不一定有的动作（分块上传），同 sendAction；实现端回「不支持」时记进这条连接的 unsupported，调用方据它
+   * 发一个实现端不一定有的动作（分块上传、正在输入），同 sendAction；实现端回「不支持」时记进这条连接的 unsupported，调用方据它
    * 不再发
    */
   async function sendOptional(
@@ -2565,6 +2565,22 @@ function runAdapter(caps: Caps): void {
 
       return blocks.length > 0 ? blocks : null;
     },
+  });
+
+  // ----- 私聊里生成回复期间显示「正在输入」 -----
+
+  // 一轮开出时（agent:turn:before）这一轮的会话是本实例账号的私聊，就对那位好友显示一次「正在输入」（set_input_status，event_type
+  // 1 是正在输入）。只发不等，失败只记 debug，不影响这一轮；实现端回「不支持」的，这条连接之后不再发。群聊不显示
+  caps.hooks.use.middleware('agent:turn:before', async (data, next) => {
+    const address = addressOf(data.sessionId);
+    const state = findStateBySelfId(address?.selfId);
+    if (address?.type === 'private' && state && !state.unsupported.has('set_input_status')) {
+      const params = { user_id: Number(address.targetId) || address.targetId, event_type: 1 };
+      void sendOptional(state, 'set_input_status', params).catch(err =>
+        logger.use.debug(`OneBot 正在输入没显示出来: ${err}`),
+      );
+    }
+    await next();
   });
 
   // ----- 监听消息回复事件 -----

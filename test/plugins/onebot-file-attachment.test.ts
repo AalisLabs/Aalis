@@ -47,7 +47,7 @@ import { toolContext } from '../fixtures/tool-call.js';
 // file 附件经 upload_group_file / upload_private_file 发出，内容是 base64:// 或分块上传交回的路径。超过内联上限的存储文件
 // 先经 upload_file_stream 按区间逐块读、分块交给实现端，消息段与上传用它交回的路径；实现端不认这个动作时（这条连接记住、
 // 不再试）能内联的媒体退回 file://<宿主路径>，文件与改走上传的媒体拒发；中途出错的这一个附件发不出。超过内联上限的网址附件
-// （不论类型）一律拒发，原网址不交给实现端去下载。
+// （不论类型）一律拒发，原网址不交给实现端去下载。私聊里开一轮时对那位好友显示一次「正在输入」，群聊不显示。
 // image、audio、video 按文件头分流：NapCat 能内联的格式走消息段；send_attachment 白名单里其余的媒体
 // （BMP、AVIF、HEIC 图片，MKV、AVI 视频）改经文件上传，不静默丢弃；不是媒体的（如配置文本）拒发，
 // 免得任意可读文件冒充媒体发出。没发出去的附件，agent 发出的消息在会话记忆里留投递失败记录。
@@ -220,9 +220,10 @@ type ToolHandler = (args: Record<string, unknown>, ctx: ToolCallContext) => Prom
  * replyToSend 是实现端怎么回发送与上传：failText 只让发消息失败、上传照常成功。failSendAt 让第 N 次 send_* 回失败，failActions
  * 让这些动作回给定的返回码与原话。stream 不给时实现端不认 upload_file_stream（1404）；给了时它记下各流收下的块，收尾时缺块回
  * 1400、收齐回存下的路径 /zz-impl/<流 id>（pathless 时回执里没有路径），loseChunk 那一块回收到、却没存下，unsupportedFrom 那
- * 一块起回 1404（中途换成了不认这个动作的实现端）。config 并进适配器的配置。media 是 media 服务的替身，只给出站会调到的那个
- * 方法。callAction 经平台路由调 GROUP 所在实例的动作，drop 断开实现端的连接（适配器 5 秒后重连），connections 是被连上的次数，
- * stop 停用适配器
+ * 一块起回 1404（中途换成了不认这个动作的实现端）。hold 里的动作先不回（同 replyToSend 的 hold，经 heldReplies 补回）。config
+ * 并进适配器的配置。media 是 media 服务的替身，只给出站会调到的那个方法。callAction 经平台路由调 GROUP 所在实例的动作，drop
+ * 断开实现端的连接（适配器 5 秒后重连），connections 是被连上的次数，stop 停用适配器；turn 在会话里开一轮（跑
+ * agent:turn:before，这一轮本身做 body，缺省什么也不做），交回钩子链是否走到了底
  */
 async function boot(
   opts: {
@@ -233,6 +234,7 @@ async function boot(
     replyToSend?: 'ok' | 'fail' | 'failText' | 'hold';
     failSendAt?: number;
     failActions?: Record<string, { retcode: number; message: string }>;
+    hold?: string[];
     stream?: { loseChunk?: number; pathless?: boolean; unsupportedFrom?: number };
     config?: Record<string, unknown>;
     media?: { rememberDescriptionAlias(source: string, landedRef: string): void };
@@ -305,7 +307,10 @@ async function boot(
           streams.set(id, stream);
           if (p.chunk_index !== opts.stream?.loseChunk) stream.got.add(p.chunk_index);
           reply('ok', undefined, { type: 'stream', status: 'chunk_received', received_chunks: stream.got.size });
-        } else if (/^(send_|upload_)/.test(req.action) && opts.replyToSend === 'hold')
+        } else if (
+          (/^(send_|upload_)/.test(req.action) && opts.replyToSend === 'hold') ||
+          opts.hold?.includes(req.action)
+        )
           heldReplies.push(() => reply('ok'));
         else reply(fails ? 'failed' : 'ok');
       }
@@ -443,6 +448,16 @@ async function boot(
   const drop = () => {
     for (const c of server.clients) c.terminate();
   };
+  const turn = (sessionId: string, body = async () => {}) =>
+    app.bind({ hooks }).hooks.use.run(
+      'agent:turn:before',
+      {
+        turnId: `turn-${sessionId}`,
+        sessionId,
+        inputs: [{ message: { content: '<占位>', sessionId, platform: 'onebot' } }],
+      },
+      body,
+    );
   return {
     actions,
     files,
@@ -454,6 +469,7 @@ async function boot(
     drop,
     connections: () => connections,
     stop: () => app.plugins.disable(onebotPlugin.name),
+    turn,
     inbound,
     archive: () => app.bind({ messageArchive }).messageArchive.use,
     dispatch,
@@ -2001,5 +2017,48 @@ describe('onebot 出站：超过内联上限的存储文件分块上传', () => 
     expect(t.warns.some(w => w.includes('视频附件未发出'))).toBe(true);
     await until(() => t.failureNotes().length > 0);
     expect(t.delivered.map(m => m.content)).toEqual(['<占位文字>']);
+  });
+});
+
+describe('onebot 私聊里生成回复期间显示「正在输入」', () => {
+  /** 适配器发出的 set_input_status 的参数 */
+  const typing = (t: Awaited<ReturnType<typeof boot>>) =>
+    t.actions.filter(a => a.action === 'set_input_status').map(a => a.params);
+  /** 这之前发出的动作的回执都已收到：实现端按收到的先后回，等一条文字的回执 */
+  const settle = async (t: Awaited<ReturnType<typeof boot>>) => {
+    const msg: OutgoingMessage = { sessionId: GROUP, content: '哨兵' };
+    await t.send(msg);
+    await msg.delivery;
+  };
+
+  it('私聊开一轮时、这一轮往下走之前对那位好友调一次 set_input_status（event_type 1），这一轮照常走完；群聊不调', async () => {
+    const t = await boot();
+    // 这一轮等实现端收到正在输入：一轮做完才发的话，这一轮走不完
+    expect(await t.turn(PRIVATE, () => until(() => typing(t).length === 1))).toBe(true);
+    expect(await t.turn(GROUP)).toBe(true);
+    await settle(t);
+    expect(typing(t)).toEqual([{ user_id: 30001, event_type: 1 }]);
+  });
+
+  it('实现端迟迟不回：这一轮照常往下走，不等它', async () => {
+    const t = await boot({ hold: ['set_input_status'] });
+    const ran = await Promise.race([
+      t.turn(PRIVATE).then(() => 'ran'),
+      new Promise(resolve => setTimeout(() => resolve('waited'), 2000)),
+    ]);
+    expect(ran).toBe('ran');
+    await until(() => t.heldReplies.length === 1);
+  });
+
+  it('实现端回不支持（1404）：只记 debug、这一轮照常，同一条连接之后不再调', async () => {
+    const t = await boot({
+      failActions: { set_input_status: { retcode: 1404, message: '不支持的API set_input_status' } },
+    });
+    expect(await t.turn(PRIVATE)).toBe(true);
+    await settle(t);
+    expect(await t.turn(PRIVATE)).toBe(true);
+    await settle(t);
+    expect(typing(t)).toHaveLength(1);
+    expect(t.warns.filter(w => w.includes('set_input_status'))).toEqual([]);
   });
 });
