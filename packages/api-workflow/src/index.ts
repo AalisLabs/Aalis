@@ -157,7 +157,7 @@ export interface WorkflowService {
   defineWorkflow(def: WorkflowDef, opts?: { persist?: boolean }): Promise<void>;
   /** 删除工作流（若 persist 文件存在则删除；有文件的定义删不掉文件时抛错） */
   removeWorkflow(id: string): Promise<boolean>;
-  /** 手动触发一次运行；vars 与定义中的 vars 浅合并 */
+  /** 手动触发一次运行；vars 与定义中的 vars 浅合并。定义的 once 触发器还没触发过的，这次算它触发过，到点不再触发 */
   runWorkflow(
     id: string,
     vars?: Record<string, unknown>,

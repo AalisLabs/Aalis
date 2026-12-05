@@ -1089,6 +1089,11 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-tool-math：`math_financial` 的 `loan_payment`（等额本息）期数取整后小于 1 时回错误「期数（月）取整后必须至少为 1」。原先期数为 0 时月供是本金除以 0，交回 `monthlyPayment: null` 当成功，期数为负时交回负的月供。
 - @aalis/plugin-tool-math：`npv` 算出来不是有限数（累加溢出、`rate` 为 -1 时折现因子为 0、`rate` 不是数）时回错误，原先交回 `npv: null` 当成功。`irr` 的牛顿迭代在导数溢出成无穷时步长成了 0，原先当作收敛、把当时的利率当结果交回（`[-1e308, 1e308, 1e308]` 交回 10%，正确约 61.8%），现在回「无法收敛计算 IRR」。
 
+### 一次性任务手动执行算执行过
+
+- @aalis/plugin-scheduler：没执行过的一次性任务手动执行（计划任务页「立即执行」、服务的 `triggerJob`）与到点同一条路走：撤掉到点的定时器，先记下再执行，执行完配置里的停用、动态的从任务表与持久化文件里删掉，到点不再执行。原先手动执行只是多执行一次，不记下，到点照样再执行一次。
+- @aalis/plugin-workflow、@aalis/api-workflow：`runWorkflow`（工作流页「立即运行」、`workflow_run` 都经它）手动运行时，定义的 `once` 触发器还排着（启用、没触发过）的算它触发过：记下 `firedAt`、撤掉定时器，到点不再触发。原先手动运行不碰 `once`，到点照样再运行一次。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

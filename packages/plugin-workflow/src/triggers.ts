@@ -220,6 +220,15 @@ export class TriggerManager {
     }
   }
 
+  /** 手动执行了一次：这个工作流的 once 还排着（启用、没触发过）就算触发过，先记下再撤定时器，到点不再触发；没排着的不动 */
+  ranManually(workflowId: string): void {
+    const timer = this.onceTimers.get(workflowId);
+    if (timer === undefined) return;
+    this.once.markOnceFired(workflowId);
+    clearTimeout(timer);
+    this.onceTimers.delete(workflowId);
+  }
+
   unregister(workflowId: string): void {
     const cd = this.cronDisposers.get(workflowId);
     if (cd) {

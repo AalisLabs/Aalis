@@ -844,7 +844,7 @@ async function run(caps: Caps): Promise<void> {
               arm(Math.min(remain, MAX_TIMEOUT_MS));
               return;
             }
-            fireOneShot(rt);
+            void fireOneShot(rt);
           }, wait) as unknown as ReturnType<typeof setInterval>;
         };
         arm(Math.max(0, Math.min(targetMs - Date.now(), MAX_TIMEOUT_MS)));
@@ -866,17 +866,19 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 一次性任务到点（过期分支与未到点分支同一判据，暂停态不执行）：先记下、排进写盘，再执行——配置里的记下「任务名 + runAt」，
-   * 动态的从持久化任务里删掉。执行要等投递、可能很久，途中重载本插件或停机，拆卸等这次写盘落定，之后激活不再执行。
-   * 目标会话删过的不执行也不记下，与停机时错过的一样，之后激活时补一次（那时目标照样删过，照样不执行）
+   * 一次性任务到点或手动执行（过期分支、未到点分支与手动执行同一判据，暂停态、正在执行的不执行）：撤掉到点的定时器（手动执行时
+   * 它还排着），先记下、排进写盘，再执行——配置里的记下「任务名 + runAt」，动态的从持久化任务里删掉。执行要等投递、可能很久，
+   * 途中重载本插件或停机，拆卸等这次写盘落定，之后激活不再执行。目标会话删过的不执行也不记下，与停机时错过的一样，之后激活时
+   * 补一次（那时目标照样删过，照样不执行）
    */
-  function fireOneShot(rt: JobRuntime): void {
-    if (rt.paused || skipRetiredTarget(rt)) return;
+  function fireOneShot(rt: JobRuntime): Promise<void> {
+    if (rt.paused || rt.running || skipRetiredTarget(rt)) return Promise.resolve();
+    if (rt.timer) clearTimeout(rt.timer as unknown as ReturnType<typeof setTimeout>);
     const { name, runAt } = rt.config;
     if (!configJobNames.has(name)) dynamicJobs.delete(name);
     else if (runAt) onceFired.set(name, runAt);
     saveDynamicJobs();
-    executeJob(rt).finally(() => disableOneShot(rt));
+    return executeJob(rt).finally(() => disableOneShot(rt));
   }
 
   /**
@@ -1042,7 +1044,8 @@ async function run(caps: Caps): Promise<void> {
     async triggerJob(jobName) {
       const rt = runtimes.get(jobName);
       if (!rt) return false;
-      await executeJob(rt);
+      // 没执行过的一次性任务手动执行算执行过，与到点同一条路走，到点不再执行
+      await (rt.config.runAt && rt.config.enabled ? fireOneShot(rt) : executeJob(rt));
       return true;
     },
     addJob(job) {

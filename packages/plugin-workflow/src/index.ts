@@ -638,6 +638,8 @@ async function run(caps: Caps): Promise<void> {
       return true;
     },
     async runWorkflow(id, vars, source, caller) {
+      // 没到点的 once 手动执行算触发过，到点不再触发
+      triggers.ranManually(id);
       return await runById(id, vars ?? {}, source ?? 'manual', caller);
     },
     cancelRun(runId) {

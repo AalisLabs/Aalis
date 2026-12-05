@@ -140,6 +140,21 @@ describe('workflow once 触发器只触发一次（真 fs 持久化）', () => {
     expect(calls, '重建后 once 不得重放').toBe(1);
   });
 
+  it('runWorkflow 手动执行没到点的 once：算触发过，记录落进 runsFile', async () => {
+    const id = 'zz-once-manual';
+    const { app, svc } = await boot();
+    const runAt = new Date(Date.now() + 60_000).toISOString();
+    await svc.defineWorkflow(
+      { id, trigger: { type: 'once', runAt }, nodes: [{ id: 'a', type: 'tool', tool: 'zz_count' }] },
+      { persist: true },
+    );
+
+    await svc.runWorkflow(id, {}, 'manual:zz');
+    expect(calls).toBe(1);
+    await app.stop(); // 拆卸等排队的落盘写完
+    expect(readLedger()[id]).toBeTypeOf('number');
+  });
+
   it('手删定义文件后同 id 重建，可再触发一次', async () => {
     const id = 'zz-once-rebuild';
     const first = await boot();
@@ -266,6 +281,24 @@ describe('once 触发器的定时（假时钟）', () => {
     vi.advanceTimersByTime(5 * DAY);
     expect(fired).toEqual(['zz-once-far']);
     tm.dispose();
+  });
+
+  it('没到点时手动执行：当场记录、撤掉定时器，到点不再触发；没排着 once 的手动执行不记录', () => {
+    const fired: string[] = [];
+    const ledger = new Map<string, number>();
+    const tm = onceManager(fired, ledger);
+    tm.register({
+      id: 'zz-once-manual',
+      trigger: { type: 'once', runAt: new Date(Date.now() + DAY).toISOString() },
+      nodes: [{ id: 'a', type: 'tool', tool: 'zz_count' }],
+    } as WorkflowDef);
+
+    tm.ranManually('zz-once-manual');
+    tm.ranManually('zz-not-registered');
+    expect([...ledger.keys()]).toEqual(['zz-once-manual']);
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(2 * DAY);
+    expect(fired).toEqual([]);
   });
 
   it('runAt 已过：注册即排补触发；紧接着 unregister 或 dispose 的，补触发不再执行、不记录', () => {
