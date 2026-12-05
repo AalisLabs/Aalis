@@ -3694,6 +3694,24 @@ describe('控件与文字的比例', () => {
     expect([...problems, ...other.problems]).toEqual([]);
   }, 90_000);
 
+  it('触屏：外观页里看得见的可点元素点按范围都不小于 44×44、不被别的元素压住，「会话面板标签」一节行尾的「下移」与「显示」开关互不压住；平板与手机宽度都是，手机宽度不横向滚动', async () => {
+    const stack = await startStack();
+    const faults: Record<string, string[]> = {};
+    const problems: string[] = [];
+    for (const [where, viewport] of [
+      ['平板', tablet],
+      ['手机', VIEWPORTS.phone],
+    ] as const) {
+      const opened = await openPage(stack, viewport, '/settings/appearance');
+      await opened.page.waitForSelector('main .settings-list[aria-label="会话面板标签"] .toggle');
+      faults[where] = (await touchTargets(opened.page, '.button:not([data-variant="text"])')).faults;
+      if (where === '手机') expect(await sideways(opened.page)).toEqual([]);
+      problems.push(...opened.problems);
+    }
+    expect(faults).toEqual({ 平板: [], 手机: [] });
+    expect(problems).toEqual([]);
+  }, 60_000);
+
   it('触屏手机宽度：装了触及时快捷切换依次是模型、深度思考与档位，另起一行排在附件与发送键那一行之上（放得进一行时也是），放不下时各自写全或至少分到这一行的三分之一、占满这一行、不伸出去，间距与桌面上相同；页面不横向溢出，点按范围都不小于 44×44；没有会话设置时不留空行。桌面宽度下三项与附件、发送键在同一行，模型名长时封顶 12rem', async () => {
     const stack = await startStack({}, [reachPlugin]);
     const session = await stack.app
