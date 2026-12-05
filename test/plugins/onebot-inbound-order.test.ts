@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
+import { type MediaService, media } from '../../packages/api-media/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { getPlatformAdapters, platform } from '../../packages/api-platform/src/index.js';
@@ -76,6 +77,7 @@ async function boot({
   saving,
   summarize,
   options,
+  mediaService,
 }: {
   before?: (message: IncomingMessage) => Promise<void>;
   silent?: readonly string[];
@@ -87,6 +89,8 @@ async function boot({
   summarize?: (request: SummaryRequest) => Promise<string>;
   /** 给了：并进应用的选项 */
   options?: AppOptions;
+  /** 给了：登记成媒体服务（合并转发里的媒体由它识别） */
+  mediaService?: Partial<MediaService>;
 } = {}) {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   await new Promise<void>(r => server.once('listening', r));
@@ -157,6 +161,7 @@ async function boot({
       return Buffer.from('LOCAL-PLACEHOLDER');
     },
   } as never);
+  if (mediaService) host.provide.use(media, mediaService as MediaService);
   let asks = 0;
   let saves = 0;
   // 适配器必需记忆；给了 saving 时，写转发原文等它放行
@@ -552,6 +557,36 @@ describe('onebot 入站：同一个会话按收到的先后交出', () => {
     t.release();
     await until(() => t.inbound.length === 2);
     expect(t.inbound.map(m => String(m.messageId))).toEqual(['1', '2']);
+  });
+
+  it('先收到的合并转发里的图识别卡住（不理会中止信号）：到了媒体服务的识别上限不再等，后收到的话随之交出；交给识别的信号到时断开，那张图只写引用', async () => {
+    const signals: Array<AbortSignal | undefined> = [];
+    let unstick: (value: string) => void = () => {};
+    const stuck = new Promise<string>(r => {
+      unstick = r;
+    });
+    const t = await boot({
+      // 摘要回空：转发的信封写原文
+      summarize: async () => '',
+      mediaService: {
+        recognitionTimeoutMs: 300,
+        rememberDescriptionAlias() {},
+        describeImage: (_src, opts) => {
+          signals.push(opts?.signal);
+          return stuck;
+        },
+      },
+    });
+    cleanups.push(async () => unstick('<停机时才回>'));
+    t.release();
+    const node = { type: 'node', data: { nickname: '乙', user_id: '30002', content: [image] } };
+    t.say(30001, [{ type: 'forward', data: { id: 'F1', content: [node] } }], GROUP);
+    await until(() => signals.length === 1);
+    t.say(30001, [text('后说的话')], GROUP);
+    await until(() => t.inbound.length === 2, 3000);
+    expect(t.inbound.map(m => String(m.messageId))).toEqual(['1', '2']);
+    expect(signals[0]?.aborted, '交给识别的信号到时断开').toBe(true);
+    expect(t.inbound[0].forwards?.[0]?.content).toMatch(/1\. 乙\(30002\): \[图片 \| ref:attachments:\//);
   });
 
   it('停用适配器时排着的入站在停用落定之前交完，关闭期间又收到的也一样', async () => {

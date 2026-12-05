@@ -81,6 +81,7 @@ describe('合并转发媒体落盘按 URI 路由（真实 storage-local 多根�
   it('转发内图片落盘到 attachments 根，识别拿到落盘 ref 而非原始 src', async () => {
     const described: string[] = [];
     const media: Partial<MediaService> = {
+      recognitionTimeoutMs: 60_000,
       describeImage: async (src: string) => {
         described.push(src);
         return '述';

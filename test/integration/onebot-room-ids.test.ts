@@ -517,6 +517,7 @@ describe('合并转发里存下的图算这条消息的附件', () => {
     let recognition = Promise.resolve();
     let release = () => {};
     w.host.provide.use(media, {
+      recognitionTimeoutMs: 60_000,
       describeImage: async () => {
         await recognition;
         return '<图述>';

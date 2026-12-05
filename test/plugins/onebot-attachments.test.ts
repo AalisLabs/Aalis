@@ -114,7 +114,8 @@ async function boot({ hold, recognize = false }: { hold?: string; recognize?: bo
       throw new Error('<不转码>');
     },
   } as never);
-  if (recognize) host.provide.use(media, { describeImage: async () => '<一张图>' } as never);
+  if (recognize)
+    host.provide.use(media, { recognitionTimeoutMs: 60_000, describeImage: async () => '<一张图>' } as never);
   const inbound: IncomingMessage[] = [];
   host.events.use.on('inbound:message', (msg: IncomingMessage) => void inbound.push(msg));
   await registerNetwork(app);

@@ -132,6 +132,13 @@ export interface TranscribeResult {
  * 别的模型。描述缓存按模型分键
  */
 export interface MediaService {
+  /**
+   * 一条消息的识别上限（毫秒）：`processMessage` 那一次从开始处理算，图、语音、视频一共至多这么久。收到消息时替它识别别处媒体的
+   * 调用方（如平台适配器展开合并转发时识别里面的图、语音、视频）照同一个上限：到时还在识别的不再等（不理会中止信号的也不等）、
+   * 交给它的中止信号随之断开，还没轮到的不再开始，都按识别失败处理
+   */
+  readonly recognitionTimeoutMs: number;
+
   /** 列出当前可用 processor */
   listProcessors(cap?: MediaCapability): MediaProcessor[];
 

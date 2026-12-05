@@ -112,6 +112,7 @@ async function boot(replies: Record<string, unknown> = {}) {
     },
   } as never);
   host.provide.use(media, {
+    recognitionTimeoutMs: 60_000,
     lookupDescription: () => null,
     rememberDescriptionAlias() {},
     describeImage: async () => '',

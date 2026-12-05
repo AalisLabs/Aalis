@@ -325,6 +325,10 @@ export class MediaServiceImpl implements MediaService {
     this.logger = caps.logger.use;
   }
 
+  get recognitionTimeoutMs(): number {
+    return this.cfg.recognitionTimeoutMs;
+  }
+
   /** 识别上下文的能力切片（memory 可能缺席，失败一律降级为无上下文） */
   private get contextCaps(): ContextCaps {
     return { memory: this.caps.memory, logger: this.logger };

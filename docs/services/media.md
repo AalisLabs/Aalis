@@ -17,6 +17,9 @@
 
 ```ts
 export interface MediaService {
+  // ----- 一条消息的识别上限（毫秒）：processMessage 的那一次，与收到消息时替它识别别处媒体的调用方共用（见 §7）-----
+  readonly recognitionTimeoutMs: number;
+
   // ----- processor 池 -----
   listProcessors(cap?: MediaCapability): MediaProcessor[];
 
@@ -204,7 +207,7 @@ interface AttachmentScopeDeps {
 | `plugin-trigger-laya`（私有）判定前等附件识别 | 先看 `media.present`，再 `media.use.processMessage(msg)` | 模型判定前等识别落定，命中存档一到就开始的那一次（没一到就记的由它开始）；之后输入阶段的中间件与归档不再识别第二遍 |
 | `plugin-file-reader` | `media.use.describeImage(uri)` | 识别 DOCX 内嵌图；先取 `media.present ? media.use : undefined`，再判 `if (!mediaService?.describeImage) return ''` |
 | `plugin-image-sender` | `media.use.describeImage(url, { detailLevel: 'casual' })` | 给候选图打描述以挑图 |
-| `plugin-adapter-onebot` | `media.use.lookupDescription(url, sessionId)`、`describeImage(ref, { background: true, sessionId })`、`describeVideo(ref, { sessionId })`、`transcribe` | 引用消息里的图只复用缓存、不触发识别；合并转发里的媒体先存成这个会话的附件，再按后台识别，渲染时带引用 |
+| `plugin-adapter-onebot` | `media.use.lookupDescription(url, sessionId)`、`describeImage(ref, { background: true, sessionId })`、`describeVideo(ref, { sessionId })`、`transcribe`、`recognitionTimeoutMs` | 引用消息里的图只复用缓存、不触发识别；合并转发里的媒体先存成这个会话的附件，再按后台识别，渲染时带引用；转发里的媒体识别一次展开共用 `recognitionTimeoutMs`，到时没识别完的按识别失败处理 |
 | `plugin-message-archive` | `media.present` → `media.use` | 一到就记下一条入站之后开始识别它的附件（不等）；归档入站时对同一条消息（同一个对象或它的展开拷贝）调 `processMessage`（命中一到就开始的那一次，没开始的从这里开始），不等它，落定之后补上描述；她发出的网址图片与视频记进历史之后，在后台调 `describeImage`（带 `background` 与会话）/ `describeVideo`（带会话）补描述（见 [plugin-message-archive](../plugins/plugin-message-archive.md)）；`uses optional:['media']` |
 | `plugin-agent` | `media.present` → `media.use.turnImages(msg, acceptsImages)`、`processMessage(msg, options?)` | 探测 media 是否在场：在场时当轮图片原样透传（交不交、什么形态由 media 的 `agent:llm:before` 中间件按看图方式定），缺席时自行兜底；开轮这一批里 `turnImages` 说要等的，归档之前带 `options.turn`（这一轮的回合 id 与主模型能不能看图）等描述写回；插进这一轮的只取不用等的，不在插入点等；看不了的把 `note` 接在交给模型的正文后面、记一条 error。这一轮要等的识别由 media 报成这一轮里的一步 |
 
@@ -374,7 +377,7 @@ media 经 `storage` 写临时/缓存文件，但 storage 只是命名根加权�
 - **输出上限只防失控**：LLM processor 的识图（`vision.maxTokens`）与转写（`audio.maxTokens`，思考与正文共用）默认都是 2048，明显高于提示词要的长度，提示词里的字数要求是软的。模型在上限处停下（模型插件报的结束原因 `finishReason` 是 `length`）时，描述与转写末尾带「（已在长度上限处截断）」，不重试、不按字数再截，写进正文与描述缓存的都是带标记的这一句。标记目前按原文语言，与识图提示词一致。
 - **图片是「看图方式 + 两个识图模型 + 两个开关」**：看图方式与识图模型见 [§1 的「看图方式与识图模型」](#看图方式与识图模型)；主模型能不能看图按 agent 交来的 `acceptsImages`（`agent:llm:before` 与工具上下文的，agent 按这一轮的模型在模型服务登记的能力填），识图模型能不能看图按模型服务登记的能力，media 不按模型名猜。端点没报告看图能力的模型（如经中转站接入的）要看图，在模型服务的「单模型能力覆盖」（`modelCapabilities`）里给它写上 `vision`。`vision.recognizeOnArrival`（生成描述，默认开）决定生不生成描述——开着时图一到就识别落描述，描述进档案与向量库、可被召回，被吞掉的消息也留记忆；关掉则档案只留指针 `[图片 | ref:…]`，主模型需要时经 `analyze_image` 按需看，代价是图片内容不可被检索召回。`vision.background`（后台识图，默认开）关掉时只识别要她回的那一轮要描述的图，别的只留指针。当轮附件里的图等不等描述：交原图的不等，原图交给主模型，描述落定后由存档补进聊天记录；要识图模型描述的由 agent 在归档输入之前等描述写进正文再交给她。语音、视频由输入阶段的中间件等。`audio.mode='passthrough'` 仍是音频直通：不转写，保留原始 attachment 让主模型直接接收（需主模型 audio 能力）。
 - **识图模型用不了时图照样存下**：每张图只落盘写成不带描述的引用，不留空气泡、原图不丢；要描述的那一轮交给主模型的正文另接一行原因（见上）。识别失败或返回空串的，引用照留，后台写「获取或识别失败，内容未知」，前台写「获取或识别失败（<原因>），内容未知」。识图模型用不了时 plugin-media 向 doctor 报 `service/media.vision` 警告。
-- **一条消息的识别有上限**：`processMessage` 那一次从开始处理算，图、语音、视频一共至多 `recognitionTimeoutMs`（默认 60 秒），到时还在识别的停下、还没轮到的不再开始，都按识别失败写同一句描述，不在后台接着识别；等这条消息识别的（判定、归档、开轮）不会等得更久。`analyze_image` 不受它管。
+- **一条消息的识别有上限**：`processMessage` 那一次从开始处理算，图、语音、视频一共至多 `recognitionTimeoutMs`（默认 60 秒），到时还在识别的停下、还没轮到的不再开始，都按识别失败写同一句描述，不在后台接着识别；等这条消息识别的（判定、归档、开轮）不会等得更久。`analyze_image` 不受它管。服务以 `recognitionTimeoutMs` 交出这个上限：收到消息时替它识别别处媒体的调用方（如 QQ 适配器展开合并转发时识别里面的图、语音、视频，这条消息交出之前同一会话后到的都等它）照同一个上限：到时不再等、交给识别的中止信号随之断开，还没轮到的不再开始，都按识别失败处理。
 - **交描述时不向主模型交图**：识别是识图模型的职责，结果已作为文字拼进消息正文，交描述（或看不了）时出口把这一轮各条 user 消息的 `images` 清空。再把原图递一份给主模型等于同一张图识别两遍——实测一张 57KB 的图额外多花约 1,090 token、4.7 秒预填充。`analyze_image` 这时返回文字描述（看不了时返回原因）。
 - **交原图时动图一律抽帧**：出口（`agent:llm:before` 中间件）把动图抽帧为多张静图（帧数上限 `animatedImage.maxFrames`）再交给主模型——主流视觉 API 对原始 GIF 只读首帧或拒收，抽帧是让"动"被看见的唯一通用形态。是不是动图按来源的字节判：视频容器，或多帧的 GIF、APNG、动态 WebP；单帧 GIF 按静图。网址来源的先下载下来判；静图按读到的字节转成 data URL 交出，类型取判定结果，读不到字节的照原样规范化；抽不出帧的动图整张不交。交不出的在这条消息的正文后面另起一行写明几张、为什么，记一条 error。变换作用于这一轮各条带图的 user 消息（agent 只给这一轮的输入挂图，历史消息不带图）与工具交回的图，同一份 `images` 数组只处理一次（成败皆不重来），dryRun 估算轮跳过。`analyze_image` 交原图时把图随工具结果交出（`ToolExecutionResult.images`，同一出口规范化与抽帧），不经识图模型。
 - **交原图必须过形态规范化**：适配器给 `attachment.data` 的是落盘的存储地址（`attachments:/…`），而 provider 只认 data URI / http / `file://` / 绝对路径。存储地址原样交出会被当作 base64 送出去，触发 `illegal base64 data at input byte N`（整轮请求 400）。出口统一物化成 data URL，已是合法形态的逐字节原样；交不出合法形态的那一张不交，按上一条写明原因、记 error。规范化出的静图还要过一道关：按文件头只交 PNG、JPEG、WebP 与 GIF（data URL 写的类型不看），每张解码后至多 20 MiB，过不了的同样不交；抽帧产物不过这道关。工具结果里的图（主模型能看图时 agent 挂在 tool 消息上）也经这个出口变换一次，固定按交原图，不看看图方式。

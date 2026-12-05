@@ -165,6 +165,7 @@ async function boot(
   /** 查描述缓存时带的会话 */
   const lookedUpIn: Array<string | undefined> = [];
   host.provide.use(media, {
+    recognitionTimeoutMs: 60_000,
     lookupDescription: (url: string, sessionId?: string) => {
       lookedUpIn.push(sessionId);
       return DESCRIPTIONS.get(url) ?? null;

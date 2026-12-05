@@ -172,6 +172,18 @@ export function createConcurrencyLimited<TArg, TRet>(
 }
 
 /**
+ * 等 work 落定；signal（交进来时还没中止）先中止时不再等、以中止原因拒绝：被等的一方不理会中止信号时也不一直等它，它之后交回的
+ * 结果不用
+ */
+function settleBy<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    signal.addEventListener('abort', stop, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+  });
+}
+
+/**
  * 向实现端取一条合并转发的内容：按 OneBot v11 标准的参数名 id 调 get_forward_msg（NapCat 也收它），失败原样抛出。send 是发请求的
  * 函数，随不随停用落定由它定
  */
@@ -395,6 +407,9 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
    * 阶段二：模型识别（识别信号量 = imageRecognitionConcurrency，本机视觉产能有限，
    * 转发批量识别是后台工作，靠低并发给实时入站识别让行）。图与视频的画面按 media 的后台识别（这个会话的后台识图模型，
    * 关了生成描述、后台识图或看图方式不识别时不识别、只写引用）；识别失败的只写引用、记一条 warn。
+   * 识别共用 media 的一条消息的识别上限（recognitionTimeoutMs，从造这个解析器算，一次 expandForwards 一个）：这条消息交出之前
+   * 同一会话后到的都等它，识别卡住不能一直挡着。到时还在识别的不再等（不理会中止信号的也不等）、交给它的信号随之断开，还没轮到的不再开始，都按
+   * 识别失败处理，warn 写识别超时。
    * 单条转发识别数量受 recognitionMaxItems 截断，超出项保持占位符。
    */
   function createMediaResolver(
@@ -429,12 +444,20 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
       }
     }, MEDIA_DOWNLOAD_CONCURRENCY);
 
+    const limitMs = mediaSvc.recognitionTimeoutMs;
+    const deadline = AbortSignal.timeout(limitMs);
+    const within = AbortSignal.any([signal, deadline]);
     const recognize = createConcurrencyLimited(
       async (input: { kind: ForwardMediaTask['kind']; src: string }): Promise<string | undefined> => {
-        if (input.kind === 'image')
-          return await mediaSvc.describeImage(input.src, { background: true, sessionId, signal });
-        if (input.kind === 'audio') return await mediaSvc.transcribe({ kind: 'audio', data: input.src }, { signal });
-        return await mediaSvc.describeVideo(input.src, { sessionId, signal });
+        deadline.throwIfAborted();
+        return settleBy(
+          input.kind === 'image'
+            ? mediaSvc.describeImage(input.src, { background: true, sessionId, signal: within })
+            : input.kind === 'audio'
+              ? mediaSvc.transcribe({ kind: 'audio', data: input.src }, { signal: within })
+              : mediaSvc.describeVideo(input.src, { sessionId, signal: within }),
+          deadline,
+        );
       },
       concurrency,
     );
@@ -456,9 +479,12 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
           } catch (err) {
             // 随停用中止的不是识别失败：不告警
             if (!signal.aborted) {
-              logger.warn(
-                `合并转发里的媒体没识别出来 [${task.kind}]: ${err instanceof Error ? err.message : String(err)}（session=${sessionId}）`,
-              );
+              const reason = deadline.aborted
+                ? `识别超时（${limitMs / 1000} 秒）`
+                : err instanceof Error
+                  ? err.message
+                  : String(err);
+              logger.warn(`合并转发里的媒体没识别出来 [${task.kind}]: ${reason}（session=${sessionId}）`);
             }
             results.set(task.token, { ref });
           }

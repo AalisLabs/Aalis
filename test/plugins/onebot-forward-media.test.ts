@@ -264,6 +264,8 @@ interface Harness {
   describeCalls: string[];
   /** 识图收到的选项里的后台与会话 */
   describeOptions: Array<{ background?: boolean; sessionId?: string }>;
+  /** 识图收到的中止信号 */
+  describeSignals: Array<AbortSignal | undefined>;
   /** media.rememberDescriptionAlias 收到的 (来源, 落盘 ref) */
   aliasCalls: Array<[string, string]>;
   describeDone: number;
@@ -274,11 +276,18 @@ interface Harness {
 
 function makeHarness(
   overrides: Partial<ForwardConfig> = {},
-  opts: { brokenDownload?: boolean; describe?: (src: string) => string; nodes?: unknown[] } = {},
+  opts: {
+    brokenDownload?: boolean;
+    describe?: (src: string) => string;
+    nodes?: unknown[];
+    /** 媒体服务的识别上限，缺省 60 秒 */
+    recognitionTimeoutMs?: number;
+  } = {},
 ): Harness {
   const writes: string[] = [];
   const describeCalls: string[] = [];
   const describeOptions: Harness['describeOptions'] = [];
+  const describeSignals: Harness['describeSignals'] = [];
   const warnLogs: string[] = [];
   const aliasCalls: Array<[string, string]> = [];
   const infoLogs: string[] = [];
@@ -293,6 +302,7 @@ function makeHarness(
     writes,
     describeCalls,
     describeOptions,
+    describeSignals,
     aliasCalls,
     describeDone: 0,
     releaseDescribe: release,
@@ -301,12 +311,14 @@ function makeHarness(
   };
 
   const media: Partial<MediaService> = {
+    recognitionTimeoutMs: opts.recognitionTimeoutMs ?? 60_000,
     rememberDescriptionAlias: (source: string, landedRef: string) => {
       aliasCalls.push([source, landedRef]);
     },
-    describeImage: async (src: string, { background, sessionId }: DescribeImageOptions = {}) => {
+    describeImage: async (src: string, { background, sessionId, signal }: DescribeImageOptions = {}) => {
       describeCalls.push(src);
       describeOptions.push({ background, sessionId });
+      describeSignals.push(signal);
       await gate;
       h.describeDone++;
       return opts.describe ? opts.describe(src) : `图述<${src.slice(0, 24)}>`;
@@ -475,6 +487,19 @@ describe('forward-expand 两阶段解析器（下载先行、识别受限并发�
     expect(out).toContain(`[图片 | ${ref(2)}]`);
     expect(out).toContain(`[图片 | ${ref(3)}]`);
     expect(h.warnLogs.filter(line => line.includes('模型超时'))).toHaveLength(3);
+  });
+
+  it('一次展开里转发的媒体识别共用媒体服务的识别上限：识别不理会中止信号时到了上限也不再等，还没轮到的不再开始，都只写引用、各记一条识别超时', async () => {
+    // 识别闸门一直不放：在飞的两张卡住；并发上限 2，后三张排着
+    const h = makeHarness({}, { recognitionTimeoutMs: 100 });
+    const out = withForwards(FORWARD_TEXT, await h.expander.expandForwards({}, FORWARD_SEGMENTS, SESSION, h.store));
+    expect(h.describeCalls, '排着的不再开始').toHaveLength(2);
+    expect(
+      h.describeSignals.map(s => s?.aborted),
+      '交给识别的信号到时断开',
+    ).toEqual([true, true]);
+    for (let n = 1; n <= 5; n++) expect(out).toContain(`[图片 | ref:${sessionAttachmentsUri(SESSION)}/image-${n}.bin]`);
+    expect(h.warnLogs.filter(line => line.includes('识别超时（0.1 秒）'))).toHaveLength(5);
   });
 
   it('转发里的视频按这个会话看帧：describeVideo 带会话，落了盘的写成带引用的 [视频: 描述 | ref:…]', async () => {

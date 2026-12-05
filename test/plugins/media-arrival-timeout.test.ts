@@ -147,10 +147,11 @@ async function timed(svc: MediaServiceImpl, msg: IncomingMessage) {
 }
 
 describe('一条消息的识别共用一个上限', () => {
-  it('配置项是顶层的 recognitionTimeoutMs，默认 60000 毫秒；vision 下没有上限', () => {
+  it('配置项是顶层的 recognitionTimeoutMs，默认 60000 毫秒；vision 下没有上限；服务按它交出识别上限', () => {
     const schema = mediaPlugin.configSchema as Record<string, { default?: unknown; fields?: Record<string, unknown> }>;
     expect(schema.recognitionTimeoutMs?.default).toBe(60_000);
     expect(Object.keys(schema.vision?.fields ?? {})).not.toContain('timeoutMs');
+    expect(service({}).svc.recognitionTimeoutMs).toBe(LIMIT_MS);
   });
 
   it('图与语音视频同时识别；两段语音、视频各在上限内、加起来超过：整条在上限处落定；先识别完的照常，到时还在识别的停下、还没轮到的不再开始，都写失败、报告写识别超时、各告警一条', async () => {
