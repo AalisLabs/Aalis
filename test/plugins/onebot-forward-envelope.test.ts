@@ -82,9 +82,9 @@ describe('forwardedChat：信封与给界面的事实', () => {
 });
 
 // ════════════════════════════════════════════════════════════
-// 摘要的输出上限只防失控：max(2048, 3×summaryMaxChars)，默认 600 字时为 2048。摘要模型因上限停下（finishReason 'length'）
-// 时，信封里的摘要末尾标出「已在长度上限处截断」，按 host 读者的语言（与摘要的输出语言同一读者）；带标记的摘要进转发缓存。
-// 摘要模型用替身，记下收到的请求
+// 摘要不另设输出上限，用模型自己的：思考算在上限里的模型，写死的小上限会被思考用光。摘要模型因上限停下（finishReason
+// 'length'）时，信封里的摘要末尾标出「已在长度上限处截断」，按 host 读者的语言（与摘要的输出语言同一读者）；带标记的摘要进转发
+// 缓存。摘要模型用替身，记下收到的请求
 // ════════════════════════════════════════════════════════════
 
 const logger: Logger = { info() {}, warn() {}, debug() {}, error() {}, child: () => logger };
@@ -110,26 +110,31 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-/** 展开一条转发：实现端对 get_forward_msg 回 reply，摘要替身回 finishReason；返回交出的各项、拼回的信封、摘要请求与缓存里的条目；cfg 并进展开配置 */
+/**
+ * 展开一条转发：实现端对 get_forward_msg 回 reply，摘要替身回 finishReason（给的是函数时按请求现算回复）；返回交出的各项、拼回的
+ * 信封、摘要请求与缓存里的条目；cfg 并进展开配置，model 是替身模型另带的字段
+ */
 async function expand(
-  finishReason: ChatResponse['finishReason'],
+  finishReason: ChatResponse['finishReason'] | ((request: ChatModelRequest) => ChatResponse),
   i18nSelection: ServiceSelection<I18nService>,
   cfg: Partial<ForwardConfig> = {},
   reply: unknown = { messages: [node('甲', 'hello'), node('乙', 'hi')] },
+  model: object = {},
 ) {
   const requests: ChatModelRequest[] = [];
-  const model = {
+  const stub = {
     capabilities: ['chat'],
+    ...model,
     chat: async (request: ChatModelRequest) => {
       requests.push(request);
-      return { content: '甲和乙在打招呼', finishReason };
+      return typeof finishReason === 'function' ? finishReason(request) : { content: '甲和乙在打招呼', finishReason };
     },
   };
   const expander = createForwardExpander<null>({
     logger,
     memory: fixedRef<MemoryService>(undefined),
     media: fixedRef<MediaService>(undefined),
-    llm: fixedRef(model as unknown as LLMModel),
+    llm: fixedRef(stub as unknown as LLMModel),
     i18n: i18nSelection,
     storage: {} as StorageService,
     processService: fixedRef<ProcessService>(undefined),
@@ -139,7 +144,7 @@ async function expand(
     signal: new AbortController().signal,
     sendAction: async () => reply,
   });
-  const id = `F-${finishReason}`;
+  const id = `F-${typeof finishReason === 'function' ? 'computed' : finishReason}`;
   const forwards = await expander.expandForwards(null, [{ type: 'forward', data: { id } }], 's', noForwardMedia);
   const envelope = withForwards(`<forward id="${id}">[合并转发消息]</forward>`, forwards);
   return { forwards, envelope, requests, cached: await expander.getOrLoadForward(id) };
@@ -153,16 +158,33 @@ describe('合并转发摘要在长度上限处停下', () => {
     expect(toSource(forward.fields.summaryMaxChars.label)).toBe('摘要最大字符数');
   });
 
-  it('报 length：信封与缓存里的摘要末尾带标记，请求的输出上限是 2048', async () => {
-    const { envelope, requests, cached } = await expand('length', fixedRef<I18nService>(undefined));
+  it('报 length：信封与缓存里的摘要末尾带标记', async () => {
+    const { envelope, cached } = await expand('length', fixedRef<I18nService>(undefined));
     expect(envelope).toContain('甲和乙在打招呼（已在长度上限处截断）\n</forward>');
     expect(cached?.summary).toBe('甲和乙在打招呼（已在长度上限处截断）');
-    expect(requests[0].maxTokens).toBe(2048);
   });
 
-  it('摘要目标字数大时输出上限取它的 3 倍', async () => {
-    const { requests } = await expand('stop', fixedRef<I18nService>(undefined), { summaryMaxChars: 1000 });
-    expect(requests[0].maxTokens).toBe(3000);
+  it('思考算在输出上限里的模型：不另设上限，按模型自己的上限，思考用掉几千 token 照样写得出摘要', async () => {
+    // 替身照服务商的算法：上限取请求的 maxTokens，没给时取模型的 maxOutputTokens；先想 THOUGHT 个 token，上限不比它大时正文
+    // 为空、报 length。摘要目标字数取得大，上限随它算的做法同样被思考用光
+    const MODEL_CAP = 8192;
+    const THOUGHT = 3000;
+    const { envelope, requests } = await expand(
+      request =>
+        (request.maxTokens ?? MODEL_CAP) <= THOUGHT
+          ? { content: '', finishReason: 'length' }
+          : { content: '甲和乙在打招呼', finishReason: 'stop' },
+      fixedRef<I18nService>(undefined),
+      { summaryMaxChars: 1000 },
+      undefined,
+      {
+        capabilities: ['chat', 'thinking'],
+        maxOutputTokens: MODEL_CAP,
+        thinking: { levels: [{ id: 'low', label: '低' }], default: 'low', background: 'low' },
+      },
+    );
+    expect(envelope).toContain('摘要：甲和乙在打招呼\n</forward>');
+    expect(requests.map(request => request.maxTokens)).toEqual([undefined]);
   });
 
   it('报 stop：不带标记', async () => {

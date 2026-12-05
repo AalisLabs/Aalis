@@ -338,7 +338,8 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
 
   /**
    * 用 LLM 给一段 forward 原文生成摘要；失败/没有能对话的模型则返回 null。模型取 llm 服务给本插件挑的能对话的那一个
-   * （见 chatModelPicker）。输出上限只防失控；模型在上限处停下时末尾标出截断，标记与摘要的输出语言按同一读者（host），
+   * （见 chatModelPicker）。输出上限不另设、用模型自己的：会思考的模型把思考也算在上限里，思考多长由模型定，写死的小上限会被
+   * 思考用光、正文为空；摘要的长度由提示里的目标字数管。模型在上限处停下时末尾标出截断，标记与摘要的输出语言按同一读者（host），
    * 带标记的摘要照常进缓存
    */
   async function summarizeForward(
@@ -371,7 +372,6 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
         ],
         temperature: 0.3,
         think: model.thinking?.background,
-        maxTokens: Math.max(2048, forwardCfg.summaryMaxChars * 3),
         signal,
       });
       const out = (resp.content ?? '').trim();
