@@ -106,13 +106,14 @@ export const SETTINGS_PAGE: DeclarativePageView = {
   content: [{ type: 'markdown', id: 'about' }],
 };
 
-/** 会话面板：笔记，行动作删除 */
+/** 会话面板：笔记，行动作删除；适用与否随会话而定 */
 export const NOTES: DeclarativePageView = {
   instance: 'zz-notes',
   key: 'notes',
   title: '笔记',
   icon: 'notebook',
   placement: 'session',
+  conditional: true,
   actions: { drop: { label: '删除', effect: 'destructive', row: true } },
   content: [
     {
@@ -131,6 +132,7 @@ export const FILES: DeclarativePageView = {
   key: 'files',
   title: '上传的文件',
   placement: 'session',
+  conditional: true,
   content: [{ type: 'table', id: 'files', rowKey: 'name', columns: [{ key: 'name', label: '名称', primary: true }] }],
 };
 

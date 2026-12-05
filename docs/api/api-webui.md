@@ -218,7 +218,7 @@ type ActionResult = string | void | Promise<string | void>;
 
 位置为 `session` 的页面是会话右侧面板的标签。
 
-- **适用：** `applies(session)` 收到 `{ sessionId, kind }`，`kind` 是会话种类（`'owner' | 'room' | 'task'`，与会话设置项的 `appliesTo` 同一个来源）；不写就适用于全部会话。插件按自己的数据判断，例如这个群没开它的功能就返回 `false`。宿主按会话一次算完适用的页面；`applies` 抛错、超过 2 秒或没回布尔值都按不适用处理，记一条告警，不拖垮整个列表。界面在切换会话、收到 `plugins.changed`，或收到这一页带本会话或不带会话的 `page.invalidate` 时重取。
+- **适用：** `applies(session)` 收到 `{ sessionId, kind }`，`kind` 是会话种类（`'owner' | 'room' | 'task'`，与会话设置项的 `appliesTo` 同一个来源）；不写就适用于全部会话。插件按自己的数据判断，例如这个群没开它的功能就返回 `false`。宿主按会话一次算完适用的页面；`applies` 抛错、超过 2 秒或没回布尔值都按不适用处理，记一条告警，不拖垮整个列表。界面在切换会话、收到 `plugins.changed`，或收到声明了 `applies` 的这一页带本会话或不带会话的 `page.invalidate` 时重取；没声明的页面适用于全部会话，它的 `page.invalidate` 只重取数据。
 - **会话上下文：** `ctx.sessionId` 由宿主单独给出，不从参数里取。数据源与动作每次调用前，宿主经会话管理核这个会话存在，把规范化后的 id 交给插件。会话管理服务不在时，会话面板的调用回 503。
 - 打开哪些面板由用户决定：默认一个都不打开；从「+」打开后进布局记录、在所有适用的会话里出现，可以关闭与排序，与宿主自己的标签（计划、设置、用量、后台、改动）同一套（见下文「布局记录」）。
 
@@ -784,7 +784,7 @@ interface OptionDetail {
 
 | 路由 | 请求 | 返回 |
 |---|---|---|
-| `GET /api/pages` | — | `{ pages: PageView[] }`：登记着的全部页面，加上所属实例 `instance`，`placement` 总是给出；按 `order`、实例、key 排好。声明式页面（`DeclarativePageView`）是声明去掉函数（数据源、处理函数、`applies`）；插件前端页面（`FramePageView`）见上文「插件前端」 |
+| `GET /api/pages` | — | `{ pages: PageView[] }`：登记着的全部页面，加上所属实例 `instance`，`placement` 总是给出；按 `order`、实例、key 排好。声明式页面（`DeclarativePageView`）是声明去掉函数（数据源、处理函数、`applies`）；插件前端页面（`FramePageView`）见上文「插件前端」。声明了 `applies` 的会话面板页面两种都带 `conditional: true` |
 | `GET /api/session-pages` | 查询参数 `sessionId` | `{ pages: PageRef[] }`：这个会话适用的会话面板页面。会话不存在回 404 |
 | `GET /api/pages/:instance/:pageKey/texts` | — | `FrameTexts`：这一页所属插件的字典（`texts`，schema-i18n 的目录条目，插件没有字典时为 `null`）与语言包按全局层的语言链给它补的译文（`packs`），原样交出、不渲染；插件前端的宿主随 `init` 交给框架。页面不在回 404 |
 | `GET /api/pages/:instance/:pageKey/data/:componentId` | 查询参数 `PageDataQuery` | `PageDataResponse`（声明式页面，按组件种类见 `PageDataByType`）或 `FrameDataResponse`（插件前端的数据源，`componentId` 是数据源名，`data` 是数据源返回的值） |

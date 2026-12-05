@@ -23,7 +23,8 @@ import type { PlanItem, UsageItem } from './live-session';
 
 // 会话右侧面板的标签：宿主的标签与插件的会话面板走同一张表（布局记录的 panelTabs，按 owner 排的顺序、各带开关），
 // 由一个合成函数按「此刻可用」排成标签栏与「+」。宿主标签按数据出现；插件标签要这个会话适用，适用与否由 webui-server
-// 按会话算好，插件启停、会话面板页面带本会话或不带会话的 page.invalidate、管理连接重连后重取
+// 按会话算好，插件启停、适用与否随会话而定的会话面板页面（conditional）带本会话或不带会话的 page.invalidate、管理连接重连后
+// 重取；适用于全部会话的页面推来的 invalidate 只是它的数据变了，不重取
 
 interface HostData {
   plan?: PlanItem;
@@ -143,7 +144,8 @@ export function useSessionTabs(sessionId: string, data: Omit<HostData, 'phone'>)
       admin.onReconnect(refetch),
       admin.on('page.invalidate', event => {
         if (event.sessionId !== undefined && event.sessionId !== sessionId) return;
-        if (latest.current?.some(page => page.instance === event.instance && page.key === event.pageKey)) refetch();
+        const page = latest.current?.find(each => each.instance === event.instance && each.key === event.pageKey);
+        if (page?.conditional) refetch();
       }),
     ];
     return () => {

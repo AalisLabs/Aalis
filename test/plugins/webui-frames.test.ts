@@ -279,6 +279,7 @@ function definePages(webui: BoundWebui, module: string, received: unknown[]) {
     key: 'panel',
     title: '面板',
     placement: 'session',
+    applies: () => true,
     frame: { module, entry: 'sub/page.html' },
     sources: { who: { data: ({ ctx }) => ctx.sessionId } },
     actions: { touch: { label: '碰一下', effect: 'read', handler: ({ ctx }) => ctx.sessionId } },
@@ -385,6 +386,7 @@ describe('GET /api/pages 里的插件前端页面', () => {
     });
     expect(pages.find(page => page.key === 'panel')).toMatchObject({
       placement: 'session',
+      conditional: true,
       frame: { src: expect.stringMatching(/^\/frames\/[\w-]{22}\/sub\/page\.html$/), host: [] },
     });
     const text = JSON.stringify(pages);

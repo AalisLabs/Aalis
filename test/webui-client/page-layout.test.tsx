@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { DeclarativePageView } from '../../packages/api-webui/src/index.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
@@ -572,10 +573,23 @@ describe('会话面板', () => {
     expect(await addMenu()).toEqual(['设置']);
   });
 
-  it('适用与否重取：插件启停、不带会话或带本会话的会话面板页 invalidate、重连；别的会话的不重取', async () => {
+  it('适用与否重取：插件启停、适用与否随会话而定的会话面板页不带会话或带本会话的 invalidate、重连；别的会话的与适用于全部会话的页面的 invalidate 不重取', async () => {
     const layout = layoutStore({ panelTabs: [...hostTabs(), pageTab(NOTES)] });
     const applicable: Record<string, unknown[]> = { a: [] };
-    app = await renderApp('/s/a', handlers, panelRest(layout, applicable));
+    const everywhere: DeclarativePageView = {
+      instance: 'zz-everywhere',
+      key: 'everywhere',
+      title: '到处',
+      placement: 'session',
+      content: [{ type: 'markdown', id: 'about' }],
+    };
+    app = await renderApp(
+      '/s/a',
+      handlers,
+      panelRest(layout, applicable, {
+        '/api/pages': { pages: [JOBS, GRAPH, SETTINGS_PAGE, NOTES, FILES, everywhere] },
+      }),
+    );
     const count = () => gets('/api/session-pages?sessionId=a');
     await vi.waitFor(() => expect(count()).toBe(1));
     expect(tabs()).toEqual(['设置']);
@@ -583,6 +597,7 @@ describe('会话面板', () => {
     applicable.a = [refOf(NOTES)];
     act(() => admin().push({ type: 'page.invalidate', instance: NOTES.instance, pageKey: NOTES.key, sessionId: 'b' }));
     act(() => admin().push({ type: 'page.invalidate', instance: JOBS.instance, pageKey: JOBS.key }));
+    act(() => admin().push({ type: 'page.invalidate', instance: everywhere.instance, pageKey: everywhere.key }));
     act(() => admin().push({ type: 'page.invalidate', instance: NOTES.instance, pageKey: NOTES.key, sessionId: 'a' }));
     await vi.waitFor(() => expect(tabs()).toEqual(['设置', '笔记']));
     expect(count()).toBe(2);

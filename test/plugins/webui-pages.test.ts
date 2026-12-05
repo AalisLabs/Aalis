@@ -270,6 +270,13 @@ describe('页面表', () => {
       expect.objectContaining({ type: 'table', id: 'rows' }),
     ]);
     expect(JSON.stringify(pages), '函数不下发').not.toMatch(/handler|"data"|applies/);
+    expect(
+      pages.filter(p => p.placement === 'session').map(p => [p.key, p.conditional]),
+      '声明了 applies 的会话面板页面写明适用与否随会话而定',
+    ).toEqual([
+      ['everywhere', undefined],
+      ['panel', true],
+    ]);
     expect(logs.filter(l => l.startsWith('error'))).toEqual([
       `error 页面 old（${OWNER}）没过登记校验，未登记：refresh：不认识的字段；content[0].type：不认识的组件 stat（只有 table、info、markdown、actions）`,
     ]);

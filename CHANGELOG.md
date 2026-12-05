@@ -1321,6 +1321,12 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-skills：技能页加「提升到全局」，限场所、来源给了提升的行才有。
 - @aalis/plugin-custom-tools、@aalis/plugin-custom-skills：登记带上文件夹、来源给出提升：页面上的删除与提升交到这里，限在所在那一级的目录之下，提升前查撞名，同模型的提升工具。提升之后 alias 变了，按旧 alias 写的开关与启用不再指它。
 
+### 会话面板只为适用与否随会话而定的页面重取适用页面
+
+- @aalis/api-webui：页面表的一项加 `conditional?: true`，声明了 `applies` 的会话面板页面带上。
+- @aalis/plugin-webui-server：组装页面表时写上 `conditional`。
+- @aalis/plugin-webui-client：会话面板只在带 `conditional` 的页面推来 `page.invalidate` 时重取这个会话适用的页面；适用于全部会话的页面推来的只重取它的数据。这类页面的适用与否不会变，此前每次都多发一次 `GET /api/session-pages`，它在会话被删的那一刻推 invalidate 时，打开着那个会话的界面还会拿到 404。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

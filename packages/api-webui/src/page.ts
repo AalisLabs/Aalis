@@ -404,6 +404,8 @@ interface PageViewBase {
   placement: PagePlacement;
   order?: number;
   actions?: Record<string, ActionView>;
+  /** 会话面板声明了 applies：适用与否随会话而定，界面收到这一页的 invalidate 时重取这个会话适用的页面；不写时适用于全部会话 */
+  conditional?: true;
 }
 
 /** 声明式页面：声明去掉函数 */

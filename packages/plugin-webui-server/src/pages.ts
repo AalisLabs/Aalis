@@ -430,10 +430,14 @@ export function createPageRegistry(deps: PageRegistryDeps) {
     /** 页面的位置；没登记的回 undefined */
     placementOf: (ref: PageRef) => pages.get(keyOf(ref.instance, ref.pageKey))?.checked.placement,
 
-    /** GET /api/pages：声明式页面的声明经 JSON 下发时函数随之去掉；插件前端页面按字段组装，不带模块、入口与数据源 */
+    /**
+     * GET /api/pages：声明式页面的声明经 JSON 下发时函数随之去掉；插件前端页面按字段组装，不带模块、入口与数据源。声明了 applies
+     * 的写上 conditional
+     */
     views: (): PageView[] =>
-      sorted().map(({ instance, definition, checked, frame }) =>
-        frame
+      sorted().map(({ instance, definition, checked, frame }) => {
+        const conditional = definition.applies !== undefined && { conditional: true as const };
+        return frame
           ? {
               instance,
               key: definition.key,
@@ -442,14 +446,16 @@ export function createPageRegistry(deps: PageRegistryDeps) {
               placement: checked.placement,
               order: definition.order,
               ...(checked.actions.size > 0 && { actions: Object.fromEntries(checked.actions) }),
+              ...conditional,
               frame: frame.view,
             }
           : {
               ...(definition as Omit<DeclarativePageView, 'instance' | 'placement'>),
               instance,
               placement: checked.placement,
-            },
-      ),
+              ...conditional,
+            };
+      }),
 
     /** 插件前端的 webui/ 目录：token 是这一次登记的；页面撤回或重新登记后旧的找不到 */
     frameDir: (token: string): string | undefined =>
