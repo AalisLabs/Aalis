@@ -143,9 +143,8 @@ describe('plugin-user-relation: /relation orphans 与 pruneOrphans 同口径', (
     registerRelationCommands(
       {
         commands: cmd.commands,
-        platform: {} as never,
+        gateway: ref(),
         llm: {} as never,
-        i18n: ref(),
         logger: app.logger,
         // 孤立点的口径与取用规则无关：取全图
         authority: ref(),

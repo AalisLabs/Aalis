@@ -31,7 +31,7 @@ async function setup() {
     command: (name: string, description?: string, meta?: object) =>
       registry.command(name, description, { ...meta, pluginName: 'relation' }),
   } as unknown as BoundCommands;
-  registerRelationCommands({ commands, platform: ref(), llm: ref(), i18n: ref(), logger: silent } as never, service, {
+  registerRelationCommands({ commands, gateway: ref(), llm: ref(), logger: silent } as never, service, {
     eviction: {} as EvictionConfig,
     consolidateAutoLink: false,
     consolidateSkipLowScorePairs: false,

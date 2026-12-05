@@ -1446,6 +1446,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-user-relation：`RelationService` 的 `searchPersons`、`searchEntities`、`searchEvents`、`listEdges`、`getTimeline`、`getCommunityOverview` 与 `computeDirectionalDegree` 的选项多收 `_snapshot`，`findPath`、`computeNodeScore`、`getCommunityBridge`、`getNeighborhood` 多收末一个参数 `_snapshot`：在给的图上算，不给时读全图，与 `traverseSubgraph`、`scoreBetween`、`getCommunityPeers` 已有的同名参数一样。
 - @aalis/plugin-session-manager：「取别的会话的范围」的说明里，取东西的几种由「关系图注入」改为「关系图」。
 
+### 关系图长任务的立即回执走网关
+
+- @aalis/plugin-user-relation：`/relation` 长任务开始时的立即回执与指令的回复同一条路：经网关出站（`source: 'command'`，过 `outbound:dispatch` 钩子链），发到指令所在的会话与会话的平台，由网关按会话的语言渲染。原先直接调认领这个会话的平台适配器发出，不过网关的钩子链。可选服务去掉 `platform` 与 `i18n`，加 `gateway`；网关不在时不发回执。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

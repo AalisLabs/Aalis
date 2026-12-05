@@ -24,7 +24,6 @@ export default definePlugin({
     contributions,
     llm: optional(llm),
     persona: optional(persona),
-    platform: optional(platform),
     tools: optional(tools),
     commands: optional(commands),
     webui: optional(webuiServer),
@@ -33,7 +32,7 @@ export default definePlugin({
     authority: optional(authority),
     sessionFields: optional(sessionFields),
     document: optional(ownHostConfig),
-    i18n: optional(i18n),
+    gateway: optional(gateway),
   },
   apply(caps) { /* 见源码 */ },
 });
@@ -51,7 +50,7 @@ export default definePlugin({
 
 候选召回：交给模型的候选事件是 `candidateEventDays` 天内活跃的前 `candidateEventLimit` 个。实体候选另按名字召回：窗口里真人消息的文字（规整后）含某个实体的名字或别名（两个字以上）时，这个实体也进候选，免得超过活跃天数的老实体被重建一份。活跃的取 `candidateEventLimit`×2，两路合计不超过 ×4。
 
-`/relation` 的长任务（consolidate、rewrite-weights、event-duplicates、compress、maintain）开始执行时先往当前会话推一句「正在……，请稍候」的回执，只推给有平台适配器认领的会话，定时任务发进群里的也照推；没有认领者的会话（如编排的内部会话）不推。
+`/relation` 的长任务（consolidate、rewrite-weights、event-duplicates、compress、maintain）开始执行时先往指令所在的会话推一句「正在……，请稍候」的回执，与指令的回复同一条路：经网关出站（`source: 'command'`），发到这个会话与会话的平台，定时任务注入的也一样；这一句由网关按会话的语言渲染，有没有人收到看平台适配器认不认领这个会话。网关不在时不推。
 
 注入只用这一轮取得到的那部分图，取不取得到看会话管理的取用判定（`takeFrom`，见 [api-session-manager](../api/api-session-manager.md#取别的会话的东西)）：事件、实体与边（参与、人际关系、关注，事件之间、事件与实体之间、实体之间的关系）各按证据里记的来源会话逐条判，至少一条证据的来源会话被动的取法取得到（判定的 `passive`：在这一轮所在会话的取用范围内，私聊窗口里的另看「被动取用含私聊」）才用，与跨会话历史、向量记忆的被动注入同一判法；没有证据的（抽取时证据没核对上的、整理时推断出的）判不出来历，不用。人物照留，连着不用的事件、实体的边一并不用。子图在这部分图上展开，「所属跨会话话题」的话题、挂到话题下的边与兄弟事件同样要取得到；「最近热点（全局）」只从取得到的事件与实体里取，按取得到的证据里最晚的提取时间排。范围与开关按这一轮所在的会话现读（会话管理的「取别的会话的范围」`takeScope` 与「被动取用含私聊」`passiveTakePrivate`，都可按会话设），会话管理不在时只取本会话的，不在会话里的一轮不注入。
 

@@ -1,20 +1,30 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AuthorityService } from '../../packages/api-authority/src/index.js';
 import type { BoundCommands } from '../../packages/api-commands/src/index.js';
-import type { Audience, I18nService } from '../../packages/api-i18n/src/index.js';
-import type { PlatformAdapter } from '../../packages/api-platform/src/index.js';
-import type { Logger } from '../../packages/core/src/index.js';
+import { events } from '../../packages/api-events/src/index.js';
+import { type GatewayService, gateway } from '../../packages/api-gateway/src/index.js';
+import type { I18nService } from '../../packages/api-i18n/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
+import { type App, type Logger, provide } from '../../packages/core/src/index.js';
+import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
+import commandsPlugin from '../../packages/plugin-commands/src/index.js';
+import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
+import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import { type EvictionConfig, registerRelationCommands } from '../../packages/plugin-user-relation/src/commands.js';
-import type { RelationService } from '../../packages/plugin-user-relation/src/index.js';
+import userRelationPlugin, { type RelationService } from '../../packages/plugin-user-relation/src/index.js';
 import { localize, resolveText } from '../../packages/schema-i18n/src/index.js';
+import type { OutgoingMessage } from '../../packages/schema-message/src/index.js';
+import { hostedApp, registerFromDoc } from '../fixtures/app.js';
+import { registerHubs } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-storage.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
-// /relation 的长任务先往当前会话推一句「正在跑」：有平台适配器认领这个会话才推（定时任务以 internal 平台发进群里的
-// 也推），没有认领者的不推，也不留推送失败的日志。不按平台名判。这一句按这个会话（读者只带会话 id）的语言渲染再推；渲染出错
-// 时按原文推，只告警一次。长任务的结果与整理状态按会话的语言回复。i18n 是替身：一律按 language 渲染，记下各次的读者；关系图
-// 服务是替身，各项计数取互不相同的数。forget-me 清的是指令那一轮的那个人在图里的人物节点。
+// /relation 的长任务先往指令所在的会话推一句「正在跑」：与指令的回复同一条路，交给网关出站、标 command，发到这个会话与会话的
+// 平台（定时任务注入、名单是别的平台上的人的也一样），这一句由网关按会话的语言渲染；网关不在时不推，也不留日志。这几样用真的
+// 网关、指令、权限与关系图插件核。长任务的结果与整理状态按会话的语言回复：网关与 i18n 是替身，网关记下交来的消息，渲染一律按
+// language；关系图服务是替身，各项计数取互不相同的数。forget-me 清的是指令那一轮的那个人在图里的人物节点。
 // ════════════════════════════════════════════════════════════
 
 const GROUP = 'onebot:10000:group:20001';
@@ -60,18 +70,18 @@ const COUNTS = {
 };
 
 /**
- * language 是会话的语言；render 给了就顶替 i18n 的渲染。lastConsolidations 是依次交出的最近一次整理（用完了是没整理过），
+ * language 是会话的语言；gatewayCase 是网关的情形：在（记下交来的消息）、不在、出站失败。lastConsolidations 是依次交出的最近一次整理（用完了是没整理过），
  * snapshots 是依次读到的全图，maxPersons 是淘汰的人物上限（0 是没配淘汰阈值、体检只清孤儿）
  */
 function world({
   language = 'zh-CN',
-  render,
+  gatewayCase = 'up',
   lastConsolidations = [],
   snapshots = [],
   maxPersons = 100,
 }: {
   language?: string;
-  render?: I18nService['render'];
+  gatewayCase?: 'up' | 'absent' | 'failing';
   maxPersons?: number;
   lastConsolidations?: unknown[];
   snapshots?: unknown[];
@@ -80,23 +90,16 @@ function world({
   const logs: string[] = [];
   const at = (level: string) => (message: string) => void logs.push(`${level} ${message}`);
   const logger = { debug: at('debug'), info: at('info'), warn: at('warn'), error: at('error') } as unknown as Logger;
-  const sendMessage = vi.fn(async (_sessionId: string, _content: string) => {});
-  const onebot: PlatformAdapter = {
-    adapterName: 'onebot',
-    platform: 'onebot',
-    getConnections: () => [],
-    sendMessage,
-    canHandle: id => id.startsWith('onebot:10000:'),
+  const render = (value: unknown) => localize(value, text => resolveText(text, [language]));
+  const i18n = fixedRef({ render } as unknown as I18nService);
+  /** 交给网关出站的消息 */
+  const sent: OutgoingMessage[] = [];
+  const gatewayService = {
+    dispatchOutbound: async (message: OutgoingMessage) => {
+      if (gatewayCase === 'failing') throw new Error('<占位出站错误>');
+      sent.push(message);
+    },
   };
-  const audiences: Audience[] = [];
-  const i18n = fixedRef({
-    render:
-      render ??
-      ((value: unknown, audience: Audience) => {
-        audiences.push(audience);
-        return localize(value, text => resolveText(text, [language]));
-      }),
-  } as unknown as I18nService);
   const owner = { authorize: () => null } as unknown as AuthorityService;
   const registry = new CommandRegistry(silent, fixedRef(owner), i18n);
   registry.setExecutionGuard(async () => ({ ok: true }));
@@ -117,9 +120,8 @@ function world({
   registerRelationCommands(
     {
       commands,
-      platform: ref([{ instance: onebot, contextId: 'onebot:a' }]),
+      gateway: fixedRef(gatewayCase === 'absent' ? undefined : (gatewayService as unknown as GatewayService)),
       llm: ref(),
-      i18n,
       logger,
       authority: ref(),
       takenFor: graph => graph,
@@ -139,43 +141,73 @@ function world({
     await new Promise(resolve => setTimeout(resolve, 0));
     return reply;
   };
-  return { logs, sendMessage, run, audiences, registry, deletePerson };
+  /** 交给网关的各句立即反馈，按会话的语言渲染（网关出站时做的那一步） */
+  const acks = () => sent.map(({ text }) => render(text));
+  return { logs, acks, run, registry, deletePerson };
 }
 
 describe('/relation 长任务的立即反馈', () => {
-  it.each([
-    ['有适配器认领的会话', 'onebot'],
-    ['平台写 internal、有适配器认领的会话（定时任务发进群里）', 'internal'],
-  ])('%s：推一句正在跑，按这个会话的语言渲染', async (_, platform) => {
-    const { sendMessage, run, audiences } = world();
-    expect(await run(GROUP, platform, 'rewrite-weights')).toBe('weight 衰减未启用，已跳过。');
-    expect(sendMessage).toHaveBeenCalledTimes(1);
-    expect(sendMessage).toHaveBeenCalledWith(GROUP, '正在按 halfLifeDays=30、floor=0.1 回写 weight，请稍候…');
-    expect(audiences).toContainEqual({ sessionId: GROUP });
+  const apps: App[] = [];
+  afterEach(async () => {
+    for (const app of apps.splice(0)) await app.stop();
   });
 
-  it('没有适配器认领的会话：不推，不留推送失败的日志', async () => {
-    const { logs, sendMessage, run } = world();
-    expect(await run('session-zz000001', 'webui', 'rewrite-weights')).toBe('weight 衰减未启用，已跳过。');
-    expect(sendMessage).not.toHaveBeenCalled();
+  it('定时任务注入的指令（名单是别的平台上的 owner）：回执进指令所在的会话，按会话的平台经网关出站', async () => {
+    const OWNER = { platform: 'webui', userId: 'console' };
+    const { app, store } = hostedApp({
+      owners: [OWNER],
+      plugins: {
+        [userRelationPlugin.name]: {
+          extractionEnabled: false,
+          commandsEnabled: true,
+          agentInjection: false,
+          weightDecayHalfLifeDays: 30,
+          weightDecayFloor: 0.1,
+        },
+      },
+    });
+    apps.push(app);
+    await registerHubs(app);
+    const host = app.bind({ provide, events, gateway });
+    host.provide.use(storage, memoryStorage().service as never);
+    for (const plugin of [memoryInMemory, gatewayPlugin, commandsPlugin, authorityPlugin]) await app.plugin(plugin);
+    await registerFromDoc(app, store, userRelationPlugin);
+    for (const plugin of [gatewayPlugin, commandsPlugin, authorityPlugin, userRelationPlugin]) {
+      const state = app.plugins.getPlugin(plugin.name)?.state;
+      if (state !== 'active') throw new Error(`${plugin.name} 未激活（state=${state}）`);
+    }
+    const sent: OutgoingMessage[] = [];
+    host.events.use.on('outbound:message', message => void sent.push(message));
+    await host.gateway.use.ingressMessage({
+      content: '/relation rewrite-weights',
+      sessionId: GROUP,
+      platform: 'onebot',
+      userId: '20001',
+      sessionType: 'group',
+      source: 'scheduler',
+      ownerApproved: true,
+      people: [OWNER],
+    });
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({
+      content: '正在按 halfLifeDays=30、floor=0.1 回写 weight，请稍候…',
+      sessionId: GROUP,
+      platform: 'onebot',
+      source: 'command',
+    });
+  });
+
+  it('网关不在：不推，不留日志，结果照常回复', async () => {
+    const { logs, acks, run } = world({ gatewayCase: 'absent' });
+    expect(await run(GROUP, 'onebot', 'rewrite-weights')).toBe('weight 衰减未启用，已跳过。');
+    expect(acks()).toEqual([]);
     expect(logs).toEqual([]);
   });
 
-  it('按会话的语言渲染出错：按原文推，告警只一次', async () => {
-    const { logs, sendMessage, run } = world({
-      render: () => {
-        throw new Error('<占位渲染错误>');
-      },
-    });
-    await run(GROUP, 'onebot', 'rewrite-weights');
-    await run(GROUP, 'onebot', 'rewrite-weights');
-    expect(sendMessage.mock.calls).toEqual([
-      [GROUP, '正在按 halfLifeDays=30、floor=0.1 回写 weight，请稍候…'],
-      [GROUP, '正在按 halfLifeDays=30、floor=0.1 回写 weight，请稍候…'],
-    ]);
-    expect(logs.filter(line => line.startsWith('warn'))).toEqual([
-      'warn 按会话的语言渲染立即回执出错，按原文发出（之后再出错不再告警）:',
-    ]);
+  it('网关出站失败：结果照常回复，只记一条 debug', async () => {
+    const { logs, run } = world({ gatewayCase: 'failing' });
+    expect(await run(GROUP, 'onebot', 'rewrite-weights')).toBe('weight 衰减未启用，已跳过。');
+    expect(logs).toEqual(['debug [user-relation] 立即反馈推送失败（可忽略）：<占位出站错误>']);
   });
 });
 
@@ -185,13 +217,13 @@ describe('/relation 整理与体检：立即反馈与结果按会话的语言', 
    * 先推的立即反馈与回复
    */
   async function consolidateAndMaintain(language: string) {
-    const { sendMessage, run } = world({
+    const { acks, run } = world({
       language,
       snapshots: [graphOf(40, 41, 42, 43), graphOf(30, 31, 32, 33), graphOf(20, 21, 22, 23)],
     });
     const replies = [await run(GROUP, 'onebot', 'consolidate')];
     replies.push(await run(GROUP, 'onebot', 'maintain'));
-    return { acks: sendMessage.mock.calls.map(([, text]) => text), replies };
+    return { acks: acks(), replies };
   }
 
   it('en', async () => {
@@ -268,13 +300,13 @@ describe('/relation 整理与体检：立即反馈与结果按会话的语言', 
       ],
     ],
   ])('%s：体检不带 LLM、没配淘汰阈值时整理一行不带 LLM，压缩只清孤儿', async (language, ack, reply) => {
-    const { sendMessage, run } = world({
+    const { acks, run } = world({
       language,
       maxPersons: 0,
       snapshots: [graphOf(40, 41, 42, 43), graphOf(30, 31, 32, 33), graphOf(20, 21, 22, 23)],
     });
     expect(await run(GROUP, 'onebot', 'maintain', '--no-llm')).toBe(reply.join('\n'));
-    expect(sendMessage.mock.calls.map(([, text]) => text)).toEqual([ack]);
+    expect(acks()).toEqual([ack]);
   });
 });
 

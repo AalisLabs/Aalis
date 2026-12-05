@@ -20,13 +20,12 @@ import { commands } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
 import { embedding } from '@aalis/api-embedding';
 import { events } from '@aalis/api-events';
+import { gateway } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
 import { ownHostConfig } from '@aalis/api-host-config';
-import { i18n } from '@aalis/api-i18n';
 import { llm } from '@aalis/api-llm';
 import { memory } from '@aalis/api-memory';
 import { persona } from '@aalis/api-persona';
-import { platform } from '@aalis/api-platform';
 import { originChatOf, roomClass, sessionManager, takeFrom } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
 import { tools } from '@aalis/api-tools';
@@ -518,9 +517,8 @@ function start(caps: Caps): void {
     registerRelationCommands(
       {
         commands: caps.commands.use,
-        platform: caps.platform,
+        gateway: caps.gateway,
         llm: caps.llm,
-        i18n: caps.i18n,
         logger: caps.logger.use,
         authority: caps.authority,
         takenFor,
@@ -607,7 +605,6 @@ const uses = {
   llm: optional(llm),
   /** 提取提示里机器人的称呼取人设名；缺席时用中性称呼 */
   persona: optional(persona),
-  platform: optional(platform),
   tools: optional(tools),
   commands: optional(commands),
   webui: optional(webuiServer),
@@ -626,8 +623,8 @@ const uses = {
   sessionFields: optional(sessionFields),
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
   document: optional(ownHostConfig),
-  /** /relation 长任务的立即回执按会话的语言渲染；缺席时按原文 */
-  i18n: optional(i18n),
+  /** /relation 长任务的立即回执经它出站；缺席时不发 */
+  gateway: optional(gateway),
 };
 type Caps = BoundOf<typeof uses>;
 

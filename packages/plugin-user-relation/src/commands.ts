@@ -18,11 +18,10 @@
 
 import type { AuthorityService, TurnPeople } from '@aalis/api-authority';
 import type { BoundCommands, CommandArgv } from '@aalis/api-commands';
-import { type I18nService, localizeFor } from '@aalis/api-i18n';
+import type { GatewayService } from '@aalis/api-gateway';
 import type { LLMModel } from '@aalis/api-llm';
-import { type PlatformAdapter, resolvePlatformBySession } from '@aalis/api-platform';
 import type { Logger, ServiceSelection } from '@aalis/core';
-import { type TextRef, textLines } from '@aalis/schema-i18n';
+import { type TextRef, textLines, toSource } from '@aalis/schema-i18n';
 import { identityKey, onePerson, parseIdentityKey } from '@aalis/schema-message';
 import type { RelationService } from './service.js';
 import { t } from './texts.js';
@@ -41,10 +40,9 @@ import { ENTITY_KIND_NAMES, nameIn } from './webui.js';
 /** /relation 指令用到的能力 */
 interface CommandsCaps {
   commands: BoundCommands;
-  platform: ServiceSelection<PlatformAdapter>;
+  /** 长任务的立即回执经它出站；缺席时不发 */
+  gateway: ServiceSelection<GatewayService>;
   llm: ServiceSelection<LLMModel>;
-  /** 立即回执按会话的语言渲染；缺席时按原文 */
-  i18n: ServiceSelection<I18nService>;
   logger: Logger;
   /** 查看指令判这一轮的人是不是 owner：是的取全图；缺席时只取范围内的 */
   authority: ServiceSelection<AuthorityService>;
@@ -109,7 +107,7 @@ export interface EvictionConfig {
 }
 
 export function registerRelationCommands(
-  { commands: cmds, platform, llm, i18n, logger, authority, takenFor }: CommandsCaps,
+  { commands: cmds, gateway, llm, logger, authority, takenFor }: CommandsCaps,
   service: RelationService,
   options: {
     consolidateLLM?: { modelRef: { provider: string; model: string }; disableThinking: boolean };
@@ -282,28 +280,16 @@ export function registerRelationCommands(
       return t('graphCleared', { count: cleared });
     });
 
-  let renderWarned = false;
-  /** 按会话的语言渲染立即回执出错：这次按原文发出，告警一次，之后不再告警 */
-  const onRenderError = (err: unknown) => {
-    if (renderWarned) return;
-    renderWarned = true;
-    logger.warn('按会话的语言渲染立即回执出错，按原文发出（之后再出错不再告警）:', err);
-  };
-
   /**
-   * 长任务前的"立即反馈"：fire-and-forget 推送一条 ack 给当前会话（按这个会话的语言渲染；读者只带会话 id，不带
-   * ExecutionInput 的 platform：那是调用者身份的平台），
-   * 让用户知道命令已被接到、正在跑（consolidate/compress 在大图上可能跑数秒到数十秒）。
-   * - 只推给有平台适配器认领的会话（定时任务发进群里的也推）；没有认领者的会话（如编排的内部会话）没有人在等，不推
-   * - 推送失败静默，不 await 完成，纯并发
+   * 长任务前的"立即反馈"：推一句给指令所在的会话，让人知道命令已被接到、正在跑（consolidate/compress 在大图上可能跑数秒到
+   * 数十秒）。与指令的回复同一条路：经网关出站、标 command，发到这个会话与会话的平台（不是这一轮的人的平台），文字对象由网关
+   * 按会话的语言渲染。网关不在时不推；推送失败静默，不等它完成
    */
-  function ackBackground(sessionId: string, text: TextRef): void {
-    void (async () => {
-      const adapter = await resolvePlatformBySession(platform, sessionId, logger);
-      await adapter?.use.sendMessage(sessionId, localizeFor(i18n, text, { sessionId }, { onError: onRenderError }));
-    })().catch(err => {
-      logger.debug(`[user-relation] 立即反馈推送失败（可忽略）：${(err as Error).message}`);
-    });
+  function ackBackground({ sessionId, platform }: CommandArgv['session'], text: TextRef): void {
+    if (!gateway.present) return;
+    void gateway.use
+      .dispatchOutbound({ content: toSource(text), text, sessionId, platform, source: 'command' })
+      .catch(err => logger.debug(`[user-relation] 立即反馈推送失败（可忽略）：${(err as Error).message}`));
   }
 
   /**
@@ -378,7 +364,7 @@ export function registerRelationCommands(
         const autoLink = argv.options['auto-link'] === true;
         const useLlm = argv.options['no-llm'] !== true && !!options.consolidateLLM;
         ackBackground(
-          argv.session.sessionId,
+          argv.session,
           t('ackConsolidate', { autoLink: autoLink ? 'on' : 'off', llm: useLlm ? 'on' : 'off' }),
         );
         const r = await service.consolidate(buildConsolidateOpts(autoLink, useLlm));
@@ -429,7 +415,7 @@ export function registerRelationCommands(
         if (halfLifeDays <= 0) {
           return t('decayOff', { halfLifeDays });
         }
-        ackBackground(argv.session.sessionId, t('ackRewrite', { halfLifeDays, floor }));
+        ackBackground(argv.session, t('ackRewrite', { halfLifeDays, floor }));
         const r = await service.rewriteWeights({ halfLifeDays, floor });
         if (r.skipped) {
           return t('decaySkipped');
@@ -453,7 +439,7 @@ export function registerRelationCommands(
       const gate = tryAcquireCommand('relation.event-duplicates');
       if (!gate.ok) return t('busy', { command: 'event-duplicates', seconds: gate.elapsedSec });
       try {
-        ackBackground(argv.session.sessionId, t('ackDuplicates'));
+        ackBackground(argv.session, t('ackDuplicates'));
         const r = await service.findEventDuplicates({
           ...(options.consolidateLLM
             ? {
@@ -516,7 +502,7 @@ export function registerRelationCommands(
       if (!gate.ok) return t('busy', { command: 'compress', seconds: gate.elapsedSec });
       try {
         const ev = options.eviction;
-        ackBackground(argv.session.sessionId, t('ackCompress'));
+        ackBackground(argv.session, t('ackCompress'));
         const before = await service.loadAll();
         let deletedPersons = 0;
         let deletedEvents = 0;
@@ -580,7 +566,7 @@ export function registerRelationCommands(
         const useLlm = argv.options['no-llm'] !== true && !!options.consolidateLLM;
         const autoLink = argv.options['no-auto-link'] !== true && options.consolidateAutoLink;
         ackBackground(
-          argv.session.sessionId,
+          argv.session,
           t('ackMaintain', { autoLink: autoLink ? 'on' : 'off', llm: useLlm ? 'on' : 'off' }),
         );
 

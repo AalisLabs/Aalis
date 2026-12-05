@@ -26,7 +26,7 @@ function relationRegistry(level: number): CommandRegistry {
     command: (name: string, description?: string, meta?: object) =>
       registry.command(name, description, { ...meta, pluginName: 'relation' }),
   } as unknown as BoundCommands;
-  registerRelationCommands({ commands, platform: {}, llm: {}, logger: silent } as never, {} as RelationService, {
+  registerRelationCommands({ commands, gateway: {}, llm: {}, logger: silent } as never, {} as RelationService, {
     eviction: {} as EvictionConfig,
     consolidateAutoLink: false,
     consolidateSkipLowScorePairs: false,
