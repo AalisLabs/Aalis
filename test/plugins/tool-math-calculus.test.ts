@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { registerCalculusTools } from '../../packages/plugin-tool-math/src/tools/calculus.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
@@ -61,12 +61,12 @@ describe('math_calculus 表达式求值', () => {
 
 // ════════════════════════════════════════════════════════════
 // 求值循环全程同步、不让出事件循环：积分分段数封顶，单次调用另有 2 秒总时长预算。
-// 只封顶 n 不够——comb/perm 让单次求值可达毫秒级，默认参数下积分与牛顿法也能卡住进程数秒到数十秒。
+// 只封顶 n 不够——整数函数的结果限在安全整数以内，单次求值只要几十微秒，乘上上限以内的分段数仍能卡住进程数十秒。
 // ════════════════════════════════════════════════════════════
 describe('math_calculus 计算量上界', () => {
-  /** 1000 字符以内塞满 perm(1e9,99999)：单次求值约数毫秒 */
+  /** 1000 字符以内塞满 comb(56,28)（循环步数最多的组合数之一，结果不超过安全整数）：单次求值约几十微秒 */
   function expensiveExpression(): string {
-    const unit = 'perm(1e9,99999)+';
+    const unit = 'comb(56,28)+';
     let expr = '';
     while (expr.length + unit.length + 1 <= 1000) expr += unit;
     return `${expr}x`;
@@ -79,16 +79,25 @@ describe('math_calculus 计算量上界', () => {
     expect(Date.now() - started).toBeLessThan(1000);
   });
 
-  // 只有积分的求值次数随 n 增长，超时提示只在积分时建议减小 n
-  it.each([
-    ['integral', { a: 0, b: 1 }, '计算超时（超过 2 秒），请简化表达式或减小 n'],
-    ['find_root', {}, '计算超时（超过 2 秒），请简化表达式'],
-  ])('昂贵表达式 + 默认参数（%s）：约 2 秒后返回超时错误', async (operation, extra, message) => {
+  it('昂贵表达式 + 分段数取到上限的积分：约 2 秒后返回超时错误', async () => {
     const started = Date.now();
-    const out = await calculus({ operation, expression: expensiveExpression(), ...extra });
+    const out = await calculus({ operation: 'integral', expression: expensiveExpression(), a: 0, b: 1, n: 1_000_000 });
     const elapsed = Date.now() - started;
-    expect(out.error).toBe(message);
+    expect(out.error).toBe('计算超时（超过 2 秒），请简化表达式或减小 n');
     expect(elapsed).toBeGreaterThanOrEqual(2000);
     expect(elapsed).toBeLessThan(4000);
+  });
+
+  // 只有积分的求值次数随 n 增长，超时提示只在积分时建议减小 n。求根的求值次数固定，单次求值又只要几十微秒，到不了 2 秒：
+  // 用假时钟让第一次求值就过了预算
+  it('求根过了时长预算：超时提示不提 n', async () => {
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 2001));
+    try {
+      const out = await calculus({ operation: 'find_root', expression: 'x - 1' });
+      expect(out.error).toBe('计算超时（超过 2 秒），请简化表达式');
+    } finally {
+      clock.mockRestore();
+    }
   });
 });

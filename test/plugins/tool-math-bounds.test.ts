@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BoundTools, RegisteredTool } from '../../packages/api-tools/src/index.js';
-import { safeEval } from '../../packages/plugin-tool-math/src/lib/expression.js';
+import { registerEvaluateTools } from '../../packages/plugin-tool-math/src/tools/evaluate.js';
 import { registerFinancialTools } from '../../packages/plugin-tool-math/src/tools/financial.js';
 import { registerNumberTheoryTools } from '../../packages/plugin-tool-math/src/tools/number-theory.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
@@ -23,26 +23,10 @@ function registered(register: (tools: BoundTools) => void): Tool {
 }
 
 const numberTheory = () => registered(registerNumberTheoryTools);
+const evaluate = () => registered(registerEvaluateTools);
 
-// ════════════════════════════════════════════════════════════
-// math_eval comb/perm 迭代上界：防不受信任访客传超大 n/k 阻塞事件循环。
-// ════════════════════════════════════════════════════════════
-
-describe('comb/perm DoS 上界', () => {
-  it('正常小规模照常计算', () => {
-    expect(safeEval('comb(5, 2)')).toBe(10);
-    expect(safeEval('perm(5, 2)')).toBe(20);
-    expect(safeEval('comb(10, 0)')).toBe(1);
-  });
-
-  it('超大 k 抛错而非跑上万亿次循环', () => {
-    expect(() => safeEval('comb(300000, 150000)')).toThrow(/组合数计算量过大/);
-    expect(() => safeEval('perm(200000, 150000)')).toThrow(/排列数计算量过大/);
-  });
-});
-
-// math_number_theory 的 gcd 交给 lib/expression 的共享实现；最小公倍数、阶乘、组合数、排列数用精确的整数运算，取整、取绝对值
-// 与共享实现相同，结果交回十进制字符串（入口另查整数参数是安全整数，见下）；越界由外层 catch 转成工具 error。
+// math_number_theory 的最大公约数、最小公倍数、阶乘、组合数、排列数与 math_eval 共用 lib/expression 的实现：后四种用精确的
+// 整数运算，数论交回十进制字符串（入口另查整数参数是安全整数，见下）；越界由外层 catch 转成工具 error。
 describe('math_number_theory 的取整与取绝对值', () => {
   it('非整数与负数照常规整；阶乘只收非负整数', async () => {
     const tool = numberTheory();
@@ -512,6 +496,119 @@ describe('math_number_theory 在入口以内算得完、结果精确', () => {
     expect(await call({ operation: 'mod_pow', n: 6, k: -1, m: 9 })).toEqual({
       error: '6 在模 9 下无逆元，指数不能为负',
     });
+  });
+});
+
+// ════════════════════════════════════════════════════════════
+// math_eval 按浮点算，整数函数例外：factorial、comb、perm、gcd、lcm 用整数运算算出精确值，参数取整后与结果都须是安全整数，
+// 超出时回错误。更大的整数在浮点里只是近似值，当成准确值交回就错了，拿它再算的最小公倍数连数量级都会错。
+// ════════════════════════════════════════════════════════════
+
+describe('math_eval 的整数函数算准，超出安全整数时报错', () => {
+  const tool = evaluate();
+  const call = (expression: string) => callWithin(LIMIT, tool, { expression });
+  const MAX = BigInt(Number.MAX_SAFE_INTEGER);
+  const exact = (expression: string, value: bigint) => ({
+    expression,
+    result: Number(value),
+    resultStr: String(value),
+  });
+  const tooLarge = (expression: string) => ({ expression, error: `结果大于 ${MAX}，超出可算的范围` });
+  /** 刚超过 √(2^53) 的两个素数，积大于 2^53 */
+  const [p, q] = [94906297, 94906319];
+
+  // 浮点逐步乘除时中间的积超过 2^53 而舍入，结果在安全整数以内也会差 1
+  it('结果在安全整数以内的交回精确值', async () => {
+    for (const [expression, value] of [
+      ['comb(56, 28)', 7648690600760440n],
+      ['comb(3882, 5)', 7327861252178796n],
+      ['comb(9007199254740991, 9007199254740990)', MAX],
+      ['comb(5.4, 2)', 10n],
+      ['comb(5, 6)', 0n],
+      ['factorial(18)', factorialOf(18)],
+      ['perm(5, 2)', 20n],
+      ['perm(5, -1)', 0n],
+      ['perm(-3, 2)', 0n],
+      ['lcm(-4, 6.2)', 12n],
+      ['lcm(0, 9007199254740991)', 0n],
+      ['gcd(-12.4, 18)', 6n],
+    ] as const) {
+      expect(await call(expression)).toEqual(exact(expression, value));
+    }
+  });
+
+  it('结果超过安全整数的回错误，不交回近似值：25!、C(100,50)、超过 2^53 的最小公倍数与套着它的最小公倍数', async () => {
+    for (const expression of [
+      'factorial(19)',
+      'factorial(25)',
+      'factorial(170)',
+      'comb(57, 28)',
+      'comb(100, 50)',
+      'perm(30, 20)',
+      `lcm(${p}, ${q})`,
+      `lcm(lcm(${p}, ${q}), ${p})`,
+      // 结果很大的组合数、排列数几十步之内就超出，不跑上十万次循环
+      'comb(300000, 150000)',
+      'perm(200000, 150000)',
+    ]) {
+      expect(await call(expression)).toEqual(tooLarge(expression));
+    }
+  });
+
+  // 2^53 之后相邻的整数取出来是同一个值：9007199254740993 解析出来是 2^53，comb 的两个参数都成了 2^53、交回 1（应为 2^53 + 1），
+  // gcd 交回 1（2^53 + 1 是 3 的倍数，应为 3）；不是有限数的参数原先交回 null 或另一个参数
+  it('comb、perm、gcd、lcm 的参数取整后超出安全整数的回错误', async () => {
+    for (const [name, expression] of [
+      ['comb', 'comb(9007199254740993, 9007199254740992)'],
+      ['gcd', 'gcd(9007199254740993, 3)'],
+      ['perm', 'perm(1e18, 2)'],
+      ['lcm', 'lcm(2, inf)'],
+      ['gcd', 'gcd(3, sqrt(-1))'],
+    ] as const) {
+      expect(await call(expression)).toEqual({
+        expression,
+        error: `${name} 的参数必须是有限数，取整后绝对值不超过 ${MAX}`,
+      });
+    }
+  });
+
+  // 各数量级的参数都取得到；结果在安全整数以内的交回精确值，超出的回错误，都与 BigInt 算出的核对
+  it('与 BigInt 逐个核对：固定种子的随机输入', async () => {
+    const random = mulberry32(20261205);
+    /** [0, 2^53) 里均匀的整数：两个随机数拼成 53 位 */
+    const uniform = () => Math.floor(random() * 2 ** 21) * 2 ** 32 + Math.floor(random() * 2 ** 32);
+    /** 各数量级都取得到：均匀的整数再除以随机的 2 的幂 */
+    const anyMagnitude = () => Math.floor(uniform() / 2 ** Math.floor(random() * 53));
+    const below = (bound: number) => Math.floor(random() * bound);
+    /** n·(n − 1)·…·(n − count + 1) */
+    const fallingProduct = (n: number, count: number) =>
+      range(0, count - 1).reduce((acc, i) => acc * BigInt(n - i), 1n);
+    const gcdOf = (a: bigint, b: bigint): bigint => (b === 0n ? a : gcdOf(b, a % b));
+    const check = async (expression: string, value: bigint) =>
+      expect(await call(expression), expression).toEqual(
+        value <= MAX ? exact(expression, value) : tooLarge(expression),
+      );
+
+    for (let n = 0; n <= 30; n++) await check(`factorial(${n})`, factorialOf(n));
+    for (let i = 0; i < 1000; i++) {
+      // k 一半取得小，一半贴着 n（可能小于 0）
+      const n = anyMagnitude();
+      const k = random() < 0.5 ? below(40) : n - below(40);
+      const smaller = Math.min(k, n - k);
+      await check(`comb(${n}, ${k})`, smaller < 0 ? 0n : fallingProduct(n, smaller) / factorialOf(smaller));
+    }
+    for (let i = 0; i < 1000; i++) {
+      const n = anyMagnitude();
+      const k = below(25);
+      await check(`perm(${n}, ${k})`, k > n ? 0n : fallingProduct(n, k));
+    }
+    for (let i = 0; i < 500; i++) {
+      const [a, b] = [anyMagnitude(), anyMagnitude()].map(x => (random() < 0.5 ? -x : x));
+      const [x, y] = [BigInt(Math.abs(a)), BigInt(Math.abs(b))];
+      const gcd = gcdOf(x, y);
+      await check(`gcd(${a}, ${b})`, gcd);
+      await check(`lcm(${a}, ${b})`, gcd === 0n ? 0n : (x / gcd) * y);
+    }
   });
 });
 

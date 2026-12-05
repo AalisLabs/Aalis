@@ -49,7 +49,7 @@ const FUNCTIONS_1: Record<string, (x: number) => number> = {
   deg: (x: number) => (x * 180) / Math.PI,
   rad: (x: number) => (x * Math.PI) / 180,
   // 阶乘
-  factorial: factorial,
+  factorial: n => Number(factorial(n, MAX_EXACT)),
 };
 
 // ===== 内置函数（二元） =====
@@ -60,10 +60,10 @@ const FUNCTIONS_2: Record<string, (a: number, b: number) => number> = {
   atan2: Math.atan2,
   hypot: Math.hypot,
   mod: (a: number, b: number) => ((a % b) + b) % b, // 正取模
-  gcd: gcd,
-  lcm: lcm,
-  comb: comb,
-  perm: perm,
+  gcd: (a, b) => gcd(...integerArgs('gcd', a, b)),
+  lcm: (a, b) => Number(lcm(integerArgs('lcm', a, b), MAX_EXACT)),
+  comb: (n, k) => Number(combination(...integerArgs('comb', n, k), MAX_EXACT)),
+  perm: (n, k) => Number(permutation(...integerArgs('perm', n, k), MAX_EXACT)),
   log_base: (x: number, base: number) => Math.log(x) / Math.log(base),
 };
 
@@ -75,15 +75,28 @@ const FUNCTIONS_VAR: Record<string, (args: number[]) => number> = {
   product: args => args.reduce((a, b) => a * b, 1),
 };
 
-// ===== 辅助数学函数 =====
+// ===== 整数函数 factorial、comb、perm、gcd、lcm 的参数与结果上限 =====
 
-function factorial(n: number): number {
-  if (n < 0 || !Number.isInteger(n)) throw new Error('阶乘仅支持非负整数');
-  if (n > 170) throw new Error('阶乘溢出（最大支持 170!）');
-  let result = 1;
-  for (let i = 2; i <= n; i++) result *= i;
-  return result;
+/**
+ * 整数函数的结果上限：安全整数。求值器里的值都是浮点数，更大的整数只能交回近似值，当成准确值交回就错了（25! 末几位不对，
+ * 拿近似值再算的最小公倍数连数量级都错），所以报错。上限也限住了循环的步数：阶乘、排列数不到 20 步，组合数不到 60 步就超出
+ */
+const MAX_EXACT = BigInt(Number.MAX_SAFE_INTEGER);
+
+/**
+ * comb、perm、gcd、lcm 的两个参数：取整，取整后须是安全整数。更大的数在浮点里不一定是写下的那个数（2^53 之后相邻的整数取出来
+ * 是同一个值），拿它算出的整数结果不是原题的结果，如 comb(2^53 + 1, 2^53) 的两个参数都成了 2^53，算出 1
+ */
+function integerArgs(name: string, a: number, b: number): [number, number] {
+  const args: [number, number] = [Math.round(a), Math.round(b)];
+  if (!args.every(Number.isSafeInteger)) {
+    throw new Error(`${name} 的参数必须是有限数，取整后绝对值不超过 ${Number.MAX_SAFE_INTEGER}`);
+  }
+  return args;
 }
+
+// ===== 整数运算，math_number_theory 共用 =====
+// 阶乘、组合数、排列数、最小公倍数用 BigInt 算，结果逐步增大，超过调用方给的上限即抛错
 
 export function gcd(a: number, b: number): number {
   a = Math.abs(Math.round(a));
@@ -94,36 +107,46 @@ export function gcd(a: number, b: number): number {
   return a;
 }
 
-function lcm(a: number, b: number): number {
-  a = Math.abs(Math.round(a));
-  b = Math.abs(Math.round(b));
-  return a === 0 || b === 0 ? 0 : (a / gcd(a, b)) * b;
+/** 超过上限 max 即抛错，由调用方的 catch 转成 error 返回 */
+function capped(value: bigint, max: bigint): bigint {
+  if (value > max) throw new Error(`结果大于 ${Number(max)}，超出可算的范围`);
+  return value;
 }
 
-function comb(n: number, k: number): number {
-  n = Math.round(n);
-  k = Math.round(k);
-  if (k < 0 || k > n) return 0;
-  if (k === 0 || k === n) return 1;
-  if (k > n - k) k = n - k;
-  // 迭代次数 = k；封顶防 comb(1e15,5e14) 这类超大 k 阻塞事件循环。任何有限结果都需 k 极小
-  // （k≳515 即溢出为 Infinity），10^5 上限远超之，不误拒可表示结果。对齐 factorial 的 170 守卫。
-  if (k > 100000) throw new Error('组合数计算量过大（迭代上限 100000；超此规模结果已溢出）');
-  let result = 1;
-  for (let i = 0; i < k; i++) {
-    result = (result * (n - i)) / (i + 1);
-  }
-  return Math.round(result);
-}
-
-function perm(n: number, k: number): number {
-  n = Math.round(n);
-  k = Math.round(k);
-  if (k < 0 || k > n) return 0;
-  if (k > 100000) throw new Error('排列数计算量过大（迭代上限 100000；超此规模结果已溢出）');
-  let result = 1;
-  for (let i = 0; i < k; i++) result *= n - i;
+export function factorial(n: number, max: bigint): bigint {
+  if (n < 0 || !Number.isInteger(n)) throw new Error('阶乘仅支持非负整数');
+  let result = 1n;
+  for (let i = 2; i <= n; i++) result = capped(result * BigInt(i), max);
   return result;
+}
+
+/** k 换成 min(k, n − k) 后第 i 步得 C(n, i)，逐步增大，中间结果超出上限时最终结果也超出 */
+export function combination(n: number, k: number, max: bigint): bigint {
+  if (k < 0 || k > n) return 0n;
+  k = Math.min(k, n - k);
+  let result = 1n;
+  for (let i = 1; i <= k; i++) result = capped((result * BigInt(n - i + 1)) / BigInt(i), max);
+  return result;
+}
+
+/** 逐个乘上 n、n − 1、…、n − k + 1（都不小于 1），逐步增大 */
+export function permutation(n: number, k: number, max: bigint): bigint {
+  if (k < 0 || k > n) return 0n;
+  let result = 1n;
+  for (let i = 0; i < k; i++) result = capped(result * BigInt(n - i), max);
+  return result;
+}
+
+/** 各项取整、取绝对值后的最小公倍数，有 0 时为 0；不含 0 时逐项增大 */
+export function lcm(numbers: number[], max: bigint): bigint {
+  const values = numbers.map(x => BigInt(Math.abs(Math.round(x))));
+  if (values.includes(0n)) return 0n;
+  return values.reduce((acc, v) => capped((acc / gcdBig(acc, v)) * v, max), 1n);
+}
+
+export function gcdBig(a: bigint, b: bigint): bigint {
+  while (b !== 0n) [a, b] = [b, a % b];
+  return a;
 }
 
 // ===== Token 类型 =====

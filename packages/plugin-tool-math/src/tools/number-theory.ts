@@ -1,5 +1,5 @@
 import type { BoundTools } from '@aalis/api-tools';
-import { gcd } from '../lib/expression.js';
+import { combination, factorial, gcd, gcdBig, lcm, permutation } from '../lib/expression.js';
 
 type IntegerParam = 'n' | 'k' | 'm' | 'start' | 'end' | 'numbers';
 
@@ -45,12 +45,6 @@ function integerParams(op: string, args: Record<string, unknown>): readonly Inte
  * 超过它回错误（阶乘因此最大 170!）。上限也限住了计算量：结果不超过 1024 位，阶乘、组合数、排列数的循环走不到 1030 步就超出
  */
 const MAX_RESULT = BigInt(Number.MAX_VALUE);
-
-/** 超过 MAX_RESULT 即抛错，由处理函数的 catch 转成 error 返回 */
-function capped(value: bigint): bigint {
-  if (value > MAX_RESULT) throw new Error(`结果大于 ${Number.MAX_VALUE}，超出可算的范围`);
-  return value;
-}
 
 export function registerNumberTheoryTools(tools: BoundTools): void {
   tools.register({
@@ -117,7 +111,7 @@ export function registerNumberTheoryTools(tools: BoundTools): void {
           case 'lcm': {
             const nums = (args.numbers as number[]) ?? [n, k];
             if (nums.length < 2) return JSON.stringify({ error: '至少需要 2 个数字' });
-            return JSON.stringify({ lcm: lcm(nums).toString() });
+            return JSON.stringify({ lcm: lcm(nums, MAX_RESULT).toString() });
           }
           case 'is_prime':
             return JSON.stringify({ n, isPrime: isPrime(Math.round(n)) });
@@ -140,11 +134,11 @@ export function registerNumberTheoryTools(tools: BoundTools): void {
             return JSON.stringify({ n, fibonacci: fibonacci(index) });
           }
           case 'factorial':
-            return JSON.stringify({ n, factorial: factorial(n).toString() });
+            return JSON.stringify({ n, factorial: factorial(n, MAX_RESULT).toString() });
           case 'combination':
-            return JSON.stringify({ n, k, result: combination(Math.round(n), Math.round(k)).toString() });
+            return JSON.stringify({ n, k, result: combination(Math.round(n), Math.round(k), MAX_RESULT).toString() });
           case 'permutation':
-            return JSON.stringify({ n, k, result: permutation(Math.round(n), Math.round(k)).toString() });
+            return JSON.stringify({ n, k, result: permutation(Math.round(n), Math.round(k), MAX_RESULT).toString() });
           case 'mod_pow': {
             const modulus = BigInt(Math.round(m));
             if (modulus <= 0n) return JSON.stringify({ error: '模数 m 必须为正整数' });
@@ -279,11 +273,6 @@ function rhoFactor(n: bigint): bigint {
   }
 }
 
-function gcdBig(a: bigint, b: bigint): bigint {
-  while (b !== 0n) [a, b] = [b, a % b];
-  return a;
-}
-
 /** 第 n 个素数（n ≥ 1）：n ≥ 6 时小于 n(ln n + ln ln n)，n < 6 时不超过 11，筛到这个上界取第 n 个 */
 function nthPrime(n: number): number {
   const bound = n < 6 ? 11 : Math.ceil(n * (Math.log(n) + Math.log(Math.log(n))));
@@ -405,37 +394,4 @@ function digitalRoot(n: number): number {
   n = Math.abs(n);
   if (n === 0) return 0;
   return 1 + ((n - 1) % 9);
-}
-
-// ===== 精确的整数运算：结果超过 MAX_RESULT 即停 =====
-
-function factorial(n: number): bigint {
-  if (n < 0 || !Number.isInteger(n)) throw new Error('阶乘仅支持非负整数');
-  let result = 1n;
-  for (let i = 2; i <= n; i++) result = capped(result * BigInt(i));
-  return result;
-}
-
-/** k 换成 min(k, n − k) 后第 i 步得 C(n, i)，逐步增大，中间结果超出上限时最终结果也超出 */
-function combination(n: number, k: number): bigint {
-  if (k < 0 || k > n) return 0n;
-  k = Math.min(k, n - k);
-  let result = 1n;
-  for (let i = 1; i <= k; i++) result = capped((result * BigInt(n - i + 1)) / BigInt(i));
-  return result;
-}
-
-/** 逐个乘上 n、n − 1、…、n − k + 1（都不小于 1），逐步增大 */
-function permutation(n: number, k: number): bigint {
-  if (k < 0 || k > n) return 0n;
-  let result = 1n;
-  for (let i = 0; i < k; i++) result = capped(result * BigInt(n - i));
-  return result;
-}
-
-/** 各项取整、取绝对值后的最小公倍数，有 0 时为 0；不含 0 时逐项增大 */
-function lcm(numbers: number[]): bigint {
-  const values = numbers.map(x => BigInt(Math.abs(Math.round(x))));
-  if (values.includes(0n)) return 0n;
-  return values.reduce((acc, v) => capped((acc / gcdBig(acc, v)) * v), 1n);
 }
