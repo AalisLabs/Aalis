@@ -478,6 +478,7 @@ export default defineLocale<Source>()({
   goToSessionDefaults: 'Go to session defaults',
   settingLayers: 'Session setting layers',
   turnError: 'This turn ran into an error',
+  turnInterrupted: 'Interrupted',
   callKindCommand: '{count, plural, one {# command} other {# commands}}',
   callKindFileChange: '{count, plural, one {# file change} other {# file changes}}',
   callKindOther: '{count, plural, one {# other call} other {# other calls}}',

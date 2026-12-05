@@ -466,6 +466,7 @@ const SOURCE = {
   goToSessionDefaults: '去会话默认',
   settingLayers: '会话设置的层',
   turnError: '这一轮出错了',
+  turnInterrupted: '被打断',
   callKindCommand: '执行命令 {count, number}',
   callKindFileChange: '改动文件 {count, number}',
   callKindOther: '其他 {count, number}',

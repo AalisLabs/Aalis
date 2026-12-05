@@ -194,6 +194,8 @@ export const SessionSummarySchema = z.object({
   running: z.boolean(),
   /** 最近一轮出错 */
   error: z.boolean(),
+  /** 最近一轮被打断、现在没在跑：可以 turn/resume 接着做 */
+  interrupted: z.boolean(),
   /** 只用于「我的」区：她最近一次开口晚于 owner 上次看过（session/markSeen）；房间恒为 false */
   unread: z.boolean(),
   /** 需要我处理：本会话或各级子会话有推出、还没结的审批（与 background、tokens 一样按子树算） */
@@ -208,7 +210,7 @@ export const SessionSummarySchema = z.object({
   tokens: z.object({ input: z.number().nonnegative(), output: z.number().nonnegative() }).optional(),
   /** 最近结束的一轮：结局与结束时间 */
   lastTurn: z.object({ outcome: TurnOutcomeSchema, endedAt: z.number() }).optional(),
-  /** 出错（error 为真）时最近一轮的一句原因；没有原因的没有 */
+  /** 出错或被打断（error 或 interrupted 为真）时最近一轮的一句原因；没有原因的没有 */
   reason: TextSchema.optional(),
   /** 子会话才有：各级父会话的 id 与标题，根会话在前 */
   ancestors: z.array(z.object({ id: z.string(), title: TextSchema })).optional(),
@@ -245,7 +247,7 @@ export const WorkspaceGroupSchema = z.object({
 export type WorkspaceGroup = z.infer<typeof WorkspaceGroupSchema>;
 
 /**
- * 不给 parentId 时列根会话：「我的」区在前，按需要处理的程度（需要我处理、出错、完成未读、运行中）排在前面，其余按最后活动从新到旧；
+ * 不给 parentId 时列根会话：「我的」区在前，按需要处理的程度（需要我处理、出错、被打断、完成未读、运行中）排在前面，其余按最后活动从新到旧；
  * 房间在后，按最后活动从新到旧。给 parentId 时列它的直接子会话，按最后活动从新到旧，不看 section。
  * - instance 只列这个适配器实例接管的房间，platform 只列这个平台还没记下实例的房间（groups 里没有 instance 的那一组），
  *   两者不同时给；房间表据此一次取全一组；
@@ -1117,6 +1119,11 @@ export const sessionMethods = {
   'turn/send': { params: TurnSendParamsSchema, result: EmptySchema },
   /** 工具调用达到上限后继续 */
   'turn/continue': { params: SessionTargetSchema, result: EmptySchema },
+  /**
+   * 接着做被打断的最近一轮：以那一轮的事实（它的人、平台与类别）开一轮，不按发起请求的连接算。最近一轮没有被打断、正在跑、
+   * 或上一次接着做还没落定时回 conflict。交出就回，进展经条目推送
+   */
+  'turn/resume': { params: SessionTargetSchema, result: EmptySchema },
   'turn/abort': { params: TurnAbortParamsSchema, result: EmptySchema },
   /**
    * 手动压缩：压完才回；没有压缩服务回 unsupported，没压成回内部错误（时间线上的压缩通知同样写明失败）。这个会话正在

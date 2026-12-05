@@ -46,6 +46,7 @@ function snapshot(sessionId: string, epoch: string, seq: number): Snapshot {
       updatedAt: 1,
       running: false,
       error: false,
+      interrupted: false,
       unread: false,
       attention: false,
       archived: false,

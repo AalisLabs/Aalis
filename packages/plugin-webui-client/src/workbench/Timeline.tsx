@@ -24,9 +24,9 @@ import { RewindDialog, type RewindTarget, useRewindUndo } from './Rewind';
 import { TOOL_ICONS, ToolCall } from './ToolCall';
 import './Timeline.css';
 
-// 时间线：条目按回合成段，同一回合的条目挨在一起（被别的消息隔开时一轮分成几段），回合的结局（停止、出错、没有回复）写在这一轮
-// 最后一段的末尾，回滚在段的右上角（只给有检查点的回合，菜单按它能回滚什么出项）。没有输入的一轮（如空闲开话题）在第一段开头写
-// 来源。相隔超过 10 分钟的两段之间插一行时间；房间是多人对话，逐条写说话人与时间。
+// 时间线：条目按回合成段，同一回合的条目挨在一起（被别的消息隔开时一轮分成几段），回合的结局（停止、被打断、出错、没有回复）写在
+// 这一轮最后一段的末尾，最近一轮被打断、没在跑时在它下面写原因与「继续」，回滚在段的右上角（只给有检查点的回合，菜单按它能回滚
+// 什么出项）。没有输入的一轮（如空闲开话题）在第一段开头写来源。相隔超过 10 分钟的两段之间插一行时间；房间是多人对话，逐条写说话人与时间。
 // 挨着的同一批工具调用（会话协议的 batch：模型一次回复里发出的）两个起收成一行，按展示种类计数，点开才渲染里面的条目；思考、
 // 写给用户的正文与别的条目把一批隔开；其中有等审批、失败或还在跑的（含转到后台、后台任务还在跑的），或者是还在跑的这一轮最后
 // 一段末尾那一批，不收，免得藏掉要看的东西。只为找工具的调用（lookup）不占行，失败的与等审批的除外。终端照同一条规则，见
@@ -41,7 +41,7 @@ type Item<K extends SessionItem['kind']> = Extract<SessionItem, { kind: K }>;
 /** 指令回复的通知种类：api-session-protocol 的 COMMAND_REPLY_TOPIC */
 const COMMAND_REPLY = 'command-reply';
 const TIME_GAP_MS = 10 * 60_000;
-const OUTCOMES = { aborted: t('stopped'), error: t('turnError') };
+const OUTCOMES = { aborted: t('stopped'), interrupted: t('turnInterrupted'), error: t('turnError') };
 
 /** 一段：一个回合挨在一起的条目（turnId 相同），或一条不在回合里的条目 */
 interface Block {
@@ -148,10 +148,10 @@ function silentCounts(blocks: readonly Block[]): Array<number | undefined> {
   return counts;
 }
 
-/** 段尾写的结局：停止、出错，或没有回复（合并了几轮的写轮数，被并掉的不写） */
+/** 段尾写的结局：停止、被打断、出错，或没有回复（合并了几轮的写轮数，被并掉的不写） */
 function outcomeLine(block: Block, silent: number | undefined): string | undefined {
   const outcome = outcomeOf(block);
-  if (outcome === 'aborted' || outcome === 'error') return text(OUTCOMES[outcome]);
+  if (outcome === 'aborted' || outcome === 'interrupted' || outcome === 'error') return text(OUTCOMES[outcome]);
   if (!silent) return undefined;
   return silent > 1 ? tr('silentTurns', { count: silent }) : tr('noReply');
 }
@@ -189,6 +189,10 @@ interface TimelineProps {
   /** 按 id 找这次调用未结的审批：推给这条连接的，或订阅快照里带来的 */
   approvalOf(approvalId: string): Approval | undefined;
   running: boolean;
+  /** 最近一轮被打断、没在跑（会话摘要的 interrupted） */
+  interrupted: boolean;
+  /** 最近一轮出错或被打断的原因（会话摘要的 reason） */
+  reason?: string;
   fold: Fold;
   before?: string;
   loadEarlier(): Promise<void>;
@@ -208,6 +212,7 @@ export function Timeline(props: TimelineProps) {
     const shown = all.flatMap((block, index) => (drawn(block, counts[index]) ? [index] : []));
     return { blocks: shown.map(index => all[index] as Block), silent: shown.map(index => counts[index]) };
   }, [items]);
+  const latest = useMemo(() => items.findLast(item => item.kind === 'turn')?.turnId, [items]);
   const [rewinding, setRewinding] = useState<RewindTarget>();
   const checkpoints = useMemo(() => new Map(props.rewind?.turns.map(turn => [turn.turnId, turn])), [props.rewind]);
   const undo = useRewindUndo(props.sessionId);
@@ -228,6 +233,7 @@ export function Timeline(props: TimelineProps) {
               {...props}
               block={block}
               last={index === blocks.length - 1}
+              latestTurn={latest}
               silent={silent[index]}
               checkpoint={block.turnId === undefined ? undefined : checkpoints.get(block.turnId)}
               onUndo={() => void undo(block.turnId as string)}
@@ -278,6 +284,8 @@ function Earlier({ load }: { load(): Promise<void> }) {
 interface TurnBlockProps extends TimelineProps {
   block: Block;
   last: boolean;
+  /** 时间线里最近一轮的回合 id */
+  latestTurn?: string;
   /** 没有回复的轮数（合并了前面只有输入的几轮）；被并掉的为 0 */
   silent?: number;
   /** 这一轮的检查点能回滚什么；没有检查点的没有 */
@@ -287,7 +295,7 @@ interface TurnBlockProps extends TimelineProps {
   onUndo(): void;
 }
 
-function TurnBlock({ block, last, silent, checkpoint, onRewind, onUndo, ...props }: TurnBlockProps) {
+function TurnBlock({ block, last, latestTurn, silent, checkpoint, onRewind, onUndo, ...props }: TurnBlockProps) {
   const features = useFeatures();
   const { tasks } = useBackground();
   const settled = block.turn === undefined || block.turn.outcome !== undefined;
@@ -312,6 +320,9 @@ function TurnBlock({ block, last, silent, checkpoint, onRewind, onUndo, ...props
     !props.running &&
     !block.idle;
   const outcomeText = outcomeLine(block, silent);
+  // 最近一轮被打断、没在跑：结局下面写原因与「继续」
+  const resumable =
+    props.interrupted && outcomeOf(block) === 'interrupted' && block.turnId === latestTurn && features.send;
   return (
     <div className="turn">
       {block.source !== undefined && <p className="message-meta">{tr('messageFrom', { source: block.source })}</p>}
@@ -326,6 +337,12 @@ function TurnBlock({ block, last, silent, checkpoint, onRewind, onUndo, ...props
         <p className="turn-outcome" data-outcome={outcomeOf(block)}>
           {outcomeText}
         </p>
+      )}
+      {resumable && (
+        <div className="turn-resume">
+          {props.reason && <p className="turn-outcome">{props.reason}</p>}
+          <ContinueButton sessionId={props.sessionId} method="turn/resume" />
+        </div>
       )}
       {rewindable && (
         <div className="turn-rewind">
@@ -588,11 +605,7 @@ interface NoticeProps {
 }
 
 function Notice({ item, sessionId, fold, continuable }: NoticeProps) {
-  const client = useSessionClient();
   const features = useFeatures();
-  const toast = useToast();
-  const sessions = useProvider(SESSION_PROTOCOL);
-  const [busy, setBusy] = useState(false);
   const spinning = item.step === 'running';
   const Icon = spinning ? LoaderCircle : Info;
   return (
@@ -602,26 +615,37 @@ function Notice({ item, sessionId, fold, continuable }: NoticeProps) {
         <p>{item.text}</p>
         <Attachments attachments={item.attachments} sessionId={sessionId} itemId={item.itemId} fold={fold} />
       </div>
-      {continuable && features.send && (
-        <Button
-          busy={busy}
-          onClick={() => {
-            setBusy(true);
-            client
-              .request('turn/continue', { sessionId })
-              .catch((err: Error) =>
-                toast({
-                  kind: 'danger',
-                  text: tr('actionFailed', { action: t('continueTurn'), error: err.message }),
-                  source: sessions,
-                }),
-              )
-              .finally(() => setBusy(false));
-          }}
-        >
-          {tr('continueTurn')}
-        </Button>
-      )}
+      {continuable && features.send && <ContinueButton sessionId={sessionId} method="turn/continue" />}
     </div>
+  );
+}
+
+/**
+ * 「继续」：工具调用达到上限后请她接着做（turn/continue），或接着做被打断的一轮（turn/resume）。请求在途时不能再点，没成时提示原因
+ */
+function ContinueButton({ sessionId, method }: { sessionId: string; method: 'turn/continue' | 'turn/resume' }) {
+  const client = useSessionClient();
+  const toast = useToast();
+  const sessions = useProvider(SESSION_PROTOCOL);
+  const [busy, setBusy] = useState(false);
+  return (
+    <Button
+      busy={busy}
+      onClick={() => {
+        setBusy(true);
+        client
+          .request(method, { sessionId })
+          .catch((err: Error) =>
+            toast({
+              kind: 'danger',
+              text: tr('actionFailed', { action: t('continueTurn'), error: err.message }),
+              source: sessions,
+            }),
+          )
+          .finally(() => setBusy(false));
+      }}
+    >
+      {tr('continueTurn')}
+    </Button>
   );
 }

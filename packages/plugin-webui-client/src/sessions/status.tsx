@@ -3,19 +3,27 @@ import { text, tr } from '../language';
 import type { SessionSummary } from '../protocol/session-client';
 import { t } from '../texts';
 
-/** 会话的状态，要紧的在前：需要我处理、出错、完成未读、运行中。列表与房间表都按这个先后排 */
-export const STATUS_ORDER = ['attention', 'error', 'unread', 'running'] as const;
+/** 会话的状态，要紧的在前：需要我处理、出错、被打断、完成未读、运行中。列表与房间表都按这个先后排 */
+export const STATUS_ORDER = ['attention', 'error', 'interrupted', 'unread', 'running'] as const;
 
 /** 会话此刻最要紧的一种状态，一种状态一种表达 */
 export const statusOf = (s: SessionSummary) => STATUS_ORDER.find(status => s[status]);
 
-const TEXT = { attention: t('waitingApproval'), error: t('error'), running: t('running') };
+const TEXT = {
+  attention: t('waitingApproval'),
+  error: t('error'),
+  interrupted: t('turnInterrupted'),
+  running: t('running'),
+};
 
-/** 写成一句的状态：出错写最近一轮的原因，没有原因时写「出错」；完成未读不写字，只靠行首标记与加粗 */
+/**
+ * 写成一句的状态：出错、被打断写最近一轮的原因，没有原因时写「出错」「被打断」；被打断用需要处理的颜色；完成未读不写字，只靠
+ * 行首标记与加粗
+ */
 export function SessionStatus({ session, status }: { session: SessionSummary; status: keyof typeof TEXT }) {
   return (
-    <StatusText state={status}>
-      {status === 'error' ? (session.reason ?? text(TEXT.error)) : text(TEXT[status])}
+    <StatusText state={status === 'interrupted' ? 'attention' : status}>
+      {status === 'error' || status === 'interrupted' ? (session.reason ?? text(TEXT[status])) : text(TEXT[status])}
     </StatusText>
   );
 }

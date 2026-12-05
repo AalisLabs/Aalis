@@ -175,6 +175,14 @@ describe('「后台」标签', () => {
           parentId: 's1',
           lastTurn: { outcome: 'aborted', endedAt: AT + 1000 },
         }),
+        summary('c-cut', {
+          title: '断了的子任务',
+          kind: 'task',
+          parentId: 's1',
+          interrupted: true,
+          reason: '与模型服务的连接中途断开',
+          lastTurn: { outcome: 'interrupted', endedAt: AT + 1500 },
+        }),
       ],
       'c-run': [
         summary('g', {
@@ -197,8 +205,8 @@ describe('「后台」标签', () => {
       backgroundTask('t-stopped', { label: 'pdf_convert', status: 'stopped', endedAt: AT + 1000 }),
       backgroundTask('t-other', { sessionId: 's2', label: 'draw_image' }),
     ];
-    app = await renderApp('/s/s1/background', handlers({ session: { childCount: 5 }, tasks, children }));
-    const sessions = await panel().findByRole('region', { name: '子会话 · 5' });
+    app = await renderApp('/s/s1/background', handlers({ session: { childCount: 6 }, tasks, children }));
+    const sessions = await panel().findByRole('region', { name: '子会话 · 6' });
     const calls = panel().getByRole('region', { name: '工具调用 · 4' });
     expect(sessions.compareDocumentPosition(calls) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
@@ -209,7 +217,7 @@ describe('「后台」标签', () => {
     const fresh = within(sessions).getByRole('link', { name: /刚建的子任务/ });
     expect(running.compareDocumentPosition(fresh) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(sessions).queryByRole('link', { name: /做完的子任务/ })).toBeNull();
-    const endedSessions = within(sessions).getByRole('button', { name: '已结束 · 3' });
+    const endedSessions = within(sessions).getByRole('button', { name: '已结束 · 4' });
     expect(endedSessions.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(endedSessions);
     const done = within(sessions).getByRole('link', { name: /做完的子任务/ });
@@ -220,6 +228,9 @@ describe('「后台」标签', () => {
     expect(failed.textContent).toContain('模型服务返回 500');
     expect(failed.querySelector('.status-text')?.getAttribute('data-state')).toBe('error');
     expect(within(sessions).getByRole('link', { name: /停掉的子任务/ }).textContent).toContain('已停止');
+    const cut = within(sessions).getByRole('link', { name: /断了的子任务/ });
+    expect(cut.textContent).toContain('与模型服务的连接中途断开');
+    expect(cut.querySelector('.status-text')?.getAttribute('data-state')).toBe('attention');
 
     expect(within(calls).getByText('npm run dev')).toBeTruthy();
     expect(within(calls).queryByText('make test')).toBeNull();

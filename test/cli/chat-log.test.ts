@@ -18,6 +18,10 @@ const said = (itemId: string, turnId?: string, text = `<${itemId}>`): TimelineIt
 const order = (log: ChatLog) =>
   log.layout(() => false).flatMap(part => ('row' in part ? ('item' in part.row ? [part.row.item.itemId] : []) : []));
 
+/** 排好的各项里被打断的回合：交出这一行要不要写怎么接着做 */
+const cuts = (log: ChatLog) =>
+  log.layout(() => false).flatMap(part => ('interrupted' in part ? [part.interrupted] : []));
+
 describe('终端聊天区放条目', () => {
   it('带 insertBefore 的新条目排在那一条之前；那一条不在时接在最后；已有的原地更新', () => {
     const log = new ChatLog();
@@ -40,6 +44,55 @@ describe('终端聊天区放条目', () => {
     log.upsert({ ...turn, outcome: 'replied' }, 't1');
     log.upsert(said('丁'));
     expect(order(log)).toEqual(['甲', '乙', '想', '丙', '丁']);
+  });
+
+  it('被打断的一轮在它的条目后面占一行；只有最近一轮、没有在跑的回合时写怎么接着做；快照照同样的规则', () => {
+    const log = new ChatLog();
+    const turn = (turnId: string, outcome?: 'interrupted' | 'replied'): TimelineItem => ({
+      kind: 'turn',
+      itemId: turnId,
+      turnId,
+      at: 0,
+      ...(outcome ? { outcome } : {}),
+    });
+    log.upsert(turn('t1'));
+    log.upsert(said('一', 't1'));
+    log.upsert(turn('t1', 'interrupted'), 't1');
+    log.upsert(turn('t1', 'interrupted'), 't1');
+    expect(
+      log.layout(() => false).map(part => ('interrupted' in part ? 'cut' : 'row' in part ? 'row' : 'lines')),
+    ).toEqual(['row', 'cut']);
+    expect(cuts(log)).toEqual([true]);
+    log.upsert(turn('t2'));
+    expect(cuts(log), '开了下一轮').toEqual([false]);
+    log.upsert(said('二', 't2'));
+    log.upsert(turn('t2', 'interrupted'), 't2');
+    expect(cuts(log)).toEqual([false, true]);
+    log.upsert(turn('t3'));
+    log.upsert(turn('t3', 'replied'));
+    expect(cuts(log), '最近一轮回复了').toEqual([false, false]);
+
+    log.load([said('1700', 't1'), turn('t1', 'interrupted'), said('1701', 't2'), turn('t2', 'interrupted')]);
+    expect(cuts(log)).toEqual([false, true]);
+    log.load([said('1700', 't1'), turn('t1', 'interrupted'), turn('t2')]);
+    expect(cuts(log), '快照里最近一轮还在跑').toEqual([false]);
+
+    const overlapping = new ChatLog();
+    overlapping.upsert(turn('t1'));
+    overlapping.upsert(turn('t2'));
+    overlapping.upsert(turn('t2', 'interrupted'));
+    expect(cuts(overlapping), '还有别的回合在跑').toEqual([false]);
+    overlapping.upsert(turn('t1', 'replied'));
+    expect(cuts(overlapping)).toEqual([true]);
+  });
+
+  it('被打断的回合占的一项同样计进上限，超出从最早的裁', () => {
+    const log = new ChatLog();
+    for (let i = 0; i < 300; i++) log.upsert(said(String(i)));
+    log.upsert({ kind: 'turn', itemId: 't1', turnId: 't1', at: 0, outcome: 'interrupted' });
+    expect(order(log)).toHaveLength(299);
+    expect(order(log)[0]).toBe('1');
+    expect(cuts(log)).toHaveLength(1);
   });
 
   it('标了 replace 的（落了库的消息被改写）：已有的原地换掉，没有的不放（它在已裁掉的更早部分里）', () => {

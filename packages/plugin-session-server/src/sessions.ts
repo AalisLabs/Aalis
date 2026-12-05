@@ -46,6 +46,9 @@ import { t } from './texts.js';
 /** 列表一页的默认条数 */
 const PAGE_SIZE = 50;
 
+/** 「我的」区靠前的状态，要紧的在前；一个会话按它最要紧的那一种排 */
+const OWNER_RANK = ['attention', 'error', 'interrupted', 'unread', 'running'] as const;
+
 interface SessionDeps {
   sm: SessionManagerService;
   seen: SeenStore;
@@ -179,7 +182,10 @@ export function createSessions(deps: SessionDeps) {
     const below = descendantsOf(info);
     const tokens = tokensOf([info, ...below]);
     const ancestors = ancestorsOf(info).map(labelOf);
-    const reason = info.status === 'error' ? info.lastTurn?.error : undefined;
+    const running = deps.isRunning(info.id);
+    // 最近一轮被打断、现在没在跑：可以接着做
+    const interrupted = info.lastTurn?.outcome === 'interrupted' && !running;
+    const reason = info.status === 'error' || interrupted ? info.lastTurn?.error : undefined;
     const place = placeOf(info);
     return {
       id: info.id,
@@ -196,8 +202,9 @@ export function createSessions(deps: SessionDeps) {
       createdAt: info.createdAt,
       updatedAt: info.updatedAt,
       lastReplyAt: info.lastReplyAt,
-      running: deps.isRunning(info.id),
+      running,
       error: info.status === 'error',
+      interrupted,
       unread: !room && info.lastReplyAt !== undefined && (seenAt === undefined || info.lastReplyAt > seenAt),
       attention: [info, ...below].some(each => deps.hasApproval(each.id)),
       archived: info.status === 'archived',
@@ -353,7 +360,7 @@ export function createSessions(deps: SessionDeps) {
   }
 
   /**
-   * 根会话：「我的」区在前，需要我处理、出错、完成未读、运行中依次靠前，其余按最后活动；房间在后，按最后活动。
+   * 根会话：「我的」区在前，需要我处理、出错、被打断、完成未读、运行中依次靠前，其余按最后活动；房间在后，按最后活动。
    * 子会话按最后活动。缺省不含已归档的，archived 为真时只列已归档的，按最后一次对话排，不给 parentId 时另带日期组；
    * background 只列有后台工作的，归档与否都列；instance、platform 只列一组房间；from、to 按最后一次对话的时刻筛。
    */
@@ -378,8 +385,12 @@ export function createSessions(deps: SessionDeps) {
     let listed = rows.map(info => summarize(info, tasks));
     if (!parent && params.section) listed = listed.filter(summary => summary.section === params.section);
     if (params.background) listed = listed.filter(summary => summary.background > 0);
-    const rank = (s: SessionSummary) =>
-      parent ? 0 : s.section === 'rooms' ? 5 : s.attention ? 0 : s.error ? 1 : s.unread ? 2 : s.running ? 3 : 4;
+    const rank = (s: SessionSummary) => {
+      if (parent) return 0;
+      if (s.section === 'rooms') return OWNER_RANK.length + 1;
+      const at = OWNER_RANK.findIndex(status => s[status]);
+      return at < 0 ? OWNER_RANK.length : at;
+    };
     if (archived) listed.sort((a, b) => talkedAt(b) - talkedAt(a));
     else listed.sort((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt);
 

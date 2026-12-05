@@ -75,7 +75,7 @@ const uses = {
   sessionSettings: optional(sessionSettings),
   /** 宿主配置文档变了（watch）也推 session/config/changed；只收通知，用只读窄面 */
   document: optional(ownHostConfig),
-  /** turn/send、turn/continue 发的入站消息只有它收；缺席时这两个方法回 unsupported */
+  /** turn/send、turn/continue、turn/resume 发的入站消息只有它收；缺席时这三个方法回 unsupported */
   gateway: optional(gateway),
   /** 停止回合 */
   agent: optional(agent),
@@ -212,6 +212,7 @@ async function run(caps: Caps): Promise<void> {
     todoList: caps.todoList,
     commands: caps.commands,
     requireSession: sessions.requireSession,
+    isRunning: id => timeline.isRunning(id),
     requestUsage,
     ownerPrompt: timeline.ownerPrompt,
   });

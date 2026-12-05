@@ -16,8 +16,8 @@ export default defineLocale<Source>()({
   notSent: 'This line was not sent: {reason}',
   notConnected: 'not connected to {app}',
   subscribeFailed: 'Could not follow session {session}: {reason}',
-  localUsage:
-    'Usage: /new starts another session; /resume lists your sessions, /resume <number or session id> returns to one',
+  localUsage: 'Usage:',
+  continueFailed: 'Could not resume: {reason}',
   resumeHeading: 'Your sessions (/resume <number> returns to one):',
   resumeEmpty: 'You have no sessions',
   resumeRow: '{index, number}. {title} · {at, datetime, short}',
@@ -27,6 +27,9 @@ export default defineLocale<Source>()({
   sessionRunning: 'running',
   sessionAttention: 'needs you',
   sessionError: 'error',
+  sessionInterrupted: 'interrupted',
+  turnInterrupted: 'This turn was interrupted',
+  turnInterruptedHint: 'This turn was interrupted. Type /continue to resume it',
   sessionUnread: 'new reply',
   attachmentKind: '{kind, select, image {Image} audio {Audio} video {Video} file {File} other {Attachment}}',
   toolRun: 'Run {command}',
@@ -96,6 +99,7 @@ export default defineLocale<Source>()({
   helpSessions: 'Sessions',
   helpNew: 'Start another session (the next line creates it)',
   helpResume: 'List your sessions; /resume <number or session id> returns to one',
+  helpContinue: "Resume the current session's interrupted turn",
   helpConnection: 'Connection',
   connectionAddress: 'Address',
   connectionData: 'Data directory',
@@ -103,7 +107,7 @@ export default defineLocale<Source>()({
   helpTips: 'Tips',
   tipRestore: '• The original terminal content is restored on exit (alternate screen).',
   tipCommands:
-    '• Input starting with / is a command: /new and /resume are handled by the terminal, the others by {app} (type /help to list them); anything else goes to the agent.',
+    '• Input starting with / is a command: /new, /resume and /continue are handled by the terminal, the others by {app} (type /help to list them); anything else goes to the agent.',
   tipKeys: '• ↑/↓, PgUp/PgDn and Home/End scroll the help page; select and copy text with the terminal’s own controls.',
   viewLine:
     '{view} · {total, plural, one {# line} other {# lines}} · scroll {scroll}  ·  press Ctrl+T to return to chat',

@@ -15,7 +15,7 @@ import {
 import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
-import type { ChatResponse } from '../../packages/api-llm/src/index.js';
+import { type ChatResponse, TransientError } from '../../packages/api-llm/src/index.js';
 import { media, sessionAttachmentsUri } from '../../packages/api-media/src/index.js';
 import { compression, memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
@@ -57,7 +57,7 @@ import { provideGateway } from '../fixtures/gateway.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
-import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { createMockLLMPlugin, type MockLLMOptions } from '../fixtures/mock-llm.js';
 import { seedRooms } from '../fixtures/rooms.js';
 import { fixedRef, pngMediaRuntime, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
 import { client } from '../fixtures/session-client.js';
@@ -110,16 +110,18 @@ const adapterPlugin = (name: string, adapter: Partial<PlatformAdapter>) =>
 /**
  * 会话服务连同会话管理、消息归档与内存记忆。checkpoint、待办、agent 与 authority 是替身：
  * 记下调用，按用例给结果。slowHistory 为真时读历史（多于一条的）要等 releaseHistory 放行：存档头一次写某个会话之前只读它最后
- * 一条给时钟定下限，不卡它；给了 beforeWrite 时存储的每次写入先等它（它拒绝则这次写入失败）。
+ * 一条给时钟定下限，不卡它；给了 beforeWrite 时存储的每次写入先等它（它拒绝则这次写入失败）。日志缺省不记，给了 logger 时记进它。
  */
 async function setup({
   slowHistory = false,
   beforeWrite,
+  logger = silent,
 }: {
   slowHistory?: boolean;
   beforeWrite?: (uri: string) => Promise<void>;
+  logger?: Logger;
 } = {}) {
-  const app = new App({ logLevel: 'error', logger: silent });
+  const app = new App({ logLevel: 'error', logger });
   apps.push(app);
   const home = provideHome(app);
   await registerHubs(app);
@@ -3768,6 +3770,7 @@ describe('回合控制', () => {
     for (const [method, params] of [
       ['turn/send', { sessionId: s.id, content: '你好' }],
       ['turn/continue', { sessionId: s.id }],
+      ['turn/resume', { sessionId: s.id }],
       ['turn/abort', { sessionId: s.id }],
       ['turn/rewind', { sessionId: s.id, turnId: 't', scope: 'code' }],
       ['turn/rewind/undo', { sessionId: s.id, turnId: 't' }],
@@ -3885,6 +3888,142 @@ describe('回合控制', () => {
   });
 });
 
+describe('接着做被打断的一轮（turn/resume）', () => {
+  /** 网关换成记下注入的替身：ingressMessage 记下这一条，交回的 Promise 等用例落定它（续的那一轮结束，或在入站相位被挡下） */
+  function ingressGateway(app: App, withdraw: () => void) {
+    withdraw();
+    const injected: Array<{ message: IncomingMessage; settle: (error?: Error) => void }> = [];
+    app.bind({ provide }).provide.use(gateway, {
+      dispatchOutbound: async () => {},
+      ingressMessage: (message: IncomingMessage) =>
+        new Promise<void>((resolve, reject) =>
+          injected.push({ message, settle: error => (error ? reject(error) : resolve()) }),
+        ),
+    } as never);
+    return injected;
+  }
+
+  it('最近一轮被打断、没在跑：以那一轮的事实注入一条宿主通知，不等续的那一轮跑完就回；会话不在回 not-found', async () => {
+    const { app, server, sm, openTurn, withdrawGateway } = await setup();
+    const injected = ingressGateway(app, withdrawGateway);
+    const s = await sm.createSession({ name: 'S' });
+    await openTurn(s.id).finish('interrupted');
+    const origin = sm.getSession(s.id)?.lastTurn?.origin;
+    expect(origin).toEqual({
+      platform: 'webui',
+      userId: 'console',
+      people: [{ platform: 'webui', userId: 'console' }],
+    });
+    const c = client(server());
+    await c.init();
+
+    expect(await c.call('turn/resume', { sessionId: s.id })).toEqual({});
+    expect(injected.map(({ message }) => message)).toEqual([
+      {
+        content: expect.stringMatching(/^\[接着做\] /),
+        sessionId: s.id,
+        platform: 'webui',
+        source: 'session-server:resume',
+        fromTurn: origin,
+        hostNotice: { kind: 'turn-resume', text: expect.objectContaining({ i18n: '@aalis/plugin-session-server' }) },
+      },
+    ]);
+    expect((await c.fail('turn/resume', { sessionId: 'session-nope' })).data?.code).toBe('not-found');
+  });
+
+  it('房间里被打断的一轮：续的那一轮按原来那一轮的平台与人算，不按点「继续」的连接', async () => {
+    const { app, server, openTurn, withdrawGateway } = await setup();
+    const injected = ingressGateway(app, withdrawGateway);
+    await openTurn(ROOM).finish('interrupted');
+    const c = client(server());
+    await c.init();
+    await c.call('turn/resume', { sessionId: ROOM });
+    expect(injected.map(({ message }) => [message.platform, message.fromTurn])).toEqual([
+      ['onebot', { platform: 'onebot', userId: '424242', people: [{ platform: 'onebot', userId: '424242' }] }],
+    ]);
+  });
+
+  it('最近一轮不是被打断、正在跑、点过还没落定时回 conflict，不注入；落定之后最近一轮还是被打断的可以再点', async () => {
+    const { app, server, sm, openTurn, withdrawGateway } = await setup();
+    const injected = ingressGateway(app, withdrawGateway);
+    const s = await sm.createSession({ name: 'S' });
+    const c = client(server());
+    await c.init();
+    const conflict = async () => (await c.fail('turn/resume', { sessionId: s.id })).data?.code;
+
+    expect(await conflict(), '还没有一轮').toBe('conflict');
+    await openTurn(s.id).finish('aborted');
+    expect(await conflict(), '最近一轮被停下').toBe('conflict');
+    await openTurn(s.id).finish('interrupted');
+    const running = openTurn(s.id);
+    await running.ask();
+    expect(await conflict(), '正在跑').toBe('conflict');
+    await running.finish('interrupted');
+
+    const [first, second] = await Promise.all([
+      c.call('turn/resume', { sessionId: s.id }),
+      c.fail('turn/resume', { sessionId: s.id }),
+    ]);
+    expect([first, second.data?.code]).toEqual([{}, 'conflict']);
+    expect(await conflict(), '续的那一轮还没落定').toBe('conflict');
+    expect(injected).toHaveLength(1);
+    // 在入站相位被挡下：这一轮没开，最近一轮还是被打断的
+    injected[0].settle();
+    await vi.waitFor(async () => expect(await c.call('turn/resume', { sessionId: s.id })).toEqual({}));
+    expect(injected).toHaveLength(2);
+  });
+
+  it('交出之后网关报错：记一条告警，可以再点', async () => {
+    const warned: string[] = [];
+    const logger: Logger = { ...silent, warn: message => void warned.push(message), child: () => logger };
+    const { app, server, sm, openTurn, withdrawGateway } = await setup({ logger });
+    const injected = ingressGateway(app, withdrawGateway);
+    const s = await sm.createSession({ name: 'S' });
+    await openTurn(s.id).finish('interrupted');
+    const c = client(server());
+    await c.init();
+    await c.call('turn/resume', { sessionId: s.id });
+    injected[0].settle(new Error('<网关出错>'));
+    await vi.waitFor(() => expect(warned.filter(line => line.includes(s.id))).toHaveLength(1));
+    expect(await c.call('turn/resume', { sessionId: s.id })).toEqual({});
+  });
+
+  /** 被打断的会话，一条附件还没存完的消息排在前面，之后点「继续」 */
+  async function behindSlowSend() {
+    const slow = deferred();
+    const s0 = await setup({ beforeWrite: uri => (uri.endsWith('.png') ? slow.promise : Promise.resolve()) });
+    const injected = ingressGateway(s0.app, s0.withdrawGateway);
+    const s = await s0.sm.createSession({ name: 'S' });
+    await s0.openTurn(s.id).finish('interrupted');
+    const inbound: string[] = [];
+    s0.host.events.use.on('inbound:message', msg => void inbound.push(String(msg.content)));
+    const c = client(s0.server());
+    await c.init();
+    const sent = c.call('turn/send', { sessionId: s.id, content: '<看图>', attachments: [{ data: PNG_DATA_URL }] });
+    const resumed = c.call('turn/resume', { sessionId: s.id });
+    await c.call('sessions/list', {});
+    return { ...s0, slow, injected, inbound, sent, resumed };
+  }
+
+  it('与发消息排在同一队里：前面那条交出之后才核、才注入', async () => {
+    const { slow, injected, inbound, sent, resumed } = await behindSlowSend();
+    expect(injected).toEqual([]);
+    slow.resolve();
+    await Promise.all([sent, resumed]);
+    expect(inbound).toEqual(['<看图>']);
+    expect(injected).toHaveLength(1);
+  });
+
+  it('会话服务开始关时还排着的不再注入（连接已断，客户端按没成算）', async () => {
+    const { app, slow, injected, sent, resumed } = await behindSlowSend();
+    await app.plugins.disable(sessionServerPlugin.name);
+    slow.resolve();
+    await expect(resumed).rejects.toThrow('turn/resume 没有回应');
+    await expect(sent).rejects.toThrow('turn/send 没有回应');
+    expect(injected).toEqual([]);
+  });
+});
+
 // ════════════════════════════════════════════════════════════
 // 接真的 agent 与网关
 // ════════════════════════════════════════════════════════════
@@ -3925,7 +4064,7 @@ function provideRecognition(app: App, gate: Promise<void>, visionMode: VisionSet
 const mediaSteps = (items: SessionItem[]) => items.filter(i => i.kind === 'notice' && i.topic === 'media');
 
 async function startAgent(
-  responses: ChatResponse[],
+  responses: MockLLMOptions['responses'],
   probe: (ctx: ToolCallContext) => Promise<string>,
   display?: ToolDisplay,
   /** 会话 S 的创建来源：不给即没有（受众判为 internal） */
@@ -4637,5 +4776,40 @@ describe('接 agent 与网关', () => {
       { kind: 'agent-message', text: '好了', attachments: [] },
     ]);
     expect(history).toEqual(live);
+  });
+
+  it('断网被打断的一轮：摘要标出被打断与原因；turn/resume 开的一轮由被打断那一轮的人续、类别随它，做完之后不再是被打断', async () => {
+    const reason = { i18n: 'test', key: 'k', source: '<断网>' };
+    let calls = 0;
+    const ctxs: ToolCallContext[] = [];
+    const { host, s, c, inputs, turnItems } = await startAgent(
+      () => {
+        calls += 1;
+        if (calls === 1) throw new TransientError(reason);
+        return calls === 2 ? callProbe : { content: '接着做完了' };
+      },
+      async ctx => {
+        ctxs.push(ctx);
+        return 'ok';
+      },
+    );
+    await c.call('turn/send', { sessionId: s.id, content: '帮我查' });
+    await vi.waitFor(() => expect(turnItems().at(-1)).toMatchObject({ outcome: 'interrupted' }));
+    // 文字对象按连接的语言渲染成文字交出
+    await vi.waitFor(async () =>
+      expect(await c.summary(s.id)).toMatchObject({ interrupted: true, reason: reason.source }),
+    );
+    const origin = host.sessionManager.use.getSession(s.id)?.lastTurn?.origin;
+
+    await c.call('turn/resume', { sessionId: s.id });
+    await vi.waitFor(() => expect(turnItems().at(-1)).toMatchObject({ outcome: 'replied' }));
+    expect(inputs.at(-1)).toMatchObject({
+      source: 'session-server:resume',
+      fromTurn: origin,
+      hostNotice: { kind: 'turn-resume' },
+    });
+    expect(ctxs.map(ctx => [ctx.people, ctx.inbound?.fromTurn])).toEqual([[origin?.people, origin]]);
+    await vi.waitFor(async () => expect(await c.summary(s.id)).toMatchObject({ interrupted: false }));
+    expect(await c.summary(s.id)).not.toHaveProperty('reason');
   });
 });

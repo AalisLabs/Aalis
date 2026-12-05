@@ -20,6 +20,7 @@ const ALLOWED = new Map<string, string>([
     'plugin-session-manager/index.ts',
     '记录：被打断的那一轮的事实（含它自己的发起它的那一轮）记进会话的 lastTurn.origin，供「继续」带回、校验读回的形状',
   ],
+  ['plugin-session-server/turns.ts', '注入方：「继续」那一条带着被打断的那一轮（会话记下的 lastTurn.origin）'],
   ['plugin-tools/background.ts', '注入方：后台任务的结束通知带着发起它的那次调用所在那一轮'],
   [
     'plugin-subagent/subagents.ts',

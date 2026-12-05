@@ -3,6 +3,7 @@ import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BACKGROUND_TASK_NOTICE } from '../../packages/api-tools/src/index.js';
 import { SESSION_PROTOCOL } from '../../packages/plugin-webui-client/src/plugins/list.js';
+import type { SessionSummary } from '../../packages/plugin-webui-client/src/protocol/session-client.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
@@ -1175,6 +1176,52 @@ describe('时间线', () => {
     expect(option.closest('li')?.querySelector('li')?.textContent).toBe('all：全部类型');
     expect(within(card).getByText('清理记录.txt')).toBeTruthy();
     expect(log.getByText('对话已压缩').closest('.notice')).toBeTruthy();
+  });
+
+  it('被打断的一轮写「被打断」；最近一轮被打断、没在跑时在它最后一段下面写原因与「继续」，点了发 turn/resume，请求在途时不能再点；更早被打断的不给；回合在跑或没有对话服务时不出现', async () => {
+    const items = [
+      userMessage('u1', '第一句', { turnId: 't1', entry: 'opened' }),
+      turn('t1', { outcome: 'interrupted' }),
+      userMessage('u2', '第二句', { turnId: 't2', entry: 'opened' }),
+      userMessage('x1', '<插话>'),
+      agentMessage('a2', '<半句>', { turnId: 't2' }),
+      turn('t2', { outcome: 'interrupted' }),
+    ];
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot(items, { session: { interrupted: true, reason: '与模型服务的连接中途断开' } }),
+      'turn/resume': () => ({}),
+    });
+    const region = await timeline();
+    const log = within(region);
+    expect([...region.querySelectorAll('[data-outcome]')].map(node => node.textContent)).toEqual(['被打断', '被打断']);
+    const resume = log.getByRole('button', { name: '继续' }) as HTMLButtonElement;
+    expect(log.getAllByRole('button', { name: '继续' })).toHaveLength(1);
+    expect(resume.closest('.turn')?.textContent).toContain('<半句>');
+    expect(resume.closest('.turn')?.textContent).not.toContain('第二句');
+    expect(resume.closest('.turn')?.textContent).toContain('与模型服务的连接中途断开');
+    fireEvent.click(resume);
+    fireEvent.click(resume);
+    await vi.waitFor(() => expect(requests('turn/resume')).toEqual([{ sessionId: 's1' }]));
+    await vi.waitFor(() => expect(resume.disabled).toBe(false));
+    expect(requests('turn/resume')).toHaveLength(1);
+
+    const changed = (fields: Partial<SessionSummary>) =>
+      act(() =>
+        server().notify('sessions/changed', {
+          upserts: [summary('s1', fields)],
+          removes: [],
+          groups: [],
+          workspaces: [HOME_WORKSPACE],
+        }),
+      );
+    changed({ running: true });
+    expect(log.queryByRole('button', { name: '继续' })).toBeNull();
+    expect(log.queryByText('与模型服务的连接中途断开')).toBeNull();
+    changed({ interrupted: true });
+    expect(log.getByRole('button', { name: '继续' })).toBeTruthy();
+    act(() => server().notify('features/changed', { features: { ...INIT.features, send: false } }));
+    expect(log.queryByRole('button', { name: '继续' })).toBeNull();
   });
 
   it('「继续」只给最后一段里的通知，回合在跑时不出现', async () => {

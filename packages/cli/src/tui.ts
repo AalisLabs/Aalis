@@ -368,18 +368,29 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
     if (!text) return;
     this.history.push(text);
     if (this.history.length > 100) this.history.shift();
-    // /new、/resume 由客户端处理，别的斜杠指令同样原样发出，由实例的指令服务处理；与发出的行排在同一队里，换了会话之后的话发到
-    // 新会话。一行没发出去不挡后面的行
+    // /new、/resume、/continue 由客户端处理，别的斜杠指令同样原样发出，由实例的指令服务处理；与发出的行排在同一队里，换了会话之后
+    // 的话发到新会话。一行没发出去不挡后面的行
     const command = parseLocal(text);
     this.delivering = this.delivering
       .then(() => (command ? this.local(command) : this.deliver(text)))
       .catch(err => this.notSent(err));
   }
 
-  /** 客户端自己处理的指令：换会话先清空聊天区，订上之后画它快照里的条目；没成时聊天区写一行原因 */
+  /**
+   * 客户端自己处理的指令：换会话先清空聊天区，订上之后画它快照里的条目；接着做发给当前会话，还没有会话时写用法；没成时聊天区写一行
+   * 原因
+   */
   private async local(command: LocalCommand): Promise<void> {
     const { view } = this.deps;
-    if (command.name === 'usage') return this.systemLine(t('localUsage'));
+    if (command.name === 'usage') return this.usage();
+    if (command.name === 'continue') {
+      const sessionId = view.current();
+      if (sessionId === undefined) return this.usage();
+      await view
+        .request('turn/resume', { sessionId })
+        .catch(err => this.systemLine(t('continueFailed', { reason: this.reasonOf(err) })));
+      return;
+    }
     if (command.name === 'new') {
       this.log.clear();
       return view.open(undefined);
@@ -397,6 +408,14 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
     await view
       .open(sessionId)
       .catch(err => this.systemLine(t('subscribeFailed', { session: sessionId, reason: this.reasonOf(err) })));
+  }
+
+  /** 用法：开头一行，之后终端自己处理的指令各一行 */
+  private usage(): void {
+    this.systemLine(
+      t('localUsage'),
+      ...LOCAL_COMMANDS.map(([command, text]) => `${command}  ${this.deps.localize(text)}`),
+    );
   }
 
   /** 列出「我的」区的前 20 个会话（排法同会话列表），记下编号 */
@@ -550,7 +569,15 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
     // 欢迎行在最前，聊天区的各项接在后面。宽度感知截断为单行；超长内容直接尾部省略
     const items = this.log
       .layout(this.deps.view.taskRunning)
-      .flatMap(part => ('lines' in part ? part.lines : this.rowLines(part.row)));
+      .flatMap(part =>
+        'lines' in part
+          ? part.lines
+          : 'row' in part
+            ? this.rowLines(part.row)
+            : this.block(chalk.yellow('◆ System'), [
+                this.deps.localize(t(part.interrupted ? 'turnInterruptedHint' : 'turnInterrupted')),
+              ]),
+      );
     return [chalk.gray(this.formatCont()) + chalk.gray(welcome), ...items].map(raw => `  ${clipAnsi(raw, inner)}`);
   }
 
@@ -764,6 +791,13 @@ const speakerName = (speaker: Extract<Entry, { kind: 'user-message' }>['speaker'
 
 // ===== 帮助页 =====
 
+/** 终端自己处理的指令与说明：帮助页的「会话」一节与用法同一份 */
+const LOCAL_COMMANDS: Array<[string, TextRef]> = [
+  ['/new', t('helpNew')],
+  ['/resume', t('helpResume')],
+  ['/continue', t('helpContinue')],
+];
+
 /** 帮助页：各节的标题与「按键、作用」行，末尾一节是提示 */
 const helpPage = (app: string) => ({
   sections: [
@@ -797,10 +831,7 @@ const helpPage = (app: string) => ({
     },
     {
       title: t('helpSessions'),
-      rows: [
-        ['/new', t('helpNew')],
-        ['/resume', t('helpResume')],
-      ],
+      rows: LOCAL_COMMANDS,
     },
     {
       title: t('helpCard'),

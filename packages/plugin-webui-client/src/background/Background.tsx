@@ -258,8 +258,8 @@ function TaskRow({ task, onOutput }: { task: BackgroundTask; onOutput?(): void }
 }
 
 /**
- * 子会话的状态：等你批准（它或它下面的子会话有推出、还没结的审批）、在跑、出错（写原因）、被停止、完成；还没执行完一轮的
- * 没有
+ * 子会话的状态：等你批准（它或它下面的子会话有推出、还没结的审批）、在跑、出错（写原因）、被打断（写原因）、被停止、完成；还没
+ * 执行完一轮的没有
  */
 function childState(
   session: SessionSummary,
@@ -267,6 +267,7 @@ function childState(
   if (session.attention) return { text: tr('waitingApproval'), tone: 'attention' };
   if (active(session)) return { text: tr('running'), tone: 'running' };
   if (session.error) return { text: session.reason ?? tr('error'), tone: 'error' };
+  if (session.interrupted) return { text: session.reason ?? tr('turnInterrupted'), tone: 'attention' };
   if (session.lastTurn?.outcome === 'aborted') return { text: tr('stopped'), tone: 'inactive' };
   return session.lastTurn && { text: tr('done') };
 }

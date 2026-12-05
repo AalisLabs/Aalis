@@ -304,6 +304,7 @@ function GroupRooms({ query, label, accounts }: { query: RoomGroupAddress; label
     s =>
       s.attention ||
       s.error ||
+      s.interrupted ||
       s.running ||
       s.background > 0 ||
       s.id === current ||
@@ -471,7 +472,7 @@ function SessionRow({ session, account }: { session: SessionSummary; account?: b
       }
       detail={room ? undefined : said}
       meta={room ? said || time : time}
-      marker={status === 'running' ? undefined : status}
+      marker={status === 'running' || status === 'interrupted' ? undefined : status}
       current={current}
       menu={<Menu label={tr('more')} items={items} />}
     />

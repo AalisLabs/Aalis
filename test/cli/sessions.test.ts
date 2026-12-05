@@ -6,7 +6,8 @@ import { scriptedInstance, settle, TERMINAL_ENV, terminalOn } from '../fixtures/
 // ════════════════════════════════════════════════════════════
 // 终端里换会话：/new 退订当前会话、清空聊天区，下一句话再新建；/resume 列出「我的」区的前 20 个会话（编号、标题、最后活动与
 // 状态，当前的标出来），/resume <编号或会话 id> 退订当前会话、清空聊天区、订上它并画出快照里的条目，之后的话发到它。编号指最近
-// 一次列出的；没有这一号、订不上、列不出时聊天区写一行原因；参数不对时写用法，什么都不发。
+// 一次列出的；没有这一号、订不上、列不出时聊天区写一行原因；参数不对时写用法，什么都不发。/continue 请当前会话接着做被打断的
+// 那一轮，没成时写一行原因，还没有会话时写用法。
 // 实例是照会话协议回应的替身，终端是假 TTY
 // ════════════════════════════════════════════════════════════
 
@@ -35,6 +36,7 @@ const summary = (id: string, title: string, flags: Record<string, boolean> = {})
   updatedAt: Date.UTC(2026, 11, 1, 8, 30),
   running: false,
   error: false,
+  interrupted: false,
   unread: false,
   attention: false,
   archived: false,
@@ -52,6 +54,7 @@ async function setup() {
         summary('new1', '<刚建的>'),
         summary('s2', '<早先的>', { running: true, unread: true }),
         summary('s3', '<出过错的>', { error: true, attention: true }),
+        summary('s4', '<断了的>', { interrupted: true }),
       ],
       groups: [],
       workspaces: [],
@@ -59,7 +62,21 @@ async function setup() {
     'session/subscribe': ({ sessionId }) => {
       if (sessionId === 'gone') throw new RequestFailed('<会话不在>', 'not-found');
       const items = sessionId === 'new1' ? [] : [said(`${sessionId}/1`, `<${sessionId} 里的回复>`)];
+      // s4 的最近一轮被打断，更早的一轮也被打断过
+      const cut = (turnId: string) => ({
+        kind: 'turn' as const,
+        itemId: turnId,
+        turnId,
+        at: 0,
+        outcome: 'interrupted' as const,
+      });
+      if (sessionId === 's4') items.splice(0, 0, cut('t0'));
+      if (sessionId === 's4') items.push(cut('t1'));
       return { epoch: 'e1', seq: 0, items, approvals: [] };
+    },
+    'turn/resume': ({ sessionId }) => {
+      if (sessionId !== 's4') throw new RequestFailed('<最近一轮没有被打断>', 'conflict');
+      return {};
     },
   });
   const term = await terminalOn(async () => instance.endpoint, { rows: 30, columns: 100 });
@@ -100,6 +117,7 @@ describe('/resume', () => {
     expect(row('<刚建的>')).toMatch(/│ 1\. <刚建的> · .*\d.* · 当前$/);
     expect(row('<早先的>')).toMatch(/│ 2\. <早先的> · .*\d.* · 运行中 · 有新回复$/);
     expect(row('<出过错的>')).toMatch(/│ 3\. <出过错的> · .*\d.* · 需要处理 · 出错$/);
+    expect(row('<断了的>')).toMatch(/│ 4\. <断了的> · .*\d.* · 被打断$/);
     expect(s.instance.called('turn/send')).toHaveLength(1);
   });
 
@@ -166,21 +184,54 @@ describe('/resume', () => {
   });
 });
 
+describe('/continue', () => {
+  it('被打断的一轮在聊天区写「这一轮被打断」，最近一轮的另写怎么接着做；/continue 对当前会话发 turn/resume', async () => {
+    const s = await setup();
+    await s.say('/resume s4');
+    await s.shown('这一轮被打断。输入 /continue 接着做');
+    const cuts = s.lines().filter(line => line.includes('这一轮被打断'));
+    expect(cuts.map(line => line.includes('/continue'))).toEqual([false, true]);
+    await s.say('/continue');
+    await vi.waitFor(() => expect(s.instance.called('turn/resume').map(r => r.params)).toEqual([{ sessionId: 's4' }]));
+  });
+
+  it('没成（最近一轮没有被打断、在跑）：写一行原因', async () => {
+    const s = await setup();
+    await s.say('/resume s2');
+    await s.shown('<s2 里的回复>');
+    await s.say('/continue');
+    await s.shown('没能接着做：<最近一轮没有被打断>');
+  });
+});
+
 describe('参数不对', () => {
-  it.each(['/new 帮我写个脚本', '/resume 2 3'])('%j：写用法，什么都不发', async line => {
+  it.each([
+    '/new 帮我写个脚本',
+    '/resume 2 3',
+    '/continue 接着说',
+    '/continue',
+  ])('%j（还没有会话）：写用法，什么都不发', async line => {
     const s = await setup();
     await s.say(line);
-    await s.shown('用法：/new 另起会话；/resume 列出「我的」区的会话，/resume <编号或会话 id> 接回一个');
+    await s.shown('/continue  接着做当前会话里被打断的那一轮');
+    const usage = s.lines().flatMap(line => (line.includes('│') ? [line.split('│')[1].trim()] : []));
+    expect(usage.slice(usage.lastIndexOf('用法：'), usage.lastIndexOf('用法：') + 4)).toEqual([
+      '用法：',
+      '/new  另起一个会话（下一句话新建）',
+      '/resume  列出「我的」区的会话；/resume <编号或会话 id> 接回一个',
+      '/continue  接着做当前会话里被打断的那一轮',
+    ]);
     const methods = s.instance.requests.map(r => r.method).filter(method => method !== 'presence/update');
     expect(methods).toEqual(['initialize', 'background/watch', 'background/list']);
   });
 });
 
-it('帮助页写着这两条指令', async () => {
+it('帮助页写着这三条指令', async () => {
   const instance = scriptedInstance();
   const s = await terminalOn(async () => instance.endpoint, { rows: 60, columns: 100 });
   cleanups.push(() => s.exit());
   await s.ctrl('g');
   expect(s.frame()).toMatch(/\/new\s+另起一个会话（下一句话新建）/);
   expect(s.frame()).toMatch(/\/resume\s+列出「我的」区的会话；\/resume <编号或会话 id> 接回一个/);
+  expect(s.frame()).toMatch(/\/continue\s+接着做当前会话里被打断的那一轮/);
 });

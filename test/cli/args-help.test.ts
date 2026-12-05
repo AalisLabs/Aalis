@@ -52,7 +52,7 @@ describe('终端客户端的帮助', () => {
     expect(text).not.toMatch(/aalis/i);
   });
 
-  it('列出认的参数，写明缺省的数据目录；写明终端里 /help 列指令、Ctrl+G 看按键，/new 与 /resume 换会话，Ctrl+C 只退出终端', () => {
+  it('列出认的参数，写明缺省的数据目录；写明终端里 /help 列指令、Ctrl+G 看按键，/new 与 /resume 换会话，/continue 接着做被打断的一轮，Ctrl+C 只退出终端', () => {
     const text = helpText({ name: 'aalis', displayName: 'Aalis' });
     for (const option of ['--data <dir>', '--profile <name>', '-h, --help']) expect(text).toContain(option);
     expect(text).toContain('data/');
@@ -61,6 +61,7 @@ describe('终端客户端的帮助', () => {
     expect(text).toContain(
       '/new starts another session; /resume lists your sessions, and /resume <number or id> returns to one.',
     );
+    expect(text).toContain("/continue resumes the current session's interrupted turn.");
     expect(text).toContain('Ctrl+C leaves the terminal; Aalis keeps running.');
   });
 });

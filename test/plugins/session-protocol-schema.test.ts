@@ -53,6 +53,7 @@ const summary: SessionSummary = {
   lastReplyAt: 2,
   running: false,
   error: false,
+  interrupted: false,
   unread: false,
   attention: true,
   archived: false,
@@ -436,6 +437,10 @@ const methodSamples: MethodSamples = {
     result: { valid: {}, invalid: null },
   },
   'turn/continue': {
+    params: { valid: { sessionId: 'session-1' }, invalid: {} },
+    result: { valid: {}, invalid: null },
+  },
+  'turn/resume': {
     params: { valid: { sessionId: 'session-1' }, invalid: {} },
     result: { valid: {}, invalid: null },
   },
@@ -889,6 +894,20 @@ describe('会话协议 schema 往返', () => {
     const { chat: __, ...local } = summary;
     const own = { ...local, place: { key: 'workspace:default', kind: 'workspace', name: '默认工作区' } };
     expect(roundTrip(schema, { session: own })).toEqual({ session: own });
+  });
+
+  it('摘要必带 interrupted（最近一轮被打断、现在没在跑）；被打断时 reason 是那一轮的原因', () => {
+    const schema = sessionMethods['session/create'].result;
+    const cut = {
+      ...child,
+      error: false,
+      interrupted: true,
+      lastTurn: { outcome: 'interrupted', endedAt: 3 },
+      reason: '断网',
+    };
+    expect(roundTrip(schema, { session: cut })).toEqual({ session: cut });
+    const { interrupted: _, ...unknown } = summary;
+    expect(schema.safeParse({ session: unknown }).success).toBe(false);
   });
 
   it('session/create：workspace 建在那个工作区里，与 parentId 不同时给（子会话随根会话）', () => {

@@ -1,9 +1,9 @@
 // ════════════════════════════════════════════════════════════
-// 回合控制：发消息、工具调用达到上限后继续、停止、手动压缩、回滚与撤销回滚、清空待办，与输入框的指令菜单。
+// 回合控制：发消息、工具调用达到上限后继续、接着做被打断的一轮、停止、手动压缩、回滚与撤销回滚、清空待办，与输入框的指令菜单。
 // 消息以连接的身份（传输层认证出的平台与用户）发进入站事件，经网关进 agent，与平台适配器收到的消息走同一条路；网关不在时
-// 没人收，回 unsupported、不发。附件先存成会话附件（api-media 的 sessionAttachments），消息里带存储地址，与适配器落盘后交出的
-// 同一个形状。停止、压缩、回滚与撤销回滚、清空待办转给对应的服务，服务不在回 unsupported。指令菜单按这条连接的身份向指令服务
-// 取（与这条连接发来的指令同一个身份），服务不在回 unsupported。
+// 没人收，回 unsupported、不发。接着做被打断的一轮不按连接的身份，按那一轮的事实注入。附件先存成会话附件（api-media 的
+// sessionAttachments），消息里带存储地址，与适配器落盘后交出的同一个形状。停止、压缩、回滚与撤销回滚、清空待办转给对应的服务，
+// 服务不在回 unsupported。指令菜单按这条连接的身份向指令服务取（与这条连接发来的指令同一个身份），服务不在回 unsupported。
 // ════════════════════════════════════════════════════════════
 
 import type { AgentService } from '@aalis/api-agent';
@@ -26,6 +26,10 @@ import { t } from './texts.js';
 /** 工具调用达到上限后请她接着做 */
 const CONTINUE_PROMPT = '[请继续执行未完成的工具调用]';
 
+/** 接着做被打断的那一轮：写给模型的一句 */
+const RESUME_PROMPT =
+  '[接着做] 上面被打断的那一轮现在接着做。已经执行完的工具调用以上面的记录为准，不再重做；结果写着被中止或出错的那几次，先查清做到了哪一步再定要不要重做。';
+
 type OutgoingAttachment = NonNullable<SessionMethodParams<'turn/send'>['attachments']>[number];
 
 interface TurnControlDeps {
@@ -45,6 +49,8 @@ interface TurnControlDeps {
   todoList: ServiceSelection<TodoListService>;
   commands: ServiceSelection<CommandService>;
   requireSession(id: string): SessionInfo;
+  /** 这个会话有回合在跑 */
+  isRunning(sessionId: string): boolean;
   /** 请 agent 重发某会话的用量 */
   requestUsage(sessionId: string, platform: string): void;
   /** 这几条存档消息里 owner 发的提问的文字（同时间线上提问条目的文字），空行连起来；没有时没有 */
@@ -116,6 +122,37 @@ export function createTurnControl(deps: TurnControlDeps) {
     return delivered;
   }
 
+  /** 正在接着做的会话：交出了接着做的那一条、它还没落定（续的那一轮结束，或在入站相位被挡下）。同一会话同时只接着做一次 */
+  const resuming = new Set<string>();
+
+  /**
+   * 接着做被打断的最近一轮：以会话记下的那一轮的事实（lastTurn.origin）注入一条宿主通知，续的那一轮的人、平台与类别都随被打断的
+   * 那一轮，不随发起请求的连接。与发消息排在同一队里，轮到时才核会话、网关与状态，核完当场登记，连点两下只有一次交出；交出就回，
+   * 不等续的那一轮跑完。交出之后网关报的错只记告警（请求已经回了）
+   */
+  function resume(sessionId: string) {
+    return inOrder(sending, sessionId, async () => async () => {
+      deps.signal.throwIfAborted();
+      const { lastTurn } = requireSession(sessionId);
+      if (!deps.gateway.present) throw failure('unsupported', t('noGateway'));
+      const origin = lastTurn?.outcome === 'interrupted' ? lastTurn.origin : undefined;
+      if (!origin) throw failure('conflict', t('notInterrupted'));
+      if (deps.isRunning(sessionId) || resuming.has(sessionId)) throw failure('conflict', t('resumeBusy'));
+      resuming.add(sessionId);
+      deps.gateway.use
+        .ingressMessage({
+          content: RESUME_PROMPT,
+          sessionId,
+          platform: origin.platform,
+          source: 'session-server:resume',
+          fromTurn: origin,
+          hostNotice: { kind: 'turn-resume', text: t('resumeNotice') },
+        })
+        .catch(err => deps.logger.warn(`接着做被打断的一轮出错（session=${sessionId}）:`, err))
+        .finally(() => resuming.delete(sessionId));
+    });
+  }
+
   /** 检查点与写回本机文件的凭据：按发起的那条连接（入口平台与身份）此刻能改的范围；检查点不在回 unsupported */
   async function rewinder(sessionId: string, peer: SessionPeer) {
     requireSession(sessionId);
@@ -132,6 +169,7 @@ export function createTurnControl(deps: TurnControlDeps) {
     MethodHandlers,
     | 'turn/send'
     | 'turn/continue'
+    | 'turn/resume'
     | 'turn/abort'
     | 'session/compress'
     | 'turn/rewind'
@@ -147,6 +185,10 @@ export function createTurnControl(deps: TurnControlDeps) {
     'turn/continue': async ({ sessionId }, conn) => {
       requireSession(sessionId);
       await send(conn.peer, sessionId, CONTINUE_PROMPT);
+      return {};
+    },
+    'turn/resume': async ({ sessionId }) => {
+      await resume(sessionId);
       return {};
     },
     'turn/abort': ({ sessionId, turnId }, conn) => {

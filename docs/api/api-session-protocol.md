@@ -107,13 +107,14 @@ interface SessionSummary {
   lastReplyAt?: number;       // 她最近一次开口（回合结局为 replied）
   running: boolean;           // 有回合在跑
   error: boolean;             // 最近一轮出错
+  interrupted: boolean;       // 最近一轮被打断、现在没在跑：可以 turn/resume 接着做
   unread: boolean;            // 只用于「我的」区，房间恒为 false
   attention: boolean;         // 需要我处理：本会话或各级子会话有推出、还没结的审批
   archived: boolean;
   background: number;         // 在跑的后台工作数，见下文
   tokens?: { input: number; output: number };  // 本会话与各级子会话的模型调用累计的 token
   lastTurn?: { outcome: 'replied' | 'silent' | 'aborted' | 'interrupted' | 'error'; endedAt: number };  // 最近结束的一轮
-  reason?: string;            // 出错时最近一轮的一句原因
+  reason?: string;            // 出错或被打断时最近一轮的一句原因
   ancestors?: Array<{ id: string; title: string }>;  // 子会话才有：各级父会话，根在前
 }
 
@@ -146,7 +147,7 @@ interface WorkspaceGroup {
 ### 列表的规则
 
 - **分区**：「我的」（`owner`）是 owner 自己的会话，房间（`rooms`）是 IM 群与私聊（根会话的种类为 `room`）。不给 `section` 时两区都列，「我的」在前。
-- **排序**：「我的」区按需要我处理、出错、完成未读、运行中依次靠前，其余按最后活动从新到旧；房间按最后活动从新到旧，靠分组里的状态露出，不显示未读。已归档的列表另按最后一次对话排，见下文「已归档」。
+- **排序**：「我的」区按需要我处理、出错、被打断、完成未读、运行中依次靠前，其余按最后活动从新到旧；房间按最后活动从新到旧，靠分组里的状态露出，不显示未读。已归档的列表另按最后一次对话排，见下文「已归档」。
 - **子会话**：不给 `parentId` 时只列根会话；给了就列它的直接子会话，按最后活动从新到旧，`section` 不起作用。父会话不存在回 `not-found`。
 - **归档**：缺省不含已归档的会话；`archived: true` 只列已归档的（界面的「已归档」区），归档的子会话同样按它取。她在已归档的会话里跑一轮不会让它回到列表，只有 `session/unarchive` 才回来。
 - **一组房间**：`instance` 只列这个适配器实例接管的房间，`platform` 只列这个平台还没记下实例的房间（`groups` 里没有 `instance` 的那一组），两者不同时给（同时给回 `invalidParams`）。房间表据此翻页取全一组，筛选与排序在客户端做。
@@ -167,7 +168,7 @@ interface WorkspaceGroup {
 - **`attention`**：本会话或各级子会话有推出、还没结的审批。子任务在等审批时，父会话同样标需要我处理，「我的」区排在最前，房间的组把它计进 `attention`。
 - **`background`**：本会话在跑的后台任务数（见下文「后台任务」），加各级子会话里有回合在跑、或有后台任务在跑的会话数（一个子会话算一个）。本会话自己的回合不算，那是 `running`。界面的「后台 N」取它。
 - **`tokens`**：本会话与各级子会话的模型调用累计的输入与输出 token（api-session-manager 的 `SessionInfo.tokens` 按子树相加），对话、摘要、识图、转写的调用都在里面；都还没有记账时没有。
-- **`lastTurn`、`reason`**：最近结束的一轮的结局与结束时间（被拦下、没有结局的一轮记为 silent）；`error` 为真时 `reason` 是那一轮的一句原因（agent 给的），没给原因的没有。子会话与根会话一样收口：出错为 error，其余为 completed，被停下的从 `lastTurn.outcome` 为 aborted、被打断的从它为 interrupted 看出。
+- **`lastTurn`、`reason`**：最近结束的一轮的结局与结束时间（被拦下、没有结局的一轮记为 silent）；`error` 或 `interrupted` 为真时 `reason` 是那一轮的一句原因（agent 给的），没给原因的没有。子会话与根会话一样收口：出错为 error，其余为 completed，被停下的从 `lastTurn.outcome` 为 aborted、被打断的从它为 interrupted 看出。
 - **`ancestors`**：子会话的各级父会话的 id 与标题，根会话在前；界面的路径「父会话 › 本会话」据此逐层退回。
 
 ### 增量
@@ -322,6 +323,7 @@ interface ApprovalSettlement {
 |---|---|---|
 | `turn/send` | `{ sessionId, content, attachments? }` | `{}`；以连接的身份发一条入站消息，网关收下就回，回合的进展经条目推送。文字去掉首尾空白；只有附件、没写文字的照常发出，两者都空（含只有空白）的不合参数 |
 | `turn/continue` | `{ sessionId }` | `{}`；工具调用达到上限后请她接着做 |
+| `turn/resume` | `{ sessionId }` | `{}`；接着做被打断的最近一轮（摘要的 `interrupted` 为真时可用），交出就回，进展经条目推送。注入的是一条宿主通知（种类 `turn-resume`，来源 `session-server:resume`），带被打断的那一轮的事实（api-session-manager 的 `lastTurn.origin`）：续的那一轮的人、平台与类别都随那一轮，不随发起请求的连接。与 `turn/send` 排在同一队里，轮到时才核：最近一轮没有被打断（含没有记下事实的）、这个会话有回合在跑、上一次接着做的那一条还没落定（续的那一轮还没结束，也没在入站相位被挡下）时回 `conflict` |
 | `turn/abort` | `{ sessionId, turnId? }` | `{}`；停下这个会话在跑的一轮（排着的随即开下一轮），带 `turnId` 时只在那一轮还在跑时停，对不上回 `expected-turn-mismatch` |
 | `session/compress` | `{ sessionId }` | `{}`；调压缩服务，压完才回，进度以 `compress` 通知推送，之后推最新用量。没压成（摘要模型不在或失败、期间会话被清空或历史被改动）回 `internalError`，错误信息写明原因，压缩通知同样写明失败；这个会话正在压缩时直接拒绝，同样回 `internalError`，时间线上没有新的通知 |
 | `turn/rewind` | `{ sessionId, turnId, scope: 'code' \| 'chat' \| 'code-and-chat' }` | `code` 只回滚文件，`chat` 只删这一轮的对话，`code-and-chat` 两样都做。回滚结果，字段同 [api-checkpoint](./api-checkpoint.md) 的 `RollbackResult`（删掉的各条 `removedMessages` 不上线）：恢复、删除的文件，没能回滚的与原因，这一轮之后又被改过、没有动的（`conflicts`），删掉的消息条数（`deletedMessages`）；删掉的输入里有 owner 发的提问时另有 `prompt`（它们的文字，同提问条目的文字，空行连起来；客户端放回输入框）。回合 id 就是 agent 的 `turnId`。检查点只按已提交（收尾）的回合回滚，在跑的回合没有可回滚的清单；界面只在这个会话没有回合在跑时，给 `rewind` 条目列出的回合出回滚入口，菜单只出那一轮能做的几项 |
@@ -329,7 +331,7 @@ interface ApprovalSettlement {
 | `plan/clear` | `{ sessionId }` | `{}` |
 | `commands/list` | `{ sessionId }` | `{ prefix, commands: [{ name, summary }] }`：输入框的指令菜单。指令的前缀，与这条连接的身份在这个会话里能用的指令（过滤同 `/help`），按名字排；`name` 是照着敲的写法（不带前缀，各级之间空格隔开），`summary` 是说明的第一句，按这个会话的语言渲染好。指令随插件上下线增减，没有变更通知，要用时现取 |
 
-发给 agent 的附件（`OutgoingAttachmentSchema`）只有 `data` 与 `name`，`data` 要是 base64 的 data URL，不是的（如存储地址）不合参数。种类由会话服务按文件头判定，交给下游的类型是判定格式的 MIME，不是媒体的写 `application/octet-stream`：浏览器报的类型靠扩展名猜（`.ts` 报成 `video/mp2t`），不随附件发，下游也看不到。附件先存下来，入站消息里带存储地址（见 [plugin-session-server 的「发来的附件」](../plugins/plugin-session-server.md#发来的附件)）。所需的服务（网关、agent、检查点、压缩、待办、指令）不在时，`turn/send` 与 `turn/continue`、`turn/abort`、`turn/rewind`、`turn/rewind/undo`、`session/compress`、`plan/clear`、`commands/list` 回 `unsupported`。
+发给 agent 的附件（`OutgoingAttachmentSchema`）只有 `data` 与 `name`，`data` 要是 base64 的 data URL，不是的（如存储地址）不合参数。种类由会话服务按文件头判定，交给下游的类型是判定格式的 MIME，不是媒体的写 `application/octet-stream`：浏览器报的类型靠扩展名猜（`.ts` 报成 `video/mp2t`），不随附件发，下游也看不到。附件先存下来，入站消息里带存储地址（见 [plugin-session-server 的「发来的附件」](../plugins/plugin-session-server.md#发来的附件)）。所需的服务（网关、agent、检查点、压缩、待办、指令）不在时，`turn/send` 与 `turn/continue`、`turn/resume`、`turn/abort`、`turn/rewind`、`turn/rewind/undo`、`session/compress`、`plan/clear`、`commands/list` 回 `unsupported`。
 
 ## 改动
 

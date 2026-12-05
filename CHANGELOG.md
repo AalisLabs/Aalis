@@ -1285,6 +1285,15 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-subagent：子代理的一轮被打断时，交给父会话的结果写「这一轮被打断了（原因），没做完」，并写明要不要接着做由 owner 在它的会话里点「继续」决定、不要自己叫它接着做；`subagent_wait` 的状态加 `interrupted`，`session_send` 的 `outcome` 可以是 `interrupted`，两者都带原因；编排的 `agent` 节点只有回复了与没回复的算完成，被打断的节点失败。
 - @aalis/plugin-memory-summary：回合结束时只在结局为回复了与没回复时判要不要压缩，被打断的不判（同被停下与出错）。
 
+### 接着做被打断的一轮
+
+被打断的一轮可以从 WebUI 与终端接着做，续的那一轮按被打断的那一轮的人与类别算。只有停机时限之内收完尾的一轮记得下被打断：停机超过时限被强行结束、进程崩溃或被杀掉时这一轮没有结局，没有「继续」。
+
+- @aalis/api-session-protocol（破坏性）：会话摘要加必填的 `interrupted`（最近一轮被打断、现在没在跑），`reason` 在它为真时同样带最近一轮的原因；新方法 `turn/resume`（`{ sessionId }`，回 `{}`）：接着做被打断的最近一轮，最近一轮没有被打断、在跑或上一次接着做还没落定时回 `conflict`，网关不在时回 `unsupported`。「我的」区的排序在出错之后、完成未读之前加被打断。
+- @aalis/plugin-session-server：实现 `interrupted` 与 `turn/resume`：经网关注入一条宿主通知（种类 `turn-resume`，来源 `session-server:resume`），`fromTurn` 取会话记下的 `lastTurn.origin`，与 `turn/send` 排在同一队里，交出就回。
+- @aalis/plugin-webui-client：时间线的结局加「被打断」，最近一轮被打断、没在跑时下面写原因与「继续」；会话列表与房间组的状态加被打断（写原因，需要处理的颜色，房间组里露出），「后台」标签里子会话的状态同样加上。
+- @aalis/cli：新的本地指令 `/continue`，对当前会话发 `turn/resume`；聊天区给被打断的一轮写一行，它是最近一轮、没在跑时写怎么接着做；`/resume` 列出的会话加「被打断」；参数不对时的用法与帮助页按三条指令各写一行。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

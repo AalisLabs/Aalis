@@ -439,6 +439,8 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
                   streaming={live.streaming}
                   approvalOf={id => approvals.get(id) ?? live.approvals.get(id)}
                   running={running}
+                  interrupted={summary.interrupted}
+                  reason={summary.reason}
                   fold={fold}
                   before={live.before}
                   loadEarlier={live.loadEarlier}

@@ -199,8 +199,13 @@ async function setup({
     sessionId,
     platform: sessionId.startsWith('onebot:') ? 'onebot' : 'webui',
   });
-  /** 按 agent 的顺序跑一轮：agent:turn:before 的默认动作里执行完回合，最后发 agent:turn:after */
-  const turn = async (sessionId: string, outcome: Outcome = 'replied', during?: () => Promise<void>) => {
+  /** 按 agent 的顺序跑一轮：agent:turn:before 的默认动作里执行完回合，最后发 agent:turn:after（error 是出错、被打断的原因） */
+  const turn = async (
+    sessionId: string,
+    outcome: Outcome = 'replied',
+    during?: () => Promise<void>,
+    error?: string,
+  ) => {
     const message = messageOf(sessionId);
     const turnId = `t${++turns}`;
     await host.hooks.use.run(
@@ -212,6 +217,7 @@ async function setup({
           inputs: [{ message }],
           reply: outcome === 'replied' ? '<回复>' : '',
           outcome,
+          ...(error === undefined ? {} : { error }),
           sessionId,
           turnId,
         });
@@ -344,10 +350,29 @@ describe('会话列表', () => {
     expect(own?.chat).toBeUndefined();
   });
 
-  it('「我的」区：出错、完成未读、运行中依次排在前面，其余按最后活动从新到旧；房间不记未读', async () => {
+  it('被打断：最近一轮被打断、现在没在跑时 interrupted 为真，reason 是那一轮的原因；在跑时与下一轮换成别的结局之后为假、不带原因', async () => {
+    const { server, sm, turn } = await setup();
+    const s = await sm.createSession({ name: 'S' });
+    await turn(s.id, 'interrupted', undefined, '<断网>');
+    const c = client(server());
+    await c.init();
+    expect(await c.summary(s.id)).toMatchObject({ interrupted: true, error: false, reason: '<断网>' });
+
+    const held = deferred();
+    const running = turn(s.id, 'replied', () => held.promise);
+    await vi.waitFor(async () => expect((await c.summary(s.id)).running).toBe(true));
+    expect(await c.summary(s.id)).toMatchObject({ interrupted: false });
+    expect(await c.summary(s.id)).not.toHaveProperty('reason');
+    held.resolve();
+    await running;
+    expect(await c.summary(s.id)).toMatchObject({ interrupted: false, running: false });
+    expect(await c.summary(s.id)).not.toHaveProperty('reason');
+  });
+
+  it('「我的」区：出错、被打断、完成未读、运行中依次排在前面，其余按最后活动从新到旧；房间不记未读', async () => {
     const { server, sm, turn } = await setup();
     const ids: Record<string, string> = {};
-    for (const [i, name] of ['A', 'B', 'C', 'D', 'E'].entries()) {
+    for (const [i, name] of ['A', 'B', 'C', 'D', 'E', 'F'].entries()) {
       clock(1_000 + i);
       ids[name] = (await sm.createSession({ name })).id;
     }
@@ -355,6 +380,7 @@ describe('会话列表', () => {
     clock(5_000);
     await turn(ids.D, 'replied');
     await turn(ids.B, 'error');
+    await turn(ids.F, 'interrupted');
     await turn(roomOf(sm, 'onebot:10000:group:1'), 'replied');
     const held = deferred();
     const running = turn(ids.C, 'replied', () => held.promise);
@@ -363,13 +389,14 @@ describe('会话列表', () => {
     await vi.waitFor(async () => expect((await c.summary(ids.C)).running).toBe(true));
 
     const owner = (await c.list({ section: 'owner' })).sessions;
-    expect(owner.map(s => s.title)).toEqual(['B', 'D', 'C', 'E', 'A']);
-    expect(owner.map(s => [s.title, s.error, s.unread, s.running])).toEqual([
-      ['B', true, false, false],
-      ['D', false, true, false],
-      ['C', false, false, true],
-      ['E', false, false, false],
-      ['A', false, false, false],
+    expect(owner.map(s => s.title)).toEqual(['B', 'F', 'D', 'C', 'E', 'A']);
+    expect(owner.map(s => [s.title, s.error, s.interrupted, s.unread, s.running])).toEqual([
+      ['B', true, false, false, false],
+      ['F', false, true, false, false],
+      ['D', false, false, true, false],
+      ['C', false, false, false, true],
+      ['E', false, false, false, false],
+      ['A', false, false, false, false],
     ]);
     const room = await c.summary(roomOf(sm, 'onebot:10000:group:1'));
     expect(room).toMatchObject({ unread: false, lastReplyAt: 5_000 });

@@ -18,6 +18,7 @@ export function helpText({ name, displayName }: Pick<HostPaths, 'name' | 'displa
     '',
     `In the terminal, /help lists the commands of ${displayName} and Ctrl+G shows the keys.`,
     '/new starts another session; /resume lists your sessions, and /resume <number or id> returns to one.',
+    "/continue resumes the current session's interrupted turn.",
     `Ctrl+C leaves the terminal; ${displayName} keeps running.`,
     '',
   ].join('\n');
