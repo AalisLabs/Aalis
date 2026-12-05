@@ -7,6 +7,7 @@ import { originTurnOf } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
+import { Bus } from '../../packages/plugin-events/src/index.js';
 import schedulerPlugin, { type SchedulerService, scheduler } from '../../packages/plugin-scheduler/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
@@ -25,6 +26,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 //   - 持久化文件里没有名单的任务按匿名载入（升级前的老任务与写坏的同形），补 owner 同样是提权；
 //   - 反向：静态 YAML 任务不写名单**应当**是 owner——能写配置文件的人本就是 owner，把它一起降权会让现有定时任务静默失效；
 //     写 `[]` 即匿名。
+// 执行任务时只发任务开始、那条消息与任务完成三个事件。
 // ════════════════════════════════════════════════════════════
 
 type People = IncomingMessage['people'];
@@ -287,5 +289,34 @@ describe('scheduler_create_job 存这次调用那一轮的人', () => {
     expect(toSource(manager.authorize(originTurnOf([message]).people, { capability: 'tool:x', level: 1 }))).toContain(
       '需等级 1（当前 0）',
     );
+  });
+});
+
+describe('执行任务发的事件', () => {
+  it('只发任务开始、那条消息与任务完成，不另广播通用的触发事件', async () => {
+    const app = new App({ logLevel: 'error' });
+    const bus = new Bus(app.logger);
+    const emitted: string[] = [];
+    const emit = bus.emit.bind(bus);
+    bus.emit = ((name: string, ...args: never[]) => {
+      emitted.push(name);
+      return emit(name as never, ...args);
+    }) as typeof bus.emit;
+    app.bind({ provide }).provide.use(events, bus);
+    app.bind({ provide }).provide.use(storage, memoryStorage().service as never);
+    await provideSchedulerDeps(app);
+    await app.plugins.register(toolsPlugin, {});
+    await app.plugins.register(cronEnginePlugin, {});
+    await app.plugins.register(schedulerPlugin, { jobs: [] });
+    const svc = app.bind({ services }).services.use.get(scheduler) as SchedulerService;
+    svc.addJob({ ...baseJob, people: [] });
+    emitted.length = 0;
+    await svc.triggerJob('j');
+    await app.stop();
+    expect(emitted.filter(name => !name.startsWith('tool:'))).toEqual([
+      'scheduler:job:start',
+      'inbound:message',
+      'scheduler:job:done',
+    ]);
   });
 });

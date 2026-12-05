@@ -1,5 +1,5 @@
 // ============================================================
-// 子代理与会话间传话：建子代理、送达、结果交回、等待、列会话、空闲通知、并发与预算、到期销毁
+// 子代理与会话间传话：建子代理、送达、结果交回、等待、列会话、空闲通知、并发与预算、到期销毁；编排节点经 Nodes 用同一套
 // ============================================================
 
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -35,14 +35,16 @@ interface ModelField {
   get(sessionId?: string, at?: SessionAt): { model?: ModelRef };
 }
 
-/** 子会话记录上本插件的键：类型、预算用完的标记 */
+/** 会话记录上本插件的键：子代理的类型、预算用完的标记与编排运行的 id；编排的锚会话记编排 id */
 interface SubagentRecord {
   type?: string;
   exhausted?: boolean;
+  run?: string;
+  workflow?: string;
 }
 
 /** 送达开的一轮的结局；none 为没开轮（在网关相位被挡下、被放掉，或会话已删） */
-interface TurnResult {
+export interface TurnResult {
   outcome: TurnRecord['outcome'] | 'none';
   reply?: string;
   error?: string | TextRef;
@@ -59,16 +61,45 @@ interface SenderTurn {
  * 一次送达：一条发进别的会话的消息。在它自己的异步上下文里经网关送进去，agent 让它开的那一轮跑在这个上下文里，回合钩子据此认出
  * 这次送达开的那一轮；落定（那一轮结束，或没开轮）时作废，之后这个上下文里起的异步工作开的一轮不再认作它的
  */
-interface Delivery {
+export interface Delivery {
   readonly to: string;
   /** 从会话的一轮里发出的才有 */
   readonly from?: SenderTurn;
   /** 发件方在等它的结果：落定时交给等的那一方，不发通知 */
   waiting: boolean;
+  /** 等的一方不等了（编排节点超时、运行取消）：它开的那一轮已开的停下，还没开的开出来就停下 */
+  stopped?: boolean;
   /** 它开的那一轮 */
   turnId?: string;
   result?: TurnResult;
   done: boolean;
+}
+
+/** 发进别的会话的消息的发件方：一次工具调用，或编排节点（在锚会话里，名单是运行身份，不在入站回合里） */
+type Caller = Pick<ToolCallContext, 'sessionId' | 'platform' | 'userId' | 'people' | 'inbound' | 'turnId'>;
+
+/** 建一个子代理要的：任务、类型、名字（没给时起「<prefix>-<序号>」），编排节点的另带运行 id */
+interface Spawn {
+  task: string;
+  typeName: string;
+  name?: string;
+  prefix: string;
+  run?: string;
+  waiting: boolean;
+}
+
+/** 编排节点经它做事：锚会话、节点子代理与送达（见 workflow/index.ts） */
+export interface Nodes {
+  /** 编排的锚会话：根会话，按记录上的编排 id 找，没有就建（同一编排同时要的只建一个）；会话管理不在时抛错 */
+  anchor(workflowId: string, title: string): Promise<string>;
+  /** 删掉 keep 不认的编排的锚会话，连同节点子代理；会话管理不在时不动 */
+  dropAnchors(keep: (workflowId: string) => boolean): Promise<void>;
+  /** 锚会话的树满时等名额（各树先到先得），在锚会话下建节点子代理、送出任务；signal 已断开或等着时断开的不建；回送达或不能派的原因 */
+  createSubagent(caller: Caller, request: Spawn, signal: AbortSignal): Promise<Delivery | string>;
+  /** 送进一个已有会话；回送达或送不了的原因 */
+  send(caller: Caller, to: string, content: string, waiting: boolean): Delivery | string;
+  /** 等送达落定，回那一轮的结局；等满 ms 或 signal 断开时不再等、停下它开的那一轮，回 undefined */
+  settle(delivery: Delivery, ms: number, signal: AbortSignal): Promise<TurnResult | undefined>;
 }
 
 /** 交给一个会话的一份结果：落在它空闲时立即通知，它有回合在飞时攒着、那一轮结束时交 */
@@ -119,7 +150,7 @@ function turnFacts({
 }
 
 /** 发件那一轮的传话链长：它的 fromTurn 一层层往里数，人亲手发来的一轮是 0 */
-function hopsOf(callCtx: ToolCallContext): number {
+function hopsOf(callCtx: Caller): number {
   let hops = 0;
   for (let turn = callCtx.inbound?.fromTurn; turn; turn = turn.fromTurn) hops++;
   return hops;
@@ -129,7 +160,7 @@ function hopsOf(callCtx: ToolCallContext): number {
  * 发进别的会话的消息的身份：调用在入站回合里时带着这次调用所在那一轮（那边那一轮的人取它的名单、类别随它）；不在入站回合里
  * （编排的工具节点、MCP 服务端）时写这次调用的名单，空名单也写
  */
-function identityOf(callCtx: ToolCallContext): Pick<IncomingMessage, 'fromTurn' | 'people'> {
+function identityOf(callCtx: Caller): Pick<IncomingMessage, 'fromTurn' | 'people'> {
   return callCtx.inbound ? { fromTurn: turnFacts(callCtx) } : { people: callCtx.people };
 }
 
@@ -147,7 +178,7 @@ function depthOf(sm: SessionManagerService, session: SessionInfo): number {
   return depth;
 }
 
-/** 预算单位：会话所在的那个 1 层子代理（根会话的直接子会话）；根会话与父会话链断了的没有 */
+/** 会话所在的那个 1 层子代理（根会话的直接子会话）；根会话与父会话链断了的没有 */
 function unitOf(sm: SessionManagerService, session: SessionInfo): SessionInfo | undefined {
   for (let at: SessionInfo | undefined = session; at?.parentId !== undefined; ) {
     const parent = sm.getSession(at.parentId);
@@ -163,7 +194,10 @@ function directChild(sm: SessionManagerService, id: string, sessionId: string): 
   return session?.parentId === sessionId ? session : undefined;
 }
 
-export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField) {
+/**
+ * onRunSpent：一次编排运行的节点子代理用完预算时调，交运行 id
+ */
+export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, onRunSpent: (runId: string) => void) {
   const { tools, events, hooks, logger, sessionManager, agent, sessionSettings, gateway, backgroundTasks } = caps;
   const { lifecycle, contributions } = caps;
 
@@ -187,14 +221,17 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField) {
   const running = new Map<string, Array<{ callId: string; tool: string }>>();
   /** 在建、还没送出任务的子代理（根会话 id → 个数）：并发判定把它们算进去，同一轮里并行派的几个不会一起越过上限 */
   const reserved = new Map<string, number>();
-  /** 预算用完的单位（1 层子代理的 id）：记录上也标，这里防同一拍里重复停 */
+  /** 预算用完的 1 层子代理：记录上也标，这里防同一拍里重复停 */
   const exhausted = new Set<string>();
+  /** 等名额的编排节点（根会话 id → 依次排着的开建）：名额空出时按先后在同一拍里开建，开建的那一下就占上名额 */
+  const queued = new Map<string, Array<() => void>>();
   /** 空闲通知的订阅 */
   const idleWatch = new Set<{ subscriber: string; target: string }>();
   /** 忙闲变了时重判的等待 */
   const watchers = new Set<() => void>();
   const changed = () => {
     for (const watcher of [...watchers]) watcher();
+    admit();
   };
 
   /** 忙：有回合在飞，或有发给它的送达还没落定 */
@@ -228,6 +265,16 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField) {
   const spent = (unit: SessionInfo | undefined) =>
     unit !== undefined && (exhausted.has(unit.id) || recordOf(unit).exhausted === true);
 
+  /** 名额够的树里，排着的节点按先后开建：开建同步占上名额（createSubagent 在第一个 await 之前记进 reserved），后面的据此再判 */
+  function admit(): void {
+    const sm = tracked;
+    if (!sm) return;
+    for (const [rootId, starts] of queued) {
+      while (starts.length > 0 && !treeFull(sm, rootId)) starts.shift()?.();
+      if (starts.length === 0) queued.delete(rootId);
+    }
+  }
+
   /** 同一棵会话树（根会话 rootId）里忙的子代理加在建的，达到上限 */
   const treeFull = (sm: SessionManagerService, rootId: string) =>
     cfg.maxConcurrent > 0 &&
@@ -259,7 +306,13 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField) {
   /** 注入一条结果通知：一组结果合成一条，身份是这组共同的那一轮；交给父会话的另写它还有几个子代理在跑 */
   function notify(to: string, group: Handoff[]): void {
     const sm = tracked;
-    if (!sm?.getSession(to)) return;
+    const target = sm?.getSession(to);
+    if (!sm || !target) return;
+    // 锚会话不跑回合：节点自己等，等不到的结果不交给谁
+    if (recordOf(target).workflow !== undefined) {
+      logger.use.info(`编排 ${recordOf(target).workflow} 的节点子代理这一轮结束了，没人等，结果不交回`);
+      return;
+    }
     if (!gateway.present) {
       logger.use.warn(`子代理的结果没送到会话 ${to}：网关不在`);
       return;
@@ -336,8 +389,16 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField) {
     return delivery;
   }
 
+  /** 等的一方不等了：送达开的那一轮已开的按回合 id 停下，还没开的记下，开出来就停（agent:turn:before） */
+  function stop(delivery: Delivery): void {
+    delivery.stopped = true;
+    if (delivery.turnId && agent.present) {
+      agent.use.abort(delivery.to, { turnId: delivery.turnId, reason: '编排节点不再等这一轮' });
+    }
+  }
+
   /** 调用在会话的一轮里（agent 工具循环填的回合 id 与入站回合同时出现）时，发件那一轮 */
-  const senderOf = (callCtx: ToolCallContext): SenderTurn | undefined =>
+  const senderOf = (callCtx: Caller): SenderTurn | undefined =>
     callCtx.turnId ? { sessionId: callCtx.sessionId, turnId: callCtx.turnId, fromTurn: turnFacts(callCtx) } : undefined;
 
   /** 发进会话的消息：一律带来源、proactive，正文写明从哪个会话来，不带发言者 */
@@ -345,7 +406,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField) {
     target: string,
     content: string,
     source: string,
-    callCtx: ToolCallContext,
+    callCtx: Caller,
     sender: SessionInfo | undefined,
   ): IncomingMessage {
     const label = sender ? `${nameOf(sender)}（${sender.id}）` : callCtx.sessionId;
@@ -386,7 +447,10 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField) {
     const { sessionId, turnId } = data;
     const store = scope.getStore();
     const delivery = store && live.has(store) && store.to === sessionId && !store.turnId ? store : undefined;
-    if (delivery) delivery.turnId = turnId;
+    if (delivery) {
+      delivery.turnId = turnId;
+      if (delivery.stopped) stop(delivery);
+    }
     const parentId = delivery ? undefined : tracked?.getSession(sessionId)?.parentId;
     const own =
       parentId === undefined
@@ -421,26 +485,38 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField) {
   // ---- 预算 ----
 
   /**
-   * 一个预算单位里各会话的 token（会话管理按 llm:usage 累计、记完发 session:updated）合计达到上限时：标在单位的记录上，停下单位里
-   * 在飞的回合与排着的输入；之后发进这个单位的送达回错误
+   * 预算单位：会话里派出的一个 1 层子代理连同它下面各级；编排的一次运行，即记录上运行 id 相同的节点子代理连同它们下面各级。单位里
+   * 各会话的 token（会话管理按 llm:usage 累计、记完发 session:updated）合计达到上限时：标在单位的 1 层子代理的记录上，停下单位里
+   * 在飞的回合与排着的输入，编排的运行按取消收尾；之后发进这个单位的送达回错误
    */
   if (cfg.maxTokens > 0) {
     events.use.on('session:updated', session => {
       const sm = tracked;
       const unit = sm && unitOf(sm, session);
       if (!sm || !unit || spent(unit)) return;
-      const members = [unit, ...descendantsOf(sm, unit.id)];
+      const { run } = recordOf(unit);
+      const heads =
+        run === undefined || unit.parentId === undefined
+          ? [unit]
+          : sm.getChildren(unit.parentId).filter(s => recordOf(s).run === run);
+      const members = heads.flatMap(head => [head, ...descendantsOf(sm, head.id)]);
       const used = members.reduce((sum, s) => sum + (s.tokens?.input ?? 0) + (s.tokens?.output ?? 0), 0);
       if (used < cfg.maxTokens) return;
-      exhausted.add(unit.id);
-      logger.use.info(`子代理 ${nameOf(unit)} (${unit.id}) 用掉 ${used} token，到了上限 ${cfg.maxTokens}，停下`);
-      sm.updateSession(unit.id, { metadata: { subagent: { ...recordOf(unit), exhausted: true } } }).catch(err => {
-        logger.use.warn(`子代理用完预算的标记没写上 (${unit.id}):`, err);
-      });
-      if (!agent.present) return;
-      for (const member of members) {
-        if (busy(member.id)) agent.use.abort(member.id, { queued: true, reason: '子代理用完 token 预算' });
+      logger.use.info(
+        `${run === undefined ? `子代理 ${nameOf(unit)} (${unit.id})` : `编排运行 ${run}`} 用掉 ${used} token，到了上限 ${cfg.maxTokens}，停下`,
+      );
+      for (const head of heads) {
+        exhausted.add(head.id);
+        sm.updateSession(head.id, { metadata: { subagent: { ...recordOf(head), exhausted: true } } }).catch(err => {
+          logger.use.warn(`子代理用完预算的标记没写上 (${head.id}):`, err);
+        });
       }
+      if (agent.present) {
+        for (const member of members) {
+          if (busy(member.id)) agent.use.abort(member.id, { queued: true, reason: '子代理用完 token 预算' });
+        }
+      }
+      if (run !== undefined) onRunSpent(run);
     });
   }
 
@@ -512,39 +588,54 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField) {
   }
 
   async function create(args: Record<string, unknown>, callCtx: ToolCallContext): Promise<string> {
-    if (!sessionManager.present) return failed('session-manager 服务不可用');
-    const sm = sessionManager.use;
     const task = String(args.task ?? '').trim();
     if (!task) return failed('缺少任务');
     const typeName = String(args.type ?? '').trim() || GENERAL;
+    const name = String(args.name ?? '').trim() || undefined;
+    const built = await createSubagent(callCtx, { task, typeName, name, prefix: typeName, waiting: false });
+    if (typeof built === 'string') return failed(built);
+    return json({ id: built.delivery.to, name: built.name, type: typeName, status: 'active' });
+  }
+
+  /**
+   * 在 caller 所在会话下建子代理、送出任务：回送达与子代理的名字，或不能派的原因。第一个 await 之前占上名额（reserved），排着等名额
+   * 的编排节点据此同步开建
+   */
+  async function createSubagent(
+    caller: Caller,
+    request: Spawn,
+  ): Promise<{ delivery: Delivery; name: string } | string> {
+    if (!sessionManager.present) return 'session-manager 服务不可用';
+    const sm = sessionManager.use;
+    const { task, typeName } = request;
     const type = types.get(typeName);
-    if (!type) return failed(`没有类型 ${typeName}，可用的类型：${[...types.keys()].join('、')}`);
+    if (!type) return `没有类型 ${typeName}，可用的类型：${[...types.keys()].join('、')}`;
     // 子会话在建立时写下本会话此刻的设置：会话设置不在时写不下，照常建的话本会话那一层的收窄就丢了
-    if (!sessionSettings.present) return failed('会话设置不在，不能派子代理：子会话要在建立时写下本会话此刻的设置');
+    if (!sessionSettings.present) return '会话设置不在，不能派子代理：子会话要在建立时写下本会话此刻的设置';
     // 任务只有网关收：它不在时消息没人收，建了的子代理一直在等
-    const noGateway = failed('消息网关不可用，任务发不出，不能派子代理');
+    const noGateway = '消息网关不可用，任务发不出，不能派子代理';
     if (!gateway.present) return noGateway;
-    const parentId = callCtx.sessionId;
-    const at = { platform: callCtx.platform };
+    const parentId = caller.sessionId;
+    const at = { platform: caller.platform };
     const model = type.model ?? fields.get(parentId, at).model;
-    if (model && !agent.present) return failed('要给子代理指定模型，但 agent 服务不在，不能派子代理');
+    if (model && !agent.present) return '要给子代理指定模型，但 agent 服务不在，不能派子代理';
 
     const parent = sm.getSession(parentId);
     if (parent && depthOf(sm, parent) >= cfg.maxDepth) {
-      return failed(`子代理最多 ${cfg.maxDepth} 层，这里不能再派：请直接完成当前任务`);
+      return `子代理最多 ${cfg.maxDepth} 层，这里不能再派：请直接完成当前任务`;
     }
-    if (hopsOf(callCtx) >= cfg.maxHops) return failed(`传话链已有 ${hopsOf(callCtx)} 层，停下等人来`);
-    if (parent && spent(unitOf(sm, parent))) return failed('这个子代理用完了 token 预算，不能再派');
+    if (hopsOf(caller) >= cfg.maxHops) return `传话链已有 ${hopsOf(caller)} 层，停下等人来`;
+    if (parent && spent(unitOf(sm, parent))) return '这个子代理用完了 token 预算，不能再派';
     const rootId = (parent && rootSessionOf(parent, id => sm.getSession(id))?.id) ?? parentId;
-    if (treeFull(sm, rootId)) return failed(fullText());
+    if (treeFull(sm, rootId)) return fullText();
 
     const siblings = new Set(sm.getChildren(parentId).map(child => child.name));
-    let name = String(args.name ?? '').trim();
-    if (name && siblings.has(name)) return failed(`这里已有叫 ${name} 的子代理，换一个名字`);
+    let name = request.name;
+    if (name && siblings.has(name)) return `这里已有叫 ${name} 的子代理，换一个名字`;
     if (!name) {
       let n = 1;
-      while (siblings.has(`${typeName}-${n}`)) n++;
-      name = `${typeName}-${n}`;
+      while (siblings.has(`${request.prefix}-${n}`)) n++;
+      name = `${request.prefix}-${n}`;
     }
 
     bump(reserved, rootId, 1);
@@ -553,12 +644,15 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField) {
         name,
         title: name,
         inputContext: task,
-        metadata: { ...sessionSettings.use.childMetadata(parentId, at), subagent: { type: typeName } },
+        metadata: {
+          ...sessionSettings.use.childMetadata(parentId, at),
+          subagent: { type: typeName, ...(request.run !== undefined && { run: request.run }) },
+        },
       });
       try {
         // 类型写了工具分组：与本会话此刻生效的取交集，写进子会话这一层（建立的一部分，只收窄，不判门槛）
         if (type.groups) {
-          const own = tools.use.sessionGroups(parentId, callCtx.platform);
+          const own = tools.use.sessionGroups(parentId, caller.platform);
           const groups = own.includes('*') ? [...type.groups] : type.groups.filter(group => own.includes(group));
           const toolsId = tools.list().find(entry => entry.selected)?.id;
           if (!toolsId) throw new Error('工具服务不在');
@@ -570,19 +664,20 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField) {
         if (model) await agent.use.assignModel(child.id, model);
       } catch (err) {
         await sm.deleteSession(child.id);
-        return failed(`给子代理写设置失败：${err instanceof Error ? err.message : String(err)}`);
+        return `给子代理写设置失败：${err instanceof Error ? err.message : String(err)}`;
       }
       // 建子会话、写设置的 await 期间网关可能下线：发之前再看一次，与发出之间不再隔 await；不在就删掉刚建的子会话
       if (!gateway.present) {
         await sm.deleteSession(child.id);
         return noGateway;
       }
-      deliver(messageTo(child.id, task, TASK_SOURCE, callCtx, sm.getSession(parentId)), senderOf(callCtx), false);
-      return json({ id: child.id, name, type: typeName, status: 'active' });
+      const message = messageTo(child.id, task, TASK_SOURCE, caller, sm.getSession(parentId));
+      return { delivery: deliver(message, senderOf(caller), request.waiting), name };
     } catch (err) {
-      return failed(`派子代理失败：${err instanceof Error ? err.message : String(err)}`);
+      return `派子代理失败：${err instanceof Error ? err.message : String(err)}`;
     } finally {
       bump(reserved, rootId, -1);
+      changed();
     }
   }
 
@@ -894,6 +989,9 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField) {
     handler: async (args, callCtx) => {
       if (!sessionManager.present) return failed('session-manager 服务不可用');
       const sm = sessionManager.use;
+      // 锚会话不跑回合：通知注入进去没人接（编排的 tool 节点在锚会话里调）
+      const own = sm.getSession(callCtx.sessionId);
+      if (own && recordOf(own).workflow !== undefined) return failed('编排的锚会话不收空闲通知');
       const target = resolve(sm, String(args.to ?? '').trim(), callCtx.sessionId);
       if (typeof target === 'string') return target;
       const verdict = await callCtx.approveFor([takeFrom(sessionManager, callCtx.sessionId, target.id)]);
@@ -1018,5 +1116,78 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField) {
     };
   });
 
-  return { setTypes };
+  // ---- 编排节点 ----
+
+  /** 在建的锚会话（编排 id → 建好后的 id）：同一编排同时要的只建一个 */
+  const anchoring = new Map<string, Promise<string>>();
+
+  const nodes: Nodes = {
+    anchor(workflowId, title) {
+      if (!sessionManager.present) return Promise.reject(new Error('session-manager 服务不可用'));
+      const sm = sessionManager.use;
+      const found = sm.listSessions({ parentId: null }).find(s => recordOf(s).workflow === workflowId);
+      if (found) return Promise.resolve(found.id);
+      let making = anchoring.get(workflowId);
+      if (!making) {
+        making = sm
+          .createSession({ name: workflowId, title, metadata: { subagent: { workflow: workflowId } } })
+          .then(session => session.id)
+          .finally(() => anchoring.delete(workflowId));
+        anchoring.set(workflowId, making);
+      }
+      return making;
+    },
+    async dropAnchors(keep) {
+      if (!sessionManager.present) return;
+      const sm = sessionManager.use;
+      for (const session of sm.listSessions({ parentId: null })) {
+        const { workflow } = recordOf(session);
+        if (workflow === undefined || keep(workflow)) continue;
+        try {
+          await sm.deleteSession(session.id);
+        } catch (err) {
+          logger.use.warn(`编排 ${workflow} 已不在，它的锚会话没删掉 (${session.id}):`, err);
+        }
+      }
+    },
+    // 锚会话是根会话，树按它排。运行已取消（如在建锚会话时）的不建；名额够时直接开建，不够时排队：排着的不空即树满（每次忙闲变了
+    // 都按先后放行），先到先得
+    createSubagent(caller, request, signal) {
+      if (signal.aborted) return Promise.resolve('运行已取消，不建');
+      const deliveryOf = (built: Awaited<ReturnType<typeof createSubagent>>) =>
+        typeof built === 'string' ? built : built.delivery;
+      const sm = tracked;
+      if (!sm || !treeFull(sm, caller.sessionId)) return createSubagent(caller, request).then(deliveryOf);
+      return new Promise(resolve => {
+        const starts = queued.get(caller.sessionId) ?? [];
+        queued.set(caller.sessionId, starts);
+        const start = () => {
+          signal.removeEventListener('abort', giveUp);
+          resolve(createSubagent(caller, request).then(deliveryOf));
+        };
+        const giveUp = () => {
+          starts.splice(starts.indexOf(start), 1);
+          if (starts.length === 0) queued.delete(caller.sessionId);
+          resolve('运行已取消，不建');
+        };
+        starts.push(start);
+        signal.addEventListener('abort', giveUp, { once: true });
+      });
+    },
+    send(caller, to, content, waiting) {
+      if (!sessionManager.present) return 'session-manager 服务不可用';
+      if (!gateway.present) return '消息网关不可用，发不出';
+      const sender = sessionManager.use.getSession(caller.sessionId);
+      return deliver(messageTo(to, content, MESSAGE_SOURCE, caller, sender), undefined, waiting);
+    },
+    async settle(delivery, ms, signal) {
+      await waitUntil(() => delivery.done, ms, signal);
+      if (delivery.done) return delivery.result;
+      delivery.waiting = false;
+      stop(delivery);
+      return undefined;
+    },
+  };
+
+  return { setTypes, nodes };
 }

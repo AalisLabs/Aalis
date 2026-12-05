@@ -389,7 +389,7 @@ commands.use.command('profile.clear.nuke', '【危险】清空所有用户档案
 >
 > 房间会话按出生平台与聊天窗口的类型选档（见 [plugin-session-settings](../plugins/plugin-session-settings.md)），
 > 从 WebUI 驱动房间不改变工具组：owner 从 WebUI 往群里插话，这一轮仍是该群平台档的工具组。
-> 但 workflow 定义可以让非房间会话按任意平台档运行（agent 节点可配任意 `platform`），`tool` 节点又不过分组闸。
+> 但编排的 `tool` 节点不过分组闸：节点在编排的锚会话里调工具，不带生效的工具分组。
 > `workflow_define` 要 owner 批，批过的编排以这一轮的人为定义者运行，owner 的一轮里批的以她为定义者，所以房间的平台档开了 `workflow` 组之后，
 > 房间里成员的话能引导 owner 那一轮写编排、交她审批，批了的编排就用得到分组之外的工具。
 > 房间的平台档不要开 `workflow` 组；开了的话，审批时看清 YAML 里的 `tool` 节点。
@@ -410,7 +410,7 @@ commands.use.command('profile.clear.nuke', '【危险】清空所有用户档案
 
 浏览器工具（`plugin-tool-browser`）的页面与登录态都归打开它的根会话，子会话归它的根会话。每个根会话用自己的浏览器上下文，
 cookie、localStorage 与缓存不跨会话，别的会话打开同一站点不带这个会话的登录态。同一根会话里的页面能取、能关，别的会话取不到，
-回的与不存在的页面一样，不确认存在与否；带别的会话的 `pageId` 导航开的是新页面。不在会话表里的会话（编排、mcp-server 等）
+回的与不存在的页面一样，不确认存在与否；带别的会话的 `pageId` 导航开的是新页面。不在会话表里的会话（mcp-server 等）
 按它自己算，没有会话的调用共用一个上下文。会话删除时关掉它的上下文，连同页面与登录态。写类操作（navigate、click、type、
 close_page）是 1 级：会话里在场的人共用这个会话的页面与登录态，群聊等多人会话里，谁都能带着别人在这个会话里登录的
 身份访问网站。页面数上限 `maxPages` 是进程级的，超出时关闭的是全部页面里最久没访问的那个，可能属于别的会话。WebUI 的「浏览器」
@@ -478,7 +478,7 @@ IM 房间的平台按出生平台、WebUI 与终端按创建来源：owner 从 W
 | 插件 | 只有 owner、要确认 | 只看不改：2 级、不确认 |
 |---|---|---|
 | `plugin-subagent` | `subagent_create`、`session_send`、`subagent_set_setting`、`subagent_delete` | `subagent_wait`、`session_list` |
-| `plugin-workflow` | `workflow_define`、`workflow_run`、`workflow_remove` | `workflow_list`、`workflow_get_runs` |
+| `plugin-subagent`（工作流） | `workflow_define`、`workflow_run`、`workflow_remove` | `workflow_list`、`workflow_get_runs` |
 | `plugin-scheduler` | `scheduler_create_job`、`scheduler_remove_job`、`scheduler_pause_job`、`scheduler_resume_job` | `scheduler_list_jobs` |
 | `plugin-tools` | `background_stop` | （列出、取输出、等待是 0 级，见上） |
 
@@ -494,9 +494,10 @@ IM 房间的平台按出生平台、WebUI 与终端按创建来源：owner 从 W
 的编排都随之关上。查看的定 2 级而不放开：任务清单、运行记录与子代理结果带会话 id、任务正文与结果，低于 2 级的看不到 owner 的
 这些东西。`session_notify_idle` 只交出「空闲了」，范围内 2 级、范围外只有 owner，不确认。
 
-编排与子代理运行以后，里面的步骤照常按身份判：编排按运行身份（plugin-workflow「定义者与运行身份」），子代理按派它的
+编排与子代理运行以后，里面的步骤照常按身份判：编排按运行身份（plugin-subagent「定义者与运行身份」），子代理按派它的
 那一轮。批了 `workflow_run` 或 `subagent_create` 只放行这一次调用，不放行里面的步骤：编排的节点与它开的一轮都不是人亲手
-发起的，出不了审批卡，要确认的被拒（owner 关掉了确认的除外）；人亲手那一轮派出的子代理里要确认的照样出卡给 owner。
+发起的，出不了审批卡，要确认的被拒（owner 关掉了确认的除外）；节点往已有会话送指令或正文之前，运行身份另要够 `session_send`
+的门槛，不够的节点失败；人亲手那一轮派出的子代理里要确认的照样出卡给 owner。
 停一轮的 `/stop` 不在此列，按「这一轮里说过话的人与 owner」判（plugin-agent）。
 
 ### 宿主通知的身份

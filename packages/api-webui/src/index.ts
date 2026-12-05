@@ -118,7 +118,6 @@ export const DEFAULT_SUBSYSTEM_METADATA: readonly SubsystemMetadata[] = Object.f
   { id: 'session', label: t('subsystemSession'), order: 100 },
   { id: 'skills', label: t('subsystemSkills'), order: 110 },
   { id: 'scheduler', label: t('subsystemScheduler'), order: 120 },
-  { id: 'workflow', label: t('subsystemWorkflow'), order: 125 },
   { id: 'authority', label: t('subsystemAuthority'), order: 130 },
   { id: 'user', label: t('subsystemUser'), order: 140 },
   { id: 'external', label: t('subsystemExternal'), order: 160 },

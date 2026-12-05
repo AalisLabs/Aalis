@@ -5,18 +5,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { reach } from '../../packages/api-reach/src/index.js';
 import { tools as toolsService } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
-import {
-  type TriggerSpec,
-  type WorkflowDef,
-  type WorkflowService,
-  workflow,
-} from '../../packages/api-workflow/src/index.js';
 import { App, type Logger, LogHub, provide, services } from '../../packages/core/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
+import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
+import type { TriggerSpec, WorkflowDef } from '../../packages/plugin-subagent/src/workflow/spec.js';
+import { TriggerManager } from '../../packages/plugin-subagent/src/workflow/triggers.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
-import workflowPlugin from '../../packages/plugin-workflow/src/index.js';
-import { TriggerManager } from '../../packages/plugin-workflow/src/triggers.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -59,7 +54,7 @@ function manager() {
 const onEvent = (event: string): WorkflowDef => ({
   id: 'zz-wf',
   trigger: { type: 'event', event },
-  nodes: [{ id: 'a', type: 'tool', tool: 'zz_count' }],
+  nodes: [{ id: 'a', type: 'wait', seconds: 0 }],
 });
 
 describe('event 触发器订阅的事件', () => {
@@ -81,7 +76,7 @@ describe('event 触发器订阅的事件', () => {
 });
 
 // ════════════════════════════════════════════════════════════
-// 定义时就拒：订阅不可作触发源的事件的定义，经 workflow_define、工作流页「新建或覆盖」与编排服务的 defineWorkflow 都报错、
+// 定义时就拒：订阅不可作触发源的事件的定义，经 workflow_define 与工作流页「新建或覆盖」都报错、
 // 写明哪个事件与原因，不保存；已在定义目录里的照常载入，触发器不注册、记 warn 写明怎么办，文件不动，工作流页上写触发源不可用。
 // 真 storage-local + 真 tools + webui-server 的真实登记表。
 // ════════════════════════════════════════════════════════════
@@ -92,8 +87,8 @@ trigger:
   event: inbound:message
 nodes:
   - id: a
-    type: tool
-    tool: zz_count
+    type: wait
+    seconds: 0
 `;
 const REFUSED = 'event 触发器订阅的 inbound:message 负载带会话内容（会话 id、平台、正文等），不能当触发源';
 
@@ -102,7 +97,8 @@ describe('订阅不可作触发源的事件的定义', () => {
   let app: App;
   let pages: PageHost;
   let warnings: string[];
-  const defFile = () => join(base, 'workspace', 'workflows', 'zz-wf.yaml');
+  const defsDir = () => join(base, 'self', 'subagent', 'workflows');
+  const defFile = () => join(defsDir(), 'zz-wf.yaml');
 
   async function boot() {
     const logHub = new LogHub();
@@ -121,17 +117,22 @@ describe('订阅不可作触发源的事件的定义', () => {
     await app.plugin(cronEnginePlugin, {});
     // 写与删编排定义要交判定：放行一切、照常经执行守卫的替身
     app.bind({ provide }).provide.use(reach, passingReach);
-    await app.plugin(workflowPlugin, {});
-    const registry = app.bind({ services }).services.use;
-    const toolSvc = registry.get(toolsService);
+    await app.plugin(subagentPlugin, {});
+    const toolSvc = app.bind({ services }).services.use.get(toolsService);
     if (!toolSvc) throw new Error('tools 服务未注册');
     toolSvc.setExecutionGuard(async () => ({ ok: true })); // workflow_define 要 owner 审批，放行权限闸：这里只看定义口（回执）
-    return { svc: registry.get(workflow) as WorkflowService, toolSvc };
+    /** 载入着的定义 */
+    const listed = async (): Promise<Array<{ id: string; enabled: boolean }>> =>
+      JSON.parse(
+        (await toolSvc.execute('workflow_list', {}, toolRequest({ sessionId: 'internal', platform: 'internal' })))
+          .content,
+      ).workflows;
+    return { toolSvc, listed };
   }
 
   beforeEach(() => {
     base = mkdtempSync(join(tmpdir(), 'aalis-wf-blocked-'));
-    mkdirSync(join(base, 'workspace', 'workflows'), { recursive: true });
+    mkdirSync(defsDir(), { recursive: true });
     warnings = [];
   });
 
@@ -141,12 +142,8 @@ describe('订阅不可作触发源的事件的定义', () => {
     rmSync(base, { recursive: true, force: true });
   });
 
-  it.each([
-    'workflow_define',
-    '新建或覆盖',
-    'defineWorkflow',
-  ] as const)('经 %s 定义：报错写明哪个事件、为什么，不保存', async via => {
-    const { svc, toolSvc } = await boot();
+  it.each(['workflow_define', '新建或覆盖'] as const)('经 %s 定义：报错写明哪个事件、为什么，不保存', async via => {
+    const { toolSvc, listed } = await boot();
     if (via === 'workflow_define') {
       const res = await toolSvc.execute(
         'workflow_define',
@@ -154,22 +151,20 @@ describe('订阅不可作触发源的事件的定义', () => {
         toolRequest({ sessionId: 'internal', platform: 'internal' }),
       );
       expect(JSON.parse(res.content)).toEqual({ error: REFUSED });
-    } else if (via === '新建或覆盖') {
+    } else {
       expect(toSource(await pages.act('workflows', 'defineWorkflow', { input: { yaml: BLOCKED_YAML } }))).toEqual({
         status: 500,
         body: { error: REFUSED },
       });
-    } else {
-      await expect(svc.defineWorkflow(onEvent('inbound:message'))).rejects.toThrow(REFUSED);
     }
-    expect(svc.getWorkflow('zz-wf')).toBeUndefined();
+    expect(await listed()).toEqual([]);
     expect(existsSync(defFile())).toBe(false);
   });
 
   it('已在定义目录里的：照常载入，触发器不注册、记 warn 写明怎么办，文件不动；停用照常，再启用要重写定义，同样报错', async () => {
     writeFileSync(defFile(), BLOCKED_YAML);
-    const { svc } = await boot();
-    expect(svc.getWorkflow('zz-wf')).toBeDefined();
+    const { listed } = await boot();
+    expect((await listed()).map(def => def.id)).toEqual(['zz-wf']);
     expect(warnings).toContainEqual(
       `workflow "zz-wf" 的触发器写错了，不注册、不会触发：${REFUSED}；改掉触发器重新保存，或删掉这个定义`,
     );
@@ -183,13 +178,13 @@ describe('订阅不可作触发源的事件的定义', () => {
       status: 500,
       body: { error: REFUSED },
     });
-    expect(svc.getWorkflow('zz-wf')?.enabled).toBe(false);
+    expect(await listed()).toMatchObject([{ id: 'zz-wf', enabled: false }]);
   });
 
   it('已在定义目录里的：工作流页的状态写触发源不可用与原因，行上不出启用、停用，停用了的同样；订阅别的事件的照常', async () => {
     writeFileSync(defFile(), BLOCKED_YAML);
     writeFileSync(
-      join(base, 'workspace', 'workflows', 'zz-ok.yaml'),
+      join(defsDir(), 'zz-ok.yaml'),
       BLOCKED_YAML.replace('zz-wf', 'zz-ok').replace('inbound:message', 'scheduler:job:done'),
     );
     await boot();

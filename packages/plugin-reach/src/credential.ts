@@ -174,8 +174,8 @@ async function bytesUnder(dir: string): Promise<number> {
 }
 
 /**
- * 在围栏内：档位读写都限在围栏内，读的在可读的根里、写的在不问就能写的根里；命令在这种沙箱里跑、不出沙箱。联网、编排定义与
- * 环境变量不算
+ * 在围栏内：档位读写都限在围栏内，读的在可读的根里、写的在不问就能写的根里；命令在这种沙箱里跑、不出沙箱。联网与环境变量
+ * 不算
  */
 function inFence(reach: Reach, request: ReachRequest): boolean {
   if (reach.exec !== 'sandbox' || reach.traits.read !== 'fence' || reach.traits.write !== 'fence') return false;
@@ -185,7 +185,7 @@ function inFence(reach: Reach, request: ReachRequest): boolean {
     case 'read':
       return 'path' in request && within(reach.readRoots ?? [], request.path);
     case 'write':
-      return 'path' in request && within(reach.writable, request.path);
+      return within(reach.writable, request.path);
     case 'exec':
       return !request.host;
     case 'network':
@@ -218,7 +218,7 @@ function subjectOf(request: ReachRequest): string {
     case 'read':
       return 'path' in request ? `读 ${request.path}` : '读环境变量';
     case 'write':
-      return 'path' in request ? `写 ${request.path}` : `写编排定义 ${request.workflow}`;
+      return `写 ${request.path}`;
     case 'exec':
       return request.host ? '在沙箱外执行命令' : '执行命令';
     case 'network':

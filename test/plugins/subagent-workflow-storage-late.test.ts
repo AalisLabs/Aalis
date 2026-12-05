@@ -2,70 +2,69 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { reach } from '../../packages/api-reach/src/index.js';
 import { tools as toolsService } from '../../packages/api-tools/src/index.js';
-import { type WorkflowService, workflow } from '../../packages/api-workflow/src/index.js';
-import { App, services } from '../../packages/core/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
+import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
-import workflowPlugin from '../../packages/plugin-workflow/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { passingReach } from '../fixtures/reach.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { toolRequest } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// workflow 依赖的服务晚于本插件上线或中途下线：
+// 子代理插件的工作流依赖的服务晚于本插件上线或中途下线：
 // - storage 是 required：它上线之前本插件不激活，下线时随之停下，重新上线后定义与运行历史按文件重新读回。
 // - 运行历史与 once 记录同文件整份重写。init 读失败（非「文件不存在」）曾只记 warn 按空状态跑，
 //   第一次运行就用 {runs:[新], onceFired:{}} 覆盖文件——下次启动所有过期 once 全部重放。
 // - AI 工具经 tools 登记口挂上：提供者晚上线时登记先记下、上线后补挂；曾用 tools.current
-//   判在场，tools 晚于 workflow 上线时工具永不出现。
-// 真 storage-local，运行历史落在 data 根（数据目录的 state/）。
+//   判在场，tools 晚于本插件上线时工具永不出现。
+// 真 storage-local，运行历史落在私有目录（数据目录的 state/plugins/subagent/）；工具经放行一切的执行守卫调。
 // ════════════════════════════════════════════════════════════
 
-const RUNS = 'workflow-runs.json';
+const MANUAL = 'id: zz-manual\ntrigger:\n  type: manual\nnodes:\n  - id: a\n    type: wait\n    seconds: 0\n';
 /** 被拒的写不会有任何可等的信号：给一次本地落盘足够的时间再读 */
 const settle = () => new Promise(r => setTimeout(r, 150));
 
-describe('workflow：依赖晚于本插件上线或中途下线', () => {
+describe('工作流：依赖晚于本插件上线或中途下线', () => {
   let base: string;
   let app: App;
 
   const registerStorage = () => app.plugin(storageLocalPlugin);
-  const svcOf = (): WorkflowService => {
-    const svc = app.bind({ services }).services.use.get(workflow);
-    if (!svc) throw new Error('workflow 服务未注册');
-    return svc;
-  };
-  // data:/ 在数据目录的 state/ 下
-  const runsFile = () => join(base, 'state', RUNS);
-
-  /** 跑一次只含一个 tool 节点的手动工作流，等它执行完毕 */
-  const runOnce = async () => {
-    app.bind({ tools: toolsService }).tools.use.register({
-      definition: {
-        type: 'function',
-        function: { name: 'zz_noop', description: '空操作', parameters: { type: 'object', properties: {} } },
-      },
-      handler: async () => ({ content: 'ok' }),
-    });
-    const svc = svcOf();
-    await svc.defineWorkflow(
-      { id: 'zz-manual', trigger: { type: 'manual' }, nodes: [{ id: 'a', type: 'tool', tool: 'zz_noop' }] },
-      { persist: false },
+  /** 经放行一切的执行守卫调一个工具，结果按 JSON 读 */
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const tools = app.bind({ tools: toolsService }).tools.use;
+    tools.setExecutionGuard(async () => ({ ok: true }));
+    const result = await tools.execute(
+      name,
+      args,
+      toolRequest({ sessionId: 'zz', platform: 'webui', userId: 'console' }),
     );
-    const run = await svc.runWorkflow('zz-manual');
+    return JSON.parse(result.content);
+  };
+  const listed = async () => ((await call('workflow_list')).workflows as Array<{ id: string }>).map(def => def.id);
+  const runsFile = () => join(base, 'state', 'plugins', 'subagent', 'workflow-runs.json');
+
+  /** 定义一个只在内存里的手动工作流（一个 wait 节点）跑一次，等它执行完毕 */
+  const runOnce = async () => {
+    expect(await call('workflow_define', { yaml: MANUAL, persist: false })).toMatchObject({ ok: true });
+    const run = await call('workflow_run', { id: 'zz-manual' });
     expect(run.status, '工作流没跑成，本用例没测到落盘').toBe('success');
   };
 
   beforeEach(async () => {
     base = mkdtempSync(join(tmpdir(), 'aalis-wf-late-'));
-    mkdirSync(join(base, 'state'), { recursive: true });
-    mkdirSync(join(base, 'workspace'), { recursive: true });
+    mkdirSync(join(base, 'state', 'plugins', 'subagent'), { recursive: true });
+    mkdirSync(join(base, 'self', 'subagent'), { recursive: true });
     app = new App({ logLevel: 'error' });
     await registerHubs(app);
     provideHostPaths(app, base);
+    // 写与删编排定义要交判定：放行一切的替身
+    app.bind({ provide }).provide.use(reach, passingReach);
     // tools 的必需依赖：会话设置的替身，各会话没有自己的值
     await app.plugin(sessionValuesPlugin({}));
   });
@@ -76,9 +75,9 @@ describe('workflow：依赖晚于本插件上线或中途下线', () => {
   });
 
   it('storage 晚于本插件上线：定义与运行历史照常读回，新的运行追加进去、once 记录保留', async () => {
-    mkdirSync(join(base, 'workspace', 'workflows'));
+    mkdirSync(join(base, 'self', 'subagent', 'workflows'));
     writeFileSync(
-      join(base, 'workspace', 'workflows', 'zz-saved.yaml'),
+      join(base, 'self', 'subagent', 'workflows', 'zz-saved.yaml'),
       'id: zz-saved\ntrigger:\n  type: manual\nnodes:\n  - id: a\n    type: wait\n    seconds: 0\n',
     );
     const old = {
@@ -94,10 +93,10 @@ describe('workflow：依赖晚于本插件上线或中途下线', () => {
 
     await app.plugin(toolsPlugin, {});
     await app.plugin(cronEnginePlugin, {});
-    await app.plugin(workflowPlugin, { enableTools: false });
+    await app.plugin(subagentPlugin, {});
     await registerStorage();
     await pluginsSettled(app);
-    expect(svcOf().getWorkflow('zz-saved'), '定义目录里的定义没有载入').toBeDefined();
+    expect(await listed(), '定义目录里的定义没有载入').toContain('zz-saved');
 
     await runOnce();
     await expect
@@ -118,7 +117,7 @@ describe('workflow：依赖晚于本插件上线或中途下线', () => {
     await registerStorage();
     await app.plugin(toolsPlugin, {});
     await app.plugin(cronEnginePlugin, {});
-    await app.plugin(workflowPlugin, { enableTools: false });
+    await app.plugin(subagentPlugin, {});
 
     await runOnce();
     await settle();
@@ -128,27 +127,25 @@ describe('workflow：依赖晚于本插件上线或中途下线', () => {
 
   it('storage 下线：本插件随之停下；重新上线后重新激活，存下的定义照常载入', async () => {
     await registerStorage();
+    await app.plugin(toolsPlugin, {});
     await app.plugin(cronEnginePlugin, {});
-    await app.plugin(workflowPlugin, { enableTools: false });
-    await svcOf().defineWorkflow(
-      { id: 'zz-kept', trigger: { type: 'manual' }, nodes: [{ id: 'a', type: 'wait', seconds: 0 }] },
-      { persist: true },
-    );
+    await app.plugin(subagentPlugin, {});
+    expect(await call('workflow_define', { yaml: MANUAL.replace('zz-manual', 'zz-kept') })).toMatchObject({ ok: true });
 
     await app.plugins.disable('@aalis/plugin-storage-local');
     await pluginsSettled(app);
-    expect(app.plugins.getPlugin('@aalis/plugin-workflow')?.state).toBe('pending');
+    expect(app.plugins.getPlugin('@aalis/plugin-subagent')?.state).toBe('pending');
     await app.plugins.enable('@aalis/plugin-storage-local');
     await pluginsSettled(app);
-    expect(app.plugins.getPlugin('@aalis/plugin-workflow')?.state).toBe('active');
-    expect(svcOf().getWorkflow('zz-kept')).toBeDefined();
+    expect(app.plugins.getPlugin('@aalis/plugin-subagent')?.state).toBe('active');
+    expect(await listed()).toContain('zz-kept');
   });
 
-  it('tools 晚于 workflow 上线：AI 工具随后出现', async () => {
+  it('tools 晚于本插件上线：AI 工具随后出现', async () => {
     await registerStorage();
     await app.plugin(cronEnginePlugin, {});
-    await app.plugin(workflowPlugin, {});
-    expect(app.plugins.getPlugin('@aalis/plugin-workflow')?.state).toBe('active');
+    await app.plugin(subagentPlugin, {});
+    expect(app.plugins.getPlugin('@aalis/plugin-subagent')?.state).toBe('active');
 
     await app.plugin(toolsPlugin, {});
     await pluginsSettled(app);

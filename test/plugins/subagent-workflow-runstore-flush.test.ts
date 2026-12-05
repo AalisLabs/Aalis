@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { StorageService } from '../../packages/api-storage/src/index.js';
+import type { PluginDirStorage } from '../../packages/api-storage/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
-import { RunStore } from '../../packages/plugin-workflow/src/persistence.js';
+import { RunStore } from '../../packages/plugin-subagent/src/workflow/persistence.js';
 
 // ════════════════════════════════════════════════════════════
 // RunStore 的写入是链式排队的：dispose 必须等链尾落盘，
@@ -24,8 +24,8 @@ describe('RunStore.flushed', () => {
         inFlight--;
         writes++;
       },
-    } as unknown as StorageService;
-    const store = new RunStore(storage, 'data:/runs.json', 100, logger);
+    } as unknown as PluginDirStorage;
+    const store = new RunStore(storage, 100, logger);
     await store.init();
     store.markOnceFired('a');
     store.markOnceFired('b');

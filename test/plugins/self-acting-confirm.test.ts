@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -9,7 +9,6 @@ import { reach } from '../../packages/api-reach/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { backgroundTasks, tools as toolsService } from '../../packages/api-tools/src/index.js';
-import { type WorkflowService, workflow } from '../../packages/api-workflow/src/index.js';
 import { type App, definePlugin, provide, services } from '../../packages/core/src/index.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
@@ -17,7 +16,6 @@ import schedulerPlugin, { type SchedulerService, scheduler } from '../../package
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
 import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
-import workflowPlugin from '../../packages/plugin-workflow/src/index.js';
 import { provideAgent } from '../fixtures/agent.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
@@ -29,8 +27,8 @@ import { passingReach } from '../fixtures/reach.js';
 // 会话之间传话，编排的定义、跑、删，定时任务的建、停、启、删，停后台任务。只看不改的（等子代理、列会话、列编排、看运行记录、看
 // 定时任务）定 2 级、不确认。别人的一轮门槛不够，拒绝，owner 关掉确认也一样；owner 的一轮里，owner 在覆盖（authorityOverrides）里把这一项的
 // 确认关掉就免，不关的出卡给 owner 批，没有审批服务时拒绝。
-// 真工具注册表、权限插件、子代理、定时任务与编排插件；会话管理、会话设置与网关用替身，记下子代理插件经它们做的事；编排定义的
-// 写与删另交判定，触及用放行一切、照常经执行守卫的替身。缺省不装
+// 真工具注册表、权限插件、子代理（含编排）与定时任务插件；会话管理、会话设置与网关用替身，记下子代理插件经它们做的事；编排
+// 定义的写与删另交判定，触及用放行一切、照常经执行守卫的替身。缺省不装
 // 审批服务，要审批的调用一律被拒、不生效；要出卡的用例另装审批替身：记下请求，一律由 OWNER 批准。
 // ════════════════════════════════════════════════════════════
 
@@ -40,6 +38,16 @@ const MEMBER = { platform: 'onebot', userId: '30001' };
 const PARENT = 'onebot:parent';
 const CHILD = 'onebot:parent::child';
 const WF = 'zz-wf';
+/** 每个用例开始前已经存着的编排 WF：被拒的调用不能改它、删它、跑它 */
+const STORED = `id: ${WF}
+name: 原有
+trigger:
+  type: manual
+nodes:
+  - id: pause
+    type: wait
+    seconds: 0
+`;
 const YAML = `id: ${WF}
 trigger:
   type: manual
@@ -120,6 +128,10 @@ async function boot(
     canTake: () => ({ ok: true, inRange: true }),
     listSessions: () => [],
     isRetired: () => false,
+    createSession: async ({ name }: { name: string }) => {
+      did.push(`anchor ${name}`);
+      return { id: `zz-anchor:${name}` };
+    },
     createChildSession: async () => {
       did.push('create');
       return { id: CHILD };
@@ -154,9 +166,8 @@ async function boot(
   await app.plugin(authorityPlugin, {});
   await app.plugin(schedulerPlugin, {});
   host.provide.use(reach, passingReach);
-  await app.plugin(workflowPlugin, {});
   await app.plugin(subagentPlugin, {});
-  for (const p of [toolsPlugin, authorityPlugin, schedulerPlugin, workflowPlugin, subagentPlugin]) {
+  for (const p of [toolsPlugin, authorityPlugin, schedulerPlugin, subagentPlugin]) {
     const state = app.plugins.getPlugin(p.name)?.state;
     if (state !== 'active') throw new Error(`${p.name} 未激活（state=${state}）`);
   }
@@ -194,16 +205,19 @@ async function boot(
   const running = (taskId: string) =>
     host.backgroundTasks.use.list().find(task => task.id === taskId)?.status === 'running';
   const jobs = () => (host.services.use.get(scheduler) as SchedulerService).getJobs();
-  const wf = () => host.services.use.get(workflow) as WorkflowService;
+  /** 存着的编排与运行历史，owner 经列编排、看运行记录两个工具读 */
+  const workflows = async () =>
+    (await call('workflow_list', {}, OWNER)).workflows as Array<{ id: string; nodeCount: number }>;
+  const runs = async () => (await call('workflow_get_runs', {}, OWNER)).runs as unknown[];
   const setLevel = (who: UserIdentity, level: number) => host.authority.use.setUserLevel(who, level);
-  return { call, startTask, running, jobs, wf, setLevel, did };
+  return { call, startTask, running, jobs, workflows, runs, setLevel, did };
 }
 
 type Booted = Awaited<ReturnType<typeof boot>>;
 
 /**
- * who 调一次 name，被拒、原因含 reason，什么都没做：之前已有的编排 WF（没有节点）与 owner 发起的后台任务原样不动，替身没被
- * 调用，没有定时任务与运行
+ * who 调一次 name，被拒、原因含 reason，什么都没做：存着的编排 WF 与 owner 发起的后台任务原样不动，替身没被调用，没有定时任务
+ * 与运行
  */
 async function expectRefused(
   s: Booted,
@@ -212,21 +226,23 @@ async function expectRefused(
   who: UserIdentity,
   reason: string,
 ) {
-  await s.wf().defineWorkflow({ id: WF, trigger: { type: 'manual' }, nodes: [] });
   const taskId = await s.startTask(OWNER);
   const result = await s.call(name, name === 'background_stop' ? { taskId } : args, who);
   expect(String(result.error)).toContain(reason);
   expect(s.did).toEqual([]);
   expect(s.jobs()).toEqual([]);
-  expect(s.wf().listRuns()).toEqual([]);
-  expect(s.wf().getWorkflow(WF)?.nodes).toEqual([]);
+  expect(await s.runs()).toEqual([]);
+  expect(await s.workflows()).toEqual([
+    { id: WF, name: '原有', trigger: { type: 'manual' }, nodeCount: 1, enabled: true },
+  ]);
   expect(s.running(taskId)).toBe(true);
 }
 
 beforeEach(() => {
   base = mkdtempSync(join(tmpdir(), 'aalis-self-acting-'));
   mkdirSync(join(base, 'state'), { recursive: true });
-  mkdirSync(join(base, 'workspace', 'workflows'), { recursive: true });
+  mkdirSync(join(base, 'self', 'subagent', 'workflows'), { recursive: true });
+  writeFileSync(join(base, 'self', 'subagent', 'workflows', `${WF}.yaml`), STORED);
   apps = [];
 });
 
@@ -260,9 +276,11 @@ describe('owner 的一轮', () => {
     expect(s.jobs()).toEqual([]);
 
     await s.call('workflow_define', { yaml: YAML }, OWNER);
+    expect((await s.workflows()).map(w => w.nodeCount)).toEqual([1]);
     expect((await s.call('workflow_run', { id: WF }, OWNER)).status, '编排里的步骤按定义者（owner）跑').toBe('success');
+    expect(s.did.at(-1), '工具节点在编排的锚会话里调').toBe(`anchor ${WF}`);
     expect((await s.call('workflow_remove', { id: WF }, OWNER)).ok).toBe(true);
-    expect(s.wf().getWorkflow(WF)).toBeUndefined();
+    expect(await s.workflows()).toEqual([]);
 
     const taskId = await s.startTask(OWNER);
     expect(await s.call('background_stop', { taskId }, OWNER)).toMatchObject({ taskId, status: 'stopped' });

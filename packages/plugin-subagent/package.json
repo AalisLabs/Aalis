@@ -12,7 +12,7 @@
     "url": "https://github.com/AalisLabs/Aalis/issues"
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
-  "description": "子代理与会话间传话：派子代理在子会话里并行做事，会话之间传话",
+  "description": "子代理与工作流：派子代理在子会话里并行做事，会话之间传话，按依赖图编排节点",
   "type": "module",
   "keywords": [
     "aalis",
@@ -31,18 +31,22 @@
     "@aalis/api-agent": "workspace:>=0.13.1 <1.0.0",
     "@aalis/api-authority": "workspace:>=0.12.2 <1.0.0",
     "@aalis/api-contributions": "workspace:>=0.2.1 <1.0.0",
+    "@aalis/api-cron-engine": "workspace:>=0.9.1 <1.0.0",
     "@aalis/api-events": "workspace:>=0.1.1 <1.0.0",
     "@aalis/api-gateway": "workspace:>=0.11.1 <1.0.0",
     "@aalis/api-hooks": "workspace:>=0.4.1 <1.0.0",
     "@aalis/api-host-config": "workspace:>=0.5.0 <1.0.0",
     "@aalis/api-llm": "workspace:>=0.16.1 <1.0.0",
+    "@aalis/api-reach": "workspace:>=0.4.1 <1.0.0",
     "@aalis/api-session-manager": "workspace:>=0.14.1 <1.0.0",
     "@aalis/api-session-settings": "workspace:>=0.2.1 <1.0.0",
     "@aalis/api-storage": "workspace:>=0.10.2 <1.0.0",
     "@aalis/api-tools": "workspace:>=0.14.1 <1.0.0",
+    "@aalis/api-webui": "workspace:>=0.15.1 <1.0.0",
     "@aalis/schema-config": "workspace:>=0.17.1 <1.0.0",
     "@aalis/schema-i18n": "workspace:>=0.1.2 <1.0.0",
     "@aalis/schema-message": "workspace:>=0.12.2 <1.0.0",
+    "@aalis/util-cron": "workspace:>=0.2.1 <1.0.0",
     "yaml": "^2.7.0"
   },
   "devDependencies": {
@@ -57,6 +61,7 @@
     "service": {
       "required": [
         "config",
+        "cron-engine",
         "events",
         "hooks",
         "lifecycle",
@@ -65,13 +70,16 @@
       ],
       "optional": [
         "agent",
+        "authority",
         "background-tasks",
         "contributions",
         "gateway",
         "host-config",
+        "reach",
         "session-manager",
         "session-settings",
-        "tools"
+        "tools",
+        "webui-server"
       ]
     }
   }

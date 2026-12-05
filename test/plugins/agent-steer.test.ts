@@ -9,10 +9,10 @@ import { hooks } from '../../packages/api-hooks/src/index.js';
 import type { ChatModelRequest, ChatResponse } from '../../packages/api-llm/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
+import { reach } from '../../packages/api-reach/src/index.js';
 import { type SessionManagerService, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
-import { workflow } from '../../packages/api-workflow/src/index.js';
 import { App, definePlugin, provide, services } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import { type Placement, SessionQueues } from '../../packages/plugin-agent/src/session-queue.js';
@@ -24,7 +24,6 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
-import workflowPlugin from '../../packages/plugin-workflow/src/index.js';
 import {
   type IncomingMessage,
   type Message,
@@ -1101,6 +1100,7 @@ describe('能停下一轮的', () => {
         const { provide: host } = app.bind({ provide });
         host.use(storage, memoryStorage(new Map()));
         host.use(gateway, { ingressMessage: () => held.promise, dispatchOutbound: async () => {} });
+        await app.plugin(cronEnginePlugin, {});
         await app.plugin(subagentPlugin, {});
       },
       toolGroups: ['subagent'],
@@ -1131,21 +1131,22 @@ describe('能停下一轮的', () => {
     const s = await boot({
       decide: (_r, n) => (n === 1 ? callTool('workflow_run', { id: 'zz-steer-wait' }) : { content: `回${n}` }),
       after: async app => {
-        app.bind({ provide }).provide.use(storage, memoryStorage(new Map()));
+        const { provide: host } = app.bind({ provide });
+        host.use(storage, { ...memoryStorage(new Map()), resolveLocalPath: async (uri: string) => `/zz/${uri}` });
+        host.use(reach, { forCall: async () => ({ require: async () => ({ allowed: true }) }) } as never);
         await app.plugin(cronEnginePlugin, {});
-        await app.plugin(workflowPlugin, {});
+        await app.plugin(subagentPlugin, {});
       },
       toolGroups: ['workflow'],
     });
-    const service = s.app.bind({ workflow }).workflow.use;
-    await service.defineWorkflow(
-      { id: 'zz-steer-wait', trigger: { type: 'manual' }, nodes: [{ id: 'w', type: 'wait', seconds: 600 }] },
-      { persist: false },
-    );
-    // 没装权限插件：放行这一次调用（只看等待，不看权限）
+    // 没装权限插件：放行这些调用（只看等待，不看权限）
     s.host.tools.use.setExecutionGuard(async () => ({ ok: true }));
+    const request = toolRequest({ sessionId: 'zz-definer', platform: 'webui' });
+    const yaml = 'id: zz-steer-wait\ntrigger:\n  type: manual\nnodes:\n  - id: w\n    type: wait\n    seconds: 600\n';
+    await s.host.tools.use.execute('workflow_define', { yaml, persist: false }, request);
     await stopInTool(s, 'workflow_run');
-    expect(service.listRuns(1).map(run => run.status)).toEqual(['running']);
+    const listed = await s.host.tools.use.execute('workflow_get_runs', { limit: 1 }, request);
+    expect(JSON.parse(listed.content).runs.map((run: { status: string }) => run.status)).toEqual(['running']);
   });
 
   it('连同排队项：abort(会话, { queued: true }) 停掉在跑的一轮，排队与待插入的不开轮、handleMessage 都返回，在那一轮收尾时归档、不带回合 id', async () => {

@@ -17,7 +17,6 @@ export default defineLocale<Source>()({
   subsystemSession: 'Sessions',
   subsystemSkills: 'Skills',
   subsystemScheduler: 'Scheduling',
-  subsystemWorkflow: 'Workflows',
   subsystemAuthority: 'Permissions',
   subsystemUser: 'Users',
   subsystemExternal: 'External',

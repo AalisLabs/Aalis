@@ -75,7 +75,7 @@ export interface WebuiClientProvider {
 | `plugin-authority` | 权限（设置） |
 | `plugin-skills` | 技能（设置） |
 | `plugin-doctor` | 诊断，另按每次运行的结果发出或撤回提示 |
-| `plugin-workflow` | 工作流 |
+| `plugin-subagent` | 工作流 |
 | `plugin-tool-browser` | 浏览器 |
 | `plugin-user-relation` | 人物关系图（插件前端：节点大小按 PageRank、边粗细按权重，搜索与聚焦邻居，疏密取本插件的 `graphSpacing`）与原始数据 |
 | `plugin-file-reader` | 本会话上传的文件（会话面板） |

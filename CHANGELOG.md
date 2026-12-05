@@ -1207,6 +1207,18 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-prompt-budget：`prompt_budget_info` 的说明里桶表去掉 `subtask`。
 - create-aalis：standard 档的 `@aalis/plugin-subtask` 换成 `@aalis/plugin-subagent`。
 
+### 工作流并进子代理插件
+
+- @aalis/plugin-workflow、@aalis/api-workflow（破坏性）：删掉，工作流并进 @aalis/plugin-subagent（显示名改为「子代理与工作流」）。编排服务 `workflow`（`WorkflowService`）不再有，别的插件不能经服务定义、运行编排；工具 `workflow_define`、`workflow_run`、`workflow_list`、`workflow_get_runs`、`workflow_remove` 与工具分组 `workflow` 照旧，由 plugin-subagent 登记；「工作流」页挪到 plugin-subagent 名下（页面 key 照旧是 `workflows`）。插件实例 id 随之换成 `@aalis/plugin-subagent`，原 `@aalis/plugin-workflow` 名下的配置不再读。
+- @aalis/plugin-subagent（破坏性）：配置 `defsDir`、`runsFile`、`enableTools` 去掉，`maxRuns`（运行历史保留的条数，默认 200）挪过来。定义的位置固定在内容目录 `self:/subagent/workflows/`（本机 `<数据目录>/self/subagent/workflows/`），运行历史、once 记录与定义者记录固定在 `pluginData:/subagent/workflow-runs.json`（本机 `<数据目录>/state/plugins/subagent/workflow-runs.json`）。plugin-subagent 改为必需 cron-engine。
+- @aalis/plugin-subagent（破坏性）：`agent` 与 `send-message` 节点的 `platform` 去掉；`agent` 节点新增 `subagent`（节点子代理的类型，不填为 `general`）。每个编排一个锚会话（根会话，`name` 为编排 id，记录上 `metadata.subagent.workflow` 记编排 id）：`tool` 节点在锚会话里调工具；`agent` 节点没写 `sessionId` 时在锚会话下建节点子代理，取代一次性的根会话 `workflow::<运行>::<节点>`，走子代理的同一流程与上限（层数、同一棵树的并发按先后排队、到期销毁），一次运行的节点子代理合用一份 token 预算，用完时运行按取消收尾。节点送出的指令与正文同子代理的任务与传话：来源是 `subagent:task`、`subagent:message`（原先是 `workflow:<编排>:<节点>`），正文前写明从哪个锚会话来。锚会话不跑回合：交给它的结果通知不注入，在里面订阅空闲通知回错误。删掉编排时连同它的锚会话与节点子代理删掉，激活时删掉指向已不存在的编排的锚会话。
+- @aalis/plugin-subagent（破坏性）：写了 `sessionId` 的 `agent` 节点与 `send-message` 节点送进已有会话之前，运行身份要够 `session_send` 的门槛，不够的节点失败；权限服务不在时这两种节点失败。运行被取消、`agent` 节点超时时，停下节点开的、还没结束的那一轮（原先照常跑完）。
+- @aalis/plugin-subagent（破坏性）：`workflow_define` 与 `workflow_remove` 改按定义文件的真实路径交触及的判定：定义在内容目录里，整个内容目录是落点，全权档放行，其余档要问（工作区档原先放行），关闭档拒；不存在的定义删不了，不交判定。
+- 事件（破坏性）：`trigger:fired`、`workflow:run:start`、`workflow:run:done`、`workflow:run:error`、`workflow:node:done` 去掉，运行的起止看运行历史与工作流页。@aalis/plugin-scheduler 执行任务时不再广播 `trigger:fired`。
+- @aalis/api-reach（破坏性）：`ReachRequest` 去掉写编排定义的 `{ effect: 'write'; workflow }`。@aalis/plugin-reach 随之去掉这种判定。
+- @aalis/api-webui（破坏性）：子系统 `workflow` 去掉，工作流页随子代理插件在 `agent` 子系统下。
+- create-aalis：离线的插件表去掉 `@aalis/plugin-workflow`。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

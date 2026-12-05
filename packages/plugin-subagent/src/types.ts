@@ -36,7 +36,7 @@ const BUILTIN_GENERAL: SubagentType = {
  * 名字（类型的文件名、编排的 id）只收各种文字的字母（含泰文、天城文与 NFD 写法要用的组合符号）、数字、下划线与连字符，带 `/` 或
  * `..` 的会把读写引到目录之外；看不见的韩文填充字母（U+115F、U+1160、U+3164、U+FFA0）不收，页面上显示为空白
  */
-function validName(name: string): boolean {
+export function validName(name: string): boolean {
   return /^[\p{L}\p{M}\p{N}_-]+$/u.test(name) && !/[ᅟᅠㅤﾠ]/u.test(name);
 }
 

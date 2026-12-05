@@ -1,11 +1,11 @@
-# plugin-subagent — 子代理
+# plugin-subagent — 子代理与工作流
 
 **包名**: `@aalis/plugin-subagent`  
-**源码**: `packages/plugin-subagent/src/`（`index.ts` 配置与登记，`subagents.ts` 子代理与会话之间传话，`types.ts` 子代理类型）
+**源码**: `packages/plugin-subagent/src/`（`index.ts` 配置与登记，`subagents.ts` 子代理、会话之间传话与编排节点，`types.ts` 子代理类型，`workflow/` 工作流：`index.ts` 运行、工具与工作流页，`engine.ts` 按依赖图执行，`loader.ts` 定义，`persistence.ts` 运行历史，`triggers.ts` 触发器）
 
 ## 概述
 
-派子代理在子会话里做事，结果交回派它的会话；同一实例里会话之间传话只有 `session_send` 一个入口。子系统 `agent`。子代理的建立与送达只有一份实现：`subagent_create` 送出的任务与 `session_send` 传的话走同一条送达、同一套结果交回。不出契约包、不声明事件、不提供服务。
+派子代理在子会话里做事，结果交回派它的会话；同一实例里会话之间传话只有 `session_send` 一个入口；工作流按依赖图编排节点，节点经子代理与送达做事。子系统 `agent`。子代理的建立与送达只有一份实现：`subagent_create` 送出的任务、`session_send` 传的话与编排节点送出的指令走同一条送达、同一套结果交回。不出契约包、不声明事件、不提供服务。
 
 ## 插件声明
 
@@ -19,7 +19,8 @@ export default definePlugin({
     hooks,
     logger,
     config,
-    storage,                                      // 子代理类型在内容目录 types/ 里
+    storage,                                      // 子代理类型与编排定义在内容目录里，运行历史在私有目录里
+    cronEngine,                                   // 编排的 cron 与 interval 触发器经它订阅、校验
     sessionManager: optional(sessionManager),
     agent: optional(agent),                       // 给子会话写模型（assignModel）、停下用完预算的回合、空闲通知等它的 idle
     sessionSettings: optional(sessionSettings),   // 建子会话时写下父会话此刻的设置、写子会话的工具分组、按这一轮的人改子会话的设置
@@ -27,7 +28,10 @@ export default definePlugin({
     document: optional(ownHostConfig),            // 「子代理模型」的全局层
     backgroundTasks: optional(backgroundTasks),   // 子会话在跑的后台任务：有的不到期销毁
     contributions: optional(contributions),       // 类型的提示词经 agent:prompt 给子代理会话
-    lifecycle,                                    // 开始关之后不再做到期销毁；清理等正在往下走的那次做完
+    lifecycle,                                    // 开始关之后不再做到期销毁、不再挂触发器；清理等到期销毁与在飞的运行收尾
+    webui: optional(webuiServer),                 // 工作流页
+    authority: optional(authority),               // 判调用者是不是 owner 定运行身份，判运行身份够不够送进已有会话
+    reach: optional(reach),                       // 写或删编排定义之前按定义文件的路径交判定
   },
   apply(caps) { /* 见源码 */ },
 });
@@ -56,7 +60,7 @@ model: <提供者实例 id>/<模型 id>  # 可选
 
 ## 注册工具组
 
-`subagent`（「子代理与会话间传话」）。
+两个组：`subagent`（「子代理与会话间传话」）与 `workflow`（「工作流」）。
 
 | 工具 | 参数 | 门槛 / 确认 | 说明 |
 |---|---|---|---|
@@ -68,7 +72,21 @@ model: <提供者实例 id>/<模型 id>  # 可选
 | `session_send` | `to`（会话 id 或名字）、`message`、`wait`（默认 false） | owner / 要，按范围判 | 给另一个会话传话 |
 | `session_notify_idle` | `to` | 范围内 2、范围外只限 owner / 不要，按范围判 | 另一个会话空闲时通知本会话一次 |
 
+| 工具 | 参数 | 门槛 / 确认 | 说明 |
+|---|---|---|---|
+| `workflow_define` | `yaml`（必填）、`persist`（默认 true） | owner / 要，按定义文件判 | 定义或覆盖一个工作流，审批卡上是 YAML 原文 |
+| `workflow_run` | `id`（必填）、`vars` | owner / 要 | 手动运行一次，等它执行完毕回结果 |
+| `workflow_list` | 无 | 2 / 不要 | 列出全部定义 |
+| `workflow_get_runs` | `workflowId`、`limit`（默认 20） | 2 / 不要 | 最近的运行历史，按时间倒序 |
+| `workflow_remove` | `id`（必填） | owner / 要，按定义文件判 | 删掉一个定义，连同定义文件与锚会话 |
+
 `subagent_wait`、`subagent_set_setting`、`subagent_delete` 只认调用所在会话的直接子代理（会话记录的 `parentId` 是调用所在会话）：孙代理、别的会话的子代理、根会话与不存在的 id 一律回「子代理不存在」，不交出状态、任务与结果，也不执行。
+
+`workflow_define`、`workflow_run`、`workflow_remove` 只有 owner、要确认：编排存下来以后按定义者的身份自己运行，节点能建子代理、往别的会话传话，与 `subagent_create`、定时任务、停后台任务同一规则。`workflow_list` 与 `workflow_get_runs` 只看不改，2 级、不确认（运行的原因带会话 id，私聊会话的 id 带对方账号，与 `scheduler_list_jobs` 同一档）。批了 `workflow_run` 只让这次运行启动，运行里的步骤照「定义者与运行身份」按运行身份判。
+
+`workflow_define` 与 `workflow_remove` 另在写、删之前按定义文件的真实路径交[触及](./plugin-reach.md)的判定：定义在本插件的内容目录里，整个内容目录是落点，全权档放行，其余档要问，关闭档拒；不存在的定义删不了，不交判定。判定不许的不定义、不删，回 `error`。触及不在时这两个工具不可用。
+
+`workflow_run` 所在的一轮被停下（停止键、`/stop`、禁言、`/clear`）时只是不再等，回 `error`「调用已中止，不再等」，运行照常进行，要停它到工作流页「最近运行」里取消；本插件停用、重启时同样回这句，运行随拆卸取消。
 
 ## 建子代理
 
@@ -88,7 +106,7 @@ model: <提供者实例 id>/<模型 id>  # 可选
 - 层数：沿父会话往上数的父会话个数，根会话 0 层。层数小于 `maxDepth` 的会话能派。类型的 `groups` 不含 `subagent` 的子代理不能再派。
 - 忙：一个会话有回合在飞，或有发给它的送达还没落定。
 - 并发：同一棵会话树（根会话相同）里忙的子代理不超过 `maxConcurrent`（0 为不限）。满时 `subagent_create` 回「同时在跑的子代理已有 N 个，等前面的交回再派」；`session_send` 发给空闲的子代理同样回这句，发给忙的照常排上。同一轮里并行派的几个先占名额再建，不会一起越过上限。
-- 预算：会话里派出的一个 1 层子代理连同它下面各级是一个单位。单位里各会话的 token（会话管理按 `llm:usage` 累计的输入加输出）合计达到 `maxTokens`（0 为不限）时，停下单位里在跑的回合与排着的输入（agent 的 `abort`），在 1 层子代理的记录上标 `metadata.subagent.exhausted`；之后发进这个单位的 `session_send`、在它下面的 `subagent_create` 回错误，结果通知写「用完预算，已停下」。每次记完用量判一次，所以至多超出一次模型调用的量。
+- 预算：会话里派出的一个 1 层子代理连同它下面各级是一个单位（编排的一次运行另算，见「工作流」的「取消、超时与预算」）。单位里各会话的 token（会话管理按 `llm:usage` 累计的输入加输出）合计达到 `maxTokens`（0 为不限）时，停下单位里在跑的回合与排着的输入（agent 的 `abort`），在 1 层子代理的记录上标 `metadata.subagent.exhausted`；之后发进这个单位的 `session_send`、在它下面的 `subagent_create` 回错误，结果通知写「用完预算，已停下」。每次记完用量判一次，所以至多超出一次模型调用的量。
 
 ## 送达与结果
 
@@ -128,7 +146,7 @@ model: <提供者实例 id>/<模型 id>  # 可选
 
 ## 空闲通知（`session_notify_idle`）
 
-目标按 `session_send` 的写法寻址，过同样的取用判定。目标此刻没有回合在飞时回 `{ idle: true }`，不订阅；否则订阅、回 `{ subscribed: true }`，目标空闲时（agent 的 `idle` 落定）向订阅的会话注入一条宿主通知：`source` 为 `subagent:idle`，种类 `session-idle`，只写「<名字>（<id>）现在空闲。」，不带内容，身份是订阅那次调用所在那一轮。一次性，发完即撤；订阅的会话或目标删了时撤；只在内存里，重启丢掉。
+目标按 `session_send` 的写法寻址，过同样的取用判定。目标此刻没有回合在飞时回 `{ idle: true }`，不订阅；否则订阅、回 `{ subscribed: true }`，目标空闲时（agent 的 `idle` 落定）向订阅的会话注入一条宿主通知：`source` 为 `subagent:idle`，种类 `session-idle`，只写「<名字>（<id>）现在空闲。」，不带内容，身份是订阅那次调用所在那一轮。一次性，发完即撤；订阅的会话或目标删了时撤；只在内存里，重启丢掉。编排的锚会话不跑回合，在里面调回错误。
 
 ## 子会话不带人设
 
@@ -137,6 +155,118 @@ model: <提供者实例 id>/<模型 id>  # 可选
 ## 到期销毁
 
 子会话的一轮结束（不论结局）后闲置满 `idleDeleteHours`，连同它下面各级与对话记录删掉；下一轮结束时重新计时，从没跑过一轮的不计时，重启不丢（按会话记录上的 `lastTurn.endedAt` 重算）。忙的与有在跑的后台任务的不删：正常结束的后台任务由结束通知开的那一轮收尾时重排，被停止、中断的结束时（`background:changed`）重排。删除只在定时器里做，延时截到 24 小时、到点重判。停用、停机时开始关之后不再做到期销毁；已在删的做完，关完之前等它。
+
+## 工作流
+
+一个工作流（编排）= 触发器 + 节点（`deps` 连成的有向无环图）。引擎按 `deps` 分层执行，同层并行；任一节点失败整次运行失败，不再调度新的节点，没跑的记 `skipped`。节点写了 `out` 的，结果存进 `outputs`，供下游用 `{{outputs.<out>}}` 插值。
+
+### 定义
+
+定义存在内容目录 `self:/subagent/workflows/`（本机 `<数据目录>/self/subagent/workflows/`），位置固定，只在激活时读。格式是 YAML：
+
+```yaml
+id: research-and-summarize       # 新定义文件的文件名（<id>.yaml）
+name: 调研与汇总                 # 可选；也是锚会话的标题
+description: 两路调研后汇总       # 可选
+vars: { topic: 向量数据库选型 }   # 可选：默认变量，运行时传的浅合并进来
+trigger: { type: manual }
+enabled: true                    # 可选：false 为停用，不挂触发器
+nodes:
+  - id: scout_a
+    type: agent
+    instruction: "从性能角度调研：{{vars.topic}}"
+    out: a
+  - id: scout_b
+    type: agent
+    instruction: "从成本角度调研：{{vars.topic}}"
+    out: b
+  - id: summarize
+    type: agent
+    deps: [scout_a, scout_b]
+    instruction: "综合下面两份调研给出结论：\n性能：{{outputs.a}}\n成本：{{outputs.b}}"
+    out: report
+```
+
+新定义的 `id` 用作新定义文件的文件名（`<id>.yaml`），只能用字母（中文等各种文字都行，含泰文、天城文与 NFD 写法要用的组合符号）、数字、下划线与连字符，看不见的韩文填充字母（U+115F、U+1160、U+3164、U+FFA0）不收：带 `/`、`..` 的会把写引到定义目录之外。不合规的报错、不保存。要写的 `<id>.yaml` 已经存在、存的是另一个 id 的定义时同样报错、不保存，写明被哪一条占用：另一条定义的文件名恰好是它，或者文件系统不分大小写与字形（如 macOS 默认的 APFS），`daily` 与 `Daily`、`K` 与开尔文符号（U+212A）落到同一个文件；存的就是这个 id 的（如载入不了的旧定义）照常覆盖。定义目录里的定义按文件载入，文件名可以与 `id` 不同，`.yml` 也认；`id` 为空或带 `/`、`\`、NUL 的不载入、记一条警告，别的照常载入，不按新定义的字符集拒（如带空格、点的）。改写（同 id 覆盖、工作流页「启用」「停用」）与删除对的都是这条定义载入或保存时的文件，不按 `id` 拼路径；删除只对已载入的定义动文件，只在内存里的定义不碰存储，别的 id 回不存在、不碰存储。图不合法（`deps` 指向不存在的节点、成环、节点 id 重复、缺必填字段）的报错、不保存。
+
+### 触发器
+
+| 类型 | 字段 | 说明 |
+|---|---|---|
+| `cron` | `expr` | 按 cron 表达式周期触发，经 `cron-engine` 服务订阅 |
+| `interval` | `seconds` | 每隔 `seconds` 秒触发（向下取整，最小 1），经 `cron-engine` 以 `@every <N>s` 订阅；`seconds` 要是大于 0、不超过 2147483（约 24.8 天）的数 |
+| `once` | `runAt` | 在指定时间触发一次，一生只触发一次：触发即把 `firedAt` 记进运行历史文件，此后重启、重新定义都不再触发；定义不存在时记录随之清除（`workflow_remove` 当场清，手删定义文件的在下次激活扫描后补清），同 id 重建算新工作流。手动运行（工作流页「立即运行」、`workflow_run`）还没触发过的 once 算它触发过，同样记下 `firedAt`，到点不再触发。`runAt` 要能被 `Date.parse` 解析；时间已过且从未触发过的补触发一次，补触发时用到的服务还没起来的，这次运行失败、照样记成触发过。运行历史文件读不出（不存在以外的读取错误、解析失败、结构不对）时判断不了触发过没有，这次激活不安排任何 once、也不再写这个文件，定义或启用 once 时回执说明这一点；修好文件后重启，或手动运行 |
+| `event` | `event`, `filter?` | 订阅一个事件；`filter` 的每个键要与事件第一个参数的同名顶层字段严格相等；事件参数数组以运行变量 `args` 注入（`{{vars.args[0].字段}}`） |
+| `manual` | — | 不挂触发器，只手动运行 |
+
+启用的定义 `cron`、`interval`、`once` 写错的，定义时报错、不保存，写明原因：`cron` 的表达式交 `cron-engine` 校验；`interval` 的 `seconds` 不是大于 0、不超过 2147483 的数（超过 2^31-1 毫秒的间隔会溢出成每毫秒触发一次）；`once` 的 `runAt` 解析不了。停用的定义不挂触发器、不校验，启用时再校验。定义目录里已有的照常载入，文件不改；启用着的、触发器写错的（含下面订阅不可作触发源的事件的）不挂触发器，记一条警告。
+
+`event` 触发器不接受负载带会话内容（会话 id、平台、正文等）的事件：消息与回复（`inbound:message`、`inbound:message:archived`、`assistant:message:archived`、`message-archive:written`、`outbound:message`、`outbound:delivered`、`outbound:stream`），工具调用的参数、结果与输出（`tool:execute`、`tool:output`、`background:changed`），审批（`approval:created`、`approval:settled`），附件的识别结果（`media:processed`），待办（`todo:updated`），会话档案（`session:created`、`session:updated`、`session:completed`），会话的活动（`token:usage`、`token:request`、`agent:queue`、`checkpoint:changed`、`llm:usage`、`gateway:phase:done`、`memory:messages-deleted`、`memory:messages-rewritten`、`history:changed`、`session:step`、`session:deleted`）。编排按定义者的身份运行，事件参数插值进节点时，内容里不可信的部分就以定义者的身份下达，转发到别的会话还会造成跨会话泄露；单是会话 id 也让订阅者看出别人的私聊在活动。定义订阅这些事件的编排时报错、不保存。这里只列第一方声明的事件；第三方插件声明的事件照常可以订阅，由定义编排的人按插件的说明自己判断。
+
+定时任务不触发编排：`scheduler:job:start`、`scheduler:job:done` 可以订阅，但参数是任务名（字符串），`filter` 选不出某一个任务。要按时间运行编排，用编排自己的 `cron`、`interval` 或 `once`。
+
+工作流页上，触发器写错的定义状态写「触发源不可用」与原因，行上没有「启用」「停用」，要改掉触发器经「新建或覆盖」重新保存，或删掉它。
+
+### 节点
+
+| 类型 | 字段 | 说明 |
+|---|---|---|
+| `tool` | `tool`, `args?` | 在编排的锚会话里调一个已登记的工具，结果文本是节点输出（交给模型看的图不要）。工具服务不在时节点失败 |
+| `send-message` | `sessionId`, `content` | 给一个已有会话传一句话，不等、不收回复 |
+| `wait` | `seconds` | 等固定秒数，不超过 2147483（超过的定义时报错、不保存，定义目录里的不载入） |
+| `agent` | `instruction`, `subagent?`, `sessionId?`, `timeoutSeconds?` | 把指令交出去、等那一轮的回复，回复是节点输出。没写 `sessionId` 时在锚会话下建一个节点子代理（类型取 `subagent`，不写为 `general`）；写了时送进那个会话 |
+
+`args`（递归处理其中的字符串）、`content`、`instruction`、`sessionId` 支持 `{{vars.X}}`（运行变量）与 `{{outputs.Y}}`（上游节点的输出）插值；`id`、`tool`、`subagent`、`out`、`deps` 不插值。
+
+### 锚会话与节点子代理
+
+每个编排一个锚会话：根会话，经会话管理的 `createSession` 建（没有出生平台与创建来源，场所是默认工作区），`name` 是编排 id，`title` 是编排的 `name`（没写时是 id），记录上 `metadata.subagent.workflow` 记编排 id。第一次要用时建，之后按记录上的标记找，找不到（被删了）就再建。锚会话不跑回合，只当节点的发件方与节点子代理的父会话：交给它的结果通知不注入，只记一条日志；在锚会话里订阅空闲通知（编排的 `tool` 节点调 `session_notify_idle`）回错误。owner 可以在 WebUI 里改锚会话的设置（档位、工具分组、子代理模型等），之后建的节点子代理随设置写下。删掉编排时连同它的锚会话与下面的节点子代理一起删；激活时删掉指向已不存在的编排的锚会话（会话管理那时在才删）。会话管理不在时 `tool`、`send-message`、`agent` 节点失败。
+
+- `agent` 节点没写 `sessionId`：在锚会话下建一个节点子代理，走「建子代理」的同一流程与检查（类型、层数、传话链、预算），名字 `<节点 id>-<序号>`，记录上 `metadata.subagent.run` 记运行 id，任务就是指令。锚会话这棵树里忙的子代理已到 `maxConcurrent` 时排队等名额，同一棵树先到先得，运行被取消时不再等。节点子代理与别的子代理一样闲置满 `idleDeleteHours` 后销毁，节点做了什么在它的会话里。
+- `agent` 节点写了 `sessionId`：送进那个已有会话、等那一轮的结果。指向发起这次运行的会话（经 `workflow_run` 调用时，那一轮在等这次运行）时立即失败。
+- `send-message`：送进那个会话，不等。正文写成指令的也不执行。
+- `tool`：在锚会话里调：工具调用上下文的 `sessionId` 是锚会话，`people` 是运行身份，不带 `inbound`，没有生效的工具分组；工具的门槛与确认照常按运行身份判，节点出不了审批卡，要确认的被拒（owner 关掉了确认的除外）。
+
+送出的指令与正文同子代理的任务、会话之间的传话同形（见上文「送达与结果」）：来源 `subagent:task`（节点子代理的任务）或 `subagent:message`（送进已有会话的），正文以「来自 <锚会话名>（<锚会话 id>）：」开头，名单 `people` 是运行身份（匿名写空名单），不在入站回合里。
+
+送进已有会话（写了 `sessionId` 的 `agent` 节点与 `send-message`）之前，运行身份要够 `session_send` 的门槛（owner 在覆盖里改过的按改过的）：节点不在任何会话的一轮里，按范围外的门槛判，不问确认。不够的节点失败、写明原因；权限服务不在时判不了，节点失败。
+
+`agent` 节点的结局：那一轮回复了，回复是输出；静默（`silent`）也算成功，输出空串；出错或被停下的节点失败；没开轮（在网关相位被挡下、被放掉）的立即失败；`timeoutSeconds`（默认 120，不超过 2147483）内没结束的失败，并停下它开的那一轮。
+
+### 定义者与运行身份
+
+每个编排记下定义者，是一份名单：经 `workflow_define` 定义的取调用那一轮的人（工具调用上下文的 `people`），经工作流页「新建或覆盖」保存的取登录的 owner；覆盖即换成覆盖者，启用与停用沿用原来的。定义者不写进定义文件，也不从定义文件读（内容目录能被文件工具写，写在那里就伪造得出）：它按 `平台:账号` 列表连同写进文件的那份文本的哈希记在运行历史文件里，载入时文本对得上、名单每项都拆得开才带上。下面几种没有定义者：手写进定义目录、没经工作流页或 `workflow_define` 存过的定义；定义文件在磁盘上被改过的；运行历史文件读不出时载入的全部定义。要让这类编排按 owner 执行，在工作流页用「新建或覆盖」存一次。只在内存里的定义（`persist: false`），定义者也只在内存。
+
+节点按运行身份过权限闸。运行身份取定义者与调用者里不全是 owner 的一方：调用者的名单都是 owner 的账号时取定义者（没有即匿名），否则取调用者。两者都是 owner 才按 owner 执行；owner 运行别人定义或覆盖过的编排时，按那个人此刻的等级执行。调用者按入口定：
+
+| 入口 | 调用者 |
+|---|---|
+| `workflow_run` | 调用那一轮的人（工具调用上下文的 `people`） |
+| 工作流页「立即运行」 | 登录的 owner |
+| `cron`、`interval`、`once`、`event` 触发 | 定义者 |
+
+`event` 触发的事件参数作为运行变量进入这次按定义者身份的运行，订阅的事件的发出方要可信。判 owner 用权限服务；它不在时（停用或重载的窗口）判不出谁是 owner：调用者与定义者的名单逐项相同时按这份名单执行，否则按匿名。
+
+### 取消、超时与预算
+
+运行被取消（工作流页「取消运行」、本插件停用或重载时的拆卸）时不再调度新节点；阻塞中的 `wait` 与 `agent` 节点立即失败（「运行已取消」），`agent` 节点开的、还没结束的那一轮随之停下（agent 的 `abort`，节点子代理与写明的会话一样），排着等名额的不再等，取消之后不再建节点子代理；`tool` 节点经工具调用上下文的 `signal` 收到中止，提前不提前返回由工具定。拆卸等在飞的运行收尾、终态写进运行历史才结束，不理会中止的工具会让它一直等。`agent` 节点等满 `timeoutSeconds` 时同样停下它开的那一轮。
+
+一次运行建的节点子代理合起来是一个预算单位（连同它们下面各级）：合计达到 `maxTokens` 时停下它们在跑的回合，运行按取消收尾，原因写「节点子代理用完了这次运行的 token 预算」。
+
+### 运行历史
+
+运行历史、once 记录与定义者记录在私有目录 `pluginData:/subagent/workflow-runs.json`（本机 `<数据目录>/state/plugins/subagent/workflow-runs.json`），形状 `{ runs, onceFired, definers }`。超过 `maxRuns` 条时裁掉最旧的已结束的运行，在跑的不裁；每次变更整个重写、写入串行。读回时读不懂的单条运行略过并记一条告警；还在 `running` 的是进程没有正常退出时留下的，收成 `cancelled`，原因写「进程退出时中断」，没有用时；其中 `running` 的节点记 `failed`、`pending` 的记 `skipped`。每个节点的记录带状态、起止时间、输出预览（截到 1000 字，下游插值用完整的）与原因，`agent` 节点另带送进的会话 `sessionId`。运行与节点的原因可以是文字对象，按读者的语言显示，交给模型的取原文。
+
+### 工作流页
+
+WebUI 插件详情里的「工作流」页（`key: 'workflows'`）：
+
+- 概况：定义数、启用数、24 小时内的运行与失败次数（失败不含已取消的）；
+- 定义表：ID、名称、触发、节点数、状态（启用、停用，或触发源不可用与原因）、定义者（没有的写「匿名」）、描述。选中一个，详情里显示它的 YAML。行动作「立即运行」（运行没有成功时回错误与原因）、「启用」「停用」（按当前状态显示其一，改写磁盘上的定义；触发源不可用的两个都没有）、「删除」（确认框，连同定义文件与锚会话）；
+- 最近运行表：工作流、状态、触发来源、开始时间、用时、错误与运行 ID，列最近 50 次，更早而还在跑的接在后面。在跑的运行有行动作「取消运行」（确认框）：记录留在运行历史里、状态为「已取消」；页面没刷新、运行已经结束时点了回「这次运行已经结束」；
+- 「新建或覆盖」：粘贴完整 YAML，可选不写入磁盘。
+
+页面上的操作是 owner 亲手做的，不走审批，也不交触及的判定。定义增删、每次运行开始与结束，页面都重取。
 
 ## 配置
 
@@ -150,8 +280,10 @@ model: <提供者实例 id>/<模型 id>  # 可选
 | `maxConcurrent` | number | `4` | 同一棵会话树里同时忙的子代理上限；0 为不限 |
 | `maxTokens` | number | `0` | 一个预算单位用掉的输入加输出 token 上限；0 为不限 |
 | `maxHops` | number | `16` | 传话链的层数上限 |
+| `maxRuns` | number | `200` | 运行历史保留的条数：超过则裁掉最旧的已结束的运行，在跑的不裁；最小 10，0 取默认值 |
 
 ## 相关插件
 
 - 会话历史读取：[plugin-tool-session](./plugin-tool-session.md)
+- 定时任务（与工作流共用 `cron-engine` 服务）：[plugin-scheduler](./plugin-scheduler.md)
 - 建子会话时写下的设置、父会话改子会话的设置：[plugin-session-settings](./plugin-session-settings.md)

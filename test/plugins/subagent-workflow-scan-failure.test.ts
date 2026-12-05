@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
-import workflowPlugin from '../../packages/plugin-workflow/src/index.js';
+import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 
 // ════════════════════════════════════════════════════════════
@@ -10,7 +10,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 // 下次启动所有过期 once 全部重放。目录不存在（ENOENT）是真正的零定义，照常清。
 // ════════════════════════════════════════════════════════════
 
-const RUNS_FILE = 'data:/workflow-runs.json';
+const RUNS_FILE = 'pluginData:/subagent/workflow-runs.json';
 
 function fakeStorage(listError: string) {
   const files = new Map<string, string>();
@@ -33,7 +33,7 @@ function fakeStorage(listError: string) {
   };
 }
 
-/** 启动一次 workflow 插件再停掉（dispose 等落盘），返回 runsFile 里的 once 记录 */
+/** 启动一次子代理插件再停掉（dispose 等落盘），返回运行历史文件里的 once 记录 */
 async function bootOnce(listError: string): Promise<Record<string, number>> {
   const store = fakeStorage(listError);
   const app = new App({ logLevel: 'error' });
@@ -41,9 +41,9 @@ async function bootOnce(listError: string): Promise<Record<string, number>> {
   // 宿主侧提供桩 storage：只实现本用例走到的那几个方法
   app.bind({ provide }).provide.use(storage, store.service as never);
   await app.plugin(cronEnginePlugin, {});
-  await app.plugin(workflowPlugin, { enableTools: false });
+  await app.plugin(subagentPlugin, {});
   // 插件停在 pending（required 依赖缺席）时，"没清掉记录" 会因为根本没启动而恒真
-  for (const id of ['@aalis/plugin-cron-engine', '@aalis/plugin-workflow']) {
+  for (const id of ['@aalis/plugin-cron-engine', '@aalis/plugin-subagent']) {
     const state = app.plugins.getPlugin(id)?.state;
     if (state !== 'active') throw new Error(`插件 "${id}" 未激活（state=${state}）`);
   }

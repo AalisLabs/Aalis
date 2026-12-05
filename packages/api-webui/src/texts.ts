@@ -18,7 +18,6 @@ const SOURCE = {
   subsystemSession: '会话',
   subsystemSkills: '技能',
   subsystemScheduler: '调度',
-  subsystemWorkflow: '工作流',
   subsystemAuthority: '权限',
   subsystemUser: '用户',
   subsystemExternal: '外部',

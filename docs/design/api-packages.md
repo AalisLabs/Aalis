@@ -137,7 +137,6 @@ await entry?.use.chat({ messages });
 | `api-session-settings` | — | `session-settings` | — | 两个同名描述符：读取门面 `sessionFields`（`fields()` 取读取器、`getAll`）与管理面 `sessionSettings`；`SessionFieldSpec`（并进 schema-config）、层表 `SESSION_LAYERS`、解析 `resolveFields`、`SessionSettingsError`；默认提供者 plugin-session-settings |
 | `api-session-protocol` | — | `session-protocol` | — | `SessionProtocolService`, `SessionPeer`, `SessionConnection`；会话协议的 zod schema（`sessionMethods` / `sessionNotifications`、帧与错误码），类型由 schema 推导；默认提供者 plugin-session-server |
 | `api-todo-list` | — | `todo-list` | — | `TodoListService`, `TodoItem`；注入事件 `todo:updated`；默认提供者 plugin-todo-list |
-| `api-workflow` | — | `workflow` | — | `WorkflowService`, `WorkflowDef`, `WorkflowRun`, `NodeSpec` 等 |
 
 ## 何时需要新建 api 包
 

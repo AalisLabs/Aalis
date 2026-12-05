@@ -463,12 +463,11 @@ export function resolveReach(input: ReachInput): Reach {
 }
 
 /**
- * 要判的一个目标：读写的真实路径（whole 为整个换掉这个路径：改名、删除、移走的两端，只对写有意义）；写一份编排定义（按 id，
- * 不是路径）；读本进程的环境变量；执行一条命令（host 为要在沙箱外执行）；要联网的命令
+ * 要判的一个目标：读写的真实路径（whole 为整个换掉这个路径：改名、删除、移走的两端，只对写有意义）；读本进程的环境变量；执行
+ * 一条命令（host 为要在沙箱外执行）；要联网的命令
  */
 export type ReachRequest =
   | { readonly effect: 'read' | 'write'; readonly path: string; readonly whole?: true }
-  | { readonly effect: 'write'; readonly workflow: string }
   | { readonly effect: 'read'; readonly env: true }
   | { readonly effect: 'exec'; readonly host: boolean }
   | { readonly effect: 'network' };
@@ -531,20 +530,17 @@ export function judgeReach(reach: Reach, request: ReachRequest): ReachDecision {
       return request.host ? ask({ kind: 'boundary', target: 'host-exec' }) : ALLOW;
     case 'network':
       return reach.commandNetwork ? ALLOW : ask({ kind: 'boundary', target: 'network' });
-    case 'write':
-      if ('path' in request) {
-        const { path } = request;
-        if (
-          listed(lists.control, path) ||
-          (request.whole && lists.control.some(rule => 'path' in rule && within(path, rule.path)))
-        )
-          return ask({ kind: 'control-plane' });
-        if (denyRead(path)) return ask({ kind: 'deny-read' });
-        if (listed(lists.landing, path)) return ask({ kind: 'landing' });
-        return reach.writable.some(root => within(root, path)) ? ALLOW : ask(WRITE_PATH);
-      }
-      // 编排定义不在围栏里：读得到全机、不问就能写围栏的档位放行，其余当范围外写
-      return traits.read === 'all' && traits.write === 'fence' ? ALLOW : ask(WRITE_PATH);
+    case 'write': {
+      const { path } = request;
+      if (
+        listed(lists.control, path) ||
+        (request.whole && lists.control.some(rule => 'path' in rule && within(path, rule.path)))
+      )
+        return ask({ kind: 'control-plane' });
+      if (denyRead(path)) return ask({ kind: 'deny-read' });
+      if (listed(lists.landing, path)) return ask({ kind: 'landing' });
+      return reach.writable.some(root => within(root, path)) ? ALLOW : ask(WRITE_PATH);
+    }
   }
 }
 
@@ -661,7 +657,7 @@ export interface ReachCredential {
   /**
    * 一起判这次调用要碰的全部目标，路径先取规整后的真实路径（不存在的按它之后会落在的地方取）。有拒的回第一个拒的话。给了
    * approve（工具传调用上下文的 approveFor）的，各项换成判定一起交给它，都是放行：inRange 为在围栏内（档位读写都限在围栏内，
-   * 读的在可读的根里、写的在不问就能写的根里；命令在这种沙箱里跑、不出沙箱；联网与编排定义不算），要问的带 ask（这一项与原因）；
+   * 读的在可读的根里、写的在不问就能写的根里；命令在这种沙箱里跑、不出沙箱；联网不算），要问的带 ask（这一项与原因）；
    * 它准了就放行，要问的路径记作这次调用批过的一次性目标，它不准回它的原因。没给的，有要问的回要 owner 批准、这里没有可用的审批
    */
   require(

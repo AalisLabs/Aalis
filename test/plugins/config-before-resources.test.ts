@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { contributions } from '../../packages/api-contributions/src/index.js';
+import { cronEngine } from '../../packages/api-cron-engine/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { reach } from '../../packages/api-reach/src/index.js';
@@ -66,6 +67,8 @@ async function activate(plugin: PluginDefinition, config: Record<string, unknown
   // office 的必需依赖（触及只要在场：用例不调工具）
   await registerNetwork(app);
   host.provide.use(reach, {} as never);
+  // subagent 的必需依赖（编排的触发器经它订阅；用例不调）
+  host.provide.use(cronEngine, {} as never);
   await app.plugin(plugin, config);
   await pluginsSettled(app);
   return { entry: app.plugins.getPlugin(plugin.name), calls };

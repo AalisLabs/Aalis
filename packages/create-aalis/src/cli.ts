@@ -424,7 +424,6 @@ const STATIC_OTHERS = [
   'tool-onebot',
   'usage-stats',
   'websearch-serper',
-  'workflow',
 ].map(s => `@aalis/plugin-${s}`);
 
 interface CatalogEntry {

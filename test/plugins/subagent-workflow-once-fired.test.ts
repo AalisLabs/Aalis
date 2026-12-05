@@ -2,32 +2,35 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { reach } from '../../packages/api-reach/src/index.js';
 import { tools as toolsService } from '../../packages/api-tools/src/index.js';
-import { type WorkflowDef, type WorkflowService, workflow } from '../../packages/api-workflow/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
-import { App, services } from '../../packages/core/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
+import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
+import type { WorkflowDef } from '../../packages/plugin-subagent/src/workflow/spec.js';
+import { type TriggerCaps, TriggerManager } from '../../packages/plugin-subagent/src/workflow/triggers.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
-import workflowPlugin from '../../packages/plugin-workflow/src/index.js';
-import { type TriggerCaps, TriggerManager } from '../../packages/plugin-workflow/src/triggers.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { passingReach } from '../fixtures/reach.js';
 import { ref } from '../fixtures/service-ref.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { toolRequest } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
-// once 触发器一生只触发一次：firedAt 与运行历史同落 runsFile，
+// once 触发器一生只触发一次：firedAt 与运行历史同落运行历史文件，
 // 重复注册（workflow_define 再来一次）与重启/重建服务实例都不该再跑。
 // 曾经只靠内存里的 setTimeout/setImmediate 记状态，于是"时间已过则立即补触发"
 // 在每次注册、每次进程启动时都重放一遍——过期的 once 变成了"每次启动都跑"。
-// 真 fs storage + 真 tools + 真插件装卸驱动。
+// 真 fs storage + 真 tools + 真插件装卸驱动；跑了几次按运行历史数，工具经放行一切的执行守卫调。
 // ════════════════════════════════════════════════════════════
 
 const pastOnce = (id: string): WorkflowDef => ({
   id,
   trigger: { type: 'once', runAt: new Date(Date.now() - 60_000).toISOString() },
-  nodes: [{ id: 'a', type: 'tool', tool: 'zz_count' }],
+  nodes: [{ id: 'a', type: 'wait', seconds: 0 }],
 });
 
 const waitUntil = async (pred: () => boolean, timeoutMs = 3000): Promise<boolean> => {
@@ -42,61 +45,65 @@ const waitUntil = async (pred: () => boolean, timeoutMs = 3000): Promise<boolean
 describe('workflow once 触发器只触发一次（真 fs 持久化）', () => {
   let base: string;
   let apps: App[];
-  let calls: number;
 
-  /** 定义目录（workspace:/workflows），即数据目录的 workspace/workflows */
-  const defsDir = () => join(base, 'workspace', 'workflows');
+  /** 定义目录（self:/subagent/workflows），即数据目录的 self/subagent/workflows */
+  const defsDir = () => join(base, 'self', 'subagent', 'workflows');
 
-  const boot = async (): Promise<{ app: App; svc: WorkflowService }> => {
+  const boot = async () => {
     const app = new App({ logLevel: 'error' });
     apps.push(app);
     await registerHubs(app);
     provideHostPaths(app, base);
-    // runsFile 落在 data 根（数据目录的 state/），定义目录在 workspace 根
+    // 写与删编排定义要交判定：放行一切的替身
+    app.bind({ provide }).provide.use(reach, passingReach);
+    // 运行历史落在私有目录（数据目录的 state/plugins/subagent/），定义目录在内容目录
     await app.plugin(storageLocalPlugin);
     // tools 的必需依赖：会话设置的替身，各会话没有自己的值
     await app.plugin(sessionValuesPlugin({}));
     await app.plugin(toolsPlugin, {});
     await app.plugin(cronEnginePlugin, {});
-    // 宿主侧登记测试工具：与插件同一套描述符装配，登记归属根激活
-    app.bind({ tools: toolsService }).tools.use.register({
-      definition: {
-        type: 'function',
-        function: { name: 'zz_count', description: '计数', parameters: { type: 'object', properties: {} } },
-      },
-      handler: async () => {
-        calls++;
-        return { content: 'ok' };
-      },
-      policy: { level: 0, confirm: false },
-    });
-    await app.plugin(workflowPlugin, { enableTools: false });
+    await app.plugin(subagentPlugin, {});
     // 插件停在 pending（required 依赖缺席）时会让整条用例悄悄空转，装载后当场判死
     for (const id of [
       '@aalis/plugin-storage-local',
       '@aalis/plugin-tools',
       '@aalis/plugin-cron-engine',
-      '@aalis/plugin-workflow',
+      '@aalis/plugin-subagent',
     ]) {
       const state = app.plugins.getPlugin(id)?.state;
       if (state !== 'active') throw new Error(`插件 "${id}" 未激活（state=${state}）`);
     }
-    return { app, svc: app.bind({ services }).services.use.get(workflow) as WorkflowService };
+    const tools = app.bind({ tools: toolsService }).tools.use;
+    tools.setExecutionGuard(async () => ({ ok: true }));
+    const call = async (name: string, args: Record<string, unknown>) =>
+      JSON.parse(
+        (await tools.execute(name, args, toolRequest({ sessionId: 'zz', platform: 'webui', userId: 'console' })))
+          .content,
+      );
+    return {
+      app,
+      define: async (def: WorkflowDef, persist: boolean) =>
+        expect(await call('workflow_define', { yaml: JSON.stringify(def), persist })).toMatchObject({ ok: true }),
+      remove: (id: string) => call('workflow_remove', { id }),
+      run: (id: string) => call('workflow_run', { id }),
+      listed: async () => ((await call('workflow_list', {})).workflows as Array<{ id: string }>).map(def => def.id),
+    };
   };
 
-  /** 读 runsFile 里的 once 记录（文件还没落盘视为空） */
-  const readLedger = (): Record<string, number> => {
+  /** 运行历史文件（文件还没落盘视为空） */
+  const readRuns = (): { runs?: unknown[]; onceFired?: Record<string, number> } => {
     try {
-      const raw = JSON.parse(readFileSync(join(base, 'state', 'workflow-runs.json'), 'utf-8')) as {
-        onceFired?: Record<string, number>;
-      };
-      return raw.onceFired ?? {};
+      return JSON.parse(readFileSync(join(base, 'state', 'plugins', 'subagent', 'workflow-runs.json'), 'utf-8'));
     } catch {
       return {};
     }
   };
+  /** 跑过几次（运行开始时就记进运行历史） */
+  const calls = () => readRuns().runs?.length ?? 0;
+  /** 运行历史文件里的 once 记录 */
+  const readLedger = (): Record<string, number> => readRuns().onceFired ?? {};
 
-  /** 等 runsFile 里出现该 workflow 的 once 记录（落盘是异步串行链） */
+  /** 等运行历史文件里出现该 workflow 的 once 记录（落盘是异步串行链） */
   const waitLedger = (id: string) => waitUntil(() => typeof readLedger()[id] === 'number');
 
   beforeEach(() => {
@@ -104,7 +111,6 @@ describe('workflow once 触发器只触发一次（真 fs 持久化）', () => {
     mkdirSync(join(base, 'state'), { recursive: true });
     mkdirSync(defsDir(), { recursive: true });
     apps = [];
-    calls = 0;
   });
 
   afterEach(async () => {
@@ -114,97 +120,93 @@ describe('workflow once 触发器只触发一次（真 fs 持久化）', () => {
   });
 
   it('同一 workflow 注册两次，只跑一次', async () => {
-    const { svc } = await boot();
+    const { define } = await boot();
     const def = pastOnce('zz-once-twice');
 
-    await svc.defineWorkflow(def, { persist: false });
-    await svc.defineWorkflow(def, { persist: false });
+    await define(def, false);
+    await define(def, false);
 
-    expect(await waitUntil(() => calls >= 1)).toBe(true);
+    expect(await waitUntil(() => calls() >= 1)).toBe(true);
     await new Promise(r => setTimeout(r, 200)); // 留出第二次触发的机会
-    expect(calls, '第二次注册不得再触发').toBe(1);
-    expect(await waitLedger('zz-once-twice'), 'firedAt 应落进 runsFile').toBe(true);
+    expect(calls(), '第二次注册不得再触发').toBe(1);
+    expect(await waitLedger('zz-once-twice'), 'firedAt 应落进运行历史文件').toBe(true);
   });
 
   it('重建服务实例（同一持久化）后不再跑', async () => {
     const first = await boot();
-    await first.svc.defineWorkflow(pastOnce('zz-once-restart'), { persist: true });
+    await first.define(pastOnce('zz-once-restart'), true);
 
-    expect(await waitUntil(() => calls >= 1)).toBe(true);
+    expect(await waitUntil(() => calls() >= 1)).toBe(true);
     expect(await waitLedger('zz-once-restart')).toBe(true);
     await first.app.stop();
 
-    // 定义仍在 workspace:/workflows 里，新实例启动时会重新注册这个 once
+    // 定义仍在 self:/subagent/workflows 里，新实例启动时会重新注册这个 once
     await boot();
     await new Promise(r => setTimeout(r, 200));
-    expect(calls, '重建后 once 不得重放').toBe(1);
+    expect(calls(), '重建后 once 不得重放').toBe(1);
   });
 
-  it('runWorkflow 手动执行没到点的 once：算触发过，记录落进 runsFile', async () => {
+  it('workflow_run 手动执行没到点的 once：算触发过，记录落进运行历史文件', async () => {
     const id = 'zz-once-manual';
-    const { app, svc } = await boot();
+    const { app, define, run } = await boot();
     const runAt = new Date(Date.now() + 60_000).toISOString();
-    await svc.defineWorkflow(
-      { id, trigger: { type: 'once', runAt }, nodes: [{ id: 'a', type: 'tool', tool: 'zz_count' }] },
-      { persist: true },
-    );
+    await define({ id, trigger: { type: 'once', runAt }, nodes: [{ id: 'a', type: 'wait', seconds: 0 }] }, true);
 
-    await svc.runWorkflow(id, {}, 'manual:zz');
-    expect(calls).toBe(1);
+    expect(await run(id)).toMatchObject({ ok: true, status: 'success' });
     await app.stop(); // 拆卸等排队的落盘写完
+    expect(calls()).toBe(1);
     expect(readLedger()[id]).toBeTypeOf('number');
   });
 
   it('手删定义文件后同 id 重建，可再触发一次', async () => {
     const id = 'zz-once-rebuild';
     const first = await boot();
-    await first.svc.defineWorkflow(pastOnce(id), { persist: true });
+    await first.define(pastOnce(id), true);
 
-    expect(await waitUntil(() => calls >= 1)).toBe(true);
+    expect(await waitUntil(() => calls() >= 1)).toBe(true);
     expect(await waitLedger(id)).toBe(true);
     await first.app.stop();
 
-    // 绕开 removeWorkflow 直接删定义文件：这条路清不掉记录，启动扫描时才补清
+    // 绕开 workflow_remove 直接删定义文件：这条路清不掉记录，启动扫描时才补清
     rmSync(join(defsDir(), `${id}.yaml`));
 
     const second = await boot();
     expect(await waitUntil(() => readLedger()[id] === undefined), '定义不存在，记录应随之清除').toBe(true);
 
-    await second.svc.defineWorkflow(pastOnce(id), { persist: true });
-    expect(await waitUntil(() => calls >= 2), '同 id 重建算新工作流，应再触发一次').toBe(true);
+    await second.define(pastOnce(id), true);
+    expect(await waitUntil(() => calls() >= 2), '同 id 重建算新工作流，应再触发一次').toBe(true);
   });
 
   // 定义写下之后把定义目录改成只读，里面的定义文件删不掉（EACCES）；root 不受目录权限约束，按 root 跑时跳过
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
-    '定义文件删不掉时 removeWorkflow 报错，定义与 once 记录都保留，重启不重放；只在内存里的定义照常删除',
+    '定义文件删不掉时 workflow_remove 报错，定义与 once 记录都保留，重启不重放；只在内存里的定义照常删除',
     async () => {
       const id = 'zz-once-undeletable';
       const first = await boot();
-      await first.svc.defineWorkflow(pastOnce(id), { persist: true });
-      expect(await waitUntil(() => calls >= 1)).toBe(true);
+      await first.define(pastOnce(id), true);
+      expect(await waitUntil(() => calls() >= 1)).toBe(true);
       expect(await waitLedger(id)).toBe(true);
       chmodSync(defsDir(), 0o555);
 
-      const removing = first.svc.removeWorkflow(id);
-      await expect(removing).rejects.toThrow(`删除 workflow 文件 ${id}.yaml 失败`);
-      await expect(removing).rejects.toMatchObject({ text: { key: 'deleteFileFailed' } });
-      expect(first.svc.getWorkflow(id), '文件还在，定义不得从列表消失').toBeDefined();
+      const failed = { error: expect.stringContaining(`删除 workflow 文件 ${id}.yaml 失败`) };
+      expect(await first.remove(id)).toEqual(failed);
+      expect(await first.listed(), '文件还在，定义不得从列表消失').toContain(id);
       // 只在内存里的定义没有文件会被重新载入：定义目录只读也照常删除
-      await first.svc.defineWorkflow(
-        { id: 'zz-mem', trigger: { type: 'manual' }, nodes: [{ id: 'a', type: 'tool', tool: 'zz_count' }] },
-        { persist: false },
+      await first.define(
+        { id: 'zz-mem', trigger: { type: 'manual' }, nodes: [{ id: 'a', type: 'wait', seconds: 0 }] },
+        false,
       );
-      expect(await first.svc.removeWorkflow('zz-mem')).toBe(true);
-      expect(first.svc.getWorkflow('zz-mem')).toBeUndefined();
+      expect(await first.remove('zz-mem')).toMatchObject({ ok: true });
+      expect(await first.listed()).not.toContain('zz-mem');
       await first.app.stop(); // 拆卸等排队的落盘写完
       expect(readLedger()[id], 'once 记录不得清掉').toBeTypeOf('number');
 
       // 定义文件还在：新实例重新载入它，记录仍在就不得重放
       const second = await boot();
       await new Promise(r => setTimeout(r, 200));
-      expect(calls, '重启后 once 不得重放').toBe(1);
+      expect(calls(), '重启后 once 不得重放').toBe(1);
       // 启动时从文件载入的定义同样算有文件：删不掉照样报错
-      await expect(second.svc.removeWorkflow(id)).rejects.toThrow(`删除 workflow 文件 ${id}.yaml 失败`);
+      expect(await second.remove(id)).toEqual(failed);
     },
   );
 });
@@ -265,7 +267,7 @@ describe('once 触发器的定时（假时钟）', () => {
     tm.register({
       id: 'zz-once-far',
       trigger: { type: 'once', runAt },
-      nodes: [{ id: 'a', type: 'tool', tool: 'zz_count' }],
+      nodes: [{ id: 'a', type: 'wait', seconds: 0 }],
     } as WorkflowDef);
 
     // 25 天已越过 setTimeout 上限（24.8 天）：溢出写法在这里就已经触发过了

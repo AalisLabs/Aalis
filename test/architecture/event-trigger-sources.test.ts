@@ -2,14 +2,14 @@ import { readFileSync } from 'node:fs';
 import { relative } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
-import { BLOCKED_EVENT_TRIGGERS } from '../../packages/plugin-workflow/src/triggers.js';
+import { BLOCKED_EVENT_TRIGGERS } from '../../packages/plugin-subagent/src/workflow/triggers.js';
 import { compilerOptions, ROOT, sourceFiles } from '../helpers/package-program.js';
 
 // ════════════════════════════════════════════════════════════
 // 编排的 event 触发器按定义者的身份运行，事件参数作为运行变量插值进 tool 节点的参数、agent 节点的指令与 send-message 的正文：
 // 负载带会话内容（会话 id、平台、正文等）的事件不能当触发源，内容里不可信的部分会以定义者的身份下达，转发到别的会话又是跨会话
 // 外泄，单是会话 id 也让订阅者看出别人的私聊在活动。第一方声明的每个事件（packages/*/src 里经 declaration merging 并入
-// EventMap 的条目）都要表态：不可作触发源的在 plugin-workflow 的 BLOCKED_EVENT_TRIGGERS 里，可作触发源的在下面的
+// EventMap 的条目）都要表态：不可作触发源的在子代理插件的 BLOCKED_EVENT_TRIGGERS 里，可作触发源的在下面的
 // TRIGGERABLE 里、写明负载里有什么。新事件不表态、两张表都列、表里的事件不再声明，都红；按名字表态不了的条目（动态事件族的
 // 索引签名、计算属性名、继承来的成员）也红。可作触发源的事件，参数名或参数类型的顶层属性（含可选的）里有会话 id 或平台的
 // 也红；放在 content、message 一类字段里的正文按类型查不出，要靠表态时照实写负载。

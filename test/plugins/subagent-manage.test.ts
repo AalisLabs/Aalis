@@ -4,6 +4,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
+import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import subagent from '../../packages/plugin-subagent/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
@@ -144,7 +145,7 @@ describe('subagent_set_setting 经工具注册表与权限守卫', () => {
       doc: { owners: [OWNER], ...doc },
       rooms: { [ROOM]: '群' },
       first: [storagePlugin()],
-      plugins: [toolsPlugin, authorityPlugin, subagent],
+      plugins: [toolsPlugin, authorityPlugin, cronEnginePlugin, subagent],
       fields: [agentFields.definition],
     });
     apps.push(started.app);

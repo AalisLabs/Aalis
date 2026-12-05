@@ -382,7 +382,7 @@ export class ToolRegistry implements ToolService {
     // 模型可以叫出一个本回合没下发给它的名字（安全模型把 LLM 输出列为不可信），于是
     // onebot 群会话里未暴露分组的工具照样被执行——而「不在 enabledGroups 里故不可达」
     // 正是 http_request 等 public 破坏性工具在多人平台上的前提判据。
-    // 只在调用方显式给出 enabledGroups 时生效：mcp-server / workflow 不传该字段，
+    // 只在调用方显式给出 enabledGroups 时生效：mcp-server 与编排的 tool 节点不传该字段，
     // 各自另有暴露面控制，行为不变。
     if (callCtx.enabledGroups && !this.groupAllowed(tool, callCtx.enabledGroups)) {
       // 与「未找到」同形：不向闸外的调用者确认该工具存在

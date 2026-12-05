@@ -1,0 +1,834 @@
+// ============================================================
+// 工作流：定义（内容目录 workflows/）、触发器、按 deps 分层执行、运行历史（私有目录）、工作流页与 workflow 分组的工具。碰会话的
+// 节点经 Nodes 做：每个编排一个锚会话（根会话），agent 节点没写 sessionId 时在它下面建节点子代理，tool 节点在它里面调工具；写了
+// sessionId 的 agent 节点与 send-message 节点送进已有会话，运行身份要够 session_send 的门槛
+// ============================================================
+
+import type { TurnPeople } from '@aalis/api-authority';
+import type { ToolCallContext } from '@aalis/api-tools';
+import { type BoundWebui, markdownCode } from '@aalis/api-webui';
+import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
+import { identityKey } from '@aalis/schema-message';
+import { validateIntervalSeconds } from '@aalis/util-cron';
+import { parse, stringify } from 'yaml';
+import type { Caps } from '../index.js';
+import type { Nodes } from '../subagents.js';
+import { t } from '../texts.js';
+import { GENERAL } from '../types.js';
+import { errorReason, type NodeRunner, runDag, validateGraph } from './engine.js';
+import { normalizeDef, validateId, WorkflowLoader } from './loader.js';
+import { RunStore } from './persistence.js';
+import type { NodeRunInfo, TriggerSpec, WorkflowDef, WorkflowRun } from './spec.js';
+import { BLOCKED_EVENT_TRIGGERS, TriggerManager } from './triggers.js';
+
+// ─── 工具函数（工作流页与工具共用） ───
+
+function triggerSummary(trigger: {
+  type: string;
+  expr?: string;
+  seconds?: number;
+  runAt?: string;
+  event?: string;
+}): string | TextRef {
+  switch (trigger.type) {
+    case 'cron':
+      return `cron ${trigger.expr ?? ''}`.trim();
+    case 'interval':
+      return t('everySeconds', { seconds: trigger.seconds ?? '?' });
+    case 'once':
+      return t('onceAt', { at: trigger.runAt ?? '?' });
+    case 'event':
+      return `event:${trigger.event ?? '?'}`;
+    case 'manual':
+      return t('manual');
+    default:
+      return trigger.type;
+  }
+}
+
+/** 定义表里的定义者：每人写平台:用户 ID，空名单写「匿名」 */
+const peopleText = (people: TurnPeople) =>
+  people.length > 0
+    ? t('people', { people: people.map(who => identityKey(who.platform, who.userId)) })
+    : t('anonymous');
+
+/** 用时的写法：字典的 {ms, duration}（到秒，按读者的语言）；没有用时写「—」 */
+function fmtDuration(ms: number | undefined): string | TextRef {
+  return ms === undefined || !Number.isFinite(ms) || ms < 0 ? '—' : t('elapsed', { ms });
+}
+
+/** 运行的用时（ms）：在跑的算到现在；进程退出时中断的不知道停在何时，没有用时 */
+function elapsed(run: WorkflowRun): number | undefined {
+  const end = run.status === 'running' ? Date.now() : run.finishedAt;
+  return end === undefined ? undefined : end - run.startedAt;
+}
+
+/**
+ * once 记录读不出时本次运行不安排 once：定义或启用一个 once 的回执据此如实说明（AI 工具与工作流页同一口径，工具取原文）。
+ * manualRun 是各自那一面手动执行的说法；不持久化的定义重启后就没了，「重启恢复」只对写了文件的定义成立。
+ */
+function onceSkippedNote(
+  def: WorkflowDef,
+  persist: boolean,
+  onceLedgerReadable: boolean,
+  manualRun: string | TextRef,
+): TextRef | undefined {
+  if (def.trigger.type !== 'once' || def.enabled === false || onceLedgerReadable) return undefined;
+  return t(persist ? 'onceSkippedPersisted' : 'onceSkipped', { manualRun });
+}
+
+/** 工作流页的回执：once 记录读不出时接上附注 */
+const withNote = (receipt: TextRef, note: TextRef | undefined) => (note ? textClauses([receipt, note]) : receipt);
+
+const STATUS: Record<WorkflowRun['status'], { text: TextRef; state?: 'error' | 'running' | 'inactive' }> = {
+  pending: { text: t('statusPending'), state: 'inactive' },
+  running: { text: t('statusRunning'), state: 'running' },
+  success: { text: t('statusSuccess') },
+  failed: { text: t('statusFailed'), state: 'error' },
+  cancelled: { text: t('statusCancelled'), state: 'inactive' },
+};
+
+/** 本插件的两个入口（AI 工具、工作流页）经它操作编排：它们认证得出调用者，定义时记下定义者 */
+interface Workflows {
+  list(): WorkflowDef[];
+  get(id: string): WorkflowDef | undefined;
+  /** 定义或覆盖，定义者换成 definer（覆盖即换成覆盖者，空名单即匿名） */
+  define(def: WorkflowDef, persist: boolean, definer: TurnPeople): Promise<void>;
+  /** 现在的定义者，空名单即匿名 */
+  definedBy(id: string): TurnPeople;
+  /** 触发器写错的原因（启用的定义据此拒收，工作流页据此标出触发源不可用）；写对的为 null */
+  triggerError(trigger: TriggerSpec): string | TextRef | null;
+  /** 删掉已载入的定义连同它的锚会话；不存在回 false */
+  remove(id: string): Promise<boolean>;
+  /** 手动运行一次。定义的 once 还没触发过的，这次算它触发过，到点不再触发 */
+  run(
+    id: string,
+    vars: Record<string, unknown>,
+    source: string,
+    caller: { people: TurnPeople; sessionId?: string },
+  ): Promise<WorkflowRun>;
+  /** 发出取消；运行已结束回 false */
+  cancel(runId: string): boolean;
+  runs(limit?: number, workflowId?: string): WorkflowRun[];
+  onceLedgerReadable(): boolean;
+  /** 这个 id 的定义文件在本机的路径（写与删之前交判定） */
+  localPath(id: string): Promise<string>;
+}
+
+/**
+ * 读定义与运行历史、挂触发器、登记工作流页与工具。返回 overBudget：一次运行的节点子代理用完预算时调，运行按取消收尾、原因写用完
+ * 预算
+ */
+export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Nodes) {
+  const { events, lifecycle, webui } = caps;
+  const storage = caps.storage.use;
+  const logger = caps.logger.use.child('workflow');
+
+  // 先读运行历史：载入定义时按里面的定义者记录认定义者
+  const runStore = new RunStore(storage.own, maxRuns, logger);
+  await runStore.init();
+  const loader = new WorkflowLoader(storage.content, logger);
+  const scanned = await loader.loadAll((id, sha256) => runStore.definerOf(id, sha256));
+  const known = (id: string) => loader.get(id) !== undefined;
+
+  /** 在飞 run 的取消开关，按 runId */
+  const aborts = new Map<string, AbortController>();
+  /** 在飞的 run：拆卸先中止，再等它们收尾，被取消的 run 也要把终态写进运行历史 */
+  const running = new Set<Promise<WorkflowRun>>();
+  /** 节点子代理用完预算的运行 */
+  const spent = new Set<string>();
+
+  const triggers = new TriggerManager(
+    { cronEngine: caps.cronEngine, events: events.use, logger, signal: lifecycle.use.signal, triggerError },
+    (workflowId, source, payload) => {
+      // 定时与事件触发以定义者作调用者；异步触发，不阻塞触发源；event 触发的 payload（{args}）作为 vars 注入
+      runById(workflowId, payload ?? {}, source, { people: loader.definedBy(workflowId) }).catch(err => {
+        logger.error(`触发执行 workflow=${workflowId} source=${source} 失败: ${toSource(textOf(err))}`);
+      });
+    },
+    runStore, // once 的 firedAt 与运行历史同一份持久化
+  );
+  // 定义已从磁盘删除的，once 记录、定义者与锚会话不留孤儿（手删 yaml 不经 workflow_remove）；注册前清。列目录失败那次启动看到的是
+  // 空集，不能据此清掉——否则下次启动所有过期 once 全部重放
+  if (scanned) {
+    runStore.prune(new Set(loader.list().map(d => d.id)));
+    await nodes.dropAnchors(known);
+  }
+  for (const def of loader.list()) triggers.register(def);
+
+  /** 执行一次（登记进 running，拆卸据此等它收尾） */
+  function runById(...args: Parameters<typeof execute>): Promise<WorkflowRun> {
+    const pending = execute(...args);
+    running.add(pending);
+    const settle = () => running.delete(pending);
+    pending.then(settle, settle);
+    return pending;
+  }
+
+  /**
+   * 运行身份（一份名单）：调用者名单是 owner（每个人都是 owner 的账号）时取定义者（空名单即匿名），否则取调用者。两者都是
+   * owner 才按 owner 跑，有一方不是 owner 就由那一方定：owner 调用别人定义或覆盖过的编排按那些人此刻的等级执行，免确认也只对
+   * owner 生效，借别人的编排提不了权
+   */
+  function runIdentity(invoker: TurnPeople, definer: TurnPeople): TurnPeople {
+    if (caps.authority.present) return caps.authority.use.meetsLevel(invoker, 'owner') ? definer : invoker;
+    // 权限服务不在（停用或重载的窗口）时判不出谁是 owner：两份名单逐项相同才按它，否则匿名
+    const same =
+      invoker.length === definer.length &&
+      invoker.every((who, i) => who.platform === definer[i].platform && who.userId === definer[i].userId);
+    return same ? invoker : [];
+  }
+
+  /**
+   * 节点的执行：发件方一律是编排的锚会话，名单是运行身份，不在入站回合里。callerSession 是发起这次运行的会话（经 workflow_run 调用
+   * 时有），它所在的一轮在等这次运行，指向它的 agent 节点立即失败
+   */
+  function runnerOf(def: WorkflowDef, runId: string, people: TurnPeople, callerSession?: string): NodeRunner {
+    const from = async () => ({ sessionId: await nodes.anchor(def.id, def.name ?? def.id), people });
+    /**
+     * 送进已有会话之前：运行身份要够 session_send 的门槛（owner 改过的按改过的）。不问确认：节点是自主的一轮，出不了卡，编排的定义
+     * 与这次启动已经过 owner 确认；运行不在任何会话里，取用范围按范围外算，门槛就是它的普通门槛
+     */
+    const mayDrive = (sessionId: string) => {
+      if (!caps.authority.present) throw new TextError(t('driveNoAuthority', { session: sessionId }));
+      const refused = caps.authority.use.authorize(people, {
+        capability: 'tool:session_send',
+        level: 'owner',
+        toolGroups: ['subagent'],
+      });
+      if (refused) throw new TextError(t('driveRefused', { session: sessionId, reason: refused }));
+    };
+    return {
+      async tool(node, args, signal) {
+        if (!caps.tools.present) throw new TextError(t('noTools'));
+        const { sessionId } = await from();
+        // 节点产出是文本：工具交给主模型看的图（images）没有消费者，只取 content
+        return (await caps.tools.use.execute(node.tool, args, { sessionId, people, signal })).content;
+      },
+      async send(_node, sessionId, content) {
+        mayDrive(sessionId);
+        const delivery = nodes.send(await from(), sessionId, content, false);
+        if (typeof delivery === 'string') throw new Error(delivery);
+        return `sent to ${sessionId} (${content.length} chars)`;
+      },
+      async agent(node, { instruction, sessionId, timeoutMs, signal, delivered }) {
+        if (sessionId !== undefined) {
+          if (sessionId === callerSession) throw new TextError(t('agentCallerSession', { session: sessionId }));
+          mayDrive(sessionId);
+        }
+        const caller = await from();
+        const delivery =
+          sessionId === undefined
+            ? await nodes.createSubagent(
+                caller,
+                { task: instruction, typeName: node.subagent ?? GENERAL, prefix: node.id, run: runId, waiting: true },
+                signal,
+              )
+            : nodes.send(caller, sessionId, instruction, true);
+        if (typeof delivery === 'string') throw signal.aborted ? new TextError(t('cancelled')) : new Error(delivery);
+        delivered(delivery.to);
+        const result = await nodes.settle(delivery, timeoutMs, signal);
+        const session = delivery.to;
+        if (!result) {
+          throw new TextError(
+            signal.aborted ? t('cancelled') : t('agentTimeout', { seconds: timeoutMs / 1000, session }),
+          );
+        }
+        if (result.outcome === 'none') throw new TextError(t('agentNoTurn', { session }));
+        if (result.outcome === 'error' || result.outcome === 'aborted') {
+          throw new TextError(t('agentNotCompleted', { outcome: result.outcome, session }));
+        }
+        return result.reply ?? '';
+      },
+    };
+  }
+
+  async function execute(
+    workflowId: string,
+    extraVars: Record<string, unknown>,
+    triggerSource: string,
+    caller: { people: TurnPeople; sessionId?: string },
+  ): Promise<WorkflowRun> {
+    const def = loader.get(workflowId);
+    if (!def) throw new TextError(t('runMissing', { id: workflowId }));
+    if (def.enabled === false) throw new TextError(t('runDisabled', { id: workflowId }));
+    const people = runIdentity(caller.people, loader.definedBy(workflowId));
+
+    const runId = `${workflowId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const vars = { ...(def.vars ?? {}), ...extraVars };
+    const abort = new AbortController();
+    aborts.set(runId, abort);
+
+    const run: WorkflowRun = {
+      runId,
+      workflowId,
+      status: 'running',
+      triggerSource,
+      startedAt: Date.now(),
+      vars,
+      nodes: def.nodes.map(n => ({ id: n.id, type: n.type, status: 'pending' })),
+    };
+    runStore.add(run);
+    page.invalidate();
+    logger.info(`run=${runId} 启动 (trigger=${triggerSource})`);
+
+    try {
+      // 执行完毕就摘掉中止句柄，再记终态：之后的取消回 false，不对已经落定的运行回「已取消」
+      const result = await runDag({
+        def,
+        runId,
+        vars,
+        runner: runnerOf(def, runId, people, caller.sessionId),
+        logger,
+        signal: abort.signal,
+        onNodeDone: (info: NodeRunInfo) => {
+          const idx = run.nodes.findIndex(n => n.id === info.id);
+          if (idx >= 0) run.nodes[idx] = info;
+        },
+      }).finally(() => aborts.delete(runId));
+      run.status = result.status;
+      run.nodes = result.nodes;
+      run.error = spent.delete(runId) ? t('runOverBudget') : result.error;
+      run.finishedAt = Date.now();
+      runStore.update(run);
+      if (result.status === 'success') logger.info(`run=${runId} 完成 (${run.finishedAt - run.startedAt}ms)`);
+      else logger.warn(`run=${runId} ${result.status}: ${toSource(run.error) ?? ''}`);
+    } catch (err) {
+      run.status = 'failed';
+      run.error = errorReason(err);
+      run.finishedAt = Date.now();
+      runStore.update(run);
+      logger.error(`run=${runId} 异常: ${toSource(run.error)}`);
+    } finally {
+      page.invalidate();
+    }
+    return run;
+  }
+
+  /**
+   * 触发器写错的原因。启用的定义给得出原因的，定义时拒收，从定义目录载入的不注册触发器（见 TriggerManager.register）。cron 交
+   * 定时引擎校验；interval 与定时任务的固定间隔同一条（大于 0、不超过定时器能排的上限，超过的溢出成每毫秒触发）；once 的 runAt
+   * 要能解析；event 不能订阅不可作触发源的事件
+   */
+  function triggerError(trigger: TriggerSpec): string | TextRef | null {
+    switch (trigger.type) {
+      case 'cron': {
+        const checked = caps.cronEngine.use.validate(String(trigger.expr ?? ''));
+        return checked.ok ? null : checked.text;
+      }
+      case 'interval':
+        return validateIntervalSeconds(trigger.seconds);
+      case 'once':
+        return Number.isFinite(Date.parse(String(trigger.runAt)))
+          ? null
+          : t('badRunAt', { runAt: String(trigger.runAt) });
+      case 'event':
+        return BLOCKED_EVENT_TRIGGERS.has(trigger.event) ? t('blockedEventTrigger', { event: trigger.event }) : null;
+      default:
+        return null;
+    }
+  }
+
+  const workflows: Workflows = {
+    list: () => loader.list(),
+    get: id => loader.get(id),
+    /**
+     * 定义或覆盖：定义者写进记录，连同写进文件的文本的哈希；只在内存里的定义，定义者也只在内存。新定义的 id 不合规（它是新定义
+     * 文件的文件名；已载入的照原 id 改写它自己的文件）、图不合法、启用的定义触发器写错的，报错、不保存。停用的定义不注册触发器，
+     * 不校验它（定义目录里载入的、触发器写错的要能停用），启用时再校验
+     */
+    async define(def, persist, definer) {
+      const err =
+        (loader.get(def.id) ? null : validateId(def.id)) ??
+        validateGraph(def) ??
+        (def.enabled === false ? null : triggerError(def.trigger));
+      if (err) throw typeof err === 'string' ? new Error(err) : new TextError(err);
+      if (persist) runStore.recordDefiner(def.id, definer, await loader.saveDef(def));
+      loader.putMemory(def, definer);
+      triggers.register(def);
+      page.invalidate();
+      logger.info(`workflow 已定义: ${def.id} (持久化=${persist})`);
+    },
+    definedBy: id => loader.definedBy(id),
+    triggerError,
+    async remove(id) {
+      // 只动已载入的定义，删的是它载入时的文件：别的 id（借 ../ 指到定义目录之外的、载入失败的）不碰存储
+      if (!loader.get(id)) return false;
+      // 先删文件，删不掉就抛错、触发器与 once 记录原样保留：先清掉记录的话，重启后定义被重新载入，过期 once 会重放
+      await loader.removeDef(id);
+      triggers.unregister(id);
+      runStore.forget(id); // 定义没了，once 记录与定义者不留孤儿：同 id 重建算新工作流
+      await nodes.dropAnchors(known);
+      page.invalidate();
+      return true;
+    },
+    run(id, vars, source, caller) {
+      triggers.ranManually(id);
+      return runById(id, vars, source, caller);
+    },
+    cancel(runId) {
+      const abort = aborts.get(runId);
+      if (!abort) return false;
+      abort.abort();
+      return true;
+    },
+    runs: (limit, workflowId) => runStore.list(limit, workflowId),
+    onceLedgerReadable: () => runStore.onceLedgerReadable(),
+    localPath: id => storage.content.resolveLocalPath(loader.pathOf(id), 'write'),
+  };
+
+  // 页面与工具经登记口登记：WebUI、工具服务晚上线也无妨，上线后补挂
+  const page = defineWorkflowPage(webui.use, workflows);
+  registerTools(caps, workflows);
+
+  lifecycle.use.onDispose(async () => {
+    triggers.dispose();
+    // 中止全部在飞 run：不再调度新节点，阻塞中的 wait、agent 节点立即结束、它们开的一轮停下。再等它们收尾、排队中的运行历史与
+    // once 记录写完才结束拆卸：否则停下之后仍有落盘在飞，重载时迟到的快照会盖掉新实例的记录。不响应中止信号的工具节点会让这里
+    // 一直等；同 id 的新实例要等那次 run 落定、这里返回之后才启动
+    for (const abort of aborts.values()) abort.abort();
+    await Promise.allSettled(running);
+    await runStore.flushed();
+  }, '取消在飞的运行，等运行历史写完');
+
+  logger.info(`${loader.list().length} 个编排已加载`);
+
+  return {
+    overBudget(runId: string): void {
+      const abort = aborts.get(runId);
+      if (!abort) return;
+      spent.add(runId);
+      abort.abort();
+    },
+  };
+}
+
+/** 工作流页：返回页面的句柄，定义增删与运行起止时让它重取 */
+function defineWorkflowPage(webui: BoundWebui, workflows: Workflows) {
+  const definitionOf = (id: string): WorkflowDef => {
+    const def = workflows.get(id);
+    if (!def) throw new TextError(t('workflowMissing', { id }));
+    return def;
+  };
+  /** 启用或停用：改的是写在磁盘上的定义，定义者沿用原来的 */
+  const setEnabled = async (id: string, enabled: boolean): Promise<TextRef> => {
+    const next = { ...definitionOf(id), enabled };
+    await workflows.define(next, true, workflows.definedBy(id));
+    const note = onceSkippedNote(next, true, workflows.onceLedgerReadable(), t('runNow'));
+    return withNote(t(enabled ? 'enabled' : 'disabled', { id }), note);
+  };
+
+  return webui.definePage({
+    key: 'workflows',
+    title: t('workflowsTitle'),
+    icon: 'workflow',
+    actions: {
+      runWorkflow: {
+        label: t('runWorkflow'),
+        effect: 'write',
+        row: true,
+        async handler({ rowKey, ctx }) {
+          // 调用者是登录的 owner：按定义者执行（见运行身份）
+          const run = await workflows.run(rowKey, {}, 'manual:webui', { people: [ctx.caller] });
+          if (run.status !== 'success') {
+            const status = STATUS[run.status].text;
+            throw new TextError(
+              run.error ? t('runNotSucceededBecause', { status, error: run.error }) : t('runNotSucceeded', { status }),
+            );
+          }
+          return t('ran', { id: rowKey, duration: fmtDuration(elapsed(run)) });
+        },
+      },
+      enableWorkflow: {
+        label: t('enableAction'),
+        effect: 'write',
+        row: true,
+        handler: ({ rowKey }) => setEnabled(rowKey, true),
+      },
+      disableWorkflow: {
+        label: t('disableAction'),
+        effect: 'write',
+        row: true,
+        handler: ({ rowKey }) => setEnabled(rowKey, false),
+      },
+      removeWorkflow: {
+        label: t('delete'),
+        effect: 'destructive',
+        confirm: t('deleteConfirm'),
+        row: true,
+        async handler({ rowKey }) {
+          if (!(await workflows.remove(rowKey))) throw new TextError(t('workflowMissing', { id: rowKey }));
+          return t('deleted', { id: rowKey });
+        },
+      },
+      cancelRun: {
+        label: t('cancelRun'),
+        effect: 'destructive',
+        confirm: t('cancelRunConfirm'),
+        row: true,
+        // 只发出取消：运行照常收尾，记录留在运行历史里、状态为已取消，收尾时页面重取
+        handler({ rowKey }) {
+          if (!workflows.cancel(rowKey)) throw new TextError(t('runEnded'));
+          return t('runCancelled', { id: rowKey });
+        },
+      },
+      defineWorkflow: {
+        label: t('defineWorkflow'),
+        effect: 'write',
+        input: {
+          yaml: {
+            type: 'textarea',
+            label: t('yamlLabel'),
+            required: true,
+            description: t('yamlDescription'),
+          },
+          persist: {
+            type: 'boolean',
+            label: t('persistLabel'),
+            default: true,
+            description: t('persistDescription'),
+          },
+        },
+        async handler({ input, ctx }) {
+          let raw: unknown;
+          try {
+            raw = parse(input.yaml);
+          } catch (err) {
+            throw new TextError(t('yamlFailed', { error: textOf(err) }));
+          }
+          const def = normalizeDef(raw, `wf-${Date.now()}`);
+          if (!def) throw new TextError(t('badDefinition'));
+          await workflows.define(def, input.persist, [ctx.caller]);
+          const note = onceSkippedNote(def, input.persist, workflows.onceLedgerReadable(), t('runNow'));
+          return withNote(t('saved', { id: def.id }), note);
+        },
+      },
+    },
+    content: [
+      {
+        type: 'info',
+        id: 'summary',
+        data() {
+          const defs = workflows.list();
+          const recent = workflows.runs(200).filter(r => Date.now() - r.startedAt < 86_400_000);
+          return [
+            { label: t('definitions'), value: defs.length },
+            { label: t('stateEnabled'), value: defs.filter(d => d.enabled !== false).length },
+            { label: t('runs24h'), value: recent.length },
+            {
+              label: t('failures24h'),
+              value: recent.filter(r => r.status === 'failed').length,
+            },
+          ];
+        },
+      },
+      {
+        type: 'table',
+        id: 'workflows',
+        label: t('definitions'),
+        rowKey: 'id',
+        empty: t('noWorkflows'),
+        columns: [
+          { key: 'id', label: 'ID', kind: 'code' },
+          { key: 'name', label: t('name'), primary: true },
+          { key: 'trigger', label: t('trigger') },
+          { key: 'nodes', label: t('nodeCount') },
+          { key: 'status', label: t('status'), kind: 'status', primary: true },
+          { key: 'definedBy', label: t('definedBy') },
+          { key: 'description', label: t('description'), kind: 'long-text' },
+        ],
+        rowActions: [
+          { action: 'runWorkflow' },
+          { action: 'enableWorkflow', visibleWhen: 'disabled' },
+          { action: 'disableWorkflow', visibleWhen: 'enabled' },
+          { action: 'removeWorkflow' },
+        ],
+        data: () =>
+          workflows.list().map(d => {
+            // 触发器写错的（含订阅不可作触发源的事件）不注册、不会触发，启用也被拒，停用了的同样。状态写原因，行上不出启用、停用
+            const reason = workflows.triggerError(d.trigger);
+            return {
+              id: d.id,
+              name: d.name ?? d.id,
+              trigger: triggerSummary(d.trigger),
+              nodes: d.nodes.length,
+              status:
+                reason !== null
+                  ? { text: t('stateTriggerUnavailable', { reason }), state: 'attention' as const }
+                  : d.enabled === false
+                    ? { text: t('stateDisabled'), state: 'inactive' as const }
+                    : { text: t('stateEnabled') },
+              enabled: reason === null && d.enabled !== false,
+              disabled: reason === null && d.enabled === false,
+              description: d.description ?? '',
+              definedBy: peopleText(workflows.definedBy(d.id)),
+            };
+          }),
+        detail: [
+          {
+            type: 'markdown',
+            id: 'yaml',
+            label: 'YAML',
+            data: ({ rowKey }) => markdownCode(stringify(definitionOf(rowKey)), 'yaml'),
+          },
+        ],
+      },
+      {
+        type: 'table',
+        id: 'runs',
+        label: t('recentRuns'),
+        rowKey: 'runId',
+        empty: t('noRuns'),
+        columns: [
+          { key: 'workflowId', label: t('workflowColumn'), primary: true },
+          { key: 'status', label: t('status'), kind: 'status', primary: true },
+          { key: 'triggerSource', label: t('triggerSource') },
+          { key: 'startedAt', label: t('startedAt'), kind: 'time' },
+          { key: 'duration', label: t('duration') },
+          { key: 'error', label: t('error'), kind: 'long-text' },
+          { key: 'runId', label: t('runId'), kind: 'code' },
+        ],
+        rowActions: [{ action: 'cancelRun', visibleWhen: 'running' }],
+        // 最近 50 次，更早而还在跑的接在后面（按开始时间倒序，它们本就排在后面）：取消的入口不随新的运行挤掉
+        data: () =>
+          workflows
+            .runs()
+            .filter((r, i) => i < 50 || r.status === 'running')
+            .map(r => ({
+              runId: r.runId,
+              workflowId: r.workflowId,
+              status: STATUS[r.status],
+              triggerSource: r.triggerSource,
+              startedAt: r.startedAt,
+              duration: fmtDuration(elapsed(r)),
+              error: r.error ?? '',
+              running: r.status === 'running',
+            })),
+      },
+      { type: 'actions', actions: ['defineWorkflow'] },
+    ],
+  });
+}
+
+// ─── AI 工具 ───
+
+function registerTools(caps: Caps, workflows: Workflows): void {
+  const tools = caps.tools.use;
+  tools.registerGroup({
+    name: 'workflow',
+    label: t('workflowGroupLabel'),
+    summary: t('workflowGroupSummary'),
+    description: '定义、运行、查询自主工作流（DAG）',
+  });
+
+  /** 写或删编排定义之前按定义文件的真实路径交判定（定义在内容目录里，它整个是落点）：不许时交回回给模型的话 */
+  async function refusedDefinitionWrite(callCtx: ToolCallContext, id: string): Promise<string | undefined> {
+    const path = await workflows.localPath(id);
+    const credential = await caps.reach.use.forCall(callCtx);
+    const verdict = await credential.require([{ effect: 'write', path }], callCtx.approveFor);
+    return verdict.allowed ? undefined : verdict.message;
+  }
+
+  tools.register({
+    // 定义、跑、删编排：编排存下来以后按定义者的身份自己运行，节点能建子代理、往别的会话传话。与子代理、定时任务、停后台任务
+    // 同一规则，只限 owner、要确认，审批卡上是原文。列与看运行记录只看不改：2 级、不确认。写与删另交判定
+    policy: { level: 'owner', confirm: true },
+    scoped: true,
+    groups: ['workflow'],
+    definition: {
+      type: 'function',
+      function: {
+        name: 'workflow_define',
+        description:
+          '定义或覆盖一个工作流。yaml 字段为完整的 WorkflowDef YAML 字符串，包含 id/trigger/nodes 等。' +
+          ' 节点支持类型 tool / send-message / wait / agent；deps 形成 DAG；字符串值支持 {{vars.X}} 与 {{outputs.Y}} 插值。' +
+          ' agent 节点（instruction 必填，可选 subagent/sessionId/timeoutSeconds）把指令交出去并等那一轮的回复：没写 sessionId 时' +
+          '在这个工作流的锚会话下建一个子代理（类型取 subagent，不填为 general），写了时送进那个会话；' +
+          '回复经 out 存入 outputs 供下游插值——用 deps + agent 节点即可表达"分解→依赖→串/并行→管道→聚合"的确定性多智能体编排。' +
+          ' once 触发器一生只触发一次：同 id 覆盖不会重新触发，要再执行一次请先 workflow_remove 再定义，或直接 workflow_run。',
+        parameters: {
+          type: 'object',
+          properties: {
+            yaml: { type: 'string', description: '完整的 workflow YAML 文本' },
+            persist: { type: 'boolean', description: '是否写入磁盘（默认 true）' },
+          },
+          required: ['yaml'],
+        },
+      },
+    },
+    handler: async (args, callCtx) => {
+      let raw: unknown;
+      try {
+        raw = parse(String(args.yaml ?? ''));
+      } catch (e) {
+        return JSON.stringify({ error: `YAML 解析失败: ${e instanceof Error ? e.message : e}` });
+      }
+      const def = normalizeDef(raw, `wf-${Date.now()}`);
+      if (!def) return JSON.stringify({ error: '定义不合法：缺少 trigger 或 nodes' });
+      const persist = args.persist !== false;
+      try {
+        const refused = await refusedDefinitionWrite(callCtx, def.id);
+        if (refused) return JSON.stringify({ error: refused });
+        // 定义者取这次调用那一轮的人
+        await workflows.define(def, persist, callCtx.people);
+      } catch (e) {
+        return JSON.stringify({ error: toSource(textOf(e)) });
+      }
+      const note = onceSkippedNote(def, persist, workflows.onceLedgerReadable(), ' workflow_run ');
+      return JSON.stringify({
+        ok: true,
+        id: def.id,
+        nodes: def.nodes.length,
+        trigger: def.trigger.type,
+        ...(note ? { note: toSource(note) } : {}),
+      });
+    },
+  });
+
+  tools.register({
+    policy: { level: 2, confirm: false },
+    groups: ['workflow'],
+    definition: {
+      type: 'function',
+      function: {
+        name: 'workflow_list',
+        description: '列出全部工作流定义。',
+        parameters: { type: 'object', properties: {} },
+      },
+    },
+    handler: async () => {
+      const list = workflows.list().map(d => ({
+        id: d.id,
+        name: d.name,
+        description: d.description,
+        trigger: d.trigger,
+        nodeCount: d.nodes.length,
+        enabled: d.enabled !== false,
+      }));
+      return JSON.stringify({ total: list.length, workflows: list });
+    },
+  });
+
+  tools.register({
+    policy: { level: 'owner', confirm: true },
+    groups: ['workflow'],
+    definition: {
+      type: 'function',
+      function: {
+        name: 'workflow_run',
+        description: '手动触发一次工作流执行；vars 与定义中的 vars 浅合并后提供给节点插值。',
+        parameters: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', description: 'workflow id' },
+            vars: { type: 'object', description: '本次运行的额外变量（可选）' },
+          },
+          required: ['id'],
+        },
+      },
+    },
+    handler: async (args, callCtx) => {
+      const { signal } = callCtx;
+      const aborted = JSON.stringify({ error: '调用已中止，不再等' });
+      if (signal?.aborted) return aborted;
+      try {
+        // 透传这次调用那一轮的人；运行身份按它与定义者定。发起这次运行的会话也带上：这一轮在等这次运行，指向它的 agent 节点立即
+        // 失败。调用被中止（这一轮被停止键、禁言、/clear 等停下，或本插件停用、重启）时不再等这次运行，这一轮才落定得了。回合停下
+        // 时运行照常进行；本插件停用、重启时运行随拆卸取消
+        const run = await new Promise<WorkflowRun | undefined>((resolve, reject) => {
+          const stop = () => resolve(undefined);
+          signal?.addEventListener('abort', stop, { once: true });
+          workflows
+            .run(String(args.id), (args.vars as Record<string, unknown>) ?? {}, 'manual:tool', {
+              people: callCtx.people,
+              sessionId: callCtx.sessionId,
+            })
+            .then(resolve, reject)
+            .finally(() => signal?.removeEventListener('abort', stop));
+        });
+        if (!run) return aborted;
+        return JSON.stringify({
+          ok: true,
+          runId: run.runId,
+          status: run.status,
+          durationMs: elapsed(run),
+          nodes: run.nodes.map(n => ({ id: n.id, status: n.status, error: toSource(n.error) })),
+          error: toSource(run.error),
+        });
+      } catch (e) {
+        return JSON.stringify({ error: toSource(textOf(e)) });
+      }
+    },
+  });
+
+  tools.register({
+    // 只看不改：运行的出错原因带会话 id（agent 节点的几句都写目标会话，私聊会话的 id 带对方账号），与 scheduler_list_jobs 同档
+    policy: { level: 2, confirm: false },
+    groups: ['workflow'],
+    definition: {
+      type: 'function',
+      function: {
+        name: 'workflow_get_runs',
+        description: '查询最近的工作流运行历史（按时间倒序）。',
+        parameters: {
+          type: 'object',
+          properties: {
+            workflowId: { type: 'string', description: '只看某个 workflow（可选）' },
+            limit: { type: 'number', description: '返回条数（默认 20）' },
+          },
+        },
+      },
+    },
+    handler: async args => {
+      const runs = workflows.runs(
+        typeof args.limit === 'number' ? args.limit : 20,
+        typeof args.workflowId === 'string' ? args.workflowId : undefined,
+      );
+      return JSON.stringify({
+        total: runs.length,
+        runs: runs.map(r => ({
+          runId: r.runId,
+          workflowId: r.workflowId,
+          status: r.status,
+          triggerSource: r.triggerSource,
+          startedAt: new Date(r.startedAt).toISOString(),
+          durationMs: elapsed(r),
+          error: toSource(r.error),
+        })),
+      });
+    },
+  });
+
+  tools.register({
+    policy: { level: 'owner', confirm: true },
+    scoped: true,
+    groups: ['workflow'],
+    definition: {
+      type: 'function',
+      function: {
+        name: 'workflow_remove',
+        description: '删除一个工作流定义（同时停止其触发器、删掉它的锚会话与节点子代理；持久化文件也会被删除）。',
+        parameters: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', description: 'workflow id' },
+          },
+          required: ['id'],
+        },
+      },
+    },
+    handler: async (args, callCtx) => {
+      const id = String(args.id);
+      // 不存在的不交判定：没有要删的文件
+      if (!workflows.get(id)) return JSON.stringify({ ok: false, message: '不存在' });
+      try {
+        const refused = await refusedDefinitionWrite(callCtx, id);
+        if (refused) return JSON.stringify({ error: refused });
+        const ok = await workflows.remove(id);
+        return JSON.stringify({ ok, message: ok ? '已删除' : '不存在' });
+      } catch (e) {
+        return JSON.stringify({ error: toSource(textOf(e)) });
+      }
+    },
+  });
+}

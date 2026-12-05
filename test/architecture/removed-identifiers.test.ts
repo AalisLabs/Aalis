@@ -596,9 +596,13 @@ const REMOVED: Array<[string, string]> = [
   ['report_to_parent', '子会话回复后合成的回报调用：结果在交回时就以通知送到父会话'],
   ['_tokenContributions', '人设消息上记子任务附加段长度的元数据：子会话的提示词按贡献点拼，用量按注入者记'],
   ['partSubtask', '用量拆分表的子任务一项：子任务插件已删，没有产出方'],
+  // 工作流并进子代理插件：没有编排服务，定义与运行历史的位置固定
+  ['plugin-workflow', '工作流插件，并进子代理插件 plugin-subagent'],
+  ['api-workflow', '工作流的契约包：定义与运行记录的类型挪进子代理插件内部，没有别的插件调编排服务'],
+  ['WorkflowService', '编排服务：只有子代理插件自己的工具与工作流页操作编排'],
 ];
 
-/** [事件名, 删掉的是什么]：core 自带的事件。不论引号、反引号都不能再出现 */
+/** [事件名, 删掉的是什么]：不论引号、反引号都不能再出现 */
 const REMOVED_EVENTS: Array<[string, string]> = [
   ['app:ready', '启动就绪，没有替代'],
   ['app:started', '启动完成，没有替代'],
@@ -608,6 +612,11 @@ const REMOVED_EVENTS: Array<[string, string]> = [
   ['plugins:changed', '插件状态变更，由 plugins 服务的 watch 取代'],
   ['plugin:loaded', '插件激活，没有替代'],
   ['plugin:unloaded', '插件卸载，没有替代'],
+  ['trigger:fired', '定时任务执行时广播的通用触发事件：第一方没有订阅者，编排有自己的定时与事件触发器'],
+  ['workflow:run:start', '编排运行开始：运行的起止看运行历史与工作流页'],
+  ['workflow:run:done', '编排运行成功：运行的起止看运行历史与工作流页'],
+  ['workflow:run:error', '编排运行失败或取消：运行的起止看运行历史与工作流页'],
+  ['workflow:node:done', '编排的一个节点结束：节点的结果看运行历史'],
 ];
 /** core 契约文档按版本记历史的表格逐版写着删掉的名字，那些行不查 */
 const HISTORY_FILE = 'docs/design/core-contract.md';
@@ -697,6 +706,10 @@ const REMOVED_IN_PACKAGE: Array<[string, string, string]> = [
     'subtask',
     '用量拆分的子任务桶（TokenUsageBreakdown.subtask）：唯一的产出方子任务插件已删',
   ]),
+  // 常见的词，只在子代理插件里查：工作流的定义与运行历史的位置固定，工具在不在由分组管
+  ['plugin-subagent', 'defsDir', '编排定义目录的配置：定义固定在内容目录 self:/subagent/workflows/'],
+  ['plugin-subagent', 'runsFile', '运行历史文件的配置：运行历史固定在私有目录 pluginData:/subagent/workflow-runs.json'],
+  ['plugin-subagent', 'enableTools', '登记工作流工具的开关：工具在不在由 workflow 分组管'],
   ['plugin-maimai', 'formatHelp', '手写的 /maimai 帮助，由指令系统生成的用法取代（查询目标与条数是带说明的位置参数）'],
   [
     'plugin-tools',

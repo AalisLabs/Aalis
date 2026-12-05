@@ -45,7 +45,7 @@ const SUBGROUPS: Record<string, { text: string; files: string[] }[]> = {
     { text: '智能体核心', files: ['agent', 'llm', 'persona', 'commands', 'session-manager'] },
     { text: '安全与确认', files: ['authority'] },
     { text: '工具与媒体', files: ['tools', 'tool-session', 'media', 'asr'] },
-    { text: '调度与运维', files: ['workflow', 'cron-engine', 'doctor'] },
+    { text: '调度与运维', files: ['cron-engine', 'doctor'] },
     { text: '前端', files: ['webui'] },
   ],
   plugins: [
@@ -57,7 +57,7 @@ const SUBGROUPS: Record<string, { text: string; files: string[] }[]> = {
     { text: '工具与 MCP', files: ['plugin-tools', 'plugin-tool-system', 'plugin-tool-browser', 'plugin-tool-search', 'plugin-websearch-serper', 'plugin-sandbox-os', 'plugin-tool-math', 'plugin-tool-onebot', 'plugin-tool-session', 'plugin-file-reader', 'plugin-office', 'plugin-okx-trading', 'mcp', 'plugin-mcp-client', 'plugin-mcp-server', 'plugin-maimai'] },
     { text: '存储与媒体', files: ['plugin-storage-local', 'plugin-checkpoint', 'plugin-media', 'plugin-draw'] },
     { text: '权限与确认', files: ['plugin-authority', 'plugin-reach', 'plugin-chat-approval'] },
-    { text: '调度、网关与运维', files: ['plugin-scheduler', 'plugin-workflow', 'plugin-gateway', 'plugin-flow-control', 'plugin-commands'] },
+    { text: '调度、网关与运维', files: ['plugin-scheduler', 'plugin-gateway', 'plugin-flow-control', 'plugin-commands'] },
     { text: '多语言', files: ['plugin-i18n'] },
     { text: '前端 WebUI', files: ['plugin-webui-server', 'plugin-webui-client'] },
   ],

@@ -5,10 +5,10 @@ import { agent as agentService } from '../../packages/api-agent/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import type { ChatResponse } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
+import { reach } from '../../packages/api-reach/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
-import { workflow } from '../../packages/api-workflow/src/index.js';
-import { App, provide, services } from '../../packages/core/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import { buildMcpServer } from '../../packages/plugin-mcp-server/src/index.js';
@@ -16,13 +16,14 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
+import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
-import workflowPlugin from '../../packages/plugin-workflow/src/index.js';
 import type { FromTurn, IncomingMessage, Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { toolRequest } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -171,7 +172,7 @@ describe('续做：工具调用上下文取发起它的那一轮（通知的 fro
 });
 
 describe('ToolCallContext.inbound：其他调用方不填写', () => {
-  it('workflow 的 tool 节点（含由调用者触发的 run）：inbound 为 undefined', async () => {
+  it('workflow 的 tool 节点（由一次带 inbound 的调用触发的 run）：inbound 为 undefined', async () => {
     const app = new App({ logLevel: 'error' });
     apps.push(app);
     await registerHubs(app);
@@ -179,8 +180,12 @@ describe('ToolCallContext.inbound：其他调用方不填写', () => {
     // 工具注册表必需会话设置：替身，各会话没有自己的值
     await app.plugin(sessionValuesPlugin({}));
     await app.plugin(cronEnginePlugin, {});
-    const host = app.bind({ tools, services, provide });
-    host.provide.use(storage, memoryStorage(new Map()));
+    // tool 节点在编排的锚会话里调：要会话管理
+    await app.plugin(memoryInMemoryPlugin, {});
+    await app.plugin(sessionManagerPlugin, {});
+    const host = app.bind({ tools, provide });
+    host.provide.use(storage, { ...memoryStorage(new Map()), resolveLocalPath: async (uri: string) => `/zz/${uri}` });
+    host.provide.use(reach, { forCall: async () => ({ require: async () => ({ allowed: true }) }) } as never);
     let seen: ToolCallContext | undefined;
     host.tools.use.register({
       definition: probeDefinition,
@@ -190,18 +195,17 @@ describe('ToolCallContext.inbound：其他调用方不填写', () => {
       },
       policy: OPEN,
     });
-    await app.plugin(workflowPlugin, { enableTools: false });
+    await app.plugin(subagentPlugin, {});
     await pluginsSettled(app);
-    for (const name of [toolsPlugin.name, cronEnginePlugin.name, workflowPlugin.name]) {
+    for (const name of [toolsPlugin.name, cronEnginePlugin.name, sessionManagerPlugin.name, subagentPlugin.name]) {
       expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
     }
-    const svc = host.services.use.get(workflow);
-    if (!svc) throw new Error('workflow 服务不在场');
-    await svc.defineWorkflow(
-      { id: 'zz-inbound', trigger: { type: 'manual' }, nodes: [{ id: 'a', type: 'tool', tool: PROBE }] },
-      { persist: false },
-    );
-    const run = await svc.runWorkflow('zz-inbound', {}, 'manual', { people: [{ platform: 'test', userId: 'u1' }] });
+    // 没装权限插件：放行这些调用（只看上下文，不看权限）
+    host.tools.use.setExecutionGuard(async () => ({ ok: true }));
+    const caller = { ...toolRequest({ sessionId: SESSION, platform: 'test', userId: 'u1' }), inbound: {} };
+    const yaml = `id: zz-inbound\ntrigger:\n  type: manual\nnodes:\n  - id: a\n    type: tool\n    tool: ${PROBE}\n`;
+    await host.tools.use.execute('workflow_define', { yaml, persist: false }, caller);
+    const run = JSON.parse((await host.tools.use.execute('workflow_run', { id: 'zz-inbound' }, caller)).content);
     expect(run.status).toBe('success');
     expect(seen, '探针工具应被 tool 节点调用').toBeDefined();
     expect(seen?.inbound).toBeUndefined();

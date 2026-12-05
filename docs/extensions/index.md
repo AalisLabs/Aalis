@@ -27,7 +27,7 @@
 一方契约包各导出一条描述符，服务名即包名去掉 `api-` 前缀（`agent` / `asr` / `authority` / `checkpoint` / `commands` /
 `contributions` / `cron-engine` / `doctor` / `embedding` / `events` / `flow-control` / `gateway` / `hooks` / `host-config` / `host-logs` / `host-paths` / `host-restart` / `host-shutdown` / `llm` / `media` /
 `memory` / `message-archive` / `package-manager` / `persona` / `platform` / `plugin-source` / `process` /
-`reach` / `sandbox` / `session-history` / `session-manager` / `session-protocol` / `storage` / `todo-list` / `tools` / `trigger` / `vectorstore` / `workflow`），两个例外：
+`reach` / `sandbox` / `session-history` / `session-manager` / `session-protocol` / `storage` / `todo-list` / `tools` / `trigger` / `vectorstore`），两个例外：
 `@aalis/api-webui` 导出 `webui-server` 与 `webui-client` 两条；`@aalis/api-approval` 的服务名是 `approvals`。
 
 没有独立契约包、在自己 `src/index.ts` 里就地 `defineService` 的插件：
@@ -69,7 +69,6 @@
 | `@aalis/api-session-settings` | `session-settings:changed` |
 | `@aalis/api-todo-list` | `todo:updated` |
 | `@aalis/api-tools` | `tool:execute` / `tool:output` / `background:changed` |
-| `@aalis/api-workflow` | `trigger:fired` / `workflow:run:start` / `workflow:run:done` / `workflow:run:error` / `workflow:node:done` |
 | `@aalis/plugin-scheduler` | `scheduler:job:start` / `scheduler:job:done` |
 
 ---

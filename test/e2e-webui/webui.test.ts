@@ -25,7 +25,6 @@ import schedulerPlugin from '../../packages/plugin-scheduler/src/index.js';
 import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
 import { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
 import { registerRelationPages } from '../../packages/plugin-user-relation/src/webui.js';
-import workflowPlugin from '../../packages/plugin-workflow/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { createMockLLMPlugin, type MockLLMOptions } from '../fixtures/mock-llm.js';
 import { fieldsPlugin } from '../fixtures/session-settings.js';
@@ -2090,8 +2089,8 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
   }, 60_000);
 
   it('工作流：「新建或覆盖」保存后出现在表里，选中一行看 YAML 详情', async () => {
-    const stack = await startStack({}, [cronEnginePlugin, workflowPlugin]);
-    const { page, problems } = await openPage(stack, viewport, pagePath(workflowPlugin.name, 'workflows'));
+    const stack = await startStack({}, [cronEnginePlugin, subagentPlugin]);
+    const { page, problems } = await openPage(stack, viewport, pagePath(subagentPlugin.name, 'workflows'));
     await page.waitForSelector(text('还没有工作流'));
 
     await page.locator(aria('新建或覆盖', 'button')).click();
@@ -2547,7 +2546,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
 
   it('子会话：「后台」标签按会话树列出子会话，带状态、耗时与 token；停掉父会话在等的那个，父会话的等待随即返回，「全部停止」停掉余下的；子会话页的路径逐层退回；父会话用量的累计含子会话', async () => {
     // 派子代理只限 owner、要确认：owner 把它的确认覆盖成不要，她的一轮不问
-    const stack = await startStack({}, [subagentPlugin], undefined, {
+    const stack = await startStack({}, [cronEnginePlugin, subagentPlugin], undefined, {
       authorityOverrides: { 'tool:subagent_create': { confirm: false } },
     });
     const sessions = stack.app.bind({ sessionManager }).sessionManager.use;

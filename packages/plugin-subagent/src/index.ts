@@ -1,23 +1,29 @@
 import { agent } from '@aalis/api-agent'; // 也是本包 declaration merging 的激活点（agent:* 钩子与 agent:prompt 贡献点）
+import { authority } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
+import { cronEngine } from '@aalis/api-cron-engine';
 import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
 import { ownHostConfig } from '@aalis/api-host-config';
 import { MODEL_REF_TEXT } from '@aalis/api-llm';
+import { reach } from '@aalis/api-reach';
 import { sessionManager } from '@aalis/api-session-manager';
 import { sessionSettings } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
 import { backgroundTasks, tools } from '@aalis/api-tools';
+import { webuiServer } from '@aalis/api-webui';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { registerSubagents } from './subagents.js';
 import { t } from './texts.js';
 import { watchTypes } from './types.js';
+import { registerWorkflows } from './workflow/index.js';
 
 // =====================================================================
-// plugin-subagent：派子代理在子会话里做事，结果交回派它的会话；会话之间传话只有 session_send 一个入口。子代理的建立与送达只有
-// 一份实现（subagents.ts），子代理类型在内容目录 types/ 里（types.ts）。
+// plugin-subagent：派子代理在子会话里做事，结果交回派它的会话；会话之间传话只有 session_send 一个入口；工作流按 deps 分层执行
+// 节点，碰会话的节点经同一套建立与送达。子代理的建立与送达只有一份实现（subagents.ts），子代理类型在内容目录 types/ 里
+// （types.ts），工作流在 workflow/ 里。
 // =====================================================================
 
 const configSchema = defineConfig({
@@ -64,6 +70,7 @@ const configSchema = defineConfig({
     min: 1,
     integer: true,
   },
+  maxRuns: { type: 'number', label: t('maxRunsLabel'), description: t('maxRunsDescription'), default: 200 },
 });
 
 const uses = {
@@ -72,8 +79,13 @@ const uses = {
   hooks,
   logger,
   config,
-  /** 子代理类型在内容目录 types/ 里：激活时读一遍，目录变了重读 */
+  /**
+   * 子代理类型在内容目录 types/ 里：激活时读一遍，目录变了重读。编排定义在内容目录 workflows/ 里、运行历史在私有目录里，激活时
+   * 读回
+   */
   storage,
+  /** 编排的 cron 与 interval 触发器经它订阅（与定时任务共用一个整分钟的节拍），cron 表达式经它校验 */
+  cronEngine,
   sessionManager: optional(sessionManager),
   /** 给子会话写类型或子代理模型（assignModel），停下用完预算的回合，空闲通知等它的 idle；不在时这几样做不了 */
   agent: optional(agent),
@@ -90,8 +102,14 @@ const uses = {
   backgroundTasks: optional(backgroundTasks),
   /** 类型的提示词经 agent:prompt 给子代理会话；不在时子代理没有类型的提示词 */
   contributions: optional(contributions),
-  /** 开始关（信号断开）之后不再做到期销毁；清理等正在往下走的那次做完 */
+  /** 开始关（信号断开）之后不再做到期销毁、不再挂触发器；清理等正在往下走的到期销毁与在飞的运行收尾 */
   lifecycle,
+  /** 工作流页的登记口；无 WebUI 时编排照常运行 */
+  webui: optional(webuiServer),
+  /** 判调用者是不是 owner 定运行身份，判运行身份够不够送进已有会话；缺席时前者按两份名单比，后者节点失败 */
+  authority: optional(authority),
+  /** 写或删编排定义之前按定义文件的路径交判定；缺席时这两个工具不可用 */
+  reach: optional(reach),
 };
 export type Caps = BoundOf<typeof uses>;
 
@@ -105,8 +123,13 @@ export default definePlugin({
     const parsed = parseConfig(configSchema, caps.config.use, caps.logger.use);
     if (!parsed.enabled) return;
     const limits = { ...parsed, maxWaitMs: parsed.maxWaitMs || configSchema.maxWaitMs.default };
-    const subagents = registerSubagents(caps, limits, caps.sessionSettings.use.fields(configSchema, caps));
-    // 类型扫完第一遍才登记 subagent_create：它的说明里列出各类型
+    // 编排运行的节点子代理用完预算时取消那次运行：运行只在编排读回之后才有
+    let workflows: { overBudget(runId: string): void } | undefined;
+    const fields = caps.sessionSettings.use.fields(configSchema, caps);
+    const subagents = registerSubagents(caps, limits, fields, runId => workflows?.overBudget(runId));
+    // 类型扫完第一遍才登记 subagent_create（它的说明里列出各类型）、才读编排（节点按类型建子代理）
     await watchTypes(caps.storage, caps.logger.use, types => subagents.setTypes(types));
+    const maxRuns = parsed.maxRuns > 0 ? parsed.maxRuns : configSchema.maxRuns.default;
+    workflows = await registerWorkflows(caps, maxRuns, subagents.nodes);
   },
 });

@@ -1,17 +1,12 @@
 // ============================================================
-// triggers.ts — 触发源管理：cron / interval / once / event
-//
-// 通过 cron-engine 服务订阅 cron / @every，scheduler 与 workflow
-// 共享一个整分钟 tick 与 setInterval；once 用 setTimeout；
-// event 经事件总线订阅。所有"周期型"触发器现在都走 cron-engine，
-// 不再在本文件里直接 new setInterval。
+// 编排的触发源：cron 与 interval 经定时引擎订阅（与定时任务共用一个整分钟的节拍），once 用 setTimeout，event 经事件总线订阅
 // ============================================================
 
 import type { CronEngine } from '@aalis/api-cron-engine';
 import type { Events } from '@aalis/api-events';
-import type { TriggerSpec, WorkflowDef } from '@aalis/api-workflow';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { type TextRef, toSource } from '@aalis/schema-i18n';
+import type { TriggerSpec, WorkflowDef } from './spec.js';
 
 // event 触发器不订阅的事件：负载带会话内容（会话 id、平台、正文等）。编排按定义者的身份运行，事件参数作为运行变量插值进 tool
 // 节点的参数、agent 节点的指令与 send-message 的正文，内容里不可信的部分就以定义者的身份下达；转发到任意 sessionId，又是跨会话
@@ -37,7 +32,7 @@ export const BLOCKED_EVENT_TRIGGERS: ReadonlySet<string> = new Set([
   'media:processed',
   // 待办的内容
   'todo:updated',
-  // 会话档案：名称（群名、昵称）、标题、子任务的指令与结果
+  // 会话档案：名称（群名、昵称）、标题、子代理的指令与结果
   'session:created',
   'session:updated',
   'session:completed',
@@ -54,12 +49,6 @@ export const BLOCKED_EVENT_TRIGGERS: ReadonlySet<string> = new Set([
   'history:changed',
   'session:step',
   'session:deleted',
-  // 编排：trigger:fired 的负载（定时任务的内容等），运行的变量与节点输出
-  'trigger:fired',
-  'workflow:run:start',
-  'workflow:run:done',
-  'workflow:run:error',
-  'workflow:node:done',
 ]);
 
 /** setTimeout 的 delay 上限（32 位有符号毫秒，约 24.8 天）；超过即溢出成立即触发 */
@@ -88,8 +77,8 @@ export interface TriggerCaps {
   events: Events;
   logger: Logger;
   /**
-   * 本次激活的中止信号：开始关时断开，此后不再挂新的触发器。拆卸之后仍可能调到旧实例的定义（拿着旧服务对象的调用方、
-   * define 里 await 保存期间被拆卸的），那时再挂的触发器没人撤，卸载后照样按时触发
+   * 本次激活的中止信号：开始关时断开，此后不再挂新的触发器。拆卸之后仍可能调到旧实例的定义（拆卸之前进来、在 await 判定或
+   * 保存期间被拆卸的工具调用与页面操作），那时再挂的触发器没人撤，卸载后照样按时触发
    */
   signal: AbortSignal;
   /** 触发器写错的原因，与定义时拒收同一个判法（见 index.ts）；写对的为 null */
@@ -164,7 +153,7 @@ export class TriggerManager {
         // 记录读不出时「从未触发过」无从判断：宁可这次不触发，也不重放已触发过的一次性工作流
         if (!this.once.onceLedgerReadable()) {
           this.logger.warn(
-            `workflow ${def.id} 的 once 记录读取失败，本次运行不安排触发（避免重放已触发过的一次性工作流）；修复 runsFile 后重启，或用 workflow_run 手动执行`,
+            `workflow ${def.id} 的 once 记录读取失败，本次运行不安排触发（避免重放已触发过的一次性工作流）；修复运行历史文件后重启，或用 workflow_run 手动执行`,
           );
           break;
         }

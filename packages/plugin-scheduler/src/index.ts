@@ -623,21 +623,6 @@ async function run(caps: Caps): Promise<void> {
       logger.use.info(`执行任务: ${jobName}`);
       await events.use.emit('scheduler:job:start', jobName);
 
-      // 通用触发事件：供 workflow 等订阅者使用
-      // （任务本身仍走 inbound:message 投递，这里同时广播 trigger:fired，
-      //  便于平滑迁移到 plugin-workflow）
-      // biome-ignore lint/suspicious/noExplicitAny: 事件类型由 api-workflow 增广，scheduler 不直接依赖
-      await events.use.emit('trigger:fired' as any, {
-        source: `scheduler:${jobName}`,
-        type: rt.config.cron ? 'cron' : 'interval',
-        payload: {
-          jobName,
-          sessionId: rt.config.sessionId,
-          platform: rt.config.platform,
-          content: rt.config.content,
-        },
-      });
-
       // 内容由 owner 写下或审批（见 SchedulerService；owner 免了 scheduler_create_job 的确认时例外，见 security-model），声明 ownerApproved
       const message: IncomingMessage = {
         content: rt.config.content,

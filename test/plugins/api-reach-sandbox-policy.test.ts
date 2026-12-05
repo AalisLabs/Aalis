@@ -236,13 +236,12 @@ describe('这条命令批过的目标', () => {
     expect(policy.network).toBe('off');
   });
 
-  it('命令本身、环境变量与编排定义的判定不改策略', () => {
+  it('命令本身与环境变量的判定不改策略', () => {
     const reach = reachOf({ ...PROJECT, commandNetwork: 'off' });
     expect(
       sandboxPolicyOf(reach, [
         { effect: 'exec', host: true },
         { effect: 'read', env: true },
-        { effect: 'write', workflow: 'zz' },
       ]),
     ).toEqual(sandboxPolicyOf(reach));
   });

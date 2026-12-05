@@ -13,7 +13,7 @@ import { t } from './texts.js';
 
 /**
  * 会话种类：task 为子会话；room 为有出生平台的根会话（IM 房间，含 owner 自己的私聊）；其余为 owner
- * （owner 在 WebUI 与终端的会话，以及 `mcp-server`、`workflow::<id>` 等没有出生平台的根会话）。
+ * （owner 在 WebUI 与终端的会话，以及 `mcp-server`、编排的锚会话等没有出生平台的根会话）。
  * 会话列表的分区、设置项的 appliesTo 与会话协议的会话种类都按它。与审批无关：出不出审批卡按这一轮从哪里来，
  * 不按会话种类
  */

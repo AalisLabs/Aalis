@@ -208,7 +208,7 @@ export interface IncomingMessage {
   /** 收到这条消息的机器人账号（平台给出时由适配器填，如 OneBot 的 self_id） */
   selfId?: string;
   /**
-   * 系统侧注入者的来源标识（如 'idle-trigger'、'scheduler'、'workflow:<id>'）。
+   * 系统侧注入者的来源标识（如 'idle-trigger'、'scheduler'、'subagent:task'）。
    * 平台适配器投递真人消息**不设置**此字段：带 source 的消息被视为内部注入——不经触发策略、
    * 不过回复后冷却（禁言与限速照常生效），也不过指令解析（声明了 {@link IncomingMessage.ownerApproved} 的除外），
    * 不进长期记忆（向量记忆，档案的旁观计数与事实提取）。

@@ -1,18 +1,18 @@
 // ============================================================
-// persistence.ts — 运行实例持久化（追加 + 滚动）+ once 触发记录 + 定义者记录
-//
-// 通过 @aalis/api-storage 写入 storage URI（默认 data:/workflow-runs.json）。
-// 仍维持 write-on-end 整体重写策略；写入串行化避免覆盖。
-// 文件形状：{ runs: [...], onceFired: { <workflowId>: <firedAt> },
-//           definers: { <workflowId>: { people: ['平台:账号', …], sha256 } } }。
+// 运行历史（追加、按上限滚动）、once 触发记录与定义者记录：私有目录 pluginData:/subagent/workflow-runs.json（位置固定）。
+// 整份重写，写入串行，不互相覆盖。文件形状：{ runs: [...], onceFired: { <编排 id>: <firedAt> },
+// definers: { <编排 id>: { people: ['平台:账号', …], sha256 } } }
 // ============================================================
 
 import type { TurnPeople, UserIdentity } from '@aalis/api-authority';
-import { isStorageNotFound, type StorageService } from '@aalis/api-storage';
-import type { WorkflowRun } from '@aalis/api-workflow';
+import { isStorageNotFound, type PluginDirStorage } from '@aalis/api-storage';
 import type { Logger } from '@aalis/core';
 import { identityKey, parseIdentityKey } from '@aalis/schema-message';
-import { t } from './texts.js';
+import { t } from '../texts.js';
+import type { WorkflowRun } from './spec.js';
+
+/** 运行历史文件（相对私有目录） */
+const FILE = 'workflow-runs.json';
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const filled = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
@@ -27,15 +27,14 @@ const isRun = (v: unknown): v is WorkflowRun =>
   v.nodes.every(isObject);
 
 export class RunStore {
-  private storage: StorageService;
-  private fileUri: string;
+  private storage: PluginDirStorage;
   private maxRuns: number;
   private logger: Logger;
   private runs: WorkflowRun[] = [];
   /** once 触发记录：workflowId → 首次触发时刻（ms）。与运行历史同文件，重启后读回即不再触发 */
   private onceFired: Record<string, number> = {};
   /**
-   * 定义者记录：workflowId → 定义的那一轮的人与写进定义文件的那份文本的哈希。不放进定义文件：工作区能被别的工具写，写在
+   * 定义者记录：workflowId → 定义的那一轮的人与写进定义文件的那份文本的哈希。不放进定义文件：内容目录能被文件工具写，写在
    * 文件里的定义者伪造得出来。与运行历史同文件，读不出时没有定义者
    */
   private definers: Record<string, { people: TurnPeople; sha256: string }> = {};
@@ -46,9 +45,8 @@ export class RunStore {
    */
   private loadFailed = false;
 
-  constructor(storage: StorageService, fileUri: string, maxRuns: number, logger: Logger) {
+  constructor(storage: PluginDirStorage, maxRuns: number, logger: Logger) {
     this.storage = storage;
-    this.fileUri = fileUri;
     this.maxRuns = Math.max(10, maxRuns);
     this.logger = logger;
   }
@@ -57,7 +55,7 @@ export class RunStore {
   async init(): Promise<void> {
     let raw: string | Buffer;
     try {
-      raw = await this.storage.readFile(this.fileUri, 'utf-8');
+      raw = await this.storage.readFile(FILE, 'utf-8');
     } catch (err) {
       if (isStorageNotFound(err)) return;
       this.loadFailed = true;
@@ -130,7 +128,7 @@ export class RunStore {
     );
     const payload = JSON.stringify({ runs: this.runs, onceFired: this.onceFired, definers }, null, 2);
     this.writeChain = this.writeChain
-      .then(() => this.storage.writeFile(this.fileUri, payload))
+      .then(() => this.storage.writeFile(FILE, payload))
       .then(
         () => undefined,
         err => {
@@ -190,8 +188,8 @@ export class RunStore {
 
   /**
    * 按现存定义集清掉记录：不在 ids 里的 workflowId 的 once 记录与定义者一并删除。
-   * removeWorkflow 之外还有一条路能让定义消失——直接删 defsDir 里的 yaml 文件，
-   * 那条路不经服务、清不掉记录，同 id 重建就会被旧记录永久压住，写回同样的文本还会认回原来的定义者。
+   * 删除定义之外还有一条路能让定义消失——直接删定义目录里的 yaml 文件，
+   * 那条路不经本插件、清不掉记录，同 id 重建就会被旧记录永久压住，写回同样的文本还会认回原来的定义者。
    * 启动扫描完定义后调一次，语义收敛为「定义不存在时记录随之清除」。
    */
   prune(ids: Set<string>): void {

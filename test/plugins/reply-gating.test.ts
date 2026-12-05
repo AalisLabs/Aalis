@@ -57,12 +57,12 @@ const privateMsg = (userId: string, content: string): IncomingMessage => ({
   nickname: '网友',
 });
 
-/** 与 plugin-workflow 的 agent 节点投递的消息同形：带 source、triggerType 为 proactive、无 sessionType */
+/** 与编排写了 sessionId 的 agent 节点投递的消息同形：带 source、triggerType 为 proactive、无 sessionType */
 const agentNode = (sessionId: string, content: string, platform = 'onebot'): IncomingMessage => ({
   content,
   sessionId,
   platform,
-  source: 'workflow:wf-1:n1',
+  source: 'subagent:message',
   triggerType: 'proactive',
 });
 
@@ -861,7 +861,7 @@ describe('冷却与限速', () => {
 // 先用流控状态里记下的平台与多方标记，没有再取会话管理记下的出生平台与聊天窗口。真人消息由适配器投递，不设 source。
 // ────────────────────────────────────────────────────────────
 describe('内部注入（带 source）', () => {
-  /** 与 plugin-scheduler / plugin-workflow 投递的消息同形：无 sessionType */
+  /** 与定时任务、编排的节点投递的消息同形：无 sessionType */
   const scheduled = (sessionId: string, content: string): IncomingMessage => ({
     content,
     sessionId,

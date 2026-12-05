@@ -22,7 +22,6 @@ import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import sessionTools from '../../packages/plugin-tool-session/src/index.js';
 import toolSystem from '../../packages/plugin-tool-system/src/index.js';
 import { backgroundTaskTools } from '../../packages/plugin-tools/src/background-tools.js';
-import workflow from '../../packages/plugin-workflow/src/index.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { type Around, memoryAndModel, onebotOnline, toolPlugins } from '../fixtures/tool-plugins.js';
 
@@ -109,7 +108,7 @@ describe('碰本机的第一方工具：普通门槛只有 owner', () => {
   it('下载、读环境变量、工作流定义的写入、开关 MCP 服务器没有范围内门槛', async () => {
     const found = {
       ...pick(await policiesOf(toolSystem), ['http_download', 'env_get']),
-      ...pick(await policiesOf(workflow), ['workflow_define']),
+      ...pick(await policiesOf(subagent), ['workflow_define']),
       ...pick(await policiesOf(mcpClient, MCP_CONFIG), ['mcp_set_server_enabled']),
     };
     for (const [name, policy] of Object.entries(found)) {
@@ -149,8 +148,10 @@ describe('放大开销或跨会话生效的：只有 owner、要确认', () => {
         'session_send',
         'subagent_delete',
         'subagent_set_setting',
+        'workflow_define',
+        'workflow_run',
+        'workflow_remove',
       ]),
-      ...pick(await policiesOf(workflow), ['workflow_define', 'workflow_run', 'workflow_remove']),
       // 后台任务工具是工具表自带的，不经插件登记
       ...pick(
         new Map(
@@ -317,7 +318,7 @@ describe('声明了 scoped 的工具', () => {
       imageSender: await scopedOf(imageSender),
       media: await scopedOf(media),
       skills: await scopedOf(skills),
-      workflow: await scopedOf(workflow),
+      subagent: await scopedOf(subagent),
       mcpClient: await scopedOf(mcpClient, MCP_CONFIG),
       sessionTools: await scopedOf(sessionTools),
       toolOnebot: await scopedOf(toolOnebot, {}, onebotOnline),
@@ -347,7 +348,7 @@ describe('声明了 scoped 的工具', () => {
       imageSender: ['send_attachment'],
       media: ['analyze_image'],
       skills: ['skill_add_file', 'skill_create', 'skill_delete', 'skill_remove_file', 'skill_update'],
-      workflow: ['workflow_define', 'workflow_remove'],
+      subagent: ['session_notify_idle', 'session_send', 'workflow_define', 'workflow_remove'],
       mcpClient: ['mcp_set_server_enabled'],
       sessionTools: ['session_get_history'],
       toolOnebot: [

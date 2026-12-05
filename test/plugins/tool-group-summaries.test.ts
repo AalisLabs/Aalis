@@ -18,7 +18,6 @@ import toolSystemPlugin from '../../packages/plugin-tool-system/src/index.js';
 import userProfilePlugin from '../../packages/plugin-user-profile/src/index.js';
 import userRelationPlugin from '../../packages/plugin-user-relation/src/index.js';
 import websearchPlugin from '../../packages/plugin-websearch-serper/src/index.js';
-import workflowPlugin from '../../packages/plugin-workflow/src/index.js';
 import { isTextRef, resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
 import { type Around, memoryAndModel, onebotOnline, toolPlugins } from '../fixtures/tool-plugins.js';
 
@@ -54,9 +53,8 @@ const CASES: [string, PluginDefinition, string[], Record<string, unknown>?, Arou
     { servers: [{ id: 'zz', command: process.execPath, args: ['-e', 'process.exit(3)'] }] },
   ],
   ['skills', skillsPlugin, ['skills']],
-  ['subagent', subagentPlugin, ['subagent']],
+  ['subagent', subagentPlugin, ['subagent', 'workflow']],
   ['scheduler', schedulerPlugin, ['scheduler']],
-  ['workflow', workflowPlugin, ['workflow']],
   ['tool-onebot', toolOnebotPlugin, ['onebot-daily', 'onebot-group', 'onebot-personal'], {}, onebotOnline],
   ['user-profile', userProfilePlugin, ['user-profile'], {}, memoryAndModel],
   ['user-relation', userRelationPlugin, ['user-relation'], {}, memoryAndModel],

@@ -3,15 +3,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { tools } from '../../packages/api-tools/src/index.js';
-import type { WorkflowRun } from '../../packages/api-workflow/src/index.js';
 import type { App, Logger } from '../../packages/core/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
+import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
+import { runDag } from '../../packages/plugin-subagent/src/workflow/engine.js';
+import type { WorkflowRun } from '../../packages/plugin-subagent/src/workflow/spec.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
-import { runDag } from '../../packages/plugin-workflow/src/engine.js';
-import workflowPlugin from '../../packages/plugin-workflow/src/index.js';
 import { defineTexts, resolveText } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { i18nSection, setHostLanguage } from '../fixtures/host-language.js';
@@ -24,14 +24,14 @@ import { freePort, waitListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 工作流运行的错误原因可以是文字对象：节点失败的那一句在 plugin-workflow 的字典里，接住的报错作参数、落盘前截到 200 字。
+// 工作流运行的错误原因可以是文字对象：节点失败的那一句在子代理插件的字典里，接住的报错作参数、落盘前截到 200 字。
 // 运行历史重启读回时文字对象仍在。WebUI 的工作流页（REST）按全局层的语言渲染运行表与「立即运行」的报错：en 拿英文，
 // zh-CN 拿原文；交给模型的运行历史取原文。
-// 真的 storage-local、tools、cron-engine、plugin-workflow、webui-server 与 plugin-i18n，全局语言写在宿主配置文档里 plugin-i18n 的配置段。
+// 真的 storage-local、tools、cron-engine、子代理插件、webui-server 与 plugin-i18n，全局语言写在宿主配置文档里 plugin-i18n 的配置段。
 // ════════════════════════════════════════════════════════════
 
 const TOKEN = 'zz-workflow-i18n-token-placeholder-0';
-const INSTANCE = encodeURIComponent('@aalis/plugin-workflow');
+const INSTANCE = encodeURIComponent('@aalis/plugin-subagent');
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 const t = defineTexts({
@@ -73,10 +73,10 @@ afterEach(async () => {
 async function boot() {
   const base = mkdtempSync(join(tmpdir(), 'aalis-workflow-i18n-'));
   bases.push(base);
-  mkdirSync(join(base, 'workspace', 'workflows'), { recursive: true });
-  writeFileSync(join(base, 'workspace', 'workflows', 'zz-manual.yaml'), MANUAL_YAML);
-  mkdirSync(join(base, 'state'), { recursive: true });
-  writeFileSync(join(base, 'state', 'workflow-runs.json'), JSON.stringify({ runs: [STORED] }));
+  mkdirSync(join(base, 'self', 'subagent', 'workflows'), { recursive: true });
+  writeFileSync(join(base, 'self', 'subagent', 'workflows', 'zz-manual.yaml'), MANUAL_YAML);
+  mkdirSync(join(base, 'state', 'plugins', 'subagent'), { recursive: true });
+  writeFileSync(join(base, 'state', 'plugins', 'subagent', 'workflow-runs.json'), JSON.stringify({ runs: [STORED] }));
   const port = await freePort();
   const { app } = hostedApp(i18nSection(['en']), { logger: silent });
   apps.push(app);
@@ -89,7 +89,7 @@ async function boot() {
   await app.plugin(cronEnginePlugin, {});
   const setLanguage = (language: string[]) => setHostLanguage(app, language);
   await app.plugin(i18nPlugin);
-  await app.plugin(workflowPlugin, {});
+  await app.plugin(subagentPlugin, {});
   await registerNetwork(app);
   await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
   await pluginsSettled(app);
@@ -119,25 +119,17 @@ describe('工作流运行的错误原因', () => {
   it('节点失败：原因是本插件字典里的文字对象，接住的报错作参数并截到 200 字', async () => {
     const result = await runDag({
       def: { id: 'zz', trigger: { type: 'manual' }, nodes: [{ id: 'a', type: 'tool', tool: 'x' }] },
-      tools: {
-        present: true,
-        use: {
-          execute: async () => {
-            throw new Error('x'.repeat(300));
-          },
+      runner: {
+        tool: async () => {
+          throw new Error('x'.repeat(300));
         },
       } as never,
-      events: { emit: async () => {} } as never,
-      hooks: {} as never,
-      gateway: { present: false } as never,
-      agent: { present: false },
       logger: silent,
       runId: 'zz-run',
       vars: {},
-      toolCallContext: { sessionId: 'zz', platform: 'workflow', people: [] },
       signal: new AbortController().signal,
     });
-    expect(result.error).toMatchObject({ i18n: '@aalis/plugin-workflow', key: 'nodeFailed' });
+    expect(result.error).toMatchObject({ i18n: '@aalis/plugin-subagent', key: 'nodeFailed' });
     expect(resolveText(result.error as never, ['en'])).toBe(`Node “a” failed: ${'x'.repeat(200)}`);
   });
 

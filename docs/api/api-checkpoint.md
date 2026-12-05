@@ -100,7 +100,7 @@ interface CheckpointChange {
 |---|---|---|
 | `checkpoint:changed` | `{ sessionId?: string }` | 这个会话能回滚的回合（`turns`）变了：提交了回合（连同这次淘汰的旧回合）、回滚了文件、撤销了、清理了这个会话。不带 `sessionId` 是哪个会话都可能变了：全部清掉、按会话数淘汰了别的会话 |
 
-收到之后现取 `turns`，不从事件推算。负载带会话 id，编排的 `event` 触发器不能订阅它（见 [plugin-workflow](../plugins/plugin-workflow.md)）。
+收到之后现取 `turns`，不从事件推算。负载带会话 id，编排的 `event` 触发器不能订阅它（见 [plugin-subagent](../plugins/plugin-subagent.md#触发器)）。
 
 ## 使用
 

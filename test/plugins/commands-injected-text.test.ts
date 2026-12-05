@@ -16,11 +16,9 @@ import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import schedulerPlugin, { scheduler } from '../../packages/plugin-scheduler/src/index.js';
 import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
-import { runDag } from '../../packages/plugin-workflow/src/engine.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { provideAgent } from '../fixtures/agent.js';
 import { hostedApp } from '../fixtures/app.js';
-import { silentLogger } from '../fixtures/authority.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -28,8 +26,9 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 // 只有人亲手写的文字才执行指令：真人入站（不带 source）照常解析；带 source 的注入只有声明了 ownerApproved 的
 // （定时任务：建任务时 owner 过目过原文）照常解析，其余当普通消息往下走，判据不看 source 的名字。
-// 真实的网关、指令、权限、工具、子代理与定时任务插件，编排走真实的 DAG 引擎；指令是两条探针：halt 与 /shutdown 同为
-// 2 级（续做等名单是 owner 的注入以 owner 身份到达），probe 是 0 级、不确认（不带 owner 身份的注入）。往下走的消息在 dispatch 相位记下。
+// 真实的网关、指令、权限、工具、子代理与定时任务插件（编排的发消息节点与 agent 节点经子代理插件的同一套送达，来源与传话、
+// 任务相同）；指令是两条探针：halt 与 /shutdown 同为 2 级（续做等名单是 owner 的注入以 owner 身份到达），probe 是 0 级、
+// 不确认（不带 owner 身份的注入）。往下走的消息在 dispatch 相位记下。
 // ════════════════════════════════════════════════════════════
 
 const OWNER = { platform: 'webui', userId: 'console' };
@@ -71,7 +70,7 @@ async function setup(schedulerConfig: Record<string, unknown> = {}) {
     chain: () => ({ parts: [] }),
     childMetadata: () => ({}),
   } as never);
-  // agent 的替身：定时任务必需它，编排的发消息节点要它在；入站在派发相位就被记下，到不了它
+  // agent 的替身：定时任务必需它；入站在派发相位就被记下，到不了它
   provideAgent(host.provide.use);
   for (const plugin of [
     gatewayPlugin,
@@ -159,37 +158,6 @@ describe('其余带 source 的注入：不过指令解析，当普通消息交�
     expect(s.ran).toEqual([]);
     expect(s.passed.map(m => [m.sessionId, m.source])).toEqual([[CHILD, 'subagent:message']]);
     expect(s.passed[0].content).toMatch(/：\/halt$/);
-  });
-
-  it('编排的发消息节点与 agent 节点（owner 调用）', async () => {
-    const s = await setup();
-    const done = s.settled(2);
-    await runDag({
-      tools: s.host.tools,
-      events: s.host.events.use,
-      hooks: s.host.hooks.use,
-      gateway: s.host.gateway,
-      agent: s.host.agent,
-      logger: silentLogger(),
-      def: {
-        id: 'wf',
-        trigger: { type: 'manual' },
-        nodes: [
-          { id: 'send', type: 'send-message', sessionId: 'webui:s1', platform: 'webui', content: '/halt' },
-          { id: 'ask', type: 'agent', instruction: '/halt', timeoutSeconds: 0.05 },
-        ],
-      },
-      runId: 'r1',
-      vars: {},
-      toolCallContext: { sessionId: 'webui:s1', people: [OWNER] },
-      signal: new AbortController().signal,
-    });
-    await done;
-    expect(s.ran).toEqual([]);
-    expect(s.passed.map(m => [m.source, m.content]).sort()).toEqual([
-      ['workflow:wf', '/halt'],
-      ['workflow:wf:ask', '/halt'],
-    ]);
   });
 
   // 宿主通知与空闲触发的正文本身不以指令前缀开头（空闲触发的提示词来自配置），这里按各注入方的消息形状放进一条指令，

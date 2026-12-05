@@ -4,11 +4,13 @@ import { contributions } from '../../packages/api-contributions/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import { type ConfigDocument, ownHostConfig } from '../../packages/api-host-config/src/index.js';
+import { type ReachService, reach } from '../../packages/api-reach/src/index.js';
 import { type SessionFieldReader, sessionFields } from '../../packages/api-session-settings/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
+import type { RegisteredTool, ToolCallRequest } from '../../packages/api-tools/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { config, definePlugin, optional, type PluginDefinition, provide } from '../../packages/core/src/index.js';
+import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import subagent from '../../packages/plugin-subagent/src/index.js';
 import { defineConfig } from '../../packages/schema-config/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
@@ -19,13 +21,15 @@ import { type RequestDraft, toolContext } from './tool-call.js';
 
 // ════════════════════════════════════════════════════════════
 // 子代理插件的测试台：真的会话管理与会话设置（startSettings）装上子代理插件。
-// - zz-tools 是工具服务的替身：记下登记的工具（含权限声明），按名字调处理器；与工具插件一样声明按会话字段「工具分组」
-//   （enabledToolGroups），会话启用的分组按它读，没设时全开；
+// - zz-tools 是工具服务的替身：记下登记的工具（含权限声明），按名字调处理器，经它执行的（编排的 tool 节点）记在 executed 里；
+//   与工具插件一样声明按会话字段「工具分组」（enabledToolGroups），会话启用的分组按它读，没设时全开；
 // - zz-agent 是 agent 的替身：与 agent 一样声明 SCHEMA 那几项，assignModel 经自己的读取器写本会话层（可让它抛错），记下 abort，
 //   idle 由用例放行；clearing 直接跑清理；
 // - zz-gateway 是网关的替身：收下送达，等用例让它落定：执行完它开的那一轮（在送达它的那次调用的异步上下文里跑，与 agent 一样），
 //   或不开轮就落定；
-// - 存储是内存里的，内容目录 self:/subagent/ 下可以预置文件，touch 通知目录变了，holdReads 让列目录列完之后停住；
+// - 存储是内存里的（files，按完整地址存），内容目录 self:/subagent/ 下可以预置文件，touch 通知目录变了，holdReads 让列目录列完
+//   之后停住；本机路径是 /zz-data/<根>/<路径>；
+// - 定时引擎是真的；给了 reach 时由一个插件提供触及服务；
 // - 回合按 agent 的顺序在 agent:turn:before 的 next 里执行完毕、发 agent:turn:after；经事件注入的通知记在 notices 里。
 // ════════════════════════════════════════════════════════════
 
@@ -58,10 +62,20 @@ export interface SubagentHubOptions {
   rooms?: Record<string, string | undefined>;
   /** 内容目录 self:/subagent/ 下预置的文件：相对路径 → 文本 */
   files?: Record<string, string>;
+  /** 另外预置的文件：完整地址 → 文本 */
+  uris?: Record<string, string>;
+  /** 触及服务 */
+  reach?: ReachService;
 }
+
+/** 提供触及服务的插件 */
+const reachPlugin = (service: ReachService) =>
+  definePlugin({ name: 'zz-reach', uses: { provide }, apply: ({ provide }) => void provide.use(reach, service) });
 
 export async function startSubagentHub(opts: SubagentHubOptions = {}) {
   const registered = new Map<string, Omit<RegisteredTool, 'pluginName'>>();
+  /** 经 zz-tools 执行的调用 */
+  const executed: Array<{ name: string; args: Record<string, unknown>; request: ToolCallRequest }> = [];
   let toolsReader: SessionFieldReader<typeof TOOLS_SCHEMA> | undefined;
   const toolsPlugin = definePlugin({
     name: 'zz-tools',
@@ -77,12 +91,23 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
         },
         registerGroup: () => () => {},
         sessionGroups: (sessionId: string) => reader.get(sessionId).enabledToolGroups ?? ['*'],
+        async execute(name: string, args: Record<string, unknown>, request: ToolCallRequest) {
+          executed.push({ name, args, request });
+          const tool = registered.get(name);
+          if (!tool) throw new Error(`工具 ${name} 未登记`);
+          const out = await (tool.handler as Handler)(args, {
+            ...request,
+            approveFor: async () => ({ ok: true }),
+          } as never);
+          return typeof out === 'string' ? { content: out } : out;
+        },
       } as never);
     },
   });
-  const files = new Map<string, string | Uint8Array>(
-    Object.entries(opts.files ?? {}).map(([path, text]) => [`self:/subagent/${path}`, text]),
-  );
+  const files = new Map<string, string | Uint8Array>([
+    ...Object.entries(opts.files ?? {}).map(([path, text]): [string, string] => [`self:/subagent/${path}`, text]),
+    ...Object.entries(opts.uris ?? {}),
+  ]);
   const watchers = new Set<() => void>();
   /** 列目录列完之后等它落定才返回（holdReads） */
   let readGate: Promise<void> | undefined;
@@ -99,6 +124,7 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
           return listed;
         },
         mkdir: async () => {},
+        resolveLocalPath: async (uri: string) => `/zz-data/${uri.replace(':/', '/')}`,
         watch: (_uri: string, listener: () => void) => {
           watchers.add(listener);
           return () => void watchers.delete(listener);
@@ -181,7 +207,12 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
     doc: { ...opts.doc, plugins: { ...opts.doc?.plugins, [subagent.name]: opts.config ?? {} } },
     settings: !opts.withoutSettings,
     rooms: opts.rooms,
-    first: [storagePlugin, ...(opts.withoutGateway ? [] : [gatewayPlugin])],
+    first: [
+      storagePlugin,
+      cronEnginePlugin,
+      ...(opts.reach ? [reachPlugin(opts.reach)] : []),
+      ...(opts.withoutGateway ? [] : [gatewayPlugin]),
+    ],
     plugins: [...(opts.plugins ?? []), subagent],
     fields: [agentPlugin, toolsPlugin],
   });
@@ -306,6 +337,8 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
     typePrompt,
     touch,
     holdReads,
+    files,
+    executed,
   };
 }
 

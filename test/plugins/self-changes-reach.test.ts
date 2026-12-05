@@ -4,13 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Judgment } from '../../packages/api-authority/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
-import { workflow } from '../../packages/api-workflow/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import mcpClientPlugin from '../../packages/plugin-mcp-client/src/index.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import skillsPlugin, { skills } from '../../packages/plugin-skills/src/index.js';
-import workflowPlugin from '../../packages/plugin-workflow/src/index.js';
+import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
 import { registerFromDoc } from '../fixtures/app.js';
 import { registerNetwork } from '../fixtures/network.js';
 import {
@@ -25,8 +24,8 @@ import {
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 改本应用自己的几样经判定：技能的写入与删除按写技能目录的真实路径判（整个内容目录是落点），编排定义的写与删按写编排定义判
-// （不在围栏里），开关 MCP 服务器按写主配置文件判（宿主控制面）。起真的触及、本地存储、会话管理与权限，数据目录、安装集与
+// 改本应用自己的几样经判定：技能的写入与删除按写技能目录的真实路径判，编排定义的写与删按写定义文件的真实路径判（两样都在
+// 内容目录里，整个内容目录是落点），开关 MCP 服务器按写主配置文件判（宿主控制面）。起真的触及、本地存储、会话管理与权限，数据目录、安装集与
 // 操作系统用户的主目录都在一个临时目录里；工具表是记下登记的替身，处理函数直接调，取用判定由用例给（记下每次交来的判定）。
 // ════════════════════════════════════════════════════════════
 
@@ -69,7 +68,7 @@ afterEach(async () => {
 
 type Spec = Omit<RegisteredTool, 'pluginName'>;
 
-/** 起触及、技能、编排与 MCP 客户端（配一个停用的服务器）；登记一个项目工作区并在里面建一个 owner 的会话 */
+/** 起触及、技能、子代理（含编排）与 MCP 客户端（配一个停用的服务器）；登记一个项目工作区并在里面建一个 owner 的会话 */
 async function start() {
   const { app, host, paths, store } = await startReach(dirs);
   apps.push(app);
@@ -84,7 +83,7 @@ async function start() {
   await registerNetwork(app);
   await app.plugin(cronEnginePlugin, {});
   await app.plugin(skillsPlugin, {});
-  await app.plugin(workflowPlugin, {});
+  await app.plugin(subagentPlugin, {});
   store.setPluginConfig(MCP, { servers: [{ id: 'zz', command: 'aalis-test-missing-mcp-command', enabled: false }] });
   await registerFromDoc(app, store, mcpClientPlugin);
   await pluginsSettled(app);
@@ -109,7 +108,7 @@ async function start() {
   const asksOf = (card: Judgment[]) => card.flatMap(each => (each.ok && each.ask ? [String(each.ask)] : []));
   /** 最近一张卡上要问的项 */
   const lastAsks = () => asksOf(cards.at(-1) ?? []);
-  const services = app.bind({ skills, workflow });
+  const services = app.bind({ skills });
   return {
     app,
     paths,
@@ -120,7 +119,6 @@ async function start() {
     asksOf,
     lastAsks,
     skills: services.skills.use,
-    workflows: services.workflow.use,
     tier: (value: string) => settings.update({ sessionId: session }, { plugin: reachPlugin.name, key: 'tier', value }),
     grantAll: () => {
       grant = true;
@@ -175,28 +173,42 @@ describe('技能的写入与删除', () => {
 });
 
 describe('编排定义的写与删', () => {
-  it('声明 scoped，照旧只限 owner、要确认；隔离档要问（编排定义不在围栏里），没批不定义、不删；工作区档不问；关闭档拒', async () => {
-    const { registered, call, lastAsks, workflows, tier, grantAll } = await start();
+  it('声明 scoped，照旧只限 owner、要确认；按写定义文件的真实路径交判定：工作区档是落点、要问，没批不定义、不删，批了照做；全权档不问；关闭档拒', async () => {
+    const { paths, registered, call, cards, lastAsks, tier, grantAll } = await start();
     for (const name of ['workflow_define', 'workflow_remove']) {
       expect(registered.get(name)?.scoped, name).toBe(true);
       expect(registered.get(name)?.policy, name).toEqual({ level: 'owner', confirm: true });
     }
-    await tier('isolated');
-    expect(await call('workflow_define', { yaml: WORKFLOW, persist: false })).toEqual({ error: '没批' });
-    expect(lastAsks()).toEqual(['写编排定义 zz-wf：超出了可写范围']);
-    expect(workflows.getWorkflow('zz-wf')).toBeUndefined();
+    const file = join(realpathSync(paths.self), 'subagent', 'workflows', 'zz-wf.yaml');
+    const landing = `写 ${file}：这里会被自动执行或用于持久化`;
+    const ids = async () => (await call('workflow_list', {})).workflows.map((w: { id: string }) => w.id);
+    expect(await call('workflow_define', { yaml: WORKFLOW })).toEqual({ error: '没批' });
+    expect(lastAsks()).toEqual([landing]);
+    expect(existsSync(file)).toBe(false);
+    expect(await ids()).toEqual([]);
+    await tier('full');
+    const before = cards.length;
+    expect(await call('workflow_define', { yaml: WORKFLOW })).toMatchObject({ ok: true, id: 'zz-wf' });
+    expect(cards.slice(before).map(card => card.some(each => each.ok && each.ask))).toEqual([false]);
+    expect(existsSync(file)).toBe(true);
     await tier('workspace');
-    expect(await call('workflow_define', { yaml: WORKFLOW, persist: false })).toMatchObject({ ok: true, id: 'zz-wf' });
-    expect(lastAsks()).toEqual([]);
-    await tier('isolated');
     expect(await call('workflow_remove', { id: 'zz-wf' })).toEqual({ error: '没批' });
-    expect(workflows.getWorkflow('zz-wf')).toBeDefined();
+    expect(lastAsks()).toEqual([landing]);
+    expect(await ids()).toEqual(['zz-wf']);
     await tier('off');
     expect((await call('workflow_remove', { id: 'zz-wf' })).error).toMatch(/没有本地效果/);
+    expect(existsSync(file)).toBe(true);
     grantAll();
-    await tier('isolated');
+    await tier('workspace');
     expect(await call('workflow_remove', { id: 'zz-wf' })).toMatchObject({ ok: true });
-    expect(workflows.getWorkflow('zz-wf')).toBeUndefined();
+    expect(existsSync(file)).toBe(false);
+    expect(await ids()).toEqual([]);
+  });
+
+  it('不存在的编排不交判定', async () => {
+    const { call, cards } = await start();
+    expect(await call('workflow_remove', { id: 'zz-none' })).toEqual({ ok: false, message: '不存在' });
+    expect(cards).toEqual([]);
   });
 });
 

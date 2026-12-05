@@ -77,6 +77,10 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
     kinds: ['reach'],
     why: 'session_send 与 session_notify_idle 对目标会话按取用范围交判定，不碰本机',
   },
+  'plugin-subagent/src/workflow/index.ts': {
+    kinds: ['reach', 'fs'],
+    why: 'workflow_define、workflow_remove 写、删编排定义之前按定义文件的真实路径交判定；resolveLocalPath 取那个路径',
+  },
   'plugin-tool-browser/src/index.ts': {
     kinds: ['process'],
     why: '下载浏览器的子进程是插件自己定的命令；截图写进会话附件，不收本机路径',
@@ -108,10 +112,6 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
   'plugin-tool-system/src/tools/system.ts': {
     kinds: ['reach'],
     why: 'env_get 按读环境变量交判定，cd 按读目标目录交判定；cwd 只读凭据',
-  },
-  'plugin-workflow/src/index.ts': {
-    kinds: ['reach'],
-    why: 'workflow_define、workflow_remove 写、删编排定义之前按它的 id 交判定',
   },
 };
 

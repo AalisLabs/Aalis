@@ -83,7 +83,7 @@ export type ValidateResult =
 **消费方**：
 
 - `@aalis/plugin-scheduler`：`uses required = ['tools', 'cron-engine']`（`packages/plugin-scheduler/src/index.ts`）。经业务句柄调用：cron 任务 `cronEngine.use.subscribe(jobCfg.cron, ..., tz ? { timeZone: tz } : undefined)`，并用 `cronEngine.use.nextFireTime(job.cron, new Date(), undefined, tz ? { timeZone: tz } : undefined)` 估算下次运行。它在 `initJob` 里先用 `parseEverySeconds` 把 `@every Ns` 折进自己的 interval 通道。
-- `@aalis/plugin-workflow`：`uses required = ['cron-engine']`（`packages/plugin-workflow/src/index.ts`）。`cron` 触发器 `cronEngine.use.subscribe(t.expr, ...)`（`packages/plugin-workflow/src/triggers.ts`）；`interval` 触发器统一转成 `@every ${sec}s` 再 subscribe，避免与 scheduler 维护两份 setInterval（`triggers.ts`）；定义时先用 `validate` 与 `validateIntervalSeconds` 校验 `cron`、`interval` 触发器，写错的不保存。
+- `@aalis/plugin-subagent` 的工作流：`uses required = ['cron-engine']`（`packages/plugin-subagent/src/index.ts`）。`cron` 触发器 `cronEngine.use.subscribe(t.expr, ...)`（`packages/plugin-subagent/src/workflow/triggers.ts`）；`interval` 触发器统一转成 `@every ${sec}s` 再 subscribe，避免与 scheduler 维护两份 setInterval（`triggers.ts`）；定义时先用 `validate` 与 `validateIntervalSeconds` 校验 `cron`、`interval` 触发器，写错的不保存。
 
 ## 4. 写一个 provider
 
@@ -179,7 +179,7 @@ export default definePlugin({
 
 `cron-engine` 本身**不触及 authority、storage、网络**——它只回调 handler。安全责任完全落在 handler 内部和上层：
 
-- **触发没有人类调用者**。cron/interval/event 触发器没有触发人，workflow 以定义者作调用者，没有定义者的按匿名，**只能跑 0 级、不要确认的工具**，杜绝借他人 workflow 提权（见 [plugin-workflow](../plugins/plugin-workflow.md#定义者与运行身份)）。你的 handler 若要执行带风险的动作，必须自己经 [authority](../concepts/security-model.md) 闸，且不能假冒 owner 身份。
+- **触发没有人类调用者**。cron/interval/event 触发器没有触发人，workflow 以定义者作调用者，没有定义者的按匿名，**只能跑 0 级、不要确认的工具**，杜绝借他人 workflow 提权（见 [plugin-subagent](../plugins/plugin-subagent.md#定义者与运行身份)）。你的 handler 若要执行带风险的动作，必须自己经 [authority](../concepts/security-model.md) 闸，且不能假冒 owner 身份。
 - **handler 隔离**：provider 保证单个 handler 抛错不波及其他订阅者，但 handler 自身**不得阻塞**——它跑在共享 tick 上，长任务应 `void`/fire-and-forget（scheduler 与 workflow 都是异步 fire，不阻塞 tick）。
 - **工具的门槛与确认**属于上层工具调用，不在本服务范畴；定时只是触发器。
 
@@ -198,5 +198,5 @@ export default definePlugin({
 ## 8. 交叉链接
 
 - 概念：[service-model](../concepts/service-model.md)（DI 按名选择 / priority / entryId）、[lazy-service-access](../concepts/lazy-service-access.md)（业务句柄是活的）、[manifest-metadata](../concepts/manifest-metadata.md)（`aalis.service` 与 definePlugin 双源）、[security-model](../concepts/security-model.md)（触发身份与 authority）。
-- 核心：[core/service](../core/service.md)、[core/context](../core/context.md)、[plugins/plugin-authority](../plugins/plugin-authority.md)、[api/api-events](../api/api-events.md)（workflow 经 `trigger:fired` / `events.use.on` 串联事件触发）。
-- 服务：[services/tools](./tools.md)（被触发的执行单元）、上层的 scheduler / workflow 插件即本服务的两个标准消费方。
+- 核心：[core/service](../core/service.md)、[core/context](../core/context.md)、[plugins/plugin-authority](../plugins/plugin-authority.md)、[api/api-events](../api/api-events.md)（workflow 的 `event` 触发器经 `events.use.on` 订阅）。
+- 服务：[services/tools](./tools.md)（被触发的执行单元）、上层的 scheduler 与 subagent（工作流）插件即本服务的两个标准消费方。

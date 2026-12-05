@@ -1,18 +1,19 @@
 // ============================================================
-// loader.ts — workspace/workflows/*.yaml 加载与持久化
-//
-// 通过 @aalis/api-storage 访问目录与文件（默认 workspace:/workflows）。
+// 编排定义的载入与写回：内容目录 self:/subagent/workflows/*.yaml（位置固定），只在激活时读
 // ============================================================
 
 import type { TurnPeople } from '@aalis/api-authority';
-import { isStorageNotFound, type StorageService } from '@aalis/api-storage';
-import type { WorkflowDef } from '@aalis/api-workflow';
+import { isStorageNotFound, type PluginDirStorage } from '@aalis/api-storage';
 import type { Logger } from '@aalis/core';
 import { TextError, type TextRef, textOf, toSource } from '@aalis/schema-i18n';
 import { parse, stringify } from 'yaml';
-
+import { t } from '../texts.js';
+import { validName } from '../types.js';
 import { validateGraph } from './engine.js';
-import { t } from './texts.js';
+import type { WorkflowDef } from './spec.js';
+
+/** 定义所在的目录：内容目录下的 workflows/ */
+const DIR = 'workflows';
 
 /** 把 raw YAML 对象规范化为 WorkflowDef；返回 null 表示非法 */
 export function normalizeDef(raw: unknown, fallbackId: string): WorkflowDef | null {
@@ -35,12 +36,11 @@ export function normalizeDef(raw: unknown, fallbackId: string): WorkflowDef | nu
 }
 
 /**
- * 新定义的 id 是新定义文件的文件名（`<id>.yaml`，拼进定义目录的路径）：只收各种文字的字母（含泰文、天城文与 NFD 写法要用的组合
- * 符号）、数字、下划线与连字符，带 `/` 或 `..` 的会把写引到定义目录之外；看不见的韩文填充字母（U+115F、U+1160、U+3164、U+FFA0）
- * 不收，页面上显示为空白。不合规时给原因。已有文件的定义改写与删除都对它载入时的文件，不经这里
+ * 新定义的 id 是新定义文件的文件名（`<id>.yaml`，拼进定义目录的路径），字符集同子代理类型的名字；不合规时给原因。已有文件的定义
+ * 改写与删除都对它载入时的文件，不经这里
  */
 export function validateId(id: string): TextRef | null {
-  return /^[\p{L}\p{M}\p{N}_-]+$/u.test(id) && !/[\u115F\u1160\u3164\uFFA0]/u.test(id) ? null : t('badId', { id });
+  return validName(id) ? null : t('badId', { id });
 }
 
 /** 定义文件里写的 id，与载入同一条：没写的取文件名；不是 YAML 的同样取文件名 */
@@ -60,27 +60,20 @@ async function sha256(text: string): Promise<string> {
   return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-function joinUri(base: string, rel: string): string {
-  const b = base.endsWith('/') ? base : `${base}/`;
-  return `${b}${rel.replace(/^\/+/, '')}`;
-}
-
 export class WorkflowLoader {
-  private storage: StorageService;
-  private dirUri: string;
+  private storage: PluginDirStorage;
   private logger: Logger;
   private loaded = new Map<string, WorkflowDef>();
   /** 定义者（定义的那一轮的人）：不写进定义文件，记在运行历史文件的记录里（见 RunStore），空名单即匿名 */
   private definers = new Map<string, TurnPeople>();
   /**
-   * 有文件的定义（loadAll 载入的、saveDef 写过的）各自的文件：改写与删除都对它，不按 id 拼路径——文件名可以与 id 不同、可以是
-   * .yml，拼出的 `<id>.yaml` 可能是另一条定义的文件。只有它们删不掉文件时会在重启后被重新载入
+   * 有文件的定义（loadAll 载入的、saveDef 写过的）各自的文件（相对内容目录）：改写与删除都对它，不按 id 拼路径——文件名可以与 id
+   * 不同、可以是 .yml，拼出的 `<id>.yaml` 可能是另一条定义的文件。只有它们删不掉文件时会在重启后被重新载入
    */
   private files = new Map<string, string>();
 
-  constructor(storage: StorageService, dirUri: string, logger: Logger) {
+  constructor(storage: PluginDirStorage, logger: Logger) {
     this.storage = storage;
-    this.dirUri = dirUri;
     this.logger = logger;
   }
 
@@ -97,15 +90,20 @@ export class WorkflowLoader {
     return this.definers.get(id) ?? [];
   }
 
+  /** 写这个 id 的定义要写的文件（相对内容目录）：已有文件的写回它，新定义写 `<id>.yaml` */
+  pathOf(id: string): string {
+    return this.files.get(id) ?? `${DIR}/${id}.yaml`;
+  }
+
   /**
    * 扫描存储 → 内存。失败的文件记 warn 跳过。返回扫描是否成功：目录不存在算成功（零定义），列目录失败算失败。
    * id 不按新定义的字符集拒（它不拼路径），只拒空的与带 `/`、`\`、NUL 的。
    * definerOf 按 id 与文件文本的哈希给出定义者，给不出的（手写的、被改过的）是空名单
    */
   async loadAll(definerOf: (id: string, sha256: string) => TurnPeople): Promise<boolean> {
-    let entries: Array<{ name: string; uri: string; isDirectory: boolean }> = [];
+    let entries: Array<{ name: string; isDirectory: boolean }> = [];
     try {
-      const listed = await this.storage.list(this.dirUri);
+      const listed = await this.storage.list(DIR);
       entries = listed.entries.filter(e => !e.isDirectory && /\.(ya?ml)$/i.test(e.name));
     } catch (err) {
       if (isStorageNotFound(err)) return true;
@@ -114,7 +112,8 @@ export class WorkflowLoader {
     }
     for (const e of entries) {
       try {
-        const text = String(await this.storage.readFile(e.uri, 'utf-8'));
+        const path = `${DIR}/${e.name}`;
+        const text = String(await this.storage.readFile(path, 'utf-8'));
         const raw = parse(text);
         const fallbackId = e.name.replace(/\.(yaml|yml)$/i, '');
         const def = normalizeDef(raw, fallbackId);
@@ -132,7 +131,7 @@ export class WorkflowLoader {
           continue;
         }
         this.putMemory(def, definerOf(def.id, await sha256(text)));
-        this.files.set(def.id, e.uri);
+        this.files.set(def.id, path);
         this.logger.info(`已加载 workflow: ${def.id} (${def.nodes.length} 节点, trigger=${def.trigger.type})`);
       } catch (err) {
         this.logger.warn(`加载 workflow 文件 ${e.name} 失败: ${err}`);
@@ -147,27 +146,27 @@ export class WorkflowLoader {
    * 报错、不写
    */
   async saveDef(def: WorkflowDef): Promise<string> {
-    const uri = this.files.get(def.id) ?? (await this.newFile(def.id));
+    const path = this.files.get(def.id) ?? (await this.newFile(def.id));
     const text = stringify(def);
-    await this.storage.writeFile(uri, text);
-    this.files.set(def.id, uri);
+    await this.storage.writeFile(path, text);
+    this.files.set(def.id, path);
     return await sha256(text);
   }
 
   /** 新定义的文件：`<id>.yaml`，已经存在的按实际读到的文件判归属，存的是这个 id 的（如载入不了的旧定义）照常覆盖 */
   private async newFile(id: string): Promise<string> {
     const file = `${id}.yaml`;
-    const uri = joinUri(this.dirUri, file);
+    const path = `${DIR}/${file}`;
     let text: string;
     try {
-      text = String(await this.storage.readFile(uri, 'utf-8'));
+      text = String(await this.storage.readFile(path, 'utf-8'));
     } catch (err) {
-      if (isStorageNotFound(err)) return uri;
+      if (isStorageNotFound(err)) return path;
       throw err;
     }
     const other = declaredId(text, id);
     if (other !== id) throw new TextError(t('fileTaken', { file, other, id }));
-    return uri;
+    return path;
   }
 
   /**
@@ -175,13 +174,15 @@ export class WorkflowLoader {
    * 「不存在」）时抛错、内存不动——否则重启后定义又被载入；只在内存里的定义没有文件，不碰存储
    */
   async removeDef(id: string): Promise<void> {
-    const uri = this.files.get(id);
-    if (uri) {
+    const path = this.files.get(id);
+    if (path) {
       try {
-        await this.storage.delete(uri);
+        await this.storage.delete(path);
       } catch (err) {
         if (!isStorageNotFound(err)) {
-          throw new TextError(t('deleteFileFailed', { file: uri.slice(uri.lastIndexOf('/') + 1), error: textOf(err) }));
+          throw new TextError(
+            t('deleteFileFailed', { file: path.slice(path.lastIndexOf('/') + 1), error: textOf(err) }),
+          );
         }
       }
     }

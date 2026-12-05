@@ -4,6 +4,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
+import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import subagent from '../../packages/plugin-subagent/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import type { FromTurn } from '../../packages/schema-message/src/index.js';
@@ -152,10 +153,9 @@ describe('权限声明', () => {
   it('七个工具都在 subagent 组；改动别的会话的只限 owner、要确认，只看的 2 级，空闲通知范围内 2 级；两个传话的按范围判', async () => {
     const { hub } = await setup();
     const declared = Object.fromEntries(
-      [...hub.registered].map(([name, tool]) => [
-        name,
-        { groups: tool.groups, policy: tool.policy, scoped: tool.scoped },
-      ]),
+      [...hub.registered]
+        .filter(([, tool]) => tool.groups?.includes('subagent'))
+        .map(([name, tool]) => [name, { groups: tool.groups, policy: tool.policy, scoped: tool.scoped }]),
     );
     const owner = { level: 'owner', confirm: true };
     expect(declared).toEqual({
@@ -189,7 +189,7 @@ describe('经工具注册表与权限守卫', () => {
       doc: { owners: [OWNER], ...doc },
       rooms: { [ROOM]: '群', [ROOM_B]: '群二' },
       first: [storagePlugin],
-      plugins: [toolsPlugin, authorityPlugin, subagent],
+      plugins: [toolsPlugin, authorityPlugin, cronEnginePlugin, subagent],
     });
     apps.push(started.app);
     const host = started.app.bind({ tools, authority });
