@@ -10,7 +10,8 @@ import { registerHubs } from '../fixtures/hubs.js';
 // ════════════════════════════════════════════════════════════
 // 事实提取被输出上限截断（模型插件报 finishReason 'length'）时不收下：JSON 看着完整也当解析失败，走已有的重试；正文为空
 // 的同样按解析失败重试（提示词要求总回 JSON，没有事实也回三个空数组）；重试的提示写明是截断（不是合法 JSON 时写明不合法，
-// 不猜原因）；重试仍被截断就跳过这一批。提取模型用替身，按次序回给定的回复
+// 不猜原因）；重试仍被截断就跳过这一批。提取与重试都不另设输出上限，用模型自己的：思考算在上限里的模型，写死的小上限会被
+// 思考用光。提取模型用替身，按次序回给定的回复，或按请求现算
 // ════════════════════════════════════════════════════════════
 
 const SESSION = 'onebot:g1';
@@ -27,8 +28,11 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-/** 跑一轮提取：替身按次序回 replies（用完了回最后一条），返回它收到的请求与写下的事实 */
-async function extract(replies: ChatResponse[]) {
+/**
+ * 跑一轮提取：替身按次序回 replies（用完了回最后一条），给的是函数时按请求现算；model 是替身模型另带的字段。返回它收到的请求与
+ * 写下的事实
+ */
+async function extract(replies: ChatResponse[] | ((request: ChatModelRequest) => ChatResponse), model: object = {}) {
   const app = new App({ logLevel: 'error' });
   apps.push(app);
   await registerHubs(app);
@@ -36,9 +40,9 @@ async function extract(replies: ChatResponse[]) {
   const requests: ChatModelRequest[] = [];
   const chat = vi.fn(async (request: ChatModelRequest) => {
     requests.push(request);
-    return replies[Math.min(requests.length, replies.length) - 1];
+    return typeof replies === 'function' ? replies(request) : replies[Math.min(requests.length, replies.length) - 1];
   });
-  host.provide.use(llm, { id: 'stub-model', capabilities: ['chat'], chat } as never);
+  host.provide.use(llm, { id: 'stub-model', capabilities: ['chat'], ...model, chat } as never);
   await app.plugin(memoryInMemory);
   await app.plugin(userProfile, { extractEveryNMessages: 1, relationIncrementWitness: 0 });
   const said = {
@@ -115,6 +119,31 @@ describe('plugin-user-profile: 截断的提取不收', () => {
     const retry = String(run.requests[1].messages.at(-1)?.content);
     expect(retry).toContain('不是合法的 JSON 对象');
     expect(retry).not.toContain('很可能');
+  });
+
+  it('思考算在输出上限里的模型：提取与重试都不另设上限，按模型自己的上限，思考用掉上千 token 照样写得出正文', async () => {
+    // 替身照服务商的算法：上限取请求的 maxTokens，没给时取模型的 maxOutputTokens；先想 THOUGHT 个 token，上限不比它大时正文
+    // 为空、报 length。第一次回的不是 JSON，逼出一次重试
+    const MODEL_CAP = 8192;
+    const THOUGHT = 1000;
+    let calls = 0;
+    const run = await extract(
+      request => {
+        calls++;
+        if ((request.maxTokens ?? MODEL_CAP) <= THOUGHT) return { content: '', finishReason: 'length' };
+        return calls === 1
+          ? { content: '我想想', finishReason: 'stop' }
+          : { content: LIKES_CATS, finishReason: 'stop' };
+      },
+      {
+        capabilities: ['chat', 'thinking'],
+        maxOutputTokens: MODEL_CAP,
+        thinking: { levels: [{ id: 'low', label: '低' }], default: 'low', background: 'low' },
+      },
+    );
+    await settle(run.chat, 2);
+    expect(await run.facts()).toEqual(['喜欢猫']);
+    expect(run.requests.map(request => request.maxTokens)).toEqual([undefined, undefined]);
   });
 
   it('重试仍报 length：跳过这一批，重试给的事实也不收', async () => {

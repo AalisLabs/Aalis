@@ -773,11 +773,11 @@ function registerUserProfile({
         { role: 'system', content: sys },
         { role: 'user', content: user },
       ];
-      // 提取是本插件自己发起的：停用、停机时随之停下（出错照旧只记 debug、这一批不写）
+      // 提取是本插件自己发起的：停用、停机时随之停下（出错照旧只记 debug、这一批不写）。输出上限不另设、用模型自己的：会思考的
+      // 模型把思考也算在上限里，思考多长由模型定，写死的小上限会被思考用光、正文为空
       const resp = await extractLlm.chat({
         messages: baseMessages,
         temperature: 0.2,
-        maxTokens: 800,
         think: extractLlm.thinking?.background,
         signal: lifecycle.use.signal,
       });
@@ -801,7 +801,6 @@ function registerUserProfile({
             },
           ],
           temperature: 0.2,
-          maxTokens: 800,
           think: extractLlm.thinking?.background,
           signal: lifecycle.use.signal,
         });
