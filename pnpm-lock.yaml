@@ -2090,9 +2090,6 @@ importers:
       '@aalis/api-events':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-events
-      '@aalis/api-llm':
-        specifier: workspace:>=0.15.0 <1.0.0
-        version: link:../api-llm
       '@aalis/api-network':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-network
@@ -2105,13 +2102,13 @@ importers:
       '@aalis/schema-message':
         specifier: workspace:>=0.11.0 <1.0.0
         version: link:../schema-message
+      '@aalis/util-openai-compat':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../util-openai-compat
       '@aalis/util-text-normalize':
         specifier: workspace:>=0.6.0 <1.0.0
         version: link:../util-text-normalize
     devDependencies:
-      '@aalis/api-tools':
-        specifier: workspace:*
-        version: link:../api-tools
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -2167,9 +2164,6 @@ importers:
       '@aalis/api-events':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-events
-      '@aalis/api-llm':
-        specifier: workspace:>=0.15.0 <1.0.0
-        version: link:../api-llm
       '@aalis/api-network':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-network
@@ -2179,16 +2173,10 @@ importers:
       '@aalis/schema-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
-      '@aalis/schema-message':
-        specifier: workspace:>=0.11.0 <1.0.0
-        version: link:../schema-message
-      '@aalis/util-text-normalize':
-        specifier: workspace:>=0.6.0 <1.0.0
-        version: link:../util-text-normalize
+      '@aalis/util-openai-compat':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../util-openai-compat
     devDependencies:
-      '@aalis/api-tools':
-        specifier: workspace:*
-        version: link:../api-tools
       '@aalis/core':
         specifier: workspace:*
         version: link:../core
@@ -4563,6 +4551,43 @@ importers:
 
   packages/util-json-repair:
     devDependencies:
+      typescript:
+        specifier: ^5.7.0
+        version: 5.9.3
+
+  packages/util-openai-compat:
+    dependencies:
+      '@aalis/api-events':
+        specifier: workspace:>=0.1.1 <1.0.0
+        version: link:../api-events
+      '@aalis/api-llm':
+        specifier: workspace:>=0.16.1 <1.0.0
+        version: link:../api-llm
+      '@aalis/api-network':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../api-network
+      '@aalis/schema-config':
+        specifier: workspace:>=0.17.1 <1.0.0
+        version: link:../schema-config
+      '@aalis/schema-i18n':
+        specifier: workspace:>=0.1.2 <1.0.0
+        version: link:../schema-i18n
+      '@aalis/schema-message':
+        specifier: workspace:>=0.12.2 <1.0.0
+        version: link:../schema-message
+      '@aalis/util-text-normalize':
+        specifier: workspace:>=0.6.0 <1.0.0
+        version: link:../util-text-normalize
+    devDependencies:
+      '@aalis/api-tools':
+        specifier: workspace:*
+        version: link:../api-tools
+      '@aalis/core':
+        specifier: workspace:*
+        version: link:../core
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.19.15
       typescript:
         specifier: ^5.7.0
         version: 5.9.3

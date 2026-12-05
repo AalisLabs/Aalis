@@ -1,0 +1,48 @@
+{
+  "name": "@aalis/util-openai-compat",
+  "version": "0.1.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AalisLabs/Aalis.git",
+    "directory": "packages/util-openai-compat"
+  },
+  "author": "Ace Nyan <ace@acenyan.com>",
+  "bugs": {
+    "url": "https://github.com/AalisLabs/Aalis/issues"
+  },
+  "homepage": "https://github.com/AalisLabs/Aalis#readme",
+  "description": "OpenAI 兼容的对话模型客户端：请求与流式解析、报错、模型发现与登记，服务之间的差异由使用方给",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch"
+  },
+  "dependencies": {
+    "@aalis/api-events": "workspace:>=0.1.1 <1.0.0",
+    "@aalis/api-llm": "workspace:>=0.16.1 <1.0.0",
+    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/schema-config": "workspace:>=0.17.1 <1.0.0",
+    "@aalis/schema-i18n": "workspace:>=0.1.2 <1.0.0",
+    "@aalis/schema-message": "workspace:>=0.12.2 <1.0.0",
+    "@aalis/util-text-normalize": "workspace:>=0.6.0 <1.0.0"
+  },
+  "devDependencies": {
+    "@aalis/api-tools": "workspace:*",
+    "@aalis/core": "workspace:*",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  },
+  "peerDependencies": {
+    "@aalis/core": ">=0.22.0 <1.0.0"
+  },
+  "keywords": [
+    "aalis",
+    "aalis-util"
+  ]
+}

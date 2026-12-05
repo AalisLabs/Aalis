@@ -2,16 +2,6 @@ import { defineLocale } from '@aalis/schema-i18n';
 import type { Source } from '../texts.js';
 
 export default defineLocale<Source>()({
-  withCause: '{error} ← {detail}',
-  hintAuth: 'invalid key or no permission',
-  hintPayment: 'insufficient balance or payment required',
-  hintNotFound: 'wrong model or address',
-  hintRateLimit: 'too many requests or quota exhausted',
-  hintUpstream: 'upstream service failure',
-  apiError: '{provider} API error ({status})',
-  apiErrorHint: '{provider} API error ({status}): {hint}',
-  upstreamMessage: 'upstream message: {message}',
-  seeLogs: 'see the logs for details',
   thinkingRejected:
     'this request sent thinking fields for level “{level}”: if model {model} does not take thinking fields, give it capabilities without thinking in the per-model capability overrides; if it only rejects this value, edit the thinking levels',
   apiKeyDescription: 'DeepSeek API key',
@@ -55,21 +45,4 @@ export default defineLocale<Source>()({
   thinkingBackgroundLabel: 'Background level',
   thinkingBackgroundDescription:
     'Used by background mechanical tasks such as summaries, session titles, information extraction and image recognition; must be one of the thinking levels, otherwise the instance goes into error. Not used when the thinking levels are empty.',
-  requestTimeout: 'DeepSeek request timed out: no new output within {seconds} s; you can raise timeout in the config',
-  pluginClosed: 'The DeepSeek plugin was disabled or reloaded; this request was not sent',
-  pluginStopped: 'The DeepSeek plugin was disabled or reloaded; this request was stopped midway',
-  unreachable: 'DeepSeek cannot reach the service: check baseUrl and the network; see the logs for details',
-  connectionLost: 'DeepSeek lost the connection to the model service midway; see the logs for details',
-  notJson: 'The DeepSeek response is not JSON ({status}); see the logs for details',
-  discoveryNotJson: 'the response is not JSON: {excerpt}',
-  discoveryNotList:
-    'the response is not a model list (it needs a data array whose items each have a string id): {excerpt}',
-  discoveryFailed: 'Model discovery failed for {url}: {error}',
-  emptyChoices: 'DeepSeek returned empty choices',
-  emptyBody: 'The DeepSeek API returned an empty response body, so the stream cannot be read',
-  imagesUnavailable: 'Could not get any of the images ({count} in total); refusing to fall back to a text-only request',
-  customModelsRequired: 'required when discoverModels is off',
-  noModelsDiscoveryFailed:
-    'Could not get the model list, so there are no models to register: check apiKey, baseUrl and the network, then reload this plugin, or list the models to use in customModels. Reason: {error}',
-  noModels: 'Connected to {baseUrl} but found no available models; you can list the models to use in customModels',
 });

@@ -144,3 +144,20 @@ describe('没有可注册的模型：插件失败原因 en 是英文、zh-CN 是
     expect(renderIn(reason, 'zh-CN')).toBe(`${noModels.zh}模型发现失败 ${url}: 响应不是 JSON: ${EXCERPT}`);
   });
 });
+
+describe('OpenAI 兼容的两家：报错的原文在 @aalis/util-openai-compat 的字典里，服务的叫法作参数', () => {
+  it.each(cases.filter(c => c.name !== 'llm-ollama'))('$name', async ({ plugin, config, provider }) => {
+    stubFetch('ok', () => Response.json({}));
+    const app = await start(plugin, config);
+    const handle = app.bind({ services }).services.use.all(llm)[0]?.instance;
+    if (!handle) throw new Error(`${plugin.name} 未登记模型`);
+    await app.plugins.disable(plugin.name);
+
+    const err = await handle.chat({ messages: [{ role: 'user', content: '在吗' }] }).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    if (!isTextError(err)) throw new Error(`报错没有文字对象：${String(err)}`);
+    expect(err.text).toMatchObject({ i18n: '@aalis/util-openai-compat', key: 'pluginClosed', params: { provider } });
+  });
+});

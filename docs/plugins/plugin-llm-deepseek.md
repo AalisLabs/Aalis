@@ -1,7 +1,7 @@
 # plugin-llm-deepseek — DeepSeek LLM 服务
 
 **包名**: `@aalis/plugin-llm-deepseek`  
-**源码**: `packages/plugin-llm-deepseek/src/index.ts`
+**源码**: `packages/plugin-llm-deepseek/src/index.ts`（配置与 DeepSeek 自己的写法）；请求、流式解析、报错与模型发现在 [`@aalis/util-openai-compat`](../utils/util-openai-compat.md)，与 plugin-llm-openai 共用
 
 ## 概述
 
@@ -57,7 +57,7 @@ definePlugin({
 - **强制 JSON 输出**: 启用 `forceJsonOutput` 后，不带工具的请求携带 `response_format: {type:"json_object"}`，配合角色卡的 `outputFormat` 可提升格式遵循率；带工具的请求不加（`json_object` 与工具调用互斥，工具调用走 `tool_calls` 字段）。system prompt 里须含 json 字样，启用 `outputFormat` 的角色卡自动满足
 - **SSE 流式解析**: `chatStream()` 解析 SSE 事件流，累积 tool_calls delta
 - **漏进正文的工具调用标记**: 服务端没解析出工具调用时，模型的工具调用标记（DSML）会漏进 `content`。插件只剥离、不当调用执行，工具调用只取服务端给的，并记一条 warn：流式在检测到标记起始后不再交出之后的正文，只剩标记之前的文字（可能为空）；非流式去掉标记块，其余正文照留
-- **模型发现**: 启动时 `fetchRemoteModelIds()` 请求 `/models` 获取远端模型列表（停用或停机时中止），与 `customModels` 合并后为每个模型注册一个独立的 `llm` 服务条目。发现失败（不可达、超时、非 2xx、响应不是 JSON 或不是模型列表）时记一条 warn（带 URL 与原因），只注册 `customModels`；一个模型都没有（发现失败且未配置 `customModels`，或已连接但列表为空）时实例转为出错，错误信息先写怎么修（检查 `apiKey`、`baseUrl` 与网络，或在 `customModels` 里写明要用的模型），再写原因。网关不提供 `/models` 时关闭 `discoverModels`：不发发现请求、不记 warn，只注册 `customModels`（此时必填，留空时实例转为出错并点名该字段）
+- **模型发现**: 启动时 `fetchRemoteModelIds()` 请求 `/models` 获取远端模型列表（停用或停机时中止），列表里重复的 id 只留一个，与 `customModels` 合并后为每个模型注册一个独立的 `llm` 服务条目。发现失败（不可达、超时、非 2xx、响应不是 JSON 或不是模型列表）时记一条 warn（带 URL 与原因），只注册 `customModels`；一个模型都没有（发现失败且未配置 `customModels`，或已连接但列表为空）时实例转为出错，错误信息先写怎么修（检查 `apiKey`、`baseUrl` 与网络，或在 `customModels` 里写明要用的模型），再写原因。网关不提供 `/models` 时关闭 `discoverModels`：不发发现请求、不记 warn，只注册 `customModels`（此时必填，留空时实例转为出错并点名该字段）
 - **超时**: `timeout` 按停顿计，规则见 [api-llm 的生成请求的超时](../api/api-llm.md#生成请求的超时)。算作新内容的是 `content`（含为防 DSML 泄漏暂不交出的）、`reasoning_content` 或 `reasoning` 与工具调用的名字和参数；超时报「DeepSeek 请求超时：\<timeout> 秒内没有收到新的生成内容，可在配置里调大 timeout」。对话请求经网络服务的 `fetchFixed` 发出：没有 Node 自带 fetch 等响应头与读响应体各 300 秒的默认时限
 - **错误信息**: 对话请求失败时的错误信息会经 agent 发回会话，只写状态码与原因：非 2xx 时写状态码，401/403、402、404、429、5xx 各加一句提示（密钥无效或没有权限、余额不足或需要付费、模型或地址不对、请求过多或额度不足、上游服务故障），并附上游 JSON 里的说明（`error.message`、`error` 字符串或顶层 `message`，折成一行后截断）；取不到说明（如 HTML 错误页）时写「详情见日志」。这次请求写了思考字段、端点回 400 或 422 时，末尾再加一句，写明模型、档位与怎么改：模型不收思考字段时在 `modelCapabilities` 里给它写不含 `thinking` 的能力，只是不认这个值时改思考档位。超时、连不上、读应答途中连接断开、插件已停用或重载（停用或重载之后还拿着旧句柄发的请求，不发出）各一句；对话请求另接本插件这次激活的中止信号，停用或重载时在飞的请求（调用方没中止）随之停下，报插件已停用或重载、这次请求中途停下，不记 warn；非流式请求的应答是 200 但不是 JSON 时写明。响应体与底层原因（如 `connect ECONNREFUSED <地址>`）只记 warn 日志，响应体先把换行与连续空白折叠成一个空格，再截断到 500 个字符（按代理对安全截断）。模型发现失败的原因带响应体摘录（同样折叠与截断）
 - **`baseUrl` 校验**: 字段声明 `format: 'base-url'`，由配置校验判：不是 http 或 https 的完整地址、带查询串或片段（`?` 或 `#` 之后的部分）或带用户名或密码（`user:pass@`）的 `baseUrl` 保存配置时就报，读配置时报配置错误，实例转为出错、不发请求，错误信息不带 URL；密钥填在 `apiKey`。带凭据的 URL 本就发不出请求（fetch 拒绝），凭据还会出现在报错与 WebUI 的模型下拉里；插件在 `baseUrl` 后面拼路径，带查询串或片段时拼出来的地址是坏的

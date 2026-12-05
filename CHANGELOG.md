@@ -1628,6 +1628,13 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/util-chromium、@aalis/plugin-draw：离线渲染的浏览器启动完成时已经 `dispose()` 的，这一代随即关掉、不交给渲染，在等的渲染报「离线渲染已停用」；原先交给在等的渲染，渲染在正被关掉的浏览器上接着做。浏览器自己断开（进程崩溃、被杀）时当场关掉这一代，记一条告警「浏览器断开，关闭这一代浏览器，下次调用时重新启动」；原先等下一次渲染或 `dispose()` 时才收掉。
 - @aalis/plugin-tool-browser：停用开始之后、清理还没轮到时要开新页面的调用报「浏览器工具已停用」；原先照常用手上的浏览器开页、交回 `pageId`，这一页随即随浏览器关掉。「浏览器已启动」在启动完成时就记，启动完成时已停用、随即关掉的那一代也记。
 
+### DeepSeek 与 OpenAI 的模型插件共用一份 OpenAI 兼容客户端
+
+- 新包 @aalis/util-openai-compat：OpenAI 兼容的对话模型客户端，请求、流式解析、报错、模型发现与登记由 @aalis/plugin-llm-deepseek 与 @aalis/plugin-llm-openai 共用一份，服务之间的写法差异由插件经 `Dialect` 给出。
+- @aalis/plugin-llm-deepseek、@aalis/plugin-llm-openai（破坏性）：内部整理，配置项、登记的模型与报错的原文、译文不变，下面几处除外。对话报错、模型发现失败与没有可注册的模型时的说明从两个插件的字典挪到 @aalis/util-openai-compat 的字典，服务的叫法作参数；按两个插件的 ns 给这些键写的语言包译文不再生效，要写到 `@aalis/util-openai-compat` 下。
+- @aalis/plugin-llm-deepseek：模型列表里同一个 id 出现多次时只登记一个条目，原先每次都登记一个、条目 id 相同；「注册 N 个 model entry」那行日志的个数按去重后的。模型发现的请求与对话请求带同一组请求头，多带 `Content-Type: application/json`。
+- @aalis/plugin-llm-openai：「注册 N 个 model entry」那行日志的个数按去重后的，原先算上模型列表里重复的 id。对话请求的 debug 日志写明这次的思考档位（如 `请求 LLM (思考 medium): …`），与 DeepSeek 一样。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

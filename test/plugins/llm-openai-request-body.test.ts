@@ -73,6 +73,35 @@ describe('输出上限字段取实例配置，不看模型名', () => {
   });
 });
 
+describe('流式、工具与思考的写法', () => {
+  it('流式带 stream_options.include_usage，非流式不带', async () => {
+    const [chat, stream] = await bodiesOf('gpt-4o', {}, {});
+    expect(stream).toMatchObject({ stream: true, stream_options: { include_usage: true } });
+    expect('stream' in chat || 'stream_options' in chat).toBe(false);
+  });
+
+  it('工具定义沿用工具自己声明的 strict；消息里的思考不交回去', async () => {
+    const parameters = { type: 'object' as const, properties: {} };
+    const request: Partial<ChatModelRequest> = {
+      tools: [
+        { type: 'function', function: { name: 'zz_loose', description: 'a', parameters } },
+        { type: 'function', function: { name: 'zz_strict', description: 'b', parameters, strict: true } },
+      ],
+      messages: [
+        { role: 'user', content: '几点了' },
+        { role: 'assistant', content: '十点', reasoningContent: '要查时间' },
+        { role: 'user', content: '好' },
+      ],
+    };
+    for (const body of await bodiesOf('gpt-4o', {}, request)) {
+      const tools = body.tools as Array<{ function: { strict?: boolean } }>;
+      expect(tools.map(t => t.function.strict)).toEqual([undefined, true]);
+      const messages = body.messages as Array<Record<string, unknown>>;
+      expect(messages.some(m => 'reasoning_content' in m)).toBe(false);
+    }
+  });
+});
+
 describe('温度：实例不填就不发，填了发请求带的、没带用实例的', () => {
   it('实例不填：请求带了也不发（chat 与 stream 两条路径）', async () => {
     for (const body of await bodiesOf('gpt-4o', {}, { temperature: 0.3 })) {

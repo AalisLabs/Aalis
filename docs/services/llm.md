@@ -87,7 +87,7 @@ interface ChatModelRequest {
 ## 3. 谁提供 / 谁消费
 
 **参考实现（provider）**：
-- `@aalis/plugin-llm-openai`（`packages/plugin-llm-openai/src/index.ts`）——OpenAI 兼容 `chat/completions`（`baseUrl` 为完整前缀，含版本段），远端动态发现 + 实现 `refresh`。
+- `@aalis/plugin-llm-openai`（`packages/plugin-llm-openai/src/index.ts`）——OpenAI 兼容 `chat/completions`（`baseUrl` 为完整前缀，含版本段），远端动态发现 + 实现 `refresh`。请求、流式解析、报错、模型发现与登记与 DeepSeek 共用 [`@aalis/util-openai-compat`](../utils/util-openai-compat.md)，插件只写配置与服务的写法差异。
 - `@aalis/plugin-llm-deepseek`（`packages/plugin-llm-deepseek/src/index.ts`）——DeepSeek，含思考档位（翻成 thinking.type 与 reasoning_effort）/ 剥离漏进正文的 DSML 标记。
 - `@aalis/plugin-llm-ollama`（`packages/plugin-llm-ollama/src/index.ts`）——本地 Ollama，`/api/show` 真实能力探测 + 音频改路 OpenAI 兼容端点。
 - `@aalis/plugin-llm-anthropic`（`packages/plugin-llm-anthropic/src/index.ts`）——Anthropic Messages API，经官方 SDK、SDK 的 fetch 换成网络服务的 `fetchFixed`；能力与上限取 Models API 的报告，思考块经 `replay` 在工具循环里带回。
@@ -125,7 +125,7 @@ provider 在源码里经 `provide.use` 发布 `llm`，`package.json` 的 `aalis.
 
 ### 注册：每个 model 一个 entry
 
-参考 `packages/plugin-llm-deepseek/src/index.ts`：
+参考 `packages/util-openai-compat/src/index.ts`（`provideModels`）：
 
 ```ts
 import { events } from '@aalis/api-events';
@@ -223,7 +223,7 @@ provider 的出站都经网络服务（[network](network.md)），按本插件�
 
 ## 7. 注意事项与边界情形
 
-1. **尊重调用方 `maxTokens`**：provider 必须用 `request.maxTokens ?? 配置默认`，不能硬编码字面量。OpenAI 早期把上限硬编码为 `4096`，现已修正为 `request.maxTokens ?? this.maxTokens`（`packages/plugin-llm-openai/src/index.ts`），DeepSeek、Ollama（`num_predict`）同。新 provider 照此实现。
+1. **尊重调用方 `maxTokens`**：provider 必须用 `request.maxTokens ?? 配置默认`，不能硬编码字面量。OpenAI 早期把上限硬编码为 `4096`，现已修正为 `request.maxTokens ?? 配置的 maxTokens`（OpenAI 与 DeepSeek 共用的 `packages/util-openai-compat/src/client.ts`），Ollama（`num_predict`）同。新 provider 照此实现。
 
 2. **OpenAI 推理模型**：OpenAI 官方的推理模型（o 系列、gpt-5 系列）**不接受** `max_tokens`（需 `max_completion_tokens`）、**不接受**非默认 `temperature`。OpenAI 兼容插件不按模型名认推理模型，由实例配置定：`maxTokensParam` 选输出上限写进哪个字段（缺省 `max_tokens`），`temperature` 不填时一律不发温度（请求带了也不发）（`packages/plugin-llm-openai/src/index.ts`）。
 

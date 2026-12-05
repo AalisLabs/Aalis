@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { type ChatModelRequest, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
-import { App, type PluginDefinition } from '../../packages/core/src/index.js';
+import { App, LogHub, type PluginDefinition } from '../../packages/core/src/index.js';
 import deepseekPlugin from '../../packages/plugin-llm-deepseek/src/index.js';
 import ollamaPlugin from '../../packages/plugin-llm-ollama/src/index.js';
 import openaiPlugin from '../../packages/plugin-llm-openai/src/index.js';
@@ -275,6 +275,38 @@ describe('OpenAI', () => {
     const sent = await send('zz-plain');
     expect(sent.every(({ body }) => !('reasoning_effort' in body) && !('thinking' in body))).toBe(true);
     await expect(send('zz-plain', { think: 'low' })).rejects.toThrow('没有思考档位「low」');
+  });
+});
+
+describe('请求的 debug 日志写明这次的思考档位', () => {
+  it.each([
+    ['DeepSeek', deepseekPlugin],
+    ['LLM', openaiPlugin],
+  ] as const)('%s', async (provider, plugin) => {
+    stubFetch(MODELS, []);
+    const hub = new LogHub();
+    const debug: string[] = [];
+    hub.onEntry(entry => {
+      if (entry.level === 'debug') debug.push(entry.message);
+    });
+    const app = new App({ logLevel: 'debug', logHub: hub });
+    provideEvents(app);
+    await registerNetwork(app);
+    apps.push(app);
+    const levels = { thinkingLevels: 'low, high', thinkingDefault: 'high', thinkingBackground: 'low' };
+    await app.plugin(plugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid', modelCapabilities: CAPS, ...levels });
+    const model = app
+      .bind({ llm })
+      .llm.list()
+      .find(e => e.use.id === 'zz-think')?.use;
+    if (!model?.chatStream) throw new Error('没有登记模型 zz-think');
+    const request: ChatModelRequest = { messages: [{ role: 'user', content: '在吗' }], think: 'low' };
+    await model.chat(request);
+    for await (const _ of model.chatStream(request)) {
+      // 消费完整条流
+    }
+    expect(debug).toContain(`请求 ${provider} (思考 low): zz-think, 1 条消息, 0 个工具`);
+    expect(debug).toContain(`流式请求 ${provider} (思考 low): zz-think, 1 条消息`);
   });
 });
 

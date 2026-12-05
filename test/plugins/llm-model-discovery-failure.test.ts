@@ -33,13 +33,23 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-type Mode = 'ok' | 'empty' | 'http500' | 'refused' | 'refusedBoth' | 'notList' | 'longNotList' | 'badItems' | 'html200';
+type Mode =
+  | 'ok'
+  | 'empty'
+  | 'http500'
+  | 'refused'
+  | 'refusedBoth'
+  | 'notList'
+  | 'longNotList'
+  | 'badItems'
+  | 'html200'
+  | 'duplicated';
 
 /**
  * 发现端点按 mode 应答；Ollama 能力探测答 showCapabilities（默认是最小可用的对话能力）。refused 仿 undici 网络失败：
  * 消息固定、原因在 cause。refusedBoth 仿连 localhost 时两个地址族都被拒：cause 是消息为空的 AggregateError，原因在
  * 子错误上。empty 仿已连接但列表为空。notList 仿网关用 200 回错误说明，longNotList 同样但说明很长，badItems 仿列表项
- * 缺 id（Ollama 缺 name），html200 仿网关用 200 回多行的门户页。
+ * 缺 id（Ollama 缺 name），html200 仿网关用 200 回多行的门户页，duplicated 仿列表里同一个 id 出现两次。
  * 与真实 fetch 一样先构造 Request：带凭据或解析不了的 URL 在这里就被拒绝。discoveryCalls 记发现请求（/models、
  * /api/tags）的次数，shown 记经 /api/show 探测过的模型
  */
@@ -73,6 +83,8 @@ function stubFetch(
       if (state.mode === 'longNotList') return Response.json({ error: { message: 'x'.repeat(5_000) } });
       if (state.mode === 'html200')
         return new Response('<html>\r\n  <head><title>portal</title></head>\r\n</html>\r\n', { status: 200 });
+      if (state.mode === 'duplicated')
+        return Response.json({ data: [{ id: 'gpt-4o' }, { id: 'gpt-4o' }, { id: 'o3' }] });
       if (state.mode === 'badItems')
         return Response.json(
           u.endsWith('/api/tags') ? { models: [{ id: 'qwen3:8b' }] } : { data: [{ name: 'gpt-4o' }] },
@@ -300,6 +312,20 @@ describe('customModels 写了重复的 id：只留第一次出现的那个，登
 
     expect(modelIds()).toEqual(['mine', 'other']);
     expect(logs.filter(l => l.includes('注册 customModels 里的 2 个 model entry'))).toHaveLength(1);
+  });
+});
+
+describe('模型列表里同一个 id 出现多次：只登记一个条目，日志里的个数按去重后的', () => {
+  it.each([
+    { name: 'llm-openai', plugin: llmOpenai },
+    { name: 'llm-deepseek', plugin: deepseek },
+  ])('$name', async ({ plugin }) => {
+    stubFetch('duplicated');
+    const { app, logs, modelIds } = await world();
+    await app.plugin(plugin, GATEWAY);
+
+    expect(modelIds()).toEqual(['gpt-4o', 'o3']);
+    expect(logs.filter(l => l.includes('注册 2 个 model entry'))).toHaveLength(1);
   });
 });
 

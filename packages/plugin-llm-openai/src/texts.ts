@@ -1,18 +1,8 @@
-// 本插件自己的原文字典：配置项与给人看的报错（经 agent 进会话、作插件失败原因）
+// 本插件自己的原文字典：配置项，与端点不收思考字段时接在报错末尾的那句（其余报错在 @aalis/util-openai-compat）
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
 const SOURCE = {
-  withCause: '{error} ← {detail}',
-  hintAuth: '密钥无效或没有权限',
-  hintPayment: '余额不足或需要付费',
-  hintNotFound: '模型或地址不对',
-  hintRateLimit: '请求过多或额度不足',
-  hintUpstream: '上游服务故障',
-  apiError: '{provider} API 错误 ({status})',
-  apiErrorHint: '{provider} API 错误 ({status})：{hint}',
-  upstreamMessage: '上游说明：{message}',
-  seeLogs: '详情见日志',
   thinkingRejected:
     '这次请求按思考档位「{level}」发了思考字段：模型 {model} 不收思考字段时，在单模型能力覆盖里给它写不含 thinking 的能力；只是不认这个值时，改思考档位，或换思考档位的写法',
   apiKeyDescription: 'OpenAI API 密钥（本地服务可留空）',
@@ -58,23 +48,6 @@ const SOURCE = {
   thinkingBackgroundLabel: '后台调用档位',
   thinkingBackgroundDescription:
     '摘要、会话标题、信息提取、识图这类后台的机械任务用这一档；须是思考档位里的一个，否则实例转为出错。思考档位空着时不用。',
-  requestTimeout: 'LLM 请求超时：{seconds} 秒内没有收到新的生成内容，可在配置里调大 timeout',
-  pluginClosed: 'LLM 插件已停用或重载，这次请求没有发出',
-  pluginStopped: 'LLM 插件已停用或重载，这次请求中途停下',
-  unreachable: 'LLM 连不上服务：检查 baseUrl 与网络，详情见日志',
-  connectionLost: 'LLM 与模型服务的连接中途断开，详情见日志',
-  notJson: 'LLM 应答不是 JSON ({status})；详情见日志',
-  discoveryNotJson: '响应不是 JSON: {excerpt}',
-  discoveryNotList: '响应不是模型列表（需要 data 数组，每项带字符串 id）：{excerpt}',
-  discoveryFailed: '模型发现失败 {url}: {error}',
-  emptyChoices: 'LLM 返回了空的 choices',
-  emptyBody: 'LLM API 返回了空的响应体，无法进行流式读取',
-  imagesUnavailable: '图片全部获取失败（共 {count} 张），拒绝降级为纯文本请求',
-  apiKeyRequired: '使用 OpenAI 官方 API 时必填',
-  customModelsRequired: '关闭 discoverModels 时必填',
-  noModelsDiscoveryFailed:
-    '取不到模型列表，没有可注册的模型：检查 apiKey、baseUrl 与网络后重载本插件，或在 customModels 里写明要用的模型。原因：{error}',
-  noModels: '已连接 {baseUrl}，但未发现任何可用模型；可在 customModels 里写明要用的模型',
 } as const;
 export type Source = typeof SOURCE;
 
