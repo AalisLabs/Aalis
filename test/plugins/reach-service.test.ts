@@ -1,5 +1,5 @@
 import { chmodSync, existsSync, mkdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type OriginTurn, originTurnOf } from '../../packages/api-authority/src/index.js';
 import {
@@ -646,6 +646,27 @@ describe('清单按真实路径', () => {
     }
     for (const path of [join(dirs.app, 'packages', 'inside', 'src', 'index.ts'), join(linkedPkg, 'src', 'index.ts')]) {
       expect(await verdict(cred, write(path)), `源码不在内：${path}`).not.toContain(CONTROL_PLANE);
+    }
+  });
+
+  it('安装集往上各级目录的 node_modules 也是宿主控制面，此刻不在的也算：依赖没装进安装集时，加载器按 Node 的规则往上找', async () => {
+    const appLink = join(dir(join(dirs.base, 'links')), 'app-link');
+    symlinkSync(dirs.app, appLink);
+    const { svc, webui } = await start({ appPath: appLink });
+    const cred = await svc.forCall(ownerTurn(webui));
+    for (const path of [
+      join(dirs.base, 'node_modules', 'zz-plugin', 'index.js'),
+      join(dirname(dirs.base), 'node_modules', '@zz', 'plugin', 'index.js'),
+      join('/', 'node_modules', 'zz-plugin', 'index.js'),
+    ]) {
+      expect(await verdict(cred, write(path)), path).toContain(CONTROL_PLANE);
+    }
+    // 只认安装集真实路径往上的各级：旁边目录里的、链接所在目录里的不是加载器会找的地方
+    for (const path of [
+      join(dirs.base, 'zz-other', 'node_modules', 'x', 'index.js'),
+      join(dirs.base, 'links', 'node_modules', 'x', 'index.js'),
+    ]) {
+      expect(await verdict(cred, write(path)), path).not.toContain(CONTROL_PLANE);
     }
   });
 

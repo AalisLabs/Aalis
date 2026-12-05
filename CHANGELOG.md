@@ -1060,6 +1060,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-scheduler（破坏性）：配置里任务的 `actorPlatform`、`actorUserId` 换成 `people`：`平台:账号` 的列表，不写按 `['webui:console']`，写 `[]` 即匿名，有一项写错这条任务不载入；`actorPlatform`、`actorUserId` 不再认，只写了它们、没写 `people` 的任务按 `webui:console` 跑。持久化文件里的任务同样改存 `people`；没有 `people` 或写坏了的（含升级前存下的 `actorPlatform`、`actorUserId`）按匿名载入并告警。`scheduler_create_job` 建的任务记这次调用那一轮的人，等级到触发时现查。`@aalis/schema-message` 由开发依赖改成依赖。
 - @aalis/plugin-workflow（破坏性）：`runsFile` 里的定义者改存 `{ people: ['平台:账号', …], sha256 }`；升级前存下的 `{ platform, userId, sha256 }` 不认，那些编排没有定义者。运行身份是名单：调用者的名单都是 owner 的账号时取定义者，否则取调用者；权限服务不在时两份名单逐项相同才用，否则匿名。`@aalis/schema-message` 由开发依赖改成依赖。
 
+### 安装集往上各级的 `node_modules` 归宿主控制面
+
+- @aalis/plugin-reach：宿主控制面加上安装集往上各级目录的 `node_modules`（从安装集真实路径的上一级到根目录，此刻不在的也算）：依赖没装进安装集时，加载插件与插件解析依赖都按 Node 的规则往上找，在那里新建的包下次启动就会被加载。原先只列安装集里的与经链接装进来的。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

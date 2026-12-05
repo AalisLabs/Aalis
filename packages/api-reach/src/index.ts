@@ -172,7 +172,7 @@ export interface ProtectedListsInput {
   readonly platform: NodeJS.Platform;
   /** 安装集的形态：源码形态下有 packages/；npm 形态是 create-aalis 生成的项目 */
   readonly form: 'source' | 'npm';
-  /** 安装集以外、守护进程加载了代码的目录，如经链接装进来的插件 */
+  /** 安装集以外、守护进程加载了代码或会去找代码的目录，如经链接装进来的插件、按 Node 的规则往上找包的各级 node_modules */
   readonly codeDirs: readonly string[];
   /** 守护进程的入口文件（启动脚本的真实路径），取不到时不给；只在 npm 形态下归宿主控制面 */
   readonly entry?: string;

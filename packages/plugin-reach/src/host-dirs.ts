@@ -116,10 +116,12 @@ export async function realRootsOf(lists: ProtectedLists, logger: Pick<Logger, 'w
 }
 
 /**
- * 安装集以外、守护进程加载了代码的目录，归宿主控制面（安装集里的已由清单按安装集的目录覆盖）：
+ * 安装集以外、守护进程加载了代码或会去找代码的目录，归宿主控制面（安装集里的已由清单按安装集的目录覆盖）：
  * - 安装集 node_modules 顶层（含 `@scope/` 下）解析到安装集以外的包，整个目录；
- * - 源码形态下 packages/ 里链接到安装集以外的包，与安装集里的包一样只算构建产物与依赖。
- * 断掉的链接不是加载了的代码，跳过
+ * - 源码形态下 packages/ 里链接到安装集以外的包，与安装集里的包一样只算构建产物与依赖；
+ * - 安装集往上各级目录的 node_modules，此刻不在的也算：依赖没装进安装集时，加载插件与插件解析依赖都按 Node 的规则从安装集的
+ *   真实路径往上找，在那里新建的包下次启动就会被加载。
+ * 断掉的链接不是加载了的代码，跳过。app 是安装集的真实路径
  */
 export async function codeDirsOf(app: string): Promise<string[]> {
   const outsideApp = async (entry: string) => {
@@ -141,6 +143,10 @@ export async function codeDirsOf(app: string): Promise<string[]> {
   for (const name of await entriesOf(join(app, 'packages'))) {
     const real = await outsideApp(join(app, 'packages', name));
     if (real) for (const sub of ['dist', 'node_modules']) outside.add(join(real, sub));
+  }
+  for (let dir = dirname(app); ; dir = dirname(dir)) {
+    outside.add(join(dir, 'node_modules'));
+    if (dirname(dir) === dir) break;
   }
   return [...outside];
 }
