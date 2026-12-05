@@ -99,8 +99,8 @@ export type CommandPolicy = Omit<OperationPolicy, 'inScope'>;
 /** 注册时的元数据 */
 export interface CommandMeta {
   /**
-   * 权限声明。点路径上各节点（含同名的几层）写了的取最严：门槛取高、要确认的取要；没写的节点按路径上写了的，一路都没写的
-   * 按 api-authority 的 UNDECLARED_POLICY（2 级、要确认）
+   * 权限声明。按原名执行取点路径上各节点（含同名的几层）写了的里最严的：门槛取高、要确认的取要；按 alias 执行取那一层与
+   * 祖先各节点各层写了的里最严的。没写的节点按路径上写了的，一路都没写的按 api-authority 的 UNDECLARED_POLICY（2 级、要确认）
    */
   policy?: CommandPolicy;
   /** 自定义 usage 文本：用户照着敲的写法，不翻译 */
@@ -114,15 +114,23 @@ export interface CommandMeta {
   immediate?: boolean;
 }
 
-/** 已注册命令（运行期完整态） */
+/**
+ * 已注册命令（运行期完整态）。同名的几层按位次叠放，栈顶那层用原名；每一层另有一个只指它的写法 alias：api-authority 的
+ * `hashedName(完整点路径名, 这一层的登记方实例 id)`，点路径的 hash 落在末段（`/session set_3fa2`）。被压住的层以 alias 露出：
+ * 能敲、帮助里另列一行；按 alias 敲的就是那一层，不再往下找子指令
+ */
 export interface Command {
-  /** 完整点路径名 */
+  /** 完整点路径名（原名） */
   name: string;
+  /** 只指这一层的写法；原名的节点是栈顶那层的，自动分组节点没有层，与 name 相同 */
+  alias: string;
+  /** 露出的写法：原名的节点与分组是 name，被压住的层是 alias */
+  exposed: string;
   /** 注册插件名 */
   pluginName: string;
   /** 说明；自动分组节点为派生的「… 命令组」 */
   description: string | TextRef;
-  /** 生效的权限声明（点路径上取最严，见 {@link CommandMeta.policy}）；owner 在权限配置里改的不在这里 */
+  /** 生效的权限声明（按露出的写法执行时的，见 {@link CommandMeta.policy}）；owner 在权限配置里改的不在这里 */
   policy: CommandPolicy;
   positionalArgs: PositionalArgSpec[];
   options: OptionSpec[];
@@ -169,8 +177,9 @@ export interface CommandCaller {
   people: TurnPeople;
 }
 
-/** 列给调用者的一条指令：完整点路径名与一句说明 */
+/** 列给调用者的一条指令：敲得出、能执行的写法与一句说明 */
 export interface CommandListing {
+  /** 完整点路径名；被压住的层写它的 alias（露出的写法，见 {@link Command.exposed}） */
   name: string;
   /** 说明的第一句（同 /help 的摘要），按调用者所在会话的语言渲染好 */
   summary: string;
@@ -240,13 +249,15 @@ export interface CommandService {
 
   /** 顶层段是否存在（含分组节点） */
   has(name: string): boolean;
+  /** 原名取节点（栈顶那层），alias 取那一层 */
   get(name: string): Command | undefined;
   getNode(name: string | string[]): Command | undefined;
+  /** 按名字排的每个节点，各自之后跟着它被压住的层（从紧挨栈顶的往下） */
   getAll(): Command[];
 
   /**
-   * 调用者能用的指令，按点路径排：过滤与 /help 相同（有处理函数、调用者的等级够得着；没有权限服务时按执行时的 fail-closed），
-   * 分组节点不列。供输入框的指令菜单用
+   * 调用者能用的指令，按点路径排：与 /help 列同一批，过滤也相同（有处理函数、调用者的等级够得着；没有权限服务时按执行时的
+   * fail-closed），被压住的层按它这一层的权限判、跟在它的节点之后，分组节点不列。供输入框的指令菜单用
    */
   listFor(caller: CommandCaller): CommandListing[];
 

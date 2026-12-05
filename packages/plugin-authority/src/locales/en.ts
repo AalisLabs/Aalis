@@ -65,6 +65,7 @@ export default defineLocale<Source>()({
   operationPolicySet: '{capability} is now: {policy}',
   toolOperation: '{name} ({plugin}{place, select, none {} other {, only in sessions of {place}}})',
   sharedOverride: 'an override without hash, {capability}, also applies to everything with this name',
+  commandOperation: '{command} ({plugin})',
   platform: 'Platform',
   platformHint: 'e.g. onebot',
   userId: 'User ID',

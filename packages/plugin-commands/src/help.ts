@@ -99,7 +99,7 @@ export function renderOverview(entries: Entry[], prefix: string, localize: Local
     entries: entries.map(entryTexts),
     hint: t('overviewHint', { prefix }),
   });
-  const lines = texts.entries.map((e, i) => entryLine(entries[i].cmd.name, e, prefix));
+  const lines = texts.entries.map((e, i) => entryLine(entries[i].cmd.exposed, e, prefix));
   return [texts.title, ...lines, '', texts.hint].join('\n');
 }
 
@@ -114,7 +114,7 @@ export function renderDetail(
   localize: Localize,
   error?: TextRef,
 ): string {
-  const head = spelled(cmd.name, prefix);
+  const head = spelled(cmd.exposed, prefix);
   const usage = spaced([
     head,
     ...(children.length > 0 && !cmd.handler ? [t('subcommandSlot')] : []),
@@ -145,7 +145,7 @@ export function renderDetail(
     section(texts.options, texts.optionLines),
     section(
       texts.subcommands,
-      texts.children.map((e, i) => entryLine(children[i].cmd.name, e, prefix)),
+      texts.children.map((e, i) => entryLine(children[i].cmd.exposed, e, prefix)),
     ),
   ]
     .filter(Boolean)

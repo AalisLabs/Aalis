@@ -61,13 +61,20 @@ function fakeCommandService(
       return builder;
     },
     unregister: () => {},
-    getAll: () => nodes,
+    getAll: () =>
+      nodes.map(node => ({
+        ...node,
+        alias: hashedName(node.name, node.pluginName),
+        exposed: node.name,
+        isGroup: false,
+      })),
     setExecutionGuard: () => {},
   } as unknown as CommandService;
 }
 
-/** 工具的能力键写只指这一条登记的写法（名字加按所属插件算的 hash） */
+/** 工具与指令的能力键写只指这一条登记的写法（名字加按所属插件算的 hash） */
 const toolKey = (name: string, plugin: string) => `tool:${hashedName(name, plugin)}`;
+const commandKey = (name: string, plugin: string) => `command:${hashedName(name, plugin)}`;
 
 function fakeToolService(nodes: OpNode[], groups: string[]): ToolService {
   return {
@@ -353,7 +360,7 @@ describe('权限组', () => {
       toolGroups: ['system', 'search'],
     });
     expect(await options('authority-operations')).toEqual([
-      { value: 'command:draw', label: 'command:draw', description: '/draw' },
+      { value: commandKey('draw', 'zz-a'), label: commandKey('draw', 'zz-a'), description: '/draw（zz-a）' },
       { value: toolKey('draw', 'zz-a'), label: toolKey('draw', 'zz-a'), description: 'draw（zz-a）' },
       { value: 'tool-group:system', label: 'tool-group:system' },
       { value: 'tool-group:search', label: 'tool-group:search' },
@@ -429,6 +436,8 @@ describe('操作门槛', () => {
   const PUB = toolKey('pub', 'zz-a');
   const RES = toolKey('res', 'zz-a');
   const SEN = toolKey('sen', 'zz-b');
+  const CPUB = commandKey('pub', 'zz-a');
+  const CRES = commandKey('res', 'zz-a');
   const OPS: OpNode[] = [
     { name: 'pub', pluginName: 'zz-a', policy: { level: 0, confirm: true } },
     { name: 'res', pluginName: 'zz-a', policy: { level: 'owner', inScope: 0, confirm: false } },
@@ -447,7 +456,7 @@ describe('操作门槛', () => {
       { plugin: 'zz-b', count: 2, overridden: 0 },
     ]);
     expect((await rowsOf(pages, 'zz-b')).map(row => [row.capability, row.declared, row.effective])).toEqual([
-      ['command:sen', '1', '1'],
+      [commandKey('sen', 'zz-b'), '1', '1'],
       [SEN, '1', '1'],
     ]);
     const zzA = await rowsOf(pages, 'zz-a');
@@ -465,7 +474,7 @@ describe('操作门槛', () => {
       effective: '只有 owner；范围内 2',
       inScope: '2',
     });
-    expect(zzA.find(row => row.capability === 'command:pub')).toMatchObject({ display: '/pub', level: undefined });
+    expect(zzA.find(row => row.capability === CPUB)).toMatchObject({ display: '/pub（zz-a）', level: undefined });
   });
 
   it('改门槛与确认写进 authorityOverrides；留空的项按插件的声明，全留空即删掉这一条；写法不对与不认识的操作回错误', async () => {
@@ -494,7 +503,7 @@ describe('操作门槛', () => {
       operations: OPS,
       settings: [{ plugin: 'zz-a', key: 'llm', label: '模型', minLevel: 1 }],
       config: {
-        authorityOverrides: { 'command:pub': { inScope: 1 }, 'setting:zz-a/llm': { inScope: 0, confirm: true } },
+        authorityOverrides: { [CPUB]: { inScope: 1 }, 'setting:zz-a/llm': { inScope: 0, confirm: true } },
       },
     });
     const view = pages.view('authority');
@@ -509,25 +518,23 @@ describe('操作门槛', () => {
         .filter(entry => entry.visibleWhen && row[entry.visibleWhen] === true)
         .map(entry => entry.action);
     };
-    expect([shown(PUB), shown('command:pub'), shown('setting:zz-a/llm')]).toEqual([
+    expect([shown(PUB), shown(CPUB), shown('setting:zz-a/llm')]).toEqual([
       ['setToolPolicy'],
       ['setCommandPolicy'],
       ['setSettingLevel'],
     ]);
-    expect(rows.find(row => row.capability === 'command:pub')?.effective).toBe('0；要确认');
+    expect(rows.find(row => row.capability === CPUB)?.effective).toBe('0；要确认');
     expect(rows.find(row => row.capability === 'setting:zz-a/llm')?.effective).toBe('1');
 
-    await expect(act('setCommandPolicy', { rowKey: 'command:pub', input: { inScope: '1' } })).rejects.toThrow(/^400 /);
+    await expect(act('setCommandPolicy', { rowKey: CPUB, input: { inScope: '1' } })).rejects.toThrow(/^400 /);
     await expect(act('setSettingLevel', { rowKey: 'setting:zz-a/llm', input: { confirm: 'yes' } })).rejects.toThrow(
       /^400 /,
     );
-    await expect(act('setToolPolicy', { rowKey: 'command:pub', input: { level: '1' } })).rejects.toThrow(
-      '500 没有操作 command:pub',
+    await expect(act('setToolPolicy', { rowKey: CPUB, input: { level: '1' } })).rejects.toThrow(`500 没有操作 ${CPUB}`);
+    expect(await act('setCommandPolicy', { rowKey: CPUB, input: { level: '2', confirm: 'no' } })).toBe(
+      `${CPUB} 现在是：2`,
     );
-    expect(await act('setCommandPolicy', { rowKey: 'command:pub', input: { level: '2', confirm: 'no' } })).toBe(
-      'command:pub 现在是：2',
-    );
-    expect(config.get('authorityOverrides')?.['command:pub']).toEqual({ level: 2, confirm: false });
+    expect(config.get('authorityOverrides')?.[CPUB]).toEqual({ level: 2, confirm: false });
   });
 
   it('整组设门槛：这一组的每项都写入、别的项与别的组不动；留空只去掉这一组的门槛覆盖', async () => {
@@ -541,8 +548,8 @@ describe('操作门槛', () => {
     expect(config.get('authorityOverrides')).toEqual({
       [SEN]: { level: 1 },
       [PUB]: { confirm: false, level: 'owner' },
-      'command:pub': { level: 'owner' },
-      'command:res': { level: 'owner' },
+      [CPUB]: { level: 'owner' },
+      [CRES]: { level: 'owner' },
       [RES]: { level: 'owner' },
     });
     expect(await act('setGroupLevel', { rowKey: 'zz-a', input: {} })).toBe('zz-a 的 4 项操作的门槛已恢复插件的声明');

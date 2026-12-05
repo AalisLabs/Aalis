@@ -200,6 +200,12 @@ describe('斜杠菜单的指令列表（listFor）', () => {
       { name: 'open', summary: '公开' },
     ]);
   });
+
+  it('权限服务放行、分组节点够得着时，分组节点照样不列', () => {
+    const r = new CommandRegistry(silent, fixedRef(allowAll), ref());
+    r.command('grp.child', '子指令', OPEN).action(() => 'ok');
+    expect(r.listFor(caller).map(entry => entry.name)).toEqual(['grp.child']);
+  });
 });
 
 describe('help: 登记', () => {

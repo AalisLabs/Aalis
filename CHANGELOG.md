@@ -1227,6 +1227,12 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-authority：权限页「操作门槛」里工具每条登记一行，行键与存下的覆盖键是 `tool:<名字_hash>`，显示名写名字与所属插件（限场所的写场所），不带 hash 的覆盖也管着这一行时写明；原先一个名字一行、存 `tool:<名字>`，已有的 `tool:<名字>` 覆盖照旧生效、管所有同名的。放行条目的可选项里工具写带 hash 的写法，带说明。禁用的拒绝语写命中的那种写法。
 - @aalis/plugin-mcp-server：只列处处可见的工具，名字写露出的，调用按露出的名字或 alias 找。@aalis/plugin-agent、@aalis/plugin-tool-search 取工具清单带会话 id；@aalis/plugin-session-server 的工具卡按 alias 或露出的名字取展示种类与 `lookup`；@aalis/plugin-webui-server 的工具分组选项的成员写露出的名字。
 
+### 被压住的同名指令以名字加短 hash 露出
+
+- @aalis/api-commands（破坏性）：`Command` 加必填的 `alias`（只指这一层的写法，`hashedName(完整点路径名, 登记方实例 id)`，自动分组与名字相同）与 `exposed`（露出的写法），自己构造 `Command` 的一方要填。`getAll` 每个节点之后跟着它被压住的层，`get` 认 alias。`listFor` 与 `/help` 列同一批：被压住的层另列一项，`CommandListing.name` 写它的 alias。
+- @aalis/plugin-commands：同名指令被压住的层以 alias 露出：`/status_3fa2` 能敲，点路径的落在末段（`/session set_3fa2`），帮助的概览与分组详情里另列一行，输入框的指令菜单（`listFor`）同样另列一项、`name` 写它的 alias；原先被压住的层敲不到、帮助只列栈顶。按 alias 执行跑那一层，权限取那一层与祖先各层里最严的；按原名执行照旧取各层里最严的。守卫上下文的 `alias` 是跑的那一层的，帮助按权限服务过滤时带上它。重名的 warn 另写被压住的那层露出的写法。
+- @aalis/plugin-authority：权限页「操作门槛」里指令每一层一行，行键与存下的覆盖键是 `command:<名字_hash>`，显示名写指令与所属插件，不带 hash 的覆盖也管着这一行时写明；原先一个名字一行、存 `command:<名字>`，已有的覆盖照旧生效、管所有同名的。指令的自动分组照旧一行、行键 `command:<名字>`。放行条目的可选项里指令写带 hash 的写法。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

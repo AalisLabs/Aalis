@@ -51,9 +51,10 @@ const NAME_SEGMENT_RE = /^[a-z][a-z0-9-]*$/;
  * 2. **破坏** —— 所有权被改写后，覆盖者卸载时按 `pluginName` 匹配到整个节点并删除，
  *    先注册者的指令一并消失且不会回来。
  *
- * 栈的语义：栈顶生效，卸载只摘自己那一层、下面的自动复位，而权限声明取全栈最严（见 `strictestPolicy`）——
- * 多压一层只能收紧、不能放宽。栈按登记方的位次叠放：位次靠前的在上（宿主的根是空串，最靠前；插件按实例 id 的
- * 码元序），同一位次后登记的在上。谁在栈顶不看登记发生的时刻，插件重启、装进应用的先后都不换人。
+ * 栈的语义：栈顶用原名，卸载只摘自己那一层、下面的自动复位，而按原名执行时权限声明取全栈最严（见 `strictestPolicy`）——
+ * 多压一层只能收紧、不能放宽。被压住的层以 alias 露出，按它执行只跑那一层、取那一层与祖先的声明。栈按登记方的位次叠放：
+ * 位次靠前的在上（宿主的根是空串，最靠前；插件按实例 id 的码元序），同一位次后登记的在上。谁在栈顶不看登记发生的时刻，
+ * 插件重启、装进应用的先后都不换人。
  */
 interface Decl {
   description?: string | TextRef;
@@ -70,12 +71,15 @@ interface Decl {
   pluginName: string;
   /** 声明者的位次：栈里按它叠放 */
   seat: string;
+  /** 只指这一层的写法：名字加按声明者算的 hash（见 Command.alias） */
+  alias: string;
 }
 
 /**
- * 点路径上（含各节点同名的几层）写了的权限声明取最严：门槛取高、要确认的取要，两项各自取，多压一层只会收紧、不会放宽；
- * 一路都没写的按 UNDECLARED_POLICY。栈顶决定「跑谁的实现」，不决定「谁能跑」——否则位次靠前的插件只要压一层就能放宽
- * 权限；也不按「最近写了的祖先」逐级覆盖，否则在中间插一层就打穿。结果只取决于在场的声明，与登记发生的时刻无关
+ * 写了的权限声明取最严：门槛取高、要确认的取要，两项各自取，多压一层只会收紧、不会放宽；一路都没写的按 UNDECLARED_POLICY。
+ * 按原名执行时交来点路径上各节点同名的几层：栈顶决定「跑谁的实现」，不决定「谁能跑」——否则位次靠前的插件只要压一层就能
+ * 放宽权限。按 alias 执行时交来祖先各层与那一层：只跑它，它自己的声明不受压在上面的层影响，祖先照旧。不按「最近写了的祖先」
+ * 逐级覆盖，否则在中间插一层就打穿。结果只取决于在场的声明，与登记发生的时刻无关
  */
 function strictestPolicy(decls: readonly Decl[]): CommandPolicy {
   const declared = decls.flatMap(d => (d.policy ? [d.policy] : []));
@@ -149,7 +153,8 @@ export class CommandRegistry implements CommandService {
     // 正常情况**，压栈让「谁的实现生效」有确定语义（位次靠前的生效）且可逆（卸载复位）；改成拒绝
     // 等于「先加载的永久赢」，赢家由加载顺序决定，反倒随意。
     //
-    // 安全性由「权限声明取全栈最严」保证——多压一层只能收紧不能放宽（见 strictestPolicy）。
+    // 安全性由「按原名执行时权限声明取全栈最严」保证——多压一层只能收紧不能放宽（见 strictestPolicy）。按 alias 执行跑的
+    // 是那一层自己的实现、按它自己的声明，压在它上面的层不改它。
     //
     // **为什么安全轴不跟着「当前生效的实现」（栈顶）走**——这是个合理的疑问，答案在于两个
     // 方向的失败代价不对等：
@@ -169,6 +174,7 @@ export class CommandRegistry implements CommandService {
       immediate: meta?.immediate,
       pluginName: meta?.pluginName ?? 'unknown',
       seat: meta?.seat ?? meta?.pluginName ?? 'unknown',
+      alias: hashedName(name, meta?.pluginName ?? 'unknown'),
     };
     const rival = stack[stack.length - 1];
     let at = stack.length;
@@ -176,9 +182,10 @@ export class CommandRegistry implements CommandService {
     stack.splice(at, 0, decl);
     if (rival) {
       const top = stack[stack.length - 1];
+      const shadowed = top === decl ? rival : decl;
       this.logger.warn(
-        `指令 ${this.prefix}${name} 重名：${top.pluginName} 的声明生效，${(top === decl ? rival : decl).pluginName} 的声明被压住` +
-          '（生效的卸载后顶上；权限取各层里最严的）',
+        `指令 ${this.prefix}${name} 重名：${top.pluginName} 的声明生效，${shadowed.pluginName} 的声明被压住，以 ` +
+          `${this.prefix}${shadowed.alias} 露出（生效的卸载后顶上；按原名执行时权限取各层里最严的）`,
       );
     }
 
@@ -285,7 +292,7 @@ export class CommandRegistry implements CommandService {
     const head = tokens[0];
     if (!head) return null;
     // 无前缀模式下，只有命中已知命令首段才认为是命令
-    if (!this.prefix && !this.nodes.has(head)) return null;
+    if (!this.prefix && !this.find(head)) return null;
     return { name: head, args: tokens.slice(1), raw: trimmed, unclosed };
   }
 
@@ -294,7 +301,7 @@ export class CommandRegistry implements CommandService {
   }
 
   get(name: string): Command | undefined {
-    return this.nodes.has(name) ? this.materialize(name) : undefined;
+    return this.find(name) ? this.materialize(name) : undefined;
   }
 
   getNode(path: string | string[]): Command | undefined {
@@ -303,25 +310,55 @@ export class CommandRegistry implements CommandService {
   }
 
   getAll(): Command[] {
-    return [...this.nodes.keys()].sort().map(n => this.materialize(n));
+    return [...this.nodes.keys()]
+      .sort()
+      .flatMap(n => this.layerNames(n))
+      .map(n => this.materialize(n));
+  }
+
+  /**
+   * 名字对的节点，或 alias 对的那一层。alias 是「完整点路径名_hash」，指令名里没有下划线，末个下划线之前就是节点名（名字里
+   * 没有下划线时切出来的不是哪一层的 alias，比对不上）；同一声明者同名压了两层时 alias 相同，取靠上的那层
+   */
+  private find(name: string): { node: string; layer?: Decl } | undefined {
+    if (this.nodes.has(name)) return { node: name };
+    const node = name.slice(0, name.lastIndexOf('_'));
+    const layer = this.nodes
+      .get(node)
+      ?.filter(decl => decl.alias === name)
+      .at(-1);
+    return layer && { node, layer };
+  }
+
+  /** 帮助与清单里一个节点占的几行：节点自己，再是它被压住的层的 alias（从紧挨栈顶的往下） */
+  private layerNames(node: string): string[] {
+    const stack = this.nodes.get(node) ?? [];
+    return [
+      node,
+      ...stack
+        .slice(0, -1)
+        .reverse()
+        .map(decl => decl.alias),
+    ];
   }
 
   // ---- 解析与执行 ----
 
   /**
    * 沿层级最长匹配。tokens 是 parseCommand 后的 args（即 head 之后的部分）；
-   * head 是 parseCommand 返回的 name。
+   * head 是 parseCommand 返回的 name。每一段先认节点名，再认这一段写成 alias 的那一层；认到 alias 就停：它指的是那一层，
+   * 后面的都是参数（alias 带下划线，接在它后面的点路径既不是节点名也不是哪一层的 alias，往下认不到）。
    *
-   * 返回命中节点的完整 dotName 与剩余 tokens。
+   * 返回命中的完整点路径名（认到 alias 时是完整的 alias）与剩余 tokens。
    */
   private resolve(head: string, tokens: string[]): { name: string; remaining: string[] } | null {
-    if (!this.nodes.has(head)) return null;
+    if (!this.find(head)) return null;
 
     let current = head;
     let consumed = 0;
     for (let i = 0; i < tokens.length; i++) {
       const candidate = `${current}.${tokens[i]}`;
-      if (this.nodes.has(candidate)) {
+      if (this.find(candidate)) {
         current = candidate;
         consumed = i + 1;
       } else {
@@ -340,10 +377,11 @@ export class CommandRegistry implements CommandService {
     return this.resolve(head, tokens) !== null;
   }
 
-  /** head + tokens 命中的指令不排队（命中节点栈顶的声明，跟跑的那一份实现走；只管先后，不管授权） */
+  /** head + tokens 命中的指令不排队（跑的那一层的声明：原名是栈顶，alias 是它指的那层；只管先后，不管授权） */
   immediate(head: string, tokens: string[]): boolean {
     const resolved = this.resolve(head, tokens);
-    return resolved !== null && this.nodes.get(resolved.name)?.at(-1)?.immediate === true;
+    const found = resolved && this.find(resolved.name);
+    return (found?.layer ?? (found && this.nodes.get(found.node)?.at(-1)))?.immediate === true;
   }
 
   async execute(name: string, input: ExecutionInput): Promise<string | undefined> {
@@ -369,7 +407,7 @@ export class CommandRegistry implements CommandService {
     // 分组后面还有词（写错或不存在的子指令名）：照多出来的词报，打头的 `--` 是「之后都是位置参数」的记号、不算词。
     // 调用者看不见的分组照旧当作不存在
     const [stray] = resolved.remaining[0] === '--' ? resolved.remaining.slice(1) : resolved.remaining;
-    if (!cmd.handler && stray !== undefined && !asksHelp(resolved.remaining) && this.visible(cmd.name, input)) {
+    if (!cmd.handler && stray !== undefined && !asksHelp(resolved.remaining) && this.visible(cmd.exposed, input)) {
       return this.extraArgument(cmd, stray, input);
     }
     if (!cmd.handler || asksHelp(resolved.remaining)) return this.detail(resolved.name.split('.'), input);
@@ -380,7 +418,7 @@ export class CommandRegistry implements CommandService {
     if (this._guard) {
       const verdict = await this._guard({
         name: cmd.name,
-        alias: hashedName(cmd.name, cmd.pluginName),
+        alias: cmd.alias,
         type: 'command',
         policy: cmd.policy,
         sessionId: input.sessionId,
@@ -392,7 +430,7 @@ export class CommandRegistry implements CommandService {
       });
       if (!verdict.ok) return verdict.reason;
     } else if (needsAuthority(cmd)) {
-      return t('needsAuthority', { command: `${this.prefix}${cmd.name}` });
+      return t('needsAuthority', { command: `${this.prefix}${cmd.exposed}` });
     }
 
     try {
@@ -413,31 +451,37 @@ export class CommandRegistry implements CommandService {
     } catch (err) {
       // 处理函数抛的是中止原因（如所属插件停用、停机时随它这次激活的信号停下）：不是执行失败，回已中止，不记 error
       if (err instanceof Error && err.name === 'AbortError') {
-        this.logger.debug(`指令 ${this.prefix}${cmd.name} 已中止`);
-        return t('aborted', { command: `${this.prefix}${cmd.name}` });
+        this.logger.debug(`指令 ${this.prefix}${cmd.exposed} 已中止`);
+        return t('aborted', { command: `${this.prefix}${cmd.exposed}` });
       }
       const error = textOf(err);
-      this.logger.error(`指令 ${this.prefix}${cmd.name} 执行失败: ${toSource(error)}`);
+      this.logger.error(`指令 ${this.prefix}${cmd.exposed} 执行失败: ${toSource(error)}`);
       return t('failed', { error });
     }
   }
 
   // ---- 内部：把 patches 合成有效 Command（权限声明沿点路径取最严） ----
 
+  /** name 是节点名或 alias */
   private materialize(name: string): Command {
-    const stack = this.nodes.get(name);
-    if (!stack) throw new Error(`internal: node ${name} missing`);
-    // 栈顶决定「跑谁的实现」；权限声明取整条点路径（含本节点）上全部的层里最严的（见 strictestPolicy）
-    const top = stack[stack.length - 1];
-    const parts = name.split('.');
-    const everyDecl = parts.flatMap((_, i) => this.nodes.get(parts.slice(0, i + 1).join('.')) ?? []);
+    const found = this.find(name);
+    if (!found) throw new Error(`internal: node ${name} missing`);
+    const { node, layer } = found;
+    const stack = this.nodes.get(node) ?? [];
+    // 原名跑栈顶，权限取整条点路径（含本节点）上全部的层里最严的；alias 跑它指的那层，权限取祖先各层与那一层里最严的
+    // （见 strictestPolicy）
+    const top = layer ?? stack[stack.length - 1];
+    const parts = node.split('.');
+    const ancestors = parts.slice(0, -1).flatMap((_, i) => this.nodes.get(parts.slice(0, i + 1).join('.')) ?? []);
 
     return {
-      name,
+      name: node,
+      alias: top?.alias ?? node,
+      exposed: layer ? name : node,
       pluginName: top?.pluginName ?? 'unknown',
       // 空栈 = 自动创建的分组节点，描述在此派生而非落字段（少存一份、不会陈旧）。
-      description: top?.description ?? t('group', { name }),
-      policy: strictestPolicy(everyDecl),
+      description: top?.description ?? t('group', { name: node }),
+      policy: strictestPolicy([...ancestors, ...(layer ? [layer] : stack)]),
       positionalArgs: [...(top?.positionalArgs ?? [])],
       options: [...(top?.options ?? [])],
       usage: top?.usage,
@@ -449,22 +493,27 @@ export class CommandRegistry implements CommandService {
 
   // ---- 帮助 ----
 
-  /** `/help` 的概览：调用者看得见的顶层指令（help 自己不列） */
+  /** `/help` 的概览：调用者看得见的顶层指令，被压住的层按 alias 另列一行（help 自己不列） */
   overview(caller: Caller): string {
-    const tops = [...this.nodes.keys()].filter(n => !n.includes('.') && n !== 'help').sort();
+    const tops = [...this.nodes.keys()]
+      .filter(n => !n.includes('.') && n !== 'help')
+      .sort()
+      .flatMap(n => this.layerNames(n));
     return renderOverview(this.entries(tops, caller), this.prefix, value => this.localize(value, caller));
   }
 
+  /** 输入框的指令菜单：与 /help 同一批（被压住的层按 alias 另列一项），name 写敲得出的写法 */
   listFor(caller: Caller): CommandListing[] {
     const usable = [...this.nodes.keys()]
       .sort()
+      .flatMap(name => this.layerNames(name))
       .map(name => this.materialize(name))
       .filter(cmd => cmd.handler !== undefined && this.permits(cmd, caller));
     const descriptions = this.localize(
       usable.map(cmd => cmd.description),
       caller,
     );
-    return usable.map((cmd, i) => ({ name: cmd.name, summary: brief(descriptions[i]) }));
+    return usable.map((cmd, i) => ({ name: cmd.exposed, summary: brief(descriptions[i]) }));
   }
 
   /**
@@ -473,7 +522,7 @@ export class CommandRegistry implements CommandService {
    */
   detail(path: string[], caller: Caller): string {
     const cmd = this.getNode(path);
-    if (!cmd || !this.visible(cmd.name, caller)) {
+    if (!cmd || !this.visible(cmd.exposed, caller)) {
       return this.localize(t('noCommand', { path: path.join(' '), prefix: this.prefix }), caller);
     }
     return this.usageOf(cmd, caller);
@@ -483,18 +532,18 @@ export class CommandRegistry implements CommandService {
   private usageOf(cmd: Command, caller: Caller, error?: TextRef): string {
     const localize: Localize = value => this.localize(value, caller);
     if (cmd.usage !== undefined) return error ? `${localize(error)}\n\n${cmd.usage}` : cmd.usage;
-    return renderDetail(cmd, this.entries(this.directChildren(cmd.name), caller), this.prefix, localize, error);
+    return renderDetail(cmd, this.entries(this.childNames(cmd.exposed), caller), this.prefix, localize, error);
   }
 
   /** 报错后附上用法；调用者看不见这条指令时只回报错 */
   private withUsage(error: TextRef, cmd: Command, caller: Caller): string | TextRef {
-    return this.visible(cmd.name, caller) ? this.usageOf(cmd, caller, error) : error;
+    return this.visible(cmd.exposed, caller) ? this.usageOf(cmd, caller, error) : error;
   }
 
   /** 多出来的词的报错：指向这条指令的帮助；调用者用不了的指令在帮助里当作不存在，不指过去 */
   private extraArgument(cmd: Command, token: string, caller: Caller): TextRef {
-    return this.visible(cmd.name, caller)
-      ? t('extraArgument', { token, prefix: this.prefix, command: cmd.name.replace(/\./g, ' ') })
+    return this.visible(cmd.exposed, caller)
+      ? t('extraArgument', { token, prefix: this.prefix, command: cmd.exposed.replace(/\./g, ' ') })
       : t('extraArgumentUnlisted', { token });
   }
 
@@ -522,14 +571,14 @@ export class CommandRegistry implements CommandService {
       .filter(n => this.visible(n, caller))
       .map(n => ({
         cmd: this.materialize(n),
-        children: this.directChildren(n).filter(c => this.visible(c, caller)).length,
+        children: this.childNames(n).filter(c => this.visible(c, caller)).length,
       }));
   }
 
-  /** 帮助里看得见：调用者能用的指令，或底下有看得见的指令的分组 */
+  /** 帮助里看得见：调用者能用的指令，或底下有看得见的指令的分组。name 是节点名或 alias */
   private visible(name: string, caller: Caller): boolean {
     const cmd = this.materialize(name);
-    return cmd.handler ? this.permits(cmd, caller) : this.directChildren(name).some(c => this.visible(c, caller));
+    return cmd.handler ? this.permits(cmd, caller) : this.childNames(name).some(c => this.visible(c, caller));
   }
 
   /**
@@ -539,9 +588,17 @@ export class CommandRegistry implements CommandService {
   private permits(cmd: Command, caller: Caller): boolean {
     if (!this.authority.present) return !needsAuthority(cmd);
     return (
-      this.authority.use.authorize(caller.people, { capability: `command:${cmd.name}`, level: cmd.policy.level }) ===
-      null
+      this.authority.use.authorize(caller.people, {
+        capability: `command:${cmd.name}`,
+        alias: `command:${cmd.alias}`,
+        level: cmd.policy.level,
+      }) === null
     );
+  }
+
+  /** 帮助里一个节点底下的几行：直接子节点，各自之后跟着被压住的层；alias 底下没有 */
+  private childNames(parent: string): string[] {
+    return this.directChildren(parent).flatMap(c => this.layerNames(c));
   }
 
   private directChildren(parent: string): string[] {

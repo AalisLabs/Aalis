@@ -1,6 +1,6 @@
 import { App, definePlugin, type Logger, provide } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
-import { type OperationPolicy, thresholdRank } from '../../packages/api-authority/src/index.js';
+import { hashedName, type OperationPolicy, thresholdRank } from '../../packages/api-authority/src/index.js';
 import { type BoundCommands, commands } from '../../packages/api-commands/src/index.js';
 import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
@@ -306,7 +306,9 @@ describe('同名指令（声明栈）', () => {
     }
     expect(await r.execute('ping', input([]))).toBe('from-A');
     expect(find(r, 'ping')?.description).toBe('A 的');
-    expect(warns).toEqual(['指令 /ping 重名：A 的声明生效，B 的声明被压住（生效的卸载后顶上；权限取各层里最严的）']);
+    expect(warns).toEqual([
+      `指令 /ping 重名：A 的声明生效，B 的声明被压住，以 /${hashedName('ping', 'B')} 露出（生效的卸载后顶上；按原名执行时权限取各层里最严的）`,
+    ]);
   });
 
   it.each([

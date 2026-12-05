@@ -85,7 +85,16 @@ interface CommandMeta {
 
 ### 权限声明
 
-`policy` 写门槛（`level`：整数，或 `'owner'` 即只有 owner）与要不要确认（`confirm`：向发出者本人核对意图），含义同 [api-authority 的「权限声明」](./api-authority.md#权限声明)。点路径上各层（含同名的几层）写了的声明取最严：门槛取高、要确认的取要，子节点写低了也放不宽父分组的；一路都没写的按 `UNDECLARED_POLICY`（2 级、要确认）。`Command.policy` 是取最严之后的结果。owner 可在 authority 配置的 `authorityOverrides` 里按能力键改（键形如 `command:clear.all`，值形如 `{ level: 1, confirm: false }`）。
+`policy` 写门槛（`level`：整数，或 `'owner'` 即只有 owner）与要不要确认（`confirm`：向发出者本人核对意图），含义同 [api-authority 的「权限声明」](./api-authority.md#权限声明)。按原名执行时点路径上各层（含同名的几层）写了的声明取最严：门槛取高、要确认的取要，子节点写低了也放不宽父分组的；按 alias 执行时取祖先各层与那一层的（见下文「同名」）。一路都没写的按 `UNDECLARED_POLICY`（2 级、要确认）。`Command.policy` 是取最严之后的结果。owner 可在 authority 配置的 `authorityOverrides` 里按能力键改（键形如 `command:clear.all`，值形如 `{ level: 1, confirm: false }`；写 alias 的只管那一层，见 [api-authority 的「两种写法」](./api-authority.md#两种写法)）。
+
+### 同名
+
+不同激活登记同名指令时各占一层，按位次叠放：位次靠前的在栈顶（宿主的根最前，插件按实例 id 的码元序），不看登记的先后。栈顶那层用原名；每一层另有一个只指它的写法 alias，是 api-authority 的 `hashedName(完整点路径名, 这一层的登记方实例 id)`，点路径的 hash 落在末段（`/session set_3fa2`）。
+
+- 被压住的层以 alias 露出：能敲，帮助的概览与分组详情里另列一行，说明照它这一层的；栈顶那层的 alias 也能敲。
+- 解析时每一段先认节点名，再认写成 alias 的那一层；认到 alias 就停，后面的都是参数（按 alias 敲的是那一层，不往下找子指令）。
+- 权限：按原名执行取同一节点各层与祖先各层里最严的（多压一层只能收紧，注册一个同名指令放不宽门槛）；按 alias 执行取那一层与祖先各层里最严的。守卫上下文的 `name` 是原名，`alias` 是跑的那一层的。
+- 栈顶那层撤回后下一层顶上，用回原名；它的 alias 照旧能敲。重名只记一条 warn，点名两方与露出的写法。
 
 帮助怎么按调用者过滤、怎么排版，见 [plugin-commands 的「帮助」](../plugins/plugin-commands.md#帮助)。
 
@@ -105,13 +114,28 @@ interface BoundCommands extends CommandService {
 
 - 提供者在场时 builder 的 `option` / `action` 等调用同步转发；缺席时记下，上线后按序重放。
 - 提供者换人时整体重挂到新提供者；本次激活关闭时与原语同一拍撤回，不等它所提供服务的下游交接。
-- 同一激活再登记同名指令，替换先前那次（只留一层）；不同激活的同名指令照旧各占一层，位次靠前的那层生效（宿主的根最前，插件按实例 id 的码元序），不看登记的先后；它撤回后下一层顶上。
+- 同一激活再登记同名指令，替换先前那次（只留一层）；不同激活的同名指令照旧各占一层（见上文「同名」）。
 - 提供者在场时它拒收的登记（如指令名不合法）原样抛给调用方；缺席时登记照收，上线时再登记失败只记 warn（重放到一半压上的那一层随之撤掉）、留待下次换人重试。
 - 撤回时调 `unregister(registryKey, pluginName)`，只摘自己那一层声明。不要自己调不带 `contextId` 的 `unregister`——那会摘掉同名指令的全部层。
 
 ## 服务接口（节选）
 
 ```ts
+interface Command {
+  name: string;          // 完整点路径名（原名）
+  alias: string;         // 只指这一层的写法；原名的节点是栈顶那层的，自动分组节点与 name 相同
+  exposed: string;       // 露出的写法：原名的节点与分组是 name，被压住的层是 alias
+  pluginName: string;
+  description: string | TextRef;
+  policy: CommandPolicy; // 按露出的写法执行时的
+  positionalArgs: PositionalArgSpec[];
+  options: OptionSpec[];
+  usage?: string;
+  examples?: string[];
+  handler?: CommandHandler;
+  isGroup: boolean;
+}
+
 interface CommandService {
   prefix: string;
   command(name: string, description?: string | TextRef, meta?: InternalCommandMeta): CommandBuilder;
@@ -120,8 +144,8 @@ interface CommandService {
   parseCommand(input: string): { name: string; args: string[]; raw: string } | null;
   hasMatch(head: string, tokens?: string[]): boolean;
   has(name: string): boolean;
-  get(name: string): Command | undefined;
-  getAll(): Command[];
+  get(name: string): Command | undefined;      // 原名取节点（栈顶那层），alias 取那一层
+  getAll(): Command[];                          // 按名字排的每个节点，各自之后跟着它被压住的层
   listFor(caller: CommandCaller): CommandListing[];
   setExecutionGuard(guard: ExecutionGuard | undefined): void;
 }
@@ -132,7 +156,7 @@ interface CommandListing { name: string; summary: string }
 
 `execute` 的回复按 `ctx` 的 `{ sessionId, platform }`（plugin-i18n 的会话设置 `language`；owner 会话与它的子会话按全局层）的语言渲染成字符串交出。
 
-`listFor` 列出调用者能用的指令，供输入框的指令菜单用：过滤与 `/help` 相同（有处理函数、调用者的等级够得着；没有权限服务时按执行时的 fail-closed），分组节点不列，按点路径排。`name` 是完整点路径名，`summary` 是说明的第一句（同 `/help` 的摘要），按调用者所在会话（`{ sessionId, platform }`）的语言渲染好。
+`listFor` 列出调用者能用的指令，供输入框的指令菜单用：与 `/help` 列同一批，过滤也相同（有处理函数、调用者的等级够得着；没有权限服务时按执行时的 fail-closed），分组节点不列，按点路径排；被压住的层跟在它的节点之后，看不看得见按它这一层的权限判。`name` 是敲得出、能执行的写法：完整点路径名，被压住的层写它的 alias（即 `exposed`）。`summary` 是说明的第一句（同 `/help` 的摘要），按调用者所在会话（`{ sessionId, platform }`）的语言渲染好。
 
 `setExecutionGuard` 注入执行守卫；传 `undefined` 摘掉，需要更高等级或确认的指令退回 fail-closed。plugin-authority 激活时注入、停用时摘掉。守卫上下文的 `people` 是 `ExecutionInput.people`（这条指令那一轮的人，同 `CommandArgv.session.people`），守卫拦截时回 `{ ok: false, reason }`，原因作为回复交给发出者。
 

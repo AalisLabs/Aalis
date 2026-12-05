@@ -1,18 +1,21 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { authority, hashedName, type OperationPolicy } from '../../packages/api-authority/src/index.js';
+import { commands } from '../../packages/api-commands/src/index.js';
 import { hostConfig } from '../../packages/api-host-config/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
-import { type App, definePlugin, provide, services } from '../../packages/core/src/index.js';
+import { type App, definePlugin, type Logger, provide, services } from '../../packages/core/src/index.js';
 import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
+import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { type TextRef, toSource } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
+import { ref } from '../fixtures/service-ref.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 
@@ -52,7 +55,14 @@ afterEach(async () => {
   }
 });
 
-async function boot(config: Record<string, unknown> = {}, policy: OperationPolicy = { level: 1, confirm: false }) {
+const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
+
+/** 给了指令注册表时一并提供 */
+async function boot(
+  config: Record<string, unknown> = {},
+  policy: OperationPolicy = { level: 1, confirm: false },
+  registry?: CommandRegistry,
+) {
   const { app } = hostedApp(config);
   const pages = pageHost();
   running.push({ app, pages });
@@ -60,6 +70,7 @@ async function boot(config: Record<string, unknown> = {}, policy: OperationPolic
   const host = app.bind({ provide, services, tools, hostConfig });
   host.provide.use(webuiServer, pages.service);
   host.provide.use(storage, memoryStorage().service as never);
+  if (registry) host.provide.use(commands, registry);
   await app.plugins.register(sessionValuesPlugin({}), {});
   await app.plugins.register(toolsPlugin, {});
   await app.plugins.register(authorityPlugin, {});
@@ -162,5 +173,50 @@ describe('authorize 带 alias', () => {
     manager.setUserLevel(ALICE, 2);
     expect(manager.authorize([ALICE], { capability: 'command:x', alias: 'command:x_abcd', level: 0 })).not.toBeNull();
     expect(manager.authorize([ALICE], { capability: 'command:x', level: 0 })).toBeNull();
+  });
+});
+
+describe('指令', () => {
+  /** A、B 两个插件各登记一条 /status，门槛都是 1 */
+  async function bootCommands(config: Record<string, unknown> = {}) {
+    const registry = new CommandRegistry(silent, ref(), ref());
+    const booted = await boot(config, undefined, registry);
+    for (const plugin of [A, B]) {
+      registry
+        .command('status', `${plugin} 的状态`, {
+          pluginName: plugin,
+          seat: plugin,
+          policy: { level: 1, confirm: false },
+        })
+        .action(() => `来自 ${plugin}`);
+    }
+    booted.manager.setUserLevel(ALICE, 1);
+    const run = (name: string) =>
+      registry.execute(name, { sessionId: 's1', ...ALICE, people: [ALICE], args: [], raw: '' });
+    return { ...booted, run };
+  }
+  const STATUS_A = hashedName('status', A);
+  const STATUS_B = hashedName('status', B);
+
+  it('不带 hash 的覆盖管两层；带 hash 的只管那一层，压过不带的', async () => {
+    const { run } = await bootCommands({
+      authorityOverrides: { 'command:status': { level: 3 }, [`command:${STATUS_B}`]: { level: 1 } },
+    });
+    expect(await run('status')).toContain('需等级 3');
+    expect(await run(STATUS_A)).toContain('需等级 3');
+    expect(await run(STATUS_B)).toBe(`来自 ${B}`);
+  });
+
+  it('权限页每层一行，行键 command:<alias>，显示带所属插件；不带 hash 的覆盖同时生效时写明', async () => {
+    const { pages } = await bootCommands({ authorityOverrides: { 'command:status': { level: 3 } } });
+    const rows = async (plugin: string) =>
+      toSource(await pages.data<Array<Record<string, unknown>>>('authority', 'operations', { rowKey: plugin }));
+    const [rowA] = await rows(A);
+    const [rowB] = await rows(B);
+    expect(rowA).toMatchObject({ capability: `command:${STATUS_A}` });
+    expect(rowB).toMatchObject({ capability: `command:${STATUS_B}` });
+    expect(rowB.display).toContain('/status');
+    expect(rowB.display).toContain(B);
+    expect(rowB.effective).toMatch(/^3[；;].*command:status/);
   });
 });
