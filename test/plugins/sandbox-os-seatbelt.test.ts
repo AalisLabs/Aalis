@@ -16,8 +16,8 @@ import { seatbeltProfile } from '../../packages/plugin-sandbox-os/src/seatbelt.j
 //   不分大小写。
 // - 读：默认可读，拒读清单读不到、放回的读得到；读限在根里时根外读不到、列不出，系统命令照常，给的工具链目录里读得到，放回的
 //   确切路径读得到。
-// - 联网：关时连不上本机端口，开时连得上、拒连的端口连不上；unix socket 只连得上、建得出给的目录里的；联网时连得上解析主机名的
-//   socket。
+// - 联网：关时连不上本机端口，开时连得上、拒连的端口连不上（经 127.0.0.1、0.0.0.0、::1 与 IPv4 映射的 IPv6 写法都连不上，UDP
+//   也发不过去；IPv4 只按本机的地址拒）；unix socket 只连得上、建得出给的目录里的；联网时连得上解析主机名的 socket。
 // - 系统服务（mach）只给证书校验、用户名、系统日志与网络配置几样：名单外的按名字查不到，用户名照常取得到。
 // - 信号只能发给同一沙箱里的进程；POSIX 信号量按建它的进程放行；POSIX 共享内存不放行。
 // ════════════════════════════════════════════════════════════
@@ -72,19 +72,19 @@ function run(p: SandboxPolicy, script: string, toolchain: readonly string[] = []
 const writes = (p: SandboxPolicy, path: string) => run(p, `printf x > '${path}'`).status === 0;
 /** 在沙箱里读一个文件，回读成没有 */
 const reads = (p: SandboxPolicy, path: string) => run(p, `cat '${path}' > /dev/null`).status === 0;
-/** 在沙箱里经 node 连一个 TCP 端口或 unix socket，回连上没有 */
-const connects = (p: SandboxPolicy, target: number | string) =>
+/** 在沙箱里经 node 连 host 上的一个 TCP 端口或一个 unix socket，回连上没有 */
+const connects = (p: SandboxPolicy, target: number | string, host = 'localhost') =>
   run(
     p,
-    `'${NODE}' -e "require('net').connect(${typeof target === 'number' ? target : `'${target}'`}).on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"`,
+    `'${NODE}' -e "require('net').connect(${typeof target === 'number' ? `${target},'${host}'` : `'${target}'`}).on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"`,
   ).status === 0;
 
-/** 起一个只接受连接的服务：TCP（本机回环、随机端口）或 unix socket */
-async function listen(at?: string): Promise<{ server: Server; port: number }> {
+/** 起一个只接受连接的服务：给绝对路径时是那里的 unix socket，否则是这个本机回环地址上随机端口的 TCP */
+async function listen(at = '127.0.0.1'): Promise<{ server: Server; port: number }> {
   const server = createServer(socket => socket.end());
   servers.push(server);
-  if (at) server.listen(at);
-  else server.listen(0, '127.0.0.1');
+  if (at.startsWith('/')) server.listen(at);
+  else server.listen(0, at);
   await once(server, 'listening');
   const address = server.address();
   return { server, port: typeof address === 'object' && address ? address.port : 0 };
@@ -229,6 +229,31 @@ describe.skipIf(!darwin)('Seatbelt 沙箱的联网', () => {
     const on = policy({ network: 'on', localPorts: [denied.port] });
     expect(connects(on, open.port)).toBe(true);
     expect(connects(on, denied.port)).toBe(false);
+  });
+
+  it('拒连的端口经本机的各种写法都连不上（127.0.0.1、0.0.0.0、::1 与 IPv4 映射的 IPv6 写法），UDP 也发不过去；没拒的端口照样连得上；IPv4 只按本机的地址拒', async () => {
+    const open = await listen();
+    const denied = await listen();
+    const open6 = await listen('::1');
+    const denied6 = await listen('::1');
+    const on = policy({ network: 'on', localPorts: [denied.port, denied6.port] });
+    for (const [host, openPort, deniedPort] of [
+      ['127.0.0.1', open.port, denied.port],
+      ['0.0.0.0', open.port, denied.port],
+      ['::ffff:127.0.0.1', open.port, denied.port],
+      ['::1', open6.port, denied6.port],
+    ] as const) {
+      expect(connects(on, openPort, host), host).toBe(true);
+      expect(connects(on, deniedPort, host), host).toBe(false);
+    }
+    // 拒在 IP 这一层：往拒连的端口发 UDP 同样发不出去
+    const sends = (port: number) =>
+      run(on, `'${NODE}' -e "require('dgram').createSocket('udp6').send('x',${port},'::1',e=>process.exit(e?1:0))"`)
+        .status === 0;
+    expect(sends(open6.port)).toBe(true);
+    expect(sends(denied6.port)).toBe(false);
+    // IPv4 只按本机的地址拒，别的机器上同号的端口照连：本机连不到别的机器，按规则原文核对
+    expect(seatbeltProfile(on, [])).toContain(`(remote ip4 "localhost:${denied.port}")`);
   });
 
   it('unix socket 只连得上给的目录里的，联网开关都一样；联网时连得上解析主机名的 socket', async () => {

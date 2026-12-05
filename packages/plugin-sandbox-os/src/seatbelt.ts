@@ -4,7 +4,8 @@
 // 规则默认拒，后写的压过先写的；各段照 SandboxPolicy 写明的先后翻：
 //   读：默认可读（有 readWithin 时默认拒，只放它列的根、系统目录与工具链目录）→ readDeny 拒 → readAllow 放回；
 //   写：只放 write → writeDeny 拒 → writeExceptions 放回 → controlDeny 拒 → writeAllow 放回；
-//   联网：关时只放给的目录里的 unix socket；开时放 IP，拒连 localPorts，unix socket 同样只放给的目录里的与解析主机名的那一个。
+//   联网：关时只放给的目录里的 unix socket；开时放 IP，拒连 localPorts（IPv4 拒本机的地址，IPv6 不论哪台都拒），unix socket
+//   同样只放给的目录里的与解析主机名的那一个。
 // 正则照原样交给 Seatbelt：不区分大小写的卷上它按不分大小写比（与触及在 macOS 上的判法一致）。
 // ============================================================
 
@@ -154,10 +155,16 @@ function networkClauses(policy: SandboxPolicy): string[] {
     '(deny network* (remote unix-socket))',
     ...unix,
     `(allow network-outbound (remote unix-socket (path-literal ${quote(DNS_SOCKET)})))`,
+    // 拒连本机端口：IPv4 按 localhost 拒（回环与本机的局域网地址都算），IPv6 不论哪台都拒。IPv4 映射的 IPv6 写法
+    // （::ffff:127.0.0.1）走 IPv6，Seatbelt 不认它是 localhost，主机又只能写 * 或 localhost，只能按端口整个拒。IPv4 写 ip4
+    // 不写 ip：同一份规则里另有 ip6 时，ip 的那一条拒不住 IPv4
     ...clause(
       'deny',
       'network-outbound',
-      policy.localPorts.map(port => `(remote ip ${quote(`localhost:${port}`)})`),
+      policy.localPorts.flatMap(port => [
+        `(remote ip4 ${quote(`localhost:${port}`)})`,
+        `(remote ip6 ${quote(`*:${port}`)})`,
+      ]),
     ),
   ];
 }
