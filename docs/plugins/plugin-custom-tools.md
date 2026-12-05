@@ -1,0 +1,104 @@
+# plugin-custom-tools — 用户工具
+
+**包名**: `@aalis/plugin-custom-tools`  
+**源码**: `packages/plugin-custom-tools/src/index.ts`
+
+## 概述
+
+用户写的命令工具，带写工具的工具。工具分两级：
+
+- 全局：本插件的内容目录 `self:/custom-tools/`（数据目录的 `self/custom-tools`），处处可见；激活时建出，登记给[触及](plugin-reach.md)当给命令只读的根（隔离档里命令读得到全局工具的脚本）。
+- 项目：每个登记了目录的项目工作区里的 `<root>/.aalis/tools`，只在场所是这个项目的会话里可见；不预先建，写工具时随之建出。
+
+每个工具一个文件夹，里面的 `tool.yaml` 写四样，命令要用的脚本放同一文件夹：
+
+```yaml
+name: word_count              # 工具名：字母、数字、_ 与 -，1 到 64 个字符
+description: 数一段文字的字数  # 给模型看的说明，非空
+parameters:                   # 可选，与模型看到的同一种 JSON Schema 写法；不写时没有参数
+  type: object
+  properties:
+    text: { type: string, description: 要数的文字 }
+  required: [text]
+command: printf %s "$ARG_text" | wc -m
+```
+
+合法的经工具注册表登记：分组 `custom-tools`，声明让位（与插件的工具同名时插件的露出原名，见 [api-tools](../api/api-tools.md) 的「同名、场所与让位」），项目的限场所。不合法的不登记，在「需要处理」里写明文件路径与原因，改对后下一次读到时清掉并登记。
+
+## 插件声明
+
+```typescript
+export default definePlugin({
+  name: '@aalis/plugin-custom-tools',
+  subsystem: 'tools',
+  configSchema,
+  uses: {
+    tools,
+    storage,
+    reach,
+    process: processService,
+    sandbox: optional(sandbox),
+    sessionManager: optional(sessionManager),
+    webui: optional(webuiServer),
+    hooks,
+    lifecycle,
+    logger,
+    config,
+  },
+  apply(caps) { /* 见源码 */ },
+});
+```
+
+会话管理不在时只有全局一级。沙箱不在时命令按在沙箱外执行交判定（见下）。WebUI 不在时没有「需要处理」，不合法的照样不登记。
+
+## 配置项
+
+| 字段 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `maxFileBytes` | number | 200000 | 单个文件的大小上限：`tool.yaml` 超过它的不登记；写工具的工具写下的每个文件也按它先拒超大的 |
+| `maxOutputSize` | number | 65536 | 命令的 stdout 与 stderr 各自超过这么多字节截断，同 `exec` |
+
+## tool.yaml 的校验
+
+- `name` 合 `^[A-Za-z0-9_-]{1,64}$`；`description` 与 `command` 是非空字符串。
+- `parameters` 给了的要 `type: object`、`properties` 是对象；参数名合 `^[A-Za-z_][A-Za-z0-9_]*$`（它是环境变量名的一段），不能是 `_approval`（执行器补进参数表的出沙箱申请）；每个参数的写法是对象。
+- 文件不超过 `maxFileBytes`。
+- 同一级两个文件夹写了同一个 `name`：文件夹名按码元序在前的登记，后一个不合法。
+
+没有 `tool.yaml` 的文件夹不是工具，不读也不报。
+
+## 跑起来
+
+与 `exec` 同一条执行规则（见 [plugin-tool-system](plugin-tool-system.md) 与 [sandbox 服务](../services/sandbox.md)）：
+
+- 每个用户工具的普通门槛 owner、范围内门槛 0、不声明确认，声明 `scoped`、`sandboxed` 与可转后台。经触及签发这次调用的凭据（会话没有本地效果时回错），经 `prepareCommand` 交判定：沙箱能用时在沙箱里起，沙箱不在或不能用时按「在沙箱外执行」交判定（非全权档每次出卡给 owner，全权档直接在本机跑）；模型可以在调用里申请出沙箱与联网，同 `exec`。
+- 起 `/bin/sh -c <command>`（Windows 为 `cmd /c`），工作目录是会话的当前目录。参数不拼进命令行：环境另加 `TOOL_DIR`（工具文件夹的真实路径）与参数表里每个给了的参数 `ARG_<参数名>`（字符串原样，其余为 JSON），命令从环境变量取。
+- 结果经 `commandResult` 整理，形状同 `exec`（`exitCode`、`stdout`、`stderr`）。
+
+已知的限制：用户工具不声明命令展示（命令写在文件里，不在参数里），工具卡不按退出码标失败，只看结果里的 `error`。不做密钥管理：工具文件里直接写着的密钥，`custom_tool_show` 看得到（它是 owner 门槛）。
+
+## 生效
+
+- 每一级跟着目录读：先挂递归监听，变动静下来重读这一级；挂不上监听的每回合开始时比对各工具文件夹与其中 `tool.yaml` 的修改时间与大小，同时再试一次挂监听（util-content-dirs 的 `followDir`）。
+- 回合开始时另与会话管理的项目工作区列表对一遍：新登记的项目接上，取消登记的撤下并撤回它的工具；这个会话看得见的各级（全局与会话所在的项目）比对一次、等读着的读完。
+- 重读按工具文件夹换：`tool.yaml` 原文没变的不动，变了的先撤旧的登记再登新的，不合法与删掉的撤登记。撤登记中止它在跑的调用（工具注册表的规则），所以命令往自己文件夹里写文件不会中止自己。
+- 激活时等第一遍读完才登记写工具的工具。
+
+## 注册工具
+
+「工具编写」组（分组名 `tool-authoring`），五个工具都是 owner 门槛、没有范围内门槛、不声明确认，声明 `scoped`：
+
+| 工具 | 说明 |
+|---|---|
+| `custom_tool_create` | 新建工具：会话的场所是登记了目录的项目工作区时落这个项目的 `.aalis/tools/<name>`，别的落全局。`name`、`description`、`command` 必填，可带 `parameters` 与同一文件夹里的文件 `files`；`tool.yaml` 已在时报错不覆盖 |
+| `custom_tool_update` | 改 `description`、`parameters`、`command`（给了的换掉），写入或覆盖文件，删掉 `removeFiles` 列的文件（不在的跳过）；名字不能改，改名请重建 |
+| `custom_tool_delete` | 删除工具，连同整个文件夹 |
+| `custom_tool_promote` | 把当前项目里的工具挪到全局；已在全局的报错 |
+| `custom_tool_show` | 看工具：`tool.yaml` 的原文、文件夹里的文件与文件夹路径 |
+
+- 找目标：按名字在工具注册表里找，先按 alias，再按原名在这个会话看得见的登记里取次序在前的（本插件的优先）；找到的是别的插件的回「工具 X 来自 &lt;插件&gt;，只读」，找不到回 `{ ok: false, message: '工具不存在' }`。不合法而没登记的工具找不到，改它要直接改文件。
+- 撞名：新建与提升落下之后会与某个会话里看得见的同名登记撞上就报错、不写。落全局的，任何一条同名登记都算（插件的、全局的、任何项目的）；落项目的，处处可见的与这个项目的算，别的项目的不算。提升时它自己不算。
+- 校验：新建与修改写之前按上面的 `tool.yaml` 校验与 `maxFileBytes` 先拒；文件的相对路径不能是绝对路径、不能含 `..`、不能是 `tool.yaml`。
+- 判定：写之前经 api-storage 的 `localCall` 把要碰的路径一起交[触及](plugin-reach.md)判定，过了经本机文件视图写。新建与修改按每个要写的文件各交一项写、每个要删的文件交一项整个换掉；删除按工具文件夹交一项整个换掉；提升按源文件夹与全局的目标文件夹各交一项整个换掉；查看按 `tool.yaml` 交一项读。全局一级在 `self:/` 下、项目一级在 `.aalis/` 下，都是触及的持久化落点：全权档放行，其余档要 owner 确认，关闭档（没有本地效果）拒。
+- 回执写「下一回合生效」：不等重读，监听或下一回合的比对接上。
+- 提升经本机文件视图的 `move`（同一文件系统里改名）：全局目录与项目不在同一卷时失败，回原因。

@@ -8,7 +8,7 @@
 
 它不经[触及](../plugins/plugin-reach.md)判定：调用方只拿它读自己交出或收到的目录；写本机文件经存储的本机文件视图（api-storage 的 `localCall`）交判定。用 `node:fs` 的理由见 [node 用法政策](../architecture/node-usage-policy.md)。
 
-源码 `packages/util-content-dirs/src/`（`files.ts` 是直接碰文件的几样，`follow.ts` 是跟随目录）。消费者：技能注册表（plugin-skills）、用户技能（plugin-custom-skills）。
+源码 `packages/util-content-dirs/src/`（`files.ts` 是直接碰文件的几样，`follow.ts` 是跟随目录）。消费者：技能注册表（plugin-skills）、用户技能（plugin-custom-skills）、用户工具（plugin-custom-tools）。
 
 ## 导出 API
 

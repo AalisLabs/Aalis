@@ -1,0 +1,672 @@
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { stringify } from 'yaml';
+import { hashedName, type Judgment } from '../../packages/api-authority/src/index.js';
+import { hooks } from '../../packages/api-hooks/src/index.js';
+import type { SpawnHandle } from '../../packages/api-process/src/index.js';
+import { reach } from '../../packages/api-reach/src/index.js';
+import { type SandboxCommand, sandbox } from '../../packages/api-sandbox/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
+import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
+import { type RegisteredTool, type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
+import { webuiServer } from '../../packages/api-webui/src/index.js';
+import { type App, definePlugin, logger } from '../../packages/core/src/index.js';
+import customToolsPlugin from '../../packages/plugin-custom-tools/src/index.js';
+import reachPlugin from '../../packages/plugin-reach/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { type PageHost, pageHost } from '../fixtures/page-host.js';
+import { dir, ownerTurn, type ReachDirs, reachDirs, removeDirs, startReach } from '../fixtures/reach-host.js';
+import { turn } from '../fixtures/skill-dirs.js';
+import { makeToolRegistry } from '../fixtures/tool-registry.js';
+
+// ════════════════════════════════════════════════════════════
+// 用户工具：全局目录（数据目录的 self/custom-tools）与各项目里的 .aalis/tools 下，每个文件夹一个工具，tool.yaml 写名字、说明、
+// 参数与命令。合法的经工具注册表登记（让位、项目的限场所），跑起来与 exec 同：经 prepareCommand 交判定、在沙箱里或本机起
+// /bin/sh -c，参数只经环境变量 ARG_* 交给命令，TOOL_DIR 是工具文件夹；不合法的不登记、发「需要处理」。「工具编写」组的五个
+// 工具建、改、删、提升与查看。起真的触及、本地存储、本地进程与会话管理，工具表是真的注册表（另记下登记进来的声明，处理
+// 函数直接调）；监听默认挂不上、每回合比对目录，打开 watching.on 时挂上的是只记开关的替身。沙箱是记下命令的替身；没有沙箱时
+// 命令在本机起，只在临时目录里写文件。
+// ════════════════════════════════════════════════════════════
+
+/** 监听替身：on 为假时挂不上；为真时挂上，记下挂了几个、关了几个 */
+const watching = vi.hoisted(() => ({ on: false, opened: 0, closed: 0 }));
+
+vi.mock('../../packages/util-content-dirs/src/files.ts', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../packages/util-content-dirs/src/files.ts')>()),
+  watchDir() {
+    if (!watching.on) throw Object.assign(new Error('测试里不挂监听'), { code: 'ENOSYS' });
+    watching.opened++;
+    return () => {
+      watching.closed++;
+    };
+  },
+}));
+
+const PLUGIN = '@aalis/plugin-custom-tools';
+const AUTHORING = [
+  'custom_tool_create',
+  'custom_tool_update',
+  'custom_tool_delete',
+  'custom_tool_promote',
+  'custom_tool_show',
+];
+
+let dirs: ReachDirs;
+let savedHome: string | undefined;
+const apps: App[] = [];
+const hosts: PageHost[] = [];
+
+beforeEach(() => {
+  Object.assign(watching, { on: false, opened: 0, closed: 0 });
+  dirs = reachDirs();
+  savedHome = process.env.HOME;
+  process.env.HOME = dirs.user;
+});
+
+afterEach(async () => {
+  for (const app of apps.splice(0)) await app.stop();
+  for (const host of hosts.splice(0)) host.dispose();
+  process.env.HOME = savedHome;
+  removeDirs(dirs);
+});
+
+type Spec = Omit<RegisteredTool, 'pluginName'>;
+
+/** 在 level 下写一个工具文件夹：tool.yaml 写 fields（字符串原样写），files 是同一文件夹里的别的文件；交回文件夹路径 */
+function writeTool(
+  level: string,
+  folder: string,
+  fields: Record<string, unknown> | string,
+  files: Record<string, string> = {},
+) {
+  const at = join(level, folder);
+  mkdirSync(at, { recursive: true });
+  writeFileSync(join(at, 'tool.yaml'), typeof fields === 'string' ? fields : stringify(fields));
+  for (const [rel, content] of Object.entries(files)) writeFileSync(join(at, rel), content);
+  return at;
+}
+
+const echo = (name: string, extra: Record<string, unknown> = {}) => ({
+  name,
+  description: `${name} 的说明`,
+  command: 'echo hi',
+  ...extra,
+});
+
+/** 另一个插件登记的同名工具：zz_shared 与 zz_plugin_tool */
+const otherTools = definePlugin({
+  name: 'zz-tools',
+  uses: { tools },
+  apply({ tools }) {
+    for (const name of ['zz_shared', 'zz_plugin_tool']) {
+      tools.use.register({
+        definition: {
+          type: 'function',
+          function: { name, description: '插件的', parameters: { type: 'object', properties: {} } },
+        },
+        handler: async () => '插件的',
+      });
+    }
+  },
+});
+
+/**
+ * 起触及、工具表、带工具的插件 zz-tools、WebUI 测试台与用户工具；登记两个项目工作区 p、q，各建一个 owner 的会话，另有一个默认
+ * 工作区的会话。seed 在启动前往全局目录与两个项目里写工具；sandbox 为真时提供一家能用的沙箱替身
+ */
+async function start({
+  seed = () => {},
+  withSandbox = false,
+  config = {},
+}: {
+  seed?: (at: { global: string; p: string; q: string }) => void;
+  withSandbox?: boolean;
+  config?: Record<string, unknown>;
+} = {}) {
+  const p = dir(join(dirs.base, 'proj-p'));
+  const q = dir(join(dirs.base, 'proj-q'));
+  const global = join(dirs.data, 'self', 'custom-tools');
+  seed({ global, p: join(p, '.aalis', 'tools'), q: join(q, '.aalis', 'tools') });
+  const { app, host } = await startReach(dirs);
+  apps.push(app);
+  const bound = app.bind({ hooks, sessionSettings, logger, tools });
+  const sm = host.sessionManager.use;
+  const registry = makeToolRegistry(bound.logger.use, () => ['*'], { placeOf: id => sm.placeOf(id).key });
+  /** 登记进来的声明：键是名字接场所键 */
+  const specs = new Map<string, Spec>();
+  const register = registry.register.bind(registry);
+  registry.register = (tool, contextId, seat) => {
+    const key = `${tool.definition.function.name}\u0000${tool.place ?? ''}`;
+    specs.set(key, tool);
+    const off = register(tool, contextId, seat);
+    return () => {
+      if (specs.get(key) === tool) specs.delete(key);
+      off();
+    };
+  };
+  host.provide.use(tools, registry);
+  const pages = pageHost();
+  hosts.push(pages);
+  host.provide.use(webuiServer, pages.service);
+  const spawned: SandboxCommand[] = [];
+  if (withSandbox) {
+    host.provide.use(sandbox, {
+      status: { available: true },
+      async spawn(command: SandboxCommand) {
+        spawned.push(command);
+        return {
+          wait: async () => ({ code: 0, signal: null, stdout: 'zz-out', stderr: '' }),
+        } as unknown as SpawnHandle;
+      },
+    });
+  }
+  const project = async (root: string) => {
+    const { workspace } = sm.addWorkspace(root);
+    return (await sm.createSession({ name: root }, { createdFrom: 'webui', workspace: workspace.id })).id;
+  };
+  const sessions = {
+    p: await project(p),
+    q: await project(q),
+    plain: (await sm.createSession({}, { createdFrom: 'webui' })).id,
+  };
+  await app.plugin(otherTools);
+  await app.plugin(customToolsPlugin, config);
+  /** 激活刚完成、还没有任何回合时登记着的 */
+  const atStart = [...specs.keys()];
+  for (const id of Object.values(sessions)) await turn(bound.hooks, id);
+  const cards: Judgment[][] = [];
+  let grant = true;
+  const context = (sessionId: string) => ({
+    ...ownerTurn(sessionId),
+    approveFor: async (judgments: readonly Judgment[]) => {
+      cards.push([...judgments]);
+      const asked = judgments.find(each => each.ok && each.ask !== undefined);
+      return grant || !asked ? { ok: true as const } : { ok: false as const, reason: '没批' };
+    },
+  });
+  /** 调一个处理函数（extra 叠在调用上下文上），跑一次这个会话的回合开始，回解析后的结果 */
+  const call = async (
+    name: string,
+    args: Record<string, unknown>,
+    sessionId: string,
+    place?: string,
+    extra: Partial<ToolCallContext> = {},
+  ) => {
+    const tool = specs.get(`${name}\u0000${place ?? ''}`);
+    if (!tool) throw new Error(`没有登记 ${name}（${place ?? '处处可见'}）`);
+    const out = await tool.handler(args, { ...context(sessionId), ...extra });
+    await turn(bound.hooks, sessionId);
+    return JSON.parse(out as string);
+  };
+  const placeOf = (sessionId: string) => sm.placeOf(sessionId).key;
+  const asksOf = (card: Judgment[] | undefined) =>
+    (card ?? []).flatMap(each => (each.ok && each.ask ? [String(each.ask)] : []));
+  /** 这个会话看得见的工具名（露出的写法） */
+  const visible = (sessionId: string) =>
+    registry.getDefinitions({ groups: ['*'], sessionId }).map(d => d.function.name);
+  return {
+    app,
+    sm,
+    registry,
+    specs,
+    atStart,
+    sessions,
+    roots: { p, q, global },
+    call,
+    cards,
+    asksOf,
+    placeOf,
+    visible,
+    spawned,
+    notices: () => toSource(pages.notices()) as Array<{ id: string; title: string; detail?: string }>,
+    deny: () => {
+      grant = false;
+    },
+    tier: (sessionId: string, value: string) =>
+      bound.sessionSettings.use.update({ sessionId }, { plugin: reachPlugin.name, key: 'tier', value }),
+    turn: (sessionId: string) => turn(bound.hooks, sessionId),
+  };
+}
+
+const landing = (path: string) => `写 ${path}：这里会被自动执行或用于持久化`;
+
+describe('tool.yaml 登记成工具', () => {
+  it('名字、说明、参数照文件；owner、范围内 0 级、scoped、sandboxed、可转后台，分组 custom-tools、让位，项目的限场所', async () => {
+    const parameters = {
+      type: 'object',
+      properties: { text: { type: 'string', description: '要说的' } },
+      required: ['text'],
+    };
+    const { specs, atStart, sessions, placeOf, visible } = await start({
+      seed: at => {
+        writeTool(at.global, 'zz_say', echo('zz_say', { parameters }));
+        writeTool(at.p, 'zz_local', echo('zz_local'));
+      },
+    });
+    // 激活等第一遍读完：还没有回合时两级的工具与写工具的工具都已登记
+    expect(atStart).toEqual(
+      expect.arrayContaining(['zz_say\u0000', `zz_local\u0000${placeOf(sessions.p)}`, 'custom_tool_create\u0000']),
+    );
+    const say = specs.get('zz_say\u0000');
+    expect(say?.definition.function).toEqual({ name: 'zz_say', description: 'zz_say 的说明', parameters });
+    expect(say).toMatchObject({
+      policy: { level: 'owner', inScope: 0, confirm: false },
+      scoped: true,
+      sandboxed: true,
+      background: {},
+      groups: ['custom-tools'],
+      yields: true,
+    });
+    expect(say?.place).toBeUndefined();
+    const local = specs.get(`zz_local\u0000${placeOf(sessions.p)}`);
+    expect(local?.definition.function.parameters).toEqual({ type: 'object', properties: {} });
+    expect(visible(sessions.p)).toEqual(expect.arrayContaining(['zz_say', 'zz_local']));
+    expect(visible(sessions.q)).not.toContain('zz_local');
+  });
+
+  it('全局目录登记成给命令只读的根：隔离档的沙箱读得到全局工具的脚本', async () => {
+    const { app, sessions, roots, tier } = await start();
+    await tier(sessions.plain, 'isolated');
+    const credential = await app.bind({ reach }).reach.use.forCall(ownerTurn(sessions.plain));
+    expect(credential.sandboxPolicy().readWithin).toContain(realpathSync(roots.global));
+  });
+
+  it('与插件的工具同名时让位：插件的露出原名，用户工具以 alias 露出', async () => {
+    const { registry } = await start({ seed: at => void writeTool(at.global, 'zz_shared', echo('zz_shared')) });
+    expect(
+      registry
+        .getAll()
+        .filter(tool => tool.name === 'zz_shared')
+        .map(tool => [tool.pluginName, tool.exposed]),
+    ).toEqual([
+      ['zz-tools', 'zz_shared'],
+      [PLUGIN, hashedName('zz_shared', PLUGIN)],
+    ]);
+  });
+});
+
+describe('不合法的 tool.yaml', () => {
+  it('不登记，「需要处理」写明文件与原因；改对之后清掉并登记上', async () => {
+    const bad = {
+      zz_nocmd: echo('zz_nocmd', { command: '' }),
+      zz_badparam: echo('zz_badparam', {
+        parameters: { type: 'object', properties: { 'bad-name': { type: 'string' } } },
+      }),
+      zz_array: echo('zz_array', { parameters: { type: 'array', properties: {} } }),
+      zz_reserved: echo('zz_reserved', {
+        parameters: { type: 'object', properties: { _approval: { type: 'object' } } },
+      }),
+      zz_big: echo('zz_big', { description: 'x'.repeat(400) }),
+      zz_nodesc: echo('zz_nodesc', { description: ' ' }),
+      zz_noprops: echo('zz_noprops', { parameters: { type: 'object' } }),
+      zz_shorthand: echo('zz_shorthand', { parameters: { type: 'object', properties: { text: 'string' } } }),
+      'bad name': echo('bad name'),
+    };
+    const {
+      specs,
+      notices,
+      roots,
+      turn: again,
+      sessions,
+    } = await start({
+      seed: at => {
+        for (const [folder, fields] of Object.entries(bad)) writeTool(at.global, folder, fields);
+        // 没有 tool.yaml 的文件夹不是工具，不报
+        mkdirSync(join(at.global, 'zz_notool'), { recursive: true });
+        writeFileSync(join(at.global, 'zz_notool', 'run.sh'), 'echo hi');
+      },
+      config: { maxFileBytes: 300 },
+    });
+    for (const folder of Object.keys(bad)) expect(specs.has(`${folder}\u0000`), folder).toBe(false);
+    const reasons = Object.fromEntries(notices().map(notice => [notice.title, notice.detail ?? '']));
+    const of = (folder: string) =>
+      reasons[Object.keys(reasons).find(title => title.includes(join(folder, 'tool.yaml'))) ?? ''];
+    expect(of('zz_nocmd')).toContain('command');
+    expect(of('zz_badparam')).toContain('bad-name');
+    expect(of('zz_array')).toContain('parameters');
+    expect(of('zz_reserved')).toContain('_approval');
+    expect(of('zz_big')).toContain('超出大小上限');
+    expect(of('zz_nodesc')).toContain('description');
+    expect(of('zz_noprops')).toContain('parameters');
+    expect(of('zz_shorthand')).toContain('text');
+    expect(of('bad name')).toContain('name');
+    expect(notices()).toHaveLength(9);
+
+    writeTool(roots.global, 'zz_nocmd', echo('zz_nocmd'));
+    await again(sessions.plain);
+    expect(specs.has('zz_nocmd\u0000')).toBe(true);
+    expect(notices()).toHaveLength(8);
+  });
+
+  it('同一级两个文件夹写了同一个名字：登记文件夹名在前的，后一个「需要处理」', async () => {
+    const { specs, notices } = await start({
+      seed: at => {
+        writeTool(at.global, 'a', echo('zz_dup', { description: '前一个' }));
+        writeTool(at.global, 'b', echo('zz_dup', { description: '后一个' }));
+      },
+    });
+    expect(specs.get('zz_dup\u0000')?.definition.function.description).toBe('前一个');
+    expect(notices().map(notice => notice.title)).toEqual([expect.stringContaining(join('b', 'tool.yaml'))]);
+  });
+});
+
+describe('跑用户工具', () => {
+  it('沙箱能用：经沙箱起 /bin/sh -c 命令，工作目录是会话的当前目录；参数只经 ARG_* 交给命令，TOOL_DIR 是工具文件夹', async () => {
+    const parameters = {
+      type: 'object',
+      properties: { text: { type: 'string' }, count: { type: 'number' }, tags: { type: 'array' } },
+    };
+    const { call, sessions, spawned, roots, placeOf } = await start({
+      withSandbox: true,
+      seed: at => void writeTool(at.p, 'zz_say', echo('zz_say', { command: 'printf %s "$ARG_text"', parameters })),
+      config: { maxOutputSize: 4 },
+    });
+    const controller = new AbortController();
+    const out = await call(
+      'zz_say',
+      { text: 'a b; rm -rf /', count: 3, tags: ['x'], zz_undeclared: 'x' },
+      sessions.p,
+      placeOf(sessions.p),
+      { signal: controller.signal },
+    );
+    // 输出按本插件的 maxOutputSize 截断
+    expect(out).toMatchObject({ exitCode: 0, stdout: expect.stringMatching(/^zz-o\n.*输出截断/) });
+    expect(spawned).toHaveLength(1);
+    const [command] = spawned;
+    expect([command.cmd, ...command.args]).toEqual(['/bin/sh', '-c', 'printf %s "$ARG_text"']);
+    expect(command.cwd).toBe(realpathSync(roots.p));
+    expect(command.signal).toBe(controller.signal);
+    // 参数表里没有的不进环境
+    expect(command.env).toEqual({
+      TOOL_DIR: join(realpathSync(roots.p), '.aalis', 'tools', 'zz_say'),
+      ARG_text: 'a b; rm -rf /',
+      ARG_count: '3',
+      ARG_tags: '["x"]',
+    });
+  });
+
+  it('没有沙箱：按「在沙箱外执行」交判定，没批不起；批了在本机起，命令从环境变量取参数', async () => {
+    const parameters = { type: 'object', properties: { text: { type: 'string' } } };
+    const { call, sessions, cards, asksOf, deny, roots, placeOf, tier } = await start({
+      seed: at =>
+        void writeTool(
+          at.p,
+          'zz_write',
+          echo('zz_write', { command: 'printf %s "$ARG_text" > "$TOOL_DIR/out.txt" && printf done', parameters }),
+        ),
+    });
+    const at = join(roots.p, '.aalis', 'tools', 'zz_write');
+    const place = placeOf(sessions.p);
+    const chunks: string[] = [];
+    const out = await call('zz_write', { text: '写进来的' }, sessions.p, place, { output: text => chunks.push(text) });
+    expect(asksOf(cards.at(-1))).toEqual([expect.stringContaining('在沙箱外执行')]);
+    expect(readFileSync(join(at, 'out.txt'), 'utf-8')).toBe('写进来的');
+    // 输出边跑边写进调用给的输出口
+    expect(out).toMatchObject({ exitCode: 0, stdout: 'done' });
+    expect(chunks.join('')).toBe('done');
+    rmSync(join(at, 'out.txt'));
+    deny();
+    expect((await call('zz_write', { text: '不该写' }, sessions.p, place)).error).toBe('没批');
+    expect(existsSync(join(at, 'out.txt'))).toBe(false);
+    await tier(sessions.p, 'off');
+    expect((await call('zz_write', { text: '不该写' }, sessions.p, place)).error).toContain('没有本地效果');
+  });
+});
+
+describe('目录变动', () => {
+  it('改了 tool.yaml 下一回合换成新定义，没改的不重登；删掉文件夹撤回登记；项目取消登记撤回它的工具与「需要处理」', async () => {
+    const {
+      specs,
+      roots,
+      turn: again,
+      sessions,
+      placeOf,
+      notices,
+      app,
+    } = await start({
+      seed: at => {
+        writeTool(at.global, 'zz_one', echo('zz_one'));
+        writeTool(at.q, 'zz_q', echo('zz_q'));
+        writeTool(at.q, 'zz_qbad', echo('zz_qbad', { command: '' }));
+      },
+    });
+    // 同一级别的文件夹变了要重读这一级：tool.yaml 没变的那条还是原来的登记（重登会中止它在跑的调用）
+    const one = specs.get('zz_one\u0000');
+    writeTool(roots.global, 'zz_two', echo('zz_two'));
+    await again(sessions.plain);
+    expect(specs.has('zz_two\u0000')).toBe(true);
+    expect(specs.get('zz_one\u0000')).toBe(one);
+    writeTool(roots.global, 'zz_one', echo('zz_one', { description: '改过的' }));
+    await again(sessions.plain);
+    expect(specs.get('zz_one\u0000')?.definition.function.description).toBe('改过的');
+    rmSync(join(roots.global, 'zz_one'), { recursive: true });
+    await again(sessions.plain);
+    expect(specs.has('zz_one\u0000')).toBe(false);
+
+    // 只比对这个会话看得见的各级：别的项目的改动等到它的会话的回合才读
+    const qPlace = placeOf(sessions.q);
+    writeTool(join(roots.q, '.aalis', 'tools'), 'zz_q', echo('zz_q', { description: '改过的' }));
+    await again(sessions.plain);
+    expect(specs.get(`zz_q\u0000${qPlace}`)?.definition.function.description).toBe('zz_q 的说明');
+    await again(sessions.q);
+    expect(specs.get(`zz_q\u0000${qPlace}`)?.definition.function.description).toBe('改过的');
+
+    expect(notices()).toHaveLength(1);
+    await app.bind({ sessionManager }).sessionManager.use.removeWorkspace(qPlace.slice('workspace:'.length));
+    await again(sessions.plain);
+    expect(specs.has(`zz_q\u0000${qPlace}`)).toBe(false);
+    expect(notices()).toEqual([]);
+  });
+
+  it('激活之后登记的项目，它的会话的回合里接上', async () => {
+    const { specs, sm, turn: again } = await start();
+    const r = dir(join(dirs.base, 'proj-r'));
+    writeTool(join(r, '.aalis', 'tools'), 'zz_r', echo('zz_r'));
+    const { workspace } = sm.addWorkspace(r);
+    const session = (await sm.createSession({ name: r }, { createdFrom: 'webui', workspace: workspace.id })).id;
+    await again(session);
+    expect(specs.has(`zz_r\u0000workspace:${workspace.id}`)).toBe(true);
+  });
+
+  it('挂得上监听的各级：取消登记的项目与停用时关掉监听', async () => {
+    watching.on = true;
+    const { app, sessions, placeOf, turn: again } = await start();
+    // 全局与 p、q 两个项目各挂一个
+    expect(watching).toMatchObject({ opened: 3, closed: 0 });
+    await app
+      .bind({ sessionManager })
+      .sessionManager.use.removeWorkspace(placeOf(sessions.q).slice('workspace:'.length));
+    await again(sessions.plain);
+    expect(watching.closed).toBe(1);
+    await app.stop();
+    expect(watching.closed).toBe(3);
+  });
+});
+
+describe('写工具的工具', () => {
+  it('五个工具在「工具编写」组，声明 scoped、只限 owner、不确认', async () => {
+    const { specs } = await start();
+    for (const name of AUTHORING) {
+      const spec = specs.get(`${name}\u0000`);
+      expect(spec?.groups, name).toEqual(['tool-authoring']);
+      expect(spec?.scoped, name).toBe(true);
+      expect(spec?.policy, name).toEqual({ level: 'owner', confirm: false });
+    }
+  });
+
+  it('新建：项目的会话里落这个项目的 .aalis/tools，别的落全局；每个文件各交一项写（落点）；下一回合登记上', async () => {
+    const { call, sessions, roots, cards, asksOf, specs, placeOf } = await start();
+    expect(existsSync(roots.global)).toBe(true);
+    const created = await call(
+      'custom_tool_create',
+      { name: 'zz_new', description: '新的', command: 'sh run.sh', files: [{ relPath: 'run.sh', content: 'echo hi' }] },
+      sessions.p,
+    );
+    expect(created).toMatchObject({ ok: true });
+    expect(created.message).toContain('下一回合生效');
+    const at = join(realpathSync(roots.p), '.aalis', 'tools', 'zz_new');
+    expect(asksOf(cards.at(-1))).toEqual([landing(join(at, 'tool.yaml')), landing(join(at, 'run.sh'))]);
+    expect(readFileSync(join(at, 'run.sh'), 'utf-8')).toBe('echo hi');
+    expect(specs.get(`zz_new\u0000${placeOf(sessions.p)}`)?.definition.function.description).toBe('新的');
+    expect(await call('custom_tool_create', echo('zz_g'), sessions.plain)).toMatchObject({ ok: true });
+    expect(specs.has('zz_g\u0000')).toBe(true);
+  });
+
+  it('新建的校验：不合法的定义与超过上限的文件报错不写', async () => {
+    const { call, sessions, roots } = await start({ config: { maxFileBytes: 300 } });
+    const bad = await call(
+      'custom_tool_create',
+      echo('zz_bad', { parameters: { type: 'object', properties: { 'a-b': {} } } }),
+      sessions.plain,
+    );
+    expect(bad.error).toContain('a-b');
+    const big = await call(
+      'custom_tool_create',
+      { ...echo('zz_big'), files: [{ relPath: 'data.txt', content: 'x'.repeat(400) }] },
+      sessions.plain,
+    );
+    expect(big.error).toContain('超出大小上限');
+    const bigYaml = await call(
+      'custom_tool_create',
+      echo('zz_bigyaml', { description: 'x'.repeat(400) }),
+      sessions.plain,
+    );
+    expect(bigYaml.error).toContain('超出大小上限');
+    // 大小写不敏感的文件系统上 Tool.yaml 就是 tool.yaml
+    const sneaky = await call(
+      'custom_tool_create',
+      { ...echo('zz_sneaky'), files: [{ relPath: 'Tool.yaml', content: 'name: x' }] },
+      sessions.plain,
+    );
+    expect(sneaky.error).toContain('tool.yaml');
+    for (const name of ['zz_bad', 'zz_big', 'zz_bigyaml', 'zz_sneaky']) {
+      expect(existsSync(join(roots.global, name)), name).toBe(false);
+    }
+  });
+
+  it('新建不覆盖已有的 tool.yaml：没登记上的（不合法的）同名文件夹也报错', async () => {
+    const { call, sessions, roots } = await start({
+      seed: at => void writeTool(at.global, 'zz_broken', echo('zz_broken', { command: '' })),
+    });
+    const before = readFileSync(join(roots.global, 'zz_broken', 'tool.yaml'), 'utf-8');
+    expect((await call('custom_tool_create', echo('zz_broken'), sessions.plain)).error).toBeDefined();
+    expect(readFileSync(join(roots.global, 'zz_broken', 'tool.yaml'), 'utf-8')).toBe(before);
+  });
+
+  it('撞名：插件的、全局的、同一项目的报错不写；别的项目的不算；落全局时任何项目的都算', async () => {
+    const { call, sessions, roots } = await start({
+      seed: at => {
+        writeTool(at.global, 'zz_g', echo('zz_g'));
+        writeTool(at.p, 'zz_p', echo('zz_p'));
+        writeTool(at.q, 'zz_q', echo('zz_q'));
+      },
+    });
+    for (const name of ['zz_plugin_tool', 'zz_g', 'zz_p']) {
+      expect((await call('custom_tool_create', echo(name), sessions.p)).error, name).toContain(name);
+    }
+    expect(await call('custom_tool_create', echo('zz_q'), sessions.p)).toMatchObject({ ok: true });
+    for (const name of ['zz_p', 'zz_q']) {
+      expect((await call('custom_tool_create', echo(name), sessions.plain)).error, name).toContain(name);
+      expect(existsSync(join(roots.global, name))).toBe(false);
+    }
+  });
+
+  it('改、删、查看只认自己的：插件的回只读，不存在的回不存在；按 alias 也找得到', async () => {
+    const { call, sessions, roots, specs, cards, asksOf } = await start({
+      seed: at => {
+        writeTool(at.global, 'zz_shared', echo('zz_shared'), { 'old.txt': '旧的' });
+        writeTool(at.global, 'zz_g', echo('zz_g'));
+      },
+    });
+    for (const [tool, args] of [
+      ['custom_tool_update', { name: 'zz_plugin_tool', command: 'x' }],
+      ['custom_tool_delete', { name: 'zz_plugin_tool' }],
+      ['custom_tool_show', { name: 'zz_plugin_tool' }],
+      ['custom_tool_promote', { name: 'zz_plugin_tool' }],
+    ] as const) {
+      const out = await call(tool, args, sessions.plain);
+      expect(out.error, tool).toContain('只读');
+      expect(out.error, tool).toContain('zz-tools');
+    }
+    expect(await call('custom_tool_delete', { name: 'zz_none' }, sessions.plain)).toEqual({
+      ok: false,
+      message: '工具不存在',
+    });
+
+    const alias = hashedName('zz_shared', PLUGIN);
+    const updated = await call(
+      'custom_tool_update',
+      {
+        name: alias,
+        description: '改过的',
+        files: [{ relPath: 'new.txt', content: '新的' }],
+        removeFiles: ['old.txt', 'none.txt'],
+      },
+      sessions.plain,
+    );
+    expect(updated).toMatchObject({ ok: true });
+    const at = join(realpathSync(roots.global), 'zz_shared');
+    expect(asksOf(cards.at(-1))).toEqual([
+      landing(join(at, 'tool.yaml')),
+      landing(join(at, 'new.txt')),
+      landing(join(at, 'old.txt')),
+      landing(join(at, 'none.txt')),
+    ]);
+    expect(specs.get('zz_shared\u0000')?.definition.function.description).toBe('改过的');
+    expect(existsSync(join(at, 'old.txt'))).toBe(false);
+    expect(readFileSync(join(at, 'new.txt'), 'utf-8')).toBe('新的');
+    // 只改文件的不碰 tool.yaml
+    await call(
+      'custom_tool_update',
+      { name: alias, files: [{ relPath: 'more.txt', content: '再加' }] },
+      sessions.plain,
+    );
+    expect(asksOf(cards.at(-1))).toEqual([landing(join(at, 'more.txt'))]);
+    // 按原名找时自己的优先：插件的那条露出原名，按原名看的仍是用户工具
+    expect(await call('custom_tool_show', { name: 'zz_shared' }, sessions.plain)).toMatchObject({ path: at });
+
+    const shown = await call('custom_tool_show', { name: 'zz_g' }, sessions.plain);
+    const g = join(realpathSync(roots.global), 'zz_g');
+    expect(shown).toMatchObject({ name: 'zz_g', path: g, files: ['tool.yaml'] });
+    expect(shown.yaml).toContain('command: echo hi');
+    expect(cards.at(-1)?.map(each => each.ok)).toEqual([true]);
+
+    expect(await call('custom_tool_delete', { name: 'zz_g' }, sessions.plain)).toMatchObject({ ok: true });
+    expect(asksOf(cards.at(-1))).toEqual([landing(g)]);
+    expect(existsSync(g)).toBe(false);
+    expect(specs.has('zz_g\u0000')).toBe(false);
+  });
+
+  it('提升：项目的挪到全局，判定交源与目标两项整个换掉；全局或任何项目已有同名的报错；已在全局的报错', async () => {
+    const { call, sessions, roots, cards, asksOf, specs, placeOf } = await start({
+      seed: at => {
+        writeTool(at.global, 'zz_g', echo('zz_g'));
+        writeTool(at.p, 'zz_up', echo('zz_up'));
+        writeTool(at.p, 'zz_g', echo('zz_g'));
+        writeTool(at.p, 'zz_both', echo('zz_both'));
+        writeTool(at.q, 'zz_both', echo('zz_both'));
+      },
+    });
+    const from = join(realpathSync(roots.p), '.aalis', 'tools', 'zz_up');
+    const to = join(realpathSync(roots.global), 'zz_up');
+    expect(await call('custom_tool_promote', { name: 'zz_up' }, sessions.p)).toMatchObject({ ok: true });
+    expect(asksOf(cards.at(-1))).toEqual([landing(from), landing(to)]);
+    expect(existsSync(join(to, 'tool.yaml'))).toBe(true);
+    expect(existsSync(from)).toBe(false);
+    expect(specs.has('zz_up\u0000')).toBe(true);
+    expect(specs.has(`zz_up\u0000${placeOf(sessions.p)}`)).toBe(false);
+
+    const alias = hashedName('zz_g', `${PLUGIN}\u0000${placeOf(sessions.p)}`);
+    expect((await call('custom_tool_promote', { name: alias }, sessions.p)).error).toContain('zz_g');
+    expect((await call('custom_tool_promote', { name: 'zz_both' }, sessions.p)).error).toContain('zz_both');
+    expect((await call('custom_tool_promote', { name: 'zz_g' }, sessions.plain)).error).toContain('已经在全局');
+  });
+
+  it('激活与每回合比对不在项目里建 .aalis', async () => {
+    const { roots, sessions, turn: again } = await start();
+    await again(sessions.p);
+    expect(existsSync(join(roots.p, '.aalis'))).toBe(false);
+    expect(existsSync(join(roots.q, '.aalis'))).toBe(false);
+  });
+});

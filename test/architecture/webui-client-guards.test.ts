@@ -231,6 +231,7 @@ type Collected = ReturnType<typeof collectKeys>;
  * 文件不在了都失败；新增要写理由
  */
 const UNSEEN_TOOL_NAMES = new Map([
+  ['packages/plugin-custom-tools/src/index.ts', '用户工具的名字写在 tool.yaml 里，读到才知道'],
   ['packages/plugin-llm-deepseek/src/index.ts', '把交给模型的工具定义转成服务商的请求格式，名字是已登记工具的'],
   ['packages/plugin-llm-ollama/src/index.ts', '把交给模型的工具定义转成服务商的请求格式，名字是已登记工具的'],
   ['packages/plugin-llm-openai/src/index.ts', '把交给模型的工具定义转成服务商的请求格式，名字是已登记工具的'],

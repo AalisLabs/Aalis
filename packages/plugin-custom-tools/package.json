@@ -1,0 +1,72 @@
+{
+  "name": "@aalis/plugin-custom-tools",
+  "version": "0.1.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AalisLabs/Aalis.git",
+    "directory": "packages/plugin-custom-tools"
+  },
+  "author": "Ace Nyan <ace@acenyan.com>",
+  "bugs": {
+    "url": "https://github.com/AalisLabs/Aalis/issues"
+  },
+  "homepage": "https://github.com/AalisLabs/Aalis#readme",
+  "description": "用户工具：数据目录与各项目里的 tool.yaml 登记成跑命令的工具，带写工具的工具",
+  "type": "module",
+  "keywords": [
+    "aalis",
+    "aalis-plugin"
+  ],
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch"
+  },
+  "dependencies": {
+    "@aalis/api-agent": "workspace:>=0.13.1 <1.0.0",
+    "@aalis/api-hooks": "workspace:>=0.4.1 <1.0.0",
+    "@aalis/api-process": "workspace:>=0.10.2 <1.0.0",
+    "@aalis/api-reach": "workspace:>=0.4.1 <1.0.0",
+    "@aalis/api-sandbox": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/api-session-manager": "workspace:>=0.14.1 <1.0.0",
+    "@aalis/api-storage": "workspace:>=0.10.2 <1.0.0",
+    "@aalis/api-tools": "workspace:>=0.14.1 <1.0.0",
+    "@aalis/api-webui": "workspace:>=0.15.1 <1.0.0",
+    "@aalis/schema-config": "workspace:>=0.17.1 <1.0.0",
+    "@aalis/schema-i18n": "workspace:>=0.1.2 <1.0.0",
+    "@aalis/util-content-dirs": "workspace:>=0.1.0 <1.0.0",
+    "yaml": "^2.7.0"
+  },
+  "devDependencies": {
+    "@aalis/core": "workspace:*",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  },
+  "peerDependencies": {
+    "@aalis/core": ">=0.22.0 <1.0.0"
+  },
+  "aalis": {
+    "service": {
+      "optional": [
+        "sandbox",
+        "session-manager",
+        "webui-server"
+      ],
+      "required": [
+        "config",
+        "hooks",
+        "lifecycle",
+        "logger",
+        "process",
+        "reach",
+        "storage",
+        "tools"
+      ]
+    }
+  }
+}

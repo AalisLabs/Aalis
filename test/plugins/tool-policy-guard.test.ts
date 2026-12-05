@@ -8,6 +8,7 @@ import { embedding } from '../../packages/api-embedding/src/index.js';
 import { vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { type PluginDefinition, provide } from '../../packages/core/src/index.js';
 import customSkills from '../../packages/plugin-custom-skills/src/index.js';
+import customTools from '../../packages/plugin-custom-tools/src/index.js';
 import fileReader from '../../packages/plugin-file-reader/src/index.js';
 import imageSender from '../../packages/plugin-image-sender/src/index.js';
 import mcpClient from '../../packages/plugin-mcp-client/src/index.js';
@@ -24,7 +25,14 @@ import sessionTools from '../../packages/plugin-tool-session/src/index.js';
 import toolSystem from '../../packages/plugin-tool-system/src/index.js';
 import { backgroundTaskTools } from '../../packages/plugin-tools/src/background-tools.js';
 import { toolRequest } from '../fixtures/tool-call.js';
-import { type Around, memoryAndModel, onebotOnline, toolPlugins, withSkills } from '../fixtures/tool-plugins.js';
+import {
+  type Around,
+  memoryAndModel,
+  onebotOnline,
+  toolPlugins,
+  withLocalContent,
+  withSkills,
+} from '../fixtures/tool-plugins.js';
 
 // ════════════════════════════════════════════════════════════
 // 第一方工具的权限声明：碰本机的、取别的会话的、放大开销或跨会话生效的，与 onebot 群管那一批。
@@ -325,6 +333,7 @@ describe('声明了 scoped 的工具', () => {
       media: await scopedOf(media),
       skills: await scopedOf(skills),
       customSkills: await scopedOf(customSkills, {}, withSkills),
+      customTools: await scopedOf(customTools, {}, withLocalContent),
       subagent: await scopedOf(subagent),
       mcpClient: await scopedOf(mcpClient, MCP_CONFIG),
       sessionTools: await scopedOf(sessionTools),
@@ -362,6 +371,13 @@ describe('声明了 scoped 的工具', () => {
         'skill_promote',
         'skill_remove_file',
         'skill_update',
+      ],
+      customTools: [
+        'custom_tool_create',
+        'custom_tool_delete',
+        'custom_tool_promote',
+        'custom_tool_show',
+        'custom_tool_update',
       ],
       subagent: ['session_notify_idle', 'session_send', 'workflow_define', 'workflow_remove'],
       mcpClient: ['mcp_set_server_enabled'],

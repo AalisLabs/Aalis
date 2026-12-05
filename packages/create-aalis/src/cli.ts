@@ -67,7 +67,7 @@ export const MINIMAL_BASE = [
   '@aalis/plugin-memory-history',
 ];
 
-// standard 在 minimal 之上增加的常用能力（人设 / 记忆增强 / 常用工具 / 调度套件 / 技能与用户技能 / 会话增强 / 诊断）。
+// standard 在 minimal 之上增加的常用能力（人设 / 记忆增强 / 常用工具 / 调度套件 / 技能、用户技能与用户工具 / 会话增强 / 诊断）。
 // 平台与语义记忆由提问选；联网搜索要 key，默认不装，需要时在插件市场装（full 档带它）。
 // 触及按一次工具调用签发凭据（这次调用能碰本机的什么），与系统工具同在这一档；隔离执行的 OS 沙箱也在这一档。
 // 聊天审批让 IM 的群与私聊里能批的人在那个窗口里批准那里发起的事，没选 IM 平台时它不接入。
@@ -90,6 +90,7 @@ export const STANDARD_EXTRA = [
   '@aalis/plugin-checkpoint',
   '@aalis/plugin-skills',
   '@aalis/plugin-custom-skills',
+  '@aalis/plugin-custom-tools',
   '@aalis/plugin-plugins',
   '@aalis/plugin-subagent',
   '@aalis/plugin-tool-session',

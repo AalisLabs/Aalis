@@ -24,8 +24,8 @@ import { sessionTableManager } from './session-table.js';
 import { makeToolRegistry } from './tool-registry.js';
 
 // ════════════════════════════════════════════════════════════
-// 逐个启动工具插件，看它登记了什么：每个插件单独一个 App，存储是内存替身（会话附件服务接在它上面），进程服务、触及、会话管理（空会话表）、会话设置（不带值）、
-// 网关与 agent 是空替身（只为让要它们的插件激活），WebUI 是测试台，另有真的 cron-engine（定时与编排要它）与网络服务（默认配置）。
+// 逐个启动工具插件，看它登记了什么：每个插件单独一个 App，存储是内存替身（会话附件服务接在它上面），进程服务、触及（只收只读根的登记）、会话管理（空会话表）、
+// 会话设置（不带值）、网关与 agent 是空替身（只为让要它们的插件激活），WebUI 是测试台，另有真的 cron-engine（定时与编排要它）与网络服务（默认配置）。
 // 要别的服务的插件由 Around 在激活之前或之后另做。
 // ════════════════════════════════════════════════════════════
 
@@ -60,14 +60,21 @@ export const memoryAndModel: Around = {
   },
 };
 
-/** 技能注册表（用户技能要它），与建得出、给得出本机路径的内容目录（用户技能的全局目录） */
-export const withSkills: Around = {
+/** 建得出、给得出本机路径的内容目录（用户技能与用户工具的全局目录）：本机路径在不存在的 /zz 下 */
+export const withLocalContent: Around = {
   async before(app) {
     const store = Object.assign(memoryStorage(new Map()), {
       mkdir: async (uri: string) => uri,
-      resolveLocalPath: async () => '/zz/self/custom-skills',
+      resolveLocalPath: async (uri: string) => `/zz/${uri.replace(':/', '/')}`,
     });
     app.bind({ provide }).provide.use(storage, store, { priority: 1 });
+  },
+};
+
+/** 技能注册表（用户技能要它），与建得出、给得出本机路径的内容目录 */
+export const withSkills: Around = {
+  async before(app) {
+    await withLocalContent.before?.(app);
     await app.plugin(skillsPlugin, {});
   },
 };
@@ -98,7 +105,7 @@ export function toolPlugins() {
       host.provide.use(storage, store);
       host.provide.use(sessionAttachments, sessionAttachmentsOver(store));
       host.provide.use(processService, {} as never);
-      host.provide.use(reach, {} as never);
+      host.provide.use(reach, { shareReadRoot: () => () => {} } as never);
       const pages = pageHost();
       hosts.push(pages);
       host.provide.use(webuiServer, pages.service);

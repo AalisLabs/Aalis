@@ -1247,6 +1247,11 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - 新包 @aalis/plugin-custom-skills：用户技能。全局 `self:/custom-skills/`（激活时建出）与各项目工作区的 `<root>/.aalis/skills`（写技能时随之建出）经 `skills:source` 交给注册表，声明让位、给删除。「技能编写」组（`skill-authoring`）六个工具，owner 门槛、不声明确认：从 plugin-skills 挪来的 `skill_create`、`skill_update`、`skill_delete`、`skill_add_file`、`skill_remove_file`（名字与参数不变，原在分组 `skills`），与新的 `skill_promote`（把项目里的挪到全局）。新建落会话所在的项目，别的落全局；落下之后会与某个会话里看得见的同名技能撞上时报错；只改本插件交的技能，别的来源的回只读。写之前每个要写的文件各交一项触及判定（删除与提升按整个文件夹），过了经本机文件视图写。
 - create-aalis：standard 档加装 @aalis/plugin-custom-skills。
 
+### 用户写的文件工具
+
+- 新包 @aalis/plugin-custom-tools：用户工具。全局 `self:/custom-tools/`（激活时建出，登记成给命令只读的根）与各项目工作区的 `<root>/.aalis/tools`（写工具时随之建出）下每个带 `tool.yaml` 的文件夹是一个工具：`tool.yaml` 写 `name`、`description`、`parameters`（可选，JSON Schema）与 `command`，命令要用的脚本放同一文件夹。合法的经工具注册表登记：分组 `custom-tools`，声明让位，项目的限场所，owner 门槛、范围内门槛 0、不声明确认，声明 `scoped`、`sandboxed` 与可转后台。跑起来与 `exec` 同一条规则：经 `prepareCommand` 按档位在沙箱里或本机起 `/bin/sh -c <command>`（Windows 为 `cmd /c`），没有沙箱时按在沙箱外执行交判定，工作目录是会话的当前目录；参数不拼进命令行，经环境变量 `ARG_<参数名>`（字符串原样，其余为 JSON）交给命令，`TOOL_DIR` 是工具文件夹；结果经 `commandResult` 整理。不合法的（名字、说明、命令、参数表的写法，保留参数 `_approval`，超过 `maxFileBytes`，同一级重名的后一个）不登记，发「需要处理」写明文件与原因，改对后清掉并登记。每一级跟着目录读，挂不上监听的每回合开始时比对；回合开始时另对一遍项目工作区，取消登记的项目撤回它的工具；`tool.yaml` 原文没变的不重登。「工具编写」组（`tool-authoring`）五个工具，owner 门槛、不声明确认：`custom_tool_create`、`custom_tool_update`、`custom_tool_delete`、`custom_tool_promote`（把项目里的挪到全局）、`custom_tool_show`（看 `tool.yaml` 原文、文件列表与路径）；新建落会话所在的项目，别的落全局，撞名规则与只改自己的同用户技能；写之前每个要写或删的文件各交一项触及判定（删除与提升按整个文件夹，查看按 `tool.yaml` 交一项读）。配置 `maxFileBytes`（默认 200000）与 `maxOutputSize`（默认 65536）。
+- create-aalis：standard 档加装 @aalis/plugin-custom-tools。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

@@ -442,7 +442,7 @@ export interface BoundStorage extends StorageMethods {
   /** 私有目录 `pluginData:/<目录名>/`：插件自己的运行数据。依赖名叫 pluginData 的根 */
   readonly own: PluginDirStorage;
   /**
-   * 内容目录 `self:/<目录名>/`：存下来就会自己生效、owner 与她都会读改的内容（人设、技能、以后的用户工具、编排定义）。
+   * 内容目录 `self:/<目录名>/`：存下来就会自己生效、owner 与她都会读改的内容（人设、技能、用户工具、子代理类型与编排定义）。
    * 依赖名叫 self 的根，就像 own 依赖 pluginData
    */
   readonly content: PluginDirStorage;
