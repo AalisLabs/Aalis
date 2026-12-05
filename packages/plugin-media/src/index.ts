@@ -404,8 +404,9 @@ function run(caps: Caps): void {
   // 输入（agent 只给这一轮的输入挂图，历史消息不带图），每条都变换（插进来的输入各带各的图），
   // 不触碰前缀缓存；dryRun 估算轮跳过（抽帧昂贵且该轮不真正发请求）。
   // 工具交回的图挂在 tool 消息上（agent 只在主模型能看图时挂，下一次请求之前经过这里，之后由 agent 剥掉），
-  // 固定按原图变换：挂不挂 agent 已按主模型能不能看图定了，不看看图方式。交不出的图（网址没取到、格式或体积不收、动图抽不出帧）
-  // 在这条消息的正文后面另起一行写明几张、为什么，记一条 error。
+  // 固定按原图变换：挂不挂 agent 已按主模型能不能看图定了，不看看图方式。这一轮输入附的图交出了的，在正文后面另起一行写明已交给
+  // 她：不写的话她常会再调看图工具看一遍，一轮多出两次请求；工具结果里的图由工具自己的结果说。交不出的图（网址没取到、格式、体积、
+  // 完整或边长不收、动图抽不出帧）再另起一行写明几张、为什么，记一条 error。
   //
   // WeakSet 记变换过的 images 数组：本钩子在工具循环的每轮迭代与插进输入之后都会重跑（轮数默认不限），消息也可能被浅拷贝
   // （带着同一个数组）。按数组认，变换过的不再解码、抽帧，交不出的原因也不再写一遍；同一条消息换上新的图照样变换。成败都不
@@ -420,17 +421,25 @@ function run(caps: Caps): void {
         if ((m.role !== 'user' && m.role !== 'tool') || !m.images?.length || transformed.has(m.images)) continue;
         try {
           if (m.role === 'tool' || delivers) {
+            const sources = m.images.length;
             const { images, failures } = await svc.transformModelImages(m.images, data.signal);
             m.images = images;
+            const notes: string[] = [];
+            if (m.role === 'user' && sources > failures.length) {
+              notes.push(toSource(t('deliveredNote', { count: sources - failures.length })));
+            }
             if (failures.length > 0) {
               const reasons = failures.map(failure => failure.reason).join('；');
-              const note = toSource(t('undeliverableNote', { count: failures.length, reasons }));
-              m.content = m.content ? `${m.content}\n${note}` : note;
+              notes.push(toSource(t('undeliverableNote', { count: failures.length, reasons })));
               logger.error(
                 `这一轮有 ${failures.length} 张图交不出（session=${data.sessionId}）：${failures
                   .map(failure => `${failure.reason}（${failure.source.slice(0, 80)}）`)
                   .join('；')}`,
               );
+            }
+            if (notes.length > 0) {
+              const note = notes.join('\n');
+              m.content = m.content ? `${m.content}\n${note}` : note;
             }
           } else m.images = [];
         } catch (err) {

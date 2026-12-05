@@ -100,6 +100,8 @@ export default defineLocale<Source>()({
   visionModelBlind:
     '{field} {model} is not registered with the model service as able to see images: mark it as able to see images there, or choose another model',
   unviewableNote: '[{count, plural, one {# image} other {# images}} attached, cannot be seen: {reason}]',
+  deliveredNote:
+    '[{count, plural, one {# image} other {# images}} delivered with this message; no need to call analyze_image to view again]',
   undeliverableNote: '[{count, plural, one {# image} other {# images}} could not be delivered: {reasons}]',
   unrecognizedBecause: 'Could not fetch or recognize ({reason}); content unknown',
   snapshotUnreadable:

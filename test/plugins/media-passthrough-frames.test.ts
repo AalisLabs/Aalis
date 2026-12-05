@@ -479,7 +479,9 @@ describe('agent:llm:before 中间件接线', () => {
     };
     await host.hooks.use.run('agent:llm:before', data as never);
     expect(data.messages[0].images).toEqual([STATIC_PNG]);
-    expect(data.messages[0].content).toMatch(/^看看\n\[2 张图交不出：动图抽不出帧[^；]*；格式是 BMP[^\]]*\]$/);
+    expect(data.messages[0].content).toMatch(
+      /^看看\n\[1 张图已随这条消息交给你，不用再调 analyze_image 看\]\n\[2 张图交不出：动图抽不出帧[^；]*；格式是 BMP[^\]]*\]$/,
+    );
     expect(data.messages[1].images).toEqual([]);
     expect(data.messages[1].content).toMatch(/^\{"ok":true\}\n\[1 张图交不出：格式是 BMP/);
     // 只有图、没写字的：正文就是这一行
@@ -490,6 +492,30 @@ describe('agent:llm:before 中间件接线', () => {
       expect.stringContaining(bmp.slice(0, 40)),
     ]);
     await app.stop();
+  });
+
+  it('交原图：这条输入附的图交出了的，正文后面另起一行写明已随消息交给她、不用再调 analyze_image 看；工具结果、交描述与看不了的不写', async () => {
+    const delivered = await runHookWith('main', false);
+    expect(delivered.messages[1].content).toBe('先到的输入\n[1 张图已随这条消息交给你，不用再调 analyze_image 看]');
+    expect(delivered.messages[2].content).toBe('后到的输入\n[2 张图已随这条消息交给你，不用再调 analyze_image 看]');
+    for (const [visionMode, acceptsImages] of [
+      ['model', true],
+      ['main', false],
+    ] as const) {
+      const data = await runHookWith(visionMode, false, acceptsImages);
+      expect(data.messages.map(m => m.content)).toEqual(['头', '先到的输入', '后到的输入']);
+    }
+    const { app, host } = await bootMedia('main');
+    const tool = {
+      messages: [{ role: 'tool' as const, content: '{"ok":true}', toolCallId: 'c1', images: [STATIC_PNG] }],
+      tools: [],
+      sessionId: 's',
+      acceptsImages: true,
+      dryRun: false,
+    };
+    await host.hooks.use.run('agent:llm:before', tool as never);
+    await app.stop();
+    expect(tool.messages[0]).toMatchObject({ content: '{"ok":true}', images: [STATIC_PNG] });
   });
 
   it('工具循环重跑钩子：同一份 images 只变换一次（成功不重做，失败不重试、原因不重复写）', async () => {

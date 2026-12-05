@@ -205,7 +205,7 @@ describe('agent:llm:before 中间件：主模型读描述时也必须过形态�
 
     expect(data.messages[0].images).toEqual([good]);
     expect(data.messages[0].content).toBe(
-      '这两张各是什么\n[2 张图交不出：JPEG 文件不完整（可能下载或保存时被截断）或读不出宽高；宽高 12000×12000，超过每边 8000 像素的上限]',
+      '这两张各是什么\n[1 张图已随这条消息交给你，不用再调 analyze_image 看]\n[2 张图交不出：JPEG 文件不完整（可能下载或保存时被截断）或读不出宽高；宽高 12000×12000，超过每边 8000 像素的上限]',
     );
   });
 });
