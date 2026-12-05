@@ -296,6 +296,8 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
         return `${head}这一轮没有回复。`;
       case 'aborted':
         return `${head}这一轮被停下了。`;
+      case 'interrupted':
+        return `${head}这一轮被打断了（${toSource(result.error) ?? '没有原因'}），没做完。要不要接着做由 owner 在它的会话里点「继续」决定，不要自己叫它接着做。`;
       case 'error':
         return `${head}这一轮出错：${toSource(result.error) ?? '没有原因'}`;
       case 'none':
@@ -682,12 +684,16 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
   }
 
   const lastTurnOf = (session: SessionInfo) => lastTurns.get(session.id) ?? session.lastTurn;
-  /** 子代理此刻的状态：忙时进行中；否则按最近一轮的结局，出错 error、被停下 stopped、其余 completed；从没跑过一轮的取会话状态 */
+  /**
+   * 子代理此刻的状态：忙时进行中；否则按最近一轮的结局，回复了与没回复的 completed、被停下 stopped，别的照结局写（被打断
+   * interrupted、出错 error）；从没跑过一轮的取会话状态
+   */
   function statusOf(session: SessionInfo): string {
     if (busy(session.id)) return 'active';
     const last = lastTurnOf(session);
     if (!last) return session.status;
-    return last.outcome === 'error' ? 'error' : last.outcome === 'aborted' ? 'stopped' : 'completed';
+    if (last.outcome === 'replied' || last.outcome === 'silent') return 'completed';
+    return last.outcome === 'aborted' ? 'stopped' : last.outcome;
   }
 
   tools.use.register({
@@ -700,7 +706,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
         name: 'subagent_wait',
         description: [
           '等本会话派出的子代理（直接子代理）做完这一轮：等到每一个都不在跑，或等满时限。',
-          '返回每个的状态（active 进行中、completed 已完成、error 出错、stopped 被停下）、结果与出错原因；取到的结果不再另行通知。',
+          '返回每个的状态（active 进行中、completed 已完成、error 出错、stopped 被停下、interrupted 被打断）、结果与出错或被打断的原因；取到的结果不再另行通知。',
           'timeout_seconds 为 0 时不等，回此刻的状态。已销毁的回不存在。',
         ].join('\n'),
         parameters: {
@@ -747,7 +753,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
           type: typeNameOf(session),
           status,
           result: session.result ?? null,
-          reason: status === 'error' ? toSource(lastTurnOf(session)?.error) : undefined,
+          reason: status === 'error' || status === 'interrupted' ? toSource(lastTurnOf(session)?.error) : undefined,
           task: session.inputContext ?? null,
         };
       });
@@ -962,7 +968,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
         to: target.id,
         outcome: result.outcome,
         reply: result.reply ?? '',
-        ...(result.outcome === 'error' ? { reason: toSource(result.error) } : {}),
+        ...(result.outcome === 'error' || result.outcome === 'interrupted' ? { reason: toSource(result.error) } : {}),
       });
     },
   });

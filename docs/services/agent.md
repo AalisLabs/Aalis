@@ -50,7 +50,7 @@ export interface AgentService {
 | `agent:tool:before` | 每个工具执行前 | `{ name, args, toolCallContext }` |
 | `agent:tool:after` | 每个工具执行后 | `{ name, result, toolCallContext }` |
 | `agent:reply:before` | 定稿前，回复校验/修复 | `{ content, archiveContent?, visibleContent?, sessionId, …; retryRequested?, retryFeedback?, attempt?, maxRetries? }` |
-| `agent:turn:after` | 回合终态（四条路径都发；这一轮被 `agent:turn:before` 拦下时不发） | `{ inputs, reply, outcome, error?, sessionId, turnId }`。`outcome ∈ 'replied'｜'silent'｜'aborted'｜'error'`；`error` 只在结局为 `error` 时带，是一句原因 |
+| `agent:turn:after` | 回合终态（五条路径都发；这一轮被 `agent:turn:before` 拦下时不发） | `{ inputs, reply, outcome, error?, sessionId, turnId }`。`outcome ∈ 'replied'｜'silent'｜'aborted'｜'interrupted'｜'error'`；`error` 只在结局为 `error`、`interrupted` 时带，是一句原因 |
 
 钩子用 `hooks.use.middleware` 注册，`hooks` 描述符来自 `@aalis/api-hooks`（见 [api-hooks](../api/api-hooks.md)）。要让 TS 看到这些键，需把 `@aalis/api-agent` 加进依赖。
 
@@ -147,7 +147,7 @@ export default definePlugin({
 
 **服务缺失**：`memory`、`gateway` 等是 optional 依赖（required 的几项见 §1）。`memory` 缺失则无历史；`gateway` 缺失则 fallback 到 `events.use.emit('outbound:message')`（**跳过审计/脱敏/限速/authority 中间件链，仅限测试/嵌入式**）。
 
-**关停**：默认实现在 `lifecycle.use.onDispose` 里停下全部在跑的一轮、放掉排着与待插入的（与停止键同一条收尾路径，放掉的归档），等它们落定；清理开始之后交给通道的输入一律放掉（归档）、不开轮。清理时本插件已不对外发布服务，它登记的钩子、监听与指令已撤，之后到的只有开始关之前已进了 `handleMessage`、还在逐条处理或等按住的会话放开的输入。停下的一轮的停下标记与回合记录、放掉的排着与待插入的输入经 `message-archive` 写进历史，在清理返回之前写完：它是 required，提供者等本插件关完才开始关；单独 unload / disable / reload 存档的提供者而没有别的提供者时，本插件随之被定下要关、先关完。清理开始之后才交给通道的输入照样去归档，但清理不等它们：存档的提供者那时可能已开始关，写不进的记一条告警，这条输入不进历史。session-manager 同是 required：本插件先关完，停下的那一轮先经它的回合钩子记成被停下，它才开始关。llm 也是 required：最后一个模型插件要关时本插件先关完，等模型输出的那一轮记成被停下，不被先关的模型插件掐断成出错。memory / tools / gateway 是 optional，关闭时与本插件没有先后（`packages/plugin-agent/src/index.ts`）。
+**关停**：默认实现在 `lifecycle.use.onDispose` 里停下全部在跑的一轮（记成被打断，`outcome=interrupted`）、放掉排着与待插入的（与停止键同一条收尾路径，放掉的归档），等它们落定；清理开始之后交给通道的输入一律放掉（归档）、不开轮。清理时本插件已不对外发布服务，它登记的钩子、监听与指令已撤，之后到的只有开始关之前已进了 `handleMessage`、还在逐条处理或等按住的会话放开的输入。被打断的一轮的被打断标记与回合记录、放掉的排着与待插入的输入经 `message-archive` 写进历史，在清理返回之前写完：它是 required，提供者等本插件关完才开始关；单独 unload / disable / reload 存档的提供者而没有别的提供者时，本插件随之被定下要关、先关完。清理开始之后才交给通道的输入照样去归档，但清理不等它们：存档的提供者那时可能已开始关，写不进的记一条告警，这条输入不进历史。session-manager 同是 required：本插件先关完，停下的那一轮先经它的回合钩子记成被打断，它才开始关。llm 也是 required：最后一个模型插件要关时本插件先关完，等模型输出的那一轮记成被打断，不被先关的模型插件掐断成出错。memory / tools / gateway 是 optional，关闭时与本插件没有先后（`packages/plugin-agent/src/index.ts`）。
 
 ## 6. 能力 / 风险 → 影响
 
@@ -165,7 +165,7 @@ export default definePlugin({
 
 ## 7. 边界情形与注意事项
 
-**`abort` 中止不了已经进入 `execute` 的工具**：`AbortSignal` 在 LLM 流式消费、工具循环每次迭代头部，以及流结束标记 / 落库 / 外发之前的提交点被检查；提交点之前被中止的回合不落库、不外发，按 `outcome=aborted` 收尾。一旦进入并行 `tools.use.execute()`，当前在飞的 handler 会执行完毕，副作用照常发生，只是下一轮 LLM 不再发起。默认实现把 `signal` 放进 `ToolCallContext`，工具 handler 可自行尊重它；契约不强制每个工具都中断。
+**`abort` 中止不了已经进入 `execute` 的工具**：`AbortSignal` 在 LLM 流式消费、工具循环每次迭代头部，以及流结束标记 / 落库 / 外发之前的提交点被检查；提交点之前被中止的回合不落库、不外发，按 `outcome=aborted` 收尾（关停时停下的按 `interrupted`）。一旦进入并行 `tools.use.execute()`，当前在飞的 handler 会执行完毕，副作用照常发生，只是下一轮 LLM 不再发起。默认实现把 `signal` 放进 `ToolCallContext`，工具 handler 可自行尊重它；契约不强制每个工具都中断。
 
 **abort 路径不回滚已完成的工具记录**（有意为之）：删除会让 agent「忘记自己刚做过的有副作用的事」导致下一轮重复调用。真正的 orphan 由 `sanitizeToolCallHistory` 在装载历史时兜底过滤。
 

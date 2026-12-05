@@ -79,6 +79,9 @@ describe('给子代理传话', () => {
     const failing = send({ to: id, wait: true });
     await hub.deliveryTurn('error', { error: '<原因>' });
     expect(await failing).toEqual({ to: id, outcome: 'error', reply: '', reason: '<原因>' });
+    const cut = send({ to: id, wait: true });
+    await hub.deliveryTurn('interrupted', { error: '<断网>' });
+    expect(await cut).toEqual({ to: id, outcome: 'interrupted', reply: '', reason: '<断网>' });
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(hub.notices).toHaveLength(1);
   });

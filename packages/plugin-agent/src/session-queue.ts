@@ -51,6 +51,8 @@ export interface Turn {
   reason?: string;
   /** 停下它的人：有人停时才有 */
   stoppedBy?: StoppedBy;
+  /** 是 agent 停下时（停机、重载、停用）被停下的：结局记成被打断，不是被停下 */
+  interrupted?: boolean;
   /** 被不归档的停止作废了（见 {@link SessionQueues.stop}）：还没开始归档的输入不再归档 */
   discarded?: boolean;
 }
@@ -239,7 +241,7 @@ export class SessionQueues {
    * 停下这个会话在跑的一轮（turnId 给了而对不上时什么也不停）：它不再收输入，待插入的转为排队、之后到的排队，开下一轮；queued
    * 为真时连同排队与待插入的一起放掉。archive 为假时不等逐条处理：这一轮与放掉的输入（这一次与之前放掉、agent 还没归档的）
    * 当场作废（这一轮记下 discarded），不归档，还在做的处理完结果不用；agent 已经开始逐条归档的（开轮这一批开始归档之后、插入点
-   * 取走的）不收回，照样归档完。by 是停下它的人。返回是否停下了在跑的一轮
+   * 取走的）不收回，照样归档完。by 是停下它的人；interrupted 为真时这一轮记成被打断（agent 停下时）。返回是否停下了在跑的一轮
    */
   stop(
     sessionId: string,
@@ -249,7 +251,8 @@ export class SessionQueues {
       reason,
       by,
       archive,
-    }: { turnId?: string; queued?: boolean; reason?: string; by?: StoppedBy; archive: boolean },
+      interrupted,
+    }: { turnId?: string; queued?: boolean; reason?: string; by?: StoppedBy; archive: boolean; interrupted?: boolean },
   ): boolean {
     const channel = this.#channels.get(sessionId);
     if (turnId !== undefined && channel?.running?.turn.turnId !== turnId) return false;
@@ -257,6 +260,7 @@ export class SessionQueues {
     if (running) {
       running.turn.reason = reason;
       running.turn.stoppedBy = by;
+      running.turn.interrupted = interrupted;
       running.turn.controller.abort();
       this.close(running.turn);
     }
@@ -348,15 +352,18 @@ export class SessionQueues {
   }
 
   /** 停下这些会话在跑的一轮、放掉排队与待插入的，返回它们都落定的 Promise */
-  stopAll(sessionIds: readonly string[], options: { archive: boolean; reason: string }): Promise<void> {
+  stopAll(
+    sessionIds: readonly string[],
+    options: { archive: boolean; reason: string; interrupted?: boolean },
+  ): Promise<void> {
     for (const sessionId of sessionIds) this.stop(sessionId, { ...options, queued: true });
     return Promise.all(sessionIds.map(sessionId => this.settled(sessionId))).then(() => undefined);
   }
 
-  /** 关闭（停机）：之后到的一律放掉；停下全部在跑的一轮、放掉全部排队项（都归档），返回它们都落定的 Promise */
+  /** 关闭（停机）：之后到的一律放掉；停下全部在跑的一轮（记成被打断）、放掉全部排队项（都归档），返回它们都落定的 Promise */
   shutdown(): Promise<void> {
     this.#closed = true;
-    return this.stopAll(this.sessions(), { archive: true, reason: '停机' });
+    return this.stopAll(this.sessions(), { archive: true, reason: '停机', interrupted: true });
   }
 
   /** 有在跑的一轮的会话（排着输入的会话一定有在跑的一轮：一轮落定时当场交出下一批） */

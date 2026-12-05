@@ -15,7 +15,7 @@ import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 
 // ════════════════════════════════════════════════════════════
 // 拆卸（reload / unload / stop）必须中止进行中的回合，走已有 AbortError 收尾
-// （outbound:stream done + turn:after outcome=aborted，不把半截回复当完成投递）。
+// （outbound:stream done + turn:after outcome=interrupted，不把半截回复当完成投递）。
 // agent 在清理里停下回合并等它落定。agent required 存档、存档 required memory，所以这时 memory 的提供者还在，
 // 等 agent 关完才开始关。只卸 agent 时，根激活还活着，用来收出站事件。
 // ════════════════════════════════════════════════════════════
@@ -28,7 +28,7 @@ const AGENT_CONFIG = {
 };
 
 describe('plugin-agent 拆卸时中止在飞回合', () => {
-  it('拆卸后在飞回合以 aborted 收尾，而不是在已拆卸的激活上执行完投递', async () => {
+  it('拆卸后在飞回合以 interrupted 收尾，而不是在已拆卸的激活上执行完投递', async () => {
     const app = new App({ logLevel: 'error' });
     await registerHubs(app);
     // 每个 chunk 前等 300ms：给拆卸留出「回合在飞」的窗口
@@ -161,7 +161,7 @@ describe('plugin-agent 拆卸时中止在飞回合', () => {
     await app.stop();
   });
 
-  it('app.stop() 等到在飞回合 aborted 收尾，且收尾时 memory 仍可用', async () => {
+  it('app.stop() 等到在飞回合 interrupted 收尾，且收尾时 memory 仍可用', async () => {
     const order: string[] = [];
     let memoryProviderOpen = true;
     let memoryOpenAtAbort = false;
@@ -195,14 +195,14 @@ describe('plugin-agent 拆卸时中止在飞回合', () => {
     const host = app.bind({ events, hooks, agent: agentService, memory });
     host.hooks.use.middleware('agent:turn:after', async (data, next) => {
       await next();
-      if (data.outcome !== 'aborted') return;
+      if (data.outcome !== 'interrupted') return;
       memoryOpenAtAbort = memoryProviderOpen;
       try {
         await host.memory.use.getHistory(data.sessionId, 50);
       } catch {
         memoryOpenAtAbort = false;
       }
-      order.push('turn:aborted');
+      order.push('turn:interrupted');
     });
 
     const sessionId = 'test:stop-abort';
@@ -223,8 +223,11 @@ describe('plugin-agent 拆卸时中止在飞回合', () => {
     expect(turnDone, 'stop() 应等到回合 AbortError 收尾，而不是只 abort 信号').toBe(true);
     await turn;
 
-    expect(memoryOpenAtAbort, 'aborted 收尾必须发生在 memory 提供者仍可用时').toBe(true);
-    expect(order, 'memory 提供者的 onDispose 必须晚于回合 aborted 收尾').toEqual(['turn:aborted', 'memory:onDispose']);
+    expect(memoryOpenAtAbort, 'interrupted 收尾必须发生在 memory 提供者仍可用时').toBe(true);
+    expect(order, 'memory 提供者的 onDispose 必须晚于回合 interrupted 收尾').toEqual([
+      'turn:interrupted',
+      'memory:onDispose',
+    ]);
     const hist = await inner.getHistory(sessionId, 50);
     expect(
       hist.some(m => m.role === 'assistant' && String(m.content).includes('should-not-land')),

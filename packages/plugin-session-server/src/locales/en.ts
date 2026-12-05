@@ -42,6 +42,7 @@ export default defineLocale<Source>()({
   toolLimit: 'Tool calls reached the limit for this turn; you can let the assistant continue',
   unsentSilent: 'Not sent: this turn ended silently',
   unsentAborted: 'Not sent: the turn was stopped',
+  unsentInterrupted: 'Not sent: the turn was interrupted',
   unsentError: 'Not sent: the turn failed',
   beforeToolUnsent: 'Not sent: what is said before calling a tool is not sent to the room',
   retried: 'Not sent: the format check failed, so the reply was retried',

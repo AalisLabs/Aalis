@@ -45,25 +45,29 @@ async function setup(stored?: Record<string, Record<string, unknown>>) {
   const sm = host.sessionManager.use;
 
   let turns = 0;
-  /** 按 agent 的顺序跑一轮；不给结局时不发 agent:turn:after（消息被拦下的一轮）。原因可以是文字对象 */
-  const turn = (sessionId: string, outcome?: Outcome, error?: string | TextRef) => {
-    const message: IncomingMessage = { content: '<占位>', sessionId, platform: 'webui' };
+  /**
+   * 按 agent 的顺序跑一轮；不给结局时不发 agent:turn:after（消息被拦下的一轮）。原因可以是文字对象。inputs 是这一轮的各条输入，
+   * 缺省为一条没有发言者的
+   */
+  const turn = (
+    sessionId: string,
+    outcome?: Outcome,
+    error?: string | TextRef,
+    inputs: IncomingMessage[] = [{ content: '<占位>', sessionId, platform: 'webui' }],
+  ) => {
     const turnId = `t${++turns}`;
-    return host.hooks.use.run(
-      'agent:turn:before',
-      { turnId, sessionId: message.sessionId, inputs: [{ message }] },
-      async () => {
-        if (!outcome) return;
-        await host.hooks.use.run('agent:turn:after', {
-          inputs: [{ message }],
-          reply: outcome === 'replied' ? '<回复>' : '',
-          outcome,
-          ...(error === undefined ? {} : { error }),
-          sessionId,
-          turnId,
-        });
-      },
-    );
+    const live = inputs.map(message => ({ message }));
+    return host.hooks.use.run('agent:turn:before', { turnId, sessionId, inputs: live }, async () => {
+      if (!outcome) return;
+      await host.hooks.use.run('agent:turn:after', {
+        inputs: live,
+        reply: outcome === 'replied' ? '<回复>' : '',
+        outcome,
+        ...(error === undefined ? {} : { error }),
+        sessionId,
+        turnId,
+      });
+    });
   };
 
   const usage = (fields: Partial<LLMUsageEvent>) =>
@@ -103,7 +107,7 @@ describe('lastTurn：每一轮结束时记下结局与结束时间', () => {
     await flush();
     expect(mem.meta.get(session.id)?.lastTurn).toEqual(failed);
 
-    // 原因只跟着 error：别的结局即使带了也不记
+    // 原因只跟着 error 与 interrupted：别的结局即使带了也不记
     for (const [at, outcome] of [
       [20_000, 'replied'],
       [30_000, 'silent'],
@@ -169,6 +173,98 @@ describe('lastTurn：每一轮结束时记下结局与结束时间', () => {
   });
 });
 
+describe('被打断的一轮：带原因与这一轮的事实（origin），供「继续」以同一轮的人续', () => {
+  const owner = { platform: 'qq', userId: '10001' };
+  const member = { platform: 'qq', userId: '20002' };
+  const said = (sessionId: string, who: { platform: string; userId: string }): IncomingMessage => ({
+    content: '<话>',
+    sessionId,
+    platform: who.platform,
+    userId: who.userId,
+  });
+
+  it('interrupted 带原因与 origin（平台、发言者、这一轮的人、来源），会话收口为 completed', async () => {
+    const { sm, turn } = await setup();
+    const session = await sm.createSession({ name: '<会话>' });
+    await turn(session.id, 'interrupted', '<断网>', [said(session.id, member)]);
+
+    expect(sm.getSession(session.id)?.status).toBe('completed');
+    expect(sm.getSession(session.id)?.lastTurn).toEqual({
+      outcome: 'interrupted',
+      endedAt: expect.any(Number),
+      error: '<断网>',
+      origin: { platform: 'qq', userId: '20002', people: [member] },
+    });
+  });
+
+  it('名单是各条输入的人按先后去重（插进来的也算）；几个人说话时没有发言者；发起它的那一轮留着；没有的项不写键', async () => {
+    const { sm, turn } = await setup();
+    const session = await sm.createSession({ name: '<会话>' });
+    const parent = { platform: 'qq', userId: '10001', people: [owner], source: undefined };
+    await turn(session.id, 'interrupted', '<停机>', [
+      said(session.id, member),
+      said(session.id, owner),
+      said(session.id, member),
+    ]);
+    // 没有的项不写键：存储可能把值为 undefined 的键存成 null，读回时对不上形状
+    expect(sm.getSession(session.id)?.lastTurn?.origin).toStrictEqual({ platform: 'qq', people: [member, owner] });
+
+    await turn(session.id, 'interrupted', '<停机>', [
+      { content: '<续做>', sessionId: session.id, platform: 'qq', source: 'zz:notice', fromTurn: parent },
+    ]);
+    expect(sm.getSession(session.id)?.lastTurn?.origin).toStrictEqual({
+      platform: 'qq',
+      userId: '10001',
+      people: [owner],
+      source: 'zz:notice',
+      fromTurn: { platform: 'qq', userId: '10001', people: [owner] },
+    });
+  });
+
+  it('别的结局不带 origin；下一轮结束时换掉', async () => {
+    const { sm, turn } = await setup();
+    const session = await sm.createSession({ name: '<会话>' });
+    for (const outcome of ['replied', 'silent', 'aborted', 'error'] as const) {
+      await turn(session.id, outcome, '<原因>', [said(session.id, member)]);
+      expect(sm.getSession(session.id)?.lastTurn, outcome).not.toHaveProperty('origin');
+    }
+    await turn(session.id, 'interrupted', '<断网>', [said(session.id, member)]);
+    await turn(session.id, 'replied', undefined, [said(session.id, member)]);
+    expect(sm.getSession(session.id)?.lastTurn).toEqual({ outcome: 'replied', endedAt: expect.any(Number) });
+  });
+
+  it('落盘再读回原样在；origin 的形状不对时整个 lastTurn 丢掉', async () => {
+    const { app, sm, mem, turn } = await setup();
+    const session = await sm.createSession({ name: '<会话>' });
+    await turn(session.id, 'interrupted', '<停机>', [said(session.id, member)]);
+    const expected = sm.getSession(session.id)?.lastTurn;
+    await app.stop();
+    const stored = JSON.parse(JSON.stringify(Object.fromEntries(mem.meta))) as Record<string, Record<string, unknown>>;
+    const restarted = await setup(stored);
+    expect(restarted.sm.getSession(session.id)?.lastTurn).toEqual(expected);
+    await restarted.app.stop();
+
+    const broken = (origin: unknown) => ({
+      ...stored,
+      [session.id]: { ...stored[session.id], lastTurn: { outcome: 'interrupted', endedAt: 1, origin } },
+    });
+    for (const origin of [
+      { people: [member] },
+      { platform: 'qq', people: [{ platform: 'qq' }] },
+      { platform: 'qq', people: [{ platform: 'qq', userId: '' }] },
+      { platform: 'qq', people: [{ platform: '', userId: '20002' }] },
+      { platform: 'qq', userId: 3, people: [] },
+      { platform: 'qq', people: [], source: 3 },
+      { platform: 'qq', people: [], fromTurn: { platform: 'qq' } },
+      'qq',
+    ]) {
+      const loaded = await setup(broken(origin));
+      expect(loaded.sm.getSession(session.id)?.lastTurn, JSON.stringify(origin)).toBeUndefined();
+      await loaded.app.stop();
+    }
+  });
+});
+
 describe('子会话与根会话同一套收口', () => {
   it('子会话最后一轮结束：出错为 error 并带原因，其余为 completed，被停止从 lastTurn 看出', async () => {
     const { sm, turn } = await setup();
@@ -176,13 +272,14 @@ describe('子会话与根会话同一套收口', () => {
 
     for (const [outcome, status] of [
       ['error', 'error'],
+      ['interrupted', 'completed'],
       ['aborted', 'completed'],
       ['silent', 'completed'],
       ['replied', 'completed'],
     ] as const) {
       const child = await sm.createChildSession(parent.id, { name: `<子会话 ${outcome}>` });
       expect(child.status).toBe('active');
-      await turn(child.id, outcome, outcome === 'error' ? '<原因>' : undefined);
+      await turn(child.id, outcome, outcome === 'error' || outcome === 'interrupted' ? '<原因>' : undefined);
       expect(sm.getSession(child.id)?.status, outcome).toBe(status);
       expect(sm.getSession(child.id)?.lastTurn?.outcome, outcome).toBe(outcome);
     }

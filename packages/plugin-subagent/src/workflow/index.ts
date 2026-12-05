@@ -235,7 +235,8 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
           );
         }
         if (result.outcome === 'none') throw new TextError(t('agentNoTurn', { session }));
-        if (result.outcome === 'error' || result.outcome === 'aborted') {
+        // 做完了的只有回复了与没回复的两种：别的结局（出错、被停下、被打断）都是没做完
+        if (result.outcome !== 'replied' && result.outcome !== 'silent') {
           throw new TextError(t('agentNotCompleted', { outcome: result.outcome, session }));
         }
         return result.reply ?? '';

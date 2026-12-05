@@ -11,6 +11,7 @@ import type { ChatModelRequest, ChatResponse, LLMModel, ModelRef } from '@aalis/
 import {
   estimateMsgTokens,
   estimateTextTokens,
+  isTransient,
   LLMCapabilities,
   listLLMModels,
   llm as llmService,
@@ -84,6 +85,7 @@ import {
   formatToolArgsForLog,
   hasAttachmentDescriptions,
   INPUT_CONVENTIONS,
+  interruptedNote,
   parseToolArguments,
   queuedNote,
   readHistory,
@@ -110,21 +112,21 @@ const uses = {
   commands: optional(commandsService),
   tools: optional(toolsService),
   /**
-   * 对话模型。必需：停机或模型插件停下而没有别的模型时，它的提供者等 agent 关完才开始关，agent 手上等模型输出的那一轮记成被停下，
+   * 对话模型。必需：停机或模型插件停下而没有别的模型时，它的提供者等 agent 关完才开始关，agent 手上等模型输出的那一轮记成被打断，
    * 不会被先关的模型插件掐断、记成出错
    */
   llm: llmService,
   memory: optional(memoryService),
   persona: optional(personaService),
   /**
-   * 输入、回复、工具调用组、停下标记与回合记录都经它写进历史。清理时停下的一轮的停下标记与回合记录、当时排着与待插入而被放掉的
+   * 输入、回复、工具调用组、停下标记与回合记录都经它写进历史。清理时被打断的一轮的被打断标记与回合记录、当时排着与待插入而被放掉的
    * 输入也经它写，在清理返回之前写完：它是必需依赖，它的提供者等 agent 关完才开始关。清理开始之后才交给通道的输入不在此列，
    * 见 run() 里的清理
    */
   messageArchive: messageArchiveService,
   /**
    * 每一轮开始与结束时经它的钩子记下结局。必需依赖：它的提供者等 agent 关完才开始关，
-   * 停机时停下的那一轮照常记成被停下
+   * 停机时停下的那一轮照常记成被打断
    */
   sessionManager: sessionManagerService,
   /** 判谁是 owner：没有归档的输入当轮正文的发送者前缀（与存档同一规则，speakerOf）、/stop 的发出者 */
@@ -764,19 +766,30 @@ class DefaultAgent implements AgentService {
     /** 这一轮落过工具调用组 */
     let savedGroups = false;
     /**
-     * 收尾：还没写回合记录的（静默、中止、出错）落一条只带回合 id 与记录的事件标记，不进模型、不进摘要，会话服务据此在历史里还原
-     * 这一轮的结局；中止的先落一条给下一轮的模型看的停下标记。再发 agent:turn:after
+     * 收尾：还没写回合记录的（静默、被停下、被打断、出错）落一条只带回合 id 与记录的事件标记，不进模型、不进摘要，会话服务据此在
+     * 历史里还原这一轮的结局；被停下、被打断的先落一条给下一轮的模型看的停下标记或被打断标记。再发 agent:turn:after。error 在
+     * 出错与被打断时给
      */
     const end = async (
       outcome: TurnOutcome,
       { reply = '', error }: { reply?: string; error?: string | TextRef } = {},
     ): Promise<TurnOutcome> => {
+      // agent 停下时被停下的一轮（见 SessionQueues.shutdown）是被打断：中止收尾的几条路径都传 aborted，在这里一处改
+      if (outcome === 'aborted' && turn.interrupted) return end('interrupted', { error: t('agentStopped') });
       if (!recorded) {
         recorded = true;
         // 只在这一轮在历史里留下了输入或工具调用组时写：什么也没留下时（空闲开话题还没调工具就被停下），下一轮模型看到的上文是
         // 之前已经答完的一轮，写「上面这一轮被停下了」会被读成上一句回复没发出
-        if (outcome === 'aborted' && (savedGroups || inputs.some(input => input.archived))) {
-          await this.saveToMemory(sessionId, stoppedNote(this.stopperLabel(sessionId, turn.stoppedBy), turnId));
+        if (
+          (outcome === 'aborted' || outcome === 'interrupted') &&
+          (savedGroups || inputs.some(input => input.archived))
+        ) {
+          await this.saveToMemory(
+            sessionId,
+            outcome === 'aborted'
+              ? stoppedNote(this.stopperLabel(sessionId, turn.stoppedBy), turnId)
+              : interruptedNote(toSource(error!), turnId),
+          );
         }
         await this.saveToMemory(sessionId, {
           role: 'system',
@@ -1511,23 +1524,26 @@ class DefaultAgent implements AgentService {
       if (err instanceof DOMException && err.name === 'AbortError') {
         await this.caps.events.use.emit('outbound:stream', { sessionId, turnId, platform, done: true });
 
-        // 中止同样是回合终态：发 agent:turn:after(outcome=aborted) 让生命周期订阅方收尾——
+        // 中止同样是回合终态：发 agent:turn:after（outcome=aborted，agent 停下时是 interrupted）让生命周期订阅方收尾——
         // 编排的 agent 节点在等这一轮的结果，不发它就要等到超时才失败。
         return end('aborted');
       }
 
+      // 模型请求瞬时失败（重试也没成，或流式交出一块之后断开）的是被打断，别的是出错
+      const outcome = isTransient(err) ? 'interrupted' : 'error';
       const error = textOf(err);
-      this.logger.error(`处理消息失败: ${toSource(error)}`);
+      if (outcome === 'interrupted') this.logger.warn(`这一轮被打断: ${toSource(error)}`);
+      else this.logger.error(`处理消息失败: ${toSource(error)}`);
 
       // 异常同样要结束流：不发 done，会话里流式输出的条目不结束。顺序与正常收尾一致——先 done 再发消息。
       await this.caps.events.use.emit('outbound:stream', { sessionId, turnId, platform, done: true });
       if (!reportOnly) {
-        const text = t('turnError', { error });
+        const text = t(outcome === 'interrupted' ? 'turnInterrupted' : 'turnError', { error });
         await this.dispatchOutbound({ content: toSource(text), text, sessionId, platform, source: 'system', turnId });
       }
 
-      // 异常也是回合终态：同样发 turn:after(outcome=error)，等这一轮结果的订阅方才收得了尾。
-      return end('error', { error });
+      // 异常也是回合终态：同样发 turn:after，等这一轮结果的订阅方才收得了尾。
+      return end(outcome, { error });
     }
   }
 
@@ -2362,7 +2378,7 @@ function run(caps: Caps): void {
   const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);
   const agentImpl = new DefaultAgent(caps, cfg, caps.lifecycle.use.id);
   caps.provide.use(agentService, agentImpl);
-  // 清理时停下全部在跑的一轮、放掉排着与待插入的，等它们以 AbortError 收尾落定：停下的一轮的停下标记与回合记录、放掉的这些
+  // 清理时停下全部在跑的一轮、放掉排着与待插入的，等它们以 AbortError 收尾落定：被打断的一轮的被打断标记与回合记录、放掉的这些
   // 输入经存档写进历史，都在清理返回之前写完；存档是 required，它的提供者等本插件关完才开始关，写的时候它还在。清理开始之后
   // 交给通道的输入一律放掉、照样去归档，但清理不等它们。清理开始时本插件已不对外发布服务，这些是开始关之前已进了
   // handleMessage、还在逐条处理或等按住的会话放开的；它们归档时存档的提供者可能已开始关，写不进的由 archiveIncomingMessage

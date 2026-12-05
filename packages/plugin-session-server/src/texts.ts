@@ -41,6 +41,7 @@ const SOURCE = {
   toolLimit: '工具调用达到这一轮的上限，可以让她继续',
   unsentSilent: '没有发出：这一轮静默结束',
   unsentAborted: '没有发出：这一轮已停止',
+  unsentInterrupted: '没有发出：这一轮被打断',
   unsentError: '没有发出：回合出错',
   beforeToolUnsent: '没有发出：调用工具之前说的话不发到房间里',
   retried: '没有发出：格式校验没通过，已重试',

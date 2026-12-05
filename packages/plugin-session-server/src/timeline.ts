@@ -118,6 +118,7 @@ function merge(
 const UNSENT: Record<Exclude<Outcome, 'replied'>, TextRef> = {
   silent: t('unsentSilent'),
   aborted: t('unsentAborted'),
+  interrupted: t('unsentInterrupted'),
   error: t('unsentError'),
 };
 
@@ -456,7 +457,7 @@ export function createTimeline(deps: TimelineDeps) {
   }
 
   /**
-   * 回合结束：房间里没回复就收尾的，说过的话标出原因；生成了却没有执行的调用收尾（回合被停止的落成 aborted，其余失败）；
+   * 回合结束：房间里没回复就收尾的，说过的话标出原因；生成了却没有执行的调用收尾（回合被停下、被打断的落成 aborted，其余失败）；
    * 推回合的结局；房间里的回复等平台的送达结果
    */
   function end(turn: Turn): void {
@@ -465,7 +466,7 @@ export function createTimeline(deps: TimelineDeps) {
     dropCandidates(turn, turn.room && outcome !== 'replied' ? UNSENT[outcome] : undefined);
     for (const item of turn.items.values()) {
       if (item.kind !== 'tool-call' || item.status !== 'generating') continue;
-      item.status = outcome === 'aborted' ? 'aborted' : 'failed';
+      item.status = outcome === 'aborted' || outcome === 'interrupted' ? 'aborted' : 'failed';
       item.notExecuted = true;
       complete(turn, item);
     }

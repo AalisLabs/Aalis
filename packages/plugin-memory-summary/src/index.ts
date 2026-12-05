@@ -831,14 +831,14 @@ async function run(caps: Caps): Promise<void> {
     }
   });
 
-  // === 回合结束时判一次是否该压缩（中止与出错的回合不判）===
+  // === 回合结束时判一次是否该压缩（只判回复了与没回复的回合：被停下、被打断与出错的不判）===
   // 只认这一轮最后一次调用的用量：token:request 的快照不带 turnId，上一轮留下的属于别的回合；这一轮开始之后压成过或清空过的，
   // 它的用量是按那之前的历史算的，也不认。回合进行中不在后台改持久化的历史：长工具循环中途改历史，会与 agent 手里的
   // 消息列表对不上。可压缩部分按硬裁剪之前的历史算：裁掉的仍在会话里，全量压缩一并压掉。会话条数是回合结束时的、只数对话
   // 消息：结局为 replied 时最后一次调用之后还落库最终回复，加上它；silent 落库的回合记录是事件标记，不算
   hooks.use.middleware('agent:turn:after', async (data, next) => {
     await next();
-    if (data.outcome === 'aborted' || data.outcome === 'error') return;
+    if (data.outcome !== 'replied' && data.outcome !== 'silent') return;
     const { sessionId } = data;
     const usage = turnUsages.get(sessionId);
     const start = turnStarts.get(data.turnId);

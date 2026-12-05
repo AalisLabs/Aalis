@@ -1469,7 +1469,7 @@ describe('能停下一轮的', () => {
     expect(s.model.requests).toEqual([]);
   });
 
-  it('停机：app.stop 时在跑的一轮以 aborted 收尾，排着的 handleMessage 都落定、不开轮、已归档；停机之后才交来的那条（调用方之前取到了 agent 的实例）先做逐条处理，在这一轮落定之后带着处理的结果归档，同样不开轮', async () => {
+  it('停机：app.stop 时在跑的一轮以 interrupted 收尾，排着的 handleMessage 都落定、不开轮、已归档；停机之后才交来的那条（调用方之前取到了 agent 的实例）先做逐条处理，在这一轮落定之后带着处理的结果归档，同样不开轮', async () => {
     const s = await boot();
     const inner = s.host.services.use.get(memory) as MemoryService;
     // 中间件换掉整条输入：归档的是换过的那一条
@@ -1483,7 +1483,7 @@ describe('能停下一轮的', () => {
     s.host.hooks.use.middleware('agent:turn:after', async (data, next) => {
       await next();
       // 停机已经关了通道、放掉了排着的输入：这时才到的一条
-      if (data.outcome === 'aborted') late = pinned?.handleMessage({ content: '<迟>', ...WEBUI });
+      if (data.outcome === 'interrupted') late = pinned?.handleMessage({ content: '<迟>', ...WEBUI });
     });
     const held = s.model.hold(1);
     const a = s.say(WEBUI, '<甲>');
@@ -1495,9 +1495,9 @@ describe('能停下一轮的', () => {
     await s.app.stop();
     await Promise.all([a, b, x, late]);
 
-    expect(s.outcomes()).toEqual([['<甲>', 'aborted']]);
+    expect(s.outcomes()).toEqual([['<甲>', 'interrupted']]);
     const archived = await inner.getHistory(WEBUI.sessionId, 100);
-    expect(archived.map(shape)).toEqual(['<甲>', '停下标记', '结局 aborted', '<乙>', '<通知>', '<迟>']);
+    expect(archived.map(shape)).toEqual(['<甲>', '停下标记', '结局 interrupted', '<乙>', '<通知>', '<迟>']);
     expect(text(archived[5])).toContain('<迟的描述>');
   });
 

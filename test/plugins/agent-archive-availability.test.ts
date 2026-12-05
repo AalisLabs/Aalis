@@ -19,7 +19,7 @@ import { StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 
 // ════════════════════════════════════════════════════════════
 // agent 必需的存档服务（message-archive）：输入、回复、工具调用组、停下标记与回合记录都经它写进历史。收尾时 agent 停下在跑的
-// 一轮、放掉排队与待插入的输入，并把停下标记、回合记录与放掉的输入写进历史；存档的提供者要离开时 agent 先被拿下、整个关完，
+// 一轮（记成被打断）、放掉排队与待插入的输入，并把被打断标记、回合记录与放掉的输入写进历史；存档的提供者要离开时 agent 先被拿下、整个关完，
 // 提供者才开始关，这些写入因此都落得了地。模型是能阻塞某一次调用的替身（step-llm）。
 // ════════════════════════════════════════════════════════════
 
@@ -28,9 +28,9 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-/** 历史里的一条：输入取正文里的尖括号记号（前面是发送者前缀），停下标记与回合记录写成名字 */
+/** 历史里的一条：输入取正文里的尖括号记号（前面是发送者前缀），停下标记取开头的方括号，回合记录写成名字 */
 const shape = (m: Message) => {
-  if (m.kind === WellKnownKinds.TurnStopped) return '停下标记';
+  if (m.kind === WellKnownKinds.TurnStopped) return m.content?.match(/^\[[^\]]+\]/)?.[0];
   const record = m.metadata?.[WellKnownMetadataKeys.TurnRecord] as TurnRecord | undefined;
   if (record) return `结局 ${record.outcome}`;
   return m.content?.match(/<[^<>\s]+>/)?.[0] ?? m.content;
@@ -70,7 +70,7 @@ async function boot() {
 }
 
 describe('agent 必需的存档服务', () => {
-  it('存档的提供者要离开时 agent 先被拿下：在跑的一轮停下收尾，停下标记、回合记录与放掉的输入都写进历史', async () => {
+  it('存档的提供者要离开时 agent 先被拿下：在跑的一轮被打断收尾，被打断标记、回合记录与放掉的输入都写进历史', async () => {
     const h = await boot();
     const held = h.model.hold(1);
     const first = h.send('s', { content: '<甲>' });
@@ -82,7 +82,7 @@ describe('agent 必需的存档服务', () => {
     held.release();
     await Promise.all([first, second]);
 
-    expect((await h.history('s')).map(shape)).toEqual(['<甲>', '停下标记', '结局 aborted', '<乙>']);
+    expect((await h.history('s')).map(shape)).toEqual(['<甲>', '[被打断]', '结局 interrupted', '<乙>']);
     expect(h.app.plugins.getPlugin(agentPlugin.name)?.state, '存档不在时 agent 不激活').toBe('pending');
   });
 

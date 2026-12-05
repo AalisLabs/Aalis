@@ -122,11 +122,11 @@ model: <提供者实例 id>/<模型 id>  # 可选
 
 子代理里不是送达开的一轮（后台任务的结束通知开的、有人直接在子代理会话里说话开的）结束时，结果按同一条规则交给它的父会话，身份随那一轮。只对从会话的一轮里发出的送达交回结果；不在会话的一轮里发出的只记一条日志。
 
-通知：`source` 为 `subagent:result`，`hostNotice` 的种类是 `subagent-result`、`id` 是结束这一轮的会话 id（几个合成一条时用逗号连起来），`text` 是给人看的「<名字>这一轮结束了」；`content` 写给模型：「<名字>（<id>）这一轮回复了：」接回复原文，或静默、被停下、出错（带原因）、没开这一轮、用完预算；交给父会话的另写「你还有 k 个子代理在跑」。`fromTurn` 是发件那一轮。通知只在内存里攒着，重启或本插件重载时丢掉；发件会话已删的不发。
+通知：`source` 为 `subagent:result`，`hostNotice` 的种类是 `subagent-result`、`id` 是结束这一轮的会话 id（几个合成一条时用逗号连起来），`text` 是给人看的「<名字>这一轮结束了」；`content` 写给模型：「<名字>（<id>）这一轮回复了：」接回复原文，或静默、被停下、被打断（带原因，并写明要不要接着做由 owner 在它的会话里点「继续」决定、不要自己叫它接着做）、出错（带原因）、没开这一轮、用完预算；交给父会话的另写「你还有 k 个子代理在跑」。`fromTurn` 是发件那一轮。通知只在内存里攒着，重启或本插件重载时丢掉；发件会话已删的不发。
 
 ## 等待（`subagent_wait`）
 
-等到每一个都不忙，或等满 `min(timeout_seconds, maxWaitMs)`；`timeout_seconds` 为 0 时不等。调用被中止时回「调用已中止，不再等」。回 `{ allCompleted, timedOut, subagents: [{ id, name, type, status, result, reason, task }] }`：`status` 忙时为 `active`，否则按最近一轮的结局：出错 `error`（`reason` 带原因）、被停下 `stopped`、其余 `completed`；从没跑过一轮的取会话状态。最近一轮的结局在那一轮收尾时就记下，等待随即返回，不等会话管理那边的收口。已销毁的回「子代理不存在」。取走的结果不再另行通知。
+等到每一个都不忙，或等满 `min(timeout_seconds, maxWaitMs)`；`timeout_seconds` 为 0 时不等。调用被中止时回「调用已中止，不再等」。回 `{ allCompleted, timedOut, subagents: [{ id, name, type, status, result, reason, task }] }`：`status` 忙时为 `active`，否则按最近一轮的结局：回复了与没回复的 `completed`、被停下 `stopped`、被打断 `interrupted` 与出错 `error`（这两种 `reason` 带原因）；从没跑过一轮的取会话状态。最近一轮的结局在那一轮收尾时就记下，等待随即返回，不等会话管理那边的收口。已销毁的回「子代理不存在」。取走的结果不再另行通知。
 
 ## 会话之间传话
 
@@ -134,7 +134,7 @@ model: <提供者实例 id>/<模型 id>  # 可选
 
 解析出目标后交一次取用判定（`approveFor([takeFrom(调用所在会话, 目标)])`，见 [api-session-manager](../api/api-session-manager.md)）：判不出来历的拒；同一棵会话树在范围内；别的根会话按取用范围与主人给范围内外。门槛范围内外都只限 owner、要确认。之后再看网关、传话链与目标是子代理时的预算与并发。
 
-`wait` 为 true 时等对方那一轮的结果作为工具结果回 `{ to, outcome, reply }`（出错另带 `reason`），等满 `maxWaitMs` 还没结束回 `{ to, timedOut: true, state }`，之后的结果按没人等以通知交回；不带 `wait` 时立即回 `{ sent: true, to }`。发进聊天窗口里的会话时，她在那里的回复照常发进那个窗口，同时交回发件方。
+`wait` 为 true 时等对方那一轮的结果作为工具结果回 `{ to, outcome, reply }`（出错与被打断另带 `reason`），等满 `maxWaitMs` 还没结束回 `{ to, timedOut: true, state }`，之后的结果按没人等以通知交回；不带 `wait` 时立即回 `{ sent: true, to }`。发进聊天窗口里的会话时，她在那里的回复照常发进那个窗口，同时交回发件方。
 
 传话链：发件那一轮的 `fromTurn` 一层层往里数的层数（人亲手发来的一轮是 0）。送进去的一轮比发件那一轮多一层，结果通知带着发件那一轮，所以一来一回多一层；在同一轮里用 `wait` 等结果不加层。链长达到 `maxHops` 时 `session_send` 与 `subagent_create` 回「传话链已有 N 层，停下等人来」：两个会话互相传话、在全权档或确认关掉时没有人拦，会一直跑下去。
 
@@ -231,7 +231,7 @@ nodes:
 
 送进已有会话（写了 `sessionId` 的 `agent` 节点与 `send-message`）之前，运行身份要够 `session_send` 的门槛（owner 在覆盖里改过的按改过的）：节点不在任何会话的一轮里，按范围外的门槛判，不问确认。不够的节点失败、写明原因；权限服务不在时判不了，节点失败。
 
-`agent` 节点的结局：那一轮回复了，回复是输出；静默（`silent`）也算成功，输出空串；出错或被停下的节点失败；没开轮（在网关相位被挡下、被放掉）的立即失败；`timeoutSeconds`（默认 120，不超过 2147483）内没结束的失败，并停下它开的那一轮。
+`agent` 节点的结局：那一轮回复了，回复是输出；静默（`silent`）也算成功，输出空串；出错、被停下或被打断的节点失败（续做的结果不再回到已经收尾的那次运行）；没开轮（在网关相位被挡下、被放掉）的立即失败；`timeoutSeconds`（默认 120，不超过 2147483）内没结束的失败，并停下它开的那一轮。
 
 ### 定义者与运行身份
 

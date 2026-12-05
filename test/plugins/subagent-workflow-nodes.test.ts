@@ -238,7 +238,7 @@ describe('锚会话与节点子代理', () => {
 });
 
 describe('节点那一轮的结局', () => {
-  it('没有回复（silent）：节点成功、输出空串；出错：节点失败、写结局；没开轮：节点失败、写在网关相位被挡下', async () => {
+  it('没有回复（silent）：节点成功、输出空串；出错、被打断：节点失败、写结局；没开轮：节点失败、写在网关相位被挡下', async () => {
     const { hub, define, run, storedRuns } = await setup();
     await define(flow(agentNode('a', ['out: r'])));
     let running = run();
@@ -251,6 +251,12 @@ describe('节点那一轮的结局', () => {
     let out = await running;
     expect(out.status).toBe('failed');
     expect(out.nodes[0].error).toContain('outcome=error');
+
+    running = run();
+    await hub.deliveryTurn('interrupted', { error: '<断网>' });
+    out = await running;
+    expect(out.status).toBe('failed');
+    expect(out.nodes[0].error).toContain('outcome=interrupted');
 
     running = run();
     await hub.dropDelivery();

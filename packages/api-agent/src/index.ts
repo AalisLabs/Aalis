@@ -31,9 +31,12 @@ import type { IncomingMessage, Message, TurnRecord } from '@aalis/schema-message
  *   这一轮第一条输入的位置，schema-message 的 placeOf），记在最后落库的那条回复上，没有落库回复的一轮另落一条只带回合 id 与它的
  *   事件标记。会话服务按这两样还原时间线：不交回合时，输入不归进这一轮；不写回合记录时，历史里没有这一轮的结局与来源，压缩找不到
  *   截断点、不压一到就记下的话。读会话历史当这一轮的上文时跳过截断点之后一到就记下、还没补成最终样子的各条（schema-message 的
- *   afterCut：还在判定、排着或插进这一轮的话，插进来的作为输入交给模型）；那时已判完、补成了最终样子的照常在上文里。中止的一轮在
- *   历史里已有这一轮的输入或工具调用时，参考实现在回合记录之前另落一条停下标记（schema-message 的 TurnStopped，有 abort 交来的 by
- *   时写是谁），只给下一轮的模型看，会话服务不画它。
+ *   afterCut：还在判定、排着或插进这一轮的话，插进来的作为输入交给模型）；那时已判完、补成了最终样子的照常在上文里。被停下或被
+ *   打断的一轮在历史里已有这一轮的输入或工具调用时，参考实现在回合记录之前另落一条停下标记（schema-message 的 TurnStopped，被停下
+ *   的有 abort 交来的 by 时写是谁，被打断的写原因），只给下一轮的模型看，会话服务不画它。
+ * - 一轮被打断（结局 interrupted）：参考实现停下时（停机、重载、停用）还在跑的一轮，与模型请求抛出 api-llm 的 TransientError（重试
+ *   用尽，或流式交出一块之后断开）的一轮。被停下（停止键、/stop、打断、禁言等，结局 aborted）与出错（别的错误，结局 error）都不算。
+ *   断网的那一种往会话发一句「[被打断] 原因」（只转述的宿主通知那一轮不发），停下时的不发
  */
 export interface AgentService {
   /**
@@ -119,7 +122,7 @@ declare module '@aalis/api-hooks' {
      */
     'agent:turn:before': { turnId: string; sessionId: string; inputs: readonly TurnInput[] };
     /**
-     * 一轮 agent 处理结束时触发，回复已发出或这一轮已静默、中止、出错。这一轮在 agent:turn:before 被拦下时不触发。
+     * 一轮 agent 处理结束时触发，回复已发出或这一轮已静默、被停下、被打断、出错。这一轮在 agent:turn:before 被拦下时不触发。
      * 结局为 replied 时最终回复已写进会话历史：它在最后一次模型调用之后落库，不在那次用量的 historyMessages 里；
      * 其余结局不落库最终回复
      */
@@ -129,7 +132,7 @@ declare module '@aalis/api-hooks' {
       reply: string;
       outcome: TurnRecord['outcome'];
       /**
-       * 结局为 error 时的一句原因（会话记下它，界面上出错的会话据此写原因）；其余结局不带。可以是文字对象
+       * 结局为 error 或 interrupted 时的一句原因（会话记下它，界面上出错、被打断的会话据此写原因）；其余结局不带。可以是文字对象
        * （@aalis/schema-i18n），给人看的经出口渲染，给模型或写日志的取 toSource
        */
       error?: string | TextRef;

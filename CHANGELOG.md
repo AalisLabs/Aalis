@@ -1271,6 +1271,20 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-llm：新增 `TransientError`（`TextError` 的子类，name 为 `TransientError`）与 `isTransient`（按 name 认），和登记模型时套的 `retrying(model, events)`：调用抛出 `TransientError` 时等 2、4、8 秒各重发一次，3 次都没成时抛出最后一次的错误，别的错误照原样抛出；等的时候请求的 `signal` 中止即以它的中止原因结束；`chatStream` 只在还没交出任何一块时重发；请求带会话 id 时每次重发报一步 `session:step`（kind `llm-retry`）。
 - @aalis/plugin-llm-openai、@aalis/plugin-llm-deepseek、@aalis/plugin-llm-ollama：连不上、按停顿计的时限到了、读应答途中连接断开与 5xx（Ollama 含带音频的请求）报成 `TransientError`，消息不变；登记模型改成 `metered(retrying(handle, events), events)`。这几类失败原先一次就报错，现在重试用尽才报，最坏多等 14 秒；超时的最坏是 4 次各等满时限。4xx（含 429）、应答不合形状、调用方中止与插件已停用照旧一次就报。
 
+### 回合结局加「被打断」
+
+外部条件让一轮没做完时（宿主停机、网络断开）原先记成被停下或出错，和有人停下、这一轮本身做不成混在一起。回合结局加一种 `interrupted`，与 `aborted`、`error` 互斥；按「不是 `error`、`aborted` 就算做完了」判结局的一方要改成按 `replied`、`silent` 判。
+
+- @aalis/schema-message（破坏性）：`TurnRecord.outcome` 加 `interrupted`；`TurnStopped` 的说明写上被打断标记。
+- @aalis/api-agent（破坏性）：`agent:turn:after` 的 `outcome` 随之加值，`error` 在结局为 `error` 与 `interrupted` 时都带。
+- @aalis/plugin-agent（破坏性）：本插件停下（停机、重载、停用）时还在跑的一轮，与模型请求抛出 `TransientError`（重试用尽，或流式交出一块之后断开）的一轮，结局为 `interrupted`，带一句原因（前者「处理消息的插件停下了」，后者那次失败的原因），原先分别是 `aborted` 与 `error`。历史里已有这一轮的输入或工具调用时落一条被打断标记（kind 同停下标记，以「[被打断]」开头，写原因）；断网的那一种往会话发「[被打断] 原因」（原先是「[错误] 原因」），停机的不发。被人或规则停下的照旧是 `aborted`。
+- @aalis/api-session-manager（破坏性）：`SessionInfo.lastTurn.outcome` 加 `interrupted`；结局为 `interrupted` 时 `lastTurn` 带原因与新字段 `origin`（这一轮的事实，schema-message 的 `FromTurn`）。
+- @aalis/plugin-session-manager：被打断的一轮记下原因，并由这一轮的输入经 api-authority 的 `originTurnOf` 拼出 `origin`（没有的项不写键）；读回时 `origin` 形状不对的整个 `lastTurn` 丢掉并告警。会话状态不加值，被打断的会话收口为 `completed`。新依赖 @aalis/api-authority。
+- @aalis/api-session-protocol（破坏性）：`TurnOutcomeSchema` 加 `interrupted`（回合条目的 `outcome`、会话摘要的 `lastTurn.outcome`）。
+- @aalis/plugin-session-server：房间里被打断的一轮没发出的话标「没有发出：这一轮被打断」；生成了却没有执行的工具调用在被打断的一轮里收成 `aborted`（同被停下）。
+- @aalis/plugin-subagent：子代理的一轮被打断时，交给父会话的结果写「这一轮被打断了（原因），没做完」，并写明要不要接着做由 owner 在它的会话里点「继续」决定、不要自己叫它接着做；`subagent_wait` 的状态加 `interrupted`，`session_send` 的 `outcome` 可以是 `interrupted`，两者都带原因；编排的 `agent` 节点只有回复了与没回复的算完成，被打断的节点失败。
+- @aalis/plugin-memory-summary：回合结束时只在结局为回复了与没回复时判要不要压缩，被打断的不判（同被停下与出错）。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

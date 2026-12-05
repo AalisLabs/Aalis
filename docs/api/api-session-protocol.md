@@ -112,7 +112,7 @@ interface SessionSummary {
   archived: boolean;
   background: number;         // 在跑的后台工作数，见下文
   tokens?: { input: number; output: number };  // 本会话与各级子会话的模型调用累计的 token
-  lastTurn?: { outcome: 'replied' | 'silent' | 'aborted' | 'error'; endedAt: number };  // 最近结束的一轮
+  lastTurn?: { outcome: 'replied' | 'silent' | 'aborted' | 'interrupted' | 'error'; endedAt: number };  // 最近结束的一轮
   reason?: string;            // 出错时最近一轮的一句原因
   ancestors?: Array<{ id: string; title: string }>;  // 子会话才有：各级父会话，根在前
 }
@@ -167,7 +167,7 @@ interface WorkspaceGroup {
 - **`attention`**：本会话或各级子会话有推出、还没结的审批。子任务在等审批时，父会话同样标需要我处理，「我的」区排在最前，房间的组把它计进 `attention`。
 - **`background`**：本会话在跑的后台任务数（见下文「后台任务」），加各级子会话里有回合在跑、或有后台任务在跑的会话数（一个子会话算一个）。本会话自己的回合不算，那是 `running`。界面的「后台 N」取它。
 - **`tokens`**：本会话与各级子会话的模型调用累计的输入与输出 token（api-session-manager 的 `SessionInfo.tokens` 按子树相加），对话、摘要、识图、转写的调用都在里面；都还没有记账时没有。
-- **`lastTurn`、`reason`**：最近结束的一轮的结局与结束时间（被拦下、没有结局的一轮记为 silent）；`error` 为真时 `reason` 是那一轮的一句原因（agent 给的），没给原因的没有。子会话与根会话一样收口：出错为 error，其余为 completed，被停止的从 `lastTurn.outcome` 为 aborted 看出。
+- **`lastTurn`、`reason`**：最近结束的一轮的结局与结束时间（被拦下、没有结局的一轮记为 silent）；`error` 为真时 `reason` 是那一轮的一句原因（agent 给的），没给原因的没有。子会话与根会话一样收口：出错为 error，其余为 completed，被停下的从 `lastTurn.outcome` 为 aborted、被打断的从它为 interrupted 看出。
 - **`ancestors`**：子会话的各级父会话的 id 与标题，根会话在前；界面的路径「父会话 › 本会话」据此逐层退回。
 
 ### 增量
@@ -266,7 +266,7 @@ interface SettingLayerInfo {
 | `notice` | 宿主事件，`topic` 区分种类：宿主通知取通知的种类（如 `background-task`），存档里的压缩分隔线为 `event-marker`，达到工具调用上限为 `tool-limit`（带 `canContinue`，可以 `turn/continue`）。会话里的一步（schema-message 的 `session:step`，如识别附件、压缩）的 `topic` 取它的种类（压缩为 `compress`）：从开始推到结束，`text` 是报的一方给的那句，带 `step`，在做的为 `running`，做完、出错后为 `ended`、`text` 换成结果那一句，种类与别的通知同名时同样按 `step` 认它是一步；在某一轮里、这一轮报出结局之前开始的带这一轮的 `turnId`；它只在实时推送与在做时的快照里，排在开始时这个会话里写下的最后一条之后，不进历史；客户端收到 `ended` 就拿掉这一行，刷新之后同样没有它，结果在聊天记录里的另有一条（如压缩的分隔线）。不是她发的外发消息（`OutgoingMessage.source` 不是 `agent`）也是通知，文字一条、每个附件各一条（有地址的附件那几条 `text` 为空、带这个附件；没有地址的是存档记的那一句，如「[图片] 名字」，不带附件）：指令的回复为 `command-reply`（`COMMAND_REPLY_TOPIC`，`text` 是整段回复），其余（宿主提示、插件发的附件等）为 `event-marker`；实时与历史一样：message-archive 在送达之后记进历史，记下时推出（WebUI 自己的会话在认领时记，见 [schema-message](./schema-message.md) 的 `outboundMarkerMessage` 与 `outboundMediaMessage`），送达之前与平台没收下的不推。宿主通知另带 `noticeId`（`hostNotice.id`）与 `facts`（`hostNotice.facts`，给界面的事实，键由定义这个种类的契约约定，见 [schema-message](./schema-message.md#宿主通知-hostnotice)）。宿主通知的 `text` 取 `hostNotice.text`，没给时是写给模型的正文；界面认得的种类按事实画成状态、不显示 `text`，如后台任务的结束通知（[api-tools](./api-tools.md#结束通知) 的 `BACKGROUND_TASK_NOTICE`，`noticeId` 是任务 id）。平台事件合成或转成的入站（带 schema-message 的 `IncomingMessage.text`，如好友申请、戳一戳）不是谁的发言，同样是通知：`topic` 是它的通知子类型（`IncomingMessage.noticeType`），没有时是它的来源（`IncomingMessage.source`），`text` 是给人看的那句 |
 | `plan` | 待办，整份替换；每个会话一条，`itemId` 固定为 `plan` |
 | `usage` | 最近一次的 token 用量与分项；每个会话一条，`itemId` 固定为 `usage`，整份替换。它不是时间线上的一条，界面画在会话头部（用量百分比与拆分表）。`parts` 是产出方给的拆分表（显示名、token 数，按显示的次序，不含为回复预留的 `maxTokens`），界面照它画行、不认分项；某一项带 `injectors` 时是它按注入者的明细，键是注入者的全局键「插件实例 id/局部 id」，界面按实例前缀合并到插件；`compressAt` 是这个会话实际压缩的用量比例（与 `usageRatio` 同一口径）：取压缩服务按会话给的自动压缩线与 `tokenBudget / contextWindow` 中较小的那个，没有压缩服务或不按用量压缩时没有 |
-| `turn` | 回合开始时推出，`source` 是这一轮的来源（开轮那条输入的 `source`，真人消息开的没有）；结束时带结局（`outcome` 取 replied、silent、aborted、error；被下游拦下、没有结局的一轮为 silent）。历史里由 agent 写的回合记录（schema-message 的 `TurnRecord`）还原，排在记着回合记录的那一条（这一轮最后落库的那条）之后，带 `source` 与 `outcome`；实时与在跑时的快照里同一个位置（见上面的「先后」）；没写回合记录的（旧存档、不写的第三方 agent）历史里没有回合条目。被下游拦下的一轮 agent 不写记录，历史里同样没有 |
+| `turn` | 回合开始时推出，`source` 是这一轮的来源（开轮那条输入的 `source`，真人消息开的没有）；结束时带结局（`outcome` 取 replied、silent、aborted、interrupted、error；被下游拦下、没有结局的一轮为 silent）。历史里由 agent 写的回合记录（schema-message 的 `TurnRecord`）还原，排在记着回合记录的那一条（这一轮最后落库的那条）之后，带 `source` 与 `outcome`；实时与在跑时的快照里同一个位置（见上面的「先后」）；没写回合记录的（旧存档、不写的第三方 agent）历史里没有回合条目。被下游拦下的一轮 agent 不写记录，历史里同样没有 |
 | `queue` | 这个会话排着的输入（排着与待插入、已过逐条处理的，按入队先后），整份替换；每个会话一条，`itemId` 固定为 `queue`。它不是时间线上的一条，界面画在输入框上方。`entries` 各条写说话人、给人看的那句（宿主通知与平台事件合成的入站是它们的文字对象，同通知）与附件个数。一条进了一轮之后，记进聊天记录时从列表里移走、在时间线上作为这一轮的输入出现；群里的话一到就已在时间线上、同时列在这里，补成最终的样子时才移走。快照带当前的列表（空的不带）；会话服务重启之后，到下一次排队变化之前没有 |
 | `rewind` | 这个会话里能回滚的回合（有检查点的，见 [api-checkpoint](./api-checkpoint.md) 的 `turns`），按开始的时刻新到旧，整份替换；每个会话一条，`itemId` 固定为 `rewind`。它不是时间线上的一条，界面据此给回合出回滚入口。`turns` 各项写 `turnId`、`files`（改过文件，能回滚文件）、`chat`（记下了对话，能删对话）、`undo`（文件回滚过、还没撤销：能撤销，不能再回滚文件）。快照里有能回滚的回合时才带；之后检查点报能回滚的回合变了（提交回合、回滚文件、撤销、清理）时推最新的一份，列表可以为空。检查点服务不在时没有 |
 

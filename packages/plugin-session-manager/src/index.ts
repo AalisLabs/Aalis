@@ -1,5 +1,6 @@
 import { basename, isAbsolute } from 'node:path';
 import { agent } from '@aalis/api-agent';
+import { originTurnOf } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { parseWindowKey, windowKey } from '@aalis/api-gateway';
@@ -41,7 +42,7 @@ import { storage } from '@aalis/api-storage';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { asText, type TextRef, textOf, toSource, truncateParams, withText } from '@aalis/schema-i18n';
-import type { IncomingMessage, Message } from '@aalis/schema-message';
+import type { FromTurn, IncomingMessage, Message } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
 import { ATTACHMENT_KINDS, createSessionAttachments } from './attachments.js';
 import { t } from './texts.js';
@@ -254,11 +255,14 @@ class SessionManager implements SessionManagerService {
    */
   private readonly generations = new Map<string, number>();
   /**
-   * 在飞的回合：turnId → 所在会话与这一轮的结局（出错时带原因）。agent:turn:before 进出登记与注销，结局由
-   * agent:turn:after 记下（被拦下的一轮不发它，没有结局）。第一方 agent 同一会话一轮接一轮，契约不限别的实现在同一会话并行几轮，
+   * 在飞的回合：turnId → 所在会话与这一轮的结局（出错、被打断时带原因，被打断时另带这一轮的事实）。agent:turn:before 进出登记
+   * 与注销，结局由 agent:turn:after 记下（被拦下的一轮不发它，没有结局）。第一方 agent 同一会话一轮接一轮，契约不限别的实现在同一会话并行几轮，
    * 所以按回合 id 记、会话在最后一轮结束时才收口；回合之外建档的会话按这里有没有回合定初始状态（见 ensureSession）
    */
-  private turns = new Map<string, { sessionId: string; outcome?: TurnOutcome; error?: string | TextRef }>();
+  private turns = new Map<
+    string,
+    { sessionId: string; outcome?: TurnOutcome; error?: string | TextRef; origin?: FromTurn }
+  >();
   /** 正在解析所属实例的会话记录：同一条记录不并发解析，后到的调用不等它、直接返回 */
   private resolving = new WeakSet<SessionInfo>();
   /**
@@ -1338,20 +1342,29 @@ class SessionManager implements SessionManagerService {
     }
   }
 
-  /** 记下这一轮的结局与出错原因（只有结局为 error 时留原因），回合结束时用 */
-  recordOutcome(turnId: string, outcome: TurnOutcome, error: string | TextRef | undefined): void {
+  /**
+   * 记下这一轮的结局与原因（只有结局为 error、interrupted 时留原因），被打断时另记下由这一轮的输入拼出的这一轮的事实（续做的
+   * 一轮据此按这一轮算；发起它的那一轮不进归档，只有这时拿得到），回合结束时用
+   */
+  recordOutcome({ turnId, outcome, error, inputs }: HookContextMap['agent:turn:after']): void {
     const turn = this.turns.get(turnId);
     if (!turn) return;
     turn.outcome = outcome;
     // 一句原因：agent 给的可能带上游的整段响应（字符串本身，或文字对象的参数），会随会话落盘、交回派它的会话，截短；空串当作没给
-    if (outcome !== 'error' || !error) turn.error = undefined;
+    if ((outcome !== 'error' && outcome !== 'interrupted') || !error) turn.error = undefined;
     else
       turn.error = typeof error === 'string' ? truncateChars(error, ERROR_MAX, '…') : truncateParams(error, ERROR_MAX);
+    if (outcome !== 'interrupted') return;
+    // 发了 agent:turn:after 的一轮至少有一条输入（这一批都被丢掉时同被拦下，不发它）
+    const { platform, userId, people, inbound } = originTurnOf(
+      inputs.map(input => input.message) as [IncomingMessage, ...IncomingMessage[]],
+    );
+    turn.origin = storedFacts({ platform, userId, people, source: inbound?.source, fromTurn: inbound?.fromTurn });
   }
 
   /**
-   * 回合结束：注销这一轮，记下 lastTurn（被拦下、没有结局的一轮记为 silent），结局为 replied 的另记下她开口的时间。
-   * 会话里的最后一轮结束时，仍为 active 的会话（根会话与子会话一样）按这一轮的结局收口：出错为 error，其余为 completed
+   * 回合结束：注销这一轮，记下 lastTurn（被拦下、没有结局的一轮记为 silent；原因与这一轮的事实有才写），结局为 replied 的另记下
+   * 她开口的时间。会话里的最后一轮结束时，仍为 active 的会话（根会话与子会话一样）按这一轮的结局收口：出错为 error，其余为 completed
    */
   endTurn(turnId: string): void {
     const turn = this.turns.get(turnId);
@@ -1359,9 +1372,9 @@ class SessionManager implements SessionManagerService {
     this.turns.delete(turnId);
     const session = this.sessions.get(turn.sessionId);
     if (!session) return;
-    const { outcome = 'silent', error } = turn;
+    const { outcome = 'silent', error, origin } = turn;
     const endedAt = Date.now();
-    session.lastTurn = error === undefined ? { outcome, endedAt } : { outcome, endedAt, error };
+    session.lastTurn = { outcome, endedAt, ...(error !== undefined && { error }), ...(origin && { origin }) };
     if (outcome === 'replied') session.lastReplyAt = endedAt;
     const settle = session.status === 'active' && !this.hasTurnInFlight(session.id);
     const status = outcome === 'error' ? 'error' : 'completed';
@@ -1381,8 +1394,8 @@ class SessionManager implements SessionManagerService {
   /**
    * 关闭：仍 `active` 的会话收口为 `completed`，清定时器，整批落盘；之后的改动不再排落盘定时器。
    *
-   * 枚举没有 interrupted：回合结束（含用户停止 / abort）既有收口就是 `completed`，
-   * 关闭时打断进行中的回合与那条路径同义，沿用同一状态，不新造值。
+   * 会话状态不为关闭另造值：回合结束（含被停下、被打断）既有收口就是 `completed`，被打断的从 lastTurn 看出，
+   * 关闭时收口的与那条路径同义，沿用同一状态。
    * waiting / completed / error / archived 不是进行中，原样保留。
    *
    * 回合结束时的收口（{@link endTurn}）在这之前：agent 必需本插件，停机或单独停下本插件时 agent 先关完，停下的那一轮先经钩子
@@ -1459,6 +1472,7 @@ const TURN_OUTCOMES: ReadonlySet<unknown> = new Set<NonNullable<SessionInfo['las
   'replied',
   'silent',
   'aborted',
+  'interrupted',
   'error',
 ]);
 
@@ -1473,6 +1487,27 @@ function requireDir(dir: string): void {
 const isTime = (value: unknown) => typeof value === 'number' && Number.isFinite(value);
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+const isName = (value: unknown) => typeof value === 'string' && value !== '';
+/** 一轮的事实（lastTurn.origin）：平台是串，名单各项的平台与账号是非空串，发言者与来源可选，发起它的那一轮同形 */
+const isFacts = (value: unknown): boolean =>
+  isRecord(value) &&
+  isText(value.platform) &&
+  Array.isArray(value.people) &&
+  value.people.every(who => isRecord(who) && isName(who.platform) && isName(who.userId)) &&
+  (value.userId === undefined || isText(value.userId)) &&
+  (value.source === undefined || isText(value.source)) &&
+  (value.fromTurn === undefined || isFacts(value.fromTurn));
+
+/** 一轮的事实存下的样子：没有的项不写键（存储可能把值为 undefined 的键存成 null，读回时对不上形状），发起它的那一轮同样 */
+function storedFacts({ platform, userId, people, source, fromTurn }: FromTurn): FromTurn {
+  return {
+    platform,
+    ...(userId !== undefined && { userId }),
+    people,
+    ...(source !== undefined && { source }),
+    ...(fromTurn && { fromTurn: storedFacts(fromTurn) }),
+  };
+}
 
 /**
  * 会话记录里会进会话列表与协议、类型不对会让读者出错的可选字段，各自的类型。种类载入时重算，不在这里
@@ -1499,7 +1534,8 @@ const OPTIONAL_FIELDS: Record<string, (value: unknown) => boolean> = {
     isRecord(value) &&
     TURN_OUTCOMES.has(value.outcome) &&
     isTime(value.endedAt) &&
-    (value.error === undefined || asText(value.error) !== undefined),
+    (value.error === undefined || asText(value.error) !== undefined) &&
+    (value.origin === undefined || isFacts(value.origin)),
   tokens: value => isRecord(value) && isTime(value.input) && isTime(value.output),
 };
 
@@ -1756,7 +1792,7 @@ async function run(caps: Caps): Promise<void> {
     }
   });
   hooks.use.middleware('agent:turn:after', async (data, next) => {
-    manager.recordOutcome(data.turnId, data.outcome, data.error);
+    manager.recordOutcome(data);
     await next();
   });
   // 模型调用的 token 按会话累加：对话、摘要、识图、转写的调用都带会话 id

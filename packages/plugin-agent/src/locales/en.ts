@@ -20,6 +20,8 @@ export default defineLocale<Source>()({
     'Share of the context window used as the trim budget, minus the max output and a safety margin. The default 1.0 uses the whole window; lower it to trim earlier. When to compact is set in the session settings “Auto-compaction threshold” and “History limit”.',
   systemNotice: '[System] {why}',
   turnError: '[Error] {error}',
+  turnInterrupted: '[Interrupted] {error}',
+  agentStopped: 'The plugin handling messages stopped',
   llmNone: 'No model with the chat capability was found — none of the enabled model providers offers a chat model.',
   llmNotFound: 'The model the configuration points to does not exist: {wanted}. Available now: {models, list}{more}.',
   llmMore: ' ({count, number} in total; use /model to see all)',

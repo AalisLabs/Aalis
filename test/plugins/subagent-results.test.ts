@@ -10,8 +10,9 @@ import { deferred } from '../helpers/deferred.js';
 // subagent-result 通知；发件会话有回合在飞的攒着，那一轮结束时把同一轮派出的合成一条，那一轮里经 subagent_wait 取走的不再通知。
 // 子代理里不是送达开的一轮，结果按同一条规则交给父会话，身份随那一轮；送达只认它在送达的会话里开的第一轮，落定之后它的异步上下文
 // 里开的也不认。发件会话已删的不通知。通知带发件那一轮（fromTurn），交给父会话的另写还有几个子代理在跑。回复了的一轮以回复收口，
-// 别的不收口。subagent_wait 只认直接子代理，等到它们都不忙或等满；状态取最近一轮的结局（被停下的报 stopped，出错的带原因），
-// 不等会话管理那边的收口。
+// 别的不收口。被打断的一轮写明原因，并写明要不要接着做由 owner 在它的会话里点「继续」，不叫父会话自己叫它接着做。
+// subagent_wait 只认直接子代理，等到它们都不忙或等满；状态取最近一轮的结局（被停下的报 stopped，被打断的报 interrupted、出错的
+// 报 error，后两种带原因），不等会话管理那边的收口。
 // ════════════════════════════════════════════════════════════
 
 const ROOM = 'onebot:10000:group:20001';
@@ -115,19 +116,22 @@ describe('结果通知', () => {
     expect(hub.notices[0].content).not.toContain('<一的结果>');
   });
 
-  it('各种结局的写法：出错带原因，被停下，没开这一轮', async () => {
+  it('各种结局的写法：出错带原因，被停下，被打断带原因，没开这一轮', async () => {
     const { hub, create } = await setup();
     const errored = await create();
     await hub.deliveryTurn('error', { error: '<原因>' });
     const aborted = await create();
     await hub.deliveryTurn('aborted');
+    const interrupted = await create();
+    await hub.deliveryTurn('interrupted', { error: '<断网>' });
     const dropped = await create();
     await hub.dropDelivery();
-    await vi.waitFor(() => expect(hub.notices).toHaveLength(3));
+    await vi.waitFor(() => expect(hub.notices).toHaveLength(4));
     expect(hub.notices.map(notice => notice.content.split('\n')[0])).toEqual([
       `general-1（${errored}）这一轮出错：<原因>`,
       `general-2（${aborted}）这一轮被停下了。`,
-      `general-3（${dropped}）没有开这一轮：消息在网关被挡下、被放掉，或会话已删。`,
+      `general-3（${interrupted}）这一轮被打断了（<断网>），没做完。要不要接着做由 owner 在它的会话里点「继续」决定，不要自己叫它接着做。`,
+      `general-4（${dropped}）没有开这一轮：消息在网关被挡下、被放掉，或会话已删。`,
     ]);
   });
 
@@ -249,11 +253,13 @@ describe('送达只认它开的那一轮', () => {
 });
 
 describe('subagent_wait', () => {
-  it('等到这一轮结束随即返回：回复了的 completed，被停下的 stopped，出错的 error 带原因', async () => {
+  it('等到这一轮结束随即返回：回复了与没回复的 completed，被停下的 stopped，被打断的 interrupted 与出错的 error 带原因', async () => {
     const { hub, create, wait } = await setup();
     const cases = [
       { outcome: 'replied', expected: { status: 'completed', result: '<结果>' }, all: true },
+      { outcome: 'silent', expected: { status: 'completed' }, all: true },
       { outcome: 'aborted', expected: { status: 'stopped' }, all: false },
+      { outcome: 'interrupted', error: '<断网>', expected: { status: 'interrupted', reason: '<断网>' }, all: false },
       { outcome: 'error', error: '<原因>', expected: { status: 'error', reason: '<原因>' }, all: false },
     ] as const;
     for (const { outcome, expected, all, ...rest } of cases) {

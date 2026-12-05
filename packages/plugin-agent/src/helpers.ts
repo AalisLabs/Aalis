@@ -120,6 +120,17 @@ export function stoppedNote(who: string | undefined, turnId: string): Message {
   };
 }
 
+/** 被打断标记：同停下标记，写的是这一轮被打断了与原因（reason，原文）。末句同样不叫她接着做 */
+export function interruptedNote(reason: string, turnId: string): Message {
+  return {
+    role: 'system',
+    kind: WellKnownKinds.TurnStopped,
+    content: `[被打断] 上面这一轮你还没答完就断了（${reason}）：没说完的话没有留下，已经执行的工具调用以上面的记录为准。要不要接着做，看之后的消息再定。`,
+    timestamp: Date.now(),
+    metadata: { [WellKnownMetadataKeys.TurnId]: turnId },
+  };
+}
+
 /**
  * 本轮附件有没有描述正文：附件描述里有一项去掉不带描述的附件引用（只是指针，如关了到达识别时的 `[图片 | ref:…]`）之后
  * 还有文字。媒体识别的描述（带引用的、没落盘的、视频与音频）与文件说明都算

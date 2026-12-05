@@ -154,7 +154,7 @@ export const SessionSectionSchema = z.enum(['owner', 'rooms']);
 export type SessionSection = z.infer<typeof SessionSectionSchema>;
 
 /** 回合的结局，取值同 api-agent 的 agent:turn:after */
-export const TurnOutcomeSchema = z.enum(['replied', 'silent', 'aborted', 'error']);
+export const TurnOutcomeSchema = z.enum(['replied', 'silent', 'aborted', 'interrupted', 'error']);
 
 /** 会话摘要：列表一行所需的全部字段 */
 export const SessionSummarySchema = z.object({

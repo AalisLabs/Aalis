@@ -2809,6 +2809,7 @@ describe('输入与回合', () => {
 
   it.each([
     'aborted',
+    'interrupted',
     'error',
     'silent',
   ] as const)('群里一轮没有任何输出就收尾（%s）、这期间别人说了一句：回合条目在实时、在跑时的快照与收尾之后的历史里同一个位置', async outcome => {
@@ -2834,6 +2835,24 @@ describe('输入与回合', () => {
     expect(live()).toEqual(['<甲>', '<乙>', `turn:${outcome}`]);
     expect(await fresh()).toEqual(live());
     expect(during).toEqual(['<甲>', '<乙>', 'turn:']);
+  });
+
+  it('房间里被打断的一轮说过的话写「没有发出：这一轮被打断」；生成了没执行的调用落成 aborted、标 notExecuted', async () => {
+    const { server, openTurn } = await setup();
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(ROOM);
+    const t = openTurn(ROOM);
+    await t.text('说到一半');
+    await t.generating('c1', 'exec', 0, 5);
+    await t.finish('interrupted');
+    const items = c.timeline(ROOM, sub);
+    expect(items.flatMap(i => (i.kind === 'agent-message' ? [i.undelivered?.reason] : []))).toEqual([
+      '没有发出：这一轮被打断',
+    ]);
+    expect(items.flatMap(i => (i.kind === 'tool-call' ? [[i.itemId, i.status, i.notExecuted]] : []))).toEqual([
+      ['c1', 'aborted', true],
+    ]);
   });
 
   it('房间里被停下的一轮说过的话写「没有发出：这一轮已停止」', async () => {

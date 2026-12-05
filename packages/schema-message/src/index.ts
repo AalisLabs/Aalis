@@ -670,9 +670,9 @@ declare module '@aalis/api-events' {
  * - `OutboundDeliveryFailed`：平台适配器记下的投递失败（role 为 system）：她发出的消息平台没收下或结果未知，进下一轮的上下文，
  *   让她知道刚才那条没送达。metadata 带 {@link WellKnownMetadataKeys} 的 `DeliveryError`（与投递结果同一句原因），以及那条
  *   消息的 `TurnId`（一轮的回复）或 `CallId`（经工具发出的）；逐条发出停在中途时另带 `SentPieces`。
- * - `TurnStopped`：agent 记下的停下标记（role 为 system）：一轮在回复之前被停下、会话历史里已有这一轮的输入或工具调用时写，
- *   进下一轮的上下文，让她知道那一轮停下了、没说完的话没有留下；有停下的人时写是谁。metadata 带这一轮的 `TurnId`；回合记录
- *   照旧另落事件标记，这一条不带 `TurnRecord`。
+ * - `TurnStopped`：agent 记下的停下标记（role 为 system）：一轮在回复之前被停下或被打断、会话历史里已有这一轮的输入或工具调用
+ *   时写，进下一轮的上下文，让她知道那一轮停下了、没说完的话没有留下；被停下的有停下的人时写是谁，被打断的写原因。metadata 带
+ *   这一轮的 `TurnId`；回合记录照旧另落事件标记，这一条不带 `TurnRecord`。
  */
 export const WellKnownKinds = {
   EventMarker: 'event-marker',
@@ -866,9 +866,13 @@ export const WellKnownMetadataKeys = {
   Text: 'text',
 } as const;
 
-/** 一轮的回合记录（{@link WellKnownMetadataKeys} 的 `TurnRecord`）：结局、这一轮的来源（输入的 source，真人消息开的没有）与截断点 */
+/**
+ * 一轮的回合记录（{@link WellKnownMetadataKeys} 的 `TurnRecord`）：结局、这一轮的来源（输入的 source，真人消息开的没有）与截断点。
+ * 结局：replied 回复了，silent 没有回复，aborted 被停下（停止键、/stop、打断、禁言等有人或规则让它停），interrupted 被打断（处理
+ * 消息的一方停下时还没做完，或模型请求瞬时失败而没能重试成），error 出错
+ */
 export interface TurnRecord {
-  outcome: 'replied' | 'silent' | 'aborted' | 'error';
+  outcome: 'replied' | 'silent' | 'aborted' | 'interrupted' | 'error';
   source?: string;
   /** 这一轮的截断点：第一条输入的位置（{@link placeOf}）。会话历史里早于它到的话都已交给过她或定了不交（见 {@link settledBefore}） */
   from: number;

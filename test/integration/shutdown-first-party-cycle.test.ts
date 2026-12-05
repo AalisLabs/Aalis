@@ -27,10 +27,10 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 第一方插件之间常有一边必需、另一边可选的依赖（agent 必需 session-manager 记下每一轮的结局，session-manager 以 optional
 // 用 agent 中止回合）。关闭的先后只看 required：使用方先关完，提供方才开始关；只有 optional 的一边不排先后，也不该在每次
 // 正常停机时告警；告警留给 required 依赖互相等的情形。agent 必需模型服务：停机时模型插件等 agent 关完才开始关，agent 手上
-// 等模型输出的那一轮记成被停下，不被模型插件先停下掐断成出错。
+// 等模型输出的那一轮记成被打断，不被模型插件先停下掐断成出错。
 
 /**
- * 挂住的模型替身：请求进来之后不作答，直到这次调用被中止（AbortError，agent 按被停下收尾）或本插件停下（与第一方服务商一样
+ * 挂住的模型替身：请求进来之后不作答，直到这次调用被中止（AbortError，agent 停下时按被打断收尾）或本插件停下（与第一方服务商一样
  * 报插件已停用或重载、这次请求中途停下）。entered 在请求进来时落定
  */
 function hangingModel() {
@@ -102,7 +102,7 @@ describe('标准第一方组合的关停', () => {
     expect(lines.filter(line => line.includes('互相等'))).toEqual([]);
   });
 
-  it('停机时还在进行的一轮以 aborted 落定，停机等到它', async () => {
+  it('停机时还在进行的一轮以 interrupted 落定，停机等到它', async () => {
     const lines: string[] = [];
     const app = new App({ logLevel: 'error', logger: recordingLogger(lines) });
     await registerHubs(app);
@@ -138,10 +138,10 @@ describe('标准第一方组合的关停', () => {
     await turn;
 
     expect(lines.filter(line => line.includes('互相等'))).toEqual([]);
-    expect(atStop, '停机返回时这一轮已经落定').toEqual(['aborted']);
-    expect(outcomes).toEqual(['aborted']);
+    expect(atStop, '停机返回时这一轮已经落定').toEqual(['interrupted']);
+    expect(outcomes).toEqual(['interrupted']);
   });
-  it('停机打断的一轮，会话管理记下的结局是 aborted：agent 先停下回合、通知到会话管理，会话管理才关', async () => {
+  it('停机打断的一轮，会话管理记下的结局是 interrupted、带这一轮的事实并落盘：agent 先停下回合、通知到会话管理，会话管理才关', async () => {
     const app = new App({ logLevel: 'error' });
     await registerHubs(app);
     const mem = fakeMemory();
@@ -163,13 +163,16 @@ describe('标准第一方组合的关停', () => {
     await new Promise<void>(r => setTimeout(r, 40));
     await app.stop();
     await turn;
-    expect((mem.meta.get(id) as { lastTurn?: { outcome: string } } | undefined)?.lastTurn?.outcome).toBe('aborted');
+    expect(mem.meta.get(id)?.lastTurn).toMatchObject({
+      outcome: 'interrupted',
+      origin: { platform: 'webui', userId: 'u1', people: [{ platform: 'webui', userId: 'u1' }] },
+    });
   });
 
   it.each([
     ['模型插件装在 agent 之前', true],
     ['模型插件装在 agent 之后', false],
-  ])('停机时 agent 在等模型输出（%s）：这一轮记成被停下，会话里不多一句出错', async (_, modelFirst) => {
+  ])('停机时 agent 在等模型输出（%s）：这一轮记成被打断，会话里不多一句出错', async (_, modelFirst) => {
     const app = new App({ logLevel: 'error' });
     await registerHubs(app);
     const model = hangingModel();
@@ -200,7 +203,7 @@ describe('标准第一方组合的关停', () => {
     await app.stop();
     await turn;
 
-    expect(outcomes).toEqual(['aborted']);
+    expect(outcomes).toEqual(['interrupted']);
     expect(said).toEqual([]);
   });
 });

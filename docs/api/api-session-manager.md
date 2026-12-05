@@ -45,7 +45,7 @@ interface SessionInfo {
   currentDir?: string;             // 当前目录：每个会话各带一份，没有值时为场所的主目录
   originInstance?: string;         // 有出生平台的房间：接管它的平台适配器的插件实例 id；只供列表分组
   lastReplyAt?: number;            // 她最近一次开口的时间：回合结局为 replied 时写入
-  lastTurn?: { outcome: 'replied' | 'silent' | 'aborted' | 'error'; endedAt: number; error?: string | TextRef };  // 最近结束的一轮
+  lastTurn?: { outcome: 'replied' | 'silent' | 'aborted' | 'interrupted' | 'error'; endedAt: number; error?: string | TextRef; origin?: FromTurn };  // 最近结束的一轮
   tokens?: { input: number; output: number };  // 这个会话自己的模型调用累计的 token，不含子会话
 }
 ```
@@ -99,11 +99,11 @@ function roomKey(address: RoomAddress): string;
 `oneToOneWith(room, principal, declared)` 判 IM 的一对一窗口（`room` 是根会话）是不是 `principal` 这个人自己与她的私聊，聊天里的审批据它找 owner 与她的私聊：`declared` 是调用方算好的「出生平台的适配器明确声明了这个窗口的类型为一对一」（推断出的不算；本包不读适配器的声明）；成立时对端就是他的账号、他的平台就是出生平台。没有账号的不算。
 
 - `originInstance`：接管这个房间的适配器的插件实例 id（`contextId`），与 `@aalis/api-platform` 的 `resolvePlatformBySession` 解析到的相同：`openRoom` 建档落定时解析，落盘保存，记下后不再重算。会话列表据此把同一插件的多个实例分组显示；路由不读它，平台动作仍按会话实时路由。还没有适配器认领（适配器没装好、连接还没上来、账号暂时不属于任何实例）的为 undefined，下一条真人入站时重新解析，认领到就补记并发 `session:updated`；同一条记录已有解析在途的不重复解析。没有出生平台的会话不记。
-- `lastReplyAt`：回合结局（`agent:turn:after` 的 `outcome`）为 `replied` 时写入，`silent`、`aborted`、`error` 不改；同一会话别的回合还在跑时同样写入，随 `session:updated` 推出。
-- `lastTurn`：每一轮结束时写入这一轮的结局（取值同 `agent:turn:after` 的 `outcome`；消息被拦下、没有结局的一轮记为 `silent`）与结束时间；结局为 `error` 时带 `agent:turn:after` 给的一句原因（`error`，最多留 200 字，空串当作没给），其余结局不带。别的回合还在跑时同样写入，随 `session:updated` 推出并落盘。被停止的会话收口为 `completed`，从 `lastTurn.outcome` 为 `aborted` 看出。
+- `lastReplyAt`：回合结局（`agent:turn:after` 的 `outcome`）为 `replied` 时写入，`silent`、`aborted`、`interrupted`、`error` 不改；同一会话别的回合还在跑时同样写入，随 `session:updated` 推出。
+- `lastTurn`：每一轮结束时写入这一轮的结局（取值同 `agent:turn:after` 的 `outcome`；消息被拦下、没有结局的一轮记为 `silent`）与结束时间；结局为 `error` 或 `interrupted` 时带 `agent:turn:after` 给的一句原因（`error`，最多留 200 字，空串当作没给），其余结局不带。结局为 `interrupted` 时另带 `origin`：这一轮的事实（schema-message 的 `FromTurn`，由这一轮的输入经 api-authority 的 `originTurnOf` 拼出：平台、发言者、这一轮的人、来源与发起它的那一轮；没有的项不写），续做的一轮据此按这一轮算；下一轮结束时整个换掉。别的回合还在跑时同样写入，随 `session:updated` 推出并落盘；读回时形状不对的整个 `lastTurn` 丢掉并告警。被停下、被打断的会话收口为 `completed`，从 `lastTurn.outcome` 为 `aborted`、`interrupted` 看出。
 - `tokens`：按 `@aalis/api-llm` 的 `llm:usage` 累加这个会话自己的输入与输出 token（对话、摘要、识图、转写的调用都带会话 id），不含子会话。只记已有的会话，不为用量建会话；不改 `updatedAt`，记了就发 `session:updated`；随会话落盘，删除会话时一并清掉。
 
-`status` 的变化：回合开始时翻 `active`；会话里最后一轮结束时，仍为 `active` 的会话（根会话与子会话一样）按这一轮的结局收口，结局为 `error` 的收口为 `error`，其余（含被停止、消息被拦下、没有结局的一轮）为 `completed`。子会话以回复完成时，plugin-subagent 在回合结束之前先以回复为结果调 `completeSession`。种类 `owner` 只表示「没有出生平台」，包括 `mcp-server`、编排的锚会话与定时任务指定的目标会话，不代表 owner 本人在场。
+`status` 的变化：回合开始时翻 `active`；会话里最后一轮结束时，仍为 `active` 的会话（根会话与子会话一样）按这一轮的结局收口，结局为 `error` 的收口为 `error`，其余（含被停下、被打断、消息被拦下、没有结局的一轮）为 `completed`。子会话以回复完成时，plugin-subagent 在回合结束之前先以回复为结果调 `completeSession`。种类 `owner` 只表示「没有出生平台」，包括 `mcp-server`、编排的锚会话与定时任务指定的目标会话，不代表 owner 本人在场。
 
 收录与空记录：
 

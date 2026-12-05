@@ -14,6 +14,7 @@ import { App, type Logger, provide, services } from '../../packages/core/src/ind
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import memorySummary from '../../packages/plugin-memory-summary/src/index.js';
 import messageArchive from '../../packages/plugin-message-archive/src/index.js';
+import type { TurnRecord } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from './hubs.js';
 
 /**
@@ -152,7 +153,7 @@ export function usageEvent(
 type Host = Pick<Awaited<ReturnType<typeof setupSummary>>['host'], 'events' | 'hooks'>;
 interface TurnOptions {
   platform?: string;
-  outcome?: 'replied' | 'silent' | 'aborted' | 'error';
+  outcome?: TurnRecord['outcome'];
 }
 let turns = 0;
 

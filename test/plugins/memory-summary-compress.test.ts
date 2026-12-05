@@ -369,7 +369,7 @@ describe('plugin-memory-summary: 后台触发', () => {
     await expect.poll(() => statuses).toEqual(['s:start', 's:done']);
   });
 
-  it.each(['aborted', 'error'] as const)('结局为 %s 的回合不判', async outcome => {
+  it.each(['aborted', 'interrupted', 'error'] as const)('结局为 %s 的回合不判', async outcome => {
     const llm = fakeSummaryLLM();
     const { host, memory } = await setup({}, llm.model);
     await seed(memory, 's', 6);
