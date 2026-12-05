@@ -8,6 +8,7 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { MediaConfigResolved } from '../../packages/plugin-media/src/service.js';
 import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
+import { gif, jpeg, png, sizedPng } from '../fixtures/file-heads.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { emptyMediaCaps } from '../fixtures/service-ref.js';
@@ -22,7 +23,7 @@ import { sessionTableManager } from '../fixtures/session-table.js';
 //   Ollama API 错误 (400): {"error":"illegal base64 data at input byte 18"}
 // 以前主模型是 DeepSeek，无 vision 能力、images 被忽略，缺陷潜伏；换成自带 vision 的
 // 本地模型后当场引爆。引用现在是存储地址，provider 同样不认。契约：出口只交出 provider 能解码的形态，
-// 交不出就丢这一张。
+// 交不出就丢这一张。截断的图与任一边超过 8000 像素的图过了格式与体积，服务商照样拒收、整轮失败，同样不交。
 // ════════════════════════════════════════════════════════════
 
 const logger = { info: () => {}, debug: () => {}, warn: () => {} } as unknown as Logger;
@@ -31,7 +32,8 @@ const logger = { info: () => {}, debug: () => {}, warn: () => {} } as unknown as
 const caps = emptyMediaCaps(logger);
 
 const REF = 'data:/images/onebot_10000_group_20001/onebot/b4476ff0fcb7e633.gif';
-const DATA_URI = 'data:image/png;base64,iVBORw0KGgo=';
+const dataUrl = (mime: string, bytes: Uint8Array) => `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`;
+const DATA_URI = dataUrl('image/png', png());
 
 function svcWith(): MediaServiceImpl {
   const cfg = {
@@ -62,11 +64,11 @@ describe('transformModelImages：附件引用不得流向 provider', () => {
 
   it('可用 storage：附件引用被物化成 data URL（修复的正向路径）', async () => {
     // 上面几条只证明「没外泄」，空数组也算通过；这条才守住「确实变成了合法形态」。
-    const gif = Buffer.from('GIF89a-fake-bytes');
+    const still = gif(1);
     setMediaRuntime({
       proc: {} as never,
       storage: {
-        readFile: async () => gif,
+        readFile: async () => still,
         writeFile: async () => {},
         resolveLocalPath: async () => '/tmp/zz-model-images/b4476ff0fcb7e633.gif',
       } as never,
@@ -75,13 +77,37 @@ describe('transformModelImages：附件引用不得流向 provider', () => {
     const { images } = await svcWith().transformModelImages([REF]);
     expect(images).toHaveLength(1);
     expect(images[0].startsWith('data:image/gif;base64,')).toBe(true);
-    expect(images[0]).toContain(gif.toString('base64'));
+    expect(images[0]).toContain(Buffer.from(still).toString('base64'));
   });
 
   it('多张混合：data URI 保留、附件引用不外泄', async () => {
     const { images } = await svcWith().transformModelImages([DATA_URI, REF, DATA_URI]);
     expect(images.filter(s => s === DATA_URI)).toHaveLength(2);
     expect(images).not.toContain(REF);
+  });
+});
+
+describe('transformModelImages：截断的图与边太长的图不交', () => {
+  it('缺了结束标记的 JPEG 不交，原因写明不完整；完整的照交', async () => {
+    const whole = dataUrl('image/jpeg', jpeg(640, 360));
+    const cut = dataUrl('image/jpeg', jpeg(640, 360).subarray(0, -2));
+    expect(await svcWith().transformModelImages([cut, whole])).toEqual({
+      images: [whole],
+      failures: [{ reason: 'JPEG 文件不完整（可能下载或保存时被截断）或读不出宽高', source: cut }],
+    });
+  });
+
+  it('任一边超过 8000 像素的不交，原因写明宽高与上限；正好 8000 的照交', async () => {
+    const huge = dataUrl('image/png', sizedPng(12000, 12000));
+    const tall = dataUrl('image/png', sizedPng(100, 8001));
+    const edge = dataUrl('image/png', sizedPng(8000, 8000));
+    expect(await svcWith().transformModelImages([huge, tall, edge])).toEqual({
+      images: [edge],
+      failures: [
+        { reason: '宽高 12000×12000，超过每边 8000 像素的上限', source: huge },
+        { reason: '宽高 100×8001，超过每边 8000 像素的上限', source: tall },
+      ],
+    });
   });
 });
 
@@ -142,5 +168,44 @@ describe('agent:llm:before 中间件：主模型读描述时也必须过形态�
     await app.stop();
 
     expect(data.messages.map(m => m.images)).toEqual([undefined, [], []]);
+  });
+
+  it('交原图时同一条消息里的截断的图与边太长的图不交、好图照交，正文后面写明几张交不出与原因', async () => {
+    const app = new App({ logLevel: 'error' });
+    await registerHubs(app);
+    const host = app.bind({ provide, hooks });
+    host.provide.use(processService, {} as never);
+    host.provide.use(sessionManager, sessionTableManager([]));
+    host.provide.use(storage, {} as never);
+    const media = (await import('../../packages/plugin-media/src/index.js')).default;
+    await registerNetwork(app);
+    await app.plugin(media, { visionMode: 'main' });
+    if (app.plugins.getPlugin(media.name)?.state !== 'active') throw new Error('plugin-media 未激活');
+
+    const good = dataUrl('image/png', sizedPng(640, 360));
+    const data = {
+      messages: [
+        {
+          role: 'user' as const,
+          content: '这两张各是什么',
+          images: [
+            dataUrl('image/jpeg', jpeg(640, 360).subarray(0, -2)),
+            dataUrl('image/png', sizedPng(12000, 12000)),
+            good,
+          ],
+        },
+      ],
+      tools: [],
+      sessionId: 's',
+      acceptsImages: true,
+      dryRun: false,
+    };
+    await host.hooks.use.run('agent:llm:before', data as never);
+    await app.stop();
+
+    expect(data.messages[0].images).toEqual([good]);
+    expect(data.messages[0].content).toBe(
+      '这两张各是什么\n[2 张图交不出：JPEG 文件不完整（可能下载或保存时被截断）或读不出宽高；宽高 12000×12000，超过每边 8000 像素的上限]',
+    );
   });
 });

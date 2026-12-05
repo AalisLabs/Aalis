@@ -10,7 +10,7 @@ import { llm } from '../../packages/api-llm/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
-import { be32, bytes, chunk, gif, le32, png } from '../fixtures/file-heads.js';
+import { be32, bytes, chunk, gif, jpeg, le32, png, riffChunk, webp } from '../fixtures/file-heads.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { emptyMediaCaps, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
@@ -51,11 +51,12 @@ const ANIMATED_GIF = dataUrl('image/gif', gif(2));
 const SINGLE_GIF = dataUrl('image/gif', gif(1));
 const APNG = dataUrl('image/png', png(chunk('acTL', [...be32(2), ...be32(0)]), chunk('IDAT', [0])));
 const STATIC_PNG = dataUrl('image/png', png(chunk('IDAT', [0])));
+const STATIC_WEBP = dataUrl('image/webp', webp(riffChunk('VP8L', [0x2f, 0, 0, 0, 0])));
 /** 存储里没有扩展名的两帧 GIF */
 const NOEXT_REF = 'attachments:/s/image.0123456789abcdef';
 /** 存储里扩展名写着 .png 的 JPEG 静图 */
 const JPEG_REF = 'attachments:/s/image.fedcba9876543210.png';
-const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
+const JPEG = jpeg();
 /** 抽出的帧（各帧内容不同的 PNG） */
 const FRAMES = [0, 1, 2, 3, 4].map(i => dataUrl('image/png', png(chunk('IDAT', [i]))));
 
@@ -159,7 +160,6 @@ describe('transformModelImages：原图交给主模型之前', () => {
 
   it('passthrough：静图只交 PNG、JPEG、WebP 与 GIF，别的图片格式与认不出格式的丢掉，交回格式与来源', async () => {
     const svc = makeSvc();
-    const webp = dataUrl('image/webp', bytes('RIFF', le32(4), 'WEBP'));
     const bmp = dataUrl('image/bmp', bytes('BM', le32(0), le32(0), le32(54), le32(40)));
     const avif = dataUrl('image/avif', bytes(be32(16), 'ftyp', 'avif', be32(0)));
     const svg = dataUrl('image/svg+xml', bytes('<svg xmlns="http://www.w3.org/2000/svg"/>'));
@@ -170,12 +170,12 @@ describe('transformModelImages：原图交给主模型之前', () => {
       bmp,
       dataUrl('image/jpeg', JPEG),
       avif,
-      webp,
+      STATIC_WEBP,
       svg,
       SINGLE_GIF,
       svgAsPng,
     ]);
-    expect(out.images).toEqual([STATIC_PNG, dataUrl('image/jpeg', JPEG), webp, SINGLE_GIF]);
+    expect(out.images).toEqual([STATIC_PNG, dataUrl('image/jpeg', JPEG), STATIC_WEBP, SINGLE_GIF]);
     expect(out.failures).toEqual([
       { reason: expect.stringContaining('BMP'), source: bmp },
       { reason: expect.stringContaining('AVIF'), source: avif },
@@ -221,12 +221,7 @@ describe('transformModelImages：原图交给主模型之前', () => {
 
   it('passthrough：合规的 data URL 再过一遍原样交出（看图工具直通交出的图，在交给主模型之前的中间件里还会过一遍）', async () => {
     const svc = makeSvc();
-    const compliant = [
-      STATIC_PNG,
-      dataUrl('image/jpeg', JPEG),
-      dataUrl('image/webp', bytes('RIFF', le32(4), 'WEBP')),
-      SINGLE_GIF,
-    ];
+    const compliant = [STATIC_PNG, dataUrl('image/jpeg', JPEG), STATIC_WEBP, SINGLE_GIF];
     const once = await svc.transformModelImages(compliant);
     expect(once).toEqual({ images: compliant, failures: [] });
     expect(await svc.transformModelImages(once.images)).toEqual({ images: compliant, failures: [] });

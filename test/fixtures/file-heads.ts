@@ -29,15 +29,52 @@ export function gif(frames: number): Uint8Array {
 
 /** PNG 块：长度、类型、数据、CRC（判定不看 CRC，填 0） */
 export const chunk = (type: string, data: number[] = []) => [...be32(data.length), ...ascii(type), ...data, 0, 0, 0, 0];
-/** PNG：签名、1×1 的 IHDR、给出的块与 IEND */
-export const png = (...chunks: number[][]) =>
+/** PNG：签名、width×height 的 IHDR、给出的块与 IEND */
+export const sizedPng = (width: number, height: number, ...chunks: number[][]) =>
   bytes(
     [0x89],
     'PNG\r\n',
     [0x1a, 0x0a],
-    chunk('IHDR', [0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]),
+    chunk('IHDR', [...be32(width), ...be32(height), 8, 6, 0, 0, 0]),
     ...chunks,
     chunk('IEND'),
+  );
+/** PNG：签名、1×1 的 IHDR、给出的块与 IEND */
+export const png = (...chunks: number[][]) => sizedPng(1, 1, ...chunks);
+
+/** WebP 的 RIFF 块：类型、小端长度、数据（奇数长度补一字节） */
+export const riffChunk = (type: string, data: number[]) => [
+  ...ascii(type),
+  ...le32(data.length),
+  ...data,
+  ...(data.length & 1 ? [0] : []),
+];
+/** WebP：RIFF 头（长度按给出的块算）与给出的块 */
+export const webp = (...chunks: number[][]) => {
+  const body = chunks.flat();
+  return bytes('RIFF', le32(4 + body.length), 'WEBP', body);
+};
+
+/** JPEG 的段：标记、两字节大端长度（含长度本身）与数据 */
+export const segment = (marker: number, data: number[]) => [
+  0xff,
+  marker,
+  (data.length + 2) >> 8,
+  (data.length + 2) & 0xff,
+  ...data,
+];
+/** JPEG 的基线帧头（SOF0）：8 位精度、width×height、一个分量 */
+export const sof0 = (width: number, height: number) =>
+  segment(0xc0, [8, height >> 8, height & 0xff, width >> 8, width & 0xff, 1, 1, 0x11, 0]);
+/** JPEG：SOI、给出的段（缺省是 width×height 的帧头）、一个分量的扫描头、两字节熵编码数据与结束标记 EOI */
+export const jpeg = (width = 1, height = 1, ...segments: number[][]) =>
+  bytes(
+    [0xff, 0xd8],
+    ...segments,
+    sof0(width, height),
+    segment(0xda, [1, 1, 0, 0, 0x3f, 0]),
+    [0x12, 0x34],
+    [0xff, 0xd9],
   );
 
 /** CRC-32（ZIP 用的多项式 0xEDB88320） */

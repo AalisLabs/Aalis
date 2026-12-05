@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   checkMediaHead,
+  completeImageSize,
   decodeUtf8Text,
   detectDocumentFormat,
   detectMediaFormat,
@@ -16,9 +17,15 @@ import {
   FAKE_TOKEN,
   FAKE_YAML,
   gif,
+  jpeg,
   le32,
   png,
+  riffChunk,
+  segment,
+  sizedPng,
+  sof0,
   storedZip,
+  webp,
 } from '../fixtures/file-heads.js';
 
 // ════════════════════════════════════════════════════════════
@@ -159,18 +166,6 @@ describe('decodeUtf8Text：只认 UTF-8 文本', () => {
   });
 });
 
-/** WebP 的 RIFF 块：类型、小端长度、数据（奇数长度补一字节） */
-const riffChunk = (type: string, data: number[]) => [
-  ...ascii(type),
-  ...le32(data.length),
-  ...data,
-  ...(data.length & 1 ? [0] : []),
-];
-const webp = (...chunks: number[][]) => {
-  const body = chunks.flat();
-  return bytes('RIFF', le32(4 + body.length), 'WEBP', body);
-};
-
 describe('isAnimatedImage：多帧的 GIF、APNG 与动态 WebP', () => {
   it.each([
     ['两帧 GIF', gif(2)],
@@ -193,5 +188,118 @@ describe('isAnimatedImage：多帧的 GIF、APNG 与动态 WebP', () => {
     ['空文件', new Uint8Array(0)],
   ])('%s 不是动图', (_label, data) => {
     expect(isAnimatedImage(data)).toBe(false);
+  });
+});
+
+/** 小端 16 位与 24 位 */
+const le16 = (n: number) => [n & 0xff, n >> 8];
+const le24 = (n: number) => [n & 0xff, (n >> 8) & 0xff, n >> 16];
+/** EXIF 的 APP1：里面带一张 160×120 的缩略图，缩略图自己有帧头与结束标记 */
+const EXIF = segment(0xe1, [...ascii('Exif'), 0, 0, ...jpeg(160, 120)]);
+/** 熵编码数据里的 FF 都跟着 00 或 RST0 到 RST7，不是标记；结束标记之前有一个填充的 FF */
+const STUFFED = bytes(
+  [0xff, 0xd8],
+  sof0(640, 360),
+  segment(0xda, [1, 1, 0, 0, 0x3f, 0]),
+  [0x12, 0xff, 0x00, 0x34, 0xff, 0xd0, 0x56, 0xff, 0xd7, 0x78],
+  [0xff, 0xff, 0xd9],
+);
+/** 帧头之后另有编号落在帧头范围里的哈夫曼表（C4）、JPG（C8）与算术编码条件表（CC），宽高不从它们读 */
+const NOT_SOF = bytes(
+  [0xff, 0xd8],
+  sof0(640, 360),
+  segment(0xc4, [0, 0x11, 0x22, 0x33, 0x44, 0x55]),
+  segment(0xc8, [0, 0x11, 0x22, 0x33, 0x44, 0x55]),
+  segment(0xcc, [0, 0x11, 0x22, 0x33, 0x44, 0x55]),
+  segment(0xda, [1, 1, 0, 0, 0x3f, 0]),
+  [0x12],
+  [0xff, 0xd9],
+);
+/** GIF：没有全局色表，一张 1×1 的图带 2 色的局部色表 */
+const LOCAL_TABLE_GIF = bytes(
+  'GIF89a',
+  [...le16(640), ...le16(360), 0x00, 0, 0],
+  [0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0x80],
+  [0, 0, 0, 0xff, 0xff, 0xff],
+  [0x02, 0x02, 0x44, 0x01, 0x00],
+  [0x3b],
+);
+/** 单帧 GIF，逻辑屏幕写成 width×height */
+const sizedGif = (width: number, height: number) => {
+  const data = gif(1);
+  data.set([...le16(width), ...le16(height)], 6);
+  return data;
+};
+/** 渐进式：两段扫描之间有一个哈夫曼表 */
+const PROGRESSIVE = bytes(
+  [0xff, 0xd8],
+  segment(0xc2, [8, 1, 0x68, 2, 0x80, 1, 1, 0x11, 0]),
+  segment(0xda, [1, 1, 0, 0, 0, 0]),
+  [0x12],
+  segment(0xc4, [0, ...Array(16).fill(0)]),
+  segment(0xda, [1, 1, 0, 1, 0x3f, 0]),
+  [0x34],
+  [0xff, 0xd9],
+);
+
+describe('completeImageSize：完整的 PNG、JPEG、GIF、WebP 的宽高', () => {
+  it.each([
+    ['PNG', sizedPng(640, 360, chunk('IDAT', [0])), 640, 360],
+    ['IHDR 写着 12000×12000 的 PNG', sizedPng(12000, 12000), 12000, 12000],
+    ['JPEG', jpeg(640, 360), 640, 360],
+    ['带 EXIF 的 JPEG：宽高取主图的帧头，不取 APP1 里缩略图的', jpeg(640, 360, EXIF), 640, 360],
+    ['熵编码数据里有 FF 00 与 RST、结束标记前有填充的 JPEG', STUFFED, 640, 360],
+    ['帧头之后有 DHT、JPG 与 DAC 段的 JPEG', NOT_SOF, 640, 360],
+    ['渐进式 JPEG', PROGRESSIVE, 640, 360],
+    [
+      '结束标记之后接着别的数据的 JPEG（动态照片后面的视频）',
+      bytes([...jpeg(640, 360)], [...ftyp('mp42', 'isom')]),
+      640,
+      360,
+    ],
+    ['GIF', sizedGif(640, 360), 640, 360],
+    ['图像带局部色表的 GIF', LOCAL_TABLE_GIF, 640, 360],
+    ['VP8X 的 WebP：取画布的宽高', webp(riffChunk('VP8X', [0, 0, 0, 0, ...le24(69999), ...le24(359)])), 70000, 360],
+    [
+      'VP8 的 WebP（有损）',
+      // 宽高各两字节的高两位是缩放，不算在宽高里
+      webp(riffChunk('VP8 ', [0x10, 0x02, 0x00, 0x9d, 0x01, 0x2a, ...le16(640 | 0x4000), ...le16(360 | 0xc000), 0, 0])),
+      640,
+      360,
+    ],
+    // 宽高之后的一位是有没有透明
+    ['VP8L 的 WebP（无损）', webp(riffChunk('VP8L', [0x2f, ...le32(639 | (359 << 14) | (1 << 28)), 0, 0])), 640, 360],
+  ])('%s：宽高读得出', (_label, data, width, height) => {
+    expect(completeImageSize(data)).toEqual({ width, height });
+  });
+
+  const fullPng = sizedPng(640, 360, chunk('IDAT', [1, 2, 3, 4]));
+  const fullWebp = webp(riffChunk('VP8L', [0x2f, ...le32(639 | (359 << 14)), 0, 0]));
+  it.each([
+    ['截断的 PNG：没有 IEND', fullPng.subarray(0, -12)],
+    ['截断的 PNG：IEND 不全', fullPng.subarray(0, -1)],
+    ['截断的 PNG：断在块中间', fullPng.subarray(0, 40)],
+    [
+      '第一块不是 IHDR 的 PNG',
+      bytes([0x89], 'PNG\r\n', [0x1a, 0x0a], chunk('IDAT', [0, 0, 2, 0x80, 0, 0, 1, 0x68]), chunk('IEND')),
+    ],
+    ['截断的 JPEG：没有结束标记', jpeg(640, 360).subarray(0, -2)],
+    ['截断的 JPEG：正好断在 APP1 末尾，里面缩略图的结束标记不算', jpeg(640, 360, EXIF).subarray(0, 2 + EXIF.length)],
+    ['截断的 JPEG：断在熵编码数据里', STUFFED.subarray(0, -3)],
+    ['没有帧头的 JPEG', bytes([0xff, 0xd8], segment(0xda, [1, 1, 0, 0, 0x3f, 0]), [0x12], [0xff, 0xd9])],
+    // APP0 的长度少写了一字节：跳过它之后落在 00 上，不是标记
+    ['段长写错、对不上下一个标记的 JPEG', bytes([0xff, 0xd8], sof0(640, 360), [0xff, 0xe0, 0, 3, 0x41, 0x00, 0xd9])],
+    ['截断的 GIF：没有结尾字节', gif(1).subarray(0, -1)],
+    ['截断的 GIF：断在图像数据里', gif(1).subarray(0, -3)],
+    ['比 RIFF 头写的短的 WebP', fullWebp.subarray(0, -1)],
+    ['VP8X 块不全的 WebP', webp(riffChunk('VP8X', [0, 0, 0, 0]))],
+    ['VP8 块不全的 WebP', webp(riffChunk('VP8 ', [0x10, 0x02, 0x00, 0x9d, 0x01, 0x2a]))],
+    ['VP8 起始码不对的 WebP', webp(riffChunk('VP8 ', [0x10, 0x02, 0x00, 0, 0, 0, ...le16(640), ...le16(360), 0, 0]))],
+    ['VP8L 签名不对的 WebP', webp(riffChunk('VP8L', [0, ...le32(639 | (359 << 14)), 0, 0]))],
+    ['VP8L 块不全的 WebP', webp(riffChunk('VP8L', [0x2f]))],
+    ['BMP', HEADS[5][4]],
+    ['空文件', new Uint8Array(0)],
+  ])('%s：null', (_label, data) => {
+    expect(completeImageSize(data)).toBeNull();
   });
 });

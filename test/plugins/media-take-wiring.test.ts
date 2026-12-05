@@ -15,6 +15,7 @@ import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugi
 import { registerMediaTools } from '../../packages/plugin-media/src/tools.js';
 import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { silentLogger } from '../fixtures/authority.js';
+import { png } from '../fixtures/file-heads.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { emptyMediaCaps } from '../fixtures/service-ref.js';
 import { ONEBOT_TYPES, startSettings } from '../fixtures/session-settings.js';
@@ -42,7 +43,7 @@ const A = { platform: 'onebot', userId: '30001' };
 const OWNER = { platform: 'onebot', userId: '39999' };
 const OWNER_WEBUI = { platform: 'webui', userId: 'console' };
 
-const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+const PNG = png();
 /** 一个会话附件目录里的图 */
 const imageOf = (sessionId: string) => `attachments:/${sessionDirName(sessionId)}/image.0123456789abcdef.png`;
 /** 不在任何会话附件目录下的存储地址 */

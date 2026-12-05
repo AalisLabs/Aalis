@@ -20,6 +20,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { type IncomingMessage, type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
+import { chunk, png } from '../fixtures/file-heads.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { fixedRef, ref, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
@@ -54,10 +55,9 @@ const logger = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {
  */
 const passing: ExecutionGuard = async ({ judgments }) => judgments?.find(judgment => !judgment.ok) ?? { ok: true };
 const DATA_URI = 'data:image/png;base64,iVBORw0KGgo=';
-/** PNG 的签名与 IHDR 块头：按文件头判是 PNG */
-const PNG_HEAD = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
 /** 每个工具用例一张不同的图：描述缓存是模块级的，同一 data URI 会命中缓存而不再调识别模型 */
-const toolUri = (n: number) => `data:image/png;base64,${Buffer.concat([PNG_HEAD, Buffer.alloc(n)]).toString('base64')}`;
+const toolUri = (n: number) =>
+  `data:image/png;base64,${Buffer.from(png(chunk('IDAT', Array(n).fill(0)))).toString('base64')}`;
 
 function cfgWith(vision: Partial<MediaConfigResolved['vision']>): MediaConfigResolved {
   return {
@@ -205,24 +205,24 @@ describe('analyze_image：按看图方式返回图片、文字或原因', () => 
   });
 
   it('passthrough + 类型写成 octet-stream 的真图：按文件头认，图片随结果交出、类型取判定结果', async () => {
-    const png = Buffer.concat([PNG_HEAD, Buffer.alloc(8)]).toString('base64');
-    const { result, calls } = await withTool('main', true, `data:application/octet-stream;base64,${png}`);
+    const image = Buffer.from(png()).toString('base64');
+    const { result, calls } = await withTool('main', true, `data:application/octet-stream;base64,${image}`);
     expect(calls).toHaveLength(0);
-    expect(result.images).toEqual([`data:image/png;base64,${png}`]);
+    expect(result.images).toEqual([`data:image/png;base64,${image}`]);
   });
 
   it.each([
     'https://example.invalid/pic',
     'HTTPS://example.invalid/pic',
   ])('passthrough + 远端图片 %s：工具层先下载并按文件头认是图片，转成 data URL 随结果交出，不落临时文件', async url => {
-    const png = Buffer.concat([PNG_HEAD, Buffer.alloc(8)]);
-    download.next = png;
+    const image = Buffer.from(png());
+    download.next = image;
     // 不落临时文件：物化链与存储一样都碰不到
     setMediaRuntime({ proc: {} as never, storage: {} as never, network: {} as never });
     const { result, calls } = await withTool('main', true, url);
     expect(download.seen.at(-1)).toBe(url);
     expect(calls).toHaveLength(0);
-    expect(result.images).toEqual([`data:image/png;base64,${png.toString('base64')}`]);
+    expect(result.images).toEqual([`data:image/png;base64,${image.toString('base64')}`]);
     expect(JSON.parse(result.content)).toMatchObject({ ok: true, image: url });
   });
 
@@ -312,7 +312,7 @@ describe('analyze_image：按看图方式返回图片、文字或原因', () => 
 });
 
 /** 一张最小的 PNG 与几样不是图片的内容（占位符） */
-const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+const PNG = png();
 const YAML = new TextEncoder().encode('token: PLACEHOLDER\n');
 const MP3 = Uint8Array.from([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 0, 0, 0]);
 

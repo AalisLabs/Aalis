@@ -30,7 +30,12 @@ import {
   formatAttachmentRef,
   parseAttachmentRefs,
 } from '@aalis/schema-message';
-import { detectMediaFormat, FILE_HEAD_BYTES, type MediaFormatName } from '@aalis/util-file-signature';
+import {
+  completeImageSize,
+  detectMediaFormat,
+  FILE_HEAD_BYTES,
+  type MediaFormatName,
+} from '@aalis/util-file-signature';
 
 import {
   lookupCachedDescription,
@@ -170,10 +175,14 @@ type Recognizing = IncomingMessage & Record<symbol, Recognition | undefined>;
 
 /** 直通给主模型的静图只交这几种格式：别的图片格式（BMP、AVIF、HEIC、SVG 等）服务商多半不收，一张就让整轮请求被拒 */
 const MODEL_IMAGE_FORMATS: ReadonlySet<MediaFormatName> = new Set(['PNG', 'JPEG', 'WebP', 'GIF']);
+/** 直通给主模型的静图每边至多这么多像素：更大的服务商多半拒收，一张就让整轮请求被拒 */
+const MODEL_IMAGE_MAX_SIDE = 8000;
 
 /**
  * 直通给主模型的一张静图（data URL）不能交的原因，能交为 undefined。格式按 base64 开头解出的文件头判，不看 data URL
- * 写着的类型：物化那条路的类型是按扩展名猜的。体积按 base64 的长度算出解码后的字节数，不整段解码；上限与下载的同一个
+ * 写着的类型：物化那条路的类型是按扩展名猜的。体积按 base64 的长度算出解码后的字节数，超过上限的不解码；上限与下载的同一个。
+ * 没超的整段解码，按格式看是否完整、任一边是否超过 MODEL_IMAGE_MAX_SIDE（completeImageSize）：截断的图与边太长的图过得了格式与
+ * 体积，服务商照样拒收
  */
 function modelImageRejection(dataUrl: string): string | undefined {
   const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
@@ -183,6 +192,11 @@ function modelImageRejection(dataUrl: string): string | undefined {
   }
   const size = Buffer.byteLength(base64, 'base64');
   if (size > DEFAULT_MAX_BYTES) return `有 ${size} 字节，超过每张 ${DEFAULT_MAX_BYTES} 字节的上限`;
+  const image = completeImageSize(Buffer.from(base64, 'base64'));
+  if (!image) return `${format.format} 文件不完整（可能下载或保存时被截断）或读不出宽高`;
+  if (Math.max(image.width, image.height) > MODEL_IMAGE_MAX_SIDE) {
+    return `宽高 ${image.width}×${image.height}，超过每边 ${MODEL_IMAGE_MAX_SIDE} 像素的上限`;
+  }
   return undefined;
 }
 
@@ -1009,8 +1023,8 @@ export class MediaServiceImpl implements MediaService {
    * 必须过**形态规范化**：适配器给 attachment.data 的是落盘的存储地址（`attachments:/…`），而 provider 只认 data URI / http /
    * file:// / 绝对路径，原样交出会被当成 base64 送出去，触发 `illegal base64 data at input byte N`（实测 400、整轮回复失败）。已经是
    * data URI 的逐字节原样返回；网址没取到图片的字节、交不出合法形态的不交——网址不交给 provider 去取，交不出的留着等于让整轮
-   * 请求被 provider 拒收。规范化出的静图只交 PNG、JPEG、WebP 与 GIF、每张至多 20 MiB（见 modelImageRejection）；动图只交抽出的
-   * 帧（本插件按 PNG 产出，不过这道关），抽不出帧的整张不交。
+   * 请求被 provider 拒收。规范化出的静图只交完整的 PNG、JPEG、WebP 与 GIF，每张至多 20 MiB、每边至多 8000 像素（见
+   * modelImageRejection）；动图只交抽出的帧（本插件按 PNG 产出，不过这道关），抽不出帧的整张不交。
    *
    * signal（analyze_image 直通分支交这次调用的）与本插件这次激活的合起来（见 callSignal），交给读来源字节与抽帧：中止时
    * 抛中止原因，不等满 ffprobe、ffmpeg 的超时。

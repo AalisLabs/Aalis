@@ -4,7 +4,7 @@
 // 扩展名、Content-Type 与 data URL 里写的类型都是别人写的标签，不说明内容是什么：存储根里除了媒体，还有配置、令牌、
 // 记忆库、日志，只凭 kind 与路径发送，这些文件会被当成图片发出去；扩展名写错的图按错的格式交出去，产出打不开的文档。
 // 要按类型处理文件的一方读文件的字节，按下面的签名认定格式，再决定放行、换一种方式处理还是拒绝：媒体看文件头，文档、
-// 文本与动图看整份字节。格式到扩展名与 MIME 的映射由同一张签名表给出，各包不另写。
+// 文本、动图与图片的完整和宽高看整份字节。格式到扩展名与 MIME 的映射由同一张签名表给出，各包不另写。
 // 签名依据各格式的规范，并与 file(1) 的 magic 库对照（SILK 不在该库里）。
 // 纯函数、无依赖，只用 Uint8Array，浏览器里也能用。
 // ============================================================
@@ -216,28 +216,68 @@ export function isAnimatedImage(bytes: Uint8Array): boolean {
   }
 }
 
+/** 图片的宽高（像素） */
+export interface ImageSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * 完整的 PNG、JPEG、GIF、WebP 的宽高，要整份字节：PNG 按块走到 IEND，宽高取 IHDR；JPEG 按段走到结束标记 EOI，宽高取帧头
+ * SOF；GIF 按块走到结尾字节，宽高取逻辑屏幕；WebP 不短于 RIFF 头写的长度，宽高取第一块。缺了结尾（下载或保存时截断）、读不出
+ * 宽高或不是这四种格式时为 null。结尾之后多出的字节不看，如接在 JPEG 后面的动态照片的视频。
+ */
+export function completeImageSize(bytes: Uint8Array): ImageSize | null {
+  switch (detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES))?.format) {
+    case 'PNG':
+      return pngSize(bytes);
+    case 'JPEG':
+      return jpegSize(bytes);
+    case 'GIF':
+      return gifSize(bytes);
+    case 'WebP':
+      return webpSize(bytes);
+    default:
+      return null;
+  }
+}
+
 /**
  * GIF（GIF89a 规范）在逻辑屏幕描述符之后是块序列：图像描述符（0x2C）跳过局部色表、LZW 码长与图像数据子块，扩展（0x21）
- * 跳过标签与数据子块，结尾（0x3B）或认不出的块停下。色表长度是 3 × 2^(N+1) 字节，N 是打包字段的低 3 位。
+ * 跳过标签与数据子块，结尾（0x3B）或认不出的块停下。色表长度是 3 × 2^(N+1) 字节，N 是打包字段的低 3 位。依次交出各块开头
+ * 的那个字节，停下的那一块也交出
  */
-function gifHasSecondImage(h: Uint8Array): boolean {
+function* gifBlocks(h: Uint8Array): Generator<number> {
   let i = 13;
   if (h[10] & 0x80) i += 3 << ((h[10] & 0x07) + 1);
-  let images = 0;
   while (i < h.length) {
-    if (h[i] === 0x2c) {
-      if (++images > 1) return true;
+    const block = h[i];
+    yield block;
+    if (block === 0x2c) {
       const packed = h[i + 9];
       i += 10;
       if (packed & 0x80) i += 3 << ((packed & 0x07) + 1);
       i = skipSubBlocks(h, i + 1);
-    } else if (h[i] === 0x21) {
+    } else if (block === 0x21) {
       i = skipSubBlocks(h, i + 2);
     } else {
-      return false;
+      return;
     }
   }
+}
+
+function gifHasSecondImage(h: Uint8Array): boolean {
+  let images = 0;
+  for (const block of gifBlocks(h)) if (block === 0x2c && ++images > 1) return true;
   return false;
+}
+
+/** 走到结尾字节才完整；宽高是逻辑屏幕描述符的头两项，各两字节小端 */
+function gifSize(h: Uint8Array): ImageSize | null {
+  for (const block of gifBlocks(h)) {
+    if (block === 0x3b) return { width: readUint16LE(h, 6), height: readUint16LE(h, 8) };
+  }
+  return null;
 }
 
 /** GIF 的数据子块：每块一字节长度后接数据，长度 0 结束；返回结束标记之后的位置 */
@@ -246,14 +286,81 @@ function skipSubBlocks(h: Uint8Array, i: number): number {
   return i + 1;
 }
 
-/** PNG 的块：4 字节长度、4 字节类型、数据、4 字节 CRC；APNG 的动画控制块 acTL 必须在第一个 IDAT 之前 */
+/** PNG 的块：4 字节长度、4 字节类型、数据、4 字节 CRC。依次交出各块的位置与类型，块头不全时停下 */
+function* pngChunks(h: Uint8Array): Generator<[offset: number, type: string]> {
+  for (let i = 8; i + 8 <= h.length; i += readUint32BE(h, i) + 12) yield [i, ascii(h, i + 4, 4)];
+}
+
+/** APNG 的动画控制块 acTL 必须在第一个 IDAT 之前 */
 function pngHasAnimationControl(h: Uint8Array): boolean {
-  for (let i = 8; i + 8 <= h.length; i += readUint32BE(h, i) + 12) {
-    const type = ascii(h, i + 4, 4);
+  for (const [, type] of pngChunks(h)) {
     if (type === 'acTL') return true;
     if (type === 'IDAT') return false;
   }
   return false;
+}
+
+/** IHDR 是第一块，数据的头 8 字节是宽与高；IEND 是最后一块，没有数据，连 CRC 共 12 字节，全在才完整 */
+function pngSize(h: Uint8Array): ImageSize | null {
+  if (ascii(h, 12, 4) !== 'IHDR') return null;
+  for (const [i, type] of pngChunks(h)) {
+    if (type === 'IEND') return i + 12 <= h.length ? { width: readUint32BE(h, 16), height: readUint32BE(h, 20) } : null;
+  }
+  return null;
+}
+
+/** 帧头 SOF0 到 SOF15 的标记，除去编号落在其中的 DHT（C4）、JPG（C8）与 DAC（CC） */
+const isSofMarker = (marker: number) =>
+  marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+/** 熵编码数据里的 FF 之后跟的是 00（填充）或 RST0 到 RST7，都不是段的开头 */
+const inScanData = (h: Uint8Array, i: number) =>
+  h[i] !== 0xff || h[i + 1] === 0x00 || (h[i + 1] >= 0xd0 && h[i + 1] <= 0xd7);
+
+/**
+ * JPEG（ITU T.81）在 SOI 之后是段：FF 加一字节的标记，标记前可以有填充的 FF；结束标记 EOI 只有标记，别的标记后接两字节大端
+ * 长度（含长度本身）与数据，整段跳过（EXIF 里缩略图的帧头与结束标记因此不算）。扫描头 SOS 之后是熵编码数据，RST0 到 RST7 只在
+ * 它里面，走到下一个标记为止。走到 EOI 才完整；宽高取帧头，数据是一字节精度、两字节高、两字节宽
+ */
+function jpegSize(h: Uint8Array): ImageSize | null {
+  let size: ImageSize | null = null;
+  let i = 2;
+  while (i + 1 < h.length) {
+    if (h[i] !== 0xff) return null;
+    const marker = h[i + 1];
+    if (marker === 0xd9) return size;
+    if (marker === 0xff) {
+      i += 1;
+      continue;
+    }
+    if (isSofMarker(marker)) size = { width: readUint16BE(h, i + 7), height: readUint16BE(h, i + 5) };
+    i += 2 + readUint16BE(h, i + 2);
+    if (marker === 0xda) while (i + 1 < h.length && inScanData(h, i)) i++;
+  }
+  return null;
+}
+
+/**
+ * WebP 的 RIFF 头在偏移 4 处写着之后的长度，文件不短于它才完整，多出的不看。宽高取第一块：VP8X 的画布宽高各是 3 字节小端、
+ * 记的是减一；VP8（有损）在 3 字节帧标记与起始码 9D 01 2A 之后各两字节小端，取低 14 位；VP8L（无损）在签名 0x2F 之后的
+ * 4 字节小端里，低 14 位是宽减一，再 14 位是高减一
+ */
+function webpSize(h: Uint8Array): ImageSize | null {
+  if (h.length < readUint32LE(h, 4) + 8) return null;
+  switch (ascii(h, 12, 4)) {
+    case 'VP8X':
+      return h.length < 30 ? null : { width: readUint24LE(h, 24) + 1, height: readUint24LE(h, 27) + 1 };
+    case 'VP8 ':
+      return h.length < 30 || !hasBytes(h, 23, [0x9d, 0x01, 0x2a])
+        ? null
+        : { width: readUint16LE(h, 26) & 0x3fff, height: readUint16LE(h, 28) & 0x3fff };
+    case 'VP8L': {
+      if (h.length < 25 || h[20] !== 0x2f) return null;
+      const bits = readUint32LE(h, 21);
+      return { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1 };
+    }
+    default:
+      return null;
+  }
 }
 
 /** WebP 的 RIFF 块：4 字节类型、4 字节小端长度、数据（奇数长度补一字节）；VP8X 的标志字节第 2 位是动画位 */
@@ -348,6 +455,18 @@ function hasAscii(h: Uint8Array, offset: number, text: string): boolean {
 
 function ascii(h: Uint8Array, offset: number, length: number): string {
   return String.fromCharCode(...h.subarray(offset, offset + length));
+}
+
+function readUint16BE(h: Uint8Array, offset: number): number {
+  return (h[offset] << 8) | h[offset + 1];
+}
+
+function readUint16LE(h: Uint8Array, offset: number): number {
+  return h[offset] | (h[offset + 1] << 8);
+}
+
+function readUint24LE(h: Uint8Array, offset: number): number {
+  return h[offset] | (h[offset + 1] << 8) | (h[offset + 2] << 16);
 }
 
 function readUint32BE(h: Uint8Array, offset: number): number {
