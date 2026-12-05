@@ -663,6 +663,44 @@ function runAdapter(caps: Caps): void {
   const groupRequestKey = (selfId: string, subType: 'add' | 'invite', userId: string, groupId: string) =>
     `${selfId}:${subType}:${userId}:${groupId}`;
 
+  /**
+   * 没收到过申请事件的群请求（机器人离线时提交的、重启之前收到的）在实现端待处理的列表（get_group_system_msg）里的标识：群号与
+   * 申请人对得上、类型相同、没处理过的第一条，取它的 flag，没有时取 request_id（实现端的 set_group_add_request 认的写法）；没有这
+   * 一条时没有。回包两种形状：{ join_requests, invited_requests } 按所在的列表分类型；平铺的数组不分，靠条目写明的入群者
+   * （target_uin）分：加群申请的入群者是申请人，入群邀请的是本账号，写明了却对不上的不算（同一群里那人邀本账号入群的邀请不能当
+   * 他的加群申请批）。申请人取 requester_uin，没有时取 invitor_uin，同列表工具。回包认不出时报错
+   */
+  async function listedGroupRequest(
+    state: ConnectionState,
+    selfId: string,
+    subType: 'add' | 'invite',
+    userId: string,
+    groupId: string,
+  ): Promise<string | undefined> {
+    const data = await sendAction(state, 'get_group_system_msg', {
+      group_id: Number(groupId),
+      only_pending: true,
+      count: 100,
+    });
+    const list = Array.isArray(data)
+      ? data
+      : (data as Record<string, unknown> | null)?.[subType === 'add' ? 'join_requests' : 'invited_requests'];
+    const unrecognized = () => new Error('实现端待处理的群请求列表的返回格式认不出');
+    if (!Array.isArray(list)) throw unrecognized();
+    const joiner = subType === 'add' ? userId : selfId;
+    const found = (list as Array<Record<string, unknown> | null>).find(
+      r =>
+        r?.checked !== true &&
+        String(r?.group_id) === groupId &&
+        String(r?.requester_uin ?? r?.invitor_uin) === userId &&
+        (r?.target_uin === undefined || String(r.target_uin) === joiner),
+    );
+    if (!found) return undefined;
+    const flag = found.flag ?? found.request_id;
+    if (flag == null) throw unrecognized();
+    return String(flag);
+  }
+
   // ===== 桥接：平台 notice 入档 + 自禁言桥接 =====
   //
   // 流控/触发判定均已迁移；适配器只保留以下两类辅助：
@@ -1409,7 +1447,8 @@ function runAdapter(caps: Caps): void {
 
     /**
      * 处理账号 selfId 收到的群请求：subType 是调用方要处理的申请类型（add 加群申请、invite 入群邀请），类型对不上的按没有这条
-     * 申请报错；approve=true 同意，reason 为拒绝理由。没有这条申请、连接不可用时抛错
+     * 申请报错；approve=true 同意，reason 为拒绝理由。没收到过申请事件的在实现端待处理的列表里找（见 {@link listedGroupRequest}）。
+     * 连接不可用、哪里都没有这条申请时抛错
      */
     async handleGroupRequest(
       selfId: string,
@@ -1420,11 +1459,11 @@ function runAdapter(caps: Caps): void {
       reason?: string,
     ): Promise<string> {
       const key = groupRequestKey(selfId, subType, userId, groupId);
-      const flag = pendingGroupRequests.get(key);
       const typeLabel = subType === 'invite' ? '入群邀请' : '加群申请';
-      if (!flag) throw new Error(`未找到来自 ${userId} 关于群 ${groupId} 的${typeLabel}（可能已处理）`);
       const state = findStateBySelfId(selfId);
       if (!state || state.status !== 'online') throw new Error('连接不可用，无法处理请求');
+      const flag = pendingGroupRequests.get(key) ?? (await listedGroupRequest(state, selfId, subType, userId, groupId));
+      if (!flag) throw new Error(`未找到来自 ${userId} 关于群 ${groupId} 的${typeLabel}（可能已处理）`);
       await sendAction(state, 'set_group_add_request', { flag, sub_type: subType, approve, reason: reason ?? '' });
       pendingGroupRequests.delete(key);
       return approve

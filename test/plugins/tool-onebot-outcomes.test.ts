@@ -30,7 +30,8 @@ import { toolContext } from '../fixtures/tool-call.js';
 //   得到当前会话里收到的）。
 // - 会话管理不在时 onebot_get_msg 认不出取到的消息在哪个会话，当前群里的也按判不出来历拒绝。
 // - 群会话里写明 self_id 时动作发给写明的账号，不被会话的账号盖掉。
-// - 两个群请求工具各认自己的申请类型：入群邀请不能用审批加群申请的工具批；没有这条申请时报错。
+// - 两个群请求工具各认自己的申请类型：入群邀请不能用审批加群申请的工具批；适配器没收到过申请事件的，在实现端待处理的列表里按
+//   群号、申请人与类型找，用实现端给的标识处理；都没有时报错。
 // - 合并转发里的图经 get_image 换成存储地址时，读出来按文件头认：是图片才转成 data URI（类型取判定结果），不是的交原地址。
 //   图片段里写的只有网址与 base64 的 data URL 当来源，别的只交给 get_image 换地址，换不出就不识别。
 // - 停下之后不再发出变更：查权限之后，戳一戳换动作名之前，都看这次调用的信号，停下了就不发；已经发出的照旧等回执。
@@ -887,15 +888,106 @@ describe('处理申请：按账号找所属实例，要的只是处理申请的�
 });
 
 describe('群请求：各认自己的申请类型', () => {
-  it('没有这条申请时报错，写明可能已处理', async () => {
-    const { call } = await withAdapter();
+  /** 实现端待处理的群请求列表是空的 */
+  const noneListed = { data: { get_group_system_msg: { join_requests: [], invited_requests: [] } } };
+
+  it('没收到过、实现端待处理的列表里也没有时报错，写明可能已处理，不发出处理的动作', async () => {
+    const { call, actions } = await withAdapter({}, noneListed);
     await expect(
       call('onebot_approve_join_request', { user_id: '30001', group_id: '20002', approve: true }),
     ).rejects.toThrow('可能已处理');
+    expect(actions.map(a => a.action)).not.toContain('set_group_add_request');
+  });
+
+  it('没收到过申请事件的：在实现端待处理的列表里按群号、申请人与类型找没处理过的那一条，用它给的标识处理（有 flag 用 flag，没有用 request_id）；两种回包形状都认', async () => {
+    const data: Record<string, unknown> = {};
+    const { call, actions } = await withAdapter({}, { data });
+    const pending = { group_id: 20002, message: '求加' };
+    /** 实现端列出 list 时调一次工具，交回查列表与处理申请两个动作的参数 */
+    const handle = async (tool: string, list: unknown) => {
+      data.get_group_system_msg = list;
+      const before = actions.length;
+      await call(tool, { user_id: '30001', group_id: '20002', approve: false, reason: '不收' }, PRIVATE);
+      const sent = actions.slice(before);
+      return {
+        query: sent.find(a => a.action === 'get_group_system_msg')?.params,
+        handled: sent.find(a => a.action === 'set_group_add_request')?.params,
+      };
+    };
+    const split = {
+      invited_requests: [{ ...pending, request_id: 8, invitor_uin: 30001 }],
+      join_requests: [
+        { ...pending, request_id: 1, invitor_uin: 30009 },
+        { ...pending, request_id: 2, invitor_uin: 30001, checked: true },
+        { ...pending, request_id: 3, invitor_uin: 30001, group_id: 20009 },
+        { ...pending, request_id: 4, invitor_uin: 30001 },
+      ],
+    };
+    expect(await handle('onebot_approve_join_request', split)).toEqual({
+      query: { group_id: 20002, only_pending: true, count: 100 },
+      handled: { flag: '4', sub_type: 'add', approve: false, reason: '不收' },
+    });
+    expect((await handle('onebot_handle_group_invite', split)).handled).toMatchObject({
+      flag: '8',
+      sub_type: 'invite',
+    });
+    const flagged = {
+      invited_requests: [],
+      join_requests: [{ ...pending, request_id: 5, requester_uin: 30001, flag: 'j5' }],
+    };
+    expect((await handle('onebot_approve_join_request', flagged)).handled).toMatchObject({
+      flag: 'j5',
+      sub_type: 'add',
+    });
+    // 平铺的数组不分类型，条目写明入群者：加群申请的入群者是申请人，入群邀请的是本账号
+    const flat = [
+      { ...pending, request_id: 6, requester_uin: 30001, target_uin: Number(SELF), flag: 'invite-6' },
+      { ...pending, request_id: 7, requester_uin: 30001, target_uin: 30001, flag: 'add-7' },
+    ];
+    expect((await handle('onebot_approve_join_request', flat)).handled).toMatchObject({
+      flag: 'add-7',
+      sub_type: 'add',
+    });
+    expect((await handle('onebot_handle_group_invite', flat)).handled).toMatchObject({
+      flag: 'invite-6',
+      sub_type: 'invite',
+    });
+  });
+
+  it('实现端列出的同一人在同一群的申请是另一类、或写明的入群者对不上：报没有这条申请，不发出处理的动作', async () => {
+    const data: Record<string, unknown> = {};
+    const { call, actions } = await withAdapter({}, { data });
+    const listed = (request_id: number, extra: Record<string, unknown>) => ({ group_id: 20002, request_id, ...extra });
+    const cases: Array<[tool: string, list: unknown]> = [
+      ['onebot_approve_join_request', { join_requests: [], invited_requests: [listed(1, { invitor_uin: 30001 })] }],
+      ['onebot_handle_group_invite', { join_requests: [listed(2, { invitor_uin: 30001 })], invited_requests: [] }],
+      ['onebot_approve_join_request', [listed(3, { requester_uin: 30001, target_uin: Number(SELF) })]],
+      ['onebot_handle_group_invite', [listed(4, { requester_uin: 30001, target_uin: 30001 })]],
+      ['onebot_approve_join_request', [listed(5, { requester_uin: 30001, target_uin: 0 })]],
+    ];
+    for (const [tool, list] of cases) {
+      data.get_group_system_msg = list;
+      await expect(call(tool, { user_id: '30001', group_id: '20002', approve: true }, PRIVATE), tool).rejects.toThrow(
+        '可能已处理',
+      );
+    }
+    expect(actions.map(a => a.action)).not.toContain('set_group_add_request');
+  });
+
+  it('实现端待处理的列表认不出、对上的那条没有标识：报返回格式认不出，不发出处理的动作', async () => {
+    const data: Record<string, unknown> = {};
+    const { call, actions } = await withAdapter({}, { data });
+    for (const list of [{ invited_requests: [] }, { join_requests: [{ group_id: 20002, invitor_uin: 30001 }] }]) {
+      data.get_group_system_msg = list;
+      await expect(
+        call('onebot_approve_join_request', { user_id: '30001', group_id: '20002', approve: true }),
+      ).rejects.toThrow('返回格式认不出');
+    }
+    expect(actions.map(a => a.action)).not.toContain('set_group_add_request');
   });
 
   it('收到的是入群邀请：审批加群申请的工具报错、不发出动作，处理入群邀请的工具照常', async () => {
-    const { call, actions, push, inbound } = await withAdapter();
+    const { call, actions, push, inbound } = await withAdapter({}, noneListed);
     push({
       post_type: 'request',
       request_type: 'group',

@@ -2447,7 +2447,7 @@ function registerRequestTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
       function: {
         name: 'onebot_approve_join_request',
         description:
-          '审批「有人申请加入 bot 管理的群」的入群请求（OneBot v11 set_group_add_request, sub_type=add）。同意或拒绝。仅在收到加群申请通知后才有效。',
+          '审批「有人申请加入 bot 管理的群」的入群请求（OneBot v11 set_group_add_request, sub_type=add）。同意或拒绝。收到通知的加群申请与 onebot_get_group_join_requests 列出的都能处理。',
         parameters: {
           type: 'object',
           properties: {
@@ -2471,7 +2471,7 @@ function registerRequestTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
       function: {
         name: 'onebot_handle_group_invite',
         description:
-          '处理「别人邀请 bot 加入某个群」的邀请（OneBot v11 set_group_add_request, sub_type=invite）。同意 = 接受加群；拒绝 = 不入群。仅在收到入群邀请通知后才有效。',
+          '处理「别人邀请 bot 加入某个群」的邀请（OneBot v11 set_group_add_request, sub_type=invite）。同意 = 接受加群；拒绝 = 不入群。邀请人与群号照入群邀请通知里写的。',
         parameters: {
           type: 'object',
           properties: {

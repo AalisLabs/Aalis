@@ -148,7 +148,7 @@ export default definePlugin({
 - **adapter 调用**：平台动作按账号找实例：各 OneBot 实例的已知账号（`getConnections`，不论在不在线）里有它的那个，经适配器的非标准扩展 `callActionAs(selfId, action, params)` 发出，适配器再按账号定位连接，与目标会话无关。装了多个 OneBot 实例时，动作总是发到账号所在的实例；没有实例认得这个账号时报错，列出各实例已知的账号与连接状态。
 - **结局**：失败一律报错（执行层按失败记，日志与 WebUI 的工具卡显示失败，模型拿到的是带 `error` 的结果），成功才返回结果。`onebot_recall_self` 全部撤回失败时报错，部分失败仍返回成功并列出失败项。报错只带适配器的原话，不猜原因。
 - **扩展方法按实例取**：撤回自己发的消息（`onebot_recall_self`）按目标会话找到发出消息的实例；处理好友申请、加群申请与入群邀请按当前会话记下的（或 `self_id` 写明的）账号找到收到申请的实例，经它的扩展方法 `handleFriendRequest`、`handleGroupRequest` 处理（缺了报这个实例不支持处理申请），申请通知注入在收到它的账号的会话里，在那里调用即落到对的实例；`onebot_list_self_mutes` 汇总所有实例记下的自身禁言。
-- **群请求认申请类型**：`onebot_approve_join_request` 只处理加群申请，`onebot_handle_group_invite` 只处理入群邀请，账号与类型一起交给适配器，对不上或没有这条申请时报错（可能已处理）。适配器只认它收到过申请事件的申请：`onebot_get_group_join_requests` 列出的申请里，适配器没收到过的（如机器人离线时提交的、适配器重启之前收到的）同样报没有这条申请。
+- **群请求认申请类型**：`onebot_approve_join_request` 只处理加群申请，`onebot_handle_group_invite` 只处理入群邀请，账号与类型一起交给适配器，对不上或没有这条申请时报错（可能已处理）。适配器没收到过申请事件的（如机器人离线时提交的、适配器重启之前收到的），按群号、申请人与类型在实现端待处理的列表里找，`onebot_get_group_join_requests` 列出的照样处理得了（见 [plugin-adapter-onebot](./plugin-adapter-onebot.md) 的请求事件一节）。工具只收申请人与群号，不收申请的标识，用的标识只取适配器记下的与实现端列出的。
 - **换动作名只看不支持**：戳一戳的动作名各实现端不同，只在实现端回不支持该动作时才改用另一个动作名（群里 `group_poke` 之后 `send_group_poke`，私聊 `friend_poke` 之后 `send_poke`）；超时、没权限等别的错误原样报出，不换个动作再戳一次。
 - **图像识别联动**：没展开过、按 id 当场获取的转发，`onebot_get_forward_msg` 会把转发消息中的图片交给 `media` 服务的 `describeImage`（若可用；`get_image` 给的地址原样交过去，由 media 读出来按文件头认），识别结果以 `[图片: 描述]` 的形式嵌入返回文本；缓存命中时直接返回适配器缓存的原文与摘要，展开时截断过的在头一行注明「已截断（嵌套超深、节点超限）」中的对应项。
 - **转发里的图从哪读**：图片段里写的只有网址与 base64 的 data URL 直接交给识图；别的（文件名、本机路径、像存储地址的串）只当 `get_image` 的 `file` 参数，读的是实现端交回的地址，换不出地址的不识别、写 `[图片]`。
