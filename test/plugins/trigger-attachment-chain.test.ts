@@ -157,7 +157,7 @@ async function setup(opts: {
     arrive: (msg: IncomingMessage) => host.messageArchive.use.recordArrival(msg),
     async handleMessage(msg: IncomingMessage) {
       entered.push(msg);
-      await preprocess({ message: msg }, async () => {
+      await preprocess({ message: msg, signal: new AbortController().signal }, async () => {
         await host.messageArchive.use.archiveIncoming(msg);
       });
     },

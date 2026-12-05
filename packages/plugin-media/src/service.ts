@@ -215,9 +215,9 @@ function outcomeText(outcome: Outcome, role: Role): string | undefined {
 
 /**
  * 等 work 落定，signal 先中止时不再等、抛中止原因：处理器可以不理会交给它的中止信号，到了识别上限也不再等它，它之后交回的
- * 结果不用
+ * 结果不用；输入阶段的中间件在 agent 停下时不再等这条的处理，处理照样做完
  */
-function settleBy<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+export function settleBy<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const stop = () => reject(signal.reason);
     if (signal.aborted) stop();

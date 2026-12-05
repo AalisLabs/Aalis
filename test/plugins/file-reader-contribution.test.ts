@@ -196,7 +196,7 @@ async function setup(
   await app.plugin(fileReaderPlugin, config);
 
   const preprocess = async (message: IncomingMessage, next: () => Promise<void>): Promise<void> => {
-    await host.hooks.use.run('agent:input:before', { message }, next);
+    await host.hooks.use.run('agent:input:before', { message, signal: new AbortController().signal }, next);
   };
 
   return {

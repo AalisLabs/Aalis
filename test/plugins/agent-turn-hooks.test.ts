@@ -22,7 +22,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 
 // ════════════════════════════════════════════════════════════
-// agent 的两层入站钩子：agent:input:before 每条输入一次（data 只有这条消息）；agent:turn:before 每轮
+// agent 的两层入站钩子：agent:input:before 每条输入一次（data 是这条消息与 agent 这次激活的信号）；agent:turn:before 每轮
 // 一次，带回合 id、会话与这一轮的输入。开轮的输入的逐条处理在 turn:before 的默认动作里，处理完归档，带这一轮的回合 id 与进入方式；
 // 不调 next 即这一轮不跑、输入不处理也不归档、不发回合结束，流结束标记照发。回合结束与提示词贡献的视图带同一份输入。
 // 提示词贡献的视图与工具调用的上下文带这次调用的模型的上下文窗口，token:request 的快照也带。
@@ -61,7 +61,7 @@ const message = (sessionId: string, extra: Partial<IncomingMessage> = {}): Incom
 });
 
 describe('agent:input:before 每条输入一次', () => {
-  it('data 只有这条消息；开轮的那一条在 agent:turn:before 的默认动作里跑，它的中间件放行之前看到的是还没处理的输入；处理后的那一条写回这一轮输入的同一项，归档的是它', async () => {
+  it('data 是这条消息与 agent 这次激活的信号；开轮的那一条在 agent:turn:before 的默认动作里跑，它的中间件放行之前看到的是还没处理的输入；处理后的那一条写回这一轮输入的同一项，归档的是它', async () => {
     const { host, history } = await start();
     const order: string[] = [];
     const inputKeys: string[][] = [];
@@ -97,7 +97,7 @@ describe('agent:input:before 每条输入一次', () => {
     );
 
     expect(order).toEqual(['turn', 'input']);
-    expect(inputKeys).toEqual([['message']]);
+    expect(inputKeys).toEqual([['message', 'signal']]);
     expect(seenBeforeNext).toBe('看看这个');
     expect(ended[0]?.inputs[0], '同一项').toBe(begun[0]);
     expect(begun[0]?.message).toBe(processed);

@@ -54,7 +54,7 @@ declare module '@aalis/api-events' {
 // api-agent 注入 agent:* 钩子
 declare module '@aalis/api-hooks' {
   interface HookContextMap {
-    'agent:input:before': { message: IncomingMessage };
+    'agent:input:before': { message: IncomingMessage; signal: AbortSignal };
     'agent:llm:before':   { messages: Message[]; tools: ToolDefinition[]; sessionId: string };
     // ...
   }

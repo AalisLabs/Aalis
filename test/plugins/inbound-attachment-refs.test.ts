@@ -166,7 +166,11 @@ async function boot() {
     );
     await until(() => inbound.length > before);
     const msg = inbound[before];
-    await host.hooks.use.run('agent:input:before', { message: msg }, async () => undefined);
+    await host.hooks.use.run(
+      'agent:input:before',
+      { message: msg, signal: new AbortController().signal },
+      async () => undefined,
+    );
     await host.messageArchive.use.archiveIncoming(msg, { turnId: `t${before}`, entry: 'opened' });
     return { msg, archived: saved.get(GROUP)?.at(-1)?.metadata?.[WellKnownMetadataKeys.Attachments] };
   };

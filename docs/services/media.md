@@ -203,7 +203,7 @@ interface AttachmentScopeDeps {
 
 | 包 | 调用 | 说明 |
 | --- | --- | --- |
-| `plugin-media`（自身挂在输入阶段的中间件） | 开始这条的处理 | 经 `buildInputMiddleware` 挂到 `agent:input:before`；只等语音、视频，图不在这里等（要识图模型描述的由 agent 带着这一轮等） |
+| `plugin-media`（自身挂在输入阶段的中间件） | 开始这条的处理 | 经 `buildInputMiddleware` 挂到 `agent:input:before`；只等语音、视频，图不在这里等（要识图模型描述的由 agent 带着这一轮等）；agent 停下（钩子数据的 `signal` 断开）时不再等，这一次处理照样做完 |
 | `plugin-trigger-laya`（私有）判定前等附件识别 | 先看 `media.present`，再 `media.use.processMessage(msg)` | 模型判定前等识别落定，命中存档一到就开始的那一次（没一到就记的由它开始）；之后输入阶段的中间件与归档不再识别第二遍 |
 | `plugin-file-reader` | `media.use.describeImage(uri)` | 识别 DOCX 内嵌图；先取 `media.present ? media.use : undefined`，再判 `if (!mediaService?.describeImage) return ''` |
 | `plugin-image-sender` | `media.use.describeImage(url, { detailLevel: 'casual' })` | 给候选图打描述以挑图 |

@@ -43,7 +43,7 @@ export interface AgentService {
 
 | 钩子 | 触发时机 | data 关键字段 |
 |---|---|---|
-| `agent:input:before` | 每条输入至多一次（逐条处理；还没开始处理就被拦下或作废的不再处理），在它交给通道之后：会话空闲时开轮的那一条在 `agent:turn:before` 的默认动作里跑，待插入与排队的交给通道时就跑 | `{ message }`。不调 `next()` → 丢掉这条，从所在的一轮、待插入或排队里撤出；默认动作只把这条记成处理完，`next()` 放行即返回 |
+| `agent:input:before` | 每条输入至多一次（逐条处理；还没开始处理就被拦下或作废的不再处理），在它交给通道之后：会话空闲时开轮的那一条在 `agent:turn:before` 的默认动作里跑，待插入与排队的交给通道时就跑 | `{ message, signal }`。`signal` 是 agent 这次激活的中止信号，agent 停用、重启、停机时断开（这一轮被停下时不断开），替这条做的处理随之停下、照常放行。不调 `next()` → 丢掉这条，从所在的一轮、待插入或排队里撤出；默认动作只把这条记成处理完，`next()` 放行即返回 |
 | `agent:turn:before` | 一轮开出时 | `{ turnId, sessionId, inputs }`。`inputs` 是这一轮的输入（`TurnInput`：`message`，归档后带 `archived`），是活的：开轮这一批处理完时各项换成处理后的那一条、被丢掉的撤出，插进来的输入在送进模型之前追加到末尾；`next()` 之后是这一轮的全部（先等开轮这一批逐条处理完，再归档、调模型；这一批都被丢掉时同被拦下）；不调 `next()` → 这一轮不跑、输入不归档；会话空闲时开的一轮，开轮那一条不再逐条处理（由排着的输入开的一轮，这一批交给通道时就已开始处理，不撤回） |
 | `agent:llm:before` | 每次调 LLM 前（首轮 + 每次工具迭代） | `{ messages, tools, sessionId?, … }`。可改 `messages`/`tools` |
 | `agent:llm:after` | 每次 LLM 返回后 | `{ response, messages }` |

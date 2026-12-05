@@ -207,7 +207,8 @@ async function bootFileReader() {
   host.provide.use(sessionAttachments, sessionAttachmentsOver(store));
   await registerNetwork(app);
   await app.plugins.register(fileReaderPlugin, {});
-  const run = (message: IncomingMessage) => host.hooks.use.run('agent:input:before', { message }, async () => {});
+  const run = (message: IncomingMessage) =>
+    host.hooks.use.run('agent:input:before', { message, signal: new AbortController().signal }, async () => {});
   return { run, writes };
 }
 

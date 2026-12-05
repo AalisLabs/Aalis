@@ -81,8 +81,8 @@ afterEach(async () => {
   Object.assign(pdf, { pages: [], onPage: () => {}, destroyed: 0, hangPage: 0, hung: [] });
 });
 
-/** 在 sessionId 里（默认在群里）上传一份 PDF，交回读它的调用 */
-async function uploaded(data: Buffer, sessionId = GROUP) {
+/** 在 sessionId 里（默认在群里）上传一份 PDF（输入阶段的信号是 agentSignal），交回读它的调用 */
+async function uploaded(data: Buffer, sessionId = GROUP, agentSignal = new AbortController().signal) {
   const logHub = new LogHub();
   logHub.onEntry(entry => void warns.push(entry.message));
   const app = new App({ logLevel: 'warn', logHub });
@@ -116,7 +116,7 @@ async function uploaded(data: Buffer, sessionId = GROUP) {
       },
     ],
   };
-  await host.hooks.use.run('agent:input:before', { message }, async () => {});
+  await host.hooks.use.run('agent:input:before', { message, signal: agentSignal }, async () => {});
   const ref = message.attachments?.[0]?.data;
   return (signal?: AbortSignal) =>
     handlers.read_uploaded_file({ ref }, toolContext({ sessionId, signal })) as Promise<string>;
@@ -171,6 +171,19 @@ it('上传时内联解析 PDF、这时停用本插件：解析随之中止，销
 
   await within(uploading, 500);
   expect(warns.join('\n')).not.toContain('PDF 解析失败');
+  expect(pdf.destroyed).toBeGreaterThan(0);
+});
+
+it('上传时内联解析 PDF、这时 agent 停下（输入阶段的信号断开）：解析随之中止，销毁文档，不记解析失败，上传的处理落定', async () => {
+  pdf.hangPage = 2;
+  const agentStop = new AbortController();
+  const uploading = uploaded(numberedPages(2), 'zz-不在会话表里', agentStop.signal);
+  await vi.waitFor(() => expect(pdf.hung).toHaveLength(1));
+  agentStop.abort();
+
+  await within(uploading, 500);
+  expect(warns.join('\n')).not.toContain('PDF 解析失败');
+  expect(warns.join('\n'), '中止不按处理失败记').not.toContain('文件处理失败');
   expect(pdf.destroyed).toBeGreaterThan(0);
 });
 

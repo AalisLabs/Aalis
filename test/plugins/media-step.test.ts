@@ -9,6 +9,7 @@ import type { TextRef } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage, SessionStepMessage } from '../../packages/schema-message/src/index.js';
 import { fixedRef, pngMediaRuntime, recognitionCaps } from '../fixtures/service-ref.js';
 import { deferred } from '../helpers/deferred.js';
+import { within } from '../helpers/settling.js';
 
 // 识别的进度（session:step）由等它的一轮要（processMessage 带 turn）：这一轮要等的识别还在等识别模型时，在调用方的异步上下文里报
 // 开始，处理完报结束；一次识别在每个等它的回合里各报一次。语音视频与这一轮要描述的图各报一步（两部分同时跑）。不用等模型的、
@@ -30,6 +31,8 @@ interface Options {
   mute?: boolean;
   /** 没有能听语音的模型 */
   deaf?: boolean;
+  /** 转写在它落定前不返回 */
+  hearGate?: Promise<void>;
   /** 没有识图模型 */
   blind?: boolean;
   video?: string;
@@ -82,7 +85,8 @@ function makeSvc(over: Options = {}) {
       ? undefined
       : () => {
           log.push('transcribe');
-          return over.mute ? '' : '你好';
+          const text = over.mute ? '' : '你好';
+          return over.hearGate ? over.hearGate.then(() => text) : text;
         },
   });
   const svc = new MediaServiceImpl(
@@ -356,11 +360,38 @@ describe('输入阶段的中间件', () => {
     const { svc } = makeSvc({ gate: gate.promise });
     const msg = message([image('input-1'), voice('input-1')]);
     let seen: Array<string | undefined> | undefined;
-    await buildInputMiddleware(svc)({ message: msg } as never, async () => {
+    await buildInputMiddleware(svc)({ message: msg, signal: new AbortController().signal }, async () => {
       seen = [...(msg._attachmentDescriptions ?? [])];
     });
     expect(seen?.[0]).toBeUndefined();
     expect(seen?.[1]).toContain('你好');
     gate.resolve();
+  });
+
+  it('agent 停下（数据里的信号断开）时不再等语音的转写、照常往下；这一次转写照样做完、写回这条输入，之后等它的拿到同一次', async () => {
+    const hearGate = deferred<void>();
+    const { svc, log } = makeSvc({ hearGate: hearGate.promise });
+    const msg = message([voice('input-2')]);
+    const agentStop = new AbortController();
+    let passed = false;
+    const running = buildInputMiddleware(svc)({ message: msg, signal: agentStop.signal }, async () => {
+      passed = true;
+    });
+    try {
+      await expect.poll(() => log.includes('transcribe')).toBe(true);
+      agentStop.abort();
+      await within(running, 2000);
+      expect(passed).toBe(true);
+      expect(msg._attachmentDescriptions?.[0], '转写还没做完').toBeUndefined();
+    } finally {
+      hearGate.resolve();
+    }
+    const report = await svc.processMessage(msg);
+    expect(report.successCount).toBe(1);
+    expect(
+      log.filter(entry => entry === 'transcribe'),
+      '同一次转写，不再转一遍',
+    ).toHaveLength(1);
+    expect(msg._attachmentDescriptions?.[0]).toBe('[音频] 你好');
   });
 });

@@ -100,7 +100,7 @@ plugin-gateway 入站相位链（任一相位吞掉即终止，消息不交给 A
   │     ├─ [回合中间件] 会话状态、检查点、人设身份等
   │     └─ 全部通过 → defaultAction() 第一步等开轮这一批逐条处理完（1b），再归档这一轮的输入（带 turnId；一到就记过的只补那一条）、跑这一轮
   │
-  ├─ 1b. 逐条处理：每条输入至多一次 hooks.use.run('agent:input:before', { message }, defaultAction)
+  ├─ 1b. 逐条处理：每条输入至多一次 hooks.use.run('agent:input:before', { message, signal }, defaultAction)
   │     │
   │     ├─ [预处理中间件] 图像识别、文件提取等；不调 next 即丢掉这条，从所在的一轮、待插入或排队里撤出
   │     └─ 全部通过 → defaultAction() 把这条记成处理完
@@ -348,7 +348,7 @@ defaultAction()        ← 所有 handler 通过后执行
 | 钩子名 | 数据 | 用途 |
 |---|---|---|
 | `outbound:dispatch` | `{ message, metadata }` | 出站主管道；默认动作是 `emit('outbound:message')`，handler 可脱敏 / 限速 / 审计。 |
-| `agent:input:before` | `{ message }` | 每条输入至多一次，修改/丢掉收到的消息（图像识别、文件提取） |
+| `agent:input:before` | `{ message, signal }` | 每条输入至多一次，修改/丢掉收到的消息（图像识别、文件提取）；`signal` 在 agent 停下时断开 |
 | `agent:turn:before` | `{ turnId, sessionId, inputs }` | 一轮开出时，`next` 之后是这一轮的全部，第一步是开轮这一批的逐条处理（会话状态、检查点、人设身份）；`turnId` 是 agent 在回合开始时生成的回合 id |
 | `agent:turn:after` | `{ inputs, reply, outcome, error?, sessionId, turnId }` | agent 回复周期完成后（摘要触发、子任务完成检测、会话记下这一轮的结局） |
 | `agent:llm:before` | `{ messages, tools, sessionId }` | 修改发给 LLM 的消息列表和工具（记忆注入、技能注入、工具搜索替换） |

@@ -268,7 +268,7 @@ async function run(caps: Caps): Promise<void> {
    * 网址经网络服务当不可信网址取（按出口策略判目标）。别的来源（file://、本机路径）不读本机文件；没有来源的（实现端没给文件地址）
    * 如实写没给
    */
-  async function attachmentBytes(data: string): Promise<Source> {
+  async function attachmentBytes(data: string, signal: AbortSignal): Promise<Source> {
     const dataUrl = /^data:[^,]*;base64,/.exec(data);
     if (dataUrl) {
       const bytes = Buffer.from(data.slice(dataUrl[0].length), 'base64');
@@ -280,19 +280,16 @@ async function run(caps: Caps): Promise<void> {
       const raw = await storage.readFile(data);
       return { bytes: typeof raw === 'string' ? Buffer.from(raw, 'utf-8') : raw };
     }
-    if (isWebUrl(data)) return download(data);
+    if (isWebUrl(data)) return download(data, signal);
     return { unreadable: data ? '附件来源不是存储地址、网址或 base64 的 data URL' : '来源没有给出文件地址' };
   }
 
   /**
-   * 下载网址的文件：声明的长度超过上限的不读，响应体流式累计超过上限即停，不缓冲整个响应。输入阶段的钩子不带中止信号：
-   * 下载接本插件这次激活的，与超时谁先到按谁停
+   * 下载网址的文件：声明的长度超过上限的不读，响应体流式累计超过上限即停，不缓冲整个响应。signal 与超时谁先到按谁停
    */
-  async function download(url: string): Promise<Source> {
+  async function download(url: string, signal: AbortSignal): Promise<Source> {
     const timeout = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS);
-    const response = await caps.network.use.fetchUntrusted(url, {
-      signal: AbortSignal.any([timeout, lifecycle.use.signal]),
-    });
+    const response = await caps.network.use.fetchUntrusted(url, { signal: AbortSignal.any([timeout, signal]) });
     if (!response.ok) {
       await response.body?.cancel();
       throw new Error(`下载失败：HTTP ${response.status}`);
@@ -530,7 +527,7 @@ async function run(caps: Caps): Promise<void> {
         );
       }
       const name = nameOf(file);
-      const source = await attachmentBytes(uri);
+      const source = await attachmentBytes(uri, lifecycle.use.signal);
       if ('tooLarge' in source) {
         throw new Error(`读不了 ${name}：超过大小限制 (> ${(maxFileSize / 1024 / 1024).toFixed(0)}MB)`);
       }
@@ -619,16 +616,22 @@ async function run(caps: Caps): Promise<void> {
    * 每个文件附件：取出字节，不是会话附件的存成这个会话的附件（来历记这条消息的平台与发来的人）、data 换成附件地址，再写附件描述。
    * 已经是会话附件的（适配器与会话协议的客户端收下时存的）不另存，同一条消息再处理一次时同样照它重写描述
    */
-  async function preprocessFiles(msg: IncomingMessage, next: () => Promise<void>): Promise<void> {
+  async function preprocessFiles(
+    msg: IncomingMessage,
+    agentSignal: AbortSignal,
+    next: () => Promise<void>,
+  ): Promise<void> {
     if (!msg.attachments || msg.attachments.length === 0) {
       await next();
       return;
     }
     const inline = inlinesIn(msg.sessionId);
+    /** 下载与解析随本插件或 agent 停下而停下 */
+    const signal = AbortSignal.any([lifecycle.use.signal, agentSignal]);
     /** 描述用的提取结果：只看字节就有结论的直接用；PDF 与 DOCX 内联的会话当场解析，不内联的不解析 */
     const known = async (content: Content): Promise<Extraction | undefined> => {
       if ('extraction' in content) return content.extraction;
-      return inline ? content.parse(lifecycle.use.signal) : undefined;
+      return inline ? content.parse(signal) : undefined;
     };
     // 本插件写的描述先按下标记下，结尾写进那一刻的 _attachmentDescriptions，只动自己负责的位：
     // 媒体识别可能与本函数并发（触发判定启动的识别，放行时不等它执行完毕），开头取的快照里
@@ -640,7 +643,7 @@ async function run(caps: Caps): Promise<void> {
       if (att.kind !== 'file') continue;
       const fileName = sanitizeFileName(att.name ?? `file-${i}`);
       try {
-        const source = await attachmentBytes(att.data);
+        const source = await attachmentBytes(att.data, signal);
         if ('unreadable' in source) {
           own.set(i, fileHead(`${fileName} — 读不出内容：${source.unreadable}`));
           continue;
@@ -672,8 +675,8 @@ async function run(caps: Caps): Promise<void> {
         // 并发的媒体识别可能已补上 mimeType，展开开头取的 att 会把它丢掉
         if (landed !== att.data) msg.attachments[i] = { ...msg.attachments[i], data: landed };
       } catch (err) {
-        // 停用、停机时中止不是处理失败：不写描述、不告警，后面的附件不再处理，已写的描述照写，消息照常往下交
-        if (lifecycle.use.signal.aborted) break;
+        // 本插件或 agent 停用、停机时中止不是处理失败：不写描述、不告警，后面的附件不再处理，已写的描述照写，消息照常往下交
+        if (signal.aborted) break;
         const errMsg = errorText(err);
         logger.use.warn(`文件处理失败 (${fileName}):`, errMsg);
         own.set(i, fileHead(`${fileName} - 处理失败：${errMsg}`));
@@ -720,7 +723,7 @@ async function run(caps: Caps): Promise<void> {
   }
 
   // ===== 挂到输入阶段：每条输入进一轮之前处理它的文件附件 =====
-  hooks.use.middleware('agent:input:before', (data, next) => preprocessFiles(data.message, next));
+  hooks.use.middleware('agent:input:before', (data, next) => preprocessFiles(data.message, data.signal, next));
 
   // ===== 历史 / 本轮新上传文件清单注入（agent:prompt 贡献） =====
   // 两种场景，互斥注入一条 system 提示，避免「上传完下一轮就忘」 或「本轮新文件

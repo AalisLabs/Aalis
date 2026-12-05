@@ -107,10 +107,16 @@ declare module '@aalis/api-hooks' {
      * 对象时用它的展开拷贝：消息上的普通属性（一到就记下的 recordedAt、交接完的 handedOver 等）哪种拷贝都带着；媒体服务记在消息
      * 对象上的这一次识别只有展开拷贝带着，结构化克隆、JSON 拷贝算另一条消息，再识别一遍（api-media 的 processMessage）。之后
      * 这条按交回的那个对象认（进一轮、插入、归档）。不调 next 即丢弃这条：从所在的一轮、待插入或排队里撤出，不归档。默认动作只把
-     * 这条记成处理完，放行即返回。
-     * 数据里没有这一轮的中止信号，这一轮被停下时处理照样跑完
+     * 这条记成处理完，放行即返回
      */
-    'agent:input:before': { message: IncomingMessage };
+    'agent:input:before': {
+      message: IncomingMessage;
+      /**
+       * agent 这次激活的中止信号：agent 停用、重启、停机时断开，中间件替这条做的识别、下载、解析随之停下（不再等的照常放行，
+       * 这条照常往下交）；这一轮被停下时不断开，处理照样做完
+       */
+      signal: AbortSignal;
+    };
     /**
      * 一轮开出时。turnId 是 agent 在回合开始时生成的回合 id，这一轮的流式片段、工具调用、用量与回合结束都带同一个；inputs 是
      * 这一轮的输入，同一轮的输入会话与来源相同（来源取 inputs[0].message.source）。默认动作是这一轮的全部：第一步等开轮这一批

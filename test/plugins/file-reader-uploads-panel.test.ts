@@ -74,7 +74,11 @@ async function boot({ refuse }: BootOptions = {}) {
         { kind: 'file', name, mimeType: 'text/plain', data: `data:text/plain;base64,${data.toString('base64')}` },
       ],
     };
-    await host.hooks.use.run('agent:input:before', { message }, async () => undefined);
+    await host.hooks.use.run(
+      'agent:input:before',
+      { message, signal: new AbortController().signal },
+      async () => undefined,
+    );
     return message.attachments?.[0]?.data ?? '';
   };
   return { host, pages, files, upload };

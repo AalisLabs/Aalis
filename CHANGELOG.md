@@ -1537,6 +1537,13 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/core（破坏性）：`plugins.register`、`unload`、`enable`、`disable`、`reload` 与 `app.plugin` 的返回类型由 `Promise<boolean>` 改为 `false | Promise<true>`：被拒（不在注册表、停机中、卸载在途、入参校验不过、重名、多实例不合规、新定义换不到这条登记上）时当场返回 `false`，不是 Promise；受理了返回 Promise，做完时兑现 `true`。两种都可以直接 `await`。受理与否看返回的是不是 `false`，不用等它做完；原先被拒的也交回 Promise，兑现之后才知道。
 
+### agent 停下时输入阶段的处理随之停下
+
+- @aalis/api-agent（破坏性）：`agent:input:before` 的数据加必填的 `signal`：agent 这次激活的中止信号，agent 停用、重启（改了 agent 的配置也会重启）、停机时断开，这一轮被停下时不断开。跑这条钩子链的 agent 实现要交它。原先数据里没有中止信号，挂在上面的处理照样跑完。
+- @aalis/plugin-agent：输入阶段交本插件这次激活的信号。原先停用、重启要等输入阶段挂着的处理（识别语音与视频、下载与解析文件）做完，上限来自它们各自的时限。
+- @aalis/plugin-media：输入阶段的中间件在 agent 停下时不再等语音、视频的处理，照常放行；这一次处理在本插件的信号下照样做完、写回这条消息，存档在它落定之后补进聊天记录。
+- @aalis/plugin-file-reader：上传时的下载与内联解析（PDF、DOCX 与内嵌图片的识别）另接 agent 的这个信号，agent 停下时随之停下：这个附件不写描述，后面的附件不再处理，消息照常往下交。原先只接本插件这次激活的。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

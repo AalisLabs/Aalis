@@ -265,6 +265,8 @@ class DefaultAgent implements AgentService {
     cfg: ConfigOf<typeof configSchema>,
     /** 本插件实例 id：读它的本插件偏好 */
     private readonly instanceId: string,
+    /** 本插件这次激活的中止信号：交给输入阶段的中间件（见 prepareInput） */
+    private readonly signal: AbortSignal,
   ) {
     this.caps = caps;
     this.queues = new SessionQueues((sessionId, waiting) => {
@@ -686,7 +688,7 @@ class DefaultAgent implements AgentService {
     // 带附件的在中间件之前开始识别（一到就开始了的命中那一次）：识别记在交进通道的这一条上，中间件换成的展开拷贝带着它，等这一条
     // 的一轮拿它报识别那一步（见 awaiting）时认得出
     this.awaiting(message);
-    const data: HookContextMap['agent:input:before'] = { message };
+    const data: HookContextMap['agent:input:before'] = { message, signal: this.signal };
     let processed: IncomingMessage | undefined;
     await this.caps.hooks.use.run('agent:input:before', data, async () => {
       processed = data.message;
@@ -2399,7 +2401,7 @@ type InternalAgent = {
 
 function run(caps: Caps): void {
   const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);
-  const agentImpl = new DefaultAgent(caps, cfg, caps.lifecycle.use.id);
+  const agentImpl = new DefaultAgent(caps, cfg, caps.lifecycle.use.id, caps.lifecycle.use.signal);
   caps.provide.use(agentService, agentImpl);
   // 清理时停下全部在跑的一轮、放掉排着与待插入的，等它们以 AbortError 收尾落定：被打断的一轮的被打断标记与回合记录、放掉的这些
   // 输入经存档写进历史，都在清理返回之前写完；存档是 required，它的提供者等本插件关完才开始关，写的时候它还在。清理开始之后

@@ -12,6 +12,9 @@ import messageArchivePlugin from '../../packages/plugin-message-archive/src/inde
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { accepted } from '../helpers/accepted.js';
+import { deferred } from '../helpers/deferred.js';
+import { within } from '../helpers/settling.js';
 
 // ════════════════════════════════════════════════════════════
 // 拆卸（reload / unload / stop）必须中止进行中的回合，走已有 AbortError 收尾
@@ -319,6 +322,82 @@ describe('plugin-agent 提交点前被中止的回合不落库、不外发', () 
     expect(seen).toEqual(['stream:done']);
     expect(await assistantHistory(sessionId)).toEqual([]);
     expect(outcomes).toEqual(['aborted']);
+    await app.stop();
+  });
+});
+
+// ════════════════════════════════════════════════════════════
+// 输入阶段（agent:input:before）的数据带 agent 这次激活的信号：agent 停用、重启、停机时断开，挂在上面的处理（识别附件、读文件等）
+// 随之停下，停用不等它们自己做完；这一轮被停下（停止键等）时不断开，处理照样做完，接着发的话等得到它的结果。
+// 中间件替身记下数据里的信号，到信号断开或用例放行为止才放行。
+// ════════════════════════════════════════════════════════════
+
+describe('plugin-agent 输入阶段的信号', () => {
+  async function bootWithInputGate() {
+    const entered = deferred();
+    const released = deferred();
+    const signals: Array<AbortSignal | undefined> = [];
+    const gatePlugin = definePlugin({
+      name: 'zz-input-gate-probe',
+      uses: { hooks },
+      apply({ hooks }) {
+        hooks.use.middleware('agent:input:before', async (data, next) => {
+          const { signal } = data;
+          signals.push(signal);
+          entered.resolve();
+          const stopped = new Promise<void>(resolve => {
+            if (signal?.aborted) resolve();
+            signal?.addEventListener('abort', () => resolve(), { once: true });
+          });
+          await Promise.race([stopped, released.promise]);
+          await next();
+        });
+      },
+    });
+
+    const app = new App({ logLevel: 'error' });
+    await registerHubs(app);
+    await app.plugin(createMockLLMPlugin({ responses: [{ content: '回复内容' }] }));
+    await app.plugin(memoryInMemoryPlugin);
+    await app.plugin(sessionManagerPlugin);
+    await app.plugin(messageArchivePlugin, { debugLogs: false });
+    await app.plugin(agentPlugin, AGENT_CONFIG);
+    await app.plugin(gatePlugin);
+    for (const id of [agentPlugin.name, gatePlugin.name]) {
+      expect(app.plugins.getPlugin(id)?.state, `${id} 未激活则断言恒真`).toBe('active');
+    }
+    const agent = app.bind({ agent: agentService }).agent.use;
+    const send = (sessionId: string) =>
+      agent.handleMessage({ content: '你好', sessionId, platform: 'test', userId: 'u1', sessionType: 'private' });
+    return { app, agent, send, entered: entered.promise, release: () => released.resolve(), signals };
+  }
+
+  it('输入阶段的中间件在等时停用 agent：交给它的信号断开，停用不等它自己放行', async () => {
+    const { app, send, entered, release, signals } = await bootWithInputGate();
+    const turn = send('test:input-dispose');
+    await entered;
+    const disabling = accepted(app.plugins.disable(agentPlugin.name));
+    try {
+      await within(disabling, 2000);
+      expect(signals[0]?.aborted).toBe(true);
+    } finally {
+      release();
+      await disabling;
+      await turn;
+      await app.stop();
+    }
+  });
+
+  it('停止键停下这一轮：交给输入阶段的信号不断开', async () => {
+    const { app, agent, send, entered, release, signals } = await bootWithInputGate();
+    const sessionId = 'test:input-stop-key';
+    const turn = send(sessionId);
+    await entered;
+    expect(agent.abort(sessionId)).toBe(true);
+    expect(signals[0]).toBeInstanceOf(AbortSignal);
+    expect(signals[0]?.aborted).toBe(false);
+    release();
+    await turn;
     await app.stop();
   });
 });

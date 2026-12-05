@@ -194,7 +194,11 @@ async function boot(
     post: (event: Record<string, unknown>) => socket?.send(JSON.stringify({ time: 0, ...event })),
     async readFiles(msg: IncomingMessage): Promise<string> {
       if (!opts.fileReader) throw new Error('文件读取没装上');
-      await host.hooks.use.run('agent:input:before', { message: msg }, async () => undefined);
+      await host.hooks.use.run(
+        'agent:input:before',
+        { message: msg, signal: new AbortController().signal },
+        async () => undefined,
+      );
       return msg._attachmentDescriptions?.[0] ?? '';
     },
   };
