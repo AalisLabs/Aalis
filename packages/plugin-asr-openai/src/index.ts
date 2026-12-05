@@ -12,13 +12,19 @@ import { type ProcessService, processService } from '@aalis/api-process';
 import { loopbackPort, reach } from '@aalis/api-reach';
 import { isStorageUri, isWebUrl, type StorageService, storage as storageService } from '@aalis/api-storage';
 import { config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
-import { type ConfigOf, configError, defineConfig, parseConfig } from '@aalis/schema-config';
+import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { detectMediaFormat, FILE_HEAD_BYTES, type MediaFormatName } from '@aalis/util-file-signature';
 import { t } from './texts.js';
 
 const configSchema = defineConfig({
   apiKey: { type: 'string', label: 'API Key', required: true, secret: true, onInvalid: 'error' },
-  baseUrl: { type: 'string', label: 'Base URL', default: 'https://api.openai.com/v1', onInvalid: 'error' },
+  baseUrl: {
+    type: 'string',
+    label: 'Base URL',
+    default: 'https://api.openai.com/v1',
+    format: 'base-url',
+    onInvalid: 'error',
+  },
   model: { type: 'string', label: t('modelLabel'), default: 'whisper-1' },
   timeoutMs: {
     type: 'number',
@@ -131,13 +137,6 @@ export default definePlugin({
   uses,
   apply(caps) {
     const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);
-    if (!URL.canParse(cfg.baseUrl) || new URL(cfg.baseUrl).username || new URL(cfg.baseUrl).password) {
-      throw configError(t('baseUrlInvalid'));
-    }
-    // 插件在 baseUrl 后面拼路径，带查询串或片段（含末尾单个 ?）时拼出来的地址是坏的，所以按原文判
-    if (/[?#]/.test(cfg.baseUrl)) {
-      throw configError(t('baseUrlQuery'));
-    }
     // 服务在本机时登记端口给触及，会话里的命令在沙箱里拒连
     const port = loopbackPort(cfg.baseUrl);
     if (port !== undefined) caps.reach.use.guardLocalPort(port);

@@ -19,6 +19,9 @@ describe('trigger-laya 配置解析', () => {
       triggerNames: [],
       muteKeywords: [],
     });
+    for (const endpoint of ['', '  ']) {
+      expect(readConfig({ endpoint }).endpoint, JSON.stringify(endpoint)).toBe('http://127.0.0.1:17878');
+    }
     expect(readConfig({ audience: 'all', threshold: 0.5 })).not.toHaveProperty('audience');
     expect(readConfig({ threshold: 0.5 })).not.toHaveProperty('threshold');
     expect(
@@ -53,15 +56,19 @@ describe('trigger-laya 配置解析', () => {
     }
   });
 
-  // 插件在侧车地址后面拼路径；按原文判：末尾单个问号与片段解析后查询串为空，拼出来的地址照样是坏的
+  // 插件在侧车地址后面拼路径，endpoint 声明 format: 'base-url'；按原文判：末尾单个问号与片段解析后查询串为空，拼出来的
+  // 地址照样是坏的
   it.each([
     ['带查询串', 'http://127.0.0.1:17878/?key=zz-placeholder-secret'],
     ['末尾单个问号', 'http://127.0.0.1:17878?'],
     ['带片段', 'http://127.0.0.1:17878#frag'],
+    ['带用户名或密码', 'http://user:pass@127.0.0.1:17878'],
   ])('侧车地址%s：读配置时报错', (_form, endpoint) => {
     // 整句相等：报错不带地址
     expect(() => readConfig({ endpoint })).toThrow(
-      new Error('plugin-trigger-laya 配置错误：endpoint 不能带查询串或片段（? 或 # 之后的部分）：插件在它后面拼接路径'),
+      new Error(
+        '配置项 endpoint 须为 http 或 https 的完整地址，不带查询串或片段（? 或 # 之后的部分），也不带用户名或密码，改正后生效',
+      ),
     );
   });
 

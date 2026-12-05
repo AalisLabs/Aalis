@@ -10,9 +10,6 @@ export default defineLocale<Source>()({
   timeoutMsDescription: 'Timeout of a single embedding request',
   retriesLabel: 'Retries on failure',
   retriesDescription: 'How many times to retry when fetch fails or returns 5xx',
-  baseUrlInvalid: 'baseUrl must be a full URL without a user name or password',
-  baseUrlQuery:
-    'baseUrl cannot contain a query string or fragment (anything after ? or #): the plugin appends paths to it',
   statusFailed: 'Ollama embedding request failed ({endpoint}): {status} {statusText}',
   statusFailedDetail: 'Ollama embedding request failed ({endpoint}): {status} {statusText} — {detail}',
   probeTimeout: 'Probe timed out ({ms}ms)',

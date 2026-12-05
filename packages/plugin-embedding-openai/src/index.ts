@@ -4,7 +4,7 @@ import { type Network, network } from '@aalis/api-network';
 import { loopbackPort, reach } from '@aalis/api-reach';
 import type {} from '@aalis/api-webui'; // 贡献点 webui:options 的键类型经 declaration merging 并入，删掉会丢类型
 import { config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
-import { configError, defineConfig, parseConfig } from '@aalis/schema-config';
+import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { t } from './texts.js';
 
 // ===== 配置 =====
@@ -22,6 +22,7 @@ const configSchema = defineConfig({
     type: 'string',
     label: t('baseUrlLabel'),
     default: 'https://api.openai.com/v1',
+    format: 'base-url',
     onInvalid: 'error',
     description: t('baseUrlDescription'),
   },
@@ -118,13 +119,6 @@ export default definePlugin({
   uses: { config, logger, lifecycle, provide, network, contributions: optional(contributions), reach: optional(reach) },
   async apply({ config, logger, lifecycle, provide, network, contributions, reach }) {
     const cfg = parseConfig(configSchema, config.use, logger.use);
-    if (!URL.canParse(cfg.baseUrl) || new URL(cfg.baseUrl).username || new URL(cfg.baseUrl).password) {
-      throw configError(t('baseUrlInvalid'));
-    }
-    // 插件在 baseUrl 后面拼路径，带查询串或片段（含末尾单个 ?）时拼出来的地址是坏的，所以按原文判
-    if (/[?#]/.test(cfg.baseUrl)) {
-      throw configError(t('baseUrlQuery'));
-    }
     // 服务在本机时登记端口给触及，会话里的命令在沙箱里拒连
     const port = loopbackPort(cfg.baseUrl);
     if (port !== undefined) reach.use.guardLocalPort(port);

@@ -23,7 +23,6 @@ export default defineLocale<Source>()({
   registryLabel: 'Plugin market npm registry',
   registryDescription:
     'Base URL of the npm registry the plugin market searches. Not every mirror supports npm search; in mainland China use a mirror or proxy that does.',
-  registryInvalid: 'marketplaceRegistry is not a valid URL',
   tokenTooShort: 'fixedToken needs at least {min} characters (currently {length})',
   accessTitle: '# {app} WebUI access credentials (generated)',
   accessGenerated: '# Generated at: {time}',

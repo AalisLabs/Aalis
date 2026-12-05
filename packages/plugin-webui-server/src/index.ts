@@ -179,6 +179,7 @@ const configSchema = defineConfig({
     type: 'string',
     label: t('registryLabel'),
     default: 'https://registry.npmjs.org',
+    format: 'base-url',
     onInvalid: 'error',
     description: t('registryDescription'),
   },
@@ -262,12 +263,7 @@ export default definePlugin({
 
 async function startWebuiServer(caps: Caps): Promise<void> {
   const { events, logger, lifecycle, provide, services } = caps;
-  const cfg = parseConfig(configSchema, caps.config.use, logger.use);
-  const uiConfig: WebUIConfig = {
-    ...cfg,
-    marketplaceRegistry: cfg.marketplaceRegistry.trim() || configSchema.marketplaceRegistry.default,
-  };
-  if (!URL.canParse(uiConfig.marketplaceRegistry)) throw configError(t('registryInvalid'));
+  const uiConfig: WebUIConfig = parseConfig(configSchema, caps.config.use, logger.use);
 
   // 创建 storage gateway；所有文件读写（token、访问凭据、媒体与会话文件）都走这里
   const storage = caps.storage.use;

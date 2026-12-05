@@ -1,4 +1,4 @@
-// 本插件自己的原文字典：配置项、配置报错、请求报错与诊断项
+// 本插件自己的原文字典：配置项、请求报错与诊断项
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -11,8 +11,6 @@ const SOURCE = {
   timeoutMsDescription: '单次 embedding 请求超时时间',
   retriesLabel: '失败重试次数',
   retriesDescription: 'fetch 失败或 5xx 时的重试次数',
-  baseUrlInvalid: 'baseUrl 需为不带用户名或密码的完整 URL',
-  baseUrlQuery: 'baseUrl 不能带查询串或片段（? 或 # 之后的部分）：插件在它后面拼接路径',
   statusFailed: 'Ollama embedding 请求失败 ({endpoint}): {status} {statusText}',
   statusFailedDetail: 'Ollama embedding 请求失败 ({endpoint}): {status} {statusText} —— {detail}',
   probeTimeout: '探测超时（{ms}ms）',

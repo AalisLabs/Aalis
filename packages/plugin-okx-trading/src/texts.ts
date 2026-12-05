@@ -1,4 +1,4 @@
-// 本插件自己的原文字典：显示名（同为工具分组名）与分组概述（模拟盘、实盘两句）、配置项与配置报错，改变状态的请求结果未知的两种说明（发出之后中止或超时、没拿到确切结果）
+// 本插件自己的原文字典：显示名（同为工具分组名）与分组概述（模拟盘、实盘两句）、配置项，改变状态的请求结果未知的两种说明（发出之后中止或超时、没拿到确切结果）
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -26,8 +26,6 @@ const SOURCE = {
   defaultPageLimitDescription: '查询订单/账单/成交明细等接口，模型未传 limit 时使用。',
   maxPageLimitLabel: '分页查询最大条数',
   maxPageLimitDescription: '分页查询一次最多返回的条数，模型要的更多时按这个值算。调大会让单次工具结果变大。',
-  baseUrlNotPlain: 'baseUrl 需为不带用户名或密码的完整 URL',
-  baseUrlHasQuery: 'baseUrl 不能带查询串或片段（? 或 # 之后的部分）：插件在它后面拼接路径',
   abortedAfterSent: '请求已发出后中止，OKX 是否已执行未知：先查询订单、持仓或资金状态，确认之后再决定是否重试',
   outcomeUnknown:
     '请求没拿到 OKX 的确切结果（{error}），是否已执行未知：先查询订单、持仓或资金状态，确认之后再决定是否重试',

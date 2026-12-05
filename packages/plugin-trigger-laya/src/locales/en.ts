@@ -26,9 +26,6 @@ export default defineLocale<Source>()({
   historyRowsLabel: 'History rows',
   historyRowsDescription:
     'Number of rows in the window, counting only user / assistant rows whose content is a string; the most recent this many are taken.',
-  endpointNotHttp: 'plugin-trigger-laya config error: endpoint must be an HTTP address',
-  endpointQuery:
-    'plugin-trigger-laya config error: endpoint cannot contain a query string or fragment (anything after ? or #): the plugin appends paths to it',
   inactive:
     'Laya trigger judging is not in effect (the active trigger plugin is “{label}”), so the sidecar is not checked; to enable it, point trigger to @aalis/plugin-trigger-laya under servicePreferences in the configuration file',
   inactiveNone:

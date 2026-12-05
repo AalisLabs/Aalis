@@ -2,11 +2,6 @@ import { defineLocale } from '@aalis/schema-i18n';
 import type { Source } from '../texts.js';
 
 export default defineLocale<Source>()({
-  baseUrlInvalid: 'baseUrl is not a valid URL; write it as a full address, such as http://localhost:11434',
-  baseUrlQuery:
-    'baseUrl cannot contain a query string or fragment (anything after ? or #): the plugin appends paths to it',
-  baseUrlCredentials:
-    'baseUrl cannot contain a user name or password (user:pass@); this plugin does not support accessing Ollama with credentials',
   withCause: '{error} ← {detail}',
   hintAuth: 'invalid key or no permission',
   hintPayment: 'insufficient balance or payment required',

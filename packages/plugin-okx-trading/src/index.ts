@@ -2,7 +2,7 @@ import { network } from '@aalis/api-network';
 import { loopbackPort, reach } from '@aalis/api-reach';
 import { tools } from '@aalis/api-tools';
 import { type BoundOf, config, definePlugin, logger, optional } from '@aalis/core';
-import { configError, defineConfig, parseConfig } from '@aalis/schema-config';
+import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { OkxClient } from './client.js';
 import { t } from './texts.js';
 import type { RegFn } from './tools/_shared.js';
@@ -36,6 +36,7 @@ const configSchema = defineConfig({
     type: 'string',
     label: t('baseUrlLabel'),
     default: 'https://www.okx.com',
+    format: 'base-url',
     onInvalid: 'error',
     description: t('baseUrlDescription'),
   },
@@ -167,13 +168,6 @@ export default definePlugin({
 
 function registerOkxTools({ tools: baseTools, network, logger, config, reach }: Caps): void {
   const parsed = parseConfig(configSchema, config.use, logger.use);
-  if (!URL.canParse(parsed.baseUrl) || new URL(parsed.baseUrl).username || new URL(parsed.baseUrl).password) {
-    throw configError(t('baseUrlNotPlain'));
-  }
-  // 插件在 baseUrl 后面拼路径，带查询串或片段（含末尾单个 ?）时拼出来的地址是坏的，所以按原文判
-  if (/[?#]/.test(parsed.baseUrl)) {
-    throw configError(t('baseUrlHasQuery'));
-  }
   // 接口在本机时登记端口给触及，会话里的命令在沙箱里拒连
   const port = loopbackPort(parsed.baseUrl);
   if (port !== undefined) reach.use.guardLocalPort(port);

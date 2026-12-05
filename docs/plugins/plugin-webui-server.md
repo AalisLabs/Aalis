@@ -57,7 +57,7 @@ export default definePlugin({
 | `fixedToken` | string | `''` | 固定 Token：「Token 策略」选「使用下方固定 token」时生效。至少 32 个字符的随机字符串，短了插件不启动；留空时按「首次生成后持久化」处理。 |
 | `marketplaceRegistry` | string | `'https://registry.npmjs.org'` | 插件市场 npm 源：插件市场检索用的 npm registry 地址。不是所有镜像都支持 npm 的搜索接口，国内可填支持搜索的镜像或代理。 |
 
-`marketplaceRegistry` 只管检索，默认官方源是因为淘宝等国内源不支持搜索接口；安装走 package-manager，用本机 npm 配置的源，见下文 `/api/marketplace`。
+`marketplaceRegistry` 只管检索，默认官方源是因为淘宝等国内源不支持搜索接口；安装走 package-manager，用本机 npm 配置的源，见下文 `/api/marketplace`。它声明 `format: 'base-url'`：不是 http 或 https 的完整地址、带查询串或片段（`?` 或 `#` 之后的部分）或带用户名或密码时由配置校验报错，插件激活失败。
 
 经反向代理或域名访问时认的主机名不在本插件的配置里，在网络服务的「入站」里（`inbound.allowedHosts`，见 [plugin-network](./plugin-network.md)）。
 

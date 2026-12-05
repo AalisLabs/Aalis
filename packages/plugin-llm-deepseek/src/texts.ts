@@ -3,9 +3,6 @@ import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
 const SOURCE = {
-  baseUrlInvalid: 'baseUrl 不是有效的 URL，需写成完整地址，如 https://api.deepseek.com',
-  baseUrlQuery: 'baseUrl 不能带查询串或片段（? 或 # 之后的部分）：插件在它后面拼接路径',
-  baseUrlCredentials: 'baseUrl 不能带用户名或密码（user:pass@），密钥请填在 apiKey',
   withCause: '{error} ← {detail}',
   hintAuth: '密钥无效或没有权限',
   hintPayment: '余额不足或需要付费',

@@ -43,25 +43,6 @@ function bodyExcerpt(body: string): string {
 }
 
 /**
- * 读配置时校验 baseUrl，解析不了的、带查询串或片段的与带用户名或密码的抛配置错误。插件在 baseUrl 后面拼路径，带查询串或
- * 片段时路径落进查询串或片段，请求地址是坏的；末尾只有一个 ? 时解析后查询串为空，拼出来照样是坏的，所以按原文判。带凭据
- * 的 URL fetch 拒发，凭据还会随报错与条目名称（WebUI 的模型下拉）显示出来；解析不了的无从判断有没有凭据，请求同样发不
- * 出去。消息不带 URL
- */
-function checkBaseUrl(baseUrl: string): void {
-  if (!URL.canParse(baseUrl)) {
-    throw configError(t('baseUrlInvalid'));
-  }
-  if (/[?#]/.test(baseUrl)) {
-    throw configError(t('baseUrlQuery'));
-  }
-  const { username, password } = new URL(baseUrl);
-  if (username || password) {
-    throw configError(t('baseUrlCredentials'));
-  }
-}
-
-/**
  * 错误连同底层原因，写成一行（日志取 toSource）。fetch 网络失败的消息固定是「fetch failed」，真实原因（DNS、拒绝连接、TLS）
  * 在 cause 上；连 localhost 时两个地址族都失败，cause 是消息为空的 AggregateError，原因在它的子错误上
  */
@@ -144,6 +125,7 @@ const configSchema = defineConfig({
     type: 'string',
     label: t('baseUrlLabel'),
     default: 'https://api.openai.com/v1',
+    format: 'base-url',
     onInvalid: 'error',
     description: t('baseUrlDescription'),
   },
@@ -898,7 +880,6 @@ async function registerModels({ config, logger, lifecycle, provide, events, netw
   const modelCapabilities = parseModelCapabilities(cfg.modelCapabilities);
   const providerCapabilities = parseProviderCapabilities(cfg.providerCapabilities);
 
-  checkBaseUrl(cfg.baseUrl);
   // 服务在本机时登记端口给触及，会话里的命令在沙箱里拒连
   const port = loopbackPort(cfg.baseUrl);
   if (port !== undefined) reach.use.guardLocalPort(port);

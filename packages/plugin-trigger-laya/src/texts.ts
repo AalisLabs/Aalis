@@ -1,5 +1,5 @@
-// 本插件自己的原文字典：显示名、触发服务的标签、配置项与配置报错，诊断项的说明，判定不可用、侧车退出与不托管的原因（原因同时写进
-// 日志，日志取原文），与开口阈值没设时的说法
+// 本插件自己的原文字典：显示名、触发服务的标签、配置项，诊断项的说明，判定不可用、侧车退出与不托管的原因（原因同时写进日志，
+// 日志取原文），与开口阈值没设时的说法
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -24,8 +24,6 @@ const SOURCE = {
   timeoutMsDescription: '含读完响应体。超时计一次失败，本条按后备判定只回点名。',
   historyRowsLabel: '历史行数',
   historyRowsDescription: '窗口的行数，只算 user / assistant 且正文是字符串的行，取最近这么多行。',
-  endpointNotHttp: 'plugin-trigger-laya 配置错误：endpoint 须为 HTTP 地址',
-  endpointQuery: 'plugin-trigger-laya 配置错误：endpoint 不能带查询串或片段（? 或 # 之后的部分）：插件在它后面拼接路径',
   inactive:
     'Laya 触发判定未生效（生效的触发插件是「{label}」），不检查侧车；要启用它，在配置文件的 servicePreferences 里把 trigger 指向 @aalis/plugin-trigger-laya',
   inactiveNone:

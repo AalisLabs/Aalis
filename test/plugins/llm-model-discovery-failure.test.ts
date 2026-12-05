@@ -20,8 +20,9 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 //   Ollama 照常经 /api/show 探测能力。
 // - 响应是 200 但不是模型列表时写明「响应不是模型列表」并带上响应摘录（网关可能用 200 回错误说明），不是 JS 内部报错；
 //   不是 JSON（如网关的门户页）时写明「响应不是 JSON」，摘录折成一行，不是 JSON.parse 带着换行的 SyntaxError。
-// - baseUrl 带用户名或密码、带查询串或片段、或解析不了时，读配置就抛配置错误，不发请求：带凭据的 URL fetch 拒发，凭据
-//   还会出现在报错与条目名称（WebUI 的模型下拉）里；插件在 baseUrl 后面拼路径，带查询串或片段时拼出来的地址是坏的。
+// - baseUrl 声明 format: 'base-url'：不是 http 或 https 的完整地址、带用户名或密码、带查询串或片段时，读配置就抛配置错误，
+//   不发请求：带凭据的 URL fetch 拒发，凭据还会出现在报错与条目名称（WebUI 的模型下拉）里；插件在 baseUrl 后面拼路径，带查询串
+//   或片段时拼出来的地址是坏的。
 //
 // fetch 用替身，不发真实请求。
 // ════════════════════════════════════════════════════════════
@@ -345,59 +346,36 @@ describe('响应是 200 但不是模型列表：写明原因并带上响应摘�
 });
 
 const SECRET = 'PLACEHOLDER-SECRET';
-const QUERY_ERROR = 'ConfigError: baseUrl 不能带查询串或片段（? 或 # 之后的部分）：插件在它后面拼接路径';
+// 配置校验的统一说明，不带原值
+const BASE_URL_ERROR =
+  'ConfigError: 配置项 baseUrl 须为 http 或 https 的完整地址，不带查询串或片段（? 或 # 之后的部分），也不带用户名或密码，改正后生效';
 
-describe('baseUrl 带用户名或密码、查询串或片段，或解析不了：读配置时抛配置错误，不发请求', () => {
+describe('baseUrl 不是 http 或 https 的完整地址、带用户名或密码、带查询串或片段：读配置时抛配置错误，不发请求', () => {
   const plugins = [
-    {
-      name: 'llm-ollama',
-      plugin: llmOllama,
-      extra: {},
-      scheme: 'http',
-      host: '127.0.0.1:11434',
-      credentialsError: 'ConfigError: baseUrl 不能带用户名或密码（user:pass@），本插件不支持带凭据访问 Ollama',
-    },
-    {
-      name: 'llm-openai',
-      plugin: llmOpenai,
-      extra: { apiKey: 'k' },
-      scheme: 'https',
-      host: 'gw.invalid/v1',
-      credentialsError: 'ConfigError: baseUrl 不能带用户名或密码（user:pass@），密钥请填在 apiKey',
-    },
-    {
-      name: 'llm-deepseek',
-      plugin: deepseek,
-      extra: { apiKey: 'k' },
-      scheme: 'https',
-      host: 'gw.invalid/v1',
-      credentialsError: 'ConfigError: baseUrl 不能带用户名或密码（user:pass@），密钥请填在 apiKey',
-    },
+    { name: 'llm-ollama', plugin: llmOllama, extra: {}, scheme: 'http', host: '127.0.0.1:11434' },
+    { name: 'llm-openai', plugin: llmOpenai, extra: { apiKey: 'k' }, scheme: 'https', host: 'gw.invalid/v1' },
+    { name: 'llm-deepseek', plugin: deepseek, extra: { apiKey: 'k' }, scheme: 'https', host: 'gw.invalid/v1' },
   ];
   it.each(
     plugins.flatMap(p => [
-      { ...p, form: '用户名与密码', url: `${p.scheme}://user:${SECRET}@${p.host}`, error: p.credentialsError },
+      { ...p, form: '用户名与密码', url: `${p.scheme}://user:${SECRET}@${p.host}` },
       // 密钥写在用户名的位置
-      { ...p, form: '只有用户名', url: `${p.scheme}://${SECRET}@${p.host}`, error: p.credentialsError },
+      { ...p, form: '只有用户名', url: `${p.scheme}://${SECRET}@${p.host}` },
       // 密钥写在密码的位置，用户名留空
-      { ...p, form: '只有密码', url: `${p.scheme}://:${SECRET}@${p.host}`, error: p.credentialsError },
+      { ...p, form: '只有密码', url: `${p.scheme}://:${SECRET}@${p.host}` },
       // 特殊协议少写斜杠时 URL 解析照样补上，凭据照样在
-      { ...p, form: '协议后没有斜杠', url: `${p.scheme}:user:${SECRET}@${p.host}`, error: p.credentialsError },
+      { ...p, form: '协议后没有斜杠', url: `${p.scheme}:user:${SECRET}@${p.host}` },
       // 端口非法，解析不了，无从判断有没有凭据
-      {
-        ...p,
-        form: '解析不了且带凭据',
-        url: `${p.scheme}://user:${SECRET}@gw.invalid:99999/v1`,
-        error: 'ConfigError: baseUrl 不是有效的 URL',
-      },
-      { ...p, form: '没写协议', url: 'gw.invalid/v1', error: 'ConfigError: baseUrl 不是有效的 URL' },
+      { ...p, form: '解析不了且带凭据', url: `${p.scheme}://user:${SECRET}@gw.invalid:99999/v1` },
+      { ...p, form: '没写协议', url: 'gw.invalid/v1' },
+      { ...p, form: '不是 http 或 https', url: `ftp://${p.host}` },
       // 插件在 baseUrl 后面拼路径：带查询串或片段时路径落进查询串或片段，请求地址是坏的
-      { ...p, form: '带查询串', url: `${p.scheme}://${p.host}?key=${SECRET}`, error: QUERY_ERROR },
+      { ...p, form: '带查询串', url: `${p.scheme}://${p.host}?key=${SECRET}` },
       // 解析后查询串为空，拼出来的地址照样是坏的
-      { ...p, form: '末尾单个问号', url: `${p.scheme}://${p.host}?`, error: QUERY_ERROR },
-      { ...p, form: '带片段', url: `${p.scheme}://${p.host}#frag`, error: QUERY_ERROR },
+      { ...p, form: '末尾单个问号', url: `${p.scheme}://${p.host}?` },
+      { ...p, form: '带片段', url: `${p.scheme}://${p.host}#frag` },
     ]),
-  )('$name / $form', async ({ plugin, extra, url, error }) => {
+  )('$name / $form', async ({ plugin, extra, url }) => {
     const state = stubFetch('ok');
     const { app, logs, errors, modelIds } = await world();
     // 配了 customModels：不校验 baseUrl 的话实例照常转 active，凭据随条目名称进 WebUI 的模型下拉
@@ -407,7 +385,7 @@ describe('baseUrl 带用户名或密码、查询串或片段，或解析不了�
     const instance = app.plugins.getPlugin(plugin.name);
     expect(instance?.state).toBe('error');
     expect(errors, `应只有一条激活失败日志: ${JSON.stringify(errors)}`).toHaveLength(1);
-    expect(errors[0], '激活失败日志不是这条配置错误').toContain(error);
+    expect(errors[0], '激活失败日志不是这条配置错误').toContain(BASE_URL_ERROR);
     expect(errors[0], '配置错误的日志不该带堆栈').not.toMatch(STACK_FRAME);
     expect(modelIds(), '不该注册任何条目').toEqual([]);
     expect(state.discoveryCalls + state.shown.length, '不该发出请求').toBe(0);

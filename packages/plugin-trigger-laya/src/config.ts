@@ -1,6 +1,6 @@
 import { REPLY_AUDIENCE_FIELD } from '@aalis/api-gateway';
 import type {} from '@aalis/api-session-settings'; // 按会话字段的声明成员经 declaration merging 并入 SessionFieldSpec
-import { type ConfigOf, configError, defineConfig } from '@aalis/schema-config';
+import { type ConfigOf, defineConfig } from '@aalis/schema-config';
 import { t } from './texts.js';
 
 // 生效范围与开口阈值可按会话设（平台档、平台类型档、场所、本会话），每条消息按会话现读；其余是插件配置
@@ -36,7 +36,13 @@ export const configSchema = defineConfig({
     label: t('muteTimeSecondsLabel'),
     default: 60,
   },
-  endpoint: { type: 'string', label: t('endpointLabel'), default: 'http://127.0.0.1:17878', onInvalid: 'error' },
+  endpoint: {
+    type: 'string',
+    label: t('endpointLabel'),
+    default: 'http://127.0.0.1:17878',
+    format: 'base-url',
+    onInvalid: 'error',
+  },
   sidecarDir: {
     type: 'string',
     label: t('sidecarDirLabel'),
@@ -70,22 +76,9 @@ function splitNames(value: string): string[] {
     .filter(Boolean);
 }
 
-/** 文本名单与运行参数在解析后派生；无效地址在注册服务或托管侧车前拒绝。 */
+/** 文本名单与运行参数在解析后派生 */
 export function normalizeConfig(cfg: ParsedConfig): LayaConfig {
-  const endpoint = cfg.endpoint.trim().replace(/\/+$/, '') || configSchema.endpoint.default;
-  let url: URL;
-  try {
-    url = new URL(endpoint);
-  } catch {
-    throw configError(t('endpointNotHttp'));
-  }
-  // 插件在 endpoint 后面拼路径，带查询串或片段（含末尾单个 ?）时拼出来的地址是坏的，所以按原文判
-  if (/[?#]/.test(endpoint)) {
-    throw configError(t('endpointQuery'));
-  }
-  if (!['http:', 'https:'].includes(url.protocol) || !url.hostname) {
-    throw configError(t('endpointNotHttp'));
-  }
+  const endpoint = cfg.endpoint.replace(/\/+$/, '');
   return {
     ...cfg,
     endpoint,

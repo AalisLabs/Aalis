@@ -5,7 +5,7 @@ import { loopbackPort, reach } from '@aalis/api-reach';
 import { originChatOf, sessionManager } from '@aalis/api-session-manager';
 import { tools } from '@aalis/api-tools';
 import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, optional } from '@aalis/core';
-import { type ConfigOf, configError, defineConfig, parseConfig } from '@aalis/schema-config';
+import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { isTextRef, TextError, type TextRef, textLines, textOf, toSource } from '@aalis/schema-i18n';
 import { identityKey } from '@aalis/schema-message';
 import { t } from './texts.js';
@@ -23,6 +23,7 @@ const configSchema = defineConfig({
     type: 'string',
     label: 'API Base URL',
     default: 'https://maimai.lxns.net',
+    format: 'base-url',
     onInvalid: 'error',
     description: t('baseUrlDescription'),
   },
@@ -460,13 +461,6 @@ export default definePlugin({
   uses,
   apply({ tools, commands, memory, sessionManager, network, reach, logger, lifecycle, config }) {
     const cfg = parseConfig(configSchema, config.use, logger.use);
-    if (!URL.canParse(cfg.baseUrl) || new URL(cfg.baseUrl).username || new URL(cfg.baseUrl).password) {
-      throw configError(t('baseUrlNotPlain'));
-    }
-    // 请求路径按 baseUrl 解析（new URL），查询串与片段会被静默丢掉；末尾单个 ? 解析后查询串为空，所以按原文判
-    if (/[?#]/.test(cfg.baseUrl)) {
-      throw configError(t('baseUrlHasQuery'));
-    }
     const port = loopbackPort(cfg.baseUrl);
     if (port !== undefined) reach.use.guardLocalPort(port);
 

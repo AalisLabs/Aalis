@@ -75,11 +75,13 @@ async function setup(language: string, laya: Record<string, unknown> = {}) {
 
 const CASES = {
   en: {
-    configError: 'plugin-trigger-laya config error: endpoint must be an HTTP address',
+    configError:
+      'Config item endpoint: must be a full http or https address without a query string or fragment (anything after ? or #) and without a user name or password; fix it to apply',
     clear: ['Cleared the persona state of this session', 'Cleared the persona state of all sessions'],
   },
   'zh-CN': {
-    configError: 'plugin-trigger-laya 配置错误：endpoint 须为 HTTP 地址',
+    configError:
+      '配置项 endpoint 须为 http 或 https 的完整地址，不带查询串或片段（? 或 # 之后的部分），也不带用户名或密码，改正后生效',
     clear: ['当前会话角色状态已清空', '所有会话角色状态已清空'],
   },
 };

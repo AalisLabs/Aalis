@@ -22,7 +22,6 @@ const SOURCE = {
   registryLabel: '插件市场 npm 源',
   registryDescription:
     '插件市场检索用的 npm registry 地址。不是所有镜像都支持 npm 的搜索接口，国内可填支持搜索的镜像或代理。',
-  registryInvalid: 'marketplaceRegistry 不是有效 URL',
   tokenTooShort: 'fixedToken 至少要 {min} 个字符（现在 {length} 个）',
   accessTitle: '# {app} WebUI 访问凭据（自动生成）',
   accessGenerated: '# 生成时间：{time}',

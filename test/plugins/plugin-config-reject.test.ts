@@ -138,37 +138,19 @@ describe('关键配置在副作用前拒绝', () => {
   });
 });
 
-describe('请求基址带查询串或片段：读配置时报错，不发请求', () => {
+// baseUrl 声明 format: 'base-url'，由配置校验判：说明统一，不带原值
+describe('请求基址不是 http 或 https 的完整地址、带查询串或片段、带用户名或密码：读配置时报错，不发请求', () => {
   const plugins = [
     { plugin: okx, extra: { apiKey: 'k', secretKey: 's', passphrase: 'p' } },
     { plugin: maimai, extra: { developerToken: 'zz-placeholder-token' } },
   ];
   // 按原文判：末尾单个问号与片段解析后查询串为空，拼出来的地址照样是坏的
   const forms = [
+    { form: '解析不了', baseUrl: 'not-a-url' },
+    { form: '不是 http 或 https', baseUrl: 'ftp://example.test/api' },
     { form: '带查询串', baseUrl: 'https://example.test/api?key=zz-placeholder-secret' },
     { form: '末尾单个问号', baseUrl: 'https://example.test/api?' },
     { form: '带片段', baseUrl: 'https://example.test/api#frag' },
-  ];
-  it.each(plugins.flatMap(p => forms.map(f => ({ ...p, ...f }))))('$plugin.name / $form', async ({
-    plugin,
-    extra,
-    baseUrl,
-  }) => {
-    const { app, requests } = await activate(plugin, { ...extra, baseUrl });
-    const instance = app.plugins.getPlugin(plugin.name);
-    expect(instance?.state).toBe('error');
-    expect(instance?.error).toContain('baseUrl 不能带查询串或片段（? 或 # 之后的部分）：插件在它后面拼接路径');
-    expect(requests).toEqual([]);
-  });
-});
-
-describe('请求基址解析不了或带用户名、密码：读配置时报错，不发请求', () => {
-  const plugins = [
-    { plugin: okx, extra: { apiKey: 'k', secretKey: 's', passphrase: 'p' } },
-    { plugin: maimai, extra: { developerToken: 'zz-placeholder-token' } },
-  ];
-  const forms = [
-    { form: '解析不了', baseUrl: 'not-a-url' },
     { form: '带用户名或密码', baseUrl: 'https://user:pass@example.test/api' },
   ];
   it.each(plugins.flatMap(p => forms.map(f => ({ ...p, ...f }))))('$plugin.name / $form', async ({
@@ -179,7 +161,9 @@ describe('请求基址解析不了或带用户名、密码：读配置时报错�
     const { app, requests } = await activate(plugin, { ...extra, baseUrl });
     const instance = app.plugins.getPlugin(plugin.name);
     expect(instance?.state).toBe('error');
-    expect(instance?.error).toContain('baseUrl 需为不带用户名或密码的完整 URL');
+    expect(instance?.error).toBe(
+      '配置项 baseUrl 须为 http 或 https 的完整地址，不带查询串或片段（? 或 # 之后的部分），也不带用户名或密码，改正后生效',
+    );
     expect(requests).toEqual([]);
   });
 });

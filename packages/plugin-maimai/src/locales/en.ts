@@ -16,9 +16,6 @@ export default defineLocale<Source>()({
     'In OneBot private chats, if the caller has not bound a friend code but their QQ number is registered with the score service, query by their QQ number automatically',
   timeoutMsLabel: 'Request timeout (ms)',
   timeoutMsDescription: 'Timeout of a single score service API request',
-  baseUrlNotPlain: 'baseUrl must be a complete URL without a user name or password',
-  baseUrlHasQuery:
-    'baseUrl must not contain a query string or fragment (anything after ? or #): the plugin appends paths to it',
   maimaiDescription: 'maimai DX scores. Once your friend code is bound, info, b50 and recent need no target',
   target: 'Friend code, or qq:QQ number; when left out, your bound friend code is queried',
   targetOrQq:

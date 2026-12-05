@@ -223,6 +223,7 @@
 
 - @aalis/schema-config：字段的 `format` 加 `'base-url'`：http 或 https 的完整地址，不带查询串或片段（末尾单独一个 `?` 或 `#` 也不行），也不带用户名或密码；判定忽略首尾空白，交给插件的值也去掉首尾空白。不符时的说明是「须为 http 或 https 的完整地址，不带查询串或片段（? 或 # 之后的部分），也不带用户名或密码」，保存配置时就报。
 - @aalis/schema-config：声明了 `format` 的字段（三种写法都是），空串与只有空白在不是必填时也算没填：有 `default` 取 `default`，没有的省略这个键；原先交给插件 `''`。
+- @aalis/plugin-asr-openai、@aalis/plugin-embedding-ollama、@aalis/plugin-embedding-openai、@aalis/plugin-llm-deepseek、@aalis/plugin-llm-ollama、@aalis/plugin-llm-openai、@aalis/plugin-maimai、@aalis/plugin-okx-trading 的 `baseUrl`，@aalis/plugin-trigger-laya 的 `endpoint`，@aalis/plugin-webui-server 的 `marketplaceRegistry`：声明 `format: 'base-url'`，插件不再自己判。这几个字段原先都已是 `onInvalid: 'error'`，写错时照旧拒绝激活、不回落到默认地址；空串或只有空白算没填、用默认地址，前八个插件原先在这时拒绝激活（trigger-laya 与 webui-server 原先就用默认地址）；现在保存配置时就报，激活失败的原因换成配置校验的统一说明（如「配置项 baseUrl 须为 http 或 https 的完整地址，不带查询串或片段（? 或 # 之后的部分），也不带用户名或密码，改正后生效」），各插件原先自己的说明删去。判得比原先严的：前八个插件原先不判协议，`ftp://` 这类地址读配置时不报、到发请求时才失败，现在拒绝激活；trigger-laya 原先不判用户名与密码，带凭据的地址现在拒绝激活；webui-server 原先只判能不能解析，现在不是 http 或 https、带查询串或片段、带用户名或密码的都拒绝激活。
 
 ### 技能清单列进提示词，`/skills` 列出能用的技能
 
