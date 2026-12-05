@@ -1597,7 +1597,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### QQ 私聊里生成回复期间显示「正在输入」
 
-- @aalis/plugin-adapter-onebot：私聊会话里一轮开出时（`agent:turn:before`）对那位好友调一次实现端的 `set_input_status`（`event_type: 1`），QQ 上显示正在输入。只发不等，失败只记 debug；实现端回「不支持」时这条连接之后不再调，重连之后再试一次。群聊、频道与子会话不调。
+- @aalis/plugin-adapter-onebot：私聊会话的一轮里（`agent:turn:before`）对那位好友调实现端的 `set_input_status`（`event_type: 1`），QQ 上显示正在输入。显示一次只亮约 2 秒，回执到了隔 1 秒再调，直到这一轮结束、给这个会话发出消息或实现端回失败。不等它，失败只记 debug、下一轮照样调；实现端回「不支持」时这条连接之后不再调，重连之后再试一次。群聊、频道与子会话不调。
 
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 

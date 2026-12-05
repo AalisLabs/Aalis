@@ -33,7 +33,7 @@ export default definePlugin({
     messageArchive: optional(messageArchive),
     sessionManager: optional(sessionManager), // 收到的消息交出之前按会话的代号认出删除之前的一代
     flowControl: optional(flowControl),
-    hooks: optional(hooks),         // 清记忆时一并清转发原文（memory:clear），私聊开一轮时显示「正在输入」（agent:turn:before）
+    hooks: optional(hooks),         // 清记忆时一并清转发原文（memory:clear），私聊的一轮里显示「正在输入」（agent:turn:before）
     i18n: optional(i18n),
     webui: optional(webuiServer),   // 协议设成自动、探测没得出结果时在「需要处理」里提示
   },
@@ -174,9 +174,9 @@ export default definePlugin({
 
 ## 私聊里的「正在输入」
 
-私聊会话里一轮开出时（api-agent 的 `agent:turn:before`，经 hooks 服务登记），适配器对那位好友调一次 `set_input_status { user_id, event_type: 1 }`（1 是正在输入），QQ 上显示对方正在输入。只发不等：这一轮照常往下走，失败只记 debug；实现端回「不支持」时这条连接之后不再调，重连之后再试一次。实现端要支持这个动作，参数形状同上。只在私聊：群聊与频道不调，子会话没有聊天窗口、不调。一轮只调这一次，生成得久时不隔一阵再发，也不另发收起。
+私聊会话的一轮里（api-agent 的 `agent:turn:before`，经 hooks 服务登记，这条钩子的默认动作就是这一轮的全部），适配器对那位好友调 `set_input_status { user_id, event_type: 1 }`（1 是正在输入），QQ 上显示对方正在输入。实现端显示一次只亮约 2 秒，所以回执到了隔 1 秒再调一次，直到下面三种情形之一：这一轮结束（回复发出、静默、被停下、出错都算）；适配器给这个会话发出消息（她的回复或别的插件经适配器发的文字，发第一条之前就停，这一轮后面不再显示）；实现端回失败或 30 秒没回执。不等它：这一轮照常往下走，失败只记 debug，下一轮照样调；实现端回「不支持」时这条连接之后不再调，重连之后再试一次。没回执之前不重发。实现端要支持这个动作，参数形状同上。只在私聊：群聊与频道不调，子会话没有聊天窗口、不调。不另发收起：停下之后最多再亮约 2 秒。
 
-一轮开出就调，所以网关的触发判定挡下、没有开轮的不显示；开了轮之后模型决定不回、这一轮被停下的，已经显示过。这条钩子上的中间件拦下这一轮时，排在本插件之后的拦下已经显示过，排在之前的拦下不显示（中间件按登记方的实例 id 排，见 [hooks](plugin-hooks.md)）。
+一轮开出才调，所以网关的触发判定挡下、没有开轮的不显示；开了轮之后模型决定不回、这一轮被停下的，到这一轮结束为止都显示。这条钩子上的中间件拦下这一轮时，排在本插件之后的拦下已经显示过，排在之前的拦下不显示（中间件按登记方的实例 id 排，见 [hooks](plugin-hooks.md)）。
 
 ## 合并转发原文
 

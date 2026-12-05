@@ -47,7 +47,8 @@ import { toolContext } from '../fixtures/tool-call.js';
 // file 附件经 upload_group_file / upload_private_file 发出，内容是 base64:// 或分块上传交回的路径。超过内联上限的存储文件
 // 先经 upload_file_stream 按区间逐块读、分块交给实现端，消息段与上传用它交回的路径；实现端不认这个动作时（这条连接记住、
 // 不再试）能内联的媒体退回 file://<宿主路径>，文件与改走上传的媒体拒发；中途出错的这一个附件发不出。超过内联上限的网址附件
-// （不论类型）一律拒发，原网址不交给实现端去下载。私聊里开一轮时对那位好友显示一次「正在输入」，群聊不显示。
+// （不论类型）一律拒发，原网址不交给实现端去下载。私聊的一轮里每秒对那位好友显示一次「正在输入」，给他发出消息、这一轮结束
+// 或实现端回失败就停，群聊不显示。
 // image、audio、video 按文件头分流：NapCat 能内联的格式走消息段；send_attachment 白名单里其余的媒体
 // （BMP、AVIF、HEIC 图片，MKV、AVI 视频）改经文件上传，不静默丢弃；不是媒体的（如配置文本）拒发，
 // 免得任意可读文件冒充媒体发出。没发出去的附件，agent 发出的消息在会话记忆里留投递失败记录。
@@ -2031,23 +2032,54 @@ describe('onebot 私聊里生成回复期间显示「正在输入」', () => {
     await msg.delivery;
   };
 
-  it('私聊开一轮时、这一轮往下走之前对那位好友调一次 set_input_status（event_type 1），这一轮照常走完；群聊不调', async () => {
+  /** 等 ms 毫秒：比重发的间隔（1 秒）长，没停的话这期间会再调一次 */
+  const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+  it('私聊的一轮里每隔一秒对那位好友调一次 set_input_status（event_type 1），这一轮结束就不再调；群聊不调', async () => {
     const t = await boot();
-    // 这一轮等实现端收到正在输入：一轮做完才发的话，这一轮走不完
-    expect(await t.turn(PRIVATE, () => until(() => typing(t).length === 1))).toBe(true);
+    // 这一轮等实现端收到两次正在输入：一轮做完才发的话，这一轮走不完
+    expect(await t.turn(PRIVATE, () => until(() => typing(t).length === 2))).toBe(true);
     expect(await t.turn(GROUP)).toBe(true);
+    await pause(1500);
     await settle(t);
-    expect(typing(t)).toEqual([{ user_id: 30001, event_type: 1 }]);
+    expect(typing(t)).toEqual([
+      { user_id: 30001, event_type: 1 },
+      { user_id: 30001, event_type: 1 },
+    ]);
   });
 
-  it('实现端迟迟不回：这一轮照常往下走，不等它', async () => {
+  it('给这位好友发出消息就停：这一轮还没结束也不再调，停下时还没到的回执到了也不再调', async () => {
     const t = await boot({ hold: ['set_input_status'] });
-    const ran = await Promise.race([
-      t.turn(PRIVATE).then(() => 'ran'),
-      new Promise(resolve => setTimeout(() => resolve('waited'), 2000)),
-    ]);
-    expect(ran).toBe('ran');
-    await until(() => t.heldReplies.length === 1);
+    const ran = await t.turn(PRIVATE, async () => {
+      await until(() => t.heldReplies.length === 1);
+      const msg: OutgoingMessage = { sessionId: PRIVATE, content: '回复' };
+      await t.send(msg);
+      await msg.delivery;
+      t.heldReplies[0]();
+      await pause(1500);
+    });
+    expect(ran).toBe(true);
+    expect(typing(t)).toHaveLength(1);
+  });
+
+  it('实现端迟迟不回：这一轮照常往下走、不等它，没回之前不重发', async () => {
+    const t = await boot({ hold: ['set_input_status'] });
+    const ran = await t.turn(PRIVATE, async () => {
+      await until(() => t.heldReplies.length === 1);
+      await pause(1500);
+    });
+    expect(ran).toBe(true);
+    expect(typing(t)).toHaveLength(1);
+  });
+
+  it('实现端回别的失败：这一轮不再调，只记 debug；下一轮照样调', async () => {
+    const t = await boot({ failActions: { set_input_status: { retcode: 100, message: '失败' } } });
+    expect(await t.turn(PRIVATE, () => pause(1500))).toBe(true);
+    expect(typing(t)).toHaveLength(1);
+    expect(await t.turn(PRIVATE)).toBe(true);
+    await settle(t);
+    expect(typing(t)).toHaveLength(2);
+    expect(t.warns.filter(w => w.includes('set_input_status'))).toEqual([]);
   });
 
   it('实现端回不支持（1404）：只记 debug、这一轮照常，同一条连接之后不再调', async () => {

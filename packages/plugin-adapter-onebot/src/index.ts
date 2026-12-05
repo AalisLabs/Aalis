@@ -430,6 +430,8 @@ const HEARTBEAT_TIMEOUT = 10000;
 const CONNECT_TIMEOUT = 15000;
 /** 握手被拒时日志里留的响应体字符数 */
 const REJECTED_BODY_LIMIT = 4096;
+/** 私聊「正在输入」的重发间隔：实现端显示一次只亮约 2 秒 */
+const TYPING_INTERVAL = 1000;
 
 // ===== 请求事件 =====
 /** 好友申请、入群邀请与加群申请合成的系统通知的 IncomingMessage.source */
@@ -722,6 +724,8 @@ function runAdapter(caps: Caps): void {
   const muteRecoveryChecked = new Map<string, string>();
   /** 账号 selfId 在群 groupId 的自禁言的键 */
   const muteKey = (selfId: string, groupId: string) => `${selfId}:${groupId}`;
+  /** 正在对好友显示「正在输入」的私聊会话 → 停下它的开关（见「私聊里生成回复期间显示正在输入」） */
+  const typingSessions = new Map<string, AbortController>();
   /**
    * 机器人自身近期发出消息记录，支撑 adapter.getSentMessages() / 撤回自己发的消息。按账号与聊天窗口（roomKey）记、不按会话：那里的
    * 会话删掉、另建之后照样撤得回删除之前发的
@@ -1221,6 +1225,7 @@ function runAdapter(caps: Caps): void {
   ): Promise<{ messageIds: string[]; sent: number; failure?: unknown }> {
     const address = addressOf(sessionId);
     if (!address) throw new TextError(t('notRoom', { sessionId }));
+    typingSessions.get(sessionId)?.abort();
 
     const state = findStateBySelfId(address.selfId);
     if (!state || state.status !== 'online' || !state.ws || !state.protocol) {
@@ -2569,18 +2574,33 @@ function runAdapter(caps: Caps): void {
 
   // ----- 私聊里生成回复期间显示「正在输入」 -----
 
-  // 一轮开出时（agent:turn:before）这一轮的会话是本实例账号的私聊，就对那位好友显示一次「正在输入」（set_input_status，event_type
-  // 1 是正在输入）。只发不等，失败只记 debug，不影响这一轮；实现端回「不支持」的，这条连接之后不再发。群聊不显示
+  // 这一轮的会话是本实例账号的私聊时，这一轮里（agent:turn:before 的 next 就是这一轮的全部）对那位好友显示「正在输入」
+  // （set_input_status，event_type 1 是正在输入）：实现端显示一次只亮约 2 秒，回执到了隔 TYPING_INTERVAL 再发一次。不等它，
+  // 这一轮照常往下走。停在三处：这一轮结束；给这个会话发出消息（sendPieces）；实现端回失败或没回执（只记 debug，下一轮照样
+  // 发），回「不支持」的这条连接之后不再发。群聊不显示
   caps.hooks.use.middleware('agent:turn:before', async (data, next) => {
     const address = addressOf(data.sessionId);
     const state = findStateBySelfId(address?.selfId);
-    if (address?.type === 'private' && state && !state.unsupported.has('set_input_status')) {
-      const params = { user_id: Number(address.targetId) || address.targetId, event_type: 1 };
-      void sendOptional(state, 'set_input_status', params).catch(err =>
-        logger.use.debug(`OneBot 正在输入没显示出来: ${err}`),
+    if (address?.type !== 'private' || !state || state.unsupported.has('set_input_status')) return next();
+    const typing = new AbortController();
+    typingSessions.set(data.sessionId, typing);
+    const params = { user_id: Number(address.targetId) || address.targetId, event_type: 1 };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    typing.signal.addEventListener('abort', () => clearTimeout(timer));
+    const show = () =>
+      sendOptional(state, 'set_input_status', params).then(
+        () => {
+          if (!typing.signal.aborted) timer = setTimeout(show, TYPING_INTERVAL);
+        },
+        err => logger.use.debug(`OneBot 正在输入没显示出来: ${err}`),
       );
+    void show();
+    try {
+      await next();
+    } finally {
+      typing.abort();
+      typingSessions.delete(data.sessionId);
     }
-    await next();
   });
 
   // ----- 监听消息回复事件 -----
