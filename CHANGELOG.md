@@ -1342,6 +1342,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-tool-browser：页数到 `maxPages` 时开新页面只关没有调用在用的页面（其中最久没访问的那个）；原先不看在不在用，正在那一页上的点击、输入等（可能是别的会话的）随之失败。开着的页面都有调用在用时一页不关，`browser_navigate` 报错「页数已到上限 N，开着的页面都有调用在用、关不了：稍后再开新页面，或带 pageId 在本会话已开的页面上导航」，不开新页面。
 - @aalis/plugin-tool-browser：`browser_navigate` 开了新页面之后出错（导航失败、超时等）时，这一页没有别的调用在用就关掉、从页面表里摘掉；原先留在页面表里占着页数，它的 `pageId` 又没交给模型，模型关不掉。带 `pageId` 复用的页面出错时照旧开着。
 - @aalis/plugin-tool-browser：配置 `maxPages` 不小于 1，小于 1 的按默认值 5 并告警；原先小于 1 的按 1 页算。
+- @aalis/plugin-tool-browser：页数含正在开、还没开好的页面（算在用，不会被挑去关）；原先只数开好的页面，几次导航同时开新页面时都在开好之前查上限，开出来的页数可以超过 `maxPages`。
 
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 

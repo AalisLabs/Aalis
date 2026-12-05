@@ -28,6 +28,8 @@ import { settledFlag, within } from '../helpers/settling.js';
 //   关掉之后、还没有步骤发给新页面时停下的，也照停下的结果交回（steps 为空），不报成一件都没做。
 // - 页数到上限时只关没有调用在用的页面（其中最久没访问的那个）；开着的页面都有调用在用时一页不关，这次开新页面报错。
 //   browser_navigate 取到页面（复用的或新开登记的）与记上在用在同一拍里，同一拍里另一次导航要开新页面时不会把它当成没人在用。
+//   正在开、还没登记进页面表的页面也算进页数（算在用），几次导航同时开新页面时开出来的页数不超过上限；开页失败、停下或登记
+//   进页面表时不再算正在开。
 // - browser_navigate 开了新页面之后出错：pageId 没有交出，这一页没有别的调用在用就关掉、从页面表里摘掉，不占页数；
 //   复用的页面出错时照旧开着。
 // 插件停用时浏览器还在启动：插件把这次激活的信号交给启动器，启动器随之强杀正在启动的浏览器，发起启动的调用报已停用；启动完成
@@ -658,6 +660,56 @@ describe('页数到上限时只关没有调用在用的页面', () => {
 
     expect(await call('browser_navigate', { url: URL })).toMatchObject({ pageId: expect.stringMatching(/^page_/) });
     expect(await other).toEqual({ error: allBusy(2) });
+  });
+
+  it('几次导航同时开新页面：正在开、还没登记进页面表的页面也算进页数，没有能关的就拒绝，开出来的页数不超过上限', async () => {
+    const { call, open, listed } = await start({ maxPages: 1 });
+    const idle = await open();
+    const [first, second] = await Promise.all([
+      call('browser_navigate', { url: URL }),
+      call('browser_navigate', { url: URL }),
+    ]);
+
+    expect(first).toMatchObject({ pageId: expect.stringMatching(/^page_/), closedPageId: idle });
+    expect(second).toEqual({ error: allBusy(1) });
+    expect(await listed()).toEqual([first.pageId]);
+    expect(fake.pages).toHaveLength(2);
+  });
+
+  it('开页失败之后不再算正在开：下一次开新页面照常开', async () => {
+    const { call } = await start({ maxPages: 1 });
+    const failing = Promise.reject(new Error('zz-开页失败'));
+    failing.catch(() => {});
+    fake.ctl.opening = failing;
+    expect(await call('browser_navigate', { url: URL })).toEqual({ error: 'zz-开页失败' });
+    fake.ctl.opening = null;
+
+    expect(await call('browser_navigate', { url: URL })).toMatchObject({ pageId: expect.stringMatching(/^page_/) });
+  });
+
+  it('开页途中停下之后不再算正在开：下一次开新页面照常开', async () => {
+    const { call } = await start({ maxPages: 1 });
+    fake.ctl.opening = deferred().promise;
+    const ac = new AbortController();
+    const stopped = call('browser_navigate', { url: URL }, ac.signal);
+    await macrotask();
+    ac.abort();
+    expect(await within(stopped, 500)).toEqual({ error: 'This operation was aborted' });
+    fake.ctl.opening = null;
+
+    expect(await call('browser_navigate', { url: URL })).toMatchObject({ pageId: expect.stringMatching(/^page_/) });
+  });
+
+  it('登记进页面表的同一拍里不再算正在开：一页上导航在途时，另一次开新页面照常开（上限 2）', async () => {
+    const { call } = await start({ maxPages: 2 });
+    fake.ctl.hang = true;
+    void call('browser_navigate', { url: URL });
+    await inFlight(0, 'goto');
+    fake.ctl.hang = false;
+
+    const out = await call('browser_navigate', { url: URL });
+    expect(out).toMatchObject({ pageId: expect.stringMatching(/^page_/) });
+    expect(out).not.toHaveProperty('closedPageId');
   });
 
   it('maxPages 小于 1 的按默认值（5）', async () => {

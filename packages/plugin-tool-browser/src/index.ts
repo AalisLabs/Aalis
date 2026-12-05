@@ -160,7 +160,10 @@ function runBrowserTools(caps: Caps): void {
    * 共用同一次创建；浏览器重启时随页面表一起清掉，在新的浏览器上重建
    */
   const contexts = new Map<string, Promise<BrowserContext>>();
-  /** 正在开的页面与它所属的根会话：开好之前这个会话被删了（见 session:deleted），不登记 */
+  /**
+   * 正在开的页面与它所属的根会话：开好之前这个会话被删了（见 session:deleted），不登记。还没登记进页面表的这些页面也算进页数，
+   * 见 useOrOpenPage
+   */
   const opening = new Set<{ owner: string; deleted: boolean }>();
 
   /**
@@ -451,8 +454,10 @@ function runBrowserTools(caps: Caps): void {
   /**
    * 在调用所在的根会话打开的这个页面上做事（见 usePage）；没有给、不存在或是别的会话打开的，开一个新页面在上面做。取到页面
    * （复用的，或新开、登记进页面表的）与 usePage 记上在用在同一拍里，中间不等待：别的调用为开新页面腾位置时，不会把它当成没有
-   * 调用在用。页数到上限时先关掉没有调用在用的页面里最久没访问的那一页，经 closed 交出它的 pageId：之后开页成功、停下还是出错，
-   * 这一页都已关掉；开着的页面都有调用在用时一页不关，报错。开页的每一步都理会调用的中止信号，断开时不再等。新开的页面的 pageId
+   * 调用在用。页数是页面表里的加上正在开、还没登记的（opening，含这一次）：开页之前同一拍里记进 opening 占住名额，开页失败、
+   * 停下或登记进页面表的同一拍里摘掉，几次同时开新页面时开出来的页数也不超过上限。页数超过上限时先关掉页面表里没有调用在用的
+   * 页面中最久没访问的那一页（正在开的不在页面表里，算在用），经 closed 交出它的 pageId：之后开页成功、停下还是出错，这一页都已
+   * 关掉；挑不出能关的就一页不关，报错。开页的每一步都理会调用的中止信号，断开时不再等。新开的页面的 pageId
    * 只随 work 的结果交出：出错时没有交出，这一页没有别的调用在用就关掉，不留在页面表里占着页数（停下的已在 usePage 里关过）
    */
   async function useOrOpenPage<T>(
@@ -472,7 +477,7 @@ function runBrowserTools(caps: Caps): void {
     const pending = { owner: ownerOf(sessionId), deleted: false };
     opening.add(pending);
     try {
-      if (pages.size >= config.maxPages) {
+      if (pages.size + opening.size > config.maxPages) {
         let oldest: string | null = null;
         let oldestTime = Infinity;
         for (const [k, v] of pages) {
@@ -522,6 +527,7 @@ function runBrowserTools(caps: Caps): void {
       };
       pages.set(newId, slot);
       browserPage.invalidate();
+      // 不等 work 做完：finally 在登记的同一拍里把它从 opening 摘掉，这一页不会在页面表与 opening 里重复算
       return usePage(newId, slot, signal, send => work(send, newId, slot)).catch((err: unknown) => {
         if (slot.users === 0) void closePage(newId);
         throw err;
