@@ -39,7 +39,7 @@
 | [api-host-paths](./api-host-paths.md) | `hostPaths` 描述符（服务名 `host-paths`）+ `HostPaths`：数据目录、安装集与宿主自己用的各处的绝对路径 | 宿主提供（`@aalis/runtime`） |
 | [api-i18n](./api-i18n.md) | `i18n` 描述符 + `I18nService`；出口共用的 `localizeFor`、贡献点 `i18n:pack` | plugin-i18n |
 | [api-media](../services/media.md) | `media` 描述符 | plugin-media |
-| [api-llm](./api-llm.md) | `llm` 描述符（per-model handle）+ `listLLMModels` / `resolveLLMModel` | plugin-llm-openai / plugin-llm-ollama / plugin-llm-deepseek 等 |
+| [api-llm](./api-llm.md) | `llm` 描述符（per-model handle）+ `listLLMModels` / `resolveLLMModel` | plugin-llm-openai / plugin-llm-ollama / plugin-llm-deepseek / plugin-llm-anthropic 等 |
 | [api-memory](./api-memory.md) | `memory` 描述符 | plugin-memory-inmemory / sqlite / mongodb / vector |
 | [api-package-manager](./api-package-manager.md) | `packageManager` 描述符（服务名 `package-manager`）+ `PackageManagerService` | plugin-package-manager |
 | [api-plugin-source](./api-plugin-source.md) | `pluginSource` 描述符（服务名 `plugin-source`）+ 插件入口判定 `pluginDefinitionOf` | 宿主提供（`@aalis/runtime`） |

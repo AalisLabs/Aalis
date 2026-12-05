@@ -5,6 +5,7 @@ import { App, definePlugin, LogHub, type PluginDefinition, provide } from '../..
 import asrOpenai from '../../packages/plugin-asr-openai/src/index.js';
 import whisper from '../../packages/plugin-asr-whisper-cpp/src/index.js';
 import embeddingOpenai from '../../packages/plugin-embedding-openai/src/index.js';
+import anthropic from '../../packages/plugin-llm-anthropic/src/index.js';
 import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
 import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
 import serper from '../../packages/plugin-websearch-serper/src/index.js';
@@ -52,6 +53,7 @@ async function world() {
 const STACK_FRAME = /\n\s+at /;
 
 const cases: Array<{ name: string; plugin: PluginDefinition; config: Record<string, unknown>; field: string }> = [
+  { name: 'llm-anthropic', plugin: anthropic, config: {}, field: 'apiKey' },
   { name: 'llm-deepseek', plugin: deepseek, config: {}, field: 'apiKey' },
   {
     name: 'llm-openai（官方端点）',

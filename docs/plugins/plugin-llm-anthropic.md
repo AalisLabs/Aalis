@@ -1,0 +1,68 @@
+# plugin-llm-anthropic — Anthropic LLM 服务
+
+**包名**: `@aalis/plugin-llm-anthropic`  
+**源码**: `packages/plugin-llm-anthropic/src/index.ts`
+
+## 概述
+
+Anthropic Messages API 的 LLM 提供者，经官方 SDK（`@anthropic-ai/sdk`）连接：为配置里的每个模型实现一个 `LLMModel`（`@aalis/api-llm`）并注册为 `llm` 服务条目，支持流式输出、工具调用、思考、图片输入、提示缓存与服务端回退；带签名的思考块经 `replay` 在工具循环里原样带回。
+
+## 插件声明
+
+```ts
+definePlugin({
+  name: '@aalis/plugin-llm-anthropic',
+  displayName: 'Anthropic',
+  subsystem: 'llm',
+  reusable: true,
+  uses: { config, logger, lifecycle, provide, events, network },
+  apply: registerModels,
+})
+```
+
+出站都经 [network 服务](../services/network.md)、按本实例的出口走：SDK 的 `fetch` 换成网络服务的 `fetchFixed`（连 `baseUrl`），取消息里网址形式的图片用 `fetchUntrusted`。SDK 自己不重试（`maxRetries: 0`）。每个模型 `provide.use(llm, metered(retrying(handle, events.use), events.use), { entryId: \`${lifecycle.use.id}/${modelId}\`, label })`：拿到用量的调用发 `llm:usage`（见 [api-llm 的记账](../api/api-llm.md#记账)）；停顿超时、连不上、读应答途中断开、5xx 与流里报的过载或服务端内部错误报成 `TransientError`，等 2、4、8 秒各重发一次，只在交出第一段之前重发（见 [api-llm 的瞬时失败的重试](../api/api-llm.md#瞬时失败的重试)），4xx（含 429）不重发。
+
+## 配置
+
+| 字段 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `apiKey` | string | 必填 | API Key：Anthropic API 密钥（secret），以 `Authorization: Bearer` 发出。缺失时实例转为出错，不提供任何模型 |
+| `baseUrl` | string | `'https://api.anthropic.com'` | API 地址：服务地址，不带版本段；插件在其后拼 `/v1/messages` 与 `/v1/models/<模型>`。经中转服务时写中转服务的地址，它要认 `Authorization: Bearer` 形式的密钥 |
+| `models` | textarea | `'claude-opus-5-5'` | 模型：要用的模型 id，每行一个或逗号分隔，重复的只留第一次出现的那个。空着时实例转为出错并点名该字段 |
+| `modelCapabilities` | textarea | `''` | 单模型能力覆盖：逐个模型指定能力，写了的以这里为准。格式 `<modelId>: <cap1>,<cap2>,...`，每行一条，按最后一个冒号切分，`#` 开头的行不算 |
+| `timeout` | number | `120` | 停顿超时（秒）：多久收不到新的生成内容算超时，持续输出（含思考）不算；`chat` 也按这个计。0 为不限 |
+| `maxTokens` | number | `32000` | 最大 Token：Models API 没报模型的输出上限时，单次回复最多生成的 token 数；须为正整数，否则实例转为出错 |
+| `contextLength` | number | `200000` | 上下文长度：Models API 没报模型的上下文窗口时用这个值 |
+| `thinkingLevels` | string | `'low, medium, high, xhigh, max'` | 思考档位：逗号分隔，由浅到深，写的是发给模型服务的 `output_config.effort`（官方认 `low`、`medium`、`high`、`xhigh`、`max`，各模型支持的不同）。会话设置的「深度思考」从这里选。空着表示不能调档，请求不带思考强度 |
+| `thinkingDefault` | string | `'medium'` | 默认档位：会话设置的「深度思考」没设、或设的那一档不在思考档位里时用这一档；须是思考档位里的一个，否则实例转为出错 |
+| `thinkingBackground` | string | `'low'` | 后台调用档位：摘要、会话标题、信息提取、识图这类后台的机械任务用这一档；须是思考档位里的一个，否则实例转为出错 |
+| `fallbacks` | boolean | `true` | 服务端回退：模型因安全策略拒答时，由服务端换缺省的备用模型接着答。中转服务可能不认这个字段而回 400，那时关掉 |
+| `eagerToolInput` | boolean | `true` | 工具参数边生成边发：工具定义带 `eager_input_streaming`。中转服务可能不认这个字段而回 400，那时关掉 |
+
+## 特性
+
+- **模型能力与上限**: 登记时逐个模型查 Models API（`GET /v1/models/<模型>`，10 秒为限，停用或停机时中止）：`max_input_tokens` 作上下文长度，`max_tokens` 作输出上限，`capabilities.image_input.supported` 为真时加 `vision`，`capabilities.thinking.types.adaptive.supported` 为真时加 `thinking`，`chat`、`tool_calling`、`streaming` 总有。查不到（不可达、超时、非 2xx）时记一条 warn、按配置登记：上下文与输出上限取 `contextLength` 与 `maxTokens`，能力为 `chat`、`tool_calling`、`streaming`、`thinking`；报告里的数不是正整数、能力不是对象的，那一项当没报。`modelCapabilities` 写了的模型能力以它为准。不按模型名推断能力：中转服务不提供 Models API 时，能看图的模型要在 `modelCapabilities` 里写上完整能力并带 `vision`，不收思考字段的写成不含 `thinking` 的
+- **请求**: 一律流式（`chat` 经同一条流式请求收齐了交回）。能力里有 `thinking` 的模型带 `thinking: {type: "adaptive", display: "summarized", block_binding: {prefix_mismatch_behavior: "drop_block"}}` 与 beta `thinking-binding-controls-2026-08-01`，思考深度由模型自己定，档位（名字与校验见 [api-llm 的深度思考的档位](../api/api-llm.md#深度思考的档位)）写进 `output_config.effort`；不能思考的模型不带这几样。输出上限用请求带的，没带用模型的。不发 `temperature`、`top_p`、`top_k`，不做 assistant 预填
+- **消息的写法**: 开头连续的 system 消息进顶层 `system`；之后的 system 消息（历史之后的易变块、本轮材料、指令块）写成 user 消息里的一段 `[系统提示]`，Messages API 的 system 只在顶层。tool 消息写成 user 消息里的 `tool_result`；相邻同角色的并成一条，并行的工具结果因此在同一条 user 消息里。第一条不是 user 时（历史按条数截断、从 assistant 开始）前面补一条「更早的对话不在上下文里」。空白的正文不写
+- **思考与带回**: 思考的摘要非流式通过 `reasoningContent` 返回，流式通过 `reasoningDelta` 逐段返回。`done` 那一段带 `replay`（`format` 为 `anthropic-messages`，`data` 是这次回复按顺序的内容块：正文、带签名的思考、加密的思考、工具调用与回退块）；assistant 消息带这个 `format` 的 `replay` 时，插件原样发它的块，不再看消息的正文与工具调用，否则按正文与工具调用重建、不带思考。agent 只在工具循环里把 `replay` 交给下一次请求，落库的消息不带（见 [api-llm 的关键类型](../api/api-llm.md#关键类型)里的「要带回的数据」）。思考块的签名连着它之前的 system、工具与消息：前面的内容改过时，服务端按 `drop_block` 丢掉对不上的那一块与之后的思考块，不报错
+- **提示缓存**: 请求带顶层 `cache_control: {type: "ephemeral"}`（缓存断点随对话往后挪，工具循环里下一次请求读得到上一次的），顶层 `system` 的最后一块另设一个断点：每轮插在历史之后的内容会变，跨轮能命中的只有工具定义与开头的 system。用量里 `promptTokens` 是未缓存的输入、读缓存与写缓存三项之和，`cachedPromptTokens` 是读缓存的部分，`cacheWritePromptTokens` 是写缓存的部分
+- **拒答与服务端回退**: `stop_reason` 为 `refusal` 时结束原因为 `content_filter`，不交工具调用与 `replay`（拒答可能把工具调用截在半途），记一条带类别与说明的 warn。`fallbacks` 打开时请求带 `fallbacks: "default"` 与 beta `server-side-fallback-2026-07-01`：模型拒答时服务端换备用模型在同一次回复里接着写，回复里出现回退块，插件丢掉它之前的思考与工具调用（不执行、不带回），留下正文与回退块，记一条 info
+- **工具参数边生成边发**: `eagerToolInput` 打开时工具定义带 `eager_input_streaming: true`，不开时服务端把每个参数整个生成完才发出，长参数（如写文件的内容）会静默很久、按停顿计的时限会当它超时。工具定义的 `strict` 照传。工具调用开始与每段参数各交一个 `toolCallProgress`
+- **超时**: `timeout` 按停顿计，规则见 [api-llm 的生成请求的超时](../api/api-llm.md#生成请求的超时)。算作新内容的是正文、思考与工具调用的开始和参数；超时报「Anthropic 请求超时：\<timeout> 秒内没有收到新的生成内容，可在配置里调大 timeout」。SDK 自带的时限设成定时器上限，`fetchFixed` 不设等响应头与读响应体的时限，时限只有这一个
+- **结束原因**:
+
+  | `stop_reason` | `finishReason` |
+  |---|---|
+  | `end_turn`、`stop_sequence` | `stop` |
+  | `max_tokens`、`model_context_window_exceeded` | `length` |
+  | `tool_use` | `tool_calls` |
+  | `refusal` | `content_filter` |
+  | 其余（如 `pause_turn`） | `other` |
+
+- **错误信息**: 对话请求失败时的错误信息会经 agent 发回会话：非 2xx 时写状态码，401/403、402、404、429、5xx 各加一句提示（密钥无效或没有权限、余额不足或需要付费、模型或地址不对、请求过多或额度不足、上游服务故障），并附上游说明（折成一行后截断到 500 个字符），取不到说明时写「详情见日志」。回复途中流里报错时写「Anthropic 回复途中报错 (\<错误类型>)」与上游说明。400 且这次写了思考档位时末尾再加一句，写明模型、档位与怎么改。超时、连不上、读应答途中连接断开、插件已停用或重载各一句；对话请求另接本插件这次激活的中止信号，停用或重载时在飞的请求随之停下。原始错误只记 warn 日志
+- **图片输入**: 带图的 user 消息在文字之后写 base64 图片块，只收 jpeg、png、gif、webp，别的类型丢掉这张并记一条 warn。网址形式的图先经网络服务的 `fetchUntrusted` 在本机取回、内联成 data URL 再发（见 [api-llm 的网址形式的图片](../api/api-llm.md#网址形式的图片)），取不到的丢掉这张并记一条 warn；请求带 `requireImages` 时一张都没留下就报「图片全部获取失败（共 N 张），拒绝降级为纯文本请求」，不发请求。工具结果里的图由 `prepareLLMMessages` 挪到这段工具应答之后的 user 消息上
+- **SDK 读的环境变量**: 密钥与地址只取配置，不读 `ANTHROPIC_API_KEY`、`ANTHROPIC_BASE_URL`。SDK 仍读进程的 `ANTHROPIC_LOG`（日志级别，日志经本插件的日志器）、`ANTHROPIC_CUSTOM_HEADERS`（每行一个 `名字: 值`，加到每个请求上）与 `ANTHROPIC_OPEN_TELEMETRY` 打头的几个（宿主进程登记了全局追踪时 SDK 记的追踪），宿主环境里设了就生效
+
+## 配置校验
+
+`apiKey` 缺失、`baseUrl` 写法不对（不是 http 或 https 的完整地址、带查询串或片段、带用户名或密码）、`maxTokens` 不是正整数、`models` 空着、思考档位的默认档或后台档不在档位里时，实例进入错误态，不登记模型。其余数字、布尔字段按 schema 解析，错误类型回落默认值并告警。

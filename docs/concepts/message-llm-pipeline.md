@@ -331,7 +331,7 @@ await handle?.chat({ messages });   // 条目已固定是哪个 model
 
 给贡献者作者的判定方法：问自己「相邻两轮，这个 build 的返回值逐字节相同吗」。答案是否定的就用 `turn-context`。完整锚位语义见 `@aalis/api-agent` 的 `PromptAnchor` 契约注释；同槽内多块按全局键码元序排布，顺序确定但无语义，互相不得有先后依赖。
 
-注意布局图描述的是**数组位置**，不保证等于 provider 的渲染位置。DeepSeek 会把 messages 里所有 system 消息提升合并到上下文最前部——数组位置在历史后的 system 块，渲染后仍落在历史前。因此 `@aalis/plugin-llm-deepseek` 在出口做角色归一化：首个非 system 消息之后的 system 一律转为 `user`（补 `[系统提示]` 标记；本轮指令块，即 proactive 代发任务、宿主通知与空闲开话题的提示，豁免）。编写新的 provider 插件时，需按目标 API 的渲染语义自行判断是否需要同类归一化，锚位布局的缓存收益才能真正落地。
+注意布局图描述的是**数组位置**，不保证等于 provider 的渲染位置。DeepSeek 会把 messages 里所有 system 消息提升合并到上下文最前部——数组位置在历史后的 system 块，渲染后仍落在历史前。因此 `@aalis/plugin-llm-deepseek` 在出口做角色归一化：首个非 system 消息之后的 system 一律转为 `user`（补 `[系统提示]` 标记；本轮指令块，即 proactive 代发任务、宿主通知与空闲开话题的提示，豁免）。`@aalis/plugin-llm-anthropic` 面对的 Messages API 只在顶层收 system：开头连续的 system 进顶层并设缓存断点，之后的 system 一律写成 user 消息里的一段 `[系统提示]`（本轮指令块也是）。编写新的 provider 插件时，需按目标 API 的渲染语义自行判断是否需要同类归一化，锚位布局的缓存收益才能真正落地。
 
 ## 10. 边界与注意事项
 

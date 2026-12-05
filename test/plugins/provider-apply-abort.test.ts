@@ -3,6 +3,7 @@ import { llm } from '../../packages/api-llm/src/index.js';
 import { App, type Logger, type PluginDefinition, services } from '../../packages/core/src/index.js';
 import embeddingOllama from '../../packages/plugin-embedding-ollama/src/index.js';
 import embeddingOpenai from '../../packages/plugin-embedding-openai/src/index.js';
+import anthropic from '../../packages/plugin-llm-anthropic/src/index.js';
 import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
 import llmOllama from '../../packages/plugin-llm-ollama/src/index.js';
 import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
@@ -84,6 +85,7 @@ const cases: Array<{ name: string; plugin: PluginDefinition; config: Record<stri
   { name: 'llm-ollama 能力探测', plugin: llmOllama, config: OLLAMA, hangOn: '/api/show' },
   { name: 'llm-openai 模型发现', plugin: llmOpenai, config: GATEWAY, hangOn: '/models' },
   { name: 'llm-deepseek 模型发现', plugin: deepseek, config: GATEWAY, hangOn: '/models' },
+  { name: 'llm-anthropic 模型信息', plugin: anthropic, config: { apiKey: 'k' }, hangOn: '/v1/models/' },
   // 配了 customModels 时，发现失败本会接着注册 customModels：中止要在发现落定后立即生效
   {
     name: 'llm-ollama 模型发现（配了 customModels）',

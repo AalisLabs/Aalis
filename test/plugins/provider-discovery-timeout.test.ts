@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type ToolCallContext, type ToolExecutionResult, tools } from '../../packages/api-tools/src/index.js';
 import { App, type PluginDefinition, provide } from '../../packages/core/src/index.js';
+import anthropic from '../../packages/plugin-llm-anthropic/src/index.js';
 import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
 import ollama from '../../packages/plugin-llm-ollama/src/index.js';
 import openai from '../../packages/plugin-llm-openai/src/index.js';
@@ -95,6 +96,16 @@ describe('模型发现请求带超时', () => {
     await registerNetwork(app);
     await load(app, deepseek, { apiKey: 'k', baseUrl: 'https://gw.invalid' });
     expectLiveSignal(cap.signalFor('/models'), 'DeepSeek /models');
+    await app.stop();
+  });
+
+  it('Anthropic /v1/models/<id>', async () => {
+    const cap = captureFetch();
+    const app = new App({ logLevel: 'error' });
+    provideEvents(app);
+    await registerNetwork(app);
+    await load(app, anthropic, { apiKey: 'k' });
+    expectLiveSignal(cap.signalFor('/v1/models/'), 'Anthropic /v1/models/<id>');
     await app.stop();
   });
 });

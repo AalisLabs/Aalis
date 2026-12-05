@@ -417,6 +417,7 @@ const STATIC_OTHERS = [
   'asr-whisper-cpp',
   'draw',
   'image-sender',
+  'llm-anthropic',
   'maimai',
   'mcp-server',
   'office',

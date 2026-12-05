@@ -90,6 +90,7 @@ interface ChatModelRequest {
 - `@aalis/plugin-llm-openai`（`packages/plugin-llm-openai/src/index.ts`）——OpenAI 兼容 `chat/completions`（`baseUrl` 为完整前缀，含版本段），远端动态发现 + 实现 `refresh`。
 - `@aalis/plugin-llm-deepseek`（`packages/plugin-llm-deepseek/src/index.ts`）——DeepSeek，含思考档位（翻成 thinking.type 与 reasoning_effort）/ 剥离漏进正文的 DSML 标记。
 - `@aalis/plugin-llm-ollama`（`packages/plugin-llm-ollama/src/index.ts`）——本地 Ollama，`/api/show` 真实能力探测 + 音频改路 OpenAI 兼容端点。
+- `@aalis/plugin-llm-anthropic`（`packages/plugin-llm-anthropic/src/index.ts`）——Anthropic Messages API，经官方 SDK、SDK 的 fetch 换成网络服务的 `fetchFixed`；能力与上限取 Models API 的报告，思考块经 `replay` 在工具循环里带回。
 
 **典型消费方**：
 - `@aalis/plugin-agent`（`packages/plugin-agent/src/index.ts`，解析并消费 `chatStream`、用 `maxOutputTokens` 算 token 预算）——核心对话循环。

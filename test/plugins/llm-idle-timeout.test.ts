@@ -4,8 +4,9 @@ import type { AddressInfo } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatModelRequest, ChatStreamChunk, LLMModel } from '../../packages/api-llm/src/index.js';
-import { llm } from '../../packages/api-llm/src/index.js';
+import { IDLE_TIMEOUT_MAX_MS, llm } from '../../packages/api-llm/src/index.js';
 import { App, LogHub, type PluginDefinition, services } from '../../packages/core/src/index.js';
+import anthropic from '../../packages/plugin-llm-anthropic/src/index.js';
 import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
 import llmOllama from '../../packages/plugin-llm-ollama/src/index.js';
 import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
@@ -14,14 +15,15 @@ import { registerNetwork } from '../fixtures/network.js';
 import { skipRetryWaits } from '../helpers/retries.js';
 
 // ════════════════════════════════════════════════════════════
-// 模型请求的超时按停顿计（本机 HTTP 桩）：三家的 timeout 是「多久收不到新的生成内容算超时」。
+// 模型请求的超时按停顿计（本机 HTTP 桩）：四家的 timeout 是「多久收不到新的生成内容算超时」。
 // - 流式请求每收到一段正文、思考或工具调用的名字与参数就重新计时：一直在输出时总时长超过 timeout 也照常读完；停住超过
 //   timeout 即中止，报「<提供者> 请求超时：<timeout> 秒内没有收到新的生成内容，可在配置里调大 timeout」。DeepSeek 为防
 //   DSML 泄漏不交出的正文也算。
 // - 保活注释、空行、只有角色或只报用量的帧不算：卡住却还在发心跳的连接照样超时。
 // - 调用方处理一段的时间不算停顿：交出一段之后、调用方回来取下一段之前不计时，回来后接着计，不从头计。
 // - 计时从发出请求开始：等响应头也受同一个时限约束。
-// - 不流式的请求只有整份回复一段：timeout 内没读完就中止，回复体一点点到也一样（含 Ollama 带音频的请求）。
+// - 不流式的请求只有整份回复一段：timeout 内没读完就中止，回复体一点点到也一样（含 Ollama 带音频的请求）。Anthropic 的 chat
+//   也走流式请求、收齐了交回，按流式的规则计，不在这一组里。
 // - 时限只有 timeout 一个：Node 自带的 fetch 等响应头与读响应体默认各有 300 秒时限，生成请求经网络服务的 fetchFixed 发，它的
 //   连接器不设这两个时限，timeout 为 0 或大于 300 秒时照样只按停顿计。用例把全局的这两个时限换成 BASE_LIMIT 毫秒来代表它。
 //   插件停用之后旧句柄发的请求报插件已停用或重载；停用时在飞的请求（调用方没中止）随之中止，报插件已停用或重载、请求中途停下。
@@ -65,6 +67,8 @@ interface Wire {
   end: string;
   /** 不流式的调用 */
   wholeCalls: Call[];
+  /** 流式请求里停顿计时之外的定时器的时长：告警用的（15 秒连接慢、30 秒没首帧），或 SDK 等响应头的（设成定时器上限，等于不限） */
+  timers: number[];
 }
 
 /** 不流式的调用：whole 是它的整份回复 */
@@ -101,6 +105,7 @@ const openaiWhole = (s: string) => ({
   choices: [{ message: { role: 'assistant', content: s }, finish_reason: 'stop' }],
 });
 const CHAT: Call = { via: 'chat', request: ASK, whole: openaiWhole };
+const WARNING_TIMERS = [15_000, 30_000];
 
 const openaiWire: Wire = {
   name: 'llm-openai',
@@ -109,6 +114,7 @@ const openaiWire: Wire = {
   config: baseUrl => ({ apiKey: 'k', baseUrl: `${baseUrl}/v1` }),
   ...openaiFrames,
   wholeCalls: [CHAT],
+  timers: WARNING_TIMERS,
 };
 const deepseekWire: Wire = {
   name: 'llm-deepseek',
@@ -117,6 +123,7 @@ const deepseekWire: Wire = {
   config: baseUrl => ({ apiKey: 'k', baseUrl }),
   ...openaiFrames,
   wholeCalls: [CHAT],
+  timers: WARNING_TIMERS,
 };
 const ollamaWire: Wire = {
   name: 'llm-ollama',
@@ -138,8 +145,44 @@ const ollamaWire: Wire = {
     // 带音频的请求走 OpenAI 兼容端点，回复也是那边的写法；chatStream 带音频时发的是同一个请求
     { via: '音频', request: AUDIO_ASK, whole: openaiWhole },
   ],
+  timers: WARNING_TIMERS,
 };
-const wires = [openaiWire, deepseekWire, ollamaWire];
+/** Anthropic 的流式事件：每段是一个内容块的开始、增量与结束 */
+const event = (data: Record<string, unknown>) => `event: ${String(data.type)}\ndata: ${JSON.stringify(data)}\n\n`;
+const block = (start: Record<string, unknown>, delta: Record<string, unknown>) =>
+  event({ type: 'content_block_start', index: 0, content_block: start }) +
+  event({ type: 'content_block_delta', index: 0, delta }) +
+  event({ type: 'content_block_stop', index: 0 });
+const anthropicArgs = (i: number, json: string) =>
+  event({ type: 'content_block_delta', index: i, delta: { type: 'input_json_delta', partial_json: json } });
+const anthropicWire: Wire = {
+  name: 'llm-anthropic',
+  plugin: anthropic,
+  provider: 'Anthropic',
+  config: baseUrl => ({ apiKey: 'k', baseUrl, models: 'm' }),
+  text: s => block({ type: 'text', text: '' }, { type: 'text_delta', text: s }),
+  thinking: s => block({ type: 'thinking', thinking: '', signature: '' }, { type: 'thinking_delta', thinking: s }),
+  toolCall: i => [
+    event({
+      type: 'content_block_start',
+      index: i,
+      content_block: { type: 'tool_use', id: `c${i}`, name: 'f', input: {} },
+    }),
+    anthropicArgs(i, '{"a":"'),
+    ...Array.from({ length: SEGMENTS }, () => anthropicArgs(i, 'x')),
+    anthropicArgs(i, '"}') + event({ type: 'content_block_stop', index: i }),
+  ],
+  idle:
+    `: keepalive\n\n${event({ type: 'ping' })}` +
+    block({ type: 'text', text: '' }, { type: 'text_delta', text: '' }) +
+    event({ type: 'message_delta', delta: { stop_reason: null }, usage: { output_tokens: 1 } }),
+  end:
+    event({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 1 } }) +
+    event({ type: 'message_stop' }),
+  wholeCalls: [],
+  timers: [IDLE_TIMEOUT_MAX_MS],
+};
+const wires = [openaiWire, deepseekWire, ollamaWire, anthropicWire];
 /** 兼容端点把思考写在 reasoning 里，llm-openai 也认 */
 const thinkingWires: Wire[] = [
   ...wires,
@@ -466,8 +509,8 @@ describe('timeout 为 0：不限', () => {
 
     expect(
       armed.mock.calls.map(([, delay]) => delay),
-      '只该有流式的两个告警定时器（15 秒连接慢、30 秒没首帧）',
-    ).toEqual([15_000, 30_000]);
+      '只该有停顿计时之外的定时器',
+    ).toEqual(wire.timers);
   });
 });
 

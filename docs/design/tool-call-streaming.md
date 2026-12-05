@@ -39,6 +39,7 @@ export interface ChatStreamChunk {
 | --- | --- | --- |
 | `@aalis/plugin-llm-openai` | ✅ | 每个 delta 里的每个调用各 yield 一次 |
 | `@aalis/plugin-llm-deepseek` | ✅ | 同 OpenAI |
+| `@aalis/plugin-llm-anthropic` | 已实现 | 工具调用开始与每段 `input_json_delta` 各 yield 一次；工具定义带 `eager_input_streaming` 时参数边生成边发 |
 | `@aalis/plugin-llm-ollama` | ✅（受限）| Ollama 一次性返回完整 tool_calls，故每个 tool 仅 emit 一次 progress |
 
 ### `StreamChunkMessage.toolCallProgress`（`@aalis/schema-message`）

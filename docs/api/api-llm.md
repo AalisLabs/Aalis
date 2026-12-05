@@ -2,7 +2,7 @@
 
 **包名**: `@aalis/api-llm`  
 **源码**: `packages/api-llm/src/index.ts`  
-**实现**: `@aalis/plugin-llm-openai`, `@aalis/plugin-llm-ollama`, `@aalis/plugin-llm-deepseek`
+**实现**: `@aalis/plugin-llm-openai`, `@aalis/plugin-llm-ollama`, `@aalis/plugin-llm-deepseek`, `@aalis/plugin-llm-anthropic`
 
 ## 概述
 
@@ -306,6 +306,7 @@ export default definePlugin({
 - [@aalis/plugin-llm-openai](../plugins/plugin-llm-openai.md) — 通用 OpenAI 兼容
 - [@aalis/plugin-llm-deepseek](../plugins/plugin-llm-deepseek.md) — DeepSeek（含思考档位）
 - [@aalis/plugin-llm-ollama](../plugins/plugin-llm-ollama.md) — 本地 Ollama
+- [@aalis/plugin-llm-anthropic](../plugins/plugin-llm-anthropic.md) — Anthropic Messages API（思考块经 `replay` 带回）
 
 ## 相关
 

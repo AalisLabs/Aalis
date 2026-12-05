@@ -3,6 +3,7 @@ import type { PluginDefinition } from '../../packages/core/src/index.js';
 import asrOpenai from '../../packages/plugin-asr-openai/src/index.js';
 import embeddingOllama from '../../packages/plugin-embedding-ollama/src/index.js';
 import embeddingOpenai from '../../packages/plugin-embedding-openai/src/index.js';
+import llmAnthropic from '../../packages/plugin-llm-anthropic/src/index.js';
 import llmDeepseek from '../../packages/plugin-llm-deepseek/src/index.js';
 import llmOllama from '../../packages/plugin-llm-ollama/src/index.js';
 import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
@@ -20,6 +21,7 @@ const FIELDS: Array<[PluginDefinition, string]> = [
   [asrOpenai, 'baseUrl'],
   [embeddingOllama, 'baseUrl'],
   [embeddingOpenai, 'baseUrl'],
+  [llmAnthropic, 'baseUrl'],
   [llmDeepseek, 'baseUrl'],
   [llmOllama, 'baseUrl'],
   [llmOpenai, 'baseUrl'],
