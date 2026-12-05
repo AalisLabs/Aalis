@@ -55,4 +55,4 @@ export default definePlugin({
 |---|---|---|
 | `plugin-commands` | `/restart` 指令：先把「正在重启应用…」发出去，再请宿主重启 | 指令回报失败 |
 | `plugin-webui-server` | `POST /api/restart`（设置页的重启按钮） | 回 500，界面不去等待重连 |
-| `plugin-package-manager` | 市场更新成功之后重启接管，带回滚凭据 | 包照常装好，回执写明不会自动重启 |
+| `plugin-package-manager` | 市场更新成功之后重启接管，带回滚凭据；原地换代码时新代码导入失败、就地装回旧版之后，为换回已换上新代码的包重启，不带回滚凭据 | 包照常装好，回执写明不会自动重启；装回旧版之后回执写明手动重启后换回 |

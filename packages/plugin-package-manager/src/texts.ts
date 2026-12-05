@@ -65,6 +65,16 @@ const SOURCE = {
   updated: '已更新 {specs, list}，正在重启…',
   updatedReloaded: '已更新 {specs, list}，已换上新代码，不用重启',
   updatedRestartUnavailable: '已更新 {specs, list}，但应用无法自己重启（{error}），手动重启后生效',
+  importRolledBack: '{name} 的新版没有加载上（{reason}），已装回更新前的版本，这次没有更新任何包',
+  importRolledBackRestarting:
+    '{name} 的新版没有加载上（{reason}），已装回更新前的版本；{swapped, list} 已换上的新代码随重启换回，正在重启…',
+  importRolledBackRestartUnavailable:
+    '{name} 的新版没有加载上（{reason}），已装回更新前的版本；{swapped, list} 已换上了新代码，应用无法自己重启（{error}），手动重启后换回',
+  importRestoreFailed:
+    '{name} 的新版没有加载上（{reason}），装回更新前的版本没做完：这些文件没能还原，需要手动恢复：{items, list}；恢复之后在安装目录执行 {command} 装回旧版',
+  importReinstallFailed:
+    '{name} 的新版没有加载上（{reason}），装回更新前的版本没做完：package.json 与锁文件已还原，装回旧版的安装没成（{error}）；在安装目录执行 {command} 即可装回',
+  swappedRestartAfter: '{swapped, list} 已换上了新代码，装回旧版之后重启应用才换回',
   uninstallNotInstalled:
     '{name} 不是装在安装集里的包，是宿主从别处加载的插件（如数据目录 self/custom-plugins 里她写的），卸载不适用：要卸下就删掉它的文件夹',
   noPackageJson:

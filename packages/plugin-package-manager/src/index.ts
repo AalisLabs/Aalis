@@ -266,7 +266,7 @@ function createService(caps: Caps): PackageManagerService {
     services: caps.services.use,
     // 宿主不提供插件来源、或插件来源读不到这个包的包清单时认不出它的声明，只按此刻的登记判
     declaredProvides: name => (caps.source.present ? caps.source.use.declaredProvides(name) : undefined) ?? [],
-    // 重启并交付回滚凭据：由宿主在「新实例 ready 前夭折」时消费——触发者与执行者同为宿主进程，全程内存不落盘。
+    // 重启，带回滚凭据时由宿主在「新实例 ready 前夭折」时消费——触发者与执行者同为宿主进程，全程内存不落盘。
     restartApp: rollback => caps.restart.use.restart({ rollback }),
     // 彻底卸载：dispose 上下文并从注册表移除。
     // 区别于 disable（仅置禁用态，仍滞留在插件列表里）。
@@ -372,9 +372,9 @@ export interface PackageManagerDeps {
    */
   cleanupConfig(instanceIds: string[], removeConfig: boolean): Promise<void>;
   /**
-   * 重启进程并交付回滚凭据（新实例启动失败时由宿主消费）。宿主不提供重启（host-restart 缺席）或应用已开始停机时同步抛错。
+   * 重启进程，带回滚凭据时一并交付（新实例启动失败时由宿主消费）。宿主不提供重启（host-restart 缺席）或应用已开始停机时同步抛错。
    */
-  restartApp(rollback: RestartRollback): void;
+  restartApp(rollback?: RestartRollback): void;
 }
 
 /** `@scope/foo@1.2.3` → `@scope/foo`（剥掉版本后缀，保留 scope）。 */
@@ -1106,28 +1106,9 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
       return !named.has(name) && after !== undefined && after !== before;
     });
 
-    // ── 原地重载 ──
-    // 只改了点名的包、点名的又都是经插件来源加载的插件时，逐个经插件来源换上新代码，全部换上就不重启。顺带改了别的包时，已加载
-    // 它的插件用的还是旧版，进程里新旧两版并存，要重启；装前或装后的树读不到时不知道改了什么，同样重启。承载撤销通道的（卸载闸
-    // 的同一份名单）也重启：重载要关掉它这次激活，而它正在处理这次更新（包管理关闭时等在途操作，服务端在等这次的回应）
-    const reloadedAll = async () => {
-      for (const { name } of targets) if (!(await deps.reloadPlugin(name))) return false;
-      return true;
-    };
-    if (
-      treeBefore.size > 0 &&
-      treeAfter.size > 0 &&
-      alsoChanged.length === 0 &&
-      targets.every(target => deps.loaded(target.name)) &&
-      !targets.some(target => deps.recoveryChannelProviders().includes(target.name)) &&
-      (await reloadedAll())
-    ) {
-      log.info(`更新完成，已原地重载: ${specs.join(' ')}`);
-      return { ok: true, restarting: false, message: t('updatedReloaded', { specs }) };
-    }
-
-    // ── 重启接管 ──
-    // 回滚凭据交给宿主：只有它能观察到「新实例 ready 前夭折」。插件级失败不在此列
+    // ── 回滚凭据 ──
+    // 装回更新前的样子：还原 package.json 与锁文件，再钉回旧版装一遍。原地换代码时新代码导入失败，本插件就地照它装回（见
+    // undoUpdate）；要重启时交给宿主，只有它能观察到「新实例 ready 前夭折」。插件级失败不在此列
     // ——插件启动失败会停在 error 态且 WebUI 可见，自动回滚反而会掩盖问题。
     // postRestore 钉**精确旧版**，不用裸 `npm install`。
     // 裸 install 只能按还原后的 package.json 重解析，而声明通常是 caret 范围（`^1.0.0`），
@@ -1145,12 +1126,46 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     // 再把「被这次安装顺带改了版本」的包一并钉回旧版（理由见上面 treeBefore 处的注释）。
     // 只回退**本来就在**的包：新增的包钉不回去（它更新前不存在），留给 npm 的 extraneous。
     pinned.push(...alsoChanged.map(([name, before]) => `${name}@${before}`));
+    const rollback = {
+      reason: `marketplace-update:${specs.join(',')}`,
+      restore,
+      postRestore: { cmd: 'npm', args: ['install', ...pinned, '--no-save', '--no-audit', '--no-fund'], cwd: root },
+    } satisfies RestartRollback;
+
+    // ── 原地重载 ──
+    // 只改了点名的包、点名的又都是经插件来源加载的插件时，逐个经插件来源换上新代码，全部换上就不重启。顺带改了别的包时，已加载
+    // 它的插件用的还是旧版，进程里新旧两版并存，要重启；装前或装后的树读不到时不知道改了什么，同样重启。承载撤销通道的（卸载闸
+    // 的同一份名单）也重启：重载要关掉它这次激活，而它正在处理这次更新（包管理关闭时等在途操作，服务端在等这次的回应）。
+    // 有一个没换上就停下：插件来源记下了导入没成的原因（新代码导入失败、交不出同名的定义）时照回滚凭据就地装回；没有原因的
+    // （内核拒收了新定义等）照旧重启，重启后按盘上的新版起
+    if (
+      treeBefore.size > 0 &&
+      treeAfter.size > 0 &&
+      alsoChanged.length === 0 &&
+      targets.every(target => deps.loaded(target.name)) &&
+      !targets.some(target => deps.recoveryChannelProviders().includes(target.name))
+    ) {
+      let swapped = 0;
+      while (swapped < targets.length && (await deps.reloadPlugin(targets[swapped].name))) swapped++;
+      if (swapped === targets.length) {
+        log.info(`更新完成，已原地重载: ${specs.join(' ')}`);
+        return { ok: true, restarting: false, message: t('updatedReloaded', { specs }) };
+      }
+      const { name } = targets[swapped];
+      const reason = deps.loadFailure(name);
+      if (reason !== undefined) {
+        return undoUpdate(
+          name,
+          reason,
+          targets.slice(0, swapped).map(target => target.name),
+          rollback,
+        );
+      }
+    }
+
+    // ── 重启接管 ──
     try {
-      deps.restartApp({
-        reason: `marketplace-update:${specs.join(',')}`,
-        restore,
-        postRestore: { cmd: 'npm', args: ['install', ...pinned, '--no-save', '--no-audit', '--no-fund'], cwd: root },
-      });
+      deps.restartApp(rollback);
     } catch (err) {
       // 宿主不提供重启（嵌入宿主）或应用已开始停机时同步抛错：包已装好、不会重启，锁照常放开，回执照实说
       return { ok: true, restarting: false, message: t('updatedRestartUnavailable', { specs, error: textOf(err) }) };
@@ -1159,6 +1174,57 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     // 重启受理之后锁不再释放：重启是延迟发生的，这段窗口放新操作进来会被 process.exit 腰斩。
     terminal = true;
     return { ok: true, restarting: true, message: t('updated', { specs }) };
+  }
+
+  /**
+   * 原地换代码时 name 的新代码导入失败（插件来源记下的原因是 reason）：照回滚凭据就地装回更新前的版本，与宿主在新实例起不来
+   * 时做的相同——还原 package.json 与锁文件，都还原了才跑钉回旧版的安装（部分还原的树上再装比不装更糟）。name 与排在它后面的
+   * 包还没换代码、跑着旧代码；swapped 是排在它前面、已换上新代码的包，盘上装回之后重启才换回，重启不带回滚凭据（盘上已是更新
+   * 前的样子），没有这样的包时不重启。装回没做完时不重启，回执写明怎样手动装回
+   */
+  async function undoUpdate(
+    name: string,
+    reason: string | TextRef,
+    swapped: string[],
+    { restore, postRestore }: RestartRollback & Required<Pick<RestartRollback, 'postRestore'>>,
+  ): Promise<UpdateResult> {
+    log.warn(`更新途中 ${name} 的新代码没导入成（${toSource(reason)}），装回更新前的版本`);
+    const command = [postRestore.cmd, ...postRestore.args].join(' ');
+    let unfinished: TextRef | undefined;
+    const failed = await restoreProject(restore, postRestore.cwd);
+    if (failed.length > 0) {
+      unfinished = t('importRestoreFailed', {
+        name,
+        reason,
+        items: failed.map(f => t('restoreFailedItem', f)),
+        command,
+      });
+    } else {
+      try {
+        await npm(postRestore.args, postRestore.cwd, INSTALL_TIMEOUT_MS);
+      } catch (err) {
+        unfinished = t('importReinstallFailed', { name, reason, error: textOf(err), command });
+      }
+    }
+    if (unfinished) {
+      log.warn(`没能装回更新前的版本：${toSource(unfinished)}`);
+      const message =
+        swapped.length > 0 ? textClauses([unfinished, t('swappedRestartAfter', { swapped })]) : unfinished;
+      return { ok: false, restarting: false, message };
+    }
+    if (swapped.length === 0) return { ok: false, restarting: false, message: t('importRolledBack', { name, reason }) };
+    try {
+      deps.restartApp();
+    } catch (err) {
+      return {
+        ok: false,
+        restarting: false,
+        message: t('importRolledBackRestartUnavailable', { name, reason, swapped, error: textOf(err) }),
+      };
+    }
+    log.info(`已装回更新前的版本，正在重启换回已换上新代码的: ${swapped.join(' ')}`);
+    terminal = true;
+    return { ok: false, restarting: true, message: t('importRolledBackRestarting', { name, reason, swapped }) };
   }
 
   return {

@@ -41,16 +41,17 @@ export interface PackageManagerService {
   /**
    * 批量更新到指定版本，随后让新代码生效：只改了点名的包（装前装后都读得到已装的树，别的包版本都没变）、点名的又都是经
    * 插件来源加载的插件、都不承载撤销通道（市场页、它的服务端与包管理自己）时，逐个经插件来源的 reload 原地换上，全部换上
-   * 就不重启；其余情形重启进程接管。原地换上要关掉点名的包这一次的激活：调用方不点名自己所在的包，否则关闭时等这次调用
-   * 就等不到头。
+   * 就不重启；有一个的新代码导入失败（插件来源记下了原因）时装回更新前的版本（与重启回滚同一份：还原 package.json 与锁文件、
+   * 钉回旧版装一遍），`ok` 为 false、message 写出原因，排在它前面已换上新代码的随重启换回；其余情形重启进程接管。原地换上
+   * 要关掉点名的包这一次的激活：调用方不点名自己所在的包，否则关闭时等这次调用就等不到头。
    *
    * **必须整批提交**，不能每个包各调一次：
    * - peer 冲突只有对整张版本映射一次预检才能发现（A@new 要 core>=0.10、B@new 要
    *   core<0.10，逐个预检各自都过，一起装才冲突）；
    * - 要重启时重启次数恒为 1，与改了多少个包无关。逐个更新 = 重启 N 次，且中间态是半新半旧。
    *
-   * 返回 `ok: true` 且 `restarting` 时表示已提交安装并即将重启——此时 HTTP 响应要抢在进程退出前发出；原地换上的
-   * `restarting` 为假。
+   * `restarting` 时进程即将重启——此时 HTTP 响应要抢在进程退出前发出：`ok` 为 true 是已提交安装、重启接管，`ok` 为 false
+   * 是新代码导入失败、装回旧版之后为换回已换上的新代码而重启。原地换上的 `restarting` 为假。
    */
   update(targets: UpdateTarget[]): Promise<UpdateResult>;
 }
@@ -86,7 +87,7 @@ export interface UpdateResult {
   message: string | TextRef;
   /** 预检失败时的逐条冲突说明（npm dry-run 的报告摘要），供前端直接展示。 */
   conflicts?: Array<string | TextRef>;
-  /** 本次是否会重启进程。ok 且 restarting 时前端应进入「等待重连」状态。 */
+  /** 本次是否会重启进程。restarting 时前端应进入「等待重连」状态，ok 为 false 时也一样（见 update）。 */
   restarting?: boolean;
 }
 

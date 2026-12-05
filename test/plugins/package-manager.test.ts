@@ -1027,7 +1027,8 @@ describe('update — 流程', () => {
     const PLUGIN = '@zz/plugin-x';
     /**
      * 更新 PLUGIN 1.0.0 → 1.1.0。已装的树（node_modules/.package-lock.json）在真装（不带 --dry-run 的 npm install）之前是
-     * before、之后是 after，undefined 为读不到；reload 是插件来源这一次重载的结果
+     * before、之后是 after，undefined 为读不到；reload 是插件来源这一次重载的结果，loadFailure 是它记下的导入没成的原因。
+     * failOn 照 makeHarness 让这个命令失败；failReinstall 让钉回旧版的那次 npm install（带 --no-save）失败
      */
     const run = async (
       opts: {
@@ -1035,6 +1036,9 @@ describe('update — 流程', () => {
         before?: Record<string, string>;
         after?: Record<string, string>;
         reload?: boolean;
+        loadFailure?: string;
+        failOn?: string;
+        failReinstall?: boolean;
         /** 点名的包承载撤销通道（市场页、它的服务端或包管理自己） */
         lifeline?: boolean;
       } = {},
@@ -1046,6 +1050,8 @@ describe('update — 流程', () => {
           ...installedAt(PLUGIN, '1.0.0'),
         },
         registered: opts.registered ?? [PLUGIN],
+        failOn: opts.failOn,
+        errors: [],
       });
       const before = 'before' in opts ? opts.before : { [PLUGIN]: '1.0.0', lib: '2.0.0' };
       const after = 'after' in opts ? opts.after : { [PLUGIN]: '1.1.0', lib: '2.0.0' };
@@ -1062,10 +1068,40 @@ describe('update — 流程', () => {
       h.deps.readText = async abs =>
         abs === `${ROOT}/node_modules/.package-lock.json` ? treeOf(installed() ? after : before) : read(abs);
       h.deps.reloadPlugin = vi.fn(async () => opts.reload ?? true);
+      h.deps.loadFailure = name => (name === PLUGIN ? opts.loadFailure : undefined);
       if (opts.lifeline) h.deps.recoveryChannelProviders = () => [PLUGIN];
+      if (opts.failReinstall) failReinstall(h);
       const r = await createPackageManager(h.deps).update([{ name: PLUGIN, version: '1.1.0' }]);
-      return { r, reloaded: h.deps.reloadPlugin, restarted: h.deps.restartApp };
+      return { r, h, reloaded: h.deps.reloadPlugin, restarted: h.deps.restartApp };
     };
+    /** 钉回旧版的那次 npm install（带 --no-save）失败，别的命令照旧 */
+    const failReinstall = (h: Harness) => {
+      const exec = h.deps.proc.execFile;
+      h.deps.proc = {
+        ...h.deps.proc,
+        execFile: (async (cmd: string, args: readonly string[], o?: object) => {
+          if (cmd === 'npm' && args.includes('--no-save')) {
+            const err = new Error('npm 失败') as Error & { result?: ExecResult };
+            err.result = { stdout: '', stderr: 'npm error code E404', code: 1 } as ExecResult;
+            throw err;
+          }
+          return exec(cmd, args, o as never);
+        }) as ProcessService['execFile'],
+      };
+    };
+    /** 真装（不带 --dry-run 的第一次 npm install）之后发出的命令 */
+    const afterInstall = (h: Harness) =>
+      h.execCalls
+        .slice(
+          h.execCalls.findIndex(c => c.cmd === 'npm' && c.args[0] === 'install' && !c.args.includes('--dry-run')) + 1,
+        )
+        .map(c => [c.cmd, ...c.args].join(' '));
+    const restoreCommands = [
+      `tee ${rootPkgPath}.aalis-restore`,
+      `mv -f ${rootPkgPath}.aalis-restore ${rootPkgPath}`,
+      `tee ${lockPath}.aalis-restore`,
+      `mv -f ${lockPath}.aalis-restore ${lockPath}`,
+    ];
 
     it('只改了点名的包、它经插件来源加载：经插件来源重载，不重启，回执写明', async () => {
       const { r, reloaded, restarted } = await run();
@@ -1087,11 +1123,128 @@ describe('update — 流程', () => {
       expect(rollback?.postRestore?.args).toEqual(expect.arrayContaining([`${PLUGIN}@1.0.0`, 'lib@2.0.0']));
     });
 
-    it('重载没换成：照旧重启接管', async () => {
+    it('重载没换成、插件来源没记下导入没成的原因（如内核拒收新定义）：照旧重启接管', async () => {
       const { r, reloaded, restarted } = await run({ reload: false });
       expect(reloaded).toHaveBeenCalledWith(PLUGIN);
       expect(restarted).toHaveBeenCalledTimes(1);
       expect(r.restarting).toBe(true);
+    });
+
+    it('新代码导入失败（插件来源记下了原因）：照回滚凭据就地装回旧版，旧代码还在跑、不重启；回执 ok 为 false，写出原因', async () => {
+      const { r, h, restarted } = await run({ reload: false, loadFailure: 'SyntaxError: Unexpected token' });
+      expect(restarted).not.toHaveBeenCalled();
+      expect(toSource(r)).toEqual({
+        ok: false,
+        restarting: false,
+        message: `${PLUGIN} 的新版没有加载上（SyntaxError: Unexpected token），已装回更新前的版本，这次没有更新任何包`,
+      });
+      // 先把两份文件还原到更新前，再钉回旧版装一遍：与重启时交给宿主的回滚凭据同一份
+      expect(afterInstall(h)).toEqual([
+        ...restoreCommands,
+        `npm install ${PLUGIN}@1.0.0 --no-save --no-audit --no-fund`,
+      ]);
+    });
+
+    it('装回时文件没还原成：不跑钉回旧版的安装、不重启，回执写哪份没还原与之后怎样装回', async () => {
+      const { r, h, restarted } = await run({ reload: false, loadFailure: 'boom', failOn: 'mv' });
+      expect(restarted).not.toHaveBeenCalled();
+      expect(afterInstall(h).some(c => c.startsWith('npm'))).toBe(false);
+      expect(toSource(r)).toEqual({
+        ok: false,
+        restarting: false,
+        message:
+          `${PLUGIN} 的新版没有加载上（boom），装回更新前的版本没做完：这些文件没能还原，需要手动恢复：` +
+          `${rootPkgPath}（mv 失败）、${lockPath}（mv 失败）；恢复之后在安装目录执行 ` +
+          `npm install ${PLUGIN}@1.0.0 --no-save --no-audit --no-fund 装回旧版`,
+      });
+    });
+
+    it('钉回旧版的安装没成：不重启，回执写原因与手动装回的命令', async () => {
+      const { r, restarted } = await run({ reload: false, loadFailure: 'boom', failReinstall: true });
+      expect(restarted).not.toHaveBeenCalled();
+      expect(toSource(r)).toMatchObject({ ok: false, restarting: false });
+      expect(toSource(r.message)).toBe(
+        `${PLUGIN} 的新版没有加载上（boom），装回更新前的版本没做完：package.json 与锁文件已还原，装回旧版的安装没成` +
+          `（${toSource(describeNpmFailure('npm error code E404'))}）；在安装目录执行 ` +
+          `npm install ${PLUGIN}@1.0.0 --no-save --no-audit --no-fund 即可装回`,
+      );
+    });
+
+    describe('几个包一起更新，后面一个的新代码导入失败', () => {
+      const OTHER = '@zz/plugin-y';
+      const both = async (restartApp?: () => void, failOn?: string) => {
+        const h = makeHarness({
+          text: {
+            [rootPkgPath]: JSON.stringify({ dependencies: { [PLUGIN]: '^1.0.0', [OTHER]: '^2.0.0' } }),
+            [lockPath]: '{"lockfileVersion":3}',
+            ...installedAt(PLUGIN, '1.0.0'),
+            ...installedAt(OTHER, '2.0.0'),
+          },
+          registered: [PLUGIN, OTHER],
+          failOn,
+        });
+        const installed = () =>
+          h.execCalls.some(c => c.cmd === 'npm' && c.args[0] === 'install' && !c.args.includes('--dry-run'));
+        const tree = (a: string, b: string) =>
+          JSON.stringify({
+            packages: { [`node_modules/${PLUGIN}`]: { version: a }, [`node_modules/${OTHER}`]: { version: b } },
+          });
+        const read = h.deps.readText;
+        h.deps.readText = async abs =>
+          abs === `${ROOT}/node_modules/.package-lock.json`
+            ? installed()
+              ? tree('1.1.0', '2.1.0')
+              : tree('1.0.0', '2.0.0')
+            : read(abs);
+        h.deps.reloadPlugin = vi.fn(async name => name === PLUGIN);
+        h.deps.loadFailure = name => (name === OTHER ? 'boom' : undefined);
+        if (restartApp) h.deps.restartApp = vi.fn(restartApp);
+        const pm = createPackageManager(h.deps);
+        const r = await pm.update([
+          { name: PLUGIN, version: '1.1.0' },
+          { name: OTHER, version: '2.1.0' },
+        ]);
+        return { r, h, pm };
+      };
+
+      it('就地装回全部；前面已换上新代码的随重启换回，重启不带回滚凭据（盘上已是更新前的样子），之后不再受理操作', async () => {
+        const { r, h, pm } = await both();
+        expect(h.deps.reloadPlugin).toHaveBeenCalledTimes(2);
+        expect(afterInstall(h)).toEqual([
+          ...restoreCommands,
+          `npm install ${PLUGIN}@1.0.0 ${OTHER}@2.0.0 --no-save --no-audit --no-fund`,
+        ]);
+        expect(vi.mocked(h.deps.restartApp).mock.calls).toEqual([[]]);
+        expect(toSource(r)).toEqual({
+          ok: false,
+          restarting: true,
+          message: `${OTHER} 的新版没有加载上（boom），已装回更新前的版本；${PLUGIN} 已换上的新代码随重启换回，正在重启…`,
+        });
+        // 重启是延迟发生的，这段窗口里放新操作进来会被进程退出腰斩
+        expect(toSource((await pm.install('bar')).message)).toContain('正在进行中');
+      });
+
+      it('装回没做完：不重启，回执另写已换上新代码的要在装回之后重启才换回', async () => {
+        const { r, h } = await both(undefined, 'mv');
+        expect(h.deps.restartApp).not.toHaveBeenCalled();
+        expect(toSource(r)).toMatchObject({ ok: false, restarting: false });
+        expect(toSource(r.message)).toMatch(
+          new RegExp(`装回更新前的版本没做完：.*；${PLUGIN} 已换上了新代码，装回旧版之后重启应用才换回$`),
+        );
+      });
+
+      it('宿主不能自己重启：回执写明已换上新代码的要手动重启才换回，包管理照常可用', async () => {
+        const { r } = await both(() => {
+          throw new Error('不能重启');
+        });
+        expect(toSource(r)).toEqual({
+          ok: false,
+          restarting: false,
+          message:
+            `${OTHER} 的新版没有加载上（boom），已装回更新前的版本；${PLUGIN} 已换上了新代码，` +
+            '应用无法自己重启（不能重启），手动重启后换回',
+        });
+      });
     });
 
     it('安装顺带改了别的包的版本、点名的不是经插件来源加载的插件、读不到装前或装后的树、点名的承载撤销通道：都不重载，照旧重启', async () => {

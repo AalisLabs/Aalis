@@ -75,6 +75,18 @@ export default defineLocale<Source>()({
   updatedReloaded: 'Updated {specs, list}; the new code is in use without a restart',
   updatedRestartUnavailable:
     'Updated {specs, list}, but the app cannot restart itself ({error}); restart it by hand for the update to take effect',
+  importRolledBack:
+    'The new version of {name} did not load ({reason}); the versions from before the update are back, and nothing was updated',
+  importRolledBackRestarting:
+    'The new version of {name} did not load ({reason}); the versions from before the update are back. {swapped, list} already switched to the new code and switch back with the restart; restarting…',
+  importRolledBackRestartUnavailable:
+    'The new version of {name} did not load ({reason}); the versions from before the update are back. {swapped, list} already switched to the new code and the app cannot restart itself ({error}); restart it by hand to switch back',
+  importRestoreFailed:
+    'The new version of {name} did not load ({reason}), and putting back the versions from before the update did not finish: these files could not be restored and need restoring by hand: {items, list}. After that, run {command} in the install directory to put the old versions back',
+  importReinstallFailed:
+    'The new version of {name} did not load ({reason}), and putting back the versions from before the update did not finish: package.json and the lockfile are restored, but installing the old versions failed ({error}). Run {command} in the install directory to put them back',
+  swappedRestartAfter:
+    '{swapped, list} already switched to the new code; restart the app after the old versions are back to switch them back',
   uninstallNotInstalled:
     '{name} is not a package in the install set but a plugin the host loads from elsewhere (such as one she wrote in self/custom-plugins in the data directory), so uninstalling does not apply: delete its folder to remove it',
   noPackageJson:
