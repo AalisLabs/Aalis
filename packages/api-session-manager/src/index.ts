@@ -165,8 +165,6 @@ export interface SessionInfo {
    * 所属工作区的 id（不带 `workspace:` 前缀）；缺省即默认工作区。只有根会话带，只在建档时经 {@link SessionCreation} 写
    */
   workspace?: string;
-  /** 本会话树经宿主建的 worktree（真实路径）：只有根会话带，没有时不写。只经 addWorktree 记 */
-  worktrees?: string[];
   /**
    * 当前目录（真实路径）：每个会话各带一份，没有值时为场所的主目录；子会话建时取父会话此刻的值。只经 setCurrentDir 改
    */
@@ -218,7 +216,6 @@ export type NewSessionFields = Partial<
     | 'originPlatform'
     | 'originChat'
     | 'workspace'
-    | 'worktrees'
     | 'currentDir'
     | 'originInstance'
     | 'lastReplyAt'
@@ -366,7 +363,7 @@ export interface SessionManagerService {
 
   /**
    * 创建新会话，返回完整的 SessionInfo。creation 是建档专用的参数（创建来源、所属工作区），只给根会话：带 parentId
-   * 时抛错；工作区没有记录时抛错。建档不写当前目录（没有值即场所的主目录）与 worktree；
+   * 时抛错；工作区没有记录时抛错。建档不写当前目录（没有值即场所的主目录）；
    * 子会话的当前目录取父会话此刻的值。自生成的 id 与平台、窗口无关（子会话一样，不带父会话的 id）：适配器按会话记下的
    * 字段认领窗口与出站，子会话没有窗口
    */
@@ -477,11 +474,9 @@ export interface SessionManagerService {
   /** 获取直接子会话列表 */
   getChildren(parentId: string): SessionInfo[];
 
-  // ---- 当前目录、附加目录与 worktree ----
-  // 当前目录是每个会话自己的；worktree 写在根会话上（任何根会话都有），子会话里的改动也写到那里，由根会话发
-  // session:updated；附加目录写在场所上（见 setExtraRoots）。当前目录与 worktree 随会话表持久化、删除会话时随
-  // 记录删除，附加目录随场所记录持久化、删除会话不删；任何清空都不清。会话不存在、给的目录不是绝对路径时抛错，写
-  // worktree 时找不到根会话（父会话链断了）也抛错；改了发 session:updated
+  // ---- 当前目录与附加目录 ----
+  // 当前目录是每个会话自己的，附加目录写在场所上（见 setExtraRoots）。当前目录随会话表持久化、删除会话时随记录删除，
+  // 附加目录随场所记录持久化、删除会话不删；任何清空都不清。会话不存在、给的目录不是绝对路径时抛错；改了发 session:updated
 
   /** 改这个会话自己的当前目录（真实路径，由调用方校验）：全部会话都有 */
   setCurrentDir(sessionId: string, dir: string): Promise<void>;
@@ -492,8 +487,6 @@ export interface SessionManagerService {
    * 中间插不进别的改动
    */
   setExtraRoots(place: SessionPlace, extraRoots: readonly string[]): Promise<void>;
-  /** 在根会话上记下本会话树经宿主建的 worktree（真实路径）；已记过的不重复记 */
-  addWorktree(sessionId: string, path: string): Promise<void>;
 
   // ---- 场所与工作区 ----
   // 场所记录存在记忆后端里（跟随胜者，与会话表同一套），删除会话不删场所。默认工作区的记录激活时就在；窗口的记录在 IM 房间

@@ -39,7 +39,7 @@ export default defineLocale<Source>()({
     'How many CPU seconds each process started by a command may use in the isolated tier before the system ends it; not limited on Windows',
   limitFolderLabel: 'Isolated tier: folder size limit (MB)',
   limitFolderDescription:
-    'How much the chat window folder and the session temp area may hold together in the isolated tier: measured before each command starts, which is refused when over; no single file may exceed it either (not limited per file on Windows). Extra directories and worktrees are not counted',
+    'How much the chat window folder and the session temp area may hold together in the isolated tier: measured before each command starts, which is refused when over; no single file may exceed it either (not limited per file on Windows). Extra directories are not counted',
   instructionFilesLabel: 'Project instruction file names',
   instructionFilesDescription:
     "In project sessions, each folder from the project root down to the current folder contributes the first of these files that exists, and they go into her prompt layer by layer; the AALIS.md in this plugin's content folder (self/reach/) is global, comes first and is likewise read only in project sessions. One file name per line, earlier ones are tried first. Adding a file here does not protect it: for her to ask before changing it, add it to the protected landing points as well",
@@ -58,7 +58,7 @@ export default defineLocale<Source>()({
   dirProtected:
     '{path} is in a protected area (secrets, credentials, browser data, the data directory and running code of this application)',
   dirHoldsProtected: '{path} contains a protected entry ({inner}); the scope is too broad',
-  dirOverlaps: '{path} overlaps the home directory, an extra directory or a session worktree here ({other})',
+  dirOverlaps: '{path} overlaps the home directory or an extra directory here ({other})',
   dirDescription:
     'Show, add or remove extra directories. They belong to the workspace or chat window this session is in, and every session there shares them',
   dirStatusDescription:

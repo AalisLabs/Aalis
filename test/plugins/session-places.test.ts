@@ -454,13 +454,11 @@ describe('工作区', () => {
   it('取消登记：这个工作区下的会话树（含子会话、含归档的）各发 session:deleted 删掉，记录与场所设置随之删掉，文件不动；别的会话不动；默认工作区不能取消登记', async () => {
     const { app, sm, warns, admin, setPlace } = await setup();
     const dir = folder('remove');
-    const worktree = folder('remove-wt');
     const { workspace: added } = sm.addWorkspace(dir);
     const { workspace: kept } = sm.addWorkspace(folder('kept'));
     const key = `workspace:${added.id}`;
     await setPlace(key, 'think', 'high');
     const work = await sm.createSession({}, { createdFrom: 'webui', workspace: added.id });
-    await sm.addWorktree(work.id, worktree);
     const child = await sm.createChildSession(work.id, {});
     const grandchild = await sm.createChildSession(child.id, {});
     const archived = await sm.createSession({ status: 'archived' }, { createdFrom: 'webui', workspace: added.id });
@@ -479,7 +477,6 @@ describe('工作区', () => {
     expect(sm.getPlace(key)).toBeUndefined();
     expect(sm.listWorkspaces().map(w => w.id)).toEqual(['default', kept.id]);
     expect(statSync(dir).isDirectory(), '项目文件夹还在').toBe(true);
-    expect(statSync(worktree).isDirectory(), 'worktree 还在').toBe(true);
     expect(warns.filter(w => w.includes(added.id))).toEqual([]);
 
     await expect(sm.removeWorkspace('default')).rejects.toThrow();
@@ -604,10 +601,9 @@ describe('工作区', () => {
     const mine = await sm.createSession({}, { createdFrom: 'webui' });
     expect(() => sm.addWorkspace(dir)).toThrow('目录不是绝对路径');
     await expect(sm.setExtraRoots(sm.placeOf(mine.id), [TMP, dir])).rejects.toThrow('目录不是绝对路径');
-    await expect(sm.addWorktree(mine.id, dir)).rejects.toThrow('目录不是绝对路径');
     await expect(sm.setCurrentDir(mine.id, dir)).rejects.toThrow('目录不是绝对路径');
     expect(sm.listWorkspaces()).toEqual([{ id: 'default' }]);
-    for (const field of ['worktrees', 'currentDir']) expect(sm.getSession(mine.id), field).not.toHaveProperty(field);
+    expect(sm.getSession(mine.id)).not.toHaveProperty('currentDir');
     expect(sm.getPlace(sm.placeOf(mine.id).key)).not.toHaveProperty('extraRoots');
   });
 

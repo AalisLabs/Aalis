@@ -108,7 +108,6 @@ function credentialOf(tier: AccessTier, input: Partial<ReachInput> = {}): ReachC
         commandNetwork: 'tier',
         place: { home: project },
         extraRoots: [],
-        worktrees: [],
         gitDirs: [],
         sessionTmp: join(paths.tmp, 'sessions', 'x'),
         proxy: { unavailable: '<不联网>' },

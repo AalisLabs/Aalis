@@ -198,11 +198,6 @@ describe('坏数据只坏它自己', () => {
     expect(sm.listWorkspaces()).toEqual([{ id: 'default' }, added.workspace]);
   });
 
-  it('父会话不在表里的子会话：给它记 worktree 抛错', async () => {
-    const { sm } = await setup({ 'session-orphan': record('session-orphan', { parentId: 'session-gone' }) });
-    await expect(sm.addWorktree('session-orphan', '/zz-wt')).rejects.toThrow('父会话链断了');
-  });
-
   it('项目工作区的场所记录目录不是绝对路径（不是字符串、没有、空串、相对路径）：整条不载入、记告警、移到 places-rejected，它下面的会话按所属工作区没有记录算', async () => {
     const stamp = { kind: 'workspace', createdAt: 1, updatedAt: 2 };
     const wrong = { key: 'workspace:w1', name: 'w1', root: 5, ...stamp };

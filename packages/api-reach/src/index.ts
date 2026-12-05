@@ -352,9 +352,7 @@ export interface ReachInput {
   readonly place: { readonly home: string };
   /** 会话所在场所的附加可写目录 */
   readonly extraRoots: readonly string[];
-  /** 本会话树建的 worktree */
-  readonly worktrees: readonly string[];
-  /** 主目录、附加目录与 worktree 所在仓库的 git 目录（common dir）：写限在围栏内的档位可写，落点除外 */
+  /** 主目录与附加目录所在仓库的 git 目录（common dir）：写限在围栏内的档位可写，落点除外 */
   readonly gitDirs: readonly string[];
   /** 本会话临时区 */
   readonly sessionTmp: string;
@@ -378,7 +376,7 @@ export interface CommandLimits {
   readonly cpuSeconds: number;
   /** folders 合计最多多少字节，单个文件也不超过它 */
   readonly bytes: number;
-  /** 量大小的目录：宿主给这个会话建的可写处（聊天窗口的文件夹、本会话临时区）；owner 加的附加目录与 worktree 不量 */
+  /** 量大小的目录：宿主给这个会话建的可写处（聊天窗口的文件夹、本会话临时区）；owner 加的附加目录不量 */
   readonly folders: readonly string[];
 }
 
@@ -397,7 +395,7 @@ interface LocalReachBase {
   /** 场所的主目录 */
   readonly home: string;
   readonly sessionTmp: string;
-  /** 围栏：场所的主目录、附加可写目录、本会话树建的 worktree。写不限在围栏内的档位为空 */
+  /** 围栏：场所的主目录与附加可写目录。写不限在围栏内的档位为空 */
   readonly workRoots: readonly string[];
   /**
    * 不问就能写的根：写限在围栏内的档位是围栏、仓库的 git 目录与本会话临时区；只能写临时区的档位只有本会话临时区；
@@ -442,7 +440,7 @@ export function resolveReach(input: ReachInput): Reach {
   if (traits.exec === 'none') return NO_LOCAL_EFFECT;
   const network = traits.exec === 'sandbox' ? traits.network : undefined;
   const { home } = input.place;
-  const fence = [...new Set([home, ...input.extraRoots, ...input.worktrees])];
+  const fence = [...new Set([home, ...input.extraRoots])];
   const fenced = [...new Set([...fence, ...input.gitDirs, input.sessionTmp])];
   const workRoots = traits.write === 'fence' ? fence : [];
   const writable = traits.write === 'fence' ? fenced : traits.write === 'tmp' ? [input.sessionTmp] : [];
@@ -728,7 +726,7 @@ interface Place {
 
 export interface ReachService {
   /**
-   * 按一次工具调用签发凭据：档位等三项设置按这次调用的会话与入口平台读，场所、附加目录与 worktree 取会话管理里的记录，不看
+   * 按一次工具调用签发凭据：档位等三项设置按这次调用的会话与入口平台读，场所与附加目录取会话管理里的记录，不看
    * 这一轮是谁。没有本地效果的调用拿到 exec 为 none 的凭据。子会话不挂在会话树上时（沿父会话链往上，有一级父会话不在会话表里、
    * 或不认它是自己的子会话）判不出它的场所，签发的凭据没有本地效果。入口平台缺省时按 'unknown' 读，与执行器交给守卫的写法
    * 相同：工具把调用上下文原样交来，读到的档位与守卫读的一致
@@ -753,7 +751,7 @@ export interface ReachService {
   /** 判人给的一个目录能不能当项目工作区，只判不写 */
   checkDir(given: string): Promise<DirCheck>;
   /**
-   * 给场所加一个附加目录：先照项目工作区的各条判，再判与场所的主目录、已有的附加目录或场所里各根会话的 worktree 重叠；
+   * 给场所加一个附加目录：先照项目工作区的各条判，再判与场所的主目录或已有的附加目录重叠；
    * 都过了就把真实路径记到场所上（场所里的会话共用）。同时来的几次各自判完再写，不会记下相同或互相重叠的目录。给不出主目录
    * 或记不上（工作区没有登记）时，判过之后抛错
    */

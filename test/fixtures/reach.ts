@@ -79,11 +79,10 @@ export const LIMITS: CommandLimits = {
   folders: [SESSION_TMP],
 };
 
-/** 项目工作区：主目录是登记的目录；附加可写目录、本会话树建的 worktree 与仓库的 git 目录 */
+/** 项目工作区：主目录是登记的目录；附加可写目录与仓库的 git 目录 */
 export const PROJECT = {
   place: { home: '/u/code/proj' },
   extraRoots: ['/u/extra'],
-  worktrees: ['/u/code/proj-wt-a'],
   gitDirs: ['/u/code/proj/.git'],
 } satisfies Partial<ReachInput>;
 
@@ -95,7 +94,6 @@ export function reachOf(overrides: Partial<ReachInput> = {}): Reach {
     commandNetwork: 'tier',
     place: DEFAULT_PLACE,
     extraRoots: [],
-    worktrees: [],
     gitDirs: [],
     sessionTmp: SESSION_TMP,
     proxy: PROXY,

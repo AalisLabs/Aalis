@@ -1422,6 +1422,15 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/plugin-sandbox-os：读限在根里时（隔离档）系统目录加上 `/private/var/select`。原先读不到它：每条经 `/bin/sh` 跑的命令错误输出先多一行「Error opening /private/var/select/sh」，`/usr/bin/git`、`/usr/bin/python3` 这类命令行工具的转发程序找不到开发者目录、起不来。这个目录里只有选用哪个 shell 与哪份开发者目录的两个链接。
 
+### 会话不再记 worktree
+
+会话管理在根会话上记着本会话树的 worktree，触及把它们算进可写范围、加附加目录时查与它们重叠；记录的入口没有调用方，附加目录做的是同一件事，也能指到任意 worktree。这一套去掉。
+
+- @aalis/api-session-manager（破坏性）：删 `SessionInfo.worktrees` 与 `SessionManagerService.addWorktree`。自己实现会话管理的去掉它们。
+- @aalis/plugin-session-manager：读表时旧记录上的 `worktrees` 按不认识的字段原样留着、不告警（原先类型不对或不是绝对路径时去掉并告警）。
+- @aalis/api-reach（破坏性）：`ReachInput` 删 `worktrees`，围栏是场所的主目录与附加目录；`addDir` 只判与场所的主目录、已有的附加目录重叠。
+- @aalis/plugin-reach：签发凭据不再取根会话上的 worktree，仓库的 git 目录只从主目录与附加目录往上找；附加目录重叠的原因不再提 worktree。要让会话写某个 worktree，把它加成附加目录（`/dir add`）。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

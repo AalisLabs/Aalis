@@ -32,7 +32,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 触及服务：按一次工具调用签发凭据，不看这一轮是谁（谁能做交给门槛）。主目录是场所的文件夹（按会话管理里的场所现算，不建），
-// 附加目录取会话所在场所的记录、worktree 取根会话上的记录，档位按会话设置（缺省工作区档、越界要问），清单按真实路径生成；
+// 附加目录取会话所在场所的记录，档位按会话设置（缺省工作区档、越界要问），清单按真实路径生成；
 // 找不到根会话的子会话没有本地效果；本会话临时区按需建、随会话删、定期清扫。
 // ════════════════════════════════════════════════════════════
 
@@ -471,36 +471,26 @@ describe('主目录、附加目录与档位', () => {
     });
   });
 
-  it('附加目录与 worktree（不在项目工作区里的会话也一样）：可写，它们所在仓库的 git 目录也可写、落点要问；子会话按根会话的；同一个场所里的另一个会话共用附加目录、不带 worktree', async () => {
+  it('附加目录（不在项目工作区里的会话也一样）：可写，它所在仓库的 git 目录也可写、落点要问；子会话按根会话的；同一个场所里的另一个会话共用附加目录', async () => {
     const { sm, svc, webui } = await start();
     // 附加目录是仓库里的一个子目录：仓库的 git 目录在它外面
     const notes = join(dirs.base, 'code', 'notes');
     const notesGit = gitRepo(notes);
     const docs = join(notes, 'docs');
     mkdirSync(docs);
-    const main = join(dirs.base, 'code', 'main');
-    const wt = join(dirs.base, 'code', 'main-wt-a');
-    const common = gitRepo(main, wt);
     await sm.setExtraRoots(sm.placeOf(webui), [docs]);
-    await sm.addWorktree(webui, wt);
     const cred = await svc.forCall(ownerTurn(webui));
     expect(await cred.allows('write', join(docs, 'a.md'))).toBe(true);
     expect(await cred.allows('write', join(notes, 'a.md')), '仓库里附加目录以外的').toBe(false);
-    expect(await cred.allows('write', join(wt, 'src', 'a.ts'))).toBe(true);
     expect(await cred.allows('write', join(notesGit, 'objects', 'ab')), '附加目录所在仓库').toBe(true);
-    expect(await cred.allows('write', join(common, 'objects', 'ab')), 'worktree 所在仓库').toBe(true);
-    expect(await verdict(cred, write(join(common, 'hooks', 'pre-commit')))).toContain('自动执行');
-    expect(await cred.allows('write', join(main, 'src', 'a.ts')), '仓库的主工作树').toBe(false);
+    expect(await verdict(cred, write(join(notesGit, 'hooks', 'pre-commit')))).toContain('自动执行');
 
     const fromChild = await svc.forCall(ownerTurn((await sm.createChildSession(webui, {})).id));
     expect(await fromChild.allows('write', join(docs, 'a.md')), '子会话：根会话所在场所的附加目录').toBe(true);
-    expect(await fromChild.allows('write', join(wt, 'src', 'a.ts')), '子会话：根会话的 worktree').toBe(true);
     expect(await fromChild.allows('write', join(notesGit, 'objects', 'ab')), '子会话：附加目录所在仓库').toBe(true);
-    expect(await fromChild.allows('write', join(common, 'objects', 'ab')), '子会话：worktree 所在仓库').toBe(true);
 
     const beside = await svc.forCall(ownerTurn((await sm.createSession({ name: 'x' }, { createdFrom: 'webui' })).id));
     expect(await beside.allows('write', join(docs, 'a.md')), '另一个会话：场所的附加目录').toBe(true);
-    expect(await beside.allows('write', join(wt, 'src', 'a.ts')), '另一个会话：不带别的根会话的 worktree').toBe(false);
   });
 
   it('项目工作区登记在一个 worktree 上：仓库的 git 目录可写、落点要问，仓库的其他 worktree 不可写', async () => {
@@ -853,13 +843,11 @@ describe('本会话临时区', () => {
     await vi.waitFor(() => expect(existsSync(tmpOf(webui))).toBe(false));
   });
 
-  it('取消登记工作区：它下面的会话树的临时区随后删掉，项目文件夹与 worktree 原样在', async () => {
+  it('取消登记工作区：它下面的会话树的临时区随后删掉，项目文件夹原样在', async () => {
     const { sm, svc } = await start();
     const proj = join(dirs.base, 'code', 'proj');
-    const wt = join(dirs.base, 'code', 'proj-wt');
-    for (const dir of [proj, wt]) mkdirSync(dir, { recursive: true });
+    mkdirSync(proj, { recursive: true });
     const project = await projectSession(sm, proj);
-    await sm.addWorktree(project, wt);
     const child = (await sm.createChildSession(project, {})).id;
     for (const id of [project, child]) await svc.forCall(ownerTurn(id));
     for (const id of [project, child]) expect(existsSync(tmpOf(id)), id).toBe(true);
@@ -868,7 +856,7 @@ describe('本会话临时区', () => {
     await vi.waitFor(() => {
       for (const id of [project, child]) expect(existsSync(tmpOf(id)), id).toBe(false);
     });
-    expect([existsSync(proj), existsSync(wt)]).toEqual([true, true]);
+    expect(existsSync(proj)).toBe(true);
   });
 
   it('启动时清扫：7 天没改动、会话不在运行（含会话表里查不到）的删；在运行的与最近改过的留着', async () => {

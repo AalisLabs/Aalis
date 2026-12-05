@@ -172,7 +172,7 @@ describe('/dir add', () => {
     expect(extraOf(webui)).toBeUndefined();
     await run(OWNER_TURN, webui, `dir add ${extra}`);
     expect(await run(OWNER_TURN, webui, `dir add ${join(extra, 'sub')}`)).toBe(
-      `${join(extra, 'sub')} 与这里的主目录、已有的附加目录或会话的 worktree 重叠（${extra}）`,
+      `${join(extra, 'sub')} 与这里的主目录或已有的附加目录重叠（${extra}）`,
     );
     expect(extraOf(webui)).toEqual([extra]);
   });

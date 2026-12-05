@@ -288,24 +288,18 @@ describe('checkDir', () => {
 });
 
 describe('addDir：再判与这个场所已有的目录重叠', () => {
-  it('项目工作区：与主目录、附加目录、场所里各根会话的 worktree（子会话里建的记在根会话上）相同或互为上下级的拒、不写；别的场所里会话的 worktree 不算；不相干的记到场所上；checkDir 不看场所', async () => {
+  it('项目工作区：与主目录、附加目录相同或互为上下级的拒、不写；别的场所的附加目录不算；不相干的记到场所上；checkDir 不看场所', async () => {
     const home = dir(at('code', 'proj'));
     const extra = dir(at('extra', 'E'));
-    const wt = dir(at('wt', 'W'));
-    const besideWt = dir(at('wt-beside', 'B'));
-    const elsewhereWt = dir(at('wt-elsewhere', 'X'));
-    for (const path of [home, extra, wt, besideWt]) dir(join(path, 'sub'));
+    const elsewhereExtra = dir(at('extra-elsewhere', 'X'));
+    for (const path of [home, extra]) dir(join(path, 'sub'));
     const other = dir(at('other'));
     const { sm, svc } = await start();
     const session = await projectSession(sm, home);
-    // 同一个目录再登记交回同一个工作区：在它里面再建一个根会话
-    const beside = await projectSession(sm, home);
     const elsewhere = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
     const place = sm.placeOf(session);
     await sm.setExtraRoots(place, [extra]);
-    await sm.addWorktree((await sm.createChildSession(session, {})).id, wt);
-    await sm.addWorktree(beside, besideWt);
-    await sm.addWorktree(elsewhere, elsewhereWt);
+    await sm.setExtraRoots(sm.placeOf(elsewhere), [elsewhereExtra]);
 
     const overlapping: [given: string, taken: string][] = [
       [home, home],
@@ -314,12 +308,6 @@ describe('addDir：再判与这个场所已有的目录重叠', () => {
       [extra, extra],
       [join(extra, 'sub'), extra],
       [at('extra'), extra],
-      [wt, wt],
-      [join(wt, 'sub'), wt],
-      [at('wt'), wt],
-      [besideWt, besideWt],
-      [join(besideWt, 'sub'), besideWt],
-      [at('wt-beside'), besideWt],
     ];
     for (const [given, taken] of overlapping) {
       const check = await svc.addDir(place, given);
@@ -327,13 +315,11 @@ describe('addDir：再判与这个场所已有的目录重叠', () => {
         refusal: expect.objectContaining({ key: 'dirOverlaps', params: { path: given, other: taken } }),
       });
       expect(refusalOf(check)?.source).toContain(taken);
-      if (taken === wt || taken === besideWt)
-        expect(refusalOf(check)?.source, '原因点到 worktree').toContain('worktree');
     }
     expect(sm.getPlace(place.key)?.extraRoots).toEqual([extra]);
-    expect(await svc.addDir(place, elsewhereWt)).toEqual({ path: elsewhereWt });
+    expect(await svc.addDir(place, elsewhereExtra)).toEqual({ path: elsewhereExtra });
     expect(await svc.addDir(place, other)).toEqual({ path: other });
-    expect(sm.getPlace(place.key)?.extraRoots).toEqual([extra, elsewhereWt, other]);
+    expect(sm.getPlace(place.key)?.extraRoots).toEqual([extra, elsewhereExtra, other]);
     for (const [given] of overlapping) expect(await svc.checkDir(given), given).toEqual({ path: given });
   });
 

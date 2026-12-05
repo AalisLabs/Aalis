@@ -1,9 +1,9 @@
 // ============================================================
 // 按磁盘取的几样：安装集的形态与守护进程的入口、安装集以外守护进程加载了代码的目录、清单里各个根的真实路径、
-// 主目录、附加目录与 worktree 所在仓库的 git 目录
+// 主目录与附加目录所在仓库的 git 目录
 // ============================================================
 
-// biome-ignore lint/style/noRestrictedImports: 安装集、入口、链接装进来的包与清单的根取真实路径、从主目录、附加目录与 worktree 往上读 .git，这些路径不在存储根里
+// biome-ignore lint/style/noRestrictedImports: 安装集、入口、链接装进来的包与清单的根取真实路径、从主目录与附加目录往上读 .git，这些路径不在存储根里
 import { lstat, readdir, readFile, readlink, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { matchesRule, type ProtectedLists } from '@aalis/api-reach';

@@ -84,7 +84,6 @@ describe('命令联网与读的范围按触及的属性', () => {
     expect(policyOf({ tier: 'isolated' }).readWithin).toEqual([
       '/u/code/proj',
       '/u/extra',
-      '/u/code/proj-wt-a',
       '/u/code/proj/.git',
       SESSION_TMP,
     ]);
@@ -100,7 +99,6 @@ describe('工作区档', () => {
     const cases: Array<[string, boolean]> = [
       ['/u/code/proj/src/a.ts', true],
       ['/u/extra/x', true],
-      ['/u/code/proj-wt-a/x', true],
       ['/u/code/proj/.git/objects/ab/cd', true],
       [`${SESSION_TMP}/x`, true],
       [`${PATHS.self}/skills/s/SKILL.md`, false], // self 是落点，沙箱里拒写
@@ -157,9 +155,7 @@ describe('工作区档', () => {
 
   it('联网只连得上公网代理的端口；unix socket 只在可写范围与本会话临时区', () => {
     expect(policy.network).toEqual({ proxyPort: PROXY.port });
-    expect([...policy.unixSockets].sort()).toEqual(
-      ['/u/code/proj', '/u/extra', '/u/code/proj-wt-a', SESSION_TMP].sort(),
-    );
+    expect([...policy.unixSockets].sort()).toEqual(['/u/code/proj', '/u/extra', SESSION_TMP].sort());
   });
 });
 
@@ -271,7 +267,6 @@ describe('与工具边界同源', () => {
     '/u/code/proj/src/a.ts',
     DEFAULT_PLACE.home,
     '/u/extra/x',
-    '/u/code/proj-wt-a/x',
     '/u/code/proj/.git/objects/ab/cd',
     '/u/code/proj/.git/worktrees/wt/HEAD',
     `${SESSION_TMP}/x`,

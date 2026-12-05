@@ -1073,7 +1073,7 @@ class SessionManager implements SessionManagerService {
     return this.listSessions({ parentId });
   }
 
-  // ---- 当前目录、附加目录与 worktree ----
+  // ---- 当前目录与附加目录 ----
 
   async setCurrentDir(sessionId: string, dir: string): Promise<void> {
     requireDir(dir);
@@ -1103,24 +1103,6 @@ class SessionManager implements SessionManagerService {
     record.updatedAt = Date.now();
     this.markDirty();
     await this.announcePlace(key);
-  }
-
-  async addWorktree(sessionId: string, path: string): Promise<void> {
-    requireDir(path);
-    const root = this.rootOf(sessionId);
-    if (root.worktrees?.includes(path)) return;
-    root.worktrees = [...(root.worktrees ?? []), path];
-    this.markDirty();
-    await this.caps.events.use.emit('session:updated', root);
-  }
-
-  /** 会话树的根会话：worktree 记在它上面。会话不存在或父会话链断了时抛错 */
-  private rootOf(sessionId: string): SessionInfo {
-    const session = this.sessions.get(sessionId);
-    if (!session) throw new Error(`会话不存在: ${sessionId}`);
-    const root = rootSessionOf(session, this.lookup);
-    if (!root) throw new Error(`会话 ${sessionId} 的父会话链断了，找不到根会话`);
-    return root;
   }
 
   // ---- 场所与工作区 ----
@@ -1526,7 +1508,6 @@ const OPTIONAL_FIELDS: Record<string, (value: unknown) => boolean> = {
     isText(value.targetId) &&
     (value.selfId === undefined || isText(value.selfId)),
   workspace: isText,
-  worktrees: isDirList,
   currentDir: isDir,
   originInstance: isText,
   lastReplyAt: isTime,

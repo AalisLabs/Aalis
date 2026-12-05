@@ -34,7 +34,7 @@ const SOURCE = {
   limitCpuDescription: '隔离档里命令起的每个进程最多用多少秒 CPU，到了由系统结束；Windows 上不限',
   limitFolderLabel: '隔离档：文件夹大小上限（MB）',
   limitFolderDescription:
-    '隔离档里聊天窗口的文件夹与本会话临时区合计最多多少：每条命令起之前量，超了不执行；单个文件也不超过它（Windows 上不限单个文件）。附加目录与 worktree 不量',
+    '隔离档里聊天窗口的文件夹与本会话临时区合计最多多少：每条命令起之前量，超了不执行；单个文件也不超过它（Windows 上不限单个文件）。附加目录不量',
   instructionFilesLabel: '项目指令文件名',
   instructionFilesDescription:
     '项目会话里，从项目根往下到当前目录，每层目录取这里第一个存在的文件，按层次放进她的提示词；本插件内容目录（self/reach/）里的 AALIS.md 是全局的，放在最前，也只在项目会话里读。一行一个文件名，写在前面的先取。加进这里的文件不会因此受保护：要她改它之前先申请，就把它也加进受保护的落点',
@@ -53,7 +53,7 @@ const SOURCE = {
   dirTooBroad: '不能是用户主目录本身或根目录：{path}',
   dirProtected: '{path} 在受保护的范围里（密钥、凭据、浏览器资料、本应用的数据目录与运行中的代码）',
   dirHoldsProtected: '{path} 里面有受保护的条目（{inner}），范围太大',
-  dirOverlaps: '{path} 与这里的主目录、已有的附加目录或会话的 worktree 重叠（{other}）',
+  dirOverlaps: '{path} 与这里的主目录或已有的附加目录重叠（{other}）',
   // 指令
   dirDescription: '看与增删附加目录。看与改的是当前会话所在的工作区或聊天窗口那一份，那里的会话共用',
   dirStatusDescription: '列出主目录与附加目录。看的是当前会话所在的工作区或聊天窗口',

@@ -49,10 +49,10 @@ import { checkWorkDir, dirWord, expandDir, overlapRefusal, sameDir } from './wor
 // plugin-reach —— 触及服务（契约见 @aalis/api-reach）
 //
 // 按一次工具调用签发凭据，不看这一轮是谁（谁能做交给门槛），不挂在会话树上的子会话没有本地效果；主目录是会话管理给的场所的
-// 文件夹（现算，不建），附加目录取会话所在场所的记录、worktree 取根会话上的记录，档位、越界策略与命令联网是本插件的三项按会话
+// 文件夹（现算，不建），附加目录取会话所在场所的记录，档位、越界策略与命令联网是本插件的三项按会话
 // 设置（每次判的时候按这次调用的入口平台现读），仓库的 git 目录按磁盘找，三张清单在激活时按数据目录布局、插件配置的落点与真实
 // 路径算好；交给
-// api-reach 的 resolveReach 定上限。主目录、附加目录、worktree、git 目录与命令联网经的公网代理在签发时取好。场所的主目录另经 homeOf 给出。另管本会话临时区
+// api-reach 的 resolveReach 定上限。主目录、附加目录、git 目录与命令联网经的公网代理在签发时取好。场所的主目录另经 homeOf 给出。另管本会话临时区
 // 与子进程环境，判人给的目录能不能当项目工作区、给场所增删附加目录，并登记在会话里看与改它所在场所的附加目录的
 // /dir status、/dir add、/dir rm，与看、改档位的 /mode。
 // ════════════════════════════════════════════════════════════
@@ -289,7 +289,7 @@ async function run(caps: Caps): Promise<void> {
   /**
    * 围栏的根里由存储给的三处（窗口的文件夹、默认工作区、本会话临时区）按的目录，激活时取一次真实路径：凭据把要判的路径规整
    * 成真实路径，根也得是同一种写法（owner 把这些目录链接到别处时也对得上）。之后链接改指向不跟踪：根是宿主定的，运行中被换成
-   * 指到别处的链接时不跟过去，经它够到的按范围外判。附加目录、worktree 与登记的工作区记下的就是真实路径
+   * 指到别处的链接时不跟过去，经它够到的按范围外判。附加目录与登记的工作区记下的就是真实路径
    */
   const [placesDir, workspaceDir, tmpDir] = await Promise.all(
     [paths.places, paths.workspace, paths.tmp].map(dir => realOf(dir, lists.platform)),
@@ -328,13 +328,13 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 会话的主目录、它所在场所的附加目录（同一个场所里的会话共用）与根会话上的 worktree：子会话随根会话；找不到根会话的
-   * （不在会话表里或父会话链断了）附加目录与 worktree 都为空
+   * 会话的主目录与它所在场所的附加目录（同一个场所里的会话共用）：子会话随根会话；找不到根会话的（不在会话表里或父会话链
+   * 断了）附加目录为空
    */
   function dirsOf(sessionId: string) {
     const root = rootSessionOf(sm.getSession(sessionId), lookup);
     const extraRoots = root ? extraOf(sm.placeOf(root.id)) : [];
-    return { home: service.homeOf(sm.placeOf(sessionId)), extraRoots, worktrees: root?.worktrees ?? [] };
+    return { home: service.homeOf(sm.placeOf(sessionId)), extraRoots };
   }
 
   /** 场所记录上的附加目录；这个键上记录的种类与给的对不上时不是这个场所的，没有 */
@@ -350,14 +350,14 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 一个会话的触及，返回每次调用都重算的函数：主目录、场所的附加目录、根会话的 worktree、它们所在仓库的 git 目录（按磁盘找，异步）、
-   * 命令联网经的公网代理与插件登记的只读根（取真实路径）在这里取好，三项设置每次重算时现读（platform 是这次调用的入口平台）。git 目录对主目录、每个附加目录与 worktree 都找，
+   * 一个会话的触及，返回每次调用都重算的函数：主目录、场所的附加目录、它们所在仓库的 git 目录（按磁盘找，异步）、
+   * 命令联网经的公网代理与插件登记的只读根（取真实路径）在这里取好，三项设置每次重算时现读（platform 是这次调用的入口平台）。git 目录对主目录与每个附加目录都找，
    * 往上走到数据目录就停：窗口的文件夹与默认工作区在数据目录里，数据目录在某个仓库里时（源码形态的部署）再往上会找到那个
    * 仓库，不能把它算成可写；默认工作区或它里面的项目自己是仓库时，找到的是它自己的
    */
   async function reachOf(sessionId: string, platform: string): Promise<() => Reach> {
-    const { home, extraRoots, worktrees } = dirsOf(sessionId);
-    const found = await Promise.all([home, ...extraRoots, ...worktrees].map(dir => gitDirOf(dir, dataDirs)));
+    const { home, extraRoots } = dirsOf(sessionId);
+    const found = await Promise.all([home, ...extraRoots].map(dir => gitDirOf(dir, dataDirs)));
     const gitDirs = [...new Set(found.filter(dir => dir !== undefined))];
     const proxy = await proxyOf();
     const sharedReadRoots = await Promise.all([...sharedRoots.keys()].map(root => realOf(root, lists.platform)));
@@ -374,7 +374,6 @@ async function run(caps: Caps): Promise<void> {
         ...fields.get(sessionId, { platform }),
         place: { home },
         extraRoots,
-        worktrees,
         gitDirs,
         sessionTmp,
         proxy,
@@ -441,15 +440,10 @@ async function run(caps: Caps): Promise<void> {
     async addDir(place, given) {
       const check = await checkWorkDir(given, await workDirs());
       if ('refusal' in check) return check;
-      // 从读场所与各根会话此刻的目录到写入不再等待（会话管理在第一次等待之前就改好了值）：同时来的几次里，后判的看得到先写的。
-      // 附加目录是场所里的会话共用的，worktree 看场所里全部根会话的
+      // 从读场所此刻的目录到写入不再等待（会话管理在第一次等待之前就改好了值）：同时来的几次里，后判的看得到先写的
       const home = service.homeOf(place);
       const extraRoots = extraOf(place);
-      const worktrees = sm
-        .listSessions({ parentId: null })
-        .filter(root => sm.placeOf(root.id).key === place.key)
-        .flatMap(root => root.worktrees ?? []);
-      const refusal = overlapRefusal(check.path, [home, ...extraRoots, ...worktrees], lists.platform);
+      const refusal = overlapRefusal(check.path, [home, ...extraRoots], lists.platform);
       if (refusal) return { refusal };
       await sm.setExtraRoots(place, [...extraRoots, check.path]);
       return check;

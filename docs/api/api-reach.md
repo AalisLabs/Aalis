@@ -54,7 +54,7 @@ type CommandNetwork = 'tier' | 'on' | 'off'; // 命令联网的设置：按档�
 | 工作区 `workspace` | 沙箱 | 全机减拒读清单 | 围栏、仓库的 git 目录、本会话临时区 | 开（`on`），设置可以关 |
 | 全权 `full` | 宿主 | 全机 | 全机 | 没有这一项 |
 
-- 围栏是场所的主目录、附加可写目录与本会话树建的 worktree。
+- 围栏是场所的主目录与附加可写目录。
 - 三样保护（写宿主控制面、读拒读清单里的东西、写落点）在命令进沙箱的三档里不论在不在围栏内都要问，全权档不拦；沙箱里的命令写不了宿主控制面与落点、读不到拒读清单（见「沙箱策略」）；在宿主上执行的命令（全权档的，以及批准过的宿主执行）约束不到。
 - 越界策略为 `deny` 时，要问的直接拒。
 - 命令受上限的只有隔离档（属性 `limited`，见下文「命令的上限」）。
@@ -70,8 +70,7 @@ interface ReachInput {
   commandNetwork: CommandNetwork;
   place: { home: string };              // 主目录：场所的文件夹
   extraRoots: readonly string[];        // 会话所在场所的附加可写目录
-  worktrees: readonly string[];         // 本会话树建的 worktree
-  gitDirs: readonly string[];           // 主目录、附加目录与 worktree 所在仓库的 git 目录（common dir）
+  gitDirs: readonly string[];           // 主目录与附加目录所在仓库的 git 目录（common dir）
   sessionTmp: string;                   // 本会话临时区
   proxy: CommandProxy;                  // 沙箱里的命令联网经的公网代理
   sharedReadRoots: readonly string[];   // 插件登记的只读根：读限在围栏内的档位可读，不可写
@@ -307,4 +306,4 @@ const reach = defineService<ReachService>('reach');
 3. **太宽**：根目录（上级是它自己）与用户主目录本身拒。
 4. **受保护**：在数据目录里拒，不看例外（默认工作区、聊天窗口的文件夹、`self`、日志、临时区都算；数据目录或它布局里的目录经符号链接放到别处时，那里也算）；落在宿主控制面或拒读清单里（例外照常算）拒。
 5. **包住受保护的**：拒读清单里以具体路径为根的规则（`{ path }`），有哪一条的根在这个目录里面（根不存在也算）拒；数据目录或它布局里的目录经符号链接放到别处时，那个地方在这个目录里面的同样拒。按正则写的规则（`.env*` 这类按名字的、同一部署下别的实例的数据目录）不算。macOS 上这些根按数据卷的写法（前面加 `/System/Volumes/Data`）再比一次：`/System`、`/System/Volumes/Data` 这类换不成短写法的目录装着整个数据卷，同样拒。
-6. **与这个场所已有的重叠**：与场所的主目录、已有的附加目录或场所里各根会话的 worktree（子会话里建的记在根会话上）相同，或是其中某个的上级、下级，拒。附加目录是场所里的会话共用的，所以 worktree 看场所里全部根会话的。
+6. **与这个场所已有的重叠**：与场所的主目录或已有的附加目录相同，或是其中某个的上级、下级，拒。

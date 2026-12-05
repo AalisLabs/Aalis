@@ -149,7 +149,7 @@ describe('上限：这一档有没有本地效果', () => {
   });
 
   it('围栏、不问就能写的根与可读的根按属性给：围栏只在写限在围栏内的两档有，可读的根只有隔离档有', () => {
-    const fence = ['/u/code/proj', '/u/extra', '/u/code/proj-wt-a'];
+    const fence = ['/u/code/proj', '/u/extra'];
     const roots = (tier: AccessTier) => {
       const reach = reachOf({ ...PROJECT, tier });
       return reach.exec === 'none' ? undefined : [reach.workRoots, reach.writable, reach.readRoots];
@@ -213,7 +213,6 @@ describe('读：按档位的属性', () => {
       '/u/code/proj/src/a.ts',
       '/u/code/proj/.env.example',
       '/u/extra/x',
-      '/u/code/proj-wt-a/x',
       '/u/code/proj/.git/config',
       `${SESSION_TMP}/x`,
     ];
@@ -254,7 +253,6 @@ describe('写：按档位', () => {
       [
         ['登记的目录（场所的主目录）', write('/u/code/proj/src/a.ts'), NONE, W, A, A, A],
         ['附加可写目录', write('/u/extra/x'), NONE, W, A, A, A],
-        ['本会话树建的 worktree', write('/u/code/proj-wt-a/x'), NONE, W, A, A, A],
         ['仓库的 git 目录', write('/u/code/proj/.git/objects/ab/cd'), NONE, W, A, A, A],
         ['本会话临时区', write(`${SESSION_TMP}/x`), NONE, A, A, A, A],
         ['self 下的技能：落点', write(`${PATHS.self}/skills/s/SKILL.md`), NONE, L, L, L, A],

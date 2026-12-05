@@ -30,7 +30,7 @@ import { ONEBOT_TYPES } from '../fixtures/session-settings.js';
 // 会话的来源字段：出生平台与聊天窗口（平台类型名、多方标记、机器人账号、目标）在 IM 房间建档时（找或建）按地址记下，
 // 之后不变，运行时不从会话 id 推；子会话不带，按根会话取。平台类型由适配器声明（类型名加一对一还是多方），
 // 不声明的平台整个算一个一对一类型 private，声明里没有的类型名按多方。创建来源只经会话管理的专用参数写，
-// 附加目录、worktree 与当前目录只经专用方法写。房间类别只读这些字段：受众里有谁，判不出的一律 internal。
+// 附加目录与当前目录只经专用方法写。房间类别只读这些字段：受众里有谁，判不出的一律 internal。
 // ════════════════════════════════════════════════════════════
 
 const GROUP = 'onebot:10000:group:20001';
@@ -266,7 +266,7 @@ describe('来源字段只存不推', () => {
     expect(rootSessionOf(fallback, lookup)?.id).toBe('onebot:10000:group:20002');
   });
 
-  it('来源字段、创建来源、所属工作区、worktree 与当前目录随会话表落盘，附加目录随场所表落盘，重启后仍在', async () => {
+  it('来源字段、创建来源、所属工作区与当前目录随会话表落盘，附加目录随场所表落盘，重启后仍在', async () => {
     const first = await setup();
     const { id: group } = first.sm.openRoom({ platform: 'onebot', selfId: '1', type: 'group', targetId: '20001' });
     const { workspace } = first.sm.addWorkspace('/x');
@@ -274,7 +274,6 @@ describe('来源字段只存不推', () => {
     const child = await first.sm.createChildSession(work.id, { name: '<子任务>' });
     await first.sm.setCurrentDir(child.id, '/x/sub');
     await first.sm.setExtraRoots(first.sm.placeOf(work.id), ['/y']);
-    await first.sm.addWorktree(child.id, '/x-wt');
     await first.sm.setExtraRoots(first.sm.placeOf(group), ['/g']);
     await first.app.stop();
 
@@ -283,18 +282,14 @@ describe('来源字段只存不推', () => {
       originPlatform: 'onebot',
       originChat: { type: 'group', multiParty: true, selfId: '1', targetId: '20001' },
     });
-    expect(second.sm.getSession(work.id)).toMatchObject({
-      createdFrom: 'webui',
-      workspace: workspace.id,
-      worktrees: ['/x-wt'],
-    });
+    expect(second.sm.getSession(work.id)).toMatchObject({ createdFrom: 'webui', workspace: workspace.id });
     expect(second.sm.getPlace(second.sm.placeOf(group).key)?.extraRoots).toEqual(['/g']);
     expect(second.sm.getPlace(second.sm.placeOf(work.id).key)?.extraRoots).toEqual(['/y']);
     expect(second.sm.placeOf(work.id)).toEqual({ kind: 'workspace', key: `workspace:${workspace.id}` });
     expect(second.sm.getSession(child.id)?.currentDir).toBe('/x/sub');
   });
 
-  it('读表时来源字段、所属工作区、worktree 与当前目录的类型不对：去掉这些字段照常载入', async () => {
+  it('读表时来源字段、所属工作区与当前目录的类型不对：去掉这些字段照常载入', async () => {
     const { sm, warns } = await setup({
       [GROUP]: { ...RECORD, id: GROUP, originPlatform: 'onebot', originChat: { type: 'group', multiParty: 'yes' } },
       'session-a': {
@@ -302,14 +297,13 @@ describe('来源字段只存不推', () => {
         id: 'session-a',
         createdFrom: 3,
         workspace: 4,
-        worktrees: ['/x-wt', 5],
         currentDir: 5,
       },
     });
 
     expect(sm.getSession(GROUP)?.originChat).toBeUndefined();
     expect(sm.getSession(GROUP)?.originPlatform).toBe('onebot');
-    for (const field of ['createdFrom', 'workspace', 'worktrees', 'currentDir']) {
+    for (const field of ['createdFrom', 'workspace', 'currentDir']) {
       expect(sm.getSession('session-a'), field).not.toHaveProperty(field);
       expect(warns.join('\n'), field).toContain(field);
     }
@@ -317,7 +311,6 @@ describe('来源字段只存不推', () => {
   });
 
   it.each<[string, Record<string, unknown>]>([
-    ['worktree 里有相对路径', { worktrees: ['./wt'] }],
     ['当前目录是空串', { currentDir: '' }],
     ['当前目录是相对路径', { currentDir: 'sub' }],
   ])('读表时目录不是绝对路径（%s）：去掉这个字段照常载入', async (_name, fields) => {
@@ -328,12 +321,18 @@ describe('来源字段只存不推', () => {
     expect(warns.join('\n')).toContain(field);
   });
 
-  it('读表时带着旧的 work 字段（形状不全也一样）：照常载入，不认识的字段不告警', async () => {
+  it('读表时带着旧的 work、worktrees 字段（形状不对也一样）：照常载入，不认识的字段原样留着、不告警', async () => {
     const { sm, warns } = await setup({
-      'session-old': { ...RECORD, id: 'session-old', createdFrom: 'webui', work: { root: '/x' } },
+      'session-old': {
+        ...RECORD,
+        id: 'session-old',
+        createdFrom: 'webui',
+        work: { root: '/x' },
+        worktrees: ['/x-wt', './wt', 5],
+      },
     });
 
-    expect(sm.getSession('session-old')).toMatchObject({ createdFrom: 'webui' });
+    expect(sm.getSession('session-old')).toMatchObject({ createdFrom: 'webui', worktrees: ['/x-wt', './wt', 5] });
     expect(warns.filter(w => w.includes('session-old'))).toEqual([]);
   });
 });
@@ -449,7 +448,6 @@ describe('创建来源与来源字段不收调用方传值', () => {
     originPlatform: 'onebot',
     originChat: { type: 'private', multiParty: false, targetId: '30001' },
     workspace: 'default',
-    worktrees: ['/'],
     currentDir: '/',
   };
   const fields = (info: SessionInfo | undefined) => ({
@@ -457,7 +455,6 @@ describe('创建来源与来源字段不收调用方传值', () => {
     originPlatform: info?.originPlatform,
     originChat: info?.originChat,
     workspace: info?.workspace,
-    worktrees: info?.worktrees,
     currentDir: info?.currentDir,
   });
 
@@ -491,18 +488,18 @@ describe('创建来源与来源字段不收调用方传值', () => {
   });
 });
 
-describe('附加目录、worktree 与当前目录', () => {
+describe('附加目录与当前目录', () => {
   /** 登记 /x 为项目工作区，在它里面建一个会话 */
   async function project(sm: SessionManagerService) {
     const { workspace } = sm.addWorkspace('/x');
     return sm.createSession({ name: '<工作>' }, { createdFrom: 'webui', workspace: workspace.id });
   }
 
-  it('建会话不写当前目录与 worktree；子会话取父会话此刻的当前目录', async () => {
+  it('建会话不写当前目录；子会话取父会话此刻的当前目录', async () => {
     const { sm } = await setup();
 
     const work = await project(sm);
-    for (const field of ['currentDir', 'worktrees']) expect(work, field).not.toHaveProperty(field);
+    expect(work).not.toHaveProperty('currentDir');
     await sm.setCurrentDir(work.id, '/x/a');
     const child = await sm.createChildSession(work.id, { name: '<子任务>' });
     const plain = await sm.createSession({ name: '<聊天>' }, { createdFrom: 'webui' });
@@ -515,7 +512,7 @@ describe('附加目录、worktree 与当前目录', () => {
     expect(plainChild.currentDir).toBeUndefined();
   });
 
-  it('不在项目工作区里的根会话（WebUI 的、IM 房间）所在的场所也能写附加目录，它们也能记 worktree；子会话的场所是根会话的、写的是同一份，子会话里记的 worktree 记到根会话上，子会话改当前目录不影响父会话', async () => {
+  it('不在项目工作区里的根会话（WebUI 的、IM 房间）所在的场所也能写附加目录；子会话的场所是根会话的、写的是同一份，子会话改当前目录不影响父会话', async () => {
     const { sm } = await setup();
     const plain = await sm.createSession({ name: '<聊天>' }, { createdFrom: 'webui' });
     await sm.setCurrentDir(plain.id, '/x');
@@ -536,16 +533,9 @@ describe('附加目录、worktree 与当前目录', () => {
     expect(sm.getPlace(sm.placeOf(plain.id).key)?.extraRoots, '新值在第一次等待之前就改好').toEqual(['/y']);
     await pending;
 
-    await sm.addWorktree(grandchild.id, '/x-wt');
-    await sm.addWorktree(plain.id, '/x-wt');
-    expect(sm.getSession(plain.id)?.worktrees, '已记过的不重复记').toEqual(['/x-wt']);
-    for (const id of [child.id, grandchild.id]) expect(sm.getSession(id), id).not.toHaveProperty('worktrees');
-
     const { id: group } = sm.openRoom({ platform: 'onebot', type: 'group', targetId: '20001' });
     expect(await sm.roomSettled(group)).toBe(true);
     await sm.setExtraRoots(sm.placeOf(group), ['/g']);
-    await sm.addWorktree(group, '/g-wt');
-    expect(sm.getSession(group)).toMatchObject({ worktrees: ['/g-wt'] });
     expect(sm.getPlace(sm.placeOf(group).key)?.extraRoots).toEqual(['/g']);
   });
 
@@ -571,7 +561,7 @@ describe('附加目录、worktree 与当前目录', () => {
     expect(extraOf(two.id)).toEqual(['/y']);
   });
 
-  it('改动发 session:updated（worktree 由根会话发，附加目录给场所里的根会话发）；会话不存在时被拒', async () => {
+  it('改动发 session:updated（附加目录给场所里的根会话发）；会话不存在时被拒', async () => {
     const { app, sm } = await setup();
     const updated: string[] = [];
     app.bind({ events }).events.use.on('session:updated', s => void updated.push(s.id));
@@ -582,13 +572,11 @@ describe('附加目录、worktree 与当前目录', () => {
 
     await sm.setCurrentDir(work.id, '/x/a');
     await sm.setExtraRoots(sm.placeOf(child.id), ['/y']);
-    await sm.addWorktree(child.id, '/x-wt');
     await sm.setCurrentDir(plain.id, '/tmp');
-    expect(updated).toEqual([work.id, work.id, work.id, plain.id]);
+    expect(updated).toEqual([work.id, work.id, plain.id]);
     expect(sm.getSession(plain.id)?.currentDir).toBe('/tmp');
 
     await expect(sm.setCurrentDir('<不存在>', '/x')).rejects.toThrow();
-    await expect(sm.addWorktree('<不存在>', '/x-wt')).rejects.toThrow();
   });
 
   it('按场所写附加目录：工作区没有记录（键对不上任何工作区、已取消登记）时抛错，什么都不建；窗口还没有记录时建上，没有会话在那里也一样', async () => {

@@ -227,7 +227,8 @@ const REMOVED: Array<[string, string]> = [
   ['takeOtherGroups', '会话管理取别的会话的按目标开关「读别的群」：取别的会话只按范围判'],
   ['takeOthersPrivate', '会话管理取别的会话的按目标开关「读别人的私聊」：取别的会话只按范围判'],
   ['takeCrossBot', '会话管理取别的会话的按目标开关「跨机器人账号」：取别的会话只按范围判'],
-  ['WorkBinding', '项目会话的绑定：主目录改为场所的文件夹，附加目录改记在场所上，worktree 改为根会话上的字段'],
+  ['WorkBinding', '项目会话的绑定：主目录改为场所的文件夹，附加目录改记在场所上'],
+  ['addWorktree', '会话管理在根会话上记 worktree：没有调用方，附加目录做的是同一件事、也能指到任意 worktree'],
   ['ROOM_DENIAL', '审批服务给房间里的回合的通用拒绝：发起类别不再看会话，回给模型的话一律按固定格式'],
   ['callerUserId', '后台任务结束通知上那次调用的发言者，由续做带着的发起它的那一轮 fromTurn 取代'],
   ['owner-chain', '发起类别「owner 链的延续」：续做与它延续的那一轮同一类别'],
@@ -665,6 +666,14 @@ const REMOVED_IN_PACKAGE: Array<[string, string, string]> = [
   ['plugin-webui-server', 'api-todo-list', '旧 /ws 推送待办'],
   ['plugin-webui-server', 'relationGraphDefaultSpacing', '关系图的布局疏密不归 WebUI 管：由提供关系图的插件配置'],
   ['plugin-session-manager', 'api-webui', '会话页与它的页面动作，由会话协议取代'],
+  // git 自己的 worktree（git 目录里的 worktrees 管理目录）是正当用法：会话记下的 worktree 只在会话管理与触及插件里查，
+  // 触及契约的落点正则里有 git 的那个目录，只查字段的写法
+  ...['api-session-manager', 'plugin-session-manager', 'plugin-reach'].map((pkg): [string, string, string] => [
+    pkg,
+    'worktrees',
+    '会话记下的 worktree（会话记录的 worktrees、触及输入的 worktrees）：附加目录做的是同一件事',
+  ]),
+  ['api-reach', 'worktrees:', '触及输入的 worktrees：附加目录做的是同一件事'],
   // 常见的词，只在技能注册表里查
   ['plugin-skills', 'rescan', '手动重扫：每个目录有监听，挂不上的每回合比对'],
   ['plugin-skills', 'listSkillFiles', '服务方法：列附属文件归 skill_list_files'],
