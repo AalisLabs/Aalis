@@ -2,6 +2,7 @@ import {
   type AuthorityService,
   DEFAULT_AUTHORITY,
   type ExecutionGuard,
+  hashedName,
   thresholdRank,
   UNDECLARED_POLICY,
 } from '@aalis/api-authority';
@@ -379,6 +380,7 @@ export class CommandRegistry implements CommandService {
     if (this._guard) {
       const verdict = await this._guard({
         name: cmd.name,
+        alias: hashedName(cmd.name, cmd.pluginName),
         type: 'command',
         policy: cmd.policy,
         sessionId: input.sessionId,

@@ -1219,6 +1219,14 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-webui（破坏性）：子系统 `workflow` 去掉，工作流页随子代理插件在 `agent` 子系统下。
 - create-aalis：离线的插件表去掉 `@aalis/plugin-workflow`。
 
+### 同名的工具都留着，让位的一方以名字加短 hash 露出
+
+- @aalis/api-authority（破坏性）：新增 `hashedName(name, source)`，只指一条登记的写法 `名字_hash`（hash 是 source 的 FNV-1a 32 位散列的前 4 位十六进制）。`ExecutionGuardContext` 加必填的 `alias`，构造守卫上下文的一方要填；`AuthorizeRequest` 加 `alias?`。全局禁用、权限组放行条目与门槛覆盖认两种写法：写名字的管所有叫这个名字的，写名字加 hash 的只管那一条；禁用与放行任一个命中即算，门槛覆盖带 hash 的那条的各项压过不带的。
+- @aalis/api-tools：`RegisteredTool` 加 `place?`（只在场所键是它的会话里可见）与 `yields?`（与没声明它的同名登记让位）；`getDefinitions`、`getSummaries` 的过滤加 `sessionId`，给了另列这个会话的场所里限场所的工具；`getAll` 列每条登记（含露出 alias 的），每项加 `alias`、`exposed` 与 `place?`。绑定门面同一次激活按名字加场所替换。
+- @aalis/plugin-tools：同名的工具都能用了：表的次序先比场所（处处可见的在前），再比让位，再比位次；每条登记在它可见的范围里是同名第一条的露出原名，其余露出 `名字_hash`，给模型的清单里写的就是它，按它调得到那一条，alias 永远指那一条。露出 alias 的发一条「需要处理」点名两方，同名的只剩一条时清掉；原先被压住的那条模型看不到、调不到。重名的 warn 改成「工具 "X" 重名：A 的那条用原名，B 的那条以 X_hash 露出」。限场所的工具按会话管理的 `placeOf` 出现，会话管理缺席时一条都不出现。
+- @aalis/plugin-authority：权限页「操作门槛」里工具每条登记一行，行键与存下的覆盖键是 `tool:<名字_hash>`，显示名写名字与所属插件（限场所的写场所），不带 hash 的覆盖也管着这一行时写明；原先一个名字一行、存 `tool:<名字>`，已有的 `tool:<名字>` 覆盖照旧生效、管所有同名的。放行条目的可选项里工具写带 hash 的写法，带说明。禁用的拒绝语写命中的那种写法。
+- @aalis/plugin-mcp-server：只列处处可见的工具，名字写露出的，调用按露出的名字或 alias 找。@aalis/plugin-agent、@aalis/plugin-tool-search 取工具清单带会话 id；@aalis/plugin-session-server 的工具卡按 alias 或露出的名字取展示种类与 `lookup`；@aalis/plugin-webui-server 的工具分组选项的成员写露出的名字。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

@@ -37,9 +37,11 @@ interface OperationPolicy {
 
 const UNDECLARED_POLICY: OperationPolicy;           // { level: 2, confirm: true }：没写权限声明的操作按它
 function thresholdRank(threshold: Threshold): number; // 门槛比高低用的数：只有 owner 为正无穷
+function hashedName(name: string, source: string): string; // 只指一条登记的写法，见下文「两种写法」
 
 interface ExecutionGuardContext {
   name: string;
+  alias: string;                     // 只指这一条登记（指令是跑的那一层）的写法：工具与指令的执行器都填
   type: 'command' | 'tool';
   policy: OperationPolicy;           // 操作的权限声明（没写的已按 UNDECLARED_POLICY 补上）；owner 在 authorityOverrides 里改的由守卫叠上
   sessionId: string;
@@ -183,6 +185,7 @@ agent 与回复里媒体标记的出站转换用 `originTurnOf(这一轮的输�
 ```ts
 interface AuthorizeRequest {
   capability: CapabilityId;        // 操作主能力（tool:<name> / command:<name> / setting:<实例 id>/<键>）
+  alias?: CapabilityId;            // 只指这一条登记的能力串（tool:<alias> / command:<alias>）：给了的两种写法都认
   level: Threshold;                 // 操作声明的门槛（工具与指令是权限声明的普通门槛，会话设置项是字段声明的）；owner 在 authorityOverrides 里改过的按改过的
   toolGroups?: readonly string[];   // 被裁决的工具所属的工具分组（工具一路由执行器填）：权限组的 tool-group: 条目按它覆盖，权限服务不反查工具表
 }
@@ -195,14 +198,26 @@ interface AuthorizeRequest {
 - 工具：`tool:<工具名>`，例 `tool:file_write`
 - 指令：`command:<path>`，例 `command:shutdown`
 
+### 两种写法
+
+同名的工具与指令都留着（见 [api-tools](./api-tools.md#同名场所与让位)、[api-commands](./api-commands.md)），每条登记另有一个只指它的写法 alias：`hashedName(name, source)` 算出 `名字_hash`，hash 是 source 的 FNV-1a 32 位散列（按 UTF-16 码元）的前 4 位十六进制，不依赖运行环境。工具与指令的 source 是登记方的实例 id，限场所的工具另接 `\0` 与场所键；重启、重新登记后不变，换了场所后变。
+
+能力串因此有两种写法：`<type>:<名字>` 管所有叫这个名字的，`<type>:<alias>` 只管那一条。守卫上下文带 `alias`，`authorize` 的请求可以带 `alias`：
+
+- 全局禁用：任一个命中即拒；
+- 权限组放行：任一个命中即放；
+- 门槛覆盖：先叠不带 hash 的，再叠带 hash 的，带 hash 的那条的各项压过不带的。
+
+插件卸掉以后，存下的带 hash 的写法不会落到同名的另一条上：另一条的 alias 由它自己的实例 id 算。
+
 ## 配置字段（declaration merging 注入 `@aalis/api-host-config` 的 `ConfigDocument`）
 
 以下字段位于配置文档顶层，由宿主经 `host-config` 服务提供读写。
 
 - `owners?: UserIdentity[]` —— owner 列表（owner = ∞，拥有一切）
-- `deniedCapabilities?: string[]` —— 全局硬禁用（glob；命中即拒，连 owner 都压过）
-- `authorityOverrides?: Record<string, Partial<OperationPolicy>>` —— owner 对单条操作的权限声明的覆盖（能力键 `type:name`，如 `tool:weather`、`setting:<实例 id>/<键>`）：写了的项（`level`、`inScope`、`confirm`）代替插件的声明，门槛可以写成只有 owner，也可以把只有 owner 调低；没写的项照声明，写坏的项不算。不分人，对所有会话生效
-- `authorityGroups?: Record<string, string[]>` —— 权限组：组名 → 放行条目。条目写成 `tool:<名或通配>`、`command:<名或通配>`（通配同 `deniedCapabilities`）或 `tool-group:<工具分组名>`；裸 `*` 与别的前缀不命中任何操作。只加放行，硬禁与封禁照旧先拒，确认照旧。成员关系不在契约里，参考实现记在 users.json
+- `deniedCapabilities?: string[]` —— 全局硬禁用（glob；命中即拒，连 owner 都压过）。工具与指令写名字的管所有同名的，写 alias 的只管那一条（见「两种写法」）
+- `authorityOverrides?: Record<string, Partial<OperationPolicy>>` —— owner 对单条操作的权限声明的覆盖（能力键 `type:name`，如 `tool:weather`、`setting:<实例 id>/<键>`）：写了的项（`level`、`inScope`、`confirm`）代替插件的声明，门槛可以写成只有 owner，也可以把只有 owner 调低；没写的项照声明，写坏的项不算。不分人，对所有会话生效。工具与指令的键写 alias 的那条压过写名字的
+- `authorityGroups?: Record<string, string[]>` —— 权限组：组名 → 放行条目。条目写成 `tool:<名或通配>`、`command:<名或通配>`（写 alias 的只放那一条，通配同 `deniedCapabilities`）或 `tool-group:<工具分组名>`；裸 `*` 与别的前缀不命中任何操作。只加放行，硬禁与封禁照旧先拒，确认照旧。成员关系不在契约里，参考实现记在 users.json
 
 ## 管理入口
 

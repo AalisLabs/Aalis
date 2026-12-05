@@ -25,4 +25,7 @@ export default defineLocale<Source>()({
   reservedParamTitle: 'Tool {name} was not registered',
   reservedParamDetail:
     'Tool {name} registered by {plugin} has the reserved parameter {param}, which the executor uses for approval reasons. Rename that parameter and re-enable {plugin}',
+  shadowedTitle: 'Tool {name} has a duplicate name',
+  shadowedDetail:
+    'Tool {name}{place, select, none {} other { (only in sessions of {place})}} registered by {plugin} has the same name as the one registered by {winner} and comes after it, so the model sees it as {exposed}. Rename one of them, or disable one of them',
 });

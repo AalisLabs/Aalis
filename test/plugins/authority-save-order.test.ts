@@ -52,7 +52,9 @@ async function boot() {
     writeFile: async () => undefined,
   } as never);
   host.provide.use(tools, {
-    getAll: () => [{ name: 'zz_tool', pluginName: 'zz-a', policy: DECLARED }],
+    getAll: () => [
+      { name: 'zz_tool', alias: 'zz_tool_0000', exposed: 'zz_tool', pluginName: 'zz-a', policy: DECLARED },
+    ],
     getGroups: () => [],
     setExecutionGuard: () => {},
   } as never);
@@ -70,12 +72,14 @@ describe('权限页的动作：内存态变更不依赖落盘成功', () => {
     const { manager, pages } = await boot();
     const before = pages.invalidations.length;
     expect(
-      toSource(await pages.act('authority', 'setToolPolicy', { rowKey: 'tool:zz_tool', input: { confirm: 'no' } })),
+      toSource(
+        await pages.act('authority', 'setToolPolicy', { rowKey: 'tool:zz_tool_0000', input: { confirm: 'no' } }),
+      ),
     ).toEqual({
       status: 500,
       body: { error: '已在本次运行中生效，但没写进配置文件：disk full' },
     });
-    expect(manager.policyOf('tool:zz_tool', DECLARED)).toEqual({ level: 2, confirm: false });
+    expect(manager.policyOf('tool:zz_tool_0000', DECLARED)).toEqual({ level: 2, confirm: false });
     expect(pages.invalidations.slice(before), '改动已生效，表格要跟着重取').toEqual([
       { instance: '@aalis/plugin-authority', pageKey: 'authority' },
     ]);

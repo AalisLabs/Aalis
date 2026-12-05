@@ -219,10 +219,11 @@ export function buildMcpServer(
 ): McpServer {
   const server = new McpServer({ name: `${name}-mcp-server`, version: '0.1.0' }, { capabilities: { tools: {} } });
 
-  // 暴露策略（门槛不高于 maxLevel + toolGroups 白名单）：ListTools 与 CallTool 必须共用同一谓词，
-  // 否则分组限制只在发现期生效、执行期可被知道工具名的 client 绕过。
+  // 暴露策略（处处可见 + 门槛不高于 maxLevel + toolGroups 白名单）：ListTools 与 CallTool 必须共用同一谓词，
+  // 否则分组限制只在发现期生效、执行期可被知道工具名的 client 绕过。本服务端的调用不在任何项目工作区里，限场所的工具不给
   const groupFilter = new Set(config.toolGroups);
   const isExposed = (t: ReturnType<ToolService['getAll']>[number]): boolean => {
+    if (t.place !== undefined) return false;
     if (t.policy.level === 'owner' || t.policy.level > config.maxLevel) return false;
     if (groupFilter.size > 0 && !groupFilter.has('*') && !(t.groups ?? []).some(g => groupFilter.has(g))) return false;
     return true;
@@ -233,15 +234,15 @@ export function buildMcpServer(
 
     // 需要拿 definition 才能给出 parameters。分组过滤默认只回无分组工具，所以要把本次暴露集合自身的
     // 组名传回去——不写 '*' 是为了不依赖注册表版本：旧版把 '*' 当字面组名，带分组工具的 inputSchema
-    // 会静默塌成空对象。暴露与否已由 isExposed 裁决，这里只为查 parameters。
+    // 会静默塌成空对象。暴露与否已由 isExposed 裁决，这里只为查 parameters。定义与列出的名字都是露出的
     const groups = [...new Set(filtered.flatMap(t => t.groups ?? []))];
     const defMap = new Map(tools.getDefinitions({ groups }).map(d => [d.function.name, d]));
 
     return {
       tools: filtered.map(t => {
-        const def = defMap.get(t.name);
+        const def = defMap.get(t.exposed);
         return {
-          name: t.name,
+          name: t.exposed,
           description: t.description,
           inputSchema: (def?.function.parameters as Record<string, unknown>) ?? {
             type: 'object',
@@ -257,8 +258,9 @@ export function buildMcpServer(
     const args = (request.params.arguments ?? {}) as Record<string, unknown>;
 
     // 二次安全检查：即便 listTools 已过滤，CallTool 仍用同一 isExposed 重新校验
-    // （含门槛与 toolGroups 白名单），防 client 按名直调未暴露的工具。
-    const meta = tools.getAll().find(t => t.name === toolName);
+    // （含门槛与 toolGroups 白名单），防 client 按名直调未暴露的工具。按露出的名字或 alias 找，与执行器找的是同一条
+    const all = tools.getAll().filter(t => t.place === undefined);
+    const meta = all.find(t => t.exposed === toolName) ?? all.find(t => t.alias === toolName);
     if (!meta || !isExposed(meta)) {
       return {
         content: [{ type: 'text', text: `工具不可用或未暴露: ${toolName}` }],

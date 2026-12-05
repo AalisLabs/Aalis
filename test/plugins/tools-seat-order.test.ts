@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { hashedName } from '../../packages/api-authority/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { App, definePlugin, type Logger, provide } from '../../packages/core/src/index.js';
 import { toolRequest } from '../fixtures/tool-call.js';
@@ -6,7 +7,8 @@ import { makeToolRegistry } from '../fixtures/tool-registry.js';
 
 // ════════════════════════════════════════════════════════════
 // 工具表与工具分组表跨插件按登记方的位次排，与钩子链、事件监听同一条规则：宿主的根最前，插件按实例 id 的码元序，
-// 同一登记方的几条按登记先后；不看登记发生的时刻。同名的几条都留着：位次靠前的那条生效，它撤回后下一条顶上。
+// 同一登记方的几条按登记先后；不看登记发生的时刻。同名的几条都留着：位次靠前的那条用原名，其余露出名字加 hash，它撤回后
+// 下一条回原名（同名的规则见 tools-same-name.test.ts）。
 // ════════════════════════════════════════════════════════════
 
 function quiet() {
@@ -53,28 +55,32 @@ describe('工具表：按登记方的位次排', () => {
     expect(registry.getDefinitions().map(d => d.function.name)).toEqual(['a1', 'b1']);
   });
 
-  it('同名的两条：位次靠前的生效并告警点名双方，它撤回后被压住的那条顶上', async () => {
+  it('同名的两条：位次靠前的用原名并告警点名双方，它撤回后被压住的那条回原名', async () => {
     const { logger, warnings } = quiet();
     const registry = makeToolRegistry(logger);
     registry.register(tool('same', '来自 b'), 'b', 'b');
     const offA = registry.register(tool('same', '来自 a'), 'a', 'a');
     registry.register(tool('other'), 'b', 'b');
-    expect(registry.getAll().map(t => `${t.name}@${t.pluginName}`)).toEqual(['same@a', 'other@b']);
+    expect(registry.getAll().map(t => `${t.exposed}@${t.pluginName}`)).toEqual([
+      'same@a',
+      `${hashedName('same', 'b')}@b`,
+      'other@b',
+    ]);
     expect((await registry.execute('same', {}, call)).content).toBe('来自 a');
     expect(warnings.filter(line => line.includes('same'))).toEqual([
-      '工具 "same" 重名：a 的那条生效，b 的那条被压住，生效的撤回后顶上',
+      `工具 "same" 重名：a 的那条用原名，b 的那条以 ${hashedName('same', 'b')} 露出`,
     ]);
     offA();
-    expect(registry.getAll().map(t => `${t.name}@${t.pluginName}`)).toEqual(['same@b', 'other@b']);
+    expect(registry.getAll().map(t => `${t.exposed}@${t.pluginName}`)).toEqual(['same@b', 'other@b']);
     expect((await registry.execute('same', {}, call)).content).toBe('来自 b');
   });
 
-  it('旧的那条还没撤、同一位次又登记同名的（直接调登记表）：新的一条生效、排在旧的那条的位置上，旧的撤回后不动它', async () => {
+  it('旧的那条还没撤、同一位次又登记同名的（直接调登记表）：新的一条用原名、排在旧的那条的位置上，旧的撤回后不动它', async () => {
     const registry = makeToolRegistry(quiet().logger);
     const offOld = registry.register(tool('same', '旧的'), 'a', 'a');
     registry.register(tool('other'), 'a', 'a');
     registry.register(tool('same', '新的'), 'a', 'a');
-    expect(registry.getDefinitions().map(d => d.function.name)).toEqual(['same', 'other']);
+    expect(registry.getDefinitions().map(d => d.function.name)).toEqual(['same', hashedName('same', 'a'), 'other']);
     expect((await registry.execute('same', {}, call)).content).toBe('新的');
     offOld();
     expect((await registry.execute('same', {}, call)).content).toBe('新的');

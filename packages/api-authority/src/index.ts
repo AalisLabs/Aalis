@@ -12,7 +12,7 @@ import { defineService } from '@aalis/core';
 // ExecutionGuard / ExecutionGuardContext；消费权限服务的插件导入 AuthorityService。
 
 import type {} from '@aalis/api-host-config'; // declaration merging 锚点（下方 ConfigDocument 增强）
-import type { TextRef } from '@aalis/schema-i18n';
+import { fingerprint, type TextRef } from '@aalis/schema-i18n';
 import { type FromTurn, type IncomingMessage, onePerson, oneSpeaker } from '@aalis/schema-message';
 
 /** 细粒度能力标识，如 tool:file.write、command:shutdown */
@@ -65,10 +65,23 @@ export interface InboundTurn {
   messageId?: string;
 }
 
+/**
+ * 只指一条登记的写法：名字接下划线与 source 的 FNV-1a 32 位散列（按 UTF-16 码元）的前 4 位十六进制，不依赖运行环境。工具与指令的
+ * source 是登记方的实例 id，技能是贡献的全局键；限场所的另接 `\0` 与场所键。所以重启、重新登记后不变，换了场所（提升）后变
+ */
+export function hashedName(name: string, source: string): string {
+  return `${name}_${fingerprint(source).slice(0, 4)}`;
+}
+
 /** 执行守卫上下文 —— 操作执行前权限检查的最小信息 */
 export interface ExecutionGuardContext {
   /** 操作名称（指令名 / 工具名） */
   name: string;
+  /**
+   * 只指这一条登记（指令是跑的那一层）的写法（{@link hashedName}）。能力串有两种写法：`<type>:<name>` 管所有叫这个名字的，
+   * `<type>:<alias>` 只管这一条；全局禁用与权限组放行任一个命中即算，门槛覆盖带 hash 的压过不带的
+   */
+  alias: string;
   /** 操作类型 */
   type: 'command' | 'tool';
   /** 操作的权限声明（没写的已按 {@link UNDECLARED_POLICY} 补上）；owner 在 config.authorityOverrides 里改的由守卫叠上 */
@@ -215,6 +228,11 @@ export type ExecutionGuard = (ctx: ExecutionGuardContext) => Promise<Verdict>;
 export interface AuthorizeRequest {
   /** 操作主能力（tool:<name> / command:<name> / setting:<实例 id>/<键>） */
   capability: CapabilityId;
+  /**
+   * 只指这一条登记的能力串（`<type>:<alias>`，见 {@link ExecutionGuardContext.alias}）：给了的两种写法都认，全局禁用与权限组放行
+   * 任一个命中即算，门槛覆盖带 hash 的压过不带的
+   */
+  alias?: CapabilityId;
   /** 操作声明的门槛（工具与指令是权限声明的普通门槛，会话设置项是字段声明的）；owner 在 config.authorityOverrides 里改过的按改过的 */
   level: Threshold;
   /** 被裁决的工具所属的工具分组（工具一路由执行器填，指令没有）：权限组的 `tool-group:` 条目按它覆盖，权限服务不反查工具表 */
@@ -273,7 +291,8 @@ export interface AuthorityService {
    * 统一权限闸 —— tools / commands 的执行守卫在操作边界调用本方法。全局硬禁拒；名单里有人被封禁（level < 0）拒；名单里每个人
    * 各自过（是 owner，或等级不低于门槛，或所属权限组覆盖这个操作），人人都过才放行。空名单按一个查不到记录的人算（0 级、没有组、
    * 不是 owner）。等级与组每次判时现查。
-   * 门槛取 config.authorityOverrides 里这个能力的 level，没有时取 request.level，组的放行条目取自 config.authorityGroups。
+   * 门槛取 config.authorityOverrides 里这个能力的 level（给了 alias 的，带 hash 的那条压过不带的），没有时取 request.level，组的放行
+   * 条目取自 config.authorityGroups。
    * 门槛不够时拒绝语的当前等级写没过的人里最低的；门槛为只有 owner 时拒绝语写只限 owner，不写 Infinity。
    * @returns null 放行；否则为拒绝原因，可以是文字对象（读法同 {@link ExecutionGuard} 的返回值）
    */
@@ -308,17 +327,21 @@ declare module '@aalis/api-host-config' {
   interface ConfigDocument {
     /** owner 列表（owner = `*`，拥有一切） */
     owners?: UserIdentity[];
-    /** 全局能力封禁（glob）：命中即拒，连 owner 都压过（系统级硬禁用，慎用）。 */
+    /**
+     * 全局能力封禁（glob）：命中即拒，连 owner 都压过（系统级硬禁用，慎用）。工具与指令写名字的管所有叫这个名字的，写名字加 hash
+     * （{@link hashedName}）的只管那一条
+     */
     deniedCapabilities?: string[];
     /**
      * owner 对单条操作的权限声明的覆盖（能力键 `type:name`，如 `tool:weather`、`setting:<实例 id>/<键>`）：写了的那几项代替
-     * 插件的声明，门槛可以写成只有 owner，也可以把只有 owner 调低；确认的覆盖不分人，对所有会话生效
+     * 插件的声明，门槛可以写成只有 owner，也可以把只有 owner 调低；确认的覆盖不分人，对所有会话生效。工具与指令的键写名字的管
+     * 所有叫这个名字的，写名字加 hash 的只管那一条，两条都有时带 hash 的那条的各项压过不带的
      */
     authorityOverrides?: Record<string, Partial<OperationPolicy>>;
     /**
-     * 权限组：组名 → 放行条目。条目写成 `tool:<名或通配>`、`command:<名或通配>`（通配同 deniedCapabilities）或
-     * `tool-group:<工具分组名>`（工具的分组里有它即覆盖）；裸 `*` 与别的前缀不命中任何操作。组只加放行：等级不够的操作，
-     * 所属组里有一条覆盖它即放行；硬禁与封禁照旧先拒，确认照旧。成员记在实现的用户数据里，指向没定义的组不放行。
+     * 权限组：组名 → 放行条目。条目写成 `tool:<名或通配>`、`command:<名或通配>`（名字加 hash 的只放那一条，通配同
+     * deniedCapabilities）或 `tool-group:<工具分组名>`（工具的分组里有它即覆盖）；裸 `*` 与别的前缀不命中任何操作。组只加放行：
+     * 等级不够的操作，所属组里有一条覆盖它即放行；硬禁与封禁照旧先拒，确认照旧。成员记在实现的用户数据里，指向没定义的组不放行。
      */
     authorityGroups?: Record<string, string[]>;
   }

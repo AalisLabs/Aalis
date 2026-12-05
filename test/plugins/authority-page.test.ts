@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { type AuthorityService, authority, type OperationPolicy } from '../../packages/api-authority/src/index.js';
+import {
+  type AuthorityService,
+  authority,
+  hashedName,
+  type OperationPolicy,
+} from '../../packages/api-authority/src/index.js';
 import {
   type CommandBuilder,
   type CommandHandler,
@@ -61,12 +66,15 @@ function fakeCommandService(
   } as unknown as CommandService;
 }
 
+/** 工具的能力键写只指这一条登记的写法（名字加按所属插件算的 hash） */
+const toolKey = (name: string, plugin: string) => `tool:${hashedName(name, plugin)}`;
+
 function fakeToolService(nodes: OpNode[], groups: string[]): ToolService {
   return {
     register: () => () => {},
     registerGroup: () => () => {},
     getGroups: () => groups.map(name => ({ name, label: name, pluginName: 'zz-a' })),
-    getAll: () => nodes,
+    getAll: () => nodes.map(node => ({ ...node, alias: hashedName(node.name, node.pluginName), exposed: node.name })),
     setExecutionGuard: () => {},
   } as unknown as ToolService;
 }
@@ -345,8 +353,8 @@ describe('权限组', () => {
       toolGroups: ['system', 'search'],
     });
     expect(await options('authority-operations')).toEqual([
-      { value: 'command:draw', label: 'command:draw' },
-      { value: 'tool:draw', label: 'tool:draw' },
+      { value: 'command:draw', label: 'command:draw', description: '/draw' },
+      { value: toolKey('draw', 'zz-a'), label: toolKey('draw', 'zz-a'), description: 'draw（zz-a）' },
       { value: 'tool-group:system', label: 'tool-group:system' },
       { value: 'tool-group:search', label: 'tool-group:search' },
     ]);
@@ -418,6 +426,9 @@ describe('Owner', () => {
 });
 
 describe('操作门槛', () => {
+  const PUB = toolKey('pub', 'zz-a');
+  const RES = toolKey('res', 'zz-a');
+  const SEN = toolKey('sen', 'zz-b');
   const OPS: OpNode[] = [
     { name: 'pub', pluginName: 'zz-a', policy: { level: 0, confirm: true } },
     { name: 'res', pluginName: 'zz-a', policy: { level: 'owner', inScope: 0, confirm: false } },
@@ -429,7 +440,7 @@ describe('操作门槛', () => {
   it('按插件分组；详情里每项带插件的声明与生效的声明（门槛、范围内门槛、确认），指令与工具两半都有', async () => {
     const { pages } = await boot({
       operations: OPS,
-      config: { authorityOverrides: { 'tool:pub': { level: 4, confirm: false }, 'tool:res': { inScope: 2 } } },
+      config: { authorityOverrides: { [PUB]: { level: 4, confirm: false }, [RES]: { inScope: 2 } } },
     });
     expect(await pages.data('authority', 'groups')).toEqual([
       { plugin: 'zz-a', count: 4, overridden: 2 },
@@ -437,11 +448,11 @@ describe('操作门槛', () => {
     ]);
     expect((await rowsOf(pages, 'zz-b')).map(row => [row.capability, row.declared, row.effective])).toEqual([
       ['command:sen', '1', '1'],
-      ['tool:sen', '1', '1'],
+      [SEN, '1', '1'],
     ]);
     const zzA = await rowsOf(pages, 'zz-a');
-    expect(zzA.find(row => row.capability === 'tool:pub')).toMatchObject({
-      display: 'pub',
+    expect(zzA.find(row => row.capability === PUB)).toMatchObject({
+      display: 'pub（zz-a）',
       kind: '工具',
       declared: '0；要确认',
       effective: '4',
@@ -449,7 +460,7 @@ describe('操作门槛', () => {
       level: '4',
       confirm: 'no',
     });
-    expect(zzA.find(row => row.capability === 'tool:res')).toMatchObject({
+    expect(zzA.find(row => row.capability === RES)).toMatchObject({
       declared: '只有 owner；范围内 0',
       effective: '只有 owner；范围内 2',
       inScope: '2',
@@ -459,20 +470,20 @@ describe('操作门槛', () => {
 
   it('改门槛与确认写进 authorityOverrides；留空的项按插件的声明，全留空即删掉这一条；写法不对与不认识的操作回错误', async () => {
     const { act, config } = await boot({ operations: OPS });
-    const set = (input: Record<string, string>) => act('setToolPolicy', { rowKey: 'tool:pub', input });
-    expect(await set({ level: 'owner', confirm: 'no' })).toBe('tool:pub 现在是：只有 owner');
-    expect(config.get('authorityOverrides')).toEqual({ 'tool:pub': { level: 'owner', confirm: false } });
-    expect(await set({ level: '3' })).toBe('tool:pub 现在是：3；要确认');
-    expect(config.get('authorityOverrides')).toEqual({ 'tool:pub': { level: 3 } });
+    const set = (input: Record<string, string>) => act('setToolPolicy', { rowKey: PUB, input });
+    expect(await set({ level: 'owner', confirm: 'no' })).toBe(`${PUB} 现在是：只有 owner`);
+    expect(config.get('authorityOverrides')).toEqual({ [PUB]: { level: 'owner', confirm: false } });
+    expect(await set({ level: '3' })).toBe(`${PUB} 现在是：3；要确认`);
+    expect(config.get('authorityOverrides')).toEqual({ [PUB]: { level: 3 } });
     // 表单里没填的门槛交上来是空串，与没交一样按插件的声明
-    expect(await set({ level: '', inScope: '' })).toBe('tool:pub 已恢复插件的声明');
+    expect(await set({ level: '', inScope: '' })).toBe(`${PUB} 已恢复插件的声明`);
     expect(config.get('authorityOverrides')).toEqual({});
-    expect(await act('setToolPolicy', { rowKey: 'tool:res', input: { inScope: '2' } })).toBe(
-      'tool:res 现在是：只有 owner；范围内 2',
+    expect(await act('setToolPolicy', { rowKey: RES, input: { inScope: '2' } })).toBe(
+      `${RES} 现在是：只有 owner；范围内 2`,
     );
-    expect(config.get('authorityOverrides')).toEqual({ 'tool:res': { inScope: 2 } });
+    expect(config.get('authorityOverrides')).toEqual({ [RES]: { inScope: 2 } });
     await expect(set({ level: 'abc' })).rejects.toThrow();
-    expect(config.get('authorityOverrides')).toEqual({ 'tool:res': { inScope: 2 } });
+    expect(config.get('authorityOverrides')).toEqual({ [RES]: { inScope: 2 } });
     await expect(act('setToolPolicy', { rowKey: 'tool:none', input: { level: '1' } })).rejects.toThrow(
       '500 没有操作 tool:none',
     );
@@ -498,7 +509,7 @@ describe('操作门槛', () => {
         .filter(entry => entry.visibleWhen && row[entry.visibleWhen] === true)
         .map(entry => entry.action);
     };
-    expect([shown('tool:pub'), shown('command:pub'), shown('setting:zz-a/llm')]).toEqual([
+    expect([shown(PUB), shown('command:pub'), shown('setting:zz-a/llm')]).toEqual([
       ['setToolPolicy'],
       ['setCommandPolicy'],
       ['setSettingLevel'],
@@ -522,20 +533,20 @@ describe('操作门槛', () => {
   it('整组设门槛：这一组的每项都写入、别的项与别的组不动；留空只去掉这一组的门槛覆盖', async () => {
     const { act, config } = await boot({
       operations: OPS,
-      config: { authorityOverrides: { 'tool:sen': { level: 1 }, 'tool:pub': { confirm: false } } },
+      config: { authorityOverrides: { [SEN]: { level: 1 }, [PUB]: { confirm: false } } },
     });
     expect(await act('setGroupLevel', { rowKey: 'zz-a', input: { level: 'owner' } })).toBe(
       'zz-a 的 4 项操作门槛已设为：只有 owner',
     );
     expect(config.get('authorityOverrides')).toEqual({
-      'tool:sen': { level: 1 },
-      'tool:pub': { confirm: false, level: 'owner' },
+      [SEN]: { level: 1 },
+      [PUB]: { confirm: false, level: 'owner' },
       'command:pub': { level: 'owner' },
       'command:res': { level: 'owner' },
-      'tool:res': { level: 'owner' },
+      [RES]: { level: 'owner' },
     });
     expect(await act('setGroupLevel', { rowKey: 'zz-a', input: {} })).toBe('zz-a 的 4 项操作的门槛已恢复插件的声明');
-    expect(config.get('authorityOverrides')).toEqual({ 'tool:sen': { level: 1 }, 'tool:pub': { confirm: false } });
+    expect(config.get('authorityOverrides')).toEqual({ [SEN]: { level: 1 }, [PUB]: { confirm: false } });
   });
 
   it('守卫与帮助按覆盖裁决：写坏的覆盖项不算，按插件的声明', async () => {

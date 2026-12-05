@@ -77,16 +77,16 @@ type ToolCallRequest = Omit<ToolCallContext, 'approveFor'>; // 调用方交给�
 
 ```ts
 register(tool: Omit<RegisteredTool, 'pluginName'>, contextId: string, seat: string): () => void;
-getDefinitions(filter?: { groups?: string[] }): ToolDefinition[];
-getSummaries(filter?: { groups?: string[] }): ToolSummary[];
-getAll(): Array<{ name; description; pluginName; policy; groups? }>;
+getDefinitions(filter?: { groups?: string[]; sessionId?: string }): ToolDefinition[];
+getSummaries(filter?: { groups?: string[]; sessionId?: string }): ToolSummary[];
+getAll(): Array<{ name; alias; exposed; place?; description; pluginName; policy; groups?; display? }>;
 execute(toolName, args, callCtx: ToolCallRequest): Promise<ToolExecutionResult>;
 setExecutionGuard(guard: ExecutionGuard | undefined): void; // 传 undefined 摘掉，退回 fail-closed
 registerGroup(group: Omit<ToolGroupInfo, 'pluginName'>, contextId: string, seat: string): () => void;
 getGroups(): ToolGroupInfo[];
 ```
 
-插件侧不要自己传 `contextId` 与 `seat`（登记方的位次，门面填；同名工具位次靠前的那条生效）。`getDefinitions`/`getSummaries`：**不传 `groups` 时只返回「无分组」的通用工具**；`'*'` 表示全部分组。
+插件侧不要自己传 `contextId` 与 `seat`（登记方的位次，门面填）。`getDefinitions`/`getSummaries`：**不传 `groups` 时只返回「无分组」的通用工具**；`'*'` 表示全部分组；给了 `sessionId` 另列这个会话的场所里限场所的工具，不给只列处处可见的。名字写露出的：同名的几条都留着，排在后面的露出 `名字_hash`（规则见 [api-tools](../api/api-tools.md#同名场所与让位)）。
 
 **执行面过同一道闸**：`execute` 在调用方给了 `enabledGroups` 时按同样判据校验。
 
@@ -179,7 +179,7 @@ const result = tools.present
 
 ## 6. 能力 / 风险 → 影响
 
-工具是受 authority 管的「能力」，`tool:<name>` 即其 capability id。两条正交轴：门槛与确认，都写在权限声明 `policy` 里。`getAll()` 交出的 `policy` 已按 `UNDECLARED_POLICY` 补上，不含 owner 在权限配置里的覆盖。
+工具是受 authority 管的「能力」，`tool:<name>` 即其 capability id，管所有叫这个名字的；`tool:<名字_hash>` 只管那一条登记。两条正交轴：门槛与确认，都写在权限声明 `policy` 里。`getAll()` 交出的 `policy` 已按 `UNDECLARED_POLICY` 补上，不含 owner 在权限配置里的覆盖。
 
 **提供者必须遵守**：每个工具写对权限声明：碰本机的普通门槛写 `'owner'`；还没接触及判定的写/删/执行类要确认，接上的（文件工具、`cd`、office 的读写）不声明确认，问不问只看档位与判定（`http_download` 接上了仍要确认：存的是网上来的内容）（见 [security-model](../concepts/security-model.md#插件作者怎么写权限声明)）。取模型、用户或外来消息给的网址走网络服务的 `fetchUntrusted`。插件自己的数据走 storage URI；按模型给的本机路径读写的，先经触及服务签发的凭据交判定，再经存储的本机文件视图读写（见 [plugin-tool-system](../plugins/plugin-tool-system.md#路径与当前目录)）。
 
@@ -189,7 +189,7 @@ const result = tools.present
 
 - **守卫缺失 = fail-closed（拒绝）**：若 `plugin-authority` 未加载，参考实现等同所有人都是默认等级、没人能确认——普通门槛高于默认等级或要确认的工具一律拒绝并提示缺少权限插件，默认等级可用且无需确认的工具照常执行；声明了 `scoped` 的交来的判定里有拒的（判不出来历）照样拒。
 - **`http_download`** 只有 owner、要确认（`{ level: 'owner', confirm: true }`）。新写下载/上传类工具照此挂闸。
-- **重名的几条都留着，位次靠前的那条生效**（见 [plugin-tools](../plugins/plugin-tools.md)）。应选用带前缀的工具名。
+- **重名的几条都留着，排在后面的露出名字加 hash、发一条「需要处理」**（见 [plugin-tools](../plugins/plugin-tools.md)）。应选用带前缀的工具名。
 - **参数校验是「轻量」级**：只查 `required` 缺失 + （仅当 `additionalProperties:false` 时）未知键。
 
 ## 8. 交叉链接

@@ -23,9 +23,10 @@
 ```ts
 interface ToolService {
   register(tool: Omit<RegisteredTool, 'pluginName'>, contextId: string, seat: string): () => void;
-  getDefinitions(filter?: { groups?: string[] }): ToolDefinition[];
-  getSummaries(filter?: { groups?: string[] }): ToolSummary[];
-  getAll(): Array<{ name; description; pluginName; policy; groups?; display?; lookup? }>; // policy 已按 UNDECLARED_POLICY 补上，不含 owner 的覆盖
+  getDefinitions(filter?: { groups?: string[]; sessionId?: string }): ToolDefinition[];
+  getSummaries(filter?: { groups?: string[]; sessionId?: string }): ToolSummary[];
+  // 每条登记（含露出 alias 的），按工具表的次序；policy 已按 UNDECLARED_POLICY 补上，不含 owner 的覆盖
+  getAll(): Array<{ name; alias; exposed; place?; description; pluginName; policy; groups?; display?; lookup? }>;
   execute(toolName: string, args: Record<string, unknown>, callCtx: ToolCallRequest): Promise<ToolExecutionResult>;
   setExecutionGuard(guard: ExecutionGuard | undefined): void;
   registerGroup(group: Omit<ToolGroupInfo, 'pluginName'>, contextId: string, seat: string): () => void;
@@ -33,7 +34,17 @@ interface ToolService {
 }
 ```
 
-插件侧不要直接调 `ToolService.register(..., contextId, seat)`。`contextId` 由绑定门面填本次激活 id，`seat` 填登记方的位次（宿主的根是空串，插件是它的实例 id）：工具表先比位次的码元序、同一位次按登记先后，几个激活登记了同名工具时位次靠前的那条生效。
+插件侧不要直接调 `ToolService.register(..., contextId, seat)`。`contextId` 由绑定门面填本次激活 id，`seat` 填登记方的位次（宿主的根是空串，插件是它的实例 id）。
+
+### 同名、场所与让位
+
+工具表的次序先比场所（处处可见的在前），再比让位（没声明 `yields` 的在前），再比位次的码元序，同一位次按登记先后。同名的几条都留着，每条登记露出一个名字：
+
+- 处处可见的登记在全部处处可见的登记里算，限场所的（`place`）在处处可见的加同一场所的登记里算；同名第一条露出原名，其余露出 alias。
+- alias 是只指这一条的写法：`名字_hash`，由 api-authority 的 `hashedName(name, source)` 算，source 是登记方的实例 id，限场所的另接 `\0` 与场所键。重启、重新登记后不变；alias 永远指那一条，用着原名的那条也能按 alias 调用与配置。
+- 露出的名字与会话开了哪些分组无关；排前的那条撤回后，下一条在下一次取清单时回原名。
+- `getDefinitions`、`getSummaries` 给了 `sessionId` 列处处可见的与这个会话的场所的（子会话取根会话的场所），不给只列处处可见的；名字写露出的。`execute` 在调用所在会话看得见的登记里按露出的名字或 alias 找。`getAll` 列每条登记，带 `alias`、`exposed` 与 `place`。
+- 两条同名登记的 alias 相同（两个 source 的 hash 撞上）时，按这个写法只找得到其中一条：执行先按露出的名字找，再按 alias 找，两条都以 alias 露出时找到排在前面的那条。执行器告警点名两方。
 
 `setExecutionGuard` 注入执行守卫；传 `undefined` 摘掉，需要更高等级或确认的工具退回 fail-closed。plugin-authority 激活时注入、停用时摘掉。经审批放行的调用，交给处理函数的与转后台登记的都是调用方交来的上下文，它派生的（结束通知、子任务、定时任务的创建者）带这一轮的人，不换成批的人。
 
@@ -52,6 +63,8 @@ interface RegisteredTool {
   sandboxed?: true;                       // 起命令的工具：调用可以申请出沙箱，见下文「申请参数」
   direct?: true;                          // 总是直接给模型，见下文
   lookup?: true;                          // 只为找工具、本身不做事，见下文
+  place?: string;                         // 只在场所键是它的会话里可见，见上文「同名、场所与让位」
+  yields?: true;                          // 与没声明它的同名登记让位，见上文
 }
 ```
 
@@ -189,7 +202,7 @@ function withToolGroups(bound: BoundTools, groups: string[]): BoundTools;
 
 `withToolGroups` 接 `tools.use`，只覆盖 `register`，其余沿原型链落到原接口，跟着提供者换人。不要对象展开一份 `BoundTools`——提供者的成员经原型链上的活句柄转发，展开只得到 `register` / `registerGroup`。
 
-同一激活内同名（工具名 / 分组名）是替换语义：新登记顶掉旧登记，旧登记的退订闭包随即失效，不会误删新登记。
+同一激活内同名是替换语义（工具按名字加场所，分组按名字）：新登记顶掉旧登记，旧登记的退订闭包随即失效，不会误删新登记；名字相同、场所不同的两条工具都留着。
 
 ## 事件（EventMap）
 

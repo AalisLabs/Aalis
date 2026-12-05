@@ -136,12 +136,14 @@ async function run(caps: Caps): Promise<void> {
       judgment.ok && judgment.ask !== undefined ? [toSource(judgment.ask)] : [],
     );
     const outside = judgments.flatMap(judgment => (judgment.ok && !withinScope(g.people, judgment) ? [judgment] : []));
+    // 两种写法：不带 hash 的管所有叫这个名字的，带 hash 的只管这一条
     const capability = `${g.type}:${g.name}`;
-    // 生效声明：插件的声明叠上 owner 的覆盖。门槛与确认都取它；系统源也评估，防绕过提权，不看物理发言者。要取的全部在范围内、
-    // 声明了范围内门槛的按它
-    const policy = manager.policyOf(capability, g.policy);
+    const alias = `${g.type}:${g.alias}`;
+    // 生效声明：插件的声明叠上 owner 的覆盖（带 hash 的压过不带的）。门槛与确认都取它；系统源也评估，防绕过提权，不看物理发言者。
+    // 要取的全部在范围内、声明了范围内门槛的按它
+    const policy = manager.policyOf(capability, g.policy, alias);
     const level = g.judgments && outside.length === 0 && policy.inScope !== undefined ? policy.inScope : policy.level;
-    const access = manager.access(g.people, capability, level, g.toolGroups);
+    const access = manager.access(g.people, capability, level, g.toolGroups, alias);
     if (access && 'refused' in access) return { ok: false, reason: access.refused };
     // 要 owner 确认：判定要问的一律要（越界或碰受保护的路径是这个会话的档位定的，受信来源也不免）；声明了确认、档位不是全权的
     // 也要（owner 也受它约束，防注入借权），没人可问的受信来源（skipConfirm）只在这一轮的人都是 owner 的账号时免
@@ -420,7 +422,8 @@ const thresholdInput = (text: string | undefined): Threshold | undefined =>
 function defineAuthorityPage({ webui, commands, tools, sessionFields, contributions, config, manager }: PageDeps) {
   /**
    * 指令、工具与设置项统一成「操作」：能力键、所属插件（设置项是实例）、声明（指令与工具按各自的权限声明，设置项按字段声明的
-   * 门槛，没写的只有 owner、不确认；不含 owner 的覆盖）
+   * 门槛，没写的只有 owner、不确认；不含 owner 的覆盖）。工具每条登记一个操作，能力键是只指它的带 hash 的写法，byName 是同时
+   * 管着它的不带 hash 的写法
    */
   const operations = () => {
     const prefix = commands.present ? commands.use.prefix : '/';
@@ -428,14 +431,15 @@ function defineAuthorityPage({ webui, commands, tools, sessionFields, contributi
       ...(commands.present ? commands.use.getAll() : []).map(n => ({
         type: 'command' as const,
         name: n.name,
-        display: `${prefix}${n.name.split('.').join(' ')}`,
+        display: `${prefix}${n.name.split('.').join(' ')}` as string | TextRef,
         pluginName: n.pluginName,
         policy: n.policy as OperationPolicy,
       })),
       ...(tools.present ? tools.use.getAll() : []).map(tool => ({
         type: 'tool' as const,
-        name: tool.name,
-        display: tool.name as string | TextRef,
+        name: tool.alias,
+        byName: `tool:${tool.name}`,
+        display: t('toolOperation', { name: tool.name, plugin: tool.pluginName, place: tool.place ?? 'none' }),
         pluginName: tool.pluginName,
         policy: tool.policy,
       })),
@@ -458,13 +462,15 @@ function defineAuthorityPage({ webui, commands, tools, sessionFields, contributi
   // 另列成员记录里指向的、已删掉的组并标出来：设权限组按这一行预填，原有的组照样能保存
   contributions.use.contribute('webui:options', {
     id: 'authority-operations',
-    list: () =>
-      [
-        ...operations()
-          .filter(op => op.type !== 'setting')
-          .map(op => op.capability),
-        ...(tools.present ? tools.use.getGroups() : []).map(group => `tool-group:${group.name}`),
-      ].map(value => ({ value, label: value })),
+    list: () => [
+      ...operations()
+        .filter(op => op.type !== 'setting')
+        .map(op => ({ value: op.capability, label: op.capability, description: op.display })),
+      ...(tools.present ? tools.use.getGroups() : []).map(group => {
+        const value = `tool-group:${group.name}`;
+        return { value, label: value };
+      }),
+    ],
   });
   contributions.use.contribute('webui:options', {
     id: 'authority-groups',
@@ -546,9 +552,12 @@ function defineAuthorityPage({ webui, commands, tools, sessionFields, contributi
     command: { ...THRESHOLD, confirm: CONFIRM_FIELD },
     setting: THRESHOLD,
   } as const;
-  /** 生效的声明：owner 的覆盖只取这一种操作改得了的项，手写在别处的不生效，也不按它显示 */
+  /** 生效的声明：owner 的覆盖只取这一种操作改得了的项，手写在别处的不生效，也不按它显示；两种写法都有覆盖时带 hash 的压过不带的 */
   const effectiveOf = (op: Operation): OperationPolicy => {
-    const merged = manager.policyOf(op.capability, op.policy);
+    const merged =
+      'byName' in op
+        ? manager.policyOf(op.byName, op.policy, op.capability)
+        : manager.policyOf(op.capability, op.policy);
     const keys = Object.keys(POLICY_INPUTS[op.type]) as Array<keyof OperationPolicy>;
     return { ...op.policy, ...Object.fromEntries(keys.map(key => [key, merged[key]])) };
   };
@@ -922,7 +931,14 @@ function defineAuthorityPage({ webui, commands, tools, sessionFields, contributi
                           display: op.display,
                           kind: KIND_TEXT[op.type],
                           declared: policyText(op.policy),
-                          effective: policyText(effectiveOf(op)),
+                          // 不带 hash 的覆盖也管着这一条时写明：改这一行改不动它
+                          effective:
+                            'byName' in op && Object.hasOwn(set, op.byName)
+                              ? textClauses([
+                                  policyText(effectiveOf(op)),
+                                  t('sharedOverride', { capability: op.byName }),
+                                ])
+                              : policyText(effectiveOf(op)),
                           tool: op.type === 'tool',
                           command: op.type === 'command',
                           setting: op.type === 'setting',

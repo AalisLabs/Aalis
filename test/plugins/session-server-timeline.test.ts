@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent as agentService } from '../../packages/api-agent/src/index.js';
 import { type ApprovalSurface, approvals } from '../../packages/api-approval/src/index.js';
-import { authority } from '../../packages/api-authority/src/index.js';
+import { authority, hashedName } from '../../packages/api-authority/src/index.js';
 import {
   type CheckpointTurn,
   checkpoint,
@@ -1278,6 +1278,41 @@ describe('条目', () => {
     const editLines = [context('前'), removed('旧'), added('新')];
     expect(hunks('c1')).toEqual([{ oldStart: 7, newStart: 7, lines: editLines }]);
     expect(hunks('c2')).toEqual([{ lines: editLines }]);
+  });
+
+  it('同名的两条登记：模型按 alias 调用用着原名的那条时，工具卡用那条的展示', async () => {
+    const { app, server, sm, openTurn } = await setup();
+    await app.plugin(sessionSettingsPlugin, {});
+    await app.plugin(toolsPlugin, {});
+    const edit = (name: string, display: ToolDisplay) =>
+      definePlugin({
+        name,
+        uses: { tools },
+        apply({ tools }) {
+          tools.use.register({
+            definition: {
+              type: 'function',
+              function: { name: 'zz_edit', description: 'zz', parameters: { type: 'object', properties: {} } },
+            },
+            handler: async () => '',
+            display,
+          });
+        },
+      });
+    await app.plugin(edit('zz-a', { kind: 'command', fields: { command: 'path' } }));
+    await app.plugin(edit('zz-b', { kind: 'file-change', fields: { path: 'path', added: 'text' } }));
+    const s = await sm.createSession({ name: 'S' });
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(s.id);
+    const args = { path: 'workspace:/a.md', text: '新' };
+    const alias = hashedName('zz_edit', 'zz-a');
+    const t = openTurn(s.id);
+    await t.toolStart('c1', alias, args);
+    await t.toolReturns('c1', alias, '{}', args);
+    await t.finish('silent');
+    const item = c.timeline(s.id, sub).find(i => i.itemId === 'c1');
+    expect(item?.kind === 'tool-call' && item.display).toMatchObject({ kind: 'command', command: 'workspace:/a.md' });
   });
 
   it('调用途中工具撤了登记、结束时解析不出展示的，工具卡留着开始时的展示', async () => {

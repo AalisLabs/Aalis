@@ -2,6 +2,7 @@ import {
   DEFAULT_AUTHORITY,
   type ExecutionGuard,
   type ExecutionGuardContext,
+  hashedName,
   type Judgment,
   type OperationPolicy,
   thresholdRank,
@@ -14,7 +15,6 @@ import {
   type ToolCallContext,
   type ToolCallRequest,
   type ToolDefinition,
-  type ToolDisplay,
   type ToolExecutionResult,
   type ToolGroupInfo,
   type ToolService,
@@ -79,54 +79,72 @@ interface Approval {
   readonly request?: SandboxEscape;
 }
 
-/** 登记项：工具、发给模型的声明（可转后台的补上两项参数）与让出时限（秒，可转后台的才有） */
+/**
+ * 登记项：工具、发给模型的声明（原名；可转后台的补上两项参数）、让出时限（秒，可转后台的才有）与只指这一条的写法 alias（source 是
+ * 登记方的实例 id，限场所的另接 `\0` 与场所键）
+ */
 interface Entry {
   tool: RegisteredTool;
   definition: ToolDefinition;
   yieldSeconds?: number;
+  alias: string;
   /** 撤回登记时 abort：还在过守卫的调用随之撤掉审批，批下来也不交给它的处理函数 */
   withdrawn: AbortController;
 }
 
-/** 表里的一行：名字、登记方的位次与登记的内容 */
+/** 一条登记此刻露出的样子：露出的名字，与在它可见的范围里用着原名、排在它前面的同名登记（它露出 alias 时有） */
+interface Exposure {
+  entry: Entry;
+  exposed: string;
+  winner?: Entry;
+}
+
+/** 表里的一行：名字、排序的三项（只在哪个场所可见、让不让位、登记方的位次）与登记的内容 */
 interface Row<T> {
   name: string;
+  place?: string;
+  yields?: true;
   seat: string;
   value: T;
 }
 
+/** 两行的先后：处处可见的在前，再没声明让位的在前，再比登记方位次的码元序（宿主的根是空串，排最前；插件是它的实例 id） */
+function rank(a: Omit<Row<unknown>, 'value'>, b: Omit<Row<unknown>, 'value'>): number {
+  return (
+    Number(a.place !== undefined) - Number(b.place !== undefined) ||
+    Number(a.yields === true) - Number(b.yields === true) ||
+    (a.seat < b.seat ? -1 : a.seat > b.seat ? 1 : 0)
+  );
+}
+
 /**
- * 按登记方的位次排的登记表：先比位次的码元序（宿主的根是空串，排最前；插件是它的实例 id），同一位次按登记先后。
- * 不看登记发生的时刻：插件重启、换提供者整批重挂之后各条落回原来的位置。同名的几条都留着，排在前面的那条生效，
- * 它撤回后下一条顶上；同一位次里旧的那条还在时又登记同名的，新的一条排到它前面（生效的换成新的）。经绑定接口再登记
- * 同名的走不到这里：旧的那条先撤回，新的一条按登记先后排在这个登记方那一段的末尾
+ * 按 {@link rank} 排的登记表，三项都相同的按登记先后。不看登记发生的时刻：插件重启、换提供者整批重挂之后各条落回原来的位置。
+ * 同名的几条都留着；三项都相同、场所也相同的旧的那条还在时又登记同名的，新的一条排到它前面。经绑定接口再登记名字与场所都
+ * 相同的走不到这里：旧的那条先撤回，新的一条按登记先后排在这个登记方那一段的末尾
  */
 class SeatTable<T> {
   readonly #rows: Row<T>[] = [];
 
-  /** 登记一条；交回登记之前这个名字生效的那一条（有的话即重名，供调用方告警）与撤回（已撤过时返回 false） */
-  add(name: string, seat: string, value: T): { rival?: T; off: () => boolean } {
-    const rival = this.get(name);
-    const row: Row<T> = { name, seat, value };
-    let at = this.#rows.findIndex(other => other.name === name && other.seat === seat);
-    if (at < 0) for (at = this.#rows.length; at > 0 && this.#rows[at - 1].seat > seat; ) at--;
+  /** 登记一条；交回撤回（已撤过时返回 false） */
+  add(row: Row<T>): () => boolean {
+    let at = this.#rows.findIndex(
+      other => other.name === row.name && other.place === row.place && rank(other, row) === 0,
+    );
+    if (at < 0) for (at = this.#rows.length; at > 0 && rank(this.#rows[at - 1], row) > 0; ) at--;
     this.#rows.splice(at, 0, row);
-    return {
-      rival,
-      off: () => {
-        const index = this.#rows.indexOf(row);
-        if (index >= 0) this.#rows.splice(index, 1);
-        return index >= 0;
-      },
+    return () => {
+      const index = this.#rows.indexOf(row);
+      if (index >= 0) this.#rows.splice(index, 1);
+      return index >= 0;
     };
   }
 
-  /** 这个名字生效的那一条 */
-  get(name: string): T | undefined {
-    return this.#rows.find(row => row.name === name)?.value;
+  /** 全部的行，按表里的次序 */
+  rows(): readonly Row<T>[] {
+    return this.#rows;
   }
 
-  /** 各个名字生效的那一条，按表里的次序 */
+  /** 各个名字排在最前的那一条，按表里的次序 */
   values(): T[] {
     const first = new Map<string, T>();
     for (const row of this.#rows) if (!first.has(row.name)) first.set(row.name, row.value);
@@ -141,8 +159,8 @@ class SeatTable<T> {
  * 消费方声明 @aalis/api-tools 的 `tools` 描述符，经绑定接口注册与查询。
  *
  * 与 plugin-commands/CommandRegistry 同属"中心 Registry 模式"：
- * - 一张按登记方位次排的登记表（见 SeatTable），重名时位次靠前的那条生效并告警；另加四个自带的后台任务工具：
- *   它们的名字保留，同名登记被拒并告警
+ * - 一张按场所、让位与登记方位次排的登记表（见 SeatTable），同名的都留着，每条露出一个名字（见 exposures），被压住的那条露出
+ *   名字加 hash、发一条「需要处理」；另加四个自带的后台任务工具：它们的名字保留，同名登记被拒并告警
  * - register() 返回退订，退订按条目身份，由绑定门面在激活撤回时调用
  * - 通过 setExecutionGuard() 注入统一权限/安全检查钩子：处理函数之前过；声明了 scoped 的在处理函数交取用判定（approveFor）时过
  *
@@ -152,6 +170,8 @@ export class ToolRegistry implements ToolService {
   private readonly tools = new SeatTable<Entry>();
   private readonly taskTools: Map<string, Entry>;
   private readonly _groups = new SeatTable<ToolGroupInfo>();
+  /** 露出 alias 的登记各自的「需要处理」，与发它时用着原名的那一条 */
+  private readonly shadowed = new Map<Entry, { winner: Entry; notice: NoticeHandle }>();
   private logger: Logger;
   private readonly tasks: BackgroundTasks;
   private _guard?: ExecutionGuard;
@@ -161,17 +181,21 @@ export class ToolRegistry implements ToolService {
     tasks: BackgroundTasks,
     /** 这个会话启用的工具分组：插件按会话读「工具分组」 */
     readonly sessionGroups: (sessionId: string, platform?: string) => string[],
-    /** 发一条「需要处理」的提示：参数表里有保留参数、登记没生效的工具 */
+    /** 发一条「需要处理」的提示：参数表里有保留参数、登记没生效的工具，露出 alias 的同名工具 */
     private readonly notify: (notice: Notice) => NoticeHandle,
+    /** 会话的场所键（子会话取根会话的）；取不到时为 undefined，限场所的登记在它里面一条都不出现 */
+    private readonly placeOf: (sessionId: string) => string | undefined,
   ) {
     this.logger = logger.child('tools');
     this.tasks = tasks;
+    const pluginName = '@aalis/plugin-tools';
     this.taskTools = new Map(
       backgroundTaskTools(this.tasks).map(tool => [
         tool.definition.function.name,
         {
-          tool: { ...tool, pluginName: '@aalis/plugin-tools' },
+          tool: { ...tool, pluginName },
           ...this.declare(tool),
+          alias: hashedName(tool.definition.function.name, pluginName),
           withdrawn: new AbortController(),
         },
       ]),
@@ -197,27 +221,97 @@ export class ToolRegistry implements ToolService {
       });
       return () => notice.clear();
     }
+    const { place, yields } = tool;
     const entry: Entry = {
       tool: { ...tool, pluginName: contextId },
       ...this.declare(tool),
+      alias: hashedName(name, place === undefined ? contextId : `${contextId}\u0000${place}`),
       withdrawn: new AbortController(),
     };
-    const { rival, off } = this.tools.add(name, seat, entry);
-    if (rival) {
-      const winner = this.tools.get(name) as Entry;
-      const loser = winner === entry ? rival : entry;
+    // 同名的两条 alias 相同（两个 source 的 hash 撞上）：按这个写法只找得到其中一条（执行先按露出的名字找，再按 alias）
+    const twin = this.tools.rows().find(row => row.value.alias === entry.alias && row.name === name);
+    if (twin && (twin.value.tool.pluginName !== contextId || twin.place !== place)) {
       this.logger.warn(
-        `工具 "${name}" 重名：${winner.tool.pluginName} 的那条生效，${loser.tool.pluginName} 的那条被压住，生效的撤回后顶上`,
+        `工具 "${name}" 的两条登记写法相同（${entry.alias}）：${twin.value.tool.pluginName} 与 ${contextId}，按这个写法只找得到其中一条`,
       );
     }
+    const off = this.tools.add({ name, place, yields, seat, value: entry });
+    this.reviewShadows();
     this.logger.debug(`注册工具: ${name} (来自 ${contextId})`);
-    // 这个登记在跑的调用随撤回一并中止（所属插件停用），不论它此刻是不是生效的那条；还在过守卫的（可转后台与否）不再执行。
+    // 这个登记在跑的调用随撤回一并中止（所属插件停用），不论它此刻露出的是原名还是 alias；还在过守卫的（可转后台与否）不再执行。
     // 中止原因写明撤回登记：普通调用的处理函数按它抛出时，回执就是这句话
     return () => {
       entry.withdrawn.abort(new TextError(t('withdrawn', { name })));
       this.tasks.withdraw(entry, name);
-      if (off()) this.logger.debug(`注销工具: ${name}`);
+      if (off()) {
+        this.reviewShadows();
+        this.logger.debug(`注销工具: ${name}`);
+      }
     };
+  }
+
+  /**
+   * 每条登记露出的名字，按工具表的次序：处处可见的在全部处处可见的登记里算，限场所的在处处可见的加同一场所的登记里算（处处可见的
+   * 都排在限场所的前面），同名第一条露出原名，其余露出 alias。与会话开了哪些分组无关
+   */
+  private exposures(): Exposure[] {
+    const global = new Map<string, Entry>();
+    const byPlace = new Map<string, Map<string, Entry>>();
+    return this.tools.rows().map(({ name, place, value: entry }) => {
+      let scope = global;
+      if (place !== undefined) {
+        scope = byPlace.get(place) ?? new Map<string, Entry>();
+        byPlace.set(place, scope);
+      }
+      const winner = global.get(name) ?? scope.get(name);
+      if (!winner) scope.set(name, entry);
+      return { entry, exposed: winner ? entry.alias : name, ...(winner && { winner }) };
+    });
+  }
+
+  /**
+   * 这个会话看得见的登记：处处可见的与这个会话的场所的；不给会话只有处处可见的。有限场所的登记时才取会话的场所：别的时候用不着
+   */
+  private visible(sessionId: string | undefined): Exposure[] {
+    const all = this.exposures();
+    if (!all.some(({ entry }) => entry.tool.place !== undefined)) return all;
+    const place = sessionId === undefined ? undefined : this.placeOf(sessionId);
+    return all.filter(({ entry }) => entry.tool.place === undefined || entry.tool.place === place);
+  }
+
+  /**
+   * 「需要处理」跟着露出的名字走：露出 alias 的登记发一条，点名两方的插件与露出的写法，用着原名的那条换了人时重发；回原名或撤回
+   * 时清掉。日志在新压住一条时记
+   */
+  private reviewShadows(): void {
+    const now = new Map(this.exposures().flatMap(({ entry, winner }) => (winner ? [[entry, winner] as const] : [])));
+    for (const [entry, { notice }] of this.shadowed) {
+      if (!now.has(entry)) {
+        notice.clear();
+        this.shadowed.delete(entry);
+      }
+    }
+    for (const [entry, winner] of now) {
+      if (this.shadowed.get(entry)?.winner === winner) continue;
+      const { pluginName, place } = entry.tool;
+      const name = entry.definition.function.name;
+      this.logger.warn(
+        `工具 "${name}" 重名：${winner.tool.pluginName} 的那条用原名，${pluginName} 的那条${place === undefined ? '' : `（只在 ${place}）`}以 ${entry.alias} 露出`,
+      );
+      const notice = this.notify({
+        id: `shadowed:${pluginName}:${name}:${place ?? ''}`,
+        level: 'action',
+        title: t('shadowedTitle', { name }),
+        detail: t('shadowedDetail', {
+          name,
+          plugin: pluginName,
+          winner: winner.tool.pluginName,
+          place: place ?? 'none',
+          exposed: entry.alias,
+        }),
+      });
+      this.shadowed.set(entry, { winner, notice });
+    }
   }
 
   /**
@@ -226,7 +320,7 @@ export class ToolRegistry implements ToolService {
    */
   private declare(
     tool: Pick<RegisteredTool, 'definition' | 'policy' | 'background' | 'sandboxed'>,
-  ): Omit<Entry, 'tool' | 'withdrawn'> {
+  ): Pick<Entry, 'definition' | 'yieldSeconds'> {
     const fn = tool.definition.function;
     const added: Record<string, unknown> = tool.sandboxed
       ? { [APPROVAL_PARAM]: SANDBOXED_APPROVAL_SCHEMA }
@@ -259,13 +353,17 @@ export class ToolRegistry implements ToolService {
 
   // ---- 查询 ----
 
-  getDefinitions(filter?: { groups?: string[] }): ToolDefinition[] {
-    return this.filtered(filter).map(e => e.definition);
+  getDefinitions(filter?: { groups?: string[]; sessionId?: string }): ToolDefinition[] {
+    return this.filtered(filter).map(({ entry: { definition }, exposed }) =>
+      exposed === definition.function.name
+        ? definition
+        : { ...definition, function: { ...definition.function, name: exposed } },
+    );
   }
 
-  getSummaries(filter?: { groups?: string[] }): ToolSummary[] {
-    return this.filtered(filter).map(({ tool: t }) => ({
-      name: t.definition.function.name,
+  getSummaries(filter?: { groups?: string[]; sessionId?: string }): ToolSummary[] {
+    return this.filtered(filter).map(({ entry: { tool: t }, exposed }) => ({
+      name: exposed,
       description: t.definition.function.description,
       groups: t.groups,
       direct: t.direct,
@@ -284,48 +382,51 @@ export class ToolRegistry implements ToolService {
   }
 
   /**
-   * 分组过滤：无分组的通用工具恒可见；带分组的只在命中 `groups` 时可见，`'*'` 表示全部分组。
+   * 这个会话看得见的登记再按分组过滤：无分组的通用工具恒可见；带分组的只在命中 `groups` 时可见，`'*'` 表示全部分组。
    * 未指定（或为空）即只给通用工具——多人平台上 public 工具的可达性靠这道闸
    * （docs/concepts/security-model.md）；哪一层都没设时给什么见插件入口的 unsetGroups。
    * 可见的工具里有可转后台的，才连同四个后台任务工具
    */
-  private filtered(filter?: { groups?: string[] }): Entry[] {
-    const visible = this.tools.values().filter(e => this.groupAllowed(e.tool, filter?.groups ?? []));
-    return visible.some(e => e.yieldSeconds !== undefined) ? [...visible, ...this.taskTools.values()] : visible;
+  private filtered(filter?: { groups?: string[]; sessionId?: string }): Exposure[] {
+    const visible = this.visible(filter?.sessionId).filter(e => this.groupAllowed(e.entry.tool, filter?.groups ?? []));
+    return visible.some(e => e.entry.yieldSeconds !== undefined) ? [...visible, ...this.taskExposures()] : visible;
   }
 
-  /** 后台任务工具：执行面与列举面同一判据；调用方没给 enabledGroups 时不过分组闸，有可转后台的工具即可用 */
-  private taskTool(name: string, groups: readonly string[] | undefined): Entry | undefined {
+  /** 四个后台任务工具露出原名 */
+  private taskExposures(): Exposure[] {
+    return [...this.taskTools.values()].map(entry => ({ entry, exposed: entry.definition.function.name }));
+  }
+
+  /** 后台任务工具：执行面与列举面同一判据；调用方没给 enabledGroups 时不过分组闸，看得见的登记里有可转后台的即可用 */
+  private taskTool(name: string, groups: readonly string[] | undefined, visible: Exposure[]): Entry | undefined {
     const entry = this.taskTools.get(name);
     if (!entry) return undefined;
-    const available = this.tools
-      .values()
-      .some(e => e.yieldSeconds !== undefined && (!groups || this.groupAllowed(e.tool, groups)));
+    const available = visible.some(
+      ({ entry: e }) => e.yieldSeconds !== undefined && (!groups || this.groupAllowed(e.tool, groups)),
+    );
     return available ? entry : undefined;
   }
 
-  getAll(): Array<{
-    name: string;
-    description: string;
-    pluginName: string;
-    policy: OperationPolicy;
-    groups?: string[];
-    display?: ToolDisplay;
-    lookup?: true;
-  }> {
-    return this.filtered({ groups: ['*'] }).map(({ tool: t }) => ({
-      name: t.definition.function.name,
-      description: t.definition.function.description,
-      pluginName: t.pluginName,
-      policy: policyOf(t),
-      groups: t.groups,
-      display: t.display,
-      lookup: t.lookup,
-    }));
+  getAll(): ReturnType<ToolService['getAll']> {
+    const all = this.exposures();
+    return [...all, ...(all.some(e => e.entry.yieldSeconds !== undefined) ? this.taskExposures() : [])].map(
+      ({ entry: { tool: t, alias }, exposed }) => ({
+        name: t.definition.function.name,
+        alias,
+        exposed,
+        ...(t.place !== undefined && { place: t.place }),
+        description: t.definition.function.description,
+        pluginName: t.pluginName,
+        policy: policyOf(t),
+        groups: t.groups,
+        display: t.display,
+        lookup: t.lookup,
+      }),
+    );
   }
 
   registerGroup(group: Omit<ToolGroupInfo, 'pluginName'>, contextId: string, seat: string): () => void {
-    const { off } = this._groups.add(group.name, seat, { ...group, pluginName: contextId });
+    const off = this._groups.add({ name: group.name, seat, value: { ...group, pluginName: contextId } });
     this.logger.debug(`注册工具分组: ${group.name} (来自 ${contextId})`);
     return () => {
       if (off()) this.logger.debug(`注销工具分组: ${group.name}`);
@@ -342,15 +443,14 @@ export class ToolRegistry implements ToolService {
     this._guard = guard;
   }
 
-  /** 工具名未命中时，按下划线分词的 token 交集 + 子串关系给出近似建议（最多 3 个）。 */
-  private suggestToolNames(query: string, enabledGroups?: readonly string[]): string[] {
+  /** 工具名未命中时，按下划线分词的 token 交集 + 子串关系给出近似建议（最多 3 个），只在调用所在会话看得见的登记里找 */
+  private suggestToolNames(query: string, enabledGroups: readonly string[] | undefined, visible: Exposure[]): string[] {
     const q = query.toLowerCase();
     const qTokens = new Set(q.split(/[_\s-]+/).filter(Boolean));
     const scored: Array<{ name: string; score: number }> = [];
-    for (const { tool } of this.tools.values()) {
-      const name = tool.definition.function.name;
+    for (const { entry, exposed: name } of visible) {
       // 不把本会话未暴露分组的工具名建议回模型：那等于替它把闸外的名字念一遍
-      if (enabledGroups && !this.groupAllowed(tool, enabledGroups)) continue;
+      if (enabledGroups && !this.groupAllowed(entry.tool, enabledGroups)) continue;
       const n = name.toLowerCase();
       let score = 0;
       if (n.includes(q) || q.includes(n)) score += 2;
@@ -368,11 +468,15 @@ export class ToolRegistry implements ToolService {
     args: Record<string, unknown>,
     callCtx: ToolCallRequest,
   ): Promise<ToolExecutionResult> {
-    const entry = this.tools.get(toolName) ?? this.taskTool(toolName, callCtx.enabledGroups);
+    // 按露出的名字找，再按 alias 找：alias 永远指那一条，用着原名的那条也认
+    const visible = this.visible(callCtx.sessionId);
+    const entry =
+      (visible.find(e => e.exposed === toolName) ?? visible.find(e => e.entry.alias === toolName))?.entry ??
+      this.taskTool(toolName, callCtx.enabledGroups, visible);
     if (!entry) {
       // LLM 常臆造工具名（如把 send_attachment 叫成 send_image）。给出近似名建议，
       // 让模型本轮直接纠正调用，而不是再花一轮 search_tools 找正确名字。
-      const suggestions = this.suggestToolNames(toolName, callCtx.enabledGroups);
+      const suggestions = this.suggestToolNames(toolName, callCtx.enabledGroups, visible);
       const hint = suggestions.length > 0 ? `，你是否想用：${suggestions.join(' / ')}` : '';
       return failure(`工具 "${toolName}" 未找到${hint}`);
     }
@@ -433,7 +537,7 @@ export class ToolRegistry implements ToolService {
       const guarded = call ? AbortSignal.any([signal, call.controller.signal]) : signal;
       // 声明了 scoped 的在处理函数交判定时过守卫（approveFor）
       if (!tool.scoped) {
-        const verdict = await this.guard(tool, toolArgs, { ...callCtx, signal: guarded }, approval);
+        const verdict = await this.guard(entry, toolArgs, { ...callCtx, signal: guarded }, approval);
         // 撤回与中止先认，守卫因此撤掉审批的拒绝不算这次调用的结局：撤回的登记的处理函数是旧实例的闭包，可转后台与否都不再交给
         // 它；同名的新登记也不接手，审批按的是这个登记的声明
         if (withdrawn.aborted || call?.controller.signal.aborted) return failure('调用已中止，未执行');
@@ -451,7 +555,7 @@ export class ToolRegistry implements ToolService {
         return this.invoke(tool, toolArgs, {
           ...running,
           output: this.tasks.outputFor(callCtx),
-          approveFor: judgments => this.guard(tool, toolArgs, running, approval, judgments),
+          approveFor: judgments => this.guard(entry, toolArgs, running, approval, judgments),
           ...escaping,
         });
       }
@@ -462,7 +566,7 @@ export class ToolRegistry implements ToolService {
         ctx: callCtx,
         display: tool.display,
         scoped: tool.scoped === true,
-        approve: (ctx, judgments) => this.guard(tool, toolArgs, ctx, approval, judgments),
+        approve: (ctx, judgments) => this.guard(entry, toolArgs, ctx, approval, judgments),
         invoke: ctx => this.invoke(tool, toolArgs, { ...ctx, ...escaping }),
       });
     } finally {
@@ -472,7 +576,7 @@ export class ToolRegistry implements ToolService {
 
   /** 这次调用交给执行守卫的上下文；approval 是调用里写的申请，judgments 是处理函数交的判定 */
   private guardContext(
-    tool: RegisteredTool,
+    { tool, alias }: Entry,
     args: Record<string, unknown>,
     callCtx: ToolCallRequest,
     approval: Approval,
@@ -480,6 +584,7 @@ export class ToolRegistry implements ToolService {
   ): ExecutionGuardContext {
     return {
       name: tool.definition.function.name,
+      alias,
       type: 'tool',
       policy: policyOf(tool),
       sessionId: callCtx.sessionId,
@@ -503,12 +608,13 @@ export class ToolRegistry implements ToolService {
    * 审批：期间回合若已被停下（停止键、禁言、停机等），不替停下的回合执行
    */
   private async guard(
-    tool: RegisteredTool,
+    entry: Entry,
     args: Record<string, unknown>,
     callCtx: ToolCallRequest,
     approval: Approval,
     judgments?: readonly Judgment[],
   ): Promise<Verdict> {
+    const { tool } = entry;
     const toolName = tool.definition.function.name;
     const aborted: Verdict = { ok: false, reason: '回合已中止，未执行' };
     if (!this._guard) {
@@ -524,7 +630,7 @@ export class ToolRegistry implements ToolService {
       }
       return callCtx.signal?.aborted ? aborted : { ok: true };
     }
-    const verdict = await this._guard(this.guardContext(tool, args, callCtx, approval, judgments));
+    const verdict = await this._guard(this.guardContext(entry, args, callCtx, approval, judgments));
     if (!verdict.ok) {
       this.logger.warn(`工具 ${toolName} 被执行守卫拦截: ${toSource(verdict.reason)}`);
       return verdict;

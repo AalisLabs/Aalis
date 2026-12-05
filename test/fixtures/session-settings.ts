@@ -181,8 +181,8 @@ export function fieldsPlugin<const S extends ConfigSchema>(
 
 /**
  * 会话设置的替身：只交各会话的本会话层，会话 id → 这一层的值（不分实例，读取器只取自己 schema 里的键），与按读取时给的平台
- * （SessionAt 的 platform）交的平台档，平台 → 这一层的值；没有种类，不按 appliesTo 筛。改 values 之后下一次读取即生效。验写入、
- * 门槛与层表的用例装真的会话设置插件（{@link startSettings}）
+ * （SessionAt 的 platform）交的平台档，平台 → 这一层的值；没有种类，不按 appliesTo 筛，不列登记的设置项。改 values 之后下一次
+ * 读取即生效。验写入、门槛与层表的用例装真的会话设置插件（{@link startSettings}）
  */
 export function sessionValuesPlugin(
   values: Record<string, Record<string, unknown>>,
@@ -194,6 +194,7 @@ export function sessionValuesPlugin(
     apply: ({ provide }) => {
       provide.use(sessionSettings, {
         register: () => () => {},
+        getAll: () => [],
         chain: (_plugin: string, sessionId: string, at?: SessionAt) => {
           const platform = at?.platform === undefined ? undefined : platforms[at.platform];
           return {

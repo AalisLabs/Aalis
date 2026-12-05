@@ -90,6 +90,8 @@ interface AccessInput {
   denied?: readonly string[];
   /** 被裁决的能力串（command:x / tool:x） */
   capability: string;
+  /** 只指这一条登记的能力串（command:x_hash / tool:x_hash）：硬禁与组条目命中它与 capability 任一个即算 */
+  alias?: string;
   /** 触发者所属各组的放行条目合集（没有组即空）；写法不对的条目不命中任何操作 */
   granted: readonly string[];
   /** 被裁决的工具所属的工具分组（指令没有） */
@@ -98,11 +100,13 @@ interface AccessInput {
 
 /** 等级与权限组裁决（见文件头优先级）：放行（allow）、拒（refuse：硬禁与封禁）或门槛不够（below） */
 export function resolveAccess(input: AccessInput): 'allow' | 'refuse' | 'below' {
-  if (matchAnyCap(input.denied ?? [], input.capability)) return 'refuse'; // 1. 全局硬禁，压过 owner
+  const capabilities = input.alias === undefined ? [input.capability] : [input.capability, input.alias];
+  if (capabilities.some(cap => matchAnyCap(input.denied ?? [], cap))) return 'refuse'; // 1. 全局硬禁，压过 owner
   if (input.isOwner) return 'allow'; // 2. owner（∞）
   if (input.level < 0) return 'refuse'; // 3. 封禁，负数的门槛也不放行
   if (input.level >= input.minLevel) return 'allow'; // 4. 等级门槛
-  return grantsCover(input.granted, input.capability, input.toolGroups) ? 'allow' : 'below'; // 5. 所属组覆盖
+  // 5. 所属组覆盖
+  return capabilities.some(cap => grantsCover(input.granted, cap, input.toolGroups)) ? 'allow' : 'below';
 }
 
 /** 判类别要的那几项：发起它的那一轮还原成的一轮没有会话 */

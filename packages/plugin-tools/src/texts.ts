@@ -1,5 +1,5 @@
 // 本插件自己的原文字典：显示名与后台任务的配置项，宿主写的后台任务中断原因与结束通知给人看的那句，按会话字段「工具分组」的
-// 称呼、说明、没设时的含义与此刻实际在用的值的称呼
+// 称呼、说明、没设时的含义与此刻实际在用的值的称呼，登记没生效与同名工具的「需要处理」
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -25,6 +25,9 @@ const SOURCE = {
   reservedParamTitle: '工具 {name} 没有登记上',
   reservedParamDetail:
     '{plugin} 登记的工具 {name} 的参数表里有保留参数 {param}，它是执行器写审批原因用的。改掉这个参数名再重新启用 {plugin}',
+  shadowedTitle: '工具 {name} 重名',
+  shadowedDetail:
+    '{plugin} 登记的工具 {name}{place, select, none {} other {（只在 {place} 的会话里）}}与 {winner} 登记的同名、排在它后面，给模型的名字是 {exposed}。改掉其中一个的名字，或停用其中一个',
 } as const;
 export type Source = typeof SOURCE;
 

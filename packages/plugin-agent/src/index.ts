@@ -866,7 +866,9 @@ class DefaultAgent implements AgentService {
       const enabledGroups = this.caps.tools.present ? this.caps.tools.use.sessionGroups(sessionId, platform) : [];
       this.logger.debug(`工具分组: platform=${platform}, enabledGroups=${JSON.stringify(enabledGroups)}`);
       const tools =
-        reportOnly || !this.caps.tools.present ? [] : this.caps.tools.use.getDefinitions({ groups: enabledGroups });
+        reportOnly || !this.caps.tools.present
+          ? []
+          : this.caps.tools.use.getDefinitions({ groups: enabledGroups, sessionId });
       /**
        * 一批工具调用的上下文，按这批开始那一刻已送进模型的输入构造：会话、发言者、这一轮的人与入站回合由 originTurnOf 拼（字段语义
        * 见它与 ToolCallContext）；入站回合只有这里填，工具据此正向区分真人消息与内部注入。叠进来的人从下一批起算，已执行的不追溯。
@@ -2471,7 +2473,10 @@ function run(caps: Caps): void {
       // 与真实回合同序：先组装 agent:prompt 贡献（摘要/向量记忆/档案等物化为 system 块），
       // 再跑 agent:llm:before（工具搜索层过滤等拦截职责），使快照贴近实际送入 LLM 的形态
       const tools = caps.tools.present
-        ? caps.tools.use.getDefinitions({ groups: caps.tools.use.sessionGroups(data.sessionId, platform) })
+        ? caps.tools.use.getDefinitions({
+            groups: caps.tools.use.sessionGroups(data.sessionId, platform),
+            sessionId: data.sessionId,
+          })
         : [];
 
       const llmBeforeData = {

@@ -63,6 +63,8 @@ export default defineLocale<Source>()({
   setSettingLevel: 'Change threshold',
   operationReset: "{capability} follows the plugin's declaration again",
   operationPolicySet: '{capability} is now: {policy}',
+  toolOperation: '{name} ({plugin}{place, select, none {} other {, only in sessions of {place}}})',
+  sharedOverride: 'an override without hash, {capability}, also applies to everything with this name',
   platform: 'Platform',
   platformHint: 'e.g. onebot',
   userId: 'User ID',

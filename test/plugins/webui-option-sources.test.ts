@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { hashedName } from '../../packages/api-authority/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
-import { type App, definePlugin, type Logger } from '../../packages/core/src/index.js';
+import { type App, definePlugin, type Logger, type PluginDefinition } from '../../packages/core/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
@@ -55,7 +56,7 @@ const owner = definePlugin({
   },
 });
 
-async function get(path: string): Promise<unknown> {
+async function get(path: string, extra: PluginDefinition[] = []): Promise<unknown> {
   const port = await freePort();
   const { app } = hostedApp({}, { logger: silent });
   apps.push(app);
@@ -65,6 +66,7 @@ async function get(path: string): Promise<unknown> {
   await app.plugin(sessionValuesPlugin({}));
   await app.plugin(toolsPlugin, {});
   await app.plugin(owner);
+  for (const plugin of extra) await app.plugin(plugin);
   await registerNetwork(app);
   await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
   await waitListening(port);
@@ -88,6 +90,36 @@ describe('宿主回答的可选项来源', () => {
         },
       ],
     });
+  });
+
+  it('同名的几条登记在分组的成员与 others 里各写露出的名字', async () => {
+    const rival = (name: string, tool: string, groups: string[]) =>
+      definePlugin({
+        name,
+        uses: { tools },
+        apply({ tools }) {
+          tools.use.register({
+            definition: {
+              type: 'function',
+              function: { name: tool, description: tool, parameters: { type: 'object', properties: {} } },
+            },
+            handler: async () => '',
+            groups,
+          });
+        },
+      });
+    const reply = (await get('/api/models/toolGroups', [
+      rival('@zz/option-sources-rival', 'zz_fetch', ['zz-web']),
+      rival('@zz/option-sources-loose-a', 'zz_loose', []),
+      rival('@zz/option-sources-loose-b', 'zz_loose', []),
+    ])) as { details: Array<{ value: string; members?: string[] }>; others: { members: string[] } };
+    expect(reply.details.find(detail => detail.value === 'zz-web')?.members).toEqual([
+      'zz_both',
+      'zz_fetch',
+      hashedName('zz_fetch', '@zz/option-sources-rival'),
+      'zz_twice',
+    ]);
+    expect(reply.others.members).toEqual(['zz_loose', hashedName('zz_loose', '@zz/option-sources-loose-b')]);
   });
 
   it('插件经 webui:options 交的来源：可选项原样转交，带的 members 照带', async () => {

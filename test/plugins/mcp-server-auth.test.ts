@@ -44,7 +44,9 @@ async function start(config: Record<string, unknown>) {
   apps.push(app);
   const calls: unknown[] = [];
   app.bind({ provide }).provide.use(tools, {
-    getAll: () => [{ name: 'echo', description: 'echo', pluginName: 'test', policy: { level: 0, confirm: false } }],
+    getAll: () => [
+      { name: 'echo', exposed: 'echo', description: 'echo', pluginName: 'test', policy: { level: 0, confirm: false } },
+    ],
     getDefinitions: () => [
       {
         type: 'function',

@@ -24,7 +24,7 @@ function probeTools() {
   const seen: ToolCallContext[] = [];
   const ended = { count: 0 };
   const service = {
-    getAll: () => [{ name: PROBE, policy: { level: 0, confirm: false } }],
+    getAll: () => [{ name: PROBE, exposed: PROBE, policy: { level: 0, confirm: false } }],
     execute: (_name: string, _args: Record<string, unknown>, ctx: ToolCallContext) => {
       seen.push(ctx);
       return new Promise(resolve =>

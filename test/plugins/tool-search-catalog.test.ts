@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type {} from '../../packages/api-agent/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
-import { App } from '../../packages/core/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import toolSearch from '../../packages/plugin-tool-search/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { defineTexts } from '../../packages/schema-i18n/src/index.js';
@@ -275,5 +276,59 @@ describe('search_tools 可用能力目录', () => {
       const h = await world(true, 23, configured);
       expect((await h.search('bulk_operation', ['bulk'], { limit: 10000 })).tools).toHaveLength(5);
     }
+  });
+});
+
+describe('限场所的工具', () => {
+  it('在场所是它的会话里搜得到，声明 direct 的直接给；别的会话里都没有', async () => {
+    const app = new App({ logLevel: 'error' });
+    apps.push(app);
+    await registerHubs(app);
+    // 会话的场所：room-1 在项目一里，其余在默认工作区
+    app.bind({ provide }).provide.use(sessionManager, {
+      getSession: () => undefined,
+      placeOf: (id: string) => ({ key: id === 'room-1' ? 'workspace:p1' : 'workspace:default' }),
+    } as never);
+    await app.plugin(sessionValuesPlugin({}));
+    await app.plugin(toolsPlugin);
+    await app.plugin(toolSearch, { maxDirectTools: 1 });
+    const host = app.bind({ hooks, tools });
+    const service = host.tools.use;
+    for (const [name, direct] of [
+      ['project_lookup', false],
+      ['project_direct', true],
+    ] as const) {
+      service.register({
+        place: 'workspace:p1',
+        ...(direct && { direct }),
+        definition: {
+          type: 'function',
+          function: { name, description: '项目里的查询', parameters: { type: 'object', properties: {} } },
+        },
+        handler: async () => '{}',
+      });
+    }
+    const search = async (sessionId: string) => {
+      const response = await service.execute(
+        'search_tools',
+        { query: '项目里的查询' },
+        toolRequest({ sessionId, enabledGroups: ['*'] }),
+      );
+      return (JSON.parse(response.content) as { tools: Array<{ name: string }> }).tools.map(tool => tool.name);
+    };
+    const shown = async (sessionId: string) => {
+      const data: HookContextMap['agent:llm:before'] = {
+        messages: [],
+        tools: service.getDefinitions({ groups: ['*'], sessionId }),
+        acceptsImages: false,
+        sessionId,
+      };
+      await host.hooks.use.run('agent:llm:before', data, async () => {});
+      return data.tools.map(def => def.function.name);
+    };
+    expect((await search('room-1')).sort()).toEqual(['project_direct', 'project_lookup']);
+    expect(await search('room-2')).toEqual([]);
+    expect(await shown('room-1')).toContain('project_direct');
+    expect(await shown('room-2')).not.toContain('project_direct');
   });
 });

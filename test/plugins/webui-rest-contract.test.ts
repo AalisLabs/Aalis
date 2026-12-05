@@ -148,7 +148,7 @@ const doubles = definePlugin({
     } as unknown as PlatformAdapter;
     provide.use(platform, adapter);
     provide.use(tools, {
-      getAll: () => [{ name: 'zz_probe', pluginName: PROBE, groups: ['zz-group'] }],
+      getAll: () => [{ name: 'zz_probe', exposed: 'zz_probe', pluginName: PROBE, groups: ['zz-group'] }],
       getGroups: () => [
         { name: 'zz-group', label: '探针', description: '探针工具\n给模型看的说明', pluginName: PROBE },
       ],

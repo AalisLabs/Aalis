@@ -106,21 +106,22 @@ export class AuthorityManager implements AuthorityService {
 
   // ── 统一权限闸（等级与权限组静态判定；确认在执行守卫）──────────
   authorize(people: TurnPeople, request: AuthorizeRequest): TextRef | null {
-    const threshold = this.overrideOf(request.capability).level ?? request.level;
-    const verdict = this.access(people, request.capability, threshold, request.toolGroups);
+    const threshold = this.overridesOf(request.capability, request.alias).level ?? request.level;
+    const verdict = this.access(people, request.capability, threshold, request.toolGroups, request.alias);
     return verdict ? ('refused' in verdict ? verdict.refused : verdict.below) : null;
   }
 
   /**
    * 执行守卫与 authorize 共用的裁决，门槛由调用方给（执行守卫给生效声明里的，已叠上覆盖）。名单里每个人各自按 resolveAccess 判，
    * 空名单按一个查不到记录的人判：人人放行才放行（undefined）；有人被拒（硬禁、封禁）为 refused，不出审批卡；其余是门槛不够
-   * （below，工具调用可以出卡）。拒绝语的当前等级写没过的人里最低的
+   * （below，工具调用可以出卡）。拒绝语的当前等级写没过的人里最低的。alias 是只指这一条登记的能力串，硬禁与组条目命中它也算
    */
   access(
     people: TurnPeople,
     capability: string,
     threshold: Threshold,
     toolGroups?: readonly string[],
+    alias?: string,
   ): { refused: TextRef } | { below: TextRef } | undefined {
     const denied = (this.config.get('deniedCapabilities') ?? []) as string[];
     const minLevel = thresholdRank(threshold);
@@ -132,6 +133,7 @@ export class AuthorityManager implements AuthorityService {
         isOwner: person !== undefined && this.isOwner(person.platform, person.userId),
         denied,
         capability,
+        alias,
         granted: this.grantsOf(person),
         toolGroups,
       });
@@ -144,8 +146,10 @@ export class AuthorityManager implements AuthorityService {
     // commands 两个注入点），而开源项目里能力存在性本就公开——防泄漏不是这里的目标，
     // 说清「差多少等级」对用户更有用。指令的帮助（/help、-h、裸敲分组）另按本函数过滤，
     // 用不了的在那里当作不存在；直接执行时仍是这条点名的拒绝。
-    const reason = matchAnyCap(denied, capability)
-      ? t('capabilityDenied', { capability })
+    // 被禁用的写哪一种写法命中的
+    const deniedAs = [capability, ...(alias === undefined ? [] : [alias])].find(cap => matchAnyCap(denied, cap));
+    const reason = deniedAs
+      ? t('capabilityDenied', { capability: deniedAs })
       : minLevel === OWNER_RANK
         ? t('ownerOnlyCapability', { capability })
         : t('levelTooLow', { capability, required: minLevel, level });
@@ -159,9 +163,14 @@ export class AuthorityManager implements AuthorityService {
     });
   }
 
-  /** 操作的生效声明：owner 在 authorityOverrides 里写了的那几项代替声明的 */
-  policyOf(capability: string, declared: OperationPolicy): OperationPolicy {
-    return { ...declared, ...this.overrideOf(capability) };
+  /** 操作的生效声明：owner 在 authorityOverrides 里写了的那几项代替声明的（给了 alias 的，带 hash 的那条压过不带的） */
+  policyOf(capability: string, declared: OperationPolicy, alias?: string): OperationPolicy {
+    return { ...declared, ...this.overridesOf(capability, alias) };
+  }
+
+  /** 两种写法的覆盖叠起来：先叠不带 hash 的，再叠带 hash 的 */
+  private overridesOf(capability: string, alias: string | undefined): Partial<OperationPolicy> {
+    return { ...this.overrideOf(capability), ...(alias === undefined ? {} : this.overrideOf(alias)) };
   }
 
   /** owner 对这个能力写的覆盖：手写的配置是外来数据，写坏的项（门槛不是整数或 'owner'、确认不是真假）不算 */

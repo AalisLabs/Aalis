@@ -221,6 +221,10 @@ export interface RegisteredTool {
   direct?: true;
   /** 只为找到要用的工具、本身不做事（如按关键词搜工具）：会话界面不单独显示这次调用，失败的与等审批的照常显示 */
   lookup?: true;
+  /** 只在场所键是它的会话里可见（子会话取根会话的场所，见 api-session-manager 的 placeOf）；不给即处处可见 */
+  place?: string;
+  /** 与没声明它的同名登记让位：排在它们后面（见 {@link ToolService.register} 的次序） */
+  yields?: true;
 }
 
 /** 执行器给可转后台的工具补的两项参数 */
@@ -236,6 +240,7 @@ export function takenBackgroundParams(parameters: ToolDefinition['function']['pa
 
 /** 工具摘要（不含 handler，用于搜索展示） */
 export interface ToolSummary {
+  /** 露出的名字 */
   name: string;
   description: string;
   groups?: string[];
@@ -267,24 +272,35 @@ export interface ToolGroupInfo {
  */
 export interface ToolService {
   /**
-   * 登记一个工具。seat 是登记方的位次（宿主的根是空串，插件是它的实例 id）：工具表先比它的码元序，同一位次按登记先后，
-   * 给模型的工具清单就是这个次序，不看登记发生的时刻。重名的几条都留着，位次靠前的那条生效，它撤回后下一条顶上。
-   * contextId 记在工具的 pluginName 上。返回撤回（幂等，只撤这一条）
+   * 登记一个工具。工具表的次序先比场所（处处可见的在前），再比让位（没声明 {@link RegisteredTool.yields} 的在前），再比 seat：登记方
+   * 的位次（宿主的根是空串，插件是它的实例 id）的码元序，同一位次按登记先后；给模型的工具清单就是这个次序，不看登记发生的时刻。
+   * 同名的几条都留着，每条露出一个名字：在它可见的范围里（处处可见的在全部处处可见的登记里，限场所的在处处可见的加同一场所的
+   * 登记里）是同名第一条的露出原名，其余露出 alias（api-authority 的 hashedName，source 是 contextId，限场所的另接 `\0` 与场所键）；
+   * 排前的撤回后，下一条在下一次取清单时回原名。露出的名字与会话开了哪些分组无关。contextId 记在工具的 pluginName 上。
+   * 返回撤回（幂等，只撤这一条）
    */
   register(tool: Omit<RegisteredTool, 'pluginName'>, contextId: string, seat: string): () => void;
 
   /**
-   * 获取工具定义列表
+   * 获取工具定义列表，名字写露出的
    * @param filter 可选过滤条件
    *   - groups: 带分组的工具只在命中时返回，`'*'` 表示全部分组；无分组的工具始终包含。
    *     不传或为空时只返回无分组的通用工具。
+   *   - sessionId: 给了列处处可见的与这个会话的场所的，不给只列处处可见的
    */
-  getDefinitions(filter?: { groups?: string[] }): ToolDefinition[];
+  getDefinitions(filter?: { groups?: string[]; sessionId?: string }): ToolDefinition[];
 
-  getSummaries(filter?: { groups?: string[] }): ToolSummary[];
+  getSummaries(filter?: { groups?: string[]; sessionId?: string }): ToolSummary[];
 
+  /** 每条登记（含露出 alias 的），按工具表的次序 */
   getAll(): Array<{
     name: string;
+    /** 只指这一条的写法：名字加短 hash */
+    alias: string;
+    /** 露出的名字：原名或 alias */
+    exposed: string;
+    /** 只在场所键是它的会话里可见 */
+    place?: string;
     description: string;
     pluginName: string;
     /** 权限声明（没写的已按 UNDECLARED_POLICY 补上）；owner 在权限配置里改的不在这里 */
@@ -295,6 +311,9 @@ export interface ToolService {
     lookup?: true;
   }>;
 
+  /**
+   * 在调用所在会话的场所看得见的登记里按露出的名字或 alias 找到那一条再执行（不在会话表里的会话按默认工作区，只看得见处处可见的）
+   */
   execute(toolName: string, args: Record<string, unknown>, callCtx: ToolCallRequest): Promise<ToolExecutionResult>;
 
   /**
@@ -455,7 +474,10 @@ declare module '@aalis/api-events' {
 
 // ===== 服务描述符（按激活绑定）=====
 
-/** `tools` 的业务层：调用转发给选中的那一家，登记自动归属这次激活，同名替换、提供者换人整体重挂、关闭后拒收。 */
+/**
+ * `tools` 的业务层：调用转发给选中的那一家，登记自动归属这次激活，同一次激活再登记名字与场所都相同的替换（名字相同、场所不同的
+ * 两条都留着），提供者换人整体重挂、关闭后拒收。
+ */
 export interface BoundTools extends ToolService {
   register(tool: Omit<RegisteredTool, 'pluginName'>): () => void;
   registerGroup(group: Omit<ToolGroupInfo, 'pluginName'>): () => void;
@@ -477,7 +499,9 @@ export const tools = defineService<ToolService, BoundTools>('tools', port => {
     register: (service, group) => service.registerGroup(group, port.id, port.seat),
   });
   const entries = port.registrar<Omit<RegisteredTool, 'pluginName'>>({
-    key: tool => tool.definition.function.name,
+    // 名字加场所：限场所的接 `\0` 与场所键（工具名里没有 `\0`，与处处可见的撞不上）
+    key: ({ definition, place }) =>
+      place === undefined ? definition.function.name : `${definition.function.name}\u0000${place}`,
     register: (service, tool) => service.register(tool, port.id, port.seat),
   });
   return Object.assign(Object.create(port.provider) as BoundTools, {

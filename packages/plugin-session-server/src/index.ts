@@ -122,8 +122,12 @@ async function run(caps: Caps): Promise<void> {
   const files = createFileHandles(caps.sessionManager);
   const isOwner: IsOwner = (platformName, userId) =>
     userId !== undefined && (caps.authority.present ? caps.authority.use.isOwner(platformName, userId) : false);
-  const declared = (tool: string) =>
-    caps.tools.present ? caps.tools.use.getAll().find(t => t.name === tool) : undefined;
+  /** 模型调用时写的名字对的那条登记：alias 只指一条，先按它找，再按露出的名字 */
+  const declared = (tool: string) => {
+    const all = caps.tools.present ? caps.tools.use.getAll() : [];
+    return all.find(t => t.alias === tool) ?? all.find(t => t.exposed === tool);
+  };
+  /** 工具卡上的展示种类 */
   const displaySpec = (tool: string) => declared(tool)?.display;
   const displayOf: DisplayOf = (tool, args, result) => resolveDisplay(displaySpec(tool), args, result);
   const lookup = (tool: string) => declared(tool)?.lookup === true;

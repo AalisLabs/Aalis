@@ -22,11 +22,12 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Server as McpSdkServer } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { describe, expect, it } from 'vitest';
-import { type OperationPolicy, UNDECLARED_POLICY } from '../../packages/api-authority/src/index.js';
+import { hashedName, type OperationPolicy, UNDECLARED_POLICY } from '../../packages/api-authority/src/index.js';
 import { bridgeClientToTools } from '../../packages/plugin-mcp-client/src/index.js';
 import { buildMcpServer } from '../../packages/plugin-mcp-server/src/index.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { toolContext, toolRequest } from '../fixtures/tool-call.js';
+import { makeToolRegistry } from '../fixtures/tool-registry.js';
 
 // ===== helpers =====
 
@@ -80,8 +81,11 @@ class FakeToolService implements ToolService {
       }));
   }
   getAll(): ReturnType<ToolService['getAll']> {
+    // 替身里没有同名的：每条都露出原名
     return [...this.tools.values()].map(t => ({
       name: t.definition.function.name,
+      alias: `${t.definition.function.name}_0000`,
+      exposed: t.definition.function.name,
       description: t.definition.function.description,
       pluginName: t.pluginName,
       // 同真实的工具服务：没写声明的按 2 级、要确认
@@ -121,6 +125,53 @@ function makeBridgeCaps(toolService: FakeToolService) {
 }
 
 // ===== Test A：mcp-server 侧 =====
+
+describe('plugin-mcp-server — 同名与限场所的工具', () => {
+  it('只列处处可见的，名字写露出的、参数表是那一条的；按露出的名字或 alias 调到那一条，限场所的调不到', async () => {
+    // MCP 的会话 id 不在会话表里，算默认工作区。限场所的不列，找名字时也不看它们（限场所的一条恰好叫 zz-a 那条的 alias 也不挡）
+    const registry = makeToolRegistry(makeLogger(), undefined, { placeOf: () => 'workspace:default' });
+    const same = (plugin: string, place?: string, name = 'same') =>
+      registry.register(
+        {
+          definition: {
+            type: 'function',
+            function: {
+              name,
+              description: plugin,
+              parameters: { type: 'object', properties: { [plugin]: { type: 'string' } } },
+            },
+          },
+          policy: { level: 0, confirm: false },
+          handler: async () => `来自 ${plugin}`,
+          ...(place && { place }),
+        },
+        plugin,
+        plugin,
+      );
+    same('zz-a');
+    same('zz-b');
+    same('zz-c', 'workspace:p1');
+    same('zz-d', 'workspace:p1', hashedName('same', 'zz-a'));
+    const server = buildMcpServer(registry, { toolGroups: [], maxLevel: 0 }, 'aalis');
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test-client', version: '0.0.1' }, { capabilities: {} });
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    const aliasB = hashedName('same', 'zz-b');
+    const list = await client.listTools();
+    expect(list.tools.map(t => [t.name, Object.keys(t.inputSchema.properties ?? {})])).toEqual([
+      ['same', ['zz-a']],
+      [aliasB, ['zz-b']],
+    ]);
+    const text = async (name: string) =>
+      ((await client.callTool({ name, arguments: {} })).content as Array<{ text?: string }>)[0].text;
+    expect(await text(aliasB)).toBe('来自 zz-b');
+    expect(await text(hashedName('same', 'zz-a'))).toBe('来自 zz-a');
+    const placed = await client.callTool({ name: hashedName('same', 'zz-c\u0000workspace:p1'), arguments: {} });
+    expect(placed.isError).toBe(true);
+    await client.close();
+    await server.close();
+  });
+});
 
 describe('plugin-mcp-server — buildMcpServer 通过 InMemoryTransport 暴露 Aalis 工具', () => {
   async function setup(opts: { maxLevel?: number } = {}) {

@@ -65,11 +65,11 @@ export default definePlugin({
     document: optional(ownHostConfig),
     /** 后台任务登记写进插件数据；没有时只记在内存里 */
     storage: optional(storage),
-    /** 工具分组哪一层都没设时看根会话从哪里建的；缺席时一律不开 */
+    /** 工具分组哪一层都没设时看根会话从哪里建的，限场所的工具按会话的场所出现；缺席时分组一律不开，限场所的工具不出现 */
     sessionManager: optional(sessionManager),
     /** 后台任务的结束通知只有它收；缺席时不发，日志写明没送到 */
     gateway: optional(gateway),
-    /** 参数表里有保留参数、登记没生效的工具列在「需要处理」；缺席时只记日志，它上线后补上 */
+    /** 参数表里有保留参数、登记没生效的工具与同名工具列在「需要处理」；缺席时只记日志，它上线后补上 */
     webui: optional(webuiServer),
   },
   apply(caps) {
@@ -116,9 +116,12 @@ export default definePlugin({
 
     const sessionGroups = (sessionId: string, platform?: string) =>
       fields.get(sessionId, { platform }).enabledToolGroups ?? unsetGroups(sessionId);
+    // 限场所的工具按会话的场所出现；会话管理缺席时取不到场所，限场所的一条都不出现
+    const placeOf = (sessionId: string) =>
+      caps.sessionManager.present ? caps.sessionManager.use.placeOf(sessionId).key : undefined;
     caps.provide.use(
       tools,
-      new ToolRegistry(logger.use, tasks, sessionGroups, notice => caps.webui.use.notify(notice)),
+      new ToolRegistry(logger.use, tasks, sessionGroups, notice => caps.webui.use.notify(notice), placeOf),
     );
     caps.provide.use(backgroundTasks, tasks);
   },

@@ -61,6 +61,8 @@ const SOURCE = {
   setSettingLevel: '改门槛',
   operationReset: '{capability} 已恢复插件的声明',
   operationPolicySet: '{capability} 现在是：{policy}',
+  toolOperation: '{name}（{plugin}{place, select, none {} other {，只在 {place} 的会话里}}）',
+  sharedOverride: '另有不带 hash 的覆盖 {capability}，管所有叫这个名字的',
   platform: '平台',
   platformHint: '如 onebot',
   userId: '用户 ID',

@@ -184,7 +184,15 @@ describe('权限页与 users.json 读不出的提示按全局层的语言', () =
       writeFile: async () => undefined,
     } as never);
     host.provide.use(tools, {
-      getAll: () => [{ name: 'zz_tool', pluginName: 'zz-a', policy: { level: 0, confirm: false } }],
+      getAll: () => [
+        {
+          name: 'zz_tool',
+          alias: 'zz_tool_0000',
+          exposed: 'zz_tool',
+          pluginName: 'zz-a',
+          policy: { level: 0, confirm: false },
+        },
+      ],
       getGroups: () => [],
       setExecutionGuard: () => {},
     } as never);
@@ -221,8 +229,8 @@ describe('权限页与 users.json 读不出的提示按全局层的语言', () =
       await p.act('denyCapability', { input: { pattern: ' ' } }),
       await p.act('removeRule', { rowKey: 'tool:zz' }),
       await p.act('removeRule', { rowKey: 'tool:zz' }),
-      await p.act('setToolPolicy', { rowKey: 'tool:zz_tool', input: { level: '3', confirm: 'yes' } }),
-      await p.act('setToolPolicy', { rowKey: 'tool:zz_tool', input: {} }),
+      await p.act('setToolPolicy', { rowKey: 'tool:zz_tool_0000', input: { level: '3', confirm: 'yes' } }),
+      await p.act('setToolPolicy', { rowKey: 'tool:zz_tool_0000', input: {} }),
       await p.act('setToolPolicy', { rowKey: 'tool:zz_none', input: {} }),
       await p.act('setGroupLevel', { rowKey: 'zz-a', input: { level: 'owner' } }),
       await p.act('setGroupLevel', { rowKey: 'zz-a', input: {} }),
@@ -233,8 +241,8 @@ describe('权限页与 users.json 读不出的提示按全局层的语言', () =
       'The capability cannot be empty',
       'Removed tool:zz from the deny list',
       'No such rule: tool:zz',
-      'tool:zz_tool is now: 3; confirmation required',
-      "tool:zz_tool follows the plugin's declaration again",
+      'tool:zz_tool_0000 is now: 3; confirmation required',
+      "tool:zz_tool_0000 follows the plugin's declaration again",
       'No operation tool:zz_none',
       'Set the threshold of 1 operation of zz-a to Owner only',
       "The thresholds of 1 operation of zz-a follow the plugin's declaration again",

@@ -214,7 +214,7 @@ describe('ToolCallContext.inbound：其他调用方不填写', () => {
   it('mcp-server 的 CallTool：inbound 为 undefined', async () => {
     let seen: ToolCallContext | undefined;
     const stub = {
-      getAll: () => [{ name: PROBE, description: '探针', pluginName: 'test', policy: OPEN }],
+      getAll: () => [{ name: PROBE, exposed: PROBE, description: '探针', pluginName: 'test', policy: OPEN }],
       getDefinitions: () => [probeDefinition],
       execute: async (_name: string, _args: Record<string, unknown>, ctx: ToolCallContext) => {
         seen = ctx;

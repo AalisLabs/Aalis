@@ -117,6 +117,7 @@ describe('plugin-mcp-server toolGroups', () => {
         getAll: () =>
           entries.map(entry => ({
             ...entry,
+            exposed: entry.name,
             description: entry.name,
             pluginName: 'test',
             policy: { level: 0, confirm: false },
