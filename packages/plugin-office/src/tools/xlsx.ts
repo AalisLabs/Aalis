@@ -1,7 +1,7 @@
 import type { BoundTools } from '@aalis/api-tools';
 import ExcelJS from 'exceljs';
 import type { DocSessionManager } from '../session.js';
-import { type OfficeLocal, saveLocal } from '../utils.js';
+import { type OfficeLocal, SAVE_FILENAME, saveLocal } from '../utils.js';
 
 /** 列字母转数字 A→1, B→2, ..., Z→26, AA→27 */
 function colToNum(col: string): number {
@@ -571,6 +571,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
           type: 'object',
           properties: {
             docId: { type: 'string', description: '文档会话 ID' },
+            filename: SAVE_FILENAME,
           },
           required: ['docId'],
         },
@@ -582,7 +583,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       const session = sessions.require(String(args.docId), 'xlsx');
       const wb = session.doc as ExcelJS.Workbook;
       const buffer = await wb.xlsx.writeBuffer();
-      const path = await saveLocal(local, callCtx, session.filename, Buffer.from(buffer));
+      const path = await saveLocal(local, callCtx, String(args.filename || session.filename), Buffer.from(buffer));
       sessions.remove(session.id);
       return JSON.stringify({
         success: true,

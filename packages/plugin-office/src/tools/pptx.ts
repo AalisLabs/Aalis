@@ -3,7 +3,7 @@ import type { BoundTools } from '@aalis/api-tools';
 import type { MediaFormatName } from '@aalis/util-file-signature';
 import PptxGenJS from 'pptxgenjs';
 import type { DocSessionManager } from '../session.js';
-import { loadImage, type OfficeLocal, saveLocal } from '../utils.js';
+import { loadImage, type OfficeLocal, SAVE_FILENAME, saveLocal } from '../utils.js';
 
 /** PPT 能嵌入的图片格式（文件头判定的格式名）；别的嵌进去打不开，报错 */
 const PPTX_IMAGE_FORMATS: ReadonlySet<MediaFormatName> = new Set(['PNG', 'JPEG', 'GIF']);
@@ -973,6 +973,7 @@ export function registerPptTools(
           type: 'object',
           properties: {
             docId: { type: 'string', description: '文档会话 ID' },
+            filename: SAVE_FILENAME,
           },
           required: ['docId'],
         },
@@ -984,7 +985,7 @@ export function registerPptTools(
       const session = sessions.require(String(args.docId), 'pptx');
       const state = session.doc as PptState;
       const buffer = (await state.pptx.write({ outputType: 'nodebuffer' })) as Buffer;
-      const path = await saveLocal(local, callCtx, session.filename, buffer);
+      const path = await saveLocal(local, callCtx, String(args.filename || session.filename), buffer);
       const slideCount = state.slides.length;
       sessions.remove(session.id);
       return JSON.stringify({

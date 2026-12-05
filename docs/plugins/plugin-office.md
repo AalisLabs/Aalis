@@ -49,7 +49,7 @@ export default definePlugin({
 
 四类全部启用时共注册 38 个工具（Word 11、Excel 10、PowerPoint 12、PDF 5），均归入 `office` 工具组。
 
-Word 与 PowerPoint 插入图片时，来源为 http(s) 链接的图片经 [network 服务](../services/network.md)当不可信网址取（按网络出口的出口策略判目标，走本插件实例的出口），限时 15 秒下载、最大 20 MiB，超出与目标被拒时工具返回失败；回合中止时下载随之停下。图片按文件内容认格式（[util-file-signature](../utils/README.md)），不看扩展名与 Content-Type：Word 收 PNG、JPEG、GIF、BMP，PowerPoint 收 PNG、JPEG、GIF，别的格式（如 WebP、SVG、AVIF）与不是图片的内容报错，不产出打不开的文档。插图的本机来源、保存的文件名与 `pdf_convert` 的路径与文件工具同一做法：绝对路径，或相对会话当前目录的路径（新建文档时给的文件名在保存时才接当前目录）；读图按读、保存按写、`pdf_convert` 读输入与写输出目录（连同命令本身与出沙箱的申请）一起交 [触及](plugin-reach.md) 的判定，过了经存储的本机文件视图读写（保存进检查点），结果里的路径是真实路径。这几个工具声明 `scoped`，门槛是 owner、在围栏内时 0 级。判定没过的保存抛出原因，文档会话留着。
+Word 与 PowerPoint 插入图片时，来源为 http(s) 链接的图片经 [network 服务](../services/network.md)当不可信网址取（按网络出口的出口策略判目标，走本插件实例的出口），限时 15 秒下载、最大 20 MiB，超出与目标被拒时工具返回失败；回合中止时下载随之停下。图片按文件内容认格式（[util-file-signature](../utils/README.md)），不看扩展名与 Content-Type：Word 收 PNG、JPEG、GIF、BMP，PowerPoint 收 PNG、JPEG、GIF，别的格式（如 WebP、SVG、AVIF）与不是图片的内容报错，不产出打不开的文档。插图的本机来源、保存的文件名与 `pdf_convert` 的路径与文件工具同一做法：绝对路径，或相对会话当前目录的路径（新建文档时给的文件名在保存时才接当前目录）；读图按读、保存按写、`pdf_convert` 读输入与写输出目录（连同命令本身与出沙箱的申请）一起交 [触及](plugin-reach.md) 的判定，过了经存储的本机文件视图读写（保存进检查点），结果里的路径是真实路径。这几个工具声明 `scoped`，门槛是 owner、在围栏内时 0 级。四个保存工具（`doc_save`、`excel_save`、`ppt_save`、`pdf_save`）可另给 `filename` 指定存到哪（写法同新建文档时的文件名，同样按写交判定），不给时存到新建文档时给的位置。判定没过的保存抛出原因，文档会话留着，可以再存，也可以换个位置存。
 
 ### Word (docx)
 

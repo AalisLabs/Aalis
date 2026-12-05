@@ -23,7 +23,7 @@ import {
   WidthType,
 } from 'docx';
 import type { DocSessionManager } from '../session.js';
-import { loadImage, type OfficeLocal, saveLocal } from '../utils.js';
+import { loadImage, type OfficeLocal, SAVE_FILENAME, saveLocal } from '../utils.js';
 
 /** Word 文档能嵌入的图片格式（文件头判定的格式名）→ docx 的图片类型；别的（WebP、AVIF、HEIC）嵌进去打不开，报错 */
 const DOCX_IMAGE_TYPES: Partial<Record<MediaFormatName, 'png' | 'jpg' | 'gif' | 'bmp'>> = {
@@ -671,6 +671,7 @@ export function registerDocxTools(
           type: 'object',
           properties: {
             docId: { type: 'string', description: '文档会话 ID' },
+            filename: SAVE_FILENAME,
           },
           required: ['docId'],
         },
@@ -749,7 +750,7 @@ export function registerDocxTools(
       });
 
       const buffer = await Packer.toBuffer(doc);
-      const path = await saveLocal(local, callCtx, session.filename, buffer);
+      const path = await saveLocal(local, callCtx, String(args.filename || session.filename), buffer);
       sessions.remove(session.id);
       return JSON.stringify({ success: true, path, size: buffer.length, message: `文档已保存: ${path}` });
     },

@@ -10,6 +10,12 @@ export interface OfficeLocal {
   readonly storage: Pick<BoundStorage, 'local'>;
 }
 
+/** 保存工具的可选参数 filename：给了存到它，没给存到建文档时给的位置（没批的保存文档留着，可以换个位置再存） */
+export const SAVE_FILENAME = {
+  type: 'string',
+  description: '保存到哪：文件名或相对当前目录的路径，或绝对路径；不给时存到建文档时给的位置',
+};
+
 /** 把文档存到本机：文件名接在当前目录后（绝对路径原样），按写交判定；交回写入的真实路径 */
 export async function saveLocal(
   local: OfficeLocal,

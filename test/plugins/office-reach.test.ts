@@ -133,6 +133,32 @@ describe('office 用本机的真实路径', () => {
     expect(existsSync(join(project, 'p.pdf'))).toBe(false);
   });
 
+  it('保存可另给 filename 指定存到哪，同样按写判，不给用建文档时的：没批时文档留着，换个位置再存', async () => {
+    const { project, outside, registered, call, cards } = await start();
+    for (const [create, save, name] of [
+      ['doc_create', 'doc_save', 'a.docx'],
+      ['excel_create', 'excel_save', 'a.xlsx'],
+      ['ppt_create', 'ppt_save', 'a.pptx'],
+      ['pdf_create', 'pdf_save', 'a.pdf'],
+    ]) {
+      const { parameters } = registered.get(save)?.definition.function ?? {};
+      expect(parameters, save).toMatchObject({ properties: { filename: { type: 'string' } }, required: ['docId'] });
+      const { docId } = await call(create, { filename: join(outside, name) });
+      await expect(call(save, { docId }), save).rejects.toThrow('没批');
+      expect(await call(save, { docId, filename: `kept/${name}` }), save).toMatchObject({
+        path: join(project, 'kept', name),
+      });
+      expect(existsSync(join(project, 'kept', name)), save).toBe(true);
+      expect(existsSync(join(outside, name)), save).toBe(false);
+    }
+
+    const { docId } = await call('doc_create', { filename: 'b.docx' });
+    await expect(call('doc_save', { docId, filename: join(outside, 'b.docx') })).rejects.toThrow('没批');
+    expect(cards.at(-1)).toEqual([expect.objectContaining({ ok: true, inRange: false, ask: expect.any(String) })]);
+    expect(existsSync(join(outside, 'b.docx'))).toBe(false);
+    expect(existsSync(join(project, 'b.docx'))).toBe(false);
+  });
+
   it('读图：本机图片按读判，相对路径接在当前目录后；围栏外的照读、不问；拒读清单里的要问，没批不读；关闭档拒', async () => {
     const { project, outside, call, cards, tier } = await start();
     mkdirSync(join(project, 'img'));

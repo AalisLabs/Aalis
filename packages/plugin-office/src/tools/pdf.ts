@@ -6,7 +6,7 @@ import type { BoundTools } from '@aalis/api-tools';
 import type { ServiceSelection } from '@aalis/core';
 import { PageSizes, PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import type { DocSessionManager } from '../session.js';
-import { type OfficeLocal, saveLocal } from '../utils.js';
+import { type OfficeLocal, SAVE_FILENAME, saveLocal } from '../utils.js';
 
 // pdf-lib 仅支持 ASCII 标准字体，中文等需要嵌入字体。
 // 这里提供基础 PDF 生成，复杂排版建议先生成 docx/pptx/xlsx 后通过 pdf_convert 转换。
@@ -192,6 +192,7 @@ export function registerPdfTools(
           type: 'object',
           properties: {
             docId: { type: 'string', description: '文档会话 ID' },
+            filename: SAVE_FILENAME,
           },
           required: ['docId'],
         },
@@ -203,7 +204,7 @@ export function registerPdfTools(
       const session = sessions.require(String(args.docId));
       const state = session.doc as PdfState;
       const pdfBytes = await state.pdfDoc.save();
-      const path = await saveLocal(local, callCtx, session.filename, Buffer.from(pdfBytes));
+      const path = await saveLocal(local, callCtx, String(args.filename || session.filename), Buffer.from(pdfBytes));
       sessions.remove(session.id);
       return JSON.stringify({
         success: true,

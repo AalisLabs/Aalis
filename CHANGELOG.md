@@ -1396,6 +1396,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/plugin-tool-system：`http_download` 去掉确认声明（`{ level: 'owner', confirm: false }`），与 `file_write` 同一条规则：存到哪按写交触及的判定，问不问只看档位与判定（工作区档存在围栏内的直接存，存到围栏外与受保护的落点要批）。原先每次下载都要 owner 批。
 
+### office 保存时可以换个位置
+
+- @aalis/plugin-office：`doc_save`、`excel_save`、`ppt_save`、`pdf_save` 加可选参数 `filename`：给了存到它（写法同新建文档时的文件名，同样按写交触及的判定），不给存到新建文档时给的位置。原先只能存到新建时给的位置：那里没批时文档虽然留着，换不了位置，只能重建。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：
