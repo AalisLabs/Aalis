@@ -15,6 +15,7 @@ import {
   type AttendScope,
   approvals,
   clipForCard,
+  paramsForCard,
   sanitizeForCard,
 } from '@aalis/api-approval';
 import { events } from '@aalis/api-events';
@@ -98,9 +99,9 @@ function whoCanApprove(approver: Approval['approver'], holder: string | TextRef 
 
 /**
  * 审批消息：工具，谁要的（这一轮恰好一个人时是他的账号；几个人的一轮没有账号），要什么人批，原因，申请的项，子任务，命令、目录、文件、
- * 改动、参数各一行，末行是怎么回复。子任务一行只在子会话里的审批有，写来源链的各级标题（默认名是文字对象，原样作参数）。原因由
- * 模型写，与会话名一样压成一行再清洗截断。末行写还剩几分钟（按审批的到期时刻算，不足一分钟按一分钟，墙钟已过到期时刻、等待的
- * 计时器还没到时也写一分钟）
+ * 改动、参数各起一行（多行的按原文换行，参数一项一行），末行是怎么回复。子任务一行只在子会话里的审批有，写来源链的各级标题（默认名
+ * 是文字对象，原样作参数）。原因由模型写，与会话名一样压成一行再清洗截断。末行写还剩几分钟（按审批的到期时刻算，不足一分钟按一分钟，
+ * 墙钟已过到期时刻、等待的计时器还没到时也写一分钟）
  */
 function requestText(
   { tool, origin, approver, holder, reason, asks, facts, expiresAt, chain }: Approval,
@@ -121,7 +122,7 @@ function requestText(
     ...(command === undefined ? [] : [t('factCommand', { value: fact(command) })]),
     ...(cwd === undefined ? [] : [t('factCwd', { value: fact(cwd) })]),
     ...(diff ? [t('factFile', { value: fact(diff.path) }), t('factPatch', { value: fact(diff.patch) })] : []),
-    ...(Object.keys(params).length > 0 ? [t('factParams', { value: fact(JSON.stringify(params)) })] : []),
+    ...(Object.keys(params).length > 0 ? [t('factParams', { value: fact(paramsForCard(params)) })] : []),
     t('howToAnswer', { minutes: Math.max(1, Math.ceil((expiresAt - now) / 60_000)) }),
   ]);
 }

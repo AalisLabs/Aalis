@@ -333,6 +333,19 @@ export function sanitizeForCard(text: string): string {
     .replace(INVISIBLE, char => `⟨U+${hex(char, 4)}⟩`);
 }
 
+/**
+ * 参数在卡上的写法：一项一行「名字: 值」，字符串的值照原文（多行的按原文换行），其余的值写成缩进两格的 JSON；续行一律再缩进
+ * 两格，顶格的行总是一项的开头，值里的换行冒充不了另一项。交出的是原文，显示前照旧经 {@link sanitizeForCard} 或
+ * {@link clipForCard}
+ */
+export function paramsForCard(params: Readonly<Record<string, unknown>>): string {
+  return Object.entries(params)
+    .map(([name, value]) =>
+      `${name}: ${typeof value === 'string' ? value : JSON.stringify(value, null, 2)}`.replaceAll('\n', '\n  '),
+    )
+    .join('\n');
+}
+
 /** {@link clipForCard} 的结果：清洗过的开头与结尾，中间省略的字数（没有截断时为 0，整段在 head、tail 为空） */
 export interface CardClip {
   head: string;

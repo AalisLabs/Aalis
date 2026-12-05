@@ -166,7 +166,7 @@ describe('时间线', () => {
     expect(await log.findByTestId('chart')).toBeTruthy();
   });
 
-  it('工具卡按 display 渲染：命令与工作目录、改文件的差异，没声明的走通用卡并逐字列出参数；失败写在行上', async () => {
+  it('工具卡按 display 渲染：命令与工作目录、改文件的差异，没声明的走通用卡并逐字列出参数（一项一行，字符串按原文换行，同审批卡）；失败写在行上', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
         snapshot([
@@ -191,7 +191,7 @@ describe('时间线', () => {
               ],
             },
           }),
-          toolCall('c3', 'web_search', { args: { query: '天气', limit: 3 }, result: '晴' }),
+          toolCall('c3', 'web_search', { args: { query: '天气\n明天', limit: 3 }, result: '晴' }),
           toolCall('c5', 'send_group_message', { sentToRoom: true, durationMs: 300 }),
           toolCall('c4', 'exec', {
             status: 'failed',
@@ -213,7 +213,7 @@ describe('时间线', () => {
     expect(diffRow(log.getByText('new line'))).toEqual({ op: 'added', cells: ['+', 'new line'] });
 
     fireEvent.click(log.getByRole('button', { name: /调用 web_search/ }));
-    expect(log.getByText(/"query": "天气"/)).toBeTruthy();
+    expect(log.getByText(/limit: 3/).textContent).toBe('query: 天气\n  明天\nlimit: 3');
     expect(log.getByText('晴')).toBeTruthy();
 
     expect(log.getByRole('button', { name: /执行 false/ }).textContent).toContain('失败');
@@ -250,13 +250,14 @@ describe('时间线', () => {
     expect(status(/执行 cat/)).toEqual(['失败', 'danger']);
   });
 
-  it('生成了却没有执行的调用（notExecuted）：细节里写「没有执行」', async () => {
+  it('生成了却没有执行的调用（notExecuted）：细节里写「没有执行」；没有参数的不列参数', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () => snapshot([toolCall('c1', 'web_search', { status: 'failed', notExecuted: true })]),
     });
     const log = within(await timeline());
     fireEvent.click(log.getByRole('button', { name: /调用 web_search/ }));
-    expect(log.getByText('没有执行')).toBeTruthy();
+    const details = log.getByText('没有执行').closest('.tool-details') as HTMLElement;
+    expect([...details.querySelectorAll('pre')].map(pre => pre.textContent)).toEqual(['没有执行']);
   });
 
   it('模型还在生成参数的工具卡写工具名与「正在生成」，不能展开；开始执行后同一张卡照常', async () => {
@@ -1557,7 +1558,7 @@ describe('收起、没有回复与运行指示', () => {
     const log = within(await timeline());
     const single = log.getByRole('button', { name: /调用 zz_fetch/ });
     fireEvent.click(single);
-    expect(log.getByText(/"url": "https:\/\/example\.invalid"/)).toBeTruthy();
+    expect(log.getByText(/url: https:\/\/example\.invalid/)).toBeTruthy();
     expect(log.getByRole('button', { name: '调用了 3 个工具：其他 2、执行命令 1' })).toBeTruthy();
   });
 

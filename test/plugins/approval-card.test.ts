@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { clipForCard, sanitizeForCard } from '../../packages/api-approval/src/index.js';
+import { clipForCard, paramsForCard, sanitizeForCard } from '../../packages/api-approval/src/index.js';
 
 // ════════════════════════════════════════════════════════════
 // 审批卡的清洗：显示的内容里，原文的每个字符都看得见、顺序不变。控制符（含 ANSI 转义的 ESC）转义显示，
 // 双向控制符与零宽字符换成占位符；截断保留首尾，交出清洗过的两段与省略的字数，「省略 N 字」由显示方按读者语言写。
+// 参数一项一行，字符串照原文（多行的按原文换行），其余写成 JSON；续行缩进两格，值里的换行冒充不了另一项。
 // ════════════════════════════════════════════════════════════
 
 describe('审批卡清洗', () => {
@@ -30,5 +31,29 @@ describe('审批卡清洗', () => {
   it('截断按字符算：不切开表情的代理对，也不切开转义与占位符', () => {
     expect(clipForCard('👍👍👍👍', 2)).toEqual({ head: '👍', omitted: 2, tail: '👍' });
     expect(clipForCard('\u001b[2Kxxxxxxx\u202E', 2)).toEqual({ head: '\\x1B', omitted: 10, tail: '⟨U+202E⟩' });
+  });
+
+  it('参数：一项一行「名字: 值」，字符串照原文、多行的按原文换行，其余写成 JSON，续行缩进两格；不清洗，交给显示方清洗', () => {
+    expect(
+      paramsForCard({ path: 'a.md', content: '第一行\n第二行\u202E', depth: 2, tags: ['x'], options: { dry: true } }),
+    ).toBe(
+      [
+        'path: a.md',
+        'content: 第一行',
+        '  第二行\u202E',
+        'depth: 2',
+        'tags: [',
+        '    "x"',
+        '  ]',
+        'options: {',
+        '    "dry": true',
+        '  }',
+      ].join('\n'),
+    );
+    expect(paramsForCard({})).toBe('');
+  });
+
+  it('参数：值里的换行冒充不了另一项，顶格的行总是一项的开头', () => {
+    expect(paramsForCard({ content: 'x\npath: /safe', path: '/etc' })).toBe('content: x\n  path: /safe\npath: /etc');
   });
 });

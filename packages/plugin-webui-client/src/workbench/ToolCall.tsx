@@ -1,4 +1,4 @@
-import { clipForCard, sanitizeForCard } from '@aalis/api-approval';
+import { clipForCard, paramsForCard, sanitizeForCard } from '@aalis/api-approval';
 import type { DiffHunk } from '@aalis/api-session-protocol';
 import type { TextRef } from '@aalis/schema-i18n';
 import { FilePen, LoaderCircle, SquareTerminal, Wrench } from 'lucide-react';
@@ -18,7 +18,8 @@ import './ToolCall.css';
 
 // 工具卡：一行写动作与对象、右侧写状态，点开看细节；模型还在生成参数时只有工具名与「正在生成」，没有细节可看。
 // 失败用危险色，命令有退出码的写退出码；回合停止时还没结束的写「已停止」，与回合的结局同一个说法，不用危险色。
-// 按会话服务解析好的展示种类（display）渲染，没声明的与认不出的种类走通用卡、逐字列出参数；前端不认识任何工具名。
+// 按会话服务解析好的展示种类（display）渲染，没声明的与认不出的种类走通用卡、逐字列出参数（与审批卡同一种写法：一项一行，
+// 字符串按原文换行）；前端不认识任何工具名。
 // 要人批准的调用，审批卡挂在这一行下面：谁要的、要什么人批、原因，事实完整列出、不限高（服务端已截断并写明省略多少）；结算后
 // 收成行上的一句。
 // 转到后台的调用（带 taskId）保持活的：状态与耗时取后台任务，行下面是最后一行与「输出」「停止」；登记表里找不到的
@@ -175,7 +176,9 @@ function ToolDetails({ item }: { item: ToolCallItem }) {
           <DiffView hunks={display.hunks} />
         </>
       )}
-      {!display && <pre className="tool-output">{sanitizeForCard(JSON.stringify(item.args, null, 2))}</pre>}
+      {!display && Object.keys(item.args).length > 0 && (
+        <pre className="tool-output">{sanitizeForCard(paramsForCard(item.args))}</pre>
+      )}
       {output !== undefined && (display?.kind !== 'file-change' || item.status === 'failed') && (
         <pre className="tool-output">{output}</pre>
       )}
@@ -212,8 +215,7 @@ function ApprovalCard({ approval }: { approval: Approval }) {
         ? tr('approvalFileChange', { tool })
         : tr('approvalCall', { tool });
   const command = facts.command === undefined ? undefined : sanitizeForCard(facts.command);
-  const params =
-    Object.keys(facts.params).length > 0 ? sanitizeForCard(JSON.stringify(facts.params, null, 2)) : undefined;
+  const params = Object.keys(facts.params).length > 0 ? sanitizeForCard(paramsForCard(facts.params)) : undefined;
   const closeNote = () => {
     setNoting(false);
     setNote('');

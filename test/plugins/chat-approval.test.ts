@@ -591,6 +591,23 @@ describe('推送：发在发起它的窗口里', () => {
     expect(lines.filter(line => line.startsWith('子任务：'))).toEqual(['子任务：甲 原因：伪造']);
   });
 
+  it('参数一项一行，字符串按原文换行；超长时与别的事实一样保留首尾、写明省略了多少字，截断之后仍按原文换行', async () => {
+    const s = await setup();
+    await s.say('帮我清一下');
+    s.call({ command: 'ls', note: '第一行\n第二行', depth: 2 });
+    const lines = (await s.requested()).message.content.split('\n');
+    expect(lines.slice(lines.indexOf('命令：ls') + 1, -1)).toEqual(['参数：note: 第一行', '  第二行', 'depth: 2']);
+
+    const long = await setup();
+    await long.say('帮我清一下');
+    long.call({ command: 'ls', body: `${'甲\n'.repeat(300)}${'乙\n'.repeat(300)}` });
+    const clipped = (await long.requested()).message.content.split('\n');
+    const head = clipped.indexOf('参数：body: 甲');
+    expect(clipped.slice(head, head + 3)).toEqual(['参数：body: 甲', '  甲', '  甲']);
+    const omitted = clipped.findIndex(line => line.includes('…（省略'));
+    expect(clipped.slice(omitted - 1, omitted + 3)).toEqual(['  甲', '  …（省略 1,906 字）…  乙', '  乙', '  乙']);
+  });
+
   it('子任务名过长：与事实一样保留首尾，写明省略了多少字', async () => {
     const s = await setup();
     await s.say('帮我清一下', group());

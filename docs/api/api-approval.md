@@ -6,7 +6,7 @@
 
 ## 概述
 
-模型发起、需要批准的操作以审批对象的形式出现：发起方发起并等结算，审批推给在场的审批面，能批的人应答，结局回给发起方。审批只有一种，发起方给出这一张谁能批（`canAnswer`）、卡上写的要什么人批（`approver`，取别的会话的东西时另有也能批的东西的主人 `holder`）与调用里写的原因（`reason`）。本包定义服务描述符 `approvals`（服务名 `approvals`）、审批对象与请求的类型、审批面的登记接口，以及各审批面共用的卡片清洗与截断函数 `sanitizeForCard`、`clipForCard`，不含实现。
+模型发起、需要批准的操作以审批对象的形式出现：发起方发起并等结算，审批推给在场的审批面，能批的人应答，结局回给发起方。审批只有一种，发起方给出这一张谁能批（`canAnswer`）、卡上写的要什么人批（`approver`，取别的会话的东西时另有也能批的东西的主人 `holder`）与调用里写的原因（`reason`）。本包定义服务描述符 `approvals`（服务名 `approvals`）、审批对象与请求的类型、审批面的登记接口，以及各审批面共用的卡片清洗与截断函数 `sanitizeForCard`、`clipForCard` 与参数的写法 `paramsForCard`，不含实现。
 
 三类使用方：
 
@@ -155,6 +155,7 @@ interface ApprovalAttendance {
 ```ts
 function sanitizeForCard(text: string): string;
 function clipForCard(text: string, limit: number): { head: string; omitted: number; tail: string };
+function paramsForCard(params: Readonly<Record<string, unknown>>): string;
 ```
 
 事实是逐字的参数，可能带控制符、双向控制符与零宽字符，显示之前一律经 `sanitizeForCard` 清洗，各审批面共用：
@@ -165,6 +166,8 @@ function clipForCard(text: string, limit: number): { head: string; omitted: numb
 原文的每个字符都显示出来，不隐藏、不改变顺序。
 
 `clipForCard` 同样清洗，原文超过 `limit` 个字符时只保留开头与结尾共 `limit` 个字符：交出清洗过的两段与中间省略的字数（没有截断时 `omitted` 为 0、整段在 `head`），由显示方在两段之间按读者语言写明省略了多少。截断按原文的码点算，不切开代理对、转义或占位符；由多个码点组成的表情（国旗、键帽、肤色修饰等）可能被切开。
+
+`paramsForCard` 把参数写成卡上的文字：一项一行「名字: 值」，字符串的值照原文（多行的按原文换行），其余的值写成缩进两格的 JSON；续行一律再缩进两格，顶格的行总是一项的开头，值里的换行冒充不了另一项。交出的是原文，显示前照旧经 `sanitizeForCard` 或 `clipForCard`。WebUI 的审批卡与工具卡、聊天审批的「参数」都用它。
 
 ## 服务接口
 

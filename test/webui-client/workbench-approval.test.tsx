@@ -131,7 +131,7 @@ describe('审批卡', () => {
     expect(plain.queryByText(/申请的项/)).toBeNull();
   });
 
-  it('改文件的审批给出路径与差异（行首的空格、-、+ 是上下文、删、加，画成增删标记）；没声明展示的逐字列出全部参数，显示前经过清洗', async () => {
+  it('改文件的审批给出路径与差异（行首的空格、-、+ 是上下文、删、加，画成增删标记）；没声明展示的逐字列出全部参数（一项一行，字符串按原文换行），显示前经过清洗', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
         snapshot(
@@ -149,7 +149,7 @@ describe('审批卡', () => {
               approval('ap3', {
                 tool: 'web_fetch',
                 callId: 'c3',
-                facts: { params: { url: 'https://a.example/‮gnp.exe', depth: 2 } },
+                facts: { params: { url: 'https://a.example/‮gnp.exe', depth: 2, body: '第一行\n第二行' } },
               }),
             ],
           },
@@ -166,9 +166,9 @@ describe('审批卡', () => {
       ['added', '+new⟨U+202E⟩'],
     ]);
     expect(generic.getByText('要调用 web_fetch')).toBeTruthy();
-    const params = generic.getByText(/"depth": 2/).textContent ?? '';
-    expect(params).toContain('⟨U+202E⟩');
-    expect(params).not.toContain('‮');
+    expect(generic.getByText(/depth: 2/).textContent).toBe(
+      'url: https://a.example/⟨U+202E⟩gnp.exe\ndepth: 2\nbody: 第一行\n  第二行',
+    );
   });
 
   it('改文件的审批差异为空（写入空文件）时只有路径，没有差异的行', async () => {
@@ -221,7 +221,7 @@ describe('审批卡', () => {
     expect(long.getByText(hidden, { normalizer: text => text })).toBeTruthy();
     expect(lines.getByText(script, { normalizer: text => text })).toBeTruthy();
     expect(diff.getAllByText(/^line \d+$/)).toHaveLength(30);
-    expect(generic.getByText(/"key19": 19/)).toBeTruthy();
+    expect(generic.getByText(/key19: 19/)).toBeTruthy();
     for (const card of cards) expect(card.textContent).not.toMatch(/滚动|共 \d+ 行/);
   });
 
