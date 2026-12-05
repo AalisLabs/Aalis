@@ -1745,14 +1745,10 @@ class DefaultAgent implements AgentService {
    * 就逐轮不变，前缀缓存照常命中
    */
   private buildSystemPrompt(personaOpts: PersonaSessionOptions, model: string): string {
-    const persona = this.caps.persona.present ? this.caps.persona.use : undefined;
-    const base = persona
-      ? this.systemPrompt
-        ? `${persona.getSystemPrompt(personaOpts)}\n\n${this.systemPrompt}`
-        : persona.getSystemPrompt(personaOpts)
-      : this.systemPrompt;
+    // 人设服务对子会话给空串：空的段不占位
+    const persona = this.caps.persona.present ? this.caps.persona.use.getSystemPrompt(personaOpts) : '';
     const current = `【当前模型】\n生成你这一轮回复的模型是 ${model}；被问到你是什么模型时以此为准。`;
-    return [base, INPUT_CONVENTIONS, current].filter(Boolean).join('\n\n');
+    return [persona, this.systemPrompt, INPUT_CONVENTIONS, current].filter(Boolean).join('\n\n');
   }
 
   /**

@@ -73,7 +73,7 @@ const configSchema = defineConfig({
     description: t('timeZoneDescription'),
     default: '',
   },
-  // ----- 按会话字段：人设服务按调用方给的会话读 -----
+  // ----- 按会话字段：人设服务按调用方给的会话读；子会话不带人设，四项只适用于 owner 会话与房间 -----
   persona: {
     type: 'select',
     label: t('personaLabel'),
@@ -82,21 +82,21 @@ const configSchema = defineConfig({
     dynamicOptions: 'persona',
     allowCustom: true,
     default: DEFAULT_PERSONA,
-    session: { prominence: 'common', order: 10, minLevel: 1 },
+    session: { appliesTo: ['owner', 'room'], prominence: 'common', order: 10, minLevel: 1 },
   },
   systemPromptExtra: {
     type: 'textarea',
     label: t('extraLabel'),
     description: t('extraDescription'),
     default: '',
-    session: { prominence: 'common', order: 40 },
+    session: { appliesTo: ['owner', 'room'], prominence: 'common', order: 40 },
   },
   disableOutputFormat: {
     type: 'boolean',
     label: t('plainLabel'),
     description: t('plainDescription'),
     default: false,
-    session: { prominence: 'advanced' },
+    session: { appliesTo: ['owner', 'room'], prominence: 'advanced' },
   },
   clientSideJsonRendering: {
     type: 'select',
@@ -108,7 +108,7 @@ const configSchema = defineConfig({
       { value: 'off', label: t('renderOff') },
     ],
     default: 'card',
-    session: { prominence: 'advanced' },
+    session: { appliesTo: ['owner', 'room'], prominence: 'advanced' },
   },
 });
 
@@ -180,6 +180,8 @@ class PersonaServiceImpl implements PersonaService {
     options: { statePersistence: boolean; timeInjection: boolean; timeZone: string },
     /** 调用方给的会话的四项：插件按会话读，不给会话时按插件配置 */
     private readonly settingsOf: (options?: PersonaSessionOptions) => PersonaSettings,
+    /** 这个会话是子会话（有父会话）：子会话不带人设 */
+    private readonly isChild: (sessionId: string | undefined) => boolean,
   ) {
     this.card = card;
     this.statePersistence = options.statePersistence;
@@ -274,7 +276,9 @@ class PersonaServiceImpl implements PersonaService {
     return this.identityStore.run(identity, fn);
   }
 
+  /** 子会话没有人设卡、额外提示与结构化输出说明：子会话做交给它的事，回复交回父会话、由父会话用自己的口吻转述 */
   getSystemPrompt(options?: PersonaSessionOptions): string {
+    if (this.isChild(options?.sessionId)) return '';
     const settings = this.settingsOf(options);
     const effectiveCard = this.cardFor(settings.persona);
     let prompt = '';
@@ -455,7 +459,9 @@ class PersonaServiceImpl implements PersonaService {
     return !!this.cardFor(settings.persona).clientSideJsonRendering;
   }
 
+  /** 子会话没有结构化输出：回复不做结构化解析，也就不存上一轮状态 */
   getOutputFormat(options?: PersonaSessionOptions): OutputFormat | undefined {
+    if (this.isChild(options?.sessionId)) return undefined;
     const settings = this.settingsOf(options);
     if (settings.disableOutputFormat) return undefined;
     return this.getCardOutputFormat(this.cardFor(settings.persona));
@@ -631,8 +637,15 @@ async function run(caps: Caps): Promise<void> {
   }
 
   const fields = caps.sessionFields.use.fields(configSchema, caps);
-  const service = new PersonaServiceImpl(card, { statePersistence, timeInjection, timeZone }, options =>
-    fields.get(options?.sessionId, { platform: options?.platform }),
+  const service = new PersonaServiceImpl(
+    card,
+    { statePersistence, timeInjection, timeZone },
+    options => fields.get(options?.sessionId, { platform: options?.platform }),
+    // 会话管理不在时认不出子会话，按根会话
+    sessionId =>
+      sessionId !== undefined &&
+      caps.sessionManager.present &&
+      caps.sessionManager.use.getSession(sessionId)?.parentId !== undefined,
   );
 
   /** 全量扫描 → cache（listModels / 动态切换用），剔除已消失的卡，并按 cache 刷新主卡 */

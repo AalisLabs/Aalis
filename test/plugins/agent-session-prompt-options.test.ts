@@ -45,7 +45,7 @@ describe('会话级提示选项：真实回合与 token:request 快照', () => {
   let base: string;
   let app: App;
 
-  const boot = async (trimThresholdRatio: number) => {
+  const boot = async (trimThresholdRatio: number, systemPrompt = '') => {
     app = new App({ logLevel: 'error' });
     await registerHubs(app);
     provideHostPaths(app, base);
@@ -57,7 +57,7 @@ describe('会话级提示选项：真实回合与 token:request 快照', () => {
     await app.plugin(sessionManagerPlugin, {});
     await app.plugin(sessionSettingsPlugin, {});
     await app.plugin(personaPlugin, { timeInjection: false });
-    await app.plugin(agentPlugin, { systemPrompt: '', trimThresholdRatio });
+    await app.plugin(agentPlugin, { systemPrompt, trimThresholdRatio });
     for (const id of [storageLocalPlugin.name, sessionManagerPlugin.name, personaPlugin.name, agentPlugin.name]) {
       const state = app.plugins.getPlugin(id)?.state;
       if (state !== 'active') throw new Error(`插件 ${id} 未激活（state=${state}）`);
@@ -157,5 +157,15 @@ describe('会话级提示选项：真实回合与 token:request 快照', () => {
     const system = String(recorder.at(-1)?.messages[0].content);
     expect(system.startsWith('【输入约定】')).toBe(true);
     expect(system.endsWith('生成你这一轮回复的模型是 mock-model；被问到你是什么模型时以此为准。')).toBe(true);
+  });
+
+  it('子会话不带人设：系统提示从基础提示起，后接输入约定，前面不留空行', async () => {
+    const { agent, host, recorder } = await boot(1, '<基础提示>');
+    const parent = await host.sessionManager.use.createSession({});
+    const child = await host.sessionManager.use.createChildSession(parent.id);
+    await agent.handleMessage({ content: '<任务>', sessionId: child.id, platform: 'test', userId: 'u1' });
+    const system = String(recorder[0].messages[0].content);
+    expect(system.startsWith('<基础提示>\n\n【输入约定】')).toBe(true);
+    expect(system).not.toContain('卡片正文。');
   });
 });

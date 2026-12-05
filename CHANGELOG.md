@@ -1180,6 +1180,11 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-session-manager：加按会话字段 `passiveTakePrivate`（被动取用含私聊，布尔，默认开，与 `takeScope` 同在会话设置的高级区）。关掉后 `canTake` 对范围内的一对一窗口与 owner 的面（WebUI、终端与项目会话）答 `passive: false`，群与同一棵会话树里的照答 `true`；值写坏了按关。
 - @aalis/plugin-memory-history、@aalis/plugin-memory-vector、@aalis/plugin-user-relation：跨会话历史的被动注入、向量的被动召回与关系图的注入改看判定的 `passive`，原先看 `inRange`；开关开着（默认）时取到的与原先相同。工具（`recent_messages`、`memory_recall`、文件与媒体）不看它，照旧。
 
+### 子会话不带人设
+
+- @aalis/plugin-persona：子会话（有父会话的会话）不带人设：系统提示里没有人设卡、会话级额外提示与结构化输出说明，回复不做结构化解析、不存上一轮状态；时间与会话环境照旧。人设、额外提示、不用结构化输出、客户端渲染 JSON 四项只适用于 owner 会话与房间：子会话的设置里不列，建子会话时不写下。
+- @aalis/plugin-agent：系统提示里空的段不占位：人设服务对子会话给空串时，系统提示从基础提示起，前面不留空行。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：
