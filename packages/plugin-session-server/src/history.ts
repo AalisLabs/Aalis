@@ -404,7 +404,8 @@ type ToolSegment = Extract<ContentSegment, { type: 'tool_call' }>;
 /**
  * 一组回复与工具调用归并出的时间线：新格式取最后一条带时间线的回复；旧格式思考前置，正文与工具调用按序，
  * 工具结果按 toolCallId 对回它的调用（找不到调用的结果不显示）。另给出各次调用的工具结果元数据（按 callId），
- * 以及这一组是不是以回复收尾（最后一条是不带工具调用的回复）
+ * 这一组是不是以回复收尾（最后一条是不带工具调用的回复），以及最后一条记下的可见正文（落库的是结构化输出的信封时
+ * agent 另记的 VisibleContent，没记的没有）
  */
 function groupTimeline(group: Message[]) {
   const segments: ContentSegment[] = [];
@@ -462,7 +463,14 @@ function groupTimeline(group: Message[]) {
     : [...reasoning, ...segments, ...(finalContent ? [{ type: 'text' as const, content: finalContent }] : [])];
   const last = group.at(-1);
   const replied = last?.role === 'assistant' && !last.toolCalls?.length;
-  return { ordered, lastAt, model, results, replied };
+  return {
+    ordered,
+    lastAt,
+    model,
+    results,
+    replied,
+    visible: text(last?.metadata?.[WellKnownMetadataKeys.VisibleContent]),
+  };
 }
 
 /** 工具结果元数据里记下的审批结算；没有或形状不对的不认 */
@@ -476,8 +484,9 @@ function recordedApproval(metadata: Record<string, unknown> | undefined) {
 /**
  * 一组归并成条目。工具卡以 callId 为 id（与实时推送相同），旧存档没有 callId 时按这一组第一条消息的 id（base）加序号；
  * 参数不是对象的（旧存档里模型给出的 null、数组等）按空参数显示。带时间线的回复记着整轮：这一轮被并入的输入或先落库的
- * 附件把它隔成了几组时，前几组已出过的工具卡在 shownCalls 里，从最后一张出过的之后接着出。房间里以回复收尾的一组，
- * 最后一次工具调用之后的最后一条是回复，failures 里有这一轮的就标平台没收下；其余她说的话标未发出
+ * 附件把它隔成了几组时，前几组已出过的工具卡在 shownCalls 里，从最后一张出过的之后接着出。以回复收尾的一组，最后一次工具
+ * 调用之后的最后一条是回复，记下了可见正文的显示它、不显示信封；房间里 failures 里有这一轮的就标平台
+ * 没收下，其余她说的话标未发出
  */
 function mergeGroup(
   group: Message[],
@@ -486,7 +495,7 @@ function mergeGroup(
   shownCalls: ReadonlySet<string>,
   base: string,
 ): SessionItem[] {
-  const { ordered, lastAt, model, results, replied } = groupTimeline(group);
+  const { ordered, lastAt, model, results, replied, visible } = groupTimeline(group);
   const turnId = group.map(turnOf).find(id => id !== undefined);
   const items: SessionItem[] = [];
   const id = () => `${base}/${items.length}`;
@@ -540,6 +549,7 @@ function mergeGroup(
   const said = shown.flatMap((item, index) => (item.kind === 'agent-message' ? [{ item, index }] : []));
   const final = said.at(-1);
   const reply = replied && final && final.index > lastCall ? final.item : undefined;
+  if (reply && visible !== undefined) reply.text = visible;
   if (reply && model) reply.model = model;
   if (context.room) {
     for (const { item, index } of said) {

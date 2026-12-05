@@ -780,6 +780,36 @@ describe('条目', () => {
     ]);
   });
 
+  it('她的回复带结构化输出的信封：流式时是原样，回复发出时换成发往平台的正文；刷新后的快照与历史里是存档记的可见正文', async () => {
+    const { server, sm, openTurn } = await setup();
+    const s = await sm.createSession({ name: 'S' });
+    const envelope = '{"mood":"平静","message":"你好呀"}';
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(s.id);
+    const said = (items: SessionItem[]) => items.flatMap(i => (i.kind === 'agent-message' ? [i.text] : []));
+
+    const t = openTurn(s.id);
+    await t.ask();
+    await t.text(envelope);
+    expect(said(c.timeline(s.id, sub))).toEqual([envelope]);
+    await t.replyCheck();
+    await t.save({
+      role: 'assistant',
+      content: envelope,
+      segments: [{ type: 'text', content: envelope }],
+      metadata: { [WellKnownMetadataKeys.VisibleContent]: '你好呀' },
+    });
+    await t.reply('你好呀');
+    await t.finish('replied');
+    expect(said(c.timeline(s.id, sub))).toEqual(['你好呀']);
+
+    const again = client(server());
+    await again.init();
+    expect(said((await again.subscribe(s.id)).snapshot.items)).toEqual(['你好呀']);
+    expect(said((await again.call('session/history', { sessionId: s.id })).items)).toEqual(['你好呀']);
+  });
+
   it('房间里没发出去的标「未发出」：重试丢掉的那版、静默结束的、平台没收下的；owner 自己的会话不标', async () => {
     const { server, sm, host, openTurn } = await setup();
     const mine = await sm.createSession({ name: '我的' });

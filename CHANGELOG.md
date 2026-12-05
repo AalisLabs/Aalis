@@ -1129,6 +1129,11 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-webui-client：审批卡的「其余参数」与通用工具卡的参数改用它，原先整份写成 JSON，字符串里的换行显示成 `\n`；通用工具卡没有参数时不列参数，原先写 `{}`。
 - @aalis/plugin-chat-approval：审批消息的「参数」改用它，多行的参数按原文换行，原先整份写成一行 JSON；截断规则不变（整段至多 500 字，保留首尾），截断之后同样按原文换行。
 
+### 结构化输出的回复在时间线上显示正文
+
+- @aalis/plugin-session-server：人设要求结构化输出时，她的回复在时间线上原先显示整串 JSON 信封；实时推送里回复发出时换成发往平台的正文（`outbound:message` 的 `content`，与 QQ 收到的同一份），流式期间照旧是模型的原样输出；历史里取 agent 记下的可见正文（存档元数据 `VisibleContent`），没记的照存档的正文。人设开着「客户端渲染 JSON」时平台收到的是整串 JSON，实时推送照它显示，历史里显示可见正文。
+- @aalis/api-session-protocol：`agent-message` 的说明写明一轮的回复写发往平台的正文（只改说明，形状与协议号不变）。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

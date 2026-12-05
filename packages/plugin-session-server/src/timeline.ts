@@ -321,7 +321,8 @@ export function createTimeline(deps: TimelineDeps) {
 
   /**
    * 她这一轮的回复：最后一版流式正文就是它（没有流式正文时是写下回复时新增的那一条，见 written；没写下的在这里新增），之前的几版
-   * 在房间里是重试丢掉的。agent 先落库回复再发出：写下回复时这一步已落定
+   * 在房间里是重试丢掉的。正文换成发往平台的这一份：流式的是模型的原样输出，结构化输出时是整串信封，平台收到的是解出的正文。
+   * agent 先落库回复再发出：写下回复时这一步已落定
    */
   function reply(turn: Turn, out: OutgoingMessage): void {
     const open = turn.streaming;
@@ -329,6 +330,7 @@ export function createTimeline(deps: TimelineDeps) {
     const candidates = turn.candidates;
     turn.candidates = [];
     const item = candidates.at(-1) ?? message(turn, out.content);
+    item.text = out.content;
     if (out.modelInfo) item.model = replyModel(out.modelInfo);
     if (open && open !== item) complete(turn, open);
     if (turn.room) {
