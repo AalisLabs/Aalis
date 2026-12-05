@@ -1,4 +1,4 @@
-// 本插件自己的原文字典：显示名、按会话设置与配置项、目录不能用的原因、/dir 一组与 /mode 的说明与回话、没有可用的沙箱时的说明
+// 本插件自己的原文字典：显示名、按会话设置与配置项（含受保护的落点与它写错时的原因）、目录不能用的原因、/dir 一组与 /mode 的说明与回话、没有可用的沙箱时的说明
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -35,6 +35,13 @@ const SOURCE = {
   limitFolderLabel: '隔离档：文件夹大小上限（MB）',
   limitFolderDescription:
     '隔离档里聊天窗口的文件夹与本会话临时区合计最多多少：每条命令起之前量，超了不执行；单个文件也不超过它（Windows 上不限单个文件）。附加目录与 worktree 不量',
+  landingLabel: '受保护的落点',
+  landingDescription:
+    '存下来就会被自动执行或生效的地方。非全权档写它们要申请、owner 批，沙箱里的命令写不了。一行一条：~/ 开头的是用户主目录下的路径，装着它的各级目录本身也算；/ 开头的是绝对路径；self:/ 这类是存储地址；其余是正则，接在路径里的斜杠后面匹配，如 \\.envrc$。默认的几类：self:/ 是她的人设、技能与她写的插件，存下就生效；.git 的钩子与配置在下一次 git 操作时执行；shell 与登录配置、ssh 与 git 的全局配置、开机自启在下一次登录或开机时执行；.envrc、.vscode、.husky 这类项目配置在打开项目、跑工具时执行；AALIS.md、AGENTS.md 与 .aalis/ 是项目指令与项目设置。删掉一条，那一类在非全权档里不问就能改。会话的目录所在仓库的 git 目录另按仓库保护，删掉 .git 那一条也照旧',
+  landingEmpty: '受保护的落点里有空的条目',
+  landingNoPath: '受保护的落点：~/ 后面要写路径：{entry}',
+  landingNoRoot: '受保护的落点：没有这个存储根：{entry}',
+  landingBadPattern: '受保护的落点：不是合法的正则：{entry}',
   // 目录不能用的原因
   dirForm: '只收绝对路径或 ~ 开头的写法：{path}',
   dirMissing: '目录不存在或读不到：{path}',

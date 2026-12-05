@@ -4,6 +4,7 @@ import {
   matchesRule,
   type PathRule,
   type ProtectedLists,
+  type ProtectedListsInput,
   protectedLists,
   type Reach,
   type ReachCredential,
@@ -14,6 +15,7 @@ import {
   resolveReach,
 } from '../../packages/api-reach/src/index.js';
 import { issueCredential } from '../../packages/plugin-reach/src/credential.js';
+import { defaultLanding, landingRules } from '../../packages/plugin-reach/src/landing.js';
 import { derivePaths } from '../../packages/runtime/src/data-dir.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 
@@ -38,10 +40,23 @@ export const reachPaths = (data: string, app: string): ReachPaths => ({
   ...storageDirsIn(data),
 });
 
+/** 三张清单：宿主控制面与拒读清单按布局生成，落点取触及插件配置的默认条目（只认得默认条目里的存储地址 self:/） */
+export async function listsOf(input: ProtectedListsInput): Promise<ProtectedLists> {
+  const landing = await landingRules(defaultLanding(input.platform), {
+    userHome: input.userHome,
+    data: input.paths.data,
+    rootPath: async root => {
+      if (root !== 'self') throw new Error(`测试件只认得 self 根：${root}`);
+      return input.paths.self;
+    },
+  });
+  return { ...protectedLists(input), landing };
+}
+
 export const PATHS = reachPaths('/u/.aalis', '/opt/aalis');
 /** 安装集以外、守护进程加载了代码的插件目录 */
 export const CODE_DIR = '/opt/plugins/zz-ext';
-export const LISTS = protectedLists({
+export const LISTS = await listsOf({
   paths: PATHS,
   userHome: USER,
   platform: 'linux',
@@ -100,7 +115,11 @@ function reasonCode(reason: { kind: string; target?: string }): string {
 }
 
 /** 路径命中清单里的某一条 */
-export function inList(rules: readonly PathRule[], path: string, lists: ProtectedLists = LISTS): boolean {
+export function inList(
+  rules: readonly PathRule[],
+  path: string,
+  lists: Pick<ProtectedLists, 'platform'> = LISTS,
+): boolean {
   return rules.some(rule => matchesRule(rule, path, lists.platform));
 }
 

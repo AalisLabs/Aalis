@@ -55,7 +55,7 @@ export default definePlugin({
 | `skill_read_file` | 读取技能下某附属文件的文本内容；读的是这个会话已加载的技能时，算用过它 |
 | `skill_rescan` | 重新扫描技能目录 |
 
-写入与删除的五个（`skill_create`、`skill_update`、`skill_delete`、`skill_add_file`、`skill_remove_file`）只有 owner、不确认，写之前按技能目录的真实路径交[触及](plugin-reach.md)的判定（删除整个技能按整个换掉判）：技能目录在本插件内容目录 `self:/skills/` 里，整个内容目录是落点，全权档放行，其余档要问，关闭档拒；不存在的技能不交判定。触及不在时这五个工具不可用。其余五个 0 级、不确认。
+写入与删除的五个（`skill_create`、`skill_update`、`skill_delete`、`skill_add_file`、`skill_remove_file`）只有 owner、不确认，写之前按技能目录的真实路径交[触及](plugin-reach.md)的判定（删除整个技能按整个换掉判）：技能目录在本插件内容目录 `self:/skills/` 里，整个内容目录是落点（触及的受保护的落点默认含 `self:/`），全权档放行，其余档要问，关闭档拒；不存在的技能不交判定。触及不在时这五个工具不可用。其余五个 0 级、不确认。
 
 ## 工作方式
 

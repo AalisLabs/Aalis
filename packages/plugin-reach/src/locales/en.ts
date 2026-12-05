@@ -40,6 +40,13 @@ export default defineLocale<Source>()({
   limitFolderLabel: 'Isolated tier: folder size limit (MB)',
   limitFolderDescription:
     'How much the chat window folder and the session temp area may hold together in the isolated tier: measured before each command starts, which is refused when over; no single file may exceed it either (not limited per file on Windows). Extra directories and worktrees are not counted',
+  landingLabel: 'Protected landing points',
+  landingDescription:
+    "Places where whatever is saved gets executed or takes effect automatically. Outside full access, writing them needs a request the owner approves, and sandboxed commands cannot write them. One entry per line: entries starting with ~/ are paths under the user's home folder, and every folder holding them counts too; entries starting with / are absolute paths; entries like self:/ are storage addresses; anything else is a regular expression matched right after a slash in the path, such as \\.envrc$. The default kinds: self:/ holds her personas, skills and the plugins she wrote, which take effect once saved; .git hooks and config run on the next git operation; shell and login files, the global ssh and git config and login items run at the next login or boot; project configs such as .envrc, .vscode and .husky run when the project is opened or a tool runs; AALIS.md, AGENTS.md and .aalis/ are project instructions and project settings. Remove an entry and that kind can be changed without asking outside full access. The git folders of the repositories holding the session's folders are protected per repository on top of this, even with the .git entry removed",
+  landingEmpty: 'Protected landing points contain an empty entry',
+  landingNoPath: 'Protected landing points: ~/ must be followed by a path: {entry}',
+  landingNoRoot: 'Protected landing points: no such storage root: {entry}',
+  landingBadPattern: 'Protected landing points: not a valid regular expression: {entry}',
   dirForm: 'Only absolute paths or paths starting with ~ are accepted: {path}',
   dirMissing: 'Directory does not exist or cannot be read: {path}',
   dirNotDir: 'Not a directory: {path}',

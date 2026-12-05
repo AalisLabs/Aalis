@@ -1,14 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { matchesRule, type PathRule, protectedLists, withRealRoots } from '../../packages/api-reach/src/index.js';
-import { CODE_DIR, inList, LISTS, PATHS, reachPaths, USER } from '../fixtures/reach.js';
+import {
+  matchesRule,
+  type PathRule,
+  type ProtectedLists,
+  protectedLists,
+  withRealRoots,
+} from '../../packages/api-reach/src/index.js';
+import { CODE_DIR, inList, LISTS, listsOf, PATHS, reachPaths, USER } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
-// 三张清单：宿主控制面（一律拒写）、持久化与自动执行落点、拒读清单。由数据目录布局、用户主目录与平台生成，
-// 工具边界与沙箱用同一份。路径是真实路径；macOS 与 Windows 上比较不分大小写，Windows 的分隔符两种都认。
+// 三张清单：宿主控制面、持久化与自动执行落点、拒读清单。宿主控制面与拒读清单由数据目录布局、用户主目录与平台生成，落点是
+// 触及插件的配置（默认条目见 reach-landing 的用例），工具边界与沙箱用同一份。路径是真实路径；macOS 与 Windows 上比较不分
+// 大小写，Windows 的分隔符两种都认。
 // ════════════════════════════════════════════════════════════
 
 /** 每个路径在清单里命中与否，与期望逐条比对 */
-function expectHits(list: 'control' | 'landing' | 'denyRead', cases: Array<[string, boolean]>, lists = LISTS) {
+function expectHits<L extends 'control' | 'landing' | 'denyRead'>(
+  list: L,
+  cases: Array<[string, boolean]>,
+  lists: Pick<ProtectedLists, 'platform' | L> = LISTS,
+) {
   expect(cases.map(([path]) => [path, inList(lists[list], path, lists)])).toEqual(cases);
 }
 
@@ -103,7 +114,10 @@ describe('按真实路径补上链接出去的根', () => {
       lists,
     );
     expectHits('landing', [['/u/dotfiles/zshrc', true]], lists);
-    expect(lists.landing.length - LISTS.landing.length, '~/.zshrc 与数据目录里面的 .aalis 各一条').toBe(2);
+    expect(
+      lists.landing.length - LISTS.landing.length,
+      '~/.zshrc 一条，按正则写的条目在数据目录里面的那一份各一条',
+    ).toBe(1 + LISTS.landing.filter(rule => 'under' in rule && rule.under === PATHS.data).length);
     expect(lists.denyRead.length - LISTS.denyRead.length, '数据目录与 secrets.yaml 各一条').toBe(2);
   });
 
@@ -141,9 +155,9 @@ describe('按真实路径补上链接出去的根', () => {
     );
   });
 
-  it('只看某个目录下面的正则规则：这个目录的真实路径与写法不同时另加一份', () => {
+  it('只看某个目录下面的正则规则：这个目录的真实路径与写法不同时另加一份', async () => {
     // 数据目录沿另一个写法给出，真实的那个自己叫 .aalis：它本身不算落点，它里面（默认工作区里的项目）再出现的 .aalis 照样算
-    const declared = protectedLists({
+    const declared = await listsOf({
       paths: reachPaths('/link/inst/data', '/opt/aalis'),
       userHome: USER,
       platform: 'linux',
@@ -171,9 +185,9 @@ describe('按真实路径补上链接出去的根', () => {
     );
   });
 
-  it('只看某个目录下面的正则规则带着例外：另加的那一份里，例外的真实路径同样在', () => {
+  it('只看某个目录下面的正则规则带着例外：另加的那一份里，例外的真实路径同样在', async () => {
     // 安装集与它里面的数据目录都沿另一个写法给出：按真实路径，别的实例的数据目录照样拒读，本实例的照样是例外
-    const declared = protectedLists({
+    const declared = await listsOf({
       paths: reachPaths('/link/proj/data', '/link/proj'),
       userHome: USER,
       platform: 'linux',
@@ -202,9 +216,9 @@ describe('按真实路径补上链接出去的根', () => {
     );
   });
 
-  it('按整条路径写的正则规则本身不补；它的例外里以具体路径给的，真实路径与写法不同时再加一项', () => {
+  it('按整条路径写的正则规则本身不补；它的例外里以具体路径给的，真实路径与写法不同时再加一项', async () => {
     // 数据目录在安装集里、沿另一个写法给出：同一部署下别的实例的数据目录按安装集拼的正则拒读，本实例的数据目录是它的例外
-    const declared = protectedLists({
+    const declared = await listsOf({
       paths: reachPaths('/link/proj/data', '/u/proj'),
       userHome: USER,
       platform: 'linux',
@@ -223,8 +237,8 @@ describe('按真实路径补上链接出去的根', () => {
     );
   });
 
-  it('macOS 上真实路径只差大小写的不加', () => {
-    const mac = protectedLists({
+  it('macOS 上真实路径只差大小写的不加', async () => {
+    const mac = await listsOf({
       paths: reachPaths('/Users/u/.aalis', '/opt/aalis'),
       userHome: '/Users/u',
       platform: 'darwin',
@@ -232,130 +246,6 @@ describe('按真实路径补上链接出去的根', () => {
       codeDirs: [],
     });
     expect(withRealRoots(mac, path => path.toLowerCase())).toEqual(mac);
-  });
-});
-
-describe('持久化与自动执行落点', () => {
-  it('git 的钩子、配置与能把目录变成 git 仓库的文件', () => {
-    expectHits('landing', [
-      ['/u/code/proj/.git/hooks/pre-commit', true],
-      ['/u/code/proj/.git/config', true],
-      ['/u/code/proj/.git/config.worktree', true],
-      ['/u/code/proj/.git/modules/sub/config', true],
-      ['/u/code/proj/.git/modules/a/modules/b/config', true],
-      ['/u/code/proj/.git/modules/sub/hooks/post-checkout', true],
-      ['/u/code/proj/.git/worktrees/wt/config.worktree', true],
-      // commondir 指向的目录被 git 当作共用目录，配置与钩子都从那里取
-      ['/u/code/proj/.git/commondir', true],
-      ['/u/code/proj/.git/worktrees/prod/commondir', true],
-      ['/u/code/proj/.git/modules/sub/commondir', true],
-      ['/u/code/proj/sub/.git', true], // 子模块工作树里文件形式的 .git
-      ['/u/code/proj/.git/HEAD', false],
-      ['/u/code/proj/.git/worktrees/wt/HEAD', false],
-      ['/u/code/proj/.git/worktrees/wt/index', false],
-      ['/u/code/proj/.git/config.lock', false], // git 先写锁文件再改名，改名落到 .git/config 才拦
-      ['/u/code/proj/.git/objects/ab/cd', false],
-      ['/u/code/proj/.git/index', false],
-      ['/u/code/proj/src/head.ts', false],
-    ]);
-  });
-
-  it('装着落点的目录本身也是落点：在别处摆好整棵子树再改名到位，改名的一端总会命中', () => {
-    expectHits('landing', [
-      ['/u/code/proj/.vscode', true],
-      ['/u/code/proj/.claude', true],
-      ['/u/code/proj/.cursor', true],
-      ['/u/code/proj/.codex', true],
-      ['/u/code/proj/.vscode-old', false],
-      ['/u/code/proj/.git/worktrees', true],
-      ['/u/code/proj/.git/worktrees/wt', true],
-      // 子模块的名字可以带斜杠、可以嵌套，按目录名列不全：.git/modules 整棵都是落点
-      ['/u/code/proj/.git/modules', true],
-      ['/u/code/proj/.git/modules/sub', true],
-      ['/u/code/proj/.git/modules/sub/objects/ab/cd', true],
-      ['/u/.config', true],
-      ['/u/.config/systemd', true],
-    ]);
-    const mac = protectedLists({
-      paths: reachPaths('/Users/u/.aalis', '/opt/aalis'),
-      userHome: '/Users/u',
-      platform: 'darwin',
-      form: 'source',
-      codeDirs: [],
-    });
-    expectHits(
-      'landing',
-      [
-        ['/Users/u/Library', true],
-        ['/Users/u/Library/Caches/x', false],
-      ],
-      mac,
-    );
-  });
-
-  it('self：整个目录都是落点（存下来就会自己生效的内容，含宿主当代码装载的她写的插件），目录本身也算', () => {
-    expectHits('landing', [
-      [PATHS.self, true],
-      [`${PATHS.self}/skills/s/SKILL.md`, true],
-      [`${PATHS.self}/persona/default.yaml`, true],
-      [`${PATHS.self}/plugins`, true],
-      [`${PATHS.self}/plugins/zz/dist/index.js`, true],
-      [`${PATHS.self}/zz-new/x`, true],
-      [`${PATHS.data}/selfie/x`, false],
-    ]);
-  });
-
-  it('shell 与登录', () => {
-    expectHits('landing', [
-      ['/u/.zshrc', true],
-      ['/u/.bashrc', true],
-      ['/u/.profile', true],
-      ['/u/.config/fish/config.fish', true],
-      ['/u/.ssh/authorized_keys', true],
-      ['/u/.ssh/config', true],
-      ['/u/.gitconfig', true],
-      ['/u/.config/git/config', true],
-      ['/u/.config/systemd/user/x.service', true],
-      ['/u/.config/autostart/x.desktop', true],
-      ['/u/.config/other/x', false],
-    ]);
-    const mac = protectedLists({
-      paths: reachPaths('/Users/u/.aalis', '/opt/aalis'),
-      userHome: '/Users/u',
-      platform: 'darwin',
-      form: 'source',
-      codeDirs: [],
-    });
-    expectHits('landing', [['/Users/u/Library/LaunchAgents/x.plist', true]], mac);
-  });
-
-  it('项目里会被工具自动执行的配置与项目指令', () => {
-    expectHits('landing', [
-      ['/u/code/proj/.envrc', true],
-      ['/u/code/proj/.vscode/tasks.json', true],
-      ['/u/code/proj/.vscode/settings.json', true],
-      ['/u/code/proj/.vscode/launch.json', false],
-      ['/u/code/proj/proj.code-workspace', true],
-      ['/u/code/proj/.husky/pre-commit', true],
-      ['/u/code/proj/.pre-commit-config.yaml', true],
-      ['/u/code/proj/.claude/settings.json', true],
-      ['/u/code/proj/.claude/settings.local.json', true],
-      ['/u/code/proj/.mcp.json', true],
-      ['/u/code/proj/.cursor/hooks.json', true],
-      ['/u/code/proj/.cursor/mcp.json', true],
-      ['/u/code/proj/.cursor/rules/a.mdc', false],
-      ['/u/code/proj/.codex/config.toml', true],
-      ['/u/code/proj/.codex/rules/a.rules', true],
-      ['/u/code/proj/.codex/hooks.json', true],
-      ['/u/code/proj/AALIS.md', true],
-      ['/u/code/proj/docs/AGENTS.md', true],
-      ['/u/code/proj/README.md', false],
-      ['/u/code/proj/.aalis/settings.json', true],
-      [`${PATHS.workspace}/a.md`, false], // 实例数据目录本身叫 .aalis，不算项目的 .aalis/
-      [`${PATHS.workspace}/repo/.aalis/settings.json`, true], // 默认工作区里项目自己的 .aalis/ 照样算
-      [`${PATHS.places}/onebot/group/20001/a.md`, false],
-      [`${PATHS.places}/onebot/group/20001/.aalis/settings.json`, true], // 窗口文件夹里的也一样
-    ]);
   });
 });
 
@@ -455,8 +345,8 @@ describe('拒读清单', () => {
 });
 
 describe('用户主目录是根目录', () => {
-  it('容器里没有 passwd 条目的用户 HOME 常是 /：凭据、shell 落点与其他实例的数据目录照样命中', () => {
-    const rooted = protectedLists({
+  it('容器里没有 passwd 条目的用户 HOME 常是 /：凭据、shell 落点与其他实例的数据目录照样命中', async () => {
+    const rooted = await listsOf({
       paths: reachPaths('/.aalis', '/opt/aalis'),
       userHome: '/',
       platform: 'linux',
@@ -506,8 +396,8 @@ describe('只看某个目录下面的正则', () => {
 });
 
 describe('大小写与分隔符', () => {
-  it('macOS 上不分大小写', () => {
-    const mac = protectedLists({
+  it('macOS 上不分大小写', async () => {
+    const mac = await listsOf({
       paths: reachPaths('/Users/u/.aalis', '/opt/aalis'),
       userHome: '/Users/u',
       platform: 'darwin',
@@ -546,8 +436,8 @@ describe('大小写与分隔符', () => {
     expectHits('denyRead', [['/U/.ssh/id_ed25519', false]]);
   });
 
-  it('Windows 上不分大小写，反斜杠与斜杠都认', () => {
-    const win = protectedLists({
+  it('Windows 上不分大小写，反斜杠与斜杠都认', async () => {
+    const win = await listsOf({
       paths: reachPaths('C:\\Users\\u\\.aalis', 'C:\\aalis'),
       userHome: 'C:\\Users\\u',
       platform: 'win32',

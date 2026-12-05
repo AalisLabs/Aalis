@@ -5,8 +5,8 @@
  * 见 ReachService.forCall）。本包只有类型与纯函数：
  * - 档位、每一档的属性（`TIER_TRAITS`）、比两档宽窄的 `tierWithin` 与越界策略；
  * - `resolveReach` 解析出一份触及，`judgeReach` 判一个目标放行、问或拒；
- * - `protectedLists` 生成宿主控制面、持久化与自动执行落点、拒读清单三张清单，`withRealRoots` 按真实路径补上链接出去的根，
- *   工具边界与沙箱用同一份；
+ * - 三张清单：宿主控制面、持久化与自动执行落点、拒读清单。`protectedLists` 生成宿主控制面与拒读清单，落点由触及服务的提供者
+ *   给，`withRealRoots` 按真实路径补上链接出去的根，工具边界与沙箱用同一份；
  * - `sandboxPolicyOf` 按触及生成沙箱策略；
  * - 触及凭据 `ReachCredential` 的类型与品牌符号：凭据只由触及插件构造，工具经触及服务按这次调用签发后转交；
  * - 触及服务 `reach`：按一次工具调用签发凭据，给出场所的主目录（`homeOf`）；
@@ -183,8 +183,8 @@ export interface ProtectedLists {
   /** 宿主控制面（改 Aalis 自己）：命令在沙箱里跑的档位写它要问，沙箱里写不了 */
   readonly control: readonly PathRule[];
   /**
-   * 持久化与自动执行落点：命令在沙箱里跑的档位写它要问，沙箱里写不了。装着落点的目录本身也算，免得在别处摆好整棵子树再
-   * 改名到位。伪装裸仓库要的 HEAD 与不叫 .git 的 git 目录由触及按它的 git 目录补上
+   * 持久化与自动执行落点：命令在沙箱里跑的档位写它要问，沙箱里写不了。由触及服务的提供者给出，装着落点的目录本身也算，
+   * 免得在别处摆好整棵子树再改名到位。伪装裸仓库要的 HEAD 与不叫 .git 的 git 目录由触及按它的 git 目录补上
    */
   readonly landing: readonly PathRule[];
   /**
@@ -236,25 +236,24 @@ const LINUX_BROWSERS = [
 ];
 
 /**
- * git 目录里的落点（接在 git 目录后面）：钩子、配置、commondir（git 把它指向的目录当共用目录，配置与钩子都从那里取）；
+ * git 目录里的落点（接在 git 目录后面的正则）：钩子、配置、commondir（git 把它指向的目录当共用目录，配置与钩子都从那里取）；
  * 子模块的名字可以带斜杠、可以嵌套，按目录名列不全，modules 整棵都算；worktree 的管理目录本身也算，免得整棵改名到位
  */
-const GIT_DIR_LANDING = '(hooks(/|$)|config$|(.+/)?(config\\.worktree|commondir)$|modules(/|$)|worktrees(/[^/]+)?$)';
+export const GIT_DIR_LANDING =
+  '(hooks(/|$)|config$|(.+/)?(config\\.worktree|commondir)$|modules(/|$)|worktrees(/[^/]+)?$)';
 
-/** 按数据目录布局、用户主目录与平台生成三张清单 */
-export function protectedLists(input: ProtectedListsInput): ProtectedLists {
+/** 按数据目录布局、用户主目录与平台生成宿主控制面与拒读清单 */
+export function protectedLists(input: ProtectedListsInput): Omit<ProtectedLists, 'landing'> {
   const { paths, platform } = input;
   const mac = platform === 'darwin';
   const linux = platform === 'linux';
   // 用户主目录是根目录（容器里常见）时拼出的是 /.ssh，不是 //.ssh
   const userHome = input.userHome.replace(/\/+$/, '');
   const inUserHome = (...rels: string[]): PathRule[] => rels.map(rel => ({ path: `${userHome}/${rel}` }));
-  /** 任何目录下的同名条目 */
-  const named = (tail: string): PathRule => ({ pattern: `/${tail}` });
   return {
     platform,
     control: [
-      // 数据目录下除默认工作区、聊天窗口的文件夹、临时区与 self（归落点）以外的全部。主配置与 secrets.yaml 常链接到别处
+      // 数据目录下除默认工作区、聊天窗口的文件夹、临时区与 self（落点的默认条目里有它）以外的全部。主配置与 secrets.yaml 常链接到别处
       // （dotfiles 仓库），布局里的目录也可能链接到别的磁盘：另以它们为根各列一条，才能按真实路径补上（withRealRoots）
       { path: paths.data, except: [paths.workspace, paths.places, paths.tmp, paths.self].map(path => ({ path })) },
       ...[paths.config, paths.secrets, paths.state, paths.logs, paths.cache, paths.run, paths.attachments].map(
@@ -271,57 +270,6 @@ export function protectedLists(input: ProtectedListsInput): ProtectedLists {
       ...(input.form === 'npm'
         ? [{ path: `${paths.app}/package.json` }, ...(input.entry ? [{ path: input.entry }] : [])]
         : []),
-    ],
-    landing: [
-      // self：存下来就会自己生效的内容（人设、技能，以及宿主当代码装载的 self/plugins 里她写的插件），整个目录都算
-      { path: paths.self },
-      // git：.git 本身（子模块工作树里文件形式的也是），与它里面的落点
-      named(`\\.git($|/${GIT_DIR_LANDING})`),
-      // shell 与登录
-      ...inUserHome(
-        '.profile',
-        '.bashrc',
-        '.bash_profile',
-        '.bash_login',
-        '.bash_logout',
-        '.zshenv',
-        '.zprofile',
-        '.zshrc',
-        '.zlogin',
-        '.zlogout',
-        '.kshrc',
-        '.cshrc',
-        '.tcshrc',
-        '.login',
-        '.logout',
-        '.config/fish',
-        '.ssh',
-        '.gitconfig',
-        '.config/git',
-      ),
-      ...(mac ? inUserHome('Library/LaunchAgents') : []),
-      ...(linux ? inUserHome('.config/systemd/user', '.config/autostart') : []),
-      // 装着上面这些的目录本身
-      ...['.config', ...(linux ? ['.config/systemd'] : []), ...(mac ? ['Library'] : [])].map(rel => ({
-        under: `${userHome}/${rel}`,
-        rest: '^$',
-      })),
-      // 项目里会被工具自动执行的配置，其他代理与编辑器的可执行配置
-      named('\\.envrc$'),
-      named('\\.(vscode|claude|cursor|codex)$'),
-      named('\\.vscode/(tasks|settings)\\.json$'),
-      named('[^/]*\\.code-workspace$'),
-      named('\\.husky(/|$)'),
-      named('\\.pre-commit-config\\.yaml$'),
-      named('\\.claude/settings(\\.local)?\\.json$'),
-      named('\\.mcp\\.json$'),
-      named('\\.cursor/(hooks|mcp|permissions|sandbox|cli)\\.json$'),
-      named('\\.codex/(config\\.toml|hooks\\.json)$'),
-      named('\\.codex/(rules|hooks)(/|$)'),
-      // 项目指令与项目级设置；实例数据目录自己也可能叫 .aalis，不算，但它里面（如默认工作区里的项目）再出现的照样算
-      named('(AALIS|AGENTS)\\.md$'),
-      { pattern: '/\\.aalis(/|$)', except: [{ path: paths.data }] },
-      { under: paths.data, rest: '^/.+/\\.aalis(/|$)' },
     ],
     denyRead: [
       // 数据目录下只放行默认工作区、聊天窗口的文件夹、self 三个目录整个、本实例的日志与主配置；本会话临时区由触及按会话

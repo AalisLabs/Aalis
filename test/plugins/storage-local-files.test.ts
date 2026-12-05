@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { checkpoint } from '../../packages/api-checkpoint/src/index.js';
 import {
   type AccessTier,
-  protectedLists,
+  type ProtectedLists,
   type ReachCredential,
   type ReachInput,
   type ReachPaths,
@@ -28,7 +28,7 @@ import { issueCredential } from '../../packages/plugin-reach/src/credential.js';
 import { realOf } from '../../packages/plugin-reach/src/host-dirs.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
-import { LIMITS, storageDirsIn } from '../fixtures/reach.js';
+import { LIMITS, listsOf, storageDirsIn } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
 // 本机文件视图：按一张触及凭据读写本机的真实路径。每次操作按凭据此刻的判定再核一次（批过的一次性目标也认），判定之后
@@ -46,6 +46,8 @@ let outside: string;
 let plugins: string;
 let app: App;
 let paths: ReachPaths;
+/** 安装集外加载的插件目录 plugins/zz-ext 归宿主控制面 */
+let lists: ProtectedLists;
 let storage: StorageService;
 /** 检查点替身收到的改动：路径、操作、移动的目标 */
 let mutations: Array<[string, string, string?]>;
@@ -62,6 +64,13 @@ beforeEach(async () => {
   writeFileSync(join(data, 'secrets.yaml'), 'key: SECRET\n');
   app = new App({ logLevel: 'error' });
   paths = { ...provideHostPaths(app, data), ...storageDirsIn(data) };
+  lists = await listsOf({
+    paths,
+    userHome: user,
+    platform: process.platform,
+    form: 'source',
+    codeDirs: [join(plugins, 'zz-ext')],
+  });
   mutations = [];
   app.bind({ provide }).provide.use(checkpoint, {
     async beforeMutate(path: string, op: string, _load: unknown, toPath?: string) {
@@ -84,15 +93,8 @@ async function text(stream: NodeJS.ReadableStream): Promise<string> {
   return out;
 }
 
-/** 项目工作区的一张凭据：附加目录 extraRoots，安装集外加载的插件目录 plugins/zz-ext 归宿主控制面 */
+/** 项目工作区的一张凭据：附加目录 extraRoots */
 function credentialOf(tier: AccessTier, input: Partial<ReachInput> = {}): ReachCredential {
-  const lists = protectedLists({
-    paths,
-    userHome: user,
-    platform: process.platform,
-    form: 'source',
-    codeDirs: [join(plugins, 'zz-ext')],
-  });
   return issueCredential(
     () =>
       resolveReach({

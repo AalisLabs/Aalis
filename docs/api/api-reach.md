@@ -12,7 +12,7 @@
 
 - 档位与越界策略；
 - `resolveReach` 解析出一份触及，`judgeReach` 判一个目标放行、问或拒；
-- `protectedLists` 生成三张清单（宿主控制面、持久化与自动执行落点、拒读清单），`matchesRule` 判一个路径落不落在某条规则里；
+- 三张清单（宿主控制面、持久化与自动执行落点、拒读清单）：`protectedLists` 生成宿主控制面与拒读清单，落点由触及服务的提供者给，`matchesRule` 判一个路径落不落在某条规则里；
 - `sandboxPolicyOf` 按触及生成沙箱策略；
 - 触及凭据 `ReachCredential` 的类型与品牌符号；
 - 触及服务 `reach`：按一次工具调用签发凭据；给出场所的主目录；判人给的一个目录能不能当项目工作区，给场所增删附加目录。
@@ -93,7 +93,7 @@ function judgeReach(reach: Reach, request: ReachRequest): ReachDecision;
 
 **有本地效果的触及**（`LocalReach`）带这一档的属性 `traits`；围栏 `workRoots`（写不限在围栏内的档位为空）；不问就能写的根 `writable`；读限在围栏内的档位可读的根 `readRoots`（围栏、仓库的 git 目录、本会话临时区与 `sharedReadRoots`；其余档位没有这一项）；不另申请时命令联不联网 `commandNetwork`（属性的 `network` 是 `on`、`off` 时按设置，设置取 `tier` 时照属性；是 `never` 或没有时为假）；属性 `limited` 的档位带命令的上限 `limits`（输入的原样）。判定与沙箱策略的分支只看属性，各根的列表与联网那一项是 `resolveReach` 解析好的数据。
 
-**这份触及的落点**：`LocalReach.lists` 是输入的三张清单，落点另按 `gitDirs` 补上两类：git 目录不一定叫 `.git`（裸仓库加 worktree、`--separate-git-dir`），每个 git 目录本身与它里面的落点（见下文「三张清单」的 git 一条）照样拦；把目录伪装成裸仓库少不了的 `HEAD` 是落点，`.git` 与这些 git 目录里的除外。
+**这份触及的落点**：`LocalReach.lists` 是输入的三张清单，落点另按 `gitDirs` 补上两类：git 目录不一定叫 `.git`（裸仓库加 worktree、`--separate-git-dir`），每个 git 目录本身与它里面的落点（`GIT_DIR_LANDING`，见下文「三张清单」）照样拦；把目录伪装成裸仓库少不了的 `HEAD` 是落点，`.git` 与这些 git 目录里的除外。
 
 **要判的目标**：
 
@@ -157,7 +157,8 @@ function protectedLists(input: {
   form: 'source' | 'npm';
   codeDirs: readonly string[];
   entry?: string;
-}): ProtectedLists;
+}): Omit<ProtectedLists, 'landing'>;
+const GIT_DIR_LANDING: string; // git 目录里的落点，接在 git 目录后面的正则
 function withRealRoots(lists: ProtectedLists, realOf: (path: string) => string | undefined): ProtectedLists;
 function matchesRule(rule: PathRule, path: string, platform: NodeJS.Platform): boolean;
 ```
@@ -168,18 +169,11 @@ function matchesRule(rule: PathRule, path: string, platform: NodeJS.Platform): b
 
 **宿主控制面**（`control`，写它要问）：
 
-- 数据目录下除默认工作区（`workspace`）、聊天窗口的文件夹（`places`）、临时区（`tmp`）与 `self/`（归落点）以外的全部：插件状态、主配置、`secrets.yaml`、日志、`run`、`cache`、会话附件（`attachments`）；
+- 数据目录下除默认工作区（`workspace`）、聊天窗口的文件夹（`places`）、临时区（`tmp`）与 `self/`（落点的默认条目里有它）以外的全部：插件状态、主配置、`secrets.yaml`、日志、`run`、`cache`、会话附件（`attachments`）；
 - 守护进程加载的代码：安装集的 `node_modules`、`dist`，源码形态下各包的 `dist` 与 `node_modules`，以及 `codeDirs`。源码本身不在内；
 - npm 形态下另有守护进程的入口文件（`entry`）与安装集的 `package.json`（插件发现读它的依赖）。源码形态下它们是在改的源码，不在内。
 
-**持久化与自动执行落点**（`landing`）：
-
-- 数据目录的 `self/` 整个（目录本身也算）：人设、技能等存下来就会自己生效的内容，以及 `self/plugins/` 里她写的插件（宿主当代码装载；在里面建指向外面的符号链接同样是写这里，链到外面的包宿主不装）。写它按落点判；
-- git：`.git` 本身（目录形式的，与子模块工作树里文件形式的），它里面的 `hooks/**`、`config`、`config.worktree`、`commondir`（git 把它指向的目录当共用目录，配置与钩子都从那里取）、整棵 `modules/**`（子模块的名字可以带斜杠、可以嵌套，按目录名列不全），`worktrees` 与 `worktrees/<名>` 这两级目录本身及其下的 `config.worktree`、`commondir`。代价是沙箱里的 `git worktree add`、`git worktree prune` 与子模块的拉取、检出写不了这些地方，要宿主执行。伪装裸仓库的 `HEAD` 与不叫 `.git` 的 git 目录由触及按它的 git 目录补上（见上文「这份触及的落点」）；
-- shell 与登录：各 shell 的 rc 与 profile 文件、`~/.config/fish`、`~/.ssh`、`~/.gitconfig`、`~/.config/git`；macOS 的 `~/Library/LaunchAgents`，Linux 的 `~/.config/systemd/user` 与 `~/.config/autostart`；
-- 项目里会被工具自动执行的配置：`.envrc`、`.vscode/tasks.json`、`.vscode/settings.json`、`*.code-workspace`、`.husky/**`、`.pre-commit-config.yaml`，以及其他代理与编辑器的可执行配置（`.claude/settings.json`、`.claude/settings.local.json`、`.mcp.json`、`.cursor/` 下的 `hooks.json` 等五个、`.codex/` 下的 `config.toml`、`rules/` 与 hooks）；
-- 项目指令 `AALIS.md`、`AGENTS.md` 与项目级 `.aalis/`（实例数据目录自己叫 `.aalis` 时不算，但它里面再出现的，如默认工作区里项目的 `.aalis/`，照样算）；
-- 装着上面这些的目录本身：`.vscode`、`.claude`、`.cursor`、`.codex`，用户主目录下的 `~/.config`（Linux 另有 `~/.config/systemd`，macOS 另有 `~/Library`）。改名只核源与目标两条路径，不核被搬动目录里的子孙；先在别处摆好整棵子树再改名到位，目标就是这些目录之一，照样拦下。
+**持久化与自动执行落点**（`landing`）：不由 `protectedLists` 生成，由触及服务的提供者给出（参考实现是触及插件的配置 `landing`，默认条目与写法见 [plugin-reach](../plugins/plugin-reach.md#受保护的落点)），装着落点的目录本身也要算，免得在别处摆好整棵子树再改名到位（改名只核源与目标两条路径，不核被搬动目录里的子孙）。`GIT_DIR_LANDING` 是 git 目录里的落点：钩子、配置、`config.worktree`、`commondir`（git 把它指向的目录当共用目录，配置与钩子都从那里取）、整棵 `modules/**`（子模块的名字可以带斜杠、可以嵌套，按目录名列不全），`worktrees` 与 `worktrees/<名>` 这两级目录本身；`resolveReach` 按会话的 git 目录补落点时用它，提供者给 `.git` 的条目时也可以用。
 
 **拒读清单**（`denyRead`）：
 
