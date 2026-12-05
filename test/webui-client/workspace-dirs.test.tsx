@@ -662,7 +662,9 @@ describe('「目录」对话框', () => {
     await vi.waitFor(() => expect(remove(A).disabled).toBe(true));
     dropFocus();
     const { id } = server().request('dirs/list');
-    act(() => server().push({ jsonrpc: '2.0', id, result: { path: '/zz', parent: '/', dirs: ['code'] } }));
+    // 回应要等请求的 promise 接着往下走才处理：包在 async 的 act 里，处理与它之后的副作用都做完才往下断言，
+    // 不然机器忙时断言跑在挪焦点的副作用之前、什么也没守住
+    await act(async () => server().push({ jsonrpc: '2.0', id, result: { path: '/zz', parent: '/', dirs: ['code'] } }));
     await dialog().findByRole('button', { name: 'code' });
     expect(document.activeElement).toBe(document.body);
     pushDirs({ home: HOME, extra: [B] });
@@ -686,7 +688,7 @@ describe('「目录」对话框', () => {
     fireEvent.click(remove(A));
     await vi.waitFor(() => expect(remove(A).disabled).toBe(true));
     dropFocus();
-    act(() =>
+    await act(async () =>
       server().push({ jsonrpc: '2.0', id: listed()[1]?.id, result: { path: '/zz/code', parent: '/zz', dirs: [] } }),
     );
     await dialog().findByRole('button', { name: '上一级' });
@@ -713,7 +715,7 @@ describe('「目录」对话框', () => {
     code.blur();
     fireEvent.click(remove(A));
     expect(document.activeElement).toBe(document.body);
-    act(() =>
+    await act(async () =>
       server().push({ jsonrpc: '2.0', id: listed()[1]?.id, result: { path: '/zz/code', parent: '/zz', dirs: [] } }),
     );
     await dialog().findByRole('button', { name: '上一级' });
@@ -1199,8 +1201,9 @@ describe('「目录」对话框：掉到页面上的焦点只由它掉下来的�
   const [A, B] = ['/zz/a', '/zz/b'];
   const remove = (path: string) => dialog().getByRole<HTMLButtonElement>('button', { name: `移除附加目录 ${path}` });
   const listed = () => server().frames.filter(frame => frame.method === 'dirs/list');
+  /** 这一次列出回「读不了」：包在 async 的 act 里，原因写出来、焦点放好之后才往下 */
   const unreadable = (nth: number) =>
-    act(() =>
+    act(async () =>
       server().push({
         jsonrpc: '2.0',
         id: listed()[nth]?.id,
@@ -1212,7 +1215,7 @@ describe('「目录」对话框：掉到页面上的焦点只由它掉下来的�
   it('按了「重试」、焦点掉到页面上，这时先前移除的那一行没了：焦点不放到顶上来的那一行的移除键上；重试又没列出来时回到「重试」，再按回车不移除别的行', async () => {
     await open({ home: HOME, extra: [A, B] }, { 'dirs/list': undefined });
     openDirs();
-    unreadable(0);
+    await unreadable(0);
     const first = await retry();
     remove(A).focus();
     fireEvent.click(remove(A));
@@ -1223,7 +1226,7 @@ describe('「目录」对话框：掉到页面上的焦点只由它掉下来的�
     expect(document.activeElement).toBe(document.body);
     pushDirs({ home: HOME, extra: [B] });
     expect(document.activeElement).toBe(document.body);
-    unreadable(1);
+    await unreadable(1);
     const again = await retry();
     expect(document.activeElement).toBe(again);
     // 回车的默认动作是点有焦点的按钮（键盘点按的 detail 是 0）
@@ -1235,7 +1238,7 @@ describe('「目录」对话框：掉到页面上的焦点只由它掉下来的�
   it('按了「重试」、焦点掉到页面上，这时先前的添加做成了：焦点不放到路径框；重试又没列出来时回到「重试」', async () => {
     await open({ home: HOME, extra: [] }, { 'dirs/list': undefined });
     openDirs();
-    unreadable(0);
+    await unreadable(0);
     const first = await retry();
     fireEvent.change(dialog().getByRole('textbox', { name: '文件夹路径' }), { target: { value: '/zz/more' } });
     fireEvent.click(dialog().getByRole('button', { name: '添加' }));
@@ -1246,7 +1249,7 @@ describe('「目录」对话框：掉到页面上的焦点只由它掉下来的�
     act(() => server().reply('workspace/dirs/add', {}));
     await act(async () => {});
     expect(document.activeElement).toBe(document.body);
-    unreadable(1);
+    await unreadable(1);
     const again = await retry();
     expect(document.activeElement).toBe(again);
   });
