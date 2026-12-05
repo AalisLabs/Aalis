@@ -297,6 +297,31 @@ describe('sandbox-os 的 spawn', () => {
     expect(run.opts).toMatchObject({ cwd: '/zz/w', env: { PATH: '/usr/bin:/bin', HOME: '/zz/home' } });
   });
 
+  it('命令另加的环境变量叠在凭据的沙箱环境上（同名的以命令的为准）；工具链目录只按凭据的 PATH 算', async () => {
+    const extra = realpathSync(mkdtempSync(join(tmpdir(), 'zz-extra-')));
+    try {
+      mkdirSync(join(extra, 'bin'));
+      const { service, calls } = fakeProcess();
+      const sandbox = await readySandbox(service);
+      const PATH = join(extra, 'bin');
+      await sandbox.spawn({
+        cmd: '/bin/sh',
+        args: [],
+        cwd: '/zz/w',
+        env: { ZZ_ARG: '甲', HOME: '/zz/other', PATH },
+        credential: credential({
+          policy: () => ({ ...POLICY, readWithin: ['/zz/w'] }),
+          env: async () => ({ PATH: '/usr/bin:/bin', HOME: '/zz/home' }),
+        }),
+      });
+      const [, run] = calls;
+      expect(run.opts.env).toEqual({ PATH, HOME: '/zz/other', ZZ_ARG: '甲' });
+      expect(String(run.args[1])).not.toContain(extra);
+    } finally {
+      rmSync(extra, { recursive: true, force: true });
+    }
+  });
+
   it('安全：凭据不是触及插件签发的（没有品牌）、此刻不在沙箱里执行（取策略抛错）、沙箱不能用：都拒，不起进程', async () => {
     const { service, calls } = fakeProcess();
     const sandbox = await readySandbox(service);

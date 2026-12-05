@@ -2,8 +2,8 @@
 // @aalis/api-sandbox — 沙箱契约
 //
 // 按触及凭据在操作系统的隔离里起命令。隔离到哪一步（读写哪些路径、联不联网、连得到哪些本机端口与 socket）只由触及生成
-// （凭据的 sandboxPolicy()），沙箱照它翻成本系统的规则；命令的环境同样取自凭据（processEnv('sandbox')）。调用方不自己拼策略。
-// 起命令的工具经 prepareCommand 先交判定、再按档位与申请在沙箱里或在本机起。
+// （凭据的 sandboxPolicy()），沙箱照它翻成本系统的规则；命令的环境同样取自凭据（processEnv('sandbox')），调用方只能另加变量。
+// 调用方不自己拼策略。起命令的工具经 prepareCommand 先交判定、再按档位与申请在沙箱里或在本机起，经 commandResult 收结果。
 // ============================================================
 
 import type { ProcessService, SpawnHandle } from '@aalis/api-process';
@@ -21,6 +21,8 @@ export interface SandboxCommand {
   readonly args: readonly string[];
   /** 工作目录（本机绝对路径） */
   readonly cwd: string;
+  /** 这条命令另加的环境变量，叠在凭据给的环境上（同名的以这里的为准） */
+  readonly env?: Readonly<Record<string, string>>;
   /** 这次工具调用的触及凭据：策略与环境按它此刻的状态取，含这次调用批过的目标 */
   readonly credential: ReachCredential;
   /** 中止：停掉整个进程组，语义同 api-process 的 spawn */
@@ -43,7 +45,8 @@ export const sandbox = defineService<SandboxService>('sandbox');
  * 起命令的一次调用：先交判定，准了回 start 再起。在哪起按凭据此刻在哪执行、沙箱在不在且能用、申请了 host 没有：
  * - 在沙箱里：交「在沙箱里执行」、申请的读写（路径经凭据的 at 取绝对路径）与联网，批过的由凭据并进这条命令的沙箱策略；
  * - 在本机（命令在本机执行的档位即全权，沙箱不在、不能用，或申请了 host）：交「在沙箱外执行」（沙箱档里要问），申请的读写与
- *   联网不交（本机执行不受沙箱限制）；环境取凭据的宿主环境，在判定之前取：取的期间档位变了的，判定按变了之后的。
+ *   联网不交（本机执行不受沙箱限制）；环境取凭据的宿主环境，在判定之前取：取的期间档位变了的，判定按变了之后的。命令另加的
+ *   环境变量叠在它上面。
  * requests 是工具自己要碰的目标（如要读的输入、要写的输出目录），与上面的一起交一次（approve 是这次工具调用的 approveFor）；
  * 不准时抛出它回的话，什么都不起。准了之后工具可以先经存储做别的（存储认这次批过的目标），再调 start 起命令。
  * 凭据此刻带命令的上限（api-reach 的 CommandLimits）时，start 到了时长上限按中止停下，错误输出末尾写明；Windows 之外经 sh 先设
@@ -82,7 +85,11 @@ export async function prepareCommand(
   const spawn = async (command: Omit<SandboxCommand, 'credential'>) =>
     sandboxed
       ? services.sandbox.use.spawn({ ...command, credential })
-      : services.proc.spawn(command.cmd, command.args, { cwd: command.cwd, env, signal: command.signal });
+      : services.proc.spawn(command.cmd, command.args, {
+          cwd: command.cwd,
+          env: { ...env, ...command.env },
+          signal: command.signal,
+        });
   return async command => {
     const { limits } = credential;
     if (!limits) return spawn(command);
@@ -104,4 +111,60 @@ export async function prepareCommand(
       },
     });
   };
+}
+
+function truncateOutput(output: string, maxSize: number): string {
+  if (Buffer.byteLength(output, 'utf-8') <= maxSize) return output;
+  const truncated = Buffer.from(output, 'utf-8').subarray(0, maxSize).toString('utf-8');
+  return `${truncated}\n...[输出截断，超过 ${maxSize} 字节]`;
+}
+
+/** 把命令的 stdout 与 stderr 按到达顺序写进输出口。两路各自流式解码，多字节字符被拆在两次读取之间也不出乱码 */
+function writeOutput(child: SpawnHandle, output: (text: string) => void): void {
+  for (const stream of [child.stdout, child.stderr]) {
+    const decoder = new TextDecoder();
+    stream?.on('data', (chunk: Uint8Array) => {
+      const text = decoder.decode(chunk, { stream: true });
+      if (text) output(text);
+    });
+  }
+}
+
+/**
+ * 跑一条命令、收它的结果，交回给模型的 JSON 文本。launch 起命令（含它之前的取目录、交判定）；它抛出的（判定不准、起进程失败、
+ * 已中止时起进程）回 `{ error, exitCode: -1 }`，已中止的回 `{ aborted: true, message, exitCode: -1 }`。起了的输出边跑边写进
+ * output（给了的话），结束后回 `{ exitCode, stdout, stderr }`，两路各自超过 maxOutputSize 字节截断（用的是进程服务 wait()
+ * 有上限的累积，不另累加）。signal 断开时：被信号结束的另带 `aborted: true` 与「命令已中止」，中止前已正常退出（含孙进程占着
+ * 管道的收尾窗口）或 Windows 下强制结束（signal 可能为 null）的按实际退出回报、另带「调用已中止」：这条结果随工具调用落库，
+ * 下一轮看到「已中止」可能把已经生效的命令再跑一遍。没中止而被信号结束（被外部结束，或进程提供者停用时收掉）的另带是哪个信号
+ */
+export async function commandResult(
+  launch: () => Promise<SpawnHandle>,
+  {
+    signal,
+    output,
+    maxOutputSize,
+  }: { readonly signal?: AbortSignal; readonly output?: (text: string) => void; readonly maxOutputSize: number },
+): Promise<string> {
+  try {
+    const child = await launch();
+    // wait() 与输出转写在同一拍挂上监听，开头的输出两边都收得到
+    const exited = child.wait();
+    if (output) writeOutput(child, output);
+    const result = await exited;
+    const collected = {
+      exitCode: result.code ?? -1,
+      stdout: truncateOutput(result.stdout, maxOutputSize),
+      stderr: truncateOutput(result.stderr, maxOutputSize),
+    };
+    if (signal?.aborted) {
+      if (result.signal !== null) return JSON.stringify({ aborted: true, message: '命令已中止', ...collected });
+      return JSON.stringify({ ...collected, note: '调用已中止' });
+    }
+    if (result.signal !== null) return JSON.stringify({ ...collected, note: `被信号 ${result.signal} 结束` });
+    return JSON.stringify(collected);
+  } catch (err) {
+    if (signal?.aborted) return JSON.stringify({ aborted: true, message: '命令已中止', exitCode: -1 });
+    return JSON.stringify({ error: err instanceof Error ? err.message : String(err), exitCode: -1 });
+  }
 }

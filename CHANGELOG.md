@@ -1233,6 +1233,12 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-commands：同名指令被压住的层以 alias 露出：`/status_3fa2` 能敲，点路径的落在末段（`/session set_3fa2`），帮助的概览与分组详情里另列一行，输入框的指令菜单（`listFor`）同样另列一项、`name` 写它的 alias；原先被压住的层敲不到、帮助只列栈顶。按 alias 执行跑那一层，权限取那一层与祖先各层里最严的；按原名执行照旧取各层里最严的。守卫上下文的 `alias` 是跑的那一层的，帮助按权限服务过滤时带上它。重名的 warn 另写被压住的那层露出的写法。
 - @aalis/plugin-authority：权限页「操作门槛」里指令每一层一行，行键与存下的覆盖键是 `command:<名字_hash>`，显示名写指令与所属插件，不带 hash 的覆盖也管着这一行时写明；原先一个名字一行、存 `command:<名字>`，已有的覆盖照旧生效、管所有同名的。指令的自动分组照旧一行、行键 `command:<名字>`。放行条目的可选项里指令写带 hash 的写法。
 
+### 起命令可另加环境变量，跑命令收结果抽成共用
+
+- @aalis/api-sandbox：`SandboxCommand` 加 `env?`，这条命令另加的环境变量，叠在凭据给的环境上（同名的以它为准）；`prepareCommand` 在本机一路叠在宿主环境上。新增 `commandResult(launch, { signal, output, maxOutputSize })`：跑一条命令、收它的结果，交回与 `exec` 同一个形状的 JSON 文本（`exitCode`、`stdout`、`stderr`，截断、中止与被信号结束的写法同 `exec`）。
+- @aalis/plugin-sandbox-os：`spawn` 把命令的 `env` 叠在凭据的沙箱环境上；读限里放的工具链目录只按凭据给的 `PATH` 算，命令的 `env` 不放宽它。
+- @aalis/plugin-tool-system：`exec` 改用 `commandResult`，结果不变。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

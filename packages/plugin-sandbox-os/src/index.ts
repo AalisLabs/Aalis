@@ -77,16 +77,17 @@ class OsSandbox implements SandboxService {
     private readonly activation: AbortSignal,
   ) {}
 
-  async spawn({ cmd, args, cwd, credential, signal }: SandboxCommand) {
+  async spawn({ cmd, args, cwd, env: extra, credential, signal }: SandboxCommand) {
     if (!this.status.available) throw new TextError(t('unavailable', { reason: this.status.reason }));
     if (!isReachCredential(credential)) throw new TextError(t('notCredential'));
     const env = await credential.processEnv('sandbox');
+    // 工具链目录只按凭据给的 PATH 算：命令另加的环境变量不放宽读的范围
     const toolchain = await toolchainDirs(env.PATH);
     // 策略在起进程的同一拍取：等环境的期间改了档位，按改过的
     const profile = seatbeltProfile(credential.sandboxPolicy(), toolchain);
     return this.proc.spawn(SANDBOX_EXEC, ['-p', profile, cmd, ...args], {
       cwd,
-      env,
+      env: { ...env, ...extra },
       signal: signal ? AbortSignal.any([signal, this.activation]) : this.activation,
     });
   }

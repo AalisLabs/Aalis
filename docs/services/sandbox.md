@@ -19,6 +19,7 @@ interface SandboxCommand {
   readonly cmd: string;
   readonly args: readonly string[];
   readonly cwd: string;                 // 本机绝对路径
+  readonly env?: Readonly<Record<string, string>>; // 另加的环境变量，叠在凭据给的环境上（同名的以它为准）
   readonly credential: ReachCredential; // 这次工具调用的触及凭据
   readonly signal?: AbortSignal;
 }
@@ -39,15 +40,22 @@ function prepareCommand(
     requests?: readonly ReachRequest[]; // 工具自己要碰的目标
   },
 ): Promise<(command: Omit<SandboxCommand, 'credential'>) => Promise<SpawnHandle>>;
+
+function commandResult(
+  launch: () => Promise<SpawnHandle>,
+  options: { signal?: AbortSignal; output?: (text: string) => void; maxOutputSize: number },
+): Promise<string>;
 ```
 
 - `status`：这台机器上的沙箱能不能用；不能用时 `reason` 是给人看的原因，写明怎么办。
-- `spawn`：策略取凭据此刻的 `sandboxPolicy()`（含这次调用批过的目标），环境取 `processEnv('sandbox')`，在沙箱里起 `cmd`，回 [process 服务](./process.md) 的进程句柄：输出、等待与中止（停掉整个进程组）都同它的 `spawn`。三种情形抛错、不起进程：沙箱不能用；凭据不是触及插件签发的（`isReachCredential` 认不出）；此刻这次调用的命令不在沙箱里执行（档位改了，或没有本地效果，`sandboxPolicy()` 抛错）。
+- `spawn`：策略取凭据此刻的 `sandboxPolicy()`（含这次调用批过的目标），环境取 `processEnv('sandbox')` 再叠上命令的 `env`，在沙箱里起 `cmd`，回 [process 服务](./process.md) 的进程句柄：输出、等待与中止（停掉整个进程组）都同它的 `spawn`。三种情形抛错、不起进程：沙箱不能用；凭据不是触及插件签发的（`isReachCredential` 认不出）；此刻这次调用的命令不在沙箱里执行（档位改了，或没有本地效果，`sandboxPolicy()` 抛错）。
 - `prepareCommand`：起命令的工具共用的一步，先交判定，准了回 `start` 再起。在哪起按凭据此刻在哪执行、沙箱在不在且能用、申请了 `host` 没有：
   - 凭据的 `exec` 是 `sandbox`、沙箱在且能用、没申请 `host`：交「在沙箱里执行」（`{ effect: 'exec', host: false }`）与申请的读写（路径经凭据的 `at` 取绝对路径）、联网；`start` 经沙箱起，批过的读写与联网由凭据并进这条命令的沙箱策略；
-  - `exec` 是 `host`（全权档），沙箱不在、不能用，或申请了 `host`：交「在沙箱外执行」（`host: true`，沙箱档里要问），申请的读写与联网不交（本机执行不受沙箱限制）；`start` 经进程服务在本机起，环境取凭据的 `processEnv('host')`。宿主环境在判定之前取：取的期间档位变了的，判定按变了之后的；
+  - `exec` 是 `host`（全权档），沙箱不在、不能用，或申请了 `host`：交「在沙箱外执行」（`host: true`，沙箱档里要问），申请的读写与联网不交（本机执行不受沙箱限制）；`start` 经进程服务在本机起，环境取凭据的 `processEnv('host')` 再叠上命令的 `env`。宿主环境在判定之前取：取的期间档位变了的，判定按变了之后的；
   - 上面的与工具自己的 `requests` 一起交一次，不准时抛出它回的话（`require` 的 `message`），什么都不起。判定连同 `approve` 一起交：别人的一轮、范围外与要问的由权限守卫按门槛与档位判（见 [plugin-authority](../plugins/plugin-authority.md)）。准了之后工具可以先经存储做别的（存储认这次批过的目标，如建输出目录），再调 `start`。
   - 凭据此刻带命令的上限（api-reach 的 `limits`，现在只有隔离档）时，`start` 起的命令到了 `seconds` 按中止停下（进程组整组停），等待的结果在错误输出末尾写明超过了时长上限；Windows 之外经 `/bin/sh` 先设 `ulimit` 再换成命令：每个进程的 CPU 秒数（`cpuSeconds`），单个文件的大小（`bytes` 按 1024 字节一块取整：macOS 的 sh 这样算；按 POSIX 的 512 字节一块算的 sh 上，单个文件的上限是一半）。内存与进程数 macOS 上限不住，不设。文件夹合计在判定里量（见 api-reach 的 `require`）。
+
+- `commandResult`：跑一条命令、收它的结果，交回给模型的 JSON 文本，跑命令的工具共用（`exec` 用它）。`launch` 起命令（含它之前的取目录、`prepareCommand`）；它抛出的回 `{ error, exitCode: -1 }`，`signal` 已断开的回 `{ aborted: true, message: '命令已中止', exitCode: -1 }`。起了的输出边跑边写进 `output`（给了的话），结束后回 `{ exitCode, stdout, stderr }`，两路各自超过 `maxOutputSize` 字节截断。`signal` 断开时被信号结束的另带 `aborted: true` 与 `message`，中止前已正常退出的按实际退出回报、另带 `note: '调用已中止'`；没中止而被信号结束的 `note` 写明是哪个信号。
 
 ## 2. 消费方
 
@@ -63,14 +71,27 @@ const child = await start({ cmd: '/bin/sh', args: ['-c', command], cwd, signal: 
 const result = await child.wait();
 ```
 
+给模型的结果要与 `exec` 同一个形状时，把起命令的几步交给 `commandResult`：
+
+```ts
+return commandResult(
+  async () => {
+    const credential = await caps.reach.use.forCall(callCtx);
+    const start = await prepareCommand({ sandbox: caps.sandbox, proc: caps.process.use }, { credential, approve: callCtx.approveFor });
+    return start({ cmd, args, cwd, env: { ZZ_INPUT: value }, signal: callCtx.signal });
+  },
+  { signal: callCtx.signal, output: callCtx.output, maxOutputSize: 65536 },
+);
+```
+
 ## 3. 提供方
 
 实现 `SandboxService` 时守住：
 
-1. 只认带品牌的凭据（`isReachCredential`），不认的抛错；不收调用方给的策略或环境。
+1. 只认带品牌的凭据（`isReachCredential`），不认的抛错；不收调用方给的策略，调用方给的环境变量只叠在凭据给的环境上。
 2. 策略在起进程的同一拍取：取环境要等，等的期间档位可能改了。
 3. 按 `SandboxPolicy` 写明的各段先后翻译，后面的压过前面的；读限在根里时另放命令运行少不了的系统目录与工具链目录。
-4. 环境只用凭据给的，宿主的环境变量不带进去。
+4. 环境用凭据给的加命令的 `env`，宿主的环境变量不带进去；读限里放的工具链目录只按凭据给的 `PATH` 算，命令的 `env` 不放宽它。
 5. 中止信号是调用方的与本插件这次激活的合并：停用、重启时沙箱里的命令同样停下。
 6. 启动时的探测接这次激活的中止信号，停用、停机不被它拖住。
 
