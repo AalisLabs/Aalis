@@ -2,7 +2,8 @@
 // seatbelt.ts — 把触及给的沙箱策略翻成 macOS 沙箱（Seatbelt）的规则（纯逻辑）
 //
 // 规则默认拒，后写的压过先写的；各段照 SandboxPolicy 写明的先后翻：
-//   读：默认可读（有 readWithin 时默认拒，只放它列的根、系统目录与工具链目录）→ readDeny 拒 → readAllow 放回；
+//   读：默认可读（有 readWithin 时默认拒，只放它列的根、系统目录与工具链目录，根目录下的链接只放查属性）→ readDeny 拒
+//   → readAllow 放回；
 //   写：只放 write → writeDeny 拒 → writeExceptions 放回 → controlDeny 拒 → writeAllow 放回；
 //   联网：关时只放给的目录里的 unix socket；开时放 IP，拒连 localPorts（IPv4 拒本机的地址，IPv6 不论哪台都拒），unix socket
 //   同样只放给的目录里的与解析主机名的那一个。
@@ -23,6 +24,12 @@ const SYSTEM_READ = [
   '/private/var/db/timezone',
   '/dev',
 ];
+
+/**
+ * 根目录下指到 /private 里的链接。经它们写的路径（/etc/hosts、/var/folders/…）要先读链接本身才解析得到真实路径，读限在根里
+ * 时不放它们，经链接的读一律被拒，主机名也解析不出（解析要读 /etc 下的文件）。只放查属性：链接指到的地方照旧按读的根判
+ */
+const ROOT_LINKS = ['/etc', '/tmp', '/var'];
 
 /**
  * 沙箱里找得到的系统服务：证书校验、用户与组的名字、系统日志与通知、网络配置与主机名解析。别的一律找不到：系统服务在沙箱外
@@ -108,15 +115,17 @@ const literals = (paths: readonly string[]) => paths.map(path => `(literal ${quo
 const subpaths = (paths: readonly string[]) => paths.map(path => `(subpath ${quote(path)})`);
 
 /**
- * 读的各段：读限在根里时根的各级上级只放查属性（解析路径、取当前目录要用），列不出、读不到；根目录本身例外，进程启动时的动态
- * 链接要读它
+ * 读的各段：读限在根里时根的各级上级与根目录下的链接只放查属性（解析路径、取当前目录要用），列不出、读不到；根目录本身例外，
+ * 进程启动时的动态链接要读它
  */
 function readClauses(policy: SandboxPolicy, toolchain: readonly string[]): string[] {
   const lines: string[] = [];
   if (policy.readWithin) {
     const roots = [...policy.readWithin, ...SYSTEM_READ, ...toolchain];
     lines.push(`(allow file-read* ${subpaths(roots).join(' ')} (literal "/"))`);
-    lines.push(...clause('allow', 'file-read-metadata', literals([...new Set(roots.flatMap(ancestorsOf))])));
+    lines.push(
+      ...clause('allow', 'file-read-metadata', literals([...new Set([...roots.flatMap(ancestorsOf), ...ROOT_LINKS])])),
+    );
   } else {
     lines.push('(allow file-read*)');
   }

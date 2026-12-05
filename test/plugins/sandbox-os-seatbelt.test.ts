@@ -15,7 +15,7 @@ import { seatbeltProfile } from '../../packages/plugin-sandbox-os/src/seatbelt.j
 //   → 最后放回的确切路径压过一切；拒写规则的根在可写的根里时，根的各级上级不能改名、删除；硬链接与符号链接写不到根外。正则
 //   不分大小写。
 // - 读：默认可读，拒读清单读不到、放回的读得到；读限在根里时根外读不到、列不出，系统命令照常，给的工具链目录里读得到，放回的
-//   确切路径读得到。
+//   确切路径读得到，经根目录下的链接（/etc、/var、/tmp）写的路径照真实路径判。
 // - 联网：关时连不上本机端口，开时连得上、拒连的端口连不上（经 127.0.0.1、0.0.0.0、::1 与 IPv4 映射的 IPv6 写法都连不上，UDP
 //   也发不过去；IPv4 只按本机的地址拒）；unix socket 只连得上、建得出给的目录里的；联网时连得上解析主机名的 socket。
 // - 系统服务（mach）只给证书校验、用户名、系统日志与网络配置几样：名单外的按名字查不到，用户名照常取得到。
@@ -218,6 +218,26 @@ describe.skipIf(!darwin)('Seatbelt 沙箱的读', () => {
     const back = policy({ readWithin: [W], readAllow: [{ under: join(O, 's'), rest: '^$' }] });
     expect(reads(back, join(O, 's'))).toBe(true);
     expect(reads(back, join(O, 'tool', 'hello.js'))).toBe(false);
+  });
+
+  it('读限在根里：经根目录下的链接 /etc、/var、/tmp 写的路径照真实路径判；系统文件读得到，主机名解析得出，根外照样读不到', async () => {
+    writeFileSync(join(W, 'a'), 'ok');
+    writeFileSync(join(O, 's'), 'secret');
+    const p = policy({ readWithin: [W] });
+    expect(reads(p, '/etc/hosts')).toBe(true);
+    expect(reads(p, '/etc/ssl/cert.pem')).toBe(true);
+    // 系统临时目录的真实路径在 /private/var 下：经 /var 写的路径，根里的读得到，根外的读不到
+    expect(W, '系统临时目录的真实路径').toMatch(/^\/private\/var\//);
+    const viaLink = (path: string) => path.replace(/^\/private\//, '/');
+    expect(reads(p, viaLink(join(W, 'a')))).toBe(true);
+    expect(reads(p, viaLink(join(O, 's')))).toBe(false);
+    // 链接只管解析路径：链接指到的目录不在读的根里时，经链接照样列不出
+    expect(run(p, 'ls /var/').status).not.toBe(0);
+    expect(run(p, 'ls /tmp/').status).not.toBe(0);
+    expect(run(policy({ readWithin: [W, '/private/tmp'] }), 'ls /tmp/ > /dev/null').status).toBe(0);
+    // 联网时按主机名连得上：localhost 解析得出，连回环上没有拒连的服务
+    const open = await listen();
+    expect(connects(policy({ readWithin: [W], network: 'on' }), open.port)).toBe(true);
   });
 });
 
