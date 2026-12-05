@@ -1,10 +1,16 @@
 import { createHash } from 'node:crypto';
+import type { ASRService } from '../../packages/api-asr/src/index.js';
 import type { BoundDoctor, DoctorService } from '../../packages/api-doctor/src/index.js';
 import type { Events } from '../../packages/api-events/src/index.js';
-import { type SessionAttachmentsService, sessionAttachmentsUri } from '../../packages/api-media/src/index.js';
+import type { ChatModelRequest, LLMModel, ModelRef } from '../../packages/api-llm/src/index.js';
+import {
+  type SessionAttachmentsService,
+  sessionAttachmentsUri,
+  type TranscribeInput,
+} from '../../packages/api-media/src/index.js';
 import type { LifecycleCap, Logger, ServiceSelection, ServiceView } from '../../packages/core/src/index.js';
-import { getMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
-import type { MediaServiceCaps } from '../../packages/plugin-media/src/service.js';
+import { getMediaRuntime, setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
+import type { MediaServiceCaps, VisionSettings } from '../../packages/plugin-media/src/service.js';
 import { detectMediaFormat } from '../../packages/util-file-signature/src/index.js';
 
 /** 缺席的业务句柄：访问成员即抛错，与真实句柄选不到提供者时一样（then 不转发，可以 await） */
@@ -58,7 +64,7 @@ export function mediaRuntimeAttachments(): SessionAttachmentsService {
 
 /**
  * MediaServiceImpl 的能力桩：模型、语音识别与记忆没有提供者；事件只收下发出的、不转给谁；激活一直不中止；会话附件是
- * {@link mediaRuntimeAttachments}
+ * {@link mediaRuntimeAttachments}；看图方式是自动、两个识图模型都没选
  */
 export function emptyMediaCaps(logger: Logger): MediaServiceCaps {
   return {
@@ -69,6 +75,45 @@ export function emptyMediaCaps(logger: Logger): MediaServiceCaps {
     lifecycle: fixedRef({ signal: new AbortController().signal } as LifecycleCap),
     events: fixedRef({ emit: async () => {} } as unknown as Events),
     attachments: fixedRef(mediaRuntimeAttachments()),
+    visionSettings: () => ({ visionMode: 'auto' }),
+  };
+}
+
+/** `<提供者>/<模型>` 拆成模型引用 */
+export function modelRef(id: string): ModelRef {
+  const cut = id.indexOf('/');
+  return { provider: id.slice(0, cut), model: id.slice(cut + 1) };
+}
+
+/**
+ * 识图模型替身：条目 id 是 `<提供者>/<模型>`，默认登记了看图能力；chat 交回 reply 按请求给的话（识图时请求的第一条消息带着图）
+ */
+export function visionLLM(
+  id: string,
+  reply: (req: ChatModelRequest) => string | Promise<string>,
+  capabilities: string[] = ['vision'],
+): Omit<ServiceView<LLMModel>, 'priority'> {
+  const model = { id, capabilities, chat: async (req: ChatModelRequest) => ({ content: await reply(req) }) };
+  return { contextId: id, instance: model as unknown as LLMModel };
+}
+
+/**
+ * 有识图模型的能力桩：models 是模型服务里的各个条目，settings 是看图设置（不给时看图方式自动、识图模型选第一个条目）
+ */
+export function visionMediaCaps(
+  logger: Logger,
+  models: Omit<ServiceView<LLMModel>, 'priority'>[],
+  settings: Partial<VisionSettings> | ((sessionId?: string) => Partial<VisionSettings>) = {},
+): MediaServiceCaps {
+  const fallback = models[0] && modelRef(models[0].contextId);
+  return {
+    ...emptyMediaCaps(logger),
+    llm: ref(models),
+    visionSettings: sessionId => ({
+      visionMode: 'auto',
+      visionModel: fallback,
+      ...(typeof settings === 'function' ? settings(sessionId) : settings),
+    }),
   };
 }
 
@@ -81,4 +126,35 @@ export function fixedRef<P>(current: P | undefined): ServiceSelection<P> {
 export function absentDoctor(): ServiceSelection<BoundDoctor> {
   const bound = Object.assign(Object.create(absent<DoctorService>()) as BoundDoctor, { registerCheck: () => () => {} });
   return { ...ref<BoundDoctor>(), use: bound };
+}
+
+/** 一张最小的 PNG（签名与 IHDR 块头）：按文件头认得出是 PNG */
+export const PNG_BYTES = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+
+/**
+ * 媒体运行时：存储里的任何地址读出来都是 {@link PNG_BYTES}（识图模型替身取图要读得出字节），写入的地址记进 written；不跑子进程、
+ * 不取网址
+ */
+export function pngMediaRuntime(written: string[] = []): string[] {
+  setMediaRuntime({
+    proc: {} as never,
+    storage: { readFile: async () => PNG_BYTES, writeFile: async (uri: string) => void written.push(uri) } as never,
+    network: {} as never,
+  });
+  return written;
+}
+
+/**
+ * 识别替身的能力桩：see 给了时有识图模型 `p/eye`（看图方式自动、识图模型选它），按 see 回描述；hear 给了时有语音识别，按
+ * hear 回转写。取图要读得出字节：存储地址的图配 {@link pngMediaRuntime}
+ */
+export function recognitionCaps(
+  logger: Logger,
+  { see, hear }: { see?: () => string | Promise<string>; hear?: (input: TranscribeInput) => string | Promise<string> },
+): MediaServiceCaps {
+  const ear: ASRService | undefined = hear && { transcribe: async input => ({ text: await hear(input) }) };
+  return {
+    ...visionMediaCaps(logger, see ? [visionLLM('p/eye', see)] : []),
+    ...(ear ? { asr: ref([{ instance: ear, contextId: 'fake-audio' }]) } : {}),
+  };
 }

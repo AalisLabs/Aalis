@@ -1,6 +1,5 @@
 import type { Logger } from '@aalis/core';
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { MediaProcessor } from '../../packages/api-media/src/index.js';
 import {
   descriptionKey,
   flushDescriptionCache,
@@ -12,7 +11,7 @@ import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { MediaConfigResolved } from '../../packages/plugin-media/src/service.js';
 import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
-import { emptyMediaCaps } from '../fixtures/service-ref.js';
+import { pngMediaRuntime, recognitionCaps } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
 // 图片描述去重：内容寻址键 + 落盘续命
@@ -24,10 +23,10 @@ import { emptyMediaCaps } from '../fixtures/service-ref.js';
 // 识别一次静态图十几秒、动图近一分钟，这是纯赚的算力。
 // ════════════════════════════════════════════════════════════
 
-const logger = { info: () => {}, debug: () => {}, warn: () => {} } as unknown as Logger;
+const logger = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {} } as unknown as Logger;
 
-/** 无提供者的能力桩：识别走外部注册的 processor，其余能力一律缺席 */
-const caps = emptyMediaCaps(logger);
+/** 识图模型的条目 id：描述缓存按它分键 */
+const M = 'p/eye';
 
 /** 内存 storage：只实现 cache.ts 用到的两个方法，够用即可。 */
 const files = new Map<string, string>();
@@ -43,34 +42,26 @@ const fakeStorage = {
 };
 const SNAPSHOT_URI = 'data:/media/descriptions.json';
 
+/** 识图模型 `p/eye` 回「一只橘猫」；存储里的图读出来都是一张 PNG */
 function makeSvc(over: Record<string, unknown> = {}): { svc: MediaServiceImpl; describeCount: () => number } {
   let n = 0;
   const cfg = {
     recognitionTimeoutMs: 60_000,
-    vision: {
-      recognizeOnArrival: true,
-      delivery: 'describe',
-      maxTokens: 300,
-      think: false,
-      prompt: '',
-    },
+    vision: { recognizeOnArrival: true, background: true, maxTokens: 300, think: false, prompt: '' },
     audio: { mode: 'disabled' },
     video: { mode: 'disabled' },
     animatedImage: { maxFrames: 4 },
     contextHistory: { enabled: false, maxMessages: 0 },
     ...over,
   } as unknown as MediaConfigResolved;
-  const svc = new MediaServiceImpl(caps, cfg);
-  svc.registerProcessor({
-    name: 'fake-vision',
-    capabilities: ['vision'],
-    priority: 10,
-    describe: async () => {
+  pngMediaRuntime();
+  const caps = recognitionCaps(logger, {
+    see: () => {
       n++;
-      return { descriptions: ['一只橘猫'] };
+      return '一只橘猫';
     },
-  } as MediaProcessor);
-  return { svc, describeCount: () => n };
+  });
+  return { svc: new MediaServiceImpl(caps, cfg), describeCount: () => n };
 }
 
 function msgIn(session: string, data: string): IncomingMessage {
@@ -148,19 +139,26 @@ describe('落盘续命', () => {
   });
 
   it('快照可灌回：本进程从未识别过的内容也能命中', async () => {
-    files.set(SNAPSHOT_URI, JSON.stringify([['ffff0000ffff0000', '上一次进程识别出的描述']]));
+    // 不带模型的键查不到，不灌回
+    files.set(
+      SNAPSHOT_URI,
+      JSON.stringify([
+        [`${M}\nffff0000ffff0000`, '上一次进程识别出的描述'],
+        ['eeee0000eeee0000', '不知道哪个模型识别的描述'],
+      ]),
+    );
     const n = await loadDescriptionCache(logger as never);
     expect(n).toBe(1);
-    expect(lookupCachedDescription('attachments:/any_session/image.ffff0000ffff0000.png')).toBe(
+    expect(lookupCachedDescription(M, 'attachments:/any_session/image.ffff0000ffff0000.png')).toBe(
       '上一次进程识别出的描述',
     );
   });
 
   it('flush 写出的是内容哈希键，重启后另一个会话也能命中', async () => {
-    rememberDescription('attachments:/onebot_t_group_X/image.5555666677778888.gif', '会跳舞的猫');
+    rememberDescription(M, 'attachments:/onebot_t_group_X/image.5555666677778888.gif', '会跳舞的猫');
     await flushDescriptionCache();
     const dumped = JSON.parse(files.get(SNAPSHOT_URI) as string) as Array<[string, string]>;
-    expect(dumped.some(([k, v]) => k === '5555666677778888' && v === '会跳舞的猫')).toBe(true);
+    expect(dumped.some(([k, v]) => k === `${M}\n5555666677778888` && v === '会跳舞的猫')).toBe(true);
   });
 
   it('带会话上下文的描述（存储地址键）、不是会话附件的存储地址与详略档键也进快照；base64 / 远端 URL 键不进', async () => {
@@ -168,28 +166,34 @@ describe('落盘续命', () => {
     // 这类描述重启即丢，缓存形同虚设。
     const privatePath = 'attachments:/onebot_t_group_Y/image.1234abcd1234abcd.jpg';
     const stored = 'workspace:/pics/cat.png';
-    rememberDescription(privatePath, '群里的截图', false);
-    rememberDescription(stored, '工作区里的猫');
-    rememberDescription('data:image/png;base64,QUFBQQ==', '上传的图', false);
-    rememberDescription('https://example.invalid/pic/abcdef0123456789.jpg', '远端图', false);
+    rememberDescription(M, privatePath, '群里的截图', false);
+    rememberDescription(M, stored, '工作区里的猫');
+    rememberDescription(M, 'data:image/png;base64,QUFBQQ==', '上传的图', false);
+    rememberDescription(M, 'https://example.invalid/pic/abcdef0123456789.jpg', '远端图', false);
     // 详略档后缀（`#detailed`）接在键尾，判定前须剥掉，否则两种键形态都认不出
-    rememberDescription(privatePath, '群里的截图（详）', false, 'detailed');
-    rememberDescription('attachments:/onebot_t_group_Y/image.c0ffee00c0ffee00.jpg', '共享的图（详）', true, 'detailed');
+    rememberDescription(M, privatePath, '群里的截图（详）', false, 'detailed');
+    rememberDescription(
+      M,
+      'attachments:/onebot_t_group_Y/image.c0ffee00c0ffee00.jpg',
+      '共享的图（详）',
+      true,
+      'detailed',
+    );
     await flushDescriptionCache();
     const dumped = JSON.parse(files.get(SNAPSHOT_URI) as string) as Array<[string, string]>;
-    expect(dumped.some(([k, v]) => k === privatePath && v === '群里的截图')).toBe(true);
-    expect(dumped.some(([k, v]) => k === stored && v === '工作区里的猫')).toBe(true);
-    expect(dumped.some(([k, v]) => k === `${privatePath}#detailed` && v === '群里的截图（详）')).toBe(true);
-    expect(dumped.some(([k, v]) => k === 'c0ffee00c0ffee00#detailed' && v === '共享的图（详）')).toBe(true);
-    expect(dumped.some(([k]) => k.startsWith('data:image/'))).toBe(false);
-    expect(dumped.some(([k]) => k.startsWith('https://'))).toBe(false);
+    expect(dumped.some(([k, v]) => k === `${M}\n${privatePath}` && v === '群里的截图')).toBe(true);
+    expect(dumped.some(([k, v]) => k === `${M}\n${stored}` && v === '工作区里的猫')).toBe(true);
+    expect(dumped.some(([k, v]) => k === `${M}\n${privatePath}#detailed` && v === '群里的截图（详）')).toBe(true);
+    expect(dumped.some(([k, v]) => k === `${M}\nc0ffee00c0ffee00#detailed` && v === '共享的图（详）')).toBe(true);
+    expect(dumped.some(([k]) => k.includes('data:image/'))).toBe(false);
+    expect(dumped.some(([k]) => k.includes('https://'))).toBe(false);
   });
 
   it('空串不入快照（识别失败的说明由调用方挡在外面，见 media-description-cache）', async () => {
-    rememberDescription('attachments:/onebot_t_group_X/image.6666777788889999.gif', '');
+    rememberDescription(M, 'attachments:/onebot_t_group_X/image.6666777788889999.gif', '');
     await flushDescriptionCache();
     const dumped = JSON.parse(files.get(SNAPSHOT_URI) as string) as Array<[string, string]>;
-    expect(dumped.some(([k]) => k === '6666777788889999')).toBe(false);
+    expect(dumped.some(([k]) => k.endsWith('6666777788889999'))).toBe(false);
   });
 
   it('快照损坏/缺失只降级为不复用，不抛错', async () => {

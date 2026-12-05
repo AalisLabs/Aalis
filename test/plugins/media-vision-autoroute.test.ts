@@ -1,6 +1,5 @@
 import type { Logger } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
-import type { DescribeInput, MediaProcessor } from '../../packages/api-media/src/index.js';
 import {
   DEFAULT_VISION_AUTO_PROMPT,
   DEFAULT_VISION_DETAILED_PROMPT,
@@ -9,7 +8,7 @@ import {
 } from '../../packages/plugin-media/src/llm-adapter.js';
 import type { MediaConfigResolved } from '../../packages/plugin-media/src/service.js';
 import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
-import { emptyMediaCaps } from '../fixtures/service-ref.js';
+import { visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
 // 视觉档位单次自路由——「取消前置分类推理」的结构定格。
@@ -19,21 +18,24 @@ import { emptyMediaCaps } from '../fixtures/service-ref.js';
 // 在产能贴线的本机部署上是最大单项浪费（26h 日志中 9110 次真实推理约半数是分类）。
 // 契约：auto = 一次推理（自路由 prompt，模型看图自判详略）；
 // 显式 casual/detailed/professional 直接选模板；cfg.vision.prompt 覆盖 auto 与 casual。
-// 谁想把分类调用加回来，先让「恰好一次 describe」的锚变红。
+// 谁想把分类调用加回来，先让「恰好一次 describe」的锚变红。识图模型是替身，识图请求的第一条消息就是提示词（不带 hint 与上下文时）。
 // ════════════════════════════════════════════════════════════
 
 const logger = { info: () => {}, debug: () => {}, warn: () => {} } as unknown as Logger;
 
-/** 无提供者的能力桩：本套用例只用外部注册的 processor */
-const caps = emptyMediaCaps(logger);
+/** 一张图：data URL 原样交给识图模型，不用取 */
+const image = (seed: string) => `data:image/png;base64,${Buffer.from(`autoroute-${seed}`).toString('base64')}`;
 
-function makeSvc(visionPromptOverride = ''): { svc: MediaServiceImpl; calls: DescribeInput[] } {
-  const calls: DescribeInput[] = [];
+function makeSvc(visionPromptOverride = ''): {
+  svc: MediaServiceImpl;
+  calls: Array<{ basePrompt: unknown; maxTokens?: number }>;
+} {
+  const calls: Array<{ basePrompt: unknown; maxTokens?: number }> = [];
   const cfg = {
     recognitionTimeoutMs: 60_000,
     vision: {
       recognizeOnArrival: true,
-      delivery: 'describe',
+      background: true,
       maxTokens: 300,
       think: false,
       prompt: visionPromptOverride,
@@ -42,24 +44,17 @@ function makeSvc(visionPromptOverride = ''): { svc: MediaServiceImpl; calls: Des
     video: { maxTokens: 300, think: false },
     animatedImage: { maxFrames: 4 },
   } as unknown as MediaConfigResolved;
-  const svc = new MediaServiceImpl(caps, cfg);
-  const proc: MediaProcessor = {
-    name: 'fake-vision',
-    capabilities: ['vision'],
-    priority: 10,
-    describe: async req => {
-      calls.push(req);
-      return { descriptions: ['一张图'] };
-    },
-  };
-  svc.registerProcessor(proc);
-  return { svc, calls };
+  const eye = visionLLM('p/eye', req => {
+    calls.push({ basePrompt: req.messages[0]?.content, maxTokens: req.maxTokens });
+    return '一张图';
+  });
+  return { svc: new MediaServiceImpl(visionMediaCaps(logger, [eye]), cfg), calls };
 }
 
 describe('describeImage 档位路由（分类推理已取消）', () => {
   it('auto：恰好一次 describe，用自路由 prompt——分类调用回归即红', async () => {
     const { svc, calls } = makeSvc();
-    await svc.describeImage('data:/images/s/zz/auto-1.jpg', { noCache: true });
+    await svc.describeImage(image('auto-1'), { noCache: true });
     expect(calls).toHaveLength(1);
     expect(calls[0].basePrompt).toBe(DEFAULT_VISION_AUTO_PROMPT);
     // 旧分类调用的特征是 maxTokens=32——任何请求都不允许再带这个形状
@@ -68,9 +63,9 @@ describe('describeImage 档位路由（分类推理已取消）', () => {
 
   it('显式档位直接选模板：casual / detailed / professional', async () => {
     const { svc, calls } = makeSvc();
-    await svc.describeImage('data:/images/s/zz/c.jpg', { noCache: true, detailLevel: 'casual' });
-    await svc.describeImage('data:/images/s/zz/d.jpg', { noCache: true, detailLevel: 'detailed' });
-    await svc.describeImage('data:/images/s/zz/p.jpg', { noCache: true, detailLevel: 'professional' });
+    await svc.describeImage(image('c'), { noCache: true, detailLevel: 'casual' });
+    await svc.describeImage(image('d'), { noCache: true, detailLevel: 'detailed' });
+    await svc.describeImage(image('p'), { noCache: true, detailLevel: 'professional' });
     expect(calls.map(c => c.basePrompt)).toEqual([
       DEFAULT_VISION_PROMPT,
       DEFAULT_VISION_DETAILED_PROMPT,
@@ -81,9 +76,9 @@ describe('describeImage 档位路由（分类推理已取消）', () => {
 
   it('cfg.vision.prompt 覆盖 auto 与 casual，不覆盖 detailed/professional', async () => {
     const { svc, calls } = makeSvc('用户自定义视觉提示词');
-    await svc.describeImage('data:/images/s/zz/o1.jpg', { noCache: true });
-    await svc.describeImage('data:/images/s/zz/o2.jpg', { noCache: true, detailLevel: 'casual' });
-    await svc.describeImage('data:/images/s/zz/o3.jpg', { noCache: true, detailLevel: 'detailed' });
+    await svc.describeImage(image('o1'), { noCache: true });
+    await svc.describeImage(image('o2'), { noCache: true, detailLevel: 'casual' });
+    await svc.describeImage(image('o3'), { noCache: true, detailLevel: 'detailed' });
     expect(calls.map(c => c.basePrompt)).toEqual([
       '用户自定义视觉提示词',
       '用户自定义视觉提示词',

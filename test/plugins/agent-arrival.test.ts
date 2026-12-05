@@ -87,11 +87,17 @@ async function boot({
     tools,
   });
   if (recognize) {
+    const described = new WeakSet<IncomingMessage>();
     host.provide.use(media, {
       processMessage: async (message: IncomingMessage) => {
         message._attachmentDescriptions = recognize(message);
+        described.add(message);
         return { total: message._attachmentDescriptions.length, successCount: message._attachmentDescriptions.length };
       },
+      // 主模型不能看图时，描述还没写回的图要等
+      turnImages: (message: IncomingMessage, acceptsImages: boolean) => ({
+        wait: !acceptsImages && !described.has(message),
+      }),
     } as never);
   }
   const local = { id: LOCAL, children: [], status: 'waiting', config: {}, createdAt: 0, updatedAt: 0 };

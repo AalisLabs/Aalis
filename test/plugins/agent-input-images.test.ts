@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
+import type { ASRService } from '../../packages/api-asr/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { type HookContextMap, hooks, type MiddlewareFn } from '../../packages/api-hooks/src/index.js';
 import { type ChatModelRequest, LLMCapabilities } from '../../packages/api-llm/src/index.js';
-import { type MediaProcessor, media } from '../../packages/api-media/src/index.js';
+import { media } from '../../packages/api-media/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
@@ -11,7 +12,12 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import { buildInputMiddleware } from '../../packages/plugin-media/src/input-middleware.js';
-import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
+import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
+import {
+  type MediaConfigResolved,
+  MediaServiceImpl,
+  type VisionSettings,
+} from '../../packages/plugin-media/src/service.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
@@ -19,7 +25,7 @@ import type { IncomingMessage, Message, MessageAttachment } from '../../packages
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { storedRoom } from '../fixtures/rooms.js';
-import { emptyMediaCaps } from '../fixtures/service-ref.js';
+import { ref, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
 import { recordingLogger, sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { callTool, StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
@@ -27,11 +33,12 @@ import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 她这一轮的输入自己带的图：这一轮的主模型能看图、看图方式是直通时，进这一轮之前不等这张图的描述，原图照常交给主模型，描述
-// 识别落定后由存档补进这条聊天记录；主模型不能看图、或看图方式设成转文字时等描述写进正文再交给她。语音、视频照旧等。
+// 她这一轮的输入自己带的图：这一轮的图交原图给主模型时（看图方式自动且主模型能看图，或看图方式是主模型），进这一轮之前不等这张
+// 图的描述，原图照常交给主模型，描述识别落定后由存档补进这条聊天记录；要识图模型的描述时（主模型不能看图的自动，或看图方式是
+// 识图模型）等描述写进正文再交给她。看不了时不等，交给她的正文后面写明原因、记一条 error。语音、视频照旧等。
 //
-// 真实的 agent、存档（内存记忆）与 MediaServiceImpl（识别模型换成可卡住的替身），media 挂在输入阶段的中间件由测试宿主登记；
-// 主模型是能卡住某一次调用的替身，按用例给它看图的能力。会话是本机会话（不一到就记），各用例用不同的图片地址，避开描述缓存。
+// 真实的 agent、存档（内存记忆）与 MediaServiceImpl（识图模型与听语音的换成可卡住的替身），media 挂在输入阶段的中间件由测试宿主
+// 登记；主模型是能卡住某一次调用的替身，按用例给它看图的能力。会话是本机会话（不一到就记），各用例用不同的图片地址，避开描述缓存。
 //
 // 上文里的图不等：她开一轮时读上文，前面的图识别已落定的给描述，还没落定的给正文里的图片引用；落定后那一条补上描述，下一轮
 // 的上文里看得到。群里的话按适配器的写法在正文里带图片引用。
@@ -40,6 +47,17 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 const LOCAL = 'webui:local-1';
 const ROOM = 'onebot:10000:group:20001';
 const silent = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {} } as unknown as Logger;
+/** 图片的存储地址读到的都是这张 PNG（签名与 IHDR 块头） */
+const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+
+/** 记下 error 的日志 */
+function errorLogger(errors: string[]): Logger {
+  return {
+    ...silent,
+    error: (...args: unknown[]) => void errors.push(args.map(String).join(' ')),
+    child: () => errorLogger(errors),
+  };
+}
 
 const apps: App[] = [];
 /** 各用例的识别闸门：停之前都放开，没走到放行那一步的用例也停得下 */
@@ -76,24 +94,30 @@ const userTurn = (request: ChatModelRequest | undefined, content: string) =>
 
 async function boot({
   sees = false,
-  delivery = 'auto',
+  settings = {},
+  withMedia = true,
   decide,
   warns,
+  errors,
   before,
 }: {
   /** 收集各处的告警：给了就用记下告警的日志 */
   warns?: string[];
+  /** 收集各处的 error：给了就用记下 error 的日志 */
+  errors?: string[];
   /** 输入阶段排在媒体的中间件之前的一个中间件 */
   before?: MiddlewareFn<HookContextMap['agent:input:before']>;
   /** 主模型能不能看图 */
   sees?: boolean;
-  /** media 的看图方式 */
-  delivery?: 'auto' | 'passthrough' | 'describe';
+  /** media 的看图设置（识图模型不给时是识图替身） */
+  settings?: Partial<VisionSettings>;
+  /** 装不装 media */
+  withMedia?: boolean;
   /** 主模型怎么答：不给即第 n 次答「回n」 */
   decide?: ConstructorParameters<typeof StepModel>[0];
 } = {}) {
-  const log = warns ? recordingLogger(warns) : silent;
-  const app = new App(warns ? { logger: log } : { logLevel: 'error' });
+  const log = warns ? recordingLogger(warns) : errors ? errorLogger(errors) : silent;
+  const app = new App(warns || errors ? { logger: log } : { logLevel: 'error' });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks, memory, messageArchive, agent });
@@ -105,39 +129,37 @@ async function boot({
     generationOf: () => 0,
   } as never);
 
-  // 识别模型替身：看图与听语音各一个闸门，放行前不返回
+  // 识图与听语音的替身：各一个闸门，放行前不返回
   const recognition = { images: 0, voices: 0, vision: deferred(), hearing: deferred() };
   gates.push(recognition.vision.resolve, recognition.hearing.resolve);
+  setMediaRuntime({ proc: {} as never, storage: { readFile: async () => PNG } as never, network: {} as never });
   const cfg = {
     recognitionTimeoutMs: 60_000,
-    vision: { recognizeOnArrival: true, delivery, maxTokens: 300, think: false, prompt: '' },
+    vision: { recognizeOnArrival: true, background: true, maxTokens: 300, think: false, prompt: '' },
     audio: { mode: 'enabled', prefer: '', language: '' },
     video: { mode: 'disabled' },
     animatedImage: { maxFrames: 4 },
     contextHistory: { enabled: false, maxMessages: 0 },
   } as unknown as MediaConfigResolved;
-  const svc = new MediaServiceImpl(emptyMediaCaps(log), cfg);
-  svc.registerProcessor({
-    name: 'fake-vision',
-    capabilities: ['vision'],
-    describe: async () => {
-      recognition.images++;
-      await recognition.vision.promise;
-      return { descriptions: ['一只橘猫'] };
-    },
-  } as MediaProcessor);
-  svc.registerProcessor({
-    name: 'fake-ear',
-    capabilities: ['audio'],
+  const eye = visionLLM('p/eye', async () => {
+    recognition.images++;
+    await recognition.vision.promise;
+    return '一只橘猫';
+  });
+  const ear: ASRService = {
     transcribe: async () => {
       recognition.voices++;
       await recognition.hearing.promise;
       return { text: '早上好' };
     },
-  } as MediaProcessor);
-  host.provide.use(media, svc);
+  };
+  const svc = new MediaServiceImpl(
+    { ...visionMediaCaps(log, [eye], settings), asr: ref([{ instance: ear, contextId: 'fake-ear' }]) },
+    cfg,
+  );
+  if (withMedia) host.provide.use(media, svc);
   if (before) host.hooks.use.middleware('agent:input:before', before);
-  host.hooks.use.middleware('agent:input:before', buildInputMiddleware(svc));
+  if (withMedia) host.hooks.use.middleware('agent:input:before', buildInputMiddleware(svc));
 
   const answer = decide ?? ((_request, n) => ({ content: `回${n}` }));
   const model = sees ? new VisionModel(answer) : new StepModel(answer);
@@ -175,7 +197,7 @@ async function eventually(cond: () => boolean, ms = 1000): Promise<boolean> {
   return cond();
 }
 
-describe('主模型能看图、直通：进这一轮之前不等图的描述', () => {
+describe('交原图给主模型：进这一轮之前不等图的描述', () => {
   it('识别没落定就开轮：原图交给主模型，正文里还没有描述；落定后那一条补上描述，入站已归档发一次', async () => {
     const s = await boot({ sees: true });
     void s.send(input('看看这个', [image('pass-1')]));
@@ -194,8 +216,8 @@ describe('主模型能看图、直通：进这一轮之前不等图的描述', (
     expect(s.recognition.images, '整条链只识别一次').toBe(1);
   });
 
-  it('看图方式钉成直通时同样不等', async () => {
-    const s = await boot({ sees: true, delivery: 'passthrough' });
+  it('看图方式是主模型时同样不等', async () => {
+    const s = await boot({ sees: true, settings: { visionMode: 'main' } });
     void s.send(input('看看这个', [image('pass-2')]));
     expect(await eventually(() => s.model.requests.length === 1)).toBe(true);
     s.recognition.vision.resolve();
@@ -217,8 +239,8 @@ describe('等描述写进正文再交给她', () => {
     expect(s.recognition.images).toBe(1);
   });
 
-  it('看图方式设成转文字：主模型能看图也等描述', async () => {
-    const s = await boot({ sees: true, delivery: 'describe' });
+  it('看图方式是识图模型：主模型能看图也等描述', async () => {
+    const s = await boot({ sees: true, settings: { visionMode: 'model' } });
     void s.send(input('看看这个', [image('describe-1')]));
 
     expect(await eventually(() => s.recognition.images === 1)).toBe(true);
@@ -241,6 +263,48 @@ describe('等描述写进正文再交给她', () => {
     s.recognition.hearing.resolve();
     expect(await eventually(() => s.model.requests.length === 1)).toBe(true);
     expect(userTurn(s.model.requests[0], '听听这个')?.content).toContain('早上好');
+  });
+});
+
+describe('看不了：不等，交给她的正文写明原因，记一条 error', () => {
+  it('识图模型没选、主模型不能看图：不识别、不等，正文后面写明去哪选', async () => {
+    const errors: string[] = [];
+    const s = await boot({ sees: false, settings: { visionModel: undefined }, errors });
+    void s.send(input('看看这个', [image('unset-1')]));
+    expect(await eventually(() => s.model.requests.length === 1)).toBe(true);
+    const given = userTurn(s.model.requests[0], '看看这个')?.content ?? '';
+    expect(given.split('\n').at(-1)).toMatch(/^\[附了 1 张图，看不了：没选识图模型：/);
+    expect(s.recognition.images).toBe(0);
+    expect(errors.some(e => e.includes('没选识图模型'))).toBe(true);
+    // 原因只交给这一次，不进聊天记录
+    expect((await s.history()).find(m => m.role === 'user')?.content).not.toContain('看不了');
+  });
+
+  it('看图方式是主模型、主模型不能看图：写明原因，不找识图模型', async () => {
+    const s = await boot({ sees: false, settings: { visionMode: 'main' } });
+    void s.send(input('看看这个', [image('main-blind-1')]));
+    expect(await eventually(() => s.model.requests.length === 1)).toBe(true);
+    expect(userTurn(s.model.requests[0], '看看这个')?.content).toContain('看图方式是「主模型」');
+  });
+
+  it('没装 media、主模型不能看图：正文写明原因，记一条 error', async () => {
+    const errors: string[] = [];
+    const s = await boot({ sees: false, withMedia: false, errors });
+    void s.send(input('看看这个', [image('no-media-1')]));
+    expect(await eventually(() => s.model.requests.length === 1)).toBe(true);
+    const given = userTurn(s.model.requests[0], '看看这个');
+    expect(given?.content).toContain('[附了 1 张图，看不了：这一轮的主模型没有登记看图能力，也没装识图插件');
+    expect(given?.images).toBeUndefined();
+    expect(errors).toHaveLength(1);
+  });
+
+  it('没装 media、主模型能看图、存储里读不出这张图：不交，正文写明读不出', async () => {
+    const s = await boot({ sees: true, withMedia: false });
+    void s.send(input('看看这个', [image('no-media-2')]));
+    expect(await eventually(() => s.model.requests.length === 1)).toBe(true);
+    const given = userTurn(s.model.requests[0], '看看这个');
+    expect(given?.content).toContain('[有 1 张图读不出来，没交给你]');
+    expect(given?.images).toBeUndefined();
   });
 });
 
@@ -431,7 +495,7 @@ describe('上文里的图不等', () => {
     ]);
     await s.host.agent.use.arrive(picture);
     await archive.archiveIncoming(picture);
-    expect(s.recognition.images).toBe(1);
+    expect(await eventually(() => s.recognition.images === 1)).toBe(true);
 
     const first = roomSay('在吗');
     await s.host.agent.use.arrive(first);

@@ -41,9 +41,11 @@ export interface Others {
 
 export const isModelField = (field: Field) => String(field.type) === 'llm-ref';
 
-/** 选项在列表里的写法：可选项接口标了默认的那一项注明是默认 */
-export const optionLabel = (option: Option) =>
-  option.isDefault ? tr('optionDefault', { label: option.label }) : option.label;
+/** 选项在列表里的写法：登记了看图能力的模型注明能看图，可选项接口标了默认的那一项注明是默认 */
+export const optionLabel = (option: Option) => {
+  const label = option.capabilities?.includes('vision') ? tr('optionVision', { label: option.label }) : option.label;
+  return option.isDefault ? tr('optionDefault', { label }) : label;
+};
 
 /**
  * 一行没有生效值时写的一句：声明给的「没设时」，全局层由服务偏好承担的项（global 为真时）写跟随全局偏好；声明字段的插件给了

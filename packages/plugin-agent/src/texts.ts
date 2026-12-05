@@ -1,5 +1,6 @@
 // 本插件自己的原文字典：显示名与配置项，发到会话里的「[系统]」「[错误]」与 LLM 解析失败的说明，用量拆分表的分项名，按会话
-// 字段的称呼与说明，/stop 的说明与回复，/model 与 /persona 的说明与分页回复
+// 字段的称呼与说明，/stop 的说明与回复，/model 与 /persona 的说明与分页回复，没装识图插件时这一轮的图看不了、读不出的说明
+// （写给模型，用原文）
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -69,6 +70,9 @@ const SOURCE = {
   pagedHeaderMatching: '{label}（含"{keyword}" 共 {count, number} · 第 {page, number}/{pages, number} 页）：',
   pagedHint: '—— 翻页：{command} -p {next}　搜索：{command} <关键词>',
   pagedHintMatching: '—— 翻页：{command} {keyword} -p {next}',
+  imagesUnviewable:
+    '[附了 {count, number} 张图，看不了：这一轮的主模型没有登记看图能力，也没装识图插件；在模型服务里给主模型标上看图，或装上「多模态媒体识别」并选一个识图模型]',
+  imagesUnreadable: '[有 {count, number} 张图读不出来，没交给你]',
 } as const;
 export type Source = typeof SOURCE;
 

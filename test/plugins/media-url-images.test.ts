@@ -43,20 +43,24 @@ async function mediaWithVision() {
   await registerHubs(app);
   const host = app.bind({ provide, services });
   const requests: ChatModelRequest[] = [];
-  host.provide.use(llm, {
-    id: 'fake/vision',
-    capabilities: ['vision'],
-    chat: async (request: ChatModelRequest) => {
-      requests.push(request);
-      return { content: '一只猫' };
-    },
-  } as never);
+  host.provide.use(
+    llm,
+    {
+      id: 'fake/vision',
+      capabilities: ['vision'],
+      chat: async (request: ChatModelRequest) => {
+        requests.push(request);
+        return { content: '一只猫' };
+      },
+    } as never,
+    { entryId: 'fake/vision' },
+  );
   // 本用例不起子进程、不读写存储：网址图读不到字节，到不了抽帧与落盘
   host.provide.use(processService, {} as never);
   host.provide.use(sessionManager, sessionTableManager([]));
   host.provide.use(storage, {} as never);
   await registerNetwork(app);
-  await app.plugin(mediaPlugin, {});
+  await app.plugin(mediaPlugin, { visionModel: { provider: 'fake', model: 'vision' } });
   const svc = host.services.use.get(media);
   if (!svc) throw new Error('没有登记出媒体服务');
   return { svc, requests, warns, fetched };
@@ -71,17 +75,15 @@ it('media 读不到字节的网址图不交给模型', async () => {
   expect(report.successCount).toBe(0);
   expect((msg as { _attachmentDescriptions?: string[] })._attachmentDescriptions?.[0]).toMatch(/获取或识别失败/);
   // 直通主模型：这张丢掉
-  const direct = svc as unknown as {
-    transformModelImages(images: string[], delivery: 'passthrough'): Promise<string[]>;
-  };
-  expect(await direct.transformModelImages([URL_IMAGE], 'passthrough')).toEqual([]);
-  // 按网址识图与识别处理器直接收到网址：都报失败
+  const direct = svc as unknown as { transformModelImages(images: string[]): Promise<string[]> };
+  expect(await direct.transformModelImages([URL_IMAGE])).toEqual([]);
+  // 按网址识图：报失败
   await expect(svc.describeImage(URL_IMAGE, { noCache: true })).rejects.toThrow();
-  expect(await svc.describe([{ kind: 'image', data: URL_IMAGE }])).toEqual([undefined]);
 
   expect(requests).toEqual([]);
   expect(fetched).not.toHaveBeenCalled();
-  expect(warns.filter(message => message.includes(URL_IMAGE)).length).toBeGreaterThanOrEqual(3);
+  // 到达识图与直通各告警一次；按网址识图的失败抛给调用方
+  expect(warns.filter(message => message.includes(URL_IMAGE))).toHaveLength(2);
 });
 
 it('识别处理器取网址图时随调用方的中止信号停下，抛中止原因', async () => {

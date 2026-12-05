@@ -1,9 +1,8 @@
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import type { Logger } from '@aalis/core';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import type { LLMModel } from '../../packages/api-llm/src/index.js';
-import type { MediaProcessor } from '../../packages/api-media/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import {
   lookupCachedDescription,
@@ -16,7 +15,7 @@ import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { registerMediaTools } from '../../packages/plugin-media/src/tools.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
-import { emptyMediaCaps, fixedRef, ref } from '../fixtures/service-ref.js';
+import { fixedRef, pngMediaRuntime, recognitionCaps, ref, visionMediaCaps } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
 // 描述缓存的键空间一致性——「缓存只存裸描述，包装在消费点重建」。
@@ -27,39 +26,33 @@ import { emptyMediaCaps, fixedRef, ref } from '../fixtures/service-ref.js';
 // 反向命中则丢 ref。契约：入库一律裸描述；归档消费时按形态重新包装。
 // ════════════════════════════════════════════════════════════
 
-const logger = { info: () => {}, debug: () => {}, warn: () => {} } as unknown as Logger;
+const logger = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {} } as unknown as Logger;
 
-/** 无提供者的能力桩：识别走外部注册的 processor，其余能力一律缺席 */
-const caps = emptyMediaCaps(logger);
-
-function makeSvc(description = '猫在沙发上'): { svc: MediaServiceImpl; describeCount: () => number } {
-  let n = 0;
-  const cfg = {
+const cfg = (maxTokens = 300) =>
+  ({
     recognitionTimeoutMs: 60_000,
-    vision: {
-      recognizeOnArrival: true,
-      delivery: 'describe',
-      maxTokens: 300,
-      think: false,
-      prompt: '',
-    },
-    audio: { mode: 'disabled' },
+    vision: { recognizeOnArrival: true, background: true, maxTokens, think: false, prompt: '' },
+    audio: { mode: 'disabled', maxTokens: 2048, think: true },
     video: { mode: 'disabled' },
     animatedImage: { maxFrames: 4 },
     contextHistory: { enabled: false, maxMessages: 0 },
-  } as unknown as MediaConfigResolved;
-  const svc = new MediaServiceImpl(caps, cfg);
-  const proc: MediaProcessor = {
-    name: 'fake-vision',
-    capabilities: ['vision'],
-    priority: 10,
-    describe: async () => {
+  }) as unknown as MediaConfigResolved;
+
+/** 识图模型 `p/eye` 回 description；存储里的图读出来都是一张 PNG，写入的地址记进 written */
+let written: string[] = [];
+beforeEach(() => {
+  written = pngMediaRuntime();
+});
+
+function makeSvc(description = '猫在沙发上'): { svc: MediaServiceImpl; describeCount: () => number } {
+  let n = 0;
+  const caps = recognitionCaps(logger, {
+    see: () => {
       n++;
-      return { descriptions: [description] };
+      return description;
     },
-  };
-  svc.registerProcessor(proc);
-  return { svc, describeCount: () => n };
+  });
+  return { svc: new MediaServiceImpl(caps, cfg()), describeCount: () => n };
 }
 
 function msgWith(data: string): IncomingMessage {
@@ -79,7 +72,7 @@ describe('描述缓存键空间一致性（裸描述入库、消费点包装）'
     expect(report.items[0].description).toContain('猫在沙发上');
     expect(report.items[0].description).toContain('ref:');
     // 缓存里必须是裸描述——格式化文本入库即双层包裹回归
-    expect(lookupCachedDescription(key)).toBe('猫在沙发上');
+    expect(lookupCachedDescription('p/eye', key)).toBe('猫在沙发上');
   });
 
   it('归档路径缓存命中：不再调模型，且描述位重新包装出 ref（命中≠丢格式）', async () => {
@@ -163,18 +156,6 @@ describe('说明不点名平台', () => {
 // 读写描述都落到落盘 ref 的内容哈希键上——引用消息只拿到原始来源串时照样命中，
 // 同一张图换来源进来也不重认。
 describe('来源 → 落盘 ref 别名', () => {
-  /** 只记 uri 的内存 storage：会话附件的替身只用 writeFile */
-  const files = new Map<string, string>();
-  beforeAll(() => {
-    setMediaRuntime({
-      proc: {} as never,
-      storage: {
-        writeFile: async (uri: string) => void files.set(uri, ''),
-      } as never,
-      network: {} as never,
-    });
-  });
-
   it('引用消息带原始图片 URL 时命中已有描述', async () => {
     const { svc, describeCount } = makeSvc();
     const bytes = Buffer.from('alias-case-fake-png-bytes');
@@ -185,7 +166,7 @@ describe('来源 → 落盘 ref 别名', () => {
     await svc.processMessage(msgWith(sourceUrl));
     expect(describeCount()).toBe(1);
     expect(
-      files.has(`attachments:/onebot_t_group_1/image.${hash}.bin`),
+      written.includes(`attachments:/onebot_t_group_1/image.${hash}.bin`),
       '落进会话附件，文件名带内容哈希（内容认不出格式，扩展名是 bin）',
     ).toBe(true);
 
@@ -236,14 +217,11 @@ describe('描述缓存按详略档分键', () => {
     await svc.describeImage(key, { detailLevel: 'auto' });
     expect(describeCount(), '显式 auto 与默认同一条目').toBe(3);
     // 内容哈希键同样分档：档位后缀加在哈希之后，跨会话共享与快照对各档一致
-    expect(
-      lookupCachedDescription('attachments:/onebot_t_group_1/image.0123456789abcdef.jpg', true, 'detailed'),
-    ).toBeNull();
-    rememberDescription('attachments:/onebot_t_group_1/image.0123456789abcdef.jpg', '详细版', true, 'detailed');
-    expect(lookupCachedDescription('attachments:/onebot_t_group_2/image.0123456789abcdef.jpg', true, 'detailed')).toBe(
-      '详细版',
-    );
-    expect(lookupCachedDescription('attachments:/onebot_t_group_2/image.0123456789abcdef.jpg')).toBeNull();
+    const hashed = (group: number) => `attachments:/onebot_t_group_${group}/image.0123456789abcdef.jpg`;
+    expect(lookupCachedDescription('p/eye', hashed(1), true, 'detailed')).toBeNull();
+    rememberDescription('p/eye', hashed(1), '详细版', true, 'detailed');
+    expect(lookupCachedDescription('p/eye', hashed(2), true, 'detailed')).toBe('详细版');
+    expect(lookupCachedDescription('p/eye', hashed(2))).toBeNull();
   });
 });
 
@@ -259,23 +237,9 @@ describe('截断的描述原样进缓存', () => {
         return { content: '一只猫在', finishReason: 'length' };
       },
     } as unknown as LLMModel;
-    const cfg = {
-      recognitionTimeoutMs: 60_000,
-      vision: {
-        recognizeOnArrival: true,
-        delivery: 'describe',
-        maxTokens: 2048,
-        think: false,
-        prompt: '',
-      },
-      audio: { mode: 'disabled', maxTokens: 2048, think: true },
-      video: { mode: 'disabled' },
-      animatedImage: { maxFrames: 4 },
-      contextHistory: { enabled: false, maxMessages: 0 },
-    } as unknown as MediaConfigResolved;
     const svc = new MediaServiceImpl(
-      { ...caps, llm: ref([{ instance: vision, contextId: 'zz-provider/zz-vision', priority: 0 }]) },
-      cfg,
+      visionMediaCaps(logger, [{ instance: vision, contextId: 'zz-provider/zz-vision' }]),
+      cfg(2048),
     );
     // data URL 原样交给识图模型，不经存储；内容是一张 PNG 的文件头
     const key = `data:image/png;base64,${Buffer.from('89504e470d0a1a0a', 'hex').toString('base64')}`;

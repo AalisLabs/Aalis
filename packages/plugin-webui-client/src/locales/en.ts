@@ -709,6 +709,7 @@ export default defineLocale<Source>()({
   shapeInfo: "an array of '{ label, value }'",
   shapeText: 'text',
   optionDefault: '{label} (default)',
+  optionVision: '{label} (sees images)',
   optionMembers: '{count, plural, one {Includes # item} other {Includes # items}}',
   optionMembersOf: '{option}: {count, plural, one {includes # item} other {includes # items}}',
   switchOn: 'On',

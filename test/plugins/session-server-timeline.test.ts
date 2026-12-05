@@ -31,7 +31,11 @@ import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import flowControlPlugin from '../../packages/plugin-flow-control/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import { buildInputMiddleware } from '../../packages/plugin-media/src/input-middleware.js';
-import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
+import {
+  type MediaConfigResolved,
+  MediaServiceImpl,
+  type VisionSettings,
+} from '../../packages/plugin-media/src/service.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
@@ -54,7 +58,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { seedRooms } from '../fixtures/rooms.js';
-import { emptyMediaCaps, fixedRef } from '../fixtures/service-ref.js';
+import { fixedRef, pngMediaRuntime, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
 import { client } from '../fixtures/session-client.js';
 import { declareToolSystemDisplays } from '../fixtures/tool-display.js';
 import { deferred } from '../helpers/deferred.js';
@@ -3616,26 +3620,28 @@ const callProbe: ChatResponse = {
   toolCalls: [{ id: 'model-id', type: 'function', function: { name: PROBE, arguments: '{"q":1}' } }],
 };
 
-/** 媒体服务（看图模型在 gate 落定之前不返回），连同它挂在输入阶段的中间件；delivery 是看图方式 */
-function provideRecognition(app: App, gate: Promise<void>, delivery: 'auto' | 'describe' = 'auto') {
+/**
+ * 媒体服务（识图模型在 gate 落定之前不返回），连同它挂在输入阶段的中间件；visionMode 是看图方式。存储里的图读出来都是一张 PNG
+ */
+function provideRecognition(app: App, gate: Promise<void>, visionMode: VisionSettings['visionMode'] = 'auto') {
   const host = app.bind({ provide, events, hooks });
   const cfg = {
     recognitionTimeoutMs: 60_000,
-    vision: { recognizeOnArrival: true, delivery, maxTokens: 300, think: false, prompt: '' },
+    vision: { recognizeOnArrival: true, background: true, maxTokens: 300, think: false, prompt: '' },
     audio: { mode: 'disabled' },
     video: { mode: 'disabled' },
     animatedImage: { maxFrames: 4 },
     contextHistory: { enabled: false, maxMessages: 0 },
   } as unknown as MediaConfigResolved;
-  const svc = new MediaServiceImpl({ ...emptyMediaCaps(silent), events: fixedRef(host.events.use) }, cfg);
-  svc.registerProcessor({
-    name: 'zz-gated-vision',
-    capabilities: ['vision'],
-    describe: async () => {
-      await gate;
-      return { descriptions: ['一只橘猫'] };
-    },
+  pngMediaRuntime();
+  const eye = visionLLM('zz/gated-vision', async () => {
+    await gate;
+    return '一只橘猫';
   });
+  const svc = new MediaServiceImpl(
+    { ...visionMediaCaps(silent, [eye], { visionMode }), events: fixedRef(host.events.use) },
+    cfg,
+  );
   host.provide.use(media, svc);
   host.hooks.use.middleware('agent:input:before', buildInputMiddleware(svc));
 }
@@ -3914,10 +3920,10 @@ describe('接 agent 与网关', () => {
     expect(beforeOpen, '开轮之前不显示').toEqual([0]);
   });
 
-  it('本机会话开轮的话带图、看图方式设成转文字：输入阶段等它的识别时，识图是这一轮里的一步，等的时候就显示', async () => {
+  it('本机会话开轮的话带图、看图方式设成识图模型：输入阶段等它的识别时，识图是这一轮里的一步，等的时候就显示', async () => {
     const { app, s, c, sub } = await startAgent([{ content: '看到了' }], async () => 'ok');
     const gate = deferred();
-    provideRecognition(app, gate.promise, 'describe');
+    provideRecognition(app, gate.promise, 'model');
     let waiting: SessionItem[] = [];
     try {
       void c.call('turn/send', {

@@ -1,15 +1,17 @@
 import { Buffer } from 'node:buffer';
 import { afterEach, describe, expect, it } from 'vitest';
-import { type DescribeInput, media as mediaService } from '../../packages/api-media/src/index.js';
+import { llm } from '../../packages/api-llm/src/index.js';
+import { media as mediaService } from '../../packages/api-media/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { App, provide } from '../../packages/core/src/index.js';
+import { App, definePlugin, provide } from '../../packages/core/src/index.js';
 import media from '../../packages/plugin-media/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { visionLLM } from '../fixtures/service-ref.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 
 // ════════════════════════════════════════════════════════════
@@ -39,7 +41,21 @@ describe('plugin-media: 识图不带发送者画像', () => {
     } as never);
     await registerNetwork(app);
     await app.plugin(memoryInMemory);
-    await app.plugin(media, {});
+    const prompts: string[] = [];
+    const eye = visionLLM('zz/vision', req => {
+      prompts.push(String(req.messages[0].content));
+      return '<描述>';
+    });
+    await app.plugin(
+      definePlugin({
+        name: 'zz',
+        uses: { provide },
+        apply({ provide }) {
+          provide.use(llm, eye.instance, { entryId: eye.contextId });
+        },
+      }),
+    );
+    await app.plugin(media, { visionModel: { provider: 'zz', model: 'vision' } });
     if (app.plugins.getPlugin(media.name)?.state !== 'active') throw new Error('plugin-media 未激活');
     await host.memory.use.saveMetadata('user:profile', 'onebot:u1', {
       facts: [{ id: 'f1', text: '<画像事实>', temporality: 'permanent', observedAt: 1, updatedAt: 1 }],
@@ -47,15 +63,6 @@ describe('plugin-media: 识图不带发送者画像', () => {
     });
     await host.memory.use.saveMessage('onebot:g1', { role: 'user', content: '<前文>', timestamp: 1 });
 
-    const contexts: Array<string | undefined> = [];
-    host.media.use.registerProcessor({
-      name: 'zz-vision',
-      capabilities: ['vision'],
-      describe: async (input: DescribeInput) => {
-        contexts.push(input.context);
-        return { descriptions: ['<描述>'] };
-      },
-    });
     await host.media.use.processMessage({
       content: '看这个',
       sessionId: 'onebot:g1',
@@ -64,10 +71,10 @@ describe('plugin-media: 识图不带发送者画像', () => {
       attachments: [{ kind: 'image', data: `data:image/png;base64,${Buffer.from('png-sender').toString('base64')}` }],
     });
 
-    expect(contexts).toHaveLength(1);
-    expect(contexts[0]).toContain('<前文>');
-    expect(contexts[0]).not.toContain('<画像事实>');
-    expect(contexts[0]).not.toContain('发送者画像');
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain('<前文>');
+    expect(prompts[0]).not.toContain('<画像事实>');
+    expect(prompts[0]).not.toContain('发送者画像');
   });
 
   it('配置里没有 senderContext', () => {

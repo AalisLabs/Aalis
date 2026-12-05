@@ -25,7 +25,7 @@ import { roomCommands, seedRooms } from '../fixtures/rooms.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 媒体识别给人看的出口按读者的语言：没有能看图的识别模型时诊断项的说明与修法、/clear 清描述缓存失败的回执（网关按房间的
+// 媒体识别给人看的出口按读者的语言：识图模型没选时诊断项的说明与原因、/clear 清描述缓存失败的回执（网关按房间的
 // 语言，房间没设时随全局默认层）。真的 plugin-media、网关、指令与 plugin-i18n；存储是替身，描述快照
 // 读不出（不是「不存在」），本次运行禁写，会话级清理清完内存后如实报失败；诊断是替身，收下登记的检查项。
 // ════════════════════════════════════════════════════════════
@@ -89,13 +89,14 @@ async function setup(language: string) {
 }
 
 /** 这个房间里带会话语境的一条图片描述（以存储地址为键） */
-const describeInRoom = (file: string) => rememberDescription(`${sessionAttachmentsUri(ROOM)}/${file}`, '<描述>', false);
+const describeInRoom = (file: string) =>
+  rememberDescription('zz/eye', `${sessionAttachmentsUri(ROOM)}/${file}`, '<描述>', false);
 
 const CASES = {
   en: {
     vision: [
-      'The image recognition plugin is installed, but no recognition model can see images: images are still saved, but the main model cannot see their content',
-      'Add a model that can see images in the model services, then choose it under “Image recognition → Recognition model” in “Multimodal media recognition” (left empty, one is chosen automatically)',
+      'The vision model cannot be used: images are still kept, but turns that need the vision model to describe them cannot see them',
+      'No Vision model chosen: choose a model registered with the model service as able to see images in the configuration of Multimodal media recognition or in the session settings',
     ],
     clear: (count: number) =>
       'Failed to clear the image description cache: ' +
@@ -105,8 +106,8 @@ const CASES = {
   },
   'zh-CN': {
     vision: [
-      '装了识图插件，但没有能看图的识别模型：图片照样存下，主模型看不到内容',
-      '在模型服务里加一个能看图的模型，再到「多模态媒体识别」的「图像识别 → 识别模型」里选它（留空则自动选用）',
+      '识图模型用不了：图片照样存下，要识图模型描述的那一轮看不到内容',
+      '没选识图模型：到「多模态媒体识别」的配置或会话设置里选一个模型服务里登记了看图能力的模型',
     ],
     clear: (count: number) =>
       `图片描述缓存清空失败：内存中已删除 ${count} 条，但本次运行未能读取描述快照，磁盘上的快照未改写，重启后会恢复\n会话附件里的图片已清空（0 个）`,

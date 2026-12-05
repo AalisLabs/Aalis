@@ -18,13 +18,15 @@ import { contributions } from '@aalis/api-contributions';
 import { doctor } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
 import { hooks } from '@aalis/api-hooks';
-import { llm } from '@aalis/api-llm';
+import { ownHostConfig } from '@aalis/api-host-config';
+import { llm, MODEL_REF_TEXT } from '@aalis/api-llm';
 import { media, sessionAttachments } from '@aalis/api-media';
 import { memory } from '@aalis/api-memory';
 import { network } from '@aalis/api-network';
 import { processService } from '@aalis/api-process';
 import { reach } from '@aalis/api-reach';
 import { sessionManager } from '@aalis/api-session-manager';
+import { sessionFields } from '@aalis/api-session-settings';
 import { storage as storageService } from '@aalis/api-storage';
 import { tools } from '@aalis/api-tools';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
@@ -44,6 +46,34 @@ const name = '@aalis/plugin-media';
 const DESCRIPTION_KIND_NOUNS = { image: 'kindImage', video: 'kindVideo' } as const;
 
 const configSchema = defineConfig({
+  // ----- 按会话字段：各层可覆盖，按消息所在的会话读 -----
+  visionMode: {
+    type: 'select',
+    label: t('visionModeLabel'),
+    options: [
+      { label: t('visionModeAuto'), value: 'auto' },
+      { label: t('visionModeMain'), value: 'main' },
+      { label: t('visionModeModel'), value: 'model' },
+      { label: t('visionModeOff'), value: 'off' },
+    ],
+    default: 'auto',
+    description: t('visionModeDescription'),
+    session: { prominence: 'common', order: 10 },
+  },
+  visionModel: {
+    type: 'llm-ref',
+    label: t('visionModelLabel'),
+    description: t('visionModelDescription'),
+    ...MODEL_REF_TEXT,
+    session: { prominence: 'common', order: 20, unset: t('visionModelUnset') },
+  },
+  backgroundVisionModel: {
+    type: 'llm-ref',
+    label: t('backgroundVisionModelLabel'),
+    description: t('backgroundVisionModelDescription'),
+    ...MODEL_REF_TEXT,
+    session: { prominence: 'advanced', unset: t('backgroundVisionModelUnset') },
+  },
   recognitionTimeoutMs: {
     type: 'number',
     label: t('recognitionTimeoutMsLabel'),
@@ -56,27 +86,17 @@ const configSchema = defineConfig({
   vision: {
     label: t('visionLabel'),
     fields: {
-      prefer: {
-        type: 'llm-ref',
-        label: t('visionPreferLabel'),
-        description: t('visionPreferDescription'),
-      },
       recognizeOnArrival: {
         type: 'boolean',
         label: t('recognizeOnArrivalLabel'),
         default: true,
         description: t('recognizeOnArrivalDescription'),
       },
-      delivery: {
-        type: 'select',
-        label: t('deliveryLabel'),
-        options: [
-          { label: t('deliveryAuto'), value: 'auto' },
-          { label: t('deliveryPassthrough'), value: 'passthrough' },
-          { label: t('deliveryDescribe'), value: 'describe' },
-        ],
-        default: 'auto',
-        description: t('deliveryDescription'),
+      background: {
+        type: 'boolean',
+        label: t('backgroundLabel'),
+        default: true,
+        description: t('backgroundDescription'),
       },
       maxTokens: {
         type: 'number',
@@ -233,8 +253,7 @@ function resolveCfg(cfg: ConfigOf<typeof configSchema>): MediaConfigResolved {
     recognitionTimeoutMs: cfg.recognitionTimeoutMs,
     vision: {
       recognizeOnArrival: cfg.vision.recognizeOnArrival,
-      delivery: cfg.vision.delivery,
-      prefer: cfg.vision.prefer || undefined,
+      background: cfg.vision.background,
       maxTokens: cfg.vision.maxTokens,
       think: cfg.vision.think,
       prompt: cfg.vision.prompt || undefined,
@@ -293,6 +312,9 @@ const uses = {
   contributions: optional(contributions),
   /** 内联交来的图存成会话附件；缺席时这些图存不下，描述不带引用 */
   attachments: optional(sessionAttachments),
+  /** 看图方式与两个识图模型按会话读；缺席时取插件配置里的值 */
+  sessionFields: optional(sessionFields),
+  document: optional(ownHostConfig),
 };
 type Caps = BoundOf<typeof uses>;
 
@@ -310,30 +332,31 @@ function run(caps: Caps): void {
   const cfg = resolveCfg(parsed);
   const logger = caps.logger.use;
   setMediaRuntime({ proc: caps.proc.use, storage: caps.storage.use, network: caps.network.use });
-  const svc = new MediaServiceImpl(caps, cfg);
+  const fields = caps.sessionFields.use.fields(configSchema, caps);
+  const visionSettings = (sessionId?: string, platform?: string) => fields.get(sessionId, { platform });
+  const svc = new MediaServiceImpl({ ...caps, visionSettings }, cfg);
 
   caps.provide.use(media, svc);
 
-  // 没有模型看得到图时图照样落盘、正文写明看不了（见 service.recognizeMessage），整体缺了看图能力要让用户在诊断里看到
+  // 识图模型用不了时图照样落盘、要描述的那一轮正文写明看不了（见 service.turnImages），要让用户在诊断里看到：按全局层的识图模型
+  // 报，后台识图模型另选了的也看它
   caps.doctor.use.registerCheck({
     id: 'media.vision',
     category: 'service',
     run() {
-      const vision = svc.imageDescriber();
-      return vision
-        ? {
-            id: 'media.vision',
-            category: 'service',
-            level: 'ok',
-            message: t('visionReady', { model: vision.displayName ?? vision.name }),
-          }
-        : {
-            id: 'media.vision',
-            category: 'service',
-            level: 'warn',
-            message: t('visionUnavailable'),
-            detail: t('visionUnavailableFix'),
-          };
+      const settings = visionSettings();
+      const unusable = (message: TextRef, reason: TextRef) =>
+        ({ id: 'media.vision', category: 'service', level: 'warn', message, detail: reason }) as const;
+      const foreground = svc.visionModel('foreground', settings);
+      if ('reason' in foreground) return unusable(t('visionUnavailable'), foreground.reason);
+      const background = settings.backgroundVisionModel && svc.visionModel('background', settings);
+      if (background && 'reason' in background) return unusable(t('backgroundVisionUnavailable'), background.reason);
+      return {
+        id: 'media.vision',
+        category: 'service',
+        level: 'ok',
+        message: t('visionReady', { model: foreground.describer.displayName ?? foreground.id }),
+      };
     },
   });
 
@@ -374,31 +397,29 @@ function run(caps: Caps): void {
     await next();
   });
 
-  // 出口形态变换：agent 组装完成后、发出之前，按交付形态决定带图的 user 消息的 images[]
-  // 交给主模型什么——describe 清空（识别归识别模型，结果已在正文文字里），passthrough
-  // 规范化形态并把动图抽帧（真值表见 service.transformModelImages）。auto 按 agent 交来的
-  // data.acceptsImages（这一轮的主模型能不能看图）。放中间件而非改 api-media 契约或 plugin-agent——
-  // 形态知识整体留在本插件内（契约修改的复杂度与谨慎门槛高于插件内实现）。带图的 user 消息只有这一轮的
+  // 出口形态变换：agent 组装完成后、发出之前，按这个会话的看图方式决定带图的 user 消息的 images[]
+  // 交给主模型什么——这一轮交原图时规范化形态并把动图抽帧（见 service.transformModelImages），别的清空（交描述的结果已在
+  // 正文文字里，看不了的原因由 agent 接在正文后面）。看图方式按 agent 交来的 data.acceptsImages（这一轮的主模型能不能看图）
+  // 定。放中间件而非改 api-media 契约或 plugin-agent——形态知识整体留在本插件内。带图的 user 消息只有这一轮的
   // 输入（agent 只给这一轮的输入挂图，历史消息不带图），每条都变换（插进来的输入各带各的图），
   // 不触碰前缀缓存；dryRun 估算轮跳过（抽帧昂贵且该轮不真正发请求）。
   // 工具交回的图挂在 tool 消息上（agent 只在主模型能看图时挂，下一次请求之前经过这里，之后由 agent 剥掉），
-  // 固定按直通变换：挂不挂 agent 已按主模型能不能看图定了，不看交付方式。
+  // 固定按原图变换：挂不挂 agent 已按主模型能不能看图定了，不看看图方式。
   //
   // WeakSet 标记「已处理过的消息」：本钩子在工具循环的每轮迭代与插进输入之后都会重跑（轮数默认不限）。取不到的网址图第一次
   // 变换就被丢掉，标记防的是已经变换好的图每轮再解码、再编码一遍，以及抽帧失败退回的整张动图每轮再写临时文件、再试一遍
   // 抽帧。每条消息只处理一次，成败皆不重来；消息对象随回合结束被回收，无生命周期管理。
   const transformed = new WeakSet<object>();
   caps.hooks.use.middleware('agent:llm:before', async (data, next) => {
-    // 所有交付形态都要进来——这道闸此前被模式挡住，于是 describe 模式下
-    // agent 放入 message.images 的附件引用一路畅通到 provider，
+    // 不交原图的也要进来清空：agent 放入 message.images 的附件引用不清掉会一路畅通到 provider，
     // 被当成 base64 送出去，整轮请求被拒（400 illegal base64 data）。
     if (!data.dryRun) {
+      const delivers = svc.route(data.sessionId, data.platform, data.acceptsImages) === 'images';
       for (const m of data.messages) {
         if ((m.role !== 'user' && m.role !== 'tool') || !m.images?.length || transformed.has(m)) continue;
         transformed.add(m);
-        const delivery = m.role === 'tool' ? 'passthrough' : svc.resolveDelivery(data.acceptsImages);
         try {
-          m.images = await svc.transformModelImages(m.images, delivery, data.signal);
+          m.images = m.role === 'tool' || delivers ? await svc.transformModelImages(m.images, data.signal) : [];
         } catch (err) {
           // 抽帧与下载只在中止时抛出：本插件停用或重启时这条的图不再交出，这一轮照常往下，不因停用让整轮失败；
           // 这一轮被停下时照抛中止原因，这一轮按中止收尾
@@ -429,9 +450,9 @@ function run(caps: Caps): void {
   // 注册 analyze_image / update_image_description 工具
   registerMediaTools(caps, svc);
 
-  // 挂到输入阶段：每条带附件的输入进一轮之前交给 processMessage，下一步用得着结果的才等，随本次激活撤回
+  // 挂到输入阶段：每条带附件的输入进一轮之前开始处理，带语音、视频的等它，随本次激活撤回
   caps.hooks.use.middleware('agent:input:before', buildInputMiddleware(svc));
   logger.info(
-    `媒体识别已挂到输入阶段 (vision=${cfg.vision.recognizeOnArrival ? 'recognize-on-arrival' : 'pointer-only'}/${cfg.vision.delivery}, audio=${cfg.audio.mode}, video=${cfg.video.mode})`,
+    `媒体识别已挂到输入阶段 (vision=${cfg.vision.recognizeOnArrival ? `recognize-on-arrival/background=${cfg.vision.background}` : 'pointer-only'}, audio=${cfg.audio.mode}, video=${cfg.video.mode})`,
   );
 }

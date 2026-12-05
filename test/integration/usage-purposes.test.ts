@@ -10,7 +10,6 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import { storage } from '../../packages/api-storage/src/index.js';
 import { App, definePlugin, type Logger, provide } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
-import { scanLLMProcessors } from '../../packages/plugin-media/src/llm-adapter.js';
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import memorySummaryPlugin from '../../packages/plugin-memory-summary/src/index.js';
@@ -61,7 +60,7 @@ const MEDIA_CONFIG = {
   recognitionTimeoutMs: 60_000,
   vision: {
     recognizeOnArrival: true,
-    delivery: 'describe',
+    background: true,
     maxTokens: 300,
     think: false,
     prompt: '',
@@ -110,12 +109,14 @@ describe('模型调用的用途与会话', () => {
       await host.memory.use.saveMessage(owner.id, { role: 'user', content });
     }
     await host.compression.use.compress(owner.id, { reason: 'manual' });
-    const media = new MediaServiceImpl({ ...emptyMediaCaps(quiet), llm: host.llm }, MEDIA_CONFIG);
-    for (const processor of scanLLMProcessors(
-      { llm: host.llm, logger: quiet, signal: new AbortController().signal },
-      { vision: { maxTokens: 2048 }, audio: { maxTokens: 2048 } },
-    ))
-      media.registerProcessor(processor);
+    const media = new MediaServiceImpl(
+      {
+        ...emptyMediaCaps(quiet),
+        llm: host.llm,
+        visionSettings: () => ({ visionMode: 'auto', visionModel: { provider: 'vision-llm', model: 'eyes' } }),
+      },
+      MEDIA_CONFIG,
+    );
     await media.processMessage({ ...message(owner.id), attachments: [{ kind: 'image', data: PNG_1PX }] });
     await app.stop();
 

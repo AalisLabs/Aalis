@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { MediaProcessor } from '../../packages/api-media/src/index.js';
+import type { ChatModelRequest } from '../../packages/api-llm/src/index.js';
 import type { LifecycleCap, Logger } from '../../packages/core/src/index.js';
 import type { MediaConfigResolved } from '../../packages/plugin-media/src/service.js';
 import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
-import { emptyMediaCaps, fixedRef } from '../fixtures/service-ref.js';
+import { fixedRef, pngMediaRuntime, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
 // 一条消息的识别按服务实例记：改配置或重载换了实例时，旧实例停用中止了的在途识别不算这条消息的结果，新实例拿同一条消息再处理时
@@ -15,21 +15,24 @@ const silent = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {
 
 const cfg = {
   recognitionTimeoutMs: 60_000,
-  vision: { recognizeOnArrival: true, delivery: 'auto', maxTokens: 300, think: false, prompt: '' },
+  vision: { recognizeOnArrival: true, background: true, maxTokens: 300, think: false, prompt: '' },
   audio: { mode: 'disabled', prefer: '', language: '' },
   video: { mode: 'disabled' },
   animatedImage: { maxFrames: 4 },
   contextHistory: { enabled: false, maxMessages: 0 },
 } as unknown as MediaConfigResolved;
 
-/** 一个服务实例：stop 是它的停用信号；describe 是它的识图替身 */
-function instance(describe: NonNullable<MediaProcessor['describe']>) {
+/** 一个服务实例：stop 是它的停用信号；see 是它的识图模型替身按请求给的描述 */
+function instance(see: (req: ChatModelRequest) => string | Promise<string>) {
   const stop = new AbortController();
+  pngMediaRuntime();
   const svc = new MediaServiceImpl(
-    { ...emptyMediaCaps(silent), lifecycle: fixedRef({ signal: stop.signal } as LifecycleCap) },
+    {
+      ...visionMediaCaps(silent, [visionLLM('p/eye', see)]),
+      lifecycle: fixedRef({ signal: stop.signal } as LifecycleCap),
+    },
     cfg,
   );
-  svc.registerProcessor({ name: 'fake-vision', capabilities: ['vision'], describe } as MediaProcessor);
   return { svc, stop };
 }
 
@@ -51,10 +54,10 @@ describe('识别按服务实例记', () => {
     let oldCalls = 0;
     // 识别模型照常理会中止信号：停用时随之停下
     const old = instance(
-      input =>
+      req =>
         new Promise((_, reject) => {
           oldCalls++;
-          input.signal?.addEventListener('abort', () => reject(input.signal?.reason));
+          req.signal?.addEventListener('abort', () => reject(req.signal?.reason));
         }),
     );
     const first = old.svc.processMessage(msg);
@@ -63,9 +66,9 @@ describe('识别按服务实例记', () => {
     await first.catch(() => {});
 
     let newCalls = 0;
-    const next = instance(async () => {
+    const next = instance(() => {
       newCalls++;
-      return { descriptions: ['一只橘猫'] };
+      return '一只橘猫';
     });
     await next.svc.processMessage(msg);
     expect(newCalls).toBe(1);
@@ -75,9 +78,9 @@ describe('识别按服务实例记', () => {
   it('同一个实例里，原对象与展开拷贝共用一次识别', async () => {
     const msg = say('copy');
     let calls = 0;
-    const { svc } = instance(async () => {
+    const { svc } = instance(() => {
       calls++;
-      return { descriptions: ['一只橘猫'] };
+      return '一只橘猫';
     });
     await svc.processMessage(msg);
     const copy = { ...msg, _attachmentDescriptions: undefined };

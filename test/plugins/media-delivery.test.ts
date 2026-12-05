@@ -1,10 +1,9 @@
-import type { Logger, ServiceView } from '@aalis/core';
+import type { Logger } from '@aalis/core';
 import { App, services } from '@aalis/core';
 import { describe, expect, it, vi } from 'vitest';
 import type { ExecutionGuard } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
-import type { LLMModel } from '../../packages/api-llm/src/index.js';
-import type { DescribeInput, MediaProcessor, SessionAttachmentsService } from '../../packages/api-media/src/index.js';
+import type { SessionAttachmentsService } from '../../packages/api-media/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import {
   type SessionInfo,
@@ -14,7 +13,7 @@ import {
 import type { BoundStorage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallRequest, tools, wrapUntrustedContent } from '../../packages/api-tools/src/index.js';
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
-import type { MediaConfigResolved, MediaServiceCaps } from '../../packages/plugin-media/src/service.js';
+import type { MediaConfigResolved, VisionSettings } from '../../packages/plugin-media/src/service.js';
 import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { registerMediaTools } from '../../packages/plugin-media/src/tools.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
@@ -22,7 +21,7 @@ import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage, Message } from '../../packages/schema-message/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
-import { emptyMediaCaps, fixedRef, ref } from '../fixtures/service-ref.js';
+import { fixedRef, ref, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 
@@ -41,13 +40,13 @@ vi.mock(import('../../packages/plugin-media/src/safe-fetch.js'), async importOri
 }));
 
 // ════════════════════════════════════════════════════════════
-// 图片处理重定位（2026-09）：识别模型 + 两个正交开关
+// 识图模型 + 两项设置
 //   recognizeOnArrival：接触到图立即识别落描述（关 = 档案只留指针）
-//   delivery：主模型需要看图时怎么给——auto 按调用方交来的 acceptsImages（agent 按这一轮的模型登记的视觉能力填）；
+//   看图方式：主模型需要看图时怎么给——自动按调用方交来的 acceptsImages（agent 按这一轮的模型登记的视觉能力填）；
 //             当轮附件（agent:llm:before 出口）与 analyze_image 走同一判定
 // ════════════════════════════════════════════════════════════
 
-const logger = { info: () => {}, debug: () => {}, warn: () => {} } as unknown as Logger;
+const logger = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {} } as unknown as Logger;
 /**
  * 门槛一律放行的执行守卫：analyze_image 的门槛只有 owner，这里测的是它交付图片的行为，不是权限；没装权限插件时工具表对门槛高于 0
  * 的一律拒绝，装上它让调用照常执行。取用判定里有拒的照拒（同权限插件）；能看哪些图由工具自己的判据管（这一轮的主体）
@@ -62,7 +61,7 @@ const toolUri = (n: number) => `data:image/png;base64,${Buffer.concat([PNG_HEAD,
 function cfgWith(vision: Partial<MediaConfigResolved['vision']>): MediaConfigResolved {
   return {
     recognitionTimeoutMs: 60_000,
-    vision: { recognizeOnArrival: true, delivery: 'auto', maxTokens: 300, think: false, ...vision },
+    vision: { recognizeOnArrival: true, background: true, maxTokens: 300, think: false, ...vision },
     audio: { mode: 'disabled' },
     video: { mode: 'disabled' },
     animatedImage: { maxFrames: 4 },
@@ -70,45 +69,21 @@ function cfgWith(vision: Partial<MediaConfigResolved['vision']>): MediaConfigRes
   } as unknown as MediaConfigResolved;
 }
 
-/** MediaServiceImpl 的能力桩：可挂若干 LLM entry（带 capabilities） */
-function makeCaps(entries: Array<{ contextId: string; caps: string[] }>): MediaServiceCaps {
-  const models: ServiceView<LLMModel>[] = entries.map(e => ({
-    contextId: e.contextId,
-    instance: { id: e.contextId.split('/')[1], capabilities: e.caps } as unknown as LLMModel,
-    priority: 0,
-  }));
-  return { ...emptyMediaCaps(logger), llm: ref(models) };
+/** 识图模型替身（回「一只猫」）：记下每次请求的提示词（hint 接在后面）与记账的会话 */
+function fakeVision() {
+  const calls: Array<{ prompt: string; sessionId?: string }> = [];
+  const entry = visionLLM('p/eye', req => {
+    calls.push({ prompt: String(req.messages[0]?.content), sessionId: req.sessionId });
+    return '一只猫';
+  });
+  return { entry, calls };
 }
 
-const VISION_LLM = makeCaps([{ contextId: 'p/m', caps: ['chat', 'vision'] }]);
-
-describe('resolveDelivery：auto 只按调用方交来的 acceptsImages', () => {
-  it('能看图直通、不能看交描述，不查 media 自己取得到的模型', () => {
-    expect(new MediaServiceImpl(VISION_LLM, cfgWith({})).resolveDelivery(false)).toBe('describe');
-    expect(new MediaServiceImpl(makeCaps([]), cfgWith({})).resolveDelivery(true)).toBe('passthrough');
-  });
-
-  it('显式 passthrough / describe 不看 acceptsImages', () => {
-    expect(new MediaServiceImpl(makeCaps([]), cfgWith({ delivery: 'passthrough' })).resolveDelivery(false)).toBe(
-      'passthrough',
-    );
-    expect(new MediaServiceImpl(VISION_LLM, cfgWith({ delivery: 'describe' })).resolveDelivery(true)).toBe('describe');
-  });
-});
-
-function withFakeVision(svc: MediaServiceImpl): DescribeInput[] {
-  const calls: DescribeInput[] = [];
-  const proc: MediaProcessor = {
-    name: 'fake-vision',
-    capabilities: ['vision'],
-    priority: 10,
-    describe: async req => {
-      calls.push(req);
-      return { descriptions: ['一只猫'] };
-    },
-  };
-  svc.registerProcessor(proc);
-  return calls;
+/** 有识图替身的服务：settings 是看图设置 */
+function visionService(vision: Partial<MediaConfigResolved['vision']>, settings: Partial<VisionSettings> = {}) {
+  const eye = fakeVision();
+  const svc = new MediaServiceImpl(visionMediaCaps(logger, [eye.entry], settings), cfgWith(vision));
+  return { svc, calls: eye.calls };
 }
 
 describe('recognizeOnArrival：到达即识别 vs 只留指针', () => {
@@ -121,8 +96,7 @@ describe('recognizeOnArrival：到达即识别 vs 只留指针', () => {
     }) as unknown as IncomingMessage;
 
   it('开：识别模型被调，描述写进 _attachmentDescriptions', async () => {
-    const svc = new MediaServiceImpl(makeCaps([]), cfgWith({ recognizeOnArrival: true }));
-    const calls = withFakeVision(svc);
+    const { svc, calls } = visionService({ recognizeOnArrival: true });
     const m = msg();
     const report = await svc.processMessage(m);
     expect(calls).toHaveLength(1);
@@ -131,8 +105,7 @@ describe('recognizeOnArrival：到达即识别 vs 只留指针', () => {
   });
 
   it('关：不调识别模型；OneBot 的图（data 是落盘后的存储地址、正文已有这个引用）描述位留空', async () => {
-    const svc = new MediaServiceImpl(makeCaps([]), cfgWith({ recognizeOnArrival: false }));
-    const calls = withFakeVision(svc);
+    const { svc, calls } = visionService({ recognizeOnArrival: false });
     const landed = 'attachments:/s/image.0123456789abcdef.png';
     const m: IncomingMessage = {
       ...msg(),
@@ -152,8 +125,7 @@ describe('recognizeOnArrival：到达即识别 vs 只留指针', () => {
       storage: { writeFile: async (uri: string) => void written.push(uri) } as never,
       network: {} as never,
     });
-    const svc = new MediaServiceImpl(makeCaps([]), cfgWith({ recognizeOnArrival: false }));
-    withFakeVision(svc);
+    const { svc } = visionService({ recognizeOnArrival: false });
     const m = { ...msg(), content: '' } as IncomingMessage;
     await svc.processMessage(m);
     expect(written).toHaveLength(1);
@@ -169,10 +141,9 @@ describe('recognizeOnArrival：到达即识别 vs 只留指针', () => {
       },
     } as Partial<SessionAttachmentsService> as SessionAttachmentsService;
     const svc = new MediaServiceImpl(
-      { ...makeCaps([]), attachments: fixedRef(attachments) },
+      { ...visionMediaCaps(logger, [fakeVision().entry]), attachments: fixedRef(attachments) },
       cfgWith({ recognizeOnArrival: false }),
     );
-    withFakeVision(svc);
     const m = {
       ...msg(),
       content: '',
@@ -186,12 +157,12 @@ describe('recognizeOnArrival：到达即识别 vs 只留指针', () => {
   });
 });
 
-describe('analyze_image：按交付形态返回图片或文字', () => {
+describe('analyze_image：按看图方式返回图片、文字或原因', () => {
   /** 识别模型写下的描述是从外来的图里读出的，与抓取的网页一样标成外部数据 */
   const DESCRIBED = wrapUntrustedContent('一只猫', '图片识别结果');
 
   async function withTool(
-    vision: Partial<MediaConfigResolved['vision']>,
+    visionMode: VisionSettings['visionMode'],
     acceptsImages: boolean,
     uri: string,
     extraArgs: Record<string, unknown> = {},
@@ -203,9 +174,8 @@ describe('analyze_image：按交付形态返回图片或文字', () => {
     // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
     await app.plugin(sessionValuesPlugin({}));
     await app.plugin(toolsPlugin);
-    // media 自己取不到对话模型：交付只看工具上下文的 acceptsImages
-    const svc = new MediaServiceImpl(makeCaps([]), cfgWith(vision));
-    const calls = withFakeVision(svc);
+    // 主模型能不能看图只看工具上下文的 acceptsImages
+    const { svc, calls } = visionService({}, { visionMode });
     registerMediaTools({ ...host, sessionManager: ref(), storage: ref(), reach: ref() }, svc);
     const registry = host.services.use.get(tools);
     if (!registry) throw new Error('tools 服务未注册');
@@ -224,7 +194,7 @@ describe('analyze_image：按交付形态返回图片或文字', () => {
     ['类型写成 image/png', 'image/png'],
   ])('passthrough + 内容不是图片的 data URI（%s）：按文件头判，在工具层返回错误，不交给主请求（否则整轮 400）', async (_label, mime) => {
     const { result, calls } = await withTool(
-      { delivery: 'passthrough' },
+      'main',
       true,
       `data:${mime};base64,${Buffer.from('not an image').toString('base64')}`,
     );
@@ -235,11 +205,7 @@ describe('analyze_image：按交付形态返回图片或文字', () => {
 
   it('passthrough + 类型写成 octet-stream 的真图：按文件头认，图片随结果交出、类型取判定结果', async () => {
     const png = Buffer.concat([PNG_HEAD, Buffer.alloc(8)]).toString('base64');
-    const { result, calls } = await withTool(
-      { delivery: 'passthrough' },
-      true,
-      `data:application/octet-stream;base64,${png}`,
-    );
+    const { result, calls } = await withTool('main', true, `data:application/octet-stream;base64,${png}`);
     expect(calls).toHaveLength(0);
     expect(result.images).toEqual([`data:image/png;base64,${png}`]);
   });
@@ -252,7 +218,7 @@ describe('analyze_image：按交付形态返回图片或文字', () => {
     download.next = png;
     // 不落临时文件：物化链与存储一样都碰不到
     setMediaRuntime({ proc: {} as never, storage: {} as never, network: {} as never });
-    const { result, calls } = await withTool({ delivery: 'passthrough' }, true, url);
+    const { result, calls } = await withTool('main', true, url);
     expect(download.seen.at(-1)).toBe(url);
     expect(calls).toHaveLength(0);
     expect(result.images).toEqual([`data:image/png;base64,${png.toString('base64')}`]);
@@ -264,7 +230,7 @@ describe('analyze_image：按交付形态返回图片或文字', () => {
     ['下到的不是图片', Buffer.from('<!doctype html><p>placeholder</p>')],
   ])('passthrough + 远端%s：工具层返回错误，不交给主请求', async (_label, next) => {
     download.next = next;
-    const { result, calls } = await withTool({ delivery: 'passthrough' }, true, 'https://example.invalid/404');
+    const { result, calls } = await withTool('main', true, 'https://example.invalid/404');
     expect(JSON.parse(result.content).error).toMatch(/无法下载/);
     expect(result.images).toBeUndefined();
     expect(calls).toHaveLength(0);
@@ -273,13 +239,13 @@ describe('analyze_image：按交付形态返回图片或文字', () => {
   it('历史占位符里的引用是网址：按网址处理', async () => {
     download.next = null;
     const url = 'https://example.invalid/cat.png';
-    const { result } = await withTool({ delivery: 'passthrough' }, true, `[图片 | ref:${url}]`);
+    const { result } = await withTool('main', true, `[图片 | ref:${url}]`);
     expect(download.seen.at(-1)).toBe(url);
     expect(JSON.parse(result.content).error).toMatch(/无法下载/);
   });
 
   it('passthrough + 调用方接图（agent 循环）：图片随结果交给主模型，识别模型一次不调；content 对后续回合也成立', async () => {
-    const { result, calls } = await withTool({ delivery: 'passthrough' }, true, toolUri(1));
+    const { result, calls } = await withTool('main', true, toolUri(1));
     expect(calls).toHaveLength(0);
     expect(result.images).toEqual([toolUri(1)]);
     const body = JSON.parse(result.content);
@@ -287,38 +253,48 @@ describe('analyze_image：按交付形态返回图片或文字', () => {
     expect(body.image).toBe(toolUri(1)); // 落库后可按此引用重新查看
   });
 
-  it('passthrough 但调用方不接图（mcp-server / workflow 只读 content）：退回识别模型出文字，不给空壳', async () => {
-    const { result, calls } = await withTool({ delivery: 'passthrough' }, false, toolUri(2));
+  it('自动、调用方不接图（mcp-server / workflow 只读 content）：识图模型出文字，不给空壳', async () => {
+    const { result, calls } = await withTool('auto', false, toolUri(2));
     expect(calls).toHaveLength(1);
     expect(result.images).toBeUndefined();
     expect(JSON.parse(result.content).description).toBe(DESCRIBED);
   });
 
+  it.each([
+    ['主模型、调用方不接图', 'main', false, '看图方式是「主模型」'],
+    ['不识别', 'off', true, '「不识别」'],
+  ] as const)('%s：回原因，不读图、不调识图模型', async (_label, visionMode, acceptsImages, reason) => {
+    const { result, calls } = await withTool(visionMode, acceptsImages, toolUri(7));
+    expect(JSON.parse(result.content).error).toContain(reason);
+    expect(result.images).toBeUndefined();
+    expect(calls).toHaveLength(0);
+  });
+
   it('task 与 prompt 同传：两者都进 hint（工具描述用一整段教模型写 prompt，不能被静默丢弃）', async () => {
-    const { result, calls } = await withTool({ delivery: 'describe' }, false, toolUri(4), {
+    const { result, calls } = await withTool('model', false, toolUri(4), {
       task: '看看这题',
       prompt: '请用 LaTeX 抄录所有公式',
       context: '这是第 3 页',
     });
     expect(JSON.parse(result.content).description).toBe(DESCRIBED);
     expect(calls).toHaveLength(1);
-    expect(calls[0].hint).toContain('用户需求: 看看这题');
-    expect(calls[0].hint).toContain('分析提示词: 请用 LaTeX 抄录所有公式');
-    expect(calls[0].hint).toContain('补充上下文: 这是第 3 页');
+    expect(calls[0].prompt).toContain('用户需求: 看看这题');
+    expect(calls[0].prompt).toContain('分析提示词: 请用 LaTeX 抄录所有公式');
+    expect(calls[0].prompt).toContain('补充上下文: 这是第 3 页');
   });
 
   it('auto：按工具上下文的 acceptsImages 判，能看图的直通、不能看图的会话走识别模型', async () => {
-    const blind = await withTool({ delivery: 'auto' }, false, toolUri(5));
+    const blind = await withTool('auto', false, toolUri(5));
     expect(blind.calls).toHaveLength(1);
     expect(blind.result.images).toBeUndefined();
     expect(JSON.parse(blind.result.content).description).toBe(DESCRIBED);
-    const sees = await withTool({ delivery: 'auto' }, true, toolUri(6));
+    const sees = await withTool('auto', true, toolUri(6));
     expect(sees.calls).toHaveLength(0);
     expect(sees.result.images).toEqual([toolUri(6)]);
   });
 
-  it('describe：识别模型出的文字套上外部数据的边界交回，不带 images；识别按调用工具的会话记账', async () => {
-    const { result, calls } = await withTool({ delivery: 'describe' }, true, toolUri(3));
+  it('识图模型：主模型能看图也由识图模型出文字，套上外部数据的边界交回，不带 images；识别按调用工具的会话记账', async () => {
+    const { result, calls } = await withTool('model', true, toolUri(3));
     expect(calls).toHaveLength(1);
     expect(calls[0].sessionId).toBe('s');
     expect(result.images).toBeUndefined();
@@ -338,7 +314,7 @@ describe('analyze_image：存储里的图先过附件判据、读一次、核文
   async function analyze(
     files: Record<string, Uint8Array>,
     image: string,
-    opts: { delivery: 'passthrough' | 'describe'; call?: ToolCallRequest; sessions?: SessionInfo[] },
+    opts: { visionMode: 'main' | 'model'; call?: ToolCallRequest; sessions?: SessionInfo[] },
   ) {
     const app = new App({ logLevel: 'error' });
     provideEvents(app);
@@ -346,8 +322,7 @@ describe('analyze_image：存储里的图先过附件判据、读一次、核文
     // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
     await app.plugin(sessionValuesPlugin({}));
     await app.plugin(toolsPlugin);
-    const svc = new MediaServiceImpl(makeCaps([]), cfgWith({ delivery: opts.delivery }));
-    const calls = withFakeVision(svc);
+    const { svc, calls } = visionService({}, { visionMode: opts.visionMode });
     const reads: string[] = [];
     const storageStub = {
       readFile: async (uri: string) => {
@@ -390,7 +365,7 @@ describe('analyze_image：存储里的图先过附件判据、读一次、核文
 
   it('直通 + attachments:/… 存储地址：按存储读取交出图片，只读一次', async () => {
     const { result, calls, reads } = await analyze({ 'attachments:/s/cat.png': PNG }, 'attachments:/s/cat.png', {
-      delivery: 'passthrough',
+      visionMode: 'main',
     });
     expect(JSON.parse(result.content).error).toBeUndefined();
     expect(result.images).toEqual([`data:image/png;base64,${Buffer.from(PNG).toString('base64')}`]);
@@ -402,7 +377,7 @@ describe('analyze_image：存储里的图先过附件判据、读一次、核文
     const { result, reads } = await analyze(
       { 'attachments:/s/cat.png': PNG },
       '[图片: 一只猫 | ref:attachments:/s/cat.png]',
-      { delivery: 'passthrough' },
+      { visionMode: 'main' },
     );
     expect(result.images).toEqual([`data:image/png;base64,${Buffer.from(PNG).toString('base64')}`]);
     expect(reads).toEqual(['attachments:/s/cat.png']);
@@ -413,7 +388,7 @@ describe('analyze_image：存储里的图先过附件判据、读一次、核文
     ['音频', MP3],
   ])('扩展名是 .png、内容是%s：用本工具的话拒，不交给识别模型', async (_label, content) => {
     const { result, calls } = await analyze({ 'attachments:/s/fake.png': content }, 'attachments:/s/fake.png', {
-      delivery: 'describe',
+      visionMode: 'model',
     });
     expect(JSON.parse(result.content).error).toBe('目标不是图片（文件内容不是受支持的图片格式）');
     expect(calls).toHaveLength(0);
@@ -426,7 +401,7 @@ describe('analyze_image：存储里的图先过附件判据、读一次、核文
     'C:\\pics\\cat.png',
   ])('image 写成相对路径或本机路径（%s）：回「本机文件用 path」，不读文件', async image => {
     const { result, calls, reads } = await analyze({ 'attachments:/s/cat.png': PNG }, image, {
-      delivery: 'describe',
+      visionMode: 'model',
       call: toolRequest({ sessionId: 's', platform: 'test', userId: 'u1' }),
     });
     expect(JSON.parse(result.content).error).toBe('image 要写会话里的附件引用或网址；本机文件用 path');
@@ -439,7 +414,7 @@ describe('analyze_image：存储里的图先过附件判据、读一次、核文
       { 'attachments:/onebot_10000_group_20002/x.png': PNG, [`attachments:/${GROUP_DIR}/y.png`]: PNG },
       'attachments:/onebot_10000_group_20002/x.png',
       {
-        delivery: 'describe',
+        visionMode: 'model',
         call: toolRequest({ sessionId: GROUP, platform: 'onebot', userId: '90002' }),
         sessions: [GROUP, 'onebot:10000:group:20002'].map(id => storedRoom(id) as unknown as SessionInfo),
       },
@@ -467,7 +442,7 @@ describe('update_image_description：只改调用所在会话', () => {
     // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
     await app.plugin(sessionValuesPlugin({}));
     await app.plugin(toolsPlugin);
-    const svc = new MediaServiceImpl(makeCaps([]), cfgWith({}));
+    const { svc } = visionService({});
     registerMediaTools(
       { ...host, memory: fixedRef(memoryStub), sessionManager: ref(), storage: ref(), reach: ref() },
       svc,

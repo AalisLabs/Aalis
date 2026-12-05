@@ -690,6 +690,7 @@ const SOURCE = {
   shapeInfo: "'{ label, value }' 的数组",
   shapeText: '文字',
   optionDefault: '{label}（默认）',
+  optionVision: '{label}（能看图）',
   optionMembers: '包含 {count, number} 项',
   optionMembersOf: '{option}：包含 {count, number} 项',
   switchOn: '开',

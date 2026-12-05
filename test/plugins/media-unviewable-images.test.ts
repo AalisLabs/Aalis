@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type CheckResult, type DoctorService, doctor } from '../../packages/api-doctor/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { type LLMModel, llm } from '../../packages/api-llm/src/index.js';
-import { type MediaProcessor, media } from '../../packages/api-media/src/index.js';
+import { media } from '../../packages/api-media/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
@@ -13,7 +13,11 @@ import { App, definePlugin, provide, services } from '../../packages/core/src/in
 import doctorPlugin from '../../packages/plugin-doctor/src/index.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
-import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
+import {
+  type MediaConfigResolved,
+  type MediaServiceCaps,
+  MediaServiceImpl,
+} from '../../packages/plugin-media/src/service.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import { defineTexts, resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
@@ -26,14 +30,14 @@ import {
 } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { emptyMediaCaps } from '../fixtures/service-ref.js';
+import { emptyMediaCaps, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 
 // ════════════════════════════════════════════════════════════
-// 看不了图时告诉模型。没有任何能看图的模型（没有识图处理器；主模型若能看图，它自己就是处理器）时，
-// 图照样落盘、写成不带描述的引用，这条消息另加一行「附了 N 张图，当前无法查看」——此前到达即识别开着却没有
-// 处理器、或识别返回空串时既不识别也不落引用，WebUI 传的 base64 原图从此丢失，只发图的消息成了空气泡。
-// 识别失败或返回空串的，引用照留、描述写失败。doctor 的「识图」项在没有能看图的模型时报 warn。
+// 识图模型用不了（没选、不在、没登记看图能力）时图照样落盘、写成不带描述的引用——此前到达即识别开着却没有处理器、或识别返回
+// 空串时既不识别也不落引用，WebUI 传的 base64 原图从此丢失，只发图的消息成了空气泡。这一轮看不了的原因由 turnImages 交给 agent
+// 写进交给模型的正文（见 media-vision-mode 与 agent-input-images），不进描述位。识别失败或返回空串的，引用照留、描述写失败。
+// doctor 的「识图」项在识图模型用不了时报 warn。
 // ════════════════════════════════════════════════════════════
 
 const logger = { info: () => {}, debug: () => {}, warn: () => {} } as unknown as Logger;
@@ -43,7 +47,6 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-const UNVIEWABLE = (n: number) => `[附了 ${n} 张图，当前无法查看]`;
 /** PNG 的文件头 */
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 /** 每个用例各自的图（PNG 文件头加各自的内容）：描述缓存是模块级的，同一张图会命中前一个用例的描述 */
@@ -54,7 +57,7 @@ const LANDED = /^\[图片 \| ref:attachments:\/webui-default\/image\.[0-9a-f]{16
 function cfg(recognizeOnArrival: boolean): MediaConfigResolved {
   return {
     recognitionTimeoutMs: 60_000,
-    vision: { recognizeOnArrival, delivery: 'auto', maxTokens: 300, think: false },
+    vision: { recognizeOnArrival, background: true, maxTokens: 300, think: false },
     audio: { mode: 'disabled' },
     video: { mode: 'disabled' },
     animatedImage: { maxFrames: 4 },
@@ -73,8 +76,9 @@ function landInMemory(): string[] {
   return written;
 }
 
-function vision(describe: MediaProcessor['describe']): MediaProcessor {
-  return { name: 'fake-vision', capabilities: ['vision'], describe };
+/** 有识图模型的能力桩：模型按 reply 回话 */
+function seeing(logger: Logger, reply: () => string): MediaServiceCaps {
+  return visionMediaCaps(logger, [visionLLM('p/eye', reply)]);
 }
 
 const webui = (attachments: IncomingMessage['attachments'], content = ''): IncomingMessage => ({
@@ -85,8 +89,8 @@ const webui = (attachments: IncomingMessage['attachments'], content = ''): Incom
   attachments,
 });
 
-describe('没有能看图的模型', () => {
-  it('到达即识别开着：WebUI 的 base64 图逐张落盘写成不带描述的引用，消息另加一行「附了 N 张图，当前无法查看」', async () => {
+describe('识图模型用不了', () => {
+  it('到达即识别开着：WebUI 的 base64 图逐张落盘写成不带描述的引用，描述位里不写看不了的原因', async () => {
     const written = landInMemory();
     const svc = new MediaServiceImpl(emptyMediaCaps(logger), cfg(true));
     const msg = webui([
@@ -100,40 +104,27 @@ describe('没有能看图的模型', () => {
     const [first, file, last] = msg._attachmentDescriptions ?? [];
     expect(first).toMatch(LANDED);
     expect(file).toBeUndefined();
-    // 那一行跟在最后一张图的引用后面、另起一行，不进任何引用的描述位
-    const [lastRef, note, ...rest] = (last ?? '').split('\n');
-    expect(lastRef).toMatch(LANDED);
-    expect(note).toBe(UNVIEWABLE(2));
-    expect(rest).toEqual([]);
+    expect(last).toMatch(LANDED);
 
     const content = buildIncomingContent(msg);
-    expect(content.split(UNVIEWABLE(2))).toHaveLength(2);
+    expect(content).not.toContain('看不了');
     const refs = parseAttachmentRefs(content);
     expect(refs.map(r => r.ref)).toEqual(written);
     expect(refs.every(r => r.desc === undefined)).toBe(true);
   });
 
-  it('到达即识别关着：同样留引用并加那一行（按需看也没有模型可用）', async () => {
+  it('到达即识别关着：有识图模型也同样只留引用', async () => {
     landInMemory();
-    const svc = new MediaServiceImpl(emptyMediaCaps(logger), cfg(false));
+    const svc = new MediaServiceImpl(
+      seeing(logger, () => '一只猫'),
+      cfg(false),
+    );
     const msg = webui([{ kind: 'image', data: png('b1') }]);
     await svc.processMessage(msg);
-    const [only] = msg._attachmentDescriptions ?? [];
-    expect(only?.split('\n')).toEqual([expect.stringMatching(LANDED), UNVIEWABLE(1)]);
+    expect(msg._attachmentDescriptions).toEqual([expect.stringMatching(LANDED)]);
   });
 
-  it('选中的识图处理器不会描述图片（契约里 describe 可缺）：同样算看不了', async () => {
-    landInMemory();
-    const svc = new MediaServiceImpl(emptyMediaCaps(logger), cfg(true));
-    svc.registerProcessor({ name: 'vision-without-describe', capabilities: ['vision'] });
-    const msg = webui([{ kind: 'image', data: png('b2') }]);
-    await svc.processMessage(msg);
-    const [only] = msg._attachmentDescriptions ?? [];
-    expect(only?.split('\n')).toEqual([expect.stringMatching(LANDED), UNVIEWABLE(1)]);
-    expect(svc.imageDescriber()).toBeNull();
-  });
-
-  it('OneBot 的图（正文已带引用、data 是落盘后的存储地址）：描述位不再重复写引用，只写那一行', async () => {
+  it('OneBot 的图（正文已带引用、data 是落盘后的存储地址）：描述位不再重复写引用', async () => {
     landInMemory();
     const svc = new MediaServiceImpl(emptyMediaCaps(logger), cfg(true));
     const msg: IncomingMessage = {
@@ -147,10 +138,10 @@ describe('没有能看图的模型', () => {
       ],
     };
     await svc.processMessage(msg);
-    expect(msg._attachmentDescriptions).toEqual([undefined, UNVIEWABLE(2)]);
+    expect(msg._attachmentDescriptions).toEqual([undefined, undefined]);
   });
 
-  it('存档：附件清单带上落盘后的地址，正文只有一行「无法查看」', async () => {
+  it('存档：附件清单带上落盘后的地址，正文写图片引用', async () => {
     const written = landInMemory();
     const app = new App({ logLevel: 'error' });
     apps.push(app);
@@ -168,33 +159,34 @@ describe('没有能看图的模型', () => {
     const [message] = archived;
     expect(message.metadata?.[WellKnownMetadataKeys.Attachments]).toEqual([{ kind: 'image', ref: written[0] }]);
     // 没有会话管理：判不出房间类别，正文写这条消息自己的说话人
-    expect(message.content?.split('\n')).toEqual(['[console]: 看看这个', expect.stringMatching(LANDED), UNVIEWABLE(1)]);
+    expect(message.content?.split('\n')).toEqual(['[console]: 看看这个', expect.stringMatching(LANDED)]);
   });
 });
 
-describe('有能看图的模型', () => {
-  it('识别成功：描述带引用，不加「无法查看」', async () => {
+describe('有识图模型', () => {
+  it('识别成功：描述带引用', async () => {
     landInMemory();
-    const svc = new MediaServiceImpl(emptyMediaCaps(logger), cfg(true));
-    svc.registerProcessor(vision(async () => ({ descriptions: ['一只猫'] })));
+    const svc = new MediaServiceImpl(
+      seeing(logger, () => '一只猫'),
+      cfg(true),
+    );
     const msg = webui([{ kind: 'image', data: png('d1') }]);
     await svc.processMessage(msg);
     const [only] = msg._attachmentDescriptions ?? [];
     expect(only).toMatch(/^\[图片: 一只猫 \| ref:attachments:\/webui-default\/image\.[0-9a-f]{16}\.png\]$/);
   });
 
-  it.each([
-    ['返回空串', async () => ({ descriptions: [''] })],
+  it.each<[string, () => string]>([
+    ['返回空串', () => ''],
     [
       '抛错',
-      async () => {
+      () => {
         throw new Error('模型超时');
       },
     ],
-  ] as const)('识别%s：引用照留，描述写「获取或识别失败，内容未知」，记为失败；不加「无法查看」', async (label, describe) => {
+  ])('后台识别%s：引用照留，描述写「获取或识别失败，内容未知」，记为失败', async (label, reply) => {
     const written = landInMemory();
-    const svc = new MediaServiceImpl(emptyMediaCaps(logger), cfg(true));
-    svc.registerProcessor(vision(describe));
+    const svc = new MediaServiceImpl(seeing(logger, reply), cfg(true));
     const msg = webui([{ kind: 'image', data: png(`e-${label}`) }]);
     const report = await svc.processMessage(msg);
 
@@ -203,7 +195,6 @@ describe('有能看图的模型', () => {
     expect(parseAttachmentRefs(only ?? '')).toEqual([
       { kind: '图片', desc: '获取或识别失败，内容未知', ref: written[0] },
     ]);
-    expect(only).not.toContain('无法查看');
     expect(report.successCount).toBe(0);
     expect(report.items[0].error).toBeTruthy();
   });
@@ -235,23 +226,25 @@ describe('图片落盘失败', () => {
     return { warns, recorded };
   }
 
-  it('没有能看图的模型：描述写「获取或识别失败」，条目记下落盘失败并告警', async () => {
+  it('识图模型用不了：描述写「获取或识别失败」，条目记下落盘失败并告警', async () => {
     failingStorage();
     const { warns, recorded } = warnRecorder();
     const svc = new MediaServiceImpl(emptyMediaCaps(recorded), cfg(true));
     const msg = webui([{ kind: 'image', data: png('f1') }]);
     const report = await svc.processMessage(msg);
 
-    expect(msg._attachmentDescriptions).toEqual([`[图片：获取或识别失败，内容未知]\n${UNVIEWABLE(1)}`]);
+    expect(msg._attachmentDescriptions).toEqual(['[图片：获取或识别失败，内容未知]']);
     expect(report.items[0].error).toBe(FAILED);
     expect(warns.some(w => w.includes(FAILED))).toBe(true);
   });
 
-  it('有能看图的模型：照常识别，描述不带引用；条目记下落盘失败并告警', async () => {
+  it('有识图模型：照常识别，描述不带引用；条目记下落盘失败并告警', async () => {
     failingStorage();
     const { warns, recorded } = warnRecorder();
-    const svc = new MediaServiceImpl(emptyMediaCaps(recorded), cfg(true));
-    svc.registerProcessor(vision(async () => ({ descriptions: ['一只猫'] })));
+    const svc = new MediaServiceImpl(
+      seeing(recorded, () => '一只猫'),
+      cfg(true),
+    );
     const msg = webui([{ kind: 'image', data: png('f2') }]);
     const report = await svc.processMessage(msg);
 
@@ -263,8 +256,10 @@ describe('图片落盘失败', () => {
   it('描述缓存命中：照用缓存的描述，不带引用；条目记下落盘失败并告警', async () => {
     landInMemory();
     const { warns, recorded } = warnRecorder();
-    const svc = new MediaServiceImpl(emptyMediaCaps(recorded), cfg(true));
-    svc.registerProcessor(vision(async () => ({ descriptions: ['一只狗'] })));
+    const svc = new MediaServiceImpl(
+      seeing(recorded, () => '一只狗'),
+      cfg(true),
+    );
     await svc.processMessage(webui([{ kind: 'image', data: png('f3') }]));
 
     failingStorage();
@@ -312,7 +307,7 @@ async function bootWithDoctor() {
   host.provide.use(storage, store);
   await app.plugins.register(doctorPlugin, {});
   await registerNetwork(app);
-  await app.plugins.register(mediaPlugin, {});
+  await app.plugins.register(mediaPlugin, { visionModel: { provider: 'eyes', model: 'seer' } });
   if (app.plugins.getPlugin(mediaPlugin.name)?.state !== 'active') throw new Error('plugin-media 没有激活');
   const service = host.services.use.get(doctor) as DoctorService;
   const check = async (): Promise<CheckResult | undefined> =>
@@ -320,35 +315,37 @@ async function bootWithDoctor() {
   return { app, check };
 }
 
+/** 提供识图模型的插件：label 是它在模型服务里的称呼 */
+function eyesPlugin(label?: unknown) {
+  return definePlugin({
+    name: 'eyes',
+    uses: { provide },
+    apply({ provide }) {
+      provide.use(llm, seer(), { entryId: 'eyes/seer', label });
+    },
+  });
+}
+
 describe('doctor 的「识图」项', () => {
-  it('没有能看图的识别模型时 warn，写明后果与修法；加了能看图的模型后转 ok', async () => {
+  it('选的识图模型不在时 warn，写明后果与原因；模型服务里有了它之后转 ok', async () => {
     const { app, check } = await bootWithDoctor();
     expect(toSource(await check())).toEqual({
       id: 'media.vision',
       category: 'service',
       level: 'warn',
-      message: '装了识图插件，但没有能看图的识别模型：图片照样存下，主模型看不到内容',
-      detail: '在模型服务里加一个能看图的模型，再到「多模态媒体识别」的「图像识别 → 识别模型」里选它（留空则自动选用）',
+      message: '识图模型用不了：图片照样存下，要识图模型描述的那一轮看不到内容',
+      detail: '识图模型 eyes/seer 不在：到「多模态媒体识别」的配置或会话设置里改选，或在模型服务里加回它',
     });
 
-    await app.plugins.register(
-      definePlugin({
-        name: 'eyes',
-        uses: { provide },
-        apply({ provide }) {
-          provide.use(llm, seer(), { entryId: 'eyes/seer' });
-        },
-      }),
-      {},
-    );
+    await app.plugins.register(eyesPlugin(), {});
     expect(toSource(await check())).toMatchObject({
       id: 'media.vision',
       level: 'ok',
-      message: '识图可用，识别模型：eyes/seer (vision)',
+      message: '识图可用，识图模型：eyes/seer (vision)',
     });
   });
 
-  it('识别模型的显示名是文字对象：诊断按读者语言写出它', async () => {
+  it('识图模型的称呼是文字对象：诊断按读者语言写出它', async () => {
     const { app, check } = await bootWithDoctor();
     const t = defineTexts({
       ns: '@zz/media-vision',
@@ -356,16 +353,11 @@ describe('doctor 的「识图」项', () => {
       source: { eyes: '慧眼' } as const,
       locales: { en: { eyes: 'Keen eyes' } },
     });
-    const svc = app.bind({ media }).media;
-    if (!svc.present) throw new Error('media 服务未提供');
-    svc.use.registerProcessor({
-      ...vision(async () => ({ descriptions: ['一只猫'] })),
-      displayName: t('eyes'),
-    });
+    await app.plugins.register(eyesPlugin(t('eyes')), {});
     const result = await check();
     expect(resolveText(result?.message as never, ['en'])).toBe(
-      'Image recognition is available; recognition model: Keen eyes',
+      'Image recognition is available; vision model: Keen eyes (vision)',
     );
-    expect(toSource(result?.message)).toBe('识图可用，识别模型：慧眼');
+    expect(toSource(result?.message)).toBe('识图可用，识图模型：慧眼 (vision)');
   });
 });

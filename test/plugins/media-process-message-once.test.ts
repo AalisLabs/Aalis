@@ -1,7 +1,7 @@
 import type { Logger } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import { type MediaProcessor, sessionAttachments } from '../../packages/api-media/src/index.js';
+import { sessionAttachments } from '../../packages/api-media/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
@@ -10,7 +10,7 @@ import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugi
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { emptyMediaCaps, fixedRef } from '../fixtures/service-ref.js';
+import { fixedRef, pngMediaRuntime, recognitionCaps } from '../fixtures/service-ref.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { deferred } from '../helpers/deferred.js';
@@ -43,7 +43,7 @@ function makeSvc(visionGate?: Promise<void>) {
     recognitionTimeoutMs: 60_000,
     vision: {
       recognizeOnArrival: true,
-      delivery: 'describe',
+      background: true,
       maxTokens: 300,
       think: false,
       prompt: '',
@@ -58,24 +58,19 @@ function makeSvc(visionGate?: Promise<void>) {
       if (name === 'media:processed') processed.push(data);
     },
   };
-  const svc = new MediaServiceImpl({ ...emptyMediaCaps(logger), events: fixedRef(events as never) }, cfg);
-  svc.registerProcessor({
-    name: 'fake-vision',
-    capabilities: ['vision'],
-    describe: async () => {
+  pngMediaRuntime();
+  const recognition = recognitionCaps(logger, {
+    see: async () => {
       calls.vision++;
       await visionGate;
-      return { descriptions: ['一只橘猫'] };
+      return '一只橘猫';
     },
-  } as MediaProcessor);
-  svc.registerProcessor({
-    name: 'fake-audio',
-    capabilities: ['audio'],
-    transcribe: async () => {
+    hear: () => {
       calls.audio++;
-      return { text: '你好' };
+      return '你好';
     },
-  } as MediaProcessor);
+  });
+  const svc = new MediaServiceImpl({ ...recognition, events: fixedRef(events as never) }, cfg);
   return { svc, calls, processed };
 }
 

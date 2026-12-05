@@ -47,7 +47,9 @@
     "@aalis/api-hooks": "workspace:>=0.3.0 <1.0.0",
     "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0",
     "@aalis/api-events": "workspace:>=0.1.0 <1.0.0",
-    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0"
+    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/api-host-config": "workspace:>=0.5.0 <1.0.0",
+    "@aalis/api-session-settings": "workspace:>=0.2.1 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",
@@ -75,10 +77,12 @@
         "asr",
         "contributions",
         "doctor",
+        "host-config",
         "llm",
         "memory",
         "reach",
         "session-attachments",
+        "session-settings",
         "tools"
       ],
       "provides": [

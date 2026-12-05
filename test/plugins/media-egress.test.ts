@@ -32,11 +32,15 @@ it('plugin-media 的连接经它的出口', async () => {
   cleanups.push(() => app.stop());
   await registerHubs(app);
   const host = app.bind({ provide, services });
-  host.provide.use(llm, {
-    id: 'fake/vision',
-    capabilities: ['vision'],
-    chat: async () => ({ content: '一只猫' }),
-  } as never);
+  host.provide.use(
+    llm,
+    {
+      id: 'fake/vision',
+      capabilities: ['vision'],
+      chat: async () => ({ content: '一只猫' }),
+    } as never,
+    { entryId: 'fake/vision' },
+  );
   // 本用例不起子进程、不读写存储：取回的正文不是图片，到不了抽帧与落盘
   host.provide.use(processService, {} as never);
   host.provide.use(sessionManager, sessionTableManager([]));
@@ -46,7 +50,7 @@ it('plugin-media 的连接经它的出口', async () => {
     instanceEgress: [{ instance: mediaPlugin.name, egress: 'out' }],
     policy: { blockPrivate: false },
   });
-  await app.plugin(mediaPlugin, {});
+  await app.plugin(mediaPlugin, { visionModel: { provider: 'fake', model: 'vision' } });
   const svc = host.services.use.get(media);
   if (!svc) throw new Error('没有登记出媒体服务');
 

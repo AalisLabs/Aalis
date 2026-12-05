@@ -5,7 +5,7 @@ import { agent } from '../../packages/api-agent/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import { type MediaProcessor, media } from '../../packages/api-media/src/index.js';
+import { media } from '../../packages/api-media/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
@@ -22,7 +22,7 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
-import { emptyMediaCaps } from '../fixtures/service-ref.js';
+import { pngMediaRuntime, recognitionCaps } from '../fixtures/service-ref.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
@@ -30,8 +30,8 @@ import { deferred } from '../helpers/deferred.js';
 //
 // 群里的话过了指令相位交给 agent 的 arrive，存档一到就记下它时就开始识别附件，装的是哪种触发插件都一样。用模型判定的
 // 触发插件（Laya）判带图的一句之前等这句的识别落定，看了内容再判，没有上限；按规则判定的（trigger-policy）不看内容，
-// 判定前不等。media 挂在输入阶段的中间件、判定与归档对同一个消息对象调 processMessage，按对象记忆命中这次识别（在途则
-// 等它），整条链只识别一次。被判定或流控吞掉的，结论一出钩子就返回，同一个会话后到的话随即往下走；这一句的那一条在识别落定后
+// 判定前不等。判定与归档对同一个消息对象调 processMessage，media 挂在输入阶段的中间件也取这条的处理，按对象记忆命中这次
+// 识别（在途则等它），整条链只识别一次。被判定或流控吞掉的，结论一出钩子就返回，同一个会话后到的话随即往下走；这一句的那一条在识别落定后
 // 由存档补上描述、发一次入站已归档。
 //
 // 真实插件：gateway + flow-control + 触发插件 + message-archive（内存 memory 与 storage）；侧车是本地假服务。
@@ -129,7 +129,7 @@ async function setup(opts: {
     recognitionTimeoutMs: 60_000,
     vision: {
       recognizeOnArrival: opts.recognizeOnArrival ?? true,
-      delivery: 'describe',
+      background: true,
       maxTokens: 300,
       think: false,
       prompt: '',
@@ -139,16 +139,15 @@ async function setup(opts: {
     animatedImage: { maxFrames: 4 },
     contextHistory: { enabled: false, maxMessages: 0 },
   } as unknown as MediaConfigResolved;
-  const svc = new MediaServiceImpl(emptyMediaCaps(silent), cfg);
-  svc.registerProcessor({
-    name: 'fake-vision',
-    capabilities: ['vision'],
-    describe: async () => {
+  pngMediaRuntime();
+  const caps = recognitionCaps(silent, {
+    see: async () => {
       vision.calls++;
       await vision.gate.promise;
-      return { descriptions: ['一只橘猫'] };
+      return '一只橘猫';
     },
-  } as MediaProcessor);
+  });
+  const svc = new MediaServiceImpl(caps, cfg);
   host.provide.use(media, svc);
 
   const preprocess = buildInputMiddleware(svc);
@@ -295,7 +294,7 @@ describe('用模型判定的触发插件等识别落定再判', () => {
 });
 
 describe('按规则判定的触发插件判定前不等识别', () => {
-  it('点名带图：识别没完就判、交给 agent；输入阶段的中间件等完这次识别，归档不再识别', async () => {
+  it('点名带图：识别没完就判、交给 agent；归档等完这次识别，不另识别', async () => {
     const h = await setup({ trigger: 'policy' });
     const msg = groupMsg(`${AT}看图`, {
       attachments: [{ kind: 'image', data: 'data:/images/onebot_10000_group_20001/onebot/chain-policy.jpg' }],
@@ -304,7 +303,7 @@ describe('按规则判定的触发插件判定前不等识别', () => {
     const pending = h.send(msg);
     expect(await eventually(() => h.entered.length === 1), '识别未完成时就该交给 agent').toBe(true);
     expect(msg.triggerType).toBe('immediate');
-    expect(msg._attachmentDescriptions).toBeUndefined();
+    expect(msg._attachmentDescriptions?.[0]).toBeUndefined();
 
     h.vision.gate.resolve();
     await pending;

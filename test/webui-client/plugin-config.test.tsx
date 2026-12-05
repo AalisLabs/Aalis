@@ -11,7 +11,7 @@ import { captureRoutes } from '../fixtures/webui-routes.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
-import { choose, type Harness, installDialog, renderApp } from './harness.js';
+import { choose, type Harness, installDialog, optionsOf, renderApp } from './harness.js';
 
 // ════════════════════════════════════════════════════════════
 // 插件详情的配置：按 schema 画的整张表，接到真实的插件路由与宿主（host-config 加密钥存储）上，列表、草稿、保存、拆出密钥、
@@ -45,7 +45,12 @@ afterEach(async () => {
 });
 
 /** 模型字段的可选项：一个服务一个模型 */
-const MODELS = { providers: [{ contextId: 'llm-a', model: 'model-a', provider: '服务甲' }] };
+const MODELS = {
+  providers: [
+    { contextId: 'llm-a', model: 'model-a', provider: '服务甲', capabilities: ['chat'] },
+    { contextId: 'llm-a', model: 'model-v', provider: '服务甲', capabilities: ['chat', 'vision'] },
+  ],
+};
 /** 工具分组字段的可选项：一个带成员的分组，另有不属于任何分组的工具 */
 const TOOL_GROUPS = {
   details: [{ value: 'web', label: '网页', members: ['web_fetch'] }],
@@ -491,6 +496,13 @@ describe('清空与校验', () => {
     expect(control('端口').getAttribute('aria-invalid')).toBe('true');
     expect(control('端口').value).toBe('0');
     expect(bar()?.textContent).toContain('配置校验未通过');
+  });
+});
+
+describe('模型下拉', () => {
+  it('模型服务登记了看图能力的模型标出能看图', async () => {
+    await boot('eyes', { model: { type: 'llm-ref', label: '模型' } } as unknown as ConfigSchema, {});
+    await vi.waitFor(() => expect(optionsOf(control('模型'))).toEqual(['跟随默认', 'model-a', 'model-v（能看图）']));
   });
 });
 

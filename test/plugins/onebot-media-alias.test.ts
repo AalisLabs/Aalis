@@ -18,8 +18,10 @@ import {
 // 各用例用不同 fileid，互不依赖模块级缓存状态。
 // ════════════════════════════════════════════════════════════
 
+/** 识图模型的条目 id：描述缓存按它分键 */
+const M = 'p/eye';
 const media = {
-  lookupDescription: (key: string) => lookupCachedDescription(key),
+  lookupDescription: (key: string) => lookupCachedDescription(M, key),
   rememberDescriptionAlias,
 } as unknown as MediaService;
 
@@ -42,8 +44,8 @@ describe('落盘别名跨 rkey 轮换命中', () => {
     const a = qq('EhQcat', 'CAQSKAB1');
     const landed = 'attachments:/onebot_1_group_2/image.0123456789abcdef.jpg';
     rememberLandedAlias(media, 'image', a, landed);
-    rememberDescription(a, '一只猫'); // 识别阶段按原始 URL 写入 → 经别名落到落盘键
-    expect(lookupCachedDescription(landed)).toBe('一只猫');
+    rememberDescription(M, a, '一只猫'); // 识别阶段按原始 URL 写入 → 经别名落到落盘键
+    expect(lookupCachedDescription(M, landed)).toBe('一只猫');
     expect(lookupDescriptionByUrl(media, qq('EhQcat', 'CAQSKAB2')), 'rkey 轮换后仍应命中').toBe('一只猫');
     expect(lookupDescriptionByUrl(media, a)).toBe('一只猫');
     expect(
@@ -54,7 +56,7 @@ describe('落盘别名跨 rkey 轮换命中', () => {
 
   it('先查原串：没登记过别名、只按原始 URL 写过描述的条目仍命中；换了 rkey 则不命中（无别名即无归一）', () => {
     const raw = 'https://example.invalid/pic/only-raw.jpg?rkey=k1';
-    rememberDescription(raw, '原串条目');
+    rememberDescription(M, raw, '原串条目');
     expect(lookupDescriptionByUrl(media, raw)).toBe('原串条目');
     expect(lookupDescriptionByUrl(media, 'https://example.invalid/pic/only-raw.jpg?rkey=k2')).toBeNull();
   });
@@ -63,7 +65,7 @@ describe('落盘别名跨 rkey 轮换命中', () => {
     const a = qq('EhQctx', 'CAQSKAB1');
     const landed = 'attachments:/onebot_1_group_2/image.fedcba9876543210.jpg';
     rememberLandedAlias(media, 'image', a, landed);
-    rememberDescription(a, '带语境的描述', false);
+    rememberDescription(M, a, '带语境的描述', false);
     expect(lookupDescriptionByUrl(media, a)).toBeNull();
     expect(lookupDescriptionByUrl(media, qq('EhQctx', 'CAQSKAB2'))).toBeNull();
   });

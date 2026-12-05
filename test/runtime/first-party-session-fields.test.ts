@@ -21,6 +21,7 @@ const DECLARING = [
   '@aalis/plugin-checkpoint',
   '@aalis/plugin-flow-control',
   '@aalis/plugin-i18n',
+  '@aalis/plugin-media',
   '@aalis/plugin-memory-summary',
   '@aalis/plugin-memory-vector',
   '@aalis/plugin-persona',

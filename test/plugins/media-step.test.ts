@@ -1,19 +1,23 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Logger } from '@aalis/core';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import type { Events } from '../../packages/api-events/src/index.js';
-import type { MediaProcessor } from '../../packages/api-media/src/index.js';
+import { buildInputMiddleware } from '../../packages/plugin-media/src/input-middleware.js';
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import type { TextRef } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage, SessionStepMessage } from '../../packages/schema-message/src/index.js';
-import { emptyMediaCaps, fixedRef } from '../fixtures/service-ref.js';
+import { fixedRef, pngMediaRuntime, recognitionCaps } from '../fixtures/service-ref.js';
 import { deferred } from '../helpers/deferred.js';
 
 // 识别的进度（session:step）由等它的一轮要（processMessage 带 turn）：这一轮要等的识别还在等识别模型时，在调用方的异步上下文里报
-// 开始，处理完报结束；一次识别在每个等它的回合里各报一次。不用等模型的、这一轮不等的、这之前已落定的、不是一轮在等的调用不报
+// 开始，处理完报结束；一次识别在每个等它的回合里各报一次。语音视频与这一轮要描述的图各报一步（两部分同时跑）。不用等模型的、
+// 这一轮不等的、这之前已落定的、不是一轮在等的调用不报
 
-const logger = { info: () => {}, debug: () => {}, warn: () => {} } as unknown as Logger;
+// 存储地址的图读得出字节，识图模型替身才取得到图
+beforeEach(() => void pngMediaRuntime());
+
+const logger = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {} } as unknown as Logger;
 
 interface Options {
   recognizeOnArrival?: boolean;
@@ -24,16 +28,14 @@ interface Options {
   broken?: boolean;
   /** 语音没转写出字 */
   mute?: boolean;
-  /** 没有能听语音的模型（不登记音频处理器） */
+  /** 没有能听语音的模型 */
   deaf?: boolean;
-  /** 没有能看图的模型（不登记看图处理器） */
+  /** 没有识图模型 */
   blind?: boolean;
   video?: string;
   /** 订阅方处理开始那次上报时，在它落定前不返回 */
   startGate?: Promise<void>;
   signal?: AbortSignal;
-  /** 看图方式：不给即转文字 */
-  delivery?: 'auto' | 'describe';
   /** 报开始时记下这个异步上下文里的值 */
   scope?: AsyncLocalStorage<string>;
 }
@@ -57,7 +59,7 @@ function makeSvc(over: Options = {}) {
     recognitionTimeoutMs: 60_000,
     vision: {
       recognizeOnArrival: over.recognizeOnArrival ?? true,
-      delivery: over.delivery ?? 'describe',
+      background: true,
       maxTokens: 300,
       think: false,
       prompt: '',
@@ -67,34 +69,30 @@ function makeSvc(over: Options = {}) {
     animatedImage: { maxFrames: 4 },
     contextHistory: { enabled: false, maxMessages: 0 },
   } as unknown as MediaConfigResolved;
+  const recognition = recognitionCaps(logger, {
+    see: over.blind
+      ? undefined
+      : async () => {
+          log.push('describe');
+          await over.gate;
+          if (over.broken) throw new Error('模型不在');
+          return '一只橘猫';
+        },
+    hear: over.deaf
+      ? undefined
+      : () => {
+          log.push('transcribe');
+          return over.mute ? '' : '你好';
+        },
+  });
   const svc = new MediaServiceImpl(
     {
-      ...emptyMediaCaps(logger),
+      ...recognition,
       events: fixedRef(bus),
       ...(over.signal ? { lifecycle: fixedRef({ signal: over.signal } as never) } : {}),
     },
     cfg,
   );
-  if (!over.blind)
-    svc.registerProcessor({
-      name: 'fake-vision',
-      capabilities: ['vision'],
-      describe: async () => {
-        log.push('describe');
-        await over.gate;
-        if (over.broken) throw new Error('模型不在');
-        return { descriptions: ['一只橘猫'] };
-      },
-    } as MediaProcessor);
-  if (!over.deaf)
-    svc.registerProcessor({
-      name: 'fake-audio',
-      capabilities: ['audio'],
-      transcribe: async () => {
-        log.push('transcribe');
-        return { text: over.mute ? '' : '你好' };
-      },
-    } as MediaProcessor);
   return { svc, steps, log, scopes };
 }
 
@@ -107,8 +105,8 @@ const image = (name: string) => ({
 });
 const voice = (name: string) => ({ kind: 'audio' as const, data: `https://example.invalid/voice/${name}.amr` });
 const said = (step: SessionStepMessage) => (step.text as TextRef).source;
-/** 等它的一轮：回合 id 是 turn-1，还不知道主模型能不能看图 */
-const IN_TURN = { turn: { id: 'turn-1' } };
+/** 等它的一轮：回合 id 是 turn-1，主模型不能看图（看图方式自动：要识图模型的描述） */
+const IN_TURN = { turn: { id: 'turn-1', acceptsImages: false } };
 
 describe('识别的进度', () => {
   it('只有图、要等识别模型：识别之前报开始「正在识图」，处理完报结束「识图完成」，两次是同一步', async () => {
@@ -125,11 +123,19 @@ describe('识别的进度', () => {
     expect(steps[1].stepId).toBe(steps[0].stepId);
   });
 
-  it('一条消息里图和语音都要识别：只报一次开始、一次结束，写「正在识别附件」「附件识别完成」', async () => {
+  it('一条消息里图和语音都要识别：语音与图各报一步，写「正在识别附件」「附件识别完成」与「正在识图」「识图完成」', async () => {
     const { svc, steps, log } = makeSvc();
     await svc.processMessage(message([image('step-2a'), image('step-2b'), voice('step-2')]), IN_TURN);
-    expect(log).toEqual(['start', 'describe', 'describe', 'transcribe', 'done']);
-    expect(steps.map(said)).toEqual(['正在识别附件', '附件识别完成']);
+    expect(log.filter(entry => entry === 'start')).toHaveLength(2);
+    expect(log.filter(entry => entry === 'done')).toHaveLength(2);
+    expect(log.filter(entry => entry === 'describe')).toHaveLength(2);
+    const said2 = (status: string) =>
+      steps
+        .filter(step => step.status === status)
+        .map(said)
+        .sort();
+    expect(said2('start')).toEqual(['正在识别附件', '正在识图'].sort());
+    expect(said2('done')).toEqual(['附件识别完成', '识图完成'].sort());
   });
 
   it('不用等的不报：描述现成的、只留指针的、音频直通的、没有附件的、只有文件的', async () => {
@@ -153,7 +159,7 @@ describe('识别的进度', () => {
     expect(log).toEqual([]);
   });
 
-  it('没有能听语音的模型：语音不用等识别，不报；与要识别的图一起时按要等的写「正在识图」，结束不算没识别出来', async () => {
+  it('没有能听语音的模型：语音不用等识别，不报；与要识别的图一起时只报识图那一步，结束不算没识别出来', async () => {
     const { svc, steps, log } = makeSvc({ deaf: true });
     await svc.processMessage(message([voice('step-12')]), IN_TURN);
     expect(log).toEqual([]);
@@ -162,7 +168,7 @@ describe('识别的进度', () => {
     expect(steps.map(said)).toEqual(['正在识图', '识图完成']);
   });
 
-  it('只有一张要等、另一张描述现成：按要等的那些写（只有图就写「正在识图」）', async () => {
+  it('只有一张要等、另一张描述现成：照报识图那一步', async () => {
     const { svc, steps, log } = makeSvc();
     await svc.processMessage(message([image('step-6-known')]), IN_TURN);
     log.length = 0;
@@ -186,7 +192,7 @@ describe('识别的进度', () => {
     const msg = message([image('step-18')]);
     void svc.processMessage(msg, IN_TURN);
     await expect.poll(() => steps.length).toBe(1);
-    const done = svc.processMessage(msg, { turn: { id: 'turn-2' } });
+    const done = svc.processMessage(msg, { turn: { id: 'turn-2', acceptsImages: false } });
     await expect.poll(() => steps.length).toBe(2);
     gate.resolve();
     await done;
@@ -228,26 +234,37 @@ describe('识别的进度', () => {
     expect(log).toEqual(['describe']);
   });
 
-  it('这一轮不等的图不报：看图方式不是转文字时，主模型能看图、还不知道能不能看的不等；不能看图的等', async () => {
-    const seen = makeSvc({ delivery: 'auto' });
+  it('这一轮不等的图不报：看图方式自动时，主模型能看图、还不知道能不能看的不等（图在后台识别）；不能看图的等', async () => {
+    const seen = makeSvc();
     await seen.svc.processMessage(message([image('step-21')]), { turn: { id: 'turn-1', acceptsImages: true } });
-    await seen.svc.processMessage(message([image('step-22')]), IN_TURN);
+    await seen.svc.processMessage(message([image('step-22')]), { turn: { id: 'turn-1' } });
     expect(seen.log).toEqual(['describe', 'describe']);
 
-    const blind = makeSvc({ delivery: 'auto' });
-    await blind.svc.processMessage(message([image('step-23')]), { turn: { id: 'turn-1', acceptsImages: false } });
+    const blind = makeSvc();
+    await blind.svc.processMessage(message([image('step-23')]), IN_TURN);
     expect(blind.log).toEqual(['start', 'describe', 'done']);
   });
 
   it.each([
     ['识别模型出错', { broken: true }, [image('step-8')]],
     ['语音没转写出字', { mute: true }, [voice('step-9')]],
-    ['几个附件里有一个没识别出来', { mute: true }, [image('step-10'), voice('step-10')]],
   ] as const)('%s：结束报成出错，写「有附件没识别出来」', async (_name, over, attachments) => {
     const { svc, steps } = makeSvc(over);
     await svc.processMessage(message([...attachments]), IN_TURN);
     expect(steps.map(step => step.status)).toEqual(['start', 'error']);
     expect(said(steps.at(-1) as SessionStepMessage)).toBe('有附件没识别出来');
+  });
+
+  it('图识别出来、语音没转写出字：语音那一步报成出错，识图那一步报完成', async () => {
+    const { svc, steps } = makeSvc({ mute: true });
+    await svc.processMessage(message([image('step-10'), voice('step-10')]), IN_TURN);
+    const ended = steps.filter(step => step.status !== 'start').map(step => [step.status, said(step)]);
+    expect(ended.sort()).toEqual(
+      [
+        ['done', '识图完成'],
+        ['error', '有附件没识别出来'],
+      ].sort(),
+    );
   });
 
   it('不用等的附件出错不算没识别出来：只留指针的图落盘失败、语音照常转写，结束报「附件识别完成」', async () => {
@@ -330,5 +347,20 @@ describe('识别的进度', () => {
     gate.resolve();
     await done;
     expect(log).toEqual(['start', 'describe', 'error']);
+  });
+});
+
+describe('输入阶段的中间件', () => {
+  it('等语音的转写写回这条输入再往下；不等图的识别', async () => {
+    const gate = deferred<void>();
+    const { svc } = makeSvc({ gate: gate.promise });
+    const msg = message([image('input-1'), voice('input-1')]);
+    let seen: Array<string | undefined> | undefined;
+    await buildInputMiddleware(svc)({ message: msg } as never, async () => {
+      seen = [...(msg._attachmentDescriptions ?? [])];
+    });
+    expect(seen?.[0]).toBeUndefined();
+    expect(seen?.[1]).toContain('你好');
+    gate.resolve();
   });
 });

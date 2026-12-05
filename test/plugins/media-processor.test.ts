@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import type { Logger } from '@aalis/core';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { ASRService } from '../../packages/api-asr/src/index.js';
-import { type ChatResponse, type LLMModel, llm, type ModelRef } from '../../packages/api-llm/src/index.js';
+import { type ChatResponse, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import type { MediaProcessor, TranscribeInput } from '../../packages/api-media/src/index.js';
 import { App, definePlugin, provide, services } from '../../packages/core/src/index.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';
@@ -17,9 +17,8 @@ import { renderIn } from '../fixtures/host-language.js';
 import { emptyMediaCaps, ref } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
-// MediaService.pickProcessor — 模型选择
-// 覆盖 issue 3：vision/audio 的 prefer 配置支持 ModelRef，能钉死「具体模型」而非只认提供者名；
-// 匹配不到时确定性按 priority 回落（而非静默乱用）。无 LLM 提供者（llm.list() 为空）时只用外部注册的 processor。
+// MediaService 的处理器池：音频按 audio.prefer（processor.name）挑，没给或不在时按 priority 确定性回落；识图不经这里挑（只用
+// 配置里选的识图模型，见 media-vision-mode）
 // ════════════════════════════════════════════════════════════
 
 const logger = { info: () => {}, debug: () => {}, warn: () => {} } as unknown as Logger;
@@ -35,63 +34,6 @@ const cfg = {
   video: { maxTokens: 300, think: false },
 } as unknown as MediaConfigResolved;
 
-function proc(name: string, priority: number): MediaProcessor {
-  return { name, capabilities: ['vision'], priority };
-}
-
-function svc(): MediaServiceImpl {
-  const s = new MediaServiceImpl(caps(), cfg);
-  // processor.name 模拟 llm-adapter 生成的 `llm:<provider>/<model>#<cap>` 格式
-  s.registerProcessor(proc('llm:@aalis/plugin-llm-openai:main/gpt-4o#vis', 10));
-  s.registerProcessor(proc('llm:@aalis/plugin-llm-deepseek:main/deepseek-vl#vis', 20));
-  return s;
-}
-
-describe('MediaService.pickProcessor（模型选择 / issue 3）', () => {
-  it('ModelRef {provider,model} → 精确命中对应模型（钉死具体模型）', () => {
-    const modelRef: ModelRef = { provider: '@aalis/plugin-llm-openai:main', model: 'gpt-4o' };
-    expect(svc().pickProcessor('vision', modelRef)?.name).toBe('llm:@aalis/plugin-llm-openai:main/gpt-4o#vis');
-  });
-
-  it('ModelRef 仅 provider → 命中该 provider', () => {
-    expect(svc().pickProcessor('vision', { provider: '@aalis/plugin-llm-deepseek:main' })?.name).toBe(
-      'llm:@aalis/plugin-llm-deepseek:main/deepseek-vl#vis',
-    );
-  });
-
-  it('ModelRef 仅 model → 按 model 命中', () => {
-    expect(svc().pickProcessor('vision', { model: 'gpt-4o' })?.name).toBe(
-      'llm:@aalis/plugin-llm-openai:main/gpt-4o#vis',
-    );
-  });
-
-  it('提供者的实例 id 带 "#"（core 不禁这个字符）：ModelRef 照样精确命中', () => {
-    const s = svc();
-    s.registerProcessor(proc('llm:@aalis/plugin-llm-openai:a#b/gpt-4o#vis', 5));
-    expect(s.pickProcessor('vision', { provider: '@aalis/plugin-llm-openai:a#b', model: 'gpt-4o' })?.name).toBe(
-      'llm:@aalis/plugin-llm-openai:a#b/gpt-4o#vis',
-    );
-  });
-
-  it('字符串 prefer → 按 processor name 精确命中（历史格式仍兼容）', () => {
-    expect(svc().pickProcessor('vision', 'llm:@aalis/plugin-llm-openai:main/gpt-4o#vis')?.name).toBe(
-      'llm:@aalis/plugin-llm-openai:main/gpt-4o#vis',
-    );
-  });
-
-  it('无 prefer / 匹配不到 → 按 priority 确定性回落（不静默乱选）', () => {
-    expect(svc().pickProcessor('vision', null)?.name).toBe('llm:@aalis/plugin-llm-deepseek:main/deepseek-vl#vis'); // 20>10
-    expect(svc().pickProcessor('vision', { provider: 'nonexist' })?.name).toBe(
-      'llm:@aalis/plugin-llm-deepseek:main/deepseek-vl#vis',
-    );
-  });
-
-  it('无候选 processor → null', () => {
-    const empty = new MediaServiceImpl(caps(), cfg);
-    expect(empty.pickProcessor('vision', { model: 'gpt-4o' })).toBeNull();
-  });
-});
-
 // ════════════════════════════════════════════════════════════
 // 音频统一池：Whisper/ASR（核心 asr 服务桥接）与「音频 LLM」同池，
 // pickProcessor('audio', prefer) 统一仲裁 → 保证「选到的后端真被调用」。
@@ -99,29 +41,25 @@ describe('MediaService.pickProcessor（模型选择 / issue 3）', () => {
 
 describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () => {
   const audioAtt = (data: string) => ({ kind: 'audio', data }) as unknown as MessageAttachment;
+  /** 音频 LLM 包成的处理器名 */
+  const AUDIO_LLM = 'llm:@aalis/plugin-llm-ollama:main/gemma#audio';
+
+  beforeAll(stubMediaRuntime);
 
   function audioSvc(prefer?: string): MediaServiceImpl {
     // 一个 asr provider（whisper.cpp，pri 5）→ 被桥成 cap='audio' 的 processor
     const asrSvc: ASRService = {
       transcribe: async i => ({ text: `[whisper] ${i.attachment.data}` }),
     };
-    const s = new MediaServiceImpl(
+    // 一个声明 audio 能力的模型（llm-adapter 包成的处理器 priority 恒为 0）：转写交回 [llm]
+    const audioLLM = { id: 'gemma', capabilities: ['audio'], chat: async () => ({ content: '[llm] 转写' }) };
+    return new MediaServiceImpl(
       caps({
         asr: ref([{ instance: asrSvc, contextId: '@aalis/plugin-asr-whisper-cpp', priority: 5, label: 'whisper.cpp' }]),
+        llm: ref([{ instance: audioLLM as unknown as LLMModel, contextId: '@aalis/plugin-llm-ollama:main/gemma' }]),
       }),
       { ...cfg, audio: { mode: 'enabled', prefer, maxTokens: 1024, think: true } } as unknown as MediaConfigResolved,
     );
-    // 一个「音频 LLM」外部 processor（模拟 llm-adapter 对 audio cap 的包装，pri 1）
-    s.registerProcessor({
-      name: 'llm:@aalis/plugin-llm-ollama:main/gemma#aud',
-      capabilities: ['audio'],
-      priority: 1,
-      transcribe: async i => ({
-        text: `[llm] ${i.attachment.data}`,
-        meta: { processor: 'llm:@aalis/plugin-llm-ollama:main/gemma#aud' },
-      }),
-    });
-    return s;
   }
 
   it('listProcessors(audio) = 音频 LLM ∪ asr 桥（whisper 进同池）', () => {
@@ -129,7 +67,7 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
       .listProcessors('audio')
       .map(p => p.name);
     expect(names).toContain('asr:@aalis/plugin-asr-whisper-cpp');
-    expect(names).toContain('llm:@aalis/plugin-llm-ollama:main/gemma#aud');
+    expect(names).toContain(AUDIO_LLM);
   });
 
   it('asr 桥 transcribe 转调 asr 服务，并盖上桥接器 processor 名（meta.processor）', async () => {
@@ -146,10 +84,10 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
   });
 
   it('prefer 钉死 音频 LLM → transcribe() 真用 LLM（曾经的死代码现在通了）', async () => {
-    expect(await audioSvc('llm:@aalis/plugin-llm-ollama:main/gemma#aud').transcribe(audioAtt('Z'))).toBe('[llm] Z');
+    expect(await audioSvc(AUDIO_LLM).transcribe(audioAtt(WAV_DATA_URL))).toBe('[llm] 转写');
   });
 
-  it('无 prefer → 按 priority 确定性回落（whisper pri5 > llm pri1）', async () => {
+  it('无 prefer → 按 priority 确定性回落（whisper pri5 > llm pri0）', async () => {
     expect(await audioSvc().transcribe(audioAtt('W'))).toBe('[whisper] W');
   });
 
@@ -179,20 +117,17 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
 
   it('消息里的语音转写时带上消息所在的会话，供记账', async () => {
     const seen: TranscribeInput[] = [];
-    const s = new MediaServiceImpl(caps(), {
-      ...cfg,
-      audio: { mode: 'enabled', maxTokens: 1024, think: true },
-      contextHistory: { enabled: false, maxMessages: 0 },
-    } as unknown as MediaConfigResolved);
-    s.registerProcessor({
-      name: 'fake-audio',
-      capabilities: ['audio'],
-      priority: 1,
+    const ear: ASRService = {
       transcribe: async input => {
         seen.push(input);
         return { text: '你好' };
       },
-    });
+    };
+    const s = new MediaServiceImpl(caps({ asr: ref([{ instance: ear, contextId: 'fake-audio' }]) }), {
+      ...cfg,
+      audio: { mode: 'enabled', maxTokens: 1024, think: true },
+      contextHistory: { enabled: false, maxMessages: 0 },
+    } as unknown as MediaConfigResolved);
     await s.processMessage({
       content: '',
       sessionId: 's1',
@@ -204,7 +139,7 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
 });
 
 // ════════════════════════════════════════════════════════════
-// LLM processor 缓存跟随偏好切换：LLM processor 的 priority 恒为 0，vision.prefer 留空时
+// LLM processor 缓存跟随偏好切换：LLM processor 的 priority 恒为 0，audio.prefer 留空时
 // pickProcessor 靠稳定排序取 llm.list() 的先后（偏好 > 优先级 > 位次）。缓存签名曾把条目
 // 排序后拼接，偏好一换签名不变、缓存不重建，自动选择停在旧模型上。
 // llm.list() 取自真 App 容器 + services.prefer，不手搓顺序。
@@ -220,7 +155,7 @@ describe('MediaService LLM processor 缓存跟随 llm 偏好切换', () => {
           id: name,
           providerId: name,
           contextLength: 8192,
-          capabilities: ['vision'],
+          capabilities: ['audio'],
           chat: async () => ({ content: '' }),
         } as unknown as LLMModel);
       },
@@ -234,10 +169,10 @@ describe('MediaService LLM processor 缓存跟随 llm 偏好切换', () => {
       const host = app.bind({ llm, services });
       const s = new MediaServiceImpl(caps({ llm: host.llm }), cfg);
       // 同优先级按位次，A 在前；这一次调用同时建起缓存
-      expect(s.pickProcessor('vision')?.name).toBe('llm:zz-llm-a#vision');
+      expect(s.pickProcessor('audio')?.name).toBe('llm:zz-llm-a#audio');
       host.services.use.prefer(llm, 'zz-llm-b');
       expect(host.llm.list()[0]?.id, '前提：容器已按偏好把 B 排到最前').toBe('zz-llm-b');
-      expect(s.pickProcessor('vision')?.name).toBe('llm:zz-llm-b#vision');
+      expect(s.pickProcessor('audio')?.name).toBe('llm:zz-llm-b#audio');
     } finally {
       await app.stop();
     }

@@ -1,18 +1,18 @@
 import { Buffer } from 'node:buffer';
 import { describe, expect, it } from 'vitest';
-import type { MediaProcessor } from '../../packages/api-media/src/index.js';
+import type { ASRService } from '../../packages/api-asr/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { type IncomingMessage, parseAttachmentRefs } from '../../packages/schema-message/src/index.js';
 import { gif } from '../fixtures/file-heads.js';
-import { emptyMediaCaps } from '../fixtures/service-ref.js';
+import { ref, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
-// 一条消息的识别共用一个上限（recognitionTimeoutMs，默认 60 秒）：从开始处理这条消息算，图、语音、视频要等模型的都接它。到时
-// 还在识别的停下（交给模型的信号中止；不接信号的处理器也不再等它），还没轮到的不再开始，都按识别失败处理：描述位写失败、报告写
-// 识别超时、各记一条告警，不在后台接着识别。描述缓存命中、只留引用这类不要模型的照旧。
+// 一条消息的识别共用一个上限（recognitionTimeoutMs，默认 60 秒）：从开始处理这条消息算，图、语音、视频要等模型的都接它（图与
+// 语音视频两部分同时跑，各自按先后识别）。到时还在识别的停下（交给模型的信号中止；不接信号的处理器也不再等它），还没轮到的不再
+// 开始，都按识别失败处理：描述位写失败、报告写识别超时、各记一条告警，不在后台接着识别。描述缓存命中、只留引用这类不要模型的照旧。
 // 识别模型与抽帧是替身：看图（单图与视频的帧）、听语音各按给定的时长答，或卡住（收到中止信号才拒绝），或不理会中止信号一直不答。
 // 报告里的成功数（successCount）只数拿到识别文字的附件：只留引用的图、转写为空的语音、帧识别为空的视频不算，描述位照写。
 // ════════════════════════════════════════════════════════════
@@ -22,7 +22,7 @@ const LIMIT_MS = 300;
 function cfg(): MediaConfigResolved {
   return {
     recognitionTimeoutMs: LIMIT_MS,
-    vision: { recognizeOnArrival: true, delivery: 'describe', maxTokens: 300, think: false },
+    vision: { recognizeOnArrival: true, background: true, maxTokens: 300, think: false },
     audio: { mode: 'enabled' },
     video: { mode: 'frames-only', maxFrames: 1, framePrefix: '[画面] ' },
     animatedImage: { maxFrames: 4 },
@@ -98,42 +98,30 @@ function paced<T>(pace: Pace, answer: T, signal: AbortSignal | undefined, signal
   });
 }
 
-/** 看图（单图与视频的帧）与听语音的替身，各按自己的 pace 答；calls 记下各样被调了几次 */
+/** 看图（单图与视频的帧：帧的提示词写着关键帧）与听语音的替身，各按自己的 pace 答；calls 记下各样被调了几次 */
 function models(pace: { image?: Pace; video?: Pace; audio?: Pace }) {
   const signals: AbortSignal[] = [];
   const calls = { image: 0, video: 0, audio: 0 };
-  const vision: MediaProcessor = {
-    name: 'paced-vision',
-    capabilities: ['vision'],
-    describe: input => {
-      const kind = input.mode === 'combined' ? 'video' : 'image';
-      calls[kind]++;
-      return paced(
-        pace[kind] ?? 1,
-        { descriptions: [kind === 'video' ? '一段视频' : '一只橘猫'] },
-        input.signal,
-        signals,
-      );
-    },
-  };
-  const ear: MediaProcessor = {
-    name: 'paced-ear',
-    capabilities: ['audio'],
+  const eye = visionLLM('p/eye', req => {
+    const kind = String(req.messages[0]?.content).includes('关键帧') ? 'video' : 'image';
+    calls[kind]++;
+    return paced(pace[kind] ?? 1, kind === 'video' ? '一段视频' : '一只橘猫', req.signal, signals);
+  });
+  const ear: ASRService = {
     transcribe: input => {
       calls.audio++;
       return paced(pace.audio ?? 1, { text: '你好' }, input.signal, signals);
     },
   };
-  return { vision, ear, signals, calls };
+  return { eye, ear, signals, calls };
 }
 
 function service(pace: { image?: Pace; video?: Pace; audio?: Pace }) {
   const written = landInMemory();
   const { warns, debugs, logger } = recorder();
-  const svc = new MediaServiceImpl(emptyMediaCaps(logger), cfg());
   const m = models(pace);
-  svc.registerProcessor(m.vision);
-  svc.registerProcessor(m.ear);
+  const caps = { ...visionMediaCaps(logger, [m.eye]), asr: ref([{ instance: m.ear, contextId: 'paced-ear' }]) };
+  const svc = new MediaServiceImpl(caps, cfg());
   return { svc, written, warns, debugs, ...m };
 }
 
@@ -165,21 +153,32 @@ describe('一条消息的识别共用一个上限', () => {
     expect(Object.keys(schema.vision?.fields ?? {})).not.toContain('timeoutMs');
   });
 
-  it('图、语音、视频各在上限内、加起来超过：整条在上限处落定；先识别完的照常，到时还在识别的停下、还没轮到的不再开始，都写失败、报告写识别超时、各告警一条', async () => {
+  it('图与语音视频同时识别；两段语音、视频各在上限内、加起来超过：整条在上限处落定；先识别完的照常，到时还在识别的停下、还没轮到的不再开始，都写失败、报告写识别超时、各告警一条', async () => {
     const s = service({ image: LIMIT_MS * 0.6, audio: LIMIT_MS * 0.6, video: LIMIT_MS * 0.6 });
-    const msg = webui([ATTACHMENTS.image('sum'), ATTACHMENTS.audio('sum'), ATTACHMENTS.video()]);
+    const msg = webui([
+      ATTACHMENTS.image('sum'),
+      ATTACHMENTS.audio('sum-1'),
+      ATTACHMENTS.audio('sum-2'),
+      ATTACHMENTS.video(),
+    ]);
     const { report, elapsed } = await timed(s.svc, msg);
 
     expect(elapsed).toBeGreaterThanOrEqual(LIMIT_MS - 20);
     expect(elapsed).toBeLessThan(LIMIT_MS + 1_500);
-    expect(report.items.map(item => item.error ?? 'ok')).toEqual(['ok', '识别超时（0.3 秒）', '识别超时（0.3 秒）']);
+    expect(report.items.map(item => item.error ?? 'ok')).toEqual([
+      'ok',
+      'ok',
+      '识别超时（0.3 秒）',
+      '识别超时（0.3 秒）',
+    ]);
     // 还没轮到的不再开始：之后也不在后台开始
     await new Promise(r => setTimeout(r, 50));
-    expect(s.calls).toEqual({ image: 1, audio: 1, video: 0 });
+    expect(s.calls).toEqual({ image: 1, audio: 2, video: 0 });
     expect(s.signals.every(signal => signal.aborted)).toBe(true);
-    const [image, audio, video] = msg._attachmentDescriptions ?? [];
+    const [image, first, second, video] = msg._attachmentDescriptions ?? [];
     expect(image).toContain('一只橘猫');
-    expect(audio).toBe('[音频：获取或识别失败，内容未知]');
+    expect(first).toBe('[音频] 你好');
+    expect(second).toBe('[音频：获取或识别失败，内容未知]');
     expect(video).toBe('[视频：获取或识别失败，内容未知]');
     expect(s.warns.filter(w => w.includes('识别超时'))).toHaveLength(2);
   });
@@ -289,16 +288,12 @@ describe('报告里的成功数', () => {
   it('只数拿到识别文字的附件：只留引用的图、转写为空的语音、帧识别为空的视频不算，描述位照写', async () => {
     landInMemory();
     const { logger } = recorder();
-    const svc = new MediaServiceImpl(emptyMediaCaps(logger), {
-      ...cfg(),
-      vision: { ...cfg().vision, recognizeOnArrival: false },
-    });
-    svc.registerProcessor({
-      name: 'blank-vision',
-      capabilities: ['vision'],
-      describe: async () => ({ descriptions: [''] }),
-    });
-    svc.registerProcessor({ name: 'blank-ear', capabilities: ['audio'], transcribe: async () => ({ text: '' }) });
+    const blank: ASRService = { transcribe: async () => ({ text: '' }) };
+    const caps = {
+      ...visionMediaCaps(logger, [visionLLM('p/blank', () => '')]),
+      asr: ref([{ instance: blank, contextId: 'blank-ear' }]),
+    };
+    const svc = new MediaServiceImpl(caps, { ...cfg(), vision: { ...cfg().vision, recognizeOnArrival: false } });
     const msg = webui([ATTACHMENTS.image('count'), ATTACHMENTS.audio('count'), ATTACHMENTS.video()]);
     const report = await svc.processMessage(msg);
 

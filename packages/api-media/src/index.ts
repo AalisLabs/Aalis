@@ -4,17 +4,15 @@
 // Aalis 把"媒体 → 文本"的处理路径抽象为 MediaProcessor。
 // media 服务的提供者既是该契约的调度器，也是 LLM 服务的内置 adapter
 // （任意声明了 vision / audio 能力的 LLM 都自动暴露为对应 processor）。
-// 音频后端（如 whisper.cpp / 云 ASR）走 asr 服务（@aalis/api-asr），由提供者包成音频 processor；
-// registerProcessor 只用于非音频、非 LLM 的 backend。
+// 音频后端（如 whisper.cpp / 云 ASR）走 asr 服务（@aalis/api-asr），由提供者包成音频 processor。
+// 识图只用配置里选的模型（前台的识图模型、后台的后台识图模型），能不能看图只看模型服务登记的能力标记。
 // 另导出会话附件的约定与服务契约（session-attachments.ts：会话收发与产生的附件存在哪、什么格式，经手它们的服务）与附件判据
 // （scope.ts：一次调用能取哪些会话附件，发附件、看图、取文件的工具、回复里的媒体标记与界面下载句柄共用）。
 //
-// 依赖：@aalis/core、@aalis/schema-message、@aalis/api-llm（仅 ModelRef 类型）、
-// @aalis/api-session-manager 与 @aalis/api-storage（判据用的纯函数）。
+// 依赖：@aalis/core、@aalis/schema-message、@aalis/api-session-manager 与 @aalis/api-storage（判据用的纯函数）。
 // ============================================================
 
 import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）
-import type { ModelRef } from '@aalis/api-llm';
 import { defineService } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
 import type { IncomingMessage, MessageAttachment } from '@aalis/schema-message';
@@ -125,15 +123,18 @@ export interface TranscribeResult {
 
 // ----- 服务接口 -----
 
-/** media 服务（subsystem='media'） */
+/**
+ * media 服务（subsystem='media'）。
+ *
+ * 识图分前台与后台：前台是她要回、交给她之前要等描述的那一轮（带 turn 的 processMessage、看图工具），用识图模型；后台是一到就
+ * 开始的识别、判定与归档等它、她发出的图补描述、转发里的图（不带 turn 的 processMessage、`describeImage` 的 background），用
+ * 后台识图模型（留空跟随识图模型）。两个模型与看图方式按会话设；模型没选、不在、没在模型服务登记看图能力都算用不了，用不了不换
+ * 别的模型。描述缓存按模型分键
+ */
 export interface MediaService {
-  /** 注册非音频、非 LLM 的 backend（LLM 走内置 adapter 自动注册，音频后端走 asr 服务，都无需手动调用） */
-  registerProcessor(p: MediaProcessor): () => void;
   /** 列出当前可用 processor */
   listProcessors(cap?: MediaCapability): MediaProcessor[];
 
-  /** 描述：根据每个 attachment 的 kind/mime 自动选 processor */
-  describe(attachments: MessageAttachment[], opts?: DescribeOptions): Promise<Array<string | undefined>>;
   /** 转写：单条音频。转不出时为 undefined；调用方中止、提供方停用或停机时抛中止原因 */
   transcribe(attachment: MessageAttachment, opts?: TranscribeOptions): Promise<string | undefined>;
 
@@ -143,35 +144,50 @@ export interface MediaService {
    * 本服务不写描述的位，如文件，保留调用前已有的值）。
    * 同一条消息只处理一次：同一个消息对象与它的展开拷贝（`{ ...msg }`，处理途中与之后做的都算）重复调用共享同一次处理（进行中则等
    * 它、返回同一份报告），不重复识别，结果写回这次传进来的那个对象；结构化克隆、JSON 拷贝算另一条消息。
-   * 消息存档一到就记下一条入站时调用（开始识别）；提供者挂在 `agent:input:before` 上的中间件、要看附件描述的触发插件与存档归档时
-   * 调用；agent 对每条带附件的输入在逐条处理开始时调用，带图的处理完再调一次（记下识别什么时候落定，插入点据此取，不论主模型能
-   * 不能看图），这一轮等它时带上 options.turn。拿到的都是同一次处理。处理完发一次 media:processed。
+   * 不带 options.turn 的是后台处理（语音、视频，与按后台识图的设置识图或只落盘写引用），交回它的报告：消息存档一到就记下一条入站
+   * 时调用（开始处理）；agent 在逐条处理开始时、要看附件描述的触发插件与存档归档时调用。处理完发一次 media:processed。
+   * 带 options.turn 的是这一轮在等这条：给了 acceptsImages 时按这个会话的看图方式定这一轮的图（见 {@link turnImages}），要识图
+   * 模型的描述时开始前台识图（与后台这次识图是同一个模型时等后台那一次，不另识别），落定时交回它的报告；前台写回的描述位不被后台
+   * 的写回盖掉。不用前台识图的照不带 turn 的处理。
    * 处理出错时拒绝，由提供者记一条告警；各调用方拿到的是同一次拒绝，接住即可，不另记。
    */
   processMessage(msg: IncomingMessage, options?: ProcessMessageOptions): Promise<MediaProcessReport>;
 
+  /**
+   * 这一轮（主模型能不能看图是 acceptsImages）怎么看这条消息带的图，同步交回，按这条消息所在的会话的看图方式：
+   * - 原图交给主模型（看图方式交图）：都不给；
+   * - 交给它的是识图模型写的描述：wait 为真时描述还没写回这条消息，带 turn 的 processMessage 等它；关了生成描述时不等（她看到的是
+   *   引用，要看用看图工具）；
+   * - 看不了（看图方式不识别、识图模型用不了、看图方式是主模型而这一轮的主模型看不了）：note 是写给主模型的一行原因，写明怎么改、
+   *   去哪改，调用方接在这条输入后面交给模型、记一条 error。
+   * 没有图的都不给
+   */
+  turnImages(msg: IncomingMessage, acceptsImages: boolean): TurnImages;
+
   // ===== 单图、单视频识别与描述缓存（image-rec 合并而来）=====
 
   /**
-   * 主动描述单张图片（含动图自动多帧，抽不出帧的按整图识别）。没有可用的 vision processor 或识别结果为空时返回空串；
-   * 识别过程出错（识别模型调用失败、图取不到等）时抛出，调用方需自行 try/catch。
-   * 与 describe([att]) 不同：本方法专为 `analyze_image` 等单图工具优化，
-   * 内部走描述缓存（30 天滑动 TTL；会话附件取文件名里的内容哈希做键，见 session-attachments 的 contentHashOf，网址与
+   * 主动描述单张图片（含动图自动多帧，抽不出帧的按整图识别）。前台（不带 background）用识图模型：看图方式设成不识别、识图模型
+   * 用不了时抛出原因；后台（background）用后台识图模型：关了生成描述或后台识图、看图方式不识别、模型用不了时返回空串（模型用不了
+   * 的同一原因日志只告警一次）。
+   * 识别结果为空时返回空串；识别过程出错（识别模型调用失败、图取不到等）时抛出，调用方需自行 try/catch。
+   * 内部走描述缓存（30 天滑动 TTL；按模型分键，会话附件取文件名里的内容哈希做键，见 session-attachments 的 contentHashOf，网址与
    * data URI 经落盘时登记的别名收敛到落盘地址的键上）；可传 hint 注入用户意图（带 hint 不读写缓存）。
    */
   describeImage(imageUrl: string, opts?: DescribeImageOptions): Promise<string>;
 
   /**
-   * 主动描述单个视频（按 URL 或本地路径）。抽帧 + 可选音轨转写，失败返回空串。
-   * 与 `describe([videoAttachment])` 等价但更适合按 URL 直接调用的工具/适配器场景。
+   * 主动描述单个视频（按 URL 或本地路径）。抽帧（交给后台识图模型）+ 可选音轨转写，失败返回空串。
+   * 适合按 URL 直接调用的工具/适配器场景。
    */
   describeVideo(videoUrl: string, opts?: DescribeVideoOptions): Promise<string>;
 
   /**
    * 查描述缓存（不触发识别）。未命中返回 null。传原始来源（网址、data URI、存储地址）；落盘方登记过别名的来源按
-   * 原始来源同样命中落盘后的描述。带会话语境识别的描述只在本会话命中（键是落盘的存储地址），这里查不到
+   * 原始来源同样命中落盘后的描述。按 sessionId 所在会话（不给时全局层）的后台识图模型查，没有再按识图模型查。带会话语境识别的
+   * 描述只在本会话命中（键是落盘的存储地址），这里查不到
    */
-  lookupDescription(imageUrl: string): string | null;
+  lookupDescription(imageUrl: string, sessionId?: string): string | null;
 
   /**
    * 登记「原始来源（网址、data URI）→ 落盘的存储地址」别名：由**落盘方**在落盘成功后调一次
@@ -202,8 +218,13 @@ export interface DescribeImageOptions {
    * 描述缓存按档分键：`'auto'` 与到达识别共用一条，其余三档各自一条；带 hint 不进缓存。
    */
   detailLevel?: 'auto' | 'casual' | 'detailed' | 'professional';
-  /** 图片所在的会话：识别的模型调用按它记账（同 {@link DescribeInput.sessionId}）；不在会话里识别时不填 */
+  /**
+   * 图片所在的会话：识别的模型调用按它记账（同 {@link DescribeInput.sessionId}），看图方式与识图模型按它的设置取；不在会话里识别
+   * 时不填（取全局层）
+   */
   sessionId?: string;
+  /** 后台识别（不是她要回的这一轮要看的，如转发里的图、她发出的图补描述）：用后台识图模型，见 {@link MediaService.describeImage} */
+  background?: boolean;
   /** 中止信号：网址来源的下载随之停下，并经 {@link DescribeInput.signal} 交给识别的模型调用（如 analyze_image 传执行器给这次调用的信号） */
   signal?: AbortSignal;
 }
@@ -213,16 +234,9 @@ export interface DescribeVideoOptions {
   hint?: string;
   /** 本地缓存路径（避免重新下载） */
   localPath?: string;
+  /** 视频所在的会话：帧交给它的后台识图模型，识别按它记账；不填时取全局层 */
+  sessionId?: string;
   /** 中止信号：调用方不再要结果时（停用、回合中止等）下载、抽帧、转写与识别随之停下 */
-  signal?: AbortSignal;
-}
-
-export interface DescribeOptions {
-  hint?: string;
-  maxTokens?: number;
-  /** 强制使用某个 processor（processor name 或 LLM ModelRef） */
-  prefer?: string | ModelRef;
-  /** 中止信号：调用方不再要结果时识别随之停下 */
   signal?: AbortSignal;
 }
 
@@ -230,12 +244,20 @@ export interface DescribeOptions {
 export interface ProcessMessageOptions {
   /**
    * 调用方是等着这条消息的一轮，在这一轮的异步上下文里调：id 是这一轮的回合 id，acceptsImages 是这一轮的主模型能不能亲眼看图
-   * （还不知道时不给）。这一轮要等的识别还在等识别模型时，提供者在调用方的异步上下文里报一步（schema-message 的 session:step，
-   * 会话服务按报开始时的异步上下文把它归到这一轮），处理完报结束。这一轮要等的是带的语音、视频，与交给这一轮的主模型的是描述的图
-   * （acceptsImages 为 false，或看图方式设成转文字；不给 acceptsImages 时只看看图方式）。一次识别在每个这样等它的回合里各报一次；
-   * 这之前已落定的、这一轮不等的不报。不带这一项的调用（一到就开始的、判定与归档时等它的）不报
+   * （还不知道时不给，这时不开始前台识图）。这一轮要等的识别还在等识别模型时，提供者在调用方的异步上下文里报一步（schema-message
+   * 的 session:step，会话服务按报开始时的异步上下文把它归到这一轮），处理完报结束。这一轮要等的是带的语音、视频，与要识图模型的
+   * 描述的图（见 {@link MediaService.turnImages}）。一次识别在每个这样等它的回合里各报一次；这之前已落定的、这一轮不等的不报。
+   * 不带这一项的调用（一到就开始的、判定与归档时等它的）不报
    */
   turn?: { id: string; acceptsImages?: boolean };
+}
+
+/** {@link MediaService.turnImages} 的结果 */
+export interface TurnImages {
+  /** 交给主模型的是识图模型写的描述，还没写回这条消息 */
+  wait?: boolean;
+  /** 看不了：写给主模型的一行原因 */
+  note?: string;
 }
 
 export interface TranscribeOptions {

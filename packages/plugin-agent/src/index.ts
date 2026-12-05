@@ -241,8 +241,6 @@ class DefaultAgent implements AgentService {
   private readonly arriving = new Map<string, Set<Promise<unknown>>>();
   /** 各会话按住期间交来、还在等放开的输入（见 handleMessage）：idle 等它们交进通道 */
   private readonly handing = new Map<string, Set<Promise<boolean>>>();
-  /** 逐条处理完、带的图识别已落定（识别完或失败）的输入：主模型不能看图时插入点只取落定了的（见 runTurn 的 insertJoined） */
-  private readonly described = new WeakSet<IncomingMessage>();
 
   /**
    * 节流日志状态：记录每个 session 上次 token:usage 日志的"轮次"与 ratio 桶。
@@ -669,13 +667,7 @@ class DefaultAgent implements AgentService {
     await this.caps.hooks.use.run('agent:input:before', data, async () => {
       processed = data.message;
     });
-    // 带图的记下识别什么时候落定，插入点据此当场判断（media 对同一条消息只识别一次，这里命中已开始的那一次）
-    const kept = processed;
-    if (kept && hasImage(kept) && this.caps.media.present) {
-      const settled = () => void this.described.add(kept);
-      this.caps.media.use.processMessage(kept).then(settled, settled);
-    }
-    return kept;
+    return processed;
   }
 
   /**
@@ -708,7 +700,7 @@ class DefaultAgent implements AgentService {
     let outcome: TurnOutcome | undefined;
     try {
       await this.caps.hooks.use.run('agent:turn:before', { turnId, sessionId, inputs }, async () => {
-        // 第一步等这一批逐条处理完：其中要等的识别（输入阶段等的语音、视频与转文字的图）算这一轮里的一步
+        // 第一步等这一批逐条处理完：其中要等的识别（输入阶段等的语音、视频）算这一轮里的一步
         for (const message of turn.batch) this.awaiting(message, { id: turnId });
         const prepared = await this.queues.opened(turn);
         for (let i = inputs.length - 1; i >= 0; i--) {
@@ -810,12 +802,13 @@ class DefaultAgent implements AgentService {
     const resolved = settings && this.resolveLLM(settings.llm);
     // 这一轮的主模型能不能亲眼看图：按模型服务登记的能力（端点报告或单模型能力覆盖），工具上下文与 agent:llm:before 同一个值
     const acceptsImages = resolved?.use.capabilities.includes(LLMCapabilities.Vision) === true;
-    // 不能看图的：输入带的图等识别落定、描述写进正文再归档（交给模型的正文取归档交回的），这一轮被停下时不再等。能看图的不等，原图
-    // 直通，描述落定后由存档补进聊天记录
-    if (resolved && !acceptsImages)
+    // 按这个会话的看图方式要识图模型描述的：输入带的图等描述写回、再归档（交给模型的正文取归档交回的），这一轮被停下时不再等。
+    // 交原图的不等，描述落定后由存档补进聊天记录
+    if (resolved)
       await this.describedImages(
         inputs.map(({ message }) => message),
         turn,
+        acceptsImages,
       );
     // 被不归档的停止（清消息历史、删会话）作废了的：输入不归档，同逐条处理期间被它停下的
     if (!turn.discarded) {
@@ -923,13 +916,13 @@ class DefaultAgent implements AgentService {
 
       /**
        * 插入点（调用模型之前，组装与 agent:llm:before 之后、硬裁剪之前）：取这一轮待插入的输入，逐条归档、追加到消息末尾、挂上
-       * 各自的图，再增量组装、重跑 agent:llm:before（插进来的图要经它规范化），然后再取，取空为止。主模型不能看图时只取不带图、
-       * 或图的识别已落定的前缀（交给它的正文要带描述），不在这里等：没落定的留在待插入里，之后的调用再取，这一轮收尾时转为排队、
-       * 开下一轮（开轮时等它的识别）
+       * 各自的图，再增量组装、重跑 agent:llm:before（插进来的图要经它规范化），然后再取，取空为止。只取不用等描述的前缀（不带图、
+       * 交原图、看不了或描述已写回的；交给它的正文要带描述），不在这里等：没写回的留在待插入里，之后的调用再取，这一轮收尾时转为
+       * 排队、开下一轮（开轮时等它的识别）
        */
-      const ready = acceptsImages
-        ? undefined
-        : (message: IncomingMessage) => !hasImage(message) || !this.caps.media.present || this.described.has(message);
+      const media = this.caps.media;
+      const ready = (message: IncomingMessage) =>
+        !hasImage(message) || !media.present || !media.use.turnImages(message, acceptsImages).wait;
       const insertJoined = async (data: typeof llmBeforeData) => {
         // 还没取走的这一轮在等：其中要等的识别算这一轮里的一步
         for (const message of this.queues.joining(turn)) this.awaiting(message, { id: turnId, acceptsImages });
@@ -1667,27 +1660,37 @@ class DefaultAgent implements AgentService {
       timestamp: at,
     };
 
-    // 多模态：把 attachments 中的 image 项传递给 LLM（视觉模型多模态字段）
+    // 多模态：把 attachments 中的 image 项传递给 LLM（视觉模型多模态字段）。这一轮看不了的图，原因接在正文后面另起一行、记一条
+    // error（只交给这一次，不进归档）
     const imageAtts = message.attachments?.filter(a => a.kind === 'image') ?? [];
+    let note: string | undefined;
     if (imageAtts.length > 0) {
       if (this.caps.media.present) {
-        // media 在场：原样透传。出口形态由 media 的 agent:llm:before 中间件规范化
-        //（describe 剥离 / passthrough 物化），此处不做任何转换——它的描述缓存键与
-        // 动图提示都按 attachment.data 原串命中，改形态会打散。
+        // media 在场：原样透传。交不交原图与形态由 media 的 agent:llm:before 中间件按看图方式定（交原图的规范化，别的剥掉），
+        // 此处不做任何转换——它的描述缓存键与动图提示都按 attachment.data 原串命中，改形态会打散。看不了的原因由它给出
         userMessage.images = imageAtts.map(a => a.data);
+        note = this.caps.media.use.turnImages(message, acceptsImages).note;
       } else if (acceptsImages) {
-        // media 缺席兜底（主模型不能看图时当轮的图不交，正文里的占位照旧）：存储地址（适配器落盘的附件引用）provider 解不了（当 base64 校验，整轮请求被拒，见
+        // media 缺席兜底：存储地址（适配器落盘的附件引用）provider 解不了（当 base64 校验，整轮请求被拒，见
         // test/plugins/media-model-images.test.ts 抬头的 400 事故），经 storage 读出转 data URI，保住「视觉主模型
-        // 直通」的基础体验；读不出（storage 缺席/读失败）就丢弃该图。其余形态（data URI、http(s)、file:// 等）原样
+        // 直通」的基础体验；读不出（storage 缺席/读失败）的不交、写明。其余形态（data URI、http(s)、file:// 等）原样
         // 交给 provider，各按自己的解析器处置。
         const images: string[] = [];
         for (const a of imageAtts) {
           const img = await this.materializeImageWithoutMedia(a.data, a.mimeType);
           if (img) images.push(img);
-          else this.logger.debug(`media 缺席且本地图片附件读取失败，跳过: ${a.data.slice(0, 80)}`);
         }
         if (images.length > 0) userMessage.images = images;
+        const unread = imageAtts.length - images.length;
+        if (unread > 0) note = toSource(t('imagesUnreadable', { count: unread }));
+      } else {
+        // media 缺席、主模型看不了：同看图方式「主模型」的规则，写明原因
+        note = toSource(t('imagesUnviewable', { count: imageAtts.length }));
       }
+    }
+    if (note) {
+      this.logger.error(`这一轮的图看不了${arrivalTag(message)} session=${message.sessionId}：${note}`);
+      userMessage.content = `${content}\n${note}`;
     }
     return userMessage;
   }
@@ -2211,18 +2214,22 @@ class DefaultAgent implements AgentService {
   }
 
   /**
-   * 等这几条输入带的图识别落定（描述写回消息），这一轮被停下时不再等：这一轮的主模型不能看图时，交给它的正文要带描述。media 对同一条
-   * 消息只识别一次，在途的命中那一次，还在等模型时由它报成这一轮里的一步；media 不在时没有描述可等。识别出错照这时的样子交出（告警
-   * 由 media 记）
+   * 等这几条输入里要识图模型描述的图（见 media 的 turnImages）描述写回消息，这一轮被停下时不再等：交给主模型的正文要带描述。media
+   * 对同一条消息只识别一次，在途的命中那一次，还在等模型时由它报成这一轮里的一步；media 不在时没有描述可等。识别出错照这时的样子
+   * 交出（告警由 media 记）
    */
-  private async describedImages(messages: readonly IncomingMessage[], turn: Turn): Promise<void> {
+  private async describedImages(
+    messages: readonly IncomingMessage[],
+    turn: Turn,
+    acceptsImages: boolean,
+  ): Promise<void> {
     if (!this.caps.media.present) return;
     const media = this.caps.media.use;
     const { turnId, controller } = turn;
     const described = Promise.all(
       messages
-        .filter(hasImage)
-        .map(message => media.processMessage(message, { turn: { id: turnId, acceptsImages: false } }).catch(() => {})),
+        .filter(message => hasImage(message) && media.turnImages(message, acceptsImages).wait)
+        .map(message => media.processMessage(message, { turn: { id: turnId, acceptsImages } }).catch(() => {})),
     );
     await untilStopped(described, controller.signal);
   }

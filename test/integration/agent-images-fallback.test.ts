@@ -60,8 +60,11 @@ async function loadStack(
     host.provide.use(storage, fakeStorage);
   }
   if (opts.media) {
-    // 只看图怎么交出：识别什么也不做
-    host.provide.use(media, { processMessage: async () => ({ total: 0, successCount: 0, items: [] }) } as never);
+    // 只看图怎么交出：识别什么也不做，这一轮不等描述
+    host.provide.use(media, {
+      processMessage: async () => ({ total: 0, successCount: 0, items: [] }),
+      turnImages: () => ({}),
+    } as never);
   }
   await app.plugin(memoryInMemoryPlugin);
   await app.plugin(sessionManagerPlugin);

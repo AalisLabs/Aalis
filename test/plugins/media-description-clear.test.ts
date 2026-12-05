@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
+import { llm } from '../../packages/api-llm/src/index.js';
 import { media as mediaService } from '../../packages/api-media/src/index.js';
 import type {} from '../../packages/api-memory/src/index.js'; // declaration merging：memory:clear 钩子类型
 import { processService } from '../../packages/api-process/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { App, provide, services } from '../../packages/core/src/index.js';
+import { App, definePlugin, provide, services } from '../../packages/core/src/index.js';
 import {
   flushDescriptionCache,
   lookupCachedDescription,
@@ -17,6 +18,7 @@ import media from '../../packages/plugin-media/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { visionLLM } from '../fixtures/service-ref.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 
 // ════════════════════════════════════════════════════════════
@@ -32,6 +34,10 @@ import { sessionTableManager } from '../fixtures/session-table.js';
 
 const SNAPSHOT = 'data:/media/descriptions.json';
 const SOURCE = 'media-description';
+/** 识图模型的条目 id：描述缓存按它分键 */
+const M = 'eyes/seer';
+/** 快照里的键：模型条目 id 接来源键 */
+const keyOf = (source: string) => `${M}\n${source}`;
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -79,7 +85,16 @@ async function boot(seed: Record<string, string>, opts: StorageOpts = {}) {
   host.provide.use(sessionManager, sessionTableManager([]));
   host.provide.use(storage, store.service as never);
   await registerNetwork(app);
-  await app.plugin(media, {});
+  await app.plugin(
+    definePlugin({
+      name: 'eyes',
+      uses: { provide },
+      apply({ provide }) {
+        provide.use(llm, visionLLM(M, () => '').instance, { entryId: M });
+      },
+    }),
+  );
+  await app.plugin(media, { visionModel: { provider: 'eyes', model: 'seer' } });
   if (app.plugins.getPlugin(media.name)?.state !== 'active') throw new Error('plugin-media 未激活');
   /** 描述缓存的结果行（文字按原文） */
   const clear = async (req: Omit<HookContextMap['memory:clear'], 'results'>) => {
@@ -109,7 +124,7 @@ describe('本次运行读快照失败（禁写）', () => {
   it('会话级清理删掉内存条目后如实报失败；全局清理（只清一类也一样）照样删掉快照文件，此后会话级清理不再报失败', async () => {
     const { files, clear } = await boot({ [SNAPSHOT]: '[]' }, { readError: 'EACCES: permission denied' });
     const aPath = 'attachments:/onebot_t_group_A/image.aaaa1111aaaa1111.jpg';
-    rememberDescription(aPath, 'A 群语境', false);
+    rememberDescription(M, aPath, 'A 群语境', false);
 
     const session = await clear({ scope: 'session', sessionId: 'onebot:t:group:A' });
     expect(
@@ -120,7 +135,7 @@ describe('本次运行读快照失败（禁写）', () => {
       ['video', false],
     ]);
     expect(session[0].message).toContain('快照未改写');
-    expect(lookupCachedDescription(aPath, false)).toBeNull();
+    expect(lookupCachedDescription(M, aPath, false)).toBeNull();
 
     // 读不出旧快照就无从只删视频描述：只清一类也整份删掉，否则重启后视频描述照样灌回
     const all = await clear({ scope: 'all', types: ['video'] });
@@ -128,12 +143,12 @@ describe('本次运行读快照失败（禁写）', () => {
     expect(files.has(SNAPSHOT), '禁写时也要删掉旧快照，否则重启后描述照样灌回').toBe(false);
 
     // 快照已删：磁盘上没有会在重启时恢复的描述，会话级清理清完内存即成功（删除会话也不再逐次告警）
-    rememberDescription(aPath, 'A 群语境（清空后再识别）', false);
+    rememberDescription(M, aPath, 'A 群语境（清空后再识别）', false);
     expect(await clear({ scope: 'session', sessionId: 'onebot:t:group:A' })).toEqual([
       done('image', '当前会话图片描述缓存已清空（1 条）'),
       done('video', '当前会话视频描述缓存已清空（0 条）'),
     ]);
-    expect(lookupCachedDescription(aPath, false)).toBeNull();
+    expect(lookupCachedDescription(M, aPath, false)).toBeNull();
     expect(files.has(SNAPSHOT), '禁写运行照样不写快照').toBe(false);
   });
 });
@@ -146,46 +161,46 @@ describe('会话级清理（/clear 与删除会话）', () => {
     const bPath = 'attachments:/onebot_t_group_B/image.5555aaaa6666bbbb.jpg';
     const upload = 'data:image/png;base64,QUFB';
     const uploadRef = 'attachments:/onebot_t_group_A/image.9999aaaa0000bbbb.png';
-    rememberDescription(aPath, 'A 群语境', false);
-    rememberDescription(aDetailed, 'A 群语境（详）', false, 'detailed');
-    rememberDescription(bPath, 'B 群语境', false);
-    rememberDescription('attachments:/onebot_t_group_A/image.7777aaaa8888bbbb.jpg', '无语境共享', true);
+    rememberDescription(M, aPath, 'A 群语境', false);
+    rememberDescription(M, aDetailed, 'A 群语境（详）', false, 'detailed');
+    rememberDescription(M, bPath, 'B 群语境', false);
+    rememberDescription(M, 'attachments:/onebot_t_group_A/image.7777aaaa8888bbbb.jpg', '无语境共享', true);
     rememberDescriptionAlias(upload, uploadRef);
-    rememberDescription(upload, 'A 群上传', false);
+    rememberDescription(M, upload, 'A 群上传', false);
 
     expect(await clear({ scope: 'session', sessionId: 'onebot:t:group:A', types: ['vector'] })).toEqual([]);
-    expect(lookupCachedDescription(aPath, false), '类型不含 image 与 video 时不动').toBe('A 群语境');
+    expect(lookupCachedDescription(M, aPath, false), '类型不含 image 与 video 时不动').toBe('A 群语境');
 
     expect(await clear({ scope: 'session', sessionId: 'onebot:t:group:A' })).toEqual([
       done('image', '当前会话图片描述缓存已清空（3 条）'),
       done('video', '当前会话视频描述缓存已清空（0 条）'),
     ]);
-    expect(lookupCachedDescription(aPath, false)).toBeNull();
-    expect(lookupCachedDescription(aDetailed, false, 'detailed')).toBeNull();
-    expect(lookupCachedDescription(upload, false)).toBeNull();
-    expect(lookupCachedDescription(bPath, false)).toBe('B 群语境');
-    expect(lookupCachedDescription('attachments:/onebot_t_group_C/image.7777aaaa8888bbbb.jpg')).toBe('无语境共享');
+    expect(lookupCachedDescription(M, aPath, false)).toBeNull();
+    expect(lookupCachedDescription(M, aDetailed, false, 'detailed')).toBeNull();
+    expect(lookupCachedDescription(M, upload, false)).toBeNull();
+    expect(lookupCachedDescription(M, bPath, false)).toBe('B 群语境');
+    expect(lookupCachedDescription(M, 'attachments:/onebot_t_group_C/image.7777aaaa8888bbbb.jpg')).toBe('无语境共享');
     // 别名已删：同一落盘路径再写一条，按上传来源串查不到
-    rememberDescription(uploadRef, '再次识别', false);
-    expect(lookupCachedDescription(upload, false)).toBeNull();
+    rememberDescription(M, uploadRef, '再次识别', false);
+    expect(lookupCachedDescription(M, upload, false)).toBeNull();
 
     const keys = snapshotKeys(files);
-    expect(keys).toContain(bPath);
-    expect(keys).toContain('7777aaaa8888bbbb');
+    expect(keys).toContain(keyOf(bPath));
+    expect(keys).toContain(keyOf('7777aaaa8888bbbb'));
     expect(keys.some(k => k.includes('/onebot_t_group_A/'))).toBe(false);
   });
 
   it('会话目录里文件名没有内容哈希的（以存储地址为键）：会话级 -t image 删掉它，别的会话的保留', async () => {
     const { clear } = await boot({});
     const drawn = (dir: string) => `attachments:/${dir}/drawn.png`;
-    rememberDescription(drawn('onebot_t_group_D'), '一只画出来的猫');
-    rememberDescription(drawn('onebot_t_group_E'), '另一个群的画');
+    rememberDescription(M, drawn('onebot_t_group_D'), '一只画出来的猫');
+    rememberDescription(M, drawn('onebot_t_group_E'), '另一个群的画');
 
     expect(await clear({ scope: 'session', sessionId: 'onebot:t:group:D', types: ['image'] })).toEqual([
       done('image', '当前会话图片描述缓存已清空（1 条）'),
     ]);
-    expect(lookupCachedDescription(drawn('onebot_t_group_D'))).toBeNull();
-    expect(lookupCachedDescription(drawn('onebot_t_group_E'))).toBe('另一个群的画');
+    expect(lookupCachedDescription(M, drawn('onebot_t_group_D'))).toBeNull();
+    expect(lookupCachedDescription(M, drawn('onebot_t_group_E'))).toBe('另一个群的画');
   });
 
   it('本会话没有带语境的条目 → 回执 0 条，不重写快照', async () => {
@@ -201,16 +216,18 @@ describe('会话级清理（/clear 与删除会话）', () => {
 describe('全局清理（/clear all）', () => {
   it('类型为空时清空两类的内存条目与别名并删掉快照；类型不含 image 与 video 时不动', async () => {
     const seeded = JSON.stringify([
-      ['cccc0000dddd1111', '上次进程的共享描述'],
-      ['attachments:/onebot_t_group_A/image.eeee0000ffff1111.jpg', '上次进程的 A 群语境'],
-      [`dddd0000eeee1111#${VIDEO_VARIANT}`, '上次进程的视频描述'],
+      [keyOf('cccc0000dddd1111'), '上次进程的共享描述'],
+      [keyOf('attachments:/onebot_t_group_A/image.eeee0000ffff1111.jpg'), '上次进程的 A 群语境'],
+      [keyOf(`dddd0000eeee1111#${VIDEO_VARIANT}`), '上次进程的视频描述'],
     ]);
     const { files, clear } = await boot({ [SNAPSHOT]: seeded });
     const remote = 'https://example.invalid/pic.jpg';
     const remoteRef = 'attachments:/onebot_t_group_A/image.1234123412341234.jpg';
     rememberDescriptionAlias(remote, remoteRef);
-    rememberDescription(remote, '经别名的描述');
-    await vi.waitFor(() => expect(lookupCachedDescription('attachments:/x/image.cccc0000dddd1111.png')).not.toBeNull());
+    rememberDescription(M, remote, '经别名的描述');
+    await vi.waitFor(() =>
+      expect(lookupCachedDescription(M, 'attachments:/x/image.cccc0000dddd1111.png')).not.toBeNull(),
+    );
 
     expect(await clear({ scope: 'all', types: ['vector'] })).toEqual([]);
     expect(files.has(SNAPSHOT)).toBe(true);
@@ -222,13 +239,13 @@ describe('全局清理（/clear all）', () => {
     ]);
     expect(results[0].message).toMatch(/^所有图片描述缓存已清空/); // 模块级缓存跨用例共享，条数不定
     expect(files.has(SNAPSHOT)).toBe(false);
-    expect(lookupCachedDescription('attachments:/x/image.cccc0000dddd1111.png')).toBeNull();
-    expect(lookupCachedDescription('attachments:/x/video.dddd0000eeee1111.mp4', true, VIDEO_VARIANT)).toBeNull();
-    expect(lookupCachedDescription('attachments:/onebot_t_group_A/image.eeee0000ffff1111.jpg', false)).toBeNull();
-    expect(lookupCachedDescription(remote)).toBeNull();
+    expect(lookupCachedDescription(M, 'attachments:/x/image.cccc0000dddd1111.png')).toBeNull();
+    expect(lookupCachedDescription(M, 'attachments:/x/video.dddd0000eeee1111.mp4', true, VIDEO_VARIANT)).toBeNull();
+    expect(lookupCachedDescription(M, 'attachments:/onebot_t_group_A/image.eeee0000ffff1111.jpg', false)).toBeNull();
+    expect(lookupCachedDescription(M, remote)).toBeNull();
     // 别名已清：落盘路径的内容哈希键再有描述，按原始 URL 也查不到
-    rememberDescription(remoteRef, '新描述');
-    expect(lookupCachedDescription(remote)).toBeNull();
+    rememberDescription(M, remoteRef, '新描述');
+    expect(lookupCachedDescription(M, remote)).toBeNull();
 
     // 快照本就不存在时照样成功
     expect((await clear({ scope: 'all' })).every(r => r.success)).toBe(true);
@@ -237,7 +254,7 @@ describe('全局清理（/clear all）', () => {
   it('等在途的落盘写完再删：清理之前的内容不会在删除之后写回', async () => {
     const write = gate();
     const { files, clear } = await boot({}, { writeGate: write.wait });
-    rememberDescription('attachments:/onebot_t_group_A/image.abab0000abab0000.jpg', '清理之前的描述');
+    rememberDescription(M, 'attachments:/onebot_t_group_A/image.abab0000abab0000.jpg', '清理之前的描述');
     const flushing = flushDescriptionCache(); // 写盘停在半途
     const clearing = clear({ scope: 'all' });
     write.release();
@@ -248,12 +265,12 @@ describe('全局清理（/clear all）', () => {
 
   it('等启动灌回完成再清：快照里的旧描述不会在清理之后灌回内存', async () => {
     const read = gate();
-    const seed = { [SNAPSHOT]: JSON.stringify([['cdcd0000cdcd0000', '快照里的旧描述']]) };
+    const seed = { [SNAPSHOT]: JSON.stringify([[keyOf('cdcd0000cdcd0000'), '快照里的旧描述']]) };
     const { clear } = await boot(seed, { readGate: read.wait });
     const clearing = clear({ scope: 'all' }); // 灌回还停在读盘
     read.release();
     expect((await clearing).every(r => r.success)).toBe(true);
-    expect(lookupCachedDescription('attachments:/x/image.cdcd0000cdcd0000.png')).toBeNull();
+    expect(lookupCachedDescription(M, 'attachments:/x/image.cdcd0000cdcd0000.png')).toBeNull();
   });
 
   it('排到时本插件这次激活已开始关闭：不清，回执报中止原因，快照不动', async () => {
@@ -289,38 +306,40 @@ describe('按类型对称（视频描述归 video）', () => {
     rememberDescriptionAlias(remoteVideo, remoteVideoRef);
     rememberDescriptionAlias(remoteImage, remoteImageRef);
     expect(await svc.describeVideo(video)).toBe('视频描述 1');
-    rememberDescription(image, '图片描述');
+    rememberDescription(M, image, '图片描述');
 
     expect(await clear({ scope: 'all', types: ['image'] })).toEqual([done('image', '所有图片描述缓存已清空（1 条）')]);
-    expect(lookupCachedDescription(image)).toBeNull();
+    expect(lookupCachedDescription(M, image)).toBeNull();
     expect(await svc.describeVideo(video), '视频描述不该被 -t image 清掉').toBe('视频描述 1');
-    expect(snapshotKeys(files), '只清图片时重写快照，视频描述留在里面').toEqual([`5555bbbb6666cccc#${VIDEO_VARIANT}`]);
+    expect(snapshotKeys(files), '只清图片时重写快照，视频描述留在里面').toEqual([
+      keyOf(`5555bbbb6666cccc#${VIDEO_VARIANT}`),
+    ]);
     // 指向 images/ 的别名已删、指向 videos/ 的保留
-    rememberDescription(remoteImageRef, '图片描述（再识别）');
-    expect(lookupCachedDescription(remoteImage)).toBeNull();
-    rememberDescription(remoteVideoRef, '经别名的视频描述', true, VIDEO_VARIANT);
-    expect(lookupCachedDescription(remoteVideo, true, VIDEO_VARIANT)).toBe('经别名的视频描述');
+    rememberDescription(M, remoteImageRef, '图片描述（再识别）');
+    expect(lookupCachedDescription(M, remoteImage)).toBeNull();
+    rememberDescription(M, remoteVideoRef, '经别名的视频描述', true, VIDEO_VARIANT);
+    expect(lookupCachedDescription(M, remoteVideo, true, VIDEO_VARIANT)).toBe('经别名的视频描述');
 
     // 会话级 -t video：视频描述按内容哈希跨会话共享、不删；指向本会话 videos/ 的别名删掉，别的会话的保留；
     // 带语境的图片描述不动
     const bRemoteVideo = 'https://example.invalid/b.mp4';
     const bVideoRef = 'attachments:/onebot_t_group_B/video.abab0000cdcd1111.mp4';
     rememberDescriptionAlias(bRemoteVideo, bVideoRef);
-    rememberDescription(image, 'A 群语境', false);
+    rememberDescription(M, image, 'A 群语境', false);
     expect(await clear({ scope: 'session', sessionId: 'onebot:t:group:A', types: ['video'] })).toEqual([
       done('video', '当前会话视频描述缓存已清空（0 条）'),
     ]);
-    expect(lookupCachedDescription(image, false)).toBe('A 群语境');
-    expect(lookupCachedDescription(remoteVideo, true, VIDEO_VARIANT)).toBeNull();
-    rememberDescription(bVideoRef, 'B 群视频', true, VIDEO_VARIANT);
-    expect(lookupCachedDescription(bRemoteVideo, true, VIDEO_VARIANT)).toBe('B 群视频');
+    expect(lookupCachedDescription(M, image, false)).toBe('A 群语境');
+    expect(lookupCachedDescription(M, remoteVideo, true, VIDEO_VARIANT)).toBeNull();
+    rememberDescription(M, bVideoRef, 'B 群视频', true, VIDEO_VARIANT);
+    expect(lookupCachedDescription(M, bRemoteVideo, true, VIDEO_VARIANT)).toBe('B 群视频');
 
     expect(await clear({ scope: 'all', types: ['video'] })).toEqual([done('video', '所有视频描述缓存已清空（3 条）')]);
     const keys = snapshotKeys(files);
     expect(keys.some(k => k.endsWith(`#${VIDEO_VARIANT}`))).toBe(false);
-    expect(keys).toContain('1212343456567878');
-    expect(lookupCachedDescription(remoteImageRef)).toBe('图片描述（再识别）');
-    expect(lookupCachedDescription(image, false)).toBe('A 群语境');
+    expect(keys).toContain(keyOf('1212343456567878'));
+    expect(lookupCachedDescription(M, remoteImageRef)).toBe('图片描述（再识别）');
+    expect(lookupCachedDescription(M, image, false)).toBe('A 群语境');
     expect(await svc.describeVideo(video), '视频描述已清，应重新识别').toBe('视频描述 2');
   });
 });

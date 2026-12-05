@@ -126,8 +126,8 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
         description:
           '查看一张图片或动图的内容：image 写会话里的附件引用（工具结果里的 ref、历史消息里的 `[图片 | ref:…]`）或网络 URL，' +
           '本机文件用 path。会话里的图能看本会话收到或产生的；别的会话的按 owner 给这个会话设的取用范围。\n' +
-          '按当前配置交付：或把图片直接随结果交给你查看（此时 prompt/detail_level 不生效；若你看不到图片，请如实说明），' +
-          '或返回图像识别模型的文字描述。\n' +
+          '按这个会话的看图方式交付：或把图片直接随结果交给你查看（此时 prompt/detail_level 不生效；若你看不到图片，请如实说明），' +
+          '或返回识图模型的文字描述；看不了时返回原因。\n' +
           '支持自定义提示词，例如：「提取图中所有文字」「描述 UI 布局」「找到按钮位置」等。\n' +
           '\n' +
           '**关于 detail_level（详略级别）**：\n' +
@@ -187,14 +187,17 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
           .filter(Boolean)
           .join('\n');
 
+        // 按这个会话的看图方式（主模型能不能看图是这次调用的 acceptsImages，agent 按模型登记的能力填；只读 content 的
+        // mcp-server / workflow 不给，按看不了算）：交原图时图片随工具结果交出（规范化 + 动图抽帧与当轮附件同一出口），不经识图
+        // 模型；交描述时由识图模型出文字；看不了时回原因，不读图
+        const route = svc.route(callCtx.sessionId, callCtx.platform, callCtx.acceptsImages === true);
+        if (typeof route === 'object') return JSON.stringify({ error: toSource(route.reason) });
+
         const source = await imageOf(args, callCtx);
         if ('error' in source) return JSON.stringify(source);
         const imageUrl = source.url;
 
-        // 这次调用的主模型能看图（acceptsImages，agent 按模型登记的能力填）且交付不是转文字：图片随工具结果交出
-        // （规范化 + 动图抽帧与当轮附件同一出口），不经识别模型。不能看图的会话与只读 content 的
-        // mcp-server / workflow 照常走识别模型出文字，配置强制直通也一样：结果里的图交不到模型。
-        if (callCtx.acceptsImages && svc.resolveDelivery(true) === 'passthrough') {
+        if (route === 'images') {
           // 先在工具层读到字节、按文件头认是图片（data URI 写的类型不看）：原样交给主请求的话，链接失效 / 不是图片会变成
           // 整轮 400，模型没有机会纠正；读不到或不是图片留在工具层返回错误，模型可换路。网址经受保护的下载读进内存，不落临时文件
           const web = isWebUrl(imageUrl);
@@ -207,7 +210,6 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
           }
           const images = await svc.transformModelImages(
             [`data:${format.mime};base64,${Buffer.from(bytes).toString('base64')}`],
-            'passthrough',
             callCtx.signal,
           );
           if (images.length === 0) return JSON.stringify({ error: '图片无法读取或转换为可发送形态' });
@@ -228,11 +230,10 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
           sessionId: callCtx.sessionId,
           signal: callCtx.signal,
         });
-        // 描述是识别模型从外来的图里读出的：图里的字可能是冲着模型写的指令，与抓取的网页一样标成外部数据
+        // 描述是识别模型从外来的图里读出的：图里的字可能是冲着模型写的指令，与抓取的网页一样标成外部数据。识图模型用不了、
+        // 识别出错时 describeImage 抛出原因，交回给模型
         return JSON.stringify(
-          desc
-            ? { description: wrapUntrustedContent(desc, '图片识别结果') }
-            : { error: '没有可用的视觉模型或识别失败' },
+          desc ? { description: wrapUntrustedContent(desc, '图片识别结果') } : { error: '识图模型没有返回内容' },
         );
       } catch (err) {
         return JSON.stringify({ error: err instanceof Error ? err.message : String(err) });

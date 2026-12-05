@@ -1018,6 +1018,15 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/cli：终端的聊天区不收 `rewind` 条目，同计划、用量与排着的输入；终端不出回滚入口。
 - @aalis/plugin-workflow：编排的 `event` 触发器不能订阅 `checkpoint:changed`（负载带会话 id）。
 
+### 看图方式四档，识图模型只用选的那个，前台与后台的识图模型分开
+
+能不能看图只看模型服务里登记的看图能力（端点报告或单模型能力覆盖），主模型与识图模型都一样；识图模型留空时不再按优先级自动挑一个能看图的模型；看不了时这一轮照常回话，交给她的正文写明原因与去哪改。
+
+- @aalis/plugin-media（破坏性）：去掉 `vision.prefer` 与 `vision.delivery`。加按会话设的 `visionMode`（看图方式：`auto` 默认、`main`、`model`、`off`）、`visionModel`（识图模型）与 `backgroundVisionModel`（后台识图模型，留空跟随识图模型），加 `vision.background`（后台识图，默认开）。识图模型没选、不在模型服务里、没登记看图能力都算用不了，不按优先级另挑，识别失败也不换模型；原先 `vision.prefer` 留空或没命中时取优先级最高的能看图的处理器。前台（要她回的那一轮要描述时、`analyze_image`）用识图模型，后台（一到就开始的识别、判定与归档等的那一次、视频的帧）用后台识图模型；两者是同一个时这一轮等后台那一次，不同时前台另识别一次、另算识别上限，前台写回的描述不被后台的盖掉。前台识别失败的描述位写「获取或识别失败（<原因>），内容未知」，记一条 error；后台的模型用不了时图只落盘写引用，记一条 warn（同一原因一次）。关了生成描述（`vision.recognizeOnArrival`）时前台也不识别。描述缓存按模型分键，快照里不带模型的旧键不再灌回，换上后各图按模型重新识别一次。去掉「没有能看图的模型时这条消息另加一行 `[附了 N 张图，当前无法查看]`」：看不了的原因改由 agent 接在交给模型的正文后面，不进聊天记录。一条消息里的图与语音、视频分成两部分并发处理，进度各报各的（两样都要等时这一轮里是两步）；输入阶段的中间件只等语音、视频。`analyze_image` 先按看图方式定交原图还是交识图模型的描述，看不了时回原因、不读图。诊断 `media.vision` 按全局层的识图模型（与另选了的后台识图模型）报，详情是用不了的原因。新可选依赖 `session-settings`、`host-config`。
+- @aalis/api-media（破坏性）：删 `MediaService.registerProcessor`、`MediaService.describe` 与 `DescribeOptions`；别的图像识别服务写成在 `capabilities` 里声明 vision 的模型服务提供者，在看图设置里选它。加 `turnImages(msg, acceptsImages)` 与类型 `TurnImages`：这一轮怎么看这条的图，交原图时都不给，`wait` 是还要等识图模型的描述，`note` 是看不了时写给主模型的一行原因。`processMessage` 带 `options.turn` 且给了 `acceptsImages` 时按看图方式开始前台识图。`DescribeImageOptions` 加 `background`（后台识别，用后台识图模型；关了生成描述或后台识图、看图方式不识别、后台识图模型用不了时回空串），不带时看图方式不识别、识图模型用不了时抛出原因；`sessionId` 另用来取这个会话的看图方式与识图模型。`DescribeVideoOptions` 加 `sessionId`。`lookupDescription` 加可选的 `sessionId`，先按这个会话的后台识图模型、再按识图模型查。去掉对 @aalis/api-llm 的依赖。
+- @aalis/plugin-agent：输入带的图按 media 的 `turnImages` 定，要等描述的才在归档之前带上这一轮等（原先主模型不能看图时都等），插入点只取不用等的；看不了的，media 交回的原因接在这条输入交给模型的正文后面另起一行，记一条 error，不进聊天记录。没装 media 时，主模型能看图而存储地址读不出的图写明几张读不出（原先只记 debug、丢掉），主模型看不了时写明（原先什么也不说）。
+- @aalis/plugin-webui-client：模型下拉里登记了看图能力的模型写「（能看图）」。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

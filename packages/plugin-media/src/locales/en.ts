@@ -6,20 +6,31 @@ export default defineLocale<Source>()({
   recognitionTimeoutMsLabel: 'Recognition limit per message (ms)',
   recognitionTimeoutMsDescription:
     "How long recognizing one message's attachments (images, audio, video) may take in total, from the start of processing; when it is reached, what is still being recognized stops and what has not started is not started, and both count as failed. The image-viewing tool is not bound by it. Must be a positive integer, otherwise the instance goes into error",
+  visionModeLabel: 'How images are seen',
+  visionModeAuto:
+    "Auto: the original image goes to this turn's main model when it is registered as able to see images, otherwise the vision model writes a description",
+  visionModeMain:
+    "Main model: the original image goes to this turn's main model (animated images are split into stills); nothing can be seen when the main model is not registered as able to see images",
+  visionModeModel: 'Vision model: the vision model writes a description and the main model only reads it',
+  visionModeOff:
+    'Off: images in this session are never recognized (not on arrival either); only references are kept, and the image-viewing tool cannot look at them',
+  visionModeDescription:
+    'Who looks at the images a turn brings and the ones the image-viewing tool is asked about. Whether a model can see images depends only on the vision capability registered with the model service (reported by the endpoint or overridden per model). When the images cannot be seen, the turn still replies, the text handed to her says why and how to fix it, and the log gets an error. Can be set per session',
+  visionModelLabel: 'Vision model',
+  visionModelDescription:
+    'The model that writes descriptions when a turn she is answering needs them; the image-viewing tool uses it too. Only models registered with the model service as able to see images count; when none is chosen, the model is gone, or it is not registered as able to see images, nothing can be seen, and a failed recognition does not switch to another model. Can be set per session',
+  visionModelUnset: 'None (images cannot be seen)',
+  backgroundVisionModelLabel: 'Background vision model',
+  backgroundVisionModelDescription:
+    'The model for images in messages she is not asked to answer (recognized on arrival), for describing images she sends, for images in forwarded messages, and for video frames. Empty = same as the vision model. When it cannot be used, those images are kept as references only and the log gets a warning. Can be set per session',
+  backgroundVisionModelUnset: 'Same as the vision model',
   visionLabel: 'Image recognition',
-  visionPreferLabel: 'Recognition model',
-  visionPreferDescription:
-    'The model that turns images into text descriptions. Empty = automatically pick the image-capable model with the highest priority.',
   recognizeOnArrivalLabel: 'Recognize images on arrival',
   recognizeOnArrivalDescription:
-    'On: images are recognized as they arrive, and the descriptions go into the history where memory search can find them. Off: only image references are kept and the main model looks when it needs to; image contents cannot be found by search.',
-  deliveryLabel: 'How the main model sees images',
-  deliveryAuto:
-    'Auto: pass the original image through when the main model has vision, otherwise hand it to the recognition model to turn into text',
-  deliveryPassthrough:
-    'Pass through: the original image goes to the main model (animated images are split into stills; needs vision on the main model)',
-  deliveryDescribe: 'To text: always described by the recognition model; the main model only reads the text',
-  deliveryDescription: "Decides how this turn's attachments and analyze_image results are delivered.",
+    'Master switch for descriptions. On: images are recognized as they arrive (with background recognition off, only the images a turn she is answering needs described), and the descriptions go into the history where memory search can find them. Off: no descriptions are made; images are kept as references only, the original still goes to a main model that can see images, and when the vision model would be used she only sees the reference and can look with the image-viewing tool.',
+  backgroundLabel: 'Background recognition',
+  backgroundDescription:
+    'On: images in messages she is not asked to answer are also recognized on arrival with the background vision model, and the descriptions go into the history. Off: only the images a turn she is answering needs described are recognized; other images are kept as references only.',
   visionMaxTokensLabel: 'Max description tokens',
   visionMaxTokensDescription:
     'Only guards against runaway output; when the model stops at the limit, the end of the description says so. Must be a positive integer, otherwise the instance goes into error',
@@ -75,12 +86,24 @@ export default defineLocale<Source>()({
     'When on, recent chat history goes to the model along with images, audio and video, so it can recognize them in context. No effect on Whisper-style speech recognition backends.',
   contextHistoryMaxMessagesLabel: 'Max context messages',
   visionUnavailable:
-    'The image recognition plugin is installed, but no recognition model can see images: images are still saved, but the main model cannot see their content',
-  visionUnavailableFix:
-    'Add a model that can see images in the model services, then choose it under “Image recognition → Recognition model” in “Multimodal media recognition” (left empty, one is chosen automatically)',
+    'The vision model cannot be used: images are still kept, but turns that need the vision model to describe them cannot see them',
+  backgroundVisionUnavailable:
+    'The background vision model cannot be used: images in messages she is not asked to answer get no description',
+  visionOff:
+    "Images in this session are set to Off; to see images, change 'How images are seen' in the session settings or in the configuration of Multimodal media recognition",
+  mainModelBlind:
+    "Images go to the main model, but this turn's main model is not registered as able to see images: mark it as able to see images in the model service, or set 'How images are seen' to Auto or Vision model",
+  visionModelUnsetReason:
+    'No {field} chosen: choose a model registered with the model service as able to see images in the configuration of Multimodal media recognition or in the session settings',
+  visionModelAbsent:
+    '{field} {model} is gone: choose another in the configuration of Multimodal media recognition or in the session settings, or add it back to the model service',
+  visionModelBlind:
+    '{field} {model} is not registered with the model service as able to see images: mark it as able to see images there, or choose another model',
+  unviewableNote: '[{count, plural, one {# image} other {# images}} attached, cannot be seen: {reason}]',
+  unrecognizedBecause: 'Could not fetch or recognize ({reason}); content unknown',
   snapshotUnreadable:
     '{count, plural, one {# entry was} other {# entries were}} deleted from memory, but this run could not read the description snapshot, so the snapshot on disk was not rewritten and {count, plural, one {it} other {they}} will come back after a restart',
-  visionReady: 'Image recognition is available; recognition model: {model}',
+  visionReady: 'Image recognition is available; vision model: {model}',
   clearTypeImage: 'Image cache',
   clearTypeVideo: 'Video cache',
   kindImage: 'image',

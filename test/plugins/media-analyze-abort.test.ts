@@ -4,13 +4,12 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { ChatModelRequest, LLMModel } from '../../packages/api-llm/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
-import { scanLLMProcessors } from '../../packages/plugin-media/src/llm-adapter.js';
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { registerMediaTools } from '../../packages/plugin-media/src/tools.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { gif } from '../fixtures/file-heads.js';
-import { emptyMediaCaps, fixedRef, ref } from '../fixtures/service-ref.js';
+import { emptyMediaCaps, fixedRef, modelRef, ref } from '../fixtures/service-ref.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { boundNetwork } from '../helpers/bound-network.js';
 
@@ -26,8 +25,8 @@ const logger = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {
 const PNG = `data:image/png;base64,${Buffer.from('89504e470d0a1a0a', 'hex').toString('base64')}`;
 const ANIMATED_GIF = `data:image/gif;base64,${Buffer.from(gif(2)).toString('base64')}`;
 
-/** delivery 'auto'：主模型能看图（工具上下文的 acceptsImages）时走直通分支；activation 是 media 这次激活的中止信号 */
-function setup(delivery: 'describe' | 'auto' = 'describe', activation = new AbortController()) {
+/** 看图方式 auto：主模型能看图（工具上下文的 acceptsImages）时走交原图那一支；activation 是 media 这次激活的中止信号 */
+function setup(visionMode: 'model' | 'auto' = 'model', activation = new AbortController()) {
   const requests: ChatModelRequest[] = [];
   const vision: LLMModel = {
     id: 'zz-vision',
@@ -44,25 +43,20 @@ function setup(delivery: 'describe' | 'auto' = 'describe', activation = new Abor
   };
   const cfg = {
     recognitionTimeoutMs: 60_000,
-    vision: { recognizeOnArrival: true, delivery, maxTokens: 300, think: false, prompt: '' },
+    vision: { recognizeOnArrival: true, background: true, maxTokens: 300, think: false, prompt: '' },
     audio: { maxTokens: 1024, think: true },
     video: { maxTokens: 300, think: false },
     animatedImage: { maxFrames: 4 },
   } as unknown as MediaConfigResolved;
   const svc = new MediaServiceImpl(
-    { ...emptyMediaCaps(logger), lifecycle: fixedRef({ signal: activation.signal } as never) },
+    {
+      ...emptyMediaCaps(logger),
+      llm: ref([{ instance: vision, contextId: 'zz-provider/zz-vision' }]),
+      lifecycle: fixedRef({ signal: activation.signal } as never),
+      visionSettings: () => ({ visionMode, visionModel: modelRef('zz-provider/zz-vision') }),
+    },
     cfg,
   );
-  for (const processor of scanLLMProcessors(
-    {
-      llm: ref([{ instance: vision, contextId: 'zz-provider/zz-vision', priority: 0 }]),
-      logger,
-      signal: new AbortController().signal,
-    },
-    { vision: { maxTokens: 2048 }, audio: { maxTokens: 2048 } },
-  )) {
-    svc.registerProcessor(processor);
-  }
   let analyze: Omit<RegisteredTool, 'pluginName'> | undefined;
   registerMediaTools(
     {
@@ -131,7 +125,7 @@ describe('analyze_image 可转后台', () => {
 
   it('调用方没中止、media 停用：识图的模型调用随之停住、回错', async () => {
     const activation = new AbortController();
-    const { analyze, requests } = setup('describe', activation);
+    const { analyze, requests } = setup('model', activation);
     const pending = analyze.handler(
       { image: PNG, task: '看看是什么' },
       toolContext({ sessionId: 's', signal: new AbortController().signal }),
@@ -173,7 +167,7 @@ describe('analyze_image 可转后台', () => {
 
   it('调用方不给信号、抽帧途中 media 停用：中止信号交给已调用的抽帧工具，停下回错', async () => {
     const activation = new AbortController();
-    const { requests, svc } = setup('describe', activation);
+    const { requests, svc } = setup('model', activation);
     const calls = frameTools('ffprobe');
     const pending = svc.describeImage(ANIMATED_GIF, { noCache: true });
     await vi.waitFor(() => expect(calls.map(c => c.cmd)).toEqual(['ffprobe']));
@@ -187,7 +181,7 @@ describe('analyze_image 可转后台', () => {
     const activation = new AbortController();
     const { svc } = setup('auto', activation);
     const calls = frameTools('ffprobe');
-    const pending = svc.transformModelImages([ANIMATED_GIF], 'passthrough');
+    const pending = svc.transformModelImages([ANIMATED_GIF]);
     await vi.waitFor(() => expect(calls.map(c => c.cmd)).toEqual(['ffprobe']));
     activation.abort();
     expect(calls[0].signal?.aborted).toBe(true);

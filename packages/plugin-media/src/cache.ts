@@ -5,7 +5,8 @@
 // 复用 vision 识别结果。值**只存裸描述**：ref 标记等包装由各消费点按自己的
 // 形态重建，存格式化文本会让另一侧拿到嵌套包装（[图片: [图片 | ref:...]]）。
 //
-// 键：会话附件的存储地址带着会话目录（`attachments:/{会话目录}/{原文件名}.{内容哈希}.{扩展名}`，见 @aalis/api-media 的
+// 键按识别它的模型分开：`<模型条目 id>\n<来源键>`，前台的识图模型与后台识图模型各存各的，换了模型的不拿别的模型写的描述。
+// 来源键：会话附件的存储地址带着会话目录（`attachments:/{会话目录}/{原文件名}.{内容哈希}.{扩展名}`，见 @aalis/api-media 的
 // 会话附件约定），同一张图在不同群会落成两个地址。**无上下文**的描述取文件名里的内容哈希（api-media 的 contentHashOf）
 // 做键，让表情包这类高频重复内容跨会话只识别一次；**带会话上下文**的描述（contextHistory 开启、识别时带上了会话语境）
 // 与不是会话附件的存储地址用存储地址做键，只在本会话内复用——否则等于把 A 群的语境搬进 B 群。
@@ -119,27 +120,27 @@ function resolveAlias(source: string): string {
  * 那它就是「这张图在这个群此刻的解读」，复用到别的群等于把 A 群的语境搬进 B 群。
  * 这类描述退回按存储地址（含会话目录）做键，只在本会话内复用。
  */
-export function rememberDescription(key: string, raw: string, shareable = true, variant?: string): void {
+export function rememberDescription(model: string, key: string, raw: string, shareable = true, variant?: string): void {
   if (!raw) return;
-  cache.set(cacheKey(key, shareable, variant), raw);
+  cache.set(cacheKey(model, key, shareable, variant), raw);
   schedulePersist();
 }
 
 /** 查询缓存。命中且未过期返回字符串，否则返回 null（有界 Map 自行处理过期与淘汰）。 */
-export function lookupCachedDescription(key: string, shareable = true, variant?: string): string | null {
-  return cache.get(cacheKey(key, shareable, variant)) ?? null;
+export function lookupCachedDescription(model: string, key: string, shareable = true, variant?: string): string | null {
+  return cache.get(cacheKey(model, key, shareable, variant)) ?? null;
 }
 
 /**
- * 最终缓存键：别名解析 → 内容哈希（shareable）→ 可选的变体后缀。
+ * 最终缓存键：模型条目 id，接别名解析 → 内容哈希（shareable）→ 可选的变体后缀。
  * variant 是 describeImage 的非默认详略档（casual/detailed/professional）：同一张图按档位各存一条，
  * 默认档（auto）与到达识别共用无后缀的那条。后缀加在哈希之后，别名与跨会话共享对各档同样生效。
  * describeVideo 的视频描述带 {@link VIDEO_VARIANT} 后缀。
  */
-function cacheKey(key: string, shareable: boolean, variant?: string): string {
+function cacheKey(model: string, key: string, shareable: boolean, variant?: string): string {
   const src = resolveAlias(key);
   const base = shareable ? descriptionKey(src) : src;
-  return variant ? `${base}#${variant}` : base;
+  return `${model}\n${variant ? `${base}#${variant}` : base}`;
 }
 
 /**
@@ -158,6 +159,7 @@ export function loadDescriptionCache(logger: CacheLogger): Promise<number> {
       let n = 0;
       for (const pair of parsed) {
         if (!Array.isArray(pair) || typeof pair[0] !== 'string' || typeof pair[1] !== 'string') continue;
+        if (!isDurableKey(pair[0])) continue;
         cache.set(pair[0], pair[1]);
         n++;
       }
@@ -207,7 +209,7 @@ export async function closeDescriptionCache(): Promise<void> {
  * 另一类留在快照里。本次运行因读快照失败而禁写时，全局清理一律删掉快照文件：读不出就无从只删一类，
  * 那份旧快照里也有要清的描述；另一类随之从磁盘上消失，代价只是重启后重新识别。
  *
- * 传会话只删键与别名落在这个会话的附件目录下（`attachments:/<会话目录>/`）的：带该会话语境的描述以存储地址为键；
+ * 传会话只删来源键与别名落在这个会话的附件目录下（`attachments:/<会话目录>/`）的：带该会话语境的描述以存储地址为键；
  * 内容哈希键跨会话共享，无从按会话归属，保留。别名不进快照，删掉了条目时重写快照。禁写时磁盘上的旧快照无从改写，内存侧清完后抛错说明；本次运行里全局清理已删掉快照文件时不抛，
  * 那时磁盘上已没有会在重启时恢复的描述。
  *
@@ -226,7 +228,7 @@ export function clearDescriptionCache(
     const removed: Record<DescriptionKind, number> = { image: 0, video: 0 };
     for (const [key] of cache.entries()) {
       const kind = kindOfKey(key);
-      if (kinds.includes(kind) && inScope(key)) {
+      if (kinds.includes(kind) && inScope(sourceKeyOf(key))) {
         cache.delete(key);
         removed[kind]++;
       }
@@ -263,10 +265,19 @@ function kindOfRef(ref: string): DescriptionKind {
   return Object.values(MEDIA_FORMATS).some(f => f.kind === 'video' && f.ext === ext) ? 'video' : 'image';
 }
 
-/** 可进快照的键：落盘的两种键，内容哈希键与存储地址键（都可带详略档或视频后缀）。 */
+/** 键里的来源键（模型之后的部分） */
+function sourceKeyOf(key: string): string {
+  return key.slice(key.indexOf('\n') + 1);
+}
+
+/**
+ * 可进快照的键：带模型、来源键是落盘的两种之一，内容哈希键与存储地址键（都可带详略档或视频后缀）。快照只灌回这种键：
+ * 不带模型的条目查不到，不收
+ */
 function isDurableKey(key: string): boolean {
-  const base = key.replace(/#[a-z]+$/, '');
-  return /^[0-9a-f]{16}$/.test(base) || isStorageUri(base);
+  const cut = key.indexOf('\n');
+  const base = key.slice(cut + 1).replace(/#[a-z]+$/, '');
+  return cut > 0 && (/^[0-9a-f]{16}$/.test(base) || isStorageUri(base));
 }
 
 function queueSnapshotIO<T>(op: () => Promise<T>): Promise<T> {

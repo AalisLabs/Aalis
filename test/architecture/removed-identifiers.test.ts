@@ -116,6 +116,8 @@ const REMOVED: Array<[string, string]> = [
   ['inferSessionScope', '按会话 id 约定推断会话类型与目标，由会话记下的聊天窗口 originChat 取代'],
   ['OWNER_ENTRY_PLATFORMS', '会话管理按入口平台名单判自动标题，由会话的创建来源 createdFrom 取代'],
   ['agent.historyLimit', '对话代理按运行态配置读历史条数的写法：historyLimit 是可按会话覆盖的字段，经读取器读'],
+  ['registerProcessor', '媒体服务登记外部识别处理器：识图只用看图设置里选的、模型服务登记了看图能力的模型'],
+  ['DescribeOptions', '媒体服务按附件种类自动选处理器的批量识别 describe 与它的选项'],
   ['RoomAudience', '会话的受众（按会话 id 推出），由聊天窗口 originChat 的类型名与多方标记取代'],
   ['AUDIENCE_NAMES', '白纸插件里受众条目的称呼，由层表的称呼加平台与类型名取代'],
   ['resolveSessionOrigin', '按会话 id 推出出生平台与受众，由会话记下的出生平台与聊天窗口取代'],
@@ -627,6 +629,8 @@ const REMOVED_IN_PACKAGE: Array<[string, string, string]> = [
   ['plugin-session-server', 'fileNames', '存档只记文件名的附件清单，由登记的键 Attachments（种类、名字与地址）取代'],
   ['plugin-session-server', 'listLLMModels', '会话设置写死的可选项，可选项改由字段的 dynamicOptions 指向提供它的服务'],
   ['plugin-session-server', 'api-llm', '会话设置写死的可选项（模型列表）'],
+  // 常见的词，只在媒体插件里查
+  ['plugin-media', 'delivery', '看图的交付方式（vision.delivery），由按会话设的看图方式 visionMode 取代'],
   ['plugin-session-server', 'api-persona', '会话设置写死的可选项（人设列表）'],
   ['api-session-protocol', 'sessionDefaults', '写路径不带子会话默认值：新界面没有编辑它的地方'],
   ['plugin-session-server', 'sessionDefaults', '写路径不带子会话默认值：新界面没有编辑它的地方'],

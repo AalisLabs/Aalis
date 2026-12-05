@@ -121,6 +121,7 @@ async function boot(
   await app.plugin(host, {});
   await registerNetwork(app);
   await app.plugin(mediaPlugin, {
+    visionModel: { provider: 'fake-host', model: 'seer' },
     video: { mode: video },
     audio: { mode: 'enabled' },
     contextHistory: { enabled: false },

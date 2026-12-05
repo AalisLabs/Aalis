@@ -1,13 +1,13 @@
 # media 服务
 
-`media` 把「媒体 → 文本」的多模态识别（图片描述、音频转写描述、视频抽帧加音轨）抽象成一个统一调度器。上层——输入阶段的中间件、工具、适配器——只需要向 `media` 提问，由它在一个 processor 池里仲裁并执行。这个池由「vision/audio LLM」与「独立的 ASR/Whisper backend」共同组成。
+`media` 把「媒体 → 文本」的多模态识别（图片描述、音频转写描述、视频抽帧加音轨）抽象成一个统一调度器。上层——输入阶段的中间件、工具、适配器——只需要向 `media` 提问，由它选模型执行：图（含视频与动图的帧）交给配置里选的识图模型，音频在「能识别音频的 LLM」与「独立的 ASR/Whisper backend」组成的处理器池里选。
 
 - **服务注册名**：`'media'`（描述符 `media`，消费方经 `media.use` 调用）。
-- **契约包**：`@aalis/api-media`。契约除了服务本身，还导出底层的 `MediaProcessor` 抽象。你写「非 LLM、非音频的媒体 backend」时实现 `MediaProcessor` 再 `registerProcessor`（音频 backend 写成 `asr` provider，见 [§4](#_4-写一个-provider)）；写「服务消费」时只用 `MediaService`。
+- **契约包**：`@aalis/api-media`。契约除了服务本身，还导出底层的 `MediaProcessor` 抽象（`listProcessors` 交回的处理器）。音频 backend 写成 `asr` provider，看图交给模型服务里登记了看图能力的模型（见 [§4](#_4-写一个-provider)）；写「服务消费」时只用 `MediaService`。
 - **参考实现**：`@aalis/plugin-media`，通过 `provide.use(media, svc)` 提供，实现类是 `MediaServiceImpl`。
 - **它不是沙箱**：媒体的下载走网络服务的 `fetchUntrusted`（SSRF 守卫），落盘走 `storage`，但 storage 本身不是隔离边界，详见 [§6](#_6-能力-风险-→-影响)。
 
-这里有两层概念需要分清。`MediaService` 是一个真实可调用的服务实例，是有运行时的服务契约。`MediaProcessor` 则是给 backend 作者实现的「插件内子契约」——它不是独立的 DI 服务，而是注册进 `media` 服务内部池子的一个处理器对象。
+这里有两层概念需要分清。`MediaService` 是一个真实可调用的服务实例，是有运行时的服务契约。`MediaProcessor` 则是 `media` 服务内部池子里的处理器对象（由能看图、能听的 LLM 与 `asr` 服务的提供者包成）——它不是独立的 DI 服务，也不由别的插件登记。
 
 ---
 
@@ -17,26 +17,37 @@
 
 ```ts
 export interface MediaService {
-  // ----- processor 池管理 -----
-  registerProcessor(p: MediaProcessor): () => void;                              // 注册非音频、非 LLM 的 backend，返回注销函数
+  // ----- processor 池 -----
   listProcessors(cap?: MediaCapability): MediaProcessor[];
 
-  // ----- 批量识别（按 attachment.kind 自动选 processor）-----
-  describe(attachments: MessageAttachment[], opts?: DescribeOptions): Promise<Array<string | undefined>>;
+  // ----- 转写单条音频 -----
   transcribe(attachment: MessageAttachment, opts?: TranscribeOptions): Promise<string | undefined>;
 
-  // ----- 一站式：处理整条入站消息（输入阶段的中间件与触发插件用）-----
-  processMessage(msg: IncomingMessage, options?: ProcessMessageOptions): Promise<MediaProcessReport>; // 把每条附件描述写进 msg._attachmentDescriptions；同一条消息（同一个对象与它的展开拷贝）只处理一次，结果写回传进来的对象；options.turn：等它的一轮，这一轮要等的识别报成这一轮里的一步；出错时拒绝，告警由提供者记一条
+  // ----- 一站式：处理整条入站消息（输入阶段的中间件、触发插件、存档与 agent 用）-----
+  processMessage(msg: IncomingMessage, options?: ProcessMessageOptions): Promise<MediaProcessReport>; // 把每条附件描述写进 msg._attachmentDescriptions；同一条消息（同一个对象与它的展开拷贝）只处理一次，结果写回传进来的对象；options.turn：等它的一轮，要识图模型描述时开始前台识图，这一轮要等的识别报成这一轮里的一步；出错时拒绝，告警由提供者记一条
+  turnImages(msg: IncomingMessage, acceptsImages: boolean): TurnImages;          // 这一轮怎么看这条的图：交原图（都不给）、等描述（wait）或看不了（note 是写给主模型的一行原因）
 
   // ----- 单图/单视频主动识别 + 描述缓存 -----
-  describeImage(imageUrl: string, opts?: DescribeImageOptions): Promise<string>; // 带 30 天缓存；识别出错时抛出
-  describeVideo(videoUrl: string, opts?: DescribeVideoOptions): Promise<string>; // 抽帧+可选音轨；失败返回空串
-  lookupDescription(imageUrl: string): string | null;                            // 只查缓存不触发识别
+  describeImage(imageUrl: string, opts?: DescribeImageOptions): Promise<string>; // 前台用识图模型，background 用后台识图模型；带 30 天缓存；前台用不了与识别出错时抛出
+  describeVideo(videoUrl: string, opts?: DescribeVideoOptions): Promise<string>; // 抽帧（交给后台识图模型）+可选音轨；失败返回空串
+  lookupDescription(imageUrl: string, sessionId?: string): string | null;       // 只查缓存不触发识别
   rememberDescriptionAlias(source: string, landedRef: string): void;    // 落盘方登记「来源 → 落盘 ref」
 }
 ```
 
 取服务：`media.use`；`plugin-media` 未就绪时 `media.present` 为 `false`。
+
+### 看图方式与识图模型
+
+看图方式与两个识图模型是提供者的配置，可以按会话设（会话设置字段，各层覆盖），按消息所在的会话读：
+
+- **看图方式**：自动（默认）是这一轮的主模型在模型服务登记了看图能力（agent 交来的 `acceptsImages`）就把原图交给它，否则交给识图模型写描述；主模型是原图交给主模型，主模型没登记看图能力时看不了；识图模型是由识图模型写描述，主模型只读描述；不识别是这个会话的图都不识别（一到时也不识别），只存引用，看图工具也看不了。
+- **识图模型**：前台用。前台是她要回、交给她之前要等描述的那一轮：带 `options.turn` 的 `processMessage`、看图工具、不带 `background` 的 `describeImage`。
+- **后台识图模型**（留空跟随识图模型）：后台用。后台是一到就开始的识别、判定与归档等它的那一次、她发出的图补描述、转发里的图与视频的画面：不带 `options.turn` 的 `processMessage`、带 `background` 的 `describeImage`、`describeVideo`。提供者另有后台识图的开关（默认开），关着时后台的图只落盘写引用。
+- **能不能看图只看能力标记**：模型服务里登记了看图能力（端点报告，或单模型能力覆盖 `modelCapabilities` 里写了 `vision`）的才算能看，不按模型名猜。识图模型没选、不在模型服务里、没登记看图能力都算用不了；用不了不按优先级另挑，识别运行失败也不换别的模型。
+- **看不了时**：这一轮照常回话。`turnImages` 交回写给主模型的一行原因（`[附了 N 张图，看不了：<原因>]`，原因写明怎么改、去哪改），agent 把它接在这条输入后面交给模型、记一条 error，不进聊天记录；前台识别失败的图描述位写「获取或识别失败（<原因>），内容未知」，提供者记一条 error。后台的模型用不了只记一条告警（同一原因记一次），图只落盘写引用；后台识别失败只记日志。
+- **关了生成描述**（`vision.recognizeOnArrival`）：不生成也不存描述，图只落盘写引用。交原图的照样交原图；要识图模型描述的那一轮不等（`turnImages` 不给 `wait`），她看到的是引用，要看用看图工具。
+- **前台与后台**：两个是同一个模型时，这一轮等后台那一次，不另识别；不同时前台另识别一次，从开始时另算识别上限，描述写回这一轮等的那条消息，后台随后写回的不盖掉它。描述缓存按模型分键，两个模型各存各的。
 
 ### `MediaProcessor`（backend 子契约）
 
@@ -71,7 +82,8 @@ export interface MediaProcessor {
 - **`DescribeResult`**：`descriptions`（`mode=single` 时与 `attachments` 等长；`mode=combined` 时是单元素），加上 `meta?:{processor,model?,tokens?}`。
 - **`TranscribeInput`**：单条 `attachment`，加上 `language?`（ISO 639-1）/ `withTimestamps?`（后端可忽略：第一方只有经 asr 桥接的 plugin-asr-openai 返回 `segments`，音频 LLM 与 plugin-asr-whisper-cpp 只给整段 `text`）/ `context?`（仅对 LLM-as-audio 有意义，传统 Whisper 忽略）/ `sessionId?`（音频所在的会话，音频 LLM 把它带进模型请求供记账；不在会话里转写时不填）/ `signal?`（中止信号，交给转写前的转码与转写，中止时转写随之停下；没给时内置处理器接 media 这次激活的）。
 - **`TranscribeResult`**：`text` / `segments?` / `language?` / `meta?:{processor,model?}`。
-- **服务层 opts**：`DescribeImageOptions`（含 `detailLevel` 档位，详见 [§6](#_6-能力-风险-→-影响)；`sessionId` 是图片所在的会话，识别按它记账；`signal` 让网址来源的下载随之停下，并经 `DescribeInput.signal` 交给识别的模型调用，`analyze_image` 传执行器给这次调用的信号）、`DescribeVideoOptions`（`hint` / `localPath`）、`DescribeOptions`（含 `prefer`，强制选定 processor）、`TranscribeOptions`（`language`；音频 processor 由配置 `audio.prefer` 选定）；后三者的 `signal` 与 media 这次激活的合并，交给下载、抽帧、转写与识图。
+- **服务层 opts**：`DescribeImageOptions`（含 `detailLevel` 档位，详见 [§6](#_6-能力-风险-→-影响)；`sessionId` 是图片所在的会话，识别按它记账，看图方式与识图模型按它的设置取；`background` 是后台识别，用后台识图模型；`signal` 让网址来源的下载随之停下，并经 `DescribeInput.signal` 交给识别的模型调用，`analyze_image` 传执行器给这次调用的信号）、`DescribeVideoOptions`（`hint` / `localPath` / `sessionId`：帧交给这个会话的后台识图模型，识别按它记账）、`TranscribeOptions`（`language`；音频 processor 由配置 `audio.prefer` 选定）；三者的 `signal` 都与 media 这次激活的合并，交给下载、抽帧、转写与识图。
+- **`TurnImages`**：`turnImages` 的结果，`{ wait?, note? }`。交原图时都不给；`wait` 为真是交给主模型的是识图模型写的描述、还没写回这条消息；`note` 是看不了时写给主模型的一行原因。没有图的都不给。
 - **`MediaProcessReport`**：`{ total, successCount, items[] }`，`successCount` 是拿到识别文字的附件数（只留引用的、直通的、没识别出来的不算），`items` 与 `msg.attachments` 等长，每条含 `{kind,cap?,processor?,description?,error?}`。
 
 ### 事件（declaration merging）
@@ -181,20 +193,20 @@ interface AttachmentScopeDeps {
 
 | 包 | 角色 |
 | --- | --- |
-| `@aalis/plugin-media` | 唯一的 `media` 服务提供者兼调度器。内置 LLM-as-Processor adapter，自动把所有在 `capabilities` 里声明了 vision/audio 的 LLM 包成 `MediaProcessor`（name 格式 `llm:${contextId}#${cap}`，cap 为 vision 或 audio）；同时把核心 `asr` 服务的每个 provider 桥接成 cap=`audio` 的 processor（name 格式 `asr:${contextId}`）。 |
+| `@aalis/plugin-media` | 唯一的 `media` 服务提供者兼调度器。内置 LLM-as-Processor adapter，自动把所有在 `capabilities` 里声明了 vision/audio 的 LLM 包成 `MediaProcessor`（name 格式 `llm:${contextId}#${cap}`，cap 为 vision 或 audio），识图只用看图设置里选的那个模型的；同时把核心 `asr` 服务的每个 provider 桥接成 cap=`audio` 的 processor（name 格式 `asr:${contextId}`）。 |
 | `@aalis/plugin-asr-whisper-cpp` / `@aalis/plugin-asr-openai` | 不直接 provide `media`，而是 provide 核心 `asr` 服务（`subsystem='media'`）。media 会自动把它们纳入 audio 池。写一个音频 backend 时应优先写成 `asr` provider，而非 `MediaProcessor`，见 [§4](#_4-写一个-provider)。 |
 
 ### 典型消费点
 
 | 包 | 调用 | 说明 |
 | --- | --- | --- |
-| `plugin-media`（自身挂在输入阶段的中间件） | `svc.processMessage(msg)` | 经 `buildInputMiddleware` 挂到 `agent:input:before`；只在带语音、视频，或看图方式设成转文字（`vision.delivery` 为 `describe`）时等它落定，别的图不在这里等 |
+| `plugin-media`（自身挂在输入阶段的中间件） | 开始这条的处理 | 经 `buildInputMiddleware` 挂到 `agent:input:before`；只等语音、视频，图不在这里等（要识图模型描述的由 agent 带着这一轮等） |
 | `plugin-trigger-laya`（私有）判定前等附件识别 | 先看 `media.present`，再 `media.use.processMessage(msg)` | 模型判定前等识别落定，命中存档一到就开始的那一次（没一到就记的由它开始）；之后输入阶段的中间件与归档不再识别第二遍 |
 | `plugin-file-reader` | `media.use.describeImage(uri)` | 识别 DOCX 内嵌图；先取 `media.present ? media.use : undefined`，再判 `if (!mediaService?.describeImage) return ''` |
 | `plugin-image-sender` | `media.use.describeImage(url, { detailLevel: 'casual' })` | 给候选图打描述以挑图 |
 | `plugin-adapter-onebot` | `media.use.lookupDescription(url)` | 只复用缓存、不触发识别 |
 | `plugin-message-archive` | `media.present` → `media.use` | 一到就记下一条入站之后开始识别它的附件（不等）；归档入站时对同一条消息（同一个对象或它的展开拷贝）调 `processMessage`（命中一到就开始的那一次，没开始的从这里开始），不等它，落定之后补上描述；她发出的网址图片与视频记进历史之后，在后台调 `describeImage` / `describeVideo` 补描述（见 [plugin-message-archive](../plugins/plugin-message-archive.md)）；`uses optional:['media']` |
-| `plugin-agent` | `media.present` → `media.use.processMessage(msg, options?)` | 探测 media 是否在场：在场时当轮图片原样透传，缺席时自行兜底翻译；这一轮的主模型不能看图时，归档输入之前等开轮这一批带的图识别落定；插进这一轮的只取识别已落定的（逐条处理完时对带图的调一次、记下落定），不在插入点等。开轮、插入点与等描述时带 `options.turn`（这一轮的回合 id 与主模型能不能看图），这一轮要等的识别由 media 报成这一轮里的一步 |
+| `plugin-agent` | `media.present` → `media.use.turnImages(msg, acceptsImages)`、`processMessage(msg, options?)` | 探测 media 是否在场：在场时当轮图片原样透传（交不交、什么形态由 media 的 `agent:llm:before` 中间件按看图方式定），缺席时自行兜底；开轮这一批里 `turnImages` 说要等的，归档之前带 `options.turn`（这一轮的回合 id 与主模型能不能看图）等描述写回；插进这一轮的只取不用等的，不在插入点等；看不了的把 `note` 接在交给模型的正文后面、记一条 error。这一轮要等的识别由 media 报成这一轮里的一步 |
 
 ---
 
@@ -214,45 +226,14 @@ interface AttachmentScopeDeps {
 
 | 你的 backend 是… | 怎么接入 |
 | --- | --- |
-| **vision / audio 的 LLM** | 什么都不用做。只要你的 LLM provider 在 `capabilities` 里声明了 vision/audio，`plugin-media` 的内置 adapter 会懒扫描并自动把它包成 `MediaProcessor`。 |
+| **vision / audio 的 LLM** | 只要你的 LLM provider 在 `capabilities` 里声明了 vision/audio，`plugin-media` 的内置 adapter 会懒扫描并自动把它包成 `MediaProcessor`。看图的要在看图设置里选它做识图模型或后台识图模型才会用到。别的图像识别服务（如自建 OCR）同样写成在 `capabilities` 里声明 vision 的 LLM provider。 |
 | **音频转写 backend**（whisper / 云 ASR） | 写成 `asr` provider，实现 `ASRService`（`@aalis/api-asr`，单方法 `transcribe`）。media 会自动把它桥接进 audio 池。可参考 `plugin-asr-whisper-cpp`。这是首选做法——它能同时被「直接消费 `asr`」与「经 media 调度」两条路用到。 |
-| **非 LLM 的图/视频 backend**（如自建 OCR、专用识别服务） | 实现 `MediaProcessor`，在 `media.follow` 里 `registerProcessor(p)`（随提供者换人重挂）。 |
 
 ### 4a. 不要重新 provide `media` 服务
 
-`media` 调度器只应有一个实现（`plugin-media`）。你**不要** `provide.use(media, ...)`——那会和官方调度器争抢同名服务，消费方选中哪一家随之不定。你要做的是往现有调度器里**注册 processor**，或者**写一个 `asr` provider**。
+`media` 调度器只应有一个实现（`plugin-media`）。你**不要** `provide.use(media, ...)`——那会和官方调度器争抢同名服务，消费方选中哪一家随之不定。你要做的是写一个能看图或能听的 LLM provider，或者**写一个 `asr` provider**。
 
-### 4b. 注册一个 `MediaProcessor`（非 LLM backend 骨架）
-
-```ts
-import { media } from '@aalis/api-media';
-import type { DescribeInput, DescribeResult } from '@aalis/api-media';
-import { definePlugin } from '@aalis/core';
-
-export default definePlugin({
-  name: '@aalis/plugin-my-ocr',
-  uses: { media },
-  apply({ media }) {
-    // 处理器登记在 media 提供者的池里：用 follow 随提供者换人重挂，返回的注销函数在换人、下线与关闭时执行
-    media.follow(svc =>
-      svc.registerProcessor({
-        name: 'my-ocr:default',
-        capabilities: ['vision'],
-        displayName: '自建 OCR',
-        priority: 10,
-        async describe(input: DescribeInput): Promise<DescribeResult> {
-          return {
-            descriptions: input.attachments.map(() => ''),
-            meta: { processor: 'my-ocr:default' },
-          };
-        },
-      }),
-    );
-  },
-});
-```
-
-### 4c. 写一个 `asr` provider（音频 backend 首选骨架）
+### 4b. 写一个 `asr` provider（音频 backend 首选骨架）
 
 ```ts
 import { asr } from '@aalis/api-asr';
@@ -301,7 +282,7 @@ export default definePlugin({
       const svc = media.present ? media.use : undefined;  // 可选依赖先看 present
       if (!svc?.describeImage) return '未启用 media 服务';  // 服务缺失 / 方法缺失双重保护
       try {
-        // 无可用识别器或结果为空时返回空串；识别出错时抛出
+        // 结果为空时返回空串；识图模型用不了与识别出错时抛出
         const desc = await svc.describeImage(url, { detailLevel: 'casual', hint: '挑出有猫的图' });
         return desc || '（识别失败）';
       } catch {
@@ -317,7 +298,7 @@ export default definePlugin({
 
 - **先看 `present`**：`plugin-message-archive`、`plugin-image-sender`、`plugin-file-reader` 都是先取 `media.present ? media.use : undefined`，再加 `if (!svc?.xxx)` 守卫，对照见 [§2](#_2-谁提供-谁消费)。
 - **只复用缓存、不触发识别**：对引用消息里的图，OneBot 适配器只调 `lookupDescription(url)`，未命中就保持 `[图片]` 占位，不会主动消耗 vision token。
-- **错误边界**：`describe`/`transcribe`/`describeVideo` 内部做了 try/catch，失败返回 `undefined` 或空串而非抛错，调用方按「空 = 降级」处理即可；例外是中止的转写（调用方给的 `signal` 断开，或 media 停用、停机），`transcribe` 抛中止原因，不当成转不出。`describeImage` 不同：没有可用的 vision processor 或识别结果为空时返回空串，动图抽不出帧时按整图识别；识别过程出错（识别模型调用失败、图取不到等）时直接抛出，调用方需自行 try/catch。
+- **错误边界**：`transcribe`/`describeVideo` 内部做了 try/catch，失败返回 `undefined` 或空串而非抛错，调用方按「空 = 降级」处理即可；例外是中止的转写（调用方给的 `signal` 断开，或 media 停用、停机），`transcribe` 抛中止原因，不当成转不出。`describeImage` 不同：识别结果为空时返回空串，带 `background` 的在关了生成描述或后台识图、看图方式是不识别、后台识图模型用不了时也返回空串（模型用不了的同一原因只告警一次），动图抽不出帧时按整图识别；不带 `background` 的在看图方式是不识别、识图模型用不了时抛出原因；识别过程出错（识别模型调用失败、图取不到等）时直接抛出，调用方需自行 try/catch。
 - **顺序识别更稳**：本地视觉模型多为单实例串行，`plugin-image-sender` 显式逐张识别而非并发，避免它们互相排队又同时超时。
 
 ---
@@ -337,17 +318,17 @@ export default definePlugin({
 
 ### 描述缓存
 
-缓存基于 `@aalis/util-bounded-map`（有界，加滑动 TTL，加 LRU），配置为 `max=5000` 条、`ttlMs=30 天`（图片内容不变、描述也就不过期，长留才用得上跨天的表情包复用）。值只存裸描述，ref 标记等包装由各消费点重建。键按来源取：
+缓存基于 `@aalis/util-bounded-map`（有界，加滑动 TTL，加 LRU），配置为 `max=5000` 条、`ttlMs=30 天`（图片内容不变、描述也就不过期，长留才用得上跨天的表情包复用）。值只存裸描述，ref 标记等包装由各消费点重建。键先按识别它的模型（模型条目 id）分开，前台与后台的识图模型各存各的，换了模型不拿别的模型写的描述；再按来源取：
 
 - **存储地址**：会话附件里不带会话语境的，以文件名里的内容哈希（[`contentHashOf`](#会话附件)）为键，跨会话复用；带会话语境的（开启 `contextHistory` 后识别出的）与文件名不带内容哈希、不在会话附件里的存储地址，以存储地址为键，只在本会话命中。只认会话附件的文件名：别的存储根与网址不按文件名认（图床直链也有这种文件名）。
 - **网址**：原样做键；落盘方登记的别名把它落到落盘地址的键上（见下文「来源 → 落盘 ref 别名」）。
 - **data URI**：原样做键；media 落盘后登记别名，同上。
 
-**快照与清理**：缓存防抖落盘到 `data:/media/descriptions.json`，启动时灌回。本插件这次激活关掉时落盘一次，之后晚到的描述只进内存、不再排落盘，下一次激活灌回时重新开落盘，关掉之前发起的灌回读完时不开（缓存是模块级共享的，不由已关掉的激活写快照）。快照收落盘的两种键：内容哈希键（不带会话语境的描述，跨会话共享），以及存储地址键（带会话语境的描述；文件名不是内容哈希的描述）；网址与 data-URI 做键的条目不落盘。本插件参与 `memory:clear`，按所选类型清理，图片、视频各回一行、各标 `type`：`describeVideo` 写入的视频描述归 `video` 类型（键带 `#video` 后缀），其余描述（静态图、动图）归 `image` 类型；别名按落盘地址的扩展名归类，视频格式的归 `video`。`/clear all` 清空所选类型的内存条目与别名，两类都清时删掉快照文件，只清一类时重写快照、另一类留在其中；会话级 `/clear` 与删除会话只删键与别名以这个会话的附件目录 `attachments:/<会话目录>/` 开头的，删掉了条目时重写快照。内容哈希键跨会话共享、无法归属到某个会话，会话级清理不删；视频描述不带会话语境、以内容哈希为键，会话级清理删不到。附件文件本身由会话附件的提供者清（见[会话附件](#会话附件)）。启动时读快照失败（文件不存在以外的原因）的那次运行不写快照，此时会话级清理只能清内存，回执报失败；`/clear all` 照样删掉快照文件（只清一类时也整份删掉，读不出旧快照就无从只删一类），此后本次运行的会话级清理不再报失败（磁盘上已没有会在重启时恢复的描述）。描述清理排到时本插件这次激活已开始关闭的（清理途中关掉，或关闭途中才进来的清理）不清，回执报失败并带上原因：关闭要停掉落盘，之后的清理改写不了快照。
+**快照与清理**：缓存防抖落盘到 `data:/media/descriptions.json`，启动时灌回。本插件这次激活关掉时落盘一次，之后晚到的描述只进内存、不再排落盘，下一次激活灌回时重新开落盘，关掉之前发起的灌回读完时不开（缓存是模块级共享的，不由已关掉的激活写快照）。快照收来源是落盘的两种键的：内容哈希键（不带会话语境的描述，跨会话共享），以及存储地址键（带会话语境的描述；文件名不是内容哈希的描述）；网址与 data-URI 做键的条目不落盘。灌回时只收带模型的键，别的查不到、不收。本插件参与 `memory:clear`，按所选类型清理，图片、视频各回一行、各标 `type`：`describeVideo` 写入的视频描述归 `video` 类型（键带 `#video` 后缀），其余描述（静态图、动图）归 `image` 类型；别名按落盘地址的扩展名归类，视频格式的归 `video`。`/clear all` 清空所选类型的内存条目与别名，两类都清时删掉快照文件，只清一类时重写快照、另一类留在其中；会话级 `/clear` 与删除会话只删键与别名以这个会话的附件目录 `attachments:/<会话目录>/` 开头的，删掉了条目时重写快照。内容哈希键跨会话共享、无法归属到某个会话，会话级清理不删；视频描述不带会话语境、以内容哈希为键，会话级清理删不到。附件文件本身由会话附件的提供者清（见[会话附件](#会话附件)）。启动时读快照失败（文件不存在以外的原因）的那次运行不写快照，此时会话级清理只能清内存，回执报失败；`/clear all` 照样删掉快照文件（只清一类时也整份删掉，读不出旧快照就无从只删一类），此后本次运行的会话级清理不再报失败（磁盘上已没有会在重启时恢复的描述）。描述清理排到时本插件这次激活已开始关闭的（清理途中关掉，或关闭途中才进来的清理）不清，回执报失败并带上原因：关闭要停掉落盘，之后的清理改写不了快照。
 
 **来源 → 落盘 ref 别名**：网址与 data URI 本身不是存储地址，落盘后才有存储地址。落盘方在落盘成功时登记一次「来源 → 落盘 ref」别名——本服务的 `cacheImageRef` 落 base64 data-URI 时自登记，服务外的落盘方（适配器把 QQ 媒体直链落进会话附件）经 `rememberDescriptionAlias(source, landedRef)` 登记。此后按原始来源串读写描述都落到落盘地址的那条键上——**OneBot 引用消息只拿得到原始 URL**（适配器那条路径只查缓存、不主动触发识别）时经此命中，同一张图换来源进来也不重认，描述还进得了快照（快照不收原始来源串做键，见上段）。别名按来源串相等命中；QQ 直链里的 rkey 是访问密钥，定期轮换但不改变文件，适配器登记时同时登记剥掉 rkey 的键，引用消息查询时也按剥掉 rkey 的键再查一次，轮换后仍命中。带会话语境的描述按原始来源查不到（键是落盘的存储地址，只在本会话命中）。别名表纯派生、不落盘，重启后由新一轮落盘重新登记；键空间不变，别名只把来源映到落盘地址的键。登记之前已按原始来源串写入的条目不迁移（窄场景，代价只是多识别一次）。
 
-`describeImage` 只在「无 hint 且未 `noCache`」时读写缓存——**带 hint 不进缓存**，因为不同意图的结果不同。缓存按详略档分键：`'auto'`（默认）与到达识别共用同一条，`casual` / `detailed` / `professional` 各自一条（否则「详细分析」会直接命中到达时写下的简述）；档位后缀加在内容哈希之后，别名与跨会话共享对各档同样生效，快照也一并落盘。空串不写入；视频取不到、抽不出帧时写进描述位的失败说明也不写入，下次照样重试。`lookupDescription`/`rememberDescriptionAlias` 则暴露给适配器做手动复用与别名登记。
+`describeImage` 只在「无 hint 且未 `noCache`」时读写缓存——**带 hint 不进缓存**，因为不同意图的结果不同。缓存按详略档分键：`'auto'`（默认）与到达识别共用同一条，`casual` / `detailed` / `professional` 各自一条（否则「详细分析」会直接命中到达时写下的简述）；档位后缀加在内容哈希之后，别名与跨会话共享对各档同样生效，快照也一并落盘。空串不写入；视频取不到、抽不出帧时写进描述位的失败说明也不写入，下次照样重试。`lookupDescription`/`rememberDescriptionAlias` 则暴露给适配器做手动复用与别名登记；`lookupDescription` 先按这个会话（不给时全局层）的后台识图模型查，没有再按识图模型查。
 
 ### storage URI 用法（provider 与调度器都要懂）
 
@@ -391,14 +372,14 @@ media 经 `storage` 写临时/缓存文件，但 storage 只是命名根加权�
 - **audio.prefer 下拉是 live mutate 的**：`media` 经 asr 与 llm 选择层的 `watch` 在它们的提供者可能变了时动态刷新 `configSchema.audio.fields.prefer.options`。新装 asr 或 audio-LLM 后，选项会自动出现。这意味着 `configSchema` 对象在运行时被改写，前端配置页读的是这个 live 对象。
 - **空音频描述不等于「非语音」**：模型的空响应统一标为 `[音频] 识别失败（…详见日志）`，为什么空看日志里的结束原因（`finish=`）与输出用量。不要据此判断「这段音频没人声」。
 - **输出上限只防失控**：LLM processor 的识图（`vision.maxTokens`）与转写（`audio.maxTokens`，思考与正文共用）默认都是 2048，明显高于提示词要的长度，提示词里的字数要求是软的。模型在上限处停下（模型插件报的结束原因 `finishReason` 是 `length`）时，描述与转写末尾带「（已在长度上限处截断）」，不重试、不按字数再截，写进正文与描述缓存的都是带标记的这一句。标记目前按原文语言，与识图提示词一致。
-- **图片是「识别模型 + 两个正交开关」**：`vision.prefer` 是识别模型；`vision.recognizeOnArrival`（默认开）决定图片到达是否立即识别落描述——描述进档案与向量库、可被召回，被吞掉的消息也留记忆；关掉则档案只留指针 `[图片 | ref:…]`，主模型需要时经 `analyze_image` 按需看，代价是图片内容不可被检索召回。`vision.delivery` 决定主模型需要看图（当轮附件、`analyze_image`）时怎么给：`auto`（默认）按 agent 交来的 `acceptsImages`（`agent:llm:before` 与工具上下文的，agent 按这一轮的模型在模型服务登记的能力填）——能看图则直通原图，不能看则由识别模型转文字，media 自己不查模型能力。端点没报告视觉能力的模型（如经中转站接入的）要直接看图，在模型服务的「单模型能力覆盖」（`modelCapabilities`）里给它写上 `vision`。也可显式钉死 `passthrough`/`describe`：钉死 `passthrough` 时当轮附件照样交给不能看图的模型，`analyze_image` 在不能看图的会话里仍走识别模型（结果里的图交不到模型）。当轮附件里的图等不等描述：主模型能看图、交付形态是直通时不等，原图交给主模型，描述落定后由存档补进聊天记录；主模型不能看图（agent 在归档输入之前等）或钉死 `describe`（输入阶段的中间件等）时等描述写进正文再交给她。语音、视频由输入阶段的中间件等。`audio.mode='passthrough'` 仍是音频直通：不转写，保留原始 attachment 让主模型直接接收（需主模型 audio 能力）。
-- **没有能看图的模型时图照样存下**：到达识别找不到能描述图片的识图处理器时，每张图只落盘写成不带描述的引用，这条消息另加一行 `[附了 N 张图，当前无法查看]`，不留空气泡、原图不丢；识别失败或返回空串的，引用照留、描述写「获取或识别失败，内容未知」。plugin-media 同时向 doctor 报 `service/media.vision` 警告。
+- **图片是「看图方式 + 两个识图模型 + 两个开关」**：看图方式与识图模型见 [§1 的「看图方式与识图模型」](#看图方式与识图模型)；主模型能不能看图按 agent 交来的 `acceptsImages`（`agent:llm:before` 与工具上下文的，agent 按这一轮的模型在模型服务登记的能力填），识图模型能不能看图按模型服务登记的能力，media 不按模型名猜。端点没报告看图能力的模型（如经中转站接入的）要看图，在模型服务的「单模型能力覆盖」（`modelCapabilities`）里给它写上 `vision`。`vision.recognizeOnArrival`（生成描述，默认开）决定生不生成描述——开着时图一到就识别落描述，描述进档案与向量库、可被召回，被吞掉的消息也留记忆；关掉则档案只留指针 `[图片 | ref:…]`，主模型需要时经 `analyze_image` 按需看，代价是图片内容不可被检索召回。`vision.background`（后台识图，默认开）关掉时只识别要她回的那一轮要描述的图，别的只留指针。当轮附件里的图等不等描述：交原图的不等，原图交给主模型，描述落定后由存档补进聊天记录；要识图模型描述的由 agent 在归档输入之前等描述写进正文再交给她。语音、视频由输入阶段的中间件等。`audio.mode='passthrough'` 仍是音频直通：不转写，保留原始 attachment 让主模型直接接收（需主模型 audio 能力）。
+- **识图模型用不了时图照样存下**：每张图只落盘写成不带描述的引用，不留空气泡、原图不丢；要描述的那一轮交给主模型的正文另接一行原因（见上）。识别失败或返回空串的，引用照留，后台写「获取或识别失败，内容未知」，前台写「获取或识别失败（<原因>），内容未知」。识图模型用不了时 plugin-media 向 doctor 报 `service/media.vision` 警告。
 - **一条消息的识别有上限**：`processMessage` 那一次从开始处理算，图、语音、视频一共至多 `recognitionTimeoutMs`（默认 60 秒），到时还在识别的停下、还没轮到的不再开始，都按识别失败写同一句描述，不在后台接着识别；等这条消息识别的（判定、归档、开轮）不会等得更久。`analyze_image` 不受它管。
-- **describe 交付不向主模型交图**：识别是识别模型的职责，结果已作为文字拼进消息正文，出口会把这一轮各条 user 消息的 `images` 清空。再把原图递一份给主模型等于同一张图识别两遍——实测一张 57KB 的图额外多花约 1,090 token、4.7 秒预填充。`analyze_image` 在这条交付下返回文字描述。
-- **passthrough 交付的动图一律抽帧**：出口（`agent:llm:before` 中间件）把动图抽帧为多张静图（帧数上限 `animatedImage.maxFrames`）再交给主模型——主流视觉 API 对原始 GIF 只读首帧或拒收，抽帧是让"动"被看见的唯一通用形态。是不是动图按来源的字节判：视频容器，或多帧的 GIF、APNG、动态 WebP；单帧 GIF 按静图。网址来源的先下载下来判；静图按读到的字节转成 data URL 交出，类型取判定结果，读不到字节的照原样规范化。变换作用于这一轮各条带图的 user 消息（agent 只给这一轮的输入挂图，历史消息不带图），每条消息只处理一次（成败皆不重来），dryRun 估算轮跳过。`analyze_image` 在这条交付下把图随工具结果交出（`ToolExecutionResult.images`，同一出口规范化与抽帧），不经识别模型。
-- **直通必须过形态规范化**：适配器给 `attachment.data` 的是落盘的存储地址（`attachments:/…`），而 provider 只认 data URI / http / `file://` / 绝对路径。存储地址原样交出会被当作 base64 送出去，触发 `illegal base64 data at input byte N`（整轮请求 400）。出口统一物化成 data URL，已是合法形态的逐字节原样；交不出合法形态的那一张丢弃并告警。规范化出的静图还要过一道关：按文件头只交 PNG、JPEG、WebP 与 GIF（data URL 写的类型不看），每张解码后至多 20 MiB，过不了的同样丢弃并告警；抽帧产物不过这道关。工具结果里的图（主模型能看图时 agent 挂在 tool 消息上）也经这个出口变换一次，固定按直通，不看 `vision.delivery`。
+- **交描述时不向主模型交图**：识别是识图模型的职责，结果已作为文字拼进消息正文，交描述（或看不了）时出口把这一轮各条 user 消息的 `images` 清空。再把原图递一份给主模型等于同一张图识别两遍——实测一张 57KB 的图额外多花约 1,090 token、4.7 秒预填充。`analyze_image` 这时返回文字描述（看不了时返回原因）。
+- **交原图时动图一律抽帧**：出口（`agent:llm:before` 中间件）把动图抽帧为多张静图（帧数上限 `animatedImage.maxFrames`）再交给主模型——主流视觉 API 对原始 GIF 只读首帧或拒收，抽帧是让"动"被看见的唯一通用形态。是不是动图按来源的字节判：视频容器，或多帧的 GIF、APNG、动态 WebP；单帧 GIF 按静图。网址来源的先下载下来判；静图按读到的字节转成 data URL 交出，类型取判定结果，读不到字节的照原样规范化。变换作用于这一轮各条带图的 user 消息（agent 只给这一轮的输入挂图，历史消息不带图），每条消息只处理一次（成败皆不重来），dryRun 估算轮跳过。`analyze_image` 交原图时把图随工具结果交出（`ToolExecutionResult.images`，同一出口规范化与抽帧），不经识图模型。
+- **交原图必须过形态规范化**：适配器给 `attachment.data` 的是落盘的存储地址（`attachments:/…`），而 provider 只认 data URI / http / `file://` / 绝对路径。存储地址原样交出会被当作 base64 送出去，触发 `illegal base64 data at input byte N`（整轮请求 400）。出口统一物化成 data URL，已是合法形态的逐字节原样；交不出合法形态的那一张丢弃并告警。规范化出的静图还要过一道关：按文件头只交 PNG、JPEG、WebP 与 GIF（data URL 写的类型不看），每张解码后至多 20 MiB，过不了的同样丢弃并告警；抽帧产物不过这道关。工具结果里的图（主模型能看图时 agent 挂在 tool 消息上）也经这个出口变换一次，固定按交原图，不看看图方式。
 - **描述缓存跨会话共享是有条件的**：缓存键取落盘文件名里的内容哈希，同一张表情包跨群只识别一次；但当 `contextHistory` 开启、描述里掺进了本会话的对话语境时，键退回含会话目录的存储地址，只在本会话内复用——否则 A 群的语境会随描述串到 B 群。缓存有快照落盘（`data:/media/descriptions.json`），进程重启不必重认。
-- **视频只有「抽帧 → vision」一条路**：media 不再为声明 Video 能力的 LLM 注册 `video.passthrough` processor（service 从不按该 cap 选 processor），抽帧描述用的是 `vision.maxTokens`。`MediaCapability` 里保留该 cap 只为第三方 processor 契约兼容。
+- **视频只有「抽帧 → vision」一条路**：media 不再为声明 Video 能力的 LLM 注册 `video.passthrough` processor（service 从不按该 cap 选 processor），帧交给后台识图模型，抽帧描述用的是 `vision.maxTokens`。`MediaCapability` 里还留着该 cap，现在没有处理器带它。
 - **缺 ffmpeg/ffprobe 时视频降级为占位**：抽帧或抽音轨失败时返回 `[视频] …` 占位串而非空串，让主 LLM 知道有视频到达但读不了，避免幻觉。
 
 ---
