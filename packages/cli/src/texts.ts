@@ -95,6 +95,7 @@ const SOURCE = {
   helpNewline: '插入换行（macOS Ctrl+Enter）',
   helpShiftNewline: '插入换行（如终端支持）',
   helpHistory: '历史记录回溯（聊天页）',
+  helpComplete: '补全指令名',
   helpCard: '审批卡（卡在时打字与回车不算应答，也不进输入框）',
   helpChoose: '选批准 / 拒绝，Enter 确定',
   helpSessions: '会话',

@@ -83,6 +83,8 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
   private cursor = 0;
   private history: string[] = [];
   private historyIndex: number | null = null;
+  /** Tab 列出的候选与列出时的输入、光标：输入与光标还是那样时才显示 */
+  private candidates?: { line: string; cursor: number; names: string[] };
   /** 提交的行依次发出：还没有会话时要先建、订上，后一行不能越过前一行先发出 */
   private delivering: Promise<void> = Promise.resolve();
   private readonly log = new ChatLog();
@@ -297,6 +299,10 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
       this.recallHistory(1);
       return;
     }
+    if (key.name === 'tab') {
+      this.complete();
+      return;
+    }
 
     if (!key.ctrl && !key.meta && chunk && chunk >= ' ') {
       this.inputLine = this.inputLine.slice(0, this.cursor) + chunk + this.inputLine.slice(this.cursor);
@@ -364,6 +370,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
     this.inputLine = '';
     this.cursor = 0;
     this.historyIndex = null;
+    this.candidates = undefined;
     this.queueRender();
     if (!text) return;
     this.history.push(text);
@@ -374,6 +381,42 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
     this.delivering = this.delivering
       .then(() => (command ? this.local(command) : this.deliver(text)))
       .catch(err => this.notSent(err));
+  }
+
+  /**
+   * Tab：光标前有字、且是某条指令写法的开头时补全指令名（分组指令的写法各级空格隔开，整段都是名字；参数不补）。候选是这条连接在
+   * 当前会话里能用的指令（commands/list，同 WebUI 的指令菜单）加终端自己处理的那几条。指令随插件上下线增减、没有变更通知，所以
+   * 每次按 Tab 现取；没有会话、取不到时只有终端自己的。只有一个对得上补成它加一个空格；几个对得上补到它们共同的开头，已经是时在
+   * 输入行下面列出它们；对不上不变。取回之前输入或光标变了，这一次作罢
+   */
+  private complete(): void {
+    const { inputLine: line, cursor } = this;
+    const typed = line.slice(0, cursor);
+    if (!typed) return;
+    const { view } = this.deps;
+    const sessionId = view.current();
+    const fetched =
+      sessionId === undefined
+        ? Promise.resolve(undefined)
+        : view.request('commands/list', { sessionId }).catch(() => undefined);
+    void fetched.then(listing => {
+      if (this.inputLine !== line || this.cursor !== cursor) return;
+      const remote = listing?.commands.map(({ name }) => listing.prefix + name) ?? [];
+      // 同一个写法只算一个：实例登记了与终端同名的指令时，用到的是终端自己的那条
+      const names = [...new Set([...LOCAL_COMMANDS.map(([name]) => name), ...remote])]
+        .filter(name => name.startsWith(typed))
+        .sort();
+      if (names.length === 0) return;
+      let common = names[0];
+      for (const name of names) while (!name.startsWith(common)) common = common.slice(0, -1);
+      if (names.length === 1) common += ' ';
+      if (common === typed) this.candidates = { line, cursor, names };
+      else {
+        this.inputLine = common + line.slice(cursor);
+        this.cursor = common.length;
+      }
+      this.queueRender();
+    });
   }
 
   /**
@@ -506,7 +549,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
       this.cards.length > 0
         ? this.renderCard(width, height)
         : this.view === 'chat'
-          ? this.renderInputBox(width, this.computeInputDisplayLines(width))
+          ? this.renderInputBox(width, this.computeInputDisplayLines(width, height))
           : undefined;
     // 布局：header(1) + sep(1) + body + box + footer(1)
     const bodyHeight = Math.max(3, height - 3 - (box?.length ?? 3));
@@ -655,8 +698,8 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
     return chalk.gray(this.deps.localize(t('viewLine', { view: this.view, total, scroll: this.helpScroll })));
   }
 
-  /** 输入框的多行内容（不含边框、不含 padding） */
-  private computeInputDisplayLines(width: number): string[] {
+  /** 输入框的多行内容（不含边框、不含 padding）：输入的各行，下面是 Tab 列出的候选 */
+  private computeInputDisplayLines(width: number, height: number): string[] {
     const inner = width - 2;
     const promptLen = stringWidth(this.makePrompt());
     const contLen = stringWidth(this.makeContPrompt());
@@ -665,7 +708,30 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
     const display = this.inputLine
       .split('\n')
       .map((line, i) => (i === 0 ? this.makePrompt() : this.makeContPrompt()) + clipExact(line, maxBody));
-    return display.length > 8 ? display.slice(-8) : display;
+    const lines = display.length > 8 ? display.slice(-8) : display;
+    // 候选最多占到正文只剩 3 行：header、sep、footer、正文 3 行与输入框的上下边框共 8 行
+    return [...lines, ...this.candidateLines(maxBody, height - 8 - lines.length)];
+  }
+
+  /**
+   * Tab 列出的候选：输入与光标还是列出时的样子才显示。缩进到输入的那一列，两个空格隔开，一个候选不拆到两行（分组指令的写法里有
+   * 空格）；最多 rows 行，放不下时末行写明省略了多少行，一行的地方也没有时不列
+   */
+  private candidateLines(width: number, rows: number): string[] {
+    const listed = this.candidates;
+    if (rows < 1 || listed?.line !== this.inputLine || listed.cursor !== this.cursor) return [];
+    const packed: string[] = [];
+    for (const name of listed.names) {
+      const last = packed.length - 1;
+      if (last >= 0 && stringWidth(`${packed[last]}  ${name}`) <= width) packed[last] += `  ${name}`;
+      else packed.push(name);
+    }
+    const shown =
+      packed.length <= rows
+        ? packed
+        : [...packed.slice(0, rows - 1), this.deps.localize(t('linesOmitted', { count: packed.length - rows + 1 }))];
+    const indent = ' '.repeat(stringWidth(this.makePrompt()));
+    return shown.map(row => indent + chalk.gray(row));
   }
 
   /** cursor 在多行输入中的 (row, col)，col 为终端可见列宽 */
@@ -827,6 +893,7 @@ const helpPage = (app: string) => ({
         ['Ctrl+J', t('helpNewline')],
         ['Shift+Ent', t('helpShiftNewline')],
         ['↑ / ↓', t('helpHistory')],
+        ['Tab', t('helpComplete')],
       ],
     },
     {

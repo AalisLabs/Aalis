@@ -94,6 +94,7 @@ export default defineLocale<Source>()({
   helpNewline: 'Insert a line break (Ctrl+Enter on macOS)',
   helpShiftNewline: 'Insert a line break (if the terminal supports it)',
   helpHistory: 'Recall the history (chat view)',
+  helpComplete: 'Complete a command name',
   helpCard: 'Approval card (while it is shown, typing and Enter neither answer it nor go into the input box)',
   helpChoose: 'Choose approve / deny, Enter to confirm',
   helpSessions: 'Sessions',
