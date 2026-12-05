@@ -253,9 +253,9 @@ function registerSerper({ tools, network, logger, config, lifecycle, provide, ll
 
   /**
    * 使用 LLM 压缩搜索结果；没有能对话的模型时返回原始结果。模型取 llm 服务给本插件挑的能对话的那一个（见 chatModelPicker）。
-   * 输出上限只防失控；模型在上限处停下时末尾标出截断。压缩模型读的是网页原文，它的输出同样不可信：由这里包上标记，不靠提示词让
-   * 模型自己加；截断说明接在正文末尾，在标记之内（标记没有闭合）。signal 是这次工具调用的，中止时抛中止原因，不按压缩失败
-   * 退回原始结果
+   * 输出上限不另设、用模型自己的：会思考的模型把思考也算在上限里，思考多长由模型定，写死的小上限会被思考用光、正文为空；模型在
+   * 上限处停下时末尾标出截断。压缩模型读的是网页原文，它的输出同样不可信：由这里包上标记，不靠提示词让模型自己加；截断说明接在
+   * 正文末尾，在标记之内（标记没有闭合）。signal 是这次工具调用的，中止时抛中止原因，不按压缩失败退回原始结果
    */
   async function compressResults(query: string, rawResults: string, signal: AbortSignal | undefined): Promise<string> {
     const entry = pickChatModel();
@@ -271,7 +271,6 @@ function registerSerper({ tools, network, logger, config, lifecycle, provide, ll
       const response = await entry.use.chat({
         messages,
         think: entry.use.thinking?.background,
-        maxTokens: 2048,
         signal,
       });
       const text = response.content?.trim();

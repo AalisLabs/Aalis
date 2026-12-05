@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type ChatModelRequest, llm, type ThinkingLevels } from '../../packages/api-llm/src/index.js';
+import {
+  type ChatModelRequest,
+  type ChatResponse,
+  llm,
+  type ThinkingLevels,
+} from '../../packages/api-llm/src/index.js';
 import { type ToolCallContext, tools, wrapUntrustedContent } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import serper from '../../packages/plugin-websearch-serper/src/index.js';
@@ -8,9 +13,9 @@ import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
-// 网页搜索的结果压缩：输出上限只防失控，模型在上限处停下（模型插件报 finishReason 'length'）时末尾标出截断，不重试；
-// 压缩模型读的是网页原文，它的输出由代码包上不可信标记；提示词的占位符一次换完；压缩按模型的后台档位思考。搜索接口与压缩
-// 模型都是替身
+// 网页搜索的结果压缩：不另设输出上限，用模型自己的（思考算在上限里的模型，写死的小上限会被思考用光）；模型在上限处停下（模型
+// 插件报 finishReason 'length'）时末尾标出截断，不重试；压缩模型读的是网页原文，它的输出由代码包上不可信标记；提示词的占位符
+// 一次换完；压缩按模型的后台档位思考。搜索接口与压缩模型都是替身
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
@@ -31,9 +36,13 @@ interface Setup {
   broken?: 'throws' | 'no-model';
   /** 压缩模型的思考档位 */
   thinking?: ThinkingLevels;
+  /** 压缩模型自己的输出上限 */
+  maxOutputTokens?: number;
+  /** 按请求现算压缩模型的回复；给了时 content 与 finishReason 不用 */
+  reply?: (request: ChatModelRequest) => ChatResponse;
 }
 
-/** 启动搜索插件（开压缩），压缩模型按 finishReason 回给定的正文；返回调一次 web_search 的函数与模型收到的请求 */
+/** 启动搜索插件（开压缩），压缩模型按 finishReason 回给定的正文（给了 reply 时按它现算）；返回调一次 web_search 的函数与模型收到的请求 */
 async function setup({
   content = '<压缩后的结果>',
   finishReason = 'stop',
@@ -41,6 +50,8 @@ async function setup({
   snippet = '<摘要>',
   broken,
   thinking,
+  maxOutputTokens,
+  reply,
 }: Setup = {}) {
   vi.stubGlobal(
     'fetch',
@@ -66,20 +77,43 @@ async function setup({
   const chat = async (request: ChatModelRequest) => {
     requests.push(request);
     if (broken === 'throws') throw new Error('<模型出错>');
-    return { content, finishReason };
+    return reply ? reply(request) : { content, finishReason };
   };
   if (broken !== 'no-model')
-    host.provide.use(llm, { id: 'chat', contextLength: 8192, capabilities: ['chat'], chat, thinking } as never);
+    host.provide.use(llm, {
+      id: 'chat',
+      contextLength: 8192,
+      maxOutputTokens,
+      capabilities: ['chat'],
+      chat,
+      thinking,
+    } as never);
   await registerNetwork(app);
   await app.plugin(serper, { apiKey: '<密钥>', enableCompression: true });
   return { search: () => handlers.get('web_search')!({ query }, toolContext({ sessionId: 's' })), requests };
 }
 
-describe('网页搜索的结果压缩：上限只防失控，截断处标出，结果照样标为不可信', () => {
-  it('在上限处停下：截断标记在包好的结果末尾；请求的输出上限是 2048', async () => {
-    const { search, requests } = await setup({ finishReason: 'length' });
+describe('网页搜索的结果压缩：不另设输出上限，截断处标出，结果照样标为不可信', () => {
+  it('在上限处停下：截断标记在包好的结果末尾', async () => {
+    const { search } = await setup({ finishReason: 'length' });
     expect(await search()).toBe(wrapUntrustedContent('<压缩后的结果>（已在长度上限处截断）', '网络搜索结果'));
-    expect(requests.map(r => r.maxTokens)).toEqual([2048]);
+  });
+
+  it('思考算在输出上限里的模型：不另设上限，按模型自己的上限，思考用掉几千 token 照样写得出正文', async () => {
+    // 替身照服务商的算法：上限取请求的 maxTokens，没给时取模型的 maxOutputTokens；先想 THOUGHT 个 token，上限不比它大时正文
+    // 为空、报 length
+    const MODEL_CAP = 8192;
+    const THOUGHT = 3000;
+    const { search, requests } = await setup({
+      maxOutputTokens: MODEL_CAP,
+      thinking: { levels: [{ id: 'low', label: '低' }], default: 'low', background: 'low' },
+      reply: request =>
+        (request.maxTokens ?? MODEL_CAP) <= THOUGHT
+          ? { content: '', finishReason: 'length' }
+          : { content: '<压缩后的结果>', finishReason: 'stop' },
+    });
+    expect(await search()).toBe(wrapUntrustedContent('<压缩后的结果>', '网络搜索结果'));
+    expect(requests.map(r => r.maxTokens)).toEqual([undefined]);
   });
 
   it('压缩是后台调用：按模型的后台档位思考；模型不能调档时不带档位', async () => {
