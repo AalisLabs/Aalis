@@ -1549,6 +1549,11 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-webui-server：启用、停用按内核当场返回的 `false` 判被拒，不再等一轮宏任务看结果。回执按受理那一刻的实例状态写：启用时已在运行的写「已启用」，其余写「正在启用」，在等 required 依赖的另说明缺什么；停用时没有激活要关的写「已禁用」，其余写「正在停用」。启用后很快激活失败的，回执不再说明失败原因，看插件列表。删除实例落盘之后只发起卸载、不等实例关完，还在关的回执注明正在卸载；原先卸载出错时回的 500 去掉了（内核受理的卸载不会出错）。
 - @aalis/plugin-package-manager：卸载时发起卸下各实例，不再为卸下出错记日志（内核受理的卸载不会出错）。
 
+### 会话协议的 schema 换成 zod 4
+
+- @aalis/api-session-protocol（破坏性）：依赖的 zod 由 3.25 升到 4.6（此前的版本都在公告 GHSA-mrhx-c7xc-m3w5 的受影响范围里）。导出的 schema 是 zod 4 的，拿它们组合、取字段或读内部定义的要按 zod 4 写。
+- @aalis/plugin-session-server：参数不合格时回给客户端的说明里，各项的原因换成 zod 4 的缺省文字（如缺了必填项由 `Required` 变为 `Invalid input: expected string, received undefined`）。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

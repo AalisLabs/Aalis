@@ -37,7 +37,7 @@ const TextSchema = z.union([z.string(), z.custom<TextRef>(isTextRef)]);
 
 const RpcIdSchema = z.union([z.string(), z.number().int()]);
 /** 参数与结果一律是对象（按名传参） */
-const RpcObjectSchema = z.object({}).passthrough();
+const RpcObjectSchema = z.looseObject({});
 
 /** 客户端发来的请求：带 id，服务端必回一帧结果或错误 */
 export const RequestFrameSchema = z.object({
@@ -270,8 +270,8 @@ export const SessionsListParamsSchema = z
     cursor: z.string().optional(),
     limit: z.number().int().min(1).max(200).optional(),
   })
-  .refine(p => p.instance === undefined || p.platform === undefined, { message: 'instance 与 platform 不同时给' })
-  .refine(p => p.background === undefined || p.archived === undefined, { message: 'background 与 archived 不同时给' });
+  .refine(p => p.instance === undefined || p.platform === undefined, { error: 'instance 与 platform 不同时给' })
+  .refine(p => p.background === undefined || p.archived === undefined, { error: 'background 与 archived 不同时给' });
 
 /** 一个日历月：月（1–12）与这一组的范围 */
 const DateMonthSchema = z.object({ month: z.number().int().min(1).max(12), from: z.number(), to: z.number() });
@@ -329,7 +329,7 @@ export const SessionCreateParamsSchema = z
     workspace: z.string().optional(),
   })
   .refine(p => p.parentId === undefined || p.workspace === undefined, {
-    message: 'parentId 与 workspace 不同时给',
+    error: 'parentId 与 workspace 不同时给',
   });
 
 export const SessionRenameParamsSchema = z.object({ sessionId: z.string(), title: z.string().min(1) });
@@ -383,7 +383,7 @@ const SettingFieldSchema = z.custom<WireSchemaField & { session: SessionFieldSpe
     asText((value as { label?: unknown }).label) !== undefined &&
     typeof (value as { session?: unknown }).session === 'object' &&
     (value as { session?: unknown }).session !== null,
-  { message: '期望带 session 声明的 schema-config 字段（带 type 与 label）' },
+  { error: '期望带 session 声明的 schema-config 字段（带 type 与 label）' },
 );
 
 /** 生效值出自哪一层：层表里的层名（称呼取自 `session/config/layers` 回包的层表 order）；default 是全局层的值缺失或不合法、按作者默认 */
@@ -440,11 +440,11 @@ export type SettingLayer = z.infer<typeof SettingLayerSchema>;
 export const SettingLayerTargetSchema = z
   .object({ layer: SettingLayerSchema, newSession: z.boolean().optional() })
   .refine(({ layer, newSession }) => !newSession || layer.scope === 'place', {
-    message: 'newSession 只用于场所',
+    error: 'newSession 只用于场所',
   });
 
 /** 写入的值：给值即写入这一处（按字段校验），null 删掉这一处（全局层恢复默认，其余层恢复继承）；不能不给 */
-const SettingValueSchema = z.custom<unknown>(value => value !== undefined, { message: '要给出 value，null 即恢复' });
+const SettingValueSchema = z.custom<unknown>(value => value !== undefined, { error: '要给出 value，null 即恢复' });
 
 /** 写本会话这一层的一项 */
 export const SettingUpdateParamsSchema = z.object({
@@ -563,7 +563,7 @@ export const ToolDisplaySchema = z.discriminatedUnion('kind', [
     command: z.string(),
     cwd: z.string().optional(),
     exitCode: z.number().int().optional(),
-    params: z.record(z.unknown()).optional(),
+    params: z.record(z.string(), z.unknown()).optional(),
   }),
   z.object({
     kind: z.literal('file-change'),
@@ -707,7 +707,7 @@ export const SessionItemSchema = z.discriminatedUnion('kind', [
     kind: z.literal('tool-call'),
     ...itemBase,
     name: z.string(),
-    args: z.record(z.unknown()),
+    args: z.record(z.string(), z.unknown()),
     status: z.enum(['generating', 'running', 'completed', 'failed', 'denied', 'aborted']),
     output: z.string().optional(),
     result: z.string().optional(),
@@ -732,7 +732,7 @@ export const SessionItemSchema = z.discriminatedUnion('kind', [
     /** 会话里的一步：在做的为 running，做完、出错后为 ended；别的通知没有 */
     step: z.enum(['running', 'ended']).optional(),
     noticeId: z.string().optional(),
-    facts: z.record(z.union([z.string(), z.number()])).optional(),
+    facts: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
   }),
   z.object({
     kind: z.literal('plan'),
@@ -753,7 +753,9 @@ export const SessionItemSchema = z.discriminatedUnion('kind', [
      * 不含为回复预留（maxTokens）。injectors 是这一项按注入者的明细：键是注入者的全局键「插件实例 id/局部 id」，
      * 界面按实例前缀合并到插件
      */
-    parts: z.array(z.object({ label: TextSchema, tokens: z.number(), injectors: z.record(z.number()).optional() })),
+    parts: z.array(
+      z.object({ label: TextSchema, tokens: z.number(), injectors: z.record(z.string(), z.number()).optional() }),
+    ),
     /** 自动压缩的使用率（0 到 1，与 usageRatio 同一口径） */
     compressAt: z.number().optional(),
   }),
@@ -804,7 +806,7 @@ export const ApprovalSchema = z.object({
     command: z.string().optional(),
     cwd: z.string().optional(),
     diff: z.object({ path: z.string(), patch: z.string() }).optional(),
-    params: z.record(z.unknown()),
+    params: z.record(z.string(), z.unknown()),
   }),
   /** 要什么人批：几级以上，或只有 owner */
   approver: z.union([z.number().int(), z.literal('owner')]),
@@ -898,7 +900,7 @@ export const TurnSendParamsSchema = z
     content: z.string(),
     attachments: z.array(OutgoingAttachmentSchema).optional(),
   })
-  .refine(p => p.content.trim() !== '' || (p.attachments?.length ?? 0) > 0, { message: '文字与附件不能都为空' });
+  .refine(p => p.content.trim() !== '' || (p.attachments?.length ?? 0) > 0, { error: '文字与附件不能都为空' });
 
 /**
  * 输入框的指令菜单：指令的前缀，与这条连接的身份在这个会话里能用的指令（过滤同 /help），按名字排。name 是照着敲的写法（不带

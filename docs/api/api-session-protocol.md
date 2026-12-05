@@ -6,7 +6,7 @@
 
 ## 概述
 
-owner 的客户端（WebUI 与终端客户端）与守护进程之间的线上格式。本包定义 JSON-RPC 2.0 帧、握手与错误码，会话列表与增量、订阅与条目、回合控制、改动、后台任务、在场与审批的参数与结果，全部写成 zod schema，类型由 schema 推导；另有服务描述符 `sessionProtocol`（服务名 `session-protocol`）。不含实现。
+owner 的客户端（WebUI 与终端客户端）与守护进程之间的线上格式。本包定义 JSON-RPC 2.0 帧、握手与错误码，会话列表与增量、订阅与条目、回合控制、改动、后台任务、在场与审批的参数与结果，全部写成 zod 4 的 schema，类型由 schema 推导；另有服务描述符 `sessionProtocol`（服务名 `session-protocol`）。不含实现。
 
 - **服务端**按 `sessionMethods` 校验收到的每一帧，自己发出的帧由推导出的类型约束。
 - **客户端**（含第三方前端）照着这些 schema 实现，可以直接用它们解析服务端的帧。

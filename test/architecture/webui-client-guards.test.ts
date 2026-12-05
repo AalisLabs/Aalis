@@ -258,37 +258,33 @@ const collected = (pick: (keys: Collected) => Set<string>) =>
 
 /** zod schema 的内部定义：只走到收集字段名要用的几种 */
 interface SchemaNode {
-  _def: { typeName: string; [key: string]: unknown };
+  _zod: { def: { type: string; [key: string]: unknown } };
 }
 
 /** 会话协议各方法、各推送的 schema 里出现的字段名 */
 function protocolFields(): Set<string> {
   const names = new Set<string>();
   const visit = (schema: SchemaNode): void => {
-    const def = schema._def;
-    switch (def.typeName) {
-      case 'ZodObject':
-        for (const [name, field] of Object.entries((def.shape as () => Record<string, SchemaNode>)())) {
+    const def = schema._zod.def;
+    switch (def.type) {
+      case 'object':
+        for (const [name, field] of Object.entries(def.shape as Record<string, SchemaNode>)) {
           names.add(name);
           visit(field);
         }
         return;
-      case 'ZodUnion':
-      case 'ZodDiscriminatedUnion':
+      case 'union':
         for (const option of def.options as SchemaNode[]) visit(option);
         return;
-      case 'ZodArray':
-        visit(def.type as SchemaNode);
+      case 'array':
+        visit(def.element as SchemaNode);
         return;
-      case 'ZodRecord':
+      case 'record':
         visit(def.valueType as SchemaNode);
         return;
-      case 'ZodOptional':
-      case 'ZodNullable':
+      case 'optional':
+      case 'nullable':
         visit(def.innerType as SchemaNode);
-        return;
-      case 'ZodEffects':
-        visit(def.schema as SchemaNode);
         return;
     }
   };
@@ -508,7 +504,21 @@ describe('WebUI 客户端只认契约不认插件', () => {
     expect([...settings]).toEqual(expect.arrayContaining(['llm', 'persona', 'enabledToolGroups', 'language']));
     expect([...tools]).toEqual(expect.arrayContaining(['exec', 'file_write', 'analyze_image']));
     expect([...excluded]).toEqual(
-      expect.arrayContaining(['sessionId', 'epoch', 'seq', 'type', 'entry', 'nonce', 'target', 'tokens', 'code']),
+      // speaker、prominence、multiParty 分别只在联合的分支、数组的元素、可选字段里
+      expect.arrayContaining([
+        'sessionId',
+        'epoch',
+        'seq',
+        'type',
+        'entry',
+        'nonce',
+        'target',
+        'tokens',
+        'code',
+        'speaker',
+        'prominence',
+        'multiParty',
+      ]),
     );
   });
 

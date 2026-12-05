@@ -973,6 +973,32 @@ describe('会话协议 schema 往返', () => {
     expect(list.safeParse({ background: true, archived: false }).success).toBe(false);
   });
 
+  it('不合格时的原因是协议写的那句：互斥的参数同给、文字与附件都空、写设置没给 value、设置项的字段不合格式', () => {
+    const reasons = (
+      schema: { safeParse(value: unknown): { error?: { issues: { message: string }[] } } },
+      value: unknown,
+    ) => schema.safeParse(value).error?.issues.map(issue => issue.message);
+    const list = sessionMethods['sessions/list'].params;
+    expect(reasons(list, { instance: 'i', platform: 'p' })).toEqual(['instance 与 platform 不同时给']);
+    expect(reasons(list, { background: true, archived: true })).toEqual(['background 与 archived 不同时给']);
+    expect(reasons(sessionMethods['session/create'].params, { parentId: 's', workspace: 'w' })).toEqual([
+      'parentId 与 workspace 不同时给',
+    ]);
+    expect(
+      reasons(sessionMethods['session/config/layer/get'].params, { layer: { scope: 'global' }, newSession: true }),
+    ).toEqual(['newSession 只用于场所']);
+    expect(reasons(sessionMethods['turn/send'].params, { sessionId: 's', content: ' ' })).toEqual([
+      '文字与附件不能都为空',
+    ]);
+    expect(reasons(sessionMethods['session/config/update'].params, { sessionId: 's', plugin: 'p', key: 'k' })).toEqual([
+      '要给出 value，null 即恢复',
+    ]);
+    const row = { plugin: 'p', key: 'k', field: { type: 'string' }, prominence: 'common' };
+    expect(reasons(sessionMethods['session/config/layer/get'].result, { items: [row] })).toEqual([
+      '期望带 session 声明的 schema-config 字段（带 type 与 label）',
+    ]);
+  });
+
   it('服务端交出的文字字段收文字对象：会话摘要、分组、设置项、层表、条目、批量与回滚的原因、后台任务', () => {
     const text = t('hi');
     const titled = {
