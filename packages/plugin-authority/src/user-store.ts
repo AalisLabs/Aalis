@@ -1,6 +1,7 @@
 import { isStorageNotFound, type StorageService } from '@aalis/api-storage';
 import type { Logger } from '@aalis/core';
 import { type TextRef, textOf, toSource } from '@aalis/schema-i18n';
+import { createWriteChain } from '@aalis/util-write-chain';
 import { t } from './texts.js';
 
 // ════════════════════════════════════════════════════════════
@@ -40,7 +41,38 @@ export class UserStore {
   private rev = 0;
   /** 最近一次写盘失败（成功即清除） */
   private saveFailed = false;
-  private saveChain: Promise<void> = Promise.resolve();
+  /**
+   * 写全量快照。推迟与拒写在开始写、取快照的那一刻判，判过才写；写成功后清掉这份快照已含的改动，写失败时改动仍只在内存，
+   * 留着脏标记，下次 save 重写整份。拒写不用写链的 refuse：读取失败的判定随重读成功解除（见 load）
+   */
+  private readonly writes = createWriteChain({
+    write: async () => {
+      // load 进行中（首载，或 storage 换人后的重读）：文件里的记录还没并进内存，此刻的全量快照是残缺的，
+      // 写下去会覆盖健康的 users.json。dirty 保持为 true，由 load 收尾按正常路径补落盘（flushed 等它落定再写）。
+      if (this.loading) return;
+      if (this.loadError !== undefined) {
+        // 写的是**全量快照**：坏文件没载进内存时一次 save 就把原有记录清空。
+        // 宁可这一程的改动不落盘（内存里仍生效），也不能静默销毁封禁/等级数据。
+        this.logger.error('users.json 上次加载失败，拒绝写入以免覆盖原数据；请人工修复或移走该文件后重启');
+        return;
+      }
+      const users: Record<string, UserRecord> = {};
+      for (const [key, { groups, ...rest }] of this.users) users[key] = groups?.length ? { ...rest, groups } : rest;
+      const payload = JSON.stringify({ version: USERS_VERSION, users }, null, 2);
+      const upTo = this.rev;
+      this.dirty = false;
+      await this.storage.writeFile(this.fileUri, payload);
+      for (const [key, rev] of this.dirtyKeys) if (rev <= upTo) this.dirtyKeys.delete(key);
+      this.saveFailed = false;
+      this.logger.debug('用户等级数据已保存');
+    },
+    onError: err => {
+      this.dirty = true;
+      this.saveFailed = true;
+      // err 作参数交给 logger 渲染：模板字符串遇到转不成字符串的值（null 原型对象等）会抛
+      this.logger.error('保存用户等级数据失败，改动仍只在内存生效，下次保存时重试:', err);
+    },
+  });
   /** load 时「文件在但读不出/解析不了」的原因——有值时一律拒写，别让全量快照覆盖掉封禁/等级记录 */
   private loadError: string | TextRef | undefined;
   /** 在飞的 load（首载或重读，含收尾补落盘）：期间 save 只保留 dirty、不写盘 */
@@ -94,39 +126,7 @@ export class UserStore {
   }
 
   save(): void {
-    if (!this.dirty) return;
-    // load 进行中（首载，或 storage 换人后的重读）：文件里的记录还没并进内存，此刻的全量快照是残缺的，
-    // 写下去会覆盖健康的 users.json。dirty 保持为 true，由 load 收尾按正常路径补落盘（flushed 等它落定再写）。
-    if (this.loading) return;
-    if (this.loadError !== undefined) {
-      // 写的是**全量快照**：坏文件没载进内存时一次 save 就把原有记录清空。
-      // 宁可这一程的改动不落盘（内存里仍生效），也不能静默销毁封禁/等级数据。
-      this.logger.error('users.json 上次加载失败，拒绝写入以免覆盖原数据；请人工修复或移走该文件后重启');
-      return;
-    }
-    const users: Record<string, UserRecord> = {};
-    for (const [key, { groups, ...rest }] of this.users) users[key] = groups?.length ? { ...rest, groups } : rest;
-    const payload = JSON.stringify({ version: USERS_VERSION, users }, null, 2);
-    const upTo = this.rev;
-    this.dirty = false;
-    this.saveChain = this.saveChain
-      .then(() => this.storage.writeFile(this.fileUri, payload))
-      .then(
-        () => {
-          for (const [key, rev] of this.dirtyKeys) if (rev <= upTo) this.dirtyKeys.delete(key);
-          this.saveFailed = false;
-          this.logger.debug('用户等级数据已保存');
-        },
-        err => {
-          this.dirty = true;
-          this.saveFailed = true;
-          // err 作参数交给 logger 渲染：模板字符串遇到转不成字符串的值（null 原型对象等）会抛
-          this.logger.error('保存用户等级数据失败，改动仍只在内存生效，下次保存时重试:', err);
-        },
-      )
-      // 上报器自身失败（宿主经 AppOptions 注入的 logger 或它的时钟抛错）不再外抛：链停在拒绝时 flushed() 与拆卸都会抛，
-      // 此后的写也不再发出；load 收尾那次保存无人等待，还会成为未处理的拒绝、被宿主当致命错误退出进程
-      .catch(() => {});
+    if (this.dirty) this.writes.request();
   }
 
   /**
@@ -142,13 +142,12 @@ export class UserStore {
   /**
    * 等待此前挂上去的落盘真正完成。
    *
-   * `save()` 是同步返回的（写挂在 saveChain 上），所以拆卸路径必须显式等这个，
+   * `save()` 是同步返回的（写排上写链），所以拆卸路径必须显式等这个，
    * 否则进程退出时在飞的写会被丢掉——封禁/等级是安全语义，丢了就是「封了但没封住」。
-   * load 在飞时 save 把写推迟到 load 收尾，所以先等 load 落定再等链。
-   * saveChain 每一环以 `.then(ok, err)` 收尾并接住上报器自身的失败、永不 reject，await 它是安全的。
+   * load 在飞时 save 把写推迟到 load 收尾，所以先等 load 落定再等写链；写链不抛，await 它是安全的。
    */
   flushed(): Promise<void> {
-    return this.whenLoaded().then(() => this.saveChain);
+    return this.whenLoaded().then(() => this.writes.flushed());
   }
 
   load(): Promise<void> {

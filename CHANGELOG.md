@@ -1615,6 +1615,13 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/plugin-media：`vision.maxTokens` 与 `audio.maxTokens` 去掉缺省值 2048，不填时请求不带输出上限，用模型自己的（模型服务给的）；填了照填的发。会思考的模型把思考也算在输出上限里，2048 会被思考用光、描述或转写为空。
 
+### 持久化插件的整份写盘收成一个写链
+
+- 新包 @aalis/util-write-chain：`createWriteChain({ write, onError })` 交回 `request`、`refuse`、`refused`、`flushed`。一次一个，写着时再要的并成一次，快照在开始写时取；写失败交给 `onError`、之后照常写，`onError` 自己抛错也不让写链停住；`refuse` 之后不再开始写，排着的那次也不写；`flushed` 等到此刻为止要过的写都落定，不抛。
+- @aalis/plugin-scheduler、@aalis/plugin-subagent、@aalis/plugin-authority、@aalis/plugin-flow-control、@aalis/plugin-tools、@aalis/plugin-media、@aalis/plugin-vectorstore-flat：各自手写的写链换成它，新增依赖 @aalis/util-write-chain。写出的内容不变，写着时又有的几次改动并成一次写；写失败的告警自己抛错（注入的日志违反不抛的要求）时之后的写照常、拆卸不抛；原先 scheduler、subagent、flow-control、tools、vectorstore-flat 此后不再写盘、拆卸时抛，media 防抖到点的那次写盘成为没人接的拒绝、拆卸时那次抛。
+- @aalis/plugin-scheduler、@aalis/plugin-flow-control：读不懂原文件而拒写期间，每次改动不再各记一条「跳过写入」的告警；读不懂时记的那一条告警，与 scheduler 的提示、回执附注照旧。
+- @aalis/plugin-authority：推迟与拒写改在开始写、取快照时判。users.json 重读期间才轮到的写等读完、并进内存之后再写；storage 换了一家、重读读不懂时，换之前排上、还没开始的那次写不再写，原先它会盖掉新那一家读不懂的 users.json。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

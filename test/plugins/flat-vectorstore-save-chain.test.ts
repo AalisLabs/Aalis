@@ -5,7 +5,7 @@ import { FlatVectorStore } from '../../packages/plugin-vectorstore-flat/src/inde
 // ════════════════════════════════════════════════════════════
 // save 串行链一旦 reject 就永久中毒：`.then(onFulfilled)` 在已 rejected 的链上只原样传递
 // 拒因、不再调用回调，此后每次 save() 都是空转——连 clear() 也写不出去，只能人工删
-// vectors.json。而 doSave 里的 JSON.stringify 曾在 try 之外：库涨到 V8 字符串上限时抛
+// vectors.json。而写盘里的 JSON.stringify 曾在 try 之外：库涨到 V8 字符串上限时抛
 // RangeError 正好命中这条路。本用例用 BigInt（JSON.stringify 对它抛 TypeError）在毫秒内
 // 复现同一形状，不必造 5 亿字符。
 // ════════════════════════════════════════════════════════════
@@ -42,10 +42,10 @@ describe('flat 向量库：序列化失败不得毒死 save 链', () => {
       '应留下告警',
     ).toBe(true);
 
-    // 去掉坏条目后必须能恢复 —— 链中毒时这一步会静默失败（doSave 再也不被调用）
+    // 去掉坏条目后必须能恢复 —— 链中毒时这一步会静默失败（再也不写盘）
     expect(await store.deleteByFilter({ tag: 'bad' })).toBe(1);
     await store.save();
-    expect(writes.length, '链中毒的话这里仍是 1：doSave 再也不会被调用').toBe(2);
+    expect(writes.length, '链中毒的话这里仍是 1：再也不会写盘').toBe(2);
     expect(JSON.parse(writes[1])).toHaveLength(1);
   });
 

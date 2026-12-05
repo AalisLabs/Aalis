@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type FlowControlService, flowControl } from '../../packages/api-flow-control/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { App, definePlugin, lifecycle, optional, provide, services } from '../../packages/core/src/index.js';
+import { App, definePlugin, LogHub, lifecycle, optional, provide, services } from '../../packages/core/src/index.js';
 import flowControlPlugin from '../../packages/plugin-flow-control/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
@@ -281,6 +281,27 @@ describe('flow-control 禁言表持久化', () => {
         expect(readFileSync(mutesPath(), 'utf-8')).toBe(seeded);
       },
     );
+
+    it('拒写期间的禁言改动不逐次告警：读不懂只在激活时告警一次', async () => {
+      writeFileSync(mutesPath(), '{"zz-old":');
+      const logHub = new LogHub();
+      const warnings: string[] = [];
+      logHub.onEntry(entry => {
+        if (entry.level === 'warn' && entry.scope.includes('plugin-flow-control')) warnings.push(entry.message);
+      });
+      app = new App({ logLevel: 'warn', logHub });
+      await registerHubs(app);
+      provideHostPaths(app, base);
+      await Promise.all([storageLocal(), app.plugin(gatewayPlugin, {}), app.plugin(flowControlPlugin, {})]);
+      await pluginsSettled(app);
+      expect(warnings.filter(line => line.includes('解析禁言表失败'))).toHaveLength(1);
+      const loaded = warnings.length;
+
+      svcOf().setMuted('zz-a', 600, 'onebot');
+      svcOf().setMuted('zz-b', 600, 'onebot');
+      await settle();
+      expect(warnings.slice(loaded)).toEqual([]);
+    });
 
     it('读失败后 storage 重载、重读成功：恢复落盘', async () => {
       const broken = '{"zz-old":';

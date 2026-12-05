@@ -26,6 +26,7 @@ import type { Logger, ServiceSelection } from '@aalis/core';
 import { asText, type TextRef, toSource, truncateParams } from '@aalis/schema-i18n';
 import type { FromTurn, IncomingMessage } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
+import { createWriteChain, type WriteChain } from '@aalis/util-write-chain';
 import { t } from './texts.js';
 
 /** 让出时限的缺省（秒），工具可以声明自己的 */
@@ -322,11 +323,11 @@ export class BackgroundTasks implements BackgroundTaskService {
   /** 本次运行的标识：任务 id 带上它，与读回的旧 id 不撞号 */
   private readonly runTag = crypto.randomUUID().slice(0, 6);
   private counter = 0;
-  /** 读回成功之后才写盘；读不出来时本次运行只记在内存里，不覆盖原文件 */
-  private storage?: Pick<PluginDirStorage, 'readFile' | 'writeFile' | 'uri'>;
-  private writing: Promise<void> = Promise.resolve();
-  /** 已排上、还没开始的一次写：之后的变化由它一并写入 */
-  private writeQueued = false;
+  /**
+   * 登记的写盘：整份写入，只记字段，不记发起它的身份、输出与结果。读回成功之后才有；读不出来时本次运行只记在内存里，
+   * 不覆盖原文件
+   */
+  private writes?: WriteChain;
   constructor(deps: BackgroundTasksDeps) {
     this.logger = deps.logger;
     this.events = deps.events;
@@ -503,9 +504,15 @@ export class BackgroundTasks implements BackgroundTaskService {
         return;
       }
     }
-    this.storage = storage;
+    this.writes = createWriteChain({
+      write: () => {
+        const tasks = [...this.records.values()].map(({ task: { result: _result, ...fields } }) => fields);
+        return storage.writeFile(STORE, JSON.stringify({ tasks }));
+      },
+      onError: err => this.logger.warn(`后台任务登记写入 ${where} 失败，下次状态变了再写:`, err),
+    });
     if (text !== undefined) this.adopt(text, where);
-    this.persist();
+    this.writes.request();
   }
 
   /** 会话删除：停掉它的调用与任务、删掉登记，不通知 */
@@ -515,13 +522,13 @@ export class BackgroundTasks implements BackgroundTaskService {
     if (records.length === 0) return;
     for (const record of records) this.remove(record);
     this.logger.info(`会话 ${sessionId} 已删除，删掉它的 ${records.length} 个后台任务`);
-    this.persist();
+    this.writes?.request();
   }
 
   /** 本插件关闭（清理）：在跑的调用一并中止，后台的落成 aborted，等写盘落定 */
   async close(): Promise<void> {
     this.abortWhere(() => true, t('closed'));
-    await this.writing;
+    await this.writes?.flushed();
   }
 
   // ---- 内部 ----
@@ -603,7 +610,7 @@ export class BackgroundTasks implements BackgroundTaskService {
     this.records.set(record.task.id, record);
     this.logger.debug(`工具 ${spec.tool} 的调用转到后台: ${record.task.id}`);
     this.changed(record);
-    this.persist();
+    this.writes?.request();
     return record;
   }
 
@@ -638,7 +645,7 @@ export class BackgroundTasks implements BackgroundTaskService {
     record.markEnded();
     this.changed(record);
     this.prune(record.task.sessionId);
-    this.persist();
+    this.writes?.request();
   }
 
   /** 中止匹配的调用，后台的落成 aborted；原因随登记落盘，参数截短 */
@@ -754,21 +761,5 @@ export class BackgroundTasks implements BackgroundTaskService {
     }
     if (dropped > 0) this.logger.warn(`后台任务登记 ${where} 里有 ${dropped} 条读不懂，已丢掉`);
     for (const sessionId of sessions) this.prune(sessionId);
-  }
-
-  /** 写盘排队：整份写入，只记字段，不记发起它的身份、输出与结果；已排上、还没开始的那次写会带上之后的变化 */
-  private persist(): void {
-    const storage = this.storage;
-    if (!storage || this.writeQueued) return;
-    this.writeQueued = true;
-    this.writing = this.writing.then(async () => {
-      this.writeQueued = false;
-      const tasks = [...this.records.values()].map(({ task: { result: _result, ...fields } }) => fields);
-      try {
-        await storage.writeFile(STORE, JSON.stringify({ tasks }));
-      } catch (err) {
-        this.logger.warn(`后台任务登记写入 ${storage.uri(STORE)} 失败，下次状态变了再写:`, err);
-      }
-    });
   }
 }

@@ -255,7 +255,7 @@ nodes:
 
 ### 运行历史
 
-运行历史、once 记录与定义者记录在私有目录 `pluginData:/subagent/workflow-runs.json`（本机 `<数据目录>/state/plugins/subagent/workflow-runs.json`），形状 `{ runs, onceFired, definers }`。超过 `maxRuns` 条时裁掉最旧的已结束的运行，在跑的不裁；每次变更整个重写、写入串行。读回时读不懂的单条运行略过并记一条告警；还在 `running` 的是进程没有正常退出时留下的，收成 `cancelled`，原因写「进程退出时中断」，没有用时；其中 `running` 的节点记 `failed`、`pending` 的记 `skipped`。每个节点的记录带状态、起止时间、输出预览（截到 1000 字，下游插值用完整的）与原因，`agent` 节点另带送进的会话 `sessionId`。运行与节点的原因可以是文字对象，按读者的语言显示，交给模型的取原文。
+运行历史、once 记录与定义者记录在私有目录 `pluginData:/subagent/workflow-runs.json`（本机 `<数据目录>/state/plugins/subagent/workflow-runs.json`），形状 `{ runs, onceFired, definers }`。超过 `maxRuns` 条时裁掉最旧的已结束的运行，在跑的不裁；变更后整个重写，写入一次一个，写着时又有的几次变更并成下一次写。读回时读不懂的单条运行略过并记一条告警；还在 `running` 的是进程没有正常退出时留下的，收成 `cancelled`，原因写「进程退出时中断」，没有用时；其中 `running` 的节点记 `failed`、`pending` 的记 `skipped`。每个节点的记录带状态、起止时间、输出预览（截到 1000 字，下游插值用完整的）与原因，`agent` 节点另带送进的会话 `sessionId`。运行与节点的原因可以是文字对象，按读者的语言显示，交给模型的取原文。
 
 ### 工作流页
 

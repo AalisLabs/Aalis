@@ -166,6 +166,64 @@ describe('UserStore 重读：以文件重建，未落盘的改动以内存为准
     expect(disk.users()['onebot:x']?.level, '下一次保存把撤回后的旧等级写回了盘上').toBe(-1);
   });
 
+  it('排着的写在重读期间才轮到：等读完并进内存再写，读取期间的封禁不被撤回', async () => {
+    const disk = memStorage({ 'onebot:x': { level: 3 } });
+    const m = new AuthorityManager(mkConfig(), silentLogger(), disk.storage);
+    await m.init();
+
+    const w = gate();
+    disk.state.writeGate = w.promise;
+    m.setUserLevel({ platform: 'onebot', userId: 'y' }, 1);
+    m.save(); // 这次写卡在闸上
+    m.setUserLevel({ platform: 'onebot', userId: 'y' }, 2);
+    m.save(); // 排在它之后
+    const r = gate();
+    disk.state.readGate = r.promise;
+    const reloading = m.init(); // storage 换人触发重读，取到的是两次写之前的内容
+    m.setUserLevel({ platform: 'onebot', userId: 'z' }, -1); // 读取期间封禁
+    m.save();
+    w.open();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    r.open();
+    await reloading;
+    await m.flushed();
+
+    expect(levelOf(m, 'z'), '读取期间的封禁被重读撤回').toBe(-1);
+    expect(disk.users()['onebot:z']?.level).toBe(-1);
+    expect(disk.users()['onebot:y']?.level).toBe(2);
+  });
+
+  it('排着的写在换上的那一家读不懂之后才轮到：不写，读不懂的原文件不被覆盖', async () => {
+    const old = { text: JSON.stringify({ version: 5, users: {} }) };
+    const next = { text: '{"version":5,"users":' };
+    let current = old;
+    const writeGate = gate();
+    let holding = true;
+    const storage = {
+      readFile: async () => current.text,
+      writeFile: async (_uri: string, data: string) => {
+        const target = current; // 业务句柄每次调用时落到此刻选中的那一家
+        if (holding) await writeGate.promise;
+        target.text = data;
+      },
+    } as unknown as StorageService;
+    const m = new AuthorityManager(mkConfig(), silentLogger(), storage);
+    await m.init();
+
+    m.setUserLevel({ platform: 'onebot', userId: 'x' }, 1);
+    m.save(); // 写在旧的那一家上，卡在闸上
+    m.setUserLevel({ platform: 'onebot', userId: 'x' }, 2);
+    m.save(); // 排在它之后
+    current = next; // storage 换人
+    await m.init(); // 重读新那一家：读不懂，拒写
+    expect(m.persistBlocked).toBe(true);
+    holding = false;
+    writeGate.open();
+    await m.flushed();
+
+    expect(next.text, '读不懂的原文件被排着的那次写盖掉了').toBe('{"version":5,"users":');
+  });
+
   it('写盘成功后改动不再占优：之后手工改文件，重读以文件为准', async () => {
     const disk = memStorage({});
     const m = new AuthorityManager(mkConfig(), silentLogger(), disk.storage);

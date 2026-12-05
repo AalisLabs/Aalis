@@ -1,6 +1,6 @@
 // ============================================================
 // 运行历史（追加、按上限滚动）、once 触发记录与定义者记录：私有目录 pluginData:/subagent/workflow-runs.json（位置固定）。
-// 整份重写，写入串行，不互相覆盖。文件形状：{ runs: [...], onceFired: { <编排 id>: <firedAt> },
+// 整份重写，经写链一次一个，不互相覆盖。文件形状：{ runs: [...], onceFired: { <编排 id>: <firedAt> },
 // definers: { <编排 id>: { people: ['平台:账号', …], sha256 } } }
 // ============================================================
 
@@ -8,6 +8,7 @@ import type { TurnPeople, UserIdentity } from '@aalis/api-authority';
 import { isStorageNotFound, type PluginDirStorage } from '@aalis/api-storage';
 import type { Logger } from '@aalis/core';
 import { identityKey, parseIdentityKey } from '@aalis/schema-message';
+import { createWriteChain } from '@aalis/util-write-chain';
 import { t } from '../texts.js';
 import type { WorkflowRun } from './spec.js';
 
@@ -38,12 +39,25 @@ export class RunStore {
    * 文件里的定义者伪造得出来。与运行历史同文件，读不出时没有定义者
    */
   private definers: Record<string, { people: TurnPeople; sha256: string }> = {};
-  private writeChain: Promise<void> = Promise.resolve();
   /**
-   * init 读失败且不是「文件不存在」（读错误、解析失败、结构不对）：写的是整份快照，
-   * 此后一律拒写，否则第一次运行就用空的 once 记录覆盖文件，下次启动过期 once 全部重放。
+   * 整份写入，名单写成「平台:账号」。init 读失败且不是「文件不存在」（读错误、解析失败、结构不对）时拒写，否则第一次运行
+   * 就用空的 once 记录覆盖文件，下次启动过期 once 全部重放
    */
-  private loadFailed = false;
+  private readonly writes = createWriteChain({
+    write: () => {
+      const definers = Object.fromEntries(
+        Object.entries(this.definers).map(([id, { people, sha256 }]) => [
+          id,
+          { people: people.map(who => identityKey(who.platform, who.userId)), sha256 },
+        ]),
+      );
+      return this.storage.writeFile(
+        FILE,
+        JSON.stringify({ runs: this.runs, onceFired: this.onceFired, definers }, null, 2),
+      );
+    },
+    onError: err => this.logger.warn(`写入运行历史失败: ${err}`),
+  });
 
   constructor(storage: PluginDirStorage, maxRuns: number, logger: Logger) {
     this.storage = storage;
@@ -58,7 +72,7 @@ export class RunStore {
       raw = await this.storage.readFile(FILE, 'utf-8');
     } catch (err) {
       if (isStorageNotFound(err)) return;
-      this.loadFailed = true;
+      this.writes.refuse();
       this.logger.warn(`读取运行历史失败，本次运行不再写入该文件: ${err}`);
       return;
     }
@@ -103,38 +117,19 @@ export class RunStore {
         }
       }
     } catch (err) {
-      this.loadFailed = true;
+      this.writes.refuse();
       this.logger.warn(`解析运行历史失败，本次运行不再写入该文件: ${err}`);
     }
   }
 
   /** once 记录是否可信：init 读失败时记录为空，据它安排 once 会重放已触发过的一次性工作流 */
   onceLedgerReadable(): boolean {
-    return !this.loadFailed;
+    return !this.writes.refused;
   }
 
   /** 等到目前为止排队的写入全部落盘（dispose 时调用：否则 app.stop() 返回后还有写入在飞）。 */
   flushed(): Promise<void> {
-    return this.writeChain;
-  }
-
-  private flush(): void {
-    if (this.loadFailed) return; // init 时已 warn 过
-    const definers = Object.fromEntries(
-      Object.entries(this.definers).map(([id, { people, sha256 }]) => [
-        id,
-        { people: people.map(who => identityKey(who.platform, who.userId)), sha256 },
-      ]),
-    );
-    const payload = JSON.stringify({ runs: this.runs, onceFired: this.onceFired, definers }, null, 2);
-    this.writeChain = this.writeChain
-      .then(() => this.storage.writeFile(FILE, payload))
-      .then(
-        () => undefined,
-        err => {
-          this.logger.warn(`写入运行历史失败: ${err}`);
-        },
-      );
+    return this.writes.flushed();
   }
 
   /** 加入一条新 run（push）；超过 maxRuns 则裁剪最旧的已结束的：在跑的留着，收尾时照常更新，工作流页上也还取消得了 */
@@ -142,14 +137,14 @@ export class RunStore {
     this.runs.push(run);
     let excess = this.runs.length - this.maxRuns;
     if (excess > 0) this.runs = this.runs.filter(r => r.status === 'running' || excess-- <= 0);
-    this.flush();
+    this.writes.request();
   }
 
   /** 替换已存在的 run（按 runId），运行结束时整体更新状态：在跑的不会被裁，收尾时总找得到 */
   update(run: WorkflowRun): void {
     const i = this.runs.findIndex(r => r.runId === run.runId);
     if (i >= 0) this.runs[i] = run;
-    this.flush();
+    this.writes.request();
   }
 
   /** once 触发器的首次触发时刻；undefined = 从未触发过 */
@@ -161,7 +156,7 @@ export class RunStore {
   markOnceFired(workflowId: string): void {
     if (this.onceFired[workflowId] !== undefined) return;
     this.onceFired[workflowId] = Date.now();
-    this.flush();
+    this.writes.request();
   }
 
   /** 定义文件这份文本的定义者：记录里的哈希对得上才有，手写的、被改过的与没有记录的都没有（空名单） */
@@ -175,7 +170,7 @@ export class RunStore {
     if (definer.length === 0 && !this.definers[workflowId]) return;
     if (definer.length > 0) this.definers[workflowId] = { people: definer, sha256 };
     else delete this.definers[workflowId];
-    this.flush();
+    this.writes.request();
   }
 
   /** 删除 workflow 时一并清掉记录：同 id 重建视为新工作流，可再触发一次 once，也没有原来的定义者 */
@@ -183,7 +178,7 @@ export class RunStore {
     if (this.onceFired[workflowId] === undefined && this.definers[workflowId] === undefined) return;
     delete this.onceFired[workflowId];
     delete this.definers[workflowId];
-    this.flush();
+    this.writes.request();
   }
 
   /**
@@ -201,7 +196,7 @@ export class RunStore {
         changed = true;
       }
     }
-    if (changed) this.flush();
+    if (changed) this.writes.request();
   }
 
   get(runId: string): WorkflowRun | undefined {

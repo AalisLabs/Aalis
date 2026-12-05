@@ -180,7 +180,7 @@ export default definePlugin({
 - **维度不匹配**（换了 embedding 模型却复用旧库）：
   - flat：`dotProduct` 对长度不等返回 `Number.NEGATIVE_INFINITY`，不匹配项被排到末尾并被下游 `minScore` 过滤，**不会读越界产 NaN、不会静默清空**；并一次性告警提示清库重建。注：早期的「flat dim-mismatch 产 NaN」已修复为 `-Infinity`。自研 provider 应照此处理（骨架里的 `cosine` 已对齐）。
   - lancedb：维度由表 schema 固定，写入不同维向量会由 LanceDB 自身报错。
-- **flat 并发写竞态（已加固）**：索引默认 `concurrency=10` 会并发 `save()`，裸 `writeFile` 同路径并发写可能交错损坏 JSON、致下次 `init` 解析失败、只能按空库启动。flat 用 `saveChain` 串行化所有写，失败重标脏下次重试。自研「文件型」provider 必须同样串行化持久化。
+- **flat 并发写竞态（已加固）**：索引默认 `concurrency=10` 会并发 `save()`，裸 `writeFile` 同路径并发写可能交错损坏 JSON、致下次 `init` 解析失败、只能按空库启动。flat 的写盘经 `@aalis/util-write-chain` 的写链一次一个，失败重标脏下次重试。自研「文件型」provider 必须同样串行化持久化，可用同一个写链。
 - **flat 全量内存 + 全量重写**：所有向量常驻内存、每次 save 整库 `JSON.stringify` 落盘——大规模数据用 lancedb。
 - **lancedb 写入与压实回收串行**：写入（含第一次写入时的建表、开表）与压实、`deleteByFilter`、`clear()` 排在同一条串行链上，一个做完下一个才开始。压实回收带 `deleteUnverified`，没被任何版本引用的文件不论新旧都删，与写入重叠会删掉在途写入的数据文件，之后压实与检索都报找不到文件。并发的首批 `add` 在链上一条接一条做：第一条建表，其余写进已建的表；建表与 `clear()` 的删表不会交错。
 - **lancedb `deleteByFilter` 走原生 SQL 删除**：把 filter 各键拼成 `metadata_json` 上的 LIKE 谓词（`metaJsonFieldPredicate`：字符串值自带引号定界、数字值靠尾随 `,`/`}` 定界，杜绝「1751 误配 17510」这类数字前缀误删），交 LanceDB `table.delete()` 原地删除，**不把整表读进 JS**（旧实现 `query().toArray()` 全表载入 + 复制重建，在大库上会 OOM 硬崩，现已改）。删除经同一条串行链与写入、后台压实、`clear()` 互斥；空过滤器直接返回 0、不删（防误清全库）。谓词无索引，按 LIKE 全表扫并生成新版本待压实回收，频繁按会话删仍有成本。

@@ -24,6 +24,7 @@ import { isStorageNotFound, isStorageUri } from '@aalis/api-storage';
 import { TextError } from '@aalis/schema-i18n';
 import { createBoundedMap } from '@aalis/util-bounded-map';
 import { MEDIA_FORMATS } from '@aalis/util-file-signature';
+import { createWriteChain, type WriteChain } from '@aalis/util-write-chain';
 import { getMediaRuntime } from './runtime.js';
 import { t } from './texts.js';
 
@@ -47,12 +48,16 @@ const aliases = createBoundedMap<string, string>({ max: MAX_ENTRIES, ttlMs: TTL_
 
 type CacheLogger = { debug: (msg: string) => void; warn: (msg: string) => void };
 
-let persistLogger: CacheLogger | null = null;
+/**
+ * 这次激活的快照写盘：灌回读成功（或快照不存在）才有，关掉时撤掉。没有时不落盘（禁写运行）：读失败还写盘，会用一份空缓存
+ * 整体覆盖掉磁盘上的好快照；关掉之后晚到的描述只进内存
+ */
+let writes: WriteChain | null = null;
 /** 关掉的次数：灌回读完时与开始时不同，说明发起它的那次激活已关掉 */
 let closes = 0;
 let persistTimer: ReturnType<typeof setTimeout> | undefined;
 /**
- * /clear all 已删掉快照文件。只在禁写运行（persistLogger 为 null）里查：这时本进程不会再写快照，
+ * /clear all 已删掉快照文件。只在禁写运行（没有写链）里查：这时本进程不会再写快照，
  * 磁盘上已没有重启时会灌回的旧描述，会话级清理清完内存即可。
  */
 let snapshotDeleted = false;
@@ -163,14 +168,14 @@ export function loadDescriptionCache(logger: CacheLogger): Promise<number> {
         cache.set(pair[0], pair[1]);
         n++;
       }
-      if (closes === opened) persistLogger = logger; // 读成功才开落盘：读失败还写盘，会用一份空缓存整体覆盖掉磁盘上的好快照
+      if (closes === opened) writes = snapshotWrites(logger); // 读成功才开落盘
       return n;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       // 首次运行读不到文件是正常的；其余错因（存储根未就绪、权限、JSON 损坏）要能被看见，
       // 否则表现只是「重启后缓存莫名从头开始」。两种情况都不开落盘，宁可不复用也不覆盖。
       if (isStorageNotFound(err)) {
-        if (closes === opened) persistLogger = logger;
+        if (closes === opened) writes = snapshotWrites(logger);
         logger.debug(`图片描述缓存快照不存在，按首次运行处理: ${msg}`);
       } else {
         logger.warn(`图片描述缓存快照读取失败，本次运行不落盘（避免覆盖磁盘上的旧快照）: ${msg}`);
@@ -186,8 +191,9 @@ export async function flushDescriptionCache(): Promise<void> {
     clearTimeout(persistTimer);
     persistTimer = undefined;
   }
-  if (!persistLogger) return;
-  await persist();
+  if (!writes) return;
+  writes.request();
+  await writes.flushed();
 }
 
 /**
@@ -196,8 +202,8 @@ export async function flushDescriptionCache(): Promise<void> {
  */
 export async function closeDescriptionCache(): Promise<void> {
   closes++;
-  const flushing = flushDescriptionCache(); // persist 开头已取走落盘用的 logger
-  persistLogger = null;
+  const flushing = flushDescriptionCache(); // 已排上这次激活的最后一次落盘
+  writes = null;
   await flushing;
 }
 
@@ -236,7 +242,7 @@ export function clearDescriptionCache(
     for (const [source, ref] of aliases.entries()) {
       if (kinds.includes(kindOfRef(ref)) && inScope(ref)) aliases.delete(source);
     }
-    if (sessionId === undefined && (!persistLogger || DESCRIPTION_KINDS.every(k => kinds.includes(k)))) {
+    if (sessionId === undefined && (!writes || DESCRIPTION_KINDS.every(k => kinds.includes(k)))) {
       try {
         await getMediaRuntime().storage.delete(SNAPSHOT_URI);
       } catch (err) {
@@ -246,7 +252,7 @@ export function clearDescriptionCache(
       return removed;
     }
     const total = removed.image + removed.video;
-    if (!persistLogger) {
+    if (!writes) {
       if (snapshotDeleted) return removed;
       throw new TextError(t('snapshotUnreadable', { count: total }));
     }
@@ -290,23 +296,22 @@ function queueSnapshotIO<T>(op: () => Promise<T>): Promise<T> {
 }
 
 function schedulePersist(): void {
-  if (!persistLogger || persistTimer !== undefined) return;
+  if (!writes || persistTimer !== undefined) return;
   persistTimer = setTimeout(() => {
     persistTimer = undefined;
-    void persist();
+    writes?.request();
   }, PERSIST_DEBOUNCE_MS);
   // 防抖定时器不该阻塞进程退出：宿主在 Node 下 unref，其它环境无此方法即跳过。
   (persistTimer as unknown as { unref?: () => void }).unref?.();
 }
 
-async function persist(): Promise<void> {
-  const logger = persistLogger;
-  if (!logger) return;
-  try {
-    await queueSnapshotIO(writeSnapshot);
-  } catch (err) {
-    logger.warn(`图片描述缓存落盘失败（仅影响重启后的复用）: ${err instanceof Error ? err.message : err}`);
-  }
+/** 快照写盘：与灌回、清理排在同一队里；失败只影响重启后的复用 */
+function snapshotWrites(logger: CacheLogger): WriteChain {
+  return createWriteChain({
+    write: () => queueSnapshotIO(writeSnapshot),
+    onError: err =>
+      logger.warn(`图片描述缓存落盘失败（仅影响重启后的复用）: ${err instanceof Error ? err.message : err}`),
+  });
 }
 
 async function writeSnapshot(): Promise<void> {

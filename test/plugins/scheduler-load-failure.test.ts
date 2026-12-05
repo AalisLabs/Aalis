@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { tools } from '../../packages/api-tools/src/index.js';
-import { App, services } from '../../packages/core/src/index.js';
+import { App, LogHub, services } from '../../packages/core/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import schedulerPlugin, { type SchedulerService, scheduler } from '../../packages/plugin-scheduler/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
@@ -161,6 +161,28 @@ describe('scheduler 动态任务：加载失败后拒绝整表回写', () => {
     await registerStorage();
     await registerScheduler();
     expect(await create('zz-new')).not.toContain('未写入');
+  });
+
+  it('拒写期间的增删改不逐次告警：读不出只在激活时告警一次', async () => {
+    await app.stop();
+    const logHub = new LogHub();
+    const warnings: string[] = [];
+    logHub.onEntry(entry => {
+      if (entry.level === 'warn' && entry.scope.includes('plugin-scheduler')) warnings.push(entry.message);
+    });
+    app = new App({ logLevel: 'warn', logHub });
+    provideEvents(app);
+    provideHostPaths(app, base);
+    writeFileSync(join(base, jobsFile), '[{"name":"zz-old-1"');
+    await registerStorage();
+    await registerScheduler();
+    expect(warnings.filter(line => line.includes('加载持久化任务失败'))).toHaveLength(1);
+    const loaded = warnings.length;
+
+    svcOf().addJob(job('zz-a'));
+    svcOf().addJob(job('zz-b'));
+    await settle();
+    expect(warnings.slice(loaded)).toEqual([]);
   });
 
   it('任务文件正常：读回后 addJob 与原有任务一并落盘', async () => {

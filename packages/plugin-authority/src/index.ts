@@ -265,7 +265,7 @@ async function run(caps: Caps): Promise<void> {
   // 落盘一次即可。storage 必需：它的提供者被停用、卸载、重启或随停机关闭、又没有别的 storage 可用时，要等本插件
   // 整个关完才开始关（它经 optional 依赖也用到本插件时也一样：关闭的先后只看 required），写盘时它在。
   //
-  // 必须 async 并 await flushed()：save() 只是把写挂到 saveChain 上就同步返回，
+  // 必须 async 并 await flushed()：save() 只是把写排上写链就同步返回，
   // 而拆卸只在回调返回 thenable 时才等待——回调返回 void 时整条拆卸链一个环节都不等
   // 这次写，停机退出与重载都会静默丢掉封禁/等级。
   // flushed() 无条件 await：dirty 已为 false 时 save() 会早退，要等的是先前挂上去的那次写。

@@ -2,6 +2,7 @@ import { isStorageNotFound, type StorageService, storage, toStorageUri } from '@
 import { type VectorSearchResult, type VectorStoreService, vectorstore } from '@aalis/api-vectorstore';
 import { config, definePlugin, lifecycle, logger, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
+import { createWriteChain } from '@aalis/util-write-chain';
 import { t } from './texts.js';
 
 const configSchema = defineConfig({
@@ -52,13 +53,22 @@ export class FlatVectorStore implements VectorStoreService {
   private dirty = false;
   /** 维度不匹配只告警一次，避免每次召回刷屏 */
   private warnedDimMismatch = false;
-  /** save 串行链：并发索引会并发调 save()，串行化避免裸 writeFile 同路径并发写损坏 JSON */
-  private saveChain: Promise<void> = Promise.resolve();
   /**
-   * init 读不懂数据文件（不是「文件不存在」的读失败、解析失败、不是数组）：写的是整库，此后拒写
-   * （clear 也不例外），原文件留在原位等人修；本次运行只在内存里工作。
+   * 整库写盘。并发索引（默认 concurrency=10）会并发调 save()，裸 writeFile 同路径并发写可交错损坏 JSON，下次 init 只能按空库
+   * 启动，写链让同一时刻只有一个写在跑。写失败（含库里混进 BigInt、循环引用这类序列化不了的值，或库涨到字符串上限）重标脏，
+   * 下次 save 重试。init 读不懂数据文件（不是「文件不存在」的读失败、解析失败、不是数组）时拒写（clear 也不例外），原文件留在
+   * 原位等人修；本次运行只在内存里工作
    */
-  private loadFailed = false;
+  private readonly writes = createWriteChain({
+    write: () => {
+      this.dirty = false; // 先清脏；写着时新 add 会重新置脏，由下一次 save 再写
+      return this.storage.writeFile(this.dataUri, JSON.stringify(this.entries));
+    },
+    onError: err => {
+      this.dirty = true;
+      this.logger?.warn(`向量数据保存失败: ${err instanceof Error ? err.message : String(err)}`);
+    },
+  });
 
   constructor(
     storage: StorageService,
@@ -77,7 +87,7 @@ export class FlatVectorStore implements VectorStoreService {
     } catch (err) {
       // 文件不存在 = 冷启动，照常落盘
       if (isStorageNotFound(err)) return;
-      this.loadFailed = true;
+      this.writes.refuse();
       this.logger?.warn(`读取向量数据文件失败，本次运行从空库开始且不再写入该文件: ${this.dataUri}: ${err}`);
       return;
     }
@@ -88,7 +98,7 @@ export class FlatVectorStore implements VectorStoreService {
       if (!Array.isArray(parsed)) throw new Error(`内容不是数组（${parsed === null ? 'null' : typeof parsed}）`);
       this.entries = parsed;
     } catch (err) {
-      this.loadFailed = true;
+      this.writes.refuse();
       this.logger?.warn(`向量数据文件无法解析，本次运行从空库开始且不再写入该文件: ${this.dataUri}: ${err}`);
     }
   }
@@ -145,36 +155,10 @@ export class FlatVectorStore implements VectorStoreService {
     return scored.slice(0, Math.min(topK, scored.length));
   }
 
+  /** 有改动时排一次整库写盘，等到此前排上的写都落定；不抛 */
   async save(): Promise<void> {
-    // 串行化：并发索引（默认 concurrency=10）会并发调 save()，裸 writeFile 同路径并发写可交错损坏 JSON
-    // → 下次 init 时 JSON.parse 失败、只能按空库启动（本次运行拒写，原文件保留）。链式确保同一时刻只有一个写在跑。
-    this.saveChain = this.saveChain.then(() => this.doSave());
-    return this.saveChain;
-  }
-
-  /**
-   * 不变量：**本方法永不 reject**。
-   *
-   * save() 把它挂在 saveChain 上，而 `.then(onFulfilled)` 在已 rejected 的链上只会原样传递
-   * 拒因、不再调用回调——一旦 doSave 抛一次，saveChain 就永久中毒，此后每次 save 都是空转，
-   * 连 clear() 都写不出去（只能人工删 vectors.json）。所以整个方法体必须在 try 内：
-   * JSON.stringify 会抛：entries 里混进不可序列化值（metadata 是 Record<string, unknown>，
-   * BigInt 直接 TypeError、循环引用同理），或库涨到 V8 字符串上限（约 5.4 亿字符）时 RangeError。
-   * 它此前在 try 之外。
-   */
-  private async doSave(): Promise<void> {
-    if (!this.dirty) return;
-    this.dirty = false; // 先清脏；期间新 add 会重新置脏，触发下一次链式 save
-    // init 时已 warn 过：拒写不重标脏，免得每次 save 空转重试
-    if (this.loadFailed) return;
-    try {
-      const data = JSON.stringify(this.entries);
-      await this.storage.writeFile(this.dataUri, data);
-    } catch (err) {
-      this.dirty = true; // 失败重标脏，下次重试
-      const msg = err instanceof Error ? err.message : String(err);
-      this.logger?.warn(`向量数据保存失败: ${msg}`);
-    }
+    if (this.dirty) this.writes.request();
+    await this.writes.flushed();
   }
 }
 

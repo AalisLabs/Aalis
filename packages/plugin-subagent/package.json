@@ -48,7 +48,8 @@
     "@aalis/schema-i18n": "workspace:>=0.1.2 <1.0.0",
     "@aalis/schema-message": "workspace:>=0.12.2 <1.0.0",
     "@aalis/util-cron": "workspace:>=0.2.1 <1.0.0",
-    "yaml": "^2.7.0"
+    "yaml": "^2.7.0",
+    "@aalis/util-write-chain": "workspace:>=0.1.0 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",

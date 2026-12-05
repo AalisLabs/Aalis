@@ -10,7 +10,7 @@ import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
-// users.json 落盘：save() 只把写挂到 saveChain 上就同步返回。拆卸路径必须 await flushed()，
+// users.json 落盘：save() 只把写排上写链就同步返回。拆卸路径必须 await flushed()，
 // 否则停机退出与 reload 会丢掉封禁/等级。plugin-authority 在 lifecycle.onDispose 里
 // 先 save() 再 await flushed()，停机才能等到还没写完的那次写入。
 
@@ -66,7 +66,7 @@ describe('authority 落盘必须可被拆卸路径等待', () => {
     await expect(m.flushed()).resolves.toBeUndefined();
   });
 
-  // saveChain 每一环都用 .then(ok, err) 收尾：一次写失败（磁盘满、权限）不能让链停在 rejected，
+  // 一次写失败（磁盘满、权限）不能让写链停在 rejected，
   // 否则拆卸路径 await flushed() 会抛，此后本进程的封禁与等级改动也都不再落盘。
   it('一次写失败不卡住落盘链：flushed() 不抛，下一次 save 照常写出最新快照', async () => {
     const payloads: string[] = [];

@@ -10,6 +10,7 @@ import { sessionFields } from '@aalis/api-session-settings';
 import { isStorageNotFound, storage } from '@aalis/api-storage';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { arrivalTag, type IncomingMessage, type OutgoingMessage } from '@aalis/schema-message';
+import { createWriteChain } from '@aalis/util-write-chain';
 import { configSchema } from './config.js';
 import { createState, type MutableFlowSessionState, rateLimitUsedNow, sweepStaleStates } from './state.js';
 import { t } from './texts.js';
@@ -63,10 +64,20 @@ async function run(caps: Caps): Promise<void> {
   const storage = caps.storage.use;
   const muteStateUri = 'data:/flow-control-mutes.json';
   /**
-   * 禁言表读不懂（不是「文件不存在」的读失败、解析失败、结构不对）：写的是整表，此后拒写，
-   * 否则下一次 setMuted 就把原有禁言冲掉。只在激活时读一次。
+   * 整表写盘，只写未过期的禁言。禁言表读不懂（不是「文件不存在」的读失败、解析失败、结构不对）时拒写，
+   * 否则下一次 setMuted 就把原有禁言冲掉。只在激活时读一次
    */
-  let loadFailed = false;
+  const writes = createWriteChain({
+    write: () => {
+      const now = Date.now();
+      const out: Record<string, { platform: string; mutedUntil: number }> = {};
+      for (const [sessionId, s] of states.entries()) {
+        if (s.mutedUntil > now) out[sessionId] = { platform: s.platform ?? '', mutedUntil: s.mutedUntil };
+      }
+      return storage.writeFile(muteStateUri, JSON.stringify(out, null, 2));
+    },
+    onError: err => logger.use.warn(`[flow] 持久化禁言状态失败: ${err}`),
+  });
 
   async function loadMuteState(): Promise<void> {
     let raw: string;
@@ -74,7 +85,7 @@ async function run(caps: Caps): Promise<void> {
       raw = (await storage.readFile(muteStateUri, 'utf-8')) as string;
     } catch (err) {
       if (isStorageNotFound(err)) return;
-      loadFailed = true;
+      writes.refuse();
       logger.use.warn(`[flow] 读取禁言表失败，本次运行不再写入该文件: ${err}`);
       return;
     }
@@ -95,29 +106,9 @@ async function run(caps: Caps): Promise<void> {
       }
       if (restored > 0) logger.use.info(`[flow] 已恢复 ${restored} 个未过期的禁言状态`);
     } catch (err) {
-      loadFailed = true;
+      writes.refuse();
       logger.use.warn(`[flow] 解析禁言表失败，本次运行不再写入该文件: ${err}`);
     }
-  }
-
-  let saveChain: Promise<void> = Promise.resolve();
-  function saveMuteState(): void {
-    saveChain = saveChain
-      .then(async () => {
-        if (loadFailed) {
-          logger.use.warn('[flow] 禁言表加载失败，跳过写入以免覆盖（本次改动仅在内存生效）');
-          return;
-        }
-        const now = Date.now();
-        const out: Record<string, { platform: string; mutedUntil: number }> = {};
-        for (const [sessionId, s] of states.entries()) {
-          if (s.mutedUntil > now) out[sessionId] = { platform: s.platform ?? '', mutedUntil: s.mutedUntil };
-        }
-        await storage.writeFile(muteStateUri, JSON.stringify(out, null, 2));
-      })
-      .catch(err => {
-        logger.use.warn(`[flow] 持久化禁言状态失败: ${err}`);
-      });
   }
 
   await loadMuteState();
@@ -206,12 +197,12 @@ async function run(caps: Caps): Promise<void> {
       if (!s) return;
       if (durationSec <= 0) {
         s.mutedUntil = 0;
-        saveMuteState();
+        writes.request();
         logger.use.info(`[flow] 已解除自禁言: session=${sessionId}`);
         return;
       }
       s.mutedUntil = Date.now() + durationSec * 1000;
-      saveMuteState();
+      writes.request();
       logger.use.info(`[flow] 已设置自禁言: session=${sessionId}, ${durationSec}s`);
       // 禁言真的停下在跑的一轮（不外发、不落库回复），排着的不再开轮（在那一轮落定之后归档）
       if (caps.agent.present) caps.agent.use.abort(sessionId, { queued: true, reason: '禁言' });
@@ -288,9 +279,9 @@ async function run(caps: Caps): Promise<void> {
   if (typeof sweepTimer.unref === 'function') sweepTimer.unref();
 
   // 写盘是交给 storage 的依赖交接，在清理里等完。清理执行时本插件发布的服务已撤回，required 本插件的插件都已关完，
-  // 不再有 setMuted 进来；每次写都接在前一次之后，等此刻的 saveChain 就等全了。storage 等本插件关完才开始关，写落在它还在的时候
+  // 不再有 setMuted 进来，等写链此刻排上的写就等全了。storage 等本插件关完才开始关，写落在它还在的时候
   lifecycle.use.onDispose(async () => {
     clearInterval(sweepTimer);
-    await saveChain;
+    await writes.flushed();
   });
 }

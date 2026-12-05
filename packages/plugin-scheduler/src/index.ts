@@ -11,6 +11,7 @@ import { type ConfigOf, configError, defineConfig, parseConfig } from '@aalis/sc
 import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
 import { type IncomingMessage, identityKey, parseIdentityKey } from '@aalis/schema-message';
 import { MAX_INTERVAL_SECONDS, parseEverySeconds, validateIntervalSeconds } from '@aalis/util-cron';
+import { createWriteChain } from '@aalis/util-write-chain';
 import { t } from './texts.js';
 
 // ════════════════════════════════════════════════════════════
@@ -320,16 +321,26 @@ async function run(caps: Caps): Promise<void> {
 
   const persistUri = config.persistPath;
   /**
-   * 激活时那次读失败了、又不是「文件不存在」（读错误、解析失败、结构不对）：写的是整份，
-   * 此后一律拒写，否则下一次增删改就把原有动态任务与执行记录冲掉；配置里的一次性任务执行过没有也无从判断，
-   * 本次运行不安排。只在激活时读一次。
+   * 整份写盘（storage.writeFile 自动建上级目录）：服务接口保持同步语义，增删改排上写链就返回，不等写盘。
+   * 激活时那次读失败了、又不是「文件不存在」（读错误、解析失败、结构不对）时拒写，否则下一次增删改就把原有动态任务与执行记录
+   * 冲掉；配置里的一次性任务执行过没有也无从判断，本次运行不安排。只在激活时读一次
    */
-  let loadFailed = false;
+  const writes = createWriteChain({
+    write: async () => {
+      const jobs = [...dynamicJobs.values()];
+      await storage.use.writeFile(
+        persistUri,
+        JSON.stringify({ jobs, onceFired: Object.fromEntries(onceFired) }, null, 2),
+      );
+      logger.use.debug(`已持久化 ${jobs.length} 个动态任务`);
+    },
+    onError: err => logger.use.warn(`持久化任务失败: ${err}`),
+  });
   /**
    * 拒写期间新建或改动的任务只在内存、重启即失：回执末尾如实注明（AI 工具与计划任务页同一附注，工具取原文），
    * 文件正常时没有
    */
-  const persistNote = (): TextRef | undefined => (loadFailed ? t('notPersisted', { uri: persistUri }) : undefined);
+  const persistNote = (): TextRef | undefined => (writes.refused ? t('notPersisted', { uri: persistUri }) : undefined);
 
   // 先读完持久化任务再登记页面：登记之后到服务就绪之间不再有等待，页面一出现取数与动作就可用
   const persisted = await loadDynamicJobs();
@@ -571,7 +582,7 @@ async function run(caps: Caps): Promise<void> {
       });
       return { jobs, onceFired };
     } catch (err) {
-      loadFailed = true;
+      writes.refuse();
       logger.use.warn(`加载持久化任务失败，本次运行不再写入该文件: ${err}`);
       // 里面的任务全没加载、新改动也不落盘：只记日志用户看不到
       webui.use.notify({
@@ -582,32 +593,6 @@ async function run(caps: Caps): Promise<void> {
       });
       return { jobs: [], onceFired: new Map() };
     }
-  }
-
-  /**
-   * 串行化下发 storage.writeFile（fire-and-forget）：
-   * - SchedulerService 接口保留同步语义，调用方不需 await；
-   * - 使用 chain 串行避免并发写产生中间态；
-   * - storage.writeFile 会自动 mkdir 父目录。
-   */
-  let saveChain: Promise<void> = Promise.resolve();
-  function saveDynamicJobs(): void {
-    if (loadFailed) {
-      logger.use.warn(`持久化任务上次加载失败，跳过写入以免覆盖原有任务（本次改动仅在内存生效）: ${persistUri}`);
-      return;
-    }
-    const jobs = [...dynamicJobs.values()];
-    const payload = JSON.stringify({ jobs, onceFired: Object.fromEntries(onceFired) }, null, 2);
-    saveChain = saveChain
-      .then(() => storage.use.writeFile(persistUri, payload))
-      .then(
-        () => {
-          logger.use.debug(`已持久化 ${jobs.length} 个动态任务`);
-        },
-        err => {
-          logger.use.warn(`持久化任务失败: ${err}`);
-        },
-      );
   }
 
   // ── 发送调度消息 ──
@@ -862,7 +847,7 @@ async function run(caps: Caps): Promise<void> {
     const { name, runAt } = rt.config;
     if (!configJobNames.has(name)) dynamicJobs.delete(name);
     else if (runAt) onceFired.set(name, runAt);
-    saveDynamicJobs();
+    writes.request();
     return executeJob(rt).finally(() => disableOneShot(rt));
   }
 
@@ -910,8 +895,8 @@ async function run(caps: Caps): Promise<void> {
     const resolved = job.people !== undefined ? job : { ...job, people: ['webui:console'] };
     // 一次性任务按「任务名 + runAt」认：记录对得上的执行过了，与本次运行里执行完的一样停用；记录读不出时无从判断执行过没有，
     // 本次运行不安排。改了 runAt 的对不上记录，算新的一次
-    const settled = !!job.runAt && job.enabled && (loadFailed || onceFired.get(job.name) === job.runAt);
-    if (settled && loadFailed) {
+    const settled = !!job.runAt && job.enabled && (writes.refused || onceFired.get(job.name) === job.runAt);
+    if (settled && writes.refused) {
       logger.use.warn(`一次性任务 "${job.name}" 执行过没有无从判断（持久化文件读不出），本次运行不安排`);
     } else if (settled) {
       logger.use.info(`一次性任务 "${job.name}"（runAt: ${job.runAt}）已执行过，不再执行`);
@@ -1006,7 +991,7 @@ async function run(caps: Caps): Promise<void> {
       rt.config.paused = true;
       if (dynamicJobs.has(jobName)) {
         dynamicJobs.set(jobName, { ...rt.config });
-        saveDynamicJobs();
+        writes.request();
       }
       jobsPage.invalidate();
       logger.use.info(`任务已暂停: ${jobName}`);
@@ -1020,7 +1005,7 @@ async function run(caps: Caps): Promise<void> {
       rt.nextRun = estimateNextRun(rt.config, rt.lastRun);
       if (dynamicJobs.has(jobName)) {
         dynamicJobs.set(jobName, { ...rt.config });
-        saveDynamicJobs();
+        writes.request();
       }
       jobsPage.invalidate();
       logger.use.info(`任务已恢复: ${jobName}`);
@@ -1040,7 +1025,7 @@ async function run(caps: Caps): Promise<void> {
       rejectRetiredTarget(job);
       initJob(job);
       dynamicJobs.set(job.name, job);
-      saveDynamicJobs();
+      writes.request();
     },
     setJob(job) {
       // upsert：先 remove 再 add
@@ -1052,14 +1037,14 @@ async function run(caps: Caps): Promise<void> {
       if (existed) dropJob(existed);
       initJob(job);
       dynamicJobs.set(job.name, job);
-      saveDynamicJobs();
+      writes.request();
     },
     removeJob(jobName) {
       const rt = runtimes.get(jobName);
       if (!rt) return false;
       const persisted = dynamicJobs.has(jobName);
       dropJob(rt);
-      if (persisted) saveDynamicJobs();
+      if (persisted) writes.request();
       jobsPage.invalidate();
       logger.use.info(`任务已删除: ${jobName}`);
       return true;
@@ -1088,7 +1073,7 @@ async function run(caps: Caps): Promise<void> {
   function dropDeleted(rts: readonly JobRuntime[], deleted?: string): void {
     if (rts.length === 0) return;
     for (const rt of rts) dropJob(rt);
-    saveDynamicJobs();
+    writes.request();
     jobsPage.invalidate();
     logger.use.info(
       deleted === undefined
@@ -1382,7 +1367,7 @@ async function run(caps: Caps): Promise<void> {
     }
     runtimes.clear();
     // 等排队中的写盘落定再结束拆卸：否则重启时新实例读到的文件还没有这次改动，app.stop() 返回后也仍有写在飞
-    await saveChain;
+    await writes.flushed();
   });
 
   logger.use.info(`计划任务调度器已启动 (${config.jobs.length} 个任务)`);
