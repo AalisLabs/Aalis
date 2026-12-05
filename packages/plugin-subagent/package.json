@@ -1,0 +1,78 @@
+{
+  "name": "@aalis/plugin-subagent",
+  "version": "0.1.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AalisLabs/Aalis.git",
+    "directory": "packages/plugin-subagent"
+  },
+  "author": "Ace Nyan <ace@acenyan.com>",
+  "bugs": {
+    "url": "https://github.com/AalisLabs/Aalis/issues"
+  },
+  "homepage": "https://github.com/AalisLabs/Aalis#readme",
+  "description": "子代理与会话间传话：派子代理在子会话里并行做事，会话之间传话",
+  "type": "module",
+  "keywords": [
+    "aalis",
+    "aalis-plugin"
+  ],
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch"
+  },
+  "dependencies": {
+    "@aalis/api-agent": "workspace:>=0.13.1 <1.0.0",
+    "@aalis/api-authority": "workspace:>=0.12.2 <1.0.0",
+    "@aalis/api-contributions": "workspace:>=0.2.1 <1.0.0",
+    "@aalis/api-events": "workspace:>=0.1.1 <1.0.0",
+    "@aalis/api-gateway": "workspace:>=0.11.1 <1.0.0",
+    "@aalis/api-hooks": "workspace:>=0.4.1 <1.0.0",
+    "@aalis/api-host-config": "workspace:>=0.5.0 <1.0.0",
+    "@aalis/api-llm": "workspace:>=0.16.1 <1.0.0",
+    "@aalis/api-session-manager": "workspace:>=0.14.1 <1.0.0",
+    "@aalis/api-session-settings": "workspace:>=0.2.1 <1.0.0",
+    "@aalis/api-storage": "workspace:>=0.10.2 <1.0.0",
+    "@aalis/api-tools": "workspace:>=0.14.1 <1.0.0",
+    "@aalis/schema-config": "workspace:>=0.17.1 <1.0.0",
+    "@aalis/schema-i18n": "workspace:>=0.1.2 <1.0.0",
+    "@aalis/schema-message": "workspace:>=0.12.2 <1.0.0",
+    "yaml": "^2.7.0"
+  },
+  "devDependencies": {
+    "@aalis/core": "workspace:*",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  },
+  "peerDependencies": {
+    "@aalis/core": ">=0.22.0 <1.0.0"
+  },
+  "aalis": {
+    "service": {
+      "required": [
+        "config",
+        "events",
+        "hooks",
+        "lifecycle",
+        "logger",
+        "storage"
+      ],
+      "optional": [
+        "agent",
+        "background-tasks",
+        "contributions",
+        "gateway",
+        "host-config",
+        "session-manager",
+        "session-settings",
+        "tools"
+      ]
+    }
+  }
+}

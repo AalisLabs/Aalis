@@ -1969,7 +1969,6 @@ describe('条目', () => {
         memoryVector: 0,
         skills: 0,
         platform: 0,
-        subtask: 0,
         systemOther: 5,
         injectors: { notes: 5 },
         history: 100,

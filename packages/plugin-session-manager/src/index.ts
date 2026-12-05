@@ -1059,7 +1059,7 @@ class SessionManager implements SessionManagerService {
   // ---- 树形操作 ----
 
   async createChildSession(parentId: string, opts?: Omit<NewSessionFields, 'parentId'>): Promise<SessionInfo> {
-    // 带 source 的注入回合（定时任务、编排）可能落在还没建档的会话上：先按 id 兜底建档再挂子会话，否则 create_subtask
+    // 带 source 的注入回合（定时任务、编排）可能落在还没建档的会话上：先按 id 兜底建档再挂子会话，否则派子代理
     // 在这些会话里必败。兜底建档的会话没有来源字段、创建来源与名字；父会话的 id 删过的，兜底建档抛错，子会话不建
     if (!this.sessions.has(parentId)) await this.ensureSession(parentId);
     return this.createSession({ ...opts, parentId });
@@ -1218,7 +1218,7 @@ class SessionManager implements SessionManagerService {
 
     this.markDirty();
 
-    // 发事件通知（wait_subtasks 通过事件驱动感知完成）
+    // 发事件通知
     await this.caps.events.use.emit('session:completed', session);
 
     this.caps.logger.use.info(
@@ -1343,7 +1343,7 @@ class SessionManager implements SessionManagerService {
     const turn = this.turns.get(turnId);
     if (!turn) return;
     turn.outcome = outcome;
-    // 一句原因：agent 给的可能带上游的整段响应（字符串本身，或文字对象的参数），会随会话落盘、进子任务提醒，截短；空串当作没给
+    // 一句原因：agent 给的可能带上游的整段响应（字符串本身，或文字对象的参数），会随会话落盘、交回派它的会话，截短；空串当作没给
     if (outcome !== 'error' || !error) turn.error = undefined;
     else
       turn.error = typeof error === 'string' ? truncateChars(error, ERROR_MAX, '…') : truncateParams(error, ERROR_MAX);

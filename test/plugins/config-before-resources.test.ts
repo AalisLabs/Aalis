@@ -11,7 +11,7 @@ import { Registry as ContributionRegistry } from '../../packages/plugin-contribu
 import { Registry as HookRegistry } from '../../packages/plugin-hooks/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import office from '../../packages/plugin-office/src/index.js';
-import subtask from '../../packages/plugin-subtask/src/index.js';
+import subagent from '../../packages/plugin-subagent/src/index.js';
 import todo from '../../packages/plugin-todo-list/src/index.js';
 import flat from '../../packages/plugin-vectorstore-flat/src/index.js';
 import lancedb from '../../packages/plugin-vectorstore-lancedb/src/index.js';
@@ -74,7 +74,7 @@ async function activate(plugin: PluginDefinition, config: Record<string, unknown
 describe('配置解析先于资源访问与工具注册', () => {
   it.each([
     { plugin: commands, config: { commandPrefix: [] }, field: 'commandPrefix' },
-    { plugin: subtask, config: { enabled: 'false' }, field: 'enabled' },
+    { plugin: subagent, config: { enabled: 'false' }, field: 'enabled' },
     { plugin: todo, config: { enabled: 'false' }, field: 'enabled' },
     { plugin: flat, config: { path: [] }, field: 'path' },
     { plugin: lancedb, config: { path: [] }, field: 'path' },

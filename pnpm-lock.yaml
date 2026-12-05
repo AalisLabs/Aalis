@@ -3324,50 +3324,56 @@ importers:
         specifier: ^5.7.0
         version: 5.9.3
 
-  packages/plugin-subtask:
+  packages/plugin-subagent:
     dependencies:
       '@aalis/api-agent':
-        specifier: workspace:>=0.11.0 <1.0.0
+        specifier: workspace:>=0.13.1 <1.0.0
         version: link:../api-agent
+      '@aalis/api-authority':
+        specifier: workspace:>=0.12.2 <1.0.0
+        version: link:../api-authority
+      '@aalis/api-contributions':
+        specifier: workspace:>=0.2.1 <1.0.0
+        version: link:../api-contributions
       '@aalis/api-events':
-        specifier: workspace:>=0.1.0 <1.0.0
+        specifier: workspace:>=0.1.1 <1.0.0
         version: link:../api-events
       '@aalis/api-gateway':
-        specifier: workspace:>=0.10.0 <1.0.0
+        specifier: workspace:>=0.11.1 <1.0.0
         version: link:../api-gateway
       '@aalis/api-hooks':
-        specifier: workspace:>=0.3.0 <1.0.0
+        specifier: workspace:>=0.4.1 <1.0.0
         version: link:../api-hooks
       '@aalis/api-host-config':
-        specifier: workspace:>=0.3.0 <1.0.0
+        specifier: workspace:>=0.5.0 <1.0.0
         version: link:../api-host-config
       '@aalis/api-llm':
-        specifier: workspace:>=0.15.0 <1.0.0
+        specifier: workspace:>=0.16.1 <1.0.0
         version: link:../api-llm
-      '@aalis/api-memory':
-        specifier: workspace:>=0.9.0 <1.0.0
-        version: link:../api-memory
-      '@aalis/api-message-archive':
-        specifier: workspace:>=0.9.0 <1.0.0
-        version: link:../api-message-archive
       '@aalis/api-session-manager':
-        specifier: workspace:>=0.12.0 <1.0.0
+        specifier: workspace:>=0.14.1 <1.0.0
         version: link:../api-session-manager
       '@aalis/api-session-settings':
-        specifier: workspace:>=0.1.0 <1.0.0
+        specifier: workspace:>=0.2.1 <1.0.0
         version: link:../api-session-settings
+      '@aalis/api-storage':
+        specifier: workspace:>=0.10.2 <1.0.0
+        version: link:../api-storage
       '@aalis/api-tools':
-        specifier: workspace:>=0.12.0 <1.0.0
+        specifier: workspace:>=0.14.1 <1.0.0
         version: link:../api-tools
       '@aalis/schema-config':
-        specifier: workspace:>=0.16.0 <1.0.0
+        specifier: workspace:>=0.17.1 <1.0.0
         version: link:../schema-config
       '@aalis/schema-i18n':
-        specifier: workspace:>=0.1.0 <1.0.0
+        specifier: workspace:>=0.1.2 <1.0.0
         version: link:../schema-i18n
       '@aalis/schema-message':
-        specifier: workspace:>=0.11.0 <1.0.0
+        specifier: workspace:>=0.12.2 <1.0.0
         version: link:../schema-message
+      yaml:
+        specifier: ^2.7.0
+        version: 2.8.3
     devDependencies:
       '@aalis/core':
         specifier: workspace:*

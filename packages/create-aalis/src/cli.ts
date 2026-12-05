@@ -90,7 +90,7 @@ export const STANDARD_EXTRA = [
   '@aalis/plugin-checkpoint',
   '@aalis/plugin-skills',
   '@aalis/plugin-plugins',
-  '@aalis/plugin-subtask',
+  '@aalis/plugin-subagent',
   '@aalis/plugin-tool-session',
   '@aalis/plugin-doctor',
   '@aalis/plugin-mcp-client',

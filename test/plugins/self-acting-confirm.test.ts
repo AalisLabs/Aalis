@@ -15,7 +15,7 @@ import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import schedulerPlugin, { type SchedulerService, scheduler } from '../../packages/plugin-scheduler/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
-import subtaskPlugin from '../../packages/plugin-subtask/src/index.js';
+import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import workflowPlugin from '../../packages/plugin-workflow/src/index.js';
 import { provideAgent } from '../fixtures/agent.js';
@@ -25,18 +25,18 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { passingReach } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
-// 替 owner 在后台继续做、存下来以后自己生效、或替人去别的会话做事的工具统一「只有 owner、要确认」：子任务的建、追问、改设置、
-// 删，编排的定义、跑、删，定时任务的建、停、启、删，停后台任务。只看不改的（查与等子任务、列编排、看运行记录、看定时任务）定
-// 2 级、不确认。别人的一轮门槛不够，拒绝，owner 关掉确认也一样；owner 的一轮里，owner 在覆盖（authorityOverrides）里把这一项的
+// 替 owner 在后台继续做、存下来以后自己生效、或替人去别的会话做事的工具统一「只有 owner、要确认」：子代理的建、改设置、删与
+// 会话之间传话，编排的定义、跑、删，定时任务的建、停、启、删，停后台任务。只看不改的（等子代理、列会话、列编排、看运行记录、看
+// 定时任务）定 2 级、不确认。别人的一轮门槛不够，拒绝，owner 关掉确认也一样；owner 的一轮里，owner 在覆盖（authorityOverrides）里把这一项的
 // 确认关掉就免，不关的出卡给 owner 批，没有审批服务时拒绝。
-// 真工具注册表、权限插件、子任务、定时任务与编排插件；会话管理、会话设置与网关用替身，记下子任务插件经它们做的事；编排定义的
+// 真工具注册表、权限插件、子代理、定时任务与编排插件；会话管理、会话设置与网关用替身，记下子代理插件经它们做的事；编排定义的
 // 写与删另交判定，触及用放行一切、照常经执行守卫的替身。缺省不装
 // 审批服务，要审批的调用一律被拒、不生效；要出卡的用例另装审批替身：记下请求，一律由 OWNER 批准。
 // ════════════════════════════════════════════════════════════
 
 const OWNER = { platform: 'onebot', userId: '99999' };
 const MEMBER = { platform: 'onebot', userId: '30001' };
-/** 调用所在的会话与它的直接子任务 */
+/** 调用所在的会话与它的直接子代理 */
 const PARENT = 'onebot:parent';
 const CHILD = 'onebot:parent::child';
 const WF = 'zz-wf';
@@ -50,10 +50,10 @@ nodes:
 `;
 /** 只有 owner、要确认的工具与一次合法调用的参数（background_stop 的任务 id 由用例补上） */
 const OWNER_CONFIRM: Array<[string, Record<string, unknown>]> = [
-  ['create_subtask', { task: '<任务>' }],
-  ['send_to_subtask', { subtask_id: CHILD, message: '<追问>' }],
-  ['set_subtask_setting', { subtask_id: CHILD, key: 'persona', value: '<人设>' }],
-  ['delete_subtask', { subtask_id: CHILD }],
+  ['subagent_create', { task: '<任务>' }],
+  ['session_send', { to: CHILD, message: '<追问>' }],
+  ['subagent_set_setting', { id: CHILD, key: 'persona', value: '<人设>' }],
+  ['subagent_delete', { id: CHILD }],
   ['scheduler_create_job', { name: 'zz-job', content: '提醒', interval: 3600 }],
   ['scheduler_pause_job', { name: 'zz-job' }],
   ['scheduler_resume_job', { name: 'zz-job' }],
@@ -65,8 +65,8 @@ const OWNER_CONFIRM: Array<[string, Record<string, unknown>]> = [
 ];
 /** 只看不改的：2 级、不确认 */
 const READ_ONLY: Array<[string, Record<string, unknown>]> = [
-  ['check_subtask', { subtask_ids: [CHILD] }],
-  ['wait_subtasks', { subtask_ids: ['<不存在>'] }],
+  ['subagent_wait', { ids: [CHILD], timeout_seconds: 0 }],
+  ['session_list', {}],
   ['workflow_list', {}],
   ['workflow_get_runs', {}],
   ['scheduler_list_jobs', {}],
@@ -109,11 +109,15 @@ async function boot(
   await registerHubs(app);
   provideHostPaths(app, base);
   const host = app.bind({ tools: toolsService, backgroundTasks, services, provide, authority });
-  /** 子任务插件经替身做的事，按先后 */
+  /** 子代理插件经替身做的事，按先后 */
   const did: string[] = [];
   let childAlive = true;
+  const parent = { id: PARENT, status: 'active' };
+  const child = { id: CHILD, parentId: PARENT, status: 'active' };
   host.provide.use(sessionManager, {
-    getSession: (id: string) => (id === CHILD && childAlive ? { id, parentId: PARENT, status: 'active' } : undefined),
+    getSession: (id: string) => (id === PARENT ? parent : id === CHILD && childAlive ? child : undefined),
+    getChildren: (id: string) => (id === PARENT && childAlive ? [child] : []),
+    canTake: () => ({ ok: true, inRange: true }),
     listSessions: () => [],
     isRetired: () => false,
     createChildSession: async () => {
@@ -151,8 +155,8 @@ async function boot(
   await app.plugin(schedulerPlugin, {});
   host.provide.use(reach, passingReach);
   await app.plugin(workflowPlugin, {});
-  await app.plugin(subtaskPlugin, {});
-  for (const p of [toolsPlugin, authorityPlugin, schedulerPlugin, workflowPlugin, subtaskPlugin]) {
+  await app.plugin(subagentPlugin, {});
+  for (const p of [toolsPlugin, authorityPlugin, schedulerPlugin, workflowPlugin, subagentPlugin]) {
     const state = app.plugins.getPlugin(p.name)?.state;
     if (state !== 'active') throw new Error(`${p.name} 未激活（state=${state}）`);
   }
@@ -168,7 +172,7 @@ async function boot(
       new Promise(resolve => ctx.signal?.addEventListener('abort', () => resolve('stopped'), { once: true })),
   });
   let seq = 0;
-  /** 某人在 PARENT 里调一个工具，结果按 JSON 读；回的是一句话（改子任务设置的回执）时放在 text 里 */
+  /** 某人在 PARENT 里调一个工具，结果按 JSON 读；回的是一句话（改子代理设置的回执）时放在 text 里 */
   const call = async (name: string, args: Record<string, unknown>, who: UserIdentity) => {
     seq++;
     const { content } = await host.tools.use.execute(name, args, {
@@ -234,11 +238,17 @@ afterEach(async () => {
 describe('owner 的一轮', () => {
   it('owner 在覆盖里关掉了这些工具的确认：不要审批，照常生效', async () => {
     const s = await boot(CONFIRM_OFF);
-    expect((await s.call('create_subtask', { task: '<任务>' }, OWNER)).subtaskId).toBe(CHILD);
-    await s.call('send_to_subtask', { subtask_id: CHILD, message: '<追问>' }, OWNER);
-    await s.call('set_subtask_setting', { subtask_id: CHILD, key: 'persona', value: '<人设>' }, OWNER);
-    expect((await s.call('delete_subtask', { subtask_id: CHILD }, OWNER)).deleted).toBe(true);
-    expect(s.did).toEqual(['create', `ask ${CHILD}`, `set ${CHILD} persona as ${OWNER.userId}`, `delete ${CHILD}`]);
+    expect((await s.call('subagent_create', { task: '<任务>' }, OWNER)).id).toBe(CHILD);
+    await s.call('session_send', { to: CHILD, message: '<追问>' }, OWNER);
+    await s.call('subagent_set_setting', { id: CHILD, key: 'persona', value: '<人设>' }, OWNER);
+    expect((await s.call('subagent_delete', { id: CHILD }, OWNER)).deleted).toBe(true);
+    expect(s.did).toEqual([
+      'create',
+      `ask ${CHILD}`,
+      `ask ${CHILD}`,
+      `set ${CHILD} persona as ${OWNER.userId}`,
+      `delete ${CHILD}`,
+    ]);
 
     await s.call('scheduler_create_job', { name: 'zz-job', content: '提醒', interval: 3600 }, OWNER);
     expect(s.jobs().map(j => ({ name: j.name, paused: j.paused }))).toEqual([{ name: 'zz-job', paused: false }]);
@@ -266,13 +276,13 @@ describe('owner 的一轮', () => {
     const requests: ApprovalRequest[] = [];
     const s = await boot({}, { approvals: requests });
     const _approval = { reason: '<原因>' };
-    await s.call('create_subtask', { task: '<任务>', _approval }, OWNER);
-    await s.call('set_subtask_setting', { subtask_id: CHILD, key: 'persona', value: '<人设>', _approval }, OWNER);
+    await s.call('subagent_create', { task: '<任务>', _approval }, OWNER);
+    await s.call('subagent_set_setting', { id: CHILD, key: 'persona', value: '<人设>', _approval }, OWNER);
     expect(requests.map(({ tool, approver }) => ({ tool, approver }))).toEqual([
-      { tool: 'create_subtask', approver: 'owner' },
-      { tool: 'set_subtask_setting', approver: 'owner' },
+      { tool: 'subagent_create', approver: 'owner' },
+      { tool: 'subagent_set_setting', approver: 'owner' },
     ]);
-    expect(s.did).toEqual(['create', `set ${CHILD} persona as ${OWNER.userId}`]);
+    expect(s.did).toEqual(['create', `ask ${CHILD}`, `set ${CHILD} persona as ${OWNER.userId}`]);
   });
 });
 

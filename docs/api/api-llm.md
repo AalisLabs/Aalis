@@ -228,7 +228,7 @@ export function modelRefOf(text: string): ModelRef | undefined;      // 读成�
 export const MODEL_REF_TEXT: Pick<SchemaField, 'validate' | 'fromText' | 'toText'>;  // llm-ref 字段的取值校验与文字读写，字段定义里展开它
 ```
 
-模型 id 里的斜杠留在模型里，中转站带斜杠的模型 id 拆得对；只有提供者实例的后缀里带 `/` 时拆不准，这类实例的模型要在界面里选。可按会话覆盖的 `llm-ref` 字段（agent 的「模型」、子任务插件的「子任务模型」）用 `MODEL_REF_TEXT`，`/session.set` 与会话协议的写入都按它读写。
+模型 id 里的斜杠留在模型里，中转站带斜杠的模型 id 拆得对；只有提供者实例的后缀里带 `/` 时拆不准，这类实例的模型要在界面里选。可按会话覆盖的 `llm-ref` 字段（agent 的「模型」、子代理插件的「子代理模型」）用 `MODEL_REF_TEXT`，`/session.set` 与会话协议的写入都按它读写。
 
 ## 后台功能取对话模型
 

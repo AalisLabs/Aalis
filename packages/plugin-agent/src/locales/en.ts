@@ -33,7 +33,6 @@ export default defineLocale<Source>()({
   partMemoryVector: 'Vector memory',
   partSkills: 'Skills',
   partPlatform: 'Platform prompt',
-  partSubtask: 'Subtasks',
   partSystemOther: 'Other system prompts',
   llmLabel: 'Model',
   llmDescription:

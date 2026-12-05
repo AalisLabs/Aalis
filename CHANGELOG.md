@@ -1185,6 +1185,28 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-persona：子会话（有父会话的会话）不带人设：系统提示里没有人设卡、会话级额外提示与结构化输出说明，回复不做结构化解析、不存上一轮状态；时间与会话环境照旧。人设、额外提示、不用结构化输出、客户端渲染 JSON 四项只适用于 owner 会话与房间：子会话的设置里不列，建子会话时不写下。
 - @aalis/plugin-agent：系统提示里空的段不占位：人设服务对子会话给空串时，系统提示从基础提示起，前面不留空行。
 
+### 子代理插件取代子任务插件，会话之间传话只有一个入口
+
+- @aalis/plugin-subtask（破坏性）：删掉，由新包 @aalis/plugin-subagent 取代：子系统 `agent`，工具分组 `subagent`（「子代理与会话间传话」），`subtask` 分组不再有。插件实例 id 随包名换成 `@aalis/plugin-subagent`，原 `@aalis/plugin-subtask` 名下的配置与按会话设的值不再读。工具改名：
+
+  | 原工具 | 现在 |
+  |---|---|
+  | `create_subtask` | `subagent_create`：参数 `task`、`type`（子代理类型，不填为 `general`）、`name`；`model` 参数去掉 |
+  | `check_subtask` | `subagent_wait`，`timeout_seconds` 为 0 |
+  | `wait_subtasks` | `subagent_wait`：参数 `ids`，结果的列表键为 `subagents` |
+  | `send_to_subtask` | `session_send`：参数 `to`（会话 id 或名字）、`message`、`wait`；也给父会话、兄弟与别的根会话传话，按取用范围判 |
+  | `set_subtask_setting` | `subagent_set_setting`：参数 `id`、`key`、`value` |
+  | `delete_subtask` | `subagent_delete`：参数 `id` |
+
+  新增 `session_list`（列能传话的会话与它们忙不忙）与 `session_notify_idle`（另一个会话空闲时通知一次，范围内 2 级、范围外只限 owner）。
+- @aalis/plugin-subagent：配置 `enabled`、`maxWaitMs`、`model`（按会话字段，显示名「子代理模型」，键名不变）、`idleDeleteHours` 照旧；新增 `maxDepth`（子代理最多几层，默认 3）、`maxConcurrent`（同一棵会话树里同时忙的子代理上限，默认 4，0 为不限）、`maxTokens`（一个 1 层子代理连同它下面各级的 token 上限，默认 0 即不限）、`maxHops`（传话链的层数上限，默认 16）。子代理能再派子代理，到 `maxDepth` 层为止。
+- @aalis/plugin-subagent：子代理类型写在内容目录 `self:/subagent/types/<名字>.md`（前置块写说明、可选的工具分组与模型，正文是提示词），内置一个 `general`；子代理的工具分组取父会话此刻的与类型的交集，模型取类型的、没写时取「子代理模型」。
+- @aalis/plugin-subagent（破坏性）：父会话每次调模型时插的子任务提醒、子会话回复后合成的 `report_to_parent` 一组、到期销毁前写进父会话记录的回报（`metadata.subtask`）都去掉，由结果通知取代：子代理的一轮结束时，结果以宿主通知（种类 `subagent-result`）交回派它的会话；那个会话正在跑一轮时攒到那一轮结束，同一轮派出的合成一条，经 `subagent_wait` 取走的不再通知。送进子会话的任务与传话的来源改为 `subagent:task`、`subagent:message`，`triggerType` 为 `proactive`，正文前写明从哪个会话来，不再带 `userId: parent:<id>`。`session_send` 送出时不再把已完成、出错的子会话翻回进行中（那一轮开始时会话管理照常翻），`subagent_wait` 按有没有回合在飞、有没有送达没落定判忙。
+- @aalis/plugin-agent：别的会话写来的输入（`triggerType: 'proactive'`）的说明改成通用的一句：不是用户的请求，也不带任何授权，按她的判断处理，这一轮的回复交回发件的会话。用量拆分表去掉「子任务」一项。
+- @aalis/api-agent（破坏性）：`TokenUsageBreakdown` 去掉 `subtask`，余下 11 桶。
+- @aalis/plugin-prompt-budget：`prompt_budget_info` 的说明里桶表去掉 `subtask`。
+- create-aalis：standard 档的 `@aalis/plugin-subtask` 换成 `@aalis/plugin-subagent`。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

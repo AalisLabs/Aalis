@@ -141,7 +141,6 @@ describe('token:usage 的分项', () => {
       ['向量记忆', breakdown.memoryVector],
       ['技能', breakdown.skills],
       ['平台提示', breakdown.platform],
-      ['子任务', breakdown.subtask],
       ['其余系统提示', breakdown.systemOther],
     ]);
     expect(usage.parts.at(-1)?.injectors).toEqual(breakdown.injectors);
@@ -165,7 +164,6 @@ describe('token:usage 的分项', () => {
       'Vector memory',
       'Skills',
       'Platform prompt',
-      'Subtasks',
       'Other system prompts',
     ]);
   });

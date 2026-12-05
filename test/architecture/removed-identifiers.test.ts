@@ -584,6 +584,18 @@ const REMOVED: Array<[string, string]> = [
     name,
     '声明式页面的关系图组件：关系图由提供它的插件自带前端画',
   ]),
+  // 子任务插件由子代理插件取代：子代理的建、等、改设置、删与会话之间传话各有新工具
+  ['plugin-subtask', '子任务插件，由子代理插件 plugin-subagent 取代'],
+  ['create_subtask', '建子任务的工具，由 subagent_create 取代'],
+  ['check_subtask', '查子任务的工具，由 subagent_wait（timeout_seconds 为 0）取代'],
+  ['wait_subtasks', '等子任务的工具，由 subagent_wait 取代'],
+  ['send_to_subtask', '追问子任务的工具，由会话之间传话的 session_send 取代'],
+  ['set_subtask_setting', '改子任务设置的工具，由 subagent_set_setting 取代'],
+  ['delete_subtask', '删子任务的工具，由 subagent_delete 取代'],
+  ['subtask/parent-status', '父会话每次调模型时插的子任务提醒：结果在交回时就以通知送到父会话'],
+  ['report_to_parent', '子会话回复后合成的回报调用：结果在交回时就以通知送到父会话'],
+  ['_tokenContributions', '人设消息上记子任务附加段长度的元数据：子会话的提示词按贡献点拼，用量按注入者记'],
+  ['partSubtask', '用量拆分表的子任务一项：子任务插件已删，没有产出方'],
 ];
 
 /** [事件名, 删掉的是什么]：core 自带的事件。不论引号、反引号都不能再出现 */
@@ -679,6 +691,12 @@ const REMOVED_IN_PACKAGE: Array<[string, string, string]> = [
     'toolEnabled',
     '注册 recent_messages 的插件级开关：它在会话历史读取工具分组里，用不用由分组按会话开关',
   ],
+  // 常见的词（会话管理的默认名等另有正当用法），只在 agent 的契约与实现里查
+  ...['api-agent', 'plugin-agent'].map((pkg): [string, string, string] => [
+    pkg,
+    'subtask',
+    '用量拆分的子任务桶（TokenUsageBreakdown.subtask）：唯一的产出方子任务插件已删',
+  ]),
   ['plugin-maimai', 'formatHelp', '手写的 /maimai 帮助，由指令系统生成的用法取代（查询目标与条数是带说明的位置参数）'],
   [
     'plugin-tools',

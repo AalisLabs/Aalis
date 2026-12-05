@@ -186,4 +186,4 @@ WebUI 插件详情里的「工作流」页（`key: 'workflows'`）：
 ## 相关
 
 - 定时任务（与本插件共用 `cron-engine` 服务）：[plugin-scheduler](./plugin-scheduler.md)
-- 子会话分发（agent 自主编排版）：[plugin-subtask](./plugin-subtask.md)
+- 子会话分发（agent 自主编排版）：[plugin-subagent](./plugin-subagent.md)

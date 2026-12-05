@@ -456,7 +456,7 @@ describe('状态在回合开始时翻 active', () => {
     });
     expect(sm.getSession('cli-default')?.status).toBe('waiting');
 
-    // 回合里才建档（如 create_subtask 兜底建父会话档）：这时已有回合在跑
+    // 回合里才建档（如派子代理时兜底建父会话档）：这时已有回合在跑
     let during: string | undefined;
     await running('cli-other', async () => {
       await sm.ensureSession('cli-other');

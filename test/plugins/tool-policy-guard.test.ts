@@ -16,7 +16,7 @@ import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import office from '../../packages/plugin-office/src/index.js';
 import scheduler from '../../packages/plugin-scheduler/src/index.js';
 import skills from '../../packages/plugin-skills/src/index.js';
-import subtask from '../../packages/plugin-subtask/src/index.js';
+import subagent from '../../packages/plugin-subagent/src/index.js';
 import browser from '../../packages/plugin-tool-browser/src/index.js';
 import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import sessionTools from '../../packages/plugin-tool-session/src/index.js';
@@ -142,13 +142,13 @@ describe('碰本机的第一方工具：普通门槛只有 owner', () => {
 });
 
 describe('放大开销或跨会话生效的：只有 owner、要确认', () => {
-  it('子任务的建、追问、删、改设置；工作流的定义、跑、删；定时任务的建、删、停、启；停后台任务', async () => {
+  it('子代理的建、删、改设置与会话之间传话；工作流的定义、跑、删；定时任务的建、删、停、启；停后台任务', async () => {
     const found = {
-      ...pick(await policiesOf(subtask), [
-        'create_subtask',
-        'send_to_subtask',
-        'delete_subtask',
-        'set_subtask_setting',
+      ...pick(await policiesOf(subagent), [
+        'subagent_create',
+        'session_send',
+        'subagent_delete',
+        'subagent_set_setting',
       ]),
       ...pick(await policiesOf(workflow), ['workflow_define', 'workflow_run', 'workflow_remove']),
       // 后台任务工具是工具表自带的，不经插件登记
@@ -173,10 +173,10 @@ describe('放大开销或跨会话生效的：只有 owner、要确认', () => {
     }
   });
 
-  it('子任务的只读查询 2 级、不确认：低于 2 级的看不到别人派出的子任务', async () => {
-    expect(pick(await policiesOf(subtask), ['check_subtask', 'wait_subtasks'])).toEqual({
-      check_subtask: { level: 2, confirm: false },
-      wait_subtasks: { level: 2, confirm: false },
+  it('子代理的只读查询 2 级、不确认：低于 2 级的看不到别人派出的子代理与能传话的会话', async () => {
+    expect(pick(await policiesOf(subagent), ['subagent_wait', 'session_list'])).toEqual({
+      subagent_wait: { level: 2, confirm: false },
+      session_list: { level: 2, confirm: false },
     });
   });
 

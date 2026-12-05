@@ -216,13 +216,13 @@ const hand = (sessionId: string, who: { platform: string; userId: string }): Ctx
   inbound: {},
 });
 
-/** 子任务那一轮：按 plugin-subtask 的任务消息与 agent 的填法，发言者记作父会话，这一轮的人取派它的那一轮的 people */
-const subtask = (sessionId: string, parent: string, from: FromTurn): Ctx => ({
+/** 子代理那一轮：任务消息不带发言者、带着派它的那一轮，agent 按它填：发言者与这一轮的人取派它的那一轮的 */
+const subtask = (sessionId: string, from: FromTurn): Ctx => ({
   sessionId,
   platform: from.platform,
-  userId: `parent:${parent}`,
+  userId: from.userId,
   people: from.people,
-  inbound: { source: 'subtask', fromTurn: from },
+  inbound: { source: 'subagent:task', fromTurn: from },
 });
 
 /** 定时任务那一轮：这一轮的人是创建者 owner */
@@ -253,7 +253,7 @@ describe('要 owner 确认的出卡：人亲手发起的一轮，不论是谁、
     ['owner 从 WebUI 往群里插话发起', hand(ROOM, OWNER), OWNER],
     ['群成员在群里发起', hand(ROOM, MEMBER_QQ), MEMBER_QQ],
     ['对端不是 owner 的私聊里对方发起的', hand(MEMBER_DM, MEMBER_QQ), MEMBER_QQ],
-    ['群成员那一轮派的子任务的会话', subtask(`${ROOM}::abcd1234`, ROOM, handTurn(MEMBER_QQ)), MEMBER_QQ],
+    ['群成员那一轮派的子任务的会话', subtask(`${ROOM}::abcd1234`, handTurn(MEMBER_QQ)), MEMBER_QQ],
     ['owner 会话里后台任务结束后的续做', resumed(MINE, handTurn(OWNER)), OWNER],
     ['owner 在群里转到后台的调用，结束后的续做', resumed(ROOM, handTurn(OWNER_QQ)), OWNER_QQ],
   ];
@@ -299,7 +299,7 @@ describe('要 owner 确认的出卡：人亲手发起的一轮，不论是谁、
   it('owner 派的子任务：推给 WebUI，挂在子会话上，带来源链；批准即执行，拒绝附说明时模型拿到说明', async () => {
     const s = await setup();
     const child = (await s.host.sessionManager.use.createChildSession(MINE, { name: '整理资料' })).id;
-    const ctx = subtask(child, MINE, handTurn(OWNER));
+    const ctx = subtask(child, handTurn(OWNER));
     const first = s.call(ctx);
     const approval = await s.card();
     expect(approval).toMatchObject({ sessionId: child, chain: [{ id: child, title: '整理资料' }] });
@@ -394,15 +394,14 @@ describe('出不了卡：直接拒，不推给任何面，不进审批服务', (
       { sessionId: MINE, platform: 'webui', people: [OWNER], inbound: { source: 'scheduler' } },
       NOT_HAND,
     ],
-    ['owner 建的定时任务那一轮派的子任务', subtask(`${MINE}::abcd1234`, MINE, SCHEDULED), NOT_HAND],
+    ['owner 建的定时任务那一轮派的子任务', subtask(`${MINE}::abcd1234`, SCHEDULED), NOT_HAND],
     [
       '没带发起它的那一轮的子任务（编排的工具节点、mcp-server 派的）',
       {
         sessionId: `${MINE}::abcd1234`,
         platform: 'webui',
-        userId: `parent:${MINE}`,
         people: [OWNER],
-        inbound: { source: 'subtask' },
+        inbound: { source: 'subagent:task' },
       },
       NOT_HAND,
     ],

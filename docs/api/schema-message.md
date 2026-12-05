@@ -89,7 +89,7 @@ type ArchivedForward = Omit<ForwardedChat, 'content'>; // 存档记下的一段�
 
 ### 发起它的那一轮（fromTurn）
 
-续做（如后台任务的结束通知开的一轮）与子任务（子任务插件在入站回合里派出的任务消息与追问）带着发起它的那次调用所在那一轮的事实：
+续做（如后台任务的结束通知开的一轮）与子代理插件送出的消息（入站回合里送出的任务与传话，交回的结果通知与空闲通知）带着发起它的那次调用所在那一轮的事实：
 
 ```ts
 interface FromTurn {
@@ -101,7 +101,7 @@ interface FromTurn {
 }
 ```
 
-权限服务按那一轮判这一轮的类别（续做与子任务都与发起它的那一轮同一类别）；带它的消息不设 `people`，这条输入的人取它的 `people`，agent 经 api-authority 的 `originTurnOf` 把发言者与这一轮的人填进工具调用上下文。等级不随名单带过去，到判时按名单现查。只由登记的注入方填（`test/architecture/host-notice-identity.test.ts`，现在是后台任务结束通知与子任务的任务消息），只在那次调用在入站回合里时填，不由模型给；不是发言者，归档、用户档案、关系与提示词钩子都不看它。
+权限服务按那一轮判这一轮的类别（续做与子任务都与发起它的那一轮同一类别）；带它的消息不设 `people`，这条输入的人取它的 `people`，agent 经 api-authority 的 `originTurnOf` 把发言者与这一轮的人填进工具调用上下文。等级不随名单带过去，到判时按名单现查。只由登记的注入方填（`test/architecture/host-notice-identity.test.ts`，现在是后台任务的结束通知与子代理插件送出的消息），只在那次调用在入站回合里时填，不由模型给；不是发言者，归档、用户档案、关系与提示词钩子都不看它。
 
 ### 经 owner 过目的注入（ownerApproved）
 

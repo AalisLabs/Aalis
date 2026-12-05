@@ -30,7 +30,7 @@ interface AgentService {
 
 `handleMessage` 按调用的先后交进自己的通道：交进通道之前只在会话被按住（清消息历史、删会话）时让出，按住期间到的放开之后按调用的先后交进；网关据此调了就让同一会话后到的往下交（[api-gateway](./api-gateway.md)）。交进通道时在消息上标交接完的时刻（schema-message 的 `handedOver`），按住期间等在入口的放开、进了通道才标：清消息历史时放掉的是已在通道里的，存了附件的写入方据此清理时只删已交接完的附件；没一到就记的输入以它为位置（`placeOf`）。
 
-`assignModel` 把一个会话本会话层的对话模型设成 `model`（写进会话设置）：子任务插件给子会话指定模型时，在建好之后、发首条消息之前调；会话设置不在或写入被拒时抛错。实现者必须提供它。
+`assignModel` 把一个会话本会话层的对话模型设成 `model`（写进会话设置）：子代理插件给子会话指定模型时，在建好之后、发首条消息之前调；会话设置不在或写入被拒时抛错。实现者必须提供它。
 
 会话删除（`session:deleted`）时实现者停掉这个会话在跑的一轮、放掉排着的输入并等它收尾：会话管理在这个事件之后才清数据，不停的话删掉的会话里这一轮照样执行完毕、落库。还没交给通道的按代号分：`handleMessage` 入口记下这个会话的代号（[api-session-manager](./api-session-manager.md) 的 `generationOf`），交给通道之前（按住期间等着的放开之后）再取一次，变了的是删除开始之前已收录的旧一代，放掉、不归档。
 
@@ -131,7 +131,7 @@ export default definePlugin({
 
 ## 实现者列表
 
-- [@aalis/plugin-agent](../plugins/plugin-agent.md) —— 默认实现，含 12 桶 token 预算追踪与工具循环
+- [@aalis/plugin-agent](../plugins/plugin-agent.md) —— 默认实现，含 11 桶 token 预算追踪与工具循环
 
 ## 相关
 

@@ -1,0 +1,223 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { authority } from '../../packages/api-authority/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
+import { tools } from '../../packages/api-tools/src/index.js';
+import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
+import authorityPlugin from '../../packages/plugin-authority/src/index.js';
+import subagent from '../../packages/plugin-subagent/src/index.js';
+import toolsPlugin from '../../packages/plugin-tools/src/index.js';
+import type { FromTurn } from '../../packages/schema-message/src/index.js';
+import { memoryStorage } from '../fixtures/memory-files.js';
+import { startSettings } from '../fixtures/session-settings.js';
+import { type SubagentHubOptions, startSubagentHub } from '../fixtures/subagent.js';
+import { type RequestDraft, toolRequest } from '../fixtures/tool-call.js';
+
+// ════════════════════════════════════════════════════════════
+// session_list 列本会话树里的全部会话，加取用范围内的别的根会话（范围外与判不出来历的不列），带在跑一轮还是空闲、正在跑的工具，
+// 子代理另带父会话、类型与层数，不带内容。session_notify_idle：对方此刻空闲回 idle，否则订阅，对方空闲时向订阅的会话注入一条只说
+// 空闲了的通知（身份是订阅那一轮），一次性；订阅的或目标会话删了时撤。经真的工具注册表与权限守卫：两个按范围的工具交取用判定，
+// 范围外只限 owner。
+// ════════════════════════════════════════════════════════════
+
+const ROOM = 'onebot:10000:group:20001';
+const ROOM_B = 'onebot:10000:group:20002';
+const SPEAKER = { platform: 'onebot', userId: '30001' };
+const CTX = { sessionId: ROOM, ...SPEAKER };
+const IN_TURN = { ...CTX, inbound: {}, turnId: 'tp' };
+const HAND: FromTurn = { platform: 'onebot', userId: '30001', people: [SPEAKER] };
+
+const apps: App[] = [];
+afterEach(async () => {
+  for (const app of apps.splice(0)) await app.stop();
+});
+
+async function setup(opts: SubagentHubOptions = {}) {
+  const hub = await startSubagentHub({ rooms: { [ROOM]: '群', [ROOM_B]: '群二' }, ...opts });
+  apps.push(hub.app);
+  const create = async (ctx: RequestDraft = IN_TURN) => (await hub.call('subagent_create', { task: '<任务>' }, ctx)).id;
+  return { hub, create };
+}
+
+describe('session_list', () => {
+  it('列本会话树与取用范围内的根会话；范围外的、判不出来历的、别的树里的子代理不列', async () => {
+    const { hub, create } = await setup();
+    const child = await create();
+    const grandchild = await create({ sessionId: child, platform: 'onebot', inbound: {}, turnId: 'tc' });
+    await hub.sm.createSession({ name: '<网页会话>' }, { createdFrom: 'webui' });
+    await hub.sm.createSession({ name: '<空记录>' });
+    await create({ sessionId: ROOM_B, platform: 'onebot', inbound: {}, turnId: 'tb' });
+
+    const { sessions } = await hub.call('session_list', {}, { sessionId: child, platform: 'onebot' });
+    expect(sessions).toEqual([
+      { id: ROOM, name: '群', kind: 'session', state: 'idle' },
+      {
+        id: child,
+        name: 'general-1',
+        kind: 'subagent',
+        parent: ROOM,
+        type: 'general',
+        depth: 1,
+        state: 'idle',
+        self: true,
+      },
+      { id: grandchild, name: 'general-1', kind: 'subagent', parent: child, type: 'general', depth: 2, state: 'idle' },
+      { id: ROOM_B, name: '群二', kind: 'session', state: 'idle' },
+    ]);
+  });
+
+  it('在跑一轮的报 busy，带最近开始、还没结束的工具；只排着送达、没开轮的是 idle', async () => {
+    const { hub, create } = await setup();
+    const child = await create();
+    const stateOf = async () =>
+      (await hub.call('session_list', {}, CTX)).sessions.find((s: { id: string }) => s.id === child);
+    expect(await stateOf()).toMatchObject({ state: 'idle' });
+    const tool = (callId: string, toolName: string, phase: 'start' | 'end') =>
+      hub.host.events.use.emit('tool:execute', { sessionId: child, turnId: 't', callId, toolName, args: {}, phase });
+    await hub.deliveryTurn('replied', {
+      during: async () => {
+        expect(await stateOf()).toEqual(expect.objectContaining({ state: 'busy' }));
+        expect(await stateOf()).not.toHaveProperty('doing');
+        await tool('c1', 'web_search', 'start');
+        await tool('c2', 'file_read', 'start');
+        expect(await stateOf()).toMatchObject({ state: 'busy', doing: 'file_read' });
+        await tool('c2', 'file_read', 'end');
+        expect(await stateOf()).toMatchObject({ state: 'busy', doing: 'web_search' });
+        await tool('c1', 'web_search', 'end');
+      },
+    });
+    expect(await stateOf()).toEqual(expect.not.objectContaining({ doing: expect.anything() }));
+    expect(await stateOf()).toMatchObject({ state: 'idle' });
+  });
+});
+
+describe('session_notify_idle', () => {
+  it('对方此刻空闲：回 idle，不订阅', async () => {
+    const { hub } = await setup();
+    expect(await hub.call('session_notify_idle', { to: ROOM_B }, IN_TURN)).toEqual({ idle: true });
+    expect(hub.idles.size).toBe(0);
+  });
+
+  it('对方在跑一轮：订阅，空闲时注入一条只说空闲了的通知，身份是订阅那一轮；一次性', async () => {
+    const { hub } = await setup();
+    let reply: unknown;
+    await hub.turn(ROOM_B, 'replied', {
+      during: async () => {
+        reply = await hub.call('session_notify_idle', { to: '群二' }, IN_TURN);
+      },
+    });
+    expect(reply).toEqual({ subscribed: true });
+    expect(hub.notices).toEqual([]);
+    hub.idles.get(ROOM_B)?.();
+    await vi.waitFor(() => expect(hub.notices).toHaveLength(1));
+    expect(hub.notices[0]).toMatchObject({
+      sessionId: ROOM,
+      platform: 'onebot',
+      source: 'subagent:idle',
+      content: `群二（${ROOM_B}）现在空闲。`,
+      fromTurn: HAND,
+      hostNotice: { kind: 'session-idle', id: ROOM_B },
+    });
+    hub.idles.get(ROOM_B)?.();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(hub.notices).toHaveLength(1);
+  });
+
+  it('订阅的会话删了：撤，不再通知', async () => {
+    const { hub, create } = await setup();
+    const child = await create();
+    await hub.turn(ROOM_B, 'replied', {
+      during: async () => {
+        await hub.call('session_notify_idle', { to: ROOM_B }, { sessionId: child, platform: 'onebot', inbound: {} });
+      },
+    });
+    await hub.sm.deleteSession(child);
+    hub.idles.get(ROOM_B)?.();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(hub.notices).toEqual([]);
+  });
+
+  it('agent 不在：对方在跑时回错误', async () => {
+    const { hub } = await setup({ withoutAgent: true });
+    let reply: { error?: string } | undefined;
+    await hub.turn(ROOM_B, 'replied', {
+      during: async () => {
+        reply = await hub.call('session_notify_idle', { to: ROOM_B }, IN_TURN);
+      },
+    });
+    expect(reply?.error).toContain('agent');
+  });
+});
+
+describe('权限声明', () => {
+  it('七个工具都在 subagent 组；改动别的会话的只限 owner、要确认，只看的 2 级，空闲通知范围内 2 级；两个传话的按范围判', async () => {
+    const { hub } = await setup();
+    const declared = Object.fromEntries(
+      [...hub.registered].map(([name, tool]) => [
+        name,
+        { groups: tool.groups, policy: tool.policy, scoped: tool.scoped },
+      ]),
+    );
+    const owner = { level: 'owner', confirm: true };
+    expect(declared).toEqual({
+      subagent_create: { groups: ['subagent'], policy: owner, scoped: undefined },
+      subagent_wait: { groups: ['subagent'], policy: { level: 2, confirm: false }, scoped: undefined },
+      subagent_set_setting: { groups: ['subagent'], policy: owner, scoped: undefined },
+      subagent_delete: { groups: ['subagent'], policy: owner, scoped: undefined },
+      session_list: { groups: ['subagent'], policy: { level: 2, confirm: false }, scoped: undefined },
+      session_send: { groups: ['subagent'], policy: owner, scoped: true },
+      session_notify_idle: {
+        groups: ['subagent'],
+        policy: { level: 'owner', inScope: 2, confirm: false },
+        scoped: true,
+      },
+    });
+  });
+});
+
+describe('经工具注册表与权限守卫', () => {
+  const OWNER = { platform: 'onebot', userId: '99999' };
+  const L2 = { platform: 'onebot', userId: '30002' };
+
+  async function guarded(doc: Record<string, unknown> = {}) {
+    const files = new Map<string, string | Uint8Array>();
+    const storagePlugin = definePlugin({
+      name: 'zz-storage',
+      uses: { provide },
+      apply: ({ provide }) => void provide.use(storage, memoryStorage(files) as never),
+    });
+    const started = await startSettings({
+      doc: { owners: [OWNER], ...doc },
+      rooms: { [ROOM]: '群', [ROOM_B]: '群二' },
+      first: [storagePlugin],
+      plugins: [toolsPlugin, authorityPlugin, subagent],
+    });
+    apps.push(started.app);
+    const host = started.app.bind({ tools, authority });
+    host.authority.use.setUserLevel(L2, 2);
+    const web = await started.sm.createSession({ name: '<网页会话>' }, { createdFrom: 'webui' });
+    const run = async (name: string, args: Record<string, unknown>, who: { platform: string; userId: string }) =>
+      (
+        await host.tools.use.execute(
+          name,
+          args,
+          toolRequest({ enabledGroups: ['subagent'], sessionId: ROOM, ...who, inbound: {} }),
+        )
+      ).content;
+    return { web, run };
+  }
+
+  it('空闲通知：范围内 2 级能用，范围外只限 owner', async () => {
+    const { web, run } = await guarded();
+    expect(await run('session_notify_idle', { to: ROOM_B }, L2)).toBe(JSON.stringify({ idle: true }));
+    expect(await run('session_notify_idle', { to: web.id }, L2)).toContain('只限 owner');
+    expect(await run('session_notify_idle', { to: web.id }, OWNER)).toBe(JSON.stringify({ idle: true }));
+  });
+
+  it('传话：要确认（没有审批服务时拒）；owner 关掉确认后 owner 发起的放行，2 级的人只限 owner', async () => {
+    const asked = await guarded();
+    expect(await asked.run('session_send', { to: ROOM_B, message: '<话>' }, OWNER)).toContain('审批服务不在');
+    const { run } = await guarded({ authorityOverrides: { 'tool:session_send': { confirm: false } } });
+    expect(await run('session_send', { to: ROOM_B, message: '<话>' }, L2)).toContain('只限 owner');
+    expect(await run('session_send', { to: ROOM_B, message: '<话>' }, OWNER)).toContain('消息网关不可用');
+  });
+});

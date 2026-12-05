@@ -37,7 +37,6 @@ const usage: TokenUsageEvent = {
     memoryVector: 800,
     skills: 400,
     platform: 100,
-    subtask: 0,
     systemOther: 0,
     injectors: {},
     history: 20_000,

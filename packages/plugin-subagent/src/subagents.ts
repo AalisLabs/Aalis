@@ -1,0 +1,1022 @@
+// ============================================================
+// 子代理与会话间传话：建子代理、送达、结果交回、等待、列会话、空闲通知、并发与预算、到期销毁
+// ============================================================
+
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { type OriginTurn, originTurnOf } from '@aalis/api-authority';
+import type { ModelRef } from '@aalis/api-llm';
+import {
+  rootSessionOf,
+  type SessionInfo,
+  type SessionManagerService,
+  sessionLabel,
+  takeFrom,
+} from '@aalis/api-session-manager';
+import type { SessionAt } from '@aalis/api-session-settings';
+import type { RegisteredTool, ToolCallContext } from '@aalis/api-tools';
+import { type TextRef, toSource } from '@aalis/schema-i18n';
+import type { FromTurn, IncomingMessage, TurnRecord } from '@aalis/schema-message';
+import type { Caps } from './index.js';
+import { t } from './texts.js';
+import { GENERAL, type SubagentType } from './types.js';
+
+/** 本插件的几项上限（配置） */
+interface Limits {
+  maxWaitMs: number;
+  idleDeleteHours: number;
+  maxDepth: number;
+  maxConcurrent: number;
+  maxTokens: number;
+  maxHops: number;
+}
+
+/** 读本插件按会话字段「子代理模型」 */
+interface ModelField {
+  get(sessionId?: string, at?: SessionAt): { model?: ModelRef };
+}
+
+/** 子会话记录上本插件的键：类型、预算用完的标记 */
+interface SubagentRecord {
+  type?: string;
+  exhausted?: boolean;
+}
+
+/** 送达开的一轮的结局；none 为没开轮（在网关相位被挡下、被放掉，或会话已删） */
+interface TurnResult {
+  outcome: TurnRecord['outcome'] | 'none';
+  reply?: string;
+  error?: string | TextRef;
+}
+
+/** 发件那一轮：结果在没人等时以通知交回它所在的会话，通知带着这一轮 */
+interface SenderTurn {
+  sessionId: string;
+  turnId: string;
+  fromTurn: FromTurn;
+}
+
+/**
+ * 一次送达：一条发进别的会话的消息。在它自己的异步上下文里经网关送进去，agent 让它开的那一轮跑在这个上下文里，回合钩子据此认出
+ * 这次送达开的那一轮；落定（那一轮结束，或没开轮）时作废，之后这个上下文里起的异步工作开的一轮不再认作它的
+ */
+interface Delivery {
+  readonly to: string;
+  /** 从会话的一轮里发出的才有 */
+  readonly from?: SenderTurn;
+  /** 发件方在等它的结果：落定时交给等的那一方，不发通知 */
+  waiting: boolean;
+  /** 它开的那一轮 */
+  turnId?: string;
+  result?: TurnResult;
+  done: boolean;
+}
+
+/** 交给一个会话的一份结果：落在它空闲时立即通知，它有回合在飞时攒着、那一轮结束时交 */
+interface Handoff {
+  /** 结束这一轮的会话 */
+  session: string;
+  result: TurnResult;
+  /** 结果交给谁 */
+  to: string;
+  /** 发件那一轮的回合 id：同一轮派出的合成一条通知；不是送达开的一轮的没有，各自一条 */
+  group?: string;
+  /** 通知的身份 */
+  fromTurn: FromTurn;
+}
+
+/** 任务、传话、通知的来源 */
+const TASK_SOURCE = 'subagent:task';
+const MESSAGE_SOURCE = 'subagent:message';
+const RESULT_SOURCE = 'subagent:result';
+const IDLE_SOURCE = 'subagent:idle';
+/** 宿主通知的两个种类 */
+const RESULT_NOTICE = 'subagent-result';
+const IDLE_NOTICE = 'session-idle';
+
+const NOT_FOUND = '子代理不存在';
+const HOUR_MS = 3_600_000;
+/** 到期定时器的最长延时：超过 2^31−1 毫秒的延时 Node 按 1 毫秒触发，截到一天、到点重判 */
+const MAX_TIMER_MS = 24 * HOUR_MS;
+
+const json = (value: unknown) => JSON.stringify(value);
+const failed = (error: string) => json({ error });
+
+/** 会话的显示名：名字，没有时标题，再没有时默认名的原文 */
+const nameOf = (session: SessionInfo): string => session.name ?? session.title ?? toSource(sessionLabel(session));
+const recordOf = (session: SessionInfo): SubagentRecord => (session.metadata?.subagent ?? {}) as SubagentRecord;
+const typeNameOf = (session: SessionInfo): string => recordOf(session).type ?? GENERAL;
+
+/** 一次工具调用所在那一轮的事实：平台、发言者、这一轮的人、来源，以及那一轮自己的发起它的那一轮 */
+function turnFacts({
+  platform,
+  userId,
+  people,
+  inbound,
+}: Pick<OriginTurn, 'userId' | 'people' | 'inbound'> & {
+  platform?: string;
+}): FromTurn {
+  return { platform: platform || 'internal', userId, people, source: inbound?.source, fromTurn: inbound?.fromTurn };
+}
+
+/** 发件那一轮的传话链长：它的 fromTurn 一层层往里数，人亲手发来的一轮是 0 */
+function hopsOf(callCtx: ToolCallContext): number {
+  let hops = 0;
+  for (let turn = callCtx.inbound?.fromTurn; turn; turn = turn.fromTurn) hops++;
+  return hops;
+}
+
+/**
+ * 发进别的会话的消息的身份：调用在入站回合里时带着这次调用所在那一轮（那边那一轮的人取它的名单、类别随它）；不在入站回合里
+ * （编排的工具节点、MCP 服务端）时写这次调用的名单，空名单也写
+ */
+function identityOf(callCtx: ToolCallContext): Pick<IncomingMessage, 'fromTurn' | 'people'> {
+  return callCtx.inbound ? { fromTurn: turnFacts(callCtx) } : { people: callCtx.people };
+}
+
+/** 一个会话下面各级子会话（不含它自己） */
+function descendantsOf(sm: SessionManagerService, id: string): SessionInfo[] {
+  const found = [...sm.getChildren(id)];
+  for (let i = 0; i < found.length; i++) found.push(...sm.getChildren(found[i].id));
+  return found;
+}
+
+/** 层数：沿父会话往上数的父会话个数，根会话 0 层 */
+function depthOf(sm: SessionManagerService, session: SessionInfo): number {
+  let depth = 0;
+  for (let at = session.parentId; at !== undefined; at = sm.getSession(at)?.parentId) depth++;
+  return depth;
+}
+
+/** 预算单位：会话所在的那个 1 层子代理（根会话的直接子会话）；根会话与父会话链断了的没有 */
+function unitOf(sm: SessionManagerService, session: SessionInfo): SessionInfo | undefined {
+  for (let at: SessionInfo | undefined = session; at?.parentId !== undefined; ) {
+    const parent = sm.getSession(at.parentId);
+    if (parent?.parentId === undefined) return parent && at;
+    at = parent;
+  }
+  return undefined;
+}
+
+/** 按 id 取调用所在会话的直接子代理：别的会话的子代理、根会话与不存在的一样取不到 */
+function directChild(sm: SessionManagerService, id: string, sessionId: string): SessionInfo | undefined {
+  const session = sm.getSession(id);
+  return session?.parentId === sessionId ? session : undefined;
+}
+
+export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField) {
+  const { tools, events, hooks, logger, sessionManager, agent, sessionSettings, gateway, backgroundTasks } = caps;
+  const { lifecycle, contributions } = caps;
+
+  /** 各会话在飞的回合数（所有会话，按 agent:turn:before 记） */
+  const inflight = new Map<string, number>();
+  /** 各会话发给它、还没落定的送达条数 */
+  const pending = new Map<string, number>();
+  /** 还没落定的送达 */
+  const live = new Set<Delivery>();
+  const scope = new AsyncLocalStorage<Delivery>();
+  /** 一轮的结局（回合 id → 结局）：agent:turn:after 记下，同一轮的 agent:turn:before 收尾时取走 */
+  const outcomes = new Map<string, TurnResult>();
+  /**
+   * 各子会话最近一轮的结局，那一轮收尾时记下：会话管理在它自己的回合钩子里收口，可能比这里晚，等待在这一轮收尾时就返回。重新激活
+   * 之后没有，取会话记录上的 lastTurn
+   */
+  const lastTurns = new Map<string, TurnResult>();
+  /** 交给有回合在飞的会话、攒着等那一轮结束的结果 */
+  const held = new Map<string, Handoff[]>();
+  /** 各会话正在跑的工具（按开始的先后） */
+  const running = new Map<string, Array<{ callId: string; tool: string }>>();
+  /** 在建、还没送出任务的子代理（根会话 id → 个数）：并发判定把它们算进去，同一轮里并行派的几个不会一起越过上限 */
+  const reserved = new Map<string, number>();
+  /** 预算用完的单位（1 层子代理的 id）：记录上也标，这里防同一拍里重复停 */
+  const exhausted = new Set<string>();
+  /** 空闲通知的订阅 */
+  const idleWatch = new Set<{ subscriber: string; target: string }>();
+  /** 忙闲变了时重判的等待 */
+  const watchers = new Set<() => void>();
+  const changed = () => {
+    for (const watcher of [...watchers]) watcher();
+  };
+
+  /** 忙：有回合在飞，或有发给它的送达还没落定 */
+  const busy = (id: string) => (inflight.get(id) ?? 0) > 0 || (pending.get(id) ?? 0) > 0;
+  const bump = (map: Map<string, number>, id: string, by: number) => {
+    const n = (map.get(id) ?? 0) + by;
+    if (n > 0) map.set(id, n);
+    else map.delete(id);
+  };
+
+  /** 等到 done 成立、等满 ms 或 signal 断开 */
+  function waitUntil(done: () => boolean, ms: number, signal?: AbortSignal): Promise<void> {
+    if (done() || signal?.aborted) return Promise.resolve();
+    return new Promise(resolve => {
+      const finish = () => {
+        clearTimeout(timer);
+        watchers.delete(check);
+        signal?.removeEventListener('abort', finish);
+        resolve();
+      };
+      const check = () => {
+        if (done()) finish();
+      };
+      const timer = setTimeout(finish, ms);
+      watchers.add(check);
+      signal?.addEventListener('abort', finish, { once: true });
+    });
+  }
+
+  /** 预算单位用完了：记录上标过，或这一次激活里刚停过 */
+  const spent = (unit: SessionInfo | undefined) =>
+    unit !== undefined && (exhausted.has(unit.id) || recordOf(unit).exhausted === true);
+
+  /** 同一棵会话树（根会话 rootId）里忙的子代理加在建的，达到上限 */
+  const treeFull = (sm: SessionManagerService, rootId: string) =>
+    cfg.maxConcurrent > 0 &&
+    descendantsOf(sm, rootId).filter(s => busy(s.id)).length + (reserved.get(rootId) ?? 0) >= cfg.maxConcurrent;
+  const fullText = () => `同时在跑的子代理已有 ${cfg.maxConcurrent} 个，等前面的交回再派`;
+
+  // ---- 送达与结果 ----
+
+  /** 一份结果的写法：交给模型的一句 */
+  function describe(sm: SessionManagerService, { session, result }: Handoff): string {
+    const record = sm.getSession(session);
+    const head = `${record ? nameOf(record) : session}（${session}）`;
+    const stopped = result.outcome === 'aborted' || result.outcome === 'none';
+    if (stopped && record && spent(unitOf(sm, record))) return `${head}用完预算，已停下。`;
+    switch (result.outcome) {
+      case 'replied':
+        return `${head}这一轮回复了：\n${result.reply ?? ''}`;
+      case 'silent':
+        return `${head}这一轮没有回复。`;
+      case 'aborted':
+        return `${head}这一轮被停下了。`;
+      case 'error':
+        return `${head}这一轮出错：${toSource(result.error) ?? '没有原因'}`;
+      case 'none':
+        return `${head}没有开这一轮：消息在网关被挡下、被放掉，或会话已删。`;
+    }
+  }
+
+  /** 注入一条结果通知：一组结果合成一条，身份是这组共同的那一轮；交给父会话的另写它还有几个子代理在跑 */
+  function notify(to: string, group: Handoff[]): void {
+    const sm = tracked;
+    if (!sm?.getSession(to)) return;
+    if (!gateway.present) {
+      logger.use.warn(`子代理的结果没送到会话 ${to}：网关不在`);
+      return;
+    }
+    const lines = group.map(item => describe(sm, item));
+    if (group.some(item => sm.getSession(item.session)?.parentId === to)) {
+      lines.push(`你还有 ${sm.getChildren(to).filter(child => busy(child.id)).length} 个子代理在跑。`);
+    }
+    const names = group.map(item => {
+      const record = sm.getSession(item.session);
+      return record ? nameOf(record) : item.session;
+    });
+    const { fromTurn } = group[0];
+    const message: IncomingMessage = {
+      content: lines.join('\n\n'),
+      sessionId: to,
+      platform: fromTurn.platform,
+      source: RESULT_SOURCE,
+      fromTurn,
+      hostNotice: {
+        kind: RESULT_NOTICE,
+        id: group.map(item => item.session).join(','),
+        text: t('resultNotice', { names }),
+      },
+    };
+    events.use.emit('inbound:message', message).catch(err => {
+      logger.use.warn(`子代理的结果通知注入失败 (${to}):`, err);
+    });
+  }
+
+  /** 把一份结果交给会话：它空闲时立即通知，有回合在飞时攒着 */
+  function handOff(item: Handoff): void {
+    if ((inflight.get(item.to) ?? 0) > 0) held.set(item.to, [...(held.get(item.to) ?? []), item]);
+    else notify(item.to, [item]);
+  }
+
+  /** 会话这一轮结束：攒着的结果按同一轮派出的合成一条交出 */
+  function flush(sessionId: string): void {
+    const items = held.get(sessionId);
+    if (!items) return;
+    held.delete(sessionId);
+    const groups = new Map<string | Handoff, Handoff[]>();
+    for (const item of items) {
+      const key = item.group ?? item;
+      groups.set(key, [...(groups.get(key) ?? []), item]);
+    }
+    for (const group of groups.values()) notify(sessionId, group);
+  }
+
+  /** 送达：一条消息经网关送进会话，不等；返回这次送达，落定时它的结果交给等的一方，或按 handOff 交回发件会话 */
+  function deliver(message: IncomingMessage, from: SenderTurn | undefined, waiting: boolean): Delivery {
+    const delivery: Delivery = { to: message.sessionId, from, waiting, done: false };
+    live.add(delivery);
+    bump(pending, delivery.to, 1);
+    scope
+      .run(delivery, () => gateway.use.ingressMessage(message))
+      .catch(err => logger.use.warn(`送达失败 (${delivery.to}):`, err))
+      .finally(() => {
+        live.delete(delivery);
+        delivery.done = true;
+        bump(pending, delivery.to, -1);
+        if (!busy(delivery.to)) schedule(delivery.to);
+        const result = delivery.result ?? { outcome: 'none' };
+        delivery.result = result;
+        if (!delivery.waiting) {
+          if (delivery.from) {
+            const { sessionId, turnId, fromTurn } = delivery.from;
+            handOff({ session: delivery.to, result, to: sessionId, group: turnId, fromTurn });
+          } else logger.use.info(`送进 ${delivery.to} 的一轮结束了，发件方不在等、也不在会话的一轮里，结果不交回`);
+        }
+        changed();
+      });
+    changed();
+    return delivery;
+  }
+
+  /** 调用在会话的一轮里（agent 工具循环填的回合 id 与入站回合同时出现）时，发件那一轮 */
+  const senderOf = (callCtx: ToolCallContext): SenderTurn | undefined =>
+    callCtx.turnId ? { sessionId: callCtx.sessionId, turnId: callCtx.turnId, fromTurn: turnFacts(callCtx) } : undefined;
+
+  /** 发进会话的消息：一律带来源、proactive，正文写明从哪个会话来，不带发言者 */
+  function messageTo(
+    target: string,
+    content: string,
+    source: string,
+    callCtx: ToolCallContext,
+    sender: SessionInfo | undefined,
+  ): IncomingMessage {
+    const label = sender ? `${nameOf(sender)}（${sender.id}）` : callCtx.sessionId;
+    return {
+      content: `来自 ${label}：${content}`,
+      sessionId: target,
+      platform: callCtx.platform || 'internal',
+      source,
+      triggerType: 'proactive',
+      ...identityOf(callCtx),
+    };
+  }
+
+  // ---- 回合与工具的记录 ----
+
+  hooks.use.middleware('agent:turn:after', async (data, next) => {
+    const result: TurnResult = { outcome: data.outcome, reply: data.reply, error: data.error };
+    outcomes.set(data.turnId, result);
+    const store = scope.getStore();
+    if (store && live.has(store) && store.turnId === data.turnId) store.result = result;
+    await next();
+    // 子代理回复了：以回复为结果收口
+    if (data.outcome !== 'replied' || !data.reply.trim() || !sessionManager.present) return;
+    const sm = sessionManager.use;
+    const session = sm.getSession(data.sessionId);
+    if (session?.parentId === undefined || session.status === 'completed' || session.status === 'error') return;
+    try {
+      await sm.completeSession(data.sessionId, data.reply.trim());
+    } catch (err) {
+      logger.use.warn(`子代理收口失败 (${data.sessionId}):`, err);
+    }
+  });
+
+  // 一轮从开始到它的 next 返回为止记在飞；送达开的一轮记下回合 id；子代理里不是送达开的一轮，结束时结果交给父会话、身份随这一轮。
+  // 会话这一轮结束时交出攒着的结果；子代理的一轮结束时重排到期。送达只认它开的第一轮：会话之后各轮（通知开的、排着的）可能仍在
+  // 这次送达的异步上下文里跑，已记下回合 id 的不再认
+  hooks.use.middleware('agent:turn:before', async (data, next) => {
+    const { sessionId, turnId } = data;
+    const store = scope.getStore();
+    const delivery = store && live.has(store) && store.to === sessionId && !store.turnId ? store : undefined;
+    if (delivery) delivery.turnId = turnId;
+    const parentId = delivery ? undefined : tracked?.getSession(sessionId)?.parentId;
+    const own =
+      parentId === undefined
+        ? undefined
+        : turnFacts(originTurnOf(data.inputs.map(input => input.message) as [IncomingMessage, ...IncomingMessage[]]));
+    bump(inflight, sessionId, 1);
+    changed();
+    try {
+      await next();
+    } finally {
+      bump(inflight, sessionId, -1);
+      const result = outcomes.get(turnId);
+      outcomes.delete(turnId);
+      if (tracked?.getSession(sessionId)?.parentId !== undefined) {
+        endedAt.set(sessionId, Date.now());
+        if (result) lastTurns.set(sessionId, result);
+        if (!busy(sessionId)) schedule(sessionId);
+      }
+      if (parentId !== undefined && own && result) handOff({ session: sessionId, result, to: parentId, fromTurn: own });
+      flush(sessionId);
+      changed();
+    }
+  });
+
+  events.use.on('tool:execute', ({ sessionId, callId, toolName, phase }) => {
+    const calls = (running.get(sessionId) ?? []).filter(call => call.callId !== callId);
+    if (phase === 'start') calls.push({ callId, tool: toolName });
+    if (calls.length > 0) running.set(sessionId, calls);
+    else running.delete(sessionId);
+  });
+
+  // ---- 预算 ----
+
+  /**
+   * 一个预算单位里各会话的 token（会话管理按 llm:usage 累计、记完发 session:updated）合计达到上限时：标在单位的记录上，停下单位里
+   * 在飞的回合与排着的输入；之后发进这个单位的送达回错误
+   */
+  if (cfg.maxTokens > 0) {
+    events.use.on('session:updated', session => {
+      const sm = tracked;
+      const unit = sm && unitOf(sm, session);
+      if (!sm || !unit || spent(unit)) return;
+      const members = [unit, ...descendantsOf(sm, unit.id)];
+      const used = members.reduce((sum, s) => sum + (s.tokens?.input ?? 0) + (s.tokens?.output ?? 0), 0);
+      if (used < cfg.maxTokens) return;
+      exhausted.add(unit.id);
+      logger.use.info(`子代理 ${nameOf(unit)} (${unit.id}) 用掉 ${used} token，到了上限 ${cfg.maxTokens}，停下`);
+      sm.updateSession(unit.id, { metadata: { subagent: { ...recordOf(unit), exhausted: true } } }).catch(err => {
+        logger.use.warn(`子代理用完预算的标记没写上 (${unit.id}):`, err);
+      });
+      if (!agent.present) return;
+      for (const member of members) {
+        if (busy(member.id)) agent.use.abort(member.id, { queued: true, reason: '子代理用完 token 预算' });
+      }
+    });
+  }
+
+  // ---- 子代理类型 ----
+
+  let types: ReadonlyMap<string, SubagentType> = new Map();
+  let unregisterCreate: (() => void) | undefined;
+
+  // 子代理会话的提示词：按记录上的类型给，类型不在了按 general
+  contributions.use.contribute('agent:prompt', {
+    id: 'type',
+    anchor: 'identity',
+    build(view) {
+      const session = view.sessionId === undefined ? undefined : tracked?.getSession(view.sessionId);
+      if (session?.parentId === undefined) return null;
+      return (types.get(typeNameOf(session)) ?? types.get(GENERAL))?.prompt || null;
+    },
+  });
+
+  // ---- 工具 ----
+
+  tools.use.registerGroup({
+    name: 'subagent',
+    label: t('groupLabel'),
+    summary: t('groupSummary'),
+    description: '派子代理在子会话里并行做事、等它们交回结果，会话之间传话',
+  });
+
+  /** subagent_create 的登记：说明里列出各类型，类型变了重新登记 */
+  function createTool(): Omit<RegisteredTool, 'pluginName'> {
+    return {
+      groups: ['subagent'],
+      // 子代理替发起的人在后台接着做（每个是一条独立的模型会话链）：与编排、定时任务、停后台任务同一规则，只限 owner、要确认
+      policy: { level: 'owner', confirm: true },
+      definition: {
+        type: 'function',
+        function: {
+          name: 'subagent_create',
+          description: [
+            '派一个子代理去做一件事：它在自己的子会话里执行，不阻塞当前会话，返回它的 id。',
+            '它这一轮结束时结果自动交回本会话：本会话空闲时立即送来，正在跑一轮时等这一轮结束送来；要在这一轮里拿结果用 subagent_wait。',
+            '可以连着调用几次，派几个并行做。task 写清：要做什么、负责的范围、要用到的共享资源、交回什么。',
+            '要追问或补充指令用 session_send。子代理交回结果后闲置一段时间没有新消息就会销毁。',
+            '',
+            '类型（type，不填为 general）：',
+            ...[...types.values()].map(type => `- ${type.name}：${type.description}`),
+          ].join('\n'),
+          parameters: {
+            type: 'object',
+            properties: {
+              task: { type: 'string', description: '交给子代理的任务' },
+              type: { type: 'string', description: '子代理类型，不填为 general' },
+              name: { type: 'string', description: '子代理的名字（可选），不给时按「<类型>-<序号>」起' },
+            },
+            required: ['task'],
+            additionalProperties: false,
+          },
+        },
+      },
+      handler: (args, callCtx) => create(args, callCtx),
+    };
+  }
+
+  /** 改了类型：换上新的一份，重新登记 subagent_create（开始关之后读完的一遍，登记由工具服务的归属表拒收） */
+  function setTypes(next: ReadonlyMap<string, SubagentType>): void {
+    types = next;
+    unregisterCreate?.();
+    unregisterCreate = tools.use.register(createTool());
+  }
+
+  async function create(args: Record<string, unknown>, callCtx: ToolCallContext): Promise<string> {
+    if (!sessionManager.present) return failed('session-manager 服务不可用');
+    const sm = sessionManager.use;
+    const task = String(args.task ?? '').trim();
+    if (!task) return failed('缺少任务');
+    const typeName = String(args.type ?? '').trim() || GENERAL;
+    const type = types.get(typeName);
+    if (!type) return failed(`没有类型 ${typeName}，可用的类型：${[...types.keys()].join('、')}`);
+    // 子会话在建立时写下本会话此刻的设置：会话设置不在时写不下，照常建的话本会话那一层的收窄就丢了
+    if (!sessionSettings.present) return failed('会话设置不在，不能派子代理：子会话要在建立时写下本会话此刻的设置');
+    // 任务只有网关收：它不在时消息没人收，建了的子代理一直在等
+    const noGateway = failed('消息网关不可用，任务发不出，不能派子代理');
+    if (!gateway.present) return noGateway;
+    const parentId = callCtx.sessionId;
+    const at = { platform: callCtx.platform };
+    const model = type.model ?? fields.get(parentId, at).model;
+    if (model && !agent.present) return failed('要给子代理指定模型，但 agent 服务不在，不能派子代理');
+
+    const parent = sm.getSession(parentId);
+    if (parent && depthOf(sm, parent) >= cfg.maxDepth) {
+      return failed(`子代理最多 ${cfg.maxDepth} 层，这里不能再派：请直接完成当前任务`);
+    }
+    if (hopsOf(callCtx) >= cfg.maxHops) return failed(`传话链已有 ${hopsOf(callCtx)} 层，停下等人来`);
+    if (parent && spent(unitOf(sm, parent))) return failed('这个子代理用完了 token 预算，不能再派');
+    const rootId = (parent && rootSessionOf(parent, id => sm.getSession(id))?.id) ?? parentId;
+    if (treeFull(sm, rootId)) return failed(fullText());
+
+    const siblings = new Set(sm.getChildren(parentId).map(child => child.name));
+    let name = String(args.name ?? '').trim();
+    if (name && siblings.has(name)) return failed(`这里已有叫 ${name} 的子代理，换一个名字`);
+    if (!name) {
+      let n = 1;
+      while (siblings.has(`${typeName}-${n}`)) n++;
+      name = `${typeName}-${n}`;
+    }
+
+    bump(reserved, rootId, 1);
+    try {
+      const child = await sm.createChildSession(parentId, {
+        name,
+        title: name,
+        inputContext: task,
+        metadata: { ...sessionSettings.use.childMetadata(parentId, at), subagent: { type: typeName } },
+      });
+      try {
+        // 类型写了工具分组：与本会话此刻生效的取交集，写进子会话这一层（建立的一部分，只收窄，不判门槛）
+        if (type.groups) {
+          const own = tools.use.sessionGroups(parentId, callCtx.platform);
+          const groups = own.includes('*') ? [...type.groups] : type.groups.filter(group => own.includes(group));
+          const toolsId = tools.list().find(entry => entry.selected)?.id;
+          if (!toolsId) throw new Error('工具服务不在');
+          await sessionSettings.use.update(
+            { sessionId: child.id },
+            { plugin: toolsId, key: 'enabledToolGroups', value: groups },
+          );
+        }
+        if (model) await agent.use.assignModel(child.id, model);
+      } catch (err) {
+        await sm.deleteSession(child.id);
+        return failed(`给子代理写设置失败：${err instanceof Error ? err.message : String(err)}`);
+      }
+      // 建子会话、写设置的 await 期间网关可能下线：发之前再看一次，与发出之间不再隔 await；不在就删掉刚建的子会话
+      if (!gateway.present) {
+        await sm.deleteSession(child.id);
+        return noGateway;
+      }
+      deliver(messageTo(child.id, task, TASK_SOURCE, callCtx, sm.getSession(parentId)), senderOf(callCtx), false);
+      return json({ id: child.id, name, type: typeName, status: 'active' });
+    } catch (err) {
+      return failed(`派子代理失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      bump(reserved, rootId, -1);
+    }
+  }
+
+  const lastTurnOf = (session: SessionInfo) => lastTurns.get(session.id) ?? session.lastTurn;
+  /** 子代理此刻的状态：忙时进行中；否则按最近一轮的结局，出错 error、被停下 stopped、其余 completed；从没跑过一轮的取会话状态 */
+  function statusOf(session: SessionInfo): string {
+    if (busy(session.id)) return 'active';
+    const last = lastTurnOf(session);
+    if (!last) return session.status;
+    return last.outcome === 'error' ? 'error' : last.outcome === 'aborted' ? 'stopped' : 'completed';
+  }
+
+  tools.use.register({
+    groups: ['subagent'],
+    // 只看不改：2 级、不确认，低于 2 级的看不到别人派出的子代理的任务与结果
+    policy: { level: 2, confirm: false },
+    definition: {
+      type: 'function',
+      function: {
+        name: 'subagent_wait',
+        description: [
+          '等本会话派出的子代理（直接子代理）做完这一轮：等到每一个都不在跑，或等满时限。',
+          '返回每个的状态（active 进行中、completed 已完成、error 出错、stopped 被停下）、结果与出错原因；取到的结果不再另行通知。',
+          'timeout_seconds 为 0 时不等，回此刻的状态。已销毁的回不存在。',
+        ].join('\n'),
+        parameters: {
+          type: 'object',
+          properties: {
+            ids: { type: 'array', items: { type: 'string' }, description: '子代理 id 列表' },
+            timeout_seconds: {
+              type: 'number',
+              description: `最多等多少秒，不填取插件配置的上限（当前 ${Math.round(cfg.maxWaitMs / 1000)} 秒），填了取二者较小者；0 即不等`,
+            },
+          },
+          required: ['ids'],
+          additionalProperties: false,
+        },
+      },
+    },
+    handler: async (args, callCtx) => {
+      if (!sessionManager.present) return failed('session-manager 服务不可用');
+      const sm = sessionManager.use;
+      const ids = Array.isArray(args.ids) ? args.ids.map(String) : [];
+      if (ids.length === 0) return failed('缺少 ids。写法：{ "ids": ["<子代理 id>"] }');
+      const seconds =
+        typeof args.timeout_seconds === 'number' && args.timeout_seconds >= 0
+          ? args.timeout_seconds
+          : cfg.maxWaitMs / 1000;
+      const waiting = () => ids.some(id => directChild(sm, id, callCtx.sessionId) && busy(id));
+      const { signal } = callCtx;
+      await waitUntil(() => !waiting(), Math.min(seconds * 1000, cfg.maxWaitMs), signal);
+      if (signal?.aborted) return failed('调用已中止，不再等');
+
+      const results = ids.map(id => {
+        const session = directChild(sm, id, callCtx.sessionId);
+        if (!session) return { id, error: NOT_FOUND };
+        const status = statusOf(session);
+        // 结束了的结果在这里取走：攒着的同一份不再通知
+        if (status !== 'active') {
+          const rest = (held.get(callCtx.sessionId) ?? []).filter(item => item.session !== id);
+          if (rest.length > 0) held.set(callCtx.sessionId, rest);
+          else held.delete(callCtx.sessionId);
+        }
+        return {
+          id,
+          name: nameOf(session),
+          type: typeNameOf(session),
+          status,
+          result: session.result ?? null,
+          reason: status === 'error' ? toSource(lastTurnOf(session)?.error) : undefined,
+          task: session.inputContext ?? null,
+        };
+      });
+      return json({
+        allCompleted: results.every(r => 'status' in r && r.status === 'completed'),
+        timedOut: waiting(),
+        subagents: results,
+      });
+    },
+  });
+
+  tools.use.register({
+    groups: ['subagent'],
+    // 模型给自己派的子会话放权等于自己给自己授权：只限 owner、要确认，项的门槛另按这一轮的人逐项判
+    policy: { level: 'owner', confirm: true },
+    definition: {
+      type: 'function',
+      function: {
+        name: 'subagent_set_setting',
+        description: [
+          '改一个直接子代理（本会话派出的子会话，不含它再派出的）这个会话自己那一层的一项设置，下一轮起生效。',
+          '写法同 /session.set：key 是项名，几个插件同名时写「<实例 id>/<键>」；value 是取值的文字，模型写「<提供者实例 id>/<模型 id>」，列表用逗号分隔；列表与映射写 []、文字传空串即设成空。',
+          '只写值，不能恢复继承。项写错、不适用或重名时，回执列出能改的项。每次调用都要 owner 确认。',
+        ].join('\n'),
+        parameters: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', description: '子代理 id' },
+            key: { type: 'string', description: '项名，如 enabledToolGroups；同名时写「<实例 id>/<键>」' },
+            value: { type: 'string', description: '取值的文字；空列表写 []，空文字传空串' },
+          },
+          required: ['id', 'key', 'value'],
+          additionalProperties: false,
+        },
+      },
+    },
+    handler: async (args, callCtx) => {
+      if (!sessionManager.present) return failed('session-manager 服务不可用');
+      if (!sessionSettings.present) return failed('会话设置不在，改不了子代理的设置');
+      const id = String(args.id ?? '').trim();
+      const key = String(args.key ?? '').trim();
+      if (!id || !key) return failed('缺少子代理 id 或项名');
+      if (!directChild(sessionManager.use, id, callCtx.sessionId)) return failed(`${NOT_FOUND}: ${id}`);
+      // 门槛按这次调用那一轮的人；给模型的一律原文
+      return toSource((await sessionSettings.use.setAs(callCtx.people, id, key, String(args.value ?? ''))).text);
+    },
+  });
+
+  tools.use.register({
+    groups: ['subagent'],
+    // 销毁子代理连同它没做完的事：与 subagent_create 同一规则
+    policy: { level: 'owner', confirm: true },
+    definition: {
+      type: 'function',
+      function: {
+        name: 'subagent_delete',
+        description:
+          '删除本会话的一个直接子代理，连同它再派出的各级与对话记录。只能删本会话派出的，不能删根会话或别的会话的子代理。',
+        parameters: {
+          type: 'object',
+          properties: { id: { type: 'string', description: '子代理 id' } },
+          required: ['id'],
+          additionalProperties: false,
+        },
+      },
+    },
+    handler: async (args, callCtx) => {
+      if (!sessionManager.present) return failed('session-manager 服务不可用');
+      const sm = sessionManager.use;
+      const id = String(args.id ?? '').trim();
+      const session = id ? directChild(sm, id, callCtx.sessionId) : undefined;
+      if (!session) return failed(`${NOT_FOUND}: ${id}`);
+      try {
+        await sm.deleteSession(id);
+        return json({ id, name: nameOf(session), deleted: true });
+      } catch (err) {
+        return failed(`删除失败: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    },
+  });
+
+  // ---- 会话之间 ----
+
+  /** 调用所在会话树里的会话（根会话与各级子会话） */
+  function treeOf(sm: SessionManagerService, sessionId: string): SessionInfo[] {
+    const root = rootSessionOf(sm.getSession(sessionId), id => sm.getSession(id));
+    return root ? [root, ...descendantsOf(sm, root.id)] : [];
+  }
+
+  /** 列得出的会话：调用所在会话树里的全部会话，加取用判定判得出、在范围内的别的根会话 */
+  function listable(sm: SessionManagerService, sessionId: string): SessionInfo[] {
+    const tree = treeOf(sm, sessionId);
+    const others = sm.listSessions({ parentId: null }).filter(root => {
+      if (root.id === tree[0]?.id) return false;
+      const verdict = takeFrom(sessionManager, sessionId, root.id);
+      return verdict.ok && verdict.inRange;
+    });
+    return [...tree, ...others];
+  }
+
+  /**
+   * 按 id 或名字找目标：id 认调用所在会话树里的会话与别的根会话（别的树里的子代理不认）；名字只在列得出的会话里找，恰好一个对上
+   * 才是它。找不到、重名、是自己时回给模型的话。这时还没交取用判定、没过门槛：重名时只说有几个，不列它们，列表由 session_list 按
+   * 它的门槛给
+   */
+  function resolve(sm: SessionManagerService, to: string, sessionId: string): SessionInfo | string {
+    const tree = treeOf(sm, sessionId);
+    const byId = sm.getSession(to);
+    const matches =
+      byId && (byId.parentId === undefined || tree.some(s => s.id === byId.id))
+        ? [byId]
+        : listable(sm, sessionId).filter(s => nameOf(s) === to);
+    if (matches.length > 1) return failed(`叫 ${to} 的会话有 ${matches.length} 个，请用 id：先用 session_list 看`);
+    const [target] = matches;
+    if (!target) return failed(`找不到会话 ${to}：用 session_list 看能发给哪些会话`);
+    if (target.id === sessionId) return failed('不能发给自己');
+    return target;
+  }
+
+  tools.use.register({
+    groups: ['subagent'],
+    // 只列取用范围内的、不带内容：2 级、不确认
+    policy: { level: 2, confirm: false },
+    definition: {
+      type: 'function',
+      function: {
+        name: 'session_list',
+        description: [
+          '列出能传话的会话：本会话树里的全部会话（父会话、子代理与它们再派出的），加取用范围内的别的根会话。',
+          '每项带 id、名字、种类（subagent 或 session）、在跑一轮还是空闲（busy、idle）与正在跑的工具；子代理另带父会话、类型与层数；self 是本会话。',
+        ].join('\n'),
+        parameters: { type: 'object', properties: {}, additionalProperties: false },
+      },
+    },
+    handler: async (_args, callCtx) => {
+      if (!sessionManager.present) return failed('session-manager 服务不可用');
+      const sm = sessionManager.use;
+      const sessions = listable(sm, callCtx.sessionId).map(s => {
+        const calls = running.get(s.id);
+        const state = (inflight.get(s.id) ?? 0) > 0 ? 'busy' : 'idle';
+        return {
+          id: s.id,
+          name: nameOf(s),
+          kind: s.parentId === undefined ? 'session' : 'subagent',
+          ...(s.parentId === undefined ? {} : { parent: s.parentId, type: typeNameOf(s), depth: depthOf(sm, s) }),
+          state,
+          ...(state === 'busy' && calls ? { doing: calls[calls.length - 1].tool } : {}),
+          ...(s.id === callCtx.sessionId ? { self: true } : {}),
+        };
+      });
+      return json({ sessions });
+    },
+  });
+
+  tools.use.register({
+    groups: ['subagent'],
+    // 追问子代理、给别的会话传话都让对方再跑一轮：与 subagent_create 同一规则，范围内外都只限 owner、要确认。目标解析出来以后
+    // 交取用判定
+    policy: { level: 'owner', confirm: true },
+    scoped: true,
+    definition: {
+      type: 'function',
+      function: {
+        name: 'session_send',
+        description: [
+          '给另一个会话传话：本会话树里的会话（父会话、子代理、兄弟），或别的根会话。to 写会话 id 或名字，重名时写 id（先用 session_list 看）。',
+          '对方正在跑一轮时，这条消息排在后面单独开一轮，不打断它。对方那一轮的回复交回本会话：wait 为 true 时作为这次调用的结果回（等满上限还没结束回 timedOut），否则之后以通知送来。',
+          '传过去的消息不是用户的请求，也不带任何授权：对方那一轮按本轮的人判权限。',
+        ].join('\n'),
+        parameters: {
+          type: 'object',
+          properties: {
+            to: { type: 'string', description: '目标会话的 id 或名字' },
+            message: { type: 'string', description: '要传的话' },
+            wait: { type: 'boolean', description: '等对方这一轮的结果再回（默认 false）' },
+          },
+          required: ['to', 'message'],
+          additionalProperties: false,
+        },
+      },
+    },
+    handler: async (args, callCtx) => {
+      if (!sessionManager.present) return failed('session-manager 服务不可用');
+      const sm = sessionManager.use;
+      const text = String(args.message ?? '');
+      if (!text.trim()) return failed('缺少要传的话');
+      const target = resolve(sm, String(args.to ?? '').trim(), callCtx.sessionId);
+      if (typeof target === 'string') return target;
+      const verdict = await callCtx.approveFor([takeFrom(sessionManager, callCtx.sessionId, target.id)]);
+      if (!verdict.ok) return failed(toSource(verdict.reason));
+      if (!gateway.present) return failed('消息网关不可用，发不出');
+      if (hopsOf(callCtx) >= cfg.maxHops) return failed(`传话链已有 ${hopsOf(callCtx)} 层，停下等人来`);
+      if (target.parentId !== undefined) {
+        if (spent(unitOf(sm, target))) return failed(`${nameOf(target)} 用完了 token 预算，不再收消息`);
+        const rootId = rootSessionOf(target, id => sm.getSession(id))?.id;
+        if (!busy(target.id) && rootId !== undefined && treeFull(sm, rootId)) return failed(fullText());
+      }
+      const sender = sm.getSession(callCtx.sessionId);
+      const wait = args.wait === true;
+      const delivery = deliver(messageTo(target.id, text, MESSAGE_SOURCE, callCtx, sender), senderOf(callCtx), wait);
+      if (!wait) return json({ sent: true, to: target.id });
+      const { signal } = callCtx;
+      await waitUntil(() => delivery.done, cfg.maxWaitMs, signal);
+      // 等不到了：之后的结果按没人等交回
+      delivery.waiting = delivery.done;
+      if (!delivery.done) {
+        if (signal?.aborted) return failed('调用已中止，不再等；对方这一轮的结果之后以通知送来');
+        return json({ to: target.id, timedOut: true, state: busy(target.id) ? 'busy' : 'idle' });
+      }
+      const result = delivery.result ?? { outcome: 'none' };
+      return json({
+        to: target.id,
+        outcome: result.outcome,
+        reply: result.reply ?? '',
+        ...(result.outcome === 'error' ? { reason: toSource(result.error) } : {}),
+      });
+    },
+  });
+
+  tools.use.register({
+    groups: ['subagent'],
+    // 只交出「空闲了」：范围内 2 级，范围外只限 owner，不确认
+    policy: { level: 'owner', inScope: 2, confirm: false },
+    scoped: true,
+    definition: {
+      type: 'function',
+      function: {
+        name: 'session_notify_idle',
+        description:
+          '另一个会话空闲时通知本会话一次（只说它空闲了，不带内容）。它此刻已空闲时直接回 idle。to 写法同 session_send。',
+        parameters: {
+          type: 'object',
+          properties: { to: { type: 'string', description: '目标会话的 id 或名字' } },
+          required: ['to'],
+          additionalProperties: false,
+        },
+      },
+    },
+    handler: async (args, callCtx) => {
+      if (!sessionManager.present) return failed('session-manager 服务不可用');
+      const sm = sessionManager.use;
+      const target = resolve(sm, String(args.to ?? '').trim(), callCtx.sessionId);
+      if (typeof target === 'string') return target;
+      const verdict = await callCtx.approveFor([takeFrom(sessionManager, callCtx.sessionId, target.id)]);
+      if (!verdict.ok) return failed(toSource(verdict.reason));
+      if ((inflight.get(target.id) ?? 0) === 0) return json({ idle: true });
+      if (!agent.present) return failed('agent 服务不可用，等不了对方空闲');
+      const subscription = { subscriber: callCtx.sessionId, target: target.id };
+      idleWatch.add(subscription);
+      const base = { sessionId: callCtx.sessionId, platform: callCtx.platform || 'internal', source: IDLE_SOURCE };
+      const identity = identityOf(callCtx);
+      agent.use.idle(target.id).then(
+        () => {
+          // 订阅的或目标会话删了时已撤
+          if (!idleWatch.delete(subscription) || !gateway.present) return;
+          const message: IncomingMessage = {
+            ...base,
+            content: `${nameOf(target)}（${target.id}）现在空闲。`,
+            ...identity,
+            hostNotice: { kind: IDLE_NOTICE, id: target.id, text: t('idleNotice', { name: nameOf(target) }) },
+          };
+          events.use.emit('inbound:message', message).catch(err => {
+            logger.use.warn(`空闲通知注入失败 (${callCtx.sessionId}):`, err);
+          });
+        },
+        err => logger.use.warn(`等会话 ${target.id} 空闲失败:`, err),
+      );
+      return json({ subscribed: true });
+    },
+  });
+
+  // ---- 到期销毁 ----
+  // 子会话的一轮结束（不论结局）满 idleDeleteHours 就删掉，下一轮结束时重新计时，从没跑过一轮的不计时。忙的（有回合在飞或有
+  // 送达没落定）与有在跑的后台任务的不删：正常结束的后台任务由结束通知开的那一轮收尾时重排，被停止、中断的不发结束通知，结束时
+  // 重排。删除只在定时器里做：删除要等这个会话的回合收尾，在回合里删就互相等
+
+  /** 本插件记下的一轮结束时刻；重启或重载之后没有，取会话记录上的 lastTurn.endedAt */
+  const endedAt = new Map<string, number>();
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** 已到点、正在往下走的到期销毁：清理等它们做完 */
+  const expiring = new Set<Promise<void>>();
+  lifecycle.use.onDispose(async () => {
+    while (expiring.size > 0) await Promise.all(expiring);
+  }, '等在途的到期销毁');
+  /** 跟随中的会话管理：定时器只在它在场时排 */
+  let tracked: SessionManagerService | undefined;
+
+  const hasRunningTask = (sessionId: string) =>
+    backgroundTasks.present && backgroundTasks.use.list({ sessionId }).some(task => task.status === 'running');
+  const startOf = (child: SessionInfo) => endedAt.get(child.id) ?? child.lastTurn?.endedAt;
+
+  /** 排这个子会话的到期定时器（离到期还差多久与一天取较短的，到点重判）；不是子会话或不计时的不排 */
+  function schedule(childId: string): void {
+    clearTimeout(timers.get(childId));
+    timers.delete(childId);
+    const child = tracked?.getSession(childId);
+    const start = child?.parentId === undefined ? undefined : startOf(child);
+    if (start === undefined) return;
+    const left = start + cfg.idleDeleteHours * HOUR_MS - Date.now();
+    timers.set(
+      childId,
+      setTimeout(
+        () => {
+          const work = expire(childId).finally(() => expiring.delete(work));
+          expiring.add(work);
+        },
+        Math.min(Math.max(left, 0), MAX_TIMER_MS),
+      ),
+    );
+  }
+
+  /**
+   * 到点重判：忙的、有在跑的后台任务的等那一轮收尾、送达落定、任务结束时再排；没到期的再排；到期的删掉。本插件开始关之后一律不删：
+   * 判忙靠的回合钩子这时已撤回，之后跑起的一轮这里看不见；重新起来以后按会话记录上的结束时间接着算到期
+   */
+  async function expire(childId: string): Promise<void> {
+    timers.delete(childId);
+    const sm = tracked;
+    const child = sm?.getSession(childId);
+    if (!sm || child?.parentId === undefined) return;
+    if (lifecycle.use.signal.aborted || busy(childId) || hasRunningTask(childId)) return;
+    const start = startOf(child);
+    if (start === undefined) return;
+    if (Date.now() < start + cfg.idleDeleteHours * HOUR_MS) {
+      schedule(childId);
+      return;
+    }
+    try {
+      await sm.deleteSession(childId);
+      logger.use.info(`子代理交回结果后闲置到期，已销毁: ${nameOf(child)} (${childId})`);
+    } catch (err) {
+      logger.use.warn(`子代理到期销毁失败 (${childId}):`, err);
+    }
+  }
+
+  // 后台任务被停止或中断：不发结束通知、不开一轮，就在这时重排（正常结束的由结束通知那一轮收尾时重排）；不是子会话的不排
+  events.use.on('background:changed', change => {
+    if (!('task' in change)) return;
+    const { sessionId, status } = change.task;
+    if ((status === 'stopped' || status === 'aborted') && !busy(sessionId)) schedule(sessionId);
+  });
+
+  events.use.on('session:deleted', sessionId => {
+    clearTimeout(timers.get(sessionId));
+    timers.delete(sessionId);
+    endedAt.delete(sessionId);
+    lastTurns.delete(sessionId);
+    running.delete(sessionId);
+    for (const watch of idleWatch) {
+      if (watch.subscriber === sessionId || watch.target === sessionId) idleWatch.delete(watch);
+    }
+    changed();
+  });
+
+  // 会话管理上线（含本插件激活、会话管理晚到）时扫一遍子会话排定时器；下线与关闭时撤掉
+  sessionManager.follow(sm => {
+    tracked = sm;
+    for (const session of sm.listSessions()) if (session.parentId !== undefined) schedule(session.id);
+    return () => {
+      tracked = undefined;
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  });
+
+  return { setTypes };
+}

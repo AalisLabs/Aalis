@@ -87,8 +87,7 @@ function str(v: unknown): string | undefined {
 
 /**
  * 进侧车窗口的行：user / assistant 且正文是字符串。先过滤再取行，与侧车渲染回归 replay_data.py 的取法一致：只有工具调用的
- * assistant 行以空串落库，照常计入窗口，到侧车渲染时才丢弃；正文不是字符串的行（目前只有 subtask 在子任务会话里合成的
- * report 行）只在这里滤掉
+ * assistant 行以空串落库，照常计入窗口，到侧车渲染时才丢弃；正文不是字符串的行只在这里滤掉
  */
 const isRow = (m: Message): m is Message & { role: 'user' | 'assistant'; content: string } =>
   (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string';

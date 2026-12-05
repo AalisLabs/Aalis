@@ -558,7 +558,7 @@ describe('右侧面板与会话头', () => {
     });
     const subtask = row('model', {
       field: { type: 'llm-ref', label: '子任务模型', session: { unset: '不另指定（与本会话相同）' } },
-      plugin: '@aalis/plugin-subtask',
+      plugin: '@aalis/plugin-subagent',
     });
     app = await renderApp('/s/s1/settings', {
       'session/subscribe': () => snapshot([]),

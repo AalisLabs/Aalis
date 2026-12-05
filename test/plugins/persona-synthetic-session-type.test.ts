@@ -130,12 +130,10 @@ describe('persona 合成回合的会话类型取会话记下的聊天窗口', ()
   it('子任务会话（无 sessionType）：出生平台与聊天窗口都取根会话的', async () => {
     await boot();
     const sm = host.sessionManager.use;
-    // 形状同 plugin-subtask 派发的子任务消息（平台取发起工具调用的那一轮）
+    // 形状同送进子代理的任务消息：不带发言者，平台取发起工具调用的那一轮
     const subtaskPrompt = async (parentId: string) => {
       const child = await sm.createChildSession(parentId, { name: '<子任务>' });
-      return (
-        await volatileFor({ content: 'x', sessionId: child.id, platform: 'internal', userId: `parent:${parentId}` })
-      ).prompt;
+      return (await volatileFor({ content: 'x', sessionId: child.id, platform: 'internal' })).prompt;
     };
     const inGroup = await subtaskPrompt(GROUP);
     expect(inGroup).toContain('当前平台：onebot');

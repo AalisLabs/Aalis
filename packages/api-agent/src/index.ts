@@ -78,7 +78,7 @@ export interface AgentService {
   idle(sessionId: string): Promise<void>;
 
   /**
-   * 把这个会话本会话层的对话模型设成 model（写进会话设置）：子任务插件给子会话指定模型时，在建好之后、发首条消息之前调。
+   * 把这个会话本会话层的对话模型设成 model（写进会话设置）：子代理插件给子会话指定模型时，在建好之后、发首条消息之前调。
    * 会话设置不在或写入被拒时抛错
    */
   assignModel(sessionId: string, model: ModelRef): Promise<void>;
@@ -304,7 +304,7 @@ declare module '@aalis/api-contributions' {
 
 // ----- token:usage 事件契约 -----
 
-/** token:usage 事件的 12 桶 prompt 构成明细（单位：token 数） */
+/** token:usage 事件的 11 桶 prompt 构成明细（单位：token 数） */
 export interface TokenUsageBreakdown {
   system: number;
   persona: number;
@@ -312,7 +312,6 @@ export interface TokenUsageBreakdown {
   memoryVector: number;
   skills: number;
   platform: number;
-  subtask: number;
   systemOther: number;
   /** systemOther 的按注入者明细(injector 标签 → tokens),诊断预算争抢用 */
   injectors?: Record<string, number>;

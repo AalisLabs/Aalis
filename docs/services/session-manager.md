@@ -224,7 +224,7 @@ interface SessionInfo {
 | `plugin-tool-onebot` | 当前会话的账号与窗口按 `roomAddressOf` 取；按调用方给的群号或 QQ 号找会话用 `findRoom`，还没有会话时报错、不建；按 id 取到的消息所在的窗口没有会话时按判不出来历拒绝（可选依赖，缺席时照实报它不在） | `plugin-tool-onebot/src/index.ts` |
 | `plugin-chat-approval` | owner 的私聊与群窗口按会话记下的聊天窗口认（`roomAddressOf`、`oneToOneWith`）；推审批与提示时按窗口的地址 `openRoom` 找或建、等 `roomSettled` 落定再发，那里的会话删掉之后照样推到另建的会话，抛错的按没送达算；各处按地址的 `roomKey` 记（可选依赖，缺席时不接入） | `plugin-chat-approval/src/index.ts` |
 | `plugin-agent` | 按 `getSession` 判会话与它的根会话；`session:deleted` 时中止这个会话的回合并等它收尾；被按住的输入在等放开之前记下 `generationOf`、放开之后再比（§2.5） | `plugin-agent/src/index.ts` |
-| `plugin-subtask` | `createChildSession(parentId, { inputContext: task, metadata })` 派发子任务（metadata 里是会话设置的 `childMetadata`）；`agent:turn:after` 里 `completeSession()` 回报父会话；按 `status` 与 `lastTurn` 报子任务的状态，交回结果后闲置到期 `deleteSession()` | `plugin-subtask/src/index.ts` |
+| `plugin-subagent` | `createChildSession(parentId, { name, title, inputContext: task, metadata })` 派子代理（metadata 里是会话设置的 `childMetadata` 与子代理类型）；`agent:turn:after` 里回复了的一轮 `completeSession()`；`getChildren` 数并发、`canTake` 判传话的取用范围；用完预算时 `updateSession` 标记；交回结果后闲置到期 `deleteSession()` | `plugin-subagent/src/subagents.ts` |
 | `plugin-session-server` | 会话协议的会话列表与增删改：`listSessions`、`createSession`、`updateSession`、`deleteSession`，摘要的场所取 `placeOf`、`getPlace`（空记录不给，§2.5），分区按 `kind`（§2.2）；工作区的列出、登记与取消登记：`listWorkspaces`、`addWorkspace`、`removeWorkspace`（§2.7）；签发文件句柄时经 api-media 的 `attachmentInRange` 判会话附件（`getSession`、`listSessions` 与 `takeFrom`） | `plugin-session-server/src/sessions.ts` |
 | `plugin-memory-summary` | 选摘要模板读会话记录与 `roomClass`（可选依赖，缺席时用工作模板） | `plugin-memory-summary/src/index.ts` |
 | `plugin-file-reader` | 按 `getSession` 与 `roomClass` 判会话的房间类别，`room` 的不内联上传的文件；必需依赖 | `plugin-file-reader/src/index.ts` |
@@ -561,7 +561,7 @@ const session = sm?.getSession(sessionId);
 // sm 缺失 → session 为 undefined → 按不在会话表里处理，不致中断
 ```
 
-写操作的标准错误边界是「服务不可用即报错或返回错误对象」：先看 `sessionManager.present`，缺席时抛错，或像工具里那样回一条错误给模型（`plugin-subtask/src/index.ts`）。
+写操作的标准错误边界是「服务不可用即报错或返回错误对象」：先看 `sessionManager.present`，缺席时抛错，或像工具里那样回一条错误给模型（`plugin-subagent/src/subagents.ts`）。
 
 ### 5.2 按会话读设置
 
@@ -577,7 +577,7 @@ const { persona } = fields.get(message.sessionId, { platform: message.platform }
 
 ### 5.3 监听生命周期事件
 
-子任务完成感知就是事件驱动：`completeSession()` 发 `session:completed`，等待方据此收尾（`plugin-session-manager/src/index.ts`）。
+`completeSession()` 发 `session:completed`，要知道会话收口的据此收尾（`plugin-session-manager/src/index.ts`）。
 
 ## 6. 配置 / 风险 → 影响（provider 与 consumer 必守）
 
@@ -589,18 +589,18 @@ const { persona } = fields.get(message.sessionId, { platform: message.platform }
 
 `sessionId` 是隔离边界：`deleteSession` 会**递归删子会话**，先发 `session:deleted`，再经 `memory:clear` 钩子清空该会话历史（§2.5，`plugin-session-manager/src/index.ts`）。消费方不要跨 `sessionId` 复用配置或历史；要取别的会话的历史与媒体，一律先调 `takeFrom`（§2.8），不自己判范围。
 
-### 6.3 子任务指令走顶层 `inputContext`（关键约定）
+### 6.3 子代理的任务记在顶层 `inputContext`（关键约定）
 
-父会话给子任务下达的指令通过 **顶层 `SessionInfo.inputContext`** 传递，而非写入 `metadata`：
+父会话交给子代理的任务记在 **顶层 `SessionInfo.inputContext`**，而非写入 `metadata`：
 
-- 写入：`plugin-subtask` `createChildSession(parentId, { inputContext: task, ... })`（`plugin-subtask/src/index.ts`）。
-- 读取：子任务上下文注入中间件读 `session.inputContext`（顶层，`plugin-subtask/src/index.ts`）；返回给父会话时也是 `session.inputContext`（`plugin-subtask/src/index.ts`）。
+- 写入：`plugin-subagent` `createChildSession(parentId, { inputContext: task, ... })`（`plugin-subagent/src/subagents.ts`）；任务本身另作一条消息送进子会话。
+- 读取：`subagent_wait` 交回父会话的 `task` 取 `session.inputContext`（顶层）。
 
-实现只认顶层的 `inputContext`，`metadata` 里同名的键原样存下、不当成任务指令读（§2.4）。**只写入 metadata 不写顶层会让子任务读不到任务指令**。
+实现只认顶层的 `inputContext`，`metadata` 里同名的键原样存下、不当成任务读（§2.4）。**只写入 metadata 不写顶层，等待交回的任务就是空的**。
 
-### 6.4 子任务不可嵌套
+### 6.4 子代理的层数有上限
 
-`plugin-subtask` 在创建前检查 `parentSession?.parentId`，禁止子任务再开子任务（`plugin-subtask/src/index.ts`）。这是消费侧约定，不是服务硬约束——自定义协调器若复用会话树请自行守住，否则会无限递归派发。
+`plugin-subagent` 在创建前沿父会话往上数层数，层数到 `maxDepth` 的会话不能再派（`plugin-subagent/src/subagents.ts`）。这是消费侧约定，不是服务硬约束——自定义协调器若复用会话树请自行守住，否则会无限递归派发。
 
 ### 6.5 标题生成会调 LLM
 
@@ -623,7 +623,7 @@ IM 房间只由平台适配器经 `openRoom(address)` 找或建：适配器收�
 
 ### 6.7 子会话的设置在建立时写下
 
-建子会话的插件（会话服务的 `session/create` 带 `parentId`、plugin-subtask 的 `create_subtask`）在建之前调会话设置管理面的 `childMetadata`，把父会话此刻每一项适用于子会话的生效值并进 `createChildSession` 的 `metadata` 一次写下，之后父会话与上面各层再改都不影响它；会话设置不在时不建。session-manager 只是原样存下这份 `metadata`。见 [plugin-subtask](../plugins/plugin-subtask.md) 与 [api-session-settings](../api/api-session-settings.md)。
+建子会话的插件（会话服务的 `session/create` 带 `parentId`、plugin-subagent 的 `subagent_create`）在建之前调会话设置管理面的 `childMetadata`，把父会话此刻每一项适用于子会话的生效值并进 `createChildSession` 的 `metadata` 一次写下，之后父会话与上面各层再改都不影响它；会话设置不在时不建。session-manager 只是原样存下这份 `metadata`。见 [plugin-subagent](../plugins/plugin-subagent.md) 与 [api-session-settings](../api/api-session-settings.md)。
 
 onebot 等平台的房间在适配器第一次收到这个窗口的消息或通知时经 §6.6 的找或建登记，之后就出现在会话列表里，能在会话设置里编辑它的本会话层与场所层。
 
@@ -637,13 +637,13 @@ onebot 等平台的房间在适配器第一次收到这个窗口的消息或通�
 - 排在它后面的输入中间件不调用 `next()` 拦下消息，或者抛错时，agent 不发 `agent:turn:after`，由这里的 `finally` 收口，会话不会停在「进行中」；
 - 排在它前面的中间件拦下消息时，它根本不运行，会话也不会被翻成 `active`。
 
-这是唯一的收口。子会话以回复完成时，plugin-subtask 在 `agent:turn:after` 里先以回复为结果调 `completeSession()`，这里见它已不是 `active` 就不再改；出错、被停止或静默的子会话由这里收口，父会话的 `wait_subtasks` 随即返回，不等到超时。同一会话一轮接一轮（排着的输入在上一轮结束后开下一轮），中间件按回合 id 登记在飞的回合，会话里没有别的在飞回合时这一轮结束才收口，按的是这一轮的结局。回合中途发出的出站消息（`send_attachment` 在工具执行中直接发）不收口。
+这是唯一的收口。子会话以回复完成时，plugin-subagent 在 `agent:turn:after` 里先以回复为结果调 `completeSession()`，这里见它已不是 `active` 就不再改；出错、被停止或静默的子会话由这里收口。同一会话一轮接一轮（排着的输入在上一轮结束后开下一轮），中间件按回合 id 登记在飞的回合，会话里没有别的在飞回合时这一轮结束才收口，按的是这一轮的结局。回合中途发出的出站消息（`send_attachment` 在工具执行中直接发）不收口。
 
 结局为 `replied` 的一轮结束时写入 `lastReplyAt`（她最近开口的时间），别的回合还在跑也照写，随 `session:updated` 推出并落盘；`silent`、`aborted`、`error` 不改它。
 
 每一轮结束时写入 `lastTurn`：结局、结束时间，结局为 `error` 时另带 `agent:turn:after` 的 `error`（一句原因），其余结局即使带了也不记；消息被拦下、没有结局的一轮记为 `silent`，不沿用上一轮的原因。别的回合还在跑也照写，随 `session:updated` 推出并落盘。会话状态里没有「已停止」：被停止的一轮收口为 `completed`，看 `lastTurn.outcome` 是不是 `aborted`。
 
-回合之外建档的会话（终端在发出入站之前建的、`/session.set` 在会话表里没有的会话上建的档）状态为 `waiting`：首条消息是被指令相位吞掉的指令时没有回合，指令回复不改状态。回合中建档的（如 `create_subtask` 给父会话兜底建档）为 `active`，由这一轮结束时收口。
+回合之外建档的会话（终端在发出入站之前建的、`/session.set` 在会话表里没有的会话上建的档）状态为 `waiting`：首条消息是被指令相位吞掉的指令时没有回合，指令回复不改状态。回合中建档的（如派子代理时给父会话兜底建档）为 `active`，由这一轮结束时收口。
 
 边界：未装 agent 时没有回合，会话不会翻 `active`；`waiting`、`completed`、`error` 的会话在新一轮开始时翻回 `active`，已归档的不翻，回合结束时也不收口：归档是 owner 不想在列表里看到它，她在那里跑一轮不该让它回到列表，只有手动恢复（会话协议的 `session/unarchive`）才回来，开口时间照常记下；关闭时仍为 `active` 的会话由清理时的收口处理（§7.3）。
 

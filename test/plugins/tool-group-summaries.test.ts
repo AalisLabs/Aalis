@@ -8,7 +8,7 @@ import officePlugin from '../../packages/plugin-office/src/index.js';
 import okxPlugin from '../../packages/plugin-okx-trading/src/index.js';
 import schedulerPlugin from '../../packages/plugin-scheduler/src/index.js';
 import skillsPlugin from '../../packages/plugin-skills/src/index.js';
-import subtaskPlugin from '../../packages/plugin-subtask/src/index.js';
+import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
 import todoListPlugin from '../../packages/plugin-todo-list/src/index.js';
 import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
 import mathPlugin from '../../packages/plugin-tool-math/src/index.js';
@@ -54,7 +54,7 @@ const CASES: [string, PluginDefinition, string[], Record<string, unknown>?, Arou
     { servers: [{ id: 'zz', command: process.execPath, args: ['-e', 'process.exit(3)'] }] },
   ],
   ['skills', skillsPlugin, ['skills']],
-  ['subtask', subtaskPlugin, ['subtask']],
+  ['subagent', subagentPlugin, ['subagent']],
   ['scheduler', schedulerPlugin, ['scheduler']],
   ['workflow', workflowPlugin, ['workflow']],
   ['tool-onebot', toolOnebotPlugin, ['onebot-daily', 'onebot-group', 'onebot-personal'], {}, onebotOnline],

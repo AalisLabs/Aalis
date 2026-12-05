@@ -73,6 +73,10 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
     kinds: ['reach', 'fs'],
     why: '技能的写入与删除按技能目录的真实路径交判定；resolveLocalPath 取技能目录的真实路径，给模型看与交判定',
   },
+  'plugin-subagent/src/subagents.ts': {
+    kinds: ['reach'],
+    why: 'session_send 与 session_notify_idle 对目标会话按取用范围交判定，不碰本机',
+  },
   'plugin-tool-browser/src/index.ts': {
     kinds: ['process'],
     why: '下载浏览器的子进程是插件自己定的命令；截图写进会话附件，不收本机路径',

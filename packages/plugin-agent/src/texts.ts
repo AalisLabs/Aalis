@@ -34,7 +34,6 @@ const SOURCE = {
   partMemoryVector: '向量记忆',
   partSkills: '技能',
   partPlatform: '平台提示',
-  partSubtask: '子任务',
   partSystemOther: '其余系统提示',
   llmLabel: '模型',
   llmDescription:

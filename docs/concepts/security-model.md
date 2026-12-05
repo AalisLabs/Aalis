@@ -222,9 +222,9 @@ WebUI 的登录口令验过就是 owner（`webui:console`）：能改配置、�
   要确认的照样推卡给她看具体内容，按等级走的读类工具直接放行。不另设限制，缓解同上。
 - **读出来的内容留在群里。** owner 在群里让她读出的内容进了群的历史，之后别人触发的回合、摘要与向量记忆都看得到，收不回。
   owner 在群里批准、转到后台的命令，同一群会话里任何人的回合都能用 `background_output` 取完整输出（后台任务工具按会话放行，
-  与等级无关）。owner 在群里派的子任务读到的内容留在子任务的会话里：2 级起的人能用 `check_subtask`、`wait_subtasks` 看它交回
-  的结果；追问按发追问那一轮的人判，各轮的人可以不同，owner 的一轮里她批过的 `send_to_subtask` 能让子任务照它的历史
-  把先前读到的内容再交回群里。这类事 owner 可以到私聊或 WebUI 里做。
+  与等级无关）。owner 在群里派的子代理读到的内容留在子代理的会话里，它交回的结果以通知进群会话的历史；2 级起的人能用
+  `subagent_wait` 看它交回的结果；传过去的话按发它那一轮的人判，各轮的人可以不同，owner 的一轮里她批过的 `session_send` 能让
+  子代理照它的历史把先前读到的内容再交回群里。这类事 owner 可以到私聊或 WebUI 里做。
 - **结算原因会进群。** 群里发起的一轮被拦下时，拒绝时写的说明与「没人在场」「等满时限」都交给模型，群里那一轮可能转述出去，
   也等于告诉群里能批的人此刻在不在。
 - **群友能请 owner 批。** 群成员亲手发起的一轮里，要 owner 确认的与门槛不够的调用都出卡，发在群里，owner 与够门槛的人在场就能批，
@@ -467,7 +467,7 @@ IM 房间的平台按出生平台、WebUI 与终端按创建来源：owner 从 W
   `attachments/` 里，读写那里按读拒读清单、写宿主控制面判（全权档放行，其余档要问、关闭档拒）。
 - 关系图的工具、查看指令与抽取，画像的事实：给的是整理出的人物、关系、事件摘要与事实（§7）。
 
-与之相对，定时任务、编排、子任务这些替 owner 在后台继续做的工具只有 owner、要确认，见下文
+与之相对，定时任务、编排、子代理这些替 owner 在后台继续做的工具只有 owner、要确认，见下文
 「替 owner 在后台继续做的工具」。
 
 ### 替 owner 在后台继续做的工具
@@ -477,25 +477,26 @@ IM 房间的平台按出生平台、WebUI 与终端按创建来源：owner 从 W
 
 | 插件 | 只有 owner、要确认 | 只看不改：2 级、不确认 |
 |---|---|---|
-| `plugin-subtask` | `create_subtask`、`send_to_subtask`、`set_subtask_setting`、`delete_subtask` | `check_subtask`、`wait_subtasks` |
+| `plugin-subagent` | `subagent_create`、`session_send`、`subagent_set_setting`、`subagent_delete` | `subagent_wait`、`session_list` |
 | `plugin-workflow` | `workflow_define`、`workflow_run`、`workflow_remove` | `workflow_list`、`workflow_get_runs` |
 | `plugin-scheduler` | `scheduler_create_job`、`scheduler_remove_job`、`scheduler_pause_job`、`scheduler_resume_job` | `scheduler_list_jobs` |
 | `plugin-tools` | `background_stop` | （列出、取输出、等待是 0 级，见上） |
 
 按执行守卫现有的两轴判（§2）：
 
-- 别人的一轮：门槛不够、又要确认，出审批卡给 owner 批，批过的照这一轮的人执行，建出的子任务、定义的编排、建的定时任务
+- 别人的一轮：门槛不够、又要确认，出审批卡给 owner 批，批过的照这一轮的人执行，派出的子代理、定义的编排、建的定时任务
   都带这一轮的名单；几个人同在的一轮同样出卡给 owner 批；不是人亲手的一轮出不了卡，拒绝。
-- owner 的一轮：出审批卡给她批（只有她能批），建出的子任务、定义的编排、建的定时任务都按她。确认是一次调用批一次，批过不让
+- owner 的一轮：出审批卡给她批（只有她能批），派出的子代理、定义的编排、建的定时任务都按她。确认是一次调用批一次，批过不让
   这个会话以后都不问；owner 在权限页关掉某一项的确认，此后不论谁的一轮调用它都不再问。
 
-建一条定时任务或定义一个编排等于让 LLM 获得持久执行面，子任务与编排的节点能往别的会话发消息、开一轮，这些都越过了「只影响
-自己账号」的边界，所以只给 owner，每次要她批：群友借编排读 owner 的私聊、删或追问 owner 派出的子任务、删 owner 的编排都随之
-关上。查看的定 2 级而不放开：任务清单、运行记录与子任务结果带会话 id、任务正文与结果，低于 2 级的看不到 owner 的这些东西。
+建一条定时任务或定义一个编排等于让 LLM 获得持久执行面，子代理、会话之间传话与编排的节点能往别的会话发消息、开一轮，这些都
+越过了「只影响自己账号」的边界，所以只给 owner，每次要她批：群友借编排读 owner 的私聊、删或追问 owner 派出的子代理、删 owner
+的编排都随之关上。查看的定 2 级而不放开：任务清单、运行记录与子代理结果带会话 id、任务正文与结果，低于 2 级的看不到 owner 的
+这些东西。`session_notify_idle` 只交出「空闲了」，范围内 2 级、范围外只有 owner，不确认。
 
-编排与子任务运行以后，里面的步骤照常按身份判：编排按运行身份（plugin-workflow「定义者与运行身份」），子任务按派它的
-那一轮。批了 `workflow_run` 或 `create_subtask` 只放行这一次调用，不放行里面的步骤：编排的节点与它开的一轮都不是人亲手
-发起的，出不了审批卡，要确认的被拒（owner 关掉了确认的除外）；人亲手那一轮派出的子任务里要确认的照样出卡给 owner。
+编排与子代理运行以后，里面的步骤照常按身份判：编排按运行身份（plugin-workflow「定义者与运行身份」），子代理按派它的
+那一轮。批了 `workflow_run` 或 `subagent_create` 只放行这一次调用，不放行里面的步骤：编排的节点与它开的一轮都不是人亲手
+发起的，出不了审批卡，要确认的被拒（owner 关掉了确认的除外）；人亲手那一轮派出的子代理里要确认的照样出卡给 owner。
 停一轮的 `/stop` 不在此列，按「这一轮里说过话的人与 owner」判（plugin-agent）。
 
 ### 宿主通知的身份
@@ -511,8 +512,9 @@ IM 房间的平台按出生平台、WebUI 与终端按创建来源：owner 从 W
 带发起它的那一轮的注入方要在 `test/architecture/host-notice-identity.test.ts` 显式登记，现在有两处：
 `plugin-tools` 执行器的后台任务结束通知（转到后台的工具调用正常结束时通知发起它的会话，由结束通知开的回合里
 转后台的任务不再通知，链只延续一层；判据只看本轮来源，通知回合经子任务、workflow 转一手开出的回合里转后台的照常通知，
-见 [plugin-tools](../plugins/plugin-tools.md#转后台与后台任务)）；`plugin-subtask` 在入站回合里派出的任务消息与追问
-（子任务那一轮的人取派它的那次调用那一轮的；类别随发起它的那一轮，等级按名单里各人现查，见 [plugin-subtask](../plugins/plugin-subtask.md)）。
+见 [plugin-tools](../plugins/plugin-tools.md#转后台与后台任务)）；`plugin-subagent` 在入站回合里送出的任务与传话、交回的结果通知与
+空闲通知（对方那一轮的人取发件或订阅那次调用那一轮的，子代理里别的一轮的结果通知取那一轮的；类别随发起它的那一轮，等级按名单
+里各人现查，见 [plugin-subagent](../plugins/plugin-subagent.md#送达与结果)）。
 
 ### 注入的文字不执行指令
 

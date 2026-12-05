@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 // ════════════════════════════════════════════════════════════
-// 发起它的那一轮（IncomingMessage.fromTurn）：续做与子任务的消息带着发起它的那次调用所在那一轮的事实（平台、发言者、这一轮的人、
+// 发起它的那一轮（IncomingMessage.fromTurn）：续做与子代理的消息带着发起它的那次调用所在那一轮的事实（平台、发言者、这一轮的人、
 // 来源与那一轮自己的 fromTurn），权限服务按那一轮判这一轮的类别，agent 经 api-authority 的 originTurnOf 由它给工具调用上下文
 // 的发言者与这一轮的人。这是和 people 同一信任面的口子：只由登记的注入方填，不由模型给，
 // 所以 packages/*/src 下出现 fromTurn 的文件必须恰为下面的名单（契约、拼装与判定、已登记的注入方）。
@@ -17,7 +17,10 @@ const ALLOWED = new Map<string, string>([
   ['api-authority/index.ts', '契约与拼装：入站回合（InboundTurn）带着它，originTurnOf 由它给发言者与这一轮的人'],
   ['plugin-authority/authority-model.ts', '判定：续做与子任务的类别随发起它的那一轮，等级按这次调用那一轮的人现查'],
   ['plugin-tools/background.ts', '注入方：后台任务的结束通知带着发起它的那次调用所在那一轮'],
-  ['plugin-subtask/index.ts', '注入方：入站回合里派出的任务消息与追问带着派它的那一轮'],
+  [
+    'plugin-subagent/subagents.ts',
+    '注入方：入站回合里送出的任务与传话、结果通知与空闲通知带着发件或订阅那一轮，子代理里别的一轮的结果通知带着那一轮',
+  ],
 ]);
 
 function* walk(dir: string): Generator<string> {

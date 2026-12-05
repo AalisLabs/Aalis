@@ -22,7 +22,7 @@ import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import schedulerPlugin from '../../packages/plugin-scheduler/src/index.js';
-import subtaskPlugin from '../../packages/plugin-subtask/src/index.js';
+import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
 import { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
 import { registerRelationPages } from '../../packages/plugin-user-relation/src/webui.js';
 import workflowPlugin from '../../packages/plugin-workflow/src/index.js';
@@ -64,7 +64,7 @@ vi.mock('node:os', async original => {
 // 真实插件的页面。插件前端用脚手架生成的插件，加一个在临时目录里搭的测试插件（会话面板，与隔离的各项核查）。
 // 浏览器经一个可以切断的中转连到 webui-server，断线重连靠它模拟。假模型按这一轮的
 // 最后一条消息回话，流式回复逐块慢慢出；需要批准的是一个声明了命令展示的探针工具，可转后台的是另一个测试插件登记的命令工具
-// （会写输出、响应中止），子会话由子任务插件派生，发图片的用例另装媒体识别（把上传的图片落盘）。页面里的请求只到这个中转与
+// （会写输出、响应中止），子会话由子代理插件派生，发图片的用例另装媒体识别（把上传的图片落盘）。页面里的请求只到这个中转与
 // 本机启动的「外站」，外站一律不连。
 // ════════════════════════════════════════════════════════════
 
@@ -90,19 +90,19 @@ nodes:
     type: wait
     seconds: 1`;
 
-/** 可转后台的测试工具（见 backgroundProbe）转到后台后、它的结束通知来了以后、等完子任务以后，她各回的一句 */
+/** 可转后台的测试工具（见 backgroundProbe）转到后台后、它的结束通知来了以后、等完子代理以后，她各回的一句 */
 const MOVED = '已经转到后台了。';
 const NOTICED = '后台的命令跑完了。';
-const SUBTASKS_DONE = '子任务都收住了。';
-/** 派子任务的那句话 */
+const SUBAGENTS_DONE = '子代理都收住了。';
+/** 派子代理的那句话 */
 const SPLIT = '分头整理';
-/** 要四十多秒才流完的回复：子任务回它时一直在跑，够在中途停掉 */
+/** 要四十多秒才流完的回复：子代理回它时一直在跑，够在中途停掉 */
 const ENDLESS = '还在慢慢整理，'.repeat(400);
 /**
- * 「分头整理」派出的三个子任务：名字、任务与子会话里的回复。整理目录的很快回完、带用量，另两个一直在跑；她只等前两个，
+ * 「分头整理」派出的三个子代理：名字、任务与子会话里的回复。整理目录的很快回完、带用量，另两个一直在跑；她只等前两个，
  * 第三个留给「全部停止」
  */
-const SUBTASKS: Array<{ name: string; task: string; reply: ChatResponse }> = [
+const SUBAGENTS: Array<{ name: string; task: string; reply: ChatResponse }> = [
   {
     name: '目录',
     task: '整理目录',
@@ -115,9 +115,9 @@ const SUBTASKS: Array<{ name: string; task: string; reply: ChatResponse }> = [
 const BACKGROUND_TOOLS = ['background_list', 'background_output', 'background_wait', 'background_stop'];
 
 /**
- * 假模型：不带工具定义的是会话标题之类的辅助调用，回一个固定标题。最后一条是工具结果时：转到后台的回一句已转后台，派完子任务
- * 就等前两个、等完了收尾，探针工具按批没批准收尾；后台任务的结束通知回一句。用户说「部署」叫探针工具，「跑 <命令>」叫可转
- * 后台的测试工具（「后台跑」带上 runInBackground），说「分头整理」派三个子任务；子会话按任务回话；其余按 replies 里出现在
+ * 假模型：不带工具定义的是会话标题之类的辅助调用，回一个固定标题。最后一条是工具结果时：转到后台的回一句已转后台，派完子代理
+ * 就等前两个、等完了收尾，探针工具按批没批准收尾；宿主通知（后台任务的结束、子代理交回的结果）回一句。用户说「部署」叫探针工具，「跑 <命令>」叫可转
+ * 后台的测试工具（「后台跑」带上 runInBackground），说「分头整理」派三个子代理；子会话按任务回话；其余按 replies 里出现在
  * 用户消息中的那句回话
  */
 function script(replies: Record<string, string>) {
@@ -130,20 +130,19 @@ function script(replies: Record<string, string>) {
   return (request: ChatModelRequest): ChatResponse => {
     if (!request.tools) return { content: '测试会话' };
     const { messages } = request;
-    // 子任务插件给父会话附在末尾的子任务提醒不算
-    const last = messages.findLast(message => message.metadata?.injector !== 'subtask/parent-status');
+    const last = messages.at(-1);
     const text = typeof last?.content === 'string' ? last.content : '';
     if (last?.role === 'tool') {
       if (text.includes('"taskId"')) return { content: MOVED };
-      if (text.includes('"subtaskId"')) {
+      if (text.includes('"type":"general"')) {
         const created = messages
           .slice(messages.findLastIndex(message => message.role === 'assistant') + 1)
           .filter(message => message.role === 'tool')
-          .map(message => JSON.parse(message.content as string) as { subtaskId: string; name: string });
-        const waited = created.filter(each => each.name !== SUBTASKS[2].name).map(each => each.subtaskId);
-        return { content: null, toolCalls: [call('wait_subtasks', { subtask_ids: waited })] };
+          .map(message => JSON.parse(message.content as string) as { id: string; name: string });
+        const waited = created.filter(each => each.name !== SUBAGENTS[2].name).map(each => each.id);
+        return { content: null, toolCalls: [call('subagent_wait', { ids: waited })] };
       }
-      if (text.includes('"allCompleted"')) return { content: SUBTASKS_DONE };
+      if (text.includes('"allCompleted"')) return { content: SUBAGENTS_DONE };
       return { content: text.includes(DEPLOYED) ? '部署好了。' : '好的，不部署了。' };
     }
     if (text.startsWith('[宿主通知]')) return { content: NOTICED };
@@ -157,10 +156,10 @@ function script(replies: Record<string, string>) {
       };
     }
     if (text.includes(SPLIT)) {
-      return { content: null, toolCalls: SUBTASKS.map(({ name, task }) => call('create_subtask', { name, task })) };
+      return { content: null, toolCalls: SUBAGENTS.map(({ name, task }) => call('subagent_create', { name, task })) };
     }
-    const subtask = SUBTASKS.find(each => text.includes(each.task));
-    if (subtask) return subtask.reply;
+    const subagent = SUBAGENTS.find(each => text.includes(each.task));
+    if (subagent) return subagent.reply;
     const reply = Object.entries(replies).find(([said]) => text.includes(said))?.[1];
     if (reply === undefined) throw new Error(`假模型没有准备对「${text}」的回复`);
     return { content: reply };
@@ -2547,9 +2546,9 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
   }, 90_000);
 
   it('子会话：「后台」标签按会话树列出子会话，带状态、耗时与 token；停掉父会话在等的那个，父会话的等待随即返回，「全部停止」停掉余下的；子会话页的路径逐层退回；父会话用量的累计含子会话', async () => {
-    // 建子任务只限 owner、要确认：owner 把它的确认覆盖成不要，她的一轮不问
-    const stack = await startStack({}, [subtaskPlugin], undefined, {
-      authorityOverrides: { 'tool:create_subtask': { confirm: false } },
+    // 派子代理只限 owner、要确认：owner 把它的确认覆盖成不要，她的一轮不问
+    const stack = await startStack({}, [subagentPlugin], undefined, {
+      authorityOverrides: { 'tool:subagent_create': { confirm: false } },
     });
     const sessions = stack.app.bind({ sessionManager }).sessionManager.use;
     const { id: parentId } = await sessions.createSession({}, { createdFrom: 'webui' });
@@ -2557,7 +2556,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
       .bind({ sessionSettings })
       .sessionSettings.use.update(
         { sessionId: parentId },
-        { plugin: '@aalis/plugin-tools', key: 'enabledToolGroups', value: ['subtask'] },
+        { plugin: '@aalis/plugin-tools', key: 'enabledToolGroups', value: ['subagent'] },
       );
     const { page, problems } = await openPage(stack, viewport, `/s/${encodeURIComponent(parentId)}`);
     await send(page, SPLIT);
@@ -2587,7 +2586,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await expect.poll(waited).toBeDefined();
     expect(JSON.parse(String(waited()))).toMatchObject({
       timedOut: false,
-      subtasks: [
+      subagents: [
         { name: '目录', status: 'completed' },
         { name: '第一节', status: 'stopped' },
       ],
@@ -2597,7 +2596,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     expect(await row('第二节')).toMatch(/^第二节已停止\d+\.\d 秒$/);
     expect(await page.$$(aria('全部停止', 'button'))).toHaveLength(0);
     if (phone) await page.locator(aria('返回', 'button')).click();
-    await page.waitForSelector(text(SUBTASKS_DONE));
+    await page.waitForSelector(text(SUBAGENTS_DONE));
     expect(await page.$$(BACKGROUND_METER)).toHaveLength(0);
 
     // 用量：累计的输入与输出是会话树上的数，写明含子会话
@@ -2625,7 +2624,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await expect.poll(trail).toEqual(['测试会话', '', '目录']);
     await page.locator(phone ? aria('返回', 'button') : `main .session-trail ${aria('测试会话', 'link')}`).click();
     await page.waitForFunction(id => location.pathname === `/s/${encodeURIComponent(id)}`, {}, parentId);
-    await page.waitForSelector(text(SUBTASKS_DONE));
+    await page.waitForSelector(text(SUBAGENTS_DONE));
     expect(problems).toEqual([]);
   }, 90_000);
 

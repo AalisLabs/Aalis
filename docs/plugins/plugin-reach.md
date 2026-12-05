@@ -136,7 +136,7 @@ definePlugin({
 
 默认条目里只在一个系统上有的开机自启按平台取。
 
-三项设置都声明了 `fixedInChild`：子会话建立时，建它的插件经管理面的 `childMetadata` 照抄父会话此刻的三项，之后固定，父会话改了不变，子会话里也改不了（子会话的设置里不列，`/mode`、`/session.set` 与父会话的 `set_subtask_setting` 都被拒）。
+三项设置都声明了 `fixedInChild`：子会话建立时，建它的插件经管理面的 `childMetadata` 照抄父会话此刻的三项，之后固定，父会话改了不变，子会话里也改不了（子会话的设置里不列，`/mode`、`/session.set` 与父会话的 `subagent_set_setting` 都被拒）。
 
 ## 清单
 

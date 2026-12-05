@@ -1,7 +1,7 @@
 /**
  * @aalis/plugin-prompt-budget —— 暴露 Prompt 预算自检工具
  *
- * 设计动机：@aalis/plugin-agent 已 emit `token:usage` 事件（含 12 桶 breakdown），
+ * 设计动机：@aalis/plugin-agent 已 emit `token:usage` 事件（含 11 桶 breakdown），
  * WebUI 通过 plugin-webui-server 订阅并渲染面板。但 AI 自己跑在工具循环里时，
  * 没有看 WebUI 的机会——需要一个**主动 query** 路径，让模型怀疑"是不是 prompt 太大了"
  * 时能立即查到当前 session 的最新预算消耗。
@@ -54,8 +54,8 @@ function registerBudgetTool({ tools, events, lifecycle, logger }: Caps): void {
         description:
           '查询当前 session 最近一次 LLM 调用的 prompt token 预算消耗。' +
           '当你怀疑"system prompt 过大""上下文快满了"或想验证压缩 / 工具裁剪是否生效时使用。' +
-          '返回 12 桶 breakdown（system / persona / memorySummary / memoryVector / skills / ' +
-          'platform / subtask / systemOther / history / toolResults / toolDefs / reservedForReply）' +
+          '返回 11 桶 breakdown（system / persona / memorySummary / memoryVector / skills / ' +
+          'platform / systemOther / history / toolResults / toolDefs / reservedForReply）' +
           '及 used / contextWindow / usageRatio。' +
           '注意：数据由上一次 LLM 调用 emit，刚启动或未调用时返回 noData。',
         parameters: {

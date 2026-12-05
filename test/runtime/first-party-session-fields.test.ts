@@ -29,7 +29,7 @@ const DECLARING = [
   '@aalis/plugin-reach',
   '@aalis/plugin-session-manager',
   '@aalis/plugin-skills',
-  '@aalis/plugin-subtask',
+  '@aalis/plugin-subagent',
   '@aalis/plugin-tools',
   '@aalis/plugin-trigger-laya',
   '@aalis/plugin-trigger-policy',
@@ -53,7 +53,7 @@ async function declaring(): Promise<Map<string, { definition: PluginDefinition; 
   return out;
 }
 
-/** 经会话设置的门面取读取器的两个名字：读取门面与管理面（子任务插件） */
+/** 经会话设置的门面取读取器的两个名字：读取门面与管理面 */
 const FACADES = new Set(['sessionFields', 'sessionSettings']);
 
 /** 源码里有没有 `<…>.sessionFields.use.fields(configSchema, …)`（或经 sessionSettings） */

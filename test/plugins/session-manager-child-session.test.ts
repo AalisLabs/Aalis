@@ -8,7 +8,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 
 // 背景：带 source 的注入回合（定时任务、编排）可能落在还没建档的会话上，createChildSession 原本对未建档的父
-// 直接抛「父会话不存在」，create_subtask 在这些会话里必败。
+// 直接抛「父会话不存在」，在这些会话里派子代理必败。
 // 契约：父档缺失时先 ensureSession 兜底建档，再挂子会话。
 
 async function setup() {

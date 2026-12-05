@@ -174,7 +174,6 @@ const usage = (label: TextRef): TokenUsageEvent => ({
     memoryVector: 0,
     skills: 0,
     platform: 0,
-    subtask: 0,
     systemOther: 0,
     history: 10,
     toolResults: 0,

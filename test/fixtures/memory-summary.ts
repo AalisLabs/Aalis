@@ -139,7 +139,6 @@ export function usageEvent(
       memoryVector: 0,
       skills: 0,
       platform: 0,
-      subtask: 0,
       systemOther: 0,
       history: compressible,
       toolResults: 0,

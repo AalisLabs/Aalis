@@ -85,7 +85,7 @@ npm start
 |---|---|
 | `bare` | 只装 `@aalis/core` + `@aalis/runtime`（完全自定义起点） |
 | `minimal` | 最简对话实例：事件、钩子、贡献点、多语言、本地存储与进程、网络出口、网关、指令、流控、agent、工具、提示词预算、权限、会话管理、会话设置、会话服务（会话协议与审批）、消息归档、跨会话历史（`MINIMAL_BASE`），加所选的对话模型、平台与记忆后端 |
-| `standard` | 默认流程装的就是这一档：minimal 加人设系统、记忆摘要、用户事实档案、人物关系图、文件读取、系统工具、触及（给本地工具签发读写与执行的凭据）、OS 沙箱（隔离执行的后端）、搜索工具（工具多时按需检索）、多模态媒体识别、定时任务与 Cron 调度引擎、触发策略、任务计划、回滚检查点、技能系统、子任务、会话工具、系统诊断、MCP 客户端、聊天审批（`STANDARD_EXTRA`；聊天审批在没选 IM 平台时不接入），语义记忆按那一问装。不含联网搜索，需要时在插件市场装 |
+| `standard` | 默认流程装的就是这一档：minimal 加人设系统、记忆摘要、用户事实档案、人物关系图、文件读取、系统工具、触及（给本地工具签发读写与执行的凭据）、OS 沙箱（隔离执行的后端）、搜索工具（工具多时按需检索）、多模态媒体识别、定时任务与 Cron 调度引擎、触发策略、任务计划、回滚检查点、技能系统、子代理、会话工具、系统诊断、MCP 客户端、聊天审批（`STANDARD_EXTRA`；聊天审批在没选 IM 平台时不接入），语义记忆按那一问装。不含联网搜索，需要时在插件市场装 |
 | `full` | 实时查 npm 上全部已发布的官方插件（含联网搜索）；连不上 npm 时回退到内置的离线清单。`--registry` 指向的源不支持检索、查回 0 个官方插件时（镜像源多是这样），只装 standard 档的插件与各问的全部选项，并提示加 `--registry https://registry.npmjs.org` 重试。没有 LanceDB 预编译件的平台不装 LanceDB |
 
 `minimal` 起各档都包含 `@aalis/plugin-events`、`@aalis/plugin-hooks` 与 `@aalis/plugin-contributions`：事件、钩子与贡献点由这三个插件提供，网关、agent、指令等都依赖它们，缺了会停在 pending。`bare` 档不含，在其上自行加装这类插件时要一并装上。`full` 档要下载浏览器（浏览器工具与绘图插件），装得慢，也更可能遇到下载失败，见[安装与启动排障](./troubleshooting.md#下载浏览器失败)。
@@ -165,7 +165,7 @@ start({ name: 'Aalis', appDir: here }).catch(err => {
 - 设了 `OLLAMA_HOST` 时，两个 Ollama 插件写上 `baseUrl`。
 - 这批插件里有 `@aalis/plugin-i18n` 时写它的 `language`：Aalis 的语言列表，交互模式最后一问排，给了 `--lang` 时按它写，都没有时按默认顺序：识别到的系统语言（有插件提供时，写成提供它的那种，`zh-TW` 写 `zh-CN`）、安装界面的语言、其余（一起装了语言包时，它的语言排第一），如中文系统写 `language: ["zh-CN", "en"]`，别的系统写 `["en", "zh-CN"]`。列表只在这时写定一次，Aalis 运行时不看系统语言，之后要改在设置里改。`bare` 档不写。
 
-不写平台档；runtime 的 `--init` 同样不写。工具分组（plugin-tools 的 `enabledToolGroups`）哪一层都没设时，在本机（WebUI、终端）建的会话开全部分组，别的会话不开：在 WebUI 与终端里建的会话开箱就有全部工具，聊天平台（如 OneBot）的群与私聊、编排与定时任务这类内部会话没有带分组的工具（`system`、`skills`、`scheduler`、`subtask` 等）。要给聊天平台开组，在会话设置的平台档（写在配置文档的顶层字段 `sessionConfig` 里，按插件实例 id 放这个实例的值，见 [plugin-session-settings](../plugins/plugin-session-settings.md)）或群、会话上列出该**组名**或写 `"*"`。组名要写准——`plugin-tool-system` 的 shell / 文件 / 系统 / HTTP 工具全部落在 `system` 这**一个**组里（见 [plugin-tool-system](../plugins/plugin-tool-system.md)）。之后接入 OneBot 等多人平台时不会自动开组，需要在平台档里按需列出——群成员能驱动哪些等级够得着的工具靠这道闸控制（见 [security-model](../concepts/security-model.md)）。
+不写平台档；runtime 的 `--init` 同样不写。工具分组（plugin-tools 的 `enabledToolGroups`）哪一层都没设时，在本机（WebUI、终端）建的会话开全部分组，别的会话不开：在 WebUI 与终端里建的会话开箱就有全部工具，聊天平台（如 OneBot）的群与私聊、编排与定时任务这类内部会话没有带分组的工具（`system`、`skills`、`scheduler`、`subagent` 等）。要给聊天平台开组，在会话设置的平台档（写在配置文档的顶层字段 `sessionConfig` 里，按插件实例 id 放这个实例的值，见 [plugin-session-settings](../plugins/plugin-session-settings.md)）或群、会话上列出该**组名**或写 `"*"`。组名要写准——`plugin-tool-system` 的 shell / 文件 / 系统 / HTTP 工具全部落在 `system` 这**一个**组里（见 [plugin-tool-system](../plugins/plugin-tool-system.md)）。之后接入 OneBot 等多人平台时不会自动开组，需要在平台档里按需列出——群成员能驱动哪些等级够得着的工具靠这道闸控制（见 [security-model](../concepts/security-model.md)）。
 
 首次启动时 runtime 会把每个已装插件 `configSchema` 的默认值同步写回该文件（`config-sync`），几行的初始配置会展开成全量键值——这是预期行为，之后可直接在文件里改任意项；WebUI 配置页与文件双向同步。
 

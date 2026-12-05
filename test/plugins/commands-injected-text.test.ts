@@ -14,7 +14,7 @@ import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import schedulerPlugin, { scheduler } from '../../packages/plugin-scheduler/src/index.js';
-import subtaskPlugin from '../../packages/plugin-subtask/src/index.js';
+import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { runDag } from '../../packages/plugin-workflow/src/engine.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
@@ -28,7 +28,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 // 只有人亲手写的文字才执行指令：真人入站（不带 source）照常解析；带 source 的注入只有声明了 ownerApproved 的
 // （定时任务：建任务时 owner 过目过原文）照常解析，其余当普通消息往下走，判据不看 source 的名字。
-// 真实的网关、指令、权限、工具、子任务与定时任务插件，编排走真实的 DAG 引擎；指令是两条探针：halt 与 /shutdown 同为
+// 真实的网关、指令、权限、工具、子代理与定时任务插件，编排走真实的 DAG 引擎；指令是两条探针：halt 与 /shutdown 同为
 // 2 级（续做等名单是 owner 的注入以 owner 身份到达），probe 是 0 级、不确认（不带 owner 身份的注入）。往下走的消息在 dispatch 相位记下。
 // ════════════════════════════════════════════════════════════
 
@@ -42,16 +42,22 @@ afterEach(async () => {
 });
 
 async function setup(schedulerConfig: Record<string, unknown> = {}) {
-  // 建子任务与追问只有 owner、要确认：owner 在覆盖里关掉了这两项的确认，她的一轮不问
+  // 派子代理与传话只有 owner、要确认：owner 在覆盖里关掉了这两项的确认，她的一轮不问
   const { app } = hostedApp({
-    authorityOverrides: { 'tool:create_subtask': { confirm: false }, 'tool:send_to_subtask': { confirm: false } },
+    authorityOverrides: { 'tool:subagent_create': { confirm: false }, 'tool:session_send': { confirm: false } },
   });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ events, hooks, services, commands, provide, tools, gateway, agent });
   host.provide.use(storage, memoryStorage().service as never);
+  const sessions: Record<string, { id: string; parentId?: string; status: string }> = {
+    [PARENT]: { id: PARENT, status: 'active' },
+    [CHILD]: { id: CHILD, parentId: PARENT, status: 'active' },
+  };
   host.provide.use(sessionManager, {
-    getSession: (id: string) => (id === CHILD ? { id, parentId: PARENT, status: 'active' } : undefined),
+    getSession: (id: string) => sessions[id],
+    getChildren: (id: string) => (id === PARENT ? [sessions[CHILD]] : []),
+    canTake: () => ({ ok: true, inRange: true }),
     listSessions: () => [],
     recordInbound: async () => true,
     generationOf: () => 0,
@@ -67,12 +73,19 @@ async function setup(schedulerConfig: Record<string, unknown> = {}) {
   } as never);
   // agent 的替身：定时任务必需它，编排的发消息节点要它在；入站在派发相位就被记下，到不了它
   provideAgent(host.provide.use);
-  for (const plugin of [gatewayPlugin, commandsPlugin, authorityPlugin, toolsPlugin, cronEnginePlugin, subtaskPlugin]) {
+  for (const plugin of [
+    gatewayPlugin,
+    commandsPlugin,
+    authorityPlugin,
+    toolsPlugin,
+    cronEnginePlugin,
+    subagentPlugin,
+  ]) {
     await app.plugin(plugin);
   }
   await app.plugin(schedulerPlugin, schedulerConfig);
   await pluginsSettled(app);
-  for (const p of [gatewayPlugin, commandsPlugin, authorityPlugin, toolsPlugin, subtaskPlugin, schedulerPlugin]) {
+  for (const p of [gatewayPlugin, commandsPlugin, authorityPlugin, toolsPlugin, subagentPlugin, schedulerPlugin]) {
     const state = app.plugins.getPlugin(p.name)?.state;
     if (state !== 'active') throw new Error(`${p.name} 未激活（state=${state}）`);
   }
@@ -128,22 +141,24 @@ describe('真人入站与经 owner 审批的注入：照常执行', () => {
 describe('其余带 source 的注入：不过指令解析，当普通消息交给她', () => {
   const ownerCall = { sessionId: PARENT, ...OWNER, people: [OWNER] };
 
-  it('子任务的任务正文', async () => {
+  it('子代理的任务正文', async () => {
     const s = await setup();
     const done = s.settled();
-    await s.host.tools.use.execute('create_subtask', { task: '/halt' }, ownerCall);
+    await s.host.tools.use.execute('subagent_create', { task: '/halt' }, ownerCall);
     await done;
     expect(s.ran).toEqual([]);
-    expect(s.passed.map(m => [m.sessionId, m.source, m.content])).toEqual([[CHILD, 'subtask', '/halt']]);
+    expect(s.passed.map(m => [m.sessionId, m.source])).toEqual([[CHILD, 'subagent:task']]);
+    expect(s.passed[0].content).toMatch(/：\/halt$/);
   });
 
-  it('子任务的追加消息', async () => {
+  it('会话之间传的话', async () => {
     const s = await setup();
     const done = s.settled();
-    await s.host.tools.use.execute('send_to_subtask', { subtask_id: CHILD, message: '/halt' }, ownerCall);
+    await s.host.tools.use.execute('session_send', { to: CHILD, message: '/halt' }, ownerCall);
     await done;
     expect(s.ran).toEqual([]);
-    expect(s.passed.map(m => [m.sessionId, m.source, m.content])).toEqual([[CHILD, 'subtask', '/halt']]);
+    expect(s.passed.map(m => [m.sessionId, m.source])).toEqual([[CHILD, 'subagent:message']]);
+    expect(s.passed[0].content).toMatch(/：\/halt$/);
   });
 
   it('编排的发消息节点与 agent 节点（owner 调用）', async () => {

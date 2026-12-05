@@ -1,0 +1,166 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { App } from '../../packages/core/src/index.js';
+import subagent from '../../packages/plugin-subagent/src/index.js';
+import { type SubagentHubOptions, startSubagentHub } from '../fixtures/subagent.js';
+
+// ════════════════════════════════════════════════════════════
+// 子代理类型：内容目录 types/<名字>.md，前置块写说明（必填）、工具分组与模型（可选），正文是这个类型的提示词。没有文件时只有内置
+// 的 general，general.md 覆盖它；写坏的跳过并告警；目录变了重读，subagent_create 的说明跟着变。按类型建的子代理：工具分组取父会话
+// 此刻生效的与类型的交集，模型取类型的、没写时取父会话的子代理模型；类型提示词只给这个类型的子代理会话，类型不在了按 general。
+// ════════════════════════════════════════════════════════════
+
+const ROOM = 'onebot:10000:group:20001';
+const WINDOW = 'onebot:group:20001';
+const CTX = { sessionId: ROOM, platform: 'onebot', userId: '30001' };
+
+const typeFile = (head: string[], body: string) => ['---', ...head, '---', body, ''].join('\n');
+const CODER = typeFile(['description: <写代码的>', 'groups: [web, browser]', 'model: p-coder/m-1'], '<写代码的提示词>');
+
+const apps: App[] = [];
+afterEach(async () => {
+  for (const app of apps.splice(0)) await app.stop();
+});
+
+async function setup(opts: SubagentHubOptions = {}) {
+  const hub = await startSubagentHub({ rooms: { [ROOM]: '群' }, ...opts });
+  apps.push(hub.app);
+  /** subagent_create 的说明里列出的类型行 */
+  const listed = () =>
+    (hub.registered.get('subagent_create')?.definition.function.description ?? '')
+      .split('\n')
+      .filter(line => line.startsWith('- '));
+  const create = async (args: Record<string, unknown>) => {
+    const created = await hub.call('subagent_create', { task: '<任务>', ...args }, CTX);
+    if (!created.id) throw new Error(`没建成：${created.error}`);
+    return created.id as string;
+  };
+  return { hub, listed, create };
+}
+
+describe('类型的读法', () => {
+  it('没有类型目录：只有内置的 general，subagent_create 的说明列出它', async () => {
+    const { listed } = await setup();
+    expect(listed()).toEqual(['- general：通用子代理：工具与派它的会话相同']);
+  });
+
+  it('读出说明、分组、模型与提示词；写坏的跳过并告警、写明原因，不是 .md 的与目录不看', async () => {
+    const { hub, listed } = await setup({
+      files: {
+        'types/coder.md': CODER,
+        'types/bare.md': '<没有前置块>',
+        'types/list.md': typeFile(['- description'], '<正文>'),
+        'types/nodesc.md': typeFile(['groups: [web]'], '<正文>'),
+        'types/badgroups.md': typeFile(['description: <说明>', 'groups: web'], '<正文>'),
+        'types/badmodel.md': typeFile(['description: <说明>', 'model: no-slash'], '<正文>'),
+        'types/a.b.md': typeFile(['description: <说明>'], '<正文>'),
+        'types/\u3164.md': typeFile(['description: <说明>'], '<正文>'),
+        'types/notes.txt': '<不是类型>',
+        'types/dir.md/inner.md': typeFile(['description: <说明>'], '<正文>'),
+      },
+    });
+    expect(listed()).toEqual(['- general：通用子代理：工具与派它的会话相同', '- coder：<写代码的>']);
+    for (const [file, reason] of [
+      ['bare.md', '没有 --- 包起来的前置块'],
+      ['list.md', '前置块不是映射'],
+      ['nodesc.md', '缺少 description'],
+      ['badgroups.md', 'groups 要是分组名的列表'],
+      ['badmodel.md', 'model 要写成'],
+      ['a.b.md', '名字只能用字母、数字、下划线与连字符'],
+      ['\u3164.md', '名字只能用字母、数字、下划线与连字符'],
+    ]) {
+      expect(
+        hub.warns.some(line => line.includes(`子代理类型 ${file}`) && line.includes(reason)),
+        file,
+      ).toBe(true);
+    }
+    expect(hub.warns.some(line => line.includes('notes.txt') || line.includes('dir.md'))).toBe(false);
+  });
+
+  it('general.md 覆盖内置的：说明与提示词以文件为准', async () => {
+    const { hub, listed, create } = await setup({
+      files: { 'types/general.md': typeFile(['description: <自己的通用>'], '<自己的提示词>') },
+    });
+    expect(listed()).toEqual(['- general：<自己的通用>']);
+    expect(await hub.typePrompt(await create({}))).toBe('<自己的提示词>');
+  });
+
+  it('目录变了重读：说明跟着变；删掉的类型不能再派，按它建的子代理改按 general 的提示词', async () => {
+    const { hub, listed, create } = await setup({ files: { 'types/coder.md': CODER } });
+    const coder = await create({ type: 'coder' });
+    expect(await hub.typePrompt(coder)).toBe('<写代码的提示词>');
+
+    hub.touch({ 'types/reviewer.md': typeFile(['description: <审代码的>'], '<审代码的提示词>') });
+    await vi.waitFor(() => expect(listed()).toContain('- reviewer：<审代码的>'));
+
+    hub.touch({ 'types/coder.md': undefined });
+    await vi.waitFor(() => expect(listed()).not.toContain('- coder：<写代码的>'));
+    expect(await hub.typePrompt(coder)).toContain('你是派来做一件事的子代理');
+    const refused = await hub.call('subagent_create', { task: '<任务>', type: 'coder' }, CTX);
+    expect(refused.error).toBe('没有类型 coder，可用的类型：general、reviewer');
+  });
+
+  it('读着的时候目录又变了：读完再读一遍', async () => {
+    const { hub, listed } = await setup();
+    const release = hub.holdReads();
+    hub.touch({ 'types/one.md': typeFile(['description: <一>'], '<正文>') });
+    hub.touch({ 'types/two.md': typeFile(['description: <二>'], '<正文>') });
+    release();
+    await vi.waitFor(() => expect(listed()).toEqual(expect.arrayContaining(['- one：<一>', '- two：<二>'])));
+  });
+
+  it('开始停用时还在读的一遍，读完不再登记 subagent_create', async () => {
+    const { hub } = await setup();
+    const release = hub.holdReads();
+    hub.touch({ 'types/late.md': typeFile(['description: <晚到的>'], '<正文>') });
+    await hub.app.plugins.disable(subagent.name);
+    release();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(hub.registered.has('subagent_create')).toBe(false);
+  });
+});
+
+describe('按类型建子代理', () => {
+  const setGroups = (hub: Awaited<ReturnType<typeof setup>>['hub'], value: string[]) =>
+    hub.admin.update({ sessionId: ROOM }, { plugin: 'zz-tools', key: 'enabledToolGroups', value });
+
+  it('工具分组：父会话此刻生效的与类型的取交集；父会话全开时就是类型的；类型没写分组时与父会话相同', async () => {
+    const { hub, create } = await setup({ files: { 'types/coder.md': CODER } });
+    const groupsOf = (id: string) => hub.fieldsOf.tools().get(id).enabledToolGroups;
+
+    expect(groupsOf(await create({ type: 'coder' }))).toEqual(['web', 'browser']);
+    await setGroups(hub, ['web', 'system']);
+    expect(groupsOf(await create({ type: 'coder' }))).toEqual(['web']);
+    expect(groupsOf(await create({}))).toEqual(['web', 'system']);
+  });
+
+  it('模型：类型写了的用它，没写的用父会话的子代理模型，都没有时不指定；指定在送出任务之前', async () => {
+    const { hub, create } = await setup({ files: { 'types/coder.md': CODER } });
+    const modelOf = (id: string) => hub.fieldsOf.agent().get(id).llm;
+
+    const plain = await create({});
+    expect(hub.order).toEqual([`deliver ${plain}`]);
+
+    await hub.admin.update(
+      { layer: { scope: 'place', key: WINDOW } },
+      { plugin: subagent.name, key: 'model', value: { provider: 'p-cheap', model: 'm' } },
+    );
+    const coder = await create({ type: 'coder' });
+    expect(modelOf(coder)).toEqual({ provider: 'p-coder', model: 'm-1' });
+    const general = await create({});
+    expect(modelOf(general)).toEqual({ provider: 'p-cheap', model: 'm' });
+    expect(hub.order.slice(1)).toEqual([
+      `assign ${coder}`,
+      `deliver ${coder}`,
+      `assign ${general}`,
+      `deliver ${general}`,
+    ]);
+  });
+
+  it('类型提示词只给这个类型的子代理会话，派它的会话没有', async () => {
+    const { hub, create } = await setup({ files: { 'types/coder.md': CODER } });
+    const coder = await create({ type: 'coder' });
+    expect(await hub.typePrompt(coder)).toBe('<写代码的提示词>');
+    expect(await hub.typePrompt(ROOM)).toBeNull();
+    expect(hub.sm.getSession(coder)?.metadata?.subagent).toEqual({ type: 'coder' });
+  });
+});

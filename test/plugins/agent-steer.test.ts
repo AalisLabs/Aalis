@@ -4,6 +4,7 @@ import { authority, type UserIdentity } from '../../packages/api-authority/src/i
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { flowControl } from '../../packages/api-flow-control/src/index.js';
+import { gateway } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import type { ChatModelRequest, ChatResponse } from '../../packages/api-llm/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
@@ -18,11 +19,10 @@ import { type Placement, SessionQueues } from '../../packages/plugin-agent/src/s
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import flowControlPlugin from '../../packages/plugin-flow-control/src/index.js';
-import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
-import subtaskPlugin from '../../packages/plugin-subtask/src/index.js';
+import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import workflowPlugin from '../../packages/plugin-workflow/src/index.js';
 import {
@@ -42,6 +42,7 @@ import { sessionInfoOf } from '../fixtures/rooms.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { callTool, StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
+import { toolRequest } from '../fixtures/tool-call.js';
 import { wrapMemory } from '../fixtures/wrap-memory.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -55,7 +56,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 连同排队项的停止（禁言、停机、会话删除、清消息历史），放掉的输入在那一轮收尾时归档（会话删除与清消息历史不归档，也不等
 // 还在逐条处理的）；/clear
 // 经 agent 先停下并按住会话再跑整条清理，清的期间到的输入清完再处理，不看各家清理中间件在链上排在 agent 之前还是之后；停在等着
-// 别处的工具（wait_subtasks、workflow_run）里的一轮随中止不再等。读历史时夹进工具调用组的别的消息挪到组后，结果没找齐的组与
+// 别处的工具（subagent_wait、workflow_run）里的一轮随中止不再等。读历史时夹进工具调用组的别的消息挪到组后，结果没找齐的组与
 // 不在任何组里的结果不发给模型。
 // 模型是能阻塞某一次调用的替身（step-llm），工具是探针；会话管理是按 id 现造记录的替身（onebot 的房间带出生平台与聊天窗口）；
 // 要挂住某次写入的用例在内存后端外面包一层（test/fixtures/wrap-memory.ts）；看工具调用按谁算的用例装真的权限插件。
@@ -1090,21 +1091,27 @@ describe('能停下一轮的', () => {
     ]);
   });
 
-  it('停止：停在 wait_subtasks 里的一轮不再等子任务，工具回已中止，排着的消息马上开轮', async () => {
+  it('停止：停在 subagent_wait 里的一轮不再等子代理，工具回已中止，排着的消息马上开轮', async () => {
     const child = 'zz-steer-child';
+    // 网关的替身：送进子代理的消息一直不落定，子代理就一直在忙
+    const held = deferred();
     const s = await boot({
-      decide: (_r, n) => (n === 1 ? callTool('wait_subtasks', { subtask_ids: [child] }) : { content: `回${n}` }),
+      decide: (_r, n) => (n === 1 ? callTool('subagent_wait', { ids: [child] }) : { content: `回${n}` }),
       after: async app => {
-        await app.plugin(gatewayPlugin, {});
-        await app.plugin(subtaskPlugin, {});
+        const { provide: host } = app.bind({ provide });
+        host.use(storage, memoryStorage(new Map()));
+        host.use(gateway, { ingressMessage: () => held.promise, dispatchOutbound: async () => {} });
+        await app.plugin(subagentPlugin, {});
       },
-      toolGroups: ['subtask'],
+      toolGroups: ['subagent'],
     });
-    // 会话管理的替身：子任务是这个会话的直接子会话、一直在跑
+    // 会话管理的替身：子代理是这个会话的直接子会话
     s.host.provide.use(
       sessionManager,
       {
         getSession: (id: string) => sessionInfoOf(id, id === child ? WEBUI.sessionId : undefined),
+        getChildren: (id: string) => (id === WEBUI.sessionId ? [sessionInfoOf(child, WEBUI.sessionId)] : []),
+        canTake: () => ({ ok: true, inRange: true }),
         listSessions: () => [],
         recordInbound: async () => true,
         generationOf: () => 0,
@@ -1114,7 +1121,10 @@ describe('能停下一轮的', () => {
     );
     // 没装权限插件：放行这一次调用（只看等待，不看权限）
     s.host.tools.use.setExecutionGuard(async () => ({ ok: true }));
-    await stopInTool(s, 'wait_subtasks');
+    const request = toolRequest({ sessionId: WEBUI.sessionId, platform: 'webui', enabledGroups: ['subagent'] });
+    await s.host.tools.use.execute('session_send', { to: child, message: '<话>' }, request);
+    await stopInTool(s, 'subagent_wait');
+    held.resolve();
   });
 
   it('停止：停在 workflow_run 里的一轮不再等这次运行，工具回已中止，排着的消息马上开轮；运行不取消', async () => {

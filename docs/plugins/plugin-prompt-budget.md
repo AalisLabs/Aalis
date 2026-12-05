@@ -6,7 +6,7 @@
 
 ## 设计动机
 
-`plugin-agent` 已 emit `token:usage` 事件（含 12 桶 breakdown 与给界面画的分项 `parts`），WebUI 经 `plugin-session-server` 的用量条目画出拆分表。但 **AI 自己在工具循环里跑时看不到 WebUI**，怀疑"是不是 prompt 太大了"的时候没有内省路径。
+`plugin-agent` 已 emit `token:usage` 事件（含 11 桶 breakdown 与给界面画的分项 `parts`），WebUI 经 `plugin-session-server` 的用量条目画出拆分表。但 **AI 自己在工具循环里跑时看不到 WebUI**，怀疑"是不是 prompt 太大了"的时候没有内省路径。
 
 本插件提供一个**主动 query** 工具：让模型在 tool loop 中直接查到自己最近一次 LLM 调用的预算消耗，决定是否减少 tool 输出 / 调整策略（历史压缩不由模型发起，见下）。
 
@@ -61,7 +61,7 @@ export default definePlugin({
   "breakdown": {
     "system": 567, "persona": 234, "memorySummary": 0,
     "memoryVector": 0, "skills": 123, "platform": 12,
-    "subtask": 0, "systemOther": 45, "history": 8901,
+    "systemOther": 45, "history": 8901,
     "toolResults": 2300, "toolDefs": 89, "reservedForReply": 4096
   },
   "top3": [{ "name": "history", "tokens": 8901 }, ...],
@@ -121,6 +121,6 @@ plugin-agent                             plugin-webui-server
 
 ## 相关
 
-- token:usage 事件结构与 12 桶含义：[plugin-agent](./plugin-agent.md)
+- token:usage 事件结构与 11 桶含义：[plugin-agent](./plugin-agent.md)
 - 自动压缩：[plugin-memory-summary](./plugin-memory-summary.md)
 - WebUI 面板：[plugin-webui-server](./plugin-webui-server.md)

@@ -78,9 +78,9 @@ sessionConfig:
 
 ## 子会话
 
-两个建子会话的入口（会话服务的 `session/create` 带 `parentId`、[plugin-subtask](./plugin-subtask.md) 的 `create_subtask`）在建之前调 `childMetadata`：父会话此刻每一项适用于子会话的生效值（没设的项取声明字段的插件给的此刻实际在用的值，如 agent 此刻在用的模型、工具分组此刻给的分组）写进子会话自己那一层，之后父会话与场所、平台档、全局再改都不影响它，追问也不重写。语言、回复策略这些不适用于子会话的项照旧跟根会话。父会话自己那一层里此刻没登记的实例（重载中、停用或卸载后留下的）的条目原样带过去。本插件不在时两个入口都不建。
+两个建子会话的入口（会话服务的 `session/create` 带 `parentId`、[plugin-subagent](./plugin-subagent.md) 的 `subagent_create`）在建之前调 `childMetadata`：父会话此刻每一项适用于子会话的生效值（没设的项取声明字段的插件给的此刻实际在用的值，如 agent 此刻在用的模型、工具分组此刻给的分组）写进子会话自己那一层，之后父会话与场所、平台档、全局再改都不影响它，之后传进去的话也不重写。语言、回复策略这些不适用于子会话的项照旧跟根会话。父会话自己那一层里此刻没登记的实例（重载中、停用或卸载后留下的）的条目原样带过去。本插件不在时两个入口都不建。
 
-父会话改直接子会话的设置走 `setAs`，与在那个子会话里用 `/session.set` 是同一份实现（[plugin-subtask](./plugin-subtask.md) 的 `set_subtask_setting`）。
+父会话改直接子会话的设置走 `setAs`，与在那个子会话里用 `/session.set` 是同一份实现（[plugin-subagent](./plugin-subagent.md) 的 `subagent_set_setting`）。
 
 声明了 `fixedInChild` 的项（第一方是触及的档位、越界策略与命令联网）在子会话里固定：建立时同样照抄，之后子会话那一层不收写入与清除，`setAs`、`/session.set`、`/session.reset` 与界面都改不了它，回「<项>在子会话里固定：建立时照抄父会话的值，之后不能改」；子会话的设置与输入框旁的快捷切换不列它。
 
@@ -110,7 +110,7 @@ sessionConfig:
 | 群或私聊的场所 | 2 级 |
 | 工作区场所（含默认工作区）、平台类型档、平台档、全局 | 只有 owner |
 
-第一方的项里 1 级就能改的是模型、深度思考、人设、语言与子任务模型；其余只有 owner（见 [api-session-settings](../api/api-session-settings.md) 的「第一方的项」）。owner 在任何平台都能用 `/session.set --at global` 写插件配置，等同在本机改配置文件；别人发起的回合拿不到 owner 的身份。
+第一方的项里 1 级就能改的是模型、深度思考、人设、语言与子代理模型；其余只有 owner（见 [api-session-settings](../api/api-session-settings.md) 的「第一方的项」）。owner 在任何平台都能用 `/session.set --at global` 写插件配置，等同在本机改配置文件；别人发起的回合拿不到 owner 的身份。
 
 ## 事件
 
