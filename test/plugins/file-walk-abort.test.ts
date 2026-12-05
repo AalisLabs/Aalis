@@ -10,7 +10,7 @@ import { within } from '../helpers/settling.js';
 
 // ════════════════════════════════════════════════════════════
 // 遍历目录的文件工具理会调用的中止信号，停下即以中止原因失败：
-// - file_search 的目录搜索：目录遍历每进一层、逐文件扫描每扫一个文件之前都看一眼。
+// - file_search：目录遍历每进一层、逐文件扫描每扫一个文件之前、扫一个文件时每一行之前都看一眼。
 // - file_tree：每列一个目录之前看一眼。
 // 遍历成环（指回祖先的符号链接）或目录树很大时，不停下就一直走下去。本机文件视图是替身：list 经事件循环交回（同真实存储的 I/O）。
 // ════════════════════════════════════════════════════════════
@@ -70,6 +70,37 @@ describe('file_search 理会停下', () => {
 
     expect(await within(search(ac.signal), 500)).toEqual({ error: 'zz-停下' });
     expect(opened).toEqual(['/zz/a.txt']);
+  });
+
+  it.each([
+    ['目录里唯一的文件', '/zz', true],
+    ['直接搜一个文件', '/zz/a.txt', false],
+  ])('%s扫到一半停下：不再往下扫，以中止原因失败', async (_, path, isDirectory) => {
+    const ac = new AbortController();
+    let read = 0;
+    const search = fileTool(
+      'file_search',
+      { path, pattern: 'zz' },
+      {
+        stat: async at => ({ path: at, isDirectory: at === '/zz' && isDirectory }) as LocalStat,
+        list: at => later([entry(at, 'a.txt', false)]),
+        // 读到第 3 行时停下，之后还有 1000 行
+        createReadStream: async () =>
+          Readable.from(
+            (function* () {
+              for (let line = 1; line <= 1003; line++) {
+                read = line;
+                if (line === 3) ac.abort(new Error('zz-停下'));
+                yield `zz-${line}\n`;
+              }
+            })(),
+            { highWaterMark: 1 },
+          ),
+      },
+    );
+
+    expect(await within(search(ac.signal), 500)).toEqual({ error: 'zz-停下' });
+    expect(read).toBeLessThan(10);
   });
 });
 

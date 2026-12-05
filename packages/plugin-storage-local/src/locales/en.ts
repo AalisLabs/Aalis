@@ -13,6 +13,7 @@ export default defineLocale<Source>()({
   notDirectory: 'Not a directory',
   notEmpty: 'The directory is not empty',
   readDirectory: 'Cannot read a directory',
+  notRegularFile: 'Not a regular file (a named pipe, device or the like); not read',
   downloadDirectory: 'Cannot download a directory',
   overwriteRoot: 'Cannot overwrite the root directory',
   overwriteDirectory: 'Cannot overwrite a directory',

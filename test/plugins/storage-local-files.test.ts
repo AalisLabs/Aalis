@@ -1,8 +1,12 @@
+import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
+  closeSync,
+  constants,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -29,6 +33,7 @@ import { realOf } from '../../packages/plugin-reach/src/host-dirs.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { LIMITS, listsOf, storageDirsIn } from '../fixtures/reach.js';
+import { within } from '../helpers/settling.js';
 
 // ════════════════════════════════════════════════════════════
 // 本机文件视图：按一张触及凭据读写本机的真实路径。每次操作按凭据此刻的判定再核一次（批过的一次性目标也认），判定之后
@@ -147,6 +152,25 @@ describe('本机文件视图', () => {
     });
     expect(await files.delete(join(raw, 'u', 'proj', 'd', 'b.md'))).toBe(join(project, 'd', 'b.md'));
     await expect(files.readFile('a.md')).rejects.toThrow(/绝对路径/);
+  });
+
+  // 命名管道打开时要等写入方，等不到就一直挂着
+  it.skipIf(process.platform === 'win32')('只读普通文件：目录、命名管道拒读，不打开', async () => {
+    const files = storage.local!(credentialOf('isolated'));
+    const fifo = join(project, 'pipe');
+    execFileSync('mkfifo', [fifo]);
+    try {
+      const notRegular = '不是普通文件（命名管道、设备等），不读';
+      await expect(within(files.readFile(fifo), 2000)).rejects.toThrow(notRegular);
+      await expect(within(files.createReadStream(fifo), 2000)).rejects.toThrow(notRegular);
+      await expect(files.readFile(project)).rejects.toThrow('不能读取目录');
+      await expect(files.createReadStream(project)).rejects.toThrow('不能读取目录');
+    } finally {
+      // 打开了它、等着写入方的读端：开一次写端放开它（没人等时打开报错，不管）
+      try {
+        closeSync(openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK));
+      } catch {}
+    }
   });
 
   it('此刻判不行的拒，批过的一次性目标认', async () => {

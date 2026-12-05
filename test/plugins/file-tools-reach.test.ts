@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { closeSync, constants, existsSync, openSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
@@ -24,6 +25,7 @@ import {
 } from '../fixtures/reach-host.js';
 import { openRoom } from '../fixtures/rooms.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { within } from '../helpers/settling.js';
 
 // ════════════════════════════════════════════════════════════
 // 文件工具、cd、cwd 与 exec 用本机的真实路径：相对路径接在会话的当前目录后（没有时是场所的主目录），一次调用要碰的全部目标
@@ -295,6 +297,52 @@ describe('拒读清单里的不带出', () => {
     });
     expect(await call('file_read', { path: '.env' })).toHaveProperty('error');
     expect(asks().at(-1)?.[0]).toContain('在拒读清单里');
+  });
+});
+
+// 遍历成环时目录搜索一直走下去；打开命名管道要等写入方，等不到就一直挂着，占着的线程停下也放不开
+describe.skipIf(process.platform === 'win32')('指回上层的链接与命名管道', () => {
+  it('目录里有指回上层、指到别处的链接：每个目录按真实路径只走一次，每个文件只扫一次', async () => {
+    const { project, session, call } = await start();
+    const src = dir(join(project, 'src'));
+    writeFileSync(join(src, 'a.txt'), 'needle\n');
+    symlinkSync(project, join(src, 'up'));
+    // 按名字排在 src 之前，先经它走进 src
+    symlinkSync(src, join(project, 'lib'));
+    const ac = new AbortController();
+    const turn = { ...ownerTurn(session), signal: ac.signal };
+    try {
+      const found = await within(call('file_search', { path: project, pattern: 'needle' }, turn), 5000);
+      expect(found).toMatchObject({ totalFiles: 1, matchCount: 1, matches: [{ path: join(src, 'a.txt') }] });
+    } finally {
+      // 走不完时停下它
+      ac.abort();
+    }
+  });
+
+  it('目录里有命名管道：搜索不打开它，算读不出的文件；直接读它、搜它回错误', async () => {
+    const { project, call } = await start();
+    writeFileSync(join(project, 'a.txt'), 'needle\n');
+    const fifo = join(project, 'pipe');
+    execFileSync('mkfifo', [fifo]);
+    try {
+      expect(await within(call('file_search', { path: project, pattern: 'needle' }), 5000)).toMatchObject({
+        totalFiles: 2,
+        skippedFiles: 1,
+        matchCount: 1,
+      });
+      expect(await within(call('file_read', { path: fifo }), 5000)).toEqual({
+        error: '不是普通文件（命名管道、设备等），不读',
+      });
+      expect(await within(call('file_search', { path: fifo, pattern: 'x' }), 5000)).toEqual({
+        error: '不是普通文件（命名管道、设备等），不读',
+      });
+    } finally {
+      // 打开了它、等着写入方的读端：开一次写端放开它（没人等时打开报错，不管）
+      try {
+        closeSync(openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK));
+      } catch {}
+    }
   });
 });
 

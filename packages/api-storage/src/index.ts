@@ -106,7 +106,10 @@ export interface LocalFiles {
   /** 列目录：读不得的项（拒读清单里的、经链接指到范围外的）不列；path 是目录的真实路径接上名字；先目录后文件，各按名字排 */
   list(path: string): Promise<LocalEntry[]>;
   stat(path: string): Promise<LocalStat>;
-  /** 目标不存在时抛带 `code: 'ENOENT'` 的错误（{@link isStorageNotFound} 认） */
+  /**
+   * 目标不存在时抛带 `code: 'ENOENT'` 的错误（{@link isStorageNotFound} 认）；readFile 与 createReadStream 只读普通文件，目录、
+   * 命名管道、设备等抛错（命名管道打开时要等写入方，设备读不到头）
+   */
   readFile(path: string, encoding?: BufferEncoding): Promise<string | Buffer>;
   createReadStream(path: string): Promise<Readable>;
   /**

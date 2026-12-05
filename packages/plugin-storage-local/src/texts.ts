@@ -13,6 +13,7 @@ const SOURCE = {
   notDirectory: '不是目录',
   notEmpty: '目录不是空的',
   readDirectory: '不能读取目录',
+  notRegularFile: '不是普通文件（命名管道、设备等），不读',
   downloadDirectory: '不能下载目录',
   overwriteRoot: '不能覆盖根目录',
   overwriteDirectory: '不能覆盖目录',

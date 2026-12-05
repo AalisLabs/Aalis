@@ -209,6 +209,7 @@ async function searchTextStream(
   startLine: number,
   maxResults: number,
   maxSearchBytes: number,
+  signal: AbortSignal | undefined,
 ): Promise<{
   matches: Array<{ line: number; content: string }>;
   scannedBytes: number;
@@ -225,6 +226,8 @@ async function searchTextStream(
 
   try {
     for await (const { text: line } of iterLines(stream, maxSearchBytes)) {
+      // 一个文件要扫一阵：每一行之前看停下信号，停下即抛中止原因
+      signal?.throwIfAborted();
       lineNumber++;
       if (lineNumber < startLine) continue;
 
@@ -511,7 +514,8 @@ function relPathFromRoot(root: string, child: string): string {
 /**
  * 递归收集目录下所有非隐藏的文件路径（深度优先、字典序稳定）。本机文件视图列目录时已不列读不得的。
  *
- * 用于 file_search 在目录上的批量搜索。失败的子目录会被跳过而不抛出。每进一层目录前看 signal，停下即抛中止原因。
+ * 用于 file_search 在目录上的批量搜索。失败的子目录会被跳过而不抛出。每进一层目录前看 signal，停下即抛中止原因。同一个目录按
+ * 真实路径只走一次：指回上层的链接让遍历成环，指到别处的链接让同一批文件扫两遍。
  *
  * 关键：**目录级 exclude 在 walk 时早停**，命中的目录及其子树根本不进入，
  * 这才是避免 maxSearchBytes 预算被 node_modules 等噪声目录耗尽的根本手段。
@@ -525,8 +529,12 @@ async function collectFiles(
   signal: AbortSignal | undefined,
 ): Promise<string[]> {
   const out: string[] = [];
+  const walked = new Set<string>();
   async function walk(dir: string): Promise<void> {
     signal?.throwIfAborted();
+    const real = (await files.stat(dir).catch(() => null))?.path;
+    if (real === undefined || walked.has(real)) return;
+    walked.add(real);
     const entries = await files.list(dir).catch(() => null);
     if (!entries) return;
     // 视图交回的已是先目录后文件、各按名字排
@@ -1163,9 +1171,19 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
             const remainingResults = maxResults - allMatches.length;
             const remainingBytes = maxSearchBytes - totalScannedBytes;
             scannedFiles++;
-            const r = await searchTextStream(files, file, regex, fileStartLine, remainingResults, remainingBytes).catch(
-              () => null,
-            );
+            const r = await searchTextStream(
+              files,
+              file,
+              regex,
+              fileStartLine,
+              remainingResults,
+              remainingBytes,
+              callCtx.signal,
+            ).catch(() => {
+              // 停下的以中止原因失败，不算读不出的文件
+              callCtx.signal?.throwIfAborted();
+              return null;
+            });
             if (!r) {
               // 此前静默 continue：该文件一行未扫，返回体却照常给 matchCount、truncated 仍为
               // false，模型拿着这个「非截断」的可信信号断言「不存在」。
@@ -1219,7 +1237,15 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
           });
         }
 
-        const result = await searchTextStream(files, path, regex, startLine, maxResults, maxSearchBytes);
+        const result = await searchTextStream(
+          files,
+          path,
+          regex,
+          startLine,
+          maxResults,
+          maxSearchBytes,
+          callCtx.signal,
+        );
         const advice = result.truncated
           ? '文件搜索因预算耗尽而中断。可提高 maxSearchBytes / maxResults，或用 nextStartLine 继续。' +
             '**不要据此断言"没有更多匹配"。**'

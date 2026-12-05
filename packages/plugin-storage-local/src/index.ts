@@ -623,6 +623,15 @@ async function lstatOf(path: string): Promise<Stats | undefined> {
   }
 }
 
+/**
+ * 本机文件视图只读普通文件：目录报不能读取目录；命名管道打开时要等写入方、设备读不到头，打开就挂住，打开之前拒掉
+ */
+async function regularFile(real: string): Promise<void> {
+  const s = await stat(real);
+  if (s.isDirectory()) throw new TextError(t('readDirectory'));
+  if (!s.isFile()) throw new TextError(t('notRegularFile'));
+}
+
 function localEntry(name: string, path: string, s: Stats): LocalEntry {
   const isDirectory = s.isDirectory();
   return {
@@ -673,13 +682,13 @@ class LocalView implements LocalFiles {
 
   async readFile(path: string, encoding?: BufferEncoding): Promise<string | Buffer> {
     const real = await this.readable(path);
-    if ((await stat(real)).isDirectory()) throw new TextError(t('readDirectory'));
+    await regularFile(real);
     return encoding ? readFile(real, encoding) : readFile(real);
   }
 
   async createReadStream(path: string) {
     const real = await this.readable(path);
-    if ((await stat(real)).isDirectory()) throw new TextError(t('readDirectory'));
+    await regularFile(real);
     return createReadStream(real);
   }
 
