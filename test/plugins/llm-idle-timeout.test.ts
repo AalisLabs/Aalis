@@ -11,6 +11,7 @@ import llmOllama from '../../packages/plugin-llm-ollama/src/index.js';
 import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { skipRetryWaits } from '../helpers/retries.js';
 
 // ════════════════════════════════════════════════════════════
 // 模型请求的超时按停顿计（本机 HTTP 桩）：三家的 timeout 是「多久收不到新的生成内容算超时」。
@@ -25,7 +26,8 @@ import { registerNetwork } from '../fixtures/network.js';
 //   连接器不设这两个时限，timeout 为 0 或大于 300 秒时照样只按停顿计。用例把全局的这两个时限换成 BASE_LIMIT 毫秒来代表它。
 //   插件停用之后旧句柄发的请求报插件已停用或重载；停用时在飞的请求（调用方没中止）随之中止，报插件已停用或重载、请求中途停下。
 // - timeout 为 0 不限，不设停顿计时。流读到一半时调用方中止，按调用方的原因抛出（调用前就已中止的见 llm-chat-error-message）。
-// 时限取 1 秒、每段间隔 50 毫秒：用例不必真等两分钟，事件循环卡顿不到 0.95 秒也不会误判超时。
+// 时限取 1 秒、每段间隔 50 毫秒：用例不必真等两分钟，事件循环卡顿不到 0.95 秒也不会误判超时。还没交出任何一段就超时的会重试（共
+// 发 4 次），重试之间的等待经 skipRetryWaits 用假时钟推过，按停顿计的时限照真实时间到。
 // ════════════════════════════════════════════════════════════
 
 const LIMIT = 1;
@@ -68,9 +70,10 @@ interface Wire {
 /** 不流式的调用：whole 是它的整份回复 */
 type Call = { via: string; request: ChatModelRequest; whole: (s: string) => unknown };
 
-const ASK: ChatModelRequest = { messages: [{ role: 'user', content: '在吗' }] };
+const ASK: ChatModelRequest = { messages: [{ role: 'user', content: '在吗' }], sessionId: 's1' };
 const AUDIO_ASK: ChatModelRequest = {
   messages: [{ role: 'user', content: '听听', audios: ['data:audio/wav;base64,AAAA'] }],
+  sessionId: 's1',
 };
 const sse = (data: unknown) => `data: ${JSON.stringify(data)}\n\n`;
 const ndjson = (data: unknown) => `${JSON.stringify(data)}\n`;
@@ -151,7 +154,9 @@ const wholeCalls = wires.flatMap(wire => wire.wholeCalls.map(call => ({ ...wire,
 
 const apps: App[] = [];
 const servers: Server[] = [];
+const clocks: Array<() => void> = [];
 afterEach(async () => {
+  for (const undo of clocks.splice(0)) undo();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
@@ -328,20 +333,30 @@ describe('流式：停住超过时限即中止', () => {
   });
 
   it.each(wires)('$name / 等响应头也受时限约束', async wire => {
-    const { handle, state } = await start(wire, LIMIT);
-    state.reply = silent;
+    const { app, handle, state } = await start(wire, LIMIT);
+    clocks.push(skipRetryWaits(app));
+    let requests = 0;
+    state.reply = res => {
+      requests++;
+      silent(res);
+    };
 
     const result = await read(streamOf(handle, ASK));
 
     expect(messageOf(result.error)).toBe(timeoutMessage(wire.provider));
+    // 还没交出任何一段就超时：重试，共发 4 次
+    expect(requests).toBe(4);
   });
 });
 
 describe('不流式：时限内没读完整份回复就中止', () => {
   it.each(wholeCalls)('$name / $via / 回复体一点点到也不算新内容', async ({ call, ...wire }) => {
-    const { handle, state } = await start(wire, LIMIT);
+    const { app, handle, state } = await start(wire, LIMIT);
+    clocks.push(skipRetryWaits(app));
     const body = JSON.stringify(call.whole('好的'));
+    let requests = 0;
     state.reply = async res => {
+      requests++;
       res.writeHead(200, { 'Content-Type': 'application/json' });
       for (const char of body) {
         if (res.destroyed) return;
@@ -352,6 +367,7 @@ describe('不流式：时限内没读完整份回复就中止', () => {
     };
 
     expect(messageOf(await errorOf(handle.chat(call.request)))).toBe(timeoutMessage(wire.provider));
+    expect(requests, '超时会重试，共发 4 次').toBe(4);
   });
 });
 

@@ -7,6 +7,7 @@ import llmOllama from '../../packages/plugin-llm-ollama/src/index.js';
 import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { skipRetryWaits } from '../helpers/retries.js';
 
 // ════════════════════════════════════════════════════════════
 // 非 2xx 响应体进错误信息或日志前要截断：网关或反向代理的 HTML 错误页可达数十 KB。模型发现失败的原因带响应体摘录，
@@ -14,11 +15,13 @@ import { registerNetwork } from '../fixtures/network.js';
 // llm-chat-error-message），响应体摘录只进 warn。响应体里的换行与缩进折叠成一个空格，错误信息与日志保持一行；
 // 模型发现失败时，可操作的提示写在响应体之前。错误信息里的说明照上游原话，不按关键词改写（400 不改成内容审查，
 // Ollama 音频路径不另加诊断）。
-// fetch 用替身，不发真实请求。
+// fetch 用替身，不发真实请求；5xx 会重试，重试之间的等待经 skipRetryWaits 用假时钟推过。
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
+const restore: Array<() => void> = [];
 afterEach(async () => {
+  for (const undo of restore.splice(0)) undo();
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
   vi.unstubAllGlobals();
 });
@@ -63,6 +66,7 @@ async function start(plugin: PluginDefinition, config: Record<string, unknown>) 
   await registerNetwork(app);
   apps.push(app);
   await app.plugin(plugin, config);
+  restore.push(skipRetryWaits(app));
   const entries = app.bind({ services }).services.use.all(llm);
   return { app, warns, errors, model: (): LLMModel | undefined => entries[0]?.instance };
 }
@@ -89,7 +93,7 @@ const cases: Array<{ name: string; plugin: PluginDefinition; config: Record<stri
   { name: 'llm-openai', plugin: llmOpenai, config: GATEWAY, provider: 'LLM' },
   { name: 'llm-deepseek', plugin: deepseek, config: GATEWAY, provider: 'DeepSeek' },
 ];
-const REQUEST: ChatModelRequest = { messages: [{ role: 'user', content: '在吗' }] };
+const REQUEST: ChatModelRequest = { messages: [{ role: 'user', content: '在吗' }], sessionId: 's1' };
 
 describe('模型发现遇到非 2xx：原因里的响应体截断成一行，提示在前', () => {
   it.each(cases)('$name / 启动时的 warn', async ({ plugin, config }) => {
@@ -146,7 +150,8 @@ describe('对话遇到非 2xx：错误信息不带响应体，响应体截断成
     for (const message of [await errorOf(() => handle.chat(REQUEST)), await errorOf(() => drain(stream))]) {
       expect(message).toBe(`${provider} API 错误 (502)：上游服务故障；详情见日志`);
     }
-    expect(warns, `两次请求各记一条带响应体的 warn: ${JSON.stringify(warns)}`).toHaveLength(2);
+    // 502 会重试：两次调用各发 4 次请求，每次各记一条
+    expect(warns, `每次请求各记一条带响应体的 warn: ${JSON.stringify(warns)}`).toHaveLength(8);
     for (const warn of warns) {
       expect(warn).toContain('502 Bad Gateway');
       expect(warn.endsWith('…'), 'warn 里的响应体没有截断').toBe(true);
@@ -162,11 +167,13 @@ describe('对话遇到非 2xx：错误信息不带响应体，响应体截断成
     if (!handle) throw new Error('ollama 未登记模型');
     const request: ChatModelRequest = {
       messages: [{ role: 'user', content: '听听', audios: ['data:audio/wav;base64,AAAA'] }],
+      sessionId: 's1',
     };
 
     expect(await errorOf(() => handle.chat(request))).toBe('Ollama API 错误 (502)：上游服务故障；详情见日志');
     const failed = warns.filter(w => w.includes('[ollama-audio]'));
-    expect(failed).toHaveLength(1);
+    // 502 会重试：共 4 次请求，每次各记一条
+    expect(failed).toHaveLength(4);
     expect(failed[0].length, `warn 带着整页 HTML，长 ${failed[0].length}`).toBeLessThanOrEqual(MAX_LEN);
     expect(failed[0], 'warn 带着响应体里的换行').not.toMatch(LINE_BREAK);
   });
@@ -180,7 +187,10 @@ describe('对话遇到非 2xx：错误信息不带响应体，响应体截断成
     if (!handle) throw new Error('ollama 未登记模型');
 
     const message = await errorOf(() =>
-      handle.chat({ messages: [{ role: 'user', content: '听听', audios: ['data:audio/wav;base64,AAAA'] }] }),
+      handle.chat({
+        messages: [{ role: 'user', content: '听听', audios: ['data:audio/wav;base64,AAAA'] }],
+        sessionId: 's1',
+      }),
     );
     expect(message).toBe('Ollama API 错误 (500)：上游服务故障；上游说明：image: unknown format');
   });

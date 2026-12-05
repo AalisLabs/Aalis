@@ -1,0 +1,533 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { type Events, events } from '../../packages/api-events/src/index.js';
+import type {
+  ChatModelRequest,
+  ChatResponse,
+  ChatStreamChunk,
+  LLMModel,
+  LLMUsageEvent,
+} from '../../packages/api-llm/src/index.js';
+import { isTransient, llm, retrying, TransientError } from '../../packages/api-llm/src/index.js';
+import { App, LogHub, type PluginDefinition, services } from '../../packages/core/src/index.js';
+import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
+import llmOllama from '../../packages/plugin-llm-ollama/src/index.js';
+import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
+import { TextError, type TextRef } from '../../packages/schema-i18n/src/index.js';
+import type { SessionStepMessage } from '../../packages/schema-message/src/index.js';
+import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
+import { skipRetryWaits } from '../helpers/retries.js';
+
+// ════════════════════════════════════════════════════════════
+// 模型请求的退避重试（api-llm 的 retrying）：服务商把连接没建立或中途断开、按停顿计的时限到了、服务端 5xx 报成 TransientError，
+// retrying 只认它，失败后最多再发 3 次，前后等 2、4、8 秒；等的时候调用方的 signal 中止即以中止原因结束。流式请求只在还没交出
+// 任何一块时重发，交出之后断了照抛。请求带会话 id 时每次重发报一步 session:step（kind llm-retry），等的时候开始，这一次有了结果
+// 时结束。等待用假时钟推，不真等（服务商那几组经 skipRetryWaits）
+// ════════════════════════════════════════════════════════════
+
+const DELAYS = [2_000, 4_000, 8_000];
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const text = (source: string): TextRef => ({ i18n: 'test', key: 'k', source });
+const cut = (source = '连接断了') => new TransientError(text(source));
+
+type Attempt = { fail?: Error; reply?: ChatResponse; chunks?: ChatStreamChunk[] };
+
+/** 按次给结果的模型：第 n 次调用取第 n 项，用尽后重复最后一项 */
+function scripted(attempts: Attempt[]): { model: LLMModel; calls: () => number } {
+  let n = 0;
+  const next = () => attempts[Math.min(n++, attempts.length - 1)];
+  const model: LLMModel = {
+    id: 'm',
+    providerId: 'p',
+    contextLength: 1_000,
+    capabilities: [],
+    async chat() {
+      const attempt = next();
+      if (attempt.fail) throw attempt.fail;
+      return attempt.reply ?? { content: 'ok' };
+    },
+    async *chatStream() {
+      const attempt = next();
+      for (const chunk of attempt.chunks ?? []) yield chunk;
+      if (attempt.fail) throw attempt.fail;
+    },
+  };
+  return { model, calls: () => n };
+}
+
+function recorder(): { events: Pick<Events, 'emit'>; steps: SessionStepMessage[] } {
+  const steps: SessionStepMessage[] = [];
+  const emit = (async (name: string, step: SessionStepMessage) => {
+    if (name === 'session:step') steps.push(step);
+  }) as Events['emit'];
+  return { events: { emit }, steps };
+}
+
+async function outcome<T>(promise: Promise<T>): Promise<{ value?: T; error?: unknown }> {
+  return promise.then(
+    value => ({ value }),
+    error => ({ error }),
+  );
+}
+
+function streamOf(model: LLMModel, request: ChatModelRequest): AsyncIterable<ChatStreamChunk> {
+  if (!model.chatStream) throw new Error('没有 chatStream');
+  return model.chatStream(request);
+}
+
+async function collect(stream: AsyncIterable<ChatStreamChunk>, into: ChatStreamChunk[]): Promise<void> {
+  for await (const chunk of stream) into.push(chunk);
+}
+
+const REQUEST: ChatModelRequest = { messages: [{ role: 'user', content: '在吗' }] };
+
+describe('chat 的重试', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  });
+
+  it('瞬时失败一次：等 2 秒重发，交回重发的应答', async () => {
+    const { model, calls } = scripted([{ fail: cut() }, { reply: { content: '好' } }]);
+    const pending = outcome(retrying(model, recorder().events).chat(REQUEST));
+
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(calls()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await pending).toEqual({ value: { content: '好' } });
+    expect(calls()).toBe(2);
+  });
+
+  it('一直瞬时失败：再发 3 次，前后等 2、4、8 秒，抛出最后一次的错误', async () => {
+    const errors = [cut('一'), cut('二'), cut('三'), cut('四')];
+    const { model, calls } = scripted(errors.map(fail => ({ fail })));
+    const pending = outcome(retrying(model, recorder().events).chat(REQUEST));
+
+    for (const [i, delay] of DELAYS.entries()) {
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(calls(), `第 ${i + 1} 次重发之前`).toBe(i + 1);
+      await vi.advanceTimersByTimeAsync(1);
+    }
+    expect((await pending).error).toBe(errors[3]);
+    expect(calls()).toBe(4);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    { kind: '给人看的错误', error: new TextError(text('密钥无效')) },
+    { kind: '普通错误', error: new Error('别的') },
+  ])('$kind 不重试', async ({ error }) => {
+    const { model, calls } = scripted([{ fail: error }]);
+
+    expect((await outcome(retrying(model, recorder().events).chat(REQUEST))).error).toBe(error);
+    expect(calls()).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('等的时候调用方中止：立刻以中止原因结束，不再重发', async () => {
+    const { model, calls } = scripted([{ fail: cut() }]);
+    const controller = new AbortController();
+    const pending = outcome(retrying(model, recorder().events).chat({ ...REQUEST, signal: controller.signal }));
+
+    await vi.advanceTimersByTimeAsync(500);
+    controller.abort();
+    expect((await pending).error).toBe(controller.signal.reason);
+    expect(calls()).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('失败交回之前调用方已中止：不等，以中止原因结束', async () => {
+    const controller = new AbortController();
+    let calls = 0;
+    const model: LLMModel = {
+      ...scripted([{}]).model,
+      async chat() {
+        calls++;
+        controller.abort();
+        throw cut();
+      },
+    };
+
+    const { error } = await outcome(retrying(model, recorder().events).chat({ ...REQUEST, signal: controller.signal }));
+    expect(error).toBe(controller.signal.reason);
+    expect(calls).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('chatStream 的重试', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  });
+
+  it('还没交出任何一块时瞬时失败：重发，调用方只拿到重发那一次的块', async () => {
+    const { model, calls } = scripted([{ fail: cut() }, { chunks: [{ contentDelta: '好' }, { done: true }] }]);
+    const chunks: ChatStreamChunk[] = [];
+    const pending = outcome(collect(streamOf(retrying(model, recorder().events), REQUEST), chunks));
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await pending).toEqual({ value: undefined });
+    expect(chunks).toEqual([{ contentDelta: '好' }, { done: true }]);
+    expect(calls()).toBe(2);
+  });
+
+  it('交出一块之后瞬时失败：不重发，调用方拿到那一块再收到这个错误', async () => {
+    const error = cut();
+    const { model, calls } = scripted([{ chunks: [{ contentDelta: '半' }], fail: error }]);
+    const chunks: ChatStreamChunk[] = [];
+
+    expect((await outcome(collect(streamOf(retrying(model, recorder().events), REQUEST), chunks))).error).toBe(error);
+    expect(chunks).toEqual([{ contentDelta: '半' }]);
+    expect(calls()).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('等的时候调用方中止：立刻以中止原因结束', async () => {
+    const { model, calls } = scripted([{ fail: cut() }]);
+    const controller = new AbortController();
+    const wrapped = retrying(model, recorder().events);
+    const pending = outcome(collect(streamOf(wrapped, { ...REQUEST, signal: controller.signal }), []));
+
+    await vi.advanceTimersByTimeAsync(500);
+    controller.abort();
+    expect((await pending).error).toBe(controller.signal.reason);
+    expect(calls()).toBe(1);
+  });
+
+  it('模型没有 chatStream 时包上之后也没有', () => {
+    const { model } = scripted([{}]);
+    expect(retrying({ ...model, chatStream: undefined }, recorder().events).chatStream).toBeUndefined();
+  });
+});
+
+describe('重试的进度：带会话 id 时每次重发报一步', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  });
+
+  it('重发成功：一步开始、一步结束（done），同一个 stepId，kind 为 llm-retry', async () => {
+    const { model } = scripted([{ fail: cut() }, { reply: { content: '好' } }]);
+    const { events, steps } = recorder();
+    const pending = retrying(model, events).chat({ ...REQUEST, sessionId: 's1' });
+    await vi.advanceTimersByTimeAsync(2_000);
+    await pending;
+
+    expect(steps.map(({ sessionId, kind, status }) => ({ sessionId, kind, status }))).toEqual([
+      { sessionId: 's1', kind: 'llm-retry', status: 'start' },
+      { sessionId: 's1', kind: 'llm-retry', status: 'done' },
+    ]);
+    expect(steps[0].stepId).toBe(steps[1].stepId);
+    expect(steps[0].text).toMatchObject({ i18n: '@aalis/api-llm', params: { seconds: 2, n: 1 } });
+  });
+
+  it('一直失败：三步，各自开始后以 error 结束，等的秒数与次数逐步写', async () => {
+    const { model } = scripted([{ fail: cut() }]);
+    const { events, steps } = recorder();
+    const pending = outcome(retrying(model, events).chat({ ...REQUEST, sessionId: 's1' }));
+    for (const delay of DELAYS) await vi.advanceTimersByTimeAsync(delay);
+    await pending;
+
+    expect(steps.map(step => step.status)).toEqual(['start', 'error', 'start', 'error', 'start', 'error']);
+    expect(new Set(steps.map(step => step.stepId)).size).toBe(3);
+    expect(steps.filter(step => step.status === 'start').map(step => step.text)).toMatchObject([
+      { params: { seconds: 2, n: 1 } },
+      { params: { seconds: 4, n: 2 } },
+      { params: { seconds: 8, n: 3 } },
+    ]);
+  });
+
+  it('流式重发交出第一块时这一步结束（done），之后的块不再报', async () => {
+    const { model } = scripted([{ fail: cut() }, { chunks: [{ contentDelta: '好' }, { contentDelta: '的' }] }]);
+    const { events, steps } = recorder();
+    const iterator = streamOf(retrying(model, events), { ...REQUEST, sessionId: 's1' })[Symbol.asyncIterator]();
+    const first = iterator.next();
+    await vi.advanceTimersByTimeAsync(2_000);
+    await first;
+    expect(steps.map(step => step.status)).toEqual(['start', 'done']);
+
+    while (!(await iterator.next()).done) {
+      /* 读完 */
+    }
+    expect(steps.map(step => step.status)).toEqual(['start', 'done']);
+  });
+
+  it('流式一直失败：三步，各自开始后以 error 结束', async () => {
+    const { model } = scripted([{ fail: cut() }]);
+    const { events, steps } = recorder();
+    const pending = outcome(collect(streamOf(retrying(model, events), { ...REQUEST, sessionId: 's1' }), []));
+    for (const delay of DELAYS) await vi.advanceTimersByTimeAsync(delay);
+    await pending;
+
+    expect(steps.map(step => step.status)).toEqual(['start', 'error', 'start', 'error', 'start', 'error']);
+  });
+
+  it('流式重发一块也没交就正常结束：这一步同样以 done 结束', async () => {
+    const { model } = scripted([{ fail: cut() }, { chunks: [] }]);
+    const { events, steps } = recorder();
+    const pending = collect(streamOf(retrying(model, events), { ...REQUEST, sessionId: 's1' }), []);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await pending;
+
+    expect(steps.map(step => step.status)).toEqual(['start', 'done']);
+  });
+
+  it('等的时候中止：这一步以 error 结束', async () => {
+    const { model } = scripted([{ fail: cut() }]);
+    const { events, steps } = recorder();
+    const controller = new AbortController();
+    const pending = outcome(retrying(model, events).chat({ ...REQUEST, sessionId: 's1', signal: controller.signal }));
+    controller.abort();
+    await pending;
+
+    expect(steps.map(step => step.status)).toEqual(['start', 'error']);
+  });
+
+  it('不带会话 id：不报', async () => {
+    const { model } = scripted([{ fail: cut() }, { reply: { content: '好' } }]);
+    const { events, steps } = recorder();
+    const pending = retrying(model, events).chat(REQUEST);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await pending;
+
+    expect(steps).toEqual([]);
+  });
+});
+
+describe('isTransient 按名字认', () => {
+  it.each([
+    { kind: 'TransientError', error: cut(), transient: true },
+    { kind: '另一份包里同名的类', error: Object.assign(new Error('x'), { name: 'TransientError' }), transient: true },
+    { kind: 'TextError', error: new TextError(text('x')), transient: false },
+    { kind: '普通错误', error: new Error('x'), transient: false },
+    { kind: '不是错误', error: { name: 'TransientError' }, transient: false },
+  ])('$kind', ({ error, transient }) => {
+    expect(isTransient(error)).toBe(transient);
+  });
+
+  it('TransientError 是给人看的错误，消息是原文', () => {
+    const error = cut('连接断了');
+    expect(error).toBeInstanceOf(TextError);
+    expect(error.message).toBe('连接断了');
+  });
+});
+
+// ---- 三个服务商：哪些失败报成 TransientError，登记的模型套上了 retrying ----
+
+type Reply = () => Response | Promise<Response>;
+
+function stubFetch(): { reply: Reply; calls: () => number } {
+  let calls = 0;
+  const state = {
+    reply: (() => Response.json({})) as Reply,
+    calls: () => calls,
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string | URL) => {
+      const u = String(url);
+      if (u.endsWith('/api/show')) return Response.json({ capabilities: ['completion'] });
+      if (u.endsWith('/api/tags')) return Response.json({ models: [{ name: 'm' }] });
+      if (u.endsWith('/models')) return Response.json({ data: [{ id: 'm' }] });
+      calls++;
+      return state.reply();
+    }),
+  );
+  return state;
+}
+
+const apps: App[] = [];
+const restore: Array<() => void> = [];
+afterEach(async () => {
+  for (const undo of restore.splice(0)) undo();
+  for (const app of apps.splice(0)) await app.stop().catch(() => {});
+});
+
+async function start(plugin: PluginDefinition, config: Record<string, unknown>) {
+  const app = new App({ logLevel: 'error', logHub: new LogHub() });
+  provideEvents(app);
+  await registerNetwork(app);
+  apps.push(app);
+  await app.plugin(plugin, config);
+  const bound = app.bind({ services, events });
+  const steps: SessionStepMessage[] = [];
+  const usages: LLMUsageEvent[] = [];
+  bound.events.use.on('session:step', step => void steps.push(step));
+  bound.events.use.on('llm:usage', usage => void usages.push(usage));
+  const handle = bound.services.use.all(llm)[0]?.instance;
+  if (!handle) throw new Error(`${plugin.name} 未登记模型`);
+  restore.push(skipRetryWaits(app));
+  return { handle, steps, usages };
+}
+
+async function drain(stream: AsyncIterable<unknown>): Promise<void> {
+  for await (const _ of stream) {
+    /* 读完即可 */
+  }
+}
+
+const SESSION_REQUEST: ChatModelRequest = { ...REQUEST, sessionId: 's1' };
+const CALLS: Array<{ via: string; run: (h: LLMModel) => Promise<unknown> }> = [
+  { via: 'chat', run: h => h.chat(SESSION_REQUEST) },
+  { via: 'chatStream', run: h => drain(streamOf(h, SESSION_REQUEST)) },
+];
+/** Ollama 带音频的请求另走一条路径 */
+const AUDIO = {
+  via: '音频',
+  run: (h: LLMModel) =>
+    h.chat({
+      ...SESSION_REQUEST,
+      messages: [{ role: 'user', content: '听听', audios: ['data:audio/wav;base64,AAAA'] }],
+    }),
+};
+const PROVIDERS = [
+  { name: 'llm-ollama', plugin: llmOllama, config: { baseUrl: 'http://127.0.0.1:11434', timeout: 30 } },
+  {
+    name: 'llm-openai',
+    plugin: llmOpenai,
+    config: { apiKey: 'k', baseUrl: 'https://gw.invalid/v1', timeout: 30, thinkingLevels: '' },
+  },
+  {
+    name: 'llm-deepseek',
+    plugin: deepseek,
+    config: { apiKey: 'k', baseUrl: 'https://gw.invalid', timeout: 30, thinkingLevels: '' },
+  },
+].flatMap(provider => CALLS.map(call => ({ ...provider, call, via: call.via })));
+/** 加上 Ollama 的音频路径 */
+const ALL_PATHS = [...PROVIDERS, { ...PROVIDERS[0], call: AUDIO, via: AUDIO.via }];
+
+/** 读应答体时出错，出错之前一块也没给 */
+const brokenBody = (err: unknown) =>
+  new Response(
+    new ReadableStream<Uint8Array>({
+      start(c) {
+        c.error(err);
+      },
+    }),
+  );
+
+describe('服务商：瞬时的失败报成 TransientError，经登记的模型重试', () => {
+  it.each(
+    ALL_PATHS.flatMap(c =>
+      [
+        {
+          kind: '连不上',
+          reply: (): Response => {
+            throw new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED') });
+          },
+        },
+        {
+          kind: '超时',
+          reply: (): Response => {
+            throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+          },
+        },
+        { kind: '读应答体时连接断开', reply: () => brokenBody(new TypeError('terminated')) },
+        { kind: '500', reply: () => Response.json({ error: { message: 'down' } }, { status: 500 }) },
+        { kind: '503', reply: () => Response.json({ error: { message: 'down' } }, { status: 503 }) },
+      ].map(failure => ({ ...c, ...failure })),
+    ),
+  )('$name / $via / $kind：共发 4 次，抛出 TransientError', async ({ plugin, config, call, reply }) => {
+    const state = stubFetch();
+    state.reply = reply;
+    const { handle, steps } = await start(plugin, config);
+
+    const { error } = await outcome(call.run(handle));
+    expect(isTransient(error), String(error)).toBe(true);
+    expect(state.calls()).toBe(4);
+    const waits = steps.filter(step => step.status === 'start').map(step => (step.text as TextRef).params?.seconds);
+    expect(waits).toEqual([2, 4, 8]);
+  });
+
+  it.each(
+    ALL_PATHS.flatMap(c =>
+      [400, 401, 429].map(status => ({
+        ...c,
+        kind: String(status),
+        reply: () => Response.json({ error: { message: 'no' } }, { status }),
+      })),
+    ),
+  )('$name / $via / $kind：不重试', async ({ plugin, config, call, reply }) => {
+    const state = stubFetch();
+    state.reply = reply;
+    const { handle, steps } = await start(plugin, config);
+
+    const { error } = await outcome(call.run(handle));
+    expect(error).toBeInstanceOf(Error);
+    expect(isTransient(error)).toBe(false);
+    expect(state.calls()).toBe(1);
+    expect(steps).toEqual([]);
+  });
+
+  it.each(
+    PROVIDERS.filter(c => c.via === 'chatStream'),
+  )('$name / 流式交出一块之后连接断开：不重试，抛出 TransientError', async ({ name, plugin, config, call }) => {
+    const state = stubFetch();
+    const line =
+      name === 'llm-ollama'
+        ? `${JSON.stringify({ message: { content: '半' }, done: false })}\n`
+        : `data: ${JSON.stringify({ choices: [{ delta: { content: '半' } }] })}\n`;
+    // 先交出一行，下一次读时断开（同一拍里先 enqueue 再 error 会清掉排着的那一行）
+    state.reply = () => {
+      let sent = false;
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          pull(c) {
+            if (sent) return c.error(new TypeError('terminated'));
+            sent = true;
+            c.enqueue(new TextEncoder().encode(line));
+          },
+        }),
+      );
+    };
+    const { handle, steps } = await start(plugin, config);
+
+    const { error } = await outcome(call.run(handle));
+    expect(isTransient(error)).toBe(true);
+    expect(state.calls()).toBe(1);
+    expect(steps).toEqual([]);
+  });
+
+  it.each(PROVIDERS)('$name / $via / 503 之后重发成功：调用成功，只记一次用量', async ({
+    name,
+    plugin,
+    config,
+    call,
+  }) => {
+    const state = stubFetch();
+    let failed = false;
+    const usage = { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 };
+    state.reply = () => {
+      if (!failed) {
+        failed = true;
+        return Response.json({ error: { message: 'down' } }, { status: 503 });
+      }
+      if (call.via === 'chat') {
+        return name === 'llm-ollama'
+          ? Response.json({ message: { role: 'assistant', content: '好' }, prompt_eval_count: 3, eval_count: 2 })
+          : Response.json({ choices: [{ message: { role: 'assistant', content: '好' } }], usage });
+      }
+      const lines =
+        name === 'llm-ollama'
+          ? [
+              JSON.stringify({ message: { content: '好' }, done: false }),
+              JSON.stringify({ message: { content: '' }, done: true, prompt_eval_count: 3, eval_count: 2 }),
+            ]
+          : [
+              `data: ${JSON.stringify({ choices: [{ delta: { content: '好' } }] })}`,
+              `data: ${JSON.stringify({ choices: [], usage })}`,
+              'data: [DONE]',
+            ];
+      return new Response(`${lines.join('\n')}\n`);
+    };
+    const { handle, steps, usages } = await start(plugin, config);
+
+    expect((await outcome(call.run(handle))).error).toBeUndefined();
+    expect(state.calls()).toBe(2);
+    expect(usages).toHaveLength(1);
+    expect(steps.map(step => step.status)).toEqual(['start', 'done']);
+  });
+});

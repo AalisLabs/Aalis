@@ -17,7 +17,9 @@ import {
   metered,
   reasoningSplitter,
   requestedThinking,
+  retrying,
   splitReasoning,
+  TransientError,
   thinkingLevelsOf,
 } from '@aalis/api-llm';
 import { type Network, network } from '@aalis/api-network';
@@ -279,12 +281,13 @@ class OllamaClient {
   }
 
   /**
-   * 对话请求的非 2xx 应答：截断后的响应体记 warn，抛出的错误见 httpErrorMessage。level 是这次写进请求的思考档位，
-   * 不能调的模型没有、没写思考字段
+   * 对话请求的非 2xx 应答：截断后的响应体记 warn，抛出的错误见 httpErrorMessage，5xx 报成可以重发的 TransientError。level 是
+   * 这次写进请求的思考档位，不能调的模型没有、没写思考字段
    */
   private apiError(status: number, body: string, model: string, level: string | undefined): Error {
     this.logger.warn(`Ollama API 错误 (${status}): ${bodyExcerpt(body)}`);
-    return new TextError(httpErrorMessage('Ollama', status, body, level === undefined ? undefined : { model, level }));
+    const Failure = status >= 500 ? TransientError : TextError;
+    return new Failure(httpErrorMessage('Ollama', status, body, level === undefined ? undefined : { model, level }));
   }
 
   /** 本插件已停用或重载（停用之后还拿着旧句柄发来的请求）：不发，报插件已停用或重载、这次请求没有发出 */
@@ -305,18 +308,18 @@ class OllamaClient {
 
   /**
    * 对话请求没拿到完整应答（fetch 或读响应体时抛出）：原始错误连同原因记 warn，超时、连不上与读应答途中连接断开（底层报
-   * terminated）各换成一句说明，其它错误原样返回。调用方经 request.signal 中止时原样返回、不记日志，agent 按中止收尾；
-   * 本插件停用或重载时中止的报中途停下，不记日志
+   * terminated）各换成一句说明、报成可以重发的 TransientError，其它错误原样返回。调用方经 request.signal 中止时原样返回、
+   * 不记日志，agent 按中止收尾；本插件停用或重载时中止的报中途停下，不记日志
    */
   private requestError(err: unknown, request: ChatModelRequest, startedAt: number): unknown {
     if (request.signal?.aborted) return err;
     if (this.activation.aborted) return new TextError(t('pluginStopped'));
     this.logger.warn(`Ollama 请求失败 (耗时 ${Date.now() - startedAt}ms): ${toSource(describeError(err))}`);
     if (err instanceof DOMException && err.name === 'TimeoutError') {
-      return new TextError(t('requestTimeout', { seconds: this.timeout / 1000 }));
+      return new TransientError(t('requestTimeout', { seconds: this.timeout / 1000 }));
     }
-    if (err instanceof TypeError && err.message === 'fetch failed') return new TextError(t('unreachable'));
-    if (err instanceof TypeError && err.message === 'terminated') return new TextError(t('connectionLost'));
+    if (err instanceof TypeError && err.message === 'fetch failed') return new TransientError(t('unreachable'));
+    if (err instanceof TypeError && err.message === 'terminated') return new TransientError(t('connectionLost'));
     return err;
   }
 
@@ -857,7 +860,8 @@ class OllamaClient {
     }
     if (!resp.ok) {
       this.logger.warn(`[ollama-audio] HTTP ${resp.status} 失败 ${Date.now() - httpT0}ms: ${bodyExcerpt(respText)}`);
-      throw new TextError(httpErrorMessage('Ollama', resp.status, respText, sent));
+      const Failure = resp.status >= 500 ? TransientError : TextError;
+      throw new Failure(httpErrorMessage('Ollama', resp.status, respText, sent));
     }
     const data = this.parseJsonBody(resp.status, respText) as {
       choices?: Array<{
@@ -1147,7 +1151,7 @@ async function start({ config, logger, lifecycle, provide, events, network, proc
       !toolless,
       refresh,
     );
-    const dispose = provide.use(llm, metered(handle, events.use), {
+    const dispose = provide.use(llm, metered(retrying(handle, events.use), events.use), {
       label: `${baseLabel} / ${modelId}`,
       entryId: `${lifecycle.use.id}/${modelId}`,
     });

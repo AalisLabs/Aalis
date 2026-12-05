@@ -17,4 +17,8 @@ export default defineLocale<Source>()({
   badModelRef: 'must be an object with provider and model, both non-empty strings',
   imageStatus: 'The image request was answered with {status}',
   imageTooLarge: 'The image is larger than the limit of {max} bytes',
+  retryWaiting: 'Lost the connection to the model; retry {n} in {seconds} s',
+  retryRecovered: 'Connection to the model restored',
+  retryFailed: 'Retry {n} failed',
+  retryStopped: 'Retrying stopped',
 });

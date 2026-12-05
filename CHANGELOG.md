@@ -1266,6 +1266,11 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-trigger-policy：预设了 `immediate` 的消息按点名放行，不再按正文识别点名。
 - @aalis/plugin-trigger-laya：预设了 `immediate` 的消息不问模型、直接放行；禁言关键词照查。
 
+### 模型请求的瞬时失败退避重试
+
+- @aalis/api-llm：新增 `TransientError`（`TextError` 的子类，name 为 `TransientError`）与 `isTransient`（按 name 认），和登记模型时套的 `retrying(model, events)`：调用抛出 `TransientError` 时等 2、4、8 秒各重发一次，3 次都没成时抛出最后一次的错误，别的错误照原样抛出；等的时候请求的 `signal` 中止即以它的中止原因结束；`chatStream` 只在还没交出任何一块时重发；请求带会话 id 时每次重发报一步 `session:step`（kind `llm-retry`）。
+- @aalis/plugin-llm-openai、@aalis/plugin-llm-deepseek、@aalis/plugin-llm-ollama：连不上、按停顿计的时限到了、读应答途中连接断开与 5xx（Ollama 含带音频的请求）报成 `TransientError`，消息不变；登记模型改成 `metered(retrying(handle, events), events)`。这几类失败原先一次就报错，现在重试用尽才报，最坏多等 14 秒；超时的最坏是 4 次各等满时限。4xx（含 429）、应答不合形状、调用方中止与插件已停用照旧一次就报。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

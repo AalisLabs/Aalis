@@ -23,8 +23,8 @@ import { registerNetwork } from '../fixtures/network.js';
 // 系统提示与历史都是下一轮请求的前缀，服务商的前缀缓存因此命中。
 // 在发往服务商的那一层比对：真的 OpenAI 插件，桩 fetch 记下每次 /chat/completions 的请求体，逐条比 messages 的 JSON
 // （线上发出去的字节），请求体其余部分（模型、工具、输出上限、流式开关）逐字相同。不装人设与注入本轮材料的插件，请求里的
-// 本轮块只有当前消息。摘要请求按系统提示的开头认，缺省回 500，可切换成回一份摘要；该压缩的轮次按退避预先算好，等那一轮的
-// 后台压缩落定再发下一条，退避的轮次因此确定。
+// 本轮块只有当前消息。摘要请求按系统提示的开头认，缺省回 400（模型层不重试的失败，一次请求就是一次没压成），可切换成回一份
+// 摘要；该压缩的轮次按退避预先算好，等那一轮的后台压缩落定再发下一条，退避的轮次因此确定。
 // ════════════════════════════════════════════════════════════
 
 const SESSION = 'zz-cache-prefix';
@@ -60,7 +60,7 @@ function sse(delta: Record<string, unknown>): Response {
   return new Response(frames.join('\n\n'), { status: 200, headers: { 'content-type': 'text/event-stream' } });
 }
 
-/** 摘要请求怎么回：reply 没给时回 500；hold 给了时先等它放行 */
+/** 摘要请求怎么回：reply 没给时回 400；hold 给了时先等它放行 */
 interface Summarizer {
   reply?: () => string;
   hold?: Promise<void>;
@@ -86,7 +86,7 @@ async function boot(summaryConfig: Record<string, unknown> = {}) {
       summaryTurns.push(turn);
       await summarizer.hold;
       if (summarizer.reply) return sse({ content: summarizer.reply() });
-      return new Response(JSON.stringify({ error: { message: 'zz-summary-down' } }), { status: 500 });
+      return new Response(JSON.stringify({ error: { message: 'zz-summary-down' } }), { status: 400 });
     }
     conversation.push({ turn, body });
     if (!toolPending) return sse({ content: `回答 ${turn}` });
@@ -265,7 +265,7 @@ it('历史按 token 超出裁剪预算、压缩一直没压成：按单位（预
   apps.push(app);
   await registerHubs(app);
   await registerNetwork(app);
-  // 摘要请求一律回 500：没压成的压缩不改历史，不用等它落定
+  // 摘要请求一律回 400（模型层不重试）：没压成的压缩不改历史，不用等它落定
   const conversation: Sent[] = [];
   let summaries = 0;
   let turn = 0;
@@ -273,7 +273,7 @@ it('历史按 token 超出裁剪预算、压缩一直没压成：按单位（预
     const body = JSON.parse(String(init?.body)) as ChatBody;
     if (String(body.messages[0]?.content).startsWith('你是对话摘要助手')) {
       summaries++;
-      return new Response(JSON.stringify({ error: { message: 'zz-summary-down' } }), { status: 500 });
+      return new Response(JSON.stringify({ error: { message: 'zz-summary-down' } }), { status: 400 });
     }
     conversation.push({ turn, body });
     return sse({ content: `回答 ${turn} ${'y'.repeat(200)}` });

@@ -153,7 +153,7 @@ interface LLMUsageEvent {
 export function metered(model: LLMModel, events: Pick<Events, 'emit'>): LLMModel;
 ```
 
-- **谁发：** 服务商登记模型时套一层 `metered`：`provide.use(llm, metered(handle, events.use), { entryId })`。`chat` 拿到 `usage` 时发一次；`chatStream` 在流结束时（含中途停止）按最后一次报的 `usage` 发一次；服务商没报用量的调用不记。服务商回的数运行时没人核，`metered` 发之前规整一次：输入或输出不是非负有限数的调用当没报，不记；缓存命中不是非负有限数时不带，比输入多时截到输入。服务商自己的 `chat` 与 `chatStream` 不用管记账，发事件不等监听器。三个第一方服务商都套了它。不套的服务商，调用不进用量统计，会话的 token 累计（会话管理取 `llm:usage` 记账）也不算它：这是提供者的约定，宿主不另核。
+- **谁发：** 服务商登记模型时套一层 `metered`（里面再套 `retrying`，见下文[瞬时失败的重试](#瞬时失败的重试)）：`provide.use(llm, metered(retrying(handle, events.use), events.use), { entryId })`。`chat` 拿到 `usage` 时发一次；`chatStream` 在流结束时（含中途停止）按最后一次报的 `usage` 发一次；服务商没报用量的调用不记。服务商回的数运行时没人核，`metered` 发之前规整一次：输入或输出不是非负有限数的调用当没报，不记；缓存命中不是非负有限数时不带，比输入多时截到输入。服务商自己的 `chat` 与 `chatStream` 不用管记账，发事件不等监听器。三个第一方服务商都套了它。不套的服务商，调用不进用量统计，会话的 token 累计（会话管理取 `llm:usage` 记账）也不算它：这是提供者的约定，宿主不另核。
 - **调用方：** `caller` 由 `llm` 的绑定接口按调用方这次激活填上，调用方自己填的不算。
 - **用途与会话：** 调用方在请求里带，可以缺。`purpose` 是给人看的短语，第一方的写法：对话代理的回合是「对话」，子会话里的回合是「子任务」；压缩服务的摘要是「摘要」；媒体识别看图（含视频与动图的帧）是「识图」，转写语音（含视频的音轨）是「转写」。
 
@@ -162,6 +162,20 @@ export function metered(model: LLMModel, events: Pick<Events, 'emit'>): LLMModel
 ```ts
 interface LLMBalance { readonly currency: string; readonly amount: number }
 ```
+
+## 瞬时失败的重试
+
+```ts
+export class TransientError extends TextError {} // name 为 'TransientError'
+export function isTransient(error: unknown): boolean;
+export function retrying(model: LLMModel, events: Pick<Events, 'emit'>): LLMModel;
+```
+
+- **哪些算瞬时：** 服务商把底层错误换成给人看的说明时，可以原样重发的几类报成 `TransientError`：连不上、按停顿计的时限到了、读应答途中连接断开、服务端 5xx。别的失败（4xx，含 429；应答不是 JSON 或不合形状；调用方中止；服务商已停用或重载）不报成它。`TransientError` 是 `TextError` 的子类，消息与文字对象照旧；判定用 `isTransient`，按 `name` 认（进程里装了两份本包时两份的类互不认得）。
+- **怎么重试：** 服务商登记模型时套在 `metered` 里面：`metered(retrying(handle, events.use), events.use)`。调用抛出 `TransientError` 时等 2、4、8 秒各重发一次，3 次都没成时抛出最后一次的错误；别的错误照原样抛出，认不出的一律不重试。次数与间隔是常量，没有配置项。等的时候 `request.signal` 中止即以它的中止原因结束（停止键、停机不等满）。`chatStream` 只在这一次还没往外交出任何一块时重发，交出之后出的错照原样抛出：调用方可能已经据交出的块做了事（往界面发流、拼工具调用的参数），重发会重复。没成的几次不报用量，不记账。
+- **进度：** 请求带会话 id 时，每次重发报一步 `session:step`（kind 为 `llm-retry`）：开始等时报 start（「模型连接中断，N 秒后第 n 次重试」），这一次拿到应答或交出第一块时报 done，又失败或等的时候中止时报 error。
+- **代价：** 超时也重试，最坏是 4 次各等满时限再加 14 秒才报错；超时与中途断开的请求在服务端可能已经生成、已经计费，重发再计一次；服务真的不在时每次调用多等 14 秒才报错。
+- 三个第一方服务商都套了它。不套的服务商不重试，它报的错照原样到调用方。
 
 ## 生成请求的超时
 
@@ -257,7 +271,7 @@ export function estimateMsgTokens(msg: Message): number;
 
 ```ts
 import { events } from '@aalis/api-events';
-import { llm, type LLMModel, metered } from '@aalis/api-llm';
+import { llm, type LLMModel, metered, retrying } from '@aalis/api-llm';
 import { definePlugin, lifecycle, logger, provide } from '@aalis/core';
 
 export default definePlugin({
@@ -274,7 +288,10 @@ export default definePlugin({
         return { content: '' };
       },
     };
-    provide.use(llm, metered(handle, events.use), { entryId: `${lifecycle.use.id}/demo`, label: 'demo' });
+    provide.use(llm, metered(retrying(handle, events.use), events.use), {
+      entryId: `${lifecycle.use.id}/demo`,
+      label: 'demo',
+    });
   },
 });
 ```

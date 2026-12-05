@@ -443,7 +443,7 @@ cell.innerHTML = member.nickname;
 
 ## 16. 模型服务商：记账与余额
 
-写一个 LLM 服务商插件时，登记模型要套一层 `metered`：`provide.use(llm, metered(handle, events.use), { entryId })`。每次调用拿到用量时它发一条 `llm:usage`，记账插件（如 [plugin-usage-stats](plugins/plugin-usage-stats.md)）靠这条事件记账；不套就不记账，用量统计里看不到这个服务商的调用。插件的 `uses` 因此要带上 `events`。服务商有余额接口时可以在模型上实现 `balance`，用量统计页按服务商有没有实现决定出不出现「余额」。写法见 [api-llm 的「记账」](api/api-llm.md#记账)。
+写一个 LLM 服务商插件时，登记模型要套两层：`provide.use(llm, metered(retrying(handle, events.use), events.use), { entryId })`。`metered` 在每次调用拿到用量时发一条 `llm:usage`，记账插件（如 [plugin-usage-stats](plugins/plugin-usage-stats.md)）靠这条事件记账；不套就不记账，用量统计里看不到这个服务商的调用。`retrying` 对服务商报成 `TransientError` 的失败（连不上、超时、读应答途中断开、5xx）退避重试，自己的 `chat` 与 `chatStream` 只管把这几类报成它（[api-llm 的「瞬时失败的重试」](api/api-llm.md#瞬时失败的重试)）。插件的 `uses` 因此要带上 `events`。服务商有余额接口时可以在模型上实现 `balance`，用量统计页按服务商有没有实现决定出不出现「余额」。写法见 [api-llm 的「记账」](api/api-llm.md#记账)。
 
 调模型的插件在请求里带 `purpose`（给人看的短语，如「摘要」）与 `sessionId`，记账才知道这次调用做什么用、算在哪个会话上；调用方的实例由 `llm` 的业务层填，不用自己写。
 

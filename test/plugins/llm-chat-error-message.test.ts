@@ -10,6 +10,7 @@ import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
 import { isTextError, resolveText } from '../../packages/schema-i18n/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { skipRetryWaits } from '../helpers/retries.js';
 
 // ════════════════════════════════════════════════════════════
 // 对话请求失败时的错误信息会经 agent 以「[错误] …」发回会话（群聊也是），要让人看得懂，又不带出响应体与部署细节：
@@ -22,12 +23,15 @@ import { registerNetwork } from '../fixtures/network.js';
 // - 这次请求写了思考字段、端点回 400 或 422 时，末尾再写明模型、档位与怎么改；没写思考字段的请求与别的状态码不加。
 //   上面几组的模型都不写思考字段（DeepSeek 与 OpenAI 的实例把思考档位配空，Ollama 的模型没报思考能力）。
 // 三家同一口径，覆盖 chat、chatStream 与 Ollama 的音频路径。fetch 用替身，不发真实请求；连接中途断开的那组连本机回环上
-// 的替身服务。
+// 的替身服务。超时、连不上、连接中途断开与 5xx 会重试（共发 4 次，每次各记一条 warn），重试之间的等待经 skipRetryWaits 用假时钟
+// 推过；流式请求交出一块之后断开的不重试。
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
 const cleanups: Array<() => Promise<unknown>> = [];
+const restore: Array<() => void> = [];
 afterEach(async () => {
+  for (const undo of restore.splice(0)) undo();
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
   for (const cleanup of cleanups.splice(0)) await cleanup();
   vi.unstubAllGlobals();
@@ -35,9 +39,9 @@ afterEach(async () => {
 
 type Reply = (signal: AbortSignal | undefined) => Response | Promise<Response>;
 
-/** 模型发现与 Ollama 能力探测答最小可用体；对话端点（含音频路径）按 state.reply 应答 */
-function stubFetch(): { reply: Reply } {
-  const state: { reply: Reply } = { reply: () => Response.json({}) };
+/** 模型发现与 Ollama 能力探测答最小可用体；对话端点（含音频路径）按 state.reply 应答，requests 数它收到几次 */
+function stubFetch(): { reply: Reply; requests: number } {
+  const state: { reply: Reply; requests: number } = { reply: () => Response.json({}), requests: 0 };
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string | URL, init?: RequestInit) => {
@@ -45,6 +49,7 @@ function stubFetch(): { reply: Reply } {
       if (u.endsWith('/api/show')) return Response.json({ capabilities: ['completion'] });
       if (u.endsWith('/api/tags')) return Response.json({ models: [{ name: 'm' }] });
       if (u.endsWith('/models')) return Response.json({ data: [{ id: 'm' }] });
+      state.requests++;
       return state.reply(init?.signal ?? undefined);
     }),
   );
@@ -66,14 +71,16 @@ function failingBody(err: unknown, status = 200): Response {
 
 /**
  * 本机回环上的替身服务：模型发现与 Ollama 的能力探测照常答；对话端点（含音频路径）发出响应头与一段正文，正文写出去之后
- * 直接掐断套接字。交回 http://127.0.0.1:端口
+ * 直接掐断套接字。交回 http://127.0.0.1:端口，与对话端点收到了几次
  */
-async function cuttingServer(): Promise<string> {
+async function cuttingServer(): Promise<{ origin: string; requests: () => number }> {
+  let requests = 0;
   const server = createServer((req, res) => {
     const url = req.url ?? '';
     if (url.endsWith('/api/show')) return void res.end(JSON.stringify({ capabilities: ['completion'] }));
     if (url.endsWith('/api/tags')) return void res.end(JSON.stringify({ models: [{ name: 'm' }] }));
     if (url.endsWith('/models')) return void res.end(JSON.stringify({ data: [{ id: 'm' }] }));
+    requests++;
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     res.write('data: {"choices":[{"delta":{"content":"半"}}]}\n', () => res.socket?.destroy());
   });
@@ -82,7 +89,7 @@ async function cuttingServer(): Promise<string> {
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
   });
-  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, requests: () => requests };
 }
 
 async function start(plugin: PluginDefinition, config: Record<string, unknown>) {
@@ -96,6 +103,7 @@ async function start(plugin: PluginDefinition, config: Record<string, unknown>) 
   await registerNetwork(app);
   apps.push(app);
   await app.plugin(plugin, config);
+  restore.push(skipRetryWaits(app));
   const handle = app.bind({ services }).services.use.all(llm)[0]?.instance;
   if (!handle) throw new Error(`${plugin.name} 未登记模型`);
   return { handle, warns };
@@ -121,9 +129,10 @@ async function drain(stream: AsyncIterable<unknown>): Promise<void> {
   }
 }
 
-const REQUEST: ChatModelRequest = { messages: [{ role: 'user', content: '在吗' }] };
+const REQUEST: ChatModelRequest = { messages: [{ role: 'user', content: '在吗' }], sessionId: 's1' };
 const AUDIO_REQUEST: ChatModelRequest = {
   messages: [{ role: 'user', content: '听听', audios: ['data:audio/wav;base64,AAAA'] }],
+  sessionId: 's1',
 };
 
 type Call = { via: string; run: (handle: LLMModel, signal?: AbortSignal) => Promise<unknown> };
@@ -246,8 +255,9 @@ describe('非 2xx：上游说明只取 message 一类字段，响应体只进 wa
     const { handle, warns } = await start(plugin, config);
 
     expect(await messageOf(() => call.run(handle))).toBe(`${provider} API 错误 (502)：上游服务故障；详情见日志`);
+    expect(state.requests, '502 共发 4 次').toBe(4);
     const logged = warns.filter(w => w.includes('BODY-MARKER'));
-    expect(logged, `响应体没有进 warn: ${JSON.stringify(warns)}`).toHaveLength(1);
+    expect(logged, `响应体没有每次各进一条 warn: ${JSON.stringify(warns)}`).toHaveLength(4);
     expect(logged[0], 'warn 带着响应体里的换行').not.toMatch(/[\r\n]/);
   });
 
@@ -279,7 +289,8 @@ describe('超时、连不上与读应答途中连接断开：各一句，原因�
     expect(await messageOf(() => call.run(handle))).toBe(
       `${provider} 请求超时：30 秒内没有收到新的生成内容，可在配置里调大 timeout`,
     );
-    expect(warns.filter(w => w.includes('aborted due to timeout'))).toHaveLength(1);
+    expect(state.requests, '超时共发 4 次').toBe(4);
+    expect(warns.filter(w => w.includes('aborted due to timeout'))).toHaveLength(4);
   });
 
   it.each(everyCall)('$name / $via / timeout 超过定时器上限：秒数按实际生效的时限写', async ({
@@ -328,24 +339,28 @@ describe('超时、连不上与读应答途中连接断开：各一句，原因�
 
     const message = await messageOf(() => call.run(handle));
     expect(message).toBe(`${provider} 连不上服务：检查 baseUrl 与网络，详情见日志`);
+    expect(state.requests, '连不上共发 4 次').toBe(4);
     expect(
       warns.filter(w => w.includes('fetch failed ← connect ECONNREFUSED 10.0.0.5:11434')),
-      `原因没有进 warn: ${JSON.stringify(warns)}`,
-    ).toHaveLength(1);
+      `原因没有每次各进一条 warn: ${JSON.stringify(warns)}`,
+    ).toHaveLength(4);
   });
 
   it.each(everyCall)('$name / $via / 读应答途中连接断开', async ({ name, plugin, config, provider, call }) => {
-    const origin = await cuttingServer();
+    const { origin, requests } = await cuttingServer();
     const { handle, warns } = await start(plugin, {
       ...config,
       baseUrl: name === 'llm-openai' ? `${origin}/v1` : origin,
     });
 
     expect(await messageOf(() => call.run(handle))).toBe(`${provider} 与模型服务的连接中途断开，详情见日志`);
+    // 断开之前那一段 OpenAI 协议的流式请求读得出、已交出，不再重发；别的（含 Ollama 的流，那一段不是它的格式）共发 4 次
+    const delivered = call === STREAM && name !== 'llm-ollama';
+    expect(requests()).toBe(delivered ? 1 : 4);
     expect(
       warns.filter(w => w.includes('terminated')),
-      `原因没有进 warn: ${JSON.stringify(warns)}`,
-    ).toHaveLength(1);
+      `原因没有每次各进一条 warn: ${JSON.stringify(warns)}`,
+    ).toHaveLength(requests());
   });
 
   it.each(everyCall)('$name / $via / 其它错误原样抛出，不冒充连不上', async ({ plugin, config, call }) => {

@@ -26,7 +26,7 @@ export default definePlugin({
 });
 ```
 
-出站都经 [network 服务](../services/network.md)、按本实例的出口走：连 `baseUrl` 用 `fetchFixed`，取消息里网址形式的图片用 `fetchUntrusted`。每个发现的模型单独注册为一条 `llm` 服务条目（登记时套上 `metered`，拿到用量的调用发 `llm:usage`，见 [api-llm 的记账](../api/api-llm.md#记账)），能力按模型解析，优先级从高到低：`modelCapabilities` 覆盖（另加 `providerCapabilities`）、Ollama `/api/show` 探测结果；探测不到时只有 `chat` 加 `providerCapabilities`，不按模型名推断。
+出站都经 [network 服务](../services/network.md)、按本实例的出口走：连 `baseUrl` 用 `fetchFixed`，取消息里网址形式的图片用 `fetchUntrusted`。每个发现的模型单独注册为一条 `llm` 服务条目（登记时套上 `metered` 与 `retrying`：拿到用量的调用发 `llm:usage`，见 [api-llm 的记账](../api/api-llm.md#记账)；连不上、超时、读应答途中断开与 5xx，含带音频的请求，报成 `TransientError` 退避重试，见 [api-llm 的瞬时失败的重试](../api/api-llm.md#瞬时失败的重试)），能力按模型解析，优先级从高到低：`modelCapabilities` 覆盖（另加 `providerCapabilities`）、Ollama `/api/show` 探测结果；探测不到时只有 `chat` 加 `providerCapabilities`，不按模型名推断。
 
 `baseUrl` 在本机回环上时，它的端口登记给[触及](plugin-reach.md)（`guardLocalPort`），会话里的命令在沙箱里拒连，插件关闭时撤回。
 

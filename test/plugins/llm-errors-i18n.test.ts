@@ -10,15 +10,18 @@ import { renderIn } from '../fixtures/host-language.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { skipRetryWaits } from '../helpers/retries.js';
 
 // ════════════════════════════════════════════════════════════
 // 三个对话模型服务的报错按读者的语言：对话请求非 2xx 与超时抛带文字对象的错误（经 agent 的「[错误] …」进聊天），上游的
 // 说明原样在句子里；模型发现失败、没有可注册的模型时的插件失败原因同样，里层「响应不是 JSON」也按读者的语言。
-// fetch 用替身，不发真实请求。
+// fetch 用替身，不发真实请求；超时会重试，重试之间的等待经 skipRetryWaits 用假时钟推过。
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
+const restore: Array<() => void> = [];
 afterEach(async () => {
+  for (const undo of restore.splice(0)) undo();
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
   vi.unstubAllGlobals();
 });
@@ -114,8 +117,9 @@ describe('对话请求的报错：带文字对象，en 是英文、zh-CN 是中�
     const app = await start(plugin, config);
     const handle = app.bind({ services }).services.use.all(llm)[0]?.instance;
     if (!handle) throw new Error(`${plugin.name} 未登记模型`);
+    restore.push(skipRetryWaits(app));
 
-    const err = await handle.chat({ messages: [{ role: 'user', content: '在吗' }] }).then(
+    const err = await handle.chat({ messages: [{ role: 'user', content: '在吗' }], sessionId: 's1' }).then(
       () => undefined,
       (e: unknown) => e,
     );

@@ -56,7 +56,7 @@ interface ChatModelRequest {
 }
 ```
 
-每次调用结束、服务商报了用量时发 `llm:usage`（服务商、模型、调用方、会话、用途、输入、缓存命中、输出），由服务商登记时套的 `metered` 发出，见 [api-llm 的记账](../api/api-llm.md#记账)。
+每次调用结束、服务商报了用量时发 `llm:usage`（服务商、模型、调用方、会话、用途、输入、缓存命中、输出），由服务商登记时套的 `metered` 发出，见 [api-llm 的记账](../api/api-llm.md#记账)。连不上、超时、读应答途中断开与 5xx 由登记时套的 `retrying` 退避重试，重试期间带会话 id 的请求报 `session:step`（kind `llm-retry`），见 [api-llm 的瞬时失败的重试](../api/api-llm.md#瞬时失败的重试)。
 
 `ChatResponse`：`{ content: string | null; toolCalls?: ToolCall[]; reasoningContent?: string | null; usage?: { promptTokens, completionTokens, totalTokens, cachedPromptTokens? }; finishReason?: 'stop' | 'length' | 'tool_calls' | 'content_filter' | 'other' }`。`cachedPromptTokens` 是 `promptTokens` 中命中 provider 前缀缓存的部分（≤ `promptTokens`），provider 不支持或本次无命中时省略；`undefined`（不可知）与 `0`（明确无命中）语义不同，消费方不要用 `?? 0` 抹平。`finishReason` 是服务商报的结束原因，没报时没有（不可知）；`'length'` 是在输出上限处停下，消费方认截断只看它。provider 用 `finishReasonOf` 翻译线上的值，规则见 [api-llm 的结束原因](../api/api-llm.md#关键类型)。
 
@@ -127,7 +127,7 @@ provider 在源码里经 `provide.use` 发布 `llm`，`package.json` 的 `aalis.
 
 ```ts
 import { events } from '@aalis/api-events';
-import { llm, metered } from '@aalis/api-llm';
+import { llm, metered, retrying } from '@aalis/api-llm';
 import type { ChatModelRequest, ChatResponse, LLMCapability, LLMModel } from '@aalis/api-llm';
 import { config, definePlugin, lifecycle, logger, provide } from '@aalis/core';
 import { prepareLLMMessages } from '@aalis/schema-message';
@@ -153,7 +153,7 @@ export default definePlugin({
     void config;
     const handle = new MyModelHandle();
     handle.providerId = lifecycle.use.id;
-    provide.use(llm, metered(handle, events.use), {
+    provide.use(llm, metered(retrying(handle, events.use), events.use), {
       entryId: `${lifecycle.use.id}/${handle.id}`,
       label: `MyProvider / ${handle.id}`,
     });
@@ -167,7 +167,7 @@ export default definePlugin({
 - 不要传 `priority`，默认 `0` 即可；用户通过 preference 选默认 model（见 §5）。同名多 provider 并存时，消费方选中哪一家按本插件偏好 > 全局偏好 > priority > 位次（[服务模型](../concepts/service-model.md)）。
 - `capabilities` 要**如实**反映该 model 实际能力——它驱动 media 的多模态处理器注册与前端过滤（§6）。
 - `provide.use` 返回 dispose 函数；实现 `refresh()` 时缓存它以便增删 entry（`packages/plugin-llm-ollama/src/index.ts`）。
-- 登记时套上 `metered(handle, events.use)`：拿到用量的调用发 `llm:usage`，自己的 `chat` 与 `chatStream` 不用管记账（[api-llm 的记账](../api/api-llm.md#记账)）。
+- 登记时套上 `metered(retrying(handle, events.use), events.use)`：拿到用量的调用发 `llm:usage`，自己的 `chat` 与 `chatStream` 不用管记账（[api-llm 的记账](../api/api-llm.md#记账)）；连不上、超时、读应答途中断开与 5xx 报成 `TransientError`，由 `retrying` 退避重试（[api-llm 的瞬时失败的重试](../api/api-llm.md#瞬时失败的重试)）。
 
 ## 5. 消费方标准用法
 

@@ -9,7 +9,7 @@ import type { ProviderEntry, ServiceSelection } from '@aalis/core';
 import { defineService } from '@aalis/core';
 import { configError, type SchemaField } from '@aalis/schema-config';
 import { TextError, type TextRef } from '@aalis/schema-i18n';
-import type { Message, ToolCall } from '@aalis/schema-message';
+import type { Message, SessionStepMessage, ToolCall } from '@aalis/schema-message';
 import { t } from './texts.js';
 
 export interface ChatResponse {
@@ -272,6 +272,107 @@ export function metered(model: LLMModel, events: Pick<Events, 'emit'>): LLMModel
           }
         } finally {
           report(request, usage);
+        }
+      },
+  });
+}
+
+// ----- 瞬时失败的重试 -----
+
+/**
+ * 可以原样重发的模型请求失败：连接没建立或中途断开、按停顿计的时限到了、服务端 5xx。服务商把底层错误换成给人看的说明时报成它，
+ * {@link retrying} 只认它；别的失败（4xx、应答不合形状、调用方中止、服务商已停用）不报成它
+ */
+export class TransientError extends TextError {
+  override name = 'TransientError';
+}
+
+/** 是不是 {@link TransientError}：按 name 认，进程里装了两份本包时两份的类互不认得 */
+export function isTransient(error: unknown): boolean {
+  return error instanceof Error && error.name === 'TransientError';
+}
+
+/** 瞬时失败之后重发之前等的毫秒数：第 n 次重发之前等第 n 项，用完不再重发 */
+const RETRY_DELAYS_MS = [2_000, 4_000, 8_000] as const;
+
+/** 等 ms 毫秒；signal 中止时以它的中止原因提前结束 */
+function backOff(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', abort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', abort, { once: true });
+  });
+}
+
+/**
+ * 给登记的模型包上瞬时失败的重试：调用抛出 {@link TransientError} 时，等 2、4、8 秒各重发一次，3 次都没成时抛出最后一次的错误；
+ * 别的错误照原样抛出。等的时候 request.signal 中止即以它的中止原因结束。chatStream 只在这一次还没往外交出任何一块时重发，交出
+ * 之后出的错照原样抛出（调用方可能已经据交出的块做了事）。服务商登记模型时套在 {@link metered} 里面：
+ * `provide(llm, metered(retrying(model, events), events), { entryId })`，没成的几次不记账。
+ * 请求带会话 id 时每次重发报一步 `session:step`（kind 为 llm-retry）：开始等时开始，这一次拿到应答或交出第一块时以 done 结束，
+ * 又失败或等的时候中止时以 error 结束
+ */
+export function retrying(model: LLMModel, events: Pick<Events, 'emit'>): LLMModel {
+  const report = (request: ChatModelRequest, stepId: string, status: SessionStepMessage['status'], text: TextRef) => {
+    if (request.sessionId === undefined) return;
+    void events.emit('session:step', { sessionId: request.sessionId, stepId, kind: 'llm-retry', status, text });
+  };
+  /** 第 attempt 次（从 0 数）的失败：能重发时报一步、等完，交回这一步的 id；不能重发时抛出它 */
+  const retry = async (request: ChatModelRequest, attempt: number, err: unknown): Promise<string> => {
+    const delay = RETRY_DELAYS_MS[attempt];
+    if (delay === undefined || !isTransient(err)) throw err;
+    const stepId = crypto.randomUUID();
+    report(request, stepId, 'start', t('retryWaiting', { seconds: delay / 1000, n: attempt + 1 }));
+    try {
+      await backOff(delay, request.signal);
+    } catch (abort) {
+      report(request, stepId, 'error', t('retryStopped'));
+      throw abort;
+    }
+    return stepId;
+  };
+  const { chatStream } = model;
+  return withCalls(model, {
+    async chat(request) {
+      let step: string | undefined;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const response = await model.chat(request);
+          if (step) report(request, step, 'done', t('retryRecovered'));
+          return response;
+        } catch (err) {
+          if (step) report(request, step, 'error', t('retryFailed', { n: attempt }));
+          step = await retry(request, attempt, err);
+        }
+      }
+    },
+    chatStream:
+      chatStream &&
+      async function* (request) {
+        let step: string | undefined;
+        for (let attempt = 0; ; attempt++) {
+          let yielded = false;
+          try {
+            for await (const chunk of chatStream.call(model, request)) {
+              if (step) report(request, step, 'done', t('retryRecovered'));
+              step = undefined;
+              yielded = true;
+              yield chunk;
+            }
+            if (step) report(request, step, 'done', t('retryRecovered'));
+            return;
+          } catch (err) {
+            if (yielded) throw err;
+            if (step) report(request, step, 'error', t('retryFailed', { n: attempt }));
+            step = await retry(request, attempt, err);
+          }
         }
       },
   });
