@@ -2,6 +2,7 @@ import { agent } from '@aalis/api-agent';
 import { approvals } from '@aalis/api-approval';
 import { authority } from '@aalis/api-authority';
 import { checkpoint } from '@aalis/api-checkpoint';
+import { commands } from '@aalis/api-commands';
 import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
@@ -84,6 +85,8 @@ const uses = {
   compression: optional(compression),
   /** 计划的快照与清空 */
   todoList: optional(todoList),
+  /** 输入框的指令菜单；缺席时 commands/list 回 unsupported */
+  commands: optional(commands),
   /** 说话人与审批的应答人是不是 owner；缺席时都不是 */
   authority: optional(authority),
   /** 工具卡与审批卡的展示按工具定义上声明的展示种类取；缺席时都走通用卡 */
@@ -203,6 +206,7 @@ async function run(caps: Caps): Promise<void> {
     reach: caps.reach,
     compression: caps.compression,
     todoList: caps.todoList,
+    commands: caps.commands,
     requireSession: sessions.requireSession,
     requestUsage,
     ownerPrompt: timeline.ownerPrompt,

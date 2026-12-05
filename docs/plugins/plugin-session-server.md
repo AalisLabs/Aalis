@@ -27,7 +27,7 @@ owner 的客户端经传输层（WebUI 的 WebSocket 端点 `/session`，见 [pl
 - **订阅与条目**：`session/subscribe` 回快照，之后把 agent、工具与存档的事件拼成条目推给订阅的连接，见下文「条目从哪里来」。
 - **文件句柄**：条目里存储里的文件不给存储地址，给本插件签发的句柄（网址的文件直接给网址）；传输层下发文件之前经 `resolveFile` 核验，见下文「文件句柄」。
 - **历史**：`session/history` 从存档归并条目、分页，见下文「历史归并」。
-- **回合控制**：`turn/send`、`turn/continue` 以连接的身份发入站消息，`turn/send` 的附件按文件头定种类与类型（见 [api-session-protocol](../api/api-session-protocol.md)），不分种类先存下来再交出，同一会话的各条按发来的先后交出，见下文「发来的附件」；`turn/abort` 转给 agent（`abort(sessionId, { turnId, reason: '停止键', by: 连接身份 })`，只停在跑的一轮，排着的随即开下一轮）；`session/compress` 调压缩服务（api-memory 的 `compression`），压完才回，没压成回错误；`turn/rewind`、`turn/rewind/undo` 转给检查点，触及在场时按这条连接（入口平台与身份）经触及服务签发凭据一并交过去，检查点经它比与写回本机文件，不在时不给（检查点每一条都报没写回）；删了对话的回滚结果另带删掉的输入里 owner 发的提问的文字（`prompt`，同提问条目的文字，空行连起来；检查点交出的删掉的各条不上线）；`plan/clear` 转给待办服务。
+- **回合控制**：`turn/send`、`turn/continue` 以连接的身份发入站消息，`turn/send` 的附件按文件头定种类与类型（见 [api-session-protocol](../api/api-session-protocol.md)），不分种类先存下来再交出，同一会话的各条按发来的先后交出，见下文「发来的附件」；`turn/abort` 转给 agent（`abort(sessionId, { turnId, reason: '停止键', by: 连接身份 })`，只停在跑的一轮，排着的随即开下一轮）；`session/compress` 调压缩服务（api-memory 的 `compression`），压完才回，没压成回错误；`turn/rewind`、`turn/rewind/undo` 转给检查点，触及在场时按这条连接（入口平台与身份）经触及服务签发凭据一并交过去，检查点经它比与写回本机文件，不在时不给（检查点每一条都报没写回）；删了对话的回滚结果另带删掉的输入里 owner 发的提问的文字（`prompt`，同提问条目的文字，空行连起来；检查点交出的删掉的各条不上线）；`plan/clear` 转给待办服务；`commands/list` 按这条连接的身份（与它发来的指令同一个身份）向指令服务取能用的指令（api-commands 的 `listFor`），点路径换成空格隔开的写法。
 - **改动**：`changes/list` 把检查点的 `changes` 投影成每个路径一行（状态按最早的一次改动，改名的路径是目标、`from` 是原路径）；`changes/file` 先在同一份里找这个路径（没有回 `not-found`），改动前的内容取它的备份，现在的内容按这条连接（入口平台与身份）经触及服务签发凭据、开存储的本机文件视图读（同 `turn/rewind` 的写回；不存在的按没有这一侧；先看大小，超过 10 MB 的不读、回 `unavailable`：文件可能在检查点记下之后被命令写大，改动前的一侧另有检查点备份的大小上限），两侧按 UTF-8 严格解码（认 BOM、不吞掉它），任一侧含 NUL 或解不出的是 `binary`。差异同工具卡用 `diff` 按行求，从第 1 行编号、上下文 3 行，增删的行数超过 1000 时不求、写明差异太大；没留备份、触及或本机文件视图不在、读现在的内容出错（如档位不让读）时回 `unavailable`、原因写明。不推送，客户端打开时取、一轮结束时重取。
 - **后台任务**：可选使用后台任务登记（api-tools 的 `backgroundTasks`），投影成协议的形状（去掉模型给的参数与工具的结果，`display` 按工具声明从参数解析，同工具卡；退出码照登记的 `exitCode` 下发）。`background/list` 列全部会话的；`background/watch` 之后按 `background:changed` 推 `background/changed`：状态与上次推出的不同（开始、结束、停止）立即推，删掉的立即推 `removes`，只有最后一行与最后输出时间变了的先暂存、每秒推一次（常量 1 秒），状态变了时暂存的那次并进去。`background/output`、`background/stop` 转给登记表。`background/stopAll` 先经 agent 的 `abort(id, { queued: true, by: 连接身份 })` 停各级子会话在跑的回合、放掉它们排着的输入（只有排着的追问、没有在跑一轮的子会话同样放掉），再经登记表的 `stop` 停本会话与各级子会话在跑的任务、等它们落定；本会话自己的回合不停。没有登记表时 list、output、stop 回 `unsupported`，watch 照常，stopAll 照样停子会话的回合。
 - **工具卡的展示**：工具卡与审批卡上的事实按工具定义上声明的展示种类（api-tools 的 `display`，经 tools 服务的 `getAll()` 取）从参数里逐字取出，工具返回时按声明从结果里取命令的退出码与改动的起始行，实时的工具卡换成带这两项的展示；退出码取在 agent 截断过长的结果之前、随结果落库，起始行不落库，历史从落库的结果里重取（带起始行的结果是很短的 JSON，到不了截断的长度）。实时条目、历史与审批共用一份解析。改文件的两侧用 `diff`（jsdiff）按行求差异，增删的行数超过 1000 时不求差异（求差异在事件循环上同步地算，耗时随增删的行数急剧增长），整段删、整段加。
@@ -59,6 +59,7 @@ definePlugin({
     checkpoint: optional(checkpoint),
     compression: optional(compression),
     todoList: optional(todoList),
+    commands: optional(commands),
     authority: optional(authority),
     tools: optional(tools),
     backgroundTasks: optional(backgroundTasks),

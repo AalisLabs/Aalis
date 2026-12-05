@@ -32,14 +32,16 @@ import {
   withCurrent,
 } from '../settings/field';
 import { useFieldOptions } from '../settings/options';
-import { useDraft } from './drafts';
+import { useCommandMenu } from './CommandMenu';
+import { NEW_SESSION, useDraft } from './drafts';
 import type { QueueItem } from './live-session';
 import './Composer.css';
 
 // 输入框：Enter 发送、Shift+Enter 换行，输入法组字时的回车只上屏；触屏上回车换行，用按钮发送。附件一律接收，
 // 只有附件也能发，读成 data URL 随消息发出（种类由服务端按内容判定）；附件按钮、粘贴与把文件拖到这一栏里是同一条路。
 // 回合在跑、又没有要发的内容时，发送键换成停止。没有对话服务时不能用。打的字按会话存成草稿，状态留在输入框里，打字不牵动
-// 会话的其余部分。输入框上方列出排着的消息，补完或记进聊天记录才从列表移走（群里一到就记的同时已在时间线上）
+// 会话的其余部分。输入框上方列出排着的消息，补完或记进聊天记录才从列表移走（群里一到就记的同时已在时间线上）。开头敲指令前缀时
+// 弹出指令菜单（见 CommandMenu.tsx），首页的新会话还没有会话，不弹
 
 export type OutgoingAttachment = NonNullable<SessionMethodParams<'turn/send'>['attachments']>[number];
 
@@ -91,6 +93,7 @@ let nextFileId = 0;
 
 export function Composer({ sessionId, send, onStop, switches, ref }: ComposerProps) {
   const [text, setText] = useDraft(sessionId);
+  const commandMenu = useCommandMenu(sessionId === NEW_SESSION ? undefined : sessionId, text, setText);
   useImperativeHandle(
     ref,
     () => ({ restore: prompt => setText(current => (current.trim() ? `${prompt}\n\n${current}` : prompt)) }),
@@ -150,6 +153,7 @@ export function Composer({ sessionId, send, onStop, switches, ref }: ComposerPro
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (
+      commandMenu.onKeyDown(event) ||
       event.key !== 'Enter' ||
       event.shiftKey ||
       composing(event.nativeEvent) ||
@@ -227,7 +231,9 @@ export function Composer({ sessionId, send, onStop, switches, ref }: ComposerPro
           ))}
         </ul>
       )}
+      {commandMenu.menu}
       <textarea
+        {...commandMenu.inputProps}
         aria-label={tr('message')}
         placeholder={disabled ? undefined : tr('sendMessage')}
         rows={2}

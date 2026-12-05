@@ -122,11 +122,17 @@ interface CommandService {
   has(name: string): boolean;
   get(name: string): Command | undefined;
   getAll(): Command[];
+  listFor(caller: CommandCaller): CommandListing[];
   setExecutionGuard(guard: ExecutionGuard | undefined): void;
 }
+
+interface CommandCaller { sessionId: string; platform: string; actor: UserIdentity }
+interface CommandListing { name: string; summary: string }
 ```
 
 `execute` 的回复按 `ctx` 的 `{ sessionId, platform }`（plugin-i18n 的会话设置 `language`；owner 会话与它的子会话按全局层）的语言渲染成字符串交出。
+
+`listFor` 列出调用者能用的指令，供输入框的指令菜单用：过滤与 `/help` 相同（有处理函数、调用者的等级够得着；没有权限服务时按执行时的 fail-closed），分组节点不列，按点路径排。`name` 是完整点路径名，`summary` 是说明的第一句（同 `/help` 的摘要），按调用者所在会话（`{ sessionId, platform }`）的语言渲染好。
 
 `setExecutionGuard` 注入执行守卫；传 `undefined` 摘掉，需要更高等级或确认的指令退回 fail-closed。plugin-authority 激活时注入、停用时摘掉。守卫上下文的 `people` 是 `ExecutionInput.people`（这条指令那一轮的人，同 `CommandArgv.session.people`），守卫拦截时回 `{ ok: false, reason }`，原因作为回复交给发出者。
 

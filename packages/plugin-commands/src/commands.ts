@@ -2,15 +2,16 @@ import {
   type AuthorityService,
   DEFAULT_AUTHORITY,
   type ExecutionGuard,
-  type TurnPeople,
   thresholdRank,
   UNDECLARED_POLICY,
 } from '@aalis/api-authority';
 import type {
+  CommandCaller as Caller,
   Command,
   CommandArgv,
   CommandBuilder,
   CommandHandler,
+  CommandListing,
   CommandPolicy,
   CommandService,
   ExecutionInput,
@@ -24,7 +25,7 @@ import type {
 import { type I18nService, localizeFor } from '@aalis/api-i18n';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { isTextRef, type Localized, TextError, type TextRef, textOf, toSource } from '@aalis/schema-i18n';
-import { type Entry, type Localize, renderDetail, renderOverview } from './help.js';
+import { brief, type Entry, type Localize, renderDetail, renderOverview } from './help.js';
 import { t } from './texts.js';
 
 // ============================================================================
@@ -39,13 +40,6 @@ import { t } from './texts.js';
 // ============================================================================
 
 const NAME_SEGMENT_RE = /^[a-z][a-z0-9-]*$/;
-
-/** 帮助按谁的等级过滤、按哪里的语言渲染：执行时守卫裁决的同一份名单（这一轮的人），与这条指令所在的会话 */
-interface Caller {
-  sessionId: string;
-  platform: string;
-  people: TurnPeople;
-}
 
 /**
  * 一条指令声明。**节点持有的是一个声明栈**，不是单个格子。
@@ -457,6 +451,18 @@ export class CommandRegistry implements CommandService {
   overview(caller: Caller): string {
     const tops = [...this.nodes.keys()].filter(n => !n.includes('.') && n !== 'help').sort();
     return renderOverview(this.entries(tops, caller), this.prefix, value => this.localize(value, caller));
+  }
+
+  listFor(caller: Caller): CommandListing[] {
+    const usable = [...this.nodes.keys()]
+      .sort()
+      .map(name => this.materialize(name))
+      .filter(cmd => cmd.handler !== undefined && this.permits(cmd, caller));
+    const descriptions = this.localize(
+      usable.map(cmd => cmd.description),
+      caller,
+    );
+    return usable.map((cmd, i) => ({ name: cmd.name, summary: brief(descriptions[i]) }));
   }
 
   /**

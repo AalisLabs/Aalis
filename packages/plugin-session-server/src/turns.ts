@@ -1,12 +1,14 @@
 // ════════════════════════════════════════════════════════════
-// 回合控制：发消息、工具调用达到上限后继续、停止、手动压缩、回滚与撤销回滚、清空待办。
+// 回合控制：发消息、工具调用达到上限后继续、停止、手动压缩、回滚与撤销回滚、清空待办，与输入框的指令菜单。
 // 消息以连接的身份（传输层认证出的平台与用户）发进入站事件，经网关进 agent，与平台适配器收到的消息走同一条路；网关不在时
 // 没人收，回 unsupported、不发。附件先存成会话附件（api-media 的 sessionAttachments），消息里带存储地址，与适配器落盘后交出的
-// 同一个形状。停止、压缩、回滚与撤销回滚、清空待办转给对应的服务，服务不在回 unsupported。
+// 同一个形状。停止、压缩、回滚与撤销回滚、清空待办转给对应的服务，服务不在回 unsupported。指令菜单按这条连接的身份向指令服务
+// 取（与这条连接发来的指令同一个身份），服务不在回 unsupported。
 // ════════════════════════════════════════════════════════════
 
 import type { AgentService } from '@aalis/api-agent';
 import type { CheckpointService } from '@aalis/api-checkpoint';
+import type { CommandService } from '@aalis/api-commands';
 import type { Events } from '@aalis/api-events';
 import { type GatewayService, inOrder, type Tails } from '@aalis/api-gateway';
 import type { AttachmentReceipt, SessionAttachmentsService } from '@aalis/api-media';
@@ -41,6 +43,7 @@ interface TurnControlDeps {
   reach: ServiceSelection<ReachService>;
   compression: ServiceSelection<CompressionService>;
   todoList: ServiceSelection<TodoListService>;
+  commands: ServiceSelection<CommandService>;
   requireSession(id: string): SessionInfo;
   /** 请 agent 重发某会话的用量 */
   requestUsage(sessionId: string, platform: string): void;
@@ -134,6 +137,7 @@ export function createTurnControl(deps: TurnControlDeps) {
     | 'turn/rewind'
     | 'turn/rewind/undo'
     | 'plan/clear'
+    | 'commands/list'
   > = {
     'turn/send': async ({ sessionId, content, attachments }, conn) => {
       requireSession(sessionId);
@@ -183,6 +187,17 @@ export function createTurnControl(deps: TurnControlDeps) {
       const todoList = deps.todoList.use;
       await todoList.clear(sessionId);
       return {};
+    },
+    'commands/list': ({ sessionId }, conn) => {
+      requireSession(sessionId);
+      if (!deps.commands.present) throw failure('unsupported', t('noCommands'));
+      const service = deps.commands.use;
+      const { identity } = conn.peer;
+      const listed = service.listFor({ sessionId, platform: identity.platform, people: [identity] });
+      return {
+        prefix: service.prefix,
+        commands: listed.map(({ name, summary }) => ({ name: name.split('.').join(' '), summary })),
+      };
     },
   };
 

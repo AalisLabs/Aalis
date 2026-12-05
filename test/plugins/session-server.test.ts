@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { type CommandService, commands } from '../../packages/api-commands/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import {
@@ -1551,6 +1552,35 @@ describe('工作区', () => {
     const count = sm.listSessions().length;
     expect((await c.fail('session/create', { workspace: 'workspace:zz-nope' })).data?.code).toBe('not-found');
     expect(sm.listSessions()).toHaveLength(count);
+  });
+});
+
+describe('commands/list', () => {
+  it('没有指令服务回 unsupported；会话不存在回 not-found', async () => {
+    const { server, sm } = await setup();
+    const c = client(server());
+    await c.init();
+    const s = await sm.createSession({ name: 'S' });
+    expect((await c.fail('commands/list', { sessionId: s.id })).data?.code).toBe('unsupported');
+    expect((await c.fail('commands/list', { sessionId: 'zz-none' })).data?.code).toBe('not-found');
+  });
+
+  it('按这条连接的身份向指令服务取，前缀照指令服务的，点路径换成空格隔开的写法', async () => {
+    const { app, server, sm } = await setup();
+    const listFor = vi.fn(() => [{ name: 'memory.clear', summary: '清空' }]);
+    app.bind({ provide }).provide.use(commands, { prefix: '#', listFor } as unknown as CommandService);
+    const c = client(server(), { identity: { platform: 'cli', userId: 'console' }, surface: DETACHED_SURFACE });
+    await c.init();
+    const s = await sm.createSession({ name: 'S' });
+    expect(await c.call('commands/list', { sessionId: s.id })).toEqual({
+      prefix: '#',
+      commands: [{ name: 'memory clear', summary: '清空' }],
+    });
+    expect(listFor).toHaveBeenCalledWith({
+      sessionId: s.id,
+      platform: 'cli',
+      people: [{ platform: 'cli', userId: 'console' }],
+    });
   });
 });
 

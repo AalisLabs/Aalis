@@ -133,3 +133,48 @@
 .composer-note[role="alert"] {
   color: var(--color-danger-text);
 }
+
+/* 指令菜单：在输入框上方占位（不浮在时间线上），太长时自己滚动；写法放不下时省尾巴，说明最多占半行 */
+.composer-commands {
+  display: flex;
+  flex-direction: column;
+  max-height: 30dvh;
+  overflow-y: auto;
+}
+
+.composer-command {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--row-1line);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  text-align: left;
+  background: none;
+}
+
+.composer-command[aria-selected="true"] {
+  background: var(--color-fill-2);
+}
+
+.composer-command-name,
+.composer-command-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-command-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.composer-command-summary {
+  flex-shrink: 0;
+  max-width: 50%;
+  font-size: var(--text-xs);
+  color: var(--color-text-3);
+}

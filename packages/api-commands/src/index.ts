@@ -162,6 +162,20 @@ export interface ExecutionInput {
   confirmIntent?: () => Promise<boolean>;
 }
 
+/** 按谁的等级过滤、按哪里的语言渲染：执行时守卫裁决的同一份名单（这一轮的人），与这条指令所在的会话 */
+export interface CommandCaller {
+  sessionId: string;
+  platform: string;
+  people: TurnPeople;
+}
+
+/** 列给调用者的一条指令：完整点路径名与一句说明 */
+export interface CommandListing {
+  name: string;
+  /** 说明的第一句（同 /help 的摘要），按调用者所在会话的语言渲染好 */
+  summary: string;
+}
+
 // ===== Builder =====
 
 export interface OptionRegisterOptions {
@@ -229,6 +243,12 @@ export interface CommandService {
   get(name: string): Command | undefined;
   getNode(name: string | string[]): Command | undefined;
   getAll(): Command[];
+
+  /**
+   * 调用者能用的指令，按点路径排：过滤与 /help 相同（有处理函数、调用者的等级够得着；没有权限服务时按执行时的 fail-closed），
+   * 分组节点不列。供输入框的指令菜单用
+   */
+  listFor(caller: CommandCaller): CommandListing[];
 
   /** 注入执行守卫，用于能力裁决与确认；传 undefined 摘掉，需要更高等级或确认的指令退回 fail-closed */
   setExecutionGuard(guard: ExecutionGuard | undefined): void;

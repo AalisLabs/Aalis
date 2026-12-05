@@ -276,6 +276,23 @@ describe('指令回复按会话的语言', () => {
     expect(lines.at(-1)).toBe('Details: /help followed by a command name, or add -h after a command');
   });
 
+  it('会话协议的 commands/list：这条连接的身份在这个会话里能用的指令，写法各级之间空格隔开，摘要按会话的语言渲染好再取第一句', async () => {
+    const s = await setup();
+    s.host.commands.use.command('zz-group.child', '子指令。细节', { policy: OPEN }).action(() => 'ok');
+    const c = await s.connect();
+    const { prefix, commands: listed } = await c.call('commands/list', { sessionId: await s.session(['en']) });
+    expect(prefix).toBe('/');
+    expect(listed).toEqual(
+      expect.arrayContaining([
+        { name: 'zz-hello', summary: 'Say hello' },
+        { name: 'zz-long', summary: 'Explains at great length what this command does…' },
+        { name: 'zz-group child', summary: '子指令' },
+      ]),
+    );
+    const names = listed.map(entry => entry.name);
+    expect(names).toEqual([...names].sort());
+  });
+
   it('CommandService.execute 交出按 { sessionId, platform } 渲染好的字符串', async () => {
     const s = await setup();
     const run = async (sessionId: string) =>

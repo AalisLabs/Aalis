@@ -540,6 +540,7 @@ const SOURCE = {
   fileUnreadable: '读不出 {name}',
   attachmentsTooLarge: '一条消息的附件合计不能超过 {mb, number} MB，这次选的没有加上',
   sendMessage: '发消息',
+  commandMenu: '指令',
   removeFile: '移除 {name}',
   message: '消息',
   addAttachment: '添加附件',

@@ -883,6 +883,15 @@ export const TurnSendParamsSchema = z
   })
   .refine(p => p.content.trim() !== '' || (p.attachments?.length ?? 0) > 0, { message: '文字与附件不能都为空' });
 
+/**
+ * 输入框的指令菜单：指令的前缀，与这条连接的身份在这个会话里能用的指令（过滤同 /help），按名字排。name 是照着敲的写法（不带
+ * 前缀，各级之间空格隔开），summary 是说明的第一句，按这个会话的语言渲染好
+ */
+export const CommandsListResultSchema = z.object({
+  prefix: z.string(),
+  commands: z.array(z.object({ name: z.string(), summary: z.string() })),
+});
+
 /** 停止：带 turnId 时只停那一轮，不是正在跑的那一轮回 expected-turn-mismatch */
 export const TurnAbortParamsSchema = z.object({ sessionId: z.string(), turnId: z.string().optional() });
 
@@ -1122,6 +1131,8 @@ export const sessionMethods = {
   },
   /** 清空待办 */
   'plan/clear': { params: SessionTargetSchema, result: EmptySchema },
+  /** 指令菜单的列表；没有指令服务回 unsupported。指令随插件上下线增减，没有变更通知，要用时现取 */
+  'commands/list': { params: SessionTargetSchema, result: CommandsListResultSchema },
   /** 这个会话改过的文件；没有检查点服务回 unsupported */
   'changes/list': { params: SessionTargetSchema, result: ChangesListResultSchema },
   /**

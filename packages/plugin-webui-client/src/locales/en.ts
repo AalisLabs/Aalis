@@ -554,6 +554,7 @@ export default defineLocale<Source>()({
   fileUnreadable: 'Couldn’t read {name}',
   attachmentsTooLarge: 'A message’s attachments can’t exceed {mb, number} MB in total; this selection wasn’t added',
   sendMessage: 'Send a message',
+  commandMenu: 'Commands',
   removeFile: 'Remove {name}',
   message: 'Message',
   addAttachment: 'Add attachments',

@@ -37,6 +37,7 @@ export default defineLocale<Source>()({
   changeTooLarge: 'Too many lines were added or removed to list the diff',
   changeFileTooLarge: 'This file is now larger than {max} MB, so its content is not read and no diff is listed',
   noTodoList: 'No to-do service',
+  noCommands: 'No command service',
   instanceLabel: '{name} ({instance})',
   toolLimit: 'Tool calls reached the limit for this turn; you can let the assistant continue',
   unsentSilent: 'Not sent: this turn ended silently',

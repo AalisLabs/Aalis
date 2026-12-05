@@ -1149,6 +1149,14 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-session-server：实时与历史的工具卡按工具的声明标 `lookup`。
 - @aalis/plugin-webui-client、@aalis/cli：带 `lookup` 的调用不占行，也不把一批隔开；失败的与等审批的照常显示。时间线原先每次用工具之前多一行「调用 search_tools」。
 
+### 输入框的指令菜单
+
+- @aalis/api-commands（破坏性）：`CommandService` 加必须实现的 `listFor(caller)`（实现这个服务的要补上），列出调用者能用的指令（过滤同 `/help`，分组节点不列，按点路径排），每条带说明的第一句、按调用者所在会话的语言渲染；`CommandCaller`、`CommandListing` 两个类型随之导出。
+- @aalis/plugin-commands：实现 `listFor`，与 `/help` 共用同一个过滤与摘要。
+- @aalis/api-session-protocol：加方法 `commands/list`（`{ sessionId }` → `{ prefix, commands: [{ name, summary }] }`），没有指令服务回 `unsupported`。只加方法，协议号不变。
+- @aalis/plugin-session-server：按这条连接的身份向指令服务取列表；可选依赖加 `commands`。
+- @aalis/plugin-webui-client：输入框开头敲指令前缀时弹出指令菜单，按打的字筛选，上下键选、回车或 Tab 补全（打的字已与选中的一项相同时回车照常发出）、Esc 关；每次弹出时现取列表。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

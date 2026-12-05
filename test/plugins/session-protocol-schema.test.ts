@@ -483,6 +483,13 @@ const methodSamples: MethodSamples = {
     params: { valid: { sessionId: 'session-1' }, invalid: {} },
     result: { valid: {}, invalid: null },
   },
+  'commands/list': {
+    params: { valid: { sessionId: 'session-1' }, invalid: {} },
+    result: {
+      valid: { prefix: '/', commands: [{ name: 'memory clear', summary: '清空当前会话记忆' }] },
+      invalid: { prefix: '/', commands: [{ name: 'memory clear' }] },
+    },
+  },
   'changes/list': {
     params: { valid: { sessionId: 'session-1' }, invalid: {} },
     result: {

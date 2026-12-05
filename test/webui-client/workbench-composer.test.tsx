@@ -493,3 +493,194 @@ describe('输入框', () => {
     expect(main().queryByRole('list', { name: '附件' })).toBeNull();
   });
 });
+
+describe('斜杠菜单', () => {
+  const LISTING = {
+    prefix: '/',
+    commands: [
+      { name: 'clear', summary: '清空当前会话记忆' },
+      { name: 'clear all', summary: '清空全部会话' },
+      { name: 'help', summary: '列出能用的指令' },
+      { name: 'model show', summary: '查看生效的模型' },
+      { name: 'show', summary: '查看状态' },
+    ],
+  };
+  const handlers = {
+    'session/subscribe': () => snapshot([userMessage('u1', '在吗')]),
+    'turn/send': () => ({}),
+    'commands/list': () => LISTING,
+  };
+  const menu = () => main().queryByRole('listbox', { name: '指令' });
+  const options = () => within(menu() as HTMLElement).getAllByRole('option');
+  const texts = () => options().map(option => option.textContent);
+  const selected = () => options().find(option => option.getAttribute('aria-selected') === 'true')?.textContent;
+  const key = (name: string) => fireEvent.keyDown(input(), { key: name });
+
+  it('输入框开头敲 / 弹出这个会话能用的指令（写法与一句说明），按打的字筛选、开头对上的在前；上下键选，回车补全成写法加空格、不发送', async () => {
+    stubViewport(1440);
+    app = await renderApp('/s/s1', handlers);
+    await main().findByRole('region', { name: '对话' });
+    type('/');
+    await vi.waitFor(() => expect(menu()).not.toBeNull());
+    expect(requests('commands/list')).toContainEqual({ sessionId: 's1' });
+    expect(texts()).toEqual([
+      '/clear清空当前会话记忆',
+      '/clear all清空全部会话',
+      '/help列出能用的指令',
+      '/model show查看生效的模型',
+      '/show查看状态',
+    ]);
+    type('/sh');
+    expect(texts(), '开头对上的在前').toEqual(['/show查看状态', '/model show查看生效的模型']);
+    type('/cl');
+    expect(selected()).toBe('/clear清空当前会话记忆');
+    const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView');
+    key('ArrowDown');
+    expect(selected()).toBe('/clear all清空全部会话');
+    expect(scrolled.mock.contexts.at(-1), '选中的一项滚进视野').toBe(options()[1]);
+    expect(input().getAttribute('aria-activedescendant')).toBe(options()[1].id);
+    key('ArrowDown');
+    expect(selected(), '到底回到第一项').toBe('/clear清空当前会话记忆');
+    key('ArrowUp');
+    key('Enter');
+    expect(input().value).toBe('/clear all ');
+    expect(menu(), '补全之后没有对得上的').toBeNull();
+    expect(requests('turn/send')).toEqual([]);
+    key('Enter');
+    await vi.waitFor(() =>
+      expect(requests('turn/send')).toEqual([{ sessionId: 's1', content: '/clear all', attachments: [] }]),
+    );
+  });
+
+  it('Tab 同样补全；补全成分组的写法时接着列它下面的；Esc 关上，接着打字不再弹，删掉前缀再敲时重新弹出、重取列表', async () => {
+    stubViewport(1440);
+    app = await renderApp('/s/s1', handlers);
+    await main().findByRole('region', { name: '对话' });
+    type('/');
+    await vi.waitFor(() => expect(menu()).not.toBeNull());
+    const fetched = requests('commands/list').length;
+    key('ArrowDown');
+    type('/c');
+    expect(selected(), '打的字变了回到第一项').toBe('/clear清空当前会话记忆');
+    fireEvent.keyDown(input(), { key: 'Enter', shiftKey: true });
+    fireEvent.keyDown(input(), { key: 'Enter', isComposing: true });
+    expect(input().value, 'Shift+Enter 与组字时的回车不补全').toBe('/c');
+    type('/cle');
+    key('Tab');
+    expect(input().value).toBe('/clear ');
+    expect(texts()).toEqual(['/clear all清空全部会话']);
+    key('Escape');
+    expect(menu()).toBeNull();
+    type('/clear a');
+    expect(menu()).toBeNull();
+    expect(requests('commands/list')).toHaveLength(fetched);
+    type('');
+    type('/');
+    await vi.waitFor(() => expect(menu()).not.toBeNull());
+    expect(requests('commands/list')).toHaveLength(fetched + 1);
+  });
+
+  it('打的字已与选中的一项相同：回车照常发出，不补全；选了别的项时回车补全，Tab 照旧补全', async () => {
+    stubViewport(1440);
+    app = await renderApp('/s/s1', handlers);
+    await main().findByRole('region', { name: '对话' });
+    type('/clear');
+    await vi.waitFor(() => expect(menu()).not.toBeNull());
+    expect(selected()).toBe('/clear清空当前会话记忆');
+    key('Tab');
+    expect(input().value).toBe('/clear ');
+    type('/clear');
+    key('Enter');
+    await vi.waitFor(() =>
+      expect(requests('turn/send')).toEqual([{ sessionId: 's1', content: '/clear', attachments: [] }]),
+    );
+    type('/clear');
+    key('ArrowDown');
+    key('Enter');
+    expect(input().value, '选了别的项').toBe('/clear all ');
+  });
+
+  it('点一项补全', async () => {
+    stubViewport(1440);
+    app = await renderApp('/s/s1', handlers);
+    await main().findByRole('region', { name: '对话' });
+    type('/he');
+    await vi.waitFor(() => expect(menu()).not.toBeNull());
+    expect(fireEvent.mouseDown(options()[0]), '按下时不把焦点从输入框移走').toBe(false);
+    fireEvent.click(options()[0]);
+    expect(input().value).toBe('/help ');
+  });
+
+  it('重新弹出时没取到（指令服务下线了）：不弹，不留着上次的列表', async () => {
+    stubViewport(1440);
+    let calls = 0;
+    app = await renderApp('/s/s1', {
+      ...handlers,
+      'commands/list': () => {
+        if (++calls === 1) return LISTING;
+        throw Object.assign(new Error('没有指令服务'), { code: 'unsupported' });
+      },
+    });
+    await main().findByRole('region', { name: '对话' });
+    type('/');
+    await vi.waitFor(() => expect(menu()).not.toBeNull());
+    type('');
+    type('/');
+    await vi.waitFor(() => expect(menu()).toBeNull());
+    expect(calls).toBe(2);
+  });
+
+  it('重新弹出时取回的列表变短了：选中的一项落在最后一项上', async () => {
+    stubViewport(1440);
+    let calls = 0;
+    app = await renderApp('/s/s1', {
+      ...handlers,
+      'commands/list': () => (++calls === 1 ? LISTING : { ...LISTING, commands: LISTING.commands.slice(0, 2) }),
+    });
+    await main().findByRole('region', { name: '对话' });
+    type('/');
+    await vi.waitFor(() => expect(menu()).not.toBeNull());
+    for (let i = 0; i < 4; i++) key('ArrowDown');
+    expect(selected()).toBe('/show查看状态');
+    type('');
+    type('/');
+    await vi.waitFor(() => expect(options()).toHaveLength(2));
+    expect(selected()).toBe('/clear all清空全部会话');
+    key('Enter');
+    expect(input().value).toBe('/clear all ');
+  });
+
+  it('不在开头的前缀、多行的不弹；取不到列表（没有指令服务）时不弹；首页的新会话不取', async () => {
+    stubViewport(1440);
+    app = await renderApp('/s/s1', handlers);
+    await main().findByRole('region', { name: '对话' });
+    type('/');
+    await vi.waitFor(() => expect(menu()).not.toBeNull());
+    type('h');
+    expect(menu(), '开头不是前缀').toBeNull();
+    type('看看 /clear');
+    expect(menu()).toBeNull();
+    type('/clear\n第二行');
+    expect(menu()).toBeNull();
+    app.close();
+
+    app = await renderApp('/s/s1', {
+      ...handlers,
+      'commands/list': () => {
+        throw Object.assign(new Error('没有指令服务'), { code: 'unsupported' });
+      },
+    });
+    await main().findByRole('region', { name: '对话' });
+    type('/');
+    await vi.waitFor(() => expect(requests('commands/list').length).toBeGreaterThan(0));
+    await act(async () => {});
+    expect(menu()).toBeNull();
+    app.close();
+
+    app = await renderApp('/', handlers);
+    type('/');
+    await act(async () => {});
+    expect(requests('commands/list')).toEqual([]);
+    expect(menu()).toBeNull();
+  });
+});

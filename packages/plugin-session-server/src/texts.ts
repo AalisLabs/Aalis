@@ -36,6 +36,7 @@ const SOURCE = {
   changeTooLarge: '增删的行太多，不列出差异',
   changeFileTooLarge: '这个文件现在超过 {max} MB，不读它的内容，不列出差异',
   noTodoList: '没有待办服务',
+  noCommands: '没有指令服务',
   instanceLabel: '{name}（{instance}）',
   toolLimit: '工具调用达到这一轮的上限，可以让她继续',
   unsentSilent: '没有发出：这一轮静默结束',

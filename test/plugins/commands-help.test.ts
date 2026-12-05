@@ -186,6 +186,22 @@ describe('help: 没有权限插件时按执行时的 fail-closed 列', () => {
   });
 });
 
+describe('斜杠菜单的指令列表（listFor）', () => {
+  it('只列调用者能用的、有处理函数的指令，过滤与 /help 相同（没有权限插件时按执行时的 fail-closed）；分组节点不列；按点路径排，摘要是说明的第一句', () => {
+    const r = new CommandRegistry(silent, ref(), ref());
+    r.command('open', '公开。后面是细节', OPEN).action(() => 'ok');
+    r.command('ask', '要确认', { policy: { level: 0, confirm: true } }).action(() => 'ok');
+    r.command('high', '要等级', { policy: { level: 1, confirm: false } }).action(() => 'ok');
+    r.command('plain', '没写声明').action(() => 'ok');
+    r.command('grp.child <x:string>', '子指令；用法见帮助', OPEN).action(() => 'ok');
+    r.command('grp.secret', '受限的子指令', { policy: { level: 1, confirm: false } }).action(() => 'ok');
+    expect(r.listFor(caller)).toEqual([
+      { name: 'grp.child', summary: '子指令' },
+      { name: 'open', summary: '公开' },
+    ]);
+  });
+});
+
 describe('help: 登记', () => {
   /** 守卫一律放行：这一组只看登记与参数解析 */
   const r = () => {
@@ -322,6 +338,21 @@ async function setup(appConfig: object = {}) {
 const HINT = '详情：/help 指令名，或在指令后加 -h';
 
 describe('help: 按调用者的等级过滤', () => {
+  it('斜杠菜单的指令列表与 /help 同一个过滤：群成员看不到受限的指令，owner 看得到', async () => {
+    const { app } = await setup();
+    const service = app.bind({ commands }).commands.use;
+    const listed = (who: Who) =>
+      service
+        .listFor({
+          sessionId: who.sessionId,
+          platform: who.platform,
+          people: [{ platform: who.platform, userId: who.userId }],
+        })
+        .map(entry => entry.name);
+    expect(listed(MEMBER)).toEqual(['help', 'mixed.open', 'probe', 'status']);
+    expect(listed(OWNER)).toEqual(expect.arrayContaining(['admin.reset', 'mixed.open', 'mixed.secret', 'probe']));
+  });
+
   it('0 级群成员的概览只列能用的，用不了的一条都不出现、也不提数目；owner 的概览列全部', async () => {
     const { ask } = await setup();
     expect(await ask(MEMBER, '/help')).toBe(
