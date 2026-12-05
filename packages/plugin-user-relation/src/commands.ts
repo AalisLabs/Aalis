@@ -1,19 +1,20 @@
 /**
  * /relation —— 关系图查看、清理与维护指令。
  *
- * 命令清单（默认前缀由 plugin-commands 配置）。标「2 级」的门槛为 2 级，其余为 0 级：
+ * 命令清单（默认前缀由 plugin-commands 配置）。标「只有 owner」的门槛只有 owner，其余为 0 级。关系图是各会话共用的，删节点、
+ * 整体清理、整理与改写都作用到别的会话；事件查重列出全图的事件标题，配了整理模型时还把判否的记进共用的否决缓存：
  * - `relation show person|event|entity <id>`：打印目标节点 + 直连边
  * - `relation orphans`：列出"孤立点"（不被任何边引用的 person/event/entity）
  * - `relation forget-me`：删除调用者自己的 Person 节点及其级联边
  * - `relation consolidation-status`：查看最近一次 consolidate 的运行时间、触发源与结果
- * - `relation cleanup person|event|entity <id>`：删该节点 + 级联边（2 级）
- * - `relation cleanup orphans`：一键清理所有孤立点（2 级）
- * - `relation cleanup all --yes`：清空整个关系图，不带 --yes 只返回提示（2 级）
- * - `relation consolidate [--auto-link] [--no-llm]`：整理关系图（2 级）
- * - `relation rewrite-weights`：把 weight 物理回写为当前 effectiveWeight（2 级）
- * - `relation event-duplicates`：扫描事件重复合并候选，不修改图（2 级）
- * - `relation compress`：手动触发容量淘汰（2 级）
- * - `relation maintain [--no-llm] [--no-auto-link]`：先整理后压缩（2 级）
+ * - `relation cleanup person|event|entity <id>`：删该节点 + 级联边（只有 owner）
+ * - `relation cleanup orphans`：一键清理所有孤立点（只有 owner）
+ * - `relation cleanup all --yes`：清空整个关系图，不带 --yes 只返回提示（只有 owner）
+ * - `relation consolidate [--auto-link] [--no-llm]`：整理关系图（只有 owner）
+ * - `relation rewrite-weights`：把 weight 物理回写为当前 effectiveWeight（只有 owner）
+ * - `relation event-duplicates`：扫描事件重复合并候选，不修改图（只有 owner）
+ * - `relation compress`：手动触发容量淘汰（只有 owner）
+ * - `relation maintain [--no-llm] [--no-auto-link]`：先整理后压缩（只有 owner）
  */
 
 import type { AuthorityService, TurnPeople } from '@aalis/api-authority';
@@ -202,7 +203,7 @@ export function registerRelationCommands(
   // ---- cleanup person/event/entity ----
   cmds
     .command('relation.cleanup.person <id:text>', t('cleanupPersonDescription'), {
-      policy: { level: 2, confirm: false },
+      policy: { level: 'owner', confirm: false },
     })
     .argument('id', 'platform:userId')
     .action(async (_argv, idArg) => {
@@ -232,7 +233,9 @@ export function registerRelationCommands(
     });
 
   cmds
-    .command('relation.cleanup.event <id:text>', t('cleanupEventDescription'), { policy: { level: 2, confirm: false } })
+    .command('relation.cleanup.event <id:text>', t('cleanupEventDescription'), {
+      policy: { level: 'owner', confirm: false },
+    })
     .action(async (_argv, idArg) => {
       const id = String(idArg ?? '').trim();
       if (!id) return t('needId', { kind: 'event' });
@@ -242,7 +245,7 @@ export function registerRelationCommands(
 
   cmds
     .command('relation.cleanup.entity <id:text>', t('cleanupEntityDescription'), {
-      policy: { level: 2, confirm: false },
+      policy: { level: 'owner', confirm: false },
     })
     .action(async (_argv, idArg) => {
       const id = String(idArg ?? '').trim();
@@ -252,7 +255,7 @@ export function registerRelationCommands(
     });
 
   cmds
-    .command('relation.cleanup.orphans', t('cleanupOrphansDescription'), { policy: { level: 2, confirm: false } })
+    .command('relation.cleanup.orphans', t('cleanupOrphansDescription'), { policy: { level: 'owner', confirm: false } })
     .action(async () => {
       const r = await service.pruneOrphans();
       return t('orphansPruned', {
@@ -266,7 +269,7 @@ export function registerRelationCommands(
 
   cmds
     .command('relation.cleanup.all', t('cleanupAllDescription'), {
-      policy: { level: 2, confirm: false },
+      policy: { level: 'owner', confirm: false },
     })
     .option('yes', '--yes', { description: t('yesOption') })
     .action(async argv => {
@@ -353,7 +356,7 @@ export function registerRelationCommands(
   // ---- consolidate（整理：别名候选 / 遗留数据去重） ----
   cmds
     .command('relation.consolidate', t('consolidateDescription'), {
-      policy: { level: 2, confirm: false },
+      policy: { level: 'owner', confirm: false },
     })
     .option('auto-link', '--auto-link', { description: t('autoLinkOption') })
     .option('no-llm', '--no-llm', { description: t('noLlmOption') })
@@ -406,7 +409,7 @@ export function registerRelationCommands(
 
   // ---- rewrite-weights（手动触发 eager 时间衰减回写） ----
   cmds
-    .command('relation.rewrite-weights', t('rewriteWeightsDescription'), { policy: { level: 2, confirm: false } })
+    .command('relation.rewrite-weights', t('rewriteWeightsDescription'), { policy: { level: 'owner', confirm: false } })
     .action(async argv => {
       const gate = tryAcquireCommand('relation.rewrite-weights');
       if (!gate.ok) return t('busy', { command: 'rewrite-weights', seconds: gate.elapsedSec });
@@ -434,7 +437,9 @@ export function registerRelationCommands(
 
   // ---- event-duplicates（dry-run：列出 event 重复合并候选，不实际合并） ----
   cmds
-    .command('relation.event-duplicates', t('eventDuplicatesDescription'), { policy: { level: 2, confirm: false } })
+    .command('relation.event-duplicates', t('eventDuplicatesDescription'), {
+      policy: { level: 'owner', confirm: false },
+    })
     .action(async argv => {
       const gate = tryAcquireCommand('relation.event-duplicates');
       if (!gate.ok) return t('busy', { command: 'event-duplicates', seconds: gate.elapsedSec });
@@ -495,7 +500,7 @@ export function registerRelationCommands(
   // ---- compress（仅跳出一次容量淘汰 + 伤亡报告） ----
   cmds
     .command('relation.compress', t('compressDescription'), {
-      policy: { level: 2, confirm: false },
+      policy: { level: 'owner', confirm: false },
     })
     .action(async argv => {
       const gate = tryAcquireCommand('relation.compress');
@@ -555,7 +560,7 @@ export function registerRelationCommands(
 
   // ---- maintain（整理 + 压缩 一步完成） ----
   cmds
-    .command('relation.maintain', t('maintainDescription'), { policy: { level: 2, confirm: false } })
+    .command('relation.maintain', t('maintainDescription'), { policy: { level: 'owner', confirm: false } })
     .option('no-llm', '--no-llm', { description: t('maintainNoLlmOption') })
     .option('no-auto-link', '--no-auto-link', { description: t('maintainNoAutoLinkOption') })
     .action(async argv => {

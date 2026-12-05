@@ -345,7 +345,7 @@ tools.use.register({
 指令登记（指令没有范围内门槛）：
 
 ```typescript
-commands.use.command('profile.clear.nuke', '【危险】清空所有用户档案', { policy: { level: 2, confirm: true } });
+commands.use.command('profile.clear.nuke', '【危险】清空所有用户档案', { policy: { level: 'owner', confirm: true } });
 ```
 
 点路径上各层写了的声明取最严（门槛取高、要确认的取要），子指令写低了也放不宽父指令的。
@@ -356,6 +356,8 @@ commands.use.command('profile.clear.nuke', '【危险】清空所有用户档案
 - 涉隐私（别人的消息、owner 的账户数据）→ 提高门槛。
 - 碰本机（读写文件、跑命令、读环境变量）→ 普通门槛 `'owner'`；动作可能落在围栏里的另给范围内门槛。
 - 写、删、执行、替 owner 在后台继续做（定时任务、编排、子任务）→ 高门槛加 `confirm: true`。
+- 作用到整个实例（停机、重启、改全局设置）或别的会话、跨会话共用的数据（清全部会话、关系图的清理与整理、别人的档案）→
+  普通门槛 `'owner'`：后果收不回、波及所有人；只动这个会话或发出者自己的东西的照常按上面几条定。
 
 漏写声明按 2 级、要确认处理，失败关闭；写低了才放开：把写、删、执行的工具写成 0 级、不确认，一个被提示注入的 LLM 就能
 **没有任何拦截**地调用它。这是插件作者最常见、后果最重的安全 bug。
@@ -753,7 +755,7 @@ ASR / ollama 探测本地文件等。现有消费者包括 onebot 适配器、as
 - `plugin-user-profile` 的 `user_profile_lookup`（不设等级）：按 `user_key` 或平台加账号查任何人的整份档案，不限在场的人。
 - `plugin-user-relation` 注入、工具与查看指令里的摘要与社群：取得到的事件与实体的摘要是跨会话合成的，可能带着别的会话里得知的
   事；「同社群活跃成员」一节、「核心」「活跃」标记与工具读的社群标签、PageRank 按全图算。
-- `plugin-user-relation` 需 owner 授予的维护指令：`/relation event-duplicates` 列出的重复事件候选取自全图，带着别的会话的
+- `plugin-user-relation` 只给 owner 的维护指令：`/relation event-duplicates` 列出的重复事件候选取自全图，带着别的会话的
   事件标题。
 - `plugin-adapter-onebot` 入站消息里的合并转发：平台推来的转发段算作这个会话收到的，按编号展开；别的会话展开过的复用缓存，
   与按编号向实现端现取得到的内容相同，所以不另判。这个会话随之记为收到它的会话之一，之后 `onebot_get_forward_msg` 在这里取得到。

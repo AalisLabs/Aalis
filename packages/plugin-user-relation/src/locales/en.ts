@@ -104,7 +104,7 @@ export default defineLocale<Source>()({
     'Lets the model call the relation graph tools: search, analysis, communities, plus write tools such as rename, fix edges, delete and merge',
   commandsLabel: 'Register the /relation commands',
   commandsDescription:
-    'Registers the /relation commands for viewing, cleaning up and consolidating the graph; maintenance commands such as cleanup and consolidate need an owner grant',
+    'Registers the /relation commands for viewing, cleaning up and consolidating the graph; maintenance commands such as cleanup and consolidate are owner-only',
   strictLabel: 'Strict self-assertion',
   strictDescription:
     'When on, a relationship is only attributed to the person who said the original words: at least one piece of evidence must come from the person the relationship starts from.',

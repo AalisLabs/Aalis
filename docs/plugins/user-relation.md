@@ -283,7 +283,7 @@ $$
 | `maxGlobalHotEntities` | number | `5` | 注入：全局热点实体数：与当前用户无关，取得到的会话里最近提到的实体；0 关闭 |
 | `groupOnly` | boolean | `false` | 仅在群聊中注入：私聊一般无需关系图上下文。按会话管理记下的聊天窗口判，根会话（子会话取根会话的）的窗口是多方才注入：OneBot 的群与频道、第三方平台声明的多方类型都算，owner 从 WebUI 往群里插话的一轮也算；WebUI、终端会话不算，不看消息带不带群号。会话管理不在时判不出，不注入 |
 | `toolsEnabled` | boolean | `true` | 向 Agent 暴露 dig 工具：允许模型调用关系图工具：检索、分析、社群，以及改名、修边、删除、合并等写工具 |
-| `commandsEnabled` | boolean | `true` | 注册 /relation 指令：注册 /relation 指令，用于查看、清理与整理关系图；cleanup、consolidate 等维护指令需 owner 授予 |
+| `commandsEnabled` | boolean | `true` | 注册 /relation 指令：注册 /relation 指令，用于查看、清理与整理关系图；cleanup、consolidate 等维护指令只给 owner |
 | `strictSelfAssertion` | boolean | `true` | 严格自证模式：开启时，人际关系只记在说过那句原话的人名下：至少要有一条证据是关系发起方本人说的。 |
 | `digToolDefaultMaxDepth` | number | `2` | dig 工具：默认深度 |
 | `digToolDefaultMaxBreadth` | number | `8` | dig 工具：默认宽度 |
@@ -309,7 +309,7 @@ $$
 - `weightDecayHalfLifeDays` 与 `weightDecayFloor`：衰减后的权重 `effW = raw × max(0.5^(天数/halfLife), floor)`。长期不被强化的高权重节点因此逐渐让出保护名额；下限保留"老朋友"的底色，不至于完全忘掉。
 - `maxGlobalHotEvents` 与 `maxGlobalHotEntities` 只取这一轮取得到的事件与实体，按取得到的证据里最晚的提取时间排序（不按记着任何会话里最近一次提及的 `lastMentionedAt`）。
 - `toolsEnabled`：工具名为 `user_relation_*`。读图的工具声明 `scoped`，普通门槛只有 owner、范围内门槛 0、不确认：取之前交空列表过守卫，0 级起调得了，拿到取得到的那部分（见上文）。写工具带保护门，1 级起能用，不逐次确认：改的是她自己的记忆，不碰本机文件也不对外。
-- `commandsEnabled`：`show`、`orphans`、`forget-me` 与 `consolidation-status` 公开；`cleanup`、`consolidate`、`rewrite-weights`、`event-duplicates`、`compress` 与 `maintain` 是 2 级，需 owner 授予等级。
+- `commandsEnabled`：`show`、`orphans`、`forget-me` 与 `consolidation-status` 公开；`cleanup`、`consolidate`、`rewrite-weights`、`event-duplicates`、`compress` 与 `maintain` 只给 owner：关系图是各会话共用的，删节点、整体清理、整理与改写都作用到别的会话，`event-duplicates` 列出全图的事件标题，配了整理模型时还把判否的记进共用的否决缓存。
 - `strictSelfAssertion` 只约束人物之间的边：证据里至少一条消息（`evidence.messageId`）的发言者是 from 方本人。无论开关，人物之间的边的 to 方都须已有人物节点，免得留下孤儿边。
 
 ## 7. WebUI 页面

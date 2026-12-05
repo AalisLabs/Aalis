@@ -393,7 +393,7 @@ describe('help: 按调用者的等级过滤', () => {
 
   it('直接执行用不了的指令：拒绝提示照旧点名指令', async () => {
     const { ask } = await setup();
-    expect(await ask(MEMBER, '/shutdown')).toBe('权限不足："command:shutdown" 需等级 2（当前 0）');
+    expect(await ask(MEMBER, '/shutdown')).toBe('权限不足："command:shutdown" 只限 owner');
   });
 
   it('-h 与 --help 回的就是 /help <指令>：忽略同时写的参数，不执行；用不了的同样当作不存在', async () => {

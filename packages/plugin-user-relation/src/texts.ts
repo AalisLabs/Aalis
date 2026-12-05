@@ -92,7 +92,7 @@ const SOURCE = {
   toolsLabel: '向 Agent 暴露 dig 工具',
   toolsDescription: '允许模型调用关系图工具：检索、分析、社群，以及改名、修边、删除、合并等写工具',
   commandsLabel: '注册 /relation 指令',
-  commandsDescription: '注册 /relation 指令，用于查看、清理与整理关系图；cleanup、consolidate 等维护指令需 owner 授予',
+  commandsDescription: '注册 /relation 指令，用于查看、清理与整理关系图；cleanup、consolidate 等维护指令只给 owner',
   strictLabel: '严格自证模式',
   strictDescription: '开启时，人际关系只记在说过那句原话的人名下：至少要有一条证据是关系发起方本人说的。',
   digDepthLabel: 'dig 工具：默认深度',

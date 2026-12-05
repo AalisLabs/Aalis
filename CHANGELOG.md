@@ -1635,6 +1635,14 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-llm-deepseek：模型列表里同一个 id 出现多次时只登记一个条目，原先每次都登记一个、条目 id 相同；「注册 N 个 model entry」那行日志的个数按去重后的。模型发现的请求与对话请求带同一组请求头，多带 `Content-Type: application/json`。
 - @aalis/plugin-llm-openai：「注册 N 个 model entry」那行日志的个数按去重后的，原先算上模型列表里重复的 id。对话请求的 debug 日志写明这次的思考档位（如 `请求 LLM (思考 medium): …`），与 DeepSeek 一样。
 
+### 作用到整个实例或别的会话的指令只给 owner
+
+停机、重启与清理、改写别的会话或各会话共用的数据，后果收不回、波及所有人，门槛由 2 级改为只有 owner，要不要确认照旧。2 级的人敲这些指令被拒（「权限不足："command:…" 只限 owner」），`/help` 与指令菜单里也不再列出。只动这个会话或发出者自己的东西的指令不变，如 `/clear` 仍是 1 级、要确认，`/profile clear` 仍是 2 级。要放给别人的，owner 在权限插件的 `authorityOverrides` 里逐个写，如 `"command:shutdown": { level: 2 }`。
+
+- @aalis/plugin-commands：`/shutdown`、`/restart`（整个实例的所有会话一起下线）；`/clear all`（清的是全部会话，owner 的私聊也在内），照旧要确认。
+- @aalis/plugin-user-relation：`/relation cleanup person|event|entity|orphans|all`、`/relation consolidate`、`/relation rewrite-weights`、`/relation event-duplicates`、`/relation compress`、`/relation maintain`。关系图是各会话共用的：删节点、整体清理、整理与改写都作用到别的会话；`event-duplicates` 列出全图的事件标题，配了整理模型时还把判否的记进共用的否决缓存。
+- @aalis/plugin-user-profile：`/profile forget`（删任何人档案里的一条事实）、`/profile clear nuke`（清空所有人的档案），照旧要确认。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

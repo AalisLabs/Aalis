@@ -88,9 +88,9 @@ App 本身不注册指令。基础指令由插件提供，例如 `@aalis/plugin-
 | `/help` | 0 级 | 列出调用者能用的指令；`/help <指令>` 看用法 |
 | `/status` | 0 级 | 显示系统状态（插件在跑与出错的个数、工具数、指令数） |
 | `/clear [--type/-t <type>]` | 1 级，要确认 | 清空当前会话指定类型记忆 |
-| `/clear all [--type/-t <type>]` | 2 级，要确认 | 全局清空指定类型记忆 |
-| `/shutdown` | 2 级 | 关闭应用 |
-| `/restart` | 2 级 | 重启应用 |
+| `/clear all [--type/-t <type>]` | 只有 owner，要确认 | 全局清空指定类型记忆 |
+| `/shutdown` | 只有 owner | 关闭应用 |
+| `/restart` | 只有 owner | 重启应用 |
 | `/authority [target]` | 1 级 | 查看自己或指定用户的权限等级与所属权限组（owner 显示 ∞） |
 | `/level <target> <level>` | 只有 owner | owner 给某外部身份设置权限等级（整数；0 默认，负数封禁；防自授） |
 | `/perm <target> [groups]` | 只有 owner | owner 覆盖式设某外部身份所属的权限组（组名用空格隔开，不给即清空；防自授） |

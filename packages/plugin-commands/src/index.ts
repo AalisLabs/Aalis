@@ -313,12 +313,13 @@ function registerCommands({
     return undefined;
   }
 
+  // 关机与重启作用到整个实例，所有会话一起下线：只有 owner
   commands.use
-    .command('shutdown', t('shutdownDescription'), { policy: { level: 2, confirm: false } })
+    .command('shutdown', t('shutdownDescription'), { policy: { level: 'owner', confirm: false } })
     .action(({ session }) => sayThenRequest(session, t('shuttingDown'), shutdown.use.shutdown));
 
   commands.use
-    .command('restart', t('restartDescription'), { policy: { level: 2, confirm: false } })
+    .command('restart', t('restartDescription'), { policy: { level: 'owner', confirm: false } })
     .action(({ session }) => sayThenRequest(session, t('restarting'), restart.use.restart));
 
   // ===== /clear —— 清空记忆 =====
@@ -436,8 +437,8 @@ function registerCommands({
     .action(async argv => runClearFromOptions(argv, 'session'));
 
   commands.use
-    // 全局清空，比 /clear 更重：等级 2 加确认
-    .command('clear.all', t('clearAllDescription'), { policy: { level: 2, confirm: true } })
+    // 清空全部会话，别人的会话也在内：只有 owner，要确认
+    .command('clear.all', t('clearAllDescription'), { policy: { level: 'owner', confirm: true } })
     .option('type', '-t <type:string[]>', clearTypeOption)
     .action(async argv => runClearFromOptions(argv, 'all'));
 }

@@ -1480,7 +1480,7 @@ function registerUserProfile({
   // 「自己」是指令那一轮恰好一个人时的他（注入的指令是建它的人）；几个人或没有人时认不出
   // /profile              查看自己的档案
   // /profile clear        清除自己的档案（authority=2，自己删自己的）
-  // /profile clear nuke   清空所有用户档案（authority=2，要确认）
+  // /profile clear nuke   清空所有用户档案（只有 owner，要确认）
   commands.use
     .command('profile', t('profileDescription'), { policy: { level: 0, confirm: false } })
     .action(async argv => {
@@ -1513,12 +1513,12 @@ function registerUserProfile({
     });
 
   // 定点除毒入口（2026-08 群主档案投毒事件的运维刚需）：此前删单条事实只能
-  // mongosh 手术或 nuke 全清。2 级 + 确认，与同族 nuke 对齐
+  // mongosh 手术或 nuke 全清。只有 owner + 确认，与同族 nuke 对齐
   //（它改的是**他人**档案，且 target 含冒号时直传 key、可触及任意一份档案）。
   // id 未命中时列出前若干条供定位。
   commands.use
     .command('profile.forget <target:string> <factId:string>', t('forgetDescription'), {
-      policy: { level: 2, confirm: true },
+      policy: { level: 'owner', confirm: true },
     })
     .action(async (argv, targetArg, factIdArg) => {
       const target = String(targetArg ?? '');
@@ -1549,7 +1549,7 @@ function registerUserProfile({
     });
 
   commands.use
-    .command('profile.clear.nuke', t('nukeDescription'), { policy: { level: 2, confirm: true } })
+    .command('profile.clear.nuke', t('nukeDescription'), { policy: { level: 'owner', confirm: true } })
     .action(async () => {
       const mem = pinnedMemory();
       try {
