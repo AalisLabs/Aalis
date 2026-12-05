@@ -9,7 +9,7 @@ import type { ProviderEntry, ServiceSelection } from '@aalis/core';
 import { defineService } from '@aalis/core';
 import { configError, type SchemaField } from '@aalis/schema-config';
 import { TextError, type TextRef } from '@aalis/schema-i18n';
-import type { Message, SessionStepMessage, ToolCall } from '@aalis/schema-message';
+import type { Message, ProviderReplay, SessionStepMessage, ToolCall } from '@aalis/schema-message';
 import { t } from './texts.js';
 
 export interface ChatResponse {
@@ -30,12 +30,16 @@ export interface ChatResponse {
     cachedPromptTokens?: number;
     /** completionTokens 中思考用的部分。服务商不报时省略，`undefined` 表示不可知，与 `0` 不同 */
     reasoningTokens?: number;
+    /** promptTokens 中这次写进 provider 前缀缓存的部分（≤ promptTokens）；不报时省略，与 `0`（明确没写）语义不同 */
+    cacheWritePromptTokens?: number;
   };
   /**
    * 服务商报的结束原因：length 是在输出上限处停下（正文可能不完整），不在前四种里的原样值记 other（用 {@link finishReasonOf}
    * 翻译）。服务商没报时没有这个字段——`undefined` 表示不可知，消费方认截断只看 `'length'`，不按用量或内容去猜
    */
   finishReason?: 'stop' | 'length' | 'tool_calls' | 'content_filter' | 'other';
+  /** 服务商要随这条回复原样带回的数据，调用方把回复作为 assistant 消息再交给同一个服务商时写进它的 replay */
+  replay?: ProviderReplay;
 }
 
 /**
@@ -59,17 +63,12 @@ export interface ChatStreamChunk {
   /** 工具调用生成进度（与 toolCalls 互斥：前者是增量提示，后者是最终结果） */
   toolCallProgress?: ToolCallProgress;
   done?: boolean;
-  usage?: {
-    promptTokens: number;
-    completionTokens: number;
-    totalTokens: number;
-    /** 见 {@link ChatResponse.usage.cachedPromptTokens} */
-    cachedPromptTokens?: number;
-    /** 见 {@link ChatResponse.usage.reasoningTokens} */
-    reasoningTokens?: number;
-  };
+  /** 见 {@link ChatResponse.usage} */
+  usage?: ChatResponse['usage'];
   /** 结束原因，随 done 那一段给出，见 {@link ChatResponse.finishReason} */
   finishReason?: ChatResponse['finishReason'];
+  /** 随 done 那一段给出，见 {@link ChatResponse.replay} */
+  replay?: ProviderReplay;
 }
 
 const FINISH_REASONS = ['stop', 'length', 'tool_calls', 'content_filter'] as const;

@@ -123,8 +123,20 @@ export interface Message {
    * Provider 实现需自行解析为各 API 期望的格式（base64 / file ref 等）。
    */
   audios?: string[];
+  /** 服务商要原样带回的数据：只在 assistant 消息上，见 {@link ProviderReplay} */
+  replay?: ProviderReplay;
   /** 元数据：用于标记消息来源等信息（不会发送给 LLM） */
   metadata?: Record<string, unknown>;
+}
+
+/**
+ * 服务商在一次回复里交出、要随这条 assistant 消息原样带回同一个服务商的数据（如带签名的思考块）。format 由写它的服务商定：
+ * 认得这个 format 的服务商按 data 还原这次回复、不再看消息的正文与工具调用，别的服务商忽略它；调用方不解读 data。调用方要让
+ * 服务商看到改过的正文或工具调用（如压缩、删改）时去掉它。存不存由调用方定
+ */
+export interface ProviderReplay {
+  format: string;
+  data: unknown;
 }
 
 // ----- 入站消息 -----

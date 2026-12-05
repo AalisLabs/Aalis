@@ -131,8 +131,13 @@ export class MockLLMService implements LLMModel {
       yield { toolCallProgress: { index, name, charsAccumulated: args.length } };
     }
     // 与真实 provider 的流契约对齐（ollama/openai 均把最终 toolCalls 挂在 done chunk 上，
-    // agent 的 consumeStream 也只从 done chunk 读取）；单独 yield {toolCalls} 会被丢弃。
-    yield { done: true, usage: resp.usage, ...(resp.toolCalls ? { toolCalls: resp.toolCalls } : {}) };
+    // agent 的 consumeStream 也只从 done chunk 读取）；单独 yield {toolCalls} 会被丢弃。replay 同样随 done 给出
+    yield {
+      done: true,
+      usage: resp.usage,
+      ...(resp.toolCalls ? { toolCalls: resp.toolCalls } : {}),
+      ...(resp.replay ? { replay: resp.replay } : {}),
+    };
   }
 }
 

@@ -1522,6 +1522,12 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/plugin-chat-approval：几个人的话同在的一轮发起的审批消息，末行去掉「要的人回复「拒绝」可以撤掉它」（英文同改），只写能批的人怎么回与几分钟内过期。这一轮没有能撤掉它的人，原先照写这一句，说过话的人照着回「拒绝」只得到「应答没有生效」。
 
+### 服务商要原样带回的数据，缓存写入的用量
+
+- @aalis/schema-message：`Message` 新增可选的 `replay`（新类型 `ProviderReplay`：`format` 与 `data`），是服务商在一次回复里交出、要随这条 assistant 消息原样带回同一个服务商的数据，如带签名的思考块。认得这个 `format` 的服务商按 `data` 还原这次回复，别的服务商忽略。
+- @aalis/api-llm：`ChatResponse` 与 `ChatStreamChunk`（随 `done` 那一段）新增可选的 `replay`；用量新增可选的 `cacheWritePromptTokens`，是 `promptTokens` 里这次写进服务商缓存的部分。`ChatStreamChunk.usage` 的类型改为引用 `ChatResponse['usage']`。
+- @aalis/plugin-agent：工具循环里把这次回复交给下一次请求时带上模型服务交的 `replay`；落库的消息不带。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

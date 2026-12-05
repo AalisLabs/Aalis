@@ -28,17 +28,20 @@ interface ChatResponse {
   content: string | null;
   toolCalls?: ToolCall[];
   reasoningContent?: string | null;
-  usage?: { promptTokens; completionTokens; totalTokens; cachedPromptTokens?; reasoningTokens? };
+  usage?: { promptTokens; completionTokens; totalTokens; cachedPromptTokens?; cacheWritePromptTokens?; reasoningTokens? };
   finishReason?: 'stop' | 'length' | 'tool_calls' | 'content_filter' | 'other';
+  replay?: ProviderReplay;       // 服务商要随这条回复原样带回的数据，见下文「要带回的数据」
 }
-// ChatStreamChunk 在 done 那一段带同名的 finishReason
-// cachedPromptTokens 是 promptTokens 里前缀缓存命中的部分，reasoningTokens 是 completionTokens 里思考用的部分；
-// 服务商不报时都没有，与 0 不同
+// ChatStreamChunk 在 done 那一段带同名的 finishReason 与 replay
 
 export function finishReasonOf(raw: unknown): ChatResponse['finishReason'];
 ```
 
 `Message` / `ToolCall` 来自 `@aalis/schema-message`；`ToolDefinition` 来自 `@aalis/api-tools`。
+
+**用量**：`cachedPromptTokens` 是 `promptTokens` 里命中服务商前缀缓存的部分，`cacheWritePromptTokens` 是 `promptTokens` 里这次写进缓存的部分，都不大于 `promptTokens`；`reasoningTokens` 是 `completionTokens` 里思考用的部分。服务商不报时没有对应的字段，与 `0`（明确没有）不同。
+
+**要带回的数据**：`replay`（类型 `ProviderReplay`，在 `@aalis/schema-message`）是服务商在一次回复里交出、要原样带回同一个服务商的数据，如带签名的思考块。调用方把这次回复作为 assistant 消息再交给模型时写进消息的 `replay`；认得它的 `format` 的服务商按它还原这次回复，别的服务商忽略。调用方要让服务商看到改过的正文或工具调用时去掉它，存不存由调用方定。
 
 **结束原因**：`finishReason` 是服务商报的结束原因，报了才有；没报时没有这个字段，`undefined` 表示不可知。`'length'` 是在输出上限处停下，正文可能不完整：消费方认截断只看它，不按用量（输出 token 是否用满 `maxTokens`，推理模型的思考也算在里面）或内容（JSON 少了括号）去猜。服务商用 `finishReasonOf` 翻译线上的值：`stop`、`length`、`tool_calls`、`content_filter` 照原样，别的值（如 DeepSeek 的 `insufficient_system_resource`、Ollama 的 `load`）记 `'other'`，`undefined` 与 `null` 记没报。
 

@@ -8,6 +8,8 @@
 
 定义 `IncomingMessage` / `OutgoingMessage` / `StreamChunkMessage` 以及 LLM 协议层 `Message` —— Aalis 平台 adapter 层（OneBot / WebUI）与编排层之间的消息边界。平台语义（Incoming/Outgoing）与 LLM 协议层 `Message` 同包、严格区分。
 
+`Message.replay`（类型 `ProviderReplay { format: string; data: unknown }`）是服务商在一次回复里交出、要随这条 assistant 消息原样带回同一个服务商的数据，如带签名的思考块。`format` 由写它的服务商定：认得它的服务商按 `data` 还原这次回复、不再看消息的正文与工具调用，别的服务商忽略；调用方不解读 `data`，要让服务商看到改过的正文或工具调用时去掉它，存不存由调用方定。
+
 ## IncomingMessage 关键字段
 
 ```ts

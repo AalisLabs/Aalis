@@ -393,6 +393,7 @@ class DefaultAgent implements AgentService {
     let content = '';
     let reasoningContent = '';
     let toolCalls: ToolCall[] | undefined;
+    let replay: ChatResponse['replay'];
     let usage: ChatResponse['usage'] | undefined;
     const segments: ContentSegment[] = [];
     /** 这次调用的最后一段思考 */
@@ -453,6 +454,7 @@ class DefaultAgent implements AgentService {
       }
       if (chunk.done) {
         toolCalls = chunk.toolCalls;
+        replay = chunk.replay;
       }
       if (chunk.usage) {
         usage = chunk.usage;
@@ -479,6 +481,7 @@ class DefaultAgent implements AgentService {
       reasoningContent: reasoningContent || undefined,
       toolCalls,
       usage,
+      replay,
       segments: segments.flatMap((segment): ContentSegment[] => {
         if (segment.type !== 'text') return [segment];
         const text = stripLeakedSpecialTokens(segment.content).sanitized;
@@ -1102,12 +1105,14 @@ class DefaultAgent implements AgentService {
         const parsedCalls = response.toolCalls.map(parseToolArguments);
         const toolCalls = parsedCalls.map(parsed => parsed.toolCall);
 
-        // 将 assistant 消息 (含 toolCalls) 加入历史
+        // 将 assistant 消息 (含 toolCalls) 加入历史。服务商要带回的 replay 只交给这一轮的下一次请求、不随落库的那条存：
+        // 每轮的易变块不落库，上一轮的思考块到下一轮总对不上，带回去只会让服务商把之后的思考块一并丢掉
         llmBeforeData.messages.push({
           role: 'assistant',
           content: response.content,
           toolCalls,
           reasoningContent: response.reasoningContent,
+          replay: response.replay,
           metadata: assistantMetadata,
         });
 
