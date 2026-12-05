@@ -68,14 +68,14 @@ function attachmentAddress({ data, ref }: MessageAttachment): string | undefined
 }
 
 /**
- * 入站附件的清单，地址见 {@link attachmentAddress}。不从附件描述里取：描述里有群友起的文件名，附件判据把这份清单当作系统记下的
- * 引用
+ * 入站附件的清单，地址见 {@link attachmentAddress}，带上预处理识别出的描述。地址不从附件描述位里取：描述位里有群友起的文件名，
+ * 附件判据把这份清单当作系统记下的引用
  */
 function attachmentList(incoming: IncomingMessage): ArchivedAttachment[] {
   return (incoming.attachments ?? []).map(attachment => {
-    const { kind, name } = attachment;
+    const { kind, name, description } = attachment;
     const ref = attachmentAddress(attachment);
-    return { kind, ...(name ? { name } : {}), ...(ref ? { ref } : {}) };
+    return { kind, ...(name ? { name } : {}), ...(ref ? { ref } : {}), ...(description ? { description } : {}) };
   });
 }
 

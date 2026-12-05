@@ -10,6 +10,8 @@ import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { type ConfigDocument, hostConfig } from '../../packages/api-host-config/src/index.js';
 import type { ChatModelRequest, ChatResponse } from '../../packages/api-llm/src/index.js';
+import { sessionAttachments } from '../../packages/api-media/src/index.js';
+import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { backgroundTasks, tools } from '../../packages/api-tools/src/index.js';
@@ -3748,6 +3750,43 @@ describe('附件', () => {
     expect(await shown()).toEqual(media);
     await page.reload();
     expect(await shown()).toEqual(media);
+    expect(problems).toEqual([]);
+  }, 60_000);
+
+  it('带描述的图片：图下面一行「描述」，点开是描述；手机上长描述折行，不横向滚动', async () => {
+    const stack = await startStack();
+    const session = await stack.app
+      .bind({ sessionManager })
+      .sessionManager.use.createSession({ name: '<甲>' }, { createdFrom: 'webui' });
+    const ref = await stack.app.bind({ attachments: sessionAttachments }).attachments.use.write(
+      session.id,
+      {
+        kind: 'image',
+        bytes: Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+          'base64',
+        ),
+        name: 'cat.png',
+      },
+      { from: 'webui', sender: 'console' },
+    );
+    /** 中间没有断行机会的一长段 */
+    const description = `橘猫趴在键盘上，屏幕上是 ${'weekly_summary_final_reviewed_'.repeat(6)}md`;
+    await stack.app.bind({ memory }).memory.use.saveMessage(session.id, {
+      role: 'user',
+      content: '看看这只猫',
+      timestamp: Date.now(),
+      metadata: {
+        platform: 'webui',
+        userId: 'console',
+        attachments: [{ kind: 'image', name: 'cat.png', ref, description }],
+      },
+    });
+    const { page, problems } = await openPage(stack, VIEWPORTS.phone, `/s/${encodeURIComponent(session.id)}`);
+    await page.locator(`.message[data-from="user"] ${aria('描述', 'button')}`).click();
+    await page.waitForSelector('.attachment-description');
+    expect(await page.$eval('.attachment-description', element => element.textContent)).toBe(description);
+    expect(await sideways(page)).toEqual([]);
     expect(problems).toEqual([]);
   }, 60_000);
 });

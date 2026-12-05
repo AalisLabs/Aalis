@@ -263,10 +263,13 @@ interface MessageUnit {
 ```ts
 interface ArchivedAttachment {
   kind: 'image' | 'audio' | 'video' | 'file';
-  name?: string;   // 入站附件带的文件名
-  ref?: string;    // 地址：存储地址（<根>:/路径）或网址
+  name?: string;         // 入站附件带的文件名
+  ref?: string;          // 地址：存储地址（<根>:/路径）或网址
+  description?: string;  // 预处理识别出的描述（入站附件的 description），没有的不写
 }
 ```
+
+`MessageAttachment.description` 是附件的文本描述（识图、转写的结果）。出站：生产者已有时填上，记进会话历史时写进占位符的描述位。入站：预处理识别出的描述本身（不含引用），没识别、识别失败的不写，适配器不填；存档的附件清单照记，会话服务据此在附件下面显示。
 
 附件种类（`MessageAttachment['kind']`）到引用种类（`AttachmentRefKind`）的对应只有一份，`ATTACHMENT_REF_KINDS`：写引用与按种类认引用的各方（媒体、OneBot 适配器，以及 `outboundMediaMessage` 自己）都查它，`AttachmentRefKind` 加种类时只改这一处。附件的 `data` 不是地址时（内联数据、本机路径），存档取预处理时写在这个附件 `ref` 上的落盘地址：预处理留着 `data`、另把附件落盘时把地址写在那里，读历史的一方就能显示它。附件描述只给模型看，存档不从里面取地址：描述里有群友起的文件名，附件清单是附件判据认的系统记下的引用。存档怎么取地址见 [plugin-message-archive](../plugins/plugin-message-archive.md)。
 

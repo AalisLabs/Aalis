@@ -148,8 +148,9 @@ export interface MessageAttachment {
   /** 时长秒（仅音视频，如已知） */
   durationSec?: number;
   /**
-   * 出站附件：文本描述（识图、转写的结果），生产者已有时填上。出站记进会话历史时写进占位符的描述位
-   * （`[类型: desc | ref:xxx]`，见 api-message-archive 的 recordOutbound），memory_recall 据此命中
+   * 文本描述（识图、转写的结果）。出站：生产者已有时填上，记进会话历史时写进占位符的描述位（`[类型: desc | ref:xxx]`，见
+   * api-message-archive 的 recordOutbound），memory_recall 据此命中。入站：预处理识别出的描述本身（不含引用），存档的附件清单
+   * 照记；没识别、识别失败的不写；适配器不填
    */
   description?: string;
   /**
@@ -748,6 +749,8 @@ export interface ArchivedAttachment {
   name?: string;
   /** 地址：存储地址（`<根>:/路径`）或网址；入站附件的 data 不是地址（内联数据、本机路径）、预处理时也没在它的 ref 上写地址的没有 */
   ref?: string;
+  /** 预处理识别出的描述（入站附件的 description），没有的不写 */
+  description?: string;
 }
 
 /** 一段转发给界面的事实（{@link ForwardedChat.facts}）：适配器展开成功时有 */

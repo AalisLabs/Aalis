@@ -351,6 +351,7 @@ const SOURCE = {
   file: '文件',
   attachment: '附件',
   attachments: '附件',
+  attachmentDescription: '描述',
   command: '命令',
   directory: '目录',
   approval: '审批',

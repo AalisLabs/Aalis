@@ -3,6 +3,7 @@ import { FileText } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
+import { Disclosure } from '../components/Disclosure';
 import { Picture } from '../components/Picture';
 import { download } from '../download';
 import { tr } from '../language';
@@ -14,7 +15,7 @@ import './Attachments.css';
 
 // 条目里的附件（提问、回复与通知带的附件同一种画法）：图片、音频、视频按媒体地址取，外站图片经图片代理；
 // 其余是一行图标、名字与类型，有句柄的点开时弹框、取来按内容判：文本在对话框里预览，不是文本的与太大的关掉对话框、直接下载；
-// 网址的链到网址，没有句柄的只写名字
+// 网址的链到网址，没有句柄的只写名字。带描述的附件下面一行折叠，点开是描述，开合随时间线的折叠
 
 type Attachment = Extract<SessionItem, { kind: 'user-message' }>['attachments'][number];
 
@@ -28,14 +29,34 @@ const extensionOf = (name: string) => {
   return at > 0 ? name.slice(at + 1).toLowerCase() : '';
 };
 
-export function Attachments({ attachments, sessionId }: { attachments: readonly Attachment[]; sessionId: string }) {
+interface AttachmentsProps {
+  attachments: readonly Attachment[];
+  sessionId: string;
+  /** 所在条目：描述的开合按「条目/attachment/下标」记在时间线的折叠里 */
+  itemId: string;
+  fold: { isOpen(key: string): boolean; toggle(key: string): void };
+}
+
+export function Attachments({ attachments, sessionId, itemId, fold }: AttachmentsProps) {
   if (attachments.length === 0) return null;
   return (
     <div className="attachments">
-      {attachments.map((attachment, index) => (
+      {attachments.map((attachment, index) => {
         // 附件随条目整份替换，不会重排
-        <AttachmentView key={index} attachment={attachment} sessionId={sessionId} />
-      ))}
+        const view = <AttachmentView key={index} attachment={attachment} sessionId={sessionId} />;
+        if (!attachment.description) return view;
+        const key = `${itemId}/attachment/${index}`;
+        const open = fold.isOpen(key);
+        return (
+          <div key={index} className="attachment-described">
+            {view}
+            <Disclosure expanded={open} onToggle={() => fold.toggle(key)}>
+              {tr('attachmentDescription')}
+            </Disclosure>
+            {open && <p className="attachment-description">{attachment.description}</p>}
+          </div>
+        );
+      })}
     </div>
   );
 }

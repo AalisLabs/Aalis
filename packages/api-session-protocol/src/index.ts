@@ -493,12 +493,14 @@ const AttachmentKindSchema = z.enum(['image', 'audio', 'video', 'file']);
 /**
  * 条目里的附件：图片、音频、视频的 src 是媒体地址（存储地址或网址），其他文件的 src 是网址，或会话服务签发的不透明句柄。
  * 句柄绑定这个会话与文件，只在签发它的那次启动（同一个 epoch）内有效，客户端不解析它，按传输层给的下载入口取。
- * 取不到可下载的来源时没有 src，只有名字（如入站时只有内联数据、没有落盘的上传，存在插件状态目录里的文件）
+ * 取不到可下载的来源时没有 src，只有名字（如入站时只有内联数据、没有落盘的上传，存在插件状态目录里的文件）。
+ * description 是附件的描述（识图识别出的、发出时带的），没有的不带
  */
 export const ItemAttachmentSchema = z.object({
   kind: AttachmentKindSchema,
   src: z.string().optional(),
   name: z.string().optional(),
+  description: z.string().optional(),
 });
 
 /**

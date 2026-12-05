@@ -297,6 +297,34 @@ describe('前台与后台识图模型分开', () => {
     expect(msg._attachmentDescriptions?.[0]).toMatch(LANDED);
   });
 
+  it('识别出的描述写回附件的 description（缓存命中的同样写）：前台写的不被后台的盖掉；只写引用的与识别失败的不写', async () => {
+    const front = eyes('p/front', '前台的描述');
+    const back = eyes('p/back', '后台的描述');
+    const svc = service([front, back], { visionModel: modelRef('p/front'), backgroundVisionModel: modelRef('p/back') });
+    const asked = message(png('attached'));
+    await svc.processMessage(asked, turn(false));
+    await svc.processMessage(asked);
+    expect(asked.attachments?.[0].description).toBe('前台的描述');
+    const again = message(png('attached'));
+    await svc.processMessage(again);
+    expect(again.attachments?.[0].description).toBe('后台的描述');
+    expect(back.calls).toHaveLength(1);
+
+    const off = service([front], {}, { recognizeOnArrival: false });
+    const pointer = message(png('attached-off'));
+    await off.processMessage(pointer, turn(false));
+    expect(pointer.attachments?.[0].description).toBeUndefined();
+
+    const failing = visionLLM('p/a', () => {
+      throw new Error('模型超时');
+    });
+    landInMemory();
+    const broken = new MediaServiceImpl(visionMediaCaps(logger, [failing]), cfg());
+    const failed = message(png('attached-fail'));
+    await broken.processMessage(failed, turn(false));
+    expect(failed.attachments?.[0].description).toBeUndefined();
+  });
+
   it('描述缓存按模型分键：换了识图模型不拿别的模型写的描述', async () => {
     const a = eyes('p/a', 'A 的描述');
     const b = eyes('p/b', 'B 的描述');

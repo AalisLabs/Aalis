@@ -1027,6 +1027,15 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-agent：输入带的图按 media 的 `turnImages` 定，要等描述的才在归档之前带上这一轮等（原先主模型不能看图时都等），插入点只取不用等的；看不了的，media 交回的原因接在这条输入交给模型的正文后面另起一行，记一条 error，不进聊天记录。没装 media 时，主模型能看图而存储地址读不出的图写明几张读不出（原先只记 debug、丢掉），主模型看不了时写明（原先什么也不说）。
 - @aalis/plugin-webui-client：模型下拉里登记了看图能力的模型写「（能看图）」。
 
+### 时间线上显示附件的描述
+
+- @aalis/schema-message：`ArchivedAttachment` 加可选的 `description`（预处理识别出的描述）；`MessageAttachment.description` 的说明扩到入站：预处理识别出的描述本身，没识别、识别失败的不写，适配器不填。
+- @aalis/plugin-media：图识别出的描述（缓存命中的同样）写在附件的 `description` 上，前台写的不被后台随后写回的盖掉；只写引用的（关了生成描述等）与识别失败的不写。
+- @aalis/plugin-message-archive：存档的附件清单带上附件的 `description`。
+- @aalis/api-session-protocol：条目里的附件（`ItemAttachmentSchema`）加可选的 `description`。
+- @aalis/plugin-session-server：提问的附件带上附件清单里的描述，发出的图片、音频、视频带上占位符描述位里的描述。
+- @aalis/plugin-webui-client：带描述的附件下面一行「描述」，默认收起，点开是描述，开合跟着「全部展开」「全部折叠」。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

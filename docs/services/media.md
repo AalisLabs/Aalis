@@ -338,7 +338,7 @@ export default definePlugin({
 2. `isStorageUri(data)` 命中（即 storage 路径，含 `data:/...`，适配器已落盘）→ 原样保留。
 3. 否则若是 base64 data-URI，解码后经会话附件服务写进这条消息所在会话的附件目录（来历记这条消息的平台与发来的人；会话附件服务不在时这一张落盘失败），并登记上节的「来源 → 落盘 ref」描述缓存别名。
 
-落盘后的引用写进描述位；正文里已有这个引用的（适配器落盘后按消息段写下了引用）不再重复写。第 3 种落了盘的，地址另写在附件的 `ref` 上，message-archive 的附件清单按它记（不读描述）。
+落盘后的引用写进描述位；正文里已有这个引用的（适配器落盘后按消息段写下了引用）不再重复写。第 3 种落了盘的，地址另写在附件的 `ref` 上，message-archive 的附件清单按它记（不读描述）。图识别出的描述本身另写在附件的 `description` 上（只写引用的与识别失败的不写），附件清单照记。
 
 ::: warning 先问 isStorageUri，再问 startsWith('data:')
 `data:/images/x.jpg`（storage 根 `data`）与 `data:image/png;base64,...`（浏览器 data-URI）只靠冒号后是否紧跟 `/` 区分。判定顺序反了，会把 data-URI 误判成 storage 路径。完整文法见 [docs/concepts/storage-uri-grammar.md](../concepts/storage-uri-grammar.md)（§3 `data:/` 与 data-URI），它直接以本服务为示例。

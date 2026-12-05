@@ -98,8 +98,11 @@ interface VisionModel {
 /** 这一轮的图怎么看：images 是原图交给主模型，describe 是交识图模型写的描述，reason 是看不了的原因 */
 type VisionRoute = 'images' | 'describe' | { reason: TextRef };
 
-/** 一个附件写进描述位的结果：text 是写进去的话（没有的不写）；识图失败的记原因与引用，前台与后台写回时写法不同 */
-type Outcome = { text: string | undefined } | { failure: string; ref: string | null };
+/**
+ * 一个附件写进描述位的结果：text 是写进去的话（没有的不写），description 是识图识别出的描述本身（写回附件的 description）；识图
+ * 失败的记原因与引用，前台与后台写回时写法不同
+ */
+type Outcome = { text: string | undefined; description?: string } | { failure: string; ref: string | null };
 
 /** 一部分处理的结果：各附件的描述位结果与报告条目（按附件下标），拿到识别文字的个数 */
 interface UnitResult {
@@ -832,9 +835,9 @@ export class MediaServiceImpl implements MediaService {
           }
           item.cap = 'vision';
           // 缓存里是裸描述（hint/上下文为空时），按新鲜识别的形态重新包装
-          const cached = lookupCachedDescription(model.id, att.data, shareable);
-          if (cached) {
-            item.description = imageDescription(cached, await land(i).catch(unstored));
+          let raw = lookupCachedDescription(model.id, att.data, shareable);
+          if (raw) {
+            item.description = imageDescription(raw, await land(i).catch(unstored));
           } else {
             working();
             // 先落盘：识别失败或返回空串时引用照留，原图不丢
@@ -843,14 +846,14 @@ export class MediaServiceImpl implements MediaService {
             item.processor = model.describer.name;
             // 开始一行与结束那一行配对（动图抽帧与静图同一行）：到达序号与会话，不记正文与昵称
             this.logger.debug(`识图开始${arrivalTag(msg)} | session=${msg.sessionId}`);
-            const raw = await this.recognizeImage(model.describer, att, ctxText, msg.sessionId, within, deadline);
+            raw = await this.recognizeImage(model.describer, att, ctxText, msg.sessionId, within, deadline);
             item.description = imageDescription(raw, imageRef);
             recognitionEnded(began, '成功');
             // 缓存只存裸描述：无上下文时键空间与 describeImage（转发/工具路径）共用同一内容哈希；带上下文时退回会话内私有键（见
             // rememberDescription）。存格式化文本会让另一侧拿到嵌套包装，存裸描述则各消费点按自己的形态包装
             rememberDescription(model.id, att.data, raw, shareable);
           }
-          result.outcomes.set(i, { text: item.description });
+          result.outcomes.set(i, { text: item.description, description: raw });
           result.success++;
         } catch (err) {
           if (began !== undefined) recognitionEnded(began, '失败');
@@ -917,8 +920,8 @@ export class MediaServiceImpl implements MediaService {
   /**
    * 写回交来的消息对象：只补不换，都按写回这一刻的对象读。识别期间 file-reader 可能已把文件附件的 data 换成存成的附件地址、写好
    * 文件描述（输入阶段中间件的先后取决于登记方的位次，file-reader 在前；一到就开始的识别，输入阶段不一定等它），整表覆盖会把地址
-   * 改回原始数据、把文件描述冲掉。attachments 逐项只补 mimeType 与落盘的地址（ref），描述只填本插件写了的位（文件、直通音频等
-   * 保留已有值）。图位：前台的写回照写，后台的写回不盖前台落定过的对象
+   * 改回原始数据、把文件描述冲掉。attachments 逐项只补 mimeType、落盘的地址（ref）与识图识别出的描述（description），描述位只填
+   * 本插件写了的位（文件、直通音频等保留已有值）。图位与图的描述：前台的写回照写，后台的写回不盖前台落定过的对象
    */
   private writeBack(
     { attachments, landed }: Shared,
@@ -926,20 +929,23 @@ export class MediaServiceImpl implements MediaService {
     others: UnitResult,
     images?: { result: UnitResult; role: Role },
   ): void {
-    target.attachments = (target.attachments ?? []).map((a, i) => ({
-      ...a,
-      ...(!a.mimeType && attachments[i]?.mimeType ? { mimeType: attachments[i].mimeType } : {}),
-      ...(landed[i] ? { ref: landed[i] } : {}),
-    }));
     const slots = attachments.map((_, i) => target._attachmentDescriptions?.[i]);
+    const described = new Map<number, string>();
     const fill = (result: UnitResult, role: Role) => {
       for (const [i, outcome] of result.outcomes) {
         const text = outcomeText(outcome, role);
         if (text !== undefined) slots[i] = text;
+        if ('description' in outcome && outcome.description) described.set(i, outcome.description);
       }
     };
     fill(others, 'background');
     if (images && (images.role === 'foreground' || !this.frontSettled.has(target))) fill(images.result, images.role);
+    target.attachments = (target.attachments ?? []).map((a, i) => ({
+      ...a,
+      ...(!a.mimeType && attachments[i]?.mimeType ? { mimeType: attachments[i].mimeType } : {}),
+      ...(landed[i] ? { ref: landed[i] } : {}),
+      ...(described.has(i) ? { description: described.get(i) } : {}),
+    }));
     target._attachmentDescriptions = slots;
   }
 

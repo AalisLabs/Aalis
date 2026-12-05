@@ -159,7 +159,7 @@ function outcomeLine(block: Block, silent: number | undefined): string | undefin
 const drawn = (block: Block, silent: number | undefined) =>
   block.items.length > 0 || block.source !== undefined || outcomeLine(block, silent) !== undefined;
 
-/** 工具卡、思考与提问随附的转发的折叠：默认收起，「全部展开」「全部折叠」改默认并清掉逐张的设置 */
+/** 工具卡、思考、提问随附的转发与附件描述的折叠：默认收起，「全部展开」「全部折叠」改默认并清掉逐张的设置 */
 export function useFold() {
   const [all, setAll] = useState(false);
   const [single, setSingle] = useState<ReadonlyMap<string, boolean>>(new Map());
@@ -367,7 +367,15 @@ function Entry({ item, last, ...props }: EntryProps) {
     case 'user-message':
       return <UserMessage item={item} room={room} sessionId={sessionId} fold={fold} />;
     case 'agent-message':
-      return <AgentMessage item={item} room={room} sessionId={sessionId} streaming={streaming.has(item.itemId)} />;
+      return (
+        <AgentMessage
+          item={item}
+          room={room}
+          sessionId={sessionId}
+          streaming={streaming.has(item.itemId)}
+          fold={fold}
+        />
+      );
     case 'reasoning':
       return (
         <Reasoning
@@ -392,7 +400,7 @@ function Entry({ item, last, ...props }: EntryProps) {
         return (
           <div className="command-reply" role="note" aria-label={tr('commandReply')}>
             <Markdown text={item.text} plain />
-            <Attachments attachments={item.attachments} sessionId={sessionId} />
+            <Attachments attachments={item.attachments} sessionId={sessionId} itemId={item.itemId} fold={fold} />
           </div>
         );
       }
@@ -401,7 +409,12 @@ function Entry({ item, last, ...props }: EntryProps) {
         return <TaskNotice facts={facts} taskId={item.noticeId} openLog={props.openLog} />;
       }
       return (
-        <Notice item={item} sessionId={sessionId} continuable={item.canContinue === true && last && !props.running} />
+        <Notice
+          item={item}
+          sessionId={sessionId}
+          fold={fold}
+          continuable={item.canContinue === true && last && !props.running}
+        />
       );
     }
   }
@@ -429,7 +442,7 @@ function UserMessage({ item, room, sessionId, fold }: UserMessageProps) {
         const key = `${item.itemId}/forward/${i}`;
         return <Forwarded key={key} facts={facts} open={fold.isOpen(key)} onToggle={() => fold.toggle(key)} />;
       })}
-      <Attachments attachments={item.attachments} sessionId={sessionId} />
+      <Attachments attachments={item.attachments} sessionId={sessionId} itemId={item.itemId} fold={fold} />
     </div>
   );
 }
@@ -439,9 +452,10 @@ interface AgentMessageProps {
   room: boolean;
   sessionId: string;
   streaming: boolean;
+  fold: Fold;
 }
 
-function AgentMessage({ item, room, sessionId, streaming }: AgentMessageProps) {
+function AgentMessage({ item, room, sessionId, streaming, fold }: AgentMessageProps) {
   const { model, promptTokens, cachedPromptTokens, completionTokens } = item.model ?? {};
   const meta = [
     model,
@@ -467,7 +481,7 @@ function AgentMessage({ item, room, sessionId, streaming }: AgentMessageProps) {
         </p>
       )}
       {item.text && <Markdown text={item.text} streaming={streaming} />}
-      <Attachments attachments={item.attachments} sessionId={sessionId} />
+      <Attachments attachments={item.attachments} sessionId={sessionId} itemId={item.itemId} fold={fold} />
       {streaming && <LoaderCircle className="spin message-streaming" aria-label={tr('writing')} />}
       {meta.length > 0 && (
         <p className="message-meta">
@@ -565,11 +579,12 @@ function TaskNotice({
 interface NoticeProps {
   item: Item<'notice'>;
   sessionId: string;
+  fold: Fold;
   /** 工具调用达到上限、可以让她继续：只给最后一段里的，回合不在跑时 */
   continuable: boolean;
 }
 
-function Notice({ item, sessionId, continuable }: NoticeProps) {
+function Notice({ item, sessionId, fold, continuable }: NoticeProps) {
   const client = useSessionClient();
   const features = useFeatures();
   const toast = useToast();
@@ -582,7 +597,7 @@ function Notice({ item, sessionId, continuable }: NoticeProps) {
       <Icon aria-hidden className={spinning ? 'spin' : undefined} />
       <div className="notice-body">
         <p>{item.text}</p>
-        <Attachments attachments={item.attachments} sessionId={sessionId} />
+        <Attachments attachments={item.attachments} sessionId={sessionId} itemId={item.itemId} fold={fold} />
       </div>
       {continuable && features.send && (
         <Button

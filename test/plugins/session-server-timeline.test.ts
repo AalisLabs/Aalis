@@ -693,15 +693,15 @@ describe('条目', () => {
     expect(c.timeline(ROOM, sub)).toHaveLength(1);
   });
 
-  it('没一到就记的那一条在附件识别落定之后补上落盘的地址：按同一个 itemId 重推，订着的客户端原地换掉', async () => {
+  it('没一到就记的那一条在附件识别落定之后补上落盘的地址与识别描述：按同一个 itemId 重推，订着的客户端原地换掉', async () => {
     const { server, sm, host, archive } = await setup();
     const landed = 'data:/images/s/media/cat.png';
     const recognized = deferred<void>();
-    // 媒体服务的替身：识别落定时把内联交来的图落了盘（地址写在附件的 ref 上），描述带上它
+    // 媒体服务的替身：识别落定时把内联交来的图落了盘（地址写在附件的 ref 上），识别出的描述写在附件上，描述位带上它们
     host.provide.use(media, {
       async processMessage(message: IncomingMessage) {
         await recognized.promise;
-        message.attachments = message.attachments?.map(a => ({ ...a, ref: landed }));
+        message.attachments = message.attachments?.map(a => ({ ...a, ref: landed, description: '一只橘猫' }));
         message._attachmentDescriptions = [`[图片: 一只橘猫 | ref:${landed}]`];
         return { total: 1, successCount: 1, items: [{ kind: 'image', description: '一只橘猫' }] };
       },
@@ -727,7 +727,7 @@ describe('条目', () => {
         {
           kind: 'user-message',
           text: '看看这个',
-          attachments: [{ kind: 'image', name: 'cat.png', src: landed }],
+          attachments: [{ kind: 'image', name: 'cat.png', src: landed, description: '一只橘猫' }],
           speaker: { platform: 'webui', userId: 'console', owner: true },
         },
       ]),
@@ -1540,7 +1540,11 @@ describe('条目', () => {
         noticeId: 'bg_1',
         facts: { tool: 'zz_tool', status: 'completed', durationMs: 1500 },
       },
-      { kind: 'agent-message', text: '', attachments: [{ kind: 'image', src: 'data:/cat.png' }] },
+      {
+        kind: 'agent-message',
+        text: '',
+        attachments: [{ kind: 'image', src: 'data:/cat.png', description: '一只猫' }],
+      },
     ]);
     const fresh = client(server());
     await fresh.init();
@@ -1575,6 +1579,42 @@ describe('条目', () => {
         topic: 'command-reply',
         text: '',
         attachments: [{ kind: 'image', src: 'https://example.invalid/b.png' }],
+      },
+    ]);
+    const fresh = client(server());
+    await fresh.init();
+    expect((await fresh.subscribe(s.id)).snapshot.items.map(shape)).toEqual(live);
+  });
+
+  it('发出的图、语音与视频带描述的：条目里的附件带上描述；文件的描述位是文件名，不当描述', async () => {
+    const { server, sm, host, archive } = await setup();
+    const s = await sm.createSession({ name: 'S' });
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(s.id);
+    const out: OutgoingMessage = {
+      sessionId: s.id,
+      platform: 'webui',
+      content: '',
+      source: 'agent',
+      attachments: [
+        { kind: 'image', data: 'data:/images/cat.png', description: '一只橘猫' },
+        { kind: 'file', data: 'https://example.invalid/r.pdf', name: '报告.pdf' },
+      ],
+    };
+    await host.events.use.emit('outbound:message', out);
+    await archive.recordOutbound(out);
+    const live = c.timeline(s.id, sub).map(shape);
+    expect(live).toEqual([
+      {
+        kind: 'agent-message',
+        text: '',
+        attachments: [{ kind: 'image', src: 'data:/images/cat.png', description: '一只橘猫' }],
+      },
+      {
+        kind: 'agent-message',
+        text: '',
+        attachments: [{ kind: 'file', src: 'https://example.invalid/r.pdf', name: '报告.pdf' }],
       },
     ]);
     const fresh = client(server());

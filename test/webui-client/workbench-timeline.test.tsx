@@ -1238,6 +1238,37 @@ describe('时间线', () => {
     );
   });
 
+  it('附件的描述（识图识别出的、发出时带的）：附件下面一行「描述」，默认收起，点开是描述，开合跟着「全部展开」「全部折叠」；没有描述的不画这一行', async () => {
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([
+          userMessage('u1', '', {
+            attachments: [
+              { kind: 'image', src: 'data:/images/cat.png', name: 'cat.png', description: '一只橘猫趴在键盘上' },
+              { kind: 'image', src: 'data:/images/dog.png', name: 'dog.png' },
+              { kind: 'image', src: 'data:/images/fish.png', name: 'fish.png', description: '一条鱼' },
+            ],
+          }),
+          agentMessage('a1', '', {
+            attachments: [{ kind: 'image', src: 'data:/images/sent.png', description: '她发的图' }],
+          }),
+        ]),
+    });
+    const log = within(await timeline());
+    const toggles = log.getAllByRole('button', { name: '描述' });
+    expect(toggles.map(button => button.getAttribute('aria-expanded'))).toEqual(['false', 'false', 'false']);
+    expect(log.queryByText('一只橘猫趴在键盘上')).toBeNull();
+    fireEvent.click(toggles[0]);
+    expect(log.getByText('一只橘猫趴在键盘上')).toBeTruthy();
+    expect(log.queryByText('一条鱼')).toBeNull();
+    expect(log.queryByText('她发的图')).toBeNull();
+    fireEvent.click(main().getByRole('button', { name: '全部展开' }));
+    expect(log.getByText('她发的图')).toBeTruthy();
+    fireEvent.click(main().getByRole('button', { name: '全部折叠' }));
+    expect(log.queryByText('一只橘猫趴在键盘上')).toBeNull();
+    expect(log.queryByText('她发的图')).toBeNull();
+  });
+
   /** 点开后交给浏览器的下载：按句柄的记地址，用读到的字节的记字节 */
   function captureDownloads() {
     const saved: Array<{ name: string; href?: string; bytes?: Uint8Array }> = [];

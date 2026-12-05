@@ -60,3 +60,28 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* 带描述的附件：附件下面一行折叠，点开是描述 */
+.attachment-described {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  max-width: 100%;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--color-text-3);
+}
+
+.attachment-described .disclosure {
+  padding: var(--space-0-5) var(--space-1);
+}
+
+.attachment-description {
+  margin: 0;
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--color-border);
+  color: var(--color-text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

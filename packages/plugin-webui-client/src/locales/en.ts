@@ -361,6 +361,7 @@ export default defineLocale<Source>()({
   file: 'File',
   attachment: 'Attachment',
   attachments: 'Attachments',
+  attachmentDescription: 'Description',
   command: 'Command',
   directory: 'Directory',
   approval: 'Approval',

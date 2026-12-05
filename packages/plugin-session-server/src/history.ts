@@ -87,7 +87,7 @@ export interface MergeContext {
 
 type Item<K extends SessionItem['kind']> = Extract<SessionItem, { kind: K }>;
 
-type Attachment = { kind: ArchivedAttachment['kind']; src?: string; name?: string };
+type Attachment = { kind: ArchivedAttachment['kind']; src?: string; name?: string; description?: string };
 
 const OUTBOUND_KINDS: Readonly<Record<string, Attachment['kind']>> = {
   [WellKnownKinds.OutboundImage]: 'image',
@@ -131,9 +131,13 @@ function restored(
   return { kind, name: fileName, src: isWebUrl(ref) ? ref : signFile(ref, fileName) };
 }
 
+/** 附件带上描述，没有的不带 */
+const described = (attachment: Attachment, description: string | undefined): Attachment =>
+  description ? { ...attachment, description } : attachment;
+
 /**
  * 发出的附件还原成条目里的附件。文件的地址与名字先取存档时元数据里原样记下的（占位符里的地址遇到「]」会截断，
- * 描述位的「]」「|」换成了全角），没有时取占位符的引用与描述位
+ * 描述位的「]」「|」换成了全角），没有时取占位符的引用与描述位；图片、音频、视频的描述位是描述
  */
 function sentAttachments(message: Message, signFile: SignFile): Attachment[] | undefined {
   const sent = sentRefs(message);
@@ -145,16 +149,21 @@ function sentAttachments(message: Message, signFile: SignFile): Attachment[] | u
           text(message.metadata?.[WellKnownMetadataKeys.SentName]) ?? desc,
           signFile,
         )
-      : restored(sent.kind, parsed, undefined, signFile),
+      : described(restored(sent.kind, parsed, undefined, signFile), desc),
   );
 }
 
-/** 存档里提问的附件清单：按类型取，不是数组、种类不认识的项不认，名字与地址不是字符串的当没有 */
+/** 存档里提问的附件清单：按类型取，不是数组、种类不认识的项不认，名字、地址与描述不是字符串的当没有 */
 function askedAttachments(value: unknown, signFile: SignFile): Attachment[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap(entry =>
     isRecord(entry) && typeof entry.kind === 'string' && ATTACHMENT_KINDS.has(entry.kind)
-      ? [restored(entry.kind as Attachment['kind'], text(entry.ref), text(entry.name), signFile)]
+      ? [
+          described(
+            restored(entry.kind as Attachment['kind'], text(entry.ref), text(entry.name), signFile),
+            text(entry.description),
+          ),
+        ]
       : [],
   );
 }
