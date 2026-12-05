@@ -18,7 +18,7 @@ import userRelationPlugin, {
   RelationService,
   RelationStore,
 } from '../../packages/plugin-user-relation/src/index.js';
-import type { EntityNode, EventNode } from '../../packages/plugin-user-relation/src/types.js';
+import type { EntityNode, EventNode, RelationGraphSnapshot } from '../../packages/plugin-user-relation/src/types.js';
 import { takenGraph } from '../../packages/plugin-user-relation/src/utils.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
@@ -230,6 +230,35 @@ describe('plugin-user-relation：注入按证据的来源会话过取用判定',
     expect(await inject()).toBe('');
   });
 
+  it('同社群活跃成员只列有取得到的边连着的人：只在范围外的会话里出现过的人不出', async () => {
+    const { service, store, inject } = await boot();
+    await joined(service, '<本群的事>', G1);
+    await service.observePerson('onebot', 'u2', '<只在别的平台出现的人>');
+    await service.observePerson('onebot', 'u3', '<本群另一个人>');
+    const there = await service.createEvent({ title: '<别的平台的事>', sessionScope: X1, evidence: [ev(X1)] });
+    await service.addPersonEventEdge({
+      fromPersonId: 'onebot:u2',
+      toEventId: there.id,
+      role: 'participant',
+      evidence: [ev(X1)],
+    });
+    const here = await service.createEvent({ title: '<本群另一件事>', sessionScope: G1, evidence: [ev(G1)] });
+    await service.addPersonEventEdge({
+      fromPersonId: 'onebot:u3',
+      toEventId: here.id,
+      role: 'participant',
+      evidence: [ev(G1)],
+    });
+    for (const userId of ['u1', 'u2', 'u3']) {
+      const person = await store.getPerson('onebot', userId);
+      if (person) await store.upsertPerson({ ...person, communityId: 'c0' });
+    }
+    const text = await inject();
+    expect(text).toContain('同社群活跃成员');
+    expect(text).toContain('<本群另一个人>');
+    expect(text).not.toContain('<只在别的平台出现的人>');
+  });
+
   it('所属跨会话话题：话题、挂到话题下的边与兄弟事件同样要过得了', async () => {
     const { service, inject } = await boot();
     const here = await joined(service, '<本群分支>', G1);
@@ -356,6 +385,28 @@ describe('plugin-user-relation：takenGraph', () => {
       ['e1', 300],
       ['n1', 700],
     ]);
+  });
+
+  it('人物只留有留下的边连着的：边过不了、连着去掉的事件，或根本不挂边的人都不留', () => {
+    const node = (id: string, evidence: EvidenceRef[]) => ({ id, evidence }) as unknown as EventNode & EntityNode;
+    const person = (id: string) => ({ id }) as unknown as RelationGraphSnapshot['persons'][number];
+    const edge = (fromPersonId: string, toEventId: string, evidence: EvidenceRef[]) =>
+      ({
+        kind: 'person-event',
+        fromPersonId,
+        toEventId,
+        evidence,
+      }) as unknown as RelationGraphSnapshot['edges'][number];
+    const { graph } = takenGraph(
+      {
+        persons: [person('p1'), person('p2'), person('p3'), person('p4')],
+        events: [node('e1', [ev(G1)]), node('e2', [ev(X1)])],
+        entities: [],
+        edges: [edge('p1', 'e1', [ev(G1)]), edge('p2', 'e1', [ev(X1)]), edge('p3', 'e2', [ev(G1)])],
+      },
+      sessionId => sessionId !== X1,
+    );
+    expect(graph.persons.map(p => p.id)).toEqual(['p1']);
   });
 });
 

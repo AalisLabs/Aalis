@@ -545,9 +545,9 @@ export function withinScope<T extends { events: EventNode[]; edges: RelationEdge
 }
 
 /**
- * 取得到的那部分图：事件、实体与边各按证据里记的来源会话判，至少一条 takes 过得了的才留，没有证据的不留；人物照留，连着去掉的
- * 事件、实体的边一并去掉。同一个来源会话只判一次（全图的证据记在少数几个会话上）。另交回留下的事件、实体各自过得了的证据里
- * 最晚的提取时间
+ * 取得到的那部分图：事件、实体与边各按证据里记的来源会话判，至少一条 takes 过得了的才留，没有证据的不留；连着去掉的事件、实体的
+ * 边一并去掉；人物自己不带证据，只留有留下的边连着的。同一个来源会话只判一次（全图的证据记在少数几个会话上）。另交回留下的事件、
+ * 实体各自过得了的证据里最晚的提取时间
  */
 export function takenGraph(
   snapshot: RelationGraphSnapshot,
@@ -575,7 +575,8 @@ export function takenGraph(
   const edges = snapshot.edges.filter(
     e => latestTaken(e.evidence, taken) !== undefined && !edgeEndpoints(e).some(id => dropped.has(id)),
   );
-  return { graph: { persons: snapshot.persons, events, entities, edges }, seenAt };
+  const linked = new Set(edges.flatMap(edgeEndpoints));
+  return { graph: { persons: snapshot.persons.filter(p => linked.has(p.id)), events, entities, edges }, seenAt };
 }
 
 /** 过得了的证据里最晚的提取时间；一条都过不了（含没有证据）时为 undefined */

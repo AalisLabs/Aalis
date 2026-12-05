@@ -10,7 +10,7 @@
  * - 与 plugin-user-profile 解耦：profile 侧重"是谁/喜好"，relation 侧重"经历过什么/与谁有关系"
  * - 深度 / 宽度由配置控制；带 visited 防环
  * - 只用这一轮的会话取得到的那部分图：事件、实体与边各按证据里记的来源会话判（判法由调用方给），至少一条过得了才用；
- *   没有证据的判不出来历，不用。人物照留；节点的摘要与整理时按全图算出的社群、重要度不按来处过滤
+ *   没有证据的判不出来历，不用。人物只用有用得上的边连着的；节点的摘要与整理时按全图算出的社群、重要度不按来处过滤
  * - 失败不阻断 agent 流程：构建抛错由组装器记 warn，本贡献本轮缺席
  */
 
@@ -182,7 +182,7 @@ async function personSection(
   // 自己的人-实体边
   const selfPentEdges = personEntityEdges.filter(e => e.fromPersonId === personId);
 
-  // 同社群活跃成员（社群标签与 PageRank 由按配额清理按全图写进节点；人照留）
+  // 同社群活跃成员（社群标签与 PageRank 由按配额清理按全图写进节点）：只在取得到的那部分图的人物里找
   const community = await service.getCommunityPeers(personId, 5, graph);
 
   if (selfEvents.length === 0 && selfPpEdges.length === 0 && selfPentEdges.length === 0 && community.peers.length === 0)

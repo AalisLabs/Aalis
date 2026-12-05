@@ -42,7 +42,7 @@ import { RelationStore } from './store.js';
 import { t } from './texts.js';
 import { registerRelationTools } from './tools.js';
 import type { RelationGraphSnapshot } from './types.js';
-import { edgeEndpoints, takenGraph } from './utils.js';
+import { takenGraph } from './utils.js';
 import { registerRelationPages } from './webui.js';
 
 const configSchema = defineConfig({
@@ -465,21 +465,19 @@ function start(caps: Caps): void {
   };
   // 工具与 /relation 查看指令是有人要的取法，按这一轮的人取，与 recent_messages、memory_recall 同一判法：wide（这一轮的人够取
   // 范围外的门槛）时是全图；否则事件、实体与边只留证据里至少一条对他们在取用范围内的（api-authority 的 withinScope：有主人的私聊
-  // 只算主人本人一个人的一轮），人物只留有留下的边连着的；会话管理不在时只取得到本会话的
+  // 只算主人本人一个人的一轮），人物只留有留下的边连着的（同注入，见 takenGraph）；会话管理不在时只取得到本会话的
   const takenFor = (
     graph: RelationGraphSnapshot,
     sessionId: string,
     people: TurnPeople,
     wide: boolean,
-  ): RelationGraphSnapshot => {
-    if (wide) return graph;
-    const taken = takenGraph(graph, sourceSessionId => {
-      const take = takeFrom(caps.sessionManager, sessionId, sourceSessionId);
-      return take.ok && withinScope(people, take);
-    }).graph;
-    const linked = new Set(taken.edges.flatMap(edgeEndpoints));
-    return { ...taken, persons: taken.persons.filter(p => linked.has(p.id)) };
-  };
+  ): RelationGraphSnapshot =>
+    wide
+      ? graph
+      : takenGraph(graph, sourceSessionId => {
+          const take = takeFrom(caps.sessionManager, sessionId, sourceSessionId);
+          return take.ok && withinScope(people, take);
+        }).graph;
   registerRelationContribution({ contributions: caps.contributions, injects, takesFrom, multiParty }, service, {
     maxDepth: cfg.injectionMaxDepth,
     maxBreadth: cfg.injectionMaxBreadth,

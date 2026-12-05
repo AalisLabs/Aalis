@@ -1450,6 +1450,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/plugin-user-relation：`/relation` 长任务开始时的立即回执与指令的回复同一条路：经网关出站（`source: 'command'`，过 `outbound:dispatch` 钩子链），发到指令所在的会话与会话的平台，由网关按会话的语言渲染。原先直接调认领这个会话的平台适配器发出，不过网关的钩子链。可选服务去掉 `platform` 与 `i18n`，加 `gateway`；网关不在时不发回执。
 
+### 关系图的注入只用有取得到的边连着的人物
+
+- @aalis/plugin-user-relation：注入取料时人物只用有用得上的边连着的，与工具、`/relation` 查看指令同一条（取得到的那部分图由同一处算出）。原先注入留下所有人物，群里的一轮「同社群活跃成员」会列出只在范围外的会话里出现过的人。
+
 ### 市场与「开始使用」写插件的显示名
 
 - 第一方插件（`keywords` 含 `aalis-plugin` 的 72 个包）：package.json 顶层加 `displayName`，与插件定义的显示名原文相同。它只是一个字符串，不随读者的语言换：装前读不到插件自己的字典。
