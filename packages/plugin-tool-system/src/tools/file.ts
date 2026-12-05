@@ -423,8 +423,7 @@ function locateEdit(raw: string, oldText: string): { count: number; index: numbe
  *
  * 设计动机：file_search/file_tree 走的是字典序深度优先 walk，扫到第一个含
  * node_modules 的子目录就可能把 maxSearchBytes 预算耗光，导致 `truncated: true`
- * 而真正想找的源码一行都没扫到。把这些目录默认排除是工业标准（VS Code grep、
- * ripgrep、ag 等都默认排除）。用户传 `exclude: []` 可关闭全部默认。
+ * 而真正想找的源码一行都没扫到，所以默认排除这些目录。用户传 `exclude: []` 可关闭全部默认。
  */
 const DEFAULT_EXCLUDE_PATTERNS: readonly string[] = [
   '**/node_modules/**',
