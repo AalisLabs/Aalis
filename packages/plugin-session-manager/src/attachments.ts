@@ -3,7 +3,8 @@
 //
 // 同一个会话目录上的写、删、清、收目录与写说明一个接一个做（按目录排队）：清理列完目录之后要写进来的等它做完再写，不会写进
 // 正在删的目录，也不会被它删掉。列出、取元信息与按种类清用内存里的索引：每个目录第一次用到时读一遍元信息，之后随写入与删除改，
-// 保留期每次清的时候按目录列出来的样子重新对一遍（手动删掉的不再留在索引里，新放进来的读进来）。
+// 保留期每次清的时候按目录列出来的样子重新对一遍（手动删掉的不再留在索引里，新放进来的读进来）。索引里没有附件、也不知道目录在的
+// （删光的、只列过而没有附件的、不在的）排着的操作做完就不再记着，再用到时重新看目录。
 // 收到的消息的附件经 receive 存：存下起到这条消息交接完为止还在路上，清理与保留期都不删；删了会话时删除之前那一代的放掉。
 // 说明在写进目录时、会话建档时与会话或场所改名时按会话此刻的样子写，与目录里那份一样的不重写。
 // ════════════════════════════════════════════════════════════
@@ -77,7 +78,10 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
   const dirs = new Map<string, Dir>();
   const carrying = new Set<Carried>();
 
-  /** 在目录 name 上排一个操作 */
+  /**
+   * 在目录 name 上排一个操作。做完时后面没有排着的，而这个目录没有要记着的（索引里没有附件，也不知道目录在）：它在表里的那一项
+   * 拿掉，之后再来的操作另起一项照常排
+   */
   function inDir<T>(name: string, op: (dir: Dir) => Promise<T>): Promise<T> {
     let dir = dirs.get(name);
     if (!dir) {
@@ -86,10 +90,11 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
     }
     const target = dir;
     const run = target.tail.then(() => op(target));
-    target.tail = run.then(
-      () => {},
-      () => {},
-    );
+    const settle = () => {
+      if (target.tail === tail && !target.files?.size && typeof target.readme !== 'string') dirs.delete(name);
+    };
+    const tail = run.then(settle, settle);
+    target.tail = tail;
     return run;
   }
 

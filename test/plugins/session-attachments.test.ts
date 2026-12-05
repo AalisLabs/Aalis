@@ -62,17 +62,20 @@ async function until(cond: () => boolean, ms = 4000): Promise<void> {
   }
 }
 
-/** 内存存储，list 与 delete 可以各在一个地址上卡住，等 release 放行 */
+/** 内存存储，list、delete 与 writeFile 可以各在一个地址上卡住，等 release 放行；calls 数各地址上这三种调用的次数 */
 function gated(files: MemoryFiles) {
   const base = memoryStorage(files);
+  type Op = 'list' | 'delete' | 'writeFile';
   type Gate = ReturnType<typeof deferred<void>>;
   const gates = new Map<string, { reached: Gate; release: Gate }>();
-  const hold = (op: 'list' | 'delete', uri: string) => {
+  const counts = new Map<string, number>();
+  const hold = (op: Op, uri: string) => {
     const gate = { reached: deferred(), release: deferred() };
     gates.set(`${op} ${uri}`, gate);
     return { reached: gate.reached.promise, release: () => gate.release.resolve() };
   };
-  const pass = async (op: 'list' | 'delete', uri: string) => {
+  const pass = async (op: Op, uri: string) => {
+    counts.set(`${op} ${uri}`, (counts.get(`${op} ${uri}`) ?? 0) + 1);
     const gate = gates.get(`${op} ${uri}`);
     if (!gate) return;
     gates.delete(`${op} ${uri}`);
@@ -89,8 +92,12 @@ function gated(files: MemoryFiles) {
       await pass('delete', uri);
       return base.delete(uri);
     },
+    writeFile: async (uri: string, data: string | Buffer) => {
+      await pass('writeFile', uri);
+      return base.writeFile(uri, data);
+    },
   } as StorageService;
-  return { storage, hold };
+  return { storage, hold, calls: (op: Op, uri: string) => counts.get(`${op} ${uri}`) ?? 0 };
 }
 
 /** 在存储里放一份附件与它的元信息（不经服务），交回地址 */
@@ -581,5 +588,104 @@ describe('列出、取元信息、删一份', () => {
     const { attachments } = await boot({ files });
     expect((await attachments.list(GROUP)).map(a => a.uri)).toEqual([good]);
     expect(await attachments.get(bad)).toBeUndefined();
+  });
+});
+
+describe('按会话目录排队的表', () => {
+  // 表是私有的：不在表里的目录再用到时要重新看一眼目录（列目录的次数加一），在表里的用记着的
+
+  it('写进来又删光的目录做完就不留在表里，再用到时重新看目录', async () => {
+    const files: MemoryFiles = new Map();
+    const { storage: store, calls } = gated(files);
+    const { attachments } = await boot({ files, store });
+    const uri = await attachments.write(GROUP, { kind: 'image', bytes: PNG }, { from: 'onebot' });
+    expect(await attachments.remove(uri)).toBe(true);
+    const emptied = calls('list', dirOf(GROUP));
+    expect(await attachments.list(GROUP)).toEqual([]);
+    expect(calls('list', dirOf(GROUP))).toBe(emptied + 1);
+  });
+
+  it('只列过、没有附件的目录不留在表里', async () => {
+    const { storage: store, calls } = gated(new Map());
+    const { attachments } = await boot({ store });
+    expect(await attachments.list('zz-none')).toEqual([]);
+    expect(await attachments.list('zz-none')).toEqual([]);
+    expect(calls('list', dirOf('zz-none'))).toBe(2);
+  });
+
+  it('做失败的操作同样不留', async () => {
+    const files: MemoryFiles = new Map();
+    const { storage: base, calls } = gated(files);
+    const store = {
+      ...base,
+      delete: async () => {
+        throw new Error('<删不掉>');
+      },
+    } as StorageService;
+    const { attachments } = await boot({ files, store });
+    await expect(attachments.remove(`${dirOf(GROUP)}/file.${hash('<没有>')}.bin`)).rejects.toThrow('<删不掉>');
+    expect(await attachments.list(GROUP)).toEqual([]);
+    expect(calls('list', dirOf(GROUP))).toBe(2);
+  });
+
+  it('没有附件目录的会话建档、改名之后不留在表里', async () => {
+    const { storage: store, calls } = gated(new Map());
+    const { sm } = await boot({ store });
+    const { id } = await sm.createSession({ name: '<没有附件>' }, { createdFrom: 'webui' });
+    await until(() => calls('list', dirOf(id)) === 1);
+    // 等建档时的那一次做完：排在它后面的改写照它看到的用，不另看
+    await new Promise(r => setTimeout(r, 20));
+    await sm.updateSession(id, { name: '<改名>' });
+    await until(() => calls('list', dirOf(id)) === 2);
+  });
+
+  it('有附件的目录留在表里：再列不重读目录，再写不重写一样的说明', async () => {
+    const files: MemoryFiles = new Map();
+    seed(files, GROUP, Buffer.from('<上次启动>'), {});
+    const { storage: store, calls } = gated(files);
+    const { attachments, sm } = await boot({ files, store });
+    expect(await attachments.list(GROUP)).toHaveLength(1);
+    expect(await attachments.list(GROUP)).toHaveLength(1);
+    expect(calls('list', dirOf(GROUP)), '索引只读一遍').toBe(1);
+
+    const { id } = await sm.createSession({ name: '<占位会话>' }, { createdFrom: 'webui' });
+    await attachments.write(id, { kind: 'image', bytes: PNG }, { from: 'webui' });
+    await attachments.write(id, { kind: 'file', bytes: BLOB }, { from: 'webui' });
+    expect(calls('writeFile', `${dirOf(id)}/README.txt`), '说明只写一次').toBe(1);
+  });
+
+  it('排着别的操作时不拿掉，拿掉之后再来的照常排：同一个目录上的操作一个接一个做', async () => {
+    const files: MemoryFiles = new Map();
+    const { storage: store, hold } = gated(files);
+    const { attachments } = await boot({ files, store });
+    const write = (tag: string) =>
+      attachments.write(GROUP, { kind: 'image', bytes: Buffer.from(tag) }, { from: 'onebot' });
+    const uriOf = (tag: string) => `${dirOf(GROUP)}/image.${hash(tag)}.bin`;
+    // 写进来又删光：这个目录已不在表里
+    expect(await attachments.remove(await write('<一>'))).toBe(true);
+
+    const only = await write('<二>');
+    const deleting = hold('delete', only);
+    const removing = attachments.remove(only);
+    await deleting.reached;
+    const writingThird = hold('writeFile', `${uriOf('<三>')}.json`);
+    let thirdStarted = false;
+    void writingThird.reached.then(() => {
+      thirdStarted = true;
+    });
+    const third = write('<三>');
+    await new Promise(r => setTimeout(r, 20));
+    expect(thirdStarted, '排在删除之后').toBe(false);
+
+    // 删光目录的那一个做完时还排着写入：这一项留着，写入途中再来的排在它后面
+    deleting.release();
+    expect(await removing).toBe(true);
+    await writingThird.reached;
+    const fourth = write('<四>');
+    await new Promise(r => setTimeout(r, 20));
+    expect(files.has(`${uriOf('<四>')}.json`), '排在第三份之后').toBe(false);
+    writingThird.release();
+    expect(await Promise.all([third, fourth])).toEqual([uriOf('<三>'), uriOf('<四>')]);
+    expect(files.has(uriOf('<三>')) && files.has(uriOf('<四>'))).toBe(true);
   });
 });
