@@ -403,7 +403,8 @@ type ToolSegment = Extract<ContentSegment, { type: 'tool_call' }>;
 
 /**
  * 一组回复与工具调用归并出的时间线：新格式取最后一条带时间线的回复；旧格式思考前置，正文与工具调用按序，
- * 工具结果按 toolCallId 对回它的调用（找不到调用的结果不显示）。另给出各次调用的工具结果元数据（按 callId），
+ * 工具结果按 toolCallId 对回它的调用（找不到调用的结果不显示）。另给出各次调用的工具结果元数据与所在的一批（按 callId：
+ * 一批是发出它的那条带工具调用的回复在这一组里的位次；模型给的调用 id 可能在后一步重用，按结果之前最近发出它的那一条认），
  * 这一组是不是以回复收尾（最后一条是不带工具调用的回复），以及最后一条记下的可见正文（落库的是结构化输出的信封时
  * agent 另记的 VisibleContent，没记的没有）
  */
@@ -412,6 +413,9 @@ function groupTimeline(group: Message[]) {
   const reasoning: ContentSegment[] = [];
   const calls = new Map<string, ToolSegment>();
   const results = new Map<string, Record<string, unknown>>();
+  /** 模型给的调用 id → 发出它的那条回复的位次 */
+  const issuedBy = new Map<string, number>();
+  const batches = new Map<string, number>();
   let timeline = false;
   let finalContent = '';
   let lastAt = group[0]?.timestamp ?? 0;
@@ -420,6 +424,8 @@ function groupTimeline(group: Message[]) {
     if (cur.role === 'tool') {
       const callId = text(cur.metadata?.[WellKnownMetadataKeys.CallId]);
       if (callId && cur.metadata) results.set(callId, cur.metadata);
+      const step = issuedBy.get(cur.toolCallId as string);
+      if (callId && step !== undefined) batches.set(callId, step);
       const call = calls.get(cur.toolCallId as string);
       if (call) {
         call.result = cur.content ?? '';
@@ -427,6 +433,7 @@ function groupTimeline(group: Message[]) {
       }
       continue;
     }
+    for (const call of cur.toolCalls ?? []) issuedBy.set(call.id, k);
     const info = cur.metadata?.[WellKnownMetadataKeys.ModelInfo] as OutgoingMessage['modelInfo'];
     if (info) model = replyModel(info);
     lastAt = cur.timestamp ?? lastAt;
@@ -468,6 +475,7 @@ function groupTimeline(group: Message[]) {
     lastAt,
     model,
     results,
+    batches,
     replied,
     visible: text(last?.metadata?.[WellKnownMetadataKeys.VisibleContent]),
   };
@@ -495,7 +503,7 @@ function mergeGroup(
   shownCalls: ReadonlySet<string>,
   base: string,
 ): SessionItem[] {
-  const { ordered, lastAt, model, results, replied, visible } = groupTimeline(group);
+  const { ordered, lastAt, model, results, batches, replied, visible } = groupTimeline(group);
   const turnId = group.map(turnOf).find(id => id !== undefined);
   const items: SessionItem[] = [];
   const id = () => `${base}/${items.length}`;
@@ -505,6 +513,7 @@ function mergeGroup(
     if (segment.type === 'tool_call') {
       const { result, startTime, endTime, callId } = segment;
       const metadata = callId === undefined ? undefined : results.get(callId);
+      const batch = callId === undefined ? undefined : batches.get(callId);
       const approval = recordedApproval(metadata);
       const taskId = text(metadata?.backgroundTask);
       const args = isRecord(segment.args) ? segment.args : {};
@@ -534,6 +543,7 @@ function mergeGroup(
         durationMs: startTime !== undefined && endTime !== undefined ? endTime - startTime : undefined,
         ...(display ? { display } : {}),
         ...(metadata?.sentToRoom === true ? { sentToRoom: true } : {}),
+        ...(batch === undefined ? {} : { batch: `${base}#${batch}` }),
         ...approval,
         ...(taskId === undefined ? {} : { taskId }),
       });

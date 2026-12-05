@@ -28,9 +28,9 @@ import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 终端聊天区按会话协议的条目画她的输出：一轮里的每段回复另起一块，工具调用一行（做了什么、状态或用时），连续 3 个起的工具调用
-// 收成一行，与 WebUI 同一句；有失败、等审批、还在跑的不收，还在跑的这一轮最后一段末尾那一组也不收；夹着的思考随这一组收起，
-// 思考不画。Ctrl+O 全部展开或收起（审批卡在时也能按），帮助页列出。打字说的话按条目画，插进在跑的一轮的排在这一组之后，不把
+// 终端聊天区按会话协议的条目画她的输出：一轮里的每段回复另起一块，工具调用一行（做了什么、状态或用时），模型一次回复里发出的
+// 一批工具调用（两个起）收成一行，与 WebUI 同一句；有失败、等审批、还在跑的不收，还在跑的这一轮最后一段末尾那一批也不收；
+// 思考不画。Ctrl+O 全部展开或收起（审批卡在时也能按），帮助页列出。打字说的话按条目画，插进在跑的一轮的排在这一批之后，不把
 // 它切开。等你批准的写成黄色，失败的写成红色。
 // 启动真的会话服务、会话管理、会话设置、存档、网关与 agent，终端客户端经内存里的连接接上（假 TTY，收集写出的帧），模型是能阻塞某
 // 一次调用的替身，在终端里打字发出：第一句话建会话
@@ -239,35 +239,39 @@ describe('一轮的几段回复与工具调用', () => {
     expect(lines.findIndex(line => line.includes('<看看目录>'))).toBeLessThan(first);
   });
 
-  it('连续 3 个工具调用收成一行，按展示种类计数；Ctrl+O 全部展开，再按一次收起；2 个不收', async () => {
+  it('模型一次回复里发出的一批收成一行，按展示种类计数；下一次回复发出的另成一批，只有一个的不收；Ctrl+O 全部展开，再按一次收起', async () => {
     const s = await setup(
       n =>
         [
           calls(run('c1', 'ls'), run('c2', 'pwd'), call('c3', PROBE)),
           { content: '<三个做完了>' },
-          calls(run('c4', 'date'), call('c5', PROBE)),
-          { content: '<两个做完了>' },
+          calls(run('c4', 'date'), run('c5', 'id')),
+          calls(call('c6', PROBE)),
+          { content: '<两批做完了>' },
         ][n - 1],
     );
     await s.say('<三个>');
     await s.shown('<三个做完了>');
-    await s.say('<两个>');
-    await s.shown('<两个做完了>');
+    await s.say('<两批>');
+    await s.shown('<两批做完了>');
     await settle();
     expect(linesWith(s.lines(), '调用了 3 个工具：执行命令 2、其他 1'), s.frame()).toHaveLength(1);
+    expect(linesWith(s.lines(), '执行了 2 条命令')).toHaveLength(1);
     expect(linesWith(s.lines(), '执行 ls')).toEqual([]);
-    expect(linesWith(s.lines(), '执行 date')).toHaveLength(1);
+    expect(linesWith(s.lines(), '执行 date')).toEqual([]);
     expect(linesWith(s.lines(), /调用 zz_probe/)).toHaveLength(1);
-    expect(linesWith(s.lines(), '调用了 2 个工具')).toEqual([]);
 
     await s.ctrl('o');
     expect(linesWith(s.lines(), '调用了 3 个工具')).toEqual([]);
+    expect(linesWith(s.lines(), '执行了 2 条命令')).toEqual([]);
     expect(linesWith(s.lines(), /执行 ls · \d+\.\d 秒/)).toHaveLength(1);
     expect(linesWith(s.lines(), /执行 pwd · \d+\.\d 秒/)).toHaveLength(1);
+    expect(linesWith(s.lines(), /执行 date · \d+\.\d 秒/)).toHaveLength(1);
     expect(linesWith(s.lines(), /调用 zz_probe/)).toHaveLength(2);
 
     await s.ctrl('o');
     expect(linesWith(s.lines(), '调用了 3 个工具：执行命令 2、其他 1')).toHaveLength(1);
+    expect(linesWith(s.lines(), '执行了 2 条命令')).toHaveLength(1);
     expect(linesWith(s.lines(), '执行 ls')).toEqual([]);
   });
 
@@ -315,7 +319,7 @@ describe('一轮的几段回复与工具调用', () => {
     expect(linesWith(s.lines(), '调用 zz_ask · 没批准'), s.frame()).toHaveLength(1);
   });
 
-  it('这一轮还在跑、这一组在最后一段末尾：三行都在；回复之后收成一行', async () => {
+  it('这一轮还在跑、这一批在最后一段末尾：三行都在；回复之后收成一行', async () => {
     const s = await setup(n =>
       n === 1 ? calls(run('c1', 'ls'), run('c2', 'pwd'), call('c3', PROBE)) : { content: '<做完了>' },
     );
@@ -335,7 +339,7 @@ describe('一轮的几段回复与工具调用', () => {
     expect(linesWith(s.lines(), '执行 ls')).toEqual([]);
   });
 
-  it('两次调用之间夹着思考：三个调用连同思考收成一行；思考的文字展开也不画', async () => {
+  it('两批调用之间夹着思考：前一批收成一行，带着思考的那次回复发出的一个调用单独一行；思考的文字展开也不画', async () => {
     const s = await setup(
       n =>
         [
@@ -347,14 +351,15 @@ describe('一轮的几段回复与工具调用', () => {
     await s.say('<跑三个>');
     await s.shown('<做完了>');
     await settle();
-    expect(linesWith(s.lines(), '调用了 3 个工具：执行命令 2、其他 1'), s.frame()).toHaveLength(1);
+    expect(linesWith(s.lines(), '执行了 2 条命令'), s.frame()).toHaveLength(1);
+    expect(linesWith(s.lines(), /调用 zz_probe · \d+\.\d 秒/)).toHaveLength(1);
     expect(s.frame()).not.toContain('<想一想>');
     await s.ctrl('o');
     expect(linesWith(s.lines(), '执行 ls')).toHaveLength(1);
     expect(s.frame()).not.toContain('<想一想>');
   });
 
-  it('一轮在跑时打字插进这一轮：三个调用仍收成一行，插进的那句排在这一组之后，不把它切开', async () => {
+  it('一轮在跑时打字插进这一轮：模型那次回复发出的两个调用仍收成一行，插进的那句排在这一批之后，不把它切开', async () => {
     const s = await setup(
       n => [calls(run('c1', 'ls')), calls(run('c2', 'pwd'), call('c3', PROBE)), { content: '<做完了>' }][n - 1],
     );
@@ -367,13 +372,15 @@ describe('一轮的几段回复与工具调用', () => {
     await s.shown('<做完了>');
     await settle();
     const lines = s.lines();
-    const group = lines.findIndex(line => line.includes('调用了 3 个工具：执行命令 2、其他 1'));
+    const single = lines.findIndex(line => line.includes('执行 ls'));
+    const group = lines.findIndex(line => line.includes('调用了 2 个工具：执行命令 1、其他 1'));
     const echo = lines.findIndex(line => line.includes('<插一句>'));
     const reply = lines.findIndex(line => line.includes('<做完了>'));
-    expect(group, s.frame()).toBeGreaterThanOrEqual(0);
+    expect(single, s.frame()).toBeGreaterThanOrEqual(0);
+    expect(group).toBeGreaterThan(single);
     expect(echo).toBeGreaterThan(group);
     expect(reply).toBeGreaterThan(echo);
-    expect(linesWith(lines, '执行 ls')).toEqual([]);
+    expect(linesWith(lines, '执行 pwd')).toEqual([]);
   });
 
   it('聊天区超过 300 项时最早的被裁掉，在跑的这一轮的条目照常更新', async () => {
@@ -423,7 +430,7 @@ describe('一轮的几段回复与工具调用', () => {
     expect(linesWith(s.lines(), '<前半段>'), s.frame()).toHaveLength(1);
   });
 
-  it('一轮自己的条目超过 300 项：最早的被裁掉，还在跑时末尾那一组照样不收；回合收尾之后收成一行', async () => {
+  it('一轮自己的条目超过 300 项：最早的被裁掉，还在跑时只有末尾那一批不收；回合收尾之后它也收起', async () => {
     const ROUNDS = 101;
     const s = await setup(n =>
       n <= ROUNDS ? calls(call(`a${n}`, PROBE), call(`b${n}`, PROBE), call(`c${n}`, PROBE)) : { content: '<完>' },
@@ -432,12 +439,13 @@ describe('一轮的几段回复与工具调用', () => {
     await s.say('<开一轮>');
     await held.entered;
     await settle();
-    expect(s.frame()).not.toContain('调用了');
-    expect(linesWith(s.lines(), /调用 zz_probe · \d+\.\d 秒/).length).toBeGreaterThan(3);
+    expect(linesWith(s.lines(), /调用 zz_probe · \d+\.\d 秒/), s.frame()).toHaveLength(3);
+    expect(linesWith(s.lines(), '调用了 3 个工具').length).toBeGreaterThan(1);
     held.release();
     await s.shown('<完>');
     await settle();
-    expect(linesWith(s.lines(), /调用了 \d+ 个工具/), s.frame()).toHaveLength(1);
+    expect(linesWith(s.lines(), /调用 zz_probe/), s.frame()).toEqual([]);
+    expect(linesWith(s.lines(), '调用了 3 个工具').length).toBeGreaterThan(1);
   });
 
   it('重新订阅、快照还没回时这一轮收尾：快照之后补发的推送照样接上，工具行写出用时，她的回复只有一份', async () => {

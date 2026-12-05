@@ -344,6 +344,7 @@ describe('审批卡', () => {
       'session/subscribe': () =>
         snapshot([
           toolCall('c1', 'exec', {
+            batch: 'b1',
             display: { kind: 'command', command: 'make' },
             approvalId: 'ap1',
             settlement: {
@@ -354,6 +355,7 @@ describe('审批卡', () => {
             },
           }),
           toolCall('c2', 'exec', {
+            batch: 'b1',
             status: 'denied',
             display: { kind: 'command', command: 'rm -rf build' },
             approvalId: 'ap2',
@@ -365,6 +367,7 @@ describe('审批卡', () => {
             },
           }),
           toolCall('c3', 'exec', {
+            batch: 'b1',
             status: 'denied',
             display: { kind: 'command', command: 'sleep 9' },
             approvalId: 'ap3',
@@ -373,7 +376,7 @@ describe('审批卡', () => {
         ]),
     });
     const log = within(await timeline());
-    // 三条都结算了，连续三条收成一行：点开看
+    // 三条都结算了，同一批收成一行：点开看
     fireEvent.click(log.getByRole('button', { name: '执行了 3 条命令' }));
     expect(log.getByRole('button', { name: /执行 make/ }).textContent).toContain('已批准 · 09:05');
     expect(log.getByRole('button', { name: /执行 rm -rf build/ }).textContent).toContain('已拒绝 · 09:05');

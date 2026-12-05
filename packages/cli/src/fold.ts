@@ -1,9 +1,9 @@
 // ════════════════════════════════════════════════════════════
 // 终端聊天区里工具调用的画法：收起的规则，与工具调用的一行。
 // 收起规则与 plugin-webui-client 的 workbench/fold.ts 是同一份（同名），终端这份按本包的 MIT 发布，两份由
-// test/architecture/tool-call-fold-parity.test.ts 钉住；收起是界面的取舍，不进会话协议。规则：一段里连续到 COLLAPSE_FROM 个的
-// 工具调用（夹着的思考一起）收成一行，按展示种类计数；其中有等审批、失败或还在跑的（含转到后台、后台任务还在跑的），或者是还在
-// 跑的这一轮最后一段末尾那一组，不收，免得藏掉要看的东西。
+// test/architecture/tool-call-fold-parity.test.ts 钉住；收起是界面的取舍，不进会话协议。规则：一段里挨着的同一批工具调用（会话
+// 协议的 batch：模型一次回复里发出的）两个起收成一行，按展示种类计数，别的条目把一批隔开；其中有等审批、失败或还在跑的（含转到
+// 后台、后台任务还在跑的），或者是还在跑的这一轮最后一段末尾那一批，不收，免得藏掉要看的东西。
 // 工具调用的一行前半写做了什么（同 WebUI 工具卡的那一行，来自参数的文字经审批契约的清洗；终端按行画，换行与制表符也写成转义），
 // 后半写状态，完成的写用时（与 WebUI 工具卡同一写法）
 // ════════════════════════════════════════════════════════════
@@ -16,15 +16,11 @@ import { t } from './texts.js';
 type Item<K extends TimelineItem['kind']> = Extract<TimelineItem, { kind: K }>;
 export type ToolCallItem = Item<'tool-call'>;
 type Display = NonNullable<ToolCallItem['display']>;
-type Process = ToolCallItem | Item<'reasoning'>;
 /** 一段里的条目：回合条目不在段里 */
 export type Entry = Exclude<TimelineItem, Item<'turn'>>;
 
-/** 一段里的一项：一个条目，或收成一行的一组工具调用与夹着的思考 */
-export type Row = { item: Entry } | { group: Process[] };
-
-/** 连续这么多个工具调用收成一行 */
-const COLLAPSE_FROM = 3;
+/** 一段里的一项：一个条目，或收成一行的同一批工具调用 */
+export type Row = { item: Entry } | { group: ToolCallItem[] };
 
 /** 认得的展示：种类按加法扩展，会话服务比终端新时会发来认不出的种类，当没声明 */
 function displayOf({ display }: ToolCallItem): Display | undefined {
@@ -45,20 +41,20 @@ const holding = (call: ToolCallItem, taskRunning: (taskId: string) => boolean) =
 /** 一段的各行；live 是这一段是还在跑的这一轮的最后一段 */
 export function rowsOf(items: readonly Entry[], live: boolean, taskRunning: (taskId: string) => boolean): Row[] {
   const rows: Row[] = [];
-  let run: Process[] = [];
+  /** 挨着的同一批工具调用：两个起收成一行 */
+  let batch: ToolCallItem[] = [];
   const flush = (atEnd: boolean) => {
-    const calls = run.filter(item => item.kind === 'tool-call');
-    const held = calls.some(call => holding(call, taskRunning));
-    if (calls.length >= COLLAPSE_FROM && !held && !(live && atEnd)) rows.push({ group: run });
-    else rows.push(...run.map(item => ({ item })));
-    run = [];
+    if (batch.length >= 2 && !batch.some(call => holding(call, taskRunning)) && !(live && atEnd)) {
+      rows.push({ group: batch });
+    } else rows.push(...batch.map(item => ({ item })));
+    batch = [];
   };
   for (const item of items) {
-    if (item.kind === 'tool-call' || item.kind === 'reasoning') run.push(item);
-    else {
-      flush(false);
-      rows.push({ item });
-    }
+    // 没有批次的工具调用与别的条目各占一行，并把这一批隔开
+    const call = item.kind === 'tool-call' && item.batch !== undefined ? item : undefined;
+    if (call?.batch !== batch[0]?.batch) flush(false);
+    if (call) batch.push(call);
+    else rows.push({ item });
   }
   flush(true);
   return rows;

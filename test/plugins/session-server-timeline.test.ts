@@ -44,6 +44,7 @@ import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/in
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import triggerPolicyPlugin from '../../packages/plugin-trigger-policy/src/index.js';
 import {
+  type ContentSegment,
   type IncomingMessage,
   type Message,
   type OutboundDeliveryResult,
@@ -352,6 +353,9 @@ async function setup({
         inside(() => host.events.use.emit('tool:output', { sessionId, turnId, callId, text })),
       /** 一次定稿校验（persona 等在这里决定要不要重试） */
       replyCheck: () => inside(() => host.hooks.use.run('agent:reply:before', { content: '', sessionId, attempt: 0 })),
+      /** 模型回了一次（agent:llm:after）：之后开始的工具调用是这次回复发出的一批 */
+      modelReplied: () =>
+        inside(() => host.hooks.use.run('agent:llm:after', { response: { content: null }, messages: [] })),
       reply: (content: string, extra: Partial<OutgoingMessage> = {}) => {
         const out: OutgoingMessage = { content, sessionId, platform: message.platform, source: 'agent', ...extra };
         return inside(() => host.events.use.emit('outbound:message', out)).then(() => out);
@@ -431,7 +435,14 @@ describe('订阅与快照', () => {
       expect.objectContaining({ kind: 'user-message', text: '第二问', entry: 'opened' }),
       { kind: 'reasoning', text: '想一想' },
       { kind: 'agent-message', text: '我来查', attachments: [] },
-      { kind: 'tool-call', name: 'exec', args: { command: 'ls' }, status: 'running', output: 'a.txt\n' },
+      {
+        kind: 'tool-call',
+        name: 'exec',
+        args: { command: 'ls' },
+        status: 'running',
+        output: 'a.txt\n',
+        batch: expect.any(String),
+      },
       { kind: 'turn' },
     ]);
 
@@ -465,6 +476,7 @@ describe('订阅与快照', () => {
         output: 'a.txt\nb.txt\n',
         result: '{"exitCode":0}',
         durationMs: expect.any(Number),
+        batch: expect.any(String),
       },
       {
         kind: 'agent-message',
@@ -1318,6 +1330,36 @@ describe('条目', () => {
     const item = c.timeline(s.id, sub).find(i => i.itemId === 'c1');
     const lines = item?.kind === 'tool-call' && item.display?.kind === 'file-change' ? item.display.hunks[0].lines : [];
     expect(lines).toEqual([...side('旧').map(removed), ...side('新').map(added)]);
+  });
+
+  it('工具卡带它所在的一批（batch）：模型同一次回复里发出的调用相同，下一次回复发出的不同；还在生成参数的没有', async () => {
+    const { server, sm, openTurn } = await setup();
+    const s = await sm.createSession({ name: 'S' });
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(s.id);
+    const batchOf = (itemId: string) => {
+      const item = c.timeline(s.id, sub).find(i => i.itemId === itemId);
+      return item?.kind === 'tool-call' ? item.batch : 'missing';
+    };
+    const t = openTurn(s.id);
+    await t.ask();
+    await t.generating('c1', 'probe', 0);
+    await t.generating('c2', 'probe', 1);
+    expect([batchOf('c1'), batchOf('c2')]).toEqual([undefined, undefined]);
+    await t.modelReplied();
+    await t.toolStart('c1', 'probe');
+    await t.toolStart('c2', 'probe');
+    await t.toolEnd('c1', 'probe', 'ok');
+    await t.toolEnd('c2', 'probe', 'ok');
+    await t.modelReplied();
+    await t.toolStart('c3', 'probe');
+    await t.toolEnd('c3', 'probe', 'ok');
+    await t.finish('silent');
+    expect(batchOf('c1')).toEqual(expect.any(String));
+    expect(batchOf('c2')).toBe(batchOf('c1'));
+    expect(batchOf('c3')).toEqual(expect.any(String));
+    expect(batchOf('c3')).not.toBe(batchOf('c1'));
   });
 
   it('模型生成参数期间工具卡已出现：只有工具名，状态 generating；开始执行时同一张卡转为 running；生成了却没执行的在回合结束时以失败收尾，标 notExecuted、没有结果', async () => {
@@ -2879,6 +2921,70 @@ describe('历史', () => {
     }
   });
 
+  it('历史里的工具卡同样分批：发出它的那条带工具调用的回复相同的一批（模型在后一步重用了调用 id 也按发出它的那一步认），别的组里同一位次的一步另成一批，新旧两种存档格式一样；没记调用 id 的没有', async () => {
+    const { server, sm, archive } = await setup();
+    const step = (id: string, ...calls: string[]): Message => ({
+      role: 'assistant',
+      content: '',
+      metadata: { turnId: id },
+      toolCalls: calls.map(call => ({ id: call, type: 'function', function: { name: 'probe', arguments: '{}' } })),
+    });
+    const result = (turnId: string, toolCallId: string, callId?: string): Message => ({
+      role: 'tool',
+      content: 'ok',
+      toolCallId,
+      metadata: { turnId, ...(callId === undefined ? {} : { callId }) },
+    });
+    const reply = (turnId: string, timeline: boolean, segments: ContentSegment[]): Message => ({
+      role: 'assistant',
+      content: '好了',
+      metadata: { turnId },
+      ...(timeline && { segments: [...segments, { type: 'text', content: '好了' }] }),
+    });
+    const sessions: Record<string, Message[]> = {};
+    for (const timeline of [true, false]) {
+      const s = await sm.createSession({ name: timeline ? '新格式' : '旧格式' });
+      const turnId = `t-${s.id}`;
+      const next = `t2-${s.id}`;
+      const messages: Message[] = [
+        step(turnId, 'm1', 'm2'),
+        result(turnId, 'm1', 'c1'),
+        result(turnId, 'm2', 'c2'),
+        step(turnId, 'm1'),
+        result(turnId, 'm1', 'c3'),
+        step(turnId, 'm9'),
+        result(turnId, 'm9'),
+        reply(turnId, timeline, [
+          { type: 'tool_call', name: 'probe', args: {}, result: 'ok', callId: 'c1' },
+          { type: 'tool_call', name: 'probe', args: {}, result: 'ok', callId: 'c2' },
+          { type: 'tool_call', name: 'probe', args: {}, result: 'ok', callId: 'c3' },
+          { type: 'tool_call', name: 'probe', args: {}, result: 'ok' },
+        ]),
+        step(next, 'm1'),
+        result(next, 'm1', 'c5'),
+        reply(next, timeline, [{ type: 'tool_call', name: 'probe', args: {}, result: 'ok', callId: 'c5' }]),
+      ];
+      for (const [index, message] of messages.entries())
+        await archive.saveMessage(s.id, { ...message, timestamp: index + 1 });
+      sessions[s.id] = messages;
+    }
+    const c = client(server());
+    await c.init();
+    for (const sessionId of Object.keys(sessions)) {
+      const { items } = await c.call('session/history', { sessionId });
+      const batches = items.flatMap(i => (i.kind === 'tool-call' ? [i.batch] : []));
+      expect(batches, sessionId).toHaveLength(5);
+      const [first, second, third, fourth, fifth] = batches;
+      expect(first).toEqual(expect.any(String));
+      expect(second).toBe(first);
+      expect(third).toEqual(expect.any(String));
+      expect(third).not.toBe(first);
+      expect(fourth).toBeUndefined();
+      expect(fifth).toEqual(expect.any(String));
+      expect(fifth, '下一轮那一组的第一步').not.toBe(first);
+    }
+  });
+
   it('session/history 由存档归并：before 往前翻页，一轮的工具调用组不拆在两页；会话不存在回 not-found', async () => {
     const { server, sm, archive } = await setup();
     const s = await sm.createSession({ name: 'S' });
@@ -3796,6 +3902,35 @@ describe('接 agent 与网关', () => {
         uploaded(s.id, 'image', during, 'png'),
       ),
     );
+  });
+
+  it('经 agent 跑的一轮：模型一次回复里发出的两个调用同一批，下一次回复发出的另成一批；刷新后的历史分得一样', async () => {
+    const twoCalls: ChatResponse = {
+      content: '',
+      toolCalls: [
+        { id: 'a', type: 'function', function: { name: PROBE, arguments: '{"q":1}' } },
+        { id: 'b', type: 'function', function: { name: PROBE, arguments: '{"q":2}' } },
+      ],
+    };
+    const { host, s, c, sub, turnItems } = await startAgent(
+      [twoCalls, callProbe, { content: '查好了' }],
+      async () => 'ok',
+    );
+    await c.call('turn/send', { sessionId: s.id, content: '帮我查' });
+    await vi.waitFor(() => expect(turnItems().at(-1)).toMatchObject({ outcome: 'replied' }));
+    const batches = (items: SessionItem[]) => items.flatMap(i => (i.kind === 'tool-call' ? [i.batch] : []));
+    const grouping = (items: SessionItem[]) => {
+      const [first, second, third] = batches(items);
+      return [first === second, second === third];
+    };
+    const live = c.timeline(s.id, sub);
+    expect(batches(live)).toEqual([expect.any(String), expect.any(String), expect.any(String)]);
+    expect(grouping(live)).toEqual([true, false]);
+    const fresh = client(host.sessionProtocol.use);
+    await fresh.init();
+    const history = (await fresh.subscribe(s.id)).snapshot.items;
+    expect(batches(history)).toEqual([expect.any(String), expect.any(String), expect.any(String)]);
+    expect(grouping(history)).toEqual([true, false]);
   });
 
   it('turn/send 进 agent：回合 id 贯通各条目，tool-call 的 itemId 就是工具上下文的 callId；结束后新快照的历史与实时条目一致，回复带的模型与这一轮的 token 也一致', async () => {

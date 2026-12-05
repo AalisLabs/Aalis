@@ -57,8 +57,8 @@ const uses = {
   /** 历史从存档归并 */
   memory,
   /**
-   * 回合进出（agent:turn:before、agent:turn:after）与定稿校验（agent:reply:before）拼出在途条目，工具结果落库前
-   * （agent:tool:after）写上历史要还原的结局；memory:clear 之后重新取快照
+   * 回合进出（agent:turn:before、agent:turn:after）、模型的每次回复（agent:llm:after，工具调用按它分批）与定稿校验
+   * （agent:reply:before）拼出在途条目，工具结果落库前（agent:tool:after）写上历史要还原的结局；memory:clear 之后重新取快照
    */
   hooks,
   /** session:* 事件推列表增量，agent、工具、存档的写入与记忆改写的事件推条目（含 agent:queue 报的排着的输入） */
@@ -335,6 +335,10 @@ async function run(caps: Caps): Promise<void> {
         await timeline.toolMetadata(turnId, callId, signal?.aborted === true, data.result, taskId),
       );
     }
+    await next();
+  });
+  hooks.use.middleware('agent:llm:after', async (_data, next) => {
+    timeline.modelReplied();
     await next();
   });
   hooks.use.middleware('agent:reply:before', async (_data, next) => {

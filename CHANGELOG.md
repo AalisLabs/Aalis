@@ -1134,6 +1134,12 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-session-server：人设要求结构化输出时，她的回复在时间线上原先显示整串 JSON 信封；实时推送里回复发出时换成发往平台的正文（`outbound:message` 的 `content`，与 QQ 收到的同一份），流式期间照旧是模型的原样输出；历史里取 agent 记下的可见正文（存档元数据 `VisibleContent`），没记的照存档的正文。人设开着「客户端渲染 JSON」时平台收到的是整串 JSON，实时推送照它显示，历史里显示可见正文。
 - @aalis/api-session-protocol：`agent-message` 的说明写明一轮的回复写发往平台的正文（只改说明，形状与协议号不变）。
 
+### 时间线的工具调用按批收起
+
+- @aalis/api-session-protocol：`tool-call` 条目加 `batch`（可选），模型同一次回复里发出的调用相同、别的不同；开始执行时带上，还在生成参数的、生成了却没有执行的、旧存档里没记调用 id 的没有。只加字段，协议号不变。
+- @aalis/plugin-session-server：实时推送按 `agent:llm:after` 给工具卡分批；历史按发出调用的那条回复分批（工具结果的 `toolCallId` 对回带这个调用的回复）。
+- @aalis/plugin-webui-client、@aalis/cli：工具调用的收起规则由「一段里连续 3 个起（夹着的思考一起）」改成「挨着的同一批两个起」：不同批的分开收，思考与别的条目把一批隔开，没有 `batch` 的不收；有等审批、失败、还在跑的不收与还在跑的一轮末尾那一批不收照旧。两边仍是同一条规则。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

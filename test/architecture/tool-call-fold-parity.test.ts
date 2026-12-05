@@ -28,7 +28,7 @@ const tool = (itemId: string, name: string, fields: Partial<ToolCall> = {}): Too
 });
 const command = (itemId: string, line: string, fields: Partial<ToolCall> = {}) =>
   tool(itemId, 'exec', { display: { kind: 'command', command: line }, ...fields });
-const edit = (itemId: string, path: string) =>
+const edit = (itemId: string, path: string, fields: Partial<ToolCall> = {}) =>
   tool(itemId, 'file_edit', {
     display: {
       kind: 'file-change',
@@ -42,9 +42,10 @@ const edit = (itemId: string, path: string) =>
         },
       ],
     },
+    ...fields,
   });
-const unknown = (itemId: string) =>
-  tool(itemId, 'zz_fetch', { display: { kind: 'zz-fetch' } as unknown as ToolCall['display'] });
+const unknown = (itemId: string, batch: string) =>
+  tool(itemId, 'zz_fetch', { batch, display: { kind: 'zz-fetch' } as unknown as ToolCall['display'] });
 const reasoning = (itemId: string): Item => ({ kind: 'reasoning', itemId, turnId: 't1', at: AT, text: '想' });
 const said = (itemId: string): Item => ({
   kind: 'agent-message',
@@ -67,21 +68,35 @@ const asked = (itemId: string): Item => ({
 /** [名字, 一段的条目, 是还在跑的这一轮的最后一段, 还在跑的后台任务] */
 const CASES: Array<[string, Item[], boolean, string[]]> = [
   [
-    '按展示种类计数，夹着的思考一起收；写给用户的正文切开；2 个不收',
+    '同一批的收成一行，按展示种类计数；挨着的不同批分开收；一批只有一个的不收；思考与写给用户的正文不收',
     [
       asked('u1'),
-      command('c1', 'ls'),
       reasoning('r1'),
-      edit('c2', 'a.ts'),
-      tool('c3', 'web_search'),
-      command('c4', 'pwd'),
+      command('c1', 'ls', { batch: 'b1' }),
+      edit('c2', 'a.ts', { batch: 'b1' }),
+      tool('c3', 'web_search', { batch: 'b1' }),
+      command('c4', 'pwd', { batch: 'b1' }),
+      command('c5', 'git status', { batch: 'b2' }),
+      command('c6', 'git diff', { batch: 'b2' }),
+      command('c7', 'npm test', { batch: 'b3' }),
+      reasoning('r2'),
+      command('c8', 'npm run lint', { batch: 'b4' }),
       said('a1'),
-      command('c5', 'git status'),
-      command('c6', 'git diff'),
-      said('a2'),
-      command('c7', 'npm test'),
-      command('c8', 'npm run lint'),
-      command('c9', 'npm run build'),
+    ],
+    false,
+    [],
+  ],
+  [
+    '同一批被别的条目隔开的分开收；没有批次的（还在生成参数、存档里没记调用 id 的）不收',
+    [
+      command('c1', 'a1', { batch: 'b1' }),
+      command('c2', 'a2', { batch: 'b1' }),
+      asked('u1'),
+      command('c3', 'a3', { batch: 'b1' }),
+      command('c4', 'a4', { batch: 'b1' }),
+      said('m1'),
+      command('n1', 'n1'),
+      command('n2', 'n2'),
     ],
     false,
     [],
@@ -89,53 +104,44 @@ const CASES: Array<[string, Item[], boolean, string[]]> = [
   [
     '只有改文件的一组、只有通用调用的一组',
     [
-      edit('f1', 'a.ts'),
-      edit('f2', 'b.ts'),
-      edit('f3', 'c.ts'),
-      said('m1'),
-      tool('g1', 'zz_a'),
-      tool('g2', 'zz_b'),
-      tool('g3', 'zz_c'),
+      edit('f1', 'a.ts', { batch: 'b1' }),
+      edit('f2', 'b.ts', { batch: 'b1' }),
+      edit('f3', 'c.ts', { batch: 'b1' }),
+      tool('g1', 'zz_a', { batch: 'b2' }),
+      tool('g2', 'zz_b', { batch: 'b2' }),
     ],
     false,
     [],
   ],
   [
     '认不出的展示种类算作其他',
-    [unknown('k1'), said('m1'), unknown('k2'), unknown('k3'), command('k4', 'ls')],
+    [unknown('k1', 'b1'), unknown('k2', 'b2'), unknown('k3', 'b2'), command('k4', 'ls', { batch: 'b2' })],
     false,
     [],
   ],
   [
     '有待审批、失败、运行中、正在生成的不收，被停止的照收',
     [
-      command('c1', 'a1'),
-      command('c2', 'a2'),
-      command('c3', 'a3', { status: 'failed' }),
-      said('m1'),
-      command('c4', 'b1'),
-      command('c5', 'b2', { approvalId: 'ap-1' }),
-      command('c6', 'b3'),
-      said('m2'),
-      command('c7', 'c1'),
-      command('c8', 'c2', { status: 'aborted' }),
-      command('c9', 'c3'),
-      said('m3'),
-      command('e1', 'e1'),
-      command('e2', 'e2', { status: 'running' }),
-      command('e3', 'e3'),
-      said('m4'),
+      command('c1', 'a1', { batch: 'b1' }),
+      command('c2', 'a2', { batch: 'b1', status: 'failed' }),
+      command('c4', 'b1', { batch: 'b2' }),
+      command('c5', 'b2', { batch: 'b2', approvalId: 'ap-1' }),
+      command('c7', 'c1', { batch: 'b3' }),
+      command('c8', 'c2', { batch: 'b3', status: 'aborted' }),
+      command('e1', 'e1', { batch: 'b4' }),
+      command('e2', 'e2', { batch: 'b4', status: 'running' }),
       tool('g1', 'zz', { status: 'generating' }),
-      command('g2', 'g2'),
-      command('g3', 'g3'),
-      said('m5'),
-      command('s1', 's1', { approvalId: 'ap-2', settlement: { state: 'approved', source: 'answer', at: AT } }),
+      command('s1', 's1', {
+        batch: 'b5',
+        approvalId: 'ap-2',
+        settlement: { state: 'approved', source: 'answer', at: AT },
+      }),
       command('s2', 's2', {
+        batch: 'b5',
         status: 'denied',
         approvalId: 'ap-3',
         settlement: { state: 'denied', source: 'answer', at: AT },
       }),
-      command('s3', 's3'),
     ],
     false,
     [],
@@ -143,26 +149,30 @@ const CASES: Array<[string, Item[], boolean, string[]]> = [
   [
     '转到后台、任务还在跑的不收，任务结束的照收',
     [
-      command('b1', 'b1', { taskId: 'task-1' }),
-      command('b2', 'b2'),
-      command('b3', 'b3'),
-      said('m1'),
-      command('b4', 'b4', { taskId: 'task-2' }),
-      command('b5', 'b5'),
-      command('b6', 'b6'),
+      command('b1', 'b1', { batch: 'b1', taskId: 'task-1' }),
+      command('b2', 'b2', { batch: 'b1' }),
+      command('b4', 'b4', { batch: 'b2', taskId: 'task-2' }),
+      command('b5', 'b5', { batch: 'b2' }),
     ],
     false,
     ['task-1'],
   ],
   [
-    '还在跑的这一轮最后一段末尾那一组不收',
-    [asked('u1'), command('d1', 'd1'), command('d2', 'd2'), command('d3', 'd3')],
+    '还在跑的这一轮最后一段末尾那一批不收',
+    [asked('u1'), command('d1', 'd1', { batch: 'b1' }), command('d2', 'd2', { batch: 'b1' })],
     true,
     [],
   ],
   [
-    '还在跑的这一轮最后一段：末尾之前的一组照收',
-    [command('c1', 'ls'), command('c2', 'pwd'), command('c3', 'whoami'), asked('u2'), command('c4', 'date')],
+    '还在跑的这一轮最后一段：末尾之前的各批照收',
+    [
+      command('c1', 'ls', { batch: 'b1' }),
+      command('c2', 'pwd', { batch: 'b1' }),
+      command('c3', 'whoami', { batch: 'b2' }),
+      command('c4', 'id', { batch: 'b2' }),
+      command('c5', 'date', { batch: 'b3' }),
+      command('c6', 'uname', { batch: 'b3' }),
+    ],
     true,
     [],
   ],
@@ -170,10 +180,8 @@ const CASES: Array<[string, Item[], boolean, string[]]> = [
 
 const idsOf = (rows: ReadonlyArray<{ item: Item } | { group: readonly Item[] }>) =>
   rows.map(row => ('group' in row ? row.group.map(item => item.itemId) : row.item.itemId));
-const groupsOf = <R extends { item: unknown } | { group: readonly Item[] }>(rows: readonly R[]) =>
-  rows.flatMap(row =>
-    'group' in row ? [row.group.filter((item): item is ToolCall => item.kind === 'tool-call')] : [],
-  );
+const groupsOf = <G>(rows: ReadonlyArray<{ item: unknown } | { group: G }>) =>
+  rows.flatMap(row => ('group' in row ? [row.group] : []));
 
 /** 原文与英文：WebUI 的语言链，与终端按同一条链渲染文字对象 */
 const LANGUAGES = [

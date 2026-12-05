@@ -560,9 +560,8 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
    */
   private rowLines(row: Row): string[] {
     if ('group' in row) {
-      const calls = row.group.filter((item): item is ToolCallItem => item.kind === 'tool-call');
-      if (this.expanded) return calls.map(call => this.callLine(call));
-      return [this.formatCont() + chalk.gray(this.deps.localize(groupSummary(calls)))];
+      if (this.expanded) return row.group.map(call => this.callLine(call));
+      return [this.formatCont() + chalk.gray(this.deps.localize(groupSummary(row.group)))];
     }
     const { item } = row;
     switch (item.kind) {

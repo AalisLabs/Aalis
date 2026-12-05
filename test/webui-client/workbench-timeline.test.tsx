@@ -1474,7 +1474,7 @@ describe('时间线', () => {
 describe('收起、没有回复与运行指示', () => {
   const command = (itemId: string, line: string, fields: Parameters<typeof toolCall>[2] = {}) =>
     toolCall(itemId, 'exec', { display: { kind: 'command', command: line }, ...fields });
-  const edit = (itemId: string, path: string) =>
+  const edit = (itemId: string, path: string, fields: Parameters<typeof toolCall>[2] = {}) =>
     toolCall(itemId, 'file_edit', {
       display: {
         kind: 'file-change',
@@ -1488,57 +1488,65 @@ describe('收起、没有回复与运行指示', () => {
           },
         ],
       },
+      ...fields,
     });
 
-  it('连续 3 个以上的工具调用收成一行（按展示种类计数，夹着的思考一起收），点开看每一条；2 个不收；收起的内容不在页面上；写给用户的正文不收', async () => {
+  it('模型一次回复里发出的一批工具调用收成一行（按展示种类计数），点开看每一条；挨着的不同批分开收，一批只有一个的与没有批次的不收；思考与写给用户的正文不收；收起的内容不在页面上', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
         snapshot([
           userMessage('u1', '整理一下'),
           turn('t1', { outcome: 'replied' }),
-          command('c1', 'ls'),
-          reasoning('r1', '再看看文件'),
-          edit('c2', 'a.ts'),
-          toolCall('c3', 'web_search'),
-          command('c4', 'pwd'),
+          reasoning('r1', '先看看文件'),
+          command('c1', 'ls', { batch: 'b1' }),
+          edit('c2', 'a.ts', { batch: 'b1' }),
+          toolCall('c3', 'web_search', { batch: 'b1' }),
+          command('c4', 'pwd', { batch: 'b1' }),
+          command('c5', 'git status', { batch: 'b2' }),
+          command('c6', 'git diff', { batch: 'b2' }),
+          command('c7', 'npm test', { batch: 'b3' }),
           agentMessage('a1', '中间说一句'),
-          command('c5', 'git status'),
-          command('c6', 'git diff'),
+          command('n1', 'whoami'),
+          command('n2', 'id'),
           agentMessage('a2', '做完了'),
-          userMessage('u2', '再跑三条'),
+          userMessage('u2', '再跑两条'),
           turn('t2', { outcome: 'replied' }),
-          command('c7', 'npm test'),
-          command('c8', 'npm run lint'),
-          command('c9', 'npm run build'),
+          command('c8', 'npm run lint', { turnId: 't2', batch: 'b4' }),
+          command('c9', 'npm run build', { turnId: 't2', batch: 'b4' }),
         ]),
     });
     const log = within(await timeline());
     const mixed = log.getByRole('button', { name: '调用了 4 个工具：执行命令 2、改动文件 1、其他 1' });
     expect(mixed.getAttribute('aria-expanded')).toBe('false');
-    for (const name of [/执行 ls/, /修改 a\.ts/, /调用 web_search/, /执行 pwd/, /思考/]) {
+    for (const name of [/执行 ls/, /修改 a\.ts/, /调用 web_search/, /执行 pwd/, /执行 git status/, /执行 git diff/]) {
       expect(log.queryByRole('button', { name }), String(name)).toBeNull();
     }
+    expect(log.getByRole('button', { name: /思考/ }), '思考不随这一批收起').toBeTruthy();
+    expect(log.getAllByRole('button', { name: '执行了 2 条命令' })).toHaveLength(2);
+    expect(log.getByRole('button', { name: /执行 npm test/ }), '一批只有一个').toBeTruthy();
     expect(log.getByText('中间说一句')).toBeTruthy();
-    expect(log.getByRole('button', { name: /执行 git status/ })).toBeTruthy();
-    expect(log.getByRole('button', { name: /执行 git diff/ })).toBeTruthy();
-    expect(log.getByRole('button', { name: '执行了 3 条命令' })).toBeTruthy();
-    expect(log.queryByRole('button', { name: /执行 npm test/ })).toBeNull();
+    expect(log.getByRole('button', { name: /执行 whoami/ }), '没有批次').toBeTruthy();
+    expect(log.getByRole('button', { name: /执行 id/ })).toBeTruthy();
+    expect(log.queryByRole('button', { name: /执行 npm run lint/ })).toBeNull();
 
     fireEvent.click(mixed);
     expect(mixed.getAttribute('aria-expanded')).toBe('true');
-    for (const name of [/执行 ls/, /修改 a\.ts/, /调用 web_search/, /执行 pwd/, /思考/]) {
+    for (const name of [/执行 ls/, /修改 a\.ts/, /调用 web_search/, /执行 pwd/]) {
       expect(log.getByRole('button', { name }), String(name)).toBeTruthy();
     }
+    expect(log.queryByRole('button', { name: /执行 git status/ }), '另一批照旧收着').toBeNull();
     fireEvent.click(main().getByRole('button', { name: '全部展开' }));
-    expect(log.getByRole('button', { name: /执行 npm test/ })).toBeTruthy();
+    expect(log.getByRole('button', { name: /执行 git status/ })).toBeTruthy();
+    expect(log.getByRole('button', { name: /执行 npm run lint/ })).toBeTruthy();
     fireEvent.click(main().getByRole('button', { name: '全部折叠' }));
     expect(log.queryByRole('button', { name: /执行 ls/ })).toBeNull();
-    expect(log.queryByRole('button', { name: /执行 npm test/ })).toBeNull();
+    expect(log.queryByRole('button', { name: /执行 npm run lint/ })).toBeNull();
   });
 
-  it('认不出的展示种类（服务端比客户端新）走通用卡：单独的一张逐字列出参数，连续的收成一行算作其他', async () => {
-    const unknown = (itemId: string) =>
+  it('认不出的展示种类（服务端比客户端新）走通用卡：单独的一张逐字列出参数，同一批的收成一行算作其他', async () => {
+    const unknown = (itemId: string, batch: string) =>
       toolCall(itemId, 'zz_fetch', {
+        batch,
         args: { url: 'https://example.invalid' },
         display: { kind: 'zz-fetch', url: 'https://example.invalid' } as unknown as NonNullable<
           Parameters<typeof toolCall>[2]
@@ -1548,11 +1556,10 @@ describe('收起、没有回复与运行指示', () => {
       'session/subscribe': () =>
         snapshot([
           turn('t1', { outcome: 'replied' }),
-          unknown('k1'),
-          agentMessage('m1', '一'),
-          unknown('k2'),
-          unknown('k3'),
-          command('k4', 'ls'),
+          unknown('k1', 'b1'),
+          unknown('k2', 'b2'),
+          unknown('k3', 'b2'),
+          command('k4', 'ls', { batch: 'b2' }),
         ]),
     });
     const log = within(await timeline());
@@ -1569,12 +1576,11 @@ describe('收起、没有回复与运行指示', () => {
         'session/subscribe': () =>
           snapshot([
             turn('t1', { outcome: 'replied' }),
-            command('c1', 'ls'),
-            edit('c2', 'a.ts'),
-            toolCall('c3', 'web_search'),
-            command('c4', 'pwd'),
-            agentMessage('a1', 'done'),
-            command('c5', `echo ${'x'.repeat(80)}`),
+            command('c1', 'ls', { batch: 'b1' }),
+            edit('c2', 'a.ts', { batch: 'b1' }),
+            toolCall('c3', 'web_search', { batch: 'b1' }),
+            command('c4', 'pwd', { batch: 'b1' }),
+            command('c5', `echo ${'x'.repeat(80)}`, { batch: 'b2' }),
           ]),
       },
       language(['en']),
@@ -1584,31 +1590,28 @@ describe('收起、没有回复与运行指示', () => {
     expect(log.getByRole('button', { name: /^Run echo x{25}…\(25 characters omitted\)…x{30}$/ })).toBeTruthy();
   });
 
-  it('其中有待审批、失败或运行中的不收，被停止的（aborted）照收；还在跑的这一轮末尾那一组不收，收尾后收起', async () => {
+  it('其中有待审批、失败或运行中的不收，被停止的（aborted）照收；还在跑的这一轮末尾那一批不收，收尾后收起', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
         snapshot([
           turn('t1', { outcome: 'replied' }),
-          command('c1', 'a1'),
-          command('c2', 'a2'),
-          command('c3', 'a3', { status: 'failed' }),
-          agentMessage('m1', '一'),
-          command('c4', 'b1'),
-          command('c5', 'b2', { approvalId: 'ap-1' }),
-          command('c6', 'b3'),
-          agentMessage('m2', '二'),
-          command('c7', 'c1'),
-          command('c8', 'c2', { status: 'aborted' }),
-          command('c9', 'c3'),
-          agentMessage('m3', '三'),
-          command('e1', 'e1'),
-          command('e2', 'e2', { status: 'running' }),
-          command('e3', 'e3'),
+          command('c1', 'a1', { batch: 'b1' }),
+          command('c2', 'a2', { batch: 'b1' }),
+          command('c3', 'a3', { batch: 'b1', status: 'failed' }),
+          command('c4', 'b1', { batch: 'b2' }),
+          command('c5', 'b2', { batch: 'b2', approvalId: 'ap-1' }),
+          command('c6', 'b3', { batch: 'b2' }),
+          command('c7', 'c1', { batch: 'b3' }),
+          command('c8', 'c2', { batch: 'b3', status: 'aborted' }),
+          command('c9', 'c3', { batch: 'b3' }),
+          command('e1', 'e1', { batch: 'b4' }),
+          command('e2', 'e2', { batch: 'b4', status: 'running' }),
+          command('e3', 'e3', { batch: 'b4' }),
           agentMessage('m4', '四'),
           turn('t2'),
-          command('d1', 'd1', { turnId: 't2' }),
-          command('d2', 'd2', { turnId: 't2' }),
-          command('d3', 'd3', { turnId: 't2', status: 'running' }),
+          command('d1', 'd1', { turnId: 't2', batch: 'b5' }),
+          command('d2', 'd2', { turnId: 't2', batch: 'b5' }),
+          command('d3', 'd3', { turnId: 't2', batch: 'b5', status: 'running' }),
         ]),
     });
     const log = within(await timeline());
@@ -1619,14 +1622,14 @@ describe('收起、没有回复与运行指示', () => {
     expect(log.getByRole('button', { name: /执行 e2/ }), '中间一条还在运行').toBeTruthy();
     expect(log.getByRole('button', { name: /执行 d3/ })).toBeTruthy();
 
-    act(() => push('completed', command('d3', 'd3', { turnId: 't2' })));
-    expect(log.getByRole('button', { name: /执行 d1/ }), '这一轮还在跑：末尾那一组不收').toBeTruthy();
+    act(() => push('completed', command('d3', 'd3', { turnId: 't2', batch: 'b5' })));
+    expect(log.getByRole('button', { name: /执行 d1/ }), '这一轮还在跑：末尾那一批不收').toBeTruthy();
     act(() => push('completed', turn('t2', { outcome: 'replied' })));
     expect(log.getAllByRole('button', { name: '执行了 3 条命令' })).toHaveLength(2);
     expect(log.queryByRole('button', { name: /执行 d1/ })).toBeNull();
   });
 
-  it('还在跑的一轮被别人的话隔成两段：前一段末尾连着的 3 个调用照收，只有最后一段末尾那一组等这一轮收尾', async () => {
+  it('还在跑的一轮被别人的话隔成两段：前一段末尾的一批照收，只有最后一段末尾那一批等这一轮收尾', async () => {
     const other = { platform: 'onebot', userId: '20001', nickname: '小林', owner: false };
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
@@ -1634,14 +1637,14 @@ describe('收起、没有回复与运行指示', () => {
           [
             turn('t1'),
             userMessage('u1', '<开轮>', { turnId: 't1', entry: 'opened' }),
-            command('c1', 'ls', { turnId: 't1' }),
-            command('c2', 'pwd', { turnId: 't1' }),
-            command('c3', 'whoami', { turnId: 't1' }),
+            command('c1', 'ls', { turnId: 't1', batch: 'b1' }),
+            command('c2', 'pwd', { turnId: 't1', batch: 'b1' }),
+            command('c3', 'whoami', { turnId: 't1', batch: 'b1' }),
             userMessage('x1', '<别人的话>', { speaker: other }),
             userMessage('u2', '<插进来>', { turnId: 't1', entry: 'joined' }),
-            command('c4', 'date', { turnId: 't1' }),
-            command('c5', 'id', { turnId: 't1' }),
-            command('c6', 'uname', { turnId: 't1' }),
+            command('c4', 'date', { turnId: 't1', batch: 'b2' }),
+            command('c5', 'id', { turnId: 't1', batch: 'b2' }),
+            command('c6', 'uname', { turnId: 't1', batch: 'b2' }),
           ],
           { session: { running: true } },
         ),

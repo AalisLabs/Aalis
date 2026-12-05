@@ -141,6 +141,8 @@ interface Turn {
   /** 她已写进聊天记录的各步输出落定时的时间戳：快照按它与历史并 */
   landed: Map<string, number>;
   next: number;
+  /** 这一轮模型回过几次（agent:llm:after）：之后开始的工具调用是这次回复发出的一批 */
+  replied: number;
   /** 正在流式输出的思考或正文 */
   streaming?: Streamed;
   /** 最近一次工具调用之后她说的话：最后一版是回复，之前的是重试丢掉的 */
@@ -437,6 +439,7 @@ export function createTimeline(deps: TimelineDeps) {
       unlanded: [],
       landed: new Map(),
       next: 0,
+      replied: 0,
       candidates: [],
       replies: [],
       sent: new Map(),
@@ -537,6 +540,7 @@ export function createTimeline(deps: TimelineDeps) {
         args: info.args,
         status: 'running',
         ...(display ? { display } : {}),
+        batch: `${turn.turnId}/${turn.replied}`,
       });
       push(turn, 'item/started', item);
       return;
@@ -621,6 +625,12 @@ export function createTimeline(deps: TimelineDeps) {
       metadata.sentToRoom = true;
     }
     return metadata;
+  }
+
+  /** agent:llm:after：模型回了一次，之后开始的工具调用是它发出的一批 */
+  function modelReplied(): void {
+    const turn = current();
+    if (turn) turn.replied++;
   }
 
   /** agent:reply:before：一版回复定稿校验。之后若重试，新的一版另起一条 */
@@ -919,6 +929,7 @@ export function createTimeline(deps: TimelineDeps) {
     toolOutput,
     approval,
     toolMetadata,
+    modelReplied,
     replyCheck,
     outbound,
     written,

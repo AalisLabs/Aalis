@@ -18,7 +18,7 @@ import type { SessionItem } from '../protocol/session-client';
 import { SessionsFetchError } from '../shell/SessionGate';
 import { t } from '../texts';
 import { Attachments } from './Attachments';
-import { groupSummary, kindOf, type Process, rowsOf } from './fold';
+import { groupSummary, kindOf, rowsOf } from './fold';
 import type { RewindItem, TimelineItem } from './live-session';
 import { RewindDialog, type RewindTarget, useRewindUndo } from './Rewind';
 import { TOOL_ICONS, ToolCall } from './ToolCall';
@@ -27,9 +27,9 @@ import './Timeline.css';
 // 时间线：条目按回合成段，同一回合的条目挨在一起（被别的消息隔开时一轮分成几段），回合的结局（停止、出错、没有回复）写在这一轮
 // 最后一段的末尾，回滚在段的右上角（只给有检查点的回合，菜单按它能回滚什么出项）。没有输入的一轮（如空闲开话题）在第一段开头写
 // 来源。相隔超过 10 分钟的两段之间插一行时间；房间是多人对话，逐条写说话人与时间。
-// 连续到 COLLAPSE_FROM 个的工具调用（夹着的思考一起）收成一行，按展示种类计数，点开才渲染里面的条目；其中有等审批、失败
-// 或还在跑的（含转到后台、后台任务还在跑的），或者是还在跑的这一轮最后一段末尾那一组，不收，免得藏掉要看的东西；写给用户的
-// 正文不收。终端照同一条规则，见 test/architecture/tool-call-fold-parity.test.ts。
+// 挨着的同一批工具调用（会话协议的 batch：模型一次回复里发出的）两个起收成一行，按展示种类计数，点开才渲染里面的条目；思考、
+// 写给用户的正文与别的条目把一批隔开；其中有等审批、失败或还在跑的（含转到后台、后台任务还在跑的），或者是还在跑的这一轮最后
+// 一段末尾那一批，不收，免得藏掉要看的东西。终端照同一条规则，见 test/architecture/tool-call-fold-parity.test.ts。
 // 没有回复、最后一段只有输入（与会话里的一步）的一轮在输入下面只写一行「没有回复」，中间只隔着不在回合里的提问与步骤的几轮合成
 // 一行「N 轮没有回复」写在最后一轮，被并掉的几轮照常显示输入，房间不刷屏靠合并。
 // 后台任务的结束通知按它带的事实画成一行状态，写给模型的那句话不显示；指令的回复是一张卡，只认段落与列表，其余通知是一行。
@@ -337,18 +337,17 @@ interface EntryProps extends TimelineProps {
   last: boolean;
 }
 
-/** 收成一行的工具调用：点开才渲染里面的条目，开合与工具卡一样跟着「全部展开」「全部折叠」 */
-function CallGroup({ group, last, ...props }: TimelineProps & { group: Process[]; last: boolean }) {
+/** 收成一行的一批工具调用：点开才渲染里面的条目，开合与工具卡一样跟着「全部展开」「全部折叠」 */
+function CallGroup({ group, last, ...props }: TimelineProps & { group: Item<'tool-call'>[]; last: boolean }) {
   const key = `calls/${group[0].itemId}`;
   const open = props.fold.isOpen(key);
-  const calls = group.filter(item => item.kind === 'tool-call');
-  const kinds = new Set(calls.map(kindOf));
-  const Icon = kinds.size === 1 ? TOOL_ICONS[kindOf(calls[0])] : TOOL_ICONS.generic;
+  const kinds = new Set(group.map(kindOf));
+  const Icon = kinds.size === 1 ? TOOL_ICONS[kindOf(group[0])] : TOOL_ICONS.generic;
   return (
     <div className="tool-group">
       <button type="button" className="tool-line" aria-expanded={open} onClick={() => props.fold.toggle(key)}>
         <Icon aria-hidden />
-        <span className="tool-line-text">{groupSummary(calls)}</span>
+        <span className="tool-line-text">{groupSummary(group)}</span>
       </button>
       {open && (
         <div className="tool-group-items">

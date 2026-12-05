@@ -9,15 +9,11 @@ import type { TimelineItem } from './live-session';
 type Item<K extends SessionItem['kind']> = Extract<SessionItem, { kind: K }>;
 type ToolCallItem = Item<'tool-call'>;
 type Display = NonNullable<ToolCallItem['display']>;
-export type Process = ToolCallItem | Item<'reasoning'>;
 /** 一段里的条目：回合条目不在段里 */
 type Entry = Exclude<TimelineItem, Item<'turn'>>;
 
-/** 一段里的一项：一个条目，或收成一行的一组工具调用与夹着的思考 */
-type Row = { item: Entry } | { group: Process[] };
-
-/** 连续这么多个工具调用收成一行 */
-const COLLAPSE_FROM = 3;
+/** 一段里的一项：一个条目，或收成一行的同一批工具调用 */
+type Row = { item: Entry } | { group: ToolCallItem[] };
 
 /** 认得的展示：种类按加法扩展，服务端比客户端新时会发来认不出的种类，当没声明 */
 export function displayOf({ display }: ToolCallItem): Display | undefined {
@@ -37,20 +33,20 @@ const holding = (call: ToolCallItem, taskRunning: (taskId: string) => boolean) =
 
 export function rowsOf(items: readonly Entry[], live: boolean, taskRunning: (taskId: string) => boolean): Row[] {
   const rows: Row[] = [];
-  let run: Process[] = [];
+  /** 挨着的同一批工具调用：两个起收成一行 */
+  let batch: ToolCallItem[] = [];
   const flush = (atEnd: boolean) => {
-    const calls = run.filter(item => item.kind === 'tool-call');
-    const held = calls.some(call => holding(call, taskRunning));
-    if (calls.length >= COLLAPSE_FROM && !held && !(live && atEnd)) rows.push({ group: run });
-    else rows.push(...run.map(item => ({ item })));
-    run = [];
+    if (batch.length >= 2 && !batch.some(call => holding(call, taskRunning)) && !(live && atEnd)) {
+      rows.push({ group: batch });
+    } else rows.push(...batch.map(item => ({ item })));
+    batch = [];
   };
   for (const item of items) {
-    if (item.kind === 'tool-call' || item.kind === 'reasoning') run.push(item);
-    else {
-      flush(false);
-      rows.push({ item });
-    }
+    // 没有批次的工具调用与别的条目各占一行，并把这一批隔开
+    const call = item.kind === 'tool-call' && item.batch !== undefined ? item : undefined;
+    if (call?.batch !== batch[0]?.batch) flush(false);
+    if (call) batch.push(call);
+    else rows.push({ item });
   }
   flush(true);
   return rows;

@@ -629,9 +629,9 @@ describe('时间线里转了后台的工具卡', () => {
   it('收起规则：后台还在跑的卡不收，结束后照收', async () => {
     const items = [
       turn('t1', { outcome: 'replied' }),
-      toolCall('call-a', 'exec', { display: { kind: 'command', command: 'a' } }),
-      toolCall('call-t-dev', 'exec', { taskId: 't-dev', display: command }),
-      toolCall('call-b', 'exec', { display: { kind: 'command', command: 'b' } }),
+      toolCall('call-a', 'exec', { batch: 'b1', display: { kind: 'command', command: 'a' } }),
+      toolCall('call-t-dev', 'exec', { batch: 'b1', taskId: 't-dev', display: command }),
+      toolCall('call-b', 'exec', { batch: 'b1', display: { kind: 'command', command: 'b' } }),
     ];
     app = await renderApp('/s/s1', handlers({ tasks: [DEV], items }));
     await main().findByRole('button', { name: /执行 npm run dev/ });
