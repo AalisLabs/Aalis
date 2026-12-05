@@ -1368,6 +1368,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/plugin-office：`excel_set_validation` 的区域碰到最后一列 `XFD` 时报错、不改工作簿。原先照设，之后这份工作簿每次保存都失败（ExcelJS 保存时要取区域右边一列）。
 
+### Excel 工作簿的总量上限
+
+- @aalis/plugin-office：往工作簿里写格的五个工具（`excel_set_cells`、`excel_merge_cells`、`excel_set_formula`、`excel_set_style`、`excel_set_validation`）按整本的格数把关：从 A1 起算（每行从 A 列数到这一行最后一格，空着的格也算，空行算一格），各张表合计最多 1000000 格，写入后超过的报错、不改工作簿。原先只限单次 100000 格，一次次累积没有上限，保存时一次写出，能把进程与内存一起拖住。`excel_set_formula` 的地址改按区域工具的写法解析：列字母不分大小写（原先小写的报错），超出 Excel 行列上限的报与区域工具同一句错（原先第 1048577 行照写）。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

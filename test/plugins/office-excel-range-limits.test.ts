@@ -7,7 +7,8 @@ import { callWithin } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
 // 按区域逐格处理的 Excel 工具全程同步：区域不设上限时 "A1:XFD1048576" 要建 170 亿个单元格，占住整个进程直到内存耗尽。
-// 区域先按 Excel 自身的行列上限校验，再限单次处理的格数。
+// 区域先按 Excel 自身的行列上限校验，再限单次处理的格数。单次的上限挡不住一次次累积，往工作簿里写格的工具另按整本的
+// 格数把关：从 A1 起算，空着的格也算（保存时库要逐格走过）。
 // ════════════════════════════════════════════════════════════
 
 interface Sheet {
@@ -16,9 +17,11 @@ interface Sheet {
     master: { address: string };
     font: { bold?: boolean };
     dataValidation?: { type: string };
+    value: unknown;
   };
   getColumn(column: string): { width?: number };
   getRow(row: number): { height?: number };
+  findRow(row: number): unknown;
 }
 
 interface Book {
@@ -149,5 +152,96 @@ describe('Excel 区域工具限规模', () => {
     await callWithin(1000, tool('excel_set_validation'), { docId, range: 'XFC1:XFC2', ...list });
     expect(sheet().getCell('XFC2').dataValidation).toMatchObject({ type: 'list' });
     await expect(book().xlsx.writeBuffer()).resolves.toBeDefined();
+  });
+});
+
+const TOO_BIG = '工作簿过大：写入后整本超过 1000000 格（从 A1 起算，空着的格也算），其余内容请另建工作簿写入';
+
+/** 先铺到 999424 格：XFD1:XFD61 只有 61 格，每行从 A 列算到 XFD，按 61 × 16384 算 */
+async function nearlyFull() {
+  const book = await workbook();
+  await callWithin(1000, book.tool('excel_set_style'), {
+    docId: book.docId,
+    range: 'XFD1:XFD61',
+    font: { bold: true },
+  });
+  return book;
+}
+
+describe('Excel 整本工作簿限规模', () => {
+  it.each(RANGE_TOOLS)('%s：区域每行算到右边界，正好 1000000 格收下，多一列报错、不改工作簿', async (name, extra) => {
+    const { tool, docId, sheet } = await nearlyFull();
+    // 余 576：第 62、63 两行各写到 KC 列（第 289 列）是 578，超出；各写到 KB 列（第 288 列）是 576，正好
+    await expect(callWithin(1000, tool(name), { docId, range: 'A62:KC63', ...extra })).rejects.toThrow(TOO_BIG);
+    expect(sheet().findRow(62)).toBeUndefined();
+    expect(await callWithin(1000, tool(name), { docId, range: 'A62:KB63', ...extra })).toMatchObject({ success: true });
+  });
+
+  it('excel_set_formula 按它写的那一格算到这一行，地址与区域工具同一写法（列字母不分大小写）', async () => {
+    const { tool, docId, sheet } = await nearlyFull();
+    // 余 576：VE 是第 577 列，VD 是第 576 列
+    await expect(callWithin(1000, tool('excel_set_formula'), { docId, cell: 'VE62', formula: '1+1' })).rejects.toThrow(
+      TOO_BIG,
+    );
+    expect(sheet().findRow(62)).toBeUndefined();
+    await callWithin(1000, tool('excel_set_formula'), { docId, cell: 'vd62', formula: '1+1' });
+    expect(sheet().getCell('VD62').value).toEqual({ formula: '1+1' });
+    for (const cell of ['A0', 'A1048577', 'XFE1']) {
+      await expect(callWithin(1000, tool('excel_set_formula'), { docId, cell, formula: '1+1' })).rejects.toThrow(
+        /^单元格地址超出 Excel 的范围（行 1–1048576，列 A–XFD）: /,
+      );
+    }
+  });
+
+  it('改已有的格不另算：铺满之后照样能改、能合并已有的格', async () => {
+    const { tool, docId } = await nearlyFull();
+    await callWithin(1000, tool('excel_set_style'), { docId, range: 'A62:VD62', font: { bold: true } });
+    for (const [name, args] of [
+      ['excel_set_style', { range: 'XFD1:XFD61', font: { italic: true } }],
+      ['excel_set_validation', { range: 'A1:B2', type: 'list', values: ['a'] }],
+      ['excel_merge_cells', { range: 'C62:D62' }],
+      ['excel_set_cells', { startRow: 61, data: [[1, 2]], headers: ['h'] }],
+      ['excel_set_formula', { cell: 'VD62', formula: '1+1' }],
+    ] as const) {
+      expect(await callWithin(1000, tool(name), { docId, ...args }), name).toMatchObject({ success: true });
+    }
+  });
+
+  it('excel_set_cells 按每行实际写到的列算：表头单占一行，空行算一格', async () => {
+    const { tool, docId, sheet } = await nearlyFull();
+    const setCells = (args: Record<string, unknown>) => callWithin(1000, tool('excel_set_cells'), { docId, ...args });
+    const row = (n: number) => Array.from({ length: n }, (_, i) => i);
+    // 余 576：第 62 行 500 格、第 63 行 1 格，合计 501；按最宽的一行算每行是 1000，会超出
+    expect(await setCells({ startRow: 62, data: [row(500), row(1)] })).toMatchObject({ success: true });
+    // 余 75：表头占第 64 行（1 格），数据在第 65 行（75 格），合计 76，超出；把数据算进表头那一行是 75，会漏过
+    await expect(setCells({ startRow: 64, headers: ['h'], data: [row(75)] })).rejects.toThrow(TOO_BIG);
+    expect(sheet().findRow(64)).toBeUndefined();
+    // 第 64 行空着（1 格），第 65 行从第 50 列写到第 74 列（74 格），正好 75
+    expect(await setCells({ startRow: 64, startCol: 50, data: [[], row(25)] })).toMatchObject({ success: true });
+  });
+
+  it('空行也算一格：空工作簿写在第 1000000 行收下，写在第 1000001 行与更远的行当场报错', async () => {
+    const { tool, docId } = await workbook();
+    for (const startRow of [1_000_001, 2_000_000_000]) {
+      await expect(callWithin(1000, tool('excel_set_cells'), { docId, startRow, data: [[1]] })).rejects.toThrow(
+        TOO_BIG,
+      );
+    }
+    expect(await callWithin(1000, tool('excel_set_cells'), { docId, startRow: 1_000_000, data: [[1]] })).toMatchObject({
+      success: true,
+    });
+  });
+
+  it('整本按各张表合计，一次写入只算在它写的那张表上', async () => {
+    const { tool, docId } = await workbook();
+    await callWithin(1000, tool('excel_set_style'), { docId, range: 'A1:A100000', font: { bold: true } });
+    await callWithin(1000, tool('excel_add_sheet'), { docId, name: 'B' });
+    // 100000 + 54 × 16384 = 984736；把 B 的写入也算到第一张表的前 54 行上会超出
+    expect(
+      await callWithin(1000, tool('excel_set_style'), { docId, sheet: 'B', range: 'XFD1:XFD54', font: { bold: true } }),
+    ).toMatchObject({ success: true });
+    await expect(
+      callWithin(1000, tool('excel_set_style'), { docId, sheet: 'B', range: 'XFD55', font: { bold: true } }),
+    ).rejects.toThrow(TOO_BIG);
   });
 });

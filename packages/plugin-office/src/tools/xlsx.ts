@@ -20,6 +20,13 @@ const MAX_COL = 16_384;
  * 10 万格约是 100 列 × 1000 行，本机实测全套样式约 50 毫秒、堆增约 90 MB，保存约 0.5 秒；100 万格堆增约 670 MB
  */
 const MAX_RANGE_CELLS = 100_000;
+/**
+ * 整本工作簿的格数上限，挡单次上限挡不住的一次次累积。从 A1 起算：每张表从第 1 行数到最后一行，每行从 A 列数到这一行
+ * 最后一格，空着的格也算，空行算一格。ExcelJS 保存时就是这样逐行逐格走过去的，空着的也要走：10 万行各在 XFD 列写一格，
+ * 只有 10 万格，保存要走 16 亿步，本机实测近一分钟。取单次上限的十倍，分批处理有余地；100 万格全套样式本机实测：建好时
+ * 堆约 620 MB，保存约 5 秒、写出时堆约 1 GB
+ */
+const MAX_WORKBOOK_CELLS = 1_000_000;
 
 /** 解析单元格地址 "A1" → { row: 1, col: 1 }，认绝对引用的 $（"$A$1"），行列须在 Excel 的上限内 */
 function parseAddr(addr: string): { row: number; col: number } {
@@ -57,6 +64,28 @@ function parseRange(
     );
   }
   return { start, end };
+}
+
+/**
+ * 写入之前按整本的格数把关（算法见 MAX_WORKBOOK_CELLS），超过上限就抛错，什么都不写。这次写在 ws 上，从第 top 行起逐行
+ * 写到 lastCols 里的那一列（0 是这一行不写格）；已有的格再写不另算。数到超过上限即停
+ */
+function checkWorkbookSize(wb: ExcelJS.Workbook, ws: ExcelJS.Worksheet, top: number, lastCols: number[]): void {
+  let cells = 0;
+  for (const sheet of wb.worksheets) {
+    const target = sheet === ws;
+    const rows = target ? Math.max(sheet.rowCount, top + lastCols.length - 1) : sheet.rowCount;
+    for (let r = 1; r <= rows; r++) {
+      // 只在 top 及以下取 lastCols：负的下标按字符串键查，写在第 100 万行时本机实测这一步要 0.3 秒，按下标取是几毫秒
+      const written = target && r >= top ? (lastCols[r - top] ?? 0) : 0;
+      cells += Math.max(1, sheet.findRow(r)?.cellCount ?? 0, written);
+      if (cells > MAX_WORKBOOK_CELLS) {
+        throw new Error(
+          `工作簿过大：写入后整本超过 ${MAX_WORKBOOK_CELLS} 格（从 A1 起算，空着的格也算），其余内容请另建工作簿写入`,
+        );
+      }
+    }
+  }
 }
 
 export function registerExcelTools(tools: BoundTools, sessions: DocSessionManager, local: OfficeLocal) {
@@ -161,6 +190,9 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       const startCol = Number(args.startCol || 1);
       const headers = args.headers as string[] | undefined;
       const data = args.data as unknown[][];
+      // 表头单占一行，数据从下一行起，各行从 startCol 起写
+      const lastCols = (headers ? [headers, ...data] : data).map(cells => cells.length && startCol + cells.length - 1);
+      checkWorkbookSize(wb, ws, row, lastCols);
 
       if (headers) {
         const headerRow = ws.getRow(row);
@@ -210,6 +242,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       const ws = args.sheet ? wb.getWorksheet(String(args.sheet)) : wb.worksheets[0];
       if (!ws) throw new Error(`工作表不存在`);
       const { start, end } = parseRange(String(args.range), 'merge');
+      checkWorkbookSize(wb, ws, start.row, Array<number>(end.row - start.row + 1).fill(end.col));
       ws.mergeCells(start.row, start.col, end.row, end.col);
       return JSON.stringify({ success: true, message: `已合并: ${args.range}` });
     },
@@ -239,7 +272,9 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       const wb = sessions.require(String(args.docId), 'xlsx').doc as ExcelJS.Workbook;
       const ws = args.sheet ? wb.getWorksheet(String(args.sheet)) : wb.worksheets[0];
       if (!ws) throw new Error(`工作表不存在`);
-      ws.getCell(String(args.cell)).value = { formula: String(args.formula) } as ExcelJS.CellFormulaValue;
+      const { row, col } = parseAddr(String(args.cell));
+      checkWorkbookSize(wb, ws, row, [col]);
+      ws.getCell(row, col).value = { formula: String(args.formula) } as ExcelJS.CellFormulaValue;
       return JSON.stringify({ success: true, message: `公式已设置: ${args.cell} = ${args.formula}` });
     },
   });
@@ -309,6 +344,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
 
       // 应用到范围内的所有单元格
       const { start: s, end: e } = parseRange(rangeStr, 'set');
+      checkWorkbookSize(wb, ws, s.row, Array<number>(e.row - s.row + 1).fill(e.col));
       for (let r = s.row; r <= e.row; r++) {
         for (let c = s.col; c <= e.col; c++) {
           const cell = ws.getCell(r, c);
@@ -443,6 +479,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       // ExcelJS 保存时把相同的数据验证往右合并，要取区域右边一列的列名：最后一列 XFD 右边没有列，取的时候抛错，这份工作簿
       // 之后每次保存都失败
       if (e.col === MAX_COL) throw new Error(`数据验证的区域超出可设的范围（列 A–XFC）: ${args.range}`);
+      checkWorkbookSize(wb, ws, s.row, Array<number>(e.row - s.row + 1).fill(e.col));
       for (let r = s.row; r <= e.row; r++) {
         for (let c = s.col; c <= e.col; c++) {
           ws.getCell(r, c).dataValidation = validation;
