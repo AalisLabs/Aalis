@@ -51,6 +51,8 @@ export default defineLocale<Source>()({
   landingNoPath: 'Protected landing points: ~/ must be followed by a path: {entry}',
   landingNoRoot: 'Protected landing points: no such storage root: {entry}',
   landingBadPattern: 'Protected landing points: not a valid regular expression: {entry}',
+  protectedPaths:
+    "Protected (inside the session's folders too): secrets and credentials (credential folders and files such as ~/.ssh and ~/.aws, environment files starting with .env), browser data and this application's internal data need a request to read or write; places where whatever is saved runs or takes effect automatically (shell and login files, git hooks and config, login items, project configs such as .envrc and .vscode, AALIS.md and AGENTS.md, personas and skills) and this application's code need a request to write. File tools touching these say why in `_approval.reason`; commands reading or writing these list the paths under read and write in `_approval.request`",
   dirForm: 'Only absolute paths or paths starting with ~ are accepted: {path}',
   dirMissing: 'Directory does not exist or cannot be read: {path}',
   dirNotDir: 'Not a directory: {path}',

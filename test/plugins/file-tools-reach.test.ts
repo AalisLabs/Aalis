@@ -454,6 +454,13 @@ describe('聊天窗口的文件夹', () => {
 });
 
 describe('给模型的环境说明', () => {
+  /** 命令在沙箱里跑的档位在档位之后写的受保护的几类与碰到时怎么申请 */
+  const PROTECTED =
+    '受保护的（在会话的目录里也算）：密钥与凭据（~/.ssh、~/.aws 这类凭据目录与文件，.env 开头的环境文件）、浏览器的资料、' +
+    '本应用的内部数据，读写都要申请；存下就会自动执行或生效的地方（shell 与登录配置、git 的钩子与配置、开机自启、' +
+    '.envrc 与 .vscode 这类项目配置、AALIS.md 与 AGENTS.md、人设与技能）与本应用的代码，写要申请。' +
+    '文件工具碰到这些要在 `_approval.reason` 写为什么要这样做；命令读写这些要在 `_approval.request` 的 read、write 里写路径';
+
   /** 触及插件交给提示词的那一份，按这个会话建 */
   async function environment(started: Awaited<ReturnType<typeof start>>, sessionId: string) {
     const [entry] = started.bound.contributions.use
@@ -472,7 +479,7 @@ describe('给模型的环境说明', () => {
     expect(await spec?.build({ platform: 'webui', inputs: [], dryRun: false, messages: [] })).toBeNull();
   });
 
-  it('档位、没有可用的沙箱（没起沙箱插件）、主目录、附加目录与当前目录各一行；关闭档只有档位', async () => {
+  it('档位、受保护的路径、没有可用的沙箱（没起沙箱插件）、主目录、附加目录与当前目录各一行；关闭档只有档位', async () => {
     const started = await start();
     const { project, sm, session, call, tier } = started;
     const notes = dir(join(dirs.base, 'notes'));
@@ -482,6 +489,7 @@ describe('给模型的环境说明', () => {
     expect(await environment(started, session)).toBe(
       [
         '档位：工作区——命令在沙箱里跑，默认联网；能读整台机器（受保护的除外）；会话的目录里不问就能写，别处要问',
+        PROTECTED,
         '没有可用的沙箱（没有插件提供沙箱：装上并启用提供沙箱的插件）：每条命令都要批准，批了在本机直接执行',
         `主目录：${project}`,
         `附加目录：${notes}`,
@@ -490,6 +498,18 @@ describe('给模型的环境说明', () => {
     );
     await tier('off');
     expect(await environment(started, session)).toBe('档位：关闭——不读写本机的文件，不跑命令');
+  });
+
+  it('命令在沙箱里跑的三档在档位之后一行写出受保护的几类与碰到时怎么申请；关闭档与全权档不写', async () => {
+    const started = await start();
+    for (const value of ['readonly', 'isolated', 'workspace']) {
+      await started.tier(value);
+      expect(String(await environment(started, started.session)).split('\n')[1]).toBe(PROTECTED);
+    }
+    for (const value of ['off', 'full']) {
+      await started.tier(value);
+      expect(await environment(started, started.session)).not.toContain(PROTECTED);
+    }
   });
 
   it('隔离档那一行写明默认不联网', async () => {
@@ -505,6 +525,7 @@ describe('给模型的环境说明', () => {
     expect(await environment(started, session)).toBe(
       [
         '档位：工作区——命令在沙箱里跑，默认联网；能读整台机器（受保护的除外）；会话的目录里不问就能写，别处要问',
+        PROTECTED,
         '没有可用的沙箱（没有插件提供沙箱：装上并启用提供沙箱的插件）：每条命令都要批准，批了在本机直接执行',
         `主目录：${project}`,
         `当前目录：${project}`,

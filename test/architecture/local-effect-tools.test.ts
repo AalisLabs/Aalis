@@ -13,7 +13,8 @@ import { describe, expect, it } from 'vitest';
 // test/plugins/tool-policy-guard 启动插件核。已登记的文件里新加一个碰本机却不交判定的工具，这里抓不到，靠各工具自己的用例。
 //
 // 另：`_approval`（调用里写的原因与出沙箱的申请，执行器给要问的工具与起命令的工具补进参数表）只在执行器、工具契约与权限契约、
-// 权限插件里出现，第一方工具的参数不撞它；用户工具校验 tool.yaml 时拒用它当参数名，也提到它。
+// 权限插件里出现，第一方工具的参数不撞它；用户工具校验 tool.yaml 时拒用它当参数名，触及插件给模型的环境说明写碰到受保护的路径
+// 怎么申请，也提到它。
 // ════════════════════════════════════════════════════════════
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -129,6 +130,7 @@ const APPROVAL_PACKAGES = new Set([
   'api-tools',
   'plugin-authority',
   'plugin-custom-tools',
+  'plugin-reach',
   'plugin-tools',
 ]);
 
@@ -189,7 +191,7 @@ describe('碰本机的第一方工具', () => {
     expect(scoped).toEqual(judging);
   });
 
-  it('`_approval` 只在执行器、工具契约与权限契约、权限插件与校验用户工具参数名的地方出现', () => {
+  it('`_approval` 只在执行器、工具契约与权限契约、权限插件、校验用户工具参数名与触及的环境说明里出现', () => {
     const found = new Set(PACKAGES.filter(pkg => packageSources(pkg).some(({ text }) => text.includes('_approval'))));
     expect(found).toEqual(APPROVAL_PACKAGES);
   });

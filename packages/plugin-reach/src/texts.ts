@@ -1,4 +1,4 @@
-// 本插件自己的原文字典：显示名、按会话设置与配置项（含项目指令文件名、受保护的落点与它们写错时的原因）、目录不能用的原因、/dir 一组、/mode 与 /init 的说明与回话、没有可用的沙箱时的说明
+// 本插件自己的原文字典：显示名、按会话设置与配置项（含项目指令文件名、受保护的落点与它们写错时的原因）、给模型的受保护路径说明、目录不能用的原因、/dir 一组、/mode 与 /init 的说明与回话、没有可用的沙箱时的说明
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -46,6 +46,9 @@ const SOURCE = {
   landingNoPath: '受保护的落点：~/ 后面要写路径：{entry}',
   landingNoRoot: '受保护的落点：没有这个存储根：{entry}',
   landingBadPattern: '受保护的落点：不是合法的正则：{entry}',
+  // 给模型的环境说明：按拒读清单与落点、宿主控制面的默认条目分类写
+  protectedPaths:
+    '受保护的（在会话的目录里也算）：密钥与凭据（~/.ssh、~/.aws 这类凭据目录与文件，.env 开头的环境文件）、浏览器的资料、本应用的内部数据，读写都要申请；存下就会自动执行或生效的地方（shell 与登录配置、git 的钩子与配置、开机自启、.envrc 与 .vscode 这类项目配置、AALIS.md 与 AGENTS.md、人设与技能）与本应用的代码，写要申请。文件工具碰到这些要在 `_approval.reason` 写为什么要这样做；命令读写这些要在 `_approval.request` 的 read、write 里写路径',
   // 目录不能用的原因
   dirForm: '只收绝对路径或 ~ 开头的写法：{path}',
   dirMissing: '目录不存在或读不到：{path}',

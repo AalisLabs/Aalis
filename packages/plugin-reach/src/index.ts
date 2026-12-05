@@ -481,9 +481,9 @@ async function run(caps: Caps): Promise<void> {
     },
   };
 
-  // 给模型的环境说明：档位一行；命令在沙箱里跑的档位此刻没有可用的沙箱时另一行写明；有本地效果的档位另有主目录、附加目录
-  // （有才写）与当前目录（会话字段，没有时是主目录）。
-  // 会话级、偶尔才变，放在历史之前
+  // 给模型的环境说明：档位一行；命令在沙箱里跑的档位另一行按类写出受保护的路径与碰到时怎么申请（不写的话她事先不知道哪些要
+  // 申请，先被拦一次才补），此刻没有可用的沙箱时再一行写明；有本地效果的档位另有主目录、附加目录（有才写）与当前目录（会话字段，
+  // 没有时是主目录）。会话级、偶尔才变，放在历史之前
   caps.contributions.use.contribute('agent:prompt', {
     id: 'environment',
     anchor: 'context',
@@ -494,9 +494,11 @@ async function run(caps: Caps): Promise<void> {
       const head = `档位：${toSource(label)}——${toSource(summary)}`;
       if (TIER_TRAITS[tier].exec === 'none') return head;
       const { home, extraRoots } = dirsOf(view.sessionId);
-      const missing = TIER_TRAITS[tier].exec === 'sandbox' ? noSandbox() : undefined;
+      const sandboxed = TIER_TRAITS[tier].exec === 'sandbox';
+      const missing = sandboxed ? noSandbox() : undefined;
       return [
         head,
+        ...(sandboxed ? [toSource(t('protectedPaths'))] : []),
         ...(missing ? [`没有可用的沙箱（${toSource(missing)}）：每条命令都要批准，批了在本机直接执行`] : []),
         `主目录：${home}`,
         ...(extraRoots.length > 0 ? [`附加目录：${extraRoots.join('、')}`] : []),

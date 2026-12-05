@@ -122,9 +122,9 @@ describe('/mode 的列表', () => {
 });
 
 describe('给模型的环境说明', () => {
-  it('命令在沙箱里跑的档位、没有可用的沙箱：档位之后一行写明；命令在本机跑的档位与沙箱能用时不写', async () => {
+  it('命令在沙箱里跑的档位、没有可用的沙箱：档位与受保护的路径之后一行写明；命令在本机跑的档位与沙箱能用时不写', async () => {
     const { provideSandbox, tier, environment } = await start();
-    const [head, missing] = String(await environment()).split('\n');
+    const [head, , missing] = String(await environment()).split('\n');
     expect(head).toMatch(/^档位：工作区——/);
     expect(missing).toBe(`没有可用的沙箱（${NO_PLUGIN}）：每条命令都要批准，批了在本机直接执行`);
     await tier('full');
