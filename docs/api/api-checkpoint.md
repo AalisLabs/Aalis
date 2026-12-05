@@ -11,7 +11,7 @@
 两类使用方：
 
 - **存储的本机文件视图**在每次改动前探测本服务，在场就调 `beforeMutate` 留一次快照机会；存储地址的各方法不交检查点。`@aalis/plugin-storage-local` 经 `services.use.get(checkpoint)` 动态查它，不写进 `uses`：checkpoint 自己要用存储，写进 `uses` 会让两者互为依赖。
-- **会话服务**按回合回滚与撤销回滚（会话协议的 `turn/rewind`、`turn/rewind/undo`，见 [api-session-protocol](./api-session-protocol.md)），列出会话改过的文件与改动前的内容（会话协议的 `changes/list`、`changes/file`）。
+- **会话服务**读这个会话能回滚的回合（`turns`，变了时有 `checkpoint:changed`，推成会话协议的 `rewind` 条目），按回合回滚与撤销回滚（会话协议的 `turn/rewind`、`turn/rewind/undo`，见 [api-session-protocol](./api-session-protocol.md)），列出会话改过的文件与改动前的内容（会话协议的 `changes/list`、`changes/file`）。
 
 回合 id 与 agent 的回合 id 相同（见 [api-agent](./api-agent.md#回合-id)），调用方可以直接拿 `agent:turn:after`、`outbound:stream` 等带的 `turnId` 去回滚那一轮。
 
@@ -32,6 +32,7 @@ interface CheckpointService {
     credential?: ReachCredential,
   ): Promise<RollbackResult>;
   undoRollback(sessionId: string, turnId: string, credential?: ReachCredential): Promise<RollbackResult>;
+  turns(sessionId: string): Promise<CheckpointTurn[]>;
   changes(sessionId: string): Promise<CheckpointChange[]>;
 }
 
@@ -42,9 +43,10 @@ type RollbackScope = 'code' | 'chat' | 'code-and-chat';
 - `beforeMutate`：本机文件视图每次改动前都调它，写入不在任何一轮里时直接返回，不读原文件。改动记进调用所在的那一轮：几轮同时在跑时（不同会话的回合并发），按写入发生在哪一轮的异步上下文里归属。同一路径在一轮里只备份最早的原内容。`files` 是这次改动所经的视图（[api-storage](./api-storage.md#本机文件视图) 的 `LocalFiles`），原内容经它读：先 `stat` 看大小与权限位，超过大小上限的不读内容；这一轮结束时也经它按流读改过的路径，记下回滚前要比的样子；`stat` 抛 `code` 为 `ENOENT` 的错是不存在，别的读取失败不当成不存在，否则回合前就存在的文件会被记成本轮新建、回滚时被删掉。op 为 `mkdir` 是视图要新建这个目录（此刻不存在），写入、移动顺带建的上级目录要新建的每一级各调一次、从上往下，回滚时目录已空才删。`toPath` 只对 `rename` 有意义，回滚时据它原路移回。
 - `rollback`：按 `scope` 回滚文件、删这一轮的对话，或两样都做（先文件后对话）。回滚文件时，这一轮结束之后又被改过的路径不动、列进 `conflicts`，不分是谁改的（别的会话、回合之外、命令、转到后台的调用）。经 `credential`（[api-reach](./api-reach.md) 的触及凭据）开的本机文件视图比与写回，按凭据此刻的判定：写不了、读不出的如实报进 `errors`，会话改成关闭本机读写的档位之后就回滚不了。没给凭据、或存储没有本机文件视图时，每一条都报进 `errors`，文件不动。会话服务按发起回滚的那条连接（入口平台与身份）经触及服务签发凭据。删对话按这一轮记下的消息时间戳删除这一轮的对话消息，并发出 `memory:messages-deleted` 与 `history:changed`。记下的只是属于这一轮的消息：这一轮收下的各条输入与元数据的回合 id 是这一轮的（参考实现的判法见 [plugin-checkpoint](../plugins/plugin-checkpoint.md)），同一时间段里别的回合与别人的消息不删。回滚过文件、还没撤销的一轮不能再回滚文件（含 `code-and-chat`），只删对话照常；同一轮的回滚与撤销同一时刻只跑一个。这两种情形结果里只有一条整轮的错误，什么都不做。
 - `undoRollback`：撤销这一轮上一次回滚对文件做的改动，只能撤销一次；上一次回滚之后又被改过的路径同样不动、列进 `conflicts`，凭据同 `rollback`。删掉的消息不恢复。没有可撤销的回滚时结果里只有一条整轮的错误。
+- `turns`：这个会话里有检查点的回合（`CheckpointTurn`，见下），按开始的时刻新到旧；没有检查点的（不记的会话、清理掉的、没改文件也没记下对话的）不在里面。客户端据此只给列出的回合出回滚入口：改过文件的能回滚文件，记下了对话的能删对话，文件回滚过、还没撤销的能撤销、不能再回滚文件。变了时（提交了回合、回滚了文件、撤销了、清理了）发 `checkpoint:changed`（见「事件」）。
 - `changes`：这个会话保留着的回合（含结束了、清单还在落盘的）与还在跑的回合里改过的路径，每个路径一条（`CheckpointChange`，见下）。回合按开始的时刻排、回合里按改动的先后，每个路径取最早的一次，改名按目标路径算（没有目标路径的按源路径）。回滚不删记录，回滚过的照列。会话服务据此列出改过的文件、取改动前的内容。
 
-列出回合、读取清单与清理检查点是实现自己的事（plugin-checkpoint 的 `memory:clear` 中间件），不在契约里。
+读取清单与清理检查点是实现自己的事（plugin-checkpoint 的 `memory:clear` 中间件），不在契约里。
 
 ## 类型
 
@@ -64,6 +66,16 @@ interface RollbackResult {
   removedMessages: Message[];
 }
 
+interface CheckpointTurn {
+  turnId: string;
+  /** 这一轮经本机文件视图改过文件（含回滚不了的条目） */
+  files: boolean;
+  /** 这一轮记下了对话消息 */
+  chat: boolean;
+  /** 这一轮的文件回滚过、还没撤销：能撤销，不能再回滚文件 */
+  undo: boolean;
+}
+
 interface CheckpointChange {
   /** 改动前的真实路径 */
   path: string;
@@ -79,6 +91,16 @@ interface CheckpointChange {
 `removedMessages` 交出删掉的各条：会话服务据此把那一轮 owner 发的话放回输入框（群里一到就记的输入不带回合 id，客户端按回合认不出）。参考实现删之前按记下的时间戳逐条读出它们（记忆的 `getMessagesBySessionRange`，每次只取一个时间戳，不受按整段时间读的条数上限截断；没有这个方法时为空）。提交这一轮时没取到它的消息（抓取被拒、记忆后端没有按时间段取消息的方法、提供者撤回了登记）的，`errors` 里写明原因；这一轮本来就没有消息的，删了 0 条，不算错。
 
 `conflicts` 的判法：这一轮结束时记下回滚要动的每个路径的样子（不存在、目录，或文件的大小与内容的 SHA-256），回滚前逐个比，不同的不动（移动条目两端任一不同，整条不动）；没记下的（记的时候读不出）按不同处理，比的时候读不出的原因进 `errors`，同样不动。回滚把改了的文件改动连同回滚完的样子记下，撤销按同一规则比这份样子。冲突不算错误，`ok` 只看 `errors`。
+
+## 事件
+
+本包经 `declare module '@aalis/api-events'` 声明：
+
+| 事件 | 负载 | 何时 |
+|---|---|---|
+| `checkpoint:changed` | `{ sessionId?: string }` | 这个会话能回滚的回合（`turns`）变了：提交了回合（连同这次淘汰的旧回合）、回滚了文件、撤销了、清理了这个会话。不带 `sessionId` 是哪个会话都可能变了：全部清掉、按会话数淘汰了别的会话 |
+
+收到之后现取 `turns`，不从事件推算。负载带会话 id，编排的 `event` 触发器不能订阅它（见 [plugin-workflow](../plugins/plugin-workflow.md)）。
 
 ## 使用
 

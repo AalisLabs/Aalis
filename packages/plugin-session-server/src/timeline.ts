@@ -12,7 +12,8 @@
 // 之前，与历史同序。带文字对象（text）的给出它而不是 content，由连接按读者渲染；时间线自己的固定句（工具调用上限、没发出的原因）取本
 // 插件的字典，平台给的送达原因原样作参数。会话里的一步（session:step，如识别附件、压缩）画成一条通知，文字由报的一方给，带 step
 // （在做、做完）。排着的输入（列到归档为止：群里一到就记的同时已在存档里，补完才移走）按 agent:queue 记下每个会话最近的一份，整份推成
-// queue 条目。快照 = 已收尾回合的历史，按位置并上还没收尾的回合的条目与在做的步骤 + 会话当前的计划、用量与排着的输入 + 未结的审批。
+// queue 条目；这个会话能回滚的回合按 checkpoint:changed 现取检查点的一份，整份推成 rewind 条目。快照 = 已收尾回合的历史，按位置并上
+// 还没收尾的回合的条目与在做的步骤 + 会话当前的计划、用量、排着的输入与能回滚的回合 + 未结的审批。
 // 推送带 epoch（每次启动换一个）与 seq（这次启动内递增），客户端丢掉 seq 不大于快照的推送。审批本身经连接级推送送达，工具卡上只挂它的 id。
 //
 // 先后只按存档的时钟定。存档同一会话的各条按时间戳的先后写、先后通知，按收到写入通知的先后推出的条目就是历史的次序；唯一的例外是
@@ -35,6 +36,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { TokenUsageEvent } from '@aalis/api-agent';
 import type { Approval, ApprovalSettlement } from '@aalis/api-approval';
+import type { CheckpointService, CheckpointTurn } from '@aalis/api-checkpoint';
 import type { HookContextMap } from '@aalis/api-hooks';
 import { compressionLine, type MemoryService } from '@aalis/api-memory';
 import type {} from '@aalis/api-message-archive'; // message-archive:written 事件的类型（EventMap 增强），本插件按它推条目
@@ -153,6 +155,8 @@ interface Turn {
 interface TimelineDeps {
   memory: ServiceSelection<MemoryService>;
   todoList: ServiceSelection<TodoListService>;
+  /** 这个会话能回滚的回合取它的；不在时没有 rewind 条目 */
+  checkpoint: ServiceSelection<CheckpointService>;
   /** 订阅带来的客户端环境交给它；不在时没有本机执行，不交 */
   reach: ServiceSelection<ReachService>;
   isOwner: IsOwner;
@@ -192,6 +196,9 @@ export function createTimeline(deps: TimelineDeps) {
   const writtenAt = new Map<string, { first: number; last: number }>();
   /** 每个会话排着的输入（agent:queue 最近一次报的），空了就不留 */
   const queues = new Map<string, Item<'queue'>>();
+  /** 各会话最近一次开始取的能回滚的回合的序号：先开始的后取完时不推，免得旧的一份盖掉新的 */
+  const rewindReads = new Map<string, number>();
+  let rewindRead = 0;
   /** 回合的异步上下文：她的回复与定稿校验经它认出属于哪一轮 */
   const scope = new AsyncLocalStorage<Turn>();
 
@@ -394,6 +401,13 @@ export function createTimeline(deps: TimelineDeps) {
           compressAt: item.contextWindow > 0 ? compressionLine(item, compressAt) / item.contextWindow : compressAt,
         };
   };
+
+  const rewindItem = (turns: CheckpointTurn[]): Item<'rewind'> => ({
+    kind: 'rewind',
+    itemId: 'rewind',
+    at: Date.now(),
+    turns,
+  });
 
   const planItem = (entries: TodoItem[]): Item<'plan'> => ({
     kind: 'plan',
@@ -688,6 +702,17 @@ export function createTimeline(deps: TimelineDeps) {
     emit(sessionId, 'item/completed', planItem(entries));
   }
 
+  /** checkpoint:changed：现取这个会话能回滚的回合，整份推出；检查点不在时不推 */
+  async function rewind(sessionId: string): Promise<void> {
+    if (!deps.checkpoint.present) return;
+    const read = ++rewindRead;
+    rewindReads.set(sessionId, read);
+    const turns = await deps.checkpoint.use.turns(sessionId);
+    if (rewindReads.get(sessionId) !== read) return;
+    rewindReads.delete(sessionId);
+    emit(sessionId, 'item/completed', rewindItem(turns));
+  }
+
   /**
    * agent:queue 报的这个会话等着的输入（见 api-agent），整份替换。各条写说话人、给人看的那句（宿主通知与平台事件合成的入站取
    * 它们的文字对象，同时间线上的通知；提问取发言人的话，去掉随它转发来的聊天记录的占位）与附件个数
@@ -819,6 +844,7 @@ export function createTimeline(deps: TimelineDeps) {
         deps.logger,
       );
       const entries = (await (deps.todoList.present ? deps.todoList.use.get(sessionId) : undefined)) ?? [];
+      const rewindable = deps.checkpoint.present ? await deps.checkpoint.use.turns(sessionId) : [];
       afterReply(() => {
         release();
         if (!usage) deps.requestUsage(sessionId, conn.peer.identity.platform);
@@ -842,6 +868,7 @@ export function createTimeline(deps: TimelineDeps) {
           ...merge(history.items, history.stamps, [...ongoing, ...inProgress], placeOf),
           ...extras,
           ...(entries.length > 0 ? [planItem(entries)] : []),
+          ...(rewindable.length > 0 ? [rewindItem(rewindable)] : []),
         ],
         approvals,
         before: history.before,
@@ -895,6 +922,7 @@ export function createTimeline(deps: TimelineDeps) {
     written,
     rewritten,
     plan,
+    rewind,
     queue,
     usage,
     step,

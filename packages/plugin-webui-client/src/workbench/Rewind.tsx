@@ -61,8 +61,8 @@ function reportLeftovers(
   }
 }
 
-/** 撤销某一轮上一次回滚对文件做的改动，结果照回滚的回报 */
-function useRewindUndo(sessionId: string) {
+/** 撤销某一轮上一次回滚对文件做的改动，结果照回滚的回报：成功提示上的按钮与这一轮的菜单共用 */
+export function useRewindUndo(sessionId: string) {
   const client = useSessionClient();
   const toast = useToast();
   const sessions = useProvider(SESSION_PROTOCOL);

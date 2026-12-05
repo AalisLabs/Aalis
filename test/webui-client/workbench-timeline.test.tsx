@@ -26,6 +26,7 @@ import {
   pushDelta,
   queue,
   reasoning,
+  rewind,
   snapshot,
   toolCall,
   turn,
@@ -466,6 +467,7 @@ describe('时间线', () => {
           agentMessage('a2', '出错前说的', { turnId: 't2' }),
           userMessage('u3', '还在吗'),
           turn('t3'),
+          rewind([{ turnId: 't1' }, { turnId: 't2' }]),
         ]),
       'turn/rewind': params => {
         rewound.push(params);
@@ -517,6 +519,74 @@ describe('时间线', () => {
     expect(log.queryAllByRole('button', { name: '回滚这一轮' })).toHaveLength(0);
   });
 
+  it('回滚入口只给 rewind 条目列出的回合，菜单按它能回滚什么出项；回滚过文件的出「撤销文件回滚」，直接撤销、不另确认', async () => {
+    const asked = (n: number) => [
+      userMessage(`u${n}`, `第 ${n} 句`),
+      turn(`t${n}`, { outcome: 'replied' }),
+      agentMessage(`a${n}`, `第 ${n} 句的回复`, { turnId: `t${n}` }),
+    ];
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([
+          ...[1, 2, 3, 4, 5].flatMap(asked),
+          rewind([
+            { turnId: 't1' },
+            { turnId: 't2', files: false },
+            { turnId: 't3', undo: true },
+            { turnId: 't4', chat: false },
+          ]),
+        ]),
+      'turn/rewind/undo': () => ({
+        ok: true,
+        restored: ['/w/a.ts'],
+        deleted: [],
+        errors: [],
+        conflicts: [],
+        deletedMessages: 0,
+      }),
+    });
+    const log = within(await timeline());
+    const menuOf = (n: number) => {
+      const block = log.getByText(`第 ${n} 句的回复`).closest('.turn') as HTMLElement;
+      const button = within(block).queryByRole('button', { name: '回滚这一轮' });
+      if (!button) return undefined;
+      fireEvent.click(button);
+      const items = screen.getAllByRole('menuitem').map(item => item.textContent);
+      fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+      return items;
+    };
+    expect(menuOf(1)).toEqual(['回滚文件改动', '回滚这一轮对话', '回滚文件改动与这一轮对话']);
+    expect(menuOf(2)).toEqual(['回滚这一轮对话']);
+    expect(menuOf(3)).toEqual(['撤销文件回滚', '回滚这一轮对话']);
+    expect(menuOf(4)).toEqual(['回滚文件改动']);
+    expect(menuOf(5), '没列出的回合没有入口').toBeUndefined();
+
+    const third = log.getByText('第 3 句的回复').closest('.turn') as HTMLElement;
+    fireEvent.click(within(third).getByRole('button', { name: '回滚这一轮' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '撤销文件回滚' }));
+    await vi.waitFor(() => expect(requests('turn/rewind/undo')).toEqual([{ sessionId: 's1', turnId: 't3' }]));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const toasts = within(screen.getByRole('region', { name: '通知' }));
+    expect(await toasts.findByText('已撤销文件回滚：恢复 1 个文件')).toBeTruthy();
+  });
+
+  it('rewind 条目推来之后回滚入口随之出现、消失', async () => {
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([
+          userMessage('u1', '改一下'),
+          turn('t1', { outcome: 'replied' }),
+          agentMessage('a1', '改好了', { turnId: 't1' }),
+        ]),
+    });
+    const log = within(await timeline());
+    expect(log.queryByRole('button', { name: '回滚这一轮' })).toBeNull();
+    act(() => push('completed', rewind([{ turnId: 't1' }])));
+    expect(log.getByRole('button', { name: '回滚这一轮' })).toBeTruthy();
+    act(() => push('completed', rewind([])));
+    expect(log.queryByRole('button', { name: '回滚这一轮' })).toBeNull();
+  });
+
   it('只回对话的确认写明删掉的不能恢复，不写文件那两句（这一轮有转到后台的调用时也不写），确认发 scope chat', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
@@ -525,6 +595,7 @@ describe('时间线', () => {
           turn('t1', { outcome: 'replied' }),
           toolCall('c1', 'exec', { turnId: 't1', taskId: 'bg_1' }),
           agentMessage('a1', '放到后台了', { turnId: 't1' }),
+          rewind([{ turnId: 't1' }]),
         ]),
       'turn/rewind': () => ({ ok: true, restored: [], deleted: [], errors: [], conflicts: [], deletedMessages: 2 }),
     });
@@ -564,6 +635,7 @@ describe('时间线', () => {
             userMessage('u1', '改一下'),
             turn('t1', { outcome: 'replied' }),
             agentMessage('a1', '改好了', { turnId: 't1' }),
+            rewind([{ turnId: 't1' }]),
           ]),
         'turn/rewind': () => ({
           ok: true,
@@ -579,14 +651,14 @@ describe('时间线', () => {
     );
     const log = within(await timeline());
     const toasts = within(screen.getByRole('region', { name: '通知' }));
-    const rewind = async () => {
+    const rewindFiles = async () => {
       fireEvent.click(log.getByRole('button', { name: '回滚这一轮' }));
       fireEvent.click(screen.getByRole('menuitem', { name: '回滚文件改动' }));
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '回滚' }));
       await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     };
 
-    await rewind();
+    await rewindFiles();
     const conflict = await toasts.findByRole('alert');
     expect(conflict.textContent).toMatch(/有 2 个文件之后又被改过，没有动：\/w\/b\.ts.*\/w\/c\.ts/);
     expect(within(conflict).queryByRole('link', { name: '查看日志' })).toBeNull();
@@ -597,7 +669,7 @@ describe('时间线', () => {
     expect(await toasts.findByText('已撤销文件回滚：恢复 1 个文件')).toBeTruthy();
 
     // 撤销时之后又改过的同样列出，没撤成的写原因
-    await rewind();
+    await rewindFiles();
     fireEvent.click(toasts.getAllByRole('button', { name: '撤销文件回滚' }).at(-1) as HTMLElement);
     const failed = (await toasts.findByText('有 1 处没能撤销：/w/a.ts（被占用）')).closest('.toast') as HTMLElement;
     expect(within(failed).getByRole('link', { name: '查看日志' })).toBeTruthy();
@@ -624,6 +696,7 @@ describe('时间线', () => {
           userMessage('u1', '改一下'),
           turn('t1', { outcome: 'replied' }),
           agentMessage('a1', '改好了', { turnId: 't1' }),
+          rewind([{ turnId: 't1' }]),
         ]),
       'turn/rewind': () => results.shift() as (typeof results)[number],
     });
@@ -651,6 +724,7 @@ describe('时间线', () => {
           turn('t2', { outcome: 'replied' }),
           toolCall('c2', 'exec', { turnId: 't2' }),
           agentMessage('a2', '改好了', { turnId: 't2' }),
+          rewind([{ turnId: 't1' }, { turnId: 't2' }]),
         ]),
     });
     const log = within(await timeline());
@@ -677,6 +751,7 @@ describe('时间线', () => {
           toolCall('c1', 'exec', { turnId: 't1', taskId: 'bg_1' }),
           userMessage('u2', '顺便看看日志'),
           agentMessage('a1', '放到后台了', { turnId: 't1' }),
+          rewind([{ turnId: 't1' }]),
         ]),
     });
     const log = within(await timeline());
@@ -697,6 +772,7 @@ describe('时间线', () => {
           userMessage('x1', '<别人的话>', { speaker: other }),
           userMessage('u2', '<又说>', { turnId: 't1', entry: 'joined' }),
           turn('t1', { outcome: 'silent' }),
+          rewind([{ turnId: 't1' }]),
         ]),
     });
     const log = within(await timeline());
@@ -931,6 +1007,7 @@ describe('时间线', () => {
           asked('u2', '第二句', 't2'),
           notice('step/2', '正在识图', { turnId: 't2', topic: 'command-reply', step: 'running' }),
           turn('t2', { outcome: 'silent' }),
+          rewind([{ turnId: 't1' }, { turnId: 't2' }]),
         ]),
     });
     const region = await timeline();
@@ -1027,6 +1104,7 @@ describe('时间线', () => {
           agentMessage('a0', '上一句的回复', { turnId: 't0' }),
           turn('t0', { outcome: 'replied' }),
           notice('step/1', '正在识图', { turnId: 't1', topic: 'media', step: 'running' }),
+          rewind([{ turnId: 't0' }, { turnId: 't1' }]),
         ]),
     });
     const region = await timeline();
@@ -1737,6 +1815,7 @@ describe('回滚放回输入框', () => {
           userMessage('u2', '别人插的话', { speaker: { platform: 'onebot', userId: '20001', owner: false } }),
           userMessage('u3', '顺便把日志级别也调低'),
           agentMessage('a1', '改好了', { turnId: 't1' }),
+          rewind([{ turnId: 't1' }]),
         ]),
       'turn/rewind': ({ scope }) => ({
         ok: true,
@@ -1750,18 +1829,18 @@ describe('回滚放回输入框', () => {
     });
     const log = within(await timeline());
     const box = main().getByRole('textbox', { name: '消息' }) as HTMLTextAreaElement;
-    const rewind = async (item: string) => {
+    const rewindWith = async (item: string) => {
       fireEvent.click(log.getAllByRole('button', { name: '回滚这一轮' }).at(-1) as HTMLElement);
       fireEvent.click(screen.getByRole('menuitem', { name: item }));
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '回滚' }));
       await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     };
-    await rewind('回滚文件改动');
+    await rewindWith('回滚文件改动');
     expect(box.value).toBe('');
-    await rewind('回滚文件改动与这一轮对话');
+    await rewindWith('回滚文件改动与这一轮对话');
     expect(box.value).toBe(prompt);
     fireEvent.change(box, { target: { value: '' } });
-    await rewind('回滚这一轮对话');
+    await rewindWith('回滚这一轮对话');
     expect(box.value, '只回对话同样放回').toBe(prompt);
     expect(main().queryByRole('list', { name: '附件' })).toBeNull();
     expect(requests('turn/send')).toEqual([]);

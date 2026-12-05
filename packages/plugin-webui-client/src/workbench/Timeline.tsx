@@ -19,14 +19,14 @@ import { SessionsFetchError } from '../shell/SessionGate';
 import { t } from '../texts';
 import { Attachments } from './Attachments';
 import { groupSummary, kindOf, type Process, rowsOf } from './fold';
-import type { TimelineItem } from './live-session';
-import { RewindDialog, type RewindTarget } from './Rewind';
+import type { RewindItem, TimelineItem } from './live-session';
+import { RewindDialog, type RewindTarget, useRewindUndo } from './Rewind';
 import { TOOL_ICONS, ToolCall } from './ToolCall';
 import './Timeline.css';
 
 // 时间线：条目按回合成段，同一回合的条目挨在一起（被别的消息隔开时一轮分成几段），回合的结局（停止、出错、没有回复）写在这一轮
-// 最后一段的末尾，回滚在段的右上角。没有输入的一轮（如空闲开话题）在第一段开头写来源。相隔超过 10 分钟的两段之间插一行时间；
-// 房间是多人对话，逐条写说话人与时间。
+// 最后一段的末尾，回滚在段的右上角（只给有检查点的回合，菜单按它能回滚什么出项）。没有输入的一轮（如空闲开话题）在第一段开头写
+// 来源。相隔超过 10 分钟的两段之间插一行时间；房间是多人对话，逐条写说话人与时间。
 // 连续到 COLLAPSE_FROM 个的工具调用（夹着的思考一起）收成一行，按展示种类计数，点开才渲染里面的条目；其中有等审批、失败
 // 或还在跑的（含转到后台、后台任务还在跑的），或者是还在跑的这一轮最后一段末尾那一组，不收，免得藏掉要看的东西；写给用户的
 // 正文不收。终端照同一条规则，见 test/architecture/tool-call-fold-parity.test.ts。
@@ -188,6 +188,8 @@ interface TimelineProps {
   fold: Fold;
   before?: string;
   loadEarlier(): Promise<void>;
+  /** 这个会话能回滚的回合：只有列出的回合出回滚入口 */
+  rewind?: RewindItem;
   /** 删了对话的回滚之后，把那一轮 owner 发的文字放回输入框 */
   restore(prompt: string): void;
   /** 打开一个后台任务的日志 */
@@ -203,6 +205,8 @@ export function Timeline(props: TimelineProps) {
     return { blocks: shown.map(index => all[index] as Block), silent: shown.map(index => counts[index]) };
   }, [items]);
   const [rewinding, setRewinding] = useState<RewindTarget>();
+  const checkpoints = useMemo(() => new Map(props.rewind?.turns.map(turn => [turn.turnId, turn])), [props.rewind]);
+  const undo = useRewindUndo(props.sessionId);
   return (
     <section className="timeline" aria-label={tr('conversation')}>
       {before !== undefined && <Earlier load={loadEarlier} />}
@@ -221,6 +225,8 @@ export function Timeline(props: TimelineProps) {
               block={block}
               last={index === blocks.length - 1}
               silent={silent[index]}
+              checkpoint={block.turnId === undefined ? undefined : checkpoints.get(block.turnId)}
+              onUndo={() => void undo(block.turnId as string)}
               onRewind={scope =>
                 setRewinding({
                   turnId: block.turnId as string,
@@ -270,17 +276,37 @@ interface TurnBlockProps extends TimelineProps {
   last: boolean;
   /** 没有回复的轮数（合并了前面只有输入的几轮）；被并掉的为 0 */
   silent?: number;
+  /** 这一轮的检查点能回滚什么；没有检查点的没有 */
+  checkpoint?: RewindItem['turns'][number];
   onRewind(scope: RewindTarget['scope']): void;
+  /** 撤销这一轮上一次文件回滚 */
+  onUndo(): void;
 }
 
-function TurnBlock({ block, last, silent, onRewind, ...props }: TurnBlockProps) {
+function TurnBlock({ block, last, silent, checkpoint, onRewind, onUndo, ...props }: TurnBlockProps) {
   const features = useFeatures();
   const { tasks } = useBackground();
   const settled = block.turn === undefined || block.turn.outcome !== undefined;
   // 回滚要聊天记录里有这一轮的东西：回合记录，或者不是步骤的条目（步骤不进聊天记录）
   const recorded = block.turn !== undefined || block.items.some(item => !isStep(item));
+  // 改过文件、没回滚过的能回滚文件，回滚过、没撤销的能撤销，有对话的能删对话
+  const files = checkpoint?.files === true && !checkpoint.undo;
+  const choices = [
+    ...(files ? [{ label: tr('rewindCode'), onSelect: () => onRewind('code') }] : []),
+    ...(checkpoint?.undo ? [{ label: tr('rewindUndo'), onSelect: onUndo }] : []),
+    ...(checkpoint?.chat ? [{ label: tr('rewindChat'), danger: true, onSelect: () => onRewind('chat') }] : []),
+    ...(files && checkpoint?.chat
+      ? [{ label: tr('rewindCodeAndChat'), danger: true, onSelect: () => onRewind('code-and-chat') }]
+      : []),
+  ];
   const rewindable =
-    features.rewind && block.turnId !== undefined && recorded && settled && !props.running && !block.idle;
+    features.rewind &&
+    choices.length > 0 &&
+    block.turnId !== undefined &&
+    recorded &&
+    settled &&
+    !props.running &&
+    !block.idle;
   const outcomeText = outcomeLine(block, silent);
   return (
     <div className="turn">
@@ -299,15 +325,7 @@ function TurnBlock({ block, last, silent, onRewind, ...props }: TurnBlockProps) 
       )}
       {rewindable && (
         <div className="turn-rewind">
-          <Menu
-            label={tr('rewindTurn')}
-            icon={RotateCcw}
-            items={[
-              { label: tr('rewindCode'), onSelect: () => onRewind('code') },
-              { label: tr('rewindChat'), danger: true, onSelect: () => onRewind('chat') },
-              { label: tr('rewindCodeAndChat'), danger: true, onSelect: () => onRewind('code-and-chat') },
-            ]}
-          />
+          <Menu label={tr('rewindTurn')} icon={RotateCcw} items={choices} />
         </div>
       )}
     </div>

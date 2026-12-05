@@ -4,17 +4,18 @@ import type { SessionItem, SessionSummary } from '../protocol/session-client';
 
 // 一个打开着的会话：订阅取快照，之后按推送更新条目（同一 itemId 覆盖，新的按 insertBefore 放、标了只换已有的不放，会话里的一步做完
 // 就拿掉，增量接在正文或输出后面），
-// 摘要随 sessions/changed 更新。计划、用量与排着的输入每个会话一条、整份替换，不进时间线。重新订阅（重连、epoch 变了、resync）
-// 时快照整份取代，之前翻出的更早历史一并丢掉。更早的历史按游标翻页，接在前面
+// 摘要随 sessions/changed 更新。计划、用量、排着的输入与能回滚的回合每个会话一条、整份替换，不进时间线。重新订阅（重连、epoch
+// 变了、resync）时快照整份取代，之前翻出的更早历史一并丢掉。更早的历史按游标翻页，接在前面
 
 type Item<K extends SessionItem['kind']> = Extract<SessionItem, { kind: K }>;
 /** 每个会话一条、整份替换、不进时间线的几种 */
-const ASIDE = ['plan', 'usage', 'queue'] as const;
+const ASIDE = ['plan', 'usage', 'queue', 'rewind'] as const;
 export type TimelineItem = Exclude<SessionItem, { kind: (typeof ASIDE)[number] }>;
 const inTimeline = (item: SessionItem): item is TimelineItem => !(ASIDE as readonly string[]).includes(item.kind);
 export type UsageItem = Item<'usage'>;
 export type PlanItem = Item<'plan'>;
 export type QueueItem = Item<'queue'>;
+export type RewindItem = Item<'rewind'>;
 
 interface LiveSession {
   summary?: SessionSummary;
@@ -25,6 +26,8 @@ interface LiveSession {
   plan?: PlanItem;
   /** 排着的输入（补完或记进聊天记录才移走） */
   queue?: QueueItem;
+  /** 这个会话能回滚的回合 */
+  rewind?: RewindItem;
   /** 快照里这个会话已推给审批面、还没结算的审批 */
   approvals: ReadonlyMap<string, Approval>;
   /** 更早一页历史的游标；没有更早的了就没有 */
@@ -37,14 +40,15 @@ interface LiveSession {
 const EMPTY: LiveSession = { items: [], streaming: new Set(), approvals: new Map(), removed: false };
 
 /**
- * 条目归位：计划、用量与排着的输入另放；会话里做完的一步拿掉（它不进聊天记录，刷新之后同样没有；结果在聊天记录里的另有一条，如
- * 压缩的分隔线）；其余同一 itemId 原地覆盖，新的排在 insertBefore 那一条之前，没有那一条时接在后面，replace 为真时不放（它在还没
- * 翻出的更早历史里）
+ * 条目归位：计划、用量、排着的输入与能回滚的回合另放；会话里做完的一步拿掉（它不进聊天记录，刷新之后同样没有；结果在聊天记录
+ * 里的另有一条，如压缩的分隔线）；其余同一 itemId 原地覆盖，新的排在 insertBefore 那一条之前，没有那一条时接在后面，replace 为
+ * 真时不放（它在还没翻出的更早历史里）
  */
 function place(state: LiveSession, item: SessionItem, insertBefore?: string, replace?: boolean): LiveSession {
   if (item.kind === 'usage') return { ...state, usage: item };
   if (item.kind === 'plan') return { ...state, plan: item };
   if (item.kind === 'queue') return { ...state, queue: item };
+  if (item.kind === 'rewind') return { ...state, rewind: item };
   if (item.kind === 'notice' && item.step === 'ended') {
     return { ...state, items: state.items.filter(existing => existing.itemId !== item.itemId) };
   }

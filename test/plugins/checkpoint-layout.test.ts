@@ -31,7 +31,7 @@ describe('checkpoint 的目录名', () => {
     disk.set('/w/a.txt', 'orig');
     await svc.runTurn('T:1', 's', () => files.writeFile('/w/a.txt', 'changed').then(() => {}));
 
-    expect((await svc.listTurns('s')).map(turn => turn.turnId)).toEqual(['T:1']);
+    expect((await svc.turns('s')).map(turn => turn.turnId)).toEqual(['T:1']);
     expect(await svc.rollback('s', 'T:1', 'code', CREDENTIAL)).toMatchObject({ ok: true, restored: ['/w/a.txt'] });
     expect(disk.get('/w/a.txt')).toBe('orig');
   });

@@ -1,7 +1,7 @@
 import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent as agentService } from '../../packages/api-agent/src/index.js';
 import { checkpoint } from '../../packages/api-checkpoint/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
@@ -165,7 +165,7 @@ describe('连对话回滚只删这一轮的消息', () => {
     expect(result.deletedMessages).toBe(result.removedMessages.length);
   });
 
-  it('没有回复的一轮的回合记录（只带记录的事件标记）随这一轮一起删', async () => {
+  it('没有回复的一轮的回合记录（只带记录的事件标记）随这一轮一起删；提交之后告知这个会话能回滚的回合变了', async () => {
     const base = mkdtempSync(join(tmpdir(), 'aalis-cp-turn-'));
     dirs.push(base);
     const app = new App({ logLevel: 'error' });
@@ -180,14 +180,20 @@ describe('连对话回滚只删这一轮的消息', () => {
     await app.plugin(agentPlugin, { systemPrompt: 'test' });
     await app.plugin(sessionManagerPlugin, {});
     await pluginsSettled(app);
-    const host = app.bind({ agent: agentService, hooks, memory, checkpoint });
+    const host = app.bind({ agent: agentService, hooks, memory, checkpoint, events });
     let turnId: string | undefined;
     host.hooks.use.middleware('agent:turn:before', async (data, next) => {
       turnId = data.turnId;
       await next();
     });
+    const changed: unknown[] = [];
+    host.events.use.on('checkpoint:changed', payload => {
+      changed.push(payload);
+    });
 
     await host.agent.use.handleMessage({ content: '<不用回>', sessionId: SESSION, platform: 'test', userId: 'u1' });
+    await vi.waitFor(() => expect(changed).toEqual([{ sessionId: SESSION }]));
+    expect(await host.checkpoint.use.turns(SESSION)).toEqual([{ turnId, files: false, chat: true, undo: false }]);
     const records = async () =>
       (await host.memory.use.getHistory(SESSION, 50)).flatMap(m => {
         const record = m.metadata?.turnRecord;

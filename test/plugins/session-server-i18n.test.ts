@@ -214,8 +214,9 @@ async function setup({
   host.provide.use(authority, {
     isOwner: (p: string, u?: string) => p === OWNER.platform && u === OWNER.userId,
   } as never);
-  // 只回滚文件的抛错，带对话的交回没回滚成的原因
+  // 只回滚文件的抛错，带对话的交回没回滚成的原因；没有能回滚的回合
   host.provide.use(checkpoint, {
+    turns: async () => [],
     rollback: async (_sessionId, _turnId, scope) => {
       if (scope === 'code') throw new TextError(t('down'));
       return {
@@ -228,7 +229,7 @@ async function setup({
         removedMessages: [],
       };
     },
-  } satisfies Pick<CheckpointService, 'rollback'> as never);
+  } satisfies Pick<CheckpointService, 'turns' | 'rollback'> as never);
   await app.plugin(adapterPlugin('qq', '10000'));
   await app.plugin(adapterPlugin('qq-pool', '40000', true), {}, 'qq-pool:work');
   await app.plugin(sessionManagerPlugin, {});

@@ -1,6 +1,12 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { sep } from 'node:path';
-import type { CheckpointChange, CheckpointService, RollbackResult, RollbackScope } from '@aalis/api-checkpoint';
+import type {
+  CheckpointChange,
+  CheckpointService,
+  CheckpointTurn,
+  RollbackResult,
+  RollbackScope,
+} from '@aalis/api-checkpoint';
 import type { MemoryService } from '@aalis/api-memory';
 import type { ReachCredential } from '@aalis/api-reach';
 import {
@@ -61,17 +67,6 @@ export interface TurnManifest {
   undo?: { files: CheckpointFileRecord[]; after: PathStates };
 }
 
-/** 回合列表的一行（listTurns） */
-interface TurnSummary {
-  turnId: string;
-  sessionId: string;
-  startedAt: number;
-  endedAt?: number;
-  fileCount: number;
-  /** 前 3 个文件的路径 */
-  filesPreview: string[];
-}
-
 /** 一份改动记录：一轮，或一次回滚的撤销记录。beforeMutate 把改动记进异步上下文里还开着的那一份，备份写到它的目录下 */
 interface Recording {
   /** 备份所在的目录：一轮是回合目录，撤销记录是回合目录下的 undo */
@@ -127,7 +122,7 @@ export class CheckpointServiceImpl implements CheckpointService {
    * 进行中的回合，按 turnId 记。几轮可以同时在跑（不同会话的回合并发），
    * 改动按写入时所在的异步上下文归属到其中一轮，见 {@link scope}。
    */
-  private readonly turns = new Map<string, ActiveTurn>();
+  private readonly running = new Map<string, ActiveTurn>();
   /**
    * 改动记录的异步上下文：runTurn 里跑的一切（钩子、工具、它们触发的存储写入）都带着这一轮，回滚文件的写入带着它的撤销记录
    */
@@ -163,15 +158,15 @@ export class CheckpointServiceImpl implements CheckpointService {
   ): Promise<T> {
     const manifest: TurnManifest = { turnId, sessionId, startedAt: Date.now(), files: [] };
     const turn: ActiveTurn = { ...recording(this.turnDir(sessionId, turnId), manifest.files), manifest, received };
-    this.turns.set(turnId, turn);
+    this.running.set(turnId, turn);
     this.logger.debug(`checkpoint 回合开始 ${sessionId} turn=${turnId}`);
     try {
       return await this.scope.run(turn, fn);
     } finally {
       turn.open = false;
       // flushAll 可能已经提交过它（拆卸时回合还在跑）
-      if (this.turns.get(turnId) === turn) {
-        this.turns.delete(turnId);
+      if (this.running.get(turnId) === turn) {
+        this.running.delete(turnId);
         await this.commitTurn(turn).catch(err =>
           this.logger.warn(`checkpoint 提交回合失败: ${(err as Error).message}`),
         );
@@ -184,8 +179,8 @@ export class CheckpointServiceImpl implements CheckpointService {
    * 还没轮到的当成崩溃留下的删掉
    */
   async flushAll(): Promise<void> {
-    const active = [...this.turns.values()];
-    this.turns.clear();
+    const active = [...this.running.values()];
+    this.running.clear();
     for (const turn of active) turn.open = false;
     await Promise.all(
       active.map(turn =>
@@ -236,7 +231,10 @@ export class CheckpointServiceImpl implements CheckpointService {
     m.after = await this.statesOf(turn);
     await this.writeManifest(m);
     this.logger.info(`checkpoint 回合提交 turn=${m.turnId} 文件数=${m.files.length}`);
-    this.gc(m.sessionId).catch(err => this.logger.warn(`checkpoint GC 失败: ${(err as Error).message}`));
+    // 能回滚的回合变了：回收跑完再告知，删掉的回合不在里面
+    this.gc(m.sessionId)
+      .catch(err => this.logger.warn(`checkpoint GC 失败: ${(err as Error).message}`))
+      .then(() => this._emitChanged?.(m.sessionId));
   }
 
   // ──────────── beforeMutate ────────────
@@ -334,22 +332,21 @@ export class CheckpointServiceImpl implements CheckpointService {
 
   // ──────────── 查询 ────────────
 
-  async listTurns(sessionId: string): Promise<TurnSummary[]> {
-    const summaries: TurnSummary[] = (await this.manifests(sessionId)).map(manifest => ({
-      turnId: manifest.turnId,
-      sessionId: manifest.sessionId,
-      startedAt: manifest.startedAt,
-      endedAt: manifest.endedAt,
-      fileCount: manifest.files.length,
-      filesPreview: manifest.files.slice(0, 3).map(f => f.path),
-    }));
-    summaries.sort((a, b) => b.startedAt - a.startedAt);
-    return summaries;
+  /** 这个会话里有检查点的回合（清单已落盘的），按开始的时刻新到旧 */
+  async turns(sessionId: string): Promise<CheckpointTurn[]> {
+    return (await this.manifests(sessionId))
+      .sort((a, b) => b.startedAt - a.startedAt)
+      .map(m => ({
+        turnId: m.turnId,
+        files: m.files.length > 0,
+        chat: (m.messageTimestamps?.length ?? 0) > 0,
+        undo: m.undo !== undefined,
+      }));
   }
 
   /** 还在跑的与提交途中的回合（各在一张表里，同一轮不会两边都有） */
   private live(): TurnManifest[] {
-    return [...[...this.turns.values()].map(turn => turn.manifest), ...this.committing];
+    return [...[...this.running.values()].map(turn => turn.manifest), ...this.committing];
   }
 
   /** 某会话已提交回合的清单，读不出来的回合跳过（并留痕） */
@@ -394,8 +391,8 @@ export class CheckpointServiceImpl implements CheckpointService {
   }
 
   /**
-   * 读失败留痕：「不存在」不算失败；其它原因告警，但同一位置同一原因只记一次——每次列改动、提交回合都要读这个会话的全部清单，
-   * storage 不在线或 manifest 损坏时不能每次都记一条。读通（或确认不存在）即清掉记录，之后再失败会再记。
+   * 读失败留痕：「不存在」不算失败；其它原因告警，但同一位置同一原因只记一次——每次列改动、列能回滚的回合、提交回合都要读这个
+   * 会话的全部清单，storage 不在线或 manifest 损坏时不能每次都记一条。读通（或确认不存在）即清掉记录，之后再失败会再记。
    */
   private readFailed(location: string, what: string, err: unknown): void {
     if (isStorageNotFound(err)) {
@@ -467,6 +464,7 @@ export class CheckpointServiceImpl implements CheckpointService {
       delete manifest.undo;
       try {
         await this.writeManifest(manifest);
+        this._emitChanged?.(sessionId);
         await this.storage.delete(undoDir).catch(err => {
           if (!isStorageNotFound(err)) {
             this.logger.warn(`checkpoint 删撤销记录的备份失败 ${undoDir}: ${(err as Error).message}`);
@@ -517,6 +515,7 @@ export class CheckpointServiceImpl implements CheckpointService {
     manifest.undo = { files: undo.files, after: await this.statesOf(undo) };
     try {
       await this.writeManifest(manifest);
+      this._emitChanged?.(manifest.sessionId);
     } catch (err) {
       result.errors.push({ path: '', reason: t('undoNotSaved', { error: textOf(err) }) });
     }
@@ -627,21 +626,29 @@ export class CheckpointServiceImpl implements CheckpointService {
     return this.storage.writeFile(uri, JSON.stringify(manifest, null, 2));
   }
 
-  // ──────────── 删对话 ────────────
+  // ──────────── 依赖注入 ────────────
   private _memory?: ServiceSelection<MemoryService>;
   private _emitMessagesDeleted?: (sessionId: string, timestamps: number[]) => void;
   private _emitHistoryChanged?: (sessionId: string) => void;
+  private _emitChanged?: (sessionId?: string) => void;
 
-  /** 注入删对话所需的依赖：memory 引用（每次用时解析当前提供者）+ 事件发出器 */
-  setChatRollbackDeps(deps: {
+  /**
+   * 注入 memory 引用（每次用时解析当前提供者；提交回合时取消息时间戳、删对话）与事件发出器：删对话的两个，与能回滚的回合变了的
+   * checkpoint:changed（不带会话是哪个会话都可能变了）
+   */
+  setDeps(deps: {
     memory: ServiceSelection<MemoryService>;
     emitMessagesDeleted: (sessionId: string, timestamps: number[]) => void;
     emitHistoryChanged: (sessionId: string) => void;
+    emitChanged: (sessionId?: string) => void;
   }): void {
     this._memory = deps.memory;
     this._emitMessagesDeleted = deps.emitMessagesDeleted;
     this._emitHistoryChanged = deps.emitHistoryChanged;
+    this._emitChanged = deps.emitChanged;
   }
+
+  // ──────────── 删对话 ────────────
 
   /** 按清单记的时间戳删这一轮的对话消息，通知向量条目跟着删、前端刷新历史；删不成的原因进 errors */
   private async deleteChat(manifest: TurnManifest, result: RollbackResult): Promise<void> {
@@ -750,6 +757,8 @@ export class CheckpointServiceImpl implements CheckpointService {
         this.logger.warn(`GC 删除 ${item.name} 失败: ${(err as Error).message}`);
       }
     }
+    // 回收按目录删，不把目录名反解回会话 id：按哪个会话都可能变了告知
+    if (toDelete.length > 0) this._emitChanged?.();
   }
 
   private turnDir(sessionId: string, turnId: string): string {
@@ -765,6 +774,7 @@ export class CheckpointServiceImpl implements CheckpointService {
       const listed = await this.storage.list(sessionDir);
       const count = listed.entries.filter(e => e.isDirectory).length;
       await this.storage.delete(sessionDir);
+      this._emitChanged?.(sessionId);
       if (count > 0) this.logger.info(`checkpoint 清理 session=${sessionId} 共 ${count} 个 turn`);
       return count;
     } catch (err) {
@@ -785,7 +795,10 @@ export class CheckpointServiceImpl implements CheckpointService {
           this.logger.warn(`checkpoint clearAll 删 ${item.name} 失败: ${(err as Error).message}`);
         }
       }
-      if (sessions.length > 0) this.logger.info(`checkpoint 全量清理：${sessions.length} 个 session`);
+      if (sessions.length > 0) {
+        this.logger.info(`checkpoint 全量清理：${sessions.length} 个 session`);
+        this._emitChanged?.();
+      }
       return sessions.length;
     } catch (err) {
       this.logger.debug(`checkpoint clearAll 跳过: ${(err as Error).message}`);

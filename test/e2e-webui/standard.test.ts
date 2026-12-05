@@ -184,8 +184,9 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     const report = join(await stack.app.bind({ storage }).storage.use.resolveLocalPath('workspace:/'), REPORT);
     expect(readFileSync(report, 'utf-8')).toBe('# 周报\n');
 
-    // 回滚：检查点记下了这一轮写的文件（平时藏着，悬停在这一轮上才出现，触屏上常显），回滚后文件没了
-    const turn = (await page.$$('.turn:has(.turn-rewind)')).at(-1);
+    // 回滚：检查点记下了这一轮写的文件，提交之后这一轮出回滚入口（平时藏着，悬停在这一轮上才出现，触屏上常显），回滚后文件没了
+    await page.waitForFunction(() => [...document.querySelectorAll('.turn')].at(-1)?.querySelector('.turn-rewind'));
+    const turn = (await page.$$('.turn')).at(-1);
     if (!phone) await turn?.hover();
     await (await turn?.$(aria('回滚这一轮', 'button')))?.click();
     await page.locator(aria('回滚文件改动', 'menuitem')).click();

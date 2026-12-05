@@ -1,7 +1,7 @@
 // ════════════════════════════════════════════════════════════
 // 终端的会话视图：经会话协议的一条连接跟着当前会话。帧的规则同 WebUI 的会话客户端：请求按 id 配对；推送的 epoch 变了重新订阅，
 // seq 不大于快照的丢掉；收到 session/resync 重新订阅。快照里的条目换掉聊天区里的条目：实时条目与历史条目的 itemId 不同，只能整份换。
-// 计划、用量与排着的输入不进聊天区。审批的推出与结算按连接推来，与订着哪个会话无关。
+// 计划、用量、排着的输入与能回滚的回合不进聊天区。审批的推出与结算按连接推来，与订着哪个会话无关。
 // 一次收到的几帧可能在同一拍里依次交来，中间不让出：订阅的回应要在到达的那一拍写上快照的位置，紧接着补发的推送才接得上，所以它不经
 // Promise 的下一拍处理。
 // 连接断开时等着的请求以 ConnectionLost 失败；接上新的连接时重新握手，订着会话的重新订阅
@@ -19,10 +19,10 @@ import {
 } from '@aalis/api-session-protocol';
 import type { Localized } from '@aalis/schema-i18n';
 
-/** 聊天区画的条目：时间线上的条目，计划、用量与排着的输入不算（与 WebUI 的时间线同一取法）。帧里的文字已渲染成字符串 */
-export type TimelineItem = Localized<Exclude<SessionItem, { kind: 'plan' | 'usage' | 'queue' }>>;
+/** 聊天区画的条目：时间线上的条目，计划、用量、排着的输入与能回滚的回合不算（与 WebUI 的时间线同一取法）。帧里的文字已渲染成字符串 */
+export type TimelineItem = Localized<Exclude<SessionItem, { kind: 'plan' | 'usage' | 'queue' | 'rewind' }>>;
 const inTimeline = (item: Localized<SessionItem>): item is TimelineItem =>
-  item.kind !== 'plan' && item.kind !== 'usage' && item.kind !== 'queue';
+  item.kind !== 'plan' && item.kind !== 'usage' && item.kind !== 'queue' && item.kind !== 'rewind';
 
 /** 推来的审批 */
 export type Approval = Localized<SessionNotificationParams<'approval/requested'>['approval']>;

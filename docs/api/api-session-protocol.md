@@ -246,7 +246,7 @@ interface SettingLayerInfo {
 | `item/delta`（通知） | `{ sessionId, epoch, seq, itemId, text }` | — |
 | `session/resync`（通知） | `{ sessionId, epoch, seq }` | — |
 
-- **快照**：订阅一律先回快照，内容是最近一页历史、在途回合已产出的条目、会话当前的计划（`plan`）与最近一次用量（`usage`），以及这个会话推出、还没结的审批（`approvals`，见下文「审批」）。还没有用量时，服务端在快照之后请 agent 算一次，结果按推送到达。一条连接可以订阅多个会话；重复订阅同一个会话等于重新取快照。
+- **快照**：订阅一律先回快照，内容是最近一页历史、在途回合已产出的条目、会话当前的计划（`plan`）、最近一次用量（`usage`）与能回滚的回合（`rewind`），以及这个会话推出、还没结的审批（`approvals`，见下文「审批」）。还没有用量时，服务端在快照之后请 agent 算一次，结果按推送到达。一条连接可以订阅多个会话；重复订阅同一个会话等于重新取快照。
 - **客户端的环境**：`session/subscribe` 的 `env` 是客户端进程的环境变量（键与值都是字符串），完整给出。只收 owner 的连接给的：换掉这个会话树此前收到的那一份，本机执行命令时以它代替 owner 的登录环境；不带 `env` 的订阅不动已有的那一份。别人的连接带了也照常订上，环境不收。
 - **推送与去重**：之后的推送带 `epoch`（会话服务每次启动换一个）与 `seq`。`seq` 在一个 `epoch` 内递增，同一会话的推送 `seq` 递增但不一定连续。客户端丢掉 `seq` 不大于快照的推送；`epoch` 变了就重新订阅。快照回应发出之前，这条连接收不到这个会话的推送。不按 `seq` 补发，快照本身就能从断线中恢复。
 - **条目的增量与正本**：`item/started` 放入一个条目；`item/delta` 的 `text` 接在条目的流式文字后面（消息与思考的正文，`tool-call` 的输出）；`item/completed` 里的全文是唯一正本，按 `itemId` 覆盖。一次成形的条目不经 `started` 直接 `completed`；同一个条目可以再次 `completed`，例如平台的送达结果晚到。新的条目接在最后；带 `insertBefore` 的排在那个 `itemId` 的条目之前，客户端没有那一条时接在最后。`insertBefore` 只在第一次放入这个条目时起作用，已有的同一 `itemId` 原地覆盖、不挪位置。带 `replace: true` 的只换掉客户端已有的同一 `itemId`，没有就不放：落了库的消息被改写（一到就记下的那一条补完识别结果、写回图片描述）时按同一个 `itemId` 重推，客户端没有的在还没翻出或已裁掉的更早部分里。存档消息的 `itemId` 是它的时间戳（成组归并的加序号），改写之后不变。
@@ -268,6 +268,7 @@ interface SettingLayerInfo {
 | `usage` | 最近一次的 token 用量与分项；每个会话一条，`itemId` 固定为 `usage`，整份替换。它不是时间线上的一条，界面画在会话头部（用量百分比与拆分表）。`parts` 是产出方给的拆分表（显示名、token 数，按显示的次序，不含为回复预留的 `maxTokens`），界面照它画行、不认分项；某一项带 `injectors` 时是它按注入者的明细，键是注入者的全局键「插件实例 id/局部 id」，界面按实例前缀合并到插件；`compressAt` 是这个会话实际压缩的用量比例（与 `usageRatio` 同一口径）：取压缩服务按会话给的自动压缩线与 `tokenBudget / contextWindow` 中较小的那个，没有压缩服务或不按用量压缩时没有 |
 | `turn` | 回合开始时推出，`source` 是这一轮的来源（开轮那条输入的 `source`，真人消息开的没有）；结束时带结局（`outcome` 取 replied、silent、aborted、error；被下游拦下、没有结局的一轮为 silent）。历史里由 agent 写的回合记录（schema-message 的 `TurnRecord`）还原，排在记着回合记录的那一条（这一轮最后落库的那条）之后，带 `source` 与 `outcome`；实时与在跑时的快照里同一个位置（见上面的「先后」）；没写回合记录的（旧存档、不写的第三方 agent）历史里没有回合条目。被下游拦下的一轮 agent 不写记录，历史里同样没有 |
 | `queue` | 这个会话排着的输入（排着与待插入、已过逐条处理的，按入队先后），整份替换；每个会话一条，`itemId` 固定为 `queue`。它不是时间线上的一条，界面画在输入框上方。`entries` 各条写说话人、给人看的那句（宿主通知与平台事件合成的入站是它们的文字对象，同通知）与附件个数。一条进了一轮之后，记进聊天记录时从列表里移走、在时间线上作为这一轮的输入出现；群里的话一到就已在时间线上、同时列在这里，补成最终的样子时才移走。快照带当前的列表（空的不带）；会话服务重启之后，到下一次排队变化之前没有 |
+| `rewind` | 这个会话里能回滚的回合（有检查点的，见 [api-checkpoint](./api-checkpoint.md) 的 `turns`），按开始的时刻新到旧，整份替换；每个会话一条，`itemId` 固定为 `rewind`。它不是时间线上的一条，界面据此给回合出回滚入口。`turns` 各项写 `turnId`、`files`（改过文件，能回滚文件）、`chat`（记下了对话，能删对话）、`undo`（文件回滚过、还没撤销：能撤销，不能再回滚文件）。快照里有能回滚的回合时才带；之后检查点报能回滚的回合变了（提交回合、回滚文件、撤销、清理）时推最新的一份，列表可以为空。检查点服务不在时没有 |
 
 附件（`ItemAttachmentSchema`）有 `kind`、`src`、`name`。`src`：图片、音频、视频是媒体地址（存储地址或网址），其他文件是网址，或会话服务签发的不透明句柄（存储里的文件）。取不到可下载的来源时没有 `src`，只有名字，例如入站时只有内联数据、没有落盘的上传。
 
@@ -323,7 +324,7 @@ interface ApprovalSettlement {
 | `turn/continue` | `{ sessionId }` | `{}`；工具调用达到上限后请她接着做 |
 | `turn/abort` | `{ sessionId, turnId? }` | `{}`；停下这个会话在跑的一轮（排着的随即开下一轮），带 `turnId` 时只在那一轮还在跑时停，对不上回 `expected-turn-mismatch` |
 | `session/compress` | `{ sessionId }` | `{}`；调压缩服务，压完才回，进度以 `compress` 通知推送，之后推最新用量。没压成（摘要模型不在或失败、期间会话被清空或历史被改动）回 `internalError`，错误信息写明原因，压缩通知同样写明失败；这个会话正在压缩时直接拒绝，同样回 `internalError`，时间线上没有新的通知 |
-| `turn/rewind` | `{ sessionId, turnId, scope: 'code' \| 'chat' \| 'code-and-chat' }` | `code` 只回滚文件，`chat` 只删这一轮的对话，`code-and-chat` 两样都做。回滚结果，字段同 [api-checkpoint](./api-checkpoint.md) 的 `RollbackResult`（删掉的各条 `removedMessages` 不上线）：恢复、删除的文件，没能回滚的与原因，这一轮之后又被改过、没有动的（`conflicts`），删掉的消息条数（`deletedMessages`）；删掉的输入里有 owner 发的提问时另有 `prompt`（它们的文字，同提问条目的文字，空行连起来；客户端放回输入框）。回合 id 就是 agent 的 `turnId`。检查点只按已提交（收尾）的回合回滚，在跑的回合没有可回滚的清单；界面只在这个会话没有回合在跑时，给已收尾的回合出回滚入口 |
+| `turn/rewind` | `{ sessionId, turnId, scope: 'code' \| 'chat' \| 'code-and-chat' }` | `code` 只回滚文件，`chat` 只删这一轮的对话，`code-and-chat` 两样都做。回滚结果，字段同 [api-checkpoint](./api-checkpoint.md) 的 `RollbackResult`（删掉的各条 `removedMessages` 不上线）：恢复、删除的文件，没能回滚的与原因，这一轮之后又被改过、没有动的（`conflicts`），删掉的消息条数（`deletedMessages`）；删掉的输入里有 owner 发的提问时另有 `prompt`（它们的文字，同提问条目的文字，空行连起来；客户端放回输入框）。回合 id 就是 agent 的 `turnId`。检查点只按已提交（收尾）的回合回滚，在跑的回合没有可回滚的清单；界面只在这个会话没有回合在跑时，给 `rewind` 条目列出的回合出回滚入口，菜单只出那一轮能做的几项 |
 | `turn/rewind/undo` | `{ sessionId, turnId }` | 撤销这一轮上一次回滚对文件做的改动，结果同 `turn/rewind`（没有 `prompt`）；上一次回滚之后又被改过的不动、列进 `conflicts`，没有可撤销的回滚时 `errors` 里写原因 |
 | `plan/clear` | `{ sessionId }` | `{}` |
 

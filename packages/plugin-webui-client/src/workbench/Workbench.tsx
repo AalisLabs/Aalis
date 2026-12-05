@@ -442,6 +442,7 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
                   fold={fold}
                   before={live.before}
                   loadEarlier={live.loadEarlier}
+                  rewind={live.rewind}
                   restore={prompt => composer.current?.restore(prompt)}
                   openLog={openLog}
                 />

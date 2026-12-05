@@ -28,7 +28,7 @@ describe('checkpoint 按会话保留的回合数', () => {
       ...new Set([...disk.keys()].filter(k => k.startsWith(prefix)).map(k => k.slice(prefix.length).split('/')[0])),
     ];
     await vi.waitFor(() => expect(turnsOnDisk().sort()).toEqual(['t3', 't4', 't5']));
-    expect((await svc.listTurns('s')).map(turn => turn.turnId)).toEqual(['t5', 't4', 't3']);
+    expect((await svc.turns('s')).map(turn => turn.turnId)).toEqual(['t5', 't4', 't3']);
 
     const result = await svc.rollback('s', 't5', 'code', CREDENTIAL);
     expect(result).toMatchObject({ ok: true, restored: ['/w/a.txt'], errors: [] });

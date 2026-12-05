@@ -6,7 +6,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent as agentService } from '../../packages/api-agent/src/index.js';
 import { type ApprovalSurface, approvals } from '../../packages/api-approval/src/index.js';
 import { authority } from '../../packages/api-authority/src/index.js';
-import { checkpoint, type RollbackResult, type RollbackScope } from '../../packages/api-checkpoint/src/index.js';
+import {
+  type CheckpointTurn,
+  checkpoint,
+  type RollbackResult,
+  type RollbackScope,
+} from '../../packages/api-checkpoint/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
@@ -141,7 +146,19 @@ async function setup({
   const rewindCredentials: unknown[] = [];
   /** 删对话时检查点交出的删掉的各条：用例按需填 */
   const removedMessages: Message[] = [];
+  /** 各会话能回滚的回合：用例按需填；asked 记下按会话取的先后；holds 里有的，下一次取在开始时定下交什么，等它放行才交 */
+  const rewindable = {
+    turns: new Map<string, CheckpointTurn[]>(),
+    asked: [] as string[],
+    holds: [] as Promise<void>[],
+  };
   host.provide.use(checkpoint, {
+    async turns(sessionId: string): Promise<CheckpointTurn[]> {
+      rewindable.asked.push(sessionId);
+      const listed = rewindable.turns.get(sessionId) ?? [];
+      await rewindable.holds.shift();
+      return listed;
+    },
     async rollback(
       sessionId: string,
       turnId: string,
@@ -357,6 +374,7 @@ async function setup({
     rewinds,
     rewindCredentials,
     removedMessages,
+    rewindable,
     openTurn,
     withdrawGateway,
     releaseHistory: () => gate.resolve(),
@@ -1704,6 +1722,59 @@ describe('条目', () => {
     await c.call('plan/clear', { sessionId: s.id });
     expect(c.timeline(s.id, sub).map(shape)).toEqual([{ kind: 'plan', entries: [] }]);
     expect(plans.has(s.id)).toBe(false);
+  });
+
+  it('rewind：快照带这个会话能回滚的回合，没有时不带；checkpoint:changed 给订阅了那个会话的连接推最新一份，不带会话的推给每个被订阅的会话，没人订阅的不去取', async () => {
+    const { server, sm, host, rewindable } = await setup();
+    const [a, b, idle] = [
+      await sm.createSession({ name: 'A' }),
+      await sm.createSession({ name: 'B' }),
+      await sm.createSession({ name: 'C' }),
+    ];
+    const listed: CheckpointTurn[] = [{ turnId: 't1', files: true, chat: true, undo: false }];
+    rewindable.turns.set(a.id, listed);
+    const ca = client(server());
+    await ca.init();
+    const cb = client(server());
+    await cb.init();
+    const subA = await ca.subscribe(a.id);
+    expect(subA.snapshot.items.map(shape)).toEqual([{ kind: 'rewind', turns: listed }]);
+    const subB = await cb.subscribe(b.id);
+    expect(subB.snapshot.items, '没有能回滚的回合时不带').toEqual([]);
+
+    rewindable.asked.length = 0;
+    const changed: CheckpointTurn[] = [{ turnId: 't2', files: false, chat: true, undo: false }, ...listed];
+    rewindable.turns.set(a.id, changed);
+    await host.events.use.emit('checkpoint:changed', { sessionId: a.id });
+    await vi.waitFor(() => expect(ca.timeline(a.id, subA).map(shape)).toEqual([{ kind: 'rewind', turns: changed }]));
+    expect(cb.timeline(b.id, subB)).toEqual([]);
+    await host.events.use.emit('checkpoint:changed', { sessionId: idle.id });
+    await host.events.use.emit('checkpoint:changed', {});
+    await vi.waitFor(() => expect(cb.timeline(b.id, subB).map(shape)).toEqual([{ kind: 'rewind', turns: [] }]));
+    await vi.waitFor(() => expect(rewindable.asked.toSorted()).toEqual([a.id, a.id, b.id].toSorted()));
+  });
+
+  it('rewind：同一会话先开始取的一份后取完时不推，不盖掉之后开始取的新的一份', async () => {
+    const { server, sm, host, rewindable } = await setup();
+    const s = await sm.createSession({ name: 'S' });
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(s.id);
+    const older: CheckpointTurn[] = [{ turnId: 't1', files: true, chat: true, undo: false }];
+    const newer: CheckpointTurn[] = [{ turnId: 't1', files: true, chat: true, undo: true }];
+    const slow = deferred();
+    rewindable.holds.push(slow.promise);
+    rewindable.turns.set(s.id, older);
+    await host.events.use.emit('checkpoint:changed', { sessionId: s.id });
+    rewindable.turns.set(s.id, newer);
+    await host.events.use.emit('checkpoint:changed', { sessionId: s.id });
+    await vi.waitFor(() => expect(c.timeline(s.id, sub).map(shape)).toEqual([{ kind: 'rewind', turns: newer }]));
+    slow.resolve();
+    await new Promise(resolve => setTimeout(resolve, 5));
+    const pushed = c.notifications('item/completed').map(p => p.item);
+    expect(pushed.filter(item => item.kind === 'rewind').map(shape), '旧的一份取完时不推').toEqual([
+      { kind: 'rewind', turns: newer },
+    ]);
   });
 
   it('usage：推最新的用量，分项照 token:usage 原样放进条目；快照带上；没有用量的会话订阅后请求一次', async () => {
@@ -3399,7 +3470,9 @@ describe('回合控制', () => {
   });
 
   it('没有网关、agent、检查点、待办服务时，对应的方法回 unsupported；网关不在时不发入站消息', async () => {
-    const app = new App({ logLevel: 'error', logger: silent });
+    const warned: string[] = [];
+    const logger: Logger = { ...silent, warn: message => void warned.push(message), child: () => logger };
+    const app = new App({ logLevel: 'error', logger });
     apps.push(app);
     const home = provideHome(app);
     await registerHubs(app);
@@ -3425,6 +3498,13 @@ describe('回合控制', () => {
       expect((await c.fail(method, params)).data?.code, method).toBe('unsupported');
     }
     expect(inbound).toEqual([]);
+    // 没有检查点服务：快照不带能回滚的回合，checkpoint:changed 也不推、不去取
+    const sub = await c.subscribe(s.id);
+    await host.events.use.emit('checkpoint:changed', { sessionId: s.id });
+    await host.events.use.emit('checkpoint:changed', {});
+    await new Promise(resolve => setTimeout(resolve, 5));
+    expect([...sub.snapshot.items, ...c.timeline(s.id, sub)].filter(item => item.kind === 'rewind')).toEqual([]);
+    expect(warned.filter(line => line.includes('能回滚的回合'))).toEqual([]);
   });
 
   it('功能位：握手回发送、回滚、压缩、会话设置、登记工作区与改动六项，发送看对话、回滚与改动看检查点、压缩与会话设置看各自的服务在不在；服务上下线时推 features/changed', async () => {

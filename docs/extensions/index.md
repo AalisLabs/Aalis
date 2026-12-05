@@ -58,6 +58,7 @@
 | `@aalis/schema-message` | `inbound:message` / `inbound:message:archived` / `assistant:message:archived` / `outbound:message` / `outbound:delivered` / `outbound:stream` / `session:step` |
 | `@aalis/api-agent` | `token:usage` / `token:request` / `agent:queue` |
 | `@aalis/api-approval` | `approval:created` / `approval:settled` |
+| `@aalis/api-checkpoint` | `checkpoint:changed` |
 | `@aalis/api-doctor` | `doctor:updated` |
 | `@aalis/api-gateway` | `gateway:phase:done` |
 | `@aalis/api-llm` | `llm:usage` |

@@ -108,7 +108,7 @@ describe('checkpoint 并发回合按写入时所在的回合归属', () => {
         throw new Error('回合出错');
       }),
     ).rejects.toThrow('回合出错');
-    expect((await svc.listTurns('s')).map(t => t.turnId)).toEqual(['turn-x']);
+    expect((await svc.turns('s')).map(t => t.turnId)).toEqual(['turn-x']);
   });
 
   it('提交失败只告警：回合本身的结果照常交回', async () => {

@@ -687,6 +687,15 @@ const items: SessionItem[] = [
     at: 9,
     entries: [{ speaker: { platform: 'webui', userId: 'console', owner: true }, text: '再看看', attachments: 1 }],
   },
+  {
+    kind: 'rewind',
+    itemId: 'rewind',
+    at: 10,
+    turns: [
+      { turnId: 't2', files: false, chat: true, undo: false },
+      { turnId: 't1', files: true, chat: true, undo: true },
+    ],
+  },
 ];
 
 /** 每种条目一个非法样例：种类不认识、缺必填字段、取值越界 */
@@ -768,6 +777,7 @@ const invalidItems: unknown[] = [
     at: 9,
     entries: [{ speaker: { platform: 'webui', owner: true }, text: 'x', attachments: -1 }],
   },
+  { kind: 'rewind', itemId: 'rewind', at: 10, turns: [{ turnId: 't1', files: true, chat: false }] },
   { kind: 'diff', itemId: 'd1', at: 9 },
 ];
 
@@ -1089,7 +1099,18 @@ describe('会话协议 schema 往返', () => {
       expect(roundTrip(schema, params)).toEqual(params);
     }
     expect(new Set(items.map(item => item.kind))).toEqual(
-      new Set(['user-message', 'agent-message', 'reasoning', 'tool-call', 'notice', 'plan', 'usage', 'turn', 'queue']),
+      new Set([
+        'user-message',
+        'agent-message',
+        'reasoning',
+        'tool-call',
+        'notice',
+        'plan',
+        'usage',
+        'turn',
+        'queue',
+        'rewind',
+      ]),
     );
     for (const item of invalidItems) {
       expect(

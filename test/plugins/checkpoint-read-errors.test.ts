@@ -3,7 +3,7 @@ import { CheckpointServiceImpl } from '../../packages/plugin-checkpoint/src/serv
 
 // 读 checkpoint 失败时，「不存在」之外的原因要留痕：storage 不在线、权限被拒（EACCES）、manifest 半写损坏
 // 都曾被当成「不存在」——回滚只报「checkpoint 不存在」，坏回合从列表里静默消失，日志里什么都没有。
-// 仍返回空结果而不是抛出：listTurns 逐个读 manifest，一个坏回合不能拖垮整张列表。
+// 仍返回空结果而不是抛出：turns 逐个读 manifest，一个坏回合不能拖垮整张列表。
 
 const ROOT = 'ws:/checkpoints';
 
@@ -67,20 +67,20 @@ describe('checkpoint 读取失败的留痕', () => {
       { [manifestUri('good')]: manifest('good'), [manifestUri('bad')]: errno('EACCES', 'EACCES: permission denied') },
       ['good', 'bad'],
     );
-    expect((await svc.listTurns('s1')).map(t => t.turnId)).toEqual(['good']);
+    expect((await svc.turns('s1')).map(t => t.turnId)).toEqual(['good']);
     expect(warns).toHaveLength(1);
     expect(warns[0]).toContain(manifestUri('bad'));
   });
 
   it('会话目录不存在：空列表，不告警', async () => {
     const { svc, warns } = makeService({}, [], errno('ENOENT', 'ENOENT: no such directory'));
-    expect(await svc.listTurns('s1')).toEqual([]);
+    expect(await svc.turns('s1')).toEqual([]);
     expect(warns).toEqual([]);
   });
 
   it('列目录失败（storage 不在线、权限被拒）：空列表并告警', async () => {
     const { svc, warns } = makeService({}, [], new Error('未知存储根: ws'));
-    expect(await svc.listTurns('s1')).toEqual([]);
+    expect(await svc.turns('s1')).toEqual([]);
     expect(warns).toHaveLength(1);
     expect(warns[0]).toContain(`${ROOT}/s1`);
     expect(warns[0]).toContain('未知存储根');
@@ -89,19 +89,19 @@ describe('checkpoint 读取失败的留痕', () => {
   it('列目录一直失败（storage 不在线）：同一原因只告警一次；恢复后再失败再记', async () => {
     const offline = new Error('未知存储根: ws');
     const { svc, warns, setListError } = makeService({ [manifestUri('t1')]: manifest('t1') }, ['t1'], offline);
-    for (let i = 0; i < 3; i++) expect(await svc.listTurns('s1')).toEqual([]);
+    for (let i = 0; i < 3; i++) expect(await svc.turns('s1')).toEqual([]);
     expect(warns).toHaveLength(1);
 
     const denied = errno('EACCES', 'EACCES: permission denied');
     setListError(denied);
-    await svc.listTurns('s1');
+    await svc.turns('s1');
     expect(warns, '原因变了照记').toHaveLength(2);
 
     setListError(undefined);
-    expect((await svc.listTurns('s1')).map(t => t.turnId)).toEqual(['t1']);
+    expect((await svc.turns('s1')).map(t => t.turnId)).toEqual(['t1']);
     setListError(denied);
-    await svc.listTurns('s1');
-    await svc.listTurns('s1');
+    await svc.turns('s1');
+    await svc.turns('s1');
     expect(warns, '恢复后再失败记一次').toHaveLength(3);
     expect(warns[2]).toContain('EACCES');
   });
@@ -109,22 +109,22 @@ describe('checkpoint 读取失败的留痕', () => {
   it('坏 manifest 反复列出只告警一次；修好后再坏再记', async () => {
     const files: Record<string, string | Error> = { [manifestUri('t1')]: '{"turnId":' };
     const { svc, warns } = makeService(files, ['t1']);
-    await svc.listTurns('s1');
-    await svc.listTurns('s1');
+    await svc.turns('s1');
+    await svc.turns('s1');
     expect(warns).toHaveLength(1);
 
     files[manifestUri('t1')] = manifest('t1');
-    expect((await svc.listTurns('s1')).map(t => t.turnId)).toEqual(['t1']);
+    expect((await svc.turns('s1')).map(t => t.turnId)).toEqual(['t1']);
     files[manifestUri('t1')] = '{"turnId":';
-    await svc.listTurns('s1');
+    await svc.turns('s1');
     expect(warns).toHaveLength(2);
   });
 
   it('不同位置的失败各记各的', async () => {
     const denied = errno('EACCES', 'EACCES: permission denied');
     const { svc, warns } = makeService({ [manifestUri('a')]: denied, [manifestUri('b')]: denied }, ['a', 'b']);
-    await svc.listTurns('s1');
-    await svc.listTurns('s1');
+    await svc.turns('s1');
+    await svc.turns('s1');
     expect(warns).toHaveLength(2);
     expect(warns[0]).toContain(manifestUri('a'));
     expect(warns[1]).toContain(manifestUri('b'));

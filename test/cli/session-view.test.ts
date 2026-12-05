@@ -129,13 +129,20 @@ describe('终端客户端的会话视图：帧的规则', () => {
     expect(v.view.current()).toBe(SESSION);
   });
 
-  it('计划、用量与排着的输入不进聊天区：快照里的与推来的都不交', async () => {
+  it('计划、用量、排着的输入与能回滚的回合不进聊天区：快照里的与推来的都不交', async () => {
     const plan = { kind: 'plan', itemId: 'p1', turnId: 't1', at: 0, entries: [] };
+    const rewind = {
+      kind: 'rewind',
+      itemId: 'rewind',
+      at: 0,
+      turns: [{ turnId: 't0', files: true, chat: true, undo: false }],
+    };
     const v = await following({
-      'session/subscribe': () => ({ epoch: EPOCH, seq: 0, items: [openTurn, plan], approvals: [] }),
+      'session/subscribe': () => ({ epoch: EPOCH, seq: 0, items: [openTurn, plan, rewind], approvals: [] }),
     });
     expect(v.loads).toEqual([[openTurn]]);
     v.fake.push('item/started', pushed(1, plan as never));
+    v.fake.push('item/completed', pushed(2, rewind as never));
     expect(v.items).toEqual([]);
   });
 

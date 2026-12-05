@@ -12,7 +12,7 @@ import { type Localized, resolveSource, resolveText } from '../../packages/schem
 // 一行的句子在原文与英文下逐字相同。用例表照 WebUI 时间线用例的几组写。工具行的用时与 WebUI 工具卡同一写法，同样在原文与英文下比
 // ════════════════════════════════════════════════════════════
 
-type Item = Localized<Exclude<SessionItem, { kind: 'turn' | 'plan' | 'usage' | 'queue' }>>;
+type Item = Localized<Exclude<SessionItem, { kind: 'turn' | 'plan' | 'usage' | 'queue' | 'rewind' }>>;
 type ToolCall = Extract<Item, { kind: 'tool-call' }>;
 
 const AT = 0;

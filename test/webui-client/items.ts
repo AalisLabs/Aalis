@@ -63,6 +63,15 @@ export const turn = (turnId: string, fields: Partial<Item<'turn'>> = {}) =>
 export const queue = (entries: Item<'queue'>['entries']) =>
   ({ kind: 'queue', itemId: 'queue', at: AT, entries }) satisfies Item<'queue'>;
 
+/** 能回滚的回合：缺省的项改过文件、有对话、没回滚过 */
+export const rewind = (turns: Array<{ turnId: string } & Partial<Item<'rewind'>['turns'][number]>>) =>
+  ({
+    kind: 'rewind',
+    itemId: 'rewind',
+    at: AT,
+    turns: turns.map(turn => ({ files: true, chat: true, undo: false, ...turn })),
+  }) satisfies Item<'rewind'>;
+
 export const usage = (fields: Partial<Item<'usage'>> = {}) =>
   ({
     kind: 'usage',

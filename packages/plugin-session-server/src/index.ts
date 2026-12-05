@@ -153,6 +153,7 @@ async function run(caps: Caps): Promise<void> {
   const timeline = createTimeline({
     memory: caps.memory,
     todoList: caps.todoList,
+    checkpoint: caps.checkpoint,
     reach: caps.reach,
     isOwner,
     signFile: files.sign,
@@ -360,6 +361,13 @@ async function run(caps: Caps): Promise<void> {
     timeline.rewritten(sessionId, [archivedMessage]),
   );
   events.use.on('todo:updated', timeline.plan);
+  // 能回滚的回合变了：带会话的推给订阅它的连接，不带的推给每个被订阅的会话；没人订阅的不去取
+  events.use.on('checkpoint:changed', ({ sessionId }) => {
+    for (const id of server.subscribedSessions()) {
+      if (sessionId !== undefined && id !== sessionId) continue;
+      timeline.rewind(id).catch(err => logger.use.warn(`取会话 ${id} 能回滚的回合失败:`, err));
+    }
+  });
   events.use.on('agent:queue', ({ sessionId, waiting }) => timeline.queue(sessionId, waiting));
   events.use.on('token:usage', timeline.usage);
   events.use.on('session:step', timeline.step);

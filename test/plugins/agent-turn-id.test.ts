@@ -313,7 +313,8 @@ describe('checkpoint 用 agent 的回合 id', () => {
     await agent.handleMessage(message('test:turn-checkpoint'));
     const turnId = seen.inputs[0]?.turnId;
     const service = host.checkpoint.use as CheckpointServiceImpl;
-    const turns = await service.listTurns('test:turn-checkpoint');
-    expect(turns.map(t => [t.turnId, t.filesPreview])).toEqual([[turnId, [join(ws, 'by-tool.txt')]]]);
+    expect((await service.turns('test:turn-checkpoint')).map(t => t.turnId)).toEqual([turnId]);
+    const manifest = await service.getManifest('test:turn-checkpoint', turnId as string);
+    expect(manifest?.files.map(f => f.path)).toEqual([join(ws, 'by-tool.txt')]);
   });
 });

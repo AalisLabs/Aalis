@@ -629,7 +629,10 @@ const itemBase = {
  *   时就落在那里；
  * - queue：这个会话排着的输入（排着与待插入、已过逐条处理的，按入队先后；进了一轮的补完或记进聊天记录才移走），整份替换；每个会话
  *   一条，itemId 固定为 queue。它不是时间线上的一条，界面画在输入框上方；各条写说话人、给人看的那句（宿主通知与平台事件合成的
- *   入站是它们的文字对象，同通知）与附件个数。会话服务重启之后，到下一次排队变化之前没有。
+ *   入站是它们的文字对象，同通知）与附件个数。会话服务重启之后，到下一次排队变化之前没有；
+ * - rewind：这个会话里能回滚的回合（有检查点的，按开始的时刻新到旧），各写改没改过文件、记没记下对话、文件回滚过还没撤销；整份
+ *   替换，每个会话一条，itemId 固定为 rewind。它不是时间线上的一条，界面据此给回合出回滚入口与菜单项。快照里没有能回滚的回合时
+ *   不带，检查点服务不在时没有。
  */
 export const SessionItemSchema = z.discriminatedUnion('kind', [
   z.object({
@@ -745,6 +748,11 @@ export const SessionItemSchema = z.discriminatedUnion('kind', [
         attachments: z.number().int().nonnegative(),
       }),
     ),
+  }),
+  z.object({
+    kind: z.literal('rewind'),
+    ...itemBase,
+    turns: z.array(z.object({ turnId: z.string(), files: z.boolean(), chat: z.boolean(), undo: z.boolean() })),
   }),
 ]);
 export type SessionItem = z.infer<typeof SessionItemSchema>;

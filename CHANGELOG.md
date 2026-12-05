@@ -1010,6 +1010,14 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-checkpoint（破坏性）：`rollback` 多一个参数 `scope`（`RollbackScope`：`code`、`chat`、`code-and-chat`），`rollbackWithChat` 与 `RollbackWithChatResult` 删掉，新增 `undoRollback`；`RollbackResult` 删 `alsoChangedBy`、`chatDeleted`，加 `conflicts`，`deletedMessages` 与 `removedMessages` 必有。`beforeMutate` 交来的视图多要 `createReadStream`：这一轮结束时经它按流读改过的路径。
 - @aalis/api-session-protocol（破坏性）：`turn/rewind` 的 scope 加 `chat`，结果删 `alsoChangedBy`、`chatDeleted`，加 `conflicts`，`deletedMessages` 必有；新增方法 `turn/rewind/undo`。
 
+### 回滚入口只给有检查点的回合
+
+- @aalis/plugin-webui-client：回合右上角的回滚只给有检查点的回合，菜单只出那一轮能做的：改过文件的能回滚文件，记下了对话的能删对话，两样都有的另有两样都做的一项；回滚过文件、还没撤销的不出回滚文件的两项，出「撤销文件回滚」，点了直接撤销。此前收尾了的回合一律有三项，不记检查点的会话、没改文件的一轮点了才报没有检查点或没有可以回滚的改动。
+- @aalis/api-checkpoint（破坏性）：`CheckpointService` 加 `turns(sessionId)`：这个会话里有检查点的回合（`CheckpointTurn`：改没改过文件、记没记下对话、文件回滚过还没撤销），按开始的时刻新到旧；新增事件 `checkpoint:changed`（`{ sessionId? }`），能回滚的回合变了时（提交回合、回滚文件、撤销、清理）发，不带会话是哪个会话都可能变了。别的检查点实现要补上 `turns` 并发这个事件。新增依赖 `@aalis/api-events`。
+- @aalis/api-session-protocol、@aalis/plugin-session-server：新增条目 `rewind`：这个会话能回滚的回合，整份替换，`itemId` 固定为 `rewind`，不是时间线上的一条；快照里有能回滚的回合时带上，`checkpoint:changed` 时推出最新的一份。
+- @aalis/cli：终端的聊天区不收 `rewind` 条目，同计划、用量与排着的输入；终端不出回滚入口。
+- @aalis/plugin-workflow：编排的 `event` 触发器不能订阅 `checkpoint:changed`（负载带会话 id）。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

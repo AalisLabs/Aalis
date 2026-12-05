@@ -15,7 +15,7 @@ import { deferred } from '../helpers/deferred.js';
 function withMemory(svc: ReturnType<typeof makeCheckpointService>['svc'], stored: Message[] = []) {
   const deleted: number[][] = [];
   const emitted: string[] = [];
-  svc.setChatRollbackDeps({
+  svc.setDeps({
     memory: {
       use: {
         getMessagesBySessionRange: async (_s: string, from: number, to: number) =>
@@ -28,6 +28,7 @@ function withMemory(svc: ReturnType<typeof makeCheckpointService>['svc'], stored
     } as never,
     emitMessagesDeleted: sessionId => void emitted.push(`messages-deleted ${sessionId}`),
     emitHistoryChanged: sessionId => void emitted.push(`history ${sessionId}`),
+    emitChanged: () => {},
   });
   return { deleted, emitted };
 }

@@ -77,8 +77,8 @@ async function run(caps: Caps): Promise<void> {
   const service = new CheckpointServiceImpl(cfg, logger, gateway);
   provide.use(checkpoint, service);
 
-  // 注入删对话所需依赖：memory 引用（每次调用解析当前提供者）+ 事件发出器
-  service.setChatRollbackDeps({
+  // 注入 memory 引用（每次调用解析当前提供者）与事件发出器
+  service.setDeps({
     memory,
     emitMessagesDeleted: (sessionId, timestamps) => {
       events.use
@@ -89,6 +89,11 @@ async function run(caps: Caps): Promise<void> {
       events.use
         .emit('history:changed', { sessionId })
         .catch(err => logger.debug(`emit history:changed 失败: ${(err as Error).message}`));
+    },
+    emitChanged: sessionId => {
+      events.use
+        .emit('checkpoint:changed', sessionId === undefined ? {} : { sessionId })
+        .catch(err => logger.debug(`emit checkpoint:changed 失败: ${(err as Error).message}`));
     },
   });
 

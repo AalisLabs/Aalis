@@ -21,7 +21,13 @@ export const CREDENTIAL = Object.freeze({}) as ReachCredential;
  * `unreadable` 里的路径「存在但读不出来」：读取（含按流读）抛错；`warns` 收集服务记的告警。
  * 用例里的会话与回合 id 只用小写字母、数字与 `-`：这样的 id 目录名就是它本身，soleTurnId、manifestOf 与 blobOf 照 id 拼地址。
  */
-export function makeCheckpointService({ keepTurns = 0 }: { keepTurns?: number } = {}) {
+export function makeCheckpointService({
+  keepTurns = 0,
+  keepSessions = 0,
+}: {
+  keepTurns?: number;
+  keepSessions?: number;
+} = {}) {
   const disk = new Map<string, string>();
   const unreadable = new Set<string>();
   const opened: ReachCredential[] = [];
@@ -122,7 +128,7 @@ export function makeCheckpointService({ keepTurns = 0 }: { keepTurns?: number } 
 
   const warns: string[] = [];
   const logger = { debug() {}, info() {}, warn: (msg: string) => void warns.push(msg), error() {} };
-  const cfg = { rootUri: CHECKPOINT_ROOT, tmpDir: TMP_DIR, maxFileSize: 1024 * 1024, keepSessions: 0, keepTurns };
+  const cfg = { rootUri: CHECKPOINT_ROOT, tmpDir: TMP_DIR, maxFileSize: 1024 * 1024, keepSessions, keepTurns };
   // 不注入 memory：commitTurn 跳过消息时间戳，仅凭文件改动判断是否落盘
   svc = new CheckpointServiceImpl(cfg, logger as never, storage as never);
   return { svc, disk, storage, files, opened, unreadable, warns };

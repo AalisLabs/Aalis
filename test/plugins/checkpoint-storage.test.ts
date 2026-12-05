@@ -43,7 +43,7 @@ const parseServiceConfig = (raw: unknown) => normalizeConfig(parseConfig(configS
 // checkpoint × storage-local 真 fs 集成：回滚承诺必须与磁盘实况一致。用户文件经本机文件视图（全权档的凭据）按真实路径改，
 // 回滚带同一张凭据。
 // 回归两处「报回滚完成、磁盘却没回去」：
-//   1) 目录递归删除完全不进 manifest（fileCount=0 却照样渲染回滚按钮）
+//   1) 目录递归删除完全不进 manifest（清单里没有改动，却照样渲染回滚按钮）
 //   2) 移动的回滚只写回源端、从不删目标 → 回滚后文件变两份
 // 另守：回滚逆序撤销（LIFO，「移走后又改写目标」才能一并回退）、回落删目标只豁免 ENOENT
 // （权限失败则入 errors）、写目录在快照前就被拒（否则幽灵 write-new 让回滚删掉整棵目录）。
@@ -92,7 +92,7 @@ describe('checkpoint × storage (真 fs)', () => {
   /** 在一个回合里跑 body，返回该会话唯一的 turnId */
   async function runTurn(sessionId: string, body: () => Promise<void>): Promise<string> {
     await svc.runTurn(`turn-${sessionId}`, sessionId, body);
-    const turns = await svc.listTurns(sessionId);
+    const turns = await svc.turns(sessionId);
     expect(turns).toHaveLength(1);
     return (turns[0] as { turnId: string }).turnId;
   }
@@ -130,8 +130,7 @@ describe('checkpoint × storage (真 fs)', () => {
     expect(manifest?.files[0]).toMatchObject({ path: join(ws, 'dir'), action: 'delete' });
     expect(manifest?.files[0]?.skipped).toEqual(t('notSnapshotDirectory')); // 目录没快照 → 必须显式标注
 
-    const [summary] = await svc.listTurns('s1');
-    expect(summary?.fileCount).toBe(1); // 不再是 0：UI 能看到本回合动了文件
+    expect(await svc.turns('s1')).toEqual([{ turnId, files: true, chat: false, undo: false }]); // 界面看得到本回合动了文件
     const result = await svc.rollback('s1', turnId, 'code', credential);
     expect(result.ok).toBe(false); // 不假装成功
     expect(result.errors.map(e => e.path)).toEqual([join(ws, 'dir')]);
@@ -469,7 +468,7 @@ describe('checkpoint × storage (真 fs)', () => {
         throw new Error('拦截者不调 next，回合本体不该跑');
       },
     );
-    expect((await svc.listTurns('h2')).map(t => [t.turnId, t.fileCount])).toEqual([['turn-blocked', 1]]);
+    expect((await svc.getManifest('h2', 'turn-blocked'))?.files).toHaveLength(1);
   });
 });
 

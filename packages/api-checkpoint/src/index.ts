@@ -6,10 +6,11 @@
  *
  * 两类使用方：
  * - 本机文件视图在每次改动前探测本服务，在场就调 `beforeMutate` 留一次快照机会；
- * - 会话服务按回合回滚与撤销回滚（会话协议的 turn/rewind、turn/rewind/undo），列出会话改过的文件与改动前的内容（会话协议的
- *   changes/list、changes/file）。
+ * - 会话服务读这个会话能回滚的回合（turns，变了时有 checkpoint:changed），按回合回滚与撤销回滚（会话协议的 turn/rewind、
+ *   turn/rewind/undo），列出会话改过的文件与改动前的内容（会话协议的 changes/list、changes/file）。
  */
 
+import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）
 import type { ReachCredential } from '@aalis/api-reach';
 import type { LocalFiles } from '@aalis/api-storage';
 import { defineService } from '@aalis/core';
@@ -52,10 +53,26 @@ export interface CheckpointService {
    */
   undoRollback(sessionId: string, turnId: string, credential?: ReachCredential): Promise<RollbackResult>;
   /**
+   * 这个会话里有检查点的回合，按开始的时刻新到旧；没有检查点的（不记的会话、清理掉的、没有改动的）不在里面。变了时（提交回合、
+   * 回滚了文件、撤销、清理）发 `checkpoint:changed`
+   */
+  turns(sessionId: string): Promise<CheckpointTurn[]>;
+  /**
    * 这个会话保留着的回合（含结束了、清单还在落盘的）与还在跑的回合里改过的路径：回合按开始的时刻、回合里按改动的先后，每个
    * 路径取最早的一次（改名按目标路径算，没有目标路径的按源路径）。回滚不删记录，回滚过的照列
    */
   changes(sessionId: string): Promise<CheckpointChange[]>;
+}
+
+/** 一轮检查点能回滚什么（{@link CheckpointService.turns} 的一项） */
+export interface CheckpointTurn {
+  turnId: string;
+  /** 这一轮经本机文件视图改过文件（含回滚不了的条目） */
+  files: boolean;
+  /** 这一轮记下了对话消息 */
+  chat: boolean;
+  /** 这一轮的文件回滚过、还没撤销：能撤销，不能再回滚文件 */
+  undo: boolean;
 }
 
 /** 一个路径最早的一次改动（{@link CheckpointService.changes}） */
@@ -93,6 +110,13 @@ export interface RollbackResult {
    * 这次删掉的各条，删之前的样子，按时间先后（会话服务据此把那一轮 owner 发的话放回输入框）；没删成、没有要删的为空
    */
   removedMessages: Message[];
+}
+
+declare module '@aalis/api-events' {
+  interface EventMap {
+    /** 这个会话能回滚的回合（turns）变了；不带 sessionId 是哪个会话都可能变了（全部清掉、淘汰了别的会话） */
+    'checkpoint:changed': [payload: { sessionId?: string }];
+  }
 }
 
 export const checkpoint = defineService<CheckpointService>('checkpoint');

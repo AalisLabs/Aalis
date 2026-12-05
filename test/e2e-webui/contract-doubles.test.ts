@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { approvals } from '../../packages/api-approval/src/index.js';
 import { checkpoint, type RollbackResult } from '../../packages/api-checkpoint/src/index.js';
 import { type Events, events } from '../../packages/api-events/src/index.js';
+import { hooks } from '../../packages/api-hooks/src/index.js';
 import type { ChatModelRequest, ChatResponse } from '../../packages/api-llm/src/index.js';
 import { compression } from '../../packages/api-memory/src/index.js';
 import { type TodoItem, todoList } from '../../packages/api-todo-list/src/index.js';
@@ -58,10 +59,15 @@ function busOf(bus: { current?: Pick<Events, 'emit'> }): Pick<Events, 'emit'> {
   return bus.current;
 }
 
-/** 检查点、待办与压缩的替身：检查点说每一轮都执行过命令；计划由用例经 plan 写入，写入即发 todo:updated */
+/**
+ * 检查点、待办与压缩的替身：检查点把每一轮都算成改过文件、有对话，这一轮收尾之后告知能回滚的回合变了（同真的检查点在回合提交之后）；
+ * 计划由用例经 plan 写入，写入即发 todo:updated
+ */
 function doubles() {
   const plans = new Map<string, TodoItem[]>();
   const rewound: string[] = [];
+  /** 各会话收尾了的回合，新到旧 */
+  const settled = new Map<string, string[]>();
   const bus: { current?: Pick<Events, 'emit'> } = {};
   const result = (restored: string[]): RollbackResult => ({
     ok: true,
@@ -74,11 +80,21 @@ function doubles() {
   });
   const plugin = definePlugin({
     name: 'zz-e2e-doubles',
-    uses: { provide, events },
-    apply({ provide, events }) {
+    uses: { provide, events, hooks },
+    apply({ provide, events, hooks }) {
       bus.current = events.use;
+      hooks.use.middleware('agent:turn:before', async ({ turnId, sessionId }, next) => {
+        try {
+          await next();
+        } finally {
+          settled.set(sessionId, [turnId, ...(settled.get(sessionId) ?? [])]);
+          await events.use.emit('checkpoint:changed', { sessionId });
+        }
+      });
       provide.use(checkpoint, {
         beforeMutate: async () => {},
+        turns: async sessionId =>
+          (settled.get(sessionId) ?? []).map(turnId => ({ turnId, files: true, chat: true, undo: false })),
         rollback: async (_sessionId, turnId) => {
           rewound.push(turnId);
           return result(['/w/草稿.md']);
@@ -230,7 +246,9 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
       `，到 ${AUTO_COMPRESS * 100}% 自动压缩`,
     );
 
-    // 回滚：检查点在场就有回滚入口（平时藏着，悬停在这一轮上才出现，触屏上常显），确认里写明命令与外部工具的效果撤不回
+    // 回滚：检查点告知这一轮能回滚之后才有回滚入口（平时藏着，悬停在这一轮上才出现，触屏上常显），确认里写明命令与外部工具的
+    // 效果撤不回
+    await page.waitForFunction(() => [...document.querySelectorAll('.turn')].at(-1)?.querySelector('.turn-rewind'));
     if (!phone) await page.hover('.turn:has(.turn-rewind)');
     await page.locator(aria('回滚这一轮', 'button')).click();
     await page.locator(aria('回滚文件改动', 'menuitem')).click();
