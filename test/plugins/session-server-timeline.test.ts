@@ -1460,6 +1460,52 @@ describe('条目', () => {
     expect(items.find(i => i.kind === 'notice')).toMatchObject({ topic: 'tool-limit', canContinue: true });
   });
 
+  it('工具登记时声明了 lookup（只为找工具、本身不做事）：工具卡从生成参数起就带 lookup，历史里同样；没声明的没有', async () => {
+    const { app, server, sm, archive, openTurn } = await setup();
+    await app.plugin(sessionSettingsPlugin, {});
+    await app.plugin(toolsPlugin, {});
+    app.bind({ tools }).tools.use.register({
+      definition: {
+        type: 'function',
+        function: { name: 'zz_find', description: 'zz', parameters: { type: 'object', properties: {} } },
+      },
+      handler: async () => '[]',
+      lookup: true,
+    });
+    const s = await sm.createSession({ name: 'S' });
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(s.id);
+    const lookupOf = (items: SessionItem[]) =>
+      items.flatMap(i => (i.kind === 'tool-call' ? [[i.itemId, i.status, i.lookup]] : []));
+    const t = openTurn(s.id);
+    await t.generating('c1', 'zz_find');
+    expect(lookupOf(c.timeline(s.id, sub))).toEqual([['c1', 'generating', true]]);
+    await t.toolStart('c1', 'zz_find');
+    await t.toolReturns('c1', 'zz_find', '[]');
+    await t.toolStart('c2', 'probe');
+    await t.toolReturns('c2', 'probe', 'ok');
+    await t.finish('silent');
+    const expected = [
+      ['c1', 'completed', true],
+      ['c2', 'completed', undefined],
+    ];
+    expect(lookupOf(c.timeline(s.id, sub))).toEqual(expected);
+
+    await archive.saveMessage(s.id, {
+      role: 'assistant',
+      content: '好',
+      timestamp: 9,
+      segments: [
+        { type: 'tool_call', name: 'zz_find', args: {}, result: '[]', callId: 'c1' },
+        { type: 'tool_call', name: 'probe', args: {}, result: 'ok', callId: 'c2' },
+        { type: 'text', content: '好' },
+      ],
+    });
+    const history = await c.call('session/history', { sessionId: s.id });
+    expect(lookupOf(history.items)).toEqual(expected);
+  });
+
   it('命令的退出码按声明从结果里取：不为 0 的记为失败、展示带上退出码，为 0 的完成；结果不是 JSON、没声明取退出码的不看；历史里同样', async () => {
     const { app, server, sm, archive, openTurn } = await setup();
     await app.plugin(sessionSettingsPlugin, {});

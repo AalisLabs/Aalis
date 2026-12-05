@@ -600,7 +600,8 @@ const itemBase = {
  * - reasoning：思考文字；
  * - tool-call：工具名、参数、状态、流式输出（exec 等）、结果摘要、耗时；display 是按工具声明解析好的展示，没声明的没有，
  *   界面逐字列出参数；sentToRoom 标出房间里经平台工具发出、平台收下的消息；batch 是它所在的一批，模型同一次回复里发出的调用
- *   相同、别的不同（不透明的标识，界面只比相不相同），还在生成参数的、生成了却没有执行的、存档里没记调用 id 的没有。模型还在
+ *   相同、别的不同（不透明的标识，界面只比相不相同），还在生成参数的、生成了却没有执行的、存档里没记调用 id 的没有；lookup
+ *   标出只为找工具、本身不做事的调用（工具登记时声明，生成参数时就带上），界面可以不单独显示它。模型还在
  *   生成参数时先推一次，状态是 generating，只有工具名、args 为空；开始执行时同一个 itemId 转为 running、带上 batch。
  *   结果带 error、或展示里的退出码不为 0 的是 failed。
  *   回合被停止时还没结束的调用（包括生成了还没执行的）是 aborted，停止之后工具照样返回了结果也不改；生成了却没有执行、
@@ -698,6 +699,7 @@ export const SessionItemSchema = z.discriminatedUnion('kind', [
     display: ToolDisplaySchema.optional(),
     sentToRoom: z.boolean().optional(),
     batch: z.string().optional(),
+    lookup: z.literal(true).optional(),
     approvalId: z.string().optional(),
     settlement: ApprovalSettlementSchema.optional(),
     taskId: z.string().optional(),

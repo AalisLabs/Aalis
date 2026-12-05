@@ -197,6 +197,12 @@ describe('search_tools 可用能力目录', () => {
     expect((await h.visible(['canvas'])).map(def => def.function.name)).toEqual(['search_tools', 'canvas_direct']);
   });
 
+  it('search_tools 登记时声明 lookup：只为找工具、本身不做事', async () => {
+    const h = await world();
+    expect(h.service.getAll().find(tool => tool.name === 'search_tools')?.lookup).toBe(true);
+    expect(h.service.getAll().find(tool => tool.name === 'helper')?.lookup).toBeUndefined();
+  });
+
   it('showToolNames 关闭时不注入能力目录，搜索仍按分组可用', async () => {
     const h = await world(false);
     const catalog = (await h.visible(['canvas']))[0].function.description;

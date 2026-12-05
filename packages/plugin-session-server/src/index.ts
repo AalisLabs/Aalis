@@ -119,9 +119,11 @@ async function run(caps: Caps): Promise<void> {
   const files = createFileHandles(caps.sessionManager);
   const isOwner: IsOwner = (platformName, userId) =>
     userId !== undefined && (caps.authority.present ? caps.authority.use.isOwner(platformName, userId) : false);
-  const displaySpec = (tool: string) =>
-    caps.tools.present ? caps.tools.use.getAll().find(t => t.name === tool)?.display : undefined;
+  const declared = (tool: string) =>
+    caps.tools.present ? caps.tools.use.getAll().find(t => t.name === tool) : undefined;
+  const displaySpec = (tool: string) => declared(tool)?.display;
   const displayOf: DisplayOf = (tool, args, result) => resolveDisplay(displaySpec(tool), args, result);
+  const lookup = (tool: string) => declared(tool)?.lookup === true;
   /**
    * 请 agent 重发某会话的用量。房间与它的子会话不填平台，agent 按出生平台算，与群里真实的回合一致；其余会话填连接的
    * 入口平台，与从这条连接发起的回合一致
@@ -158,6 +160,7 @@ async function run(caps: Caps): Promise<void> {
     isOwner,
     signFile: files.sign,
     displayOf,
+    lookup,
     requireSession: sessions.requireSession,
     summarize: sessions.summarize,
     isRoom: sessionId => sm.getSession(sessionId)?.kind === 'room',

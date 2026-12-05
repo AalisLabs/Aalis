@@ -18,7 +18,7 @@ import type { SessionItem } from '../protocol/session-client';
 import { SessionsFetchError } from '../shell/SessionGate';
 import { t } from '../texts';
 import { Attachments } from './Attachments';
-import { groupSummary, kindOf, rowsOf } from './fold';
+import { groupSummary, hidden, kindOf, rowsOf } from './fold';
 import type { RewindItem, TimelineItem } from './live-session';
 import { RewindDialog, type RewindTarget, useRewindUndo } from './Rewind';
 import { TOOL_ICONS, ToolCall } from './ToolCall';
@@ -29,7 +29,8 @@ import './Timeline.css';
 // 来源。相隔超过 10 分钟的两段之间插一行时间；房间是多人对话，逐条写说话人与时间。
 // 挨着的同一批工具调用（会话协议的 batch：模型一次回复里发出的）两个起收成一行，按展示种类计数，点开才渲染里面的条目；思考、
 // 写给用户的正文与别的条目把一批隔开；其中有等审批、失败或还在跑的（含转到后台、后台任务还在跑的），或者是还在跑的这一轮最后
-// 一段末尾那一批，不收，免得藏掉要看的东西。终端照同一条规则，见 test/architecture/tool-call-fold-parity.test.ts。
+// 一段末尾那一批，不收，免得藏掉要看的东西。只为找工具的调用（lookup）不占行，失败的与等审批的除外。终端照同一条规则，见
+// test/architecture/tool-call-fold-parity.test.ts。
 // 没有回复、最后一段只有输入（与会话里的一步）的一轮在输入下面只写一行「没有回复」，中间只隔着不在回合里的提问与步骤的几轮合成
 // 一行「N 轮没有回复」写在最后一轮，被并掉的几轮照常显示输入，房间不刷屏靠合并。
 // 后台任务的结束通知按它带的事实画成一行状态，写给模型的那句话不显示；指令的回复是一张卡，只认段落与列表，其余通知是一行。
@@ -155,9 +156,12 @@ function outcomeLine(block: Block, silent: number | undefined): string | undefin
   return silent > 1 ? tr('silentTurns', { count: silent }) : tr('noReply');
 }
 
-/** 段里写得出东西：有条目、要写来源或结局（刚推出回合条目、还没有条目的一轮，与被并掉的、只有回合条目的一轮写不出） */
+/**
+ * 段里写得出东西：有占行的条目、要写来源或结局（刚推出回合条目、还没有条目的一轮，被并掉的、只有回合条目的一轮，与只有不占行的
+ * 条目的一段写不出）
+ */
 const drawn = (block: Block, silent: number | undefined) =>
-  block.items.length > 0 || block.source !== undefined || outcomeLine(block, silent) !== undefined;
+  block.items.some(item => !hidden(item)) || block.source !== undefined || outcomeLine(block, silent) !== undefined;
 
 /** 工具卡、思考、提问随附的转发与附件描述的折叠：默认收起，「全部展开」「全部折叠」改默认并清掉逐张的设置 */
 export function useFold() {

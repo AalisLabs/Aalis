@@ -219,6 +219,8 @@ export interface RegisteredTool {
    * 工具声明它
    */
   direct?: true;
+  /** 只为找到要用的工具、本身不做事（如按关键词搜工具）：会话界面不单独显示这次调用，失败的与等审批的照常显示 */
+  lookup?: true;
 }
 
 /** 执行器给可转后台的工具补的两项参数 */
@@ -289,6 +291,8 @@ export interface ToolService {
     policy: OperationPolicy;
     groups?: string[];
     display?: ToolDisplay;
+    /** 登记时声明了 {@link RegisteredTool.lookup} */
+    lookup?: true;
   }>;
 
   execute(toolName: string, args: Record<string, unknown>, callCtx: ToolCallRequest): Promise<ToolExecutionResult>;

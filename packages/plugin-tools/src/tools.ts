@@ -311,6 +311,7 @@ export class ToolRegistry implements ToolService {
     policy: OperationPolicy;
     groups?: string[];
     display?: ToolDisplay;
+    lookup?: true;
   }> {
     return this.filtered({ groups: ['*'] }).map(({ tool: t }) => ({
       name: t.definition.function.name,
@@ -319,6 +320,7 @@ export class ToolRegistry implements ToolService {
       policy: policyOf(t),
       groups: t.groups,
       display: t.display,
+      lookup: t.lookup,
     }));
   }
 

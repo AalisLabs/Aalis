@@ -166,6 +166,8 @@ interface TimelineDeps {
   signFile(sessionId: string, uri: string, name: string): string | undefined;
   /** 工具卡的展示 */
   displayOf: DisplayOf;
+  /** 这个工具只为找工具、本身不做事（登记时声明了 lookup） */
+  lookup(tool: string): boolean;
   requireSession(id: string): SessionInfo;
   summarize(info: SessionInfo): SessionSummary;
   /** 她的话发进房间的会话：房间本身。房间的子会话没有窗口，她在里面说的话不交给平台 */
@@ -246,6 +248,7 @@ export function createTimeline(deps: TimelineDeps) {
     room: deps.isRoom(sessionId),
     signFile: (uri, name) => deps.signFile(sessionId, uri, name),
     display: deps.displayOf,
+    lookup: deps.lookup,
   });
 
   const live = (turnId: string) => {
@@ -519,6 +522,7 @@ export function createTimeline(deps: TimelineDeps) {
       name,
       args: {},
       status: 'generating',
+      ...(deps.lookup(name) ? { lookup: true } : {}),
     });
     push(turn, 'item/started', item);
   }
@@ -541,6 +545,7 @@ export function createTimeline(deps: TimelineDeps) {
         status: 'running',
         ...(display ? { display } : {}),
         batch: `${turn.turnId}/${turn.replied}`,
+        ...(deps.lookup(info.toolName) ? { lookup: true } : {}),
       });
       push(turn, 'item/started', item);
       return;

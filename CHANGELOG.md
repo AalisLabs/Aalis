@@ -1140,6 +1140,15 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-session-server：实时推送按 `agent:llm:after` 给工具卡分批；历史按发出调用的那条回复分批（工具结果的 `toolCallId` 对回带这个调用的回复）。
 - @aalis/plugin-webui-client、@aalis/cli：工具调用的收起规则由「一段里连续 3 个起（夹着的思考一起）」改成「挨着的同一批两个起」：不同批的分开收，思考与别的条目把一批隔开，没有 `batch` 的不收；有等审批、失败、还在跑的不收与还在跑的一轮末尾那一批不收照旧。两边仍是同一条规则。
 
+### 只为找工具的调用不单独显示
+
+- @aalis/api-tools：`RegisteredTool` 加 `lookup`，声明这个工具只为找到要用的工具、本身不做事；`getAll` 的结果带着它。
+- @aalis/plugin-tools：`getAll` 交出 `lookup`。
+- @aalis/plugin-tool-search：`search_tools` 声明 `lookup`。
+- @aalis/api-session-protocol：`tool-call` 条目加 `lookup`（可选），从生成参数起就带上。只加字段，协议号不变。
+- @aalis/plugin-session-server：实时与历史的工具卡按工具的声明标 `lookup`。
+- @aalis/plugin-webui-client、@aalis/cli：带 `lookup` 的调用不占行，也不把一批隔开；失败的与等审批的照常显示。时间线原先每次用工具之前多一行「调用 search_tools」。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

@@ -366,6 +366,7 @@ function registerToolSearch({ tools, hooks, logger, config }: Caps): void {
   tools.use.register({
     definition: buildSearchToolDef(),
     policy: { level: 0, confirm: false },
+    lookup: true,
     async handler(args: Record<string, unknown>, callCtx: ToolCallContext) {
       const query = String(args.query ?? '');
       const offset = Math.max(0, Math.floor(Number(args.offset) || 0));

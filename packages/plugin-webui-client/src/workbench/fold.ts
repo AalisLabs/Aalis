@@ -23,6 +23,10 @@ export function displayOf({ display }: ToolCallItem): Display | undefined {
 /** 等 owner 批准：收起会把审批卡藏起来 */
 export const awaitingApproval = (item: ToolCallItem) => item.approvalId !== undefined && item.settlement === undefined;
 
+/** 不占行的条目：只为找工具、本身不做事的调用（lookup），也不把一批隔开；失败的与等审批的照常显示 */
+export const hidden = (item: Entry) =>
+  item.kind === 'tool-call' && item.lookup === true && item.status !== 'failed' && !awaitingApproval(item);
+
 /** 收起会藏掉要看的东西；taskRunning 是转到后台的调用的任务还在跑 */
 const holding = (call: ToolCallItem, taskRunning: (taskId: string) => boolean) =>
   awaitingApproval(call) ||
@@ -42,6 +46,7 @@ export function rowsOf(items: readonly Entry[], live: boolean, taskRunning: (tas
     batch = [];
   };
   for (const item of items) {
+    if (hidden(item)) continue;
     // 没有批次的工具调用与别的条目各占一行，并把这一批隔开
     const call = item.kind === 'tool-call' && item.batch !== undefined ? item : undefined;
     if (call?.batch !== batch[0]?.batch) flush(false);

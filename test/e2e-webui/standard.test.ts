@@ -175,11 +175,11 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await page.waitForSelector('::-p-aria(正在运行)', { hidden: true });
     await page.waitForSelector('::-p-aria(正在输出)', { hidden: true });
 
-    // 工具卡：先用工具搜索找到写文件的工具；工作区档里写会话的目录不用批准，文件落在默认工作区里
+    // 工具卡：先用工具搜索找到写文件的工具（只为找工具的调用不占行）；工作区档里写会话的目录不用批准，文件落在默认工作区里
     await send(page, '写周报');
     await page.waitForSelector(text('周报写好了。'));
     const lines = () => page.$$eval('.tool-line-text', cells => cells.map(cell => cell.textContent));
-    expect(await lines()).toEqual(['调用 search_tools', `写入 ${REPORT}`]);
+    expect(await lines()).toEqual([`写入 ${REPORT}`]);
     // WebUI 的会话在默认工作区，它是存储的 workspace 根
     const report = join(await stack.app.bind({ storage }).storage.use.resolveLocalPath('workspace:/'), REPORT);
     expect(readFileSync(report, 'utf-8')).toBe('# 周报\n');

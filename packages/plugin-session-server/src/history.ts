@@ -83,6 +83,8 @@ export interface MergeContext {
   signFile: SignFile;
   /** 工具卡的展示 */
   display: DisplayOf;
+  /** 这个工具只为找工具、本身不做事（登记时声明了 lookup） */
+  lookup(tool: string): boolean;
 }
 
 type Item<K extends SessionItem['kind']> = Extract<SessionItem, { kind: K }>;
@@ -544,6 +546,7 @@ function mergeGroup(
         ...(display ? { display } : {}),
         ...(metadata?.sentToRoom === true ? { sentToRoom: true } : {}),
         ...(batch === undefined ? {} : { batch: `${base}#${batch}` }),
+        ...(context.lookup(segment.name) ? { lookup: true } : {}),
         ...approval,
         ...(taskId === undefined ? {} : { taskId }),
       });

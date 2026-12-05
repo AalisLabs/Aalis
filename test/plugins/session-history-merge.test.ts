@@ -56,12 +56,13 @@ function fromItem(item: SessionItem): Entry {
 }
 
 const isOwner = (platform: string, userId?: string) => platform === 'webui' && userId === 'console';
-/** 这些存档里没有她发出的文件，不签发句柄；工具都没声明展示种类 */
+/** 这些存档里没有她发出的文件，不签发句柄；工具都没声明展示种类与 lookup */
 const context = (room = false): MergeContext => ({
   isOwner,
   room,
   signFile: () => undefined,
   display: () => undefined,
+  lookup: () => false,
 });
 
 const merged = (raw: Message[]): Entry[] => mergeArchive(raw, context(), new Map()).map(fromItem);

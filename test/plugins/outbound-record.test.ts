@@ -138,6 +138,7 @@ const mergeContext: MergeContext = {
   room: true,
   signFile: uri => (uri.startsWith('data:/') ? `handle:${uri}` : undefined),
   display: () => undefined,
+  lookup: () => false,
 };
 
 describe('IM 房间的出站在送达之后记进历史', () => {

@@ -102,6 +102,20 @@ const CASES: Array<[string, Item[], boolean, string[]]> = [
     [],
   ],
   [
+    '只为找工具的调用（lookup）不占行，也不把一批隔开；失败的与等审批的照常显示',
+    [
+      tool('l1', 'search_tools', { batch: 'b1', lookup: true }),
+      command('c1', 'ls', { batch: 'b2' }),
+      tool('l2', 'search_tools', { batch: 'b2', lookup: true }),
+      command('c2', 'pwd', { batch: 'b2' }),
+      tool('l3', 'search_tools', { batch: 'b3', lookup: true, status: 'failed' }),
+      tool('l4', 'search_tools', { batch: 'b4', lookup: true, approvalId: 'ap-1' }),
+      tool('l5', 'search_tools', { lookup: true, status: 'generating' }),
+    ],
+    false,
+    [],
+  ],
+  [
     '只有改文件的一组、只有通用调用的一组',
     [
       edit('f1', 'a.ts', { batch: 'b1' }),

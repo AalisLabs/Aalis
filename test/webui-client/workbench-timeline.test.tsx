@@ -1543,6 +1543,53 @@ describe('收起、没有回复与运行指示', () => {
     expect(log.queryByRole('button', { name: /执行 npm run lint/ })).toBeNull();
   });
 
+  it('只为找工具的调用（lookup）不占行，也不把一批隔开；失败的与等审批的照常显示', async () => {
+    const find = (itemId: string, fields: Parameters<typeof toolCall>[2] = {}) =>
+      toolCall(itemId, 'search_tools', { args: { query: '天气' }, lookup: true, ...fields });
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([
+          turn('t1', { outcome: 'replied' }),
+          find('l1', { batch: 'b1' }),
+          command('c1', 'ls', { batch: 'b2' }),
+          find('l2', { batch: 'b2' }),
+          command('c2', 'pwd', { batch: 'b2' }),
+          find('l3', { batch: 'b3', status: 'failed' }),
+          find('l4', { batch: 'b4', approvalId: 'ap-1' }),
+          agentMessage('a1', '好了'),
+          turn('t2'),
+          find('l5', { turnId: 't2', status: 'generating' }),
+        ]),
+    });
+    const log = within(await timeline());
+    expect(log.getByRole('button', { name: '执行了 2 条命令' })).toBeTruthy();
+    expect(log.queryByRole('button', { name: /执行 ls/ })).toBeNull();
+    expect(log.getAllByRole('button', { name: /调用 search_tools/ })).toHaveLength(2);
+    expect(log.getByRole('button', { name: /调用 search_tools.*失败/ })).toBeTruthy();
+  });
+
+  it('被别人的话隔出来、只有不占行的找工具调用的一段不画', async () => {
+    const other = { platform: 'onebot', userId: '20001', nickname: '小林', owner: false };
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([
+          turn('t1', { outcome: 'replied' }),
+          userMessage('u1', '<开轮>', { turnId: 't1', entry: 'opened' }),
+          userMessage('x1', '<别人的话>', { speaker: other }),
+          toolCall('l1', 'search_tools', { batch: 'b1', lookup: true }),
+          userMessage('x2', '<又一句>', { speaker: other }),
+          agentMessage('a1', '<回复>'),
+        ]),
+    });
+    const log = await timeline();
+    expect([...log.querySelectorAll('.turn')].map(node => node.textContent)).toEqual([
+      expect.stringContaining('<开轮>'),
+      expect.stringContaining('<别人的话>'),
+      expect.stringContaining('<又一句>'),
+      expect.stringContaining('<回复>'),
+    ]);
+  });
+
   it('认不出的展示种类（服务端比客户端新）走通用卡：单独的一张逐字列出参数，同一批的收成一行算作其他', async () => {
     const unknown = (itemId: string, batch: string) =>
       toolCall(itemId, 'zz_fetch', {

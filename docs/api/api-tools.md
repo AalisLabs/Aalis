@@ -25,7 +25,7 @@ interface ToolService {
   register(tool: Omit<RegisteredTool, 'pluginName'>, contextId: string, seat: string): () => void;
   getDefinitions(filter?: { groups?: string[] }): ToolDefinition[];
   getSummaries(filter?: { groups?: string[] }): ToolSummary[];
-  getAll(): Array<{ name; description; pluginName; policy; groups?; display? }>; // policy 已按 UNDECLARED_POLICY 补上，不含 owner 的覆盖
+  getAll(): Array<{ name; description; pluginName; policy; groups?; display?; lookup? }>; // policy 已按 UNDECLARED_POLICY 补上，不含 owner 的覆盖
   execute(toolName: string, args: Record<string, unknown>, callCtx: ToolCallRequest): Promise<ToolExecutionResult>;
   setExecutionGuard(guard: ExecutionGuard | undefined): void;
   registerGroup(group: Omit<ToolGroupInfo, 'pluginName'>, contextId: string, seat: string): () => void;
@@ -51,6 +51,7 @@ interface RegisteredTool {
   scoped?: true;                          // 取别的会话的东西：守卫在处理函数调 approveFor 时判，见下文
   sandboxed?: true;                       // 起命令的工具：调用可以申请出沙箱，见下文「申请参数」
   direct?: true;                          // 总是直接给模型，见下文
+  lookup?: true;                          // 只为找工具、本身不做事，见下文
 }
 ```
 
@@ -59,6 +60,8 @@ interface RegisteredTool {
 `scoped` 声明这个工具取别的会话的东西：要不要人批看取的是什么，处理函数里才知道。执行器不在调处理函数之前过守卫，处理函数在取之前调一次 `approveFor`，守卫这时判（见下文 [ToolCallContext](#toolcallcontext)）。
 
 `direct` 声明这个工具总是直接给模型：工具多、只把一部分直接给模型的一层（参考实现是 [plugin-tool-search](../plugins/plugin-tool-search.md)）也带着完整定义直接给它；分组没开的照旧不给。提示词里叫模型直接调的工具声明它。`getSummaries` 的结果 `ToolSummary` 带着这一项。
+
+`lookup` 声明这个工具只为找到要用的工具、本身不做事（如按关键词搜工具）。`getAll` 的结果带着这一项；会话服务据此给工具卡标 `lookup`（会话协议 tool-call 条目），界面不单独显示这类调用，失败的与等审批的照常显示。
 
 ### 可转后台
 

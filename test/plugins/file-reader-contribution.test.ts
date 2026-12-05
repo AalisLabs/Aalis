@@ -1482,6 +1482,7 @@ describe('plugin-file-reader: 内联全文的结束标记', () => {
           room: false,
           signFile: () => undefined,
           display: () => undefined,
+          lookup: () => false,
         }),
       ).toMatchObject({ kind: 'user-message', text: '看看这个' });
     } finally {
