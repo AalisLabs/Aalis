@@ -21,6 +21,11 @@ interface Sheet {
   getRow(row: number): { height?: number };
 }
 
+interface Book {
+  worksheets: Sheet[];
+  xlsx: { writeBuffer(): Promise<unknown> };
+}
+
 async function workbook() {
   const tools = new Map<string, Omit<RegisteredTool, 'pluginName'>>();
   const sessions = new DocSessionManager();
@@ -35,8 +40,9 @@ async function workbook() {
     return found;
   };
   const { docId } = await callWithin(1000, tool('excel_create'), { filename: 'a.xlsx' });
-  const sheet = () => (sessions.require(String(docId)).doc as { worksheets: Sheet[] }).worksheets[0];
-  return { tool, docId, sheet };
+  const book = () => sessions.require(String(docId)).doc as Book;
+  const sheet = () => book().worksheets[0];
+  return { tool, docId, sheet, book };
 }
 
 type Oversize = (range: string, cells: number) => string;
@@ -128,5 +134,20 @@ describe('Excel 区域工具限规模', () => {
 
     await callWithin(1000, tool('excel_merge_cells'), { docId, range: 'B3:A2' });
     expect(sheet().getCell('B3').master.address).toBe('A2');
+  });
+
+  it('excel_set_validation 最多设到 XFC 列：碰到最后一列 XFD 的区域报错、不改工作簿，工作簿照常保存', async () => {
+    const { tool, docId, sheet, book } = await workbook();
+    const list = { type: 'list', values: ['a', 'b'] };
+    for (const range of ['XFD1', 'XFC2:XFD3', 'A4:XFD4']) {
+      await expect(callWithin(1000, tool('excel_set_validation'), { docId, range, ...list })).rejects.toThrow(
+        `数据验证的区域超出可设的范围（列 A–XFC）: ${range}`,
+      );
+    }
+    for (const address of ['XFD1', 'XFC2', 'A4']) expect(sheet().getCell(address).dataValidation).toBeUndefined();
+
+    await callWithin(1000, tool('excel_set_validation'), { docId, range: 'XFC1:XFC2', ...list });
+    expect(sheet().getCell('XFC2').dataValidation).toMatchObject({ type: 'list' });
+    await expect(book().xlsx.writeBuffer()).resolves.toBeDefined();
   });
 });

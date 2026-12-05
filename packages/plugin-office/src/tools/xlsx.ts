@@ -440,6 +440,9 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
 
       // 应用到范围内的所有单元格
       const { start: s, end: e } = parseRange(String(args.range), 'set');
+      // ExcelJS 保存时把相同的数据验证往右合并，要取区域右边一列的列名：最后一列 XFD 右边没有列，取的时候抛错，这份工作簿
+      // 之后每次保存都失败
+      if (e.col === MAX_COL) throw new Error(`数据验证的区域超出可设的范围（列 A–XFC）: ${args.range}`);
       for (let r = s.row; r <= e.row; r++) {
         for (let c = s.col; c <= e.col; c++) {
           ws.getCell(r, c).dataValidation = validation;
