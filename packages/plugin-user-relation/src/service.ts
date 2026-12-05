@@ -241,7 +241,7 @@ export class RelationService {
 
   /**
    * 统一节点查找入口：给定任意节点 ID（person `<platform>:<userId>` 或 event/entity UUID）
-   * 返回 { kind, name }；不存在返回 null。供 tools 层做存在性校验+友好报错使用。
+   * 返回 { kind, name }；不存在返回 null。供管理页删除前核节点在且种类对。
    */
   async findNodeById(id: string): Promise<{ kind: 'person' | 'event' | 'entity'; name: string } | null> {
     if (!id) return null;
@@ -1551,13 +1551,17 @@ export class RelationService {
   }
 
   /** 查询某人涉及的所有事件 + 实体 + 直连人际关系（深度 1 快捷方法） */
-  async getNeighborhood(personId: string): Promise<{
+  async getNeighborhood(
+    personId: string,
+    /** 在这张图上算（如这一轮取得到的那部分图）；不给时读全图 */
+    _snapshot?: RelationGraphSnapshot,
+  ): Promise<{
     person: PersonNode | undefined;
     events: EventNode[];
     entities: EntityNode[];
     edges: RelationEdge[];
   }> {
-    const snapshot = await this.store.loadAll();
+    const snapshot = _snapshot ?? (await this.store.loadAll());
     const person = snapshot.persons.find(p => p.id === personId);
     const relatedEdges = snapshot.edges.filter(e => {
       if (e.kind === 'person-event') return e.fromPersonId === personId;
@@ -1594,7 +1598,7 @@ export class RelationService {
     /** 只在这个会话作用域的事件上展开（见 withinScope）；不传走全图 */
     sessionScope?: string;
     /**
-     * 复用调用方已加载的全图，省掉一次 `loadAll()`。
+     * 在这张图上展开：调用方已加载的全图（省掉一次 `loadAll()`），或这一轮取得到的那部分图；不给时读全图。
      *
      * `loadAll()` 是 O(全图)（实测生产库 3090 条 / 41 MB / ≈540 ms），而一次 prompt 构建里
      * 本就要读两次（本函数一次、全局热点一次）。由调用方加载一次交给两边即可，**不需要在
@@ -1720,9 +1724,11 @@ export class RelationService {
     fromNodeId: string,
     toNodeId: string,
     maxDepth: number,
+    /** 在这张图上算（如这一轮取得到的那部分图）；不给时读全图 */
+    _snapshot?: RelationGraphSnapshot,
   ): Promise<{ nodes: Array<PersonNode | EventNode | EntityNode>; edges: RelationEdge[] } | null> {
     if (maxDepth < 1) return null;
-    const snapshot = await this.store.loadAll();
+    const snapshot = _snapshot ?? (await this.store.loadAll());
     const personById = new Map(snapshot.persons.map(p => [p.id, p]));
     const eventById = new Map(snapshot.events.map(e => [e.id, e]));
     const entityById = new Map(snapshot.entities.map(e => [e.id, e]));
@@ -1836,9 +1842,7 @@ export class RelationService {
       /** 只在这个会话作用域的事件上算（见 withinScope）；不传算全图 */
       sessionScope?: string;
       /**
-       * 内部优化：复用调用方已加载的 snapshot，跳过本函数内的 `store.loadAll()`。
-       * 仅在 consolidate 等批量场景使用——上层保证 snapshot 在批处理期间不变。
-       * 公共 API 调用者不要传，让本函数自己加载以获取最新数据。
+       * 在这张图上算：consolidate 等批量场景复用已加载的全图（上层保证批处理期间不变），或这一轮取得到的那部分图；不给时读全图
        */
       _snapshot?: RelationGraphSnapshot;
     } = {},
@@ -2117,8 +2121,10 @@ export class RelationService {
     days?: number;
     sessionScope?: string;
     limit?: number;
+    /** 在这张图上算（如这一轮取得到的那部分图）；不给时读全图 */
+    _snapshot?: RelationGraphSnapshot;
   }): Promise<EventNode[]> {
-    const snapshot = withinScope(await this.store.loadAll(), opts.sessionScope);
+    const snapshot = withinScope(opts._snapshot ?? (await this.store.loadAll()), opts.sessionScope);
     const cutoff = opts.days && opts.days > 0 ? Date.now() - opts.days * 86400_000 : 0;
     const kw = opts.keyword?.trim().toLowerCase() ?? '';
     const res = snapshot.events.filter(e => {
@@ -2137,8 +2143,14 @@ export class RelationService {
    * - platform：可选，仅返回该平台下的人物
    * - limit：返回上限（默认 20）
    */
-  async searchPersons(opts: { keyword?: string; platform?: string; limit?: number }): Promise<PersonNode[]> {
-    const snapshot = await this.store.loadAll();
+  async searchPersons(opts: {
+    keyword?: string;
+    platform?: string;
+    limit?: number;
+    /** 在这张图上算（如这一轮取得到的那部分图）；不给时读全图 */
+    _snapshot?: RelationGraphSnapshot;
+  }): Promise<PersonNode[]> {
+    const snapshot = opts._snapshot ?? (await this.store.loadAll());
     const kw = opts.keyword?.trim().toLowerCase() ?? '';
     const plat = opts.platform?.trim() || undefined;
     const res = snapshot.persons.filter(p => {
@@ -2162,8 +2174,10 @@ export class RelationService {
     keyword?: string;
     kind?: EntityNode['entityKind'];
     limit?: number;
+    /** 在这张图上算（如这一轮取得到的那部分图）；不给时读全图 */
+    _snapshot?: RelationGraphSnapshot;
   }): Promise<EntityNode[]> {
-    const snapshot = await this.store.loadAll();
+    const snapshot = opts._snapshot ?? (await this.store.loadAll());
     const kw = opts.keyword?.trim().toLowerCase() ?? '';
     const res = snapshot.entities.filter(e => {
       if (opts.kind && e.entityKind !== opts.kind) return false;
@@ -2196,8 +2210,10 @@ export class RelationService {
     toId?: string;
     days?: number;
     limit?: number;
+    /** 在这张图上算（如这一轮取得到的那部分图）；不给时读全图 */
+    _snapshot?: RelationGraphSnapshot;
   }): Promise<RelationEdge[]> {
-    const snapshot = await this.store.loadAll();
+    const snapshot = opts._snapshot ?? (await this.store.loadAll());
     const cutoff = opts.days && opts.days > 0 ? Date.now() - opts.days * 86400_000 : 0;
     const kindSet = opts.kinds && opts.kinds.length > 0 ? new Set(opts.kinds) : undefined;
     const relSet = opts.relationTypes && opts.relationTypes.length > 0 ? new Set(opts.relationTypes) : undefined;
@@ -2237,8 +2253,10 @@ export class RelationService {
     days?: number;
     sessionScope?: string;
     limit?: number;
+    /** 在这张图上算（如这一轮取得到的那部分图）；不给时读全图 */
+    _snapshot?: RelationGraphSnapshot;
   }): Promise<Array<{ event: EventNode; viaEdge: RelationEdge }>> {
-    const snapshot = withinScope(await this.store.loadAll(), opts.sessionScope);
+    const snapshot = withinScope(opts._snapshot ?? (await this.store.loadAll()), opts.sessionScope);
     const eventById = new Map(snapshot.events.map(e => [e.id, e]));
     const cutoff = opts.days && opts.days > 0 ? Date.now() - opts.days * 86400_000 : 0;
     const limit = opts.limit && opts.limit > 0 ? opts.limit : 30;
@@ -4382,7 +4400,11 @@ export class RelationService {
    *
    * 复杂度：O(N) 全图扫描，N=节点总数（几百到几千可接受；如果发现卡顿可加节点缓存）。
    */
-  async computeNodeScore(nodeId: string): Promise<{
+  async computeNodeScore(
+    nodeId: string,
+    /** 在这张图上算（如这一轮取得到的那部分图）；不给时读全图 */
+    _snapshot?: RelationGraphSnapshot,
+  ): Promise<{
     nodeId: string;
     kind: 'person' | 'event' | 'entity';
     name: string;
@@ -4402,7 +4424,7 @@ export class RelationService {
     percentileInKind: number;
     percentileInGlobal: number;
   } | null> {
-    const snap = await this.store.loadAll();
+    const snap = _snapshot ?? (await this.store.loadAll());
     const target = this._computeSingleNodeScore(nodeId, snap);
     if (!target) return null;
 
@@ -4650,7 +4672,11 @@ export class RelationService {
    */
   async computeDirectionalDegree(
     nodeId: string,
-    options: { topPerType?: number } = {},
+    options: {
+      topPerType?: number;
+      /** 在这张图上算（如这一轮取得到的那部分图）；不给时读全图 */
+      _snapshot?: RelationGraphSnapshot;
+    } = {},
   ): Promise<{
     nodeId: string;
     kind: 'person' | 'event' | 'entity';
@@ -4677,7 +4703,7 @@ export class RelationService {
     fanIdolHint: { fansCount: number; idolsCount: number; verdict: 'idol-leaning' | 'fan-leaning' | 'mutual' | 'none' };
   } | null> {
     const topPerType = Math.max(1, Math.min(20, options.topPerType ?? 5));
-    const snap = await this.store.loadAll();
+    const snap = options._snapshot ?? (await this.store.loadAll());
 
     let kind: 'person' | 'event' | 'entity' | null = null;
     let name = '';
@@ -4831,7 +4857,7 @@ export class RelationService {
   async getCommunityPeers(
     personId: string,
     limit = 5,
-    /** 复用调用方已加载的全图，省掉一次 `loadAll()`（同 traverseSubgraph 的 `_snapshot`） */
+    /** 在这张图上找：调用方已加载的全图（省掉一次 `loadAll()`），或这一轮取得到的那部分图；不给时读全图 */
     _snapshot?: RelationGraphSnapshot,
   ): Promise<{
     personId: string;
@@ -4865,12 +4891,14 @@ export class RelationService {
   async getCommunityBridge(
     personAId: string,
     personBId: string,
+    /** 在这张图上算（如这一轮取得到的那部分图）；不给时读全图 */
+    _snapshot?: RelationGraphSnapshot,
   ): Promise<{
     a: { id: string; displayName: string; communityId: string | null; communitySize: number };
     b: { id: string; displayName: string; communityId: string | null; communitySize: number };
     sameCommunity: boolean;
   }> {
-    const snap = await this.store.loadAll();
+    const snap = _snapshot ?? (await this.store.loadAll());
     const pa = snap.persons.find(p => p.id === personAId);
     const pb = snap.persons.find(p => p.id === personBId);
     const sizeOf = (cid: string | null | undefined): number => {
@@ -4929,6 +4957,8 @@ export class RelationService {
      * 详见 `computeAdaptiveResolution`。数值默认仍为 1.0，向后兼容。
      */
     resolution?: number | 'auto';
+    /** 在这张图上算（如这一轮取得到的那部分图）；不给时读全图 */
+    _snapshot?: RelationGraphSnapshot;
   }): Promise<{
     algorithm: 'louvain' | 'leiden' | 'slpa';
     /**
@@ -4965,7 +4995,7 @@ export class RelationService {
       communityWeights: Array<{ communityId: string; weight: number }>;
     }>;
   }> {
-    const snap = await this.store.loadAll();
+    const snap = opts?._snapshot ?? (await this.store.loadAll());
     const alg: 'louvain' | 'leiden' | 'slpa' = opts?.algorithm ?? 'louvain';
     const resolutionMode: 'auto' | 'explicit' | 'default' =
       opts?.resolution === 'auto' ? 'auto' : opts?.resolution !== undefined ? 'explicit' : 'default';

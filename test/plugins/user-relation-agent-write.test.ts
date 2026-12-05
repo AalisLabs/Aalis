@@ -516,7 +516,7 @@ describe('user-relation: 首次建边默认权按 role/relationType 区分', () 
   });
 });
 
-describe('user-relation: findNodeById（节点存在性统一查找，给工具层做 friendly error 用）', () => {
+describe('user-relation: findNodeById（节点存在性统一查找）', () => {
   it('person 全格式 `<platform>:<userId>` 命中', async () => {
     const { service } = await makeService();
     await service.observePerson('onebot', '12345', '阿巴');

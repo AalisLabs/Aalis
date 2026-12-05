@@ -24,6 +24,7 @@ import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import sessionTools from '../../packages/plugin-tool-session/src/index.js';
 import toolSystem from '../../packages/plugin-tool-system/src/index.js';
 import { backgroundTaskTools } from '../../packages/plugin-tools/src/background-tools.js';
+import userRelation from '../../packages/plugin-user-relation/src/index.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import {
   type Around,
@@ -234,6 +235,28 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
       memory_recall: ['owner', 1],
       read_uploaded_file: ['owner', 0],
     });
+  });
+
+  it('关系图读图的 17 个声明了 scoped，普通门槛只有 owner、范围内门槛 0、不确认；改图的 7 个照旧 1 级、不确认', async () => {
+    const { registered } = await plugins.boot(userRelation, { extractionEnabled: false }, memoryAndModel);
+    const writes = [
+      'user_relation_rename_node',
+      'user_relation_correct_edge',
+      'user_relation_delete_node',
+      'user_relation_delete_edge',
+      'user_relation_merge_nodes',
+      'user_relation_change_entity_kind',
+      'user_relation_split_alias',
+    ];
+    const declared = registered.map(tool => [tool.definition.function.name, tool.policy, tool.scoped] as const);
+    const reads = declared.filter(([name]) => !writes.includes(name));
+    expect(reads).toHaveLength(17);
+    for (const [name, policy, scoped] of reads) {
+      expect([policy, scoped], name).toEqual([{ level: 'owner', inScope: 0, confirm: false }, true]);
+    }
+    for (const [name, policy, scoped] of declared.filter(([name]) => writes.includes(name))) {
+      expect([policy, scoped], name).toEqual([{ level: 1, confirm: false }, undefined]);
+    }
   });
 
   it('取别的会话的十二个都声明了 scoped：执行器不在处理函数之前过守卫，守卫只在处理函数交判定时判（不取别的会话的照旧在处理函数之前判）', async () => {

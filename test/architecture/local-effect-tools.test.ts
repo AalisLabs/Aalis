@@ -117,6 +117,10 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
     kinds: ['reach'],
     why: 'env_get 按读环境变量交判定，cd 按读目标目录交判定；cwd 只读凭据',
   },
+  'plugin-user-relation/src/tools.ts': {
+    kinds: ['reach'],
+    why: '读图的工具取别的会话来的事件、实体、边与人按取用范围交判定，不碰本机',
+  },
 };
 
 /** 准许出现 `_approval` 的包 */

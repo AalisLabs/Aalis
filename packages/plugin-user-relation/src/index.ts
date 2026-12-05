@@ -15,7 +15,7 @@
  * - digTool.*：Agent 工具调用用，允许更深；hardMax 防 Agent 一次拉满。
  */
 
-import { authority } from '@aalis/api-authority';
+import { authority, type TurnPeople, withinScope } from '@aalis/api-authority';
 import { commands } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
 import { embedding } from '@aalis/api-embedding';
@@ -42,6 +42,8 @@ import { RelationService } from './service.js';
 import { RelationStore } from './store.js';
 import { t } from './texts.js';
 import { registerRelationTools } from './tools.js';
+import type { RelationGraphSnapshot } from './types.js';
+import { edgeEndpoints, takenGraph } from './utils.js';
 import { registerRelationPages } from './webui.js';
 
 const configSchema = defineConfig({
@@ -462,6 +464,23 @@ function start(caps: Caps): void {
     const take = takeFrom(caps.sessionManager, sessionId, sourceSessionId);
     return take.ok && take.passive;
   };
+  // 工具与 /relation 查看指令是有人要的取法，按这一轮的人取，与 recent_messages、memory_recall 同一判法：wide（这一轮的人够取
+  // 范围外的门槛）时是全图；否则事件、实体与边只留证据里至少一条对他们在取用范围内的（api-authority 的 withinScope：有主人的私聊
+  // 只算主人本人一个人的一轮），人物只留有留下的边连着的；会话管理不在时只取得到本会话的
+  const takenFor = (
+    graph: RelationGraphSnapshot,
+    sessionId: string,
+    people: TurnPeople,
+    wide: boolean,
+  ): RelationGraphSnapshot => {
+    if (wide) return graph;
+    const taken = takenGraph(graph, sourceSessionId => {
+      const take = takeFrom(caps.sessionManager, sessionId, sourceSessionId);
+      return take.ok && withinScope(people, take);
+    }).graph;
+    const linked = new Set(taken.edges.flatMap(edgeEndpoints));
+    return { ...taken, persons: taken.persons.filter(p => linked.has(p.id)) };
+  };
   registerRelationContribution({ contributions: caps.contributions, injects, takesFrom, multiParty }, service, {
     maxDepth: cfg.injectionMaxDepth,
     maxBreadth: cfg.injectionMaxBreadth,
@@ -475,18 +494,22 @@ function start(caps: Caps): void {
   });
 
   if (cfg.toolsEnabled) {
-    registerRelationTools({ tools: caps.tools.use, logger: caps.logger.use }, service, {
-      defaultMaxDepth: cfg.digToolDefaultMaxDepth,
-      defaultMaxBreadth: cfg.digToolDefaultMaxBreadth,
-      hardMaxDepth: cfg.digToolHardMaxDepth,
-      hardMaxBreadth: cfg.digToolHardMaxBreadth,
-      findPathDefaultMaxDepth: cfg.findPathDefaultMaxDepth,
-      findPathHardMaxDepth: cfg.findPathHardMaxDepth,
-      searchEventsDefaultLimit: cfg.searchEventsDefaultLimit,
-      searchEventsHardMaxLimit: cfg.searchEventsHardMaxLimit,
-      communityAlgorithm: eviction.communityAlgorithm,
-      debug,
-    });
+    registerRelationTools(
+      { tools: caps.tools.use, logger: caps.logger.use, authority: caps.authority, takenFor },
+      service,
+      {
+        defaultMaxDepth: cfg.digToolDefaultMaxDepth,
+        defaultMaxBreadth: cfg.digToolDefaultMaxBreadth,
+        hardMaxDepth: cfg.digToolHardMaxDepth,
+        hardMaxBreadth: cfg.digToolHardMaxBreadth,
+        findPathDefaultMaxDepth: cfg.findPathDefaultMaxDepth,
+        findPathHardMaxDepth: cfg.findPathHardMaxDepth,
+        searchEventsDefaultLimit: cfg.searchEventsDefaultLimit,
+        searchEventsHardMaxLimit: cfg.searchEventsHardMaxLimit,
+        communityAlgorithm: eviction.communityAlgorithm,
+        debug,
+      },
+    );
   }
 
   if (cfg.commandsEnabled) {
@@ -499,6 +522,8 @@ function start(caps: Caps): void {
         llm: caps.llm,
         i18n: caps.i18n,
         logger: caps.logger.use,
+        authority: caps.authority,
+        takenFor,
       },
       service,
       {
@@ -588,11 +613,14 @@ const uses = {
   webui: optional(webuiServer),
   embedding: optional(embedding),
   /**
-   * 「仅在群聊中注入」按会话记下的多方标记判，缺席时判不出、不注入；注入按它的取用判定取各会话里记下的东西，缺席时只取本会话的；
-   * 提取按房间类别跳过受众只有 owner 的会话，缺席时照常提取
+   * 「仅在群聊中注入」按会话记下的多方标记判，缺席时判不出、不注入；注入、工具与查看指令按它的取用判定取各会话里记下的东西，
+   * 缺席时只取本会话的；提取按房间类别跳过受众只有 owner 的会话，缺席时照常提取
    */
   sessionManager: optional(sessionManager),
-  /** 判平台私聊的对端是不是 owner：这样的会话不提取；缺席时没有人是 owner */
+  /**
+   * 判平台私聊的对端是不是 owner：这样的会话不提取；工具与查看指令按它判这一轮的人够不够取范围外的门槛。缺席时没有人是 owner，
+   * 工具与查看指令只取范围内的
+   */
   authority: optional(authority),
   /** 按会话读注入的开关；缺席时取插件配置里的值 */
   sessionFields: optional(sessionFields),

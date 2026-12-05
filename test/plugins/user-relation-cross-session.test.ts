@@ -1,25 +1,33 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { type AuthorityService, thresholdRank } from '../../packages/api-authority/src/index.js';
+import { authority } from '../../packages/api-authority/src/index.js';
 import { commands } from '../../packages/api-commands/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
+import { tools } from '../../packages/api-tools/src/index.js';
 import { App, type Logger, logger, provide } from '../../packages/core/src/index.js';
 import { assemblePromptContributions } from '../../packages/plugin-agent/src/prompt-assembly.js';
+import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
+import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
+import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import userRelationPlugin, {
   type EvidenceRef,
   RelationService,
   RelationStore,
 } from '../../packages/plugin-user-relation/src/index.js';
+import type { EntityNode, EventNode } from '../../packages/plugin-user-relation/src/types.js';
+import { takenGraph } from '../../packages/plugin-user-relation/src/utils.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
+import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-storage.js';
 import { seedRooms } from '../fixtures/rooms.js';
-import { fixedRef, ref } from '../fixtures/service-ref.js';
+import { ref } from '../fixtures/service-ref.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
-import { toolContext } from '../fixtures/tool-call.js';
+import { toolRequest } from '../fixtures/tool-call.js';
 import { turnInput } from '../fixtures/turn-input.js';
 
 // ════════════════════════════════════════════════════════════
@@ -27,7 +35,9 @@ import { turnInput } from '../fixtures/turn-input.js';
 // 一条证据的来源会话在这一轮会话的取用范围内才注入；没有证据的判不出来历，不注入。最近热点只从过得了的证据里取，按这些证据
 // 的提取时间排。范围按这一轮的会话读；这一轮的会话关了「被动取用含私聊」时一对一窗口里的不取。会话管理不在时只取本会话的。
 // 注入不注入按这一轮的会话读 agentInjection（按会话字段，插件配置里的是全局层，填错按关）。
-// 关系图工具与 /relation 查看指令不经这条规则：工具照模型传的会话作用域取、不传不过滤，指令列全图。
+// 关系图工具与 /relation 查看指令是有人要的取法，按这一轮的人过同一条规则：事件、实体与边各按证据记的来源会话判，至少一条对
+// 这一轮的人在取用范围内（有主人的私聊只算主人本人）才取，人物只取有取得到的边连着的；这一轮的人够工具的普通门槛（指令是 owner）
+// 时取全图。
 // ════════════════════════════════════════════════════════════
 
 /** 这一轮所在的群 */
@@ -329,6 +339,26 @@ describe('plugin-user-relation：注入按证据的来源会话过取用判定',
   });
 });
 
+describe('plugin-user-relation：takenGraph', () => {
+  it('留下的事件与实体各记过得了的证据里最晚的提取时间，过不了的证据不算', () => {
+    const node = (id: string, evidence: EvidenceRef[]) => ({ id, evidence }) as unknown as EventNode & EntityNode;
+    const { graph, seenAt } = takenGraph(
+      {
+        persons: [],
+        events: [node('e1', [ev(G1, 100), ev(X1, 900), ev(G1, 300)]), node('e2', [ev(X1, 800)])],
+        entities: [node('n1', [ev(G2, 700), ev(G1, 200)])],
+        edges: [],
+      },
+      sessionId => sessionId !== X1,
+    );
+    expect(graph.events.map(event => event.id)).toEqual(['e1']);
+    expect([...seenAt]).toEqual([
+      ['e1', 300],
+      ['n1', 700],
+    ]);
+  });
+});
+
 describe('plugin-user-relation：注入按会话开关', () => {
   it('这一轮的会话关了注入：这一轮不注入；全局开着，别的会话照注入', async () => {
     const { service, inject } = await boot({ sessionValues: { [G1]: { agentInjection: false } } });
@@ -357,147 +387,279 @@ describe('plugin-user-relation：注入按会话开关', () => {
   });
 });
 
+const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent } as unknown as Logger;
+
+/** owner 的账号 */
+const OWNER = '20003';
+
 /**
- * 装上关系图插件（只开工具），工具登记在一个记下处理函数的替身上；备好两个会话里的事件，返回在本群调工具的函数与事件 id。
- * u1、u2、u3、u5 一起在本群开黑，u1、u2、u4 一起私聊约饭，u3 → u4 是朋友
+ * 装上关系图插件（只开工具与指令），工具经真的工具表执行、指令登记在真的指令表上，两者都经真的权限插件裁决（这一轮的人的等级与
+ * 权限组现查）；会话管理是真的，会话表同上。hostConfig 是宿主配置里权限的几项（覆盖、权限组），users 是预置的 users.json。图里：
+ * - 本群开黑（G1）u1、u2 参与；群二聚会（G2）u1、u3 参与；私聊约饭（PB，对端 30002）u1 参与；
+ * - 别的平台团建（X1）u1、u4 参与，u4 喜欢别的平台的游戏（X1），u3 → u5、u1 → u3 是朋友也只记在 X1；
+ * - 没记会话的事（P9）u1 参与，没有证据的事 u1 参与（参与也没有证据）；本群聚餐（G1）只有 u4 参与，参与只记在 X1；
+ * - 本群孤立（G1）、别的平台孤立（X1）两件事与 u6 不挂边；u1、u2、u4 同在社群 c0。
+ * 返回在本群以某人的身份调工具、执行 /relation 的函数，节点 id，与权限服务
  */
-async function relationTools() {
-  const app = new App({ logLevel: 'error' });
+async function relationHost(hostConfig: Record<string, unknown> = {}, users: Record<string, unknown> = {}) {
+  const { app, store } = hostedApp({
+    owners: [{ platform: 'onebot', userId: OWNER }],
+    plugins: {
+      [userRelationPlugin.name]: {
+        extractionEnabled: false,
+        toolsEnabled: true,
+        commandsEnabled: true,
+        agentInjection: false,
+      },
+    },
+    ...hostConfig,
+  });
   apps.push(app);
   await registerHubs(app);
+  const host = app.bind({ provide, authority, tools });
+  host.provide.use(
+    storage,
+    memoryStorage({ 'data:/users.json': JSON.stringify({ version: 5, users }) }).service as never,
+  );
+  const registry = new CommandRegistry(silent, host.authority, ref());
+  host.provide.use(commands, registry as never);
   await app.plugin(memoryInMemory);
-  const handlers = new Map<string, RegisteredTool['handler']>();
-  app.bind({ provide }).provide.use(tools, {
-    registerGroup: () => () => {},
-    register: (tool: RegisteredTool) => {
-      handlers.set(tool.definition.function.name, tool.handler);
-      return () => handlers.delete(tool.definition.function.name);
-    },
-  } as never);
-  await app.plugin(userRelationPlugin, {
-    extractionEnabled: false,
-    toolsEnabled: true,
-    commandsEnabled: false,
-    agentInjection: false,
-  });
-  if (app.plugins.getPlugin(userRelationPlugin.name)?.state !== 'active')
-    throw new Error('plugin-user-relation 未激活');
-  const service = new RelationService(new RelationStore(app.bind({ memory }).memory.use));
+  const mem = app.bind({ memory }).memory.use;
+  await seedRooms(mem, { [G1]: '<群一>', [G2]: '<群二>', [PB]: '<B>', [X1]: '<别的平台的群>' });
+  await app.plugin(toolsPlugin, {});
+  await app.plugin(authorityPlugin, {});
+  await registerFromDoc(app, store, sessionManagerPlugin);
+  await registerFromDoc(app, store, sessionSettingsPlugin);
+  await registerFromDoc(app, store, userRelationPlugin);
+  for (const plugin of [toolsPlugin, authorityPlugin, sessionManagerPlugin, userRelationPlugin]) {
+    const state = app.plugins.getPlugin(plugin.name)?.state;
+    if (state !== 'active') throw new Error(`${plugin.name} 未激活（state=${state}）`);
+  }
+  if (!host.tools.present || !host.authority.present) throw new Error('服务未就绪');
+  const toolService = host.tools.use;
+
+  const relationStore = new RelationStore(mem);
+  const service = new RelationService(relationStore);
   for (const [userId, name] of [
     ['u1', 'Alice'],
     ['u2', 'Bob'],
     ['u3', 'Carol'],
     ['u4', 'Dave'],
     ['u5', 'Eve'],
+    ['u6', 'Frank'],
   ]) {
     await service.observePerson('onebot', userId, name);
   }
   const ids: Record<string, string> = {};
-  for (const [title, sessionScope, people] of [
-    ['本群开黑', G1, ['u1', 'u2', 'u3', 'u5']],
-    ['私聊约饭', PB, ['u1', 'u2', 'u4']],
+  for (const [title, at, people] of [
+    ['本群开黑', G1, ['u1', 'u2']],
+    ['群二聚会', G2, ['u1', 'u3']],
+    ['私聊约饭', PB, ['u1']],
+    ['别的平台团建', X1, ['u1', 'u4']],
+    ['没记会话的事', P9, ['u1']],
+    ['没有证据的事', undefined, ['u1']],
+    ['本群孤立', G1, []],
+    ['别的平台孤立', X1, []],
   ] as const) {
-    const event = await service.createEvent({ title, summary: '周末', sessionScope, evidence: [] });
+    const evidence = at === undefined ? [] : [ev(at)];
+    const event = await service.createEvent({ title, summary: '周末', sessionScope: at ?? G1, evidence });
     ids[title] = event.id;
     for (const userId of people) {
-      await service.addPersonEventEdge({ fromPersonId: `onebot:${userId}`, toEventId: event.id, role: 'participant' });
+      await service.addPersonEventEdge({
+        fromPersonId: `onebot:${userId}`,
+        toEventId: event.id,
+        role: 'participant',
+        evidence,
+      });
     }
   }
-  await service.addPersonPersonEdge({ fromPersonId: 'onebot:u3', toPersonId: 'onebot:u4', relationType: 'friend' });
-  const call = async (name: string, args: Record<string, unknown> = {}) => {
-    const handler = handlers.get(name);
-    if (!handler) throw new Error(`工具未登记：${name}`);
-    const out = await handler(args, toolContext({ sessionId: G1, platform: 'onebot', userId: 'u1' }));
-    return typeof out === 'string' ? out : out.content;
+  const game = await service.createEntity({ entityKind: 'work', name: '别的平台的游戏', evidence: [ev(X1)] });
+  ids.别的平台的游戏 = game.id;
+  await service.addPersonEntityEdge({
+    fromPersonId: 'onebot:u4',
+    toEntityId: game.id,
+    role: 'enthusiast',
+    evidence: [ev(X1)],
+  });
+  for (const [from, to] of [
+    ['u3', 'u5'],
+    ['u1', 'u3'],
+  ]) {
+    await service.addPersonPersonEdge({
+      fromPersonId: `onebot:${from}`,
+      toPersonId: `onebot:${to}`,
+      relationType: 'friend',
+      evidence: [ev(X1)],
+    });
+  }
+  const dinner = await service.createEvent({
+    title: '本群聚餐',
+    summary: '周末',
+    sessionScope: G1,
+    evidence: [ev(G1)],
+  });
+  await service.addPersonEventEdge({
+    fromPersonId: 'onebot:u4',
+    toEventId: dinner.id,
+    role: 'participant',
+    evidence: [ev(X1)],
+  });
+  for (const userId of ['u1', 'u2', 'u4']) {
+    const person = await relationStore.getPerson('onebot', userId);
+    if (person) await relationStore.upsertPerson({ ...person, communityId: 'c0' });
+  }
+
+  /** userId 在本群调工具（本群开着关系图分组），交回结果 */
+  const call = async (userId: string, name: string, args: Record<string, unknown> = {}) => {
+    const request = toolRequest({
+      sessionId: G1,
+      platform: 'onebot',
+      userId,
+      selection: { groups: ['user-relation'], switches: {} },
+    });
+    return (await toolService.execute(name, args, request)).content;
   };
-  return { call, ids };
-}
-
-describe('plugin-user-relation：关系图工具的会话作用域', () => {
-  it('照模型传的会话作用域取，不传不过滤；没有这个参数的工具取全图', async () => {
-    const { call, ids } = await relationTools();
-    const scoped = await call('user_relation_search_events', { session_scope: PB });
-    expect(scoped).toContain('私聊约饭');
-    expect(scoped).not.toContain('本群开黑');
-    const all = await call('user_relation_search_events');
-    expect(all).toContain('本群开黑');
-    expect(all).toContain('私聊约饭');
-    const unscoped: Array<[string, Record<string, unknown>]> = [
-      ['user_relation_resolve_node', { keyword: '周末', kinds: ['event'] }],
-      ['user_relation_shared', { a_id: 'onebot:u1', b_id: 'onebot:u2' }],
-      ['user_relation_score', { from_node_id: 'onebot:u1', to_node_id: 'onebot:u2', top_paths: 20 }],
-      ['user_relation_find_path', { from_node_id: 'onebot:u1', to_node_id: 'onebot:u4' }],
-    ];
-    for (const [name, args] of unscoped) expect(await call(name, args), name).toContain('私聊约饭');
-    expect(await call('user_relation_list_edges', { node_id: 'onebot:u1' })).toContain(ids.私聊约饭);
-    const recommended = await call('user_relation_recommend_persons', { node_id: 'onebot:u1', max_depth: 2 });
-    expect(recommended).toContain('私聊约饭');
-    expect(recommended).toContain('onebot:u4');
-    expect(await call('user_relation_expand_node', { node_id: 'onebot:u1', max_depth: 2 })).toContain('onebot:u4');
-    // 共同邻居不按解释路径的条数截：两件事都在
-    expect(await call('user_relation_shared', unscoped[1][1])).toContain('本群开黑');
-  });
-});
-
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent } as unknown as Logger;
-
-/**
- * 装上关系图插件（只开指令），指令登记在真指令表上、按 0 级群友裁决；备好两个会话里的事件，返回在本群执行 /relation 的函数与
- * 事件 id。u1 参与本群开黑与私聊约饭；本群孤立、私聊孤立两件事不挂边
- */
-async function relationCommands() {
-  const app = new App({ logLevel: 'error' });
-  apps.push(app);
-  await registerHubs(app);
-  await app.plugin(memoryInMemory);
-  const levelZero = {
-    authorize: (_who: unknown, req) => (thresholdRank(req.level) > 0 ? '权限不足' : null),
-  } as AuthorityService;
-  const registry = new CommandRegistry(silent, fixedRef(levelZero), ref());
-  app.bind({ provide }).provide.use(commands, registry as never);
-  await app.plugin(userRelationPlugin, {
-    extractionEnabled: false,
-    toolsEnabled: false,
-    commandsEnabled: true,
-    agentInjection: false,
-  });
-  if (app.plugins.getPlugin(userRelationPlugin.name)?.state !== 'active')
-    throw new Error('plugin-user-relation 未激活');
-  const service = new RelationService(new RelationStore(app.bind({ memory }).memory.use));
-  await service.observePerson('onebot', 'u1', 'Alice');
-  const ids: Record<string, string> = {};
-  for (const [title, sessionScope] of [
-    ['本群开黑', G1],
-    ['私聊约饭', PB],
-    ['本群孤立', G1],
-    ['私聊孤立', PB],
-  ] as const) {
-    ids[title] = (await service.createEvent({ title, summary: `${title}的经过`, sessionScope, evidence: [] })).id;
-  }
-  for (const title of ['本群开黑', '私聊约饭']) {
-    await service.addPersonEventEdge({ fromPersonId: 'onebot:u1', toEventId: ids[title], role: 'participant' });
-  }
-  const run = async (...args: string[]) =>
+  /** userId 在本群执行 /relation，交回回复 */
+  const run = async (userId: string, ...args: string[]) =>
     String(
       await registry.execute('relation', {
         sessionId: G1,
         platform: 'onebot',
-        userId: 'u9',
-        people: [{ platform: 'onebot', userId: 'u9' }],
+        userId,
+        people: [{ platform: 'onebot', userId }],
         args,
         raw: '',
       }),
     );
-  return { run, ids };
+  return { call, run, ids, authority: host.authority.use };
 }
 
-describe('plugin-user-relation：/relation 查看指令', () => {
-  it('show 与 orphans 列全图，别的会话的事件照列', async () => {
-    const { run, ids } = await relationCommands();
-    expect(await run('show', 'person', 'onebot:u1')).toContain('私聊约饭');
-    expect(await run('show', 'event', ids.私聊约饭)).toContain('私聊约饭的经过');
-    const orphans = await run('orphans');
-    expect(orphans).toContain('本群孤立');
-    expect(orphans).toContain('私聊孤立');
+/**
+ * 读图的各个工具与参数，和 owner 取得到、0 级的群成员取不到的一样东西：只从范围外的会话（别的平台的群 X1）来的事件、实体、边或人，
+ * 或要算上它们才有的结果（u1 与 u3 直连、社群 c0 有 3 人、u1 参与 6 件事）
+ */
+const readCalls: Array<[string, Record<string, unknown>, string]> = [
+  ['user_relation_resolve_node', { keyword: '别的平台' }, '别的平台团建'],
+  ['user_relation_resolve_node', { keyword: '别的平台' }, '别的平台的游戏'],
+  ['user_relation_resolve_node', { keyword: 'Dave' }, 'onebot:u4'],
+  ['user_relation_expand_node', { node_id: 'onebot:u1', max_depth: 2 }, 'Dave'],
+  ['user_relation_find_path', { from_node_id: 'onebot:u1', to_node_id: 'onebot:u3' }, '"person-person"'],
+  ['user_relation_score', { from_node_id: 'onebot:u1', to_node_id: 'onebot:u3' }, '"directly_connected": true'],
+  ['user_relation_search_persons', {}, 'Dave'],
+  ['user_relation_search_entities', {}, '别的平台的游戏'],
+  ['user_relation_search_events', {}, '别的平台团建'],
+  ['user_relation_list_edges', { node_id: 'onebot:u3' }, 'onebot:u5'],
+  ['user_relation_timeline', { node_id: 'onebot:u1' }, '别的平台团建'],
+  ['user_relation_recommend_persons', { node_id: 'onebot:u1' }, 'Dave'],
+  ['user_relation_recommend_persons', { node_id: 'onebot:u1' }, '"person-person"'],
+  ['user_relation_gossip', { limit: 30 }, '别的平台团建'],
+  ['user_relation_shared', { a_id: 'onebot:u1', b_id: 'onebot:u4' }, '别的平台团建'],
+  ['user_relation_community_peers', { person_id: 'onebot:u1' }, 'Dave'],
+  ['user_relation_community_bridge', { person_a_id: 'onebot:u1', person_b_id: 'onebot:u2' }, '"communitySize": 3'],
+  ['user_relation_community_overview', {}, 'Dave'],
+  ['user_relation_node_score', { node_id: 'onebot:u1' }, '"relatedEvents": 6'],
+  ['user_relation_directional_degree', { node_id: 'onebot:u3' }, 'Eve'],
+];
+
+describe('plugin-user-relation：关系图工具按这一轮的人过取用判定', () => {
+  it('读图的每个工具：0 级的群成员取不到只从范围外的会话来的事件、实体、边与人，owner 取得到', async () => {
+    const { call } = await relationHost();
+    for (const [name, args, outside] of readCalls) {
+      expect(await call(OWNER, name, args), name).toContain(outside);
+      expect(await call('20001', name, args), name).not.toContain(outside);
+    }
+  });
+
+  it('0 级的群成员：本群与同平台别的群的照取；别人的私聊、判不出来历的、没有证据的与不挂边的人取不到', async () => {
+    const { call } = await relationHost();
+    const events = await call('20001', 'user_relation_search_events');
+    for (const title of ['本群开黑', '群二聚会', '本群孤立']) expect(events).toContain(title);
+    for (const title of ['私聊约饭', '没记会话的事', '没有证据的事', '别的平台孤立'])
+      expect(events).not.toContain(title);
+    const persons = await call('20001', 'user_relation_search_persons');
+    for (const name of ['Alice', 'Bob', 'Carol']) expect(persons).toContain(name);
+    for (const name of ['Eve', 'Frank']) expect(persons).not.toContain(name);
+    expect(await call('20001', 'user_relation_recommend_persons', { node_id: 'onebot:u1' })).toContain('Carol');
+  });
+
+  it('节点不在这一轮取得到的那部分图里的，与不存在的回得一样', async () => {
+    const { call } = await relationHost();
+    const hidden = await call('20001', 'user_relation_expand_node', { node_id: 'onebot:u4' });
+    const missing = await call('20001', 'user_relation_expand_node', { node_id: 'onebot:u9' });
+    expect(missing).toContain('不存在');
+    expect(hidden.replaceAll('onebot:u4', 'onebot:u9')).toBe(missing);
+  });
+
+  it('私聊的对端本人在群里调：他自己私聊里的照取，别的平台的照旧取不到', async () => {
+    const { call } = await relationHost();
+    const events = await call('30002', 'user_relation_search_events');
+    expect(events).toContain('私聊约饭');
+    expect(events).not.toContain('别的平台团建');
+  });
+
+  it('owner：全图，判不出来历的、没有证据的与不挂边的人也取得到', async () => {
+    const { call } = await relationHost();
+    const events = await call(OWNER, 'user_relation_search_events');
+    for (const title of ['私聊约饭', '没记会话的事', '没有证据的事', '别的平台孤立']) expect(events).toContain(title);
+    expect(await call(OWNER, 'user_relation_search_persons')).toContain('Frank');
+  });
+
+  it('所属权限组放行关系图分组：0 级的群成员范围外的也取得到', async () => {
+    const { call } = await relationHost(
+      { authorityGroups: { relation: ['tool-group:user-relation'] } },
+      { 'onebot:20004': { groups: ['relation'] } },
+    );
+    expect(await call('20004', 'user_relation_search_events')).toContain('别的平台团建');
+  });
+
+  it('owner 把一个工具的普通门槛调到 1 级：1 级的群成员用它取得到范围外的，别的工具照旧取不到', async () => {
+    const { call, authority: authorityService } = await relationHost({
+      authorityOverrides: { 'tool:user_relation_search_events': { level: 1 } },
+    });
+    authorityService.setUserLevel({ platform: 'onebot', userId: '20002' }, 1);
+    expect(await call('20002', 'user_relation_search_events')).toContain('别的平台团建');
+    expect(await call('20002', 'user_relation_search_persons')).not.toContain('Dave');
+  });
+
+  it('owner 把一个工具的范围内门槛调到 1 级：0 级的群成员调它被拒，范围内的也取不到', async () => {
+    const { call } = await relationHost({
+      authorityOverrides: { 'tool:user_relation_search_events': { inScope: 1 } },
+    });
+    const refused = await call('20001', 'user_relation_search_events');
+    expect(refused).toContain('"error"');
+    expect(refused).not.toContain('本群开黑');
+  });
+});
+
+describe('plugin-user-relation：/relation 查看指令按这一轮的人过取用判定', () => {
+  it('show 与 orphans：0 级的群成员取不到只从范围外的会话来的，owner 取得到', async () => {
+    const { run, ids } = await relationHost();
+    const cases: Array<[string[], string]> = [
+      [['show', 'person', 'onebot:u1'], '别的平台团建'],
+      [['show', 'person', 'onebot:u4'], 'Dave'],
+      [['show', 'event', ids.别的平台团建], '别的平台团建'],
+      [['show', 'entity', ids.别的平台的游戏], '别的平台的游戏'],
+      [['orphans'], '别的平台孤立'],
+      [['orphans'], 'onebot:u6'],
+    ];
+    for (const [args, outside] of cases) {
+      expect(await run(OWNER, ...args), args.join(' ')).toContain(outside);
+      expect(await run('20001', ...args), args.join(' ')).not.toContain(outside);
+    }
+  });
+
+  it('0 级的群成员：范围内的照列', async () => {
+    const { run, ids } = await relationHost();
+    const person = await run('20001', 'show', 'person', 'onebot:u1');
+    expect(person).toContain(ids.本群开黑);
+    expect(person).toContain(ids.群二聚会);
+    expect(await run('20001', 'show', 'event', ids.群二聚会)).toContain('onebot:u3');
+    expect(await run('20001', 'orphans')).toContain('本群孤立');
+  });
+
+  it('orphans 在这一轮取得到的那部分图上判孤立：只有取不到的边连着的事件，对 0 级的群成员也算孤立', async () => {
+    const { run } = await relationHost();
+    expect(await run('20001', 'orphans')).toContain('本群聚餐');
+    expect(await run(OWNER, 'orphans')).not.toContain('本群聚餐');
   });
 });

@@ -32,6 +32,7 @@ import {
   trimEvidence,
 } from '../../packages/plugin-user-relation/src/utils.js';
 import { ref } from '../fixtures/service-ref.js';
+import { toolContext } from '../fixtures/tool-call.js';
 
 const apps: App[] = [];
 
@@ -1851,7 +1852,7 @@ describe('plugin-user-relation: community_overview 默认算法取配置', () =>
       async call(name, args) {
         const handler = handlers.get(name);
         if (!handler) throw new Error(`工具未注册：${name}`);
-        return String(await handler(args, {} as never));
+        return String(await handler(args, toolContext({ sessionId: 's' })));
       },
     };
   }
@@ -1865,18 +1866,23 @@ describe('plugin-user-relation: community_overview 默认算法取配置', () =>
       await service.addPersonEventEdge({ fromPersonId: pid, toEventId: e.id, role: 'participant', evidence: [ev()] });
     }
     const cap = captureTools();
-    registerRelationTools({ tools: cap.tools, logger: app.logger }, service, {
-      defaultMaxDepth: 2,
-      defaultMaxBreadth: 8,
-      hardMaxDepth: 4,
-      hardMaxBreadth: 20,
-      searchEventsDefaultLimit: 10,
-      searchEventsHardMaxLimit: 50,
-      findPathDefaultMaxDepth: 4,
-      findPathHardMaxDepth: 6,
-      communityAlgorithm: 'slpa',
-      debug: false,
-    });
+    // 社群算法的取法与取用规则无关：取全图
+    registerRelationTools(
+      { tools: cap.tools, logger: app.logger, authority: ref(), takenFor: graph => graph },
+      service,
+      {
+        defaultMaxDepth: 2,
+        defaultMaxBreadth: 8,
+        hardMaxDepth: 4,
+        hardMaxBreadth: 20,
+        searchEventsDefaultLimit: 10,
+        searchEventsHardMaxLimit: 50,
+        findPathDefaultMaxDepth: 4,
+        findPathHardMaxDepth: 6,
+        communityAlgorithm: 'slpa',
+        debug: false,
+      },
+    );
 
     const byConfig = JSON.parse(await cap.call('user_relation_community_overview', {}));
     expect(byConfig.algorithm, '不传 algorithm 应走插件配置').toBe('slpa');

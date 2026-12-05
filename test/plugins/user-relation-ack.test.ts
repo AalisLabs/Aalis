@@ -121,6 +121,8 @@ function world({
       llm: ref(),
       i18n,
       logger,
+      authority: ref(),
+      takenFor: graph => graph,
     },
     service,
     {

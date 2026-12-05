@@ -16,7 +16,8 @@
  * - `relation maintain [--no-llm] [--no-auto-link]`：先整理后压缩（2 级）
  */
 
-import type { BoundCommands } from '@aalis/api-commands';
+import type { AuthorityService, TurnPeople } from '@aalis/api-authority';
+import type { BoundCommands, CommandArgv } from '@aalis/api-commands';
 import { type I18nService, localizeFor } from '@aalis/api-i18n';
 import type { LLMModel } from '@aalis/api-llm';
 import { type PlatformAdapter, resolvePlatformBySession } from '@aalis/api-platform';
@@ -25,7 +26,15 @@ import { type TextRef, textLines } from '@aalis/schema-i18n';
 import { identityKey, onePerson, parseIdentityKey } from '@aalis/schema-message';
 import type { RelationService } from './service.js';
 import { t } from './texts.js';
-import type { ConsolidateCounts, EntityNode, EventNode, LastConsolidate, PersonNode, RelationEdge } from './types.js';
+import type {
+  ConsolidateCounts,
+  EntityNode,
+  EventNode,
+  LastConsolidate,
+  PersonNode,
+  RelationEdge,
+  RelationGraphSnapshot,
+} from './types.js';
 import { findOrphans } from './utils.js';
 import { ENTITY_KIND_NAMES, nameIn } from './webui.js';
 
@@ -37,6 +46,10 @@ interface CommandsCaps {
   /** 立即回执按会话的语言渲染；缺席时按原文 */
   i18n: ServiceSelection<I18nService>;
   logger: Logger;
+  /** 查看指令判这一轮的人是不是 owner：是的取全图；缺席时只取范围内的 */
+  authority: ServiceSelection<AuthorityService>;
+  /** 图里这一轮的人在会话 sessionId 里取得到的那部分（wide 为他们够取范围外的门槛） */
+  takenFor(graph: RelationGraphSnapshot, sessionId: string, people: TurnPeople, wide: boolean): RelationGraphSnapshot;
 }
 
 /** consolidation 的触发来源的显示名 */
@@ -96,7 +109,7 @@ export interface EvictionConfig {
 }
 
 export function registerRelationCommands(
-  { commands: cmds, platform, llm, i18n, logger }: CommandsCaps,
+  { commands: cmds, platform, llm, i18n, logger, authority, takenFor }: CommandsCaps,
   service: RelationService,
   options: {
     consolidateLLM?: { modelRef: { provider: string; model: string }; disableThinking: boolean };
@@ -112,6 +125,18 @@ export function registerRelationCommands(
   cmds.command('relation', t('relationDescription'));
   cmds.command('relation.cleanup', t('cleanupDescription'));
 
+  /**
+   * 查看指令那一轮的人取得到的那部分图：这一轮的人都是 owner 的账号时是全图，否则只有对他们在取用范围内的（指令没有范围内门槛，
+   * 范围外的只给 owner）
+   */
+  const takenBy = (session: CommandArgv['session'], graph: RelationGraphSnapshot) =>
+    takenFor(
+      graph,
+      session.sessionId,
+      session.people,
+      authority.present && authority.use.meetsLevel(session.people, 'owner'),
+    );
+
   // ---- show ----
   cmds
     .command('relation.show <kind:string> <id:text>', t('showDescription'), { policy: { level: 0, confirm: false } })
@@ -119,16 +144,16 @@ export function registerRelationCommands(
     .argument('id', t('showIdArgument'))
     .example('/relation show person onebot:1234567')
     .example('/relation show entity 9f3a2b...')
-    .action(async (_argv, kindArg, idArg) => {
+    .action(async (argv, kindArg, idArg) => {
       const kind = String(kindArg ?? '').toLowerCase();
       const id = String(idArg ?? '').trim();
       if (!id) return t('emptyId');
-      const snap = await service.loadAll();
+      const snap = takenBy(argv.session, await service.loadAll());
       if (kind === 'person') {
         if (!id.includes(':')) return t('badPersonId');
         const p = snap.persons.find(x => x.id === id);
         if (!p) return t('nodeNotFound', { kind, id });
-        const nb = await service.getNeighborhood(id);
+        const nb = await service.getNeighborhood(id, snap);
         return formatPerson(p, nb.events, nb.entities, nb.edges);
       }
       if (kind === 'event') {
@@ -150,11 +175,11 @@ export function registerRelationCommands(
       return t('unknownKind', { kind });
     });
 
-  // ---- orphans (list) ----
+  // ---- orphans (list) ----：在这一轮的人取得到的那部分图上判
   cmds
     .command('relation.orphans', t('orphansDescription'), { policy: { level: 0, confirm: false } })
-    .action(async () => {
-      const { persons, events, entities } = findOrphans(await service.loadAll());
+    .action(async argv => {
+      const { persons, events, entities } = findOrphans(takenBy(argv.session, await service.loadAll()));
       if (persons.length + events.length + entities.length === 0) {
         return t('noOrphans');
       }

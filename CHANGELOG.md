@@ -1170,7 +1170,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 关系图的注入也走取别的会话的规则
 
-- @aalis/plugin-user-relation（破坏性）：去掉按会话字段 `recallScope`（关系图范围：仅本会话、全部，默认全部）。注入改按会话管理的取用判定（`takeFrom`）取料：事件、实体与边（参与、人际关系、关注，事件与实体之间的关系）各按证据里记的来源会话逐条判，至少一条证据的来源会话被动的取法取得到（判定的 `passive`，见下一节）才用，与跨会话历史、向量记忆的被动注入同一判法；没有证据的（抽取时证据没核对上的、整理时推断出的）不再注入，本会话的也一样。「所属跨会话话题」的话题、挂到话题下的边与兄弟事件同样要取得到。「最近热点（全局）」只从取得到的事件与实体里取，按取得到的证据里最晚的提取时间排，原先按全图的 `lastMentionedAt` 排。默认从全部收成取用范围的默认（同平台）：别的平台的会话（群里的一轮不再带 owner 的 WebUI 与终端会话里抽出的）、会话表里没有或判不出窗口的会话里抽出的不再注入，取用范围设成本会话时只用本会话（与它派出的子任务）的；同平台的一对一窗口在范围内，照常注入。会话管理不在时只取本会话的，不在会话里的一轮不注入。摘要与整理时按全图算出的社群、PageRank 不按来处过滤。工具与 `/relation show`、`/relation orphans` 不再按范围收窄：原先设成仅本会话的会话里，带 `session_scope` 的工具只能取本会话，`user_relation_resolve_node`、`user_relation_find_path`、`user_relation_score`、`user_relation_shared`、`user_relation_list_edges` 与这两条指令只取本会话的事件，之后照模型传的作用域取、取全图（默认全部时不变）。`RelationService.findPath` 去掉第四个参数 `sessionScope`，`listEdges` 去掉选项 `sessionScope`。
+- @aalis/plugin-user-relation（破坏性）：去掉按会话字段 `recallScope`（关系图范围：仅本会话、全部，默认全部）。注入改按会话管理的取用判定（`takeFrom`）取料：事件、实体与边（参与、人际关系、关注，事件与实体之间的关系）各按证据里记的来源会话逐条判，至少一条证据的来源会话被动的取法取得到（判定的 `passive`，见下一节）才用，与跨会话历史、向量记忆的被动注入同一判法；没有证据的（抽取时证据没核对上的、整理时推断出的）不再注入，本会话的也一样。「所属跨会话话题」的话题、挂到话题下的边与兄弟事件同样要取得到。「最近热点（全局）」只从取得到的事件与实体里取，按取得到的证据里最晚的提取时间排，原先按全图的 `lastMentionedAt` 排。默认从全部收成取用范围的默认（同平台）：别的平台的会话（群里的一轮不再带 owner 的 WebUI 与终端会话里抽出的）、会话表里没有或判不出窗口的会话里抽出的不再注入，取用范围设成本会话时只用本会话（与它派出的子任务）的；同平台的一对一窗口在范围内，照常注入。会话管理不在时只取本会话的，不在会话里的一轮不注入。摘要与整理时按全图算出的社群、PageRank 不按来处过滤。工具与 `/relation show`、`/relation orphans` 不再按这个范围收窄：原先设成仅本会话的会话里，带 `session_scope` 的工具只能取本会话，`user_relation_resolve_node`、`user_relation_find_path`、`user_relation_score`、`user_relation_shared`、`user_relation_list_edges` 与这两条指令只取本会话的事件；之后改按取用判定取（见「关系图的工具与查看指令也走取别的会话的规则」一节）。`RelationService.findPath` 去掉第四个参数 `sessionScope`，`listEdges` 去掉选项 `sessionScope`。
 - @aalis/plugin-user-relation（破坏性）：`agentInjection` 从整个插件一份的开关改成按会话字段（会话设置的高级区，可按平台档、平台类型档、场所与本会话设），键名不变，插件配置里的值是全局层：每次注入按这一轮所在会话的生效值现读，关着的会话不注入，某一层填错按关着。原先关着时注入整个不登记，现在全局关着、某个会话开着时那个会话照注入。工具与 `/relation` 指令不受它影响，照旧各由 `toolsEnabled`、`commandsEnabled` 开关。`session-settings` 由必需改为可选：不在时只读插件配置里的值。
 - @aalis/plugin-session-manager：「取别的会话的范围」的说明写进关系图注入。
 
@@ -1438,6 +1438,13 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 ### 设置里同名的项目工作区带上区分段
 
 - @aalis/plugin-webui-client：会话设置的层称呼里，同名的项目工作区与左栏同一个叫法，名字后面带区分段（如「工作区「app · work」」「工作区「app · personal」」），按会话列表里的工作区算：会话默认的层列表、选中那一层的标题与搜索，会话的「设置」标签与新会话页设置里的「来自」「这里还被…覆盖」，插件详情的「另有 N 处设置」。原先这几处照会话设置给的写「工作区「app」」，两个分不出。不重名的照旧。
+
+### 关系图的工具与查看指令也走取别的会话的规则
+
+- @aalis/plugin-user-relation（破坏性）：读图的 17 个工具（检索、分析与社群，改图的 7 个除外）与 `/relation show`、`/relation orphans` 按这一轮的人过会话管理的取用判定，与 `recent_messages`、`memory_recall` 同一判法：事件、实体与边各按证据里记的来源会话逐条判，至少一条证据的来源会话对这一轮的人在取用范围内（一对一窗口与 owner 的面只算这一轮恰好是主人一个人的）才取，没有证据的不取；人物只取有取得到的边连着的，连着不取的事件、实体的边一并不取。查、找路径、算分与分社群都在这部分图上做，节点 id 不在其中的回「节点不存在」。这一轮的人人人都够工具的普通门槛（权限服务按 owner 的覆盖与权限组判）时取全图，指令只给 owner；权限服务不在时只取范围内的，会话管理不在时只取本会话的。带 `session_scope` 的工具在取得到的部分上再按它收窄。`/relation orphans` 在这部分图上判孤立，只有取不到的边连着的事件、实体也算孤立，孤立的人只有 owner 看得到。原先工具与这两条指令取全图。
+- @aalis/plugin-user-relation（破坏性）：读图的工具的权限声明由 0 级、不确认改为普通门槛只有 owner、范围内门槛 0、不确认，并声明 `scoped`（取之前交空列表过守卫）：0 级起照常调得了，拿到范围内的；`authorityOverrides` 里对这些工具写的 `level` 改管范围外的门槛，要改谁调得了写 `inScope`。改图的工具与指令的声明不变。
+- @aalis/plugin-user-relation：`RelationService` 的 `searchPersons`、`searchEntities`、`searchEvents`、`listEdges`、`getTimeline`、`getCommunityOverview` 与 `computeDirectionalDegree` 的选项多收 `_snapshot`，`findPath`、`computeNodeScore`、`getCommunityBridge`、`getNeighborhood` 多收末一个参数 `_snapshot`：在给的图上算，不给时读全图，与 `traverseSubgraph`、`scoreBetween`、`getCommunityPeers` 已有的同名参数一样。
+- @aalis/plugin-session-manager：「取别的会话的范围」的说明里，取东西的几种由「关系图注入」改为「关系图」。
 
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 

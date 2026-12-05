@@ -23,14 +23,13 @@ import type {
   EntityNode,
   EventEventEdge,
   EventNode,
-  EvidenceRef,
   PersonEntityEdge,
   PersonEventEdge,
   PersonNode,
   PersonPersonEdge,
   RelationGraphSnapshot,
 } from './types.js';
-import { edgeEndpoints } from './utils.js';
+import { takenGraph } from './utils.js';
 
 interface MiddlewareConfig {
   /** BFS 最大深度（0=仅起点，1=直接邻居，2=同事件其他参与者 / 朋友的朋友） */
@@ -78,17 +77,7 @@ export function registerRelationContribution(
       const { sessionId } = view;
       if (view.dryRun || sessionId === undefined || !injects(sessionId, view.platform)) return null;
       if (cfg.groupOnly && !multiParty(sessionId)) return null;
-      // 同一个来源会话只判一次：全图的证据记在少数几个会话上
-      const verdicts = new Map<string, boolean>();
-      const takes = (sourceSessionId: string) => {
-        let ok = verdicts.get(sourceSessionId);
-        if (ok === undefined) {
-          ok = takesFrom(sessionId, sourceSessionId);
-          verdicts.set(sourceSessionId, ok);
-        }
-        return ok;
-      };
-      return buildBlock(service, view, cfg, takes);
+      return buildBlock(service, view, cfg, sourceSessionId => takesFrom(sessionId, sourceSessionId));
     },
   });
 }
@@ -151,42 +140,6 @@ async function buildBlock(
   }
 
   return lines.join('\n').trim();
-}
-
-/**
- * 这一轮取得到的那部分图：事件、实体与边各按证据里记的来源会话判，至少一条 takes 过得了的才留，没有证据的不留；人物照留，
- * 连着去掉的事件、实体的边一并去掉。另交回留下的事件、实体各自过得了的证据里最晚的提取时间
- */
-function takenGraph(
-  snapshot: RelationGraphSnapshot,
-  takes: (sourceSessionId: string) => boolean,
-): { graph: RelationGraphSnapshot; seenAt: Map<string, number> } {
-  const seenAt = new Map<string, number>();
-  const dropped = new Set<string>();
-  const keep = (node: EventNode | EntityNode) => {
-    const at = latestTaken(node.evidence, takes);
-    if (at === undefined) dropped.add(node.id);
-    else seenAt.set(node.id, at);
-    return at !== undefined;
-  };
-  const events = snapshot.events.filter(keep);
-  const entities = snapshot.entities.filter(keep);
-  const edges = snapshot.edges.filter(
-    e => latestTaken(e.evidence, takes) !== undefined && !edgeEndpoints(e).some(id => dropped.has(id)),
-  );
-  return { graph: { persons: snapshot.persons, events, entities, edges }, seenAt };
-}
-
-/** 过得了的证据里最晚的提取时间；一条都过不了（含没有证据）时为 undefined */
-function latestTaken(
-  evidence: readonly EvidenceRef[],
-  takes: (sourceSessionId: string) => boolean,
-): number | undefined {
-  let latest: number | undefined;
-  for (const { sessionId, extractedAt } of evidence) {
-    if (takes(sessionId) && (latest === undefined || extractedAt > latest)) latest = extractedAt;
-  }
-  return latest;
 }
 
 /**
