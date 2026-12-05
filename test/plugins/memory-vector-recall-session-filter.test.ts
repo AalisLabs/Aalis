@@ -15,8 +15,9 @@ import { toolContext } from '../fixtures/tool-call.js';
 import { inputFromLastUser } from '../fixtures/turn-input.js';
 
 // ════════════════════════════════════════════════════════════
-// 本会话可见时，检索把 { sessionId: 当前会话 } 作为 filter 交给存储，由存储只在本会话的向量里找：别的会话的高分向量占满
-// 全库最近的那一批时，本会话的照样召回到。按平台可见、全部可见时不传 filter；存储不认 filter 时可见范围仍由筛选链把着。
+// 只召回本会话（跨会话召回关着，或 memory_recall 传 scope: session）时，检索把 { sessionId: 当前会话 } 作为 filter 交给存储，
+// 由存储只在本会话的向量里找：别的会话的高分向量占满全库最近的那一批时，本会话的照样召回到。跨会话召回开着时不传 filter；
+// 存储不认 filter 时仍只留本会话的。这里的会话不在会话表里，本会话树只有它自己。
 // ════════════════════════════════════════════════════════════
 
 const BASE_TS = Date.UTC(2026, 0, 1, 12, 0, 0);
@@ -46,10 +47,10 @@ afterEach(async () => {
 });
 
 /**
- * 起一个装了向量记忆的实例。替身存储按分数降序交回，记下每次检索收到的 filter；honorsFilter 为 false 时不认 filter，
- * 照旧交回全库最近的
+ * 起一个装了向量记忆的实例，crossSessionRecall 是插件配置里的跨会话召回。替身存储按分数降序交回，记下每次检索收到的 filter；
+ * honorsFilter 为 false 时不认 filter，照旧交回全库最近的
  */
-async function setup(mode: string, honorsFilter = true) {
+async function setup(crossSessionRecall: boolean, honorsFilter = true) {
   const app = new App({ logLevel: 'error' });
   apps.push(app);
   await registerHubs(app);
@@ -76,7 +77,7 @@ async function setup(mode: string, honorsFilter = true) {
     async clear(): Promise<void> {},
     async save(): Promise<void> {},
   });
-  // 会话管理在场，取用规则一律在范围内：别的会话的命中只由可见范围挡
+  // 会话管理在场，取用规则一律在范围内：别的会话的命中只由跨会话召回挡
   host.provide.use(sessionManager, sessionTableManager([]));
   const toolHandlers = new Map<string, ToolHandler>();
   host.provide.use(tools, {
@@ -90,7 +91,7 @@ async function setup(mode: string, honorsFilter = true) {
     search: { topK: 2, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0.1 },
     contextExpand: { window: 0, crossSession: true },
     indexing: { concurrency: 1, maxQueueSize: 10 },
-    crossSessionMode: mode,
+    crossSessionRecall,
     recallRoles: 'all',
   });
   if (app.plugins.getPlugin(memoryVector.name)?.state !== 'active') throw new Error('plugin-memory-vector 未激活');
@@ -121,9 +122,9 @@ async function setup(mode: string, honorsFilter = true) {
   return { filters, passive, recall };
 }
 
-describe('plugin-memory-vector：本会话可见时由存储只在本会话的向量里找', () => {
+describe('plugin-memory-vector：只召回本会话时由存储只在本会话的向量里找', () => {
   it('被动召回：别的会话的高分向量占满全库最近的那一批，本会话的两条照样召回到', async () => {
-    const w = await setup('isolated');
+    const w = await setup(false);
     const text = await w.passive();
     expect(text).toContain('本会话一');
     expect(text).toContain('本会话二');
@@ -132,7 +133,7 @@ describe('plugin-memory-vector：本会话可见时由存储只在本会话的�
   });
 
   it('memory_recall 把范围收到本会话时同样', async () => {
-    const w = await setup('all');
+    const w = await setup(true);
     const texts = await w.recall('session');
     expect(texts).toContain('本会话一');
     expect(texts).toContain('本会话二');
@@ -140,17 +141,15 @@ describe('plugin-memory-vector：本会话可见时由存储只在本会话的�
     expect(w.filters).toEqual([{ sessionId: CUR }]);
   });
 
-  it('按平台可见、全部可见：检索没有收到 filter', async () => {
-    for (const mode of ['platform', 'all']) {
-      const w = await setup(mode);
-      await w.passive();
-      await w.recall();
-      expect(w.filters, mode).toEqual([undefined, undefined]);
-    }
+  it('跨会话召回开着：检索没有收到 filter', async () => {
+    const w = await setup(true);
+    await w.passive();
+    await w.recall();
+    expect(w.filters).toEqual([undefined, undefined]);
   });
 
-  it('本会话可见而存储不认 filter：召回结果里没有别的会话的内容', async () => {
-    const w = await setup('isolated', false);
+  it('只召回本会话而存储不认 filter：召回结果里没有别的会话的内容', async () => {
+    const w = await setup(false, false);
     expect(await w.passive()).toBe('');
     expect(await w.recall()).toBe('');
   });

@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-memory-history
 `definePlugin` 默认导出：
 
 - 提供：无
-- uses：`memory`、`config`、`logger`、`contributions`；可选 `tools`、`sessionManager`（能取哪些会话按它的规则；不在时只取得到当前会话）
+- uses：`memory`、`config`、`logger`、`contributions`；可选 `tools`、`sessionManager`（能取哪些会话按它的规则；不在时只取得到当前会话）、`authority`、`sessionFields`（按会话读被动注入的开关；不在时取插件配置里的值）、`document`
 
 ## 文档
 

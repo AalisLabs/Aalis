@@ -42,7 +42,7 @@ export default definePlugin({
 | `search` | object | — | 搜索设置 |
 | `search.topK` | number | `5` | 最大返回数：语义搜索返回的命中条数（每条会再带上下文窗口） |
 | `search.timeWeight` | number | `0.3` | 时间权重：0=纯语义，1=纯时间近因 |
-| `search.userPriorityBoost` | number | `2` | 同用户加权系数：「跨会话检索模式」选「同用户增强」时，同一用户消息的命中分数乘以该系数（&gt;1 表示优先） |
+| `search.userPriorityBoost` | number | `2` | 同用户加权系数：这一轮说话的人自己说的或 @ 到他的命中，分数乘以该系数（&gt;1 表示优先，1 为不加权）；只管排序，不放宽能取的会话 |
 | `search.perItemMaxChars` | number | `0` | 单条截断字数：每条消息呈现给模型时的字符上限；0 = 不截断（推荐）。超出会以「…[已截断，还剩 N 个字符未展示]」明示。 |
 | `search.minScore` | number | `0` | 最低相似度阈值：0~1，命中分数（时间加权前的语义分）低于该值则丢弃。0 表示不过滤 |
 | `contextExpand` | object | — | 上下文情景扩展：命中后取它在原会话里前后相邻的消息，还原当时的情景。 |
@@ -52,7 +52,7 @@ export default definePlugin({
 | `indexing.concurrency` | number | `10` | 最大并发索引数：同时进行的后台向量化与写入任务数。0 或负数表示不限制；建议 2~10，过高可能压垮本地向量化服务。 |
 | `indexing.maxQueueSize` | number | `500` | 最大索引队列长度：待索引消息队列上限。0 或负数表示不限制；超出后丢弃最旧待索引消息，避免内存无限增长。 |
 | `recallRoles` | select | `'all'` | 召回角色范围：AI 自己过去的回复是否作为命中参与召回。「只召回对方」只让对方的消息作为命中，命中前后扩展出的消息不过滤；不论哪档，召回的 AI 回复都标明是 AI 自己说的。 |
-| `crossSessionMode` | select | `'all'` | 跨会话检索模式：控制向量记忆的跨会话可见范围 |
+| `crossSessionRecall` | boolean | `true` | 跨会话召回：被动召回与 `memory_recall` 取不取别的会话的记忆；开着时别的会话的命中逐条按取别的会话的规则判，关着只召回本会话与它派出的子任务。按会话设（见「跨会话召回」） |
 
 `contextExpand.window` 必须是非负整数（schema 的 `min: 0`、`integer: true`）；显式给出无效类型、负数或小数时插件激活失败，报「配置项 contextExpand.window 小于下限 0」或「期望整数」，WebUI 保存时就拦下，不会带默认扩展窗口继续检索。扩展带出的相邻消息含 user、assistant、notice 与 tool 各种角色（细节见「工作原理」）。
 
@@ -80,13 +80,13 @@ export default definePlugin({
 2. **语义检索**: 经 `agent:prompt` 贡献点（turn-context 锚位），组装请求时：
    - 检索词取这一轮各条输入归档的正文（与入库时同一份正文，带发送者前缀与附件描述）按先后相接，embed 为查询向量；
      相接之后超过 4000 字时从最早的一条丢起；这一轮的输入都没有归档（没装存档插件、空闲开话题）时不检索
-   - 从 vectorstore 检索 topK×4 候选（`recallRoles: others-only` 时 ×8，补偿角色过滤损耗），按 embedding 模型（见下节）、minScore 与跨会话模式过滤后时间衰减加权重排；
-     可见范围是本会话时，检索带上 `filter: { sessionId: 当前会话 }`，由存储只在本会话的向量里找，别的会话的向量再多也不占候选；
-     按平台可见时（判断见下文「可见范围为同平台时」一段，不是单个字段相等，交不给存储）仍是先取全库最近的这些候选再筛，别的平台的向量占多数时
-     召回会少于 topK，甚至为零；
-     `crossSessionMode: user` 时，这一轮各条输入的发言者本人发言或被 @ 的命中再乘 `search.userPriorityBoost`
+   - 从 vectorstore 检索 topK×4 候选（`recallRoles: others-only` 时 ×8，补偿角色过滤损耗），按所在会话（见「跨会话召回」）、embedding 模型（见下节）
+     与 minScore 过滤后时间衰减加权重排。跨会话召回开着时先取全库最近的这些候选，别的会话的逐条按取别的会话的规则判，只留在取用范围内的，
+     取不到的会话的向量占多数时召回会少于 topK，甚至为零；关着时本会话的检索带上 `filter: { sessionId: 当前会话 }`，由存储只在本会话的向量里找，
+     别的会话的向量再多也不占候选，树里还有父会话或子任务时它们另从全库最近的那一批里取；
+     这一轮各条输入的发言者本人发言或被 @ 的命中再乘 `search.userPriorityBoost`
    - 当 `contextExpand.window > 0` 且 memory 服务支持 `getMessagesBySessionRange` 时，命中点经范围查询
-     扩出前后各 N 条邻居还原情景（`contextExpand.crossSession` 关闭时不扩展其他会话的命中）；事件标记（`CONTROL_KINDS`，
+     扩出前后各 N 条邻居还原情景（只扩留下的命中所在的会话；`contextExpand.crossSession` 关闭时不扩展其他会话的命中）；事件标记（`CONTROL_KINDS`，
      如压缩分隔线、指令的回复）不在范围查询里，role 为 system 的记录（投递回报、停下标记，只写给所在会话下一轮的模型）
      取回后跳过，两者都不带出，也不占 N 条的名额；
      否则只注入命中本身。这一次请求里已有的消息（上文各条、这一轮各条输入，按会话与记下的时间戳认，不按正文）不收；扩窗读的是
@@ -104,16 +104,22 @@ export default definePlugin({
    - `recallRoles` 配置控制 AI 自身回复是否参与召回（`all` 默认 / `others-only`）；
      角色标注不随该开关关闭。存量未打 role 的旧向量按对方对待
 3. **主动召回**: 注册 `memory_recall` 工具，按任意 query 检索，与被动注入共用同一检索排序
-   （候选放大、模型过滤、角色过滤、minScore、可见范围、时间衰减、`user` 模式的同用户加权）与扩窗取数；同用户加权的
-   用户是调用的物理发言者（`ToolCallContext.userId`），这一轮几个人说话时没有它、不加权；`scope` 与 `contextWindow` / `crossSession` 参数只能比插件配置更窄，不能更宽。
+   （候选放大、所在会话、模型过滤、角色过滤、minScore、时间衰减、同用户加权）与扩窗取数；同用户加权的
+   用户是调用的物理发言者（`ToolCallContext.userId`），这一轮几个人说话时没有它、不加权。`scope` 传 `session` 时只在本会话树里找，
+   与跨会话召回关着时一样，传 `all` 或不传按这个会话的跨会话召回；结果里的 `scope` 是实际用的那一个。`scope` 与 `contextWindow` / `crossSession`
+   参数只能比插件配置更窄，不能更宽。
    工具没有这一轮的输入，截断点取存下来的最后一条回合记录的（schema-message 的 `settledBefore`，比这一轮的早，之间到的话已在
    交给模型的上文里）：调用所在会话里它之后一到就记下、还没补成最终样子的各条与被动注入一样不作为命中点前后的邻居给。
    普通门槛只有 owner，范围内门槛 1 级，不确认；它声明 `scoped`，按条过滤：检索前交空列表，守卫按范围内门槛判，
-   不够的照常出卡。排好序的命中按所在的会话取会话管理的判定（`takeFrom`），判不出来历的去掉；对这一轮的人在范围内的
-   （api-authority 的 `withinScope`）留下，范围外的只在这个人够工具的普通门槛（权限服务的 `authorize`）时留，权限服务不在时
-   去掉；去掉的不占 `topK` 名额。会话管理不在时只留本会话的命中
+   不够的照常出卡。别的会话的命中的判法见「跨会话召回」
 
-可见范围为同平台时（这个会话的 `crossSessionMode` 为 `platform`，或 `memory_recall` 传 `scope: 'platform'`），被动注入与 `memory_recall` 按同一个当前平台取：IM 房间（群与私聊，含其子任务）取会话管理记下的出生平台（`originPlatform`，子会话取根会话的；见 [api-session-manager](../api/api-session-manager.md)），不论这一轮从哪个入口驱动，owner 从 WebUI 往群里插话时不会召回 owner 自己 WebUI 会话的记忆；没有出生平台的会话（WebUI 等）取入口平台。向量入库时记下的平台（`metadata.platform`）是那一轮的入口平台，user 与 assistant 两侧同一口径：owner 从 WebUI 往房间里插的话和那一轮的回复记为 `webui`。候选向量记下的平台等于当前平台，或它所在会话记下的出生平台等于当前平台，即算同平台；平台都不从会话 ID 推。
+## 跨会话召回
+
+`crossSessionRecall` 是按会话字段（会话设置的高级区，[api-session-settings](../api/api-session-settings.md)，只有 owner 能改）：能按平台档、平台类型档、场所与本会话分别设，被动召回与 `memory_recall` 都按调用所在会话的生效值，每次检索现读。某一层填错的值按关着处理，不回落到更宽的层。它只管用不用跨会话召回；能取哪些会话，看会话管理的「取别的会话的范围」（[plugin-session-manager](./plugin-session-manager.md#配置)），本插件不设自己的范围。
+
+- **开着**（默认）：命中按所在的会话取会话管理的取用判定（[session-manager 服务](../services/session-manager.md#_2-8-取别的会话的东西)，契约的 `takeFrom`），判不出来历的去掉。被动召回是自动发生的，不带这一轮的人：只留在取用范围内的（`inRange`），不看东西的主人，与跨会话历史的被动注入同一判法；默认（范围同平台）下带同平台的群与一对一窗口（别人的私聊、owner 与她的私聊），别的平台的会话（IM 群里的一轮取不到 WebUI 与终端的会话）、会话表里没有或判不出窗口的会话都不带。`memory_recall` 是有人要的：对这一轮的人在范围内的（api-authority 的 `withinScope`：有主人的一对一窗口只对对端本人算，owner 的面对谁都不算；没主人的看 `inRange`）留下，范围外的只在这个人够工具的普通门槛（权限服务的 `authorize`，照算 owner 的覆盖与权限组）时留，权限服务不在时去掉。去掉的都不占 `topK` 名额。会话按会话记录判，不按向量记下的 `metadata.platform`：owner 从 WebUI 往群里插话的那一轮按群取。会话管理不在时只留本会话的命中。
+- **关着**：只召回本会话树，即本会话、它的父会话与它派出的子任务（同一个根会话），取用规则放行的别的会话也不召回；`memory_recall` 传 `scope: 'all'` 也放不宽。
+- 同用户加权只管排序，不放宽能取的会话：取不到的会话里本人说的照样不召回。
 
 ## 停下与崩溃之后追上
 
@@ -124,10 +130,6 @@ export default definePlugin({
 - **不补收的情形**：记忆后端没有 `getMessagesBySessionRange`，或向量存储没有 `deleteByFilter` 时，启动时记一条 warn、不补收，实时收录照常，进度照记；停下或崩溃时排着的消息不进向量库。没有 memory 服务时不记进度、不补收；memory 晚到的，它上线时开始。
 - **不补的**：队列满了丢掉的最旧消息、向量化失败的消息算落定，下次启动不重试。
 - **清理不动进度**：`/clear` 的各种类型（会话级与全局）都不删收录进度与首次启用的时刻。进度记的是哪些消息已经交给过收录，清掉的向量不会在下次启动时补收回来。
-
-## 按会话设检索范围
-
-`crossSessionMode` 可按会话设（[api-session-settings](../api/api-session-settings.md)，只有 owner 能改）：能按平台档、平台类型档、群与单个会话分别设，被动召回与 `memory_recall` 都按调用所在会话的生效值，每次检索现读。它是这个会话的上限：`memory_recall` 的 `scope` 参数只能比它窄，传 `all` 也放不宽。某一层填错的值按最窄（不互通）处理，不回落到更宽的层。「同用户增强」只在这个会话的生效值就是 `user` 时加权：某个群收窄成 `platform` 时它在这个群里没有同用户加权。
 
 ## embedding 模型与存量向量
 
@@ -147,6 +149,6 @@ export default definePlugin({
 - **vectorstore**: 向量存储服务（如 plugin-vectorstore-flat 或 plugin-vectorstore-lancedb）
 - **embedding**: 文本嵌入服务（如 plugin-embedding-ollama 或 plugin-embedding-openai）
 - **memory**（可选）: 消息存储服务，三个用途：提供 `getMessagesBySessionRange` 时用于命中点的上下文情景扩展，缺失或不支持时退化为仅取命中本身；记忆元数据存放存量标记（见上节），缺失时存量向量按当前模型对待；记忆元数据存放收录进度，`getMessagesBySessionRange` 读补收的存量（见「停下与崩溃之后追上」），缺失时不记进度、不补收。该服务在调用点惰性查询、能力也在调用点判定，故 memory provider 晚于本插件注册或重载后无需重启即生效。plugin-memory-inmemory 的元数据不持久，与持久化向量库（plugin-vectorstore-flat / plugin-vectorstore-lancedb）搭配时，每次重启都会按当时的模型重记存量标记
-- **session-manager**（可选）: 读会话记下的出生平台，在调用点现取；缺失时当前平台取入口平台，同平台过滤只认向量记下的入口平台。启动时补收也读它列出的全部会话，缺失时只补收记过进度的会话
+- **session-manager**（可选）: 别的会话的命中按它的取用判定逐条判（经 `takeFrom`），本会话树按它的会话表认，都在调用点现取；缺失时只召回本会话的命中。启动时补收也读它列出的全部会话，缺失时只补收记过进度的会话
 - **platform**（可选）: 召回片段的位置写类型的显示名，取平台声明里的 `label`（原文）；缺失或没声明显示名时写类型名
-- **session-settings**（必需）: 按会话读 `crossSessionMode`（见「按会话设检索范围」）。不在时本插件停下：按全局的范围检索会绕过某个会话设的只检索本会话
+- **session-settings**（必需）: 按会话读 `crossSessionRecall`（见「跨会话召回」）。不在时本插件停下：只读得到全局层会绕过某个会话关掉的跨会话召回

@@ -143,7 +143,6 @@ describe('memory-vector：召回的扩窗不带出事件标记与只给模型看
       search: { topK: 5, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },
       contextExpand: { window: 1, crossSession: true },
       indexing: { concurrency: 1, maxQueueSize: 10 },
-      crossSessionMode: 'all',
       recallRoles: 'all',
     });
     expect(app.plugins.getPlugin(memoryVector.name)?.state).toBe('active');

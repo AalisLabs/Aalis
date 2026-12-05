@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { type EmbeddingService, embedding } from '../../packages/api-embedding/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import {
   type VectorSearchResult,
@@ -17,6 +18,7 @@ import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
 import { inputFromLastUser } from '../fixtures/turn-input.js';
 
 // ════════════════════════════════════════════════════════════
@@ -73,13 +75,14 @@ async function setup(opts: { memory?: MemoryService } = {}) {
     makeStore([{ score: 0.9, metadata: { sessionId: 's-old', timestamp: BASE_TS, content: '命中本身' } }]),
   );
   host.provide.use(tools, { register: () => () => {}, registerGroup: () => () => {} } as never);
+  // 命中出自别的会话：会话管理在场，取用规则一律在范围内
+  host.provide.use(sessionManager, sessionTableManager([]));
   // 会话设置是 memory-vector 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
   await app.plugin(sessionValuesPlugin({}));
   await app.plugin(memoryVector, {
     search: { topK: 5, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },
     contextExpand: { window: 2, crossSession: true },
     indexing: { concurrency: 1, maxQueueSize: 10 },
-    crossSessionMode: 'all',
     recallRoles: 'all',
   });
   return { app, host, memoryHandle };

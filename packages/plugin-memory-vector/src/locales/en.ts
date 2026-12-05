@@ -10,7 +10,7 @@ export default defineLocale<Source>()({
   timeWeightDescription: '0 = purely semantic, 1 = purely by recency',
   userPriorityBoostLabel: 'Same-user boost',
   userPriorityBoostDescription:
-    'When “Cross-session search mode” is “Same-user boost”, the hit score of messages from the same user is multiplied by this factor (>1 means they come first)',
+    'Hits said by someone speaking in this turn, or mentioning them, have their score multiplied by this factor (>1 means they come first, 1 means no boost)',
   perItemMaxCharsLabel: 'Per-message truncation length',
   perItemMaxCharsDescription:
     'Character limit for each message shown to the model; 0 = no truncation (recommended). Anything beyond is marked with “…[已截断，还剩 N 个字符未展示]”.',
@@ -38,12 +38,9 @@ export default defineLocale<Source>()({
     "Whether the AI's own past replies take part in recall as hits. “Recall only the other party” lets only the other party's messages be hits, while messages expanded around a hit are not filtered; whatever the option, recalled AI replies are marked as the AI's own.",
   recallRolesAll: 'Recall both the other party and the AI itself',
   recallRolesOthers: "Recall only the other party (filter out the AI's own replies)",
-  crossSessionModeLabel: 'Cross-session search mode',
-  crossSessionModeDescription: 'Controls how far vector memory is visible across sessions',
-  modeIsolated: 'Isolated (this session only)',
-  modeUser: 'Same-user boost (across sessions, weighting the same user)',
-  modePlatform: 'Same platform (sessions on the same platform only)',
-  modeAll: 'Fully shared (all sessions on all platforms)',
+  crossSessionRecallLabel: 'Cross-session recall',
+  crossSessionRecallDescription:
+    "Whether passive recall and memory_recall take memories from other sessions: when on, each hit from another session is judged by the rule for taking from other sessions; when off, only this session and the subtasks it dispatched are recalled. Which sessions can be taken from is set by session management's “Scope for taking from other sessions”",
   clearedAll: 'Cleared all vector memory',
   clearedSession: 'Cleared the vector memory of this session ({count, plural, one {# entry} other {# entries}})',
   clearUnsupported:

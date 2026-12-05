@@ -22,7 +22,6 @@ import {
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
-import { storedRoom } from '../fixtures/rooms.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { type RequestDraft, toolContext } from '../fixtures/tool-call.js';
@@ -118,7 +117,6 @@ interface SetupOptions {
   search?: Record<string, unknown>;
   /** 覆盖 contextExpand 段配置（默认 window=0，即不做情景扩展） */
   contextExpand?: Record<string, unknown>;
-  crossSessionMode?: string;
   recallRoles?: string;
   /** 是否先挂 memory-inmemory（提供 getMessagesBySessionRange） */
   withMemory?: boolean;
@@ -126,8 +124,6 @@ interface SetupOptions {
   withArchive?: boolean;
   /** 覆盖查询 embedding 行为，用于取消传播等异步边界测试 */
   embedImpl?: (text: string, options?: EmbeddingRequestOptions) => Promise<number[]>;
-  /** 会话管理桩的会话表里是这些记齐了来源字段的房间（不给时会话表为空） */
-  rooms?: string[];
   /** 装上这些平台适配器（声明类型） */
   adapters?: Pick<PlatformAdapter, 'platform' | 'sessionTypes'>[];
 }
@@ -149,7 +145,8 @@ async function setup(opts: SetupOptions = {}) {
   if (opts.withMemory) await app.plugin(memoryInMemory);
   if (opts.withArchive) await app.plugin(messageArchivePlugin, { debugLogs: false });
 
-  host.provide.use(sessionManager, sessionTableManager((opts.rooms ?? []).map(id => storedRoom(id))));
+  // 会话表为空、取用规则一律在范围内：别的会话的命中照常召回
+  host.provide.use(sessionManager, sessionTableManager([]));
   for (const adapter of opts.adapters ?? [])
     host.provide.use(platform, { ...adapter, getConnections: () => [], sendMessage: async () => {} } as never, {
       entryId: adapter.platform,
@@ -178,7 +175,6 @@ async function setup(opts: SetupOptions = {}) {
     search: { topK: 5, timeWeight: 0, userPriorityBoost: 2, perItemMaxChars: 0, minScore: 0, ...opts.search },
     contextExpand: { window: 0, crossSession: true, ...opts.contextExpand },
     indexing: { concurrency: 1, maxQueueSize: 10 },
-    crossSessionMode: opts.crossSessionMode ?? 'all',
     recallRoles: opts.recallRoles ?? 'all',
   });
   // 激活闸：required 依赖（vectorstore / embedding）缺席时插件停在 pending 且不报错，
@@ -473,55 +469,6 @@ describe('plugin-memory-vector: agent:prompt 贡献', () => {
     expect(String(injectedBlock(messages)?.content ?? '')).toContain('完全一样的一句话');
   });
 
-  it('crossSessionMode=isolated → 只保留当前会话的命中', async () => {
-    const { assembly } = await setup({
-      crossSessionMode: 'isolated',
-      hits: [
-        hit(0.9, { sessionId: 'onebot:g1', timestamp: BASE_TS, content: '本会话旧消息' }),
-        hit(0.85, { sessionId: 'onebot:g2', timestamp: BASE_TS + 1000, content: '别的会话消息' }),
-      ],
-    });
-    const messages = baseMessages();
-    await assemblePromptContributions(
-      assembly,
-      { messages, sessionId: 'onebot:g1', platform: 'onebot' },
-      inputFromLastUser(messages),
-    );
-
-    const block = String(injectedBlock(messages)?.content ?? '');
-    expect(block).toContain('本会话旧消息');
-    expect(block).not.toContain('别的会话消息');
-  });
-
-  it('crossSessionMode=platform → metadata.platform 或会话记下的出生平台命中同平台均保留，异平台被滤除', async () => {
-    const { assembly } = await setup({
-      crossSessionMode: 'platform',
-      rooms: ['onebot:10000:group:9'],
-      hits: [
-        // (a) 会话表里没有记录（legacy-a），仅靠 metadata.platform 命中
-        hit(0.9, { sessionId: 'legacy-a', timestamp: BASE_TS, content: '平台字段命中的记忆', platform: 'onebot' }),
-        // (b) metadata.platform 缺失，靠会话表里记下的出生平台命中
-        hit(0.85, { sessionId: 'onebot:10000:group:9', timestamp: BASE_TS + 1000, content: '出生平台命中的记忆' }),
-        // (c) 异平台：两个条件都不中
-        hit(0.8, { sessionId: 'discord:z', timestamp: BASE_TS + 2000, content: '异平台的记忆', platform: 'discord' }),
-        // (d) metadata.platform 缺失、会话表里没有记录：id 写成 onebot 也不算同平台
-        hit(0.75, { sessionId: 'onebot:10000:group:8', timestamp: BASE_TS + 3000, content: '没有记录的记忆' }),
-      ],
-    });
-    const messages = baseMessages();
-    await assemblePromptContributions(
-      assembly,
-      { messages, sessionId: 'onebot:g1', platform: 'onebot' },
-      inputFromLastUser(messages),
-    );
-
-    const block = String(injectedBlock(messages)?.content ?? '');
-    expect(block).toContain('平台字段命中的记忆');
-    expect(block).toContain('出生平台命中的记忆');
-    expect(block).not.toContain('异平台的记忆');
-    expect(block).not.toContain('没有记录的记忆');
-  });
-
   it('contextExpand: memory 支持范围查询时，命中点带出前后各 N 条邻居', async () => {
     const { host, assembly } = await setup({
       withMemory: true,
@@ -760,7 +707,6 @@ describe('检索词取这一轮各条输入的归档正文', () => {
 
   it('同用户加权取各条输入的发言者', async () => {
     const { assembly } = await setup({
-      crossSessionMode: 'user',
       search: { topK: 2, userPriorityBoost: 10 },
       hits: [
         hit(0.9, { sessionId: 's-a', timestamp: BASE_TS, content: '别人的高分记忆', userId: 'u9' }),
@@ -1049,9 +995,8 @@ describe('recallRoles 双模式（存储侧 + 检索侧）', () => {
 });
 
 describe('检索管线：被动注入与 memory_recall 共用', () => {
-  it("crossSessionMode='user'：两条路径都对当前用户本人发言与被 @ 的命中加权", async () => {
+  it('同用户加权：两条路径都对当前用户本人发言与被 @ 的命中加权', async () => {
     const { assembly, toolHandlers } = await setup({
-      crossSessionMode: 'user',
       search: { topK: 1 },
       hits: [
         hit(0.9, { sessionId: 's-old', timestamp: BASE_TS, content: '别人的高分记忆', userId: 'u2' }),

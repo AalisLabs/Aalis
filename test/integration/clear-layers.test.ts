@@ -97,7 +97,6 @@ async function world(backend?: { memory: MemoryService; logHub: LogHub }) {
       search: { topK: 5, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },
       contextExpand: { window: 0, crossSession: true },
       indexing: { concurrency: 1, maxQueueSize: 10 },
-      crossSessionMode: 'all',
       recallRoles: 'all',
     }),
     app.plugin(todoList, {}),

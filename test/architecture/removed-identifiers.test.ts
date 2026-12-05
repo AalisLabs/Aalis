@@ -572,6 +572,11 @@ const REMOVED: Array<[string, string]> = [
   ['computeFileId', 'file-reader 按会话加盐的文件 ID：按附件地址取'],
   ['lruMaxTotalMB', 'file-reader 自己的存储总量上限：保留期归会话附件服务'],
   ['.meta.json', 'file-reader 自己的元信息文件：会话附件的元信息是同名加 .json'],
+  [
+    'crossSessionMode',
+    '向量记忆自己的跨会话检索范围（四档）：改为按会话的开关 crossSessionRecall，别的会话的命中按取别的会话的规则判',
+  ],
+  ['跨会话检索模式', '向量记忆自己的跨会话检索范围（四档）：改为按会话的开关「跨会话召回」'],
 ];
 
 /** [事件名, 删掉的是什么]：core 自带的事件。不论引号、反引号都不能再出现 */
@@ -664,6 +669,12 @@ const REMOVED_IN_PACKAGE: Array<[string, string, string]> = [
     '按会话 id 第一段取平台的私有函数，由会话管理记下的出生平台 originPlatform 取代',
   ]),
   ['plugin-agent', 'this.historyLimit', '对话代理按插件配置读历史条数，改为按会话设置项 historyLimit 读'],
+  // 常见的词，只在跨会话历史插件里查
+  [
+    'plugin-memory-history',
+    'toolEnabled',
+    '注册 recent_messages 的插件级开关：它在会话历史读取工具分组里，用不用由分组按会话开关',
+  ],
   ['plugin-maimai', 'formatHelp', '手写的 /maimai 帮助，由指令系统生成的用法取代（查询目标与条数是带说明的位置参数）'],
   [
     'plugin-tools',

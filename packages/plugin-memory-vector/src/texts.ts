@@ -10,7 +10,7 @@ const SOURCE = {
   timeWeightLabel: '时间权重',
   timeWeightDescription: '0=纯语义，1=纯时间近因',
   userPriorityBoostLabel: '同用户加权系数',
-  userPriorityBoostDescription: '「跨会话检索模式」选「同用户增强」时，同一用户消息的命中分数乘以该系数（>1 表示优先）',
+  userPriorityBoostDescription: '这一轮说话的人自己说的或 @ 到他的命中，分数乘以该系数（>1 表示优先，1 为不加权）',
   perItemMaxCharsLabel: '单条截断字数',
   perItemMaxCharsDescription:
     '每条消息呈现给模型时的字符上限；0 = 不截断（推荐）。超出会以「…[已截断，还剩 N 个字符未展示]」明示。',
@@ -34,12 +34,9 @@ const SOURCE = {
     'AI 自己过去的回复是否作为命中参与召回。「只召回对方」只让对方的消息作为命中，命中前后扩展出的消息不过滤；不论哪档，召回的 AI 回复都标明是 AI 自己说的。',
   recallRolesAll: '对方与 AI 自己都召回',
   recallRolesOthers: '只召回对方（过滤 AI 自己的回复）',
-  crossSessionModeLabel: '跨会话检索模式',
-  crossSessionModeDescription: '控制向量记忆的跨会话可见范围',
-  modeIsolated: '不互通（仅当前会话）',
-  modeUser: '同用户增强（跨会话，同用户加权）',
-  modePlatform: '同平台（仅相同平台的会话）',
-  modeAll: '全部打通（所有平台所有会话）',
+  crossSessionRecallLabel: '跨会话召回',
+  crossSessionRecallDescription:
+    '被动召回与 memory_recall 取不取别的会话的记忆：开着时别的会话的命中逐条按取别的会话的规则判，关着只召回本会话与它派出的子任务。能取哪些会话，看会话管理的「取别的会话的范围」',
   clearedAll: '所有向量记忆已清空',
   clearedSession: '向量记忆已清空（{count, number} 条）',
   clearUnsupported:

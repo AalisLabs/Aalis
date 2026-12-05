@@ -6,7 +6,7 @@ const SOURCE = {
   displayName: '跨会话历史上下文',
   injectEnabledLabel: '被动注入 prompt',
   injectEnabledDescription:
-    '每次调用模型前，自动注入跨会话的近期消息。关闭后工具照常可用（需开启「注册 recent_messages 工具」）。',
+    '每次调用模型前，自动注入别的会话的近期消息；recent_messages 工具不归它管，由「会话历史读取」工具分组开关。能取哪些会话，看会话管理的「取别的会话的范围」。',
   limitLabel: '注入条数上限',
   limitDescription: '每次注入的最大消息条数；工具调用未指定 limit 时也用这个值。',
   maxAgeMinutesLabel: '时间窗口（分钟）',
@@ -17,8 +17,6 @@ const SOURCE = {
   excludeCurrentSessionDescription: '注入与查询时排除当前会话，免得与对话代理读入的本会话历史重复。',
   headerTextLabel: '注入 header 文本',
   headerTextDescription: '注入内容开头的说明文字。',
-  toolEnabledLabel: '注册 recent_messages 工具',
-  toolEnabledDescription: '是否注册 recent_messages 工具供 agent 主动按需查询跨会话近期消息。',
 } as const;
 export type Source = typeof SOURCE;
 

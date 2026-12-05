@@ -22,6 +22,7 @@ const DECLARING = [
   '@aalis/plugin-flow-control',
   '@aalis/plugin-i18n',
   '@aalis/plugin-media',
+  '@aalis/plugin-memory-history',
   '@aalis/plugin-memory-summary',
   '@aalis/plugin-memory-vector',
   '@aalis/plugin-persona',

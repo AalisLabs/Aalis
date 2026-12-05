@@ -26,6 +26,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { seedRooms, storedRoom } from '../fixtures/rooms.js';
 import { ONEBOT_TYPES, sessionValuesPlugin, startSettings } from '../fixtures/session-settings.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { turnInput } from '../fixtures/turn-input.js';
 
 // ════════════════════════════════════════════════════════════
 // 取别的会话的东西，消费方只调会话管理的规则（契约的包装函数），不看是谁要取。工具把这次要取的目标的判定经工具调用上下文的
@@ -41,7 +42,8 @@ import { toolContext } from '../fixtures/tool-call.js';
 //   那个群还没有会话的报错，不取
 // - onebot_get_forward_msg 取的转发在收到它的几处里挑一处交：在范围内的优先，其次判得出来历的；命中适配器缓存的与没展开过、要按
 //   id 当场获取的一样，当场获取的过了才获取；没记会话的（从没收到过的、别的适配器交回的原始数据）按判不出拒绝
-// - 跨会话历史：被动注入与 recent_messages 同一种判法，范围外的不带。查询超取后逐条过规则，被拒的再多也不占名额
+// - 跨会话历史与向量召回：两种被动注入同一种判法，只取在范围内的；recent_messages 与 memory_recall 按条过滤。查询超取后逐条
+//   过规则，被拒的再多也不占名额
 // ════════════════════════════════════════════════════════════
 
 const SELF = '10000';
@@ -527,7 +529,6 @@ describe('跨会话历史与召回过规则', () => {
     await app.plugin(memoryVector, {
       search: { topK: 10, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },
       contextExpand: { window: 0, crossSession: false },
-      crossSessionMode: 'all',
       recallRoles: 'all',
     });
     for (const name of [sessionManagerPlugin.name, memoryHistory.name, memoryVector.name]) {
@@ -537,10 +538,13 @@ describe('跨会话历史与召回过规则', () => {
     let ts = Date.now() - 60_000;
     const save = async (sessionId: string, content: string, platform = 'onebot') =>
       memory.saveMessage(sessionId, { role: 'user', content, timestamp: ts++, metadata: { platform } });
-    const passive = async (): Promise<string> => {
+    /** 群一里的一轮被动注入的块：跨会话历史或向量召回（这一轮的输入是归档了的一条，向量召回拿它检索） */
+    const passive = async (injector: 'memory-history' | 'memory-vector' = 'memory-history'): Promise<string> => {
       const messages: Message[] = [{ role: 'user', content: 'now' }];
-      await assemblePromptContributions(assembly, { messages, sessionId: G1, platform: 'onebot' }, []);
-      const block = messages.find(m => String(m.metadata?.injector ?? '').endsWith('/memory-history'));
+      await assemblePromptContributions(assembly, { messages, sessionId: G1, platform: 'onebot' }, [
+        turnInput({ sessionId: G1 }, messages[0]),
+      ]);
+      const block = messages.find(m => String(m.metadata?.injector ?? '').endsWith(`/${injector}`));
       return typeof block?.content === 'string' ? block.content : '';
     };
     const recent = (ctx: Partial<ToolCallRequest> = {}) =>
@@ -570,6 +574,16 @@ describe('跨会话历史与召回过规则', () => {
     expect(out).toContain('<owner 私聊原文>');
     expect(out).toContain('<B 私聊原文>');
     expect(out).not.toContain('<别的平台原文>');
+  });
+
+  it('向量的被动召回与跨会话历史的被动注入同一判法：带上同平台别的群与私聊的记忆，别的平台的与判不出来历的不带', async () => {
+    const { passive } = await setup();
+    const out = await passive('memory-vector');
+    expect(out).toContain('<群二记忆>');
+    expect(out).toContain('<B 私聊记忆>');
+    expect(out).toContain('<owner 私聊记忆>');
+    expect(out).not.toContain('<别的平台记忆>');
+    expect(out).not.toContain('<没记会话记忆>');
   });
 
   it('recent_messages 与 memory_recall 按条过滤：交空列表；对这一轮的人在范围内的照交（群看取用范围，私聊只对对端本人），范围外的够普通门槛才交，权限服务不在时不交；判不出来历的谁都不交', async () => {

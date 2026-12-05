@@ -170,7 +170,6 @@ async function setup(opts: {
     search: { topK: 5, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },
     contextExpand: { window: 0, crossSession: true },
     indexing: { concurrency: 1, maxQueueSize: 10 },
-    crossSessionMode: 'all',
     recallRoles: 'all',
   });
   if (app.plugins.getPlugin('@aalis/plugin-memory-vector')?.state !== 'active')

@@ -3,7 +3,6 @@ import type { Judgment } from '../../packages/api-authority/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { embedding } from '../../packages/api-embedding/src/index.js';
 import { memory as memoryService } from '../../packages/api-memory/src/index.js';
-import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { type VectorSearchResult, vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { App, logger, provide, services } from '../../packages/core/src/index.js';
@@ -18,14 +17,13 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
-import { sessionTableManager } from '../fixtures/session-table.js';
 import { type RequestDraft, toolContext } from '../fixtures/tool-call.js';
 import { inputFromLastUser } from '../fixtures/turn-input.js';
 
 // ════════════════════════════════════════════════════════════
 // 召回按出生平台：IM 房间不论从哪个入口驱动，跨会话料的「当前平台」都是会话管理记下的出生平台（子会话取根会话的），
 // 不看入口平台。出生平台只看会话表里的记录，不从会话 id 推。owner 从 WebUI 往 onebot 群插话时，memory-history 的被动注入
-// 与 recent_messages、session-history 服务都按群判（取别的会话的规则），memory-vector 的 platform 范围按 onebot 算，
+// 与 recent_messages、memory-vector 的被动召回与 memory_recall、session-history 服务都按群判（取别的会话的规则），
 // owner 自己 WebUI 会话的内容不进这一轮。
 // ════════════════════════════════════════════════════════════
 
@@ -146,7 +144,7 @@ describe('memory-history：按群判', () => {
   });
 });
 
-describe('memory-vector：platform 范围按出生平台', () => {
+describe('memory-vector：按群判', () => {
   const BASE_TS = Date.UTC(2026, 0, 1, 12, 0, 0);
 
   function hits(): VectorSearchResult[] {
@@ -168,8 +166,14 @@ describe('memory-vector：platform 范围按出生平台', () => {
     const app = new App({ logLevel: 'error' });
     apps.push(app);
     await registerHubs(app);
-    const host = app.bind({ provide });
+    const host = app.bind({ provide, services });
     const assembly = app.bind({ contributions, logger });
+    await app.plugin(memoryInMemory);
+    const memory = host.services.use.get(memoryService);
+    if (!memory) throw new Error('memory 服务未就绪');
+    await memory.commitMetadata(
+      Object.entries(WITH_OWNER_FACES).map(([key, data]) => ({ op: 'put' as const, namespace: 'sessions', key, data })),
+    );
     host.provide.use(embedding, {
       async embed(): Promise<number[]> {
         return [0.1, 0.2, 0.3];
@@ -189,16 +193,16 @@ describe('memory-vector：platform 范围按出生平台', () => {
     });
     const { handlers, stub } = toolRecorder();
     host.provide.use(tools, stub);
-    host.provide.use(sessionManager, sessionTableManager(SESSIONS));
-    // 会话设置是 memory-vector 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
-    await app.plugins.register(sessionValuesPlugin({}), {});
+    await app.plugin(sessionManagerPlugin);
+    // 取别的会话的范围经会话设置按会话读，会话设置也是 memory-vector 的必需依赖：替身不给任何会话层
+    await app.plugin(sessionValuesPlugin({}));
     await app.plugins.register(memoryVector, {
       search: { topK: 10, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },
       contextExpand: { window: 0, crossSession: true },
       indexing: { concurrency: 1, maxQueueSize: 10 },
-      crossSessionMode: 'platform',
       recallRoles: 'all',
     });
+    requireActive(app, sessionManagerPlugin.name);
     requireActive(app, memoryVector.name);
     const passive = async (sessionId: string, platform: string): Promise<string> => {
       const messages: Message[] = [
@@ -209,17 +213,14 @@ describe('memory-vector：platform 范围按出生平台', () => {
       const block = messages.find(m => String(m.metadata?.injector ?? '').endsWith('/memory-vector'));
       return typeof block?.content === 'string' ? block.content : '';
     };
-    const recall = async (ctx: { sessionId: string; platform: string }) => {
+    const recall = async (ctx: RequestDraft) => {
       const out = JSON.parse(await handlers.get('memory_recall')!({ query: '记忆' }, ctx));
-      return {
-        scope: out.scope as string,
-        texts: (out.results ?? []).map((r: { text: string }) => r.text).join('\n'),
-      };
+      return (out.results ?? []).map((r: { text: string }) => r.text).join('\n') as string;
     };
     return { passive, recall };
   }
 
-  it('安全：WebUI 入口往群房间发消息，被动召回与 memory_recall 只取 onebot 的记忆', async () => {
+  it('安全：WebUI 入口往群房间发消息，被动召回与 memory_recall 只取 onebot 的会话', async () => {
     const { passive, recall } = await setup();
     const text = await passive(GROUP, 'webui');
     expect(text).toContain('本群记忆');
@@ -227,29 +228,23 @@ describe('memory-vector：platform 范围按出生平台', () => {
     expect(text).not.toContain('WebUI记忆');
     expect(text).not.toContain('WebUI另一会话记忆');
     const out = await recall(WEBUI_INTO_GROUP);
-    expect(out.scope).toBe('platform');
-    expect(out.texts).toContain('别的群记忆');
-    expect(out.texts).not.toContain('WebUI记忆');
+    expect(out).toContain('别的群记忆');
+    expect(out).not.toContain('WebUI记忆');
   });
 
-  it('owner 面会话照旧按入口平台：WebUI 会话召回 webui 的记忆', async () => {
-    const { passive, recall } = await setup();
+  it('WebUI 会话按创建来源：被动召回带同一个面上别的会话的，onebot 群的不带', async () => {
+    const { passive } = await setup();
     const text = await passive(OWNER, 'webui');
     expect(text).toContain('WebUI另一会话记忆');
     expect(text).not.toContain('别的群记忆');
-    const out = await recall({ sessionId: OWNER, platform: 'webui' });
-    expect(out.texts).toContain('WebUI另一会话记忆');
-    expect(out.texts).not.toContain('别的群记忆');
   });
 
-  it('出生平台取会话表里记下的，不看 id：id 不带平台前缀的房间按 onebot，没有记录的按入口平台', async () => {
+  it('出生平台取会话表里记下的，不看 id：id 不带平台前缀的房间按 onebot，没有记录的判不出、不取别的会话', async () => {
     const { passive } = await setup();
     const plain = await passive(PLAIN_ROOM, 'webui');
     expect(plain).toContain('别的群记忆');
     expect(plain).not.toContain('WebUI记忆');
-    const unrecorded = await passive(UNRECORDED, 'webui');
-    expect(unrecorded).toContain('WebUI记忆');
-    expect(unrecorded).not.toContain('别的群记忆');
+    expect(await passive(UNRECORDED, 'webui')).toBe('');
   });
 });
 

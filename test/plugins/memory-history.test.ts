@@ -12,12 +12,14 @@ import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
+import { type ConfigSchema, isSessionField } from '../../packages/schema-config/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { makeToolRegistry } from '../fixtures/tool-registry.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 /** 这些会话在会话表里都是群（平台各给各的）：跨会话历史按取别的会话的规则逐条过，会话表里没有的取不到 */
@@ -52,10 +54,15 @@ async function fileGroups(memory: MemoryService, groups: Record<string, string>)
 }
 
 /**
- * 宿主侧装好 memory 后端、会话管理与会话设置的替身（smConfig 是会话管理的配置）。host 是根激活的绑定门面：`collect` 看到的是
- * 全局贡献，与 agent 组装器在生产里拿到的同一份视图。
+ * 宿主侧装好 memory 后端、会话管理与会话设置的替身（smConfig 是会话管理的配置，sessionValues 与 platforms 是替身按会话 id
+ * 交的本会话层、按入口平台交的平台档）。host 是根激活的绑定门面：`collect` 看到的是全局贡献，与 agent 组装器在生产里拿到的
+ * 同一份视图。
  */
-async function boot(smConfig: Record<string, unknown> = {}) {
+async function boot(
+  smConfig: Record<string, unknown> = {},
+  sessionValues: Record<string, Record<string, unknown>> = {},
+  platforms: Record<string, Record<string, unknown>> = {},
+) {
   const app = new App({ logLevel: 'error' });
   await registerHubs(app);
   const host = app.bind({ services, contributions, logger });
@@ -74,8 +81,16 @@ async function boot(smConfig: Record<string, unknown> = {}) {
   await app.plugin(sessionManagerPlugin, smConfig);
   if (app.plugins.getPlugin(sessionManagerPlugin.name)?.state !== 'active') throw new Error('会话管理未激活');
   // 取别的会话的范围经会话设置按会话读：它不在时跨会话取用一律拒
-  await app.plugin(sessionValuesPlugin({}));
+  await app.plugin(sessionValuesPlugin(sessionValues, platforms));
   return { app, host, memory };
+}
+
+/** 在这个会话里组装一次提示词，返回跨会话历史注入块的正文（没有注入时为 undefined） */
+async function historyBlock(host: Awaited<ReturnType<typeof boot>>['host'], sessionId: string, platform = 'onebot') {
+  const messages: Message[] = [{ role: 'user', content: 'now' }];
+  await assemblePromptContributions(host, { messages, sessionId, platform }, []);
+  const block = messages.find(m => String(m.metadata?.injector ?? '').endsWith('/memory-history'));
+  return typeof block?.content === 'string' ? block.content : undefined;
 }
 
 async function saveAcross(
@@ -210,22 +225,93 @@ describe('plugin-memory-history', () => {
     expect(messages[0].content).not.toContain('SELF');
   });
 
-  it('injectEnabled=false: 不注入', async () => {
-    const { app, host, memory } = await boot();
+  it('被动注入按会话开关：某个会话关掉时那里不注入，别的会话照注入', async () => {
+    const { app, host, memory } = await boot({}, { current: { injectEnabled: false } });
     await saveAcross(memory, [{ sessionId: 's-a', platform: 'onebot', content: 'X', ts: Date.now() - 1000 }]);
+    await app.plugin(memoryHistory, { maxAgeMinutes: 0 });
+    expect(await historyBlock(host, 'current')).toBeUndefined();
+    expect(await historyBlock(host, 'other')).toContain('X');
+  });
 
-    await app.plugin(memoryHistory, { injectEnabled: false });
-    const messages: Message[] = [{ role: 'user', content: 'now' }];
-    await assemblePromptContributions(
-      host,
-      {
-        messages,
-        sessionId: 'current',
-        platform: 'onebot',
-      },
-      [],
+  it('被动注入的插件配置是全局层：插件配置关着时不注入，某个会话打开时只在那里注入', async () => {
+    const { app, host, memory } = await boot({}, { other: { injectEnabled: true } });
+    await saveAcross(memory, [{ sessionId: 's-a', platform: 'onebot', content: 'X', ts: Date.now() - 1000 }]);
+    await app.plugin(memoryHistory, { injectEnabled: false, maxAgeMinutes: 0 });
+    expect(await historyBlock(host, 'current')).toBeUndefined();
+    expect(await historyBlock(host, 'other')).toContain('X');
+  });
+
+  it('被动注入的开关按这一轮的入口平台取平台档', async () => {
+    const { app, host, memory } = await boot({}, {}, { webui: { injectEnabled: false } });
+    await saveAcross(memory, [{ sessionId: 's-a', platform: 'onebot', content: 'X', ts: Date.now() - 1000 }]);
+    await app.plugin(memoryHistory, { maxAgeMinutes: 0 });
+    expect(await historyBlock(host, 'current', 'webui')).toBeUndefined();
+    expect(await historyBlock(host, 'current', 'onebot')).toContain('X');
+  });
+
+  it('被动注入的开关填错时按关着', async () => {
+    const { app, host, memory } = await boot({}, { current: { injectEnabled: 'yes' } });
+    await saveAcross(memory, [{ sessionId: 's-a', platform: 'onebot', content: 'X', ts: Date.now() - 1000 }]);
+    await app.plugin(memoryHistory, { maxAgeMinutes: 0 });
+    expect(await historyBlock(host, 'current')).toBeUndefined();
+  });
+
+  it('会话设置不在时开关取插件配置里的值（取用范围读不出，只取得到本会话树里的）', async () => {
+    for (const injectEnabled of [true, false]) {
+      const app = new App({ logLevel: 'error' });
+      await registerHubs(app);
+      const host = app.bind({ services, contributions, logger });
+      await app.plugin(memoryInMemory);
+      const memory = host.services.use.get(memoryService);
+      if (!memory) throw new Error('memory 服务未就绪');
+      await fileGroups(memory, { current: 'onebot', other: 'onebot' });
+      await memory.commitMetadata([
+        {
+          op: 'put',
+          namespace: 'sessions',
+          key: 'current-task',
+          data: {
+            id: 'current-task',
+            parentId: 'current',
+            children: [],
+            status: 'waiting',
+            createdAt: 0,
+            updatedAt: 0,
+          },
+        },
+      ]);
+      await app.plugin(sessionManagerPlugin);
+      await saveAcross(memory, [
+        { sessionId: 'current-task', content: 'TASK', ts: Date.now() - 2000 },
+        { sessionId: 'other', content: 'OTHER', ts: Date.now() - 1000 },
+      ]);
+      await app.plugin(memoryHistory, { injectEnabled, maxAgeMinutes: 0 });
+      if (app.plugins.getPlugin(memoryHistory.name)?.state !== 'active') throw new Error('memory-history 未激活');
+      const block = await historyBlock(host, 'current');
+      if (injectEnabled) {
+        expect(block).toContain('TASK');
+        expect(block).not.toContain('OTHER');
+      } else {
+        expect(block).toBeUndefined();
+      }
+      await app.stop();
+    }
+  });
+
+  it('recent_messages 没有插件级开关：插件配置里的开关怎么设，它都登记在会话历史读取分组里', async () => {
+    const flags = Object.entries(memoryHistory.configSchema as ConfigSchema).flatMap(([key, field]) =>
+      'type' in field && field.type === 'boolean' && !isSessionField(field) ? [key] : [],
     );
-    expect(messages.length).toBe(1);
+    expect(flags.length).toBeGreaterThan(0);
+    for (const key of flags) {
+      const { app } = await boot();
+      const registry = makeToolRegistry(app.logger);
+      app.bind({ provide }).provide.use(tools, registry);
+      await app.plugin(memoryHistory, { [key]: false });
+      const registered = registry.getAll().find(tool => tool.name === 'recent_messages');
+      expect(registered?.groups, key).toEqual(['session-history']);
+      await app.stop();
+    }
   });
 
   it('maxAgeMinutes 过滤旧消息', async () => {

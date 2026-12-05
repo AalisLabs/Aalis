@@ -1,39 +1,71 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { embedding } from '../../packages/api-embedding/src/index.js';
-import { sessionManager } from '../../packages/api-session-manager/src/index.js';
+import { memory as memoryService } from '../../packages/api-memory/src/index.js';
+import { sessionManager, TAKE_UNKNOWN, type TakeVerdict } from '../../packages/api-session-manager/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { type VectorSearchResult, vectorstore } from '../../packages/api-vectorstore/src/index.js';
-import { App, logger, provide } from '../../packages/core/src/index.js';
+import { App, logger, provide, services } from '../../packages/core/src/index.js';
 import { assemblePromptContributions } from '../../packages/plugin-agent/src/prompt-assembly.js';
+import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { storedRoom } from '../fixtures/rooms.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { toolContext } from '../fixtures/tool-call.js';
-import { inputFromLastUser } from '../fixtures/turn-input.js';
+import { turnInput } from '../fixtures/turn-input.js';
 
 // ════════════════════════════════════════════════════════════
-// 跨会话检索模式（crossSessionMode，可按会话设）：生效值是召回上限，被动召回与 memory_recall 都不超过它。
-// 试点群设成不互通后，同平台别的会话（包括 owner 私聊）的向量命中不进被动召回，memory_recall 传更宽的 scope 也放不宽；
-// 哪一层填错时按不互通。
+// 跨会话召回（crossSessionRecall，可按会话设）：开着时被动召回与 memory_recall 里别的会话的命中逐条按取别的会话的规则判
+// （被动召回只留在取用范围内的，不看主人），关着只召回本会话树（本会话、它的父会话与派出的子任务）。哪一层填错时按关着。
+// 同用户加权只管排序：这一轮发言者说的或 @ 到他的命中分数乘系数，不放宽能取的会话。
+// 会话管理的替身按下面的表给判定：本会话树里的在范围内，别的照 VERDICTS，没列的判不出。
 // ════════════════════════════════════════════════════════════
 
 const BASE_TS = Date.UTC(2026, 0, 1, 12, 0, 0);
 const CUR = 'onebot:10000:group:20001';
+/** 群一派出的子任务 */
+const TASK = 'task-20001-1';
+const OTHER = 'onebot:10000:group:20002';
 const PRIV = 'onebot:10000:private:30001';
-const WEB = 'webui:console';
+const WEB = 'webui-console-1';
+/** 判不出来历的会话 */
+const LOST = 'onebot:10000:group:20009';
+const TREE = new Set([CUR, TASK]);
+
+const IN_RANGE: TakeVerdict = { ok: true, inRange: true };
+const VERDICTS: Record<string, TakeVerdict> = {
+  [OTHER]: IN_RANGE,
+  [PRIV]: { ok: true, inRange: true, holder: { platform: 'onebot', userId: '30001' } },
+  [WEB]: { ok: true, inRange: false, holder: 'owner' },
+};
+
+const SESSIONS = [
+  { ...storedRoom(CUR), children: [TASK] },
+  { id: TASK, parentId: CUR, children: [], status: 'waiting', createdAt: 0, updatedAt: 0 },
+  storedRoom(OTHER),
+  storedRoom(PRIV),
+];
 
 type ToolHandler = (args: Record<string, unknown>, ctx: unknown) => Promise<string>;
 
-function hits(): VectorSearchResult[] {
-  return [
-    { score: 0.95, metadata: { sessionId: CUR, platform: 'onebot', timestamp: BASE_TS, content: '本群记忆' } },
-    { score: 0.9, metadata: { sessionId: PRIV, platform: 'onebot', timestamp: BASE_TS + 1, content: '私聊记忆' } },
-    { score: 0.85, metadata: { sessionId: WEB, platform: 'webui', timestamp: BASE_TS + 2, content: '外平台记忆' } },
-  ];
-}
+let stamp = BASE_TS;
+const hit = (score: number, sessionId: string, content: string, userId?: string): VectorSearchResult => ({
+  score,
+  metadata: { sessionId, platform: 'onebot', timestamp: stamp++, content, ...(userId ? { userId } : {}) },
+});
+
+/** 各会话一条，分数按先后递减 */
+const library = () => [
+  hit(0.95, CUR, '<本群记忆>'),
+  hit(0.94, TASK, '<子任务记忆>'),
+  hit(0.93, OTHER, '<别的群记忆>'),
+  hit(0.92, PRIV, '<私聊记忆>'),
+  hit(0.91, WEB, '<owner 会话记忆>'),
+  hit(0.9, LOST, '<判不出记忆>'),
+];
 
 const apps: App[] = [];
 
@@ -41,24 +73,36 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-/** sessions 是会话设置的替身按会话 id 交的本会话层的值 */
-async function setup(crossSessionMode: string, sessions: Record<string, Record<string, unknown>> = {}) {
+interface SetupOptions {
+  /** 插件配置里的 crossSessionRecall（全局层）；不给时取作者默认 */
+  global?: unknown;
+  /** 会话设置的替身按会话 id 交的本会话层的值 */
+  sessions?: Record<string, Record<string, unknown>>;
+  /** 会话设置的替身按入口平台交的平台档的值 */
+  platforms?: Record<string, Record<string, unknown>>;
+  hits?: VectorSearchResult[];
+  search?: Record<string, unknown>;
+  /** 装上记忆后端并按这个窗口扩展上下文 */
+  window?: number;
+}
+
+async function setup(opts: SetupOptions = {}) {
   const app = new App({ logLevel: 'error' });
   apps.push(app);
   await registerHubs(app);
-  const host = app.bind({ provide });
+  const host = app.bind({ provide, services });
   const assembly = app.bind({ contributions, logger });
-  await app.plugin(sessionValuesPlugin(sessions));
-  host.provide.use(embedding, {
-    async embed(): Promise<number[]> {
-      return [0.1, 0.2, 0.3];
-    },
-  });
-  const all = hits();
+  if (opts.window) await app.plugin(memoryInMemory);
+  await app.plugin(sessionValuesPlugin(opts.sessions ?? {}, opts.platforms ?? {}));
+  host.provide.use(embedding, { embed: async () => [0.1, 0.2, 0.3] });
+  const all = opts.hits ?? library();
+  const filters: Array<Record<string, unknown> | undefined> = [];
   host.provide.use(vectorstore, {
     async add(): Promise<void> {},
-    async search(_q: number[], topK: number): Promise<VectorSearchResult[]> {
-      return all.slice(0, topK);
+    async search(_q: number[], topK: number, filter?: Record<string, unknown>): Promise<VectorSearchResult[]> {
+      filters.push(filter);
+      const matches = Object.entries(filter ?? {});
+      return all.filter(h => matches.every(([key, value]) => h.metadata[key] === value)).slice(0, topK);
     },
     async size(): Promise<number> {
       return all.length;
@@ -66,8 +110,13 @@ async function setup(crossSessionMode: string, sessions: Record<string, Record<s
     async clear(): Promise<void> {},
     async save(): Promise<void> {},
   });
-  // 会话管理在场，取用规则一律在范围内：别的会话的命中只由可见范围挡
-  host.provide.use(sessionManager, sessionTableManager([]));
+  host.provide.use(sessionManager, {
+    ...sessionTableManager(SESSIONS),
+    canTake: (current: string, target: string): TakeVerdict =>
+      current === target || (TREE.has(current) && TREE.has(target))
+        ? IN_RANGE
+        : (VERDICTS[target] ?? { ok: false, reason: TAKE_UNKNOWN }),
+  });
   const toolHandlers = new Map<string, ToolHandler>();
   host.provide.use(tools, {
     register: (tool: { definition: { function: { name: string } }; handler: ToolHandler }) => {
@@ -77,87 +126,173 @@ async function setup(crossSessionMode: string, sessions: Record<string, Record<s
     registerGroup: () => () => {},
   } as never);
   await app.plugins.register(memoryVector, {
-    search: { topK: 5, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },
-    contextExpand: { window: 0, crossSession: true },
+    search: { topK: 10, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0, ...opts.search },
+    contextExpand: { window: opts.window ?? 0, crossSession: true },
     indexing: { concurrency: 1, maxQueueSize: 10 },
-    crossSessionMode,
     recallRoles: 'all',
+    ...(opts.global === undefined ? {} : { crossSessionRecall: opts.global }),
   });
   // required 依赖缺席时插件停在 pending 且不报错，「不注入」类断言会恒真
   if (app.plugins.getPlugin(memoryVector.name)?.state !== 'active') throw new Error('plugin-memory-vector 未激活');
-  return { assembly, recall: toolHandlers.get('memory_recall')! };
+  const memory = opts.window ? host.services.use.get(memoryService) : undefined;
+
+  /** 在这个会话里跑一次被动召回（这一轮的发言者是 speaker，入口平台是 platform），返回注入块正文（没有注入时为空串） */
+  async function passive(sessionId = CUR, speaker?: string, platform = 'onebot'): Promise<string> {
+    const messages: Message[] = [
+      { role: 'system', content: '人设' },
+      { role: 'user', content: '还记得吗' },
+    ];
+    await assemblePromptContributions(assembly, { messages, sessionId, platform }, [
+      turnInput({ sessionId, ...(speaker ? { userId: speaker } : {}) }, messages[1]),
+    ]);
+    const block = messages.find(m => String(m.metadata?.injector ?? '').endsWith('/memory-vector'));
+    return typeof block?.content === 'string' ? block.content : '';
+  }
+
+  /** 在这个会话里由 userId 调一次 memory_recall */
+  async function recall(args: Record<string, unknown> = {}, sessionId = CUR, userId = '30002') {
+    const out = JSON.parse(
+      await toolHandlers.get('memory_recall')!(
+        { query: '记忆', ...args },
+        toolContext({ sessionId, platform: 'onebot', userId }),
+      ),
+    );
+    return {
+      scope: out.scope as string,
+      texts: (out.results ?? []).map((r: { text: string }) => r.text).join('\n'),
+    };
+  }
+  return { passive, recall, filters, memory, assembly };
 }
 
-/** 跑一次被动召回，返回注入块正文（没有注入时为空串） */
-async function passive(assembly: Awaited<ReturnType<typeof setup>>['assembly']): Promise<string> {
-  const messages: Message[] = [
-    { role: 'system', content: '人设' },
-    { role: 'user', content: '还记得吗' },
-  ];
-  await assemblePromptContributions(
-    assembly,
-    { messages, sessionId: CUR, platform: 'onebot' },
-    inputFromLastUser(messages),
-  );
-  const block = messages.find(m => String(m.metadata?.injector ?? '').endsWith('/memory-vector'));
-  return typeof block?.content === 'string' ? block.content : '';
-}
+describe('plugin-memory-vector：跨会话召回', () => {
+  it('开着（默认）：被动召回逐条按取别的会话的规则判，只留在取用范围内的（不看主人），范围外的与判不出的不留', async () => {
+    const { passive } = await setup();
+    const text = await passive();
+    for (const kept of ['<本群记忆>', '<子任务记忆>', '<别的群记忆>', '<私聊记忆>']) expect(text).toContain(kept);
+    expect(text).not.toContain('<owner 会话记忆>');
+    expect(text).not.toContain('<判不出记忆>');
+  });
 
-async function recall(handler: ToolHandler, scope?: string) {
-  const out = JSON.parse(
-    await handler({ query: '记忆', ...(scope ? { scope } : {}) }, toolContext({ sessionId: CUR, platform: 'onebot' })),
-  );
-  return {
-    scope: out.scope as string,
-    texts: (out.results ?? []).map((r: { text: string }) => r.text).join('\n'),
-  };
-}
+  it('开着：memory_recall 按这一轮的人判，在范围内的私聊只给对端本人', async () => {
+    const { recall } = await setup();
+    const member = await recall({}, CUR, '30002');
+    expect(member.scope).toBe('all');
+    for (const kept of ['<本群记忆>', '<子任务记忆>', '<别的群记忆>']) expect(member.texts).toContain(kept);
+    for (const dropped of ['<私聊记忆>', '<owner 会话记忆>', '<判不出记忆>']) {
+      expect(member.texts).not.toContain(dropped);
+    }
+    expect((await recall({}, CUR, '30001')).texts).toContain('<私聊记忆>');
+  });
 
-describe('plugin-memory-vector：跨会话检索模式是召回上限', () => {
-  it('这个会话设成不互通、插件配置同平台：同平台别的会话不进被动召回，memory_recall 传更宽的也放不宽', async () => {
-    const { assembly, recall: handler } = await setup('platform', { [CUR]: { crossSessionMode: 'isolated' } });
-    const text = await passive(assembly);
-    expect(text).toContain('本群记忆');
-    expect(text).not.toContain('私聊记忆');
-    expect(text).not.toContain('外平台记忆');
-    for (const scope of [undefined, 'all', 'platform']) {
-      const out = await recall(handler, scope);
+  it('关掉只召回本会话树：本会话、父会话与子任务的留，取用规则放行的别的会话也不留；memory_recall 传 all 也放不宽', async () => {
+    const off = { crossSessionRecall: false };
+    const { passive, recall } = await setup({ sessions: { [CUR]: off, [TASK]: off } });
+    for (const sessionId of [CUR, TASK]) {
+      const text = await passive(sessionId);
+      expect(text, sessionId).toContain('<本群记忆>');
+      expect(text, sessionId).toContain('<子任务记忆>');
+      expect(text, sessionId).not.toContain('<别的群记忆>');
+      expect(text, sessionId).not.toContain('<私聊记忆>');
+    }
+    for (const scope of [undefined, 'all', 'session']) {
+      const out = await recall(scope ? { scope } : {}, CUR, '30001');
       expect(out.scope, `scope=${scope}`).toBe('session');
-      expect(out.texts).toContain('本群记忆');
-      expect(out.texts, `scope=${scope}`).not.toContain('私聊记忆');
-      expect(out.texts, `scope=${scope}`).not.toContain('外平台记忆');
+      // 本会话的出自只在本会话里找的那次检索，全库最近的那一批里的同一条不再收一遍
+      expect(out.texts.split('<本群记忆>').length - 1, `scope=${scope}`).toBe(1);
+      expect(out.texts, `scope=${scope}`).toContain('<子任务记忆>');
+      expect(out.texts, `scope=${scope}`).not.toContain('<别的群记忆>');
+      expect(out.texts, `scope=${scope}`).not.toContain('<私聊记忆>');
     }
   });
 
-  it('这个会话设成同平台、插件配置全部打通：外平台的命中不进被动召回', async () => {
-    const { assembly } = await setup('all', { [CUR]: { crossSessionMode: 'platform' } });
-    const text = await passive(assembly);
-    expect(text).toContain('本群记忆');
-    expect(text).toContain('私聊记忆');
-    expect(text).not.toContain('外平台记忆');
+  it('关着时本会话的由存储只在本会话的向量里找，树里有别的会话时它们另从全库最近的里取；开着时不带 filter', async () => {
+    const off = await setup({ sessions: { [CUR]: { crossSessionRecall: false } } });
+    await off.passive();
+    expect(off.filters).toEqual([{ sessionId: CUR }, undefined]);
+    // 树里只有本会话：只找一次
+    const lone = await setup({ sessions: { [OTHER]: { crossSessionRecall: false } } });
+    await lone.passive(OTHER);
+    expect(lone.filters).toEqual([{ sessionId: OTHER }]);
+    const on = await setup();
+    await on.passive();
+    expect(on.filters).toEqual([undefined]);
   });
 
-  it('生效值就是这个会话的值：插件配置不互通、会话设成全部打通时全部可见', async () => {
-    const { assembly, recall: handler } = await setup('isolated', { [CUR]: { crossSessionMode: 'all' } });
-    expect(await passive(assembly)).toContain('外平台记忆');
-    expect((await recall(handler)).scope).toBe('all');
+  it('不在会话里的一轮（没有会话 id）不召回', async () => {
+    const { filters, assembly } = await setup();
+    const messages: Message[] = [{ role: 'user', content: '还记得吗' }];
+    await assemblePromptContributions(assembly, { messages, platform: 'onebot' }, [turnInput({}, messages[0])]);
+    expect(messages.some(m => String(m.metadata?.injector ?? '').endsWith('/memory-vector'))).toBe(false);
+    expect(filters).toEqual([]);
   });
 
-  it('memory_recall 传更窄的 scope 照给', async () => {
-    const { recall: handler } = await setup('all');
-    const out = await recall(handler, 'platform');
-    expect(out.scope).toBe('platform');
-    expect(out.texts).not.toContain('外平台记忆');
+  it('插件配置是全局层：插件配置关着时只召回本会话树，某个会话打开时照规则召回', async () => {
+    const { passive } = await setup({ global: false, sessions: { [OTHER]: { crossSessionRecall: true } } });
+    const atCur = await passive(CUR);
+    expect(atCur).toContain('<子任务记忆>');
+    expect(atCur).not.toContain('<别的群记忆>');
+    const atOther = await passive(OTHER);
+    expect(atOther).toContain('<私聊记忆>');
+    expect(atOther).not.toContain('<owner 会话记忆>');
   });
 
-  it('填错时按不互通：会话层或插件配置里的坏值都只召回本会话', async () => {
-    const atSession = await setup('all', { [CUR]: { crossSessionMode: 'everything' } });
-    expect(await passive(atSession.assembly)).not.toContain('私聊记忆');
-    expect((await recall(atSession.recall, 'all')).scope).toBe('session');
+  it('按这一轮的入口平台取平台档', async () => {
+    const { passive } = await setup({ platforms: { webui: { crossSessionRecall: false } } });
+    expect(await passive(CUR, undefined, 'webui')).not.toContain('<别的群记忆>');
+    expect(await passive(CUR, undefined, 'onebot')).toContain('<别的群记忆>');
+  });
 
-    const atGlobal = await setup('everything');
-    const text = await passive(atGlobal.assembly);
-    expect(text).toContain('本群记忆');
-    expect(text).not.toContain('私聊记忆');
+  it('填错时按关着：会话层或插件配置里的坏值都只召回本会话树', async () => {
+    const atSession = await setup({ sessions: { [CUR]: { crossSessionRecall: 'yes' } } });
+    expect(await atSession.passive()).not.toContain('<别的群记忆>');
+    expect((await atSession.recall({ scope: 'all' })).scope).toBe('session');
+    const atGlobal = await setup({ global: 'everything' });
+    const text = await atGlobal.passive();
+    expect(text).toContain('<子任务记忆>');
+    expect(text).not.toContain('<别的群记忆>');
+  });
+
+  it('memory_recall 传 scope: session 时只在本会话树里找', async () => {
+    const { recall } = await setup();
+    const out = await recall({ scope: 'session' });
+    expect(out.scope).toBe('session');
+    expect(out.texts).toContain('<本群记忆>');
+    expect(out.texts).toContain('<子任务记忆>');
+    expect(out.texts).not.toContain('<别的群记忆>');
+  });
+
+  it('同用户只管排序：这一轮发言者说的命中按系数排前，取不到的会话里他说的照样不召回', async () => {
+    const hits = [
+      hit(0.9, OTHER, '<别人的高分记忆>', 'u9'),
+      hit(0.6, WEB, '<甲在范围外说的>', 'u1'),
+      hit(0.5, OTHER, '<甲说的>', 'u1'),
+      hit(0.4, OTHER, '<乙说的>', 'u2'),
+    ];
+    const { passive, recall } = await setup({ hits, search: { topK: 2, userPriorityBoost: 10 } });
+    const text = await passive(CUR, 'u1');
+    expect(text).toContain('<甲说的>');
+    expect(text).toContain('<别人的高分记忆>');
+    expect(text).not.toContain('<甲在范围外说的>');
+    const out = await recall({ topK: 2 }, CUR, 'u1');
+    expect(out.texts.indexOf('<甲说的>')).toBeGreaterThanOrEqual(0);
+    expect(out.texts.indexOf('<甲说的>')).toBeLessThan(out.texts.indexOf('<别人的高分记忆>'));
+    expect(out.texts).not.toContain('<甲在范围外说的>');
+  });
+
+  it('跨会话也扩展只扩放行了的命中所在的会话：取不到的会话不带出它的邻居', async () => {
+    const hits = [hit(0.9, OTHER, '<别的群命中>'), hit(0.8, WEB, '<owner 会话命中>')];
+    const { passive, memory } = await setup({ hits, window: 1 });
+    if (!memory) throw new Error('memory 服务未就绪');
+    for (const h of hits) {
+      const sid = h.metadata.sessionId as string;
+      const ts = h.metadata.timestamp as number;
+      await memory.saveMessage(sid, { role: 'user', content: `<${sid} 的邻居>`, timestamp: ts - 1 });
+      await memory.saveMessage(sid, { role: 'user', content: h.metadata.content as string, timestamp: ts });
+    }
+    const text = await passive();
+    expect(text).toContain(`<${OTHER} 的邻居>`);
+    expect(text).not.toContain(`<${WEB} 的邻居>`);
+    expect(text).not.toContain('<owner 会话命中>');
   });
 });

@@ -228,7 +228,6 @@ async function loadStack(replies: ProbeReply[]): Promise<Stack> {
     maxAgeMinutes: 0,
     excludeCurrentSession: true,
     headerText: '[HISTORY-HEADER]',
-    toolEnabled: false,
   });
   // 用量远不到默认压缩线（窗口 32000 的 0.8）：本测试内不触发任何后台摘要 LLM 调用
   await app.plugin(memorySummaryPlugin);

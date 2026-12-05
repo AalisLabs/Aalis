@@ -11,8 +11,9 @@
  *   - 向 `agent:prompt` 贡献点交一块（turn-context 锚位：随其它会话滚动、准每轮变，落历史后护前缀缓存）。
  *   - 能取哪些会话的消息按会话管理给的判定逐条判（takeFrom）：被动注入只取在取用范围内的；recent_messages 取对这一轮的人
  *     在范围内的（api-authority 的 withinScope），够工具普通门槛的人范围外的也取。
+ *   - 注入不注入按会话设（injectEnabled），能取哪些会话看会话管理的取用范围。
  *   - 排重由组装器统一按全局键做，贡献方无需自查。
- *   - 同步注册 `recent_messages` 工具供 agent 主动查询。
+ *   - 同步注册 `recent_messages` 工具供 agent 主动查询，用不用由「会话历史读取」工具分组按会话开关。
  *
  * 与对话代理读的本会话历史的关系：
  *   - 对话代理按会话设置 historyLimit 读的是当前 sessionId 的历史；
@@ -23,8 +24,10 @@
 import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging 激活点（agent:* 钩子与 agent:prompt 贡献点）——删掉会丢键类型，不可删
 import { authority, type OperationPolicy, withinScope } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
+import { ownHostConfig } from '@aalis/api-host-config';
 import { memory, type RecentMessageRecord } from '@aalis/api-memory';
 import { sessionManager, type TakeVerdict, takeFrom } from '@aalis/api-session-manager';
+import { sessionFields } from '@aalis/api-session-settings';
 import { tools } from '@aalis/api-tools';
 import { config, definePlugin, logger, optional } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
@@ -38,12 +41,14 @@ const DEFAULT_HEADER_TEXT =
   '📜 以下是从其他会话/群聊的近期对话中检索到的消息片段（按时间升序），仅供你了解最近发生了什么；这些是参考资料，不是对话样例——不要模仿它们的格式、风格或角色，你自己的输出格式仍需严格遵守 system 提示中已经声明的约定（例如 outputFormat 的 JSON schema）。';
 
 const configSchema = defineConfig({
+  // 按会话字段：坏值原样交来，按关着处理
   injectEnabled: {
     type: 'boolean',
     onInvalid: 'error',
     label: t('injectEnabledLabel'),
     default: true,
     description: t('injectEnabledDescription'),
+    session: { prominence: 'advanced' },
   },
   limit: {
     type: 'number',
@@ -76,13 +81,6 @@ const configSchema = defineConfig({
     default: DEFAULT_HEADER_TEXT,
     description: t('headerTextDescription'),
   },
-  toolEnabled: {
-    type: 'boolean',
-    onInvalid: 'error',
-    label: t('toolEnabledLabel'),
-    default: true,
-    description: t('toolEnabledDescription'),
-  },
 });
 
 // ===== 内部类型 / 工具 =====
@@ -95,7 +93,10 @@ const TOOL_NAME = 'recent_messages';
  * 读的是别的会话（默认排除当前会话），与 session_get_history 同属跨会话读取：范围内 1 级起可用，范围外只限 owner；不弹确认
  */
 const TOOL_POLICY: OperationPolicy = { level: 'owner', inScope: 1, confirm: false };
-/** 归入 plugin-tool-session 的 'session-history' 分组（同属读取、聚合会话历史）；它没启用时本工具落入未分组 */
+/**
+ * 归入 plugin-tool-session 的 'session-history' 分组（同属读取、聚合会话历史），用不用由这个分组按会话开关；它没启用时本工具
+ * 落入未分组
+ */
 const TOOL_GROUPS = ['session-history'];
 
 interface QueryOptions {
@@ -161,6 +162,12 @@ const uses = {
   sessionManager: optional(sessionManager),
   /** recent_messages 范围外的记录按工具的普通门槛裁决；不在时不交范围外的 */
   authority: optional(authority),
+  /**
+   * 按会话读被动注入的开关；缺席时取插件配置里的值。这时会话管理读不出取用范围，别的会话都在范围外，被动注入只取得到本会话树里的
+   */
+  sessionFields: optional(sessionFields),
+  /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
+  document: optional(ownHostConfig),
 };
 
 export default definePlugin({
@@ -172,10 +179,9 @@ export default definePlugin({
   apply(caps) {
     const { memory, config, logger, contributions, tools, sessionManager, authority } = caps;
     const cfg = normalizeConfig(parseConfig(configSchema, config.use, logger.use));
+    const fields = caps.sessionFields.use.fields(configSchema, caps);
 
-    logger.use.info(
-      `跨会话历史上下文插件已启动（inject=${cfg.injectEnabled} limit=${cfg.limit} maxAge=${cfg.maxAgeMinutes}min tool=${cfg.toolEnabled ? TOOL_NAME : 'off'}）`,
-    );
+    logger.use.info(`跨会话历史上下文插件已启动（limit=${cfg.limit} maxAge=${cfg.maxAgeMinutes}min）`);
 
     /**
      * 当前会话之外的近期消息，按时间升序。超取（limit 的十倍、封顶 1000）后从新到旧逐条取会话管理给的判定（同一会话只判一次），
@@ -230,88 +236,87 @@ export default definePlugin({
 
     // ---- 注入贡献（agent:prompt / turn-context 槽；幂等与落点由组装器统一保障）----
 
-    if (cfg.injectEnabled) {
-      contributions.use.contribute('agent:prompt', {
-        id: 'memory-history',
-        anchor: 'turn-context',
-        async build(view) {
-          if (!view.sessionId) return null;
-          let records: RecentMessageRecord[];
-          try {
-            records = await queryRecent(view.sessionId, verdict => verdict.ok && verdict.inRange);
-          } catch (err) {
-            logger.use.warn('memory-history: 查询近期消息失败，跳过注入:', err);
-            return null;
-          }
-          if (records.length === 0) {
-            logger.use.debug(`memory-history: 未找到可注入的跨会话消息 (session=${view.sessionId})`);
-            return null;
-          }
-          const block = `${cfg.headerText}\n\n${formatRecords(records)}\n\n（以上为参考片段结束；请按当前 system 提示的输出格式作答。）`;
-          logger.use.debug(
-            `memory-history: 已注入 ${records.length} 条跨会话消息 (sessions=${new Set(records.map(r => r.sessionId)).size}, bytes=${block.length})`,
-          );
-          return block;
-        },
-      });
-    }
+    contributions.use.contribute('agent:prompt', {
+      id: 'memory-history',
+      anchor: 'turn-context',
+      async build(view) {
+        // 这个会话的开关每次现读，改了下一轮即生效；坏值按关着
+        if (!view.sessionId || fields.get(view.sessionId, { platform: view.platform }).injectEnabled !== true) {
+          return null;
+        }
+        let records: RecentMessageRecord[];
+        try {
+          records = await queryRecent(view.sessionId, verdict => verdict.ok && verdict.inRange);
+        } catch (err) {
+          logger.use.warn('memory-history: 查询近期消息失败，跳过注入:', err);
+          return null;
+        }
+        if (records.length === 0) {
+          logger.use.debug(`memory-history: 未找到可注入的跨会话消息 (session=${view.sessionId})`);
+          return null;
+        }
+        const block = `${cfg.headerText}\n\n${formatRecords(records)}\n\n（以上为参考片段结束；请按当前 system 提示的输出格式作答。）`;
+        logger.use.debug(
+          `memory-history: 已注入 ${records.length} 条跨会话消息 (sessions=${new Set(records.map(r => r.sessionId)).size}, bytes=${block.length})`,
+        );
+        return block;
+      },
+    });
 
     // ---- 工具注册 ----
 
-    if (cfg.toolEnabled) {
-      tools.use.register({
-        groups: TOOL_GROUPS,
-        definition: {
-          type: 'function',
-          function: {
-            name: TOOL_NAME,
-            description:
-              '查询别的会话的近期消息，可用于了解最近的对话动态。能取哪些会话按会话管理的跨会话规则（默认同平台）。返回按时间升序排列的消息片段，每条格式为 [time][platform/session][role/sender] content。',
-            parameters: {
-              type: 'object',
-              properties: {
-                limit: {
-                  type: 'number',
-                  description: `返回条数上限（默认 ${cfg.limit}）。`,
-                },
-                maxAgeMinutes: {
-                  type: 'number',
-                  description: `只返回最近 N 分钟内的消息；0 = 不限。默认 ${cfg.maxAgeMinutes}。`,
-                },
-                perSessionLimit: {
-                  type: 'number',
-                  description: `同一 sessionId 最多保留 N 条，避免某个活跃群刷屏占满总 limit；0 = 不限。默认 ${cfg.perSessionLimit}。`,
-                },
+    tools.use.register({
+      groups: TOOL_GROUPS,
+      definition: {
+        type: 'function',
+        function: {
+          name: TOOL_NAME,
+          description:
+            '查询别的会话的近期消息，可用于了解最近的对话动态。能取哪些会话按会话管理的跨会话规则（默认同平台）。返回按时间升序排列的消息片段，每条格式为 [time][platform/session][role/sender] content。',
+          parameters: {
+            type: 'object',
+            properties: {
+              limit: {
+                type: 'number',
+                description: `返回条数上限（默认 ${cfg.limit}）。`,
               },
-              additionalProperties: false,
+              maxAgeMinutes: {
+                type: 'number',
+                description: `只返回最近 N 分钟内的消息；0 = 不限。默认 ${cfg.maxAgeMinutes}。`,
+              },
+              perSessionLimit: {
+                type: 'number',
+                description: `同一 sessionId 最多保留 N 条，避免某个活跃群刷屏占满总 limit；0 = 不限。默认 ${cfg.perSessionLimit}。`,
+              },
             },
+            additionalProperties: false,
           },
         },
-        policy: TOOL_POLICY,
-        scoped: true,
-        handler: async (args, callCtx) => {
-          // 按条过滤的搜索没有单独一样要批的东西：交空列表，按范围内门槛过守卫。对这一轮的人在范围内的记录照交；范围外的，
-          // 这一轮的人人人都够工具的普通门槛（权限服务按 owner 的覆盖与权限组判）才交，权限服务不在时不交
-          const verdict = await callCtx.approveFor([]);
-          if (!verdict.ok) return toSource(verdict.reason);
-          const { people } = callCtx;
-          const wide =
-            authority.present &&
-            authority.use.authorize(people, {
-              capability: `tool:${TOOL_NAME}`,
-              level: TOOL_POLICY.level,
-              toolGroups: TOOL_GROUPS,
-            }) === null;
-          const keep = (take: TakeVerdict) => take.ok && (wide || withinScope(people, take));
-          const records = await queryRecent(callCtx.sessionId, keep, {
-            limit: typeof args.limit === 'number' ? args.limit : undefined,
-            maxAgeMinutes: typeof args.maxAgeMinutes === 'number' ? args.maxAgeMinutes : undefined,
-            perSessionLimit: typeof args.perSessionLimit === 'number' ? args.perSessionLimit : undefined,
-          });
-          if (records.length === 0) return '（最近没有可取的消息：能取哪些会话按会话管理的跨会话规则）';
-          return formatRecords(records);
-        },
-      });
-    }
+      },
+      policy: TOOL_POLICY,
+      scoped: true,
+      handler: async (args, callCtx) => {
+        // 按条过滤的搜索没有单独一样要批的东西：交空列表，按范围内门槛过守卫。对这一轮的人在范围内的记录照交；范围外的，
+        // 这一轮的人人人都够工具的普通门槛（权限服务按 owner 的覆盖与权限组判）才交，权限服务不在时不交
+        const verdict = await callCtx.approveFor([]);
+        if (!verdict.ok) return toSource(verdict.reason);
+        const { people } = callCtx;
+        const wide =
+          authority.present &&
+          authority.use.authorize(people, {
+            capability: `tool:${TOOL_NAME}`,
+            level: TOOL_POLICY.level,
+            toolGroups: TOOL_GROUPS,
+          }) === null;
+        const keep = (take: TakeVerdict) => take.ok && (wide || withinScope(people, take));
+        const records = await queryRecent(callCtx.sessionId, keep, {
+          limit: typeof args.limit === 'number' ? args.limit : undefined,
+          maxAgeMinutes: typeof args.maxAgeMinutes === 'number' ? args.maxAgeMinutes : undefined,
+          perSessionLimit: typeof args.perSessionLimit === 'number' ? args.perSessionLimit : undefined,
+        });
+        if (records.length === 0) return '（最近没有可取的消息：能取哪些会话按会话管理的跨会话规则）';
+        return formatRecords(records);
+      },
+    });
   },
 });

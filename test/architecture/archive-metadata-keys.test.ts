@@ -27,10 +27,6 @@ const REGISTERED_KEYS: ReadonlySet<string> = new Set(Object.values(WellKnownMeta
 /** 名字叫 metadata、却不是存档消息元数据的读：「文件 键」→ 理由。每条都要还读着 */
 const NOT_ARCHIVE_READS = new Map([
   [
-    'packages/plugin-memory-vector/src/index.ts platform',
-    '向量条目的元数据：本插件写入向量库时自己定的字段，按平台筛召回结果',
-  ],
-  [
     'packages/plugin-memory-vector/src/index.ts userId',
     '向量条目的元数据：本插件写入向量库时自己定的字段，按发言人加权与渲染',
   ],
