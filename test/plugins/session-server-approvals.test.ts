@@ -7,6 +7,7 @@ import {
   type ApprovalAttendance,
   type ApprovalOutcome,
   type ApprovalRequest,
+  type ApprovalSettlement,
   type ApprovalSurface,
   approvals,
 } from '../../packages/api-approval/src/index.js';
@@ -35,10 +36,10 @@ import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 会话服务提供的审批（approvals）：卡上写的、在场才问、限定聊天窗口的接入、同会话排队、先答先得与两项核验、这一轮的那个人
-// 撤自己的卡、各种结算（没人在场、等满时限、在场的面消失、发起方撤卡、回合结束或中止、拆卸）、回给模型的话、成对的审计，
+// 会话服务提供的审批（approvals）：卡上写的、客户端在场才问、聊天窗口里的直接推、同会话排队、先答先得与两项核验、这一轮的
+// 那个人撤自己的卡、各种结算（没人在场、等满时限、在场的面消失、发起方撤卡、回合结束或中止、拆卸）、回给模型的话、成对的审计，
 // 以及审批在会话协议上的样子（推送、快照、工具卡、会话列表）。能不能出卡由发起方（执行守卫）判，不在这里测。
-// 审批面由一个测试插件登记；WebUI 的连接经会话协议上报在场与应答。时钟用假的，不真等。
+// 审批面由测试插件登记；WebUI 的连接经会话协议上报在场与应答，聊天窗口的推送与应答经带聊天窗口推送的审批面。时钟用假的，不真等。
 // ════════════════════════════════════════════════════════════
 
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
@@ -49,6 +50,8 @@ const OWNER_SPEAKER = { ...OWNER, owner: true };
 /** owner 在 QQ 上的账号：配置里的 owner */
 const OWNER_QQ = { platform: 'onebot', userId: '99999' };
 const MEMBER = { platform: 'onebot', userId: '30001' };
+/** 不能批、也不在这一轮里的群友 */
+const STRANGER = { platform: 'onebot', userId: '30002' };
 /** 机器人账号 */
 const SELF = '10000';
 const ROOM = `onebot:${SELF}:group:20001`;
@@ -90,13 +93,40 @@ const surfacePlugin = (pluginName: string, surfaceName: string, out: Record<stri
     },
   });
 
+/** 推给聊天窗口的审批与结算 */
+interface Windows {
+  got: Approval[];
+  settled: Array<[string, ApprovalSettlement]>;
+}
+
+/** 登记带聊天窗口推送的审批面 chat 的插件：推来的审批与结算记进 into */
+const chatSurfacePlugin = (out: Record<string, ApprovalSurface>, into: Windows) =>
+  definePlugin({
+    name: '@test/chat-surface',
+    uses: { approvals: optional(approvals) },
+    apply: ({ approvals }) => {
+      out.chat = approvals.use.registerSurface('chat', {
+        requested: approval => void into.got.push(approval),
+        settled: (approvalId, settlement) => void into.settled.push([approvalId, settlement]),
+      });
+    },
+  });
+
+/** 对一张审批的应答：原样带回内容哈希 */
+const answerOf = (approval: Approval, decision: 'approve' | 'deny') => ({
+  approvalId: approval.id,
+  decision,
+  contentHash: approval.contentHash,
+});
+
 interface AuditLine {
   type: 'request' | 'decision';
   id: string;
   [key: string]: unknown;
 }
 
-async function setup() {
+/** chat 为真时另登记带聊天窗口推送的审批面 chat（插件 @test/chat-surface），推给它的记在 windows */
+async function setup({ chat = false }: { chat?: boolean } = {}) {
   /** 记下的 info 日志 */
   const infos: string[] = [];
   const logger: Logger = { ...silent, info: message => void infos.push(message), child: () => logger };
@@ -131,7 +161,9 @@ async function setup() {
   await app.plugin(sessionServerPlugin, {});
   const surfaces: Record<string, ApprovalSurface> = {};
   await app.plugin(surfacePlugin('@test/webui-surface', 'webui', surfaces));
-  for (const name of [sessionServerPlugin.name, '@test/webui-surface']) {
+  const windows: Windows = { got: [], settled: [] };
+  if (chat) await app.plugin(chatSurfacePlugin(surfaces, windows));
+  for (const name of [sessionServerPlugin.name, '@test/webui-surface', ...(chat ? ['@test/chat-surface'] : [])]) {
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);
   }
@@ -218,7 +250,29 @@ async function setup() {
       },
     };
   };
-  return { app, host, sm, mine, surfaces, service, connect, request, flush, audit, auditFile, openTurn, infos };
+  /** 假时钟下停用、启用一个插件，等它落定 */
+  const toggle = async (name: string, on: boolean) => {
+    const done = on ? app.plugins.enable(name) : app.plugins.disable(name);
+    await vi.advanceTimersByTimeAsync(0);
+    await done;
+  };
+  return {
+    app,
+    host,
+    sm,
+    mine,
+    surfaces,
+    windows,
+    service,
+    connect,
+    request,
+    flush,
+    audit,
+    auditFile,
+    openTurn,
+    infos,
+    toggle,
+  };
 }
 
 /** 收到的审批推送 */
@@ -413,25 +467,6 @@ describe('在场才问', () => {
     ]);
   });
 
-  it('报某一张没送到：只这一张对它算没收到、不因它在场，宽限过后按没人在场结；推给它的别的卡照旧；变为在场时只补推这一张', async () => {
-    const { mine, surfaces, request, flush } = await setup();
-    const got: Approval[] = [];
-    const attendance = surfaces.webui.attend(OWNER, { requested: a => void got.push(a), settled() {} });
-    attendance.presence(true);
-    const a = request(mine);
-    const b = request(OWNER_DM, { people: [OWNER_QQ] });
-    await flush();
-    const [first, second] = got;
-    attendance.undelivered(second.id);
-    await vi.advanceTimersByTimeAsync(GRACE_MS - 1);
-    attendance.presence(true);
-    expect(got.map(approval => approval.id)).toEqual([first.id, second.id, second.id]);
-    attendance.undelivered(second.id);
-    await vi.advanceTimersByTimeAsync(GRACE_MS);
-    expect(b.outcome).toMatchObject({ approved: false, source: 'absent' });
-    expect(a.outcome).toBeUndefined();
-  });
-
   it('审批面的登记撤回（登记它的插件停用）：它的连接都不算在场，等待中的等完宽限后结算', async () => {
     const { app, mine, connect, request, flush } = await setup();
     await connect();
@@ -530,38 +565,10 @@ describe('重连宽限：在场的面全部消失之后再等 30 秒', () => {
     await flush();
     expect(second.outcome).toMatchObject({ approved: true });
   });
-});
 
-describe('限定聊天窗口的接入', () => {
-  it('只算、只收、只能应答根会话是这个窗口的审批，群与私聊一样、要 owner 确认的也一样；别的窗口与 WebUI 里的会话不归它', async () => {
-    const { mine, surfaces, connect, request, flush } = await setup();
-    const got: Approval[] = [];
-    const dm = surfaces.webui.attend(
-      OWNER_QQ,
-      { requested: a => void got.push(a), settled() {} },
-      { window: OWNER_DM },
-    );
-    dm.presence(true);
-    const fromWebui = request(mine);
-    const room = request(ROOM, { people: [OWNER_QQ] });
-    await flush();
-    for (const r of [fromWebui, room]) expect(r.outcome).toMatchObject({ approved: false, source: 'absent' });
-
-    request(OWNER_DM, { people: [OWNER_QQ] });
-    request(OWNER_DM, { people: [OWNER_QQ], callId: 'level', approver: 1 });
-    await flush();
-    expect(got.map(a => [a.sessionId, a.approver])).toEqual([[OWNER_DM, 'owner']]);
-
-    // 有别的面在场时，不归它的照常推给那边；它再报在场，补推也只补归它的
-    const c = await connect();
-    request(mine);
-    await flush();
-    dm.presence(true);
-    expect(got.map(a => a.sessionId)).toEqual([OWNER_DM]);
-    const [web] = pushed(c).filter(a => a.sessionId === mine);
-    const answer = { approvalId: web.id, decision: 'approve' as const, contentHash: web.contentHash };
-    expect(dm.respond(answer)).toMatchObject({ ok: false, refusal: 'not-found' });
-  });
+  /** 只有这个群友能批的审批：owner 的连接不覆盖它 */
+  const onlyMember = (who: { platform: string; userId: string }) =>
+    who.platform === MEMBER.platform && who.userId === MEMBER.userId;
 
   it('宽限按会话算：别的会话在宽限里，不让本会话没有覆盖的下一张推出，它当场按不在场结算', async () => {
     const { mine, surfaces, service, connect, request, flush } = await setup();
@@ -569,20 +576,19 @@ describe('限定聊天窗口的接入', () => {
     const waiting = request(mine);
     await flush();
     await c.call('presence/update', { active: false });
-    // 私聊窗口的接入在结算回调里上报离开
-    const dm: { attendance?: ApprovalAttendance } = {};
-    dm.attendance = surfaces.webui.attend(
-      OWNER_QQ,
-      { requested() {}, settled: () => dm.attendance?.presence(false) },
-      { window: OWNER_DM },
-    );
-    dm.attendance.presence(true);
+    // 只覆盖私聊里那两张的客户端在结算回调里上报离开
+    const member: { attendance?: ApprovalAttendance } = {};
+    member.attendance = surfaces.webui.attend(MEMBER, {
+      requested() {},
+      settled: () => member.attendance?.presence(false),
+    });
+    member.attendance.presence(true);
     const people = [OWNER_QQ];
-    const first = request(OWNER_DM, { people, callId: 'call-1' });
-    const second = request(OWNER_DM, { people, callId: 'call-2' });
+    const first = request(OWNER_DM, { people, callId: 'call-1', canAnswer: onlyMember });
+    const second = request(OWNER_DM, { people, callId: 'call-2', canAnswer: onlyMember });
     await flush();
     const [approval] = service().list({ sessionId: OWNER_DM });
-    dm.attendance.respond({ approvalId: approval.id, decision: 'approve', contentHash: approval.contentHash });
+    member.attendance.respond(answerOf(approval, 'approve'));
     await flush();
     expect(first.outcome).toMatchObject({ approved: true });
     expect(second.outcome).toMatchObject({ approved: false, source: 'absent' });
@@ -595,34 +601,125 @@ describe('限定聊天窗口的接入', () => {
     const sink = { requested() {}, settled() {} };
     const web = surfaces.webui.attend(OWNER, sink);
     web.presence(true);
-    const dm = surfaces.webui.attend(OWNER_QQ, sink, { window: OWNER_DM });
-    dm.presence(true);
+    const member = surfaces.webui.attend(MEMBER, sink);
+    member.presence(true);
     const early = request(mine);
-    const late = request(OWNER_DM, { people: [OWNER_QQ] });
+    const late = request(OWNER_DM, { people: [OWNER_QQ], canAnswer: onlyMember });
     await flush();
     web.presence(false);
     await vi.advanceTimersByTimeAsync(10_000);
-    dm.presence(false);
+    member.presence(false);
     await vi.advanceTimersByTimeAsync(GRACE_MS - 10_000);
     expect(early.outcome).toMatchObject({ approved: false, source: 'absent' });
-    expect(late.outcome, 'DM 晚 10 秒没了覆盖，还在它自己的宽限里').toBeUndefined();
+    expect(late.outcome, '私聊那张晚 10 秒没了覆盖，还在它自己的宽限里').toBeUndefined();
     await vi.advanceTimersByTimeAsync(10_000);
     expect(late.outcome).toMatchObject({ approved: false, source: 'absent' });
   });
+});
 
-  it('应答已经结了的审批回 approval-settled，不论接入覆盖不覆盖它', async () => {
-    const { mine, surfaces, connect, request, flush } = await setup();
-    const c = await connect();
-    const dm = surfaces.webui.attend(OWNER_QQ, { requested() {}, settled() {} }, { window: OWNER_DM });
-    dm.presence(true);
-    const r = request(mine);
+describe('聊天窗口：根会话是聊天窗口的审批直接推给登记了聊天窗口推送的审批面，不判在场', () => {
+  it('群与私聊（连同子会话）里的审批一推出就推给它，不看有没有客户端在场、谁能批；WebUI 里建的会话与它的子会话不推给它，照旧按没人在场结算', async () => {
+    const { sm, mine, windows, request, flush } = await setup({ chat: true });
+    const nobody = () => false;
+    const roomChild = (await sm.createChildSession(ROOM)).id;
+    const webChild = (await sm.createChildSession(mine)).id;
+    const waiting = [
+      request(ROOM, { people: [MEMBER], approver: 1, canAnswer: nobody }),
+      request(OWNER_DM, { people: [OWNER_QQ] }),
+      request(roomChild, { people: [MEMBER], canAnswer: nobody }),
+    ];
+    const fromWebui = [request(mine), request(webChild)];
     await flush();
-    const [approval] = pushed(c);
-    await approve(c, approval);
+    expect(windows.got.map(a => a.sessionId)).toEqual([ROOM, OWNER_DM, roomChild]);
+    for (const r of waiting) expect(r.outcome).toBeUndefined();
+    for (const r of fromWebui) expect(r.outcome).toMatchObject({ approved: false, source: 'absent' });
+  });
+
+  it('客户端都离开也不进重连宽限：等满 60 秒按超时结算，结算推给它', async () => {
+    const { windows, connect, request, flush } = await setup({ chat: true });
+    const c = await connect();
+    const r = request(ROOM, { people: [MEMBER] });
+    await flush();
+    await c.call('presence/update', { active: false });
+    await vi.advanceTimersByTimeAsync(WAIT_MS - 1);
+    expect(r.outcome).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(r.outcome).toMatchObject({ approved: false, source: 'timeout' });
+    expect(windows.settled).toEqual([[windows.got[0].id, { state: 'expired', source: 'timeout', at: Date.now() }]]);
+  });
+
+  it('窗口里的应答带上应答人：不能批的人回 forbidden、卡照旧等；能批的人批准即结算，结算与审计记下应答人与登记身份', async () => {
+    const { surfaces, windows, request, flush, audit } = await setup({ chat: true });
+    const r = request(ROOM, { people: [MEMBER] });
+    await flush();
+    const [approval] = windows.got;
+    expect(surfaces.chat.respond(STRANGER, answerOf(approval, 'approve'))).toMatchObject({
+      ok: false,
+      refusal: 'forbidden',
+    });
+    expect(r.outcome).toBeUndefined();
+    expect(surfaces.chat.respond(OWNER_QQ, answerOf(approval, 'approve'))).toEqual({ ok: true });
     await flush();
     expect(r.outcome).toMatchObject({ approved: true });
-    const answer = { approvalId: approval.id, decision: 'approve' as const, contentHash: approval.contentHash };
-    expect(dm.respond(answer)).toMatchObject({ ok: false, refusal: 'approval-settled' });
+    expect(windows.settled).toEqual([
+      [approval.id, { state: 'approved', source: 'answer', at: Date.now(), by: OWNER_QQ }],
+    ]);
+    const [, decision] = await audit(2);
+    expect(decision).toMatchObject({ responder: OWNER_QQ, surface: { name: 'chat', plugin: '@test/chat-surface' } });
+  });
+
+  it('经窗口应答不是窗口里的审批回 not-found，已经结了的回 approval-settled；没登记聊天窗口推送的审批面经它应答窗口里的审批回 not-found', async () => {
+    const { mine, surfaces, windows, connect, request, flush } = await setup({ chat: true });
+    const c = await connect();
+    request(mine);
+    request(ROOM, { people: [OWNER_QQ] });
+    await flush();
+    const [web] = pushed(c).filter(a => a.sessionId === mine);
+    expect(surfaces.chat.respond(OWNER_QQ, answerOf(web, 'approve'))).toMatchObject({
+      ok: false,
+      refusal: 'not-found',
+    });
+    expect(surfaces.webui.respond(OWNER_QQ, answerOf(windows.got[0], 'approve'))).toMatchObject({
+      ok: false,
+      refusal: 'not-found',
+    });
+    await approve(c, web);
+    await flush();
+    expect(surfaces.chat.respond(OWNER_QQ, answerOf(web, 'approve'))).toMatchObject({
+      ok: false,
+      refusal: 'approval-settled',
+    });
+  });
+
+  it('带聊天窗口推送的审批面接上时补推还没结的窗口里的审批；登记撤回之后它不再覆盖，没有在场客户端时宽限过后按没人在场结算', async () => {
+    const { windows, connect, request, flush, toggle } = await setup({ chat: true });
+    const c = await connect();
+    await toggle('@test/chat-surface', false);
+    const r = request(ROOM, { people: [OWNER_QQ] });
+    await flush();
+    expect(windows.got).toEqual([]);
+    await toggle('@test/chat-surface', true);
+    expect(windows.got.map(a => a.sessionId)).toEqual([ROOM]);
+    await toggle('@test/chat-surface', false);
+    await c.call('presence/update', { active: false });
+    await vi.advanceTimersByTimeAsync(GRACE_MS - 1);
+    expect(r.outcome).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(r.outcome).toMatchObject({ approved: false, source: 'absent' });
+  });
+
+  it('登记撤回之后宽限内重新登记：补推还没结的，宽限到点不按没人在场结算，等满时限按超时结算', async () => {
+    const { windows, request, flush, toggle } = await setup({ chat: true });
+    const r = request(ROOM, { people: [OWNER_QQ] });
+    await flush();
+    await toggle('@test/chat-surface', false);
+    await vi.advanceTimersByTimeAsync(GRACE_MS - 1);
+    await toggle('@test/chat-surface', true);
+    expect(windows.got.map(a => a.sessionId)).toEqual([ROOM, ROOM]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(r.outcome).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(WAIT_MS - GRACE_MS);
+    expect(r.outcome).toMatchObject({ approved: false, source: 'timeout' });
   });
 });
 
@@ -701,41 +798,27 @@ describe('应答', () => {
 
 describe('这一轮的那个人撤自己的卡', () => {
   it('他拒绝即按拒绝结算（来源有人应答），他批准不认；别的不能批的人拒绝也不认，账号相同、平台不同的也是别人', async () => {
-    const { service, surfaces, request, flush } = await setup();
-    const sink = { requested() {}, settled() {} };
-    const owner = surfaces.webui.attend(OWNER_QQ, sink, { window: ROOM });
-    owner.presence(true);
-    const member = surfaces.webui.attend(MEMBER, sink, { window: ROOM });
-    const stranger = surfaces.webui.attend({ platform: 'onebot', userId: '30002' }, sink, { window: ROOM });
-    const lookalike = surfaces.webui.attend({ platform: 'zz-other', userId: MEMBER.userId }, sink, { window: ROOM });
+    const { surfaces, windows, request, flush } = await setup({ chat: true });
     const r = request(ROOM, { people: [MEMBER] });
     await flush();
-    const [approval] = service().list({ sessionId: ROOM });
-    const answer = (decision: 'approve' | 'deny') => ({
-      approvalId: approval.id,
-      decision,
-      contentHash: approval.contentHash,
-    });
-    expect(member.respond(answer('approve'))).toMatchObject({ ok: false, refusal: 'forbidden' });
-    expect(stranger.respond(answer('deny'))).toMatchObject({ ok: false, refusal: 'forbidden' });
-    expect(lookalike.respond(answer('deny'))).toMatchObject({ ok: false, refusal: 'forbidden' });
-    expect(member.respond(answer('deny'))).toEqual({ ok: true });
+    const respond = (who: typeof MEMBER, decision: 'approve' | 'deny') =>
+      surfaces.chat.respond(who, answerOf(windows.got[0], decision));
+    const forbidden = { ok: false, refusal: 'forbidden' };
+    expect(respond(MEMBER, 'approve')).toMatchObject(forbidden);
+    expect(respond(STRANGER, 'deny')).toMatchObject(forbidden);
+    expect(respond({ platform: 'zz-other', userId: MEMBER.userId }, 'deny')).toMatchObject(forbidden);
+    expect(respond(MEMBER, 'deny')).toEqual({ ok: true });
     await flush();
     expect(r.outcome).toMatchObject({ approved: false, source: 'answer' });
   });
 
   it('几个人的一轮不算其中任何一个人：名单里的人拒绝不认，能批的人照常能拒', async () => {
-    const { service, surfaces, request, flush } = await setup();
-    const sink = { requested() {}, settled() {} };
-    const owner = surfaces.webui.attend(OWNER_QQ, sink, { window: ROOM });
-    owner.presence(true);
-    const member = surfaces.webui.attend(MEMBER, sink, { window: ROOM });
-    const r = request(ROOM, { people: [MEMBER, { platform: 'onebot', userId: '30002' }] });
+    const { surfaces, windows, request, flush } = await setup({ chat: true });
+    const r = request(ROOM, { people: [MEMBER, STRANGER] });
     await flush();
-    const [approval] = service().list({ sessionId: ROOM });
-    const deny = { approvalId: approval.id, decision: 'deny' as const, contentHash: approval.contentHash };
-    expect(member.respond(deny)).toMatchObject({ ok: false, refusal: 'forbidden' });
-    expect(owner.respond(deny)).toEqual({ ok: true });
+    const deny = answerOf(windows.got[0], 'deny');
+    expect(surfaces.chat.respond(MEMBER, deny)).toMatchObject({ ok: false, refusal: 'forbidden' });
+    expect(surfaces.chat.respond(OWNER_QQ, deny)).toEqual({ ok: true });
     await flush();
     expect(r.outcome).toMatchObject({ approved: false, source: 'answer' });
   });
@@ -812,20 +895,6 @@ describe('子会话里的审批：按会话树', () => {
       lines.find(line => line.type === 'request' && line.sessionId === sessionId);
     expect(requested(named.id)?.chain).toEqual([{ id: named.id, title: '整理资料' }]);
     expect(requested(ROOM)).not.toHaveProperty('chain');
-  });
-
-  it('限定聊天窗口的接入覆盖根会话是这个窗口的子会话里的审批，别的窗口下的不推', async () => {
-    const { sm, surfaces, request, flush } = await setup();
-    const room: Approval[] = [];
-    surfaces.webui
-      .attend(OWNER_QQ, { requested: a => void room.push(a), settled() {} }, { window: ROOM })
-      .presence(true);
-    const child = (await sm.createChildSession(ROOM)).id;
-    const dmChild = (await sm.createChildSession(OWNER_DM)).id;
-    request(child, { people: [OWNER_QQ], callId: 'room-child' });
-    request(dmChild, { people: [OWNER_QQ], callId: 'dm-child' });
-    await flush();
-    expect(room.map(a => a.callId)).toEqual(['room-child']);
   });
 
   it('队列按会话：根会话与它的子会话同时各请求一张，两张都推出，不互相排队', async () => {
@@ -1218,6 +1287,23 @@ describe('审批面的登记', () => {
         ok: true,
       },
     );
+    await vi.waitFor(() => expect(r.outcome).toMatchObject({ approved: true }));
+  });
+
+  it('带聊天窗口推送的审批面：审批服务不在时窗口里的应答回 unavailable；服务上线后不等应答就接上，窗口里的审批推给它', async () => {
+    const { app, surfaces, windows, request } = await setup({ chat: true });
+    vi.useRealTimers();
+    await app.plugins.disable(sessionServerPlugin.name);
+    expect(surfaces.chat.respond(OWNER_QQ, { approvalId: 'x', decision: 'approve', contentHash: 'h' })).toMatchObject({
+      ok: false,
+      refusal: 'unavailable',
+    });
+
+    await app.plugins.enable(sessionServerPlugin.name);
+    await pluginsSettled(app);
+    const r = request(ROOM, { people: [OWNER_QQ] });
+    await vi.waitFor(() => expect(windows.got).toHaveLength(1));
+    expect(surfaces.chat.respond(OWNER_QQ, answerOf(windows.got[0], 'approve'))).toEqual({ ok: true });
     await vi.waitFor(() => expect(r.outcome).toMatchObject({ approved: true }));
   });
 });

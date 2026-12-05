@@ -22,16 +22,18 @@ import { type Localized, localize } from '../../packages/schema-i18n/src/index.j
 // 收到的帧里除去服务端不渲染的原样数据，出现文字对象就抛错（判据与服务端同一个）。
 // ════════════════════════════════════════════════════════════
 
+/** 审批服务不在时的应答 */
+const UNAVAILABLE = { ok: false, refusal: 'unavailable', message: '审批服务不在' } as const;
+
 /** 不接审批服务的审批面：只看会话、不涉及审批的用例用它 */
 export const DETACHED_SURFACE: ApprovalSurface = {
   name: 'webui',
   attend: () => ({
     presence() {},
-    undelivered() {},
-    present: () => false,
-    respond: () => ({ ok: false, refusal: 'unavailable', message: '审批服务不在' }),
+    respond: () => UNAVAILABLE,
     leave() {},
   }),
+  respond: () => UNAVAILABLE,
 };
 
 const OWNER: Omit<SessionPeer, 'disconnect'> = {

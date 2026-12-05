@@ -1,10 +1,10 @@
 # @aalis/api-approval
 
-审批契约：模型发起、需要人批准的操作以审批对象的形式发起、推给在场的审批面、由能批的人应答、结算后回给发起方。不含服务实现，默认实现是 `@aalis/plugin-session-server`。
+审批契约：模型发起、需要人批准的操作以审批对象的形式发起、推给在场的客户端与发起它的聊天窗口、由能批的人应答、结算后回给发起方。不含服务实现，默认实现是 `@aalis/plugin-session-server`。
 
 ## 角色
 
-- `approvals`：服务描述符（服务名 `approvals`）。发起方调 `request(req, signal)` 等结算；审批面经绑定门面 `registerSurface(name)` 登记，随激活撤回，每个客户端 `attend` 一次，在场上报与应答都经它。
+- `approvals`：服务描述符（服务名 `approvals`）。发起方调 `request(req, signal)` 等结算；审批面经绑定门面 `registerSurface(name, windows?)` 登记，随激活撤回，每个客户端 `attend` 一次，在场上报与应答都经它；给了 `windows` 的另接着聊天窗口：聊天窗口发起的审批不判在场、一推出就推给它，窗口里的应答经审批面的 `respond(who, answer)`，带上回复的人。
 - `Approval`、`ApprovalRequest`、`ApprovalOutcome` 等：审批对象、请求与结局的类型。
 - `approval:created`、`approval:settled`：审批推给审批面、结算时发出的事件。
 - `sanitizeForCard(text)`：审批卡显示事实之前的清洗，各审批面共用；`clipForCard(text, limit)` 清洗并截断，交出开头、结尾与中间省略的字数，「省略 N 字」由审批面按读者语言写。

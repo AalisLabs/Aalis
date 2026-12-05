@@ -246,6 +246,7 @@ const REMOVED: Array<[string, string]> = [
   ['approvalPatchHidden', 'WebUI 审批卡上改动被整段不给时的说明：改动一律照给'],
   ['ANSWER_LIMIT', '聊天审批按长度猜不是应答：引用了审批消息的应答词不论长短都算'],
   ['quoteToAnswer', '聊天审批对没引用审批消息的应答词回「请引用」：没引用的一律是交给这一轮的普通消息'],
+  ['AttendScope', '审批面接入限定的聊天窗口：聊天窗口不判在场，改由登记审批面时给的 windows 推送覆盖，不按发言者接入'],
   ['SECRET_WORDS', '沙箱环境按名字里的词猜凭据：沙箱里的命令拿到完整的登录环境'],
   ['SECRET_SEGMENTS', '沙箱环境按名字的分段猜凭据：沙箱里的命令拿到完整的登录环境'],
   ['URL_WITH_PASSWORD', '沙箱环境按值里带密码的网址猜凭据：沙箱里的命令拿到完整的登录环境'],
@@ -737,6 +738,9 @@ const REMOVED_IN_PACKAGE: Array<[string, string, string]> = [
   ],
   // 常见的词，只在聊天审批里查
   ['plugin-chat-approval', 'ASKING', '聊天审批按结尾的问号猜是在问、不是应答：引用了审批消息的应答词照算'],
+  // 常见的词（会话协议的条目另有 undelivered），只在审批契约里查
+  ['api-approval', 'undelivered', '审批面的接入报某一张没送到：聊天窗口不判在场，没送达的不再补推'],
+  ['api-approval', 'present()', '审批面的接入问自己还算不算在场：聊天窗口不判在场，不再据它撤接入'],
   // 会话层不认识具体的设置项：设置项是各插件配置里写了 session 的字段，会话管理、会话设置、会话协议与会话服务的源码里不出现
   // 它们的键。只列字面上不会误撞的键（llm、think、persona 这类常用词在这些包里另有正当用法）
   ...[

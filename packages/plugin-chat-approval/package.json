@@ -12,7 +12,7 @@
     "url": "https://github.com/AalisLabs/Aalis/issues"
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
-  "description": "聊天审批：owner 的 IM 私聊与群窗口作审批面，只有她能批的推到她的私聊，别的审批发在发起它的群里，引用审批消息回复同意或拒绝",
+  "description": "聊天审批：IM 的聊天窗口作审批面，这个窗口发起的审批直接发在这里，引用审批消息回复同意或拒绝",
   "type": "module",
   "keywords": [
     "aalis",
@@ -29,7 +29,6 @@
   },
   "dependencies": {
     "@aalis/api-approval": "workspace:>=0.2.0 <1.0.0",
-    "@aalis/api-events": "workspace:>=0.1.0 <1.0.0",
     "@aalis/api-gateway": "workspace:>=0.10.0 <1.0.0",
     "@aalis/api-hooks": "workspace:>=0.3.0 <1.0.0",
     "@aalis/api-session-manager": "workspace:>=0.12.0 <1.0.0",
@@ -52,7 +51,6 @@
       ],
       "required": [
         "approvals",
-        "events",
         "gateway",
         "hooks",
         "lifecycle",

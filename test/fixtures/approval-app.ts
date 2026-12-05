@@ -5,8 +5,8 @@ import { expect, vi } from 'vitest';
 import {
   type Approval,
   type ApprovalAnswer,
+  type ApprovalSink,
   type ApprovalSurface,
-  type AttendScope,
   approvals,
 } from '../../packages/api-approval/src/index.js';
 import { authority } from '../../packages/api-authority/src/index.js';
@@ -33,8 +33,8 @@ import { seedRooms } from './rooms.js';
 import { client } from './session-client.js';
 
 // ════════════════════════════════════════════════════════════
-// 审批用例的宿主：真的工具注册表、权限插件、会话管理与会话服务。非 owner 的应答面是测试审批面 chat 上的接入（限定群窗口或机器人
-// 账号），owner 的 WebUI 是一条在场的会话协议连接。用完由 closeApprovalApps 收拾（放进 afterEach）。
+// 审批用例的宿主：真的工具注册表、权限插件、会话管理与会话服务。聊天窗口是测试审批面 chat 的聊天窗口推送（房间里发起的审批都
+// 推到这里，窗口里的应答带上回复的人），owner 的 WebUI 是一条在场的会话协议连接。用完由 closeApprovalApps 收拾（放进 afterEach）。
 // ════════════════════════════════════════════════════════════
 
 type Identity = { platform: string; userId: string };
@@ -48,13 +48,13 @@ export async function closeApprovalApps(): Promise<void> {
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
 }
 
-const surfacesPlugin = (out: { webui?: ApprovalSurface; chat?: ApprovalSurface }) =>
+const surfacesPlugin = (out: { webui?: ApprovalSurface; chat?: ApprovalSurface }, windows: ApprovalSink) =>
   definePlugin({
     name: '@test/surfaces',
     uses: { approvals: optional(approvals) },
     apply: ({ approvals }) => {
       out.webui = approvals.use.registerSurface('webui');
-      out.chat = approvals.use.registerSurface('chat');
+      out.chat = approvals.use.registerSurface('chat', windows);
     },
   });
 
@@ -66,7 +66,7 @@ export const answerOf = (approval: Approval, decision: ApprovalAnswer['decision'
   note,
 });
 
-/** 等这个接入收到第 n 张卡 */
+/** 等推到这里的第 n 张卡 */
 export async function cardOf(attendee: { requested: Approval[] }, n = 1): Promise<Approval> {
   await vi.waitFor(() => expect(attendee.requested).toHaveLength(n));
   return attendee.requested[n - 1];
@@ -99,6 +99,8 @@ export async function approvalApp({
   host.provide.use(storage, memoryStorage(new Map(), home));
   await seedRooms(host.memory.use, Object.fromEntries(rooms.map(id => [id, undefined])));
   const out: { webui?: ApprovalSurface; chat?: ApprovalSurface } = {};
+  /** 推到聊天窗口的审批 */
+  const requested: Approval[] = [];
   for (const plugin of [
     ...before,
     toolsPlugin,
@@ -110,7 +112,7 @@ export async function approvalApp({
   ]) {
     await app.plugin(plugin, {});
   }
-  await app.plugin(surfacesPlugin(out));
+  await app.plugin(surfacesPlugin(out, { requested: approval => void requested.push(approval), settled() {} }));
   const { chat, webui: webuiSurface } = out;
   if (!chat || !webuiSurface) throw new Error('审批面没登记上');
 
@@ -121,19 +123,11 @@ export async function approvalApp({
   await conn.init();
   await conn.call('presence/update', { active: true });
 
-  /** 在审批面 chat 上接入一个客户端，上报在场 */
-  const attend = (who: Identity, scope?: AttendScope) => {
-    const requested: Approval[] = [];
-    const settled: string[] = [];
-    const attendance = chat.attend(
-      who,
-      { requested: approval => requested.push(approval), settled: id => settled.push(id) },
-      scope,
-    );
-    attendance.presence(true);
-    const answer = (approval: Approval, decision: ApprovalAnswer['decision'], note?: string) =>
-      attendance.respond(answerOf(approval, decision, note));
-    return { requested, settled, attendance, answer };
+  /** 聊天窗口：推到这里的审批；answer 是 who 在窗口里引用回复的应答 */
+  const window = {
+    requested,
+    answer: (who: Identity, approval: Approval, decision: ApprovalAnswer['decision']) =>
+      chat.respond(who, answerOf(approval, decision)),
   };
 
   let seq = 0;
@@ -149,5 +143,5 @@ export async function approvalApp({
   };
 
   const webuiCards = (): Approval[] => conn.notifications('approval/requested').map(p => p.approval);
-  return { app, host, attend, execute, conn, webuiCards, state };
+  return { app, host, window, execute, conn, webuiCards, state };
 }

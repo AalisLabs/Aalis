@@ -1,14 +1,14 @@
 // ════════════════════════════════════════════════════════════
-// 审批（契约见 @aalis/api-approval）：发起、在场、排队、应答核验、结算、回给模型的话与审计。
+// 审批（契约见 @aalis/api-approval）：发起、推送、在场、排队、应答核验、结算、回给模型的话与审计。
 //
-// 审批只有一种，发起方给出这一张谁能批（canAnswer）与卡上写的要什么人批；能不能出卡由发起方判，这里只管在场与之后的事。
-// 推给谁、算谁在场、认谁的应答是一条规则：客户端的身份能批这一张，且它的接入覆盖这张审批：没限定的（WebUI、终端）全部覆盖；
-// 限定了聊天窗口的覆盖根会话是这个窗口的（连同它的子会话）。最近一次活动在 10 分钟内、或推给它的卡还没结的算在场；上报离开时
-// 推给它、还没结的卡对它算没收到，报某一张没送到时只这一张对它算没收到，变为在场时补推。发起时没人在场直接拒绝。同一会话的
-// 审批排队，一次只推出一张卡，等待从推出那一刻算起；不设频率上限。子会话里的审批对象带来源链（根会话以下的各级子会话）。
-// 等满 60 秒、覆盖它的在场客户端都离开且 30 秒内没有回来、发起方撤卡、回合结束或中止、服务停止时结算。
-// 应答先答先得：已结算的一律回已结算；还在等的，id 由本服务签发、归这个接入覆盖（否则不认识），应答人能批这一张（这一轮
-// 恰好一个人时他拒绝自己这张除外，算撤卡），内容哈希一致。
+// 审批只有一种，发起方给出这一张谁能批（canAnswer）与卡上写的要什么人批；能不能出卡由发起方判，这里只管推送与之后的事。
+// 推给谁、算谁在场看接入：客户端（WebUI、终端）覆盖全部，身份能批这一张、在场的才推、才算；最近一次活动在 10 分钟内、或推给它的
+// 卡还没结的算在场，上报离开时推给它、还没结的卡对它算没收到，变为在场时补推。聊天窗口那一份（登记审批面时给了 windows 的）
+// 覆盖根会话是聊天窗口的审批（连同它的子会话），不看谁、不判在场：一推出就推，接上时补推，这些审批因此一直有覆盖。发起时没有
+// 覆盖它的在场接入直接拒绝。同一会话的审批排队，一次只推出一张卡，等待从推出那一刻算起；不设频率上限。子会话里的审批对象带
+// 来源链（根会话以下的各级子会话）。等满 60 秒、覆盖它的在场接入都离开且 30 秒内没有回来、发起方撤卡、回合结束或中止、服务停止时结算。
+// 应答先答先得：已结算的一律回已结算；还在等的，id 由本服务签发、归这个接入覆盖（否则不认识），应答人（客户端的身份，聊天窗口里
+// 是回复的人）能批这一张（这一轮恰好一个人时他拒绝自己这张除外，算撤卡），内容哈希一致。
 // 请求与决定成对追加到数据目录的 state/audit/approvals.jsonl，不进模型上下文；每个结算另记一行 info 日志（会话、工具、结局、原因）。
 // ════════════════════════════════════════════════════════════
 
@@ -19,17 +19,18 @@ import { appendFile, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type {
   Approval,
+  ApprovalAnswer,
   ApprovalAttendance,
   ApprovalFacts,
   ApprovalIdentity,
   ApprovalOutcome,
   ApprovalRefusal,
   ApprovalRequest,
+  ApprovalResponse,
   ApprovalService,
   ApprovalSettlement,
   ApprovalSink,
   ApprovalSource,
-  AttendScope,
   SettledState,
   SurfaceBinding,
 } from '@aalis/api-approval';
@@ -48,7 +49,7 @@ const APPROVAL_WAIT_MS = 60_000;
 /** 客户端最近一次活动在这段时间内算在场 */
 const PRESENCE_WINDOW_MS = 10 * 60_000;
 /**
- * 等待中在场的客户端全部离开（断开或转为不在场）之后，再等这么久才按没人在场结算：手机切到别的应用、锁屏，
+ * 等待中覆盖它的在场接入全部离开（客户端断开或转为不在场）之后，再等这么久才按没人在场结算：手机切到别的应用、锁屏，
  * 桌面上切一下标签页，都会让连接挂起或页面转为不可见，回来时重连、重报在场，卡片照常等着。不延长总的等待时限
  */
 const ABSENCE_GRACE_MS = 30_000;
@@ -64,22 +65,19 @@ interface SurfaceRecord {
 
 interface Attendee {
   surface: SurfaceRecord;
-  who: ApprovalIdentity;
+  /** 客户端的身份；聊天窗口那一份没有：推给它不看谁，应答各带回复的人 */
+  who?: ApprovalIdentity;
   sink: ApprovalSink;
-  /** 接入时的限定：只覆盖限定的那些审批；没有即覆盖全部 */
-  scope?: AttendScope;
-  /** 在场到这个时刻为止；离开或从没上报过活动为 0 */
+  /** 客户端在场到这个时刻为止；离开或从没上报过活动为 0 */
   until: number;
-  /** 推给它、还没结、它也没上报过离开或没送到的：有就算它在场 */
+  /** 推给它、还没结、它也没上报过离开的：有就算客户端在场 */
   held: Set<Pending>;
-  /** 推给它、它报了没送到的：它不因这些算在场，变为在场时补推 */
-  missed: Set<Pending>;
 }
 
 interface Pending {
   id: string;
   req: ApprovalRequest;
-  /** 所在会话的根会话：限定了聊天窗口的接入按它的 id 认 */
+  /** 所在会话的根会话：是不是聊天窗口，来源链 */
   root?: SessionRoot;
   signal?: AbortSignal;
   /** 发起的时刻，等待时长从这里算 */
@@ -98,9 +96,9 @@ interface Pending {
 /** 工具卡认审批用的几项：推出的审批对象，或发起时就结算、没有对象的请求 */
 type ApprovalRef = Pick<Approval, 'id' | 'sessionId' | 'turnId' | 'callId'>;
 
-/** 会话的根会话的 id；会话在它以下时另带来源链（审批对象的 chain） */
+/** 会话的根会话：是不是聊天窗口（记了聊天窗口的根会话）；会话在它以下时另带来源链（审批对象的 chain） */
 interface SessionRoot {
-  id: string;
+  window: boolean;
   chain?: Approval['chain'];
 }
 
@@ -174,7 +172,7 @@ export function createApprovals(deps: ApprovalDeps) {
   const queues = new Map<string, Pending[]>();
   /** 最近结算的审批 id */
   const settledIds = createBoundedMap<string, true>({ max: SETTLED_MEMORY });
-  /** 每个会话从什么时候起推出的审批没有覆盖它的在场客户端：这个会话的重连宽限从这一刻算 */
+  /** 每个会话从什么时候起推出的审批没有覆盖它的在场接入：这个会话的重连宽限从这一刻算 */
   const uncoveredSince = new Map<string, number>();
   /** 定在最早到期的那个会话的宽限上：有没了覆盖的会话时才有 */
   let grace: ReturnType<typeof setTimeout> | undefined;
@@ -201,20 +199,21 @@ export function createApprovals(deps: ApprovalDeps) {
     }
   }
 
-  /** 接入覆盖这张：没限定的全部覆盖；限定了聊天窗口的覆盖根会话是这个窗口的 */
-  const covers = ({ scope }: Attendee, { root }: Pending) => scope === undefined || root?.id === scope.window;
+  /** 接入覆盖这张：客户端覆盖全部；聊天窗口那一份覆盖根会话是聊天窗口的 */
+  const covers = ({ who }: Attendee, { root }: Pending) => who !== undefined || root?.window === true;
   /** 这一轮恰好一个人时是他：可以拒绝自己这张，算撤卡；几个人或没有人的一轮没有这样的人 */
-  const initiates = ({ who }: Attendee, { req }: Pending) => {
+  const initiates = (who: ApprovalIdentity, { req }: Pending) => {
     const one = onePerson(req.people);
     return one?.platform === who.platform && one.userId === who.userId;
   };
   /**
-   * 推给谁、算谁在场、认谁的应答都看这一条：接入覆盖这张，且客户端的身份能批（不能批的，推给它、算它在场都只会让审批空等）。
-   * canAnswer 是发起方交来的回调，取消信号的 abort 监听与定时器回调里也会经这里调到它，那里抛出去就是未捕获异常：
+   * 推给谁、算谁在场都看这一条：接入覆盖这张，且客户端的身份能批（不能批的，推给它、算它在场都只会让审批空等；聊天窗口那一份
+   * 不看谁）。canAnswer 是发起方交来的回调，取消信号的 abort 监听与定时器回调里也会经这里调到它，那里抛出去就是未捕获异常：
    * 抛错按不能批算，只告警
    */
   const attends = (attendee: Attendee, pending: Pending) => {
     if (!covers(attendee, pending)) return false;
+    if (attendee.who === undefined) return true;
     try {
       return pending.req.canAnswer(attendee.who);
     } catch (err) {
@@ -222,14 +221,13 @@ export function createApprovals(deps: ApprovalDeps) {
       return false;
     }
   };
-  /** 它此刻在场：最近一次活动在时限内，或推给它的卡还没结 */
-  const isPresent = (attendee: Attendee, now: number) => now < attendee.until || attendee.held.size > 0;
-  /** 此刻在场、覆盖这张、没报过这张没送到的客户端 */
+  /** 它此刻在场：聊天窗口那一份一直在场；客户端最近一次活动在时限内，或推给它的卡还没结 */
+  const isPresent = (attendee: Attendee, now: number) =>
+    attendee.who === undefined || now < attendee.until || attendee.held.size > 0;
+  /** 此刻在场、覆盖这张的接入 */
   const present = (now: number, pending: Pending) =>
     [...surfaces].flatMap(surface =>
-      [...surface.attendees].filter(
-        attendee => isPresent(attendee, now) && !attendee.missed.has(pending) && attends(attendee, pending),
-      ),
+      [...surface.attendees].filter(attendee => isPresent(attendee, now) && attends(attendee, pending)),
     );
   /** 已推出、还没结的 */
   const shown = () => [...queues.values()].flatMap(queue => (queue[0]?.approval ? [queue[0]] : []));
@@ -249,9 +247,9 @@ export function createApprovals(deps: ApprovalDeps) {
   }
 
   /**
-   * 在场或推出的审批有变：按会话记下推出的审批从什么时候起没有覆盖它的在场客户端，有了覆盖或队列空了即撤（队首刚结、下一张
+   * 在场或推出的审批有变：按会话记下推出的审批从什么时候起没有覆盖它的在场接入，有了覆盖或队列空了即撤（队首刚结、下一张
    * 还没推出的那一拍照旧记着）；宽限的计时器定在最早到期的会话上。覆盖推出的审批的在场客户端都拿着它，不会到时失效，
-   * 只在离开、断开、登记撤回与报没送到（undelivered）时变
+   * 只在离开、断开与登记撤回时变
    */
   function recheck(): void {
     const now = Date.now();
@@ -283,7 +281,7 @@ export function createApprovals(deps: ApprovalDeps) {
     pending: Pending,
     state: SettledState,
     source: ApprovalSource,
-    by?: { attendee: Attendee; note?: string },
+    by?: { who: ApprovalIdentity; surface: SurfaceRecord; note?: string },
   ): void {
     pending.offAbort?.();
     clearTimeout(pending.timer);
@@ -293,14 +291,13 @@ export function createApprovals(deps: ApprovalDeps) {
     if (index >= 0) queue.splice(index, 1);
     if (queue.length === 0) queues.delete(sessionId);
     const now = Date.now();
-    const settlement: ApprovalSettlement = { state, source, at: now, ...(by && { by: by.attendee.who }) };
+    const settlement: ApprovalSettlement = { state, source, at: now, ...(by && { by: by.who }) };
     const approval = pending.approval;
     if (approval) {
       approval.state = state;
       settledIds.set(approval.id, true);
       for (const attendee of pending.delivered) {
         attendee.held.delete(pending);
-        attendee.missed.delete(pending);
         if (attendee.surface.attendees.has(attendee))
           tell('结算', () => attendee.sink.settled(approval.id, settlement));
       }
@@ -319,8 +316,8 @@ export function createApprovals(deps: ApprovalDeps) {
       state,
       source,
       ...(by && {
-        responder: by.attendee.who,
-        surface: { name: by.attendee.surface.name, plugin: by.attendee.surface.registrant },
+        responder: by.who,
+        surface: { name: by.surface.name, plugin: by.surface.registrant },
         note: by.note,
       }),
       waitedMs: now - pending.at,
@@ -339,7 +336,7 @@ export function createApprovals(deps: ApprovalDeps) {
     recheck();
   }
 
-  /** 队首推给覆盖它的在场客户端；排队期间发起方不要了的、已经没有这样的客户端又不在这个会话的宽限内的，直接结算 */
+  /** 队首推给覆盖它的在场接入；排队期间发起方不要了的、已经没有这样的接入又不在这个会话的宽限内的，直接结算 */
   function show(pending: Pending): void {
     const withdrawn = withdrawnBy(pending);
     if (withdrawn) {
@@ -449,44 +446,37 @@ export function createApprovals(deps: ApprovalDeps) {
     });
   }
 
-  function attendance(attendee: Attendee): ApprovalAttendance {
+  /** 经接入 attendee（没有即不认任何还在等的）应答，应答人是 who */
+  function respond(attendee: Attendee | undefined, who: ApprovalIdentity, answer: ApprovalAnswer): ApprovalResponse {
     const refuse = (refusal: ApprovalRefusal, message: TextRef) => ({ ok: false as const, refusal, message });
+    const pending = attendee && shown().find(p => p.id === answer.approvalId && covers(attendee, p));
+    if (!attendee || !pending?.approval) {
+      // 已经结了的一律回已结算，不看覆盖：id 是本服务签发的随机串，接入只拿得到推给它的，回已结算不泄露什么
+      return settledIds.get(answer.approvalId)
+        ? refuse('approval-settled', t('approvalSettled'))
+        : refuse('not-found', t('noSuchApproval', { id: answer.approvalId }));
+    }
+    const withdraws = answer.decision === 'deny' && initiates(who, pending);
+    if (!withdraws && !pending.req.canAnswer(who)) return refuse('forbidden', t('responderCannotAnswer'));
+    if (answer.contentHash !== pending.approval.contentHash) return refuse('hash-mismatch', t('contentHashMismatch'));
+    settle(pending, answer.decision === 'approve' ? 'approved' : 'denied', 'answer', {
+      who,
+      surface: attendee.surface,
+      note: answer.note,
+    });
+    return { ok: true };
+  }
+
+  function attendance(attendee: Attendee, who: ApprovalIdentity): ApprovalAttendance {
     return {
       presence(active) {
         attendee.until = active ? Date.now() + PRESENCE_WINDOW_MS : 0;
-        // 变为在场：补推它覆盖的、还没结、它没拿着的审批（含报过没送到的）；离开：推给它、还没结的对它算没收到
-        if (active) {
-          attendee.missed.clear();
-          for (const pending of shown()) deliver(pending, attendee);
-        } else attendee.held.clear();
+        // 变为在场：补推它覆盖的、还没结、它没拿着的审批；离开：推给它、还没结的对它算没收到
+        if (active) for (const pending of shown()) deliver(pending, attendee);
+        else attendee.held.clear();
         recheck();
       },
-      undelivered(approvalId) {
-        const pending = [...attendee.held].find(p => p.id === approvalId);
-        if (!pending) return;
-        attendee.held.delete(pending);
-        attendee.missed.add(pending);
-        recheck();
-      },
-      present: () => isPresent(attendee, Date.now()),
-      respond(answer) {
-        const pending = shown().find(p => p.id === answer.approvalId && covers(attendee, p));
-        if (!pending?.approval) {
-          // 已经结了的一律回已结算，不看覆盖：id 是本服务签发的随机串，接入只拿得到推给它的，回已结算不泄露什么
-          return settledIds.get(answer.approvalId)
-            ? refuse('approval-settled', t('approvalSettled'))
-            : refuse('not-found', t('noSuchApproval', { id: answer.approvalId }));
-        }
-        const withdraws = answer.decision === 'deny' && initiates(attendee, pending);
-        if (!withdraws && !pending.req.canAnswer(attendee.who)) return refuse('forbidden', t('responderCannotAnswer'));
-        if (answer.contentHash !== pending.approval.contentHash)
-          return refuse('hash-mismatch', t('contentHashMismatch'));
-        settle(pending, answer.decision === 'approve' ? 'approved' : 'denied', 'answer', {
-          attendee,
-          note: answer.note,
-        });
-        return { ok: true };
-      },
+      respond: answer => respond(attendee, who, answer),
       leave() {
         attendee.surface.attendees.delete(attendee);
         recheck();
@@ -494,15 +484,23 @@ export function createApprovals(deps: ApprovalDeps) {
     };
   }
 
-  function attachSurface(name: string, registrant: string): SurfaceBinding {
+  function attachSurface(name: string, registrant: string, windows?: ApprovalSink): SurfaceBinding {
     const surface: SurfaceRecord = { name, registrant, attendees: new Set() };
     surfaces.add(surface);
+    const join = (sink: ApprovalSink, who?: ApprovalIdentity): Attendee => {
+      const attendee: Attendee = { surface, who, sink, until: 0, held: new Set() };
+      surface.attendees.add(attendee);
+      return attendee;
+    };
+    // 聊天窗口那一份：接上时补推还没结的、根会话是聊天窗口的审批
+    const window = windows && join(windows);
+    if (window) {
+      for (const pending of shown()) deliver(pending, window);
+      recheck();
+    }
     return {
-      attend(who, sink, scope) {
-        const attendee: Attendee = { surface, who, sink, scope, until: 0, held: new Set(), missed: new Set() };
-        surface.attendees.add(attendee);
-        return attendance(attendee);
-      },
+      attend: (who, sink) => attendance(join(sink, who), who),
+      respond: (who, answer) => respond(window, who, answer),
       detach() {
         surfaces.delete(surface);
         surface.attendees.clear();

@@ -1,37 +1,32 @@
 // ════════════════════════════════════════════════════════════
-// 聊天审批：IM 里的审批面（登记名 chat），只有聊天窗口一种接入，群与私聊同一条规则：每个（窗口此刻的根会话，发言者）一份，
-// 限定这个根会话。他在这个窗口里亲手说话即在场（点没点名都算），最近 10 分钟说过话的才算；这个窗口发起的审批（连同它的子会话
-// 里的）、他能批的发在这个窗口里，同一张只发一条。卡不转发到别的窗口。
+// 聊天审批：IM 里的审批面（登记名 chat），接着聊天窗口，群与私聊同一条规则：这个窗口发起的审批（连同它的子会话里的）一推出
+// 就发在这个窗口里，不看那里有谁、谁最近说过话，不论要什么人批；同一张只发一条，不转发到别的窗口。
 // 卡上写工具、谁要的、要什么人批、原因，子会话里的另写一行是哪个子任务（审批对象的来源链），再列事实。
-// 引用那条审批消息回复「同意」或「拒绝 原因」即结，这一轮的那个人回复「拒绝」撤掉自己这张；回复不交给 agent。发消息与认引用
-// 都按聊天窗口（平台、机器人账号、窗口），不按会话 id：那里的会话删掉之后，经会话管理按地址找或建的会话接着用。审批服务说接入
-// 已不在场时撤掉，再说话时重建。只经契约组合，不认平台：窗口取会话表记下的聊天窗口，引用取投递结果里的平台消息 id。
+// 在这个窗口里亲手引用那条审批消息回复「同意」或「拒绝 原因」即结，应答带上回复的人，由审批服务核他能不能批；这一轮的那个人
+// 回复「拒绝」撤掉自己这张；回复不交给 agent。发消息与认引用都按聊天窗口（平台、机器人账号、窗口），不按会话 id：那里的会话
+// 删掉之后，经会话管理按地址找或建的会话接着用。只经契约组合，不认平台：窗口取会话表记下的聊天窗口，引用取投递结果里的平台消息 id。
 // ════════════════════════════════════════════════════════════
 
 import {
   type Approval,
-  type ApprovalAttendance,
   type ApprovalIdentity,
-  type AttendScope,
   approvals,
   clipForCard,
   paramsForCard,
   sanitizeForCard,
 } from '@aalis/api-approval';
-import { events } from '@aalis/api-events';
 import { gateway, INBOUND_PHASE } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
-import { type RoomAddress, roomAddressOf, roomKey, sessionManager } from '@aalis/api-session-manager';
+import { type RoomAddress, roomAddressOf, roomKey, rootSessionOf, sessionManager } from '@aalis/api-session-manager';
 import { type BoundOf, definePlugin, lifecycle, logger, optional } from '@aalis/core';
 import { type TextRef, textLines, toSource } from '@aalis/schema-i18n';
 import { AT_SELF_PATTERN, awaitDelivery, type IncomingMessage, type OutgoingMessage } from '@aalis/schema-message';
 import { createBoundedMap } from '@aalis/util-bounded-map';
 import { t } from './texts.js';
 
-// 会话管理缺席时认不出聊天窗口：不接入、不推
+// 会话管理缺席时认不出聊天窗口：不发、不认应答
 const uses = {
   approvals,
-  events,
   gateway,
   hooks,
   lifecycle,
@@ -135,55 +130,24 @@ export default definePlugin({
   apply: runChatApproval,
 });
 
-/**
- * 一条消息的投递：送达（带平台给的消息 id）、确定没送达，或结果未知（发出去了没等到平台确认，可能已经送达：不能当没送达，
- * 也不重发）
- */
-type Delivery = { state: 'delivered'; messageIds: string[] } | { state: 'failed' | 'unknown' };
-
-/** 推到一处、还没结的一张审批 */
+/** 推到聊天窗口、还没结的一张审批 */
 interface Shown {
   approval: Approval;
-  /** 投递的结果：还在发时没有 */
-  sent?: Delivery['state'];
-}
-
-/** 一个身份在一处的接入 */
-interface Attendee {
-  attendance: ApprovalAttendance;
-  /** 推给它、还没结的审批 id：哪张发不出去就对拿着它的接入报这一张没送到；不空时这份接入不撤 */
-  held: Set<string>;
-}
-
-/** 发审批消息的一处：一个聊天窗口 */
-interface Place {
-  /** 聊天窗口的地址：往这里发消息时按它找或建会话，引用按它认 */
+  /** 发起它的根会话记下的聊天窗口：审批消息与之后的话都发到这里 */
   address: RoomAddress;
-  /** 此刻在这里接入的限定：这个窗口此刻的根会话 id（那里的会话删掉、另建之后换成新的，之前的接入不再在场时撤掉） */
-  scope: AttendScope;
-  /** 推到这里、还没结的审批：同一张在这里只发一条 */
-  shown: Map<string, Shown>;
-  /** 这里的接入，每个（根会话，发言者）一份 */
-  attendees: Map<string, Attendee>;
+  /** 平台确认收下了审批消息 */
+  delivered?: true;
 }
 
-function runChatApproval({ approvals, events, gateway, hooks, lifecycle, logger, sessionManager }: Caps): void {
+function runChatApproval({ approvals, gateway, hooks, lifecycle, logger, sessionManager }: Caps): void {
   const { signal } = lifecycle.use;
-  const surface = approvals.use.registerSurface('chat');
-  /** 聊天窗口，按地址：那里的会话删掉、另建之后还是这一处 */
-  const windows = new Map<string, Place>();
+  /** 推到聊天窗口、还没结的审批，按审批 id */
+  const shown = new Map<string, Shown>();
   /** 审批消息的平台消息 id（按聊天窗口）→ 那张审批的 id */
   const quoted = createBoundedMap<string, string>({ max: MEMORY });
   /** 应答过的入站消息 id（按聊天窗口） */
   const answered = createBoundedMap<string, true>({ max: MEMORY });
   const keyOf = (address: RoomAddress, messageId: string) => `${roomKey(address)}\n${messageId}`;
-  const whoKey = ({ platform, userId }: ApprovalIdentity) => `${platform}\n${userId}`;
-  const placeOf = (address: RoomAddress, scope: AttendScope): Place => ({
-    address,
-    scope,
-    shown: new Map(),
-    attendees: new Map(),
-  });
 
   /**
    * 亲手发这条消息的人：不带 source 的消息的发言者。不带 source 的消息不带 people（触发器不给没点名的话回填身份），按发言者认
@@ -194,184 +158,118 @@ function runChatApproval({ approvals, events, gateway, hooks, lifecycle, logger,
   }
 
   /**
-   * 这条消息所在的聊天窗口这一处：会话是 IM 房间的根会话（只有它们记聊天窗口，群与私聊一样），消息从它的出生平台来（从 WebUI
-   * 往群里插话的不是在窗口里说的）。不是在聊天窗口里说的没有。那里的会话删掉、另建之后还是这一处，接入的限定换成此刻的根会话
+   * 这条消息所在的聊天窗口：会话是 IM 房间的根会话（只有它们记聊天窗口，群与私聊一样），消息从它的出生平台来（从 WebUI
+   * 往群里插话的不是在窗口里说的）。不是在聊天窗口里说的没有
    */
-  function windowOf({ sessionId, platform: from }: IncomingMessage): Place | undefined {
+  function windowOf({ sessionId, platform: from }: IncomingMessage): RoomAddress | undefined {
     const room = sessionManager.present ? sessionManager.use.getSession(sessionId) : undefined;
     const address = roomAddressOf(room);
-    if (!address || address.platform !== from) return undefined;
-    const key = roomKey(address);
-    const known = windows.get(key);
-    if (!known) {
-      const place = placeOf(address, { window: sessionId });
-      windows.set(key, place);
-      return place;
-    }
-    if (known.scope.window !== sessionId) known.scope = { window: sessionId };
-    return known;
+    return address?.platform === from ? address : undefined;
   }
 
-  /** 发一句到这一处，本插件开始关之后不发、不再等回执（关闭时那一句直接用 post） */
-  const send = (place: Place, text: TextRef) => post(place, text, signal);
+  /** 审批所在会话的根会话记下的聊天窗口；会话管理不在、会话不在表里时没有 */
+  function addressOf({ sessionId }: Approval): RoomAddress | undefined {
+    if (!sessionManager.present) return undefined;
+    const sm = sessionManager.use;
+    return roomAddressOf(rootSessionOf(sm.getSession(sessionId), id => sm.getSession(id)));
+  }
+
+  /** 发一句到这个聊天窗口，本插件开始关之后不发、不再等回执（关闭时那一句直接用 post） */
+  const send = (address: RoomAddress, text: TextRef) => post(address, text, signal);
 
   /**
-   * 发一句到这一处：宿主提示，正文按纯文字发，网关按会话的语言渲染；交回投递结果，不抛。发到这个聊天窗口此刻的会话，还没有
-   * 会话（那里的会话删掉了）就经会话管理按地址找或建，等它落定再发。给了 until 的，它断开之后不发、不再等回执；网关或会话管理
-   * 不在、建不了会话、没有适配器接手、发送或回执出错的是没送达；等满时限、等的时候 until 断开、适配器报结果未知的是结果未知
+   * 发一句到这个聊天窗口：宿主提示，正文按纯文字发，网关按会话的语言渲染；送达时交回平台给的消息 id（没给时为空），没送达或结果
+   * 未知时交回 undefined，不抛。发到这个聊天窗口此刻的会话，还没有会话（那里的会话删掉了）就经会话管理按地址找或建，等它落定再发。
+   * 给了 until 的，它断开之后不发、不再等回执
    */
-  async function post(place: Place, text: TextRef, until?: AbortSignal): Promise<Delivery> {
-    if (until?.aborted || !gateway.present || !sessionManager.present) return { state: 'failed' };
+  async function post(address: RoomAddress, text: TextRef, until?: AbortSignal): Promise<string[] | undefined> {
+    if (until?.aborted || !gateway.present || !sessionManager.present) return undefined;
     try {
-      const { id } = sessionManager.use.openRoom(place.address);
-      if (!(await sessionManager.use.roomSettled(id)) || until?.aborted) return { state: 'failed' };
+      const { id } = sessionManager.use.openRoom(address);
+      if (!(await sessionManager.use.roomSettled(id)) || until?.aborted) return undefined;
       const message: OutgoingMessage = {
         content: toSource(text),
         text,
         sessionId: id,
-        platform: place.address.platform,
+        platform: address.platform,
         source: 'system',
       };
       await gateway.use.dispatchOutbound(message);
-      if (!message.delivery) return { state: 'failed' };
+      if (!message.delivery) return undefined;
       const result = await awaitDelivery(message.delivery, until);
-      if (result?.ok) return { state: 'delivered', messageIds: result.messageIds ?? [] };
-      return { state: result && !result.unconfirmed ? 'failed' : 'unknown' };
+      return result?.ok ? (result.messageIds ?? []) : undefined;
     } catch (err) {
       logger.use.warn('聊天审批发消息出错:', err);
-      return { state: 'failed' };
+      return undefined;
     }
   }
 
   /**
-   * 推一张审批：发到这一处的聊天窗口（发起它的根会话所在的窗口，不按审批所在的会话找）。确定没送达时这里的人看不到它：
-   * 这张还在等就对拿着它的接入报这一张没送到，审批服务只把这一张对它们算没收到（推给它们的别的照旧），他们再说话时补推。结果未知的
-   * 可能已经送达：不报、不补推，只是认不出引用它的回复。送达且平台给了消息 id 才认得出引用它的回复；不给时补一句这里无法应答。
-   * 送达之前已经结了的只记下消息 id（引用它的回复回「已经处理过」）
+   * 推一张审批：发到它的聊天窗口（发起它的根会话所在的窗口）。没送达、结果未知的不重发：那里的人可能看不到它，在 WebUI 或终端
+   * 处理，否则等满时限过期。送达且平台给了消息 id 才认得出引用它的回复；不给时补一句这里无法应答。送达之前已经结了的只记下消息
+   * id（引用它的回复回「已经处理过」）
    */
-  async function push(place: Place, shown: Shown): Promise<void> {
-    const { approval } = shown;
-    const delivery = await send(place, requestText(approval, Date.now()));
-    shown.sent = delivery.state;
-    const waiting = place.shown.get(approval.id) === shown;
-    if (delivery.state === 'failed' && waiting) {
-      for (const attendee of place.attendees.values()) {
-        if (attendee.held.has(approval.id)) attendee.attendance.undelivered(approval.id);
-      }
-    }
-    if (delivery.state !== 'delivered') return;
-    for (const id of delivery.messageIds) quoted.set(keyOf(place.address, id), approval.id);
-    if (waiting && delivery.messageIds.length === 0) await send(place, t('answerElsewhere'));
+  async function push(entry: Shown): Promise<void> {
+    const { approval, address } = entry;
+    const messageIds = await send(address, requestText(approval, Date.now()));
+    if (!messageIds) return;
+    entry.delivered = true;
+    for (const id of messageIds) quoted.set(keyOf(address, id), approval.id);
+    if (shown.get(approval.id) === entry && messageIds.length === 0) await send(address, t('answerElsewhere'));
   }
 
-  /** 他在这一处此刻的限定下的接入，没有就建 */
-  function attendeeOf(place: Place, who: ApprovalIdentity): Attendee {
-    const { scope } = place;
-    const key = `${whoKey(who)}\n${scope.window}`;
-    const known = place.attendees.get(key);
-    if (known) return known;
-    const held = new Set<string>();
-    const attendee: Attendee = {
-      held,
-      attendance: surface.attend(
-        who,
-        {
-          requested: approval => {
-            held.add(approval.id);
-            // 同一张在这里只发一条：推给这里别的接入的与补推的同一张，送达过的、结果未知的与还在发的不再发，确定没送达的重发
-            const posted = place.shown.get(approval.id);
-            if (posted && posted.sent !== 'failed') return;
-            const entry: Shown = { approval };
-            place.shown.set(approval.id, entry);
-            push(place, entry).catch(err => logger.use.warn('聊天审批推送审批出错:', err));
-          },
-          settled: (approvalId, { state }) => {
-            held.delete(approvalId);
-            const entry = place.shown.get(approvalId);
-            place.shown.delete(approvalId);
-            // 只给送达过的、只在过期与撤销时说一句（这里的每份接入都收到同一个结算，只说一次）：在这里回的与在别处处理的，
-            // 回合自己的回复会说明结果；撤销的（回合被停下、会话被删、/clear）那一轮不一定有回复
-            if (entry?.sent === 'delivered' && (state === 'expired' || state === 'cancelled'))
-              void send(place, t(state, { tool: sanitizeForCard(entry.approval.tool) }));
-          },
-        },
-        scope,
-      ),
-    };
-    place.attendees.set(key, attendee);
-    return attendee;
-  }
+  // 根会话是聊天窗口的审批一推出就推到这里
+  const surface = approvals.use.registerSurface('chat', {
+    requested: approval => {
+      const address = addressOf(approval);
+      if (!address) return;
+      const entry: Shown = { approval, address };
+      shown.set(approval.id, entry);
+      push(entry).catch(err => logger.use.warn('聊天审批推送审批出错:', err));
+    },
+    settled: (approvalId, { state }) => {
+      const entry = shown.get(approvalId);
+      shown.delete(approvalId);
+      // 只给送达过的、只在过期与撤销时说一句：在这里回的与在别处处理的，回合自己的回复会说明结果；撤销的（回合被停下、会话
+      // 被删、/clear）那一轮不一定有回复
+      if (entry?.delivered && (state === 'expired' || state === 'cancelled'))
+        void send(entry.address, t(state, { tool: sanitizeForCard(entry.approval.tool) }));
+    },
+  });
 
-  /**
-   * 撤掉审批服务说已不在场的接入，他再说话时重建：接入不随说过话的人一直增多。推给它、还没结的照留：这不是在场规则（推给它的
-   * 都没送到、最近又没说话时它已不在场），是撤了就收不到这些卡的结算，过期那一行发不出，这一处记着的卡也删不掉
-   */
-  function sweep(): void {
-    for (const place of windows.values()) {
-      for (const [key, attendee] of place.attendees) {
-        if (attendee.held.size > 0 || attendee.attendance.present()) continue;
-        attendee.attendance.leave();
-        place.attendees.delete(key);
-      }
-    }
-  }
-
-  /**
-   * 有人亲手说了话：先撤掉不在场的接入，再对他在这个窗口的接入上报在场（还没有接入就建）。聊天平台的会话在交出这条入站之前已由
-   * 适配器找或建，按会话记录就认得出它的窗口
-   */
-  async function spoke(message: IncomingMessage): Promise<void> {
-    const who = handOf(message);
-    if (!who || signal.aborted) return;
-    sweep();
-    const place = windowOf(message);
-    if (place) attendeeOf(place, who).attendance.presence(true);
-  }
-
-  // 关闭：截应答的中间件已经撤了，之后引用审批消息回的「同意」交给 agent 当成普通的话。送达过、还没结的卡在那一处各说一句
-  // 这里不再受理（网关是必需的，它等本插件关完才关）
+  // 关闭：截应答的中间件已经撤了，之后引用审批消息回的「同意」交给 agent 当成普通的话。送达过、还没结的卡在它的聊天窗口各说
+  // 一句这里不再受理（网关是必需的，它等本插件关完才关）
   lifecycle.use.onDispose(async () => {
-    const notices = [...windows.values()].flatMap(place =>
-      [...place.shown.values()]
-        .filter(({ sent }) => sent === 'delivered')
-        .map(({ approval }) => post(place, t('closed', { tool: sanitizeForCard(approval.tool) }))),
-    );
+    const notices = [...shown.values()]
+      .filter(({ delivered }) => delivered)
+      .map(({ approval, address }) => post(address, t('closed', { tool: sanitizeForCard(approval.tool) })));
     await Promise.all(notices);
   });
 
-  // 在场：监听入站事件，没点名、在触发相位就被吞掉的群聊也算
-  events.use.on('inbound:message', message => {
-    spoke(message).catch(err => logger.use.warn('聊天审批记在场出错:', err));
-  });
-
   // 应答：在聊天窗口里亲手发的、引用了那里的审批消息、正文是应答词的，在指令相位截下，不进指令解析、不交给 agent；别的
-  // （没引用审批消息的、引用了但不是应答词的）照常往下，是交给这一轮的普通消息。按发言者找他在这一处的接入应答，还没有就先建
+  // （没引用审批消息的、引用了但不是应答词的）照常往下，是交给这一轮的普通消息。应答带上回复的人，能不能批由审批服务核
   hooks.use.middleware(INBOUND_PHASE.COMMAND, async (data, next) => {
     const { message } = data;
     const { replyTo } = message;
     const who = replyTo && handOf(message);
-    const place = who && windowOf(message);
-    const approvalId = replyTo && place && quoted.get(keyOf(place.address, replyTo.messageId));
+    const address = who && windowOf(message);
+    const approvalId = replyTo && address && quoted.get(keyOf(address, replyTo.messageId));
     const answer = approvalId && answerOf(message.content);
-    if (!who || !place || !approvalId || !answer) return next();
+    if (!who || !address || !approvalId || !answer) return next();
     if (message.messageId !== undefined) {
-      const key = keyOf(place.address, message.messageId);
+      const key = keyOf(address, message.messageId);
       if (answered.get(key)) return;
       answered.set(key, true);
     }
-    const shown = place.shown.get(approvalId);
-    if (!shown) {
-      await send(place, t('alreadySettled'));
+    const entry = shown.get(approvalId);
+    if (!entry) {
+      await send(address, t('alreadySettled'));
       return;
     }
-    const response = attendeeOf(place, who).attendance.respond({
-      approvalId,
-      contentHash: shown.approval.contentHash,
-      ...answer,
-    });
+    const response = surface.respond(who, { approvalId, contentHash: entry.approval.contentHash, ...answer });
     if (response.ok) return;
     // 审批服务不认得的 id（服务重启过）同样是已经不在等的；其余（应答人不能批这一张、又不是撤自己这张等）照审批服务给的原因回
     const settled = response.refusal === 'approval-settled' || response.refusal === 'not-found';
-    await send(place, settled ? t('alreadySettled') : t('answerRefused', { reason: response.message }));
+    await send(address, settled ? t('alreadySettled') : t('answerRefused', { reason: response.message }));
   });
 }

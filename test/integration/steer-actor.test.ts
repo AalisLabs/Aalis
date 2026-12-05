@@ -162,18 +162,17 @@ describe('几个人的话同在的一轮调要 owner 确认的工具：照样出
   const decide = (n: number): ChatResponse =>
     n === 1 ? callTool(LEVEL_1) : n === 2 ? callTool(CONFIRM, APPROVAL) : { content: '好了' };
 
-  it('owner 开的一轮叠进 0 级群友的话之后调它：出卡，WebUI 与群里她的接入都收到，卡上写有几个人、只有 owner 能批；她在群里批了就执行，执行时这一轮的人是这两人', async () => {
+  it('owner 开的一轮叠进 0 级群友的话之后调它：出卡，WebUI 与群窗口都收到，卡上写有几个人、只有 owner 能批；她在群里批了就执行，执行时这一轮的人是这两人', async () => {
     const s = await setup(decide);
-    const im = s.attend(OWNER_QQ, { window: ROOM });
     const a = s.say(ROOM, OWNER_QQ, '<甲>', { triggerType: 'direct' });
     await s.toolEntered;
     const b = s.say(ROOM, L0, '<乙>', { triggerType: 'interval' });
     await settle();
     s.releaseTool();
-    const card = await cardOf(im);
+    const card = await cardOf(s.window);
     expect(card).toMatchObject({ approver: 'owner', origin: { actor: { platform: '', userId: '' } } });
     expect(s.webuiCards()).toHaveLength(1);
-    expect(im.answer(card, 'approve')).toEqual({ ok: true });
+    expect(s.window.answer(OWNER_QQ, card, 'approve')).toEqual({ ok: true });
     await Promise.all([a, b]);
     expect(s.outcomes()).toEqual([['<甲>+<乙>', 'replied']]);
     expect(s.contexts.map(ctx => ctx.people)).toEqual([[OWNER_QQ], [OWNER_QQ, L0]]);
@@ -182,7 +181,6 @@ describe('几个人的话同在的一轮调要 owner 确认的工具：照样出
   it('owner 从 WebUI 与登记的 QQ 账号各说的一句叠成的一轮：两个账号按字面算两个人，都是 owner，调用照做', async () => {
     // 关掉要确认的探针的确认：这里只看调用按谁执行，不出卡
     const s = await setup(decide, { authorityOverrides: { [`tool:${CONFIRM}`]: { confirm: false } } });
-    const im = s.attend(OWNER_QQ, { window: ROOM });
     const a = s.say(ROOM, OWNER_WEBUI, '<甲>');
     await s.toolEntered;
     const b = s.say(ROOM, OWNER_QQ, '<乙>', { triggerType: 'direct' });
@@ -192,7 +190,7 @@ describe('几个人的话同在的一轮调要 owner 确认的工具：照样出
     expect(s.outcomes()).toEqual([['<甲>+<乙>', 'replied']]);
     expect(s.contexts.map(ctx => ctx.people)).toEqual([[OWNER_WEBUI], [OWNER_WEBUI, OWNER_QQ]]);
     expect(s.webuiCards()).toEqual([]);
-    expect(im.requested).toEqual([]);
+    expect(s.window.requested).toEqual([]);
   });
 });
 
@@ -234,15 +232,14 @@ describe('owner 的两个账号同轮与私聊窗口推送', () => {
     const s = await setup(n =>
       n === 1 ? callTool(LEVEL_1) : n === 2 ? callTool(CONFIRM, APPROVAL) : { content: '好了' },
     );
-    const im = s.attend(OWNER_QQ, { window: PRIVATE });
     const a = s.say(PRIVATE, first, '<甲>');
     await s.toolEntered;
     const b = s.say(PRIVATE, second, '<乙>');
     await settle();
     s.releaseTool();
     await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(1));
-    expect((await cardOf(im)).origin).toEqual({ actor: { platform: '', userId: '' } });
-    expect(im.requested).toHaveLength(1);
+    expect((await cardOf(s.window)).origin).toEqual({ actor: { platform: '', userId: '' } });
+    expect(s.window.requested).toHaveLength(1);
     await s.conn.call('approval/respond', answerOf(s.webuiCards()[0], 'approve'));
     await Promise.all([a, b]);
     expect(s.contexts).toHaveLength(2);

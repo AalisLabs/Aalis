@@ -1,16 +1,16 @@
 /**
  * @aalis/api-approval — 审批契约
  *
- * 模型发起、需要批准的操作以审批对象的形式出现：发起方发起并等结算，审批对象推给在场的审批面，能批的人应答，结果回给
+ * 模型发起、需要批准的操作以审批对象的形式出现：发起方发起并等结算，审批对象推给审批面，能批的人应答，结果回给
  * 发起方。审批只有一种，发起方给出这一张谁能批（canAnswer）与卡上写的「要什么人批」（approver）。本包只有类型、服务描述符
  * `approvals` 与卡片清洗函数 `sanitizeForCard`、`clipForCard`。
  *
  * 三类使用方：
  * - 发起方（执行守卫）：`request(req, signal)` 发起一个审批并等它结算，拒绝时结果里带着回给模型的话。能不能出卡（这一轮是不是
- *   人亲手发起的、写没写原因等）由发起方判，审批服务只管在场、排队、等待、应答与结算；
- * - 审批面（WebUI、聊天窗口）：经绑定门面 `registerSurface(name)` 登记，随激活撤回。每个客户端 `attend`
- *   一次，在场上报与应答都经它，审计里的审批面取登记身份，不取调用方自报。推给谁、算谁在场、认谁的应答是一条规则：
- *   客户端的身份能批这一张（canAnswer），且它的接入覆盖这张审批（{@link AttendScope}）；
+ *   人亲手发起的、写没写原因等）由发起方判，审批服务只管推送、在场、排队、等待、应答与结算；
+ * - 审批面（WebUI、聊天窗口）：经绑定门面 `registerSurface(name, windows?)` 登记，随激活撤回，审计里的审批面取登记身份，
+ *   不取调用方自报。WebUI 的每个客户端 `attend` 一次，在场上报与应答都经它，推给能批这一张的在场客户端；聊天窗口不判在场：
+ *   根会话是聊天窗口的审批一推出就推给登记时给了 `windows` 的审批面，窗口里的应答经 `respond(who, answer)` 带上应答人；
  * - 展示方：`list()` 与 `approval:created`、`approval:settled` 事件。
  */
 
@@ -66,7 +66,7 @@ export interface ApprovalRequest {
 // 审批对象
 // ════════════════════════════════════════════════════════════
 
-/** pending 之后结算为其余四种之一：批准、拒绝、没人应答（不在场、等满时限）、撤销 */
+/** pending 之后结算为其余四种之一：批准、拒绝、没人应答（没人在场、等满时限）、撤销 */
 export type ApprovalState = 'pending' | 'approved' | 'denied' | 'expired' | 'cancelled';
 
 /** 结算之后的四种结局 */
@@ -124,7 +124,8 @@ export interface Approval {
 /**
  * 结算从哪里来：
  * - `answer`：能批的人应答（批准或拒绝），或这一轮的那个人拒绝（撤掉自己这张卡）；
- * - `absent`：没人在场（发起时，或等待中在场的审批面都断开、变为不在场，且宽限内没有恢复）；
+ * - `absent`：没人在场：发起时没有覆盖它的在场接入，或等待中它们都没了（客户端断开、变为不在场，审批面的登记撤回），且宽限内
+ *   没有恢复。根会话是聊天窗口的审批在有审批面接着聊天窗口时一直有覆盖，不会这样结算；
  * - `timeout`：等满时限；
  * - `settings-changed`：发起方撤卡（请求的 stale 断开），如这个会话的档位或越界策略变了；
  * - `turn-ended`：发起它的回合结束或中止，或发起方的中止信号断开（如工具撤回登记）；
@@ -149,9 +150,9 @@ export type ApprovalOutcome =
 // 审批面
 // ════════════════════════════════════════════════════════════
 
-/** 审批面的客户端收到的推送 */
+/** 审批面的客户端（或聊天窗口）收到的推送 */
 export interface ApprovalSink {
-  /** 有审批要处理：在场时推出；变为在场时补推还没结的 */
+  /** 有审批要处理：客户端在场时推出，变为在场时补推还没结的；聊天窗口一推出就推，接上时补推还没结的 */
   requested(approval: Approval): void;
   /** 推给过它的审批结算了 */
   settled(approvalId: string, settlement: ApprovalSettlement): void;
@@ -176,7 +177,7 @@ export type ApprovalRefusal = 'forbidden' | 'not-found' | 'approval-settled' | '
 export type ApprovalResponse = { ok: true } | { ok: false; refusal: ApprovalRefusal; message: string | TextRef };
 
 /**
- * 审批面的一个客户端（WebUI 的一条连接，浏览器与终端客户端各算一条；聊天窗口里的一个人）：在场上报与应答都记在它接入的审批面的登记身份名下
+ * 审批面的一个客户端（WebUI 的一条连接，浏览器与终端客户端各算一条）：在场上报与应答都记在它接入的审批面的登记身份名下
  */
 export interface ApprovalAttendance {
   /**
@@ -184,16 +185,6 @@ export interface ApprovalAttendance {
    * 算在场。false 表示离开（页面转到后台），即刻不在场：推给它、还没结的审批对它算没收到，它变为在场时补推
    */
   presence(active: boolean): void;
-  /**
-   * 推给它的这一张没送到它那里（如 IM 里这条消息发不出去）：只这一张对它算没收到，它不因这一张算在场，变为在场时补推；推给它的
-   * 别的审批照旧。不是推给它、还没结的不起作用
-   */
-  undelivered(approvalId: string): void;
-  /**
-   * 它此刻还算不算在场（按上面同一条规则，由审批服务判）：审批面据它撤掉不在场的接入，不自己另记时限。撤掉（leave）的接入
-   * 收不到推给过它、还没结的卡的结算，还要等结算的先别撤。审批服务不在时不在场
-   */
-  present(): boolean;
   /** 应答：能批的人批准或拒绝；这一轮恰好一个人时，他（审批对象的 origin.actor）拒绝即撤掉自己这张卡，按拒绝结算 */
   respond(answer: ApprovalAnswer): ApprovalResponse;
   /** 客户端断开 */
@@ -206,29 +197,26 @@ export interface ApprovalIdentity {
   userId: string;
 }
 
-/**
- * 接入的限定：一个聊天窗口（`window`，窗口的根会话 id，群与私聊一样）。只覆盖所在会话的根会话就是这个窗口的审批（连同它下面的
- * 子会话）：卡发到触发它的那个会话自己的窗口，不转发到别的窗口
- */
-export interface AttendScope {
-  window: string;
-}
-
 /** 登记过的审批面 */
 export interface ApprovalSurface {
   /** 登记名（如 webui、chat） */
   readonly name: string;
   /**
-   * 接入一个客户端。给了限定的只覆盖限定的那些审批（{@link AttendScope}：聊天窗口每个窗口与发言者一份）：只因它们算在场、只收
-   * 和只能应答它们；不给的覆盖全部，只给 owner 的面（WebUI 的连接，含终端客户端的）：别的身份不限定地接入会收到各会话里它能批的审批，
-   * 别人的接入一律限定聊天窗口。推给它、算它在场另要接入的身份能批这一张；应答另要能批，这一轮的那个人拒绝自己这张除外
+   * 接入一个客户端，覆盖全部审批：只给 owner 的面（WebUI 的连接，含终端客户端的），别的身份接入会收到各会话里它能批的审批。
+   * 推给它、算它在场另要它的身份能批这一张；应答另要能批，这一轮的那个人拒绝自己这张除外
    */
-  attend(who: ApprovalIdentity, sink: ApprovalSink, scope?: AttendScope): ApprovalAttendance;
+  attend(who: ApprovalIdentity, sink: ApprovalSink): ApprovalAttendance;
+  /**
+   * 聊天窗口里的应答，应答人是回复的人 who：只认还在等、根会话是聊天窗口的审批，登记时没给 windows 的审批面一律不认（回
+   * not-found）；要他能批这一张，这一轮的那个人拒绝自己这张除外
+   */
+  respond(who: ApprovalIdentity, answer: ApprovalAnswer): ApprovalResponse;
 }
 
 /** 提供者那一侧的审批面登记；登记撤回时 detach */
 export interface SurfaceBinding {
-  attend(who: ApprovalIdentity, sink: ApprovalSink, scope?: AttendScope): ApprovalAttendance;
+  attend(who: ApprovalIdentity, sink: ApprovalSink): ApprovalAttendance;
+  respond(who: ApprovalIdentity, answer: ApprovalAnswer): ApprovalResponse;
   detach(): void;
 }
 
@@ -242,28 +230,32 @@ export interface ApprovalService {
   request(req: ApprovalRequest, signal?: AbortSignal): Promise<ApprovalOutcome>;
   /** 已推给审批面、还没结算的审批 */
   list(filter?: { sessionId?: string }): Approval[];
-  /** 登记审批面；registrant 是登记方的插件实例，审计记在它名下 */
-  attachSurface(name: string, registrant: string): SurfaceBinding;
+  /** 登记审批面；registrant 是登记方的插件实例，审计记在它名下；windows 见 {@link BoundApprovals.registerSurface} */
+  attachSurface(name: string, registrant: string, windows?: ApprovalSink): SurfaceBinding;
 }
 
 /** `approvals` 的业务层：调用转发给选中的那一家，审批面登记自动归属这次激活 */
 export interface BoundApprovals extends ApprovalService {
   /**
    * 登记审批面：同一激活同名再登记替换旧的；提供者换人自动重挂，随激活撤回。
-   * 提供者不在场时接入的客户端照样拿到句柄：在场上报不生效，应答回 `unavailable`；提供者上线后下一次上报时接上
+   * 给了 windows 的，这个审批面另接着聊天窗口：根会话是聊天窗口（会话管理记了聊天窗口的根会话，群与私聊一样）的审批（连同
+   * 它的子会话里的）一推出就推给 windows，不看那里有谁、能不能批，接上时补推还没结的；这样的审批因此一直有覆盖，不按没人在场结算。
+   * 提供者不在场时接入的客户端照样拿到句柄：在场上报不生效，应答回 `unavailable`（窗口里的应答也是）；提供者上线后客户端在下一次
+   * 上报时接上，windows 随登记重挂即接上
    */
-  registerSurface(name: string): ApprovalSurface;
+  registerSurface(name: string, windows?: ApprovalSink): ApprovalSurface;
 }
 
 export const approvals = defineService<ApprovalService, BoundApprovals>('approvals', port => {
   interface Entry {
     name: string;
+    windows?: ApprovalSink;
     binding?: SurfaceBinding;
   }
   const surfaces = port.registrar<Entry>({
     key: entry => entry.name,
     register: (service, entry) => {
-      const binding = service.attachSurface(entry.name, port.id);
+      const binding = service.attachSurface(entry.name, port.id, entry.windows);
       entry.binding = binding;
       return () => {
         if (entry.binding === binding) entry.binding = undefined;
@@ -272,22 +264,22 @@ export const approvals = defineService<ApprovalService, BoundApprovals>('approva
     },
   });
 
+  const unavailable = (): ApprovalResponse => ({ ok: false, refusal: 'unavailable', message: t('serviceAbsent') });
+
   /** 客户端的句柄转到当前提供者的登记上；提供者换了，下一次调用时在新的登记上重新接入 */
-  function attend(entry: Entry, who: ApprovalIdentity, sink: ApprovalSink, scope?: AttendScope): ApprovalAttendance {
+  function attend(entry: Entry, who: ApprovalIdentity, sink: ApprovalSink): ApprovalAttendance {
     let left = false;
     let current: { binding: SurfaceBinding; attendance: ApprovalAttendance } | undefined;
     const bound = () => {
       const binding = entry.binding;
       if (left || !binding) return undefined;
-      if (current?.binding !== binding) current = { binding, attendance: binding.attend(who, sink, scope) };
+      if (current?.binding !== binding) current = { binding, attendance: binding.attend(who, sink) };
       return current.attendance;
     };
     bound();
     return {
       presence: active => bound()?.presence(active),
-      undelivered: approvalId => bound()?.undelivered(approvalId),
-      present: () => bound()?.present() ?? false,
-      respond: answer => bound()?.respond(answer) ?? { ok: false, refusal: 'unavailable', message: t('serviceAbsent') },
+      respond: answer => bound()?.respond(answer) ?? unavailable(),
       leave() {
         left = true;
         current?.attendance.leave();
@@ -297,10 +289,14 @@ export const approvals = defineService<ApprovalService, BoundApprovals>('approva
   }
 
   return Object.assign(Object.create(port.provider) as BoundApprovals, {
-    registerSurface: (name: string): ApprovalSurface => {
-      const entry: Entry = { name };
+    registerSurface: (name: string, windows?: ApprovalSink): ApprovalSurface => {
+      const entry: Entry = { name, windows };
       surfaces.add(entry);
-      return { name, attend: (who, sink, scope) => attend(entry, who, sink, scope) };
+      return {
+        name,
+        attend: (who, sink) => attend(entry, who, sink),
+        respond: (who, answer) => entry.binding?.respond(who, answer) ?? unavailable(),
+      };
     },
   });
 });

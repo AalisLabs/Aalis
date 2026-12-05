@@ -1408,6 +1408,12 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/plugin-gateway：agent 不在时（如模型插件都没起来）网关回的那句改为「[系统] Agent 服务不可用，请检查插件配置，或用 /doctor 查看原因。」（英文同改），原先不写去哪查。
 
+### 聊天窗口里的审批卡直接发，不判在场
+
+- @aalis/api-approval（破坏性）：聊天窗口不再按发言者接入、不判在场。`registerSurface(name, windows?)` 加可选的聊天窗口推送：给了的审批面接着聊天窗口，根会话是聊天窗口（会话管理记了聊天窗口的根会话，群与私聊一样，连同它的子会话）的审批一推出就推给它，不看那里有谁，接上时补推还没结的；这些审批因此一直有覆盖，不按没人在场（`absent`）结算，没人批就等满时限按超时结算。审批面句柄 `ApprovalSurface` 与服务的 `SurfaceBinding` 加 `respond(who, answer)`：窗口里的应答带上回复的人，由服务核他能不能批，只认根会话是聊天窗口的审批，登记时没给 `windows` 的一律回 `not-found`。去掉 `AttendScope` 与 `attend` 的第三个参数，接入句柄 `ApprovalAttendance` 去掉 `undelivered` 与 `present()`；`ApprovalService.attachSurface` 加第三个参数 `windows`。替换审批服务的实现要跟着改。
+- @aalis/plugin-session-server：照上面实现。WebUI 与终端的在场、重连宽限与发起时没人在场即拒照旧。
+- @aalis/plugin-chat-approval（破坏性）：这个窗口发起的审批一推出就发进这个窗口，不再要求能批的人最近 10 分钟在这个窗口里亲手说过话，也不再因此按没人在场当场拒绝；群与私聊一样，owner 私聊里只有 owner 能批的卡同样不要求她最近说过话。窗口里任何人引用回复都先核身份，能批的人的应答算数，其余回「应答没有生效」；没人批就等满时限（1 分钟）过期。审批消息没送达或结果未知时不再重发，在 WebUI 或终端处理，否则等满时限过期。不再依赖 @aalis/api-events。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

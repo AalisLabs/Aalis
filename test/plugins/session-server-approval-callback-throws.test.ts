@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
-  type Approval,
   type ApprovalOutcome,
   type ApprovalRequest,
   type ApprovalSurface,
@@ -27,6 +26,8 @@ import { memoryStorage } from '../fixtures/memory-files.js';
 // ════════════════════════════════════════════════════════════
 
 const OWNER = { platform: 'webui', userId: 'console' };
+/** 另一个能批某些卡的人 */
+const OTHER = { platform: 'onebot', userId: '30001' };
 const isOwner = (p: string, u?: string) => p === OWNER.platform && u === OWNER.userId;
 /** 在场的面全部消失之后的重连宽限 */
 const GRACE_MS = 30_000;
@@ -96,13 +97,13 @@ async function setup() {
       });
     return box;
   };
-  /** 推出之后改成抛错的 canAnswer：没抛错时只认 owner */
-  const breakable = () => {
+  /** 推出之后改成抛错的 canAnswer：没抛错时只认 allowed（缺省是 owner） */
+  const breakable = (allowed = OWNER) => {
     const error = new Error('canAnswer 出错');
     let broken = false;
     const canAnswer = (who: { platform: string; userId: string }) => {
       if (broken) throw error;
-      return isOwner(who.platform, who.userId);
+      return who.platform === allowed.platform && who.userId === allowed.userId;
     };
     return {
       error,
@@ -143,14 +144,15 @@ it('会话服务开始关时结算同一会话的两张审批，重算在场时�
 it('宽限到期后重算在场，推出着的另一张的 canAnswer 抛错：推进时钟不抛错，到期的那张照常按没人在场结算，记一条告警', async () => {
   const { surfaces, sessions, request, breakable, warns } = await setup();
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
-  const got: Approval[] = [];
-  const attendance = surfaces.webui.attend(OWNER, { requested: approval => void got.push(approval), settled() {} });
-  attendance.presence(true);
+  const sink = { requested() {}, settled() {} };
+  const owner = surfaces.webui.attend(OWNER, sink);
+  owner.presence(true);
+  surfaces.webui.attend(OTHER, sink).presence(true);
   const lapsing = request(sessions[0], who => isOwner(who.platform, who.userId));
-  const other = breakable();
+  const other = breakable(OTHER);
   const staying = request(sessions[1], other.canAnswer);
-  // 第一张报没送到：它所在的会话没了覆盖，开始等宽限；第二张仍由这个在场的客户端拿着
-  attendance.undelivered(got[0].id);
+  // 只能批第一张的 owner 离开：第一张所在的会话没了覆盖，开始等宽限；第二张仍由在场、能批它的另一个客户端拿着
+  owner.presence(false);
   other.breakNow();
 
   // 假时钟下定时器回调里抛出的错由推进时钟的这一步抛回（真时钟下是未捕获异常）

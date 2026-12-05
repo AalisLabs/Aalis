@@ -12,7 +12,7 @@ import { sessionAttachments } from '@aalis/api-media';
 import { compression, memory } from '@aalis/api-memory';
 import { platform } from '@aalis/api-platform';
 import { reach } from '@aalis/api-reach';
-import { rootSessionOf, type SessionInfo, sessionManager } from '@aalis/api-session-manager';
+import { roomAddressOf, rootSessionOf, type SessionInfo, sessionManager } from '@aalis/api-session-manager';
 import { type Features, sessionProtocol } from '@aalis/api-session-protocol';
 import { sessionSettings } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
@@ -44,7 +44,7 @@ import { createTurnControl } from './turns.js';
 // 列成会话改过的文件，一个文件改动前后的差异按行求。后台任务登记投影成列表与增量，
 // 取输出、停止与按会话树全部停止转给它与 agent。握手给出功能位（发送、回滚、压缩、会话设置、登记工作区、改动各看对话、检查点、
 // 压缩、会话设置、触及服务、检查点在不在），服务上下线时推 features/changed。帧里的文字对象按全局层的语言渲染（见 connection.ts）。
-// 另提供审批服务（approvals，契约见 @aalis/api-approval）：审批推给在场的审批面，连接上的在场上报与应答经它所在的审批面。
+// 另提供审批服务（approvals，契约见 @aalis/api-approval）：审批推给在场的客户端与发起它的聊天窗口，连接上的在场上报与应答经它所在的审批面。
 // ════════════════════════════════════════════════════════════
 
 const uses = {
@@ -188,13 +188,14 @@ async function run(caps: Caps): Promise<void> {
     logger: logger.use,
     auditFile: await store.resolveLocalPath('data:/audit/approvals.jsonl', 'write'),
     displaySpec,
-    // 来源链是根会话以下的各级父会话与它自己。找得到根会话时父会话链完整、不成环，ancestorsOf 的第一级就是它
+    // 记了聊天窗口的根会话（IM 的群与私聊）是聊天窗口。来源链是根会话以下的各级父会话与它自己。找得到根会话时父会话链完整、
+    // 不成环，ancestorsOf 的第一级就是它
     rootOf: sessionId => {
       const info = sm.getSession(sessionId);
       const root = rootSessionOf(info, id => sm.getSession(id));
       if (!info || !root) return undefined;
       return {
-        id: root.id,
+        window: roomAddressOf(root) !== undefined,
         ...(root !== info && { chain: [...sessions.ancestorsOf(info).slice(1), info].map(sessions.labelOf) }),
       };
     },

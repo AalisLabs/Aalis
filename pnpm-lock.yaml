@@ -1308,9 +1308,6 @@ importers:
       '@aalis/api-approval':
         specifier: workspace:>=0.2.0 <1.0.0
         version: link:../api-approval
-      '@aalis/api-events':
-        specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../api-events
       '@aalis/api-gateway':
         specifier: workspace:>=0.10.0 <1.0.0
         version: link:../api-gateway
