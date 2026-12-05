@@ -341,7 +341,7 @@ describe('plugins.watch', () => {
     await tick();
     expect(seen).toEqual(['off=disabled']);
     // 登记被拒（重名）：名单没变，不通知
-    expect(await app.plugin(definePlugin({ name: 'off', apply() {} }), {}, undefined, { disabled: true })).toBe(false);
+    expect(app.plugin(definePlugin({ name: 'off', apply() {} }), {}, undefined, { disabled: true })).toBe(false);
     await tick();
     expect(seen).toEqual(['off=disabled']);
   });

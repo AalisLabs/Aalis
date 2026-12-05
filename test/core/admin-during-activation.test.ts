@@ -10,6 +10,7 @@ import {
   provide,
   services,
 } from '../../packages/core/src/index.js';
+import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { HubRegistry, hub } from '../helpers/hub.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -345,7 +346,7 @@ describe('unload 拆卸未完成时同 id 重装', () => {
     const unloading = app.plugins.unload('gated');
     await disposeEnteredP;
 
-    expect(await app.plugin(make())).toBe(false);
+    expect(app.plugin(make())).toBe(false);
     expect(app.plugins.getPlugin('gated')?.state).toBe('deactivating');
     expect(trace.filter(t => t === 'apply')).toHaveLength(1);
 
@@ -383,7 +384,7 @@ describe('并发双 unload', () => {
         uses: { lifecycle, plugins: pluginsService },
         apply({ lifecycle, plugins }) {
           if (++restarts === 1) lifecycle.use.onDispose(() => hold.promise);
-          else registered = plugins.use.register(make());
+          else registered = accepted(plugins.use.register(make()));
         },
       }),
     );

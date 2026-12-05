@@ -263,7 +263,7 @@ describe('applyPluginConfig', () => {
     expect(w.store.getPluginConfig('p:b')).toEqual({ apiKey: { $secret: 'p:b.apiKey' } });
 
     const register = w.app.plugins.register.bind(w.app.plugins);
-    w.app.plugins.register = async () => false;
+    w.app.plugins.register = () => false;
     const refused = await w.host().applyPluginConfig('p:c', { apiKey: 'sk-PLACEHOLDER-C' });
     w.app.plugins.register = register;
     expect(refused).toEqual({ status: 'refused' });

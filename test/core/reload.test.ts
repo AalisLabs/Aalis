@@ -11,6 +11,7 @@ import {
   provide,
 } from '../../packages/core/src/index.js';
 import { ServiceContainer } from '../../packages/core/src/primitives/services.js';
+import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -157,7 +158,7 @@ describe('reload：关掉当前这次激活，关完再起一次', () => {
     );
 
     let returned = false;
-    const reloading = app.plugins.reload('p').then(ok => {
+    const reloading = accepted(app.plugins.reload('p')).then(ok => {
       returned = true;
       return ok;
     });
@@ -301,7 +302,7 @@ describe('reload：新定义、新配置先校验，不过的什么都不动', (
     expect(runs).toBe(2);
 
     const changed = change as { config?: Record<string, unknown>; definition?: PluginDefinition };
-    expect(await app.plugins.reload(id, changed)).toBe(false);
+    expect(app.plugins.reload(id, changed)).toBe(false);
     await pluginsSettled(app);
     expect([warns.length, runs, stateOf(app, id)]).toEqual([1, 2, 'active']);
     expect(app.plugins.getPlugin(id)).toMatchObject({ definition: original, config: { n: 1 } });
@@ -320,14 +321,14 @@ describe('reload：与别的管理动作同一套前置检查', () => {
       }),
     );
 
-    expect(await app.plugins.reload('nobody')).toBe(false);
+    expect(app.plugins.reload('nobody')).toBe(false);
     const unloading = app.plugins.unload('p');
-    expect(await app.plugins.reload('p')).toBe(false);
+    expect(app.plugins.reload('p')).toBe(false);
     release.resolve();
     await unloading;
     await app.plugin(definePlugin({ name: 'q', apply() {} }));
     await app.stop();
-    expect(await app.plugins.reload('q')).toBe(false);
+    expect(app.plugins.reload('q')).toBe(false);
     expect(warns).toEqual([]);
   });
 });

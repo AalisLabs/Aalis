@@ -65,7 +65,7 @@ export function registerFromDoc(
   store: ConfigStore,
   definition: Parameters<App['plugin']>[0],
   instanceId = definition.name,
-): Promise<boolean> {
+): false | Promise<true> {
   const { config } = store.resolvePluginConfig(instanceId, definition.configSchema);
   return app.plugin(definition, config, instanceId, {
     disabled: store.isPluginDisabled(instanceId),

@@ -18,6 +18,7 @@ import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { provideRooms } from '../fixtures/rooms.js';
+import { accepted } from '../helpers/accepted.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -299,7 +300,7 @@ async function disableWhileStuck(t: Harness, unblock: () => void): Promise<void>
   let stopped = false;
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
   try {
-    const disabling = t.app.plugins.disable(onebotPlugin.name).then(() => {
+    const disabling = accepted(t.app.plugins.disable(onebotPlugin.name)).then(() => {
       stopped = true;
     });
     await new Promise(r => setTimeout(r, 100));
@@ -706,7 +707,7 @@ describe('onebot 入站：同一个会话按收到的先后交出', () => {
     t.say(30001, [{ type: 'image', data: { file: 'c.png', url: 'http://zz-hang.example/c.png' } }], GROUP);
     await until(() => lookup.mock.calls.length === 1);
     const disabled = await Promise.race([
-      t.app.plugins.disable(onebotPlugin.name).then(() => '落定'),
+      accepted(t.app.plugins.disable(onebotPlugin.name)).then(() => '落定'),
       new Promise(r => setTimeout(r, 100, '还在等')),
     ]);
     expect(disabled).toBe('落定');

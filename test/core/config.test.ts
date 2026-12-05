@@ -115,7 +115,7 @@ describe('登记入参：原样生效、拷贝、危险键不进实例配置', (
   it('手写定义对象直接 register(__proto__) 返回 false，不入注册表', async () => {
     const app = makeApp();
     const handwritten = { name: '__proto__', apply() {} } as PluginDefinition;
-    expect(await app.plugins.register(handwritten)).toBe(false);
+    expect(app.plugins.register(handwritten)).toBe(false);
     expect(app.plugins.getPlugin('__proto__')).toBeUndefined();
     expect(app.plugins.getStatus()).toEqual([]);
   });

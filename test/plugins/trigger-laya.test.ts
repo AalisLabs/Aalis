@@ -34,6 +34,7 @@ import { phaseData } from '../fixtures/inbound-phase.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { freePort } from '../helpers/net.js';
 
@@ -1532,7 +1533,7 @@ describe('plugin-trigger-laya：托管侧车', () => {
     proc.children[0].ready();
     await vi.waitFor(() => expect(logged(logs, '[laya] 侧车就绪')).toBe(1));
     let disabled = false;
-    const disabling = app.plugins.disable(layaPlugin.name).then(() => {
+    const disabling = accepted(app.plugins.disable(layaPlugin.name)).then(() => {
       disabled = true;
     });
     await vi.waitFor(() => expect(proc.children[0].signal?.aborted).toBe(true));

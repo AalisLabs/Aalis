@@ -282,6 +282,6 @@ describe('独占登记', () => {
 
   it('不能开第二个实例', async () => {
     const app = await world();
-    expect(await app.plugin(networkPlugin, {}, '@aalis/plugin-network:second')).toBe(false);
+    expect(app.plugin(networkPlugin, {}, '@aalis/plugin-network:second')).toBe(false);
   });
 });

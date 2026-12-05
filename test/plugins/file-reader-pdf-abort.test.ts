@@ -15,6 +15,7 @@ import { storedRoom } from '../fixtures/rooms.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { accepted } from '../helpers/accepted.js';
 import { within } from '../helpers/settling.js';
 
 // ════════════════════════════════════════════════════════════
@@ -166,7 +167,7 @@ it('上传时内联解析 PDF、这时停用本插件：解析随之中止，销
   pdf.hangPage = 2;
   const uploading = uploaded(numberedPages(2), 'zz-不在会话表里');
   await vi.waitFor(() => expect(pdf.hung).toHaveLength(1));
-  await within(apps[0].plugins.disable(fileReaderPlugin.name), 500);
+  await within(accepted(apps[0].plugins.disable(fileReaderPlugin.name)), 500);
 
   await within(uploading, 500);
   expect(warns.join('\n')).not.toContain('PDF 解析失败');

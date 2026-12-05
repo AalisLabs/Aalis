@@ -101,7 +101,7 @@ describe('依赖链变长时，启动里判「该不该起」的次数不按平�
 
 describe('等着的登记变多时，判「该不该起」的次数不按平方涨', () => {
   /** action 期间编排问了容器几次「去掉要走的还有没有人提供」 */
-  async function asked(action: () => Promise<unknown>): Promise<number> {
+  async function asked(action: () => false | Promise<unknown>): Promise<number> {
     const survives = vi.spyOn(ServiceContainer.prototype, 'survives');
     await action();
     await new Promise(resolve => setImmediate(resolve));

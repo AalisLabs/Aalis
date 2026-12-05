@@ -12,6 +12,7 @@ import {
   type Services,
   services,
 } from '../../packages/core/src/index.js';
+import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -67,11 +68,11 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
         },
       }),
     );
-    let done: Promise<unknown> = registering;
+    let done: Promise<unknown> = accepted(registering);
     if (phase === 'disposal') {
       await registering;
       expect(app.plugins.getPlugin('busy')?.state).toBe('active');
-      done = app.plugins.disable('busy');
+      done = accepted(app.plugins.disable('busy'));
     }
     await entered.promise;
     return { release: gate.resolve, done };

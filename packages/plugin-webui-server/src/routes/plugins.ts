@@ -160,7 +160,7 @@ function refuse(
  * 改掉目标，返回的 Promise 等这一次激活落定或插件关完才落定，`apply` 或清理不返回时一直不落定。等这一轮的微任务走完：落定了的
  * 交回结果，还没落定的是受理了、还在做，交回 undefined
  */
-function initiate(action: Promise<boolean>): Promise<boolean | undefined> {
+function initiate(action: false | Promise<true>): Promise<boolean | undefined> {
   return Promise.race([action, new Promise<undefined>(resolve => setImmediate(() => resolve(undefined)))]);
 }
 

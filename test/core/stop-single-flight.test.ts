@@ -220,7 +220,7 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
     let app: App;
     const applied: string[] = [];
     const plain = (name: string) => definePlugin({ name, apply: () => void applied.push(name) });
-    const asked: Record<string, Promise<boolean>> = {};
+    const asked: Record<string, false | Promise<boolean>> = {};
     logger.info = message => {
       if (message !== '正在停止...') return;
       asked.reload = app.plugins.reload('b');

@@ -9,6 +9,7 @@ import {
   type PluginDefinition,
   provide,
 } from '../../packages/core/src/index.js';
+import { accepted } from '../helpers/accepted.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 定义在登记时取定：core 用到的字段（name、displayName、reusable、apply、uses）当场读一次，之后各处读这一份。
@@ -60,7 +61,7 @@ describe('定义登记时取定', () => {
       },
       enumerable: true,
     }) as unknown as PluginDefinition;
-    expect(await app.plugins.register(definition)).toBe(false);
+    expect(app.plugins.register(definition)).toBe(false);
     expect(reads).toBe(1);
   });
 
@@ -129,7 +130,7 @@ describe('定义登记时取定', () => {
         throw new Error('reusable boom');
       },
     } as PluginDefinition;
-    expect(await app.plugin(weird, undefined, 'weird:1')).toBe(false);
+    expect(app.plugin(weird, undefined, 'weird:1')).toBe(false);
     expect(app.plugins.getStatus()).toEqual([]);
   });
 
@@ -209,7 +210,7 @@ describe('定义登记时取定', () => {
     let inner: Promise<boolean> | undefined;
     const config = {
       get mode() {
-        inner ??= app.plugin(definition, { mode: 'inner' });
+        inner ??= accepted(app.plugin(definition, { mode: 'inner' }));
         return 'outer';
       },
     };
@@ -233,7 +234,7 @@ describe('定义登记时取定', () => {
     let inner: Promise<boolean> | undefined;
     const options = {
       get disabled() {
-        inner ??= app.plugin(definition, { mode: 'inner' });
+        inner ??= accepted(app.plugin(definition, { mode: 'inner' }));
         return false;
       },
     };
@@ -250,7 +251,7 @@ describe('定义登记时取定', () => {
         throw new Error('选项读取失败');
       },
     };
-    expect(await app.plugin(definePlugin({ name: 'odd-options', apply() {} }), {}, undefined, options)).toBe(false);
+    expect(app.plugin(definePlugin({ name: 'odd-options', apply() {} }), {}, undefined, options)).toBe(false);
     expect(app.plugins.getStatus()).toEqual([]);
   });
 
@@ -276,7 +277,7 @@ describe('定义登记时取定', () => {
       child(scope) {
         if (scope === 'dup-child' && !fired) {
           fired = true;
-          inner = app.plugin(definition, { mode: 'inner' });
+          inner = accepted(app.plugin(definition, { mode: 'inner' }));
         }
         return logger;
       },
@@ -304,7 +305,7 @@ describe('定义登记时取定', () => {
     };
     const app = new App({ logger });
     apps.push(app);
-    expect(await app.plugin(definePlugin({ name: 'late', apply() {} }))).toBe(false);
+    expect(app.plugin(definePlugin({ name: 'late', apply() {} }))).toBe(false);
     await stopping;
     expect(app.plugins.getStatus()).toEqual([]);
   });

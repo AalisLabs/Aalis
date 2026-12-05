@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App, definePlugin, defineService, lifecycle, optional, provide } from '../../packages/core/src/index.js';
+import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -502,7 +503,7 @@ describe('交接逐个驱动跟随者：慢跟随者不阻塞别人，变更通�
         },
       }),
     );
-    unloading = app.plugins.unload('p');
+    unloading = accepted(app.plugins.unload('p'));
     const outcome = await Promise.race([
       unloading.then(() => 'done'),
       new Promise(resolve => setTimeout(() => resolve('stuck'), 300)),

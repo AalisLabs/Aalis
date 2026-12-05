@@ -10,6 +10,7 @@ import {
   provide,
 } from '../../packages/core/src/index.js';
 import { Resources } from '../../packages/core/src/infrastructure/resources.js';
+import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { createInspectableApp } from '../helpers/inspectable-app.js';
 import { knotIds } from '../helpers/knot-ids.js';
@@ -207,15 +208,15 @@ describe('卸载在途时再 unload', () => {
     // 第一次已把它定下要关、还没关完：第二次走 join 分支
     expect(stateOf(w.app, 'waiting')).toBe('deactivating');
     let reRegister: Promise<boolean> | undefined;
-    const second = w.app.plugins.unload('waiting').then(ok => {
+    const second = accepted(w.app.plugins.unload('waiting')).then(ok => {
       // 第二次返回的那一刻：旧条目已摘除，同名立即可注册
-      reRegister = w.app.plugins.register(fresh);
+      reRegister = accepted(w.app.plugins.register(fresh));
       return ok;
     });
     await entered.promise;
     expect(stateOf(w.app, 'waiting')).toBe('deactivating');
     let late = false;
-    const third = w.app.plugins.unload('waiting').then(ok => {
+    const third = accepted(w.app.plugins.unload('waiting')).then(ok => {
       late = true;
       return ok;
     });
@@ -244,7 +245,7 @@ describe('卸载在途时再 unload', () => {
         apply: ({ lifecycle }) =>
           new Promise<void>(resolve => {
             lifecycle.use.signal.addEventListener('abort', () => {
-              again = w.app.plugins.unload('idle').then(ok => {
+              again = accepted(w.app.plugins.unload('idle')).then(ok => {
                 left = stateOf(w.app, 'idle');
                 return ok;
               });
@@ -274,7 +275,8 @@ describe('非 Error 抛出值的文案', () => {
       },
       apply() {},
     } as unknown as PluginDefinition;
-    expect(await w.app.plugins.register(definition)).toBe(false);
+    expect(w.app.plugins.register(definition)).toBe(false);
+    await macrotask(); // 管理器的日志推迟一个微任务交给宿主
     expect(w.at('error')).toContain('插件的定义、实例 id 或登记选项无效，拒绝注册: uses 读取失败');
     expect(w.app.plugins.getPlugin('odd-def')).toBeUndefined();
   });

@@ -1533,6 +1533,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - 新包 @aalis/plugin-llm-anthropic：Anthropic Messages API 的 `llm` 提供者，经官方 SDK 连接，SDK 的 fetch 是网络服务的 `fetchFixed`，SDK 不重试，超时按停顿计。配置里的每个模型一个条目（缺省 `claude-opus-5-5`），上下文、输出上限、能不能看图与思考取 Models API 的报告，取不到时按配置的上下文与输出上限、能力为 `chat`、`tool_calling`、`streaming`、`thinking`，不按模型名推断。一律流式；能思考的模型用 adaptive 思考、给摘要，档位写进 `output_config.effort`（出厂 `low, medium, high, xhigh, max`，默认 `medium`，后台 `low`）；不发采样参数，不做 assistant 预填。带签名的思考块随 `replay` 交出、在工具循环里原样带回，前面的内容对不上时由服务端丢掉那一块。请求带顶层自动缓存，开头的 system 另设断点，用量含读缓存与写缓存。拒答时结束原因为 `content_filter`、不交工具调用；服务端回退（`fallbacks`）与工具参数边生成边发（`eagerToolInput`）出厂打开，中转服务不认时可以关掉。
 - create-aalis：full 档断网时的离线插件表加上 @aalis/plugin-llm-anthropic。
 
+### 管理动作被拒时当场返回 false
+
+- @aalis/core（破坏性）：`plugins.register`、`unload`、`enable`、`disable`、`reload` 与 `app.plugin` 的返回类型由 `Promise<boolean>` 改为 `false | Promise<true>`：被拒（不在注册表、停机中、卸载在途、入参校验不过、重名、多实例不合规、新定义换不到这条登记上）时当场返回 `false`，不是 Promise；受理了返回 Promise，做完时兑现 `true`。两种都可以直接 `await`。受理与否看返回的是不是 `false`，不用等它做完；原先被拒的也交回 Promise，兑现之后才知道。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

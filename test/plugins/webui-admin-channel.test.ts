@@ -268,7 +268,7 @@ describe('/admin 管理面推送', () => {
     const mark = async () =>
       (await fetch(`http://127.0.0.1:${port}/mark.txt`, { headers: { cookie: webuiCookie(port, TOKEN) } })).text();
     /** 做一次插件变化并等它推到页面；交回这时托管的是哪个目录。plugins.changed 先于同一轮的 client.reload 发出，取目录又是一个来回 */
-    const change = async (act: () => Promise<unknown>) => {
+    const change = async (act: () => false | Promise<unknown>) => {
       const before = a.count('plugins.changed');
       await act();
       await pluginsSettled(app);

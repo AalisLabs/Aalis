@@ -5,6 +5,7 @@ import { type BackgroundTask, type BackgroundTaskStatus, backgroundTasks } from 
 import { type App, definePlugin, type PluginDefinition, provide, services } from '../../packages/core/src/index.js';
 import subagent from '../../packages/plugin-subagent/src/index.js';
 import { type SubagentHub, startSubagentHub } from '../fixtures/subagent.js';
+import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -273,7 +274,7 @@ describe('停用时的到期销毁', () => {
     });
     await hub.turn(child.id, 'replied');
     await vi.waitFor(() => expect(reached).toBe(true));
-    const disabled = hub.app.plugins.disable(subagent.name).then(() => void order.push('停用落定'));
+    const disabled = accepted(hub.app.plugins.disable(subagent.name)).then(() => void order.push('停用落定'));
     await new Promise(resolve => setTimeout(resolve, 20));
     gate.resolve();
     await disabled;

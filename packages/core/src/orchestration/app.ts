@@ -109,23 +109,24 @@ export class App {
   /**
    * 注册插件
    *
-   * 登记当场生效；随后的那次评估里它的 required 服务都有没在关的提供者的，起一次激活，本方法等这次激活落定（成功；失败、
-   * 已开始回滚，不等回滚关完；或 apply 还没返回就被拿下）才 resolve，不等别的插件。那次评估里条件没成立的留在 pending、
-   * 不等，之后条件成立时自己起。连着登记多个时它们各自起、同时初始化。apply 不返回的激活没有时限：本方法一直等，直到
-   * 它被拿下。
+   * 登记当场生效；随后的那次评估里它的 required 服务都有没在关的提供者的，起一次激活，返回的 Promise 等这次激活落定（成功；
+   * 失败、已开始回滚，不等回滚关完；或 apply 还没返回就被拿下）才兑现，不等别的插件。那次评估里条件没成立的留在 pending、
+   * 不等，之后条件成立时自己起。连着登记多个时它们各自起、同时初始化。apply 不返回的激活没有时限：返回的 Promise 一直
+   * 不兑现，直到它被拿下。
    *
    * @param definition 插件定义（definePlugin 的产物）
    * @param config     实例配置（纯对象，不传即 {}），原样生效：core 不合并默认值，也不读配置文档（那是宿主的事）
    * @param instanceId 实例 ID（多实例时为 `name:suffix`，留空则使用 definition.name）
    * @param options.disabled 以禁用态登记（宿主按配置文档的禁用名单传入）
-   * @returns 同 `plugins.register`：false = 被拒（重名、未声明 reusable 的多实例、多实例 id 不是 name:后缀、校验失败等），拒因已记一笔
+   * @returns 同 `plugins.register`：被拒（重名、未声明 reusable 的多实例、多实例 id 不是 name:后缀、校验失败等）时当场返回
+   *   false，拒因已记一笔；受理了返回上面那个 Promise，兑现为 true
    */
   plugin(
     definition: PluginDefinition,
     config?: Record<string, unknown>,
     instanceId?: string,
     options?: { disabled?: boolean },
-  ): Promise<boolean> {
+  ): false | Promise<true> {
     return this.#plugins.register(definition, config, instanceId, options);
   }
 

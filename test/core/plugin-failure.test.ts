@@ -11,6 +11,7 @@ import {
   services,
 } from '../../packages/core/src/index.js';
 import { summarizeError } from '../../packages/core/src/infrastructure/logger.js';
+import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -143,7 +144,7 @@ describe('插件失败', () => {
         name: 'failing',
         async apply() {
           await null;
-          late = app.plugin(definePlugin({ name: 'late', apply() {} }));
+          late = accepted(app.plugin(definePlugin({ name: 'late', apply() {} })));
           throw new Error('激活失败');
         },
       }),

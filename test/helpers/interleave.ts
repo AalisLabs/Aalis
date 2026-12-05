@@ -193,7 +193,7 @@ export function createWorld(seed: number, profile: Profile) {
           ? pm.reload(id, { config: { v } })
           : pm[action](id);
     expectTaken(`${action}(${id})`, before, !after && TAKES.includes(action) ? [id] : []);
-    void call.then(ok => {
+    void Promise.resolve(call).then(ok => {
       inflight--;
       if (after && ok) flag('I7', `stop 之后 ${action}(${id}) 返回 true`);
     });

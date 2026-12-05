@@ -8,6 +8,7 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import type { OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
@@ -64,7 +65,7 @@ async function boot(gated: 'saveMessage' | 'replaceMessageAt') {
   }) as never);
   /** 停用：写入到了闸上再放行，停用落定时记下 */
   const disableWhileGated = async () => {
-    const disabled = app.plugins.disable(messageArchivePlugin.name).then(() => {
+    const disabled = accepted(app.plugins.disable(messageArchivePlugin.name)).then(() => {
       order.push('停用落定');
     });
     await vi.waitFor(() => expect(reached).toBe(true));

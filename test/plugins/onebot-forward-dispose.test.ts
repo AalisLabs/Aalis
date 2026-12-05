@@ -11,6 +11,7 @@ import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { provideRooms } from '../fixtures/rooms.js';
+import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
@@ -112,7 +113,7 @@ describe('onebot 停用时等在途的转发原文落盘', () => {
       },
     });
     await expect.poll(() => reached).toBe(true);
-    const disabled = app.plugins.disable(onebotPlugin.name).then(() => {
+    const disabled = accepted(app.plugins.disable(onebotPlugin.name)).then(() => {
       order.push('停用落定');
     });
     await new Promise(resolve => setTimeout(resolve, 20));
@@ -138,7 +139,7 @@ describe('onebot 停用时等在途的转发原文落盘', () => {
       },
     });
     await expect.poll(() => reading).toBe(true);
-    const disabled = app.plugins.disable(onebotPlugin.name).then(() => {
+    const disabled = accepted(app.plugins.disable(onebotPlugin.name)).then(() => {
       order.push('停用落定');
     });
     await new Promise(resolve => setTimeout(resolve, 20));

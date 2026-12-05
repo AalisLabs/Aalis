@@ -14,7 +14,7 @@ function quietApp(): App {
   return new App({ logger });
 }
 
-async function within<T>(work: Promise<T>, ms = 1_000, label = '操作'): Promise<T> {
+async function within<T>(work: false | Promise<T>, ms = 1_000, label = '操作'): Promise<false | T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([

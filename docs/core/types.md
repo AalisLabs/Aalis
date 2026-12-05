@@ -157,7 +157,7 @@ type Provide = <D extends ServiceDescriptor<any, any>>(
 ) => () => void;
 ```
 
-`PluginManagerService` 见 [plugin.md](plugin.md)。五个管理动作返回 `Promise<boolean>`：正常运行中 false = 主体不在注册表或被状态 / 政策挡下（含定义或实例 id 校验失败），true = 请求已受理，含幂等；正常运行中对正在卸载的实例再调 `unload`，会等那一次卸载做完。自进入停机态起新发起的五个动作都立即返回 false，不改条目状态或配置，也不再拿下谁；关闭由这次停机负责，完整完成信号是 `app.stop()`。每个动作只等自己这一件，各自等到什么见 [plugin.md](plugin.md) 的管理动作口径。
+`PluginManagerService` 见 [plugin.md](plugin.md)。五个管理动作返回 `false | Promise<true>`：被拒时当场返回 false（主体不在注册表或被状态 / 政策挡下，含定义或实例 id 校验失败），其余受理（含幂等），返回做完时兑现 true 的 Promise；正常运行中对正在卸载的实例再调 `unload`，会等那一次卸载做完。自进入停机态起新发起的五个动作都当场返回 false，不改条目状态或配置，也不再拿下谁；关闭由这次停机负责，完整完成信号是 `app.stop()`。每个动作只等自己这一件，各自等到什么见 [plugin.md](plugin.md) 的管理动作口径。
 
 ---
 

@@ -219,7 +219,7 @@ describe('定义对象的 uses / apply', () => {
     expect(() => definePlugin(asDef({ name: 'no-apply' }))).toThrow('插件 "no-apply" 的 apply 必须是函数');
     const app = new App({ logLevel: 'error' });
     apps.push(app);
-    expect(await app.plugins.register(asDef({ name: 'no-apply' }))).toBe(false);
+    expect(app.plugins.register(asDef({ name: 'no-apply' }))).toBe(false);
     expect(app.plugins.getPlugin('no-apply')).toBeUndefined();
   });
 });

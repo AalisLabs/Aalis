@@ -306,12 +306,12 @@ function run(sc: Scenario): Promise<string[]> {
    * 发起一个管理动作：id 是它点到的插件（登记没有），takes 说它要拿下点到的那个的激活。它在调用的同步段里拿下要拿下的
    * 激活，所以调用一返回就看一眼，看到的那一批是它造成的
    */
-  const manage = (call: () => Promise<unknown>, id?: string, takes = false): void => {
+  const manage = (call: () => false | Promise<unknown>, id?: string, takes = false): void => {
     scan();
     since = events.length;
     if (id !== undefined) log({ kind: 'manage', id, takes });
     flying++;
-    fired.push(call().finally(() => flying--));
+    fired.push(Promise.resolve(call()).finally(() => flying--));
     scan();
   };
 

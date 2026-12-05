@@ -12,6 +12,7 @@ import {
   provide,
   services,
 } from '../../packages/core/src/index.js';
+import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -38,7 +39,7 @@ afterEach(async () => {
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 /** 在 ms 内落定则交回结果，否则抛错 */
-async function within<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
+async function within<T>(promise: false | Promise<T>, ms: number, what: string): Promise<false | T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
@@ -96,9 +97,9 @@ describe('激活没有时限', () => {
       const applied: string[] = [];
       const settled: string[] = [];
       const stuck = w.app.plugin(definePlugin({ name: 'stuck', apply: () => gate.promise }));
-      void stuck.then(() => void settled.push('register stuck'));
+      void accepted(stuck).then(() => void settled.push('register stuck'));
       const other = w.app.plugin(definePlugin({ name: 'other', apply: () => void applied.push('other') }));
-      void other.then(() => void settled.push('register other'));
+      void accepted(other).then(() => void settled.push('register other'));
 
       await vi.advanceTimersByTimeAsync(10 * 60_000);
       expect({
@@ -110,7 +111,7 @@ describe('激活没有时限', () => {
       }).toEqual({ settled: ['register other'], applied: ['other'], stuck: 'activating', other: 'active', warns: [] });
 
       const disabled = w.app.plugins.disable('stuck');
-      void disabled.then(() => void settled.push('disable'));
+      void accepted(disabled).then(() => void settled.push('disable'));
       await vi.advanceTimersByTimeAsync(10 * 60_000);
       // 开始关之后要等自己的 apply 落定才清理：一直是 deactivating，等的是自己（waitingFor 为空）
       expect({
@@ -332,7 +333,7 @@ describe('旧实例关完之前不启动新实例', () => {
     await cleaning.promise;
     const acting = w.app.plugins[action]('slowfail');
     let acted = false;
-    void acting.then(() => {
+    void accepted(acting).then(() => {
       acted = true;
     });
     // 让出一轮宏任务：动作不等它关完的话此刻已经返回，不等旧实例关完就起新实例的话新实例已经在跑
@@ -398,7 +399,7 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
     );
     await entered.promise;
     let reloaded = false;
-    const reloading = w.app.plugins.reload('deaf').then(result => {
+    const reloading = accepted(w.app.plugins.reload('deaf')).then(result => {
       reloaded = true;
       return result;
     });

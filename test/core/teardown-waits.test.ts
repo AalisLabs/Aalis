@@ -29,12 +29,12 @@ function world() {
 }
 
 /** 过一分钟之后这件事落定了没有 */
-async function settledAfterAMinute(work: Promise<unknown>): Promise<boolean> {
+async function settledAfterAMinute(work: false | Promise<unknown>): Promise<boolean> {
   let done = false;
   const mark = () => {
     done = true;
   };
-  void work.then(mark, mark);
+  void Promise.resolve(work).then(mark, mark);
   await vi.advanceTimersByTimeAsync(60_000);
   return done;
 }
@@ -182,7 +182,7 @@ describe('同一个 id 的新实例在旧实例的拆卸返回之后才启动', 
     await app.plugin(slowToStop('slow', gate.promise, events));
     const unloading = app.plugins.unload('slow');
     expect(await settledAfterAMinute(unloading)).toBe(false);
-    expect(await app.plugin(slowToStop('slow', Promise.resolve(), events))).toBe(false);
+    expect(app.plugin(slowToStop('slow', Promise.resolve(), events))).toBe(false);
     expect(events).toEqual(['apply#1', 'dispose#1:start']);
     gate.resolve();
     expect(await unloading).toBe(true);

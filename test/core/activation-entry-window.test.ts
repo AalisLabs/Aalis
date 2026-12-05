@@ -8,6 +8,7 @@ import {
   provide,
   services,
 } from '../../packages/core/src/index.js';
+import { accepted } from '../helpers/accepted.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 激活开头：建激活记录、把条目写成 activating、挂上记录在同一个同步段里做完，中间不执行外来代码。
@@ -95,7 +96,7 @@ describe('激活开头不夹外来代码', () => {
     const app = makeApp();
     let unloading: Promise<boolean> | undefined;
     const { leaf, arm } = armedLeaf(() => {
-      unloading = app.plugins.unload('p');
+      unloading = accepted(app.plugins.unload('p'));
     });
     await app.plugin(provider(), { v: 1, leaf }, undefined, { disabled: true });
     arm();
@@ -110,7 +111,7 @@ describe('激活开头不夹外来代码', () => {
     const app = makeApp();
     let disabling: Promise<boolean> | undefined;
     const { leaf, arm } = armedLeaf(() => {
-      disabling = app.plugins.disable('p');
+      disabling = accepted(app.plugins.disable('p'));
     });
     await app.plugin(provider(), { v: 1, leaf }, undefined, { disabled: true });
     arm();
@@ -125,7 +126,7 @@ describe('激活开头不夹外来代码', () => {
     const app = makeApp();
     let updating: Promise<boolean> | undefined;
     const { leaf, arm } = armedLeaf(() => {
-      updating = app.plugins.reload('p', { config: { v: 2 } });
+      updating = accepted(app.plugins.reload('p', { config: { v: 2 } }));
     });
     await app.plugin(provider(), { v: 1, leaf }, undefined, { disabled: true });
     arm();
@@ -165,7 +166,7 @@ describe('激活开头不夹外来代码', () => {
     );
     let unloading: Promise<boolean> | undefined;
     const { leaf, arm } = armedLeaf(() => {
-      unloading = app.plugins.unload('u');
+      unloading = accepted(app.plugins.unload('u'));
     });
     let applied = 0;
     const consumer = definePlugin({
@@ -188,7 +189,7 @@ describe('激活开头不夹外来代码', () => {
     const app = makeApp();
     let unloading: Promise<boolean> | undefined;
     const hooked = defineService<object, object>('aew:hooked', port => {
-      unloading ??= app.plugins.unload('b');
+      unloading ??= accepted(app.plugins.unload('b'));
       return port.provider;
     });
     app.bind({ provide }).provide.use(hooked, {});
@@ -218,7 +219,7 @@ describe('激活开头不夹外来代码', () => {
     expect(binds).toBe(0);
     let unloading: Promise<boolean> | undefined;
     const { leaf, arm } = armedLeaf(() => {
-      unloading = app.plugins.unload('k');
+      unloading = accepted(app.plugins.unload('k'));
     });
     const quiet = definePlugin({ name: 'k', uses: { hooked }, apply() {} });
     await app.plugin(quiet, { leaf }, undefined, { disabled: true });

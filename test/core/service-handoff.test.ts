@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { ServiceSelection } from '../../packages/core/src/index.js';
 import { type App, definePlugin, defineService, type Logger, provide } from '../../packages/core/src/index.js';
 import type { Activation } from '../../packages/core/src/orchestration/activation.js';
+import { accepted } from '../helpers/accepted.js';
 import { closeActivations, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableApp } from '../helpers/inspectable-app.js';
@@ -187,7 +188,7 @@ describe('调用型服务的有状态消费者——follow 取代整插件重启
     expect(view.list().map(p => [p.id, p.selected])).toEqual([['root/b', true]]);
 
     let unloaded = false;
-    const unloading = app.plugins.unload('stateful').then(() => {
+    const unloading = accepted(app.plugins.unload('stateful')).then(() => {
       unloaded = true;
     });
     await turn();

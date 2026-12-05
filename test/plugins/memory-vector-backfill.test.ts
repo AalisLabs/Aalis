@@ -11,6 +11,7 @@ import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import { type Message, WellKnownKinds, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
@@ -258,7 +259,7 @@ async function start(f: Fakes, opts: { sessions?: string[]; indexing?: Record<st
 /** 停用向量记忆，等它关完（最多 1 秒：清理要不等整队就返回） */
 async function disable(app: App) {
   let closed = false;
-  void app.plugins.disable(memoryVector.name).then(() => {
+  void accepted(app.plugins.disable(memoryVector.name)).then(() => {
     closed = true;
   });
   await until(() => expect(closed, '停用没在 1 秒内关完').toBe(true));

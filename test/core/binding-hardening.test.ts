@@ -221,8 +221,9 @@ describe('描述符与 optional 包装：造出即冻结，插件定义只收本
   it('没经 definePlugin 的定义带手写描述符：登记时拒绝并记 error', async () => {
     const { app, warnings } = world();
     const handwritten = { name: 'c', uses: { s: { ...d } }, apply() {} };
-    expect(await app.plugin(handwritten as never)).toBe(false);
+    expect(app.plugin(handwritten as never)).toBe(false);
     expect(app.plugins.getStatus()).toEqual([]);
+    await tick(); // 管理器的日志推迟一个微任务交给宿主
     expect(warnings.filter(m => m.includes('不是服务描述符（应为 defineService 的结果）'))).toHaveLength(1);
   });
 

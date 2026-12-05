@@ -7,6 +7,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { adapterPlugin, ONEBOT_TYPES } from '../fixtures/session-settings.js';
+import { accepted } from '../helpers/accepted.js';
 
 // 读不到会话表时（连接抖动、后端不可用），先按 1s、3s、10s 的间隔有限重试，其间仍用原来的会话表与落盘目标；
 // 用尽仍失败时，空表不能当作权威表和落盘目标：否则之后 ensureSession 新建的空白记录会覆盖后端里的原记录，
@@ -315,7 +316,7 @@ describe('session-manager 会话表加载失败', () => {
     expect(calls).toBe(5);
 
     let disabled = false;
-    const disabling = app.plugins.disable(sessionManagerPlugin.name).then(() => {
+    const disabling = accepted(app.plugins.disable(sessionManagerPlugin.name)).then(() => {
       disabled = true;
     });
     await vi.advanceTimersByTimeAsync(0);

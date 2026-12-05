@@ -37,7 +37,7 @@ const grouped = definePlugin({
 });
 
 /** `register`：登记在册的插件，缺省只登记主实例 grouped */
-async function setup(register: (app: App) => Promise<unknown> = app => app.plugin(grouped)) {
+async function setup(register: (app: App) => false | Promise<unknown> = app => app.plugin(grouped)) {
   const warnings: string[] = [];
   const logger: Logger = {
     debug() {},

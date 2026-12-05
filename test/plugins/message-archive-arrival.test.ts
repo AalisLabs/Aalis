@@ -11,6 +11,7 @@ import { type IncomingMessage, type Message, WellKnownMetadataKeys } from '../..
 import { registerHubs } from '../fixtures/hubs.js';
 import { recordingLogger } from '../fixtures/session-settings.js';
 import { wrapMemory } from '../fixtures/wrap-memory.js';
+import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 
 // 存档的两个入口：recordArrival 是话一到就记（记的是到的那一刻的样子，不等附件识别、不带回合，带 Arrived，记下的时间戳写在消息的
@@ -428,7 +429,7 @@ describe('附件识别没落定时归档不等它', () => {
     await s.archive.archiveIncoming(message);
 
     let closed = false;
-    const closing = s.app.plugins.disable(messageArchivePlugin.name).then(() => {
+    const closing = accepted(s.app.plugins.disable(messageArchivePlugin.name)).then(() => {
       closed = true;
     });
     await s.settled();

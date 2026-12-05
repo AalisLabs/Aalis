@@ -181,7 +181,7 @@ export async function handleConfigChanged(
     // 启用中的插件由 reload 引起的状态变化通知 plugins.watch 的订阅；禁用插件只换配置、状态不变，这里都不必再补发。
     // 密钥文件的变更也走这里，只有解析结果变了的实例才重载
     /** 配置与运行态不同的：此刻判定、记日志，交回换配置的动作；相同的没有 */
-    const swapOf = (id: string): (() => Promise<unknown>) | undefined => {
+    const swapOf = (id: string): (() => unknown) | undefined => {
       const next = configToReload(app, store, id, '配置已变更');
       return next && (() => app.plugins.reload(id, { config: next }));
     };
@@ -189,12 +189,12 @@ export async function handleConfigChanged(
     // 文档的不改回。新列进去的先停、停下再看配置（那时它停着，只换不起，日志照此说明）；拿掉的先换配置再启用，起来就是新配置。
     // 等着卸载的不另判：下面先发出它的卸载，卸载在途的登记内核不再接启停
     const was = new Set(previous?.disabledPlugins);
-    const actions: Array<() => Promise<unknown>> = [];
+    const actions: Array<() => unknown> = [];
     for (const { instanceId: id } of app.plugins.getStatus()) {
       const off = store.isPluginDisabled(id);
       const flipped = off !== was.has(id);
       if (flipped && off) {
-        actions.push(() => app.plugins.disable(id).then(() => swapOf(id)?.()));
+        actions.push(() => Promise.resolve(app.plugins.disable(id)).then(() => swapOf(id)?.()));
         continue;
       }
       const swap = swapOf(id);
@@ -208,7 +208,7 @@ export async function handleConfigChanged(
     await Promise.all([
       ...gone.map(id => {
         app.logger.info(`实例 ${id} 已不在配置文件中，正在卸载...`);
-        return app.plugins.unload(id).then(() => discovery.registerConfiguredInstances());
+        return Promise.resolve(app.plugins.unload(id)).then(() => discovery.registerConfiguredInstances());
       }),
       ...actions.map(act => act()),
       discovery.registerConfiguredInstances(),

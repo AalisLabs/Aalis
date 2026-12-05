@@ -8,6 +8,7 @@ import sessionManagerPlugin from '../../packages/plugin-session-manager/src/inde
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
+import { accepted } from '../helpers/accepted.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话管理停用时，清理先等在途的自动标题落定，再整批刷一次盘；之后不再排落盘定时器。标题模型替身
@@ -62,7 +63,7 @@ async function boot() {
   });
   // 停用：时钟走到模型回复之后，落定时记下，再走过一个落盘间隔
   const disable = async () => {
-    const disabled = app.plugins.disable(sessionManagerPlugin.name).then(() => {
+    const disabled = accepted(app.plugins.disable(sessionManagerPlugin.name)).then(() => {
       order.push('停用落定');
     });
     await vi.advanceTimersByTimeAsync(ANSWER_MS);

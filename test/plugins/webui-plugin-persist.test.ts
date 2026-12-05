@@ -115,7 +115,7 @@ function world(config: Partial<ConfigDocument>, { provideDoc = true, rejectSave 
             });
           }
           if (faults.relayed) {
-            const relay = (action: (id: string) => Promise<boolean>) => async (id: string) => {
+            const relay = (action: (id: string) => false | Promise<boolean>) => async (id: string) => {
               for (let hop = 0; hop < 10; hop++) await null;
               return action(id);
             };

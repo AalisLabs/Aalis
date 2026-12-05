@@ -8,7 +8,7 @@ import {
   type PluginDefinition,
 } from '../../packages/core/src/index.js';
 import { summarizeError } from '../../packages/core/src/infrastructure/logger.js';
-import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 错误因果链：DefaultLogger 在最外层 stack 之后逐层列出 cause 与 AggregateError 的子错误，
@@ -327,7 +327,8 @@ describe('PluginEntry.error 的因果链摘要', () => {
       },
       apply() {},
     } as unknown as PluginDefinition;
-    await expect(app.plugins.register(definition)).resolves.toBe(false);
+    expect(app.plugins.register(definition)).toBe(false);
+    await macrotask(); // 管理器的日志推迟一个微任务交给宿主
     expect(errors).toEqual(['插件的定义、实例 id 或登记选项无效，拒绝注册: {}']);
   });
 });

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { App, config, definePlugin, type Logger } from '../../packages/core/src/index.js';
+import { accepted } from '../helpers/accepted.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 管理动作只返回布尔：配置拷贝失败（环状引用、getter 或 Proxy 抛错）时本条返回 false、记一条（register 记 error，reload 记 warn），
@@ -19,8 +20,8 @@ function recording(): Logger & { records: Rec[] } {
   const l = { records, debug: at('debug'), info: at('info'), warn: at('warn'), error: at('error'), child: () => l };
   return l;
 }
-const outcome = <T>(p: Promise<T>): Promise<string> =>
-  p.then(
+const outcome = <T>(p: false | Promise<T>): Promise<string> =>
+  Promise.resolve(p).then(
     v => `resolved:${JSON.stringify(v)}`,
     e => `rejected:${(e as Error).name}`,
   );
@@ -225,7 +226,7 @@ describe('reload 先拷好新配置，再判定与写入', () => {
     const next = make(() => {
       stopping ??= app.stop();
     });
-    expect(await app.plugins.reload('p', { config: next })).toBe(false);
+    expect(app.plugins.reload('p', { config: next })).toBe(false);
     expect(app.plugins.getPlugin('p')?.config).toEqual({ v: 1 });
     await stopping;
   });
@@ -237,7 +238,7 @@ describe('reload 先拷好新配置，再判定与写入', () => {
     const next = armed[0][1](() => {
       stopping ??= app.stop();
     });
-    expect(await app.plugins.reload('p', { config: next })).toBe(false);
+    expect(app.plugins.reload('p', { config: next })).toBe(false);
     expect([app.plugins.getPlugin('p')?.state, app.plugins.getPlugin('p')?.config]).toEqual(['disabled', { v: 1 }]);
     await stopping;
   });
@@ -248,7 +249,7 @@ describe('reload 先拷好新配置，再判定与写入', () => {
     let unloading: Promise<boolean> | undefined;
     const updating = app.plugins.reload('p', {
       config: armed[0][1](() => {
-        unloading ??= app.plugins.unload('p');
+        unloading ??= accepted(app.plugins.unload('p'));
       }),
     });
     expect(app.plugins.getPlugin('p')?.config).toEqual({ v: 1 });
@@ -259,7 +260,7 @@ describe('reload 先拷好新配置，再判定与写入', () => {
     const { app } = mk();
     let registering: Promise<boolean> | undefined;
     const next = armed[0][1](() => {
-      registering ??= app.plugin(quiet('p'), { v: 1 });
+      registering ??= accepted(app.plugin(quiet('p'), { v: 1 }));
     });
     expect([await app.plugins.reload('p', { config: next }), await registering]).toEqual([true, true]);
     expect([app.plugins.getPlugin('p')?.state, app.plugins.getPlugin('p')?.config]).toEqual([

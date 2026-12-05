@@ -95,17 +95,17 @@ core 不给 `apply` 设时限。一个 `apply` 不返回时，条目停在 `acti
 
 ## 管理动作口径
 
-五个管理动作（`register` / `unload` / `enable` / `disable` / `reload`）一律返回 `Promise<boolean>`：
+五个管理动作（`register` / `unload` / `enable` / `disable` / `reload`）受理与否在调用当场判定，返回 `false | Promise<true>`，两种都可以直接 `await`：
 
-**false** = 主体不在注册表，或本次动作被状态 / 政策规则挡下，例如重名、未声明 `reusable` 的多实例、多实例 id 不是 `name:后缀`、卸载在途、`reload` 的新定义或新配置无效，以及**定义或实例 id 校验失败**（含空白、危险键 `__proto__` / `constructor` / `prototype`、宿主根的 id `root`）。从进入停机态起，新发起的五个动作都立即返回 false，不改状态或配置。
+**false**（当场返回，不是 Promise）= 被拒：主体不在注册表，或本次动作被状态 / 政策规则挡下，例如重名、未声明 `reusable` 的多实例、多实例 id 不是 `name:后缀`、卸载在途、`reload` 的新定义或新配置无效，以及**定义或实例 id 校验失败**（含空白、危险键 `__proto__` / `constructor` / `prototype`、宿主根的 id `root`）。从进入停机态起，新发起的五个动作都当场返回 false，不改状态或配置。
 
-**true** = 正常运行中其余已受理的请求，含主体已在目标态的幂等情形。正常运行中，对已在途卸载再次 `unload` 会 join 首次卸载，返回时该实例已拆卸并离开注册表；进入停机后不再 join 或新增拆卸。
+**Promise** = 正常运行中其余都受理，含主体已在目标态的幂等情形；做完时兑现 true。正常运行中，对已在途卸载再次 `unload` 会 join 首次卸载，兑现时该实例已拆卸并离开注册表；进入停机后不再 join 或新增拆卸。
 
 每个 false 分支都已记一笔日志：注册被拒、该插件或实例因此不会运行的记 error（读登记选项时抛错；定义或实例 id 校验失败，含定义里有另一份 `@aalis/core` 造的对象；未声明 `reusable` 的多实例；多实例 id 不是 `name:后缀`；配置无效）；重名这类只是重复请求被忽略的、`reload` 的新定义或新配置无效的，与其余政策挡下的记 warn；主体不存在、卸载在途与停机中 debug。停机完整完成信号是 `app.stop()`。
 
-管理动作只改运行态（实例配置、禁用态），不写配置文档。要跨重启保留，调用方在动作成功后经 host-config 写文档并 `save()`，见 [运行态与配置文档](config.md)。
+管理动作只改运行态（实例配置、禁用态），不写配置文档。要跨重启保留，调用方在动作受理后（返回的不是 false）经 host-config 写文档并 `save()`，不必等它做完：受理的那一刻目标已经改了。见 [运行态与配置文档](config.md)。
 
-每个动作只等自己这一件：`register` / `enable` 等这条登记这一次激活的结局定下（激活成功；初始化失败、已开始回滚，不等回滚关完；或 `apply` 还没返回就被拿下），条件没成立的不等（required 服务还没有没在关的提供者时留在 `pending`，上一次激活还没关完时仍显示 `deactivating`）；`unload` / `disable` 等它关完；`reload` 等它关完，再与 `register` 一样等它这一次激活。别的插件的初始化不等；一个管理动作拿下的激活还在关的期间，别的登记照常起。
+受理后返回的 Promise 只等自己这一件：`register` / `enable` 等这条登记这一次激活的结局定下（激活成功；初始化失败、已开始回滚，不等回滚关完；或 `apply` 还没返回就被拿下），条件没成立的不等（required 服务还没有没在关的提供者时留在 `pending`，上一次激活还没关完时仍显示 `deactivating`）；`unload` / `disable` 等它关完；`reload` 等它关完，再与 `register` 一样等它这一次激活。别的插件的初始化不等；一个管理动作拿下的激活还在关的期间，别的登记照常起。
 
 `watch(fn)` 在插件状态可能变了时调用 `fn`，含义是「请重读 `getStatus()`」，至少调一次：一条登记被接受、一个管理动作改了登记的状态、服务变更、一次初始化落定、一次激活关完之后都通知；停机开始之后不通知。回调里再做这些事（重载一个没停用的插件、其余改了登记状态的管理动作、发布或撤回服务条目）会再通知一次，每次通知都做就停不下来。通知到的时候，那一刻条件成立的登记都已在初始化中。规则同选择层的 `watch`：登记时不调；通知后的下一个微任务调，期间的多次合并成一次；已退订的、订阅方已被定下要关的不调；抛错与拒绝只记在订阅方名下。返回退订，随订阅方的激活撤回；宿主经 `app.plugins.watch` 登记的算在根激活名下。
 
@@ -113,17 +113,17 @@ core 不给 `apply` 设时限。一个 `apply` 不返回时，条目停在 `acti
 
 ### `register(definition, config?, instanceId?, options?)`
 
-注册并尝试激活。`config` 原样生效（core 不合并默认值、不读配置文档）；`options.disabled` 为 `true` 时以禁用态登记、不激活。手写的定义对象（没经 `definePlugin`）在这里补上同一道校验。读 `options` 时抛错、缺 / 空 / 非法 `name`、`apply` 不是函数、`uses` 不是纯对象或里面有不是 `defineService` / `optional()` 造出来的对象（手写的同形对象也算）、非法 `instanceId`（空、危险键），以及定义里有另一份 `@aalis/core` 造的描述符或 `optional` 包装，各记一笔 error 并返回 false。不传 `config` 即 `{}`；配置无效（不是纯对象：`null`、数组、原始值、类实例；或无法拷贝：环状引用、读取抛错的 getter 或 Proxy）时同样记 error 并返回 false，不登记。停机中立即返回 false，不登记。
+注册并尝试激活。`config` 原样生效（core 不合并默认值、不读配置文档）；`options.disabled` 为 `true` 时以禁用态登记、不激活。手写的定义对象（没经 `definePlugin`）在这里补上同一道校验。读 `options` 时抛错、缺 / 空 / 非法 `name`、`apply` 不是函数、`uses` 不是纯对象或里面有不是 `defineService` / `optional()` 造出来的对象（手写的同形对象也算）、非法 `instanceId`（空、危险键），以及定义里有另一份 `@aalis/core` 造的描述符或 `optional` 包装，各记一笔 error 并返回 false。不传 `config` 即 `{}`；配置无效（不是纯对象：`null`、数组、原始值、类实例；或无法拷贝：环状引用、读取抛错的 getter 或 Proxy）时同样记 error 并返回 false，不登记。停机中当场返回 false，不登记。
 
 定义在登记时取定：core 用到的字段（`name`、`displayName`、`reusable`、`uses`、`apply`）当场各读一次，之后的激活与状态都读这一份；登记后再改定义对象不生效，要换定义走 `reload(instanceId, { definition })`。读选项、读字段、拷配置与派生子日志器都在判停机与查重之前完成，其中的 getter、Proxy 或宿主日志器的 `child` 重入登记同一 id 时，重入的那次先登记，外层这次按重名被拒。
 
 ### `unload(instanceId)`
 
-正常运行中拆掉激活并从注册表移除；撞上在途卸载时 join 它，返回时该实例已离开注册表。停机中立即返回 false，不改条目，也不加入额外拆卸；等待完整停机用 `app.stop()`。
+正常运行中拆掉激活并从注册表移除；撞上在途卸载时 join 它，兑现时该实例已离开注册表。停机中当场返回 false，不改条目，也不加入额外拆卸；等待完整停机用 `app.stop()`。
 
 ### `enable(instanceId)` / `disable(instanceId)`
 
-正常运行中启用 / 禁用。`error` 态可经 `enable` 转 `pending` 重试。`disable` 清掉上一次激活失败留下的 `error`。停机中两个动作都立即返回 false，`enable` 不会把禁用或错误条目转回 `pending`。
+正常运行中启用 / 禁用。`error` 态可经 `enable` 转 `pending` 重试。`disable` 清掉上一次激活失败留下的 `error`。停机中两个动作都当场返回 false，`enable` 不会把禁用或错误条目转回 `pending`。
 
 ### `reload(instanceId, change?)`
 
@@ -132,6 +132,6 @@ core 不给 `apply` 设时限。一个 `apply` 不返回时，条目停在 `acti
 - 新定义过与 `register` 相同的校验，名字须与这条登记的相同，多实例的登记还须声明 `reusable`；新配置的规则同 `register`，拷贝后再挂到 entry，插件经内置 `config` 就地改嵌套不会改到调用方的对象。有一样不过就什么都不动：记一条 warn，返回 false，在跑的那一次照常跑。读 `change` 与新定义的字段、拷新配置都在前置检查之前完成（同 `register`）：其中执行的 getter 或 Proxy 陷阱里发起的动作，前置检查按动作之后的状态判定；新定义或新配置无效时不再做前置检查。
 - 校验过了当场换到登记上：在跑的这一次带着它起来时的定义与配置关（关闭的先后看它自己的依赖声明），之后谁站得住按新定义算。
 - 去掉本插件之后站不住的插件随之重启，仍站得住的不重启（先后见上文「关闭的先后只看 required」一段）。有状态的接线经 `follow` 在换人时交接。
-- `disabled` 态只换不起：换上新的定义或配置、保持禁用，返回 true，启用时按新的起。
+- `disabled` 态只换不起：换上新的定义或配置、保持禁用，返回的 Promise 当即兑现 true，启用时按新的起。
 - `error` 态清掉失败再试一次。
 - 卸载在途、已进入停机态时返回 false，不换定义或配置。

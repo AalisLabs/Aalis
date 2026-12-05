@@ -2497,7 +2497,7 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
   const npmRuns = async (fake: ReturnType<typeof interruptibleNpm>, n: number) =>
     vi.waitFor(() => expect(fake.log.filter(line => line.startsWith('npm ') && line !== 'npm 退出')).toHaveLength(n));
   /** 2 秒还没落定就算阻塞：改前 npm 拿不到中止信号，会一直跑下去 */
-  const settleWithin = <T>(work: Promise<T>) =>
+  const settleWithin = <T>(work: false | Promise<T>) =>
     Promise.race([work, new Promise<string>(r => setTimeout(() => r('2 秒后仍在跑'), 2000))]);
 
   it('取快照时锁文件在却读不出：不启动 npm，回执写明没有改动，不把它当成原本没有、被打断时删掉', async () => {

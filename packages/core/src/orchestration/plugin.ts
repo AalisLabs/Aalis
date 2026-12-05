@@ -195,12 +195,12 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
    * @param options.disabled 以禁用态登记，不激活；之后经 enable 启用
    * @returns 见 {@link PluginManagerService}
    */
-  async register(
+  register(
     definition: PluginDefinition,
     config?: Record<string, unknown>,
     instanceId?: string,
     options?: { disabled?: boolean },
-  ): Promise<boolean> {
+  ): false | Promise<true> {
     // 先完成会执行外部代码的四步（读选项、读定义的字段、拷配置、派生子日志器：getter、Proxy 陷阱与宿主日志器的 child
     // 都在这里），之后的检查与写入之间不再有：外部代码重入登记同一 id 时，查重看得到它。选项读不了、定义校验不过、配置
     // 拷不了的记 error、返回 false。手写的定义对象（没经 definePlugin）在这里补上同一道校验
@@ -248,33 +248,28 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     for (const name of spec.required) this.#requirers.set(name, (this.#requirers.get(name) ?? new Set()).add(entry));
     this.#logger.info(disabled ? `插件已注册(禁用): ${id}` : `插件已注册: ${id}`);
     this.#judge(entry);
-    await this.#landed(entry);
-    return true;
+    return finish(this.#landed(entry));
   }
 
   /**
    * 卸载一个插件
    *
-   * @returns 口径见 {@link PluginManagerService}：false = 注册表里没有这个实例或已进入停机态；true = 其余（含卸载
-   *   已在途时等那一次做完：返回时该实例已关完并离开注册表）
+   * @returns 口径见 {@link PluginManagerService}：false = 注册表里没有这个实例或已进入停机态；其余受理（含卸载已在途时等
+   *   那一次做完：兑现时该实例已关完并离开注册表）
    */
-  async unload(instanceId: string): Promise<boolean> {
+  unload(instanceId: string): false | Promise<true> {
     const entry = this.#target('unload', instanceId, true);
     if (!entry) return false;
 
     // 已有卸载在途：不再拿下一次，等它关完（关完的那一刻它已离开注册表）。被卸载的登记没有激活时，它在拿下它的那个同步段
     // 末尾才放开：那一段里断开的取消信号，监听重入到这里时没有激活可等
-    if (entry.disposed) {
-      await entry.activation?.closed;
-      return true;
-    }
+    if (entry.disposed) return finish(entry.activation?.closed);
 
     // 关完之后才离开注册表（见 #released）：注册表是登记查重的依据（plugins.has(id)），提前摘除会让同一个 id 在旧激活
     // 还在关的时候重新登记，新旧实例同 id 并存：同名服务重复 provide、偏好按 contextId 二义。
     entry.disposed = 'unload';
     this.#logger.info(`插件已卸载: ${instanceId}`);
-    await this.#takeDown(entry);
-    return true;
+    return finish(this.#takeDown(entry));
   }
 
   /**
@@ -412,7 +407,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   /**
    * 启用一个已禁用的插件
    */
-  async enable(instanceId: string): Promise<boolean> {
+  enable(instanceId: string): false | Promise<true> {
     const entry = this.#target('enable', instanceId);
     if (!entry) return false;
     // 停用着或记着失败的改回启用、清掉失败；旧激活还在关的这时也不起（见 #open），它关完之后的评估会把它接上。
@@ -423,27 +418,22 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
       this.#logger.info(`插件已启用: ${instanceId}`);
       this.#judge(entry);
     }
-    await this.#landed(entry);
-    return true;
+    return finish(this.#landed(entry));
   }
 
   /**
    * 禁用一个活跃的插件
    */
-  async disable(instanceId: string): Promise<boolean> {
+  disable(instanceId: string): false | Promise<true> {
     const entry = this.#target('disable', instanceId);
     if (!entry) return false;
     // 已经禁用：还在关的等它关完
-    if (!entry.enabled) {
-      await entry.activation?.closed;
-      return true;
-    }
+    if (!entry.enabled) return finish(entry.activation?.closed);
 
     entry.enabled = false;
     entry.failure = undefined;
     this.#logger.info(`插件已禁用: ${instanceId}`);
-    await this.#takeDown(entry);
-    return true;
+    return finish(this.#takeDown(entry));
   }
 
   /**
@@ -489,10 +479,10 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
    * 去掉本插件之后站不住的活插件（见 {@link #closure}）随之重启：先于本插件关完，本插件重新发布服务之后各自再起；
    * 仍站得住的不重启，空档里的调用打到剩下的那一家，本插件回来后按挑选规则再定。
    */
-  async reload(
+  reload(
     instanceId: string,
     change?: { config?: Record<string, unknown>; definition?: PluginDefinition },
-  ): Promise<boolean> {
+  ): false | Promise<true> {
     // 先做完会执行外来代码的几步（读 change 与新定义的字段、拷新配置：getter 与 Proxy 陷阱都在这里），之后的判定与写入
     // 之间不再有（与登记同一做法）。入参可能是调用方还要继续用的活对象，注册表持有自己的拷贝
     let swap: Pick<PluginRecord, 'definition' | 'spec'> | undefined;
@@ -525,7 +515,12 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     entry.failure = undefined;
     // 停用着的只换不起：状态条目里取自定义的几项可能变了，评估之后订阅方收到通知
     this.#request();
-    if (!entry.enabled) return true;
+    if (!entry.enabled) return Promise.resolve(true as const);
+    return this.#restart(entry);
+  }
+
+  /** 重载的后半：关掉在跑的这一次，关完之后与登记一样等新的这一次（见 {@link #landed}） */
+  async #restart(entry: PluginRecord): Promise<true> {
     await this.#takeDown(entry);
     await this.#landed(entry);
     return true;
@@ -540,6 +535,15 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     for (const entry of live) entry.disposed = 'stop';
     this.#host.order.decide([...live.map(entry => entry.activation!), this.#host.root], this.#logger);
   }
+}
+
+/**
+ * 受理了的管理动作交给调用方的 Promise：等 work 落定，之后兑现 true。被拒的在动作的同步段里就判定了（判定不等任何东西），
+ * 当场返回 false、不经这里
+ */
+async function finish(work?: Promise<unknown>): Promise<true> {
+  await work;
+  return true;
 }
 
 /** 有激活在跑、没被定下要关的登记：已激活的，与仍在初始化的 */

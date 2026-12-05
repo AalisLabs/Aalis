@@ -328,12 +328,11 @@ describe('调度与类型面', () => {
     };
     const w = world({ logger });
     // 另一份 core 的 definePlugin 只认自己的检测键，能造出定义；交到宿主注册时被拒
-    expect(await w.app.plugin(B.definePlugin({ name: 'mixed', uses: { logger: B.logger }, apply() {} }))).toBe(false);
+    expect(w.app.plugin(B.definePlugin({ name: 'mixed', uses: { logger: B.logger }, apply() {} }))).toBe(false);
     expect(
-      await w.app.plugin(
-        B.definePlugin({ name: 'mixed-opt', uses: { x: B.optional(B.defineService('x')) }, apply() {} }),
-      ),
+      w.app.plugin(B.definePlugin({ name: 'mixed-opt', uses: { x: B.optional(B.defineService('x')) }, apply() {} })),
     ).toBe(false);
+    await tick(); // 管理器的日志推迟一个微任务交给宿主
     expect(errors.filter(l => l.includes('另一份 @aalis/core'))).toHaveLength(2);
     expect(warns.filter(l => l.includes('另一份 @aalis/core'))).toEqual([]);
     expect(w.app.plugins.getStatus()).toEqual([]);

@@ -11,6 +11,7 @@ import type { EntityNode, EventNode, PersonNode } from '../../packages/plugin-us
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { ref } from '../fixtures/service-ref.js';
+import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
@@ -110,7 +111,7 @@ async function boot(config: Record<string, unknown>) {
 
 /** 停用，落定时记下 */
 function disable(app: App, order: string[]) {
-  return app.plugins.disable(userRelationPlugin.name).then(() => {
+  return accepted(app.plugins.disable(userRelationPlugin.name)).then(() => {
     order.push('停用落定');
   });
 }

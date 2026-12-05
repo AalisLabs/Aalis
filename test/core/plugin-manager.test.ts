@@ -168,9 +168,9 @@ describe('App plugin lifecycle', () => {
   it('reusable 的多实例 id 须为「本插件名:后缀」：别的形状被拒，占不到别的插件的 id', async () => {
     const { app, state } = makeApp();
     const multi = makePlugin('multi', state, { reusable: true });
-    expect(await app.plugins.register(multi, {}, 'victim')).toBe(false);
-    expect(await app.plugins.register(multi, {}, 'other:x')).toBe(false);
-    expect(await app.plugins.register(multi, {}, 'multi:')).toBe(false);
+    expect(app.plugins.register(multi, {}, 'victim')).toBe(false);
+    expect(app.plugins.register(multi, {}, 'other:x')).toBe(false);
+    expect(app.plugins.register(multi, {}, 'multi:')).toBe(false);
     expect(await app.plugins.register(makePlugin('victim', state), {})).toBe(true);
     expect(await app.plugins.register(multi, {}, 'multi:x')).toBe(true);
     expect(app.plugins.getStatus().map(s => [s.instanceId, s.name])).toEqual([

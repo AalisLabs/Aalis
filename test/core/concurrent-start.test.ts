@@ -8,6 +8,7 @@ import {
   provide,
   services,
 } from '../../packages/core/src/index.js';
+import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -217,7 +218,7 @@ describe('插件各自启动', () => {
       definePlugin({
         name: 'waiter',
         uses: { s: S, plugins: pluginsService },
-        apply: ({ plugins }) => plugins.use.register(failing).then(() => undefined),
+        apply: ({ plugins }) => accepted(plugins.use.register(failing)).then(() => undefined),
       }),
     );
     // bridge 必需 failing 发布的 T、发布 S：宿主撤回 S 之后，waiter 只靠它站着
@@ -292,7 +293,7 @@ describe('插件各自启动', () => {
         },
       }),
     );
-    void registering.then(() => {
+    void accepted(registering).then(() => {
       returned = true;
     });
     await turn();
@@ -422,7 +423,7 @@ describe('插件各自启动', () => {
       definePlugin({ name, uses: { provide }, apply: ({ provide }) => void provide.use(T, { call: () => name })() });
     for (const name of ['first', 'second']) void app.plugin(flicker(name));
     let returned = false;
-    const registering = app.plugin(definePlugin({ name: 'last', apply: () => hold.promise })).then(() => {
+    const registering = accepted(app.plugin(definePlugin({ name: 'last', apply: () => hold.promise }))).then(() => {
       returned = true;
     });
     for (const name of ['third', 'fourth']) void app.plugin(flicker(name));
@@ -478,7 +479,7 @@ describe('插件各自启动', () => {
       }),
     );
     let disabled = false;
-    const disabling = app.plugins.disable('slow-close').then(() => {
+    const disabling = accepted(app.plugins.disable('slow-close')).then(() => {
       disabled = true;
     });
     await app.plugin(definePlugin({ name: 'other', apply() {} }));
@@ -501,7 +502,7 @@ describe('插件各自启动', () => {
     );
     void app.plugins.disable('slow-close');
     let again = false;
-    const second = app.plugins.disable('slow-close').then(() => {
+    const second = accepted(app.plugins.disable('slow-close')).then(() => {
       again = true;
     });
     await turn();
@@ -526,7 +527,7 @@ describe('插件各自启动', () => {
     // 撤回与停用在同一个同步段：x 因撤回站不住，与 a 进了同一批
     off();
     let returned = false;
-    void app.plugins.disable('a').then(() => {
+    void accepted(app.plugins.disable('a')).then(() => {
       returned = true;
     });
     await turn();
@@ -539,7 +540,7 @@ describe('插件各自启动', () => {
     void app.plugin(definePlugin({ name: 'slow-start', apply: () => hold.promise }));
     await turn();
     let enabled = false;
-    const enabling = app.plugins.enable('slow-start').then(() => {
+    const enabling = accepted(app.plugins.enable('slow-start')).then(() => {
       enabled = true;
     });
     await turn();
@@ -554,7 +555,7 @@ describe('插件各自启动', () => {
     const hold = gate();
     void app.plugin(definePlugin({ name: 'fresh', apply: () => hold.promise }));
     let enabled = false;
-    const enabling = app.plugins.enable('fresh').then(() => {
+    const enabling = accepted(app.plugins.enable('fresh')).then(() => {
       enabled = true;
     });
     await turn();

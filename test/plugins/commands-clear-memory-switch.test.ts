@@ -70,7 +70,7 @@ async function world(memA: ReturnType<typeof makeBackend>) {
   await app.plugin(commandsPlugin, {});
 
   /** 执行 /clear 或 /clear all；链阻塞期间调 during 换记忆后端，再放行 */
-  async function runSwitching(name: 'clear' | 'clear.all', during: () => Promise<unknown>): Promise<string> {
+  async function runSwitching(name: 'clear' | 'clear.all', during: () => false | Promise<unknown>): Promise<string> {
     const cmd = host.commands.use.getAll().find(c => c.name === name);
     if (!cmd?.handler) throw new Error(`/${name} 未注册`);
     const out = cmd.handler({

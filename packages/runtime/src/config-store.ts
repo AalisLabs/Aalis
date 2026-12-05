@@ -396,7 +396,7 @@ function reloadSecretSharers(
   except?: string,
 ): Promise<unknown> {
   if (keys.size === 0) return Promise.resolve();
-  const reloads: Promise<boolean>[] = [];
+  const reloads: unknown[] = [];
   for (const status of app.plugins.getStatus()) {
     if (status.instanceId === except) continue;
     const refs = referencedKeys(store.getPluginConfig(status.instanceId));

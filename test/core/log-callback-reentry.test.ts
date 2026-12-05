@@ -8,6 +8,7 @@ import {
   provide,
   services,
 } from '../../packages/core/src/index.js';
+import { accepted } from '../helpers/accepted.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 宿主日志器的回调是外部代码。插件管理器在状态改到一半时记日志，回调若当场执行，里面发起的管理动作或 stop() 看到的是
@@ -51,7 +52,7 @@ describe('日志回调里停用插件：不被这次改动写回', () => {
     let disabling: Promise<boolean> | undefined;
     app = makeApp(
       hooked('info', '插件回到等待: c-a', () => {
-        disabling = app.plugins.disable('c-a');
+        disabling = accepted(app.plugins.disable('c-a'));
       }),
     );
     const dep = defineService<{ v: number }>('zz-log-dep');
@@ -72,7 +73,7 @@ describe('日志回调里停用插件：不被这次改动写回', () => {
     let disabling: Promise<boolean> | undefined;
     app = makeApp(
       hooked('error', '激活失败', () => {
-        disabling = app.plugins.disable('boom');
+        disabling = accepted(app.plugins.disable('boom'));
       }),
     );
     await app.plugin(
@@ -93,7 +94,7 @@ describe('日志回调里停用插件：不被这次改动写回', () => {
     let disabling: Promise<boolean> | undefined;
     app = makeApp(
       hooked('debug', 'required 服务不可用', () => {
-        disabling = app.plugins.disable('zz-retry');
+        disabling = accepted(app.plugins.disable('zz-retry'));
       }),
     );
     const svc = defineService<Box>('zz-log-retry');
@@ -120,7 +121,7 @@ describe('日志回调里停用插件：不被这次改动写回', () => {
     let disabling: Promise<boolean> | undefined;
     app = makeApp(
       hooked('info', '插件已激活: zz-loose', () => {
-        disabling = app.plugins.disable('zz-loose');
+        disabling = accepted(app.plugins.disable('zz-loose'));
       }),
     );
     const svc = defineService<Box>('zz-log-activated');
@@ -168,7 +169,7 @@ describe('评估途中记的日志，回调里登记插件', () => {
     let late: Promise<boolean> | undefined;
     app = makeApp(
       hooked('info', '插件回到等待: zz-needs', () => {
-        late = app.plugin(definePlugin({ name: 'zz-late', apply() {} }));
+        late = accepted(app.plugin(definePlugin({ name: 'zz-late', apply() {} })));
       }),
     );
     const dep = defineService<Box>('zz-log-eval-dep');

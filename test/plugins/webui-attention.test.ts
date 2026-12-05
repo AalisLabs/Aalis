@@ -484,7 +484,7 @@ describe('配置里已有的不合法值', () => {
   it('停用之后这一项消失、启用回来，把值改对之后消失：每次都推 attention.changed', async () => {
     const { app, pushes, attention } = await start([lenient], { plugins: { [lenient.name]: { mode: 'zzz' } } });
     /** 推送数在动作之前记下：推送可能在动作返回之前就到了 */
-    const settlesTo = async (action: () => Promise<unknown>, expected: unknown[]) => {
+    const settlesTo = async (action: () => false | Promise<unknown>, expected: unknown[]) => {
       const before = pushes();
       await action();
       await vi.waitFor(async () => expect(await attention()).toEqual(expected));
