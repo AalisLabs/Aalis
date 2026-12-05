@@ -1197,6 +1197,20 @@ describe('市场', () => {
     expect(screen.getByText('按服务搜只找得到在 package.json 里声明了提供服务的包')).toBeTruthy();
   });
 
+  it('有显示名的包标题写显示名（是链接时链接文字也是它），搜索也匹配显示名；没有的写包名', async () => {
+    const packages = [
+      { ...PACKAGES[0], displayName: '笔记本' },
+      { ...PACKAGES[1], displayName: '另一套界面' },
+    ];
+    app = await renderApp('/market', {}, marketRest({ '/api/marketplace?q=': { packages } }));
+    await screen.findByRole('list', { name: '包' });
+    choose(screen.getByRole('combobox', { name: '类型' }), '全部');
+    expect(entries()).toEqual(['笔记本', '另一套界面', '@aalis/core']);
+    expect(screen.getByRole('link', { name: '另一套界面' }).getAttribute('href')).toBe('https://example.invalid/ui');
+    fireEvent.change(screen.getByLabelText('搜索'), { target: { value: '笔记本' } });
+    expect(entries()).toEqual(['笔记本']);
+  });
+
   it('安装源给的更新时间认不出时照常列出，只是不写「更新于」', async () => {
     const packages = [{ ...PACKAGES[0], updated: 'garbage' }];
     app = await renderApp('/market', {}, marketRest({ '/api/marketplace?q=': { packages } }));

@@ -465,7 +465,7 @@ Aalis 市场走**纯 npm 路线**，无自建服务器、无静态索引——�
    - 仅 `import type` 的 api 包 → **`devDependencies`**（编译期擦除）。
      **注意**：描述符是值导入，所在契约包进 `dependencies`。若你写的是 `-api` 契约包且其导出类型引用别的包，那些要留 `dependencies`。
    - 运行时用到值（描述符、helper、常量）的 api/util 包 → `dependencies: ">=x.y.z <1.0.0"`，不写 caret、精确版本或 `latest`，理由见[第三方插件开发者指南的「依赖怎么归类」](guide/third-party-plugin.md#_5-1-类型从哪里-import-依赖怎么归类)。`create-aalis-plugin` 生成的依赖已是这种写法。
-   - 市场展示字段直接读 `package.json`：`description`/`author`/`license`/`repository`/`version`。
+   - 市场展示字段直接读 `package.json`：`displayName`/`description`/`author`/`license`/`repository`/`version`。顶层的 `displayName` 是卡片的标题（没写时写包名），写成与 `definePlugin` 的 `displayName` 原文相同的一句；它只是一个字符串，不随读者的语言换。
 3. **声明 `aalis.service` 供装前披露**：市场在 npm 上**安装前**只能读 `package.json`
    （拿不到 `definePlugin`），所以在 `package.json` 加：
    ```json

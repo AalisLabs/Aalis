@@ -25,7 +25,8 @@ import './Market.css';
 
 // 市场：npm 上带 Aalis 类型关键词的包，加上本地已装的系统组件（内核、宿主、契约、规范、工具库，它们不经关键词检索，
 // 免得有人发个同名关键词的包冒充）。插件与前端界面可以装卸，系统组件只能更新；「可更新」由服务端判定，前端不自己比版本。
-// 筛选与搜索在本页做，搜索也匹配包声明提供的服务；装卸更新同一时刻只做一个（服务端一次只受理一个）。装上插件后跳到它的配置区
+// 包有显示名时标题写它，没有时写包名。筛选与搜索在本页做，搜索也匹配显示名与包声明提供的服务；装卸更新同一时刻只做一个
+// （服务端一次只受理一个）。装上插件后跳到它的配置区
 
 /** 一行：检索出的包，或并进来的系统组件（类别另有内核与宿主） */
 type MarketItem = Omit<MarketplacePackage, 'category'> & {
@@ -181,7 +182,9 @@ export function Market() {
     if (kind !== 'all' && kindOf(pkg.category) !== kind) return false;
     if (status === 'installed' && !pkg.installed) return false;
     if (status === 'available' && pkg.installed) return false;
-    const haystack = lower([pkg.name, pkg.description, pkg.author ?? '', ...pkg.provides].join(' '));
+    const haystack = lower(
+      [pkg.name, pkg.displayName ?? '', pkg.description, pkg.author ?? '', ...pkg.provides].join(' '),
+    );
     return terms.every(term => haystack.includes(term));
   });
 
@@ -395,6 +398,7 @@ interface MarketEntryProps {
 
 function MarketEntry({ pkg, busy, selected, onSelect, onAsk }: MarketEntryProps) {
   const link = safeLink(pkg);
+  const title = pkg.displayName ?? pkg.name;
   const shownVersion = pkg.installed ? pkg.resolved : pkg.version;
   // 更新时间是安装源原样给的串，认不出时不写
   const updated = Date.parse(pkg.updated ?? '');
@@ -411,10 +415,10 @@ function MarketEntry({ pkg, busy, selected, onSelect, onAsk }: MarketEntryProps)
         <p className="market-entry-title">
           {link ? (
             <a href={link} target="_blank" rel="noopener noreferrer">
-              {pkg.name}
+              {title}
             </a>
           ) : (
-            <span>{pkg.name}</span>
+            <span>{title}</span>
           )}
           <span className="market-entry-version">{shownVersion ? `v${shownVersion}` : tr('versionUnknown')}</span>
           <Badge>{tr(pkg.official ? 'official' : 'community')}</Badge>

@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "聊天审批：IM 的聊天窗口作审批面，这个窗口发起的审批直接发在这里，引用审批消息回复同意或拒绝",
+  "displayName": "聊天审批",
   "type": "module",
   "keywords": [
     "aalis",

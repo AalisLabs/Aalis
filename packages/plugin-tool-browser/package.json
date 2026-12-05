@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "浏览器自动化工具（Puppeteer）",
+  "displayName": "浏览器工具",
   "type": "module",
   "keywords": [
     "aalis",

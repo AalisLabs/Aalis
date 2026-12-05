@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "工具搜索层：工具多时按需检索，省 token",
+  "displayName": "搜索工具",
   "type": "module",
   "keywords": [
     "aalis",

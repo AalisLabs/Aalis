@@ -356,6 +356,11 @@ export type PackageCategory = 'plugin' | 'api' | 'schema' | 'interface' | 'util'
 
 export interface MarketplacePackage {
   name: string;
+  /**
+   * 显示名（package.json 顶层的 `displayName`），界面有它时写它、没有时写包名：已装的取本地这份，没装的取安装源上的最新版；
+   * 都没写或不是非空字符串时没有。只是一个字符串，不随读者的语言换
+   */
+  displayName?: string;
   /** 安装源上的最新版，查不到为空串；不是本地已装的版本 */
   version: string;
   description: string;

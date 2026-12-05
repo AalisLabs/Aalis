@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "Cron 定时引擎：解析与触发 cron 表达式任务",
+  "displayName": "Cron 调度引擎",
   "type": "module",
   "keywords": [
     "aalis",

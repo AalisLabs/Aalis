@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "提示词预算：token 计数与上下文裁剪自检",
+  "displayName": "Prompt 预算自检",
   "type": "module",
   "keywords": [
     "aalis",

@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "图片发送：将生成/本地图片经平台发出",
+  "displayName": "图片发送",
   "type": "module",
   "keywords": [
     "aalis",

@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "舞萌 DX（maimai）查分与相关工具",
+  "displayName": "舞萌 DX 查分",
   "type": "module",
   "keywords": [
     "aalis",

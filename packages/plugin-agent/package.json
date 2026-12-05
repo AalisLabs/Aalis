@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "对话编排核心：消息构建、工具循环、上下文管理",
+  "displayName": "默认 Agent",
   "type": "module",
   "keywords": [
     "aalis",

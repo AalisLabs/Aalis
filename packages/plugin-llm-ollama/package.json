@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "Ollama 本地 LLM 提供者",
+  "displayName": "Ollama",
   "type": "module",
   "keywords": [
     "aalis",

@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "OneBot v11/v12 协议适配器（QQ 等平台接入，多连接 + 自动重连）",
+  "displayName": "OneBot 适配器",
   "type": "module",
   "keywords": [
     "aalis",

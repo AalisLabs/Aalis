@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "会话检查点：保存与回滚对话状态",
+  "displayName": "回滚检查点",
   "type": "module",
   "keywords": [
     "aalis",

@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "技能注册表：收各来源交来的技能目录，读目录、算同名时露出的名字，注入技能清单与已加载的正文",
+  "displayName": "技能系统 (Agent Skills)",
   "type": "module",
   "keywords": [
     "aalis",

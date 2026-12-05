@@ -9,7 +9,7 @@ import type { Logger, PluginManagerService, ServiceSelection, Services } from '@
 import { TextError, type TextRef, textOf, toSource } from '@aalis/schema-i18n';
 import { classifyDepSpec, type DepOrigin, isRegistryDep, isUpgrade } from '@aalis/util-dep-spec';
 import type express from 'express';
-import type { LocalScanEntry } from '../client-discovery.js';
+import { displayNameOf, type LocalScanEntry } from '../client-discovery.js';
 import type { RouteGate } from '../gate.js';
 import { clientGone, route } from '../route.js';
 import { t } from '../texts.js';
@@ -163,12 +163,14 @@ export interface LocalPkgInfo {
   origin: DepOrigin;
   keywords?: string[];
   description?: string;
+  /** 本地这份的显示名 */
+  displayName?: string;
   /** 本地这份声明提供的服务 */
   provides: string[];
 }
 
 /** 本地一份 package.json 里市场要用的元数据 */
-type LocalMeta = Pick<LocalPkgInfo, 'version' | 'keywords' | 'description' | 'provides'>;
+type LocalMeta = Pick<LocalPkgInfo, 'version' | 'keywords' | 'description' | 'displayName' | 'provides'>;
 
 /**
  * 汇总三路信号判定本地实况。纯函数，便于单测——这处判断依赖部署形态，易错，必须能被测住。
@@ -189,6 +191,7 @@ export function resolveLocalInfo(
       origin: classifyDepSpec(request),
       keywords: meta.keywords,
       description: meta.description,
+      displayName: meta.displayName,
       provides: meta.provides,
     };
   }
@@ -210,6 +213,7 @@ export function resolveLocalInfo(
       origin: 'workspace',
       keywords: scanned.keywords,
       description: scanned.description,
+      displayName: scanned.displayName,
       provides: scanned.provides,
     };
   }
@@ -245,11 +249,12 @@ export function localPackageLookup(
     const path = installedPackageJson(appDir, name);
     if (!path) return undefined;
     try {
-      const pkg = JSON.parse(readFileSync(path, 'utf-8')) as Omit<LocalMeta, 'provides'>;
+      const pkg = JSON.parse(readFileSync(path, 'utf-8')) as Omit<LocalMeta, 'displayName' | 'provides'>;
       return {
         version: pkg.version,
         keywords: pkg.keywords,
         description: pkg.description,
+        displayName: displayNameOf(pkg),
         provides: declaredProvidesOf(pkg),
       };
     } catch {
@@ -290,29 +295,30 @@ export function sortSystemComponents(list: SystemComponent[]): SystemComponent[]
 }
 
 /**
- * 检索结果按搜索词在 name、description、keywords 与提供的服务上做本地包含过滤：不区分大小写，按空白分词，每个词都要命中。
- * npm search 的匹配范围由检索源决定（全文、相近词），会带回这几处都不含该词的包。空搜索词全部保留。纯函数，便于单测。
+ * 检索结果按搜索词在 name、显示名、description、keywords 与提供的服务上做本地包含过滤：不区分大小写，按空白分词，每个词都要
+ * 命中。npm search 的匹配范围由检索源决定（全文、相近词），会带回这几处都不含该词的包。空搜索词全部保留。纯函数，便于单测。
  */
 export function matchesQuery(
-  pkg: { name: string; description?: string; keywords?: string[]; provides?: string[] },
+  pkg: { name: string; displayName?: string; description?: string; keywords?: string[]; provides?: string[] },
   q: string,
 ): boolean {
   const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const hay = [pkg.name, pkg.description ?? '', ...(pkg.keywords ?? []), ...(pkg.provides ?? [])]
+  const hay = [pkg.name, pkg.displayName ?? '', pkg.description ?? '', ...(pkg.keywords ?? []), ...(pkg.provides ?? [])]
     .join(' ')
     .toLowerCase();
   return terms.every(term => hay.includes(term));
 }
 
-/** 安装源上最新版的清单里市场要用的：版本号与声明提供的服务 */
+/** 安装源上最新版的清单里市场要用的：版本号、显示名与声明提供的服务 */
 interface LatestManifest {
   version: string;
+  displayName?: string;
   provides: string[];
 }
 
 /**
  * npm search 响应 → 市场卡片列表（标注已装 + 官方 + 富信息），按搜索词 {@link matchesQuery} 过滤。
- * 提供的服务：已装的取本地这份（与卡片上的本地版本对得上），没装的取安装源上的最新版。纯函数，便于单测。
+ * 显示名与提供的服务：已装的取本地这份（与卡片上的本地版本对得上），没装的取安装源上的最新版。纯函数，便于单测。
  */
 export function toMarketplacePackages(
   data: NpmSearchResponse,
@@ -327,9 +333,11 @@ export function toMarketplacePackages(
     const local = localOf(o.package.name);
     const latest = latestOf(o.package.name);
     const provides = local?.provides ?? latest?.provides ?? [];
-    if (!matchesQuery({ ...o.package, provides }, q)) return [];
+    const displayName = local ? local.displayName : latest?.displayName;
+    if (!matchesQuery({ ...o.package, displayName, provides }, q)) return [];
     return {
       name: o.package.name,
+      displayName,
       version: latest?.version ?? '',
       resolved: local?.version,
       request: local?.request,
@@ -365,6 +373,7 @@ export function toLocalPackages(local: ReadonlyMap<string, LocalPkgInfo>, q = ''
     .filter(([name, info]) => matchesQuery({ name, ...info }, q))
     .map(([name, info]) => ({
       name,
+      displayName: info.displayName,
       // 离线拿不到 npm latest，用本地版本占位。
       version: info.version ?? '',
       resolved: info.version,
@@ -428,7 +437,7 @@ export function buildSearchUrl(q: string, keyword: string, registryBase: string 
 }
 
 /**
- * 按精确包名向 base 源取 `/{包}/latest`：最新版这一份的清单，版本与声明提供的服务一次拿到，每包一次请求。
+ * 按精确包名向 base 源取 `/{包}/latest`：最新版这一份的清单，版本、显示名与声明提供的服务一次拿到，每包一次请求。
  * 查不到（离线、源上没有该包、非 2xx、超时、格式不对、包名不合法）返回 undefined，调用方当作「最新版未知」：不显示可更新。
  * 包名来自检索结果，进 URL 路径前过 {@link PKG_NAME_RE}；带作用域的包名不转义斜杠，各源都认这种写法。客户端断开时随
  * signal 停下（见 route.ts 的 clientGone）
@@ -447,7 +456,7 @@ async function fetchLatest(
     if (!r.ok) return undefined;
     const manifest = (await r.json()) as { version?: unknown };
     return typeof manifest.version === 'string'
-      ? { version: manifest.version, provides: declaredProvidesOf(manifest) }
+      ? { version: manifest.version, displayName: displayNameOf(manifest), provides: declaredProvidesOf(manifest) }
       : undefined;
   } catch {
     return undefined;

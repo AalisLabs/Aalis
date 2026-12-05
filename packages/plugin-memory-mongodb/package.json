@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "MongoDB 消息历史存储后端",
+  "displayName": "MongoDB 记忆",
   "type": "module",
   "keywords": [
     "aalis",

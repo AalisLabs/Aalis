@@ -238,7 +238,7 @@ npm run build
 
 ```
 my-plugin/
-├── package.json        # name / keywords:["aalis-plugin"] / peerDep core / schema-i18n 与按选项的 *-api 依赖 / test 脚本
+├── package.json        # name / displayName / keywords:["aalis-plugin"] / peerDep core / schema-i18n 与按选项的 *-api 依赖 / test 脚本
 ├── tsconfig.json       # 自包含 compilerOptions（不 extends 任何外部配置，独立目录也能 tsc），按 NodeNext 解析
 ├── src/index.ts        # export default definePlugin({ name, displayName, uses, apply })
 ├── src/texts.ts        # 给人看的文字的原文字典（defineTexts，ns 是包名）
@@ -255,6 +255,7 @@ my-plugin/
 ```jsonc
 {
   "name": "my-plugin",
+  "displayName": "My Plugin",             // 显示名原文，市场与「开始使用」装前按它显示
   "type": "module",
   "keywords": ["aalis-plugin"],          // 市场发现 + 加载硬门（见下）
   "main": "dist/index.js",

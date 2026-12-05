@@ -83,7 +83,7 @@ function ChooseModel() {
     .map(
       (pkg): Row => ({
         key: `market:${pkg.name}`,
-        title: pkg.name,
+        title: pkg.displayName ?? pkg.name,
         detail: pkg.description || undefined,
         action: (
           <Button disabled={action.busy !== undefined} onClick={() => setInstalling(pkg)}>

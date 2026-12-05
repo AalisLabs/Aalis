@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "平台无关流控：禁言/冷却/限速",
+  "displayName": "消息流控",
   "type": "module",
   "keywords": [
     "aalis",

@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "权限系统：数字等级与权限组授权、高危操作确认（单 owner）",
+  "displayName": "权限管理",
   "type": "module",
   "keywords": [
     "aalis",

@@ -811,7 +811,7 @@ interface PageActionRequest {
 
 | 路由 | 请求 | 返回 |
 |---|---|---|
-| `GET /api/marketplace` | 查询参数 `q?`：空格分隔的每个词都要在包名、描述、关键词或提供的服务里 | `{ packages: MarketplacePackage[], warning? }` |
+| `GET /api/marketplace` | 查询参数 `q?`：空格分隔的每个词都要在包名、显示名、描述、关键词或提供的服务里 | `{ packages: MarketplacePackage[], warning? }` |
 | `GET /api/system-components` | — | `{ components: SystemComponent[], warning? }` |
 | `GET /api/marketplace/depgraph` | 查询参数 `name`：包名 | `DependencyGraphResponse` |
 | `POST /api/marketplace/install` | `{ name }` | `InstallResult`（api-package-manager） |
@@ -823,6 +823,7 @@ interface PageActionRequest {
 ```ts
 interface MarketplacePackage {
   name: string;
+  displayName?: string; // package.json 顶层的 displayName（非空字符串才认）：已装的取本地这份，没装的取安装源上的最新版；界面有它时写它，没有时写包名
   version: string; // 安装源上的最新版，查不到为空串；不是本地已装的版本
   description: string;
   author?: string;

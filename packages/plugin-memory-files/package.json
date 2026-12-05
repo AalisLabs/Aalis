@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "文件记忆后端：消息与元数据存成能直接打开、搜索、手改的文件",
+  "displayName": "文件记忆",
   "type": "module",
   "keywords": [
     "aalis",

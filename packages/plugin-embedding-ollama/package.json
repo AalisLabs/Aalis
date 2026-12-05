@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "文本向量化（Embedding）—— 本地 Ollama 提供者",
+  "displayName": "Ollama Embedding",
   "type": "module",
   "keywords": [
     "aalis",

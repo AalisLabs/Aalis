@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "OKX 行情/交易工具插件",
+  "displayName": "OKX 交易",
   "type": "module",
   "keywords": [
     "aalis",

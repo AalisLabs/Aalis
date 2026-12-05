@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "消息网关：入站/出站编排（指令→触发→流控→分发相位）",
+  "displayName": "消息流网关",
   "type": "module",
   "keywords": [
     "aalis",

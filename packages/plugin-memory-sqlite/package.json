@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "SQLite 消息历史存储后端（本地文件，推荐）",
+  "displayName": "SQLite 记忆",
   "type": "module",
   "keywords": [
     "aalis",

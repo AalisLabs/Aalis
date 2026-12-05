@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "会话工具：按 sessionId 读取会话历史，提供 session_get_history 工具与 session-history 服务",
+  "displayName": "会话工具",
   "type": "module",
   "keywords": [
     "aalis",

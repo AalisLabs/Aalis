@@ -5,6 +5,7 @@
   "license": "MIT",
   "author": "Ace Nyan <ace@acenyan.com>",
   "description": "Laya 触发判定：经本机侧车由 Laya 模型判定群消息要不要开口的触发插件，与 trigger-policy 二选一（private，不发布到 npm）",
+  "displayName": "Laya 触发判定",
   "type": "module",
   "keywords": [
     "aalis",

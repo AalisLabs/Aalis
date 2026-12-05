@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "OpenAI / 兼容接口 LLM 提供者（对话、工具、流式）",
+  "displayName": "OpenAI",
   "type": "module",
   "keywords": [
     "aalis",

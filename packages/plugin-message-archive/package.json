@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "消息归档：持久化原始消息流以供检索",
+  "displayName": "消息归档",
   "type": "module",
   "keywords": [
     "aalis",

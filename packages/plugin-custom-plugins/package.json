@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "装载内容目录里的插件包：写在数据里、不经安装集的插件",
+  "displayName": "数据目录里的插件",
   "type": "module",
   "keywords": [
     "aalis",

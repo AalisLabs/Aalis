@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "媒体处理：音视频/图片的转码与收发支撑",
+  "displayName": "多模态媒体识别",
   "type": "module",
   "keywords": [
     "aalis",

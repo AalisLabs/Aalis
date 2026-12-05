@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "会话设置：插件配置字段按平台档、平台类型档、场所与会话覆盖的存放、解析与修改，以及 /session 系列指令",
+  "displayName": "会话设置",
   "type": "module",
   "keywords": [
     "aalis",

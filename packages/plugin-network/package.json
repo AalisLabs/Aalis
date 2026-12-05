@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "网络服务的实现：按插件实例选出口（直连或 HTTP 代理），按出口策略判不可信目标",
+  "displayName": "网络出口",
   "type": "module",
   "keywords": [
     "aalis",

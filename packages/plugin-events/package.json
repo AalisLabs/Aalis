@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "事件总线：events 服务的默认提供者",
+  "displayName": "事件",
   "type": "module",
   "keywords": [
     "aalis",

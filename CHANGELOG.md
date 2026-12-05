@@ -1450,6 +1450,14 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/plugin-user-relation：`/relation` 长任务开始时的立即回执与指令的回复同一条路：经网关出站（`source: 'command'`，过 `outbound:dispatch` 钩子链），发到指令所在的会话与会话的平台，由网关按会话的语言渲染。原先直接调认领这个会话的平台适配器发出，不过网关的钩子链。可选服务去掉 `platform` 与 `i18n`，加 `gateway`；网关不在时不发回执。
 
+### 市场与「开始使用」写插件的显示名
+
+- 第一方插件（`keywords` 含 `aalis-plugin` 的 72 个包）：package.json 顶层加 `displayName`，与插件定义的显示名原文相同。它只是一个字符串，不随读者的语言换：装前读不到插件自己的字典。
+- create-aalis-plugin：生成的 package.json 同样在顶层写 `displayName`。
+- @aalis/api-webui：`MarketplacePackage` 加可选的 `displayName`。
+- @aalis/plugin-webui-server：`GET /api/marketplace` 的卡片带上包清单顶层的 `displayName`（非空字符串才认）：已装的取本地这份（装在安装集里的与工作区的都读），没装的取安装源上的最新版，与 `provides` 同一取法；`q` 也在显示名里找。
+- @aalis/plugin-webui-client：市场的条目与「开始使用」里没装的包写显示名，包没写时写包名，原先都写包名；市场的搜索也匹配显示名。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

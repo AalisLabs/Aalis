@@ -26,9 +26,17 @@ export interface DiscoveryEnv {
 
 interface PkgLike {
   name?: unknown;
-  displayName?: unknown;
   description?: unknown;
   aalis?: { client?: unknown };
+}
+
+/**
+ * 包清单（package.json）顶层的 `displayName`：给人看的包名，非空字符串才认。前端发现与市场的卡片（本地已装的、安装源上的
+ * 清单）同一读法
+ */
+export function displayNameOf(manifest: unknown): string | undefined {
+  const displayName = (manifest as { displayName?: unknown } | null | undefined)?.displayName;
+  return typeof displayName === 'string' && displayName !== '' ? displayName : undefined;
 }
 
 /**
@@ -48,10 +56,7 @@ export function discoverClients(scanDirs: string[], depIds: string[], env: Disco
     const dir = env.join(env.dirname(pkgJsonPath), 'dist');
     if (!env.existsSync(env.join(dir, 'index.html'))) return;
     seen.add(pkg.name);
-    const label =
-      (typeof pkg.displayName === 'string' && pkg.displayName) ||
-      (typeof pkg.description === 'string' && pkg.description) ||
-      pkg.name;
+    const label = displayNameOf(pkg) || (typeof pkg.description === 'string' && pkg.description) || pkg.name;
     out.push({ id: pkg.name, label, dir });
   };
 
@@ -73,6 +78,8 @@ export interface LocalScanEntry {
   /** 该包的 keywords。离线降级路径靠它筛出 aalis 组件——缺了这些包就整批看不见。 */
   keywords?: string[];
   description?: string;
+  /** 显示名（{@link displayNameOf}）：市场卡片给工作区包写它 */
+  displayName?: string;
   /** 声明提供的服务（{@link declaredProvidesOf}）：市场按服务搜靠它 */
   provides: string[];
   /** `dependencies/peer/optional` 的并集**包名**（不含版本区间）。 */
@@ -83,7 +90,7 @@ export interface LocalScanEntry {
  * 扫描本地物理存在的包 → `name → {version, deps}`（与 discoverClients 共用 scanDirs/env）。
  * 三用，一次扫盘：① keys 即「本地已装包名」，补市场已装判定（require.resolve 在 pnpm 工作区
  * 从仓库根解析不到未提升的工作区包）；② `deps` 供依赖图（谁依赖谁）——**只取依赖名、不看版本
- * 区间**（`workspace:^`/`^1.0.0` 一律按名），故无需 semver；③ `version`/`keywords`/`description`/`provides` 供市场卡片：
+ * 区间**（`workspace:^`/`^1.0.0` 一律按名），故无需 semver；③ `version`/`keywords`/`description`/`displayName`/`provides` 供市场卡片：
  * 工作区包这条路径 require.resolve 走不通，不带 version 就只能退回显示 npm latest；不带
  * keywords 则**离线降级列表整批看不见它们**（toLocalPackages 按 keywords 筛 aalis 组件）。
  * scope 无关（不挑 @aalis）。纯函数便于单测。
@@ -119,6 +126,7 @@ export function collectLocalPackageDeps(
           ? pkg.keywords.filter((k): k is string => typeof k === 'string')
           : undefined,
         description: typeof pkg.description === 'string' ? pkg.description : undefined,
+        displayName: displayNameOf(pkg),
         provides: declaredProvidesOf(pkg),
         deps: [...deps],
       });

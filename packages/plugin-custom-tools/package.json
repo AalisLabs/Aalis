@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "用户工具：数据目录与各项目里的 tool.yaml 登记成跑命令的工具，带写工具的工具",
+  "displayName": "用户工具",
   "type": "module",
   "keywords": [
     "aalis",

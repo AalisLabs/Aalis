@@ -45,11 +45,13 @@ const PACKUMENTS: Record<string, unknown> = {
   [`${INSTALL}/zz-plugin-a/latest`]: {
     name: 'zz-plugin-a',
     version: '1.1.0',
+    displayName: '向量记忆（新版）',
     aalis: { service: { provides: ['zz-vec'] } },
   },
   [`${INSTALL}/zz-plugin-c/latest`]: {
     name: 'zz-plugin-c',
     version: '2.0.0',
+    displayName: '网页工具',
     aalis: { service: { provides: ['embedding', { evil: true }] } },
   },
   [`${INSTALL}/@zz/api-b/latest`]: { name: '@zz/api-b', version: '0.2.0' },
@@ -62,10 +64,10 @@ const PACKUMENTS: Record<string, unknown> = {
   [`${SEARCH}/zz-plugin-a/latest`]: { name: 'zz-plugin-a', version: '9.9.9' },
 };
 
-/** 本地已装的包：包名、版本、类型关键词与包清单声明提供的服务 */
+/** 本地已装的包：包名、版本、类型关键词、包清单声明提供的服务与显示名 */
 const LOCAL = [
-  ['zz-plugin-a', '1.0.0', 'aalis-plugin', ['zz-local']],
-  ['@zz/api-b', '0.1.0', 'aalis-api', []],
+  ['zz-plugin-a', '1.0.0', 'aalis-plugin', ['zz-local'], '向量记忆'],
+  ['@zz/api-b', '0.1.0', 'aalis-api', [], undefined],
 ] as const;
 
 let project: string;
@@ -79,11 +81,11 @@ beforeEach(() => {
     JSON.stringify({ dependencies: { 'zz-plugin-a': '^1.0.0', '@zz/api-b': '^0.1.0' } }),
   );
   // zz-plugin-a 本地这版只提供 zz-local；安装源上的新版另提供 zz-vec
-  for (const [name, version, keyword, provides] of LOCAL) {
+  for (const [name, version, keyword, provides, displayName] of LOCAL) {
     mkdirSync(join(project, 'node_modules', name), { recursive: true });
     writeFileSync(
       join(project, 'node_modules', name, 'package.json'),
-      JSON.stringify({ name, version, keywords: ['aalis', keyword], aalis: { service: { provides } } }),
+      JSON.stringify({ name, version, displayName, keywords: ['aalis', keyword], aalis: { service: { provides } } }),
     );
   }
   requested = [];
@@ -141,7 +143,7 @@ function mount(
   return { get, warns };
 }
 
-type Card = { name: string; version: string; updatable: boolean; provides: string[] };
+type Card = { name: string; version: string; updatable: boolean; provides: string[]; displayName?: string };
 type Component = { name: string; latest?: string; updatable: boolean };
 
 const installSource = { registry: async () => INSTALL, serviceDependents: () => [] };
@@ -166,6 +168,22 @@ describe('市场的版本来源与安装源一致', () => {
     const { packages } = (await get('/api/marketplace', { q: '' })).body as { packages: Card[] };
     expect(packages.find(p => p.name === 'zz-plugin-c')?.provides).toEqual(['embedding']);
     expect(packages.find(p => p.name === 'zz-plugin-a')?.provides).toEqual(['zz-local']);
+  });
+
+  it('显示名：没装的取安装源最新版的，已装的取本地那份；搜索也匹配显示名，离线降级的列表同样带上', async () => {
+    const { get } = mount(installSource, ['zz-plugin-a']);
+    const shown = async (q: string) =>
+      ((await get('/api/marketplace', { q })).body as { packages: Card[] }).packages.map(p => [p.name, p.displayName]);
+    expect(await shown('')).toEqual([
+      ['zz-plugin-a', '向量记忆'],
+      ['zz-plugin-c', '网页工具'],
+      ['../zz-escape', undefined],
+    ]);
+    expect(await shown('网页')).toEqual([['zz-plugin-c', '网页工具']]);
+    vi.mocked(globalThis.fetch).mockImplementation(async () => {
+      throw new TypeError('fetch failed');
+    });
+    expect(await shown('向量')).toEqual([['zz-plugin-a', '向量记忆']]);
   });
 
   it('系统组件的 latest 与依赖图里未安装包的 packument 同样向安装源查', async () => {

@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "文本向量化（Embedding）—— OpenAI 接口提供者",
+  "displayName": "OpenAI Embedding",
   "type": "module",
   "keywords": [
     "aalis",

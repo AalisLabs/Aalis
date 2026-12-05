@@ -249,6 +249,11 @@ describe('生成的源码', () => {
     expect(JSON.parse(renderPackageJson(answers(ALL), VERSIONS)).description).toBe('演示 —— Aalis 插件');
   });
 
+  it('package.json 顶层写显示名原文：带撇号、花括号与井号的照写，不按字典转义', () => {
+    const displayName = "Bob's {demo} #1";
+    expect(JSON.parse(renderPackageJson({ ...answers(NONE), displayName }, VERSIONS)).displayName).toBe(displayName);
+  });
+
   it('README 用 npm 构建，写明装进实例的两种办法与装好后怎么加载；不提 pnpm', () => {
     const readme = renderReadme(answers(ALL));
     for (const part of [

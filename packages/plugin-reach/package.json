@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "触及：按一次工具调用签发触及凭据（这一轮的主体、档位与场所定下本机能读写执行什么），管本会话临时区与子进程环境",
+  "displayName": "触及",
   "type": "module",
   "keywords": [
     "aalis",

@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "用户技能：数据目录与各项目里的技能目录交给技能注册表，带写技能的工具",
+  "displayName": "用户技能",
   "type": "module",
   "keywords": [
     "aalis",

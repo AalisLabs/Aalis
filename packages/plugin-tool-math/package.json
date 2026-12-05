@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "数学计算工具：表达式求值",
+  "displayName": "数学工具",
   "type": "module",
   "keywords": [
     "aalis",

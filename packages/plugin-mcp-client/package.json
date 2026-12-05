@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "MCP 客户端：连接外部 MCP server，把其 tools 注册进工具表",
+  "displayName": "MCP 客户端",
   "type": "module",
   "keywords": [
     "aalis",

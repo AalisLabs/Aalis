@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "斜杠指令系统：注册与分发 /command",
+  "displayName": "内置指令",
   "type": "module",
   "keywords": [
     "aalis",

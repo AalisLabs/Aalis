@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "Office 文档：Word/Excel/PPT/PDF 创建与编辑",
+  "displayName": "Office 文档工具",
   "type": "module",
   "keywords": [
     "aalis",

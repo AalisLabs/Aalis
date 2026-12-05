@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "角色人格：YAML 角色卡定义性格与结构化输出",
+  "displayName": "人设系统",
   "type": "module",
   "keywords": [
     "aalis",

@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "内存消息历史后端（重启丢失，零依赖）",
+  "displayName": "内存记忆",
   "type": "module",
   "keywords": [
     "aalis",

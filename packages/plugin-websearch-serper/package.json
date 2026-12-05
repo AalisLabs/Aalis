@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "联网搜索 —— Serper API 提供者",
+  "displayName": "Serper 网络搜索",
   "type": "module",
   "keywords": [
     "aalis",

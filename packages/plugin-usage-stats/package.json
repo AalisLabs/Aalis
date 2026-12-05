@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "用量统计：记下每次模型调用的 token，按天、按周、按模型统计，填了单价估算费用，服务商支持时显示余额",
+  "displayName": "用量统计",
   "type": "module",
   "keywords": [
     "aalis",

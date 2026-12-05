@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "待办清单：AI 任务的结构化 TODO 跟踪",
+  "displayName": "任务计划",
   "type": "module",
   "keywords": [
     "aalis",

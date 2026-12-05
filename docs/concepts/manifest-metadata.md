@@ -13,7 +13,7 @@
 
 关键事实是：**core 永远不读 `package.json`，市场在装前只读得到 `package.json`。** 装上并加载之后，市场的依赖图另读运行中插件的 `uses`，提供的服务仍读包清单。作为作者，你需要把两边写成一致：`aalis.service.required` / `optional` 对应 `uses`，`aalis.service.provides` 对应 `apply` 里经 `provide.use` 实际发布的服务。本仓库用 `test/architecture/manifest-parity.test.ts` 守第一方插件的 `required` / `optional`：核对源是 default 导出的定义对象，`uses` 经 core 的 `dependencies` 展开、按每项是否 required 分开（`optional()` 包装走同一套归一化，内置能力与其余服务同样计入）。
 
-除了这两套服务元数据，`package.json` 上还有几个纯关键词或标记门：`keywords` 里的类型词（如 `aalis-plugin`）决定一个包能不能被当插件加载、在市场归到哪一类；`aalis.client` 决定它能不能被当前端发现。
+除了这两套服务元数据，`package.json` 上还有几个纯关键词或标记门：`keywords` 里的类型词（如 `aalis-plugin`）决定一个包能不能被当插件加载、在市场归到哪一类；`aalis.client` 决定它能不能被当前端发现。顶层的 `displayName` 是装前的显示名，见下文「顶层 `displayName`」。
 
 > 运行时 DI 的**语义**（`uses` 里 required 与 optional 如何选、发布服务的约定、`follow`）已在 `docs/plugin-author-guide.md` 第 2–3.5 节详述，本文不重复。
 
@@ -118,7 +118,7 @@ service?: { required?: string[]; optional?: string[]; provides?: string[] };
 | `uses` 里未包 `optional()` 的服务（内置能力与宿主服务同样计入） | `aalis.service.required` |
 | `uses` 里 `optional()` 包装的服务 | `aalis.service.optional` |
 
-第一方核对：`test/architecture/manifest-parity.test.ts` 对每个 `keywords` 含 `aalis-plugin` 的包 `import()` 源码入口，要求 default 是插件定义，并逐项比较后两组名字。第一组在定义里没有对照项，要作者对着 `provide.use` 写对。比对走编译后的导出（或源码入口的 default），不要用正则扫源码——嵌套数组（如工具参数 `required: ['urls']`）会假阳性。
+第一方核对：`test/architecture/manifest-parity.test.ts` 对每个 `keywords` 含 `aalis-plugin` 的包 `import()` 源码入口，要求 default 是插件定义，并逐项比较后两组名字，另核对顶层 `displayName` 等于定义 `displayName` 的原文。第一组在定义里没有对照项，要作者对着 `provide.use` 写对。比对走编译后的导出（或源码入口的 default），不要用正则扫源码——嵌套数组（如工具参数 `required: ['urls']`）会假阳性。
 
 第三方仓库没有这条测试时，应用同一规则自己做 CI。
 
@@ -158,6 +158,12 @@ export function declaresPlugin(manifest: unknown): boolean {
 
 插件也可以在 `apply` 里 `provide.use(webuiClient, impl)` 主动覆盖自动发现。
 
+### 顶层 `displayName`：装前的显示名
+
+`package.json` 顶层的 `displayName`（非空字符串才认）是给人看的包名。市场的卡片与「开始使用」里没装的包有它时写它、没有时写包名，搜索也匹配它：已装的取本地这份，没装的取安装源上的最新版（与 `aalis.service.provides` 同一取法）；前端发现拿它作前端候选的名字（没有时依次用 `description`、包名）。
+
+装上并加载之后，插件列表、详情等处写的是 `definePlugin` 的 `displayName`，所以两处写成同一句：定义的显示名是文字对象（`t('displayName')`）时，`package.json` 里写它的原文。`package.json` 里只能写一个字符串，不随读者的语言换：装前读不到插件自己的字典。第一方插件由 `manifest-parity` 核对两处一致。
+
 ---
 
 ## 注意事项与边界情形
@@ -166,7 +172,7 @@ export function declaresPlugin(manifest: unknown): boolean {
 2. **`aalis.service.provides` 要等于插件实际发布的服务名。** 少写了，市场按服务搜不到它，它没在跑时诊断也认不出它会提供这个服务，它在运行时插件详情给这一项标「插件包里没有声明」，在它启动时卸载，包管理卸载前的预判漏掉依赖这一项的插件；多写了，它在运行却没发布这一项时，诊断把它报成「在运行但没有提供」，插件详情标「声明了，却没有提供」。
 3. **市场读的是 npm packument 的 latest 版本**，不是你本地工作区——`aalis.service` 改了之后要发版才会在市场生效。
 4. **`keywords: ["aalis-plugin"]` 是加载硬门。** 漏了它，插件永远不被发现。
-5. **`aalis` 字段只有 `service` 与 `client` 两个键会被读取。** 前者供市场披露（`provides` 另供诊断、管理界面与包管理），后者控制前端发现。包类型只看 `keywords`，`aalis` 下的其它键没有代码读取，不要把行为挂在上面。
+5. **`aalis` 字段只有 `service` 与 `client` 两个键会被读取**（顶层的 `displayName` 不在 `aalis` 下）。 前者供市场披露（`provides` 另供诊断、管理界面与包管理），后者控制前端发现。包类型只看 `keywords`，`aalis` 下的其它键没有代码读取，不要把行为挂在上面。
 6. **`extends` 写在 `definePlugin` 对象上**（`PluginMeta` 字段），不要另导出带下划线的具名绑定；消费端读 `definition.extends`。
 
 ---

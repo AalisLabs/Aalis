@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "触发策略：@/名字/关键词/计数/评分 决定是否回应，闲置时主动开口",
+  "displayName": "触发策略",
   "type": "module",
   "keywords": [
     "aalis",

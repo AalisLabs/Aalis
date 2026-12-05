@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "会话管理：生命周期、场所、会话树",
+  "displayName": "会话管理",
   "type": "module",
   "keywords": [
     "aalis",

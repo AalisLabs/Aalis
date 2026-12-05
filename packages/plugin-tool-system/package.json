@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "系统工具集：Shell / 文件 / HTTP 等基础能力",
+  "displayName": "系统工具",
   "type": "module",
   "keywords": [
     "aalis",

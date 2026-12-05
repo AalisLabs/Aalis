@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "Web 管理界面后端：会话连接、管理面推送、插件、服务与市场",
+  "displayName": "WebUI 服务端",
   "type": "module",
   "keywords": [
     "aalis",

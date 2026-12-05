@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "多语言：i18n 服务的默认提供者，按读者的语言链渲染文字对象，收语言包",
+  "displayName": "多语言",
   "type": "module",
   "keywords": [
     "aalis",

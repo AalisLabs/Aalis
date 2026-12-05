@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "进程服务的本地实现：受控执行子进程",
+  "displayName": "本地进程",
   "type": "module",
   "keywords": [
     "aalis",

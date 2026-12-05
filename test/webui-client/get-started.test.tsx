@@ -273,6 +273,22 @@ describe('开始使用', () => {
     expect(await within(region).findByText('市场没取到：市场的回应不是预期的形状', { exact: false })).toBeTruthy();
   });
 
+  it('市场里没装的包写显示名，包没写显示名时写包名', async () => {
+    const shown = pkg('@aalis/plugin-zz-qwen', {
+      displayName: '通义千问',
+      description: '千问对话模型',
+      provides: ['llm'],
+    });
+    app = await renderApp('/', noSessions, rest({ '/api/marketplace?q=': { packages: [shown, MARKET.packages[0]] } }));
+    const region = await card();
+    await vi.waitFor(() =>
+      expect(rows(region).slice(3)).toEqual([
+        { text: '通义千问千问对话模型', action: '安装' },
+        { text: '@aalis/plugin-zz-deepseekDeepSeek 对话模型', action: '安装' },
+      ]),
+    );
+  });
+
   it('市场离线降级时写服务端的说明', async () => {
     app = await renderApp(
       '/',

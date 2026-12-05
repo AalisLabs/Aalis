@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "系统沙箱：按触及给的策略在 macOS 的 sandbox-exec 里跑命令",
+  "displayName": "系统沙箱",
   "type": "module",
   "keywords": [
     "aalis",

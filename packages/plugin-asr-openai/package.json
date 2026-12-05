@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "语音识别（ASR）—— OpenAI Whisper API 提供者",
+  "displayName": "OpenAI Whisper ASR",
   "type": "module",
   "keywords": [
     "aalis",

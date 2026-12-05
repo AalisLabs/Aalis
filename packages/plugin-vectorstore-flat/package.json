@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "向量库 —— 内置平面文件实现（零依赖）",
+  "displayName": "Flat 向量库",
   "type": "module",
   "keywords": [
     "aalis",

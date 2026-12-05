@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "对话摘要记忆：LLM 将历史压缩为摘要",
+  "displayName": "记忆摘要",
   "type": "module",
   "keywords": [
     "aalis",

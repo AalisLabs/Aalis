@@ -316,6 +316,8 @@ export function renderPackageJson(a: Answers, versions: Versions): string {
     name: a.packageName,
     version: '0.1.0',
     type: 'module',
+    // 显示名原文：插件市场与「开始使用」在装上之前按它显示，那时读不到插件的字典
+    displayName: a.displayName,
     // description / author 供插件市场展示（市场直接读 package.json，不进插件定义）
     description: COPY[a.sourceLanguage].description(a.displayName),
     // keyword 'aalis-plugin' 是加载硬门（加载器只认它，漏写即永不加载），市场检索也按它

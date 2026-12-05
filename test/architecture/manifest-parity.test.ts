@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { config, lifecycle, logger, provide, services } from '../../packages/core/src/composition/core-services.js';
 import { dependencies, type Uses } from '../../packages/core/src/composition/descriptors.js';
 import type { PluginDefinition } from '../../packages/core/src/index.js';
+import { asText, toSource } from '../../packages/schema-i18n/src/index.js';
 
 // ════════════════════════════════════════════════════════════
 // manifest 双源核对：package.json 的 aalis.service 里的 required /
@@ -15,6 +16,10 @@ import type { PluginDefinition } from '../../packages/core/src/index.js';
 // （optional() 包装也走同一套归一化，不在测试里猜结构）。aalis.service
 // 的 provides 在代码里没有对照物（插件提供什么看它运行时的登记），
 // 不在这里核对。
+//
+// package.json 顶层的 displayName 是市场与「开始使用」在装前给包写的显示
+// 名，与定义的 displayName 同为一个名字的两处：核对它等于定义显示名的原文
+// （文字对象取 source）。
 // ════════════════════════════════════════════════════════════
 
 const PACKAGES = join(__dirname, '../../packages');
@@ -48,7 +53,7 @@ describe('manifest 双源核对', () => {
     expect(depNames({ config, lifecycle, logger, provide, services }, true).sort()).toEqual(fromModule);
   });
 
-  it('全部 aalis-plugin 包的 aalis.service 与 default 定义的 uses 一致', async () => {
+  it('全部 aalis-plugin 包的 aalis.service 与 default 定义的 uses 一致，显示名与定义的显示名原文一致', async () => {
     const drifts: string[] = [];
     let audited = 0;
     for (const pkg of readdirSync(PACKAGES)) {
@@ -56,6 +61,7 @@ describe('manifest 双源核对', () => {
       if (!existsSync(pkgJsonPath)) continue;
       const meta = JSON.parse(readFileSync(pkgJsonPath, 'utf-8')) as {
         keywords?: string[];
+        displayName?: unknown;
         aalis?: { service?: { required?: string[]; optional?: string[] } };
       };
       if (!meta.keywords?.includes('aalis-plugin')) continue;
@@ -85,11 +91,19 @@ describe('manifest 双源核对', () => {
           drifts.push(`${pkg}.${field}: package.json=[${manifest.join(',')}] 代码=[${code.join(',')}]`);
         }
       }
+      const shown = asText(def.displayName);
+      const displayName = shown === undefined ? undefined : toSource(shown);
+      if (meta.displayName !== displayName) {
+        drifts.push(
+          `${pkg}.displayName: package.json=${JSON.stringify(meta.displayName)} 代码=${JSON.stringify(displayName)}`,
+        );
+      }
     }
     expect(audited).toBeGreaterThan(50); // 防自僵：现扫描面 60 包，塌方要出声
     expect(
       drifts,
-      `双源漂移：aalis.service（市场/预检读它）与 default 定义的 uses（运行时真相）必须一致。\n` +
+      `双源漂移：aalis.service（市场/预检读它）与 default 定义的 uses（运行时真相）必须一致，` +
+        `displayName 与定义的显示名原文一致。\n` +
         `修法=以代码为准更新 package.json（或反之，若代码漏声明）：\n${drifts.join('\n')}`,
     ).toEqual([]);
   }, 120_000);

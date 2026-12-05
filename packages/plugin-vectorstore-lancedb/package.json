@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "向量库 —— LanceDB 高性能实现",
+  "displayName": "LanceDB 向量库",
   "type": "module",
   "keywords": [
     "aalis",

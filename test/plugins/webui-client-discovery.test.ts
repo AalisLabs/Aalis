@@ -158,6 +158,22 @@ describe('collectLocalPackageDeps（扫盘 → name→{version,deps}；keys 补�
     expect(map.get('@x/c')?.provides).toEqual([]);
   });
 
+  it('显示名取 package.json 顶层的 displayName：市场给工作区包写显示名靠它；不是非空字符串的不认', () => {
+    const env = makeEnv({
+      dirs: { '/p': ['a', 'b', 'c'] },
+      exists: ['/p', '/p/a/package.json', '/p/b/package.json', '/p/c/package.json'],
+      pkgs: {
+        '/p/a/package.json': { name: '@x/a', displayName: '向量记忆' },
+        '/p/b/package.json': { name: '@x/b', displayName: { zh: '向量记忆' } },
+        '/p/c/package.json': { name: '@x/c', displayName: '' },
+      },
+    });
+    const map = collectLocalPackageDeps(['/p'], env);
+    expect(map.get('@x/a')?.displayName).toBe('向量记忆');
+    expect(map.get('@x/b')?.displayName).toBeUndefined();
+    expect(map.get('@x/c')?.displayName).toBeUndefined();
+  });
+
   it('跳过无 package.json / 无 name 的子目录；不存在的 scanDir 安全略过', () => {
     const env = makeEnv({
       dirs: { '/p': ['a', 'broken'] },

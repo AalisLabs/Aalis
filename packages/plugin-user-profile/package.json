@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "用户画像：记录与检索用户信息",
+  "displayName": "用户事实档案",
   "type": "module",
   "keywords": [
     "aalis",

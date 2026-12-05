@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "钩子登记表：hooks 服务的默认提供者",
+  "displayName": "钩子",
   "type": "module",
   "keywords": [
     "aalis",

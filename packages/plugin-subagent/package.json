@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "子代理与工作流：派子代理在子会话里并行做事，会话之间传话，按依赖图编排节点",
+  "displayName": "子代理与工作流",
   "type": "module",
   "keywords": [
     "aalis",

@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "文件读取：解析多种格式文件供 AI 理解",
+  "displayName": "文件读取",
   "type": "module",
   "keywords": [
     "aalis",

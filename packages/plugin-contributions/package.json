@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "贡献点登记表：contributions 服务的默认提供者",
+  "displayName": "贡献点",
   "type": "module",
   "keywords": [
     "aalis",

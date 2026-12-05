@@ -13,6 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "存储服务的本地实现：命名根与路径解析（非沙箱）",
+  "displayName": "本地存储根（命名 + 路径解析）",
   "type": "module",
   "keywords": [
     "aalis",

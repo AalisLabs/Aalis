@@ -335,6 +335,11 @@ describe('resolveLocalInfo（三路信号汇总；两种部署形态各有陷阱
     expect(resolveLocalInfo(undefined, undefined, undefined)).toBeUndefined();
   });
 
+  it('显示名取本地那份 package.json 的：装在 node_modules 的取解析到的，工作区的取扫描读到的', () => {
+    expect(resolveLocalInfo('^1.0.0', { displayName: '本地', provides: [] }, undefined)?.displayName).toBe('本地');
+    expect(resolveLocalInfo(undefined, undefined, { displayName: '工作区', provides: [] })?.displayName).toBe('工作区');
+  });
+
   it('提供的服务取本地那份 package.json 声明的：装在 node_modules 的取解析到的，工作区的取扫描读到的', () => {
     expect(resolveLocalInfo('^1.0.0', { version: '1.0.0', provides: ['llm'] }, undefined)?.provides).toEqual(['llm']);
     expect(resolveLocalInfo(undefined, undefined, { version: '1.0.0', provides: ['embedding'] })?.provides).toEqual([
@@ -381,6 +386,21 @@ describe('toLocalPackages（npm 检索不可达时的降级卡片）', () => {
   it('全部标 installed（本地扫出来的必然已装）+ 按 scope 标官方', () => {
     for (const p of toLocalPackages(local)) expect(p.installed).toBe(true);
     expect(toLocalPackages(local).every(p => p.official)).toBe(true);
+  });
+
+  it('卡片带上本地 package.json 的显示名，没有的不带', () => {
+    const shown = new Map<string, LocalPkgInfo>([
+      ['@aalis/plugin-a', { origin: 'registry', keywords: ['aalis-plugin'], displayName: '甲插件', provides: [] }],
+      ['@aalis/plugin-b', { origin: 'registry', keywords: ['aalis-plugin'], provides: [] }],
+    ]);
+    expect(toLocalPackages(shown).map(p => [p.name, p.displayName])).toEqual([
+      ['@aalis/plugin-a', '甲插件'],
+      ['@aalis/plugin-b', undefined],
+    ]);
+    expect(
+      toLocalPackages(shown, '甲插件').map(p => p.name),
+      '按显示名搜',
+    ).toEqual(['@aalis/plugin-a']);
   });
 
   it('搜索词与在线路径同一判据：按包名、描述、原始关键词收窄，空搜索词全部保留', () => {
@@ -455,6 +475,29 @@ describe('toMarketplacePackages 的本地实况注入', () => {
     expect(toMarketplacePackages(data, new Set(), () => undefined).map(p => p.provides)).toEqual([[], []]);
   });
 
+  it('显示名：已装的取本地 package.json 的（本地没写就没有，不拿最新版的补），没装的取安装源最新版的', () => {
+    const remote = (name: string) =>
+      name === '@aalis/plugin-y'
+        ? { version: '1.0.0', displayName: '乙插件', provides: [] }
+        : { version: '1.2.0', displayName: '甲插件（新版）', provides: [] };
+    const local = (displayName?: string) => (name: string) =>
+      name === '@aalis/plugin-x' ? ({ origin: 'registry', displayName, provides: [] } as LocalPkgInfo) : undefined;
+    const shown = (localOf: (name: string) => LocalPkgInfo | undefined) =>
+      toMarketplacePackages(data, new Set(['@aalis/plugin-x']), remote, localOf).map(p => [p.name, p.displayName]);
+    expect(shown(local('甲插件'))).toEqual([
+      ['@aalis/plugin-x', '甲插件'],
+      ['@aalis/plugin-y', '乙插件'],
+    ]);
+    expect(shown(local())).toEqual([
+      ['@aalis/plugin-x', undefined],
+      ['@aalis/plugin-y', '乙插件'],
+    ]);
+    expect(toMarketplacePackages(data, new Set(), () => undefined).map(p => p.displayName)).toEqual([
+      undefined,
+      undefined,
+    ]);
+  });
+
   it('搜索词在包名、描述、原始关键词与提供的服务上匹配，都不含的滤掉', () => {
     const remote = (name: string) =>
       name === '@aalis/plugin-y' ? { version: '1.0.0', provides: ['embedding'] } : undefined;
@@ -479,6 +522,11 @@ describe('matchesQuery（检索结果按搜索词本地过滤：包名、描述�
     expect(matchesQuery(pkg, 'RECALL')).toBe(true);
     expect(matchesQuery(pkg, 'rag')).toBe(true);
     expect(matchesQuery(pkg, 'browser')).toBe(false);
+  });
+
+  it('显示名同样参与匹配', () => {
+    expect(matchesQuery({ ...pkg, displayName: '向量记忆' }, '向量')).toBe(true);
+    expect(matchesQuery(pkg, '向量')).toBe(false);
   });
 
   it('提供的服务同样参与匹配', () => {
