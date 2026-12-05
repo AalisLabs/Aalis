@@ -19,7 +19,7 @@ export default defineLocale<Source>()({
     "Commands run in the sandbox, online by default; reads the whole machine (protected paths excepted); writes without asking inside the session's folders, anything else needs asking",
   tierFull: 'Full access',
   tierFullSummary:
-    'Commands run on this machine; reads and writes the whole machine (protected paths excepted) without asking',
+    'Commands run on this machine; reads and writes the whole machine without asking, protected paths included',
   onBoundaryLabel: 'Out-of-bounds policy',
   onBoundaryDescription:
     'When an action goes beyond what the tier allows without asking: ask the owner, or refuse outright. When set to refuse, everything that would ask is refused',
@@ -27,7 +27,7 @@ export default defineLocale<Source>()({
   onBoundaryDeny: 'Refuse',
   commandNetworkLabel: 'Command network',
   commandNetworkDescription:
-    "Whether tiers that run commands in the sandbox go online without a separate request: sandboxed commands, tools opening URLs and online services all follow it; 'By tier' takes the tier's default. Tiers that run commands on this machine are not affected; the isolated tier ignores it and stays offline, single requests can be approved",
+    "In tiers that run commands in the sandbox, whether sandboxed commands go online without a separate request; 'By tier' takes the tier's default. Commands only: tools opening URLs and online services such as models do not follow it. Tiers that run commands on this machine are not affected; the isolated tier ignores it and stays offline, a single command can request it",
   commandNetworkTier: 'By tier',
   commandNetworkOn: 'On',
   commandNetworkOff: 'Off',

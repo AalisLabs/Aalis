@@ -93,6 +93,8 @@ definePlugin({
 | `onBoundary` 越界策略 | `ask`（问 owner）、`deny`（直接拒绝） | `ask` | 高级 |
 | `commandNetwork` 命令联网 | `tier`（按档位）、`on`、`off` | `tier` | 高级 |
 
+命令联网只管命令在沙箱里跑的档位里、沙箱里的命令不另申请时联不联网：按档位时只读档关、工作区档开，隔离档不认这一项、一直关，全权档的命令在本机跑、不归它管；单条命令要联网可以申请，批了只放这一条。访问网址的工具与模型等联网的服务不看它（安全上的后果见 [security-model](../concepts/security-model.md) 的「留下的风险」）。
+
 隔离档里命令的上限是插件配置，不按会话覆盖（见 [api-reach](../api/api-reach.md) 的「解析与判定」与 [sandbox 服务](../services/sandbox.md)）：
 
 | 项 | 缺省 | 说明 |
