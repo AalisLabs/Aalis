@@ -76,7 +76,7 @@ type ToolCallRequest = Omit<ToolCallContext, 'approveFor'>; // 调用方交给�
 ### 2.3 服务接口 `ToolService`
 
 ```ts
-register(tool: Omit<RegisteredTool, 'pluginName'>, contextId: string, seat: string): () => void;
+register(tool: Omit<RegisteredTool, 'pluginName'>, contextId: string, seat: string): () => void | Promise<void>; // 撤回等交给了处理函数的调用落定
 getDefinitions(filter?: { selection?: ToolSelection; sessionId?: string }): ToolDefinition[];
 getSummaries(filter?: { selection?: ToolSelection; sessionId?: string }): ToolSummary[];
 getAll(): Array<{ name; alias; exposed; place?; description; pluginName; policy; groups?; display? }>;

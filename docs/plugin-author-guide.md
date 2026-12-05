@@ -173,7 +173,7 @@ lifecycle.use.onDispose(() => {
 
 ### 已经进来、还在跑的调用
 
-撤回只挡住之后的新调用，不等已经在执行的：撤回之前进到本插件的调用（别的插件对你发布的服务的调用、事件处理器、钩子、工具与指令的执行）和它们发起的异步工作，在你的 `onDispose` 执行期间可能仍在跑。core 只等交给它的工作（`apply`、`onDispose` 返回的 Promise 等，见 [PluginManager](core/plugin.md)）。要在关闭前完成的，自己记下这些 Promise，在 `onDispose` 里先等它们落定、再释放它们用着的资源；要停下的，传 `lifecycle.use.signal`。事件处理器里另行发起、没有 `return` 或 `await` 的 Promise，`emit` 不等它，它的拒绝也不经监听器的错误隔离，要自己接住。
+撤回只挡住之后的新调用，不等已经在执行的：撤回之前进到本插件的调用（别的插件对你发布的服务的调用、事件处理器、钩子、指令的执行）和它们发起的异步工作，在你的 `onDispose` 执行期间可能仍在跑。经 `tools.use.register` 登记的工具例外：撤回时它在跑的调用收到中止信号（`ctx.signal`），`onDispose` 等交给了处理函数的调用落定之后才执行；处理函数要随信号停下，不要等要本插件关完才落定的事（如改本插件自己的配置并等它重载完），否则关闭一直等它。core 只等交给它的工作（`apply`、`onDispose` 返回的 Promise 等，见 [PluginManager](core/plugin.md)）。要在关闭前完成的，自己记下这些 Promise，在 `onDispose` 里先等它们落定、再释放它们用着的资源；要停下的，传 `lifecycle.use.signal`。事件处理器里另行发起、没有 `return` 或 `await` 的 Promise，`emit` 不等它，它的拒绝也不经监听器的错误隔离，要自己接住。
 
 ### 边界：在清理回调里访问其它服务
 

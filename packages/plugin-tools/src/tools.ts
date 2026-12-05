@@ -120,6 +120,8 @@ interface Entry {
   alias: string;
   /** 撤回登记时 abort：还在过守卫的调用随之撤掉审批，批下来也不交给它的处理函数 */
   withdrawn: AbortController;
+  /** 交给了处理函数、还没落定的调用：撤回登记等它们落定 */
+  running: Set<Promise<ToolExecutionResult>>;
 }
 
 /** 一条登记此刻露出的样子：露出的名字，与在它可见的范围里用着原名、排在它前面的同名登记（它露出 alias 时有） */
@@ -230,6 +232,7 @@ export class ToolRegistry implements ToolService {
           ...this.declare(tool),
           alias: hashedName(tool.definition.function.name, pluginName),
           withdrawn: new AbortController(),
+          running: new Set(),
         },
       ]),
     );
@@ -237,7 +240,7 @@ export class ToolRegistry implements ToolService {
 
   // ---- 注册 / 注销 ----
 
-  register(tool: Omit<RegisteredTool, 'pluginName'>, contextId: string, seat: string): () => void {
+  register(tool: Omit<RegisteredTool, 'pluginName'>, contextId: string, seat: string): () => void | Promise<void> {
     const name = tool.definition.function.name;
     if (this.taskTools.has(name)) {
       this.logger.warn(`工具名 "${name}" 留给后台任务工具，${contextId} 的这个登记已忽略`);
@@ -260,6 +263,7 @@ export class ToolRegistry implements ToolService {
       ...this.declare(tool),
       alias: hashedName(name, place === undefined ? contextId : `${contextId}\u0000${place}`),
       withdrawn: new AbortController(),
+      running: new Set(),
     };
     // 同名的两条 alias 相同（两个 source 的 hash 撞上）：按这个写法只找得到其中一条（执行先按露出的名字找，再按 alias）
     const twin = this.tools.rows().find(row => row.value.alias === entry.alias && row.name === name);
@@ -273,8 +277,9 @@ export class ToolRegistry implements ToolService {
     this.changed();
     this.logger.debug(`注册工具: ${name} (来自 ${contextId})`);
     // 这个登记在跑的调用随撤回一并中止（所属插件停用），不论它此刻露出的是原名还是 alias；还在过守卫的（可转后台与否）不再执行。
-    // 中止原因写明撤回登记：普通调用的处理函数按它抛出时，回执就是这句话
-    return () => {
+    // 中止原因写明撤回登记：普通调用的处理函数按它抛出时，回执就是这句话。交回的 Promise 等交给了处理函数的调用落定：所属插件
+    // 关闭时先等自己在途的处理函数收尾，再进清理
+    return async () => {
       entry.withdrawn.abort(new TextError(t('withdrawn', { name })));
       this.tasks.withdraw(entry, name);
       if (off()) {
@@ -282,6 +287,7 @@ export class ToolRegistry implements ToolService {
         this.changed();
         this.logger.debug(`注销工具: ${name}`);
       }
+      await Promise.all(entry.running);
     };
   }
 
@@ -583,7 +589,7 @@ export class ToolRegistry implements ToolService {
       if (!call) {
         // 处理函数与取用判定收到的信号与守卫的同一份：这条登记撤回时在跑的普通调用随之中止
         const running: ToolCallRequest = { ...callCtx, signal };
-        return this.invoke(tool, toolArgs, {
+        return this.invoke(entry, toolArgs, {
           ...running,
           output: this.tasks.outputFor(callCtx),
           approveFor: judgments => this.guard(entry, toolArgs, running, approval, judgments),
@@ -598,7 +604,7 @@ export class ToolRegistry implements ToolService {
         display: tool.display,
         scoped: tool.scoped === true,
         approve: (ctx, judgments) => this.guard(entry, toolArgs, ctx, approval, judgments),
-        invoke: ctx => this.invoke(tool, toolArgs, { ...ctx, ...escaping }),
+        invoke: ctx => this.invoke(entry, toolArgs, { ...ctx, ...escaping }),
       });
     } finally {
       if (call && !handedOver) this.tasks.release(call);
@@ -669,13 +675,21 @@ export class ToolRegistry implements ToolService {
     return callCtx.signal?.aborted ? aborted : verdict;
   }
 
+  /** 交给这条登记的处理函数跑（见 handle），记进它在跑的调用、落定时移出：撤回登记等它们落定 */
+  private invoke(entry: Entry, args: Record<string, unknown>, ctx: ToolCallContext): Promise<ToolExecutionResult> {
+    const call = this.handle(entry.tool, args, ctx);
+    entry.running.add(call);
+    void call.then(() => entry.running.delete(call));
+    return call;
+  }
+
   /**
    * 跑工具：字符串结果归一为统一形态，带图结果只保留非空 images（空数组等于没图）；抛错转成 { error }，不冒泡。结局按 toolFailed
    * 记日志（命令类的退出码按展示种类取），与后台任务的结局、会话服务的工具卡同一个判据：返回带 error 的结果与抛错一样记失败。
    * 调用的信号已中止的（停掉的后台命令、回合中止、会话删除）记中止，与后台任务把停掉的落成 stopped 同一口径：被杀的命令退出码
    * 不为 0，不是执行失败
    */
-  private async invoke(
+  private async handle(
     tool: RegisteredTool,
     args: Record<string, unknown>,
     ctx: ToolCallContext,

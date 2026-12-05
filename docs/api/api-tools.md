@@ -22,7 +22,7 @@
 
 ```ts
 interface ToolService {
-  register(tool: Omit<RegisteredTool, 'pluginName'>, contextId: string, seat: string): () => void;
+  register(tool: Omit<RegisteredTool, 'pluginName'>, contextId: string, seat: string): () => void | Promise<void>;
   getDefinitions(filter?: { selection?: ToolSelection; sessionId?: string }): ToolDefinition[];
   getSummaries(filter?: { selection?: ToolSelection; sessionId?: string }): ToolSummary[];
   // 每条登记（含露出 alias 的），按工具表的次序；policy 已按 UNDECLARED_POLICY 补上，不含 owner 的覆盖
@@ -35,7 +35,7 @@ interface ToolService {
 }
 ```
 
-插件侧不要直接调 `ToolService.register(..., contextId, seat)`。`contextId` 由绑定门面填本次激活 id，`seat` 填登记方的位次（宿主的根是空串，插件是它的实例 id）。
+插件侧不要直接调 `ToolService.register(..., contextId, seat)`。`contextId` 由绑定门面填本次激活 id，`seat` 填登记方的位次（宿主的根是空串，插件是它的实例 id）。`register` 返回撤回（幂等，只撤这一条）：当场摘掉这一条、断开它在跑的调用收到的信号，交回的 Promise 在交给了处理函数的调用都落定时落定。
 
 ### 同名、场所与让位
 
@@ -151,7 +151,7 @@ type ToolCallRequest = Omit<ToolCallContext, 'approveFor' | 'escape'>;
 
 `approveFor(judgments)` 给声明了 `scoped` 的工具用：处理函数在取之前调一次，交这次要取的全部目标各自的判定（api-authority 的 `Judgment`，第一方由会话管理的 `takeFrom` 给；不取别的会话的东西的交空列表）。执行器连同这次调用交给执行守卫判门槛、确认与出卡（见 [api-authority](./api-authority.md#守卫流程-门槛、确认与出卡)），过了回 `{ ok: true }`，过不了回它的原因。调用不在回合里的（编排、mcp-server）同样经守卫。守卫不在时判定里有拒的照样回第一个拒的原因，其余按声明判，同其余工具在处理函数之前的那一道：门槛高于默认等级或要确认的拒绝，范围内门槛不看。执行器在处理函数之前不过守卫，声明了的处理函数要在取之前调它。第一方声明了的有：`session_get_history` 与 `onebot_get_session_history`（都经会话历史服务的 `getHistory`，它交目标会话的判定）、`onebot_get_msg`、`onebot_get_forward_msg`、`onebot_recall_self`、`send_attachment`、`analyze_image`，以及按条过滤的 `recent_messages`、`memory_recall` 与关系图读图的工具（交空列表，按范围内门槛过守卫，范围外的记录另按普通门槛经权限服务的 `authorize` 判）。直接调处理函数的调用方要给一份。
 
-`signal` 由调用方传回合的中止信号。处理函数拿到的不只随回合中止：普通工具拿到的另随这条登记撤回（所属插件停用、重启）中止，中止原因是「工具 X 已撤回登记」；可转后台的工具拿到的是执行器给这次调用的信号：在前台时随回合一并中止，转到后台之后只随停止、工具撤回登记与执行器停用中止。
+`signal` 由调用方传回合的中止信号。处理函数拿到的不只随回合中止：普通工具拿到的另随这条登记撤回（所属插件停用、重启）中止，中止原因是「工具 X 已撤回登记」；可转后台的工具拿到的是执行器给这次调用的信号：在前台时随回合一并中止，转到后台之后只随停止、工具撤回登记与执行器停用中止。所属插件关闭时，它的清理等它在跑的处理函数落定之后才开始：处理函数要随这个信号停下，不要等要所属插件关完才落定的事（如改所属插件自己的配置并等它重载完），否则关闭一直等它。
 
 `output` 由执行器填写，调用方不填。工具执行中把输出写进它：调用在入站回合里（`inbound` 在）且有 `turnId` 与 `callId` 时转成 `tool:output` 推给界面，一次调用推出的总量不超过 64 KiB；可转后台的调用另留进这次调用的输出缓冲（只留末尾 64 KiB），后台任务的最后一行、最后输出时间与取输出都取它。工具结果照旧在调用结束时一次给出。
 
@@ -213,7 +213,7 @@ interface BoundTools extends ToolService {
 function withToolGroups(bound: BoundTools, groups: string[]): BoundTools;
 ```
 
-`tools` 是登记型能力：`register` / `registerGroup` 走 `registrar`，同名替换、提供者换人整体重挂、关闭后拒收。查询与执行经业务句柄转发给选中的那一家：`tools.use.getDefinitions(...)`、`tools.use.execute(...)`。
+`tools` 是登记型能力：`register` / `registerGroup` 走 `registrar`，同名替换、提供者换人整体重挂、关闭后拒收。这次激活关闭时先撤回它的登记、等交给了处理函数的调用落定，再进它的清理（`onDispose`）。查询与执行经业务句柄转发给选中的那一家：`tools.use.getDefinitions(...)`、`tools.use.execute(...)`。
 
 `withToolGroups` 接 `tools.use`，只覆盖 `register`，其余沿原型链落到原接口，跟着提供者换人。不要对象展开一份 `BoundTools`——提供者的成员经原型链上的活句柄转发，展开只得到 `register` / `registerGroup`。
 

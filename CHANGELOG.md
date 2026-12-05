@@ -1560,6 +1560,12 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-webui-server：`PUT /api/plugins/:name/config` 与 `POST /api/plugins/:name/instances` 的回执按落盘完成那一刻的实例状态写：已经激活失败的照旧说明失败及原因，还在关或还在初始化的写「尚未激活，结果以插件列表为准」。
 - @aalis/plugin-webui-server：`POST /api/auth/token/regenerate` 与 `/api/auth/token/fixed` 的回应设新口令的登录 cookie。改成固定口令在宿主受理时就回应，不等本插件按新配置重载做完，回应之前旧实例换成新口令与 `fixed` 模式。@aalis/plugin-webui-client：换口令之后不再另外登录；原先拿交回的口令 `POST /api/auth/login`，改成固定时这一步会落进新旧实例交替的空档。
 
+### 插件停下时先等自己在跑的工具调用落定
+
+- @aalis/api-tools（破坏性）：`ToolService.register` 返回的撤回由 `() => void` 改为 `() => void | Promise<void>`：当场摘掉这一条、断开它在跑的调用收到的信号，交回的 Promise 在交给了处理函数的调用都落定时落定；经门面登记的，所属激活关闭时等它落定再进清理。处理函数要随信号停下，不得等要所属插件关完才落定的事（如改所属插件自己的配置并等它重载完），否则关闭一直等它。
+- @aalis/plugin-tools：撤回登记等这条登记交给了处理函数的调用落定，插件的 `onDispose` 在它在跑的处理函数落定之后才执行。原先撤回只断开信号、不等，`onDispose` 执行时处理函数可能还在用它要释放的资源。
+- @aalis/plugin-mcp-client：`mcp_set_server_enabled` 的回执按宿主是否重载写：重载时写「插件正在重载、重载后生效」，运行态已是要改成的值（配置文档与运行态原本不一致）、宿主不重载时写「运行态已是这个值，不用重载」；原先不重载时也写插件会重载。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

@@ -298,18 +298,21 @@ function registerSelfServiceTools(caps: Caps, configured: readonly ServerSpec[])
       servers[idx] = { ...before, enabled };
 
       const next = { ...current, servers };
-      // 运行态、文档与落盘由宿主一步完成
+      // 运行态、文档与落盘由宿主一步完成：重载本插件受理了就写文档、落盘并返回，不等重载做完（重载要关掉这一次激活，
+      // 关闭又等这次调用落定）
       const result = await doc.applyPluginConfig(PLUGIN_NAME, next);
       if (result.status === 'refused') return '失败：插件当前不接受配置更新（停机中或正在卸载）';
-      // 落盘失败时运行态已经切换、插件已在重载：如实说明，别报成什么都没发生（save 自己记过日志）
+      // 配置文档与运行态原本不一致时，改成的值可能正是运行态的值，宿主不重载
+      const effect = result.reloaded ? '插件正在重载、重载后生效' : '运行态已是这个值，不用重载';
+      // 落盘失败时运行态已经切换：如实说明，别报成什么都没发生（save 自己记过日志）
       if (result.saveError !== undefined) {
         const err = result.saveError;
         return (
-          `已将 server "${id}" 设置为 enabled=${enabled}（运行态已生效，插件会重载）；` +
+          `已将 server "${id}" 设置为 enabled=${enabled}（${effect}）；` +
           `写入配置文件失败：${err instanceof Error ? err.message : String(err)}。配置文件里仍是原值，重启或配置重新载入后可能回退`
         );
       }
-      return `已将 server "${id}" 设置为 enabled=${enabled}，插件重载后生效`;
+      return `已将 server "${id}" 设置为 enabled=${enabled}，${effect}`;
     },
   });
 }

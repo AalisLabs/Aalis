@@ -120,5 +120,5 @@ export default definePlugin({
 - `plugins.register()` 只等这条登记自己这一次激活的结局定下，required 服务还没有提供者的当场返回、留在 pending；别的插件起没起来不等。
 - 关闭的先后只按 required 声明的服务排（同名的几家提供者都等使用方关完）；optional 与没有依赖关系的不排先后。`App.stop()` 把在跑的插件都定下要关；单插件 `unload` / `disable` / `reload` 只连带去掉它之后站不住、且动作发起时处于 active 或仍在初始化的插件（见 [core 语义契约](./core-contract.md) 的规则 8、15）。动态 `services.use.get` 不产生依赖边。
 - 枢纽登记随消费者激活撤回：在消费者开始关的那一刻发起，异步部分在撤回段收口时等；枢纽的提供者先于消费者开始关时，这些登记在提供者切断时就撤回。
-- 撤回登记不结束已在进行的工作：已开始的事件处理、工具执行，不因注销而停止。
+- 撤回登记不结束已在进行的工作：已开始的事件处理不因注销而停止。工具另有约定（撤回时在跑的调用收到中止信号，撤回等它们落定），见 [api-tools](../api/api-tools.md)。
 - 经 `services.use.get` / `services.use.all` 拿到的原始实例不受关闭先后的保护。

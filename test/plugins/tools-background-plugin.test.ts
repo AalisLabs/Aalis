@@ -71,9 +71,11 @@ async function start(config: Record<string, unknown> = {}, opts: { storage?: Sto
     },
     background: {},
     policy: OPEN,
+    // 随信号停下（处理函数的约定）：撤回登记要等它落定
     handler: (_args, ctx) =>
-      new Promise(resolve => {
+      new Promise((resolve, reject) => {
         runs.push({ ctx, finish: (result = 'zz-done') => resolve(result) });
+        ctx.signal?.addEventListener('abort', () => reject(ctx.signal?.reason), { once: true });
       }),
   };
   host.tools.use.register(tool);

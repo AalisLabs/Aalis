@@ -91,6 +91,8 @@ export interface ToolCallContext {
    * 处理函数拿到的信号不只随回合中止：普通工具拿到的另随这条登记撤回（所属插件停用、重启）中止，中止原因是「工具 X 已撤回登记」；
    * 可转后台的工具（{@link RegisteredTool.background}）拿到的是执行器给这次调用的信号：在前台时随回合一并中止，
    * 转到后台之后只随停止、工具撤回登记与执行器停用中止。
+   * 所属插件关闭时，它的清理等它在跑的处理函数落定之后才开始：处理函数要随这个信号停下，不得等要所属插件关完才落定的事
+   * （如改所属插件自己的配置并等它重载完），否则关闭一直等它。
    */
   signal?: AbortSignal;
   /**
@@ -303,9 +305,10 @@ export interface ToolService {
    * 同名的几条都留着，每条露出一个名字：在它可见的范围里（处处可见的在全部处处可见的登记里，限场所的在处处可见的加同一场所的
    * 登记里）是同名第一条的露出原名，其余露出 alias（api-authority 的 hashedName，source 是 contextId，限场所的另接 `\0` 与场所键）；
    * 排前的撤回后，下一条在下一次取清单时回原名。露出的名字与会话开了哪些分组无关。contextId 记在工具的 pluginName 上。
-   * 返回撤回（幂等，只撤这一条）
+   * 返回撤回（幂等，只撤这一条）：当场摘掉这一条、断开它在跑的调用收到的信号，交回的 Promise 在交给了处理函数的调用都落定
+   * 时落定
    */
-  register(tool: Omit<RegisteredTool, 'pluginName'>, contextId: string, seat: string): () => void;
+  register(tool: Omit<RegisteredTool, 'pluginName'>, contextId: string, seat: string): () => void | Promise<void>;
 
   /**
    * 获取工具定义列表，名字写露出的
@@ -501,7 +504,7 @@ declare module '@aalis/api-events' {
 
 /**
  * `tools` 的业务层：调用转发给选中的那一家，登记自动归属这次激活，同一次激活再登记名字与场所都相同的替换（名字相同、场所不同的
- * 两条都留着），提供者换人整体重挂、关闭后拒收。
+ * 两条都留着），提供者换人整体重挂、关闭后拒收。这次激活关闭时先撤回它的登记、等交给了处理函数的调用落定，再进它的清理。
  */
 export interface BoundTools extends ToolService {
   register(tool: Omit<RegisteredTool, 'pluginName'>): () => void;
