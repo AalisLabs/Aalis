@@ -456,11 +456,11 @@ function start(caps: Caps): void {
   // 仅群聊按会话记下的多方标记判（子会话取根会话的）；会话管理不在、会话不在表里或没有聊天窗口时判不出，按否
   const multiParty = (sessionId: string | undefined) =>
     sessionId !== undefined && originChatOf(sessionId, caps.sessionManager)?.multiParty === true;
-  // 注入是自动发生的取法：一个会话里记下的东西只取在取用范围内的，不看主人，与跨会话历史、向量记忆的被动注入同一判法；
-  // 会话管理不在时只取得到本会话的
+  // 注入是自动发生的取法：一个会话里记下的东西只取被动的取法能取的（在取用范围内，私聊窗口另看会话的开关），不看主人，与
+  // 跨会话历史、向量记忆的被动注入同一判法；会话管理不在时只取得到本会话的
   const takesFrom = (sessionId: string, sourceSessionId: string) => {
     const take = takeFrom(caps.sessionManager, sessionId, sourceSessionId);
-    return take.ok && take.inRange;
+    return take.ok && take.passive;
   };
   registerRelationContribution({ contributions: caps.contributions, injects, takesFrom, multiParty }, service, {
     maxDepth: cfg.injectionMaxDepth,

@@ -302,11 +302,12 @@ export function fromElsewhere(
 }
 
 /**
- * 取别的会话的东西（{@link SessionManagerService.canTake}）：判得出来历的，答在不在取用范围内与东西的主人（一对一窗口是对端，owner
- * 的面是 owner，群与同一棵会话树里的没有）；判不出的拒绝，带一句原因，交给模型的取它的 source。范围外的不是拒，谁能取由门槛管
+ * 取别的会话的东西（{@link SessionManagerService.canTake}）：判得出来历的，答在不在取用范围内、被动的取法（自动发生、不是有人要的）
+ * 能不能取（passive）与东西的主人（一对一窗口是对端，owner 的面是 owner，群与同一棵会话树里的没有）；判不出的拒绝，带一句原因，
+ * 交给模型的取它的 source。范围外的不是拒，谁能取由门槛管
  */
 export type TakeVerdict =
-  | { ok: true; inRange: boolean; holder?: { platform: string; userId: string } | 'owner' }
+  | { ok: true; inRange: boolean; passive: boolean; holder?: { platform: string; userId: string } | 'owner' }
   | { ok: false; reason: TextRef };
 
 /** 判不出会话的来历时的原因：会话管理不在、会话不在会话表里或判不出窗口。包装函数与会话管理的实现共用 */
@@ -322,7 +323,7 @@ export function takeFrom(
   targetId: string,
 ): TakeVerdict {
   if (sessionManager.present) return sessionManager.use.canTake(currentId, targetId);
-  return currentId === targetId ? { ok: true, inRange: true } : { ok: false, reason: TAKE_UNKNOWN };
+  return currentId === targetId ? { ok: true, inRange: true, passive: true } : { ok: false, reason: TAKE_UNKNOWN };
 }
 
 /**
@@ -451,12 +452,13 @@ export interface SessionManagerService {
 
   /**
    * 当前会话 current 取会话 target 的东西（历史、媒体）：只看两个会话，不看是谁要取。依次：
-   * 1. 同一会话 id，或两边的根会话都判得出且是同一个（同一棵会话树）：在范围内，不带主人
+   * 1. 同一会话 id，或两边的根会话都判得出且是同一个（同一棵会话树）：在范围内，被动的取法能取，不带主人
    * 2. 任一边的根会话判不出（不在会话表里、父会话链断了、按 id 兜底建档的空记录、有出生平台却没有聊天窗口）：拒绝
    * 3. 范围，取当前会话的生效值：本会话的都在范围外；同平台要两边根会话的平台相等；全部都在范围内；读不到范围的在范围外。根会话
    *    的平台：IM 房间取出生平台，owner 的面（WebUI、终端与项目会话）取创建来源。主人按目标的根会话：一对一窗口（聊天窗口不是
    *    多方）是对端（出生平台与目标账号），owner 的面是 owner，群没有
-   * 范围由提供者按会话给出，对所有人一样。同步给出，不抛错
+   * 4. 被动的取法：在范围内，并且目标没有主人或当前会话的生效值许被动的取私聊（有主人的一对一窗口与 owner 的面算私聊），才能取
+   * 范围与许不许被动的取私聊由提供者按会话给出，对所有人一样。同步给出，不抛错
    */
   canTake(currentId: string, targetId: string): TakeVerdict;
 

@@ -125,15 +125,15 @@ function roomKey(address: RoomAddress): string;
 
 ## 取别的会话的东西
 
-一个会话取另一个会话的东西（历史、媒体）只有一条规则，就是服务上的必填方法 `canTake`；消费方一律调包装函数 `takeFrom`。它给的是判定：判得出来历的，答在不在取用范围内与东西的主人；判不出的拒绝。范围外的不是拒，谁能取由门槛管（取用工具把判定交给权限守卫，见 [api-authority](./api-authority.md) 的 `withinScope` 与[守卫流程](./api-authority.md#守卫流程-门槛、确认与出卡)）。
+一个会话取另一个会话的东西（历史、媒体）只有一条规则，就是服务上的必填方法 `canTake`；消费方一律调包装函数 `takeFrom`。它给的是判定：判得出来历的，答在不在取用范围内、被动的取法（自动发生、不是有人要的，如被动注入）能不能取与东西的主人；判不出的拒绝。范围外的不是拒，谁能取由门槛管（取用工具把判定交给权限守卫，见 [api-authority](./api-authority.md) 的 `withinScope` 与[守卫流程](./api-authority.md#守卫流程-门槛、确认与出卡)）。
 
 ```ts
 type TakeVerdict =
-  | { ok: true; inRange: boolean; holder?: { platform: string; userId: string } | 'owner' }
+  | { ok: true; inRange: boolean; passive: boolean; holder?: { platform: string; userId: string } | 'owner' }
   | { ok: false; reason: TextRef };
 /** 判不出会话的来历时的原因：包装函数与实现共用 */
 const TAKE_UNKNOWN: TextRef;
-/** 会话管理在时转调 canTake；不在时只有同一会话 id 在范围内，其余回 TAKE_UNKNOWN */
+/** 会话管理在时转调 canTake；不在时只有同一会话 id 在范围内（被动的取法也能取），其余回 TAKE_UNKNOWN */
 function takeFrom(
   sessionManager: Pick<ServiceSelection<SessionManagerService>, 'present' | 'use'>,
   currentId: string,
@@ -143,11 +143,12 @@ function takeFrom(
 
 `canTake(currentId, targetId)` 同步给出、不抛错，只看两个会话，不看是谁要取。依次：
 
-1. 同一会话 id，或两边的根会话都判得出且是同一个：在范围内，不带主人。
+1. 同一会话 id，或两边的根会话都判得出且是同一个：在范围内，被动的取法能取，不带主人。
 2. 任一边的根会话判不出（不在会话表里、父会话链断了、`isUnfiled` 的空记录、有出生平台却没有聊天窗口）：拒绝，原因 `TAKE_UNKNOWN`。
 3. 范围，取当前会话的生效值：本会话的都在范围外；同平台要两边根会话的平台相等（IM 房间取出生平台，WebUI、终端与项目会话取创建来源）；全部都在范围内。主人按目标的根会话：一对一窗口（聊天窗口不是多方）是对端（出生平台与窗口的目标账号），WebUI、终端与项目会话是 `'owner'`，群没有。
+4. 被动的取法（`passive`）：在范围内，并且目标没有主人，或当前会话的生效值许被动的取私聊（有主人的一对一窗口与 WebUI、终端、项目会话算私聊），才能取。
 
-范围是参考实现的按会话字段（[plugin-session-manager](../plugins/plugin-session-manager.md#配置)），对所有人一样；参考实现经会话设置读它，会话设置不在时与值写坏了时，第 3 步都在范围外。拒绝的原因是文字对象，交给模型的取它的 `source`，不写平台名。
+被动的取法（被动注入）只看 `passive`；有人要的取法（工具）不看它，照 `inRange` 与主人判。范围与许不许被动的取私聊是参考实现的两个按会话字段（[plugin-session-manager](../plugins/plugin-session-manager.md#配置)），对所有人一样；参考实现经会话设置读它们，会话设置不在时与范围写坏了时，第 3 步都在范围外，许不许被动的取私聊写坏了时按不许。拒绝的原因是文字对象，交给模型的取它的 `source`，不写平台名。
 
 `canTake` 是 `SessionManagerService` 的必填成员：自己实现会话管理的要实现它，没有可选写法。
 

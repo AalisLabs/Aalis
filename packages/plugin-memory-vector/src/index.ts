@@ -987,10 +987,10 @@ async function run(caps: Caps): Promise<void> {
         const { modelId } = provider;
         const queryVec = await provider.embed(query, { signal: data.signal });
         data.signal?.throwIfAborted();
-        // 自动发生的取法不带这一轮的人：别的会话的只留在取用范围内的，不看主人
+        // 自动发生的取法不带这一轮的人：别的会话的只留被动的取法能取的（在取用范围内，私聊窗口另看会话的开关），不看主人
         const ranked = await rankCandidates(queryVec, modelId, candidateCount, {
           curSessionId,
-          keep: crossRecall ? take => take.ok && take.inRange : undefined,
+          keep: crossRecall ? take => take.ok && take.passive : undefined,
           boostUserIds: speakers,
         });
         data.signal?.throwIfAborted();

@@ -11,7 +11,8 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 取别的会话的东西一条规则（会话管理的 canTake），只看两个会话，不看是谁要取：同一会话、同一棵会话树在范围内；任一边的根会话
 // 判不出（不在会话表里、按 id 兜底建档的空记录、只记了出生平台的旧记录）拒绝；其余按当前会话的范围（本会话、同平台、全部）答
 // 在不在范围内，范围外不是拒（谁能取范围外的由门槛管）。范围是会话管理的按会话字段，按当前会话取生效值。owner 的面（WebUI、终端、
-// 项目会话）的平台取创建来源。另答目标的主人：一对一窗口是对端，owner 的面是 owner，群与同一棵会话树里的没有。
+// 项目会话）的平台取创建来源。另答目标的主人：一对一窗口是对端，owner 的面是 owner，群与同一棵会话树里的没有。被动的取法
+// 能不能取（passive）：在范围内，并且目标不是私聊（有主人的）或当前会话开着「被动取用含私聊」（默认开，坏值按关）。
 // ════════════════════════════════════════════════════════════
 
 const SM = '@aalis/plugin-session-manager';
@@ -73,6 +74,8 @@ interface Row {
   /** 经会话设置的管理面写的场所层与本会话层 */
   writes?: Write[];
   expected: Expected;
+  /** 被动的取法能不能取；不写时与在不在范围内相同 */
+  passive?: boolean;
 }
 
 /** 目标的主人：一对一窗口的对端，owner 的面是 owner */
@@ -166,6 +169,59 @@ const ROWS: Record<string, Row> = {
     writes: [atG1('takeScope', 'all')],
     expected: 'in',
   },
+  '被动取用含私聊关着：同平台别人的私聊在范围内，被动的不取': {
+    current: G1,
+    target: PB,
+    writes: [atG1('passiveTakePrivate', false)],
+    expected: 'in',
+    passive: false,
+  },
+  '被动取用含私聊关着：同平台 owner 的私聊在范围内，被动的不取': {
+    current: G1,
+    target: PO,
+    global: { passiveTakePrivate: false },
+    expected: 'in',
+    passive: false,
+  },
+  '被动取用含私聊关着：没有聊天窗口的 owner 的面在范围内，被动的不取': {
+    current: G1,
+    target: W1,
+    writes: [atG1('takeScope', 'all'), atG1('passiveTakePrivate', false)],
+    expected: 'in',
+    passive: false,
+  },
+  '被动取用含私聊关着：同平台的群照取': {
+    current: G1,
+    target: G2,
+    writes: [atG1('passiveTakePrivate', false)],
+    expected: 'in',
+  },
+  '被动取用含私聊关着：同一棵会话树里的照取': {
+    current: G1,
+    target: CHILD,
+    writes: [atG1('passiveTakePrivate', false)],
+    expected: 'in',
+  },
+  '被动取用含私聊关着：群里派出的子任务按父群的开关，读私聊在范围内、被动的不取': {
+    current: CHILD,
+    target: PB,
+    writes: [atG1('passiveTakePrivate', false)],
+    expected: 'in',
+    passive: false,
+  },
+  '被动取用含私聊关着：范围外的群被动的也不取': {
+    current: G1,
+    target: X1,
+    writes: [atG1('passiveTakePrivate', false)],
+    expected: 'out',
+  },
+  被动取用含私聊填错时按关: {
+    current: G1,
+    target: PB,
+    global: { passiveTakePrivate: 'yes' },
+    expected: 'in',
+    passive: false,
+  },
 };
 
 const apps: App[] = [];
@@ -203,9 +259,10 @@ describe('取别的会话的东西：会话管理的 canTake', () => {
       return;
     }
     // 同一棵会话树里的不带主人：这一轮在哪个会话，那里的东西总在范围内
-    const sameTree = row.target === row.current || row.target === CHILD || row.current === CHILD;
+    const sameTree = row.target === row.current || [row.current, row.target].every(id => id === G1 || id === CHILD);
     const holder = sameTree ? undefined : HOLDERS[row.target];
-    expect(verdict).toEqual({ ok: true, inRange: row.expected === 'in', ...(holder && { holder }) });
+    const inRange = row.expected === 'in';
+    expect(verdict).toEqual({ ok: true, inRange, passive: row.passive ?? inRange, ...(holder && { holder }) });
   });
 });
 
@@ -220,21 +277,25 @@ describe('会话设置不在', () => {
     apps.push(started.app);
     const [target, key, value] = atG1('takeScope', 'session');
     await started.admin.update(target, { plugin: SM, key, value });
-    expect(started.sm.canTake(G1, G2)).toEqual({ ok: true, inRange: false });
+    expect(started.sm.canTake(G1, G2)).toEqual({ ok: true, inRange: false, passive: false });
 
     await started.app.plugins.unload('@aalis/plugin-session-settings');
     await pluginsSettled(started.app);
     // 读不到范围就算范围外，不退回全局的范围（同平台，G2 在它之内）
-    expect(started.sm.canTake(G1, G2), '退回了全局的范围（同平台）').toEqual({ ok: true, inRange: false });
-    expect(started.sm.canTake(G1, G1)).toEqual({ ok: true, inRange: true });
-    expect(started.sm.canTake(CHILD, G1)).toEqual({ ok: true, inRange: true });
+    expect(started.sm.canTake(G1, G2), '退回了全局的范围（同平台）').toEqual({
+      ok: true,
+      inRange: false,
+      passive: false,
+    });
+    expect(started.sm.canTake(G1, G1)).toEqual({ ok: true, inRange: true, passive: true });
+    expect(started.sm.canTake(CHILD, G1)).toEqual({ ok: true, inRange: true, passive: true });
   });
 });
 
 describe('契约的包装函数', () => {
   it('会话管理不在：只有同一会话 id 在范围内，其余回「判不出」', () => {
     const absent = { present: false, use: undefined as never };
-    expect(takeFrom(absent, G1, G1)).toEqual({ ok: true, inRange: true });
+    expect(takeFrom(absent, G1, G1)).toEqual({ ok: true, inRange: true, passive: true });
     expect(takeFrom(absent, G1, G2)).toMatchObject({ ok: false, reason: { key: 'takeUnknown' } });
   });
 });

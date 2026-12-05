@@ -5,10 +5,13 @@ export default defineLocale<Source>()({
   displayName: 'Session management',
   takeScopeLabel: 'Scope for taking from other sessions',
   takeScopeDescription:
-    "Which sessions count as in range when taking from other sessions (reading history, recent messages, vector recall, relation graph injection, files and media): for tools, in range uses the tool's in-range threshold, out of range uses its regular threshold and asks for approval when that is not met; passive injection (recent messages, vector recall, relation graph injection) only takes what is in range. This session covers only this session and the subtasks it dispatched; same platform covers sessions on the same platform (the terminal client connects through WebUI and shares its platform); all has no limit. When tools take from one-to-one private chats and sessions the owner created, this setting is ignored and they go by whose they are. An invalid value counts as this session",
+    "Which sessions count as in range when taking from other sessions (reading history, recent messages, vector recall, relation graph injection, files and media): for tools, in range uses the tool's in-range threshold, out of range uses its regular threshold and asks for approval when that is not met; passive injection (recent messages, vector recall, relation graph injection) only takes what is in range, and private windows also depend on “Passive taking includes private chats”. This session covers only this session and the subtasks it dispatched; same platform covers sessions on the same platform (the terminal client connects through WebUI and shares its platform); all has no limit. When tools take from one-to-one private chats and sessions the owner created, this setting is ignored and they go by whose they are. An invalid value counts as this session",
   takeScopeSession: 'This session',
   takeScopePlatform: 'Same platform',
   takeScopeAll: 'All',
+  passiveTakePrivateLabel: 'Passive taking includes private chats',
+  passiveTakePrivateDescription:
+    'Whether passive taking (recent message injection, passive vector recall, relation graph injection) takes from in-range private windows (one-to-one private chats and sessions the owner created): when on, they are taken; when off, these three take nothing from private windows and still take from groups. Taking that someone asks for (tools) is not affected. An invalid value counts as off',
   childrenDeleted: '{count, plural, one {Deleted # child session} other {Deleted # child sessions}}',
   deleteFailed: '{count, plural, one {# error} other {# errors}} while deleting sessions',
   attachmentsLabel: 'Session attachments',

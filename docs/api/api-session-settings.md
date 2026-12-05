@@ -176,7 +176,7 @@ interface SessionFieldReader<S> {
 | [plugin-skills](../plugins/plugin-skills.md) | `enabledSkills` | 全部 | owner | `['*']` |
 | [plugin-memory-summary](../plugins/plugin-memory-summary.md) | `compressAt` | 全部 | owner | 0.8 |
 | [plugin-checkpoint](../plugins/plugin-checkpoint.md) | `coverage`（记检查点的会话） | 全部 | owner | 按受众（`ownerOnly`） |
-| [plugin-session-manager](../plugins/plugin-session-manager.md) | 取别的会话的范围 `takeScope` | 全部 | owner | 同平台 |
+| [plugin-session-manager](../plugins/plugin-session-manager.md) | 取别的会话的范围 `takeScope`、被动取用含私聊 `passiveTakePrivate` | 全部 | owner | 同平台；开 |
 | [plugin-memory-history](../plugins/plugin-memory-history.md) | 被动注入 `injectEnabled` | 全部 | owner | 开 |
 | [plugin-memory-vector](../plugins/plugin-memory-vector.md) | 跨会话召回 `crossSessionRecall` | 全部 | owner | 开 |
 | [plugin-user-relation](../plugins/user-relation.md) | 注入 `agentInjection` | 全部 | owner | 开 |

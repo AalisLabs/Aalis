@@ -115,9 +115,9 @@ export default definePlugin({
 
 ## 跨会话召回
 
-`crossSessionRecall` 是按会话字段（会话设置的高级区，[api-session-settings](../api/api-session-settings.md)，只有 owner 能改）：能按平台档、平台类型档、场所与本会话分别设，被动召回与 `memory_recall` 都按调用所在会话的生效值，每次检索现读。某一层填错的值按关着处理，不回落到更宽的层。它只管用不用跨会话召回；能取哪些会话，看会话管理的「取别的会话的范围」（[plugin-session-manager](./plugin-session-manager.md#配置)），本插件不设自己的范围。
+`crossSessionRecall` 是按会话字段（会话设置的高级区，[api-session-settings](../api/api-session-settings.md)，只有 owner 能改）：能按平台档、平台类型档、场所与本会话分别设，被动召回与 `memory_recall` 都按调用所在会话的生效值，每次检索现读。某一层填错的值按关着处理，不回落到更宽的层。它只管用不用跨会话召回；能取哪些会话，看会话管理的「取别的会话的范围」与「被动取用含私聊」（[plugin-session-manager](./plugin-session-manager.md#配置)），本插件不设自己的范围。
 
-- **开着**（默认）：命中按所在的会话取会话管理的取用判定（[session-manager 服务](../services/session-manager.md#_2-8-取别的会话的东西)，契约的 `takeFrom`），判不出来历的去掉。被动召回是自动发生的，不带这一轮的人：只留在取用范围内的（`inRange`），不看东西的主人，与跨会话历史的被动注入同一判法；默认（范围同平台）下带同平台的群与一对一窗口（别人的私聊、owner 与她的私聊），别的平台的会话（IM 群里的一轮取不到 WebUI 与终端的会话）、会话表里没有或判不出窗口的会话都不带。`memory_recall` 是有人要的：对这一轮的人在范围内的（api-authority 的 `withinScope`：有主人的一对一窗口只对对端本人算，owner 的面对谁都不算；没主人的看 `inRange`）留下，范围外的只在这个人够工具的普通门槛（权限服务的 `authorize`，照算 owner 的覆盖与权限组）时留，权限服务不在时去掉。去掉的都不占 `topK` 名额。会话按会话记录判，不按向量记下的 `metadata.platform`：owner 从 WebUI 往群里插话的那一轮按群取。会话管理不在时只留本会话的命中。
+- **开着**（默认）：命中按所在的会话取会话管理的取用判定（[session-manager 服务](../services/session-manager.md#_2-8-取别的会话的东西)，契约的 `takeFrom`），判不出来历的去掉。被动召回是自动发生的，不带这一轮的人：只留被动的取法能取的（`passive`：在取用范围内，私聊窗口里的另看「被动取用含私聊」），与跨会话历史的被动注入同一判法；默认（范围同平台、被动取用含私聊开着）下带同平台的群与一对一窗口（别人的私聊、owner 与她的私聊），关掉被动取用含私聊后只带群，别的平台的会话（IM 群里的一轮取不到 WebUI 与终端的会话）、会话表里没有或判不出窗口的会话都不带。`memory_recall` 是有人要的：对这一轮的人在范围内的（api-authority 的 `withinScope`：有主人的一对一窗口只对对端本人算，owner 的面对谁都不算；没主人的看 `inRange`）留下，范围外的只在这个人够工具的普通门槛（权限服务的 `authorize`，照算 owner 的覆盖与权限组）时留，权限服务不在时去掉。去掉的都不占 `topK` 名额。会话按会话记录判，不按向量记下的 `metadata.platform`：owner 从 WebUI 往群里插话的那一轮按群取。会话管理不在时只留本会话的命中。
 - **关着**：只召回本会话树，即本会话、它的父会话与它派出的子任务（同一个根会话），取用规则放行的别的会话也不召回；`memory_recall` 传 `scope: 'all'` 也放不宽。
 - 同用户加权只管排序，不放宽能取的会话：取不到的会话里本人说的照样不召回。
 

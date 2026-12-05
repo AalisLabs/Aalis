@@ -12,6 +12,6 @@ export function sessionTableManager(sessions: readonly Record<string, unknown>[]
     listSessions: () => [...table.values()],
     generationOf: () => 0,
     isRetired: () => false,
-    canTake: () => ({ ok: true, inRange: true }),
+    canTake: () => ({ ok: true, inRange: true, passive: true }),
   } as unknown as SessionManagerService;
 }

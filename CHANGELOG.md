@@ -1170,9 +1170,15 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 关系图的注入也走取别的会话的规则
 
-- @aalis/plugin-user-relation（破坏性）：去掉按会话字段 `recallScope`（关系图范围：仅本会话、全部，默认全部）。注入改按会话管理的取用判定（`takeFrom`）取料：事件、实体与边（参与、人际关系、关注，事件与实体之间的关系）各按证据里记的来源会话逐条判，至少一条证据的来源会话在这一轮所在会话的取用范围内才用，只看范围、不看主人，与跨会话历史、向量记忆的被动注入同一判法；没有证据的（抽取时证据没核对上的、整理时推断出的）不再注入，本会话的也一样。「所属跨会话话题」的话题、挂到话题下的边与兄弟事件同样要取得到。「最近热点（全局）」只从取得到的事件与实体里取，按取得到的证据里最晚的提取时间排，原先按全图的 `lastMentionedAt` 排。默认从全部收成取用范围的默认（同平台）：别的平台的会话（群里的一轮不再带 owner 的 WebUI 与终端会话里抽出的）、会话表里没有或判不出窗口的会话里抽出的不再注入，取用范围设成本会话时只用本会话（与它派出的子任务）的；同平台的一对一窗口在范围内，照常注入。会话管理不在时只取本会话的，不在会话里的一轮不注入。摘要与整理时按全图算出的社群、PageRank 不按来处过滤。工具与 `/relation show`、`/relation orphans` 不再按范围收窄：原先设成仅本会话的会话里，带 `session_scope` 的工具只能取本会话，`user_relation_resolve_node`、`user_relation_find_path`、`user_relation_score`、`user_relation_shared`、`user_relation_list_edges` 与这两条指令只取本会话的事件，之后照模型传的作用域取、取全图（默认全部时不变）。`RelationService.findPath` 去掉第四个参数 `sessionScope`，`listEdges` 去掉选项 `sessionScope`。
+- @aalis/plugin-user-relation（破坏性）：去掉按会话字段 `recallScope`（关系图范围：仅本会话、全部，默认全部）。注入改按会话管理的取用判定（`takeFrom`）取料：事件、实体与边（参与、人际关系、关注，事件与实体之间的关系）各按证据里记的来源会话逐条判，至少一条证据的来源会话被动的取法取得到（判定的 `passive`，见下一节）才用，与跨会话历史、向量记忆的被动注入同一判法；没有证据的（抽取时证据没核对上的、整理时推断出的）不再注入，本会话的也一样。「所属跨会话话题」的话题、挂到话题下的边与兄弟事件同样要取得到。「最近热点（全局）」只从取得到的事件与实体里取，按取得到的证据里最晚的提取时间排，原先按全图的 `lastMentionedAt` 排。默认从全部收成取用范围的默认（同平台）：别的平台的会话（群里的一轮不再带 owner 的 WebUI 与终端会话里抽出的）、会话表里没有或判不出窗口的会话里抽出的不再注入，取用范围设成本会话时只用本会话（与它派出的子任务）的；同平台的一对一窗口在范围内，照常注入。会话管理不在时只取本会话的，不在会话里的一轮不注入。摘要与整理时按全图算出的社群、PageRank 不按来处过滤。工具与 `/relation show`、`/relation orphans` 不再按范围收窄：原先设成仅本会话的会话里，带 `session_scope` 的工具只能取本会话，`user_relation_resolve_node`、`user_relation_find_path`、`user_relation_score`、`user_relation_shared`、`user_relation_list_edges` 与这两条指令只取本会话的事件，之后照模型传的作用域取、取全图（默认全部时不变）。`RelationService.findPath` 去掉第四个参数 `sessionScope`，`listEdges` 去掉选项 `sessionScope`。
 - @aalis/plugin-user-relation（破坏性）：`agentInjection` 从整个插件一份的开关改成按会话字段（会话设置的高级区，可按平台档、平台类型档、场所与本会话设），键名不变，插件配置里的值是全局层：每次注入按这一轮所在会话的生效值现读，关着的会话不注入，某一层填错按关着。原先关着时注入整个不登记，现在全局关着、某个会话开着时那个会话照注入。工具与 `/relation` 指令不受它影响，照旧各由 `toolsEnabled`、`commandsEnabled` 开关。`session-settings` 由必需改为可选：不在时只读插件配置里的值。
 - @aalis/plugin-session-manager：「取别的会话的范围」的说明写进关系图注入。
+
+### 被动的取法取不取私聊窗口，按会话开关
+
+- @aalis/api-session-manager（破坏性）：取用判定 `TakeVerdict` 的 `ok: true` 一支加 `passive: boolean`，答被动的取法（自动发生、不是有人要的）能不能取；实现 `canTake` 的要补上它：同一会话、同一棵会话树为 `true`，别的在范围内、并且目标没有主人或当前会话许被动的取私聊时为 `true`，其余为 `false`。`takeFrom` 在会话管理不在时，同一会话 id 也答 `passive: true`。
+- @aalis/plugin-session-manager：加按会话字段 `passiveTakePrivate`（被动取用含私聊，布尔，默认开，与 `takeScope` 同在会话设置的高级区）。关掉后 `canTake` 对范围内的一对一窗口与 owner 的面（WebUI、终端与项目会话）答 `passive: false`，群与同一棵会话树里的照答 `true`；值写坏了按关。
+- @aalis/plugin-memory-history、@aalis/plugin-memory-vector、@aalis/plugin-user-relation：跨会话历史的被动注入、向量的被动召回与关系图的注入改看判定的 `passive`，原先看 `inRange`；开关开着（默认）时取到的与原先相同。工具（`recent_messages`、`memory_recall`、文件与媒体）不看它，照旧。
 
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 

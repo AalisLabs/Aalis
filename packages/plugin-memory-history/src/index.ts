@@ -9,9 +9,9 @@
  *
  * 注入策略：
  *   - 向 `agent:prompt` 贡献点交一块（turn-context 锚位：随其它会话滚动、准每轮变，落历史后护前缀缓存）。
- *   - 能取哪些会话的消息按会话管理给的判定逐条判（takeFrom）：被动注入只取在取用范围内的；recent_messages 取对这一轮的人
- *     在范围内的（api-authority 的 withinScope），够工具普通门槛的人范围外的也取。
- *   - 注入不注入按会话设（injectEnabled），能取哪些会话看会话管理的取用范围。
+ *   - 能取哪些会话的消息按会话管理给的判定逐条判（takeFrom）：被动注入只取被动的取法能取的（在取用范围内，私聊窗口另看
+ *     会话的开关）；recent_messages 取对这一轮的人在范围内的（api-authority 的 withinScope），够工具普通门槛的人范围外的也取。
+ *   - 注入不注入按会话设（injectEnabled），能取哪些会话看会话管理的取用判定。
  *   - 排重由组装器统一按全局键做，贡献方无需自查。
  *   - 同步注册 `recent_messages` 工具供 agent 主动查询，用不用由「会话历史读取」工具分组按会话开关。
  *
@@ -246,7 +246,7 @@ export default definePlugin({
         }
         let records: RecentMessageRecord[];
         try {
-          records = await queryRecent(view.sessionId, verdict => verdict.ok && verdict.inRange);
+          records = await queryRecent(view.sessionId, verdict => verdict.ok && verdict.passive);
         } catch (err) {
           logger.use.warn('memory-history: 查询近期消息失败，跳过注入:', err);
           return null;

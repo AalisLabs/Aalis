@@ -193,7 +193,7 @@ export function roomsDouble(): Pick<
     generationOf: () => 0,
     isRetired: () => false,
     canTake: (current, target) =>
-      current === target ? { ok: true, inRange: true } : { ok: false, reason: TAKE_UNKNOWN },
+      current === target ? { ok: true, inRange: true, passive: true } : { ok: false, reason: TAKE_UNKNOWN },
   };
 }
 

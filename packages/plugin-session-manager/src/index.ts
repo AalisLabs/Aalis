@@ -48,7 +48,8 @@ import { t } from './texts.js';
 
 // ===== 配置 =====
 
-// 取别的会话的东西（canTake）的范围：按会话字段，按取的一方所在的会话生效。坏值原样交来，按本会话
+// 取别的会话的东西（canTake）的范围与被动的取法含不含私聊：按会话字段，按取的一方所在的会话生效。坏值原样交来，范围按本会话、
+// 被动取用含私聊按关
 const configSchema = defineConfig({
   takeScope: {
     type: 'select',
@@ -61,6 +62,14 @@ const configSchema = defineConfig({
       { label: t('takeScopePlatform'), value: 'platform' },
       { label: t('takeScopeAll'), value: 'all' },
     ],
+    session: { prominence: 'advanced' },
+  },
+  passiveTakePrivate: {
+    type: 'boolean',
+    label: t('passiveTakePrivateLabel'),
+    description: t('passiveTakePrivateDescription'),
+    default: true,
+    onInvalid: 'error',
     session: { prominence: 'advanced' },
   },
   attachments: {
@@ -108,8 +117,8 @@ const REJECTED_SUFFIX = '-rejected';
 /** 工作区的场所键前缀；默认工作区的 id 为 default */
 const WORKSPACE_PREFIX = 'workspace:';
 const DEFAULT_WORKSPACE = 'default';
-/** 同一会话、同一棵会话树：在范围内，不带主人 */
-const IN_RANGE: TakeVerdict = Object.freeze({ ok: true, inRange: true });
+/** 同一会话、同一棵会话树：在范围内，被动的取法能取，不带主人 */
+const IN_RANGE: TakeVerdict = Object.freeze({ ok: true, inRange: true, passive: true });
 const DEFAULT_PLACE: SessionPlace = Object.freeze({
   kind: 'workspace',
   key: `${WORKSPACE_PREFIX}${DEFAULT_WORKSPACE}`,
@@ -259,7 +268,7 @@ class SessionManager implements SessionManagerService {
   private roomIndex: Map<string, SessionInfo> | undefined;
   private readonly lookup = (id: string) => this.sessions.get(id);
 
-  /** take 读取的一方所在会话此刻的取别的会话的范围（生效值，坏值原样） */
+  /** take 读取的一方所在会话此刻的取别的会话的范围与被动取用含不含私聊（生效值，坏值原样） */
   constructor(
     caps: ManagerCaps,
     private readonly take: SessionFieldReader<typeof configSchema>,
@@ -831,10 +840,12 @@ class SessionManager implements SessionManagerService {
     // 主人：一对一窗口是对端；没有聊天窗口的（判得出平台，就是带创建来源的 owner 的面）是 owner
     const chat = target.originChat;
     const holder = chat ? (chat.multiParty ? undefined : { platform: to, userId: chat.targetId }) : 'owner';
-    // 范围经会话设置按会话读：它不在时读到的只有全局层，某个会话收窄过的范围就放宽了，读不出就算范围外；写坏了的按本会话
-    const scope = this.caps.sessionFields.present ? this.take.get(currentId, { platform: from }).takeScope : undefined;
-    const inRange = scope === 'all' || (scope === 'platform' && from === to);
-    return { ok: true, inRange, ...(holder && { holder }) };
+    // 经会话设置按会话读：它不在时读到的只有全局层，某个会话收窄过的范围就放宽了，读不出就算范围外；范围写坏了的按本会话
+    const values = this.caps.sessionFields.present ? this.take.get(currentId, { platform: from }) : undefined;
+    const inRange = values?.takeScope === 'all' || (values?.takeScope === 'platform' && from === to);
+    // 被动的取法：有主人的（一对一窗口与 owner 的面）是私聊，开关开着才取；写坏了的按关
+    const passive = inRange && (holder === undefined || values?.passiveTakePrivate === true);
+    return { ok: true, inRange, passive, ...(holder && { holder }) };
   }
 
   // ---- CRUD ----

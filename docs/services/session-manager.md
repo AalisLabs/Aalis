@@ -193,21 +193,22 @@ interface SessionInfo {
 
 ### 2.8 取别的会话的东西
 
-`canTake(currentId, targetId)` 是取别的会话的东西（历史、媒体）的唯一规则，回判定：判得出来历的回 `{ ok: true, inRange, holder? }`（在不在取用范围内，东西的主人），判不出的回 `{ ok: false, reason }`（`reason` 是文字对象，交给模型的取它的 `source`）。只看两个会话，不看是谁要取。依次：
+`canTake(currentId, targetId)` 是取别的会话的东西（历史、媒体）的唯一规则，回判定：判得出来历的回 `{ ok: true, inRange, passive, holder? }`（在不在取用范围内，被动的取法能不能取，东西的主人），判不出的回 `{ ok: false, reason }`（`reason` 是文字对象，交给模型的取它的 `source`）。只看两个会话，不看是谁要取。依次：
 
-1. 同一会话 id、两边的根会话都判得出且是同一个（同一棵会话树）：在范围内，不带主人。两个判不出的根会话不算相同。
+1. 同一会话 id、两边的根会话都判得出且是同一个（同一棵会话树）：在范围内，被动的取法能取，不带主人。两个判不出的根会话不算相同。
 2. 任一边的根会话判不出：拒绝，原因是契约导出的 `TAKE_UNKNOWN`。判不出的有：不在会话表里、父会话链断了、按 id 兜底建档的空记录（§2.5）、有出生平台却没有聊天窗口（读表时聊天窗口类型不对被去掉的坏数据、只记了出生平台的旧记录）。过了这一步，根会话只有两种：IM 房间（出生平台加聊天窗口）与 owner 的面（有创建来源：WebUI、终端与项目会话）。
 3. 范围，取当前会话的生效值：本会话的都在范围外；同平台要两边根会话的平台相等；全部都在范围内。范围经会话设置按会话读，会话设置不在时读不出某个会话收窄过的范围，都在范围外（不退回全局层的值）；值写坏了的按本会话。根会话的平台：IM 房间取出生平台，owner 的面取创建来源（第一方的登记名 `webui` 与平台名相同）。主人按目标的根会话：一对一窗口（聊天窗口不是多方）是对端（出生平台与窗口的目标账号），owner 的面是 `'owner'`，群没有。
+4. 被动的取法（`passive`）：在范围内，并且目标没有主人，或当前会话的「被动取用含私聊」开着，才能取。有主人的（一对一窗口与 owner 的面）算私聊，群与同一棵会话树里的不算；开关经会话设置按会话读，值写坏了的按关。
 
-范围（`takeScope`）是参考实现 configSchema 里的按会话字段（[plugin-session-manager](../plugins/plugin-session-manager.md#配置)），按当前会话取生效值，对所有人一样。同平台之内不分群与一对一窗口，也不分机器人账号。范围外的不是拒：谁能让她去取由各工具的门槛管。取用工具声明 `scoped`，把判定经工具调用上下文的 `approveFor` 交给权限守卫：要取的全部对这一轮的人在范围内（api-authority 的 `withinScope`：有主人的，这一轮恰好是主人一个人；没主人的，在取用范围内）时按范围内门槛，否则按普通门槛，门槛不够的出卡（见 [plugin-authority](../plugins/plugin-authority.md)）。`recent_messages` 与 `memory_recall` 是按条过滤的搜索，同样声明 `scoped`：交空列表，按范围内门槛过守卫；查到的记录逐条判，对这一轮的人在范围内的照给，范围外的只给够工具普通门槛的人。跨会话历史与向量记忆的被动注入、关系图的注入、她回复里的媒体标记只取在取用范围内的，不看主人。
+范围（`takeScope`）与被动取用含私聊（`passiveTakePrivate`，默认开）是参考实现 configSchema 里的按会话字段（[plugin-session-manager](../plugins/plugin-session-manager.md#配置)），按当前会话取生效值，对所有人一样。同平台之内不分群与一对一窗口，也不分机器人账号。范围外的不是拒：谁能让她去取由各工具的门槛管。取用工具声明 `scoped`，把判定经工具调用上下文的 `approveFor` 交给权限守卫：要取的全部对这一轮的人在范围内（api-authority 的 `withinScope`：有主人的，这一轮恰好是主人一个人；没主人的，在取用范围内）时按范围内门槛，否则按普通门槛，门槛不够的出卡（见 [plugin-authority](../plugins/plugin-authority.md)）。`recent_messages` 与 `memory_recall` 是按条过滤的搜索，同样声明 `scoped`：交空列表，按范围内门槛过守卫；查到的记录逐条判，对这一轮的人在范围内的照给，范围外的只给够工具普通门槛的人。跨会话历史与向量记忆的被动注入、关系图的注入只取被动的取法能取的（`passive`）：在取用范围内，私聊窗口里的另看被动取用含私聊，不看是谁在这一轮；她回复里的媒体标记只取在取用范围内的，不看主人。
 
-消费方一律调契约的包装函数 `takeFrom(sessionManager, currentId, targetId)`，不直接调方法、不各写退路：会话管理在时转调 `canTake`，不在时只有同一会话 id 在范围内，其余回 `TAKE_UNKNOWN`。第一方消费方：session-history 服务的 `getHistory`（`session_get_history`、`onebot_get_session_history` 都经它）、plugin-tool-onebot 的 `onebot_get_msg`、`onebot_recall_self`（目标会话）、`onebot_get_essence_msg_list` 与 `onebot_get_group_notice`（目标群的会话）与 `onebot_get_forward_msg`（取的转发按收到它的会话）、plugin-memory-history 的被动注入与 `recent_messages`、plugin-memory-vector 的被动召回与 `memory_recall`（命中按所在的会话判）、plugin-user-relation 的注入（事件、实体与关系按证据记的来源会话判），以及 plugin-image-sender 与 plugin-media 取别的会话的附件（`send_attachment`、`analyze_image` 与她回复里存储地址的媒体标记，经 api-media 的 `attachmentScopeOf` 按附件所在的会话目录反查会话，见 [media 服务](./media.md#附件判据)）。用户档案与关系图的工具、查看指令给的是整理出的人物、关系、事件摘要与事实，不经这条规则（[安全模型](../concepts/security-model.md)）。
+消费方一律调契约的包装函数 `takeFrom(sessionManager, currentId, targetId)`，不直接调方法、不各写退路：会话管理在时转调 `canTake`，不在时只有同一会话 id 在范围内（被动的取法也能取），其余回 `TAKE_UNKNOWN`。第一方消费方：session-history 服务的 `getHistory`（`session_get_history`、`onebot_get_session_history` 都经它）、plugin-tool-onebot 的 `onebot_get_msg`、`onebot_recall_self`（目标会话）、`onebot_get_essence_msg_list` 与 `onebot_get_group_notice`（目标群的会话）与 `onebot_get_forward_msg`（取的转发按收到它的会话）、plugin-memory-history 的被动注入与 `recent_messages`、plugin-memory-vector 的被动召回与 `memory_recall`（命中按所在的会话判）、plugin-user-relation 的注入（事件、实体与关系按证据记的来源会话判），以及 plugin-image-sender 与 plugin-media 取别的会话的附件（`send_attachment`、`analyze_image` 与她回复里存储地址的媒体标记，经 api-media 的 `attachmentScopeOf` 按附件所在的会话目录反查会话，见 [media 服务](./media.md#附件判据)）。用户档案与关系图的工具、查看指令给的是整理出的人物、关系、事件摘要与事实，不经这条规则（[安全模型](../concepts/security-model.md)）。
 
 消费方约定（新的跨会话取法照此接入）：
 
 - **逐条按目标会话判**：每一样东西按它所在的会话调 `takeFrom`，不按一批整体判，也不另设自己的范围；判不出来历的不取。
-- **有人要的带这一轮的人，自动发生的不带**：有人要的取法（工具）把判定交给权限守卫，按条过滤的搜索对这一轮的人在范围内（`withinScope`）的照给、范围外的只给够普通门槛的人；自动发生的取法（被动注入）不带人，只取在取用范围内的，不看主人。
-- **取法自己给「用不用」的开关**：有人要的用工具分组开关；自动发生的在提供它的插件里有按会话的开关（跨会话历史的被动注入、向量记忆的跨会话召回、关系图的注入）；文件与媒体靠工具显式给地址，同一个工具既取本会话也取别的会话，不另设开关。开关只管用不用，能取哪些会话只看这里的范围。
+- **有人要的带这一轮的人，自动发生的不带**：有人要的取法（工具）把判定交给权限守卫，按条过滤的搜索对这一轮的人在范围内（`withinScope`）的照给、范围外的只给够普通门槛的人；自动发生的取法（被动注入）不带人，只看判定里的 `passive`（不看 `inRange` 与主人）；私聊窗口里的取不取已算在 `passive` 里（当前会话的被动取用含私聊），取法不另设管私聊的开关。
+- **取法自己给「用不用」的开关**：有人要的用工具分组开关；自动发生的在提供它的插件里有按会话的开关（跨会话历史的被动注入、向量记忆的跨会话召回、关系图的注入）；文件与媒体靠工具显式给地址，同一个工具既取本会话也取别的会话，不另设开关。开关只管用不用，能取哪些会话只看这里的判定。
 
 ## 3. 谁提供 / 谁消费
 
@@ -430,7 +431,7 @@ class MySessionManager implements SessionManagerService {
     const lookup = (id: string) => this.sessions.get(id);
     const current = rootSessionOf(lookup(currentId), lookup);
     const same = currentId === targetId || (current !== undefined && current === rootSessionOf(lookup(targetId), lookup));
-    return same ? { ok: true, inRange: true } : { ok: false, reason: TAKE_UNKNOWN };
+    return same ? { ok: true, inRange: true, passive: true } : { ok: false, reason: TAKE_UNKNOWN };
   }
   async createChildSession(parentId: string, opts: Omit<NewSessionFields, 'parentId'> = {}) {
     if (!this.sessions.has(parentId)) await this.ensureSession(parentId);

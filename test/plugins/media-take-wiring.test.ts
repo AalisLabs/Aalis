@@ -5,7 +5,7 @@ import { hooks } from '../../packages/api-hooks/src/index.js';
 import { sessionDirName } from '../../packages/api-media/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { reach } from '../../packages/api-reach/src/index.js';
-import { sessionManager } from '../../packages/api-session-manager/src/index.js';
+import { sessionManager, type TakeVerdict } from '../../packages/api-session-manager/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { type RegisteredTool, type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
@@ -169,13 +169,13 @@ function inG1(who: { platform: string; userId: string }, refuse?: string) {
   return { ctx, judged };
 }
 
-const IN: Judgment = { ok: true, inRange: true };
-const OUT: Judgment = { ok: true, inRange: false };
+const IN: TakeVerdict = { ok: true, inRange: true, passive: true };
+const OUT: TakeVerdict = { ok: true, inRange: false, passive: false };
 const PNG_URI = `data:image/png;base64,${Buffer.from(PNG).toString('base64')}`;
 
 /** judgment：交给 approveFor 的判定，没有的是取不了、不交；sessionScoped：本会话层的取用范围设成本会话的会话 */
 const ROWS: Array<
-  [label: string, who: typeof A, target: string, judgment: Judgment[] | undefined, sessionScoped?: string[]]
+  [label: string, who: typeof A, target: string, judgment: TakeVerdict[] | undefined, sessionScoped?: string[]]
 > = [
   ['群成员取同平台别的群的', A, imageOf(G2), [IN]],
   ['群的本会话层设成本会话时，群成员取同平台别的群的', A, imageOf(G2), [OUT], [G1]],
@@ -184,7 +184,7 @@ const ROWS: Array<
     '群成员取同平台别人与她的私聊里的',
     A,
     imageOf(PB),
-    [{ ok: true, inRange: true, holder: { platform: 'onebot', userId: '30002' } }],
+    [{ ok: true, inRange: true, passive: true, holder: { platform: 'onebot', userId: '30002' } }],
   ],
   ['群成员取别的平台的会话里的', A, imageOf(X1), [OUT]],
   ['群成员取不在会话附件目录下的存储地址', A, LOCAL, undefined],

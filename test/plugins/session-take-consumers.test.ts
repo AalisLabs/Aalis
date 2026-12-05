@@ -4,7 +4,11 @@ import { contributions } from '../../packages/api-contributions/src/index.js';
 import { embedding } from '../../packages/api-embedding/src/index.js';
 import { memory as memoryService } from '../../packages/api-memory/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
-import { roomAddressOf, type SessionManagerService } from '../../packages/api-session-manager/src/index.js';
+import {
+  roomAddressOf,
+  type SessionManagerService,
+  type TakeVerdict,
+} from '../../packages/api-session-manager/src/index.js';
 import type { SessionSettingsAdmin } from '../../packages/api-session-settings/src/index.js';
 import {
   type RegisteredTool,
@@ -60,12 +64,13 @@ const A = { platform: 'onebot', userId: '30001' };
 /** 平台替身认得的账号：工具的平台动作按账号找实例（OneBot 适配器的扩展 callActionAs） */
 const ACCOUNT = [{ id: `onebot:${SELF}`, platform: 'onebot', selfId: SELF, status: 'online' as const }];
 const OWNER = { platform: 'onebot', userId: '39999' };
-/** 交来的判定：在范围内或范围外，私聊带着对端（主人） */
-const IN: Judgment = { ok: true, inRange: true };
-const OUT: Judgment = { ok: true, inRange: false };
-const heldBy = (userId: string, inRange: boolean): Judgment => ({
+/** 交来的取用判定：在范围内或范围外（被动取用含私聊开着，被动的取法能不能取与之相同），私聊带着对端（主人） */
+const IN: TakeVerdict = { ok: true, inRange: true, passive: true };
+const OUT: TakeVerdict = { ok: true, inRange: false, passive: false };
+const heldBy = (userId: string, inRange: boolean): TakeVerdict => ({
   ok: true,
   inRange,
+  passive: inRange,
   holder: { platform: 'onebot', userId },
 });
 
@@ -482,10 +487,14 @@ describe('跨会话历史与召回过规则', () => {
   ].map(([sessionId, content], i) => ({ score: 0.9 - i * 0.01, metadata: { sessionId, timestamp: i + 1, content } }));
 
   /**
-   * config 是历史记忆的配置；sessionScoped 里的会话本会话层的取用范围是本会话（会话设置的替身）。权限服务的替身认 OWNER 是
+   * config 是历史记忆的配置；sessionValues 是各会话本会话层的会话管理设置（会话设置的替身）。权限服务的替身认 OWNER 是
    * owner，按普通门槛裁决时只放行 owner，收到的裁决请求记在 asked；withAuthority 为假时不提供权限服务
    */
-  async function setup(config: Record<string, unknown> = {}, sessionScoped: string[] = [], withAuthority = true) {
+  async function setup(
+    config: Record<string, unknown> = {},
+    sessionValues: Record<string, Record<string, unknown>> = {},
+    withAuthority = true,
+  ) {
     const app = new App({ logLevel: 'error' });
     apps.push(app);
     await registerHubs(app);
@@ -523,7 +532,7 @@ describe('跨会话历史与召回过规则', () => {
     });
     const recorder = toolRecorder();
     await app.plugin(recorder.plugin);
-    await app.plugin(sessionValuesPlugin(Object.fromEntries(sessionScoped.map(id => [id, { takeScope: 'session' }]))));
+    await app.plugin(sessionValuesPlugin(sessionValues));
     await app.plugin(sessionManagerPlugin);
     await app.plugin(memoryHistory, { maxAgeMinutes: 0, ...config });
     await app.plugin(memoryVector, {
@@ -595,7 +604,7 @@ describe('跨会话历史与召回过规则', () => {
       ['权限服务不在时的 owner', OWNER.userId, ['群二', 'owner 私聊'], false],
     ];
     for (const [label, userId, kept, withAuthority] of expected) {
-      const { save, search, asked } = await setup({}, [], withAuthority);
+      const { save, search, asked } = await setup({}, {}, withAuthority);
       await save(G2, '<群二原文>');
       await save(PB, '<B 私聊原文>');
       await save(PO, '<owner 私聊原文>');
@@ -623,7 +632,7 @@ describe('跨会话历史与召回过规则', () => {
   });
 
   it('memory_recall 逐条去掉的命中不占 topK 名额：排在前面的被去掉时往后补', async () => {
-    const { search } = await setup({}, [], false);
+    const { search } = await setup({}, {}, false);
     const { out } = await search('memory_recall', OWNER.userId, undefined, { topK: 2 });
     expect(out).toContain('<群二记忆>');
     expect(out).not.toContain('<B 私聊记忆>');
@@ -641,15 +650,38 @@ describe('跨会话历史与召回过规则', () => {
   });
 
   it('范围按取的一方判：群的本会话层设成本会话时被动注入与 recent_messages 都不带同平台别的群的，只把那个群设成本会话时照带', async () => {
-    const scoped = await setup({}, [G1]);
+    const scoped = await setup({}, { [G1]: { takeScope: 'session' } });
     await scoped.save(G2, '<群二原文>');
     for (const out of [await scoped.passive(), await scoped.recent({ userId: A.userId })]) {
       expect(out).not.toContain('<群二原文>');
     }
-    const target = await setup({}, [G2]);
+    const target = await setup({}, { [G2]: { takeScope: 'session' } });
     await target.save(G2, '<群二原文>');
     for (const out of [await target.passive(), await target.recent({ userId: A.userId })]) {
       expect(out).toContain('<群二原文>');
+    }
+  });
+
+  it('这一轮的会话关了被动取用含私聊：被动注入与向量的被动召回不取范围内私聊窗口里的，群里的照取；recent_messages 与 memory_recall 照旧取得到', async () => {
+    const { save, passive, search } = await setup({}, { [G1]: { passiveTakePrivate: false } });
+    await save(G2, '<群二原文>');
+    await save(PB, '<B 私聊原文>');
+    await save(PO, '<owner 私聊原文>');
+    for (const [injector, suffix] of [
+      ['memory-history', '原文'],
+      ['memory-vector', '记忆'],
+    ] as const) {
+      const out = await passive(injector);
+      expect(out, injector).toContain(`<群二${suffix}>`);
+      expect(out, injector).not.toContain(`<B 私聊${suffix}>`);
+      expect(out, injector).not.toContain(`<owner 私聊${suffix}>`);
+    }
+    for (const [tool, suffix] of [
+      ['recent_messages', '原文'],
+      ['memory_recall', '记忆'],
+    ] as const) {
+      const { out } = await search(tool, OWNER.userId);
+      for (const name of ['群二', 'B 私聊', 'owner 私聊']) expect(out, tool).toContain(`<${name}${suffix}>`);
     }
   });
 

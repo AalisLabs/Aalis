@@ -25,7 +25,7 @@ import { turnInput } from '../fixtures/turn-input.js';
 // ════════════════════════════════════════════════════════════
 // 关系图的注入按会话管理的取用判定取料：事件、实体与边（参与、人际关系、关注、所属话题）各按证据里记的来源会话逐条判，至少
 // 一条证据的来源会话在这一轮会话的取用范围内才注入；没有证据的判不出来历，不注入。最近热点只从过得了的证据里取，按这些证据
-// 的提取时间排。范围按这一轮的会话读；会话管理不在时只取本会话的。
+// 的提取时间排。范围按这一轮的会话读；这一轮的会话关了「被动取用含私聊」时一对一窗口里的不取。会话管理不在时只取本会话的。
 // 注入不注入按这一轮的会话读 agentInjection（按会话字段，插件配置里的是全局层，填错按关）。
 // 关系图工具与 /relation 查看指令不经这条规则：工具照模型传的会话作用域取、不传不过滤，指令列全图。
 // ════════════════════════════════════════════════════════════
@@ -308,6 +308,15 @@ describe('plugin-user-relation：注入按证据的来源会话过取用判定',
     const other = await boot({ sessionValues: { [G2]: { takeScope: 'session' } } });
     await joined(other.service, '<群二聚会>', G2);
     expect(await other.inject()).toContain('<群二聚会>');
+  });
+
+  it('这一轮的会话关了被动取用含私聊：范围内一对一窗口里的不注入，别的群的照出', async () => {
+    const { service, inject } = await boot({ sessionValues: { [G1]: { passiveTakePrivate: false } } });
+    await joined(service, '<群二聚会>', G2);
+    await joined(service, '<B 私聊约饭>', PB);
+    const text = await inject();
+    expect(text).toContain('<群二聚会>');
+    expect(text).not.toContain('<B 私聊约饭>');
   });
 
   it('会话管理不在时只取本会话的', async () => {

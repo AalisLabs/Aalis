@@ -199,7 +199,9 @@ describe('目录名有损', () => {
       listSessions: () => [...table.values()],
       canTake: (current: string, target: string) => {
         asked.push([current, target]);
-        return target === passing ? { ok: true as const, inRange: true } : { ok: false as const, reason: TAKE_UNKNOWN };
+        return target === passing
+          ? { ok: true as const, inRange: true, passive: true }
+          : { ok: false as const, reason: TAKE_UNKNOWN };
       },
     };
     const judge = attachmentScopeOf(
@@ -210,7 +212,7 @@ describe('目录名有损', () => {
     expect(found).toHaveLength(2);
     expect(found).toEqual(
       expect.arrayContaining([
-        { ok: true, inRange: true },
+        { ok: true, inRange: true, passive: true },
         { ok: false, reason: TAKE_UNKNOWN },
       ]),
     );
@@ -328,8 +330,8 @@ describe('签发下载句柄的判据（attachmentInRange）', () => {
     };
     return { asked, selection: { present: true, use: use as never } };
   }
-  const inRange: TakeVerdict = { ok: true, inRange: true };
-  const outOfRange: TakeVerdict = { ok: true, inRange: false };
+  const inRange: TakeVerdict = { ok: true, inRange: true, passive: true };
+  const outOfRange: TakeVerdict = { ok: true, inRange: false, passive: false };
 
   it('本会话树的签发，不问取用判定', () => {
     const { asked, selection } = manager();

@@ -3,6 +3,7 @@ import type { Judgment } from '../../packages/api-authority/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { embedding } from '../../packages/api-embedding/src/index.js';
 import { memory as memoryService } from '../../packages/api-memory/src/index.js';
+import type { TakeVerdict } from '../../packages/api-session-manager/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { type VectorSearchResult, vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { App, logger, provide, services } from '../../packages/core/src/index.js';
@@ -283,7 +284,7 @@ describe('session-history：按出生平台判', () => {
     };
   }
 
-  const IN_RANGE: Judgment = { ok: true, inRange: true };
+  const IN_RANGE: TakeVerdict = { ok: true, inRange: true, passive: true };
 
   it('安全：WebUI 入口往群房间发消息，同平台别的群在取用范围内，WebUI 的会话在范围外、主人是 owner', async () => {
     const read = await setup();
@@ -291,13 +292,15 @@ describe('session-history：按出生平台判', () => {
       result: { ok: true, sessionId: OTHER_GROUP },
       judged: [[IN_RANGE]],
     });
-    expect((await read(WEBUI_INTO_GROUP, OWNER)).judged).toEqual([[{ ok: true, inRange: false, holder: 'owner' }]]);
+    expect((await read(WEBUI_INTO_GROUP, OWNER)).judged).toEqual([
+      [{ ok: true, inRange: false, passive: false, holder: 'owner' }],
+    ]);
   });
 
   it('WebUI 会话按创建来源：onebot 群在范围外', async () => {
     const read = await setup();
     expect((await read({ sessionId: OWNER, platform: 'webui' }, OTHER_GROUP)).judged).toEqual([
-      [{ ok: true, inRange: false }],
+      [{ ok: true, inRange: false, passive: false }],
     ]);
   });
 

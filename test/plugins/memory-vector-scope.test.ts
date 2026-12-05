@@ -19,9 +19,10 @@ import { turnInput } from '../fixtures/turn-input.js';
 
 // ════════════════════════════════════════════════════════════
 // 跨会话召回（crossSessionRecall，可按会话设）：开着时被动召回与 memory_recall 里别的会话的命中逐条按取别的会话的规则判
-// （被动召回只留在取用范围内的，不看主人），关着只召回本会话树（本会话、它的父会话与派出的子任务）。哪一层填错时按关着。
+// （被动召回只留被动的取法能取的，不看主人），关着只召回本会话树（本会话、它的父会话与派出的子任务）。哪一层填错时按关着。
 // 同用户加权只管排序：这一轮发言者说的或 @ 到他的命中分数乘系数，不放宽能取的会话。
-// 会话管理的替身按下面的表给判定：本会话树里的在范围内，别的照 VERDICTS，没列的判不出。
+// 会话管理的替身按下面的表给判定：本会话树里的在范围内，别的照 VERDICTS，没列的判不出；被动的取法能不能取与在不在范围内
+// 相同（被动取用含私聊开着）。
 // ════════════════════════════════════════════════════════════
 
 const BASE_TS = Date.UTC(2026, 0, 1, 12, 0, 0);
@@ -35,11 +36,11 @@ const WEB = 'webui-console-1';
 const LOST = 'onebot:10000:group:20009';
 const TREE = new Set([CUR, TASK]);
 
-const IN_RANGE: TakeVerdict = { ok: true, inRange: true };
+const IN_RANGE: TakeVerdict = { ok: true, inRange: true, passive: true };
 const VERDICTS: Record<string, TakeVerdict> = {
   [OTHER]: IN_RANGE,
-  [PRIV]: { ok: true, inRange: true, holder: { platform: 'onebot', userId: '30001' } },
-  [WEB]: { ok: true, inRange: false, holder: 'owner' },
+  [PRIV]: { ok: true, inRange: true, passive: true, holder: { platform: 'onebot', userId: '30001' } },
+  [WEB]: { ok: true, inRange: false, passive: false, holder: 'owner' },
 };
 
 const SESSIONS = [
@@ -166,7 +167,7 @@ async function setup(opts: SetupOptions = {}) {
 }
 
 describe('plugin-memory-vector：跨会话召回', () => {
-  it('开着（默认）：被动召回逐条按取别的会话的规则判，只留在取用范围内的（不看主人），范围外的与判不出的不留', async () => {
+  it('开着（默认）：被动召回逐条按取别的会话的规则判，只留被动的取法能取的（不看主人），范围外的与判不出的不留', async () => {
     const { passive } = await setup();
     const text = await passive();
     for (const kept of ['<本群记忆>', '<子任务记忆>', '<别的群记忆>', '<私聊记忆>']) expect(text).toContain(kept);
