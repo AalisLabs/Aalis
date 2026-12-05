@@ -1469,7 +1469,7 @@ describe('uninstall', () => {
     expect(toSource(r)).toEqual({
       ok: false,
       message:
-        'zz-self 不是装在安装集里的包，是宿主从别处加载的插件（如数据目录 self/plugins 里她写的），卸载不适用：要卸下就删掉它的文件夹',
+        'zz-self 不是装在安装集里的包，是宿主从别处加载的插件（如数据目录 self/custom-plugins 里她写的），卸载不适用：要卸下就删掉它的文件夹',
     });
     expect(h.execCalls.some(c => c.cmd === 'npm')).toBe(false);
   });

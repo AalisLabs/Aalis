@@ -1,18 +1,18 @@
-# plugin-plugins — 数据目录里的插件
+# plugin-custom-plugins — 数据目录里的插件
 
-**包名**: `@aalis/plugin-plugins`  
-**源码**: `packages/plugin-plugins/src/index.ts`  
+**包名**: `@aalis/plugin-custom-plugins`  
+**源码**: `packages/plugin-custom-plugins/src/index.ts`  
 **契约**: [@aalis/api-plugin-source](../api/api-plugin-source.md)
 
 ## 概述
 
-装载内容目录里的插件包：`self:/plugins`（本地存储下是数据目录的 `self/plugins/`）下每个子目录是一个插件包，写在数据里、不经安装集。本插件只管这个目录在哪、什么时候与登记对一遍；认包、导入、模块解析与卸下由宿主做，规则见 [runtime 文档](../architecture/runtime.md#安装集之外的插件目录)。
+装载内容目录里的插件包：`self:/custom-plugins`（本地存储下是数据目录的 `self/custom-plugins/`）下每个子目录是一个插件包，写在数据里、不经安装集。本插件只管这个目录在哪、什么时候与登记对一遍；认包、导入、模块解析与卸下由宿主做，规则见 [runtime 文档](../architecture/runtime.md#安装集之外的插件目录)。
 
 ## 插件声明
 
 ```ts
 export default definePlugin({
-  name: '@aalis/plugin-plugins',
+  name: '@aalis/plugin-custom-plugins',
   displayName: '数据目录里的插件',
   subsystem: 'system',
   uses: { storage, source: pluginSource, lifecycle },

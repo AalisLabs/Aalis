@@ -222,10 +222,10 @@ npm run build
 
 ### 放进数据目录，不装进项目
 
-插件也可以直接生成在数据目录的 `self/plugins/` 下，不写进项目的依赖。装着 [`@aalis/plugin-plugins`](../plugins/plugin-plugins.md) 时（`npm create aalis` 的 standard 及以上各档已包含）它监听这个目录：构建出入口后自动装载，再构建时重新导入，删掉文件夹时卸下。
+插件也可以直接生成在数据目录的 `self/custom-plugins/` 下，不写进项目的依赖。装着 [`@aalis/plugin-custom-plugins`](../plugins/plugin-custom-plugins.md) 时（`npm create aalis` 的 standard 及以上各档已包含）它监听这个目录：构建出入口后自动装载，再构建时重新导入，删掉文件夹时卸下。
 
 ```bash
-cd <数据目录>/self/plugins
+cd <数据目录>/self/custom-plugins
 npm create aalis-plugin@latest my-plugin -- --yes
 cd my-plugin
 npm install

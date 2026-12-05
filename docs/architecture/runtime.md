@@ -125,7 +125,7 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
   tmp/                         临时文件
   workspace/                   默认工作区：owner 本机默认工作区的真实文件夹；storage-local 缺省的 workspace 根指向它，触及的默认工作区取这个根
   places/                      聊天窗口各自的文件夹（places/<平台段>/<类型段>/<目标段>/，各段由窗口键转义而来），是 storage-local 的 places:/ 根，触及向它要
-  self/                        存下来就会自己生效的内容：人设、技能等，各插件按目录名分开（如 self/persona、self/custom-skills）；self/plugins 下是数据目录里的插件包，由 `@aalis/plugin-plugins` 交给宿主装载
+  self/                        存下来就会自己生效的内容：人设、技能等，各插件按目录名分开（如 self/persona、self/custom-skills）；self/custom-plugins 下是数据目录里的插件包，由 `@aalis/plugin-custom-plugins` 交给宿主装载
   attachments/                 会话收发与产生的附件，各会话一个目录
 ```
 
@@ -174,7 +174,7 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
 
 `plugin-source` 的 `addDirectory(dir, { shared })` 把安装集之外的一个目录接成插件来源：下面每个真实的子目录是一个插件包，认法与别处相同
 （包清单的 `keywords` 含 `aalis-plugin`，入口按 `import()` 的规则解析）。`start` 自己不接任何目录；接哪个目录、哪些包
-与宿主共用一份、什么时候对一遍由调用方定。数据目录的 `self/plugins` 由 [`@aalis/plugin-plugins`](../plugins/plugin-plugins.md) 接上并监听。
+与宿主共用一份、什么时候对一遍由调用方定。数据目录的 `self/custom-plugins` 由 [`@aalis/plugin-custom-plugins`](../plugins/plugin-custom-plugins.md) 接上并监听。
 
 - 发现时排在宿主的加载器交来的之后。同名的两份只加载前一份，所以装进安装集的包不会被目录里同名的包顶掉。
 - 目录里的包引一个包（包名或包名加子路径）时，调用方给的 `shared` 说共用的解析到宿主那一份：依次从安装集目录、宿主的

@@ -2,16 +2,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type PluginSourceService, pluginSource } from '../../packages/api-plugin-source/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
-import pluginsPlugin from '../../packages/plugin-plugins/src/index.js';
+import customPluginsPlugin from '../../packages/plugin-custom-plugins/src/index.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// @aalis/plugin-plugins：把自己的内容目录（self:/plugins）交给宿主的插件来源接上，目录变了、静下来就叫宿主对一遍，
+// @aalis/plugin-custom-plugins：把自己的内容目录（self:/custom-plugins）交给宿主的插件来源接上，目录变了、静下来就叫宿主对一遍，
 // 关掉时撤掉这个来源。认包、导入与卸下是宿主的事：这里的存储与插件来源都是替身，只看本插件何时调了什么。
 // ════════════════════════════════════════════════════════════
 
-const NAME = pluginsPlugin.name;
-const LOCAL = '/zz/data/self/plugins';
+const NAME = customPluginsPlugin.name;
+const LOCAL = '/zz/data/self/custom-plugins';
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -57,20 +57,20 @@ async function boot(options: { removal?: Promise<void>; addDirectory?: boolean }
   };
   if (options.addDirectory === false) delete source.addDirectory;
   host.provide.use(pluginSource, source as PluginSourceService);
-  await app.plugin(pluginsPlugin);
+  await app.plugin(customPluginsPlugin);
   await pluginsSettled(app);
   return { app, calls, rules, change: () => watching.change?.() };
 }
 
-describe('plugin-plugins', () => {
+describe('plugin-custom-plugins', () => {
   it('激活：建出内容目录，把它的本机路径接成插件来源，监听这个目录，对一遍', async () => {
     const { app, calls } = await boot();
     expect(app.plugins.getPlugin(NAME)?.state).toBe('active');
     expect(calls).toEqual([
-      'mkdir self:/plugins',
-      'resolve self:/plugins',
+      'mkdir self:/custom-plugins',
+      'resolve self:/custom-plugins',
       `add ${LOCAL}`,
-      'watch self:/plugins',
+      'watch self:/custom-plugins',
       'sync',
     ]);
   });

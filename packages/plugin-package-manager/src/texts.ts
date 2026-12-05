@@ -66,7 +66,7 @@ const SOURCE = {
   updatedReloaded: '已更新 {specs, list}，已换上新代码，不用重启',
   updatedRestartUnavailable: '已更新 {specs, list}，但应用无法自己重启（{error}），手动重启后生效',
   uninstallNotInstalled:
-    '{name} 不是装在安装集里的包，是宿主从别处加载的插件（如数据目录 self/plugins 里她写的），卸载不适用：要卸下就删掉它的文件夹',
+    '{name} 不是装在安装集里的包，是宿主从别处加载的插件（如数据目录 self/custom-plugins 里她写的），卸载不适用：要卸下就删掉它的文件夹',
   noPackageJson:
     '读不到 {name} 的 package.json，无法确认它是什么，市场不卸；确认要卸就在项目目录执行 npm uninstall {name} 后重启',
   lifeline:

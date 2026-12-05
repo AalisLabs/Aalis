@@ -128,7 +128,7 @@ definePlugin({
 
 默认条目是下面这几类，删掉一条，那一类在非全权档里不问就能改：
 
-- `self:/`：数据目录的 `self/` 整个（目录本身也算）：人设、技能等存下来就会自己生效的内容，以及 `self/plugins/` 里她写的插件（宿主当代码装载；在里面建指向外面的符号链接同样是写这里，链到外面的包宿主不装）；
+- `self:/`：数据目录的 `self/` 整个（目录本身也算）：人设、技能等存下来就会自己生效的内容，以及 `self/custom-plugins/` 里她写的插件（宿主当代码装载；在里面建指向外面的符号链接同样是写这里，链到外面的包宿主不装）；
 - git：`.git` 本身（目录形式的，与子模块工作树里文件形式的）与它里面的落点（api-reach 的 `GIT_DIR_LANDING`：钩子、配置、`commondir`、整棵 `modules/**`、`worktrees` 的两级目录等），下一次 git 操作时执行。代价是沙箱里的 `git worktree add`、`git worktree prune` 与子模块的拉取、检出写不了这些地方，要宿主执行。会话的主目录、附加目录与 worktree 所在仓库的 git 目录另由触及按仓库补上（含不叫 `.git` 的与伪装裸仓库的 `HEAD`，见 [api-reach](../api/api-reach.md#解析与判定)），删掉这一条也照旧；
 - shell 与登录：各 shell 的 rc 与 profile 文件、`~/.config/fish`、`~/.ssh`、`~/.gitconfig`、`~/.config/git`；macOS 上另有 `~/Library/LaunchAgents`，Linux 上另有 `~/.config/systemd/user` 与 `~/.config/autostart`。下一次登录或开机时执行；装着它们的 `~/.config`（Linux 另有 `~/.config/systemd`，macOS 另有 `~/Library`）本身也算；
 - 项目里会被工具自动执行的配置：`.envrc`、`.vscode/tasks.json`、`.vscode/settings.json`、`*.code-workspace`、`.husky/**`、`.pre-commit-config.yaml`，以及其他代理与编辑器的可执行配置（`.claude/settings.json`、`.claude/settings.local.json`、`.mcp.json`、`.cursor/` 下的 `hooks.json` 等五个、`.codex/` 下的 `config.toml`、`rules/` 与 hooks），打开项目、跑工具时执行；装着它们的 `.vscode`、`.claude`、`.cursor`、`.codex` 本身也算；

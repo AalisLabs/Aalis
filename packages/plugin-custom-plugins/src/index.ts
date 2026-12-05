@@ -1,7 +1,7 @@
 // ============================================================
-// @aalis/plugin-plugins — 装载内容目录里的插件包
+// @aalis/plugin-custom-plugins — 装载内容目录里的插件包
 //
-// 本插件的内容目录（self:/plugins）下每个子目录是一个插件包：写在数据里、不经安装集。激活时把这个目录交给宿主的插件来源
+// 本插件的内容目录（self:/custom-plugins）下每个子目录是一个插件包：写在数据里、不经安装集。激活时把这个目录交给宿主的插件来源
 // 接上并对一遍，之后目录变了、静下来再对：新出现的装载，构建产物变了的重新导入，不在了的卸下。本插件关掉时撤掉这个来源，
 // 从它装载的插件随之卸下。目录里的插件引哪些包时与宿主共用一份由本插件定（{@link shared}）；认包、导入与卸下是宿主的事
 // （见 api-plugin-source 的 addDirectory）。
@@ -20,7 +20,7 @@ const SETTLE_MS = 300;
 const shared = (specifier: string): boolean => specifier.startsWith('@aalis/');
 
 export default definePlugin({
-  name: '@aalis/plugin-plugins',
+  name: '@aalis/plugin-custom-plugins',
   displayName: t('displayName'),
   subsystem: 'system',
   uses: { storage, source: pluginSource, lifecycle },

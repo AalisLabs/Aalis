@@ -605,6 +605,8 @@ const REMOVED: Array<[string, string]> = [
   ['plugin-workflow', '工作流插件，并进子代理插件 plugin-subagent'],
   ['api-workflow', '工作流的契约包：定义与运行记录的类型挪进子代理插件内部，没有别的插件调编排服务'],
   ['WorkflowService', '编排服务：只有子代理插件自己的工具与工作流页操作编排'],
+  // 数据目录里的插件与用户技能、用户写的文件工具同一类，包名统一成 plugin-custom-*
+  ['plugin-plugins', '数据目录里的插件，改名 plugin-custom-plugins'],
 ];
 
 /** [事件名, 删掉的是什么]：不论引号、反引号都不能再出现 */

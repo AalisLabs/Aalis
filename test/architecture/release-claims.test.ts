@@ -12,7 +12,7 @@ const CORE_PEER_022 = '>=0.22.0 <1.0.0';
  * 2026-11-13 一节：用到事件契约、lifecycle 当时新增的成员、watch、登记位次或 host-restart 的包与 core 0.21 不能混装，下限抬到 0.22：
  * 57 个原有的，加 api-events、plugin-events、api-host-restart 三个新包；其中 api-doctor 在 2026-11-14 一节抬到 0.23，剩 59 个。
  * 之后新加的 api-host-shutdown 与 api-host-restart 同一个理由、同一个下限；再之后新加的 api-network、plugin-network 也取这个下限，
- * 共 62 个；plugin-cli 删掉之后剩 61 个；再之后新加的 plugin-plugins 同样取这个下限，共 62 个；再之后新加的 plugin-memory-files
+ * 共 62 个；plugin-cli 删掉之后剩 61 个；再之后新加的 plugin-custom-plugins 同样取这个下限，共 62 个；再之后新加的 plugin-memory-files
  * 依赖的 api-memory 要 core 0.22 起，同样取这个下限，共 63 个；工作流的插件与契约包两个删掉之后剩 61 个；再之后新加的
  * api-skills 与 plugin-custom-skills 同样取这个下限，共 63 个；再之后新加的 plugin-custom-tools 同样取这个下限，共 64 个
  */

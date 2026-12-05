@@ -76,7 +76,7 @@ export default defineLocale<Source>()({
   updatedRestartUnavailable:
     'Updated {specs, list}, but the app cannot restart itself ({error}); restart it by hand for the update to take effect',
   uninstallNotInstalled:
-    '{name} is not a package in the install set but a plugin the host loads from elsewhere (such as one she wrote in self/plugins in the data directory), so uninstalling does not apply: delete its folder to remove it',
+    '{name} is not a package in the install set but a plugin the host loads from elsewhere (such as one she wrote in self/custom-plugins in the data directory), so uninstalling does not apply: delete its folder to remove it',
   noPackageJson:
     'Cannot read the package.json of {name}, so the market cannot tell what it is and will not uninstall it; if you are sure, run npm uninstall {name} in the project directory and restart',
   lifeline:

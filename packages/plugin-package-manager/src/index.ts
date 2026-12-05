@@ -1204,7 +1204,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     const root = deps.projectRoot();
     const meta = await readJson(`${root}/node_modules/${pluginName}/package.json`);
     if (!meta) {
-      // 不在安装集里却已加载上的，是插件来源从别处加载的（如数据目录 self/plugins 里她写的）：没有包可卸
+      // 不在安装集里却已加载上的，是插件来源从别处加载的（如数据目录 self/custom-plugins 里她写的）：没有包可卸
       if (deps.loaded(pluginName)) return { ok: false, message: t('uninstallNotInstalled', { name: pluginName }) };
       return { ok: false, message: t('noPackageJson', { name: pluginName }) };
     }

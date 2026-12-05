@@ -1,11 +1,11 @@
 {
-  "name": "@aalis/plugin-plugins",
+  "name": "@aalis/plugin-custom-plugins",
   "version": "0.1.0",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/AalisLabs/Aalis.git",
-    "directory": "packages/plugin-plugins"
+    "directory": "packages/plugin-custom-plugins"
   },
   "author": "Ace Nyan <ace@acenyan.com>",
   "bugs": {

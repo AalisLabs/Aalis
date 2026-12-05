@@ -8,4 +8,9 @@ const SOURCE = {
 } as const;
 export type Source = typeof SOURCE;
 
-export const t = defineTexts({ ns: '@aalis/plugin-plugins', language: 'zh-CN', source: SOURCE, locales: { en } });
+export const t = defineTexts({
+  ns: '@aalis/plugin-custom-plugins',
+  language: 'zh-CN',
+  source: SOURCE,
+  locales: { en },
+});

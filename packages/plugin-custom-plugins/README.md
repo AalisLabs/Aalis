@@ -1,6 +1,6 @@
-# @aalis/plugin-plugins
+# @aalis/plugin-custom-plugins
 
-装载内容目录里的插件包：`self:/plugins` 下每个子目录是一个插件包，写在数据里、不经安装集。
+装载内容目录里的插件包：`self:/custom-plugins` 下每个子目录是一个插件包，写在数据里、不经安装集。
 
 - uses：`storage`、`plugin-source`、`lifecycle`
 - 激活时建出内容目录，把它的本机路径交给宿主的插件来源接上（`addDirectory`）并对一遍；之后目录有变动、静下来 300 毫秒再对一遍：新出现的包装载，入口所在目录里的文件或包清单变了的重新导入，不在了的卸下。

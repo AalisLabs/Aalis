@@ -368,8 +368,8 @@ describe('start 启动与停机（真实子进程）', () => {
     ]);
   });
 
-  // 数据目录里的插件包由 plugin-plugins 经插件来源的 addDirectory 装载：夹具带上真的 plugin-plugins 与只够它用的存储替身
-  describe('数据目录 self/plugins 下的插件包', () => {
+  // 数据目录里的插件包由 plugin-custom-plugins 经插件来源的 addDirectory 装载：夹具带上真的 plugin-custom-plugins 与只够它用的存储替身
+  describe('数据目录 self/custom-plugins 下的插件包', () => {
     /** 写一个插件包：每次激活留一个文件（内容是进程号），按文件出现认出跑的是哪一版 */
     const pluginPackage = (dir: string, name: string, version: string): void => {
       mkdirSync(dir, { recursive: true });
@@ -390,7 +390,7 @@ describe('start 启动与停机（真实子进程）', () => {
 
     it('启动时已在的：装载，排在宿主的加载器交来的之后，不当成变了的再导入一遍', async () => {
       const dir = project();
-      pluginPackage(join(dir, 'self', 'plugins', 'mine'), 'zz-self', 'v1');
+      pluginPackage(join(dir, 'self', 'custom-plugins', 'mine'), 'zz-self', 'v1');
       const exited = run(dir, [], env, 25_000);
       try {
         await appeared(dir, 'zz-self-v1');
@@ -411,7 +411,7 @@ describe('start 启动与停机（真实子进程）', () => {
 
     it('启动之后放进去的：当场装载，构建产物变了换新，文件夹删了卸下', async () => {
       const dir = project();
-      const late = join(dir, 'self', 'plugins', 'late');
+      const late = join(dir, 'self', 'custom-plugins', 'late');
       const exited = run(dir, [], env, 25_000);
       try {
         await appeared(dir, 'exclusive.json');
@@ -434,9 +434,9 @@ describe('start 启动与停机（真实子进程）', () => {
       expect(log).toContain('里已没有插件 \\"zz-late\\"，卸下');
     }, 40_000);
 
-    it('不带 plugin-plugins：宿主自己不装载这个目录', async () => {
+    it('不带 plugin-custom-plugins：宿主自己不装载这个目录', async () => {
       const dir = project();
-      pluginPackage(join(dir, 'self', 'plugins', 'mine'), 'zz-self', 'v1');
+      pluginPackage(join(dir, 'self', 'custom-plugins', 'mine'), 'zz-self', 'v1');
       const r = await run(dir, []);
       expect(r.code).toBe(0);
       expect(existsSync(join(dir, 'zz-self-v1'))).toBe(false);
