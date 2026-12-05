@@ -82,10 +82,6 @@ function scripted(language: UiLanguage, replies: unknown[] = []) {
       record('confirm', question, undefined, def);
       return (next() as boolean | undefined) ?? def;
     },
-    secret: async question => {
-      record('secret', question);
-      return (next() as string | undefined) ?? '';
-    },
     close() {},
   };
   return { prompter, asked };
@@ -236,7 +232,7 @@ describe('语言列表', () => {
   });
 
   it('交互：不确认就重排，确认后照排好的写', async () => {
-    const replies = [undefined, undefined, undefined, undefined, undefined, ['zh-CN', 'en'], false];
+    const replies = [undefined, undefined, undefined, undefined, ['zh-CN', 'en'], false];
     const { prompter, asked } = scripted('zh-CN', [...replies, ['en', 'zh-CN'], true]);
     const answers = await collect(prompter, { ...BASE, tier: 'minimal', system: 'zh-CN' });
     expect(asked.filter(a => a.kind === 'order')).toHaveLength(2);
@@ -336,7 +332,7 @@ describe('找语言包', () => {
         { package: { name: pack, keywords: ['aalis-plugin', 'aalis-language-pack', 'aalis-lang-ja'] } },
       ],
     });
-    const { prompter, asked } = scripted('en', [undefined, undefined, undefined, undefined, undefined, pack]);
+    const { prompter, asked } = scripted('en', [undefined, undefined, undefined, undefined, pack]);
     const answers = await collect(prompter, { ...BASE, registry: source.url, tier: 'minimal', system: 'ja-JP' });
     expect(asked.find(a => a.labels?.includes(pack))).toEqual({
       kind: 'choose',

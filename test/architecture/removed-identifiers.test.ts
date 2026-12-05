@@ -98,6 +98,8 @@ const REMOVED: Array<[string, string]> = [
   ['AdapterGroup', 'create-aalis 的同类适配器组，由对话模型、平台与语义记忆几问取代'],
   ['baseEnabled', 'create-aalis 按档算基础集，由按所选算插件集的 pluginSet 取代'],
   ['fullCatalog', 'create-aalis 的 full 档目录，并进 pluginSet'],
+  ['pasteKey', 'create-aalis 选了要密钥的插件后当场粘贴密钥的提问：只问装哪些插件，密钥在 WebUI 或配置文件里填'],
+  ['当场粘贴', 'create-aalis 选了要密钥的插件后当场粘贴密钥的提问：只问装哪些插件，密钥在 WebUI 或配置文件里填'],
   ['MarketPackage', 'WebUI 市场页自带的包类型，改用 api-webui 的 MarketplacePackage 与 SystemComponent'],
   ['vnd.npm.install-v1', '市场按精简元数据取整份版本清单，改取每包的 /{包}/latest'],
   ['missingServices', 'webui-server 只看直接提供者的缺服务判据，由 api-doctor 沿依赖链追到根的 unmetDependencies 取代'],

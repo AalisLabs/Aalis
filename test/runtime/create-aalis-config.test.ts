@@ -12,8 +12,8 @@ import { derivePaths, initDataDir } from '../../packages/runtime/src/data-dir.js
 
 const WEBUI = '@aalis/plugin-webui-server';
 
-const configOf = (enabled: Set<string>, keys = {}, ollama?: string) =>
-  parse(renderConfig(pluginSettings(enabled, keys, ollama), 'zh-CN'));
+const configOf = (enabled: Set<string>, ollama?: string) =>
+  parse(renderConfig(pluginSettings(enabled, ollama), 'zh-CN'));
 
 describe('create-aalis renderConfig', () => {
   it.each([[[WEBUI, '@aalis/plugin-llm-deepseek']], [[]]])('不写平台档，与插件段有没有内容无关（%j）', plugins => {
@@ -32,23 +32,23 @@ describe('create-aalis renderConfig', () => {
     expect(cfg.disabledPlugins).toEqual([]);
   });
 
-  it('粘贴的 key 写进对应插件段，YAML 读出来与输入逐字相同', () => {
-    const keys = ['sk-a"b', 'c\\d', 'e: f', 'g #h', "'i'", '- j', '{k}', 'ü文字'];
-    for (const apiKey of keys) {
-      const enabled = new Set(['@aalis/plugin-llm-deepseek', '@aalis/plugin-embedding-openai']);
-      const cfg = configOf(enabled, { '@aalis/plugin-llm-deepseek': { apiKey } });
-      expect(cfg.plugins['@aalis/plugin-llm-deepseek'], apiKey).toEqual({ apiKey });
-      // 没粘贴的照旧留空，等用户填
-      expect(cfg.plugins['@aalis/plugin-embedding-openai']).toEqual({ apiKey: '' });
-    }
+  it('要密钥的对话模型与 embedding 各留空的 apiKey，Claude 也一样', () => {
+    const enabled = [
+      '@aalis/plugin-llm-deepseek',
+      '@aalis/plugin-llm-openai',
+      '@aalis/plugin-llm-anthropic',
+      '@aalis/plugin-embedding-openai',
+    ];
+    const cfg = configOf(new Set(enabled));
+    for (const name of enabled) expect(cfg.plugins[name], name).toEqual({ apiKey: '' });
   });
 
   it('给了语言列表时写进 plugin-i18n 的插件段（按给的顺序），与别的插件段并列；没给时不写这一段', () => {
-    const settings = pluginSettings(new Set([WEBUI, '@aalis/plugin-llm-deepseek']), {});
+    const settings = pluginSettings(new Set([WEBUI, '@aalis/plugin-llm-deepseek']));
     const cfg = parse(renderConfig(settings, 'zh-CN', ['zh-CN', 'en']));
     expect(cfg.plugins['@aalis/plugin-i18n']).toEqual({ language: ['zh-CN', 'en'] });
     expect(cfg.plugins['@aalis/plugin-llm-deepseek']).toEqual({ apiKey: '' });
-    expect(parse(renderConfig(pluginSettings(new Set(), {}), 'en', ['en'])).plugins).toEqual({
+    expect(parse(renderConfig(pluginSettings(new Set()), 'en', ['en'])).plugins).toEqual({
       '@aalis/plugin-i18n': { language: ['en'] },
     });
     expect(configOf(new Set([WEBUI])).plugins['@aalis/plugin-i18n']).toBeUndefined();
@@ -60,7 +60,7 @@ describe('create-aalis renderConfig', () => {
       '@aalis/plugin-embedding-ollama',
       '@aalis/plugin-llm-deepseek',
     ]);
-    const cfg = configOf(enabled, {}, 'http://192.0.2.1:11434');
+    const cfg = configOf(enabled, 'http://192.0.2.1:11434');
     expect(cfg.plugins['@aalis/plugin-llm-ollama']).toEqual({ baseUrl: 'http://192.0.2.1:11434' });
     expect(cfg.plugins['@aalis/plugin-embedding-ollama']).toEqual({ baseUrl: 'http://192.0.2.1:11434' });
     expect(cfg.plugins['@aalis/plugin-llm-deepseek']).toEqual({ apiKey: '' });

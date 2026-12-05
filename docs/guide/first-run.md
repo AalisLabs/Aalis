@@ -7,21 +7,22 @@
 
 **运行环境**：Node.js 24.15.0 起（与 CI 一致），`node -v` 可查看当前版本，版本不够时见下面的[升级 Node](#upgrade-node)。
 
-**一个对话模型**：只有对话模型是必需的，其余插件都是增强。`npm create aalis` 问对话模型时三选一：
+**一个对话模型**：只有对话模型是必需的，其余插件都是增强。`npm create aalis` 问对话模型时四选一：
 
 | 选项 | 要什么 |
 |---|---|
 | DeepSeek | 一把 DeepSeek 的 API key |
 | OpenAI | 一把 OpenAI 的 API key；OpenAI 兼容的服务把 `baseUrl` 改成它的地址 |
+| Claude | 一把 Anthropic 的 API key |
 | Ollama | 本机运行的 [Ollama](https://ollama.com)，不要 key |
 
-脚手架探到本机的 Ollama 时默认用它，不要任何 key；语义记忆是单独一问，答「要」时没有 Ollama 就要再粘贴一把 OpenAI 的 key。探测规则与各问的默认见[脚手架的交互式提问](./scaffolding.md#交互式提问)，记忆装哪些插件见[记忆由哪些插件组成](./memory.md)。
+脚手架探到本机的 Ollama 时默认用它，不要任何 key；语义记忆是单独一问，答「要」时没有 Ollama 就用 OpenAI Embedding，要再准备一把 OpenAI 的 key。探测规则与各问的默认见[脚手架的交互式提问](./scaffolding.md#交互式提问)，记忆装哪些插件见[记忆由哪些插件组成](./memory.md)。
 
 联网搜索默认不装，要用时在 WebUI 的插件市场搜 `websearch`，装上后填它的 key。
 
 ### key 填在哪
 
-选了要 key 的对话模型或 OpenAI Embedding 时，脚手架请你当场粘贴 key（输入不显示，回车跳过），粘贴的写进 `data/aalis.config.yaml` 里该插件的段。跳过的，脚手架结尾的「下一步」逐个点名哪个插件的哪个键还没填；启动后在 WebUI 插件区打开该插件填写，或填进配置文件：
+脚手架不问 key。选了要 key 的对话模型或 OpenAI Embedding 时，生成的 `data/aalis.config.yaml` 里给该插件留了空的 `apiKey`，脚手架结尾的「下一步」逐个点名哪个插件的哪个键要填；启动后在 WebUI 插件区打开该插件填写，或填进配置文件：
 
 ```yaml
 plugins:

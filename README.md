@@ -48,7 +48,7 @@ pnpm monorepo，约 100 个包：
 Node.js 24.15.0 起，版本不够时的升级步骤见 [第一次运行](docs/guide/first-run.md#upgrade-node)。
 
 ```bash
-npm create aalis@latest my-bot     # 问对话模型（可当场粘贴 key）、接入平台与要不要长期语义记忆，然后装好依赖
+npm create aalis@latest my-bot     # 问对话模型、接入平台与要不要长期语义记忆，然后装好依赖
 cd my-bot && npm start
 ```
 

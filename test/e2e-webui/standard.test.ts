@@ -104,7 +104,7 @@ async function start() {
   };
   const set = pluginSet({ tier: 'standard', picks }, true);
   // 界面语言显式给中文：中文的期望不随脚手架按识别写的默认列表变
-  const doc = parse(renderConfig(pluginSettings(set, {}), 'zh-CN', ['zh-CN'])) as Partial<ConfigDocument>;
+  const doc = parse(renderConfig(pluginSettings(set), 'zh-CN', ['zh-CN'])) as Partial<ConfigDocument>;
   const replaced = new Set([
     ...MINIMAL_BASE,
     picks.chat,

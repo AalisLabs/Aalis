@@ -1643,6 +1643,11 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-user-relation：`/relation cleanup person|event|entity|orphans|all`、`/relation consolidate`、`/relation rewrite-weights`、`/relation event-duplicates`、`/relation compress`、`/relation maintain`。关系图是各会话共用的：删节点、整体清理、整理与改写都作用到别的会话；`event-duplicates` 列出全图的事件标题，配了整理模型时还把判否的记进共用的否决缓存。
 - @aalis/plugin-user-profile：`/profile forget`（删任何人档案里的一条事实）、`/profile clear nuke`（清空所有人的档案），照旧要确认。
 
+### 新建项目的向导多了 Claude，不再问密钥
+
+- create-aalis：对话模型多一项 Claude（@aalis/plugin-llm-anthropic），与 DeepSeek、OpenAI、本机的 Ollama 并列；默认照旧，探到 Ollama 用它，否则 DeepSeek。选了 Claude 时配置里给它留空的 `apiKey`，结尾的「下一步」点名它。
+- create-aalis：只问装哪些插件，不再在选了要密钥的对话模型或 OpenAI Embedding 之后请你粘贴密钥。要密钥的插件照旧在 `data/aalis.config.yaml` 里留空的 `apiKey`，结尾的「下一步」点名装了的每一个，启动后在 WebUI 插件区填或改配置文件；原先粘贴过的写进配置、不点名。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

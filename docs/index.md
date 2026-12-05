@@ -33,5 +33,5 @@ features:
 npm create aalis@latest my-bot
 ```
 
-脚手架问对话模型（可当场粘贴 key）、接入平台与要不要长期语义记忆，装好依赖后进入目录 `npm start` 即可；本机在跑 Ollama 时默认用它，不要任何 key。`data/` 是这个实例的数据目录，配置、数据与日志都在里面，已写进生成的 `.gitignore`。
+脚手架问对话模型、接入平台与要不要长期语义记忆，装好依赖后进入目录 `npm start` 即可；本机在跑 Ollama 时默认用它，不要任何 key。`data/` 是这个实例的数据目录，配置、数据与日志都在里面，已写进生成的 `.gitignore`。
 建项目的完整步骤见 [脚手架上手指南](/guide/scaffolding)；启动之后怎么用（要准备什么、未启动的插件怎么看、终端里看日志、浏览器里登录 WebUI）见 [第一次运行](/guide/first-run)；无法安装或无法启动见 [安装与启动排障](/guide/troubleshooting)。

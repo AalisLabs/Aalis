@@ -75,7 +75,7 @@ const names = (options: ReadonlyArray<{ name: string }>) => options.map(o => o.n
 const subsets = <T>(items: readonly T[]): T[][] =>
   Array.from({ length: 2 ** items.length - 1 }, (_, mask) => items.filter((_, i) => (mask + 1) & (1 << i)));
 
-/** 默认流程的回答：对话模型、平台、要不要语义记忆；密钥都跳过 */
+/** 默认流程的回答：对话模型、平台、要不要语义记忆 */
 const answering = (a: { chat: string; platforms: string[]; semantic: boolean }): Prompter => ({
   language: 'zh-CN',
   text: async () => {
@@ -87,7 +87,6 @@ const answering = (a: { chat: string; platforms: string[]; semantic: boolean }):
     throw new Error('默认流程不排序');
   },
   confirm: async () => a.semantic,
-  secret: async () => '',
   close() {},
 });
 
@@ -281,14 +280,14 @@ describe('create-aalis 生成的项目', () => {
     expect(pluginSet({ tier: 'full', catalog: null }, true).has(name)).toBe(true);
   });
 
-  it('默认流程：对话模型三选一 × 平台组合 × 语义记忆要或不要 × 探到或没探到 Ollama，依赖都闭合', async () => {
+  it('默认流程：对话模型四选一 × 平台组合 × 语义记忆要或不要 × 探到或没探到 Ollama，依赖都闭合', async () => {
     const broken: string[] = [];
     let checked = 0;
     for (const ollama of [false, true]) {
       for (const chat of names(CHAT_MODELS)) {
         for (const platforms of subsets(names(PLATFORMS))) {
           for (const semantic of [false, true]) {
-            const { picks } = await askPicks(answering({ chat, platforms, semantic }), {
+            const picks = await askPicks(answering({ chat, platforms, semantic }), {
               tier: 'standard',
               advanced: false,
               ollama,
@@ -301,7 +300,7 @@ describe('create-aalis 生成的项目', () => {
         }
       }
     }
-    expect(checked).toBe(2 * 3 * 3 * 2);
+    expect(checked).toBe(2 * 4 * 3 * 2);
     expect(broken).toEqual([]);
   });
 

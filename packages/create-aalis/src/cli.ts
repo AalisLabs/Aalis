@@ -2,7 +2,7 @@
 // ============================================================
 // create-aalis — 在新目录脚手架一个可运行的独立 Aalis 项目（纯 npm）
 //
-//   npm create aalis@latest my-bot                → 交互：对话模型（可当场粘贴 key）、接入平台、要不要长期语义记忆
+//   npm create aalis@latest my-bot                → 交互：对话模型、接入平台、要不要长期语义记忆
 //   npm create aalis@latest my-bot -- --advanced  → 另问模板档、记忆后端、embedding 与向量库
 //   npm create aalis@latest my-bot -- --yes       → 非交互：上面几问全取默认
 //   npm create aalis@latest my-bot -- --tier minimal --no-install
@@ -22,7 +22,6 @@ import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 
 import { resolve } from 'node:path';
 import { arch, argv, cwd, env, exit, platform, stderr, stdin, stdout, version } from 'node:process';
 import { createInterface } from 'node:readline/promises';
-import { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import {
   matchLanguage,
@@ -130,6 +129,7 @@ const OLLAMA_EMBEDDING_MODEL = 'nomic-embed-text';
 export const CHAT_MODELS: Option[] = [
   { name: DEEPSEEK, label: 'DeepSeek' },
   { name: '@aalis/plugin-llm-openai', label: 'OpenAI' },
+  { name: '@aalis/plugin-llm-anthropic', label: 'Claude' },
   { name: OLLAMA_LLM, label: t('localNoKey', { name: 'Ollama' }) },
 ];
 
@@ -201,18 +201,16 @@ export function uiLanguage(system: string, languages: readonly string[] = []): U
   return at === undefined ? 'en' : UI_LANGUAGES[at];
 }
 
-// 要密钥的插件与它的键：提问时当场粘贴，没粘贴的写成空桩，由用户在 WebUI 或配置文件里填。直接写进
-// data/aalis.config.yaml（data/ 不入库，见 renderGitignore），首次启动时宿主把密钥移进 secrets.yaml、配置里换成引用。
-// 不走 `.env` + `${VAR}` 插值：配置文件本身已被 ignore，那一层纯属多余。
+// 要密钥的插件与它的键：配置里写成空项，让改配置文件的人看得到填在哪，结尾的「下一步」点名它们。提问不问密钥，
+// 由用户在 WebUI 或 data/aalis.config.yaml 里填（data/ 不入库，见 renderGitignore），启动时宿主把密钥移进
+// secrets.yaml、配置里换成引用。不走 `.env` + `${VAR}` 插值：配置文件本身已被 ignore，那一层纯属多余。
 const KNOWN_CONFIG: Record<string, string[]> = {
   [DEEPSEEK]: ['apiKey'],
   '@aalis/plugin-llm-openai': ['apiKey'],
+  '@aalis/plugin-llm-anthropic': ['apiKey'],
   [OPENAI_EMBEDDING]: ['apiKey'],
   '@aalis/plugin-websearch-serper': ['apiKey'],
 };
-
-/** 当场粘贴的密钥：插件 → 键 → 值 */
-export type Keys = Record<string, Record<string, string>>;
 
 /** minimal 与 standard 档里选的插件 */
 export interface Picks {
@@ -243,36 +241,25 @@ export function defaultPicks(tier: 'minimal' | 'standard', ollama: boolean): Pic
 }
 
 /**
- * 逐项提问：对话模型（要 key 的当场粘贴）、接入平台、要不要语义记忆（standard 档）；advanced 另问记忆后端、
- * embedding 与向量库。没有 LanceDB 预编译件的平台不列它
+ * 逐项提问：对话模型、接入平台、要不要语义记忆（standard 档）；advanced 另问记忆后端、embedding 与向量库。只问装哪些插件，
+ * 密钥、地址这类设置在 WebUI 或配置文件里填。没有 LanceDB 预编译件的平台不列它
  */
 export async function askPicks(
   p: Prompter,
   o: { tier: 'minimal' | 'standard'; advanced: boolean; ollama: boolean; lancedb: boolean },
-): Promise<{ picks: Picks; keys: Keys }> {
-  const keys: Keys = {};
-  const paste = async (plugin: Option) => {
-    for (const key of KNOWN_CONFIG[plugin.name] ?? []) {
-      const value = await p.secret(t('pasteKey', { plugin: plugin.label, key }));
-      if (value) keys[plugin.name] = { ...keys[plugin.name], [key]: value };
-    }
-  };
-  const chat = await p.choose(t('chatTitle'), CHAT_MODELS, o.ollama ? OLLAMA_LLM : DEEPSEEK);
-  await paste(chat);
+): Promise<Picks> {
+  const chat = (await p.choose(t('chatTitle'), CHAT_MODELS, o.ollama ? OLLAMA_LLM : DEEPSEEK)).name;
   const platforms = await p.chooseMany(t('platformsTitle'), PLATFORMS, DEFAULT_PLATFORMS);
   const memory = o.advanced ? (await p.choose(t('memoryTitle'), MEMORY_BACKENDS, SQLITE)).name : SQLITE;
-  const picks: Picks = { chat: chat.name, platforms, memory };
+  const picks: Picks = { chat, platforms, memory };
   if (o.tier === 'standard' && (await p.confirm(t('semanticQuestion'), o.ollama))) {
-    const fallback = embeddingFor(chat.name, o.ollama);
-    const embedding = o.advanced
-      ? await p.choose(t('embeddingTitle'), EMBEDDINGS, fallback)
-      : EMBEDDINGS.find(e => e.name === fallback)!;
-    await paste(embedding);
+    const fallback = embeddingFor(chat, o.ollama);
+    const embedding = o.advanced ? (await p.choose(t('embeddingTitle'), EMBEDDINGS, fallback)).name : fallback;
     const stores = VECTORSTORES.filter(v => o.lancedb || v.name !== LANCEDB);
     const vectorstore = o.advanced ? (await p.choose(t('vectorstoreTitle'), stores, FLAT)).name : FLAT;
-    picks.semantic = { embedding: embedding.name, vectorstore };
+    picks.semantic = { embedding, vectorstore };
   }
-  return { picks, keys };
+  return picks;
 }
 
 /** @lancedb/lancedb 带预编译件的平台（它 optionalDependencies 里的平台包）：别的平台装上也无法启动 */
@@ -417,7 +404,6 @@ const STATIC_OTHERS = [
   'asr-whisper-cpp',
   'draw',
   'image-sender',
-  'llm-anthropic',
   'maimai',
   'mcp-server',
   'office',
@@ -551,8 +537,6 @@ export interface Prompter {
   /** 排序，返回全部 name：输入的序号排在前面，没输入的照原顺序接在后面（只排序不删除）；回车照原顺序 */
   order(title: Shown, options: readonly Option[]): Promise<string[]>;
   confirm(question: Shown, def: boolean): Promise<boolean>;
-  /** 不回显的输入（密钥）：回车跳过，得到空串 */
-  secret(question: Shown): Promise<string>;
   close(): void;
 }
 
@@ -561,16 +545,8 @@ export function createPrompter(
   output: NodeJS.WritableStream,
   language: UiLanguage,
 ): Prompter {
-  // 读密钥时关掉回显：终端模式下键入的字由 readline 写到输出，经这一层转发，关掉时丢弃
-  let muted = false;
-  const echo = new Writable({
-    write(chunk, _encoding, done) {
-      if (!muted) output.write(chunk);
-      done();
-    },
-  });
-  // 不留输入历史：粘贴的密钥不能被上箭头翻出来
-  const rl = createInterface({ input, output: echo, terminal: true, historySize: 0 });
+  // 按终端模式读键（交互只在 stdin 是终端时进来）：输出被重定向时 Ctrl+C 也由提问收下，见 main 的已取消
+  const rl = createInterface({ input, output, terminal: true });
   const show = (text: Shown) => shown(text, prompter.language);
   const say = (line: Shown) => output.write(`${show(line)}\n`);
   const ask = async (question: Shown) => (await rl.question(show(question))).trim();
@@ -627,17 +603,6 @@ export function createPrompter(
         const r = parseYesNo(await ask(`${show(question)} (${def ? 'Y/n' : 'y/N'}): `), def);
         if (r !== null) return r;
         warn(t('yesOrNo'));
-      }
-    },
-    async secret(question) {
-      // 提示在 question 里同步写出，之后才关回显
-      const answer = rl.question(`${show(question)}: `);
-      muted = true;
-      try {
-        return (await answer).trim();
-      } finally {
-        muted = false;
-        say('');
       }
     },
     close: () => rl.close(),
@@ -867,15 +832,11 @@ start({ name: 'Aalis', appDir: here }).catch(err => {
 /** Ollama 的两个插件：设了 OLLAMA_HOST 时写上它的 baseUrl */
 const OLLAMA_PLUGINS = new Set([OLLAMA_LLM, OLLAMA_EMBEDDING]);
 
-/** 写进配置的插件段：要密钥的插件写上粘贴的值（没粘贴的留空桩），设了 OLLAMA_HOST 时 Ollama 插件写上它 */
-export function pluginSettings(
-  enabled: Set<string>,
-  keys: Keys,
-  ollama?: string,
-): Record<string, Record<string, string>> {
+/** 写进配置的插件段：要密钥的插件留空项，设了 OLLAMA_HOST 时 Ollama 插件写上它 */
+export function pluginSettings(enabled: Set<string>, ollama?: string): Record<string, Record<string, string>> {
   const out: Record<string, Record<string, string>> = {};
   for (const name of [...enabled].sort()) {
-    const stub = KNOWN_CONFIG[name]?.map(key => [key, keys[name]?.[key] ?? '']) ?? [];
+    const stub = KNOWN_CONFIG[name]?.map(key => [key, '']) ?? [];
     const host = ollama !== undefined && OLLAMA_PLUGINS.has(name) ? [['baseUrl', ollama]] : [];
     if (stub.length + host.length > 0) out[name] = Object.fromEntries([...stub, ...host]);
   }
@@ -919,12 +880,11 @@ export function renderReadme(projectName: string, enabled: Set<string>, ui: UiLa
   return COPY[ui].readme({ projectName, hasWebui: enabled.has(WEBUI), plugins: countPlugins(enabled) });
 }
 
-/** 结尾的「下一步」：进目录、Ollama 要拉的模型、启动，再点名还没填的密钥与去哪填 */
+/** 结尾的「下一步」：进目录、Ollama 要拉的模型、启动，再点名要密钥的插件还要填的键与去哪填 */
 export function renderNextSteps(o: {
   dir: string;
   installed: boolean;
   enabled: Set<string>;
-  keys: Keys;
   /** ollamaSteps 算出的命令 */
   ollama: TextRef[];
   tier: Tier;
@@ -938,11 +898,7 @@ export function renderNextSteps(o: {
   ];
   const unfilled = [...o.enabled]
     .sort()
-    .flatMap(name =>
-      (KNOWN_CONFIG[name] ?? [])
-        .filter(key => !o.keys[name]?.[key])
-        .map(key => t('unfilledKey', { plugin: name, key })),
-    );
+    .flatMap(name => (KNOWN_CONFIG[name] ?? []).map(key => t('unfilledKey', { plugin: name, key })));
   if (unfilled.length > 0) {
     lines.push('', t('unfilledKeys'), ...unfilled, t(hasWebui ? 'keyWhereWebui' : 'keyWhere'));
   }
@@ -1118,8 +1074,6 @@ export interface Answers {
   plan: Plan;
   /** 要装的插件：档与所选，加上一起装的语言包 */
   enabled: Set<string>;
-  /** 当场粘贴的密钥（minimal 与 standard 档） */
-  keys: Keys;
   /** Ollama 的探测结果：minimal 与 standard 档探过，其余档为 null */
   probe: OllamaProbe | null;
   /** 安装界面的语言：终端与生成的文件按它写 */
@@ -1169,7 +1123,6 @@ export async function collect(
     (prompter && advanced ? (await prompter.choose(t('tierTitle'), TIER_OPTIONS, 'standard')).name : 'standard');
 
   let plan: Plan = { tier: 'bare' };
-  let keys: Keys = {};
   let probe: OllamaProbe | null = null;
   if (tier === 'full') {
     // 插件目录：只有 full 档用它枚举全部官方插件，其余各档的插件是固定的
@@ -1182,14 +1135,13 @@ export async function collect(
     probe = await probeOllama(o.host ?? OLLAMA_DEFAULT);
     if (probe) console.log(show(t(probe.chat ? 'ollamaFound' : 'ollamaFoundNoChat', { base: probe.base })));
     const ollama = probe !== null;
-    const asked = prompter
+    const picks = prompter
       ? await askPicks(prompter, { tier, advanced, ollama, lancedb: o.lancedb })
-      : { picks: defaultPicks(tier, ollama), keys: {} };
-    plan = { tier, picks: asked.picks };
-    keys = asked.keys;
+      : defaultPicks(tier, ollama);
+    plan = { tier, picks };
   }
   const enabled = pluginSet(plan, o.lancedb);
-  if (!enabled.has(I18N)) return { projectName, plan, enabled, keys, probe, ui };
+  if (!enabled.has(I18N)) return { projectName, plan, enabled, probe, ui };
 
   // 没给 --lang、系统语言又没有插件提供时：交互模式按关键词找语言包，问是否一起装；非交互不检索，只提示
   const provided = [...FIRST_PARTY_LANGUAGES];
@@ -1214,7 +1166,7 @@ export async function collect(
   const at = matchLanguage([o.system], provided);
   const defaults = [...new Set([...(at === undefined ? [] : [provided[at]]), ui, ...provided])];
   const languages = o.languages ? [...o.languages] : prompter ? await orderLanguages(prompter, defaults) : defaults;
-  return { projectName, plan, enabled, keys, probe, ui, languages };
+  return { projectName, plan, enabled, probe, ui, languages };
 }
 
 /** 排语言列表：列出各语言的自称，排好后显示整条链再确认，不确认就重排 */
@@ -1234,7 +1186,7 @@ export async function writeProject(
   answers: Answers,
   o: { dir: string; registry: string; host?: string },
 ): Promise<void> {
-  const { projectName, enabled, keys, ui } = answers;
+  const { projectName, enabled, ui } = answers;
   mkdirSync(o.dir, { recursive: true });
   // 逐包解析当前最新版本（一律查注册表的 latest；失败回退 latest）
   const versions = await resolveDepRanges(o.registry, ['@aalis/core', '@aalis/runtime', ...enabled]);
@@ -1244,7 +1196,7 @@ export async function writeProject(
   const homeDir = resolve(o.dir, 'data');
   mkdirSync(homeDir, { recursive: true, mode: 0o700 });
   writeFileSync(resolve(homeDir, 'secrets.yaml'), '', { encoding: 'utf-8', mode: 0o600 });
-  const config = renderConfig(pluginSettings(enabled, keys, o.host), ui, answers.languages);
+  const config = renderConfig(pluginSettings(enabled, o.host), ui, answers.languages);
   writeFileSync(resolve(homeDir, 'aalis.config.yaml'), config, { encoding: 'utf-8', mode: 0o600 });
   writeFileSync(resolve(o.dir, '.gitignore'), renderGitignore(), 'utf-8');
   writeFileSync(resolve(o.dir, 'README.md'), renderReadme(projectName, enabled, ui), 'utf-8');
@@ -1306,7 +1258,7 @@ async function main(): Promise<void> {
   } finally {
     prompter?.close();
   }
-  const { projectName, plan, enabled, keys } = answers;
+  const { projectName, plan, enabled } = answers;
   const say = (text: Shown) => shown(text, answers.ui);
 
   const targetDir = resolve(cwd(), projectName);
@@ -1320,9 +1272,7 @@ async function main(): Promise<void> {
     if (!result.ok) fail(`\n${say(describeInstallFailure(result.stderr, projectName))}`);
   }
   const ollama = plan.tier === 'minimal' || plan.tier === 'standard' ? ollamaSteps(plan.picks, answers.probe) : [];
-  console.log(
-    `\n${say(renderNextSteps({ dir: projectName, installed: install, enabled, keys, ollama, tier: plan.tier }))}`,
-  );
+  console.log(`\n${say(renderNextSteps({ dir: projectName, installed: install, enabled, ollama, tier: plan.tier }))}`);
 }
 
 // 仅在作为 CLI 直接执行时运行 main；被 import（单测纯函数）时不自动跑。

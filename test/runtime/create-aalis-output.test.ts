@@ -33,6 +33,7 @@ const tsx = createRequire(import.meta.url).resolve('tsx');
 
 const WEBUI = '@aalis/plugin-webui-server';
 const DEEPSEEK = '@aalis/plugin-llm-deepseek';
+const CLAUDE = '@aalis/plugin-llm-anthropic';
 const OLLAMA = '@aalis/plugin-llm-ollama';
 const OLLAMA_EMBEDDING = '@aalis/plugin-embedding-ollama';
 const LOG = '/home/someone/.npm/_logs/2026-10-09T00_00_00_000Z-debug-0.log';
@@ -62,7 +63,7 @@ describe('生成的文件跟安装界面的语言', () => {
   const enabled = new Set([WEBUI, DEEPSEEK]);
   const files = (ui: 'zh-CN' | 'en') => ({
     readme: renderReadme('demo', enabled, ui),
-    config: renderConfig(pluginSettings(new Set(), {}), ui),
+    config: renderConfig(pluginSettings(new Set()), ui),
     description: JSON.parse(renderPackageJson('demo', enabled, new Map(), ui)).description,
     entry: renderEntry(ui),
   });
@@ -95,34 +96,33 @@ describe('生成的文件跟安装界面的语言', () => {
 });
 
 describe('结尾的「下一步」', () => {
-  it('点名没填的密钥是哪个插件的哪个键、去哪填；粘贴过的不列', () => {
-    const enabled = new Set([WEBUI, DEEPSEEK, '@aalis/plugin-embedding-openai']);
+  it('点名装了的要密钥的插件是哪个键、去哪填，Claude 也点名', () => {
+    const enabled = new Set([WEBUI, DEEPSEEK, CLAUDE, '@aalis/plugin-embedding-openai']);
     const text = toSource(
       renderNextSteps({
         dir: 'my-bot',
         installed: true,
         enabled,
-        keys: { [DEEPSEEK]: { apiKey: 'sk-x' } },
         ollama: [],
         tier: 'standard',
       }),
     );
+    expect(text).toContain('还没填的密钥');
+    expect(text).toContain(`${DEEPSEEK} 的 apiKey`);
+    expect(text).toContain(`${CLAUDE} 的 apiKey`);
     expect(text).toContain('@aalis/plugin-embedding-openai 的 apiKey');
-    expect(text).not.toContain(`${DEEPSEEK} 的 apiKey`);
-    expect(text).not.toContain('sk-x');
     expect(text).toContain('WebUI');
     expect(text).toContain('data/aalis.config.yaml');
     expect(text).toContain('cd my-bot');
     expect(text).toContain('npm start');
   });
 
-  it('没装 WebUI 时只指向配置文件；跳过安装时先 npm install；都填了不列密钥', () => {
+  it('没装 WebUI 时只指向配置文件；跳过安装时先 npm install；没有要密钥的插件时不列密钥', () => {
     const text = toSource(
       renderNextSteps({
         dir: 'my-bot',
         installed: false,
         enabled: new Set([DEEPSEEK]),
-        keys: {},
         ollama: [],
         tier: 'minimal',
       }),
@@ -130,17 +130,17 @@ describe('结尾的「下一步」', () => {
     expect(text).toContain('cd my-bot && npm install');
     expect(text).not.toContain('WebUI');
     expect(text).toContain(`${DEEPSEEK} 的 apiKey`);
-    const filled = toSource(
+    const keyless = toSource(
       renderNextSteps({
         dir: 'my-bot',
         installed: true,
-        enabled: new Set([DEEPSEEK]),
-        keys: { [DEEPSEEK]: { apiKey: 'sk-x' } },
+        enabled: new Set([OLLAMA]),
         ollama: [],
         tier: 'minimal',
       }),
     );
-    expect(filled).not.toContain('apiKey');
+    expect(keyless).not.toContain('还没填的密钥');
+    expect(keyless).not.toContain('apiKey');
   });
 
   it('full 档：点名的密钥不是全部，另写其余要填的插件启动后在「需要处理」里列出；别的档不写', () => {
@@ -150,7 +150,6 @@ describe('结尾的「下一步」', () => {
           dir: 'my-bot',
           installed: true,
           enabled: new Set([DEEPSEEK, WEBUI]),
-          keys: {},
           ollama: [],
           tier,
         }),

@@ -34,7 +34,6 @@ export default defineLocale<Source>()({
   vectorstoreTitle: 'Vector store',
   vectorstoreFlat: 'Flat (built in, no dependencies)',
   vectorstoreLancedb: 'LanceDB (high performance)',
-  pasteKey: 'Paste the {key} for {plugin} (input is hidden; press Enter to skip)',
   languagesTitle: "Aalis's language list (earlier ones are used first; missing translations fall back to the next)",
   languageChain: "Aalis's language list: {chain}. Use this order?",
   packTitle: 'Found language packs for {name} ({tag}). Install one as well?',

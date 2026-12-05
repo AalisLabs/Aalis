@@ -22,12 +22,13 @@ import {
   parseYesNo,
   probeOllama,
   VECTORSTORES,
+  validateNpmName,
 } from '../../packages/create-aalis/src/cli.js';
 import { parseYesNo as parsePluginYesNo } from '../../packages/create-aalis-plugin/src/cli.js';
 import { resolveText, type TextRef } from '../../packages/schema-i18n/src/index.js';
 
-// create-aalis 的提问流程：默认只问对话模型（要 key 的当场粘贴）、接入平台与要不要语义记忆；
-// --advanced 另问记忆后端、embedding 与向量库。默认答案看本机有没有 Ollama。
+// create-aalis 的提问流程：默认只问对话模型、接入平台与要不要语义记忆；--advanced 另问记忆后端、embedding 与向量库。
+// 只问装哪些插件，选了要 key 的也不问 key。默认答案看本机有没有 Ollama。
 
 const run = promisify(execFile);
 /** 启动真 CLI 时系统语言固定为中文：LANG 定，清掉会盖过它的 LC_ALL 与 LC_MESSAGES */
@@ -36,6 +37,8 @@ const cli = fileURLToPath(new URL('../../packages/create-aalis/src/cli.ts', impo
 const tsx = createRequire(import.meta.url).resolve('tsx');
 
 const DEEPSEEK = '@aalis/plugin-llm-deepseek';
+const OPENAI = '@aalis/plugin-llm-openai';
+const CLAUDE = '@aalis/plugin-llm-anthropic';
 const OLLAMA = '@aalis/plugin-llm-ollama';
 const OPENAI_EMBEDDING = '@aalis/plugin-embedding-openai';
 const OLLAMA_EMBEDDING = '@aalis/plugin-embedding-ollama';
@@ -46,13 +49,13 @@ const names = (options: ReadonlyArray<{ name: string }>) => options.map(o => o.n
 const zh = (text: string | TextRef) => (typeof text === 'string' ? text : resolveText(text, ['zh-CN']));
 
 interface Call {
-  kind: 'choose' | 'chooseMany' | 'confirm' | 'secret';
+  kind: 'choose' | 'chooseMany' | 'confirm';
   title: string;
   options?: string[];
   def?: unknown;
 }
 
-/** 按顺序回答：undefined 取默认，密钥给 undefined 即跳过；记下问了什么 */
+/** 按顺序回答：undefined 取默认；记下问了什么 */
 function scripted(replies: unknown[] = []): { prompter: Prompter; calls: Call[] } {
   const calls: Call[] = [];
   const next = () => replies.shift();
@@ -77,102 +80,84 @@ function scripted(replies: unknown[] = []): { prompter: Prompter; calls: Call[] 
       calls.push({ kind: 'confirm', title: zh(title), def });
       return (next() as boolean | undefined) ?? def;
     },
-    secret: async title => {
-      calls.push({ kind: 'secret', title: zh(title) });
-      return (next() as string | undefined) ?? '';
-    },
     close() {},
   };
   return { prompter, calls };
 }
 
 describe('默认流程的提问', () => {
-  it('没探到 Ollama：问对话模型（默认 DeepSeek）、它的 key、平台（默认 WebUI）、语义记忆（默认不要）', async () => {
-    const { prompter, calls } = scripted([undefined, 'sk-pasted']);
-    const result = await askPicks(prompter, { tier: 'standard', advanced: false, ollama: false, lancedb: true });
-    expect(calls.map(c => c.kind)).toEqual(['choose', 'secret', 'chooseMany', 'confirm']);
+  it('对话模型四选一：DeepSeek、OpenAI、Claude 与本机的 Ollama', () => {
+    expect(names(CHAT_MODELS)).toEqual([DEEPSEEK, OPENAI, CLAUDE, OLLAMA]);
+    expect(CHAT_MODELS.find(o => o.name === CLAUDE)?.label).toBe('Claude');
+  });
+
+  it('没探到 Ollama：问对话模型（默认 DeepSeek）、平台（默认 WebUI）、语义记忆（默认不要）', async () => {
+    const { prompter, calls } = scripted();
+    const picks = await askPicks(prompter, { tier: 'standard', advanced: false, ollama: false, lancedb: true });
+    expect(calls.map(c => c.kind)).toEqual(['choose', 'chooseMany', 'confirm']);
     expect(calls[0]).toMatchObject({ options: names(CHAT_MODELS), def: DEEPSEEK });
-    expect(calls[1].title).toContain('DeepSeek');
-    expect(calls[1].title).toContain('apiKey');
-    expect(calls[2]).toMatchObject({
+    expect(calls[1]).toMatchObject({
       options: names(PLATFORMS),
       def: ['@aalis/plugin-webui-server'],
     });
-    expect(calls[3].def).toBe(false);
-    expect(result.picks).toEqual(defaultPicks('standard', false));
-    expect(result.keys).toEqual({ [DEEPSEEK]: { apiKey: 'sk-pasted' } });
+    expect(calls[2].def).toBe(false);
+    expect(picks).toEqual(defaultPicks('standard', false));
   });
 
-  it('跳过的 key 不写进结果；答「要」语义记忆又没有 Ollama 时用 OpenAI Embedding、请粘贴它的 key', async () => {
-    const { prompter, calls } = scripted([undefined, undefined, undefined, true, 'sk-embed']);
-    const result = await askPicks(prompter, { tier: 'standard', advanced: false, ollama: false, lancedb: true });
-    expect(calls.map(c => c.kind)).toEqual(['choose', 'secret', 'chooseMany', 'confirm', 'secret']);
-    expect(calls[4].title).toContain('OpenAI Embedding');
-    expect(result.picks.semantic).toEqual({ embedding: OPENAI_EMBEDDING, vectorstore: FLAT });
-    expect(result.keys).toEqual({ [OPENAI_EMBEDDING]: { apiKey: 'sk-embed' } });
+  it.each([
+    DEEPSEEK,
+    OPENAI,
+    CLAUDE,
+  ])('选了要 key 的 %s 不问 key；答「要」语义记忆又没有 Ollama 时用 OpenAI Embedding，同样不问 key', async chat => {
+    const { prompter, calls } = scripted([chat, undefined, true]);
+    const picks = await askPicks(prompter, { tier: 'standard', advanced: false, ollama: false, lancedb: true });
+    expect(calls.map(c => c.kind)).toEqual(['choose', 'chooseMany', 'confirm']);
+    expect(picks.chat).toBe(chat);
+    expect(picks.semantic).toEqual({ embedding: OPENAI_EMBEDDING, vectorstore: FLAT });
   });
 
-  it('探到 Ollama：对话模型默认它、不问 key，语义记忆默认要并用 Ollama Embedding', async () => {
+  it('探到 Ollama：对话模型默认它，语义记忆默认要并用 Ollama Embedding', async () => {
     const { prompter, calls } = scripted();
-    const result = await askPicks(prompter, { tier: 'standard', advanced: false, ollama: true, lancedb: true });
+    const picks = await askPicks(prompter, { tier: 'standard', advanced: false, ollama: true, lancedb: true });
     expect(calls.map(c => c.kind)).toEqual(['choose', 'chooseMany', 'confirm']);
     expect(calls[0].def).toBe(OLLAMA);
     expect(calls[2].def).toBe(true);
-    expect(result.picks).toEqual(defaultPicks('standard', true));
-    expect(result.picks.semantic).toEqual({ embedding: OLLAMA_EMBEDDING, vectorstore: FLAT });
-    expect(result.keys).toEqual({});
+    expect(picks).toEqual(defaultPicks('standard', true));
+    expect(picks.semantic).toEqual({ embedding: OLLAMA_EMBEDDING, vectorstore: FLAT });
   });
 
-  it('没探到 Ollama 但对话模型选了它：语义记忆同样用 Ollama Embedding，不问 key', async () => {
+  it('没探到 Ollama 但对话模型选了它：语义记忆同样用 Ollama Embedding', async () => {
     const { prompter, calls } = scripted([OLLAMA, undefined, true]);
-    const result = await askPicks(prompter, { tier: 'standard', advanced: false, ollama: false, lancedb: true });
+    const picks = await askPicks(prompter, { tier: 'standard', advanced: false, ollama: false, lancedb: true });
     expect(calls.map(c => c.kind)).toEqual(['choose', 'chooseMany', 'confirm']);
-    expect(result.picks.semantic).toEqual({ embedding: OLLAMA_EMBEDDING, vectorstore: FLAT });
+    expect(picks.semantic).toEqual({ embedding: OLLAMA_EMBEDDING, vectorstore: FLAT });
   });
 });
 
 describe('--advanced 的提问', () => {
-  it('standard：多问记忆后端、embedding 与向量库；没有 LanceDB 预编译件的平台不列它', async () => {
-    const { prompter, calls } = scripted([undefined, undefined, undefined, undefined, true]);
-    const result = await askPicks(prompter, { tier: 'standard', advanced: true, ollama: false, lancedb: false });
-    expect(calls.map(c => c.kind)).toEqual([
-      'choose',
-      'secret',
-      'chooseMany',
-      'choose',
-      'confirm',
-      'choose',
-      'secret',
-      'choose',
-    ]);
-    expect(calls[3]).toMatchObject({ options: names(MEMORY_BACKENDS), def: '@aalis/plugin-memory-sqlite' });
-    expect(calls[5]).toMatchObject({ options: names(EMBEDDINGS), def: OPENAI_EMBEDDING });
-    expect(calls[7]).toMatchObject({ options: [FLAT], def: FLAT });
-    expect(result.picks.semantic).toEqual({ embedding: OPENAI_EMBEDDING, vectorstore: FLAT });
+  it('standard：多问记忆后端、embedding 与向量库，不问 key；没有 LanceDB 预编译件的平台不列它', async () => {
+    const { prompter, calls } = scripted([undefined, undefined, undefined, true]);
+    const picks = await askPicks(prompter, { tier: 'standard', advanced: true, ollama: false, lancedb: false });
+    expect(calls.map(c => c.kind)).toEqual(['choose', 'chooseMany', 'choose', 'confirm', 'choose', 'choose']);
+    expect(calls[2]).toMatchObject({ options: names(MEMORY_BACKENDS), def: '@aalis/plugin-memory-sqlite' });
+    expect(calls[4]).toMatchObject({ options: names(EMBEDDINGS), def: OPENAI_EMBEDDING });
+    expect(calls[5]).toMatchObject({ options: [FLAT], def: FLAT });
+    expect(picks.semantic).toEqual({ embedding: OPENAI_EMBEDDING, vectorstore: FLAT });
   });
 
-  it('有预编译件的平台列出 LanceDB，选了就装它', async () => {
-    const { prompter, calls } = scripted([
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      true,
-      undefined,
-      undefined,
-      LANCEDB,
-    ]);
-    const result = await askPicks(prompter, { tier: 'standard', advanced: true, ollama: false, lancedb: true });
-    expect(calls[7].options).toEqual(names(VECTORSTORES));
-    expect(result.picks.semantic?.vectorstore).toBe(LANCEDB);
+  it('有预编译件的平台列出 LanceDB，选了就装它；embedding 照选的装', async () => {
+    const { prompter, calls } = scripted([undefined, undefined, undefined, true, OLLAMA_EMBEDDING, LANCEDB]);
+    const picks = await askPicks(prompter, { tier: 'standard', advanced: true, ollama: false, lancedb: true });
+    expect(calls[5].options).toEqual(names(VECTORSTORES));
+    expect(picks.semantic).toEqual({ embedding: OLLAMA_EMBEDDING, vectorstore: LANCEDB });
   });
 
-  it('minimal：问对话模型、key、平台与记忆后端，不问语义记忆', async () => {
+  it('minimal：问对话模型、平台与记忆后端，不问语义记忆', async () => {
     const { prompter, calls } = scripted([undefined, undefined, '@aalis/plugin-memory-inmemory']);
-    const result = await askPicks(prompter, { tier: 'minimal', advanced: true, ollama: true, lancedb: true });
+    const picks = await askPicks(prompter, { tier: 'minimal', advanced: true, ollama: true, lancedb: true });
     expect(calls.map(c => c.kind)).toEqual(['choose', 'chooseMany', 'choose']);
-    expect(result.picks).toEqual({ ...defaultPicks('minimal', true), memory: '@aalis/plugin-memory-inmemory' });
-    expect(result.picks.semantic).toBeUndefined();
+    expect(picks).toEqual({ ...defaultPicks('minimal', true), memory: '@aalis/plugin-memory-inmemory' });
+    expect(picks.semantic).toBeUndefined();
   });
 });
 
@@ -194,18 +179,16 @@ describe('终端提问', () => {
     return { prompter, type, shown: () => shown };
   }
 
-  it('粘贴 key：输入不回显，读到的值与输入逐字相同', async () => {
+  it('文字：回车取默认，输入照常显示；校验不过说明原因后重问', async () => {
     const t = terminal();
-    const value = t.prompter.secret('粘贴 DeepSeek 的 apiKey');
-    const key = 'sk-a"b\\c:d #e\'f';
-    await t.type(key);
-    expect(await value).toBe(key);
-    expect(t.shown()).toContain('粘贴 DeepSeek 的 apiKey');
-    expect(t.shown()).not.toContain('sk-a');
-    // 回显关掉之后照常恢复：下一问的输入看得到
-    const name = t.prompter.text('项目目录名', 'my-aalis-bot', () => ({ ok: true }));
+    const def = t.prompter.text('项目目录名', 'my-aalis-bot', validateNpmName);
+    await t.type('');
+    expect(await def).toBe('my-aalis-bot');
+    const typed = t.prompter.text('项目目录名', 'my-aalis-bot', validateNpmName);
+    await t.type('My Bot');
+    expect(t.shown()).toContain('  注意：名称不能含空格。');
     await t.type('my-bot');
-    expect(await name).toBe('my-bot');
+    expect(await typed).toBe('my-bot');
     expect(t.shown()).toContain('my-bot');
     t.prompter.close();
   });
@@ -219,7 +202,7 @@ describe('终端提问', () => {
     await t.type('1,2');
     expect(t.shown()).toContain('  注意：这是单选');
     await t.type('3');
-    expect((await second).name).toBe(OLLAMA);
+    expect((await second).name).toBe(CLAUDE);
     t.prompter.close();
   });
 
@@ -262,7 +245,9 @@ describe('终端提问', () => {
     await t.type('1,2');
     await t.type('');
     expect((await chosen).name).toBe(DEEPSEEK);
-    expect(t.shown()).toContain('Chat model:\n  1. DeepSeek\n  2. OpenAI\n  3. Ollama (runs locally, no key needed)\n');
+    expect(t.shown()).toContain(
+      'Chat model:\n  1. DeepSeek\n  2. OpenAI\n  3. Claude\n  4. Ollama (runs locally, no key needed)\n',
+    );
     expect(t.shown()).toContain('Choose one (number; Enter = 1): ');
     expect(t.shown()).toContain('  Note: This is a single choice; enter just one number.');
     t.prompter.close();

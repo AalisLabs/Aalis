@@ -32,7 +32,7 @@ Aalis 提供两个互不相干的脚手架，先确认你需要哪个：
 > 前提：Node.js 24.15.0 起（与 CI 一致）。版本不够时脚手架一开头就退出，写明需要的版本、当前版本，并指向 [第一次运行](./first-run.md#upgrade-node) 里的升级步骤。
 
 ```bash
-# 交互式：问对话模型（可当场粘贴 key）、接入平台、要不要长期语义记忆，建好后自动 npm install
+# 交互式：问对话模型、接入平台、要不要长期语义记忆，建好后自动 npm install
 npm create aalis@latest my-bot
 
 # 另问模板档、记忆后端、embedding 与向量库
@@ -69,9 +69,11 @@ npm start
 接着默认流程问四件事：
 
 1. **项目目录名**：默认 `my-aalis-bot`，必须是合法 npm 包名（全小写、无空格、不以 `.`/`_` 开头等）。目录已存在且非空时退出，加 `--force` 覆盖写入。
-2. **对话模型**（单选）：DeepSeek、OpenAI、Ollama（本机运行，零 key）。探到本机的 Ollama 时默认 Ollama，否则默认 DeepSeek。选了要 key 的，接着请你粘贴它的 `apiKey`：输入不显示，回车跳过。多装几个对话模型以后在插件市场装。
+2. **对话模型**（单选）：DeepSeek、OpenAI、Claude、Ollama（本机运行，零 key）。探到本机的 Ollama 时默认 Ollama，否则默认 DeepSeek。多装几个对话模型以后在插件市场装。
 3. **接入平台**（多选）：WebUI 管理界面、OneBot（QQ 等），默认 WebUI。选了 WebUI 自动带上前端与安装引擎（见下文「伴生依赖」），不选就不装。
-4. **要长期语义记忆吗**（是或否）：按意思找回很久以前聊过的内容，要一个 embedding 模型。探到 Ollama 时默认「要」，否则默认「不要」。答「要」会装向量记忆、一个 embedding 提供者与 Flat 向量库：有 Ollama 可用（探到了，或对话模型选了 Ollama）时用 Ollama Embedding，否则用 OpenAI Embedding 并请你粘贴它的 `apiKey`。这一组由哪些插件组成见[记忆由哪些插件组成](./memory.md)。
+4. **要长期语义记忆吗**（是或否）：按意思找回很久以前聊过的内容，要一个 embedding 模型。探到 Ollama 时默认「要」，否则默认「不要」。答「要」会装向量记忆、一个 embedding 提供者与 Flat 向量库：有 Ollama 可用（探到了，或对话模型选了 Ollama）时用 Ollama Embedding，否则用 OpenAI Embedding。这一组由哪些插件组成见[记忆由哪些插件组成](./memory.md)。
+
+只问装哪些插件，不问密钥与地址：要密钥的插件在生成的配置里留空项，结尾的「下一步」逐个点名；密钥、接口地址、模型名这类设置启动后在 WebUI 插件区填，不装 WebUI 的改配置文件（见下文「配置约定」）。
 
 选项序号用逗号或空格分隔（`1,2` 与 `1 2` 一样），回车取默认。
 
@@ -149,7 +151,7 @@ start({ name: 'Aalis', appDir: here }).catch(err => {
 
 `package.json` 的依赖版本由脚手架逐包向源查：能查到最新版就写 `^<最新版>`，查不到的写 `"latest"`（`npm install` 时再取最新）。
 
-结尾打印「下一步」：进目录（跳过了安装的另加 `npm install`）、用到 Ollama 时要下载的模型、`npm start`；还有没填的密钥时逐个点名哪个插件的哪个键，写明启动后在 WebUI 插件区填或填进配置文件（`full` 档另装了不少要手配的插件，点名的不是全部，另写一句其余的启动后在「需要处理」里列出）；最后是[第一次运行](./first-run.md)的地址与装更多插件的办法（`full` 档不写后者）。
+结尾打印「下一步」：进目录（跳过了安装的另加 `npm install`）、用到 Ollama 时要下载的模型、`npm start`；装了要密钥的插件时逐个点名哪个插件的哪个键要填，写明启动后在 WebUI 插件区填或填进配置文件（`full` 档另装了不少要手配的插件，点名的不是全部，另写一句其余的启动后在「需要处理」里列出）；最后是[第一次运行](./first-run.md)的地址与装更多插件的办法（`full` 档不写后者）。
 
 ### 自动补齐的「伴生」依赖
 
@@ -161,7 +163,7 @@ start({ name: 'Aalis', appDir: here }).catch(err => {
 
 `data/aalis.config.yaml` 只写需要的几段，其余插件用默认配置启动：
 
-- 要密钥的插件（DeepSeek、OpenAI、OpenAI Embedding，以及 `full` 档的联网搜索）写一个 `apiKey` 段：粘贴了的写成 JSON 字符串（同时是合法的 YAML 双引号串，引号、反斜杠、冒号与 `#` 原样读回），跳过的留空 `apiKey: ""`。空串不算填了：DeepSeek、OpenAI Embedding 与联网搜索激活失败，在 WebUI 标「待配置」；OpenAI 对话模型的 apiKey 只在连官方地址时必填，显示为「失败」加原因，按钮「去处理」（见[第一次运行](./first-run.md)）。填了值的在启动时移进 `secrets.yaml`。
+- 要密钥的插件（DeepSeek、OpenAI、Claude、OpenAI Embedding，以及 `full` 档的联网搜索）写一个空的 `apiKey: ""`，让改配置文件的人看得到填在哪。空串不算填了：DeepSeek、Claude、OpenAI Embedding 与联网搜索激活失败，在 WebUI 标「待配置」；OpenAI 对话模型的 apiKey 只在连官方地址时必填，显示为「失败」加原因，按钮「去处理」（见[第一次运行](./first-run.md)）。填了值的在启动时移进 `secrets.yaml`。
 - 设了 `OLLAMA_HOST` 时，两个 Ollama 插件写上 `baseUrl`。
 - 这批插件里有 `@aalis/plugin-i18n` 时写它的 `language`：Aalis 的语言列表，交互模式最后一问排，给了 `--lang` 时按它写，都没有时按默认顺序：识别到的系统语言（有插件提供时，写成提供它的那种，`zh-TW` 写 `zh-CN`）、安装界面的语言、其余（一起装了语言包时，它的语言排第一），如中文系统写 `language: ["zh-CN", "en"]`，别的系统写 `["en", "zh-CN"]`。列表只在这时写定一次，Aalis 运行时不看系统语言，之后要改在设置里改。`bare` 档不写。
 

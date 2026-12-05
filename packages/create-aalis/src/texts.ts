@@ -30,7 +30,6 @@ const SOURCE = {
   vectorstoreTitle: '向量库',
   vectorstoreFlat: 'Flat（内置，零依赖）',
   vectorstoreLancedb: 'LanceDB（高性能）',
-  pasteKey: '粘贴 {plugin} 的 {key}（输入不显示，回车跳过）',
   languagesTitle: 'Aalis 的语言列表（排在前面的先用，缺译文时依次用后面的）',
   languageChain: 'Aalis 的语言列表：{chain}。就按这个顺序吗？',
   packTitle: '找到提供 {name}（{tag}）的语言包，要一起装吗',
