@@ -5,12 +5,10 @@ import type { ASRService } from '../../packages/api-asr/src/index.js';
 import { type ChatResponse, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import type { MediaProcessor, TranscribeInput } from '../../packages/api-media/src/index.js';
 import { App, definePlugin, provide, services } from '../../packages/core/src/index.js';
-import mediaPlugin from '../../packages/plugin-media/src/index.js';
 import { scanLLMProcessors } from '../../packages/plugin-media/src/llm-adapter.js';
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { MediaConfigResolved, MediaServiceCaps } from '../../packages/plugin-media/src/service.js';
 import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
-import { type ConfigSchema, parseConfig } from '../../packages/schema-config/src/index.js';
 import { defineTexts, type TextRef } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage, MessageAttachment } from '../../packages/schema-message/src/index.js';
 import { renderIn } from '../fixtures/host-language.js';
@@ -180,7 +178,7 @@ describe('MediaService LLM processor 缓存跟随 llm 偏好切换', () => {
 });
 
 // ════════════════════════════════════════════════════════════
-// 识图与转写的输出上限只防失控：默认 2048，明显高于提示词要的长度。模型因上限停下（finishReason 'length'）时，描述与转写
+// 识图与转写在输出上限处停下（finishReason 'length'；上限不填时是模型自己的，见 media-output-cap）时，描述与转写
 // 末尾标出「已在长度上限处截断」，不重试、不按字数再截；正常结束的不带。识别模型是替身，不连模型服务；转写的音频经内存里的
 // 存储与临时目录物化
 // ════════════════════════════════════════════════════════════
@@ -270,14 +268,6 @@ describe('LLM 识别在长度上限处停下', () => {
     });
     expect(described?.descriptions[0]).toBe('');
     expect(transcribed?.text).toBe('');
-  });
-
-  it('配置默认：vision.maxTokens 与 audio.maxTokens 都是 2048', () => {
-    const parsed = parseConfig(mediaPlugin.configSchema as ConfigSchema, {}) as {
-      vision: { maxTokens: number };
-      audio: { maxTokens: number };
-    };
-    expect([parsed.vision.maxTokens, parsed.audio.maxTokens]).toEqual([2048, 2048]);
   });
 });
 

@@ -272,7 +272,8 @@ export interface MediaConfigResolved {
     recognizeOnArrival: boolean;
     /** 后台识图：关掉时只识别要她回的那一轮要识图模型描述的图，别的图只存引用 */
     background: boolean;
-    maxTokens: number;
+    /** 输出上限，不填用模型自己的（会思考的模型把思考也算在里面） */
+    maxTokens?: number;
     think: boolean;
     prompt?: string;
     /** 多图批量描述 prompt，留空则回落 prompt / 内置默认 */
@@ -288,8 +289,8 @@ export interface MediaConfigResolved {
     /** 优先音频处理器（processor.name，统一池含 whisper/asr 与 audio LLM）。留空=按优先级自动选。 */
     prefer?: string;
     language?: string;
-    /** 最大输出 tokens：只防失控，思考与正文共用这份预算 */
-    maxTokens: number;
+    /** 输出上限，不填用模型自己的（思考与正文共用） */
+    maxTokens?: number;
     /** 开启时按模型的默认思考档（识别质量 ↑，但 token 成本 ×5-8），关闭时用模型的后台调用档位。默认 true */
     think: boolean;
     /** 自定义 prompt。留空使用 LLM adapter 内置的全能描述 prompt */

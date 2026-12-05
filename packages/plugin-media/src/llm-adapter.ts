@@ -135,8 +135,8 @@ export const DEFAULT_VISION_BATCH_PROMPT =
   '画面中若有数字（分数、价格、计数、天数等）务必按实际像素逐位读准，不受上下文旧数字影响。' +
   '控制在 250 字以内，不要 markdown，不要按 1)2)3) 列点，写成连贯文字。';
 
-// 全能音频 prompt：语音转写为原文 + 音乐/环境音描述。不限长度；思考默认开，与正文共用 audio.maxTokens 这份预算
-// （e4b 这类小模型在开放式 prompt 下思考约 600–900 token）。
+// 全能音频 prompt：语音转写为原文 + 音乐/环境音描述。不限长度；思考默认开，与正文共用输出上限（audio.maxTokens，不填用模型
+// 自己的）。
 export const DEFAULT_AUDIO_PROMPT =
   '请用中文描述这段音频的内容：' +
   '若含语音/对话则转写为原文（中文用中文写，英文保留英文）；' +
@@ -149,8 +149,11 @@ interface LlmProcessorOptions {
   prompt?: string;
   /** 多图批量描述专用 prompt，仅 vision 生效。留空使用 prompt（若也为空则用内置默认） */
   batchPrompt?: string;
-  /** 最大输出 tokens：只防失控，由配置给 */
-  maxTokens: number;
+  /**
+   * 输出上限，由配置给；不填时请求不带、用模型自己的。会思考的模型把思考也算在里面，思考多长由模型定，另设的小上限会被思考
+   * 用光、正文为空
+   */
+  maxTokens?: number;
   /**
    * 是否启用 thinking（思考链）。
    * - true：按模型的默认思考档，模型先内部推理后输出，质量更好但 token 消耗 ~5-8 倍
@@ -290,7 +293,7 @@ function wrapLLMAsProcessor(
       const t0 = Date.now();
       logger.info(
         `[${cap}.describe] 调用 ${llm.id}，${images.length} 张图 (${sizes.join('/')}), ` +
-          `prompt=${prompt.length}字, maxTokens=${maxTokens}, think=${think}`,
+          `prompt=${prompt.length}字, maxTokens=${maxTokens ?? '模型自己的'}, think=${think}`,
       );
       // 视觉识别里图片就是全部内容，取不到就该抛，不能让模型对着占位文字编
       const resp = await llm.chat({
@@ -308,7 +311,7 @@ function wrapLLMAsProcessor(
       if (rawLen === 0) {
         logger.warn(
           `[${cap}.describe] ${llm.id} 空响应：${Date.now() - t0}ms, 图源=[${sizes.join('/')}], ` +
-            `prompt=${prompt.length}字, completionTokens=${resp.usage?.completionTokens ?? '?'}/${maxTokens}, ` +
+            `prompt=${prompt.length}字, completionTokens=${resp.usage?.completionTokens ?? '?'}/${maxTokens ?? '模型自己的'}, ` +
             `finish=${resp.finishReason ?? '?'}, think=${think}`,
         );
       } else {
@@ -338,7 +341,7 @@ function wrapLLMAsProcessor(
       const think = opts.think ?? true;
       const t0 = Date.now();
       logger.info(
-        `[audio.transcribe] 调用 ${llm.id}，音频 ${sizeKB}KB, prompt ${prompt.length}字, maxTokens=${maxTokens}, think=${think}`,
+        `[audio.transcribe] 调用 ${llm.id}，音频 ${sizeKB}KB, prompt ${prompt.length}字, maxTokens=${maxTokens ?? '模型自己的'}, think=${think}`,
       );
       const resp = await llm.chat({
         messages,
@@ -355,7 +358,7 @@ function wrapLLMAsProcessor(
         // 空响应通常不是“非语音”：结束原因与用量一并打出来，便于排查
         logger.warn(
           `[audio.transcribe] ${llm.id} 空响应：${Date.now() - t0}ms, sizeKB=${sizeKB}, prompt=${prompt.length}字, ` +
-            `completionTokens=${resp.usage?.completionTokens ?? '?'}/${maxTokens}, finish=${resp.finishReason ?? '?'}, think=${think}`,
+            `completionTokens=${resp.usage?.completionTokens ?? '?'}/${maxTokens ?? '模型自己的'}, finish=${resp.finishReason ?? '?'}, think=${think}`,
         );
       } else {
         logger.info(

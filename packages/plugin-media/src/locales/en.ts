@@ -33,7 +33,7 @@ export default defineLocale<Source>()({
     'On: images in messages she is not asked to answer are also recognized on arrival with the background vision model, and the descriptions go into the history. Off: only the images a turn she is answering needs described are recognized; other images are kept as references only.',
   visionMaxTokensLabel: 'Max description tokens',
   visionMaxTokensDescription:
-    'Only guards against runaway output; when the model stops at the limit, the end of the description says so. Must be a positive integer, otherwise the instance goes into error',
+    "Leave empty to use the model's own output limit: models that think count the thinking against the limit, so a small limit can be used up by thinking and leave the description empty. When set, requests use it, and when the model stops at the limit, the end of the description says so. Must be a positive integer, otherwise the instance goes into error",
   thinkLabel: 'Enable thinking',
   visionThinkDescription:
     "When on, uses the model's default thinking level, which may improve recognition but costs more tokens; when off, uses the model's background level. No effect when the model cannot adjust thinking.",
@@ -57,7 +57,7 @@ export default defineLocale<Source>()({
     'Only applies to Whisper-style ASR; models that recognize audio use it as a hint in the prompt.',
   audioMaxTokensLabel: 'Max output tokens',
   audioMaxTokensDescription:
-    'Only for models that recognize audio; guards against runaway output, shared by thinking and the transcript. When the model stops at the limit, the end of the transcript says so; must be a positive integer, otherwise the instance goes into error.',
+    "Only for models that recognize audio. Leave empty to use the model's own output limit: thinking and the transcript share the limit, so a small limit can be used up by thinking and leave the transcript empty. When set, requests use it, and when the model stops at the limit, the end of the transcript says so; must be a positive integer, otherwise the instance goes into error.",
   audioThinkDescription:
     "Only for models that recognize audio. When on, uses the model's default thinking level, for better recognition at about 5 to 8 times the tokens; when off, uses the model's background level. No effect when the model cannot adjust thinking.",
   audioPromptLabel: 'Custom prompt',

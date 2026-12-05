@@ -101,7 +101,6 @@ const configSchema = defineConfig({
       maxTokens: {
         type: 'number',
         label: t('visionMaxTokensLabel'),
-        default: 2048,
         min: 1,
         integer: true,
         onInvalid: 'error',
@@ -159,7 +158,6 @@ const configSchema = defineConfig({
       maxTokens: {
         type: 'number',
         label: t('audioMaxTokensLabel'),
-        default: 2048,
         min: 1,
         integer: true,
         onInvalid: 'error',
