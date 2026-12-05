@@ -133,4 +133,29 @@ describe('会话级提示选项：真实回合与 token:request 快照', () => {
     await agent.handleMessage({ content: '你好', sessionId: 'test:no-extra', platform: 'test', userId: 'u1' });
     expect(String(recorder[recorder.length - 1].messages[0].content)).not.toContain('本会话只用英文回答。');
   });
+
+  // 模型常按训练数据自称别的模型：系统提示末尾写明这一轮生成回复的模型 id。系统提示在历史之前，同一会话不换模型就逐轮不变，
+  // 前缀缓存照常命中
+  it('系统提示末尾写明这一轮的模型，逐轮不变；快照同一份', async () => {
+    const { agent, usage, recorder, snapshot } = await boot(1);
+    for (const content of ['你好', '再说一句']) {
+      await agent.handleMessage({ content, sessionId: 'test:model', platform: 'test', userId: 'u1' });
+    }
+    const [first, second] = recorder.map(request => String(request.messages[0].content));
+    expect(
+      first.endsWith('\n\n【当前模型】\n生成你这一轮回复的模型是 mock-model；被问到你是什么模型时以此为准。'),
+    ).toBe(true);
+    expect(second).toBe(first);
+    const real = usage.filter(u => u.sessionId === 'test:model').at(-1);
+    expect((await snapshot('test:model')).breakdown.persona).toBe(real?.breakdown.persona);
+  });
+
+  it('没有人设、配置的系统提示为空：系统提示从输入约定起，末尾照样写模型', async () => {
+    const { agent, recorder } = await boot(1);
+    await app.plugins.disable(personaPlugin.name);
+    await agent.handleMessage({ content: '你好', sessionId: 'test:bare', platform: 'test', userId: 'u1' });
+    const system = String(recorder.at(-1)?.messages[0].content);
+    expect(system.startsWith('【输入约定】')).toBe(true);
+    expect(system.endsWith('生成你这一轮回复的模型是 mock-model；被问到你是什么模型时以此为准。')).toBe(true);
+  });
 });

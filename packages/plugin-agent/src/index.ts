@@ -849,7 +849,16 @@ class DefaultAgent implements AgentService {
 
       // 多方与否取根会话记下的聊天窗口，开轮时取一次：说明文字与焦点指引同一个出处
       const multiParty = originChatOf(sessionId, this.caps.sessionManager)?.multiParty === true;
-      const built = await this.buildMessages(turn, inputs, cut, historyLimit, acceptsImages, multiParty, personaOpts);
+      const built = await this.buildMessages(
+        turn,
+        inputs,
+        cut,
+        historyLimit,
+        acceptsImages,
+        multiParty,
+        personaOpts,
+        llm.id,
+      );
       const messages = built.messages;
       /** 会话历史的条数：这一轮开头的活跃条数（含没发给模型的），加本回合追加的工具调用、结果与插进来的输入 */
       let historyMessages = built.historyMessages;
@@ -1526,7 +1535,7 @@ class DefaultAgent implements AgentService {
    * 消息的条数（事件标记不算；含已归档的这一轮的输入与没发给模型的部分），与之后的清洗、裁剪无关；history 是发出的历史那一段的消息
    * 对象，硬裁剪按它认出历史；read 是读出的那一段各条的时间戳（含跳过的）。历史之后依次是易变块、
    * 由排着的真人消息开的一轮的说明、多方房间里有被点名的输入时的焦点指引、各条输入。acceptsImages 是这一轮的主模型能不能看图，
-   * media 缺席时由它定当轮的图交不交
+   * media 缺席时由它定当轮的图交不交；model 是这一轮的主模型的 id，写进系统提示
    */
   private async buildMessages(
     turn: Turn,
@@ -1536,6 +1545,7 @@ class DefaultAgent implements AgentService {
     acceptsImages: boolean,
     multiParty: boolean,
     personaOpts: PersonaSessionOptions,
+    model: string,
   ): Promise<{
     messages: Message[];
     historyMessages: number;
@@ -1548,7 +1558,7 @@ class DefaultAgent implements AgentService {
     const { sessionId } = turn;
 
     // 1. 系统提示
-    const systemPrompt = this.buildSystemPrompt(personaOpts);
+    const systemPrompt = this.buildSystemPrompt(personaOpts, model);
     messages.push({ role: 'system', content: systemPrompt, metadata: { injector: 'persona' } });
 
     // 2. 历史消息：跳过这一轮的输入
@@ -1731,16 +1741,18 @@ class DefaultAgent implements AgentService {
   }
 
   /**
-   * 构建系统提示词
+   * 构建系统提示词。末尾写明这一轮生成回复的模型（模型 id）：模型常按训练数据自称别的模型。系统提示在历史之前，同一会话不换模型
+   * 就逐轮不变，前缀缓存照常命中
    */
-  private buildSystemPrompt(personaOpts?: PersonaSessionOptions): string {
+  private buildSystemPrompt(personaOpts: PersonaSessionOptions, model: string): string {
     const persona = this.caps.persona.present ? this.caps.persona.use : undefined;
     const base = persona
       ? this.systemPrompt
         ? `${persona.getSystemPrompt(personaOpts)}\n\n${this.systemPrompt}`
         : persona.getSystemPrompt(personaOpts)
       : this.systemPrompt;
-    return base ? `${base}\n\n${INPUT_CONVENTIONS}` : INPUT_CONVENTIONS;
+    const current = `【当前模型】\n生成你这一轮回复的模型是 ${model}；被问到你是什么模型时以此为准。`;
+    return [base, INPUT_CONVENTIONS, current].filter(Boolean).join('\n\n');
   }
 
   /**
@@ -2363,7 +2375,7 @@ type InternalAgent = {
   fields: SessionFieldReader<typeof configSchema>;
   resolveLLM(ref: ModelRef | undefined): ProviderEntry<LLMModel> | undefined;
   computeTokenBudget(contextLength: number, maxTokens: number): number;
-  buildSystemPrompt(personaOpts?: PersonaSessionOptions): string;
+  buildSystemPrompt(personaOpts: PersonaSessionOptions, model: string): string;
   modelHistory(sessionId: string, historyLimit: number | undefined): Promise<{ messages: Message[]; count: number }>;
   trimMessages(
     messages: Message[],
@@ -2479,7 +2491,7 @@ function run(caps: Caps): void {
       const messages: Message[] = [];
 
       // 系统提示
-      const systemPrompt = agent.buildSystemPrompt({ sessionId: data.sessionId, platform });
+      const systemPrompt = agent.buildSystemPrompt({ sessionId: data.sessionId, platform }, llm.id);
       messages.push({ role: 'system', content: systemPrompt, metadata: { injector: 'persona' } });
 
       // 历史消息：与真实回合同一个读法
