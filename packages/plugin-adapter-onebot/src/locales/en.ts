@@ -45,7 +45,7 @@ export default defineLocale<Source>()({
   patternSpace: '␣ Space',
   forwardLabel: 'Merged forwards',
   forwardDescription:
-    'How to expand received <forward> messages, and whether to run image recognition and have a model write a summary',
+    'How to expand received <forward> messages, and whether to have a model write a summary. Images, voice and video inside are saved as attachments of the session; images are recognized in the background following the image settings of multimodal media recognition',
   forwardEnabledLabel: 'Expand automatically',
   forwardEnabledDescription:
     'When off, the original placeholder is kept and the model decides whether to read it with a tool.',
@@ -53,9 +53,6 @@ export default defineLocale<Source>()({
   forwardMaxDepthDescription: 'Maximum number of levels of nested merged forwards to expand (top level = 1).',
   maxNodesLabel: 'Maximum nodes per level',
   maxNodesDescription: 'How many nodes to expand at most on each level. The rest is cut off.',
-  imageRecognitionLabel: 'Recognize images inside',
-  imageRecognitionDescription:
-    'Send the images inside a forward to the media service to be described in text. Requires that service.',
   concurrencyLabel: 'Media recognition concurrency',
   concurrencyDescription:
     'How many media recognition tasks (images, voice, video) may run at the same time while expanding the forwards of one message. With local models, 1-2 is recommended.',

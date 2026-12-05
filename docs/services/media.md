@@ -204,8 +204,8 @@ interface AttachmentScopeDeps {
 | `plugin-trigger-laya`（私有）判定前等附件识别 | 先看 `media.present`，再 `media.use.processMessage(msg)` | 模型判定前等识别落定，命中存档一到就开始的那一次（没一到就记的由它开始）；之后输入阶段的中间件与归档不再识别第二遍 |
 | `plugin-file-reader` | `media.use.describeImage(uri)` | 识别 DOCX 内嵌图；先取 `media.present ? media.use : undefined`，再判 `if (!mediaService?.describeImage) return ''` |
 | `plugin-image-sender` | `media.use.describeImage(url, { detailLevel: 'casual' })` | 给候选图打描述以挑图 |
-| `plugin-adapter-onebot` | `media.use.lookupDescription(url)` | 只复用缓存、不触发识别 |
-| `plugin-message-archive` | `media.present` → `media.use` | 一到就记下一条入站之后开始识别它的附件（不等）；归档入站时对同一条消息（同一个对象或它的展开拷贝）调 `processMessage`（命中一到就开始的那一次，没开始的从这里开始），不等它，落定之后补上描述；她发出的网址图片与视频记进历史之后，在后台调 `describeImage` / `describeVideo` 补描述（见 [plugin-message-archive](../plugins/plugin-message-archive.md)）；`uses optional:['media']` |
+| `plugin-adapter-onebot` | `media.use.lookupDescription(url, sessionId)`、`describeImage(ref, { background: true, sessionId })`、`describeVideo(ref, { sessionId })`、`transcribe` | 引用消息里的图只复用缓存、不触发识别；合并转发里的媒体先存成这个会话的附件，再按后台识别，渲染时带引用 |
+| `plugin-message-archive` | `media.present` → `media.use` | 一到就记下一条入站之后开始识别它的附件（不等）；归档入站时对同一条消息（同一个对象或它的展开拷贝）调 `processMessage`（命中一到就开始的那一次，没开始的从这里开始），不等它，落定之后补上描述；她发出的网址图片与视频记进历史之后，在后台调 `describeImage`（带 `background` 与会话）/ `describeVideo`（带会话）补描述（见 [plugin-message-archive](../plugins/plugin-message-archive.md)）；`uses optional:['media']` |
 | `plugin-agent` | `media.present` → `media.use.turnImages(msg, acceptsImages)`、`processMessage(msg, options?)` | 探测 media 是否在场：在场时当轮图片原样透传（交不交、什么形态由 media 的 `agent:llm:before` 中间件按看图方式定），缺席时自行兜底；开轮这一批里 `turnImages` 说要等的，归档之前带 `options.turn`（这一轮的回合 id 与主模型能不能看图）等描述写回；插进这一轮的只取不用等的，不在插入点等；看不了的把 `note` 接在交给模型的正文后面、记一条 error。这一轮要等的识别由 media 报成这一轮里的一步 |
 
 ---
@@ -297,7 +297,7 @@ export default definePlugin({
 几个要点：
 
 - **先看 `present`**：`plugin-message-archive`、`plugin-image-sender`、`plugin-file-reader` 都是先取 `media.present ? media.use : undefined`，再加 `if (!svc?.xxx)` 守卫，对照见 [§2](#_2-谁提供-谁消费)。
-- **只复用缓存、不触发识别**：对引用消息里的图，OneBot 适配器只调 `lookupDescription(url)`，未命中就保持 `[图片]` 占位，不会主动消耗 vision token。
+- **只复用缓存、不触发识别**：对引用消息里的图，OneBot 适配器只调 `lookupDescription(url, sessionId)`（按这个会话的后台识图模型与识图模型查），未命中就保持 `[图片]` 占位，不会主动消耗 vision token。
 - **错误边界**：`transcribe`/`describeVideo` 内部做了 try/catch，失败返回 `undefined` 或空串而非抛错，调用方按「空 = 降级」处理即可；例外是中止的转写（调用方给的 `signal` 断开，或 media 停用、停机），`transcribe` 抛中止原因，不当成转不出。`describeImage` 不同：识别结果为空时返回空串，带 `background` 的在关了生成描述或后台识图、看图方式是不识别、后台识图模型用不了时也返回空串（模型用不了的同一原因只告警一次），动图抽不出帧时按整图识别；不带 `background` 的在看图方式是不识别、识图模型用不了时抛出原因；识别过程出错（识别模型调用失败、图取不到等）时直接抛出，调用方需自行 try/catch。
 - **顺序识别更稳**：本地视觉模型多为单实例串行，`plugin-image-sender` 显式逐张识别而非并发，避免它们互相排队又同时超时。
 

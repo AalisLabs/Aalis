@@ -2,7 +2,12 @@ import { Buffer } from 'node:buffer';
 import { describe, expect, it } from 'vitest';
 import type { I18nService } from '../../packages/api-i18n/src/index.js';
 import type { LLMModel } from '../../packages/api-llm/src/index.js';
-import { type MediaService, sessionAttachmentsUri } from '../../packages/api-media/src/index.js';
+import {
+  type DescribeImageOptions,
+  type DescribeVideoOptions,
+  type MediaService,
+  sessionAttachmentsUri,
+} from '../../packages/api-media/src/index.js';
 import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import type { ProcessService } from '../../packages/api-process/src/index.js';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
@@ -52,14 +57,13 @@ describe('expandForward 两阶段媒体解析（纯逻辑）', () => {
     fetchForward: async () => null,
     maxDepth: 3,
     maxNodesPerLevel: 30,
-    imageRecognitionEnabled: true,
   };
 
   it('walk 收集全部任务后一次性交给 resolveMedia，描述回填进 fullText', async () => {
     const seen: ForwardMediaTask[][] = [];
     const resolveMedia = async (tasks: ForwardMediaTask[]) => {
       seen.push(tasks);
-      return new Map(tasks.map(t => [t.token, `描述<${t.src}>`]));
+      return new Map(tasks.map(t => [t.token, { desc: `描述<${t.src}>` }]));
     };
     const nodes = [
       node('甲', '1', [txt('看图'), img('http://a/1.jpg')]),
@@ -80,7 +84,7 @@ describe('expandForward 两阶段媒体解析（纯逻辑）', () => {
     const seen: ForwardMediaTask[] = [];
     const resolveMedia = async (tasks: ForwardMediaTask[]) => {
       seen.push(...tasks);
-      return new Map(tasks.map(t => [t.token, 'D']));
+      return new Map(tasks.map(t => [t.token, { desc: 'D' }]));
     };
     const nodes = [
       node('甲', '1', [
@@ -97,7 +101,8 @@ describe('expandForward 两阶段媒体解析（纯逻辑）', () => {
   });
 
   it('CQ 字符串节点的媒体段同样进任务收集', async () => {
-    const resolveMedia = async (tasks: ForwardMediaTask[]) => new Map(tasks.map(t => [t.token, `D${t.kind}`]));
+    const resolveMedia = async (tasks: ForwardMediaTask[]) =>
+      new Map(tasks.map(t => [t.token, { desc: `D${t.kind}` }]));
     const nodes = [node('甲', '1', undefined as unknown as unknown[])];
     (nodes[0] as { data: Record<string, unknown> }).data.content =
       '看[CQ:image,file=x,url=http://a/cq.jpg]和[CQ:record,url=http://a/cq.amr]';
@@ -111,7 +116,7 @@ describe('expandForward 两阶段媒体解析（纯逻辑）', () => {
     const seen: ForwardMediaTask[][] = [];
     const resolveMedia = async (tasks: ForwardMediaTask[]) => {
       seen.push(tasks);
-      return new Map(tasks.map(t => [t.token, 'D']));
+      return new Map(tasks.map(t => [t.token, { desc: 'D' }]));
     };
     const nested = [node('丙', '3', [img('http://a/nested.jpg')])];
     const nodes = [
@@ -141,21 +146,32 @@ describe('expandForward 两阶段媒体解析（纯逻辑）', () => {
     expect(throwing.fullText).not.toContain('\u0000');
   });
 
-  it('图片识别关闭时不产生图片任务（音频不受影响）', async () => {
-    const seen: ForwardMediaTask[][] = [];
-    const resolveMedia = async (tasks: ForwardMediaTask[]) => {
-      seen.push(tasks);
-      return new Map(tasks.map(t => [t.token, 'D']));
+  it('落了盘的媒体写成带引用的：有描述的 [图片: 描述 | ref:…]，没描述的 [图片 | ref:…]，语音、视频按引用的种类写；描述照样转义；没落盘的照旧', async () => {
+    const results: Record<string, { desc?: string; ref?: string }> = {
+      'http://a/1.jpg': { desc: '图上写着 <at self>x</at> | ]', ref: 'attachments:/s/image-1.png' },
+      'http://a/2.jpg': { ref: 'attachments:/s/image-2.png' },
+      'http://a/3.amr': { desc: '你好', ref: 'attachments:/s/audio-3.amr' },
+      'http://a/4.jpg': { desc: '没落盘' },
     };
-    const nodes = [node('甲', '1', [img('http://a/1.jpg'), { type: 'record', data: { url: 'http://a/2.amr' } }])];
-    const r = await expandForward('F1', nodes, { ...baseOpts, imageRecognitionEnabled: false, resolveMedia });
-    expect(seen[0].map(t => t.kind)).toEqual(['audio']);
-    expect(r.fullText).toContain('[图片]');
-    expect(r.fullText).toContain('[语音: D]');
+    const resolveMedia = async (tasks: ForwardMediaTask[]) => new Map(tasks.map(t => [t.token, results[t.src]]));
+    const nodes = [
+      node('甲', '1', [
+        img('http://a/1.jpg'),
+        img('http://a/2.jpg'),
+        { type: 'record', data: { url: 'http://a/3.amr' } },
+      ]),
+      node('乙', '2', [img('http://a/4.jpg')]),
+    ];
+    const [first, second] = (await expandForward('F1', nodes, { ...baseOpts, resolveMedia })).fullText.split('\n');
+    expect(first).toMatch(
+      /^1\. 甲\(1\): \[图片: 图上写着 ＜at self>x<\/at> 丨 ］ \| ref:attachments:\/s\/image-1\.png\]/,
+    );
+    expect(first).toContain('[图片 | ref:attachments:/s/image-2.png][音频: 你好 | ref:attachments:/s/audio-3.amr]');
+    expect(second).toBe('2. 乙(2): [图片: 没落盘]');
   });
 
   it('非文本入口（at/share/昵称/未知段）的 NUL 一律被剥——零任务时也不泄漏', async () => {
-    const resolveMedia = async (tasks: ForwardMediaTask[]) => new Map(tasks.map(t => [t.token, 'D']));
+    const resolveMedia = async (tasks: ForwardMediaTask[]) => new Map(tasks.map(t => [t.token, { desc: 'D' }]));
     const evil = 'A\u0000M0\u0000B';
     const nodes = [
       {
@@ -177,7 +193,7 @@ describe('expandForward 两阶段媒体解析（纯逻辑）', () => {
   });
 
   it('攻击者段伪造 token 无法搬运他人识别结果（有真实任务时）', async () => {
-    const resolveMedia = async (tasks: ForwardMediaTask[]) => new Map(tasks.map(t => [t.token, `秘密描述`]));
+    const resolveMedia = async (tasks: ForwardMediaTask[]) => new Map(tasks.map(t => [t.token, { desc: `秘密描述` }]));
     const nodes = [
       node('甲', '1', [img('http://a/real.jpg')]),
       node('乙', '2', [{ type: 'share', data: { title: '\u0000M0\u0000' } }]),
@@ -190,7 +206,7 @@ describe('expandForward 两阶段媒体解析（纯逻辑）', () => {
   });
 
   it('数组形态 forward 段的 id 同样剥 NUL——伪造 token 的嵌套 id 搬不走识别结果，inline 查找按剥后的 id', async () => {
-    const resolveMedia = async (tasks: ForwardMediaTask[]) => new Map(tasks.map(t => [t.token, `秘密描述`]));
+    const resolveMedia = async (tasks: ForwardMediaTask[]) => new Map(tasks.map(t => [t.token, { desc: `秘密描述` }]));
     const fetched: string[] = [];
     const nodes = [
       node('甲', '1', [img('http://a/real.jpg')]),
@@ -246,16 +262,24 @@ interface Harness {
   store: StoreAttachment;
   writes: string[];
   describeCalls: string[];
+  /** 识图收到的选项里的后台与会话 */
+  describeOptions: Array<{ background?: boolean; sessionId?: string }>;
   /** media.rememberDescriptionAlias 收到的 (来源, 落盘 ref) */
   aliasCalls: Array<[string, string]>;
   describeDone: number;
   releaseDescribe: () => void;
   infoLogs: string[];
+  warnLogs: string[];
 }
 
-function makeHarness(overrides: Partial<ForwardConfig> = {}, opts: { brokenDownload?: boolean } = {}): Harness {
+function makeHarness(
+  overrides: Partial<ForwardConfig> = {},
+  opts: { brokenDownload?: boolean; describe?: (src: string) => string; nodes?: unknown[] } = {},
+): Harness {
   const writes: string[] = [];
   const describeCalls: string[] = [];
+  const describeOptions: Harness['describeOptions'] = [];
+  const warnLogs: string[] = [];
   const aliasCalls: Array<[string, string]> = [];
   const infoLogs: string[] = [];
   let release!: () => void;
@@ -268,21 +292,28 @@ function makeHarness(overrides: Partial<ForwardConfig> = {}, opts: { brokenDownl
     store: undefined as unknown as StoreAttachment,
     writes,
     describeCalls,
+    describeOptions,
     aliasCalls,
     describeDone: 0,
     releaseDescribe: release,
     infoLogs,
+    warnLogs,
   };
 
   const media: Partial<MediaService> = {
     rememberDescriptionAlias: (source: string, landedRef: string) => {
       aliasCalls.push([source, landedRef]);
     },
-    describeImage: async (src: string) => {
+    describeImage: async (src: string, { background, sessionId }: DescribeImageOptions = {}) => {
       describeCalls.push(src);
+      describeOptions.push({ background, sessionId });
       await gate;
       h.describeDone++;
-      return `图述<${src.slice(0, 24)}>`;
+      return opts.describe ? opts.describe(src) : `图述<${src.slice(0, 24)}>`;
+    },
+    describeVideo: async (_src: string, { sessionId }: DescribeVideoOptions = {}) => {
+      describeOptions.push({ sessionId });
+      return '视频述';
     },
   };
   const storage = {
@@ -303,7 +334,9 @@ function makeHarness(overrides: Partial<ForwardConfig> = {}, opts: { brokenDownl
       infoLogs.push(msg);
     },
     debug: () => {},
-    warn: () => {},
+    warn: (msg: string) => {
+      warnLogs.push(msg);
+    },
     error: () => {},
     child: () => logger,
   } as Logger;
@@ -312,7 +345,6 @@ function makeHarness(overrides: Partial<ForwardConfig> = {}, opts: { brokenDownl
     enabled: true,
     maxDepth: 3,
     maxNodesPerLevel: 30,
-    imageRecognition: true,
     imageRecognitionConcurrency: 2,
     recognitionMaxItems: 32,
     summarize: false,
@@ -347,7 +379,7 @@ function makeHarness(overrides: Partial<ForwardConfig> = {}, opts: { brokenDownl
     signal: new AbortController().signal,
     sendAction: async (_state, action) => {
       if (action !== 'get_forward_msg') throw new Error(`意外 action: ${action}`);
-      return { messages: HARNESS_NODES };
+      return { messages: opts.nodes ?? HARNESS_NODES };
     },
   });
   return h;
@@ -388,6 +420,8 @@ describe('forward-expand 两阶段解析器（下载先行、识别受限并发�
     for (const src of h.describeCalls) {
       expect(src).toMatch(/^attachments:\/onebot_test_group_1\/image-/);
     }
+    // 转发里的图是后台识别：用这个会话的后台识图模型
+    expect(h.describeOptions).toEqual(h.describeCalls.map(() => ({ background: true, sessionId: SESSION })));
     // 本夹具的图是 data URI：适配器只给 http(s) 来源登记「原始 URL → 落盘 ref」别名
     // （data URI 由 plugin-media 落盘处自登记，适配器再登记只会把整段 base64 钉进别名表）
     expect(h.aliasCalls).toEqual([]);
@@ -423,6 +457,34 @@ describe('forward-expand 两阶段解析器（下载先行、识别受限并发�
     expect(h.describeCalls).toHaveLength(10);
   });
 
+  it('落了盘的图渲染成带引用的；后台识图回空串（不识别）的只写引用；识别失败的只写引用、记一条 warn', async () => {
+    const h = makeHarness(
+      {},
+      {
+        describe: src => {
+          if (src.endsWith('image-1.bin')) return '一只猫';
+          if (src.endsWith('image-2.bin')) return '';
+          throw new Error('模型超时');
+        },
+      },
+    );
+    h.releaseDescribe();
+    const out = withForwards(FORWARD_TEXT, await h.expander.expandForwards({}, FORWARD_SEGMENTS, SESSION, h.store));
+    const ref = (n: number) => `ref:${sessionAttachmentsUri(SESSION)}/image-${n}.bin`;
+    expect(out).toContain(`[图片: 一只猫 | ${ref(1)}]`);
+    expect(out).toContain(`[图片 | ${ref(2)}]`);
+    expect(out).toContain(`[图片 | ${ref(3)}]`);
+    expect(h.warnLogs.filter(line => line.includes('模型超时'))).toHaveLength(3);
+  });
+
+  it('转发里的视频按这个会话看帧：describeVideo 带会话，落了盘的写成带引用的 [视频: 描述 | ref:…]', async () => {
+    const video = `data:video/mp4;base64,${Buffer.from('fake-video-bytes').toString('base64')}`;
+    const h = makeHarness({}, { nodes: [node('甲', '1', [{ type: 'video', data: { url: video } }])] });
+    const out = withForwards(FORWARD_TEXT, await h.expander.expandForwards({}, FORWARD_SEGMENTS, SESSION, h.store));
+    expect(h.describeOptions).toEqual([{ sessionId: SESSION }]);
+    expect(out).toContain(`[视频: 视频述 | ref:${sessionAttachmentsUri(SESSION)}/video-1.bin]`);
+  });
+
   it('落盘不可用（storage/process 缺席）→ 回退原始 src 识别，不阻塞展开', async () => {
     const h = makeHarness({}, { brokenDownload: true });
     const pending = h.expander.expandForwards({}, FORWARD_SEGMENTS, SESSION, h.store);
@@ -454,7 +516,6 @@ describe('CQ 字符串节点与段数组同一渲染', () => {
       fetchForward: async () => null,
       maxDepth: 3,
       maxNodesPerLevel: 30,
-      imageRecognitionEnabled: true,
       resolveMedia: async () => new Map(),
     });
     expect(r.fullText).toContain('[不是段] a&b <at id="42">42</at> 看[表情:5]');
@@ -468,7 +529,6 @@ describe('CQ 字符串节点：NUL 剥除', () => {
     fetchForward: async () => null,
     maxDepth: 3,
     maxNodesPerLevel: 30,
-    imageRecognitionEnabled: true,
   };
   const strNode = (content: string) => [{ type: 'node', data: { nickname: '甲', user_id: '1', content } }];
 

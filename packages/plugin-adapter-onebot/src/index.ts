@@ -81,7 +81,6 @@ function parseForwardConfig(fwdRaw: ConfigOf<typeof configSchema>['forward']): F
     enabled: fwdRaw.enabled,
     maxDepth: Math.max(1, Math.floor(fwdRaw.maxDepth)),
     maxNodesPerLevel: Math.max(1, Math.floor(fwdRaw.maxNodesPerLevel)),
-    imageRecognition: fwdRaw.imageRecognition,
     imageRecognitionConcurrency: Math.max(1, Math.floor(fwdRaw.imageRecognitionConcurrency)),
     recognitionMaxItems: Math.max(0, Math.floor(fwdRaw.recognitionMaxItems)),
     summarize: fwdRaw.summarize,
@@ -197,12 +196,6 @@ const configSchema = defineConfig({
         label: t('maxNodesLabel'),
         default: 30,
         description: t('maxNodesDescription'),
-      },
-      imageRecognition: {
-        type: 'boolean',
-        label: t('imageRecognitionLabel'),
-        default: true,
-        description: t('imageRecognitionDescription'),
       },
       imageRecognitionConcurrency: {
         type: 'number',
@@ -1019,7 +1012,7 @@ function runAdapter(caps: Caps): void {
       const mediaSvc = media.present ? media.use : undefined;
       const describe = (seg: OneBotMessageSegment) => {
         if (seg.type !== 'image' || !mediaSvc || typeof seg.data.url !== 'string') return undefined;
-        const desc = lookupDescriptionByUrl(mediaSvc, seg.data.url);
+        const desc = lookupDescriptionByUrl(mediaSvc, seg.data.url, sessionId);
         return desc ? `[图片: ${escapeMarkup(desc)}]` : undefined;
       };
       let content = segmentsToText(segments, state.selfId, undefined, describe);

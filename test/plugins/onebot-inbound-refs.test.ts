@@ -162,8 +162,13 @@ async function boot(
   // 会话管理：入站用到的找或建与代号取替身；会话表里不给记录（与没有会话管理时一样，文件读取把读到的内容放进描述）
   host.provide.use(sessionManager, { ...roomsDouble(), getSession: () => undefined } as never);
   if (opts.fileReader) await app.plugins.register(fileReaderPlugin, {});
+  /** 查描述缓存时带的会话 */
+  const lookedUpIn: Array<string | undefined> = [];
   host.provide.use(media, {
-    lookupDescription: (url: string) => DESCRIPTIONS.get(url) ?? null,
+    lookupDescription: (url: string, sessionId?: string) => {
+      lookedUpIn.push(sessionId);
+      return DESCRIPTIONS.get(url) ?? null;
+    },
     rememberDescriptionAlias() {},
   } as never);
   const inbound: IncomingMessage[] = [];
@@ -181,6 +186,7 @@ async function boot(
   return {
     actions,
     inbound,
+    lookedUpIn,
     files,
     storageReads,
     externalReads,
@@ -259,7 +265,7 @@ describe('onebot 入站：引用写在消息段的位置', () => {
     expect(t.actions).not.toContain('get_record');
   });
 
-  it('引用消息里的图片按段查描述缓存：手打的「[图片]」不被填成那张图的描述', async () => {
+  it('引用消息里的图片按段、按这个会话查描述缓存：手打的「[图片]」不被填成那张图的描述', async () => {
     const t = await boot('v11', {
       get_msg: {
         message: [text('[图片]'), { type: 'image', data: { url: QUOTED_IMAGE } }],
@@ -269,6 +275,7 @@ describe('onebot 入站：引用写在消息段的位置', () => {
     });
     const msg = await groupMessage(t, [{ type: 'reply', data: { id: 777 } }, text('这是啥')]);
     expect(msg.replyTo?.content).toBe('[图片][图片: 一只猫]');
+    expect(t.lookedUpIn).toEqual([msg.sessionId]);
   });
 
   it('引用消息里的图片描述是模型写的字，写进正文前同样转义：描述里的 <at id> 不算 @ 了谁', async () => {

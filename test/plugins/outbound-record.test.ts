@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import { media, sessionAttachmentsUri } from '../../packages/api-media/src/index.js';
+import {
+  type DescribeImageOptions,
+  type DescribeVideoOptions,
+  media,
+  sessionAttachmentsUri,
+} from '../../packages/api-media/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { type SessionInfo, sessionManager } from '../../packages/api-session-manager/src/index.js';
@@ -72,15 +77,19 @@ async function setup(opts: SetupOptions = {}) {
     } as never);
   }
   const described: string[] = [];
+  /** 识别收到的选项里的后台与会话 */
+  const describedFor: Array<{ background?: boolean; sessionId?: string }> = [];
   if (opts.describe) {
     const describe = opts.describe;
     host.provide.use(media, {
-      describeImage: async (url: string, opts?: { signal?: AbortSignal }) => {
+      describeImage: async (url: string, opts?: DescribeImageOptions) => {
         described.push(url);
+        describedFor.push({ background: opts?.background, sessionId: opts?.sessionId });
         return describe(url, opts?.signal);
       },
-      describeVideo: async (url: string, opts?: { signal?: AbortSignal }) => {
+      describeVideo: async (url: string, opts?: DescribeVideoOptions) => {
         described.push(url);
+        describedFor.push({ sessionId: opts?.sessionId });
         return describe(url, opts?.signal);
       },
     } as never);
@@ -117,7 +126,7 @@ async function setup(opts: SetupOptions = {}) {
     archived.push(message);
   });
   const history = (sessionId: string) => host.memory.use.getHistory(sessionId, 50);
-  return { app, host, warns, described, archived, history, handlers };
+  return { app, host, warns, described, describedFor, archived, history, handlers };
 }
 
 /** 存档里记录的几样：role、kind、正文与元数据 */
@@ -211,6 +220,24 @@ describe('IM 房间的出站在送达之后记进历史', () => {
     const after = await history(ROOM);
     expect(after).toHaveLength(1);
     expect(after[0].timestamp).toBe(first.timestamp);
+  });
+
+  it('她发的图与视频补描述按后台识别、带这个会话：图带 background 与会话，视频带会话', async () => {
+    const { host, history, describedFor } = await setup({ describe: async () => '描述' });
+    await host.events.use.emit('outbound:message', {
+      sessionId: ROOM,
+      platform: 'onebot',
+      content: '',
+      source: 'agent',
+      attachments: [
+        { kind: 'image', data: 'https://example.invalid/bg.png' },
+        { kind: 'video', data: 'https://example.invalid/bg.mp4' },
+      ],
+    });
+    await vi.waitFor(async () =>
+      expect((await history(ROOM)).map(m => m.content?.includes('描述'))).toEqual([true, true]),
+    );
+    expect(describedFor).toEqual([{ background: true, sessionId: ROOM }, { sessionId: ROOM }]);
   });
 
   it.each([

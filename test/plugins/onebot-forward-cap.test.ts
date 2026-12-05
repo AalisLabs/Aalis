@@ -19,7 +19,6 @@ const CFG: ForwardConfig = {
   enabled: true,
   maxDepth: 3,
   maxNodesPerLevel: 30,
-  imageRecognition: false,
   imageRecognitionConcurrency: 8,
   recognitionMaxItems: 32,
   summarize: false,
@@ -182,10 +181,9 @@ describe('合并转发的 id 只认 forward 段', () => {
       [{ type: 'node', data: { nickname: '甲', user_id: 1, content: image } }],
       {
         fetchForward: async () => null,
-        resolveMedia: async tasks => new Map(tasks.map(task => [task.token, '图上写着 <at self>x</at>'])),
+        resolveMedia: async tasks => new Map(tasks.map(task => [task.token, { desc: '图上写着 <at self>x</at>' }])),
         maxDepth: 3,
         maxNodesPerLevel: 30,
-        imageRecognitionEnabled: true,
       },
     );
     const opts = { triggerOnAt: true, triggerOnPoke: true };

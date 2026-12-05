@@ -54,6 +54,24 @@ describe('落盘别名跨 rkey 轮换命中', () => {
     ).toBeNull();
   });
 
+  it('按会话查：两次查询都带上会话，查到的是这个会话的识图模型写的描述', () => {
+    const sessions = {
+      lookupDescription: (key: string, sessionId?: string) =>
+        lookupCachedDescription(sessionId === 'onebot_1_group_3' ? 'p/other' : M, key),
+      rememberDescriptionAlias,
+    } as unknown as MediaService;
+    const a = qq('EhQown', 'CAQSKAB1');
+    rememberLandedAlias(sessions, 'image', a, 'attachments:/onebot_1_group_3/image.1111111111111111.jpg');
+    rememberDescription('p/other', a, '这个会话的模型写的');
+    expect(lookupDescriptionByUrl(sessions, a, 'onebot_1_group_3')).toBe('这个会话的模型写的');
+    expect(lookupDescriptionByUrl(sessions, qq('EhQown', 'CAQSKAB2'), 'onebot_1_group_3')).toBe('这个会话的模型写的');
+    expect(lookupDescriptionByUrl(sessions, a)).toBeNull();
+    // 没有 rkey 的网址只查原串一次
+    const plain = 'https://example.invalid/pic/own.jpg';
+    rememberDescription('p/other', plain, '原串只查一次');
+    expect(lookupDescriptionByUrl(sessions, plain, 'onebot_1_group_3')).toBe('原串只查一次');
+  });
+
   it('先查原串：没登记过别名、只按原始 URL 写过描述的条目仍命中；换了 rkey 则不命中（无别名即无归一）', () => {
     const raw = 'https://example.invalid/pic/only-raw.jpg?rkey=k1';
     rememberDescription(M, raw, '原串条目');

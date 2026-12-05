@@ -4,8 +4,8 @@
  * 设计目标：让 agent 处理合并转发更接近"人类阅读"的方式：
  * - 进入对话上下文 / 历史归档的是一份摘要（信封），而非整块原文，
  *   避免长转发淹没真正对话；
- * - 内部图片走 media 服务转写为文字描述，保证多模态信息
- *   不在摘要里丢失；
+ * - 内部媒体存成这个会话的附件、经 media 服务的后台识别转写为文字描述，渲染时带引用，保证多模态信息
+ *   不在摘要里丢失、事后可按引用回看；
  * - 嵌套转发递归展开（带深度上限与已访问 id 集合防环），让摘要能反映
  *   多层结构；
  * - 完整原文仍保留在缓存与 memory metadata 中，agent 想看细节时通过
@@ -15,7 +15,12 @@
  * fetchForward / resolveMedia 两个能力函数。
  */
 
-import type { ForwardedChat, ForwardFacts } from '@aalis/schema-message';
+import {
+  ATTACHMENT_REF_KINDS,
+  type ForwardedChat,
+  type ForwardFacts,
+  formatAttachmentRef,
+} from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
 import type { OneBotMessageSegment, RenderedPart } from './types.js';
 import {
@@ -34,7 +39,7 @@ export interface ForwardLine {
   index: number;
   nickname: string;
   userId?: string;
-  /** 已替换图片为 [图片: 描述] / [图片] 的纯文本 */
+  /** 已替换媒体为 [图片: 描述 | ref:…] / [图片 | ref:…]（落了盘的）或 [图片: 描述] / [图片] 的纯文本 */
   text: string;
 }
 
@@ -57,6 +62,12 @@ export interface ExpandedForward {
   nested: string[];
 }
 
+/** 一个媒体项的解析结果：识别出的描述（没识别、识别失败的没有）与落盘的地址（没落盘的没有） */
+export interface ResolvedForwardMedia {
+  desc?: string;
+  ref?: string;
+}
+
 /** 转发内待识别的媒体项。walk 阶段只登记任务并在行文本里放 token，不做任何模型等待。 */
 export interface ForwardMediaTask {
   /** 行文本中的占位 token（NUL 包裹，聊天文本不可能撞上），解析完成后被替换 */
@@ -71,23 +82,21 @@ export interface ForwardExpandOptions {
   fetchForward: (id: string) => Promise<unknown | null>;
   /**
    * 两阶段媒体解析：结构遍历（含嵌套抓取）完成后，把收集到的全部任务一次性交给
-   * resolveMedia，由注入方决定下载与识别的并发、上限与降级。返回 token→描述；
-   * 缺席或 undefined 的 token 渲染为占位符。缺省时全部媒体按占位符渲染。
+   * resolveMedia，由注入方决定下载与识别的并发、上限与降级。返回 token→解析结果：落了盘的渲染成带引用的
+   * 附件占位，没落盘的写描述或占位符；缺席或 undefined 的 token 渲染为占位符。缺省时全部媒体按占位符渲染。
    *
    * 之所以不做「遍历中内联识别」：节点串行渲染会把「取媒体源」排到前面所有识别
    * 之后——QQ 媒体 URL 的 rkey 短时效，排到即已过期（实测 61 图连环 400 的风暴）。
    * 遍历与识别解耦后，注入方能在展开瞬间趁 URL 新鲜先落盘。
    */
-  resolveMedia?: (tasks: ForwardMediaTask[]) => Promise<Map<string, string | undefined>>;
+  resolveMedia?: (tasks: ForwardMediaTask[]) => Promise<Map<string, ResolvedForwardMedia | undefined>>;
   /** 嵌套展开深度上限（顶层为 1） */
   maxDepth: number;
   /** 单层节点数上限 */
   maxNodesPerLevel: number;
-  /** 是否启用图片识别（音频、视频识别随 resolveMedia 在场而启用） */
-  imageRecognitionEnabled: boolean;
 }
 
-/** 各媒体类的占位符与识别成功时的包装 */
+/** 各媒体类没落盘时的占位符与识别成功时的包装 */
 const MEDIA_LABEL: Record<ForwardMediaTask['kind'], { placeholder: string; prefix: string; suffix: string }> = {
   image: { placeholder: '[图片]', prefix: '[图片: ', suffix: ']' },
   audio: { placeholder: '[语音]', prefix: '[语音: ', suffix: ']' },
@@ -211,13 +220,8 @@ export async function expandForward(
 
   // 媒体两阶段：walk 只登记任务放 token，遍历完成后统一交 resolveMedia 再回填。
   const tasks: ForwardMediaTask[] = [];
-  const kindEnabled: Record<ForwardMediaTask['kind'], boolean> = {
-    image: opts.imageRecognitionEnabled && !!opts.resolveMedia,
-    audio: !!opts.resolveMedia,
-    video: !!opts.resolveMedia,
-  };
   const collect: MediaCollector = (kind, src) => {
-    if (!src || !kindEnabled[kind]) return MEDIA_LABEL[kind].placeholder;
+    if (!src || !opts.resolveMedia) return MEDIA_LABEL[kind].placeholder;
     const token = `\u0000M${tasks.length}\u0000`;
     tasks.push({ token, kind, src });
     return token;
@@ -289,7 +293,7 @@ export async function expandForward(
   // 媒体解析回填：遍历已完成、全部任务在手，一次性交给注入方（下载先行、识别受限并发）。
   // resolveMedia 整体失败按「全部未识别」处理，占位符兜底，不让展开本身失败。
   if (tasks.length > 0) {
-    let resolved = new Map<string, string | undefined>();
+    let resolved = new Map<string, ResolvedForwardMedia | undefined>();
     if (opts.resolveMedia) {
       try {
         // 返回值形态失约（非 Map）与抛错同罪同罚：占位符兜底，不让展开失败
@@ -308,9 +312,11 @@ export async function expandForward(
         const task = byToken.get(tok);
         if (!task) return '';
         // 描述是识别模型写的字（图上写着什么就可能写出什么），与用户写的字同样转义
-        const desc = resolved.get(tok)?.trim();
+        const { desc, ref } = resolved.get(tok) ?? {};
+        const text = desc?.trim() ? escapeMarkup(desc.trim()) : undefined;
+        if (ref) return formatAttachmentRef({ kind: ATTACHMENT_REF_KINDS[task.kind], desc: text, ref });
         const label = MEDIA_LABEL[task.kind];
-        return desc ? `${label.prefix}${escapeMarkup(desc)}${label.suffix}` : label.placeholder;
+        return text ? `${label.prefix}${text}${label.suffix}` : label.placeholder;
       });
     }
   }

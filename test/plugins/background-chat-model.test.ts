@@ -140,7 +140,6 @@ describe('QQ 转发摘要', () => {
     enabled: true,
     maxDepth: 3,
     maxNodesPerLevel: 30,
-    imageRecognition: false,
     imageRecognitionConcurrency: 1,
     recognitionMaxItems: 0,
     summarize: true,

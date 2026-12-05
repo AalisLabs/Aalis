@@ -77,7 +77,6 @@ function harness(
       enabled: true,
       maxDepth: 3,
       maxNodesPerLevel: 30,
-      imageRecognition: true,
       imageRecognitionConcurrency: 3,
       recognitionMaxItems: 0,
       summarize: false,

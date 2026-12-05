@@ -41,10 +41,13 @@ export function rememberLandedAlias(
   if (stripped !== source) media.rememberDescriptionAlias(stripped, landedRef);
 }
 
-/** 按原始 URL 查描述：先原串，再剥 rkey 后的键（rkey 轮换后 get_msg 给的是另一条串）。 */
-export function lookupDescriptionByUrl(media: MediaService, url: string): string | null {
-  const direct = media.lookupDescription(url);
+/**
+ * 按原始 URL 查描述：先原串，再剥 rkey 后的键（rkey 轮换后 get_msg 给的是另一条串）。按图片所在的会话查（它的识图模型写的描述），
+ * 不给时按全局层
+ */
+export function lookupDescriptionByUrl(media: MediaService, url: string, sessionId?: string): string | null {
+  const direct = media.lookupDescription(url, sessionId);
   if (direct) return direct;
   const stripped = stripRkey(url);
-  return stripped !== url ? media.lookupDescription(stripped) : null;
+  return stripped !== url ? media.lookupDescription(stripped, sessionId) : null;
 }

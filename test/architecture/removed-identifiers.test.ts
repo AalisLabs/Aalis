@@ -118,6 +118,7 @@ const REMOVED: Array<[string, string]> = [
   ['agent.historyLimit', '对话代理按运行态配置读历史条数的写法：historyLimit 是可按会话覆盖的字段，经读取器读'],
   ['registerProcessor', '媒体服务登记外部识别处理器：识图只用看图设置里选的、模型服务登记了看图能力的模型'],
   ['DescribeOptions', '媒体服务按附件种类自动选处理器的批量识别 describe 与它的选项'],
+  ['imageRecognitionEnabled', 'OneBot 合并转发展开里图片识别的单独开关：转发里的图按媒体服务的后台识别与看图设置'],
   ['RoomAudience', '会话的受众（按会话 id 推出），由聊天窗口 originChat 的类型名与多方标记取代'],
   ['AUDIENCE_NAMES', '白纸插件里受众条目的称呼，由层表的称呼加平台与类型名取代'],
   ['resolveSessionOrigin', '按会话 id 推出出生平台与受众，由会话记下的出生平台与聊天窗口取代'],

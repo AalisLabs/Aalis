@@ -8,7 +8,7 @@ import type { StorageService } from '@aalis/api-storage';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { type ForwardedChat, forwardPlaceholder } from '@aalis/schema-message';
 import { cacheOneAttachment, type StoreAttachment } from './attachment-cache.js';
-import type { ExpandedForward, ForwardMediaTask } from './forward.js';
+import type { ExpandedForward, ForwardMediaTask, ResolvedForwardMedia } from './forward.js';
 import { expandForward, forwardedChat, participantsForModel } from './forward.js';
 import { rememberLandedAlias } from './media-alias.js';
 import { t } from './texts.js';
@@ -49,7 +49,6 @@ export interface ForwardConfig {
   enabled: boolean;
   maxDepth: number;
   maxNodesPerLevel: number;
-  imageRecognition: boolean;
   /** 同一条消息的转发展开内媒体识别（图片/语音/视频）并发上限。默认 8。 */
   imageRecognitionConcurrency: number;
   /** 单条合并转发内媒体识别数量上限（图片/语音/视频合计，超出的以占位符保留）。0=不限。默认 32。 */
@@ -392,20 +391,22 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
    *
    * 阶段一：全部任务并发落盘（下载信号量），趁展开瞬间 URL 尚新鲜——QQ 媒体 URL 的
    * rkey 短时效，识别队列可能排几分钟到几小时，旧结构「排到才取 URL」实测成批 400。
-   * 落盘失败回退原始 src（旧行为，识别侧自行再试）。
+   * 落盘失败回退原始 src（识别侧自行再试），渲染时不带引用。
    * 阶段二：模型识别（识别信号量 = imageRecognitionConcurrency，本机视觉产能有限，
-   * 转发批量识别是后台工作，靠低并发给实时入站识别让行）。
+   * 转发批量识别是后台工作，靠低并发给实时入站识别让行）。图与视频的画面按 media 的后台识别（这个会话的后台识图模型，
+   * 关了生成描述、后台识图或看图方式不识别时不识别、只写引用）；识别失败的只写引用、记一条 warn。
    * 单条转发识别数量受 recognitionMaxItems 截断，超出项保持占位符。
    */
   function createMediaResolver(
     store: StoreAttachment,
     mediaSvc: MediaService,
     concurrency: number,
-  ): (tasks: ForwardMediaTask[]) => Promise<Map<string, string | undefined>> {
+    sessionId: string,
+  ): (tasks: ForwardMediaTask[]) => Promise<Map<string, ResolvedForwardMedia>> {
     // 全身 try：任何单点异常（含服务解析）都只降级本项为原始 src，绝不让整批 Promise.all 崩掉
-    const download = createConcurrencyLimited(async (task: ForwardMediaTask): Promise<string> => {
+    const download = createConcurrencyLimited(async (task: ForwardMediaTask): Promise<string | null> => {
       try {
-        if (!processService.present) return task.src;
+        if (!processService.present) return null;
         const proc = processService.use;
         const local = await cacheOneAttachment(
           storage,
@@ -422,23 +423,24 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
         // 落盘成功即登记「原始 URL → 落盘 ref」描述缓存别名：识别阶段按落盘 ref 写入的
         // 描述，此后经原始 URL（引用消息手里只有它）也查得到。
         if (local) rememberLandedAlias(mediaSvc, task.kind, task.src, local);
-        return local ?? task.src;
+        return local;
       } catch {
-        return task.src;
+        return null;
       }
     }, MEDIA_DOWNLOAD_CONCURRENCY);
 
     const recognize = createConcurrencyLimited(
       async (input: { kind: ForwardMediaTask['kind']; src: string }): Promise<string | undefined> => {
-        if (input.kind === 'image') return await mediaSvc.describeImage(input.src, { signal });
+        if (input.kind === 'image')
+          return await mediaSvc.describeImage(input.src, { background: true, sessionId, signal });
         if (input.kind === 'audio') return await mediaSvc.transcribe({ kind: 'audio', data: input.src }, { signal });
-        return (await mediaSvc.describeVideo(input.src, { signal })) || undefined;
+        return await mediaSvc.describeVideo(input.src, { sessionId, signal });
       },
       concurrency,
     );
 
-    return async (tasks: ForwardMediaTask[]): Promise<Map<string, string | undefined>> => {
-      const results = new Map<string, string | undefined>();
+    return async (tasks: ForwardMediaTask[]): Promise<Map<string, ResolvedForwardMedia>> => {
+      const results = new Map<string, ResolvedForwardMedia>();
       const cap = forwardCfg.recognitionMaxItems;
       const active = cap > 0 ? tasks.slice(0, cap) : tasks;
       if (active.length < tasks.length) {
@@ -448,11 +450,17 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
       }
       await Promise.all(
         active.map(async task => {
-          const src = await download(task);
+          const ref = (await download(task)) ?? undefined;
           try {
-            results.set(task.token, await recognize({ kind: task.kind, src }));
-          } catch {
-            results.set(task.token, undefined);
+            results.set(task.token, { desc: await recognize({ kind: task.kind, src: ref ?? task.src }), ref });
+          } catch (err) {
+            // 随停用中止的不是识别失败：不告警
+            if (!signal.aborted) {
+              logger.warn(
+                `合并转发里的媒体没识别出来 [${task.kind}]: ${err instanceof Error ? err.message : String(err)}（session=${sessionId}）`,
+              );
+            }
+            results.set(task.token, { ref });
           }
         }),
       );
@@ -489,7 +497,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
 
     const mediaSvc = media.present ? media.use : undefined;
     const concurrency = Math.max(1, forwardCfg.imageRecognitionConcurrency);
-    const resolveMedia = mediaSvc ? createMediaResolver(store, mediaSvc, concurrency) : undefined;
+    const resolveMedia = mediaSvc ? createMediaResolver(store, mediaSvc, concurrency, sessionId) : undefined;
 
     // 多 forward id 并行展开：串行 for 会让第二条转发的「取源+落盘」排在第一条的
     // 识别队列之后——正是两阶段化要消灭的事故形状（探针实证）。id 互相独立
@@ -521,7 +529,6 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
             resolveMedia,
             maxDepth: forwardCfg.maxDepth,
             maxNodesPerLevel: forwardCfg.maxNodesPerLevel,
-            imageRecognitionEnabled: forwardCfg.imageRecognition,
           });
           // 途中停用时识别不到的媒体已写成占位：半截的展开不当结果交出，也不进缓存
           signal.throwIfAborted();

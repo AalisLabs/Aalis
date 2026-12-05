@@ -36,7 +36,6 @@ const CFG: ForwardConfig = {
   enabled: true,
   maxDepth: 3,
   maxNodesPerLevel: 30,
-  imageRecognition: true,
   imageRecognitionConcurrency: 2,
   recognitionMaxItems: 32,
   summarize: false,
@@ -125,6 +124,6 @@ describe('合并转发媒体落盘按 URI 路由（真实 storage-local 多根�
     expect(described[0]).toMatch(/^attachments:\/onebot_t_group_1\/image\.[0-9a-f]{16}\.png$/);
     expect(readdirSync(join(base, 'attachments', 'onebot_t_group_1'))).toContain(described[0].split('/').pop());
     expect(existsSync(join(base, 'workspace', 'onebot_t_group_1'))).toBe(false);
-    expect(out).toContain('[图片: 述]');
+    expect(out).toContain(`[图片: 述 | ref:${described[0]}]`);
   });
 });

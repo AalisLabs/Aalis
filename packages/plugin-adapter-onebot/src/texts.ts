@@ -47,15 +47,14 @@ const SOURCE = {
   patternTab: '⇥ 制表符 (\\t)',
   patternSpace: '␣ 空格',
   forwardLabel: '合并转发处理',
-  forwardDescription: '收到 <forward> 消息时如何展开、是否调用图像识别、是否调用模型生成摘要',
+  forwardDescription:
+    '收到 <forward> 消息时如何展开、是否调用模型生成摘要。里面的图、语音与视频存成这个会话的附件，图按多模态媒体识别的看图设置在后台识别',
   forwardEnabledLabel: '启用自动展开',
   forwardEnabledDescription: '关闭后保留原始占位符，由模型自行决定是否调工具读取。',
   forwardMaxDepthLabel: '嵌套深度上限',
   forwardMaxDepthDescription: '递归展开嵌套合并转发的最大层数（顶层=1）。',
   maxNodesLabel: '单层节点上限',
   maxNodesDescription: '每层最多展开多少条节点。超过部分会被截断。',
-  imageRecognitionLabel: '识别内部图片',
-  imageRecognitionDescription: '把转发内的图片送入 media 服务转写为文字描述。需要该服务可用。',
   concurrencyLabel: '媒体识别并发上限',
   concurrencyDescription:
     '展开一条消息里的合并转发时，同时进行的媒体识别（图片、语音、视频）任务数。本地部署的模型建议设 1-2。',

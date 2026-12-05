@@ -342,6 +342,7 @@ function createArchiveService(
 
   /**
    * 她发的网址图片与视频记完之后补描述：识图拿到描述就按时间戳把这一条的正文换成带描述的，改到了发 memory:messages-rewritten。
+   * 是后台识别：按这个会话的后台识图模型，媒体服务不识别（关了生成描述或后台识图、看图方式不识别、模型用不了）时回空串、不补。
    * 记忆后端不支持按时间戳改或媒体服务不在时不补；识图超时或失败记一条 warn，这一条保持不带描述
    */
   async function describeLater(
@@ -355,7 +356,9 @@ function createArchiveService(
     // 补描述是本插件自己发起的：识别接本插件这次激活的信号，停用、停机时随之停下；时限同样交给识别
     const desc = (
       await describeWithin(DESCRIBE_TIMEOUT_MS[kind], lifecycle.use.signal, signal =>
-        kind === 'image' ? service.describeImage(url, { signal }) : service.describeVideo(url, { signal }),
+        kind === 'image'
+          ? service.describeImage(url, { background: true, sessionId, signal })
+          : service.describeVideo(url, { sessionId, signal }),
       )
     ).trim();
     if (!desc) return;
