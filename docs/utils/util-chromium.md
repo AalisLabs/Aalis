@@ -1,6 +1,6 @@
 # util-chromium — 启动 Chromium
 
-`@aalis/util-chromium` 是浏览器工具（[plugin-tool-browser](../plugins/plugin-tool-browser.md)）与绘图（[plugin-draw](../plugins/plugin-draw.md)）共用的 Chromium 启动器，另提供绘图用的离线渲染 `OfflineRenderer`。它直接调用或构造，不登记服务。puppeteer 只由本包依赖，且在真要启动浏览器时才加载。
+`@aalis/util-chromium` 是浏览器工具（[plugin-tool-browser](../plugins/plugin-tool-browser.md)）与绘图（[plugin-draw](../plugins/plugin-draw.md)）共用的 Chromium 启动器与浏览器持有者 `BrowserHolder`，另提供绘图用的离线渲染 `OfflineRenderer`。它直接调用或构造，不登记服务。puppeteer 只由本包依赖，且在真要启动浏览器时才加载。
 
 ## 启动器
 
@@ -29,10 +29,20 @@
 
 命令行由调用方经自己的进程服务跑：`installBundledChrome` 交出参数、环境与时限，调用方须在时限到时停掉它，退出码不为 0 时抛错，正常时交回 stdout。
 
+## 浏览器持有者
+
+`BrowserHolder` 管按需启动的那一个 Chromium 的换代，浏览器工具与离线渲染共用。构造时给 `launch`（启动新的一代，启动参数与失败时的报错归调用方）、停用信号 `signal`、停用之后报的错的消息 `stoppedMessage`、可选的 `onRetire`（清掉挂在上一代上的东西，如页面表）与记告警的 `logger`：
+
+- `get()` 取浏览器：手上的这一代连着就交出它，否则启动新的一代；并发的取用共用同一次启动。启动失败（没停用）原样交出 `launch` 的报错，下次取用重新启动。
+- 判活：浏览器自己断开（进程崩溃、被杀）时当场换代，记一条告警；手上的已断开而断开事件还没到的，取用时照样换代。
+- 停用：判定只看 `signal`，调用方在停用开始时断开它（浏览器工具交插件这次激活的信号，离线渲染交自己在 `dispose()` 开头断开的；同一个信号也交给 `launchChromium`，正在启动的浏览器随之强杀）。断开之后 `get()` 以 `stoppedMessage` 失败，不再启动，手上连着的也不交出；启动途中断开的，启动失败时报停用、不报成启动失败，启动完成的随即关掉、不交出。
+- 换代：`retire(browser)` 换下当前这一代：先调 `onRetire`，再照 `closeChromium` 关它（不等关闭落定），回 `true`；`browser` 不是当前这一代（已被换下的旧一代、它迟到的断开事件）时什么都不做，回 `false`。新的一代开始启动之前同样调 `onRetire`：换下之后才落进表里、仍挂在旧一代上的一并清掉。`current` 是手上的这一代（还没启动、已被换下或在启动时为 `null`）。
+- 清理：`dispose()` 在 `signal` 断开之后调，等在途的启动落定，关手上的这一代，等它与换代发起的关闭都落定；不调 `onRetire`。
+
 ## 离线渲染
 
 `OfflineRenderer` 供绘图使用。构造时给 `sandbox`：为真时带 Chromium 沙箱启动，启动失败就报错，不回落到不带沙箱；为假时以 `--no-sandbox --disable-setuid-sandbox` 启动。绘图按自己的配置 `sandbox` 传，默认为假。浏览器无法启动时抛 `RenderUnavailableError`（Chromium 本身启动失败时 `cause` 是 `ChromiumLaunchError`；还没启动就失败时（要启动的可执行文件不在、建不了用户数据目录）消息写「启动 Chromium 之前出错」，`cause` 是 `ChromiumSetupError`；puppeteer 加载失败时消息写「加载 puppeteer 失败」，puppeteer 的配置用不了时写「puppeteer 的配置用不了」）。可设置浏览器路径、无头模式、并发数、空闲关停时间和步骤超时。
 
-`renderPng` 接收入口 URL、精确的资源映射、视口、截图区域和取消信号。JavaScript 关闭，每次建立独立浏览器上下文；资源映射之外的网络请求被拦截，启动参数再把漏过的连接送往本机死端口。`renderFrames` 用于受控动画采样。使用结束须调用 `dispose()`；步骤超时会淘汰可能卡住的浏览器实例。`dispose()`、步骤超时换代与空闲关停都照 `closeChromium` 关浏览器，`dispose()` 等这几处发起的关闭都落定；`dispose()` 时浏览器还在启动的（含浏览器进程退出之后重新启动的），经 `launchChromium` 的 `signal` 强杀正在启动的浏览器、等它的用户数据目录删完才落定，在等的渲染报「离线渲染已停用」。
+`renderPng` 接收入口 URL、精确的资源映射、视口、截图区域和取消信号。JavaScript 关闭，每次建立独立浏览器上下文；资源映射之外的网络请求被拦截，启动参数再把漏过的连接送往本机死端口。`renderFrames` 用于受控动画采样。使用结束须调用 `dispose()`；步骤超时会淘汰可能卡住的浏览器实例。浏览器的换代归 `BrowserHolder`：`dispose()`、步骤超时换代、空闲关停与浏览器自己断开都照 `closeChromium` 关浏览器，`dispose()` 等这几处发起的关闭都落定；`dispose()` 时浏览器还在启动的（含浏览器进程退出之后重新启动的），经 `launchChromium` 的 `signal` 强杀正在启动的浏览器、等它的用户数据目录删完才落定，启动完成时已经 `dispose()` 的随即关掉、不交给渲染，在等的渲染都报「离线渲染已停用」。
 
 这是一项渲染能力，不是对任意 HTML 的安全证明。渲染失败不能视为“文件没有内容”。

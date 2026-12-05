@@ -22,6 +22,7 @@ vi.mock('../../packages/util-chromium/src/launch.js', async importOriginal => ({
     };
     return {
       connected: true,
+      on: () => {},
       createBrowserContext: async () => ({ newPage: async () => page, close: async () => {} }),
       close: async () => {
         browser.closes++;

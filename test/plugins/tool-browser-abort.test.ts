@@ -36,7 +36,7 @@ import { settledFlag, within } from '../helpers/settling.js';
 // （第一个页面开出来）、还没交出时停用的，这一代关掉，发起启动的调用同样报已停用。启动器强杀卡在握手或等第一个页面的浏览器、
 // 以停下的原因失败，由 test/utils/util-chromium-stop.test.ts 用真的 puppeteer 与真进程守；下载途中停用、调用报已停用，由 tool-browser-chrome-download.test.ts 守。
 // 关浏览器（插件停用、截图超时换代、启动完成还没交出时被停用、浏览器自己断开）：先体面关，宽限内没关完就强杀浏览器进程；defaultTimeout 为 0
-// （不设时限）时也不一直等；停用等这一代发起的关闭都落定。
+// （不设时限）时也不一直等；停用等这一代发起的关闭都落定。手上的这一代已断开而断开事件没到的，重新启动之前同样照这样收掉。
 // puppeteer 换成替身（按 util-chromium 的依赖路径 mock）：发给页面的每一步都记下来；一直不返回的步骤等用例放行，或在页面关掉
 // 时失败（puppeteer 里页面的会话断开时未返回的命令随之失败），截图期间关页面要等同一上下文里的截图做完（同 puppeteer），关不掉
 // 的浏览器在进程被杀之后关闭才落定。网络服务默认直连，只用来给启动参数里的本机代理；defaultTimeout 除截图超时换代那一条外一律为 0，卡住的操作没有别的时限。
@@ -860,6 +860,17 @@ describe('停用与这一代在途的启动、关闭', () => {
     await expect(within(stopping, 300)).rejects.toThrow('300ms 内未落定');
     closing.resolve();
     await within(stopping, 500);
+    expect(fake.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('手上的这一代已断开、断开事件没到：重新启动之前照关浏览器的做法收掉它', async () => {
+    const { open } = await start();
+    await open();
+    const first = (await fake.launch.mock.results[0].value) as { connected: boolean };
+    first.connected = false;
+    await open();
+
+    expect(fake.launch).toHaveBeenCalledTimes(2);
     expect(fake.close).toHaveBeenCalledTimes(1);
   });
 });

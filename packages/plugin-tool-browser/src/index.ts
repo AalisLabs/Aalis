@@ -20,10 +20,10 @@ import {
   abortable,
   type Browser,
   type BrowserContext,
+  BrowserHolder,
   bundledChromeInstallCommand,
   bundledChromePath,
   ChromiumLaunchError,
-  closeChromium,
   installBundledChrome,
   launchChromium,
   type Page,
@@ -150,10 +150,6 @@ function runBrowserTools(caps: Caps): void {
   const logger = caps.logger.use.child('browser');
   const proc = caps.proc.use;
 
-  let browser: Browser | null = null;
-  let launching: Promise<Browser> | null = null;
-  /** 这一代插件发起、还没落定的关浏览器（启动完成还没交出时被停用、截图超时换代、浏览器自己断开、停用）：停用等它们落定 */
-  const closing = new Set<Promise<void>>();
   const pages = new Map<string, PageSlot>();
   /**
    * 各根会话的浏览器上下文：登录态（cookie、localStorage、缓存）归它，它的页面都开在里面。按需建，同一会话并发的首次开页
@@ -330,25 +326,21 @@ function runBrowserTools(caps: Caps): void {
     logger.info('Chrome 下载完成');
   }
 
-  function ensureBrowser(): Promise<Browser> {
-    // 只判句柄非空不够：Chromium 崩溃/被杀后句柄常驻，所有 browser_* 会永久失效到插件重载
-    if (browser?.connected) return Promise.resolve(browser);
-    // 单飞：并发的调用共用同一次启动，不各启动一个 Chromium（后赋值的会盖掉前一个，前一个就没人关了）
-    launching ??= launchBrowser().finally(() => {
-      launching = null;
-    });
-    return launching;
-  }
+  // 浏览器的单飞启动、判活、停用后拒起、换代与清理归持有者（见 util-chromium 的 holder.ts），停用判定看这次激活的信号
+  const holder = new BrowserHolder({
+    launch: launchBrowser,
+    signal: lifecycle.use.signal,
+    stoppedMessage: '浏览器工具已停用',
+    // 换代时页面表与各会话的上下文一起清：否则列出的是已经不存在的死页面，开页也会落到旧浏览器的上下文上
+    onRetire: () => {
+      pages.clear();
+      contexts.clear();
+      browserPage.invalidate();
+    },
+    logger,
+  });
 
   async function launchBrowser(): Promise<Browser> {
-    // 停用后才到的调用不再启动浏览器：onDispose 已经收过尾，这时启动的东西没人关
-    if (lifecycle.use.signal.aborted) throw new Error('浏览器工具已停用');
-    // 重新启动时页面表与各会话的上下文一起清，否则列出的是已经不存在的死页面，开页也会落到旧浏览器的上下文上
-    browser = null;
-    pages.clear();
-    contexts.clear();
-    browserPage.invalidate();
-    let instance: Browser;
     try {
       // 每次启动都经网络服务给本实例的本机代理联网：目标按出口策略判，判过的按本实例的出口转出。取不到代理地址（出口没有
       // 定义、出口策略写错）时不启动浏览器
@@ -357,7 +349,7 @@ function runBrowserTools(caps: Caps): void {
         await ensureChrome();
       }
       // 信号、管道与沙箱参数由共用启动器给，浏览器在插件停用时关；启动途中停用时启动器强杀正在启动的浏览器
-      instance = await launchChromium({
+      const instance = await launchChromium({
         headless: config.headless,
         executablePath: config.executablePath,
         viewport: { width: config.viewportWidth, height: config.viewportHeight },
@@ -375,9 +367,11 @@ function runBrowserTools(caps: Caps): void {
         signal: lifecycle.use.signal,
         logger,
       });
+      logger.info('浏览器已启动');
+      return instance;
     } catch (err) {
-      // 下载 Chrome 或启动途中插件被停用（下载随之中止，正在启动的浏览器被强杀）：不当成启动失败
-      if (lifecycle.use.signal.aborted) throw new Error('浏览器工具已停用');
+      // 下载 Chrome 或启动途中插件被停用（下载随之中止，正在启动的浏览器被强杀）：不当成启动失败，持有者改报停用
+      if (lifecycle.use.signal.aborted) throw err;
       const msg = err instanceof Error ? err.message : String(err);
       logger.error(`启动浏览器失败: ${msg}`);
       // 只在带沙箱而 Chromium 本身启动失败时提沙箱。不附安装 Chrome 的命令：启动失败的原因不止没装，自带的没装时启动器的
@@ -388,45 +382,14 @@ function runBrowserTools(caps: Caps): void {
           : '';
       throw new Error(`浏览器启动失败: ${msg}${sandboxHint}`);
     }
-    // 启动完成、还没交出时插件被停用：这一代在这里关掉，不交给发起启动的调用。不等关闭落定：关闭记在 closing 里，onDispose
-    // 等这次启动落定之后等它
-    if (lifecycle.use.signal.aborted) {
-      closeBrowser(instance);
-      throw new Error('浏览器工具已停用');
-    }
-    browser = instance;
-    instance.on('disconnected', () => retireBrowser(instance, '浏览器断开'));
-    logger.info('浏览器已启动');
-    return browser;
-  }
-
-  /**
-   * 关掉这一代浏览器，不等关闭落定（停用时等），页面表一起清，下次调用重新启动。一直未返回的 CDP 调用随连接断开失败，它们
-   * 持有的锁随之释放。浏览器自己断开（进程崩溃、被杀）的这一代也经这里：只从手上摘掉的话，删它的用户数据目录没有人等，宿主
-   * 随即退出时目录留在临时目录里
-   */
-  function retireBrowser(instance: Browser, reason: string): void {
-    // 已不是当前这一代（崩溃后已重启、已被关掉；迟到的旧实例的断开事件）：它的页面已不在表里，关闭也不归这里
-    if (browser !== instance) return;
-    browser = null;
-    pages.clear();
-    contexts.clear();
-    browserPage.invalidate();
-    logger.warn(`${reason}，关闭这一代浏览器，下次调用时重新启动`);
-    closeBrowser(instance);
-  }
-
-  /** 照 closeChromium 关（关不掉的宽限后强杀），记进 closing 直到落定 */
-  function closeBrowser(instance: Browser): void {
-    const done = closeChromium(instance).finally(() => closing.delete(done));
-    closing.add(done);
   }
 
   /**
    * 截图（含切前台与找元素）的时限，取 defaultTimeout；为 0 时不设时限，与 puppeteer 对 0 的约定一致。
    * 截图卡住（如渲染进程卡死）时底层调用一直未返回，并持有这一页所在上下文（每个根会话一个）的截图锁，同一上下文里开新页、
    * 关页面与别的截图都排在它后面；渲染进程卡死时，同一个浏览器里别的上下文发出的截图命令也不返回（离线渲染上实测，见
-   * util-chromium 的 engine.ts）。所以时限一到就关掉这一代浏览器，而不只是让这次调用先失败
+   * util-chromium 的 engine.ts）。所以时限一到就关掉这一代浏览器（不等关闭落定，停用时等；一直未返回的 CDP 调用随连接断开
+   * 失败，它们持有的锁随之释放），而不只是让这次调用先失败。已不是当前这一代的（崩溃后已重启、已被关掉），关闭不归这里
    */
   async function withScreenshotTimeout<T>(slot: PageSlot, capture: Promise<T>): Promise<T> {
     if (!config.defaultTimeout) return capture;
@@ -434,7 +397,9 @@ function runBrowserTools(caps: Caps): void {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
-        retireBrowser(instance, `截图超过 ${config.defaultTimeout}ms 未完成`);
+        if (holder.retire(instance)) {
+          logger.warn(`截图超过 ${config.defaultTimeout}ms 未完成，关闭这一代浏览器，下次调用时重新启动`);
+        }
         reject(
           new Error(
             `截图超过 ${config.defaultTimeout}ms 未完成，已关闭浏览器，全部页面随之关闭；下次调用时重新启动，需重新 browser_navigate 打开页面`,
@@ -497,7 +462,7 @@ function runBrowserTools(caps: Caps): void {
       }
 
       // 共用的启动与上下文只停止等待、不打断：启动归插件的生命周期管，同时在等的别的调用还要用它们
-      const b = await abortable(ensureBrowser(), signal);
+      const b = await abortable(holder.get(), signal);
       // 会话已删除就不再为它建上下文
       if (pending.deleted) throw new Error('调用所在的会话已删除');
       // 每页独占一个窗口：同一窗口里的标签页会互相压到后台，而后台页上的点击等操作会一直阻塞（见 browser_click）
@@ -948,16 +913,9 @@ function runBrowserTools(caps: Caps): void {
 
   // ── 清理 ──
 
-  lifecycle.use.onDispose(async () => {
-    // 在途的启动先落定：还在启动的被启动器强杀、启动随之失败，启动完成还没交出的由它自己关掉那一代；它的失败已经交给
-    // 发起它的那次工具调用
-    await launching?.catch(() => {});
-    // 不逐页关页面：关浏览器本身关掉全部页面；浏览器无响应时逐页关闭每页都要等到 CDP 命令的时限，串起来清理要等很久
-    pages.clear();
-    if (browser) closeBrowser(browser);
-    browser = null;
-    await Promise.all(closing);
-  });
+  // 在途的启动先落定（还在启动的被启动器强杀，启动完成还没交出的由持有者关掉），再关浏览器、等这一代发起的关闭都落定。
+  // 不逐页关页面：关浏览器本身关掉全部页面；浏览器无响应时逐页关闭每页都要等到 CDP 命令的时限，串起来清理要等很久
+  lifecycle.use.onDispose(() => holder.dispose());
 
   logger.info(`浏览器工具已启用 (headless=${config.headless}, maxPages=${config.maxPages})`);
 }

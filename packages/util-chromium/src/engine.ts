@@ -16,11 +16,11 @@
 
 import type { Browser, BrowserContext, HTTPRequest, Page } from 'puppeteer';
 import { type AnimationOptions, type FramesResult, PAUSE_AND_PROBE, planFrames, seekScript } from './animation.js';
+import { BrowserHolder } from './holder.js';
 import {
   ChromiumLaunchError,
   type ChromiumLaunchOptions,
   ChromiumSetupError,
-  closeChromium,
   errorText,
   launchChromium,
   PuppeteerConfigError,
@@ -144,13 +144,10 @@ export class OfflineRenderer {
   private readonly stepTimeoutMs: number;
   private readonly maxConcurrency: number;
   private readonly idleShutdownMs: number;
-  private browser: Browser | null = null;
-  private launching: Promise<Browser> | null = null;
-  /** 这里发起、还没落定的关浏览器（步骤超时换代、空闲关停、dispose）：dispose 等它们落定 */
-  private readonly closing = new Set<Promise<void>>();
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
-  /** dispose 时断开：交给启动，正在启动的浏览器随之强杀；之后的渲染不再启动 */
+  /** dispose 时断开：交给启动，正在启动的浏览器随之强杀；交给持有者，之后的渲染不再启动 */
   private readonly stopping = new AbortController();
+  private readonly holder: BrowserHolder;
   private active = 0;
   private waiters: Array<() => void> = [];
 
@@ -170,6 +167,12 @@ export class OfflineRenderer {
       signal: this.stopping.signal,
       logger: opts.logger,
     };
+    this.holder = new BrowserHolder({
+      launch: () => this.launch(),
+      signal: this.stopping.signal,
+      stoppedMessage: '离线渲染已停用',
+      logger: opts.logger,
+    });
   }
 
   /** 渲染一张 PNG。 */
@@ -192,12 +195,9 @@ export class OfflineRenderer {
   }
 
   async dispose(): Promise<void> {
-    this.stopping.abort(new Error('离线渲染已停用'));
+    this.stopping.abort();
     if (this.idleTimer) clearTimeout(this.idleTimer);
-    const b = this.browser ?? (this.launching ? await this.launching.catch(() => null) : null);
-    this.browser = null;
-    if (b) this.closeBrowser(b);
-    await Promise.all(this.closing);
+    await this.holder.dispose();
   }
 
   private async run<T>(req: RenderRequest, fn: (page: Page, box: Box) => Promise<T>): Promise<T> {
@@ -213,8 +213,6 @@ export class OfflineRenderer {
       this.logger.info(`离线渲染 Chromium 已启动（${sandbox ? '带沙箱' : '不带沙箱'}）`);
       return browser;
     } catch (err) {
-      // 启动途中 dispose：以停用的原因失败，不报成启动失败
-      this.stopping.signal.throwIfAborted();
       const launchFailed = sandbox ? 'Chromium 带沙箱启动失败' : 'Chromium 启动失败';
       const failed =
         err instanceof ChromiumLaunchError
@@ -226,23 +224,6 @@ export class OfflineRenderer {
               : '加载 puppeteer 失败';
       throw new RenderUnavailableError(`离线渲染不可用：${failed}（${errorText(err)}）`, { cause: err });
     }
-  }
-
-  private async ensureBrowser(): Promise<Browser> {
-    this.stopping.signal.throwIfAborted();
-    if (this.browser?.connected) return this.browser;
-    if (!this.launching) {
-      // 手上的已断开（浏览器进程退出了）：照 closeBrowser 收掉，不留在手上。留着的话 dispose 见手上有浏览器就不等在途的
-      // 启动，这次启动被强杀后删用户数据目录还没做完 dispose 就落定
-      if (this.browser) this.closeBrowser(this.browser);
-      this.browser = null;
-      this.launching = this.launch().finally(() => {
-        this.launching = null;
-      });
-      this.browser = await this.launching;
-      return this.browser;
-    }
-    return this.launching;
   }
 
   /**
@@ -257,24 +238,6 @@ export class OfflineRenderer {
         setTimeout(() => reject(new StepTimeoutError(`渲染步骤超时（${label}）`)), this.stepTimeoutMs).unref?.(),
       ),
     ]);
-  }
-
-  /**
-   * 关掉这一代浏览器，不等关闭落定（dispose 等）。未返回的 CDP 调用随连接断开失败、锁随之释放，同一代里其它在飞的渲染一并
-   * 失败；下次渲染懒启动新的一代。
-   */
-  private retire(browser: Browser, reason: string): void {
-    // 已不是当前这一代（别的超时已换代、空闲关停或停用）：关闭已由那一方发起
-    if (this.browser !== browser) return;
-    this.browser = null;
-    this.logger.warn(`${reason}，关闭这一代 Chromium，下次渲染时重新启动`);
-    this.closeBrowser(browser);
-  }
-
-  /** 照 closeChromium 关（浏览器不回关闭命令、或收了却不退出时，宽限后强杀），记进 closing 直到落定 */
-  private closeBrowser(browser: Browser): void {
-    const done = closeChromium(browser).finally(() => this.closing.delete(done));
-    this.closing.add(done);
   }
 
   private async acquireSlot(): Promise<void> {
@@ -298,10 +261,9 @@ export class OfflineRenderer {
     if (this.idleShutdownMs <= 0) return;
     this.idleTimer = setTimeout(() => {
       if (this.active > 0) return;
-      const b = this.browser;
-      this.browser = null;
+      const b = this.holder.current;
       if (b) {
-        this.closeBrowser(b);
+        this.holder.retire(b);
         this.logger.info('离线渲染空闲，Chromium 已关停');
       }
     }, this.idleShutdownMs);
@@ -321,7 +283,7 @@ export class OfflineRenderer {
     req.signal?.addEventListener('abort', stop, { once: true });
     try {
       req.signal?.throwIfAborted();
-      browser = await this.ensureBrowser();
+      browser = await this.holder.get();
       context = await browser.createBrowserContext();
       req.signal?.throwIfAborted();
       const page = await context.newPage();
@@ -336,7 +298,9 @@ export class OfflineRenderer {
       return await fn(page, box);
     } catch (err) {
       if (err instanceof StepTimeoutError && browser) {
-        this.retire(browser, err.message);
+        // 关掉这一代，不等关闭落定（dispose 等）：未返回的 CDP 调用随连接断开失败、锁随之释放，同一代里其它在飞的渲染一并
+        // 失败；下次渲染懒启动新的一代。已不是当前这一代的（别的超时已换代、空闲关停或停用），关闭已由那一方发起
+        if (this.holder.retire(browser)) this.logger.warn(`${err.message}，关闭这一代 Chromium，下次渲染时重新启动`);
         // 这一代浏览器已在关，上下文随之关掉，不另等关上下文（浏览器本身卡住时它一直不返回）
         context = null;
       }
