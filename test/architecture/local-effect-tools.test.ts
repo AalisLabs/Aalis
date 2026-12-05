@@ -29,6 +29,10 @@ const PATTERNS: Record<Kind, RegExp> = {
 
 /** 命中的文件（相对 packages/）：命中的几类与理由 */
 const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
+  'plugin-custom-skills/src/index.ts': {
+    kinds: ['reach', 'fs'],
+    why: '写技能的工具经 localCall 按要写的每个文件（删除、提升按整个文件夹）交判定，过了经本机文件视图写；resolveLocalPath 取全局技能目录的本机路径，交给技能注册表',
+  },
   'plugin-draw/src/gif.ts': {
     kinds: ['process'],
     why: '合成动图的 ffmpeg 是插件自己定的命令与参数，输入输出在它自己建的临时目录里，不收模型给的命令或本机路径',
@@ -68,10 +72,6 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
   'plugin-office/src/tools/pdf.ts': {
     kinds: ['reach', 'fs', 'process'],
     why: 'pdf_convert 的转换（soffice，插件自己定的命令）经 prepareCommand 按档位进沙箱或在本机起，命令本身、出沙箱的申请、输入按读、输出目录按写一起交判定；准了经本机文件视图取输入的真实路径、建输出目录',
-  },
-  'plugin-skills/src/index.ts': {
-    kinds: ['reach', 'fs'],
-    why: '技能的写入与删除按技能目录的真实路径交判定；resolveLocalPath 取技能目录的真实路径，给模型看与交判定',
   },
   'plugin-subagent/src/subagents.ts': {
     kinds: ['reach'],

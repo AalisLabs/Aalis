@@ -1,0 +1,65 @@
+// ============================================================
+// @aalis/api-skills — 技能契约
+//
+// 技能是一个带 SKILL.md 的文件夹：模型按清单里的说明挑，经加载工具把正文放进上下文。技能从哪来与技能怎么用分开：
+// - 来源经贡献点 skills:source 交技能目录（插件交包里带的，用户技能的来源交数据目录与各项目里的），只管交目录，
+//   可以声明让位、可以给删除；
+// - 注册表收全部来源，读目录、跟着变动重读，按同名规则算每个技能露出的名字，经服务 skills 给别的插件查。
+// 同名规则：先比场所（处处可见的在前），再比让位（没声明让位的在前），再比位次（贡献的全局键的码元序）；处处可见的在全部
+// 处处可见的里算，限场所的在「处处可见的加同一场所的」里算，同名第一个露出原名，其余露出 alias（名字加短 hash）。
+// ============================================================
+
+import type {} from '@aalis/api-contributions'; // declaration merging 锚点（下方 ContributionPointMap 增强）
+import { defineService } from '@aalis/core';
+
+/** 一个技能目录：下面每个带 SKILL.md 的真实子目录（不是符号链接）是一个技能 */
+export interface SkillDir {
+  /** 本机绝对路径 */
+  readonly dir: string;
+  /** 只在场所键是它的会话里可见（子会话取根会话的场所）；不给即处处可见 */
+  readonly place?: string;
+}
+
+/** 贡献点 skills:source 的一份：一个来源交的技能目录 */
+export interface SkillSource {
+  id: string;
+  /** 此刻的技能目录；注册表在收到这份贡献时与每回合开始时各取一次，多出来的接上、少了的撤下 */
+  dirs(): readonly SkillDir[];
+  /** 与没声明它的来源里的技能同名时让位 */
+  yields?: true;
+  /** 给了的来源里的技能可以删，交技能文件夹的真实路径；删不掉时抛错。没给的只读 */
+  remove?(skillDir: string): Promise<void>;
+}
+
+/** 注册表里的一个技能 */
+export interface SkillInfo {
+  /** SKILL.md 里的名字 */
+  name: string;
+  /** 只指这一个的写法：名字加短 hash，由来源的全局键（限场所的另接场所键）算出 */
+  alias: string;
+  /** 露出的名字：在它可见的范围里是同名第一个的为原名，否则为 alias */
+  exposed: string;
+  description: string;
+  /** 技能文件夹的真实路径 */
+  dir: string;
+  place?: string;
+  /** 交来它的来源：贡献的全局键 */
+  source: string;
+}
+
+export interface SkillsService {
+  /** 读 SKILL.md 的大小上限（字节），超过的不收：写技能的一方据它先拒 */
+  readonly maxSkillBytes: number;
+  /** 全部登记的技能（含露出 alias 的），按同名规则的次序 */
+  list(): readonly SkillInfo[];
+  /** 这个会话看得见的技能里按露出的名字或 alias 找 */
+  find(name: string, sessionId: string): SkillInfo | undefined;
+}
+
+export const skills = defineService<SkillsService>('skills');
+
+declare module '@aalis/api-contributions' {
+  interface ContributionPointMap {
+    'skills:source': SkillSource;
+  }
+}

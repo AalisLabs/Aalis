@@ -1,0 +1,393 @@
+import { chmodSync, existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Judgment } from '../../packages/api-authority/src/index.js';
+import { contributions } from '../../packages/api-contributions/src/index.js';
+import { hooks } from '../../packages/api-hooks/src/index.js';
+import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
+import { skills } from '../../packages/api-skills/src/index.js';
+import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
+import type { App } from '../../packages/core/src/index.js';
+import customSkillsPlugin from '../../packages/plugin-custom-skills/src/index.js';
+import reachPlugin from '../../packages/plugin-reach/src/index.js';
+import skillsPlugin from '../../packages/plugin-skills/src/index.js';
+import { dir, ownerTurn, type ReachDirs, reachDirs, removeDirs, startReach } from '../fixtures/reach-host.js';
+import { removeTemp, skillSource, tempDir, turn, writeSkill } from '../fixtures/skill-dirs.js';
+
+// ════════════════════════════════════════════════════════════
+// 用户技能：全局目录（数据目录的 self/custom-skills）与各项目里的 .aalis/skills 交给技能注册表（让位），写技能的六个工具在
+// 「技能编写」组：会话在项目工作区里时新建落这个项目，别的落全局；写之前按要写的每个文件交判定（都是落点）；新建与提升的撞名
+// 报错；改、删只认自己目录里的，插件带的只读。起真的触及、本地存储与会话管理；工具表是记下登记的替身，处理函数直接调。监听
+// 一律挂不上，注册表每回合比对目录，写完跑一次回合开始的钩子就读到。
+// ════════════════════════════════════════════════════════════
+
+vi.mock('../../packages/util-content-dirs/src/files.ts', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../packages/util-content-dirs/src/files.ts')>()),
+  watchDir() {
+    throw Object.assign(new Error('测试里不挂监听'), { code: 'ENOSYS' });
+  },
+}));
+
+const AUTHORING = [
+  'skill_create',
+  'skill_update',
+  'skill_delete',
+  'skill_add_file',
+  'skill_remove_file',
+  'skill_promote',
+];
+
+let dirs: ReachDirs;
+let savedHome: string | undefined;
+const apps: App[] = [];
+const temps: string[] = [];
+
+beforeEach(() => {
+  dirs = reachDirs();
+  savedHome = process.env.HOME;
+  process.env.HOME = dirs.user;
+});
+
+afterEach(async () => {
+  for (const app of apps.splice(0)) await app.stop();
+  process.env.HOME = savedHome;
+  removeDirs(dirs);
+  removeTemp(temps);
+});
+
+type Spec = Omit<RegisteredTool, 'pluginName'>;
+
+/**
+ * 起触及、技能注册表、一个带技能的插件（zz-pack，带 zz-pkg）与用户技能；登记两个项目工作区 p、q，各建一个 owner 的会话，
+ * 另有一个默认工作区的会话。seed 在启动前往全局目录与两个项目里写技能
+ */
+async function start(seed: (at: { global: string; p: string; q: string }) => void = () => {}) {
+  const pack = tempDir('zz-custom-skills-pack-');
+  temps.push(pack);
+  writeSkill(pack, 'zz-pkg');
+  const p = dir(join(dirs.base, 'proj-p'));
+  const q = dir(join(dirs.base, 'proj-q'));
+  const global = join(dirs.data, 'self', 'custom-skills');
+  seed({ global, p: join(p, '.aalis', 'skills'), q: join(q, '.aalis', 'skills') });
+  const { app, host } = await startReach(dirs);
+  apps.push(app);
+  const registered = new Map<string, Spec>();
+  host.provide.use(tools, {
+    register: (tool: Spec) => {
+      registered.set(tool.definition.function.name, tool);
+      return () => registered.delete(tool.definition.function.name);
+    },
+    registerGroup: () => () => {},
+  } as never);
+  const sm = host.sessionManager.use;
+  const project = async (root: string) => {
+    const { workspace } = sm.addWorkspace(root);
+    return (await sm.createSession({ name: root }, { createdFrom: 'webui', workspace: workspace.id })).id;
+  };
+  const sessions = {
+    p: await project(p),
+    q: await project(q),
+    plain: (await sm.createSession({}, { createdFrom: 'webui' })).id,
+  };
+  await app.plugin(skillSource('zz-pack', { dirs: () => [{ dir: pack }] }));
+  await app.plugin(skillsPlugin, {});
+  await app.plugin(customSkillsPlugin, {});
+  const bound = app.bind({ skills, hooks, sessionSettings, contributions });
+  for (const id of Object.values(sessions)) await turn(bound.hooks, id);
+  const cards: Judgment[][] = [];
+  let grant = true;
+  const call = async (name: string, args: Record<string, unknown>, sessionId: string) => {
+    const tool = registered.get(name);
+    if (!tool) throw new Error(`没有登记 ${name}`);
+    const out = await tool.handler(args, {
+      ...ownerTurn(sessionId),
+      approveFor: async judgments => {
+        cards.push([...judgments]);
+        const asked = judgments.find(each => each.ok && each.ask !== undefined);
+        return grant || !asked ? { ok: true } : { ok: false, reason: '没批' };
+      },
+    });
+    await turn(bound.hooks, sessionId);
+    return JSON.parse(out as string);
+  };
+  const asksOf = (card: Judgment[] | undefined) =>
+    (card ?? []).flatMap(each => (each.ok && each.ask ? [String(each.ask)] : []));
+  return {
+    app,
+    registered,
+    sessions,
+    roots: { p, q, global },
+    skills: bound.skills.use,
+    call,
+    cards,
+    asksOf,
+    deny: () => {
+      grant = false;
+    },
+    tier: (sessionId: string, value: string) =>
+      bound.sessionSettings.use.update({ sessionId }, { plugin: reachPlugin.name, key: 'tier', value }),
+    turn: (sessionId: string) => turn(bound.hooks, sessionId),
+    /** 交给注册表的那份来源 */
+    source: () =>
+      bound.contributions.use.collect('skills:source').find(({ spec }) => spec.id === 'custom-skills')?.spec,
+  };
+}
+
+const landing = (path: string) => `写 ${path}：这里会被自动执行或用于持久化`;
+
+describe('写技能的工具', () => {
+  it('六个工具在「技能编写」组，声明 scoped、只限 owner、不确认', async () => {
+    const { registered } = await start();
+    for (const name of AUTHORING) {
+      expect(registered.get(name)?.groups, name).toEqual(['skill-authoring']);
+      expect(registered.get(name)?.scoped, name).toBe(true);
+      expect(registered.get(name)?.policy, name).toEqual({ level: 'owner', confirm: false });
+    }
+  });
+});
+
+describe('写技能的参数', () => {
+  it('skill_create 与 skill_update 不收触发词', async () => {
+    const { registered } = await start();
+    const params = (name: string) => registered.get(name)?.definition.function.parameters.properties;
+    expect(params('skill_create')).toHaveProperty('body');
+    expect(params('skill_create')).not.toHaveProperty('triggers');
+    expect(params('skill_update')).toHaveProperty('body');
+    expect(params('skill_update')).not.toHaveProperty('triggers');
+  });
+});
+
+describe('新建落在哪', () => {
+  it('项目工作区的会话里落这个项目的 .aalis/skills；默认工作区落全局目录（激活时已建出）；回执写下一回合生效', async () => {
+    const { call, sessions, roots, skills } = await start();
+    expect(existsSync(roots.global)).toBe(true);
+    const created = await call('skill_create', { name: 'zz-p', description: '项目的' }, sessions.p);
+    expect(created).toMatchObject({ ok: true });
+    expect(created.message).toContain('下一回合生效');
+    expect(existsSync(join(roots.p, '.aalis', 'skills', 'zz-p', 'SKILL.md'))).toBe(true);
+    expect(await call('skill_create', { name: 'zz-g', description: '全局的' }, sessions.plain)).toMatchObject({
+      ok: true,
+    });
+    expect(existsSync(join(roots.global, 'zz-g', 'SKILL.md'))).toBe(true);
+    expect(skills.find('zz-p', sessions.p)?.place).toMatch(/^workspace:/);
+    expect(skills.find('zz-p', sessions.plain)).toBeUndefined();
+    expect(skills.find('zz-g', sessions.q)?.place).toBeUndefined();
+  });
+});
+
+describe('写之前交判定', () => {
+  it('SKILL.md 与每个附属文件各交一项写（落点）：没批不写，批了才写；全权档不问；关闭档拒', async () => {
+    const { call, sessions, roots, cards, asksOf, deny, tier } = await start();
+    const at = join(realpathSync(roots.p), '.aalis', 'skills', 'zz-new');
+    deny();
+    const args = { name: 'zz-new', description: '新的', files: [{ relPath: 'scripts/run.sh', content: 'echo hi' }] };
+    expect(await call('skill_create', args, sessions.p)).toEqual({ error: '没批' });
+    expect(asksOf(cards.at(-1))).toEqual([landing(join(at, 'SKILL.md')), landing(join(at, 'scripts', 'run.sh'))]);
+    expect(existsSync(at)).toBe(false);
+    await tier(sessions.p, 'full');
+    expect(await call('skill_create', args, sessions.p)).toMatchObject({ ok: true });
+    expect(asksOf(cards.at(-1))).toEqual([]);
+    expect(readFileSync(join(at, 'scripts', 'run.sh'), 'utf-8')).toBe('echo hi');
+    await tier(sessions.p, 'off');
+    expect((await call('skill_delete', { name: 'zz-new' }, sessions.p)).error).toMatch(/没有本地效果/);
+    expect(existsSync(at)).toBe(true);
+  });
+});
+
+describe('每次写各交一张卡', () => {
+  it('建、改、加文件、删文件各问一次，问的是要写的那个文件；不存在的技能不交判定', async () => {
+    const { call, sessions, roots, cards, asksOf } = await start();
+    const at = join(realpathSync(roots.global), 'zz-demo');
+    expect(await call('skill_update', { name: 'zz-none', body: 'x' }, sessions.plain)).toEqual({
+      ok: false,
+      message: 'skill 不存在',
+    });
+    expect(await call('skill_delete', { name: 'zz-none' }, sessions.plain)).toEqual({
+      ok: false,
+      message: 'skill 不存在',
+    });
+    expect(cards).toEqual([]);
+    await call('skill_create', { name: 'zz-demo', description: '演示' }, sessions.plain);
+    await call('skill_update', { name: 'zz-demo', body: '改过' }, sessions.plain);
+    await call('skill_add_file', { skill: 'zz-demo', relPath: 'scripts/a.sh', content: 'echo a' }, sessions.plain);
+    await call('skill_remove_file', { skill: 'zz-demo', relPath: 'scripts/a.sh' }, sessions.plain);
+    expect(cards.map(asksOf)).toEqual([
+      [landing(join(at, 'SKILL.md'))],
+      [landing(join(at, 'SKILL.md'))],
+      [landing(join(at, 'scripts', 'a.sh'))],
+      [landing(join(at, 'scripts', 'a.sh'))],
+    ]);
+  });
+});
+
+describe('新建撞名', () => {
+  it('插件带的、全局的、同一项目的同名报错不写；别的项目的同名不算；落全局时任何项目的都算', async () => {
+    const { call, sessions, roots } = await start(at => {
+      writeSkill(at.global, 'zz-g');
+      writeSkill(at.p, 'zz-p');
+      writeSkill(at.q, 'zz-q');
+    });
+    for (const name of ['zz-pkg', 'zz-g', 'zz-p']) {
+      expect((await call('skill_create', { name, description: '撞' }, sessions.p)).error, name).toContain(name);
+    }
+    expect(await call('skill_create', { name: 'zz-q', description: '不撞' }, sessions.p)).toMatchObject({ ok: true });
+    expect(existsSync(join(roots.p, '.aalis', 'skills', 'zz-q'))).toBe(true);
+    for (const name of ['zz-p', 'zz-q']) {
+      expect((await call('skill_create', { name, description: '撞' }, sessions.plain)).error, name).toContain(name);
+      expect(existsSync(join(roots.global, name))).toBe(false);
+    }
+  });
+});
+
+describe('改、删只认自己目录里的', () => {
+  it('插件带的技能回只读并点名来源；自己的照改、加删文件、删除', async () => {
+    const { call, sessions, roots } = await start(at => writeSkill(at.global, 'zz-g'));
+    for (const [tool, args] of [
+      ['skill_update', { name: 'zz-pkg', body: 'x' }],
+      ['skill_delete', { name: 'zz-pkg' }],
+      ['skill_add_file', { skill: 'zz-pkg', relPath: 'a.md', content: 'x' }],
+      ['skill_remove_file', { skill: 'zz-pkg', relPath: 'SKILL.md' }],
+      ['skill_promote', { name: 'zz-pkg' }],
+    ] as const) {
+      const out = await call(tool, args, sessions.plain);
+      expect(out.error, tool).toContain('只读');
+      expect(out.error, tool).toContain('zz-pack/skills');
+    }
+    const skill = join(roots.global, 'zz-g');
+    expect(await call('skill_update', { name: 'zz-g', body: '改过' }, sessions.plain)).toMatchObject({ ok: true });
+    expect(readFileSync(join(skill, 'SKILL.md'), 'utf-8')).toContain('改过');
+    expect(
+      await call('skill_add_file', { skill: 'zz-g', relPath: 'references/a.md', content: '甲' }, sessions.plain),
+    ).toMatchObject({ ok: true });
+    expect(
+      await call('skill_remove_file', { skill: 'zz-g', relPath: 'references/a.md' }, sessions.plain),
+    ).toMatchObject({ ok: true });
+    expect(existsSync(join(skill, 'references', 'a.md'))).toBe(false);
+    expect(await call('skill_update', { name: 'zz-none', body: 'x' }, sessions.plain)).toEqual({
+      ok: false,
+      message: 'skill 不存在',
+    });
+    expect(await call('skill_delete', { name: 'zz-g' }, sessions.plain)).toMatchObject({ ok: true });
+    expect(existsSync(skill)).toBe(false);
+  });
+
+  it('frontmatter 新值压过旧值、没提到的键保留；改 name 无效', async () => {
+    const { call, sessions, roots } = await start(at =>
+      writeSkill(at.global, 'zz-g', { extra: 'compatibility: old\n' }),
+    );
+    const onDisk = () => readFileSync(join(roots.global, 'zz-g', 'SKILL.md'), 'utf-8');
+    const frontmatter = { compatibility: 'new', extra: 'x', name: 'zz-hijack' };
+    expect(await call('skill_update', { name: 'zz-g', frontmatter }, sessions.plain)).toMatchObject({ ok: true });
+    expect(onDisk()).toContain('compatibility: new');
+    expect(onDisk()).not.toContain('compatibility: old');
+    expect(onDisk()).toContain('extra: x');
+    expect(onDisk()).toContain('description: zz-g 的说明');
+    expect(onDisk()).toContain('name: zz-g');
+  });
+});
+
+// 删不掉的情形把技能文件夹与它下面的目录改成只读（EACCES）；root 不受目录权限约束，按 root 跑时跳过
+describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('删不掉要报出来', () => {
+  it('skill_delete 与 skill_remove_file 回删不掉的原因，不说成不存在；文件都还在', async () => {
+    const { call, sessions, roots } = await start(at => writeSkill(at.global, 'zz-g', {}, { 'references/a.md': 'a' }));
+    const locked = [join(roots.global, 'zz-g'), join(roots.global, 'zz-g', 'references')];
+    for (const dir of locked) chmodSync(dir, 0o555);
+    try {
+      expect((await call('skill_delete', { name: 'zz-g' }, sessions.plain)).error).toContain('删除技能目录失败');
+      const removed = await call('skill_remove_file', { skill: 'zz-g', relPath: 'references/a.md' }, sessions.plain);
+      expect(removed.error).toContain('删除附属文件失败');
+      expect(existsSync(join(roots.global, 'zz-g', 'references', 'a.md'))).toBe(true);
+    } finally {
+      for (const dir of locked) chmodSync(dir, 0o755);
+    }
+  });
+});
+
+describe('提升', () => {
+  it('项目的挪到全局，判定交源与目标两项整个换掉；全局或任何项目已有同名的报错', async () => {
+    const { call, sessions, roots, cards, asksOf, skills } = await start(at => {
+      writeSkill(at.global, 'zz-g');
+      writeSkill(at.p, 'zz-up');
+      writeSkill(at.p, 'zz-dup', { name: 'zz-g' });
+      writeSkill(at.p, 'zz-both');
+      writeSkill(at.q, 'zz-both');
+    });
+    const from = join(realpathSync(roots.p), '.aalis', 'skills', 'zz-up');
+    const to = join(realpathSync(roots.global), 'zz-up');
+    expect(await call('skill_promote', { name: 'zz-up' }, sessions.p)).toMatchObject({ ok: true });
+    expect(asksOf(cards.at(-1))).toEqual([landing(from), landing(to)]);
+    expect(existsSync(join(to, 'SKILL.md'))).toBe(true);
+    expect(existsSync(from)).toBe(false);
+    expect(skills.find('zz-up', sessions.q)?.place).toBeUndefined();
+
+    const dup = skills.list().find(info => info.dir.endsWith('zz-dup'));
+    expect(dup?.exposed).toBe(dup?.alias);
+    expect((await call('skill_promote', { name: dup?.alias }, sessions.p)).error).toContain('zz-g');
+    expect((await call('skill_promote', { name: 'zz-both' }, sessions.p)).error).toContain('zz-both');
+    expect((await call('skill_promote', { name: 'zz-g' }, sessions.plain)).error).toContain('已经在全局');
+  });
+});
+
+describe('参数与文件的校验', () => {
+  it('超过大小上限、files 不是数组、附属文件写成 SKILL.md 的报错不写；删不在的附属文件回 ok: false', async () => {
+    const { call, sessions, roots } = await start(at => writeSkill(at.global, 'zz-g'));
+    const big = { name: 'zz-big', description: '大', body: 'x'.repeat(200_001) };
+    expect((await call('skill_create', big, sessions.plain)).error).toContain('超出大小上限');
+    expect(existsSync(join(roots.global, 'zz-big'))).toBe(false);
+    const bad = { name: 'zz-bad', description: '坏', files: 'x' };
+    expect((await call('skill_create', bad, sessions.plain)).error).toContain('数组');
+    const md = join(roots.global, 'zz-g', 'SKILL.md');
+    const before = readFileSync(md, 'utf-8');
+    const asFile = { skill: 'zz-g', relPath: 'SKILL.md', content: '盖掉' };
+    expect((await call('skill_add_file', asFile, sessions.plain)).error).toContain('SKILL.md');
+    expect((await call('skill_remove_file', { skill: 'zz-g', relPath: 'SKILL.md' }, sessions.plain)).error).toContain(
+      'SKILL.md',
+    );
+    expect(readFileSync(md, 'utf-8')).toBe(before);
+    expect(await call('skill_remove_file', { skill: 'zz-g', relPath: 'references/none.md' }, sessions.plain)).toEqual({
+      ok: false,
+      message: 'skill 不存在或文件不存在',
+    });
+  });
+
+  it('文件夹里已有读不成技能的 SKILL.md（不在登记里）时新建报错，不盖掉', async () => {
+    const { call, sessions, roots } = await start(at => {
+      writeSkill(at.global, 'zz-broken');
+      writeFileSync(join(at.global, 'zz-broken', 'SKILL.md'), '没有 frontmatter\n');
+    });
+    expect(
+      (await call('skill_create', { name: 'zz-broken', description: '新的' }, sessions.plain)).error,
+    ).toBeDefined();
+    expect(readFileSync(join(roots.global, 'zz-broken', 'SKILL.md'), 'utf-8')).toBe('没有 frontmatter\n');
+  });
+});
+
+describe('交给注册表的来源', () => {
+  it('声明让位：与插件带的技能同名时插件带的露出原名；删除按所在的那一级删用户技能的文件夹，别处的不删', async () => {
+    const { skills, sessions, roots, source } = await start(at => {
+      writeSkill(at.global, 'zz-pkg');
+      writeSkill(at.global, 'zz-g');
+      writeSkill(at.p, 'zz-p');
+    });
+    expect(skills.find('zz-pkg', sessions.plain)?.source).toBe('zz-pack/skills');
+    const mine = skills.list().find(info => info.name === 'zz-pkg' && info.source !== 'zz-pack/skills');
+    expect(mine?.exposed).toBe(mine?.alias);
+    const pkg = skills.find('zz-pkg', sessions.plain)?.dir ?? '';
+    await expect(source()?.remove?.(pkg)).rejects.toThrow();
+    expect(existsSync(pkg)).toBe(true);
+    await source()?.remove?.(join(realpathSync(roots.global), 'zz-g'));
+    expect(existsSync(join(roots.global, 'zz-g'))).toBe(false);
+    await source()?.remove?.(join(realpathSync(roots.p), '.aalis', 'skills', 'zz-p'));
+    expect(existsSync(join(roots.p, '.aalis', 'skills', 'zz-p'))).toBe(false);
+  });
+});
+
+describe('不建 .aalis', () => {
+  it('激活、扫描与每回合比对都不在项目里建 .aalis', async () => {
+    const { roots, sessions, turn: again, skills } = await start();
+    await again(sessions.p);
+    skills.list();
+    expect(existsSync(join(roots.p, '.aalis'))).toBe(false);
+    expect(existsSync(join(roots.q, '.aalis'))).toBe(false);
+  });
+});

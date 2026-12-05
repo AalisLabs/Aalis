@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PluginDefinition } from '../../packages/core/src/index.js';
+import customSkillsPlugin from '../../packages/plugin-custom-skills/src/index.js';
 import drawPlugin from '../../packages/plugin-draw/src/index.js';
 import fileReaderPlugin from '../../packages/plugin-file-reader/src/index.js';
 import maimaiPlugin from '../../packages/plugin-maimai/src/index.js';
@@ -19,14 +20,14 @@ import userProfilePlugin from '../../packages/plugin-user-profile/src/index.js';
 import userRelationPlugin from '../../packages/plugin-user-relation/src/index.js';
 import websearchPlugin from '../../packages/plugin-websearch-serper/src/index.js';
 import { isTextRef, resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
-import { type Around, memoryAndModel, onebotOnline, toolPlugins } from '../fixtures/tool-plugins.js';
+import { type Around, memoryAndModel, onebotOnline, toolPlugins, withSkills } from '../fixtures/tool-plugins.js';
 
 // ════════════════════════════════════════════════════════════
 // 工具插件登记的每个分组都带给人看的一句概述（summary），是文字对象：WebUI 设置里分组选项按读者的语言显示它，description 照旧
 // 只给模型。每个插件单独启动（夹具 tool-plugins），要凭据的插件给占位凭据。
 // OKX 的概述按模拟盘与实盘分两句；mcp-client 按服务器桥接的分组也有，服务器是一启动就退出的 node 进程。
 // tool-onebot 只在出现 OneBot 平台时登记，激活之后另登记一个 OneBot 平台的替身；user-profile 要记忆（内存实现）与对话模型（替身），
-// todo-list 与 user-relation 只要记忆，同用这一份。
+// todo-list 与 user-relation 只要记忆，同用这一份；custom-skills 要技能注册表与给得出本机路径的内容目录。
 // ════════════════════════════════════════════════════════════
 
 const plugins = toolPlugins();
@@ -53,6 +54,7 @@ const CASES: [string, PluginDefinition, string[], Record<string, unknown>?, Arou
     { servers: [{ id: 'zz', command: process.execPath, args: ['-e', 'process.exit(3)'] }] },
   ],
   ['skills', skillsPlugin, ['skills']],
+  ['custom-skills', customSkillsPlugin, ['skill-authoring'], {}, withSkills],
   ['subagent', subagentPlugin, ['subagent', 'workflow']],
   ['scheduler', schedulerPlugin, ['scheduler']],
   ['tool-onebot', toolOnebotPlugin, ['onebot-daily', 'onebot-group', 'onebot-personal'], {}, onebotOnline],

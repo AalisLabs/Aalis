@@ -1,5 +1,5 @@
-// 本插件自己的原文字典：显示名、配置项，技能页的文字、列表、动作回执与报错，删不掉技能目录的报错，工具分组名与概述，
-// 按会话字段「启用的技能」的称呼、说明，与它的可选项来源里的「全部技能」，/skills 指令的说明与回复
+// 本插件自己的原文字典：显示名、配置项，技能页的文字、列表、动作回执与报错（只读的来源、删不掉技能目录），工具分组名与概述，
+// 按会话字段「启用的技能」的称呼、说明，与它的可选项来源里的「全部技能」与各项的说明，/skills 指令的说明与回复
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -7,8 +7,8 @@ const SOURCE = {
   displayName: '技能系统 (Agent Skills)',
   maxSkillBytesLabel: '单 skill 最大字节数',
   maxSkillBytesDescription: 'SKILL.md 单文件最大字节数，避免一次加载过大内容污染上下文。',
-  maxSkillsLabel: '技能数量上限',
-  maxSkillsDescription: '扫描时最多加载的 skill 数量。',
+  maxSkillsLabel: '每个技能目录的技能数量上限',
+  maxSkillsDescription: '每个技能目录最多读这么多个技能。',
   loadedMaxRatioLabel: '已加载技能的总量上限（占模型窗口的比例）',
   loadedMaxRatioDescription:
     '每个会话已加载的技能正文合计（按 token 估）最多占这次所用模型窗口的多少，0.01 到 0.5。加载新技能超了就卸下最久没用的；单个技能本身就超了的不加载。',
@@ -19,6 +19,7 @@ const SOURCE = {
   delete: '删除',
   deleteConfirm: '删除这个技能的整个目录（含脚本、引用与资源）？',
   skillMissing: '技能 {name} 不存在',
+  readOnly: '技能 {name} 来自 {source}，只读',
   deleted: '已删除技能 {name}',
   deleteDirFailed: '删除技能目录失败 {path}: {error}',
   noSkills: '还没有技能',
@@ -29,19 +30,23 @@ const SOURCE = {
   list: '{items, list}',
   license: '许可证',
   location: '位置',
+  source: '来源',
+  alias: '只指它的写法',
+  place: '场所',
   scripts: '脚本',
   references: '引用',
   assets: '资源',
   body: 'SKILL.md 正文',
-  groupLabel: '技能管理',
-  groupSummary: '查询、加载、创建、更新和删除可复用的 Agent Skills（兼容 Anthropic SKILL.md 标准）',
+  groupLabel: '使用技能',
+  groupSummary: '查询与加载可复用的 Agent Skills（兼容 Anthropic SKILL.md 标准），读技能的附属文件',
   enabledLabel: '启用的技能',
   enabledDescription:
-    '这个会话能用哪些技能：* 即全部技能，空列表一个都不启用。技能清单、/skills、技能列表与加载都只认这里启用的',
+    '这个会话能用哪些技能：* 即全部技能，空列表一个都不启用；写名字的管所有同名的，写名字加短 hash 的只管那一个。技能清单、/skills、技能列表与加载都只认这里启用的',
   allSkills: '全部技能',
+  optionDescription: '{description}（来源：{source}）',
   skillsCommandDescription: '列出这个会话能用的技能（名称与描述）',
   noUsableSkills:
-    '这个会话没有能用的技能：技能要在这个会话启用，模型还要看得见 load_skill 工具（在「技能管理」工具分组里）',
+    '这个会话没有能用的技能：技能要在这个会话启用，模型还要看得见 load_skill 工具（在「使用技能」工具分组里）',
   usableSkillsHeader: '这个会话能用的技能（{count, number} 个），点名要用哪个时她会加载：',
   usableSkillLine: '{name}：{description}',
 } as const;

@@ -41,14 +41,14 @@ export default definePlugin({
 | `cache` | `<数据目录>/cache` | 可读、可写、可删 | 缓存 |
 | `places` | `<数据目录>/places` | 可读、可写、可删 | 聊天窗口的文件夹，各窗口在它下面各占一个目录（见 [plugin-reach](./plugin-reach.md)）；是给她干活的地方，改动照工作区由 checkpoint 记录 |
 | `logs` | `<数据目录>/logs` | 只读 | runtime 的文件日志 `latest.log` 所在（WebUI 的日志页经宿主的 `host-logs` 读日志，不经这个根） |
-| `self` | `<数据目录>/self` | 可读、可写、可删 | 存下来就会自己生效、owner 与她都会读改的内容。各插件经 api-storage 的 `content` 在 `self:/<目录名>/` 里分开，如 [plugin-persona](./plugin-persona.md) 的 `self:/persona/`、[plugin-skills](./plugin-skills.md) 的 `self:/skills/` |
+| `self` | `<数据目录>/self` | 可读、可写、可删 | 存下来就会自己生效、owner 与她都会读改的内容。各插件经 api-storage 的 `content` 在 `self:/<目录名>/` 里分开，如 [plugin-persona](./plugin-persona.md) 的 `self:/persona/`、[plugin-custom-skills](./plugin-custom-skills.md) 的 `self:/custom-skills/` |
 | `workspace` | `<数据目录>/workspace` | 可读、可写、可删 | 默认工作区：文件工具的 `workspace:/`，也是触及（[plugin-reach](./plugin-reach.md)）的默认工作区 |
 | `attachments` | `<数据目录>/attachments` | 可读、可写、可删 | 会话收发与产生的附件，各会话在它下面各占一个目录（见 [plugin-session-manager 的「会话附件」](./plugin-session-manager.md#会话附件)）；不放令牌与审计，界面给它签发下载句柄 |
 
 - 激活时建好各根的目录并取真实路径，有一个建不出来就激活失败，不登记 storage。
 - `logs` 上的写入、删除、改名、移动、建目录与按写或删解析本机路径都抛「存储根 logs 只读」。
 - `pluginData` 在 `data` 的目录之下，`data:/plugins/…` 与 `pluginData:/…` 指向同一批文件。
-- `self` 是一个根，不按插件分开：`self:/persona/../skills/x` 仍在 `self` 根里，一个插件的路径拼接失误能碰到另一个插件的内容，这层隔离是有意放弃的。
+- `self` 是一个根，不按插件分开：`self:/persona/../custom-skills/x` 仍在 `self` 根里，一个插件的路径拼接失误能碰到另一个插件的内容，这层隔离是有意放弃的。
 - doctor 在场时登记 `storage.roots` 检查：除 `logs` 以外的各根各写一个探针文件再删掉，每个根报一项。
 
 ## 本机文件视图

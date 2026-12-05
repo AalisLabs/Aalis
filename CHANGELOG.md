@@ -1239,6 +1239,14 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-sandbox-os：`spawn` 把命令的 `env` 叠在凭据的沙箱环境上；读限里放的工具链目录只按凭据给的 `PATH` 算，命令的 `env` 不放宽它。
 - @aalis/plugin-tool-system：`exec` 改用 `commandResult`，结果不变。
 
+### 技能由来源经贡献点交来，写技能的工具挪进用户技能
+
+- 新包 @aalis/api-skills：贡献点 `skills:source`（`SkillSource`：`id`、`dirs()` 交此刻的技能目录 `SkillDir { dir, place? }`、`yields?` 与没声明它的同名时让位、`remove?` 删技能文件夹）与服务描述符 `skills`（`SkillsService`：`maxSkillBytes`、`list()`、`find(name, sessionId)`；`SkillInfo` 带 `name`、`alias`、`exposed`、`description`、`dir`、`place?`、`source`）。同名规则：先比场所（处处可见的在前），再比让位，再比位次（贡献的全局键）；处处可见的在全部处处可见的里算，限场所的在处处可见的加同一场所的里算，同名第一个露出原名，其余露出 `hashedName(名字, 来源的全局键[接场所键])`。
+- 新包 @aalis/util-content-dirs：本机内容目录（插件包里的、项目 `.aalis/` 下的，不在存储根里）的列、按真实路径限在根内读（只读普通文件，命名管道、设备等不打开）、限在根内删，按工作区列表取各项目的 `<root>/.aalis/<sub>`；`followDir` 跟着一个目录的变动重读：先挂递归监听再读，挂不上的由调用方按时比对快照、再试挂监听，读串行，读着时再来只排一次尾随，读失败保留上一版。
+- @aalis/plugin-skills（破坏性）：只做注册表，收 `skills:source` 交来的目录，不再依赖存储、不写文件，不再读 `self:/skills/`。服务描述符 `skills` 挪到 api-skills，服务只剩 `maxSkillBytes`、`list`、`find`：去掉 `createSkill`、`updateSkill`、`deleteSkill`、`addSkillFile`、`removeSkillFile`、`listSkillFiles`、`readSkillFile`、`rescan`、`loadSkillForSession`、`getLoadedSkills`，去掉导出 `SkillsService`、`SkillFileInput`、`skills`。去掉工具 `skill_rescan`：每个目录挂递归监听，挂不上的每回合开始时比对快照、再试挂监听；各来源的目录每回合重取。写技能的五个工具挪到 plugin-custom-skills。`maxSkills` 改成每个技能目录的上限。同名的技能都留着：清单、`list_skills`、`/skills` 与设置页写露出的名字，`load_skill` 收露出的名字或 alias，`list_skills` 每项加 `source`；会话已加载的技能与正文贡献的局部 id 按 alias 记。`enabledSkills` 写名字的管所有同名的、写 alias 的只管那一个，下拉可选项的值改成 alias。限场所的技能只在场所是它的会话里，会话管理缺席时一个都不出现。每个技能目录登记成给命令只读的根，插件包里的也是。设置页列全部登记、加「来源」一列，详情加 alias、来源与场所，行键改成技能文件夹的真实路径；删除只在来源给了删除的行上，交给来源删。必需依赖去掉 storage、加 lifecycle，可选依赖加 session-manager；包依赖去掉 api-storage，加 api-authority、api-session-manager、api-skills、util-content-dirs。
+- 新包 @aalis/plugin-custom-skills：用户技能。全局 `self:/custom-skills/`（激活时建出）与各项目工作区的 `<root>/.aalis/skills`（写技能时随之建出）经 `skills:source` 交给注册表，声明让位、给删除。「技能编写」组（`skill-authoring`）六个工具，owner 门槛、不声明确认：从 plugin-skills 挪来的 `skill_create`、`skill_update`、`skill_delete`、`skill_add_file`、`skill_remove_file`（名字与参数不变，原在分组 `skills`），与新的 `skill_promote`（把项目里的挪到全局）。新建落会话所在的项目，别的落全局；落下之后会与某个会话里看得见的同名技能撞上时报错；只改本插件交的技能，别的来源的回只读。写之前每个要写的文件各交一项触及判定（删除与提升按整个文件夹），过了经本机文件视图写。
+- create-aalis：standard 档加装 @aalis/plugin-custom-skills。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

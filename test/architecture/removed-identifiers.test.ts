@@ -380,19 +380,24 @@ const REMOVED: Array<[string, string]> = [
   // 数据目录的 self 合成一个目录：storage-local 的人设卡、技能、编排定义三个内部根合成一个 self 根，插件经 api-storage 的
   // content 取 self:/<目录名>/
   ['personas:/', '人设卡的内部根 personas，并进 self 根（人设的目录是 content 的 self:/persona/）'],
-  ['skills:/', '技能的内部根 skills，并进 self 根（技能的目录是 content 的 self:/skills/）'],
+  ['skills:/', '技能的内部根 skills，并进 self 根（用户技能的目录是 content 的 self:/custom-skills/）'],
   ['workflows:/', '编排定义的内部根 workflows，并进 self 根'],
   ['self.personas', 'HostPaths.self 下按用途分开的三个目录，合成一个 self'],
   ['self.skills', 'HostPaths.self 下按用途分开的三个目录，合成一个 self'],
   ['self.workflows', 'HostPaths.self 下按用途分开的三个目录，合成一个 self'],
   ['OwnStorage', '私有目录视图的类型，与内容目录共用后改名 PluginDirStorage'],
   ['personasDir', 'plugin-persona 可配置的人设目录：人设卡固定在存储的内容目录 self:/persona/'],
-  ['skillsUri', 'plugin-skills 可配置的技能目录：技能固定在存储的内容目录 self:/skills/'],
-  [
-    'triggersEnabled',
-    'plugin-skills 按触发词自动加载技能的开关：技能只由模型调 load_skill 或插件调 loadSkillForSession 加载',
-  ],
+  ['skillsUri', 'plugin-skills 可配置的技能目录：技能目录由来源经贡献点 skills:source 交来'],
+  ['triggersEnabled', 'plugin-skills 按触发词自动加载技能的开关：技能只由模型调 load_skill 加载'],
   ['hasTriggers', 'list_skills 结果里的有无触发词：技能的触发词已删'],
+  // 技能注册表只管登记与注入：写技能的工具搬进用户技能的来源插件，注册表不再有写入与重扫
+  ['skill_rescan', '手动重扫技能目录的工具：每个目录有监听，挂不上的每回合比对'],
+  ['createSkill', 'plugin-skills 服务的写技能方法：写技能的工具经本机文件视图写'],
+  ['updateSkill', 'plugin-skills 服务的写技能方法：写技能的工具经本机文件视图写'],
+  ['addSkillFile', 'plugin-skills 服务的写技能方法：写技能的工具经本机文件视图写'],
+  ['removeSkillFile', 'plugin-skills 服务的写技能方法：写技能的工具经本机文件视图写'],
+  ['loadSkillForSession', 'plugin-skills 服务按会话加载技能的方法：技能只由模型调 load_skill 加载'],
+  ['getLoadedSkills', 'plugin-skills 服务列会话已加载技能的方法'],
   [
     'OWNER_PLATFORM',
     '--init 与 create-aalis 给 cli、webui 写的平台档（OWNER_PLATFORM_PROFILES、OWNER_PLATFORMS）：工具分组没设时由 plugin-tools 按根会话的创建来源给',
@@ -651,6 +656,12 @@ const REMOVED_IN_PACKAGE: Array<[string, string, string]> = [
   ['plugin-webui-server', 'api-todo-list', '旧 /ws 推送待办'],
   ['plugin-webui-server', 'relationGraphDefaultSpacing', '关系图的布局疏密不归 WebUI 管：由提供关系图的插件配置'],
   ['plugin-session-manager', 'api-webui', '会话页与它的页面动作，由会话协议取代'],
+  // 常见的词，只在技能注册表里查
+  ['plugin-skills', 'rescan', '手动重扫：每个目录有监听，挂不上的每回合比对'],
+  ['plugin-skills', 'listSkillFiles', '服务方法：列附属文件归 skill_list_files'],
+  ['plugin-skills', 'readSkillFile', '服务方法：读附属文件归 skill_read_file'],
+  ['plugin-skills', 'SkillFileInput', '写技能的附属文件的类型：写技能的工具在用户技能的来源插件里'],
+  ['plugin-skills', 'api-storage', '技能注册表不再经存储读写技能目录：目录由来源经 skills:source 交来'],
   ['plugin-checkpoint', 'api-webui', '检查点的页面动作，由会话协议的回滚取代'],
   ['plugin-todo-list', 'api-webui', '待办的页面动作，由会话协议的计划条目与清空取代'],
   // 别的包里有 turnModelInfo 这类局部变量，只在本包查

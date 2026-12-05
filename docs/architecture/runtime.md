@@ -125,7 +125,7 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
   tmp/                         临时文件
   workspace/                   默认工作区：owner 本机默认工作区的真实文件夹；storage-local 缺省的 workspace 根指向它，触及的默认工作区取这个根
   places/                      聊天窗口各自的文件夹（places/<平台段>/<类型段>/<目标段>/，各段由窗口键转义而来），是 storage-local 的 places:/ 根，触及向它要
-  self/                        存下来就会自己生效的内容：人设、技能等，各插件按目录名分开（如 self/persona、self/skills）；self/plugins 下是数据目录里的插件包，由 `@aalis/plugin-plugins` 交给宿主装载
+  self/                        存下来就会自己生效的内容：人设、技能等，各插件按目录名分开（如 self/persona、self/custom-skills）；self/plugins 下是数据目录里的插件包，由 `@aalis/plugin-plugins` 交给宿主装载
   attachments/                 会话收发与产生的附件，各会话一个目录
 ```
 

@@ -8,7 +8,6 @@ import type { App } from '../../packages/core/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import mcpClientPlugin from '../../packages/plugin-mcp-client/src/index.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
-import skillsPlugin, { skills } from '../../packages/plugin-skills/src/index.js';
 import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
 import { registerFromDoc } from '../fixtures/app.js';
 import { registerNetwork } from '../fixtures/network.js';
@@ -24,8 +23,8 @@ import {
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 改本应用自己的几样经判定：技能的写入与删除按写技能目录的真实路径判，编排定义的写与删按写定义文件的真实路径判（两样都在
-// 内容目录里，整个内容目录是落点），开关 MCP 服务器按写主配置文件判（宿主控制面）。起真的触及、本地存储、会话管理与权限，数据目录、安装集与
+// 改本应用自己的几样经判定：编排定义的写与删按写定义文件的真实路径判（在内容目录里，整个内容目录是落点），开关 MCP 服务器按写
+// 主配置文件判（宿主控制面）。写技能的判定见 custom-skills 的用例。起真的触及、本地存储、会话管理与权限，数据目录、安装集与
 // 操作系统用户的主目录都在一个临时目录里；工具表是记下登记的替身，处理函数直接调，取用判定由用例给（记下每次交来的判定）。
 // ════════════════════════════════════════════════════════════
 
@@ -68,7 +67,7 @@ afterEach(async () => {
 
 type Spec = Omit<RegisteredTool, 'pluginName'>;
 
-/** 起触及、技能、子代理（含编排）与 MCP 客户端（配一个停用的服务器）；登记一个项目工作区并在里面建一个 owner 的会话 */
+/** 起触及、子代理（含编排）与 MCP 客户端（配一个停用的服务器）；登记一个项目工作区并在里面建一个 owner 的会话 */
 async function start() {
   const { app, host, paths, store } = await startReach(dirs);
   apps.push(app);
@@ -82,7 +81,6 @@ async function start() {
   } as never);
   await registerNetwork(app);
   await app.plugin(cronEnginePlugin, {});
-  await app.plugin(skillsPlugin, {});
   await app.plugin(subagentPlugin, {});
   store.setPluginConfig(MCP, { servers: [{ id: 'zz', command: 'aalis-test-missing-mcp-command', enabled: false }] });
   await registerFromDoc(app, store, mcpClientPlugin);
@@ -108,7 +106,6 @@ async function start() {
   const asksOf = (card: Judgment[]) => card.flatMap(each => (each.ok && each.ask ? [String(each.ask)] : []));
   /** 最近一张卡上要问的项 */
   const lastAsks = () => asksOf(cards.at(-1) ?? []);
-  const services = app.bind({ skills });
   return {
     app,
     paths,
@@ -118,59 +115,12 @@ async function start() {
     call,
     asksOf,
     lastAsks,
-    skills: services.skills.use,
     tier: (value: string) => settings.update({ sessionId: session }, { plugin: reachPlugin.name, key: 'tier', value }),
     grantAll: () => {
       grant = true;
     },
   };
 }
-
-describe('技能的写入与删除', () => {
-  it('写入类声明 scoped、只限 owner、不确认（删除也不另确认）', async () => {
-    const { registered } = await start();
-    for (const name of ['skill_create', 'skill_update', 'skill_delete', 'skill_add_file', 'skill_remove_file']) {
-      expect(registered.get(name)?.scoped, name).toBe(true);
-      expect(registered.get(name)?.policy, name).toEqual({ level: 'owner', confirm: false });
-    }
-  });
-
-  it('写之前按写技能目录的真实路径交判定：工作区档是落点、要问，没批不写，批了照写；删除整个换掉；全权档不问；关闭档拒', async () => {
-    const { paths, call, cards, asksOf, lastAsks, skills, tier, grantAll } = await start();
-    const skill = join(realpathSync(paths.self), 'skills', 'zz-demo');
-    const landing = (path: string) => `写 ${path}：这里会被自动执行或用于持久化`;
-    expect(await call('skill_create', { name: 'zz-demo', description: '演示' })).toEqual({ error: '没批' });
-    expect(lastAsks()).toEqual([landing(skill)]);
-    expect(existsSync(skill)).toBe(false);
-    grantAll();
-    const granted = cards.length;
-    expect(await call('skill_create', { name: 'zz-demo', description: '演示' })).toMatchObject({ ok: true });
-    expect(skills.getSkill('zz-demo')?.path, '技能带着目录的真实路径').toBe(skill);
-    expect(await call('skill_update', { name: 'zz-demo', body: '改过' })).toMatchObject({ ok: true });
-    expect(
-      await call('skill_add_file', { skill: 'zz-demo', relPath: 'scripts/a.sh', content: 'echo a' }),
-    ).toMatchObject({ ok: true });
-    expect(await call('skill_remove_file', { skill: 'zz-demo', relPath: 'scripts/a.sh' })).toMatchObject({ ok: true });
-    expect(cards.slice(granted).map(asksOf), '建、改、加文件、删文件各问一次').toEqual(Array(4).fill([landing(skill)]));
-    await tier('full');
-    const before = cards.length;
-    expect(await call('skill_update', { name: 'zz-demo', body: '再改' })).toMatchObject({ ok: true });
-    expect(cards.slice(before).map(card => card.some(each => each.ok && each.ask))).toEqual([false]);
-    await tier('off');
-    expect((await call('skill_delete', { name: 'zz-demo' })).error).toMatch(/没有本地效果/);
-    expect(existsSync(join(skill, 'SKILL.md'))).toBe(true);
-    await tier('workspace');
-    expect(await call('skill_delete', { name: 'zz-demo' })).toMatchObject({ ok: true });
-    expect(existsSync(skill)).toBe(false);
-  });
-
-  it('不存在的技能不交判定', async () => {
-    const { call, cards } = await start();
-    expect(await call('skill_update', { name: 'zz-none', body: 'x' })).toEqual({ ok: false, message: 'skill 不存在' });
-    expect(await call('skill_delete', { name: 'zz-none' })).toEqual({ ok: false, message: 'skill 不存在' });
-    expect(cards).toEqual([]);
-  });
-});
 
 describe('编排定义的写与删', () => {
   it('声明 scoped，照旧只限 owner、要确认；按写定义文件的真实路径交判定：工作区档是落点、要问，没批不定义、不删，批了照做；全权档不问；关闭档拒', async () => {

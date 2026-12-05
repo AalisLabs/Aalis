@@ -1,0 +1,63 @@
+{
+  "name": "@aalis/plugin-custom-skills",
+  "version": "0.1.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AalisLabs/Aalis.git",
+    "directory": "packages/plugin-custom-skills"
+  },
+  "author": "Ace Nyan <ace@acenyan.com>",
+  "bugs": {
+    "url": "https://github.com/AalisLabs/Aalis/issues"
+  },
+  "homepage": "https://github.com/AalisLabs/Aalis#readme",
+  "description": "用户技能：数据目录与各项目里的技能目录交给技能注册表，带写技能的工具",
+  "type": "module",
+  "keywords": [
+    "aalis",
+    "aalis-plugin"
+  ],
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch"
+  },
+  "dependencies": {
+    "@aalis/api-contributions": "workspace:>=0.2.1 <1.0.0",
+    "@aalis/api-reach": "workspace:>=0.4.1 <1.0.0",
+    "@aalis/api-session-manager": "workspace:>=0.14.1 <1.0.0",
+    "@aalis/api-skills": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/api-storage": "workspace:>=0.10.2 <1.0.0",
+    "@aalis/api-tools": "workspace:>=0.14.1 <1.0.0",
+    "@aalis/schema-i18n": "workspace:>=0.1.2 <1.0.0",
+    "@aalis/util-content-dirs": "workspace:>=0.1.0 <1.0.0",
+    "yaml": "^2.7.0"
+  },
+  "devDependencies": {
+    "@aalis/core": "workspace:*",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  },
+  "peerDependencies": {
+    "@aalis/core": ">=0.22.0 <1.0.0"
+  },
+  "aalis": {
+    "service": {
+      "optional": [
+        "session-manager",
+        "tools"
+      ],
+      "required": [
+        "contributions",
+        "reach",
+        "skills",
+        "storage"
+      ]
+    }
+  }
+}

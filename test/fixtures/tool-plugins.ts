@@ -10,6 +10,7 @@ import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, type Logger, type PluginDefinition, provide } from '../../packages/core/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
+import skillsPlugin from '../../packages/plugin-skills/src/index.js';
 import type { ToolRegistry } from '../../packages/plugin-tools/src/tools.js';
 import { provideAgent } from './agent.js';
 import { provideGateway } from './gateway.js';
@@ -56,6 +57,18 @@ export const memoryAndModel: Around = {
       .bind({ provide })
       .provide.use(llm, { id: 'zz-model', capabilities: ['chat'], chat: async () => ({ content: '' }) } as never);
     await app.plugin(memoryInMemory);
+  },
+};
+
+/** 技能注册表（用户技能要它），与建得出、给得出本机路径的内容目录（用户技能的全局目录） */
+export const withSkills: Around = {
+  async before(app) {
+    const store = Object.assign(memoryStorage(new Map()), {
+      mkdir: async (uri: string) => uri,
+      resolveLocalPath: async () => '/zz/self/custom-skills',
+    });
+    app.bind({ provide }).provide.use(storage, store, { priority: 1 });
+    await app.plugin(skillsPlugin, {});
   },
 };
 

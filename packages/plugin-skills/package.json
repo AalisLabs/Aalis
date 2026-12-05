@@ -12,7 +12,7 @@
     "url": "https://github.com/AalisLabs/Aalis/issues"
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
-  "description": "技能系统：AI 自主学习与管理可复用技能库",
+  "description": "技能注册表：收各来源交来的技能目录，读目录、算同名时露出的名字，注入技能清单与已加载的正文",
   "type": "module",
   "keywords": [
     "aalis",
@@ -29,7 +29,6 @@
   },
   "dependencies": {
     "@aalis/schema-config": "workspace:>=0.16.0 <1.0.0",
-    "@aalis/api-storage": "workspace:>=0.10.0 <1.0.0",
     "@aalis/api-tools": "workspace:>=0.12.0 <1.0.0",
     "@aalis/api-webui": "workspace:>=0.13.0 <1.0.0",
     "yaml": "^2.7.0",
@@ -40,7 +39,11 @@
     "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0",
     "@aalis/api-reach": "workspace:>=0.4.1 <1.0.0",
     "@aalis/api-llm": "workspace:>=0.16.1 <1.0.0",
-    "@aalis/api-commands": "workspace:>=0.10.1 <1.0.0"
+    "@aalis/api-commands": "workspace:>=0.10.1 <1.0.0",
+    "@aalis/api-authority": "workspace:>=0.12.2 <1.0.0",
+    "@aalis/api-session-manager": "workspace:>=0.14.1 <1.0.0",
+    "@aalis/api-skills": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/util-content-dirs": "workspace:>=0.1.0 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",
@@ -58,6 +61,7 @@
         "commands",
         "host-config",
         "reach",
+        "session-manager",
         "tools",
         "webui-server"
       ],
@@ -68,10 +72,10 @@
         "config",
         "contributions",
         "hooks",
+        "lifecycle",
         "logger",
         "provide",
-        "session-settings",
-        "storage"
+        "session-settings"
       ]
     }
   }

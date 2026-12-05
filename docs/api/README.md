@@ -50,6 +50,7 @@
 | [api-session-manager](./api-session-manager.md) | `sessionManager` 描述符：会话、场所与会话树 | plugin-session-manager |
 | [api-session-settings](./api-session-settings.md) | `sessionFields`（读取门面）与 `sessionSettings`（管理面）描述符，服务名 `session-settings`：插件配置字段按会话覆盖的声明、层表与读取器 | plugin-session-settings |
 | [api-session-protocol](./api-session-protocol.md) | `sessionProtocol` 描述符（服务名 `session-protocol`）+ 会话协议的 zod schema：owner 客户端与守护进程之间的帧、会话列表、条目与回合控制（实验性） | plugin-session-server |
+| [api-skills](./api-skills.md) | `skills` 描述符 + `SkillsService`：全部技能与露出的名字；贡献点 `skills:source`（来源交技能目录）与同名规则 | plugin-skills（注册表）；来源有 plugin-custom-skills 与带技能的插件 |
 | [api-storage](./api-storage.md) | `storage` 描述符 + `BoundStorage`（恒定义 `resolveLocalPath` / `readFileRange` / `watch`，插件私有目录 `own`）+ 路径文法 helper | plugin-storage-local |
 | [api-todo-list](./api-todo-list.md) | `todoList` 描述符（服务名 `todo-list`）+ `TodoListService`：读与清空会话的待办；`TodoItem` 与 `todo:updated` 事件 | plugin-todo-list |
 | [api-tools](./api-tools.md) | `tools` 描述符 + `BoundTools` / `withToolGroups`；后台任务登记 `backgroundTasks` | plugin-tools |

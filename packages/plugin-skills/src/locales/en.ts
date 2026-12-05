@@ -6,8 +6,8 @@ export default defineLocale<Source>()({
   maxSkillBytesLabel: 'Max bytes per skill',
   maxSkillBytesDescription:
     'Maximum size of a single SKILL.md in bytes, so loading too much at once does not pollute the context.',
-  maxSkillsLabel: 'Max number of skills',
-  maxSkillsDescription: 'Maximum number of skills loaded per scan.',
+  maxSkillsLabel: 'Max number of skills per skill directory',
+  maxSkillsDescription: 'Each skill directory has at most this many skills read.',
   loadedMaxRatioLabel: 'Total limit of loaded skills (share of the model window)',
   loadedMaxRatioDescription:
     'The largest share of the model window used this time that the bodies of the skills loaded in a session may take together, estimated in tokens; 0.01 to 0.5. Loading a skill beyond it unloads the least recently used ones; a skill that is over it on its own is not loaded.',
@@ -18,6 +18,7 @@ export default defineLocale<Source>()({
   delete: 'Delete',
   deleteConfirm: "Delete this skill's whole directory (including scripts, references and assets)?",
   skillMissing: 'Skill {name} does not exist',
+  readOnly: 'Skill {name} comes from {source} and is read-only',
   deleted: 'Deleted skill {name}',
   deleteDirFailed: 'Failed to delete the skill directory {path}: {error}',
   noSkills: 'No skills yet',
@@ -28,20 +29,24 @@ export default defineLocale<Source>()({
   list: '{items, list}',
   license: 'License',
   location: 'Location',
+  source: 'Source',
+  alias: 'Name pointing only to it',
+  place: 'Place',
   scripts: 'Scripts',
   references: 'References',
   assets: 'Assets',
   body: 'SKILL.md body',
-  groupLabel: 'Skill management',
+  groupLabel: 'Using skills',
   groupSummary:
-    'Query, load, create, update and delete reusable Agent Skills (compatible with the Anthropic SKILL.md standard)',
+    'Query and load reusable Agent Skills (compatible with the Anthropic SKILL.md standard), read the files attached to a skill',
   enabledLabel: 'Enabled skills',
   enabledDescription:
-    'Which skills this session can use: * means all skills, an empty list enables none. The skill list in the prompt, /skills, listing and loading only see the enabled ones',
+    'Which skills this session can use: * means all skills, an empty list enables none; a name covers every skill with that name, a name with a short hash only that one. The skill list in the prompt, /skills, listing and loading only see the enabled ones',
   allSkills: 'All skills',
+  optionDescription: '{description} (source: {source})',
   skillsCommandDescription: 'List the skills this session can use',
   noUsableSkills:
-    'This session has no usable skills: a skill must be enabled in this session, and the model must see the load_skill tool (in the "Skill management" tool group)',
+    'This session has no usable skills: a skill must be enabled in this session, and the model must see the load_skill tool (in the "Using skills" tool group)',
   usableSkillsHeader: 'Skills this session can use ({count, number}); she loads one when you name it:',
   usableSkillLine: '{name}: {description}',
 });

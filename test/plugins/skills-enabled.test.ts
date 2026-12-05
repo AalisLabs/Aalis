@@ -1,29 +1,27 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { hashedName } from '../../packages/api-authority/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import type { ConfigDocument } from '../../packages/api-host-config/src/index.js';
+import { skills } from '../../packages/api-skills/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import type {} from '../../packages/api-webui/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
 import { logger } from '../../packages/core/src/index.js';
 import { assemblePromptContributions } from '../../packages/plugin-agent/src/prompt-assembly.js';
-import skillsPlugin, { skills } from '../../packages/plugin-skills/src/index.js';
-import storageLocal from '../../packages/plugin-storage-local/src/index.js';
+import skillsPlugin from '../../packages/plugin-skills/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerFromDoc } from '../fixtures/app.js';
-import { provideHostPaths } from '../fixtures/host-paths.js';
 import { openRoom } from '../fixtures/rooms.js';
 import { ONEBOT_TYPES, startSettings } from '../fixtures/session-settings.js';
+import { removeTemp, skillSource, tempDir, writeSkill } from '../fixtures/skill-dirs.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 
 // ════════════════════════════════════════════════════════════
 // 启用的技能是技能插件自己的按会话字段 enabledSkills：作者默认 ['*']（全部技能），空列表一个都不启用，能按平台档、平台类型档、
 // 场所与会话设，只有 owner 能改；不再读人设卡。list_skills、load_skill 与技能清单都按调用所在的会话取生效值。可选项来源
-// skills 列出 '*'（全部技能）与各技能。
+// skills 列出 '*'（全部技能）与每条登记，值是只指它的写法 alias。技能由来源插件 zz-pack 交一个临时目录。
 // ════════════════════════════════════════════════════════════
 
 const SKILLS = '@aalis/plugin-skills';
@@ -34,19 +32,13 @@ const apps: App[] = [];
 const dirs: string[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  removeTemp(dirs);
 });
 
 async function setup(enabledSkills?: string[]) {
-  const base = mkdtempSync(join(tmpdir(), 'zz-skills-enabled-'));
+  const base = tempDir('zz-skills-enabled-');
   dirs.push(base);
-  for (const name of ['alpha', 'beta']) {
-    mkdirSync(join(base, 'self', 'skills', name), { recursive: true });
-    writeFileSync(
-      join(base, 'self', 'skills', name, 'SKILL.md'),
-      `---\nname: ${name}\ndescription: ${name} 技能\n---\n正文\n`,
-    );
-  }
+  for (const name of ['alpha', 'beta']) writeSkill(base, name, { description: `${name} 技能`, body: '正文' });
   const doc: Partial<ConfigDocument> = {
     plugins: { [SKILLS]: enabledSkills ? { enabledSkills } : {} },
   };
@@ -56,16 +48,13 @@ async function setup(enabledSkills?: string[]) {
   });
   const { app, store, host } = started;
   apps.push(app);
-  provideHostPaths(app, base);
   // 工具服务：真的注册表，各会话开着的工具分组按 groups（缺省全部）
   const groups = { enabled: ['*'] };
   const registry = makeToolRegistry(app.bind({ logger }).logger.use, () => groups.enabled);
   host.provide.use(tools, registry);
-  await registerFromDoc(app, store, storageLocal);
+  await app.plugin(skillSource('zz-pack', { dirs: () => [{ dir: base }] }));
   await registerFromDoc(app, store, skillsPlugin);
-  const service = host.services.use.get(skills);
-  if (!service) throw new Error('plugin-skills 未激活');
-  await service.rescan();
+  if (!host.services.use.get(skills)) throw new Error('plugin-skills 未激活');
   const call = async (name: string, args: Record<string, unknown>, sessionId: string, platform: string) =>
     JSON.parse((await registry.execute(name, args, toolRequest({ sessionId, platform }))).content);
   /** 这个会话里 list_skills 列出的技能名 */
@@ -81,7 +70,7 @@ async function setup(enabledSkills?: string[]) {
     await assemblePromptContributions(caps, { messages, sessionId, platform }, []);
     return messages.find(m => String(m.metadata?.injector ?? '').endsWith('/skills-discovery'));
   };
-  /** 这个会话这一轮注入了正文的技能 */
+  /** 这个会话这一轮注入了正文的技能（局部 id 是 alias，去掉末尾的短 hash） */
   const activated = async (sessionId: string, platform: string) => {
     const messages: Message[] = [
       { role: 'system', content: '<人设>' },
@@ -91,7 +80,7 @@ async function setup(enabledSkills?: string[]) {
     return messages.flatMap(
       m =>
         String(m.metadata?.injector ?? '')
-          .match(/\/skills-activation:(.+)$/)
+          .match(/\/skills-activation:(.+)_[0-9a-f]{4}$/)
           ?.slice(1) ?? [],
     );
   };
@@ -112,14 +101,17 @@ describe('启用的技能字段', () => {
     expect([session.appliesTo, session.minLevel, session.unset]).toEqual([undefined, undefined, undefined]);
   });
 
-  it('可选项来源 skills：先是「全部技能」，再是各技能，说明取技能的 description', async () => {
+  it('可选项来源 skills：先是「全部技能」，再是每条登记，值是 alias，说明取技能的 description 与来源', async () => {
     const { caps } = await setup();
     const source = caps.contributions.use.collect('webui:options').find(({ spec }) => spec.id === 'skills');
     if (!source) throw new Error('没有来源 skills');
     expect(toSource(await source.spec.list())).toEqual([
       { value: '*', label: '全部技能' },
-      { value: 'alpha', label: 'alpha', description: 'alpha 技能' },
-      { value: 'beta', label: 'beta', description: 'beta 技能' },
+      ...['alpha', 'beta'].map(name => ({
+        value: hashedName(name, 'zz-pack/skills'),
+        label: name,
+        description: `${name} 技能（来源：zz-pack/skills）`,
+      })),
     ]);
   });
 });

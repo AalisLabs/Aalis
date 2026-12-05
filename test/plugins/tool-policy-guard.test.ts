@@ -7,6 +7,7 @@ import {
 import { embedding } from '../../packages/api-embedding/src/index.js';
 import { vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { type PluginDefinition, provide } from '../../packages/core/src/index.js';
+import customSkills from '../../packages/plugin-custom-skills/src/index.js';
 import fileReader from '../../packages/plugin-file-reader/src/index.js';
 import imageSender from '../../packages/plugin-image-sender/src/index.js';
 import mcpClient from '../../packages/plugin-mcp-client/src/index.js';
@@ -23,7 +24,7 @@ import sessionTools from '../../packages/plugin-tool-session/src/index.js';
 import toolSystem from '../../packages/plugin-tool-system/src/index.js';
 import { backgroundTaskTools } from '../../packages/plugin-tools/src/background-tools.js';
 import { toolRequest } from '../fixtures/tool-call.js';
-import { type Around, memoryAndModel, onebotOnline, toolPlugins } from '../fixtures/tool-plugins.js';
+import { type Around, memoryAndModel, onebotOnline, toolPlugins, withSkills } from '../fixtures/tool-plugins.js';
 
 // ════════════════════════════════════════════════════════════
 // 第一方工具的权限声明：碰本机的、取别的会话的、放大开销或跨会话生效的，与 onebot 群管那一批。
@@ -116,19 +117,24 @@ describe('碰本机的第一方工具：普通门槛只有 owner', () => {
     }
   });
 
-  it('技能：写入与删除（往本机的技能目录写，另交判定）只限 owner、不确认，读的 0 级', async () => {
-    const skill = (await policiesOf(skills)).entries();
-    expect(Object.fromEntries([...skill].filter(([name]) => !name.startsWith('background_')))).toEqual({
+  it('技能：使用的（查、加载、读附属文件）0 级；写技能（往本机的技能目录写，另交判定）只限 owner、不确认', async () => {
+    const own = (all: Map<string, OperationPolicy>) =>
+      Object.fromEntries([...all].filter(([name]) => !name.startsWith('background_')));
+    expect(own(await policiesOf(skills))).toEqual({
       load_skill: { level: 0, confirm: false },
       list_skills: { level: 0, confirm: false },
       skill_list_files: { level: 0, confirm: false },
       skill_read_file: { level: 0, confirm: false },
-      skill_rescan: { level: 0, confirm: false },
+    });
+    const authoring = own(await policiesOf(customSkills, {}, withSkills));
+    for (const name of ['load_skill', 'list_skills', 'skill_list_files', 'skill_read_file']) delete authoring[name];
+    expect(authoring).toEqual({
       skill_create: { level: 'owner', confirm: false },
       skill_update: { level: 'owner', confirm: false },
-      skill_add_file: { level: 'owner', confirm: false },
       skill_delete: { level: 'owner', confirm: false },
+      skill_add_file: { level: 'owner', confirm: false },
       skill_remove_file: { level: 'owner', confirm: false },
+      skill_promote: { level: 'owner', confirm: false },
     });
   });
 
@@ -318,6 +324,7 @@ describe('声明了 scoped 的工具', () => {
       imageSender: await scopedOf(imageSender),
       media: await scopedOf(media),
       skills: await scopedOf(skills),
+      customSkills: await scopedOf(customSkills, {}, withSkills),
       subagent: await scopedOf(subagent),
       mcpClient: await scopedOf(mcpClient, MCP_CONFIG),
       sessionTools: await scopedOf(sessionTools),
@@ -347,7 +354,15 @@ describe('声明了 scoped 的工具', () => {
       office: ['doc_add_image', 'doc_save', 'excel_save', 'pdf_convert', 'pdf_save', 'ppt_add_image', 'ppt_save'],
       imageSender: ['send_attachment'],
       media: ['analyze_image'],
-      skills: ['skill_add_file', 'skill_create', 'skill_delete', 'skill_remove_file', 'skill_update'],
+      skills: [],
+      customSkills: [
+        'skill_add_file',
+        'skill_create',
+        'skill_delete',
+        'skill_promote',
+        'skill_remove_file',
+        'skill_update',
+      ],
       subagent: ['session_notify_idle', 'session_send', 'workflow_define', 'workflow_remove'],
       mcpClient: ['mcp_set_server_enabled'],
       sessionTools: ['session_get_history'],

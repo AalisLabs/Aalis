@@ -1,0 +1,155 @@
+// 直接碰本机文件的几样：列真实子目录、按真实路径限在根内读、递归监听、快照、限在根内删，以及按工作区列表取各项目里的目录
+
+// biome-ignore lint/style/noRestrictedImports: 内容目录在插件包里与项目里，不在存储根里；监听要递归，存储的监听只认存储地址
+import { watch } from 'node:fs';
+// biome-ignore lint/style/noRestrictedImports: 列、读、取真实路径与删的内容目录在插件包里与项目里，不在存储根里
+import { lstat, readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
+import { basename, isAbsolute, join, relative, sep } from 'node:path';
+
+/** 错误码是 ENOENT（不存在）的错误 */
+export function isNotFound(err: unknown): boolean {
+  return (err as { code?: unknown } | null)?.code === 'ENOENT';
+}
+
+/** path 是 root 本身或在它下面（两者都是规整后的绝对路径） */
+function inside(root: string, path: string): boolean {
+  const rel = relative(root, path);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+/** 目录下的真实子目录（不收符号链接与点开头的），交回真实路径，按名字的码元序；目录不存在时为空，别的读错抛出 */
+export async function listFolders(dir: string): Promise<string[]> {
+  let base: string;
+  try {
+    base = await realpath(dir);
+  } catch (err) {
+    if (isNotFound(err)) return [];
+    throw err;
+  }
+  return (await readdir(base, { withFileTypes: true }))
+    .filter(entry => entry.isDirectory() && !entry.name.startsWith('.'))
+    .map(entry => entry.name)
+    .sort()
+    .map(name => join(base, name));
+}
+
+/** 文件夹下的全部文件（递归，不跟随符号链接），相对路径用 `/` 分段，按码元序；读不出的子目录跳过 */
+export async function listFiles(dir: string): Promise<string[]> {
+  const out: string[] = [];
+  const walk = async (at: string, prefix: string): Promise<void> => {
+    const entries = await readdir(at, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      const rel = prefix + entry.name;
+      if (entry.isDirectory()) await walk(join(at, entry.name), `${rel}/`);
+      else if (entry.isFile()) out.push(rel);
+    }
+  };
+  await walk(dir, '');
+  return out.sort();
+}
+
+/**
+ * 校验相对路径，交回规整后的写法（`/` 分段）：不能为空、不能是绝对路径（含盘符），不能有空段、`.` 与 `..` 段
+ */
+export function checkRelPath(rel: string): string {
+  const unified = rel.trim().replace(/\\/g, '/');
+  if (!unified) throw new Error('相对路径不能为空');
+  if (unified.startsWith('/') || /^[a-zA-Z]:/.test(unified)) throw new Error(`要给相对路径: ${rel}`);
+  for (const segment of unified.split('/')) {
+    if (segment === '' || segment === '.' || segment === '..') throw new Error(`相对路径含非法段 "${segment}": ${rel}`);
+  }
+  return unified;
+}
+
+/**
+ * 读根下一个文件的文本（UTF-8）：相对路径先校验，取真实路径，落在根的真实路径之外的（经符号链接指出去的）抛错；
+ * 不是普通文件的抛错，不打开（命名管道打开时要等写入方、设备读不到头，打开就挂住）；给了 maxBytes 的超过时抛错。
+ * 不存在时抛带 ENOENT 的错误
+ */
+export async function readWithin(root: string, rel: string, maxBytes?: number): Promise<string> {
+  const base = await realpath(root);
+  const real = await realpath(join(base, checkRelPath(rel)));
+  if (!inside(base, real)) throw new Error(`${rel} 落在 ${base} 之外`);
+  const s = await stat(real);
+  if (!s.isFile()) throw new Error(`${rel} 不是普通文件（命名管道、设备等），不读`);
+  if (maxBytes !== undefined && s.size > maxBytes) throw new Error(`${rel} 超出大小上限 ${s.size}B > ${maxBytes}B`);
+  return readFile(real, 'utf-8');
+}
+
+/**
+ * 递归监听目录，变动静下 quietMs 毫秒才调一次 onChange；监听出错时关掉并交给 onError，之后不再调。挂不上（目录不存在、
+ * 系统不支持递归监听、句柄用完）时抛错。交回关掉监听
+ */
+export function watchDir(
+  dir: string,
+  onChange: () => void,
+  onError: (err: unknown) => void,
+  quietMs = 300,
+): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const watcher = watch(dir, { recursive: true }, () => {
+    clearTimeout(timer);
+    timer = setTimeout(onChange, quietMs);
+  });
+  const close = () => {
+    clearTimeout(timer);
+    watcher.close();
+  };
+  watcher.on('error', err => {
+    close();
+    onError(err);
+  });
+  return close;
+}
+
+/**
+ * 目录此刻的样子，给监听挂不上的调用方比对：各真实子目录名，与其下 file 的修改时间与大小。目录不存在时为空串，别的读错抛出
+ */
+export async function snapshot(dir: string, file: string): Promise<string> {
+  const parts: string[] = [];
+  for (const folder of await listFolders(dir)) {
+    const s = await stat(join(folder, file)).catch((err: unknown) => {
+      if (isNotFound(err)) return undefined;
+      throw err;
+    });
+    parts.push(s ? `${basename(folder)}\0${s.mtimeMs}\0${s.size}` : basename(folder));
+  }
+  return parts.join('\n');
+}
+
+/**
+ * 拆开带 frontmatter 的文本（如 SKILL.md）：第一行是 `---`、往下另有一行 `---` 时，交回两行之间的原文与其后的正文（去掉开头的
+ * 空行）；没有 frontmatter 时为 undefined
+ */
+export function splitFrontmatter(text: string): { head: string; body: string } | undefined {
+  const lines = text.split(/\r?\n/);
+  if (lines[0].trim() !== '---') return undefined;
+  const end = lines.findIndex((line, i) => i > 0 && line.trim() === '---');
+  if (end < 0) return undefined;
+  return {
+    head: lines.slice(1, end).join('\n'),
+    body: lines
+      .slice(end + 1)
+      .join('\n')
+      .replace(/^\n+/, ''),
+  };
+}
+
+/** 删掉根下的一个文件夹连同其下：它要是真实目录（不是符号链接）、真实路径在根的真实路径之下且不是根本身 */
+export async function removeWithin(root: string, dir: string): Promise<void> {
+  const base = await realpath(root);
+  if ((await lstat(dir)).isSymbolicLink()) throw new Error(`${dir} 是符号链接`);
+  const real = await realpath(dir);
+  if (real === base || !inside(base, real)) throw new Error(`${dir} 不在 ${base} 之下`);
+  await rm(real, { recursive: true });
+}
+
+/** 各项目工作区（带目录的工作区）里的 `.aalis/<sub>`，场所键是 `workspace:<id>` */
+export function projectDirs(
+  workspaces: readonly { readonly id: string; readonly root?: string }[],
+  sub: string,
+): { dir: string; place: string }[] {
+  return workspaces.flatMap(({ id, root }) =>
+    root === undefined ? [] : [{ dir: join(root, '.aalis', sub), place: `workspace:${id}` }],
+  );
+}

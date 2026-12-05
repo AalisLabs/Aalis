@@ -1,0 +1,576 @@
+import { rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { hashedName } from '../../packages/api-authority/src/index.js';
+import { commands } from '../../packages/api-commands/src/index.js';
+import { contributions } from '../../packages/api-contributions/src/index.js';
+import { gateway } from '../../packages/api-gateway/src/index.js';
+import { hooks } from '../../packages/api-hooks/src/index.js';
+import { type ReachService, reach } from '../../packages/api-reach/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
+import { type SkillDir, type SkillInfo, skills } from '../../packages/api-skills/src/index.js';
+import { tools } from '../../packages/api-tools/src/index.js';
+import { webuiServer } from '../../packages/api-webui/src/index.js';
+import { App, logger, provide, services } from '../../packages/core/src/index.js';
+import type { PromptAssemblyCaps } from '../../packages/plugin-agent/src/prompt-assembly.js';
+import { assemblePromptContributions } from '../../packages/plugin-agent/src/prompt-assembly.js';
+import type { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
+import commandsPlugin from '../../packages/plugin-commands/src/index.js';
+import skillsPlugin from '../../packages/plugin-skills/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
+import type { Message } from '../../packages/schema-message/src/index.js';
+import { registerHubs } from '../fixtures/hubs.js';
+import { type PageHost, pageHost } from '../fixtures/page-host.js';
+import { passingReach } from '../fixtures/reach.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { removeTemp, skillSource, tempDir, turn, writeSkill } from '../fixtures/skill-dirs.js';
+import { toolRequest } from '../fixtures/tool-call.js';
+import { makeToolRegistry } from '../fixtures/tool-registry.js';
+import { deferred } from '../helpers/deferred.js';
+
+// ════════════════════════════════════════════════════════════
+// 技能注册表：技能经贡献点 skills:source 由来源交来，注册表只管读目录、跟着变动重读、按同名规则算露出的名字与注入。
+// - 插件交包里的目录，停用后它的技能当场不再出现；限场所的技能只在场所是它的会话里；
+// - 同名时让位的、位次在后的以名字加短 hash 露出，两种写法都能加载，排前的撤掉后回原名；enabledSkills 两种写法都认；
+// - 每个目录先挂监听再扫，变了只重读这一个；挂不上的每回合比对，目录建出来后读到并改挂监听；读目录失败保留上一版；
+// - 每回合重取各来源的目录；设置页列全部登记、标来源，来源给了删除的行才有删除；每个目录登记成给命令只读的根。
+// 监听换成替身（记下挂在哪些目录上，用例手动发变动；refuse 里的目录挂不上）；读目录记次数、可以停住；目录是临时目录里的
+// 真实文件。
+// ════════════════════════════════════════════════════════════
+
+const watched = vi.hoisted(() => new Map<string, { change: () => void; fail: (err: unknown) => void }>());
+const refuse = vi.hoisted(() => new Set<string>());
+/** 注册表读各目录的次数（每读一遍目录一次）、停住某个目录的读或快照，与挂上过监听的目录（挂一次记一次） */
+const reads = vi.hoisted(() => ({
+  count: new Map<string, number>(),
+  hold: new Map<string, Promise<void>>(),
+  holdSnapshot: new Map<string, Promise<void>>(),
+  opened: [] as string[],
+}));
+vi.mock('../../packages/util-content-dirs/src/files.ts', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../packages/util-content-dirs/src/files.ts')>();
+  const { existsSync } = await import('node:fs');
+  return {
+    ...actual,
+    watchDir(dir: string, change: () => void, fail: (err: unknown) => void) {
+      if (!existsSync(dir) || refuse.has(dir))
+        throw Object.assign(new Error(`ENOENT: watch ${dir}`), { code: 'ENOENT' });
+      watched.set(dir, { change, fail });
+      reads.opened.push(dir);
+      return () => watched.delete(dir);
+    },
+    async snapshot(dir: string, file: string) {
+      await reads.holdSnapshot.get(dir);
+      return actual.snapshot(dir, file);
+    },
+    async listFolders(dir: string) {
+      reads.count.set(dir, (reads.count.get(dir) ?? 0) + 1);
+      await reads.hold.get(dir);
+      return actual.listFolders(dir);
+    },
+  };
+});
+
+const apps: App[] = [];
+const temps: string[] = [];
+let pages: PageHost | undefined;
+afterEach(async () => {
+  for (const app of apps.splice(0)) await app.stop();
+  pages?.dispose();
+  removeTemp(temps);
+  watched.clear();
+  refuse.clear();
+  reads.count.clear();
+  reads.hold.clear();
+  reads.holdSnapshot.clear();
+  reads.opened.length = 0;
+});
+
+/** 让出几轮宏任务：停住的读放行之后，后面排着的读都已做完 */
+const settle = () => new Promise<void>(resolve => setTimeout(resolve, 20));
+
+const temp = () => {
+  const dir = tempDir('zz-skills-registry-');
+  temps.push(dir);
+  return dir;
+};
+
+interface BootOptions {
+  /** 来源插件：插件名与它交的 skills:source（局部 id 为 skills） */
+  sources?: Array<[string, Parameters<typeof skillSource>[1]]>;
+  /** 会话的场所键，缺省是默认工作区 */
+  places?: Record<string, string>;
+  /** 各会话自己那一层的设置值 */
+  values?: Record<string, Record<string, unknown>>;
+  reach?: ReachService;
+  /** 注册表的插件配置 */
+  config?: Record<string, unknown>;
+}
+
+async function boot(opts: BootOptions = {}) {
+  const app = new App({ logLevel: 'error' });
+  apps.push(app);
+  await registerHubs(app);
+  const host = app.bind({ provide, services, contributions, logger, hooks, commands });
+  const registry = makeToolRegistry(host.logger.use, () => ['*']);
+  host.provide.use(tools, registry);
+  host.provide.use(sessionManager, {
+    placeOf: (id: string) => ({ kind: 'workspace', key: opts.places?.[id] ?? 'workspace:default' }),
+  } as never);
+  host.provide.use(reach, opts.reach ?? passingReach);
+  host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
+  pages = pageHost();
+  host.provide.use(webuiServer, pages.service);
+  await app.plugins.register(commandsPlugin, {});
+  await app.plugins.register(sessionValuesPlugin(opts.values ?? {}), {});
+  for (const [name, source] of opts.sources ?? []) await app.plugins.register(skillSource(name, source));
+  await app.plugins.register(skillsPlugin, opts.config ?? {});
+  const service = host.services.use.get(skills);
+  if (!service) throw new Error('skills 服务没有发布');
+  const call = async (tool: string, args: Record<string, unknown>, sessionId = 's-1') =>
+    JSON.parse((await registry.execute(tool, args, toolRequest({ sessionId }))).content);
+  const commandRegistry = host.commands.use as unknown as CommandRegistry;
+  const run = async (line: string, sessionId = 's-1') => {
+    const parsed = commandRegistry.parseCommand(line);
+    if (!parsed) throw new Error(`不是指令: ${line}`);
+    const people = [{ platform: 'webui', userId: 'u-1' }];
+    return String(
+      await commandRegistry.execute(parsed.name, {
+        sessionId,
+        platform: 'webui',
+        userId: 'u-1',
+        people,
+        args: parsed.args,
+        raw: parsed.raw,
+      }),
+    );
+  };
+  const assembly: PromptAssemblyCaps = { contributions: host.contributions, logger: host.logger };
+  /** 这个会话组装出的技能清单的各行（不含首行说明） */
+  const catalog = async (sessionId = 's-1') => {
+    const messages: Message[] = [
+      { role: 'system', content: '<人设>' },
+      { role: 'user', content: '<提问>' },
+    ];
+    await assemblePromptContributions(assembly, { messages, sessionId }, []);
+    const block = messages.find(m => String(m.metadata?.injector ?? '').endsWith('/skills-discovery'));
+    return block ? String(block.content).split('\n').slice(1) : [];
+  };
+  /** 这个会话组装出的已激活正文 */
+  const activated = async (sessionId = 's-1') => {
+    const messages: Message[] = [
+      { role: 'system', content: '<人设>' },
+      { role: 'user', content: '<提问>' },
+    ];
+    await assemblePromptContributions(assembly, { messages, sessionId }, []);
+    return messages
+      .filter(m => String(m.metadata?.injector ?? '').includes('/skills-activation:'))
+      .map(m => String(m.content));
+  };
+  const names = () => service.list().map(info => info.exposed);
+  return { app, host, service, call, run, catalog, activated, names, hooks: host.hooks };
+}
+
+describe('插件经 skills:source 交技能目录', () => {
+  it('技能出现在清单里，来源是贡献的全局键；插件停用后当场不再出现', async () => {
+    const pack = temp();
+    writeSkill(pack, 'zz-alpha', { description: '甲' });
+    const s = await boot({ sources: [['zz-pack', { dirs: () => [{ dir: pack }] }]] });
+    expect(s.service.list()).toEqual<SkillInfo[]>([
+      {
+        name: 'zz-alpha',
+        alias: hashedName('zz-alpha', 'zz-pack/skills'),
+        exposed: 'zz-alpha',
+        description: '甲',
+        dir: join(pack, 'zz-alpha'),
+        source: 'zz-pack/skills',
+      },
+    ]);
+    expect((await s.call('list_skills', {})).skills).toEqual([
+      expect.objectContaining({ name: 'zz-alpha', source: 'zz-pack/skills' }),
+    ]);
+    expect(await s.catalog()).toEqual(['zz-alpha：甲']);
+    await s.app.plugins.unload('zz-pack');
+    expect(s.names()).toEqual([]);
+    expect(await s.catalog()).toEqual([]);
+  });
+
+  it('符号链接的子目录不收；附属文件经符号链接落到技能文件夹外的读不出，也不在附属文件里', async () => {
+    const pack = temp();
+    const outside = temp();
+    writeSkill(outside, 'zz-linked');
+    writeFileSync(join(outside, 'secret.md'), '外面的');
+    const real = writeSkill(pack, 'zz-real', {}, { 'references/in.md': '里面的' });
+    symlinkSync(join(outside, 'zz-linked'), join(pack, 'zz-linked'));
+    symlinkSync(join(outside, 'secret.md'), join(real, 'references', 'out.md'));
+    const s = await boot({ sources: [['zz-pack', { dirs: () => [{ dir: pack }] }]] });
+    expect(s.names()).toEqual(['zz-real']);
+    expect((await s.call('skill_read_file', { skill: 'zz-real', relPath: 'references/in.md' })).content).toBe('里面的');
+    expect((await s.call('skill_list_files', { skill: 'zz-real' })).files, '列了 SKILL.md 或符号链接').toEqual([
+      'references/in.md',
+    ]);
+    const out = await s.call('skill_read_file', { skill: 'zz-real', relPath: 'references/out.md' });
+    expect(out.content).toBeUndefined();
+    expect(out.error).toBeDefined();
+  });
+});
+
+describe('读目录', () => {
+  it('frontmatter 缺 name、SKILL.md 超过上限、点开头的文件夹不收；每个目录最多读 maxSkills 个', async () => {
+    const one = temp();
+    const two = temp();
+    const three = temp();
+    writeSkill(one, 'zz-a');
+    writeSkill(one, 'zz-b');
+    writeSkill(two, '.zz-hidden');
+    writeSkill(two, 'zz-big', { body: 'x'.repeat(300) });
+    writeSkill(two, 'zz-c');
+    writeFileSync(join(writeSkill(three, 'zz-0noname'), 'SKILL.md'), '---\ndescription: d\n---\n\n正文\n');
+    writeSkill(three, 'zz-d');
+    const s = await boot({
+      sources: [['zz-pack', { dirs: () => [{ dir: one }, { dir: two }, { dir: three }] }]],
+      config: { maxSkills: 1, maxSkillBytes: 200 },
+    });
+    expect(s.names()).toEqual(['zz-a', 'zz-c', 'zz-d']);
+  });
+
+  it('同一来源同一场所里同名的只收先读到的', async () => {
+    const one = temp();
+    const two = temp();
+    writeSkill(one, 'dup');
+    writeSkill(two, 'dup');
+    const s = await boot({ sources: [['zz-pack', { dirs: () => [{ dir: one }, { dir: two }] }]] });
+    expect(s.service.list().map(info => info.dir)).toEqual([join(one, 'dup')]);
+  });
+
+  it('来源换了一份贡献（同一个局部 id 重交）：按新的那份取目录', async () => {
+    const one = temp();
+    const two = temp();
+    writeSkill(one, 'zz-one');
+    writeSkill(two, 'zz-two');
+    const s = await boot();
+    s.host.contributions.use.contribute('skills:source', { id: 'zz-swap', dirs: () => [{ dir: one }] });
+    await turn(s.hooks, 's-1');
+    expect(s.names()).toEqual(['zz-one']);
+    s.host.contributions.use.contribute('skills:source', { id: 'zz-swap', dirs: () => [{ dir: two }] });
+    await turn(s.hooks, 's-1');
+    expect(s.names()).toEqual(['zz-two']);
+  });
+});
+
+describe('限场所的技能', () => {
+  it('只在场所是它的会话的清单、/skills 与 load_skill 里', async () => {
+    const project = temp();
+    writeSkill(project, 'zz-proj', { description: '项目的' });
+    const s = await boot({
+      sources: [['zz-files', { dirs: () => [{ dir: project, place: 'workspace:p1' }] }]],
+      places: { 's-p': 'workspace:p1' },
+    });
+    expect(await s.catalog('s-p')).toEqual(['zz-proj：项目的']);
+    expect(await s.catalog('s-d')).toEqual([]);
+    expect(await s.run('/skills', 's-p')).toContain('zz-proj');
+    expect(await s.run('/skills', 's-d')).not.toContain('zz-proj');
+    expect((await s.call('load_skill', { name: 'zz-proj' }, 's-p')).ok).toBe(true);
+    expect((await s.call('load_skill', { name: 'zz-proj' }, 's-d')).ok).toBeUndefined();
+    const alias = hashedName('zz-proj', 'zz-files/skills\u0000workspace:p1');
+    expect(s.service.list()[0]).toMatchObject({ alias, exposed: 'zz-proj', place: 'workspace:p1' });
+    expect((await s.call('load_skill', { name: alias }, 's-d')).ok).toBeUndefined();
+    expect(s.service.find('zz-proj', 's-p')?.place).toBe('workspace:p1');
+    expect(s.service.find('zz-proj', 's-d')).toBeUndefined();
+  });
+});
+
+describe('同名技能', () => {
+  it('让位的以 alias 露出（位次在前也让），load_skill 两种写法都能加载；排前的撤掉后回原名', async () => {
+    const yielding = temp();
+    const plain = temp();
+    writeSkill(yielding, 'same', { body: '让位的正文' });
+    writeSkill(plain, 'same', { body: '插件的正文' });
+    const s = await boot({
+      sources: [
+        ['zz-a', { dirs: () => [{ dir: yielding }], yields: true }],
+        ['zz-b', { dirs: () => [{ dir: plain }] }],
+      ],
+    });
+    const alias = hashedName('same', 'zz-a/skills');
+    expect(s.service.list().map(({ source, exposed }) => [source, exposed])).toEqual([
+      ['zz-b/skills', 'same'],
+      ['zz-a/skills', alias],
+    ]);
+    expect(await s.catalog()).toEqual(['same：same 的说明', `${alias}：same 的说明`]);
+    expect((await s.call('load_skill', { name: alias })).ok).toBe(true);
+    expect((await s.activated()).join('\n')).toContain('让位的正文');
+    expect((await s.call('load_skill', { name: 'same' }, 's-2')).ok).toBe(true);
+    expect((await s.activated('s-2')).join('\n')).toContain('插件的正文');
+    expect((await s.activated('s-2')).join('\n')).not.toContain('让位的正文');
+    await s.app.plugins.unload('zz-b');
+    expect(s.service.list().map(({ source, exposed }) => [source, exposed])).toEqual([['zz-a/skills', 'same']]);
+    expect((await s.call('load_skill', { name: alias }, 's-3')).ok).toBe(true);
+  });
+
+  it('先比场所再比让位：处处可见的一条声明让位，限场所的同名的仍以 alias 露出', async () => {
+    const global = temp();
+    const project = temp();
+    writeSkill(global, 'same');
+    writeSkill(project, 'same');
+    const s = await boot({
+      sources: [
+        ['zz-user', { dirs: () => [{ dir: global }], yields: true }],
+        ['zz-proj', { dirs: () => [{ dir: project, place: 'workspace:p1' }] }],
+      ],
+      places: { 's-p': 'workspace:p1' },
+    });
+    expect(s.service.list().map(({ source, exposed }) => [source, exposed])).toEqual([
+      ['zz-user/skills', 'same'],
+      ['zz-proj/skills', hashedName('same', 'zz-proj/skills\u0000workspace:p1')],
+    ]);
+    expect(s.service.find('same', 's-p')?.source).toBe('zz-user/skills');
+  });
+
+  it('enabledSkills 写原名管所有同名的，写 alias 只管那一个；下拉的可选项每条登记一项，值是 alias', async () => {
+    const one = temp();
+    const two = temp();
+    writeSkill(one, 'same', { description: '一' });
+    writeSkill(two, 'same', { description: '二' });
+    const first = hashedName('same', 'zz-a/skills');
+    const second = hashedName('same', 'zz-b/skills');
+    const s = await boot({
+      sources: [
+        ['zz-a', { dirs: () => [{ dir: one }] }],
+        ['zz-b', { dirs: () => [{ dir: two }] }],
+      ],
+      values: { 's-name': { enabledSkills: ['same'] }, 's-alias': { enabledSkills: [second] } },
+    });
+    expect(await s.catalog('s-name')).toEqual(['same：一', `${second}：二`]);
+    expect(await s.catalog('s-alias')).toEqual([`${second}：二`]);
+    expect((await s.call('load_skill', { name: 'same' }, 's-alias')).ok).toBeUndefined();
+    const options = s.host.contributions.use.collect('webui:options').find(({ spec }) => spec.id === 'skills');
+    if (!options) throw new Error('没有来源 skills');
+    expect(
+      toSource(await options.spec.list()).map((o: { value: string; label: string }) => [o.value, o.label]),
+    ).toEqual([
+      ['*', '全部技能'],
+      [first, 'same'],
+      [second, 'same'],
+    ]);
+  });
+});
+
+describe('目录变动', () => {
+  it('监听着的目录变了：下一回合清单就变；挂不上监听的目录每回合比对，建出来后读到并改挂监听', async () => {
+    const pack = temp();
+    const later = join(temp(), 'not-yet');
+    writeSkill(pack, 'zz-one');
+    const s = await boot({ sources: [['zz-pack', { dirs: () => [{ dir: pack }, { dir: later }] }]] });
+    expect([...watched.keys()]).toEqual([pack]);
+    await turn(s.hooks, 's-1');
+    expect(reads.count.get(pack), '监听着的目录没变也重读了').toBe(1);
+    writeSkill(pack, 'zz-two');
+    watched.get(pack)?.change();
+    await turn(s.hooks, 's-1');
+    expect(s.names()).toEqual(['zz-one', 'zz-two']);
+
+    writeSkill(later, 'zz-late');
+    await turn(s.hooks, 's-1');
+    expect(s.names()).toEqual(['zz-one', 'zz-two', 'zz-late']);
+    expect([...watched.keys()].sort()).toEqual([pack, later].sort());
+  });
+
+  it('监听报错的目录改成每回合比对', async () => {
+    const pack = temp();
+    writeSkill(pack, 'zz-one');
+    const s = await boot({ sources: [['zz-pack', { dirs: () => [{ dir: pack }] }]] });
+    const first = watched.get(pack);
+    watched.delete(pack);
+    first?.fail(new Error('句柄用完'));
+    writeSkill(pack, 'zz-two', {}, {});
+    await turn(s.hooks, 's-1');
+    expect(s.names()).toEqual(['zz-one', 'zz-two']);
+  });
+
+  it('挂不上监听的目录：没变时回合开始不重读，SKILL.md 改了就重读', async () => {
+    const pack = temp();
+    refuse.add(pack);
+    writeSkill(pack, 'zz-one', { description: '旧的说明' });
+    const s = await boot({ sources: [['zz-pack', { dirs: () => [{ dir: pack }] }]] });
+    await turn(s.hooks, 's-1');
+    expect(reads.count.get(pack), '没变也重读了').toBe(1);
+    writeSkill(pack, 'zz-one', { description: '改过的说明' });
+    await turn(s.hooks, 's-1');
+    expect(s.service.list()[0].description).toBe('改过的说明');
+  });
+
+  it('回合开始只比对这个会话看得见的目录', async () => {
+    const project = join(temp(), 'later');
+    const s = await boot({
+      sources: [['zz-files', { dirs: () => [{ dir: project, place: 'workspace:p1' }] }]],
+      places: { 's-p': 'workspace:p1' },
+    });
+    writeSkill(project, 'zz-late');
+    await turn(s.hooks, 's-d');
+    expect(s.service.list()).toEqual([]);
+    await turn(s.hooks, 's-p');
+    expect(s.names()).toEqual(['zz-late']);
+  });
+
+  it('同一目录的读串行：读着时再来几次变动，读完只再读一遍', async () => {
+    const pack = temp();
+    writeSkill(pack, 'zz-one');
+    const s = await boot({ sources: [['zz-pack', { dirs: () => [{ dir: pack }] }]] });
+    const gate = deferred();
+    reads.hold.set(pack, gate.promise);
+    const watcher = watched.get(pack);
+    watcher?.change();
+    writeSkill(pack, 'zz-two');
+    for (let i = 0; i < 3; i++) watcher?.change();
+    gate.resolve();
+    await turn(s.hooks, 's-1');
+    await settle();
+    expect(reads.count.get(pack)).toBe(3);
+    expect(s.names()).toEqual(['zz-one', 'zz-two']);
+  });
+
+  it('挂不上监听的目录：两个回合一起比对时只挂一个监听；比对等快照期间注册表停用，等完不挂', async () => {
+    const pack = temp();
+    refuse.add(pack);
+    writeSkill(pack, 'zz-one');
+    const s = await boot({ sources: [['zz-pack', { dirs: () => [{ dir: pack }] }]] });
+    refuse.delete(pack);
+    let gate = deferred();
+    reads.holdSnapshot.set(pack, gate.promise);
+    const both = Promise.all([turn(s.hooks, 's-1'), turn(s.hooks, 's-2')]);
+    gate.resolve();
+    await both;
+    expect(reads.opened, '挂了两个监听').toEqual([pack]);
+
+    watched.get(pack)?.fail(new Error('句柄用完'));
+    watched.delete(pack);
+    refuse.add(pack);
+    gate = deferred();
+    reads.holdSnapshot.set(pack, gate.promise);
+    const pending = turn(s.hooks, 's-1');
+    await s.app.plugins.unload(skillsPlugin.name);
+    refuse.delete(pack);
+    gate.resolve();
+    await pending;
+    expect(reads.opened, '停用之后又挂了监听').toEqual([pack]);
+    expect([...watched.keys()]).toEqual([]);
+  });
+
+  it('目录整个删掉：它的技能随之不在', async () => {
+    const dir = join(temp(), 'skills');
+    writeSkill(dir, 'zz-gone');
+    const s = await boot({ sources: [['zz-pack', { dirs: () => [{ dir }] }]] });
+    rmSync(dir, { recursive: true });
+    watched.get(dir)?.change();
+    await turn(s.hooks, 's-1');
+    expect(s.names()).toEqual([]);
+  });
+
+  it('注册表停用：关掉各目录的监听，读着的那遍读完不再推页面失效', async () => {
+    const pack = temp();
+    writeSkill(pack, 'zz-one');
+    const s = await boot({ sources: [['zz-pack', { dirs: () => [{ dir: pack }] }]] });
+    const gate = deferred();
+    reads.hold.set(pack, gate.promise);
+    watched.get(pack)?.change();
+    await s.app.plugins.unload(skillsPlugin.name);
+    expect([...watched.keys()]).toEqual([]);
+    const before = pages?.invalidations.length;
+    gate.resolve();
+    await settle();
+    expect(pages?.invalidations.length).toBe(before);
+  });
+
+  it('读目录失败时保留这个目录上一版的技能', async () => {
+    const pack = temp();
+    const dir = join(pack, 'skills');
+    writeSkill(dir, 'zz-kept');
+    const s = await boot({ sources: [['zz-pack', { dirs: () => [{ dir }] }]] });
+    rmSync(dir, { recursive: true });
+    writeFileSync(dir, '现在是一个文件');
+    watched.get(dir)?.change();
+    await turn(s.hooks, 's-1');
+    expect(s.names()).toEqual(['zz-kept']);
+  });
+
+  it('各来源的目录每回合重取：新出现的接上，少了的撤下', async () => {
+    const one = temp();
+    const two = temp();
+    writeSkill(one, 'zz-one');
+    writeSkill(two, 'zz-two');
+    const dirs: SkillDir[] = [{ dir: one }];
+    const s = await boot({ sources: [['zz-files', { dirs: () => dirs }]] });
+    dirs.push({ dir: two });
+    await turn(s.hooks, 's-1');
+    expect(s.names()).toEqual(['zz-one', 'zz-two']);
+    dirs.shift();
+    await turn(s.hooks, 's-1');
+    expect(s.names()).toEqual(['zz-two']);
+    expect([...watched.keys()]).toEqual([two]);
+  });
+});
+
+describe('设置页', () => {
+  it('列全部登记、标来源；来源给了删除的行才有删除，删除交技能文件夹的真实路径给来源', async () => {
+    const pack = temp();
+    const user = temp();
+    writeSkill(pack, 'zz-bundled');
+    const own = writeSkill(user, 'zz-mine');
+    const removed: string[] = [];
+    await boot({
+      sources: [
+        ['zz-pack', { dirs: () => [{ dir: pack }] }],
+        [
+          'zz-user',
+          {
+            dirs: () => [{ dir: user }],
+            yields: true,
+            remove: async dir => {
+              removed.push(dir);
+              rmSync(dir, { recursive: true });
+            },
+          },
+        ],
+      ],
+    });
+    const rows = toSource(await pages?.data<Array<Record<string, unknown>>>('skills', 'skills'));
+    expect(rows?.map(row => [row.name, row.source, row.removable])).toEqual([
+      ['zz-bundled', 'zz-pack/skills', false],
+      ['zz-mine', 'zz-user/skills', true],
+    ]);
+    expect(pages?.view('skills')).toMatchObject({
+      content: [expect.objectContaining({ rowActions: [{ action: 'deleteSkill', visibleWhen: 'removable' }] })],
+    });
+    const key = rows?.[1].dir as string;
+    expect((await pages?.act('skills', 'deleteSkill', { rowKey: key }))?.status).toBe(200);
+    expect(removed).toEqual([own]);
+    expect(toSource(await pages?.data<Array<Record<string, unknown>>>('skills', 'skills'))?.map(r => r.name)).toEqual([
+      'zz-bundled',
+    ]);
+    const bundled = rows?.[0].dir as string;
+    expect((await pages?.act('skills', 'deleteSkill', { rowKey: bundled }))?.status).toBe(500);
+  });
+});
+
+describe('给命令只读的根', () => {
+  it('每个来源目录登记一次，来源撤掉时撤回', async () => {
+    const one = temp();
+    const two = temp();
+    const shared: string[] = [];
+    const s = await boot({
+      reach: {
+        ...passingReach,
+        shareReadRoot(path: string) {
+          shared.push(path);
+          return () => shared.splice(shared.indexOf(path), 1);
+        },
+      },
+      sources: [['zz-a', { dirs: () => [{ dir: one }, { dir: two }] }]],
+    });
+    expect([...shared].sort()).toEqual([one, two].sort());
+    await s.app.plugins.unload('zz-a');
+    s.service.list();
+    expect(shared).toEqual([]);
+  });
+});

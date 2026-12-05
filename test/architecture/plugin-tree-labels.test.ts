@@ -6,7 +6,7 @@ import type { PluginDefinition } from '../../packages/core/src/index.js';
 
 // WebUI 插件树按 subsystem 分组、按 displayName 列出插件：默认表里没有的 subsystem 按 id 原样当组名，没有 displayName
 // 的列包名、归进「其他」。第三方插件可以这样，第一方插件要在默认表里有中文组名、自带显示名，新装的实例里插件树才整齐。
-// 「技能」组只放技能系统本身，带工具的插件（如查分）归「工具」组，不与技能混在一起。
+// 「技能」组只放技能系统本身（注册表与用户技能），带工具的插件（如查分）归「工具」组，不与技能混在一起。
 
 const PACKAGES = join(__dirname, '../../packages');
 
@@ -31,5 +31,5 @@ it('第一方插件都有显示名，subsystem 在默认表里；「技能」组
   }
   expect(audited).toBeGreaterThan(50);
   expect(problems).toEqual([]);
-  expect(skillsGroup).toEqual(['plugin-skills']);
+  expect(skillsGroup).toEqual(['plugin-custom-skills', 'plugin-skills']);
 }, 120_000);
