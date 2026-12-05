@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  commandOnline,
   judgeReach,
-  loopbackPort,
   matchesRule,
   type PathRule,
   type Reach,
@@ -9,7 +9,7 @@ import {
   type SandboxPolicy,
   sandboxPolicyOf,
 } from '../../packages/api-reach/src/index.js';
-import { DEFAULT_PLACE, PATHS, PROJECT, reachOf, SESSION_TMP } from '../fixtures/reach.js';
+import { DEFAULT_PLACE, PATHS, PROJECT, PROXY, reachOf, SESSION_TMP } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
 // 沙箱策略只由触及生成，与工具边界同一份清单。各段的先后（后面的压过前面的）：
@@ -51,14 +51,33 @@ describe('命令联网与读的范围按触及的属性', () => {
   const policyOf = (input: Parameters<typeof reachOf>[0], approved?: readonly ReachRequest[]) =>
     sandboxPolicyOf(reachOf({ ...PROJECT, ...input }), approved);
 
-  it('联网：这条命令批过就开，不然照触及的命令联网；隔离档设置为开仍是关', () => {
+  it('联网：这条命令批过就开，不然照触及的命令联网（隔离档同样认设置）；开时只连得上公网代理的端口，没有公网代理时关', () => {
     const network = (input: Parameters<typeof reachOf>[0], approved?: readonly ReachRequest[]) =>
       policyOf(input, approved).network;
-    expect(network({ tier: 'isolated', commandNetwork: 'on' })).toBe('off');
-    expect(network({ tier: 'isolated' }, [{ effect: 'network' }])).toBe('on');
-    expect(network({ tier: 'workspace', commandNetwork: 'off' }, [{ effect: 'network' }])).toBe('on');
-    expect(network({ tier: 'readonly', commandNetwork: 'on' })).toBe('on');
+    const on = { proxyPort: PROXY.port };
+    expect(network({ tier: 'isolated' })).toBe('off');
+    expect(network({ tier: 'isolated', commandNetwork: 'on' })).toEqual(on);
+    expect(network({ tier: 'isolated' }, [{ effect: 'network' }])).toEqual(on);
+    expect(network({ tier: 'workspace', commandNetwork: 'off' }, [{ effect: 'network' }])).toEqual(on);
+    expect(network({ tier: 'readonly', commandNetwork: 'on' })).toEqual(on);
     expect(network({ tier: 'workspace', commandNetwork: 'off' })).toBe('off');
+    const missing = { proxy: { unavailable: '<没有代理的原因>' } };
+    expect(network({ tier: 'workspace', ...missing })).toBe('off');
+    expect(network({ tier: 'readonly', ...missing }, [{ effect: 'network' }])).toBe('off');
+  });
+
+  it('commandOnline：命令该不该联网看会话的设置与这次批过、此刻仍要问的联网，不看有没有公网代理', () => {
+    const online = (input: Parameters<typeof reachOf>[0], approved: readonly ReachRequest[] = []) =>
+      commandOnline(reachOf({ ...PROJECT, proxy: { unavailable: '<没有代理的原因>' }, ...input }), approved);
+    expect(online({})).toBe(true);
+    expect(online({ tier: 'isolated' })).toBe(false);
+    expect(online({ tier: 'isolated', commandNetwork: 'on' })).toBe(true);
+    expect(online({ commandNetwork: 'off' }, [{ effect: 'network' }])).toBe(true);
+    expect(online({ commandNetwork: 'off', onBoundary: 'deny' }, [{ effect: 'network' }])).toBe(false);
+    expect(online({ commandNetwork: 'off' }, [{ effect: 'write', path: '/u/elsewhere/x' }])).toBe(false);
+    // 命令不在沙箱里跑的触及没有沙箱里的联网
+    expect(online({ tier: 'full' }, [{ effect: 'network' }])).toBe(false);
+    expect(online({ tier: 'off' }, [{ effect: 'network' }])).toBe(false);
   });
 
   it('读限在围栏内的档位带 readWithin（围栏、仓库的 git 目录、本会话临时区），其余档位没有', () => {
@@ -75,7 +94,7 @@ describe('命令联网与读的范围按触及的属性', () => {
 });
 
 describe('工作区档', () => {
-  const policy = sandboxPolicyOf(reachOf({ ...PROJECT, localPorts: [27017, 8080] }));
+  const policy = sandboxPolicyOf(reachOf(PROJECT));
 
   it('写：可写范围放行，落点拒，项目里的 node_modules 例外只在锚定的根下，宿主控制面排在最后', () => {
     const cases: Array<[string, boolean]> = [
@@ -136,9 +155,8 @@ describe('工作区档', () => {
     expect(cases.map(([path]) => [path, canRead(policy, path)])).toEqual(cases);
   });
 
-  it('开网，按配置拒连本机端口；unix socket 只在可写范围与本会话临时区', () => {
-    expect(policy.network).toBe('on');
-    expect(policy.localPorts).toEqual([27017, 8080]);
+  it('联网只连得上公网代理的端口；unix socket 只在可写范围与本会话临时区', () => {
+    expect(policy.network).toEqual({ proxyPort: PROXY.port });
     expect([...policy.unixSockets].sort()).toEqual(
       ['/u/code/proj', '/u/extra', '/u/code/proj-wt-a', SESSION_TMP].sort(),
     );
@@ -282,40 +300,5 @@ describe('与工具边界同源', () => {
     const allowed = (effect: 'read' | 'write', path: string) => judgeReach(reach, { effect, path }).verdict === 'allow';
     expect(paths.filter(path => allowed('write', path) !== canWrite(policy, path))).toEqual([]);
     expect(paths.filter(path => allowed('read', path) !== canRead(policy, path))).toEqual([]);
-  });
-});
-
-describe('loopbackPort：插件连的地址是本机回环时取端口', () => {
-  it.each([
-    ['http://localhost:11434', undefined, 11434],
-    ['http://127.0.0.1:17878/v1', undefined, 17878],
-    ['http://127.8.9.10:81', undefined, 81],
-    ['http://[::1]:8080/', undefined, 8080],
-    ['http://[::ffff:127.0.0.1]:3001', undefined, 3001],
-    ['http://0.0.0.0:3000', undefined, 3000],
-    ['http://[::]:3000', undefined, 3000],
-    ['ws://zz.localhost:3001', undefined, 3001],
-    ['HTTP://LOCALHOST:5', undefined, 5],
-    ['http://localhost', undefined, 80],
-    ['https://localhost/', undefined, 443],
-    ['ws://127.0.0.1', undefined, 80],
-    ['wss://127.0.0.1', undefined, 443],
-    ['mongodb://localhost:27018', 27017, 27018],
-    ['mongodb://localhost', 27017, 27017],
-    ['mongodb://LOCALHOST:27018', undefined, 27018],
-  ] as const)('%s（缺省端口 %s）→ %s', (url, fallback, port) => {
-    expect(loopbackPort(url, fallback)).toBe(port);
-  });
-
-  it.each([
-    ['http://example.com:80'],
-    ['http://192.168.1.2:8080'],
-    ['http://[::2]:8080'],
-    ['http://localhost.example.com:80'],
-    ['mongodb://localhost'],
-    ['mongodb://a:1,b:2/db'],
-    ['不是网址'],
-  ])('%s → 没有', url => {
-    expect(loopbackPort(url)).toBeUndefined();
   });
 });

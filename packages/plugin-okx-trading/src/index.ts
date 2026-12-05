@@ -1,5 +1,4 @@
 import { network } from '@aalis/api-network';
-import { loopbackPort, reach } from '@aalis/api-reach';
 import { tools } from '@aalis/api-tools';
 import { type BoundOf, config, definePlugin, logger, optional } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
@@ -154,7 +153,7 @@ export const ACCOUNT_READ_OKX_TOOLS = new Set([
 
 // ===== 插件入口 =====
 
-const uses = { tools: optional(tools), network, logger, config, reach: optional(reach) };
+const uses = { tools: optional(tools), network, logger, config };
 type Caps = BoundOf<typeof uses>;
 
 export default definePlugin({
@@ -166,11 +165,8 @@ export default definePlugin({
   apply: registerOkxTools,
 });
 
-function registerOkxTools({ tools: baseTools, network, logger, config, reach }: Caps): void {
+function registerOkxTools({ tools: baseTools, network, logger, config }: Caps): void {
   const parsed = parseConfig(configSchema, config.use, logger.use);
-  // 接口在本机时登记端口给触及，会话里的命令在沙箱里拒连
-  const port = loopbackPort(parsed.baseUrl);
-  if (port !== undefined) reach.use.guardLocalPort(port);
   const maxPageLimit = Math.max(1, Math.min(1000, parsed.maxPageLimit || 100));
   const cfg = {
     ...parsed,

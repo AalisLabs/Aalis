@@ -13,7 +13,7 @@ export default defineLocale<Source>()({
     "Commands run in the sandbox, offline by default; reads the whole machine (protected paths excepted); writes without asking only to this session's temporary folder",
   tierIsolated: 'Isolated',
   tierIsolatedSummary:
-    "Commands run in the sandbox, offline (until commands can go out only through a local proxy that reaches just the public internet); reads and writes only inside the session's folders, anything else needs asking",
+    "Commands run in the sandbox, offline by default; reads and writes only inside the session's folders, anything else needs asking",
   tierWorkspace: 'Workspace',
   tierWorkspaceSummary:
     "Commands run in the sandbox, online by default; reads the whole machine (protected paths excepted); writes without asking inside the session's folders, anything else needs asking",
@@ -27,7 +27,7 @@ export default defineLocale<Source>()({
   onBoundaryDeny: 'Refuse',
   commandNetworkLabel: 'Command network',
   commandNetworkDescription:
-    "In tiers that run commands in the sandbox, whether sandboxed commands go online without a separate request; 'By tier' takes the tier's default. Commands only: tools opening URLs and online services such as models do not follow it. Tiers that run commands on this machine are not affected; the isolated tier ignores it and stays offline (until commands can go out only through a local proxy that reaches just the public internet), a single command can request it",
+    "In tiers that run commands in the sandbox, whether sandboxed commands go online without a separate request; 'By tier' takes the tier's default (on for workspace, off for read-only and isolated). Online commands go out only through the local public proxy: they reach just the public internet, not services on this machine or the local network, and programs that do not use an HTTP proxy (ssh, database clients and the like) cannot connect. Commands only: tools opening URLs and online services such as models do not follow it. Tiers that run commands on this machine are not affected; a single command can request it",
   commandNetworkTier: 'By tier',
   commandNetworkOn: 'On',
   commandNetworkOff: 'Off',

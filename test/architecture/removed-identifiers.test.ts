@@ -610,6 +610,9 @@ const REMOVED: Array<[string, string]> = [
   // 会话选的工具由分组与单个工具的开关合成（api-tools 的 ToolSelection），只传分组的旧写法会漏掉开关
   ['sessionGroups', '工具服务按会话取启用的分组，由 selectionOf（分组与单个工具的开关）取代'],
   ['enabledGroups', '工具调用上下文里启用的分组，由 selection（分组与单个工具的开关）取代'],
+  ['guardLocalPort', '插件登记、命令在沙箱里拒连的本机端口：沙箱里的命令联网只连得上网络服务的公网代理'],
+  ['loopbackPort', '插件连的地址是本机回环时取端口，给本机端口的登记用'],
+  ['localPorts', '触及与沙箱策略里拒连的本机端口'],
 ];
 
 /** [事件名, 删掉的是什么]：不论引号、反引号都不能再出现 */

@@ -1,16 +1,18 @@
-import { existsSync, realpathSync, writeFileSync } from 'node:fs';
-import { createServer, type Server } from 'node:net';
+import { chmodSync, existsSync, realpathSync, writeFileSync } from 'node:fs';
+import { createServer, get, type Server } from 'node:http';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Judgment } from '../../packages/api-authority/src/index.js';
+import { processService, withoutProxyVariables } from '../../packages/api-process/src/index.js';
 import { type ReachService, reach } from '../../packages/api-reach/src/index.js';
+import { commandResult, prepareCommand, sandbox } from '../../packages/api-sandbox/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { type RegisteredTool, type SandboxEscape, tools } from '../../packages/api-tools/src/index.js';
 import { type App, definePlugin } from '../../packages/core/src/index.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import sandboxOsPlugin from '../../packages/plugin-sandbox-os/src/index.js';
 import toolSystemPlugin from '../../packages/plugin-tool-system/src/index.js';
-import { registerNetwork } from '../fixtures/network.js';
+import { networkFor, registerNetwork } from '../fixtures/network.js';
 import {
   dir,
   ownerTurn,
@@ -21,21 +23,26 @@ import {
   sessionTmpIn,
   startReach,
 } from '../fixtures/reach-host.js';
+import { fakeEgress } from '../helpers/fake-egress.js';
+import { loopbackOnly } from '../helpers/loopback-only.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // exec 按档位在哪跑：沙箱档且沙箱能用时在沙箱里（写只进可写的范围，临时目录是本会话临时区），交的判定不问，隔离档里在围栏内；
 // 全权档在本机，不问；沙箱不在时沙箱档的每条命令要问「在沙箱外执行」，批了在本机执行。调用里申请出沙箱的（读、写、在本机
 // 执行）随命令一起问，批了只管这一条命令。起真的触及、系统工具插件与（要沙箱时）系统沙箱插件；工具的处理函数直接调，出沙箱的
-// 申请与取用判定由用例给（记下每次交来的判定）。插件登记的只读根与本机端口经一个探针插件登记。在沙箱里跑的只在 macOS 上测
+// 申请与取用判定由用例给（记下每次交来的判定）。插件登记的只读根经一个探针插件登记。命令联网只经网络服务的公网代理：假出口
+// 应答公网目标，本进程只连本机回环。在沙箱里跑的只在 macOS 上测
 // ════════════════════════════════════════════════════════════
+
+loopbackOnly();
 
 const darwin = process.platform === 'darwin';
 
 let dirs: ReachDirs;
 let savedHome: string | undefined;
 const apps: App[] = [];
-const servers: Server[] = [];
+const closers: Array<() => Promise<void>> = [];
 
 beforeEach(() => {
   dirs = reachDirs();
@@ -45,14 +52,20 @@ beforeEach(() => {
 
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
-  for (const server of servers.splice(0)) await new Promise(resolve => server.close(resolve));
+  for (const close of closers.splice(0)) await close();
   process.env.HOME = savedHome;
   removeDirs(dirs);
 });
 
-/** 起触及与系统工具插件，withSandbox 时另起系统沙箱插件；项目工作区里一个 owner 的会话，项目外另有一个目录 */
-async function start(withSandbox: boolean, reachConfig?: Record<string, unknown>) {
-  const { app, host } = await startReach(dirs, { reach: reachConfig });
+/**
+ * 起触及与系统工具插件，withSandbox 时另起系统沙箱插件；项目工作区里一个 owner 的会话，项目外另有一个目录。opts 是触及与网络
+ * 服务的插件配置
+ */
+async function start(
+  withSandbox: boolean,
+  opts: { reach?: Record<string, unknown>; network?: Record<string, unknown> } = {},
+) {
+  const { app, host } = await startReach(dirs, { reach: opts.reach });
   apps.push(app);
   const registered = new Map<string, Omit<RegisteredTool, 'pluginName'>>();
   host.provide.use(tools, {
@@ -62,17 +75,17 @@ async function start(withSandbox: boolean, reachConfig?: Record<string, unknown>
     },
     registerGroup: () => () => {},
   } as never);
-  await registerNetwork(app);
+  await registerNetwork(app, opts.network);
   if (withSandbox) await app.plugin(sandboxOsPlugin);
   await app.plugin(toolSystemPlugin, {});
   await pluginsSettled(app);
   const project = dir(join(dirs.base, 'proj'));
   const outside = dir(join(dirs.base, 'outside'));
   const session = await projectSession(host.sessionManager.use, project);
-  const tier = (value: string) =>
+  const setting = (key: string) => (value: string) =>
     app
       .bind({ sessionSettings })
-      .sessionSettings.use.update({ sessionId: session }, { plugin: reachPlugin.name, key: 'tier', value });
+      .sessionSettings.use.update({ sessionId: session }, { plugin: reachPlugin.name, key, value });
   const cards: Judgment[][] = [];
   let grant = false;
   const exec = async (command: string, request?: SandboxEscape): Promise<Record<string, unknown>> => {
@@ -109,10 +122,12 @@ async function start(withSandbox: boolean, reachConfig?: Record<string, unknown>
     return bound;
   };
   return {
+    app,
     project,
     outside,
     session,
-    tier,
+    tier: setting('tier'),
+    commandNetwork: setting('commandNetwork'),
     cards,
     exec,
     registrant,
@@ -120,14 +135,6 @@ async function start(withSandbox: boolean, reachConfig?: Record<string, unknown>
       grant = true;
     },
   };
-}
-
-/** 在本机回环上起一个只接受连接的服务，交回端口 */
-async function listening(): Promise<number> {
-  const server = createServer(socket => socket.end());
-  servers.push(server);
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-  return (server.address() as { port: number }).port;
 }
 
 describe('沙箱不在、全权档：命令在本机执行', () => {
@@ -228,22 +235,226 @@ describe.skipIf(!darwin)('沙箱档、沙箱能用：命令在沙箱里执行', 
     expect(existsSync(join(outside, 'new.txt'))).toBe(false);
   });
 
-  it('工作区档：登记的本机端口直连被拒，没登记的连得上', async () => {
-    const { exec, registrant } = await start(true);
-    const guarded = await listening();
-    const open = await listening();
-    (await registrant()).guardLocalPort(guarded);
-    expect((await exec(`nc -z -w 2 127.0.0.1 ${guarded}`)).exitCode).not.toBe(0);
-    expect((await exec(`nc -z -w 2 127.0.0.1 ${open}`)).exitCode).toBe(0);
-  });
-
   it('隔离档的上限：单个文件写不过上限；本会话临时区合计超了上限，下一条命令不执行', async () => {
-    const { tier, exec } = await start(true, { limitFolderMegabytes: 1 });
+    const { tier, exec } = await start(true, { reach: { limitFolderMegabytes: 1 } });
     await tier('isolated');
     expect(await exec('head -c 2000000 /dev/zero > "$TMPDIR/big"; wc -c < "$TMPDIR/big"')).toMatchObject({
       stdout: expect.stringMatching(/^\s*1048576\n$/),
     });
     expect(await exec('head -c 900000 /dev/zero > "$TMPDIR/more"')).toMatchObject({ exitCode: 0 });
     expect(await exec('true')).toMatchObject({ exitCode: -1, error: expect.stringContaining('超过上限 1.0 MB') });
+  });
+});
+
+/** 在 127.0.0.1 的随机端口上开 server，交回端口；用例结束时断开连接、关掉 */
+async function serve(server: Server): Promise<number> {
+  closers.push(
+    () =>
+      new Promise<void>(resolve => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  );
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  return (server.address() as { port: number }).port;
+}
+
+/** 本机回环上的一个服务：答 local，记下每个请求的路径 */
+async function localService(): Promise<{ port: number; seen: string[] }> {
+  const seen: string[] = [];
+  const port = await serve(
+    createServer((req, res) => {
+      seen.push(req.url ?? '');
+      res.end('local');
+    }),
+  );
+  return { port, seen };
+}
+
+/** 登录环境里写的另一个本机代理：收绝对地址形式的请求，不判目标，替客户端连 127.0.0.1 上的端口（别的主机回 403，不往外连） */
+function loopbackProxy(): Promise<number> {
+  return serve(
+    createServer((req, res) => {
+      const target = new URL(req.url ?? '/', 'http://invalid');
+      if (target.hostname !== '127.0.0.1') {
+        res.writeHead(403).end();
+        return;
+      }
+      get(target, answer => {
+        res.writeHead(answer.statusCode ?? 502);
+        answer.pipe(res);
+      }).on('error', () => res.destroy());
+    }),
+  );
+}
+
+/** 代理变量一族里命令该带的几个（大小写两种与 npm 的）与不该带的几个 */
+const PROXY_SET = [
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'http_proxy',
+  'https_proxy',
+  'npm_config_proxy',
+  'npm_config_https_proxy',
+];
+const PROXY_UNSET = ['ALL_PROXY', 'all_proxy', 'NO_PROXY', 'no_proxy', 'npm_config_noproxy'];
+
+/**
+ * 在命令里核对代理变量，只打印对不上的变量名，不打印值：proxy 给了时 PROXY_SET 都要是它，没给时都不带；PROXY_UNSET 一律不带
+ */
+const proxyVarsCheck = (proxy?: string) => {
+  const unset = proxy ? PROXY_UNSET : [...PROXY_SET, ...PROXY_UNSET];
+  return [
+    ...(proxy
+      ? [`for v in ${PROXY_SET.join(' ')}; do [ "$(printenv $v)" = '${proxy}' ] || printf '%s ' "$v"; done`]
+      : []),
+    `for v in ${unset.join(' ')}; do if printenv $v > /dev/null; then printf '%s ' "$v"; fi; done`,
+  ].join('; ');
+};
+
+describe.skipIf(!darwin)('命令联网只经网络服务的公网代理', () => {
+  // 本进程环境里的代理变量先去掉（之后取的登录环境与守护进程的环境都不带），login shell 换成假 shell：它导出指向另一个本机代理
+  // 的代理变量。网络服务的默认出口是假出口，经公网代理取的公网目标由它应答
+  const saved: Record<string, string | undefined> = {};
+  beforeEach(() => {
+    const kept = withoutProxyVariables(process.env);
+    for (const name of [...Object.keys(process.env).filter(name => !(name in kept)), 'SHELL']) {
+      saved[name] = process.env[name];
+      delete process.env[name];
+    }
+  });
+  afterEach(() => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+      delete saved[name];
+    }
+  });
+
+  /** 假 shell：导出指向 proxy 的代理变量一族（占位的本机代理），再照常执行取环境的命令 */
+  function loginShell(proxy: string): string {
+    const shell = join(dirs.base, 'zz-shell');
+    const names = [...PROXY_SET, 'ALL_PROXY', 'all_proxy'];
+    writeFileSync(
+      shell,
+      [
+        '#!/bin/sh',
+        ...names.map(name => `export ${name}='${proxy}'`),
+        'for last; do :; done',
+        'exec /bin/sh -c "$last"',
+        '',
+      ].join('\n'),
+    );
+    chmodSync(shell, 0o755);
+    return shell;
+  }
+
+  /** 起好一套：本机服务、登录环境里的另一个本机代理、假出口；proxy 是网络服务给默认出口的公网代理 */
+  async function netStart(network: Record<string, unknown> = {}) {
+    const local = await localService();
+    const other = await loopbackProxy();
+    const egress = await fakeEgress();
+    closers.push(egress.close);
+    process.env.SHELL = loginShell(`http://127.0.0.1:${other}`);
+    const started = await start(true, {
+      network: { egresses: [{ name: 'fake', url: egress.url }], defaultEgress: 'fake', ...network },
+    });
+    const proxy = await (await networkFor(started.app, 'zz-proxy-probe')).publicProxy();
+    return { ...started, local, other, egress, proxy };
+  }
+
+  it('联网时只连得上公网代理：直连本机别的端口、经登录环境里写的另一个本机代理连本机端口都被拒', async () => {
+    const { exec, local, other } = await netStart();
+    expect((await exec(`nc -z -w 2 127.0.0.1 ${local.port}`)).exitCode).not.toBe(0);
+    const viaOther = await exec(`curl -sS --max-time 5 -x http://127.0.0.1:${other} http://127.0.0.1:${local.port}/`);
+    expect(viaOther.exitCode).not.toBe(0);
+    expect(local.seen).toEqual([]);
+  });
+
+  it('联网时代理变量指向公网代理（登录环境里的去掉）：经它取公网目标由出口应答，连本机与内网地址被它拒', async () => {
+    const { exec, local, egress, proxy } = await netStart();
+    // 先核对变量：没指向公网代理时不往下跑，免得命令直连出去
+    expect(await exec(proxyVarsCheck(proxy))).toMatchObject({ exitCode: 0, stdout: '' });
+    expect(await exec('curl -sS --max-time 5 http://1.1.1.1/')).toMatchObject({ exitCode: 0, stdout: 'fake-egress' });
+    expect(egress.hits.map(hit => hit.target)).toEqual(['1.1.1.1:80']);
+    const status = async (url: string) =>
+      (await exec(`curl -sS --max-time 5 -o /dev/null -w '%{http_code}' ${url}`)).stdout;
+    expect(await status(`http://127.0.0.1:${local.port}/`)).toBe('403');
+    expect(await status('http://10.0.0.1/')).toBe('403');
+    expect(local.seen).toEqual([]);
+    expect(egress.hits).toHaveLength(1);
+  });
+
+  it('联网时 Node 自带的 fetch 也经公网代理：取公网目标由出口应答', async () => {
+    const { exec, egress } = await netStart();
+    const script = "fetch('http://1.1.1.1/').then(r => r.text()).then(t => process.stdout.write(t))";
+    expect(await exec(`'${process.execPath}' -e "${script}"`)).toMatchObject({ exitCode: 0, stdout: 'fake-egress' });
+    expect(egress.hits.map(hit => hit.target)).toEqual(['1.1.1.1:80']);
+  });
+
+  it('断网时照旧全拒：直连、经另一个本机代理与经公网代理都连不上，代理变量一个都不带', async () => {
+    const { exec, commandNetwork, local, other, egress, proxy } = await netStart();
+    await commandNetwork('off');
+    expect(await exec(proxyVarsCheck())).toMatchObject({ exitCode: 0, stdout: '' });
+    expect((await exec(`nc -z -w 2 127.0.0.1 ${local.port}`)).exitCode).not.toBe(0);
+    for (const via of [`http://127.0.0.1:${other}`, proxy]) {
+      expect((await exec(`curl -sS --max-time 5 -x ${via} http://127.0.0.1:${local.port}/`)).exitCode, via).not.toBe(0);
+    }
+    expect((await exec(`curl -sS --max-time 5 -x ${proxy} http://1.1.1.1/`)).exitCode).not.toBe(0);
+    expect(local.seen).toEqual([]);
+    expect(egress.hits).toEqual([]);
+  });
+
+  it('隔离档：缺省不联网；命令联网设成开时经公网代理出网', async () => {
+    const { exec, tier, commandNetwork, egress, proxy } = await netStart();
+    await tier('isolated');
+    expect((await exec(`curl -sS --max-time 5 -x ${proxy} http://1.1.1.1/`)).exitCode).not.toBe(0);
+    expect(egress.hits).toEqual([]);
+    await commandNetwork('on');
+    expect(await exec(proxyVarsCheck(proxy))).toMatchObject({ exitCode: 0, stdout: '' });
+    expect(await exec('curl -sS --max-time 5 http://1.1.1.1/')).toMatchObject({ exitCode: 0, stdout: 'fake-egress' });
+  });
+
+  it('取不到公网代理（本实例的出口没有定义）：联网的命令按断网跑，回给模型的结果写明原因', async () => {
+    const { exec, local, egress, proxy } = await netStart({
+      instanceEgress: [{ instance: reachPlugin.name, egress: 'nowhere' }],
+    });
+    const out = await exec(`curl -sS --max-time 5 -x ${proxy} http://127.0.0.1:${local.port}/`);
+    expect(out.exitCode).not.toBe(0);
+    expect(out.stderr).toMatch(
+      /\[这条命令没联网：取不到网络服务的公网代理（插件实例 @aalis\/plugin-reach 的出口 nowhere 没有定义.*）\]$/,
+    );
+    expect(await exec(proxyVarsCheck())).toMatchObject({ exitCode: 0, stdout: '' });
+    expect(local.seen).toEqual([]);
+    expect(egress.hits).toEqual([]);
+  });
+
+  it('网络服务不在：联网的命令按断网跑，回给模型的结果写明原因', async () => {
+    const local = await localService();
+    process.env.SHELL = loginShell(`http://127.0.0.1:${await loopbackProxy()}`);
+    const { app, host } = await startReach(dirs);
+    apps.push(app);
+    await app.plugin(sandboxOsPlugin);
+    await pluginsSettled(app);
+    const project = dir(join(dirs.base, 'proj'));
+    const credential = await host.reach.use.forCall(ownerTurn(await projectSession(host.sessionManager.use, project)));
+    const services = app.bind({ sandbox, processService });
+    const run = async (command: string) =>
+      JSON.parse(
+        await commandResult(
+          async () =>
+            (await prepareCommand({ sandbox: services.sandbox, proc: services.processService.use }, { credential }))({
+              cmd: '/bin/sh',
+              args: ['-c', command],
+              cwd: project,
+            }),
+          { maxOutputSize: 100_000 },
+        ),
+      );
+    const out = await run(`nc -z -w 2 127.0.0.1 ${local.port}`);
+    expect(out.exitCode).not.toBe(0);
+    expect(out.stderr).toMatch(/\[这条命令没联网：没有插件提供网络服务\]$/);
+    expect((await run(proxyVarsCheck())).stdout).toBe('');
+    expect(local.seen).toEqual([]);
   });
 });

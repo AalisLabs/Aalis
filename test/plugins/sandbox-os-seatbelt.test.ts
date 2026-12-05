@@ -1,7 +1,7 @@
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer, type Server } from 'node:net';
+import { createConnection, createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -16,8 +16,9 @@ import { seatbeltProfile } from '../../packages/plugin-sandbox-os/src/seatbelt.j
 //   不分大小写。
 // - 读：默认可读，拒读清单读不到、放回的读得到；读限在根里时根外读不到、列不出，系统命令照常，给的工具链目录里读得到，放回的
 //   确切路径读得到，经根目录下的链接（/etc、/var、/tmp）写的路径照真实路径判。
-// - 联网：关时连不上本机端口，开时连得上、拒连的端口连不上（经 127.0.0.1、0.0.0.0、::1 与 IPv4 映射的 IPv6 写法都连不上，UDP
-//   也发不过去；IPv4 只按本机的地址拒）；unix socket 只连得上、建得出给的目录里的；联网时连得上解析主机名的 socket。
+// - 联网：关时连不上本机端口，也监听不了；开时只连得上公网代理的端口，本机别的端口经 127.0.0.1、0.0.0.0、::1 与 IPv4 映射的
+//   IPv6 写法都连不上，UDP 也发不过去，起的服务照样能监听、应答；unix socket 只连得上、建得出给的目录里的；解析主机名的 socket
+//   开关都连不上。
 // - 系统服务（mach）只给证书校验、用户名、系统日志与网络配置几样：名单外的按名字查不到，用户名照常取得到。
 // - 信号只能发给同一沙箱里的进程；POSIX 信号量按建它的进程放行；POSIX 共享内存不放行。
 // ════════════════════════════════════════════════════════════
@@ -54,7 +55,6 @@ const policy = (over: Partial<SandboxPolicy> = {}): SandboxPolicy => ({
   controlDeny: [],
   writeAllow: [],
   network: 'off',
-  localPorts: [],
   unixSockets: [],
   ...over,
 });
@@ -235,54 +235,88 @@ describe.skipIf(!darwin)('Seatbelt 沙箱的读', () => {
     expect(run(p, 'ls /var/').status).not.toBe(0);
     expect(run(p, 'ls /tmp/').status).not.toBe(0);
     expect(run(policy({ readWithin: [W, '/private/tmp'] }), 'ls /tmp/ > /dev/null').status).toBe(0);
-    // 联网时按主机名连得上：localhost 解析得出，连回环上没有拒连的服务
-    const open = await listen();
-    expect(connects(policy({ readWithin: [W], network: 'on' }), open.port)).toBe(true);
+    // 联网时按主机名连得上公网代理：localhost 解析得出
+    const proxy = await listen();
+    expect(connects(policy({ readWithin: [W], network: { proxyPort: proxy.port } }), proxy.port)).toBe(true);
   });
 });
 
 describe.skipIf(!darwin)('Seatbelt 沙箱的联网', () => {
-  it('关：连不上本机端口；开：连得上，拒连的端口连不上', async () => {
-    const open = await listen();
-    const denied = await listen();
-    expect(connects(policy(), open.port)).toBe(false);
-    const on = policy({ network: 'on', localPorts: [denied.port] });
-    expect(connects(on, open.port)).toBe(true);
-    expect(connects(on, denied.port)).toBe(false);
+  it('关：连不上本机端口；开：只连得上公网代理的端口，本机别的端口连不上', async () => {
+    const proxy = await listen();
+    const other = await listen();
+    expect(connects(policy(), proxy.port)).toBe(false);
+    const on = policy({ network: { proxyPort: proxy.port } });
+    expect(connects(on, proxy.port)).toBe(true);
+    expect(connects(on, other.port)).toBe(false);
   });
 
-  it('拒连的端口经本机的各种写法都连不上（127.0.0.1、0.0.0.0、::1 与 IPv4 映射的 IPv6 写法），UDP 也发不过去；没拒的端口照样连得上；IPv4 只按本机的地址拒', async () => {
-    const open = await listen();
-    const denied = await listen();
-    const open6 = await listen('::1');
-    const denied6 = await listen('::1');
-    const on = policy({ network: 'on', localPorts: [denied.port, denied6.port] });
-    for (const [host, openPort, deniedPort] of [
-      ['127.0.0.1', open.port, denied.port],
-      ['0.0.0.0', open.port, denied.port],
-      ['::ffff:127.0.0.1', open.port, denied.port],
-      ['::1', open6.port, denied6.port],
+  it('代理以外的端口经本机的各种写法都连不上（127.0.0.1、0.0.0.0、::1 与 IPv4 映射的 IPv6 写法），UDP 也发不过去；出网只放代理的端口', async () => {
+    const proxy = await listen();
+    const other = await listen();
+    const other6 = await listen('::1');
+    const on = policy({ network: { proxyPort: proxy.port } });
+    for (const [host, port] of [
+      ['127.0.0.1', other.port],
+      ['0.0.0.0', other.port],
+      ['::ffff:127.0.0.1', other.port],
+      ['::1', other6.port],
+      ['::ffff:127.0.0.1', proxy.port],
     ] as const) {
-      expect(connects(on, openPort, host), host).toBe(true);
-      expect(connects(on, deniedPort, host), host).toBe(false);
+      expect(connects(on, port, host), `${host}:${port}`).toBe(false);
     }
-    // 拒在 IP 这一层：往拒连的端口发 UDP 同样发不出去
     const sends = (port: number) =>
       run(on, `'${NODE}' -e "require('dgram').createSocket('udp6').send('x',${port},'::1',e=>process.exit(e?1:0))"`)
         .status === 0;
-    expect(sends(open6.port)).toBe(true);
-    expect(sends(denied6.port)).toBe(false);
-    // IPv4 只按本机的地址拒，别的机器上同号的端口照连：本机连不到别的机器，按规则原文核对
-    expect(seatbeltProfile(on, [])).toContain(`(remote ip4 "localhost:${denied.port}")`);
+    expect(sends(other6.port)).toBe(false);
+    // 本机以外的目标连不到（没有放行的规则）：不往外连，按规则原文核对出网的放行只有代理的端口
+    const outbound = seatbeltProfile(on, [])
+      .split('\n')
+      .filter(line => /^\(allow network/.test(line) && !line.includes('unix-socket'));
+    expect(outbound).toEqual([
+      '(allow network-bind network-inbound (local ip "*:*"))',
+      `(allow network-outbound (remote ip4 "localhost:${proxy.port}"))`,
+    ]);
   });
 
-  it('unix socket 只连得上给的目录里的，联网开关都一样；联网时连得上解析主机名的 socket', async () => {
+  it('开：沙箱里起的服务照样能监听、应答；关：监听不了', async () => {
+    const proxy = await listen();
+    const serve = `'${NODE}' -e "const s=require('net').createServer(c=>c.end('ok')).listen(0,'127.0.0.1',()=>console.log(s.address().port)).on('error',()=>process.exit(1));setTimeout(()=>process.exit(0),5000)"`;
+    const child = spawn(
+      '/usr/bin/sandbox-exec',
+      ['-p', seatbeltProfile(policy({ network: { proxyPort: proxy.port } }), []), '/bin/sh', '-c', serve],
+      {
+        env: { PATH: '/usr/bin:/bin' },
+      },
+    );
+    outsiders.push(child);
+    const port = await new Promise<number>((resolve, reject) => {
+      child.stdout.once('data', chunk => resolve(Number(String(chunk).trim())));
+      child.once('exit', () => reject(new Error('沙箱里的服务没监听上')));
+    });
+    const reply = await new Promise<string>((resolve, reject) => {
+      let data = '';
+      const socket = createConnection(port, '127.0.0.1');
+      socket.on('data', chunk => {
+        data += chunk;
+      });
+      socket.on('end', () => resolve(data));
+      socket.on('error', reject);
+    });
+    expect(reply).toBe('ok');
+    expect(run(policy(), serve).status).not.toBe(0);
+  });
+
+  it('unix socket 只连得上给的目录里的，联网开关都一样；解析主机名的 socket 开关都连不上', async () => {
+    const proxy = await listen();
     await listen(join(W, 's.sock'));
     await listen(join(O, 's.sock'));
-    for (const network of ['off', 'on'] as const) {
+    const modes = { off: 'off', on: { proxyPort: proxy.port } } as const;
+    for (const [name, network] of Object.entries(modes)) {
       const p = policy({ network, unixSockets: [W] });
-      expect(connects(p, join(W, 's.sock')), network).toBe(true);
-      expect(connects(p, join(O, 's.sock')), network).toBe(false);
+      expect(connects(p, join(W, 's.sock')), name).toBe(true);
+      expect(connects(p, join(O, 's.sock')), name).toBe(false);
+      expect(connects(p, '/private/var/run/mDNSResponder'), name).toBe(false);
     }
     // 在沙箱里建 socket 同样只建得出给的目录里的：可写的根里、给的目录之外的也建不出
     const socks = join(W, 'socks');
@@ -292,13 +326,11 @@ describe.skipIf(!darwin)('Seatbelt 沙箱的联网', () => {
         p,
         `'${NODE}' -e "require('net').createServer().listen('${path}',function(){this.close();process.exit(0)}).on('error',()=>process.exit(1))"`,
       ).status === 0;
-    for (const network of ['off', 'on'] as const) {
+    for (const [name, network] of Object.entries(modes)) {
       const p = policy({ network, unixSockets: [socks] });
-      expect(serve(p, join(socks, `${network}.sock`)), network).toBe(true);
-      expect(serve(p, join(W, `${network}.sock`)), network).toBe(false);
+      expect(serve(p, join(socks, `${name}.sock`)), name).toBe(true);
+      expect(serve(p, join(W, `${name}.sock`)), name).toBe(false);
     }
-    expect(connects(policy({ network: 'on' }), '/private/var/run/mDNSResponder')).toBe(true);
-    expect(connects(policy(), '/private/var/run/mDNSResponder')).toBe(false);
   });
 });
 

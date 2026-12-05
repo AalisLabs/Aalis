@@ -15,6 +15,7 @@ import { realRootsOf } from '../../packages/plugin-reach/src/host-dirs.js';
 import { sessionTmpOf, sweepSessionTmp } from '../../packages/plugin-reach/src/session-tmp.js';
 import type { FromTurn, IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { hanging } from '../fixtures/clearing.js';
+import { networkFor, registerNetwork } from '../fixtures/network.js';
 import {
   dir,
   OWNER_QQ,
@@ -379,6 +380,7 @@ describe('主目录、附加目录与档位', () => {
       'exec',
       'home',
       'limits',
+      'networkUnavailable',
       'processEnv',
       'require',
       'sandboxPolicy',
@@ -1013,11 +1015,13 @@ describe('窗口文件夹', () => {
 });
 
 describe('沙箱策略', () => {
-  it('命令在沙箱里执行时有：可写根含场所的主目录与本会话临时区', async () => {
-    const { paths, svc, webui } = await start();
+  it('命令在沙箱里执行时有：可写根含场所的主目录与本会话临时区，工作区档联网只连网络服务的公网代理', async () => {
+    const { app, paths, svc, webui } = await start();
+    await registerNetwork(app);
+    const proxy = new URL(await (await networkFor(app, 'zz-proxy-probe')).publicProxy());
     const policy = (await svc.forCall(ownerTurn(webui))).sandboxPolicy();
     expect(policy.write).toEqual(expect.arrayContaining([paths.workspace, sessionTmpIn(dirs.data, webui)]));
-    expect(policy.network).toBe('on');
+    expect(policy.network).toEqual({ proxyPort: Number(proxy.port) });
   });
 });
 

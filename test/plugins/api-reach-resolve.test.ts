@@ -145,7 +145,7 @@ describe('上限：这一档有没有本地效果', () => {
     expect(reachOf(PROJECT)).toMatchObject({ home: '/u/code/proj', traits: TIER_TRAITS.workspace });
     expect(reachOf()).toMatchObject({ home: PATHS.workspace });
     const keys = ['exec', 'traits', 'onBoundary', 'home', 'sessionTmp', 'workRoots', 'writable', 'commandNetwork'];
-    expect(Object.keys(reachOf(PROJECT)).sort()).toEqual([...keys, 'localPorts', 'lists'].sort());
+    expect(Object.keys(reachOf(PROJECT)).sort()).toEqual([...keys, 'proxy', 'lists'].sort());
   });
 
   it('围栏、不问就能写的根与可读的根按属性给：围栏只在写限在围栏内的两档有，可读的根只有隔离档有', () => {
@@ -408,8 +408,8 @@ describe('执行、联网与环境变量', () => {
     expect(written).toHaveLength(5);
   });
 
-  it('命令联网的设置：开时只读档不问，关时工作区档要问；隔离档不认设置，命令不进沙箱的档位没有这一项', () => {
-    expectRows([['设置为开', COMMAND_NET, NONE, A, N, A, A]], { ...PROJECT, commandNetwork: 'on' });
+  it('命令联网的设置：开时只读档与隔离档不问，关时工作区档要问；命令不进沙箱的档位没有这一项', () => {
+    expectRows([['设置为开', COMMAND_NET, NONE, A, A, A, A]], { ...PROJECT, commandNetwork: 'on' });
     expectRows([['设置为关', COMMAND_NET, NONE, N, N, N, A]], { ...PROJECT, commandNetwork: 'off' });
     const network = (commandNetwork: ReachInput['commandNetwork']) =>
       ACCESS_TIERS.map(tier => {
@@ -417,7 +417,7 @@ describe('执行、联网与环境变量', () => {
         return reach.exec === 'none' ? undefined : reach.commandNetwork;
       });
     expect(network('tier')).toEqual([undefined, false, false, true, false]);
-    expect(network('on')).toEqual([undefined, true, false, true, false]);
+    expect(network('on')).toEqual([undefined, true, true, true, false]);
     expect(network('off')).toEqual([undefined, false, false, false, false]);
   });
 });

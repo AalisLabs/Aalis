@@ -19,15 +19,12 @@ export default definePlugin({
     provide,
     events,
     network,
-    reach: optional(reach),
   },
   apply(caps) { /* 见源码 */ },
 });
 ```
 
 出站都经 [network 服务](../services/network.md)、按本实例的出口走：连 `baseUrl` 用 `fetchFixed`，取消息里网址形式的图片用 `fetchUntrusted`。每个模型登记时套上 `metered` 与 `retrying`：拿到用量的调用发 `llm:usage`（见 [api-llm 的记账](../api/api-llm.md#记账)）；连不上、超时、读应答途中断开与 5xx 报成 `TransientError`，等 2、4、8 秒各重发一次，流式请求只在交出第一段之前重发（见 [api-llm 的瞬时失败的重试](../api/api-llm.md#瞬时失败的重试)），4xx 不重发。
-
-`baseUrl` 在本机回环上时，它的端口登记给[触及](plugin-reach.md)（`guardLocalPort`），会话里的命令在沙箱里拒连，插件关闭时撤回。
 
 ## 配置
 

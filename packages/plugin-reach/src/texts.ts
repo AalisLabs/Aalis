@@ -13,8 +13,7 @@ const SOURCE = {
   tierReadonly: '只读',
   tierReadonlySummary: '命令在沙箱里跑，默认不联网；能读整台机器（受保护的除外）；不问就能写的只有本会话的临时区',
   tierIsolated: '隔离',
-  tierIsolatedSummary:
-    '命令在沙箱里跑，不联网（要等命令只经本机代理出网、只通公网的做法做好）；读与写都只在会话的目录里，别处要问',
+  tierIsolatedSummary: '命令在沙箱里跑，默认不联网；读与写都只在会话的目录里，别处要问',
   tierWorkspace: '工作区',
   tierWorkspaceSummary: '命令在沙箱里跑，默认联网；能读整台机器（受保护的除外）；会话的目录里不问就能写，别处要问',
   tierFull: '全权',
@@ -25,7 +24,7 @@ const SOURCE = {
   onBoundaryDeny: '直接拒绝',
   commandNetworkLabel: '命令联网',
   commandNetworkDescription:
-    '命令在沙箱里跑的档位里，沙箱里的命令不另申请时联不联网；按档位即取这一档的默认。只管命令：访问网址的工具与模型等联网的服务不看它。命令在本机跑的档位不受它管；隔离档不认这一项，一直是关（要等命令只经本机代理出网、只通公网的做法做好），单条命令可以申请',
+    '命令在沙箱里跑的档位里，沙箱里的命令不另申请时联不联网；按档位即取这一档的默认（工作区档开，只读与隔离档关）。联网时命令只经本机的公网代理出网：只通公网，连不上本机的服务与内网，不走 HTTP 代理的程序（ssh、数据库客户端等）连不上。只管命令：访问网址的工具与模型等联网的服务不看它。命令在本机跑的档位不受它管；单条命令可以申请',
   commandNetworkTier: '按档位',
   commandNetworkOn: '开',
   commandNetworkOff: '关',

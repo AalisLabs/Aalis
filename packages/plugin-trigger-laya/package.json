@@ -39,8 +39,7 @@
     "@aalis/api-host-config": "workspace:>=0.3.0 <1.0.0",
     "@aalis/api-session-settings": "workspace:>=0.1.0 <1.0.0",
     "@aalis/api-events": "workspace:>=0.1.0 <1.0.0",
-    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0",
-    "@aalis/api-reach": "workspace:>=0.4.1 <1.0.0"
+    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",
@@ -73,8 +72,7 @@
         "session-manager",
         "trigger",
         "session-settings",
-        "host-config",
-        "reach"
+        "host-config"
       ],
       "provides": [
         "trigger"

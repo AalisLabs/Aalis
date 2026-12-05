@@ -7,7 +7,7 @@
  * - `resolveReach` 解析出一份触及，`judgeReach` 判一个目标放行、问或拒；
  * - 三张清单：宿主控制面、持久化与自动执行落点、拒读清单。`protectedLists` 生成宿主控制面与拒读清单，落点由触及服务的提供者
  *   给，`withRealRoots` 按真实路径补上链接出去的根，工具边界与沙箱用同一份；
- * - `sandboxPolicyOf` 按触及生成沙箱策略；
+ * - `sandboxPolicyOf` 按触及生成沙箱策略，`commandOnline` 判沙箱里的命令该不该联网（联网只连得上公网代理 `CommandProxy`）；
  * - 触及凭据 `ReachCredential` 的类型与品牌符号：凭据只由触及插件构造，工具经触及服务按这次调用签发后转交；
  * - 触及服务 `reach`：按一次工具调用签发凭据，给出场所的主目录（`homeOf`）；
  * - 判人给的一个目录能不能当项目工作区（`checkDir`，结果 `DirCheck`），给场所增删附加目录（`addDir`、`removeDir`）。
@@ -37,8 +37,7 @@ export type AccessTier = (typeof ACCESS_TIERS)[number];
  * - exec：命令在哪跑；none 即这一档没有本地效果，别的属性都没有；
  * - read：可读的范围：全机，或只有围栏、仓库的 git 目录与本会话临时区；两种都减拒读清单；
  * - write：不问就能写的范围：本会话临时区、围栏（连同仓库的 git 目录与本会话临时区）、全机；
- * - network：命令联网，只有命令在沙箱里跑的档位有。on、off 是设置取「按档位」时的值；never 是这一档不认设置、恒为关
- *   （单条命令仍可申请）；
+ * - network：命令联网，只有命令在沙箱里跑的档位有，是设置取「按档位」时的值；
  * - limited：命令受上限（{@link CommandLimits}），只有命令在沙箱里跑的档位有这一项。
  * 命令在宿主上跑的档位约束不到命令，读与不问就能写的范围只能是全机。命令在沙箱里跑的档位没有不问就能写全机的
  */
@@ -49,7 +48,7 @@ export type TierTraits =
       readonly exec: 'sandbox';
       readonly read: 'fence' | 'all';
       readonly write: 'tmp' | 'fence';
-      readonly network: 'on' | 'off' | 'never';
+      readonly network: 'on' | 'off';
       readonly limited: boolean;
     };
 
@@ -58,7 +57,7 @@ export type TierTraits =
 export const TIER_TRAITS: Readonly<Record<AccessTier, TierTraits>> = Object.assign(Object.create(null), {
   off: { exec: 'none' },
   readonly: { exec: 'sandbox', read: 'all', write: 'tmp', network: 'off', limited: false },
-  isolated: { exec: 'sandbox', read: 'fence', write: 'fence', network: 'never', limited: true },
+  isolated: { exec: 'sandbox', read: 'fence', write: 'fence', network: 'off', limited: true },
   workspace: { exec: 'sandbox', read: 'all', write: 'fence', network: 'on', limited: false },
   full: { exec: 'host', read: 'all', write: 'all' },
 } satisfies Record<AccessTier, TierTraits>);
@@ -76,7 +75,7 @@ function widths(traits: TierTraits): readonly number[] {
     traits.exec === 'host' ? 2 : 1,
     traits.read === 'all' ? 2 : 1,
     ['tmp', 'fence', 'all'].indexOf(traits.write),
-    traits.exec === 'host' ? 3 : ['never', 'off', 'on'].indexOf(traits.network),
+    traits.exec === 'host' ? 2 : ['off', 'on'].indexOf(traits.network),
   ];
 }
 
@@ -359,8 +358,8 @@ export interface ReachInput {
   readonly gitDirs: readonly string[];
   /** 本会话临时区 */
   readonly sessionTmp: string;
-  /** 沙箱里拒连的本机端口 */
-  readonly localPorts: readonly number[];
+  /** 沙箱里的命令联网经的公网代理 */
+  readonly proxy: CommandProxy;
   /** 插件登记的只读根：读限在围栏内的档位可读，不可写 */
   readonly sharedReadRoots: readonly string[];
   /** 命令的上限：属性 limited 的档位用它 */
@@ -383,6 +382,12 @@ export interface CommandLimits {
   readonly folders: readonly string[];
 }
 
+/**
+ * 沙箱里的命令联网唯一连得上的本机代理（网络服务的公网代理，只放行公网）的端口；给不出时是原因（回给模型的话），这时该联网的
+ * 命令按断网跑
+ */
+export type CommandProxy = { readonly port: number } | { readonly unavailable: string };
+
 /** 有本地效果的档位的属性 */
 type LocalTraits = Exclude<TierTraits, { readonly exec: 'none' }>;
 
@@ -401,9 +406,10 @@ interface LocalReachBase {
   readonly writable: readonly string[];
   /** 读限在围栏内的档位可读的根（围栏、仓库的 git 目录、本会话临时区、插件登记的只读根）；其余档位没有这一项 */
   readonly readRoots?: readonly string[];
-  /** 不另申请时命令联不联网：属性里的 network 是 on、off 时按设置（设置取「按档位」时照属性），是 never 或没有时为假 */
+  /** 不另申请时命令联不联网：属性里有 network 时按设置（设置取「按档位」时照属性），没有时为假 */
   readonly commandNetwork: boolean;
-  readonly localPorts: readonly number[];
+  /** 沙箱里的命令联网经的公网代理 */
+  readonly proxy: CommandProxy;
   /** 命令的上限：属性 limited 的档位才有 */
   readonly limits?: CommandLimits;
   /** 这份触及的三张清单：落点按仓库的 git 目录补上（见 resolveReach） */
@@ -453,9 +459,8 @@ export function resolveReach(input: ReachInput): Reach {
     writable,
     ...(traits.read === 'fence' && { readRoots: [...new Set([...fenced, ...input.sharedReadRoots])] }),
     commandNetwork:
-      (network === 'on' || network === 'off') &&
-      (input.commandNetwork === 'tier' ? network : input.commandNetwork) === 'on',
-    localPorts: input.localPorts,
+      network !== undefined && (input.commandNetwork === 'tier' ? network : input.commandNetwork) === 'on',
+    proxy: input.proxy,
     ...(traits.exec === 'sandbox' && traits.limited && { limits: input.limits }),
     lists: { ...input.lists, landing },
   };
@@ -574,27 +579,42 @@ export interface SandboxPolicy {
   readonly controlDeny: readonly PathRule[];
   /** 最后放回：这条命令批过的落点、拒读清单与宿主控制面里的写，只放那一个确切路径 */
   readonly writeAllow: readonly PathRule[];
-  /** on：IP 出网，减去 localPorts */
-  readonly network: 'off' | 'on';
-  /** 拒连的本机端口 */
-  readonly localPorts: readonly number[];
+  /**
+   * 命令联网：off 不联网；联网时出网只连得上本机 proxyPort 上的公网代理，直连别处、连本机别的端口都拒。两种都不管命令自己起的
+   * 服务：联网时能监听、应答，不联网时监听不了
+   */
+  readonly network: 'off' | { readonly proxyPort: number };
   /** 可连的 unix socket 所在的目录：可写范围与本会话临时区，其余一律拒连，与 network 无关 */
   readonly unixSockets: readonly string[];
 }
 
+/** 批过的目标里此刻仍要问的，带着要问的原因：只放这些，不越过此刻的拒（与凭据认批过的一次性目标同一条） */
+function grantedOf(reach: Reach, approved: readonly ReachRequest[]) {
+  return approved.flatMap(request => {
+    const decision = judgeReach(reach, request);
+    return decision.verdict === 'ask' ? [{ request, reason: decision.reason }] : [];
+  });
+}
+
+/**
+ * 沙箱里的命令该不该联网：命令在沙箱里跑，会话的设置让它联网，或 approved（这条命令批过的目标）里的联网此刻仍要问。只看许不许，
+ * 连不连得上看有没有公网代理（{@link CommandProxy}）
+ */
+export function commandOnline(reach: Reach, approved: readonly ReachRequest[]): boolean {
+  if (reach.exec !== 'sandbox') return false;
+  return reach.commandNetwork || grantedOf(reach, approved).some(({ request }) => request.effect === 'network');
+}
+
 /**
  * 按触及生成这条命令的沙箱策略；命令不在沙箱里执行的触及（没有本地效果，或命令在宿主上跑的档位）没有沙箱策略。approved 是这条
- * 命令批过的目标，此刻仍要问的才放（与凭据认批过的一次性目标同一条：不越过此刻的拒），按要问的原因放：范围外读、范围外写的路径
- * 并进可读、可写的根（其下要按别的原因问的照样拒）；拒读清单里的读，与落点、拒读清单、宿主控制面里的写只放那一个确切路径；
- * 联网开网。确切路径的写放在宿主控制面拒写之后：判定先认宿主控制面，按落点或拒读清单批过的路径不在宿主控制面里，放在哪一段
+ * 命令批过的目标，此刻仍要问的才放，按要问的原因放：范围外读、范围外写的路径并进可读、可写的根（其下要按别的原因问的照样拒）；
+ * 拒读清单里的读，与落点、拒读清单、宿主控制面里的写只放那一个确切路径；该联网（{@link commandOnline}）且有公网代理时联网，只连
+ * 得上它。确切路径的写放在宿主控制面拒写之后：判定先认宿主控制面，按落点或拒读清单批过的路径不在宿主控制面里，放在哪一段
  * 结果相同
  */
 export function sandboxPolicyOf(reach: Reach, approved: readonly ReachRequest[] = []): SandboxPolicy {
   if (reach.exec !== 'sandbox') throw new Error(`这次调用的命令不在沙箱里执行（${reach.exec}），没有沙箱策略`);
-  const granted = approved.flatMap(request => {
-    const decision = judgeReach(reach, request);
-    return decision.verdict === 'ask' ? [{ request, reason: decision.reason }] : [];
-  });
+  const granted = grantedOf(reach, approved);
   const paths = (effect: 'read' | 'write', root: boolean) =>
     granted.flatMap(({ request, reason }) =>
       'path' in request && request.effect === effect && (reason.kind === 'boundary') === root ? [request.path] : [],
@@ -612,8 +632,7 @@ export function sandboxPolicyOf(reach: Reach, approved: readonly ReachRequest[] 
     writeExceptions: reach.workRoots.map(root => ({ under: root, rest: '^/(.*/)?node_modules/' })),
     controlDeny: reach.lists.control,
     writeAllow: exact('write'),
-    network: reach.commandNetwork || granted.some(({ request }) => request.effect === 'network') ? 'on' : 'off',
-    localPorts: reach.localPorts,
+    network: commandOnline(reach, approved) && 'port' in reach.proxy ? { proxyPort: reach.proxy.port } : 'off',
     unixSockets: [...reach.workRoots, reach.sessionTmp],
   };
 }
@@ -652,6 +671,11 @@ export interface ReachCredential {
   readonly cwd?: string;
   /** 命令此刻的上限（见 {@link CommandLimits}）；此刻的档位没有上限的没有 */
   readonly limits?: CommandLimits;
+  /**
+   * 沙箱里的命令此刻该联网（{@link commandOnline}，含这次调用批过的联网）却没有公网代理可连时的原因：这时命令按断网起，起命令的把它
+   * 写进回给模型的结果。别的时候没有
+   */
+  readonly networkUnavailable?: string;
   /** 模型给的路径取规整后的绝对路径：相对的接在 cwd 后，没给的（含空串）就是 cwd；签发时没有本地效果的接在根上 */
   at(input: string | undefined): string;
   /**
@@ -674,8 +698,9 @@ export interface ReachCredential {
   sandboxPolicy(): SandboxPolicy;
   /**
    * 子进程环境：取自 owner 的 login shell（在场所的主目录下取一次），宿主执行用完整的；沙箱内是同一份，只去掉本实例的变量
-   * （api-host-paths 的 envPrefix 开头的）与 SSH_AUTH_SOCK，再注入沙箱要的几项。此刻没有本地效果的抛错。要哪一种环境由调用方给，不核对它与此刻命令在哪跑
-   * 对不对得上（批准过的宿主执行要用完整的）：等的期间会话的设置可能变了，执行之前按此刻的 exec 与 require 再判
+   * （api-host-paths 的 envPrefix 开头的）、SSH_AUTH_SOCK 与代理变量一族（api-process 的 withoutProxyVariables），再注入沙箱要的
+   * 几项，这条命令的沙箱策略联网时另写上指向公网代理的代理变量。此刻没有本地效果的抛错。要哪一种环境由调用方给，不核对它与此刻
+   * 命令在哪跑对不对得上（批准过的宿主执行要用完整的）：等的期间会话的设置可能变了，执行之前按此刻的 exec 与 require 再判
    */
   processEnv(mode: 'sandbox' | 'host'): Promise<Record<string, string>>;
 }
@@ -740,52 +765,18 @@ export interface ReachService {
    */
   removeDir(place: Place, given: string): Promise<string | undefined>;
   /**
-   * 登记一个本机端口，命令在沙箱里时拒连它：Aalis 的插件登记自己开的、连的本机服务（数据库、页面、模型服务等）的端口，
-   * 会话里的命令不该直接连这些服务。同一个端口登记几次就要撤回几次才放开。返回撤回
-   */
-  guardLocalPort(port: number): () => void;
-  /**
    * 登记一个给命令只读的根：读限在围栏内的档位里判定与沙箱都可读、不可写，用于插件交给命令用的文件（如技能自带的脚本）。
    * 给绝对路径，按它的真实路径算；同一个根登记几次就要撤回几次才去掉。返回撤回
    */
   shareReadRoot(path: string): () => void;
 }
 
-/** 各协议的缺省端口：网址里没写端口时用 */
-const DEFAULT_PORTS: Readonly<Record<string, number>> = { 'http:': 80, 'https:': 443, 'ws:': 80, 'wss:': 443 };
-
 /**
- * 插件连的地址是本机回环时交回它的端口，给 {@link ReachService.guardLocalPort} 登记：主机是 localhost、以 .localhost 结尾、
- * 127.0.0.0/8、::1 与映射成 IPv6 的 127.x，或 0.0.0.0 与 ::（连它们就是连本机）。只看字面，不解析域名。网址里没写端口时
- * 取 fallback，没给再取 http、https、ws、wss 的缺省端口；解析不了、不是回环或定不出端口的没有
- */
-export function loopbackPort(url: string, fallback?: number): number | undefined {
-  if (!URL.canParse(url)) return undefined;
-  const { hostname, port, protocol } = new URL(url);
-  const host = hostname.replace(/^\[(.*)\]$/, '$1').toLowerCase();
-  const loopback =
-    host === 'localhost' ||
-    host.endsWith('.localhost') ||
-    /^127\.\d+\.\d+\.\d+$/.test(host) ||
-    /^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/.test(host) ||
-    ['::1', '0.0.0.0', '::'].includes(host);
-  if (!loopback) return undefined;
-  return port === '' ? (fallback ?? DEFAULT_PORTS[protocol]) : Number(port);
-}
-
-/**
- * 触及的业务层：两种登记在这里校验，归属这次激活，提供者换人自动重挂，随激活撤回；同一次激活重复登记同一个端口或根只算
- * 一次
+ * 触及的业务层：只读根的登记在这里校验，归属这次激活，提供者换人自动重挂，随激活撤回；同一次激活重复登记同一个根只算一次
  */
 export const reach = defineService<ReachService, ReachService>('reach', port => {
-  const ports = port.registrar<number>({ key: String, register: (service, local) => service.guardLocalPort(local) });
   const roots = port.registrar<string>({ key: path => path, register: (service, path) => service.shareReadRoot(path) });
   return Object.assign(Object.create(port.provider) as ReachService, {
-    guardLocalPort(local: number) {
-      if (!Number.isInteger(local) || local < 1 || local > 65535)
-        throw new Error(`本机端口要是 1 到 65535 的整数：${local}`);
-      return ports.add(local);
-    },
     shareReadRoot(path: string) {
       // 绝对路径：POSIX 的 /，Windows 的盘符或 UNC
       if (!/^(\/|[A-Za-z]:[\\/]|\\\\)/.test(path)) throw new Error(`只读根要给绝对路径：${path}`);

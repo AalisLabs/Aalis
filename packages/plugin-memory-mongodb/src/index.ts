@@ -8,7 +8,6 @@ import {
   type RecentMessagesAcrossSessionsQuery,
 } from '@aalis/api-memory';
 import { network } from '@aalis/api-network';
-import { loopbackPort, reach } from '@aalis/api-reach';
 import {
   type BoundOf,
   config,
@@ -412,7 +411,7 @@ export function redactMongoUri(uri: string): string {
   return uri.replace(/^(mongodb(?:\+srv)?:\/\/[^:@/]+:)[^@]*(@)/i, '$1***$2');
 }
 
-const uses = { logger, config, lifecycle, provide, network, paths: optional(hostPaths), reach: optional(reach) };
+const uses = { logger, config, lifecycle, provide, network, paths: optional(hostPaths) };
 type Caps = BoundOf<typeof uses>;
 
 export default definePlugin({
@@ -444,12 +443,6 @@ async function connectAndProvide(caps: Caps): Promise<void> {
       throw configError(t('httpProxyUnsupported', { host, instance: lifecycle.use.id }));
     }
   }
-  // 数据库在本机时登记端口给触及，会话里的命令在沙箱里拒连。连接串可列几台主机，按驱动解析好的逐台判（没写端口的驱动已补上
-  // 27017）；mongodb+srv 的主机连上时才解析出来，域套接字不是端口，都不登记
-  for (const address of hosts) {
-    const port = loopbackPort(`mongodb://${address}`);
-    if (port !== undefined) caps.reach.use.guardLocalPort(port);
-  }
   await openAndProvide(
     client,
     mongoConfig,
@@ -472,7 +465,7 @@ const openedBy = new Map<string, LifecycleCap>();
 export async function openAndProvide(
   client: MongoClient,
   mongoConfig: MongoMemoryConfig,
-  { logger, lifecycle, provide }: Omit<Caps, 'config' | 'paths' | 'network' | 'reach'>,
+  { logger, lifecycle, provide }: Omit<Caps, 'config' | 'paths' | 'network'>,
   /** 本次激活所在的应用与数据目录（宿主经 host-paths 给出；宿主不提供时按缺省的应用名，不做归属检查） */
   owner?: Pick<HostPaths, 'name' | 'data' | 'profile'>,
 ): Promise<void> {

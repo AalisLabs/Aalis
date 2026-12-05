@@ -27,7 +27,10 @@ import { textLines } from '../../packages/schema-i18n/src/index.js';
 // 什么都不起。凭据、沙箱与进程服务都是替身，记下调用的先后
 // ════════════════════════════════════════════════════════════
 
-const HANDLE = { pid: 4242 } as unknown as SpawnHandle;
+const HANDLE = {
+  pid: 4242,
+  wait: async () => ({ code: 7, signal: null, stdout: '', stderr: 'zz-stderr' }),
+} as unknown as SpawnHandle;
 
 function fakes(opts: {
   exec: 'sandbox' | 'host';
@@ -35,6 +38,7 @@ function fakes(opts: {
   allowed?: boolean;
   limits?: CommandLimits;
   env?: Record<string, string>;
+  networkUnavailable?: string;
 }) {
   const order: string[] = [];
   const judged: ReachRequest[][] = [];
@@ -42,6 +46,7 @@ function fakes(opts: {
   const fake = {
     exec: opts.exec,
     limits: opts.limits,
+    networkUnavailable: opts.networkUnavailable,
     at: (input: string) => resolve('/zz/w', input),
     async require(requests: readonly ReachRequest[], approve?: unknown) {
       order.push('require');
@@ -151,6 +156,21 @@ describe('prepareCommand：先交判定，准了再起', () => {
     const boxed = fakes({ exec: 'sandbox', sandbox: { available: true } });
     await (await prepareCommand(boxed.services, { credential: boxed.credential }))({ ...COMMAND, env });
     expect(boxed.sandboxCalls).toEqual([{ ...COMMAND, env, credential: boxed.credential }]);
+  });
+
+  it('沙箱里的命令该联网却没有公网代理：照起，结果的错误输出末尾写明没联网的原因；在本机起的不写', async () => {
+    const boxed = fakes({ exec: 'sandbox', sandbox: { available: true }, networkUnavailable: '<没有代理的原因>' });
+    const handle = await (await prepareCommand(boxed.services, { credential: boxed.credential }))(COMMAND);
+    expect(boxed.sandboxCalls).toHaveLength(1);
+    expect(handle.pid).toBe(HANDLE.pid);
+    expect(await handle.wait()).toEqual({
+      code: 7,
+      signal: null,
+      stdout: '',
+      stderr: 'zz-stderr\n[这条命令没联网：<没有代理的原因>]',
+    });
+    const hosted = fakes({ exec: 'sandbox', networkUnavailable: '<没有代理的原因>' });
+    expect(await (await prepareCommand(hosted.services, { credential: hosted.credential }))(COMMAND)).toBe(HANDLE);
   });
 
   it('没有申请、没有工具自己的目标：只交命令本身', async () => {

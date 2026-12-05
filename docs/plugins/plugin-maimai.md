@@ -18,15 +18,12 @@ export default definePlugin({
     memory: optional(memory),
     sessionManager: optional(sessionManager),
     network,                        // 连查分器按本实例的出口走：不在时本插件停在等待
-    reach: optional(reach),         // 查分器在本机时登记它的端口
     logger,
     config,
   },
   apply(caps) { /* 见源码 */ },
 });
 ```
-
-`baseUrl` 在本机回环上时，它的端口登记给[触及](plugin-reach.md)（`guardLocalPort`），会话里的命令在沙箱里拒连，插件关闭时撤回。
 
 ## 配置
 

@@ -31,7 +31,6 @@
     "@aalis/api-contributions": "workspace:>=0.2.1 <1.0.0",
     "@aalis/api-network": "workspace:>=0.1.0 <1.0.0",
     "@aalis/api-process": "workspace:>=0.10.2 <1.0.0",
-    "@aalis/api-reach": "workspace:>=0.4.1 <1.0.0",
     "@aalis/api-webui": "workspace:>=0.15.1 <1.0.0",
     "@aalis/schema-config": "workspace:>=0.17.1 <1.0.0",
     "@aalis/schema-i18n": "workspace:>=0.1.2 <1.0.0",
@@ -58,8 +57,7 @@
       ],
       "optional": [
         "contributions",
-        "plugins",
-        "reach"
+        "plugins"
       ]
     }
   }

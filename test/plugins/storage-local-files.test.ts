@@ -111,7 +111,7 @@ function credentialOf(tier: AccessTier, input: Partial<ReachInput> = {}): ReachC
         worktrees: [],
         gitDirs: [],
         sessionTmp: join(paths.tmp, 'sessions', 'x'),
-        localPorts: [],
+        proxy: { unavailable: '<不联网>' },
         sharedReadRoots: [],
         limits: LIMITS,
         lists,

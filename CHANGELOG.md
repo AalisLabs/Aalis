@@ -1372,6 +1372,17 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/plugin-office：往工作簿里写格的五个工具（`excel_set_cells`、`excel_merge_cells`、`excel_set_formula`、`excel_set_style`、`excel_set_validation`）按整本的格数把关：从 A1 起算（每行从 A 列数到这一行最后一格，空着的格也算，空行算一格），各张表合计最多 1000000 格，写入后超过的报错、不改工作簿。原先只限单次 100000 格，一次次累积没有上限，保存时一次写出，能把进程与内存一起拖住。`excel_set_formula` 的地址改按区域工具的写法解析：列字母不分大小写（原先小写的报错），超出 Excel 行列上限的报与区域工具同一句错（原先第 1048577 行照写）。
 
+### 沙箱里的命令联网只经网络服务的公网代理
+
+沙箱里的命令联网时，出网只连得上网络服务给触及插件这个实例的公网代理（只放行公网），环境里的代理变量指向它。原先联网时放开全部出网、只拒各插件登记的本机端口：命令经登录环境里的代理变量指向的本机代理能连到本机的任何端口，没登记的本机服务直连也拒不住。代价：不走 HTTP 代理的程序（ssh、多数数据库客户端、ping）在沙箱里连不上；命令连本机的服务（含它自己起的）被拒，要申请在本机执行。
+
+- @aalis/api-reach（破坏性）：删 `ReachService.guardLocalPort`、`loopbackPort` 与 `ReachInput`、`LocalReach`、`SandboxPolicy` 的 `localPorts`，描述符只校验只读根的登记。`SandboxPolicy.network` 由 `'off' | 'on'` 改为 `'off' | { proxyPort }`：联网时出网只连得上本机这个端口上的公网代理。`ReachInput` 加必填的 `proxy`（新类型 `CommandProxy`：代理的 `{ port }`，或给不出时的原因 `{ unavailable }`），`LocalReach` 带上它，该联网而给不出端口的策略为 `off`。新增 `commandOnline(reach, approved)`（沙箱里的命令该不该联网）与 `ReachCredential.networkUnavailable`（该联网却没有公网代理可连时的原因）。隔离档的属性 `network` 由 `never` 改为 `off`，`TierTraits.network` 去掉 `never`：隔离档的命令联网与只读档一样缺省关，设置 `commandNetwork` 设成开或单条命令批了联网时开；档位之间的宽窄关系不变。
+- @aalis/plugin-reach（破坏性）：新增可选依赖 `network`，签发凭据时取网络服务给本实例的公网代理（`publicProxy`）；网络服务缺席或取不到时，该联网的命令按断网跑、结果写明原因，不退回直连。沙箱里的命令环境去掉登录环境里的代理变量一族，联网时写上指向公网代理的 `HTTP_PROXY`、`HTTPS_PROXY`、`http_proxy`、`https_proxy`、`npm_config_proxy`、`npm_config_https_proxy` 与 `NODE_USE_ENV_PROXY=1`（不写 `NO_PROXY`）；在本机执行的照旧是完整的登录环境。隔离档的设置 `commandNetwork` 由不起作用改为起作用，隔离档的说明改成「默认不联网」，命令联网设置的说明写明只经公网代理、连不上本机与内网。端口登记去掉。新依赖 @aalis/api-network。
+- @aalis/plugin-sandbox-os（破坏性）：联网时 Seatbelt 出网只放 IPv4 连本机公网代理的那个端口，直连远端、连本机别的端口与 IPv6 都拒；命令起的服务照样能监听、应答。不再放解析主机名的 socket（`/private/var/run/mDNSResponder`）：主机名交给代理解析。
+- @aalis/api-sandbox：`prepareCommand` 在沙箱里起的命令该联网却没有公网代理可连时照起、按断网跑，结果的错误输出末尾写「[这条命令没联网：原因]」。
+- @aalis/plugin-network：监听端口不再登记给触及，去掉可选依赖 `reach`。
+- @aalis/plugin-adapter-onebot、@aalis/plugin-asr-openai、@aalis/plugin-embedding-ollama、@aalis/plugin-embedding-openai、@aalis/plugin-llm-deepseek、@aalis/plugin-llm-ollama、@aalis/plugin-llm-openai、@aalis/plugin-maimai、@aalis/plugin-memory-mongodb、@aalis/plugin-okx-trading、@aalis/plugin-trigger-laya：连的本机服务不再登记端口，去掉可选依赖 `reach`。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

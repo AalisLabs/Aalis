@@ -12,9 +12,11 @@ import {
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OriginTurn } from '../../packages/api-authority/src/index.js';
+import { withoutProxyVariables } from '../../packages/api-process/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import type { App, Logger } from '../../packages/core/src/index.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
+import { networkFor, registerNetwork } from '../fixtures/network.js';
 import {
   OWNER_QQ,
   OWNER_TURN,
@@ -425,6 +427,98 @@ describe('沙箱内的环境', () => {
     ]);
     expect(pairs[0]).toEqual(['url.https://github.com/.insteadOf', 'git@github.com:']);
     expect(pairs.every(([key, value]) => key?.startsWith('url.') && value)).toBe(true);
+  });
+});
+
+describe('沙箱内的代理变量', () => {
+  /** 登录环境里写的代理（占位地址） */
+  const LOGIN_PROXY = 'http://zz-login-proxy.invalid:1';
+  /** 代理变量一族，登录环境里各名字都写 */
+  const FAMILY = [
+    'HTTP_PROXY',
+    'HTTPS_PROXY',
+    'http_proxy',
+    'https_proxy',
+    'ALL_PROXY',
+    'all_proxy',
+    'FTP_PROXY',
+    'NO_PROXY',
+    'no_proxy',
+    'npm_config_proxy',
+    'npm_config_https_proxy',
+    'npm_config_noproxy',
+  ];
+  /** 联网时写上的：大小写两种与 npm 的 */
+  const WRITTEN = [
+    'HTTP_PROXY',
+    'HTTPS_PROXY',
+    'http_proxy',
+    'https_proxy',
+    'npm_config_proxy',
+    'npm_config_https_proxy',
+  ];
+  const each = (names: readonly string[], value: string) => Object.fromEntries(names.map(name => [name, value]));
+  /** 代理变量一族里值与 want 不同的名字：只交名字，不交值 */
+  const differing = (env: Record<string, string>, want: Record<string, string>) =>
+    FAMILY.filter(name => env[name] !== want[name]);
+
+  // 本进程环境里的代理变量先去掉：登录环境与守护进程的环境里只有假 shell 写的占位值
+  const stripped: Record<string, string | undefined> = {};
+  beforeEach(() => {
+    const kept = withoutProxyVariables(process.env);
+    for (const name of Object.keys(process.env).filter(name => !(name in kept))) {
+      stripped[name] = process.env[name];
+      delete process.env[name];
+    }
+    process.env.SHELL = fakeShell({ extra: each(FAMILY, LOGIN_PROXY) });
+  });
+  afterEach(() => {
+    for (const [name, value] of Object.entries(stripped)) {
+      process.env[name] = value;
+      delete stripped[name];
+    }
+  });
+
+  /** 起触及与网络服务，WebUI 会话的命令联网设成 commandNetwork；交回凭据与网络服务给的公网代理 */
+  async function networked(commandNetwork: 'on' | 'off') {
+    const { app, svc, webui } = await start();
+    await registerNetwork(app);
+    await app
+      .bind({ sessionSettings })
+      .sessionSettings.use.update(
+        { sessionId: webui },
+        { plugin: reachPlugin.name, key: 'commandNetwork', value: commandNetwork },
+      );
+    const proxy = await (await networkFor(app, 'zz-proxy-probe')).publicProxy();
+    return { cred: await svc.forCall(ownerTurn(webui)), proxy };
+  }
+
+  it('联网时去掉登录环境里的代理变量一族，写上指向网络服务公网代理的（大小写两种与 npm 的，不写 NO_PROXY）；本机执行照旧带登录环境里的', async () => {
+    const { cred, proxy } = await networked('on');
+    expect(proxy).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    expect(differing(await cred.processEnv('sandbox'), each(WRITTEN, proxy))).toEqual([]);
+    expect(differing(await cred.processEnv('host'), each(FAMILY, LOGIN_PROXY))).toEqual([]);
+  });
+
+  it('断网时登录环境里的代理变量一族同样去掉，不写公网代理的', async () => {
+    const { cred } = await networked('off');
+    expect(differing(await cred.processEnv('sandbox'), {})).toEqual([]);
+  });
+
+  it('签发之后换到命令在本机跑的档位：沙箱环境照样交出，没有沙箱策略，不写公网代理的', async () => {
+    const { app, svc, webui } = await start();
+    await registerNetwork(app);
+    const cred = await svc.forCall(ownerTurn(webui));
+    await app
+      .bind({ sessionSettings })
+      .sessionSettings.use.update({ sessionId: webui }, { plugin: reachPlugin.name, key: 'tier', value: 'full' });
+    expect(cred.exec).toBe('host');
+    expect(differing(await cred.processEnv('sandbox'), {})).toEqual([]);
+  });
+
+  it('网络服务不在：联网的命令不写代理变量，登录环境里的照样去掉', async () => {
+    const { svc, webui } = await start();
+    expect(differing(await (await svc.forCall(ownerTurn(webui))).processEnv('sandbox'), {})).toEqual([]);
   });
 });
 

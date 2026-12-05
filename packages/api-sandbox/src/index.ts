@@ -1,7 +1,7 @@
 // ============================================================
 // @aalis/api-sandbox — 沙箱契约
 //
-// 按触及凭据在操作系统的隔离里起命令。隔离到哪一步（读写哪些路径、联不联网、连得到哪些本机端口与 socket）只由触及生成
+// 按触及凭据在操作系统的隔离里起命令。隔离到哪一步（读写哪些路径、联不联网、联网时连的公网代理、连得到哪些 socket）只由触及生成
 // （凭据的 sandboxPolicy()），沙箱照它翻成本系统的规则；命令的环境同样取自凭据（processEnv('sandbox')），调用方只能另加变量。
 // 调用方不自己拼策略。起命令的工具经 prepareCommand 先交判定、再按档位与申请在沙箱里或在本机起，经 commandResult 收结果。
 // ============================================================
@@ -43,7 +43,8 @@ export const sandbox = defineService<SandboxService>('sandbox');
 
 /**
  * 起命令的一次调用：先交判定，准了回 start 再起。在哪起按凭据此刻在哪执行、沙箱在不在且能用、申请了 host 没有：
- * - 在沙箱里：交「在沙箱里执行」、申请的读写（路径经凭据的 at 取绝对路径）与联网，批过的由凭据并进这条命令的沙箱策略；
+ * - 在沙箱里：交「在沙箱里执行」、申请的读写（路径经凭据的 at 取绝对路径）与联网，批过的由凭据并进这条命令的沙箱策略；该联网
+ *   却没有公网代理可连（凭据的 networkUnavailable）时照起、按断网跑，结果的错误输出末尾写明原因；
  * - 在本机（命令在本机执行的档位即全权，沙箱不在、不能用，或申请了 host）：交「在沙箱外执行」（沙箱档里要问），申请的读写与
  *   联网不交（本机执行不受沙箱限制）；环境取凭据的宿主环境，在判定之前取：取的期间档位变了的，判定按变了之后的。命令另加的
  *   环境变量叠在它上面。
@@ -82,14 +83,17 @@ export async function prepareCommand(
     : [];
   const verdict = await credential.require([{ effect: 'exec', host: !sandboxed }, ...outside, ...requests], approve);
   if (!verdict.allowed) throw new Error(verdict.message);
-  const spawn = async (command: Omit<SandboxCommand, 'credential'>) =>
-    sandboxed
-      ? services.sandbox.use.spawn({ ...command, credential })
-      : services.proc.spawn(command.cmd, command.args, {
-          cwd: command.cwd,
-          env: { ...env, ...command.env },
-          signal: command.signal,
-        });
+  const spawn = async (command: Omit<SandboxCommand, 'credential'>) => {
+    if (!sandboxed)
+      return services.proc.spawn(command.cmd, command.args, {
+        cwd: command.cwd,
+        env: { ...env, ...command.env },
+        signal: command.signal,
+      });
+    const handle = await services.sandbox.use.spawn({ ...command, credential });
+    const offline = credential.networkUnavailable;
+    return offline === undefined ? handle : noted(handle, () => `[这条命令没联网：${offline}]`);
+  };
   return async command => {
     const { limits } = credential;
     if (!limits) return spawn(command);
@@ -101,16 +105,22 @@ export async function prepareCommand(
         ? { ...command, signal }
         : { ...command, cmd: '/bin/sh', args: ['-c', rlimits, command.cmd, ...command.args], signal },
     );
-    return Object.assign(Object.create(handle) as SpawnHandle, {
-      async wait() {
-        const result = await handle.wait();
-        // 到了时长上限、调用方自己没先中止的：命令自己接住停止信号照常退出的也写明
-        return timer.aborted && !command.signal?.aborted
-          ? { ...result, stderr: `${result.stderr}\n[超过单条命令的时长上限 ${limits.seconds} 秒，已停下]` }
-          : result;
-      },
-    });
+    // 到了时长上限、调用方自己没先中止的：命令自己接住停止信号照常退出的也写明
+    return noted(handle, () =>
+      timer.aborted && !command.signal?.aborted ? `[超过单条命令的时长上限 ${limits.seconds} 秒，已停下]` : undefined,
+    );
   };
+}
+
+/** 句柄的 wait() 在错误输出末尾另起一行接上 note 在命令结束时给的话；给的是 undefined 时原样交回 */
+function noted(handle: SpawnHandle, note: () => string | undefined): SpawnHandle {
+  return Object.assign(Object.create(handle) as SpawnHandle, {
+    async wait() {
+      const result = await handle.wait();
+      const line = note();
+      return line === undefined ? result : { ...result, stderr: `${result.stderr}\n${line}` };
+    },
+  });
 }
 
 function truncateOutput(output: string, maxSize: number): string {

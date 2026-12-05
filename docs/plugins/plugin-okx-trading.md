@@ -18,13 +18,10 @@ export default definePlugin({
     network,                        // 连交易所接口按本实例的出口走：不在时本插件停在等待
     logger,
     config,
-    reach: optional(reach),         // 接口在本机时登记它的端口
   },
   apply(caps) { /* 见源码 */ },
 });
 ```
-
-`baseUrl` 在本机回环上时，它的端口登记给[触及](plugin-reach.md)（`guardLocalPort`），会话里的命令在沙箱里拒连，插件关闭时撤回。
 
 ## 配置
 

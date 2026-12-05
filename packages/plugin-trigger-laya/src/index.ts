@@ -25,7 +25,6 @@ import { messageArchive, speakerOf } from '@aalis/api-message-archive';
 import { network } from '@aalis/api-network';
 import { persona } from '@aalis/api-persona';
 import { processService } from '@aalis/api-process';
-import { loopbackPort, reach } from '@aalis/api-reach';
 import { fromElsewhere, rootSessionOf, sessionManager } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
 import {
@@ -160,8 +159,6 @@ const uses = {
   doctor: optional(doctor),
   // 托管侧车时由它启动侧车进程；缺席时无法启动，判定按兜底只回点名
   process: optional(processService),
-  // 侧车在本机时登记它的端口，会话里的命令在沙箱里拒连
-  reach: optional(reach),
 };
 type Caps = BoundOf<typeof uses>;
 
@@ -177,8 +174,6 @@ export default definePlugin({
 function run(caps: Caps): void {
   const { logger } = caps;
   const cfg = normalizeConfig(parseConfig(configSchema, caps.config.use, logger.use));
-  const port = loopbackPort(cfg.endpoint);
-  if (port !== undefined) caps.reach.use.guardLocalPort(port);
   const fields = caps.sessionFields.use.fields(configSchema, caps);
   const url = `${cfg.endpoint}/v1/score`;
 

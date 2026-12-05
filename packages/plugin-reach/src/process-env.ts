@@ -4,8 +4,8 @@
 // 环境在场所的主目录下用 owner 的 login shell 取一次（项目的 .nvmrc、venv 这类按目录选的工具链与 owner 自己的终端一致），
 // 缓存在内存，不落盘；取不到时用守护进程的环境，1 分钟后再取（一次超时不能让这个主目录一直用守护进程的环境）。
 // owner 自己的一轮拿到登录环境，不按名字或值猜凭据：密钥不靠出口过滤，靠只给 owner。别人的一轮与读限在围栏内的档位只留找命令
-// 与用户名的几项（basicEnv）。沙箱里另去掉本实例自己的变量与 ssh-agent 的 socket，临时目录指向本会话临时区，git 的命令行配置
-// 接上沙箱要的几项，npm 的用户配置换成去掉认证键的副本。
+// 与用户名的几项（basicEnv）。沙箱里另去掉本实例自己的变量、ssh-agent 的 socket 与代理变量一族，临时目录指向本会话临时区，git 的
+// 命令行配置接上沙箱要的几项，npm 的用户配置换成去掉认证键的副本，联网时代理变量指向公网代理。
 // ============================================================
 
 // biome-ignore lint/style/noRestrictedImports: 读用户主目录的 .npmrc、在本会话临时区写去掉认证键的副本（不跟随链接）、按 PATH 找本机 Node 的头文件，这些路径不在存储根里
@@ -13,7 +13,7 @@ import { access, lstat, readFile, realpath, rename, stat, writeFile } from 'node
 // biome-ignore lint/style/noRestrictedImports: 没有 SHELL 时取操作系统账户登记的 login shell
 import { userInfo } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
-import type { ProcessService } from '@aalis/api-process';
+import { type ProcessService, withoutProxyVariables } from '@aalis/api-process';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { isMissing } from './host-dirs.js';
 
@@ -109,9 +109,12 @@ export function loginEnvs(deps: {
 
 /**
  * 沙箱里的命令拿到的环境：给的环境（登录环境或 basicEnv）去掉本实例的变量（instancePrefix 开头的，即 api-host-paths 的
- * envPrefix：数据目录这类本实例的配置）与 ssh-agent 的 socket，注入临时目录（本会话临时区）、npm 的用户配置（去掉认证键的
- * 副本，写在本会话临时区）、本机 Node 的头文件、浏览器的缓存目录，关掉 pnpm 的构建产物缓存（沙箱里构建出的产物不能被沙箱外
- * 的安装直接复用），SSH 地址的拉取走 HTTPS。homeInTmp 时 HOME 也指向本会话临时区（随 HOME 走的配置与缓存一起过去）
+ * envPrefix：数据目录这类本实例的配置）、ssh-agent 的 socket 与代理变量一族（沙箱里联网只连得上公网代理，登录环境里的代理连
+ * 不上），注入临时目录（本会话临时区）、npm 的用户配置（去掉认证键的副本，写在本会话临时区）、本机 Node 的头文件、浏览器的缓存
+ * 目录，关掉 pnpm 的构建产物缓存（沙箱里构建出的产物不能被沙箱外的安装直接复用），SSH 地址的拉取走 HTTPS。homeInTmp 时 HOME
+ * 也指向本会话临时区（随 HOME 走的配置与缓存一起过去）。给了 proxy（公网代理的地址）时写上指向它的代理变量，大小写两种与 npm
+ * 的，加上让 Node 自带的 fetch 与 http 认代理变量的 NODE_USE_ENV_PROXY，同网络服务给子进程写的；不写 NO_PROXY：本机别的端口
+ * 沙箱里本来就连不上
  */
 export async function sandboxEnv(
   given: Readonly<Env>,
@@ -119,10 +122,14 @@ export async function sandboxEnv(
   userHome: string,
   instancePrefix: string,
   homeInTmp: boolean,
+  proxy: string | undefined,
 ): Promise<Env> {
-  const env = Object.fromEntries(
-    Object.entries(given).filter(([name]) => !name.startsWith(instancePrefix) && name !== SSH_AGENT_SOCK),
-  );
+  // 给的值都是字符串，去掉代理变量交回的也都是
+  const env = withoutProxyVariables(
+    Object.fromEntries(
+      Object.entries(given).filter(([name]) => !name.startsWith(instancePrefix) && name !== SSH_AGENT_SOCK),
+    ),
+  ) as Env;
   const npmrc = join(sessionTmp, 'npmrc');
   const owned = await readFile(join(userHome, '.npmrc'), 'utf8').catch(err => {
     if (isMissing(err)) return '';
@@ -145,6 +152,15 @@ export async function sandboxEnv(
     npm_config_side_effects_cache: 'false',
     PUPPETEER_CACHE_DIR: join(sessionTmp, 'puppeteer'),
     ...(nodeDir ? { npm_config_nodedir: nodeDir } : {}),
+    ...(proxy && {
+      HTTP_PROXY: proxy,
+      HTTPS_PROXY: proxy,
+      http_proxy: proxy,
+      https_proxy: proxy,
+      npm_config_proxy: proxy,
+      npm_config_https_proxy: proxy,
+      NODE_USE_ENV_PROXY: '1',
+    }),
   };
   // npm 的环境变量不分大小写：同名的旧值去掉，免得两份打架
   for (const name of Object.keys(env)) {

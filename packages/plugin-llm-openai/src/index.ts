@@ -24,9 +24,8 @@ import {
   thinkingLevelsOf,
 } from '@aalis/api-llm';
 import { type Network, network } from '@aalis/api-network';
-import { loopbackPort, reach } from '@aalis/api-reach';
 import type { ToolDefinition } from '@aalis/api-tools';
-import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, optional, provide } from '@aalis/core';
+import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, provide } from '@aalis/core';
 import { type ConfigOf, configError, defineConfig, missingConfigError, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
 import type { Message, ToolCall } from '@aalis/schema-message';
@@ -864,7 +863,7 @@ class OpenAIModelHandle implements LLMModel {
 
 // ===== 插件定义 =====
 
-const uses = { config, logger, lifecycle, provide, events, network, reach: optional(reach) };
+const uses = { config, logger, lifecycle, provide, events, network };
 type Caps = BoundOf<typeof uses>;
 
 export default definePlugin({
@@ -877,15 +876,12 @@ export default definePlugin({
   apply: registerModels,
 });
 
-async function registerModels({ config, logger, lifecycle, provide, events, network, reach }: Caps): Promise<void> {
+async function registerModels({ config, logger, lifecycle, provide, events, network }: Caps): Promise<void> {
   const cfg = parseConfig(configSchema, config.use, logger.use);
   const customModels = parseCustomModels(cfg.customModels);
   const modelCapabilities = parseModelCapabilities(cfg.modelCapabilities);
   const providerCapabilities = parseProviderCapabilities(cfg.providerCapabilities);
 
-  // 服务在本机时登记端口给触及，会话里的命令在沙箱里拒连
-  const port = loopbackPort(cfg.baseUrl);
-  if (port !== undefined) reach.use.guardLocalPort(port);
   const thinking = thinkingLevelsOf({
     levels: cfg.thinkingLevels,
     default: cfg.thinkingDefault,

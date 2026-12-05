@@ -65,6 +65,9 @@ export const LISTS = await listsOf({
 });
 export const SESSION_TMP = `${PATHS.tmp}/sessions/7331`;
 
+/** 沙箱里的命令联网经的公网代理（只是端口号，用例不连它） */
+export const PROXY = { port: 49152 };
+
 /** 默认工作区：主目录是 owner 本机的默认工作区目录 */
 export const DEFAULT_PLACE = { home: PATHS.workspace };
 
@@ -95,7 +98,7 @@ export function reachOf(overrides: Partial<ReachInput> = {}): Reach {
     worktrees: [],
     gitDirs: [],
     sessionTmp: SESSION_TMP,
-    localPorts: [],
+    proxy: PROXY,
     sharedReadRoots: [],
     limits: LIMITS,
     lists: LISTS,
@@ -151,6 +154,5 @@ export const passingReach = {
       },
     }) as Pick<ReachCredential, 'require'> as ReachCredential,
   boundaryOf: () => ({ tier: 'workspace', onBoundary: 'ask' }),
-  guardLocalPort: () => () => {},
   shareReadRoot: () => () => {},
-} as Pick<ReachService, 'forCall' | 'boundaryOf' | 'guardLocalPort' | 'shareReadRoot'> as ReachService;
+} as Pick<ReachService, 'forCall' | 'boundaryOf' | 'shareReadRoot'> as ReachService;

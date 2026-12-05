@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Judgment } from '../../packages/api-authority/src/index.js';
 import type { AccessTier, Reach, ReachRequest } from '../../packages/api-reach/src/index.js';
 import { issueCredential } from '../../packages/plugin-reach/src/credential.js';
-import { LIMITS, LISTS, PROJECT, reachOf, SESSION_TMP } from '../fixtures/reach.js';
+import { LIMITS, LISTS, PROJECT, PROXY, reachOf, SESSION_TMP } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
 // 触及凭据：签发时定下场所的主目录；命令在哪执行、判定、沙箱策略与子进程环境每次按会话当时的触及（改档立即生效）。签发时
@@ -45,7 +45,7 @@ describe('凭据按会话当时的触及', () => {
     const { credential, set } = issue('workspace');
     expect(credential.exec).toBe('sandbox');
     expect(credential.sessionTmp).toBe(SESSION_TMP);
-    expect(credential.sandboxPolicy().network).toBe('on');
+    expect(credential.sandboxPolicy().network).toEqual({ proxyPort: PROXY.port });
 
     set('full');
     expect(credential.exec).toBe('host');
@@ -251,7 +251,7 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
     // 读限在围栏内、写不限在围栏内的档位（现行档位表里没有，按属性判）：围栏里的读也不算在围栏内
     const readFenced: Reach = {
       ...(reachOf({ ...PROJECT, tier: 'isolated' }) as Extract<Reach, { exec: 'sandbox' }>),
-      traits: { exec: 'sandbox', read: 'fence', write: 'tmp', network: 'never', limited: false },
+      traits: { exec: 'sandbox', read: 'fence', write: 'tmp', network: 'off', limited: false },
     };
     expect(await issueCredential(() => readFenced, deps).require([READ], g.approve)).toEqual({ allowed: true });
     expect(await isolated.require([{ effect: 'read', env: true }], g.approve)).toEqual({ allowed: true });
@@ -320,11 +320,27 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
     const { credential } = issue('isolated');
     await credential.require(asked, guard().approve);
     expect(credential.sandboxPolicy().write).toContain(OUT);
-    expect(credential.sandboxPolicy().network).toBe('on');
+    expect(credential.sandboxPolicy().network).toEqual({ proxyPort: PROXY.port });
     const refused = issue('isolated').credential;
     await refused.require(asked, guard({ ok: false, reason: '不准' }).approve);
     expect(refused.sandboxPolicy().write).not.toContain(OUT);
     expect(refused.sandboxPolicy().network).toBe('off');
+  });
+
+  it('沙箱里的命令该联网却没有公网代理：沙箱策略不联网，networkUnavailable 是原因；有代理、不该联网与命令不在沙箱里跑时没有', async () => {
+    const missing = { proxy: { unavailable: '<没有代理的原因>' } };
+    const { credential, set } = issue('workspace', missing);
+    expect(credential.sandboxPolicy().network).toBe('off');
+    expect(credential.networkUnavailable).toBe('<没有代理的原因>');
+    expect(issue('workspace').credential.networkUnavailable).toBeUndefined();
+    // 默认不联网的，批过联网之后才算该联网
+    const offline = issue('readonly', missing).credential;
+    expect(offline.networkUnavailable).toBeUndefined();
+    await offline.require([{ effect: 'network' }], guard().approve);
+    expect(offline.networkUnavailable).toBe('<没有代理的原因>');
+    expect(offline.sandboxPolicy().network).toBe('off');
+    set('full');
+    expect(credential.networkUnavailable).toBeUndefined();
   });
 
   it('存储兜底按整个换掉判（改名、删除、移走）：装着宿主控制面某条规则的根的目录要问、不认，批过这一个之后认', async () => {

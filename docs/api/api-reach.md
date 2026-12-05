@@ -34,7 +34,7 @@ type TierTraits =
   | { exec: 'sandbox';                      // 命令在沙箱里跑
       read: 'fence' | 'all';                // 可读：只有围栏、仓库的 git 目录与本会话临时区，或全机（减拒读清单）
       write: 'tmp' | 'fence';               // 不问就能写：本会话临时区、围栏；没有全机（沙箱里的命令写不了全机）
-      network: 'on' | 'off' | 'never';      // 命令联网，只有这一种有
+      network: 'on' | 'off';                // 命令联网（设置取「按档位」时的值），只有这一种有
       limited: boolean };                   // 命令受上限（CommandLimits），只有这一种有
 const TIER_TRAITS: Readonly<Record<AccessTier, TierTraits>>;
 function tierWithin(narrow: AccessTier, wide: AccessTier): boolean; // narrow 的每一项都不比 wide 宽
@@ -44,13 +44,13 @@ type BoundaryPolicy = 'ask' | 'deny';
 type CommandNetwork = 'tier' | 'on' | 'off'; // 命令联网的设置：按档位、开、关
 ```
 
-五档的先后只是列出的次序，排在前面的不一定更窄。一档比另一档窄不窄看属性，`tierWithin(narrow, wide)` 逐项比：命令在哪跑（没有、沙箱、宿主）、可读（围栏、全机）、不问就能写（临时区、围栏、全机）、联网（恒为关、默认关、默认开；命令在宿主上跑的档位联网不归触及管，比这三种都宽）；没有本地效果的一档什么都不许，四项都最窄。每一项都不比 `wide` 宽才算，这时它不问就放行的，`wide` 在同样的设置下也不问就放行。照现在的属性表：全权之内五档都在；工作区之内是工作区、隔离、只读、关闭；隔离之内是隔离与关闭，只读之内是只读与关闭（只读档读得到全机而隔离档读不到，隔离档不问就能写围栏而只读档不能）；关闭之内只有自己。属性表与它的每一项都冻结，表没有原型（按不是档位名的字符串取不到东西，解析时抛错）。判定、沙箱策略与凭据只读档位的属性，不比较档位名。参考实现里这三项是按会话的设置，默认工作区档、越界要问、命令联网按档位（见 [plugin-reach](../plugins/plugin-reach.md)）。
+五档的先后只是列出的次序，排在前面的不一定更窄。一档比另一档窄不窄看属性，`tierWithin(narrow, wide)` 逐项比：命令在哪跑（没有、沙箱、宿主）、可读（围栏、全机）、不问就能写（临时区、围栏、全机）、联网（默认关、默认开；命令在宿主上跑的档位联网不归触及管，比这两种都宽）；没有本地效果的一档什么都不许，四项都最窄。每一项都不比 `wide` 宽才算，这时它不问就放行的，`wide` 在同样的设置下也不问就放行。照现在的属性表：全权之内五档都在；工作区之内是工作区、隔离、只读、关闭；隔离之内是隔离与关闭，只读之内是只读与关闭（只读档读得到全机而隔离档读不到，隔离档不问就能写围栏而只读档不能）；关闭之内只有自己。属性表与它的每一项都冻结，表没有原型（按不是档位名的字符串取不到东西，解析时抛错）。判定、沙箱策略与凭据只读档位的属性，不比较档位名。参考实现里这三项是按会话的设置，默认工作区档、越界要问、命令联网按档位（见 [plugin-reach](../plugins/plugin-reach.md)）。
 
 | 档位 | 命令在哪跑 | 读 | 不问就能写 | 命令联网 |
 |---|---|---|---|---|
 | 关闭 `off` | 没有本地效果 | | | |
 | 只读 `readonly` | 沙箱 | 全机减拒读清单 | 本会话临时区 | 关（`off`），设置可以开 |
-| 隔离 `isolated` | 沙箱 | 围栏、仓库的 git 目录、本会话临时区，减拒读清单 | 围栏、仓库的 git 目录、本会话临时区 | 恒为关（`never`），单条命令仍可申请 |
+| 隔离 `isolated` | 沙箱 | 围栏、仓库的 git 目录、本会话临时区，减拒读清单 | 围栏、仓库的 git 目录、本会话临时区 | 关（`off`），设置可以开 |
 | 工作区 `workspace` | 沙箱 | 全机减拒读清单 | 围栏、仓库的 git 目录、本会话临时区 | 开（`on`），设置可以关 |
 | 全权 `full` | 宿主 | 全机 | 全机 | 没有这一项 |
 
@@ -58,6 +58,7 @@ type CommandNetwork = 'tier' | 'on' | 'off'; // 命令联网的设置：按档�
 - 三样保护（写宿主控制面、读拒读清单里的东西、写落点）在命令进沙箱的三档里不论在不在围栏内都要问，全权档不拦；沙箱里的命令写不了宿主控制面与落点、读不到拒读清单（见「沙箱策略」）；在宿主上执行的命令（全权档的，以及批准过的宿主执行）约束不到。
 - 越界策略为 `deny` 时，要问的直接拒。
 - 命令受上限的只有隔离档（属性 `limited`，见下文「命令的上限」）。
+- 设置关着联网的，单条命令仍可申请联网。沙箱里的命令联网时只连得上网络服务给的公网代理（只放行公网），见「沙箱策略」。
 - 执行守卫同样按这两项判：越界策略为 `deny` 时，门槛不够或要确认的工具调用直接拒、不出审批卡；声明了要确认的操作在命令在宿主上跑的档位（全权）不问 owner（`confirmsIn`，按属性判），门槛照旧。
 
 ## 解析与判定
@@ -72,7 +73,7 @@ interface ReachInput {
   worktrees: readonly string[];         // 本会话树建的 worktree
   gitDirs: readonly string[];           // 主目录、附加目录与 worktree 所在仓库的 git 目录（common dir）
   sessionTmp: string;                   // 本会话临时区
-  localPorts: readonly number[];        // 沙箱里拒连的本机端口
+  proxy: CommandProxy;                  // 沙箱里的命令联网经的公网代理
   sharedReadRoots: readonly string[];   // 插件登记的只读根：读限在围栏内的档位可读，不可写
   limits: CommandLimits;                // 命令的上限：属性 limited 的档位用它
   lists: ProtectedLists;
@@ -85,13 +86,16 @@ interface CommandLimits {
   folders: readonly string[];           // 量大小的目录：宿主给这个会话建的可写处
 }
 
+// 沙箱里的命令联网唯一连得上的本机代理（网络服务的公网代理）的端口；给不出时是原因（回给模型的话），这时该联网的命令按断网跑
+type CommandProxy = { port: number } | { unavailable: string };
+
 function resolveReach(input: ReachInput): Reach;   // NO_LOCAL_EFFECT（{ exec: 'none' }）或 LocalReach
 function judgeReach(reach: Reach, request: ReachRequest): ReachDecision;
 ```
 
 **上限**：档位有本地效果（属性的 `exec` 不是 `none`）时有本地效果，`exec` 照属性为 `sandbox` 或 `host`。没有本地效果的一档解析成冻结的 `NO_LOCAL_EFFECT`（`{ exec: 'none' }`），读写执行联网一律拒（`no-local-effect`），不可申请。
 
-**有本地效果的触及**（`LocalReach`）带这一档的属性 `traits`；围栏 `workRoots`（写不限在围栏内的档位为空）；不问就能写的根 `writable`；读限在围栏内的档位可读的根 `readRoots`（围栏、仓库的 git 目录、本会话临时区与 `sharedReadRoots`；其余档位没有这一项）；不另申请时命令联不联网 `commandNetwork`（属性的 `network` 是 `on`、`off` 时按设置，设置取 `tier` 时照属性；是 `never` 或没有时为假）；属性 `limited` 的档位带命令的上限 `limits`（输入的原样）。判定与沙箱策略的分支只看属性，各根的列表与联网那一项是 `resolveReach` 解析好的数据。
+**有本地效果的触及**（`LocalReach`）带这一档的属性 `traits`；围栏 `workRoots`（写不限在围栏内的档位为空）；不问就能写的根 `writable`；读限在围栏内的档位可读的根 `readRoots`（围栏、仓库的 git 目录、本会话临时区与 `sharedReadRoots`；其余档位没有这一项）；不另申请时命令联不联网 `commandNetwork`（属性里有 `network` 时按设置，设置取 `tier` 时照属性；没有时为假）；输入的公网代理 `proxy`（原样）；属性 `limited` 的档位带命令的上限 `limits`（输入的原样）。判定与沙箱策略的分支只看属性，各根的列表与联网那一项是 `resolveReach` 解析好的数据。
 
 **这份触及的落点**：`LocalReach.lists` 是输入的三张清单，落点另按 `gitDirs` 补上两类：git 目录不一定叫 `.git`（裸仓库加 worktree、`--separate-git-dir`），每个 git 目录本身与它里面的落点（`GIT_DIR_LANDING`，见下文「三张清单」）照样拦；把目录伪装成裸仓库少不了的 `HEAD` 是落点，`.git` 与这些 git 目录里的除外。
 
@@ -197,12 +201,12 @@ interface SandboxPolicy {
   writeExceptions: readonly PathRule[]; // 拒写之后放回：锚定在可写范围各根下的 node_modules
   controlDeny: readonly PathRule[];     // 宿主控制面拒写，排在上面各段之后
   writeAllow: readonly PathRule[];      // 最后放回：这条命令批过的落点、拒读清单与宿主控制面里的写，只放那一个确切路径
-  network: 'off' | 'on';                // on：IP 出网，减去 localPorts
-  localPorts: readonly number[];
+  network: 'off' | { proxyPort: number }; // 联网时出网只连得上本机 proxyPort 上的公网代理
   unixSockets: readonly string[];       // 可连的 unix socket 所在目录：可写范围与本会话临时区
 }
 
 function sandboxPolicyOf(reach: Reach, approved?: readonly ReachRequest[]): SandboxPolicy;
+function commandOnline(reach: Reach, approved: readonly ReachRequest[]): boolean; // 沙箱里的命令该不该联网
 ```
 
 各段的先后（后面的压过前面的），沙箱的生成器照这个顺序翻译：
@@ -210,14 +214,14 @@ function sandboxPolicyOf(reach: Reach, approved?: readonly ReachRequest[]): Sand
 - 读：默认可读（有 `readWithin` 时默认拒，只放它列的根与命令运行少不了的系统目录、工具链目录，后者由生成器另放、不在策略里列）→ `readDeny` 拒 → `readAllow` 放回；
 - 写：默认拒 → `write` 放 → `writeDeny` 拒 → `writeExceptions` 放回 → `controlDeny` 拒 → `writeAllow` 放回。
 
-只有命令在沙箱里执行的触及有沙箱策略，其余调用 `sandboxPolicyOf` 抛错。`network` 是「这条命令批过联网，或触及的 `commandNetwork`」；`readWithin` 取触及的 `readRoots`，只有读限在围栏内的档位有。
+只有命令在沙箱里执行的触及有沙箱策略，其余调用 `sandboxPolicyOf` 抛错。`commandOnline` 判这条命令该不该联网：命令在沙箱里跑，且触及的 `commandNetwork` 为真或这条命令批过联网；只看许不许。该联网且触及的 `proxy` 给得出端口时 `network` 是 `{ proxyPort }`：出网只连得上本机这个端口上的公网代理，直连远端、连本机别的端口都拒，代理再按网络服务的规则只放行公网（见 [network 服务](../services/network.md)第 2.5 节）；不该联网或给不出代理时是 `off`。两种都不管命令自己起的服务：联网时能监听、应答，不联网时监听不了。`readWithin` 取触及的 `readRoots`，只有读限在围栏内的档位有。
 
 `approved` 是这条命令批过的目标（凭据记下的，见下一节的 `require`）。逐项按此刻的触及再判，此刻仍要问的才放（与凭据认批过的一次性目标同一条：不越过此刻的拒，越界策略改成拒之后批过的都不算），按要问的原因放：
 
 - 范围外读、范围外写的路径：并进可读的根（`readWithin`，只有读限在围栏内的档位有）、可写的根，其下要按别的原因问的（落点、拒读清单、宿主控制面）照样拒；
 - 拒读清单里的读：在 `readAllow` 里只放那一个确切路径；
 - 落点、拒读清单、宿主控制面里的写：在 `writeAllow` 里只放那一个确切路径，排在宿主控制面拒写之后（判定先认宿主控制面，按落点或拒读清单批过的路径不在宿主控制面里，放在最后与放在 `writeExceptions` 结果相同）；
-- 联网：开网。
+- 联网：按上面联网（有公网代理时）。
 
 命令本身（`exec`）与环境变量的判定不改策略。
 
@@ -233,6 +237,7 @@ interface ReachCredential {
   readonly sessionTmp?: string; // 本会话临时区
   readonly cwd?: string;     // 当前目录：会话记着的，没有时是主目录；相对路径接在它后面，不写输出位置的工具写进它
   readonly limits?: CommandLimits; // 命令此刻的上限；此刻的档位没有上限的没有
+  readonly networkUnavailable?: string; // 沙箱里的命令此刻该联网却没有公网代理可连时的原因；别的时候没有
   at(input: string | undefined): string; // 模型给的路径取规整后的绝对路径：相对的接在 cwd 后，没给的就是 cwd
   require(                                                    // 一起判这次调用要碰的全部目标
     requests: readonly ReachRequest[],
@@ -255,8 +260,9 @@ function isReachCredential(value: unknown): value is ReachCredential;
 - `require` 判的目标里有执行命令、此刻的档位有上限时，有拒的之后、交守卫之前量上限的 `folders`：其下普通文件的大小合计（不跟符号链接；目录不在、量的期间删掉的不计），超过 `bytes` 时判不行，回量了哪些、已用与上限、先删掉用不着的文件；读不了的目录（没有权限等）量不出，判不行并写明是哪一个。
 - `allows` 同样先规整路径，按此刻的触及判，`whole` 同请求里的（整个换掉这个路径：存储的本机文件视图移动的两端与删除带它）：放行的认；要问的，是这次调用批过的那一个路径时认，批过读的路径下面只是范围外读的也认（落进拒读清单等要按别的原因问的不认）；拒的不认。
 - `require` 判不行时，`message` 写明要做什么、为什么不行，按原因写、不带档位名：要问的写明要 owner 批准；越界策略为拒的写明直接拒绝；没有本地效果的写明缘由（这个会话关掉了本机的读写与执行，或子会话找不到根会话）；按编号够到文件的写法写明换成真实路径。
-- `processEnv`：子进程环境只从凭据来。owner 自己的一轮是 owner 的 login shell 环境，别人的一轮只留找命令与用户名的几项；`host` 就是这一份；`sandbox` 在它上面去掉本实例的变量（应用名的前缀开头的，见 [api-host-paths](api-host-paths.md) 的 `envPrefix`，缺省 `AALIS_*`）与 `SSH_AUTH_SOCK`，再注入沙箱要的几项（临时目录指向本会话临时区等）；读限在围栏内的档位在沙箱里同样不带登录环境，`HOME` 指向本会话临时区（见 [plugin-reach](../plugins/plugin-reach.md#子进程环境)）。此刻没有本地效果的抛错（取环境要等，开头与每次等完各看一次）。要哪一种由调用方给，不核对它与此刻命令在哪跑对不对得上（批准过的宿主执行要用 `host`）：等的期间会话的设置可能变了，执行之前按此刻的 `exec` 与 `require` 再判。
+- `processEnv`：子进程环境只从凭据来。owner 自己的一轮是 owner 的 login shell 环境，别人的一轮只留找命令与用户名的几项；`host` 就是这一份；`sandbox` 在它上面去掉本实例的变量（应用名的前缀开头的，见 [api-host-paths](api-host-paths.md) 的 `envPrefix`，缺省 `AALIS_*`）、`SSH_AUTH_SOCK` 与代理变量一族（`@aalis/api-process` 的 `withoutProxyVariables`），再注入沙箱要的几项（临时目录指向本会话临时区等）；此刻这条命令的沙箱策略联网时另写上指向公网代理的代理变量（`HTTP_PROXY`、`HTTPS_PROXY`、小写的两个与 npm 的 `npm_config_proxy`、`npm_config_https_proxy`，另写让 Node 自带的 fetch 与 http 认代理变量的 `NODE_USE_ENV_PROXY=1`，不写 `NO_PROXY`：本机本来就连不上）；读限在围栏内的档位在沙箱里同样不带登录环境，`HOME` 指向本会话临时区（见 [plugin-reach](../plugins/plugin-reach.md#子进程环境)）。此刻没有本地效果的抛错（取环境要等，开头与每次等完各看一次）。要哪一种由调用方给，不核对它与此刻命令在哪跑对不对得上（批准过的宿主执行要用 `host`）：等的期间会话的设置可能变了，执行之前按此刻的 `exec` 与 `require` 再判。
 - `sandboxPolicy` 只在 `exec` 为 `sandbox` 时可取，其余抛错。
+- `networkUnavailable`：按此刻的触及与这次调用批过的目标现算：沙箱里的命令该联网（`commandOnline`）而触及的 `proxy` 给不出端口时是它的原因，这时命令按断网起，起命令的把它写进回给模型的结果（[sandbox 服务](../services/sandbox.md) 的 `prepareCommand`）；不该联网、有代理或命令不在沙箱里跑时没有。
 
 ## 服务
 
@@ -274,13 +280,10 @@ interface ReachService {
   addDir(place: Place, given: string): Promise<DirCheck>;
   removeDir(place: Place, given: string): Promise<string | undefined>;
   boundaryOf(sessionId: string, platform: string): { tier: AccessTier; onBoundary: BoundaryPolicy };
-  guardLocalPort(port: number): () => void;
   shareReadRoot(path: string): () => void;
 }
 
 const reach = defineService<ReachService>('reach');
-
-function loopbackPort(url: string, fallback?: number): number | undefined;
 ```
 
 - `forCall`：按一次工具调用签发凭据。`OriginTurn` 是 api-authority 的回合信息（会话、平台、发言者、这一轮的人、入站回合），与执行守卫上下文同一口径；档位与判定只用其中的会话与平台，这一轮的人只用来认这一轮是不是 owner 自己的（名单里都是 owner 的账号；子进程带不带登录环境）。入口平台缺省时按 `'unknown'` 读，与执行器交给守卫的写法相同：工具把调用上下文原样交来，读到的档位与守卫读的一致。档位没有本地效果的调用拿到 `exec` 为 `none` 的凭据，子会话不挂在会话树上时同样（见开头）。
@@ -292,10 +295,8 @@ function loopbackPort(url: string, fallback?: number): number | undefined;
 - `removeDir`：去掉场所的一个附加目录。人给的写法（`~` 换成用户主目录，去掉尾斜杠与多余的分隔符）与记下的哪几条是同一个目录（`matchesRule` 两个方向都中）就去掉哪几条；没有写法对得上的，再拿它现在的真实路径找（经符号链接给出的；真实路径的取法同「目录的判法」第 2 条）。写法里有 `..` 时只按真实路径找，取不到真实路径的什么都不去掉（经链接再回上级，字面上消掉 `..` 得到的是另一个目录）。交回去掉的第一条记下的写法；没有对得上的交回 `undefined`，什么都不改，写法不收的、场所没有记录的、这个键上记录的种类与给的对不上的也一样。写法对得上的优先：照列出的写法点的是那一条，它的真实路径碰巧是另一条记下的目录时不连带去掉。记下的条目不取真实路径，照记下的写法给一定对得上：目录已从磁盘上删掉、改了大小写、挪走后原处换成链接都一样。
 - 原因是文字对象，写明是哪一条、带上路径（写法不收时是收到的写法），各入口照原样显示。
 - `boundaryOf`：这个会话此刻生效的档位与越界策略，按会话与入口平台现读，与签发凭据同一口径。执行守卫据它判确认问不问、要人批的出不出卡，并在卡没结时比较它有没有变。
-- `guardLocalPort`：登记一个本机端口，命令在沙箱里时拒连它（进沙箱策略的 `localPorts`）。登记的是 Aalis 的插件自己开的服务端口，与替这个实例存数据或持有凭据的本机服务（数据库、模型服务、聊天平台的连接端等）的端口；给命令共用的出口代理不登记。返回撤回。
 - `shareReadRoot`：登记一个给命令只读的根：读限在围栏内的档位里判定与沙箱都可读、不可写（进 `sharedReadRoots`），用于插件交给命令用的文件（如技能自带的脚本）。给绝对路径，按它的真实路径算。返回撤回。
-- 两种登记经描述符的绑定登记（端口要是 1 到 65535 的整数、根要是绝对路径，不是的当场抛错、什么都不登记），归属登记者这次激活：提供者换人自动重挂，激活关闭时撤回；同一次激活重复登记同一个只算一次，不同插件登记同一个，撤完才去掉。签发凭据时取登记的快照，签发之后才登记的不进这张凭据。
-- `loopbackPort`：插件连的地址是本机回环时交回它的端口，给 `guardLocalPort` 用：主机是 `localhost`、以 `.localhost` 结尾、`127.0.0.0/8`、`::1` 与映射成 IPv6 的 `127.x`，或 `0.0.0.0` 与 `::`。只看字面，不解析域名；网址没写端口时取 `fallback`，没给再取 http、https、ws、wss 的缺省端口；解析不了、不是回环或定不出端口的没有。
+- 只读根经描述符的绑定登记（要是绝对路径，不是的当场抛错、什么都不登记），归属登记者这次激活：提供者换人自动重挂，激活关闭时撤回；同一次激活重复登记同一个只算一次，不同插件登记同一个，撤完才去掉。签发凭据时取登记的快照，签发之后才登记的不进这张凭据。
 
 ### 目录的判法
 

@@ -106,6 +106,9 @@ async function start() {
 
 const write = (path: string): ReachRequest => ({ effect: 'write', path });
 
+/** 沙箱里的命令此刻不另申请就联网：联网的判定不问就放行 */
+const online = async (cred: ReachCredential) => (await cred.require([{ effect: 'network' }])).allowed;
+
 /** require 的结果写成短码：allow，或不许时回给模型的话 */
 async function verdict(cred: ReachCredential, request: ReachRequest): Promise<string> {
   const v = await cred.require([request]);
@@ -179,28 +182,33 @@ describe('三项设置', () => {
     expect(await verdict(cred, outside)).toContain('越界策略是直接拒绝');
   });
 
-  it('命令联网：按档位时工作区档联网；设成关就不联网，只读档设成开就联网', async () => {
+  it('命令联网：按档位时工作区档联网；设成关就不联网，只读档与隔离档设成开就联网', async () => {
     const { svc, session, set } = await start();
     const cred = await svc.forCall(ownerTurn(session));
-    expect(cred.sandboxPolicy().network).toBe('on');
+    expect(await online(cred)).toBe(true);
     await set('commandNetwork', 'off');
-    expect(cred.sandboxPolicy().network).toBe('off');
-    await set('tier', 'readonly');
+    expect(await online(cred)).toBe(false);
     await set('commandNetwork', 'on');
-    expect(cred.sandboxPolicy().network).toBe('on');
+    for (const tier of ['readonly', 'isolated']) {
+      await set('tier', tier);
+      expect(await online(cred), tier).toBe(true);
+    }
   });
 
-  it('隔离档一直不联网写明原因：命令联网的说明与 /mode 列出的隔离档都写，英文的同样写', async () => {
+  it('命令联网的说明与 /mode 列出的隔离档写的是现在的做法：隔离档默认不联网、可以设成开，联网只经本机的公网代理；英文的同样写', async () => {
     const { rowsOf, run, session } = await start();
     const description = rowsOf({ sessionId: session }).commandNetwork?.field.description as TextRef;
     const isolated = (await run(OWNER_TURN, session, 'mode')).split('\n').find(line => line.startsWith('isolated（'));
-    for (const zh of [resolveText(description, ['zh-CN']), isolated]) {
-      expect(zh).toContain('（要等命令只经本机代理出网、只通公网的做法做好）');
-    }
-    for (const en of [resolveText(description, ['en']), resolveText(t('tierIsolatedSummary'), ['en'])]) {
-      expect(en).toContain(
-        '(until commands can go out only through a local proxy that reaches just the public internet)',
-      );
+    expect(isolated).toContain('命令在沙箱里跑，默认不联网；');
+    expect(resolveText(description, ['zh-CN'])).toContain(
+      '（工作区档开，只读与隔离档关）。联网时命令只经本机的公网代理出网',
+    );
+    expect(resolveText(t('tierIsolatedSummary'), ['en'])).toContain('offline by default;');
+    expect(resolveText(description, ['en'])).toContain(
+      '(on for workspace, off for read-only and isolated). Online commands go out only through the local public proxy',
+    );
+    for (const text of [resolveText(description, ['zh-CN']), isolated, resolveText(description, ['en'])]) {
+      expect(text).not.toMatch(/要等|until commands/);
     }
   });
 
@@ -227,7 +235,7 @@ describe('三项设置', () => {
     const cred = await svc.forCall(ownerTurn(child));
     expect(await cred.allows('write', join(project, 'a.txt'))).toBe(false);
     expect(await verdict(cred, write(join(dirs.base, 'elsewhere', 'a.txt')))).toContain('越界策略是直接拒绝');
-    expect(cred.sandboxPolicy().network).toBe('on');
+    expect(await online(cred)).toBe(true);
   });
 });
 

@@ -12,10 +12,12 @@ import { events } from '@aalis/api-events';
 import { gateway, parseWindowKey, windowDirSegments } from '@aalis/api-gateway';
 import { ownHostConfig } from '@aalis/api-host-config';
 import { envPrefix, type HostPaths, hostPaths } from '@aalis/api-host-paths';
+import { network } from '@aalis/api-network';
 import { processService } from '@aalis/api-process';
 import {
   ACCESS_TIERS,
   type AccessTier,
+  type CommandProxy,
   judgeReach,
   NO_LOCAL_EFFECT,
   protectedLists,
@@ -33,7 +35,7 @@ import { sessionSettings } from '@aalis/api-session-settings';
 import { isStorageNotFound, storage } from '@aalis/api-storage';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
-import { TextError, type TextRef, textLines, toSource } from '@aalis/schema-i18n';
+import { TextError, type TextRef, textLines, textOf, toSource } from '@aalis/schema-i18n';
 import { issueCredential } from './credential.js';
 import { canonicalPath, codeDirsOf, entryOf, formOf, gitDirOf, realOf, realRootsOf } from './host-dirs.js';
 import { instructionFileProblem, projectInstructions } from './instructions.js';
@@ -50,7 +52,7 @@ import { checkWorkDir, dirWord, expandDir, overlapRefusal, sameDir } from './wor
 // 文件夹（现算，不建），附加目录取会话所在场所的记录、worktree 取根会话上的记录，档位、越界策略与命令联网是本插件的三项按会话
 // 设置（每次判的时候按这次调用的入口平台现读），仓库的 git 目录按磁盘找，三张清单在激活时按数据目录布局、插件配置的落点与真实
 // 路径算好；交给
-// api-reach 的 resolveReach 定上限。主目录、附加目录、worktree 与 git 目录在签发时取好。场所的主目录另经 homeOf 给出。另管本会话临时区
+// api-reach 的 resolveReach 定上限。主目录、附加目录、worktree、git 目录与命令联网经的公网代理在签发时取好。场所的主目录另经 homeOf 给出。另管本会话临时区
 // 与子进程环境，判人给的目录能不能当项目工作区、给场所增删附加目录，并登记在会话里看与改它所在场所的附加目录的
 // /dir status、/dir add、/dir rm，与看、改档位的 /mode。
 // ════════════════════════════════════════════════════════════
@@ -175,6 +177,8 @@ const uses = {
   sessionManager,
   /** 取 owner 的 login shell 环境；缺席时子进程用守护进程的环境 */
   process: optional(processService),
+  /** 沙箱里的命令联网只经它给本实例的公网代理；缺席时该联网的命令按断网跑，回给模型的结果写明原因 */
+  network: optional(network),
   /** 判这一轮是不是 owner 自己的（子进程带不带登录环境）；缺席时一律按不是 */
   authority: optional(authority),
   /** /dir 一组与 /mode；缺席时登记留着，它上线后生效 */
@@ -297,18 +301,17 @@ async function run(caps: Caps): Promise<void> {
   const deleting = new Map<string, Promise<void>>();
   /** 客户端报的环境快照，按根会话 */
   const snapshots = new Map<string, Readonly<Record<string, string>>>();
-  /** 插件登记的本机端口与只读根（按给的写法），各记登记了几次，撤回到零才去掉 */
-  const guardedPorts = new Map<number, number>();
+  /** 插件登记的只读根（按给的写法），记登记了几次，撤回到零才去掉 */
   const sharedRoots = new Map<string, number>();
 
-  /** 记一次登记，交回撤回。撤回只由登记者绑定里的归属表调用，每条登记至多一次 */
-  function counted<K>(table: Map<K, number>, key: K): () => void {
-    table.set(key, (table.get(key) ?? 0) + 1);
-    return () => {
-      const left = table.get(key)! - 1;
-      if (left === 0) table.delete(key);
-      else table.set(key, left);
-    };
+  /** 命令联网经的公网代理：向网络服务按本实例取；网络服务不在或给不出时是原因 */
+  async function proxyOf(): Promise<CommandProxy> {
+    if (!caps.network.present) return { unavailable: '没有插件提供网络服务' };
+    try {
+      return { port: Number(new URL(await caps.network.use.publicProxy()).port) };
+    } catch (err) {
+      return { unavailable: `取不到网络服务的公网代理（${toSource(textOf(err))}）` };
+    }
   }
 
   /**
@@ -348,7 +351,7 @@ async function run(caps: Caps): Promise<void> {
 
   /**
    * 一个会话的触及，返回每次调用都重算的函数：主目录、场所的附加目录、根会话的 worktree、它们所在仓库的 git 目录（按磁盘找，异步）、
-   * 插件登记的本机端口与只读根（只读根取真实路径）在这里取好，三项设置每次重算时现读（platform 是这次调用的入口平台）。git 目录对主目录、每个附加目录与 worktree 都找，
+   * 命令联网经的公网代理与插件登记的只读根（取真实路径）在这里取好，三项设置每次重算时现读（platform 是这次调用的入口平台）。git 目录对主目录、每个附加目录与 worktree 都找，
    * 往上走到数据目录就停：窗口的文件夹与默认工作区在数据目录里，数据目录在某个仓库里时（源码形态的部署）再往上会找到那个
    * 仓库，不能把它算成可写；默认工作区或它里面的项目自己是仓库时，找到的是它自己的
    */
@@ -356,7 +359,7 @@ async function run(caps: Caps): Promise<void> {
     const { home, extraRoots, worktrees } = dirsOf(sessionId);
     const found = await Promise.all([home, ...extraRoots, ...worktrees].map(dir => gitDirOf(dir, dataDirs)));
     const gitDirs = [...new Set(found.filter(dir => dir !== undefined))];
-    const localPorts = [...guardedPorts.keys()];
+    const proxy = await proxyOf();
     const sharedReadRoots = await Promise.all([...sharedRoots.keys()].map(root => realOf(root, lists.platform)));
     const sessionTmp = sessionTmpOf(tmpDir, sessionId);
     // 上限只量宿主给这个会话建的可写处：聊天窗口的文件夹（工作区的主目录是 owner 的）与本会话临时区
@@ -374,7 +377,7 @@ async function run(caps: Caps): Promise<void> {
         worktrees,
         gitDirs,
         sessionTmp,
-        localPorts,
+        proxy,
         sharedReadRoots,
         limits,
         lists,
@@ -473,8 +476,15 @@ async function run(caps: Caps): Promise<void> {
       }
       return gone[0];
     },
-    guardLocalPort: port => counted(guardedPorts, port),
-    shareReadRoot: path => counted(sharedRoots, path),
+    // 撤回只由登记者绑定里的归属表调用，每条登记至多一次
+    shareReadRoot(path) {
+      sharedRoots.set(path, (sharedRoots.get(path) ?? 0) + 1);
+      return () => {
+        const left = sharedRoots.get(path)! - 1;
+        if (left === 0) sharedRoots.delete(path);
+        else sharedRoots.set(path, left);
+      };
+    },
   };
 
   // 给模型的环境说明：档位一行；命令在沙箱里跑的档位此刻没有可用的沙箱时另一行写明；有本地效果的档位另有主目录、附加目录

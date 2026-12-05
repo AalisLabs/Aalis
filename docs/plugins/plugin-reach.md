@@ -30,6 +30,7 @@ definePlugin({
     storage,
     sessionManager,
     process: optional(processService),
+    network: optional(network),
     commands: optional(commands),
     contributions: optional(contributions),
     gateway: optional(gateway),
@@ -44,6 +45,7 @@ definePlugin({
 - `storage` 是必需的：状态、缓存、临时区、默认工作区、聊天窗口的文件夹、存下来就会自己生效的内容与会话附件这几处位置向它要，各是它的 `data`、`cache`、`tmp`、`workspace`、`places`、`self`、`attachments` 根，激活时经 `resolveLocalPath` 取一次；给不出其中哪一处时本插件不激活，不另找一处。
 - `document` 是按会话字段的全局层（宿主配置文档里本实例的那一段），缺席时全局层取插件配置。
 - `process` 缺席时取不到 login shell 的环境，子进程用守护进程的环境。
+- `network` 给沙箱里联网的命令一个本机的公网代理（`publicProxy`，按本实例的出口取，见 [network 服务](../services/network.md)第 2.5 节）：联网的命令只连得上它。缺席或取代理失败时，该联网的命令按断网跑，回给模型的结果写明原因（没有插件提供网络服务，或网络服务报的原话），不退回直连。
 - `commands` 缺席时 `/dir` 一组、`/mode` 与 `/init` 的登记留着，它上线后生效。
 - `contributions` 缺席时给模型的环境说明与项目指令（见下文）同样登记留着。
 - `gateway` 是 `/init` 起那一轮用的，缺席时 `/init` 报错。
@@ -62,9 +64,10 @@ definePlugin({
 | 仓库的 git 目录 | 从主目录、每个附加目录与 worktree 往上找 `.git`，走到数据目录就停（见下文） |
 | 本会话临时区 | 存储的 `tmp` 根下的 `sessions/<会话 id 的 UTF-8 十六进制>/` |
 | 三张清单 | 激活时算好（见下文「清单」） |
-| 沙箱里拒连的本机端口、插件登记的只读根 | 各插件经 `guardLocalPort`、`shareReadRoot` 登记的（记在内存里，同一个登记几次就要撤几次），只读根取真实路径 |
+| 插件登记的只读根 | 各插件经 `shareReadRoot` 登记的（记在内存里，同一个登记几次就要撤几次），取真实路径 |
+| 公网代理 | 网络服务给本实例的 `publicProxy` 的端口；网络服务缺席或取不到时记下原因（见上文 `network`） |
 
-主目录、附加目录、worktree、仓库的 git 目录、登记的端口与只读根在签发时取好；三项设置每次判的时候现读，改了之后同一张凭据的下一次判定就按新的。
+主目录、附加目录、worktree、仓库的 git 目录、登记的只读根与公网代理在签发时取好；三项设置每次判的时候现读，改了之后同一张凭据的下一次判定就按新的。
 
 凭据把要判的路径规整成真实路径（取法同「目录的判法」第 2 条，不存在的按它之后会落在的地方取），这些根也是真实路径：存储的 `places`、`workspace` 与 `tmp` 三个根的目录在激活时取一次真实路径，窗口的文件夹、默认工作区与本会话临时区按它们算（owner 把它们链接到别处时也对得上）；附加目录、worktree 与登记的工作区记下的就是真实路径。之后链接改指向不跟踪：根是宿主定的，运行中主目录或临时区被换成指到别处的链接时，围栏不跟过去，经它够到的按范围外判。
 
@@ -93,7 +96,7 @@ definePlugin({
 | `onBoundary` 越界策略 | `ask`（问 owner）、`deny`（直接拒绝） | `ask` | 高级 |
 | `commandNetwork` 命令联网 | `tier`（按档位）、`on`、`off` | `tier` | 高级 |
 
-命令联网只管命令在沙箱里跑的档位里、沙箱里的命令不另申请时联不联网：按档位时只读档关、工作区档开，隔离档不认这一项、一直关（要等命令只经本机代理出网、只通公网的做法做好），全权档的命令在本机跑、不归它管；单条命令要联网可以申请，批了只放这一条。访问网址的工具与模型等联网的服务不看它（安全上的后果见 [security-model](../concepts/security-model.md) 的「留下的风险」）。
+命令联网只管命令在沙箱里跑的档位里、沙箱里的命令不另申请时联不联网：按档位时只读档与隔离档关、工作区档开，全权档的命令在本机跑、不归它管；单条命令要联网可以申请，批了只放这一条。联网时命令出网只连得上网络服务的公网代理（代理变量指向它），只通公网：连不上本机的服务与内网，不走 HTTP 代理的程序（ssh、多数数据库客户端、ping）连不上；命令要连本机自己起的服务，要申请在本机执行。访问网址的工具与模型等联网的服务不看它（安全上的后果见 [security-model](../concepts/security-model.md) 的「留下的风险」）。
 
 隔离档里命令的上限是插件配置，不按会话覆盖（见 [api-reach](../api/api-reach.md) 的「解析与判定」与 [sandbox 服务](../services/sandbox.md)）：
 
@@ -218,7 +221,8 @@ definePlugin({
 - **宿主执行**（`host`）：上一条给的那份，不另注入。
 - **沙箱内**（`sandbox`）：
   - 上一条给的那份；HOME 是 owner 的，读限在围栏内的档位改指本会话临时区（沙箱里读不到用户主目录，随 HOME 走的配置与缓存一起过去）。
-  - 去掉两样：本实例的变量（应用名的前缀开头的，`envPrefix(name)`，缺省 `AALIS_*`）是实例自己的命名空间，不交给沙箱里的命令；`SSH_AUTH_SOCK` 是 ssh-agent 的 socket，ssh-agent 不对沙箱开放。
+  - 去掉三样：本实例的变量（应用名的前缀开头的，`envPrefix(name)`，缺省 `AALIS_*`）是实例自己的命名空间，不交给沙箱里的命令；`SSH_AUTH_SOCK` 是 ssh-agent 的 socket，ssh-agent 不对沙箱开放；代理变量一族（`@aalis/api-process` 的 `withoutProxyVariables`）指向登录环境里的代理，沙箱里连不上。
+  - 这条命令的沙箱策略联网时，注入 `HTTP_PROXY`、`HTTPS_PROXY`、`http_proxy`、`https_proxy`、`npm_config_proxy`、`npm_config_https_proxy`，都是公网代理的地址（`http://127.0.0.1:<端口>`），另写 `NODE_USE_ENV_PROXY=1`（Node 自带的 fetch 与 http 才认代理变量），与网络服务 `childEnv` 写代理的那几个相同；不写 `NO_PROXY`：本机本来就连不上。
   - 注入 `TMPDIR`：本会话临时区。
   - 注入 `npm_config_userconfig`：本会话临时区里的 `npmrc`，是用户主目录 `.npmrc` 去掉 npm 定义的认证键（令牌、用户名与密码、客户端证书与私钥，文件或内联）的副本，镜像源与作用域注册表照留（`~/.npmrc` 在拒读清单里，沙箱里的 npm 读这份副本）；没有 `.npmrc` 时是空文件。临时区在沙箱里可写，副本先以随机名独占创建、再改名盖过去，沙箱里的命令把 `npmrc` 换成符号链接也改写不到别处；临时区本身不是目录（被换成了链接）时拒绝。npm 的环境变量不分大小写，同名的旧值先去掉。
   - 注入 `npm_config_nodedir`：这份环境的 PATH 上第一个 `node` 所在的安装，带头文件（`include/node/node.h`）时才给。

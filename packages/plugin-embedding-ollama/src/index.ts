@@ -2,7 +2,6 @@ import { contributions } from '@aalis/api-contributions';
 import { type CheckResult, doctor } from '@aalis/api-doctor';
 import { type EmbeddingRequestOptions, type EmbeddingService, embedding } from '@aalis/api-embedding';
 import { type Network, network } from '@aalis/api-network';
-import { loopbackPort, reach } from '@aalis/api-reach';
 import type {} from '@aalis/api-webui'; // 贡献点 webui:options 的键类型经 declaration merging 并入，删掉会丢类型
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
@@ -220,7 +219,6 @@ const uses = {
   network,
   doctor: optional(doctor),
   contributions: optional(contributions),
-  reach: optional(reach),
 };
 type Caps = BoundOf<typeof uses>;
 
@@ -242,12 +240,8 @@ async function startOllamaEmbedding({
   network,
   doctor,
   contributions,
-  reach,
 }: Caps): Promise<void> {
   const cfg = parseConfig(configSchema, config.use, logger.use);
-  // 服务在本机时登记端口给触及，会话里的命令在沙箱里拒连
-  const port = loopbackPort(cfg.baseUrl);
-  if (port !== undefined) reach.use.guardLocalPort(port);
   const { baseUrl, model, timeoutMs } = cfg;
   const service = new OllamaEmbeddingService(baseUrl, model, timeoutMs, cfg.retries, network.use, lifecycle.use.signal);
 

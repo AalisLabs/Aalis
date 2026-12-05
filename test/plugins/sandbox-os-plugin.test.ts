@@ -140,7 +140,6 @@ const POLICY: SandboxPolicy = {
   controlDeny: [],
   writeAllow: [],
   network: 'off',
-  localPorts: [],
   unixSockets: [],
 };
 

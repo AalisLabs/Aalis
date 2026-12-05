@@ -23,15 +23,12 @@ definePlugin({
     network,
     proc: optional(processService),
     storage: optional(storage),
-    reach: optional(reach),
   },
   apply(caps) { /* 见源码 */ },
 })
 ```
 
 出站都经 [network 服务](../services/network.md)、按本实例的出口走：转写请求连 `baseUrl` 用 `fetchFixed`，取网址形式的音频用 `fetchUntrusted`。
-
-`baseUrl` 在本机回环上时，它的端口登记给[触及](plugin-reach.md)（`guardLocalPort`），会话里的命令在沙箱里拒连，插件关闭时撤回。
 
 ## 配置
 

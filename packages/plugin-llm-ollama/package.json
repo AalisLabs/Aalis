@@ -35,8 +35,7 @@
     "@aalis/api-process": "workspace:>=0.10.0 <1.0.0",
     "@aalis/util-text-normalize": "workspace:>=0.6.0 <1.0.0",
     "@aalis/api-events": "workspace:>=0.1.0 <1.0.0",
-    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0",
-    "@aalis/api-reach": "workspace:>=0.4.1 <1.0.0"
+    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",
@@ -50,8 +49,7 @@
   "aalis": {
     "service": {
       "optional": [
-        "process",
-        "reach"
+        "process"
       ],
       "provides": [
         "llm"

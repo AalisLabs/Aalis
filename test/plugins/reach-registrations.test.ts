@@ -9,9 +9,9 @@ import { dir, ownerTurn, type ReachDirs, reachDirs, removeDirs, startReach } fro
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 插件向触及登记的本机端口与只读根：端口并进沙箱策略里拒连的本机端口；只读根进隔离档可读的根（判定与沙箱同一份，按真实路径，
-// 不可写），别的档位不受影响。不同插件登记同一个，撤回一个还在；同一次激活重复登记只算一次；登记随登记者这次激活撤回；绑定层
-// 校验端口与路径。凭据签发时取登记的快照。起触及插件，登记经各插件自己的绑定。
+// 插件向触及登记的只读根：进隔离档可读的根（判定与沙箱同一份，按真实路径，不可写），别的档位不受影响。不同插件登记同一个，
+// 撤回一个还在；同一次激活重复登记只算一次；登记随登记者这次激活撤回；绑定层校验路径。凭据签发时取登记的快照。起触及插件，
+// 登记经各插件自己的绑定。
 // ════════════════════════════════════════════════════════════
 
 let dirs: ReachDirs;
@@ -61,39 +61,41 @@ async function registrant(app: App, name: string): Promise<ReachService> {
   return bound;
 }
 
-const ports = async (credential: () => Promise<ReachCredential>) =>
-  [...(await credential()).sandboxPolicy().localPorts].sort((a, b) => a - b);
+/** 凭据的沙箱策略里读的根 */
+const readRoots = async (credential: () => Promise<ReachCredential>) => (await credential()).sandboxPolicy().readWithin;
 
-describe('本机端口', () => {
-  it('登记的端口并进沙箱策略里拒连的本机端口；两个插件各登记同一个，撤回一个还在；撤回后去掉', async () => {
-    const { app, credential } = await start();
-    const a = await registrant(app, 'zz-a');
-    const b = await registrant(app, 'zz-b');
-    const offA = a.guardLocalPort(27017);
-    b.guardLocalPort(27017);
-    const off8080 = b.guardLocalPort(8080);
-    expect(await ports(credential)).toEqual([8080, 27017]);
+describe('登记的计数', () => {
+  it('两个插件各登记同一个根，撤回一个还在；都撤回后去掉', async () => {
+    const { app, credential, isolate } = await start();
+    await isolate();
+    const root = realpathSync(dir(join(dirs.base, 'opt')));
+    const offA = (await registrant(app, 'zz-a')).shareReadRoot(root);
+    const offB = (await registrant(app, 'zz-b')).shareReadRoot(root);
     offA();
-    off8080();
-    expect(await ports(credential)).toEqual([27017]);
+    expect(await readRoots(credential)).toContain(root);
+    offB();
+    expect(await readRoots(credential)).not.toContain(root);
   });
 
-  it('同一次激活重复登记同一个端口只算一次：撤回一次就去掉', async () => {
-    const { app, credential } = await start();
+  it('同一次激活重复登记同一个根只算一次：撤回一次就去掉', async () => {
+    const { app, credential, isolate } = await start();
+    await isolate();
+    const root = realpathSync(dir(join(dirs.base, 'opt')));
     const a = await registrant(app, 'zz-a');
-    a.guardLocalPort(5432);
-    const off = a.guardLocalPort(5432);
-    off();
-    expect(await ports(credential)).toEqual([]);
+    a.shareReadRoot(root);
+    a.shareReadRoot(root)();
+    expect(await readRoots(credential)).not.toContain(root);
   });
 
   it('凭据签发时取登记的快照：签发之后才登记的，这张凭据的策略里没有', async () => {
-    const { app, credential } = await start();
+    const { app, credential, isolate } = await start();
+    await isolate();
+    const root = realpathSync(dir(join(dirs.base, 'opt')));
     const a = await registrant(app, 'zz-a');
     const early = await credential();
-    a.guardLocalPort(5432);
-    expect(early.sandboxPolicy().localPorts).toEqual([]);
-    expect(await ports(credential)).toEqual([5432]);
+    a.shareReadRoot(root);
+    expect(early.sandboxPolicy().readWithin).not.toContain(root);
+    expect(await readRoots(credential)).toContain(root);
   });
 });
 
@@ -125,28 +127,22 @@ describe('只读根', () => {
 });
 
 describe('登记的归属与校验', () => {
-  it('登记随登记者这次激活撤回：卸载之后端口与只读根都去掉', async () => {
+  it('登记随登记者这次激活撤回：卸载之后只读根去掉', async () => {
     const { app, credential, isolate } = await start();
     await isolate();
     const root = realpathSync(dir(join(dirs.base, 'opt')));
     const a = await registrant(app, 'zz-a');
-    a.guardLocalPort(5432);
     a.shareReadRoot(root);
-    expect((await credential()).sandboxPolicy().readWithin).toContain(root);
+    expect(await readRoots(credential)).toContain(root);
     await app.plugins.unload('zz-a');
-    const policy = (await credential()).sandboxPolicy();
-    expect(policy.localPorts).toEqual([]);
-    expect(policy.readWithin).not.toContain(root);
+    expect(await readRoots(credential)).not.toContain(root);
   });
 
-  it('绑定层校验：端口不是 1 到 65535 的整数、只读根不是绝对路径时抛错，什么都不登记', async () => {
+  it('绑定层校验：只读根不是绝对路径时抛错，什么都不登记', async () => {
     const { app, credential, isolate } = await start();
     await isolate();
     const before = (await credential()).sandboxPolicy();
     const a = await registrant(app, 'zz-a');
-    for (const port of [0, 65536, 1.5, Number.NaN]) {
-      expect(() => a.guardLocalPort(port)).toThrow('本机端口要是 1 到 65535 的整数');
-    }
     expect(() => a.shareReadRoot('opt/skills')).toThrow('只读根要给绝对路径');
     expect((await credential()).sandboxPolicy()).toEqual(before);
   });

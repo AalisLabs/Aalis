@@ -3,7 +3,7 @@
 //
 // 签发时的触及定下场所的主目录；命令在哪执行、判定、存储兜底、沙箱策略与取不取得到子进程环境每次按当时的触及。签发时
 // 没有本地效果的，这次调用里一直没有：主目录与本会话临时区是签发时备的。批过的一次性目标只在此刻要问时补上，不越过此刻的拒。
-// 此刻的档位有命令的上限时，执行命令之前量上限里的目录。
+// 此刻的档位有命令的上限时，执行命令之前量上限里的目录。沙箱里的命令联网时环境里的代理变量指向沙箱策略放行的那个公网代理。
 // ============================================================
 
 // biome-ignore lint/style/noRestrictedImports: 量上限里的目录要按 lstat 不跟随链接地合计大小，存储服务没有这个能力
@@ -11,6 +11,7 @@ import { lstat, readdir } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import {
   type CommandLimits,
+  commandOnline,
   judgeReach,
   matchesRule,
   REACH_CREDENTIAL,
@@ -62,6 +63,12 @@ export function issueCredential(
     get limits() {
       const reach = now();
       return reach.exec === 'none' ? undefined : reach.limits;
+    },
+    get networkUnavailable() {
+      const reach = now();
+      return reach.exec !== 'none' && 'unavailable' in reach.proxy && commandOnline(reach, approved)
+        ? reach.proxy.unavailable
+        : undefined;
     },
     ...(local && { home: local.home, cwd, sessionTmp: local.sessionTmp }),
     // 没有本地效果时接在根上：判定一律拒，路径只写进回话
@@ -121,13 +128,17 @@ export function issueCredential(
         return reach;
       };
       const base = await deps.baseEnv(live().home);
+      const reach = live();
       // 读限在围栏内的档位，沙箱里读不到用户主目录：不带登录环境，HOME 指到本会话临时区
-      const fenced = mode === 'sandbox' && live().traits.read === 'fence';
+      const fenced = mode === 'sandbox' && reach.traits.read === 'fence';
       const given = deps.owner && !fenced ? base : basicEnv(base);
+      // 沙箱里的代理变量指向这一刻沙箱策略放行的公网代理；命令此刻不在沙箱里跑的（换了档）没有沙箱策略，不写
+      const network = mode === 'sandbox' && reach.exec === 'sandbox' ? sandboxPolicyOf(reach, approved).network : 'off';
+      const proxy = network === 'off' ? undefined : `http://127.0.0.1:${network.proxyPort}`;
       const env =
         mode === 'host'
           ? { ...given }
-          : await sandboxEnv(given, live().sessionTmp, deps.userHome, deps.instancePrefix, fenced);
+          : await sandboxEnv(given, reach.sessionTmp, deps.userHome, deps.instancePrefix, fenced, proxy);
       live();
       return env;
     },

@@ -5,8 +5,8 @@
 //   读：默认可读（有 readWithin 时默认拒，只放它列的根、系统目录与工具链目录，根目录下的链接只放查属性）→ readDeny 拒
 //   → readAllow 放回；
 //   写：只放 write → writeDeny 拒 → writeExceptions 放回 → controlDeny 拒 → writeAllow 放回；
-//   联网：关时只放给的目录里的 unix socket；开时放 IP，拒连 localPorts（IPv4 拒本机的地址，IPv6 不论哪台都拒），unix socket
-//   同样只放给的目录里的与解析主机名的那一个。
+//   联网：unix socket 只放给的目录里的，开关都一样；关时 IP 一律不通；开时出网只放本机公网代理的那个端口，命令起的服务照样
+//   能监听、应答。
 // 正则照原样交给 Seatbelt：不区分大小写的卷上它按不分大小写比（与触及在 macOS 上的判法一致）。
 // ============================================================
 
@@ -46,9 +46,6 @@ const MACH_SERVICES = [
   'com.apple.SystemConfiguration.configd',
   'com.apple.dnssd.service',
 ];
-
-/** 解析主机名经这个 socket：联网时放 */
-const DNS_SOCKET = '/private/var/run/mDNSResponder';
 
 /** 写得进的设备 */
 const DEVICES = ['/dev/null', '/dev/stdout', '/dev/stderr', '/dev/dtracehelper', '/dev/urandom'];
@@ -160,21 +157,12 @@ function networkClauses(policy: SandboxPolicy): string[] {
   );
   if (policy.network === 'off') return unix;
   return [
-    '(allow network*)',
-    '(deny network* (remote unix-socket))',
     ...unix,
-    `(allow network-outbound (remote unix-socket (path-literal ${quote(DNS_SOCKET)})))`,
-    // 拒连本机端口：IPv4 按 localhost 拒（回环与本机的局域网地址都算），IPv6 不论哪台都拒。IPv4 映射的 IPv6 写法
-    // （::ffff:127.0.0.1）走 IPv6，Seatbelt 不认它是 localhost，主机又只能写 * 或 localhost，只能按端口整个拒。IPv4 写 ip4
-    // 不写 ip：同一份规则里另有 ip6 时，ip 的那一条拒不住 IPv4
-    ...clause(
-      'deny',
-      'network-outbound',
-      policy.localPorts.flatMap(port => [
-        `(remote ip4 ${quote(`localhost:${port}`)})`,
-        `(remote ip6 ${quote(`*:${port}`)})`,
-      ]),
-    ),
+    // 命令起的服务照样能监听、应答（只管 IP，unix socket 照上面那条）
+    '(allow network-bind network-inbound (local ip "*:*"))',
+    // 出网只连本机公网代理的端口：主机只能写 * 或 localhost，localhost 含本机的局域网地址，代理只听 127.0.0.1；IPv4 映射的
+    // IPv6 写法（::ffff:127.0.0.1）走 IPv6，连不上。不放解析主机名的 socket：主机名交给代理解析，命令自己不解析
+    `(allow network-outbound (remote ip4 ${quote(`localhost:${policy.network.proxyPort}`)}))`,
   ];
 }
 

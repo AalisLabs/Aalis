@@ -2,11 +2,9 @@
 // @aalis/plugin-network — 网络服务的实现
 // ============================================================
 
-import type { AddressInfo } from 'node:net';
 import { contributions } from '@aalis/api-contributions';
 import { network } from '@aalis/api-network';
 import { withoutProxyVariables } from '@aalis/api-process';
-import { reach } from '@aalis/api-reach';
 import type {} from '@aalis/api-webui'; // 贡献点 webui:options 的键类型经 declaration merging 并入，删掉会丢类型
 import { config, definePlugin, lifecycle, logger, optional, pluginsService, provide } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
@@ -222,10 +220,8 @@ export default definePlugin({
     provide,
     contributions: optional(contributions),
     plugins: optional(pluginsService),
-    /** 开出的端口登记给触及，命令在沙箱里拒连；缺席时不登记 */
-    reach: optional(reach),
   },
-  apply({ config, lifecycle, logger, provide, contributions, plugins, reach }) {
+  apply({ config, lifecycle, logger, provide, contributions, plugins }) {
     const cfg = parseConfig(readSchema, config.use, logger.use);
     // 写错的条目已由 parseConfig 丢掉；重名与重复指定的只用第一条
     const proxies = new Map<string, ProxySpec>();
@@ -275,12 +271,7 @@ export default definePlugin({
         routeFor: (caller, host) => egresses.routeFor(caller, host),
         childEnv: (caller, base) => egresses.childEnv(caller, base),
         publicProxy: caller => publicProxies.address(caller),
-        // 开出的端口是本实例自己的服务，会话里的命令不该直接连：登记给触及，服务关闭时撤回
-        serve: async (_caller, options, handlers) => {
-          const server = await inbound.serve(options, handlers);
-          server.once('close', reach.use.guardLocalPort((server.address() as AddressInfo).port));
-          return server;
-        },
+        serve: (_caller, options, handlers) => inbound.serve(options, handlers),
       },
       { exclusive: true },
     );

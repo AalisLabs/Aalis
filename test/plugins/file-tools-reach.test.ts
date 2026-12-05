@@ -492,11 +492,11 @@ describe('给模型的环境说明', () => {
     expect(await environment(started, session)).toBe('档位：关闭——不读写本机的文件，不跑命令');
   });
 
-  it('隔离档那一行写明不联网的原因', async () => {
+  it('隔离档那一行写明默认不联网', async () => {
     const started = await start();
     await started.tier('isolated');
     const [head] = String(await environment(started, started.session)).split('\n');
-    expect(head).toMatch(/^档位：隔离——命令在沙箱里跑，不联网（要等命令只经本机代理出网、只通公网的做法做好）；/);
+    expect(head).toMatch(/^档位：隔离——命令在沙箱里跑，默认不联网；/);
   });
 
   it('没有附加目录时不写那一行，当前目录没设过时是主目录', async () => {
