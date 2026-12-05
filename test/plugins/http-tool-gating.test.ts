@@ -5,7 +5,8 @@ import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { localDeps } from '../fixtures/local-deps.js';
 
 // ════════════════════════════════════════════════════════════
-// http_download 存的是网上来的内容：只限 owner、要确认；存到哪交触及判定，所以声明 scoped（判定交给守卫）。
+// http_download 与写文件同一条规则：只限 owner、不声明确认；存到哪交触及判定（声明 scoped），围栏内直接存，围栏外与受保护的
+// 落点按判定要批。
 // ════════════════════════════════════════════════════════════
 
 function captureRegistered(): Record<string, Omit<RegisteredTool, 'pluginName'>> {
@@ -20,9 +21,9 @@ function captureRegistered(): Record<string, Omit<RegisteredTool, 'pluginName'>>
 }
 
 describe('http 工具的权限声明', () => {
-  it('http_download：碰本机、没有范围内门槛，只限 owner、要确认；存到哪交判定', () => {
+  it('http_download：碰本机、没有范围内门槛，只限 owner、不声明确认；存到哪交判定', () => {
     const tool = captureRegistered().http_download;
-    expect(tool?.policy).toEqual({ level: 'owner', confirm: true });
+    expect(tool?.policy).toEqual({ level: 'owner', confirm: false });
     expect(tool?.scoped).toBe(true);
   });
 });

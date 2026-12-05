@@ -330,7 +330,7 @@ WebUI 里工作区的「目录」对话框也能增删那个工作区的附加�
 
 没写声明的按 `UNDECLARED_POLICY`（2 级、要确认）。owner 能在权限页逐个改这三项（`authorityOverrides`），改了对所有会话生效。
 
-工具登记（与内置 `http_download` 工具的写法一致）：
+工具登记：
 
 ```typescript
 tools.use.register({
@@ -382,8 +382,8 @@ commands.use.command('profile.clear.nuke', '【危险】清空所有用户档案
 自主判断驱动破坏性群操作时——那时应给破坏性群管工具上 `confirm`，或引入「举报→Aalis 判断」
 与「直接命令执行」的分流。
 
-> 注：`http_request`（`plugin-tool-system` 的 `system` 组）是 2 级、不确认；同文件的 `http_download` 只有 owner、要确认：
-> 后者写本机的 storage，与出网无关。
+> 注：`http_request`（`plugin-tool-system` 的 `system` 组）是 2 级、不确认；同文件的 `http_download` 只有 owner、不声明确认：
+> 它往本机存文件，存到哪按写交触及的判定（同文件工具），与出网无关。
 >
 > 分组闸：带分组的工具只在这个会话生效的工具分组（plugin-tools 的会话设置 `enabledToolGroups`）列出该组（或 `'*'`）时才暴露；
 > 哪一层都没设时只有在本机（WebUI、终端）建的会话开全部分组，聊天平台的会话（含对端是 owner 的私聊）与内部会话一律不开，多人平台不代开。

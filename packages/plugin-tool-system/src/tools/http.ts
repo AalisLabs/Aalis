@@ -218,8 +218,8 @@ export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
         },
       },
     },
-    // 存的是网上来的内容：只限 owner、每次确认；存到哪按写交判定
-    policy: { level: 'owner', confirm: true },
+    // 与 file_write 同一条规则：只限 owner、不声明确认；存到哪按写交判定，问不问只看档位与判定
+    policy: { level: 'owner', confirm: false },
     scoped: true,
     // 大文件下载可能很久：等多久由执行器的让出时限管，停只认执行器给这次调用的中止信号
     background: {},
