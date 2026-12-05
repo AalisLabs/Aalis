@@ -110,8 +110,6 @@ export default defineLocale<Source>()({
   disabledNewConfig: 'the plugin is disabled; it activates with the new config once enabled',
   configWritten: 'the config was written to the config file{ignored}{removed}',
   configUpdated: 'Plugin {name} config updated{ignored}{removed}',
-  activateFailed: 'Plugin {name} failed to activate and is now in the error state ({reason})',
-  markedEnabled: 'marked as enabled in the config file',
   enabled: 'Plugin {name} enabled',
   enabling: 'Enabling plugin {name}',
   disabled: 'Plugin {name} disabled',
@@ -134,10 +132,9 @@ export default defineLocale<Source>()({
   instanceCreated: 'Created instance {instance}{ignored}',
   cannotDelete: 'Cannot delete (the instance does not exist, or it is the main instance, which cannot be deleted)',
   deleteNotSaved: 'Instance {instance} was not deleted: not written to the config file ({error})',
-  unloadFailed:
-    'Deleted instance {instance} from the config file, but unloading failed ({error}); it is no longer registered after a restart',
   deletedShuttingDown:
     'Deleted instance {instance} from the config file; shutting down, so the running instance was not unloaded',
+  deleting: 'Deleted instance {instance} from the config file; unloading it',
   deleted: 'Deleted instance {instance}',
   notLeftover: '{instance} is not a config section left by a plugin that is not installed',
   leftoverNotDeleted: 'The config of {instance} was not deleted: not written to the config file ({error})',

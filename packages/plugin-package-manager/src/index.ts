@@ -288,8 +288,8 @@ function createService(caps: Caps): PackageManagerService {
       ),
     ],
 
-    unloadPlugin: async name => {
-      await caps.plugins.use.unload(name);
+    unloadPlugin: name => {
+      caps.plugins.use.unload(name);
     },
     // 文档没有改动时不保存：没东西要写，也就不该因配置文件的状况报失败
     cleanupConfig: async (instanceIds, removeConfig) => {
@@ -359,8 +359,8 @@ export interface PackageManagerDeps {
   services: ServiceRegistry;
   /** 名为 name 的插件包在包清单里声明要提供的服务（插件来源的 `declaredProvides`），服务依赖者判定用 */
   declaredProvides(name: string): readonly string[];
-  /** 彻底卸载插件（dispose + 从注册表移除）。 */
-  unloadPlugin(name: string): Promise<void>;
+  /** 发起彻底卸载插件（dispose + 从注册表移除），不等它关完 */
+  unloadPlugin(name: string): void;
   /**
    * 当前**承载撤销通道**的服务提供者包名列表（去重）。卸掉其中任何一个，用户就只能开
    * shell 恢复——与内核/宿主同一条判据。见 uninstallOne 的闸一之二。
@@ -1344,9 +1344,8 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
       const stopped = await npmOnTree(['uninstall', pluginName, '--no-audit', '--no-fund'], root, snapshot);
       if (stopped) return { ok: false, message: stopped };
       // 从运行时注册表彻底移除（dispose + delete），幂等。只发起、不等它们关完：清理不返回时照样整理配置、回执，强制退出后
-      // 重启也不留它们的停用标记；关完之后插件列表里不再有它们。回执不等它，卸下失败只能记进日志
-      for (const id of instanceIds)
-        deps.unloadPlugin(id).catch(err => log.error(`卸下实例 ${id} 失败: ${toSource(textOf(err))}`));
+      // 重启也不留它们的停用标记；关完之后插件列表里不再有它们
+      for (const id of instanceIds) deps.unloadPlugin(id);
     } catch (err) {
       return { ok: false, message: textOf(err) };
     }

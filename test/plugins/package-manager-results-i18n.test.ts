@@ -118,7 +118,7 @@ describe('包管理自己的失败原因按全局层的语言', () => {
       pluginStatus: () => [],
       services: { names: () => [], inspect: () => [] },
       declaredProvides: () => [],
-      unloadPlugin: async () => {},
+      unloadPlugin: () => {},
       recoveryChannelProviders: () => [],
       cleanupConfig: async () => {},
       reloadPlugin: async () => false,

@@ -189,7 +189,7 @@ function makeHarness(
     pluginStatus: () => [],
     services: { names: () => [], inspect: () => [] },
     declaredProvides: () => [],
-    unloadPlugin: vi.fn(async () => {}),
+    unloadPlugin: vi.fn(),
     recoveryChannelProviders: () => [],
     cleanupConfig: vi.fn(async () => {}),
     reloadPlugin: vi.fn(async () => true),
@@ -1421,19 +1421,6 @@ describe('uninstall', () => {
     expect(r.ok, toSource(r.message)).toBe(true);
     expect(h.deps.unloadPlugin).toHaveBeenCalledWith('@scope/foo');
     expect(h.deps.cleanupConfig).toHaveBeenCalledWith(['@scope/foo'], false);
-  });
-
-  it('卸实例失败：回执照常、配置照样整理，原因记进日志', async () => {
-    const h = harness(['aalis', 'aalis-plugin']);
-    const errors: string[] = [];
-    h.deps.log = { ...h.deps.log, error: msg => void errors.push(msg) };
-    h.deps.unloadPlugin = vi.fn(async () => {
-      throw new Error('卸不下');
-    });
-    const r = await createPackageManager(h.deps).uninstall('@scope/foo');
-    expect(r.ok, toSource(r.message)).toBe(true);
-    expect(h.deps.cleanupConfig).toHaveBeenCalledWith(['@scope/foo'], false);
-    await vi.waitFor(() => expect(errors).toEqual(['卸下实例 @scope/foo 失败: 卸不下']));
   });
 
   it('卸载按定义 name 枚举全部 instanceId（主 + name:suffix），逐个 unload，配置一次整理全部实例', async () => {

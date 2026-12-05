@@ -10,7 +10,6 @@ import {
   lifecycle,
   optional,
   type PluginDefinition,
-  type PluginManagerService,
   pluginsService,
   services,
 } from '../../packages/core/src/index.js';
@@ -48,31 +47,19 @@ const target = definePlugin({
  * `provideDoc: false`：宿主持有文档、照它登记，但不把它作为 host-config 交给插件。
  * `rejectSave`：落盘一律被拒（同 runtime 在配置文件有尚未生效的外部修改时拒写）。
  * `failSave`：落盘一律写入失败（权限、磁盘写满等，文件不变）。两个故障开关经返回的 `faults` 可中途改。
- * `faults.unload` 设为一个错误时，路由拿到的 unload 以它拒绝（内核的 unload 实际几乎不抛）；
- * `faults.unloadedElsewhere` 为 true 时，路由调 unload 之前实例已被别处卸掉（内核这次返回 false）。
- * `faults.afterUnload` 设了时，路由拿到的 unload 在内核卸载返回之后先等它落定再返回：实例已离开注册表、路由还没收尾。
- * `faults.relayed` 为 true 时，路由拿到的 enable、disable 先让过几个微任务再调内核：被拒的结果不在调用返回时就落定。
+ * `faults.duringSave` 设了时，落盘先等它做完：路由落盘之后、调下一个管理动作之前，别处做了的事。
  * 返回的 `external(next)` 模拟配置文件被外部改成 `next`（provider 的 watch 回调），装了热重载才有反应。
  */
 function world(config: Partial<ConfigDocument>, { provideDoc = true, rejectSave = false, failSave = false } = {}) {
   const saved: ConfigDocument[] = [];
-  const faults: {
-    rejectSave: boolean;
-    failSave: boolean;
-    unload?: Error;
-    unloadedElsewhere?: boolean;
-    afterUnload?: () => Promise<void>;
-    relayed?: boolean;
-  } = {
-    rejectSave,
-    failSave,
-  };
+  const faults: { rejectSave: boolean; failSave: boolean; duringSave?: () => Promise<void> } = { rejectSave, failSave };
   let onExternal: ((next: ConfigDocument) => void) | undefined;
   const provider: ConfigProvider = {
     save: snapshot => {
       if (faults.rejectSave) throw new ConfigSaveRefusedError(SAVE_REJECTED);
       if (faults.failSave) throw new Error(SAVE_FAILED);
       saved.push(structuredClone(snapshot));
+      return faults.duringSave?.();
     },
     watch: cb => {
       onExternal = cb;
@@ -98,50 +85,10 @@ function world(config: Partial<ConfigDocument>, { provideDoc = true, rejectSave 
       services,
     },
     apply(caps) {
-      // 管理面的 unload 按需注入故障，其余成员沿原型链落到真实的业务句柄上
-      const plugins = {
-        get present() {
-          return caps.plugins.present;
-        },
-        get use(): PluginManagerService {
-          const pm = caps.plugins.use;
-          if (faults.unload) return Object.assign(Object.create(pm), { unload: () => Promise.reject(faults.unload) });
-          if (faults.unloadedElsewhere) {
-            return Object.assign(Object.create(pm), {
-              unload: async (id: string) => {
-                await pm.unload(id);
-                return pm.unload(id);
-              },
-            });
-          }
-          if (faults.relayed) {
-            const relay = (action: (id: string) => false | Promise<boolean>) => async (id: string) => {
-              for (let hop = 0; hop < 10; hop++) await null;
-              return action(id);
-            };
-            return Object.assign(Object.create(pm), {
-              enable: relay(id => pm.enable(id)),
-              disable: relay(id => pm.disable(id)),
-            });
-          }
-          const after = faults.afterUnload;
-          if (after) {
-            return Object.assign(Object.create(pm), {
-              unload: async (id: string) => {
-                const unloaded = await pm.unload(id);
-                await after();
-                return unloaded;
-              },
-            });
-          }
-          return pm;
-        },
-      };
       registerPluginRoutes(
         expressApp,
         {
           ...caps,
-          plugins,
           services: caps.services.use,
           source: ref(),
           tools: ref(),
@@ -187,6 +134,20 @@ const multi = definePlugin({
   apply() {},
 });
 
+/** 清理一直不返回、直到放行的插件；reusable 时可以另建实例 */
+function stuckOnDispose(reusable = false) {
+  const cleanup = deferred();
+  const definition = definePlugin({
+    name: 'stuck',
+    reusable,
+    uses: { lifecycle },
+    apply({ lifecycle }) {
+      lifecycle.use.onDispose(() => cleanup.promise);
+    },
+  });
+  return { definition, release: () => cleanup.resolve() };
+}
+
 /** 按最后一次落盘的文档重建 App，登记同一份定义，返回它重启后的条目 */
 async function restartFrom(saved: ConfigDocument[], definition: PluginDefinition) {
   const snapshot = saved.at(-1);
@@ -202,14 +163,17 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     const w = world({ logLevel: 'error', plugins: { target: { v: 1 } } });
     await w.boot(target);
 
-    // 清理与初始化都只绕微任务：这一轮里就做完了，回执写做完了的
-    expect(await w.disable('target')).toEqual({ status: 200, body: { ok: true, message: '插件 target 已禁用' } });
+    // 回执按受理那一刻的状态说：在跑的停用要先关，停着的启用要先初始化，清理与初始化只绕微任务也一样
+    expect(await w.disable('target')).toEqual({ status: 200, body: { ok: true, message: '插件 target 正在停用' } });
+    await pluginsSettled(w.app);
     expect(w.app.plugins.getPlugin('target')?.state).toBe('disabled');
     expect(w.store.isPluginDisabled('target')).toBe(true);
     expect(w.saved).toHaveLength(1);
     expect((await restartFrom(w.saved, target))?.state).toBe('disabled');
 
-    expect(await w.enable('target')).toEqual({ status: 200, body: { ok: true, message: '插件 target 已启用' } });
+    expect(await w.enable('target')).toEqual({ status: 200, body: { ok: true, message: '插件 target 正在启用' } });
+    await pluginsSettled(w.app);
+    expect(w.app.plugins.getPlugin('target')?.state).toBe('active');
     expect(w.store.isPluginDisabled('target')).toBe(false);
     expect(w.saved).toHaveLength(2);
     expect((await restartFrom(w.saved, target))?.state).toBe('active');
@@ -263,7 +227,7 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     },
   });
 
-  it('启用后激活失败、以 error 收场：写进了配置文件就回 200，message 按实际状态说明；文档记为启用并落盘', async () => {
+  it('启用后激活失败、以 error 收场：回执不等初始化，写进了配置文件就回 200「正在启用」；文档记为启用并落盘', async () => {
     const w = world({ logLevel: 'error', plugins: { keyed: {} }, disabledPlugins: ['keyed'] });
     await w.boot(keyed);
     expect(w.app.plugins.getPlugin('keyed')?.state).toBe('disabled');
@@ -272,10 +236,7 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     await pluginsSettled(w.app);
     expect(w.app.plugins.getPlugin('keyed')?.state).toBe('error');
     expect(reply.status).toBe(200);
-    expect(reply.body).toEqual({
-      ok: true,
-      message: '插件 keyed 激活失败，已转为 error 态（需要配置 apiKey）；配置文件已记为启用',
-    });
+    expect(reply.body).toEqual({ ok: true, message: '插件 keyed 正在启用' });
     expect(w.store.isPluginDisabled('keyed')).toBe(false);
     expect(w.saved).toHaveLength(1);
   });
@@ -328,7 +289,7 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     expect(w.saved).toHaveLength(1);
   });
 
-  it('激活失败且落盘被拒：回 409 + applied，回执先说明激活失败，再说明未写入文件', async () => {
+  it('落盘被拒：回 409 + applied；建实例的回执先说明激活失败，启用的不等初始化、只说未写入文件', async () => {
     const w = world({ logLevel: 'error', plugins: { keyed: {} }, disabledPlugins: ['keyed'] }, { rejectSave: true });
     await w.boot(keyed, fragile);
 
@@ -337,7 +298,7 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     expect(w.app.plugins.getPlugin('keyed')?.state).toBe('error');
     expect(enabled.status).toBe(409);
     expect(enabled.body).toEqual({
-      error: `插件 keyed 激活失败，已转为 error 态（需要配置 apiKey）；已在运行态生效，但未写入配置文件（${SAVE_REJECTED}）；修好该文件后，重启时以文件内容为准`,
+      error: `已在运行态生效，但未写入配置文件（${SAVE_REJECTED}）；修好该文件后，重启时以文件内容为准`,
       applied: true,
     });
 
@@ -405,14 +366,10 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     }
   }
 
-  it('启用、改配置、建实例时另有插件在初始化：回执不等它，按这一条自己的初始化落定后的状态报出激活失败', async () => {
-    const w = world({ logLevel: 'error', plugins: { keyed: {} }, disabledPlugins: ['keyed'] });
+  it('改配置、建实例时另有插件在初始化：回执不等它，按这一条自己的初始化落定后的状态报出激活失败', async () => {
+    const w = world({ logLevel: 'error', plugins: { keyed: { apiKey: 'sk-PLACEHOLDER' } } });
     await w.boot(keyed, fragile);
 
-    expect(await replyWhileOtherInitializing(w.app, 'zz-hold-enable', () => w.enable('keyed'))).toEqual({
-      status: 200,
-      body: { ok: true, message: '插件 keyed 激活失败，已转为 error 态（需要配置 apiKey）；配置文件已记为启用' },
-    });
     expect(await replyWhileOtherInitializing(w.app, 'zz-hold-put', () => w.put('keyed', { apiKey: '' }))).toEqual({
       status: 200,
       body: {
@@ -435,13 +392,25 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     });
   });
 
-  it('启用后缺 required 依赖：回 200，如实说明尚未激活、缺什么', async () => {
+  it('启用后缺 required 依赖：回 200「正在启用」，如实说明尚未激活、缺什么', async () => {
     const w = world({ logLevel: 'error', plugins: {}, disabledPlugins: ['needy'] });
     await w.boot(needy);
     expect(await w.enable('needy')).toEqual({
       status: 200,
-      body: { ok: true, message: '插件 needy 已启用；尚未激活：缺少服务 zz-absent（没有已装的插件提供）' },
+      body: { ok: true, message: '插件 needy 正在启用；尚未激活：缺少服务 zz-absent（没有已装的插件提供）' },
     });
+  });
+
+  it('已在目标态的启停：回执说已启用、已禁用，照样记进文档并落盘', async () => {
+    const w = world({ logLevel: 'error', plugins: { target: { v: 1 }, needy: {} }, disabledPlugins: ['needy'] });
+    await w.boot(target, needy);
+    expect(await w.enable('target')).toEqual({ status: 200, body: { ok: true, message: '插件 target 已启用' } });
+    expect(await w.disable('needy')).toEqual({ status: 200, body: { ok: true, message: '插件 needy 已禁用' } });
+    // 没起来的（缺 required 依赖、留在 pending）停用时没有激活要关，受理那一刻就停下了
+    expect(await w.enable('needy')).toMatchObject({ status: 200 });
+    expect(await w.disable('needy')).toEqual({ status: 200, body: { ok: true, message: '插件 needy 已禁用' } });
+    expect(w.saved).toHaveLength(4);
+    expect(w.store.isPluginDisabled('needy')).toBe(true);
   });
 
   it('动作之后没有进入预期状态、写入又失败：回执开头先说明状态，再说明写入失败', async () => {
@@ -546,8 +515,10 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     };
 
     expectApplied(await w.disable('target'), '重启时以文件内容为准');
+    await pluginsSettled(w.app);
     expect(w.app.plugins.getPlugin('target')?.state).toBe('disabled');
     expectApplied(await w.enable('target'), '重启时以文件内容为准');
+    await pluginsSettled(w.app);
     expect(w.app.plugins.getPlugin('target')?.state).toBe('active');
     expectApplied(await w.put('target', { v: 5 }), '按文件内容重载');
     expect(w.app.plugins.getPlugin('target')?.config).toEqual({ v: 5 });
@@ -607,25 +578,13 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     expect(w.saved).toHaveLength(0);
   });
 
-  it('删实例落盘后卸载失败：回 500 JSON，说明已从配置文件删除、卸载失败', async () => {
-    const w = world({ logLevel: 'error', plugins: { 'multi:x': { v: 3 } } });
-    await w.boot(multi);
-    await registerFromDoc(w.app, w.store, multi, 'multi:x');
-    w.faults.unload = new Error('zz-卸载失败');
-
-    expect(await w.deleteInstance('multi:x')).toEqual({
-      status: 500,
-      body: { error: '已从配置文件删除实例 multi:x，但卸载失败（zz-卸载失败）；重启后不再登记' },
-    });
-    expect(w.saved).toHaveLength(1);
-    expect(Object.hasOwn(w.saved[0].plugins, 'multi:x'), '配置段已从文件删掉').toBe(false);
-  });
-
   it('删实例时实例已被别处卸掉（内核返回 false、条目已不在）：照常回已删除，不说停机中', async () => {
     const w = world({ logLevel: 'error', plugins: { 'multi:x': { v: 3 } } });
     await w.boot(multi);
     await registerFromDoc(w.app, w.store, multi, 'multi:x');
-    w.faults.unloadedElsewhere = true;
+    w.faults.duringSave = async () => {
+      await w.app.plugins.unload('multi:x');
+    };
     expect(await w.deleteInstance('multi:x')).toEqual({
       status: 200,
       body: { ok: true, message: '已删除实例 multi:x' },
@@ -650,11 +609,30 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     }
   });
 
-  it('删实例时实例已离开注册表、路由还没收尾，外部改了配置文件：热重载不会把它按旧文件重新登记成文件里没有的在跑实例', async () => {
-    const initial: Partial<ConfigDocument> = { logLevel: 'error', plugins: { 'multi:x': { v: 3 } } };
-    const w = world(initial);
-    await w.boot(multi);
-    await registerFromDoc(w.app, w.store, multi, 'multi:x');
+  it('删实例不等卸载做完：清理卡住时配置段照样删掉并落盘，回执说正在卸载，清理做完后离开注册表', async () => {
+    const w = world({ logLevel: 'error', plugins: { 'stuck:x': {} } });
+    const stuck = stuckOnDispose(true);
+    await w.boot(stuck.definition);
+    await registerFromDoc(w.app, w.store, stuck.definition, 'stuck:x');
+    try {
+      expect(await w.deleteInstance('stuck:x')).toEqual({
+        status: 200,
+        body: { ok: true, message: '已从配置文件删除实例 stuck:x，正在卸载' },
+      });
+      expect(w.app.plugins.getPlugin('stuck:x')?.state).toBe('deactivating');
+      expect(w.saved).toHaveLength(1);
+      expect(Object.hasOwn(w.saved[0].plugins, 'stuck:x'), '配置段已从文件删掉').toBe(false);
+    } finally {
+      stuck.release();
+    }
+    await vi.waitFor(() => expect(w.app.plugins.getPlugin('stuck:x')).toBeUndefined());
+  });
+
+  it('删实例回执之后实例还在关，外部改了配置文件：热重载不会把它按文件重新登记成文件里没有的在跑实例', async () => {
+    const w = world({ logLevel: 'error', plugins: { 'stuck:x': {} } });
+    const stuck = stuckOnDispose(true);
+    await w.boot(stuck.definition);
+    await registerFromDoc(w.app, w.store, stuck.definition, 'stuck:x');
     const discovery = createPluginDiscovery(w.app, { discover: async () => [], load: async () => null }, w.store);
     const reloaded = deferred();
     installConfigHotReload(w.app, w.store, {
@@ -663,29 +641,23 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
         reloaded.resolve();
       },
     });
-    // 内核的卸载返回之后先停住，热重载落进这一段（不停的话这一段只有微任务长）
-    const unloaded = deferred();
-    const release = deferred();
-    w.faults.afterUnload = async () => {
-      unloaded.resolve();
-      await release.promise;
-    };
 
-    const deleting = w.deleteInstance('multi:x');
-    await unloaded.promise;
-    expect(w.app.plugins.getPlugin('multi:x'), '前提：已离开注册表、路由还没收尾').toBeUndefined();
-    // 外部改了配置文件的别处：盘上是最后一次落盘的内容（从没落过盘就是初始内容）
-    w.external({ ...structuredClone((w.saved.at(-1) ?? initial) as ConfigDocument), logLevel: 'warn' });
-    await reloaded.promise;
-    release.resolve();
-    expect((await deleting).status).toBe(200);
+    try {
+      expect((await w.deleteInstance('stuck:x')).status).toBe(200);
+      expect(w.app.plugins.getPlugin('stuck:x')?.state, '前提：回执之后还在关').toBe('deactivating');
+      // 外部改了配置文件的别处：盘上是刚落盘的内容
+      w.external({ ...structuredClone(w.saved.at(-1) as ConfigDocument), logLevel: 'warn' });
+      await reloaded.promise;
+    } finally {
+      stuck.release();
+    }
     await pluginsSettled(w.app);
 
     expect(w.store.get('logLevel'), '前提：热重载已按外部改动换了文档').toBe('warn');
     expect({
-      registered: w.app.plugins.getPlugin('multi:x') !== undefined,
-      inDoc: Object.hasOwn(w.store.getAll().plugins, 'multi:x'),
-      inFile: Object.hasOwn(w.saved.at(-1)?.plugins ?? {}, 'multi:x'),
+      registered: w.app.plugins.getPlugin('stuck:x') !== undefined,
+      inDoc: Object.hasOwn(w.store.getAll().plugins, 'stuck:x'),
+      inFile: Object.hasOwn(w.saved.at(-1)?.plugins ?? {}, 'stuck:x'),
     }).toEqual({ registered: false, inDoc: false, inFile: false });
   });
 
@@ -742,19 +714,6 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
 });
 
 describe('清理或初始化卡住的插件：启停当场记进配置，回执不等它', () => {
-  /** 清理一直不返回、直到放行的插件 */
-  function stuckOnDispose() {
-    const cleanup = deferred();
-    const definition = definePlugin({
-      name: 'stuck',
-      uses: { lifecycle },
-      apply({ lifecycle }) {
-        lifecycle.use.onDispose(() => cleanup.promise);
-      },
-    });
-    return { definition, release: () => cleanup.resolve() };
-  }
-
   it('停用：当场记为停用并落盘，回执「正在停用」；强制退出后按文件重启也是停用的，清理做完后转为 disabled', async () => {
     const w = world({ logLevel: 'error', plugins: { stuck: {} } });
     const stuck = stuckOnDispose();
@@ -794,15 +753,10 @@ describe('清理或初始化卡住的插件：启停当场记进配置，回执�
     await vi.waitFor(() => expect(w.app.plugins.getPlugin('slow')?.state).toBe('active'));
   });
 
-  // relayed：被拒的结果经几层异步转交才交回，同样认得出是被拒
-  it.each([
-    false,
-    true,
-  ])('清理卡住的插件正在卸载：内核拒绝启停，回 409，配置不写入文档也不落盘（relayed: %s）', async relayed => {
+  it('清理卡住的插件正在卸载：内核拒绝启停，回 409，配置不写入文档也不落盘', async () => {
     const w = world({ logLevel: 'error', plugins: { stuck: {} } });
     const stuck = stuckOnDispose();
     await w.boot(stuck.definition);
-    w.faults.relayed = relayed;
     const unloading = w.app.plugins.unload('stuck');
     try {
       for (const reply of [await w.disable('stuck'), await w.enable('stuck')]) {

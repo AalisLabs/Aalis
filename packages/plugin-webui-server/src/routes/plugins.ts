@@ -120,22 +120,32 @@ function leftoverOf(
 }
 
 /**
- * 落定后既没激活也没失败的说明：required 依赖没满足（缺什么、在等谁，与插件列表同一份原因：按 api-doctor 的共享判据
- * 沿链追到根）；依赖都在、只是提供者正在关停换代时没有可说的；其余状态由各路由自己说明
+ * required 依赖没满足时的说明：缺什么、在等谁，与插件列表同一份原因（按 api-doctor 的共享判据沿链追到根）；满足了的没有
  */
-function notYetActive(
+function unmetCause(
   pm: PluginManagerService,
   { services, source }: Pick<PluginRoutesCaps, 'services' | 'source'>,
   instanceId: string,
-  state: PluginState | undefined,
 ): TextRef | undefined {
-  if (state !== 'pending') return undefined;
   const unmet = blockedStatus({ plugins: pm, bySeat: servicesBySeat(services), source }).find(
     entry => entry.instanceId === instanceId,
   );
   return unmet && unmet.lacking.length + unmet.waiting.length > 0
     ? t('notYetActiveBecause', { why: describeUnmet(unmet) })
-    : t('notYetActive');
+    : undefined;
+}
+
+/**
+ * 落定后既没激活也没失败的说明：required 依赖没满足时见 {@link unmetCause}；依赖都在、只是提供者正在关停换代时没有可说的；
+ * 其余状态由各路由自己说明
+ */
+function notYetActive(
+  pm: PluginManagerService,
+  caps: Pick<PluginRoutesCaps, 'services' | 'source'>,
+  instanceId: string,
+  state: PluginState | undefined,
+): TextRef | undefined {
+  return state === 'pending' ? (unmetCause(pm, caps, instanceId) ?? t('notYetActive')) : undefined;
 }
 
 /**
@@ -153,15 +163,6 @@ function refuse(
   } else {
     res.status(404).json({ error: t('pluginMissing', { instance: instanceId }) });
   }
-}
-
-/**
- * 发起启用或停用，不等它做完。内核受理与否在调用当场定下，被拒的（不在注册表、停机中、正在卸载）立即返回 false；受理了的当场
- * 改掉目标，返回的 Promise 等这一次激活落定或插件关完才落定，`apply` 或清理不返回时一直不落定。等这一轮的微任务走完：落定了的
- * 交回结果，还没落定的是受理了、还在做，交回 undefined
- */
-function initiate(action: false | Promise<true>): Promise<boolean | undefined> {
-  return Promise.race([action, new Promise<undefined>(resolve => setImmediate(() => resolve(undefined)))]);
 }
 
 /** 插件管理 + 全局配置路由用到的能力 */
@@ -551,31 +552,19 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     }
     const doc = docOr503(res);
     if (!doc) return;
-    let outcome: boolean | undefined;
-    try {
-      outcome = await initiate(pm.enable(pluginName));
-    } catch (err) {
-      res.status(400).json({ error: textOf(err) });
-      return;
-    }
-    if (outcome === false) {
+    if (pm.enable(pluginName) === false) {
       refuse(pm, res, pluginName, 'enable');
       return;
     }
-    // 受理了就记为启用，不等初始化做完：apply 不返回时这次请求照样回执，强制退出后重启它也是启用的。激活失败、转为 error：
-    // 照样记为启用（重启时再激活），回执按实际状态说明。失败看失败说明、写进了配置文件就回 2xx，口径同改配置
+    // 受理了就记为启用，不等初始化做完：apply 不返回时这次请求照样回执，强制退出后重启它也是启用的。回执照受理这一刻的状态说：
+    // 已在运行的是已启用，其余还要初始化，缺 required 依赖的说明缺什么；初始化的结果（含失败）看插件列表
     doc.setPluginEnabled(pluginName, true);
-    const after = pm.getPlugin(pluginName);
-    const failure =
-      after?.error !== undefined ? t('activateFailed', { name: pluginName, reason: reasonOf(after) }) : undefined;
-    const aside = notYetActive(pm, caps, pluginName, after?.state);
-    if (!(await saveAfterApply(doc, res, 'restart', failure ?? aside))) return;
+    const state = pm.getPlugin(pluginName)?.state;
+    const aside = state === 'pending' ? unmetCause(pm, caps, pluginName) : undefined;
+    if (!(await saveAfterApply(doc, res, 'restart', aside))) return;
     res.json({
       ok: true,
-      message:
-        failure !== undefined
-          ? textClauses([failure, t('markedEnabled')])
-          : withAside(t(outcome ? 'enabled' : 'enabling', { name: pluginName }), aside),
+      message: withAside(t(state === 'active' ? 'enabled' : 'enabling', { name: pluginName }), aside),
     });
   });
 
@@ -590,21 +579,16 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     }
     const doc = docOr503(res);
     if (!doc) return;
-    let outcome: boolean | undefined;
-    try {
-      outcome = await initiate(pm.disable(pluginName));
-    } catch (err) {
-      res.status(400).json({ error: textOf(err) });
-      return;
-    }
-    if (outcome === false) {
+    if (pm.disable(pluginName) === false) {
       refuse(pm, res, pluginName, 'disable');
       return;
     }
-    // 受理了就记为停用，不等清理做完：清理不返回时这次请求照样回执，强制退出后重启它也是停用的。关完之后插件列表照状态推送显示已停用
+    // 受理了就记为停用，不等清理做完：清理不返回时这次请求照样回执，强制退出后重启它也是停用的。没有激活要关的受理时就停下了，
+    // 其余关完之后插件列表照状态推送显示已停用
     doc.setPluginEnabled(pluginName, false);
+    const stopped = pm.getPlugin(pluginName)?.state === 'disabled';
     if (!(await saveAfterApply(doc, res, 'restart'))) return;
-    res.json({ ok: true, message: t(outcome ? 'disabled' : 'disabling', { name: pluginName }) });
+    res.json({ ok: true, message: t(stopped ? 'disabled' : 'disabling', { name: pluginName }) });
   });
 
   // 重载：拆掉当前激活再按原配置重新激活，不写配置文件；失败的插件重载即重试
@@ -788,19 +772,13 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
         .json({ error: t('deleteNotSaved', { instance: instanceId, error: textOf(err) }) });
       return;
     }
-    let unloaded: boolean;
-    try {
-      unloaded = await pm.unload(instanceId);
-    } catch (err) {
-      res.status(500).json({ error: t('unloadFailed', { instance: instanceId, error: textOf(err) }) });
-      return;
-    }
-    // 返回 false 而条目还在：停机中拒绝了卸载，配置段已删、实例仍在运行直到停机为止。条目已不在的是别处先卸掉了，照常回已删除
-    if (!unloaded && pm.getPlugin(instanceId)) {
+    // 只发起卸载，不等它关完：清理不返回时这次请求照样回执。被拒而条目还在的是停机中拒绝了卸载，配置段已删、实例仍在运行直到
+    // 停机为止；受理了而条目还在的是正在关，关完之后从插件列表消失；条目已不在的（含别处先卸掉了的）回已删除
+    if (pm.unload(instanceId) === false && pm.getPlugin(instanceId)) {
       res.json({ ok: true, message: t('deletedShuttingDown', { instance: instanceId }) });
       return;
     }
-    res.json({ ok: true, message: t('deleted', { instance: instanceId }) });
+    res.json({ ok: true, message: t(pm.getPlugin(instanceId) ? 'deleting' : 'deleted', { instance: instanceId }) });
   });
 
   // 删掉没装的插件留下的段，连同停用标记（同名插件装回来时不再以停用态登记），再落盘；落盘之后只有它引用、别处没再引用的密钥
