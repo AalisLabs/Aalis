@@ -307,10 +307,13 @@ describe('指令回复按会话的语言', () => {
     expect(await run(await s.session(['zh-CN']))).toBe('你好，zz');
   });
 
-  it('网关自己的兜底回复（没有 agent）按会话的语言', async () => {
+  it('网关自己的兜底回复（没有 agent）按会话的语言，指向 /doctor 查原因', async () => {
     const s = await setup();
     expect((await s.ask(await s.session(['en']), '在吗')).content).toBe(
-      '[System] The agent service is unavailable; check the plugin configuration.',
+      '[System] The agent service is unavailable; check the plugin configuration, or use /doctor to see why.',
+    );
+    expect((await s.ask(await s.session(['zh-CN']), '在吗')).content).toBe(
+      '[系统] Agent 服务不可用，请检查插件配置，或用 /doctor 查看原因。',
     );
   });
 });

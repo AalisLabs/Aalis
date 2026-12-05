@@ -1404,6 +1404,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/plugin-llm-ollama：配置 `maxTokens`（单次回复最大生成 token 数，num_predict）的缺省由 4096 改为 2048，`contextLength` 的缺省仍是 8192。回复与系统提示、工具、历史共用上下文窗口，原先缺省的回复上限占去一半窗口，留给其余部分的约 3584 token。配置里写了 `maxTokens` 的不受影响。
 
+### 「Agent 服务不可用」指向 /doctor
+
+- @aalis/plugin-gateway：agent 不在时（如模型插件都没起来）网关回的那句改为「[系统] Agent 服务不可用，请检查插件配置，或用 /doctor 查看原因。」（英文同改），原先不写去哪查。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：
