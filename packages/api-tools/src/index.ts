@@ -3,6 +3,7 @@
 // 本包提供工具系统的全部"非实现"契约：
 // - LLM 函数声明协议类型（ToolDefinition / ToolFunction）
 // - 工具/分组数据结构（RegisteredTool / ToolGroupInfo / ToolSummary），可转后台的执行器参数名（takenBackgroundParams）
+// - 会话选的工具（ToolSelection：分组与单个工具的开关）
 // - 工具调用上下文（ToolCallContext，调用方交的是 ToolCallRequest）—— 平台/会话语义与这一轮的人
 // - 工具执行通知（ToolExecuteMessage）与执行中的流式输出（ToolOutputMessage）
 // - 工具结果的结局（toolFailed、integerIn）
@@ -39,6 +40,20 @@ export interface ToolDefinition {
   function: ToolFunction;
 }
 
+// ----- 会话选的工具 -----
+
+/** 单个工具的开关：键写工具名（管所有叫这个名字的登记）或 alias（只管那一条），两项都写了时 alias 的为准 */
+export type ToolSwitches = Readonly<Record<string, 'on' | 'off'>>;
+
+/**
+ * 一个会话选给模型的工具：启用的分组（`'*'` 为全部分组）与单个工具的开关。一条登记选上与否：开关里有它的 alias 按那一项，
+ * 否则有它的原名按那一项，都没有时按分组：不属于任何分组的总选上，带分组的命中 groups 里的一个时选上
+ */
+export interface ToolSelection {
+  readonly groups: readonly string[];
+  readonly switches: ToolSwitches;
+}
+
 // ----- 工具调用上下文（平台语义） -----
 
 export interface ToolCallContext {
@@ -55,8 +70,11 @@ export interface ToolCallContext {
    * 各人此刻的等级与权限组裁决；不在入站回合里的调用方填它代谁执行的名单（编排的运行身份、MCP 服务端的客户端），没有人的填空名单
    */
   people: TurnPeople;
-  /** 当前平台启用的工具分组（供 search_tools 等工具过滤用） */
-  enabledGroups?: string[];
+  /**
+   * 这个会话选给模型的工具（{@link ToolService.selectionOf}）：给了时执行只认选上的登记，没选上的与不存在的同样回「未找到」，
+   * search_tools 等工具按它过滤。agent 工具循环总是给；MCP 服务端、编排的 tool 节点不给，各自另有暴露面控制
+   */
+  selection?: ToolSelection;
   /**
    * 这次调用的主模型能亲眼看图（agent 按模型服务登记的能力填）。不能看时能出图的工具退回文字结果，调用方也不把
    * {@link ToolExecutionResult.images} 交给模型；缺省 false：MCP 服务端、workflow 等只读 content 的调用方拿不到图。
@@ -284,13 +302,12 @@ export interface ToolService {
   /**
    * 获取工具定义列表，名字写露出的
    * @param filter 可选过滤条件
-   *   - groups: 带分组的工具只在命中时返回，`'*'` 表示全部分组；无分组的工具始终包含。
-   *     不传或为空时只返回无分组的通用工具。
+   *   - selection: 只列选上的（见 {@link ToolSelection}）。不传时只列不属于任何分组的工具。
    *   - sessionId: 给了列处处可见的与这个会话的场所的，不给只列处处可见的
    */
-  getDefinitions(filter?: { groups?: string[]; sessionId?: string }): ToolDefinition[];
+  getDefinitions(filter?: { selection?: ToolSelection; sessionId?: string }): ToolDefinition[];
 
-  getSummaries(filter?: { groups?: string[]; sessionId?: string }): ToolSummary[];
+  getSummaries(filter?: { selection?: ToolSelection; sessionId?: string }): ToolSummary[];
 
   /** 每条登记（含露出 alias 的），按工具表的次序 */
   getAll(): Array<{
@@ -317,10 +334,10 @@ export interface ToolService {
   execute(toolName: string, args: Record<string, unknown>, callCtx: ToolCallRequest): Promise<ToolExecutionResult>;
 
   /**
-   * 这个会话启用的工具分组（会话设置「工具分组」的生效值，`'*'` 为全部分组）；platform 是入口平台，只对没有出生平台的会话
-   * 起作用。空列表即只给不属于任何分组的工具
+   * 这个会话选给模型的工具：会话设置「工具分组」与「单个工具的开关」的生效值；platform 是入口平台，只对没有出生平台的会话
+   * 起作用
    */
-  sessionGroups(sessionId: string, platform?: string): string[];
+  selectionOf(sessionId: string, platform?: string): ToolSelection;
 
   /** 注入执行守卫，用于能力裁决与确认；传 undefined 摘掉，需要更高等级或确认的工具退回 fail-closed */
   setExecutionGuard(guard: ExecutionGuard | undefined): void;

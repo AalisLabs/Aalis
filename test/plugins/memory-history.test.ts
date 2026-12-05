@@ -454,7 +454,12 @@ async function bootGuarded(hostConfig: Record<string, unknown> = {}, users: Reco
 
 /** 群会话里开了 session-history 组：被拒只能来自门槛，不是分组闸 */
 function groupCall(userId: string): ToolCallRequest {
-  return toolRequest({ sessionId: GUARDED_GROUP, platform: 'onebot', userId, enabledGroups: ['session-history'] });
+  return toolRequest({
+    sessionId: GUARDED_GROUP,
+    platform: 'onebot',
+    userId,
+    selection: { groups: ['session-history'], switches: {} },
+  });
 }
 
 describe('recent_messages 的门槛（范围内 1 级，范围外只有 owner）', () => {

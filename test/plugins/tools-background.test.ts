@@ -98,7 +98,7 @@ function world(opts: WorldOptions = {}) {
   const registry = new ToolRegistry(
     logger,
     tasks,
-    () => [],
+    () => ({ groups: [], switches: {} }),
     () => ({ clear() {} }),
     () => undefined,
   );
@@ -151,7 +151,7 @@ function turn(over: Partial<ToolCallRequest> = {}) {
     sessionId: SESSION,
     platform: 'webui',
     userId: 'console',
-    enabledGroups: [],
+    selection: { groups: [], switches: {} },
     acceptsImages: true,
     signal: controller.signal,
     inbound: {},
@@ -1243,7 +1243,7 @@ describe('四个后台任务工具', () => {
     const w = world();
     w.plain('zz_plain', async () => 'ok');
     const names = (groups?: string[]) =>
-      w.registry.getDefinitions(groups ? { groups } : undefined).map(d => d.function.name);
+      w.registry.getDefinitions(groups ? { selection: { groups, switches: {} } } : undefined).map(d => d.function.name);
     expect(names()).toEqual(['zz_plain']);
     expect(w.registry.getAll().map(t => t.name)).toEqual(['zz_plain']);
     expect(parse(await w.registry.execute('background_list', {}, turn().ctx)).error).toContain('未找到');
@@ -1251,14 +1251,21 @@ describe('四个后台任务工具', () => {
     w.slow('zz_grouped', { groups: ['zz-g'] });
     expect(names()).toEqual(['zz_plain']);
     expect(names(['zz-g'])).toEqual(['zz_plain', 'zz_grouped', ...NAMES]);
-    expect(w.registry.getSummaries({ groups: ['*'] }).map(s => s.name)).toEqual(['zz_plain', 'zz_grouped', ...NAMES]);
+    expect(w.registry.getSummaries({ selection: { groups: ['*'], switches: {} } }).map(s => s.name)).toEqual([
+      'zz_plain',
+      'zz_grouped',
+      ...NAMES,
+    ]);
     expect(w.registry.getAll().map(t => t.name)).toEqual(['zz_plain', 'zz_grouped', ...NAMES]);
-    expect(parse(await w.registry.execute('background_list', {}, turn({ enabledGroups: [] }).ctx)).error).toContain(
-      '未找到',
-    );
-    expect(parse(await w.registry.execute('background_list', {}, turn({ enabledGroups: ['zz-g'] }).ctx)).tasks).toEqual(
-      [],
-    );
+    expect(
+      parse(await w.registry.execute('background_list', {}, turn({ selection: { groups: [], switches: {} } }).ctx))
+        .error,
+    ).toContain('未找到');
+    expect(
+      parse(
+        await w.registry.execute('background_list', {}, turn({ selection: { groups: ['zz-g'], switches: {} } }).ctx),
+      ).tasks,
+    ).toEqual([]);
     // 列出、取输出与等待 0 级起可用、不确认；停只限 owner、要确认
     for (const name of NAMES) {
       const tool = w.registry.getAll().find(t => t.name === name);

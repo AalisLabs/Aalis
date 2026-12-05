@@ -36,7 +36,7 @@ export default definePlugin({
 
 - `events`：发 `tool:output`、`background:changed` 与后台任务的结束通知；收听 `session:deleted`。
 - `lifecycle`：应用停机或本插件停用时，本插件开始关的那一刻工具的登记随之撤回，经它们在跑的后台任务落成 `aborted`，原因写「工具 X 已撤回登记」（见下文「注册 / 注销」）；清理（`onDispose`）把余下还在跑的落成 `aborted`，原因写「应用停止或工具注册表停用时还在跑」，并等写盘落定。存储是可选依赖，这时不保证还在。
-- `sessionFields`（必需）与可选的 `document`：按会话读「工具分组」（`sessionGroups`）。会话设置不在时本插件停下：只取插件配置里的值会比某个会话设的宽。
+- `sessionFields`（必需）与可选的 `document`：按会话读「工具分组」与「单个工具的开关」（`selectionOf`）。会话设置不在时本插件停下：只取插件配置里的值会比某个会话设的宽。
 - 可选 `sessionManager`：工具分组哪一层都没设时看根会话从哪里建的（见下文「配置」）；缺席时这种会话一律不开。
 - 可选 `storage`：后台任务登记写进插件数据 `pluginData:/tools/background-tasks.json`；没有时只记在内存里。存储可能晚于本插件上线，有了插件数据根时读回一次。
 - 可选 `gateway`：后台任务的结束通知只有它收；缺席时结束通知不发，日志写明没送到。
@@ -51,17 +51,18 @@ export default definePlugin({
 | `background.maxWaitSeconds` | 600 | 可转后台的工具调用在前台最多等多少秒：模型给的 `waitSeconds` 与工具声明的让出时限都不超过它。最大 2147483（计时器能表示的最长时限），超出时告警并回落默认 |
 | `background.maxPerSession` | 4 | 同一会话里同时在运行的可转后台工具调用上限，前台与后台一起数；满了时新的调用直接被拒绝。 |
 | `enabledToolGroups` | — | 工具分组：这个会话启用哪些分组，`'*'` 为全部分组，不属于任何分组的工具总是给（空列表即只给它们）；可按会话设（平台档、平台类型档、场所与会话），只有 owner 能改。没有作者默认，哪一层都没设时：根会话（子会话取根会话的）带创建来源，即在本机的 WebUI 或终端建的，开全部分组；别的会话不开，包括聊天平台的群与私聊（对端是 owner 的私聊也不开）与内部会话（编排、定时任务、mcp-server、按 id 建档留下的空记录）。不按 owner 开：开了就看不出 owner 默认用什么工具。这个值作为字段的 `actual` 交给会话设置：会话的设置里写「此刻：全部分组」或「此刻：不开」，勾选框从它开始，建子会话时写进子会话那一层。显式写的 `[]`（任何一层）是不开 |
+| `toolSwitches` | `{}` | 单个工具的开关：越过工具分组开或关一个工具。键写工具名（管所有叫这个名字的登记）或 `名字_hash`（只管那一条），值写 `on` 或 `off`，两种都写了时 `名字_hash` 的为准。可按会话设（各层同 `enabledToolGroups`），每层整份覆盖，只有 owner 能改，收在「高级」里；某一层里有不是 `on`、`off` 的值时那一层整份按没设处理并告警 |
 
 ## 主要能力
 
 - **注册 / 注销**：插件侧 `tools.use.register(tool)` → disposer；登记归属本次激活，激活撤回时按条目退订，避免遗留。不要自己传 `contextId`。登记撤回（所属插件停用、重启）时，它在跑的调用一并中止：普通调用的处理函数与取用判定收到的信号随之断开，中止原因是「工具 X 已撤回登记」，处理函数按它抛出时回执就是这句话。
-- **分组过滤**：`getDefinitions({ groups, sessionId })` / `getSummaries({ groups, sessionId })`
-  按分组返回工具：无分组的通用工具恒可见；带分组的只在命中 `groups` 时返回，`'*'` 表示全部分组；
-  未指定 `groups`（或为空）时只返回通用工具。多人平台上 0 级工具的可达性靠这道分组闸
-  （见 [security-model](../concepts/security-model.md)）；一个会话启用哪些分组由本插件的配置字段 `enabledToolGroups` 决定，
-  它可按会话覆盖（[api-session-settings](../api/api-session-settings.md)，只有 owner 能改，显眼程度 common），
-  没设时按根会话的创建来源给（见上文「配置」）。`sessionGroups(sessionId, platform)` 交出这个会话的生效值。
-- **分组闸在执行面同样生效**：`execute()` 在调用方传了 `ToolCallContext.enabledGroups` 时按同一判据校验，
+- **会话选的工具**：`getDefinitions({ selection, sessionId })` / `getSummaries({ selection, sessionId })`
+  只返回选上的工具：开关里有这条的 alias 按那一项，否则有原名按那一项，都没有按分组——无分组的通用工具恒可见，
+  带分组的只在命中 `groups` 时返回，`'*'` 表示全部分组；未指定 `selection` 时只返回通用工具。多人平台上 0 级工具的可达性
+  靠这道闸（见 [security-model](../concepts/security-model.md)）；一个会话选哪些工具由本插件的两个配置字段 `enabledToolGroups`
+  与 `toolSwitches` 决定，它们可按会话覆盖（[api-session-settings](../api/api-session-settings.md)，只有 owner 能改），
+  分组没设时按根会话的创建来源给（见上文「配置」）。`selectionOf(sessionId, platform)` 交出这个会话的生效值。
+- **执行面过同一道闸**：`execute()` 在调用方传了 `ToolCallContext.selection` 时按同一判据校验，
   不命中即返回与「工具未找到」同形的错误；近似名建议也不会把闸外的工具名回流给模型。
   只在列举面拦是不够的——被提示注入的模型可以叫出一个本回合没下发给它的名字，而安全模型把
   LLM 输出列为不可信。不传该字段的调用方（mcp-server / workflow）行为不变，它们各自另有暴露面控制。

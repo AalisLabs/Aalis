@@ -268,7 +268,9 @@ describe('同名的工具', () => {
     const registry = makeToolRegistry(silent);
     registry.register(tool('same', 'same', { groups: ['off'] }), 'a', 'a');
     registry.register(tool('same'), 'b', 'b');
-    expect(names(registry.getDefinitions({ groups: [] }))).toEqual([hashedName('same', 'b')]);
+    expect(names(registry.getDefinitions({ selection: { groups: [], switches: {} } }))).toEqual([
+      hashedName('same', 'b'),
+    ]);
   });
 
   it('守卫上下文带这条登记的 alias，name 是原名', async () => {

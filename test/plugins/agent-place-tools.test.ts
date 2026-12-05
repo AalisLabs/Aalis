@@ -3,6 +3,7 @@ import { agent as agentService, type TokenUsageEvent } from '../../packages/api-
 import { events } from '../../packages/api-events/src/index.js';
 import type { ChatModelRequest } from '../../packages/api-llm/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
+import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { type ToolDefinition, tools } from '../../packages/api-tools/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
@@ -16,7 +17,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 
 // ════════════════════════════════════════════════════════════
-// 限场所的工具只交给场所是它的会话：真实回合发给模型的工具清单与用量快照算的工具声明都按会话取
+// 真实回合发给模型的工具清单与用量快照算的工具声明都按会话取：限场所的工具只交给场所是它的会话，会话里单独关掉的工具不算
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
@@ -41,7 +42,7 @@ async function boot() {
   await app.plugin(sessionManagerPlugin);
   await app.plugin(sessionSettingsPlugin);
   await app.plugin(agentPlugin, { systemPrompt: 'test' });
-  const host = app.bind({ agent: agentService, tools, events, sessionManager });
+  const host = app.bind({ agent: agentService, tools, events, sessionManager, sessionSettings });
   const sm = host.sessionManager.use;
   const { workspace } = sm.addWorkspace('/zz-project');
   const inProject = await sm.createSession({ name: 'p' }, { createdFrom: 'webui', workspace: workspace.id });
@@ -76,5 +77,22 @@ describe('限场所的工具交给模型', () => {
     await host.events.use.emit('token:request', { sessionId: elsewhere });
     const [project, other] = usages.map(usage => usage.breakdown.toolDefs);
     expect(project).toBeGreaterThan(other);
+  });
+});
+
+describe('单个工具的开关', () => {
+  it('用量快照的工具声明按会话选的工具算：单独关掉的那一份不算', async () => {
+    const { host, elsewhere } = await boot();
+    const closed = (await host.sessionManager.use.createSession({ name: 'c' }, { createdFrom: 'webui' })).id;
+    await host.sessionSettings.use.update(
+      { sessionId: closed },
+      { plugin: '@aalis/plugin-tools', key: 'toolSwitches', value: { zz_everywhere: 'off' } },
+    );
+    const usages: TokenUsageEvent[] = [];
+    host.events.use.on('token:usage', event => void usages.push(event));
+    await host.events.use.emit('token:request', { sessionId: elsewhere });
+    await host.events.use.emit('token:request', { sessionId: closed });
+    const [open, off] = usages.map(usage => usage.breakdown.toolDefs);
+    expect(off).toBeLessThan(open);
   });
 });

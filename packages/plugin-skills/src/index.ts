@@ -556,10 +556,10 @@ async function run(caps: Caps): Promise<void> {
     return seen.filter(row => enabled.has(row.info.name) || enabled.has(row.info.alias));
   }
 
-  /** 这个会话能用的技能（清单与 /skills 列的）：会话看得见 load_skill（工具服务在、会话启用的工具分组里有它）时是它启用的技能 */
+  /** 这个会话能用的技能（清单与 /skills 列的）：会话选的工具里有 load_skill（工具服务在、分组与开关选上了它）时是它启用的技能 */
   function usableSkills(sessionId: string, platform: string | undefined): Row[] {
     if (!tools.present) return [];
-    const definitions = tools.use.getDefinitions({ groups: tools.use.sessionGroups(sessionId, platform) });
+    const definitions = tools.use.getDefinitions({ selection: tools.use.selectionOf(sessionId, platform) });
     return definitions.some(d => d.function.name === 'load_skill') ? allowed(sessionId, platform) : [];
   }
 

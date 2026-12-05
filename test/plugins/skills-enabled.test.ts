@@ -48,9 +48,12 @@ async function setup(enabledSkills?: string[]) {
   });
   const { app, store, host } = started;
   apps.push(app);
-  // 工具服务：真的注册表，各会话开着的工具分组按 groups（缺省全部）
-  const groups = { enabled: ['*'] };
-  const registry = makeToolRegistry(app.bind({ logger }).logger.use, () => groups.enabled);
+  // 工具服务：真的注册表，各会话开着的工具分组按 groups（缺省全部），单个工具的开关按 switches（缺省没有）
+  const groups: { enabled: string[]; switches: Record<string, 'on' | 'off'> } = { enabled: ['*'], switches: {} };
+  const registry = makeToolRegistry(app.bind({ logger }).logger.use, () => ({
+    groups: groups.enabled,
+    switches: groups.switches,
+  }));
   host.provide.use(tools, registry);
   await app.plugin(skillSource('zz-pack', { dirs: () => [{ dir: base }] }));
   await registerFromDoc(app, store, skillsPlugin);
@@ -172,6 +175,16 @@ describe('按会话过滤技能', () => {
     groups.enabled = ['*'];
     await only(['*']);
     expect(await activated(group, 'onebot')).toEqual(['alpha', 'beta']);
+  });
+
+  it('单独关了 load_skill 的会话不列技能清单，单独开了的照列', async () => {
+    const { sm, discovery, groups } = await setup();
+    const web = await sm.createSession({}, { createdFrom: 'webui' });
+    groups.switches = { load_skill: 'off' };
+    expect(await discovery(web.id, 'webui')).toBeUndefined();
+    groups.enabled = [];
+    groups.switches = { load_skill: 'on' };
+    expect(String((await discovery(web.id, 'webui'))?.content)).toContain('alpha：alpha 技能');
   });
 
   it('会话没有出生平台时按这次调用的入口平台取平台档：清单与 list_skills 都按它', async () => {

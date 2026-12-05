@@ -607,6 +607,9 @@ const REMOVED: Array<[string, string]> = [
   ['WorkflowService', '编排服务：只有子代理插件自己的工具与工作流页操作编排'],
   // 数据目录里的插件与用户技能、用户写的文件工具同一类，包名统一成 plugin-custom-*
   ['plugin-plugins', '数据目录里的插件，改名 plugin-custom-plugins'],
+  // 会话选的工具由分组与单个工具的开关合成（api-tools 的 ToolSelection），只传分组的旧写法会漏掉开关
+  ['sessionGroups', '工具服务按会话取启用的分组，由 selectionOf（分组与单个工具的开关）取代'],
+  ['enabledGroups', '工具调用上下文里启用的分组，由 selection（分组与单个工具的开关）取代'],
 ];
 
 /** [事件名, 删掉的是什么]：不论引号、反引号都不能再出现 */

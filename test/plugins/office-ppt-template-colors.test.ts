@@ -54,7 +54,7 @@ async function mastersOf(template: string): Promise<MasterProps[]> {
     {} as never,
     {} as never,
   );
-  const ctx = toolContext({ sessionId: 's', enabledGroups: undefined });
+  const ctx = toolContext({ sessionId: 's', selection: undefined });
   // 先建一份不带模板的文稿拿到 pptxgenjs 原型，再在原型上记录母版定义
   const probe = JSON.parse((await tools.ppt_create.handler({ filename: 'probe.pptx' }, ctx)) as string);
   const proto = Object.getPrototypeOf((sessions.require(probe.docId).doc as { pptx: object }).pptx);

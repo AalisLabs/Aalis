@@ -10,6 +10,9 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 //   未指定（或为空）只给通用工具——多人平台上 public 工具的可达性靠这道闸
 //   （docs/concepts/security-model.md），owner 专用平台由平台档显式给 ['*']。
 
+/** 只给分组、没有开关的选法：groups 不写即不给 selection */
+const only = (f?: { groups?: string[] }) => f && { selection: { groups: f.groups ?? [], switches: {} } };
+
 async function withRegistry(
   fn: (names: (f?: { groups?: string[] }) => string[], summaries: (f?: { groups?: string[] }) => string[]) => void,
 ): Promise<void> {
@@ -32,12 +35,12 @@ async function withRegistry(
     fn(
       f =>
         reg
-          .getDefinitions(f)
+          .getDefinitions(only(f))
           .map(d => d.function.name)
           .sort(),
       f =>
         reg
-          .getSummaries(f)
+          .getSummaries(only(f))
           .map(s => s.name)
           .sort(),
     );

@@ -22,6 +22,10 @@ export default defineLocale<Source>()({
   groupsUnset: 'Sessions created on this machine (WebUI, terminal): all groups; other sessions: none',
   groupsAll: 'all groups',
   groupsNone: 'none',
+  switchesLabel: 'Per-tool switches',
+  switchesDescription:
+    'Turn a tool on or off regardless of tool groups: the key is a tool name (all tools with that name) or the name with its hash (only that one), the value is on or off; when both are written, the one with the hash wins',
+  switchesInvalid: 'Values can only be on or off',
   reservedParamTitle: 'Tool {name} was not registered',
   reservedParamDetail:
     'Tool {name} registered by {plugin} has the reserved parameter {param}, which the executor uses for approval reasons. Rename that parameter and re-enable {plugin}',

@@ -44,7 +44,7 @@ it('office 的连接经它的出口', async () => {
   const call = async (name: string, args: Record<string, unknown>) => {
     const tool = registered.get(name);
     if (!tool) throw new Error(`${name} 没有登记`);
-    return String(await tool.handler(args, toolContext({ sessionId: 's', enabledGroups: undefined })));
+    return String(await tool.handler(args, toolContext({ sessionId: 's', selection: undefined })));
   };
 
   const { docId } = JSON.parse(await call('doc_create', { filename: 'a.docx' }));

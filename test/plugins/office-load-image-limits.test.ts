@@ -193,7 +193,7 @@ describe('doc_add_image / ppt_add_image：嵌不进的格式明确报错', () =>
     );
     return out;
   }
-  const ctx = toolContext({ sessionId: 's', enabledGroups: undefined });
+  const ctx = toolContext({ sessionId: 's', selection: undefined });
 
   it('Word：WebP 报不支持，扩展名写错的 JPEG 照常插入', async () => {
     const docx = tools(registerDocxTools);

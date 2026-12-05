@@ -387,7 +387,9 @@ commands.use.command('profile.clear.nuke', '【危险】清空所有用户档案
 >
 > 分组闸：带分组的工具只在这个会话生效的工具分组（plugin-tools 的会话设置 `enabledToolGroups`）列出该组（或 `'*'`）时才暴露；
 > 哪一层都没设时只有在本机（WebUI、终端）建的会话开全部分组，聊天平台的会话（含对端是 owner 的私聊）与内部会话一律不开，多人平台不代开。
-> 工具分组只管这个会话里有没有这类工具，不管谁能用，谁能用由各工具的门槛与确认管：隔离档的群要用文件与命令工具，owner 给它开
+> 单个工具的开关（会话设置 `toolSwitches`）越过分组：单独开的工具分组没开也暴露，单独关的工具不属于分组也不暴露；它与分组
+> 一样只有 owner 能设。
+> 工具分组与开关只管这个会话里有没有这个工具，不管谁能用，谁能用由各工具的门槛与确认管：隔离档的群要用文件与命令工具，owner 给它开
 > `system` 组，开了之后群里谁能用照旧看这些工具的门槛。
 >
 > 房间会话按出生平台与聊天窗口的类型选档（见 [plugin-session-settings](../plugins/plugin-session-settings.md)），
@@ -397,7 +399,7 @@ commands.use.command('profile.clear.nuke', '【危险】清空所有用户档案
 > 房间里成员的话能引导 owner 那一轮写编排、交她审批，批了的编排就用得到分组之外的工具。
 > 房间的平台档不要开 `workflow` 组；开了的话，审批时看清 YAML 里的 `tool` 节点。
 >
-> 分组闸在列举面与执行面是同一判据：`ToolRegistry.execute` 在调用方传了 `enabledGroups` 时不命中即拒，被提示注入的模型
+> 分组闸在列举面与执行面是同一判据：`ToolRegistry.execute` 在调用方传了 `selection`（分组与开关）时没选上即拒，被提示注入的模型
 > 叫出一个本回合没下发给它的名字也执行不了。
 > 分组闸曾有一个旁路：多人平台开了 `session-delegate` 组时，群成员可以用 `delegate_to_session` 把任务派进
 > owner 平台（webui / cli）的会话，目标会话按**它自己的**工具集推理，owner 平台开放的、门槛够得着的带组工具

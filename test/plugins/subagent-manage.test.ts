@@ -159,7 +159,7 @@ describe('subagent_set_setting 经工具注册表与权限守卫', () => {
         await host.tools.use.execute(
           'subagent_set_setting',
           { id: child, key: 'persona', value: '<人设>' },
-          toolRequest({ enabledGroups: ['subagent'], ...ctx }),
+          toolRequest({ selection: { groups: ['subagent'], switches: {} }, ...ctx }),
         )
       ).content;
     const persona = (child: string) => agentFields.reader().get(child).persona;

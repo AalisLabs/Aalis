@@ -13,6 +13,7 @@ import type {
   ToolDefinition,
   ToolExecutionResult,
   ToolGroupInfo,
+  ToolSelection,
   ToolService,
   ToolSummary,
 } from '@aalis/api-tools';
@@ -64,14 +65,15 @@ class FakeToolService implements ToolService {
 
   // 镜像真实注册表的分组语义（plugin-tools/src/tools.ts）：无分组恒可见；带分组只在命中时返回，'*' = 全部；
   // 不传即只给无分组工具。此前替身无视过滤返回全部，掩盖了 ListTools 取不到带分组工具定义的缺陷。
-  getDefinitions(filter?: { groups?: string[] }): ToolDefinition[] {
-    const enabled = new Set(filter?.groups);
+  // 开关不认：MCP 服务端只交空的开关
+  getDefinitions(filter?: { selection?: ToolSelection }): ToolDefinition[] {
+    const enabled = new Set(filter?.selection?.groups);
     return [...this.tools.values()]
       .filter(t => enabled.has('*') || !t.groups?.length || t.groups.some(g => enabled.has(g)))
       .map(t => t.definition);
   }
-  getSummaries(filter?: { groups?: string[] }): ToolSummary[] {
-    const enabled = new Set(filter?.groups);
+  getSummaries(filter?: { selection?: ToolSelection }): ToolSummary[] {
+    const enabled = new Set(filter?.selection?.groups);
     return [...this.tools.values()]
       .filter(t => enabled.has('*') || !t.groups?.length || t.groups.some(g => enabled.has(g)))
       .map(t => ({
@@ -103,8 +105,8 @@ class FakeToolService implements ToolService {
   setExecutionGuard(): void {
     /* noop */
   }
-  sessionGroups(): string[] {
-    return [];
+  selectionOf(): ToolSelection {
+    return { groups: [], switches: {} };
   }
   getGroups(): ToolGroupInfo[] {
     return [...this.groups.values()];

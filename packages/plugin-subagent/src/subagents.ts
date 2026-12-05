@@ -652,15 +652,36 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
         },
       });
       try {
-        // 类型写了工具分组：与本会话此刻生效的取交集，写进子会话这一层（建立的一部分，只收窄，不判门槛）
+        // 类型写了工具分组：与本会话此刻选的取交集，写进子会话这一层（建立的一部分，只收窄，不判门槛）。分组取交集；单独关的照抄；
+        // 单独开的换成它此刻所指的、不属于任何分组或在类型分组里的各条登记的 alias，写原名的也换：同名的登记可能在别的分组，以后
+        // 登记的同名工具也不该跟着开。不属于任何分组的不受类型分组收窄，单独开的照样留下：原名那一项可能关着
         if (type.groups) {
-          const own = tools.use.sessionGroups(parentId, caller.platform);
-          const groups = own.includes('*') ? [...type.groups] : type.groups.filter(group => own.includes(group));
+          const { groups: own, switches } = tools.use.selectionOf(parentId, caller.platform);
+          const typed = type.groups;
+          const groups = own.includes('*') ? [...typed] : typed.filter(group => own.includes(group));
+          const registered = tools.use.getAll();
+          const narrowed: Record<string, 'on' | 'off'> = {};
+          for (const [key, value] of Object.entries(switches)) {
+            if (value === 'off') {
+              narrowed[key] = value;
+              continue;
+            }
+            for (const entry of registered) {
+              const meant = entry.alias === key || (entry.name === key && !Object.hasOwn(switches, entry.alias));
+              if (meant && (!entry.groups?.length || entry.groups.some(group => typed.includes(group)))) {
+                narrowed[entry.alias] = 'on';
+              }
+            }
+          }
           const toolsId = tools.list().find(entry => entry.selected)?.id;
           if (!toolsId) throw new Error('工具服务不在');
           await sessionSettings.use.update(
             { sessionId: child.id },
             { plugin: toolsId, key: 'enabledToolGroups', value: groups },
+          );
+          await sessionSettings.use.update(
+            { sessionId: child.id },
+            { plugin: toolsId, key: 'toolSwitches', value: narrowed },
           );
         }
         if (model) await agent.use.assignModel(child.id, model);

@@ -53,7 +53,7 @@ export interface ToolCallContext {
   userId?: string;
   platform?: string;
   people: TurnPeople; // 这一轮的人，必填；空列表即没有人
-  enabledGroups?: string[];
+  selection?: ToolSelection; // 这个会话选给模型的工具：分组与单个工具的开关
   acceptsImages?: boolean;
   contextWindow?: number; // 这次调用的主模型的上下文窗口（token），agent 工具循环填
   signal?: AbortSignal;
@@ -77,23 +77,24 @@ type ToolCallRequest = Omit<ToolCallContext, 'approveFor'>; // 调用方交给�
 
 ```ts
 register(tool: Omit<RegisteredTool, 'pluginName'>, contextId: string, seat: string): () => void;
-getDefinitions(filter?: { groups?: string[]; sessionId?: string }): ToolDefinition[];
-getSummaries(filter?: { groups?: string[]; sessionId?: string }): ToolSummary[];
+getDefinitions(filter?: { selection?: ToolSelection; sessionId?: string }): ToolDefinition[];
+getSummaries(filter?: { selection?: ToolSelection; sessionId?: string }): ToolSummary[];
 getAll(): Array<{ name; alias; exposed; place?; description; pluginName; policy; groups?; display? }>;
 execute(toolName, args, callCtx: ToolCallRequest): Promise<ToolExecutionResult>;
+selectionOf(sessionId: string, platform?: string): ToolSelection; // 这个会话选给模型的工具
 setExecutionGuard(guard: ExecutionGuard | undefined): void; // 传 undefined 摘掉，退回 fail-closed
 registerGroup(group: Omit<ToolGroupInfo, 'pluginName'>, contextId: string, seat: string): () => void;
 getGroups(): ToolGroupInfo[];
 ```
 
-插件侧不要自己传 `contextId` 与 `seat`（登记方的位次，门面填）。`getDefinitions`/`getSummaries`：**不传 `groups` 时只返回「无分组」的通用工具**；`'*'` 表示全部分组；给了 `sessionId` 另列这个会话的场所里限场所的工具，不给只列处处可见的。名字写露出的：同名的几条都留着，排在后面的露出 `名字_hash`（规则见 [api-tools](../api/api-tools.md#同名场所与让位)）。
+插件侧不要自己传 `contextId` 与 `seat`（登记方的位次，门面填）。`getDefinitions`/`getSummaries`：**不传 `selection` 时只返回「无分组」的通用工具**；给了只列选上的：开关里有这条的 alias 或原名按那一项（alias 的为准），都没有按分组，`'*'` 表示全部分组（见 [api-tools](../api/api-tools.md#会话选的工具)）；给了 `sessionId` 另列这个会话的场所里限场所的工具，不给只列处处可见的。名字写露出的：同名的几条都留着，排在后面的露出 `名字_hash`（规则见 [api-tools](../api/api-tools.md#同名场所与让位)）。
 
-**执行面过同一道闸**：`execute` 在调用方给了 `enabledGroups` 时按同样判据校验。
+**执行面过同一道闸**：`execute` 在调用方给了 `selection` 时按同样判据校验。
 
-工具分组只管这个会话里有没有这类工具，不管谁能用：谁能用看工具的门槛与确认。聊天平台的会话默认一组不开（见
+工具分组与单个工具的开关只管这个会话里有没有这个工具，不管谁能用：谁能用看工具的门槛与确认。聊天平台的会话默认一组不开（见
 [plugin-tools](../plugins/plugin-tools.md)），隔离档的群要用文件与命令工具，owner 给它开 `system` 组。
 
-可见的工具里有可转后台的时，列举与执行连同参考实现自带的四个后台任务工具（`background_list`、`background_output`、`background_wait`、`background_stop`）；`getAll()` 在登记了可转后台的工具时列出它们。
+选上的工具里有可转后台的时，列举与执行连同参考实现自带的四个后台任务工具（它们自己也认开关）（`background_list`、`background_output`、`background_wait`、`background_stop`）；`getAll()` 在登记了可转后台的工具时列出它们。
 
 ### 2.4 绑定门面
 
@@ -169,9 +170,10 @@ export default definePlugin({
 业务句柄 `tools.use` 是活的，选择、缺席与固定同一家的规则见 [选择层与业务层](../core/context.md#选择层与业务层)。可选依赖时按 `present` 降级：
 
 ```ts
-const defs = tools.present ? tools.use.getDefinitions(enabledGroups ? { groups: enabledGroups } : undefined) : [];
+const selection = tools.present ? tools.use.selectionOf(sessionId, platform) : undefined;
+const defs = tools.present ? tools.use.getDefinitions({ selection, sessionId }) : [];
 const result = tools.present
-  ? await tools.use.execute(call.name, call.args, { sessionId, userId, platform, people, enabledGroups })
+  ? await tools.use.execute(call.name, call.args, { sessionId, userId, platform, people, selection })
   : { content: JSON.stringify({ error: 'tools 服务不可用' }) };
 ```
 

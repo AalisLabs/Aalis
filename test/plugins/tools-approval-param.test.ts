@@ -42,7 +42,7 @@ function setup() {
   const tools = new ToolRegistry(
     logger,
     tasks,
-    () => [],
+    () => ({ groups: [], switches: {} }),
     notice => {
       const entry = { notice, cleared: false };
       notices.push(entry);

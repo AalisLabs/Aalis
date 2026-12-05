@@ -132,7 +132,9 @@ async function start({
   apps.push(app);
   const bound = app.bind({ hooks, sessionSettings, logger, tools });
   const sm = host.sessionManager.use;
-  const registry = makeToolRegistry(bound.logger.use, () => ['*'], { placeOf: id => sm.placeOf(id).key });
+  const registry = makeToolRegistry(bound.logger.use, () => ({ groups: ['*'], switches: {} }), {
+    placeOf: id => sm.placeOf(id).key,
+  });
   /** 登记进来的声明：键是名字接场所键 */
   const specs = new Map<string, Spec>();
   const register = registry.register.bind(registry);
@@ -204,7 +206,7 @@ async function start({
     (card ?? []).flatMap(each => (each.ok && each.ask ? [String(each.ask)] : []));
   /** 这个会话看得见的工具名（露出的写法） */
   const visible = (sessionId: string) =>
-    registry.getDefinitions({ groups: ['*'], sessionId }).map(d => d.function.name);
+    registry.getDefinitions({ selection: { groups: ['*'], switches: {} }, sessionId }).map(d => d.function.name);
   return {
     app,
     sm,

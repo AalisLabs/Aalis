@@ -1294,6 +1294,14 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-webui-client：时间线的结局加「被打断」，最近一轮被打断、没在跑时下面写原因与「继续」；会话列表与房间组的状态加被打断（写原因，需要处理的颜色，房间组里露出），「后台」标签里子会话的状态同样加上。
 - @aalis/cli：新的本地指令 `/continue`，对当前会话发 `turn/resume`；聊天区给被打断的一轮写一行，它是最近一轮、没在跑时写怎么接着做；`/resume` 列出的会话加「被打断」；参数不对时的用法与帮助页按三条指令各写一行。
 
+### 单个工具的开关
+
+- @aalis/api-tools（破坏性）：新增 `ToolSwitches`（键写工具名或 `名字_hash`，值 `on` 或 `off`）与 `ToolSelection`（`groups` 与 `switches`，一个会话选给模型的工具）。`ToolService.sessionGroups` 换成 `selectionOf(sessionId, platform)`，交 `ToolSelection`；`getDefinitions`、`getSummaries` 的过滤 `groups` 换成 `selection`；`ToolCallContext.enabledGroups` 换成 `selection`。一条登记选上与否：开关里有它的 `名字_hash` 按那一项，否则有原名按那一项，都没有按分组。第三方工具注册表要实现 `selectionOf`，调用方要传 `selection`。
+- @aalis/plugin-tools：新增按会话字段 `toolSwitches`（单个工具的开关，默认空表，收在「高级」里，只有 owner 能改），越过工具分组开或关一个工具；列举、执行闸与近似名建议按分组与开关一起判，四个后台任务工具也认开关。
+- @aalis/plugin-agent、@aalis/plugin-tool-search、@aalis/plugin-skills：按会话选的工具取清单、过闸、搜索与判 `load_skill` 看不看得见；单独关了 `load_skill` 的会话不列技能。
+- @aalis/plugin-subagent：类型写了工具分组时，父会话单独关的工具照抄进子会话，单独开的只留不属于任何分组或在类型分组里的那几条（写成 `名字_hash`）。
+- @aalis/plugin-mcp-server：暴露面照旧只看自己的配置，不认会话的开关。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

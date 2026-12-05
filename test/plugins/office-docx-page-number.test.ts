@@ -32,7 +32,7 @@ async function saveWithFooter(meta: Record<string, unknown>): Promise<string> {
     {} as never,
     'Aalis',
   );
-  const ctx = toolContext({ sessionId: 's', enabledGroups: undefined });
+  const ctx = toolContext({ sessionId: 's', selection: undefined });
   const { docId } = JSON.parse((await tools.doc_create.handler({ filename: 'a.docx' }, ctx)) as string);
   await tools.doc_add_paragraph.handler({ docId, text: '正文' }, ctx);
   await tools.doc_set_header_footer.handler({ docId, ...meta }, ctx);

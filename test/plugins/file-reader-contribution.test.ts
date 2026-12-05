@@ -1623,10 +1623,11 @@ describe('plugin-file-reader: 读与删按附件地址', () => {
     const fx = await setup();
     try {
       const toolService = await fx.tools();
-      const names = (filter?: { groups: string[] }) => toolService.getDefinitions(filter).map(d => d.function.name);
+      const names = (groups?: string[]) =>
+        toolService.getDefinitions(groups && { selection: { groups, switches: {} } }).map(d => d.function.name);
       expect(names()).toEqual(expect.arrayContaining(['read_uploaded_file', 'list_uploaded_files']));
       expect(names()).not.toContain('delete_uploaded_file');
-      expect(names({ groups: ['file-reader'] })).toContain('delete_uploaded_file');
+      expect(names(['file-reader'])).toContain('delete_uploaded_file');
       expect(toSource(toolService.getGroups().find(g => g.name === 'file-reader'))).toMatchObject({
         label: '删除上传的文件',
         description: '删除用户上传的文件',

@@ -58,7 +58,7 @@ plugins:
 
 ## 安全边界
 
-- **`ListTools` 与 `CallTool` 共用同一个暴露判定**（处处可见 + 门槛不高于 `maxLevel` + toolGroups 白名单）：client 按工具名直接调用未暴露的工具时，返回错误 `工具不可用或未暴露: <工具名>`。toolGroups 非空时，未归入任何分组的工具不会暴露。MCP 的调用不在任何项目工作区里，只限某个场所的工具不暴露。工具名写露出的：同名的几条里排在后面的写 `名字_hash`（见 [api-tools](../api/api-tools.md#同名场所与让位)），调用按露出的名字或这个写法都认。
+- **`ListTools` 与 `CallTool` 共用同一个暴露判定**（处处可见 + 门槛不高于 `maxLevel` + toolGroups 白名单）：client 按工具名直接调用未暴露的工具时，返回错误 `工具不可用或未暴露: <工具名>`。toolGroups 非空时，未归入任何分组的工具不会暴露。MCP 的调用不在任何项目工作区里，只限某个场所的工具不暴露。暴露面只由这里的配置管，不看哪个会话的工具分组与单个工具的开关；要在所有入口都禁掉一个工具，用权限插件的全局禁用（`deniedCapabilities`）。工具名写露出的：同名的几条里排在后面的写 `名字_hash`（见 [api-tools](../api/api-tools.md#同名场所与让位)），调用按露出的名字或这个写法都认。
 - 工具执行仍经 `ToolService.execute`。若加载了 [plugin-authority](plugin-authority.md)，其注入的 ExecutionGuard（权限守卫）同样生效：MCP 调用以 platform `mcp`、userId `mcp-client` 身份参与等级裁决，因此暴露了的工具门槛高于这个身份的等级时仍被拒；这些调用不在由入站消息驱动的回合里，出不了审批卡：要确认的直接被拒。
 - 每个请求都要带 `Authorization: Bearer <token>`，否则回 401，带 `WWW-Authenticate: Bearer`（令牌不对时加 `error="invalid_token"`），不建会话，也不挤掉已经连上的客户端。这是静态 Bearer 令牌，不是 MCP 规范的 OAuth 授权：只会走 OAuth、配不了请求头的客户端连不上，会以 OAuth 发现或注册失败报错。
 - 令牌之前，主机名与来源先由网络服务在入站时核对，不过的不交给本插件，带着对的令牌也一样：`Host` 的主机名要是 IP 地址、`localhost`、监听地址或网络服务「入站」的主机白名单里的一项，否则回 421；带 `Origin` 的改状态请求（`POST /messages`）要与 `Host` 同源，否则回 403；两种回应的正文是纯文本。MCP 客户端不带 `Origin`，按 IP 或 `localhost` 连照常；经域名或反向代理连时，把主机名加进主机白名单。

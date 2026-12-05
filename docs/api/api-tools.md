@@ -23,11 +23,12 @@
 ```ts
 interface ToolService {
   register(tool: Omit<RegisteredTool, 'pluginName'>, contextId: string, seat: string): () => void;
-  getDefinitions(filter?: { groups?: string[]; sessionId?: string }): ToolDefinition[];
-  getSummaries(filter?: { groups?: string[]; sessionId?: string }): ToolSummary[];
+  getDefinitions(filter?: { selection?: ToolSelection; sessionId?: string }): ToolDefinition[];
+  getSummaries(filter?: { selection?: ToolSelection; sessionId?: string }): ToolSummary[];
   // 每条登记（含露出 alias 的），按工具表的次序；policy 已按 UNDECLARED_POLICY 补上，不含 owner 的覆盖
   getAll(): Array<{ name; alias; exposed; place?; description; pluginName; policy; groups?; display?; lookup? }>;
   execute(toolName: string, args: Record<string, unknown>, callCtx: ToolCallRequest): Promise<ToolExecutionResult>;
+  selectionOf(sessionId: string, platform?: string): ToolSelection;
   setExecutionGuard(guard: ExecutionGuard | undefined): void;
   registerGroup(group: Omit<ToolGroupInfo, 'pluginName'>, contextId: string, seat: string): () => void;
   getGroups(): ToolGroupInfo[];
@@ -43,7 +44,7 @@ interface ToolService {
 - 处处可见的登记在全部处处可见的登记里算，限场所的（`place`）在处处可见的加同一场所的登记里算；同名第一条露出原名，其余露出 alias。
 - alias 是只指这一条的写法：`名字_hash`，由 api-authority 的 `hashedName(name, source)` 算，source 是登记方的实例 id，限场所的另接 `\0` 与场所键。重启、重新登记后不变；alias 永远指那一条，用着原名的那条也能按 alias 调用与配置。
 - 露出的名字与会话开了哪些分组无关；排前的那条撤回后，下一条在下一次取清单时回原名。
-- `getDefinitions`、`getSummaries` 给了 `sessionId` 列处处可见的与这个会话的场所的（子会话取根会话的场所），不给只列处处可见的；名字写露出的。`execute` 在调用所在会话看得见的登记里按露出的名字或 alias 找。`getAll` 列每条登记，带 `alias`、`exposed` 与 `place`。
+- `getDefinitions`、`getSummaries` 给了 `sessionId` 列处处可见的与这个会话的场所的（子会话取根会话的场所），不给只列处处可见的；给了 `selection` 只列选上的（见下文「会话选的工具」），不给只列不属于任何分组的；名字写露出的。`execute` 在调用所在会话看得见的登记里按露出的名字或 alias 找。`getAll` 列每条登记，带 `alias`、`exposed` 与 `place`。
 - 两条同名登记的 alias 相同（两个 source 的 hash 撞上）时，按这个写法只找得到其中一条：执行先按露出的名字找，再按 alias 找，两条都以 alias 露出时找到排在前面的那条。执行器告警点名两方。
 
 `setExecutionGuard` 注入执行守卫；传 `undefined` 摘掉，需要更高等级或确认的工具退回 fail-closed。plugin-authority 激活时注入、停用时摘掉。经审批放行的调用，交给处理函数的与转后台登记的都是调用方交来的上下文，它派生的（结束通知、子任务、定时任务的创建者）带这一轮的人，不换成批的人。
@@ -126,7 +127,7 @@ interface ToolCallContext {
   userId?: string;                                  // 物理发言者（会话语义）：这一轮各条输入的发言者相同时是他
   platform?: string;                                // 会话所属平台
   people: TurnPeople;                               // 这一轮的人（api-authority），必填；空列表即没有人
-  enabledGroups?: string[];                         // 当前会话启用的工具分组
+  selection?: ToolSelection;                        // 这个会话选给模型的工具（分组与单个工具的开关）
   acceptsImages?: boolean;                          // 这次调用的主模型能亲眼看图
   contextWindow?: number;                           // 这次调用的主模型的上下文窗口（token）
   signal?: AbortSignal;                             // 调用方回合的中止信号
@@ -164,16 +165,26 @@ type ToolCallRequest = Omit<ToolCallContext, 'approveFor' | 'escape'>;
 
 `contextWindow` 是这次调用的主模型的上下文窗口（token，模型服务登记的 `contextLength`），按窗口比例定量的工具据它算（如技能插件的已加载技能总量上限）。第一方 agent 的工具循环填；mcp-server、workflow 等不在模型回合里的调用方没有。
 
-## 会话启用的工具分组
+## 会话选的工具
 
 ```ts
+/** 单个工具的开关：键写工具名（管所有叫这个名字的登记）或 alias（只管那一条），两项都写了时 alias 的为准 */
+type ToolSwitches = Readonly<Record<string, 'on' | 'off'>>;
+
+interface ToolSelection {
+  readonly groups: readonly string[];   // 启用的分组，'*' 为全部分组
+  readonly switches: ToolSwitches;
+}
+
 interface ToolService {
-  /** 这个会话启用的工具分组（'*' 为全部分组）；platform 是入口平台，只对没有出生平台的会话起作用。空列表即只给不属于任何分组的工具 */
-  sessionGroups(sessionId: string, platform?: string): string[];
+  /** 这个会话选给模型的工具；platform 是入口平台，只对没有出生平台的会话起作用 */
+  selectionOf(sessionId: string, platform?: string): ToolSelection;
 }
 ```
 
-工具分组是 [plugin-tools](../plugins/plugin-tools.md) 的可按会话覆盖的字段 `enabledToolGroups`（没有作者默认，哪一层都没设时，在本机（WebUI、终端）建的会话开全部分组，别的会话不开），提供者经 `sessionGroups` 交出这个会话的生效值，第三方工具注册表要实现它。agent 按它填 `ToolCallContext.enabledGroups`。
+一条登记选上与否：开关里有它的 alias 按那一项，否则有它的原名按那一项（`on` 选上，`off` 不选）；都没有时按分组：不属于任何分组的总选上，带分组的命中 `groups` 里的一个（或 `groups` 有 `'*'`）时选上。开关越过分组：单独开的工具分组没开也选上，单独关的工具不属于分组也不选。四个后台任务工具在选上的工具里有可转后台的时才选上，它们自己也认开关。
+
+分组与开关是 [plugin-tools](../plugins/plugin-tools.md) 的可按会话覆盖的字段 `enabledToolGroups` 与 `toolSwitches`（分组没有作者默认，哪一层都没设时，在本机（WebUI、终端）建的会话开全部分组，别的会话不开；开关默认是空表），提供者经 `selectionOf` 交出这个会话的生效值，第三方工具注册表要实现它。agent 按它取给模型的清单，并填进 `ToolCallContext.selection`：`execute` 在调用方给了 `selection` 时只执行选上的，没选上的与不存在的回同一句「未找到」；不给时不过这道闸（mcp-server、编排的 tool 节点）。两项放在一个对象里一起交：只传分组的调用方会漏掉开关，单独关掉的工具就又够得着了。
 
 分组经 `registerGroup` 登记：
 

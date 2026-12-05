@@ -112,7 +112,7 @@ async function boot(opts: BootOptions = {}) {
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, services, contributions, logger, hooks, commands });
-  const registry = makeToolRegistry(host.logger.use, () => ['*']);
+  const registry = makeToolRegistry(host.logger.use, () => ({ groups: ['*'], switches: {} }));
   host.provide.use(tools, registry);
   host.provide.use(sessionManager, {
     placeOf: (id: string) => ({ kind: 'workspace', key: opts.places?.[id] ?? 'workspace:default' }),

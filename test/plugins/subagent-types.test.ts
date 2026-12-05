@@ -133,6 +133,66 @@ describe('按类型建子代理', () => {
     expect(groupsOf(await create({}))).toEqual(['web', 'system']);
   });
 
+  it('单个工具的开关：类型写了分组时，单独关的照抄；单独开的只留在类型分组里的登记，写成各条的 alias；类型没写分组时与父会话相同', async () => {
+    const entry = (name: string, alias: string, groups?: string[]) =>
+      ({
+        name,
+        alias,
+        exposed: name,
+        groups,
+        description: '',
+        pluginName: 'zz-p',
+        policy: { level: 0, confirm: false },
+      }) as const;
+    const listed = [
+      entry('zz_fetch', 'zz_fetch_0001', ['web']),
+      entry('zz_shell', 'zz_shell_0002', ['system']),
+      entry('zz_twin', 'zz_twin_0003', ['browser']),
+      entry('zz_twin', 'zz_twin_0004', ['system']),
+      entry('zz_twin', 'zz_twin_0005', ['web']),
+    ];
+    const { hub, create } = await setup({ files: { 'types/coder.md': CODER }, listed });
+    // 只指一条的 off 写在原名那一项之前：展开原名时不能盖掉它
+    const switches = {
+      zz_twin_0005: 'off',
+      zz_fetch: 'on',
+      zz_shell: 'on',
+      zz_twin: 'on',
+      zz_gone: 'on',
+      zz_off: 'off',
+    };
+    await hub.admin.update({ sessionId: ROOM }, { plugin: 'zz-tools', key: 'toolSwitches', value: switches });
+    const switchesOf = (id: string) => hub.fieldsOf.tools().get(id).toolSwitches;
+
+    expect(switchesOf(await create({ type: 'coder' }))).toEqual({
+      zz_fetch_0001: 'on',
+      zz_twin_0003: 'on',
+      zz_twin_0005: 'off',
+      zz_off: 'off',
+    });
+    expect(switchesOf(await create({}))).toEqual(switches);
+  });
+
+  it('单个工具的开关：不属于任何分组的登记不受类型分组收窄，原名关、其中一条单独开时子会话照样看得见那一条', async () => {
+    const entry = (alias: string) =>
+      ({
+        name: 'zz_solo',
+        alias,
+        exposed: 'zz_solo',
+        description: '',
+        pluginName: 'zz-p',
+        policy: { level: 0, confirm: false },
+      }) as const;
+    const { hub, create } = await setup({
+      files: { 'types/coder.md': CODER },
+      listed: [entry('zz_solo_0006'), entry('zz_solo_0007')],
+    });
+    const switches = { zz_solo: 'off', zz_solo_0007: 'on' };
+    await hub.admin.update({ sessionId: ROOM }, { plugin: 'zz-tools', key: 'toolSwitches', value: switches });
+
+    expect(hub.fieldsOf.tools().get(await create({ type: 'coder' })).toolSwitches).toEqual(switches);
+  });
+
   it('模型：类型写了的用它，没写的用父会话的子代理模型，都没有时不指定；指定在送出任务之前', async () => {
     const { hub, create } = await setup({ files: { 'types/coder.md': CODER } });
     const modelOf = (id: string) => hub.fieldsOf.agent().get(id).llm;

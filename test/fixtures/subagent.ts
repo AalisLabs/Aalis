@@ -7,7 +7,7 @@ import { type ConfigDocument, ownHostConfig } from '../../packages/api-host-conf
 import { type ReachService, reach } from '../../packages/api-reach/src/index.js';
 import { type SessionFieldReader, sessionFields } from '../../packages/api-session-settings/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import type { RegisteredTool, ToolCallRequest } from '../../packages/api-tools/src/index.js';
+import type { RegisteredTool, ToolCallRequest, ToolService, ToolSwitches } from '../../packages/api-tools/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { config, definePlugin, optional, type PluginDefinition, provide } from '../../packages/core/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
@@ -22,7 +22,8 @@ import { type RequestDraft, toolContext } from './tool-call.js';
 // ════════════════════════════════════════════════════════════
 // 子代理插件的测试台：真的会话管理与会话设置（startSettings）装上子代理插件。
 // - zz-tools 是工具服务的替身：记下登记的工具（含权限声明），按名字调处理器，经它执行的（编排的 tool 节点）记在 executed 里；
-//   与工具插件一样声明按会话字段「工具分组」（enabledToolGroups），会话启用的分组按它读，没设时全开；
+//   与工具插件一样声明按会话字段「工具分组」（enabledToolGroups，没设时全开）与「单个工具的开关」（toolSwitches），会话选的工具
+//   按它们读；getAll 只列 listed 给的登记；
 // - zz-agent 是 agent 的替身：与 agent 一样声明 SCHEMA 那几项，assignModel 经自己的读取器写本会话层（可让它抛错），记下 abort，
 //   idle 由用例放行；clearing 直接跑清理；
 // - zz-gateway 是网关的替身：收下送达，等用例让它落定：执行完它开的那一轮（在送达它的那次调用的异步上下文里跑，与 agent 一样），
@@ -42,6 +43,12 @@ const TOOLS_SCHEMA = defineConfig({
     label: '工具分组',
     allowCustom: true,
     session: { appliesTo: ALL, prominence: 'common', unset: '<全开>' },
+  },
+  toolSwitches: {
+    type: 'map',
+    label: '单个工具的开关',
+    default: {},
+    session: { appliesTo: ALL, prominence: 'advanced' },
   },
 });
 
@@ -66,6 +73,8 @@ export interface SubagentHubOptions {
   uris?: Record<string, string>;
   /** 触及服务 */
   reach?: ReachService;
+  /** 工具服务替身的 getAll 列的登记 */
+  listed?: ReturnType<ToolService['getAll']>;
 }
 
 /** 提供触及服务的插件 */
@@ -90,7 +99,11 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
           return () => void registered.delete(tool.definition.function.name);
         },
         registerGroup: () => () => {},
-        sessionGroups: (sessionId: string) => reader.get(sessionId).enabledToolGroups ?? ['*'],
+        selectionOf: (sessionId: string) => {
+          const values = reader.get(sessionId);
+          return { groups: values.enabledToolGroups ?? ['*'], switches: values.toolSwitches as ToolSwitches };
+        },
+        getAll: () => opts.listed ?? [],
         async execute(name: string, args: Record<string, unknown>, request: ToolCallRequest) {
           executed.push({ name, args, request });
           const tool = registered.get(name);

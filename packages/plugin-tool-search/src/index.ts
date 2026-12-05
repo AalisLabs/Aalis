@@ -382,10 +382,10 @@ function registerToolSearch({ tools, hooks, logger, config }: Caps): void {
       if (!tools.present) return JSON.stringify({ error: '工具服务当前不可用，请稍后重试' });
       const service = tools.use;
 
-      // 使用与当前平台一致的分组过滤，只列这个会话看得见的（限场所的工具在它的场所里才有）
-      const filter = { ...(callCtx.enabledGroups && { groups: callCtx.enabledGroups }), sessionId: callCtx.sessionId };
+      // 按这个会话选的工具过滤，只列这个会话看得见的（限场所的工具在它的场所里才有）
+      const filter = { ...(callCtx.selection && { selection: callCtx.selection }), sessionId: callCtx.sessionId };
       const summaries = service.getSummaries(filter);
-      const enabled = callCtx.enabledGroups ?? [];
+      const enabled = callCtx.selection?.groups ?? [];
       const groups = service.getGroups().filter(group => enabled.includes('*') || enabled.includes(group.name));
       const allResults = searchTools(summaries, query, groups);
       const paged = allResults.slice(offset, offset + effectiveLimit);
@@ -458,10 +458,11 @@ function registerToolSearch({ tools, hooks, logger, config }: Caps): void {
       extractDiscoveredTools(data.messages, maxDiscoveredKeep),
     );
 
-    // 本轮工具已由 agent 按 enabledToolGroups 过滤；仅取这些名字的摘要。
+    // 本轮工具已由 agent 按会话选的工具过滤；摘要只取说明、分组与 direct，给模型的以 allDefs 为准。
     const otherToolNames = allDefs.map(d => d.function.name).filter(n => n !== SEARCH_TOOL_NAME);
     const service = tools.present ? tools.use : undefined;
-    const summaries = service?.getSummaries({ groups: ['*'], sessionId: data.sessionId }) ?? [];
+    const summaries =
+      service?.getSummaries({ selection: { groups: ['*'], switches: {} }, sessionId: data.sessionId }) ?? [];
     const catalog = showToolNames ? capabilityCatalog(allDefs, summaries, service?.getGroups() ?? []) : undefined;
     const searchDef = buildSearchToolDef(catalog);
     // 直出的：配置里的名单，加上登记时声明了 direct 的

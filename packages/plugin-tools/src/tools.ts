@@ -17,6 +17,7 @@ import {
   type ToolDefinition,
   type ToolExecutionResult,
   type ToolGroupInfo,
+  type ToolSelection,
   type ToolService,
   type ToolSummary,
   takenBackgroundParams,
@@ -32,6 +33,20 @@ import { t } from './texts.js';
 /** 工具的权限声明：没写的按 2 级、要确认 */
 function policyOf(tool: Pick<RegisteredTool, 'policy'>): OperationPolicy {
   return tool.policy ?? UNDECLARED_POLICY;
+}
+
+/** 调用方没给 selection 时的选法：只有不属于任何分组的工具 */
+const UNGROUPED: ToolSelection = { groups: [], switches: {} };
+
+/**
+ * 一条登记在这份选择里选上没有（见 ToolSelection）：开关里有它的 alias 按那一项，否则有原名按那一项，都没有按分组。列举面与执行面
+ * 共用这一个判据。开关只认自有键：工具名可能与对象原型上的键同名（如 constructor）
+ */
+function isSelected({ tool, alias }: Pick<Entry, 'tool' | 'alias'>, { groups, switches }: ToolSelection): boolean {
+  const key = Object.hasOwn(switches, alias) ? alias : tool.definition.function.name;
+  if (Object.hasOwn(switches, key)) return switches[key] === 'on';
+  if (!tool.groups?.length) return true;
+  return groups.includes('*') || tool.groups.some(group => groups.includes(group));
 }
 
 /** 按声明可能要人批：门槛高于默认等级，或声明了确认 */
@@ -164,7 +179,8 @@ class SeatTable<T> {
  * - register() 返回退订，退订按条目身份，由绑定门面在激活撤回时调用
  * - 通过 setExecutionGuard() 注入统一权限/安全检查钩子：处理函数之前过；声明了 scoped 的在处理函数交取用判定（approveFor）时过
  *
- * 声明了 background 的工具由执行器转后台（见 background.ts）；四个后台任务工具只在可见的工具里有可转后台的时才可见。
+ * 声明了 background 的工具由执行器转后台（见 background.ts）；四个后台任务工具只在选上的工具里有可转后台的时才可见，它们自己也认
+ * 开关。
  */
 export class ToolRegistry implements ToolService {
   private readonly tools = new SeatTable<Entry>();
@@ -179,8 +195,8 @@ export class ToolRegistry implements ToolService {
   constructor(
     logger: Logger,
     tasks: BackgroundTasks,
-    /** 这个会话启用的工具分组：插件按会话读「工具分组」 */
-    readonly sessionGroups: (sessionId: string, platform?: string) => string[],
+    /** 这个会话选的工具：插件按会话读「工具分组」与「单个工具的开关」 */
+    readonly selectionOf: (sessionId: string, platform?: string) => ToolSelection,
     /** 发一条「需要处理」的提示：参数表里有保留参数、登记没生效的工具，露出 alias 的同名工具 */
     private readonly notify: (notice: Notice) => NoticeHandle,
     /** 会话的场所键（子会话取根会话的）；取不到时为 undefined，限场所的登记在它里面一条都不出现 */
@@ -353,7 +369,7 @@ export class ToolRegistry implements ToolService {
 
   // ---- 查询 ----
 
-  getDefinitions(filter?: { groups?: string[]; sessionId?: string }): ToolDefinition[] {
+  getDefinitions(filter?: { selection?: ToolSelection; sessionId?: string }): ToolDefinition[] {
     return this.filtered(filter).map(({ entry: { definition }, exposed }) =>
       exposed === definition.function.name
         ? definition
@@ -361,7 +377,7 @@ export class ToolRegistry implements ToolService {
     );
   }
 
-  getSummaries(filter?: { groups?: string[]; sessionId?: string }): ToolSummary[] {
+  getSummaries(filter?: { selection?: ToolSelection; sessionId?: string }): ToolSummary[] {
     return this.filtered(filter).map(({ entry: { tool: t }, exposed }) => ({
       name: exposed,
       description: t.definition.function.description,
@@ -371,25 +387,15 @@ export class ToolRegistry implements ToolService {
   }
 
   /**
-   * 某工具是否对「这组已启用分组」可见。列举面与执行面共用同一判据。
-   *
-   * 无分组的通用工具恒可见；`'*'` 放开全部分组。
+   * 这个会话看得见的登记里选上的（{@link isSelected}）。没给 selection 即只给不属于任何分组的工具——多人平台上 public 工具的可达性
+   * 靠这道闸（docs/concepts/security-model.md）；分组哪一层都没设时给什么见插件入口的 unsetGroups。选上的工具里有可转后台的，
+   * 才连同四个后台任务工具里选上的
    */
-  private groupAllowed(tool: { groups?: readonly string[] }, groups: readonly string[]): boolean {
-    if (!tool.groups?.length) return true;
-    if (groups.includes('*')) return true;
-    return tool.groups.some(g => groups.includes(g));
-  }
-
-  /**
-   * 这个会话看得见的登记再按分组过滤：无分组的通用工具恒可见；带分组的只在命中 `groups` 时可见，`'*'` 表示全部分组。
-   * 未指定（或为空）即只给通用工具——多人平台上 public 工具的可达性靠这道闸
-   * （docs/concepts/security-model.md）；哪一层都没设时给什么见插件入口的 unsetGroups。
-   * 可见的工具里有可转后台的，才连同四个后台任务工具
-   */
-  private filtered(filter?: { groups?: string[]; sessionId?: string }): Exposure[] {
-    const visible = this.visible(filter?.sessionId).filter(e => this.groupAllowed(e.entry.tool, filter?.groups ?? []));
-    return visible.some(e => e.entry.yieldSeconds !== undefined) ? [...visible, ...this.taskExposures()] : visible;
+  private filtered(filter?: { selection?: ToolSelection; sessionId?: string }): Exposure[] {
+    const selection = filter?.selection ?? UNGROUPED;
+    const chosen = this.visible(filter?.sessionId).filter(e => isSelected(e.entry, selection));
+    if (!chosen.some(e => e.entry.yieldSeconds !== undefined)) return chosen;
+    return [...chosen, ...this.taskExposures().filter(e => isSelected(e.entry, selection))];
   }
 
   /** 四个后台任务工具露出原名 */
@@ -397,12 +403,15 @@ export class ToolRegistry implements ToolService {
     return [...this.taskTools.values()].map(entry => ({ entry, exposed: entry.definition.function.name }));
   }
 
-  /** 后台任务工具：执行面与列举面同一判据；调用方没给 enabledGroups 时不过分组闸，看得见的登记里有可转后台的即可用 */
-  private taskTool(name: string, groups: readonly string[] | undefined, visible: Exposure[]): Entry | undefined {
+  /**
+   * 后台任务工具：看得见的登记里有选上的可转后台的才找得到，与列举面同一判据；它自己选上没有由执行闸判。调用方没给 selection 时
+   * 不过这道闸，看得见的登记里有可转后台的即可
+   */
+  private taskTool(name: string, selection: ToolSelection | undefined, visible: Exposure[]): Entry | undefined {
     const entry = this.taskTools.get(name);
     if (!entry) return undefined;
     const available = visible.some(
-      ({ entry: e }) => e.yieldSeconds !== undefined && (!groups || this.groupAllowed(e.tool, groups)),
+      ({ entry: e }) => e.yieldSeconds !== undefined && (!selection || isSelected(e, selection)),
     );
     return available ? entry : undefined;
   }
@@ -444,13 +453,13 @@ export class ToolRegistry implements ToolService {
   }
 
   /** 工具名未命中时，按下划线分词的 token 交集 + 子串关系给出近似建议（最多 3 个），只在调用所在会话看得见的登记里找 */
-  private suggestToolNames(query: string, enabledGroups: readonly string[] | undefined, visible: Exposure[]): string[] {
+  private suggestToolNames(query: string, selection: ToolSelection | undefined, visible: Exposure[]): string[] {
     const q = query.toLowerCase();
     const qTokens = new Set(q.split(/[_\s-]+/).filter(Boolean));
     const scored: Array<{ name: string; score: number }> = [];
     for (const { entry, exposed: name } of visible) {
-      // 不把本会话未暴露分组的工具名建议回模型：那等于替它把闸外的名字念一遍
-      if (enabledGroups && !this.groupAllowed(entry.tool, enabledGroups)) continue;
+      // 不把本会话没选上的工具名建议回模型：那等于替它把闸外的名字念一遍
+      if (selection && !isSelected(entry, selection)) continue;
       const n = name.toLowerCase();
       let score = 0;
       if (n.includes(q) || q.includes(n)) score += 2;
@@ -472,23 +481,20 @@ export class ToolRegistry implements ToolService {
     const visible = this.visible(callCtx.sessionId);
     const entry =
       (visible.find(e => e.exposed === toolName) ?? visible.find(e => e.entry.alias === toolName))?.entry ??
-      this.taskTool(toolName, callCtx.enabledGroups, visible);
+      this.taskTool(toolName, callCtx.selection, visible);
     if (!entry) {
       // LLM 常臆造工具名（如把 send_attachment 叫成 send_image）。给出近似名建议，
       // 让模型本轮直接纠正调用，而不是再花一轮 search_tools 找正确名字。
-      const suggestions = this.suggestToolNames(toolName, callCtx.enabledGroups, visible);
+      const suggestions = this.suggestToolNames(toolName, callCtx.selection, visible);
       const hint = suggestions.length > 0 ? `，你是否想用：${suggestions.join(' / ')}` : '';
       return failure(`工具 "${toolName}" 未找到${hint}`);
     }
     const { tool } = entry;
 
-    // 分组闸：此前只在列举面（filtered）生效，execute 按名直调完全不校验。被提示注入的
-    // 模型可以叫出一个本回合没下发给它的名字（安全模型把 LLM 输出列为不可信），于是
-    // onebot 群会话里未暴露分组的工具照样被执行——而「不在 enabledGroups 里故不可达」
-    // 正是 http_request 等 public 破坏性工具在多人平台上的前提判据。
-    // 只在调用方显式给出 enabledGroups 时生效：mcp-server 与编排的 tool 节点不传该字段，
-    // 各自另有暴露面控制，行为不变。
-    if (callCtx.enabledGroups && !this.groupAllowed(tool, callCtx.enabledGroups)) {
+    // 执行闸：与列举面（filtered）同一判据。被提示注入的模型可以叫出一个本回合没下发给它的名字（安全模型把 LLM 输出列为
+    // 不可信）；「没选上故不可达」正是 http_request 等 public 破坏性工具在多人平台上的前提判据，单独关掉的工具也靠它。
+    // 只在调用方给出 selection 时生效：mcp-server 与编排的 tool 节点不给，各自另有暴露面控制。
+    if (callCtx.selection && !isSelected(entry, callCtx.selection)) {
       // 与「未找到」同形：不向闸外的调用者确认该工具存在
       return failure(`工具 "${toolName}" 未找到`);
     }

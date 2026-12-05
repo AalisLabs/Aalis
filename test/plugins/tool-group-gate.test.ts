@@ -6,7 +6,7 @@ import { makeToolRegistry } from '../fixtures/tool-registry.js';
 // ════════════════════════════════════════════════════════════
 // 分组闸此前只在列举面（getDefinitions/getSummaries）生效，execute 按名直调完全不校验。
 // 被提示注入的模型可以叫出一个本回合没下发给它的名字（安全模型把 LLM 输出列为不可信），
-// 于是 onebot 群会话里未暴露分组的工具照样执行——而「不在 enabledGroups 里故不可达」
+// 于是 onebot 群会话里未暴露分组的工具照样执行——而「会话没选上故不可达」
 // 正是按平台收住分组工具（如 system 分组的 http_request）的前提判据。
 // ════════════════════════════════════════════════════════════
 
@@ -66,18 +66,18 @@ function setup(): Probe {
   return { reg, ran: () => ran };
 }
 
-const callCtx = (enabledGroups?: string[]) => ({
+const callCtx = (groups?: string[]) => ({
   sessionId: 'onebot:group:1',
   platform: 'onebot',
   userId: 'anon',
-  ...(enabledGroups ? { enabledGroups } : {}),
+  ...(groups ? { selection: { groups, switches: {} } } : {}),
 });
 
 describe('工具分组闸在执行面同样生效', () => {
   it('未暴露该分组时按名直调被拒，handler 不执行', async () => {
     const { reg, ran } = setup();
     expect(
-      reg.getDefinitions({ groups: [] }).map(d => d.function.name),
+      reg.getDefinitions({ selection: { groups: [], switches: {} } }).map(d => d.function.name),
       '列举面本就看不到',
     ).toEqual(['probe_plain']);
 
@@ -99,7 +99,7 @@ describe('工具分组闸在执行面同样生效', () => {
     expect(ran()).toBe(true);
   });
 
-  it('调用方不传 enabledGroups（mcp-server / workflow）时行为不变', async () => {
+  it('调用方不传 selection（mcp-server / workflow）时行为不变', async () => {
     const { reg, ran } = setup();
     await reg.execute('probe_grouped', {}, callCtx() as never);
     expect(ran(), '它们各自另有暴露面控制，不应被这道闸误伤').toBe(true);

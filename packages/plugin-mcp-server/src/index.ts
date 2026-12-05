@@ -232,11 +232,13 @@ export function buildMcpServer(
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     const filtered = tools.getAll().filter(isExposed);
 
-    // 需要拿 definition 才能给出 parameters。分组过滤默认只回无分组工具，所以要把本次暴露集合自身的
+    // 需要拿 definition 才能给出 parameters。不给 selection 时只回无分组工具，所以要把本次暴露集合自身的
     // 组名传回去——不写 '*' 是为了不依赖注册表版本：旧版把 '*' 当字面组名，带分组工具的 inputSchema
-    // 会静默塌成空对象。暴露与否已由 isExposed 裁决，这里只为查 parameters。定义与列出的名字都是露出的
+    // 会静默塌成空对象。暴露与否已由 isExposed 裁决，这里只为查 parameters，不按会话的开关。定义与列出的名字都是露出的
     const groups = [...new Set(filtered.flatMap(t => t.groups ?? []))];
-    const defMap = new Map(tools.getDefinitions({ groups }).map(d => [d.function.name, d]));
+    const defMap = new Map(
+      tools.getDefinitions({ selection: { groups, switches: {} } }).map(d => [d.function.name, d]),
+    );
 
     return {
       tools: filtered.map(t => {

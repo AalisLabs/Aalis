@@ -84,7 +84,7 @@ async function sentLimit(name: string, args: Record<string, unknown>): Promise<s
   );
   const tool = registered.get(name);
   if (!tool) throw new Error(`${name} 未注册`);
-  await tool.handler({ ...REQUIRED_ARGS[name], ...args }, toolContext({ sessionId: 's', enabledGroups: undefined }));
+  await tool.handler({ ...REQUIRED_ARGS[name], ...args }, toolContext({ sessionId: 's', selection: undefined }));
   expect(urls, name).toHaveLength(1);
   return new URL(urls[0]).searchParams.get('limit');
 }
@@ -140,7 +140,7 @@ describe('OKX 分页查询返回给模型的条数跟随 limit', () => {
     if (!tool) throw new Error(`${name} 未注册`);
     const out = await tool.handler(
       { ...REQUIRED[name], ...args },
-      toolContext({ sessionId: 's', enabledGroups: undefined }),
+      toolContext({ sessionId: 's', selection: undefined }),
     );
     return JSON.parse(out as string) as unknown[];
   }

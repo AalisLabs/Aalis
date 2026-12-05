@@ -1121,7 +1121,11 @@ describe('能停下一轮的', () => {
     );
     // 没装权限插件：放行这一次调用（只看等待，不看权限）
     s.host.tools.use.setExecutionGuard(async () => ({ ok: true }));
-    const request = toolRequest({ sessionId: WEBUI.sessionId, platform: 'webui', enabledGroups: ['subagent'] });
+    const request = toolRequest({
+      sessionId: WEBUI.sessionId,
+      platform: 'webui',
+      selection: { groups: ['subagent'], switches: {} },
+    });
     await s.host.tools.use.execute('session_send', { to: child, message: '<话>' }, request);
     await stopInTool(s, 'subagent_wait');
     held.resolve();

@@ -200,7 +200,7 @@ describe('经工具注册表与权限守卫', () => {
         await host.tools.use.execute(
           name,
           args,
-          toolRequest({ enabledGroups: ['subagent'], sessionId: ROOM, ...who, inbound: {} }),
+          toolRequest({ selection: { groups: ['subagent'], switches: {} }, sessionId: ROOM, ...who, inbound: {} }),
         )
       ).content;
     return { web, run };

@@ -4,7 +4,7 @@ import { ownHostConfig } from '@aalis/api-host-config';
 import { rootSessionOf, sessionManager } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
-import { backgroundTasks, tools } from '@aalis/api-tools';
+import { backgroundTasks, type ToolSwitches, tools } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
 import { config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
@@ -45,6 +45,18 @@ const configSchema = defineConfig({
     allowCustom: true,
     session: { prominence: 'common', order: 30, unset: t('groupsUnset') },
   },
+  // 按会话字段：单个工具的开关，越过分组开或关一个工具；只有 owner 能改
+  toolSwitches: {
+    type: 'map',
+    label: t('switchesLabel'),
+    description: t('switchesDescription'),
+    default: {},
+    validate: value =>
+      Object.values(value as Record<string, string>).every(v => v === 'on' || v === 'off')
+        ? undefined
+        : t('switchesInvalid'),
+    session: { prominence: 'advanced' },
+  },
 });
 
 export default definePlugin({
@@ -59,7 +71,7 @@ export default definePlugin({
     events,
     lifecycle,
     config,
-    /** 按会话读「工具分组」。必需：不在时各会话取插件配置里的值，比某个会话设的宽，破坏性工具就够得着了 */
+    /** 按会话读「工具分组」与「单个工具的开关」。必需：不在时各会话取插件配置里的值，比某个会话设的宽，破坏性工具就够得着了 */
     sessionFields,
     /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
     document: optional(ownHostConfig),
@@ -114,14 +126,20 @@ export default definePlugin({
       void tasks.restore(store.own);
     });
 
-    const sessionGroups = (sessionId: string, platform?: string) =>
-      fields.get(sessionId, { platform }).enabledToolGroups ?? unsetGroups(sessionId);
+    const selectionOf = (sessionId: string, platform?: string) => {
+      const values = fields.get(sessionId, { platform });
+      // 开关的取值经字段的 validate 判过：每一层不是 on、off 的整份按没设处理
+      return {
+        groups: values.enabledToolGroups ?? unsetGroups(sessionId),
+        switches: values.toolSwitches as ToolSwitches,
+      };
+    };
     // 限场所的工具按会话的场所出现；会话管理缺席时取不到场所，限场所的一条都不出现
     const placeOf = (sessionId: string) =>
       caps.sessionManager.present ? caps.sessionManager.use.placeOf(sessionId).key : undefined;
     caps.provide.use(
       tools,
-      new ToolRegistry(logger.use, tasks, sessionGroups, notice => caps.webui.use.notify(notice), placeOf),
+      new ToolRegistry(logger.use, tasks, selectionOf, notice => caps.webui.use.notify(notice), placeOf),
     );
     caps.provide.use(backgroundTasks, tasks);
   },

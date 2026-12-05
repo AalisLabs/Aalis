@@ -1,5 +1,6 @@
 // 本插件自己的原文字典：显示名与后台任务的配置项，宿主写的后台任务中断原因与结束通知给人看的那句，按会话字段「工具分组」的
-// 称呼、说明、没设时的含义与此刻实际在用的值的称呼，登记没生效与同名工具的「需要处理」
+// 称呼、说明、没设时的含义与此刻实际在用的值的称呼，「单个工具的开关」的称呼、说明与取值不对时的原因，登记没生效与同名工具的
+// 「需要处理」
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -22,6 +23,10 @@ const SOURCE = {
   groupsUnset: '在本机（WebUI、终端）建的会话：全部分组；别的会话：不开',
   groupsAll: '全部分组',
   groupsNone: '不开',
+  switchesLabel: '单个工具的开关',
+  switchesDescription:
+    '越过工具分组开或关一个工具：键写工具名（管所有叫这个名字的工具）或名字加 hash（只管那一个），值写 on 或 off；两种都写了时名字加 hash 的为准',
+  switchesInvalid: '值只能是 on 或 off',
   reservedParamTitle: '工具 {name} 没有登记上',
   reservedParamDetail:
     '{plugin} 登记的工具 {name} 的参数表里有保留参数 {param}，它是执行器写审批原因用的。改掉这个参数名再重新启用 {plugin}',

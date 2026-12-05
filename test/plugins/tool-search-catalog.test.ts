@@ -73,7 +73,7 @@ async function world(showToolNames = true, firstGroupTools = 0, maxSearchResults
   async function visible(groups: string[]) {
     const data: HookContextMap['agent:llm:before'] = {
       messages: [],
-      tools: service.getDefinitions({ groups }),
+      tools: service.getDefinitions({ selection: { groups, switches: {} } }),
       acceptsImages: false,
       sessionId: 'room-1',
     };
@@ -84,7 +84,7 @@ async function world(showToolNames = true, firstGroupTools = 0, maxSearchResults
     const response = await service.execute(
       'search_tools',
       { query, ...options },
-      toolRequest({ sessionId: 'room-1', enabledGroups: groups }),
+      toolRequest({ sessionId: 'room-1', selection: { groups, switches: {} } }),
     );
     return JSON.parse(response.content) as Record<string, unknown> & {
       tools: Array<{ name: string }>;
@@ -109,6 +109,20 @@ describe('search_tools 可用能力目录', () => {
     expect((await h.search('画布创作', ['canvas'])).tools.map(tool => tool.name)).toContain('canvas_task');
     expect((await h.search('账单结算', ['canvas'])).tools).toEqual([]);
     expect((await h.search('私密管理', ['canvas'])).tools).toEqual([]);
+  });
+
+  it('按会话选的工具搜：单独关掉的搜不到，分组没开、单独开的搜得到并带参数表', async () => {
+    const h = await world();
+    const run = async (query: string, switches: Record<string, 'on' | 'off'>, groups: string[] = []) => {
+      const request = toolRequest({ sessionId: 'room-1', selection: { groups, switches } });
+      const response = await h.service.execute('search_tools', { query }, request);
+      return (JSON.parse(response.content) as { tools: Array<{ name: string; parameters?: unknown }> }).tools;
+    };
+    expect(await run('结清账单', { billing_settle: 'on' })).toEqual([
+      expect.objectContaining({ name: 'billing_settle', parameters: expect.objectContaining({ type: 'object' }) }),
+    ]);
+    expect((await run('通用帮助', { helper: 'off' }, ['*'])).map(tool => tool.name)).not.toContain('helper');
+    expect((await run('通用帮助', {}, ['*'])).map(tool => tool.name)).toContain('helper');
   });
 
   it('分组名是文字对象：目录与搜索按它的原文', async () => {
@@ -312,14 +326,14 @@ describe('限场所的工具', () => {
       const response = await service.execute(
         'search_tools',
         { query: '项目里的查询' },
-        toolRequest({ sessionId, enabledGroups: ['*'] }),
+        toolRequest({ sessionId, selection: { groups: ['*'], switches: {} } }),
       );
       return (JSON.parse(response.content) as { tools: Array<{ name: string }> }).tools.map(tool => tool.name);
     };
     const shown = async (sessionId: string) => {
       const data: HookContextMap['agent:llm:before'] = {
         messages: [],
-        tools: service.getDefinitions({ groups: ['*'], sessionId }),
+        tools: service.getDefinitions({ selection: { groups: ['*'], switches: {} }, sessionId }),
         acceptsImages: false,
         sessionId,
       };

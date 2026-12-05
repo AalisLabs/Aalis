@@ -70,9 +70,9 @@ export default definePlugin({
 
 ## 工作方式
 
-1. Discovery：`discoveryEnabled` 开启时，通过 `agent:prompt` 贡献点（knowledge 锚位）向 system prompt 注入技能清单：一行说明加上这个会话能用的技能，每个一行「露出的名字：描述」，描述照技能写的原样，不设预算。能用的技能是会话看得见 `load_skill`（工具服务在、这个会话启用的工具分组里有它）时它启用、看得见的技能（处处可见的与场所是这个会话的）；看不见、没有工具服务、一个都没启用或组装时没有会话时不注入。技能增删改在下一次组装生效
+1. Discovery：`discoveryEnabled` 开启时，通过 `agent:prompt` 贡献点（knowledge 锚位）向 system prompt 注入技能清单：一行说明加上这个会话能用的技能，每个一行「露出的名字：描述」，描述照技能写的原样，不设预算。能用的技能是会话看得见 `load_skill`（工具服务在、这个会话选的工具里有它：分组开着且没单独关，或单独开了）时它启用、看得见的技能（处处可见的与场所是这个会话的）；看不见、没有工具服务、一个都没启用或组装时没有会话时不注入。技能增删改在下一次组装生效
 2. Activation：模型调用 `load_skill(name)`
-3. Execution：`discoveryEnabled` 开启时，已激活技能的 SKILL.md 正文与附属资源清单（写技能文件夹的真实路径，`scripts/` 下的提示可用 `exec` 执行）经 `agent:prompt` 贡献注入该会话后续的模型调用，agent 按指令使用 scripts/references；关闭时不注入激活正文。只注入这个会话能用的技能（与清单同一判据）：加载之后在这个会话停用了它、或关了技能的工具分组的不注入，再启用时照常
+3. Execution：`discoveryEnabled` 开启时，已激活技能的 SKILL.md 正文与附属资源清单（写技能文件夹的真实路径，`scripts/` 下的提示可用 `exec` 执行）经 `agent:prompt` 贡献注入该会话后续的模型调用，agent 按指令使用 scripts/references；关闭时不注入激活正文。只注入这个会话能用的技能（与清单同一判据）：加载之后在这个会话停用了它、或关了技能的工具分组、单独关了 `load_skill` 的不注入，再启用时照常
 
 各会话已激活的技能按 alias 记在这次激活里：本插件重启（改它的配置）后，会话要重新激活技能。
 

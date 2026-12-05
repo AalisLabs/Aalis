@@ -50,7 +50,7 @@ async function savedCreator(displayName?: string): Promise<string | undefined> {
   const call = async (name: string, args: Record<string, unknown>) => {
     const tool = registered.get(name);
     if (!tool) throw new Error(`${name} 没有登记`);
-    return (await tool.handler(args, toolContext({ sessionId: 's', enabledGroups: undefined }))) as string;
+    return (await tool.handler(args, toolContext({ sessionId: 's', selection: undefined }))) as string;
   };
   const { docId } = JSON.parse(await call('doc_create', { filename: 'a.docx' }));
   await call('doc_save', { docId });

@@ -19,7 +19,7 @@ async function calculus(args: Record<string, unknown>): Promise<Record<string, u
     }),
   );
   if (!tool) throw new Error('math_calculus 未注册');
-  const out = await tool.handler(args, toolContext({ sessionId: 's', enabledGroups: undefined }));
+  const out = await tool.handler(args, toolContext({ sessionId: 's', selection: undefined }));
   return JSON.parse(out as string);
 }
 

@@ -141,7 +141,7 @@ async function setup({ registry = true }: { registry?: boolean } = {}) {
         sessionId,
         platform: 'webui',
         userId: 'console',
-        enabledGroups: [],
+        selection: { groups: [], switches: {} },
         inbound: {},
         turnId: `zz-turn-${calls}`,
         callId: `zz-call-${calls}`,

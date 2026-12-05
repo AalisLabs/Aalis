@@ -35,6 +35,7 @@ import {
   type ToolCallRequest,
   type ToolDefinition,
   type ToolExecutionResult,
+  type ToolSelection,
   tools as toolsService,
 } from '@aalis/api-tools';
 import {
@@ -875,13 +876,13 @@ class DefaultAgent implements AgentService {
       const messages = built.messages;
       /** 会话历史的条数：这一轮开头的活跃条数（含没发给模型的），加本回合追加的工具调用、结果与插进来的输入 */
       let historyMessages = built.historyMessages;
-      // 这个会话启用的工具分组：工具注册表按会话读它的设置，不在时没有工具
-      const enabledGroups = this.caps.tools.present ? this.caps.tools.use.sessionGroups(sessionId, platform) : [];
-      this.logger.debug(`工具分组: platform=${platform}, enabledGroups=${JSON.stringify(enabledGroups)}`);
+      // 这个会话选的工具：工具注册表按会话读它的设置，不在时没有工具
+      const selection: ToolSelection = this.caps.tools.present
+        ? this.caps.tools.use.selectionOf(sessionId, platform)
+        : { groups: [], switches: {} };
+      this.logger.debug(`选的工具: platform=${platform}, selection=${JSON.stringify(selection)}`);
       const tools =
-        reportOnly || !this.caps.tools.present
-          ? []
-          : this.caps.tools.use.getDefinitions({ groups: enabledGroups, sessionId });
+        reportOnly || !this.caps.tools.present ? [] : this.caps.tools.use.getDefinitions({ selection, sessionId });
       /**
        * 一批工具调用的上下文，按这批开始那一刻已送进模型的输入构造：会话、发言者、这一轮的人与入站回合由 originTurnOf 拼（字段语义
        * 见它与 ToolCallContext）；入站回合只有这里填，工具据此正向区分真人消息与内部注入。叠进来的人从下一批起算，已执行的不追溯。
@@ -889,8 +890,8 @@ class DefaultAgent implements AgentService {
        */
       const toolContext = (): ToolCallRequest => ({
         ...originTurnOf(inputs.map(input => input.message) as [IncomingMessage, ...IncomingMessage[]]),
-        // 恒为数组：没开分组时是 []（列举面本就等价于「只给无分组工具」），让执行面的分组闸总是生效
-        enabledGroups,
+        // 恒给：执行闸与列举面同一份选择，叫出没下发的名字也执行不了
+        selection,
         // 为 true 时本循环把 ToolExecutionResult.images 挂到 tool 消息交给主模型（出口由 prepareLLMMessages 编码）
         acceptsImages,
         // 回合中止信号：等审批期间这一轮被停下时，还没执行的工具不再执行
@@ -2490,7 +2491,7 @@ function run(caps: Caps): void {
       // 再跑 agent:llm:before（工具搜索层过滤等拦截职责），使快照贴近实际送入 LLM 的形态
       const tools = caps.tools.present
         ? caps.tools.use.getDefinitions({
-            groups: caps.tools.use.sessionGroups(data.sessionId, platform),
+            selection: caps.tools.use.selectionOf(data.sessionId, platform),
             sessionId: data.sessionId,
           })
         : [];

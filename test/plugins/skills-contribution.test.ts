@@ -73,7 +73,11 @@ async function setup(config: Record<string, unknown> = {}, opts: SetupOptions = 
   await registerHubs(app);
   const host = app.bind({ provide, services, contributions, logger, hooks });
   // 工具服务是真的注册表：会话看不看得见 load_skill 按它与各会话启用的分组判
-  const registry = makeToolRegistry(host.logger.use, opts.groups ?? (() => ['skills']));
+  const groupsOf = opts.groups ?? (() => ['skills']);
+  const registry = makeToolRegistry(host.logger.use, (sessionId, platform) => ({
+    groups: groupsOf(sessionId, platform),
+    switches: {},
+  }));
   if (!opts.noTools) host.provide.use(tools, registry);
   // skills 的必需依赖：会话设置的替身
   await app.plugins.register(sessionValuesPlugin(opts.values ?? {}), {});
@@ -360,7 +364,7 @@ describe('plugin-skills: agent:prompt 贡献', () => {
 
   it('load_skill 登记成直接给模型的工具（工具多时不被折进搜索）', async () => {
     const { app } = await setup();
-    const summaries = app.bind({ tools }).tools.use.getSummaries({ groups: ['*'] });
+    const summaries = app.bind({ tools }).tools.use.getSummaries({ selection: { groups: ['*'], switches: {} } });
     expect(summaries.find(s => s.name === 'load_skill')?.direct).toBe(true);
     expect(summaries.filter(s => s.direct).map(s => s.name)).toEqual(['load_skill']);
   });

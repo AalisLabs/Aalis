@@ -25,12 +25,12 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 //      全部路由到发起者平台；
 //   3. 不带 people 时这一轮的人就是物理发言者（匿名不发明身份）。
 // 同一条工具循环另钉分组闸执行面：会话没配工具分组、工具注册表配置里也没开时
-// callCtx.enabledGroups 为 []，模型按名直调有分组的工具也不执行。
+// callCtx.selection 的分组为 []，模型按名直调有分组的工具也不执行；单独关掉的工具同样不下发、不执行。
 // ════════════════════════════════════════════════════════════
 
 async function runTurn(
   incoming: IncomingMessage,
-  probe: { groups?: string[]; recorder?: ChatModelRequest[] } = {},
+  probe: { groups?: string[]; recorder?: ChatModelRequest[]; toolsConfig?: Record<string, unknown> } = {},
 ): Promise<ToolCallContext | undefined> {
   const app = new App({ logLevel: 'error' });
   await registerHubs(app);
@@ -42,7 +42,7 @@ async function runTurn(
   await app.plugin(
     createMockLLMPlugin({ responses: [toolCallResponse, { content: 'done' }], recorder: probe.recorder }),
   );
-  await app.plugin(toolsPlugin, {});
+  await app.plugin(toolsPlugin, probe.toolsConfig ?? {});
   await app.plugin(memoryInMemoryPlugin);
   await app.plugin(sessionManagerPlugin);
   await app.plugin(sessionSettingsPlugin);
@@ -116,5 +116,18 @@ describe('分组闸：平台档没配分组时执行面仍按「只给无分组�
     const toolMsg = recorder[1]?.messages.find(m => m.role === 'tool');
     expect(toolMsg, '工具回合须真的走到执行面并回灌结果').toBeDefined();
     expect(String(toolMsg?.content)).toContain('未找到');
+  });
+});
+
+describe('单个工具的开关：开轮时按会话的开关给清单，执行面同一份', () => {
+  it('单独关掉的工具不在下发的清单里，模型按名叫出也不执行', async () => {
+    const recorder: ChatModelRequest[] = [];
+    const callCtx = await runTurn(
+      { content: 'hi', sessionId: 's1', platform: 'test', userId: 'u1', sessionType: 'private' },
+      { recorder, toolsConfig: { toolSwitches: { probe_ctx: 'off' } } },
+    );
+    expect(callCtx).toBeUndefined();
+    expect(recorder[0]?.tools?.map(tool => tool.function.name) ?? []).not.toContain('probe_ctx');
+    expect(String(recorder[1]?.messages.find(m => m.role === 'tool')?.content)).toContain('未找到');
   });
 });

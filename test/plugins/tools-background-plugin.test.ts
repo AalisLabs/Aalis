@@ -91,7 +91,7 @@ async function start(config: Record<string, unknown> = {}, opts: { storage?: Sto
         sessionId: SESSION,
         platform: 'webui',
         userId: 'console',
-        enabledGroups: [],
+        selection: { groups: [], switches: {} },
         inbound: {},
         turnId: `zz-turn-${seq}`,
         callId: `zz-call-${seq}`,
@@ -231,7 +231,7 @@ describe('plugin-tools 的转后台接线', () => {
         sessionId: SESSION,
         platform: 'webui',
         userId: 'console',
-        enabledGroups: [],
+        selection: { groups: [], switches: {} },
         inbound: {},
         turnId: 'zz-turn-kept',
         callId: 'zz-call-kept',
@@ -270,7 +270,13 @@ describe('plugin-tools 的转后台接线', () => {
     const result = await registry.execute(
       'zz_kept',
       {},
-      toolRequest({ sessionId: SESSION, platform: 'webui', userId: 'console', enabledGroups: [], inbound: {} }),
+      toolRequest({
+        sessionId: SESSION,
+        platform: 'webui',
+        userId: 'console',
+        selection: { groups: [], switches: {} },
+        inbound: {},
+      }),
     );
     expect(JSON.parse(result.content)).toEqual({ error: expect.stringContaining('停用') });
     expect(ran).toEqual([]);
