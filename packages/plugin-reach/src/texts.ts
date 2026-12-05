@@ -60,7 +60,7 @@ const SOURCE = {
   dirAddDescription: '给当前会话所在的工作区或聊天窗口加一个附加目录。那里的会话共用这一份',
   dirRmDescription:
     '从当前会话所在的工作区或聊天窗口去掉一个附加目录。那里的会话共用这一份，都不再有它；目录照 /dir status 列出的写法写',
-  dirArgument: '目录：绝对路径，或 ~ 开头的写法。是一个词，名字里带空白时整个加引号',
+  dirArgument: '目录：绝对路径，或 ~ 开头的写法。指令名后面的整段就是目录（去掉首尾空白），不拆词、不认引号',
   dirsListed: '主目录：{home}\n附加目录：\n{extra, lines}',
   dirsListedNone: '主目录：{home}\n附加目录：无',
   dirAdded: '已添加附加目录 {path}',

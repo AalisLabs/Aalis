@@ -43,7 +43,7 @@ import { defaultLanding, landingEntryProblem, landingRules } from './landing.js'
 import { loginEnvs } from './process-env.js';
 import { SWEEP_EVERY_MS, sessionTmpOf, sweepSessionTmp } from './session-tmp.js';
 import { t } from './texts.js';
-import { checkWorkDir, dirWord, expandDir, overlapRefusal, sameDir } from './work-dir.js';
+import { checkWorkDir, expandDir, overlapRefusal, sameDir } from './work-dir.js';
 
 // ════════════════════════════════════════════════════════════
 // plugin-reach —— 触及服务（契约见 @aalis/api-reach）
@@ -543,18 +543,16 @@ async function run(caps: Caps): Promise<void> {
   });
 
   // 看与增删附加目录：在哪个会话里敲，看与改的是它所在场所（工作区或聊天窗口）的那一份，同一个场所里的会话共用。门槛由
-  // 执行守卫按声明判（看 2 级起，增删只限 owner），这里不另判
+  // 执行守卫按声明判（看 2 级起，增删只限 owner），这里不另判。目录是指令名之后的整段原文（raw 参数）：路径里的空白、引号
+  // 与反斜杠都是名字的一部分，列出的写法照抄回去就是同一个目录
   const cmds = caps.commands.use;
   cmds.command('dir', t('dirDescription'));
   cmds.command('dir.status', t('dirStatusDescription'), { policy: { level: 2, confirm: false } }).action(argv => {
     const { home, extraRoots } = dirsOf(argv.session.sessionId);
-    const word = (dir: string) => dirWord(dir, lists.platform);
-    return extraRoots.length > 0
-      ? t('dirsListed', { home: word(home), extra: extraRoots.map(word) })
-      : t('dirsListedNone', { home: word(home) });
+    return extraRoots.length > 0 ? t('dirsListed', { home, extra: extraRoots }) : t('dirsListedNone', { home });
   });
   cmds
-    .command('dir.add <path>', t('dirAddDescription'), { policy: { level: 'owner', confirm: false } })
+    .command('dir.add <path:raw>', t('dirAddDescription'), { policy: { level: 'owner', confirm: false } })
     .argument('path', t('dirArgument'))
     .action(async (argv, given) => {
       const { sessionId } = argv.session;
@@ -566,7 +564,7 @@ async function run(caps: Caps): Promise<void> {
       return 'refusal' in check ? check.refusal : t('dirAdded', { path: check.path });
     });
   cmds
-    .command('dir.rm <path>', t('dirRmDescription'), { policy: { level: 'owner', confirm: false } })
+    .command('dir.rm <path:raw>', t('dirRmDescription'), { policy: { level: 'owner', confirm: false } })
     .argument('path', t('dirArgument'))
     .action(async (argv, given) => {
       // 找不到根会话的没有附加目录

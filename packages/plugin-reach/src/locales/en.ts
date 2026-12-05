@@ -68,7 +68,7 @@ export default defineLocale<Source>()({
   dirRmDescription:
     'Remove a shared extra directory. It goes from the workspace or chat window this session is in, for every session there; write the path as /dir status lists it',
   dirArgument:
-    'Directory: an absolute path, or a path starting with ~. It is one word: quote the whole path when a name has whitespace',
+    'Directory: an absolute path, or a path starting with ~. Everything after the command name is the path (leading and trailing whitespace removed), taken as is: not split into words, quotes not interpreted',
   dirsListed: 'Home directory: {home}\nExtra directories:\n{extra, lines}',
   dirsListedNone: 'Home directory: {home}\nExtra directories: none',
   dirAdded: 'Added extra directory {path}',

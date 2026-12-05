@@ -5,9 +5,7 @@ import { authority } from '../../packages/api-authority/src/index.js';
 import { commands } from '../../packages/api-commands/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
-import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
-import { dirWord } from '../../packages/plugin-reach/src/work-dir.js';
 import {
   dir,
   OWNER_QQ,
@@ -19,7 +17,6 @@ import {
   removeDirs,
   startReach,
 } from '../fixtures/reach-host.js';
-import { ref } from '../fixtures/service-ref.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -383,36 +380,42 @@ describe('/dir rm', () => {
     expect(extraOf(webui)).toEqual([a]);
   });
 
-  it('名字里带空格的目录：目录是一个词，加了引号才是整个名字；不加时多出来的词报错、什么都不变；列出来的写法带引号，照它去得掉', async () => {
-    const spaced = dir(join(dirs.base, 'code', 'my proj'));
+  it('目录是指令名之后的整段（去掉首尾空白），不拆词、不认引号：名字里带空格、撇号的绝对路径与 ~ 开头的写法加得进，列出的是原样的写法，照它删得掉', async () => {
+    const spaced = dir(join(dirs.base, 'code', 'my  proj'));
+    const quoted = dir(join(dirs.base, 'code', "it's"));
+    const homeSpaced = dir(join(dirs.user, 'my notes'));
     dir(join(dirs.base, 'code', 'my'));
-    const { sm, run, extraOf } = await start();
+    const { paths, sm, run, extraOf } = await start();
     const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
-    expect(await run(OWNER_TURN, webui, `dir add ${spaced}`)).toBe(
-      '未知子指令或多余参数：proj。输入 /help dir add 查看用法。',
+    expect(await run(OWNER_TURN, webui, `dir add   ${spaced}  `)).toBe(`已添加附加目录 ${spaced}`);
+    expect(await run(OWNER_TURN, webui, `dir add ${quoted}`)).toBe(`已添加附加目录 ${quoted}`);
+    expect(await run(OWNER_TURN, webui, 'dir.add ~/my notes')).toBe(`已添加附加目录 ${homeSpaced}`);
+    expect(await run(OWNER_TURN, webui, `dir add "${spaced}"`)).toBe(`只收绝对路径或 ~ 开头的写法："${spaced}"`);
+    expect(extraOf(webui)).toEqual([spaced, quoted, homeSpaced]);
+    expect(await run(OWNER_TURN, webui, 'dir status')).toBe(
+      `主目录：${paths.workspace}\n附加目录：\n${spaced}\n${quoted}\n${homeSpaced}`,
     );
-    expect(extraOf(webui)).toBeUndefined();
-    expect(await run(OWNER_TURN, webui, `dir add "${spaced}"`)).toBe(`已添加附加目录 ${spaced}`);
-    expect(extraOf(webui)).toEqual([spaced]);
 
-    const listed = (await run(OWNER_TURN, webui, 'dir status')).split('\n').at(-1);
-    expect(listed).toBe(dirWord(spaced, process.platform));
-    expect(await run(OWNER_TURN, webui, `dir rm ${spaced}`)).toBe(
-      '未知子指令或多余参数：proj。输入 /help dir rm 查看用法。',
-    );
-    expect(extraOf(webui)).toEqual([spaced]);
-    expect(await run(OWNER_TURN, webui, `dir rm ${listed}`)).toBe(`已移除附加目录 ${spaced}`);
+    expect(await run(OWNER_TURN, webui, `dir rm ${spaced}`)).toBe(`已移除附加目录 ${spaced}`);
+    expect(await run(OWNER_TURN, webui, `dir.rm ${quoted} `)).toBe(`已移除附加目录 ${quoted}`);
+    expect(await run(OWNER_TURN, webui, 'dir rm ~/my notes')).toBe(`已移除附加目录 ${homeSpaced}`);
     expect(extraOf(webui)).toBeUndefined();
   });
 
-  it('主目录的名字里带空格：列出来的主目录同样带引号，照它敲读得回同一个目录', async () => {
+  it('没给目录：照旧报缺参数，什么都不变', async () => {
+    const { sm, run, extraOf } = await start();
+    const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
+    expect(await run(OWNER_TURN, webui, 'dir add   ')).toBe('缺少必填参数：path');
+    expect(await run(OWNER_TURN, webui, 'dir rm')).toBe('缺少必填参数：path');
+    expect(extraOf(webui)).toBeUndefined();
+  });
+
+  it('主目录的名字里带空格：列出的是原样的写法', async () => {
     const spaced = dir(join(dirs.base, 'code', 'my proj'));
     const { sm, run } = await start();
     const { workspace } = sm.addWorkspace(spaced);
     const inside = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui', workspace: workspace.id })).id;
-    const [home] = (await run(OWNER_TURN, inside, 'dir status')).split('\n');
-    expect(home).toBe(`主目录：${dirWord(spaced, process.platform)}`);
-    expect(await run(OWNER_TURN, inside, `dir rm ${home.slice('主目录：'.length)}`)).toBe(`附加目录里没有 ${spaced}`);
+    expect(await run(OWNER_TURN, inside, 'dir status')).toBe(`主目录：${spaced}\n附加目录：无`);
   });
 
   it('附加目录是场所里的会话共用的：一个会话里加的，同一个工作区的另一个会话列得出、去得掉', async () => {
@@ -434,35 +437,6 @@ describe('/dir rm', () => {
     await run(OWNER_TURN, project, `dir add ${extra}`);
     expect(await run(OWNER_TURN, child, `dir rm ${extra}`)).toBe(`已移除附加目录 ${extra}`);
     expect(extraOf(project)).toBeUndefined();
-  });
-});
-
-describe('列出目录时的写法：照这台机器的分词规则，读回来是原来那一个词', () => {
-  const logger: never = { child: () => logger } as never;
-  const readBack = (form: string, windows: boolean) =>
-    new CommandRegistry(logger, ref(), ref(), windows).parseCommand(`/x ${form}`);
-
-  it.each<[dir: string, form: string]>([
-    ['/a/b-c_d.e', '/a/b-c_d.e'],
-    ['/a/two  spaces ', `'/a/two  spaces '`],
-    ['/a/tab\tx', `'/a/tab\tx'`],
-    ["/a/it's", String.raw`'/a/it'\''s'`],
-    ['/a/q"q', `'/a/q"q'`],
-    ['/a/back\\slash', `'/a/back\\slash'`],
-  ])('macOS、Linux：%j 写成 %s', (dir, form) => {
-    expect(dirWord(dir, 'darwin')).toBe(form);
-    expect(dirWord(dir, 'linux')).toBe(form);
-    expect(readBack(form, false)).toEqual({ name: 'x', args: [dir], raw: `/x ${form}` });
-  });
-
-  it.each<[dir: string, form: string]>([
-    ['C:\\proj\\x', 'C:\\proj\\x'],
-    ["C:\\it's", "C:\\it's"],
-    ['C:\\My Files\\x', '"C:\\My Files\\x"'],
-    ['C:\\My Files\\', '"C:\\My Files\\\\"'],
-  ])('Windows：%j 写成 %s', (dir, form) => {
-    expect(dirWord(dir, 'win32')).toBe(form);
-    expect(readBack(form, true)).toEqual({ name: 'x', args: [dir], raw: `/x ${form}` });
   });
 });
 
