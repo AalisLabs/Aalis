@@ -1,8 +1,8 @@
 // ----- 页面 -----
 //
 // 页面默认声明式，需要自绘时用插件前端。声明式页面只交声明：组件与它们的数据源、动作与它们的处理函数在 definePage 里
-// 一次给出，返回形状按组件种类推出；样式、窄屏变形、确认框与输入表单都由宿主统一画。组件只有表格、关系图、键值、文字、
-// 按钮组五样，另有标签页这一种排法。插件前端是插件包里的一份静态网页，在宿主画的隔离框架里运行，只放在插件页面与
+// 一次给出，返回形状按组件种类推出；样式、窄屏变形、确认框与输入表单都由宿主统一画。组件只有表格、键值、文字、
+// 按钮组四样，另有标签页这一种排法。插件前端是插件包里的一份静态网页，在宿主画的隔离框架里运行，只放在插件页面与
 // 会话面板，经消息通道调这一页声明过的数据源与动作（frame.ts）。
 // 界面经 REST 取页面的声明（函数去掉，见 PageView）、取数、调动作；路由与返回形状见 rest.ts。
 // 给人看的文字（标题、标签、说明、单元格、结果与提示）可以交 schema-i18n 的文字对象，webui-server 按读者语言渲染后再发；
@@ -97,22 +97,6 @@ export interface InfoItem {
   kind?: Exclude<CellKind, 'image' | 'file'>;
 }
 
-/** 关系图的分类色：1 到 6 对应 `--color-chart-1` 到 `-6`，随主题变，不收颜色值 */
-export type ChartTone = 1 | 2 | 3 | 4 | 5 | 6;
-
-/** 关系图里的一类节点或边：取色与图例 */
-export interface GraphKind {
-  kind: string;
-  label: string | TextRef;
-  tone: ChartTone;
-}
-
-/** 关系图的数据：节点 id 唯一，边的两端都是节点 id */
-export interface GraphData {
-  nodes: Array<{ id: string; label: string | TextRef; kind?: string }>;
-  edges: Array<{ source: string; target: string; label?: string | TextRef; kind?: string }>;
-}
-
 // ----- 组件 -----
 
 /** 页面最外层与标签里的数据源只收上下文 */
@@ -120,7 +104,7 @@ export interface DataArgs<C> {
   ctx: C;
 }
 
-/** 详情里的数据源另收选中行的 rowKey（关系图是选中节点的 id），插件按它重新查 */
+/** 详情里的数据源另收选中行的 rowKey，插件按它重新查 */
 export interface DetailDataArgs<C> extends DataArgs<C> {
   rowKey: string;
 }
@@ -131,7 +115,7 @@ interface ComponentBase {
   description?: string | TextRef;
 }
 
-/** 表格与关系图可带详情：选中一行（一个节点）后显示的组件，宽时在右边、窄时进下一级。详情里的组件不再带详情 */
+/** 表格可带详情：选中一行后显示的组件，宽时在右边、窄时进下一级。详情里的组件不再带详情 */
 type WithDetail<D> = [D] extends [never] ? { detail?: never } : { detail?: D[] };
 
 /** 表格：数据源返回全部行，排序、搜索与分页由宿主在界面上做，行数超过一页才出现搜索框与分页 */
@@ -146,19 +130,6 @@ export type TableDefinition<A extends string, X, D> = ComponentBase &
     empty?: string | TextRef;
     rowActions?: RowAction<A>[];
     data(args: X): TableRow[] | Promise<TableRow[]>;
-  };
-
-/** 关系图：节点与边按类别取色，可以缩放查看 */
-export type GraphDefinition<X, D> = ComponentBase &
-  WithDetail<D> & {
-    type: 'graph';
-    id: string;
-    empty?: string | TextRef;
-    nodeKinds?: GraphKind[];
-    edgeKinds?: GraphKind[];
-    /** 布局疏密：理想边长，单位像素；不写时宿主取默认 */
-    spacing?: number;
-    data(args: X): GraphData | Promise<GraphData>;
   };
 
 /** 键值：一组「名称 → 值」 */
@@ -196,7 +167,6 @@ export interface ActionsDefinition<A extends string> extends ComponentBase {
 
 export type ComponentDefinition<A extends string, X, D> =
   | TableDefinition<A, X, D>
-  | GraphDefinition<X, D>
   | InfoDefinition<X>
   | MarkdownDefinition<X>
   | ActionsDefinition<A>;
@@ -470,7 +440,6 @@ export type PageRow = Record<string, CellValue | FileCell>;
 /** 各种组件的数据源取回的数据 */
 export interface PageDataByType {
   table: PageRow[];
-  graph: GraphData;
   info: InfoItem[];
   markdown: string | TextRef;
 }

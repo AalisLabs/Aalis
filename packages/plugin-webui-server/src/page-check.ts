@@ -81,7 +81,6 @@ const ENTRY = /^(?:[^/\\.][^/\\]*\/)*[^/\\.][^/\\]*\.html$/;
 const COMMON_KEYS = ['type', 'label', 'description'];
 const COMPONENT_KEYS: Record<string, string[]> = {
   table: [...COMMON_KEYS, 'id', 'rowKey', 'columns', 'empty', 'rowActions', 'detail', 'data'],
-  graph: [...COMMON_KEYS, 'id', 'empty', 'nodeKinds', 'edgeKinds', 'spacing', 'detail', 'data'],
   info: [...COMMON_KEYS, 'id', 'data'],
   markdown: [...COMMON_KEYS, 'id', 'data'],
   actions: [...COMMON_KEYS, 'actions'],
@@ -229,31 +228,12 @@ export function checkPage(page: unknown): { ok: true; page: CheckedPage } | { ok
       );
     }
   };
-  const kinds = (value: unknown, path: string) => {
-    if (value === undefined) return;
-    if (!Array.isArray(value)) return fail(path, '要是数组');
-    const seen = new Set<unknown>();
-    for (const [i, kind] of value.entries()) {
-      const at = `${path}[${i}]`;
-      if (!isRecord(kind)) {
-        fail(at, '要是对象');
-        continue;
-      }
-      strict(kind, ['kind', 'label', 'tone'], at);
-      if (!isName(kind.kind) || seen.has(kind.kind)) fail(`${at}.kind`, '要是不重复的非空字符串');
-      seen.add(kind.kind);
-      if (!isText(kind.label)) fail(`${at}.label`, '要是非空字符串或文字对象');
-      if (!Number.isInteger(kind.tone) || (kind.tone as number) < 1 || (kind.tone as number) > 6) {
-        fail(`${at}.tone`, '只有 1 到 6');
-      }
-    }
-  };
 
   const component = (value: unknown, path: string, inDetail: boolean) => {
     if (!isRecord(value)) return fail(path, '组件要是对象');
     const allowed = COMPONENT_KEYS[value.type as string];
     if (!allowed)
-      return fail(`${path}.type`, `不认识的组件 ${String(value.type)}（只有 table、graph、info、markdown、actions）`);
+      return fail(`${path}.type`, `不认识的组件 ${String(value.type)}（只有 table、info、markdown、actions）`);
     strict(value, allowed, path);
     optionalText(value.label, `${path}.label`);
     optionalText(value.description, `${path}.description`);
@@ -302,13 +282,6 @@ export function checkPage(page: unknown): { ok: true; page: CheckedPage } | { ok
               fail(`${at}.visibleWhen`, '要是行字段名');
             }
           }
-      }
-    } else if (value.type === 'graph') {
-      optionalText(value.empty, `${path}.empty`);
-      kinds(value.nodeKinds, `${path}.nodeKinds`);
-      kinds(value.edgeKinds, `${path}.edgeKinds`);
-      if (value.spacing !== undefined && !(Number.isFinite(value.spacing) && (value.spacing as number) > 0)) {
-        fail(`${path}.spacing`, '要是正数');
       }
     }
     if (value.detail !== undefined) {

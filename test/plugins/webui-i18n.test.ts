@@ -55,15 +55,12 @@ const t = defineTexts({
     description: '全部任务',
     empty: '没有任务',
     column: '名字',
-    kind: '人物',
     create: '新建',
     remove: '删除',
     confirm: '删除后不能恢复',
     running: '运行中',
     paused: '已暂停',
     count: '数量',
-    node: '甲',
-    edge: '认识',
     file: '文件 {name}',
     created: '已新建 {name}',
     notice: '{count, number} 件待处理',
@@ -80,15 +77,12 @@ const t = defineTexts({
       description: 'All jobs',
       empty: 'No jobs',
       column: 'Name',
-      kind: 'Person',
       create: 'Create',
       remove: 'Remove',
       confirm: 'This cannot be undone',
       running: 'Running',
       paused: 'Paused',
       count: 'Count',
-      node: 'A',
-      edge: 'knows',
       file: 'File {name}',
       created: 'Created {name}',
       notice: '{count, plural, one {# item} other {# items}} to handle',
@@ -107,15 +101,8 @@ const processTime = (language: string) => new Intl.DateTimeFormat(language, { ti
 const FORGED = { i18n: OWNER, key: 'title', source: '伪造' };
 
 const CHINESE = {
-  declaration: ['任务', '概况', '列表', '全部任务', '没有任务', '名字', '人物', '新建', '删除后不能恢复'],
+  declaration: ['任务', '概况', '列表', '全部任务', '没有任务', '名字', '新建', '删除后不能恢复'],
   table: [{ id: 'a', state: { text: '运行中', state: 'running' }, note: '已暂停' }],
-  graph: {
-    nodes: [
-      { id: 'a', label: '甲' },
-      { id: 'b', label: 'b' },
-    ],
-    edges: [{ source: 'a', target: 'b', label: '认识' }],
-  },
   info: [{ label: '数量', value: '已暂停' }],
   markdown: '文件 a\\_b',
   action: '已新建 a_b',
@@ -123,15 +110,8 @@ const CHINESE = {
 };
 
 const ENGLISH = {
-  declaration: ['Jobs', 'Overview', 'List', 'All jobs', 'No jobs', 'Name', 'Person', 'Create', 'This cannot be undone'],
+  declaration: ['Jobs', 'Overview', 'List', 'All jobs', 'No jobs', 'Name', 'Create', 'This cannot be undone'],
   table: [{ id: 'a', state: { text: 'Running', state: 'running' }, note: 'Paused' }],
-  graph: {
-    nodes: [
-      { id: 'a', label: 'A' },
-      { id: 'b', label: 'b' },
-    ],
-    edges: [{ source: 'a', target: 'b', label: 'knows' }],
-  },
   info: [{ label: 'Count', value: 'Paused' }],
   markdown: 'File a\\_b',
   action: 'Created a_b',
@@ -245,18 +225,6 @@ function definePages(webui: BoundWebui, frameModule: string) {
                 { key: 'state', label: '状态', kind: 'status' },
               ],
               data: () => [{ id: 'a', state: { text: t('running'), state: 'running' }, note: t('paused') }],
-            },
-            {
-              type: 'graph',
-              id: 'graph',
-              nodeKinds: [{ kind: 'person', label: t('kind'), tone: 1 }],
-              data: () => ({
-                nodes: [
-                  { id: 'a', label: t('node') },
-                  { id: 'b', label: 'b' },
-                ],
-                edges: [{ source: 'a', target: 'b', label: t('edge') }],
-              }),
             },
             { type: 'info', id: 'info', data: () => [{ label: t('count'), value: t('paused') }] },
             { type: 'markdown', id: 'md', data: () => t('file', { name: 'a_b' }) },
@@ -431,7 +399,7 @@ async function shown(request: Request) {
   const { pages } = await json(request('/api/pages'));
   const jobs = pages.find((page: { key: string }) => page.key === 'jobs');
   const tab = jobs.content.tabs[0];
-  const [table, graph] = tab.content;
+  const [table] = tab.content;
   const data = async (id: string) => (await json(request(`${at('jobs')}/data/${id}`))).data;
   const { items } = await json(request('/api/attention'));
   return {
@@ -442,12 +410,10 @@ async function shown(request: Request) {
       table.description,
       table.empty,
       table.columns[0].label,
-      graph.nodeKinds[0].label,
       jobs.actions.create.label,
       jobs.actions.remove.confirm,
     ],
     table: await data('list'),
-    graph: await data('graph'),
     info: await data('info'),
     markdown: await data('md'),
     action: (await json(request(`${at('jobs')}/actions/create`, { method: 'POST', body: '{}' }))).message,

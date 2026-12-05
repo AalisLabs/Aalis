@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { type GraphData, type TableRow, webuiServer } from '../../packages/api-webui/src/index.js';
+import { type TableRow, webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, definePlugin, logger, provide } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import relationPlugin, { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
@@ -12,9 +12,13 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 
 // ════════════════════════════════════════════════════════════
 // 关系图页与原始数据页：经 webui-server 的真实登记表登记（质量门槛）、取数与调动作（闸门）。
-// 关系图给节点与边、按类别取色、疏密取插件配置；选中节点看属性与连着它的关系。原始数据三张表，删除连同相关的边，
+// 关系图页是插件前端（包里 webui/ 的网页），数据源 graph 给节点、边（带类别与权重）与插件配置的疏密，数据源 nodeDetail 给选中
+// 节点的属性与连着它的关系；前端自己的画法见 user-relation-frame.test.ts。原始数据三张表，删除连同相关的边，
 // 删除时找不到目标回错误，删除后两页都重取。种类、关系名、实体类型与事件类别显示字典里的名字（值照旧），按读者的语言。memory 用内存实现。
 // ════════════════════════════════════════════════════════════
+
+/** 插件名：插件前端页面按它找包根，要与包名相同 */
+const PLUGIN = '@aalis/plugin-user-relation';
 
 /** 按英文渲染页面数据或回包里的文字对象 */
 const english = <T>(value: T) => localize(value, text => resolveText(text, ['en']));
@@ -37,7 +41,7 @@ async function boot() {
   const service = new RelationService(new RelationStore(mem));
   await app.plugin(
     definePlugin({
-      name: 'zz-relation-pages',
+      name: PLUGIN,
       uses: { webui: webuiServer, logger },
       apply: ({ webui, logger }) => registerRelationPages(webui.use, service, logger.use, 90),
     }),
@@ -58,33 +62,40 @@ async function boot() {
   return { pages, service, alice, event, edge };
 }
 
+/** 数据源 graph 的样子 */
+interface GraphSource {
+  spacing: number;
+  nodes: Array<{ id: string; label: string; kind: string }>;
+  edges: Array<{ source: string; target: string; label: unknown; kind: string; weight: number }>;
+}
+
+/** 数据源 nodeDetail 的输入：照协议写成 JSON 字符串 */
+const nodeQuery = (id: string) => ({ input: JSON.stringify({ id }) });
+
 describe('关系图页', () => {
-  it('两页都过登记门槛；关系图按类别取色、疏密取插件配置', async () => {
+  it('两页都过登记门槛；关系图页是插件前端，托管包里 webui/ 的入口', async () => {
     const { pages } = await boot();
     expect(pages.logs).toEqual([]);
     expect(pages.pages().map(page => [page.key, toSource(page.title)])).toEqual([
       ['user-relation', '人物关系图'],
       ['user-relation-raw', '关系图原始数据'],
     ]);
-    const [graph] = pages.view('user-relation').content as Array<Record<string, unknown>>;
-    expect(graph).toMatchObject({ type: 'graph', spacing: 90 });
-    expect(toSource(graph.nodeKinds)).toEqual([
-      { kind: 'person', label: '人物', tone: 1 },
-      { kind: 'event', label: '事件', tone: 2 },
-      { kind: 'entity', label: '实体', tone: 3 },
-    ]);
+    const graph = pages.pages().find(page => page.key === 'user-relation');
+    expect(graph?.frame).toEqual({ src: expect.stringMatching(/^\/frames\/[\w-]+\/index\.html$/), host: [] });
   });
 
-  it('全图：节点带类别，边带关系名（按读者的语言）与类别', async () => {
-    const { pages, alice, event } = await boot();
-    const graph = await pages.data<GraphData>('user-relation', 'graph');
+  it('全图：节点带类别，边带关系名（按读者的语言）、类别与权重，另给插件配置的疏密', async () => {
+    const { pages, alice, event, edge } = await boot();
+    const graph = await pages.data<GraphSource>('user-relation', 'graph');
     expect(toSource(graph)).toEqual({
+      spacing: 90,
       nodes: [
         { id: alice.id, label: 'Alice', kind: 'person' },
         { id: event.id, label: '周末爬山', kind: 'event' },
       ],
-      edges: [{ source: alice.id, target: event.id, label: '发起者', kind: 'person-event' }],
+      edges: [{ source: alice.id, target: event.id, label: '发起者', kind: 'person-event', weight: edge.weight }],
     });
+    expect(edge.weight).toBeGreaterThan(0);
     expect(english(graph.edges[0].label)).toBe('Initiator');
   });
 
@@ -92,39 +103,45 @@ describe('关系图页', () => {
     const { pages, service, alice } = await boot();
     const bob = await service.observePerson('onebot', 'u2', 'Bob');
     await service.addPersonPersonEdge({ fromPersonId: alice.id, toPersonId: bob.id, relationType: 'constructor' });
-    const graph = await pages.data<GraphData>('user-relation', 'graph');
+    const graph = await pages.data<GraphSource>('user-relation', 'graph');
     expect(graph.edges.find(edge => edge.target === bob.id)?.label).toBe('constructor');
   });
 
-  it('选中节点：详情给属性与连着它的关系；不在图里的节点回错误', async () => {
+  it('选中节点：给属性与连着它的关系（对端的 id 与名字）；不在图里的节点回错误', async () => {
     const { pages, alice, event, edge } = await boot();
-    const node = await pages.data('user-relation', 'node', { rowKey: event.id });
-    expect(toSource(node)).toEqual([
-      { label: '种类', value: '事件' },
-      { label: '标题', value: '周末爬山' },
-      { label: '类别', value: '合作' },
-      { label: '会话', value: 's1' },
-      { label: '摘要', value: '一起去爬山', kind: 'long-text' },
-      { label: '证据数', value: 1 },
-      { label: '最近强化', value: expect.any(Number), kind: 'time' },
-    ]);
-    expect(english(node)).toEqual(
+    const node = await pages.data<{ info: unknown[] }>('user-relation', 'nodeDetail', nodeQuery(event.id));
+    expect(toSource(node)).toEqual({
+      info: [
+        { label: '种类', value: '事件' },
+        { label: '标题', value: '周末爬山' },
+        { label: '类别', value: '合作' },
+        { label: '会话', value: 's1' },
+        { label: '摘要', value: '一起去爬山', kind: 'long-text' },
+        { label: '证据数', value: 1 },
+        { label: '最近强化', value: expect.any(Number), kind: 'time' },
+      ],
+      relations: [
+        {
+          id: edge.id,
+          other: alice.id,
+          otherLabel: 'Alice',
+          relation: '发起者',
+          weight: edge.weight,
+          lastReinforcedAt: expect.any(Number),
+          evidence: '我来组织',
+        },
+      ],
+    });
+    expect(english(node.info)).toEqual(
       expect.arrayContaining([
         { label: 'Kind', value: 'Event' },
         { label: 'Category', value: 'Collaboration' },
       ]),
     );
-    expect(toSource(await pages.data('user-relation', 'relations', { rowKey: alice.id }))).toEqual([
-      {
-        id: edge.id,
-        other: '周末爬山',
-        relation: '发起者',
-        weight: expect.any(Number),
-        lastReinforcedAt: expect.any(Number),
-        evidence: '我来组织',
-      },
-    ]);
-    await expect(pages.data('user-relation', 'node', { rowKey: 'zz-none' })).rejects.toThrow('关系图里没有节点');
+    expect(toSource(await pages.data('user-relation', 'nodeDetail', nodeQuery(alice.id)))).toMatchObject({
+      relations: [{ id: edge.id, other: event.id, otherLabel: '周末爬山', relation: '发起者' }],
+    });
+    await expect(pages.data('user-relation', 'nodeDetail', nodeQuery('zz-none'))).rejects.toThrow('关系图里没有节点');
   });
 });
 
@@ -172,8 +189,8 @@ describe('关系图原始数据页', () => {
     expect(toSource(deleted)).toEqual({ status: 200, body: { message: '已删除 周末爬山 及其相关的边' } });
     expect(pages.invalidations.slice(before)).toEqual(
       expect.arrayContaining([
-        { instance: 'zz-relation-pages', pageKey: 'user-relation' },
-        { instance: 'zz-relation-pages', pageKey: 'user-relation-raw' },
+        { instance: PLUGIN, pageKey: 'user-relation' },
+        { instance: PLUGIN, pageKey: 'user-relation-raw' },
       ]),
     );
     expect((await service.loadAll()).edges).toEqual([]);
@@ -188,7 +205,7 @@ describe('关系图原始数据页', () => {
       { message: 'Deleted 周末爬山 and its related edges' },
       { error: 'No such event' },
     ]);
-    expect(await pages.data('user-relation', 'graph')).toEqual({ nodes: [], edges: [] });
+    expect(await pages.data('user-relation', 'graph')).toEqual({ spacing: 90, nodes: [], edges: [] });
   });
 });
 
@@ -204,11 +221,10 @@ describe('关系图的疏密配置', () => {
     await app.plugin(sessionValuesPlugin({}));
     await app.plugin(relationPlugin, { extractionEnabled: false, ...config });
     expect(pages.logs).toEqual([]);
-    const [graph] = pages.view('user-relation').content as Array<Record<string, unknown>>;
-    return graph.spacing;
+    return (await pages.data<GraphSource>('user-relation', 'graph')).spacing;
   }
 
-  it('graphSpacing 经关系图组件带到界面；不写取默认 120，越界的按默认', async () => {
+  it('graphSpacing 随数据源 graph 交给关系图页；不写取默认 120，越界的按默认', async () => {
     expect(await spacingWith({ graphSpacing: 200 })).toBe(200);
     expect(await spacingWith({})).toBe(120);
     expect(await spacingWith({ graphSpacing: 0 })).toBe(120);

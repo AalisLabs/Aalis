@@ -1,5 +1,10 @@
 import type { SessionInfo } from '../../packages/api-session-manager/src/index.js';
-import type { DeclarativePageView, PageActionResponse, WebUIService } from '../../packages/api-webui/src/index.js';
+import type {
+  DeclarativePageView,
+  PageActionResponse,
+  PageView,
+  WebUIService,
+} from '../../packages/api-webui/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
 import { createPageRegistry, type Reply } from '../../packages/plugin-webui-server/src/pages.js';
 import { fixedRef } from './service-ref.js';
@@ -8,6 +13,7 @@ import { fixedRef } from './service-ref.js';
 // 页面插件的测试台：webui-server 的真实登记表（质量门槛、闸门、合并 invalidate）包成 WebUIService 交给插件，
 // 不监听端口。页面没过门槛时登记表记 error，用例读 logs 断言；invalidate 另记下每一次原样的调用，不受合并窗口影响。
 // 数据源与动作经同一套闸门调用，调用者是 owner（webui:console），没有 i18n（语言链为空）。交来的文字对象原样留着，不经出口渲染。
+// 插件前端页面同样经 data 取数据源：声明了输入的数据源照协议把输入写成 JSON 字符串，放在 query 的 input 里。
 // 文件单元格的句柄一律签成 `signed:<地址>`。
 // ════════════════════════════════════════════════════════════
 
@@ -59,10 +65,16 @@ export function pageHost(opts: PageHostOptions = {}) {
     },
   };
 
-  /** 按页面 key 找到登记它的实例；没登记或不是声明式页面就报错 */
-  function view(pageKey: string): DeclarativePageView {
+  /** 按页面 key 找到登记着的页面；没登记就报错 */
+  function registered(pageKey: string): PageView {
     const found = registry.views().find(page => page.key === pageKey);
     if (!found) throw new Error(`页面 ${pageKey} 没有登记；日志：${logs.join(' | ')}`);
+    return found;
+  }
+
+  /** 按页面 key 找到声明式页面；没登记或是插件前端页面就报错 */
+  function view(pageKey: string): DeclarativePageView {
+    const found = registered(pageKey);
     if (found.frame) throw new Error(`页面 ${pageKey} 是插件前端页面`);
     return found;
   }
@@ -76,15 +88,15 @@ export function pageHost(opts: PageHostOptions = {}) {
     view,
     /** 登记着的提示，带所属实例 */
     notices: () => registry.notices(),
-    /** 取一个组件的数据：不是 200 就抛出，带状态码与原因 */
+    /** 取一个组件（插件前端页面是数据源）的数据：不是 200 就抛出，带状态码与原因 */
     async data<T = unknown>(pageKey: string, componentId: string, query: Record<string, unknown> = {}): Promise<T> {
-      const reply = await registry.data(view(pageKey).instance, pageKey, componentId, query, CTX);
+      const reply = await registry.data(registered(pageKey).instance, pageKey, componentId, query, CTX);
       if (reply.status !== 200) throw new Error(`${reply.status} ${JSON.stringify(reply.body)}`);
       return (reply.body as { data: T }).data;
     },
     /** 调一个动作，原样回状态码与回包 */
     act: (pageKey: string, action: string, body: Record<string, unknown> = {}): Promise<Reply<PageActionResponse>> =>
-      registry.act(view(pageKey).instance, pageKey, action, body, CTX, 'test'),
+      registry.act(registered(pageKey).instance, pageKey, action, body, CTX, 'test'),
     /** 这个会话适用的会话面板页面的 key */
     async panels(sessionId: string): Promise<string[]> {
       const reply = await registry.panelPages(sessionId);

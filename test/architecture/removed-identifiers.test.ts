@@ -577,6 +577,11 @@ const REMOVED: Array<[string, string]> = [
     '向量记忆自己的跨会话检索范围（四档）：改为按会话的开关 crossSessionRecall，别的会话的命中按取别的会话的规则判',
   ],
   ['跨会话检索模式', '向量记忆自己的跨会话检索范围（四档）：改为按会话的开关「跨会话召回」'],
+
+  ...['GraphDefinition', 'GraphData', 'GraphKind', 'ChartTone'].map((name): [string, string] => [
+    name,
+    '声明式页面的关系图组件：关系图由提供它的插件自带前端画',
+  ]),
 ];
 
 /** [事件名, 删掉的是什么]：core 自带的事件。不论引号、反引号都不能再出现 */
@@ -606,6 +611,7 @@ const REMOVED_PAGE_SYNTAX: Array<[string, string]> = [
   ["type: 'stat'", '统计组件，并进键值组件 info'],
   ["type: 'form'", '表单组件，改为动作带输入'],
   ["type: 'tabs'", '标签页组件，改为页面最外层的标签页排法'],
+  ["type: 'graph'", '关系图组件：关系图由提供它的插件自带前端画'],
 ];
 const PAGE_SYNTAX_EXEMPT = [
   'packages/plugin-webui-client/',
@@ -620,11 +626,7 @@ const REMOVED_IN_PACKAGE: Array<[string, string, string]> = [
   ['core', 'onDrain', '收尾回调'],
   ['plugin-webui-server', 'doctor:updated', '旧 /ws 上诊断页的刷新特判'],
   ['plugin-webui-server', 'api-todo-list', '旧 /ws 推送待办'],
-  [
-    'plugin-webui-server',
-    'relationGraphDefaultSpacing',
-    '关系图的布局疏密不归 WebUI 管：由提供关系图的插件配置，经关系图组件的 spacing 带到界面',
-  ],
+  ['plugin-webui-server', 'relationGraphDefaultSpacing', '关系图的布局疏密不归 WebUI 管：由提供关系图的插件配置'],
   ['plugin-session-manager', 'api-webui', '会话页与它的页面动作，由会话协议取代'],
   ['plugin-checkpoint', 'api-webui', '检查点的页面动作，由会话协议的回滚取代'],
   ['plugin-todo-list', 'api-webui', '待办的页面动作，由会话协议的计划条目与清空取代'],

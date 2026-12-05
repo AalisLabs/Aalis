@@ -102,7 +102,7 @@ interface PageEntry {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-/** 标识（rowKey、会话 id、节点 id）：非空字符串 */
+/** 标识（rowKey、会话 id）：非空字符串 */
 const isName = (value: unknown): value is string => typeof value === 'string' && value !== '';
 /** 给人看的文字：字符串或文字对象 */
 const isText = (value: unknown): value is string | TextRef => typeof value === 'string' || isTextRef(value);
@@ -304,24 +304,6 @@ export function createPageRegistry(deps: PageRegistryDeps) {
           throw breach(entry, component.id, t('wantInfo'));
         }
         return raw;
-      case 'graph': {
-        if (!isRecord(raw) || !Array.isArray(raw.nodes) || !Array.isArray(raw.edges)) {
-          throw breach(entry, component.id, t('wantGraph'));
-        }
-        const ids = new Set<string>();
-        for (const node of raw.nodes) {
-          if (!isRecord(node) || !isName(node.id) || ids.has(node.id) || !isText(node.label)) {
-            throw breach(entry, component.id, t('nodeInvalid'));
-          }
-          ids.add(node.id);
-        }
-        for (const edge of raw.edges) {
-          if (!isRecord(edge) || !ids.has(edge.source as string) || !ids.has(edge.target as string)) {
-            throw breach(entry, component.id, t('edgeInvalid'));
-          }
-        }
-        return raw;
-      }
     }
   }
 

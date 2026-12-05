@@ -17,8 +17,8 @@ import {
 import { actionPath, data, dataPath, GRAPH, JOB_ROWS, JOBS, layoutStore, pagePath, SETTINGS_PAGE } from './pages.js';
 
 // ════════════════════════════════════════════════════════════
-// 声明式页面：/p/:instance/:pageKey 的标题栏（标题、实例名、刷新、固定）；五样组件按声明取数并显示，单元格按显示种类；
-// 表格在客户端排序与搜索，行数超过一页才有搜索框与分页，行动作按 visibleWhen 显示；带详情的表与关系图选中后在详情里看，
+// 声明式页面：/p/:instance/:pageKey 的标题栏（标题、实例名、刷新、固定）；四样组件按声明取数并显示，单元格按显示种类；
+// 表格在客户端排序与搜索，行数超过一页才有搜索框与分页，行动作按 visibleWhen 显示；带详情的表选中后在详情里看，
 // 选中写进地址；动作按 effect 推出按钮与确认，带输入的弹表单（行动作按行预填）；按 page.invalidate、手动刷新与重连重取；
 // 一块取数失败只影响这一块；页面所属的插件停用时显示占位，回来后自动回到原页
 // ════════════════════════════════════════════════════════════
@@ -937,71 +937,22 @@ describe('单元格', () => {
   });
 });
 
-describe('标签页与关系图', () => {
-  const GRAPH_DATA = {
-    nodes: [
-      { id: 'p1', label: '小明', kind: 'person' },
-      { id: 'e1', label: '读书会', kind: 'event' },
-      { id: 'x', label: '别的' },
-    ],
-    edges: [
-      { source: 'p1', target: 'e1', kind: 'knows', label: '参加' },
-      { source: 'p1', target: 'x' },
-    ],
-  };
-  const graphRest = (extra: FakeRest = {}) =>
+describe('标签页', () => {
+  const graphRest = () =>
     jobsRest({
-      [dataPath(GRAPH, 'about')]: data('关系图的说明'),
-      [dataPath(GRAPH, 'map')]: data(GRAPH_DATA),
-      [dataPath(GRAPH, 'node', { rowKey: 'p1' })]: data([{ label: '名字', value: '小明' }]),
-      ...extra,
+      [dataPath(GRAPH, 'about')]: data('关系的说明'),
+      [dataPath(GRAPH, 'map')]: data([{ label: '名字', value: '小明' }]),
     });
   const graphPage = () => within(screen.getByRole('region', { name: '关系' }));
 
   it('标签写进地址：切换用替换，不认识的标签落第一个', async () => {
     app = await renderApp(['/', `${pagePath(GRAPH)}?tab=nope`], {}, graphRest());
-    expect(await graphPage().findByText('关系图的说明')).toBeTruthy();
+    expect(await graphPage().findByText('关系的说明')).toBeTruthy();
     expect(graphPage().getByRole('tab', { name: '说明' }).getAttribute('aria-selected')).toBe('true');
     fireEvent.click(graphPage().getByRole('tab', { name: '图' }));
     expect(app.where()).toBe(`${pagePath(GRAPH)}?tab=map`);
-    expect(await graphPage().findByRole('button', { name: '小明' })).toBeTruthy();
+    expect(await graphPage().findByText('小明')).toBeTruthy();
     app.back();
     expect(app.where()).toBe('/');
-  });
-
-  it('节点与边按类别取色（不收颜色值）；图例只列图里有的类别，边的类别画成线；点节点在详情里看，详情按节点 id 取数', async () => {
-    app = await renderApp(`${pagePath(GRAPH)}?tab=map`, {}, graphRest());
-    const person = await graphPage().findByRole('button', { name: '小明' });
-    expect(person.getAttribute('data-tone')).toBe('1');
-    expect(graphPage().getByRole('button', { name: '读书会' }).getAttribute('data-tone')).toBe('3');
-    expect(graphPage().getByRole('button', { name: '别的' }).hasAttribute('data-tone')).toBe(false);
-    const edges = document.querySelectorAll('.page-graph-edge');
-    expect([...edges].map(edge => edge.getAttribute('data-tone'))).toEqual(['2', null]);
-    expect(
-      within(graphPage().getByRole('list', { name: '图例' }))
-        .getAllByRole('listitem')
-        .map(item => [item.textContent, item.querySelector('[data-edge]') !== null]),
-    ).toEqual([
-      ['人物', false],
-      ['事件', false],
-      ['认识', true],
-    ]);
-    expect(graphPage().getByRole('button', { name: '放大' })).toBeTruthy();
-    expect(graphPage().getByRole('button', { name: '缩小' })).toBeTruthy();
-
-    fireEvent.click(person);
-    expect(app.where()).toBe(`${pagePath(GRAPH)}?tab=map&detail=map&row=p1`);
-    const detail = within(await graphPage().findByRole('region', { name: '小明' }));
-    expect(await detail.findByText('名字')).toBeTruthy();
-    expect(person.getAttribute('aria-pressed')).toBe('true');
-  });
-
-  it('没有节点时写声明的空状态', async () => {
-    app = await renderApp(
-      `${pagePath(GRAPH)}?tab=map`,
-      {},
-      graphRest({ [dataPath(GRAPH, 'map')]: data({ nodes: [], edges: [] }) }),
-    );
-    expect(await graphPage().findByText('还没有关系')).toBeTruthy();
   });
 });

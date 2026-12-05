@@ -82,7 +82,7 @@ export const JOB_ROWS = [
   { name: '备份', every: 60, status: { text: '执行中', state: 'running' }, pausable: false },
 ];
 
-/** 带标签的页面：两个标签，第二个是关系图 */
+/** 带标签的页面：两个标签，第二个是键值 */
 export const GRAPH: DeclarativePageView = {
   instance: 'zz-graph',
   key: 'graph',
@@ -92,27 +92,7 @@ export const GRAPH: DeclarativePageView = {
   content: {
     tabs: [
       { key: 'notes', title: '说明', content: [{ type: 'markdown', id: 'about' }] },
-      {
-        key: 'map',
-        title: '图',
-        content: [
-          {
-            type: 'graph',
-            id: 'map',
-            empty: '还没有关系',
-            nodeKinds: [
-              { kind: 'person', label: '人物', tone: 1 },
-              { kind: 'event', label: '事件', tone: 3 },
-              { kind: 'thing', label: '实体', tone: 4 },
-            ],
-            edgeKinds: [
-              { kind: 'knows', label: '认识', tone: 2 },
-              { kind: 'likes', label: '喜欢', tone: 5 },
-            ],
-            detail: [{ type: 'info', id: 'node' }],
-          },
-        ],
-      },
+      { key: 'map', title: '图', content: [{ type: 'info', id: 'map' }] },
     ],
   },
 };

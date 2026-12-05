@@ -16,13 +16,15 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { backgroundTasks, tools } from '../../packages/api-tools/src/index.js';
 import { type FrameClient, type PageHandle, type TableRow, webuiServer } from '../../packages/api-webui/src/index.js';
-import { config, definePlugin, type PluginDefinition } from '../../packages/core/src/index.js';
+import { config, definePlugin, logger, type PluginDefinition } from '../../packages/core/src/index.js';
 import { generate } from '../../packages/create-aalis-plugin/src/cli.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import schedulerPlugin from '../../packages/plugin-scheduler/src/index.js';
 import subtaskPlugin from '../../packages/plugin-subtask/src/index.js';
+import { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
+import { registerRelationPages } from '../../packages/plugin-user-relation/src/webui.js';
 import workflowPlugin from '../../packages/plugin-workflow/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { createMockLLMPlugin, type MockLLMOptions } from '../fixtures/mock-llm.js';
@@ -185,7 +187,7 @@ const untilAborted = (request: ChatModelRequest) =>
 const board: { rows: TableRow[]; page?: PageHandle; detailLines: number } = { rows: [], detailLines: 0 };
 
 /**
- * 页面探针：一个位置为插件详情的看板（带详情与行动作的表格）、一个键值加关系图的统计页，以及一个适用于全部会话的便签面板
+ * 页面探针：一个位置为插件详情的看板（带详情与行动作的表格）、一个键值加表格的统计页，以及一个适用于全部会话的便签面板
  */
 const PAGES_PROBE = 'zz-e2e-pages';
 const probePages = definePlugin({
@@ -242,23 +244,6 @@ const probePages = definePlugin({
       title: '统计',
       content: [
         { type: 'info', id: 'numbers', data: () => [{ label: '总数', value: 2 }] },
-        {
-          type: 'graph',
-          id: 'links',
-          nodeKinds: [
-            { kind: 'person', label: '人物', tone: 1 },
-            { kind: 'thing', label: '实体', tone: 3 },
-          ],
-          edgeKinds: [{ kind: 'knows', label: '认识', tone: 2 }],
-          data: () => ({
-            nodes: [
-              { id: 'a', label: '小明', kind: 'person' },
-              { id: 'b', label: '小红', kind: 'person' },
-            ],
-            edges: [{ source: 'a', target: 'b', kind: 'knows' }],
-          }),
-          detail: [{ type: 'info', id: 'person', data: ({ rowKey }) => [{ label: '编号', value: rowKey }] }],
-        },
         {
           type: 'table',
           id: 'log',
@@ -419,6 +404,27 @@ async function scaffolded(): Promise<PluginDefinition> {
   );
   return ((await import(join(dir, 'src/index.ts'))) as { default: PluginDefinition }).default;
 }
+
+/** 关系图插件的页面：用插件自己的登记函数，服务建在内存记忆上；插件名与包名相同，插件前端按它找到包里的 webui/ */
+const RELATION = '@aalis/plugin-user-relation';
+const relationPages = definePlugin({
+  name: RELATION,
+  uses: { webui: webuiServer, memory, logger },
+  async apply({ webui, memory, logger }) {
+    const service = new RelationService(new RelationStore(memory.use));
+    const alice = await service.observePerson('onebot', 'u1', 'Alice');
+    const bob = await service.observePerson('onebot', 'u2', 'Bob');
+    const event = await service.createEvent({
+      title: '周末爬山',
+      category: 'collaboration',
+      sessionScope: 'global',
+      evidence: [],
+    });
+    await service.addPersonEventEdge({ fromPersonId: alice.id, toEventId: event.id, role: 'initiator', evidence: [] });
+    await service.addPersonPersonEdge({ fromPersonId: alice.id, toPersonId: bob.id, relationType: 'friend' });
+    registerRelationPages(webui.use, service, logger.use, 90);
+  },
+});
 
 /**
  * 插件前端的测试插件：探针页（连上后把连接挂在 window.frame 上）与一个 destructive 动作、引用样式基线的控件页（同一个
@@ -1926,41 +1932,67 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     expect(problems).toEqual([]);
   }, 60_000);
 
-  it('关系图：缩放按钮里的图标与标题栏的一样大；图例只列图里有的类别；点选节点看详情，不留浏览器的默认焦点框', async () => {
-    const stack = await startStack({}, [probePages]);
-    const { page, problems } = await openPage(stack, viewport, pagePath(PAGES_PROBE, 'stats'));
-    await page.waitForSelector(`.page-graph ${text('小明')}`);
-    const sizes = await page.$$eval('main header [aria-label="刷新"] .lucide, .page-graph-zoom .lucide', icons =>
-      icons.map(icon => icon.getBoundingClientRect().width),
-    );
-    expect(sizes).toHaveLength(4);
-    expect(new Set(sizes).size).toBe(1);
-    expect(await page.$$eval('.page-graph-legend li', items => items.map(item => item.textContent))).toEqual([
-      '人物',
-      '认识',
-    ]);
-
+  it('人物关系图（插件前端）：节点大小按中心度，圆点到名字之间都点得中；点选看邻居与详情，不留浏览器的默认焦点框；搜索后回车选中；拖动平移、滚轮缩放，拖完不算点选；不横向溢出', async () => {
+    const stack = await startStack({}, [relationPages]);
+    const { page, problems } = await openPage(stack, viewport, pagePath(RELATION, 'user-relation'));
+    const frame = await frameIn(page);
+    await frame.waitForSelector(aria('Bob', 'button'));
+    const radius = (name: string) =>
+      frame.$eval(aria(name, 'button'), node => Number(node.querySelector('circle')?.getAttribute('r')));
+    expect(await radius('Alice')).toBeGreaterThan(await radius('Bob'));
     // 从圆点顶到名字底，节点中线上每一处都点得中：圆点与名字之间的缝不落到背景上
-    const missed = await page.$eval(aria('小明', 'button'), node => {
+    const missed = await frame.$eval(aria('Alice', 'button'), node => {
       const circle = (node.querySelector('circle') as Element).getBoundingClientRect();
       const bottom = (node.querySelector('text') as Element).getBoundingClientRect().bottom;
       const x = circle.left + circle.width / 2;
       const misses: number[] = [];
       for (let y = circle.top; y < bottom; y += 0.5)
-        if (document.elementFromPoint(x, y)?.closest('.page-graph-node') !== node) misses.push(y);
+        if (document.elementFromPoint(x, y)?.closest('.graph-node') !== node) misses.push(y);
       return misses;
     });
     expect(missed).toEqual([]);
-    await page.locator(aria('小明', 'button')).click();
-    await page.waitForSelector(`${aria('小明', 'region')} ${text('编号')}`);
+    expect(await sideways(page)).toEqual([]);
+    expect(
+      await frame.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+    ).toBe(0);
+    const lit = () => frame.$$eval('.graph-node:not([data-dim])', nodes => nodes.map(node => node.textContent));
+
+    await frame.locator(aria('Bob', 'button')).click();
+    await frame.waitForSelector(`.graph-detail h2 ${text('Bob')}`);
+    await frame.waitForSelector(`.graph-relations ${text('朋友')}`);
+    expect(await lit()).toEqual(['Alice', 'Bob']);
     // 触屏上点按不移焦点；桌面上点中的节点得到焦点，但不该画出焦点框
     if (!phone)
       expect(
-        await page.evaluate(() => [
+        await frame.evaluate(() => [
           document.activeElement?.getAttribute('aria-pressed'),
           getComputedStyle(document.activeElement as Element).outlineStyle,
         ]),
       ).toEqual(['true', 'none']);
+
+    const search = await frame.waitForSelector('input[type="search"]');
+    await search?.type('爬山');
+    expect(await lit()).toEqual(['周末爬山']);
+    await search?.press('Enter');
+    await frame.waitForSelector(`.graph-detail h2 ${text('周末爬山')}`);
+
+    // 从视野左上角拖动：视野平移、缩放不变，松手后的点击不算点了背景（选中的还在）
+    const transform = () => frame.$eval('.graph-layer', layer => layer.getAttribute('transform'));
+    const before = await transform();
+    const box = await (await frame.$('svg'))?.boundingBox();
+    if (!box) throw new Error('关系图没有画出来');
+    await page.mouse.move(box.x + 8, box.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 68, box.y + 48, { steps: 4 });
+    await page.mouse.up();
+    const panned = await transform();
+    expect(panned).not.toBe(before);
+    expect(panned).toMatch(/scale\(1\)$/);
+    expect(await frame.$$eval('[aria-pressed="true"]', nodes => nodes.map(node => node.textContent))).toEqual([
+      '周末爬山',
+    ]);
+    await page.mouse.wheel({ deltaY: -200 });
+    expect(Number(/scale\(([\d.]+)\)/.exec((await transform()) ?? '')?.[1])).toBeGreaterThan(1);
     expect(problems).toEqual([]);
   }, 60_000);
 

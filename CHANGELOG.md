@@ -1157,6 +1157,13 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-session-server：按这条连接的身份向指令服务取列表；可选依赖加 `commands`。
 - @aalis/plugin-webui-client：输入框开头敲指令前缀时弹出指令菜单，按打的字筛选，上下键选、回车或 Tab 补全（打的字已与选中的一项相同时回车照常发出）、Esc 关；每次弹出时现取列表。
 
+### 人物关系图改由插件自带前端画，去掉声明式页面的关系图组件
+
+- @aalis/api-webui（破坏性）：声明式页面去掉关系图组件 `graph`，连同类型 `GraphDefinition`、`GraphData`、`GraphKind`、`ChartTone` 与 `PageDataByType` 的 `graph`；组件剩表格、键值、文字、按钮组四样，主从只有表格。要画图的插件用插件前端。
+- @aalis/plugin-webui-server（破坏性）：登记时不再认 `graph` 组件（按不认识的组件拒收），取数时不再核图的形状。
+- @aalis/plugin-webui-client：删掉关系图组件，连同它的 d3 依赖。
+- @aalis/plugin-user-relation：关系图页改成插件前端（包里的 `webui/`，随包发布）：数据源 `graph` 给节点、带类别与权重的边与疏密 `graphSpacing`，数据源 `nodeDetail` 给选中节点的属性与关系。前端自己画（SVG，力导向布局，不引外部依赖），比原先多了节点大小按 PageRank、边粗细按权重、按名字搜索与选中时聚焦邻居；手机宽度下详情排在图的下面。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

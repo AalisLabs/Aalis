@@ -49,20 +49,6 @@ describe('页面登记的质量门槛', () => {
               { type: 'actions', actions: ['create'] },
             ],
           },
-          {
-            key: 'graph',
-            title: '关系',
-            content: [
-              {
-                type: 'graph',
-                id: 'g',
-                nodeKinds: [{ kind: 'person', label: '人物', tone: 1 }],
-                spacing: 120,
-                data: () => ({ nodes: [], edges: [] }),
-                detail: [{ type: 'info', id: 'node', data: () => [] }],
-              },
-            ],
-          },
         ],
       },
     });
@@ -72,8 +58,6 @@ describe('页面登记的质量门槛', () => {
     expect([...result.page.sources].map(([id, s]) => [id, s.inDetail])).toEqual([
       ['jobs', false],
       ['ledger', true],
-      ['g', false],
-      ['node', true],
     ]);
     expect([...result.page.actions.keys()]).toEqual(['cancel', 'create']);
     expect(
@@ -97,7 +81,7 @@ describe('页面登记的质量门槛', () => {
       'content.tabs[0].content：要是非空的组件数组',
     ]);
     expect(problems({ content: { tabs: [{ key: 'a', title: 'A', content: [{ type: 'tabs', items: [] }] }] } })).toEqual(
-      ['content.tabs[0].content[0].type：不认识的组件 tabs（只有 table、graph、info、markdown、actions）'],
+      ['content.tabs[0].content[0].type：不认识的组件 tabs（只有 table、info、markdown、actions）'],
     );
   });
 
@@ -159,7 +143,7 @@ describe('页面登记的质量门槛', () => {
     ).toEqual(['content.tabs[1].content[0].id：组件 id y 重复']);
   });
 
-  it('旧写法一律拒收：refresh、danger、source、searchable、stat 与 form 组件、内联 SVG 图标、列上的 method', () => {
+  it('旧写法一律拒收：refresh、danger、source、searchable、stat、form 与 graph 组件、内联 SVG 图标、列上的 method', () => {
     expect(
       problems({
         icon: '<svg viewBox="0 0 24 24"></svg>',
@@ -173,6 +157,7 @@ describe('页面登记的质量门槛', () => {
           }),
           { type: 'stat', label: '数', source: 'count' },
           { type: 'form', source: 'get', save: 'set', schema: {} },
+          { type: 'graph', id: 'g', data: () => ({ nodes: [], edges: [] }) },
         ],
       }),
     ).toEqual([
@@ -182,12 +167,13 @@ describe('页面登记的质量门槛', () => {
       'content[0].searchable：不认识的字段',
       'content[0].refresh：不认识的字段',
       'content[0].columns[0].method：不认识的字段',
-      'content[1].type：不认识的组件 stat（只有 table、graph、info、markdown、actions）',
-      'content[2].type：不认识的组件 form（只有 table、graph、info、markdown、actions）',
+      'content[1].type：不认识的组件 stat（只有 table、info、markdown、actions）',
+      'content[2].type：不认识的组件 form（只有 table、info、markdown、actions）',
+      'content[3].type：不认识的组件 graph（只有 table、info、markdown、actions）',
     ]);
   });
 
-  it('applies 只给会话面板，确认文案只给 destructive 且不能为空，关系图的分类色只有 1 到 6', () => {
+  it('applies 只给会话面板，确认文案只给 destructive 且不能为空', () => {
     expect(problems({ applies: () => true, content: [md('a')] })).toEqual([
       'applies：只给会话面板（placement 为 session）',
     ]);
@@ -201,18 +187,6 @@ describe('页面登记的质量门槛', () => {
       }),
       '空的确认文案会把宿主默认的警示也去掉',
     ).toEqual(['actions.go.confirm：要是非空字符串或文字对象']);
-    expect(
-      problems({
-        content: [
-          {
-            type: 'graph',
-            id: 'g',
-            edgeKinds: [{ kind: 'k', label: 'K', tone: 7 }],
-            data: () => ({ nodes: [], edges: [] }),
-          },
-        ],
-      }),
-    ).toEqual(['content[0].edgeKinds[0].tone：只有 1 到 6']);
   });
 });
 

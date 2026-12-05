@@ -1,6 +1,7 @@
 // 本插件自己的原文字典：显示名（同为关系图页标题与工具分组名）与配置项、工具分组概述，按会话字段「关系图范围」的称呼、说明与
-// 选项，/clear 的类型显示名与结果行，/relation 各指令的说明、回复与立即回执，关系图页与原始数据页，关系名、节点与边的种类、
-// 实体类型与事件类别的显示名（存储里的值照旧）。抽取与实体摘要的提示词、注入块、工具与服务的审计、报错不进字典
+// 选项，/clear 的类型显示名与结果行，/relation 各指令的说明、回复与立即回执，关系图页（含它的前端 webui/ 经 frame.t 取的字）
+// 与原始数据页，关系名、节点与边的种类、实体类型与事件类别的显示名（存储里的值照旧）。抽取与实体摘要的提示词、注入块、工具与
+// 服务的审计、报错不进字典
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -171,13 +172,20 @@ const SOURCE = {
   categoryMilestone: '里程碑',
   categoryOther: '其他',
   // 关系图页与原始数据页
-  graphDescription: '点一个节点看它的属性与关系；原始数据与删除在「关系图原始数据」页。',
+  graphDescription: '点一个节点看它的邻居、属性与关系，搜索框按名字找节点；原始数据与删除在「关系图原始数据」页。',
   graphEmpty: '关系图还是空的',
+  node: '节点',
+  searchLabel: '搜索节点',
+  searchNoMatch: '没有名字含这段文字的节点',
+  legend: '图例',
+  zoomIn: '放大',
+  zoomOut: '缩小',
+  zoomReset: '复位',
+  closeDetail: '关闭',
+  timeValue: '{at, datetime, short}',
   relations: '关系',
   relationsEmpty: '没有连着它的关系',
-  columnOther: '对端',
-  columnRelation: '关系',
-  columnWeight: '权重',
+  relationMeta: '权重 {weight, number} · {at, datetime, short}',
   columnLastReinforced: '最近强化',
   columnLatestEvidence: '最新证据',
   infoKind: '种类',

@@ -1,0 +1,252 @@
+/*
+ * 关系图页的样式，叠在宿主的样式基线 frame.css 上。颜色只用主题令牌，节点与边的类别取 --color-chart-1 到 -6；
+ * 宽时详情在图的右边、自己滚动，窄时排在图的下面
+ */
+
+main,
+.graph-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.graph-status,
+.graph-hint,
+.graph-legend,
+.graph-relations {
+  margin: 0;
+}
+
+.graph-status:empty {
+  display: none;
+}
+
+.graph-hint,
+.graph-legend,
+.graph-muted,
+.graph-evidence {
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+  color: var(--color-text-2);
+}
+
+.graph-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.graph-bar input {
+  flex: 1 1 12rem;
+  max-width: 20rem;
+}
+
+.graph-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.graph-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin: 0;
+}
+
+.graph-swatch {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--tone);
+}
+
+.graph-swatch[data-edge] {
+  width: 0.75rem;
+  height: 2px;
+  border-radius: 0;
+}
+
+.graph-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+}
+
+.graph-stage {
+  position: relative;
+  height: max(18rem, 70vh);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--color-fill-1);
+}
+
+.graph-stage > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+
+.graph-zoom {
+  position: absolute;
+  right: 0.5rem;
+  bottom: 0.5rem;
+  display: flex;
+  gap: 0.25rem;
+}
+
+/* 只写底色：简写 background 会复位样式基线在触屏上给按钮设的 background-clip */
+.graph-zoom button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background-color: var(--color-surface-raised);
+}
+
+.graph-edge {
+  stroke: var(--tone, var(--color-border-control));
+}
+
+.graph-node {
+  cursor: pointer;
+}
+
+.graph-node circle {
+  fill: var(--tone, var(--color-text-3));
+  stroke: var(--color-bg);
+  stroke-width: 2;
+}
+
+.graph-node text {
+  fill: var(--color-text-2);
+}
+
+/* 浏览器给获得焦点的 SVG 元素画默认焦点框，点选时也画；只留键盘聚焦时的焦点环 */
+.graph-node:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.graph-node[aria-pressed="true"] circle {
+  stroke: var(--color-accent);
+}
+
+.graph-node[aria-pressed="true"] text {
+  fill: var(--color-text);
+  font-weight: 600;
+}
+
+.graph-node[data-dim],
+.graph-edge[data-dim] {
+  opacity: 0.15;
+}
+
+[data-tone="1"] {
+  --tone: var(--color-chart-1);
+}
+
+[data-tone="2"] {
+  --tone: var(--color-chart-2);
+}
+
+[data-tone="3"] {
+  --tone: var(--color-chart-3);
+}
+
+[data-tone="4"] {
+  --tone: var(--color-chart-4);
+}
+
+[data-tone="5"] {
+  --tone: var(--color-chart-5);
+}
+
+[data-tone="6"] {
+  --tone: var(--color-chart-6);
+}
+
+.graph-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.graph-detail header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.graph-detail h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.graph-detail h3 {
+  margin: 0.5rem 0 0;
+  font-size: 0.875rem;
+}
+
+.graph-info {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.25rem 0.75rem;
+  margin: 0;
+}
+
+.graph-info dt {
+  color: var(--color-text-2);
+}
+
+.graph-info dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.graph-long,
+.graph-evidence {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.graph-relations {
+  padding: 0;
+  list-style: none;
+}
+
+.graph-relations li {
+  margin: 0;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.graph-relation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 48rem) {
+  .graph-main[data-detail] {
+    grid-template-columns: minmax(0, 1fr) 20rem;
+  }
+
+  .graph-detail {
+    max-height: max(18rem, 70vh);
+    overflow-y: auto;
+  }
+}

@@ -12,12 +12,11 @@ import { Tabs } from '../components/Tabs';
 import { tr } from '../language';
 import { Markdown } from '../markdown/Markdown';
 import { Cell, cellText, fractionDigits, sortValue } from './cells';
-import { Graph } from './Graph';
 import { type ActionTarget, useActions, usePageData, usePageScope } from './scope';
 import './pages.css';
 import type { Localized } from '@aalis/schema-i18n';
 
-// 页面内容：竖排的组件，或者标签页（选中的标签写进地址）。表格与关系图带详情时是主从：选中的一行写进地址
+// 页面内容：竖排的组件，或者标签页（选中的标签写进地址）。表格带详情时是主从：选中的一行写进地址
 // （detail 是组件 id，row 是 rowKey），宽时详情在右边，窄时详情代替列表、像进了下一级，后退回到列表。
 // 详情里的组件按选中行的 rowKey 取数，详情里的按钮组是作用于这一行的行动作
 
@@ -54,7 +53,6 @@ function Screen({ components, target }: { components: readonly Localized<Compone
 function Block({ component, target }: { component: Localized<ComponentView>; target?: ActionTarget }) {
   let body: ReactNode;
   if (component.type === 'table') body = <TableBlock component={component} target={target} />;
-  else if (component.type === 'graph') body = <GraphBlock component={component} target={target} />;
   else if (component.type === 'info') body = <InfoBlock component={component} target={target} />;
   else if (component.type === 'markdown') body = <MarkdownBlock component={component} target={target} />;
   else body = <ActionsBlock component={component} target={target} />;
@@ -112,7 +110,7 @@ function MasterDetail({
 }: {
   list: ReactNode;
   detail: readonly Localized<ComponentView>[];
-  /** 详情的标题：选中的那一行或那个节点 */
+  /** 详情的标题：选中的那一行 */
   title: string;
   target?: ActionTarget;
   close(): void;
@@ -269,37 +267,6 @@ function RowActions({ entries, target }: { entries: readonly RowAction[]; target
       </span>
       <span data-narrow>{menu(visible)}</span>
     </div>
-  );
-}
-
-// ----- 关系图 -----
-
-function GraphBlock({ component, target }: { component: Of<'graph'>; target?: ActionTarget }) {
-  const { value: data, error, retry } = usePageData('graph', component.id, target?.rowKey);
-  const selection = useSelection(component.id);
-  if (error) return <Failed label={component.label} error={error} retry={retry} />;
-  if (!data) return null;
-  if (data.nodes.length === 0) return <p className="page-empty">{component.empty ?? tr('noContent')}</p>;
-  const selected = data.nodes.find(node => node.id === selection.selected);
-  const graph = (
-    <Graph
-      data={data}
-      nodeKinds={component.nodeKinds ?? []}
-      edgeKinds={component.edgeKinds ?? []}
-      spacing={component.spacing}
-      selected={selected?.id}
-      onSelect={component.detail ? selection.select : undefined}
-    />
-  );
-  if (!component.detail) return graph;
-  return (
-    <MasterDetail
-      list={graph}
-      detail={component.detail}
-      title={selected?.label ?? ''}
-      target={selected ? { rowKey: selected.id } : undefined}
-      close={selection.close}
-    />
   );
 }
 

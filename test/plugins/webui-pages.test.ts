@@ -129,11 +129,6 @@ function definePages(webui: BoundWebui, received: unknown[]) {
         rowActions: [{ action: 'pause', visibleWhen: 'running' }],
         data: () => rows.shift() ?? [],
       },
-      {
-        type: 'graph',
-        id: 'graph',
-        data: () => ({ nodes: [{ id: 'a', label: '甲' }], edges: [{ source: 'a', target: 'ghost' }] }),
-      },
     ],
   });
   const panel = webui.definePage({
@@ -273,11 +268,10 @@ describe('页面表', () => {
       { type: 'info', id: 'broken' },
       { type: 'markdown', id: 'wrong' },
       expect.objectContaining({ type: 'table', id: 'rows' }),
-      { type: 'graph', id: 'graph' },
     ]);
     expect(JSON.stringify(pages), '函数不下发').not.toMatch(/handler|"data"|applies/);
     expect(logs.filter(l => l.startsWith('error'))).toEqual([
-      `error 页面 old（${OWNER}）没过登记校验，未登记：refresh：不认识的字段；content[0].type：不认识的组件 stat（只有 table、graph、info、markdown、actions）`,
+      `error 页面 old（${OWNER}）没过登记校验，未登记：refresh：不认识的字段；content[0].type：不认识的组件 stat（只有 table、info、markdown、actions）`,
     ]);
   });
 
@@ -328,7 +322,7 @@ describe('数据源的闸门', () => {
     expect(logs).toContain(`warn 页面 jobs（${OWNER}）的数据源 wrong 返回的数据不对：要返回字符串或文字对象`);
   });
 
-  it('表格的行：rowKey 要是不重复的非空字符串，visibleWhen 指名的字段要是布尔值，字符串数组原样下发；关系图的边要连着节点', async () => {
+  it('表格的行：rowKey 要是不重复的非空字符串，visibleWhen 指名的字段要是布尔值，字符串数组原样下发', async () => {
     const { data } = await setup();
     rows.push(
       [{ name: 'a', running: true }, { running: false }],
@@ -346,10 +340,6 @@ describe('数据源的闸门', () => {
     expect(await data('jobs', 'rows')).toEqual({
       status: 200,
       body: { data: [{ name: 'a', running: true, tags: ['x', 'y'] }] },
-    });
-    expect(await data('jobs', 'graph')).toEqual({
-      status: 500,
-      body: { error: '数据源 graph 返回的数据不对：边的两端要是节点 id' },
     });
   });
 });

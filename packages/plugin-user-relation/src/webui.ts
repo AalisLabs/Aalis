@@ -1,13 +1,13 @@
 // ============================================================
 // plugin-user-relation —— 关系图页与原始数据页
 //
-// 关系图页：一张全图，节点（人物、事件、实体）与边按类别取色，疏密取本插件配置的 graphSpacing；选中一个节点在详情里
-// 看它的属性与连着它的关系。原始数据页：人物、事件、实体三张表，行动作删除（连同相关的边）。
-// 数据源与处理函数是 apply 的闭包，直接用本次激活构造的 RelationService；删除之后两页都重取。
+// 关系图页：插件前端（包里 webui/ 的网页，画法见 webui/view.js）。数据源 graph 给全图的节点（人物、事件、实体）、边（类别
+// 与权重）与本插件配置的疏密 graphSpacing，数据源 nodeDetail 给选中节点的属性与连着它的关系。原始数据页：人物、事件、实体三张表，
+// 行动作删除（连同相关的边）。数据源与处理函数是 apply 的闭包，直接用本次激活构造的 RelationService；删除之后两页都重取。
 // 抽取写入的变化不推送，靠打开时取一次与手动刷新。
 // ============================================================
 
-import type { BoundWebui, GraphData, InfoItem, TableRow } from '@aalis/api-webui';
+import type { BoundWebui, InfoItem, TableRow } from '@aalis/api-webui';
 import type { Logger } from '@aalis/core';
 import { TextError, type TextRef } from '@aalis/schema-i18n';
 import { parseIdentityKey } from '@aalis/schema-message';
@@ -91,20 +91,6 @@ function previewEvidence(item: RelationEdge | EventNode | EntityNode): string | 
 const truncate = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
 const personLabel = (person: PersonNode) => person.displayName?.trim() || person.userId;
 
-const NODE_KINDS = [
-  { kind: 'person', label: t('persons'), tone: 1 },
-  { kind: 'event', label: t('events'), tone: 2 },
-  { kind: 'entity', label: t('entities'), tone: 3 },
-] as const;
-const EDGE_KINDS = [
-  { kind: 'person-person', label: t('personPerson'), tone: 1 },
-  { kind: 'person-event', label: t('personEvent'), tone: 2 },
-  { kind: 'person-entity', label: t('personEntity'), tone: 3 },
-  { kind: 'event-event', label: t('eventEvent'), tone: 4 },
-  { kind: 'event-entity', label: t('eventEntity'), tone: 5 },
-  { kind: 'entity-entity', label: t('entityEntity'), tone: 6 },
-] as const;
-
 /** 删除动作核对的种类：找不到时的报错 */
 const NO_SUCH: Record<'person' | 'event' | 'entity', TextRef> = {
   person: t('noSuchPerson'),
@@ -114,8 +100,11 @@ const NO_SUCH: Record<'person' | 'event' | 'entity', TextRef> = {
 
 /** 关系图页与原始数据页；spacing 是关系图布局的理想边长（像素） */
 export function registerRelationPages(webui: BoundWebui, service: RelationService, logger: Logger, spacing: number) {
-  /** 全图：节点与边，引用了缺失节点的边跳过并记告警（某些级联删除或合并路径可能漏清边，这里不修存储） */
-  async function graph(): Promise<GraphData> {
+  /**
+   * 全图：节点、边与布局疏密，边带类别与权重（0 到 1）。引用了缺失节点的边跳过并记告警（某些级联删除或合并路径可能漏清边，
+   * 这里不修存储）
+   */
+  async function graph() {
     const snap = await service.loadAll();
     const nodes = [
       ...snap.persons.map(p => ({ id: p.id, label: personLabel(p), kind: 'person' })),
@@ -123,12 +112,13 @@ export function registerRelationPages(webui: BoundWebui, service: RelationServic
       ...snap.entities.map(e => ({ id: e.id, label: truncate(e.name, 16), kind: 'entity' })),
     ];
     const ids = new Set(nodes.map(node => node.id));
-    const edges: GraphData['edges'] = [];
+    const edges = [];
     const dangling: string[] = [];
     for (const edge of snap.edges) {
       const [source, target] = edgeEndpoints(edge);
-      if (ids.has(source) && ids.has(target)) edges.push({ source, target, label: edgeLabel(edge), kind: edge.kind });
-      else dangling.push(`${edge.id}(${source}→${target})`);
+      if (ids.has(source) && ids.has(target)) {
+        edges.push({ source, target, label: edgeLabel(edge), kind: edge.kind, weight: edge.weight });
+      } else dangling.push(`${edge.id}(${source}→${target})`);
     }
     if (dangling.length > 0) {
       const more = dangling.length > 5 ? `，… 共 ${dangling.length} 条` : '';
@@ -136,7 +126,7 @@ export function registerRelationPages(webui: BoundWebui, service: RelationServic
         `关系图跳过 ${dangling.length}/${snap.edges.length} 条引用了缺失节点的边: ${dangling.slice(0, 5).join(', ')}${more}`,
       );
     }
-    return { nodes, edges };
+    return { spacing, nodes, edges };
   }
 
   /** 选中的节点：人物的 id 是「平台:用户 ID」，事件与实体是 UUID */
@@ -192,50 +182,32 @@ export function registerRelationPages(webui: BoundWebui, service: RelationServic
     key: 'user-relation',
     title: t('displayName'),
     icon: 'share-2',
-    content: [
-      {
-        type: 'graph',
-        id: 'graph',
-        description: t('graphDescription'),
-        empty: t('graphEmpty'),
-        nodeKinds: [...NODE_KINDS],
-        edgeKinds: [...EDGE_KINDS],
-        spacing,
-        data: graph,
-        detail: [
-          { type: 'info', id: 'node', data: async ({ rowKey }) => nodeInfo((await nodeDetail(rowKey)).node) },
-          {
-            type: 'table',
-            id: 'relations',
-            label: t('relations'),
-            rowKey: 'id',
-            empty: t('relationsEmpty'),
-            columns: [
-              { key: 'other', label: t('columnOther'), primary: true },
-              { key: 'relation', label: t('columnRelation'), primary: true },
-              { key: 'weight', label: t('columnWeight') },
-              { key: 'lastReinforcedAt', label: t('columnLastReinforced'), kind: 'time' },
-              { key: 'evidence', label: t('columnLatestEvidence'), kind: 'long-text' },
-            ],
-            async data({ rowKey }) {
-              const { labels, edges } = await nodeDetail(rowKey);
-              return edges.map(edge => {
-                const [source, target] = edgeEndpoints(edge);
-                const other = source === rowKey ? target : source;
-                return {
-                  id: edge.id,
-                  other: labels.get(other) ?? other,
-                  relation: edgeLabel(edge),
-                  weight: Math.round(edge.weight * 100) / 100,
-                  lastReinforcedAt: edge.lastReinforcedAt,
-                  evidence: previewEvidence(edge),
-                };
-              });
-            },
-          },
-        ],
+    frame: { module: import.meta.url },
+    sources: {
+      graph: { data: graph },
+      nodeDetail: {
+        input: { id: { type: 'string', label: t('node'), required: true } },
+        async data({ input }) {
+          const { node, labels, edges } = await nodeDetail(input.id);
+          return {
+            info: nodeInfo(node),
+            relations: edges.map(edge => {
+              const [source, target] = edgeEndpoints(edge);
+              const other = source === input.id ? target : source;
+              return {
+                id: edge.id,
+                other,
+                otherLabel: labels.get(other) ?? other,
+                relation: edgeLabel(edge),
+                weight: edge.weight,
+                lastReinforcedAt: edge.lastReinforcedAt,
+                evidence: previewEvidence(edge),
+              };
+            }),
+          };
+        },
       },
-    ],
+    },
   });
 
   /** 删除前先核节点在且种类对：删除本身对不存在的节点什么也不做，不核就会把找不到当成成功 */

@@ -206,20 +206,6 @@ function checks(webui: BoundWebui) {
     ],
   });
 
-  webui.definePage({
-    key: 'tone',
-    title: '关系图只收六种分类色',
-    content: [
-      {
-        type: 'graph',
-        id: 'g',
-        // @ts-expect-error tone 只有 1 到 6
-        nodeKinds: [{ kind: 'person', label: '人物', tone: 7 }],
-        data: () => ({ nodes: [], edges: [] }),
-      },
-    ],
-  });
-
   const handle = webui.definePage({ key: 'h', title: 'h', content: [{ type: 'markdown', id: 'm', data: () => '' }] });
   handle.invalidate('m', 'webui:a');
   webui.notify({ id: 'n', level: 'action', title: '3 件待裁决', open: { page: 'h' } }).clear();

@@ -680,11 +680,6 @@ export default defineLocale<Source>()({
   secretKeyReplaced: 'Key {key} · saving replaces this key’s value',
   secretShared:
     'This secret is referenced in {count, number} places; replacing it also changes the other {others, plural, one {# place} other {# places}}',
-  graphLegend: 'Legend',
-  relationGraph: 'Graph',
-  zoomIn: 'Zoom in',
-  zoomOut: 'Zoom out',
-  zoomReset: 'Reset view',
   noContent: 'Nothing here yet',
   thisBlock: 'This block',
   returnToList: 'Back to list',

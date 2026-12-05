@@ -72,12 +72,6 @@ type PageData = Localized<PageDataByType>;
 
 const PARSERS: { [T in keyof PageData]: (body: unknown) => PageData[T] } = {
   table: body => dataOf(body, Array.isArray, t('shapeRows')) as PageData['table'],
-  graph: body =>
-    dataOf(
-      body,
-      data => isRecord(data) && Array.isArray(data.nodes) && Array.isArray(data.edges),
-      '{ nodes, edges }',
-    ) as PageData['graph'],
   info: body => dataOf(body, Array.isArray, t('shapeInfo')) as PageData['info'],
   markdown: body => dataOf(body, data => typeof data === 'string', t('shapeText')) as string,
 };

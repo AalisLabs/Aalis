@@ -303,13 +303,15 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
       await fetch(`${stack.origin}/api/pages`, { headers: { Cookie: `aalis_webui_token=${TOKEN}` } })
     ).json()) as WebuiRestResponse<'GET /api/pages'>;
     const opened: string[] = [];
-    for (const { instance, key, title, placement } of pages.pages) {
+    for (const { instance, key, title, placement, frame } of pages.pages) {
       if (placement === 'session') continue;
       const ref = `${encodeURIComponent(instance)}/${encodeURIComponent(key)}`;
       await page.goto(`${stack.origin}${placement === 'settings' ? '/settings' : ''}/p/${ref}`);
       await page.waitForSelector(`main ${aria(title, 'heading')}`);
       await networkIdle(page, { idleTime: 300 });
-      expect(await page.$$('main .page-block'), title).not.toHaveLength(0);
+      // 插件前端的页面等握手完成（宿主给 iframe 标上 data-ready），声明式页面要有块
+      if (frame) await page.waitForSelector('main iframe[data-ready]');
+      else expect(await page.$$('main .page-block'), title).not.toHaveLength(0);
       expect(await page.$$('main [role="alert"]'), title).toHaveLength(0);
       opened.push(title);
     }
