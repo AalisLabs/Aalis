@@ -40,8 +40,7 @@ const job = (name: string) => ({
   sessionId: 'internal',
   platform: 'internal',
   enabled: true,
-  actorPlatform: 'onebot',
-  actorUserId: '10001',
+  people: ['onebot:10001'],
 });
 
 /** 启动一个实例：真 tools 与 scheduler、内存 storage（slowWrites 时每次写盘慢 WRITE_MS）、假 cron-engine */

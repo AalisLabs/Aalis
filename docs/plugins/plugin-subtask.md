@@ -22,7 +22,7 @@ export default definePlugin({
     sessionManager: optional(sessionManager),
     messageArchive: optional(messageArchive),     // 子会话回复后在它的历史里补上报告给父会话的那一组；不在时只是补不上
     agent: optional(agent),                       // 给子会话写子任务模型（assignModel）；工具参数的模型按它的实例认「模型」这一项
-    sessionSettings: optional(sessionSettings),   // 会话设置的管理面：建子会话写下设置、按调用者的身份写子会话的设置（setAs）
+    sessionSettings: optional(sessionSettings),   // 会话设置的管理面：建子会话写下设置、按这次调用那一轮的人写子会话的设置（setAs）
     gateway: optional(gateway),                   // 派发的消息由它交给 agent，追问经它送达；不在时建子任务与追问都回错误
     document: optional(ownHostConfig),            // 「子任务模型」的全局层
     backgroundTasks: optional(backgroundTasks),   // 子会话在跑的后台任务：有的不到期销毁
@@ -51,9 +51,9 @@ export default definePlugin({
 
 ## 工作方式
 
-1. `create_subtask` 在 `session-manager` 中创建子会话，建之前调会话设置管理面的 `childMetadata`，把父会话此刻每一项适用于子会话的生效值写进子会话自己那一层（见 [plugin-session-settings](./plugin-session-settings.md) 的「子会话」），之后父会话与上面各层再改都不影响它。子会话的模型按「工具参数 `model` › 父会话此刻生效的「子任务模型」 › 父会话此刻实际在用的模型」取：前两者有值时建好后写进子会话那一层：工具参数按这次调用的授权身份经会话设置管理面的 `setAs` 写，与 `set_subtask_setting` 同一条路（判 agent「模型」这一项 `setting:<agent 实例 id>/llm` 与本会话层的门槛，owner 在操作门槛里调高的照算，权限服务不在时写不进）；子任务模型是能改它的人设下的，经 agent 的 `assignModel` 写。门槛没过或写失败就删掉刚建的子会话、回错误。都没有时就是随设置写下的那一个。然后发送 `inbound:message` 事件触发子任务 agent 处理。子会话中不能再调用 `create_subtask`
+1. `create_subtask` 在 `session-manager` 中创建子会话，建之前调会话设置管理面的 `childMetadata`，把父会话此刻每一项适用于子会话的生效值写进子会话自己那一层（见 [plugin-session-settings](./plugin-session-settings.md) 的「子会话」），之后父会话与上面各层再改都不影响它。子会话的模型按「工具参数 `model` › 父会话此刻生效的「子任务模型」 › 父会话此刻实际在用的模型」取：前两者有值时建好后写进子会话那一层：工具参数按这次调用那一轮的人经会话设置管理面的 `setAs` 写，与 `set_subtask_setting` 同一条路（判 agent「模型」这一项 `setting:<agent 实例 id>/llm` 与本会话层的门槛，owner 在操作门槛里调高的照算，权限服务不在时写不进）；子任务模型是能改它的人设下的，经 agent 的 `assignModel` 写。门槛没过或写失败就删掉刚建的子会话、回错误。都没有时就是随设置写下的那一个。然后发送 `inbound:message` 事件触发子任务 agent 处理。子会话中不能再调用 `create_subtask`
    - 会话设置或网关不在时回错误、不建（派发的消息只有网关收）；要指定模型而 agent 不在时回错误、不建。`model` 写法不对（不是 `<提供者实例 id>/<模型 id>`）时回错误；指向的模型之后被删掉，这个子任务的回合报「配置指向的模型不存在」
-   - 派发与 `send_to_subtask` 的追问都是内部注入：`source` 为 `subtask`，`userId` 为 `parent:<父会话 id>`（归档用的来源标记，authority 查不到，等价匿名）。在入站回合里派出的带着派它的那一轮（`fromTurn`，见 [schema-message](../api/schema-message.md#发起它的那一轮-fromturn)），不带 `actor`：子任务那一轮的授权身份取派它的那次调用的授权身份，权限服务按那一轮判这一轮的类别与主体（[plugin-authority](./plugin-authority.md#这一轮的主体)），不按父会话里别的哪一轮；不在入站回合里派出的（编排的工具节点、mcp-server）不带 `fromTurn`，授权身份走 `actor`（这次调用的授权身份；匿名时不带，子任务同样匿名）。它们不经触发判定、不查回复后冷却；带着 `source`，正文写成指令的也不执行，当普通消息交给子任务，指令的意图确认也不认它们；要求真人当面发起的工具拒绝子任务回合。派发与追问各自成一轮：追问经网关送达（不等），排在子任务在跑的那一轮之后；网关不在时 `send_to_subtask` 回错误
+   - 派发与 `send_to_subtask` 的追问都是内部注入：`source` 为 `subtask`，`userId` 为 `parent:<父会话 id>`（归档用的来源标记，authority 查不到，等价匿名）。在入站回合里派出的带着派它的那一轮（`fromTurn`，见 [schema-message](../api/schema-message.md#发起它的那一轮-fromturn)），不带 `people`：子任务那一轮的人取派它的那次调用那一轮的名单，等级到子任务那一轮判时现查，权限服务按那一轮判这一轮的类别（[plugin-authority](./plugin-authority.md#发起回合的类别)），不按父会话里别的哪一轮；不在入站回合里派出的（编排的工具节点、mcp-server）不带 `fromTurn`，写 `people`（这次调用那一轮的人；空名单也写，子任务同样没有人）。它们不经触发判定、不查回复后冷却；带着 `source`，正文写成指令的也不执行，当普通消息交给子任务，指令的意图确认也不认它们；要求真人当面发起的工具拒绝子任务回合。派发与追问各自成一轮：追问经网关送达（不等），排在子任务在跑的那一轮之后；网关不在时 `send_to_subtask` 回错误
    - 子任务里需要审批的工具调用按派它的那一轮上浮，规则与主会话相同（[plugin-session-server](./plugin-session-server.md#审批)）：派它的是人亲手那一轮时能出审批卡，卡发在 WebUI、终端与根会话所在的聊天窗口。卡与审批消息多写一行「子任务：<名字>」（审批对象的来源链；没取名的显示默认名，见 api-session-manager 的 [`sessionLabel`](../api/api-session-manager.md#会话)）；WebUI 的卡挂在子会话的工具卡上，父会话的会话列表行与「后台」标签、运行状况里的这个子任务写「等你批准」。定时任务、编排、mcp-server 派的子任务出不了审批卡，回「这一轮不是人亲手发起的，出不了审批卡」那句。子任务等审批时，父会话的 `wait_subtasks` 可能先等满时限（默认 300 秒）回 `timedOut`
    - 子会话没有窗口：她在子任务里说的话不交给平台，不发进父会话所在的群或私聊，只进子会话的历史（WebUI 经会话服务的时间线看），父会话靠子任务的结果与提醒拿到结果
 2. 子会话的系统提示由 `agent:llm:before` 中间件注入子任务上下文（任务名、任务指令、回答规则与协作规则）
@@ -63,7 +63,7 @@ export default definePlugin({
 6. `wait_subtasks` 监听 `session:completed` / `session:updated` / `session:deleted` 事件与追问落定等待全部子任务终结；子会话出错、被停止或到期销毁时随即返回，不等到超时。还有没落定的追问的子任务不算终结，`check_subtask` 与父会话的子任务提醒按进行中报：会话管理在它前后两轮之间可能已把状态收口成已完成
 7. **到期销毁**：子会话的一轮结束（回复、出错或被停止都算）后闲置满 `idleDeleteHours`，就连同它的对话记录、各插件按会话存的数据和它下面的子会话一起删掉；追问一次在下一轮结束时重新计时，从没跑过一轮的不计时，重启不丢（按记下的最近一轮结束时间重算）。在飞的一轮与发出还没落定的追问（所在的一轮结束、被放掉、在网关相位被挡下都算落定）由本插件自己记：这期间不销毁，一轮一直不收尾时同样不判到期，追问落定时重新排。子会话有在跑的后台任务（api-tools 的 `backgroundTasks`）时同样不销毁：正常结束（含失败）的由结束通知开的那一轮收尾时重新计时，被停止或中断的不发结束通知，结束时（`background:changed`）按最近一轮的结束时间重判。删除只在定时器里做，删除时这一轮当场停下（agent 在 `session:deleted` 里中止它）。停用、停机时，开始关之后不再做到期销毁：判子会话忙不忙靠本插件的回合钩子，开始关时已撤回，之后跑起的一轮看不见。还没到点的定时器清掉；已到点、还没过忙不忙判断的就此停下，不删（写回报期间开始关的，回报留在父会话记录上）；已过判断、正在删子会话的做完，关完之前等它。重新起来以后按会话记录上的结束时间接着算到期，到期时同一个子会话的回报换成新写的那一份
 8. **回报**：到期销毁之前，把子任务最后的状态、出错原因、结果与任务写进父会话记录（`metadata.subtask`）。父会话经 `check_subtask`、`wait_subtasks` 读到即删，父会话提醒里列出它的那一轮回复或静默收尾后删（那一轮出错或被停止时留着，下一轮照常列出）；父会话在它还在时已经取走过同一份结果的不再写。父会话的消息历史被清空时回报一并清掉。每到期销毁一个子会话，父会话在会话列表里被顶到前面一次
-9. **父会话改子会话的设置**：`set_subtask_setting` 经会话设置管理面的 `setAs` 写直接子会话本会话层的一项，与在那个子会话里用 `/session.set` 是同一份实现：认项、文字读法（列表与映射写 `[]`、文字传空串即设成空）、门槛（按这次调用的授权身份判，即工具调用上下文的 `actor`）与回执；子会话里固定的项（如档位）改不了。项写错、不适用或重名时回执列出能改的项。与 `create_subtask` 同为只有 owner、要确认：模型给自己派的子会话放权等于自授，要 owner 确认；owner 关掉它的确认时不再弹卡，门槛照旧只有 owner
+9. **父会话改子会话的设置**：`set_subtask_setting` 经会话设置管理面的 `setAs` 写直接子会话本会话层的一项，与在那个子会话里用 `/session.set` 是同一份实现：认项、文字读法（列表与映射写 `[]`、文字传空串即设成空）、门槛（按这次调用那一轮的人判，即工具调用上下文的 `people`，名单里人人都过才写）与回执；子会话里固定的项（如档位）改不了。项写错、不适用或重名时回执列出能改的项。与 `create_subtask` 同为只有 owner、要确认：模型给自己派的子会话放权等于自授，要 owner 确认；owner 关掉它的确认时不再弹卡，门槛照旧只有 owner
 10. 清空（`/clear`）一个会话时它的子会话一并删除（会话管理做），删除父会话同样连带子会话
 
 ## 配置

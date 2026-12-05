@@ -63,7 +63,7 @@ function captureCommands() {
             sessionId: SESSION,
             platform: 'onebot',
             userId: 'admin-1',
-            actor: { platform: 'onebot', userId: 'admin-1' },
+            people: [{ platform: 'onebot', userId: 'admin-1' }],
             raw: '',
           },
           options: {},

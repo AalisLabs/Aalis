@@ -23,7 +23,7 @@ import type { LLMModel } from '@aalis/api-llm';
 import { type PlatformAdapter, resolvePlatformBySession } from '@aalis/api-platform';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { type TextRef, textLines } from '@aalis/schema-i18n';
-import { identityKey, parseIdentityKey } from '@aalis/schema-message';
+import { identityKey, onePerson, parseIdentityKey } from '@aalis/schema-message';
 import type { RelationService } from './service.js';
 import { t } from './texts.js';
 import type { ConsolidateCounts, EntityNode, EventNode, LastConsolidate, PersonNode, RelationEdge } from './types.js';
@@ -202,15 +202,16 @@ export function registerRelationCommands(
       return t('nodeDeleted', { kind: 'person', id, edges: r.deletedEdges });
     });
 
-  // ---- forget-me：用户自助清理自己的节点（「自己」是指令的授权身份，注入的指令是建它的人） ----
+  // ---- forget-me：用户自助清理自己的节点（「自己」是指令那一轮恰好一个人时的他，注入的指令是建它的人） ----
   // 注意：只能清掉「自己作为发言者」被记录的节点和直接挂在节点上的边；
   // 别人在事件 title / evidence 里**提及**你的名字（纯字符串）无法清理——
   // 因为这种情况下系统根本没把"你"识别为一个节点，没有 id 可定位。
   cmds
     .command('relation.forget-me', t('forgetMeDescription'), { policy: { level: 0, confirm: false } })
     .action(async argv => {
-      const { platform, userId } = argv.session.actor;
-      if (!platform || !userId) return t('noIdentity');
+      const me = onePerson(argv.session.people);
+      if (!me) return t('noIdentity');
+      const { platform, userId } = me;
       const id = identityKey(platform, userId);
       const snap = await service.loadAll();
       const exists = snap.persons.some(p => p.id === id);

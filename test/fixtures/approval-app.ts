@@ -141,7 +141,7 @@ export async function approvalApp({
   const execute = (
     name: string,
     args: Record<string, unknown>,
-    ctx: Pick<ToolCallRequest, 'sessionId' | 'platform' | 'actor'> & Partial<ToolCallRequest>,
+    ctx: Pick<ToolCallRequest, 'sessionId' | 'platform' | 'people'> & Partial<ToolCallRequest>,
   ) => {
     seq++;
     const request: ToolCallRequest = { inbound: {}, turnId: `turn-${seq}`, callId: `call-${seq}`, ...ctx };

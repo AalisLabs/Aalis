@@ -143,7 +143,7 @@ function maintain(registry: CommandRegistry) {
     sessionId: 'zz-session',
     platform: 'test',
     userId: 'zz-user',
-    actor: { platform: 'test', userId: 'zz-user' },
+    people: [{ platform: 'test', userId: 'zz-user' }],
     sessionType: 'private',
   });
 }
@@ -190,7 +190,7 @@ describe('关系图插件停用时等在途的提取与指令', () => {
       sessionId: 'zz-session',
       platform: 'test',
       userId: 'zz-user',
-      actor: { platform: 'test', userId: 'zz-user' },
+      people: [{ platform: 'test', userId: 'zz-user' }],
       sessionType: 'private',
     });
     await vi.waitFor(() => expect(calls).toHaveLength(1));
@@ -234,7 +234,7 @@ describe('关系图插件停用时等在途的提取与指令', () => {
       sessionId: 'zz-session',
       platform: 'test',
       userId: 'zz-user',
-      actor: { platform: 'test', userId: 'zz-user' },
+      people: [{ platform: 'test', userId: 'zz-user' }],
       sessionType: 'private',
     });
     await vi.waitFor(() => expect(calls).toHaveLength(1));

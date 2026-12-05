@@ -66,7 +66,7 @@ export default definePlugin({
 
 ## 只认人亲手写的文字
 
-指令只从两种消息里解析：不带 `source` 的真人入站（平台适配器、WebUI 与终端），与声明了 `ownerApproved` 的注入。其余带 `source` 的注入不论 `source` 写成什么，正文都不当指令，按普通消息往下走、交给她。带声明的注入问不到发出者：授权身份是 owner 时指令免确认，不是 owner 的要确认的指令直接拒；等级按消息的 `actor` 判，结果写日志、不回发（`/shutdown` 与 `/restart` 例外：它们先在会话里说一句再请宿主，见上表）。判据与为什么这样挡见 [security-model](../concepts/security-model.md#注入的文字不执行指令)。
+指令只从两种消息里解析：不带 `source` 的真人入站（平台适配器、WebUI 与终端），与声明了 `ownerApproved` 的注入。其余带 `source` 的注入不论 `source` 写成什么，正文都不当指令，按普通消息往下走、交给她。带声明的注入问不到发出者：这一轮的人都是 owner 的账号时指令免确认，否则要确认的指令直接拒；等级按消息的 `people` 判，结果写日志、不回发（`/shutdown` 与 `/restart` 例外：它们先在会话里说一句再请宿主，见上表）。判据与为什么这样挡见 [security-model](../concepts/security-model.md#注入的文字不执行指令)。
 
 ## 先后
 

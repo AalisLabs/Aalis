@@ -4,7 +4,7 @@
 // 通过 @aalis/api-storage 访问目录与文件（默认 workspace:/workflows）。
 // ============================================================
 
-import type { UserIdentity } from '@aalis/api-authority';
+import type { TurnPeople } from '@aalis/api-authority';
 import { isStorageNotFound, type StorageService } from '@aalis/api-storage';
 import type { WorkflowDef } from '@aalis/api-workflow';
 import type { Logger } from '@aalis/core';
@@ -70,8 +70,8 @@ export class WorkflowLoader {
   private dirUri: string;
   private logger: Logger;
   private loaded = new Map<string, WorkflowDef>();
-  /** 定义者：不写进定义文件，记在运行历史文件的记录里（见 RunStore），没有的即匿名 */
-  private definers = new Map<string, UserIdentity>();
+  /** 定义者（定义的那一轮的人）：不写进定义文件，记在运行历史文件的记录里（见 RunStore），空名单即匿名 */
+  private definers = new Map<string, TurnPeople>();
   /**
    * 有文件的定义（loadAll 载入的、saveDef 写过的）各自的文件：改写与删除都对它，不按 id 拼路径——文件名可以与 id 不同、可以是
    * .yml，拼出的 `<id>.yaml` 可能是另一条定义的文件。只有它们删不掉文件时会在重启后被重新载入
@@ -92,17 +92,17 @@ export class WorkflowLoader {
     return this.loaded.get(id);
   }
 
-  /** 定义者，没有即匿名 */
-  definedBy(id: string): UserIdentity | undefined {
-    return this.definers.get(id);
+  /** 定义者，空名单即匿名 */
+  definedBy(id: string): TurnPeople {
+    return this.definers.get(id) ?? [];
   }
 
   /**
    * 扫描存储 → 内存。失败的文件记 warn 跳过。返回扫描是否成功：目录不存在算成功（零定义），列目录失败算失败。
    * id 不按新定义的字符集拒（它不拼路径），只拒空的与带 `/`、`\`、NUL 的。
-   * definerOf 按 id 与文件文本的哈希给出定义者，给不出的（手写的、被改过的）没有定义者
+   * definerOf 按 id 与文件文本的哈希给出定义者，给不出的（手写的、被改过的）是空名单
    */
-  async loadAll(definerOf: (id: string, sha256: string) => UserIdentity | undefined): Promise<boolean> {
+  async loadAll(definerOf: (id: string, sha256: string) => TurnPeople): Promise<boolean> {
     let entries: Array<{ name: string; uri: string; isDirectory: boolean }> = [];
     try {
       const listed = await this.storage.list(this.dirUri);
@@ -191,9 +191,8 @@ export class WorkflowLoader {
   }
 
   /** 放入内存，定义者换成 definer（载入与定义都经它） */
-  putMemory(def: WorkflowDef, definer: UserIdentity | undefined): void {
+  putMemory(def: WorkflowDef, definer: TurnPeople): void {
     this.loaded.set(def.id, def);
-    if (definer) this.definers.set(def.id, definer);
-    else this.definers.delete(def.id);
+    this.definers.set(def.id, definer);
   }
 }

@@ -159,7 +159,7 @@ async function boot(opts: {
       sessionId: 'zz-session',
       platform: 'test',
       userId: 'zz-user',
-      actor: { platform: 'test', userId: 'zz-user' },
+      people: [{ platform: 'test', userId: 'zz-user' }],
       sessionType: 'private',
     });
   const run = consolidate();

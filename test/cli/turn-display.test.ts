@@ -137,7 +137,7 @@ async function setup(decide: (n: number) => ChatResponse, { rows = 40, columns =
         sessionId: ctx.sessionId,
         turnId: ctx.turnId,
         callId: ctx.callId,
-        origin: { actor: { platform: 'webui', userId: 'console' } },
+        people: [{ platform: 'webui', userId: 'console' }],
         tool: ASK,
         args: {},
         rule: '<要批准>',

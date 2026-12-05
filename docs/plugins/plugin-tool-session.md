@@ -7,7 +7,7 @@
 
 注册 `session-history` 服务与 `session_get_history` 工具，按 sessionId 读取指定会话的消息，支持按条数读取最近消息，或按时间区间（`within_minutes` 或 `since`/`until`）检索。不要把它当作全局搜索工具（语义检索请用 `memory_recall`）。读出的消息不含事件标记（schema-message 的 `CONTROL_KINDS`，如压缩分隔线、指令的回复）：它们不是对话内容，不交给模型；按条数读时多读一倍再去掉它们，取最后 `limit` 条；还是凑不满 `limit` 条时，结果带 `omittedNonConversation`，写明略去了几条非对话记录（没略去的不带）。
 
-读别的会话按会话管理的取别的会话的规则（[plugin-session-manager](./plugin-session-manager.md)），本插件不另设范围：每次读都调契约的 `takeFrom`（当前会话取调用所在的会话），把判定交给工具调用上下文的 `approveFor`。`session_get_history` 声明了 `scoped`，门槛与出卡由权限守卫按判定定：目标对这一轮的授权身份在范围内时按范围内门槛 1 级，否则按普通门槛（只有 owner）。过得了照常读，过不了回原因。
+读别的会话按会话管理的取别的会话的规则（[plugin-session-manager](./plugin-session-manager.md)），本插件不另设范围：每次读都调契约的 `takeFrom`（当前会话取调用所在的会话），把判定交给工具调用上下文的 `approveFor`。`session_get_history` 声明了 `scoped`，门槛与出卡由权限守卫按判定定：目标对这一轮的人在范围内时按范围内门槛 1 级，否则按普通门槛（只有 owner）。过得了照常读，过不了回原因。
 
 ## 插件声明
 

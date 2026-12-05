@@ -59,7 +59,7 @@ plugins:
 由于 MCP 协议不传递 session/user 概念，每次调用注入合成 `ToolCallContext`：
 
 ```ts
-{ sessionId: 'mcp-server', userId: 'mcp-client', platform: 'mcp', actor: { platform: 'mcp', userId: 'mcp-client' } }
+{ sessionId: 'mcp-server', userId: 'mcp-client', platform: 'mcp', people: [{ platform: 'mcp', userId: 'mcp-client' }] }
 ```
 
 如果你的工具依赖 sessionId 做权限隔离，需自行处理 platform === 'mcp' 分支。

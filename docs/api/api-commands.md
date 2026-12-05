@@ -18,7 +18,7 @@ interface CommandArgv {
     sessionId: string;
     platform: string;      // 会话的平台（指令所在的那条消息的平台），回话按它
     userId?: string;       // 物理发言者（注入的指令没有）
-    actor: UserIdentity;   // 这条指令的授权身份：人亲手敲的是发言者，注入的是建立它的人；按身份判的（是不是 owner、查谁的等级）读它
+    people: TurnPeople;    // 这条指令那一轮的人：人亲手敲的是发言者，注入的是建立它那一轮的人；按人判的（是不是 owner、查谁的等级）读它，要一个具体的人的（查自己）经 schema-message 的 onePerson 取
     sessionType?: string;
     raw: string;
     confirm?(question: string | TextRef): Promise<boolean>; // 向发出者本人当面问一句，见下文
@@ -128,7 +128,7 @@ interface CommandService {
 
 `execute` 的回复按 `ctx` 的 `{ sessionId, platform }`（plugin-i18n 的会话设置 `language`；owner 会话与它的子会话按全局层）的语言渲染成字符串交出。
 
-`setExecutionGuard` 注入执行守卫；传 `undefined` 摘掉，需要更高等级或确认的指令退回 fail-closed。plugin-authority 激活时注入、停用时摘掉。守卫上下文的 `actor` 是 `ExecutionInput.actor`（这条指令的授权身份，同 `CommandArgv.session.actor`），守卫拦截时回 `{ ok: false, reason }`，原因作为回复交给发出者。
+`setExecutionGuard` 注入执行守卫；传 `undefined` 摘掉，需要更高等级或确认的指令退回 fail-closed。plugin-authority 激活时注入、停用时摘掉。守卫上下文的 `people` 是 `ExecutionInput.people`（这条指令那一轮的人，同 `CommandArgv.session.people`），守卫拦截时回 `{ ok: false, reason }`，原因作为回复交给发出者。
 
 `unregister` 的 `contextId`：**插件自己的清理必须传它**（绑定门面的退订已代传）；缺省会摘掉全部层（管理面用）。注销键是点路径（inline DSL 在注册时被切掉），传 `'memory.clear <key:string>'` 会键不匹配、静默 no-op。
 
@@ -160,5 +160,5 @@ export default definePlugin({
 ## 相关
 
 - `ExecutionGuard` 见 [api-authority](./api-authority.md)
-- `ExecutionInput.skipConfirm` 用于没人可问的受信来源（scheduler 触发的指令）免确认，只对授权身份是 owner 的执行生效；authorize 仍生效
+- `ExecutionInput.skipConfirm` 用于没人可问的受信来源（scheduler 触发的指令）免确认，只对这一轮的人都是 owner 的账号的执行生效；authorize 仍生效
 - `ExecutionInput.confirmIntent` 由能当面问到发出者的调用方（plugin-commands 的入站相位）提供，原样交给执行守卫做意图确认

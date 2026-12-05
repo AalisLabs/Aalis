@@ -390,7 +390,7 @@ describe('聊天窗口的文件夹', () => {
     const room = await openRoom(sm, 'onebot:10000:group:20001');
     const home = host.reach.use.homeOf(sm.placeOf(room));
     expect(existsSync(home)).toBe(false);
-    const turn = { sessionId: room, ...OWNER_IM, actor: OWNER_IM, inbound: {} };
+    const turn = { sessionId: room, ...OWNER_IM, people: [OWNER_IM], inbound: {} };
     expect(await call('file_list', {}, turn)).toMatchObject({ path: home, total: 0 });
     expect(existsSync(home)).toBe(true);
   });
@@ -399,7 +399,7 @@ describe('聊天窗口的文件夹', () => {
     const { host, sm, call } = await start();
     const room = await openRoom(sm, `onebot:10000:group:${'9'.repeat(300)}`);
     const home = host.reach.use.homeOf(sm.placeOf(room));
-    const turn = { sessionId: room, ...OWNER_IM, actor: OWNER_IM, inbound: {} };
+    const turn = { sessionId: room, ...OWNER_IM, people: [OWNER_IM], inbound: {} };
     expect(await call('file_write', { path: 'a.txt', content: 'a' }, turn)).toHaveProperty('error');
     expect(existsSync(home)).toBe(false);
   });

@@ -40,8 +40,8 @@ Builder 链式追加 `option / argument / action / usage / example`。`commands.
 - **命令名 = 完整点路径**（`'memory.clear.all'`）。名字段必须匹配 `^[a-z][a-z0-9-]*$`。
 - **inline DSL**：`<name:type>` 或 `[name:type]`，`type ∈ string|number|boolean|text`。`text` 会吞掉剩余 token。位置参数收完还多出来的 token 不被忽略，回「未知子指令或多余参数」、不执行（见 [api-commands](../api/api-commands.md) 的「子指令」一节）。
 - **CommandHandler**：`(argv: CommandArgv, ...positionals: unknown[]) => ...`。返回字符串即回复，`undefined` 则静默。
-- **ExecutionInput.actor**：这条指令的授权身份（api-authority 的 `actorOf`：人亲手敲的是发言者，注入的是建立它的人），守卫按它裁决，帮助按它过滤；`platform` 与 `userId` 是会话的平台与物理发言者。处理函数里按身份认人的读 `argv.session.actor`。
-- **ExecutionInput.skipConfirm**：供 scheduler 触发的指令免确认，只对授权身份是 owner 的执行生效，不绕过授权。
+- **ExecutionInput.people**：这条指令那一轮的人（api-authority 的 `peopleOf`：人亲手敲的是发言者，注入的是建立它那一轮的人），守卫按它裁决，帮助按它过滤；`platform` 与 `userId` 是会话的平台与物理发言者。处理函数里按人判的读 `argv.session.people`，要一个具体的人的经 schema-message 的 `onePerson` 取。
+- **ExecutionInput.skipConfirm**：供 scheduler 触发的指令免确认，只对这一轮的人都是 owner 的账号的执行生效，不绕过授权。
 - **ExecutionInput.confirmIntent**：人亲手输入的指令由入站相位带上，执行守卫需要确认时调它向发出者本人核对意图；没有就按无从确认拒绝。
 - **CommandArgv.session.confirm**：同一个当面问的入口交给处理函数，问它自己执行到一半才知道要问的事（问句由处理函数给，怎么回与时限由指令服务接上）；只有人亲手输入的指令有。
 
@@ -49,7 +49,7 @@ Builder 链式追加 `option / argument / action / usage / example`。`commands.
 
 ## 2. 谁提供 / 谁消费
 
-**唯一参考实现**：`@aalis/plugin-commands`。`uses` 含 `gateway` required，`provide.use(commands, registry)`。入站分发发生在 `INBOUND_PHASE.COMMAND`，只解析不带 `source` 的真人入站与声明了 `ownerApproved` 的注入（判据见 [security-model](../concepts/security-model.md#注入的文字不执行指令)），替换指令引擎的实现要照此判。运行时依赖 `@aalis/api-authority` 的 `UNDECLARED_POLICY`、`thresholdRank` 与 `actorOf`。
+**唯一参考实现**：`@aalis/plugin-commands`。`uses` 含 `gateway` required，`provide.use(commands, registry)`。入站分发发生在 `INBOUND_PHASE.COMMAND`，只解析不带 `source` 的真人入站与声明了 `ownerApproved` 的注入（判据见 [security-model](../concepts/security-model.md#注入的文字不执行指令)），替换指令引擎的实现要照此判。运行时依赖 `@aalis/api-authority` 的 `UNDECLARED_POLICY`、`thresholdRank` 与 `peopleOf`。
 
 **典型消费点**：`plugin-authority`、`plugin-agent`、`plugin-doctor`、`plugin-tool-system`、`plugin-user-profile`、`plugin-user-relation`、`plugin-maimai` 等。`commands` 几乎总是 optional。`plugin-authority` 用 `commands.follow(svc => { svc.setExecutionGuard(guard); ... })` 注入守卫，follow 返回的清理调 `setExecutionGuard(undefined)` 摘掉。
 

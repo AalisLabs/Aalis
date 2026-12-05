@@ -12,7 +12,7 @@ import { type RequestDraft, toolRequest } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
 // set_subtask_setting：父会话改直接子会话（不含孙会话）本会话层的一项，写法与门槛同在那个子会话里用 /session.set（会话设置
-// 管理面的 setAs，同一份实现），身份按这一轮发起的人（actor，没有时取物理身份）。声明只有 owner、要确认：模型给自己派的子会话
+// 管理面的 setAs，同一份实现），按这一轮的人判（people，没有时取物理身份）。声明只有 owner、要确认：模型给自己派的子会话
 // 放权等于自授，要 owner 批准；owner 在覆盖里关掉确认时她做的不弹，群友发起的回合门槛不够。回执取原文作工具结果，写完子会话
 // 下一轮起生效。
 // ════════════════════════════════════════════════════════════
@@ -54,12 +54,12 @@ describe('set_subtask_setting 的处理器', () => {
     const child = withoutSettings
       ? await hub.sm.createChildSession(ROOM, { name: '<子任务>' })
       : await hub.sm.getSession((await hub.call('create_subtask', { task: '<任务>' }, { sessionId: ROOM })).subtaskId)!;
-    const set = (args: Record<string, unknown>, actor = OWNER) =>
+    const set = (args: Record<string, unknown>, who = OWNER) =>
       hub.raw('set_subtask_setting', args, {
         sessionId: ROOM,
         platform: 'onebot',
-        userId: actor.userId,
-        actor,
+        userId: who.userId,
+        people: [who],
       });
     return { hub, child, set };
   }
@@ -87,7 +87,7 @@ describe('set_subtask_setting 的处理器', () => {
     expect(hub.agentFields.reader().get(child.id).persona).toBe('<人设>');
   });
 
-  it('没有 actor 时按物理身份判', async () => {
+  it('不给这一轮的人时按物理身份判', async () => {
     const { hub, child } = await setup();
     const out = await hub.raw(
       'set_subtask_setting',
@@ -179,7 +179,7 @@ describe('set_subtask_setting 经工具注册表与权限守卫', () => {
     expect(persona(roomChild.id)).toBe('default');
   });
 
-  it('没点名的插话回合（没有授权身份）被等级挡下', async () => {
+  it('没有人的一轮（空名单）被等级挡下', async () => {
     const { roomChild, run, persona } = await setup(OFF);
     const out = await run({ sessionId: ROOM, platform: 'onebot', inbound: {} }, roomChild.id);
     expect(out).toContain('权限不足');

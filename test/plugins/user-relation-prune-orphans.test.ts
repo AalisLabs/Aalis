@@ -114,7 +114,7 @@ function captureCommands(): { commands: BoundCommands; run(name: string): Promis
       if (!handler) throw new Error(`指令未注册：${name}`);
       return (
         (await handler({
-          session: { sessionId: 's', platform: 'test', actor: { platform: 'test', userId: '' }, raw: '' },
+          session: { sessionId: 's', platform: 'test', people: [], raw: '' },
           options: {},
         })) ?? undefined
       );

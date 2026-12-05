@@ -20,7 +20,7 @@ function makeLogger(warns?: string[]): Logger {
 }
 
 function input(args: string[]) {
-  return { sessionId: 's', platform: 'test', actor: { platform: 'test', userId: '' }, args, raw: args.join(' ') };
+  return { sessionId: 's', platform: 'test', people: [], args, raw: args.join(' ') };
 }
 
 /**

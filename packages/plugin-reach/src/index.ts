@@ -348,7 +348,6 @@ async function run(caps: Caps): Promise<void> {
       // 不挂在会话树上的子会话没有本地效果：会话管理对它给默认工作区（或建回来的那一条的场所），按它算的场所不一定是它这棵
       // 会话树的
       const session = sm.getSession(call.sessionId);
-      const { actor } = call;
       const deps = {
         userHome,
         instancePrefix,
@@ -357,7 +356,7 @@ async function run(caps: Caps): Promise<void> {
           const root = rootSessionOf(sm.getSession(call.sessionId), lookup);
           return (root && snapshots.get(root.id)) ?? loginEnv(home);
         },
-        owner: caps.authority.present && caps.authority.use.isOwner(actor.platform, actor.userId),
+        owner: caps.authority.present && caps.authority.use.meetsLevel(call.people, 'owner'),
         canonical: (path: string) => realOf(path, lists.platform),
         currentDir: session?.currentDir,
         noSandbox,
@@ -497,13 +496,13 @@ async function run(caps: Caps): Promise<void> {
       return removed === undefined ? t('dirNotListed', { path: String(given) }) : t('dirRemoved', { path: removed });
     });
 
-  // 看与改敲它的那个会话的档位。改的是它自己那一层，交给会话设置按指令的授权身份写（与 /session.set 写这一项是同一份：值的
+  // 看与改敲它的那个会话的档位。改的是它自己那一层，交给会话设置按指令那一轮的人写（与 /session.set 写这一项是同一份：值的
   // 认法、项的门槛与回执都是它的），这里不判谁能改
   cmds
     .command('mode [tier:string]', t('modeDescription'), { policy: { level: 1, confirm: false } })
     .argument('tier', t('modeArgument'))
     .action(async (argv, given) => {
-      const { sessionId, platform, actor } = argv.session;
+      const { sessionId, platform, people } = argv.session;
       if (given === undefined) {
         const now = fields.get(sessionId, { platform }).tier;
         const missing = noSandbox();
@@ -515,7 +514,7 @@ async function run(caps: Caps): Promise<void> {
         ]);
       }
       const item = `${lifecycle.use.id}/tier`;
-      return (await caps.sessionSettings.use.setAs(actor, sessionId, item, String(given))).text;
+      return (await caps.sessionSettings.use.setAs(people, sessionId, item, String(given))).text;
     });
 
   // 「系统沙箱」诊断由触及登记：没有插件提供沙箱时也报

@@ -221,7 +221,7 @@ describe('指令回复按会话的语言', () => {
       s.host.commands.use.execute('zz-hello', {
         sessionId,
         platform,
-        actor: { platform, userId: '' },
+        people: [],
         args: [],
         raw: '/zz-hello',
       });
@@ -282,7 +282,7 @@ describe('指令回复按会话的语言', () => {
       s.host.commands.use.execute('zz-hello', {
         sessionId,
         platform: CHAT,
-        actor: { platform: CHAT, userId: '' },
+        people: [],
         args: [],
         raw: '/zz-hello',
       });
@@ -378,7 +378,7 @@ describe('i18n 渲染抛错：按原文发出，各出口告警一次', () => {
       await s.host.commands.use.execute('zz-hello', {
         sessionId,
         platform: CHAT,
-        actor: { platform: CHAT, userId: '' },
+        people: [],
         args: [],
         raw: '/zz-hello',
       }),

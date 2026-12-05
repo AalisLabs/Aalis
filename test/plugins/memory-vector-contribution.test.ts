@@ -159,7 +159,7 @@ async function setup(opts: SetupOptions = {}) {
   host.provide.use(embedding, embedder.service);
   host.provide.use(vectorstore, store.service);
   // 假 tools 服务：捕获 memory_recall 注册（工具有自己的参数收紧与输出组装，需独立钉住）。调用方的上下文按 toolContext 补上
-  // 授权身份与取用判定
+  // 这一轮的人与取用判定
   const toolHandlers = new Map<string, (args: Record<string, unknown>, request: RequestDraft) => Promise<string>>();
   host.provide.use(tools, {
     register: (tool: { definition: { function: { name: string } }; handler: RegisteredTool['handler'] }) => {

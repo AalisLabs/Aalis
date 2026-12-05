@@ -14,7 +14,7 @@ import { fixedRef, ref } from '../fixtures/service-ref.js';
 // /relation 的长任务先往当前会话推一句「正在跑」：有平台适配器认领这个会话才推（定时任务以 internal 平台发进群里的
 // 也推），没有认领者的不推，也不留推送失败的日志。不按平台名判。这一句按这个会话（读者只带会话 id）的语言渲染再推；渲染出错
 // 时按原文推，只告警一次。长任务的结果与整理状态按会话的语言回复。i18n 是替身：一律按 language 渲染，记下各次的读者；关系图
-// 服务是替身，各项计数取互不相同的数。forget-me 清的是指令的授权身份在图里的人物节点。
+// 服务是替身，各项计数取互不相同的数。forget-me 清的是指令那一轮的那个人在图里的人物节点。
 // ════════════════════════════════════════════════════════════
 
 const GROUP = 'onebot:10000:group:20001';
@@ -133,8 +133,8 @@ function world({
     },
   );
   const run = async (sessionId: string, platform: string, ...args: string[]) => {
-    const actor = { platform, userId: 'console' };
-    const reply = await registry.execute('relation', { sessionId, platform, userId: 'console', actor, args, raw: '' });
+    const people = [{ platform, userId: 'console' }];
+    const reply = await registry.execute('relation', { sessionId, platform, userId: 'console', people, args, raw: '' });
     await new Promise(resolve => setTimeout(resolve, 0));
     return reply;
   };
@@ -332,7 +332,7 @@ describe('/relation consolidation-status 按会话的语言', () => {
 });
 
 describe('/relation forget-me', () => {
-  it('定时任务注入的（没有物理发言者）按授权身份认：删的是建任务的人的人物节点', async () => {
+  it('定时任务注入的（没有物理发言者）按这一轮的人认：删的是建任务的人的人物节点', async () => {
     const who = { platform: 'onebot', userId: '30001' };
     const { registry, deletePerson } = world({
       snapshots: [{ persons: [{ id: 'onebot:30001' }], events: [], entities: [], edges: [] }],
@@ -340,7 +340,7 @@ describe('/relation forget-me', () => {
     await registry.execute('relation', {
       sessionId: GROUP,
       platform: 'onebot',
-      actor: who,
+      people: [who],
       args: ['forget-me'],
       raw: '',
     });

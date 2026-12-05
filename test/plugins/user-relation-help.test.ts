@@ -14,7 +14,7 @@ import { fixedRef, ref } from '../fixtures/service-ref.js';
 
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent } as unknown as Logger;
 const ME = { platform: 'onebot', userId: '30001' };
-const caller = { sessionId: 'onebot:10000:group:1', platform: 'onebot', actor: ME };
+const caller = { sessionId: 'onebot:10000:group:1', platform: 'onebot', people: [ME] };
 
 /** 按声明的门槛裁决：level 0 的人只过门槛 0 的指令；owner 全过 */
 const authorityAt = (level: number) =>
@@ -67,7 +67,7 @@ describe('/relation show', () => {
       sessionId: 's',
       platform: 'onebot',
       userId: '30001',
-      actor: ME,
+      people: [ME],
       args: ['show', 'person', ''],
       raw: '',
     });

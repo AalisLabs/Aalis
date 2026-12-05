@@ -152,11 +152,11 @@ describe('WorkflowLoader 扫描判据', () => {
     );
 
   it('列目录报错带非 ENOENT 的 code、文案含 not found：扫描失败（不据空集清 once 记录）', async () => {
-    expect(await loaderWith(coded('EACCES', 'bucket not found')).loadAll(() => undefined)).toBe(false);
+    expect(await loaderWith(coded('EACCES', 'bucket not found')).loadAll(() => [])).toBe(false);
   });
 
   it('目录不存在（code ENOENT）：扫描成功、零定义', async () => {
-    expect(await loaderWith(coded('ENOENT', '目录缺失')).loadAll(() => undefined)).toBe(true);
+    expect(await loaderWith(coded('ENOENT', '目录缺失')).loadAll(() => [])).toBe(true);
   });
 });
 

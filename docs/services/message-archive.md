@@ -59,7 +59,7 @@ export interface MessageArchiveService {
 
 1. 带 `source` 的（子任务、定时任务、编排、宿主通知、平台事件合成的通知等内部注入）不给：不是任何人的发言；
 2. 根会话的受众只有 owner（api-session-manager 的 `roomClass` 为 `owner-only`：owner 自己的 IM 私聊，WebUI、终端与第三方客户端建的会话）时不给；
-3. 从别的平台往房间里插话（入口平台不是根会话的出生平台，如 owner 从 WebUI 往群里发）、授权身份（`actor`，没有时取物理身份）是 owner 时，给 owner 在出生平台登记的账号（权限服务的 `ownerOn`，前缀写成 `[账号]: `，没有昵称），没登记时给这条消息自己的身份；
+3. 从别的平台往房间里插话（入口平台不是根会话的出生平台，如 owner 从 WebUI 往群里发）、发言者是 owner 时，给 owner 在出生平台登记的账号（权限服务的 `ownerOn`，前缀写成 `[账号]: `，没有昵称），没登记时给这条消息自己的身份；
 4. 其余给这条消息自己的昵称与账号。
 
 会话管理不在时第 2、3 条判不出，按第 4 条（WebUI 的消息也带 `[console]: `）；权限服务不在时没有人是 owner。加了前缀时，存档把这次用的标签记进元数据的 `SenderLabel`：把归档文本重排给模型或界面看的一方（向量记忆的召回片段、OneBot 的撤回摘录与引用反查）按它用 schema-message 的 `stripSenderPrefix` 去掉这一层（owner 从别的平台插话时前缀写的是 owner 在出生平台登记的账号，与这条消息自己的身份不同；正文自己以 `[..]: ` 开头的不动）。

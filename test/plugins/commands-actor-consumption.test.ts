@@ -12,15 +12,13 @@ import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 
 // ════════════════════════════════════════════════════════════
-// commands 的 inbound 相位：actor 消费端 + 经 owner 审批的注入
+// commands 的 inbound 相位：名单的消费端 + 经 owner 审批的注入
 //
 // 补的是一条**链条断在消费端**的缺口。scheduler 侧已经有测试钉住「触发时发出的
-// message.actor 是谁」（见 scheduler-actor-identity.test.ts），但没有任何测试验证
-// commands 真的**读**它。实测：把 `message.actor?.platform ?? message.platform` 改成
-// 直接用 `message.platform`，全量 1181 个用例零转红——上游把身份设对了，下游改成不看，
-// 整条权限链断掉而无人知晓。
+// message.people 是谁」（见 scheduler-actor-identity.test.ts），这里验证 commands 真的**读**它：
+// 上游把身份设对了，下游改成不看，整条权限链就断掉而无人知晓。
 //
-// 授权身份另放在 actor 上：platform 与 userId 是会话的平台与物理发言者，处理函数据 platform 回话、据 actor 认人。
+// 这一轮的人另放在 people 上：platform 与 userId 是会话的平台与物理发言者，处理函数据 platform 回话、据 people 认人。
 //
 // 同一段里的 `skipConfirm` 也要钉：改成恒 true（即任何来源都免确认）曾经全绿。它只给声明了
 // ownerApproved 的注入（定时任务），改错等于把豁免发给所有人。
@@ -60,28 +58,27 @@ async function runInbound(message: Record<string, unknown>): Promise<Captured> {
 const base = { content: '/probe', sessionId: 'internal', platform: 'internal', sessionType: 'private' as const };
 const approved = { ...base, source: 'scheduler', ownerApproved: true };
 
-describe('commands 消费 message.actor 与 ownerApproved', () => {
-  it('带 actor 时按 actor 的身份裁决，平台与发言者仍是会话的（处理函数拿到的同样）', async () => {
+describe('commands 消费 message.people 与 ownerApproved', () => {
+  it('带 people 时按这份名单裁决，平台与发言者仍是会话的（处理函数拿到的同样）', async () => {
     const { input, session } = await runInbound({
       ...approved,
       userId: 'anonymous-inbound',
-      actor: { platform: 'onebot', userId: '10001' },
+      people: [{ platform: 'onebot', userId: '10001' }],
     });
     expect(input, '中间件没跑到 execute，本用例没测到东西').toBeDefined();
-    expect(input?.actor, 'actor 没被消费——scheduler 固化的创建者身份被丢弃，权限按消息原始身份裁决').toEqual({
-      platform: 'onebot',
-      userId: '10001',
-    });
+    expect(input?.people, '名单没被消费——scheduler 固化的创建者被丢弃，权限按消息原始身份裁决').toEqual([
+      { platform: 'onebot', userId: '10001' },
+    ]);
     expect({ platform: input?.platform, userId: input?.userId }, '会话的平台被执行身份的平台顶掉了').toEqual({
       platform: 'internal',
       userId: 'anonymous-inbound',
     });
-    expect(session).toMatchObject({ platform: 'internal', actor: { platform: 'onebot', userId: '10001' } });
+    expect(session).toMatchObject({ platform: 'internal', people: [{ platform: 'onebot', userId: '10001' }] });
   });
 
-  it('无 actor 时授权身份就是发言者', async () => {
+  it('不带 people 时这一轮的人就是发言者', async () => {
     const { input } = await runInbound({ ...base, platform: 'onebot', userId: 'alice' });
-    expect(input?.actor).toEqual({ platform: 'onebot', userId: 'alice' });
+    expect(input?.people).toEqual([{ platform: 'onebot', userId: 'alice' }]);
     expect({ platform: input?.platform, userId: input?.userId }).toEqual({ platform: 'onebot', userId: 'alice' });
   });
 

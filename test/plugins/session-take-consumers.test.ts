@@ -68,8 +68,8 @@ const heldBy = (userId: string, inRange: boolean): Judgment => ({
 });
 
 /** 工具调用上下文：approveFor 记下交来的判定，给了 approveFor 的照它判，否则照 toolContext 的 */
-function judgedContext(actor: string, approveFor?: ToolCallContext['approveFor']) {
-  const ctx = toolContext({ sessionId: G1, platform: 'onebot', userId: actor });
+function judgedContext(speaker: string, approveFor?: ToolCallContext['approveFor']) {
+  const ctx = toolContext({ sessionId: G1, platform: 'onebot', userId: speaker });
   const judged: Array<readonly Judgment[]> = [];
   const judge = approveFor ?? ctx.approveFor;
   const callCtx: ToolCallContext = {
@@ -387,8 +387,8 @@ describe('onebot_get_forward_msg 过规则', () => {
     raw: { messages: [{ type: 'node', data: { nickname: '甲', content: '<原始数据>' } }] },
   };
 
-  /** sessionScoped 里的会话本会话层的取用范围设成本会话；approveFor 给了时代替工具调用上下文的取用判定；actor 是这一轮的人 */
-  async function setup(sessionScoped: string[] = [], approveFor?: ToolCallContext['approveFor'], actor = A.userId) {
+  /** sessionScoped 里的会话本会话层的取用范围设成本会话；approveFor 给了时代替工具调用上下文的取用判定；speaker 是这一轮的人 */
+  async function setup(sessionScoped: string[] = [], approveFor?: ToolCallContext['approveFor'], speaker = A.userId) {
     const recorder = toolRecorder();
     const started = await startSettings({
       adapters: [
@@ -409,7 +409,7 @@ describe('onebot_get_forward_msg 过规则', () => {
     });
     apps.push(started.app);
     await scopeToSession(started.admin, sessionScoped);
-    const { callCtx, judged } = judgedContext(actor, approveFor);
+    const { callCtx, judged } = judgedContext(speaker, approveFor);
     return { judged, get: (id: string) => recorder.call('onebot_get_forward_msg', { id }, callCtx) };
   }
 
@@ -505,9 +505,9 @@ describe('跨会话历史与召回过规则', () => {
     if (withAuthority) {
       host.provide.use(authority, {
         isOwner,
-        authorize: (who: { platform: string; userId?: string }, request: unknown) => {
+        authorize: (people: ReadonlyArray<{ platform: string; userId: string }>, request: unknown) => {
           asked.push(request);
-          return isOwner(who.platform, who.userId) ? null : '<不够>';
+          return people.length > 0 && people.every(who => isOwner(who.platform, who.userId)) ? null : '<不够>';
         },
       } as never);
     }

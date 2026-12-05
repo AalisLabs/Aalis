@@ -8,7 +8,7 @@
 // 项与值的写入校验都在提供者的 update 里，这里不做 narrowest 之类的预检，update 拒收时把原因写进回执。
 // ════════════════════════════════════════════════════════════
 
-import type { Threshold, UserIdentity } from '@aalis/api-authority';
+import type { Threshold, TurnPeople } from '@aalis/api-authority';
 import type { CommandArgv } from '@aalis/api-commands';
 import { saveFailureText } from '@aalis/api-host-config';
 import { sessionTypeLabel } from '@aalis/api-platform';
@@ -31,9 +31,6 @@ import { itemName, t } from './texts.js';
 
 /** --at 收的层：层表从窄到宽 */
 const AT_LAYERS = [...SESSION_LAYERS].reverse().map(layer => layer.name);
-
-/** 发出者的授权身份 */
-type Identity = { platform: string; userId?: string };
 
 /** 一次写入的目标：写到哪、称呼、层的门槛（0 不另设）与这一层收哪些项 */
 interface Target {
@@ -127,54 +124,54 @@ export class SettingsEditor {
 
   /** 项的门槛与层的门槛都过才写：没过时给出原因 */
   private denied(
-    identity: Identity,
+    people: TurnPeople,
     item: Pick<Item, 'plugin' | 'key' | 'field'>,
     target: Target,
   ): string | TextRef | null {
     const authority = this.caps.authority.use;
-    const itemDenied = authority.authorize(identity, {
+    const itemDenied = authority.authorize(people, {
       capability: `setting:${item.plugin}/${item.key}`,
       level: item.field.session.minLevel ?? 'owner',
     });
     if (itemDenied) return itemDenied;
-    // 项的门槛已挡掉封禁的身份，层的门槛为 0 时这里恒过
-    if (authority.meetsLevel(identity, target.minLevel)) return null;
+    // 项的门槛已挡掉名单里有人被封禁的，层的门槛为 0 时这里恒过
+    if (authority.meetsLevel(people, target.minLevel)) return null;
     return target.minLevel === 'owner'
       ? t('layerOwnerOnly', { layer: target.label })
       : t('layerLevel', { layer: target.label, level: target.minLevel });
   }
 
-  /** 这个身份在这一层能改的项 */
-  private editable(identity: Identity, target: Target): Item[] {
-    return this.provider.items().filter(item => target.accepts(item.field) && !this.denied(identity, item, target));
+  /** 这一轮的人在这一层能改的项 */
+  private editable(people: TurnPeople, target: Target): Item[] {
+    return this.provider.items().filter(item => target.accepts(item.field) && !this.denied(people, item, target));
   }
 
-  private editableLine(identity: Identity, target: Target): TextRef {
-    const items = this.editable(identity, target).map(item => this.nameOf(item));
+  private editableLine(people: TurnPeople, target: Target): TextRef {
+    const items = this.editable(people, target).map(item => this.nameOf(item));
     return items.length > 0
       ? t('editable', { layer: target.label, items })
       : t('noneEditable', { layer: target.label });
   }
 
   /** 认项、判门槛；不成时给出回执 */
-  private resolve(identity: Identity, target: Target, text: string): Item | Receipt {
+  private resolve(people: TurnPeople, target: Target, text: string): Item | Receipt {
     const found = this.find(text);
     if (Array.isArray(found)) {
       return refuse(t('ambiguous', { item: text, items: found.map(item => `${item.plugin}/${item.key}`) }));
     }
-    if (!found) return refuse(textLines([t('noSuchItem', { item: text }), this.editableLine(identity, target)]));
-    const denied = this.denied(identity, found, target);
+    if (!found) return refuse(textLines([t('noSuchItem', { item: text }), this.editableLine(people, target)]));
+    const denied = this.denied(people, found, target);
     return denied ? refuse(denied) : found;
   }
 
   /** 写一项，回执写这次改成了什么；落盘失败时另写那一句 */
-  private async write(identity: Identity, target: Target, item: Item, value: unknown): Promise<Receipt> {
+  private async write(people: TurnPeople, target: Target, item: Item, value: unknown): Promise<Receipt> {
     let saveError: unknown;
     try {
       ({ saveError } = await this.provider.update(target.to, { plugin: item.plugin, key: item.key, value }));
     } catch (err) {
       if (!isSessionSettingsError(err)) throw err;
-      return refuse(textLines([textOf(err), this.editableLine(identity, target)]));
+      return refuse(textLines([textOf(err), this.editableLine(people, target)]));
     }
     const name = this.nameOf(item);
     const done =
@@ -195,11 +192,11 @@ export class SettingsEditor {
   }
 
   /**
-   * 以 identity 的身份在 sessionId 这个会话里把 itemText 写到 layer 这一层（缺省本会话），值是 valueText 的文字读法。
-   * 会话表里没有的会话写本会话层之前先按 id 建档
+   * 以 people（这一轮的人）的名义在 sessionId 这个会话里把 itemText 写到 layer 这一层（缺省本会话），值是 valueText 的
+   * 文字读法。会话表里没有的会话写本会话层之前先按 id 建档
    */
   async set(
-    identity: Identity,
+    people: TurnPeople,
     sessionId: string,
     at: SessionAt,
     layer: SessionLayerName,
@@ -210,8 +207,8 @@ export class SettingsEditor {
     if (layer === 'session' && !this.sm.getSession(sessionId)) await this.sm.ensureSession(sessionId);
     const target = this.target(sessionId, at, layer);
     if (!('to' in target)) return refuse(target);
-    if (itemText === undefined) return refuse(textLines([t('needItem'), this.editableLine(identity, target)]));
-    const item = this.resolve(identity, target, itemText);
+    if (itemText === undefined) return refuse(textLines([t('needItem'), this.editableLine(people, target)]));
+    const item = this.resolve(people, target, itemText);
     if ('ok' in item) return item;
     const name = this.nameOf(item);
     // 空串是写出来的空值（聊天里的 `""`），照文字读法读
@@ -225,19 +222,19 @@ export class SettingsEditor {
           item.field,
         ),
       );
-    return this.write(identity, target, item, read.value ?? null);
+    return this.write(people, target, item, read.value ?? null);
   }
 
   /** 父会话改子会话设置的工具与 /session.set 写本会话层：同一份 */
-  setAs(identity: UserIdentity, sessionId: string, item: string, text: string): Promise<Receipt> {
-    return this.set(identity, sessionId, {}, 'session', item, text);
+  setAs(people: TurnPeople, sessionId: string, item: string, text: string): Promise<Receipt> {
+    return this.set(people, sessionId, {}, 'session', item, text);
   }
 
   /**
-   * 恢复继承：给了项只清那一项；不给项时清掉这一层里身份能改的全部项，只用于本会话与场所，平台类型档以上必须写明清哪一项
+   * 恢复继承：给了项只清那一项；不给项时清掉这一层里这一轮的人能改的全部项，只用于本会话与场所，平台类型档以上必须写明清哪一项
    */
   async reset(
-    identity: Identity,
+    people: TurnPeople,
     sessionId: string,
     at: SessionAt,
     layer: SessionLayerName,
@@ -247,8 +244,8 @@ export class SettingsEditor {
     const target = this.target(sessionId, at, layer);
     if (!('to' in target)) return refuse(target);
     if (itemText !== undefined) {
-      const item = this.resolve(identity, target, itemText);
-      return 'ok' in item ? item : this.write(identity, target, item, null);
+      const item = this.resolve(people, target, itemText);
+      return 'ok' in item ? item : this.write(people, target, item, null);
     }
     const set = this.provider
       .rows(target.to)
@@ -263,7 +260,7 @@ export class SettingsEditor {
         ]),
       );
     }
-    const clearable = this.editable(identity, target).filter(item =>
+    const clearable = this.editable(people, target).filter(item =>
       set.some(own => own.plugin === item.plugin && own.key === item.key),
     );
     if (clearable.length === 0) return refuse(t('nothingToReset', { layer: target.label }));
@@ -276,12 +273,12 @@ export class SettingsEditor {
     };
   }
 
-  /** /session：只列身份在本会话层能改的项（owner 看到全部），每项写生效值与来源 */
-  list(identity: Identity, sessionId: string, at: SessionAt): TextRef {
+  /** /session：只列这一轮的人在本会话层能改的项（owner 看到全部），每项写生效值与来源 */
+  list(people: TurnPeople, sessionId: string, at: SessionAt): TextRef {
     if (!this.caps.authority.present) return t('authorityAbsent');
     const target = this.target(sessionId, at, 'session') as Target;
     const ctx = this.provider.contextOf(sessionId, at);
-    const editable = this.editable(identity, target);
+    const editable = this.editable(people, target);
     const lines: Array<string | TextRef> = [];
     const session = this.sm.getSession(sessionId);
     lines.push(t('sessionHeader', { session: session ? sessionLabel(session) : sessionId }));
@@ -298,7 +295,7 @@ export class SettingsEditor {
         lines.push(t('row', { ...params, value, source: this.sourceText(row.source, ctx) }));
       }
     }
-    if (!this.caps.authority.use.isOwner(identity.platform, identity.userId)) lines.push(t('onlyYours'));
+    if (!this.caps.authority.use.meetsLevel(people, 'owner')) lines.push(t('onlyYours'));
     return textLines(lines);
   }
 
@@ -317,7 +314,7 @@ export function registerCommands(caps: Caps, editor: SettingsEditor): void {
 
   commands
     .command('session', t('sessionDescription'), { policy: { level: 1, confirm: false } })
-    .action(argv => editor.list(argv.session.actor, argv.session.sessionId, at(argv)));
+    .action(argv => editor.list(argv.session.people, argv.session.sessionId, at(argv)));
 
   commands
     .command('session.set [item:string] [value:text]', t('setDescription'), {
@@ -341,7 +338,7 @@ export function registerCommands(caps: Caps, editor: SettingsEditor): void {
       }
       if (item !== undefined || !name) {
         const receipt = await editor.set(
-          argv.session.actor,
+          argv.session.people,
           argv.session.sessionId,
           at(argv),
           layerOf(argv),
@@ -362,7 +359,7 @@ export function registerCommands(caps: Caps, editor: SettingsEditor): void {
     .argument('item', t('itemArgument'))
     .action(async (argv, item) => {
       const receipt = await editor.reset(
-        argv.session.actor,
+        argv.session.people,
         argv.session.sessionId,
         at(argv),
         layerOf(argv),

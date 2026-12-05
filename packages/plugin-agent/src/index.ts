@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { type AgentService, agent as agentService, type TokenUsageEvent, type TurnInput } from '@aalis/api-agent';
-import { actorOf, authority as authorityService, originTurnOf } from '@aalis/api-authority';
+import { authority as authorityService, originTurnOf, peopleOf } from '@aalis/api-authority';
 import { commands as commandsService } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
@@ -67,6 +67,7 @@ import {
   getMessageName,
   getSenderLabel,
   groupToolCalls,
+  onePerson,
   placeOf,
   recordedStamps,
   WellKnownKinds,
@@ -126,7 +127,7 @@ const uses = {
    * 停机时停下的那一轮照常记成被停下
    */
   sessionManager: sessionManagerService,
-  /** 判谁是 owner：没有归档的输入当轮正文的发送者前缀（与存档同一规则，speakerOf）、/stop 的发出者；交给 originTurnOf 取一轮的授权身份 */
+  /** 判谁是 owner：没有归档的输入当轮正文的发送者前缀（与存档同一规则，speakerOf）、/stop 的发出者 */
   authority: optional(authorityService),
   /** 按会话读本插件的五项（模型、深度思考、最大工具迭代、历史条数上限、新消息进来的方式）；缺席时只取插件配置里的值 */
   sessionFields: optional(sessionFieldsService),
@@ -858,15 +859,12 @@ class DefaultAgent implements AgentService {
       const tools =
         reportOnly || !this.caps.tools.present ? [] : this.caps.tools.use.getDefinitions({ groups: enabledGroups });
       /**
-       * 一批工具调用的上下文，按这批开始那一刻已送进模型的输入构造：会话、发言者、授权身份与入站回合由 originTurnOf 拼（字段语义
+       * 一批工具调用的上下文，按这批开始那一刻已送进模型的输入构造：会话、发言者、这一轮的人与入站回合由 originTurnOf 拼（字段语义
        * 见它与 ToolCallContext）；入站回合只有这里填，工具据此正向区分真人消息与内部注入。叠进来的人从下一批起算，已执行的不追溯。
        * 续做取发起它的那一轮的发言者只用在这里，归档与提示词贡献仍按输入本身的 userId
        */
       const toolContext = (): ToolCallRequest => ({
-        ...originTurnOf(
-          inputs.map(input => input.message) as [IncomingMessage, ...IncomingMessage[]],
-          this.caps.authority,
-        ),
+        ...originTurnOf(inputs.map(input => input.message) as [IncomingMessage, ...IncomingMessage[]]),
         // 恒为数组：没开分组时是 []（列举面本就等价于「只给无分组工具」），让执行面的分组闸总是生效
         enabledGroups,
         // 为 true 时本循环把 ToolExecutionResult.images 挂到 tool 消息交给主模型（出口由 prepareLLMMessages 编码）
@@ -1082,7 +1080,7 @@ class DefaultAgent implements AgentService {
 
         // 并行执行所有工具调用（互不依赖的工具无需串行等待）
         const toolResultMaxTokens = Math.floor(contextLength * this.toolResultMaxRatio);
-        // 这一批的授权身份按此刻已送进模型的输入算
+        // 这一批的人按此刻已送进模型的输入算；等级与权限组由执行守卫在每次调用时现查
         const toolCtx = toolContext();
 
         const parallelResults = await Promise.all(
@@ -2436,24 +2434,23 @@ function run(caps: Caps): void {
     });
 
   // /stop 同停止键：只停本会话在跑的一轮，排着的照常开下一轮。不排队：别的指令等前面的都处理完才执行，它要停的正是前面的。
-  // 不看等级：发出者（指令的授权身份）是这一轮里说过话的人（进了这一轮的某条输入的授权身份 actorOf，平台与账号字面相同：真人的话
-  // 是发言者，续做与子任务是发起它的那一轮的授权身份，定时任务与编排是它的授权身份），或是 owner；排队与待插入的不算，没有账号的
-  // 发出者不算任何人
+  // 不看等级：发出者（指令那一轮恰好一个人）是这一轮里说过话的人（在进了这一轮的某条输入的名单 peopleOf 里，平台与账号字面相同：
+  // 真人的话是发言者，续做与子任务是发起它的那一轮的名单，定时任务与编排是它带的名单），或是 owner；排队与待插入的不算，发出者
+  // 不是恰好一个人的（几个人与没有人）不算任何人
   caps.commands.use
     .command('stop', t('stopDescription'), { policy: { level: 0, confirm: false }, immediate: true })
     .action(({ session }) => {
       const { sessionId } = session;
-      const { platform, userId } = session.actor;
       const inputs = agentImpl.queues.inputs(sessionId);
       if (!inputs) return t('stopIdle');
-      const spoke = inputs.some(input => {
-        const who = actorOf(input);
-        return who.platform === platform && who.userId === userId;
-      });
-      if (!userId || !(spoke || (caps.authority.present && caps.authority.use.isOwner(platform, userId)))) {
+      const by = onePerson(session.people);
+      const spoke =
+        by !== undefined &&
+        inputs.some(input => peopleOf(input).some(who => who.platform === by.platform && who.userId === by.userId));
+      if (!by || !(spoke || (caps.authority.present && caps.authority.use.isOwner(by.platform, by.userId)))) {
         return t('stopDenied');
       }
-      agentImpl.abort(sessionId, { reason: '/stop', by: { platform, userId } });
+      agentImpl.abort(sessionId, { reason: '/stop', by });
       return t('stopped');
     });
 

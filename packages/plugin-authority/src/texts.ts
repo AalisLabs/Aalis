@@ -108,7 +108,6 @@ const SOURCE = {
   approvalsAbsent: '{need}；审批服务不在（由 @aalis/plugin-session-server 提供），出不了审批卡',
   needsConfirm: '{capability} 要 owner 确认',
   noCardAutonomous: '{need}；这一轮不是人亲手发起的，出不了审批卡',
-  noCardSeveral: '{need}；这一轮有几个人的话，要 owner 确认的出不了审批卡',
   noCardBoundary: '{need}；这个会话的越界策略是直接拒绝',
   noCardReason: '{need}；调用里要写原因才能出审批卡，照这个写法再调一次（reason 写为什么要这样做）：{example}',
   operationsDescription:

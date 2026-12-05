@@ -166,8 +166,8 @@ export interface FromTurn {
   platform: string;
   /** 物理发言者（同 {@link IncomingMessage.userId}，没有时不设，如定时任务那一轮） */
   userId?: string;
-  /** 那次调用的授权身份（level 见 api-authority 的 UserIdentity.level） */
-  actor: { platform: string; userId: string; level?: number };
+  /** 那一轮的人（见 api-authority 的 TurnPeople）：平台与账号，不带等级 */
+  people: ReadonlyArray<{ platform: string; userId: string }>;
   /** 那一轮的来源（同 {@link IncomingMessage.source}，人亲手发来的没有） */
   source?: string;
   /** 那一轮自己的发起它的那一轮 */
@@ -288,44 +288,34 @@ export interface IncomingMessage {
    * immediate 会原样生效。
    * - 'direct'    私聊或单一用户直连（默认语义：userId 是主发言者）
    * - 'immediate' 群聊中被 @/名字主动触发（userId 是主发言者）
-   * - 'interval'  群聊中没点名、因消息频率/活跃度被挑中（提示词按无明确主发言者写；授权身份照旧是发言者）
+   * - 'interval'  群聊中没点名、因消息频率/活跃度被挑中（提示词按无明确主发言者写；这一轮的人照旧是发言者）
    * - 'idle'      空闲自动触发（无 userId / 无主发言者）；存档不落档，agent 以 system 指令块交给模型
    * - 'proactive' 系统代发给 agent 的任务指令，如 workflow 的 agent 节点（content 是任务描述而非用户消息）
    * 未设置时下游插件按 'direct' 兼容处理。
    */
   triggerType?: 'direct' | 'immediate' | 'interval' | 'idle' | 'proactive';
   /**
-   * 代理身份（与 platform/userId 解耦）：当本条消息并非由人类直接发送，而是由定时任务、
-   * idle-trigger、workflow 等系统侧触发器投递时，记录"AI 应代谁执行"。
-   *
-   * 与 platform/userId 的区别：
-   * - platform/userId 表示消息的物理来源（路由+发言者标识），写归档、做用户档案/关系；
-   * - actor 表示授权身份，取这条输入的授权身份时优先于 platform/userId（api-authority 的 actorOf），
-   *   从而让 authority 守卫按 actor 的 (platform, userId) 查权限等级。
-   *
-   * 触发器（如定时任务）应在创建任务时 snapshot 调用者身份，触发时回填此字段；
-   * 不能由 LLM/AI 在工具入参中自由指定，避免提权。
-   *
-   * 没有人的注入（不延续调用的宿主通知等）没有可代之人：注入方回填 {@link selfInitiatedActor}（userId 为空串 = 无主体），
-   * authority 按默认等级裁决、永不视为 owner。'idle' 合成消息本就不带 userId，天然无主体，无需回填。
-   * 带 {@link IncomingMessage.fromTurn} 的消息不设此字段，授权身份取它的 actor。
+   * 代谁执行（与 platform/userId 解耦）：注入方写的这一轮的人，平台与账号（账号不为空串），不带等级。取这条输入的人时优先于
+   * 发言者（api-authority 的 peopleOf），权限服务每次判时按名单里各人此刻的等级与权限组裁决。
+   * - platform/userId 是消息的物理来源（路由与发言者），写归档、做用户档案与关系；
+   * - 定时任务、编排等注入方在建立时记下那一轮的人，触发时写在这里；不由模型在工具参数里指定，免得提权；
+   * - 不给时这条输入的人是发言者（没有发言者的没有人）；给空列表即没有人：权限服务按 0 级裁决、永不视为 owner，不延续某次调用
+   *   的宿主通知等没有人的注入写空列表。
+   * 带 {@link IncomingMessage.fromTurn} 的消息不设此字段，这条输入的人取它的 people。
    */
-  actor?: {
-    platform: string;
-    userId: string;
-  };
+  people?: ReadonlyArray<{ platform: string; userId: string }>;
   /**
    * 发起它的那一轮：续做（如后台任务的结束通知）与子任务（任务消息与追问）的消息带着发起它的那次调用所在那一轮的事实，权限服务
-   * 按那一轮判续做与子任务这一轮的类别与主体，这条输入的授权身份取它的 actor（agent 经 api-authority 的 originTurnOf
-   * 拼工具调用上下文）。只由登记的注入方填（`test/architecture/host-notice-identity.test.ts`），只在那次调用在入站回合里时填，
-   * 不由模型给；不进归档与提示词钩子
+   * 按那一轮判续做与子任务这一轮的类别，这条输入的人取它的 people（agent 经 api-authority 的 originTurnOf 拼工具调用上下文）。
+   * 只由登记的注入方填（`test/architecture/host-notice-identity.test.ts`），只在那次调用在入站回合里时填，不由模型给；不进归档
+   * 与提示词钩子
    */
   fromTurn?: FromTurn;
   /**
    * 宿主撰写的事件通知（不是任何人的发言）。带这个字段的消息：
    * - 注入方必须同时设 `source`；不设 userId、nickname、sessionType、triggerType；
-   * - 身份：不延续某次调用的通知的 actor 用 {@link selfInitiatedActor}；延续某次工具调用的（如后台任务结束通知）不设
-   *   actor，改带 {@link IncomingMessage.fromTurn}（那次调用所在那一轮），platform 同那一轮；
+   * - 身份：不延续某次调用的通知写 `people: []`（没有人）；延续某次工具调用的（如后台任务结束通知）不设 people，改带
+   *   {@link IncomingMessage.fromTurn}（那次调用所在那一轮），platform 同那一轮；
    * - agent 渲染为 system 通知，归档为 role 'notice'、kind {@link WellKnownKinds}.HostNotice；
    * - 不进向量记忆、抽取与记忆扩窗。
    *
@@ -366,15 +356,13 @@ export interface IncomingMessage {
 }
 
 /**
- * 没有人的注入的授权身份：无主体。只给没有人的注入（不延续调用的宿主通知等）用；人发来的话（含群里没点名、被频率触发挑中的）
- * 按说话的人算，不用它。
- *
- * userId 取空串而非缺省：`actor?.userId ?? userId` 回退链遇空串不回退（?? 只认 null/undefined），
- * 由此派生的定时任务/子任务保持匿名，不会漂回物理发言者；authority 的等级查表以空
- * userId 为无键 → 默认等级，owner 判定永不命中空串。
+ * 名单恰好一个人时是他，几个人与没有人都取不到：要「一个具体的人」的地方（认主、查自己的指令、撤卡、停一轮的发出者）经它取，
+ * 几个人的一轮不算其中任何一个人
  */
-export function selfInitiatedActor(platform: string): { platform: string; userId: string } {
-  return { platform, userId: '' };
+export function onePerson(
+  people: ReadonlyArray<{ platform: string; userId: string }>,
+): { platform: string; userId: string } | undefined {
+  return people.length === 1 ? people[0] : undefined;
 }
 
 /**

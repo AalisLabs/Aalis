@@ -26,7 +26,6 @@ import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { defineTexts, type Localized, type TextRef, toSource } from '../../packages/schema-i18n/src/index.js';
 import {
   type OutgoingMessage,
-  selfInitiatedActor,
   WellKnownKinds,
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
@@ -327,7 +326,7 @@ describe('时间线与历史按全局默认层的语言渲染', () => {
       sessionId: id,
       platform: 'webui',
       source: 'zz-reporter:n-1',
-      actor: selfInitiatedActor('webui'),
+      people: [],
       hostNotice: { kind: 'zz-report', id: 'n-1', text: done },
     });
     const poked = t('poked', { who: 'zz-user' });

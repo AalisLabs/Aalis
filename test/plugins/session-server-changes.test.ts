@@ -262,7 +262,7 @@ describe('changes/file', () => {
     reached.disk.set('/w/a.txt', Buffer.from('a'));
     await reached.file('/w/a.txt');
     expect(reached.issued).toEqual([
-      { sessionId: reached.sessionId, platform: 'webui', actor: { platform: 'webui', userId: 'console' } },
+      { sessionId: reached.sessionId, platform: 'webui', people: [{ platform: 'webui', userId: 'console' }] },
     ]);
     expect(reached.opened).toEqual([CREDENTIAL]);
 

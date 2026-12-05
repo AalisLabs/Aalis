@@ -667,7 +667,7 @@ describe('plugin-skills: /skills 指令', () => {
         sessionId,
         platform: 'webui',
         userId: 'u-1',
-        actor: { platform: 'webui', userId: 'u-1' },
+        people: [{ platform: 'webui', userId: 'u-1' }],
         args: parsed.args,
         raw: parsed.raw,
       });

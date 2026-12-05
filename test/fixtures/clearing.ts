@@ -27,7 +27,7 @@ export async function command(app: App, sessionId: string, line: string): Promis
     sessionId,
     platform: 'webui',
     userId: 'console',
-    actor: { platform: 'webui', userId: 'console' },
+    people: [{ platform: 'webui', userId: 'console' }],
     sessionType: 'private',
     args: parsed.args,
     raw: parsed.raw,

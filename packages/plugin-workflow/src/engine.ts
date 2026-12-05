@@ -195,11 +195,10 @@ async function execSendMessage(node: SendMessageNodeSpec, ec: ExecCtx): Promise<
     sessionId,
     platform,
     source: `workflow:${ec.workflowId}`,
+    // 运行身份透传：与 tool 节点同源（run 级的运行身份，即工具调用上下文的 people，见 index.ts 的 execute），目标会话那一轮
+    // 按名单里各人此刻的等级执行；匿名的是空名单，同样写上
+    people: ec.toolCallContext.people,
   };
-  // 授权身份透传：与 tool 节点同源（run 级的运行身份，即工具调用上下文的 actor，见 index.ts 的 execute），目标会话按它的
-  // 等级执行；匿名的不带。
-  const runner = ec.toolCallContext.actor;
-  if (runner.userId) message.actor = runner;
   await ec.events.emit('inbound:message', message);
   return `sent to ${sessionId}@${platform} (${content.length} chars)`;
 }
@@ -250,10 +249,9 @@ async function execAgent(node: AgentNodeSpec, ec: ExecCtx): Promise<string> {
     source: `workflow:${ec.workflowId}:${node.id}`,
     platform,
     triggerType: 'proactive',
+    // 运行身份透传：同一次 run 里 tool 节点带运行身份，agent 节点匿名就自相矛盾；与 execSendMessage 同源，空名单也写上
+    people: ec.toolCallContext.people,
   };
-  // 授权身份透传：同一次 run 里 tool 节点带运行身份，agent 节点匿名就自相矛盾；与 execSendMessage 同源，匿名的不带。
-  const runner = ec.toolCallContext.actor;
-  if (runner.userId) incoming.actor = runner;
 
   // 节点自己的异步上下文：agent 在送达这条指令的调用里跑它开的那一轮
   const scope = new AsyncLocalStorage<true>();

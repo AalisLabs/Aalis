@@ -18,7 +18,7 @@
 
 ## 出不出卡由发起方判
 
-审批服务不判这一轮能不能出卡：发起了就排队、推出。第一方的发起方是 plugin-authority 的执行守卫，它按这一轮从哪里来、会话的档位与越界策略、调用里写没写原因判过才发起，判据见 [plugin-authority](../plugins/plugin-authority.md)。卡上的「谁要的」是请求的 `origin.actor`：这一轮的授权身份（见 [api-authority](./api-authority.md) 的 `originTurnOf`），几个人的话同在的一轮是无主体（账号为空串）。
+审批服务不判这一轮能不能出卡：发起了就排队、推出。第一方的发起方是 plugin-authority 的执行守卫，它按这一轮从哪里来、会话的档位与越界策略、调用里写没写原因判过才发起，判据见 [plugin-authority](../plugins/plugin-authority.md)。请求带这一轮的人（`people`，见 [api-authority](./api-authority.md) 的 `originTurnOf`），记进审计；卡上的「谁要的」（审批对象的 `origin.actor`）由审批服务从它得出：恰好一个人时是他，几个人或没有人时平台与账号都是空串。
 
 ## 流程
 
@@ -26,9 +26,9 @@
 2. **在场**：推给谁、算谁在场、认谁的应答是一条规则：客户端的身份能批这一张（`canAnswer`；不能批的，推给它只会让审批空等），且它的接入覆盖这张审批（见「审批面」的限定）。客户端上报活动，最近一次活动在时限内的算在场，推给它、还没结的审批也让它一直算在场。发起时没有覆盖它的在场客户端，直接按拒绝结算，发起方立即拿到原因。
 3. **排队**：同一会话的审批串行，一次只推出一张卡，不同会话之间并行（子会话与它的父会话各排各的）；等待从卡推出那一刻算起，到期时刻是这张审批自己的事实，记在审批对象的 `expiresAt` 上。
 4. **推送**：推出时推给覆盖它的在场客户端；不在场的客户端变为在场时补推它覆盖的、还没结的。客户端上报离开时，推给它、还没结的对它算没收到；报某一张没送到时只这一张对它算没收到；之后变为在场时同一张再推一次（按 id 收即不重复）。不能批的客户端收不到推送，限定了的客户端收不到它不覆盖的审批。
-5. **应答**：先答先得。已经结算的一律回 `approval-settled`，不论客户端覆盖不覆盖它；还在等的，`approvalId` 要是本服务签发的、归这个客户端覆盖（否则回 `not-found`），应答人要能批这一张（否则回 `forbidden`），`contentHash` 要一致。这一轮的那个人（`origin.actor`）应答拒绝是撤掉自己这张，不要求他能批。
+5. **应答**：先答先得。已经结算的一律回 `approval-settled`，不论客户端覆盖不覆盖它；还在等的，`approvalId` 要是本服务签发的、归这个客户端覆盖（否则回 `not-found`），应答人要能批这一张（否则回 `forbidden`），`contentHash` 要一致。这一轮恰好一个人时，他（审批对象的 `origin.actor`）应答拒绝是撤掉自己这张，不要求他能批。
 6. **结算**：能批的人批准或拒绝、这一轮的那个人撤掉自己这张，结算记下应答人（`by`）；等满时限按拒绝结算；等待中覆盖它的在场客户端都断开、上报离开或报这一张没送到时先等一段重连宽限，宽限内有客户端恢复在场就照常等，没有就按拒绝结算（宽限不延长总的等待时限）；发起方撤卡、发起回合结束或中止、审批服务停止时按 cancelled 结算。结算推给拿到过这条请求的客户端，带上怎样结算的（`ApprovalSettlement`）。
-7. **回给模型**：批准只放行这一次，第一方的执行守卫照这一轮的授权身份执行，不换成批的人。拒绝时结局里的 `message` 写明被什么拦下、能不能再申请，不论在哪个会话发起都是这个格式，不指名应答人。
+7. **回给模型**：批准只放行这一次，第一方的执行守卫照这一轮的人执行，不换成批的人。拒绝时结局里的 `message` 写明被什么拦下、能不能再申请，不论在哪个会话发起都是这个格式，不指名应答人。
 8. **审计**：请求与决定成对记下，不进模型上下文。
 
 时限、在场的判据、重连宽限与审计的落点由实现定，默认实现的取值见 [plugin-session-server](../plugins/plugin-session-server.md#审批)。
@@ -37,14 +37,14 @@
 
 ```ts
 interface ApprovalOrigin {
-  actor: { platform: string; userId: string }; // 这一轮的授权身份：卡上的「谁要的」，也是可以撤掉这张卡的人
+  actor: { platform: string; userId: string }; // 卡上的「谁要的」，也是可以撤掉这张卡的人：请求的 people 恰好一个人时是他，几个人或没有人时平台与账号都是空串
 }
 
 interface ApprovalRequest {
   sessionId: string;
   turnId?: string;            // 回合结束或中止时，没结的审批按 cancelled 结算
   callId?: string;            // 客户端据它把审批卡挂到工具卡上
-  origin: ApprovalOrigin;
+  people: readonly ApprovalIdentity[]; // 这一轮的人（平台与账号），记进审计；审批对象的 origin 由它得出
   tool: string;
   args: Record<string, unknown>;
   rule: string;               // 命中的规则，记进审计
@@ -204,7 +204,7 @@ const outcome = await service.request(
     sessionId,
     turnId,
     callId,
-    origin: { actor }, // actor：这一轮的授权身份
+    people, // 这一轮的人
     tool: name,
     args,
     rule: `${capability} 声明需确认`,

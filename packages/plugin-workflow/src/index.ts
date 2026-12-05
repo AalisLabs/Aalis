@@ -7,7 +7,7 @@
 // ============================================================
 
 import { agent } from '@aalis/api-agent';
-import { authority, type UserIdentity } from '@aalis/api-authority';
+import { authority, type TurnPeople } from '@aalis/api-authority';
 import { cronEngine } from '@aalis/api-cron-engine';
 import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
@@ -21,6 +21,7 @@ import { workflow } from '@aalis/api-workflow';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { configError, defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
+import { identityKey } from '@aalis/schema-message';
 import { validateIntervalSeconds } from '@aalis/util-cron';
 import { parse, stringify } from 'yaml';
 
@@ -87,13 +88,11 @@ function triggerSummary(trigger: {
   }
 }
 
-/** 有平台与用户 ID 的才是一个身份，缺一个即匿名 */
-function identityOf(who: { platform?: string; userId?: string } | undefined): UserIdentity | undefined {
-  return who?.platform && who.userId ? { platform: who.platform, userId: who.userId } : undefined;
-}
-
-/** 定义表里的定义者：平台:用户 ID，没有的写「匿名」 */
-const identityText = (who: UserIdentity | undefined) => (who ? `${who.platform}:${who.userId}` : t('anonymous'));
+/** 定义表里的定义者：每人写平台:用户 ID，空名单写「匿名」 */
+const peopleText = (people: TurnPeople) =>
+  people.length > 0
+    ? t('people', { people: people.map(who => identityKey(who.platform, who.userId)) })
+    : t('anonymous');
 
 /** 用时的写法：字典的 {ms, duration}（到秒，按读者的语言）；没有用时写「—」 */
 function fmtDuration(ms: number | undefined): string | TextRef {
@@ -136,10 +135,10 @@ const STATUS: Record<WorkflowRun['status'], { text: TextRef; state?: 'error' | '
  * defineWorkflow 定义或覆盖的一律没有定义者
  */
 interface Definitions {
-  /** 定义或覆盖，定义者换成 definer（覆盖即换成覆盖者，undefined 即匿名） */
-  define(def: WorkflowDef, persist: boolean, definer: UserIdentity | undefined): Promise<void>;
-  /** 现在的定义者，没有即匿名 */
-  definedBy(id: string): UserIdentity | undefined;
+  /** 定义或覆盖，定义者换成 definer（覆盖即换成覆盖者，空名单即匿名） */
+  define(def: WorkflowDef, persist: boolean, definer: TurnPeople): Promise<void>;
+  /** 现在的定义者，空名单即匿名 */
+  definedBy(id: string): TurnPeople;
   /** 触发器写错的原因（启用的定义据此拒收，工作流页据此标出触发源不可用）；写对的为 null */
   triggerError(trigger: TriggerSpec): string | TextRef | null;
 }
@@ -178,7 +177,7 @@ function defineWorkflowPage(
         row: true,
         async handler({ rowKey, ctx }) {
           // 调用者是登录的 owner：按定义者执行（见 execute 的运行身份）
-          const run = await service.runWorkflow(rowKey, {}, 'manual:webui', ctx.caller);
+          const run = await service.runWorkflow(rowKey, {}, 'manual:webui', { people: [ctx.caller] });
           if (run.status !== 'success') {
             const status = STATUS[run.status].text;
             throw new TextError(
@@ -247,7 +246,7 @@ function defineWorkflowPage(
           }
           const def = normalizeDef(raw, `wf-${Date.now()}`);
           if (!def) throw new TextError(t('badDefinition'));
-          await definitions.define(def, input.persist, ctx.caller);
+          await definitions.define(def, input.persist, [ctx.caller]);
           const note = onceSkippedNote(def, input.persist, onceLedgerReadable(), t('runNow'));
           return withNote(t('saved', { id: def.id }), note);
         },
@@ -310,7 +309,7 @@ function defineWorkflowPage(
               enabled: reason === null && d.enabled !== false,
               disabled: reason === null && d.enabled === false,
               description: d.description ?? '',
-              definedBy: identityText(definitions.definedBy(d.id)),
+              definedBy: peopleText(definitions.definedBy(d.id)),
             };
           }),
         detail: [
@@ -383,7 +382,7 @@ const uses = {
   tools: optional(tools),
   /** 工作流页的登记口；无 WebUI 时引擎照常运行 */
   webui: optional(webuiServer),
-  /** 判调用者是不是 owner，定运行身份；缺席时判不出谁是 owner，调用者与定义者不是同一身份的按匿名 */
+  /** 判调用者是不是 owner，定运行身份；缺席时判不出谁是 owner，调用者与定义者两份名单不是逐项相同的按匿名 */
   authority: optional(authority),
   /** 写或删编排定义之前交判定；缺席时这两个工具不可用 */
   reach: optional(reach),
@@ -438,7 +437,7 @@ async function run(caps: Caps): Promise<void> {
 
   /** 定时与事件触发：以定义者作调用者 */
   const runAsDefiner = (workflowId: string, vars: Record<string, unknown>, source: string) =>
-    runById(workflowId, vars, source, loader.definedBy(workflowId));
+    runById(workflowId, vars, source, { people: loader.definedBy(workflowId) });
 
   // ── 触发管理器：内部 cron/interval/event 监听 ──
   const triggers = new TriggerManager(
@@ -476,27 +475,29 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 运行身份：调用者是 owner 时取定义者（没有即匿名），否则取调用者。两者都是 owner 才按 owner 跑，有一方不是 owner 就由
-   * 那一方定：owner 调用别人定义或覆盖过的编排按那个人的等级执行，免确认也只对 owner 生效，借别人的编排提不了权
+   * 运行身份（一份名单）：调用者名单是 owner（每个人都是 owner 的账号）时取定义者（空名单即匿名），否则取调用者。两者都是
+   * owner 才按 owner 跑，有一方不是 owner 就由那一方定：owner 调用别人定义或覆盖过的编排按那些人此刻的等级执行，免确认也只对
+   * owner 生效，借别人的编排提不了权
    */
-  function runIdentity(invoker: UserIdentity | undefined, definer: UserIdentity | undefined): UserIdentity | undefined {
-    if (caps.authority.present) {
-      return invoker && caps.authority.use.isOwner(invoker.platform, invoker.userId) ? definer : invoker;
-    }
-    // 权限服务不在（停用或重载的窗口）时判不出谁是 owner：两者是同一身份才按它，否则匿名
-    return invoker?.platform === definer?.platform && invoker?.userId === definer?.userId ? invoker : undefined;
+  function runIdentity(invoker: TurnPeople, definer: TurnPeople): TurnPeople {
+    if (caps.authority.present) return caps.authority.use.meetsLevel(invoker, 'owner') ? definer : invoker;
+    // 权限服务不在（停用或重载的窗口）时判不出谁是 owner：两份名单逐项相同才按它，否则匿名
+    const same =
+      invoker.length === definer.length &&
+      invoker.every((who, i) => who.platform === definer[i].platform && who.userId === definer[i].userId);
+    return same ? invoker : [];
   }
 
   async function execute(
     workflowId: string,
     extraVars: Record<string, unknown>,
     triggerSource: string,
-    caller?: { platform?: string; userId?: string; sessionId?: string },
+    caller?: { people?: TurnPeople; sessionId?: string },
   ): Promise<WorkflowRun> {
     const def = loader.get(workflowId);
     if (!def) throw new TextError(t('runMissing', { id: workflowId }));
     if (def.enabled === false) throw new TextError(t('runDisabled', { id: workflowId }));
-    const actor = runIdentity(identityOf(caller), loader.definedBy(workflowId));
+    const people = runIdentity(caller?.people ?? [], loader.definedBy(workflowId));
 
     const runId = `${workflowId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const vars = { ...(def.vars ?? {}), ...extraVars };
@@ -529,13 +530,13 @@ async function run(caps: Caps): Promise<void> {
         def,
         runId,
         vars,
-        // 运行身份是工具调用上下文的 actor，交给工作流内部工具与 agent/send_message 节点，按它的等级过 authority 闸；
-        // 匿名的是无主体，只能跑 0 级的工具。platform 保持 'workflow' 会话语义（不借调用者平台——那会污染定时任务归属/审批的
-        // 发起类别等分流）。
+        // 运行身份是工具调用上下文的 people，交给工作流内部工具与 agent/send_message 节点，每次调用按名单里各人此刻的等级与
+        // 权限组过执行守卫；匿名的是空名单，只能跑 0 级的工具。platform 保持 'workflow' 会话语义（不借调用者平台——那会污染
+        // 定时任务归属/审批的发起类别等分流）。
         toolCallContext: {
           sessionId: `workflow::${workflowId}`,
           platform: 'workflow',
-          actor: actor ?? { platform: 'workflow', userId: '' },
+          people,
         },
         callerSessionId: caller?.sessionId,
         signal: abort.signal,
@@ -599,7 +600,7 @@ async function run(caps: Caps): Promise<void> {
    * 文件的文件名；已载入的照原 id 改写它自己的文件）、图不合法、启用的定义触发器写错的，报错、不保存。停用的定义不注册触发器，
    * 不校验它（定义目录里载入的、触发器写错的要能停用），启用时再校验
    */
-  async function define(def: WorkflowDef, persist: boolean, definer: UserIdentity | undefined) {
+  async function define(def: WorkflowDef, persist: boolean, definer: TurnPeople) {
     const err =
       (loader.get(def.id) ? null : validateId(def.id)) ??
       validateGraph(def) ??
@@ -624,7 +625,7 @@ async function run(caps: Caps): Promise<void> {
     },
     defineWorkflow(def, opts) {
       // 认不出调用方是谁：没有定义者
-      return define(def, opts?.persist !== false, undefined);
+      return define(def, opts?.persist !== false, []);
     },
     async removeWorkflow(id) {
       // 只动已载入的定义，删的是它载入时的文件：别的 id（借 ../ 指到定义目录之外的、载入失败的）不碰存储
@@ -740,9 +741,8 @@ function registerTools(
       const refused = await refusedDefinitionWrite(callCtx, def.id);
       if (refused) return JSON.stringify({ error: refused });
       try {
-        // 定义者取调用者的授权身份，匿名的不记
-        const definedBy = identityOf(callCtx.actor);
-        await definitions.define(def, persist, definedBy);
+        // 定义者取这次调用那一轮的人，空名单（匿名）的不记
+        await definitions.define(def, persist, callCtx.people);
       } catch (e) {
         return JSON.stringify({ error: e instanceof Error ? e.message : String(e) });
       }
@@ -804,7 +804,7 @@ function registerTools(
       const aborted = JSON.stringify({ error: '调用已中止，不再等' });
       if (signal?.aborted) return aborted;
       try {
-        // 透传调用者的授权身份；运行身份按它与定义者定（见 execute）。
+        // 透传这次调用那一轮的人；运行身份按它与定义者定（见 execute）。
         // 发起这次运行的会话也带上：这一轮在等这次运行，指向它的 agent 节点立即失败。调用被中止（这一轮被停止键、禁言、/clear
         // 等停下，或本插件停用、重启）时不再等这次运行，这一轮才落定得了。回合停下时运行照常进行；本插件停用、重启时运行随拆卸
         // 取消
@@ -813,7 +813,7 @@ function registerTools(
           signal?.addEventListener('abort', stop, { once: true });
           service
             .runWorkflow(String(args.id), (args.vars as Record<string, unknown>) ?? {}, 'manual:tool', {
-              ...callCtx.actor,
+              people: callCtx.people,
               sessionId: callCtx.sessionId,
             })
             .then(resolve, reject)

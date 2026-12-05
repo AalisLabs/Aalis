@@ -78,7 +78,7 @@ async function start() {
       await bound.commands.use.execute('diff', {
         sessionId: session,
         ...OWNER_TURN,
-        actor: OWNER_TURN,
+        people: [OWNER_TURN],
         args: [],
         raw: '/diff',
       }),

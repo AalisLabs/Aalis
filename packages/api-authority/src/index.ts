@@ -1,10 +1,11 @@
-import { defineService, type ServiceSelection } from '@aalis/core';
+import { defineService } from '@aalis/core';
 // ----- 权限服务接口 + 执行守卫契约（数字等级模型）-----
 //
 // 模型：操作能力（capability）+ 用户数字等级（level，整数，越大越高）+ 操作的权限声明（门槛与要不要确认）+ 权限组（具名的放行集合）。
 //   - owner = ∞，可执行任意能力、可管理所有人的权限（不入等级表）。
 //   - 裁决：deniedCapabilities（全局硬禁）> owner(∞) > 封禁（level < 0）> 用户 level >= 操作门槛 > 所属权限组覆盖；
 //     门槛取操作声明的，owner 在 config.authorityOverrides 里改过的按改过的，组定义在 config.authorityGroups。
+//   - 一轮带的是人（TurnPeople），不带等级：等级与组每次判时按名单里各人此刻的现查，人人都过才放行。
 //   - 单 owner 终态：等级与组成员只由 owner 管理（无委托树 / 子委托）。
 //
 // 任何需要「执行前权限校验」的服务（工具、指令的提供者等）从本包导入
@@ -12,7 +13,7 @@ import { defineService, type ServiceSelection } from '@aalis/core';
 
 import type {} from '@aalis/api-host-config'; // declaration merging 锚点（下方 ConfigDocument 增强）
 import type { TextRef } from '@aalis/schema-i18n';
-import { type FromTurn, type IncomingMessage, oneSpeaker } from '@aalis/schema-message';
+import { type FromTurn, type IncomingMessage, onePerson, oneSpeaker } from '@aalis/schema-message';
 
 /** 细粒度能力标识，如 tool:file.write、command:shutdown */
 export type CapabilityId = string;
@@ -74,22 +75,22 @@ export interface ExecutionGuardContext {
   policy: OperationPolicy;
   /** 会话 ID */
   sessionId: string;
-  /** 来源平台（会话语义；等级判定见 actor） */
+  /** 来源平台（会话语义；等级判定见 people） */
   platform: string;
-  /** 用户 ID（物理发言者；等级判定见 actor） */
+  /** 用户 ID（物理发言者；等级判定见 people） */
   userId?: string;
   /**
-   * 授权身份：入站回合里是这一轮的（{@link originTurnOf} 算），指令一路是发出者，不在入站回合里的调用方填它自己的身份，没有身份的
-   * 是无主体（账号为空串）；等级裁决（authorize）、免确认与审批都按它
+   * 这一轮的人：入站回合里由 {@link originTurnOf} 拼，指令一路是发出者，不在入站回合里的调用方填它代谁执行的名单，没有人的是空名单；
+   * 等级裁决（authorize）、免确认与审批都按它，每次判时现查
    */
-  actor: UserIdentity;
+  people: TurnPeople;
   /** 工具所属的工具分组（工具一路由执行器填，指令没有）：原样转给 authorize，权限组的 `tool-group:` 条目按它覆盖 */
   toolGroups?: readonly string[];
   /** 操作参数 */
   args?: Record<string, unknown>;
   /**
    * 系统/受信源（如定时任务，无人能点交互确认）：仍走 authorize 评估调用者能力，**不**绕过它（防提权）。
-   * 已授权时跳过确认；只在这一轮的授权身份是 owner 时生效。
+   * 已授权时跳过确认；只在这一轮的人都是 owner 的账号时生效。
    */
   skipConfirm?: boolean;
   /** 调用所在回合的 id（工具调用由 agent 工具循环填写）；审批随回合结束撤销 */
@@ -128,15 +129,15 @@ export type Judgment =
   | { ok: false; reason: string | TextRef };
 
 /**
- * 取别的会话的一样东西对这一轮的授权身份在不在范围内：有主人的，授权身份就是主人（平台与账号相同，账号不空），不看取用范围；没主人
- * 的，在取用范围内。主人是 owner、或授权身份是 owner 的另一个账号时按范围外算：owner 够任何门槛，范围内外对他结局一样
+ * 取别的会话的一样东西对这一轮的人在不在范围内：有主人的，这一轮恰好是主人一个人（平台与账号相同）才算，不看取用范围；几个人与
+ * 没有人的一轮不算其中任何一个人。没主人的，在取用范围内。主人是 owner、或这一轮的人是 owner 的另一个账号时按范围外算：owner 够
+ * 任何门槛，范围内外对他结局一样
  */
-export function withinScope(actor: UserIdentity, judgment: Extract<Judgment, { ok: true }>): boolean {
+export function withinScope(people: TurnPeople, judgment: Extract<Judgment, { ok: true }>): boolean {
   const { holder } = judgment;
   if (holder === undefined) return judgment.inRange;
-  return (
-    holder !== 'owner' && actor.userId !== '' && actor.platform === holder.platform && actor.userId === holder.userId
-  );
+  const one = onePerson(people);
+  return holder !== 'owner' && one?.platform === holder.platform && one.userId === holder.userId;
 }
 
 /**
@@ -146,56 +147,55 @@ export function withinScope(actor: UserIdentity, judgment: Extract<Judgment, { o
 export type Verdict = { ok: true } | { ok: false; reason: string | TextRef };
 
 /**
- * 发起回合的类别，按这一轮从哪里来算，不看会话类型与受众，也不判是不是 owner（不按授权身份算：owner 建的定时任务会把创建者回填成
- * 授权身份）：
- * - `hand`：人亲手发来的消息（不带来源，含群里没点名、被频率触发挑中的插话），不论在哪个会话、是不是 owner；还有沿发起它的那一轮
- *   回到这样一轮的续做，以及它派出的子任务；
- * - `autonomous`：定时任务、编排、空闲与主动发言、开话题、平台请求事件等其余注入与它们的续做、派出的子任务，以及不在入站回合里的
- *   调用（含编排的工具节点、MCP 服务端派出的子任务）。
+ * 发起回合的类别，按这一轮从哪里来算，不看会话类型与受众，也不判是不是 owner（不按这一轮的人算：owner 建的定时任务会把创建者写成
+ * 这一轮的人）：
+ * - `hand`：有人的、人亲手发来的消息（不带来源，含群里没点名、被频率触发挑中的插话），不论在哪个会话、是不是 owner；还有沿发起它
+ *   的那一轮回到这样一轮的续做，以及它派出的子任务；
+ * - `autonomous`：定时任务、编排、空闲与主动发言、开话题、平台请求事件等其余注入与它们的续做、派出的子任务，没有人的一轮（她自己
+ *   开口），以及不在入站回合里的调用（含编排的工具节点、MCP 服务端派出的子任务）。
  *
  * 只有 `hand` 的一轮能出审批卡，由执行守卫判
  */
 export type OriginKind = 'hand' | 'autonomous';
 
-/** 判发起回合的类别与主体要的信息：执行守卫上下文的这几项，调用方按同样的口径填（由入站消息拼时用 {@link originTurnOf}） */
-export type OriginTurn = Pick<ExecutionGuardContext, 'sessionId' | 'platform' | 'userId' | 'actor' | 'inbound'>;
+/** 判发起回合的类别要的信息：执行守卫上下文的这几项，调用方按同样的口径填（由入站消息拼时用 {@link originTurnOf}） */
+export type OriginTurn = Pick<ExecutionGuardContext, 'sessionId' | 'platform' | 'userId' | 'people' | 'inbound'>;
 
 /**
- * 一条输入的授权身份：带发起它的那一轮的（续做与子任务）取那一轮的 actor，没有时取它自己的 actor（定时任务等注入方回填的），
- * 再没有时是发言者（插话不带 actor，就是发言者），没有发言者的是无主体（账号为空串）
+ * 一条输入的人：带发起它的那一轮的（续做与子任务）取那一轮的名单，没有时取它自己带的名单（定时任务等注入方写的），再没有时是
+ * 发言者（插话不带名单，就是发言者），没有发言者的是空名单
  */
-export function actorOf(message: IncomingMessage): UserIdentity {
-  return message.fromTurn?.actor ?? message.actor ?? { platform: message.platform, userId: message.userId ?? '' };
+export function peopleOf(message: IncomingMessage): TurnPeople {
+  return (
+    message.fromTurn?.people ??
+    message.people ??
+    (message.userId ? [{ platform: message.platform, userId: message.userId }] : [])
+  );
 }
 
 /**
- * 由一轮的输入拼这一轮，拼一轮的唯一函数：agent 据它填工具调用上下文，调用方交自己的权限服务选择，不各自拼。一轮的输入可以出自
- * 几个人：
- * - 授权身份：权限服务在场时是它的 {@link AuthorityService.turnActorOf} 由各条输入的 {@link actorOf}（按输入先后，不去重）交出的。
- *   不在场时只比字面（没有等级可比，也认不出 owner 的几个账号）：只有一条时是它，几条都是有账号、平台与账号相同的同一个人时是他，
- *   否则是不带等级的无主体（平台取第一条的）
+ * 由一轮的输入拼这一轮，拼一轮的唯一函数：agent 据它填工具调用上下文，调用方不各自拼。不查权限服务、不算等级、不判 owner。一轮的
+ * 输入可以出自几个人：
+ * - 这一轮的人：各条输入的 {@link peopleOf} 按输入先后接起来，平台与账号都相同的只留第一个（owner 的几个账号按字面算几个人）；有一条
+ *   输入的人为空时整轮是空名单
  * - 发言者：各条输入的物理发言者相同时是他，不同时没有；缺省时取发起它的那一轮的（续做的通知不带发言者，工具眼里是发起它的人在调）
  * - 入站回合：来源与发起它的那一轮取第一条（同一轮的输入来源相同，带来源的注入各自成一轮），平台消息 id 取最近一条
  */
-export function originTurnOf(
-  inputs: readonly [IncomingMessage, ...IncomingMessage[]],
-  authority?: Pick<ServiceSelection<AuthorityService>, 'present' | 'use'>,
-): OriginTurn {
-  const [first, ...rest] = inputs;
+export function originTurnOf(inputs: readonly [IncomingMessage, ...IncomingMessage[]]): OriginTurn {
+  const [first] = inputs;
   const { sessionId, platform, source, fromTurn } = first;
-  const actor = actorOf(first);
-  const others = rest.map(actorOf);
-  const samePerson = (who: UserIdentity) =>
-    actor.userId !== '' && who.platform === actor.platform && who.userId === actor.userId;
+  const lists = inputs.map(peopleOf);
+  const people: UserIdentity[] = [];
+  if (lists.every(list => list.length > 0)) {
+    for (const who of lists.flat()) {
+      if (!people.some(seen => seen.platform === who.platform && seen.userId === who.userId)) people.push(who);
+    }
+  }
   return {
     sessionId,
     platform,
     userId: oneSpeaker(inputs) ? (first.userId ?? fromTurn?.userId) : undefined,
-    actor: authority?.present
-      ? authority.use.turnActorOf([actor, ...others])
-      : others.every(samePerson)
-        ? actor
-        : { platform: actor.platform, userId: '' },
+    people,
     inbound: { source, fromTurn, messageId: inputs[inputs.length - 1].messageId },
   };
 }
@@ -225,16 +225,17 @@ export interface AuthorizeRequest {
 // 用户身份
 // ============================================================
 
-/** 跨平台用户身份标识 */
+/** 跨平台用户身份标识：一个人 */
 export interface UserIdentity {
   platform: string;
   userId: string;
-  /**
-   * 只有无主体（账号为空串）带：几个人的话同在的一轮里他们当中最低的等级（{@link AuthorityService.turnActorOf} 给的），等级裁决按它；
-   * 不带时按默认等级。有账号的身份带了也不看
-   */
-  level?: number;
 }
+
+/**
+ * 这一轮的人：按进这一轮的先后排，平台与账号都相同的只留第一个，账号不为空串；空列表即没有人。不带等级、组，也不带是不是
+ * owner：权限服务每次判时现查
+ */
+export type TurnPeople = readonly UserIdentity[];
 
 /** listUsers 返回的用户记录 */
 export interface AuthorityUserEntry {
@@ -263,36 +264,26 @@ export interface AuthorityService {
   ownerOn(platform: string): UserIdentity | undefined;
 
   /**
-   * 这一轮从哪里来（{@link OriginKind}）：只看消息事实（来源、发起它的那一轮、授权身份有没有账号与等级），不看会话类型与受众，
-   * 不判是不是 owner，不按授权身份判
+   * 这一轮从哪里来（{@link OriginKind}）：只看消息事实（来源、发起它的那一轮、这一轮有没有人），不看会话类型与受众，
+   * 不判是不是 owner，不按这一轮是谁判
    */
   originOf(turn: OriginTurn): OriginKind;
 
   /**
-   * 统一权限闸 —— tools / commands 的执行守卫在操作边界调用本方法。
-   * 裁决：deniedCapabilities(全局硬禁) > owner(∞) > 封禁（level < 0）> 用户 level >= 操作门槛 > 所属权限组覆盖；
+   * 统一权限闸 —— tools / commands 的执行守卫在操作边界调用本方法。全局硬禁拒；名单里有人被封禁（level < 0）拒；名单里每个人
+   * 各自过（是 owner，或等级不低于门槛，或所属权限组覆盖这个操作），人人都过才放行。空名单按一个查不到记录的人算（0 级、没有组、
+   * 不是 owner）。等级与组每次判时现查。
    * 门槛取 config.authorityOverrides 里这个能力的 level，没有时取 request.level，组的放行条目取自 config.authorityGroups。
-   * 门槛为只有 owner 时拒绝语写只限 owner，不写 Infinity。
+   * 门槛不够时拒绝语的当前等级写没过的人里最低的；门槛为只有 owner 时拒绝语写只限 owner，不写 Infinity。
    * @returns null 放行；否则为拒绝原因，可以是文字对象（读法同 {@link ExecutionGuard} 的返回值）
    */
-  authorize(
-    identity: UserIdentity | { platform: string; userId?: string },
-    request: AuthorizeRequest,
-  ): string | TextRef | null;
+  authorize(people: TurnPeople, request: AuthorizeRequest): string | TextRef | null;
 
   /**
-   * 这个身份的等级够不够这个门槛：owner 恒过，封禁（等级为负数）恒不过，其余等级不低于门槛才过。不看能力、权限组与硬禁
-   *（那些归 authorize），给按层固定的门槛用
+   * 名单里每个人的等级都够这个门槛：owner 恒过，封禁（等级为负数）恒不过，其余等级不低于门槛才过；空名单按 0 级。不看能力、
+   * 权限组与硬禁（那些归 authorize），给按层固定的门槛用。`meetsLevel(people, 'owner')` 即这一轮的人都是 owner 的账号
    */
-  meetsLevel(identity: UserIdentity | { platform: string; userId?: string }, threshold: Threshold): boolean;
-
-  /**
-   * 一轮的授权身份，由 {@link originTurnOf} 交来各条输入的授权身份：只有一个时就是它（带的等级原样留着）；几个都是同一个人（有账号
-   * 且平台与账号字面相同，或都是 owner 的身份）时取先出现的那个；其余是无主体（平台取第一个的），带各身份有效等级里最低的那个（owner
-   * 高于任何等级，里面有被封禁的人时为负）。等级能排高低，取最低不放宽；按人给的放行（所属权限组）排不了高低，无主体不是
-   * 任何一个人，这些放行都没有，几个无主体也不算同一个人
-   */
-  turnActorOf(identities: readonly [UserIdentity, ...UserIdentity[]]): UserIdentity;
+  meetsLevel(people: TurnPeople, threshold: Threshold): boolean;
 
   /**
    * 设置 target 外部身份的等级（覆盖式整数；level=0 默认值且记录里没有备注等别的内容则清记录）。

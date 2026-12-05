@@ -9,7 +9,7 @@ import { type NoticeHandle, type PageContext, webuiServer } from '@aalis/api-web
 import { type BoundOf, config, definePlugin, defineService, lifecycle, logger, optional, provide } from '@aalis/core';
 import { type ConfigOf, configError, defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
-import type { IncomingMessage } from '@aalis/schema-message';
+import { type IncomingMessage, identityKey, parseIdentityKey } from '@aalis/schema-message';
 import { MAX_INTERVAL_SECONDS, parseEverySeconds, validateIntervalSeconds } from '@aalis/util-cron';
 import { t } from './texts.js';
 
@@ -39,18 +39,16 @@ interface SchedulerJobConfig {
   /** 目标平台标识 */
   platform: string;
   /**
-   * 代理身份的 platform（authority 查表用），与 `platform` 解耦。
-   * 由创建路径 snapshot 真实调用者身份；触发时回填到 IncomingMessage.actor.platform。
-   * - 计划任务页新建、模型调用工具创建：取发起的身份（页面请求的身份、工具调用这一轮的授权身份），**调用者匿名则留空**
-   * - 静态 yaml jobs：与 actorUserId 成对填写；都不写为 webui:console（owner 级，因为编辑配置文件本身就是 owner 行为）；
-   *   只写一项是配置错误，这条任务不载入
-   * - 老 dynamic jobs 缺省：**留空 = 匿名**（带启动 warning，便于审计）
+   * 代谁执行：建任务那一轮的人，每项写 `平台:账号`（按第一个冒号拆，平台与账号都不为空），与 `platform` 解耦。触发时拆回
+   * 身份交给消息的 `people`，那一轮的等级与权限组按名单里各人触发那一刻的现查。
+   * - 计划任务页新建：取页面调用者；模型调用工具创建：取这次调用那一轮的人，没有人时是空列表
+   * - 静态 yaml jobs：不写为 `['webui:console']`（owner，因为编辑配置文件本身就是 owner 行为），写 `[]` 即匿名；有一项写错
+   *   是配置错误，这条任务不载入
+   * - 持久化文件里没有或写坏的：按匿名载入（带启动 warning，便于审计）
    *
-   * 留空即匿名（defaultAuthority）。触发路径不会为空值发明身份——owner 只能来自显式来源。
+   * 经服务交来时不给或有一项拆不开即匿名。触发路径不为空名单发明身份——owner 只能来自显式来源。
    */
-  actorPlatform?: string;
-  /** 代理身份的 userId（authority 查表用）。规则同 actorPlatform，留空即匿名。 */
-  actorUserId?: string;
+  people?: string[];
   /** 发送给 Agent 的消息内容 */
   content: string;
   /** 是否启用 */
@@ -186,17 +184,11 @@ export const configSchema = defineConfig({
         description: t('platformDescription'),
         default: 'internal',
       },
-      actorPlatform: {
-        type: 'string',
+      people: {
+        type: 'list',
         onInvalid: 'error',
-        label: t('actorPlatformLabel'),
-        description: t('actorPlatformDescription'),
-      },
-      actorUserId: {
-        type: 'string',
-        onInvalid: 'error',
-        label: t('actorUserIdLabel'),
-        description: t('actorUserIdDescription'),
+        label: t('peopleLabel'),
+        description: t('peopleDescription'),
       },
       content: {
         type: 'string',
@@ -351,7 +343,7 @@ async function run(caps: Caps): Promise<void> {
 
   /**
    * 新建与编辑共用：调度方式恰好一个（四者是互不相容的定时语义，多填时取哪个都是猜），与 scheduler_create_job
-   * 工具路径同一条判据与同一份 delaySeconds 换算。actor 取闸门放行后的调用者，不从输入读，免得伪造他人身份
+   * 工具路径同一条判据与同一份 delaySeconds 换算。执行身份取闸门放行后的调用者，不从输入读，免得伪造他人身份
    */
   function saveJob(name: string, input: JobInput, caller: PageContext['caller'], creating: boolean): TextRef {
     const cron = input.cron?.trim() || undefined;
@@ -383,8 +375,7 @@ async function run(caps: Caps): Promise<void> {
       runAt,
       sessionId,
       platform: input.platform,
-      actorPlatform: caller.platform,
-      actorUserId: caller.userId,
+      people: [identityKey(caller.platform, caller.userId)],
       content,
       enabled: input.enabled,
       paused: input.paused,
@@ -557,18 +548,12 @@ async function run(caps: Caps): Promise<void> {
       const onceFired = new Map(Object.entries(data.onceFired as Record<string, string>));
       // biome-ignore lint/suspicious/noExplicitAny: 从 JSON 文件反序列化的原始字段，手动校验转型
       const jobs = data.jobs.map((j: any) => {
-        const hasActor =
-          typeof j.actorPlatform === 'string' &&
-          j.actorPlatform.trim().length > 0 &&
-          typeof j.actorUserId === 'string' &&
-          j.actorUserId.trim().length > 0;
-        if (!hasActor) {
-          // 缺 actor 一律降为**匿名**（defaultAuthority），绝不补 owner。
-          // `saveDynamicJobs` 的 JSON.stringify 会丢掉 undefined 键，匿名创建的任务落盘后
-          // 与无 actor 字段的老任务同形；此处补 owner 即等于给它开一条提权通道。
+        const hasPeople = parsePeople(j.people) !== undefined;
+        if (!hasPeople) {
+          // 没有名单或写坏的一律降为**匿名**（空名单），绝不补 owner：此处补 owner 即等于给它开一条提权通道。
           // 「创建者未知」不等于「创建者是 owner」。
           logger.use.warn(
-            `持久化任务 "${j.name}" 缺少 actor 身份，已按匿名（最低权限）运行；如需更高权限请在 WebUI 中显式设置创建者身份`,
+            `持久化任务 "${j.name}" 没有执行身份（people）或写坏了，已按匿名（最低权限）运行；如需更高权限请在 WebUI 中显式设置创建者身份`,
           );
         }
         return {
@@ -578,8 +563,7 @@ async function run(caps: Caps): Promise<void> {
           runAt: j.runAt as string | undefined,
           sessionId: String(j.sessionId ?? 'internal'),
           platform: String(j.platform ?? 'internal'),
-          actorPlatform: hasActor ? String(j.actorPlatform).trim() : undefined,
-          actorUserId: hasActor ? String(j.actorUserId).trim() : undefined,
+          people: hasPeople ? (j.people as string[]) : [],
           content: String(j.content ?? ''),
           enabled: j.enabled !== false,
           paused: j.paused === true,
@@ -661,18 +645,10 @@ async function run(caps: Caps): Promise<void> {
         platform: rt.config.platform,
         source: 'scheduler',
         ownerApproved: true,
+        // 代谁执行：执行守卫按消息的 people 认这一轮的人，从而让 scheduler 触发的 AI 走**建任务那一轮**的人此刻的权限。
+        // **只透传，不发明身份**：没有名单或拆不开即空名单（匿名）。这里回填 `webui:console` 就是 owner 快速通道。
+        people: parsePeople(rt.config.people) ?? [],
       };
-      // 注入代理身份：authority 守卫优先读 actor 而非 platform/userId，
-      // 从而让 scheduler 触发的 AI 走**创建者**的权限等级。
-      //
-      // **只透传，不发明身份**：缺省留空 = 匿名（defaultAuthority）。
-      // 这里回填 `webui:console` 就是 owner 快速通道（authority-manager 的 isOwner），
-      // 而 AI 建任务时创建者取这次调用的授权身份（`callCtx.actor`），没有账号的是无主体，照样不回填。
-      const actorPlatform = rt.config.actorPlatform?.trim();
-      const actorUserId = rt.config.actorUserId?.trim();
-      if (actorPlatform && actorUserId) {
-        message.actor = { platform: actorPlatform, userId: actorUserId };
-      }
 
       await events.use.emit('inbound:message', message);
 
@@ -924,31 +900,27 @@ async function run(caps: Caps): Promise<void> {
     logger.use.info(`一次性任务已执行完毕并停用（静态）: ${jobName}`);
   }
 
-  // 静态 YAML 任务的「创建者」是编辑配置文件的人——那本身就是 owner 行为，故两项都不写时补 owner。
+  // 静态 YAML 任务的「创建者」是编辑配置文件的人——那本身就是 owner 行为，故不写名单时补 owner。
   // **这是全插件唯一允许推断 owner 的地方**：来源是配置文件（只有能写盘的人才改得动），
-  // 不是运行时输入。补在此处而非触发时，是为了让「谁是 actor」在任务入表那一刻就定死，
-  // 触发路径只透传、不再有第二次机会发明身份。YAML 显式写 actor 则用其值（可降权）。
+  // 不是运行时输入。补在此处而非触发时，是为了让「代谁执行」在任务入表那一刻就定死，
+  // 触发路径只透传、不再有第二次机会发明身份。YAML 显式写名单则用其值（可降权，写 [] 即匿名）。
   for (const job of config.jobs) {
-    const p = job.actorPlatform?.trim();
-    const u = job.actorUserId?.trim();
-    if (!p !== !u) {
-      // 只写了一半：写执行身份通常是为了降权，补成 owner 与作者意图相反，另一半也无从知道，所以这条不载入
-      logger.use.error(
-        `任务 "${job.name}" 只写了 actorPlatform、actorUserId 其中一个，两者须成对填写；这条任务没有载入`,
-      );
+    if (job.people !== undefined && parsePeople(job.people) === undefined) {
+      // 写错了一项：写执行身份通常是为了降权，补成 owner 与作者意图相反，丢掉这一项又可能把名单变成别人，所以这条不载入
+      logger.use.error(`任务 "${job.name}" 的 people 有一项不是「平台:账号」（平台与账号都不能空）；这条任务没有载入`);
       unscheduled.set(
         job.name,
         webui.use.notify({
           id: `unscheduled:${job.name}`,
           level: 'error',
-          title: t('halfActorTitle', { name: job.name }),
-          detail: t('halfActorDetail'),
+          title: t('badPeopleTitle', { name: job.name }),
+          detail: t('badPeopleDetail'),
           open: 'config',
         }),
       );
       continue;
     }
-    const resolved = p && u ? job : { ...job, actorPlatform: 'webui', actorUserId: 'console' };
+    const resolved = job.people !== undefined ? job : { ...job, people: ['webui:console'] };
     // 一次性任务按「任务名 + runAt」认：记录对得上的执行过了，与本次运行里执行完的一样停用；记录读不出时无从判断执行过没有，
     // 本次运行不安排。改了 runAt 的对不上记录，算新的一次
     const settled = !!job.runAt && job.enabled && (loadFailed || onceFired.get(job.name) === job.runAt);
@@ -1209,7 +1181,7 @@ async function run(caps: Caps): Promise<void> {
         },
       },
     },
-    // 建任务 = 让 AI 在未来自主行动，且 actor 身份在此固化（见 resolveActor）。
+    // 建任务 = 让 AI 在未来自主行动，且执行身份（这一轮的人）在此固化。
     // 写类：与子任务、编排、停后台任务同一规则，只限 owner、要确认。
     policy: { level: 'owner', confirm: true },
     handler: async (args, callCtx) => {
@@ -1240,10 +1212,9 @@ async function run(caps: Caps): Promise<void> {
           error: `在子任务里建定时任务必须写明目标会话 sessionId：子任务的会话删掉时，指着它的定时任务随之删掉${candidate}`,
         });
       }
-      // 安全关键：创建者强制取这次调用的授权身份（工具调用上下文的 actor），不从 args 读取：即使 LLM 在 prompt 中尝试
-      // 伪造身份也会被忽略。代人执行的回合（如子任务链、workflow 或定时任务驱动的）就是被代的人；无主体的任务按匿名
-      // （defaultAuthority）运行，实现权限的自然传递与不可提升
-      const creator = callCtx.actor;
+      // 安全关键：执行身份强制取这次调用那一轮的人（工具调用上下文的 people），不从 args 读取：即使 LLM 在 prompt 中尝试
+      // 伪造身份也会被忽略。代人执行的回合（如子任务链、workflow 或定时任务驱动的）就是被代的人；没有人的一轮建的任务按
+      // 匿名运行，实现权限的自然传递与不可提升
       const job: SchedulerJobConfig = {
         name: args.name as string,
         cron: hasCron ? (args.cron as string).trim() : undefined,
@@ -1251,8 +1222,7 @@ async function run(caps: Caps): Promise<void> {
         runAt,
         sessionId: target || callCtx.sessionId,
         platform: (args.platform as string) || callCtx.platform || 'internal',
-        actorPlatform: creator.platform,
-        actorUserId: creator.userId || undefined,
+        people: callCtx.people.map(who => identityKey(who.platform, who.userId)),
         content: args.content as string,
         enabled: true,
       };
@@ -1434,6 +1404,20 @@ async function run(caps: Caps): Promise<void> {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+type Person = { platform: string; userId: string };
+
+/**
+ * 把存的名单（`平台:账号` 列表）拆回身份。不是字符串列表、或有一项拆不出不为空的平台与账号时给 undefined：丢掉拆不开的那一项
+ * 会把名单变成别人（剩下的可能正好是 owner），所以整份不认
+ */
+function parsePeople(value: unknown): Person[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const people = value.map(key => (typeof key === 'string' ? parseIdentityKey(key) : undefined));
+  return people.every((who): who is Person => who !== undefined && who.platform !== '' && who.userId !== '')
+    ? people
+    : undefined;
+}
 
 export function resolveConfig(cfg: ConfigOf<typeof configSchema>): SchedulerConfig {
   return {

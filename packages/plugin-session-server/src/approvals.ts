@@ -7,8 +7,8 @@
 // 推给它、还没结的卡对它算没收到，报某一张没送到时只这一张对它算没收到，变为在场时补推。发起时没人在场直接拒绝。同一会话的
 // 审批排队，一次只推出一张卡，等待从推出那一刻算起；不设频率上限。子会话里的审批对象带来源链（根会话以下的各级子会话）。
 // 等满 60 秒、覆盖它的在场客户端都离开且 30 秒内没有回来、发起方撤卡、回合结束或中止、服务停止时结算。
-// 应答先答先得：已结算的一律回已结算；还在等的，id 由本服务签发、归这个接入覆盖（否则不认识），应答人能批这一张（这一轮的
-// 那个人拒绝自己这张除外，算撤卡），内容哈希一致。
+// 应答先答先得：已结算的一律回已结算；还在等的，id 由本服务签发、归这个接入覆盖（否则不认识），应答人能批这一张（这一轮
+// 恰好一个人时他拒绝自己这张除外，算撤卡），内容哈希一致。
 // 请求与决定成对追加到数据目录的 state/audit/approvals.jsonl，不进模型上下文；每个结算另记一行 info 日志（会话、工具、结局、原因）。
 // ════════════════════════════════════════════════════════════
 
@@ -37,6 +37,7 @@ import type { Events } from '@aalis/api-events';
 import type { ToolDisplay } from '@aalis/api-tools';
 import type { Logger } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
+import { onePerson } from '@aalis/schema-message';
 import { createBoundedMap } from '@aalis/util-bounded-map';
 import { failure, type MethodHandlers } from './connection.js';
 import { resolveDisplay } from './display.js';
@@ -203,9 +204,11 @@ export function createApprovals(deps: ApprovalDeps) {
 
   /** 接入覆盖这张：没限定的全部覆盖；限定了聊天窗口的覆盖根会话是这个窗口的 */
   const covers = ({ scope }: Attendee, { root }: Pending) => scope === undefined || root?.id === scope.window;
-  /** 这一轮的那个人（授权身份；几个人的一轮账号为空串，没有这样的接入）：可以拒绝自己这张，算撤卡 */
-  const initiates = ({ who }: Attendee, { req }: Pending) =>
-    req.origin.actor.platform === who.platform && req.origin.actor.userId === who.userId;
+  /** 这一轮恰好一个人时是他：可以拒绝自己这张，算撤卡；几个人或没有人的一轮没有这样的人 */
+  const initiates = ({ who }: Attendee, { req }: Pending) => {
+    const one = onePerson(req.people);
+    return one?.platform === who.platform && one.userId === who.userId;
+  };
   /**
    * 推给谁、算谁在场、认谁的应答都看这一条：接入覆盖这张，且客户端的身份能批（不能批的，推给它、算它在场都只会让审批空等）。
    * canAnswer 是发起方交来的回调，取消信号的 abort 监听与定时器回调里也会经这里调到它，那里抛出去就是未捕获异常：
@@ -356,7 +359,8 @@ export function createApprovals(deps: ApprovalDeps) {
       sessionId: req.sessionId,
       turnId: req.turnId,
       callId: req.callId,
-      origin: req.origin,
+      // 「谁要的」：这一轮恰好一个人时是他，几个人或没有人时平台与账号都是空串
+      origin: { actor: onePerson(req.people) ?? { platform: '', userId: '' } },
       target: 'tool',
       tool: req.tool,
       facts: pending.facts,
@@ -408,7 +412,7 @@ export function createApprovals(deps: ApprovalDeps) {
         resolve,
         delivered: new Set(),
       };
-      const { sessionId, turnId, callId, origin, tool, rule, approver, holder, reason, stale } = req;
+      const { sessionId, turnId, callId, people, tool, rule, approver, holder, reason, stale } = req;
       audit({
         type: 'request',
         id: pending.id,
@@ -416,7 +420,7 @@ export function createApprovals(deps: ApprovalDeps) {
         sessionId,
         turnId,
         callId,
-        origin,
+        people,
         ...(pending.root?.chain && { chain: pending.root.chain }),
         tool,
         facts: pending.facts,

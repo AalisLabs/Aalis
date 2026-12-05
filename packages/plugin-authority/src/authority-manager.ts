@@ -6,6 +6,7 @@ import {
   type OriginKind,
   type OriginTurn,
   type Threshold,
+  type TurnPeople,
   thresholdRank,
   type UserIdentity,
 } from '@aalis/api-authority';
@@ -25,15 +26,17 @@ import {
 import { t } from './texts.js';
 import { type UserRecord, UserStore } from './user-store.js';
 
-/** 裁决收的身份：可以没有账号（无主体），无主体可以带等级（见 UserIdentity.level） */
-type Identity = { platform: string; userId?: string; level?: number };
+/** 裁决逐个判的人：名单里的每一个；空名单按一个查不到记录的人（undefined：0 级、没有组、不是 owner）判 */
+const everyone = (people: TurnPeople): ReadonlyArray<UserIdentity | undefined> =>
+  people.length > 0 ? people : [undefined];
 
 // ════════════════════════════════════════════════════════════
 // AuthorityManager —— 等级加权限组的 AuthorityService 实现（策略层）
 //
 // owner=∞；每个外部身份一个登记等级（缺省 0，封禁=负数），可属于任意几个权限组；操作一个门槛（声明的，owner 在
 // authorityOverrides 里改过的按改过的）；裁决 deniedCapabilities(全局硬禁) > owner > 封禁 > 等级不低于门槛 >
-// 所属组覆盖（纯函数在 authority-model）。组定义在宿主配置 authorityGroups，成员关系记在用户记录里，读写只在本类上。
+// 所属组覆盖（纯函数在 authority-model）。一轮带的是人：名单里每个人各自过，人人都过才放行，等级与组每次判时现查。
+// 组定义在宿主配置 authorityGroups，成员关系记在用户记录里，读写只在本类上。
 // confirm 轴另在执行守卫里（plugin-authority 的 index.ts），要不要确认由这里叠上覆盖之后给出（policyOf）。
 // 数据层（users.json v5 的等级与组成员存储）委托给 UserStore。
 // ════════════════════════════════════════════════════════════
@@ -75,13 +78,13 @@ export class AuthorityManager implements AuthorityService {
   }
 
   /**
-   * 有效等级（owner→∞；登记等级；无记录→默认 0）。无主体取它带的等级（几个人的话同在的一轮），不带时默认 0。平台身份（如 onebot
-   * 群角色）不参与
+   * 一个人此刻的有效等级（owner→∞；登记等级；无记录→默认 0）；没有人（undefined，空名单代表的那一个）是默认 0。平台身份（如
+   * onebot 群角色）不参与
    */
-  private level({ platform, userId, level }: Identity): number {
-    if (!userId) return level ?? DEFAULT_AUTHORITY;
-    if (this.isOwner(platform, userId)) return OWNER_RANK;
-    return this.store.get(identityKey(platform, userId))?.level ?? DEFAULT_AUTHORITY;
+  private level(person: UserIdentity | undefined): number {
+    if (!person) return DEFAULT_AUTHORITY;
+    if (this.isOwner(person.platform, person.userId)) return OWNER_RANK;
+    return this.store.get(identityKey(person.platform, person.userId))?.level ?? DEFAULT_AUTHORITY;
   }
 
   /** 已定义的权限组（宿主配置 authorityGroups）：组名 → 放行条目；手改坏了的组（条目不是数组）不算定义 */
@@ -91,48 +94,51 @@ export class AuthorityManager implements AuthorityService {
   }
 
   /**
-   * 这个身份所属各组的放行条目合集：成员关系的唯一入口。
+   * 一个人所属各组的放行条目合集：成员关系的唯一入口；没有人（undefined）没有组。
    * 用户记录里的组名按配置里定义了的取，没定义的组不放行任何东西
    */
-  private grantsOf(identity: { platform: string; userId?: string }): string[] {
-    const groups = identity.userId
-      ? this.store.get(identityKey(identity.platform, identity.userId))?.groups
-      : undefined;
+  private grantsOf(person: UserIdentity | undefined): string[] {
+    const groups = person && this.store.get(identityKey(person.platform, person.userId))?.groups;
     if (!groups?.length) return [];
     const defs = this.definedGroups();
     return groups.flatMap(name => defs.get(name) ?? []);
   }
 
   // ── 统一权限闸（等级与权限组静态判定；确认在执行守卫）──────────
-  authorize(identity: Identity, request: AuthorizeRequest): TextRef | null {
+  authorize(people: TurnPeople, request: AuthorizeRequest): TextRef | null {
     const threshold = this.overrideOf(request.capability).level ?? request.level;
-    const verdict = this.access(identity, request.capability, threshold, request.toolGroups);
+    const verdict = this.access(people, request.capability, threshold, request.toolGroups);
     return verdict ? ('refused' in verdict ? verdict.refused : verdict.below) : null;
   }
 
   /**
-   * 执行守卫与 authorize 共用的裁决，门槛由调用方给（执行守卫给生效声明里的，已叠上覆盖）：硬禁与封禁拒（refused，不出审批卡），
-   * 门槛不够（below，工具调用可以出卡），都不是时为 undefined
+   * 执行守卫与 authorize 共用的裁决，门槛由调用方给（执行守卫给生效声明里的，已叠上覆盖）。名单里每个人各自按 resolveAccess 判，
+   * 空名单按一个查不到记录的人判：人人放行才放行（undefined）；有人被拒（硬禁、封禁）为 refused，不出审批卡；其余是门槛不够
+   * （below，工具调用可以出卡）。拒绝语的当前等级写没过的人里最低的
    */
   access(
-    identity: Identity,
+    people: TurnPeople,
     capability: string,
     threshold: Threshold,
     toolGroups?: readonly string[],
   ): { refused: TextRef } | { below: TextRef } | undefined {
-    const level = this.level(identity);
     const denied = (this.config.get('deniedCapabilities') ?? []) as string[];
     const minLevel = thresholdRank(threshold);
-    const verdict = resolveAccess({
-      level,
-      minLevel,
-      isOwner: this.isOwner(identity.platform, identity.userId),
-      denied,
-      capability,
-      granted: this.grantsOf(identity),
-      toolGroups,
+    const failed = everyone(people).flatMap(person => {
+      const level = this.level(person);
+      const verdict = resolveAccess({
+        level,
+        minLevel,
+        isOwner: person !== undefined && this.isOwner(person.platform, person.userId),
+        denied,
+        capability,
+        granted: this.grantsOf(person),
+        toolGroups,
+      });
+      return verdict === 'allow' ? [] : [{ level, verdict }];
     });
-    if (verdict === 'allow') return undefined;
+    if (failed.length === 0) return undefined;
+    const level = Math.min(...failed.map(each => each.level));
     // 文案点名能力，因此会向无权用户暴露该能力的**存在性**。这是评估后刻意保留的：
     // 改成「未知指令」式的模糊回应会牵动所有能力的拒绝语义（本函数同时服务 tools 与
     // commands 两个注入点），而开源项目里能力存在性本就公开——防泄漏不是这里的目标，
@@ -143,12 +149,14 @@ export class AuthorityManager implements AuthorityService {
       : minLevel === OWNER_RANK
         ? t('ownerOnlyCapability', { capability })
         : t('levelTooLow', { capability, required: minLevel, level });
-    return verdict === 'refuse' ? { refused: reason } : { below: reason };
+    return failed.some(each => each.verdict === 'refuse') ? { refused: reason } : { below: reason };
   }
 
-  meetsLevel(identity: Identity, threshold: Threshold): boolean {
-    const level = this.level(identity);
-    return level === OWNER_RANK || (level >= 0 && level >= thresholdRank(threshold));
+  meetsLevel(people: TurnPeople, threshold: Threshold): boolean {
+    return everyone(people).every(person => {
+      const level = this.level(person);
+      return level === OWNER_RANK || (level >= 0 && level >= thresholdRank(threshold));
+    });
   }
 
   /** 操作的生效声明：owner 在 authorityOverrides 里写了的那几项代替声明的 */
@@ -166,17 +174,6 @@ export class AuthorityManager implements AuthorityService {
       ...(isThreshold(inScope) && { inScope }),
       ...(typeof confirm === 'boolean' && { confirm }),
     };
-  }
-
-  turnActorOf(identities: readonly [UserIdentity, ...UserIdentity[]]): UserIdentity {
-    const [first, ...rest] = identities;
-    const owner = (who: UserIdentity) => this.isOwner(who.platform, who.userId);
-    // 只有一个时就是它（带的等级留着）；无主体不是任何一个人，账号为空串的不按字面认作同一个人
-    const samePerson = (who: UserIdentity) =>
-      (first.userId !== '' && who.platform === first.platform && who.userId === first.userId) ||
-      (owner(first) && owner(who));
-    if (rest.every(samePerson)) return first;
-    return { platform: first.platform, userId: '', level: Math.min(...identities.map(who => this.level(who))) };
   }
 
   // ── 等级与组成员设置（owner 管理）──────────

@@ -6,20 +6,23 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide, services } from '../../packages/core/src/index.js';
+import { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import subtask from '../../packages/plugin-subtask/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { FromTurn, IncomingMessage } from '../../packages/schema-message/src/index.js';
+import { mkConfig, noFileStorage, silentLogger } from '../fixtures/authority.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type RequestDraft, toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
 // 子任务消息（派发与追问）的身份。userId 是归档用的物理来源标记（`parent:<id>`，authority 查不到，等价匿名）。
-// - 调用在入站回合里：带着派它的那一轮（fromTurn：平台、发言者、授权身份、来源与那一轮自己的 fromTurn），不带 actor；
-//   子任务那一轮的授权身份取它的，权限服务按它判子任务这一轮的主体。
-// - 调用不在入站回合里（编排的工具节点、mcp-server）：不带 fromTurn，授权身份照旧走 actor。
+// - 调用在入站回合里：带着派它的那一轮（fromTurn：平台、发言者、这一轮的人、来源与那一轮自己的 fromTurn），不带 people；
+//   子任务那一轮的人取它的，权限服务按名单里各人此刻的等级判子任务这一轮。
+// - 调用不在入站回合里（编排的工具节点、mcp-server）：不带 fromTurn，这一轮的人走 people（空名单也写）。
 // 不变量：有身份透传 / 匿名不发明 / 只认 callCtx snapshot。
 // ════════════════════════════════════════════════════════════
 
-/** 工具的处理函数：上下文没写授权身份的按一条消息的口径补上（toolContext） */
+/** 工具的处理函数：上下文没写这一轮的人的按一条消息的口径补上（toolContext） */
 type Handler = (args: Record<string, unknown>, callCtx: RequestDraft) => Promise<string>;
 
 async function setup(): Promise<{
@@ -86,9 +89,9 @@ describe('子任务消息是内部注入', () => {
 describe('入站回合里派出的：带着派它的那一轮', () => {
   const OWNER = { platform: 'webui', userId: 'console' };
   /** owner 亲手那一轮 */
-  const HAND: FromTurn = { platform: 'webui', userId: 'console', actor: OWNER };
+  const HAND: FromTurn = { platform: 'webui', userId: 'console', people: [OWNER] };
 
-  it('人亲手那一轮派的：fromTurn 是那一轮的事实，不带 actor；子任务那一轮的授权身份取它的', async () => {
+  it('人亲手那一轮派的：fromTurn 是那一轮的事实，不带 people；子任务那一轮的人取它的', async () => {
     const { app, handlers, inbound } = await setup();
     await handlers.get('create_subtask')!(
       { task: '做一件事' },
@@ -98,19 +101,19 @@ describe('入站回合里派出的：带着派它的那一轮', () => {
     expect(inbound[0].fromTurn).toEqual({
       platform: 'onebot',
       userId: 'user-a',
-      actor: { platform: 'onebot', userId: 'user-a' },
+      people: [{ platform: 'onebot', userId: 'user-a' }],
     });
-    expect(inbound[0].actor).toBeUndefined();
+    expect(inbound[0].people).toBeUndefined();
     expect(inbound[0].userId).toBe('parent:parent-1');
     expect(originTurnOf([inbound[0]])).toMatchObject({
       userId: 'parent:parent-1',
-      actor: { platform: 'onebot', userId: 'user-a' },
+      people: [{ platform: 'onebot', userId: 'user-a' }],
       inbound: { source: 'subtask', fromTurn: inbound[0].fromTurn },
     });
     await app.stop();
   });
 
-  it('续做那一轮派的：来源与那一轮自己的 fromTurn 一并带上，授权身份是那一轮的', async () => {
+  it('续做那一轮派的：来源与那一轮自己的 fromTurn 一并带上，这一轮的人是那一轮的', async () => {
     const { app, handlers, inbound } = await setup();
     await handlers.get('create_subtask')!(
       { task: '做一件事' },
@@ -118,22 +121,22 @@ describe('入站回合里派出的：带着派它的那一轮', () => {
         sessionId: 'parent-1',
         platform: 'webui',
         userId: 'console',
-        actor: OWNER,
+        people: [OWNER],
         inbound: { source: 'bg:bg_x_1', fromTurn: HAND },
       },
     );
     expect(inbound[0].fromTurn).toEqual({
       platform: 'webui',
       userId: 'console',
-      actor: OWNER,
+      people: [OWNER],
       source: 'bg:bg_x_1',
       fromTurn: HAND,
     });
-    expect(inbound[0].actor).toBeUndefined();
+    expect(inbound[0].people).toBeUndefined();
     await app.stop();
   });
 
-  it('没有人的那一轮派的：授权身份是无主体，不发明身份', async () => {
+  it('没有人的那一轮派的：名单为空，不发明身份', async () => {
     const { app, handlers, inbound } = await setup();
     await handlers.get('create_subtask')!(
       { task: '做一件事' },
@@ -141,10 +144,10 @@ describe('入站回合里派出的：带着派它的那一轮', () => {
     );
     expect(inbound[0].fromTurn).toEqual({
       platform: 'webui',
-      actor: { platform: 'webui', userId: '' },
+      people: [],
       source: 'idle-trigger',
     });
-    expect(inbound[0].actor).toBeUndefined();
+    expect(inbound[0].people).toBeUndefined();
     await app.stop();
   });
 
@@ -158,16 +161,39 @@ describe('入站回合里派出的：带着派它的那一轮', () => {
     expect(inbound[0].fromTurn).toEqual({
       platform: 'onebot',
       userId: 'user-a',
-      actor: { platform: 'onebot', userId: 'user-a' },
+      people: [{ platform: 'onebot', userId: 'user-a' }],
     });
-    expect(inbound[0].actor).toBeUndefined();
+    expect(inbound[0].people).toBeUndefined();
     expect(inbound[0].userId).toBe('parent:parent-1');
     await app.stop();
   });
 });
 
-describe('不在入站回合里派出的（编排的工具节点、mcp-server）：不带 fromTurn，授权身份走 actor', () => {
-  it('有身份的创建者：actor 回填，userId 仍为 parent 标记（物理来源与授权身份分离）', async () => {
+describe('几个人的一轮派出的子任务：带的是名单，等级到子任务那一轮现查', () => {
+  it('2 级的甲、乙同轮派子任务，派出之后把乙降到 0 级：任务消息带着两人的名单，子任务那一轮门槛 1 的调用按乙此刻的 0 级判、过不了', async () => {
+    const A = { platform: 'onebot', userId: '30001' };
+    const B = { platform: 'onebot', userId: '30002' };
+    const manager = new AuthorityManager(mkConfig(), silentLogger(), noFileStorage);
+    manager.setUserLevel(A, 2);
+    manager.setUserLevel(B, 2);
+    const { app, handlers, inbound } = await setup();
+    await handlers.get('create_subtask')!(
+      { task: '做一件事' },
+      { sessionId: 'parent-1', platform: 'onebot', people: [A, B], inbound: {} },
+    );
+    expect(inbound[0].fromTurn?.people).toEqual([A, B]);
+    const turn = originTurnOf([inbound[0]]);
+    expect(turn.people).toEqual([A, B]);
+    const levelOne = { capability: 'tool:zz_level1', level: 1 };
+    expect(manager.authorize(turn.people, levelOne)).toBeNull();
+    manager.setUserLevel(B, 0);
+    expect(toSource(manager.authorize(turn.people, levelOne))).toContain('需等级 1（当前 0）');
+    await app.stop();
+  });
+});
+
+describe('不在入站回合里派出的（编排的工具节点、mcp-server）：不带 fromTurn，这一轮的人走 people', () => {
+  it('有身份的创建者：名单回填，userId 仍为 parent 标记（物理来源与这一轮的人分离）', async () => {
     const { app, handlers, inbound } = await setup();
     const handler = handlers.get('create_subtask');
     expect(handler, 'create_subtask 未注册').toBeDefined();
@@ -178,22 +204,22 @@ describe('不在入站回合里派出的（编排的工具节点、mcp-server）
     expect(res.subtaskId).toBe('child-session-1');
     expect(inbound).toHaveLength(1);
     expect(inbound[0].userId).toBe('parent:parent-1');
-    expect(inbound[0].actor).toEqual({ platform: 'onebot', userId: 'user-a' });
+    expect(inbound[0].people).toEqual([{ platform: 'onebot', userId: 'user-a' }]);
     expect(inbound[0].fromTurn).toBeUndefined();
     await app.stop();
   });
 
-  it('匿名创建者：不发明身份，actor 缺省', async () => {
+  it('匿名创建者：不发明身份，写空名单（不写就会按任务消息的发言者认）', async () => {
     const { app, handlers, inbound } = await setup();
     const handler = handlers.get('create_subtask')!;
 
     await handler({ task: '做一件事' }, { sessionId: 'parent-1' });
     expect(inbound).toHaveLength(1);
-    expect(inbound[0].actor).toBeUndefined();
+    expect(inbound[0].people).toEqual([]);
     await app.stop();
   });
 
-  it('链式：授权身份优先于物理身份', async () => {
+  it('链式：这一轮的人优先于物理身份', async () => {
     const { app, handlers, inbound } = await setup();
     const handler = handlers.get('create_subtask')!;
 
@@ -203,10 +229,10 @@ describe('不在入站回合里派出的（编排的工具节点、mcp-server）
         sessionId: 'parent-1',
         platform: 'onebot',
         userId: 'phys',
-        actor: { platform: 'webui', userId: 'console' },
+        people: [{ platform: 'webui', userId: 'console' }],
       },
     );
-    expect(inbound[0].actor).toEqual({ platform: 'webui', userId: 'console' });
+    expect(inbound[0].people).toEqual([{ platform: 'webui', userId: 'console' }]);
     await app.stop();
   });
 
@@ -220,7 +246,7 @@ describe('不在入站回合里派出的（编排的工具节点、mcp-server）
       { sessionId: 'parent-1', platform: 'onebot', userId: 'user-a' },
     );
     expect(inbound).toHaveLength(1);
-    expect(inbound[0].actor).toEqual({ platform: 'onebot', userId: 'user-a' });
+    expect(inbound[0].people).toEqual([{ platform: 'onebot', userId: 'user-a' }]);
     expect(inbound[0].userId).toBe('parent:parent-1');
     await app.stop();
   });

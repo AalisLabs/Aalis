@@ -26,7 +26,7 @@ import { deferred } from '../helpers/deferred.js';
 
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent } as unknown as Logger;
 const allowAll = { authorize: () => null } as unknown as AuthorityService;
-const caller = { sessionId: 's', platform: 'test', actor: { platform: 'test', userId: 'u' } };
+const caller = { sessionId: 's', platform: 'test', people: [{ platform: 'test', userId: 'u' }] };
 const OPEN = { policy: { level: 0, confirm: false } };
 
 /** 没有加粗、反引号与代码围栏，不用空格对列（行首缩进除外） */

@@ -76,7 +76,7 @@ export default definePlugin({
 
 ## 跨会话取料的范围
 
-取别的会话的原文（跨会话历史的被动注入与 `recent_messages`、`memory_recall` 的命中、读会话历史的工具、按消息 id 取消息）只有一条规则，在会话管理（[api-session-manager](./api-session-manager.md#取别的会话的东西) 的 `canTake`，消费方经 `takeFrom` 调）：给出在不在取用范围内与东西的主人，范围是 [plugin-session-manager](../plugins/plugin-session-manager.md#配置) 的按会话字段，只有 owner 能改。被动注入只取在范围内的；`recent_messages` 与 `memory_recall` 逐条留对这一轮的授权身份在范围内的，范围外的只给够工具普通门槛的人；读会话历史与按消息 id 取消息的工具把判定交给权限守卫，按它定门槛。
+取别的会话的原文（跨会话历史的被动注入与 `recent_messages`、`memory_recall` 的命中、读会话历史的工具、按消息 id 取消息）只有一条规则，在会话管理（[api-session-manager](./api-session-manager.md#取别的会话的东西) 的 `canTake`，消费方经 `takeFrom` 调）：给出在不在取用范围内与东西的主人，范围是 [plugin-session-manager](../plugins/plugin-session-manager.md#配置) 的按会话字段，只有 owner 能改。被动注入只取在范围内的；`recent_messages` 与 `memory_recall` 逐条留对这一轮的人在范围内的，范围外的只给够工具普通门槛的人；读会话历史与按消息 id 取消息的工具把判定交给权限守卫，按它定门槛。
 
 另有两个插件的取料不经这条规则，各有自己的按会话字段（`memory_recall` 先按 `crossSessionMode` 收窄，再逐条过这条规则）：
 

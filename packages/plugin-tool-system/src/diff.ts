@@ -4,7 +4,7 @@
  * 问不到、不是 owner 的不问，由判定直接拒
  */
 
-import type { UserIdentity } from '@aalis/api-authority';
+import type { TurnPeople } from '@aalis/api-authority';
 import type { BoundCommands } from '@aalis/api-commands';
 import type { ProcessService } from '@aalis/api-process';
 import type { ReachService } from '@aalis/api-reach';
@@ -32,15 +32,16 @@ export function registerDiffCommand(
     reach: ReachService;
     proc: ProcessService;
     sandbox: Pick<ServiceSelection<SandboxService>, 'present' | 'use'>;
-    isOwner(who: UserIdentity): boolean;
+    /** 这一轮是不是 owner：名单里每个人都是 owner 的账号 */
+    isOwner(people: TurnPeople): boolean;
   },
 ): void {
   commands
     .command('diff', t('diffDescription'), { policy: { level: 'owner', confirm: false } })
     .action(async ({ session }) => {
-      const { sessionId, platform, actor, raw, confirm } = session;
-      const credential = await deps.reach.forCall({ sessionId, platform, actor });
-      const ask = confirm && deps.isOwner(actor) ? confirm : undefined;
+      const { sessionId, platform, people, raw, confirm } = session;
+      const credential = await deps.reach.forCall({ sessionId, platform, people });
+      const ask = confirm && deps.isOwner(people) ? confirm : undefined;
       let start: Awaited<ReturnType<typeof prepareCommand>>;
       try {
         start = await prepareCommand(deps, {

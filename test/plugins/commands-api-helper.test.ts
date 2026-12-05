@@ -448,7 +448,7 @@ function execInput(): ExecutionInput {
     sessionId: 's',
     platform: 'test',
     userId: 'u',
-    actor: { platform: 'test', userId: 'u' },
+    people: [{ platform: 'test', userId: 'u' }],
     sessionType: 'private' as const,
   };
 }

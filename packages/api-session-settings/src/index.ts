@@ -370,11 +370,11 @@ export interface SessionSettingsService {
    */
   childMetadata(parentId: string, at?: SessionAt): Record<string, unknown>;
   /**
-   * 以 identity 的身份写一个会话本会话层的一项，与 `/session.set` 不带 `--at` 的写法是同一份实现：认项、文字读法、门槛
-   * （经权限服务，权限服务不在时拒绝）与回执。写成与否都回一句回执
+   * 以 people 这一轮的人写一个会话本会话层的一项，与 `/session.set` 不带 `--at` 的写法是同一份实现：认项、文字读法、门槛
+   * （经权限服务，名单里人人都过才写；权限服务不在时拒绝）与回执。写成与否都回一句回执
    */
   setAs(
-    identity: { platform: string; userId: string },
+    people: ReadonlyArray<{ platform: string; userId: string }>,
     sessionId: string,
     item: string,
     text: string,
@@ -516,6 +516,6 @@ export const sessionSettings = defineService<SessionSettingsService, SessionSett
     rows: target => provider.rows(target),
     update: (target, item) => provider.update(target, item),
     childMetadata: (parentId, at) => provider.childMetadata(parentId, at),
-    setAs: (identity, sessionId, item, text) => provider.setAs(identity, sessionId, item, text),
+    setAs: (people, sessionId, item, text) => provider.setAs(people, sessionId, item, text),
   };
 });

@@ -13,6 +13,7 @@ import { type NoticeHandle, webuiServer } from '@aalis/api-webui';
 import { type BoundOf, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { isUnsafeConfigKey } from '@aalis/schema-config';
 import { isTextError, TextError, type TextRef, textClauses, textLines, textOf, toSource } from '@aalis/schema-i18n';
+import { onePerson } from '@aalis/schema-message';
 import { AuthorityManager } from './authority-manager.js';
 import { DEFAULT_AUTHORITY, isGrantEntry, isGroupName } from './authority-model.js';
 import { t } from './texts.js';
@@ -121,8 +122,8 @@ async function run(caps: Caps): Promise<void> {
   caps.provide.use(authorityService, manager);
 
   // ===== 执行守卫：判定里有拒的 → 硬禁与封禁 → 门槛 → 要不要 owner 确认 → 直接做，或要人批 =====
-  // 只判这一轮的授权身份（守卫上下文的 actor）。声明了 scoped 的工具经 approveFor 交来判定（取别的会话的东西、碰本机），按在不在
-  // 范围内取门槛，判定要问的要 owner 确认
+  // 判这一轮的人（守卫上下文的 people）：名单里每个人此刻的等级与组都现查，人人都过才算。声明了 scoped 的工具经 approveFor 交来
+  // 判定（取别的会话的东西、碰本机），按在不在范围内取门槛，判定要问的要 owner 确认
   const isOwner = (who: UserIdentity) => manager.isOwner(who.platform, who.userId);
   /** 会话此刻的档位与越界策略；触及不在时没有，按不是全权（确认照问）、越界要问 */
   const boundaryOf = ({ sessionId, platform }: ExecutionGuardContext) =>
@@ -134,20 +135,22 @@ async function run(caps: Caps): Promise<void> {
     const asks = judgments.flatMap(judgment =>
       judgment.ok && judgment.ask !== undefined ? [toSource(judgment.ask)] : [],
     );
-    const outside = judgments.flatMap(judgment => (judgment.ok && !withinScope(g.actor, judgment) ? [judgment] : []));
+    const outside = judgments.flatMap(judgment => (judgment.ok && !withinScope(g.people, judgment) ? [judgment] : []));
     const capability = `${g.type}:${g.name}`;
     // 生效声明：插件的声明叠上 owner 的覆盖。门槛与确认都取它；系统源也评估，防绕过提权，不看物理发言者。要取的全部在范围内、
     // 声明了范围内门槛的按它
     const policy = manager.policyOf(capability, g.policy);
     const level = g.judgments && outside.length === 0 && policy.inScope !== undefined ? policy.inScope : policy.level;
-    const access = manager.access(g.actor, capability, level, g.toolGroups);
+    const access = manager.access(g.people, capability, level, g.toolGroups);
     if (access && 'refused' in access) return { ok: false, reason: access.refused };
     // 要 owner 确认：判定要问的一律要（越界或碰受保护的路径是这个会话的档位定的，受信来源也不免）；声明了确认、档位不是全权的
-    // 也要（owner 也受它约束，防注入借权），没人可问的受信来源（skipConfirm）只在授权身份是 owner 时免
+    // 也要（owner 也受它约束，防注入借权），没人可问的受信来源（skipConfirm）只在这一轮的人都是 owner 的账号时免
     const boundary = boundaryOf(g);
     const confirm =
       asks.length > 0 ||
-      (policy.confirm && (boundary === undefined || confirmsIn(boundary.tier)) && !(g.skipConfirm && isOwner(g.actor)));
+      (policy.confirm &&
+        (boundary === undefined || confirmsIn(boundary.tier)) &&
+        !(g.skipConfirm && manager.meetsLevel(g.people, 'owner')));
     if (!access && !confirm) return { ok: true };
 
     // 指令由人亲手输入，不出卡：门槛不够拒；确认的是发出者本人的意图，由指令服务当面问，问不到（注入的指令）就拒
@@ -157,8 +160,8 @@ async function run(caps: Caps): Promise<void> {
       return (await g.confirmIntent()) ? { ok: true } : { ok: false, reason: t('intentDeclined', { capability }) };
     }
 
-    // 工具由模型调用：要人批。要 owner 确认的只有 owner 能批，否则够门槛的人能批（批的那一刻按等级算）；范围外的都属于同一个
-    // 主人、又不是 owner（owner 本来就能批）时，他本人也能批
+    // 工具由模型调用：要人批，几个人的一轮也一样。要 owner 确认的只有 owner 能批，否则够门槛的人能批（批的那一刻按等级算，名单里
+    // 的人也算）；范围外的都属于同一个主人、又不是 owner（owner 本来就能批）时，他本人也能批
     const approver: Threshold = confirm ? 'owner' : level;
     const [holder, ...others] = outside.map(judgment => judgment.holder);
     const holderToo =
@@ -170,12 +173,11 @@ async function run(caps: Caps): Promise<void> {
         ? holder
         : undefined;
     const need = access && !confirm ? access.below : t('needsConfirm', { capability });
-    const refuse = (key: 'noCardAutonomous' | 'noCardSeveral' | 'noCardBoundary' | 'approvalsAbsent'): Verdict => ({
+    const refuse = (key: 'noCardAutonomous' | 'noCardBoundary' | 'approvalsAbsent'): Verdict => ({
       ok: false,
       reason: t(key, { need }),
     });
     if (manager.originOf(g) !== 'hand') return refuse('noCardAutonomous');
-    if (confirm && g.actor.userId === '') return refuse('noCardSeveral');
     if (boundary?.onBoundary === 'deny') return refuse('noCardBoundary');
     if (!caps.approvals.present) return refuse('approvalsAbsent');
     if (!g.reason) {
@@ -192,7 +194,7 @@ async function run(caps: Caps): Promise<void> {
           sessionId: g.sessionId,
           turnId: g.turnId,
           callId: g.callId,
-          origin: { actor: g.actor },
+          people: g.people,
           tool: g.name,
           args: g.args ?? {},
           rule:
@@ -208,7 +210,7 @@ async function run(caps: Caps): Promise<void> {
           ...(asks.length > 0 && { asks }),
           reason: g.reason,
           canAnswer: who =>
-            manager.meetsLevel(who, approver) || (holderToo !== undefined && sameIdentity(who, holderToo)),
+            manager.meetsLevel([who], approver) || (holderToo !== undefined && sameIdentity(who, holderToo)),
           stale: stale.signal,
         },
         g.signal,
@@ -291,7 +293,9 @@ async function run(caps: Caps): Promise<void> {
         if (!identity) return t('targetFormat');
         return describe(identity.platform, identity.userId, false);
       }
-      return describe(argv.session.actor.platform, argv.session.actor.userId, true);
+      // 几个人与没有人的一轮不算其中任何一个人：查不到自己，按 0 级显示
+      const me = onePerson(argv.session.people);
+      return describe(me?.platform ?? argv.session.platform, me?.userId, true);
     });
 
   // /level <target> <整数> — owner 给外部身份设等级（越大越高，0=默认，负数=封禁）。权限管理只有 owner（防自授）

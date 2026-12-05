@@ -21,7 +21,6 @@ import {
   type IncomingMessage,
   type Message,
   type OutgoingMessage,
-  selfInitiatedActor,
   type TurnRecord,
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
@@ -35,9 +34,9 @@ import { callTool, StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
-// /stop（plugin-agent 登记）：停下本会话在跑的一轮，做法同停止键，排着的照常开下一轮。这一轮里说过话的人（进了这一轮的各条
-// 输入的授权身份，按 actorOf 算：真人的话是发言者，续做是发起它的那一轮的授权身份，定时任务是建它的人）与 owner 能停，不看等级；
-// 排队中、待插入的不算，没有账号的不算任何人。同一份实现，终端、QQ 私聊与群里一样。@ 她或引用她的消息发的 /stop（QQ 客户端在开头插一个
+// /stop（plugin-agent 登记）：停下本会话在跑的一轮，做法同停止键，排着的照常开下一轮。这一轮里说过话的人（进了这一轮的某条
+// 输入的名单里的人，按 peopleOf 算：真人的话是发言者，续做是发起它的那一轮的名单，定时任务是建它那一轮的人）与 owner 能停，不看
+// 等级；排队中、待插入的不算；发出者要是恰好一个人（几个人与没有人的不算任何人）。同一份实现，终端、QQ 私聊与群里一样。@ 她或引用她的消息发的 /stop（QQ 客户端在开头插一个
 // 对她的 @，正文经 OneBot 适配器的解析函数造出）照样是指令，开头 @ 的是别人时不是。
 // 经真实的网关、指令与权限插件（owner 是配置里的 QQ 号与本机的 console），模型是能阻塞某一次调用的替身。
 // ════════════════════════════════════════════════════════════
@@ -250,10 +249,10 @@ describe('/stop 的判据：注入开的一轮', () => {
       {
         source: 'bg:bg_x_1',
         hostNotice: { kind: 'background', id: 'bg_x_1' },
-        fromTurn: { platform: A.platform, userId: A.userId, actor: A },
+        fromTurn: { platform: A.platform, userId: A.userId, people: [A] },
       },
     ],
-    ['他建的定时任务开的一轮', { source: 'scheduler', actor: A }],
+    ['他建的定时任务开的一轮', { source: 'scheduler', people: [A] }],
   ] as const)('%s：这一轮按他算，他在 QQ 私聊里能停', async (_kind, injected) => {
     const s = await boot();
     const held = s.model.hold(1);
@@ -266,15 +265,17 @@ describe('/stop 的判据：注入开的一轮', () => {
   });
 
   it.each([
-    ['原来那一轮里的群友被拒，这一轮照常回完', { ...GROUP, ...A }, DENIED, 'replied'],
+    ['名单里的群友能停', { ...GROUP, ...A }, STOPPED, 'aborted'],
+    ['名单里的另一位群友也能停', { ...GROUP, ...B }, STOPPED, 'aborted'],
+    ['不在名单里的群友被拒，这一轮照常回完', { ...GROUP, ...C }, DENIED, 'replied'],
     ['owner 能停', { ...GROUP, ...OWNER_QQ }, STOPPED, 'aborted'],
-  ] as const)('几个人的话同在的那一轮里发起的后台任务的结束通知开的一轮（授权身份是带等级的无主体）：%s', async (_name, where, reply, outcome) => {
+  ] as const)('几个人的话同在的那一轮里发起的后台任务的结束通知开的一轮（带着两人的名单）：%s', async (_name, where, reply, outcome) => {
     const s = await boot();
     const held = s.model.hold(1);
     const turn = s.say({ sessionId: GROUP.sessionId, platform: A.platform }, '<续>', {
       source: 'bg:bg_x_1',
       hostNotice: { kind: 'background', id: 'bg_x_1' },
-      fromTurn: { platform: A.platform, actor: { platform: A.platform, userId: '', level: 0 } },
+      fromTurn: { platform: A.platform, people: [A, B] },
     });
     await held.entered;
     await s.say(where, '/stop');
@@ -284,7 +285,7 @@ describe('/stop 的判据：注入开的一轮', () => {
     expect(s.outcomes()).toEqual([['<续>', outcome]]);
   });
 
-  it('他建的定时任务注入的 /stop（没有物理发言者）按授权身份认：他说过话的那一轮能停', async () => {
+  it('他建的定时任务注入的 /stop（没有物理发言者）按任务带的名单认：他说过话的那一轮能停', async () => {
     const s = await boot();
     const held = s.model.hold(1);
     const turn = s.say(DM, '<他的话>');
@@ -292,7 +293,7 @@ describe('/stop 的判据：注入开的一轮', () => {
     await s.say({ sessionId: DM.sessionId, platform: A.platform }, '/stop', {
       source: 'scheduler',
       ownerApproved: true,
-      actor: A,
+      people: [A],
     });
     // 注入的指令回执只记日志、不回发，看这一轮的结局
     held.release();
@@ -300,13 +301,28 @@ describe('/stop 的判据：注入开的一轮', () => {
     expect(s.outcomes()).toEqual([['<他的话>', 'aborted']]);
   });
 
+  it('带几个人的名单注入的 /stop：发出者不是恰好一个人，不算任何人；名单里的他说过话的那一轮照常回完', async () => {
+    const s = await boot();
+    const held = s.model.hold(1);
+    const turn = s.say(DM, '<他的话>');
+    await held.entered;
+    await s.say({ sessionId: DM.sessionId, platform: A.platform }, '/stop', {
+      source: 'scheduler',
+      ownerApproved: true,
+      people: [A, B],
+    });
+    held.release();
+    await turn;
+    expect(s.outcomes()).toEqual([['<他的话>', 'replied']]);
+  });
+
   it.each([
-    ['不带 actor', {}],
-    ['带无主体的 actor', { actor: selfInitiatedActor('webui') }],
-  ])('没有账号的注入发的 /stop 无法停止没有主体的一轮（%s）：这一轮照常回完', async (_kind, actor) => {
+    ['不带名单', {}],
+    ['带空名单', { people: [] }],
+  ])('没有人的注入发的 /stop 无法停止没有人的一轮（%s）：这一轮照常回完', async (_kind, people) => {
     const s = await boot();
     const where = { sessionId: 'zz-stop-internal', platform: 'webui' };
-    const injected = { source: 'scheduler', ownerApproved: true, ...actor };
+    const injected = { source: 'scheduler', ownerApproved: true, ...people };
     const held = s.model.hold(1);
     const turn = s.say(where, '<定时>', injected);
     await held.entered;

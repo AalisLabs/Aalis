@@ -73,7 +73,7 @@ export function createChanges(deps: ChangesDeps) {
         if (before === undefined) return unavailable(t('changeNoBackup'));
         const { identity } = conn.peer;
         const credential = deps.reach.present
-          ? await deps.reach.use.forCall({ sessionId, platform: identity.platform, actor: identity })
+          ? await deps.reach.use.forCall({ sessionId, platform: identity.platform, people: [identity] })
           : undefined;
         const files = credential && deps.storage.local?.(credential);
         if (!files) return unavailable(t('changeNoLocalFiles'));

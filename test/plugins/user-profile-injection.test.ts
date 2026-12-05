@@ -57,7 +57,7 @@ describe('关系分只给真人的话', () => {
         platform: 'onebot',
         userId: `parent:${PARENT}`,
         source: 'subtask',
-        fromTurn: { platform: 'onebot', actor: { platform: 'onebot', userId: '30001' } },
+        fromTurn: { platform: 'onebot', people: [{ platform: 'onebot', userId: '30001' }] },
       },
       `onebot:parent:${PARENT}`,
     ],

@@ -146,7 +146,7 @@ const requester = definePlugin({
             sessionId: ctx.sessionId,
             turnId: ctx.turnId,
             callId: ctx.callId,
-            origin: { actor: ctx.actor },
+            people: ctx.people,
             tool: PUBLISH,
             args,
             rule: 'zz-e2e-requester',

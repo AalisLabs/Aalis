@@ -6,7 +6,7 @@
 
 ## 本页用途
 
-完整语义（`role × kind` 正交模型、强制出口 `prepareLLMMessages`、附件 `[图片 | ref:…]` 文法、`<at id="X">` @提及约定、流式分段、`actor` 授权身份、边界与注意事项）**均在概念文档中完整阐述**：
+完整语义（`role × kind` 正交模型、强制出口 `prepareLLMMessages`、附件 `[图片 | ref:…]` 文法、`<at id="X">` @提及约定、流式分段、`people` 这一轮的人、边界与注意事项）**均在概念文档中完整阐述**：
 
 > **→ [`docs/concepts/message-llm-pipeline.md`](../concepts/message-llm-pipeline.md)**（写 LLM provider 或写"会发消息/会读历史"插件前必读）
 
@@ -30,7 +30,7 @@
 
 | 符号 | 类别 | file:line | 说明 |
 | --- | --- | --- | --- |
-| `IncomingMessage` | interface | `index.ts` | 从适配器流入的原始消息：会话上下文 + `attachments` + `triggerType` + `actor`（授权身份）等 |
+| `IncomingMessage` | interface | `index.ts` | 从适配器流入的原始消息：会话上下文 + `attachments` + `triggerType` + `people`（代谁执行）等 |
 | `OutgoingMessage` | interface | `index.ts` | 发往平台的回复：`content`/`attachments`/`source`/`modelInfo` |
 | `StreamChunkMessage` | interface | `index.ts` | 流式片段（经 `'outbound:stream'` 事件发往前端）：`turnId`（所在回合）/`contentDelta`/`reasoningDelta`/`toolCallProgress`/`done`/`toolLimitReached` |
 | `MessageAttachment` | interface | `index.ts` | v2 多模态附件统一载体：`kind`/`data`/`mimeType`/`description`/`ref` 等 |
@@ -113,11 +113,11 @@
 
 ## 相关文档
 
-- **[`docs/concepts/message-llm-pipeline.md`](../concepts/message-llm-pipeline.md)** — 本契约的**权威语义文档**（role×kind、`prepareLLMMessages`、附件、`<at>`、流式、`actor`、注意事项）。本页是它的导出速查附录。
+- **[`docs/concepts/message-llm-pipeline.md`](../concepts/message-llm-pipeline.md)** — 本契约的**权威语义文档**（role×kind、`prepareLLMMessages`、附件、`<at>`、流式、`people`、注意事项）。本页是它的导出速查附录。
 - [`docs/services/llm.md`](./llm.md) — `LLMModel` / `ChatModelRequest` / `resolveLLMModel`：`Message[]` 真正被发出去的地方（forward-ref，可能尚未落地）。
 - [`docs/concepts/service-model.md`](../concepts/service-model.md) — `ServiceContainer` 按名注册与事件机制（本包只用事件增强，不注册服务）。
 - [`docs/concepts/manifest-metadata.md`](../concepts/manifest-metadata.md) — `aalis.service` 双源约定与包类型关键词（本包以 `aalis-schema` 关键词标识，没有 `aalis.service`）。
 - [`docs/concepts/storage-uri-grammar.md`](../concepts/storage-uri-grammar.md) — `MessageAttachment.ref` / `AttachmentRef.ref` 可承载 `<root>:/path` storage URI。
-- [`docs/concepts/security-model.md`](../concepts/security-model.md) — `IncomingMessage.actor` 授权身份、防 LLM 提权（概念文档 §9.7）。
+- [`docs/concepts/security-model.md`](../concepts/security-model.md) — `IncomingMessage.people` 这一轮的人、防 LLM 提权（概念文档 §9.7）。
 
 **权威源码**：`packages/schema-message/src/index.ts`、`packages/schema-message/src/attachment-ref.ts`、`packages/schema-message/src/identity.ts`、`packages/schema-message/src/incoming-content.ts`。

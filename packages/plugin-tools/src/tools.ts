@@ -483,7 +483,7 @@ export class ToolRegistry implements ToolService {
       sessionId: callCtx.sessionId,
       platform: callCtx.platform ?? 'unknown',
       userId: callCtx.userId,
-      actor: callCtx.actor,
+      people: callCtx.people,
       toolGroups: tool.groups,
       args,
       turnId: callCtx.turnId,

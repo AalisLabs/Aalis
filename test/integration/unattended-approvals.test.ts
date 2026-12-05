@@ -130,7 +130,7 @@ describe('无人值守的多步任务', () => {
       {
         type: 'request',
         tool: DEPLOY,
-        origin: { actor: { platform: 'webui', userId: 'console' } },
+        people: [{ platform: 'webui', userId: 'console' }],
       },
       { type: 'decision', state: 'expired', source: 'absent' },
     ]);

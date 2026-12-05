@@ -401,7 +401,7 @@ interface Approval {
   sessionId: string;
   turnId?: string;
   callId?: string;            // 工具卡的 itemId
-  origin: { actor: { platform: string; userId: string } };  // 谁要的：这一轮的授权身份，几个人的话同在的一轮账号为空串
+  origin: { actor: { platform: string; userId: string } };  // 谁要的：这一轮恰好一个人时是他；几个人（或没有人）时平台与账号都是空串
   target: 'tool';
   tool: string;
   facts: { command?: string; cwd?: string; diff?: { path: string; patch: string }; params: Record<string, unknown> };

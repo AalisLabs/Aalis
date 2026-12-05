@@ -114,7 +114,9 @@ async function loadStack(sent: Sent[]) {
   commands.setExecutionGuard(async () => ({ ok: true }));
   /** 在会话里敲一条指令，回执的文字 */
   const run = async (sessionId: string, name: string, args: string[]) =>
-    String(await commands.execute(name, { sessionId, ...OWNER, actor: OWNER, args, raw: [name, ...args].join(' ') }));
+    String(
+      await commands.execute(name, { sessionId, ...OWNER, people: [OWNER], args, raw: [name, ...args].join(' ') }),
+    );
   return { app, agent: host.agent.use, sm: host.sessionManager.use, run };
 }
 

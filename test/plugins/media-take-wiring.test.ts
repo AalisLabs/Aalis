@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { authority, type Judgment, type UserIdentity } from '../../packages/api-authority/src/index.js';
+import { authority, type Judgment } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { sessionDirName } from '../../packages/api-media/src/index.js';
@@ -101,15 +101,7 @@ async function setup(sessionScoped: string[] = []) {
       definePlugin({
         name: 'zz-authority',
         uses: { provide },
-        apply: ({ provide }) =>
-          void provide.use(authority, {
-            isOwner,
-            // 这里只有一条输入，或 owner 的两个身份各一条、owner 与 0 级的人各一条：都是 owner 时取先出现的，否则是 0 级的无主体
-            turnActorOf: ([first, ...rest]: readonly [UserIdentity, ...UserIdentity[]]) =>
-              rest.every(who => isOwner(first.platform, first.userId) && isOwner(who.platform, who.userId))
-                ? first
-                : { platform: first.platform, userId: '', level: 0 },
-          } as never),
+        apply: ({ provide }) => void provide.use(authority, { isOwner } as never),
       }),
     ],
     plugins: [imageSenderPlugin],
@@ -270,7 +262,7 @@ describe('她回复里存储地址的标记', () => {
     expect(message.content).toBe(`一二三<image url="${imageOf(X1)}"/>四<image url="${LOCAL}"/>`);
   });
 
-  it('受众只有 owner 的会话里空闲开话题那一轮（输入拼成无主体）：同平台别的群的照转', async () => {
+  it('受众只有 owner 的会话里空闲开话题那一轮（没有人的一轮）：同平台别的群的照转', async () => {
     const { replyIn } = await setup();
     const idle: IncomingMessage = { content: '<占位>', sessionId: PO, platform: 'onebot', source: 'idle-trigger' };
     expect(await replyIn([idle], `<image url="${imageOf(G2)}"/>`)).toEqual([imageOf(G2)]);

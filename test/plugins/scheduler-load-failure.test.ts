@@ -31,8 +31,7 @@ const job = (name: string) => ({
   sessionId: 'internal',
   platform: 'internal',
   enabled: true,
-  actorPlatform: 'onebot',
-  actorUserId: '10001',
+  people: ['onebot:10001'],
 });
 /** 被拒的写不会有任何可等的信号：给一次本地落盘足够的时间再读 */
 const settle = () => new Promise(r => setTimeout(r, 150));

@@ -1,6 +1,6 @@
 // 本插件自己的原文字典：显示名（同为工具分组名）与分组概述、配置项与配置报错，计划任务页的文字、调度与状态两列、动作回执与报错
 // （服务拒收的原因同 scheduler_create_job 等工具共用，工具取原文），「最近结果」一列，持久化文件读不出、任务排不上、目标会话已
-// 删除与执行身份只写一半的提示，保存回执与拒写期间的附注（附注与 scheduler_create_job 共用，工具取原文）
+// 删除与执行身份写错的提示，保存回执与拒写期间的附注（附注与 scheduler_create_job 共用，工具取原文）
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -21,12 +21,9 @@ const SOURCE = {
     '任务消息发往的会话 ID。发往群或私聊时从会话列表取它的 ID（聊天平台的会话 ID 由系统给，不按群号拼）；也可以自定义（如 scheduler::daily）。',
   platformLabel: '目标平台',
   platformDescription: '任务消息的平台标识（如 internal、webui、onebot）。仅用于消息路由。',
-  actorPlatformLabel: '执行身份-平台',
-  actorPlatformDescription:
-    '以谁的身份执行：身份所在的平台。与「执行身份-用户 ID」成对填写；都不填以 owner 身份执行，只填一项时这条任务不载入。',
-  actorUserIdLabel: '执行身份-用户 ID',
-  actorUserIdDescription:
-    '以谁的身份执行：身份的用户 ID。与「执行身份-平台」成对填写；都不填以 owner 身份执行，只填一项时这条任务不载入。',
+  peopleLabel: '执行身份',
+  peopleDescription:
+    '以谁的身份执行：每项写「平台:用户 ID」，如 onebot:10001；写几个人时每个人都要够权限才放行。不写以 owner 身份执行，写空列表即匿名；有一项写错时这条任务不载入。',
   contentLabel: '消息内容',
   contentDescription: '发送给 Agent 的指令/提示内容。',
   enabledLabel: '启用',
@@ -99,9 +96,9 @@ const SOURCE = {
   unscheduledOnPage: '在计划任务页编辑这个任务，改正它的调度方式后保存。原因：{error}',
   targetDeletedTitle: '计划任务「{name}」的目标会话已删除，不会运行',
   targetDeletedDetail: '会话 {sessionId} 已删除，不会再回来。在配置文件里改这个任务的目标会话，保存后生效。',
-  halfActorTitle: '计划任务「{name}」没有载入：执行身份只写了一半',
-  halfActorDetail:
-    '在配置文件里把这个任务的 actorPlatform 与 actorUserId 写成一对，或两项都删掉（以 owner 身份运行），保存后生效。',
+  badPeopleTitle: '计划任务「{name}」没有载入：执行身份写错了',
+  badPeopleDetail:
+    '在配置文件里把这个任务的 people 每项写成「平台:用户 ID」（平台与用户 ID 都不能空），或删掉 people（以 owner 身份运行），保存后生效。',
   fromConfig: '任务 "{name}" 来自配置文件，要改去配置文件里改',
   disposed: '计划任务服务已关闭，任务 {name} 没有收下',
   targetRetired: '会话 {sessionId} 已删除，不会再回来：换一个目标会话',

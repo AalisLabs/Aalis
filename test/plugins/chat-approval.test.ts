@@ -48,7 +48,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 「拒绝 原因」即结，这一轮的那个人回「拒绝」撤掉自己这张；回复不交给 agent。真实的网关、会话管理、权限与会话服务，一个记录
 // 出站的假平台适配器（每条出站回一个平台消息 id，可选改写投递结果），agent 是记录收到什么的假件，另有一个覆盖全部会话的审批面
 // 代表 WebUI 与终端。房间预置进会话表（来源字段与 OneBot 的声明相同）。工具调用按 agent 工具循环的填法构造：确认探针人人可用、
-// 声明需要确认，执行守卫发只有 owner 能批的审批；能批的人是 1 级以上的那种直接向审批服务发起，这一轮的授权身份是 owner。
+// 声明需要确认，执行守卫发只有 owner 能批的审批；能批的人是 1 级以上的那种直接向审批服务发起，这一轮的人是 owner。
 // 假 agent 只记下收到什么：「交给 agent，审批照旧等」只说明本插件不截下、不结算它；真的 agent 把这样的消息叠进在等审批的那一轮
 // （这批工具之后插进去）或排在它之后，在等的审批不撤销（见插件文档「应答」一节）。
 // ════════════════════════════════════════════════════════════
@@ -74,8 +74,11 @@ const WAIT_MS = 60_000;
 const GRACE_MS = 30_000;
 const MINUTE = 60_000;
 
-/** 子任务那一轮的入站回合：派它的那一轮的授权身份是 owner */
-const DISPATCHED: ToolCallRequest['inbound'] = { source: 'subtask', fromTurn: { platform: 'onebot', actor: OWNER_QQ } };
+/** 子任务那一轮的入站回合：派它的那一轮的人是 owner */
+const DISPATCHED: ToolCallRequest['inbound'] = {
+  source: 'subtask',
+  fromTurn: { platform: 'onebot', people: [OWNER_QQ] },
+};
 
 /** 一条群消息的这些消息段经 OneBot 适配器解析出的正文 */
 const parsed = (message: Array<{ type: string; data: Record<string, string> }>) =>
@@ -289,12 +292,12 @@ async function setup({
   const reply = (content: string, quoted: string, over: Partial<IncomingMessage> = {}) =>
     say(content, { replyTo: { messageId: quoted }, ...over });
   /**
-   * 这一轮调确认探针：这一轮的授权身份是 actor，发言者是他；inbound 是这一轮的入站回合（缺省是人亲手发来的）。args 里没写
+   * 这一轮调确认探针：这一轮的人是 who，发言者是他；inbound 是这一轮的入站回合（缺省是人亲手发来的）。args 里没写
    * `_approval` 的按 REASON 补上原因。box 在调用结束时拿到结果
    */
   const run = (
     args: Record<string, unknown>,
-    actor: { platform: string; userId: string },
+    who: { platform: string; userId: string },
     sessionId: string,
     inbound: ToolCallRequest['inbound'] = {},
     signal?: AbortSignal,
@@ -302,9 +305,9 @@ async function setup({
     seq++;
     const ctx: ToolCallRequest = {
       sessionId,
-      platform: actor.platform,
-      userId: actor.userId,
-      actor,
+      platform: who.platform,
+      userId: who.userId,
+      people: [who],
       inbound,
       turnId: `turn-${seq}`,
       callId: `call-${seq}`,
@@ -321,24 +324,24 @@ async function setup({
   const call = (args: Record<string, unknown> = { command: 'rm -rf build' }, who = OWNER_QQ, sessionId = OWNER_DM) =>
     run(args, who, sessionId);
   /**
-   * 这一轮在 sessionId 里（缺省是群里）发起一张 1 级以上的人能批的审批，直接交给审批服务：这一轮的授权身份是 actor（缺省是
-   * owner）；卡上的工具与事实按确认探针的展示种类取。box 在结算时拿到结局
+   * 这一轮在 sessionId 里（缺省是群里）发起一张 1 级以上的人能批的审批，直接交给审批服务：这一轮的人是 people（缺省是
+   * owner 一个人）；卡上的工具与事实按确认探针的展示种类取。box 在结算时拿到结局
    */
   const ask = (
     sessionId = GROUP,
     args: Record<string, unknown> = { command: 'ls build' },
-    actor: { platform: string; userId: string } = OWNER_QQ,
+    people: ReadonlyArray<{ platform: string; userId: string }> = [OWNER_QQ],
     over: Partial<ApprovalRequest> = {},
   ) => {
     const box: { outcome?: ApprovalOutcome } = {};
     const result = host.approvals.use
       .request({
         sessionId,
-        origin: { actor },
+        people,
         tool: PROBE,
         args,
         rule: '1 级以上能批',
-        canAnswer: who => host.authority.use.meetsLevel(who, 1),
+        canAnswer: who => host.authority.use.meetsLevel([who], 1),
         approver: 1,
         reason: REASON,
         ...over,
@@ -1200,7 +1203,7 @@ describe('1 级以上的人能批的审批（群里）', () => {
     userId: who.userId,
   });
 
-  it('这一轮的授权身份是 owner，发起一张 1 级以上能批的审批：群里发一条审批消息，写要什么人批是 1 级以上；两个能批的人都在场也只发一条；WebUI 收到同一张，她的私聊不收', async () => {
+  it('这一轮的人是 owner，发起一张 1 级以上能批的审批：群里发一条审批消息，写要什么人批是 1 级以上；两个能批的人都在场也只发一条；WebUI 收到同一张，她的私聊不收', async () => {
     const s = await setup();
     const other = s.elsewhere();
     other.presence(true);
@@ -1232,7 +1235,7 @@ describe('1 级以上的人能批的审批（群里）', () => {
     ] as const) {
       const s = await setup();
       await s.say('帮我看看', inGroup(OWNER_QQ));
-      s.ask(GROUP, undefined, OWNER_QQ, { holder, approver });
+      s.ask(GROUP, undefined, [OWNER_QQ], { holder, approver });
       expect((await s.posted()).message.content.split('\n')[2]).toBe(line);
     }
   });
@@ -1240,15 +1243,15 @@ describe('1 级以上的人能批的审批（群里）', () => {
   it('判定里有要问的：原因之后一行写申请的项', async () => {
     const s = await setup();
     await s.say('帮我看看', inGroup(OWNER_QQ));
-    s.ask(GROUP, undefined, OWNER_QQ, { asks: ['读 /u/x：不在这个会话可读的范围里', '写 /u/y：超出了可写范围'] });
+    s.ask(GROUP, undefined, [OWNER_QQ], { asks: ['读 /u/x：不在这个会话可读的范围里', '写 /u/y：超出了可写范围'] });
     const lines = (await s.posted()).message.content.split('\n');
     expect(lines[4]).toBe('申请的项：读 /u/x：不在这个会话可读的范围里；写 /u/y：超出了可写范围');
   });
 
-  it('几个人的话同在的一轮发起的（授权身份没有账号）：「谁要的」一行写这一轮有几个人说话', async () => {
+  it('几个人的话同在的一轮发起的：「谁要的」一行写这一轮有几个人说话', async () => {
     const s = await setup();
     await s.say('我在', inGroup(L1));
-    s.ask(GROUP, undefined, { platform: 'onebot', userId: '' });
+    s.ask(GROUP, undefined, [L0, L1]);
     const { message } = await s.posted();
     expect(message.content.split('\n')[1]).toBe('谁要的：这一轮有几个人说话');
   });

@@ -278,7 +278,7 @@ describe('回复里本机路径的标记', () => {
     expect((await replyIn([memberSaid], tag('a.png'))).data).toEqual([]);
   });
 
-  it('按回合记下的是输入的引用：owner 那一轮插进群成员的输入之后不转；认不出这一轮的（不带回合 id）按无主体判，不转', async () => {
+  it('按回合记下的是输入的引用：owner 那一轮插进群成员的输入之后不转；认不出这一轮的（不带回合 id）按没有人的一轮判，不转', async () => {
     const { webui, bound, replyIn, tier } = await start();
     await tier(webui, 'workspace');
     expect((await replyIn([ownerSaid(webui)], tag('img/a.png'))).data, '插进之前照转').toHaveLength(1);

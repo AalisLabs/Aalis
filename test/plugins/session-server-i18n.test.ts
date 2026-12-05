@@ -504,7 +504,7 @@ describe('会话协议按全局默认层的语言渲染', () => {
     await watcher.subscribe(ROOM);
     void host.approvals.use.request({
       sessionId: ROOM,
-      origin: { actor: OWNER },
+      people: [OWNER],
       tool: 'exec',
       args: { x: FORGED },
       rule: 'test',

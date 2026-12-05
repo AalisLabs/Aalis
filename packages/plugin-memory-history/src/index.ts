@@ -291,18 +291,18 @@ export default definePlugin({
         scoped: true,
         handler: async (args, callCtx) => {
           // 按条过滤的搜索没有单独一样要批的东西：交空列表，按范围内门槛过守卫。对这一轮的人在范围内的记录照交；范围外的，
-          // 这个人够工具的普通门槛（权限服务按 owner 的覆盖与权限组判）才交，权限服务不在时不交
+          // 这一轮的人人人都够工具的普通门槛（权限服务按 owner 的覆盖与权限组判）才交，权限服务不在时不交
           const verdict = await callCtx.approveFor([]);
           if (!verdict.ok) return toSource(verdict.reason);
-          const { actor } = callCtx;
+          const { people } = callCtx;
           const wide =
             authority.present &&
-            authority.use.authorize(actor, {
+            authority.use.authorize(people, {
               capability: `tool:${TOOL_NAME}`,
               level: TOOL_POLICY.level,
               toolGroups: TOOL_GROUPS,
             }) === null;
-          const keep = (take: TakeVerdict) => take.ok && (wide || withinScope(actor, take));
+          const keep = (take: TakeVerdict) => take.ok && (wide || withinScope(people, take));
           const records = await queryRecent(callCtx.sessionId, keep, {
             limit: typeof args.limit === 'number' ? args.limit : undefined,
             maxAgeMinutes: typeof args.maxAgeMinutes === 'number' ? args.maxAgeMinutes : undefined,

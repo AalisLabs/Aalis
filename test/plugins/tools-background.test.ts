@@ -471,7 +471,7 @@ describe('不在对话回合里的调用（不在入站回合里，或没有 tur
   });
 
   it('声明了 scoped 的工具处理函数之前不过守卫，处理函数里的取用判定照样经守卫判，守卫拒了照它拒', async () => {
-    const w = world({ guard: async ctx => (ctx.actor.userId === 'zz-stranger' ? 'zz-stranger 取不到' : null) });
+    const w = world({ guard: async ctx => (ctx.people[0]?.userId === 'zz-stranger' ? 'zz-stranger 取不到' : null) });
     w.plain('zz_plain', async (_args, ctx) => JSON.stringify(await ctx.approveFor(IN_RANGE)), { scoped: true });
     const stranger = toolRequest({ sessionId: 'zz-mcp', platform: 'mcp', userId: 'zz-stranger' });
     expect(parse(await w.registry.execute('zz_plain', {}, outside))).toEqual({ ok: true });
@@ -479,7 +479,7 @@ describe('不在对话回合里的调用（不在入站回合里，或没有 tur
       ok: false,
       reason: 'zz-stranger 取不到',
     });
-    expect(w.guarded.map(ctx => [ctx.actor.userId, ctx.judgments])).toEqual([
+    expect(w.guarded.map(ctx => [ctx.people[0]?.userId, ctx.judgments])).toEqual([
       ['zz-client', IN_RANGE],
       ['zz-stranger', IN_RANGE],
     ]);
@@ -1081,23 +1081,23 @@ describe('落盘', () => {
 
 describe('结束通知', () => {
   const owner = { platform: 'webui', userId: 'console' };
-  const ownerHand = { platform: 'webui', userId: 'console', actor: owner };
+  const ownerHand = { platform: 'webui', userId: 'console', people: [owner] };
   const cases: Array<{ name: string; ctx: Partial<ToolCallRequest>; fromTurn: FromTurn }> = [
-    { name: 'owner 的 WebUI 回合（授权身份是发言者）', ctx: {}, fromTurn: ownerHand },
+    { name: 'owner 的 WebUI 回合（这一轮的人是发言者）', ctx: {}, fromTurn: ownerHand },
     {
-      name: '子任务回合（授权身份是派它的那一轮的，userId 为 parent:<id>）',
-      ctx: { userId: `parent:${OTHER}`, actor: owner, inbound: { source: 'subtask' } },
-      fromTurn: { platform: 'webui', userId: `parent:${OTHER}`, actor: owner, source: 'subtask' },
+      name: '子任务回合（这一轮的人是派它的那一轮的，userId 为 parent:<id>）',
+      ctx: { userId: `parent:${OTHER}`, people: [owner], inbound: { source: 'subtask' } },
+      fromTurn: { platform: 'webui', userId: `parent:${OTHER}`, people: [owner], source: 'subtask' },
     },
     {
-      name: '定时任务回合（授权身份是创建者，没有 userId）',
-      ctx: { userId: undefined, actor: owner, inbound: { source: 'scheduler' } },
-      fromTurn: { platform: 'webui', actor: owner, source: 'scheduler' },
+      name: '定时任务回合（这一轮的人是创建者，没有 userId）',
+      ctx: { userId: undefined, people: [owner], inbound: { source: 'scheduler' } },
+      fromTurn: { platform: 'webui', people: [owner], source: 'scheduler' },
     },
     {
-      name: '群里被频率触发挑中的插话（授权身份是发言者）',
+      name: '群里被频率触发挑中的插话（这一轮的人是发言者）',
       ctx: { sessionId: GROUP, platform: 'onebot', userId: '30001' },
-      fromTurn: { platform: 'onebot', userId: '30001', actor: { platform: 'onebot', userId: '30001' } },
+      fromTurn: { platform: 'onebot', userId: '30001', people: [{ platform: 'onebot', userId: '30001' }] },
     },
     {
       name: '续做那一轮的调用带着它自己的 fromTurn',
@@ -1105,7 +1105,7 @@ describe('结束通知', () => {
       fromTurn: {
         platform: 'onebot',
         userId: '30002',
-        actor: { platform: 'onebot', userId: '30002' },
+        people: [{ platform: 'onebot', userId: '30002' }],
         fromTurn: ownerHand,
       },
     },
@@ -1127,7 +1127,7 @@ describe('结束通知', () => {
       expect(notice.platform).toBe(c.fromTurn.platform);
       expect(notice.source).toBe(`bg:${taskId}`);
       expect(notice.fromTurn).toEqual(c.fromTurn);
-      expect(notice).not.toHaveProperty('actor');
+      expect(notice).not.toHaveProperty('people');
       expect(notice.hostNotice).toEqual({
         kind: BACKGROUND_TASK_NOTICE,
         id: taskId,

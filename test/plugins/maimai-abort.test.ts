@@ -90,7 +90,7 @@ describe('maimai 查询随中止停下', () => {
       sessionId: 'onebot:10000:group:20001',
       platform: 'onebot',
       userId: '30001',
-      actor: { platform: 'onebot', userId: '30001' },
+      people: [{ platform: 'onebot', userId: '30001' }],
       args: parsed.args,
       raw: parsed.raw,
     });

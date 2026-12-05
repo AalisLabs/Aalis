@@ -126,13 +126,13 @@ describe.each(COMMANDS)('$command', ({ command, service, says, provide: provideH
     await send(command, {
       source: 'scheduler',
       ownerApproved: true,
-      actor: { platform: OWNER.platform, userId: OWNER.userId },
+      people: [{ platform: OWNER.platform, userId: OWNER.userId }],
     });
     await vi.waitFor(() => expect(requested).toHaveLength(1));
     expect(requested[0]).toEqual([says]);
   });
 
-  it('注入的、授权身份是 owner 在别的平台的账号：先说的这一句发回指令所在的会话，按会话的平台出站', async () => {
+  it('注入的、这一轮的人是 owner 在别的平台的账号：先说的这一句发回指令所在的会话，按会话的平台出站', async () => {
     const { host, send } = await setup({ owners: [OWNER_QQ] });
     const outbound: Array<{ sessionId?: string; platform?: string; content: string }> = [];
     host.events.use.on('outbound:message', ({ sessionId, platform, content }) => {
@@ -140,7 +140,7 @@ describe.each(COMMANDS)('$command', ({ command, service, says, provide: provideH
     });
     const requested: number[] = [];
     provideHost(host, () => void requested.push(1));
-    await send(command, { source: 'scheduler', ownerApproved: true, actor: OWNER_QQ });
+    await send(command, { source: 'scheduler', ownerApproved: true, people: [OWNER_QQ] });
     await vi.waitFor(() => expect(requested).toHaveLength(1));
     expect(outbound).toEqual([{ sessionId: OWNER.sessionId, platform: OWNER.platform, content: says }]);
   });

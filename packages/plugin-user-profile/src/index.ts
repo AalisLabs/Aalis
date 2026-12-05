@@ -13,7 +13,14 @@ import { type BoundOf, config, definePlugin, lifecycle, logger, optional } from 
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textClauses, textLines, textOf } from '@aalis/schema-i18n';
 import type { IncomingMessage, Message } from '@aalis/schema-message';
-import { identityKey, isDialogue, parseIdentityKey, WellKnownMetadataKeys, wasAddressed } from '@aalis/schema-message';
+import {
+  identityKey,
+  isDialogue,
+  onePerson,
+  parseIdentityKey,
+  WellKnownMetadataKeys,
+  wasAddressed,
+} from '@aalis/schema-message';
 import { parseLLMJsonObject } from '@aalis/util-json-repair';
 import { t } from './texts.js';
 
@@ -1471,16 +1478,16 @@ function registerUserProfile({
   });
 
   // ─── /profile 指令族 ───
-  // 「自己」是指令的授权身份（注入的指令是建它的人）
+  // 「自己」是指令那一轮恰好一个人时的他（注入的指令是建它的人）；几个人或没有人时认不出
   // /profile              查看自己的档案
   // /profile clear        清除自己的档案（authority=2，自己删自己的）
   // /profile clear nuke   清空所有用户档案（authority=2，要确认）
   commands.use
     .command('profile', t('profileDescription'), { policy: { level: 0, confirm: false } })
     .action(async argv => {
-      const { platform, userId } = argv.session.actor;
-      if (!userId) return t('noIdentityView');
-      const userKey = userKeyOf(platform, userId);
+      const me = onePerson(argv.session.people);
+      if (!me) return t('noIdentityView');
+      const userKey = userKeyOf(me.platform, me.userId);
       const profile = await loadProfileLenient(memory.present ? memory.use : undefined, userKey);
       if (!profile || profile.facts.length === 0) {
         return t('noProfileYet', { key: userKey });
@@ -1491,9 +1498,9 @@ function registerUserProfile({
   commands.use
     .command('profile.clear', t('clearDescription'), { policy: { level: 2, confirm: false } })
     .action(async argv => {
-      const { platform, userId } = argv.session.actor;
-      if (!userId) return t('noIdentityClear');
-      const userKey = userKeyOf(platform, userId);
+      const me = onePerson(argv.session.people);
+      if (!me) return t('noIdentityClear');
+      const userKey = userKeyOf(me.platform, me.userId);
       const mem = pinnedMemory();
       try {
         const existed = await mem.getMetadata(PROFILE_NS, userKey);

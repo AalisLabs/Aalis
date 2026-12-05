@@ -98,7 +98,7 @@ describe('plugin-user-relation: memory 换胜者后读写跟随当前胜者', ()
         sessionId: 'zz-session',
         platform: 'test',
         userId: 'zz-user',
-        actor: { platform: 'test', userId: 'zz-user' },
+        people: [{ platform: 'test', userId: 'zz-user' }],
         sessionType: 'private',
       });
     // 插件重启会重新登记指令，处理函数随之换新：同一个处理函数即没有重启

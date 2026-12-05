@@ -9,12 +9,7 @@ import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
-import {
-  type IncomingMessage,
-  type Message,
-  type OutgoingMessage,
-  selfInitiatedActor,
-} from '../../packages/schema-message/src/index.js';
+import type { IncomingMessage, Message, OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 
@@ -29,14 +24,14 @@ const SESSION = 'onebot:10000:group:20001';
 const HOST_BODY = '报告任务 R-1 已完成，外部说明见 zz_report_status R-1';
 const SENTINEL = 'UNTRUSTED-SENTINEL-7f3a';
 
-/** 与插件注入的宿主通知同形：带 source 与无主体 actor，不带 userId、nickname、sessionType、triggerType */
+/** 与插件注入的宿主通知同形：带 source 与空名单，不带 userId、nickname、sessionType、triggerType */
 function hostNotice(extra: Partial<IncomingMessage> = {}): IncomingMessage {
   return {
     content: HOST_BODY,
     sessionId: SESSION,
     platform: 'onebot',
     source: 'zz-reporter',
-    actor: selfInitiatedActor('onebot'),
+    people: [],
     hostNotice: { kind: 'zz-report', id: 'n-1', untrusted: `<external>${SENTINEL}</external>` },
     ...extra,
   };
@@ -191,7 +186,7 @@ describe('plugin-agent：宿主通知回合', () => {
       platform: 'onebot',
       userId: '30001',
       source: 'scheduler',
-      actor: { platform: 'onebot', userId: '30001' },
+      people: [{ platform: 'onebot', userId: '30001' }],
     });
     const msgs = h.recorder[0].messages;
     const last = msgs[msgs.length - 1];

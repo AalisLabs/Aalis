@@ -85,8 +85,7 @@ const dynamic = (name: string, sessionId: string) => ({
   platform: 'onebot',
   content: '<提醒内容>',
   enabled: true,
-  actorPlatform: 'webui',
-  actorUserId: 'console',
+  people: ['webui:console'],
 });
 
 /** 配置文件里的任务 */

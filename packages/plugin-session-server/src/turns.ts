@@ -120,7 +120,7 @@ export function createTurnControl(deps: TurnControlDeps) {
     const checkpoint = deps.checkpoint.use;
     const { identity } = peer;
     const credential = deps.reach.present
-      ? await deps.reach.use.forCall({ sessionId, platform: identity.platform, actor: identity })
+      ? await deps.reach.use.forCall({ sessionId, platform: identity.platform, people: [identity] })
       : undefined;
     return { checkpoint, credential };
   }

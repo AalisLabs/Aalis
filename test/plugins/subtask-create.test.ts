@@ -10,7 +10,7 @@ import { startSubtaskHub } from '../fixtures/subtask.js';
 // ════════════════════════════════════════════════════════════
 // create_subtask 建子会话：建之前取会话设置管理面的 childMetadata 并进 metadata，子会话一出现就带着写下的父会话此刻的设置；
 // 子会话的对话模型 = 工具参数 model（条目 id）› 父会话此刻生效的子任务模型（本插件的按会话字段）› 父会话此刻的对话模型（随
-// childMetadata 写下），前两项有值时建好之后、派发首条消息之前写进子会话本会话层，压过写下的那个：工具参数按这次调用的授权身份
+// childMetadata 写下），前两项有值时建好之后、派发首条消息之前写进子会话本会话层，压过写下的那个：工具参数按这次调用那一轮的人
 // 经会话设置的 setAs 写（与 set_subtask_setting 同一条路，判 agent「模型」这一项与层的门槛，owner 在操作门槛里调高的照算），
 // 子任务模型调 agent 的 assignModel。会话设置不在、网关不在、要指定模型而 agent 不在时不建；门槛没过、写不进时删掉刚建的子会话。
 // 任务名写在 title 上，metadata 不写 platform、title。

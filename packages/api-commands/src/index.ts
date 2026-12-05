@@ -8,7 +8,7 @@
 // - inline DSL 声明位置参数：'memory.set <key:string> [value:text]'
 // - 位置参数作为 handler 形参传入：(argv, key, value) => ...
 
-import type { ExecutionGuard, OperationPolicy, UserIdentity } from '@aalis/api-authority';
+import type { ExecutionGuard, OperationPolicy, TurnPeople } from '@aalis/api-authority';
 import { defineService } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
 
@@ -22,8 +22,11 @@ export interface CommandArgv {
     platform: string;
     /** 物理发言者（注入的指令没有） */
     userId?: string;
-    /** 这条指令的授权身份：人亲手敲的是发言者，注入的是建立它的人；按身份判的（是不是 owner、查谁的等级）读它 */
-    actor: UserIdentity;
+    /**
+     * 这条指令那一轮的人：人亲手敲的是发言者，注入的是建立它那一轮的人；按人判的（是不是 owner、查谁的等级）读它，要一个具体的人
+     * 的（查自己）经 schema-message 的 onePerson 取
+     */
+    people: TurnPeople;
     /** 平台类型名（透传自 IncomingMessage.sessionType） */
     sessionType?: string;
     /** 原始输入文本（含前缀） */
@@ -138,8 +141,8 @@ export interface ExecutionInput {
   platform: string;
   /** 物理发言者（注入的没有） */
   userId?: string;
-  /** 授权身份（api-authority 的 actorOf）：守卫按它裁决，帮助按它过滤 */
-  actor: UserIdentity;
+  /** 这一轮的人（api-authority 的 peopleOf）：守卫按它裁决，帮助按它过滤 */
+  people: TurnPeople;
   /** 平台类型名（透传自 IncomingMessage.sessionType） */
   sessionType?: string;
   args: string[];
@@ -147,9 +150,9 @@ export interface ExecutionInput {
   /**
    * 跳过指令要的确认；authorize 仍然生效。
    *
-   * 供没人可问的受信任来源使用：定时任务触发的指令（owner 建任务时已经授权，身份是创建时固化的 actor）。
+   * 供没人可问的受信任来源使用：定时任务触发的指令（owner 建任务时已经授权，名单是建它那一轮的人）。
    * **不**绕过 authorize（防提权）。
-   * 只对授权身份是 owner 的执行生效：创建者不是 owner 的定时任务里，需要确认的指令照旧无从确认、直接拒。
+   * 只对这一轮的人都是 owner 的账号的执行生效：建它的不是 owner 的定时任务里，需要确认的指令照旧无从确认、直接拒。
    */
   skipConfirm?: boolean;
   /**

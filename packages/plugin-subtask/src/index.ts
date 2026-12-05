@@ -41,15 +41,14 @@ const SUBTASK_SOURCE = 'subtask';
 
 /**
  * 发给子会话的任务消息（派发与追问同一个写法）。userId 是归档用的物理来源标记（authority 查不到，等价匿名），身份：
- * - 调用在入站回合里：带着这次调用所在那一轮（fromTurn：平台、发言者、这次调用的授权身份、来源与那一轮自己的 fromTurn），
- *   不填 actor；子任务那一轮的授权身份取它的，权限服务按它判子任务这一轮，不按父会话里别的哪一轮；
- * - 不在入站回合里（编排的工具节点、mcp-server）：不带 fromTurn，授权身份走 actor（这次调用的授权身份；匿名时不填，子任务
- *   同样匿名）。
- * 追问那一轮按发追问那次调用的授权身份，同一子任务会话各轮的身份可以不同；send_to_subtask 与 create_subtask
+ * - 调用在入站回合里：带着这次调用所在那一轮（fromTurn：平台、发言者、这一轮的人、来源与那一轮自己的 fromTurn），不填 people；
+ *   子任务那一轮的人取它的，权限服务按名单里各人到那时的等级判子任务这一轮，不按父会话里别的哪一轮；
+ * - 不在入站回合里（编排的工具节点、mcp-server）：不带 fromTurn，写 people（这次调用那一轮的人；空名单也写，子任务同样没有人）。
+ * 追问那一轮按发追问那次调用那一轮的人，同一子任务会话各轮的人可以不同；send_to_subtask 与 create_subtask
  * 同为只限 owner、要确认。
  */
 function taskMessage(callCtx: ToolCallContext, sessionId: string, content: string): IncomingMessage {
-  const { platform, userId, actor, inbound } = callCtx;
+  const { platform, userId, people, inbound } = callCtx;
   const message: IncomingMessage = {
     content,
     sessionId,
@@ -61,13 +60,13 @@ function taskMessage(callCtx: ToolCallContext, sessionId: string, content: strin
     message.fromTurn = {
       platform: message.platform,
       userId,
-      actor,
+      people,
       source: inbound.source,
       fromTurn: inbound.fromTurn,
     };
     return message;
   }
-  if (actor.userId) message.actor = actor;
+  message.people = people;
   return message;
 }
 
@@ -435,11 +434,11 @@ function registerSubtask(
         });
         if (model) {
           try {
-            // 工具参数按这次调用的授权身份写，与 set_subtask_setting 同一条路：agent「模型」这一项与本会话层的门槛都判，owner 在
+            // 工具参数按这次调用那一轮的人写，与 set_subtask_setting 同一条路：agent「模型」这一项与本会话层的门槛都判，owner 在
             // 操作门槛里调高的照算。子任务模型是能改它的人设下的，由 agent 直接写
             if (argModel) {
               const agentId = agent.list().find(entry => entry.selected)?.id;
-              const receipt = await sessionSettings.use.setAs(callCtx.actor, child.id, `${agentId}/llm`, text);
+              const receipt = await sessionSettings.use.setAs(callCtx.people, child.id, `${agentId}/llm`, text);
               if (!receipt.ok) throw new Error(toSource(receipt.text));
             } else await agent.use.assignModel(child.id, model);
           } catch (err) {
@@ -658,8 +657,8 @@ function registerSubtask(
       const session = directChild(sm, subtaskId, callCtx.sessionId);
       if (!session) return JSON.stringify({ error: `${NOT_FOUND}: ${subtaskId}` });
 
-      // 门槛按这次调用的授权身份
-      const receipt = await sessionSettings.use.setAs(callCtx.actor, subtaskId, key, String(args.value ?? ''));
+      // 门槛按这次调用那一轮的人
+      const receipt = await sessionSettings.use.setAs(callCtx.people, subtaskId, key, String(args.value ?? ''));
       // 给模型的一律原文
       return toSource(receipt.text);
     },

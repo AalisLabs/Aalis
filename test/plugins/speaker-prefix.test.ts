@@ -115,15 +115,6 @@ describe('存档正文的发送者前缀', () => {
     expect(await archive(fromWebui(FOREIGN_GROUP))).toBe('[console]: 你好');
   });
 
-  it('按授权身份判是不是 owner：授权身份是 owner、物理身份不是的写 owner 的账号，反过来写这条消息自己的身份', async () => {
-    const archive = await archiver();
-    const guest = said(GROUP, { platform: 'webui', userId: 'guest' });
-    expect(await archive({ ...guest, actor: OWNER })).toBe('[40001]: 你好');
-    expect(await archive({ ...fromWebui(GROUP), actor: { platform: 'onebot', userId: '30001' } })).toBe(
-      '[console]: 你好',
-    );
-  });
-
   it('owner 自己的 IM 私聊不带，从 WebUI 往里发也不带', async () => {
     const archive = await archiver();
     expect(await archive(said(OWNER_DM, { sessionType: 'private', userId: '40001', nickname: '主人' }))).toBe('你好');
@@ -142,7 +133,7 @@ describe('存档正文的发送者前缀', () => {
       content: '查一下天气',
       userId: `parent:${GROUP}`,
       source: 'subtask',
-      actor: { platform: 'onebot', userId: '30001' },
+      people: [{ platform: 'onebot', userId: '30001' }],
     });
     expect(await archive(task)).toBe('查一下天气');
   });
@@ -163,7 +154,7 @@ describe('存档正文的发送者前缀', () => {
     const archive = await archiver();
     const workflow = said(GROUP, { content: '日报', platform: 'internal', source: 'workflow:wf' });
     expect(await archive(workflow)).toBe('日报');
-    expect(await archive({ ...workflow, actor: OWNER })).toBe('日报');
+    expect(await archive({ ...workflow, people: [OWNER] })).toBe('日报');
   });
 
   it('别人的私聊与群里的发言照旧写说话人，owner 在群里用 IM 账号说话也一样', async () => {

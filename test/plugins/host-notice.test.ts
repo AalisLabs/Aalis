@@ -35,7 +35,6 @@ import {
   type IncomingMessage,
   type Message,
   prepareLLMMessages,
-  selfInitiatedActor,
   WellKnownKinds,
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
@@ -63,7 +62,7 @@ function hostNoticeIncoming(extra: Partial<IncomingMessage> = {}): IncomingMessa
     sessionId: ROOM,
     platform: 'onebot',
     source: 'zz-reporter',
-    actor: selfInitiatedActor('onebot'),
+    people: [],
     hostNotice: { kind: 'zz-report', id: 'n-1', untrusted: `<external>${SENTINEL}</external>` },
     ...extra,
   };
@@ -175,8 +174,8 @@ describe('message-archive：宿主通知归档', () => {
     const archived = await host.messageArchive.use.archiveIncoming(
       hostNoticeIncoming({
         source: 'bg:bg_1',
-        actor: undefined,
-        fromTurn: { platform: 'onebot', userId: '30002', actor: { platform: 'onebot', userId: '30002' } },
+        people: undefined,
+        fromTurn: { platform: 'onebot', userId: '30002', people: [{ platform: 'onebot', userId: '30002' }] },
         hostNotice: { kind: 'background-task', id: 'bg_1', replyTo: 'zz-msg-1', facts },
       }),
     );

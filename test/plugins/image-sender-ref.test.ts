@@ -35,7 +35,7 @@ describe('send_attachment 的 ref', () => {
   let base: string;
   let app: App;
   let hostEvents: Events;
-  /** 记下的处理函数：上下文没写授权身份的按一条消息的口径补上（toolContext） */
+  /** 记下的处理函数：上下文没写这一轮的人的按一条消息的口径补上（toolContext） */
   let handlers: Record<string, (a: Record<string, unknown>, c: RequestDraft) => Promise<string>>;
   let confirmDelivery: boolean;
 

@@ -236,7 +236,7 @@ describe('UserStore：加载失败后拒写，不让全量快照覆盖原数据'
     m.save();
     await m.flushed();
 
-    expect(m.meetsLevel({ platform: 'onebot', userId: 'banned' }, 0), '先发起的那次盖掉了封禁').toBe(false);
+    expect(m.meetsLevel([{ platform: 'onebot', userId: 'banned' }], 0), '先发起的那次盖掉了封禁').toBe(false);
     expect(Object.keys(JSON.parse(written.at(-1) ?? '{}').users ?? {}).sort()).toEqual([
       'onebot:banned',
       'onebot:newbie',

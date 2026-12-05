@@ -61,7 +61,7 @@ interface AgentReply {
  */
 const agentCaps = (
   replyFor: (sessionId: string, content: string) => AgentReply | null,
-  emitted: Array<{ sessionId: string; content: string; platform?: string }> = [],
+  emitted: Array<{ sessionId: string; content: string; platform?: string; people?: IncomingMessage['people'] }> = [],
 ): EngineCaps => {
   const handlers: Array<(data: unknown, next: () => Promise<void>) => Promise<void>> = [];
   const hooks = {
@@ -77,7 +77,7 @@ const agentCaps = (
   } as unknown as Hooks;
   const gateway = {
     async ingressMessage(msg: IncomingMessage) {
-      emitted.push({ sessionId: msg.sessionId, content: msg.content, platform: msg.platform });
+      emitted.push({ sessionId: msg.sessionId, content: msg.content, platform: msg.platform, people: msg.people });
       const r = replyFor(msg.sessionId, msg.content);
       if (!r) return new Promise<void>(() => {});
       const data = {
@@ -176,7 +176,7 @@ describe('workflow validateGraph', () => {
   });
 });
 
-/** 匿名运行的工具调用上下文：授权身份是无主体 */
+/** 匿名运行的工具调用上下文：这一轮的人是空名单 */
 const ANONYMOUS_RUN = toolRequest({ sessionId: 'workflow::zz', platform: 'workflow' });
 
 describe('workflow runDag', () => {
@@ -283,8 +283,8 @@ describe('workflow send-message 节点', () => {
     trigger: { type: 'manual' },
     nodes: [{ id: 'a', type: 'send-message', sessionId: 's', content: '<正文>' }],
   };
-  /** 网关在或不在，agent 在或不在（缺省在）；发出的入站消息记在 emit 上 */
-  const run = (gateway: GatewayService | undefined, { agent = true } = {}) => {
+  /** 网关在或不在，agent 在或不在（缺省在），运行身份的名单（缺省匿名）；发出的入站消息记在 emit 上 */
+  const run = (gateway: GatewayService | undefined, { agent = true, people = ANONYMOUS_RUN.people } = {}) => {
     const caps = {
       ...toolCaps(),
       gateway: fixedRef(gateway),
@@ -295,11 +295,19 @@ describe('workflow send-message 节点', () => {
       def,
       runId: 'r',
       vars: {},
-      toolCallContext: ANONYMOUS_RUN,
+      toolCallContext: { ...ANONYMOUS_RUN, people },
       signal: new AbortController().signal,
     });
     return { result, emit: caps.events.emit };
   };
+
+  it('投递的消息带运行身份的名单，匿名的写空名单', async () => {
+    for (const people of [[{ platform: 'onebot', userId: '30001' }], []]) {
+      const { result, emit } = run({} as GatewayService, { people });
+      expect((await result).status).toBe('success');
+      expect(emit).toHaveBeenCalledWith('inbound:message', expect.objectContaining({ people }));
+    }
+  });
 
   it('网关在：向目标会话发一条入站消息', async () => {
     const { result, emit } = run({} as GatewayService);
@@ -330,6 +338,28 @@ describe('workflow send-message 节点', () => {
 });
 
 describe('workflow agent 节点', () => {
+  it('投递的指令带运行身份的名单，匿名的写空名单', async () => {
+    for (const people of [[{ platform: 'onebot', userId: '30001' }], []]) {
+      const emitted: Array<{ sessionId: string; content: string; people?: IncomingMessage['people'] }> = [];
+      const caps = agentCaps(() => ({ reply: 'ok' }), emitted);
+      const def: WorkflowDef = {
+        id: 'w',
+        trigger: { type: 'manual' },
+        nodes: [{ id: 'a', type: 'agent', instruction: '<指令>' }],
+      };
+      const res = await runDag({
+        ...caps,
+        def,
+        runId: 'rP',
+        vars: {},
+        toolCallContext: { ...ANONYMOUS_RUN, people },
+        signal: new AbortController().signal,
+      });
+      expect(res.status).toBe('success');
+      expect(emitted[0].people).toEqual(people);
+    }
+  });
+
   it('派发→等回复→out 入 outputs，下游 agent 经 deps 接收上游结果（编排管道）', async () => {
     const emitted: Array<{ sessionId: string; content: string }> = [];
     const caps = agentCaps((_sid, content) => {

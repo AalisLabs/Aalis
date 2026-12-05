@@ -117,7 +117,7 @@ export default definePlugin({
     async function rewind(sessionId: string, turnId: string, who: UserIdentity) {
       // 写回按发起回滚的人在这个会话此刻能改的范围
       const credential = reach.present
-        ? await reach.use.forCall({ sessionId, platform: who.platform, actor: who })
+        ? await reach.use.forCall({ sessionId, platform: who.platform, people: [who] })
         : undefined;
       const result = await checkpoint.use.rollback(sessionId, turnId, 'code', credential);
       for (const path of result.conflicts) {

@@ -26,59 +26,100 @@ describe('isOwner', () => {
   });
 });
 
-describe('turnActorOf：一轮的授权身份', () => {
-  const m = new AuthorityManager(
-    mkConfig({ owners: [{ platform: 'onebot', userId: 'boss' }] }),
-    silentLogger(),
-    noFileStorage,
-  );
-  m.setUserLevel(onebot('1'), 1);
-  m.setUserLevel(onebot('2'), 2);
-  m.setUserLevel(onebot('banned'), -1);
-  /** 带等级的无主体 */
-  const nobody = (level: number, platform = 'onebot') => ({ platform, userId: '', level });
+describe('一轮的人：名单里每个人各自现查，人人都过才放行', () => {
+  const GROUPS = { owners: [onebot('boss')], authorityGroups: { ops: ['tool:x'] } };
+  const x = { capability: 'tool:x', level: 2 };
+  const levelOne = { capability: 'tool:y', level: 1 };
 
-  it('只有一个时就是他；同一个人的几条取先出现的；owner 的两个账号是同一个人、取先出现的', () => {
-    const only = onebot('2');
-    expect(m.turnActorOf([only])).toBe(only);
-    const first = onebot('2');
-    expect(m.turnActorOf([first, onebot('2'), onebot('2')])).toBe(first);
-    const webui = { platform: 'webui', userId: 'console' };
-    expect(m.turnActorOf([webui, onebot('boss')])).toBe(webui);
-    const boss = onebot('boss');
-    expect(m.turnActorOf([boss, webui])).toBe(boss);
+  it('几个人取最低：甲 2 级、乙 0 级时门槛 1 不过，拒绝语的当前写没过的人里最低的；甲 2 级、乙 1 级时过', () => {
+    const m = new AuthorityManager(mkConfig(GROUPS), silentLogger(), noFileStorage);
+    m.setUserLevel(onebot('a'), 2);
+    expect(toSource(m.authorize([onebot('a'), onebot('b')], levelOne))).toContain('需等级 1（当前 0）');
+    m.setUserLevel(onebot('b'), 1);
+    expect(m.authorize([onebot('a'), onebot('b')], levelOne)).toBeNull();
+    expect(m.authorize([onebot('b'), onebot('a')], levelOne), '不论先后').toBeNull();
+    m.setUserLevel(onebot('a'), 1);
+    m.setUserLevel(onebot('b'), 0);
+    expect(toSource(m.authorize([onebot('a'), onebot('b')], { capability: 'tool:z', level: 2 })), '都没过').toContain(
+      '需等级 2（当前 0）',
+    );
   });
 
-  it('不是同一个人：无主体，等级是各人有效等级里最低的（owner 高于任何等级），不论先后；平台取第一个的', () => {
-    expect(m.turnActorOf([onebot('boss'), onebot('stranger')])).toEqual(nobody(0));
-    expect(m.turnActorOf([onebot('2'), onebot('1')])).toEqual(nobody(1));
-    expect(m.turnActorOf([onebot('1'), onebot('2')])).toEqual(nobody(1));
-    expect(m.turnActorOf([{ platform: 'webui', userId: 'console' }, onebot('2')])).toEqual(nobody(2, 'webui'));
-    expect(
-      m.turnActorOf([onebot('2'), { platform: 'zz-other', userId: '2' }]),
-      '别的平台上账号相同的不是同一个人',
-    ).toEqual(nobody(0));
+  it('查不到按 0 级：2 级的甲与用户表里没有记录的人同轮，门槛 1 不过；乙的记录删掉之后，乙所在的一轮按 0 级', () => {
+    const m = new AuthorityManager(mkConfig(GROUPS), silentLogger(), noFileStorage);
+    m.setUserLevel(onebot('a'), 2);
+    expect(toSource(m.authorize([onebot('a'), onebot('stranger')], levelOne))).toContain('需等级 1（当前 0）');
+    m.setUserLevel(onebot('b'), 1);
+    expect(m.authorize([onebot('a'), onebot('b')], levelOne)).toBeNull();
+    m.removeUser('onebot', 'b');
+    expect(toSource(m.authorize([onebot('a'), onebot('b')], levelOne))).toContain('需等级 1（当前 0）');
   });
 
-  it('里面有被封禁的人：等级为负', () => {
-    expect(m.turnActorOf([onebot('2'), onebot('banned')])).toEqual(nobody(-1));
+  it('组按人算：甲、乙都是 0 级、都在放行 x 的组里，同轮调 x 过；只有甲在组里时不过', () => {
+    const m = new AuthorityManager(mkConfig(GROUPS), silentLogger(), noFileStorage);
+    m.setUserGroups(onebot('a'), ['ops']);
+    expect(m.authorize([onebot('a')], x)).toBeNull();
+    expect(toSource(m.authorize([onebot('a'), onebot('b')], x))).toContain('需等级 2（当前 0）');
+    m.setUserGroups(onebot('b'), ['ops']);
+    expect(m.authorize([onebot('a'), onebot('b')], x)).toBeNull();
   });
 
-  it('几个无主体不算同一个人：交出带最低等级的无主体，不带等级的按默认等级；只有一个时原样交回，带不带等级都不改', () => {
-    const idle = { platform: 'onebot', userId: '' };
-    expect(m.turnActorOf([nobody(2), idle])).toEqual(nobody(0));
-    expect(m.turnActorOf([idle, nobody(-1)])).toEqual(nobody(-1));
-    const only = nobody(2);
-    expect(m.turnActorOf([only])).toBe(only);
-    expect(m.turnActorOf([idle])).toBe(idle);
+  it('等级与组各自过：3 级、不在组里的甲与 0 级、在组里的乙同轮调 x 过', () => {
+    const m = new AuthorityManager(mkConfig(GROUPS), silentLogger(), noFileStorage);
+    m.setUserLevel(onebot('a'), 3);
+    m.setUserGroups(onebot('b'), ['ops']);
+    expect(m.authorize([onebot('a'), onebot('b')], x)).toBeNull();
+  });
+
+  it('owner 恒过，过不过看名单里的别人；名单里有被封禁的人时拒，连门槛 0 也拒', () => {
+    const m = new AuthorityManager(mkConfig(GROUPS), silentLogger(), noFileStorage);
+    m.setUserLevel(onebot('a'), 1);
+    m.setUserLevel(onebot('banned'), -1);
+    expect(m.authorize([onebot('boss'), onebot('a')], levelOne)).toBeNull();
+    expect(toSource(m.authorize([onebot('boss'), onebot('stranger')], levelOne))).toContain('需等级 1（当前 0）');
+    expect(m.access([onebot('a'), onebot('banned')], 'tool:z', 0)).toHaveProperty('refused');
+    expect(m.access([onebot('stranger'), onebot('banned')], 'tool:z', 1), '另一个人只是门槛不够').toHaveProperty(
+      'refused',
+    );
+    expect(m.access([onebot('a'), onebot('stranger')], 'tool:z', 1)).toHaveProperty('below');
+  });
+
+  it('空名单按一个查不到记录的人算：0 级、没有组、不是 owner', () => {
+    const m = new AuthorityManager(mkConfig(GROUPS), silentLogger(), noFileStorage);
+    expect(m.authorize([], { capability: 'tool:z', level: 0 })).toBeNull();
+    expect(toSource(m.authorize([], levelOne))).toContain('需等级 1（当前 0）');
+    expect([m.meetsLevel([], 0), m.meetsLevel([], 1), m.meetsLevel([], 'owner')]).toEqual([true, false, false]);
+  });
+
+  it('meetsLevel：名单里每个人都够才够；只有 owner 的门槛要每个人都是 owner 的账号', () => {
+    const m = new AuthorityManager(mkConfig(GROUPS), silentLogger(), noFileStorage);
+    m.setUserLevel(onebot('a'), 2);
+    m.setUserLevel(onebot('b'), 1);
+    const console_ = { platform: 'webui', userId: 'console' };
+    expect([m.meetsLevel([onebot('a'), onebot('b')], 1), m.meetsLevel([onebot('a'), onebot('b')], 2)]).toEqual([
+      true,
+      false,
+    ]);
+    expect(m.meetsLevel([console_, onebot('boss')], 'owner')).toBe(true);
+    expect(m.meetsLevel([console_, onebot('a')], 'owner')).toBe(false);
+  });
+
+  it('等级每次判都现查：同一份名单，改了其中一人的等级，下一次就按新的', () => {
+    const m = new AuthorityManager(mkConfig(GROUPS), silentLogger(), noFileStorage);
+    const people = [onebot('a'), onebot('b')];
+    m.setUserLevel(onebot('a'), 1);
+    m.setUserLevel(onebot('b'), 1);
+    expect(m.authorize(people, levelOne)).toBeNull();
+    m.setUserLevel(onebot('b'), 0);
+    expect(toSource(m.authorize(people, levelOne))).toContain('需等级 1（当前 0）');
   });
 });
 
 describe('authorize（deny > owner > 等级够门槛）', () => {
   it('默认等级(0)：门槛 0 放行、门槛 2 拒', () => {
     const m = new AuthorityManager(mkConfig(), silentLogger(), noFileStorage);
-    expect(m.authorize(onebot('1'), { capability: 'tool:weather', level: 0 })).toBeNull();
-    expect(toSource(m.authorize(onebot('1'), { capability: 'tool:shutdown', level: 2 }))).toContain('权限不足');
+    expect(m.authorize([onebot('1')], { capability: 'tool:weather', level: 0 })).toBeNull();
+    expect(toSource(m.authorize([onebot('1')], { capability: 'tool:shutdown', level: 2 }))).toContain('权限不足');
   });
 
   it('设等级达标放行；owner 直接放行；任意整数等级', () => {
@@ -88,49 +129,24 @@ describe('authorize（deny > owner > 等级够门槛）', () => {
       noFileStorage,
     );
     m.setUserLevel(onebot('1'), 2);
-    expect(m.authorize(onebot('1'), { capability: 'tool:shutdown', level: 2 })).toBeNull();
-    expect(m.authorize(onebot('boss'), { capability: 'tool:shutdown', level: 2 })).toBeNull();
+    expect(m.authorize([onebot('1')], { capability: 'tool:shutdown', level: 2 })).toBeNull();
+    expect(m.authorize([onebot('boss')], { capability: 'tool:shutdown', level: 2 })).toBeNull();
     // owner 永不被有限门槛锁出（即便门槛设到很高）
     m.setUserLevel(onebot('2'), 5);
-    expect(m.authorize(onebot('2'), { capability: 'tool:x', level: 0 })).toBeNull();
+    expect(m.authorize([onebot('2')], { capability: 'tool:x', level: 0 })).toBeNull();
   });
 
   it('等级 1：门槛 1 放行，门槛 2 拒', () => {
     const m = new AuthorityManager(mkConfig(), silentLogger(), noFileStorage);
     m.setUserLevel(onebot('1'), 1);
-    expect(m.authorize(onebot('1'), { capability: 'tool:x', level: 1 })).toBeNull();
-    expect(m.authorize(onebot('1'), { capability: 'tool:y', level: 2 })).not.toBeNull();
+    expect(m.authorize([onebot('1')], { capability: 'tool:x', level: 1 })).toBeNull();
+    expect(m.authorize([onebot('1')], { capability: 'tool:y', level: 2 })).not.toBeNull();
   });
 
   it('封禁(-1) 压过门槛 0', () => {
     const m = new AuthorityManager(mkConfig(), silentLogger(), noFileStorage);
     m.setUserLevel(onebot('1'), -1);
-    expect(m.authorize(onebot('1'), { capability: 'tool:weather', level: 0 })).not.toBeNull();
-  });
-
-  it('带等级的无主体按那个等级判：等级 1 的过门槛 1、过不了门槛 2；不带等级的无主体照旧是默认等级', () => {
-    const m = new AuthorityManager(mkConfig(), silentLogger(), noFileStorage);
-    const levelOne = { capability: 'tool:x', level: 1 };
-    const levelTwo = { capability: 'tool:y', level: 2 };
-    const one = { platform: 'onebot', userId: '', level: 1 };
-    expect(m.authorize(one, levelOne)).toBeNull();
-    expect(toSource(m.authorize(one, levelTwo))).toContain('需等级 2（当前 1）');
-    expect([m.meetsLevel(one, 1), m.meetsLevel(one, 2)]).toEqual([true, false]);
-    expect(toSource(m.authorize({ platform: 'onebot', userId: '' }, levelOne))).toContain('需等级 1（当前 0）');
-  });
-
-  it('组的放行不生效：0 级的甲在组里、组放行门槛 2 的工具，甲一个人的一轮过，与乙同在的一轮（turnActorOf 交出的身份）不过', () => {
-    const m = new AuthorityManager(mkConfig({ authorityGroups: { ops: ['tool:x'] } }), silentLogger(), noFileStorage);
-    const x = { capability: 'tool:x', level: 2 };
-    m.setUserGroups(onebot('a'), ['ops']);
-    expect(m.authorize(m.turnActorOf([onebot('a')]), x)).toBeNull();
-    expect(toSource(m.authorize(m.turnActorOf([onebot('a'), onebot('b')]), x))).toContain('需等级 2（当前 0）');
-  });
-
-  it('有账号的身份带了等级不看：按登记的等级判', () => {
-    const m = new AuthorityManager(mkConfig(), silentLogger(), noFileStorage);
-    const levelTwo = { capability: 'tool:y', level: 2 };
-    expect(toSource(m.authorize({ ...onebot('1'), level: 5 }, levelTwo))).toContain('需等级 2（当前 0）');
+    expect(m.authorize([onebot('1')], { capability: 'tool:weather', level: 0 })).not.toBeNull();
   });
 
   it('authorityOverrides 调单操作门槛为任意整数', () => {
@@ -141,9 +157,9 @@ describe('authorize（deny > owner > 等级够门槛）', () => {
     );
     // weather 声明门槛 0，被调到 5：等级 4 拒、5 放行
     m.setUserLevel(onebot('1'), 4);
-    expect(m.authorize(onebot('1'), { capability: 'tool:weather', level: 0 })).not.toBeNull();
+    expect(m.authorize([onebot('1')], { capability: 'tool:weather', level: 0 })).not.toBeNull();
     m.setUserLevel(onebot('1'), 5);
-    expect(m.authorize(onebot('1'), { capability: 'tool:weather', level: 0 })).toBeNull();
+    expect(m.authorize([onebot('1')], { capability: 'tool:weather', level: 0 })).toBeNull();
   });
 
   it('authorityOverrides 写成只有 owner：拒绝语点名能力、写只限 owner，不写 Infinity，不露出原文模板的花括号', () => {
@@ -152,7 +168,7 @@ describe('authorize（deny > owner > 等级够门槛）', () => {
       silentLogger(),
       noFileStorage,
     );
-    const denied = m.authorize(onebot('1'), { capability: 'tool:weather', level: 0 }) as TextRef;
+    const denied = m.authorize([onebot('1')], { capability: 'tool:weather', level: 0 }) as TextRef;
     expect(denied.source).toBe('权限不足："tool:weather" 只限 owner');
     expect(resolveText(denied, ['en'])).toBe('Insufficient permission: “tool:weather” is owner-only');
   });
@@ -163,7 +179,7 @@ describe('authorize（deny > owner > 等级够门槛）', () => {
       silentLogger(),
       noFileStorage,
     );
-    expect(toSource(m.authorize(onebot('boss'), { capability: 'tool:forbidden', level: 0 }))).toContain('系统禁用');
+    expect(toSource(m.authorize([onebot('boss')], { capability: 'tool:forbidden', level: 0 }))).toContain('系统禁用');
   });
 });
 
@@ -176,23 +192,23 @@ describe('权限组（成员存 users.json，组定义存宿主配置 authorityG
     const m = new AuthorityManager(config, silentLogger(), noFileStorage);
     const search = { capability: 'tool:web_search', level: 2 };
     m.setUserGroups(onebot('1'), ['search']);
-    expect(m.authorize(onebot('1'), search)).toBeNull();
+    expect(m.authorize([onebot('1')], search)).toBeNull();
     config.set('authorityGroups', { ops: GROUPS.authorityGroups.ops });
-    expect(m.authorize(onebot('1'), search)).not.toBeNull();
+    expect(m.authorize([onebot('1')], search)).not.toBeNull();
     expect(m.listUsers().find(u => u.userId === '1')?.groups).toEqual(['search']);
     // 重建同名组即恢复
     config.set('authorityGroups', GROUPS.authorityGroups);
-    expect(m.authorize(onebot('1'), search)).toBeNull();
+    expect(m.authorize([onebot('1')], search)).toBeNull();
   });
 
   it('两个组合起来，各放行一样', () => {
     const m = new AuthorityManager(mkConfig(GROUPS), silentLogger(), noFileStorage);
     m.setUserGroups(onebot('1'), ['search', 'ops']);
-    expect(m.authorize(onebot('1'), { capability: 'tool:web_search', level: 2 })).toBeNull();
-    expect(m.authorize(onebot('1'), { capability: 'command:restart', level: 2 })).toBeNull();
-    expect(m.authorize(onebot('1'), shell)).toBeNull();
-    expect(m.authorize(onebot('1'), { ...shell, toolGroups: undefined })).not.toBeNull();
-    expect(m.authorize(onebot('2'), shell), '不在组里的人照旧按等级').not.toBeNull();
+    expect(m.authorize([onebot('1')], { capability: 'tool:web_search', level: 2 })).toBeNull();
+    expect(m.authorize([onebot('1')], { capability: 'command:restart', level: 2 })).toBeNull();
+    expect(m.authorize([onebot('1')], shell)).toBeNull();
+    expect(m.authorize([onebot('1')], { ...shell, toolGroups: undefined })).not.toBeNull();
+    expect(m.authorize([onebot('2')], shell), '不在组里的人照旧按等级').not.toBeNull();
   });
 
   it('setUserGroups 拒收未定义的组并列出已有的组；去重', () => {
@@ -315,9 +331,9 @@ describe('持久化（v5 save/load 往返）', () => {
       { ...people[1], level: 2 },
       { ...people[2], level: 3 },
     ]);
-    expect(m2.meetsLevel(people[2], 3)).toBe(true);
-    expect(m2.meetsLevel(people[2], 4)).toBe(false);
-    expect(m2.authorize(people[1], { capability: 'tool:web_search', level: 9 })).toBeNull();
+    expect(m2.meetsLevel([people[2]], 3)).toBe(true);
+    expect(m2.meetsLevel([people[2]], 4)).toBe(false);
+    expect(m2.authorize([people[1]], { capability: 'tool:web_search', level: 9 })).toBeNull();
   });
 });
 
@@ -330,35 +346,35 @@ describe('设置项的门槛（setting: 能力）', () => {
     m.setUserLevel(onebot('1'), 1);
     m.setUserLevel(onebot('2'), 2);
     m.setUserLevel(onebot('banned'), -1);
-    expect(m.meetsLevel(onebot('boss'), 'owner')).toBe(true);
-    expect(m.meetsLevel(onebot('2'), 'owner')).toBe(false);
-    expect(m.meetsLevel(onebot('1'), 2)).toBe(false);
-    expect(m.meetsLevel(onebot('2'), 2)).toBe(true);
-    expect(m.meetsLevel(onebot('banned'), -5)).toBe(false);
-    expect(m.meetsLevel(onebot('stranger'), 0)).toBe(true);
+    expect(m.meetsLevel([onebot('boss')], 'owner')).toBe(true);
+    expect(m.meetsLevel([onebot('2')], 'owner')).toBe(false);
+    expect(m.meetsLevel([onebot('1')], 2)).toBe(false);
+    expect(m.meetsLevel([onebot('2')], 2)).toBe(true);
+    expect(m.meetsLevel([onebot('banned')], -5)).toBe(false);
+    expect(m.meetsLevel([onebot('stranger')], 0)).toBe(true);
   });
 
   it('authorize 的门槛：authorityOverrides › 请求带的门槛；只有 owner 时拒绝文字不写 Infinity', () => {
     const request = { capability: cap, level: 'owner' as const };
     const m = new AuthorityManager(mkConfig({ owners }), silentLogger(), noFileStorage);
     m.setUserLevel(onebot('2'), 2);
-    expect(m.authorize(onebot('boss'), request)).toBeNull();
-    const refused = m.authorize(onebot('2'), request);
+    expect(m.authorize([onebot('boss')], request)).toBeNull();
+    const refused = m.authorize([onebot('2')], request);
     expect(toSource(refused)).toContain('只限 owner');
     expect(toSource(refused)).not.toContain('Infinity');
-    expect(m.authorize(onebot('2'), { ...request, level: 1 })).toBeNull();
+    expect(m.authorize([onebot('2')], { ...request, level: 1 })).toBeNull();
 
     const lowered = new AuthorityManager(
       mkConfig({ owners, authorityOverrides: { [cap]: { level: 0 } } }),
       silentLogger(),
       noFileStorage,
     );
-    expect(lowered.authorize(onebot('stranger'), request)).toBeNull();
+    expect(lowered.authorize([onebot('stranger')], request)).toBeNull();
     const denied = new AuthorityManager(
       mkConfig({ owners, deniedCapabilities: ['setting:*'] }),
       silentLogger(),
       noFileStorage,
     );
-    expect(denied.authorize(onebot('boss'), request)).not.toBeNull();
+    expect(denied.authorize([onebot('boss')], request)).not.toBeNull();
   });
 });

@@ -22,7 +22,7 @@
 
 import { basename } from 'node:path';
 import type { TurnInput } from '@aalis/api-agent';
-import { authority, type Judgment, originTurnOf, type UserIdentity, type Verdict } from '@aalis/api-authority';
+import { authority, type Judgment, originTurnOf, type TurnPeople, type Verdict } from '@aalis/api-authority';
 import { events } from '@aalis/api-events';
 import type {} from '@aalis/api-gateway'; // declaration merging 锚点（outbound:dispatch 钩子）
 import { hooks } from '@aalis/api-hooks';
@@ -348,7 +348,7 @@ function registerImageSender(caps: Caps): void {
   // 会话附件与本机文件要靠这里转成附件才发得出。没有可挂审批的工具调用，出不了卡：会话附件的存储地址过与 send_attachment 同一份
   // 判据，只认在取用范围内的（取用范围按出站的目标会话）；本机路径（绝对，或相对当前目录）按回复所在那一轮签发凭据、按读交判定，
   // 判定放行（没有要问的）且门槛够（见 markupApprove）才读，拷成目标会话的附件。这一轮按回合 id 取回它的输入拼出
-  //（originTurnOf）；认不出的（不是回合里的回复）是目标会话里的无主体。转之前与 send_attachment 一样核文件头。
+  //（originTurnOf）；认不出的（不是回合里的回复）是目标会话里没有人的一轮。转之前与 send_attachment 一样核文件头。
   // 这里只摘掉转成了附件的标记：过不了的、读不出的、不是对应媒体的与别的写法（网址、file://、data URI 等）都留在正文里，去不去掉
   // 由适配器定；摘掉标记后两边的文字拼出的新标记同样留给它，它在解析出的消息段上判。转出的附件与别的附件一样，送达之后记进会话
   // 历史。网关缺席时出站不经这条链，会话附件与本机路径的标记由适配器去掉、发不出
@@ -374,12 +374,12 @@ function registerImageSender(caps: Caps): void {
     message.attachments = [...(message.attachments ?? []), ...converted.filter(att => att !== undefined)];
   }
 
-  /** 出站消息所在的那一轮：按回合 id 取回在跑的那一轮的输入拼出；认不出的是出站目标会话里的无主体 */
+  /** 出站消息所在的那一轮：按回合 id 取回在跑的那一轮的输入拼出；认不出的是出站目标会话里没有人的一轮 */
   function turnOf(message: OutgoingMessage): Parameters<ReachService['forCall']>[0] {
     const [first, ...rest] = (message.turnId && turnInputs.get(message.turnId)) || [];
     return first
-      ? originTurnOf([first.message, ...rest.map(input => input.message)], authority)
-      : { sessionId: message.sessionId, actor: { platform: '', userId: '' } };
+      ? originTurnOf([first.message, ...rest.map(input => input.message)])
+      : { sessionId: message.sessionId, people: [] };
   }
 
   /**
@@ -402,7 +402,7 @@ function registerImageSender(caps: Caps): void {
         return (await storageMediaRejection(ref, kind)) ? undefined : ref;
       }
       if (!url || (!isHostAbsolutePath(url) && /^[a-z][a-z\d+.-]*:/i.test(url))) return undefined;
-      const copied = await copyLocal({ ...turn, approveFor: markupApprove(turn.actor) }, url, kind, sessionId);
+      const copied = await copyLocal({ ...turn, approveFor: markupApprove(turn.people) }, url, kind, sessionId);
       return copied.ok ? copied.uri : undefined;
     } catch (err) {
       logger.use.warn(
@@ -414,14 +414,14 @@ function registerImageSender(caps: Caps): void {
 
   /**
    * 回复里本机路径的标记的取用判定：出不了卡，要问的一律不许；门槛按发文件遇到本机文件的默认值，都在围栏内时 0 级、否则只有
-   * owner，看这一轮的授权身份。权限服务不在时取它抛错，这次判定失败、不转（markupMedia 记下原因）
+   * owner，看这一轮的人（每个人都要够）。权限服务不在时取它抛错，这次判定失败、不转（markupMedia 记下原因）
    */
-  function markupApprove(actor: UserIdentity) {
+  function markupApprove(people: TurnPeople) {
     return async (judgments: readonly Judgment[]): Promise<Verdict> => {
       const inRange = judgments.every(judgment => judgment.ok && judgment.inRange);
       const allowed =
         judgments.every(judgment => judgment.ok && judgment.ask === undefined) &&
-        authority.use.meetsLevel(actor, inRange ? 0 : 'owner');
+        authority.use.meetsLevel(people, inRange ? 0 : 'owner');
       return allowed ? { ok: true } : { ok: false, reason: t('markupRefused') };
     };
   }

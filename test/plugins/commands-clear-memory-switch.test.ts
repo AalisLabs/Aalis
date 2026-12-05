@@ -79,7 +79,7 @@ async function world(memA: ReturnType<typeof makeBackend>) {
         sessionId: 's-cur',
         platform: 'webui',
         userId: 'u1',
-        actor: { platform: 'webui', userId: 'u1' },
+        people: [{ platform: 'webui', userId: 'u1' }],
         sessionType: 'private',
         raw: `/${name}`,
       },

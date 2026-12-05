@@ -74,7 +74,7 @@ async function world(opts: { probes?: ReturnType<typeof probe>[]; noContribution
       sessionId: 's-cur',
       platform: 'webui',
       userId: 'u1',
-      actor: { platform: 'webui', userId: 'u1' },
+      people: [{ platform: 'webui', userId: 'u1' }],
       sessionType: 'private',
       args: parsed.args,
       raw: parsed.raw,

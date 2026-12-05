@@ -9,7 +9,7 @@
 定义 AI 工具系统的全部"非实现"契约：
 
 - 工具数据结构（`RegisteredTool` / `ToolGroupInfo` / `ToolSummary`），可转后台的执行器参数名判据 `takenBackgroundParams`
-- 工具调用上下文（`ToolCallContext`，调用方交的是 `ToolCallRequest`）—— 平台/会话语义与这一轮的授权身份
+- 工具调用上下文（`ToolCallContext`，调用方交的是 `ToolCallRequest`）—— 平台/会话语义与这一轮的人
 - 工具执行通知（`ToolExecuteMessage`）与执行中的流式输出（`ToolOutputMessage`）
 - 工具结果的结局：`toolFailed`、`integerIn`
 - 服务接口 `ToolService`、描述符 `tools`、绑定接口 `BoundTools`、`withToolGroups`
@@ -35,7 +35,7 @@ interface ToolService {
 
 插件侧不要直接调 `ToolService.register(..., contextId, seat)`。`contextId` 由绑定门面填本次激活 id，`seat` 填登记方的位次（宿主的根是空串，插件是它的实例 id）：工具表先比位次的码元序、同一位次按登记先后，几个激活登记了同名工具时位次靠前的那条生效。
 
-`setExecutionGuard` 注入执行守卫；传 `undefined` 摘掉，需要更高等级或确认的工具退回 fail-closed。plugin-authority 激活时注入、停用时摘掉。经审批放行的调用，交给处理函数的与转后台登记的都是调用方交来的上下文，它派生的（结束通知、子任务、定时任务的创建者）照这一轮的授权身份，不换成批的人。
+`setExecutionGuard` 注入执行守卫；传 `undefined` 摘掉，需要更高等级或确认的工具退回 fail-closed。plugin-authority 激活时注入、停用时摘掉。经审批放行的调用，交给处理函数的与转后台登记的都是调用方交来的上下文，它派生的（结束通知、子任务、定时任务的创建者）带这一轮的人，不换成批的人。
 
 ## RegisteredTool 结构
 
@@ -109,7 +109,7 @@ interface ToolCallContext {
   sessionId: string;
   userId?: string;                                  // 物理发言者（会话语义）：这一轮各条输入的发言者相同时是他
   platform?: string;                                // 会话所属平台
-  actor: UserIdentity;                              // 这一轮的授权身份，必填
+  people: TurnPeople;                               // 这一轮的人（api-authority），必填；空列表即没有人
   enabledGroups?: string[];                         // 当前会话启用的工具分组
   acceptsImages?: boolean;                          // 这次调用的主模型能亲眼看图
   contextWindow?: number;                           // 这次调用的主模型的上下文窗口（token）
@@ -126,7 +126,7 @@ interface ToolCallContext {
 type ToolCallRequest = Omit<ToolCallContext, 'approveFor' | 'escape'>;
 ```
 
-`actor` 是这一轮的授权身份，与 `platform`、`userId` 解耦。agent 按 api-authority 的 `originTurnOf` 在每批工具调用开始时算；叠进来的人从下一批起算，已执行的不追溯。执行守卫按它裁决（见 [api-authority](./api-authority.md#守卫流程-门槛、确认与出卡)）。不在入站回合里的调用方填它自己的身份：编排填运行身份，mcp-server 填 `mcp:mcp-client`，没有身份的填一个无主体（`{ platform, userId: '' }`）。`userId` 只在这一轮各条输入的发言者相同时有；续做的一轮没有发言者时取发起它的那一轮的，工具眼里是发起它的人在调。
+`people` 是这一轮的人，与 `platform`、`userId` 解耦，不带等级。agent 按 api-authority 的 `originTurnOf` 在每批工具调用开始时拼；叠进来的人从下一批起带上，已执行的不追溯。执行守卫每次判时按名单里各人此刻的等级与权限组裁决（见 [api-authority](./api-authority.md#守卫流程-门槛、确认与出卡)）。不在入站回合里的调用方填它代谁执行的名单：编排填运行身份的名单，mcp-server 填 `[{ platform: 'mcp', userId: 'mcp-client' }]`，没有人的填空列表。`userId` 只在这一轮各条输入的发言者相同时有；续做的一轮没有发言者时取发起它的那一轮的，工具眼里是发起它的人在调。
 
 `approveFor(judgments)` 给声明了 `scoped` 的工具用：处理函数在取之前调一次，交这次要取的全部目标各自的判定（api-authority 的 `Judgment`，第一方由会话管理的 `takeFrom` 给；不取别的会话的东西的交空列表）。执行器连同这次调用交给执行守卫判门槛、确认与出卡（见 [api-authority](./api-authority.md#守卫流程-门槛、确认与出卡)），过了回 `{ ok: true }`，过不了回它的原因。调用不在回合里的（编排、mcp-server）同样经守卫。守卫不在时判定里有拒的照样回第一个拒的原因，其余按声明判，同其余工具在处理函数之前的那一道：门槛高于默认等级或要确认的拒绝，范围内门槛不看。执行器在处理函数之前不过守卫，声明了的处理函数要在取之前调它。第一方声明了的有：`session_get_history` 与 `onebot_get_session_history`（都经会话历史服务的 `getHistory`，它交目标会话的判定）、`onebot_get_msg`、`onebot_get_forward_msg`、`onebot_recall_self`、`send_attachment`、`analyze_image`，以及按条过滤的 `recent_messages` 与 `memory_recall`（交空列表，按范围内门槛过守卫，范围外的记录另按普通门槛经权限服务的 `authorize` 判）。直接调处理函数的调用方要给一份。
 
@@ -138,7 +138,7 @@ type ToolCallRequest = Omit<ToolCallContext, 'approveFor' | 'escape'>;
 
 - 只有 plugin-agent 的工具循环填写它，`source` 取那条入站消息的 `IncomingMessage.source`：真人消息为 `undefined`，定时任务、闲置触发、宿主通知等内部注入为注入方标识。
 - workflow 的 tool 节点、mcp-server 等自己构造上下文的调用方不填，`inbound` 缺省。
-- 需要「真人当面发起」判据的工具，应把 `inbound` 缺省当作不满足，并拒绝 `inbound.source` 非空的调用。只看授权身份分不出来：定时任务注入的回合的授权身份是创建者。
+- 需要「真人当面发起」判据的工具，应把 `inbound` 缺省当作不满足，并拒绝 `inbound.source` 非空的调用。只看这一轮的人分不出来：定时任务注入的回合的人是建它那一轮的人。
 
 `inbound.messageId` 是这一轮最近一条输入的平台消息 id（`IncomingMessage.messageId`，平台适配器填写，没有的不带）。转到后台的调用结束时，执行器把它写进结束通知的 `hostNotice.replyTo`，她回复通知时引用这条消息。
 

@@ -160,7 +160,7 @@ function registerSystemToolset(caps: Caps): void {
     reach: caps.reach.use,
     proc: caps.process.use,
     sandbox: caps.sandbox,
-    isOwner: who => caps.authority.present && caps.authority.use.isOwner(who.platform, who.userId),
+    isOwner: people => caps.authority.present && caps.authority.use.meetsLevel(people, 'owner'),
   });
 
   logger.use.info('机器交互工具插件已启动');

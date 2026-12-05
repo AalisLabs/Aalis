@@ -4,13 +4,14 @@
 // 通过 @aalis/api-storage 写入 storage URI（默认 data:/workflow-runs.json）。
 // 仍维持 write-on-end 整体重写策略；写入串行化避免覆盖。
 // 文件形状：{ runs: [...], onceFired: { <workflowId>: <firedAt> },
-//           definers: { <workflowId>: { platform, userId, sha256 } } }。
+//           definers: { <workflowId>: { people: ['平台:账号', …], sha256 } } }。
 // ============================================================
 
-import type { UserIdentity } from '@aalis/api-authority';
+import type { TurnPeople, UserIdentity } from '@aalis/api-authority';
 import { isStorageNotFound, type StorageService } from '@aalis/api-storage';
 import type { WorkflowRun } from '@aalis/api-workflow';
 import type { Logger } from '@aalis/core';
+import { identityKey, parseIdentityKey } from '@aalis/schema-message';
 import { t } from './texts.js';
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -34,10 +35,10 @@ export class RunStore {
   /** once 触发记录：workflowId → 首次触发时刻（ms）。与运行历史同文件，重启后读回即不再触发 */
   private onceFired: Record<string, number> = {};
   /**
-   * 定义者记录：workflowId → 定义者与写进定义文件的那份文本的哈希。不放进定义文件：工作区能被别的工具写，写在文件里的
-   * 定义者伪造得出来。与运行历史同文件，读不出时没有定义者
+   * 定义者记录：workflowId → 定义的那一轮的人与写进定义文件的那份文本的哈希。不放进定义文件：工作区能被别的工具写，写在
+   * 文件里的定义者伪造得出来。与运行历史同文件，读不出时没有定义者
    */
-  private definers: Record<string, UserIdentity & { sha256: string }> = {};
+  private definers: Record<string, { people: TurnPeople; sha256: string }> = {};
   private writeChain: Promise<void> = Promise.resolve();
   /**
    * init 读失败且不是「文件不存在」（读错误、解析失败、结构不对）：写的是整份快照，
@@ -93,9 +94,14 @@ export class RunStore {
       for (const [id, at] of Object.entries(onceFired)) {
         if (typeof at === 'number') this.onceFired[id] = at;
       }
+      // 名单有一项拆不开的整条不认：丢掉那一项会把定义者变成别人
       for (const [id, entry] of Object.entries(definers)) {
-        if (isObject(entry) && filled(entry.platform) && filled(entry.userId) && filled(entry.sha256)) {
-          this.definers[id] = { platform: entry.platform, userId: entry.userId, sha256: entry.sha256 };
+        if (!isObject(entry) || !filled(entry.sha256) || !Array.isArray(entry.people)) continue;
+        const people = entry.people.map(key => (typeof key === 'string' ? parseIdentityKey(key) : undefined));
+        if (
+          people.every((who): who is UserIdentity => who !== undefined && filled(who.platform) && filled(who.userId))
+        ) {
+          this.definers[id] = { people, sha256: entry.sha256 };
         }
       }
     } catch (err) {
@@ -116,7 +122,13 @@ export class RunStore {
 
   private flush(): void {
     if (this.loadFailed) return; // init 时已 warn 过
-    const payload = JSON.stringify({ runs: this.runs, onceFired: this.onceFired, definers: this.definers }, null, 2);
+    const definers = Object.fromEntries(
+      Object.entries(this.definers).map(([id, { people, sha256 }]) => [
+        id,
+        { people: people.map(who => identityKey(who.platform, who.userId)), sha256 },
+      ]),
+    );
+    const payload = JSON.stringify({ runs: this.runs, onceFired: this.onceFired, definers }, null, 2);
     this.writeChain = this.writeChain
       .then(() => this.storage.writeFile(this.fileUri, payload))
       .then(
@@ -154,16 +166,16 @@ export class RunStore {
     this.flush();
   }
 
-  /** 定义文件这份文本的定义者：记录里的哈希对得上才有，手写的、被改过的与没有记录的都没有 */
-  definerOf(workflowId: string, sha256: string): UserIdentity | undefined {
+  /** 定义文件这份文本的定义者：记录里的哈希对得上才有，手写的、被改过的与没有记录的都没有（空名单） */
+  definerOf(workflowId: string, sha256: string): TurnPeople {
     const entry = this.definers[workflowId];
-    return entry?.sha256 === sha256 ? { platform: entry.platform, userId: entry.userId } : undefined;
+    return entry?.sha256 === sha256 ? entry.people : [];
   }
 
-  /** 记下写进定义文件的这份文本的定义者；匿名定义的清掉这一条，不留覆盖之前的定义者 */
-  recordDefiner(workflowId: string, definer: UserIdentity | undefined, sha256: string): void {
-    if (!definer && !this.definers[workflowId]) return;
-    if (definer) this.definers[workflowId] = { platform: definer.platform, userId: definer.userId, sha256 };
+  /** 记下写进定义文件的这份文本的定义者；匿名（空名单）定义的清掉这一条，不留覆盖之前的定义者 */
+  recordDefiner(workflowId: string, definer: TurnPeople, sha256: string): void {
+    if (definer.length === 0 && !this.definers[workflowId]) return;
+    if (definer.length > 0) this.definers[workflowId] = { people: definer, sha256 };
     else delete this.definers[workflowId];
     this.flush();
   }

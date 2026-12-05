@@ -86,7 +86,7 @@ describe('上限：不看这一轮是谁', () => {
     sessionId,
     platform: 'onebot',
     userId,
-    actor: { platform: 'onebot', userId },
+    people: [{ platform: 'onebot', userId }],
     inbound: {},
   });
 
@@ -97,10 +97,10 @@ describe('上限：不看这一轮是谁', () => {
     expect(await exec(handTurn(GROUP, MEMBER)), '群成员').toBe('sandbox');
     expect(await exec(handTurn(MEMBER_DM, MEMBER)), '别人私聊里的对方').toBe('sandbox');
     expect(
-      await exec({ sessionId: webui, platform: 'webui', actor: OWNER_TURN, inbound: { source: 'scheduler' } }),
+      await exec({ sessionId: webui, platform: 'webui', people: [OWNER_TURN], inbound: { source: 'scheduler' } }),
       'owner 建的定时任务',
     ).toBe('sandbox');
-    expect(await exec({ sessionId: webui, platform: 'mcp', actor: OWNER_TURN }), '没有回合的调用').toBe('sandbox');
+    expect(await exec({ sessionId: webui, platform: 'mcp', people: [OWNER_TURN] }), '没有回合的调用').toBe('sandbox');
   });
 
   it('群里的一轮：主目录是这个群的窗口文件夹，工作区档可写', async () => {
@@ -354,7 +354,7 @@ describe('主目录、附加目录与档位', () => {
       sessionId: OWNER_DM,
       platform: 'onebot',
       userId: OWNER_QQ,
-      actor: { platform: 'onebot', userId: OWNER_QQ },
+      people: [{ platform: 'onebot', userId: OWNER_QQ }],
       inbound: {},
     });
     const dmHome = join(paths.places, 'onebot', 'private', OWNER_QQ);
@@ -583,7 +583,7 @@ describe('子任务', () => {
     return originTurnOf([message]);
   };
   /** owner 在 WebUI 亲手那一轮 */
-  const OWNER_HAND: FromTurn = { platform: 'webui', userId: 'console', actor: OWNER_TURN };
+  const OWNER_HAND: FromTurn = { platform: 'webui', userId: 'console', people: [OWNER_TURN] };
 
   it('子任务与父会话同一个主目录，写自己的临时区；子任务里转后台的调用的续做一样', async () => {
     const { host, paths, sm, svc, webui } = await start();
@@ -600,13 +600,13 @@ describe('子任务', () => {
       sessionId: child,
       platform: 'webui',
       userId: `parent:${webui}`,
-      actor: OWNER_TURN,
+      people: [OWNER_TURN],
       inbound: {
         source: 'bg:bg_1',
         fromTurn: {
           platform: 'webui',
           userId: `parent:${webui}`,
-          actor: OWNER_TURN,
+          people: [OWNER_TURN],
           source: 'subtask',
           fromTurn: OWNER_HAND,
         },

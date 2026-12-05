@@ -20,12 +20,9 @@ export default defineLocale<Source>()({
   platformLabel: 'Target platform',
   platformDescription:
     'Platform identifier of task messages (such as internal, webui, onebot). Only used for message routing.',
-  actorPlatformLabel: 'Run-as identity: platform',
-  actorPlatformDescription:
-    'Whose identity the task runs as: the platform of that identity. Fill it in together with “Run-as identity: user ID”; with neither, the task runs as the owner; with only one, the task is not loaded.',
-  actorUserIdLabel: 'Run-as identity: user ID',
-  actorUserIdDescription:
-    'Whose identity the task runs as: the user ID of that identity. Fill it in together with “Run-as identity: platform”; with neither, the task runs as the owner; with only one, the task is not loaded.',
+  peopleLabel: 'Run-as identity',
+  peopleDescription:
+    'Whose identity the task runs as: write each entry as “platform:user ID”, such as onebot:10001; with several people, every one of them must be permitted. Leave it out to run as the owner; an empty list runs anonymously; if any entry is malformed, the task is not loaded.',
   contentLabel: 'Message content',
   contentDescription: 'The instruction or prompt sent to the agent.',
   enabledLabel: 'Enabled',
@@ -110,9 +107,9 @@ export default defineLocale<Source>()({
   targetDeletedTitle: 'The target session of scheduled task “{name}” has been deleted, so it will not run',
   targetDeletedDetail:
     "Session {sessionId} has been deleted and will not come back. Change this task's target session in the configuration file; it takes effect once saved.",
-  halfActorTitle: 'Scheduled task “{name}” was not loaded: only half of the run-as identity is filled in',
-  halfActorDetail:
-    "In the configuration file, write this task's actorPlatform and actorUserId as a pair, or delete both (to run as the owner); it takes effect once saved.",
+  badPeopleTitle: 'Scheduled task “{name}” was not loaded: its run-as identity is malformed',
+  badPeopleDetail:
+    "In the configuration file, write each entry of this task's people as “platform:user ID” (neither part empty), or delete people (to run as the owner); it takes effect once saved.",
   fromConfig: 'Task “{name}” comes from the configuration file; change it there',
   disposed: 'The scheduler service has been closed, so task {name} was not accepted',
   targetRetired: 'Session {sessionId} has been deleted and will not come back: choose another target session',

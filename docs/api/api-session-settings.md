@@ -151,7 +151,7 @@ interface SessionFieldReader<S> {
 | `rows(target)` | 一组行：会话的（只列适用于它的项）、一层的（只列这一层可写的项），或在一个场所新建的根会话的（`{ newSession: { place }, at? }`：会话还没建，按它建好之后会走的链解析，入口平台由调用方在 `at` 里给，没有本会话这一层的值），各带这一处自己的原样值、解析到这一处为止的生效值与来源，没设的另带 actual |
 | `update(target, item)` | 写一项，`null` 即删掉这一处（全局层是恢复默认，其余层是恢复继承）。全部写入校验都在这里，不判门槛，不合的抛 `SessionSettingsError`。写宿主文档的几层先改内存里的文档再落盘，落盘失败时带回 `saveError`、不撤回 |
 | `childMetadata(parentId, at?)` | 建子会话时并进 `createChildSession` 的 metadata 的一段：父会话此刻每一项适用于子会话（`appliesIn(spec, 'task')`、不是只能设到场所的）的生效值，没有值的取 actual；父会话自己那一层里此刻没登记的实例的条目原样带上 |
-| `setAs(identity, sessionId, item, text)` | 以 identity 的身份写一个会话本会话层的一项，与 `/session.set` 不带 `--at` 是同一份实现（认项、文字读法、门槛、回执）。写成与否都回一句回执 |
+| `setAs(people, sessionId, item, text)` | 以这一轮的人 `people`（名单，名单里人人都过门槛才写）写一个会话本会话层的一项，与 `/session.set` 不带 `--at` 是同一份实现（认项、文字读法、门槛、回执）。写成与否都回一句回执 |
 
 提供者的 `register` 与 `chain` 只由读取器经 `fields()` 调，不交给持有管理面的插件：它们不能以别的实例 id 登记伪造的字段。
 

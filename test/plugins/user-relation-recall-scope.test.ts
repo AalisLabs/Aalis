@@ -321,7 +321,7 @@ async function relationCommands(sessions: Record<string, Record<string, unknown>
         sessionId: CUR,
         platform: 'onebot',
         userId: 'u9',
-        actor: { platform: 'onebot', userId: 'u9' },
+        people: [{ platform: 'onebot', userId: 'u9' }],
         args,
         raw: '',
       }),

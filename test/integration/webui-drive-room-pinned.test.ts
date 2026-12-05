@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { authority, type UserIdentity } from '../../packages/api-authority/src/index.js';
+import { authority } from '../../packages/api-authority/src/index.js';
 import { commands as commandsService } from '../../packages/api-commands/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
@@ -80,7 +80,6 @@ async function loadStack() {
     ownerOn: () => undefined,
     authorize: () => null,
     meetsLevel: () => true,
-    turnActorOf: ([first]: readonly UserIdentity[]) => first,
   } as never);
   app.bind({ provide }).provide.use(storage, memoryStorage(new Map()));
   const recorder: ChatModelRequest[] = [];
@@ -164,7 +163,7 @@ describe('WebUI 驱动 IM 房间按出生平台选档', () => {
       sessionId: GROUP,
       platform: 'webui',
       userId: 'console',
-      actor: { platform: 'webui', userId: 'console' },
+      people: [{ platform: 'webui', userId: 'console' }],
       args: [],
       raw: '',
     };
@@ -183,7 +182,7 @@ describe('WebUI 驱动 IM 房间按出生平台选档', () => {
       sessionId: PRIVATE,
       platform: 'webui',
       userId: 'console',
-      actor: { platform: 'webui', userId: 'console' },
+      people: [{ platform: 'webui', userId: 'console' }],
       args: [],
       raw: '',
     };

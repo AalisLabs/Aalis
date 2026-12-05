@@ -54,7 +54,7 @@ describe('指令执行途中被中止', () => {
       sessionId: 'zz-session',
       platform: 'test',
       userId: 'zz-user',
-      actor: { platform: 'test', userId: 'zz-user' },
+      people: [{ platform: 'test', userId: 'zz-user' }],
       sessionType: 'private',
     });
     await expect.poll(() => running).toBe(true);

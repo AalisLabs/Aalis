@@ -149,7 +149,7 @@ export function isAddressed(
 // ----- 放行与吞掉 -----
 
 /**
- * 放行收尾：写 triggerType，点名为 immediate，否则为 interval。点名只决定她回不回与触发类型，不动授权身份：被频率触发挑中的
+ * 放行收尾：写 triggerType，点名为 immediate，否则为 interval。点名只决定她回不回与触发类型，不动这一轮的人：被频率触发挑中的
  * 那句话照旧按说它的人算
  */
 export function markTriggered(message: IncomingMessage, addressed: boolean): void {

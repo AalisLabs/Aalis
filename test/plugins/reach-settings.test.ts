@@ -77,7 +77,7 @@ async function start() {
         .map(row => [row.key, row]),
     );
   /**
-   * 以 who 为授权身份在 sessionId 里执行一行指令，回复取渲染后的文字。物理发言者缺省就是 who；注入的指令没有物理发言者，
+   * 以 who 为这一轮的人在 sessionId 里执行一行指令，回复取渲染后的文字。物理发言者缺省就是 who；注入的指令没有物理发言者，
    * 给 null
    */
   const run = async (
@@ -93,7 +93,7 @@ async function start() {
         sessionId,
         platform: speaker?.platform ?? who.platform,
         userId: speaker?.userId,
-        actor: who,
+        people: [who],
         args: parsed.args,
         raw: parsed.raw,
       }),
@@ -205,7 +205,7 @@ describe('三项设置', () => {
       ['onBoundary', 'ask'],
       ['commandNetwork', 'off'],
     ]) {
-      const receipt = await admin().setAs(OWNER_TURN, child, `${REACH}/${key}`, value as string);
+      const receipt = await admin().setAs([OWNER_TURN], child, `${REACH}/${key}`, value as string);
       expect(receipt.ok, key).toBe(false);
     }
     const cred = await svc.forCall(ownerTurn(child));
@@ -225,7 +225,7 @@ describe('/mode', () => {
 
   it('owner 在群里敲 /mode readonly：改的是这个群会话自己那一层，场所与全局不变，凭据随之', async () => {
     const { svc, run, rowsOf } = await start();
-    const cred = await svc.forCall({ sessionId: GROUP, ...OWNER_IM, actor: OWNER_IM, inbound: {} });
+    const cred = await svc.forCall({ sessionId: GROUP, ...OWNER_IM, people: [OWNER_IM], inbound: {} });
     const inHome = join(cred.home ?? '', 'x.txt');
     expect(await cred.allows('write', inHome)).toBe(true);
     await run(OWNER_IM, GROUP, 'mode readonly');
@@ -235,7 +235,7 @@ describe('/mode', () => {
     expect(await cred.allows('write', inHome)).toBe(false);
   });
 
-  it('owner 建的定时任务注入的 /mode readonly（没有物理发言者）按授权身份改：群会话那一层改成只读', async () => {
+  it('owner 建的定时任务注入的 /mode readonly（没有物理发言者）按这一轮的人改：群会话那一层改成只读', async () => {
     const { run, rowsOf } = await start();
     await run(OWNER_IM, GROUP, 'mode readonly', null);
     expect(rowsOf({ sessionId: GROUP }).tier?.value).toBe('readonly');

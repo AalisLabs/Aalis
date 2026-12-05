@@ -3,7 +3,7 @@
 // 本包提供工具系统的全部"非实现"契约：
 // - LLM 函数声明协议类型（ToolDefinition / ToolFunction）
 // - 工具/分组数据结构（RegisteredTool / ToolGroupInfo / ToolSummary），可转后台的执行器参数名（takenBackgroundParams）
-// - 工具调用上下文（ToolCallContext，调用方交的是 ToolCallRequest）—— 平台/会话语义与这一轮的授权身份
+// - 工具调用上下文（ToolCallContext，调用方交的是 ToolCallRequest）—— 平台/会话语义与这一轮的人
 // - 工具执行通知（ToolExecuteMessage）与执行中的流式输出（ToolOutputMessage）
 // - 工具结果的结局（toolFailed、integerIn）
 // - 服务接口（ToolService）
@@ -14,14 +14,7 @@
 // 注：`ToolCall`（assistant 消息携带的调用载荷）位于 @aalis/schema-message，
 // 与 Message 同源同生命周期。本包不依赖 message-api（双向解耦）。
 
-import type {
-  ExecutionGuard,
-  InboundTurn,
-  Judgment,
-  OperationPolicy,
-  UserIdentity,
-  Verdict,
-} from '@aalis/api-authority';
+import type { ExecutionGuard, InboundTurn, Judgment, OperationPolicy, TurnPeople, Verdict } from '@aalis/api-authority';
 import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）
 import { defineService } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
@@ -52,16 +45,16 @@ export interface ToolCallContext {
   sessionId: string;
   /**
    * 物理发言者（会话语义）：这一轮各条输入的发言者相同时是他，不同时没有；续做的一轮没有发言者时取发起它的那一轮的（工具眼里
-   * 是发起它的人在调）。授权身份见 actor
+   * 是发起它的人在调）。这一轮的人见 people
    */
   userId?: string;
-  /** 会话所属平台（路由/分流语义；授权身份见 actor） */
+  /** 会话所属平台（路由/分流语义；这一轮的人见 people） */
   platform?: string;
   /**
-   * 授权身份（与 platform/userId 解耦）：agent 在每批工具调用开始时按 api-authority 的 originTurnOf 算，权限守卫按它裁决；不在
-   * 入站回合里的调用方填它自己的身份（编排的运行身份、MCP 服务端的客户端），没有身份的填一个无主体（账号为空串）
+   * 这一轮的人（与 platform/userId 解耦）：agent 在每批工具调用开始时按 api-authority 的 originTurnOf 拼，权限守卫每次判时按名单里
+   * 各人此刻的等级与权限组裁决；不在入站回合里的调用方填它代谁执行的名单（编排的运行身份、MCP 服务端的客户端），没有人的填空名单
    */
-  actor: UserIdentity;
+  people: TurnPeople;
   /** 当前平台启用的工具分组（供 search_tools 等工具过滤用） */
   enabledGroups?: string[];
   /**

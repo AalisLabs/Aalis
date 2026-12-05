@@ -337,7 +337,7 @@ async function setup({
           result,
           toolCallContext: {
             sessionId,
-            actor: { platform: 'webui', userId: 'console' },
+            people: [{ platform: 'webui', userId: 'console' }],
             turnId,
             callId,
             signal,
@@ -1090,7 +1090,7 @@ describe('条目', () => {
         result: '{"ok":true}',
         toolCallContext: {
           sessionId: ROOM,
-          actor: { platform: 'onebot', userId: '30001' },
+          people: [{ platform: 'onebot', userId: '30001' }],
           turnId: t.turnId,
           callId,
         },
@@ -2587,7 +2587,7 @@ describe('输入与回合', () => {
         result: 'a',
         toolCallContext: {
           sessionId: ROOM,
-          actor: { platform: 'webui', userId: 'console' },
+          people: [{ platform: 'webui', userId: 'console' }],
           turnId: t.turnId,
           callId: 'call-a',
           signal: stop.signal,
@@ -3459,7 +3459,7 @@ describe('回合控制', () => {
     await c.call('turn/rewind', { sessionId: s.id, turnId: 't-3', scope: 'code-and-chat' });
     await c.call('turn/rewind/undo', { sessionId: s.id, turnId: 't-2' });
     expect(rewindCredentials).toEqual([undefined, credential, credential, credential]);
-    const call = { sessionId: s.id, platform: 'webui', actor: { platform: 'webui', userId: 'console' } };
+    const call = { sessionId: s.id, platform: 'webui', people: [{ platform: 'webui', userId: 'console' }] };
     expect(issued).toEqual([call, call, call]);
   });
 
@@ -4265,7 +4265,7 @@ describe('接 agent 与网关', () => {
           sessionId: ctx.sessionId,
           turnId: ctx.turnId,
           callId: ctx.callId,
-          origin: { actor: { platform: 'webui', userId: 'console' } },
+          people: [{ platform: 'webui', userId: 'console' }],
           tool: PROBE,
           args: { q: 1 },
           rule: '<规则>',

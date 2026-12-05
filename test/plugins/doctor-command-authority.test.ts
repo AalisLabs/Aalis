@@ -51,7 +51,7 @@ const input = (userId: string): ExecutionInput => ({
   sessionId: `onebot:group:${userId}`,
   platform: 'onebot',
   userId,
-  actor: { platform: 'onebot', userId },
+  people: [{ platform: 'onebot', userId }],
   sessionType: 'group',
 });
 

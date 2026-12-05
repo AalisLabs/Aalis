@@ -484,14 +484,20 @@ const REMOVED: Array<[string, string]> = [
     'pluginSnapshots',
     '判缺另造插件快照的入口：unmetDependencies 直接收插件状态与 servicesBySeat，有没有提供者与往下追根读同一份服务登记',
   ],
-  ['actingIdentity', '从一轮的几个参与者里取单一授权身份的帮手：调用上下文只有一个授权身份 actor'],
   [
-    'sameParticipant',
-    '判是不是同一个参与者的帮手：一轮的授权身份只有一个，由权限服务的 turnActorOf 从各条输入的授权身份取',
+    'actingIdentity',
+    '从一轮的几个参与者里取单一身份的帮手：调用上下文带这一轮的人（people），要一个具体的人时用 onePerson',
   ],
+  ['sameParticipant', '判是不是同一个参与者的帮手：要一个具体的人时用 onePerson（名单恰好一个人时是他）'],
   ['nobodyCan', '一轮里几个参与者都做不了时的拒绝语'],
-  ['参与者审批', '一轮里有人做不了时由做得了的人批的审批：一轮的授权身份只有一个，做不了即拒'],
-  ['逐动作审批', '一轮里有人做不了时由做得了的人批的审批：一轮的授权身份只有一个，做不了即拒'],
+  ['参与者审批', '按参与者分别出的审批：一轮的人整体判，有人不够时整轮出一张够门槛的人能批的卡'],
+  ['逐动作审批', '按参与者分别出的审批：一轮的人整体判，有人不够时整轮出一张够门槛的人能批的卡'],
+  ['turnActorOf', '权限服务把一轮折成单一授权身份的方法：一轮带的是这一轮的人（people），等级与权限组每次现查'],
+  ['actorOf', '取一条输入的授权身份：改为 api-authority 的 peopleOf，取这条输入代表的人'],
+  ['selfInitiatedActor', '没有人的注入回填的无主体身份：没有人的注入写空名单 people: []'],
+  ['actorPlatform', '定时任务的执行身份字段：换成 people（平台:账号 的列表）'],
+  ['actorUserId', '定时任务的执行身份字段：换成 people（平台:账号 的列表）'],
+  ['noCardSeveral', '几个人同在的一轮出不了要 owner 确认的卡的拒绝语：几个人同轮照样出卡，只有 owner 能批'],
   ['session:compressing', '压缩进度的专门事件，并进会话里的一步（session:step）'],
   ['scheduler:job:error', '定时任务执行失败的事件：投递是发出即走、事件派发从不抛错，它从来发不出来'],
   ['lightestThinking', '模型最浅的一档：后台调用改带模型的后台调用档位（ThinkingLevels.background），由实例配置'],
@@ -637,6 +643,15 @@ const REMOVED_IN_PACKAGE: Array<[string, string, string]> = [
   ['plugin-session-server', 'sessionDefaults', '写路径不带子会话默认值：新界面没有编辑它的地方'],
   ['plugin-user-profile', "'instruct", 'user-profile 查看与增删第三方行为指令的 /instruct 指令族'],
   ['plugin-user-profile', 'api-authority', 'user-profile 只为判第三方行为指令的发言人等级而用的权限服务'],
+  // 一轮只认一个授权身份的字段 actor：契约里换成这一轮的人 people。常见的词（审批对象的 origin.actor 在会话协议里照旧），
+  // 只在换掉它的五个契约包里查
+  ...['api-authority', 'api-tools', 'api-commands', 'schema-message', 'api-agent'].map(
+    (pkg): [string, string, string] => [
+      pkg,
+      'actor',
+      '一轮的授权身份：换成这一轮的人 people（名单），等级与权限组每次现查',
+    ],
+  ),
   // 常见的词，只在压缩的契约与实现里查
   ['api-memory', 'keepRecent', '压缩保留最近若干条原文，由全量压缩取代'],
   ['plugin-memory-summary', 'keepRecent', '压缩保留最近若干条原文，由全量压缩取代'],

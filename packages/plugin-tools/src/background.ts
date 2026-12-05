@@ -166,8 +166,8 @@ interface Call {
 }
 
 /**
- * 结束通知带着的发起它的那一轮（结束通知开的那一轮与它同一类别、授权身份是它的 actor，平台同它）与回复时引用哪条消息：发起
- * 它那次调用上下文的快照，会话取任务的。只在本次运行里有，不落盘：读回的任务不通知
+ * 结束通知带着的发起它的那一轮（结束通知开的那一轮与它同一类别、这一轮的人是它的名单，到那时现查，平台同它）与回复时引用
+ * 哪条消息：发起它那次调用上下文的快照，会话取任务的。只在本次运行里有，不落盘：读回的任务不通知
  */
 interface NoticeTarget {
   fromTurn: FromTurn;
@@ -580,7 +580,7 @@ export class BackgroundTasks implements BackgroundTaskService {
         ...(lastAt !== undefined ? { lastOutputAt: lastAt } : {}),
       },
       output: call.output,
-      // 发起它的那一轮就是这次调用所在那一轮：平台、发言者、这次调用的授权身份、来源，以及那一轮自己的 fromTurn
+      // 发起它的那一轮就是这次调用所在那一轮：平台、发言者、这一轮的人、来源，以及那一轮自己的 fromTurn
       ...(chained
         ? {}
         : {
@@ -588,7 +588,7 @@ export class BackgroundTasks implements BackgroundTaskService {
               fromTurn: {
                 platform: ctx.platform ?? 'unknown',
                 userId: ctx.userId,
-                actor: ctx.actor,
+                people: ctx.people,
                 source: ctx.inbound?.source,
                 fromTurn: ctx.inbound?.fromTurn,
               },

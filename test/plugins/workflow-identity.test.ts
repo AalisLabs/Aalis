@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type ApprovalRequest, approvals } from '../../packages/api-approval/src/index.js';
-import type { OperationPolicy, UserIdentity } from '../../packages/api-authority/src/index.js';
+import { authority, type OperationPolicy, type UserIdentity } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { reach } from '../../packages/api-reach/src/index.js';
 import { tools as toolsService } from '../../packages/api-tools/src/index.js';
@@ -15,7 +15,6 @@ import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import workflowPlugin from '../../packages/plugin-workflow/src/index.js';
-import { selfInitiatedActor } from '../../packages/schema-message/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -24,16 +23,15 @@ import { passingReach } from '../fixtures/reach.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 
 // ════════════════════════════════════════════════════════════
-// 编排的运行身份取定义者与调用者里不是 owner 的一方。定义者由本插件自己的入口记下（workflow_define 取调用者的授权身份，
-// 工作流页取登录的 owner），经服务的 defineWorkflow 定义的没有定义者；覆盖即换成覆盖者，记在运行历史文件的记录里、连同
-// 定义文件文本的哈希；定时与事件触发以定义者作调用者，工作流页「立即运行」的调用者是登录的 owner。手写的、文件被改过的、
-// 记录读不出的没有定义者，按匿名。
-// 权限服务不在时判不出 owner，调用者与定义者不是同一身份的按匿名。
-// 真 storage-local、真工具注册表与权限插件：zz_whoami 记下每次执行时的授权身份；zz_owner_only 的门槛只有 owner，运行身份
-// 不是 owner 的被拒。workflow_define、workflow_run、workflow_remove 只有 owner、要确认（与别的替 owner 做事的操作同一规则），
-// 覆盖里关掉了它们的确认：owner 的一轮定义、调用与删除不问；别人的一轮门槛不够、做不了，经工具调用时调用者因此总是 owner，
-// 调用者不是 owner 的只有经编排服务 runWorkflow 调用的。没有审批服务，要确认的一律拒；要审批的用例另装审批替身：记下请求，
-// 一律由 OWNER 批准。
+// 编排的运行身份（一份名单）取定义者与调用者里不全是 owner 的一方：调用者名单全是 owner 的账号时取定义者，否则取调用者。
+// 定义者由本插件自己的入口记下（workflow_define 取这次调用那一轮的人，工作流页取登录的 owner），经服务的 defineWorkflow 定义的
+// 没有定义者；覆盖即换成覆盖者，记在运行历史文件的记录里、连同定义文件文本的哈希；定时与事件触发以定义者作调用者，工作流页
+// 「立即运行」的调用者是登录的 owner。手写的、文件被改过的、记录读不出的没有定义者，按匿名（空名单）。
+// 权限服务不在时判不出 owner，调用者与定义者两份名单不是逐项相同的按匿名。
+// 真 storage-local、真工具注册表与权限插件：zz_whoami 记下每次执行时的名单；zz_owner_only 的门槛只有 owner，运行身份
+// 不全是 owner 的被拒。workflow_define、workflow_run、workflow_remove 只有 owner、要确认（与别的替 owner 做事的操作同一规则），
+// 覆盖里关掉了它们的确认：owner 的一轮定义、调用与删除不问；别人的一轮门槛不够，没有审批服务时做不了。要审批的用例另装审批
+// 替身：记下请求，一律由 OWNER 批准，几个人的一轮经它批过之后调用者就是这几个人。
 // ════════════════════════════════════════════════════════════
 
 const OWNER = { platform: 'onebot', userId: '99999' };
@@ -59,8 +57,8 @@ const ON_PING = yamlOf('  type: event\n  event: zz:ping');
 let base: string;
 let apps: App[];
 let hosts: PageHost[];
-/** 每次执行 zz_whoami 时的运行身份（工具调用上下文的 actor，undefined 即匿名） */
-let actors: Array<UserIdentity | undefined>;
+/** 每次执行 zz_whoami 时的运行身份（工具调用上下文的 people，空名单即匿名） */
+let actors: Array<readonly UserIdentity[]>;
 /** zz_owner_only 真正执行的次数 */
 let ownerOnlyRuns: number;
 
@@ -126,7 +124,7 @@ async function boot({
     policy: { level: 0, confirm: false },
     definition: probe('zz_whoami'),
     handler: async (_args, ctx) => {
-      actors.push(ctx.actor.userId ? ctx.actor : undefined);
+      actors.push(ctx.people);
       return 'ok';
     },
   });
@@ -146,17 +144,22 @@ async function boot({
     if (state !== 'active') throw new Error(`${p.name} 未激活（state=${state}）`);
   }
   const svc = host.services.use.get(workflow) as WorkflowService;
-  /** 以某人的身份在他亲手发起的一轮里调一个工具（授权身份缺省即物理发言者），结果按 JSON 读 */
-  const tool = async (name: string, args: Record<string, unknown>, who: UserIdentity, actor: UserIdentity = who) =>
+  /** 以某人的身份在他亲手发起的一轮里调一个工具（这一轮的人缺省即物理发言者），结果按 JSON 读 */
+  const tool = async (
+    name: string,
+    args: Record<string, unknown>,
+    who: UserIdentity,
+    people: readonly UserIdentity[] = [who],
+  ) =>
     JSON.parse(
-      (await host.tools.use.execute(name, args, { sessionId: 'internal', ...who, actor, inbound: {} })).content,
+      (await host.tools.use.execute(name, args, { sessionId: 'internal', ...who, people, inbound: {} })).content,
     );
   /** 调工作流页的一个动作：不是 200 就失败 */
   const act = async (action: string, body: Record<string, unknown>) => {
     const reply = await pages.act('workflows', action, body);
     expect(reply.status, JSON.stringify(reply.body)).toBe(200);
   };
-  return { app, svc, tool, act, events: host.events.use };
+  return { app, svc, tool, act, events: host.events.use, host };
 }
 
 beforeEach(() => {
@@ -175,28 +178,28 @@ afterEach(async () => {
   rmSync(base, { recursive: true, force: true });
 });
 
-describe('编排的运行身份：定义者与调用者里不是 owner 的一方', () => {
+describe('编排的运行身份：定义者与调用者里不全是 owner 的一方', () => {
   it('定义者后来不是 owner 了：owner 经 workflow_run 调用按他执行，只有 owner 的一步被拒', async () => {
     const first = await boot({ owners: [OWNER, MEMBER] });
     expect((await first.tool('workflow_define', { yaml: MANUAL }, OWNER)).ok).toBe(true);
     await first.tool('workflow_run', { id: ID }, OWNER);
-    expect(actors, '对照：owner 定义、owner 调用按 owner 执行').toEqual([OWNER]);
+    expect(actors, '对照：owner 定义、owner 调用按 owner 执行').toEqual([[OWNER]]);
     expect(ownerOnlyRuns).toBe(1);
     expect((await first.tool('workflow_define', { yaml: MANUAL }, MEMBER)).ok).toBe(true);
     await first.app.stop();
 
     const second = await boot();
     await second.tool('workflow_run', { id: ID }, OWNER);
-    expect(actors).toEqual([OWNER, MEMBER]);
+    expect(actors).toEqual([[OWNER], [MEMBER]]);
     expect(ownerOnlyRuns, '按他执行过不了只有 owner 的门槛').toBe(1);
   });
 
   it('经编排服务调用 owner 定义的编排：调用者是成员的按成员执行，不传调用者的按匿名，借不到定义者的身份', async () => {
     const s = await boot();
     await s.tool('workflow_define', { yaml: MANUAL }, OWNER);
-    await s.svc.runWorkflow(ID, {}, 'manual', MEMBER);
+    await s.svc.runWorkflow(ID, {}, 'manual', { people: [MEMBER] });
     await s.svc.runWorkflow(ID);
-    expect(actors).toEqual([MEMBER, undefined]);
+    expect(actors).toEqual([[MEMBER], []]);
     expect(ownerOnlyRuns).toBe(0);
   });
 
@@ -207,16 +210,17 @@ describe('编排的运行身份：定义者与调用者里不是 owner 的一方
     await first.svc.defineWorkflow(first.svc.getWorkflow(ID) as WorkflowDef);
     await first.tool('workflow_run', { id: ID }, OWNER);
     await first.app.stop();
+    expect(JSON.parse(readFileSync(runsFile(), 'utf8')).definers).not.toHaveProperty(ID);
 
     const second = await boot();
     await second.tool('workflow_run', { id: ID }, OWNER);
-    expect(actors).toEqual([undefined, undefined]);
+    expect(actors).toEqual([[], []]);
     expect(ownerOnlyRuns).toBe(0);
   });
 
-  it('物理发言者是 owner 的自发回合定义不了：授权身份不是 owner，过不了只有 owner 的门槛', async () => {
+  it('物理发言者是 owner 的自发回合定义不了：这一轮没有人，过不了只有 owner 的门槛', async () => {
     const s = await boot();
-    const result = await s.tool('workflow_define', { yaml: MANUAL }, OWNER, selfInitiatedActor('onebot'));
+    const result = await s.tool('workflow_define', { yaml: MANUAL }, OWNER, []);
     expect(result.error).toContain('只限 owner');
     expect(s.svc.getWorkflow(ID)).toBeUndefined();
   });
@@ -232,7 +236,7 @@ describe('编排的运行身份：定义者与调用者里不是 owner 的一方
     if (fire === 'event') await (s.events as unknown as { emit(event: string): Promise<void> }).emit('zz:ping');
     else await s.events.emit('trigger:fired', { source: 'zz-test', type: 'event', workflowId: ID });
     await expect.poll(() => s.svc.listRuns(1)[0]?.status).toBe('success');
-    expect(actors).toEqual([definer]);
+    expect(actors).toEqual([[definer]]);
     expect(ownerOnlyRuns).toBe(1);
   });
 
@@ -242,7 +246,7 @@ describe('编排的运行身份：定义者与调用者里不是 owner 的一方
     await s.act('disableWorkflow', { rowKey: ID });
     await s.act('enableWorkflow', { rowKey: ID });
     await s.act('runWorkflow', { rowKey: ID });
-    expect(actors).toEqual([OWNER]);
+    expect(actors).toEqual([[OWNER]]);
     expect(ownerOnlyRuns).toBe(1);
   });
 
@@ -251,15 +255,66 @@ describe('编排的运行身份：定义者与调用者里不是 owner 的一方
     await s.tool('workflow_define', { yaml: MANUAL }, MEMBER);
     expect(await s.app.plugins.disable(authorityPlugin.name)).toBe(true);
     await s.act('runWorkflow', { rowKey: ID });
-    expect(actors).toEqual([undefined]);
+    expect(actors).toEqual([[]]);
   });
 
   it('权限服务不在时，同一身份定义又调用的编排按这个身份执行', async () => {
     const s = await boot({ owners: [OWNER, MEMBER] });
     await s.tool('workflow_define', { yaml: MANUAL }, MEMBER);
     expect(await s.app.plugins.disable(authorityPlugin.name)).toBe(true);
-    await s.svc.runWorkflow(ID, {}, 'manual', MEMBER);
-    expect(actors).toEqual([MEMBER]);
+    await s.svc.runWorkflow(ID, {}, 'manual', { people: [MEMBER] });
+    expect(actors).toEqual([[MEMBER]]);
+  });
+
+  it('几个人同轮经 workflow_run 跑（owner 批过）：节点按调用者名单执行，每个节点调用时现查：运行中把成员降到 0 级，之后门槛 1 的节点过不了', async () => {
+    const requests: ApprovalRequest[] = [];
+    const s = await boot({ approvals: requests });
+    s.app.bind({ authority }).authority.use.setUserLevel(MEMBER, 1);
+    let level1Runs = 0;
+    const probe = (name: string) => ({
+      type: 'function' as const,
+      function: { name, description: '探针', parameters: { type: 'object' as const, properties: {} } },
+    });
+    s.host.tools.use.register({
+      policy: { level: 0, confirm: false },
+      definition: probe('zz_demote'),
+      handler: async () => {
+        s.app.bind({ authority }).authority.use.setUserLevel(MEMBER, 0);
+        return 'ok';
+      },
+    });
+    s.host.tools.use.register({
+      policy: { level: 1, confirm: false },
+      definition: probe('zz_level1'),
+      handler: async () => {
+        level1Runs++;
+        return 'ok';
+      },
+    });
+    const yaml = `id: ${ID}
+trigger:
+  type: manual
+nodes:
+  - id: who
+    type: tool
+    tool: zz_whoami
+  - id: demote
+    type: tool
+    tool: zz_demote
+    deps: [who]
+  - id: lvl1
+    type: tool
+    tool: zz_level1
+    deps: [demote]
+`;
+    expect((await s.tool('workflow_define', { yaml }, OWNER)).ok).toBe(true);
+    const run = await s.tool('workflow_run', { id: ID, _approval: { reason: '<原因>' } }, OWNER, [OWNER, MEMBER]);
+    expect(run.ok).toBe(true);
+    expect(requests.map(({ tool, people }) => ({ tool, people }))).toEqual([
+      { tool: 'workflow_run', people: [OWNER, MEMBER] },
+    ]);
+    expect(actors).toEqual([[OWNER, MEMBER]]);
+    expect(level1Runs, '成员此刻是 0 级').toBe(0);
   });
 });
 
@@ -272,13 +327,41 @@ describe('定义者记录', () => {
 
     const second = await boot();
     await second.tool('workflow_run', { id: ID }, OWNER);
-    expect(actors).toEqual([MEMBER]);
+    expect(actors).toEqual([[MEMBER]]);
+    expect(ownerOnlyRuns).toBe(0);
+  });
+
+  it('几个人同轮（owner 批过）定义的：记录里存两人的名单（平台:账号），重启后 owner 调用按这份名单执行', async () => {
+    const requests: ApprovalRequest[] = [];
+    const first = await boot({ approvals: requests });
+    const defined = await first.tool('workflow_define', { yaml: MANUAL, _approval: { reason: '<原因>' } }, OWNER, [
+      OWNER,
+      MEMBER,
+    ]);
+    expect(defined.ok).toBe(true);
+    await first.app.stop();
+    expect(JSON.parse(readFileSync(runsFile(), 'utf8')).definers[ID]).toEqual({
+      people: ['onebot:99999', 'onebot:30001'],
+      sha256: expect.any(String),
+    });
+
+    const second = await boot();
+    await second.tool('workflow_run', { id: ID }, OWNER);
+    expect(actors).toEqual([[OWNER, MEMBER]]);
     expect(ownerOnlyRuns).toBe(0);
   });
 
   it.each([
     ['定义文件在磁盘上被改过', () => writeFileSync(defFile(), `${readFileSync(defFile(), 'utf8')}# 改过\n`)],
     ['运行历史文件读不出', () => writeFileSync(runsFile(), '{')],
+    [
+      '记录里的名单有一项拆不开（丢掉那一项会把定义者变成别人）',
+      () => {
+        const data = JSON.parse(readFileSync(runsFile(), 'utf8'));
+        data.definers[ID].people = ['onebot:99999', 'nocolon'];
+        writeFileSync(runsFile(), JSON.stringify(data));
+      },
+    ],
   ])('%s：重启后按匿名，owner 调用也一样', async (_label, tamper) => {
     const first = await boot();
     await first.tool('workflow_define', { yaml: MANUAL }, OWNER);
@@ -287,7 +370,7 @@ describe('定义者记录', () => {
 
     const second = await boot();
     await second.tool('workflow_run', { id: ID }, OWNER);
-    expect(actors).toEqual([undefined]);
+    expect(actors).toEqual([[]]);
     expect(ownerOnlyRuns).toBe(0);
   });
 
@@ -295,7 +378,7 @@ describe('定义者记录', () => {
     writeFileSync(defFile(), `${MANUAL}definedBy:\n  platform: onebot\n  userId: '99999'\n`);
     const s = await boot();
     await s.tool('workflow_run', { id: ID }, OWNER);
-    expect(actors).toEqual([undefined]);
+    expect(actors).toEqual([[]]);
     expect(ownerOnlyRuns).toBe(0);
   });
 
@@ -315,7 +398,7 @@ describe('定义者记录', () => {
 
     const last = await boot();
     await last.tool('workflow_run', { id: ID }, OWNER);
-    expect(actors).toEqual([undefined]);
+    expect(actors).toEqual([[]]);
   });
 });
 

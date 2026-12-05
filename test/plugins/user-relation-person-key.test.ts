@@ -48,7 +48,7 @@ async function setup() {
       sessionId: 'zz-session',
       platform: 'test',
       userId: 'zz-user',
-      actor: { platform: 'test', userId: 'zz-user' },
+      people: [{ platform: 'test', userId: 'zz-user' }],
       sessionType: 'private',
     });
   return { service, run };

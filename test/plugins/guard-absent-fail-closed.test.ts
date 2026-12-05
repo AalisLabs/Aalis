@@ -86,7 +86,7 @@ const cmdInput = {
   sessionId: 's',
   platform: 'test',
   userId: 'u',
-  actor: { platform: 'test', userId: 'u' },
+  people: [{ platform: 'test', userId: 'u' }],
   args: [],
   raw: '',
 };
@@ -241,7 +241,7 @@ describe('停用权限插件：它注入 tools 与 commands 的守卫随之摘�
     const runCommand = () =>
       host.commands.use.execute('restricted', {
         ...owner,
-        actor: { platform: 'webui', userId: 'console' },
+        people: [{ platform: 'webui', userId: 'console' }],
         args: [],
         raw: '',
       });

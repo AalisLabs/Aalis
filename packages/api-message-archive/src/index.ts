@@ -145,7 +145,7 @@ export interface SpeakerDeps {
  * 判定方看到的当前消息与存档逐字一致。依次：
  * 1. 带 source 的（子任务、定时任务、编排、宿主通知、平台事件合成的通知等内部注入）不给：不是任何人的发言；
  * 2. 根会话的受众只有 owner（api-session-manager 的 roomClass 为 owner-only）时不给；
- * 3. 从别的平台往房间里插话（入口平台不是根会话的出生平台）、授权身份（actor，没有时取物理身份）是 owner 时，给 owner 在
+ * 3. 从别的平台往房间里插话（入口平台不是根会话的出生平台）、发言者是 owner 时，给 owner 在
  *    出生平台登记的账号，没登记时给这条消息自己的身份；
  * 4. 其余给这条消息自己的昵称与账号。
  * 会话管理不在时第 2、3 条判不出，按第 4 条；权限服务不在时没有人是 owner。
@@ -162,8 +162,7 @@ export function speakerOf(
   const session = lookup(incoming.sessionId);
   if (roomClass(session, lookup, isOwner) === 'owner-only') return undefined;
   const birth = rootSessionOf(session, lookup)?.originPlatform;
-  const { platform, userId } = incoming.actor ?? incoming;
-  if (birth === undefined || birth === incoming.platform || !isOwner(platform, userId)) return own;
+  if (birth === undefined || birth === incoming.platform || !isOwner(incoming.platform, incoming.userId)) return own;
   const account = authority?.ownerOn(birth);
   return account ? { userId: account.userId } : own;
 }

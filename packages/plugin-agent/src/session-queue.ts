@@ -15,8 +15,8 @@
 // （一到就记下的是补完那一条）、被放掉或被丢掉。
 // ============================================================
 
-import { actorOf } from '@aalis/api-authority';
-import type { IncomingMessage } from '@aalis/schema-message';
+import { peopleOf } from '@aalis/api-authority';
+import { type IncomingMessage, onePerson } from '@aalis/schema-message';
 
 /** 一条交给了通道、等着落定的输入 */
 interface Entry {
@@ -55,8 +55,8 @@ export interface Turn {
   discarded?: boolean;
 }
 
-/** 停下一轮的人，与入站的授权身份同一形状 */
-export type StoppedBy = NonNullable<IncomingMessage['actor']>;
+/** 停下一轮的那一个人：平台与账号 */
+export type StoppedBy = { platform: string; userId: string };
 
 /** 通道里一轮的状态 */
 interface Running {
@@ -173,7 +173,7 @@ export class SessionQueues {
     const interrupts = human && whileBusy === 'interrupt' && late;
     const route = human && running.accepting && (whileBusy === 'join' || !late) ? 'join' : 'queue';
     if (interrupts) {
-      this.stop(message.sessionId, { reason: '新消息打断', by: actorOf(message), archive: true });
+      this.stop(message.sessionId, { reason: '新消息打断', by: onePerson(peopleOf(message)), archive: true });
       channel.queue.unshift(entry);
     } else (route === 'join' ? channel.joining : channel.queue).push(entry);
     return { route, ready };

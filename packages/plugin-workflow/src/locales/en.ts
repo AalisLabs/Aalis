@@ -111,4 +111,5 @@ export default defineLocale<Source>()({
   badRunAt: 'The runAt of the once trigger is not a time that can be parsed: {runAt}',
   definedBy: 'Defined by',
   anonymous: 'Anonymous',
+  people: '{people, list}',
 });

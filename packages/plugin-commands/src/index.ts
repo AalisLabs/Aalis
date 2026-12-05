@@ -1,5 +1,5 @@
 import { agent } from '@aalis/api-agent';
-import { actorOf, authority } from '@aalis/api-authority';
+import { authority, peopleOf } from '@aalis/api-authority';
 import { type CommandArgv, commands as commandsService } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
@@ -132,10 +132,10 @@ function registerCommands({
   // 只有人亲手写的文字才执行指令。真人入站（平台适配器、WebUI、终端）不带 source，照常解析；带 source 的注入不论
   // source 叫什么，都不过指令解析、当普通消息往下走，只有声明了 ownerApproved 的照常解析：文字在建立时经 owner 过目过原文。
   // 带声明的注入：
-  // - 权限身份取创建时固化的 message.actor，守卫按它的真实等级评估，与普通用户走同一闸门。**actor 缺省即匿名**：
-  //   创建者匿名时不得回填 owner（在触发路径把空 actor 补成 `webui:console` 之类，等于开了一条 owner 快速通道）；
+  // - 这一轮的人取创建时固化的 message.people，守卫按名单里各人此刻的等级与权限组评估，与普通用户走同一闸门。**空名单即
+  //   匿名**：创建者匿名时不得回填 owner（在触发路径把空名单补成 `webui:console` 之类，等于开了一条 owner 快速通道）；
   // - 没人可问，免确认（skipConfirm；authorize 仍生效）；
-  //   免确认只对创建者是 owner 的注入生效（执行守卫按授权身份判），别人建的任务里需要确认的指令照旧直接拒；
+  //   免确认只对名单里都是 owner 的账号的注入生效（执行守卫按这一轮的人判），别人建的任务里需要确认的指令照旧直接拒；
   // - 通常指向没有适配器接收的 internal 虚拟会话，结果写日志而不回发，避免发到虚空。/shutdown 与 /restart 例外：它们在处理函数里先说一句再请宿主。
 
   /**
@@ -220,7 +220,7 @@ function registerCommands({
     const confirm = !injected && message.userId !== undefined ? askIntent(message) : undefined;
 
     try {
-      // 授权身份按 actorOf（系统触发器注入的是建立者的身份，真人的话是发言者），与 agent 工具调用路径同语义；平台与发言者
+      // 这一轮的人按 peopleOf（系统触发器注入的是建立者的名单，真人的话是发言者），与 agent 工具调用路径同语义；平台与发言者
       // 照消息原样给，回话按会话的平台。引号没闭合的一行不执行：参数拆到哪里说不准
       const result = parsed.unclosed
         ? t(parsed.unclosed === "'" ? 'unclosedSingle' : 'unclosedDouble')
@@ -230,7 +230,7 @@ function registerCommands({
               sessionId: message.sessionId,
               platform: message.platform,
               userId: message.userId,
-              actor: actorOf(message),
+              people: peopleOf(message),
               sessionType: message.sessionType,
               args: parsed.args,
               raw: parsed.raw,

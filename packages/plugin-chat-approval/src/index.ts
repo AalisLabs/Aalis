@@ -97,7 +97,7 @@ function whoCanApprove(approver: Approval['approver'], holder: string | TextRef 
 }
 
 /**
- * 审批消息：工具，谁要的（这一轮的授权身份的账号；几个人的话同在的一轮没有账号），要什么人批，原因，申请的项，子任务，命令、目录、文件、
+ * 审批消息：工具，谁要的（这一轮恰好一个人时是他的账号；几个人的一轮没有账号），要什么人批，原因，申请的项，子任务，命令、目录、文件、
  * 改动、参数各一行，末行是怎么回复。子任务一行只在子会话里的审批有，写来源链的各级标题（默认名是文字对象，原样作参数）。原因由
  * 模型写，与会话名一样压成一行再清洗截断。末行写还剩几分钟（按审批的到期时刻算，不足一分钟按一分钟，墙钟已过到期时刻、等待的
  * 计时器还没到时也写一分钟）
@@ -185,8 +185,8 @@ function runChatApproval({ approvals, events, gateway, hooks, lifecycle, logger,
   });
 
   /**
-   * 亲手发这条消息的人：不带 source 的消息的发言者。不带 source 的消息不带 actor（触发器不给没点名的话回填身份），按发言者认
-   * 与权限服务判这一轮为 hand、这一轮的授权身份就是发言者等价
+   * 亲手发这条消息的人：不带 source 的消息的发言者。不带 source 的消息不带 people（触发器不给没点名的话回填身份），按发言者认
+   * 与权限服务判这一轮为 hand、这一轮的人就是发言者等价
    */
   function handOf({ platform: from, userId, source }: IncomingMessage): ApprovalIdentity | undefined {
     return source === undefined && userId ? { platform: from, userId } : undefined;

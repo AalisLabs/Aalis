@@ -1233,13 +1233,13 @@ async function run(caps: Caps): Promise<void> {
           : allowedScope;
 
       // 按条过滤的搜索没有单独一样要批的东西：交空列表，按范围内门槛过守卫。命中按会话管理给的判定逐条留：对这一轮的人在范围内
-      // 的照留；范围外的，这个人够工具的普通门槛（权限服务按 owner 的覆盖与权限组判）才留，权限服务不在时不留
+      // 的照留；范围外的，这一轮的人人人都够工具的普通门槛（权限服务按 owner 的覆盖与权限组判）才留，权限服务不在时不留
       const verdict = await callCtx.approveFor([]);
       if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
-      const { actor } = callCtx;
+      const { people } = callCtx;
       const wide =
         authority.present &&
-        authority.use.authorize(actor, { capability: 'tool:memory_recall', level: RECALL_POLICY.level }) === null;
+        authority.use.authorize(people, { capability: 'tool:memory_recall', level: RECALL_POLICY.level }) === null;
 
       try {
         const storeSize = await vectorstore.use.size();
@@ -1267,7 +1267,7 @@ async function run(caps: Caps): Promise<void> {
         const top = ranked
           .filter(r => {
             const take = takeFrom(sessionManager, curSessionId, r.metadata.sessionId as string);
-            return take.ok && (wide || withinScope(actor, take));
+            return take.ok && (wide || withinScope(people, take));
           })
           .slice(0, requestedTopK);
         if (top.length === 0) {

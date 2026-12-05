@@ -163,11 +163,11 @@ export interface WorkflowService {
     vars?: Record<string, unknown>,
     triggerSource?: string,
     /**
-     * 调用者身份（缺省=匿名）。内部工具与投递的消息按定义者与调用者里不是 owner 的一方裁决：调用者是 owner 时取定义者
-     * （没有即匿名），否则取调用者。定时与事件触发以定义者作调用者。sessionId 是发起这次运行的会话（经 workflow_run 调用时
-     * 有）：它所在的一轮在等这次运行，指向它的 agent 节点立即失败
+     * 调用者（people 不给即没有人，按匿名）。内部工具与投递的消息按定义者与调用者里不全是 owner 的一方的名单裁决：调用者的名单
+     * 都是 owner 的账号时取定义者（没有即匿名），否则取调用者。定时与事件触发以定义者作调用者。sessionId 是发起这次运行的会话
+     * （经 workflow_run 调用时有）：它所在的一轮在等这次运行，指向它的 agent 节点立即失败
      */
-    caller?: { platform?: string; userId?: string; sessionId?: string },
+    caller?: { people?: ReadonlyArray<{ platform: string; userId: string }>; sessionId?: string },
   ): Promise<WorkflowRun>;
   /** 取消一个运行中的实例（若执行引擎支持） */
   cancelRun(runId: string): boolean;

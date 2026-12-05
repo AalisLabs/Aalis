@@ -82,7 +82,7 @@ async function setup() {
     void host.approvals.use
       .request({
         sessionId,
-        origin: { actor: OWNER },
+        people: [OWNER],
         tool: 'exec',
         args: { command: 'ls' },
         rule: 'tool:exec 声明需确认',

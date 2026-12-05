@@ -28,7 +28,7 @@ import { memoryStorage } from '../fixtures/memory-storage.js';
 //   1. 门槛 2 的指令对匿名用户真的执行不到
 //   2. owner 真的能执行
 //   3. 门槛 0 的指令不受影响（守卫没有误伤）
-//   4. skipConfirm 只在授权身份是 owner 时免确认
+//   4. skipConfirm 只在这一轮的人是 owner 时免确认
 // ════════════════════════════════════════════════════════════
 
 async function makeApp() {
@@ -59,7 +59,7 @@ const input = (over: Partial<ExecutionInput> = {}): ExecutionInput => ({
   sessionId: 's1',
   platform: 'onebot',
   userId: 'anon',
-  actor: ANON,
+  people: [ANON],
   sessionType: 'private',
   ...over,
 });
@@ -88,7 +88,7 @@ describe('authority 执行守卫真的挂在 commands 上', () => {
   it('门槛 2 的指令：owner（webui:console）可以执行', async () => {
     const { app, commands } = await makeApp();
     const state = probe(commands, { level: 2, confirm: false });
-    await commands.use.execute('probe', input({ platform: 'webui', userId: 'console', actor: OWNER }));
+    await commands.use.execute('probe', input({ platform: 'webui', userId: 'console', people: [OWNER] }));
     await app.stop();
 
     expect(state.ran, 'owner 被守卫误拦 —— 权限系统把自己锁死了').toBe(true);
@@ -104,12 +104,14 @@ describe('authority 执行守卫真的挂在 commands 上', () => {
     expect(out).toBe('ran');
   });
 
-  it('要确认的指令：skipConfirm 只在授权身份是 owner 时免确认，别人照样要问（注入的指令问不到即拒）', async () => {
+  it('要确认的指令：skipConfirm 只在这一轮的人都是 owner 的账号时免确认，别人或夹着别人的照样要问（注入的指令问不到即拒）', async () => {
     const { app, commands } = await makeApp();
     const state = probe(commands, { level: 0, confirm: true });
     await commands.use.execute('probe', input({ skipConfirm: true }));
     expect(state.ran, '非 owner 借 skipConfirm 绕过了确认').toBe(false);
-    await commands.use.execute('probe', input({ skipConfirm: true, actor: OWNER }));
+    await commands.use.execute('probe', input({ skipConfirm: true, people: [OWNER, ANON] }));
+    expect(state.ran, '名单里夹着别人时借 skipConfirm 绕过了确认').toBe(false);
+    await commands.use.execute('probe', input({ skipConfirm: true, people: [OWNER] }));
     await app.stop();
     expect(state.ran).toBe(true);
   });

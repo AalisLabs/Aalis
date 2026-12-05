@@ -7,8 +7,8 @@ import type { FromTurn, IncomingMessage } from '../../packages/schema-message/sr
 import { answerOf, approvalApp, cardOf, closeApprovalApps } from '../fixtures/approval-app.js';
 
 // ════════════════════════════════════════════════════════════
-// 一轮的授权身份与审批（真的工具注册表、权限插件与会话服务）：
-// - 执行守卫只判这一轮的授权身份：做得了照常执行；门槛不够的出一张够门槛的人能批的审批，声明了确认的出一张只有 owner 能批的
+// 一轮的人与审批（真的工具注册表、权限插件与会话服务）：
+// - 执行守卫判这一轮的人（名单里每个人各自现查）：做得了照常执行；门槛不够的出一张够门槛的人能批的审批，声明了确认的出一张只有 owner 能批的
 //   审批，批过的调用不换身份，它派生的（转后台的结束通知）也是；
 // - 取别的会话的东西（声明了 scoped 的工具，处理函数经 approveFor 交这次要取的目标的判定）：处理函数之前不过守卫，守卫在
 //   approveFor 里判；全部在范围内按范围内门槛，否则按普通门槛，不够就出卡，范围外的都属于同一个主人时他本人也能批。
@@ -88,9 +88,13 @@ async function setup() {
     if (message.source?.startsWith('bg:')) notices.push(message);
   });
 
-  /** 按 agent 工具循环的填法在 ROOM 里替这一轮的授权身份调一次，调用里写了原因 */
-  const call = (actor: Identity, name = LEVEL_1, args: Record<string, unknown> = {}) =>
-    s.execute(name, { _approval: { reason: '<原因>' }, ...args }, { sessionId: ROOM, platform: 'onebot', actor });
+  /** 按 agent 工具循环的填法在 ROOM 里替这个人的一轮调一次，调用里写了原因 */
+  const call = (who: Identity, name = LEVEL_1, args: Record<string, unknown> = {}) =>
+    s.execute(
+      name,
+      { _approval: { reason: '<原因>' }, ...args },
+      { sessionId: ROOM, platform: 'onebot', people: [who] },
+    );
   const answerOnWebui = (...answer: Parameters<typeof answerOf>) =>
     s.conn.call('approval/respond', answerOf(...answer));
   return {
@@ -105,7 +109,7 @@ async function setup() {
   };
 }
 
-describe('执行守卫只判这一轮的授权身份', () => {
+describe('一个人的一轮：执行守卫判这个人', () => {
   it('这个人做得了：1 级群友调门槛 1 的工具，照常执行，不产生审批', async () => {
     const s = await setup();
     const window = s.attend(L1, { window: ROOM });
@@ -114,7 +118,7 @@ describe('执行守卫只判这一轮的授权身份', () => {
     expect(window.requested).toEqual([]);
   });
 
-  it('这个人做不了：0 级群友调门槛 1 的工具，出一张 1 级以上能批的审批，群窗口里在场的 1 级群友收到；他批了照这一轮的授权身份执行', async () => {
+  it('这个人做不了：0 级群友调门槛 1 的工具，出一张 1 级以上能批的审批，群窗口里在场的 1 级群友收到；他批了照这一轮的人执行', async () => {
     const s = await setup();
     const window = s.attend(L1, { window: ROOM });
     const result = s.call(L0);
@@ -123,29 +127,87 @@ describe('执行守卫只判这一轮的授权身份', () => {
     expect(s.seen).toEqual([]);
     expect(window.answer(card, 'approve')).toEqual({ ok: true });
     expect(await result).toBe('ran');
-    expect(s.seen[0].actor).toEqual(L0);
+    expect(s.seen[0].people).toEqual([L0]);
   });
 
-  it('owner 在 WebUI 批：照这一轮的授权身份执行，结算写明是她批的', async () => {
+  it('owner 在 WebUI 批：照这一轮的人执行，结算写明是她批的', async () => {
     const s = await setup();
     const result = s.call(OWNER_QQ, CONFIRM);
     await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(1));
     await s.answerOnWebui(s.webuiCards()[0], 'approve');
     expect(await result).toBe('ran');
-    expect(s.seen[0].actor).toEqual(OWNER_QQ);
+    expect(s.seen[0].people).toEqual([OWNER_QQ]);
     expect(s.conn.notifications('approval/settled')).toEqual([
       expect.objectContaining({ state: 'approved', source: 'answer', by: { ...OWNER, owner: true } }),
     ]);
   });
 
-  it('批过的调用转到后台：结束通知带着的授权身份是这一轮的，不是批的人', async () => {
+  it('批过的调用转到后台：结束通知带着的名单是这一轮的，不是批的人', async () => {
     const s = await setup();
     const result = s.call(OWNER_QQ, BG_CONFIRM, { runInBackground: true });
     await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(1));
     await s.answerOnWebui(s.webuiCards()[0], 'approve');
     expect(await result).toContain('taskId');
     await vi.waitFor(() => expect(s.notices).toHaveLength(1));
-    expect((s.notices[0].fromTurn as FromTurn).actor).toEqual(OWNER_QQ);
+    expect((s.notices[0].fromTurn as FromTurn).people).toEqual([OWNER_QQ]);
+  });
+});
+
+describe('几个人同在的一轮：名单里每个人各自过，人人都过才直接做，不够或要确认的出卡', () => {
+  /** 名单不是恰好一个人时，推给审批面的「谁要的」 */
+  const SEVERAL = { actor: { platform: '', userId: '' } };
+  /** 按 agent 工具循环的填法在 ROOM 里替这几个人的一轮调一次（没有共同的发言者），调用里写了原因 */
+  const together = (
+    s: Awaited<ReturnType<typeof setup>>,
+    people: Identity[],
+    name = LEVEL_1,
+    args: Record<string, unknown> = {},
+  ) => s.execute(name, { _approval: { reason: '<原因>' }, ...args }, { sessionId: ROOM, platform: 'onebot', people });
+
+  it('0 级与 1 级的群友同轮调门槛 1 的：出一张卡，谁要的写有几个人、够 1 级的人能批；名单里的 1 级群友在群里批了就执行，执行时这一轮的人照旧是这两人', async () => {
+    const s = await setup();
+    const window = s.attend(L1, { window: ROOM });
+    const result = together(s, [L0, L1]);
+    const card = await cardOf(window);
+    expect(card).toMatchObject({ approver: 1, origin: SEVERAL, reason: '<原因>' });
+    expect(window.answer(card, 'approve')).toEqual({ ok: true });
+    expect(await result).toBe('ran');
+    expect(s.seen.map(ctx => ctx.people)).toEqual([[L0, L1]]);
+  });
+
+  it('同轮调声明了确认的：出卡，只有 owner 能批，名单里的 1 级群友收不到、批不了；owner 批了就执行', async () => {
+    const s = await setup();
+    const window = s.attend(L1, { window: ROOM });
+    const result = together(s, [OWNER_QQ, L1], CONFIRM);
+    await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(1));
+    const [card] = s.webuiCards();
+    expect(card).toMatchObject({ approver: 'owner', origin: SEVERAL });
+    expect(window.requested).toEqual([]);
+    expect(window.answer(card, 'approve')).toMatchObject({ ok: false });
+    await s.answerOnWebui(card, 'approve');
+    expect(await result).toBe('ran');
+  });
+
+  it('同轮碰本机、判定要问的：同样出卡，只有 owner 能批，卡上列出申请的项', async () => {
+    const s = await setup();
+    s.setJudgments([{ ok: true, inRange: true, ask: '<读围栏外的一项>' }]);
+    const result = together(s, [OWNER_QQ, L0], TAKE);
+    await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(1));
+    expect(s.webuiCards()[0]).toMatchObject({ approver: 'owner', origin: SEVERAL, asks: ['<读围栏外的一项>'] });
+    await s.answerOnWebui(s.webuiCards()[0], 'approve');
+    expect(await result).toBe('taken');
+  });
+
+  it('认主：几个人同轮取 0 级群友私聊里的东西按范围外门槛，不够就出卡、卡上带着他，他本人能批；只有他一人的一轮按范围内门槛直接取到', async () => {
+    const s = await setup();
+    const holder = s.attend(L0, { window: ROOM });
+    s.setJudgments([{ ok: true, inRange: true, holder: L0 }]);
+    expect(await s.call(L0, TAKE)).toBe('taken');
+    const result = together(s, [L0, L1], TAKE);
+    const card = await cardOf(holder);
+    expect(card).toMatchObject({ approver: 'owner', holder: L0, origin: SEVERAL });
+    expect(holder.answer(card, 'approve')).toEqual({ ok: true });
+    expect(await result).toBe('taken');
   });
 });
 
@@ -178,9 +240,9 @@ describe('取别的会话的东西：声明了 scoped 的工具经 approveFor �
     await vi.waitFor(() => expect(request()).toMatchObject({ type: 'request', rule: `tool:${TAKE_ONE} 的门槛是 1` }));
   });
 
-  it('没有主体的一轮（账号为空）不是任何人的主人：对端账号也记成空的私聊照样在范围外', () => {
+  it('没有人的一轮（空名单）不是任何人的主人：对端账号记成空的私聊照样在范围外', () => {
     const held: Judgment = { ok: true, inRange: true, holder: { platform: 'onebot', userId: '' } };
-    expect(withinScope({ platform: 'onebot', userId: '' }, held)).toBe(false);
+    expect(withinScope([], held)).toBe(false);
   });
 
   it('主人按平台与账号认：账号相同、平台不同的不是主人', async () => {
@@ -268,9 +330,9 @@ describe('取别的会话的东西：声明了 scoped 的工具经 approveFor �
     const result = s.call(L0, TAKE);
     const card = await cardOf(peer);
     expect(
-      s.seen.map(ctx => ctx.actor),
+      s.seen.map(ctx => ctx.people),
       '处理函数已经开始',
-    ).toEqual([L0]);
+    ).toEqual([[L0]]);
     expect(card).toMatchObject({ approver: 'owner', holder: PEER, origin: { actor: L0 } });
     expect(peer.answer(card, 'approve')).toEqual({ ok: true });
     expect(await result).toBe('taken');

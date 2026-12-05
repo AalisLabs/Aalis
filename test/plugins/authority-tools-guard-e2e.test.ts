@@ -6,7 +6,6 @@ import { provide, services } from '../../packages/core/src/index.js';
 import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
-import { selfInitiatedActor } from '../../packages/schema-message/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
@@ -25,8 +24,8 @@ import { toolRequest } from '../fixtures/tool-call.js';
 //   1. 门槛高于调用者等级的工具执行不到，够的执行到，只有 owner 的只有 owner 执行到
 //   2. 没写声明的工具按 2 级、要确认
 //   3. owner 在宿主配置 authorityOverrides 里对一个操作改的门槛与确认生效
-// 另加一条：工具的身份取自 `ToolCallContext` 的授权身份 actor，而 scheduler 触发的 AI 正是靠它把
-// **创建者**的等级带过来的（plugin-agent 经 originTurnOf 按 `incoming.actor ?? 发言者` 算）。
+// 另加一条：工具的身份取自 `ToolCallContext` 的这一轮的人（people），而 scheduler 触发的 AI 正是靠它把
+// **创建者**带过来、按他此刻的等级判的（plugin-agent 经 originTurnOf 按 `incoming.people ?? 发言者` 拼）。
 // 那条链在 commands 侧已被钉住，这里钉 tools 侧的入参形状。
 // ════════════════════════════════════════════════════════════
 
@@ -42,7 +41,7 @@ async function makeApp(appConfig: Record<string, unknown> = {}) {
   return app;
 }
 
-type Caller = { platform: string; userId?: string; actor?: { platform: string; userId: string } };
+type Caller = { platform: string; userId?: string; people?: Array<{ platform: string; userId: string }> };
 
 /** 注册一个探针工具（policy 不给即没写声明）并执行，返回是否真跑到了 handler、以及返回串。 */
 async function runTool(
@@ -53,7 +52,7 @@ async function runTool(
   const app = await makeApp(opts.appConfig);
   // 宿主侧按根激活取绑定接口：探针工具的登记与真实插件走同一条门面
   const host = app.bind({ tools, services });
-  const who = caller.actor ?? (caller.userId ? { platform: caller.platform, userId: caller.userId } : undefined);
+  const who = caller.people?.[0] ?? (caller.userId ? { platform: caller.platform, userId: caller.userId } : undefined);
   if (who && (opts.memberOf || opts.level !== undefined)) {
     // 成员关系只在实现上（契约不加方法），测试取这次激活的实例
     const manager = host.services.use.get(authority) as AuthorityManager | undefined;
@@ -142,7 +141,7 @@ describe('authority 执行守卫真的挂在 tools 上', () => {
     // toolRequest 不带 inbound：不在由入站消息驱动的回合里（编排的节点、MCP 服务端等）
     const autonomous = await runTool(
       undefined,
-      { ...ALICE, actor: { platform: 'onebot', userId: 'alice' } },
+      { ...ALICE, people: [{ platform: 'onebot', userId: 'alice' }] },
       {
         level: 2,
         appConfig,
@@ -163,10 +162,10 @@ describe('authority 执行守卫真的挂在 tools 上', () => {
     expect([anon.ran, owner.ran], '两种身份得到同一结论 —— 守卫没在读 callCtx').toEqual([false, true]);
   });
 
-  it('无主体的授权身份（没有人的注入）：物理发言者是 owner 也不放行门槛 1 的工具——等级按默认、owner 判定不命中空串', async () => {
-    // 没有人的注入回填 selfInitiatedActor，它就是授权身份：授权轴按它，不回退到物理发言者字段
-    const { ran, out } = await runTool(L1, { ...OWNER, actor: selfInitiatedActor('webui') });
-    expect(ran, '无主体 actor 被当成 owner 放行了 —— 空 userId 命中了 owner/等级查表').toBe(false);
+  it('空名单（没有人的注入）：物理发言者是 owner 也不放行门槛 1 的工具——按 0 级、不是 owner', async () => {
+    // 没有人的注入写空名单，它就是这一轮的人：授权轴按它，不回退到物理发言者字段
+    const { ran, out } = await runTool(L1, { ...OWNER, people: [] });
+    expect(ran, '空名单被当成 owner 放行了 —— 回退到了物理发言者').toBe(false);
     expect(out).toContain('error');
   });
 

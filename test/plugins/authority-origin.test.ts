@@ -1,24 +1,18 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import {
-  type AuthorityService,
-  actorOf,
-  type OriginKind,
-  type OriginTurn,
-  originTurnOf,
-  type UserIdentity,
-} from '../../packages/api-authority/src/index.js';
+import { type OriginKind, type OriginTurn, originTurnOf, peopleOf } from '../../packages/api-authority/src/index.js';
 import { markTriggered } from '../../packages/api-trigger/src/index.js';
 import { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import { originKind } from '../../packages/plugin-authority/src/authority-model.js';
-import { type FromTurn, type IncomingMessage, selfInitiatedActor } from '../../packages/schema-message/src/index.js';
+import { type FromTurn, type IncomingMessage, onePerson } from '../../packages/schema-message/src/index.js';
 import { mkConfig, noFileStorage, silentLogger } from '../fixtures/authority.js';
 
 // ════════════════════════════════════════════════════════════
 // 发起回合的类别：按这一轮从哪里来判，不看会话类型与受众，也不判是不是 owner。
 // - 人亲手发来的消息（不带来源，含群里没点名、被频率触发挑中的插话）为 hand，不论在哪个会话、是谁；
 // - 子任务与续做一样随发起它的那一轮（fromTurn）：与它同一类别；
-// - 其余注入（含没带发起它的那一轮的子任务）与不在入站回合里的调用为 autonomous：按授权身份判会把 owner 建的定时任务当成
-//   owner 亲手。
+// - 其余注入（含没带发起它的那一轮的子任务）与不在入站回合里的调用为 autonomous：按这一轮的人判会把 owner 建的定时任务当成
+//   owner 亲手；
+// - 没有人的一轮（空名单）是她自己开口，也是 autonomous。
 // 是不是 owner 由用到类别的地方（审批服务等）按身份判，所以类别对 owner 与群成员一样。
 // ════════════════════════════════════════════════════════════
 
@@ -34,24 +28,24 @@ const OWNER_DM = `onebot:10000:private:${OWNER_QQ}`;
 const handTurn = (who: { platform: string; userId: string }): FromTurn => ({
   platform: who.platform,
   userId: who.userId,
-  actor: who,
+  people: [who],
 });
 
-/** 续做那一轮：工具眼里是发起它的人在调，授权身份取发起它的那一轮的 actor */
+/** 续做那一轮：工具眼里是发起它的人在调，这一轮的人取发起它的那一轮的 */
 const resumed = (sessionId: string, from: FromTurn): OriginTurn => ({
   sessionId,
   platform: from.platform,
   userId: from.userId,
-  actor: from.actor,
+  people: from.people,
   inbound: { source: 'bg:bg_x_1', fromTurn: from },
 });
 
-/** 子任务回合：发言者记作父会话，授权身份取派它的那一轮的 actor */
+/** 子任务回合：发言者记作父会话，这一轮的人取派它的那一轮的 */
 const subtaskOf = (parent: string, from: FromTurn): OriginTurn => ({
   sessionId: `${parent}::abcd1234`,
   platform: from.platform,
   userId: `parent:${parent}`,
-  actor: from.actor,
+  people: from.people,
   inbound: { source: 'subtask', fromTurn: from },
 });
 
@@ -59,13 +53,13 @@ const subtaskOf = (parent: string, from: FromTurn): OriginTurn => ({
 const subtaskFacts = (parent: string, from: FromTurn): FromTurn => ({
   platform: from.platform,
   userId: `parent:${parent}`,
-  actor: from.actor,
+  people: from.people,
   source: 'subtask',
   fromTurn: from,
 });
 
-/** 定时任务那一轮的事实：授权身份是创建者 owner */
-const SCHEDULED: FromTurn = { platform: 'webui', actor: OWNER, source: 'scheduler' };
+/** 定时任务那一轮的事实：这一轮的人是创建者 owner */
+const SCHEDULED: FromTurn = { platform: 'webui', people: [OWNER], source: 'scheduler' };
 const CHILD = `${WEBUI}::abcd1234`;
 
 /** 群里的一句：给了 triggerType 即经触发器放行（immediate 是点名，interval 是被频率触发挑中的插话） */
@@ -80,36 +74,32 @@ const said = (
 };
 
 const rows: Array<[string, OriginTurn, OriginKind]> = [
-  ['owner 在 WebUI 亲手发来', { sessionId: WEBUI, ...OWNER, actor: OWNER, inbound: {} }, 'hand'],
+  ['owner 在 WebUI 亲手发来', { sessionId: WEBUI, ...OWNER, people: [OWNER], inbound: {} }, 'hand'],
   [
     'owner 在群里点名她，或没点名而被频率触发挑中：不看会话',
-    { sessionId: GROUP, ...OWNER_ON_QQ, actor: OWNER_ON_QQ, inbound: {} },
+    { sessionId: GROUP, ...OWNER_ON_QQ, people: [OWNER_ON_QQ], inbound: {} },
     'hand',
   ],
-  ['群成员在群里发来：不判是不是 owner', { sessionId: GROUP, ...MEMBER, actor: MEMBER, inbound: {} }, 'hand'],
+  ['群成员在群里发来：不判是不是 owner', { sessionId: GROUP, ...MEMBER, people: [MEMBER], inbound: {} }, 'hand'],
   [
-    '几个人的话同在的一轮（授权身份是带等级的无主体）：人亲手发来，不看授权身份有没有账号',
-    { sessionId: GROUP, platform: 'onebot', actor: { platform: 'onebot', userId: '', level: 0 }, inbound: {} },
+    '几个人的话同在的一轮：人亲手发来',
+    { sessionId: GROUP, platform: 'onebot', people: [OWNER_ON_QQ, MEMBER], inbound: {} },
     'hand',
   ],
+  ['几个人的话同在的那一轮发起的续做', resumed(GROUP, { platform: 'onebot', people: [OWNER_ON_QQ, MEMBER] }), 'hand'],
   [
-    '几个人的话同在的那一轮发起的续做',
-    resumed(GROUP, { platform: 'onebot', actor: { platform: 'onebot', userId: '', level: 0 } }),
-    'hand',
-  ],
-  [
-    '没有人的消息（授权身份没有账号、不带等级）：她自己开口',
-    { sessionId: WEBUI, ...OWNER, actor: selfInitiatedActor('webui'), inbound: {} },
+    '没有人的一轮（空名单）：她自己开口，物理发言者是谁都一样',
+    { sessionId: WEBUI, ...OWNER, people: [], inbound: {} },
     'autonomous',
   ],
   [
-    'owner 建的定时任务（创建者回填成授权身份）',
-    { sessionId: WEBUI, platform: 'webui', actor: OWNER, inbound: { source: 'scheduler' } },
+    'owner 建的定时任务（这一轮的人是创建者）',
+    { sessionId: WEBUI, platform: 'webui', people: [OWNER], inbound: { source: 'scheduler' } },
     'autonomous',
   ],
   [
     '编排的工具节点：不在入站回合里',
-    { sessionId: 'workflow::daily', platform: 'workflow', actor: OWNER },
+    { sessionId: 'workflow::daily', platform: 'workflow', people: [OWNER] },
     'autonomous',
   ],
   ['续做：owner 在群里亲手那一轮发起的', resumed(GROUP, handTurn(OWNER_ON_QQ)), 'hand'],
@@ -118,21 +108,21 @@ const rows: Array<[string, OriginTurn, OriginKind]> = [
     resumed(OWNER_DM, {
       platform: 'onebot',
       userId: OWNER_QQ,
-      actor: OWNER_ON_QQ,
+      people: [OWNER_ON_QQ],
       source: 'onebot-request',
     }),
     'autonomous',
   ],
   ['子任务：派自 owner 亲手那一轮', subtaskOf(WEBUI, handTurn(OWNER)), 'hand'],
   ['子任务：派自群成员那一轮', subtaskOf(GROUP, handTurn(MEMBER)), 'hand'],
-  ['子任务：派自定时任务那一轮（授权身份是 owner）', subtaskOf(WEBUI, SCHEDULED), 'autonomous'],
+  ['子任务：派自定时任务那一轮（这一轮的人是 owner）', subtaskOf(WEBUI, SCHEDULED), 'autonomous'],
   [
     '没带发起它的那一轮的子任务（编排的工具节点、mcp-server 派的）',
     {
       sessionId: CHILD,
       platform: 'webui',
       userId: `parent:${WEBUI}`,
-      actor: OWNER,
+      people: [OWNER],
       inbound: { source: 'subtask' },
     },
     'autonomous',
@@ -153,7 +143,7 @@ describe('权限服务的 originOf', () => {
   });
 
   it('类别只看消息事实，不收 isOwner', () => {
-    const turn: OriginTurn = { sessionId: GROUP, ...MEMBER, actor: MEMBER, inbound: {} };
+    const turn: OriginTurn = { sessionId: GROUP, ...MEMBER, people: [MEMBER], inbound: {} };
     // @ts-expect-error originKind 只收这一轮，不收判 owner 的函数
     expect(originKind(turn, () => true)).toBe('hand');
   });
@@ -169,8 +159,8 @@ describe('权限服务的 originOf', () => {
 // ════════════════════════════════════════════════════════════
 
 describe('一条输入按说它的人算', () => {
-  it.each(['immediate', 'interval'] as const)('经触发器放行的一句（%s）：授权身份是说话的人', type => {
-    expect(actorOf(said(MEMBER, {}, type))).toEqual(MEMBER);
+  it.each(['immediate', 'interval'] as const)('经触发器放行的一句（%s）：这条的人是说话的人', type => {
+    expect(peopleOf(said(MEMBER, {}, type))).toEqual([MEMBER]);
   });
 
   it('owner 引用或转发群友的消息再点名她：引用转发进她这条输入的内容算她的', () => {
@@ -179,33 +169,32 @@ describe('一条输入按说它的人算', () => {
       { replyTo: { messageId: 'm1', userId: MEMBER.userId, content: '<被引用的话>' } },
       'immediate',
     );
-    expect(originTurnOf([quoting]).actor).toEqual(OWNER_ON_QQ);
+    expect(originTurnOf([quoting]).people).toEqual([OWNER_ON_QQ]);
   });
 });
 
 // ════════════════════════════════════════════════════════════
-// 一轮的授权身份：一条输入的授权身份（actorOf）是发起它的那一轮的 actor（续做与子任务），没有时是它自己的 actor（定时任务等回填
-// 的创建者），再没有时是发言者，没有发言者的是无主体（账号为空串）。一轮的输入可以出自几个人，这一轮的授权身份在权限服务在场时是
-// 它的 turnActorOf 按各条输入的授权身份交出的，不在场时只比字面：是有账号的同一个人时是他，否则是不带等级的无主体；物理发言者在
-// 各条输入的发言者相同时是他，不同时没有（没有时取发起它的那一轮的）。
+// 一轮的人：一条输入的人（peopleOf）是发起它的那一轮的名单（续做与子任务），没有时是它自己带的名单（定时任务等注入方写的），再
+// 没有时是发言者，没有发言者的是空名单。一轮的人是各条输入的人按先后接起来、平台与账号都相同的只留第一个；有一条输入的人为空时
+// 整轮是空名单。拼的时候不查权限服务、不算等级、不判 owner。物理发言者在各条输入的发言者相同时是他，不同时没有（没有时取发起它
+// 的那一轮的）。
 // ════════════════════════════════════════════════════════════
 
-describe('一轮的授权身份：actorOf 与 originTurnOf', () => {
+describe('一轮的人：peopleOf 与 originTurnOf', () => {
   /** 发起它的那一轮：群成员亲手发来的 */
-  const fromMember: FromTurn = { platform: MEMBER.platform, userId: MEMBER.userId, actor: MEMBER };
+  const fromMember: FromTurn = { platform: MEMBER.platform, userId: MEMBER.userId, people: [MEMBER] };
   const OTHER = { platform: 'onebot', userId: '30002' };
-  /** 在场的权限服务：群成员 1 级，别的群友 0 级 */
-  const manager = new AuthorityManager(mkConfig({ owners: [OWNER_ON_QQ] }), silentLogger(), noFileStorage);
-  manager.setUserLevel(MEMBER, 1);
-  const authority = { present: true, use: manager };
 
-  it('一条输入的授权身份：有 actor 取 actor，没有取发言者', () => {
+  it('一条输入的人：带名单的取名单，没有时取发言者；注入方给空名单即没有人', () => {
     expect(
-      actorOf({ content: '<定时>', sessionId: WEBUI, platform: 'webui', source: 'scheduler', actor: OWNER_ON_QQ }),
-    ).toEqual(OWNER_ON_QQ);
+      peopleOf({ content: '<定时>', sessionId: WEBUI, platform: 'webui', source: 'scheduler', people: [OWNER_ON_QQ] }),
+    ).toEqual([OWNER_ON_QQ]);
+    expect(
+      peopleOf({ content: '<通知>', sessionId: WEBUI, platform: 'webui', userId: 'console', source: 'x', people: [] }),
+    ).toEqual([]);
   });
 
-  it('续做与子任务的授权身份取发起它的那一轮的 actor，不取这条的发言者；物理发言者是这条的，没有时（续做的通知）取发起它的那一轮的', () => {
+  it('续做与子任务的人取发起它的那一轮的名单，不取这条的发言者；物理发言者是这条的，没有时（续做的通知）取发起它的那一轮的', () => {
     const notice: IncomingMessage = {
       content: '<通知>',
       sessionId: GROUP,
@@ -221,77 +210,64 @@ describe('一轮的授权身份：actorOf 与 originTurnOf', () => {
       source: 'subtask',
       fromTurn: fromMember,
     };
-    expect([actorOf(notice), actorOf(task)]).toEqual([MEMBER, MEMBER]);
-    expect(originTurnOf([notice])).toMatchObject({ actor: MEMBER, userId: MEMBER.userId });
-    expect(originTurnOf([task])).toMatchObject({ actor: MEMBER, userId: `parent:${GROUP}` });
-    expect(originTurnOf([notice], authority).actor).toEqual(MEMBER);
-    expect(originTurnOf([task], authority).actor).toEqual(MEMBER);
+    expect([peopleOf(notice), peopleOf(task)]).toEqual([[MEMBER], [MEMBER]]);
+    expect(peopleOf({ ...task, people: [OWNER_ON_QQ] }), '带发起它的那一轮的不看自己带的名单').toEqual([MEMBER]);
+    expect(originTurnOf([notice])).toMatchObject({ people: [MEMBER], userId: MEMBER.userId });
+    expect(originTurnOf([task])).toMatchObject({ people: [MEMBER], userId: `parent:${GROUP}` });
   });
 
-  it('没有账号的是无主体：账号为空串', () => {
+  it('没有发言者、也没带名单的输入：空名单', () => {
     const idle: IncomingMessage = { content: '<开话题>', sessionId: GROUP, platform: 'onebot', source: 'idle-trigger' };
-    const selfInitiated: IncomingMessage = {
-      content: '<通知>',
-      sessionId: WEBUI,
-      platform: 'webui',
-      source: 'bg:bg_x_1',
-      actor: selfInitiatedActor('webui'),
-    };
-    expect([actorOf(idle), actorOf(selfInitiated)]).toEqual([
-      { platform: 'onebot', userId: '' },
-      { platform: 'webui', userId: '' },
-    ]);
-    expect(originTurnOf([idle]).actor).toEqual({ platform: 'onebot', userId: '' });
-    expect(originTurnOf([idle], authority).actor).toEqual({ platform: 'onebot', userId: '' });
+    expect(peopleOf(idle)).toEqual([]);
+    expect(originTurnOf([idle]).people).toEqual([]);
   });
 
-  it('权限服务在场：授权身份是它的 turnActorOf 按各条输入的授权身份（按输入先后、不去重）交出的', () => {
+  it('几个人的话：按进这一轮的先后接起来，平台与账号都相同的只留第一个；别的平台上账号相同的是另一个人，owner 的几个账号按字面算几个人', () => {
     const inputs: [IncomingMessage, ...IncomingMessage[]] = [
       said(OWNER_ON_QQ, {}, 'immediate'),
       said(MEMBER, {}, 'interval'),
       said(OTHER, {}, 'interval'),
       said(OWNER_ON_QQ, {}, 'interval'),
+      said({ platform: 'zz-other', userId: MEMBER.userId }),
+      { content: '<一句>', sessionId: GROUP, ...OWNER },
     ];
-    const offered: unknown[] = [];
-    const recording = {
-      present: true,
-      use: {
-        turnActorOf: (identities: readonly [UserIdentity, ...UserIdentity[]]) => {
-          offered.push(identities);
-          return identities[0];
-        },
-      } as unknown as AuthorityService,
-    };
-    originTurnOf(inputs, recording);
-    expect(offered).toEqual([[OWNER_ON_QQ, MEMBER, OTHER, OWNER_ON_QQ]]);
-    expect(originTurnOf(inputs, authority).actor).toEqual({ platform: 'onebot', userId: '', level: 0 });
+    expect(originTurnOf(inputs).people).toEqual([
+      OWNER_ON_QQ,
+      MEMBER,
+      OTHER,
+      { platform: 'zz-other', userId: MEMBER.userId },
+      OWNER,
+    ]);
   });
 
-  it('权限服务不在场：各条输入的授权身份是有账号、平台与账号字面相同的同一个人时是他，否则是不带等级的无主体（平台取第一条的）', () => {
-    const nobody = { platform: 'onebot', userId: '' };
-    expect(originTurnOf([said(MEMBER), said(MEMBER)]).actor).toEqual(MEMBER);
-    expect(originTurnOf([said(OWNER_ON_QQ), said(MEMBER)]).actor).toEqual(nobody);
-    expect(originTurnOf([said(MEMBER), said(OWNER_ON_QQ)], { present: false, use: manager }).actor).toEqual(nobody);
-    expect(
-      originTurnOf([said(MEMBER), said({ platform: 'zz-other', userId: MEMBER.userId })]).actor,
-      '别的平台上账号相同的不是同一个人',
-    ).toEqual(nobody);
-    expect(
-      originTurnOf([{ content: '<一句>', sessionId: GROUP, ...OWNER }, said(OWNER_ON_QQ)]).actor,
-      'owner 的几个账号要权限服务才合成一个人',
-    ).toEqual({ platform: OWNER.platform, userId: '' });
+  it('续做的名单与别的输入的人一样去重', () => {
     const notice: IncomingMessage = {
       content: '<通知>',
       sessionId: GROUP,
       platform: 'onebot',
       source: 'bg:bg_x_1',
-      fromTurn: { platform: 'onebot', actor: { ...nobody, level: 2 } },
+      fromTurn: { platform: 'onebot', people: [MEMBER, OTHER] },
     };
-    expect(originTurnOf([notice]).actor, '只有一条时就是它，带的等级留着').toEqual({ ...nobody, level: 2 });
-    expect(
-      originTurnOf([notice, { content: '<一句>', sessionId: GROUP, platform: 'onebot' }]).actor,
-      '几个无主体不算同一个人，带的等级不留',
-    ).toEqual(nobody);
+    expect(originTurnOf([notice]).people).toEqual([MEMBER, OTHER]);
+    expect(originTurnOf([said(OTHER), notice, said(MEMBER)]).people).toEqual([OTHER, MEMBER]);
+  });
+
+  it('有一条输入不带人：整轮是空名单', () => {
+    const nobody: IncomingMessage = { content: '<一句>', sessionId: GROUP, platform: 'onebot' };
+    expect(originTurnOf([said(MEMBER), nobody]).people).toEqual([]);
+    expect(originTurnOf([nobody, said(MEMBER)]).people).toEqual([]);
+  });
+
+  it('拼的时候不查权限服务：只收这一轮的输入', () => {
+    // @ts-expect-error originTurnOf 只收这一轮的输入，不收权限服务
+    originTurnOf([said(MEMBER)], { present: true, use: {} });
+    expect(originTurnOf.length).toBe(1);
+  });
+
+  it('onePerson：名单恰好一个人时是他，几个人与没有人都取不到', () => {
+    expect(onePerson([MEMBER])).toEqual(MEMBER);
+    expect(onePerson([MEMBER, OTHER])).toBeUndefined();
+    expect(onePerson([])).toBeUndefined();
   });
 
   it('发言者：各条输入的发言者相同时是他，不同时没有；会话与来源取第一条，入站回合的消息 id 取最近一条', () => {
@@ -299,14 +275,12 @@ describe('一轮的授权身份：actorOf 与 originTurnOf', () => {
       sessionId: GROUP,
       platform: MEMBER.platform,
       userId: MEMBER.userId,
-      actor: MEMBER,
+      people: [MEMBER],
       inbound: { messageId: 'm2' },
     });
+    expect(originTurnOf([said(MEMBER, {}, 'immediate'), said(OTHER, {}, 'interval')]).userId).toBeUndefined();
     expect(
-      originTurnOf([said(MEMBER, {}, 'immediate'), said(OTHER, {}, 'interval')], authority).userId,
-    ).toBeUndefined();
-    expect(
-      originTurnOf([{ content: '<一句>', sessionId: GROUP, ...OWNER }, said(OWNER_ON_QQ)], authority).userId,
+      originTurnOf([{ content: '<一句>', sessionId: GROUP, ...OWNER }, said(OWNER_ON_QQ)]).userId,
       'owner 的两个身份也是两位发言者',
     ).toBeUndefined();
   });

@@ -71,7 +71,7 @@ async function start() {
         sessionId,
         platform: who.platform,
         userId: who.userId,
-        actor: who,
+        people: [who],
         args: parsed.args,
         raw: parsed.raw,
       }),

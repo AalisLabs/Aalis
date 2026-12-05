@@ -772,7 +772,7 @@ export const ApprovalSchema = z.object({
   sessionId: z.string(),
   turnId: z.string().optional(),
   callId: z.string().optional(),
-  /** 这一轮的授权身份：谁要的；几个人的话同在的一轮账号为空串 */
+  /** 谁要的：这一轮恰好一个人时是他；几个人（或没有人）时平台与账号都是空串 */
   origin: z.object({ actor: z.object({ platform: z.string(), userId: z.string() }) }),
   target: z.literal('tool'),
   tool: z.string(),

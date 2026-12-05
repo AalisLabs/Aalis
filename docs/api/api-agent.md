@@ -16,7 +16,7 @@ interface AgentService {
   arrive(message: IncomingMessage): Promise<void>;
   abort(
     sessionId: string,
-    options?: { turnId?: string; queued?: boolean; reason?: string; by?: NonNullable<IncomingMessage['actor']> },
+    options?: { turnId?: string; queued?: boolean; reason?: string; by?: { platform: string; userId: string } },
   ): boolean;
   clearing(sessionIds: readonly string[] | undefined, clear: () => Promise<unknown>, reason?: string): Promise<void>;
   idle(sessionId: string): Promise<void>;
@@ -34,7 +34,7 @@ interface AgentService {
 
 会话删除（`session:deleted`）时实现者停掉这个会话在跑的一轮、放掉排着的输入并等它收尾：会话管理在这个事件之后才清数据，不停的话删掉的会话里这一轮照样执行完毕、落库。还没交给通道的按代号分：`handleMessage` 入口记下这个会话的代号（[api-session-manager](./api-session-manager.md) 的 `generationOf`），交给通道之前（按住期间等着的放开之后）再取一次，变了的是删除开始之前已收录的旧一代，放掉、不归档。
 
-`abort` 停下这个会话在跑的一轮，实现者必须提供它（停止键、`/stop`、禁言、后台页的「全部停止」都经它）。`turnId` 给了而对不上（那一轮已经结束或换成了新一轮）时什么也不停；`queued` 为真时连同排队与待插入、还没进一轮的输入一起放掉：它们不开轮，在这个会话在跑的一轮收尾时归档（不带回合 id，归档完这一轮才落定），否则照常开下一轮；`reason` 只写进回合结束那一行日志，不进界面与回合结局；`by` 是停下这一轮的人，与入站的授权身份（`IncomingMessage.actor`）同一形状，不给即没有具体的人（停机、清历史、删会话、禁言等）。返回值是有没有停下在跑的一轮，调用方据此分辨「turnId 对不上」。
+`abort` 停下这个会话在跑的一轮，实现者必须提供它（停止键、`/stop`、禁言、后台页的「全部停止」都经它）。`turnId` 给了而对不上（那一轮已经结束或换成了新一轮）时什么也不停；`queued` 为真时连同排队与待插入、还没进一轮的输入一起放掉：它们不开轮，在这个会话在跑的一轮收尾时归档（不带回合 id，归档完这一轮才落定），否则照常开下一轮；`reason` 只写进回合结束那一行日志，不进界面与回合结局；`by` 是停下这一轮的那一个人（平台与账号），不给即没有具体的人（停机、清历史、删会话、禁言，或发出的不是恰好一个人等）。返回值是有没有停下在跑的一轮，调用方据此分辨「turnId 对不上」。
 
 `clearing` 由清消息历史的一方调（第一方是 plugin-commands 的 `/clear` 与会话管理删会话），实现者必须提供它。`sessionIds` 不给即全部会话，`clear` 是整条清理：`memory:clear` 链连同默认动作，会话管理删会话时交来的先删各级子会话、发 `session:deleted`，再跑这条链。先停下这些会话在跑的一轮、放掉排着与待插入的输入（不归档），等它们落定、`arrive` 正在写的写完再跑 `clear`；从停下到 `clear` 结束按住这些会话，这期间到的输入等它结束再记、再处理（不开轮，不会回了话又被清掉）。停下与按住都在各家清理之外，不看它们的中间件在清理链上的位置。实现者自己的 `session:deleted` 监听在这次按住之内被调用，不能等按住放开，否则删会话一直阻塞。`reason` 同 `abort` 的，只写进回合结束那一行日志。
 

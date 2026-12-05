@@ -130,8 +130,8 @@ async function boot(
     register: () => () => {},
     chain: () => ({ parts: [] }),
     childMetadata: () => ({}),
-    setAs: async (who: UserIdentity, sessionId: string, key: string) => {
-      did.push(`set ${sessionId} ${key} as ${who.userId}`);
+    setAs: async (people: readonly UserIdentity[], sessionId: string, key: string) => {
+      did.push(`set ${sessionId} ${key} as ${people.map(who => who.userId).join('、')}`);
       return { ok: true, text: 'ok' };
     },
   } as never);
@@ -174,7 +174,7 @@ async function boot(
     const { content } = await host.tools.use.execute(name, args, {
       sessionId: PARENT,
       ...who,
-      actor: who,
+      people: [who],
       inbound: {},
       turnId: `zz-turn-${seq}`,
       callId: `zz-call-${seq}`,

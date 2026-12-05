@@ -106,6 +106,7 @@ const SOURCE = {
   badRunAt: 'once 触发器的 runAt 不是能解析的时间：{runAt}',
   definedBy: '定义者',
   anonymous: '匿名',
+  people: '{people, list}',
 } as const;
 export type Source = typeof SOURCE;
 

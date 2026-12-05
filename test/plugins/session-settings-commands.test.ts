@@ -99,7 +99,7 @@ async function setup({
         sessionId,
         platform: who.platform,
         userId: who.userId,
-        actor: who,
+        people: [who],
         args: parsed.args,
         raw: parsed.raw,
       }),
@@ -178,24 +178,24 @@ describe('本会话层', () => {
     expect(await run(OWNER, GROUP, 'session.set persona')).toContain('要写出 persona 的值');
 
     await run(OWNER, GROUP, 'session.set persona <人设>');
-    expect(await admin.setAs(OWNER, GROUP, 'persona', '')).toMatchObject({ ok: true });
+    expect(await admin.setAs([OWNER], GROUP, 'persona', '')).toMatchObject({ ok: true });
     expect(value('persona')).toBe('');
     // 两个引号不是空值的写法：文字项与动态可选项的选择项都照原样写下
     for (const key of ['persona', 'think']) {
-      expect(await admin.setAs(OWNER, GROUP, key, '""'), key).toMatchObject({ ok: true });
+      expect(await admin.setAs([OWNER], GROUP, key, '""'), key).toMatchObject({ ok: true });
       expect(value(key), key).toBe('""');
     }
-    expect(await admin.setAs(OWNER, GROUP, 'language', '[]')).toMatchObject({ ok: true });
+    expect(await admin.setAs([OWNER], GROUP, 'language', '[]')).toMatchObject({ ok: true });
     expect(value('language')).toEqual([]);
   });
 
-  it('setAs 与指令同一份：按给的身份判，1 级身份写工具分组被拒，项不存在时列出这个身份能改的项', async () => {
+  it('setAs 与指令同一份：按给的名单判，1 级的人写工具分组被拒，项不存在时列出他能改的项', async () => {
     const { admin, value } = await setup();
-    expect(await admin.setAs(L1, GROUP, 'persona', '<人设>')).toMatchObject({ ok: true });
+    expect(await admin.setAs([L1], GROUP, 'persona', '<人设>')).toMatchObject({ ok: true });
     expect(value('persona')).toBe('<人设>');
-    expect(await admin.setAs(L1, GROUP, 'groups', 'system')).toMatchObject({ ok: false });
+    expect(await admin.setAs([L1], GROUP, 'groups', 'system')).toMatchObject({ ok: false });
     expect(value('groups')).toEqual([]);
-    const unknown = await admin.setAs(L1, GROUP, '<没有>', 'x');
+    const unknown = await admin.setAs([L1], GROUP, '<没有>', 'x');
     expect(unknown.ok).toBe(false);
     expect(JSON.stringify(unknown.text)).toContain('persona');
   });

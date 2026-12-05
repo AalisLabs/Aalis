@@ -1604,7 +1604,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
       .sessionManager.use.createSession({ name: '审批探针' });
     await stack.app.bind({ approvals }).approvals.use.request({
       sessionId,
-      origin: { actor: { platform: 'webui', userId: 'console' } },
+      people: [{ platform: 'webui', userId: 'console' }],
       tool: DEPLOY,
       args: { command: COMMAND },
       rule: 'e2e',

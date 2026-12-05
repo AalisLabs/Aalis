@@ -18,12 +18,7 @@ import sessionManagerPlugin from '../../packages/plugin-session-manager/src/inde
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import workflowPlugin from '../../packages/plugin-workflow/src/index.js';
-import {
-  type FromTurn,
-  type IncomingMessage,
-  type Message,
-  selfInitiatedActor,
-} from '../../packages/schema-message/src/index.js';
+import type { FromTurn, IncomingMessage, Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
@@ -114,16 +109,16 @@ describe('ToolCallContext.inbound：agent 工具循环填写本回合的入站�
     expect(llmBeforeSources).toEqual([undefined, undefined]);
   });
 
-  it('定时任务注入回合：inbound.source 为 scheduler（actor 非空也分得出来）', async () => {
+  it('定时任务注入回合：inbound.source 为 scheduler（名单不空也分得出来）', async () => {
     const ctx = await agentTurn({
       content: '定时提醒',
       sessionId: SESSION,
       platform: 'test',
       source: 'scheduler',
-      actor: { platform: 'test', userId: 'u1' },
+      people: [{ platform: 'test', userId: 'u1' }],
     });
     expect(ctx?.inbound?.source).toBe('scheduler');
-    expect(ctx?.actor).toEqual({ platform: 'test', userId: 'u1' });
+    expect(ctx?.people).toEqual([{ platform: 'test', userId: 'u1' }]);
   });
 });
 
@@ -144,20 +139,20 @@ describe('agent:llm:before 带这一轮的中止信号', () => {
 
 describe('续做：工具调用上下文取发起它的那一轮（通知的 fromTurn）', () => {
   const QQ = '10001';
-  const from = { platform: 'onebot', userId: QQ, actor: { platform: 'onebot', userId: QQ } };
+  const from = { platform: 'onebot', userId: QQ, people: [{ platform: 'onebot', userId: QQ }] };
   const notice = (fromTurn?: FromTurn): IncomingMessage => ({
     content: '后台任务 bg_0a1b2c_1（exec）失败：退出码 1，用时 3 秒。结果与输出用 background_output 查看。',
     sessionId: SESSION,
     platform: 'onebot',
     source: 'bg:bg_0a1b2c_1',
-    ...(fromTurn ? { fromTurn } : { actor: selfInitiatedActor('onebot') }),
+    ...(fromTurn ? { fromTurn } : { people: [] }),
     hostNotice: { kind: 'background-task', id: 'bg_0a1b2c_1' },
   });
 
-  it('安全：带 fromTurn：探针上下文的 userId 取它的发言者、授权身份取它的 actor，inbound 带着它；归档不认它', async () => {
+  it('安全：带 fromTurn：探针上下文的 userId 取它的发言者、这一轮的人取它的 people，inbound 带着它；归档不认它', async () => {
     const { ctx, llmBeforeSources, history } = await observedAgentTurn(notice(from));
     expect(ctx?.userId).toBe(QQ);
-    expect(ctx?.actor).toEqual({ platform: 'onebot', userId: QQ });
+    expect(ctx?.people).toEqual([{ platform: 'onebot', userId: QQ }]);
     expect(ctx?.inbound).toEqual({ source: 'bg:bg_0a1b2c_1', fromTurn: from });
     expect(ctx?.platform).toBe('onebot');
     expect(llmBeforeSources).toEqual(['bg:bg_0a1b2c_1', 'bg:bg_0a1b2c_1']);
@@ -167,10 +162,10 @@ describe('续做：工具调用上下文取发起它的那一轮（通知的 fro
     expect(archived?.metadata?.userId).toBeUndefined();
   });
 
-  it('安全：不延续调用的宿主通知：探针上下文的 userId 为 undefined，授权身份是通知自己的 actor', async () => {
+  it('安全：不延续调用的宿主通知：探针上下文的 userId 为 undefined，这一轮的人是空名单', async () => {
     const { ctx } = await observedAgentTurn(notice());
     expect(ctx?.userId).toBeUndefined();
-    expect(ctx?.actor).toEqual(selfInitiatedActor('onebot'));
+    expect(ctx?.people).toEqual([]);
     expect(ctx?.inbound).toEqual({ source: 'bg:bg_0a1b2c_1' });
   });
 });
@@ -206,7 +201,7 @@ describe('ToolCallContext.inbound：其他调用方不填写', () => {
       { id: 'zz-inbound', trigger: { type: 'manual' }, nodes: [{ id: 'a', type: 'tool', tool: PROBE }] },
       { persist: false },
     );
-    const run = await svc.runWorkflow('zz-inbound', {}, 'manual', { platform: 'test', userId: 'u1' });
+    const run = await svc.runWorkflow('zz-inbound', {}, 'manual', { people: [{ platform: 'test', userId: 'u1' }] });
     expect(run.status).toBe('success');
     expect(seen, '探针工具应被 tool 节点调用').toBeDefined();
     expect(seen?.inbound).toBeUndefined();

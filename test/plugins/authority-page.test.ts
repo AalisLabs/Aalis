@@ -138,7 +138,7 @@ async function boot(opts: BootOptions = {}) {
     const handler = handlers.get(name);
     if (!handler) throw new Error(`指令 "${name}" 未登记`);
     const [platform, userId] = who.split(':');
-    const session = { sessionId: 's1', platform, userId, actor: { platform, userId }, raw: `/${name}` };
+    const session = { sessionId: 's1', platform, userId, people: [{ platform, userId }], raw: `/${name}` };
     return toSource(await handler({ session, options: {} }, ...positionals));
   };
   /** 以 owner（webui:console）身份调指令处理器 */
@@ -153,7 +153,7 @@ async function boot(opts: BootOptions = {}) {
 }
 
 const canRestricted = (m: AuthorityService, platform: string, userId: string, cap: string) =>
-  m.authorize({ platform, userId }, { capability: cap, level: 2 }) === null;
+  m.authorize([{ platform, userId }], { capability: cap, level: 2 }) === null;
 
 describe('权限页的登记', () => {
   it('过登记门槛，放在设置里，五个标签', async () => {
@@ -274,7 +274,7 @@ describe('权限组', () => {
     const { pages, manager, act, config } = await boot({ config: GROUPS });
     manager.setUserGroups({ platform: 'onebot', userId: '1' }, ['search', 'ops']);
     const canSearch = () =>
-      manager.authorize({ platform: 'onebot', userId: '1' }, { capability: 'tool:web_fetch', level: 2 });
+      manager.authorize([{ platform: 'onebot', userId: '1' }], { capability: 'tool:web_fetch', level: 2 });
     expect(canSearch()).toBeNull();
     expect(toSource(pages.view('authority').actions?.deleteGroup.confirm)).toBe(
       '删除这个组？成员记录里的组名保留但不再放行；之后建同名组会恢复这些成员。',

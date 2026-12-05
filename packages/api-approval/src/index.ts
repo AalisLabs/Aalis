@@ -23,9 +23,9 @@ import { t } from './texts.js';
 // 发起
 // ════════════════════════════════════════════════════════════
 
-/** 这一轮的授权身份：卡上的「谁要的」，也是可以撤掉这张卡的人 */
+/** 卡上的「谁要的」，也是可以撤掉这张卡的人：审批服务由请求的 people 得出 */
 export interface ApprovalOrigin {
-  /** 这一轮的授权身份；几个人的话同在的一轮是无主体（账号为空串） */
+  /** 这一轮的人恰好一个时是他；几个人（或没有人）时平台与账号都是空串 */
   actor: { platform: string; userId: string };
 }
 
@@ -39,7 +39,8 @@ export interface ApprovalRequest {
   turnId?: string;
   /** 这次工具调用的 id，客户端据它把审批卡挂到工具卡上 */
   callId?: string;
-  origin: ApprovalOrigin;
+  /** 这一轮的人（平台与账号），记进审计；推给审批面的「谁要的」由它得出（{@link ApprovalOrigin}） */
+  people: readonly ApprovalIdentity[];
   tool: string;
   args: Record<string, unknown>;
   /** 命中的规则（如能力声明的确认要求、门槛），记进审计 */
@@ -190,7 +191,7 @@ export interface ApprovalAttendance {
    * 收不到推给过它、还没结的卡的结算，还要等结算的先别撤。审批服务不在时不在场
    */
   present(): boolean;
-  /** 应答：能批的人批准或拒绝；这一轮的那个人（请求的 origin.actor）拒绝即撤掉自己这张卡，按拒绝结算 */
+  /** 应答：能批的人批准或拒绝；这一轮恰好一个人时，他（审批对象的 origin.actor）拒绝即撤掉自己这张卡，按拒绝结算 */
   respond(answer: ApprovalAnswer): ApprovalResponse;
   /** 客户端断开 */
   leave(): void;

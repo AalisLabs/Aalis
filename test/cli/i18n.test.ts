@@ -102,7 +102,7 @@ async function setup({
   const request = async (over: Partial<ApprovalRequest> = {}) => {
     void host.approvals.use.request({
       sessionId: 'session-a',
-      origin: { actor: CONSOLE },
+      people: [CONSOLE],
       tool: 'exec',
       args: { command: 'ls' },
       rule: 'tool:exec 声明需确认',

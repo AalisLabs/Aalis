@@ -2,9 +2,9 @@ import {
   type AuthorityService,
   DEFAULT_AUTHORITY,
   type ExecutionGuard,
+  type TurnPeople,
   thresholdRank,
   UNDECLARED_POLICY,
-  type UserIdentity,
 } from '@aalis/api-authority';
 import type {
   Command,
@@ -40,11 +40,11 @@ import { t } from './texts.js';
 
 const NAME_SEGMENT_RE = /^[a-z][a-z0-9-]*$/;
 
-/** 帮助按谁的等级过滤、按哪里的语言渲染：执行时守卫裁决的同一个授权身份，与这条指令所在的会话 */
+/** 帮助按谁的等级过滤、按哪里的语言渲染：执行时守卫裁决的同一份名单（这一轮的人），与这条指令所在的会话 */
 interface Caller {
   sessionId: string;
   platform: string;
-  actor: UserIdentity;
+  people: TurnPeople;
 }
 
 /**
@@ -390,7 +390,7 @@ export class CommandRegistry implements CommandService {
         sessionId: input.sessionId,
         platform: input.platform,
         userId: input.userId,
-        actor: input.actor,
+        people: input.people,
         skipConfirm: input.skipConfirm,
         confirmIntent: input.confirmIntent,
       });
@@ -405,7 +405,7 @@ export class CommandRegistry implements CommandService {
           sessionId: input.sessionId,
           platform: input.platform,
           userId: input.userId,
-          actor: input.actor,
+          people: input.people,
           sessionType: input.sessionType,
           raw: input.raw,
           ...(confirm && { confirm }),
@@ -531,7 +531,7 @@ export class CommandRegistry implements CommandService {
   private permits(cmd: Command, caller: Caller): boolean {
     if (!this.authority.present) return !needsAuthority(cmd);
     return (
-      this.authority.use.authorize(caller.actor, { capability: `command:${cmd.name}`, level: cmd.policy.level }) ===
+      this.authority.use.authorize(caller.people, { capability: `command:${cmd.name}`, level: cmd.policy.level }) ===
       null
     );
   }

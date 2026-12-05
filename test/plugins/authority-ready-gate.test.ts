@@ -154,7 +154,7 @@ describe('authority：storage 的提供者后上线', () => {
     // 权限服务每次上线或换人都看一眼：此刻封禁用户过不过 0 级的门槛
     const passed: boolean[] = [];
     host.authority.watch(() => {
-      if (host.authority.present) passed.push(host.authority.use.meetsLevel(banned, 0));
+      if (host.authority.present) passed.push(host.authority.use.meetsLevel([banned], 0));
     });
     await app.plugin(authorityPlugin, {});
     const disk = memoryStorage({
@@ -163,7 +163,7 @@ describe('authority：storage 的提供者后上线', () => {
     host.provide.use(storage, disk.service as never);
     await pluginsSettled(app);
     if (!host.authority.present) throw new Error('storage 上线后 authority 没有发布');
-    passed.push(host.authority.use.meetsLevel(banned, 0));
+    passed.push(host.authority.use.meetsLevel([banned], 0));
     await app.stop();
 
     expect(passed, '权限服务发布时等级表还空着，封禁用户按默认 0 级通过').not.toContain(true);
@@ -189,7 +189,7 @@ describe('authority：初始化途中选中的 storage 换成另一家', () => {
     await new Promise<void>(resolve => setImmediate(resolve));
     one.release();
     await registering;
-    const passes = host.authority.use.meetsLevel({ platform: 'onebot', userId: 'banned' }, 0);
+    const passes = host.authority.use.meetsLevel([{ platform: 'onebot', userId: 'banned' }], 0);
     await app.stop();
 
     expect(passes, '头一家后读完，它的等级表盖掉了另一家的封禁').toBe(false);

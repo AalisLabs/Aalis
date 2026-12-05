@@ -1045,6 +1045,21 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/plugin-media：交原图给主模型时，交不出的图（网址没取到图片的字节、格式或体积不收）在这条消息的正文后面另起一行写明几张、为什么（`[N 张图交不出：<原因>]`），记一条 error，原先只记 warn、主模型不知道少了图。动图只交抽出的帧，抽不出帧的（缺 ffmpeg、解码不了）整张不交、照上一条写明，原先整张交出。`analyze_image` 交原图交不出时回「图片交不出：<原因>」。变换按 `images` 数组认，原先按消息对象：浅拷贝的消息带着变换过的图不再变换，同一条消息换上新的图照样变换。
 
+### 一轮带的是人，权限每次判时现查
+
+- @aalis/api-authority（破坏性）：执行守卫上下文的 `actor`（一个授权身份）换成 `people`（这一轮的人），新增类型 `TurnPeople`：人的列表，不带等级，空列表即没有人；`UserIdentity` 去掉 `level`。`authorize`、`meetsLevel` 的第一个参数改收 `TurnPeople`：名单里每个人各自过（是 owner，或等级不低于门槛，或所属权限组覆盖这个操作），人人都过才放行，有人被封禁即拒；空名单按 0 级、没有组、不是 owner；门槛不够时拒绝语里的当前等级是没过的人里最低的。`meetsLevel(people, 'owner')` 即这一轮的人都是 owner 的账号。去掉 `turnActorOf`；`actorOf` 换成 `peopleOf`；`originTurnOf` 去掉权限服务参数，这一轮的人是各条输入的人按先后接起来、去掉平台与账号都相同的，有一条输入没有人时整轮是空名单，owner 的几个账号同在时按字面算几个人；`withinScope` 收 `people`，有主人的要这一轮恰好是主人一个人。此前几个人的话同在的一轮折成一个带其中最低等级的无主体，谁的权限组都不放行，续做与子任务带的是派生那一刻算出的等级。
+- @aalis/schema-message（破坏性）：`IncomingMessage.actor` 换成 `people`（名单，`[]` 即没有人），`FromTurn.actor` 换成 `people`；去掉 `selfInitiatedActor`，没有人的注入写 `people: []`；新增 `onePerson`：名单恰好一个人时是他，几个人与没有人都取不到。
+- @aalis/api-tools（破坏性）：`ToolCallContext.actor` 换成 `people`。
+- @aalis/api-commands（破坏性）：`CommandArgv.session.actor`、`ExecutionInput.actor` 换成 `people`。
+- @aalis/api-approval（破坏性）：`ApprovalRequest.origin` 换成 `people`（这一轮的人）。推给审批面的审批对象照旧带 `origin.actor`，由审批服务从名单得出：恰好一个人时是他，几个人时平台与账号都是空串；会话协议不变。
+- @aalis/api-session-settings（破坏性）：`setAs` 的第一个参数改收这一轮的人，名单里人人都过门槛才写。
+- @aalis/api-workflow（破坏性）：`runWorkflow` 的 `caller` 由 `{ platform, userId, sessionId }` 改成 `{ people, sessionId }`。
+- @aalis/plugin-authority：执行守卫按名单判。几个人的一轮里要 owner 确认的工具照样出卡，只有 owner 能批，此前直接拒绝、不出卡。受信来源（`skipConfirm`）只在这一轮的人都是 owner 的账号时免确认。
+- @aalis/plugin-agent：续做与子任务的一轮，名单里任何一个人与 owner 能 `/stop`；此前几个人的话同在的那一轮派生的只有 owner 能停。
+- @aalis/plugin-session-server（破坏性）：审批审计的请求行 `origin` 换成 `people`（这一轮的人）。
+- @aalis/plugin-scheduler（破坏性）：配置里任务的 `actorPlatform`、`actorUserId` 换成 `people`：`平台:账号` 的列表，不写按 `['webui:console']`，写 `[]` 即匿名，有一项写错这条任务不载入；`actorPlatform`、`actorUserId` 不再认，只写了它们、没写 `people` 的任务按 `webui:console` 跑。持久化文件里的任务同样改存 `people`；没有 `people` 或写坏了的（含升级前存下的 `actorPlatform`、`actorUserId`）按匿名载入并告警。`scheduler_create_job` 建的任务记这次调用那一轮的人，等级到触发时现查。`@aalis/schema-message` 由开发依赖改成依赖。
+- @aalis/plugin-workflow（破坏性）：`runsFile` 里的定义者改存 `{ people: ['平台:账号', …], sha256 }`；升级前存下的 `{ platform, userId, sha256 }` 不认，那些编排没有定义者。运行身份是名单：调用者的名单都是 owner 的账号时取定义者，否则取调用者；权限服务不在时两份名单逐项相同才用，否则匿名。`@aalis/schema-message` 由开发依赖改成依赖。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

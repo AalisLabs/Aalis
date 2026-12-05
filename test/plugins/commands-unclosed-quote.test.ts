@@ -120,7 +120,7 @@ describe('一行指令里没闭合的引号', () => {
 
   it('不是人亲手发的、声明了 owner 批准的注入：引号闭合的照常执行，没闭合的同样不执行、不往下走，也不回话', async () => {
     const s = await setup();
-    const injected = { source: 'cron', ownerApproved: true, actor: MEMBER };
+    const injected = { source: 'cron', ownerApproved: true, people: [MEMBER] };
     await s.say({ content: '/plain "a b"', ...injected });
     await vi.waitFor(() => expect(s.ran).toEqual(['a b']));
     await s.say({ content: '/plain "a b', ...injected });

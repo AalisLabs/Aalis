@@ -114,7 +114,6 @@ export default defineLocale<Source>()({
     '{need}; the approval service is absent (provided by @aalis/plugin-session-server), so no approval card can be raised',
   needsConfirm: '{capability} needs the owner to confirm',
   noCardAutonomous: '{need}; this turn was not started by a person, so no approval card can be raised',
-  noCardSeveral: '{need}; this turn has messages from several people, so no owner confirmation card can be raised',
   noCardBoundary: '{need}; this session refuses everything that would need approval',
   noCardReason:
     '{need}; the call must state a reason before an approval card can be raised. Call again like this (reason says why): {example}',

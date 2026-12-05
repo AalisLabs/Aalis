@@ -18,7 +18,7 @@ import { memoryStorage } from '../fixtures/memory-storage.js';
 // ════════════════════════════════════════════════════════════
 // 指令的确认是意图确认：人亲手输入的指令声明了要确认，就在同一会话里向发出者本人问一句，
 // 只认这个人在这个会话里的下一条消息（带 source 的注入不认），超时取消；不走 owner 审批。
-// 创建者是 owner 的定时任务触发的指令不问（skipConfirm），skipConfirm 只对授权身份是 owner 的生效，别人的无从确认即拒；
+// 创建者是 owner 的定时任务触发的指令不问（skipConfirm），skipConfirm 只对这一轮的人是 owner 的生效，别人的无从确认即拒；
 // owner 在覆盖里关掉确认不分人，谁亲手输入都不问。
 // 群里 @ 她回的 y（QQ 客户端在开头插一个对她的 @，正文经 OneBot 适配器的解析函数造出）照样是确认，对她的 @ 不在开头时不是。
 // 真实的网关、指令与权限插件；结果与提示经出站消息看，放行到后续相位的消息在 dispatch 相位记下。
@@ -220,9 +220,9 @@ describe('处理函数当面问发出者（session.confirm）', () => {
   it('问不到发出者的没有它：适配器没给发出者、带声明的注入、直接调 execute', async () => {
     const s = await setup();
     await s.say({ content: '/ask', userId: undefined });
-    await s.say({ content: '/ask', source: 'scheduler', ownerApproved: true, actor: MEMBER });
+    await s.say({ content: '/ask', source: 'scheduler', ownerApproved: true, people: [MEMBER] });
     expect(
-      await s.host.commands.use.execute('ask', { sessionId: DM, ...MEMBER, actor: MEMBER, args: [], raw: '/ask' }),
+      await s.host.commands.use.execute('ask', { sessionId: DM, ...MEMBER, people: [MEMBER], args: [], raw: '/ask' }),
     ).toBe('问不到');
     await vi.waitFor(() => expect(s.answers).toEqual(['问不到', '问不到', '问不到']));
   });
@@ -271,7 +271,7 @@ describe('没人可问的受信来源：skipConfirm 只免创建者是 owner 的
     ownerApproved: true,
     userId: undefined,
     sessionType: undefined,
-    actor: { platform: 'webui', userId: 'console' },
+    people: [{ platform: 'webui', userId: 'console' }],
   };
 
   it('owner 建的定时任务触发的指令：不问直接执行', async () => {
@@ -287,7 +287,7 @@ describe('没人可问的受信来源：skipConfirm 只免创建者是 owner 的
     s.host.events.use.on('gateway:phase:done', ({ phase }) => {
       if (phase === 'inbound:command') done();
     });
-    await s.say({ ...scheduled, actor: MEMBER });
+    await s.say({ ...scheduled, people: [MEMBER] });
     await vi.waitFor(() => expect(done).toHaveBeenCalled());
     expect(s.runs()).toBe(0);
     expect(s.sent).toEqual([]);
@@ -299,7 +299,7 @@ describe('没人可问的受信来源：skipConfirm 只免创建者是 owner 的
     s.host.events.use.on('gateway:phase:done', ({ phase }) => {
       if (phase === 'inbound:command') done();
     });
-    await s.say({ ...scheduled, actor: MEMBER, userId: MEMBER.userId });
+    await s.say({ ...scheduled, people: [MEMBER], userId: MEMBER.userId });
     await vi.waitFor(() => expect(done, '在问会话里的人：注入的文字不能由他当面确认通过').toHaveBeenCalled());
     expect(s.runs()).toBe(0);
     expect(s.sent).toEqual([]);

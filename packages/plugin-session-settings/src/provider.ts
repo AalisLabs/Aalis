@@ -650,8 +650,8 @@ export class SessionSettingsProvider implements SessionSettingsService {
     return this.save(host);
   }
 
-  setAs(identity: { platform: string; userId: string }, sessionId: string, item: string, text: string) {
-    return this.editor.setAs(identity, sessionId, item, text);
+  setAs(people: ReadonlyArray<{ platform: string; userId: string }>, sessionId: string, item: string, text: string) {
+    return this.editor.setAs(people, sessionId, item, text);
   }
 
   // ---- 子会话 ----

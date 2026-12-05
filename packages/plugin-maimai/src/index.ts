@@ -7,7 +7,7 @@ import { tools } from '@aalis/api-tools';
 import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, optional } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { isTextRef, TextError, type TextRef, textLines, textOf, toSource } from '@aalis/schema-i18n';
-import { identityKey } from '@aalis/schema-message';
+import { identityKey, onePerson } from '@aalis/schema-message';
 import { t } from './texts.js';
 
 const configSchema = defineConfig({
@@ -613,15 +613,18 @@ export default definePlugin({
     // ===== 用户指令（同样的功能，文本入口） =====
     //
     // 设计：Agent 端走结构化原生工具；用户端走指令。两者共用 handle* 函数，指令把回复的文字对象原样交出。
-    // 指令的契约不带中止信号：查询接本插件这次激活的，停用、停机时随之停下。认绑定的「你」是指令的授权身份（注入的指令是
-    // 建它的人）
+    // 指令的契约不带中止信号：查询接本插件这次激活的，停用、停机时随之停下。认绑定的「你」是指令那一轮恰好一个人时的他
+    //（注入的指令是建它的人）；几个人或没有人时认不出
     if (cfg.enableCommands) {
-      const callCtxOf = (argv: CommandArgv) => ({
-        sessionId: argv.session.sessionId,
-        userId: argv.session.actor.userId,
-        platform: argv.session.actor.platform,
-        signal: lifecycle.use.signal,
-      });
+      const callCtxOf = (argv: CommandArgv) => {
+        const me = onePerson(argv.session.people);
+        return {
+          sessionId: argv.session.sessionId,
+          userId: me?.userId,
+          platform: me?.platform,
+          signal: lifecycle.use.signal,
+        };
+      };
 
       // 裸敲 /maimai 回指令系统生成的用法（列出子指令）
       commands.use.command('maimai', t('maimaiDescription'));

@@ -16,6 +16,8 @@ import { sessionSettings } from '../../packages/api-session-settings/src/index.j
 import type { App, Logger } from '../../packages/core/src/index.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import {
+  OWNER_QQ,
+  OWNER_TURN,
   ownerTurn,
   projectSession,
   type ReachDirs,
@@ -213,7 +215,7 @@ const otherTurn = (sessionId: string): OriginTurn => ({
   sessionId,
   platform: 'onebot',
   userId: '12345',
-  actor: { platform: 'onebot', userId: '12345' },
+  people: [{ platform: 'onebot', userId: '12345' }],
   inbound: {},
 });
 
@@ -265,6 +267,25 @@ describe('按这一轮是谁与档位给的环境', () => {
     const tmp = sessionTmpIn(dirs.data, webui);
     expect(sandbox).toMatchObject({ HOME: tmp, TMPDIR: tmp });
     expect(await cred.processEnv('host')).toMatchObject({ ...RC_KEPT, HOME: dirs.user });
+  });
+
+  it('几个人的一轮：名单全是 owner 的账号时带登录环境；夹着别人时按不是 owner，不带', async () => {
+    process.env.SHELL = fakeShell();
+    const { svc, webui } = await start();
+    const owners = [OWNER_TURN, { platform: 'onebot', userId: OWNER_QQ }];
+    const allOwners = await svc.forCall({ ...ownerTurn(webui), people: owners });
+    expect(await allOwners.processEnv('host')).toMatchObject({ ...RC_KEPT, ...RC_DROPPED, ZZ_DAEMON_ONLY: '1' });
+    const mixed = await svc.forCall({
+      ...ownerTurn(webui),
+      people: [...owners, { platform: 'onebot', userId: '12345' }],
+    });
+    for (const mode of ['sandbox', 'host'] as const) {
+      const env = await mixed.processEnv(mode);
+      expect(
+        loginOnly.filter(key => key in env),
+        mode,
+      ).toEqual([]);
+    }
   });
 
   it('权限插件不在（判不出是不是 owner）：按不是 owner，不带登录环境', async () => {

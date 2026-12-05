@@ -217,7 +217,7 @@ describe('trigger-policy inbound:trigger（poke）', () => {
       const second = await runTriggerPhase(host.hooks.use, message());
       expect(second.reached).toBe(true);
       expect(second.message.triggerType).toBe('interval');
-      expect(second.message.actor).toBeUndefined();
+      expect(second.message.people).toBeUndefined();
     } finally {
       await app.stop();
     }
@@ -325,7 +325,7 @@ describe('trigger-policy 按会话的参数（triggerOnPoke）', () => {
 });
 
 // ════════════════════════════════════════════════════════════
-// inbound:trigger 中间件不动 message 的身份：点名与否，授权身份都是说这句话的人
+// inbound:trigger 中间件不动 message 的身份：点名与否，这一轮的人都是说这句话的人
 // ════════════════════════════════════════════════════════════
 
 const groupMsg = (content: string, userId = 'owner-1'): IncomingMessage =>
@@ -339,25 +339,25 @@ const groupMsg = (content: string, userId = 'owner-1'): IncomingMessage =>
     content,
   }) as unknown as IncomingMessage;
 
-describe('trigger-policy inbound:trigger 授权身份', () => {
-  it('interval 触发：不回填 actor，授权身份是说这句话的人', async () => {
+describe('trigger-policy inbound:trigger 这一轮的人', () => {
+  it('interval 触发：不回填 people，这一轮的人是说这句话的人', async () => {
     // 点名只决定她回不回：被频率触发挑中的那句话按说它的人算（他的等级、组与免确认），只有没有人的话引起的一轮才是她自己开口
     const { app, host } = await setupPolicy(EVERY_MESSAGE);
     const { reached, message } = await runTriggerPhase(host.hooks.use, groupMsg('随便聊聊'));
     await app.stop();
     expect(reached).toBe(true);
     expect(message.triggerType).toBe('interval');
-    expect(message.actor).toBeUndefined();
+    expect(message.people).toBeUndefined();
     expect(message.userId).toBe('owner-1');
   });
 
-  it('immediate（被 @）：点名者就是主体，actor 维持缺省', async () => {
+  it('immediate（被 @）：点名者就是这一轮的人，people 维持缺省', async () => {
     const { app, host } = await setupPolicy();
     const { reached, message } = await runTriggerPhase(host.hooks.use, groupMsg('<at self id="bot">Aalis</at> 在吗'));
     await app.stop();
     expect(reached).toBe(true);
     expect(message.triggerType).toBe('immediate');
-    expect(message.actor).toBeUndefined();
+    expect(message.people).toBeUndefined();
   });
 });
 

@@ -194,7 +194,7 @@ describe('markTriggered', () => {
     ...extra,
   });
 
-  it('点名为 immediate，没点名为 interval；只写触发类型，授权身份照旧是发言者', () => {
+  it('点名为 immediate，没点名为 interval；只写触发类型，这一轮的人照旧是发言者', () => {
     const named = group();
     markTriggered(named, true);
     const picked = group();

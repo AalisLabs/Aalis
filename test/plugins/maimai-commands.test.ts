@@ -45,8 +45,8 @@ async function setup(sessionId = 'onebot:10000:group:20001', sessions?: SessionI
   await app.plugin(maimaiPlugin, { developerToken: 'tok', enableTools: false });
   const registry = host.commands.use as unknown as CommandRegistry;
   /**
-   * 谁发的：speaker 是 QQ 30001 敲的；anonymous 是会话认不出发消息的人（没有 userId，授权身份是无主体）；injected 是
-   * 30001 建的定时任务注入的（没有物理发言者，授权身份是他）
+   * 谁发的：speaker 是 QQ 30001 敲的；anonymous 是会话认不出发消息的人（没有 userId，这一轮没有人）；injected 是
+   * 30001 建的定时任务注入的（没有物理发言者，这一轮的人是他）
    */
   return async (line: string, who: 'speaker' | 'anonymous' | 'injected' = 'speaker'): Promise<string> => {
     const parsed = registry.parseCommand(line);
@@ -55,7 +55,7 @@ async function setup(sessionId = 'onebot:10000:group:20001', sessions?: SessionI
       sessionId,
       platform: 'onebot',
       userId: who === 'speaker' ? '30001' : undefined,
-      actor: { platform: 'onebot', userId: who === 'anonymous' ? '' : '30001' },
+      people: who === 'anonymous' ? [] : [{ platform: 'onebot', userId: '30001' }],
       args: parsed.args,
       raw: parsed.raw,
     });
@@ -206,7 +206,7 @@ describe('/maimai 没绑定时按调用者的 QQ 号查', () => {
     expect(await run('/maimai info')).toContain(expected);
   });
 
-  it('他建的定时任务注入的（没有物理发言者）按授权身份的 QQ 号查', async () => {
+  it('他建的定时任务注入的（没有物理发言者）按这一轮的人的 QQ 号查', async () => {
     const player = { name: 'p', rating: 1, friend_code: 456 };
     vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ success: true, data: player }), { status: 200 }));
     const run = await setup(PRIVATE, sessions);
@@ -235,8 +235,8 @@ describe('/maimai 与工具共用处理函数：指令交出文字对象，工�
       tool: async (name: string, args: Record<string, unknown>) =>
         (await host.tools.use.execute(name, args, toolRequest(session))).content,
       command: async (name: string, args: string[], languages: string[]) => {
-        const actor = { platform: session.platform, userId: session.userId };
-        const reply = await registry.run(name, { ...session, actor, args, raw: `/${name} ${args.join(' ')}` });
+        const people = [{ platform: session.platform, userId: session.userId }];
+        const reply = await registry.run(name, { ...session, people, args, raw: `/${name} ${args.join(' ')}` });
         return isTextRef(reply) && resolveText(reply, languages);
       },
     };
