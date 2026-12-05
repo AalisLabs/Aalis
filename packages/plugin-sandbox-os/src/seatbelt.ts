@@ -12,7 +12,10 @@
 
 import type { PathMatcher, PathRule, SandboxPolicy } from '@aalis/api-reach';
 
-/** 读限在根里时也放的系统目录：shell、系统自带的命令与库、证书与时区 */
+/**
+ * 读限在根里时也放的系统目录：shell、系统自带的命令与库、证书与时区，以及 /private/var/select（/bin/sh 选用哪个 shell、
+ * /usr/bin/git 等命令行工具的转发程序选用哪份开发者目录的链接，读不到时 sh 报错、转发程序起不来）
+ */
 const SYSTEM_READ = [
   '/usr',
   '/bin',
@@ -22,6 +25,7 @@ const SYSTEM_READ = [
   '/Library/Developer/CommandLineTools',
   '/private/etc',
   '/private/var/db/timezone',
+  '/private/var/select',
   '/dev',
 ];
 

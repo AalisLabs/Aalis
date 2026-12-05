@@ -16,7 +16,7 @@ import { seatbeltProfile } from '../../packages/plugin-sandbox-os/src/seatbelt.j
 //   → 最后放回的确切路径压过一切；拒写规则的根在可写的根里时，根的各级上级不能改名、删除；硬链接与符号链接写不到根外。正则
 //   不分大小写。
 // - 读：默认可读，拒读清单读不到、放回的读得到；读限在根里时根外读不到、列不出，系统命令照常，给的工具链目录里读得到，放回的
-//   确切路径读得到，经根目录下的链接（/etc、/var、/tmp）写的路径照真实路径判。
+//   确切路径读得到，经根目录下的链接（/etc、/var、/tmp）写的路径照真实路径判；sh 与命令行工具的转发程序（/usr/bin/git 等）照常。
 // - 联网：关时连不上本机端口，也监听不了；开时只连得上公网代理的端口，本机别的端口经 127.0.0.1、0.0.0.0、::1 与 IPv4 映射的
 //   IPv6 写法都连不上，UDP 也发不过去，起的服务照样能监听、应答；unix socket 只连得上、建得出给的目录里的；解析主机名的 socket
 //   开关都连不上。
@@ -27,6 +27,8 @@ import { seatbeltProfile } from '../../packages/plugin-sandbox-os/src/seatbelt.j
 
 const darwin = process.platform === 'darwin';
 const python3 = darwin && spawnSync('python3', ['-c', 'pass'], { timeout: 10_000 }).status === 0;
+/** 装了命令行工具：/usr/bin/git 等转发程序转得到 */
+const devTools = darwin && spawnSync('/usr/bin/xcode-select', ['-p'], { timeout: 10_000 }).status === 0;
 const NODE = process.execPath;
 
 let root = '';
@@ -240,6 +242,18 @@ describe.skipIf(!darwin)('Seatbelt 沙箱的读', () => {
     // 联网时按主机名连得上公网代理：localhost 解析得出
     const proxy = await listen();
     expect(connects(policy({ readWithin: [W], network: { proxyPort: proxy.port } }), proxy.port)).toBe(true);
+  });
+
+  it('读限在根里：sh 起来不报错（它先读 /private/var/select 下选用哪个 shell 的链接）', () => {
+    expect(run(policy({ readWithin: [W] }), 'echo ok')).toMatchObject({ status: 0, stdout: 'ok\n', stderr: '' });
+  });
+
+  it.skipIf(!devTools)('读限在根里：命令行工具的转发程序（/usr/bin/git、/usr/bin/python3）跑得起来', () => {
+    const p = policy({ readWithin: [W] });
+    const git = run(p, '/usr/bin/git init -q r && /usr/bin/git -C r rev-parse --is-inside-work-tree');
+    expect(git.stdout, git.stderr).toBe('true\n');
+    const py = run(p, '/usr/bin/python3 -I -c "print(1)"');
+    expect(py.stdout, py.stderr).toBe('1\n');
   });
 });
 

@@ -1418,6 +1418,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/plugin-sandbox-os：Seatbelt 的规则不再放读进程命令参数与环境的 sysctl（`kern.procargs`、`kern.procargs2`），进程信息（`process-info-pidinfo`）只查得到同一沙箱里的进程。沙箱外同一用户的进程（终端、编辑器、Aalis 自己）与别的命令的沙箱里的进程，命令参数、环境变量、可执行文件的路径与资源用量在沙箱里都查不到；自己与自己起的子进程照旧。原先沙箱里的命令经 sysctl 读得到这台机器上同一用户的进程的命令参数与环境，里面的令牌随之读得出来。进程列表（pid、短名、属主）照样看得到。
 
+### 读限在根里的沙箱里 sh 不报错，git、python3 照常
+
+- @aalis/plugin-sandbox-os：读限在根里时（隔离档）系统目录加上 `/private/var/select`。原先读不到它：每条经 `/bin/sh` 跑的命令错误输出先多一行「Error opening /private/var/select/sh」，`/usr/bin/git`、`/usr/bin/python3` 这类命令行工具的转发程序找不到开发者目录、起不来。这个目录里只有选用哪个 shell 与哪份开发者目录的两个链接。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：
