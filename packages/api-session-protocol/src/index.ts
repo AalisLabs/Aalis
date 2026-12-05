@@ -598,9 +598,10 @@ const itemBase = {
  *   获取失败、展开出错或适配器关掉了展开的没有事实），文字里没有它们的占位；进了一轮的带 turnId 与 entry（见 inputBase），
  *   与通知一样，群里一到就记下的不带、按到的先后单独出现；
  * - agent-message：她的文字与附件（可以只有附件）、模型与这一轮的 token。一轮的回复写发往平台的正文：回复经结构化输出时
- *   模型交出的是整串信封，流式时照原样推，回复发出时换成平台收到的正文，历史里取 agent 记下的可见正文（schema-message 的
- *   VisibleContent）；房间里没发出去的（工具调用之前说的、重试丢掉的、没回复就收尾的一轮里说的、
- *   平台没收下的）带 undelivered。没回复就收尾的一轮说的话不落库，只在实时推送里，历史里没有这几条；其余几种历史里同样标出；
+ *   模型交出的是整串信封，流式时照原样推、带 pending（还不是给人看的正文），回复发出时换成平台收到的正文、去掉 pending，没成为
+ *   回复的收起时去掉 pending、留原样；历史里取 agent 记下的可见正文（schema-message 的 VisibleContent）；房间里没发出去的
+ *   （工具调用之前说的、重试丢掉的、没回复就收尾的一轮里说的、平台没收下的）带 undelivered。没回复就收尾的一轮说的话不落库，
+ *   只在实时推送里，历史里没有这几条；其余几种历史里同样标出；
  * - reasoning：思考文字。想完（流式收尾）时带 durationMs：第一个到最后一个思考增量到的间隔；这次模型调用里思考用的 token 服务商报了
  *   的另带 tokens，调用结束才知道，记在这次调用最后一段思考上，那时已想完的再推一次。历史里同样还原，存档没记的（旧数据）没有；
  * - tool-call：工具名、参数、状态、流式输出（exec 等）、结果摘要、耗时；display 是按工具声明解析好的展示，没声明的没有，
@@ -689,6 +690,11 @@ export const SessionItemSchema = z.discriminatedUnion('kind', [
       })
       .optional(),
     undelivered: z.object({ reason: TextSchema }).optional(),
+    /**
+     * 结构化输出的一轮里她说的话还没定：text 是模型交出的信封原样，不是给人看的正文。回复发出时换成正文、去掉这一项；没成为回复的
+     * （工具调用之前说的、重试丢掉的、没回复就收尾的一轮里说的）收起时去掉这一项，text 留原样
+     */
+    pending: z.literal(true).optional(),
   }),
   z.object({
     kind: z.literal('reasoning'),

@@ -10,6 +10,7 @@ import { ownHostConfig } from '@aalis/api-host-config';
 import { i18n } from '@aalis/api-i18n';
 import { sessionAttachments } from '@aalis/api-media';
 import { compression, memory } from '@aalis/api-memory';
+import { persona } from '@aalis/api-persona';
 import { platform } from '@aalis/api-platform';
 import { reach } from '@aalis/api-reach';
 import { roomAddressOf, rootSessionOf, type SessionInfo, sessionManager } from '@aalis/api-session-manager';
@@ -86,6 +87,8 @@ const uses = {
   todoList: optional(todoList),
   /** 输入框的指令菜单；缺席时 commands/list 回 unsupported */
   commands: optional(commands),
+  /** 开轮时问这一轮的回复经不经结构化输出：经的话她说的话在成为回复之前带 pending；缺席时都不经 */
+  persona: optional(persona),
   /** 说话人与审批的应答人是不是 owner；缺席时都不是 */
   authority: optional(authority),
   /** 工具卡与审批卡的展示按工具定义上声明的展示种类取；缺席时都走通用卡 */
@@ -328,7 +331,11 @@ async function run(caps: Caps): Promise<void> {
   // 回合真正开始（agent:turn:before）到它的 next 返回之间算运行中；被下游拦下、出错的一轮同样在 finally 里结束
   hooks.use.middleware('agent:turn:before', async (data, next) => {
     const { sessionId } = data;
-    const turn = timeline.begin(data.turnId, sessionId, data.inputs[0].message.source);
+    const [{ message }] = data.inputs;
+    const structured =
+      caps.persona.present &&
+      caps.persona.use.hasStructuredOutput?.({ sessionId, platform: message.platform }) === true;
+    const turn = timeline.begin(data.turnId, sessionId, message.source, structured);
     push([sessionId], []);
     try {
       await turn.run(next);

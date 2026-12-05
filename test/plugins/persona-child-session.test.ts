@@ -10,8 +10,8 @@ import { memoryStorage } from '../fixtures/memory-files.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 
 // ════════════════════════════════════════════════════════════
-// 子会话（有父会话的会话）不带人设：系统提示里没有人设卡、会话级额外提示与结构化输出说明，易变上下文里没有上一轮状态，回复不做
-// 结构化解析、不存状态；时间与会话环境照旧。根会话照旧。会话管理是替身：child 的父会话是 root。
+// 子会话（有父会话的会话）不带人设：系统提示里没有人设卡、会话级额外提示与结构化输出说明，易变上下文里没有上一轮状态，回复不经
+// 结构化输出（不做结构化解析、不存状态）；时间与会话环境照旧。根会话照旧。会话管理是替身：child 的父会话是 root。
 // ════════════════════════════════════════════════════════════
 
 const CARD = [
@@ -72,6 +72,12 @@ describe('子会话不带人设', () => {
     expect(root).toContain('<额外提示>');
     expect(root).toContain('"message"');
     expect(svc.getSystemPrompt({ sessionId: 'child' })).toBe('');
+  });
+
+  it('子会话的回复不经结构化输出，根会话照旧经', async () => {
+    const { svc } = await boot();
+    expect(svc.hasStructuredOutput?.({ sessionId: 'child' })).toBe(false);
+    expect(svc.hasStructuredOutput?.({ sessionId: 'root' })).toBe(true);
   });
 
   it('回复：子会话不做结构化解析、不存状态，易变上下文里没有上一轮状态，时间与会话环境照旧', async () => {

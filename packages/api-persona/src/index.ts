@@ -38,6 +38,11 @@ export interface PersonaService {
   listModels?(): Promise<string[]>;
   /** 获取角色卡定义的昵称列表（用于触发检测）；按 options 取卡，同 getPersonaName */
   getNickNames?(options?: PersonaSessionOptions): string[];
+  /**
+   * 这个会话的回复经不经结构化输出：经的话模型交出的是整串信封，发往平台的那一份在定稿校验（agent:reply:before）里定下。
+   * 按 options 取卡与设置，同 getPersonaName。不实现的按不经
+   */
+  hasStructuredOutput?(options?: PersonaSessionOptions): boolean;
 }
 
 // ----- 服务描述符（调用型：业务层就是提供者的形状）-----

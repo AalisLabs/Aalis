@@ -22,6 +22,7 @@ export interface PersonaService {
   getPersonaName(options?: PersonaSessionOptions): string;
   listModels?(): Promise<string[]>;
   getNickNames?(options?: PersonaSessionOptions): string[];
+  hasStructuredOutput?(options?: PersonaSessionOptions): boolean;
 }
 ```
 
@@ -32,6 +33,7 @@ export interface PersonaService {
 - `getPersonaName(options?)` — 返回角色卡的 `name`：按 `options` 这个会话的「人设」取卡（找不到该卡时回落主卡），不给会话时按人设插件的配置。触发插件、画像与关系的提取都按会话传入；没有会话的用途不传。
 - `listModels()` — 列出已扫描到的全部角色卡名，供会话设置里「人设」的可选项（webui-server 按服务名合并各提供者的 `listModels()`）。
 - `getNickNames(options?)` — 返回角色卡的 `nick_name` 列表，供触发检测匹配；按 `options` 取卡，同 `getPersonaName`。
+- `hasStructuredOutput(options?)` — 这个会话的回复经不经结构化输出：经的话模型交出的是整串信封，发往平台的那一份在定稿校验（`agent:reply:before`）里定下。按 `options` 取卡与设置，同 `getPersonaName`；没实现的按不经。参考实现在卡有 `outputFormat`、这个会话没设「不用结构化输出」时为真，子会话为假。
 
 ### 2.2 重要类型
 
@@ -61,6 +63,7 @@ export const persona = defineService<PersonaService>('persona');
 - `@aalis/plugin-agent`（核心消费者）— `buildSystemPrompt()` 取 persona 拼进 system 块：先 `const persona = this.caps.persona.present ? this.caps.persona.use : undefined`，再 `persona.getSystemPrompt(personaOpts)`；易变上下文由 `getVolatilePrompt?.(personaOpts)` 取出，作为 system 消息放在历史之后、当前用户消息之前；`'persona'` 在其 `uses optional` 中。注意 JSON 解析与状态持久化并不在 agent 里做，而是由 persona 自己挂 `agent:reply:before` 钩子统一处理（见 §4）。
 - 触发插件（`@aalis/plugin-trigger-policy` 等，经 `@aalis/api-trigger` 的 `createBotNames`）— 按会话取在用的人设（触发插件按自己的服务偏好选出的提供者）的 `getPersonaName(options)` 与 `getNickNames(options)`，收集 bot 名字与昵称，做点名识别。
 - `@aalis/plugin-webui-server` — 不声明 persona 依赖；会话设置里人设的可选项（`dynamicOptions: 'persona'`）按服务名合并各提供者的 `listModels()`。
+- `@aalis/plugin-session-server` — 开轮时按这一轮的会话与平台取 `hasStructuredOutput?.(options)`：经结构化输出的一轮里，她流式说的话在成为回复之前带会话协议的 `pending`，界面不显示信封原样。
 - `@aalis/plugin-user-relation`、`@aalis/plugin-user-profile` — 关系图与档案的提取提示里对她的称呼：每次提取按触发它的会话取一次 `getPersonaName({ sessionId, platform })`，系统提示与历史里她那几行用同一个名字；缺席或回空串时用「机器人」。
 
 消费者都把描述符 `persona` 写进 `uses`（以 `optional` 声明），类型随描述符走。只有按字符串名动态查询时（如 webui-server 的 `services.use.all('persona')`）不带类型，由消费侧窄化。
@@ -71,7 +74,7 @@ export const persona = defineService<PersonaService>('persona');
 
 必须实现的是 `getSystemPrompt()` 与 `getPersonaName()`。只实现这两个，agent、cli、trigger 就能运行——trigger 只是少了几个昵称。
 
-其余带 `?` 的方法都是可选的。契约里没有结构化输出的方法：如果你想支持 outputFormat 结构化输出，JSON 指令块写进 `getSystemPrompt()`，JSON 解析、回填、状态持久化与重试发生在参考实现自己注册的 `agent:reply:before` 中间件里，而不是 agent 替你完成的。你的 provider 要复刻这套行为，就得自己挂同名钩子。
+其余带 `?` 的方法都是可选的。契约里结构化输出只有一个问询 `hasStructuredOutput?()`：如果你想支持 outputFormat 结构化输出，JSON 指令块写进 `getSystemPrompt()`，JSON 解析、回填、状态持久化与重试发生在参考实现自己注册的 `agent:reply:before` 中间件里，而不是 agent 替你完成的。你的 provider 要复刻这套行为，就得自己挂同名钩子，并实现 `hasStructuredOutput()`，会话服务据此在流式期间不显示信封原样。
 
 如果不打算做结构化输出，不挂 reply 钩子即可。这种情况下 agent 会把 LLM 原文当作回复直接发出。
 

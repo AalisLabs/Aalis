@@ -19,6 +19,7 @@ import { type ChatResponse, TransientError } from '../../packages/api-llm/src/in
 import { media, sessionAttachmentsUri } from '../../packages/api-media/src/index.js';
 import { compression, memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
+import { type PersonaSessionOptions, persona } from '../../packages/api-persona/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
 import { reach } from '../../packages/api-reach/src/index.js';
 import { type SessionCreation, sessionManager } from '../../packages/api-session-manager/src/index.js';
@@ -869,6 +870,122 @@ describe('条目', () => {
     await again.init();
     expect(said((await again.subscribe(s.id)).snapshot.items)).toEqual(['你好呀']);
     expect(said((await again.call('session/history', { sessionId: s.id })).items)).toEqual(['你好呀']);
+  });
+
+  /** 人设服务的替身：structured 里的会话的回复经结构化输出；asked 记下每次问的会话与平台 */
+  const structuredPersona = (host: Awaited<ReturnType<typeof setup>>['host'], structured: readonly string[]) => {
+    const asked: PersonaSessionOptions[] = [];
+    host.provide.use(persona, {
+      getSystemPrompt: () => '',
+      getPersonaName: () => '',
+      hasStructuredOutput: (options: PersonaSessionOptions = {}) => {
+        asked.push(options);
+        return structured.includes(options.sessionId ?? '');
+      },
+    });
+    return asked;
+  };
+  /** 她说的话：正文与 pending */
+  const pendingOf = (items: SessionItem[]) =>
+    items.flatMap(i => (i.kind === 'agent-message' ? [[i.text, i.pending]] : []));
+
+  it('结构化输出的一轮：她说的话成为回复之前带 pending（流式中、定稿校验之后、这时取的快照里都带），发出时换成正文、去掉它；开轮时按这一轮的会话与平台问人设服务，回复不经结构化输出的会话不带、重试丢掉的那版收起时不再推', async () => {
+    const { server, sm, host, openTurn } = await setup();
+    const s = await sm.createSession({ name: '结构化' });
+    const plain = await sm.createSession({ name: '纯文本' });
+    const asked = structuredPersona(host, [s.id]);
+    const envelope = '{"message":"你好呀"}';
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(s.id);
+
+    const t = openTurn(s.id);
+    await t.ask();
+    await t.text('{"message":');
+    await t.text('"你好呀"}');
+    expect(pendingOf(c.timeline(s.id, sub))).toEqual([[envelope, true]]);
+    await t.replyCheck();
+    expect(pendingOf(c.timeline(s.id, sub))).toEqual([[envelope, true]]);
+    const midway = client(server());
+    await midway.init();
+    expect(pendingOf((await midway.subscribe(s.id)).snapshot.items)).toEqual([[envelope, true]]);
+    await t.save({
+      role: 'assistant',
+      content: envelope,
+      segments: [{ type: 'text', content: envelope }],
+      metadata: { [WellKnownMetadataKeys.VisibleContent]: '你好呀' },
+    });
+    await t.reply('你好呀');
+    expect(pendingOf(c.timeline(s.id, sub))).toEqual([['你好呀', undefined]]);
+    await t.finish('replied');
+
+    const other = await c.subscribe(plain.id);
+    const p = openTurn(plain.id);
+    await p.text('第一版');
+    await p.replyCheck();
+    await p.text('第二版');
+    expect(pendingOf(c.timeline(plain.id, other))).toEqual([
+      ['第一版', undefined],
+      ['第二版', undefined],
+    ]);
+    await p.replyCheck();
+    await p.reply('第二版');
+    await p.finish('replied');
+    const [dropped] = c.timeline(plain.id, other).filter(i => i.kind === 'agent-message');
+    expect(c.notifications('item/completed').filter(({ item }) => item.itemId === dropped.itemId)).toHaveLength(1);
+    expect(asked).toEqual([
+      { sessionId: s.id, platform: 'webui' },
+      { sessionId: plain.id, platform: 'webui' },
+    ]);
+  });
+
+  it('结构化输出的一轮里没成为回复的话，收起时去掉 pending、正文留原样（同历史）：工具调用之前说的、重试丢掉的、没回复就收尾的一轮里说的；房间里同样', async () => {
+    const { server, sm, host, openTurn } = await setup();
+    const s = await sm.createSession({ name: '结构化' });
+    structuredPersona(host, [s.id, ROOM]);
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(s.id);
+    const room = await c.subscribe(ROOM);
+
+    const t = openTurn(s.id);
+    await t.text('{"message":"先查一下"}');
+    await t.generating('call-1', 'exec');
+    expect(pendingOf(c.timeline(s.id, sub)), '生成参数时还是候选的回复').toEqual([['{"message":"先查一下"}', true]]);
+    await t.toolStart('call-1', 'exec');
+    await t.toolEnd('call-1', 'exec', 'ok');
+    await t.text('{"message":"第一版"');
+    await t.replyCheck();
+    await t.text('{"message":"第二版"}');
+    await t.replyCheck();
+    await t.reply('第二版');
+    await t.finish('replied');
+    const quiet = openTurn(s.id);
+    await quiet.text('{"message":""}');
+    await quiet.replyCheck();
+    await quiet.finish('silent');
+    expect(pendingOf(c.timeline(s.id, sub))).toEqual([
+      ['{"message":"先查一下"}', undefined],
+      ['{"message":"第一版"', undefined],
+      ['第二版', undefined],
+      ['{"message":""}', undefined],
+    ]);
+    expect(
+      c.timeline(s.id, sub).filter(i => i.kind === 'agent-message' && i.undelivered),
+      '不是房间的会话不标没发出',
+    ).toEqual([]);
+
+    const retried = openTurn(ROOM);
+    await retried.text('{"message":"第一版"');
+    await retried.replyCheck();
+    await retried.text('{"message":"第二版"}');
+    await retried.replyCheck();
+    await retried.reply('第二版');
+    await retried.finish('replied');
+    expect(pendingOf(c.timeline(ROOM, room))).toEqual([
+      ['{"message":"第一版"', undefined],
+      ['第二版', undefined],
+    ]);
   });
 
   it('房间里没发出去的标「未发出」：重试丢掉的那版、静默结束的、平台没收下的；owner 自己的会话不标', async () => {

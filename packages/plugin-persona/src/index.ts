@@ -467,6 +467,10 @@ class PersonaServiceImpl implements PersonaService {
     return this.getCardOutputFormat(this.cardFor(settings.persona));
   }
 
+  hasStructuredOutput(options?: PersonaSessionOptions): boolean {
+    return this.getOutputFormat(options) !== undefined;
+  }
+
   getNickNames(options?: PersonaSessionOptions): string[] {
     return this.cardFor(this.settingsOf(options).persona).nick_name ?? [];
   }

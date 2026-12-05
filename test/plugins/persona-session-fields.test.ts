@@ -15,7 +15,7 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 // ════════════════════════════════════════════════════════════
 // 人设插件的四项按会话设置（人设、额外提示、不用结构化输出、客户端渲染 JSON）：字段写在人设插件的 configSchema 上，人设
 // 服务按调用方给的会话（{ sessionId, platform }）经读取器自己解析，不再由调用方传值。客户端渲染 JSON 有三档：按角色卡、开、关。
-// 回复的结构化解析（agent:reply:before）同样按这一轮的会话取。会话的设置由会话设置的替身给。
+// 回复的结构化解析（agent:reply:before）与回复经不经结构化输出同样按会话取。会话的设置由会话设置的替身给。
 // ════════════════════════════════════════════════════════════
 
 /** 带结构化输出的卡，clientSide 为卡上的「客户端渲染 JSON」 */
@@ -47,6 +47,7 @@ async function boot(sessions: Record<string, Record<string, unknown>>) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'default.yaml'), formatCard('主卡'));
   writeFileSync(join(dir, 'client.yaml'), formatCard('客户端卡', true));
+  writeFileSync(join(dir, 'bare.yaml'), ['name: 无格式卡', 'description: d', 'prompt: 无格式卡 正文', ''].join('\n'));
   app = new App({ logLevel: 'error' });
   provideHostPaths(app, base);
   await Promise.all([
@@ -122,6 +123,13 @@ describe('人设服务按会话解析', () => {
     expect(plain.content).toBe('你好');
     expect(plain.retryRequested).not.toBe(true);
     expect((await reply('other', '你好')).retryRequested).toBe(true);
+  });
+
+  it('回复经不经结构化输出按会话答：卡有输出格式、这个会话没关掉的经；关掉的、卡没有输出格式的不经', async () => {
+    const { svc } = await boot({ plain: { disableOutputFormat: true }, bare: { persona: 'bare' } });
+    expect(svc.hasStructuredOutput?.({ sessionId: 'other' })).toBe(true);
+    expect(svc.hasStructuredOutput?.({ sessionId: 'plain' })).toBe(false);
+    expect(svc.hasStructuredOutput?.({ sessionId: 'bare' })).toBe(false);
   });
 
   it('客户端渲染 JSON 三档：按角色卡、开、关', async () => {

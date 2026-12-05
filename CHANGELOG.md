@@ -1488,6 +1488,17 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-session-server：思考收尾时带上用时；片段带的 `reasoningTokens` 记在最近的一段思考上，它已收尾的再推一次。历史里时间线记了时刻的思考段各是一条、带用时与 token，没记的旧数据照旧接在前一段思考后面。
 - @aalis/plugin-webui-client：思考的标题在想时写「正在思考 N 秒」、每秒走一次，想完写「思考了 N 秒」，有 token 的带上 token 数；没记用时的写「思考」。
 
+### 结构化输出的一轮流式期间只写「正在生成」
+
+回复经结构化输出时模型流式交出的是整串 JSON 信封，时间线上先闪一串 JSON，回复发出时才换成正文。
+
+- @aalis/api-persona：`PersonaService` 加可选方法 `hasStructuredOutput(options?)`：这个会话的回复经不经结构化输出，按会话取卡与设置；没实现的按不经。
+- @aalis/plugin-persona：实现 `hasStructuredOutput`：卡有 `outputFormat`、这个会话没设「不用结构化输出」时为真，子会话为假。
+- @aalis/api-session-protocol：`agent-message` 条目加可选的 `pending`（只取 `true`）：结构化输出的一轮里她说的话还没定，`text` 是信封原样。回复发出时换成正文、去掉它；没成为回复的（工具调用之前说的、重试丢掉的、没回复就收尾的一轮里说的）收起时去掉它，`text` 留原样。
+- @aalis/plugin-session-server：可选使用人设服务，开轮时按这一轮的会话与平台问回复经不经结构化输出，经的话流式正文带 `pending`，快照里同样带；收起与发出时照上一条去掉。
+- @aalis/plugin-webui-client：带 `pending` 的话不显示正文，只写「正在生成」，发出时换成正文。
+- @aalis/cli：聊天页里带 `pending` 的话同样只写「正在生成」，发出时换成正文。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

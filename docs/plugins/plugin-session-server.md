@@ -60,6 +60,7 @@ definePlugin({
     compression: optional(compression),
     todoList: optional(todoList),
     commands: optional(commands),
+    persona: optional(persona),
     authority: optional(authority),
     tools: optional(tools),
     backgroundTasks: optional(backgroundTasks),
@@ -81,6 +82,7 @@ definePlugin({
 - `platform`：没有出生平台的会话按哪个入口平台取平台档。
 - `gateway`：`turn/send`、`turn/continue`、`turn/resume` 发的入站消息只有它收；缺席时这三个方法回 `unsupported`、不发消息，界面按发送失败显示。
 - `agent`、`checkpoint`、`compression`、`todoList`：停止回合（含全部停止里子会话的回合）、能回滚的回合（`rewind` 条目）、回滚与撤销回滚、改动、压缩（用量条目的压缩线按会话取它的 `compressAt`）、计划的快照与清空；缺席时对应的方法回 `unsupported`，功能位对应的一项为 false，快照不带能回滚的回合、计划与压缩线。
+- `persona`：开轮时按这一轮的会话与开轮那条输入的平台问回复经不经结构化输出（`hasStructuredOutput`），经的话她流式说的话在成为回复之前带 `pending`（见下文「条目」）；缺席或没实现这个方法时都不经。
 - `authority`：判说话人与结算的应答人是不是 owner；缺席时都不是。审批谁能批由发起方给（第一方的执行守卫用权限服务判）。
 - `tools`：工具定义上声明的展示种类；缺席时工具卡与后台任务都没有 `display`，审批卡逐字列出全部参数。
 - `backgroundTasks`：后台任务的列表、增量、取输出与停止，摘要里在跑的后台任务数，工具卡的 `taskId`；缺席时摘要只按子会话的回合算 `background`，`background/list`、`output`、`stop` 回 `unsupported`。
@@ -108,7 +110,7 @@ definePlugin({
 | 条目 | 来源 |
 |---|---|
 | `turn` | `agent:turn:before` 开始一轮、推出回合条目，`source` 取开轮那条输入的来源（真人消息开的没有）；`agent:turn:after` 给出结局，`next` 返回时收尾；被下游拦下、没有结局的一轮按 silent 收尾。这一轮的输入随后在 agent 的默认动作里归档、并进这一轮（见 `user-message` 一行）；群里一到就记下的输入不并进这一轮，按到的先后单独出现。回合条目排在这一轮的回合记录处：写下回合记录之前在这一轮的最下面，这一轮的输入与输出都排在它之前，写下时落在那里（见下文「先后」）；历史里由 agent 写的回合记录还原（见下文「历史归并」） |
-| `reasoning`、`agent-message` | `outbound:stream` 的思考与正文增量，连续的同类增量接在同一条上；工具调用开始、定稿校验（`agent:reply:before`）与流结束时一条收尾。思考收尾时带用时（第一个到最后一个增量到的间隔）；片段带的 `reasoningTokens` 记在最近的一段思考上，它已收尾的再推一次。她这一轮的回复（`outbound:message`，`source` 为 agent）认作最后一版正文，正文换成这条消息的 `content`（发往平台的那一份：回复经结构化输出时流式的是整串信封，平台收到的是解出的正文），带上模型与这一轮的 token（取消息的 `modelInfo`，与历史里取存档元数据的同一份写法）；回合外她发出的消息（`source` 为 agent）各成一条 |
+| `reasoning`、`agent-message` | `outbound:stream` 的思考与正文增量，连续的同类增量接在同一条上；工具调用开始、定稿校验（`agent:reply:before`）与流结束时一条收尾。思考收尾时带用时（第一个到最后一个增量到的间隔）；片段带的 `reasoningTokens` 记在最近的一段思考上，它已收尾的再推一次。她这一轮的回复（`outbound:message`，`source` 为 agent）认作最后一版正文，正文换成这条消息的 `content`（发往平台的那一份：回复经结构化输出时流式的是整串信封，平台收到的是解出的正文），去掉 `pending`（回复经结构化输出的一轮里流式的正文带它，没成为回复的几版在收起时去掉、正文留原样，同历史），带上模型与这一轮的 token（取消息的 `modelInfo`，与历史里取存档元数据的同一份写法）；回合外她发出的消息（`source` 为 agent）各成一条 |
 | `tool-call` | `agent:tool:after` 时按回合与调用的 id 在后台任务登记里找这次调用：转到了后台的，卡上带 `taskId`、元数据记下 `backgroundTask`。模型生成参数时，`outbound:stream` 的工具调用进度带着这次调用的 callId，有了工具名就推一张 generating 的卡（只有工具名，工具登记时声明了 `lookup` 的另带 `lookup`），之后的进度不再推；`tool:execute` 的开始与结束（`itemId` 是 callId）把同一张卡转为 running 再收尾，开始时按工具声明的展示种类解析出 `display`，带上所在的一批（`batch`：这一轮里 `agent:llm:after` 记过几次，同一次模型回复发出的调用相同）与 `lookup`；`agent:tool:after` 时从截断之前的结果里取退出码、带进 `display`，结束时不为 0 的收成 failed；`agent:tool:after` 时回合的中止信号已触发的（停止时还没结束），卡落成 aborted，结束事件不再改它；生成了却没有执行的，回合结束时收尾（回合被停止的为 aborted，其余为 failed 并带 `notExecuted`、没有结果）；`tool:output` 推成输出增量，工具结束之后才到的输出不再接上；审批推出与结算时再推一次（`approvalId`、`settlement`） |
 | `notice` | `session:step`（会话里的一步，如识别附件、压缩：`topic` 是它的 `kind`，从 `start` 推到 `done` 或 `error`，带 `step`（在做的为 `running`，做完、出错后为 `ended`）；在某一轮的异步上下文里、这一轮报出结局（`agent:turn:after`）之前开始的带这一轮的回合 id，回合结束时起头的后台工作（如压缩）不带；进行中的按开始时的位置排进快照，做完的不留，客户端收到 `ended` 就拿掉这一行）；流结束标记带 `toolLimitReached` 时给 `tool-limit`；落库的宿主通知、平台事件合成的入站（带 `IncomingMessage.text`，如好友申请、戳一戳）、经存档记下的平台通知与事件标记按存档写下的推；不是她发的外发（`source` 不是 agent，如 `[错误]`、指令的回复、插件发的图）送达之后由 plugin-message-archive 记进存档，记下时推出，与历史里还原的一样：文字一条、每个附件各一条，回合里与回合外都是，指令的回复（`source` 为 command）为 `command-reply`，其余为 `event-marker`；附件的那几条有地址的带这个附件（文件带名字），文字为空，没有地址的是存档记的那一句（如「[图片] 名字」），不带附件 |
 | `user-message`，她发出的附件 | `message-archive:written` 带出的存档消息（经存档写下的每一条），与历史归并用同一套规则，`itemId` 相同（存档消息的时间戳）；落了库的消息换了样子（`memory:messages-rewritten` 的写回图片描述，入站记成最终的样子时的 `inbound:message:archived`：一到就记下的那一条补完、附件识别落定之后补上描述与落盘的地址，记下就是最终样子的照样重推一次）时按同一个 `itemId` 重推，标 `replace`（只换客户端已有的），这一轮还没收尾、已并进它的一并换掉。写下的一条早于这个会话已推出的（一到就记下的那一条随清消息历史删掉之后，在它到的位置另记的）时，订着的连接收到 `session/resync`、重新取快照，与历史同序。存档记着回合 id 的（进了一轮的提问与通知，回合里发出的附件）带上这一轮的 `turnId`，是这个会话的回合、这一轮还没收尾时并进这一轮的条目，快照的历史跳过它、由在途条目给出；别的会话的回合 id（如发到别的会话的附件）不并进来。进了一轮的提问与通知另带进入方式（见下文「历史归并」）。群里一到就记下的提问不记回合 id，在记下时推出（到的那一刻的样子），按到的先后单独出现 |

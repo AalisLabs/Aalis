@@ -127,6 +127,8 @@ interface Turn {
   sessionId: string;
   /** 房间里的回合：她没发出去的话要标出来，经工具发进房间的消息要等平台收下 */
   room: boolean;
+  /** 这一轮的回复经结构化输出：她流式说的话是信封原样，在成为回复或被收起之前带 pending */
+  structured: boolean;
   /** 回合结束时的 seq，快照据此判断这一轮落库的消息算不算进历史 */
   end?: number;
   /** 还在等的送达结果数：不为 0 时这一轮结束了也不算收尾 */
@@ -292,12 +294,24 @@ export function createTimeline(deps: TimelineDeps) {
     complete(turn, open);
   }
 
-  /** 收起最近一次工具调用之后说的话：流式中的那条收尾；给了 reason（房间里没发出去）时每条标出原因再推 */
+  /**
+   * 没成为回复的几条：给了 reason（房间里没发出去）时标出原因；带 pending 的去掉它，正文留原样（同历史）。交回有变化、要再推的
+   */
+  function unsent(said: Item<'agent-message'>[], reason?: TextRef): Item<'agent-message'>[] {
+    const changed = said.filter(item => reason || item.pending);
+    for (const item of changed) {
+      if (reason) item.undelivered = { reason };
+      delete item.pending;
+    }
+    return changed;
+  }
+
+  /** 收起最近一次工具调用之后说的话：流式中的那条收尾，其余有变化的再推（见 unsent） */
   function dropCandidates(turn: Turn, reason?: TextRef): void {
     const open = turn.streaming;
-    if (reason) for (const said of turn.candidates) said.undelivered = { reason };
+    const changed = unsent(turn.candidates, reason);
     closeStream(turn);
-    if (reason) for (const said of turn.candidates) if (said !== open) complete(turn, said);
+    for (const said of changed) if (said !== open) complete(turn, said);
     turn.candidates = [];
   }
 
@@ -315,7 +329,12 @@ export function createTimeline(deps: TimelineDeps) {
     const item: Streamed =
       kind === 'reasoning'
         ? { kind, ...base }
-        : { kind, ...base, attachments: [] as Item<'agent-message'>['attachments'] };
+        : {
+            kind,
+            ...base,
+            attachments: [] as Item<'agent-message'>['attachments'],
+            ...(turn.structured ? { pending: true as const } : {}),
+          };
     produce(turn, item);
     turn.streaming = item;
     if (item.kind === 'agent-message') turn.candidates.push(item);
@@ -336,8 +355,8 @@ export function createTimeline(deps: TimelineDeps) {
 
   /**
    * 她这一轮的回复：最后一版流式正文就是它（没有流式正文时是写下回复时新增的那一条，见 written；没写下的在这里新增），之前的几版
-   * 在房间里是重试丢掉的。正文换成发往平台的这一份：流式的是模型的原样输出，结构化输出时是整串信封，平台收到的是解出的正文。
-   * agent 先落库回复再发出：写下回复时这一步已落定
+   * 在房间里是重试丢掉的（见 unsent）。正文换成发往平台的这一份：流式的是模型的原样输出，结构化输出时是整串信封（带 pending，这时
+   * 去掉），平台收到的是解出的正文。agent 先落库回复再发出：写下回复时这一步已落定
    */
   function reply(turn: Turn, out: OutgoingMessage): void {
     const open = turn.streaming;
@@ -346,14 +365,10 @@ export function createTimeline(deps: TimelineDeps) {
     turn.candidates = [];
     const item = candidates.at(-1) ?? message(turn, out.content);
     item.text = out.content;
+    delete item.pending;
     if (out.modelInfo) item.model = replyModel(out.modelInfo);
     if (open && open !== item) complete(turn, open);
-    if (turn.room) {
-      for (const discarded of candidates.slice(0, -1)) {
-        discarded.undelivered = { reason: RETRIED };
-        complete(turn, discarded);
-      }
-    }
+    for (const discarded of unsent(candidates.slice(0, -1), turn.room ? RETRIED : undefined)) complete(turn, discarded);
     complete(turn, item);
     if (turn.room) turn.replies.push({ message: out, item });
   }
@@ -437,15 +452,16 @@ export function createTimeline(deps: TimelineDeps) {
   // ───────── 回合 ─────────
 
   /**
-   * agent:turn:before：回合开始，推出回合条目，带这一轮的来源（开轮那条输入的 source，真人消息开的没有）。回的 run 在这一轮的
-   * 异步上下文里跑回合（其中的回复与定稿校验归到这一轮），end 收尾
+   * agent:turn:before：回合开始，推出回合条目，带这一轮的来源（开轮那条输入的 source，真人消息开的没有）；structured 是这一轮的回复
+   * 经不经结构化输出。回的 run 在这一轮的异步上下文里跑回合（其中的回复与定稿校验归到这一轮），end 收尾
    */
-  function begin(turnId: string, sessionId: string, source: string | undefined) {
+  function begin(turnId: string, sessionId: string, source: string | undefined, structured: boolean) {
     const item: Item<'turn'> = { kind: 'turn', itemId: turnId, turnId, at: Date.now(), source };
     const turn: Turn = {
       turnId,
       sessionId,
       room: deps.isRoom(sessionId),
+      structured,
       receipts: 0,
       item,
       items: new Map([[turnId, item]]),

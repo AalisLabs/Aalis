@@ -626,7 +626,8 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
 
   /**
    * 一行画成的行：说的话（她的、owner 的、别人的）与画出来的通知各成一块，第一行带标签，正文之后每个附件一行；工具调用一行，
-   * 收起的一组一行（展开时这一组的工具调用各一行），都用续行的空标签头。思考与会话里的一步不画
+   * 收起的一组一行（展开时这一组的工具调用各一行），都用续行的空标签头。她还没定的话（带 pending，正文是结构化输出的信封原样）
+   * 只写「正在生成」。思考与会话里的一步不画
    */
   private rowLines(row: Row): string[] {
     if ('group' in row) {
@@ -636,7 +637,10 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
     const { item } = row;
     switch (item.kind) {
       case 'agent-message':
-        return this.block(chalk.green(this.assistantLabel()), this.contentLines(item));
+        return this.block(
+          chalk.green(this.assistantLabel()),
+          item.pending ? [chalk.gray(this.deps.localize(t('generating')))] : this.contentLines(item),
+        );
       case 'user-message':
         return this.block(chalk.cyan(`❯ ${speakerName(item.speaker)}`), this.contentLines(item));
       case 'notice':

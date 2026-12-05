@@ -579,6 +579,7 @@ const items: SessionItem[] = [
     model: { provider: '@aalis/plugin-llm-openai:main', model: 'gpt-4o' },
     undelivered: { reason: '静默' },
   },
+  { kind: 'agent-message', itemId: 'a2', turnId: 't1', at: 2, text: '{"message":', attachments: [], pending: true },
   { kind: 'reasoning', itemId: 'r1', turnId: 't1', at: 3, text: '先读文件' },
   { kind: 'reasoning', itemId: 'r2', turnId: 't1', at: 3, text: '再想想', durationMs: 2500, tokens: 120 },
   {
@@ -715,6 +716,7 @@ const items: SessionItem[] = [
 const invalidItems: unknown[] = [
   { kind: 'user-message', itemId: 'u1', at: 1, text: 'x', attachments: [] },
   { kind: 'agent-message', itemId: 'a1', at: 2, text: 'x', attachments: [{ kind: 'pdf', src: 'h' }] },
+  { kind: 'agent-message', itemId: 'a2', at: 2, text: 'x', attachments: [], pending: false },
   { kind: 'reasoning', itemId: 'r1', at: 3 },
   { kind: 'reasoning', itemId: 'r2', at: 3, text: '想', durationMs: '2500' },
   { kind: 'reasoning', itemId: 'r3', at: 3, text: '想', tokens: '120' },

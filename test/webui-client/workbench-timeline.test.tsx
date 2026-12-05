@@ -177,6 +177,24 @@ describe('时间线', () => {
     expect(log.getByRole('button', { name: /执行 a{30}…（省略 40 字）…b{30}/ })).toBeTruthy();
   });
 
+  it('结构化输出的一轮里还没定的话（pending）：流式中、等着发出时与快照里都只写「正在生成」，不出信封原样；发出时换成正文', async () => {
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () => snapshot([agentMessage('a0', '{"message":"快照里的"}', { pending: true })]),
+    });
+    const log = within(await timeline());
+    expect(log.getAllByText('正在生成')).toHaveLength(1);
+    act(() => push('started', agentMessage('a1', '{"message":', { pending: true })));
+    act(() => pushDelta('a1', '"你好"}'));
+    expect(log.getAllByText('正在生成')).toHaveLength(2);
+    expect(log.queryByLabelText('正在输出')).toBeNull();
+    act(() => push('completed', agentMessage('a1', '{"message":"你好"}', { pending: true })));
+    expect(log.getAllByText('正在生成')).toHaveLength(2);
+    expect(log.queryByText(/message/)).toBeNull();
+    act(() => push('completed', agentMessage('a1', '你好')));
+    expect(log.getByText('你好')).toBeTruthy();
+    expect(log.getAllByText('正在生成')).toHaveLength(1);
+  });
+
   it('正在输出的回复里的 Mermaid 图输出完才画', async () => {
     app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot([]) });
     const log = within(await timeline());

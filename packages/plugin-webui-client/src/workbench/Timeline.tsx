@@ -500,9 +500,14 @@ function AgentMessage({ item, room, sessionId, streaming, fold }: AgentMessagePr
           <time>{clockTime(item.at)}</time>
         </p>
       )}
-      {item.text && <Markdown text={item.text} streaming={streaming} />}
+      {/* 结构化输出的一轮里还没定的话是信封原样，只写「正在生成」，发出时换成正文 */}
+      {item.pending ? (
+        <StatusText state="running">{tr('generating')}</StatusText>
+      ) : (
+        item.text && <Markdown text={item.text} streaming={streaming} />
+      )}
       <Attachments attachments={item.attachments} sessionId={sessionId} itemId={item.itemId} fold={fold} />
-      {streaming && <LoaderCircle className="spin message-streaming" aria-label={tr('writing')} />}
+      {streaming && !item.pending && <LoaderCircle className="spin message-streaming" aria-label={tr('writing')} />}
       {meta.length > 0 && (
         <p className="message-meta">
           {meta.map(text => (
