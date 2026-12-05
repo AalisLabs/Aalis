@@ -449,8 +449,8 @@ const methodSamples: MethodSamples = {
   },
   'turn/rewind': {
     params: {
-      valid: { sessionId: 'session-1', turnId: 't1', scope: 'code-and-chat' },
-      invalid: { sessionId: 'session-1', turnId: 't1', scope: 'chat' },
+      valid: { sessionId: 'session-1', turnId: 't1', scope: 'chat' },
+      invalid: { sessionId: 'session-1', turnId: 't1', scope: 'files' },
     },
     result: {
       valid: {
@@ -458,11 +458,25 @@ const methodSamples: MethodSamples = {
         restored: ['/w/a.txt'],
         deleted: [],
         errors: [],
-        alsoChangedBy: [{ path: '/w/a.txt', turnIds: ['t2'] }],
+        conflicts: ['/w/b.txt'],
         deletedMessages: 2,
-        chatDeleted: true,
+        prompt: '把配置改回去',
       },
-      invalid: { ok: true, restored: [], deleted: [], errors: [] },
+      invalid: { ok: true, restored: [], deleted: [], errors: [], deletedMessages: 0 },
+    },
+  },
+  'turn/rewind/undo': {
+    params: { valid: { sessionId: 'session-1', turnId: 't1' }, invalid: { sessionId: 'session-1' } },
+    result: {
+      valid: {
+        ok: false,
+        restored: [],
+        deleted: [],
+        errors: [{ path: '', reason: '没有可以撤销的回滚' }],
+        conflicts: [],
+        deletedMessages: 0,
+      },
+      invalid: { ok: true, restored: [], deleted: [], errors: [], conflicts: [] },
     },
   },
   'plan/clear': {
@@ -985,7 +999,8 @@ describe('会话协议 schema 往返', () => {
           restored: [],
           deleted: [],
           errors: [{ path: '/w/a.txt', reason: text }],
-          alsoChangedBy: [],
+          conflicts: [],
+          deletedMessages: 0,
         },
       ],
       [sessionMethods['background/list'].result, { tasks: [{ ...task, reason: text }] }],

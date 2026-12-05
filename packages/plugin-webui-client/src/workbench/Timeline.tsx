@@ -188,7 +188,7 @@ interface TimelineProps {
   fold: Fold;
   before?: string;
   loadEarlier(): Promise<void>;
-  /** 连对话一起回滚之后，把那一轮 owner 发的文字放回输入框 */
+  /** 删了对话的回滚之后，把那一轮 owner 发的文字放回输入框 */
   restore(prompt: string): void;
   /** 打开一个后台任务的日志 */
   openLog(taskId: string): void;
@@ -304,6 +304,7 @@ function TurnBlock({ block, last, silent, onRewind, ...props }: TurnBlockProps) 
             icon={RotateCcw}
             items={[
               { label: tr('rewindCode'), onSelect: () => onRewind('code') },
+              { label: tr('rewindChat'), danger: true, onSelect: () => onRewind('chat') },
               { label: tr('rewindCodeAndChat'), danger: true, onSelect: () => onRewind('code-and-chat') },
             ]}
           />

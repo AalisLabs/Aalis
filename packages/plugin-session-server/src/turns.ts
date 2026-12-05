@@ -1,8 +1,8 @@
 // ════════════════════════════════════════════════════════════
-// 回合控制：发消息、工具调用达到上限后继续、停止、手动压缩、回滚、清空待办。
+// 回合控制：发消息、工具调用达到上限后继续、停止、手动压缩、回滚与撤销回滚、清空待办。
 // 消息以连接的身份（传输层认证出的平台与用户）发进入站事件，经网关进 agent，与平台适配器收到的消息走同一条路；网关不在时
 // 没人收，回 unsupported、不发。附件先存成会话附件（api-media 的 sessionAttachments），消息里带存储地址，与适配器落盘后交出的
-// 同一个形状。停止、压缩、回滚、清空待办转给对应的服务，服务不在回 unsupported。
+// 同一个形状。停止、压缩、回滚与撤销回滚、清空待办转给对应的服务，服务不在回 unsupported。
 // ════════════════════════════════════════════════════════════
 
 import type { AgentService } from '@aalis/api-agent';
@@ -37,7 +37,7 @@ interface TurnControlDeps {
   signal: AbortSignal;
   agent: ServiceSelection<AgentService>;
   checkpoint: ServiceSelection<CheckpointService>;
-  /** 回滚写回本机文件时按发起回滚的那条连接签发凭据；不在时检查点不写回、如实报错 */
+  /** 回滚与撤销写回本机文件时按发起的那条连接签发凭据；不在时检查点不写回、如实报错 */
   reach: ServiceSelection<ReachService>;
   compression: ServiceSelection<CompressionService>;
   todoList: ServiceSelection<TodoListService>;
@@ -113,9 +113,27 @@ export function createTurnControl(deps: TurnControlDeps) {
     return delivered;
   }
 
+  /** 检查点与写回本机文件的凭据：按发起的那条连接（入口平台与身份）此刻能改的范围；检查点不在回 unsupported */
+  async function rewinder(sessionId: string, peer: SessionPeer) {
+    requireSession(sessionId);
+    if (!deps.checkpoint.present) throw failure('unsupported', t('noCheckpoint'));
+    const checkpoint = deps.checkpoint.use;
+    const { identity } = peer;
+    const credential = deps.reach.present
+      ? await deps.reach.use.forCall({ sessionId, platform: identity.platform, actor: identity })
+      : undefined;
+    return { checkpoint, credential };
+  }
+
   const handlers: Pick<
     MethodHandlers,
-    'turn/send' | 'turn/continue' | 'turn/abort' | 'session/compress' | 'turn/rewind' | 'plan/clear'
+    | 'turn/send'
+    | 'turn/continue'
+    | 'turn/abort'
+    | 'session/compress'
+    | 'turn/rewind'
+    | 'turn/rewind/undo'
+    | 'plan/clear'
   > = {
     'turn/send': async ({ sessionId, content, attachments }, conn) => {
       requireSession(sessionId);
@@ -148,19 +166,16 @@ export function createTurnControl(deps: TurnControlDeps) {
       return {};
     },
     'turn/rewind': async ({ sessionId, turnId, scope }, conn) => {
-      requireSession(sessionId);
-      if (!deps.checkpoint.present) throw failure('unsupported', t('noCheckpoint'));
-      const checkpoint = deps.checkpoint.use;
-      // 写回按发起回滚的那条连接（入口平台与身份）此刻能改的范围
-      const { identity } = conn.peer;
-      const credential = deps.reach.present
-        ? await deps.reach.use.forCall({ sessionId, platform: identity.platform, actor: identity })
-        : undefined;
-      if (scope === 'code') return checkpoint.rollback(sessionId, turnId, credential);
+      const { checkpoint, credential } = await rewinder(sessionId, conn.peer);
       // 删掉的各条不上线，只交回其中 owner 发的话：群里的输入不带回合 id，客户端按回合认不出那一轮的输入
-      const { removedMessages, ...result } = await checkpoint.rollbackWithChat(sessionId, turnId, credential);
+      const { removedMessages, ...result } = await checkpoint.rollback(sessionId, turnId, scope, credential);
       const prompt = deps.ownerPrompt(sessionId, removedMessages);
       return prompt === undefined ? result : { ...result, prompt };
+    },
+    'turn/rewind/undo': async ({ sessionId, turnId }, conn) => {
+      const { checkpoint, credential } = await rewinder(sessionId, conn.peer);
+      const { removedMessages: _none, ...result } = await checkpoint.undoRollback(sessionId, turnId, credential);
+      return result;
     },
     'plan/clear': async ({ sessionId }) => {
       requireSession(sessionId);

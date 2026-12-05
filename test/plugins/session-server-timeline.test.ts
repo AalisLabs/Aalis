@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent as agentService } from '../../packages/api-agent/src/index.js';
 import { type ApprovalSurface, approvals } from '../../packages/api-approval/src/index.js';
 import { authority } from '../../packages/api-authority/src/index.js';
-import { checkpoint, type RollbackWithChatResult } from '../../packages/api-checkpoint/src/index.js';
+import { checkpoint, type RollbackResult, type RollbackScope } from '../../packages/api-checkpoint/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
@@ -135,30 +135,43 @@ async function setup({
     },
   });
 
-  const rewinds: Array<[string, string, string]> = [];
-  /** 各次回滚交给检查点的凭据，按先后 */
+  /** 交给检查点的回滚与撤销：范围（撤销记 undo）、会话、回合 */
+  const rewinds: Array<[RollbackScope | 'undo', string, string]> = [];
+  /** 各次回滚与撤销交给检查点的凭据，按先后 */
   const rewindCredentials: unknown[] = [];
-  /** 连对话回滚时检查点交出的删掉的各条：用例按需填 */
+  /** 删对话时检查点交出的删掉的各条：用例按需填 */
   const removedMessages: Message[] = [];
   host.provide.use(checkpoint, {
-    async rollback(sessionId: string, turnId: string, credential?: unknown) {
-      rewinds.push(['code', sessionId, turnId]);
+    async rollback(
+      sessionId: string,
+      turnId: string,
+      scope: RollbackScope,
+      credential?: unknown,
+    ): Promise<RollbackResult> {
+      rewinds.push([scope, sessionId, turnId]);
       rewindCredentials.push(credential);
-      return { ok: true, restored: ['/w/a.txt'], deleted: [], errors: [], alsoChangedBy: [] };
-    },
-    async rollbackWithChat(sessionId: string, turnId: string, credential?: unknown): Promise<RollbackWithChatResult> {
-      rewinds.push(['code-and-chat', sessionId, turnId]);
-      rewindCredentials.push(credential);
-      await host.events.use.emit('history:changed', { sessionId });
+      if (scope !== 'code') await host.events.use.emit('history:changed', { sessionId });
       return {
         ok: true,
-        restored: [],
-        deleted: ['/w/b.txt'],
+        restored: scope === 'chat' ? [] : ['/w/a.txt'],
+        deleted: [],
         errors: [],
-        alsoChangedBy: [{ path: '/w/b.txt', turnIds: ['other'] }],
-        deletedMessages: removedMessages.length,
-        removedMessages,
-        chatDeleted: true,
+        conflicts: scope === 'chat' ? [] : ['/w/b.txt'],
+        deletedMessages: scope === 'code' ? 0 : removedMessages.length,
+        removedMessages: scope === 'code' ? [] : removedMessages,
+      };
+    },
+    async undoRollback(sessionId: string, turnId: string, credential?: unknown): Promise<RollbackResult> {
+      rewinds.push(['undo', sessionId, turnId]);
+      rewindCredentials.push(credential);
+      return {
+        ok: true,
+        restored: ['/w/a.txt'],
+        deleted: [],
+        errors: [],
+        conflicts: [],
+        deletedMessages: 0,
+        removedMessages: [],
       };
     },
   } as never);
@@ -3274,26 +3287,42 @@ describe('回合控制', () => {
     expect(stored.has(image), '交接完了').toBe(false);
   });
 
-  it('turn/rewind 接住两种回滚并原样回结果；没有检查点服务回 unsupported', async () => {
+  it('turn/rewind 把三种范围原样交给检查点、回结果；turn/rewind/undo 交给撤销', async () => {
     const { server, sm, rewinds } = await setup();
     const s = await sm.createSession({ name: 'S' });
     const c = client(server());
     await c.init();
     const code = await c.call('turn/rewind', { sessionId: s.id, turnId: 't-1', scope: 'code' });
-    expect(code).toEqual({ ok: true, restored: ['/w/a.txt'], deleted: [], errors: [], alsoChangedBy: [] });
-    const chat = await c.call('turn/rewind', { sessionId: s.id, turnId: 't-2', scope: 'code-and-chat' });
-    expect(chat).toEqual({
+    expect(code).toEqual({
+      ok: true,
+      restored: ['/w/a.txt'],
+      deleted: [],
+      errors: [],
+      conflicts: ['/w/b.txt'],
+      deletedMessages: 0,
+    });
+    expect(await c.call('turn/rewind', { sessionId: s.id, turnId: 't-2', scope: 'chat' })).toEqual({
       ok: true,
       restored: [],
-      deleted: ['/w/b.txt'],
+      deleted: [],
       errors: [],
-      alsoChangedBy: [{ path: '/w/b.txt', turnIds: ['other'] }],
+      conflicts: [],
       deletedMessages: 0,
-      chatDeleted: true,
+    });
+    await c.call('turn/rewind', { sessionId: s.id, turnId: 't-3', scope: 'code-and-chat' });
+    expect(await c.call('turn/rewind/undo', { sessionId: s.id, turnId: 't-1' })).toEqual({
+      ok: true,
+      restored: ['/w/a.txt'],
+      deleted: [],
+      errors: [],
+      conflicts: [],
+      deletedMessages: 0,
     });
     expect(rewinds).toEqual([
       ['code', s.id, 't-1'],
-      ['code-and-chat', s.id, 't-2'],
+      ['chat', s.id, 't-2'],
+      ['code-and-chat', s.id, 't-3'],
+      ['undo', s.id, 't-1'],
     ]);
   });
 
@@ -3313,15 +3342,16 @@ describe('回合控制', () => {
     } as never);
     await c.call('turn/rewind', { sessionId: s.id, turnId: 't-2', scope: 'code' });
     await c.call('turn/rewind', { sessionId: s.id, turnId: 't-3', scope: 'code-and-chat' });
-    expect(rewindCredentials).toEqual([undefined, credential, credential]);
+    await c.call('turn/rewind/undo', { sessionId: s.id, turnId: 't-2' });
+    expect(rewindCredentials).toEqual([undefined, credential, credential, credential]);
     const call = { sessionId: s.id, platform: 'webui', actor: { platform: 'webui', userId: 'console' } };
-    expect(issued).toEqual([call, call]);
+    expect(issued).toEqual([call, call, call]);
   });
 
   it.each([
     ['房间里（群里的输入不带回合 id）', ROOM, false],
     ['工作区会话（输入带回合 id）', undefined, true],
-  ] as const)('连对话回滚：%s，结果带回删掉的输入里 owner 发的各条文字，空行连起来；删掉的消息本身不上线', async (_name, room, local) => {
+  ] as const)('删对话的回滚：%s，结果带回删掉的输入里 owner 发的各条文字，空行连起来；删掉的消息本身不上线', async (_name, room, local) => {
     const { server, sm, removedMessages } = await setup();
     const sessionId = room ?? (await sm.createSession({ name: 'S' })).id;
     const turnId = local ? { [WellKnownMetadataKeys.TurnId]: 't-1' } : {};
@@ -3346,6 +3376,9 @@ describe('回合控制', () => {
     await c.init();
     const chat = await c.call('turn/rewind', { sessionId, turnId: 't-1', scope: 'code-and-chat' });
     expect(chat.prompt).toBe('把配置改成生产的\n\n顺便把日志级别也调低');
+    expect((await c.call('turn/rewind', { sessionId, turnId: 't-1', scope: 'chat' })).prompt, '只回对话同样交回').toBe(
+      '把配置改成生产的\n\n顺便把日志级别也调低',
+    );
     expect(JSON.stringify(c.frames.at(-1))).not.toContain('改好了');
   });
 
@@ -3385,6 +3418,7 @@ describe('回合控制', () => {
       ['turn/continue', { sessionId: s.id }],
       ['turn/abort', { sessionId: s.id }],
       ['turn/rewind', { sessionId: s.id, turnId: 't', scope: 'code' }],
+      ['turn/rewind/undo', { sessionId: s.id, turnId: 't' }],
       ['session/compress', { sessionId: s.id }],
       ['plan/clear', { sessionId: s.id }],
     ] as const) {

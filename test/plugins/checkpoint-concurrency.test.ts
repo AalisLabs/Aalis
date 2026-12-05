@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { blobOf, CREDENTIAL, makeCheckpointService as makeService } from '../fixtures/checkpoint-disk.js';
+import { describe, expect, it, vi } from 'vitest';
+import { blobOf, makeCheckpointService as makeService } from '../fixtures/checkpoint-disk.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
@@ -80,6 +80,26 @@ describe('checkpoint 并发回合按写入时所在的回合归属', () => {
     expect([...disk.keys()].filter(k => k.startsWith('ws:/checkpoints/s/t1/blobs/'))).toEqual([]);
   });
 
+  it('停用时提交了的回合还在跑：之后这一轮里的写入不记录', async () => {
+    const { svc, disk, files } = makeService();
+    disk.set('/w/late.txt', 'orig'); // 覆盖已有文件：记录的话会多出一份备份
+    const proceed = deferred();
+    const running = svc.runTurn('t1', 's', async () => {
+      await files.writeFile('/w/a.txt', 'a');
+      await proceed.promise;
+      await files.writeFile('/w/late.txt', 'late');
+    });
+    await vi.waitFor(() => expect(disk.get('/w/a.txt')).toBe('a'));
+    await svc.flushAll();
+    const committed = disk.get('ws:/checkpoints/s/t1/manifest.json');
+    proceed.resolve();
+    await running;
+
+    expect(disk.get('ws:/checkpoints/s/t1/manifest.json')).toBe(committed);
+    expect((await svc.getManifest('s', 't1'))?.files.map(f => f.path)).toEqual(['/w/a.txt']);
+    expect([...disk.keys()].filter(k => k.startsWith('ws:/checkpoints/s/t1/blobs/'))).toEqual([]);
+  });
+
   it('回合以调用方给的 turnId 落盘；回合抛错也照样结束并提交', async () => {
     const { svc, files } = makeService();
     await expect(
@@ -104,117 +124,5 @@ describe('checkpoint 并发回合按写入时所在的回合归属', () => {
     });
     await expect(reply).resolves.toBe('reply');
     expect(warns.some(w => w.includes('磁盘已满'))).toBe(true);
-  });
-});
-
-describe('回滚时如实提示别的回合也改过的文件', () => {
-  it('并发的两轮改过同一个文件：回滚任一轮都列出另一轮；只有自己改过的文件不列', async () => {
-    const { svc, disk, files } = makeService();
-    disk.set('/w/a.txt', 'orig');
-    const t1Wrote = deferred();
-    const t2Wrote = deferred();
-    await Promise.all([
-      svc.runTurn('t1', 's', async () => {
-        await files.writeFile('/w/a.txt', 'by-t1');
-        await files.writeFile('/w/only-t1.txt', '1');
-        t1Wrote.resolve();
-        await t2Wrote.promise;
-      }),
-      svc.runTurn('t2', 's', async () => {
-        await t1Wrote.promise;
-        await files.writeFile('/w/a.txt', 'by-t2');
-        t2Wrote.resolve();
-      }),
-    ]);
-
-    const r1 = await svc.rollback('s', 't1', CREDENTIAL);
-    expect(r1.ok).toBe(true);
-    expect(r1.alsoChangedBy).toEqual([{ path: '/w/a.txt', turnIds: ['t2'] }]);
-    expect(disk.get('/w/a.txt'), '回滚照常执行').toBe('orig');
-
-    const r2 = await svc.rollback('s', 't2', CREDENTIAL);
-    expect(r2.alsoChangedBy).toEqual([{ path: '/w/a.txt', turnIds: ['t1'] }]);
-  });
-
-  it('本轮开始前就结束的回合不算；之后的回合、还在跑的回合都算；移动的目标端也算', async () => {
-    const { svc, disk, files } = makeService();
-    disk.set('/w/a.txt', 'orig');
-    disk.set('/w/m.txt', 'm');
-    await svc.runTurn('t0', 's', async () => {
-      await files.writeFile('/w/a.txt', 'by-t0');
-    });
-    await new Promise(r => setTimeout(r, 5)); // t0 的结束时刻严格早于 t1 的开始
-    await svc.runTurn('t1', 's', async () => {
-      await files.writeFile('/w/a.txt', 'by-t1');
-      await files.writeFile('/w/d.txt', 'd');
-      await files.move('/w/m.txt', '/w/moved.txt');
-    });
-    await svc.runTurn('t2', 's', async () => {
-      await files.writeFile('/w/a.txt', 'by-t2');
-      await files.writeFile('/w/moved.txt', 'changed-after-move');
-    });
-    const entered = deferred();
-    const proceed = deferred();
-    const t3 = svc.runTurn('t3', 's', async () => {
-      await files.writeFile('/w/d.txt', 'by-t3');
-      entered.resolve();
-      await proceed.promise;
-    });
-    await entered.promise;
-    // 别的会话改同一个文件不在提示范围内
-    await svc.runTurn('other', 's-other', async () => {
-      await files.writeFile('/w/a.txt', 'by-other');
-    });
-
-    const r = await svc.rollback('s', 't1', CREDENTIAL);
-    expect(r.alsoChangedBy).toEqual([
-      { path: '/w/a.txt', turnIds: ['t2'] },
-      { path: '/w/d.txt', turnIds: ['t3'] },
-      { path: '/w/moved.txt', turnIds: ['t2'] },
-    ]);
-    proceed.resolve();
-    await t3;
-  });
-
-  it('没有别的回合碰过：提示为空', async () => {
-    const { svc, files } = makeService();
-    await svc.runTurn('t1', 's', async () => {
-      await files.writeFile('/w/a.txt', 'a');
-    });
-    expect((await svc.rollback('s', 't1', CREDENTIAL)).alsoChangedBy).toEqual([]);
-  });
-
-  it('提交途中的回合也算：清单还在落盘的、清单已写下而提交还没返回的，各列一次', async () => {
-    const { svc, disk, files, storage } = makeService();
-    disk.set('/w/a.txt', 'orig');
-    await svc.runTurn('t1', 's', async () => {
-      await files.writeFile('/w/a.txt', 'by-t1');
-    });
-    const write = storage.writeFile;
-    const held = deferred();
-    const reached = { t2: deferred(), t3: deferred() };
-    // t2 停在写清单之前，t3 停在清单写下之后
-    storage.writeFile = async (uri: string, data: string | Uint8Array) => {
-      const turn = /\/(t2|t3)\/manifest\.json$/.exec(uri)?.[1] as 't2' | 't3' | undefined;
-      if (turn === undefined) return write(uri, data);
-      if (turn === 't3') await write(uri, data);
-      reached[turn].resolve();
-      await held.promise;
-      if (turn === 't2') await write(uri, data);
-    };
-    const t2 = svc.runTurn('t2', 's', async () => {
-      await files.writeFile('/w/a.txt', 'by-t2');
-    });
-    await reached.t2.promise;
-    await new Promise(r => setTimeout(r, 5)); // t3 晚于 t2 开始，提示按开始的先后列
-    const t3 = svc.runTurn('t3', 's', async () => {
-      await files.writeFile('/w/a.txt', 'by-t3');
-    });
-    await reached.t3.promise;
-    expect((await svc.rollback('s', 't1', CREDENTIAL)).alsoChangedBy).toEqual([
-      { path: '/w/a.txt', turnIds: ['t2', 't3'] },
-    ]);
-    held.resolve();
-    await Promise.all([t2, t3]);
   });
 });

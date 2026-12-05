@@ -35,4 +35,9 @@ export default defineLocale<Source>()({
   deleteMessagesFailed: 'Deleting messages failed: {error}',
   messagesNotCaptured:
     "This turn's messages were not captured when it was committed; the conversation was not rolled back",
+  alreadyRewound: "This turn's files have already been rewound; undo the last rewind first",
+  rewinding: 'This turn is already being rewound or undone',
+  noUndo: 'There is no rewind to undo',
+  undoNotSaved: 'The files were rewound, but the undo record was not saved, so this rewind cannot be undone: {error}',
+  undoNotCleared: 'The rewind was undone, but its undo record was not removed from the manifest: {error}',
 });

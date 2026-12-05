@@ -490,6 +490,7 @@ export default defineLocale<Source>()({
   noReply: 'No reply',
   rewindTurn: 'Rewind this turn',
   rewindCode: 'Rewind file changes',
+  rewindChat: 'Rewind this turn’s conversation',
   rewindCodeAndChat: 'Rewind file changes and this turn’s conversation',
   speakerYou: 'You',
   messageFrom: 'From {source}',
@@ -564,17 +565,24 @@ export default defineLocale<Source>()({
   reading: 'Reading…',
   rewindCodeTitle: 'Rewind this turn’s file changes?',
   rewindCodeBody:
-    'Files changed in this turn go back to how they were before. If later turns also changed them, those changes are undone too.',
-  rewindChatTitle: 'Rewind this turn’s file changes and conversation?',
+    'Files changed in this turn go back to how they were before. Files changed again after this turn are left as they are and listed afterwards. You can undo this rewind.',
+  rewindChatTitle: 'Rewind this turn’s conversation?',
   rewindChatBody:
-    'Files changed in this turn go back to how they were before, and this turn’s messages are deleted from the session. If later turns also changed them, those changes are undone too.',
+    'This turn’s messages are deleted from the session and can’t be restored. Files are left as they are, and this turn’s file changes can no longer be rewound from here.',
+  rewindCodeAndChatTitle: 'Rewind this turn’s file changes and conversation?',
+  rewindCodeAndChatBody:
+    'Files changed in this turn go back to how they were before, and this turn’s messages are deleted from the session. Files changed again after this turn are left as they are and listed afterwards. The file changes can be undone; deleted messages can’t be restored.',
   rewindRestored: '{count, plural, one {# file} other {# files}} restored',
   rewindDeletedFiles: '{count, plural, one {# file} other {# files}} deleted',
   rewindDeletedMessages: '{count, plural, one {# message} other {# messages}} removed',
   rewound: 'Rewound: {changes, list}',
   rewindNothing: 'This turn has no changes to rewind',
-  rewindAlsoChanged: 'Later turns also changed these files, and those changes were undone too: {paths, list}',
+  rewindConflicts:
+    '{count, plural, one {# file was} other {# files were}} changed afterwards and left as is: {paths, list}',
   rewindErrors: '{count, plural, one {# change} other {# changes}} couldn’t be rewound: {path} ({reason})',
+  rewindUndo: 'Undo file rewind',
+  rewindUndone: 'File rewind undone: {changes, list}',
+  rewindUndoErrors: '{count, plural, one {# change} other {# changes}} couldn’t be undone: {path} ({reason})',
   rewindLimits:
     'Rewinding only undoes file changes made through storage; the effects of commands and external tools can’t be undone.',
   rewindBackgrounded:

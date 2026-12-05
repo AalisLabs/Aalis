@@ -30,7 +30,7 @@ describe('checkpoint 按会话保留的回合数', () => {
     await vi.waitFor(() => expect(turnsOnDisk().sort()).toEqual(['t3', 't4', 't5']));
     expect((await svc.listTurns('s')).map(turn => turn.turnId)).toEqual(['t5', 't4', 't3']);
 
-    const result = await svc.rollback('s', 't5', CREDENTIAL);
+    const result = await svc.rollback('s', 't5', 'code', CREDENTIAL);
     expect(result).toMatchObject({ ok: true, restored: ['/w/a.txt'], errors: [] });
     expect(disk.get('/w/a.txt')).toBe('v4');
   });

@@ -22,7 +22,7 @@ describe('检查点按真实路径', () => {
       ['/w/b.txt', 'write-new', undefined],
       ['/w/b.txt', 'rename', '/w/c.txt'],
     ]);
-    expect(await svc.rollback('s1', turnId, CREDENTIAL)).toMatchObject({
+    expect(await svc.rollback('s1', turnId, 'code', CREDENTIAL)).toMatchObject({
       ok: true,
       restored: ['/w/b.txt', '/w/a.txt'],
       deleted: ['/w/b.txt'],
@@ -58,7 +58,7 @@ describe('检查点按真实路径', () => {
       [`${TMP_DIR}/sessions/x/out.png`, '/w/out.png'],
       ['/w/keep.txt', `${TMP_DIR}/sessions/x/keep.txt`],
     ]);
-    expect(await svc.rollback('s1', turnId, CREDENTIAL)).toMatchObject({ ok: true, errors: [] });
+    expect(await svc.rollback('s1', turnId, 'code', CREDENTIAL)).toMatchObject({ ok: true, errors: [] });
     expect(disk.has('/w/out.png')).toBe(false);
     expect(disk.get('/w/keep.txt')).toBe('k');
   });
@@ -71,7 +71,7 @@ describe('检查点按真实路径', () => {
       await files.writeFile('/w/b.txt', 'b');
     });
     const turnId = soleTurnId(disk, 's1');
-    const unopened = await svc.rollback('s1', turnId);
+    const unopened = await svc.rollback('s1', turnId, 'code');
     expect(unopened).toMatchObject({ ok: false, restored: [], deleted: [] });
     const noLocal = (result: typeof unopened) => result.errors.map(({ path, reason }) => [path, toSource(reason)]);
     const reason = '没有写回：没有回滚方的触及凭据，或存储没有本机文件视图';
@@ -80,7 +80,7 @@ describe('检查点按真实路径', () => {
       ['/w/a.txt', reason],
     ]);
     delete (storage as { local?: unknown }).local;
-    const absent = await svc.rollback('s1', turnId, CREDENTIAL);
+    const absent = await svc.rollback('s1', turnId, 'code', CREDENTIAL);
     expect(noLocal(absent)).toEqual(noLocal(unopened));
     expect(disk.get('/w/a.txt')).toBe('new');
     expect(disk.get('/w/b.txt')).toBe('b');

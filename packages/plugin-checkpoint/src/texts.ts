@@ -1,4 +1,4 @@
-// 本插件自己的原文字典：显示名与配置项，/clear 的类型显示名与结果行，没回滚成的原因，rootDir 的配置报错
+// 本插件自己的原文字典：显示名与配置项，/clear 的类型显示名与结果行，没回滚成、没撤销成的原因，rootDir 的配置报错
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -33,6 +33,11 @@ const SOURCE = {
   noDeleteByTimestamps: '当前 memory 后端不支持 deleteMessagesByTimestamps',
   deleteMessagesFailed: '删除消息失败：{error}',
   messagesNotCaptured: '这一轮提交时没取到这一轮的消息，对话没有回滚',
+  alreadyRewound: '这一轮的文件已经回滚过，先撤销上次回滚',
+  rewinding: '这一轮正在回滚或撤销',
+  noUndo: '没有可以撤销的回滚',
+  undoNotSaved: '文件回滚完了，撤销记录没存下，不能撤销：{error}',
+  undoNotCleared: '撤销完了，清单里的撤销记录没删掉：{error}',
 } as const;
 export type Source = typeof SOURCE;
 

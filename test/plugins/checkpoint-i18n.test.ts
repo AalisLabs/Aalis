@@ -147,11 +147,11 @@ describe('回滚结果里的原因按全局层的语言', () => {
     await turn(app, sessionId, 'zz-turn', async files => {
       await files.writeFile(join(paths.workspace, 'big.bin'), 'x');
       await files.writeFile(join(paths.workspace, 'note.txt'), 'n');
+      // 这一轮里（如经命令）把改过的文件换成指到工作根外面的链接：结束时的样子就是它，回滚写回它时存储拒绝
+      unlinkSync(join(paths.workspace, 'note.txt'));
+      symlinkSync(join(paths.outside, 'target.txt'), join(paths.workspace, 'note.txt'));
+      writeFileSync(join(paths.outside, 'target.txt'), 'outside');
     });
-    // 改过的文件换成指到工作根外面的链接：回滚写回它时存储拒绝
-    unlinkSync(join(paths.workspace, 'note.txt'));
-    symlinkSync(join(paths.outside, 'target.txt'), join(paths.workspace, 'note.txt'));
-    writeFileSync(join(paths.outside, 'target.txt'), 'outside');
     // 只有消息、没有文件改动的一轮
     await turn(app, sessionId, 'zz-chat', async () => {});
 

@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { Readable } from 'node:stream';
 import { expect } from 'vitest';
 import type { ReachCredential } from '../../packages/api-reach/src/index.js';
 import type { LocalStat } from '../../packages/api-storage/src/index.js';
@@ -17,7 +18,7 @@ export const CREDENTIAL = Object.freeze({}) as ReachCredential;
  * 一份内存「磁盘」+ storage 的假实现，配一个直接构造的 checkpoint 服务。磁盘的键：checkpoint 自己的备份与清单是存储地址，
  * 用户文件是真实路径。存储地址的各方法不快照；`local(credential)` 交出本机文件视图，它的写入、删除与移动复刻 storage-local
  * 的写前快照（每次实际改动前调 beforeMutate），`opened` 记下开视图用的凭据。
- * `unreadable` 里的路径「存在但读不出来」：读取抛错；`warns` 收集服务记的告警。
+ * `unreadable` 里的路径「存在但读不出来」：读取（含按流读）抛错；`warns` 收集服务记的告警。
  * 用例里的会话与回合 id 只用小写字母、数字与 `-`：这样的 id 目录名就是它本身，soleTurnId、manifestOf 与 blobOf 照 id 拼地址。
  */
 export function makeCheckpointService({ keepTurns = 0 }: { keepTurns?: number } = {}) {
@@ -63,6 +64,7 @@ export function makeCheckpointService({ keepTurns = 0 }: { keepTurns?: number } 
       return path;
     },
     readFile: read,
+    createReadStream: async (path: string) => Readable.from([await read(path)]),
     delete: async (path: string) => {
       await snapshot(path, 'delete');
       remove(path);

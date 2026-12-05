@@ -850,7 +850,7 @@ export const ItemPushParamsSchema = z.object({
 /** 流式增量：text 接在这个条目的流式文字后面（消息与思考的正文，tool-call 的输出） */
 export const ItemDeltaParamsSchema = z.object({ ...pushBase, itemId: z.string(), text: z.string() });
 
-/** 会话的历史被改写（如连对话一起回滚）：之前收到的条目作废，客户端重新 session/subscribe 取快照 */
+/** 会话的历史被改写（如回滚删了这一轮的对话）：之前收到的条目作废，客户端重新 session/subscribe 取快照 */
 export const SessionResyncParamsSchema = z.object(pushBase);
 
 // ════════════════════════════════════════════════════════════
@@ -869,15 +869,15 @@ export const TurnSendParamsSchema = z
 /** 停止：带 turnId 时只停那一轮，不是正在跑的那一轮回 expected-turn-mismatch */
 export const TurnAbortParamsSchema = z.object({ sessionId: z.string(), turnId: z.string().optional() });
 
-/** 回滚一轮：code 只回滚文件，code-and-chat 连这一轮的对话一起删 */
+/** 回滚一轮：code 只回滚文件，chat 只删这一轮的对话，code-and-chat 两样都做 */
 export const TurnRewindParamsSchema = z.object({
   sessionId: z.string(),
   turnId: z.string(),
-  scope: z.enum(['code', 'code-and-chat']),
+  scope: z.enum(['code', 'chat', 'code-and-chat']),
 });
 
 /**
- * 回滚结果，含义同 api-checkpoint 的 RollbackResult；连对话一起回滚时另有删掉的消息数，删掉的输入里有 owner 发的提问时另有 prompt：
+ * 回滚与撤销回滚的结果，含义同 api-checkpoint 的 RollbackResult（删掉的各条不上线）；删掉的输入里有 owner 发的提问时另有 prompt：
  * 它们的文字（同时间线上提问条目的文字），空行连起来，客户端放回输入框
  */
 export const TurnRewindResultSchema = z.object({
@@ -885,9 +885,8 @@ export const TurnRewindResultSchema = z.object({
   restored: z.array(z.string()),
   deleted: z.array(z.string()),
   errors: z.array(z.object({ path: z.string(), reason: TextSchema })),
-  alsoChangedBy: z.array(z.object({ path: z.string(), turnIds: z.array(z.string()) })),
-  deletedMessages: z.number().int().nonnegative().optional(),
-  chatDeleted: z.boolean().optional(),
+  conflicts: z.array(z.string()),
+  deletedMessages: z.number().int().nonnegative(),
   prompt: z.string().optional(),
 });
 
@@ -1099,6 +1098,11 @@ export const sessionMethods = {
    */
   'session/compress': { params: SessionTargetSchema, result: EmptySchema },
   'turn/rewind': { params: TurnRewindParamsSchema, result: TurnRewindResultSchema },
+  /** 撤销这一轮上一次回滚对文件做的改动；没有可撤销的回滚时结果里写原因 */
+  'turn/rewind/undo': {
+    params: z.object({ sessionId: z.string(), turnId: z.string() }),
+    result: TurnRewindResultSchema,
+  },
   /** 清空待办 */
   'plan/clear': { params: SessionTargetSchema, result: EmptySchema },
   /** 这个会话改过的文件；没有检查点服务回 unsupported */

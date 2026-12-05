@@ -46,7 +46,7 @@ const parseServiceConfig = (raw: unknown) => normalizeConfig(parseConfig(configS
 //   1) 目录递归删除完全不进 manifest（fileCount=0 却照样渲染回滚按钮）
 //   2) 移动的回滚只写回源端、从不删目标 → 回滚后文件变两份
 // 另守：回滚逆序撤销（LIFO，「移走后又改写目标」才能一并回退）、回落删目标只豁免 ENOENT
-// （重复回滚仍 ok:true，权限失败则入 errors）、写目录在快照前就被拒（否则幽灵 write-new 让回滚删掉整棵目录）。
+// （权限失败则入 errors）、写目录在快照前就被拒（否则幽灵 write-new 让回滚删掉整棵目录）。
 // ════════════════════════════════════════════════════════════
 
 describe('checkpoint × storage (真 fs)', () => {
@@ -132,7 +132,7 @@ describe('checkpoint × storage (真 fs)', () => {
 
     const [summary] = await svc.listTurns('s1');
     expect(summary?.fileCount).toBe(1); // 不再是 0：UI 能看到本回合动了文件
-    const result = await svc.rollback('s1', turnId, credential);
+    const result = await svc.rollback('s1', turnId, 'code', credential);
     expect(result.ok).toBe(false); // 不假装成功
     expect(result.errors.map(e => e.path)).toEqual([join(ws, 'dir')]);
   });
@@ -146,7 +146,7 @@ describe('checkpoint × storage (真 fs)', () => {
     expect(existsSync(join(ws, 'sub', 'b.txt'))).toBe(true);
     expect(existsSync(join(ws, 'a.txt'))).toBe(false);
 
-    const result = await svc.rollback('s2', turnId, credential);
+    const result = await svc.rollback('s2', turnId, 'code', credential);
     expect(result.errors).toEqual([]);
     expect(result.ok).toBe(true);
     expect(readFileSync(join(ws, 'a.txt'), 'utf-8')).toBe('hello');
@@ -162,7 +162,7 @@ describe('checkpoint × storage (真 fs)', () => {
     });
     expect(existsSync(join(ws, 'archive', 'tree', 'x.txt'))).toBe(true);
 
-    const result = await svc.rollback('s4', turnId, credential);
+    const result = await svc.rollback('s4', turnId, 'code', credential);
     expect(result.ok).toBe(true);
     expect(readFileSync(join(ws, 'tree', 'x.txt'), 'utf-8')).toBe('inside');
     expect(existsSync(join(ws, 'archive')), '移动时顺带建的目录移回之后已空，一并删掉').toBe(false);
@@ -180,7 +180,7 @@ describe('checkpoint × storage (真 fs)', () => {
     // 回滚方列不出来的东西（断掉的链接）：按「列出来是空的」删会连它一起删掉
     symlinkSync(join(ws, 'nowhere'), join(ws, 'linked', 'dangling'));
 
-    const result = await svc.rollback('s14', turnId, credential);
+    const result = await svc.rollback('s14', turnId, 'code', credential);
     expect(result.errors).toEqual([]);
     expect(result.ok).toBe(true);
     expect([...result.deleted].sort(), '目录不计').toEqual(
@@ -199,7 +199,7 @@ describe('checkpoint × storage (真 fs)', () => {
       await files.move(join(ws, 'a.txt'), join(ws, 'arch', '2026', 'a.txt'));
     });
 
-    expect(await svc.rollback('s15', turnId, credential)).toMatchObject({ ok: true, errors: [] });
+    expect(await svc.rollback('s15', turnId, 'code', credential)).toMatchObject({ ok: true, errors: [] });
     expect(readFileSync(join(ws, 'a.txt'), 'utf-8')).toBe('a');
     expect(existsSync(join(ws, 'arch'))).toBe(false);
   });
@@ -223,7 +223,7 @@ describe('checkpoint × storage (真 fs)', () => {
       await files.delete(join(ws, 'token.txt'));
     });
 
-    expect(await svc.rollback('s17', turnId, credential)).toMatchObject({ ok: true, errors: [] });
+    expect(await svc.rollback('s17', turnId, 'code', credential)).toMatchObject({ ok: true, errors: [] });
     expect(statSync(join(ws, 'run.sh')).mode & 0o777).toBe(0o755);
     expect(statSync(join(ws, 'token.txt')).mode & 0o777).toBe(0o600);
   });
@@ -251,7 +251,7 @@ describe('checkpoint × storage (真 fs)', () => {
     });
     expect(readFileSync(join(ws, 'b.txt'), 'utf-8')).toBe('changed');
 
-    const result = await svc.rollback('s6', turnId, credential);
+    const result = await svc.rollback('s6', turnId, 'code', credential);
     expect(result.errors).toEqual([]);
     expect(result.ok).toBe(true);
     expect(readFileSync(join(ws, 'a.txt'), 'utf-8')).toBe('orig');
@@ -268,7 +268,7 @@ describe('checkpoint × storage (真 fs)', () => {
     const manifest = await svc.getManifest('s10', turnId);
     expect(manifest?.files.map(f => f.action)).toEqual(['write-new', 'mkdir', 'rename']); // 移动条目不得被按路径去重吞掉
 
-    const result = await svc.rollback('s10', turnId, credential);
+    const result = await svc.rollback('s10', turnId, 'code', credential);
     expect(result.errors).toEqual([]);
     expect(result.ok).toBe(true);
     expect(existsSync(join(ws, 'dst', 'n.txt'))).toBe(false); // 目标端不能留
@@ -285,7 +285,7 @@ describe('checkpoint × storage (真 fs)', () => {
     const manifest = await svc.getManifest('s12', turnId);
     expect(manifest?.files.map(f => f.action)).toEqual(['write-new']);
 
-    const result = await svc.rollback('s12', turnId, credential);
+    const result = await svc.rollback('s12', turnId, 'code', credential);
     expect(result.errors).toEqual([]); // 目标已不在 = 期望状态已达成，不算失败
     expect(result.ok).toBe(true);
     expect(existsSync(join(ws, 'gone.txt'))).toBe(false);
@@ -304,28 +304,62 @@ describe('checkpoint × storage (真 fs)', () => {
     expect(manifest?.files.map(f => f.action)).toEqual(['write', 'mkdir', 'rename']);
     expect(manifest?.files[2]?.blob).toBeUndefined(); // 补记的移动条目不重复备份内容
 
-    const result = await svc.rollback('s11', turnId, credential);
+    const result = await svc.rollback('s11', turnId, 'code', credential);
     expect(result.errors).toEqual([]);
     expect(result.ok).toBe(true);
     expect(readFileSync(join(ws, 'o.txt'), 'utf-8')).toBe('orig'); // 先移回源端，再由 write 条目写回原文
     expect(existsSync(join(ws, 'dst', 'o.txt'))).toBe(false);
   });
 
-  it('改名/移动连点两次回滚：第二次仍 ok:true（目标已不在不算失败）', async () => {
+  it('回滚过的一轮再回滚文件被拒、文件不动；撤销之后再回滚照常', async () => {
     writeFileSync(join(ws, 'c.txt'), 'body-c');
 
     const turnId = await runTurn('s7', async () => {
       await files.move(join(ws, 'c.txt'), join(ws, 'moved', 'c.txt'));
     });
 
-    const first = await svc.rollback('s7', turnId, credential);
-    expect(first.ok).toBe(true);
-
-    const second = await svc.rollback('s7', turnId, credential);
-    expect(second.errors).toEqual([]);
-    expect(second.ok).toBe(true);
+    expect(await svc.rollback('s7', turnId, 'code', credential)).toMatchObject({ ok: true, errors: [] });
+    expect(await svc.rollback('s7', turnId, 'code', credential)).toMatchObject({
+      ok: false,
+      errors: [{ path: '', reason: t('alreadyRewound') }],
+    });
     expect(readFileSync(join(ws, 'c.txt'), 'utf-8')).toBe('body-c');
-    expect(existsSync(join(ws, 'moved', 'c.txt'))).toBe(false);
+
+    expect(await svc.undoRollback('s7', turnId, credential)).toMatchObject({ ok: true, errors: [] });
+    expect(readFileSync(join(ws, 'moved', 'c.txt'), 'utf-8')).toBe('body-c');
+    expect(existsSync(join(ws, 'c.txt'))).toBe(false);
+    expect(await svc.rollback('s7', turnId, 'code', credential)).toMatchObject({ ok: true, errors: [] });
+    expect(readFileSync(join(ws, 'c.txt'), 'utf-8')).toBe('body-c');
+    expect(existsSync(join(ws, 'moved'))).toBe(false);
+  });
+
+  it('回滚清掉的空目录不进撤销记录：撤销没有报错，文件写回时父目录随之建回', async () => {
+    const turnId = await runTurn('s19', async () => {
+      await files.writeFile(join(ws, 'made', 'deep', 'x.txt'), 'x');
+    });
+    expect(await svc.rollback('s19', turnId, 'code', credential)).toMatchObject({ ok: true, errors: [] });
+    expect(existsSync(join(ws, 'made'))).toBe(false);
+
+    expect(await svc.undoRollback('s19', turnId, credential)).toMatchObject({ ok: true, errors: [] });
+    expect(readFileSync(join(ws, 'made', 'deep', 'x.txt'), 'utf-8')).toBe('x');
+  });
+
+  it('之后又被改过（大小不变、内容不同）的文件不覆盖；之后没动的照常回滚', async () => {
+    writeFileSync(join(ws, 'a.txt'), 'a0');
+    writeFileSync(join(ws, 'b.txt'), 'b0');
+    const turnId = await runTurn('s20', async () => {
+      await files.writeFile(join(ws, 'a.txt'), 'a1');
+      await files.writeFile(join(ws, 'b.txt'), 'b1');
+    });
+    writeFileSync(join(ws, 'a.txt'), 'a2');
+
+    expect(await svc.rollback('s20', turnId, 'code', credential)).toMatchObject({
+      ok: true,
+      restored: [join(ws, 'b.txt')],
+      conflicts: [join(ws, 'a.txt')],
+    });
+    expect(readFileSync(join(ws, 'a.txt'), 'utf-8')).toBe('a2');
+    expect(readFileSync(join(ws, 'b.txt'), 'utf-8')).toBe('b0');
   });
 
   it('回落删目标因权限失败：如实入 errors 且 ok:false；写回的源端照原来的权限位', async () => {
@@ -359,7 +393,7 @@ describe('checkpoint × storage (真 fs)', () => {
       faulty,
     );
 
-    const result = await faultySvc.rollback('s9', turnId, credential);
+    const result = await faultySvc.rollback('s9', turnId, 'code', credential);
     expect(result.restored).toEqual([join(ws, 'p.txt')]); // 源端已复原
     expect(result.deleted).toEqual([]); // 没谎报删掉
     expect(result.errors).toHaveLength(1);
@@ -387,7 +421,7 @@ describe('checkpoint × storage (真 fs)', () => {
       expect(entry?.action, '读不出不等于不存在，不得记成本回合新建').toBe('write');
       expect(entry?.skipped).toBeTruthy();
 
-      const result = await svc.rollback('s13', turnId, credential);
+      const result = await svc.rollback('s13', turnId, 'code', credential);
       expect(result.ok).toBe(false);
       expect(result.errors.map(e => e.path)).toContain(join(ws, 'secret.txt'));
       expect(existsSync(join(ws, 'secret.txt')), '回滚不得删掉回合前就有的文件').toBe(true);
@@ -406,7 +440,7 @@ describe('checkpoint × storage (真 fs)', () => {
     const manifest = await svc.getManifest('s8', turnId);
     expect(manifest?.files.map(f => f.path)).toEqual([join(ws, 'other.txt')]); // 目录不得留下幽灵 write-new
 
-    const result = await svc.rollback('s8', turnId, credential);
+    const result = await svc.rollback('s8', turnId, 'code', credential);
     expect(result.ok).toBe(true);
     expect(readFileSync(join(ws, 'd', 'inside.txt'), 'utf-8')).toBe('keep');
   });

@@ -87,6 +87,7 @@
 |  |  | `plugin-storage-local` | `randomBytes` 生成原子写临时文件名里的随机段 |
 |  |  | `runtime/src/yaml-file.ts` | `randomBytes` 生成配置文件原子写临时文件名里的随机段 |
 |  |  | `plugin-session-server/src/approvals.ts` | `createHash` 同步算审批的内容哈希 |
+|  |  | `plugin-checkpoint/src/path-state.ts` | `createHash` 按流算回合结束时文件内容的摘要 |
 |  |  | `plugin-session-server/src/files.ts` | `createHmac` / `timingSafeEqual` 同步签发与核验文件句柄 |
 |  |  | `plugin-mcp-server` | `createHash` / `timingSafeEqual` 定时比较访问令牌 |
 | `node:buffer` / `node:path` | 直接使用 | 全部 | 纯函数 / Web 标准不覆盖，无 I/O |
@@ -158,6 +159,11 @@
   条目里的文件句柄是 HMAC 签名，条目在拼出的同一拍里就要带上它：实时推送按 `seq` 排序，历史按页同步归并，Web Crypto 的 HMAC 只有异步接口。核验用定长比较。密钥取自全局的 `crypto.getRandomValues`。同样用行内的 `biome-ignore` 写明理由。
 - **`plugin-session-server/src/dirs.ts`** — `node:fs/promises`（`realpath` / `readdir`）+ `node:os`（`homedir`）
   列本机文件夹给界面逐层选工作区的目录：要列的是本机任意文件夹，不在存储根里；不给路径时从用户主目录列起。同样用行内的 `biome-ignore` 写明理由。
+
+### 检查点
+
+- **`plugin-checkpoint/src/path-state.ts`** — `node:crypto`（`createHash`）
+  回滚前要判文件在这一轮之后改没改过，回合结束时记下内容的 SHA-256。文件经本机文件视图的 `createReadStream` 按流读，Web Crypto 的 `digest` 只收整块数据，大文件不能整份读进内存。用行内的 `biome-ignore` 写明理由。
 
 ### 触及
 

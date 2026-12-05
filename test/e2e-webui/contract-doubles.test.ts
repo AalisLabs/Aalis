@@ -63,10 +63,15 @@ function doubles() {
   const plans = new Map<string, TodoItem[]>();
   const rewound: string[] = [];
   const bus: { current?: Pick<Events, 'emit'> } = {};
-  const rollback = (turnId: string): RollbackResult => {
-    rewound.push(turnId);
-    return { ok: true, restored: ['/w/草稿.md'], deleted: [], errors: [], alsoChangedBy: [] };
-  };
+  const result = (restored: string[]): RollbackResult => ({
+    ok: true,
+    restored,
+    deleted: [],
+    errors: [],
+    conflicts: [],
+    deletedMessages: 0,
+    removedMessages: [],
+  });
   const plugin = definePlugin({
     name: 'zz-e2e-doubles',
     uses: { provide, events },
@@ -74,13 +79,11 @@ function doubles() {
       bus.current = events.use;
       provide.use(checkpoint, {
         beforeMutate: async () => {},
-        rollback: async (_sessionId, turnId) => rollback(turnId),
-        rollbackWithChat: async (_sessionId, turnId) => ({
-          ...rollback(turnId),
-          deletedMessages: 0,
-          removedMessages: [],
-          chatDeleted: true,
-        }),
+        rollback: async (_sessionId, turnId) => {
+          rewound.push(turnId);
+          return result(['/w/草稿.md']);
+        },
+        undoRollback: async () => result([]),
         changes: async () => [],
       });
       provide.use(todoList, {

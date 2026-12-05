@@ -214,21 +214,21 @@ async function setup({
   host.provide.use(authority, {
     isOwner: (p: string, u?: string) => p === OWNER.platform && u === OWNER.userId,
   } as never);
+  // 只回滚文件的抛错，带对话的交回没回滚成的原因
   host.provide.use(checkpoint, {
-    rollback: async () => {
-      throw new TextError(t('down'));
+    rollback: async (_sessionId, _turnId, scope) => {
+      if (scope === 'code') throw new TextError(t('down'));
+      return {
+        ok: false,
+        restored: [],
+        deleted: [],
+        errors: [{ path: '/w/a.txt', reason: t('locked') }],
+        conflicts: [],
+        deletedMessages: 0,
+        removedMessages: [],
+      };
     },
-    rollbackWithChat: async () => ({
-      ok: false,
-      restored: [],
-      deleted: [],
-      errors: [{ path: '/w/a.txt', reason: t('locked') }],
-      alsoChangedBy: [],
-      deletedMessages: 0,
-      removedMessages: [],
-      chatDeleted: true,
-    }),
-  } satisfies Pick<CheckpointService, 'rollback' | 'rollbackWithChat'> as never);
+  } satisfies Pick<CheckpointService, 'rollback'> as never);
   await app.plugin(adapterPlugin('qq', '10000'));
   await app.plugin(adapterPlugin('qq-pool', '40000', true), {}, 'qq-pool:work');
   await app.plugin(sessionManagerPlugin, {});

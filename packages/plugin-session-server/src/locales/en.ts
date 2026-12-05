@@ -27,7 +27,7 @@ export default defineLocale<Source>()({
   noAgent: 'No agent service to stop the turn',
   turnNotRunning: 'This turn is not running: {turnId}',
   noCompression: 'No compaction service',
-  noCheckpoint: 'No checkpoint service, so the turn cannot be rewound',
+  noCheckpoint: 'No checkpoint service, so the turn cannot be rewound or the rewind undone',
   noCheckpointForChanges: 'No checkpoint service, so changes cannot be listed',
   noChange: 'This session has no change to {path}',
   changeNoBackup:

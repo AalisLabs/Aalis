@@ -23,7 +23,7 @@ describe('checkpoint 回滚', () => {
     });
     expect(disk.get('/w/a.txt')).toBe('changed');
 
-    const result = await svc.rollback('sess-a', soleTurnId(disk, 'sess-a'), CREDENTIAL);
+    const result = await svc.rollback('sess-a', soleTurnId(disk, 'sess-a'), 'code', CREDENTIAL);
     expect(result.ok).toBe(true);
     expect(result.errors).toEqual([]);
     expect(result.restored).toEqual(['/w/a.txt']);
@@ -39,7 +39,7 @@ describe('checkpoint 回滚', () => {
     });
     expect(disk.has('/w/b.txt')).toBe(false);
 
-    const result = await svc.rollback('sess-a', soleTurnId(disk, 'sess-a'), CREDENTIAL);
+    const result = await svc.rollback('sess-a', soleTurnId(disk, 'sess-a'), 'code', CREDENTIAL);
     expect(result.ok).toBe(true);
     expect(result.errors).toEqual([]);
     expect(disk.get('/w/b.txt')).toBe('orig-b');
@@ -54,7 +54,7 @@ describe('checkpoint 回滚', () => {
       await files.writeFile('/w/new.txt', 'brand new'); // 新建
     });
 
-    const result = await svc.rollback('sess-a', soleTurnId(disk, 'sess-a'), CREDENTIAL);
+    const result = await svc.rollback('sess-a', soleTurnId(disk, 'sess-a'), 'code', CREDENTIAL);
     expect(result.ok).toBe(true);
     expect(result.errors).toEqual([]);
     expect(result.deleted).toEqual(['/w/new.txt']);
@@ -71,7 +71,7 @@ describe('checkpoint 回滚', () => {
     files.delete = async (path: string) => {
       throw Object.assign(new Error(`access denied: credentials not found for ${path}`), { code: 'EACCES' });
     };
-    const result = await svc.rollback('sess-a', soleTurnId(disk, 'sess-a'), CREDENTIAL);
+    const result = await svc.rollback('sess-a', soleTurnId(disk, 'sess-a'), 'code', CREDENTIAL);
     expect(result.ok).toBe(false);
     expect(result.errors.map(e => e.path)).toEqual(['/w/new.txt']);
     expect(disk.get('/w/new.txt')).toBe('brand new');
@@ -91,7 +91,7 @@ describe('checkpoint 回滚', () => {
     files.delete = async (path: string) => {
       throw Object.assign(new Error(`access denied: credentials not found for ${path}`), { code: 'EACCES' });
     };
-    const result = await svc.rollback('sess-a', soleTurnId(disk, 'sess-a'), CREDENTIAL);
+    const result = await svc.rollback('sess-a', soleTurnId(disk, 'sess-a'), 'code', CREDENTIAL);
     expect(result.ok).toBe(false);
     expect(result.errors.map(e => e.path)).toEqual(['/w/b.txt']);
     expect(result.deleted).toEqual([]);
@@ -134,7 +134,7 @@ describe('checkpoint 回滚动作不记进此刻在跑的回合', () => {
     const turnId = soleTurnId(disk, 'sess-a');
 
     await whileBRuns(svc, async () => {
-      const r = await svc.rollback('sess-a', turnId, CREDENTIAL);
+      const r = await svc.rollback('sess-a', turnId, 'code', CREDENTIAL);
       expect(r.ok).toBe(true);
       expect(disk.get('/w/a.txt')).toBe('orig');
       expect(disk.has('/w/new.txt')).toBe(false);
@@ -154,7 +154,7 @@ describe('checkpoint 回滚动作不记进此刻在跑的回合', () => {
     await whileBRuns(
       svc,
       async () => {
-        await svc.rollback('sess-a', turnId, CREDENTIAL);
+        await svc.rollback('sess-a', turnId, 'code', CREDENTIAL);
       },
       async () => {
         await files.writeFile('/w/a.txt', 'by-B');
@@ -179,7 +179,7 @@ describe('checkpoint 回滚动作不记进此刻在跑的回合', () => {
     const turnId = soleTurnId(disk, 'sess-a');
 
     await whileBRuns(svc, async () => {
-      const r = await svc.rollback('sess-a', turnId, CREDENTIAL);
+      const r = await svc.rollback('sess-a', turnId, 'code', CREDENTIAL);
       expect(r.ok).toBe(true);
       expect(disk.get('/w/a.txt')).toBe('orig');
       expect(disk.has('/w/b.txt')).toBe(false);
@@ -214,7 +214,9 @@ describe('checkpoint：清单里没有备份的原因', () => {
     };
     const { svc, disk } = makeService();
     disk.set(`${ROOT}/sess-a/turn-a/manifest.json`, JSON.stringify(manifest));
-    expect((await svc.rollback('sess-a', 'turn-a', CREDENTIAL)).errors).toEqual([{ path: '/w/big.bin', reason }]);
+    expect((await svc.rollback('sess-a', 'turn-a', 'code', CREDENTIAL)).errors).toEqual([
+      { path: '/w/big.bin', reason },
+    ]);
   });
 });
 
@@ -237,7 +239,7 @@ describe('checkpoint：这一轮建的目录', () => {
       return rmdir(path);
     };
 
-    const result = await svc.rollback('sess-a', 'turn-a', CREDENTIAL);
+    const result = await svc.rollback('sess-a', 'turn-a', 'code', CREDENTIAL);
     expect(result.errors).toEqual([{ path: '/w/locked', reason: 'EACCES: permission denied' }]);
     expect(result.ok).toBe(false);
   });
@@ -260,7 +262,7 @@ describe('checkpoint：原文件读取失败不得当成「本回合新建」', 
     expect(entry?.action, '读取失败被记成 write-new 的话，回滚会把它删掉').not.toBe('write-new');
     expect(entry?.skipped, '应如实标为未快照、不可回滚').toBeTruthy();
 
-    const result = await svc.rollback('sess-a', turnId, CREDENTIAL);
+    const result = await svc.rollback('sess-a', turnId, 'code', CREDENTIAL);
     expect(disk.has('/w/secret.txt'), '用户文件绝不能因回滚而消失').toBe(true);
     expect(
       result.errors.some(e => e.path === '/w/secret.txt'),
@@ -279,7 +281,7 @@ describe('checkpoint：原文件读取失败不得当成「本回合新建」', 
     const manifest = await svc.getManifest('sess-b', turnId);
     expect(manifest?.files.find(f => f.path === '/w/brand-new.txt')?.action).toBe('write-new');
 
-    await svc.rollback('sess-b', turnId, CREDENTIAL);
+    await svc.rollback('sess-b', turnId, 'code', CREDENTIAL);
     expect(disk.has('/w/brand-new.txt'), '新建文件回滚就该删掉').toBe(false);
   });
 });

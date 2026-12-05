@@ -32,7 +32,7 @@ describe('checkpoint 的目录名', () => {
     await svc.runTurn('T:1', 's', () => files.writeFile('/w/a.txt', 'changed').then(() => {}));
 
     expect((await svc.listTurns('s')).map(turn => turn.turnId)).toEqual(['T:1']);
-    expect(await svc.rollback('s', 'T:1', CREDENTIAL)).toMatchObject({ ok: true, restored: ['/w/a.txt'] });
+    expect(await svc.rollback('s', 'T:1', 'code', CREDENTIAL)).toMatchObject({ ok: true, restored: ['/w/a.txt'] });
     expect(disk.get('/w/a.txt')).toBe('orig');
   });
 });
@@ -90,7 +90,7 @@ describe('checkpoint 崩溃留下的备份', () => {
 
     manifestWritten.resolve();
     await slow;
-    expect(await svc.rollback('s', 'slow', CREDENTIAL)).toMatchObject({ ok: true, restored: ['/w/slow.txt'] });
+    expect(await svc.rollback('s', 'slow', 'code', CREDENTIAL)).toMatchObject({ ok: true, restored: ['/w/slow.txt'] });
     expect(disk.get('/w/slow.txt')).toBe('orig');
   });
 
@@ -134,8 +134,8 @@ describe('checkpoint 崩溃留下的备份', () => {
     await collected(disk, `${ROOT}/s/crashed`);
     manifestWritten.resolve();
     await flushed;
-    expect(await svc.rollback('s', 't1', CREDENTIAL)).toMatchObject({ ok: true, restored: ['/w/a.txt'] });
-    expect(await svc.rollback('s', 't2', CREDENTIAL)).toMatchObject({ ok: true, restored: ['/w/b.txt'] });
+    expect(await svc.rollback('s', 't1', 'code', CREDENTIAL)).toMatchObject({ ok: true, restored: ['/w/a.txt'] });
+    expect(await svc.rollback('s', 't2', 'code', CREDENTIAL)).toMatchObject({ ok: true, restored: ['/w/b.txt'] });
     proceed.resolve();
     await Promise.all(running);
   });

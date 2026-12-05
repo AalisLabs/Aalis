@@ -143,7 +143,7 @@ describe('checkpoint 的改动清单', () => {
     await svc.runTurn('t1', 's1', async () => {
       await files.writeFile('/w/a.txt', 'a1');
     });
-    await svc.rollback('s1', 't1', CREDENTIAL);
+    await svc.rollback('s1', 't1', 'code', CREDENTIAL);
     expect(disk.get('/w/a.txt')).toBe('a0');
     const changes = await svc.changes('s1');
     expect(shape(changes)).toEqual([{ path: '/w/a.txt', action: 'write' }]);

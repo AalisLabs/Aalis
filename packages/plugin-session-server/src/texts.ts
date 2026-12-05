@@ -28,7 +28,7 @@ const SOURCE = {
   noAgent: '没有能停止回合的 agent 服务',
   turnNotRunning: '这一轮不在跑：{turnId}',
   noCompression: '没有压缩服务',
-  noCheckpoint: '没有检查点服务，不能回滚',
+  noCheckpoint: '没有检查点服务，不能回滚或撤销回滚',
   noCheckpointForChanges: '没有检查点服务，列不出改动',
   noChange: '这个会话的改动里没有 {path}',
   changeNoBackup: '没留改动前的备份（超过大小上限、读不出或是目录），看不了差异',

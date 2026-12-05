@@ -1001,6 +1001,15 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-storage-local：本机文件视图要新建目录时（写文件、移动时顺带建的上级目录与 `mkdir`），对要新建的每一级从上往下先交检查点；实现 `rmdir`、`mode`。
 - @aalis/plugin-checkpoint：回滚删掉这一轮新建的文件时，连同这一轮建的、已经空了的目录一起删；此前留下空目录。恢复这一轮删掉或移走的文件时照原来的权限位，此前按默认权限新建，可执行脚本丢掉执行位，0600 的凭据文件变成别人读得到。超过 `maxFileSize` 的文件不再整份读进内存，这类文件读不出时，清单里的原因从「原文件读取失败」变成「文件过大」。
 
+### 回滚：之后改过的不覆盖、只回对话、可以撤销
+
+- @aalis/plugin-checkpoint：回滚文件时，这一轮之后又被改过的文件（不分别的会话、回合之外、命令、转到后台的调用）不再被覆盖或删除，跳过并列出；判法是回合结束时记下每个要动的路径的样子（不存在、目录，或大小与内容的 SHA-256），回滚前比一遍。此前一律覆盖，只提示同一会话里别的回合也改过。升级前记下的检查点没有这些记录，回滚文件时一律跳过，不迁移。
+- @aalis/plugin-checkpoint、@aalis/plugin-session-server、@aalis/plugin-webui-client：新增只回对话：会话协议 `turn/rewind` 的 scope 加 `chat`，只删这一轮的消息与向量条目，不碰文件；WebUI 回滚菜单多一项「回滚这一轮对话」。
+- @aalis/plugin-checkpoint、@aalis/plugin-session-server、@aalis/plugin-webui-client：回滚了文件之后可以撤销一次：会话协议新增 `turn/rewind/undo`，WebUI 回滚的成功提示上有「撤销文件回滚」。撤销同样不覆盖回滚之后又被改过的文件；删掉的消息不恢复。回滚过、还没撤销的一轮不能再回滚文件，同一轮的回滚与撤销同一时刻只跑一个。
+- @aalis/plugin-webui-client：之后又被改过、没有动的文件另起一条不自动消失的提示，点名列出；什么都没变、又有没能回滚的或冲突时，不再同时写「这一轮没有可以回滚的改动」。
+- @aalis/api-checkpoint（破坏性）：`rollback` 多一个参数 `scope`（`RollbackScope`：`code`、`chat`、`code-and-chat`），`rollbackWithChat` 与 `RollbackWithChatResult` 删掉，新增 `undoRollback`；`RollbackResult` 删 `alsoChangedBy`、`chatDeleted`，加 `conflicts`，`deletedMessages` 与 `removedMessages` 必有。`beforeMutate` 交来的视图多要 `createReadStream`：这一轮结束时经它按流读改过的路径。
+- @aalis/api-session-protocol（破坏性）：`turn/rewind` 的 scope 加 `chat`，结果删 `alsoChangedBy`、`chatDeleted`，加 `conflicts`，`deletedMessages` 必有；新增方法 `turn/rewind/undo`。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

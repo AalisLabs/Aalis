@@ -63,7 +63,7 @@ describe('checkpoint × 数据目录布局', () => {
     const manifest = await svc.getManifest('s1', 'turn-s1');
     expect(manifest?.files.map(f => f.path)).toEqual([join(project, 'note.txt')]);
 
-    const rolled = await svc.rollback('s1', 'turn-s1', credential);
+    const rolled = await svc.rollback('s1', 'turn-s1', 'code', credential);
     expect(rolled, JSON.stringify(rolled)).toMatchObject({ ok: true, errors: [] });
     expect(existsSync(join(project, 'note.txt'))).toBe(false);
     expect(readFileSync(join(tmp, 'keep.txt'), 'utf-8')).toBe('t');

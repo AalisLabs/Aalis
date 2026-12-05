@@ -453,7 +453,7 @@ describe('时间线', () => {
     expect(empty.closest('button')).toBeNull();
   });
 
-  it('回合：中止与出错写在回合末尾；回滚挂在收尾了的回合上、按功能位出现，两种范围，之后的回合也改过的文件如实提示', async () => {
+  it('回合：中止与出错写在回合末尾；回滚挂在收尾了的回合上、按功能位出现，三种范围，之后又改过的文件列出来', async () => {
     const rewound: unknown[] = [];
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
@@ -474,8 +474,8 @@ describe('时间线', () => {
           restored: ['/w/a.ts'],
           deleted: [],
           errors: [],
-          alsoChangedBy: [{ path: '/w/a.ts', turnIds: ['t2'] }],
-          ...(params.scope === 'code-and-chat' ? { deletedMessages: 2, chatDeleted: true } : {}),
+          conflicts: ['/w/b.ts'],
+          deletedMessages: params.scope === 'code' ? 0 : 2,
         };
       },
     });
@@ -487,6 +487,11 @@ describe('时间线', () => {
 
     const sent = server().frames.length;
     fireEvent.click(rewinds[0]);
+    expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual([
+      '回滚文件改动',
+      '回滚这一轮对话',
+      '回滚文件改动与这一轮对话',
+    ]);
     fireEvent.click(screen.getByRole('menuitem', { name: '回滚文件改动' }));
     const dialog = within(screen.getByRole('dialog', { name: '回滚这一轮的文件改动？' }));
     expect(document.activeElement).toBe(dialog.getByRole('button', { name: '取消' }));
@@ -497,8 +502,8 @@ describe('时间线', () => {
     fireEvent.click(confirm);
     await vi.waitFor(() => expect(rewound).toEqual([{ sessionId: 's1', turnId: 't1', scope: 'code' }]));
     const toasts = within(screen.getByRole('region', { name: '通知' }));
-    expect(await toasts.findByText(/已回滚：恢复 1 个文件/)).toBeTruthy();
-    expect(toasts.getByText(/\/w\/a\.ts/)).toBeTruthy();
+    expect(await toasts.findByText('已回滚：恢复 1 个文件')).toBeTruthy();
+    expect(toasts.getByRole('alert').textContent).toContain('有 1 个文件之后又被改过，没有动：/w/b.ts');
 
     fireEvent.click(rewinds[1]);
     fireEvent.click(screen.getByRole('menuitem', { name: '回滚文件改动与这一轮对话' }));
@@ -510,6 +515,128 @@ describe('时间线', () => {
 
     act(() => server().notify('features/changed', { features: { ...INIT.features, rewind: false } }));
     expect(log.queryAllByRole('button', { name: '回滚这一轮' })).toHaveLength(0);
+  });
+
+  it('只回对话的确认写明删掉的不能恢复，不写文件那两句（这一轮有转到后台的调用时也不写），确认发 scope chat', async () => {
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([
+          userMessage('u1', '起开发服务器'),
+          turn('t1', { outcome: 'replied' }),
+          toolCall('c1', 'exec', { turnId: 't1', taskId: 'bg_1' }),
+          agentMessage('a1', '放到后台了', { turnId: 't1' }),
+        ]),
+      'turn/rewind': () => ({ ok: true, restored: [], deleted: [], errors: [], conflicts: [], deletedMessages: 2 }),
+    });
+    const log = within(await timeline());
+    fireEvent.click(log.getByRole('button', { name: '回滚这一轮' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '回滚这一轮对话' }));
+    const dialog = within(screen.getByRole('dialog', { name: '回滚这一轮的对话？' }));
+    expect(
+      dialog.getByText('这一轮的消息从会话里删掉，删掉的不能恢复。文件不动，之后也不能再从这里回滚这一轮的文件。'),
+    ).toBeTruthy();
+    expect(dialog.queryByText('回滚只撤回经存储的文件改动，命令与外部工具的效果撤不回。')).toBeNull();
+    expect(dialog.queryByText('这一轮有转到后台的调用，它们在这一轮结束之后写的文件不会撤回。')).toBeNull();
+    fireEvent.click(dialog.getByRole('button', { name: '回滚' }));
+    await vi.waitFor(() => expect(requests('turn/rewind')).toEqual([{ sessionId: 's1', turnId: 't1', scope: 'chat' }]));
+    const toasts = within(screen.getByRole('region', { name: '通知' }));
+    expect(await toasts.findByText('已回滚：删掉 2 条消息')).toBeTruthy();
+    expect(toasts.queryByRole('button', { name: '撤销文件回滚' }), '只回对话没有文件可撤').toBeNull();
+  });
+
+  it('回滚之后：之后又改过的文件列成一条不自动消失、不带日志入口的提示（没做成的带）；改了文件的成功提示带「撤销文件回滚」，点了发 turn/rewind/undo，结果另报', async () => {
+    const undoResults = [
+      { ok: true, restored: ['/w/a.ts'], deleted: [], errors: [], conflicts: [], deletedMessages: 0 },
+      {
+        ok: false,
+        restored: [],
+        deleted: [],
+        errors: [{ path: '/w/a.ts', reason: '被占用' }],
+        conflicts: ['/w/d.ts'],
+        deletedMessages: 0,
+      },
+    ];
+    app = await renderApp(
+      '/s/s1',
+      {
+        'session/subscribe': () =>
+          snapshot([
+            userMessage('u1', '改一下'),
+            turn('t1', { outcome: 'replied' }),
+            agentMessage('a1', '改好了', { turnId: 't1' }),
+          ]),
+        'turn/rewind': () => ({
+          ok: true,
+          restored: ['/w/a.ts'],
+          deleted: [],
+          errors: [],
+          conflicts: ['/w/b.ts', '/w/c.ts'],
+          deletedMessages: 0,
+        }),
+        'turn/rewind/undo': () => undoResults.shift() as (typeof undoResults)[number],
+      },
+      { '/api/plugins': { plugins: [pluginRow('zz-sessions', { providing: { [SESSION_PROTOCOL]: 1 } })] } },
+    );
+    const log = within(await timeline());
+    const toasts = within(screen.getByRole('region', { name: '通知' }));
+    const rewind = async () => {
+      fireEvent.click(log.getByRole('button', { name: '回滚这一轮' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: '回滚文件改动' }));
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '回滚' }));
+      await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    };
+
+    await rewind();
+    const conflict = await toasts.findByRole('alert');
+    expect(conflict.textContent).toMatch(/有 2 个文件之后又被改过，没有动：\/w\/b\.ts.*\/w\/c\.ts/);
+    expect(within(conflict).queryByRole('link', { name: '查看日志' })).toBeNull();
+    expect(toasts.queryByText('这一轮没有可以回滚的改动')).toBeNull();
+    const success = toasts.getByText('已回滚：恢复 1 个文件').closest('.toast') as HTMLElement;
+    fireEvent.click(within(success).getByRole('button', { name: '撤销文件回滚' }));
+    await vi.waitFor(() => expect(requests('turn/rewind/undo')).toEqual([{ sessionId: 's1', turnId: 't1' }]));
+    expect(await toasts.findByText('已撤销文件回滚：恢复 1 个文件')).toBeTruthy();
+
+    // 撤销时之后又改过的同样列出，没撤成的写原因
+    await rewind();
+    fireEvent.click(toasts.getAllByRole('button', { name: '撤销文件回滚' }).at(-1) as HTMLElement);
+    const failed = (await toasts.findByText('有 1 处没能撤销：/w/a.ts（被占用）')).closest('.toast') as HTMLElement;
+    expect(within(failed).getByRole('link', { name: '查看日志' })).toBeTruthy();
+    const changed = toasts.getByText(/有 1 个文件之后又被改过，没有动：\/w\/d\.ts/).closest('.toast') as HTMLElement;
+    expect(within(changed).queryByRole('link', { name: '查看日志' })).toBeNull();
+  });
+
+  it('回滚什么都没变：只有之后又改过的、没能回滚的时不写「这一轮没有可以回滚的改动」，都没有时才写；没改文件的不带撤销', async () => {
+    const results = [
+      { ok: true, restored: [], deleted: [], errors: [], conflicts: ['/w/b.ts'], deletedMessages: 0 },
+      {
+        ok: false,
+        restored: [],
+        deleted: [],
+        errors: [{ path: '/w/a.ts', reason: '被占用' }],
+        conflicts: [],
+        deletedMessages: 0,
+      },
+      { ok: true, restored: [], deleted: [], errors: [], conflicts: [], deletedMessages: 0 },
+    ];
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([
+          userMessage('u1', '改一下'),
+          turn('t1', { outcome: 'replied' }),
+          agentMessage('a1', '改好了', { turnId: 't1' }),
+        ]),
+      'turn/rewind': () => results.shift() as (typeof results)[number],
+    });
+    const log = within(await timeline());
+    const toasts = within(screen.getByRole('region', { name: '通知' }));
+    for (const shown of [false, false, true]) {
+      fireEvent.click(log.getByRole('button', { name: '回滚这一轮' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: '回滚文件改动' }));
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '回滚' }));
+      await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(toasts.queryByText('这一轮没有可以回滚的改动') !== null).toBe(shown);
+    }
+    expect(toasts.queryByRole('button', { name: '撤销文件回滚' })).toBeNull();
   });
 
   it('回滚确认：这一轮有转到后台的调用（工具卡带 taskId）时写明它们在这一轮结束之后写的文件不会撤回，没有时不写', async () => {
@@ -1600,7 +1727,7 @@ describe('收起、没有回复与运行指示', () => {
 });
 
 describe('回滚放回输入框', () => {
-  it('连对话一起回滚：服务端交回的那一轮 owner 的文字放回输入框（群里的输入不带回合 id 也一样），附件不放回、不自动发；只回滚文件时输入框不动', async () => {
+  it('删对话的回滚：服务端交回的那一轮 owner 的文字放回输入框（群里的输入不带回合 id 也一样），附件不放回、不自动发；只回滚文件时输入框不动', async () => {
     const prompt = '把配置改成生产的\n\n顺便把日志级别也调低';
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
@@ -1616,8 +1743,8 @@ describe('回滚放回输入框', () => {
         restored: [],
         deleted: [],
         errors: [],
-        alsoChangedBy: [],
-        ...(scope === 'code-and-chat' ? { deletedMessages: 4, chatDeleted: true, prompt } : {}),
+        conflicts: [],
+        ...(scope === 'code' ? { deletedMessages: 0 } : { deletedMessages: 4, prompt }),
       }),
       'turn/send': () => ({}),
     });
@@ -1633,6 +1760,9 @@ describe('回滚放回输入框', () => {
     expect(box.value).toBe('');
     await rewind('回滚文件改动与这一轮对话');
     expect(box.value).toBe(prompt);
+    fireEvent.change(box, { target: { value: '' } });
+    await rewind('回滚这一轮对话');
+    expect(box.value, '只回对话同样放回').toBe(prompt);
     expect(main().queryByRole('list', { name: '附件' })).toBeNull();
     expect(requests('turn/send')).toEqual([]);
   });

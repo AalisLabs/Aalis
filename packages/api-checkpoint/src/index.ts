@@ -6,7 +6,8 @@
  *
  * 两类使用方：
  * - 本机文件视图在每次改动前探测本服务，在场就调 `beforeMutate` 留一次快照机会；
- * - 会话服务按回合回滚（会话协议的 turn/rewind），列出会话改过的文件与改动前的内容（会话协议的 changes/list、changes/file）。
+ * - 会话服务按回合回滚与撤销回滚（会话协议的 turn/rewind、turn/rewind/undo），列出会话改过的文件与改动前的内容（会话协议的
+ *   changes/list、changes/file）。
  */
 
 import type { ReachCredential } from '@aalis/api-reach';
@@ -22,23 +23,34 @@ export interface CheckpointService {
    * 同一 path 在这一轮里已快照过就不再备份内容（保留最早的原始内容）；
    * 但 op='rename' 仍会补记一条不带备份的条目，否则「先改写再移走」的移动会整条丢失。
    * op='mkdir' 是视图要新建这个目录（此刻不存在）：自动建的上级目录要新建的每一级各调一次、从上往下，回滚时目录已空才删。
-   * files 是这次改动所经的视图，原内容经它读：先 stat（不存在时抛 code 为 ENOENT 的错）看大小与权限位，超过大小上限的不读内容。
+   * files 是这次改动所经的视图，原内容经它读：先 stat（不存在时抛 code 为 ENOENT 的错）看大小与权限位，超过大小上限的不读内容；
+   * 这一轮结束时也经它按流读改过的路径，记下回滚前要比的样子。
    * toPath 只对 op='rename' 有意义：改动后的目标路径，回滚时据它把文件原路移回
    * （缺省则退化为「只把原内容写回源路径」，目标端会留一份重复）。
    */
   beforeMutate(
     path: string,
     op: 'write' | 'delete' | 'rename' | 'mkdir',
-    files: Pick<LocalFiles, 'stat' | 'readFile'>,
+    files: Pick<LocalFiles, 'stat' | 'readFile' | 'createReadStream'>,
     toPath?: string,
   ): Promise<void>;
   /**
-   * 回滚某回合（恢复、删除、移回）；回合 id 与 agent 的回合 id 相同。经这张凭据开的本机文件视图写回，按凭据此刻的判定：
-   * 写不了的如实报进 errors。没给凭据、或存储没有本机文件视图时，每一条都报进 errors，文件不动
+   * 回滚某回合；回合 id 与 agent 的回合 id 相同。回滚文件（恢复、删除、移回）时，这一轮结束之后又被改过的路径（不分是谁改的）
+   * 不动、列进 conflicts；经这张凭据开的本机文件视图比与写回，按凭据此刻的判定：写不了、读不出的如实报进 errors。没给凭据、
+   * 或存储没有本机文件视图时，每一条都报进 errors，文件不动。回滚过文件、还没撤销的一轮不能再回滚文件；同一轮的回滚与撤销同一
+   * 时刻只跑一个。这两种情形结果里只有一条整轮的错误，什么都不做
    */
-  rollback(sessionId: string, turnId: string, credential?: ReachCredential): Promise<RollbackResult>;
-  /** 回滚某回合（文件同 {@link rollback}），并删除这一轮的对话消息与对应的向量条目 */
-  rollbackWithChat(sessionId: string, turnId: string, credential?: ReachCredential): Promise<RollbackWithChatResult>;
+  rollback(
+    sessionId: string,
+    turnId: string,
+    scope: RollbackScope,
+    credential?: ReachCredential,
+  ): Promise<RollbackResult>;
+  /**
+   * 撤销这一轮上一次回滚对文件做的改动，只能撤销一次；上一次回滚之后又被改过的路径不动、列进 conflicts，凭据同 {@link rollback}。
+   * 删掉的消息不恢复
+   */
+  undoRollback(sessionId: string, turnId: string, credential?: ReachCredential): Promise<RollbackResult>;
   /**
    * 这个会话保留着的回合（含结束了、清单还在落盘的）与还在跑的回合里改过的路径：回合按开始的时刻、回合里按改动的先后，每个
    * 路径取最早的一次（改名按目标路径算，没有目标路径的按源路径）。回滚不删记录，回滚过的照列
@@ -58,7 +70,11 @@ export interface CheckpointChange {
   original(): Promise<Buffer | null | undefined>;
 }
 
+/** 回滚的范围：code 只回滚文件，chat 只删这一轮的对话消息与向量条目，code-and-chat 两样都做 */
+export type RollbackScope = 'code' | 'chat' | 'code-and-chat';
+
 export interface RollbackResult {
+  /** errors 为空 */
   ok: boolean;
   /** 恢复了的路径 */
   restored: string[];
@@ -69,23 +85,14 @@ export interface RollbackResult {
    * 语言渲染
    */
   errors: Array<{ path: string; reason: string | TextRef }>;
-  /**
-   * 这一轮改过、同一会话里另有回合也改过的文件（按这一轮清单里的顺序），以及那些回合的 id（按开始时间）。
-   * 在这一轮开始前就已结束的回合不算：它们的改动早于这一轮的备份，回滚不会撤掉。
-   * 回滚把文件恢复成这一轮第一次改动前的内容，那些回合在这之后做的改动会一并被撤掉。回滚照常执行，这里只是如实告知。
-   */
-  alsoChangedBy: Array<{ path: string; turnIds: string[] }>;
-}
-
-export interface RollbackWithChatResult extends RollbackResult {
-  /** 实际从记忆里删除的消息条数 */
+  /** 这一轮（撤销时：上一次回滚）之后又被改过、所以没有动的路径。不算错误 */
+  conflicts: string[];
+  /** 从记忆里删掉的消息条数；不删对话时为 0 */
   deletedMessages: number;
   /**
    * 这次删掉的各条，删之前的样子，按时间先后（会话服务据此把那一轮 owner 发的话放回输入框）；没删成、没有要删的为空
    */
   removedMessages: Message[];
-  /** 消息删除是否成功；失败时 errors 里也记有原因 */
-  chatDeleted: boolean;
 }
 
 export const checkpoint = defineService<CheckpointService>('checkpoint');

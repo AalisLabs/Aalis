@@ -30,7 +30,7 @@ const uses = {
    */
   storage,
   /**
-   * 提交一轮时取这一轮消息的时间戳写进清单，连对话回滚按它删消息。
+   * 提交一轮时取这一轮消息的时间戳写进清单，删对话的回滚按它删消息。
    *
    * 声明成 required 同时决定关闭的先后：本插件关完 memory 才开始关，单独停用或重载唯一的 memory 提供者时本插件也随之先关，
    * 拆卸时提交还在跑的回合取得到消息时间戳。
@@ -77,7 +77,7 @@ async function run(caps: Caps): Promise<void> {
   const service = new CheckpointServiceImpl(cfg, logger, gateway);
   provide.use(checkpoint, service);
 
-  // 注入 chat 回滚所需依赖：memory 引用（每次调用解析当前提供者）+ 事件发出器
+  // 注入删对话所需依赖：memory 引用（每次调用解析当前提供者）+ 事件发出器
   service.setChatRollbackDeps({
     memory,
     emitMessagesDeleted: (sessionId, timestamps) => {

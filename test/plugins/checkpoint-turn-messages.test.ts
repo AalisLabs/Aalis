@@ -156,8 +156,8 @@ describe('连对话回滚只删这一轮的消息', () => {
     ]);
 
     const before = await host.memory.use.getFullHistory?.(session, Infinity);
-    const result = await host.checkpoint.use.rollbackWithChat(session, turnA as string);
-    expect(result.chatDeleted).toBe(true);
+    const result = await host.checkpoint.use.rollback(session, turnA as string, 'code-and-chat');
+    expect(result.errors).toEqual([]);
     expect(await contents()).toEqual([expect.stringContaining('<B>')]);
     expect(result.removedMessages, '交出删掉的各条（删之前的样子，按时间先后）').toEqual(
       before?.filter(m => !m.content?.includes('<B>')),
@@ -197,7 +197,7 @@ describe('连对话回滚只删这一轮的消息', () => {
       [WellKnownKinds.EventMarker, turnId, { outcome: 'silent', from: expect.any(Number) }],
     ]);
 
-    await host.checkpoint.use.rollbackWithChat(SESSION, turnId as string);
+    await host.checkpoint.use.rollback(SESSION, turnId as string, 'code-and-chat');
     expect(await host.memory.use.getHistory(SESSION, 50)).toEqual([]);
   });
 });
@@ -232,8 +232,8 @@ describe('会话的时钟跑在墙钟前面', () => {
     const history = () => host.memory.use.getFullHistory?.(SESSION, Infinity);
     expect((await history())?.map(m => m.content)).toEqual(['<上一次运行>', expect.stringContaining('<甲>'), '<回复>']);
 
-    const result = await host.checkpoint.use.rollbackWithChat(SESSION, turnId as string);
-    expect(result.chatDeleted).toBe(true);
+    const result = await host.checkpoint.use.rollback(SESSION, turnId as string, 'code-and-chat');
+    expect(result.deletedMessages).toBe(2);
     expect(await history()).toEqual([earlier]);
   });
 });
@@ -404,8 +404,8 @@ describe('记忆的提供者在一轮进行中停用', () => {
     await pluginsSettled(app);
     expect(app.plugins.getPlugin(checkpointPlugin.name)?.state).toBe('active');
 
-    const result = await host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn', credential);
-    expect(result).toMatchObject({ chatDeleted: true, deletedMessages: 1 });
+    const result = await host.checkpoint.use.rollback(SESSION, 'zz-turn', 'code-and-chat', credential);
+    expect(result).toMatchObject({ errors: [], deletedMessages: 1 });
     expect(stored).toEqual([]);
   });
 });
@@ -490,8 +490,8 @@ describe('记忆的提供者自己撤回登记', () => {
     await pluginsSettled(app);
     expect(app.plugins.getPlugin(checkpointPlugin.name)?.state).toBe('active');
     expect(await written()).toBe(true);
-    const result = await host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn', credential);
-    expect(result).toMatchObject({ ok: false, chatDeleted: false, deletedMessages: 0 });
+    const result = await host.checkpoint.use.rollback(SESSION, 'zz-turn', 'code-and-chat', credential);
+    expect(result).toMatchObject({ ok: false, deletedMessages: 0 });
     expect(toSource(result.errors)).toEqual([{ path: '', reason: expect.stringContaining('没取到这一轮的消息') }]);
     expect(await written()).toBe(false);
   });
@@ -501,10 +501,10 @@ describe('记忆的提供者自己撤回登记', () => {
     await turn(Promise.resolve()).done;
     expect(await written()).toBe(true);
 
-    const rolling = host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn', credential);
+    const rolling = host.checkpoint.use.rollback(SESSION, 'zz-turn', 'code-and-chat', credential);
     withdraw();
     const result = await rolling;
-    expect(result).toMatchObject({ ok: false, chatDeleted: false, deletedMessages: 0 });
+    expect(result).toMatchObject({ ok: false, deletedMessages: 0 });
     expect(toSource(result.errors)).toEqual([{ path: '', reason: expect.stringContaining('删除消息失败') }]);
     expect(await written()).toBe(false);
   });
@@ -572,8 +572,8 @@ describe('连对话回滚读要删的各条', () => {
     };
     await turn([{ message: say('<A>'), archived: input }], () => stored.push({ ...reply, timestamp: Date.now() }));
 
-    const result = await host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn', credential);
-    expect(result.chatDeleted).toBe(true);
+    const result = await host.checkpoint.use.rollback(SESSION, 'zz-turn', 'code-and-chat', credential);
+    expect(result.errors).toEqual([]);
     expect(result.removedMessages.map(m => m.content)).toEqual(['<A>', '<回复>']);
     expect(stored.map(m => m.content)).toEqual(['<别人1>', '<别人2>', '<别人3>', '<别人4>']);
   });
@@ -585,8 +585,8 @@ describe('连对话回滚读要删的各条', () => {
     stored.push({ role: 'user', content: '<别人>', timestamp: early + 1 });
     await turn([{ message: { ...say('<A>'), recordedAt: early } }]);
 
-    const result = await host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn', credential);
-    expect(result.chatDeleted).toBe(true);
+    const result = await host.checkpoint.use.rollback(SESSION, 'zz-turn', 'code-and-chat', credential);
+    expect(result.errors).toEqual([]);
     expect(result.removedMessages.map(m => m.content)).toEqual(['<A>']);
     expect(stored.map(m => m.content)).toEqual(['<别人>']);
   });
@@ -597,8 +597,8 @@ describe('连对话回滚读要删的各条', () => {
   ])('提交时没取到这一轮的消息（%s）：对话不报删成，写明原因；文件照样回滚', async (_name, range) => {
     const { host, credential, turn, file } = await world(range);
     await turn([{ message: say('<A>') }]);
-    const result = await host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn', credential);
-    expect(result).toMatchObject({ ok: false, chatDeleted: false, deletedMessages: 0, restored: [] });
+    const result = await host.checkpoint.use.rollback(SESSION, 'zz-turn', 'code-and-chat', credential);
+    expect(result).toMatchObject({ ok: false, deletedMessages: 0, restored: [] });
     expect(result.deleted).toEqual([file]);
     expect(toSource(result.errors)).toEqual([{ path: '', reason: expect.stringContaining('没取到这一轮的消息') }]);
   });
@@ -606,7 +606,7 @@ describe('连对话回滚读要删的各条', () => {
   it('这一轮没有消息：对话报删成，删了 0 条', async () => {
     const { host, credential, turn } = await world();
     await turn([{ message: say('<A>') }]);
-    const result = await host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn', credential);
-    expect(result).toMatchObject({ ok: true, chatDeleted: true, deletedMessages: 0, errors: [] });
+    const result = await host.checkpoint.use.rollback(SESSION, 'zz-turn', 'code-and-chat', credential);
+    expect(result).toMatchObject({ ok: true, deletedMessages: 0, errors: [] });
   });
 });
