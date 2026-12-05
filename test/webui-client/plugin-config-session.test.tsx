@@ -17,12 +17,15 @@ import { type FakeHandlers, FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
   type FakeRest,
   type Harness,
+  HOME_WORKSPACE,
   INIT,
   installDialog,
   LAYER_ORDER,
+  lists,
   renderApp,
   requests,
   restCalls,
+  workspace,
 } from './harness.js';
 
 // ════════════════════════════════════════════════════════════
@@ -304,6 +307,39 @@ describe('可按会话设置的项', () => {
     const preferences = within(screen.getByRole('region', { name: '服务偏好' }));
     expect(preferences.getByText('可按会话设置')).toBeTruthy();
     expect(preferences.getByRole('button', { name: '另有 1 处设置' })).toBeTruthy();
+  });
+
+  it('写过的各处里同名的项目工作区：场所的称呼带上与左栏同一个区分段', async () => {
+    const work = workspace('a1', { name: 'app', root: '/zz/work/app' });
+    const personal = workspace('a2', { name: 'app', root: '/zz/personal/app' });
+    await boot({
+      handlers: {
+        'sessions/list': lists(() => [], [], [HOME_WORKSPACE, work, personal]),
+        'session/config/overrides': () => ({
+          items: [
+            {
+              key: 'iterations',
+              entries: [work, personal].map(({ key }) => ({ target: { layer: { scope: 'place', key } }, value: 10 })),
+            },
+          ],
+        }),
+        'session/config/layers': () => ({
+          layers: [work, personal].map(({ key }) => ({
+            layer: { scope: 'place', key } as const,
+            label: '工作区「app」',
+          })),
+          order: LAYER_ORDER,
+        }),
+      },
+    });
+    fireEvent.click(await rowOf('最大工具迭代').findByRole('button', { name: '另有 2 处设置' }));
+    const places = within(rowOf('最大工具迭代').getByRole('list', { name: '另有 2 处设置' }));
+    await vi.waitFor(() =>
+      expect(places.getAllByRole('listitem').map(item => item.textContent)).toEqual([
+        '工作区「app · work」（场所）10',
+        '工作区「app · personal」（场所）10',
+      ]),
+    );
   });
 
   it('只有一个模型、本插件也没设偏好时，服务偏好块照样有模型那一行，带两个标记', async () => {

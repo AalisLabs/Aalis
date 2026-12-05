@@ -363,6 +363,32 @@ describe('右侧面板与会话头', () => {
     expect(origin('platform'), '没有出生平台的会话写会话服务取平台档用的入口平台').toBe('来自：平台档「webui」');
   });
 
+  it('同名的项目工作区里的会话：「来自」与「这里还被…覆盖」写的场所称呼带上与左栏同一个区分段', async () => {
+    const work = workspace('a1', { name: 'app', root: '/zz/work/app' });
+    const personal = workspace('a2', { name: 'app', root: '/zz/personal/app' });
+    const rows = [
+      row('extra', { field: { type: 'string', label: '额外提示' }, effective: '<场所的>', source: 'place' }),
+    ];
+    app = await renderApp('/s/s1/settings', {
+      'sessions/list': lists(() => [], [], [HOME_WORKSPACE, work, personal]),
+      'session/subscribe': () => snapshot([], { session: { place: placeIn(work) } }),
+      'session/config/get': () => ({ items: rows, platform: 'webui' }),
+      'session/config/layers': () => ({
+        layers: [work, personal].map(({ key }) => ({
+          layer: { scope: 'place', key } as const,
+          label: '工作区「app」',
+        })),
+        order: LAYER_ORDER,
+      }),
+    });
+    await panel().findByRole('group', { name: '额外提示' });
+    await vi.waitFor(() =>
+      expect(settingRow('额外提示').getByText(/^来自：/).textContent).toBe('来自：工作区「app · work」（场所）'),
+    );
+    choose(panel().getByRole('combobox', { name: '改到' }), '全局（插件配置）');
+    expect(settingRow('额外提示').getByText(/^这里还被/).textContent).toBe('这里还被工作区「app · work」（场所）覆盖');
+  });
+
   it('改时选写到哪一层：只这个会话、这个场所（工作区、群、私聊）、全局（插件配置），平台档与平台类型档不在选项里；选哪个写进哪一层，生效值出自那一层的行有「恢复继承」，全局层的叫「恢复默认」', async () => {
     const rows = [
       row('extra', { field: { type: 'string', label: '额外提示' }, effective: '<场所的>', source: 'place' }),

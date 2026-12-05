@@ -22,16 +22,19 @@ import {
   type FakeRequest,
   type FakeRest,
   type Harness,
+  HOME_WORKSPACE,
   INIT,
   installDialog,
   LAYER_ORDER,
   language,
+  lists,
   optionsOf,
   pluginRow as plugin,
   renderApp,
   requests,
   restCalls,
   server,
+  workspace,
 } from './harness.js';
 import { row } from './items.js';
 import { dataPath, hostTab, hostTabs, layoutStore, NOTES, pageTab, refOf, SETTINGS_PAGE } from './pages.js';
@@ -314,6 +317,50 @@ describe('会话默认', () => {
           .map(link => link.textContent),
       ]);
   const settingRow = (label: string) => within(section().getByRole('group', { name: label }));
+
+  it('同名的项目工作区：层列表、选中那一层的标题与搜索写与左栏同一个叫法（名字后面带区分段）；不重名的照层的列表给的', async () => {
+    const same = [
+      workspace('w1', { name: 'app', root: '/zz/work/app' }),
+      workspace('w2', { name: 'app', root: '/zz/personal/app' }),
+      workspace('w3', { name: '论文', root: '/zz/论文' }),
+    ];
+    const layers: SessionMethodResult<'session/config/layers'>['layers'] = [
+      { layer: GLOBAL },
+      { layer: { scope: 'place', key: 'workspace:default' }, label: '默认工作区' },
+      ...same.map(({ key, name }) => ({ layer: { scope: 'place', key } as const, label: `工作区「${name}」` })),
+    ];
+    app = await renderApp(
+      '/settings/session-defaults',
+      { ...handlers(layers), 'sessions/list': lists(() => [], [], [HOME_WORKSPACE, ...same]) },
+      settingsRest(),
+    );
+    await layerList().findByRole('link', { name: '工作区「app · work」' });
+    expect(groups().at(-1)).toEqual([
+      '场所',
+      ['默认工作区', '工作区「app · work」', '工作区「app · personal」', '工作区「论文」'],
+    ]);
+    fireEvent.click(layerList().getByRole('link', { name: '工作区「app · personal」' }));
+    expect(section().getByRole('heading', { name: '工作区「app · personal」（场所）' })).toBeTruthy();
+    fireEvent.change(section().getByRole('searchbox', { name: '搜索层' }), { target: { value: 'personal' } });
+    expect(groups()).toEqual([['场所', ['工作区「app · personal」']]]);
+  });
+
+  it('同名的项目工作区：会话列表比层的列表晚到时先照层的列表给的写，列表到了换上带区分段的叫法', async () => {
+    const same = [
+      workspace('w1', { name: 'app', root: '/zz/work/app' }),
+      workspace('w2', { name: 'app', root: '/zz/personal/app' }),
+    ];
+    const layers: SessionMethodResult<'session/config/layers'>['layers'] = same.map(({ key }) => ({
+      layer: { scope: 'place', key } as const,
+      label: '工作区「app」',
+    }));
+    // 不给 sessions/list 的回应：会话列表的请求留着，由用例自己回
+    app = await renderApp('/settings/session-defaults', handlers(layers), settingsRest());
+    expect(await layerList().findAllByRole('link', { name: '工作区「app」' })).toHaveLength(2);
+    act(() => server().reply('sessions/list', { sessions: [], groups: [], workspaces: [HOME_WORKSPACE, ...same] }));
+    expect(await layerList().findByRole('link', { name: '工作区「app · work」' })).toBeTruthy();
+    expect(layerList().getByRole('link', { name: '工作区「app · personal」' })).toBeTruthy();
+  });
 
   it('第一步选层：全局、平台档、平台类型档、场所四组，组名取自层表，平台类型写声明的显示名（没有时写类型名），窗口场所在第二行写平台与目标（场所键第二个冒号之后的全部，目标里可以有冒号）；第二步改这一层的项，所选的层记进地址；宽屏左右并排', async () => {
     app = await renderApp('/settings/session-defaults', handlers(), settingsRest());

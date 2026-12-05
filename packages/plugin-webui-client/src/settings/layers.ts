@@ -1,10 +1,12 @@
 import type { SessionMethodResult, SettingLayer } from '@aalis/api-session-protocol';
 import type { Localized } from '@aalis/schema-i18n';
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useConnection, useFeatures } from '../connection';
 import { tr } from '../language';
-import type { SessionClient } from '../protocol/session-client';
+import type { SessionClient, WorkspaceGroup } from '../protocol/session-client';
 import { paths } from '../routes';
+import { useMine } from '../sessions/mine';
+import { workspaceHints, workspaceLabel } from '../sessions/workspaces';
 import { useSessionQuery } from './setting-rows';
 
 // 会话设置的层：可以设的各层（各带称呼）与层表（全部层的名字与称呼，按先后）都取自 session/config/layers，前端不另存一份。
@@ -15,12 +17,32 @@ export type LayerInfo = Localized<SessionMethodResult<'session/config/layers'>>[
 
 const requestLayers = (client: SessionClient) => client.request('session/config/layers', {});
 
-/** 可以设的各层与层表：照会话设置的重取时机，插件启停时也重取；会话设置服务不在、调用方用不着（wanted 为假）时不取 */
+/**
+ * 可以设的各层与层表：照会话设置的重取时机，插件启停时也重取；会话设置服务不在、调用方用不着（wanted 为假）时不取。同名的
+ * 项目工作区那几层的称呼与左栏同一个叫法（名字后面带区分段，见 workspaceHints），按会话列表里的工作区算，列表推送时随之重算
+ */
 export function useLayers(wanted = true) {
   const { admin } = useConnection();
   const { settings } = useFeatures();
+  const { workspaces } = useMine();
   const more = useCallback((load: () => void) => [admin.on('plugins.changed', load)], [admin]);
-  return useSessionQuery(settings && wanted ? requestLayers : undefined, more);
+  const query = useSessionQuery(settings && wanted ? requestLayers : undefined, more);
+  const value = useMemo(
+    () => query.value && { ...query.value, layers: withHints(query.value.layers, workspaces) },
+    [query.value, workspaces],
+  );
+  return { ...query, value };
+}
+
+/** 同名的项目工作区那几层换上带区分段的称呼；不重名的、窗口与默认工作区照会话服务给的 */
+function withHints(layers: readonly LayerInfo[], workspaces: readonly WorkspaceGroup[]): LayerInfo[] {
+  const hints = workspaceHints(workspaces);
+  return layers.map(info => {
+    const { layer } = info;
+    const workspace =
+      layer.scope === 'place' && hints.has(layer.key) && workspaces.find(each => each.key === layer.key);
+    return workspace ? { ...info, label: tr('workspacePlace', { name: workspaceLabel(workspace, hints) }) } : info;
+  });
 }
 
 /** 层的称呼；层表里没有这个名字时写层名 */

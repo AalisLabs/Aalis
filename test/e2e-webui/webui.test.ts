@@ -1515,6 +1515,26 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     expect(problems).toEqual([]);
   }, 60_000);
 
+  it('会话默认：同名的两个项目工作区，层列表与选中那一层的标题带上与左栏同一个区分段；手机上不横向滚动', async () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-e2e-same-name-')));
+    const roots = [join(base, 'work', 'app'), join(base, 'personal', 'app')];
+    for (const root of roots) mkdirSync(root, { recursive: true });
+    cleanups.push(async () => rmSync(base, { recursive: true, force: true }));
+    const stack = await startStack();
+    const manager = stack.app.bind({ sessionManager }).sessionManager.use;
+    for (const root of roots) manager.addWorkspace(root);
+    const { page, problems } = await openPage(stack, viewport, '/settings/session-defaults');
+    const layers = 'main nav[aria-label="会话设置的层"]';
+    const personal = `${layers} ${aria('工作区「app · personal」', 'link')}`;
+    await page.waitForSelector(`${layers} ${aria('工作区「app · work」', 'link')}`);
+    expect(await page.$(personal)).not.toBeNull();
+    if (phone) expect(await sideways(page)).toEqual([]);
+    await page.locator(personal).click();
+    await page.waitForSelector(`main ${aria('工作区「app · personal」（场所）', 'heading')}`);
+    if (phone) expect(await sideways(page)).toEqual([]);
+    expect(problems).toEqual([]);
+  }, 60_000);
+
   it('设置（最少插件组合）：目录是会话默认、权限、工具、外观、系统；会话默认先选层（全局、webui 平台档与默认工作区，宽屏左右并排、手机两屏），全局层的行正是登记着的设置项，假模型不声明档位、「深度思考」写明当前模型不能调；外观只有内置 8 个主题，会话面板标签里没有插件标签；权限从目录与地址都能进、刷新后仍在', async () => {
     const stack = await startStack();
     const { page, problems } = await openPage(stack, viewport);

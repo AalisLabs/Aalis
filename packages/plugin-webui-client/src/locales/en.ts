@@ -737,6 +737,7 @@ export default defineLocale<Source>()({
   sessionDefaults: 'Session defaults',
   originFrom: 'From: {layer}',
   placeLayer: '{place} ({layer})',
+  workspacePlace: 'Workspace “{name}”',
   overriddenBy: '{layer} overrides it here',
   writeToOnly: 'Apply to: {scope}',
   pickLayer: 'Choose a layer on the left',
