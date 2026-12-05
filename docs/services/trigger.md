@@ -41,7 +41,7 @@ export const trigger = defineService<TriggerService>('trigger');
 | 插件 | 标签 | 优先级 | 判定 |
 |---|---|---|---|
 | `@aalis/plugin-trigger-policy` | 「规则（计数/评分）」 | 0 | 点名直接开口，否则按计数与活跃指数；同步判定。另有闲置主动开口 |
-| `@aalis/plugin-trigger-laya`（私有） | 「Laya 模型」 | -10 | 模型分数 ≥ 阈值即开口，点名不强制开口；判定不了时只回点名 |
+| `@aalis/plugin-trigger-laya`（私有） | 「Laya 模型」 | -10 | 模型分数 ≥ 阈值即开口，点名不强制开口（指令接着走的那条不问模型、直接开口）；判定不了时只回点名 |
 
 两个都启用、没有偏好时 trigger-policy 生效（见 §5）。
 
@@ -94,6 +94,7 @@ export default definePlugin({
       // 内部注入（网关不给 chat）与从别的平台插话不经判定；生效范围（这里只管多方房间）之外的直接放行
       if (!chat || fromElsewhere(message, caps.sessionManager) || !chat.multiParty) return next();
       if (caps.flowControl.present && caps.flowControl.use.isMuted(message.sessionId)) return next(); // 禁言期交给 flow 相位吞
+      if (message.triggerType === 'immediate') return next(); // 指令接着走的那条：已定为点名她，不再判
       const opts = { triggerOnAt: true, triggerOnPoke: true };
       const addressed = isAddressed(message, botNames([], message), opts);
       const speak = await myJudge(message, addressed); // 自带超时，不抛错
@@ -112,6 +113,7 @@ export default definePlugin({
 
 - 不是生效者时直接 `next()`，不计数、不识别、不归档、不请求外部服务。
 - 带 `source` 的内部注入（闲置触发、定时任务、workflow）直接放行，不改 `triggerType`（workflow agent 节点的 `proactive` 原样保留）。
+- 预设了 `triggerType = 'immediate'` 的真人消息是已定为点名她的：只有指令服务的接着走会这样预设（这个人敲了指令、要她答，见 [api-commands 的「接着走」](../api/api-commands.md#接着走)），平台适配器仍不设。不再判要不要开口：按点名放行，不按正文识别点名，按模型判定的不问模型；禁言期与禁言关键词照查（配了禁言关键词的，查完再放行）。
 - 生效范围判断先于禁言关键词：否则群聊的禁言关键词会作用到私聊等生效范围外的会话。第一方触发插件的生效范围是 api-gateway 导出的「生效范围」字段，可按会话设。
 - 名字表取自在用的人设，按会话取：会话改用别的角色卡时，算点名的是那张卡的名字、昵称，主卡的不算，别的会话不受影响。同时装了多个人设插件时，只有触发插件按服务偏好选出的那一家的名字算点名；给 agent 单设了人设偏好时，触发插件要设同一个。人设读名字出错不影响判定：只剩别名。
 - 放行顺序：api-trigger 不要求触发插件按到达先后放行，也不提供共用的顺序处理。判定要等外部（附件识别、模型服务）时，同一会话先到的消息可能晚于后到的判完；交给 agent 的先后由网关按过了指令相位的先后排（[gateway](./gateway.md)），后到的判完了也等先到的判完，后果见 §6。之后由 agent 的通道层按交进的先后叠加或排队。
@@ -124,7 +126,7 @@ export default definePlugin({
 - **生效者每次入站只取一次**。`isActiveTrigger` 在相位里先跑到的触发插件处取下 trigger 选中那一条的 id，以这次入站的相位数据为键记下（api-trigger 模块内的 `WeakMap`，经全局符号表取同一个对象：契约包装了两份、两个触发插件各用一份时仍共用这张表），后跑到的沿用它。判定途中切换偏好、停用或重载触发插件时，同一条消息不会被两个触发插件各判一次：在途消息由取下的那个判完；它若在轮到自己之前就被停用（中间件已从链上撤下），这条消息不经判定直接放行。
 - **切换即时生效**。在 WebUI 设置「系统」的服务偏好里把 `trigger` 切到另一个触发插件，下一条消息起由它判定；停用生效的触发插件，下一条消息由剩下的接手。手改 `aalis.config.yaml` 的 `servicePreferences` 随配置热重载生效。不要给单个触发插件设 `trigger` 的本插件偏好：生效者由相位里先跑到的那个触发插件按它自己的选择取下，各插件的选择不同时，谁生效取决于哪个先跑到。
 - **owner 自己的会话不经本相位**。房间类别为 `owner-only` 的会话由 plugin-gateway 跳过 `inbound:trigger`（[结构性放行](../plugins/plugin-gateway.md#结构性放行)），触发插件收不到这些消息，不必按平台或生效范围另做判断。
-- **一个都不在时不做判定**。触发插件都停用或都没装时，`inbound:trigger` 相位不做判定，消息直接进入 flow 相位，不写 `triggerType`，与没装触发插件一致：agent 对每条消息都处理，只受 flow-control 的禁言、冷却与限速约束（冷却与限速只挡非 `immediate` 的消息，此时所有消息都不是 `immediate`）。
+- **一个都不在时不做判定**。触发插件都停用或都没装时，`inbound:trigger` 相位不做判定，消息直接进入 flow 相位，不写 `triggerType`，与没装触发插件一致：agent 对每条消息都处理，只受 flow-control 的禁言、冷却与限速约束（冷却与限速只挡非 `immediate` 的消息，此时只有指令接着走的那条是 `immediate`）。
 - **状态与配置不共享**。禁言关键词与时长、点名的别名与开关、生效范围由各触发插件在自己的配置里分别设置（都可按会话覆盖），只有生效者的起作用：切换后按新生效者的配置执行，只在一边配了禁言关键词的，切到另一边后这些关键词不再生效；要在切换后保持一致，两边须同样配置。各触发插件的状态只属于自己：trigger-policy 的计数、活跃指数与闲置活动时间只统计它生效时经过的消息，不生效期间不计数；闲置主动开口到点时它不生效就跳过（不注入，也不记为 bot 开口），agent 回复也不记。
 - **附件一到就开始识别，只识别一次**。群里不带来源的话过了指令相位、记进聊天记录时，存档把带附件的交给 media 的 `processMessage` 开始识别（[message-archive](./message-archive.md) 的 `recordArrival`），不管判定由哪个触发插件做。要看附件描述的触发插件判定前对同一条消息调 `processMessage`，等这句的识别落定（识别完或失败）再判，不另设上限（Laya；一条消息的识别由 media 的 `recognitionTimeoutMs` 限时）；没一到就记的由这一调用开始识别。media 的 `processMessage` 对同一条消息（同一个对象与它的展开拷贝）只处理一次，判定、media 挂在输入阶段的中间件与归档对它调用时命中这次识别（在途则等它），不再识别第二遍。trigger-policy 不看附件，判定前不等识别。
 

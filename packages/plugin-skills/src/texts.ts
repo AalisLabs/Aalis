@@ -1,5 +1,5 @@
 // 本插件自己的原文字典：显示名、配置项，技能页的文字、列表、动作回执与报错（只读的来源、删不掉技能目录），工具分组名与概述，
-// 按会话字段「启用的技能」的称呼、说明，与它的可选项来源里的「全部技能」与各项的说明，/skills 指令的说明与回复
+// 按会话字段「启用的技能」的称呼、说明，与它的可选项来源里的「全部技能」与各项的说明，/skills 指令与它两个参数的说明、回复
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -44,11 +44,16 @@ const SOURCE = {
     '这个会话能用哪些技能：* 即全部技能，空列表一个都不启用；写名字的管所有同名的，写名字加短 hash 的只管那一个。技能清单、/skills、技能列表与加载都只认这里启用的',
   allSkills: '全部技能',
   optionDescription: '{description}（来源：{source}）',
-  skillsCommandDescription: '列出这个会话能用的技能（名称与描述）',
+  skillsCommandDescription:
+    '列出这个会话能用的技能（名称与描述）；写上名字就给这个会话加载它，名字后面的话接着当这一轮的输入发给她',
+  skillsNameArgument: '要加载的技能：列出的名字，或带短 hash 的写法',
+  skillsMessageArgument: '加载之后当这一轮的输入发给她的话，照敲的原样',
   noUsableSkills:
     '这个会话没有能用的技能：技能要在这个会话启用，模型还要看得见 load_skill 工具（在「使用技能」工具分组里）',
   usableSkillsHeader: '这个会话能用的技能（{count, number} 个），点名要用哪个时她会加载：',
   usableSkillLine: '{name}：{description}',
+  skillLoaded: '已加载技能 {name}，她之后的回复用得上。',
+  unknownSkill: '认不出技能 {name}：这个会话能用的技能里没有它。用 {prefix}skills 看能用的技能。',
 } as const;
 export type Source = typeof SOURCE;
 

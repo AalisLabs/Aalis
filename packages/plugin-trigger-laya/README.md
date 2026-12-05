@@ -8,7 +8,7 @@ Laya 触发判定：一个自成一体的[触发插件](https://github.com/Aalis
 
 - 向 `trigger` 服务提供自己的实例（标签「Laya 模型」，优先级 -10），并在 `inbound:trigger` 相位挂中间件。与规则触发插件 [plugin-trigger-policy](https://github.com/AalisLabs/Aalis/blob/main/docs/plugins/plugin-trigger-policy.md)（优先级 0）二选一：`trigger` 服务的胜者生效，两个都启用、没有偏好时 trigger-policy 生效，本插件对每条消息直接放行、什么都不做；偏好指向本插件时本插件生效，trigger-policy 对每条消息直接放行，计数与闲置都停下。
 - 没有计数：生效范围内的每条消息都交给模型判定，`logit ≥ 阈值` 即开口。
-- **@、叫名字、戳一戳不强制开口**：开不开口由模型决定。点名只决定开口后的类别（点名为 `immediate`，否则为 `interval`），以及判定不了时的后备判定；这一轮的人都是说这句话的人。
+- **@、叫名字、戳一戳不强制开口**：开不开口由模型决定。指令接着走的那条除外（预设了 `triggerType = 'immediate'`，已定为点名她）：不问模型，直接开口。点名只决定开口后的类别（点名为 `immediate`，否则为 `interval`），以及判定不了时的后备判定；这一轮的人都是说这句话的人。
 - 模型判定不了时用后备判定：**只回点名**，其余消息吞掉并归档。不回退到 trigger-policy：本插件出问题不牵连它，它也不替本插件判定。
 
 ## 依赖
@@ -22,7 +22,7 @@ Laya 触发判定：一个自成一体的[触发插件](https://github.com/Aalis
 2. 带 `source` 的内部注入（闲置触发、定时任务、workflow）→ 放行，不改 `triggerType`。
 3. 从别的平台往房间里插话（入口平台与房间的出生平台不同，如 owner 从 WebUI 往群里发），或不在生效范围（`audience`，按会话现读，默认只管多方房间）→ 放行，不写 `triggerType`，由后面的 flow 与 agent 照常处理。私聊默认不在范围内；频道是多方房间，开箱受管，而模型只用群聊训练过，频道里的判定没有训练依据。
 4. 会话处于禁言期 → 放行给 flow 相位吞掉；不识别禁言关键词。
-5. 命中禁言关键词（`muteKeywords`；戳一戳的合成文案不算）→ 设自禁言 `muteTimeSeconds` 秒、归档后吞掉，不问模型。
+5. 命中禁言关键词（`muteKeywords`；戳一戳的合成文案不算）→ 设自禁言 `muteTimeSeconds` 秒、归档后吞掉，不问模型。没命中、预设了 `triggerType = 'immediate'` 的（指令接着走的那条，见 `@aalis/api-trigger`）→ 放行，不识别点名、不问模型。
 6. 识别点名：戳一戳按 `triggerOnPoke`；其余消息按 `triggerOnAt`（@ 自己）与名字检测。禁言关键词与名字检测都只看发言人自己写的话，随消息转发来的聊天记录不算。名字表是 `triggerNames` 与在用的人设的名字、昵称的并集（`@aalis/api-trigger` 的 `createBotNames`）。人设按会话取：会话与入口平台传给人设的 `getPersonaName` / `getNickNames`，人设插件经会话设置取这个会话用的角色卡（`persona`），与 agent 同一取法；会话改用别的角色卡时，算点名的是那张卡的名字、昵称，主卡的不算，别的会话不受影响。会话设置缺席时取人设插件配置里的卡。在用的人设是本插件按服务偏好选出的人设提供者：同时装了多个人设插件时，只有它的名字算点名；给 agent 单设了人设偏好时，本插件要设同一个。人设读名字抛错时名字表只剩 `triggerNames`，照常判定，记一条 warn（同一原因只记一次）。
 7. 判定前检查：bot 自己的账号 `selfId` 取消息上收到它的机器人账号（`IncomingMessage.selfId`，由适配器填，OneBot 填 `self_id`），不看平台与类型名；消息不带它的（适配器没填）取 session-manager 在房间建档时记下的机器人账号（`originChat.selfId`，子会话取根会话的）；都没有的用后备判定，每类消息（平台与类型名）首次遇到时记一条 warn；memory 缺席或侧车处于熔断期时用后备判定；托管的侧车还在启动或等重启时用后备判定（见「托管侧车」）。
 8. 取窗口：这一条之前最近 `historyRows` 行 `role` 为 `user` / `assistant` 且正文是字符串的（api-memory 的 `recentBefore`：读 `getFullHistory`，没有该方法时回落 `getHistory`，头一次读 `historyRows × 2` 行，截完、滤完不够且还有更早的就读的行数加倍再读）。这一条过了指令相位已一到就记进聊天记录（消息带 `recordedAt`）时，读到的行里已有它与之后到的话，截到它之前。投影为 `{role, content, userId, nick}`：`userId` 取 `metadata.userId`，`nick` 取 `metadata.nickname`，缺失时回落 `name`。先过滤再取行，与侧车渲染回归（`replay_data.py`）的取法一致：只有工具调用的 assistant 行以空串落库，两边都计入窗口，到侧车渲染时才丢弃；正文不是字符串的行只有本插件滤掉。整段历史里够格的行不足 `historyRows` 时窗口才不足 `historyRows` 行。

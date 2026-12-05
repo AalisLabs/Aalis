@@ -41,18 +41,35 @@ export interface CommandArgv {
 }
 
 /**
- * 命令执行函数。返回的回复可以是字符串，也可以是文字对象（按这条指令所在会话的语言显示）。
+ * 处理函数交回它：这条指令所在的入站消息以 continueWith 为正文接着往下走（触发判定、流量控制、交给 agent），这一轮的人、发言者、
+ * 来源与平台不变；指令那一截同别的指令一样不记进聊天记录，记下、交给她的是这段话。指令服务不回话。真人敲的（不带 source）预设
+ * triggerType 为 immediate：这个人敲了指令、要她答，按点名她算（触发判定见 @aalis/api-trigger）；注入的保持注入方自带的触发类型。
+ * 只对声明了 immediate 的指令生效：排队的指令执行前已在会话的先后里定了位置，交回它时不往下走，记一条错误。直接调 execute 的没有
+ * 可接着走的消息，回复为空
+ */
+export interface CommandContinuation {
+  continueWith: string;
+}
+
+/**
+ * 命令执行函数。返回的回复可以是字符串，也可以是文字对象（按这条指令所在会话的语言显示）；要这条消息接着往下走的交回
+ * {@link CommandContinuation}。
  * @param argv 会话上下文 + 解析后的选项
  * @param positionals 按 inline DSL 顺序解析出的位置参数
  */
 export type CommandHandler = (
   argv: CommandArgv,
   ...positionals: unknown[]
-) => Promise<string | TextRef | undefined> | string | TextRef | undefined;
+) => Promise<string | TextRef | CommandContinuation | undefined> | string | TextRef | CommandContinuation | undefined;
 
 // ===== 已解析的参数 / 选项 spec =====
 
-export type PositionalArgType = 'string' | 'number' | 'boolean' | 'text';
+/**
+ * 位置参数的类型。`text` 收余下的各个词，以空格连起；`raw` 收余下的原文：从它的第一个词起到行尾，照
+ * {@link ExecutionInput.raw} 里敲的原样（引号、反斜杠、换行与 `-` 开头的词都不拆、不认，引号没闭合也照收）。`raw` 只能写在最后，
+ * 带它的指令不收选项；它前面的位置参数各取一个词，`-h`、`--help` 只在这几个词里算要帮助
+ */
+export type PositionalArgType = 'string' | 'number' | 'boolean' | 'text' | 'raw';
 
 export interface PositionalArgSpec {
   name: string;
@@ -154,6 +171,7 @@ export interface ExecutionInput {
   /** 平台类型名（透传自 IncomingMessage.sessionType） */
   sessionType?: string;
   args: string[];
+  /** 这一行的原文（含前缀，args 由它拆出）：引号没闭合按它判，`raw` 类型的位置参数从它里面取 */
   raw: string;
   /**
    * 跳过指令要的确认；authorize 仍然生效。
@@ -236,7 +254,9 @@ export interface CommandService {
    */
   unregister(name: string, contextId?: string): void;
 
-  /** 执行一条指令，回复按 ctx 的 { sessionId, platform }（会话设置 language）的语言渲染成字符串 */
+  /**
+   * 执行一条指令，回复按 ctx 的 { sessionId, platform }（会话设置 language）的语言渲染成字符串；处理函数交回接着走的回复为空
+   */
   execute(name: string, ctx: ExecutionInput): Promise<string | undefined>;
   parseCommand(input: string): { name: string; args: string[]; raw: string } | null;
 

@@ -131,7 +131,8 @@ export interface GatewayService {
  *   COMMAND  → 指令解析与执行（由指令服务的提供者占据）。指令的意图确认也在这里：发出者对确认提示的回复
  *              命中即吞掉、不进入后续相位，不会被当成插进在跑的一轮的输入
  *   TRIGGER  → 要不要开口：禁言关键词、点名识别与判定，结果写入 message.triggerType（由生效的触发插件
- *              占据，即 trigger 服务胜者）
+ *              占据，即 trigger 服务胜者）。预设了 immediate 的真人消息是已定为点名她的（只有指令服务的接着走
+ *              会这样预设，平台适配器仍不设）：不再判要不要开口，禁言期与禁言关键词照查
  *   FLOW     → 节流硬闸：禁言期一律吞；回复后冷却与限速只挡非 immediate 触发，其中带 source 的
  *              内部注入不过冷却、仍受限速（由流控服务的提供者占据）
  *   DISPATCH → 默认派发到 agent.handleMessage（gateway 的提供者给出 default action）

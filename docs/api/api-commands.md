@@ -29,7 +29,11 @@ interface CommandArgv {
 type CommandHandler = (
   argv: CommandArgv,
   ...positionals: unknown[]
-) => Promise<string | TextRef | undefined> | string | TextRef | undefined;
+) => Promise<string | TextRef | CommandContinuation | undefined> | string | TextRef | CommandContinuation | undefined;
+
+interface CommandContinuation {
+  continueWith: string;    // 这条消息以它为正文接着往下走，见下文「接着走」
+}
 
 interface CommandBuilder {
   option(name: string, syntax: string, options?: OptionRegisterOptions): CommandBuilder;
@@ -70,6 +74,7 @@ interface CommandMeta {
 - **描述的第一句是摘要**：`/help` 概览与子指令列表只显示描述的第一句（按句子切分，分号与换行另算句末），显示宽度超过 48 列（中日韩文字记 2 列）截断加省略号；详情里显示完整描述。所以第一句写成一句短话，细节写在后面，如 `'清空当前会话记忆；用 --type 选择清理类型'`。不另设摘要字段。
 - **说明与回复可以是文字对象**：描述、位置参数与选项的说明、取值的说明可以写本包字典的 `t('键')`（`@aalis/schema-i18n`），handler 也可以返回文字对象，都按这条指令所在会话的语言显示；`usage` 与 `example` 是用户照着敲的写法，保持字符串。
 - **位置参数的说明**：`argument(name, description)` 给 DSL 里声明的位置参数加说明，名字不在 DSL 里时抛错。帮助里位置参数写成 `<名字>`（必填）与 `[名字]`（可选），带说明的另列在「参数」下。
+- **位置参数的类型**：`string`、`number`、`boolean` 各取一个词；`text` 收余下的各个词，以空格连起；`raw` 收余下的原文：从它的第一个词起到行尾，照 `ExecutionInput.raw` 里敲的原样（引号、反斜杠、换行与 `-` 开头的词都不拆、不认，引号开在这一段里没闭合也照收）。`raw` 只能写在最后，带它的指令不收选项，两样都在登记时抛错；它前面的位置参数各取一个词，`-h`、`--help` 只在这几个词里算要帮助。
 - **带说明的取值**：`choices` 的每一项可以只写值，也可以写成 `{ value, description }`，帮助里逐项列在选项下面。`string` 选项只收其中之一，取值不在里面时回「只能是」；`string[]` 选项不按它校验，由指令自己核（如 `/clear --type` 按登记的清理类型核）。取值随运行时变化的（如按登记表列出的）把 `choices` 写成返回它们的函数，帮助与取值校验每次调用、现取。注册表交出的 `OptionSpec.choices` 一律是这样的函数（登记时写的数组也包一层），读它的调用一次得到当前的取值。
 - **`-h` 与 `--help` 是保留选项**：任何指令后面写 `-h` 或 `--help`（`--` 之前），回的就是 `/help <指令>`，别的参数一概不管、不执行；声明名为 `help`、`h` 或别名为 `-h`、`--help` 的选项时登记抛错。
 
@@ -98,9 +103,13 @@ interface CommandMeta {
 
 帮助怎么按调用者过滤、怎么排版，见 [plugin-commands 的「帮助」](../plugins/plugin-commands.md#帮助)。
 
+### 接着走
+
+处理函数交回 `CommandContinuation` 时，这条指令所在的入站消息以 `continueWith` 为正文接着往下走（触发判定、流量控制、交给 agent），这一轮的人、发言者、来源与平台不变；指令那一截同别的指令一样不记进聊天记录，记下、交给她的是这段话，指令服务不回话。真人敲的（不带 `source`）预设 `triggerType = 'immediate'`：这个人敲了指令、要她答，按点名她算，群里不点名敲的照样开口（触发插件不再判要不要开口，禁言期与禁言关键词照查，流控对它不查冷却与限速，见 [trigger 服务](../services/trigger.md)）；注入的保持注入方自带的触发类型。只对声明了 `immediate` 的指令生效（见下文「先后」）：排队的指令执行前已在会话的先后里定了位置，交回它时不往下走，记一条错误。直接调 `execute` 的没有可接着走的消息，回复为空。怎么接着走见 [plugin-commands 的「接着走」](../plugins/plugin-commands.md#接着走)。
+
 ### 先后
 
-入站消息里的指令默认排队：等这个会话里排在它前面的消息与指令都处理完（在跑的一轮与排着的输入开的几轮都结束）才执行，它执行完之前后到的不交给 agent；等的期间会话被删了的不执行、不回话。`immediate: true` 的不排队、当场执行，给要停下前面的那一类用（第一方只有 `/stop`）。同名的几层按栈顶（跑的那一份实现）的声明，只管先后，不管授权。直接调 `execute` 的一方不经这条先后。
+入站消息里的指令默认排队：等这个会话里排在它前面的消息与指令都处理完（在跑的一轮与排着的输入开的几轮都结束）才执行，它执行完之前后到的不交给 agent；等的期间会话被删了的不执行、不回话。`immediate: true` 的不排队、当场执行，给要停下前面的那一类与要接着走的用（第一方有 `/stop` 与 `/skills`）。同名的几层按栈顶（跑的那一份实现）的声明，只管先后，不管授权。直接调 `execute` 的一方不经这条先后。
 
 ## 绑定门面
 
@@ -154,7 +163,7 @@ interface CommandCaller { sessionId: string; platform: string; actor: UserIdenti
 interface CommandListing { name: string; summary: string }
 ```
 
-`execute` 的回复按 `ctx` 的 `{ sessionId, platform }`（plugin-i18n 的会话设置 `language`；owner 会话与它的子会话按全局层）的语言渲染成字符串交出。
+`execute` 的回复按 `ctx` 的 `{ sessionId, platform }`（plugin-i18n 的会话设置 `language`；owner 会话与它的子会话按全局层）的语言渲染成字符串交出；处理函数交回接着走的回复为空。`ctx.raw` 是这一行的原文（含前缀，`args` 由它拆出）：引号没闭合按它判，`raw` 类型的位置参数从它里面取。
 
 `listFor` 列出调用者能用的指令，供输入框的指令菜单用：与 `/help` 列同一批，过滤也相同（有处理函数、调用者的等级够得着；没有权限服务时按执行时的 fail-closed），分组节点不列，按点路径排；被压住的层跟在它的节点之后，看不看得见按它这一层的权限判。`name` 是敲得出、能执行的写法：完整点路径名，被压住的层写它的 alias（即 `exposed`）。`summary` 是说明的第一句（同 `/help` 的摘要），按调用者所在会话（`{ sessionId, platform }`）的语言渲染好。
 

@@ -308,6 +308,28 @@ describe('同名技能', () => {
     expect((await s.call('load_skill', { name: alias }, 's-3')).ok).toBe(true);
   });
 
+  it('/skills 名字_hash 加载被压住的那一个，原名加载露出原名的那一个，它的名字_hash 也认', async () => {
+    const yielding = temp();
+    const plain = temp();
+    writeSkill(yielding, 'same', { body: '让位的正文' });
+    writeSkill(plain, 'same', { body: '插件的正文' });
+    const s = await boot({
+      sources: [
+        ['zz-a', { dirs: () => [{ dir: yielding }], yields: true }],
+        ['zz-b', { dirs: () => [{ dir: plain }] }],
+      ],
+    });
+    const alias = hashedName('same', 'zz-a/skills');
+    expect(await s.run(`/skills ${alias}`)).toContain(alias);
+    expect((await s.activated()).join('\n')).toContain('让位的正文');
+    expect((await s.activated()).join('\n')).not.toContain('插件的正文');
+    await s.run('/skills same', 's-2');
+    expect((await s.activated('s-2')).join('\n')).toContain('插件的正文');
+    expect((await s.activated('s-2')).join('\n')).not.toContain('让位的正文');
+    await s.run(`/skills ${hashedName('same', 'zz-b/skills')}`, 's-3');
+    expect((await s.activated('s-3')).join('\n')).toContain('插件的正文');
+  });
+
   it('先比场所再比让位：处处可见的一条声明让位，限场所的同名的仍以 alias 露出', async () => {
     const global = temp();
     const project = temp();

@@ -4,7 +4,8 @@
 // 经本机 HTTP 问 laya-listener 侧车"这条消息 Aalis 此刻该不该开口"，侧车返回 logit，logit ≥ 阈值即开口。
 // 自成一体：是 trigger 服务的胜者时，本插件在 inbound:trigger 相位判定生效范围内的消息（禁言、禁言关键词、
 // 点名识别、附件识别、模型判定），没有计数；不是胜者时对每条消息直接放行，什么都不做。生效范围与阈值按会话现读。
-// @ 与叫名字不强制开口，开不开口由模型决定；点名只决定开口后的类别、授权主体与兜底。
+// @ 与叫名字不强制开口，开不开口由模型决定；点名只决定开口后的类别、授权主体与兜底。指令接着走的那条（预设了 immediate）
+// 已定为点名她，不问模型、直接开口。
 // 模型判定不了时兜底：只回点名，其余吞掉并归档，不回退到别的触发插件。判定不可用（侧车熔断、memory 缺席、
 // 托管的侧车退出、没有 process 服务）由正常转入时记 error、恢复时记 warn，状态也经 doctor 检查项报告。
 // 配置了 sidecarDir 时本插件自己托管侧车：生效时启动侧车进程、退出后退避重启，不再生效或停用时关掉（sidecar.ts）。
@@ -478,6 +479,9 @@ function run(caps: Caps): void {
       await archiveSwallowed(message, caps.messageArchive, logger.use, '[laya]');
       return; // swallow
     }
+
+    // 预设了 immediate 的（指令服务的接着走）已定为点名她，要她开口：不问模型
+    if (message.triggerType === 'immediate') return next();
 
     const names = botNames(cfg.triggerNames, message);
     const addressed = isAddressed(message, names, cfg);

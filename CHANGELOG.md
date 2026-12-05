@@ -1257,6 +1257,15 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-custom-plugins（破坏性）：由 @aalis/plugin-plugins 改名，与用户技能的 plugin-custom-skills、用户写的文件工具的 plugin-custom-tools 同一类。内容目录随包名改成 `self:/custom-plugins`（本地存储下是 `<数据目录>/self/custom-plugins/`），原先是 `self:/plugins`；装载、对一遍与卸下的做法不变。
 - create-aalis：standard 及以上各档带的这个包随之改名。
 
+### `/skills` 能带技能名与后面的话
+
+- @aalis/api-commands（破坏性）：`CommandHandler` 的返回多了一种 `CommandContinuation`（`{ continueWith }`）：入站消息里的这条指令以那段话为正文接着往下走（触发判定、流量控制、交给 agent），这一轮的人、发言者、来源与平台不变，指令服务不回话；真人敲的预设 `triggerType = 'immediate'`，按点名她算；只对声明了 `immediate` 的指令生效。直接调处理函数的一方要处理它；`execute` 对它回空。`PositionalArgType` 加 `raw`：收余下的原文，从它的第一个词起到行尾照 `ExecutionInput.raw` 里敲的原样，只能写在最后，带它的指令不收选项。
+- @aalis/schema-message、@aalis/api-gateway、@aalis/api-trigger：写明预设了 `triggerType = 'immediate'` 的真人消息是已定为点名她的：只有指令服务的接着走会这样预设，平台适配器仍不设；触发插件对它不再判要不要开口，禁言期与禁言关键词照查。
+- @aalis/plugin-commands：处理函数交回接着走时，在 `inbound:command` 相位把消息的正文换成那段话、接着走后面的相位，真人敲的预设 `triggerType = 'immediate'`（群里不点名敲的照样开口，流控对它不查冷却与限速），聊天记录、时间线与交给她的都是这段话，指令那一截不记；排队的指令交回它不往下走，记一条错误。引号没闭合改在执行时按 `ExecutionInput.raw` 判，开在 `raw` 参数那一段里的照收；直接调 `execute` 的也按它给的 `raw` 判，原先只在入站相位判。
+- @aalis/plugin-skills：`/skills 名字` 给这个会话加载那个技能（露出的名字或 alias，只认 `/skills` 列出的那些；与 `load_skill` 同一份，指令没有模型窗口，加载时不按上限判），回一句已加载；`/skills 名字 后面的话` 加载之后让这条消息以后面的话接着走；认不出的名字回原因并提示用 `/skills` 看能用的。`/skills` 改为不排队：一轮在跑时也当场执行。原先 `/skills` 后面带词回多余参数。
+- @aalis/plugin-trigger-policy：预设了 `immediate` 的消息按点名放行，不再按正文识别点名。
+- @aalis/plugin-trigger-laya：预设了 `immediate` 的消息不问模型、直接放行；禁言关键词照查。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

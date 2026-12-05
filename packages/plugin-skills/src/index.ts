@@ -534,6 +534,20 @@ async function run(caps: Caps): Promise<void> {
     return loaded.slice(from);
   }
 
+  /**
+   * 给会话加载技能（load_skill 与 /skills 共用）：记一次用过、登记它的正文贡献；给了调用的模型窗口时，加上之后超了的从最久没用的起
+   * 卸，交回卸下的。没给窗口的（/skills 不在模型调用里）不卸，之后每次调用组装时按那次的窗口只放最近用过、放得下的几个
+   */
+  function activate(row: Row, sessionId: string, platform: string | undefined, contextWindow?: number): Row[] {
+    touch(sessionId, row.info.alias);
+    contributeActivation(row.info.alias);
+    const loaded = loadedUsable(sessionId, platform);
+    const kept = new Set(fitting(loaded, contextWindow));
+    const unloaded = loaded.filter(each => !kept.has(each));
+    for (const each of unloaded) sessionLoaded.get(sessionId)?.delete(each.info.alias);
+    return unloaded;
+  }
+
   // ── 这个会话启用的技能：按调用所在的会话取 enabledSkills 的生效值（没有会话时取全局层），'*' 即全部 ──
   function allowed(sessionId: string, platform: string | undefined): Row[] {
     const seen = visible(sessionId);
@@ -626,16 +640,28 @@ async function run(caps: Caps): Promise<void> {
     });
   }
 
-  // /skills：列出这个会话能用的技能（与清单同一份），不带参数、不加载
+  // /skills：不带参数列出这个会话能用的技能（与清单同一份）；带名字的加载它（只认列出的那些，与 load_skill 同一份），名字后面还有话
+  // 的让这条消息以那段话接着往下走。不排队：接着走的那条按到的先后进这个会话
   commands.use
-    .command('skills', t('skillsCommandDescription'), { policy: { level: 0, confirm: false } })
-    .action(({ session }) => {
+    .command('skills [name:string] [message:raw]', t('skillsCommandDescription'), {
+      policy: { level: 0, confirm: false },
+      immediate: true,
+    })
+    .argument('name', t('skillsNameArgument'))
+    .argument('message', t('skillsMessageArgument'))
+    .action(({ session }, name, message) => {
       const usable = usableSkills(session.sessionId, session.platform);
-      if (usable.length === 0) return t('noUsableSkills');
-      return textLines([
-        t('usableSkillsHeader', { count: usable.length }),
-        ...usable.map(({ info }) => t('usableSkillLine', { name: info.exposed, description: info.description })),
-      ]);
+      if (name === undefined) {
+        if (usable.length === 0) return t('noUsableSkills');
+        return textLines([
+          t('usableSkillsHeader', { count: usable.length }),
+          ...usable.map(({ info }) => t('usableSkillLine', { name: info.exposed, description: info.description })),
+        ]);
+      }
+      const row = find(String(name), session.sessionId);
+      if (!row || !usable.includes(row)) return t('unknownSkill', { name: String(name), prefix: commands.use.prefix });
+      activate(row, session.sessionId, session.platform);
+      return message === undefined ? t('skillLoaded', { name: row.info.exposed }) : { continueWith: String(message) };
     });
 
   const service: SkillsService = {
@@ -718,21 +744,15 @@ async function run(caps: Caps): Promise<void> {
             '可以把细节拆进 references/ 按需读取，让正文变短。',
         });
       }
-      touch(sessionId, row.info.alias);
-      contributeActivation(row.info.alias);
-      const loaded = loadedUsable(sessionId, platform);
-      const kept = new Set(fitting(loaded, contextWindow));
-      const unloaded = loaded.filter(each => !kept.has(each));
-      for (const each of unloaded) sessionLoaded.get(sessionId)?.delete(each.info.alias);
-      const unloadedNames = unloaded.map(each => each.info.exposed);
+      const unloadedNames = activate(row, sessionId, platform, contextWindow).map(each => each.info.exposed);
       return JSON.stringify({
         ok: true,
         message:
           `skill "${name}" 已激活；详细指令将在下一次模型调用时注入上下文。` +
-          (unloaded.length > 0
+          (unloadedNames.length > 0
             ? `已加载的技能合计超过上限，卸下了最久没用的：${unloadedNames.join('、')}；要用时再调用 load_skill。`
             : ''),
-        ...(unloaded.length > 0 && { unloaded: unloadedNames }),
+        ...(unloadedNames.length > 0 && { unloaded: unloadedNames }),
         scripts: skill.scripts,
         references: skill.references,
         assets: skill.assets,

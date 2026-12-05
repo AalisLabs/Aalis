@@ -532,12 +532,37 @@ describe('plugin-skills: /skills 指令', () => {
     expect((await s.run('/skills', 's-2')).split('\n').slice(1)).toEqual(['beta：处理乙类任务']);
     expect([await injected(s.assembly, 's-1'), await injected(s.assembly, 's-2')]).toEqual([[], []]);
     const command = s.registry.get('skills');
-    expect([command?.policy, command?.positionalArgs, command?.options]).toEqual([
+    expect([
+      command?.policy,
+      command?.positionalArgs.map(({ name, type, required }) => [name, type, required]),
+    ]).toEqual([
       { level: 0, confirm: false },
-      [],
-      [],
+      [
+        ['name', 'string', false],
+        ['message', 'raw', false],
+      ],
     ]);
+    // 不排队：接着走的那条按到的先后进会话
+    expect(s.registry.immediate('skills', [])).toBe(true);
     expect(await s.run('/help')).toContain('/skills');
+  });
+
+  it('带名字：给这个会话加载那个技能（与 load_skill 同一份），回一句已加载', async () => {
+    const s = await withCommands();
+    expect(await s.run('/skills alpha')).toBe('已加载技能 alpha，她之后的回复用得上。');
+    expect([await injected(s.assembly, 's-1'), await injected(s.assembly, 's-2')]).toEqual([['alpha'], []]);
+  });
+
+  it('认不出的名字（不存在、这个会话没启用、会话看不见 load_skill）：回原因并提示用 /skills 看能用的，不加载', async () => {
+    const s = await withCommands({
+      groups: id => (id === 's-off' ? [] : ['skills']),
+      values: { 's-2': { enabledSkills: ['beta'] } },
+    });
+    const unknown = (name: string) => `认不出技能 ${name}：这个会话能用的技能里没有它。用 /skills 看能用的技能。`;
+    expect(await s.run('/skills nosuch')).toBe(unknown('nosuch'));
+    expect(await s.run('/skills alpha', 's-2')).toBe(unknown('alpha'));
+    expect(await s.run('/skills alpha', 's-off')).toBe(unknown('alpha'));
+    expect(await injected(s.assembly, 's-1')).toEqual([]);
   });
 
   it('会话看不见 load_skill 或没有启用的技能：回没有能用的技能', async () => {

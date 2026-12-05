@@ -6,6 +6,9 @@
 // inbound:trigger 相位挂中间件。服务胜者（偏好 > 优先级 > 位次）即生效者，二选一：
 // 其余触发插件对每条消息直接放行，什么都不做。一个都不在时这个相位不做判定，消息照常往下走。
 //
+// 预设了 triggerType = immediate 的真人消息是已定为点名她的：只有指令服务的接着走会这样预设（这个人敲了指令、要她答），
+// 平台适配器仍不设。触发插件对它不再判要不要开口：按点名放行，不按正文识别点名，按模型判定的不问模型；禁言期与禁言关键词照查。
+//
 // 本包另含触发插件共用的函数：生效者判断、禁言关键词、名字表与点名识别、放行收尾与吞掉时的影子归档、判定日志里图的样子。
 // 模块状态只有 isActiveTrigger 按每次入站记下的胜者（进程内全部副本共用一张表）；createBotNames
 // 返回的名字表各自记着告警过的故障，归调用方的激活所有。日志前缀由调用方传入。
@@ -149,8 +152,8 @@ export function isAddressed(
 // ----- 放行与吞掉 -----
 
 /**
- * 放行收尾：写 triggerType，点名为 immediate，否则为 interval。点名只决定她回不回与触发类型，不动这一轮的人：被频率触发挑中的
- * 那句话照旧按说它的人算
+ * 放行收尾：写 triggerType，点名（含预设了 immediate 的，见文件头）为 immediate，否则为 interval。点名只决定她回不回与触发类型，
+ * 不动这一轮的人：被频率触发挑中的那句话照旧按说它的人算
  */
 export function markTriggered(message: IncomingMessage, addressed: boolean): void {
   message.triggerType = addressed ? 'immediate' : 'interval';

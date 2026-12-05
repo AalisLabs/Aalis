@@ -38,8 +38,8 @@ Builder 链式追加 `option / argument / action / usage / example`。`commands.
 重要类型：
 
 - **命令名 = 完整点路径**（`'memory.clear.all'`）。名字段必须匹配 `^[a-z][a-z0-9-]*$`。
-- **inline DSL**：`<name:type>` 或 `[name:type]`，`type ∈ string|number|boolean|text`。`text` 会吞掉剩余 token。位置参数收完还多出来的 token 不被忽略，回「未知子指令或多余参数」、不执行（见 [api-commands](../api/api-commands.md) 的「子指令」一节）。
-- **CommandHandler**：`(argv: CommandArgv, ...positionals: unknown[]) => ...`。返回字符串即回复，`undefined` 则静默。
+- **inline DSL**：`<name:type>` 或 `[name:type]`，`type ∈ string|number|boolean|text|raw`。`text` 会吞掉剩余 token、以空格连起；`raw` 收余下的原文，照敲的原样，只能写在最后、带它的指令不收选项（见 [api-commands](../api/api-commands.md) 的「描述、参数与取值」）。位置参数收完还多出来的 token 不被忽略，回「未知子指令或多余参数」、不执行（见 [api-commands](../api/api-commands.md) 的「子指令」一节）。
+- **CommandHandler**：`(argv: CommandArgv, ...positionals: unknown[]) => ...`。返回字符串或文字对象即回复，`undefined` 则静默；交回 `{ continueWith }` 时这条消息以那段话为正文接着往下走，只对 `immediate` 的指令生效（见 [api-commands](../api/api-commands.md) 的「接着走」）。
 - **ExecutionInput.people**：这条指令那一轮的人（api-authority 的 `peopleOf`：人亲手敲的是发言者，注入的是建立它那一轮的人），守卫按它裁决，帮助按它过滤；`platform` 与 `userId` 是会话的平台与物理发言者。处理函数里按人判的读 `argv.session.people`，要一个具体的人的经 schema-message 的 `onePerson` 取。
 - **ExecutionInput.skipConfirm**：供 scheduler 触发的指令免确认，只对这一轮的人都是 owner 的账号的执行生效，不绕过授权。
 - **ExecutionInput.confirmIntent**：人亲手输入的指令由入站相位带上，执行守卫需要确认时调它向发出者本人核对意图；没有就按无从确认拒绝。
@@ -60,7 +60,8 @@ Builder 链式追加 `option / argument / action / usage / example`。`commands.
 **最小必须实现**：`CommandService` 全部方法。
 
 - `command()` 返回可用的 builder，`unregister(name, contextId)` 只摘这一个 `contextId` 那一层。记下 builder 调用、提供者在场时同步转发、换人时重放到新提供者的是绑定门面（经资源口的 `registrar`），provider 不必自己记录；provider 拒收登记时抛错，提供者在场时这个错误原样交给调用方（规则见 [api-commands](../api/api-commands.md)）。
-- `execute()` 在调用 handler 之前必须先执行已注入的 `ExecutionGuard`。
+- `execute()` 在调用 handler 之前必须先执行已注入的 `ExecutionGuard`；handler 交回接着走的回复为空。
+- 入站相位里 handler 交回接着走的，照 [plugin-commands 的「接着走」](../plugins/plugin-commands.md#接着走) 换正文、接着走后面的相位。
 - `parseCommand` / `hasMatch` 要能区分「带前缀但无人注册」与「已命中」。
 
 ```ts

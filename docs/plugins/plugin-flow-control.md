@@ -48,7 +48,7 @@ inbound:flow   （由 plugin-gateway 在 inbound:trigger 之后、inbound:dispat
 2. 从别的平台往房间里插话（owner 从 WebUI 往群里发）→ `next()` 放行，不进冷却与限速。判法与触发插件相同，调 api-session-manager 的 `fromElsewhere`：没有 `source`、入口平台与房间（子会话取根会话）的出生平台不同；会话管理缺席时判不出，按否。
 3. 不在生效范围内 → `next()` 放行。没有 `source` 的入站（真人消息）按网关算的聊天窗口（`InboundPhaseData.chat`）判；带 `source` 的内部注入（闲置触发、定时任务、workflow）没有它，与回复计数同一口径：先取会话管理记下的出生平台与聊天窗口，没有再用流控状态里记下的（见「出站联动」）。所以 bot 在某个群的限速窗口已满时，发往该群的内部注入同样被第 5 步挡下。生效范围按这个会话现读：同一个群在场所层设了别的生效范围，就按那一层。
 4. 记录会话的平台与多方标记。
-5. `triggerType !== 'immediate'` 时，冷却期内或限速窗口已满 → 吞掉。被 @、戳一戳、叫名字（`immediate`）穿透冷却与限速。带 `source` 的内部注入（闲置触发、定时任务、workflow）不过冷却，定时提醒等不会被回复后冷却静默吞掉，但仍受限速约束；真人消息由平台适配器投递，不设 `source`。
+5. `triggerType !== 'immediate'` 时，冷却期内或限速窗口已满 → 吞掉。被 @、戳一戳、叫名字与指令接着走的那条（`immediate`）穿透冷却与限速。带 `source` 的内部注入（闲置触发、定时任务、workflow）不过冷却，定时提醒等不会被回复后冷却静默吞掉，但仍受限速约束；真人消息由平台适配器投递，不设 `source`。
 6. `next()` 进入 dispatch。
 
 被吞掉的消息在加载了 `message-archive` 时做影子归档（shadow archive），下次触发时作为上下文；闲置触发的合成提示按存档的规则不落档（见 [services/message-archive.md](../services/message-archive.md)）。

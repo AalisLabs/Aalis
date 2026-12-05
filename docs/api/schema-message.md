@@ -80,12 +80,12 @@ type ArchivedForward = Omit<ForwardedChat, 'content'>; // 存档记下的一段�
 | 值 | 含义 |
 |---|---|
 | `direct` | 私聊或单一用户直连，userId 是主发言者 |
-| `immediate` | 群聊被 @/名字主动触发 |
+| `immediate` | 被点名：群聊被 @/名字主动触发，或指令接着走的那条（私聊里也是） |
 | `interval` | 群聊没点名、因频率/活跃度被挑中；提示词按无明确主发言者写，这一轮的人照旧是这条消息的发言者 |
 | `idle` | 空闲自动触发，无 userId；存档不落档，agent 以 system 指令块交给模型 |
 | `proactive` | 系统代发给 agent 的任务指令，如 workflow 的 agent 节点；content 是任务描述而非用户消息 |
 
-真人消息的 `triggerType` 由 `inbound:trigger` 相位生效的触发插件写入（`immediate` / `interval`），平台适配器不设置；`idle`、`proactive` 由注入方自带。flow 相位对 `immediate` 不查回复后冷却与限速，入站消息上预设的 `immediate` 在触发插件的生效范围外（或没装触发插件时）会原样生效。点名只决定她回不回与触发类型，不动这一轮的人：送进这一轮的话都按说它的人算，只有没有人的话引起的一轮（空闲开话题、没有创建者的定时任务等）才是她自己开口。
+真人消息的 `triggerType` 由 `inbound:trigger` 相位生效的触发插件写入（`immediate` / `interval`），平台适配器不设置；`idle`、`proactive` 由注入方自带。预设了 `immediate` 的真人消息是已定为点名她的：只有指令服务的接着走会这样预设（这个人敲了指令、要她答，见 [api-commands 的「接着走」](./api-commands.md#接着走)），平台适配器仍不设；触发插件对它不再判要不要开口，禁言期与禁言关键词照查。flow 相位对 `immediate` 不查回复后冷却与限速，入站消息上预设的 `immediate` 在触发插件的生效范围外（或没装触发插件时）会原样生效。点名只决定她回不回与触发类型，不动这一轮的人：送进这一轮的话都按说它的人算，只有没有人的话引起的一轮（空闲开话题、没有创建者的定时任务等）才是她自己开口。
 
 ### 发起它的那一轮（fromTurn）
 

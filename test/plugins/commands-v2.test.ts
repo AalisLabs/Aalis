@@ -23,6 +23,13 @@ function input(args: string[]) {
   return { sessionId: 's', platform: 'test', people: [], args, raw: args.join(' ') };
 }
 
+/** 一行指令经 parseCommand 拆好再执行：raw 与 args 出自同一行 */
+async function runLine(r: CommandRegistry, line: string) {
+  const parsed = r.parseCommand(line);
+  if (!parsed) throw new Error(`不是指令: ${line}`);
+  return r.execute(parsed.name, { sessionId: 's', platform: 'test', people: [], args: parsed.args, raw: parsed.raw });
+}
+
 /**
  * 注册表，挂上放行守卫代替 plugin-authority：这里测的是解析与登记，不是鉴权（没有守卫时没写声明的指令按 2 级、要确认，
  * 一律被拒）。测权限声明的用例看的是生效的声明，或自己换上守卫
@@ -263,14 +270,15 @@ describe('commands v2 — 链式 builder', () => {
     expect(r.parseCommand(line)).toEqual({ name: 'hi', args, raw: line });
   });
 
-  it('parseCommand：引号开到行尾没闭合时带上是哪一种引号', () => {
+  it('引号开到行尾没闭合的一行不执行，回是哪一种引号没闭合；直接调 execute 的按它给的 raw 判', async () => {
     const posix = openRegistry(makeLogger(), ref(), ref(), false);
     const windows = openRegistry(makeLogger(), ref(), ref(), true);
-    expect(posix.parseCommand('/hi "a b')?.unclosed).toBe('"');
-    expect(posix.parseCommand("/hi it's")?.unclosed).toBe("'");
-    expect(posix.parseCommand('/hi "a b"')?.unclosed).toBeUndefined();
+    for (const r of [posix, windows]) r.command('hi [words:text]', '').action(async () => 'ran');
+    expect(await runLine(posix, '/hi "a b')).toMatch(/^双引号没有闭合/);
+    expect(await runLine(posix, "/hi it's")).toMatch(/^单引号没有闭合/);
+    expect(await runLine(posix, '/hi "a b"')).toBe('ran');
     // Windows 上路径结尾的反斜杠紧挨着收尾的引号时，那个引号成了普通字符，段没有闭合
-    expect(windows.parseCommand(String.raw`/hi "C:\My Files\"`)?.unclosed).toBe('"');
+    expect(await runLine(windows, String.raw`/hi "C:\My Files\"`)).toMatch(/^双引号没有闭合/);
   });
 
   it('parseCommand：行尾的空白照分词规则读，不先去掉：被反斜杠转义的留着，没转义的不算参数', () => {
@@ -279,6 +287,64 @@ describe('commands v2 — 链式 builder', () => {
     expect(posix.parseCommand('/hi a\\  ')).toEqual({ name: 'hi', args: ['a '], raw: '/hi a\\' });
     expect(posix.parseCommand('  /hi a  ')).toEqual({ name: 'hi', args: ['a'], raw: '/hi a' });
     expect(windows.parseCommand('/hi a\\  ')).toEqual({ name: 'hi', args: ['a\\'], raw: '/hi a\\' });
+  });
+});
+
+describe('余下原文的位置参数（raw）', () => {
+  /** say <who:string> [words:raw]：回两个参数的 JSON */
+  const sayRegistry = (windows = false) => {
+    const r = openRegistry(makeLogger(), ref(), ref(), windows);
+    r.command('say <who:string> [words:raw]', '', { policy: { level: 0, confirm: false } }).action(
+      async (_argv, who, words) => JSON.stringify([who, words]),
+    );
+    return r;
+  };
+
+  it('从它的第一个词起到行尾照敲的原样交来：引号、反斜杠、换行、连着的空格与 - 开头的词都不拆、不认', async () => {
+    const rest = `把 "a  b" 'c' x\\y\n第二行 -h --no -v`;
+    for (const windows of [false, true]) {
+      expect(await runLine(sayRegistry(windows), `/say bob ${rest}`), String(windows)).toBe(
+        JSON.stringify(['bob', rest]),
+      );
+    }
+  });
+
+  it('它前面的位置参数照常拆，加了引号的是一个词；没有余下的话时不给', async () => {
+    expect(await runLine(sayRegistry(), '/say "bob smith"   你好')).toBe(JSON.stringify(['bob smith', '你好']));
+    expect(await runLine(sayRegistry(), '/say bob')).toBe(JSON.stringify(['bob', undefined]));
+  });
+
+  it('前缀后面隔了空白、指令是点路径上的子指令时照样从它的第一个词起取', async () => {
+    expect(await runLine(sayRegistry(), '/ say bob 你好')).toBe(JSON.stringify(['bob', '你好']));
+    const r = openRegistry(makeLogger(), ref(), ref());
+    r.command('note.add [text:raw]', '', { policy: { level: 0, confirm: false } }).action(
+      async (_argv, text) => `got ${text}`,
+    );
+    expect(await runLine(r, '/note add 一段 "话"')).toBe('got 一段 "话"');
+  });
+
+  it('引号开到行尾没闭合：开在余下的原文里的照收（开头就是也算），开在它前面的这一行不执行', async () => {
+    expect(await runLine(sayRegistry(), "/say bob don't")).toBe(JSON.stringify(['bob', "don't"]));
+    expect(await runLine(sayRegistry(), '/say bob "你好')).toBe(JSON.stringify(['bob', '"你好']));
+    expect(await runLine(sayRegistry(), '/say "bob 你好')).toMatch(/^双引号没有闭合/);
+  });
+
+  it('-h、--help 只在余下的原文之前算要帮助', async () => {
+    expect(await runLine(sayRegistry(), '/say -h')).toContain('/say <who> [words]');
+    expect(await runLine(sayRegistry(), '/say bob --help')).toBe(JSON.stringify(['bob', '--help']));
+  });
+
+  it('写成必填的：没有余下的话时报缺参数，不执行', async () => {
+    const r = openRegistry(makeLogger(), ref(), ref());
+    r.command('note <text:raw>', '').action(async (_argv, text) => `got ${text}`);
+    expect(await runLine(r, '/note')).toMatch(/缺少必填参数/);
+    expect(await runLine(r, '/note a  b')).toBe('got a  b');
+  });
+
+  it('只能写在最后，带它的指令不收选项：登记时抛错', () => {
+    const r = openRegistry(makeLogger(), ref(), ref());
+    expect(() => r.command('bad [a:raw] [b:string]', '')).toThrow('raw 参数只能写在最后');
+    expect(() => r.command('opt [a:raw]', '').option('verbose', '-v')).toThrow('带 raw 参数的指令不收选项');
   });
 });
 

@@ -14,7 +14,7 @@ import { type BoundOf, config, definePlugin, lifecycle, logger, optional, plugin
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { isTextRef, TextError, type TextRef, textLines, textOf, toSource } from '@aalis/schema-i18n';
 import { AT_SELF_PATTERN, awaitDelivery, type OutgoingMessage } from '@aalis/schema-message';
-import { CommandRegistry } from './commands.js';
+import { CommandRegistry, continues } from './commands.js';
 import { t } from './texts.js';
 
 type IncomingMessage = InboundPhaseData['message'];
@@ -215,32 +215,32 @@ function registerCommands({
     // （归档、trigger、agent 等下游相位继续工作），避免对错字/打字噪音回显"未知指令"。
     if (!registry.hasMatch(parsed.name, parsed.args)) return next();
     // 排队的指令等这个会话里排在前面的都处理完再执行（执行完之前后到的不交给 agent）；等的期间会话删了的不执行、不回话
-    if (!registry.immediate(parsed.name, parsed.args) && !(await data.preceding())) return;
+    const queued = !registry.immediate(parsed.name, parsed.args);
+    if (queued && !(await data.preceding())) return;
     // 人亲手输入的消息才问得到发出者
     const confirm = !injected && message.userId !== undefined ? askIntent(message) : undefined;
 
+    let result: Awaited<ReturnType<CommandRegistry['run']>>;
     try {
       // 这一轮的人按 peopleOf（系统触发器注入的是建立者的名单，真人的话是发言者），与 agent 工具调用路径同语义；平台与发言者
-      // 照消息原样给，回话按会话的平台。引号没闭合的一行不执行：参数拆到哪里说不准
-      const result = parsed.unclosed
-        ? t(parsed.unclosed === "'" ? 'unclosedSingle' : 'unclosedDouble')
-        : await registry.run(
-            parsed.name,
-            {
-              sessionId: message.sessionId,
-              platform: message.platform,
-              userId: message.userId,
-              people: peopleOf(message),
-              sessionType: message.sessionType,
-              args: parsed.args,
-              raw: parsed.raw,
-              // 走到这里的注入都声明了 ownerApproved
-              skipConfirm: injected,
-              confirmIntent: confirm && (() => confirm(t('confirmCommand', { command: parsed.raw }))),
-            },
-            confirm,
-          );
-      if (result) {
+      // 照消息原样给，回话按会话的平台
+      result = await registry.run(
+        parsed.name,
+        {
+          sessionId: message.sessionId,
+          platform: message.platform,
+          userId: message.userId,
+          people: peopleOf(message),
+          sessionType: message.sessionType,
+          args: parsed.args,
+          raw: parsed.raw,
+          // 走到这里的注入都声明了 ownerApproved
+          skipConfirm: injected,
+          confirmIntent: confirm && (() => confirm(t('confirmCommand', { command: parsed.raw }))),
+        },
+        confirm,
+      );
+      if (result && !continues(result)) {
         if (injected) {
           const output = toSource(result);
           const preview = output.length > 500 ? `${output.slice(0, 500)}…` : output;
@@ -251,8 +251,20 @@ function registerCommands({
       }
     } catch (err) {
       logger.use.warn(`指令执行失败: ${err}`);
+      return;
     }
     // 命令命中：不调用 next() —— 整个入站管道立即停止（不再进入 trigger/flow/dispatch）
+    if (!continues(result)) return;
+    // 排队的这一条已经经 preceding 在会话的先后里定了位置、不记进聊天记录：再往下走，它之后到的话会先于它记下
+    if (queued) {
+      logger.use.error(`指令 ${parsed.raw} 排队执行，交回的接着走不生效：要接着走的指令须声明 immediate`);
+      return;
+    }
+    // 接着走：同一条消息换成交回的那段话往下走，人、发言者、来源与平台不变，之后记下、交给她的都是这段话。真人敲的预设为
+    // 点名她：触发插件不再判要不要开口，流控不查冷却与限速；注入的保持注入方自带的触发类型
+    message.content = result.continueWith;
+    if (!injected) message.triggerType = 'immediate';
+    return next();
   });
 
   // ===== 内置指令 =====

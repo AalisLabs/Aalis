@@ -44,9 +44,14 @@ export default defineLocale<Source>()({
     'Which skills this session can use: * means all skills, an empty list enables none; a name covers every skill with that name, a name with a short hash only that one. The skill list in the prompt, /skills, listing and loading only see the enabled ones',
   allSkills: 'All skills',
   optionDescription: '{description} (source: {source})',
-  skillsCommandDescription: 'List the skills this session can use',
+  skillsCommandDescription:
+    "List the skills this session can use; with a name, load that skill into this session, and send any words after the name to her as this turn's input",
+  skillsNameArgument: 'The skill to load: its listed name, or the form with the short hash',
+  skillsMessageArgument: "Words to send her as this turn's input after loading, exactly as typed",
   noUsableSkills:
     'This session has no usable skills: a skill must be enabled in this session, and the model must see the load_skill tool (in the "Using skills" tool group)',
   usableSkillsHeader: 'Skills this session can use ({count, number}); she loads one when you name it:',
   usableSkillLine: '{name}: {description}',
+  skillLoaded: 'Loaded skill {name}; her replies from now on can use it.',
+  unknownSkill: 'No skill {name} among the skills this session can use. Use {prefix}skills to see them.',
 });

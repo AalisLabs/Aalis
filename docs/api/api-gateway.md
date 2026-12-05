@@ -12,7 +12,7 @@ Gateway 是 Aalis 的运行时编排中枢，负责：
   ```
   inbound:command → inbound:trigger → inbound:flow → inbound:dispatch
   ```
-  任一相位 handler 不调用 `next()` 即"吞掉"消息，后续相位不再触发。过了 `inbound:command`，网关先把这条交给 `agent.arrive`、等它返回（群里不带来源的话在这里一到就记进聊天记录），再进 `inbound:trigger`。`inbound:trigger` 判定要不要开口并写 `triggerType`，`inbound:flow` 按禁言、冷却、限速把关（`immediate` 穿透冷却与限速）。`inbound:dispatch` 默认动作是调用 `agent.handleMessage(message)`。默认实现 plugin-gateway 对房间类别为 `owner-only` 的会话（owner 自己的会话）跳过 `inbound:trigger` 与 `inbound:flow`（插件页「结构性放行」）。
+  任一相位 handler 不调用 `next()` 即"吞掉"消息，后续相位不再触发。过了 `inbound:command`，网关先把这条交给 `agent.arrive`、等它返回（群里不带来源的话在这里一到就记进聊天记录），再进 `inbound:trigger`。`inbound:trigger` 判定要不要开口并写 `triggerType`（预设了 `immediate` 的真人消息是已定为点名她的，只有指令服务的接着走会这样预设，平台适配器仍不设：不再判要不要开口，禁言期与禁言关键词照查），`inbound:flow` 按禁言、冷却、限速把关（`immediate` 穿透冷却与限速）。`inbound:dispatch` 默认动作是调用 `agent.handleMessage(message)`。默认实现 plugin-gateway 对房间类别为 `owner-only` 的会话（owner 自己的会话）跳过 `inbound:trigger` 与 `inbound:flow`（插件页「结构性放行」）。
 - **出站**：提供 `dispatchOutbound()` 接口，运行 `outbound:dispatch` 钩子链；默认动作是 emit `outbound:message` 给平台 adapter。
 
 ## 关键类型

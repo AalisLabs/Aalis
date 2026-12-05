@@ -11,6 +11,7 @@ import type {
   Command,
   CommandArgv,
   CommandBuilder,
+  CommandContinuation,
   CommandHandler,
   CommandListing,
   CommandPolicy,
@@ -198,6 +199,8 @@ export class CommandRegistry implements CommandService {
   private makeBuilder(name: string, decl: Decl): CommandBuilder {
     const self: CommandBuilder = {
       option: (optName: string, syntax: string, opts?: OptionRegisterOptions) => {
+        // 余下的原文从第几个词起只按位置参数数：前面有选项占词就数不准
+        if (decl.positionalArgs.some(arg => arg.type === 'raw')) throw new Error(`带 raw 参数的指令不收选项：${name}`);
         decl.options.push(parseOptionSyntax(optName, syntax, opts));
         return self;
       },
@@ -278,8 +281,7 @@ export class CommandRegistry implements CommandService {
 
   // ---- 解析输入 ----
 
-  /** 引号开到行尾没闭合时带 unclosed（是哪一种引号） */
-  parseCommand(input: string): { name: string; args: string[]; raw: string; unclosed?: Quote } | null {
+  parseCommand(input: string): { name: string; args: string[]; raw: string } | null {
     const trimmed = input.trim();
     if (!trimmed) return null;
     // 行尾的空白留给分词：被反斜杠转义的那一个是参数里的字符
@@ -288,12 +290,12 @@ export class CommandRegistry implements CommandService {
       if (!body.startsWith(this.prefix)) return null;
       body = body.slice(this.prefix.length);
     }
-    const { tokens, unclosed } = tokenize(body, this.windows);
+    const { tokens } = tokenize(body, this.windows);
     const head = tokens[0];
     if (!head) return null;
     // 无前缀模式下，只有命中已知命令首段才认为是命令
     if (!this.prefix && !this.find(head)) return null;
-    return { name: head, args: tokens.slice(1), raw: trimmed, unclosed };
+    return { name: head, args: tokens.slice(1), raw: trimmed };
   }
 
   has(name: string): boolean {
@@ -385,7 +387,8 @@ export class CommandRegistry implements CommandService {
   }
 
   async execute(name: string, input: ExecutionInput): Promise<string | undefined> {
-    return this.localize(await this.run(name, input), input);
+    const result = await this.run(name, input);
+    return continues(result) ? undefined : this.localize(result, input);
   }
 
   /**
@@ -397,11 +400,22 @@ export class CommandRegistry implements CommandService {
     name: string,
     input: ExecutionInput,
     confirm?: CommandArgv['session']['confirm'],
-  ): Promise<string | TextRef | undefined> {
+  ): Promise<string | TextRef | CommandContinuation | undefined> {
     const resolved = this.resolve(name, input.args);
     if (!resolved) return t('unknownCommand', { command: `${this.prefix}${name}`, prefix: this.prefix });
 
     const cmd = this.materialize(resolved.name);
+    // raw 参数（只能在最后）前面的位置参数各取一个词；余下的原文从 input.raw 里 raw 参数的第一个词起取：input.raw 去掉前缀后拆出的
+    // 第一个词是指令名，之后与 args 一一对应
+    const rawAt = cmd.positionalArgs.findIndex(arg => arg.type === 'raw');
+    const words = rawAt < 0 ? resolved.remaining : resolved.remaining.slice(0, rawAt);
+    const line = input.raw.slice(this.prefix.length);
+    const { starts, unclosed } = tokenize(line, this.windows);
+    const from = rawAt < 0 ? undefined : starts[1 + input.args.length - resolved.remaining.length + rawAt];
+    // 引号开到行尾没闭合：参数拆到哪里说不准，这一行不执行；开在余下的原文里的不算，原文照收
+    if (unclosed && (from === undefined || unclosed.at < from)) {
+      return t(unclosed.quote === "'" ? 'unclosedSingle' : 'unclosedDouble');
+    }
     // 裸敲分组与 -h、--help 回的都是 `/help <指令>` 那一段：调用者用不了的指令在帮助里当作不存在。
     // 直接执行用不了的指令由守卫拒绝，拒绝文案照旧点名指令
     // 分组后面还有词（写错或不存在的子指令名）：照多出来的词报，打头的 `--` 是「之后都是位置参数」的记号、不算词。
@@ -410,9 +424,9 @@ export class CommandRegistry implements CommandService {
     if (!cmd.handler && stray !== undefined && !asksHelp(resolved.remaining) && this.visible(cmd.exposed, input)) {
       return this.extraArgument(cmd, stray, input);
     }
-    if (!cmd.handler || asksHelp(resolved.remaining)) return this.detail(resolved.name.split('.'), input);
+    if (!cmd.handler || asksHelp(words)) return this.detail(resolved.name.split('.'), input);
 
-    const parsed = this.parseArgs(cmd, resolved.remaining, input);
+    const parsed = this.parseArgs(cmd, words, from === undefined ? undefined : line.slice(from), input);
     if (typeof parsed === 'string' || isTextRef(parsed)) return parsed;
 
     if (this._guard) {
@@ -615,9 +629,11 @@ export class CommandRegistry implements CommandService {
 
   // ---- 选项 + 位置参数 解析 ----
 
+  /** rest 是交给 raw 参数的余下原文 */
   private parseArgs(
     cmd: Command,
     rawArgs: string[],
+    rest: string | undefined,
     caller: Caller,
   ): { positionals: unknown[]; options: Record<string, unknown> } | string | TextRef {
     const options = this.defaultOptions(cmd.options);
@@ -691,6 +707,11 @@ export class CommandRegistry implements CommandService {
       const positionals: unknown[] = [];
       let cursor = 0;
       for (const def of cmd.positionalArgs) {
+        if (def.type === 'raw') {
+          if (rest === undefined && def.required) return t('missingArgument', { name: def.name });
+          positionals.push(rest);
+          continue;
+        }
         const values =
           def.type === 'text' ? positionalTokens.slice(cursor) : positionalTokens.slice(cursor, cursor + 1);
         if (values.length === 0) {
@@ -725,6 +746,11 @@ export class CommandRegistry implements CommandService {
 // 工具函数
 // ============================================================================
 
+/** 处理函数交回的是接着走（见 CommandContinuation） */
+export function continues(result: unknown): result is CommandContinuation {
+  return typeof result === 'object' && result !== null && 'continueWith' in result;
+}
+
 /** 写了 -h 或 --help（`--` 之后的是位置参数，不算）：要看用法，别的参数一概不管 */
 function asksHelp(tokens: string[]): boolean {
   const end = tokens.indexOf('--');
@@ -747,16 +773,27 @@ type Quote = '"' | "'";
  * - macOS、Linux：引号外的反斜杠转义下一个字符；单引号里全部原样；双引号里反斜杠只转义双引号与反斜杠。
  * - Windows（windows 为真）：只有双引号成段，单引号是普通字符；反斜杠是普通字符，只有紧挨在双引号前面的一串例外：
  *   两个算一个，剩单的一个把那个双引号变成普通字符。
- * 行尾单独的反斜杠原样。只认引号与反斜杠，变量、通配符都是普通字符。引号开到行尾没闭合时 unclosed 是那种引号
+ * 行尾单独的反斜杠原样。只认引号与反斜杠，变量、通配符都是普通字符。starts 是每个参数在 input 里开头的下标；引号开到行尾没闭合时
+ * unclosed 是那种引号与它开在哪个下标
  */
-function tokenize(input: string, windows: boolean): { tokens: string[]; unclosed?: Quote } {
+function tokenize(
+  input: string,
+  windows: boolean,
+): { tokens: string[]; starts: number[]; unclosed?: { quote: Quote; at: number } } {
   const tokens: string[] = [];
+  const starts: number[] = [];
   let current = '';
   /** 这个参数写过引号：空的也算一个 */
   let quoted = false;
   let quote: Quote | undefined;
+  /** 开着的引号开在哪 */
+  let opened = 0;
+  /** 正在拆的参数开在哪；还没开始为 -1 */
+  let begin = -1;
   for (let i = 0; i < input.length; i++) {
     const ch = input[i];
+    // 开着引号时这个参数已由开引号的那个字符开了头，只有引号外的空白不开头
+    if (begin < 0 && !/\s/.test(ch)) begin = i;
     if (ch === '\\' && windows) {
       let run = 1;
       while (input[i + run] === '\\') run++;
@@ -786,21 +823,27 @@ function tokenize(input: string, windows: boolean): { tokens: string[]; unclosed
     }
     if (ch === '"' || (ch === "'" && !windows)) {
       quote = ch;
+      opened = i;
       quoted = true;
       continue;
     }
     if (/\s/.test(ch)) {
       if (current || quoted) {
         tokens.push(current);
+        starts.push(begin);
         current = '';
         quoted = false;
       }
+      begin = -1;
       continue;
     }
     current += ch;
   }
-  if (current || quoted) tokens.push(current);
-  return { tokens, unclosed: quote };
+  if (current || quoted) {
+    tokens.push(current);
+    starts.push(begin);
+  }
+  return { tokens, starts, ...(quote && { unclosed: { quote, at: opened } }) };
 }
 
 /**
@@ -824,13 +867,14 @@ function parseCommandName(raw: string): { name: string; positionalArgs: Position
       throw new Error(`位置参数括号不匹配: "${part}"`);
     }
     if (!isPositionalType(type)) throw new Error(`未知位置参数类型: "${type}"`);
+    if (positionalArgs.at(-1)?.type === 'raw') throw new Error(`raw 参数只能写在最后: "${trimmed}"`);
     positionalArgs.push({ name: argName, type, required });
   }
   return { name, positionalArgs };
 }
 
 function isPositionalType(t: string): t is PositionalArgType {
-  return t === 'string' || t === 'number' || t === 'boolean' || t === 'text';
+  return t === 'string' || t === 'number' || t === 'boolean' || t === 'text' || t === 'raw';
 }
 
 function validateName(name: string): void {

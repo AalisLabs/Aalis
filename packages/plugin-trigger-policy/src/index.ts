@@ -243,7 +243,8 @@ function run(caps: Caps): void {
     recordIncoming(s, e, message.userId);
     recordActivity(sessionId, s);
 
-    const addressed = isAddressed(message, botNames(e.triggerNames, message), e);
+    // 预设了 immediate 的（指令服务的接着走）已定为点名她，不再按正文识别
+    const addressed = message.triggerType === 'immediate' || isAddressed(message, botNames(e.triggerNames, message), e);
     const decision = decide(s, e, addressed);
     // 判定日志：不含消息正文，带到达序号与这句的图当时有没有描述（不等识别，判的是这时的样子）
     logger.use.debug(
