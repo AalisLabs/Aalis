@@ -172,7 +172,7 @@ function compressionDue(usage: CompressionUsage, lines: CompressionLines): boole
 - [@aalis/plugin-memory-inmemory](../plugins/plugin-memory-inmemory.md) — 进程内 Map
 - [@aalis/plugin-memory-sqlite](../plugins/plugin-memory-sqlite.md) — 持久化（默认）
 - [@aalis/plugin-memory-mongodb](../plugins/plugin-memory-mongodb.md) — 远端
-- [@aalis/plugin-memory-files](../plugins/plugin-memory-files.md) — 明文文件（能直接打开、手改；不提供跨会话最近消息）
+- [@aalis/plugin-memory-files](../plugins/plugin-memory-files.md) — 明文文件（能直接打开、手改）
 - [@aalis/plugin-memory-vector](../plugins/plugin-memory-vector.md) — 向量检索（消费方，非实现方；提供 `semantic-memory`，依赖 embedding + vectorstore）
 - [@aalis/plugin-memory-summary](../plugins/plugin-memory-summary.md) — 压缩摘要插件（消费方，非实现方）
 

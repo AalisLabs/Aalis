@@ -1,4 +1,13 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -6,20 +15,24 @@ import { type MemoryService, memory } from '../../packages/api-memory/src/index.
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, provide, services } from '../../packages/core/src/index.js';
 import memoryFiles from '../../packages/plugin-memory-files/src/index.js';
+import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { openFilesMemory } from '../fixtures/files-memory.js';
 
 // ════════════════════════════════════════════════════════════
 // 文件记忆：消息与元数据存成人能直接打开、搜索、手改的文件，位置向存储要（缺省 data:/memory）。
-// - 消息：每个会话一个 messages/<文件名>.jsonl，一行一条（消息的全部字段，归档的带 archived: true）；新消息在末尾追加一行，
-//   归档、改正文、按时间戳换与删重写整个文件：先写同目录的临时文件再换上。
+// - 消息：每个会话两个文件，一行一条（消息的全部字段）。messages/<文件名>.jsonl 放没归档的，新消息在末尾追加一行；
+//   archive/<文件名>.jsonl 放归档的（不带 archived 标记），归档时把这一段追加到末尾，活跃文件整份换上。完整历史按时间、同毫秒的
+//   归档文件里的在前：同一毫秒的一组里先留下、后归档的，在前面那条也归档之前带 archived: true 留在活跃文件，排出的就是写入序。
+//   改正文、按时间戳换与删碰到哪个文件重写哪个：先写同目录的临时文件再换上。
 // - 文件名：小写字母、数字、- 与 _ 原样，其余按 UTF-8 每个字节写成 %XX（大写十六进制），只差大小写的两个 id 不撞。
 // - 元数据：每个命名空间一个 metadata/<文件名>.json，键到 { data, updatedAt }，两格缩进，同样先写临时文件再换上；一次提交写到
 //   几个命名空间时逐个文件换上。
-// - 不缓存，每次读文件：运行中手改，下一次读就生效。读不出的行、读不出的元数据文件报错点名，不跳过也不当作空的盖掉。
-// - 同一个文件上的读与改排队：并发的追加与重写不丢；关闭时等在途的落定。
-// - 不提供跨会话最近消息。
-// 用真的临时目录（zz- 开头），存储是替身。
+// - 读过的记在内存里：活跃文件解析好的各条、归档文件的时间索引；归档的按位置只读要的那几行。用之前核文件的 inode、大小与修改
+//   时间，运行中手改，下一次读就生效。读不出的行、读不出的元数据文件报错点名，不跳过也不当作空的盖掉。
+// - 同一个会话上的读与改排队：并发的追加、重写与读按调用的先后生效；关闭时等在途的落定。
+// - 跨会话最近消息列 messages/ 下的活跃文件。
+// 用真的临时目录（zz- 开头），存储是替身。各种读法与内存后端（同一契约的另一份实现）逐项对照。
 // ════════════════════════════════════════════════════════════
 
 let opened: Awaited<ReturnType<typeof openFilesMemory>> | undefined;
@@ -33,7 +46,18 @@ async function open(config?: Record<string, unknown>) {
   return opened;
 }
 
+/** 在已有的目录上另开一个实例（另一个应用）：内存里什么都没有，全从文件读 */
+async function reopen(dir: string, config: Record<string, unknown> = {}): Promise<{ mem: MemoryService; app: App }> {
+  const app = new App({ logLevel: 'error' });
+  app.bind({ provide }).provide.use(storage, { resolveLocalPath: async () => dir } as unknown as StorageService);
+  await app.plugins.register(memoryFiles, config);
+  const mem = app.bind({ services }).services.use.get(memory);
+  if (!mem) throw new Error('memory 服务未就绪');
+  return { mem, app };
+}
+
 const messagesFile = (dir: string, name: string) => join(dir, 'messages', `${name}.jsonl`);
+const archiveFile = (dir: string, name: string) => join(dir, 'archive', `${name}.jsonl`);
 const metadataFile = (dir: string, name: string) => join(dir, 'metadata', `${name}.json`);
 /** 文件里的各行，解析成对象（跳过空行） */
 const lines = (file: string): unknown[] =>
@@ -114,41 +138,102 @@ describe('消息文件', () => {
     expect(text.slice(handWritten.length)).toBe(`${JSON.stringify(msg('新的', 2000))}\n`);
   });
 
-  it('文件末尾没有换行（手改时删掉了）时，新的一行另起一行', async () => {
+  it('文件末尾没有换行（手改时删掉了）时，新的一行另起一行；追加到归档文件时也一样', async () => {
     const { mem, dir } = await open();
     const file = messagesFile(dir, 's');
     mkdirSync(join(dir, 'messages'));
+    mkdirSync(join(dir, 'archive'));
     writeFileSync(file, JSON.stringify(msg('手写的', 1000)));
+    writeFileSync(archiveFile(dir, 's'), JSON.stringify(msg('手写的归档', 500)));
 
     await mem.saveMessage('s', msg('新的', 2000));
-
     expect(lines(file)).toEqual([msg('手写的', 1000), msg('新的', 2000)]);
     expect(contents(await mem.getHistory('s'))).toEqual(['手写的', '新的']);
+
+    // 索引已建好：追加的行并进索引时，起点算上补的换行
+    expect(contents(await mem.getFullHistory!('s'))).toEqual(['手写的归档', '手写的', '新的']);
+    await mem.archiveSpan('s', { count: 1, keep: [] });
+    expect(lines(archiveFile(dir, 's'))).toEqual([msg('手写的归档', 500), msg('手写的', 1000)]);
+    expect(contents(await mem.getFullHistory!('s'))).toEqual(['手写的归档', '手写的', '新的']);
   });
 
-  it('归档、改正文、按时间戳换与删都重写整个文件：先写同目录的临时文件再换上，临时文件写不成时报错、原文件不动', async () => {
+  it('归档把这一段追加到 archive/<文件名>.jsonl（不带 archived 标记），活跃文件整份换上；活跃文件换不上时报错，归档文件截回原样、两边都不动', async () => {
     const { mem, dir } = await open();
-    for (const m of [msg('m0', 1000), msg('m1', 2000), msg('m2', 3000)]) await mem.saveMessage('s', m);
-    const file = messagesFile(dir, 's');
-    const before = readFileSync(file, 'utf8');
-    // 临时文件的位置被一个目录占着，写它失败
-    mkdirSync(`${file}.tmp`);
+    for (const m of [msg('m0', 1000), msg('m1', 2000), msg('m2', 3000), msg('m3', 4000)]) await mem.saveMessage('s', m);
+    const active = messagesFile(dir, 's');
+    const archive = archiveFile(dir, 's');
 
-    await expect(mem.archiveSpan('s', { count: 1, keep: [] })).rejects.toThrow();
-    await expect(mem.updateMessageContent?.('s', 'm', 'n')).rejects.toThrow();
-    await expect(mem.replaceMessageAt?.('s', 2000, '新', {})).rejects.toThrow();
-    await expect(mem.deleteMessagesByTimestamps?.('s', [3000])).rejects.toThrow();
-    expect(readFileSync(file, 'utf8')).toBe(before);
-
-    rmSync(`${file}.tmp`, { recursive: true });
     expect(await mem.archiveSpan('s', { count: 1, keep: [] })).toBe(1);
-    expect(await mem.replaceMessageAt?.('s', 2000, '新', { k: 1 })).toBe(1);
-    expect(await mem.deleteMessagesByTimestamps?.('s', [3000])).toBe(1);
-    expect(lines(file)).toEqual([
-      { archived: true, ...msg('m0', 1000) },
-      { ...msg('新', 2000), metadata: { k: 1 } },
-    ]);
+    expect(lines(archive)).toEqual([msg('m0', 1000)]);
+    expect(lines(active)).toEqual([msg('m1', 2000), msg('m2', 3000), msg('m3', 4000)]);
+
+    const texts = () => [readFileSync(active, 'utf8'), readFileSync(archive, 'utf8')];
+    const before = texts();
+    // 临时文件的位置被一个目录占着，写它失败
+    mkdirSync(`${active}.tmp`);
+    await expect(mem.archiveSpan('s', { count: 2, keep: [] })).rejects.toThrow();
+    expect(texts()).toEqual(before);
+    expect(contents(await mem.getHistory('s'))).toEqual(['m1', 'm2', 'm3']);
+    expect(contents(await mem.getFullHistory!('s'))).toEqual(['m0', 'm1', 'm2', 'm3']);
+
+    rmSync(`${active}.tmp`, { recursive: true });
+    expect(await mem.archiveSpan('s', { count: 2, keep: [] })).toBe(2);
+    expect(lines(archive)).toEqual([msg('m0', 1000), msg('m1', 2000), msg('m2', 3000)]);
+    expect(lines(active)).toEqual([msg('m3', 4000)]);
+  });
+
+  it('改正文、按时间戳换与删碰到哪个文件重写哪个：先写同目录的临时文件再换上，写不成时报错、原文件不动', async () => {
+    const { mem, dir } = await open();
+    for (const m of [msg('m0', 1000), msg('m1', 2000), msg('m2', 3000), msg('m3', 4000)]) await mem.saveMessage('s', m);
+    await mem.archiveSpan('s', { count: 2, keep: [] });
+    const active = messagesFile(dir, 's');
+    const archive = archiveFile(dir, 's');
+    const texts = () => [readFileSync(active, 'utf8'), readFileSync(archive, 'utf8')];
+    const before = texts();
+    mkdirSync(`${active}.tmp`);
+    mkdirSync(`${archive}.tmp`);
+
+    await expect(mem.updateMessageContent!('s', 'm', 'n')).rejects.toThrow();
+    await expect(mem.replaceMessageAt!('s', 1000, '新', {})).rejects.toThrow();
+    await expect(mem.replaceMessageAt!('s', 3000, '新', {})).rejects.toThrow();
+    await expect(mem.deleteMessagesByTimestamps!('s', [2000])).rejects.toThrow();
+    await expect(mem.deleteMessagesByTimestamps!('s', [4000])).rejects.toThrow();
+    expect(texts()).toEqual(before);
+
+    rmSync(`${active}.tmp`, { recursive: true });
+    rmSync(`${archive}.tmp`, { recursive: true });
+    expect(await mem.replaceMessageAt!('s', 1000, '新', { k: 1 })).toBe(1);
+    expect(readFileSync(active, 'utf8')).toBe(before[0]);
+    expect(await mem.deleteMessagesByTimestamps!('s', [4000])).toBe(1);
+    expect(lines(archive)).toEqual([{ ...msg('新', 1000), metadata: { k: 1 } }, msg('m1', 2000)]);
+    expect(lines(active)).toEqual([msg('m2', 3000)]);
     expect(readdirSync(join(dir, 'messages'))).toEqual(['s.jsonl']);
+    expect(readdirSync(join(dir, 'archive'))).toEqual(['s.jsonl']);
+
+    // 删掉的归档行连同它的换行一起删
+    expect(await mem.deleteMessagesByTimestamps!('s', [2000])).toBe(1);
+    expect(readFileSync(archive, 'utf8')).toBe(`${JSON.stringify({ ...msg('新', 1000), metadata: { k: 1 } })}\n`);
+  });
+
+  it('同一毫秒的一组里先留下、后归档的带 archived: true 留在活跃文件，完整历史照写入序；前面那条也归档之后一并搬走', async () => {
+    const { mem, dir } = await open();
+    for (const m of [msg('k1', 2000), msg('m1', 2000), msg('k2', 2000), msg('m2', 3000)]) await mem.saveMessage('s', m);
+
+    expect(await mem.archiveSpan('s', { count: 3, keep: [1] })).toBe(2);
+    expect(lines(archiveFile(dir, 's'))).toEqual([msg('k1', 2000)]);
+    expect(lines(messagesFile(dir, 's'))).toEqual([
+      msg('m1', 2000),
+      { archived: true, ...msg('k2', 2000) },
+      msg('m2', 3000),
+    ]);
+    expect(contents(await mem.getHistory('s'))).toEqual(['m1', 'm2']);
+    expect(contents(await mem.getFullHistory!('s'))).toEqual(['k1', 'm1', 'k2', 'm2']);
+    expect(contents(await mem.getMessagesBySessionRange!('s', 2000, 2000))).toEqual(['k1', 'm1', 'k2']);
+
+    expect(await mem.archiveSpan('s', { count: 1, keep: [] })).toBe(1);
+    expect(lines(archiveFile(dir, 's'))).toEqual([msg('k1', 2000), msg('m1', 2000), msg('k2', 2000)]);
+    expect(lines(messagesFile(dir, 's'))).toEqual([msg('m2', 3000)]);
+    expect(contents(await mem.getFullHistory!('s'))).toEqual(['k1', 'm1', 'k2', 'm2']);
   });
 
   it('文件名用 id 转义：小写字母、数字、- 与 _ 原样，其余（含大写字母、. : %）按 UTF-8 每个字节写成 %XX；只差大小写的两个 id 不撞', async () => {
@@ -173,18 +258,86 @@ describe('消息文件', () => {
     expect(readdirSync(join(dir, 'metadata'))).toEqual(['user%3A%50rofile.json']);
   });
 
-  it('不缓存：运行中手改消息文件，下一次读就生效；删掉文件即没有消息', async () => {
+  it('手改：活跃文件、归档文件改了下一次读就生效；把一行从归档文件挪回活跃文件即放回活跃历史；删掉文件即没有', async () => {
     const { mem, dir } = await open();
-    for (const m of [msg('m0', 1000), msg('m1', 2000)]) await mem.saveMessage('s', m);
+    for (const m of [msg('m0', 1000), msg('m1', 2000), msg('m2', 3000)]) await mem.saveMessage('s', m);
     await mem.archiveSpan('s', { count: 1, keep: [] });
-    expect(contents(await mem.getHistory('s'))).toEqual(['m1']);
-    const file = messagesFile(dir, 's');
+    // 先读一遍：活跃的读进内存，归档的建好索引
+    expect(contents(await mem.getHistory('s'))).toEqual(['m1', 'm2']);
+    expect(contents(await mem.getFullHistory!('s'))).toEqual(['m0', 'm1', 'm2']);
+    const active = messagesFile(dir, 's');
+    const archive = archiveFile(dir, 's');
 
-    writeFileSync(file, readFileSync(file, 'utf8').replace('"archived":true,', '').replace('"m1"', '"改过的"'));
-    expect(contents(await mem.getHistory('s'))).toEqual(['m0', '改过的']);
+    // 活跃文件改得一样长，归档文件改长了
+    writeFileSync(active, readFileSync(active, 'utf8').replace('"m1"', '"n1"'));
+    writeFileSync(archive, readFileSync(archive, 'utf8').replace('"m0"', '"改过的0"'));
+    expect(contents(await mem.getHistory('s'))).toEqual(['n1', 'm2']);
+    expect(await mem.countHistory!('s')).toBe(2);
+    expect(contents(await mem.getFullHistory!('s'))).toEqual(['改过的0', 'n1', 'm2']);
+    expect(contents(await mem.getMessagesBySessionRange!('s', 0, 1500))).toEqual(['改过的0']);
 
-    rmSync(file);
+    writeFileSync(active, readFileSync(archive, 'utf8') + readFileSync(active, 'utf8'));
+    writeFileSync(archive, '');
+    expect(contents(await mem.getHistory('s'))).toEqual(['改过的0', 'n1', 'm2']);
+    expect(contents(await mem.getFullHistory!('s'))).toEqual(['改过的0', 'n1', 'm2']);
+
+    rmSync(active);
+    rmSync(archive);
     expect(await mem.getHistory('s')).toEqual([]);
+    expect(await mem.getFullHistory!('s')).toEqual([]);
+  });
+
+  it('手改之后接着写（中间没有读）：追加与归档以改过的文件为准', async () => {
+    const { mem, dir } = await open();
+    for (const m of [msg('m0', 1000), msg('m1', 2000), msg('m2', 3000)]) await mem.saveMessage('s', m);
+    await mem.archiveSpan('s', { count: 1, keep: [] });
+    expect(contents(await mem.getFullHistory!('s'))).toEqual(['m0', 'm1', 'm2']);
+    const active = messagesFile(dir, 's');
+    const archive = archiveFile(dir, 's');
+
+    writeFileSync(active, readFileSync(active, 'utf8').replace('"m1"', '"改过的1"'));
+    writeFileSync(archive, readFileSync(archive, 'utf8').replace('"m0"', '"改过的0"'));
+    await mem.saveMessage('s', msg('m3', 4000));
+    await mem.archiveSpan('s', { count: 1, keep: [] });
+
+    expect(contents(await mem.getHistory('s'))).toEqual(['m2', 'm3']);
+    expect(contents(await mem.getFullHistory!('s'))).toEqual(['改过的0', '改过的1', 'm2', 'm3']);
+  });
+
+  it('读过的记在内存里：文件的 inode、大小与修改时间都没变时不再读活跃文件，归档的按位置只读要的那几行', async () => {
+    const { mem, dir } = await open();
+    for (let i = 0; i < 6; i++) await mem.saveMessage('s', msg(`m${i}`, 1000 * (i + 1)));
+    await mem.archiveSpan('s', { count: 4, keep: [] });
+    const active = messagesFile(dir, 's');
+    const archive = archiveFile(dir, 's');
+    // 修改时间定在整秒上，改完能原样设回
+    for (const file of [active, archive]) utimesSync(file, 1_000_000, 1_000_000);
+    expect(contents(await mem.getHistory('s'))).toEqual(['m4', 'm5']);
+    expect(contents(await mem.getMessagesBySessionRange!('s', 3000, 4000))).toEqual(['m2', 'm3']);
+
+    /** 换成一样长的内容，修改时间设回原样 */
+    const sameStamp = (file: string, from: string, to: string) => {
+      writeFileSync(file, readFileSync(file, 'utf8').replace(from, to));
+      utimesSync(file, 1_000_000, 1_000_000);
+    };
+    sameStamp(active, '"m4"', '"x4"');
+    sameStamp(archive, '"m0"', '"x0"');
+    expect(contents(await mem.getHistory('s'))).toEqual(['m4', 'm5']);
+    expect(contents(await mem.getMessagesBySessionRange!('s', 0, 4000))).toEqual(['x0', 'm1', 'm2', 'm3']);
+
+    // 大小变了（修改时间设回原样）、换成了另一个文件（编辑器另存：一样长、修改时间一样）：重读
+    sameStamp(active, '"x4"', '"长一些的4"');
+    expect(contents(await mem.getHistory('s'))).toEqual(['长一些的4', 'm5']);
+    writeFileSync(`${active}.new`, readFileSync(active, 'utf8').replace('"m5"', '"y5"'));
+    utimesSync(`${active}.new`, 1_000_000, 1_000_000);
+    renameSync(`${active}.new`, active);
+    expect(contents(await mem.getHistory('s'))).toEqual(['长一些的4', 'y5']);
+
+    // 索引建好之后那一行被改坏（核过文件之后、读之前被手改）：报错点名文件与这个位置此刻所在的行
+    sameStamp(archive, '"m2",', '"m2" ');
+    await expect(mem.getMessagesBySessionRange!('s', 3000, 3000)).rejects.toThrow(
+      `消息文件 ${archive} 第 3 行不是带数字 timestamp 的 JSON 对象`,
+    );
   });
 
   it('一行读不出（不是 JSON、不是对象、没有数字 timestamp）时报错点名文件与行号，不跳过，改动也不写', async () => {
@@ -200,6 +353,21 @@ describe('消息文件', () => {
       await expect(mem.archiveSpan('s', { count: 1, keep: [] })).rejects.toThrow(named);
       expect(readFileSync(file, 'utf8')).toBe(text);
     }
+  });
+
+  it('归档文件里一行读不出时，用到归档的读法报错点名文件与行号；取历史与数条数只读活跃文件，照常', async () => {
+    const { mem, dir } = await open();
+    await mem.saveMessage('s', msg('m0', 1000));
+    const archive = archiveFile(dir, 's');
+    mkdirSync(join(dir, 'archive'));
+    writeFileSync(archive, `${JSON.stringify(msg('a0', 500))}\n\n[1]\n`);
+    const named = `消息文件 ${archive} 第 3 行不是带数字 timestamp 的 JSON 对象`;
+
+    await expect(mem.getFullHistory!('s')).rejects.toThrow(named);
+    await expect(mem.getMessagesBySessionRange!('s', 0, 9999)).rejects.toThrow(named);
+    await expect(mem.replaceMessageAt!('s', 1000, '新', {})).rejects.toThrow(named);
+    expect(contents(await mem.getHistory('s'))).toEqual(['m0']);
+    expect(await mem.countHistory!('s')).toBe(1);
   });
 
   it('范围查询（含归档，按时间，限条数，按角色与 kind 筛）、按时间戳删、清一个会话与清全部', async () => {
@@ -222,20 +390,39 @@ describe('消息文件', () => {
     expect(contents((await mem.getFullHistory?.('s', Infinity)) ?? [])).toEqual(['m0', 'm2', 'k']);
 
     await mem.saveMessage('t', msg('别的会话', 1000));
+    await mem.saveMessage('t', msg('别的会话 2', 2000));
+    await mem.archiveSpan('t', { count: 1, keep: [] });
     await mem.clearSession('s');
     await mem.clearSession('none');
     expect(readdirSync(join(dir, 'messages'))).toEqual(['t.jsonl']);
+    expect(readdirSync(join(dir, 'archive'))).toEqual(['t.jsonl']);
+    // 只有归档文件的会话（活跃文件删掉了）也删
+    writeFileSync(archiveFile(dir, 'u'), `${JSON.stringify(msg('只剩归档', 1000))}\n`);
     await mem.clearAll?.();
     expect(readdirSync(join(dir, 'messages'))).toEqual([]);
-    expect(await mem.getHistory('t')).toEqual([]);
+    expect(readdirSync(join(dir, 'archive'))).toEqual([]);
+    expect(await mem.getFullHistory!('t')).toEqual([]);
   });
 
-  it('不提供跨会话最近消息', async () => {
-    const { mem } = await open();
-    expect(mem.getRecentMessagesAcrossSessions).toBeUndefined();
+  it('跨会话最近消息列 messages/ 下的活跃文件，手放进去的也算；不是由会话 id 转义出来的文件名、不是 .jsonl 的不算', async () => {
+    const { mem, dir } = await open();
+    await mem.saveMessage('a', msg('a0', 1000));
+    await mem.saveMessage('x%Z', msg('x0', 1500));
+    writeFileSync(messagesFile(dir, 'b'), `${JSON.stringify(msg('手放的', 2000))}\n`);
+    // 转义回去不是这个名字的（大写字母、不该转义的转义了）、解不出的、不是 .jsonl 的
+    for (const name of ['Upper.jsonl', '%61.jsonl', 'x%Z.jsonl', 'abc.txt']) {
+      writeFileSync(join(dir, 'messages', name), `${JSON.stringify(msg(name, 3000))}\n`);
+    }
+
+    const recent = await mem.getRecentMessagesAcrossSessions!({ limit: 10 });
+    expect(recent.map(r => [r.sessionId, r.message.content])).toEqual([
+      ['a', 'a0'],
+      ['x%Z', 'x0'],
+      ['b', '手放的'],
+    ]);
   });
 
-  it('同一个文件上的读与改排队：并发的追加与重写一条不丢，按调用的先后生效', async () => {
+  it('同一个会话上的读与改排队：并发的追加、重写一条不丢，按调用的先后生效', async () => {
     const { mem } = await open();
     const saves = (from: number, to: number) =>
       Array.from({ length: to - from }, (_, i) => mem.saveMessage('s', msg(`m${from + i}`, 1000 * (from + i + 1))));
@@ -253,14 +440,164 @@ describe('消息文件', () => {
     expect(contents(await mem.getHistory('s', Infinity))).toEqual(all.slice(5));
   });
 
-  it('关闭时等在途的写入落定', async () => {
+  it('并发的读排在之前发起的写之后：每次读看到的正是在它之前发起的写', async () => {
+    const { mem } = await open();
+    const work: Array<Promise<unknown>> = [];
+    const reads: Array<Promise<Message[]>> = [];
+    for (let i = 0; i < 20; i++) {
+      work.push(mem.saveMessage('s', msg(`m${i}`, 1000 * (i + 1))));
+      if (i === 9) work.push(mem.archiveSpan('s', { count: 4, keep: [] }));
+      if (i % 5 === 4) reads.push(mem.getHistory('s', Infinity), mem.getFullHistory!('s', Infinity));
+    }
+    await Promise.all(work);
+
+    const upTo = (to: number, from = 0) => Array.from({ length: to - from }, (_, k) => `m${from + k}`);
+    expect((await Promise.all(reads)).map(contents)).toEqual([
+      upTo(5),
+      upTo(5),
+      upTo(10, 4),
+      upTo(10),
+      upTo(15, 4),
+      upTo(15),
+      upTo(20, 4),
+      upTo(20),
+    ]);
+  });
+
+  it('交出的消息是复制的：调用方改了读回来的对象、改了交进来的消息与元数据，存下的不变', async () => {
+    const { mem } = await open();
+    await mem.saveMessage('s', { ...msg('m0', 1000), metadata: { k: 'v' } });
+    const metadata = { k: 'v' };
+    await mem.replaceMessageAt!('s', 1000, 'm0', metadata);
+    metadata.k = '改了';
+    const reads = [
+      await mem.getHistory('s'),
+      await mem.getFullHistory!('s'),
+      await mem.getMessagesBySessionRange!('s', 0, 2000),
+      (await mem.getRecentMessagesAcrossSessions!({ limit: 1 })).map(r => r.message),
+    ];
+    for (const [read] of reads) {
+      read.content = '改了';
+      (read.metadata as Record<string, unknown>).k = '改了';
+    }
+
+    expect(await mem.getHistory('s')).toEqual([{ ...msg('m0', 1000), metadata: { k: 'v' } }]);
+
+    // 读过的会话上追加，之后调用方改了交进来的消息
+    const saved = { ...msg('m1', 2000), metadata: { k: 'v' } };
+    await mem.saveMessage('s', saved);
+    saved.metadata.k = '改了';
+    expect((await mem.getHistory('s'))[1]).toEqual({ ...msg('m1', 2000), metadata: { k: 'v' } });
+  });
+
+  it('关闭时等在途的写入落定：追加与归档的两个文件都写完', async () => {
     const { mem, dir, app } = await open();
-    const pending = mem.saveMessage('s', msg('最后一条', 1000));
+    for (const m of [msg('m0', 1000), msg('m1', 2000)]) await mem.saveMessage('s', m);
+    const saving = mem.saveMessage('s', msg('最后一条', 3000));
+    const archiving = mem.archiveSpan('s', { count: 2, keep: [] });
 
     await app.stop();
 
-    expect(readFileSync(messagesFile(dir, 's'), 'utf8')).toContain('最后一条');
-    await pending;
+    expect(lines(archiveFile(dir, 's'))).toEqual([msg('m0', 1000), msg('m1', 2000)]);
+    expect(lines(messagesFile(dir, 's'))).toEqual([msg('最后一条', 3000)]);
+    await saving;
+    expect(await archiving).toBe(2);
+  });
+});
+
+describe('与内存后端逐项对照', () => {
+  it.each([
+    7, 99, 2024,
+  ])('随机的写入（时间戳有重的、有晚到的）、归档、改与删之后，各种读法与内存后端相同；另开一个实例只从文件读也相同（种子 %i）', async seed => {
+    const { mem, dir } = await open({ rangeQueryLimit: 5 });
+    const ref = new App({ logLevel: 'error' });
+    await ref.plugin(memoryInMemory, { rangeQueryLimit: 5 });
+    const expected = ref.bind({ services }).services.use.get(memory) as MemoryService;
+    let state = seed;
+    /** 0 到 n-1 的伪随机整数 */
+    const rand = (n: number) => {
+      state = (state * 48271) % 2147483647;
+      return state % n;
+    };
+    const sessions = ['a', 'b', 'c'];
+    // 时间戳个位是会话的序号：同一会话里常有重的，跨会话不重（跨会话查询对同毫秒的先后不作约定）
+    const stamp = (s: string) => rand(60) * 10 + sessions.indexOf(s);
+
+    /** 各家的各种读法逐项相同 */
+    async function compare(mems: MemoryService[]): Promise<void> {
+      for (const s of sessions) {
+        const limit = rand(8);
+        const from = rand(600);
+        const to = from + rand(300);
+        const filter: [Message['role'][]?, string[]?] = rand(2) ? [['user'], ['event-marker']] : [];
+        const reads = await Promise.all(
+          mems.map(m =>
+            Promise.all([
+              m.getHistory(s, limit),
+              m.getHistory(s, Infinity),
+              m.countHistory!(s),
+              m.getFullHistory!(s, limit * 2),
+              m.getFullHistory!(s, Infinity),
+              m.getMessagesBySessionRange!(s, from, to, ...filter),
+            ]),
+          ),
+        );
+        for (const read of reads.slice(1)) expect(read).toEqual(reads[0]);
+      }
+      const sinceTs = rand(2) ? rand(600) : undefined;
+      const recent = await Promise.all(
+        mems.map(async m =>
+          (
+            await m.getRecentMessagesAcrossSessions!({
+              limit: Infinity,
+              sinceTs,
+              roles: ['user', 'assistant', 'system'],
+            })
+          )
+            .map(r => `${r.sessionId}:${r.message.timestamp}:${r.message.content}`)
+            .toSorted(),
+        ),
+      );
+      for (const read of recent.slice(1)) expect(read).toEqual(recent[0]);
+    }
+
+    for (let step = 0; step < 200; step++) {
+      const s = sessions[rand(3)];
+      const op = rand(20);
+      let call: (m: MemoryService) => Promise<unknown>;
+      if (op < 11) {
+        const message: Message = {
+          role: (['user', 'assistant', 'system'] as const)[rand(3)],
+          ...(rand(4) === 0 ? { kind: 'event-marker' } : {}),
+          content: `x${step}`,
+          timestamp: stamp(s),
+        };
+        call = m => m.saveMessage(s, message);
+      } else if (op < 15) {
+        const span = { count: rand(10), keep: [rand(6), rand(6)] };
+        call = m => m.archiveSpan(s, span);
+      } else if (op < 17) {
+        const [timestamp, content] = [stamp(s), `r${step}`];
+        call = m => m.replaceMessageAt!(s, timestamp, content, { step });
+      } else if (op < 18) {
+        const timestamps = [stamp(s), stamp(s)];
+        call = m => m.deleteMessagesByTimestamps!(s, timestamps);
+      } else if (op < 19) {
+        const [oldText, newText, recentLimit] = [`x${rand(step + 1)}`, `u${step}`, rand(4)];
+        call = m => m.updateMessageContent!(s, oldText, newText, recentLimit);
+      } else {
+        call = m => m.clearSession(s);
+      }
+      const [got, want] = await Promise.all([call(mem), call(expected)]);
+      expect(got).toEqual(want);
+      await compare([expected, mem]);
+      if (step % 50 === 49) {
+        const cold = await reopen(dir, { rangeQueryLimit: 5 });
+        await compare([expected, cold.mem]);
+        await cold.app.stop();
+      }
+    }
+    await ref.stop();
   });
 });
 
@@ -322,6 +659,7 @@ describe('元数据文件', () => {
     await mem.archiveSpan('none', { count: 1, keep: [] });
     await mem.deleteMessagesByTimestamps?.('none', [1000]);
     await mem.updateMessageContent?.('none', 'a', 'b');
+    await mem.replaceMessageAt?.('none', 1000, 'b', {});
     expect(readdirSync(dir)).toEqual([]);
 
     await mem.saveMetadata('ns', 'old', { v: 0 });

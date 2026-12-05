@@ -8,6 +8,8 @@ const SOURCE = {
   pathDescription: '消息与元数据文件所在目录的存储地址（storage URI），如 data:/memory。留空时用 data:/memory。',
   rangeQueryLimitLabel: '范围查询返回上限',
   rangeQueryLimitDescription: '区间消息查询（向量召回的上下文窗口扩展等）单次返回的最大条数。命中上限会静默截断',
+  crossSessionMaxLimitLabel: '跨会话查询返回上限',
+  crossSessionMaxLimitDescription: '跨会话最近消息查询允许的最大条数；调用方请求超过此值会被收窄到此上限',
   pathUnresolvable: '无法解析存放位置 {uri}（检查配置项 path）：{error}',
   lineUnreadable: '消息文件 {file} 第 {line} 行不是带数字 timestamp 的 JSON 对象',
   metadataFileUnreadable: '元数据文件 {file} 不是 JSON 对象',

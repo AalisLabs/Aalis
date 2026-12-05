@@ -31,7 +31,7 @@ flowchart LR
 
 | 服务 | 谁提供 | 谁需要 |
 |---|---|---|
-| `memory` | SQLite 记忆、内存记忆、MongoDB 记忆、文件记忆 | 会话管理、会话服务、消息归档、跨会话历史（文件记忆上不注入）、记忆摘要、用户事实档案、人物关系图 |
+| `memory` | SQLite 记忆、内存记忆、MongoDB 记忆、文件记忆 | 会话管理、会话服务、消息归档、跨会话历史、记忆摘要、用户事实档案、人物关系图 |
 | `llm` | DeepSeek、OpenAI、Ollama 等模型插件 | 记忆摘要、用户事实档案 |
 | `embedding` | OpenAI Embedding、Ollama Embedding | 向量记忆 |
 | `vectorstore` | Flat 向量库、LanceDB 向量库 | 向量记忆 |

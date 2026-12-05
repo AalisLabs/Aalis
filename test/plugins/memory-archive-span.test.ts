@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
+import {
+  type MemoryService,
+  memory,
+  type RecentMessagesAcrossSessionsQuery,
+} from '../../packages/api-memory/src/index.js';
 import { App, services } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import { MongoMemoryService } from '../../packages/plugin-memory-mongodb/src/index.js';
@@ -8,7 +12,7 @@ import { type Message, WellKnownKinds } from '../../packages/schema-message/src/
 import { openFilesMemory } from '../fixtures/files-memory.js';
 
 // ════════════════════════════════════════════════════════════
-// 四家后端同一组用例（文件后端不提供跨会话最近消息，那两条只跑另三家）：
+// 四家后端同一组用例：
 // - archiveSpan(s, { count, keep }) 把最早的 count 条活跃消息（顺序与 getHistory 相同：时间，同毫秒按写入序）标为归档，
 //   keep 列出的位置（这一段里从 0 数）不归档，返回归档条数。count 为 0 时什么都不归档，大于活跃条数时这一段就是全部活跃
 //   消息；段外的下标不起作用，重复的与一个相同。留下的照原顺序在活跃历史最前面，完整历史里留下的与归档的照原顺序交错；
@@ -18,6 +22,8 @@ import { openFilesMemory } from '../fixtures/files-memory.js';
 //   limit+1 新的对话消息之后的全部活跃消息，夹在其间的标记一并带回；archiveSpan 按位置数，标记也占位置。
 // - updateMessageContent 改最近 recentLimit 条含 oldText（按字面，区分大小写）的消息，归档的也算。
 // - replaceMessageAt 按时间戳换掉那一条的正文与元数据，归档的也算，归档与否不变。
+// - getRecentMessagesAcrossSessions 只看活跃的，缺省只取 user 与 assistant；取最近 limit 条，按时间升序交回，各带会话 id；
+//   按平台、排除的会话、起始时间、角色、kinds（没有 kind 的不留）与 excludeKinds（没有 kind 的不排除）筛。
 //
 // mongodb 的集合用内存替身，不经 apply（apply 会直连真实的 mongod）。替身照服务端的规矩：limit(0) 表示不限条数、
 // limit 不是整数时报错、没有这个字段的文档不落在 $nin 的列表里；排序键全部平票时按写入的逆序排——这是对抗方向：归档的
@@ -30,17 +36,18 @@ type Doc = Record<string, unknown> & { _id: number };
 
 type Filter = Record<string, unknown>;
 
-/** 替身认得的条件只有本文件用例走到的：相等、$or、$ne、$in、$nin、$gt、$regex */
+/** 替身认得的条件只有本文件用例走到的：相等、$or、$ne、$in、$nin、$gt、$gte、$regex；键可以是 a.b 这样的路径 */
 function matches(doc: Doc, filter: Filter): boolean {
   return Object.entries(filter).every(([key, cond]) => {
     if (key === '$or') return (cond as Filter[]).some(branch => matches(doc, branch));
-    const value = doc[key];
+    const value = key.split('.').reduce<unknown>((v, k) => (v as Record<string, unknown> | undefined)?.[k], doc);
     if (cond === null || typeof cond !== 'object') return value === cond;
     return Object.entries(cond).every(([op, arg]) => {
       if (op === '$ne') return value !== arg;
       if (op === '$in') return (arg as unknown[]).includes(value);
       if (op === '$nin') return !(arg as unknown[]).includes(value);
       if (op === '$gt') return (value as number) > (arg as number);
+      if (op === '$gte') return (value as number) >= (arg as number);
       if (op === '$regex') return typeof value === 'string' && new RegExp(arg as string).test(value);
       throw new Error(`替身不认 ${op}`);
     });
@@ -97,7 +104,7 @@ function fakeCollection() {
   };
 }
 
-/** crossSessionMaxLimit：跨会话查询的条数上限，提供跨会话查询的三家各按自己的方式配（inmemory 经插件配置，另两家经构造参数） */
+/** crossSessionMaxLimit：跨会话查询的条数上限，各家按自己的方式配（inmemory 与 files 经插件配置，另两家经构造参数） */
 type Open = (opts?: { crossSessionMaxLimit?: number }) => Promise<{ mem: MemoryService; stop: () => Promise<void> }>;
 
 const BACKENDS: Array<[string, Open]> = [
@@ -131,8 +138,8 @@ const BACKENDS: Array<[string, Open]> = [
   ],
   [
     'files',
-    async () => {
-      const { mem, stop } = await openFilesMemory();
+    async opts => {
+      const { mem, stop } = await openFilesMemory(opts);
       return { mem, stop };
     },
   ],
@@ -291,8 +298,7 @@ describe.each(BACKENDS)('%s：条数只数对话消息，事件标记不占条�
   });
 });
 
-describe.each(BACKENDS)('%s：带条数的读法，条数为 0 时返回空、为 Infinity 时返回全部', (name, open) => {
-  const crossSession = name !== 'files';
+describe.each(BACKENDS)('%s：带条数的读法，条数为 0 时返回空、为 Infinity 时返回全部', (_name, open) => {
   let stop: () => Promise<void> = async () => {};
   afterEach(() => stop());
 
@@ -328,7 +334,7 @@ describe.each(BACKENDS)('%s：带条数的读法，条数为 0 时返回空、�
     expect(contents(await mem.getFullHistory!('s', Infinity))).toEqual(['m0', 'm1', 'm2', 'm3', 'm4']);
   });
 
-  it.runIf(crossSession)('getRecentMessagesAcrossSessions（只看活跃的）', async () => {
+  it('getRecentMessagesAcrossSessions（只看活跃的）', async () => {
     const mem = await seeded();
 
     expect(await mem.getRecentMessagesAcrossSessions!({ limit: 0 })).toEqual([]);
@@ -341,7 +347,7 @@ describe.each(BACKENDS)('%s：带条数的读法，条数为 0 时返回空、�
     ]);
   });
 
-  it.runIf(crossSession)('getRecentMessagesAcrossSessions：Infinity 收窄到后端配置的上限，取最近的几条', async () => {
+  it('getRecentMessagesAcrossSessions：Infinity 收窄到后端配置的上限，取最近的几条', async () => {
     const mem = await fresh({ crossSessionMaxLimit: 2 });
     for (const m of numbered(3)) await mem.saveMessage('s', m);
 
@@ -402,5 +408,67 @@ describe.each(BACKENDS)('%s：replaceMessageAt', (_name, open) => {
     expect((await mem.getHistory('other', Infinity)).map(m => [m.content, m.metadata])).toEqual([
       ['别的会话', { k: 'old' }],
     ]);
+  });
+});
+
+describe.each(BACKENDS)('%s：getRecentMessagesAcrossSessions', (_name, open) => {
+  let stop: () => Promise<void> = async () => {};
+  afterEach(() => stop());
+
+  /** 会话 a、b、c 交错写入，时间戳各不相同；a 最早的一条归档 */
+  async function seeded(): Promise<MemoryService> {
+    const opened = await open();
+    stop = opened.stop;
+    const rows: Array<[string, Message]> = [
+      ['a', { role: 'user', content: 'a1', timestamp: 1000, metadata: { platform: 'qq' } }],
+      ['b', { role: 'user', content: 'b1', timestamp: 2000, metadata: { platform: 'webui' } }],
+      ['a', { role: 'assistant', content: 'a2', timestamp: 3000, metadata: { platform: 'qq' } }],
+      ['c', { role: 'system', content: 'c-system', timestamp: 4000 }],
+      ['c', { role: 'tool', content: 'c-tool', timestamp: 5000 }],
+      ['b', { role: 'notice', kind: 'cross-session-delegation', content: 'b-notice', timestamp: 6000 }],
+      ['a', { role: 'user', kind: 'event-marker', content: 'a3', timestamp: 7000, metadata: { platform: 'qq' } }],
+      ['b', { role: 'assistant', content: 'b2', timestamp: 8000, metadata: { platform: 'webui' } }],
+    ];
+    for (const [sessionId, m] of rows) await opened.mem.saveMessage(sessionId, m);
+    await opened.mem.archiveSpan('a', { count: 1, keep: [] });
+    return opened.mem;
+  }
+  const recent = async (mem: MemoryService, query: RecentMessagesAcrossSessionsQuery) =>
+    (await mem.getRecentMessagesAcrossSessions!(query)).map(r => `${r.sessionId}:${r.message.content}`);
+
+  it('只看活跃的，缺省只取 user 与 assistant，按时间升序、各带会话 id；limit 取最近的几条', async () => {
+    const mem = await seeded();
+
+    expect(await recent(mem, { limit: 10 })).toEqual(['b:b1', 'a:a2', 'a:a3', 'b:b2']);
+    expect(await recent(mem, { limit: 2 })).toEqual(['a:a3', 'b:b2']);
+  });
+
+  it('按平台、排除的会话、起始时间（含这一刻）与角色筛', async () => {
+    const mem = await seeded();
+
+    expect(await recent(mem, { limit: 10, platform: 'qq' })).toEqual(['a:a2', 'a:a3']);
+    expect(await recent(mem, { limit: 10, excludeSessionIds: ['b'] })).toEqual(['a:a2', 'a:a3']);
+    expect(await recent(mem, { limit: 10, sinceTs: 3000 })).toEqual(['a:a2', 'a:a3', 'b:b2']);
+    expect(await recent(mem, { limit: 10, roles: ['system', 'tool', 'notice'] })).toEqual([
+      'c:c-system',
+      'c:c-tool',
+      'b:b-notice',
+    ]);
+  });
+
+  it('kinds 只留这些 kind 的（没有 kind 的不留），excludeKinds 排除这些 kind 的（没有 kind 的不排除），同给时两条都要满足', async () => {
+    const mem = await seeded();
+    const roles: Message['role'][] = ['user', 'notice'];
+
+    expect(await recent(mem, { limit: 10, roles, kinds: ['cross-session-delegation'] })).toEqual(['b:b-notice']);
+    expect(await recent(mem, { limit: 10, excludeKinds: ['event-marker'] })).toEqual(['b:b1', 'a:a2', 'b:b2']);
+    expect(
+      await recent(mem, {
+        limit: 10,
+        roles,
+        kinds: ['cross-session-delegation', 'event-marker'],
+        excludeKinds: ['event-marker'],
+      }),
+    ).toEqual(['b:b-notice']);
   });
 });

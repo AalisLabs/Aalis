@@ -9,6 +9,9 @@ export default defineLocale<Source>()({
   rangeQueryLimitLabel: 'Range query limit',
   rangeQueryLimitDescription:
     'Maximum messages returned by one range query (such as context-window expansion for vector recall). Results beyond the limit are cut off silently',
+  crossSessionMaxLimitLabel: 'Cross-session query limit',
+  crossSessionMaxLimitDescription:
+    'Maximum messages a cross-session recent-messages query may return; larger requests are narrowed to this limit',
   pathUnresolvable: 'Cannot resolve the location {uri} (check the path config item): {error}',
   lineUnreadable: 'Line {line} of the message file {file} is not a JSON object with a numeric timestamp',
   metadataFileUnreadable: 'The metadata file {file} is not a JSON object',

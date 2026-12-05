@@ -94,7 +94,7 @@ deleteMessagesByTimestamps?(sessionId, timestamps): Promise<number>; // 按时�
 | `plugin-memory-sqlite` | `10` | 默认持久化，`uses: { storage }`，全量实现所有可选方法 |
 | `plugin-memory-inmemory` | `-100` | 进程内 fallback，不持久化，同样全量实现可选方法 |
 | `plugin-memory-mongodb` | `5` | MongoDB 后端 |
-| `plugin-memory-files` | `1` | 明文文件后端，`uses: { storage }`，可选方法除 `getRecentMessagesAcrossSessions` 外都实现 |
+| `plugin-memory-files` | `1` | 明文文件后端，`uses: { storage }`，可选方法都实现 |
 
 DI 按名挑选：本插件偏好 > 全局偏好 > priority > 位次（见 `docs/concepts/service-model.md`）。sqlite（10）默认高于 inmemory（-100），两者同时装载且没有偏好时选中 sqlite。
 
