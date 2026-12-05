@@ -1414,6 +1414,28 @@ describe('uninstall', () => {
     }
   });
 
+  it('卸实例的清理卡住：不等它关完，照样整理配置、回执', async () => {
+    const h = harness(['aalis', 'aalis-plugin']);
+    h.deps.unloadPlugin = vi.fn(() => new Promise<void>(() => {}));
+    const r = await createPackageManager(h.deps).uninstall('@scope/foo');
+    expect(r.ok, toSource(r.message)).toBe(true);
+    expect(h.deps.unloadPlugin).toHaveBeenCalledWith('@scope/foo');
+    expect(h.deps.cleanupConfig).toHaveBeenCalledWith(['@scope/foo'], false);
+  });
+
+  it('卸实例失败：回执照常、配置照样整理，原因记进日志', async () => {
+    const h = harness(['aalis', 'aalis-plugin']);
+    const errors: string[] = [];
+    h.deps.log = { ...h.deps.log, error: msg => void errors.push(msg) };
+    h.deps.unloadPlugin = vi.fn(async () => {
+      throw new Error('卸不下');
+    });
+    const r = await createPackageManager(h.deps).uninstall('@scope/foo');
+    expect(r.ok, toSource(r.message)).toBe(true);
+    expect(h.deps.cleanupConfig).toHaveBeenCalledWith(['@scope/foo'], false);
+    await vi.waitFor(() => expect(errors).toEqual(['卸下实例 @scope/foo 失败: 卸不下']));
+  });
+
   it('卸载按定义 name 枚举全部 instanceId（主 + name:suffix），逐个 unload，配置一次整理全部实例', async () => {
     const h = harness(['aalis', 'aalis-plugin']);
     h.deps.pluginStatus = () =>
@@ -1892,8 +1914,9 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
   });
 
   it('配置文件没写成：包照样卸掉，回执写明没写成的原因，不吞掉', async () => {
-    const { TARGET, svc, instances } = await bootReuser({ failConfigSave: true });
+    const { TARGET, app, svc, instances } = await bootReuser({ failConfigSave: true });
     const r = await svc.uninstall(TARGET);
+    await pluginsSettled(app);
     expect(instances()).toEqual([]);
     expect(toSource(r)).toEqual({
       ok: true,
@@ -2650,26 +2673,15 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
     expect(warned.join('\n')).toContain(`${ROOT}/package-lock.json`);
   });
 
-  it('卸载等卸实例时挂在本激活信号上的监听，等完即摘掉', async () => {
+  it('安装等扫描时挂在本激活信号上的监听，等完即摘掉', async () => {
     const fake = interruptibleNpm(ROOT, { npmSucceeds: true });
-    const { pm, deps, signal } = pmWith(fake);
-    expect(toSource(await settleWithin(pm.uninstall('foo')))).toMatchObject({ ok: true });
-    expect(deps.unloadPlugin).toHaveBeenCalledWith('foo');
-    expect(getEventListeners(signal, 'abort')).toEqual([]);
-  });
-
-  // 已断开的信号不会再发 abort：卸实例时信号已断，就不能再等那次卸载
-  it('npm 卸载执行完毕、卸实例时本激活已开始关闭：不等那次卸载，照常回执', async () => {
-    const fake = interruptibleNpm(ROOT, { npmSucceeds: true });
-    let abort = () => {};
-    const { pm, abort: doAbort } = pmWith(fake, {
-      unloadPlugin: async () => {
-        abort();
-        await new Promise(() => {});
-      },
+    const { pm, signal } = pmWith(fake, {
+      rescanPlugins: async () => [],
+      loaded: () => true,
+      isPluginRegistered: () => true,
     });
-    abort = doAbort;
-    expect(toSource(await settleWithin(pm.uninstall('foo')))).toMatchObject({ ok: true });
+    expect(toSource(await settleWithin(pm.install('bar')))).toMatchObject({ ok: true });
+    expect(getEventListeners(signal, 'abort')).toEqual([]);
   });
 
   it('npm 已经执行完毕之后才中止：装上就是装上了，不还原，照常回执', async () => {

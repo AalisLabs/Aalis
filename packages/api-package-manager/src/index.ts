@@ -19,7 +19,8 @@ export interface PackageManagerService {
   /** 装进根 `dependencies` + node_modules，随后 rescan 让加载器发现它；只接受插件与前端界面包 */
   install(npmPkg: string): Promise<InstallResult>;
   /**
-   * 从根 `dependencies` 摘掉并 npm uninstall，卸掉它的全部实例并清掉它们的停用标记；闸在服务层（类型 / 撤销通道 / 来源 /
+   * 从根 `dependencies` 摘掉并 npm uninstall，卸掉它的全部实例并清掉它们的停用标记。卸实例只发起、不等它们关完，返回时
+   * 它们可能还在关；闸在服务层（类型 / 撤销通道 / 来源 /
    * 服务依赖者）。配置文档没写成时包已卸掉，ok 仍为 true，message 写明原因与要手动处理的残留。插件名被宿主直接登记的插件
    * 占着（不是从这个包加载的）时只卸包，那个插件的实例与配置不动
    */

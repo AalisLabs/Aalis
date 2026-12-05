@@ -155,6 +155,15 @@ function refuse(
   }
 }
 
+/**
+ * 发起启用或停用，不等它做完。内核受理与否在调用当场定下，被拒的（不在注册表、停机中、正在卸载）立即返回 false；受理了的当场
+ * 改掉目标，返回的 Promise 等这一次激活落定或插件关完才落定，`apply` 或清理不返回时一直不落定。等这一轮的微任务走完：落定了的
+ * 交回结果，还没落定的是受理了、还在做，交回 undefined
+ */
+function initiate(action: Promise<boolean>): Promise<boolean | undefined> {
+  return Promise.race([action, new Promise<undefined>(resolve => setImmediate(() => resolve(undefined)))]);
+}
+
 /** 插件管理 + 全局配置路由用到的能力 */
 interface PluginRoutesCaps {
   restart: Pick<ServiceSelection<HostRestart>, 'use'>;
@@ -542,32 +551,32 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     }
     const doc = docOr503(res);
     if (!doc) return;
-    let success: boolean;
+    let outcome: boolean | undefined;
     try {
-      success = await pm.enable(pluginName);
+      outcome = await initiate(pm.enable(pluginName));
     } catch (err) {
       res.status(400).json({ error: textOf(err) });
       return;
     }
-    if (success) {
-      doc.setPluginEnabled(pluginName, true);
-      // 激活失败、转为 error：照样记为启用（重启时再激活），回执按实际状态说明。失败看失败说明、写进了配置文件就回 2xx，
-      // 口径同改配置
-      const after = pm.getPlugin(pluginName);
-      const failure =
-        after?.error !== undefined ? t('activateFailed', { name: pluginName, reason: reasonOf(after) }) : undefined;
-      const aside = notYetActive(pm, caps, pluginName, after?.state);
-      if (!(await saveAfterApply(doc, res, 'restart', failure ?? aside))) return;
-      res.json({
-        ok: true,
-        message:
-          failure !== undefined
-            ? textClauses([failure, t('markedEnabled')])
-            : withAside(t('enabled', { name: pluginName }), aside),
-      });
-    } else {
+    if (outcome === false) {
       refuse(pm, res, pluginName, 'enable');
+      return;
     }
+    // 受理了就记为启用，不等初始化做完：apply 不返回时这次请求照样回执，强制退出后重启它也是启用的。激活失败、转为 error：
+    // 照样记为启用（重启时再激活），回执按实际状态说明。失败看失败说明、写进了配置文件就回 2xx，口径同改配置
+    doc.setPluginEnabled(pluginName, true);
+    const after = pm.getPlugin(pluginName);
+    const failure =
+      after?.error !== undefined ? t('activateFailed', { name: pluginName, reason: reasonOf(after) }) : undefined;
+    const aside = notYetActive(pm, caps, pluginName, after?.state);
+    if (!(await saveAfterApply(doc, res, 'restart', failure ?? aside))) return;
+    res.json({
+      ok: true,
+      message:
+        failure !== undefined
+          ? textClauses([failure, t('markedEnabled')])
+          : withAside(t(outcome ? 'enabled' : 'enabling', { name: pluginName }), aside),
+    });
   });
 
   // 禁用插件
@@ -581,20 +590,21 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     }
     const doc = docOr503(res);
     if (!doc) return;
-    let success: boolean;
+    let outcome: boolean | undefined;
     try {
-      success = await pm.disable(pluginName);
+      outcome = await initiate(pm.disable(pluginName));
     } catch (err) {
       res.status(400).json({ error: textOf(err) });
       return;
     }
-    if (success) {
-      doc.setPluginEnabled(pluginName, false);
-      if (!(await saveAfterApply(doc, res, 'restart'))) return;
-      res.json({ ok: true, message: t('disabled', { name: pluginName }) });
-    } else {
+    if (outcome === false) {
       refuse(pm, res, pluginName, 'disable');
+      return;
     }
+    // 受理了就记为停用，不等清理做完：清理不返回时这次请求照样回执，强制退出后重启它也是停用的。关完之后插件列表照状态推送显示已停用
+    doc.setPluginEnabled(pluginName, false);
+    if (!(await saveAfterApply(doc, res, 'restart'))) return;
+    res.json({ ok: true, message: t(outcome ? 'disabled' : 'disabling', { name: pluginName }) });
   });
 
   // 重载：拆掉当前激活再按原配置重新激活，不写配置文件；失败的插件重载即重试

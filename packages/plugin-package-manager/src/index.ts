@@ -649,9 +649,8 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
   }
 
   /**
-   * 等 work 落定，本激活一开始关闭就不再等（work 照常往下走）；返回等没等到它落定。清理在等本操作落定（onDispose）：本插件
-   * required 的服务的提供者要等本插件关完才开始关，卸载它时不这样两边互等；rescan 等新登记的插件初始化落定，没有上限。等完摘掉
-   * 监听，不挂在长寿的信号上
+   * 等 work 落定，本激活一开始关闭就不再等（work 照常往下走）；返回等没等到它落定。清理在等本操作落定（onDispose），rescan
+   * 等新登记的插件初始化落定、没有上限，不这样本激活就关不完。等完摘掉监听，不挂在长寿的信号上
    */
   async function untilClosing(work: Promise<unknown>): Promise<boolean> {
     if (signal.aborted) return false;
@@ -1344,9 +1343,10 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
       if (!Array.isArray(snapshot)) return { ok: false, message: snapshot };
       const stopped = await npmOnTree(['uninstall', pluginName, '--no-audit', '--no-fund'], root, snapshot);
       if (stopped) return { ok: false, message: stopped };
-      // 从运行时注册表彻底移除（dispose + delete），幂等。卸的可能是本插件用到的提供者：本激活这期间开始关闭的话，
-      // 那次卸载要等本激活关完，这里不再等它
-      for (const id of instanceIds) await untilClosing(deps.unloadPlugin(id));
+      // 从运行时注册表彻底移除（dispose + delete），幂等。只发起、不等它们关完：清理不返回时照样整理配置、回执，强制退出后
+      // 重启也不留它们的停用标记；关完之后插件列表里不再有它们。回执不等它，卸下失败只能记进日志
+      for (const id of instanceIds)
+        deps.unloadPlugin(id).catch(err => log.error(`卸下实例 ${id} 失败: ${toSource(textOf(err))}`));
     } catch (err) {
       return { ok: false, message: textOf(err) };
     }
