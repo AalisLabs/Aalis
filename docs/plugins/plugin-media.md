@@ -28,7 +28,6 @@ export default definePlugin({
     memory: optional(memory),
     sessionManager,                     // 看图工具的附件判据按它认别的会话：不在时认不出，本插件停下
     attachments: optional(sessionAttachments), // 内联交来的图存成会话附件：不在时这些图落盘失败
-    authority: optional(authority),
     doctor: optional(doctor),
     contributions: optional(contributions),
     sessionFields: optional(sessionFields), // 看图方式与两个识图模型按会话读：不在时取插件配置里的值
