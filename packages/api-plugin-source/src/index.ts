@@ -8,6 +8,7 @@
  */
 
 import { defineService, type PluginDefinition } from '@aalis/core';
+import type { TextRef } from '@aalis/schema-i18n';
 
 /** {@link PluginSourceService.addDirectory} 交回的句柄 */
 export interface PluginDirectory {
@@ -43,10 +44,11 @@ export interface PluginSourceService {
   declaredProvides(name: string): string[] | undefined;
   /**
    * 名为 name 的包上一次导入没成的原因，一句给人看的话：导入时抛出的错误信息、入口没有默认导出插件定义、定义的 name 与
-   * 包名不同，或备它的登记项时出的错。上一次导入成了、或没有导入过它时为 undefined。包发现了却没加载上（`loaded(name)`
-   * 为 false）、`reload(name)` 交回 false 时问它
+   * 包名不同，或备它的登记项时出的错。宿主自己的话是文字对象，按读者的语言渲染；接住的报错带文字对象的给它，否则给 message。
+   * 上一次导入成了、或没有导入过它时为 undefined。包发现了却没加载上（`loaded(name)` 为 false）、`reload(name)` 交回 false
+   * 时问它
    */
-  loadFailure(name: string): string | undefined;
+  loadFailure(name: string): string | TextRef | undefined;
   /**
    * 重新导入名为 name 的包的代码，让它在册的各实例（主实例与 `name:suffix` 实例）换上新定义重载：配置先按新定义的 schema
    * 同步，再各自关掉这一次激活、按新定义再起，与 plugins 服务的 reload 换定义同一语义（停用着的只换不起）。只换经本来源

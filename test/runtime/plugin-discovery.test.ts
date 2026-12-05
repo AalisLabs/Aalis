@@ -17,6 +17,8 @@ import {
   type PluginDescriptor,
   type PluginLoader,
 } from '../../packages/runtime/src/plugin-discovery.js';
+import { t as runtimeText } from '../../packages/runtime/src/texts.js';
+import { resolveText, TextError, type TextRef } from '../../packages/schema-i18n/src/index.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 宿主层的插件发现：冷启动登记完等到没有正在初始化的插件才返回，热扫描只等新登记的各自落定、只报真正登记的、
@@ -925,13 +927,17 @@ describe('没加载上的原因', () => {
     };
   }
   const fine = (name: string): PluginDefinition => definePlugin({ name, apply() {} });
+  /** 原因按英文读者渲染：文字对象取英文，字符串（报错的 message）原样 */
+  const inEnglish = (reason: string | TextRef | undefined) =>
+    reason === undefined || typeof reason === 'string' ? reason : resolveText(reason, ['en']);
 
-  it('导入抛错、入口不是插件定义、定义名与包名不同、备登记项时出错：各记下原因；加载上的与没试过的没有', async () => {
+  it('导入抛错、入口不是插件定义、定义名与包名不同、备登记项时出错：各记下原因，宿主自己的话按读者的语言；加载上的与没试过的没有', async () => {
     const { app, discovery } = world({}, recording().logger);
     const source = discovery(
       scripted({
         'zz-throws': { throws: new Error('Cannot find module ./missing.js') },
         'zz-throws-text': { throws: '不是 Error 的东西' },
+        'zz-throws-localized': { throws: new TextError(runtimeText('unsafePluginId', { id: 'zz-x' })) },
         'zz-no-default': null,
         'zz-misnamed': fine('zz-other'),
         // 手写定义绕过 definePlugin 的定义期校验：实例 id 撞上危险键，文档拒取
@@ -942,9 +948,14 @@ describe('没加载上的原因', () => {
     await source.loadAll();
     expect(source.loadFailure('zz-throws')).toBe('Cannot find module ./missing.js');
     expect(source.loadFailure('zz-throws-text')).toBe('不是 Error 的东西');
-    expect(source.loadFailure('zz-no-default')).toBe('入口没有默认导出插件定义');
-    expect(source.loadFailure('zz-misnamed')).toBe('定义的 name 是 "zz-other"，与包名不同');
-    expect(source.loadFailure('constructor')).toBe('插件 id 不合法：constructor');
+    expect(inEnglish(source.loadFailure('zz-throws-localized'))).toBe('Invalid plugin id: zz-x');
+    expect(inEnglish(source.loadFailure('zz-no-default'))).toBe(
+      'the entry has no default export of a plugin definition',
+    );
+    expect(inEnglish(source.loadFailure('zz-misnamed'))).toBe(
+      'the definition is named "zz-other", which differs from the package name',
+    );
+    expect(inEnglish(source.loadFailure('constructor'))).toBe('Invalid plugin id: constructor');
     expect(app.plugins.getPlugin('zz-fine')?.state).toBe('active');
     expect(source.loadFailure('zz-fine')).toBeUndefined();
     expect(source.loadFailure('zz-never-seen')).toBeUndefined();
@@ -963,7 +974,7 @@ describe('没加载上的原因', () => {
     script['zz-still'] = null;
     expect(await source.rescan()).toEqual(['zz-fixed']);
     expect(source.loadFailure('zz-fixed')).toBeUndefined();
-    expect(source.loadFailure('zz-still')).toBe('入口没有默认导出插件定义');
+    expect(inEnglish(source.loadFailure('zz-still'))).toBe('the entry has no default export of a plugin definition');
   });
 
   it('给已登记的包换代码没换成：记下这一次的原因，在册的照旧；下一次换成了清掉', async () => {

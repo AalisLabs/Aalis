@@ -1,5 +1,5 @@
-// 本包自己的原文字典：经 WebUI 显示的拒写说明、配置文档的报错、写进配置文件的说明，以及文件称呼与
-// YAML 报错位置。
+// 本包自己的原文字典：经 WebUI 显示的拒写说明、配置文档的报错、插件包没加载上的原因（经包管理的回执显示）、写进配置文件的
+// 说明，以及文件称呼与 YAML 报错位置。
 // 后两样也用在日志（取原文）与启动时打到终端的报错（取英文），三处共用一份。其余插件加载之前与插件体系之外打到终端的话
 // 不进字典，直接写英文
 import { defineTexts } from '@aalis/schema-i18n';
@@ -25,6 +25,9 @@ const SOURCE = {
   dangling:
     '{instance} 引用的密钥不在 secrets.yaml 里：{items, list}；用 parseConfig 读配置的插件会激活失败，重新填写或在 secrets.yaml 里补上这些键',
   secretNotRemovable: '密钥 {key} 不在密钥存储里，或还被配置引用着，不能删',
+  // 插件包没加载上的原因（插件来源的 loadFailure）
+  noPluginDefinition: '入口没有默认导出插件定义',
+  definitionNameMismatch: '定义的 name 是 "{name}"，与包名不同',
   // 写进配置文件的说明（见 config-notes.ts）
   configHeader: '两行配置之间的整行注释由系统按各项的说明生成，写盘时会改写；要留话请写在行尾（键: 值  # 留言）',
   noteLabeled: '{label}：{description}',

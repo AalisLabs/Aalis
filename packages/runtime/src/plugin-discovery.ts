@@ -1,7 +1,9 @@
 import { declaredProvidesOf, type PluginSourceService } from '@aalis/api-plugin-source';
 import { type App, type Logger, lifecycle, type PluginDefinition, parseInstanceId } from '@aalis/core';
+import { type TextRef, textOf } from '@aalis/schema-i18n';
 import type { ConfigStore } from './config-store.js';
 import { describeDangling } from './secrets.js';
+import { t } from './texts.js';
 
 // ============================================================
 // plugin-discovery —— 插件发现与自动加载（宿主层）
@@ -152,9 +154,8 @@ export function createPluginDiscovery(
   const prepare = (definitions: PluginDefinition[]): PluginDefinition[] =>
     options ? options.prepare(definitions) : definitions;
 
-  /** 包名 → 上一次导入没成的原因，见插件来源契约的 `loadFailure` */
-  const failures = new Map<string, string>();
-  const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+  /** 包名 → 上一次导入没成的原因，见插件来源契约的 `loadFailure`：宿主自己的话是文字对象，接住的报错经 textOf 取 */
+  const failures = new Map<string, string | TextRef>();
 
   /**
    * 导入一个描述符的定义。交不出的都是 undefined，原因记进 `failures`：入口不是插件定义（加载器已按入口约定判定并告警）、
@@ -165,14 +166,14 @@ export function createPluginDiscovery(
     try {
       const definition =
         fresh && loader.reload ? await loader.reload(desc, loaderLog) : await loader.load(desc, loaderLog);
-      if (!definition) failures.set(desc.name, '入口没有默认导出插件定义');
+      if (!definition) failures.set(desc.name, t('noPluginDefinition'));
       else if (definition.name === desc.name) return definition;
       else {
-        failures.set(desc.name, `定义的 name 是 "${definition.name}"，与包名不同`);
+        failures.set(desc.name, t('definitionNameMismatch', { name: definition.name }));
         log.error(`插件包 "${desc.name}" 的定义 name 是 "${definition.name}"，必须与包名相同，已拒绝加载`);
       }
     } catch (err) {
-      failures.set(desc.name, reasonOf(err));
+      failures.set(desc.name, textOf(err));
       log.error(`加载插件 "${desc.name}" 失败:`, err);
     }
     return undefined;
@@ -221,7 +222,7 @@ export function createPluginDiscovery(
         loaded.push(registration(definition));
         ours.set(definition, declaredProvidesOf(imported.get(definition)?.manifest));
       } catch (err) {
-        failures.set(definition.name, reasonOf(err));
+        failures.set(definition.name, textOf(err));
         log.error(`加载插件 "${definition.name}" 失败:`, err);
       }
     }

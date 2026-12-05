@@ -150,7 +150,7 @@
 - @aalis/runtime：`PluginLoader` 加可选的 `stale(definition)`：本加载器导入出来的这份定义，来源是不是已经撤掉。发现驱动在登记、或给已登记的包换上新定义之前问一次，撤掉了的不登记、不同步它的配置（换代码时交回 false 并告警）。接着的目录摘掉之后，从它导入的定义算撤掉了：目录的 `remove()` 不必再等在途的那一遍对完，卸下已装载的就交回。
 - @aalis/plugin-plugins（新包）：把内容目录 `self:/plugins`（本地存储下是 `<数据目录>/self/plugins/`）经 `addDirectory` 接成插件来源，目录里的插件引 `@aalis/` 打头的包时与宿主共用一份，激活时对一遍，之后目录的变动静下来 300 毫秒再对一遍；关掉时撤掉这个来源，从它装载的插件随之卸下。
 - create-aalis：standard 及以上各档带上 @aalis/plugin-plugins。
-- @aalis/api-plugin-source（破坏性）：`PluginSourceService` 加必有的 `loadFailure(name)`，回名为 `name` 的包上一次导入没成的原因（导入时抛出的错误信息、入口没有默认导出插件定义、定义的 `name` 与包名不同，或备它的登记项时出的错），上一次导入成了或没有导入过时回 `undefined`。提供这个服务的宿主要补上它。@aalis/runtime：发现驱动记下这些原因，`start` 提供的 `plugin-source` 带上它；原先这些原因只写进日志。
+- @aalis/api-plugin-source（破坏性）：`PluginSourceService` 加必有的 `loadFailure(name)`，回名为 `name` 的包上一次导入没成的原因（导入时抛出的错误信息、入口没有默认导出插件定义、定义的 `name` 与包名不同，或备它的登记项时出的错），类型是 `string | TextRef`：宿主自己的话是文字对象、按读者的语言渲染，接住的报错带文字对象的给它、否则给 message；上一次导入成了或没有导入过时回 `undefined`。提供这个服务的宿主要补上它。@aalis/runtime：发现驱动记下这些原因，`start` 提供的 `plugin-source` 带上它；原先这些原因只写进日志。
 - @aalis/plugin-package-manager：装完声明为插件却没加载上时，回执写出插件来源记下的原因（如「定义的 name 是 "x"，与包名不同」、导入时的报错），原先一律是「请检查其 keywords、入口导出，以及定义的 name 是否与包名相同」，没记下原因时照旧。安装集里没有、由插件来源从别处加载的插件（如数据目录 `self/plugins` 里她写的）点卸载时回「不是装在安装集里的包……要卸下就删掉它的文件夹」，原先回读不到它的 package.json。
 
 ### 底座不用别的插件的服务

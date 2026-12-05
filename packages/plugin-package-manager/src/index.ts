@@ -345,7 +345,7 @@ export interface PackageManagerDeps {
    */
   loaded(name: string): boolean;
   /** 名为 name 的包上一次导入没成的原因（插件来源的 `loadFailure`）；宿主不提供插件来源、或没记下原因时为 undefined */
-  loadFailure(name: string): string | undefined;
+  loadFailure(name: string): string | TextRef | undefined;
   /**
    * 经插件来源的 reload 让名为 name 的包在册的各实例换上新代码，全部换上为 true；宿主不提供插件来源或不能重新导入代码时为
    * false

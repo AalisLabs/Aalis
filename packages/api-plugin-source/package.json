@@ -27,6 +27,9 @@
     "@types/node": "^22.0.0",
     "typescript": "^5.7.0"
   },
+  "dependencies": {
+    "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0"
+  },
   "peerDependencies": {
     "@aalis/core": ">=0.20.0 <1.0.0"
   },

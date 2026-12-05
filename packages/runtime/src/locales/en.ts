@@ -9,6 +9,8 @@ export default defineLocale<Source>()({
   saveRefused:
     'The {file} has external changes that have not taken effect yet; this save was refused so they are not overwritten ({path})',
   unsafePluginId: 'Invalid plugin id: {id}',
+  noPluginDefinition: 'the entry has no default export of a plugin definition',
+  definitionNameMismatch: 'the definition is named "{name}", which differs from the package name',
   notMapping: 'The config of plugin {instance} must be a mapping, not null, an array or a scalar',
   sectionNotMapping: '{at} in the config document is not a mapping (got {kind})',
   sectionNotList: '{at} in the config document is not a list (got {kind})',

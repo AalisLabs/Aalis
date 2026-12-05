@@ -1912,10 +1912,15 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       if (!svc) throw new Error('package-manager 未就绪');
 
       place('zz-pm-claimant', 'zz-pm-holder');
-      expect(toSource(await svc.install('zz-pm-claimant'))).toEqual({
+      const claimed = await svc.install('zz-pm-claimant');
+      expect(toSource(claimed)).toEqual({
         ok: false,
         message: '已装到 node_modules，但没加载上：定义的 name 是 "zz-pm-holder"，与包名不同',
       });
+      // 原因是宿主的话，随回执按读者的语言出
+      expect(isTextRef(claimed.message) && resolveText(claimed.message, ['en'])).toBe(
+        'Installed into node_modules, but it did not load: the definition is named "zz-pm-holder", which differs from the package name',
+      );
       place('zz-pm-hosted', 'zz-pm-hosted');
       expect(toSource(await svc.install('zz-pm-hosted'))).toEqual({
         ok: false,
