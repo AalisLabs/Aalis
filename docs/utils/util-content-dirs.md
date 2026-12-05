@@ -4,9 +4,9 @@
 
 ## 概述
 
-`@aalis/util-content-dirs` 给读本机内容目录的插件用：插件包里带的、项目里 `.aalis/` 下的目录不在任何存储根里，存储的读与监听够不着它们（存储的监听只认存储地址）。本包直接碰本机文件：列真实子目录、按真实路径限在根内读、跟着目录的变动重读（递归监听，挂不上时按快照比对）、限在根内删，以及按工作区列表取各项目里的目录。
+`@aalis/util-content-dirs` 给读本机内容目录的插件用：插件包里带的、项目里 `.aalis/` 下的目录不在任何存储根里，存储的读与监听够不着它们（存储的监听只认存储地址）。本包直接碰本机文件：列真实子目录、按真实路径限在根内读、跟着目录的变动重读（递归监听，挂不上时按快照比对）、限在根内删与挪，以及按工作区列表取各项目里的目录。
 
-它不经[触及](../plugins/plugin-reach.md)判定：调用方只拿它读自己交出或收到的目录；写本机文件经存储的本机文件视图（api-storage 的 `localCall`）交判定。用 `node:fs` 的理由见 [node 用法政策](../architecture/node-usage-policy.md)。
+它不经[触及](../plugins/plugin-reach.md)判定：调用方只拿它读自己交出或收到的目录，删与挪只给 owner 在管理页上亲手点的那一下（点下去本身就是批准）；模型写本机文件经存储的本机文件视图（api-storage 的 `localCall`）交判定。用 `node:fs` 的理由见 [node 用法政策](../architecture/node-usage-policy.md)。
 
 源码 `packages/util-content-dirs/src/`（`files.ts` 是直接碰文件的几样，`follow.ts` 是跟随目录）。消费者：技能注册表（plugin-skills）、用户技能（plugin-custom-skills）、用户工具（plugin-custom-tools）。
 
@@ -23,6 +23,7 @@
 | `snapshot(dir, file)` | 目录此刻的样子，给监听挂不上的调用方比对：各真实子目录名，与其下 `file` 的修改时间与大小；目录不存在时为空串，别的读错抛出 |
 | `splitFrontmatter(text)` | 拆开带 frontmatter 的文本：第一行是 `---`、往下另有一行 `---` 时，交回 `{ head, body }`（两行之间的原文与其后的正文，正文去掉开头的空行）；没有时为 `undefined` |
 | `removeWithin(root, dir)` | 删掉根下的一个文件夹连同其下：它要是真实目录（不是符号链接）、真实路径在根的真实路径之下且不是根本身，否则抛错 |
+| `moveWithin(root, dir, toRoot)` | 把根下的一个文件夹连同其下挪到另一个根下、文件夹名不变：对 `dir` 的要求同 `removeWithin`，`toRoot` 下已经有这个名字的抛错、不挪；两处不在同一个卷上时 `rename` 的 `EXDEV` 原样抛出 |
 | `followDir(dir, { file, read, apply, onError })` | 跟着目录 `dir`：先挂监听再读，变动静下来读一遍，`read` 读成的交给 `apply`，`read` 抛错时保留上一版、交给 `onError('read', err)`；读串行，读着时再来只排一次尾随。监听挂不上或出错（`onError('watch', err)`）的留在比对状态，由调用方在合适的时机调 `settle`。交回 `DirFollower`：`ready`（第一遍读完）、`reread()`（读一遍）、`settle()`（挂着监听的等读着与排着的读完；没挂上的比对一次快照，变了就读，并再试一次挂监听）、`close()`（关掉监听，之后读完的不再交出） |
 | `projectDirs(workspaces, sub)` | 各项目工作区（带 `root` 的）里的 `<root>/.aalis/<sub>`，交回 `{ dir, place }`，`place` 是场所键 `workspace:<id>` |
 

@@ -505,6 +505,39 @@ describe('目录变动', () => {
   });
 });
 
+describe('管理页的钩子', () => {
+  it('登记带文件夹：位置是真实路径，全局的不能提升；删除删掉整个文件夹、做完时登记已撤回', async () => {
+    const { specs, roots } = await start({ seed: at => void writeTool(at.global, 'zz_g', echo('zz_g')) });
+    const folder = specs.get('zz_g\u0000')?.folder;
+    expect(folder?.dir).toBe(join(realpathSync(roots.global), 'zz_g'));
+    expect(folder?.promote).toBeUndefined();
+    await folder?.remove();
+    expect(existsSync(join(roots.global, 'zz_g'))).toBe(false);
+    expect(specs.has('zz_g\u0000')).toBe(false);
+  });
+
+  it('提升：项目的挪到全局，做完时已换成处处可见的登记；全局或别的项目已有同名的报错、不挪', async () => {
+    const { specs, roots, sessions, placeOf } = await start({
+      seed: at => {
+        writeTool(at.p, 'zz_up', echo('zz_up'));
+        writeTool(at.p, 'zz_both', echo('zz_both'));
+        writeTool(at.q, 'zz_both', echo('zz_both'));
+      },
+    });
+    const p = placeOf(sessions.p);
+    await specs.get(`zz_up\u0000${p}`)?.folder?.promote?.();
+    expect(existsSync(join(roots.p, '.aalis', 'tools', 'zz_up'))).toBe(false);
+    expect(existsSync(join(roots.global, 'zz_up', 'tool.yaml'))).toBe(true);
+    expect([specs.has(`zz_up\u0000${p}`), specs.get('zz_up\u0000')?.folder?.dir]).toEqual([
+      false,
+      join(realpathSync(roots.global), 'zz_up'),
+    ]);
+    await expect(specs.get(`zz_both\u0000${p}`)?.folder?.promote?.()).rejects.toThrow('已有同名的工具 zz_both');
+    expect(existsSync(join(roots.p, '.aalis', 'tools', 'zz_both'))).toBe(true);
+    expect(existsSync(join(roots.global, 'zz_both'))).toBe(false);
+  });
+});
+
 describe('写工具的工具', () => {
   it('五个工具在「工具编写」组，声明 scoped、只限 owner、不确认', async () => {
     const { specs } = await start();

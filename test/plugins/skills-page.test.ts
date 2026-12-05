@@ -1,5 +1,5 @@
-import { existsSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, renameSync, rmSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { hashedName } from '../../packages/api-authority/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
@@ -14,10 +14,12 @@ import { removeTemp, skillSource, tempDir, writeSkill } from '../fixtures/skill-
 
 // ════════════════════════════════════════════════════════════
 // 技能的设置页：过登记门槛，表格列全部登记（露出的名字、说明、来源、附属文件），选中一行在详情里看属性与 SKILL.md 正文；
-// 来源给了删除的行才有删除，删除交给来源，删不掉（来源抛错）与技能不存在回错误而不是当成功；登记有变推 invalidate。表格、详情与
-// 动作报错按读者的语言（测试台不渲染，按语言渲染后比）。技能由来源插件交临时目录：zz-user 给删除（删本机文件夹），zz-pack 不给。
+// 来源给了删除的行才有删除，限场所、来源给了提升的行才有提升到全局，都交给来源、做完当场重读，做不成（来源抛错）与技能不存在
+// 回错误而不是当成功；登记有变推 invalidate。表格、详情与动作报错按读者的语言（测试台不渲染，按语言渲染后比）。技能由来源插件
+// 交临时目录：zz-user 给删除与提升（删、挪本机文件夹，project 为真时另交一个项目目录），zz-pack 不给。
 // ════════════════════════════════════════════════════════════
 
+const PROJECT = 'workspace:zz-p';
 const temps: string[] = [];
 let app: App;
 let pages: PageHost;
@@ -28,11 +30,24 @@ afterEach(async () => {
   removeTemp(temps);
 });
 
-/** zz-user 交的目录里有 zz-demo（带一个脚本，另有 files 给的附属文件）；fail 为真时它的删除抛 EACCES */
-async function boot({ files = {}, fail = false }: { files?: Record<string, string>; fail?: boolean } = {}) {
+/**
+ * zz-user 交的目录里有 zz-demo（带一个脚本，另有 files 给的附属文件），project 为真时另交项目 zz-p 的目录，里面有 zz-proj；
+ * fail 为真时它的删除与提升抛 EACCES
+ */
+async function boot({
+  files = {},
+  fail = false,
+  project = false,
+}: {
+  files?: Record<string, string>;
+  fail?: boolean;
+  project?: boolean;
+} = {}) {
   const user = tempDir('zz-skills-page-');
   const pack = tempDir('zz-skills-page-pack-');
-  temps.push(user, pack);
+  const proj = tempDir('zz-skills-page-proj-');
+  temps.push(user, pack, proj);
+  writeSkill(proj, 'zz-proj');
   const demo = writeSkill(
     user,
     'zz-demo',
@@ -49,16 +64,20 @@ async function boot({ files = {}, fail = false }: { files?: Record<string, strin
   await app.plugins.register(skillSource('zz-pack', { dirs: () => [{ dir: pack }] }));
   await app.plugins.register(
     skillSource('zz-user', {
-      dirs: () => [{ dir: user }],
+      dirs: () => [{ dir: user }, ...(project ? [{ dir: proj, place: PROJECT }] : [])],
       yields: true,
       async remove(dir) {
         if (fail) throw Object.assign(new Error(`EACCES: permission denied, rmdir '${dir}'`), { code: 'EACCES' });
         rmSync(dir, { recursive: true });
       },
+      async promote(dir) {
+        if (fail) throw Object.assign(new Error(`EACCES: permission denied, rename '${dir}'`), { code: 'EACCES' });
+        renameSync(dir, join(user, basename(dir)));
+      },
     }),
   );
   await app.plugins.register(skillsPlugin, {});
-  return { demo, bundled: join(pack, 'zz-bundled') };
+  return { demo, bundled: join(pack, 'zz-bundled'), proj: join(proj, 'zz-proj'), promoted: join(user, 'zz-proj') };
 }
 
 describe('技能的设置页', () => {
@@ -74,6 +93,7 @@ describe('技能的设置页', () => {
         source: 'zz-pack/skills',
         files: '脚本 0 / 引用 0 / 资源 0',
         removable: false,
+        promotable: false,
       },
       {
         dir: demo,
@@ -82,6 +102,7 @@ describe('技能的设置页', () => {
         source: 'zz-user/skills',
         files: '脚本 1 / 引用 0 / 资源 0',
         removable: true,
+        promotable: false,
       },
     ]);
     expect(toSource(await pages.data('skills', 'skill', { rowKey: demo }))).toEqual([
@@ -123,6 +144,48 @@ describe('技能的设置页', () => {
     expect(reply.status).toBe(500);
     expect(toSource((reply.body as { error: string }).error)).toContain('删除技能目录失败');
     expect(await pages.data('skills', 'skills')).toHaveLength(2);
+  });
+
+  it('提升到全局：限场所、来源给了提升的行才有，交给来源、当场重读，这一行换成处处可见的；处处可见的、来源没给的回错误', async () => {
+    const { demo, bundled, proj, promoted } = await boot({ project: true });
+    const promotable = async () =>
+      (await pages.data<Array<{ dir: string; promotable: boolean }>>('skills', 'skills')).map(row => [
+        row.dir,
+        row.promotable,
+      ]);
+    expect(await promotable()).toEqual([
+      [bundled, false],
+      [demo, false],
+      [proj, true],
+    ]);
+    expect(toSource(await pages.act('skills', 'promoteSkill', { rowKey: proj }))).toEqual({
+      status: 200,
+      body: { message: '已把技能 zz-proj 提升到全局' },
+    });
+    expect(await promotable()).toEqual([
+      [bundled, false],
+      [demo, false],
+      [promoted, false],
+    ]);
+    for (const [dir, name] of [
+      [demo, 'zz-demo'],
+      [bundled, 'zz-bundled'],
+    ]) {
+      expect(toSource(await pages.act('skills', 'promoteSkill', { rowKey: dir }))).toEqual({
+        status: 500,
+        body: { error: `技能 ${name} 不能提升：只有来自项目文件夹的技能能提升到全局` },
+      });
+    }
+  });
+
+  it('来源挪不动（抛错）：回 500 带原因，技能留在原处', async () => {
+    const { proj } = await boot({ project: true, fail: true });
+    const reply = await pages.act('skills', 'promoteSkill', { rowKey: proj });
+    expect(toSource(reply)).toEqual({
+      status: 500,
+      body: { error: `提升技能 zz-proj 失败: EACCES: permission denied, rename '${proj}'` },
+    });
+    expect((await pages.data<Array<{ dir: string }>>('skills', 'skills')).map(row => row.dir)).toContain(proj);
   });
 
   it('来源撤掉后推 invalidate，表里不再有它的技能', async () => {

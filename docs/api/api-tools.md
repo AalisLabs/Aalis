@@ -66,8 +66,11 @@ interface RegisteredTool {
   lookup?: true;                          // 只为找工具、本身不做事，见下文
   place?: string;                         // 只在场所键是它的会话里可见，见上文「同名、场所与让位」
   yields?: true;                          // 与没声明它的同名登记让位，见上文
+  folder?: { dir: string; remove(): Promise<void>; promote?(): Promise<void> }; // 登记来自本机的一个文件夹，见下文
 }
 ```
+
+`folder`：登记来自本机的一个文件夹（工具的定义与脚本在里面）时由登记方给出。`dir` 是文件夹的真实路径，工具注册表的工具页上写出它；`remove` 删掉整个文件夹，限场所的另可给 `promote`，把它挪成处处可见的。这两样由 owner 在工具页上点，不经触及判定；做完时登记已按新的样子换好（删掉的撤回，挪走的换成处处可见的一条），做不成时抛错，原因显示给 owner。`getAll()` 不交出它。挪成处处可见的之后 alias 随之变了（alias 由登记方与场所算出），各层按旧 alias 写的开关不再指它。
 
 `OperationPolicy` 与 `UNDECLARED_POLICY` 从 `@aalis/api-authority` 导入，三项的含义见 [api-authority 的「权限声明」](./api-authority.md#权限声明)。参数表里不能有 `_approval`：执行器把它留作申请参数（见下文）。
 

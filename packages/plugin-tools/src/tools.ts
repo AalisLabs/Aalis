@@ -108,7 +108,7 @@ interface Entry {
 }
 
 /** 一条登记此刻露出的样子：露出的名字，与在它可见的范围里用着原名、排在它前面的同名登记（它露出 alias 时有） */
-interface Exposure {
+export interface Exposure {
   entry: Entry;
   exposed: string;
   winner?: Entry;
@@ -201,6 +201,8 @@ export class ToolRegistry implements ToolService {
     private readonly notify: (notice: Notice) => NoticeHandle,
     /** 会话的场所键（子会话取根会话的）；取不到时为 undefined，限场所的登记在它里面一条都不出现 */
     private readonly placeOf: (sessionId: string) => string | undefined,
+    /** 登记有增减：工具页重取 */
+    private readonly changed: () => void,
   ) {
     this.logger = logger.child('tools');
     this.tasks = tasks;
@@ -253,6 +255,7 @@ export class ToolRegistry implements ToolService {
     }
     const off = this.tools.add({ name, place, yields, seat, value: entry });
     this.reviewShadows();
+    this.changed();
     this.logger.debug(`注册工具: ${name} (来自 ${contextId})`);
     // 这个登记在跑的调用随撤回一并中止（所属插件停用），不论它此刻露出的是原名还是 alias；还在过守卫的（可转后台与否）不再执行。
     // 中止原因写明撤回登记：普通调用的处理函数按它抛出时，回执就是这句话
@@ -261,6 +264,7 @@ export class ToolRegistry implements ToolService {
       this.tasks.withdraw(entry, name);
       if (off()) {
         this.reviewShadows();
+        this.changed();
         this.logger.debug(`注销工具: ${name}`);
       }
     };
@@ -416,22 +420,25 @@ export class ToolRegistry implements ToolService {
     return available ? entry : undefined;
   }
 
-  getAll(): ReturnType<ToolService['getAll']> {
+  /** 全部登记此刻露出的样子，按工具表的次序；有可转后台的登记时另带四个后台任务工具。getAll 与工具页按它列 */
+  listed(): Exposure[] {
     const all = this.exposures();
-    return [...all, ...(all.some(e => e.entry.yieldSeconds !== undefined) ? this.taskExposures() : [])].map(
-      ({ entry: { tool: t, alias }, exposed }) => ({
-        name: t.definition.function.name,
-        alias,
-        exposed,
-        ...(t.place !== undefined && { place: t.place }),
-        description: t.definition.function.description,
-        pluginName: t.pluginName,
-        policy: policyOf(t),
-        groups: t.groups,
-        display: t.display,
-        lookup: t.lookup,
-      }),
-    );
+    return [...all, ...(all.some(e => e.entry.yieldSeconds !== undefined) ? this.taskExposures() : [])];
+  }
+
+  getAll(): ReturnType<ToolService['getAll']> {
+    return this.listed().map(({ entry: { tool: t, alias }, exposed }) => ({
+      name: t.definition.function.name,
+      alias,
+      exposed,
+      ...(t.place !== undefined && { place: t.place }),
+      description: t.definition.function.description,
+      pluginName: t.pluginName,
+      policy: policyOf(t),
+      groups: t.groups,
+      display: t.display,
+      lookup: t.lookup,
+    }));
   }
 
   registerGroup(group: Omit<ToolGroupInfo, 'pluginName'>, contextId: string, seat: string): () => void {

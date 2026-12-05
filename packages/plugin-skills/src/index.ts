@@ -388,7 +388,7 @@ async function run(caps: Caps): Promise<void> {
     return seen.find(row => row.info.exposed === name) ?? seen.find(row => row.info.alias === name);
   }
 
-  // ── 技能的设置页：列全部登记、标来源，来源给了删除的才能删 ──
+  // ── 技能的设置页：列全部登记、标来源，来源给了删除的才能删，限场所、来源给了提升的才能提升到全局 ──
   const rowOf = (dir: string): Row => {
     const row = rows().find(each => each.info.dir === dir);
     if (!row) throw new TextError(t('skillMissing', { name: dir }));
@@ -419,6 +419,25 @@ async function run(caps: Caps): Promise<void> {
           return t('deleted', { name: info.exposed });
         },
       },
+      promoteSkill: {
+        label: t('promote'),
+        effect: 'write',
+        row: true,
+        async handler({ rowKey }) {
+          const { info } = rowOf(rowKey);
+          const source = sources.get(info.source);
+          if (!source?.spec.promote || info.place === undefined)
+            throw new TextError(t('notPromotable', { name: info.exposed }));
+          try {
+            await source.spec.promote(info.dir);
+          } catch (err) {
+            throw new TextError(t('promoteFailed', { name: info.exposed, error: textOf(err) }));
+          }
+          // 不等监听：挪完就重读这个来源的各个目录，这一行当场换成处处可见的
+          await Promise.all([...source.dirs.values()].map(state => state.follower.reread()));
+          return t('promoted', { name: info.exposed });
+        },
+      },
     },
     content: [
       {
@@ -432,7 +451,10 @@ async function run(caps: Caps): Promise<void> {
           { key: 'source', label: t('source') },
           { key: 'files', label: t('files') },
         ],
-        rowActions: [{ action: 'deleteSkill', visibleWhen: 'removable' }],
+        rowActions: [
+          { action: 'deleteSkill', visibleWhen: 'removable' },
+          { action: 'promoteSkill', visibleWhen: 'promotable' },
+        ],
         data: () =>
           rows().map(({ info, skill }) => ({
             dir: info.dir,
@@ -445,6 +467,7 @@ async function run(caps: Caps): Promise<void> {
               assets: skill.assets.length,
             }),
             removable: sources.get(info.source)?.spec.remove !== undefined,
+            promotable: info.place !== undefined && sources.get(info.source)?.spec.promote !== undefined,
           })),
         detail: [
           {

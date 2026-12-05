@@ -1312,6 +1312,15 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-authority：发起审批时带上 `alias`。
 - @aalis/plugin-webui-client：命令卡的细节加工具名与其他参数。
 
+### 设置里的工具页，文件夹来源的删除与提升
+
+- @aalis/api-tools：`RegisteredTool` 加可选的 `folder`（`dir`、`remove()`、限场所的另可给 `promote()`）：登记来自本机的一个文件夹时由登记方给出，管理页据此写出位置、删除与提升，`getAll()` 不交出它。
+- @aalis/api-skills：`SkillSource` 加可选的 `promote(skillDir)`：给了的来源里限场所的技能可以在设置页提升成处处可见的。
+- @aalis/util-content-dirs：新增 `moveWithin(root, dir, toRoot)`，把根下的一个文件夹挪到另一个根下（要求同 `removeWithin`，目标已在时不挪）。
+- @aalis/plugin-tools：设置里新增「工具」一节，列全部登记（含限场所的与露出 `名字_hash` 的）、来源、场所与让位给谁，详情里有位置、命令原文与参数表；交了文件夹的行能删，交了提升的行能提升到全局。
+- @aalis/plugin-skills：技能页加「提升到全局」，限场所、来源给了提升的行才有。
+- @aalis/plugin-custom-tools、@aalis/plugin-custom-skills：登记带上文件夹、来源给出提升：页面上的删除与提升交到这里，限在所在那一级的目录之下，提升前查撞名，同模型的提升工具。提升之后 alias 变了，按旧 alias 写的开关与启用不再指它。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

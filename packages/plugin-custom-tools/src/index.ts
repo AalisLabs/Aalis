@@ -3,10 +3,11 @@
 //
 // 用户工具分两级：全局是本插件的内容目录 self:/custom-tools/（数据目录的 self/custom-tools），项目是各项目工作区里的
 // .aalis/tools。每个工具一个文件夹，tool.yaml 写 name、description、parameters、command，命令要用的脚本放同一文件夹。合法的经
-// 工具注册表登记（让位，项目的限场所，分组 custom-tools）；不合法的不登记，发「需要处理」写明文件与原因。跑起来与 exec 同：经
-// prepareCommand 交判定，在沙箱里或本机起 /bin/sh -c <command>（Windows 为 cmd /c），工作目录是会话的当前目录；参数不拼进命令行，
-// 只经环境变量 ARG_<参数名> 交给命令，TOOL_DIR 是工具文件夹。每一级跟着目录读（挂不上监听的每回合开始时比对），粒度是工具
-// 文件夹：tool.yaml 没变的不重登（重登会中止在跑的调用）。「工具编写」组的五个工具写这两级，判定与写法同用户技能。
+// 工具注册表登记（让位，项目的限场所，分组 custom-tools，带上文件夹：工具页上的删除与项目的提升交到这里）；不合法的不登记，
+// 发「需要处理」写明文件与原因。跑起来与 exec 同：经 prepareCommand 交判定，在沙箱里或本机起 /bin/sh -c <command>（Windows 为
+// cmd /c），工作目录是会话的当前目录；参数不拼进命令行，只经环境变量 ARG_<参数名> 交给命令，TOOL_DIR 是工具文件夹。每一级
+// 跟着目录读（挂不上监听的每回合开始时比对），粒度是工具文件夹：tool.yaml 没变的不重登（重登会中止在跑的调用）。「工具编写」组
+// 的五个工具写这两级，判定与写法同用户技能。
 // ============================================================
 
 import { Buffer } from 'node:buffer';
@@ -29,8 +30,10 @@ import {
   isNotFound,
   listFiles,
   listFolders,
+  moveWithin,
   projectDirs,
   readWithin,
+  removeWithin,
 } from '@aalis/util-content-dirs';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { t } from './texts.js';
@@ -274,10 +277,30 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         // 工具卡与审批卡写 tool.yaml 里的命令原文：参数不拼进命令行，只经环境变量交给它，拼出来的不是真正执行的那条
         display: { kind: 'command', command: def.command, result: { exitCode: 'exitCode' } },
         ...(level.place !== undefined && { place: level.place }),
+        folder: folderOf(level, folder, def.declaration.name),
         handler: handlerOf(folder, def),
       });
       level.registered.set(folder, { text: now.text, def, off });
     }
+  }
+
+  /**
+   * 管理页上 owner 点的删除与提升（项目的才能提升）：限在这一级的目录之下删、挪，提升之前查撞名，同模型的提升工具；不经判定，点下去
+   * 本身就是批准。做完当场重读涉及的各级，返回时登记已换好
+   */
+  function folderOf(level: Level, folder: string, name: string): RegisteredTool['folder'] {
+    const remove = async () => {
+      await removeWithin(level.dir, folder);
+      await level.follower.reread();
+    };
+    if (level.place === undefined) return { dir: folder, remove };
+    const promote = async () => {
+      const clashing = clash(name, undefined, { pluginName: self, place: level.place });
+      if (clashing) throw new Error(clashText(clashing));
+      await moveWithin(level.dir, folder, globalDir);
+      await Promise.all([level.follower.reread(), global.follower.reread()]);
+    };
+    return { dir: folder, remove, promote };
   }
 
   /** 接上一级目录：跟着它读（挂不上监听的每回合开始时比对、再试挂监听） */
@@ -347,8 +370,8 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
   }
 
   type Entry = ReturnType<typeof caps.tools.use.getAll>[number];
-  /** 落到 place 这一级之后会与之撞名的登记（except 除外）：落全局的看全部同名的，落项目的看处处可见的与这个项目的 */
-  const clash = (name: string, place: string | undefined, except?: Entry) =>
+  /** 落到 place 这一级之后会与之撞名的登记（except 那一级的除外）：落全局的看全部同名的，落项目的看处处可见的与这个项目的 */
+  const clash = (name: string, place: string | undefined, except?: Pick<Entry, 'pluginName' | 'place'>) =>
     caps.tools.use
       .getAll()
       .find(

@@ -245,6 +245,12 @@ export interface RegisteredTool {
   place?: string;
   /** 与没声明它的同名登记让位：排在它们后面（见 {@link ToolService.register} 的次序） */
   yields?: true;
+  /**
+   * 登记来自本机的一个文件夹（工具的定义与脚本在里面）：dir 是它的真实路径，管理页上写出它；remove 删掉整个文件夹，限场所的另可
+   * 给 promote，把它挪成处处可见的。这两样由 owner 在管理页上点，做完时登记已按新的样子换好；做不成时抛错，原因显示给 owner。
+   * {@link ToolService.getAll} 不交出它
+   */
+  folder?: { dir: string; remove(): Promise<void>; promote?(): Promise<void> };
 }
 
 /** 执行器给可转后台的工具补的两项参数 */

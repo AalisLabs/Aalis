@@ -9,6 +9,7 @@ import { webuiServer } from '@aalis/api-webui';
 import { config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { BackgroundTasks, DEFAULT_LIMITS } from './background.js';
+import { defineToolsPage } from './pages.js';
 import { t } from './texts.js';
 import { ToolRegistry } from './tools.js';
 
@@ -81,7 +82,7 @@ export default definePlugin({
     sessionManager: optional(sessionManager),
     /** 后台任务的结束通知只有它收；缺席时不发，日志写明没送到 */
     gateway: optional(gateway),
-    /** 参数表里有保留参数、登记没生效的工具与同名工具列在「需要处理」；缺席时只记日志，它上线后补上 */
+    /** 工具页；参数表里有保留参数、登记没生效的工具与同名工具列在「需要处理」。缺席时只记日志，它上线后补上 */
     webui: optional(webuiServer),
   },
   apply(caps) {
@@ -137,10 +138,16 @@ export default definePlugin({
     // 限场所的工具按会话的场所出现；会话管理缺席时取不到场所，限场所的一条都不出现
     const placeOf = (sessionId: string) =>
       caps.sessionManager.present ? caps.sessionManager.use.placeOf(sessionId).key : undefined;
-    caps.provide.use(
-      tools,
-      new ToolRegistry(logger.use, tasks, selectionOf, notice => caps.webui.use.notify(notice), placeOf),
+    const registry = new ToolRegistry(
+      logger.use,
+      tasks,
+      selectionOf,
+      notice => caps.webui.use.notify(notice),
+      placeOf,
+      () => page.invalidate(),
     );
+    const page = defineToolsPage(caps.webui.use, registry);
+    caps.provide.use(tools, registry);
     caps.provide.use(backgroundTasks, tasks);
   },
 });

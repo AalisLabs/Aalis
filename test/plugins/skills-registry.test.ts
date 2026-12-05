@@ -562,7 +562,14 @@ describe('设置页', () => {
       ['zz-mine', 'zz-user/skills', true],
     ]);
     expect(pages?.view('skills')).toMatchObject({
-      content: [expect.objectContaining({ rowActions: [{ action: 'deleteSkill', visibleWhen: 'removable' }] })],
+      content: [
+        expect.objectContaining({
+          rowActions: [
+            { action: 'deleteSkill', visibleWhen: 'removable' },
+            { action: 'promoteSkill', visibleWhen: 'promotable' },
+          ],
+        }),
+      ],
     });
     const key = rows?.[1].dir as string;
     expect((await pages?.act('skills', 'deleteSkill', { rowKey: key }))?.status).toBe(200);

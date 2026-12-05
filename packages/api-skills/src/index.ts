@@ -29,6 +29,8 @@ export interface SkillSource {
   yields?: true;
   /** 给了的来源里的技能可以删，交技能文件夹的真实路径；删不掉时抛错。没给的只读 */
   remove?(skillDir: string): Promise<void>;
+  /** 给了的来源里限场所的技能可以提升成处处可见的，交技能文件夹的真实路径；做不成时抛错 */
+  promote?(skillDir: string): Promise<void>;
 }
 
 /** 注册表里的一个技能 */

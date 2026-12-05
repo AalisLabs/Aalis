@@ -24,6 +24,7 @@ interface SkillSource {
   dirs(): readonly SkillDir[];
   yields?: true;
   remove?(skillDir: string): Promise<void>;
+  promote?(skillDir: string): Promise<void>;
 }
 ```
 
@@ -32,6 +33,7 @@ interface SkillSource {
 - `place`：会话的场所键（子会话取根会话的场所），见 [api-session-manager](api-session-manager.md) 的 `placeOf`。
 - `yields`：与没声明它的来源里的技能同名时让位。
 - `remove`：给了的来源里的技能可以在设置页删，注册表交技能文件夹的真实路径；删不掉时抛错。没给的只读。
+- `promote`：给了的来源里限场所的技能可以在设置页提升成处处可见的，注册表交技能文件夹的真实路径；做不成时抛错。提升之后 alias 随之变了（alias 由来源与场所算出），各层按旧 alias 写的启用不再指它。
 - 随激活登记、停用撤回由贡献点的门面保证：来源插件停用时它的技能当场不再出现。
 
 插件带技能的写法（包清单的 `files` 带上 `skills`）：

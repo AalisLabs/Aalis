@@ -1,9 +1,19 @@
 import { execFileSync } from 'node:child_process';
-import { closeSync, constants, existsSync, mkdirSync, openSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   checkRelPath,
+  moveWithin,
   readWithin,
   removeWithin,
   splitFrontmatter,
@@ -12,7 +22,7 @@ import {
 import { removeTemp, tempDir } from '../fixtures/skill-dirs.js';
 import { within } from '../helpers/settling.js';
 
-// 本机内容目录的工具：相对路径校验、按真实路径限在根内读与删、拆 frontmatter、递归监听（静下才通知一次）。目录是临时目录。
+// 本机内容目录的工具：相对路径校验、按真实路径限在根内读、删与挪、拆 frontmatter、递归监听（静下才通知一次）。目录是临时目录。
 
 const temps: string[] = [];
 afterEach(() => removeTemp(temps));
@@ -73,6 +83,26 @@ describe('removeWithin', () => {
     expect([existsSync(join(root, 'b')), existsSync(root), existsSync(outside)]).toEqual([true, true, true]);
     await removeWithin(root, join(root, 'a'));
     expect(existsSync(join(root, 'a'))).toBe(false);
+  });
+});
+
+describe('moveWithin', () => {
+  it('把根下的真实文件夹挪到另一个根下、名字不变；符号链接、根本身、根外的与目标已在的抛错、不挪', async () => {
+    const root = temp();
+    const to = temp();
+    const outside = temp();
+    mkdirSync(join(root, 'a'));
+    writeFileSync(join(root, 'a', 'tool.yaml'), 'zz');
+    mkdirSync(join(root, 'b'));
+    mkdirSync(join(to, 'b'));
+    symlinkSync(join(root, 'a'), join(root, 'link'));
+    await expect(moveWithin(root, join(root, 'link'), to)).rejects.toThrow('符号链接');
+    await expect(moveWithin(root, root, to)).rejects.toThrow('不在');
+    await expect(moveWithin(root, outside, to)).rejects.toThrow('不在');
+    await expect(moveWithin(root, join(root, 'b'), to)).rejects.toThrow('已经有');
+    expect([existsSync(join(root, 'a')), existsSync(join(root, 'b')), existsSync(outside)]).toEqual([true, true, true]);
+    await moveWithin(root, join(root, 'a'), to);
+    expect([existsSync(join(root, 'a')), readFileSync(join(to, 'a', 'tool.yaml'), 'utf-8')]).toEqual([false, 'zz']);
   });
 });
 

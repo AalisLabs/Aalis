@@ -2,7 +2,7 @@
 // @aalis/plugin-custom-skills — 用户技能
 //
 // 用户技能分两级：全局是本插件的内容目录 self:/custom-skills/（数据目录的 self/custom-skills），项目是各项目工作区里的
-// .aalis/skills。两级都经 skills:source 交给技能注册表：声明让位（与插件带的技能同名时插件的露出原名），给删除（设置页用）。
+// .aalis/skills。两级都经 skills:source 交给技能注册表：声明让位（与插件带的技能同名时插件的露出原名），给删除与提升（设置页用）。
 // 「技能编写」组的六个工具写这两级：会话在项目工作区里时新建落这个项目，别的落全局；改、删、提升只认这两级里的技能。写之前
 // 经 localCall 按要写的每个文件交判定（删除与提升按整个文件夹），过了经本机文件视图写。写完不等注册表：它的监听或下一回合
 // 的比对接上。激活时建全局目录，项目里的 .aalis/ 只在写技能时随之建出。
@@ -20,6 +20,7 @@ import { type BoundOf, definePlugin, optional } from '@aalis/core';
 import {
   checkRelPath,
   isNotFound,
+  moveWithin,
   projectDirs,
   readWithin,
   removeWithin,
@@ -107,6 +108,15 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       const root = info && levelDir(info.place);
       if (!root) throw new Error(`${skillDir} 不是用户技能`);
       await removeWithin(root, skillDir);
+    },
+    async promote(skillDir) {
+      // 同 skill_promote：全局或任何项目已有同名的不挪；挪限在所在项目那一级的目录之下
+      const info = caps.skills.use.list().find(each => each.dir === skillDir);
+      const root = info?.place === undefined ? undefined : levelDir(info.place);
+      if (!info || !root) throw new Error(`${skillDir} 不是项目里的用户技能`);
+      const clashing = clash(info.name, undefined, info);
+      if (clashing) throw new Error(clashText(clashing));
+      await moveWithin(root, skillDir, globalDir);
     },
   };
   caps.contributions.use.contribute('skills:source', source);

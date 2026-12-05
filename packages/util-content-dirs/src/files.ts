@@ -1,9 +1,9 @@
-// 直接碰本机文件的几样：列真实子目录、按真实路径限在根内读、递归监听、快照、限在根内删，以及按工作区列表取各项目里的目录
+// 直接碰本机文件的几样：列真实子目录、按真实路径限在根内读、递归监听、快照、限在根内删与挪，以及按工作区列表取各项目里的目录
 
 // biome-ignore lint/style/noRestrictedImports: 内容目录在插件包里与项目里，不在存储根里；监听要递归，存储的监听只认存储地址
 import { watch } from 'node:fs';
-// biome-ignore lint/style/noRestrictedImports: 列、读、取真实路径与删的内容目录在插件包里与项目里，不在存储根里
-import { lstat, readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
+// biome-ignore lint/style/noRestrictedImports: 列、读、取真实路径、删与挪的内容目录在插件包里与项目里，不在存储根里
+import { lstat, readdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
 
 /** 错误码是 ENOENT（不存在）的错误 */
@@ -135,13 +135,36 @@ export function splitFrontmatter(text: string): { head: string; body: string } |
   };
 }
 
-/** 删掉根下的一个文件夹连同其下：它要是真实目录（不是符号链接）、真实路径在根的真实路径之下且不是根本身 */
-export async function removeWithin(root: string, dir: string): Promise<void> {
+/** 根下的一个文件夹的真实路径：它要是真实目录（不是符号链接）、真实路径在根的真实路径之下且不是根本身，不然抛错 */
+async function folderWithin(root: string, dir: string): Promise<string> {
   const base = await realpath(root);
   if ((await lstat(dir)).isSymbolicLink()) throw new Error(`${dir} 是符号链接`);
   const real = await realpath(dir);
   if (real === base || !inside(base, real)) throw new Error(`${dir} 不在 ${base} 之下`);
-  await rm(real, { recursive: true });
+  return real;
+}
+
+/** 删掉根下的一个文件夹连同其下（要求同 {@link moveWithin}） */
+export async function removeWithin(root: string, dir: string): Promise<void> {
+  await rm(await folderWithin(root, dir), { recursive: true });
+}
+
+/**
+ * 把根下的一个文件夹连同其下挪到另一个根下、文件夹名不变：它要是真实目录（不是符号链接）、真实路径在根的真实路径之下且不是根
+ * 本身，另一个根下已经有这个名字的不挪。两处不在同一个卷上时 rename 的 EXDEV 原样抛出
+ */
+export async function moveWithin(root: string, dir: string, toRoot: string): Promise<void> {
+  const real = await folderWithin(root, dir);
+  const to = join(toRoot, basename(real));
+  const taken = await lstat(to).then(
+    () => true,
+    (err: unknown) => {
+      if (isNotFound(err)) return false;
+      throw err;
+    },
+  );
+  if (taken) throw new Error(`${toRoot} 下已经有 ${basename(real)}`);
+  await rename(real, to);
 }
 
 /** 各项目工作区（带目录的工作区）里的 `.aalis/<sub>`，场所键是 `workspace:<id>` */

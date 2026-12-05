@@ -382,6 +382,28 @@ describe('交给注册表的来源', () => {
   });
 });
 
+describe('交给注册表的来源：提升', () => {
+  it('项目的技能挪到全局；全局或别的项目已有同名的报错、不挪；全局的与别的来源的报错', async () => {
+    const { roots, source, skills, sessions } = await start(at => {
+      writeSkill(at.p, 'zz-up');
+      writeSkill(at.p, 'zz-both');
+      writeSkill(at.q, 'zz-both');
+      writeSkill(at.global, 'zz-g');
+    });
+    const project = join(realpathSync(roots.p), '.aalis', 'skills');
+    await source()?.promote?.(join(project, 'zz-up'));
+    expect([existsSync(join(project, 'zz-up')), existsSync(join(roots.global, 'zz-up', 'SKILL.md'))]).toEqual([
+      false,
+      true,
+    ]);
+    await expect(source()?.promote?.(join(project, 'zz-both'))).rejects.toThrow('已有同名的技能 zz-both');
+    expect([existsSync(join(project, 'zz-both')), existsSync(join(roots.global, 'zz-both'))]).toEqual([true, false]);
+    await expect(source()?.promote?.(join(realpathSync(roots.global), 'zz-g'))).rejects.toThrow('不是项目里的用户技能');
+    const pkg = skills.find('zz-pkg', sessions.plain)?.dir ?? '';
+    await expect(source()?.promote?.(pkg)).rejects.toThrow('不是项目里的用户技能');
+  });
+});
+
 describe('不建 .aalis', () => {
   it('激活、扫描与每回合比对都不在项目里建 .aalis', async () => {
     const { roots, sessions, turn: again, skills } = await start();

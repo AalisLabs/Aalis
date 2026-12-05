@@ -175,9 +175,10 @@ describe('计划任务页的登记', () => {
 
   it('停用后页面撤回', async () => {
     await withScheduler(async ({ app, pages }) => {
-      expect(pages.pages().map(page => page.key)).toEqual(['scheduler']);
+      const own = () => pages.pages().filter(page => page.instance === schedulerPlugin.name);
+      expect(own().map(page => page.key)).toEqual(['scheduler']);
       await app.plugins.unload(schedulerPlugin.name);
-      expect(pages.pages()).toEqual([]);
+      expect(own()).toEqual([]);
     });
   });
 });
@@ -511,7 +512,10 @@ describe('激活中的页面', () => {
         jobs: [{ name: 'static', interval: 60, sessionId: 'internal', platform: 'internal', content: 'x' }],
       });
       await started;
-      expect(pages.pages(), '页面在它用到的调度表就绪前登记，取数与动作会撞上未初始化的服务').toEqual([]);
+      expect(
+        pages.pages().filter(page => page.instance === schedulerPlugin.name),
+        '页面在它用到的调度表就绪前登记，取数与动作会撞上未初始化的服务',
+      ).toEqual([]);
       release();
       await registering;
       const rows = await pages.data<Array<{ name: string }>>('scheduler', 'jobs');

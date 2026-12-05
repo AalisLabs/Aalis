@@ -1,6 +1,6 @@
 // 本插件自己的原文字典：显示名与后台任务的配置项，宿主写的后台任务中断原因与结束通知给人看的那句，按会话字段「工具分组」的
 // 称呼、说明、没设时的含义与此刻实际在用的值的称呼，「单个工具的开关」的称呼、说明与取值不对时的原因，登记没生效与同名工具的
-// 「需要处理」
+// 「需要处理」，工具页的文字、动作回执与报错
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -33,6 +33,28 @@ const SOURCE = {
   shadowedTitle: '工具 {name} 重名',
   shadowedDetail:
     '{plugin} 登记的工具 {name}{place, select, none {} other {（只在 {place} 的会话里）}}与 {winner} 登记的同名、排在它后面，给模型的名字是 {exposed}。改掉其中一个的名字，或停用其中一个',
+  tools: '工具',
+  noTools: '还没有工具',
+  name: '名称',
+  alias: '只指它的写法',
+  description: '说明',
+  source: '来源',
+  place: '场所',
+  yieldsTo: '让位给',
+  groups: '分组',
+  location: '位置',
+  command: '命令',
+  params: '参数',
+  delete: '删除',
+  deleteConfirm: '删除这个工具的整个文件夹（含脚本）？',
+  promote: '提升到全局',
+  toolMissing: '工具 {name} 不存在',
+  readOnly: '工具 {name} 来自 {source}，只读',
+  notPromotable: '工具 {name} 不能提升：只有来自项目文件夹的工具能提升到全局',
+  deleted: '已删除工具 {name}',
+  deleteFailed: '删除工具文件夹失败 {path}: {error}',
+  promoted: '已把工具 {name} 提升到全局',
+  promoteFailed: '提升工具 {name} 失败: {error}',
 } as const;
 export type Source = typeof SOURCE;
 

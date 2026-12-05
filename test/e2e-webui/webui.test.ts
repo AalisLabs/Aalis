@@ -1512,7 +1512,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     expect(problems).toEqual([]);
   }, 60_000);
 
-  it('设置（最少插件组合）：目录是会话默认、权限、外观、系统；会话默认先选层（全局、webui 平台档与默认工作区，宽屏左右并排、手机两屏），全局层的行正是登记着的设置项，假模型不声明档位、「深度思考」写明当前模型不能调；外观只有内置 8 个主题，会话面板标签里没有插件标签；权限从目录与地址都能进、刷新后仍在', async () => {
+  it('设置（最少插件组合）：目录是会话默认、权限、工具、外观、系统；会话默认先选层（全局、webui 平台档与默认工作区，宽屏左右并排、手机两屏），全局层的行正是登记着的设置项，假模型不声明档位、「深度思考」写明当前模型不能调；外观只有内置 8 个主题，会话面板标签里没有插件标签；权限从目录与地址都能进、刷新后仍在', async () => {
     const stack = await startStack();
     const { page, problems } = await openPage(stack, viewport);
     const directory = 'nav[aria-label="设置"]';
@@ -1527,6 +1527,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     expect(await page.$$eval(`${directory} a`, links => links.map(link => link.textContent))).toEqual([
       '会话默认',
       '权限',
+      '工具',
       '外观',
       '系统',
     ]);

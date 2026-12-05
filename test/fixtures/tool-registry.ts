@@ -26,5 +26,5 @@ export function makeToolRegistry(
     signal: new AbortController().signal,
     gateway: { present: true },
   });
-  return new ToolRegistry(logger, tasks, selectionOf, notify, placeOf);
+  return new ToolRegistry(logger, tasks, selectionOf, notify, placeOf, () => {});
 }

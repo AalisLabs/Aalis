@@ -1,4 +1,4 @@
-// 本插件自己的原文字典：显示名、配置项，技能页的文字、列表、动作回执与报错（只读的来源、删不掉技能目录），工具分组名与概述，
+// 本插件自己的原文字典：显示名、配置项，技能页的文字、列表、动作回执与报错（只读的来源、删不掉技能目录、不能提升与提升失败），工具分组名与概述，
 // 按会话字段「启用的技能」的称呼、说明，与它的可选项来源里的「全部技能」与各项的说明，/skills 指令与它两个参数的说明、回复
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
@@ -22,6 +22,10 @@ const SOURCE = {
   readOnly: '技能 {name} 来自 {source}，只读',
   deleted: '已删除技能 {name}',
   deleteDirFailed: '删除技能目录失败 {path}: {error}',
+  promote: '提升到全局',
+  notPromotable: '技能 {name} 不能提升：只有来自项目文件夹的技能能提升到全局',
+  promoted: '已把技能 {name} 提升到全局',
+  promoteFailed: '提升技能 {name} 失败: {error}',
   noSkills: '还没有技能',
   name: '名称',
   description: '描述',
