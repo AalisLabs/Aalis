@@ -1779,20 +1779,24 @@ async function run(caps: Caps): Promise<void> {
   // 模型调用的 token 按会话累加：对话、摘要、识图、转写的调用都带会话 id
   events.use.on('llm:usage', usage => manager.recordUsage(usage));
 
-  // 自动标题：只给带创建来源的根会话（WebUI 新建的、终端建的）生成，在首条消息时生成、不等回复；IM 房间不生成，
-  // owner 从 WebUI 往房间插话也不拿来给房间起名。异步生成，不阻塞消息处理；直接传入这条消息，不依赖历史
+  // 自动标题：只给带创建来源的根会话（WebUI 新建的、终端建的）生成，在第一轮开始时按这一轮的第一条输入生成、不等回复：指令在
+  // 网关的指令相位就处理掉了、不开轮，不拿来起标题，等第一条交给她的话。IM 房间不生成，owner 从 WebUI 往房间插话也不拿来给
+  // 房间起名。异步生成，不阻塞这一轮；直接传入这条输入，不依赖历史。钩子的输入可以为空，没有输入的一轮不起标题
   /** 在途的标题生成，按会话 id：同一会话同时只生成一份；清理时先等它们落定再落盘 */
   const titling = new Map<string, Promise<unknown>>();
-  events.use.on('inbound:message', (msg: IncomingMessage) => {
-    const { sessionId } = msg;
+  hooks.use.middleware('agent:turn:before', async (data, next) => {
+    const { sessionId } = data;
+    const first = data.inputs[0];
     const session = manager.getSession(sessionId);
-    if (!session?.createdFrom || session.title || titling.has(sessionId)) return;
-    logger.use.info(`开始生成会话标题: ${sessionId}`);
-    const work = manager
-      .generateTitle(sessionId, msg.content)
-      .catch(err => logger.use.warn('标题生成失败:', err))
-      .finally(() => titling.delete(sessionId));
-    titling.set(sessionId, work);
+    if (first && session?.createdFrom && !session.title && !titling.has(sessionId)) {
+      logger.use.info(`开始生成会话标题: ${sessionId}`);
+      const work = manager
+        .generateTitle(sessionId, first.message.content)
+        .catch(err => logger.use.warn('标题生成失败:', err))
+        .finally(() => titling.delete(sessionId));
+      titling.set(sessionId, work);
+    }
+    await next();
   });
   // 停用、重载、卸载与停机都走这里：先等在途的标题生成落定（信号在开始关时已断，模型调用停在当前这一步），再收口仍为
   // active 的会话、整批落盘，生成好的标题随这次落盘写下。memory 是 required，它的提供者等本插件关完才开始关

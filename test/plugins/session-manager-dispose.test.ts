@@ -1,6 +1,6 @@
 import { LogHub, provide, services } from '@aalis/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { events } from '../../packages/api-events/src/index.js';
+import { hooks } from '../../packages/api-hooks/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
@@ -31,7 +31,7 @@ async function boot() {
   const { app } = hostedApp({ logLevel: 'error' }, { logHub: new LogHub() });
   apps.push(app);
   await registerHubs(app);
-  const host = app.bind({ provide, events, sessionManager, services });
+  const host = app.bind({ provide, hooks, sessionManager, services });
   const store = fakeMemory();
   const order: string[] = [];
   const commit = store.commitMetadata;
@@ -56,11 +56,9 @@ async function boot() {
   // 实例本身（不经句柄）：停用时还在途的调用就是这样落到已关闭的实例上的
   const instance = host.services.use.get(sessionManager);
   const session = await sm.createSession({ name: '<新会话>' }, { createdFrom: 'webui' });
-  await host.events.use.emit('inbound:message', {
-    content: '帮我算下装修预算',
-    sessionId: session.id,
-    platform: 'webui',
-  });
+  // 第一轮开始时起标题
+  const message = { content: '帮我算下装修预算', sessionId: session.id, platform: 'webui' };
+  await host.hooks.use.run('agent:turn:before', { turnId: 't1', sessionId: session.id, inputs: [{ message }] });
   // 停用：时钟走到模型回复之后，落定时记下，再走过一个落盘间隔
   const disable = async () => {
     const disabled = accepted(app.plugins.disable(sessionManagerPlugin.name)).then(() => {

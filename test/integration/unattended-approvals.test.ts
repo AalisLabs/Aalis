@@ -102,8 +102,8 @@ describe('无人值守的多步任务', () => {
     });
     const replies: string[] = [];
     host.events.use.on('outbound:message', msg => void replies.push(msg.content));
-    // owner 自己的会话：WebUI 建的
-    const { id: mine } = await host.sessionManager.use.createSession({}, { createdFrom: 'webui' });
+    // owner 自己的会话：WebUI 建的；带上标题，第一轮不再另起标题，模型的应答只给这一轮
+    const { id: mine } = await host.sessionManager.use.createSession({ title: '部署' }, { createdFrom: 'webui' });
 
     await host.agent.use.handleMessage({
       content: '把服务部署上线，再记一下步骤',
