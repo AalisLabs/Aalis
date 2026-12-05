@@ -23,6 +23,8 @@ export default defineLocale<Source>()({
   clipped: '{head}…({count, plural, one {# character} other {# characters}} omitted)…{tail}',
   howToAnswer:
     'Anyone who can approve may quote this message and reply “approve”, or “deny” followed by a reason; the person who asked can reply “deny” to withdraw it. It expires if there is no answer within {minutes, plural, one {# minute} other {# minutes}}.',
+  howToAnswerSeveral:
+    'Anyone who can approve may quote this message and reply “approve”, or “deny” followed by a reason. It expires if there is no answer within {minutes, plural, one {# minute} other {# minutes}}.',
   answerElsewhere: 'This approval cannot be answered here; handle it in the WebUI or the terminal.',
   alreadySettled: 'This approval has already been handled.',
   answerRefused: 'The answer did not take effect: {reason}',

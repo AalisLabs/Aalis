@@ -845,6 +845,20 @@ describe('聊天窗口与时限', () => {
     expect(message.content).toContain('；1 分钟内不回按过期');
   });
 
+  it('墙钟往回拨了半分钟、到期时刻还剩一分半：接上时补推的末行写 2 分钟，不足一分钟的部分也按一分钟', async () => {
+    const s = await setup();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    const other = s.elsewhere();
+    other.presence(true);
+    await s.toggle(CHAT_APPROVAL, false);
+    s.call();
+    await vi.waitFor(() => expect(other.got).toHaveLength(1));
+    vi.setSystemTime(Date.now() - MINUTE / 2);
+    await s.toggle(CHAT_APPROVAL, true);
+    const { message } = await s.requested();
+    expect(message.content).toContain('；2 分钟内不回按过期');
+  });
+
   it('墙钟已过到期时刻、等待的计时器还没到：接上时补推的末行写 1 分钟，不写负数', async () => {
     const s = await setup();
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
@@ -1040,6 +1054,16 @@ describe('1 级以上的人能批的审批（群里）', () => {
     s.ask(GROUP, undefined, [L0, L1]);
     const { message } = await s.posted();
     expect(message.content.split('\n')[1]).toBe('谁要的：这一轮有几个人说话');
+  });
+
+  it('几个人的话同在的一轮发起的：末行不写要的人能撤掉它，这一轮没有能撤的人', async () => {
+    const s = await setup();
+    await s.say('我在', inGroup(L1));
+    s.ask(GROUP, undefined, [L0, L1]);
+    const { message } = await s.posted();
+    expect(message.content.split('\n').at(-1)).toBe(
+      '能批的人引用这条消息回复「同意」，或「拒绝」加原因；1 分钟内不回按过期。',
+    );
   });
 
   it('群里谁都没说过话也照样发进群：1 级群友引用它回「同意」，审批批准，批的人是他；这条回复不交给 agent', async () => {

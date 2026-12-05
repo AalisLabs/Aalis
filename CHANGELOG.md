@@ -1518,6 +1518,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-media：`update_image_description` 在记忆服务不在时回「记忆服务不可用」，原先是「记忆服务不可用或不支持内容更新」。
 - @aalis/plugin-memory-vector：启动日志去掉「范围查询=可用/不可用」，不再有「当前 memory 后端不支持范围查询，contextExpand 将退化为仅命中本身」的 warn；不补收的 warn 只剩「向量存储不支持按条件删除」一种原因。
 
+### 几个人的一轮发起的审批消息不写撤回
+
+- @aalis/plugin-chat-approval：几个人的话同在的一轮发起的审批消息，末行去掉「要的人回复「拒绝」可以撤掉它」（英文同改），只写能批的人怎么回与几分钟内过期。这一轮没有能撤掉它的人，原先照写这一句，说过话的人照着回「拒绝」只得到「应答没有生效」。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：
