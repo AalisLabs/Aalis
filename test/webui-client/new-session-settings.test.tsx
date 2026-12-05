@@ -1,0 +1,287 @@
+// @vitest-environment jsdom
+import { fireEvent, screen, within } from '@testing-library/react';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SessionMethodParams, SettingRow } from '../../packages/api-session-protocol/src/index.js';
+import { stubPlatform, stubViewport } from '../helpers/browser.js';
+import { FakeWebSocket } from '../helpers/fake-websocket.js';
+import {
+  choose,
+  type Harness,
+  HOME_WORKSPACE,
+  INIT,
+  installDialog,
+  LAYER_ORDER,
+  lists,
+  main,
+  placeIn,
+  renderApp,
+  requests,
+  server,
+  summary,
+  workspace,
+} from './harness.js';
+import { row } from './items.js';
+
+// ════════════════════════════════════════════════════════════
+// 新会话页的设置：会话还没建，输入框旁的快捷切换与右栏唯一的「设置」标签取这条连接在要建的工作区里新建的会话的各行
+// （session/config/layer/get 带 newSession）。改动只记在页面上、按工作区分开（换了工作区就清掉），不写设置；发第一条消息时
+// 先建会话，把改过的几项写进新会话这一层，再发消息。写不进去时消息不发，原因写在输入框下面，改过的值留着；再发用同一个
+// 会话，只补写与上次写进去的不同的（恢复了继承的写 null）
+// ════════════════════════════════════════════════════════════
+
+let app: Harness | undefined;
+let restoreDialog: () => void;
+
+beforeAll(() => {
+  restoreDialog = installDialog();
+});
+afterAll(() => restoreDialog());
+
+beforeEach(() => {
+  FakeWebSocket.install();
+  stubPlatform('MacIntel');
+  stubViewport(1440);
+});
+
+afterEach(() => {
+  app?.close();
+  app = undefined;
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  localStorage.clear();
+});
+
+const MODELS = {
+  providers: [
+    { model: 'alpha', provider: '服务甲', contextId: '@aalis/llm-a', capabilities: ['chat'] },
+    { model: 'beta', provider: '服务甲', contextId: '@aalis/llm-a', capabilities: ['chat'] },
+  ],
+};
+const BETA = { provider: '@aalis/llm-a', model: 'beta' };
+
+/** 新建的会话会继承的各行：模型出自平台档，人设出自工作区场所，纯文字落在作者默认 */
+const rowsIn = (persona: string): SettingRow[] => [
+  row('llm', {
+    field: { type: 'llm-ref', label: '模型' },
+    prominence: 'composer',
+    effective: { provider: '@aalis/llm-a', model: 'alpha' },
+    source: 'platform',
+  }),
+  row('persona', { field: { type: 'string', label: '人设' }, effective: persona, source: 'place' }),
+  row('note', { field: { type: 'string', label: '备注' }, prominence: 'composer' }),
+  row('plain', {
+    field: { type: 'boolean', label: '纯文字', default: false },
+    prominence: 'advanced',
+    effective: false,
+    source: 'default',
+  }),
+];
+
+const PROJECT = workspace('proj');
+
+function handlers(overrides: Record<string, (params: never) => unknown> = {}) {
+  return {
+    'sessions/list': lists(() => [], [], [HOME_WORKSPACE, PROJECT]),
+    'session/config/layers': () => ({
+      layers: [
+        { layer: { scope: 'place' as const, key: HOME_WORKSPACE.key }, label: '默认工作区' },
+        { layer: { scope: 'place' as const, key: PROJECT.key }, label: '工作区「proj」' },
+      ],
+      order: LAYER_ORDER,
+    }),
+    'session/config/layer/get': ({ layer }: SessionMethodParams<'session/config/layer/get'>) => ({
+      items: rowsIn(layer.scope === 'place' && layer.key === PROJECT.key ? '<项目人设>' : '<工作区人设>'),
+      platform: 'webui',
+    }),
+    'session/create': ({ workspace: key }: { workspace?: string }) => ({
+      session: summary('fresh', { place: placeIn(key === PROJECT.key ? PROJECT : HOME_WORKSPACE) }),
+    }),
+    'session/config/update': () => ({ items: [] }),
+    'turn/send': () => ({}),
+    ...overrides,
+  };
+}
+
+const input = () => main().getByRole('textbox', { name: '消息' }) as HTMLTextAreaElement;
+const model = () => main().getByRole('combobox', { name: '模型' });
+const panel = () => within(screen.getByRole('complementary', { name: '会话面板' }));
+const sendText = (text: string) => {
+  fireEvent.change(input(), { target: { value: text } });
+  fireEvent.keyDown(input(), { key: 'Enter', keyCode: 13 });
+};
+/** 建会话、写设置与发消息的请求，按发出的先后 */
+const writes = () =>
+  server()
+    .frames.filter(f => ['session/create', 'session/config/update', 'turn/send'].includes(f.method ?? ''))
+    .map(f => [f.method, f.params]);
+
+describe('新会话页的设置', () => {
+  it('取在要建的工作区里新建的会话的各行：输入框旁是 composer 档的快捷切换，右栏只有「设置」一个标签，列全部项并写来源', async () => {
+    app = await renderApp('/', handlers(), { '/api/models/llm': MODELS });
+    await vi.waitFor(() => expect(model().textContent).toBe('alpha'));
+    expect(requests('session/config/layer/get')).toEqual([
+      { layer: { scope: 'place', key: HOME_WORKSPACE.key }, newSession: true },
+    ]);
+    expect(
+      panel()
+        .getAllByRole('tab')
+        .map(tab => tab.textContent),
+    ).toEqual(['设置']);
+    expect(panel().getByText('改动先记在这一页，发第一条消息时写进新会话')).toBeTruthy();
+    expect(panel().queryByText(/改到/)).toBeNull();
+    const persona = within(await panel().findByRole('group', { name: '人设' }));
+    expect(persona.getByText('<工作区人设>')).toBeTruthy();
+    expect(persona.getByText('来自：默认工作区（场所）')).toBeTruthy();
+    expect(within(panel().getByRole('group', { name: '模型' })).getByText('来自：平台档「webui」')).toBeTruthy();
+    fireEvent.click(panel().getByRole('button', { name: '高级' }));
+    expect(panel().getByRole('group', { name: '纯文字' })).toBeTruthy();
+
+    // 头部的「会话面板」收起右栏；快捷切换里不能就地选的项点了把它展开
+    const shell = document.querySelector('.shell') as HTMLElement;
+    fireEvent.click(main().getByRole('button', { name: '会话面板' }));
+    expect(shell.dataset.right).toBe('collapsed');
+    fireEvent.click(main().getByRole('button', { name: '备注' }));
+    expect(shell.dataset.right).toBeUndefined();
+  });
+
+  it('改动只记在页面上，不写设置，按改过的显示、可以恢复继承；发第一条消息时先建会话，把改过的几项写进新会话这一层，再发消息', async () => {
+    app = await renderApp('/', handlers(), { '/api/models/llm': MODELS });
+    await vi.waitFor(() => expect(model().textContent).toBe('alpha'));
+    choose(model(), 'beta');
+    fireEvent.click(panel().getByRole('button', { name: '高级' }));
+    const group = panel().getByRole('group', { name: '纯文字' });
+    const plain = within(group);
+    fireEvent.click(plain.getByRole('switch', { name: '纯文字' }));
+    fireEvent.click(await plain.findByRole('button', { name: '恢复继承' }));
+    await vi.waitFor(() => expect(group.getAttribute('aria-busy')).toBeNull());
+    expect(plain.queryByRole('button', { name: '恢复继承' })).toBeNull();
+    fireEvent.click(plain.getByRole('switch', { name: '纯文字' }));
+    await plain.findByRole('button', { name: '恢复继承' });
+    expect(model().textContent).toBe('beta');
+    expect(requests('session/config/update')).toEqual([]);
+    expect(requests('session/config/layer/update')).toEqual([]);
+
+    sendText('开始吧');
+    await vi.waitFor(() => expect(app?.where()).toBe('/s/fresh'));
+    expect(writes()).toEqual([
+      ['session/create', {}],
+      ['session/config/update', { sessionId: 'fresh', plugin: '@aalis/demo', key: 'llm', value: BETA }],
+      ['session/config/update', { sessionId: 'fresh', plugin: '@aalis/demo', key: 'plain', value: true }],
+      ['turn/send', { sessionId: 'fresh', content: '开始吧', attachments: [] }],
+    ]);
+  });
+
+  it('改过的按工作区分开：同一页里换了要建的工作区（换查询串）就清掉，换回来也不在', async () => {
+    const at = (key: string) => `/?${new URLSearchParams({ workspace: key })}`;
+    app = await renderApp([at(HOME_WORKSPACE.key), at(PROJECT.key)], handlers(), { '/api/models/llm': MODELS });
+    await panel().findByText('<项目人设>');
+    await vi.waitFor(() => expect(model().textContent).toBe('alpha'));
+    choose(model(), 'beta');
+    app.back();
+    await panel().findByText('<工作区人设>');
+    expect(model().textContent).toBe('alpha');
+    choose(model(), 'beta');
+    app.forward();
+    await panel().findByText('<项目人设>');
+    expect(model().textContent).toBe('alpha');
+    sendText('开始吧');
+    await vi.waitFor(() => expect(app?.where()).toBe('/s/fresh'));
+    expect(requests('session/config/update')).toEqual([]);
+  });
+
+  it('写不进新会话：消息不发，输入框下写明哪一项没写进与原因，改过的值与打的字都留着', async () => {
+    app = await renderApp(
+      '/',
+      handlers({
+        'session/config/update': () => {
+          throw new Error('不认识的模型');
+        },
+      }),
+      { '/api/models/llm': MODELS },
+    );
+    await vi.waitFor(() => expect(model().textContent).toBe('alpha'));
+    choose(model(), 'beta');
+    sendText('开始吧');
+    const alert = await main().findByRole('alert');
+    expect(alert.textContent).toBe('模型没写进新会话，消息没发出：不认识的模型');
+    expect(requests('turn/send')).toEqual([]);
+    expect(app.where()).toBe('/');
+    expect(model().textContent).toBe('beta');
+    expect(input().value).toBe('开始吧');
+  });
+
+  it('消息没发出去时再发：用同一个会话，只补写与上次写进去的不同的，恢复了继承的写 null，写过的不再写', async () => {
+    let refusals = 2;
+    app = await renderApp(
+      '/',
+      handlers({
+        'turn/send': () => {
+          if (refusals-- > 0) throw new Error('网关没收下');
+          return {};
+        },
+      }),
+      { '/api/models/llm': MODELS },
+    );
+    await vi.waitFor(() => expect(model().textContent).toBe('alpha'));
+    choose(model(), 'beta');
+    fireEvent.click(panel().getByRole('button', { name: '高级' }));
+    const plain = within(panel().getByRole('group', { name: '纯文字' }));
+    fireEvent.click(plain.getByRole('switch', { name: '纯文字' }));
+    sendText('开始吧');
+    await main().findByRole('alert');
+    fireEvent.click(await plain.findByRole('button', { name: '恢复继承' }));
+    await vi.waitFor(() => expect(plain.queryByRole('button', { name: '恢复继承' })).toBeNull());
+    fireEvent.keyDown(input(), { key: 'Enter', keyCode: 13 });
+    await vi.waitFor(() => expect(requests('turn/send')).toHaveLength(2));
+    const button = main().getByRole('button', { name: '发送' });
+    await vi.waitFor(() => expect(button.getAttribute('aria-busy')).toBeNull());
+    fireEvent.keyDown(input(), { key: 'Enter', keyCode: 13 });
+    await vi.waitFor(() => expect(app?.where()).toBe('/s/fresh'));
+    const send = ['turn/send', { sessionId: 'fresh', content: '开始吧', attachments: [] }];
+    expect(writes()).toEqual([
+      ['session/create', {}],
+      ['session/config/update', { sessionId: 'fresh', plugin: '@aalis/demo', key: 'llm', value: BETA }],
+      ['session/config/update', { sessionId: 'fresh', plugin: '@aalis/demo', key: 'plain', value: true }],
+      send,
+      ['session/config/update', { sessionId: 'fresh', plugin: '@aalis/demo', key: 'plain', value: null }],
+      send,
+      send,
+    ]);
+  });
+
+  it('手机上头部的「设置」打开对话框，里面是同一份行，改的同样只记在页面上；快捷切换照样在', async () => {
+    stubViewport(390);
+    app = await renderApp('/new', handlers(), { '/api/models/llm': MODELS });
+    await vi.waitFor(() => expect(model().textContent).toBe('alpha'));
+    expect(screen.queryByRole('complementary', { name: '会话面板' })).toBeNull();
+    fireEvent.click(main().getByRole('button', { name: '设置' }));
+    const dialog = within(screen.getByRole('dialog', { name: '设置' }));
+    expect(await dialog.findByText('<工作区人设>')).toBeTruthy();
+    fireEvent.click(dialog.getByRole('button', { name: '高级' }));
+    fireEvent.click(dialog.getByRole('switch', { name: '纯文字' }));
+    await dialog.findByRole('button', { name: '恢复继承' });
+    fireEvent.click(dialog.getByRole('button', { name: '关闭' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // 快捷切换里不能就地选的项点了同样打开它
+    fireEvent.click(main().getByRole('button', { name: '备注' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: '设置' })).getByRole('button', { name: '关闭' }));
+    sendText('开始吧');
+    await vi.waitFor(() => expect(requests('turn/send')).toHaveLength(1));
+    expect(requests('session/config/update')).toEqual([
+      { sessionId: 'fresh', plugin: '@aalis/demo', key: 'plain', value: true },
+    ]);
+  });
+
+  it('会话设置服务不在（功能位 settings 为假）：不取行，没有右栏、快捷切换与「设置」', async () => {
+    app = await renderApp('/', {
+      ...handlers(),
+      initialize: () => ({ ...INIT, features: { ...INIT.features, settings: false } }),
+    });
+    await main().findByRole('textbox', { name: '消息' });
+    expect(requests('session/config/layer/get')).toEqual([]);
+    expect(screen.queryByRole('complementary', { name: '会话面板' })).toBeNull();
+    expect(main().queryByRole('combobox', { name: '模型' })).toBeNull();
+    expect(main().queryByRole('button', { name: /会话面板|设置/ })).toBeNull();
+  });
+});

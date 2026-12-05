@@ -191,6 +191,35 @@ describe('适用', () => {
   });
 });
 
+describe('新建会话的行', () => {
+  it('在一个场所新建的根会话（还没建）的各行与建好之后的相同：工作区按调用方给的入口平台取平台档，窗口按窗口的平台与类型、不看入口平台；没有本会话这一层的值，只能设到场所为止的项不列', async () => {
+    const a = A();
+    const { admin, sm, group } = await setup({
+      doc: {
+        sessionConfig: {
+          platforms: { webui: { 'zz-a': { persona: '<webui 平台档>' } } },
+          platformTypes: { onebot: { group: { 'zz-a': { mode: 'on' } } } },
+        },
+      },
+      places: { [DEFAULT_PLACE]: placeRecord(DEFAULT_PLACE, [{ plugin: 'zz-a', key: 'plain', value: true }]) },
+      fields: [a.definition],
+    });
+    const webui = { platform: 'webui' };
+    const fresh = admin.rows({ newSession: { place: DEFAULT_PLACE }, at: webui });
+    expect(fresh.filter(row => row.value !== undefined)).toEqual([]);
+    expect(fresh.find(row => row.key === 'persona')).toMatchObject({ effective: '<webui 平台档>', source: 'platform' });
+    expect(fresh.find(row => row.key === 'plain')).toMatchObject({ effective: true, source: 'place' });
+    const { id } = await sm.createSession({}, { createdFrom: 'webui' });
+    expect(fresh).toEqual(admin.rows({ sessionId: id, at: webui }));
+
+    const g = await group();
+    const room = admin.rows({ newSession: { place: WINDOW }, at: webui });
+    expect(room.find(row => row.key === 'mode')).toMatchObject({ effective: 'on', source: 'platformType' });
+    expect(room.map(row => row.key)).not.toContain('roomNote');
+    expect(room).toEqual(admin.rows({ sessionId: g, at: webui }));
+  });
+});
+
 describe('坏值与形状', () => {
   it('严格字段的坏值原样交出、不往下回落；非严格的坏值按没设处理，只告警一次', async () => {
     const a = A();
@@ -328,7 +357,7 @@ describe('一个实例写过的各处', () => {
     expect(a.reader().get(id).persona).toBe('<会话人设>');
   });
 
-  it('行的 actual 取声明字段的插件交来的闭包：会话的行按这个会话，层的行不给会话', async () => {
+  it('行的 actual 取声明字段的插件交来的闭包：会话的行按这个会话，新建会话的行不给会话、按调用方给的入口平台，层的行不给会话', async () => {
     const a = fieldsPlugin('zz-a', SCHEMA, {
       llm: (sessionId, where) => ({
         value: { provider: 'zz-llm', model: 'm1' },
@@ -342,6 +371,9 @@ describe('一个实例写过的各处', () => {
       value: { provider: 'zz-llm', model: 'm1' },
       label: `<${id}|webui>`,
     });
+    expect(llmRow(admin.rows({ newSession: { place: DEFAULT_PLACE }, at: { platform: 'webui' } }))?.actual?.label).toBe(
+      '<-|webui>',
+    );
     expect(llmRow(admin.rows({ layer: { scope: 'global' } }))?.actual?.label).toBe('<-|->');
   });
 

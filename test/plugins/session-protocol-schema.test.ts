@@ -901,6 +901,15 @@ describe('会话协议 schema 往返', () => {
     ).toBe(false);
   });
 
+  it('session/config/layer/get 的 newSession 只用于场所', () => {
+    const get = sessionMethods['session/config/layer/get'].params;
+    const home = { scope: 'place', key: 'workspace:default' };
+    expect(get.parse({ layer: home, newSession: true })).toEqual({ layer: home, newSession: true });
+    expect(get.safeParse({ layer: { scope: 'global' }, newSession: false }).success).toBe(true);
+    expect(get.safeParse({ layer: { scope: 'global' }, newSession: true }).success).toBe(false);
+    expect(get.safeParse({ layer: home, newSession: 'yes' }).success).toBe(false);
+  });
+
   it('sessions/list 的 background 只取 true，不与 archived 同给', () => {
     const list = sessionMethods['sessions/list'].params;
     expect(list.safeParse({ background: true, section: 'owner' }).success).toBe(true);

@@ -346,8 +346,16 @@ export interface SessionSettingsService {
   getAll(): SessionFieldEntry[];
   /** 可以设的各层 */
   layers(): SessionSettingsLayerInfo[];
-  /** 一组行：会话的（只列适用于它的项），或一层的（只列这一层可写的项） */
-  rows(target: { sessionId: string; at?: SessionAt } | { layer: SessionSettingsLayer }): SessionFieldRow[];
+  /**
+   * 一组行：会话的（只列适用于它的项），一层的（只列这一层可写的项），或在一个场所新建的根会话的（会话还没建：按它建好之后会走的
+   * 链解析，入口平台由调用方给，没有本会话这一层的值）
+   */
+  rows(
+    target:
+      | { sessionId: string; at?: SessionAt }
+      | { layer: SessionSettingsLayer }
+      | { newSession: { place: string }; at?: SessionAt },
+  ): SessionFieldRow[];
   /**
    * 写一项；value 为 null 即删掉这一处（全局层是恢复默认，其余层是恢复继承）。全部写入校验都在这里，不判门槛，不合的抛
    * {@link SessionSettingsError}。写宿主文档的几层先改内存里的文档再落盘，落盘失败时带回 saveError、不撤回

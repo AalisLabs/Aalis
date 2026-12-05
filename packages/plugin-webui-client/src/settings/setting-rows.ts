@@ -1,11 +1,11 @@
 import type { SettingLayer } from '@aalis/api-session-protocol';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSessionClient } from '../connection';
+import { useFeatures, useSessionClient } from '../connection';
 import { ConnectionLostError, type SessionClient } from '../protocol/session-client';
 import type { Row } from './field';
 
-// 会话设置的各行：一个会话适用的（会话的「设置」标签与输入框旁的快捷切换共用），或会话之上的一层（设置的「会话默认」）。
-// 打开时取一次，设置或宿主配置文档变了（session/config/changed）、重连后重取。调用方给的 target 要是稳定的对象
+// 会话设置的各行：一个会话适用的（会话的「设置」标签与输入框旁的快捷切换共用），会话之上的一层（设置的「会话默认」），或新会话页
+// 上还没建的会话的。打开时取一次，设置或宿主配置文档变了（session/config/changed）、重连后重取。调用方给的 target 要是稳定的对象
 
 type SettingsTarget = { sessionId: string } | { layer: SettingLayer };
 
@@ -85,4 +85,53 @@ export function useSettingRows(target: SettingsTarget | undefined) {
   );
 
   return { rows: result?.items, platform: result?.platform, error, update, retry };
+}
+
+/** 新会话页上改过的一项：label 是它的名字，写不进新会话时写出来 */
+export interface SettingEdit {
+  plugin: string;
+  key: string;
+  label: string;
+  value: unknown;
+}
+
+/** 一项的身份 */
+export const editKey = (item: Pick<Row, 'plugin' | 'key'>) => `${item.plugin}/${item.key}`;
+
+const NO_EDITS: ReadonlyMap<string, SettingEdit> = new Map();
+
+/**
+ * 新会话页的各行：会话还没建，取这条连接在工作区 place 里新建的会话会有的各行（layer/get 带 newSession）。改动只记在页面上，
+ * 叠在取到的行上显示（出自本会话这一层），恢复继承即去掉；换了工作区就清掉。发第一条消息时由调用方把 edits 写进新会话
+ */
+export function useNewSessionSettings(place: string | undefined) {
+  const { settings } = useFeatures();
+  const request = useMemo(
+    () =>
+      settings && place !== undefined
+        ? (session: SessionClient) =>
+            session.request('session/config/layer/get', { layer: { scope: 'place', key: place }, newSession: true })
+        : undefined,
+    [settings, place],
+  );
+  const { value: result, error, retry } = useSessionQuery(request);
+  const [edits, setEdits] = useState({ place, values: NO_EDITS });
+  // 换了工作区：渲染途中改状态，这一遍的结果丢掉、按清掉的重渲染
+  if (edits.place !== place) setEdits({ place, values: NO_EDITS });
+
+  const update = useCallback(async (row: Row, value: unknown) => {
+    setEdits(current => {
+      const next = new Map(current.values);
+      if (value === null) next.delete(editKey(row));
+      else next.set(editKey(row), { plugin: row.plugin, key: row.key, label: row.field.label, value });
+      return { ...current, values: next };
+    });
+    return undefined;
+  }, []);
+
+  const rows = result?.items.map(row => {
+    const edit = edits.values.get(editKey(row));
+    return edit ? { ...row, value: edit.value, effective: edit.value, source: 'session' as const } : row;
+  });
+  return { rows, platform: result?.platform, error, update, retry, edits: [...edits.values.values()] };
 }

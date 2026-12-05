@@ -559,6 +559,7 @@ export default defineLocale<Source>()({
   noChatService: 'There is no chat service, so messages can’t be sent for now',
   settingValue: '{label}: {value}',
   settingNotChanged: '{label} wasn’t changed: {error}',
+  settingNotApplied: '{label} wasn’t applied to the new session, so the message wasn’t sent: {error}',
   fileStatus: 'Unavailable ({status})',
   reading: 'Reading…',
   rewindCodeTitle: 'Rewind this turn’s file changes?',
@@ -752,6 +753,8 @@ export default defineLocale<Source>()({
   scopePrivate: 'This private chat',
   sessionNoSettings: 'This session has nothing to set',
   nextTurnNote: 'Changes take effect from the next turn',
+  newSessionSettingsNote:
+    'Changes stay on this page and are written to the new session when you send the first message',
   layerTableFailed: 'Couldn’t load the layer table ({error}); sources are shown by layer name',
   writeTo: 'Apply to',
   dependencyFixed: 'Can’t be adjusted with the current “{dependency}”',

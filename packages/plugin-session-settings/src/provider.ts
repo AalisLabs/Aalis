@@ -30,6 +30,7 @@ import {
   type SessionFieldRow,
   type SessionLayerName,
   type SessionPlacement,
+  type SessionSettingsAdmin,
   type SessionSettingsLayer,
   type SessionSettingsLayerInfo,
   type SessionSettingsService,
@@ -409,16 +410,44 @@ export class SessionSettingsProvider implements SessionSettingsService {
   }
 
   /**
-   * 一组行：会话的（只列适用于它的种类、不是只能设到场所的项）或一层的（只列在这一层可写的项），各带这一处自己的原样值与
-   * 解析到这一处为止的生效值。窗口场所在全局、平台档、平台类型档之上，工作区场所只在全局之上，平台类型档在全局、平台档之上，
-   * 平台档只在全局之上
+   * 一组行按哪一处取。会话按它的层上下文；一层按这一层。在场所新建的根会话还没建，按它建好之后 contextOf 会给的上下文：种类是
+   * 场所的种类，平台与类型取窗口的，工作区的平台取调用方给的入口平台；没有本会话这一层
    */
-  rows(target: { sessionId: string; at?: SessionAt } | { layer: SessionSettingsLayer }): SessionFieldRow[] {
-    const name = 'sessionId' in target ? 'session' : target.layer.scope;
-    const ctx = 'sessionId' in target ? this.contextOf(target.sessionId, target.at) : this.contextAt(target.layer);
+  private rowsAt(target: Parameters<SessionSettingsAdmin['rows']>[0]): {
+    name: SessionLayerName;
+    ctx: SessionContext;
+    sessionId?: string;
+    at: SessionAt;
+  } {
+    if ('sessionId' in target) {
+      return {
+        name: 'session',
+        ctx: this.contextOf(target.sessionId, target.at),
+        sessionId: target.sessionId,
+        at: target.at ?? {},
+      };
+    }
+    if ('layer' in target) {
+      const ctx = this.contextAt(target.layer);
+      return { name: target.layer.scope, ctx, at: { platform: ctx.platform } };
+    }
+    const placed = this.contextAt({ scope: 'place', key: target.newSession.place });
+    const ctx = {
+      ...placed,
+      kind: placed.place && placeKind(placed.place),
+      platform: placed.platform ?? target.at?.platform,
+    };
+    return { name: 'session', ctx, at: target.at ?? {} };
+  }
+
+  /**
+   * 一组行：会话的与在场所新建的会话的（只列适用于它的种类、不是只能设到场所的项），或一层的（只列在这一层可写的项），各带这一处
+   * 自己的原样值与解析到这一处为止的生效值。窗口场所在全局、平台档、平台类型档之上，工作区场所只在全局之上，平台类型档在全局、
+   * 平台档之上，平台档只在全局之上
+   */
+  rows(target: Parameters<SessionSettingsAdmin['rows']>[0]): SessionFieldRow[] {
+    const { name, ctx, sessionId, at } = this.rowsAt(target);
     const lists = this.acceptsAt(name, ctx);
-    const sessionId = 'sessionId' in target ? target.sessionId : undefined;
-    const at = 'sessionId' in target ? (target.at ?? {}) : { platform: ctx.platform };
     const doc = this.readDoc();
     const rows: Array<SessionFieldRow & { order?: number }> = [];
     for (const entry of this.entries.values()) {

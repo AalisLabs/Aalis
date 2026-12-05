@@ -300,8 +300,11 @@ export function Queued({ queue }: { queue?: QueueItem }) {
 interface ComposerSettingsProps {
   rows: readonly Row[];
   update(row: Row, value: unknown): Promise<unknown>;
-  /** 不能在这里选的设置项点了去会话的「设置」标签：链接写它的地址，点按交给 openSettings（标签关着时先打开） */
-  settingsPath: string;
+  /**
+   * 不能在这里选的设置项点了去会话的「设置」标签：链接写它的地址，点按交给 openSettings（标签关着时先打开）；没有地址时
+   * （新会话页）是按钮，点了交给 openSettings
+   */
+  settingsPath?: string;
   openSettings(): void;
 }
 
@@ -330,8 +333,8 @@ export function ComposerSettings({ rows, update, settingsPath, openSettings }: C
 }
 
 /**
- * 不能就地选的项写生效值（按可选项的标签），没有值时写声明给的「没设时」（另写此刻实际在用的值），都没有才写名字；点了去
- * 会话的「设置」标签。样子与就地选的选择器一样，只是不带箭头
+ * 不能就地选的项写生效值（按可选项的标签），没有值时写声明给的「没设时」（另写此刻实际在用的值），都没有才写名字；点了打开
+ * 「设置」。样子与就地选的选择器一样，只是不带箭头
  */
 function SettingLink({
   row,
@@ -343,6 +346,21 @@ function SettingLink({
   const shown =
     row.effective === undefined ? unsetOf(row) : formatValue(row.field, row.effective, [...options, ...names]);
   const name = shown === undefined ? row.field.label : tr('settingValue', { label: row.field.label, value: shown });
+  const value = <span className="select-value">{shown ?? row.field.label}</span>;
+  if (settingsPath === undefined) {
+    return (
+      <button
+        type="button"
+        className="select"
+        data-variant="bare"
+        aria-label={name}
+        title={name}
+        onClick={openSettings}
+      >
+        {value}
+      </button>
+    );
+  }
   return (
     <Link
       className="select"
@@ -357,7 +375,7 @@ function SettingLink({
         openSettings();
       }}
     >
-      <span className="select-value">{shown ?? row.field.label}</span>
+      {value}
     </Link>
   );
 }

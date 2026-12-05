@@ -29,6 +29,7 @@ import {
   SESSION_PROTOCOL_VERSION,
   type SessionMethod,
   type SessionMethodParams,
+  type SettingLayer,
   sessionProtocol,
 } from '../../packages/api-session-protocol/src/index.js';
 import { SESSION_LAYERS } from '../../packages/api-session-settings/src/index.js';
@@ -1138,6 +1139,51 @@ describe('会话设置', () => {
     expect(
       (await c.fail('session/config/layer/get', { layer: { scope: 'place', key: 'onebot:group:404' } })).code,
     ).toBe(RPC_ERROR_CODES.invalidParams);
+  });
+
+  it('layer/get 带 newSession：给这条连接在这个工作区新建的会话的各行，与建好之后 config/get 的相同（全局 → 连接身份的平台档 → 工作区场所，没有本会话这一层的值，带入口平台）；只收工作区，别的层回参数错误，没登记的工作区与窗口回 not-found', async () => {
+    const { server, sm } = await setup();
+    await openRoom(sm, ROOM, '群');
+    const c = client(server());
+    await c.init();
+    const home = { scope: 'place', key: 'workspace:default' } as const;
+    const write = (layer: SettingLayer, key: string, value: unknown) =>
+      c.call('session/config/layer/update', { layer, plugin: 'zz-agent', key, value });
+    await write({ scope: 'platform', platform: 'webui' }, 'persona', '<webui 平台档>');
+    await write({ scope: 'platform', platform: 'cli' }, 'persona', '<cli 平台档>');
+    await write(home, 'iterations', 7);
+
+    const fresh = await c.call('session/config/layer/get', { layer: home, newSession: true });
+    expect(fresh.platform).toBe('webui');
+    expect(find(fresh.items, 'persona')).toMatchObject({ effective: '<webui 平台档>', source: 'platform' });
+    expect(find(fresh.items, 'iterations')).toMatchObject({ effective: 7, source: 'place' });
+    expect(fresh.items.filter(row => row.value !== undefined)).toEqual([]);
+    const { session } = await c.call('session/create', {});
+    expect(fresh).toEqual(await c.call('session/config/get', { sessionId: session.id }));
+    // 不带时照旧：工作区场所只解析到全局之上
+    expect(find((await c.call('session/config/layer/get', { layer: home })).items, 'persona')).toMatchObject({
+      effective: 'default',
+      source: 'default',
+    });
+
+    // 入口平台取连接身份的平台，不由客户端给；项目工作区同样
+    const cli = client(server(), { identity: { platform: 'cli', userId: 'console' }, surface: DETACHED_SURFACE });
+    await cli.init();
+    const project = { scope: 'place', key: `workspace:${sm.addWorkspace('/zz/proj').workspace.id}` } as const;
+    const inProject = await cli.call('session/config/layer/get', { layer: project, newSession: true });
+    expect(inProject.platform).toBe('cli');
+    expect(find(inProject.items, 'persona')).toMatchObject({ effective: '<cli 平台档>', source: 'platform' });
+    expect(find(inProject.items, 'iterations')).toMatchObject({ effective: 30, source: 'default' });
+
+    for (const layer of [{ scope: 'global' }, { scope: 'platform', platform: 'webui' }] as const) {
+      expect((await c.fail('session/config/layer/get', { layer, newSession: true })).code).toBe(
+        RPC_ERROR_CODES.invalidParams,
+      );
+    }
+    for (const key of ['workspace:404', WINDOW.key]) {
+      const layer = { scope: 'place', key } as const;
+      expect((await c.fail('session/config/layer/get', { layer, newSession: true })).data?.code).toBe('not-found');
+    }
   });
 
   it('写进宿主文档的几层落盘失败：已在运行态生效，回包带 unsaved（与插件详情保存的回执同一句，拒写与其余失败两句不同）', async () => {

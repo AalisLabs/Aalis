@@ -1,5 +1,12 @@
 import type { HostPanelTab, PageRef } from '@aalis/api-webui';
-import { ChevronRight, ChevronsDownUp, ChevronsUpDown, LoaderCircle, PanelRight } from 'lucide-react';
+import {
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  LoaderCircle,
+  PanelRight,
+  SlidersHorizontal,
+} from 'lucide-react';
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router';
 import { useBack } from '../back';
@@ -11,6 +18,7 @@ import { FetchError } from '../components/FetchError';
 import { IconButton } from '../components/IconButton';
 import { Menu } from '../components/Menu';
 import { Panel } from '../components/Panel';
+import { Tabs } from '../components/Tabs';
 import { useToast } from '../components/Toast';
 import { useConnection, useFeatures, useSessionClient } from '../connection';
 import { AttentionSummary } from '../health/AttentionList';
@@ -18,16 +26,17 @@ import { GetStarted } from '../health/GetStarted';
 import { composing, shortcutLabel } from '../keys';
 import { tr } from '../language';
 import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
-import { RequestError, type SessionSummary, unlessLost } from '../protocol/session-client';
+import { RequestError, type SessionClient, type SessionSummary, unlessLost } from '../protocol/session-client';
 import { paths, useSessionAddress } from '../routes';
 import { useSessionActions } from '../sessions/actions';
 import { useMine } from '../sessions/mine';
 import { BackgroundStatus, backgroundLabel } from '../sessions/status';
 import { placeText, workspaceHints, workspaceLabel } from '../sessions/workspaces';
 import { typeText, useLayers } from '../settings/layers';
-import { useSettingRows } from '../settings/setting-rows';
+import { SessionSettings } from '../settings/SessionSettings';
+import { editKey, type SettingEdit, useNewSessionSettings, useSettingRows } from '../settings/setting-rows';
 import { SessionGate } from '../shell/SessionGate';
-import { Main, usePhone, useShell } from '../shell/Shell';
+import { Aside, Main, usePhone, useShell } from '../shell/Shell';
 import { t } from '../texts';
 import { Composer, type ComposerHandle, ComposerSettings, type OutgoingAttachment, Queued } from './Composer';
 import { clearSent, NEW_SESSION } from './drafts';
@@ -41,7 +50,9 @@ import './Workbench.css';
 // 会话工作台：头部（标题、场所与平台、回合进行中的运行指示、后台工作数、用量、全部折叠、会话面板、更多）、时间线、
 // 排着的消息、输入框与右侧面板。子会话的标题前写各级父会话，可以逐层退回。后台任务的日志桌面上在「后台」标签里，手机上从底部全屏弹出。
 // 首页与 /new 是空白的新会话：发出第一条消息时先建会话，再打开它；地址带 workspace（场所键）时建在那个工作区里，它已不在
-// 列表里时按默认工作区建。桌面的首页上方是「开始使用」（没有能对话的模型时）与「需要处理」的摘要（手机上它们在第一层）
+// 列表里时按默认工作区建。桌面的首页上方是「开始使用」（没有能对话的模型时）与「需要处理」的摘要（手机上它们在第一层）。
+// 新会话页的输入框旁照样有快捷切换，右栏只有「设置」一个标签（手机上从头部的「设置」打开对话框），显示新会话会继承的值；
+// 在这页改的记在页面上，发第一条消息时建好会话、写进它这一层，再发消息
 
 export function NewSession() {
   const [params] = useSearchParams();
@@ -83,28 +94,115 @@ const NewSessionPage = memo(function NewSessionPage({
   // 这一次要建在的工作区（不带即默认工作区的键）就是服务端回的、它实际落在的那个。后一半认的是「不带」与「带着默认
   // 工作区的键」同一处：先在不带工作区的页面建、再到带着默认工作区的键的页面发，列表还没到时也认得出；反过来
   // 要等列表到了、知道默认工作区的键才认得出
-  const created = useRef<Array<{ asked?: string; place?: string; id: string }>>([]);
+  // 写进去的设置记在 written 里，同一个会话再发时只补写变了的
+  const created = useRef<Array<{ asked?: string; place?: string; id: string; written: Map<string, SettingEdit> }>>([]);
+  const shell = useShell();
+  const features = useFeatures();
+  const place = target ?? home;
+  const settings = useNewSessionSettings(place);
+  const [dialog, setDialog] = useState(false);
   const send = async (content: string, attachments: OutgoingAttachment[]) => {
-    let made = created.current.find(each => each.asked === target || each.place === (target ?? home));
+    let made = created.current.find(each => each.asked === target || each.place === place);
     if (!made) {
       const { session } = await client.request('session/create', target === undefined ? {} : { workspace: target });
-      made = { asked: target, place: session.place?.key, id: session.id };
+      made = { asked: target, place: session.place?.key, id: session.id, written: new Map() };
       created.current.push(made);
     }
+    await writeEdits(client, made.id, settings.edits, made.written);
     await client.request('turn/send', { sessionId: made.id, content, attachments });
     clearSent(NEW_SESSION, content);
     navigate(paths.session(made.id));
   };
+  const openSettings = () => (phone ? setDialog(true) : shell.reveal('right'));
+  const tab = place !== undefined && <SessionSettings settings={settings} newIn={place} />;
   return (
-    <Main>
-      <Panel title={title} back={paths.home} footer={<Composer sessionId={NEW_SESSION} send={send} />}>
-        {!phone && <GetStarted />}
-        {!phone && <AttentionSummary />}
-        <SessionGate>{null}</SessionGate>
-      </Panel>
-    </Main>
+    <>
+      <Main>
+        <Panel
+          title={title}
+          back={paths.home}
+          actions={
+            features.settings &&
+            (phone ? (
+              <IconButton icon={SlidersHorizontal} label={tr('settings')} onClick={openSettings} />
+            ) : (
+              <IconButton
+                icon={PanelRight}
+                label={tr('sessionPanel')}
+                shortcut={shortcutLabel('toggleRight')}
+                onClick={() => shell.toggle('right')}
+              />
+            ))
+          }
+          footer={
+            <Composer
+              sessionId={NEW_SESSION}
+              send={send}
+              switches={
+                settings.rows && (
+                  <ComposerSettings rows={settings.rows} update={settings.update} openSettings={openSettings} />
+                )
+              }
+            />
+          }
+        >
+          {!phone && <GetStarted />}
+          {!phone && <AttentionSummary />}
+          <SessionGate>{null}</SessionGate>
+        </Panel>
+      </Main>
+      {features.settings && !phone && (
+        <Aside label={tr('sessionPanel')}>
+          <Tabs
+            label={tr('sessionPanel')}
+            items={[{ key: 'settings', title: tr('settings') }]}
+            value="settings"
+            onChange={() => undefined}
+          >
+            {tab}
+          </Tabs>
+        </Aside>
+      )}
+      {phone && (
+        <Dialog
+          open={dialog}
+          title={tr('settings')}
+          onClose={() => setDialog(false)}
+          footer={<Button onClick={() => setDialog(false)}>{tr('close')}</Button>}
+        >
+          {tab}
+        </Dialog>
+      )}
+    </>
   );
 });
+
+/**
+ * 把新会话页改过的几项写进刚建的会话这一层：只写与上次写进去的不同的，上次写了、这次不在的（恢复了继承）写 null。写不进去时
+ * 抛错（写明是哪一项），消息不发；写进去的记进 written
+ */
+async function writeEdits(
+  client: SessionClient,
+  sessionId: string,
+  edits: readonly SettingEdit[],
+  written: Map<string, SettingEdit>,
+): Promise<void> {
+  const kept = new Set(edits.map(editKey));
+  const changes = [
+    ...edits.filter(edit => written.get(editKey(edit))?.value !== edit.value),
+    ...[...written.values()].filter(old => !kept.has(editKey(old))).map(old => ({ ...old, value: null })),
+  ];
+  for (const change of changes) {
+    const { plugin, key, value, label } = change;
+    try {
+      await client.request('session/config/update', { sessionId, plugin, key, value });
+    } catch (err) {
+      throw new Error(tr('settingNotApplied', { label, error: (err as Error).message }));
+    }
+    if (value === null) written.delete(editKey(change));
+    else written.set(editKey(change), change);
+  }
+}
 
 export function SessionRoute() {
   const { sessionId, tab, panel } = useSessionAddress() as { sessionId: string; tab?: HostPanelTab; panel?: PageRef };

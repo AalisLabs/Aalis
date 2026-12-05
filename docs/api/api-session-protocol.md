@@ -80,7 +80,7 @@ owner 的客户端（WebUI 与终端客户端）与守护进程之间的线上�
 | `session/config/get` | `{ sessionId }` | `{ items: SettingRow[], platform? }`，见下文「会话设置」 |
 | `session/config/update` | `{ sessionId, plugin, key, value }` | 同 `session/config/get`，另带 `unsaved?` |
 | `session/config/layers` | `{}` | `{ layers: SettingLayerInfo[], order: Array<{ name, label }> }` |
-| `session/config/layer/get` | `{ layer }` | `{ items: SettingRow[] }` |
+| `session/config/layer/get` | `{ layer, newSession? }` | `{ items: SettingRow[], platform? }`；`newSession` 见下文「会话设置」 |
 | `session/config/layer/update` | `{ layer, plugin, key, value }` | 同 `session/config/layer/get`，另带 `unsaved?` |
 | `session/config/overrides` | `{ plugin }` | `{ items: Array<{ key, entries: Array<{ target, value }> }> }` |
 | `session/config/changed`（通知） | `{}` | — |
@@ -230,6 +230,7 @@ interface SettingLayerInfo {
 - **可选项：** 字段的 `dynamicOptions` 是来源名，客户端经 webui-server 的 `/api/models/:service` 取（插件经贡献点 `webui:options` 交的来源、`toolGroups` 与 `llm-thinking` 由宿主回答，其余合并那个服务各提供者的 `listModels()`，见 [api-webui](./api-webui.md#可选项与模型)）；`llm-ref` 字段按模型列表渲染。声明了 `dependsOn` 的行取可选项时把依赖的那一行的生效值放在 `dependency` 查询参数里（那一行没设时传它的 `actual`；模型写成条目 id `<提供者实例 id>/<模型 id>`），那一行变了就重取。
 - **生效值：** 哪一层都没设时依次写字段的默认值、`actual`（如「跟随服务偏好（此刻：<模型名>）」）、`unset`。按层读写的各行带解析到这一层为止的生效值与来源：窗口场所在全局、平台档、平台类型档之上，工作区场所只在全局之上，平台类型档在全局、平台档之上，平台档只在全局之上。
 - **取哪几层：** 子会话按根会话取。平台档：有出生平台的按出生平台；其余按入口平台，按根会话取接管它的 id 的平台适配器，没有时取这条连接的平台；`session/config/get` 的回包另带 `platform`，就是这次取平台档用的平台，界面的来源文字照它写。平台类型档按聊天窗口的类型名，没有聊天窗口的不取。场所按会话的场所；空记录与不在会话表里的会话没有场所层。
+- **新会话的行：** `session/config/layer/get` 带 `newSession: true` 时，`layer` 只能是场所（其余层回 `invalidParams`），给的是这条连接在这个工作区新建的会话（`session/create` 带上这个 `workspace` 建出的）此刻会有的各行：只列适用于它的项，没有本会话这一层的值，生效值与来源按它建好之后会走的链解析（全局、入口平台档、工作区场所），回包另带 `platform`。入口平台是这条连接身份的平台（这条连接建出的会话没有平台适配器认领时，取平台档也按它）。场所键不是登记着的工作区（含聊天窗口的场所）回 `not-found`。界面在会话建好之前据此显示新会话页的设置。
 - **写：** `value` 给值即写入这一处，`null` 删掉这一处（全局层是恢复默认，其余层是恢复继承）。没有这一项、不合字段的值、不适用于这个会话或这一层的项、写进本会话的只能设到场所为止的项、不合法的层与没有记录的场所键回 `invalidParams`，什么都不改；`null` 不看适用范围。全局、平台档与平台类型档写进宿主的配置文档（写了 `preference` 的字段是声明它的插件的本插件偏好），先在运行态生效再落盘；落盘失败时不撤回，回包另带 `unsaved`：与插件详情保存的回执同一句（拒写与其余写入失败两句不同）。场所写进场所记录，本会话写进会话记录。
 - **`session/config/overrides`：** 一个插件实例的各项在全局之外写过的各处，按项分组：每处是一层，或某个会话的本会话层（带标题，子会话另带父会话）；子会话逐个列出。插件详情的「另有 N 处设置」用它。
 - **`session/config/changed`：** 会话设置变了（场所与会话记录上的值、字段登记增减、会话增删，即 `session-settings:changed`）、工作区登记与取消登记（见上文「工作区」）或宿主配置文档变了（host-config 的 `watch`）时推给每条连接，不带参数；客户端重取打开着的会话的设置、层的列表与快捷切换。

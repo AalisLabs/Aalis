@@ -447,6 +447,17 @@ export function createSessions(deps: SessionDeps) {
 
   const layerRows = (layer: SessionSettingsLayer) => checked(() => ({ items: admin().rows({ layer }) }));
 
+  /**
+   * 这条连接在工作区 key 里新建的会话此刻会有的各行。入口平台取连接身份的平台：这条连接建出的会话没有平台适配器认领时，读设置
+   * 也按它（见 entryPlatform）
+   */
+  function newSessionRows(key: string, peer: SessionPeer): SessionMethodResult<'session/config/layer/get'> {
+    const settings = admin();
+    requireWorkspace(key);
+    const platform = peer.identity.platform;
+    return { items: settings.rows({ newSession: { place: key }, at: { platform } }), platform };
+  }
+
   /** 一个实例写过的各处按项分组；会话带标题，子会话另带父会话 */
   function overrides(plugin: string): SessionMethodResult<'session/config/overrides'> {
     const titled = (info: SessionInfo) => ({ sessionId: info.id, title: info.title || sessionLabel(info) });
@@ -602,7 +613,8 @@ export function createSessions(deps: SessionDeps) {
       return { ...(await sessionRows(sessionId, conn.peer)), ...unsaved(written) };
     },
     'session/config/layers': () => ({ layers: admin().layers(), order: LAYER_ORDER }),
-    'session/config/layer/get': ({ layer }) => layerRows(layer),
+    'session/config/layer/get': ({ layer, newSession }, conn) =>
+      newSession && layer.scope === 'place' ? newSessionRows(layer.key, conn.peer) : layerRows(layer),
     'session/config/layer/update': async ({ layer, plugin, key, value }) => {
       const written = await checked(() => admin().update({ layer }, { plugin, key, value }));
       return { ...(await layerRows(layer)), ...unsaved(written) };

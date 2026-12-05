@@ -23,7 +23,7 @@ import type { useSettingRows } from './setting-rows';
 // 根会话的场所（这个工作区、这个群、这个私聊；根会话没有场所层时没有）、全局（插件配置）；平台档与平台类型档只在设置的「会话默认」
 // 里改。子会话的各项在建立时写在它自己那一层，改到场所或全局对它不起作用，只能改这个会话。生效值出自比所选更窄的层时，那一行写
 // 「这里还被<层>覆盖」。写进场所与全局之后，会话服务推 session/config/changed，这里的行随之重取。层表没取到时设置行照常列出，
-// 来源按层名写
+// 来源按层名写。新会话页上会话还没建（newIn 是要建在的工作区）：不选写到哪一层，改动记在页面上，发第一条消息时写进新会话
 
 /** 选场所时的称呼：工作区，窗口按多方标记分群与私聊 */
 function placeScope(summary: SessionSummary): string {
@@ -36,10 +36,11 @@ const contextOf = (
   summary: SessionSummary | undefined,
   layers: readonly LayerInfo[],
   platform: string | undefined,
+  place = summary?.place?.key,
 ): SourceContext => ({
   platform,
   chatType: typeText(layers, platform, summary?.chat?.type),
-  place: summary?.place && labelIn(layers, { scope: 'place', key: summary.place.key }),
+  place: place === undefined ? undefined : labelIn(layers, { scope: 'place', key: place }),
 });
 
 /** 层在层表里的先后：后面的压过前面的 */
@@ -69,9 +70,13 @@ function scopesOf(summary: SessionSummary | undefined, order: LayerOrder): Scope
 export function SessionSettings({
   summary,
   settings,
+  newIn,
 }: {
   summary?: SessionSummary;
-  settings: ReturnType<typeof useSettingRows>;
+  settings: Pick<ReturnType<typeof useSettingRows>, 'rows' | 'platform' | 'error' | 'retry'> & {
+    update(row: Row, value: unknown): Promise<string | undefined>;
+  };
+  newIn?: string;
 }) {
   const client = useSessionClient();
   const scopeId = useId();
@@ -91,7 +96,7 @@ export function SessionSettings({
   if (!rows || (!layers.value && !layers.error)) return null;
   if (rows.length === 0) return <p className="session-panel-note">{tr('sessionNoSettings')}</p>;
   const { layer } = scope;
-  const at = contextOf(summary, layers.value?.layers ?? [], settings.platform);
+  const at = contextOf(summary, layers.value?.layers ?? [], settings.platform, newIn);
   /** 「来自：…」；来源比所选的层更窄（压过它）时写这里还被它覆盖 */
   const sourceLine = (source: string) => {
     const where = sourceTitle(order, source, at);
@@ -106,25 +111,26 @@ export function SessionSettings({
     : update;
   return (
     <div className="session-panel-section">
-      <p className="session-panel-note">{tr('nextTurnNote')}</p>
+      <p className="session-panel-note">{newIn === undefined ? tr('nextTurnNote') : tr('newSessionSettingsNote')}</p>
       {layers.error && (
         <p className="session-panel-note" role="alert">
           {tr('layerTableFailed', { error: layers.error.message })}
         </p>
       )}
-      {scopes.length > 1 ? (
-        <div className="settings-field">
-          <label htmlFor={scopeId}>{tr('writeTo')}</label>
-          <Select
-            id={scopeId}
-            value={scope.name}
-            options={scopes.map(each => ({ value: each.name, label: each.label }))}
-            onChange={setChosen}
-          />
-        </div>
-      ) : (
-        <p className="session-panel-note">{tr('writeToOnly', { scope: scope.label })}</p>
-      )}
+      {newIn === undefined &&
+        (scopes.length > 1 ? (
+          <div className="settings-field">
+            <label htmlFor={scopeId}>{tr('writeTo')}</label>
+            <Select
+              id={scopeId}
+              value={scope.name}
+              options={scopes.map(each => ({ value: each.name, label: each.label }))}
+              onChange={setChosen}
+            />
+          </div>
+        ) : (
+          <p className="session-panel-note">{tr('writeToOnly', { scope: scope.label })}</p>
+        ))}
       <SettingRows rows={rows} layer={scope.name} originOf={sourceLine} update={write} />
     </div>
   );

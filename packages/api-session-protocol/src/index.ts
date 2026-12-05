@@ -434,7 +434,12 @@ export const SettingLayerSchema = z.discriminatedUnion('scope', [
 ]) satisfies z.ZodType<SessionSettingsLayer>;
 export type SettingLayer = z.infer<typeof SettingLayerSchema>;
 
-export const SettingLayerTargetSchema = z.object({ layer: SettingLayerSchema });
+/** 读一层的各行；newSession 只用于场所，见 `session/config/layer/get` */
+export const SettingLayerTargetSchema = z
+  .object({ layer: SettingLayerSchema, newSession: z.boolean().optional() })
+  .refine(({ layer, newSession }) => !newSession || layer.scope === 'place', {
+    message: 'newSession 只用于场所',
+  });
 
 /** 写入的值：给值即写入这一处（按字段校验），null 删掉这一处（全局层恢复默认，其余层恢复继承）；不能不给 */
 const SettingValueSchema = z.custom<unknown>(value => value !== undefined, { message: '要给出 value，null 即恢复' });
@@ -1065,7 +1070,12 @@ export const sessionMethods = {
       order: z.array(z.object({ name: z.string(), label: TextSchema })),
     }),
   },
-  /** 一层的各行（只列在这一层可写的项），形状与会话的相同，各带解析到这一层为止的生效值与来源 */
+  /**
+   * 一层的各行（只列在这一层可写的项），形状与会话的相同，各带解析到这一层为止的生效值与来源。newSession 为真时给的是这条连接
+   * 在这个工作区新建的会话（`session/create` 带上它建出的）此刻会有的各行：只列适用于它的项，没有本会话这一层的值，生效值与来源
+   * 按它会走的链解析（全局、入口平台档、工作区场所），另带 platform；入口平台是这条连接身份的平台。这时 layer 只能是场所，
+   * 不是登记着的工作区（含聊天窗口）的回 not-found
+   */
   'session/config/layer/get': { params: SettingLayerTargetSchema, result: SettingRowsSchema },
   /**
    * 写一层的一项，回最新的各行。全局层就是插件配置；写了 preference 的字段，全局层是声明它的插件的本插件偏好。全局、平台档与
