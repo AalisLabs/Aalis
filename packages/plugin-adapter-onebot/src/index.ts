@@ -42,7 +42,13 @@ import {
 import { truncateChars } from '@aalis/util-text-normalize';
 import WebSocket from 'ws';
 import { cacheOneAttachment, type StoreAttachment } from './attachment-cache.js';
-import { capReplyMedia, inlineMarkupMedia, MEDIA_FETCH_CONCURRENCY, materializeAttachments } from './attachments.js';
+import {
+  capReplyMedia,
+  inlineMarkupMedia,
+  MEDIA_FETCH_CONCURRENCY,
+  materializeAttachments,
+  type StreamUpload,
+} from './attachments.js';
 import {
   createConcurrencyLimited,
   createForwardExpander,
@@ -286,6 +292,8 @@ interface ConnectionState {
       abortable: boolean;
     }
   >;
+  /** 实现端回过「不支持」的可选动作（见 sendOptional）：这条连接上不再发；连上时清空，实现端换了或升级之后重新试 */
+  unsupported: Set<string>;
 }
 
 /**
@@ -1150,6 +1158,23 @@ function runAdapter(caps: Caps): void {
   }
 
   /**
+   * 发一个实现端不一定有的动作（分块上传），同 sendAction；实现端回「不支持」时记进这条连接的 unsupported，调用方据它
+   * 不再发
+   */
+  async function sendOptional(
+    state: ConnectionState,
+    action: string,
+    params: Record<string, unknown>,
+  ): Promise<unknown> {
+    try {
+      return await sendAction(state, action, params);
+    } catch (err) {
+      if (err instanceof OneBotActionError && err.unsupported) state.unsupported.add(action);
+      throw err;
+    }
+  }
+
+  /**
    * 查资料的请求（入站交之前取群名、昵称、自己在群里的身份、被引用的消息、表情回应所贴的消息、语音、转发内容）：停用时
    * 不等回执。工具发起的动作（含当场取转发内容）不走它，照常等回执
    */
@@ -1404,7 +1429,7 @@ function runAdapter(caps: Caps): void {
     },
 
     /**
-     * 非标准扩展：把文件传到群文件（群会话）或私聊文件（私聊会话），`file` 只收 base64://
+     * 非标准扩展：把文件传到群文件（群会话）或私聊文件（私聊会话），`file` 是 base64:// 或分块上传交回的路径
      * （见 attachments.ts 的 materializeAttachments）。连接不可用、v12 连接与其他会话类型一律抛错。
      * 不重试：上传超时多半是文件还在传，重试会在群文件里留两份。
      */
@@ -1493,6 +1518,7 @@ function runAdapter(caps: Caps): void {
       selfId: connConfig.selfId != null ? String(connConfig.selfId) : undefined,
       lastPong: 0,
       pendingActions: new Map(),
+      unsupported: new Set(),
     };
 
     // 根据配置预设协议版本
@@ -1579,6 +1605,7 @@ function runAdapter(caps: Caps): void {
       clearTimeout(connectTimer);
       // 协议未定（设成自动、还没探出）的不算在线：探出之后才算（见 onConnected）
       if (state.protocol) state.status = 'online';
+      state.unsupported.clear();
       state.lastPong = Date.now();
       logger.use.info(`OneBot 已连接: ${state.config.url}`);
 
@@ -2594,12 +2621,13 @@ function runAdapter(caps: Caps): void {
 
   events.use.on('outbound:message', msg => {
     // 多个适配器实例只认领自己的连接（与会话路由同一判断）；离线的已知连接仍需返回明确失败。
-    if (msg.delivery || !ownsRoom(msg.sessionId)) return;
+    const state = msg.delivery ? undefined : findStateBySelfId(addressOf(msg.sessionId)?.selfId);
     // 同步交出回执，实际发送可在后台执行，不阻塞出站旁观者。
-    msg.delivery = deliverOutbound(msg);
+    if (state) msg.delivery = deliverOutbound(msg, state);
   });
 
-  async function deliverOutbound(msg: OutgoingMessage): Promise<OutboundDeliveryResult> {
+  /** 投递一条出站消息：state 是认领它的连接，超过内联上限的存储文件经它分块上传 */
+  async function deliverOutbound(msg: OutgoingMessage, state: ConnectionState): Promise<OutboundDeliveryResult> {
     const errors: unknown[] = [];
     /** 已经发出、没等到确认的各项（消息按条、文件按名）：实现端可能已经收下，只能报「结果未知」，不能劝重发 */
     const unconfirmed: TextRef[] = [];
@@ -2664,7 +2692,18 @@ function runAdapter(caps: Caps): void {
             }
           }),
         );
-        const materialized = await materializeAttachments(attachments, storage, net, lifecycle.use.signal, logger.use);
+        const upload: StreamUpload = {
+          unsupported: () => state.unsupported.has('upload_file_stream'),
+          send: params => sendOptional(state, 'upload_file_stream', params),
+        };
+        const materialized = await materializeAttachments(
+          attachments,
+          storage,
+          net,
+          upload,
+          lifecycle.use.signal,
+          logger.use,
+        );
         attachmentPieces = materialized.segments.map(segment => ({ text: '', segments: [segment] }));
         inlineAttachments = materialized.inlineAttachments;
         uploads.push(...materialized.uploads);

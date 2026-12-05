@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
@@ -43,9 +44,10 @@ import { toolContext } from '../fixtures/tool-call.js';
 // ════════════════════════════════════════════════════════════
 // onebot 出站的文件附件与内联前的文件头核对。
 //
-// file 附件经 upload_group_file / upload_private_file 发出，内容只收 base64://：超过内联上限的存储文件
-// attachmentToOneBotFile 会退回 file://<宿主路径>，容器里的 NapCat 读不到，一律拒发。超过内联上限的网址附件（不论类型）
-// 一律拒发，原网址不交给实现端去下载。
+// file 附件经 upload_group_file / upload_private_file 发出，内容是 base64:// 或分块上传交回的路径。超过内联上限的存储文件
+// 先经 upload_file_stream 按区间逐块读、分块交给实现端，消息段与上传用它交回的路径；实现端不认这个动作时（这条连接记住、
+// 不再试）能内联的媒体退回 file://<宿主路径>，文件与改走上传的媒体拒发；中途出错的这一个附件发不出。超过内联上限的网址附件
+// （不论类型）一律拒发，原网址不交给实现端去下载。
 // image、audio、video 按文件头分流：NapCat 能内联的格式走消息段；send_attachment 白名单里其余的媒体
 // （BMP、AVIF、HEIC 图片，MKV、AVI 视频）改经文件上传，不静默丢弃；不是媒体的（如配置文本）拒发，
 // 免得任意可读文件冒充媒体发出。没发出去的附件，agent 发出的消息在会话记忆里留投递失败记录。
@@ -157,9 +159,13 @@ async function until(cond: () => boolean, ms = 8000): Promise<void> {
 
 /**
  * 内存 storage：只认 data（出站附件落盘用）与 aalis（占位的配置文件所在）两个根；别的根抛 storage-local 的「未知存储根」
- * （它的字典里同一句，TextError）。reads 记整份读取的在途数与峰值，每次读等 delayMs
+ * （它的字典里同一句，TextError）。reads 记整份读取的在途数与峰值、按区间读的次数与一次读出的最多字节数（整份与按区间都算）；
+ * 每次读（整份与按区间）等 delayMs
  */
-function memStorage(files: Map<string, Buffer>, reads: { delayMs: number; inFlight: number; peak: number }) {
+function memStorage(
+  files: Map<string, Buffer>,
+  reads: { delayMs: number; inFlight: number; peak: number; ranges: number; largest: number },
+) {
   const get = (uri: string) => {
     const name = uri.slice(0, uri.indexOf(':/'));
     if (name !== 'data' && name !== 'aalis' && name !== 'attachments') {
@@ -177,13 +183,19 @@ function memStorage(files: Map<string, Buffer>, reads: { delayMs: number; inFlig
       reads.peak = Math.max(reads.peak, ++reads.inFlight);
       try {
         if (reads.delayMs) await new Promise(r => setTimeout(r, reads.delayMs));
-        return get(uri);
+        const f = get(uri);
+        reads.largest = Math.max(reads.largest, f.byteLength);
+        return f;
       } finally {
         reads.inFlight--;
       }
     },
     async readFileRange(uri: string, start: number, end: number) {
-      return get(uri).subarray(start, end);
+      reads.ranges++;
+      if (reads.delayMs) await new Promise(r => setTimeout(r, reads.delayMs));
+      const range = get(uri).subarray(start, end);
+      reads.largest = Math.max(reads.largest, range.byteLength);
+      return range;
     },
     async writeFile(uri: string, data: Uint8Array) {
       files.set(uri, Buffer.from(data));
@@ -206,8 +218,11 @@ type ToolHandler = (args: Record<string, unknown>, ctx: ToolCallContext) => Prom
  * 派发出站，会话表里有 GROUP 与 PRIVATE、PRIVATE 的对端与 WebUI 的 console 是 owner，owner 在 onebot 登记的账号是 PRIVATE 的
  * 对端；不装网关时会话表是空的；post 从实现端推一个 v11 事件，inbound 是适配器发出的入站。
  * replyToSend 是实现端怎么回发送与上传：failText 只让发消息失败、上传照常成功。failSendAt 让第 N 次 send_* 回失败，failActions
- * 让这些动作回给定的返回码与原话。config 并进适配器的配置。media 是 media 服务的替身，只给出站会调到的那个方法。callAction 经
- * 平台路由调 GROUP 所在实例的动作，drop 断开实现端的连接
+ * 让这些动作回给定的返回码与原话。stream 不给时实现端不认 upload_file_stream（1404）；给了时它记下各流收下的块，收尾时缺块回
+ * 1400、收齐回存下的路径 /zz-impl/<流 id>（pathless 时回执里没有路径），loseChunk 那一块回收到、却没存下，unsupportedFrom 那
+ * 一块起回 1404（中途换成了不认这个动作的实现端）。config 并进适配器的配置。media 是 media 服务的替身，只给出站会调到的那个
+ * 方法。callAction 经平台路由调 GROUP 所在实例的动作，drop 断开实现端的连接（适配器 5 秒后重连），connections 是被连上的次数，
+ * stop 停用适配器
  */
 async function boot(
   opts: {
@@ -218,9 +233,10 @@ async function boot(
     replyToSend?: 'ok' | 'fail' | 'failText' | 'hold';
     failSendAt?: number;
     failActions?: Record<string, { retcode: number; message: string }>;
+    stream?: { loseChunk?: number; pathless?: boolean; unsupportedFrom?: number };
     config?: Record<string, unknown>;
     media?: { rememberDescriptionAlias(source: string, landedRef: string): void };
-    /** 每次整份读取存储文件等多久（毫秒） */
+    /** 每次读存储文件（整份与按区间）等多久（毫秒） */
     readDelayMs?: number;
   } = {},
 ) {
@@ -236,31 +252,60 @@ async function boot(
   );
   const actions: Action[] = [];
   const heldReplies: Array<() => void> = [];
+  /** 分块上传的各流：第一块带来的总块数与收下的块号 */
+  const streams = new Map<string, { total: number; got: Set<unknown> }>();
   let socket: WsSocket | undefined;
   let sends = 0;
+  let connections = 0;
   server.on('connection', ws => {
     socket = ws;
+    connections++;
     ws.on('message', raw => {
       const req = JSON.parse(raw.toString()) as Action & { echo?: string };
       actions.push({ action: req.action, params: req.params });
       if (req.echo) {
-        const reply = (status: 'ok' | 'failed', failure = { retcode: 100, message: 'fake send failure' }) =>
+        const reply = (
+          status: 'ok' | 'failed',
+          failure = { retcode: 100, message: 'fake send failure' },
+          data: unknown = { user_id: SELF },
+        ) =>
           ws.send(
             JSON.stringify({
               status,
               retcode: status === 'ok' ? 0 : failure.retcode,
               message: status === 'ok' ? undefined : failure.message,
-              data: { user_id: SELF },
+              data,
               echo: req.echo,
             }),
           );
-        const failure = opts.failActions?.[req.action];
+        const failure =
+          opts.failActions?.[req.action] ??
+          (req.action === 'upload_file_stream' &&
+          (!opts.stream || Number(req.params.chunk_index) >= (opts.stream.unsupportedFrom ?? Number.POSITIVE_INFINITY))
+            ? { retcode: 1404, message: '不支持的API upload_file_stream' }
+            : undefined);
         if (/^send_/.test(req.action)) sends++;
         const fails =
           (/^(send_|upload_)/.test(req.action) && opts.replyToSend === 'fail') ||
           (/^send_/.test(req.action) && (opts.replyToSend === 'failText' || sends === opts.failSendAt));
+        const p = req.params;
+        const id = String(p.stream_id);
         if (failure) reply('failed', failure);
-        else if (/^(send_|upload_)/.test(req.action) && opts.replyToSend === 'hold')
+        else if (req.action === 'upload_file_stream' && p.is_complete === true) {
+          const stream = streams.get(id);
+          if (!stream || stream.got.size < stream.total) reply('failed', { retcode: 1400, message: '缺块' });
+          else
+            reply('ok', undefined, {
+              type: 'response',
+              status: 'file_complete',
+              ...(opts.stream?.pathless ? {} : { file_path: `/zz-impl/${id}` }),
+            });
+        } else if (req.action === 'upload_file_stream') {
+          const stream = streams.get(id) ?? { total: Number(p.total_chunks), got: new Set() };
+          streams.set(id, stream);
+          if (p.chunk_index !== opts.stream?.loseChunk) stream.got.add(p.chunk_index);
+          reply('ok', undefined, { type: 'stream', status: 'chunk_received', received_chunks: stream.got.size });
+        } else if (/^(send_|upload_)/.test(req.action) && opts.replyToSend === 'hold')
           heldReplies.push(() => reply('ok'));
         else reply(fails ? 'failed' : 'ok');
       }
@@ -280,7 +325,7 @@ async function boot(
   await registerHubs(app);
   const host = app.bind({ provide, events, platform });
   const files = new Map<string, Buffer>(Object.entries(opts.files ?? {}));
-  const reads = { delayMs: opts.readDelayMs ?? 0, inFlight: 0, peak: 0 };
+  const reads = { delayMs: opts.readDelayMs ?? 0, inFlight: 0, peak: 0, ranges: 0, largest: 0 };
   const store = memStorage(files, reads) as unknown as StorageService;
   host.provide.use(storage, store);
   host.provide.use(sessionAttachments, sessionAttachmentsOver(store));
@@ -351,7 +396,8 @@ async function boot(
   const selfInfo = protocol === 'v11' ? 'get_login_info' : 'get_self_info';
   await until(() => actions.some(a => a.action === selfInfo));
 
-  const sent = () => actions.filter(a => /^(send_|upload_)/.test(a.action));
+  /** 发消息与上传群文件、私聊文件的动作（分块上传不算） */
+  const sent = () => actions.filter(a => /^(send_|upload_(group|private)_file$)/.test(a.action));
   // 每条出站消息各自在后台投递，先交出的不一定先发完；flush 靠这些回执等它们结束。
   const deliveries: Array<Promise<unknown>> = [];
   const send = async (msg: OutgoingMessage) => {
@@ -406,6 +452,8 @@ async function boot(
     post,
     callAction,
     drop,
+    connections: () => connections,
+    stop: () => app.plugins.disable(onebotPlugin.name),
     inbound,
     archive: () => app.bind({ messageArchive }).messageArchive.use,
     dispatch,
@@ -508,7 +556,7 @@ describe('onebot 出站：文件附件', () => {
     expect(t.sent().some(a => a.action === 'upload_group_file')).toBe(false);
   });
 
-  it('超过内联上限的文件附件不发、warn，agent 发出的在会话记忆里留投递失败记录', async () => {
+  it('实现端不认分块上传时，超过内联上限的文件附件不发、warn，agent 发出的在会话记忆里留投递失败记录', async () => {
     const t = await boot({ files: { 'data:/out/big.html': Buffer.alloc(10 * MIB + 1, 0x61) } });
     await t.send({
       sessionId: GROUP,
@@ -550,6 +598,32 @@ describe('onebot 出站：文件附件', () => {
     ]);
     expect(t.failureNotes()[0].message.metadata).not.toHaveProperty('callId');
     expect(t.failureNotes()[0].message.kind).toBe(WellKnownKinds.OutboundDeliveryFailed);
+  });
+
+  it('文件附件是透传的宿主路径（file:// 或本机绝对路径）：不上传，写明原因', async () => {
+    const t = await boot();
+    const msg: OutgoingMessage = {
+      sessionId: GROUP,
+      content: '',
+      attachments: [
+        { kind: 'file', data: 'file:///zz/report.pdf', name: 'report.pdf' },
+        { kind: 'file', data: '/zz/report.pdf', name: 'report.pdf' },
+      ],
+    };
+    await t.send(msg);
+    const reason = '文件上传不收宿主路径（实现端在容器里时读不到）';
+    expect(reasonOf(await msg.delivery)).toBe(`${reason}；${reason}`);
+    expect(t.sent()).toEqual([]);
+  });
+
+  it('别处已经认领了这条消息（带着回执）：不发、不换掉回执', async () => {
+    const t = await boot();
+    const delivery = Promise.resolve({ ok: true as const });
+    const msg: OutgoingMessage = { sessionId: GROUP, content: '<占位文字>', delivery };
+    await t.send(msg);
+    await t.flush();
+    expect(msg.delivery).toBe(delivery);
+    expect(JSON.stringify(t.sent())).not.toContain('<占位文字>');
   });
 
   it('selfId 无匹配连接时不误发到其他机器人', async () => {
@@ -1074,7 +1148,7 @@ describe('onebot 出站：媒体按文件头分流', () => {
     expect(t.sent().some(a => a.action.startsWith('upload_'))).toBe(false);
   });
 
-  it('超过内联上限、又不能内联的媒体：上传只收 base64://，不发、不交宿主路径，留投递失败记录', async () => {
+  it('实现端不认分块上传时，超过内联上限、又不能内联的媒体不发、不交宿主路径，留投递失败记录', async () => {
     const t = await boot({ files: { 'data:/m/big.bmp': Buffer.concat([BMP, Buffer.alloc(10 * MIB)]) } });
     await t.send({
       sessionId: GROUP,
@@ -1090,7 +1164,7 @@ describe('onebot 出站：媒体按文件头分流', () => {
 });
 
 describe('onebot 出站：send_attachment 交来的存储库文件', () => {
-  it('超过 10 MiB 的 PNG：send_attachment 交出 storage URI，适配器按区间读出文件头核对后交宿主路径', async () => {
+  it('实现端不认分块上传时，超过 10 MiB 的 PNG：send_attachment 交出 storage URI，适配器按区间读出文件头核对后交宿主路径', async () => {
     const bigPng = Buffer.concat([PNG, Buffer.alloc(10 * MIB)]);
     const t = await boot({ imageSender: true, files: { 'attachments:/onebot_10000_group_20001/big.png': bigPng } });
     expect(
@@ -1109,7 +1183,7 @@ describe('onebot 出站：send_attachment 交来的存储库文件', () => {
     expect(t.failureNotes()).toEqual([]);
   });
 
-  it('超过 10 MiB 的 BMP（send_attachment 放行、实现端不能内联）：不以宿主路径发出，留投递失败记录', async () => {
+  it('实现端不认分块上传时，超过 10 MiB 的 BMP（send_attachment 放行、实现端不能内联）：不以宿主路径发出，留投递失败记录', async () => {
     const bigBmp = Buffer.concat([BMP, Buffer.alloc(10 * MIB)]);
     const t = await boot({ imageSender: true, files: { 'attachments:/onebot_10000_group_20001/big.bmp': bigBmp } });
     expect(
@@ -1539,7 +1613,7 @@ describe('onebot 出站：send_attachment 投递结果', () => {
 });
 
 describe('onebot 出站：安全', () => {
-  it('超限的 storage 文件与超限的 http 文件：发出的 action 里没有 file:// 与 http 形态，按失败处理', async () => {
+  it('实现端不认分块上传时，超限的 storage 文件与超限的 http 文件：发出的 action 里没有 file:// 与 http 形态，按失败处理', async () => {
     const t = await boot({ files: { 'data:/out/big.html': Buffer.alloc(10 * MIB + 1, 0x61) } });
     await t.send({
       sessionId: GROUP,
@@ -1642,7 +1716,7 @@ describe('onebot 出站：安全', () => {
     ]);
   });
 
-  it('超过内联上限的 storage 文件退回宿主路径之前也核对文件头：不是对应格式的不发，真的图片照旧交宿主路径', async () => {
+  it('超过内联上限的 storage 文件分块上传与退回宿主路径之前都核对文件头：不是对应格式的不发，实现端不认分块上传时真的图片照旧交宿主路径', async () => {
     const bigText = Buffer.concat([CONFIG, Buffer.alloc(10 * MIB, 0x61)]);
     const bigPng = Buffer.concat([PNG, Buffer.alloc(10 * MIB)]);
     const t = await boot({ files: { 'aalis:/big.log': bigText, 'data:/images/big.png': bigPng } });
@@ -1695,5 +1769,237 @@ describe('onebot 入站：引用与撤回反查归档原文', () => {
     });
     await until(() => t.notes.some(n => n.message.kind === 'group_recall'));
     expect(t.notes.find(n => n.message.kind === 'group_recall')?.message.content).toContain('发送：「周五停课」）');
+  });
+});
+
+describe('onebot 出站：超过内联上限的存储文件分块上传', () => {
+  /** 超过内联上限的一份：文件头之后每 4 KiB 写一次偏移，块的先后错了拼不回原样 */
+  const big = (head: Buffer) => {
+    const body = Buffer.alloc(10 * MIB);
+    for (let i = 0; i < body.byteLength; i += 4096) body.writeUInt32BE(i, i);
+    return Buffer.concat([head, body]);
+  };
+  const sha256 = (buf: Buffer) => createHash('sha256').update(buf).digest('hex');
+  /** 适配器发出的各个分块上传请求的参数 */
+  const streamed = (t: Awaited<ReturnType<typeof boot>>) =>
+    t.actions.filter(a => a.action === 'upload_file_stream').map(a => a.params);
+  const bytesOf = (chunk: Record<string, unknown>) => Buffer.from(String(chunk.chunk_data), 'base64');
+  /** 群里发出的媒体段的 file */
+  const mediaFiles = (t: Awaited<ReturnType<typeof boot>>, type: string) =>
+    t
+      .sent()
+      .filter(a => a.action === 'send_group_msg')
+      .flatMap(m => m.params.message as Array<{ type: string; data: { file?: string } }>)
+      .filter(s => s.type === type)
+      .map(s => s.data.file);
+
+  it('大视频：按区间逐块读、每块 4 MiB 交给实现端，第一块带总块数、大小、sha256 与文件名，块都交完再发收尾；视频段用交回的路径', async () => {
+    const video = big(MP4);
+    const t = await boot({ stream: {}, files: { 'data:/m/big.mp4': video } });
+    const msg: OutgoingMessage = {
+      sessionId: GROUP,
+      content: '',
+      attachments: [{ kind: 'video', data: 'data:/m/big.mp4' }],
+    };
+    await t.send(msg);
+    expect(await msg.delivery).toMatchObject({ ok: true });
+    const requests = streamed(t);
+    const chunks = requests.slice(0, -1);
+    const id = chunks[0]?.stream_id;
+    expect(typeof id === 'string' && id !== '').toBe(true);
+    expect(chunks.map(c => [c.stream_id, c.chunk_index, bytesOf(c).byteLength])).toEqual([
+      [id, 0, 4 * MIB],
+      [id, 1, 4 * MIB],
+      [id, 2, video.byteLength - 8 * MIB],
+    ]);
+    expect(Buffer.concat(chunks.map(bytesOf)).equals(video)).toBe(true);
+    expect(chunks[0]).toMatchObject({
+      total_chunks: 3,
+      file_size: video.byteLength,
+      expected_sha256: sha256(video),
+      filename: 'big.mp4',
+    });
+    expect(chunks.slice(1).map(c => Object.keys(c).sort())).toEqual([
+      ['chunk_data', 'chunk_index', 'stream_id'],
+      ['chunk_data', 'chunk_index', 'stream_id'],
+    ]);
+    expect(requests.at(-1)).toEqual({ stream_id: id, is_complete: true });
+    expect(mediaFiles(t, 'video')).toEqual([`/zz-impl/${id}`]);
+    expect(t.reads.largest, '一次只读一块，不整份读进内存').toBe(4 * MIB);
+  });
+
+  it('文件与不能内联的大媒体：各自分块上传（每个附件一个新的流），再以交回的路径上传群文件、私聊文件', async () => {
+    const t = await boot({ stream: {}, files: { 'data:/out/big.html': big(HTML), 'data:/m/big.bmp': big(BMP) } });
+    const group: OutgoingMessage = {
+      sessionId: GROUP,
+      content: '',
+      attachments: [
+        { kind: 'file', data: 'data:/out/big.html', name: '占位报告.html' },
+        { kind: 'image', data: 'data:/m/big.bmp' },
+      ],
+    };
+    await t.send(group);
+    expect(await group.delivery).toMatchObject({ ok: true });
+    const direct: OutgoingMessage = {
+      sessionId: PRIVATE,
+      content: '',
+      attachments: [{ kind: 'file', data: 'data:/out/big.html', name: '占位报告.html' }],
+    };
+    await t.send(direct);
+    expect(await direct.delivery).toMatchObject({ ok: true });
+    const firsts = streamed(t).filter(p => p.chunk_index === 0);
+    expect(firsts.map(p => p.filename)).toEqual(['big.html', 'big.bmp', 'big.html']);
+    expect(new Set(firsts.map(p => p.stream_id)).size).toBe(3);
+    const [html, bmp, again] = streamed(t)
+      .filter(p => p.is_complete === true)
+      .map(p => `/zz-impl/${p.stream_id}`);
+    expect(t.sent().map(a => [a.action, a.params.file, a.params.name])).toEqual([
+      ['upload_group_file', html, '占位报告.html'],
+      ['upload_group_file', bmp, 'image.bmp'],
+      ['upload_private_file', again, '占位报告.html'],
+    ]);
+  });
+
+  it('实现端不认分块上传（1404）：能内联的媒体退回宿主路径，文件拒发并写明原因；同一条连接之后不再试，也不为它读文件', async () => {
+    const html = big(HTML);
+    const t = await boot({
+      files: { 'data:/m/a.png': big(PNG), 'data:/m/b.png': big(PNG), 'data:/out/big.html': html },
+    });
+    const first: OutgoingMessage = {
+      sessionId: GROUP,
+      content: '',
+      attachments: [{ kind: 'image', data: 'data:/m/a.png' }],
+    };
+    await t.send(first);
+    expect(await first.delivery).toMatchObject({ ok: true });
+    expect(streamed(t).map(p => p.chunk_index)).toEqual([0]);
+    t.reads.largest = 0;
+    const second: OutgoingMessage = {
+      sessionId: GROUP,
+      content: '',
+      source: 'agent',
+      attachments: [
+        { kind: 'image', data: 'data:/m/b.png' },
+        { kind: 'file', data: 'data:/out/big.html', name: 'big.html' },
+      ],
+    };
+    await t.send(second);
+    const result = await second.delivery;
+    expect(streamed(t), '同一条连接不再试').toHaveLength(1);
+    expect(t.reads.largest, '只读了文件头').toBe(4096);
+    expect(mediaFiles(t, 'image')).toEqual(['file:///host/data/m/a.png', 'file:///host/data/m/b.png']);
+    expect(t.sent().some(a => a.action.startsWith('upload_'))).toBe(false);
+    expect(reasonOf(result)).toBe(`${html.byteLength}B 超过内联上限，实现端不支持分块上传，不能以文件上传`);
+  });
+
+  it('实现端不认分块上传之后重连：新的连接上再试一次', async () => {
+    const t = await boot({ files: { 'data:/m/big.png': big(PNG) } });
+    const send = async () => {
+      const msg: OutgoingMessage = {
+        sessionId: GROUP,
+        content: '',
+        attachments: [{ kind: 'image', data: 'data:/m/big.png' }],
+      };
+      await t.send(msg);
+      expect(await msg.delivery).toMatchObject({ ok: true });
+    };
+    await send();
+    await send();
+    expect(streamed(t)).toHaveLength(1);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      t.drop();
+      // 等适配器收到断开、排上 5 秒后的重连，再跳过这 5 秒；连上之后它取一次账号信息
+      await new Promise(resolve => setTimeout(resolve, 100));
+      await vi.advanceTimersByTimeAsync(5_000);
+      await until(() => t.actions.filter(a => a.action === 'get_login_info').length === 2);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(t.connections()).toBe(2);
+    await send();
+    expect(streamed(t)).toHaveLength(2);
+  });
+
+  it('第一块就回失败（不是不支持）：这个附件发不出、不退回宿主路径；下一条照样分块上传', async () => {
+    const t = await boot({
+      failActions: { upload_file_stream: { retcode: 1400, message: '<占位原话>' } },
+      files: { 'data:/m/big.png': big(PNG) },
+    });
+    const send = async () => {
+      const msg: OutgoingMessage = {
+        sessionId: GROUP,
+        content: '',
+        attachments: [{ kind: 'image', data: 'data:/m/big.png' }],
+      };
+      await t.send(msg);
+      return reasonOf(await msg.delivery);
+    };
+    expect(await send()).toBe('分块上传没有完成：OneBot action upload_file_stream 失败（retcode=1400）：<占位原话>');
+    expect(await send()).toBe('分块上传没有完成：OneBot action upload_file_stream 失败（retcode=1400）：<占位原话>');
+    expect(streamed(t).map(p => p.chunk_index)).toEqual([0, 0]);
+    expect(JSON.stringify(t.actions)).not.toContain('file://');
+  });
+
+  it('第一块之后才回不支持（中途换成了不认分块上传的实现端）：这个附件发不出、不退回宿主路径', async () => {
+    const t = await boot({ stream: { unsupportedFrom: 1 }, files: { 'data:/m/big.png': big(PNG) } });
+    const msg: OutgoingMessage = {
+      sessionId: GROUP,
+      content: '',
+      attachments: [{ kind: 'image', data: 'data:/m/big.png' }],
+    };
+    await t.send(msg);
+    expect(reasonOf(await msg.delivery)).toBe(
+      '分块上传没有完成：OneBot action upload_file_stream 失败（retcode=1404）：不支持的API upload_file_stream',
+    );
+    expect(streamed(t).map(p => p.chunk_index)).toEqual([0, 1]);
+    expect(JSON.stringify(t.actions)).not.toContain('file://');
+  });
+
+  it('收尾的回执里没有 file_path：这个附件发不出、写明原因', async () => {
+    const t = await boot({ stream: { pathless: true }, files: { 'data:/m/big.png': big(PNG) } });
+    const msg: OutgoingMessage = {
+      sessionId: GROUP,
+      content: '',
+      attachments: [{ kind: 'image', data: 'data:/m/big.png' }],
+    };
+    await t.send(msg);
+    expect(reasonOf(await msg.delivery)).toBe('分块上传没有完成：实现端的回执里没有 file_path');
+    expect(mediaFiles(t, 'image')).toEqual([]);
+  });
+
+  it('算 sha256 读到一半时适配器停用：不再往下读，不交给实现端', async () => {
+    const t = await boot({ stream: {}, readDelayMs: 100, files: { 'data:/m/big.mp4': big(MP4) } });
+    const msg: OutgoingMessage = {
+      sessionId: GROUP,
+      content: '',
+      attachments: [{ kind: 'video', data: 'data:/m/big.mp4' }],
+    };
+    await t.send(msg);
+    // 文件头读完、第一块正在读
+    await until(() => t.reads.ranges === 2);
+    await t.stop();
+    expect(await msg.delivery).toMatchObject({ ok: false });
+    expect(t.reads.ranges, '停下之后不再开始读下一块').toBe(2);
+    expect(streamed(t)).toEqual([]);
+  });
+
+  it('缺块（收尾回 1400）：这个附件发不出、写明原因，正文照发，不重试、不丢流', async () => {
+    const t = await boot({ stream: { loseChunk: 1 }, files: { 'data:/m/big.mp4': big(MP4) } });
+    const msg: OutgoingMessage = {
+      sessionId: GROUP,
+      content: '<占位文字>',
+      source: 'agent',
+      attachments: [{ kind: 'video', data: 'data:/m/big.mp4' }],
+    };
+    await t.send(msg);
+    const result = await msg.delivery;
+    expect(reasonOf(result)).toBe('分块上传没有完成：OneBot action upload_file_stream 失败（retcode=1400）：缺块');
+    expect(streamed(t).map(p => p.chunk_index ?? p.is_complete)).toEqual([0, 1, 2, true]);
+    expect(streamed(t).some(p => 'reset' in p)).toBe(false);
+    expect(mediaFiles(t, 'video')).toEqual([]);
+    expect(t.warns.some(w => w.includes('视频附件未发出'))).toBe(true);
+    await until(() => t.failureNotes().length > 0);
+    expect(t.delivered.map(m => m.content)).toEqual(['<占位文字>']);
   });
 });

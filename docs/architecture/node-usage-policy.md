@@ -89,6 +89,7 @@
 |  |  | `runtime/src/yaml-file.ts` | `randomBytes` 生成配置文件原子写临时文件名里的随机段 |
 |  |  | `plugin-session-server/src/approvals.ts` | `createHash` 同步算审批的内容哈希 |
 |  |  | `plugin-checkpoint/src/path-state.ts` | `createHash` 按流算回合结束时文件内容的摘要 |
+|  |  | `plugin-adapter-onebot/src/attachments.ts` | `createHash` 按块算分块上传的附件的 sha256 |
 |  |  | `plugin-session-server/src/files.ts` | `createHmac` / `timingSafeEqual` 同步签发与核验文件句柄 |
 |  |  | `plugin-mcp-server` | `createHash` / `timingSafeEqual` 定时比较访问令牌 |
 | `node:buffer` / `node:path` | 直接使用 | 全部 | 纯函数 / Web 标准不覆盖，无 I/O |
@@ -165,6 +166,11 @@
 
 - **`plugin-checkpoint/src/path-state.ts`** — `node:crypto`（`createHash`）
   回滚前要判文件在这一轮之后改没改过，回合结束时记下内容的 SHA-256。文件经本机文件视图的 `createReadStream` 按流读，Web Crypto 的 `digest` 只收整块数据，大文件不能整份读进内存。用行内的 `biome-ignore` 写明理由。
+
+### 平台适配
+
+- **`plugin-adapter-onebot/src/attachments.ts`** — `node:crypto`（`createHash`）
+  超过内联上限的附件分块交给实现端，第一块要带整份的 SHA-256。文件经存储服务按区间逐块读，Web Crypto 的 `digest` 只收整块数据，大文件不能整份读进内存。用行内的 `biome-ignore` 写明理由。
 
 ### 触及
 

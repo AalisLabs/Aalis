@@ -8,15 +8,16 @@
 //
 // 由于 NapCat / go-cqhttp 经常跑在 Docker / 远端机器，file:// 不一定可达。
 // 默认策略：把 storage URI / data:/http 都转成 base64:// 让数据走 WS 隧道，
-// 最稳。超过 MAX_INLINE_BYTES 的 storage 文件回退到 file:// + warn；超过的网址拒发，不交给 daemon 去下载
-// （它再下载一次不经 SSRF 判定）。
+// 最稳。超过 MAX_INLINE_BYTES 的 storage 文件经 upload_file_stream 分块交给实现端，消息段与上传用它交回的路径；实现端不认这个
+// 动作时回退到 file:// + warn（见 streamToImplementation）。超过的网址拒发，不交给 daemon 去下载（它再下载一次不经 SSRF 判定）。
 //
 // image、audio、video 按文件头分流（格式签名见 @aalis/util-file-signature）：NapCat 能内联的格式走消息段；
 // 认得出、但不能内联的媒体（如 BMP、HEIC 图片，MKV、AVI 视频）改经文件上传；不是媒体的拒发——发送工具在 owner
 // 自己的会话里能取任意可读的 storage URI，不核对的话任意可读文件（如含密钥的配置）能冒充媒体发出。超过内联上限的
-// storage 文件退回 file://<宿主路径> 之前同样核对（daemon 与 Aalis 共享文件系统时它读得到）。原样透传的 file://
-// 与裸路径不经 storage、也不核对。
-// file 附件与改走上传的媒体不走消息段，经群文件、私聊文件上传，只收 base64://（见 materializeAttachments）。
+// storage 文件分块交给实现端、退回 file://<宿主路径> 之前同样核对（daemon 与 Aalis 共享文件系统时它读得到）。原样透传的
+// file:// 与裸路径不经 storage、也不核对。
+// file 附件与改走上传的媒体不走消息段，经群文件、私聊文件上传，收 base64:// 与分块上传交回的路径，不收透传的宿主路径
+// （见 materializeAttachments）。
 //
 // file:// 与本地绝对路径不再由本插件直接读取（避免依赖 node:fs），原样透传
 // 给 daemon。生产侧 attachments 几乎都来自 plugin-media / plugin-image-sender
@@ -28,10 +29,12 @@
 // ============================================================
 
 import { Buffer } from 'node:buffer';
+// biome-ignore lint/style/noRestrictedImports: 分块上传的附件的 sha256 要按块算：Web Crypto 的 digest 只收整块数据，大文件不能整份读进内存
+import { createHash } from 'node:crypto';
 import type { Network } from '@aalis/api-network';
 import { isStorageUri, isWebUrl, type StorageService } from '@aalis/api-storage';
 import type { Logger } from '@aalis/core';
-import { TextError } from '@aalis/schema-i18n';
+import { TextError, textOf } from '@aalis/schema-i18n';
 import type { MessageAttachment } from '@aalis/schema-message';
 import { detectMediaFormat, FILE_HEAD_BYTES, type MediaKind } from '@aalis/util-file-signature';
 import { readBodyCapped } from './attachment-cache.js';
@@ -39,8 +42,10 @@ import { createConcurrencyLimited } from './forward-expand.js';
 import { t } from './texts.js';
 import type { OutgoingPiece, ParsedSegment } from './types.js';
 
-/** base64 内联上限（10 MiB）。超过的 storage 文件降级为 file:// 并记 warn，超过的网址拒发。 */
+/** base64 内联上限（10 MiB）。超过的 storage 文件分块上传（实现端不认时降级为 file:// 并记 warn），超过的网址拒发。 */
 const MAX_INLINE_BYTES = 10 * 1024 * 1024;
+/** 分块上传每块的原始字节数：base64 之后约 5.3 MiB，在实现端的单帧上限之内 */
+const STREAM_CHUNK_BYTES = 4 * 1024 * 1024;
 /** 她一条回复里最多发几个媒体（正文的媒体段与附件合计）：多出的不读、不下载，去掉 */
 const MAX_MARKUP_MEDIA = 10;
 /** 一条出站消息里的媒体同时最多读或下载几个：附件落盘前的读取与她回复里媒体段的下载各用一个，两段先后进行、不重叠 */
@@ -68,13 +73,71 @@ function routeByHead(kind: MediaKind, head: Uint8Array): string | undefined {
 }
 
 /**
- * 读 storage 文件的开头（按字节区间，不整份读进内存）。读不出就抛错拒发：能退回宿主路径的是本机存储，
- * 本机存储都支持区间读取
+ * 按字节区间 [start, end) 读 storage 文件的一段，不整份读进内存。读不出就抛错拒发：按区间读的是超过内联上限的文件，能分块
+ * 上传、能退回宿主路径的是本机存储，本机存储都支持区间读取
  */
-async function readHead(storage: StorageService, uri: string): Promise<Buffer> {
-  const head = await storage.readFileRange?.(uri, 0, FILE_HEAD_BYTES);
-  if (!head) throw new TextError(t('noHead'));
-  return head;
+async function readRange(storage: StorageService, uri: string, start: number, end: number): Promise<Buffer> {
+  const range = await storage.readFileRange?.(uri, start, end);
+  if (!range) throw new TextError(t('unreadable'));
+  return range;
+}
+
+/**
+ * 这条消息所在连接上的分块上传（upload_file_stream），由 index.ts 给：实现端回「不支持」时那条连接记下，unsupported 随之为真
+ */
+export interface StreamUpload {
+  /** 实现端在这条连接上回过不认 upload_file_stream */
+  unsupported(): boolean;
+  /** 发一个请求，交回回执的数据；失败抛错 */
+  send(params: Record<string, unknown>): Promise<unknown>;
+}
+
+/**
+ * 把超过内联上限的 storage 文件分块交给实现端，交回它存下的路径（消息段与上传的 file 用它）；实现端不认 upload_file_stream
+ * （这一次第一块回了不支持，或这条连接上早先回过，后者不读文件）时交回 undefined，由调用方退回原来的做法。按区间逐块读、不整份
+ * 读进内存：第一块要带 sha256，先读一遍算出它，再逐块读、base64 后交出，每块 STREAM_CHUNK_BYTES。每个附件一个新的流 id；
+ * 第一块另带总块数、大小、sha256 与文件名（存储地址的最后一段），块都交完再发收尾请求，回执里的 file_path 是实现端存下的路径。
+ * 中途出错（实现端回失败、没等到回执、连接断开、读不出、本插件停下）抛错，这个附件发不出；不重试、不丢流（不发 reset），
+ * 没收齐的流实现端过一阵自己丢掉
+ */
+async function streamToImplementation(
+  storage: StorageService,
+  uri: string,
+  size: number,
+  upload: StreamUpload,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  if (upload.unsupported()) return undefined;
+  try {
+    const total = Math.ceil(size / STREAM_CHUNK_BYTES);
+    const chunk = (i: number) => {
+      signal.throwIfAborted();
+      return readRange(storage, uri, i * STREAM_CHUNK_BYTES, Math.min(size, (i + 1) * STREAM_CHUNK_BYTES));
+    };
+    const hash = createHash('sha256');
+    for (let i = 0; i < total; i++) hash.update(await chunk(i));
+    const first = {
+      total_chunks: total,
+      file_size: size,
+      expected_sha256: hash.digest('hex'),
+      filename: uri.slice(uri.lastIndexOf('/') + 1),
+    };
+    const streamId = crypto.randomUUID();
+    for (let i = 0; i < total; i++) {
+      const params = { stream_id: streamId, chunk_data: (await chunk(i)).toString('base64'), chunk_index: i };
+      try {
+        await upload.send(i === 0 ? { ...params, ...first } : params);
+      } catch (err) {
+        if (i === 0 && upload.unsupported()) return undefined;
+        throw err;
+      }
+    }
+    const done = (await upload.send({ stream_id: streamId, is_complete: true })) as { file_path?: unknown } | null;
+    if (typeof done?.file_path !== 'string' || done.file_path === '') throw new TextError(t('noFilePath'));
+    return done.file_path;
+  } catch (err) {
+    throw new TextError(t('streamFailed', { error: textOf(err) }));
+  }
 }
 
 /**
@@ -87,7 +150,8 @@ interface OneBotFile {
 }
 
 /**
- * 把附件物化为 OneBot 消息段 `file` 字段或上传接口可接受的字符串，媒介附件同时按文件头分流。
+ * 把附件物化为 OneBot 消息段 `file` 字段或上传接口可接受的字符串，媒介附件同时按文件头分流。upload 是超过内联上限的 storage
+ * 文件分块交给实现端的通道：只有附件（materializeAttachments）给，她回复里的网址（inlineMarkupMedia）用不到
  */
 async function attachmentToOneBotFile(
   att: MessageAttachment,
@@ -95,6 +159,7 @@ async function attachmentToOneBotFile(
   network: Pick<Network, 'fetchUntrusted'>,
   signal: AbortSignal,
   logger?: Logger,
+  upload?: StreamUpload,
 ): Promise<OneBotFile> {
   const data = att.data;
   if (!data) throw new Error('attachment.data is empty');
@@ -134,14 +199,17 @@ async function attachmentToOneBotFile(
     // 读前先量：视频也走这里，超限的不整份读进内存
     const { size } = await storage.stat(data);
     if (size > MAX_INLINE_BYTES) {
-      // 交宿主路径之前同样按文件头分流：daemon 读得到宿主路径时，任意可读文件不能借「超过上限」冒充媒体发出
-      const uploadExt = att.kind === 'file' ? undefined : routeByHead(att.kind, await readHead(storage, data));
-      // 上传只收 base64://，宿主路径容器里的 NapCat 读不到
+      // 交给实现端、交宿主路径之前同样按文件头分流：任意可读文件不能借「超过上限」冒充媒体发出
+      const uploadExt =
+        att.kind === 'file' ? undefined : routeByHead(att.kind, await readRange(storage, data, 0, FILE_HEAD_BYTES));
+      const streamed = upload && (await streamToImplementation(storage, data, size, upload, signal));
+      if (streamed !== undefined) return { file: streamed, uploadExt };
+      // 实现端不认分块上传：上传收不了宿主路径（实现端在容器里时读不到），能内联的媒体退回宿主路径
       if (att.kind === 'file' || uploadExt !== undefined) {
         throw new TextError(t('tooLargeToUpload', { size }));
       }
       logger?.warn?.(
-        `OneBot storage 附件 ${size}B 超过内联上限，改交 file:// 宿主路径（daemon 与 Aalis 不共享文件系统时读不到，如 NapCat 在容器里）`,
+        `OneBot storage 附件 ${size}B 超过内联上限、实现端不认分块上传，改交 file:// 宿主路径（实现端与 Aalis 不共享文件系统时读不到）`,
       );
       try {
         const local = await storage.resolveLocalPath?.(data, 'read');
@@ -155,7 +223,8 @@ async function attachmentToOneBotFile(
     return fromBytes(Buffer.from(raw));
   }
 
-  // file:// 或裸路径：直接交给 daemon 处理（依赖 daemon 与文件系统共享）
+  // file:// 或裸路径：直接交给 daemon 处理（依赖 daemon 与文件系统共享）。上传不收：实现端在容器里时读不到
+  if (att.kind === 'file') throw new TextError(t('uploadNoHostPath'));
   if (data.startsWith('file://')) {
     return { file: data };
   }
@@ -169,8 +238,8 @@ const LABELS: Record<MessageAttachment['kind'], string> = { image: '图片', aud
 /** 出站附件的物化结果 */
 interface OneBotOutgoingAttachments {
   /**
-   * 能走消息段的媒介附件物化出的段（地址是 `base64://…`，超过内联上限的 storage 文件是宿主路径），不拼成标记再解析：
-   * 附件自带的地址原样留在一个段里，拆不出别的段
+   * 能走消息段的媒介附件物化出的段（地址是 `base64://…`，超过内联上限的 storage 文件是分块上传交回的路径，实现端不认分块上传
+   * 时是宿主路径），不拼成标记再解析：附件自带的地址原样留在一个段里，拆不出别的段
    */
   segments: ParsedSegment[];
   /** segments 对应的成功物化附件；只有平台发送成功后才可归档。 */
@@ -184,10 +253,10 @@ interface OneBotOutgoingAttachments {
 /**
  * 把出站附件分成消息段与上传文件：
  * - image / audio / video：按文件头分流。能内联的物化为 base64://（走 WS 隧道，Docker 部署最稳）的消息段，超过内联
- *   上限的 storage 文件退回 file:// 宿主路径，daemon 读不到时发不出，超过内联上限的网址拒发；认得出但不能内联的改经文件
- *   上传；不是媒体的拒发
- * - file 与改走上传的媒体经群文件、私聊文件上传，内容只收 `base64://`：超过内联上限的文件与透传的 `file://` 路径，
- *   容器里的 NapCat 都读不到，一律拒发。`name` 是群文件里显示的文件名，
+ *   上限的 storage 文件经 upload 分块交给实现端、段用它交回的路径（实现端不认时退回 file:// 宿主路径，daemon 读不到时发不出），
+ *   超过内联上限的网址拒发；认得出但不能内联的改经文件上传；不是媒体的拒发
+ * - file 与改走上传的媒体经群文件、私聊文件上传，内容是 `base64://` 或分块上传交回的路径：实现端不认分块上传时超过内联上限
+ *   的拒发，透传的 `file://` 路径容器里的实现端读不到，一律拒发。`name` 是群文件里显示的文件名，
  *   去掉路径分隔符；缺省时 file 附件叫 `file`，改走上传的媒体按类型与格式命名（如 `image.bmp`）
  * - 没发出去的附件 warn 后跳过，原因收进 `errors`
  */
@@ -195,6 +264,7 @@ export async function materializeAttachments(
   attachments: MessageAttachment[],
   storage: StorageService,
   network: Pick<Network, 'fetchUntrusted'>,
+  upload: StreamUpload,
   signal: AbortSignal,
   logger?: Logger,
 ): Promise<OneBotOutgoingAttachments> {
@@ -204,14 +274,11 @@ export async function materializeAttachments(
   const errors: unknown[] = [];
   for (const att of attachments) {
     try {
-      const { file, uploadExt } = await attachmentToOneBotFile(att, storage, network, signal, logger);
+      const { file, uploadExt } = await attachmentToOneBotFile(att, storage, network, signal, logger, upload);
       if (att.kind !== 'file' && uploadExt === undefined) {
         segments.push({ type: att.kind, data: { url: file } });
         inlineAttachments.push(att);
         continue;
-      }
-      if (!file.startsWith('base64://')) {
-        throw new TextError(t('uploadBase64Only'));
       }
       const name = (att.name ?? '').replace(/[/\\]/g, '');
       uploads.push({ file, name: name || (uploadExt ? `${att.kind}.${uploadExt}` : 'file'), attachment: att });
