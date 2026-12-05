@@ -8,6 +8,8 @@ import { type SessionSettingsLayer, sessionSettings } from '../../packages/api-s
 import { type App, provide } from '../../packages/core/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
+import { t } from '../../packages/plugin-reach/src/texts.js';
+import { resolveText, type TextRef } from '../../packages/schema-i18n/src/index.js';
 import {
   dir,
   OWNER_QQ,
@@ -186,6 +188,20 @@ describe('三项设置', () => {
     await set('tier', 'readonly');
     await set('commandNetwork', 'on');
     expect(cred.sandboxPolicy().network).toBe('on');
+  });
+
+  it('隔离档一直不联网写明原因：命令联网的说明与 /mode 列出的隔离档都写，英文的同样写', async () => {
+    const { rowsOf, run, session } = await start();
+    const description = rowsOf({ sessionId: session }).commandNetwork?.field.description as TextRef;
+    const isolated = (await run(OWNER_TURN, session, 'mode')).split('\n').find(line => line.startsWith('isolated（'));
+    for (const zh of [resolveText(description, ['zh-CN']), isolated]) {
+      expect(zh).toContain('（要等命令只经本机代理出网、只通公网的做法做好）');
+    }
+    for (const en of [resolveText(description, ['en']), resolveText(t('tierIsolatedSummary'), ['en'])]) {
+      expect(en).toContain(
+        '(until commands can go out only through a local proxy that reaches just the public internet)',
+      );
+    }
   });
 
   it('子会话建立时照抄父会话此刻的三项，之后固定：父会话改了不变；在子会话里敲 /mode、父会话经 setAs 改子会话都被拒', async () => {

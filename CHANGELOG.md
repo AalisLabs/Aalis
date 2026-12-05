@@ -1111,6 +1111,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-memory-history（破坏性）：去掉 `toolEnabled`（注册 recent_messages 工具）：`recent_messages` 总是登记，用不用由「会话历史读取」工具分组按会话开关。`injectEnabled`（被动注入）改成按会话设的字段，插件配置里的是全局层，某一层填错的值按关着；原先整个插件一份。新可选依赖 `session-settings`、`host-config`。
 - @aalis/plugin-session-manager：「取别的会话的范围」的说明写明它管读历史、最近消息、向量召回、文件与媒体，被动注入只取范围内的。
 
+### 隔离档不联网写明原因
+
+- @aalis/plugin-reach：命令联网的说明与隔离档的一句说明（设置、`/mode` 与给模型的环境说明）写明隔离档一直不联网的原因：要等命令只经本机代理出网、只通公网的做法做好。原先只写一直是关。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：
