@@ -45,19 +45,43 @@
   min-width: 0;
 }
 
+/* 包着快捷切换的一层不成盒子：几个选择框与附件、发送键排在同一行（手机上另起一行，见下） */
+.composer-switches {
+  display: contents;
+}
+
 .composer-spacer {
   flex: 1;
 }
 
 /* 快捷切换的几个选择框分这一行余下的宽度、各自最宽到自己的内容：放不下时长的先让；平分到的宽度连最短的也放不下时
    一起截短。封顶照旧（整个选择框 12rem），挪到值上：扣掉两侧内边距、图标与间距 */
-.composer-bar > .select {
+.composer-switches > .select {
   flex: 1000 1 0;
   max-width: max-content;
 }
 
-.composer-bar > .select > .select-value {
+.composer-switches > .select > .select-value {
   max-width: calc(12rem - 2 * var(--space-2) - var(--icon-sm) - var(--space-1));
+}
+
+/* 手机上快捷切换另起一行，排在附件与发送键那一行之上；没有快捷切换时不留空行 */
+@media (max-width: 47.99em) {
+  .composer-bar {
+    flex-wrap: wrap;
+  }
+
+  .composer-switches {
+    display: flex;
+    flex-basis: 100%;
+    order: -1;
+    gap: var(--space-1);
+    min-width: 0;
+  }
+
+  .composer-switches:empty {
+    display: none;
+  }
 }
 
 .composer-files {

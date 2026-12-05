@@ -3376,7 +3376,7 @@ describe('控件与文字的比例', () => {
       page.$$eval(selector, elements => elements.map(element => element.getBoundingClientRect().height));
     expect(await heights('.session-list-header > :is(.button, .icon-button)')).toEqual([28, 28]);
     // 附件、模型、深度思考与发送
-    expect(await heights('.composer-bar > :is(.icon-button, .select, .button)')).toEqual([28, 28, 28, 28]);
+    expect(await heights('.composer-bar :is(.icon-button, .select, .button)')).toEqual([28, 28, 28, 28]);
     const approve = await looks(page, aria('批准', 'button'));
     const reject = await looks(page, aria('拒绝', 'button'));
     expect([approve.height, approve.weight, reject.height, reject.weight]).toEqual([28, '400', 28, '500']);
@@ -3595,31 +3595,91 @@ describe('控件与文字的比例', () => {
     expect([...problems, ...other.problems]).toEqual([]);
   }, 90_000);
 
-  it('触屏手机宽度：装了触及时输入框旁依次是模型、深度思考与档位，三项都在输入框这一行里、不伸出去，页面不横向溢出，点按范围都不小于 44×44', async () => {
+  it('触屏手机宽度：装了触及时快捷切换依次是模型、深度思考与档位，另起一行排在附件与发送键那一行之上（放得进一行时也是），放不下时各自写全或至少分到这一行的三分之一、占满这一行、不伸出去，间距与桌面上相同；页面不横向溢出，点按范围都不小于 44×44；没有会话设置时不留空行。桌面宽度下三项与附件、发送键在同一行，模型名长时封顶 12rem', async () => {
     const stack = await startStack({}, [reachPlugin]);
     const session = await stack.app
       .bind({ sessionManager })
       .sessionManager.use.createSession({ name: '<甲>' }, { createdFrom: 'webui' });
-    const { page, problems } = await openPage(stack, VIEWPORTS.phone, `/s/${encodeURIComponent(session.id)}`);
+    const path = `/s/${encodeURIComponent(session.id)}`;
     const bar = 'main .composer-bar';
-    await page.waitForSelector(`${bar} ${aria('深度思考', 'combobox')}`);
-    await page.waitForSelector(`${bar} ${aria('档位', 'combobox')}`);
-    /** 输入框这一行里的快捷切换：读屏名，与整个落在这一行里、宽度不为零 */
-    const switches = await page.$eval(bar, element => {
-      const row = element.getBoundingClientRect();
-      return [...element.querySelectorAll(':scope > .select')].map(select => {
-        const { left, right } = select.getBoundingClientRect();
-        return [select.getAttribute('aria-label'), left >= row.left - 0.5 && right <= row.right + 0.5 && right > left];
+    /** 输入框下面这一栏：栏、附件与发送键的上下左右边；各个快捷切换的读屏名、上下左右边，与值写全了没有 */
+    const measure = (page: Page) =>
+      page.$eval(bar, element => {
+        const edges = (target: Element) => {
+          const { top, bottom, left, right } = target.getBoundingClientRect();
+          return { top, bottom, left, right };
+        };
+        return {
+          bar: edges(element),
+          attach: edges(element.querySelector('.icon-button') as Element),
+          send: edges(element.querySelector('.button') as Element),
+          switches: [...element.querySelectorAll('.select')].map(select => {
+            const value = select.querySelector('.select-value') as Element;
+            return {
+              name: select.getAttribute('aria-label'),
+              ...edges(select),
+              whole: value.scrollWidth <= value.clientWidth,
+            };
+          }),
+        };
       });
-    });
-    expect(switches).toEqual([
+    type Box = { top: number; bottom: number };
+    const sameRow = (a: Box, b: Box) => Math.abs(a.top + a.bottom - b.top - b.bottom) < 2;
+    const gaps = (switches: Array<{ left: number; right: number }>) =>
+      switches.slice(1).map((item, i) => Math.round(item.left - switches[i].right));
+
+    const { page, problems } = await openPage(stack, VIEWPORTS.phone, path);
+    await page.waitForSelector(`${bar} ${aria('档位', 'combobox')}`);
+    const phone = await measure(page);
+    expect(sameRow(phone.attach, phone.send), '附件与发送键在同一行').toBe(true);
+    // 三项的值合起来放不下：各自写全，或至少分到这一行的三分之一（模型与深度思考的值长，档位的短），三项占满这一行
+    const third = (phone.bar.right - phone.bar.left - 2 * gaps(phone.switches)[0]) / 3;
+    expect(
+      phone.switches.map(item => [
+        item.name,
+        sameRow(item, phone.switches[0]),
+        item.bottom <= Math.min(phone.attach.top, phone.send.top),
+        item.left >= phone.bar.left - 0.5 && item.right <= phone.bar.right + 0.5,
+        item.whole || item.right - item.left >= third,
+      ]),
+      '读屏名、三项在同一行、在附件与发送键之上、不伸出栏外、值写全或至少分到三分之一',
+    ).toEqual([
+      ['模型', true, true, true, true],
+      ['深度思考', true, true, true, true],
+      ['档位', true, true, true, true],
+    ]);
+    expect(Math.round(phone.switches[2].right - phone.bar.right), '三项占满这一行').toBe(0);
+    expect(await sideways(page)).toEqual([]);
+    expect((await touchTargets(page, '.button')).faults).toEqual([]);
+    // 手机布局最宽时（767 像素）三项与附件、发送键放得进一行，也另起一行
+    await page.setViewport({ ...VIEWPORTS.phone, width: 767 });
+    const roomy = await measure(page);
+
+    const desktop = await openPage(stack, VIEWPORTS.desktop, path);
+    await desktop.page.waitForSelector(`${bar} ${aria('档位', 'combobox')}`);
+    const wide = await measure(desktop.page);
+    expect(wide.switches.map(item => [item.name, sameRow(item, wide.send) && sameRow(item, wide.attach)])).toEqual([
       ['模型', true],
       ['深度思考', true],
       ['档位', true],
     ]);
-    expect(await sideways(page)).toEqual([]);
-    expect((await touchTargets(page, '.button')).faults).toEqual([]);
-    expect(problems).toEqual([]);
+    expect(Math.round(wide.switches[0].right - wide.switches[0].left), '模型名放不下，选择框封顶 12rem').toBe(192);
+    expect(gaps(phone.switches), '快捷切换之间的间距与桌面上相同').toEqual(gaps(wide.switches));
+    expect(
+      roomy.switches.map(item => [
+        item.name,
+        item.bottom <= Math.min(roomy.attach.top, roomy.send.top),
+        Math.round(item.right - item.left),
+      ]),
+      '767 像素宽时在附件与发送键之上，各项最宽到自己的内容、与桌面上一样宽',
+    ).toEqual(wide.switches.map(item => [item.name, true, Math.round(item.right - item.left)]));
+
+    // 没有会话设置时没有快捷切换：不留空的一行
+    await stack.app.plugins.disable('@aalis/plugin-session-settings');
+    await page.waitForSelector(`${bar} .select`, { hidden: true });
+    const bare = await measure(page);
+    expect(Math.round(Math.min(bare.attach.top, bare.send.top) - bare.bar.top), '附件那一行贴着栏顶').toBe(0);
+    expect([...problems, ...desktop.problems]).toEqual([]);
   }, 60_000);
 });
 

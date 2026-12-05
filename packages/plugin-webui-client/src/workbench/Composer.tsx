@@ -260,7 +260,7 @@ export function Composer({ sessionId, send, onStop, switches, ref }: ComposerPro
             event.target.value = '';
           }}
         />
-        {switches}
+        <div className="composer-switches">{switches}</div>
         <span className="composer-spacer" />
         {onStop && empty ? (
           <Button icon={CircleStop} onClick={onStop}>
