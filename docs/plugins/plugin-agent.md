@@ -56,6 +56,8 @@ definePlugin({
 | `maxToolIterations` | number | 不设 | 最大工具迭代；可按会话设，见下文 |
 | `historyLimit` | number | `0` | 历史条数上限；可按会话设，见下文 |
 
+`systemPrompt` 是这个实例处理的所有会话都带的一段，不分会话、不能按会话覆盖：每一轮的系统提示里都有它，子会话（人设插件对它不出人设）也有。只给某个会话、场所、平台类型档或平台档加的话，写进人设插件的会话设置「额外提示」（`systemPromptExtra`，按层取最具体的一层，见 [plugin-persona](./plugin-persona.md#按会话设)）。两段都有时都带上，额外提示在前、`systemPrompt` 在后；完整的先后与项目指令文件（`AALIS.md`）的关系见 [消息 → LLM 管线](../concepts/message-llm-pipeline.md) 的「提示词组装布局与前缀缓存」。
+
 ## 会话设置项
 
 下面五项是可按会话覆盖的字段（[api-session-settings](../api/api-session-settings.md)），各种会话都适用，能按平台档、平台类型档、场所与单个会话分别设；会话设置不在场时只取插件配置（模型是本插件偏好）里的值：

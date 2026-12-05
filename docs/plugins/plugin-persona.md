@@ -45,6 +45,8 @@ export default definePlugin({
 
 后四项是可按会话覆盖的字段（[api-session-settings](../api/api-session-settings.md)），只适用于 owner 会话与房间（子会话的设置里不列，建子会话时不写下）：全局层就是本插件的配置（插件详情或「会话默认」的全局层改的是同一个值），也可以设到平台档、平台类型档、场所或单个会话。人设服务的方法按调用方给的会话（`PersonaSessionOptions` 的 `sessionId` 与入口平台）读它们。会话设置不在场时只取插件配置里的值。人设写成空串时回执写「无」，实际用主卡。
 
+额外提示（`systemPromptExtra`）同其余几项，按层取生效值、后面的层压过前面的：只取最具体那一层的值，不与上面各层拼接。某个场所设了自己的额外提示，全局层写的那段在这个场所的会话里就不带了；两段都要带，得把全局那段也写进这一层。所有会话都要带、不随会话变的话写进 [plugin-agent](./plugin-agent.md#配置) 的 `systemPrompt`：它不分层，与额外提示同时带上，排在整段人设之后。两者与项目指令文件（`AALIS.md`）在系统提示里的先后见 [消息 → LLM 管线](../concepts/message-llm-pipeline.md) 的「提示词组装布局与前缀缓存」。
+
 ## 角色卡格式
 
 人设以 YAML 文件定义，放在存储的内容目录 `self:/persona/`（`caps.storage.use.content`，即数据目录的 `self/persona`）下，目录不能配置；文件名（不含 `.yaml` / `.yml` 后缀）即会话设置 `persona` 的取值。主卡是 `default`（`default.yaml`），会话没设人设、或设的卡找不到时用它；目录里没有 `default.yaml`（或它解析失败）时，主卡是内置的默认角色，名字是应用的显示名（host-paths 的 `displayName`，宿主不提供时是 `Aalis`）。存储是必需依赖：有存储在场插件才激活，激活时扫完该目录才发布人设服务、挂钩子。插件监听该目录（需存储支持 watch），文件变化后自动重新加载；选中的存储换成另一家时，在新的一家上重挂监听并重新扫描；没有别的存储可用时，存储提供者重启或改配置会让本插件先停下，存储回来后重新激活；各会话的角色状态（`statePersistence`）记在这次激活里，重新激活后从头开始。
