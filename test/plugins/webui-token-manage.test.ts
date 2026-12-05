@@ -5,20 +5,23 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hostConfig } from '../../packages/api-host-config/src/index.js';
 import { sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { App, LogHub, provide } from '../../packages/core/src/index.js';
+import { webuiServer as webuiService } from '../../packages/api-webui/src/index.js';
+import { App, definePlugin, LogHub, lifecycle, provide } from '../../packages/core/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { deferred } from '../helpers/deferred.js';
 import { webuiCookie } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
 // 登录口令的查看、换新与改成固定。看要登录，交回口令与口令模式。换新：ephemeral 与 persist 模式当场换成新的随机口令，persist
 // 的存进 token 文件；fixed 模式的口令在配置里，换新回 409。改成固定：至少 32 个字符，写进本实例的配置（tokenMode 为 fixed、
 // fixedToken 为它），本插件按新配置重载。换了之后旧口令立即失效（cookie 与一键登录都不认），开着的连接全部断开、要用新口令
-// 重新登录；access.txt 与运行文件写的是新口令。监听一律在本机回环、端口 0，数据目录是新建的临时目录。
+// 重新登录；回执带上新口令的登录 cookie；access.txt 与运行文件写的是新口令。监听一律在本机回环、端口 0，数据目录是新建的
+// 临时目录。
 // ════════════════════════════════════════════════════════════
 
 /** Node 自带的 WebSocket（undici）接受 headers，DOM 类型里没有这个重载 */
@@ -103,15 +106,29 @@ function holdFirstWrite(stored: ReturnType<typeof memoryStorage>) {
 /** 地址 url 上那个实例认的登录 cookie */
 const cookieAt = (url: string, token: string) => webuiCookie(Number(new URL(url).port), token);
 
-/** 带 cookie 发一个请求，交回状态码与回应 */
+/** 带 cookie 发一个请求，交回状态码、回应与回应要设的 cookie（`<名>=<值>`，没设时没有） */
 async function call(url: string, path: string, token: string, init: { method?: string; body?: unknown } = {}) {
   const response = await fetch(new URL(path, url), {
     method: init.method ?? 'GET',
     headers: { Cookie: cookieAt(url, token), 'Content-Type': 'application/json' },
     ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
   });
-  return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+  return {
+    status: response.status,
+    body: (await response.json()) as Record<string, unknown>,
+    setCookie: response.headers.get('set-cookie')?.split(';')[0],
+  };
 }
+
+/** 用着本插件服务、清理停到 cleanup 兑现的插件：本插件等它关完才关，这段时间旧实例还在原地址上监听 */
+const webuiUser = (cleanup: Promise<void>) =>
+  definePlugin({
+    name: 'zz-webui-user',
+    uses: { lifecycle, webui: webuiService },
+    apply({ lifecycle }) {
+      lifecycle.use.onDispose(() => cleanup);
+    },
+  });
 
 /** 这个口令当 cookie 用认不认 */
 const authed = async (url: string, token: string) => (await call(url, 'api/auth/status', token)).body.authed === true;
@@ -147,12 +164,13 @@ describe('换新', () => {
   it('persist：换成新的随机口令并存进 token 文件；旧口令立即失效，开着的连接断开，回应时 access.txt 与运行文件已写成新口令', async () => {
     const { url, files, run, accessToken, token } = await start({ tokenMode: 'persist' });
     const closed = await openSession(url, token);
-    const { status, body } = await call(url, 'api/auth/token/regenerate', token, { method: 'POST' });
+    const { status, body, setCookie } = await call(url, 'api/auth/token/regenerate', token, { method: 'POST' });
     expect(status).toBe(200);
     const next = body.token as string;
     expect(body.mode).toBe('persist');
     expect(next).toMatch(/^[0-9a-f]{48}$/);
     expect(next).not.toBe(token);
+    expect(setCookie, '回执带上新口令的登录 cookie').toBe(cookieAt(url, next));
     expect(files.get('data:/webui/token')).toBe(next);
     expect(accessToken()).toBe(next);
     expect(run().cookie).toBe(cookieAt(url, next));
@@ -294,11 +312,12 @@ describe('改成固定', () => {
   it('写进本实例的配置（fixed 模式、fixedToken 为它，去掉两头的空白），按新配置重载：新口令能登录，旧的不能，开着的连接断开', async () => {
     const { app, url, run, token } = await start({ tokenMode: 'persist' }, {});
     const closed = await openSession(url, token);
-    const { status, body } = await call(url, 'api/auth/token/fixed', token, {
+    const { status, body, setCookie } = await call(url, 'api/auth/token/fixed', token, {
       method: 'POST',
       body: { token: ` ${NEW_FIXED} ` },
     });
     expect({ status, body }).toEqual({ status: 200, body: { token: NEW_FIXED, mode: 'fixed' } });
+    expect(setCookie, '回执带上新口令的登录 cookie').toBe(cookieAt(url, NEW_FIXED));
     // 别的配置项照旧
     expect(app.bind({ hostConfig }).hostConfig.use.getPluginConfig(webuiServer.name)).toMatchObject({
       port: 0,
@@ -315,5 +334,43 @@ describe('改成固定', () => {
     }, WAIT);
     expect(await authed(next, NEW_FIXED)).toBe(true);
     expect(await authed(next, token)).toBe(false);
+  });
+
+  it('回执不等重载做完：旧实例关掉之前就换成新口令与固定模式，回执之后拿新 cookie 的请求照样通过', async () => {
+    const { app, url, token } = await start({ tokenMode: 'persist' }, {});
+    const cleanup = deferred();
+    await app.plugin(webuiUser(cleanup.promise));
+    try {
+      const { status, setCookie } = await call(url, 'api/auth/token/fixed', token, {
+        method: 'POST',
+        body: { token: NEW_FIXED },
+      });
+      expect(status).toBe(200);
+      expect(setCookie).toBe(cookieAt(url, NEW_FIXED));
+      expect(await authed(url, NEW_FIXED)).toBe(true);
+      expect(await authed(url, token)).toBe(false);
+      expect((await call(url, 'api/auth/token', NEW_FIXED)).body).toEqual({ token: NEW_FIXED, mode: 'fixed' });
+    } finally {
+      cleanup.resolve();
+    }
+  });
+
+  it('宿主不受理（停机中）：回 409，口令与模式不变，回应不设 cookie', async () => {
+    const { app, url, token } = await start({ tokenMode: 'persist' }, {});
+    const cleanup = deferred();
+    await app.plugin(webuiUser(cleanup.promise));
+    const stopping = app.stop();
+    try {
+      const { status, setCookie } = await call(url, 'api/auth/token/fixed', token, {
+        method: 'POST',
+        body: { token: NEW_FIXED },
+      });
+      expect({ status, setCookie }).toEqual({ status: 409, setCookie: undefined });
+      expect(await authed(url, NEW_FIXED)).toBe(false);
+      expect((await call(url, 'api/auth/token', token)).body).toEqual({ token, mode: 'persist' });
+    } finally {
+      cleanup.resolve();
+      await stopping;
+    }
   });
 });

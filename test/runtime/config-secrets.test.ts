@@ -21,6 +21,7 @@ import { type ConfigSchema, parseConfig } from '../../packages/schema-config/src
 import { hostedApp, NO_NOTES, registerFromDoc } from '../fixtures/app.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
+import { within } from '../helpers/settling.js';
 
 // ════════════════════════════════════════════════════════════
 // @aalis/runtime — 密钥存储与配置文档
@@ -144,6 +145,7 @@ describe('applyPluginConfig', () => {
     const result = await w.host().applyPluginConfig('p', { model: 'm2', apiKey: 'sk-PLACEHOLDER-1' });
     expect(result).toEqual({ status: 'applied', reloaded: true });
     expect(w.store.getPluginConfig('p')).toEqual({ model: 'm2', apiKey: { $secret: 'p.apiKey' } });
+    await pluginsSettled(w.app);
     expect(p.seen.at(-1)).toEqual({ model: 'm2', apiKey: 'sk-PLACEHOLDER-1' });
     expect(w.order).toEqual(['secrets', 'config']);
     expect(w.savedSecrets.at(-1)).toEqual({ 'p.apiKey': 'sk-PLACEHOLDER-1' });
@@ -174,6 +176,7 @@ describe('applyPluginConfig', () => {
 
     await w.host().applyPluginConfig('a', { apiKey: 'new-PLACEHOLDER' });
     expect(w.store.getPluginConfig('a')).toEqual(shared);
+    await pluginsSettled(w.app);
     expect(b.seen.at(-1)?.apiKey).toBe('new-PLACEHOLDER');
     expect(w.app.plugins.getPlugin('b')?.config).toMatchObject({ apiKey: 'new-PLACEHOLDER' });
   });
@@ -197,7 +200,7 @@ describe('applyPluginConfig', () => {
     ]);
   });
 
-  it('共用这个键的实例里有一个清理不返回：其余共用它的照常按新值重载，改动照常落盘，这次调用等它关完才返回', async () => {
+  it('共用这个键的实例里有一个清理不返回：其余共用它的照常按新值重载，改动照常落盘，这次调用不等它关完', async () => {
     const shared = { apiKey: { $secret: 'shared' } };
     const w = world(
       { plugins: { a: { ...shared }, b: { ...shared }, c: { ...shared } } },
@@ -217,23 +220,71 @@ describe('applyPluginConfig', () => {
     await registerFromDoc(w.app, w.store, stuck);
     await registerFromDoc(w.app, w.store, c.definition);
 
-    let returned = false;
-    const applying = w.host().applyPluginConfig('a', { apiKey: 'new-PLACEHOLDER' });
-    void applying.then(() => {
-      returned = true;
-    });
     try {
-      for (let i = 0; i < 100 && (c.seen.length < 2 || w.savedSecrets.length === 0); i++) await macrotask();
-      expect(c.seen.at(-1)?.apiKey).toBe('new-PLACEHOLDER');
+      expect(await within(w.host().applyPluginConfig('a', { apiKey: 'new-PLACEHOLDER' }), 1000)).toEqual({
+        status: 'applied',
+        reloaded: true,
+      });
       expect(w.savedSecrets.at(-1)).toEqual({ shared: 'new-PLACEHOLDER' });
       expect(w.app.plugins.getPlugin('b')?.state).toBe('deactivating');
-      expect(returned).toBe(false);
+      for (let i = 0; i < 100 && c.seen.length < 2; i++) await macrotask();
+      expect(c.seen.at(-1)?.apiKey).toBe('new-PLACEHOLDER');
     } finally {
       release.resolve();
     }
-    expect(await applying).toEqual({ status: 'applied', reloaded: true });
     await pluginsSettled(w.app);
     expect(w.app.plugins.getPlugin('b')?.config).toMatchObject({ apiKey: 'new-PLACEHOLDER' });
+  });
+
+  it('重载受理了就写文档、落盘并返回：实例的清理不返回时照常返回，这时它还在关', async () => {
+    const w = world({ plugins: { p: { model: 'm1' } } });
+    const release = deferred();
+    const stuck = definePlugin({
+      name: 'p',
+      configSchema: SCHEMA,
+      uses: { lifecycle, config },
+      apply({ lifecycle, config: raw }) {
+        if (raw.use.model === 'm1') lifecycle.use.onDispose(() => release.promise);
+      },
+    });
+    await registerFromDoc(w.app, w.store, stuck);
+    try {
+      expect(await within(w.host().applyPluginConfig('p', { model: 'm2' }), 1000)).toEqual({
+        status: 'applied',
+        reloaded: true,
+      });
+      expect(w.app.plugins.getPlugin('p')?.state).toBe('deactivating');
+      expect(w.savedConfigs.at(-1)?.plugins.p).toEqual({ model: 'm2' });
+    } finally {
+      release.resolve();
+    }
+    await pluginsSettled(w.app);
+    expect(w.app.plugins.getPlugin('p')).toMatchObject({ state: 'active', config: { model: 'm2' } });
+  });
+
+  it('新建后缀实例受理了就写文档、落盘并返回：它的 apply 不返回时照常返回，这时它还在初始化', async () => {
+    const w = world({ plugins: { p: {} } });
+    const gate = deferred();
+    const hanging = definePlugin({
+      name: 'p',
+      reusable: true,
+      configSchema: SCHEMA,
+      uses: { config },
+      apply: ({ config: raw }) => (raw.use.model === 'm2' ? gate.promise : undefined),
+    });
+    await registerFromDoc(w.app, w.store, hanging);
+    try {
+      expect(await within(w.host().applyPluginConfig('p:b', { model: 'm2' }), 1000)).toEqual({
+        status: 'applied',
+        reloaded: true,
+      });
+      expect(w.app.plugins.getPlugin('p:b')?.state).toBe('activating');
+      expect(w.savedConfigs.at(-1)?.plugins['p:b']).toEqual({ model: 'm2' });
+    } finally {
+      gate.resolve();
+    }
+    await pluginsSettled(w.app);
+    expect(w.app.plugins.getPlugin('p:b')?.state).toBe('active');
   });
 
   it('落盘被拒：不记「已把……写进 secrets.yaml」，值这时只在内存里', async () => {
@@ -251,7 +302,7 @@ describe('applyPluginConfig', () => {
     await expect(w.host().applyPluginConfig('p', {})).rejects.toThrow(/没有可用来新建它的同模块定义/);
   });
 
-  it('新建后缀实例：按同模块定义登记、拿到解析后的值；core 不受理时撤回文档与密钥，返回 refused', async () => {
+  it('新建后缀实例：按同模块定义登记、拿到解析后的值；core 不受理时文档与密钥都不写，返回 refused', async () => {
     const w = world({ plugins: { p: {} } });
     const p = probe('p', { reusable: true });
     await registerFromDoc(w.app, w.store, p.definition);

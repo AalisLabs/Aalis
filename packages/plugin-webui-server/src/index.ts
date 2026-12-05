@@ -291,7 +291,11 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   }
   let authToken = fixedToken || randomToken();
   /** 实际的口令模式：fixed 而 fixedToken 为空的按 persist */
-  const tokenMode = fixedToken ? 'fixed' : uiConfig.tokenMode === 'ephemeral' ? 'ephemeral' : 'persist';
+  let tokenMode: 'ephemeral' | 'persist' | 'fixed' = fixedToken
+    ? 'fixed'
+    : uiConfig.tokenMode === 'ephemeral'
+      ? 'ephemeral'
+      : 'persist';
   // 本激活自己发起、没有请求在等的写 access.txt（开始监听时写，一次激活至多一次），与在换着的口令（见「看与换口令」）：关闭时
   // 等它们落定。停机、停用或重载返回之后本实例不再往数据目录里写，接手的实例写下的 access.txt、token 文件与运行文件也不会被
   // 旧实例晚到的一次盖掉
@@ -432,8 +436,9 @@ async function startWebuiServer(caps: Caps): Promise<void> {
 
   // ---- 看与换口令（要登录；持有口令就是 owner）----
   // 换新：ephemeral 与 persist 模式当场换成新的随机口令，persist 的先存进 token 文件（存不进去就不换）；fixed 模式的口令在配置里，
-  // 不换，回 409。改成固定：写进本实例的配置，宿主按新配置重载本插件，新的一次激活用它。换了之后旧口令立即失效：认证只认新的，
-  // 开着的连接全部断开，页面重连时查到没登录、回到登录页
+  // 不换，回 409。改成固定：写进本实例的配置，宿主按新配置重载本插件，新的一次激活用它；宿主受理了就回执、不等重载做完，本实例
+  // 关掉之前也换成新口令与固定模式。换了之后旧口令立即失效：认证只认新的，开着的连接全部断开，页面重连时查到没登录、回到登录页。
+  // 回执带上新口令的登录 cookie：发起换口令的页面不用再登录
   /** access.txt 与运行文件里写的地址：开始监听之后才有 */
   let listenUrl: string | undefined;
   route(expressApp, 'GET /api/auth/token', gate(), (_req, res) => {
@@ -465,6 +470,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
       res.status(500).json({ error: t('tokenNotSaved', { error: textOf(err) }) });
       return;
     }
+    auth.grant(res);
     res.json({ token: next, mode: tokenMode });
   });
   route(expressApp, 'POST /api/auth/token/fixed', gate(), async (req, res) => {
@@ -488,6 +494,10 @@ async function startWebuiServer(caps: Caps): Promise<void> {
       res.status(409).json({ error: t('refused', { instance: self, action: 'config' }) });
       return;
     }
+    authToken = next;
+    tokenMode = 'fixed';
+    auth.setToken(next);
+    auth.grant(res);
     if (result.saveError !== undefined) {
       reportSaveFailure(res, result.saveError, 'reload');
       return;

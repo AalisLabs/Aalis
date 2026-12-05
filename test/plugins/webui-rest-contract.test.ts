@@ -580,9 +580,11 @@ describe('管理面 REST 的回应与契约', () => {
     await fail('GET /api/platforms', '/api/platforms');
     connectionsThrow = false;
 
-    // 换新之后只认新口令：拿它改成固定的 TOKEN（按新配置重载本插件），放在最后
+    // 换新之后只认新口令：拿它改成固定的 TOKEN（按新配置重载本插件），放在最后。回执不等重载做完，等本插件按新配置起来再接着走
     const { token: next } = await ok('POST /api/auth/token/regenerate', '/api/auth/token/regenerate');
     await ok('POST /api/auth/token/fixed', '/api/auth/token/fixed', { token: TOKEN }, webuiCookie(port, String(next)));
+    await pluginsSettled(app);
+    await waitListening(port);
     await ok('POST /api/restart', '/api/restart');
   }, 60_000);
 

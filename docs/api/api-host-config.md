@@ -113,9 +113,11 @@ type ApplyPluginConfigResult =
 `applyPluginConfig(instanceId, submitted)` 一步完成拆出密钥、更新运行态、写文档与落盘：
 
 1. 按实例的 schema 把 `submitted` 里密钥字段上的新值拆出来暂存，文档里换成引用；
-2. 已登记的实例经 `reload(id, { config })` 换上解析后的配置（解析结果与运行态相同、实例不在 `error` 态时不重启，正在关的也一样、不等它关完）；没登记的后缀实例按同模块已登记的定义登记（模块须声明 `reusable`），先写文档再登记，没登记上时撤回文档与暂存的密钥；
-3. 写文档、提交密钥；文档里引用了被改动的键的其他实例，按新值重新加载；
+2. 已登记的实例经 `reload(id, { config })` 换上解析后的配置（解析结果与运行态相同、实例不在 `error` 态时不重启）；没登记的后缀实例按同模块已登记的定义登记（模块须声明 `reusable`）；
+3. 重载或登记受理了（或不用重启）就提交密钥、写文档，不等它们做完；文档里引用了被改动的键的其他实例，按新值重新加载，同样不等；
 4. 落盘（先密钥、后文档）。
+
+返回时插件可能还在关或还在初始化，结果看插件状态。
 
 `submitted` 是文档形态，密钥字段上另可写新值：
 
@@ -125,7 +127,7 @@ type ApplyPluginConfigResult =
 
 新键是 `<实例 id>.<字段路径>`，数组元素里的字段路径不带下标，被占用时依次加 `-2`、`-3`。宿主没有密钥存储时不拆，值原样进文档。本次提交新引入的悬空引用（键不在密钥存储里、也不是这次写入的）被拒绝：抛错，运行态与文档都不动；提交前就悬空、原样带回的不拦。
 
-返回值：运行态不受理（停机中、等着卸载的后缀实例、要换配置而实例正在卸载，或新的后缀实例登记被拒）时为 `{ status: 'refused' }`，文档与密钥都不改。受理后为 `{ status: 'applied', reloaded, saveError? }`：`reloaded` 为 `false` 表示解析出的配置与运行态相同、实例不在 `error` 态，没有重启（可按会话覆盖的字段不进运行态，只改它们时不重启；正在关的同样不重启、不等它关完，初始化失败后回滚还没关完的也算正在关，关完显示 `error` 之后的保存才重试）；`saveError` 是落盘失败的原因（拒写用 `isConfigSaveRefused` 判定），此时改动已在运行态与文档里生效，只是没写进文件。实例 id 不合法、实例不存在且没有可用来新建它的同模块定义时抛错。
+返回值：运行态不受理（停机中、等着卸载的后缀实例、要换配置而实例正在卸载，或新的后缀实例登记被拒）时为 `{ status: 'refused' }`，文档与密钥都不改。受理后为 `{ status: 'applied', reloaded, saveError? }`：`reloaded` 为 `false` 表示解析出的配置与运行态相同、实例不在 `error` 态，没有重启（可按会话覆盖的字段不进运行态，只改它们时不重启；正在关的同样不重启，初始化失败后回滚还没关完的也算正在关，关完显示 `error` 之后的保存才重试）；`saveError` 是落盘失败的原因（拒写用 `isConfigSaveRefused` 判定），此时改动已在运行态与文档里生效，只是没写进文件。实例 id 不合法、实例不存在且没有可用来新建它的同模块定义时抛错。
 
 ## 变化通知
 
@@ -173,7 +175,7 @@ const hostConfigNotes: ServiceDescriptor;   // 服务名 host-config-notes
 
 ## 启停与偏好：运行态与文档分开写
 
-管理动作（`plugins.use.enable` / `disable`、`services.use.prefer`）只改运行态，不写文档；除 `applyPluginConfig` 外，`HostConfig` 的写方法只改文档，不改运行态。要让启停与服务偏好跨重启保留，调用方两边都写：先做管理动作，成功后写文档，再 `save()`。
+管理动作（`plugins.use.enable` / `disable`、`services.use.prefer`）只改运行态，不写文档；除 `applyPluginConfig` 外，`HostConfig` 的写方法只改文档，不改运行态。要让启停与服务偏好跨重启保留，调用方两边都写：先做管理动作，受理了就写文档、再 `save()`，不等它做完（启停被拒时当场返回 `false`，受理的那一刻目标已经改了）。
 
 ```ts
 import { hostConfig } from '@aalis/api-host-config';
@@ -181,7 +183,7 @@ import { optional, pluginsService } from '@aalis/core';
 
 // uses: { plugins: pluginsService, doc: optional(hostConfig) }
 async function disablePersistently(id: string): Promise<boolean> {
-  if (!plugins.present || !(await plugins.use.disable(id))) return false; // 运行态
+  if (!plugins.present || plugins.use.disable(id) === false) return false; // 运行态：受理了就往下，不等它关完
   const store = doc.present ? doc.use : undefined;
   if (store) {
     store.setPluginEnabled(id, false); // 文档

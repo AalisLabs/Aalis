@@ -146,6 +146,8 @@ export interface AuthSystem {
   readonly cookie: string;
   /** 换 token：之后的请求与升级只认新的，带旧 cookie 的不再算已认证；已建立的连接由调用方断开 */
   setToken(next: string): void;
+  /** 给这次回应带上认当前 token 的登录 cookie */
+  grant(res: express.Response): void;
 }
 
 /**
@@ -223,6 +225,10 @@ export function createAuthSystem(
     return tokenAuthed(req) ? { platform: 'webui', userId: 'console' } : undefined;
   }
 
+  function grant(res: express.Response): void {
+    res.setHeader('Set-Cookie', buildSetCookie(tokenCookie(), token, cookieMaxAge));
+  }
+
   const addressOf = (req: express.Request) => req.socket.remoteAddress ?? '';
 
   function install(expressApp: express.Express): void {
@@ -245,7 +251,7 @@ export function createAuthSystem(
       }
       if (tokenEquals(qToken, token)) {
         failures.delete(address);
-        res.setHeader('Set-Cookie', buildSetCookie(tokenCookie(), token, cookieMaxAge));
+        grant(res);
         const rest = new URLSearchParams(req.originalUrl.slice(req.originalUrl.indexOf('?') + 1));
         rest.delete('token');
         const search = rest.toString();
@@ -270,7 +276,7 @@ export function createAuthSystem(
       const body = (req.body as { token?: unknown } | undefined) ?? {};
       if (typeof body.token === 'string' && tokenEquals(body.token, token)) {
         failures.delete(address);
-        res.setHeader('Set-Cookie', buildSetCookie(tokenCookie(), token, cookieMaxAge));
+        grant(res);
         res.json({ ok: true, identity: { platform: 'webui', userId: 'console' } });
       } else {
         recordFailure(address);
@@ -319,6 +325,7 @@ export function createAuthSystem(
     setToken(next) {
       token = next;
     },
+    grant,
   };
 }
 

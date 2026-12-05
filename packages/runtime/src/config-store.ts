@@ -117,8 +117,8 @@ export interface ConfigStore
     submitted: Record<string, unknown>,
     base?: Record<string, unknown>,
   ): SplitSecrets;
-  /** 把暂存的写入提交进密钥存储，返回撤回函数（恢复写之前的值） */
-  commitSecrets(writes: ReadonlyMap<string, unknown>): () => void;
+  /** 把暂存的写入提交进密钥存储 */
+  commitSecrets(writes: ReadonlyMap<string, unknown>): void;
 }
 
 /**
@@ -269,26 +269,12 @@ export function createConfigStore(
       });
     },
     commitSecrets(writes) {
-      if (writes.size === 0) return () => {};
-      const before = new Map<string, { stored?: { value: unknown }; pending?: { value: unknown } }>();
       for (const [key, value] of writes) {
-        before.set(key, {
-          stored: values.has(key) ? { value: values.get(key) } : undefined,
-          pending: pending.has(key) ? { value: pending.get(key) } : undefined,
-        });
         values.set(key, value);
         pending.set(key, value);
         // 新写入的键同样是候选：落盘时还有人引用就留着，没人引用了（文件核对回退、被后来的写入顶掉）就删
         orphanCandidates.add(key);
       }
-      return () => {
-        for (const [key, prev] of before) {
-          if (prev.stored) values.set(key, prev.stored.value);
-          else values.delete(key);
-          if (prev.pending) pending.set(key, prev.pending.value);
-          else pending.delete(key);
-        }
-      };
     },
     // async：同步 provider 的抛错也以拒绝传出，调用方统一经 Promise 接住。
     // 先写密钥再写文档：文档里的引用落盘时，它指向的键已经在盘上
@@ -386,25 +372,17 @@ export function createConfigStore(
 
 /**
  * 文档里引用了 `keys` 中任一键的已登记实例，按解析后的新值重载（解析结果与运行态相同的不动）。
- * 改了被共用的密钥之后，共用它的实例跟着换上新值。各实例的重载在调用的这一个同步段里全部发出，返回的 Promise 等它们
- * 都落定：一个清理不返回的实例不挡住别的
+ * 改了被共用的密钥之后，共用它的实例跟着换上新值。只发出重载，不等它们做完
  */
-function reloadSecretSharers(
-  app: App,
-  store: ConfigStore,
-  keys: ReadonlySet<string>,
-  except?: string,
-): Promise<unknown> {
-  if (keys.size === 0) return Promise.resolve();
-  const reloads: unknown[] = [];
+function reloadSecretSharers(app: App, store: ConfigStore, keys: ReadonlySet<string>, except?: string): void {
+  if (keys.size === 0) return;
   for (const status of app.plugins.getStatus()) {
     if (status.instanceId === except) continue;
     const refs = referencedKeys(store.getPluginConfig(status.instanceId));
     if (![...keys].some(key => refs.has(key))) continue;
     const next = configToReload(app, store, status.instanceId, '共用的密钥已更改');
-    if (next) reloads.push(app.plugins.reload(status.instanceId, { config: next }));
+    if (next) app.plugins.reload(status.instanceId, { config: next });
   }
-  return Promise.all(reloads);
 }
 
 /**
@@ -464,40 +442,29 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
       // 等着卸载的后缀实例（配置段已不在，见 awaitsUnload）拒收：把段写回去，下一次热重载会按它重新登记这个实例
       if (awaitsUnload(store, instanceId)) return { status: 'refused' };
       // 解析出的配置与运行态相同（只改了带标记的字段时也是）：不重建（reload 会连带重启去掉它之后
-      // 站不住的插件），只写文档与落盘，pending、activating 与正在关的实例同样不碰：reload 要等它关完，清理不返回时这次保存
-      // 就一直不返回。error 态的实例靠原样保存重试激活，照旧走 reload；已被停机关掉的（disposed）也交给 reload，由它拒收
+      // 站不住的插件），只写文档与落盘，pending、activating 与正在关的实例同样不碰。error 态的实例靠原样保存重试激活，
+      // 照旧走 reload；已被停机关掉的（disposed）也交给 reload，由它拒收
       if (entry.state !== 'error' && entry.state !== 'disposed' && isDeepStrictEqual(resolved, entry.config))
         reloaded = false;
-      else if (!(await app.plugins.reload(instanceId, { config: resolved }))) return { status: 'refused' };
-      store.commitSecrets(writes);
-      notifyIfChanged(
-        () => sectionOf(instanceId),
-        () => store.setPluginConfig(instanceId, doc),
-      );
-    } else {
-      // 后缀实例由配置段定义：先写文档再登记，免得登记途中的热重载按还没有这一段的文件把它卸掉
-      const previous = sectionOf(instanceId);
-      const undo = store.commitSecrets(writes);
-      store.setPluginConfig(instanceId, doc);
-      const registered = await app.plugins.register(definition, resolved, instanceId, {
-        disabled: store.isPluginDisabled(instanceId),
-      });
-      if (!registered) {
-        undo();
-        if (previous) store.setPluginConfig(instanceId, previous);
-        else store.removePluginConfig(instanceId);
-        return { status: 'refused' };
-      }
-      if (!isDeepStrictEqual(previous, sectionOf(instanceId))) store.changed();
-    }
-    // 写进的若是被别处共用的已有键，共用它的实例跟着换上新值（新建的键没有别人引用）。落盘不等它们：重载发出之后就写，
-    // 一个清理不返回的共用者拖住的只是这次调用的返回，改动已经在盘上
-    const sharers = reloadSecretSharers(app, store, new Set(writes.keys()), instanceId);
+      else if (app.plugins.reload(instanceId, { config: resolved }) === false) return { status: 'refused' };
+    } else if (
+      // 没登记的后缀实例按同模块的定义登记，文档里的禁用标记照旧生效
+      app.plugins.register(definition, resolved, instanceId, { disabled: store.isPluginDisabled(instanceId) }) === false
+    )
+      return { status: 'refused' };
+    // 受理了就写文档、落盘，不等重载或登记做完：受理的那一刻运行态的目标已经是这份配置，被拒的什么都没写。登记与写文档在
+    // 同一个同步段里，登记之后的热重载看到的文档已有这一段，不会按没有这一段的文件把它卸掉
+    store.commitSecrets(writes);
+    notifyIfChanged(
+      () => sectionOf(instanceId),
+      () => store.setPluginConfig(instanceId, doc),
+    );
+    // 写进的若是被别处共用的已有键，共用它的实例跟着换上新值（新建的键没有别人引用）
+    reloadSecretSharers(app, store, new Set(writes.keys()), instanceId);
     const failed = await save().then(
       () => undefined,
       (saveError: unknown) => ({ saveError }),
     );
-    await sharers;
     if (failed) return { status: 'applied', reloaded, ...failed };
     // 写成之后才记：落盘失败时值只在内存里
     for (const { path, key } of placed) app.logger.info(`已把 ${instanceId} 的 ${path} 写进 secrets.yaml（键 ${key}）`);

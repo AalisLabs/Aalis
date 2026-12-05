@@ -10,7 +10,7 @@ import { ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
-import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 import { choose, type Harness, installDialog, optionsOf, renderApp } from './harness.js';
 
 // ════════════════════════════════════════════════════════════
@@ -59,7 +59,8 @@ const TOOL_GROUPS = {
 
 /**
  * 按文档登记插件（引用经密钥存储解析）、挂上真实路由，在 /plugins/:name 上渲染整个前端。`others` 是文档里别的实例的
- * 配置段（只用来共用密钥键，不登记）；不给 `secrets` 时宿主没有密钥存储；`apply` 是插件拿到配置后做的事（抛错即激活失败）
+ * 配置段（只用来共用密钥键，不登记）；不给 `secrets` 时宿主没有密钥存储；`apply` 是插件拿到配置后做的事（抛错即激活失败）。
+ * 落盘像写文件一样隔一个宏任务才落定：插件按新配置重建得比落盘快的，回执时已经落定
  */
 async function boot(
   name: string,
@@ -74,14 +75,15 @@ async function boot(
   const secretSaves: Array<Record<string, unknown>> = [];
   const { app, store } = hostedApp(
     { plugins: { [name]: structuredClone(stored), ...structuredClone(options.others ?? {}) } },
-    options.secrets
-      ? {
-          secrets: {
-            values: structuredClone(options.secrets),
-            provider: { save: values => void secretSaves.push(structuredClone(values)) },
-          },
-        }
-      : {},
+    {
+      provider: { save: macrotask },
+      ...(options.secrets && {
+        secrets: {
+          values: structuredClone(options.secrets),
+          provider: { save: values => void secretSaves.push(structuredClone(values)) },
+        },
+      }),
+    },
   );
   apps.push(app);
   const apply = options.apply ?? (() => {});

@@ -149,6 +149,21 @@ function notYetActive(
 }
 
 /**
+ * 改配置与新建实例的回执里实例还没激活的说明：宿主受理了就写文档、落盘并返回，不等重载或登记做完（见
+ * applyPluginConfig），这时还在关、还在初始化的说尚未激活，其余同 {@link notYetActive}
+ */
+function notYetActiveAfterApply(
+  pm: PluginManagerService,
+  caps: Pick<PluginRoutesCaps, 'services' | 'source'>,
+  instanceId: string,
+  state: PluginState | undefined,
+): TextRef | undefined {
+  return state === 'activating' || state === 'deactivating'
+    ? t('notYetActive')
+    : notYetActive(pm, caps, instanceId, state);
+}
+
+/**
  * 管理动作返回 false 时的回执。条目还在注册表里，说明是停机中或正在卸载拒绝了这次操作，回 409；
  * 只有条目确实不存在才回 404。两种情况都没有写配置文档。
  */
@@ -495,8 +510,8 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       return;
     }
 
-    // 运行态、文档、密钥与落盘由宿主一步完成：解析出的配置与运行态相同、实例不在 error 态时不重建插件
-    // （reload 会连带重启去掉它之后站不住的插件），照常写回文档并落盘：上一次保存可能写文件失败（500），
+    // 运行态、文档、密钥与落盘由宿主一步完成，重载受理了就写、不等它做完：解析出的配置与运行态相同、实例不在 error 态时
+    // 不重建插件（reload 会连带重启去掉它之后站不住的插件），照常写回文档并落盘：上一次保存可能写文件失败（500），
     // 原样重试要能补写；自写回不会触发 watch 重载。error 态插件靠原样保存来重试激活
     let result: ApplyPluginConfigResult;
     try {
@@ -518,13 +533,14 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       res.json({ ok: true, message: t('unchanged', { name: pluginName, ...notes }), ignored, removed });
       return;
     }
-    // 按新配置重新激活失败、转为 error：照样写入配置（原样再存即重试激活），回执按实际状态说明。失败看失败说明，不看状态：
-    // 它在失败那一刻就有，这时回滚可能还没关完，状态还是 deactivating。禁用态只换上新配置、保持禁用，启用时按它激活
+    // 回执按此刻的状态说明，重载还没做完的写尚未激活，结果看插件列表。按新配置重新激活已经失败、转为 error 的：照样写入配置
+    // （原样再存即重试激活）。失败看失败说明，不看状态：它在失败那一刻就有，这时回滚可能还没关完，状态还是 deactivating。
+    // 禁用态只换上新配置、保持禁用，启用时按它激活
     const after = pm.getPlugin(pluginName);
     const failure =
       after?.error !== undefined ? t('reactivateFailed', { name: pluginName, reason: reasonOf(after) }) : undefined;
     const aside =
-      after?.state === 'disabled' ? t('disabledNewConfig') : notYetActive(pm, caps, pluginName, after?.state);
+      after?.state === 'disabled' ? t('disabledNewConfig') : notYetActiveAfterApply(pm, caps, pluginName, after?.state);
     if (result.saveError !== undefined) {
       reportSaveFailure(res, result.saveError, 'reload', failure ?? aside);
       return;
@@ -704,7 +720,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       return;
     }
     const notes = fieldNotes(ignored);
-    // 宿主先写文档再登记（文档里残留的禁用标记照旧生效，以禁用态登记），没登记上时撤回文档与密钥
+    // 宿主登记受理了才写文档与密钥、落盘，不等它初始化；文档里残留的禁用标记照旧生效，以禁用态登记
     let result: ApplyPluginConfigResult;
     try {
       result = await doc.applyPluginConfig(instanceId, mergedConfig);
@@ -717,13 +733,14 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       res.status(409).json({ error: t('instanceRefused', { instance: instanceId }) });
       return;
     }
-    // 激活失败、转为 error：实例与配置照样保留并落盘（改配置保存即重试激活），回执按实际状态说明。
-    // 失败看失败说明、写进了配置文件就回 2xx，口径同改配置：实例已登记，表单该收起，留着再点「创建」只会得到「已存在」
+    // 回执按此刻的状态说明，口径同改配置：还在初始化的写尚未激活；激活已经失败、转为 error 的，实例与配置照样保留并落盘
+    // （改配置保存即重试激活）。失败看失败说明、写进了配置文件就回 2xx：实例已登记，表单该收起，留着再点「创建」只会得到
+    // 「已存在」
     const after = pm.getPlugin(instanceId);
     const failure =
       after?.error !== undefined ? t('instanceFailed', { instance: instanceId, reason: reasonOf(after) }) : undefined;
     const aside =
-      after?.state === 'disabled' ? t('instanceDisabled') : notYetActive(pm, caps, instanceId, after?.state);
+      after?.state === 'disabled' ? t('instanceDisabled') : notYetActiveAfterApply(pm, caps, instanceId, after?.state);
     if (result.saveError !== undefined) {
       reportSaveFailure(res, result.saveError, 'reload', failure ?? aside);
       return;

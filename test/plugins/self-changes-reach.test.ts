@@ -164,7 +164,7 @@ describe('编排定义的写与删', () => {
 
 describe('开关 MCP 服务器', () => {
   it('声明 scoped、只限 owner、不确认；改之前按写主配置文件交判定：工作区档要问，没批不改；批了照改、改进配置文档；关闭档拒；没有变化的不交', async () => {
-    const { paths, registered, call, cards, lastAsks, store, tier, grantAll } = await start();
+    const { app, paths, registered, call, cards, lastAsks, store, tier, grantAll } = await start();
     const tool = registered.get('mcp_set_server_enabled');
     expect(tool?.scoped).toBe(true);
     expect(tool?.policy).toEqual({ level: 'owner', confirm: false });
@@ -178,6 +178,8 @@ describe('开关 MCP 服务器', () => {
     grantAll();
     expect(await call('mcp_set_server_enabled', { id: 'zz', enabled: true })).toMatch(/^已将 server "zz"/);
     expect(enabled()).toBe(true);
+    // 改的是工具自己所在插件的配置：回来时插件还在按新配置重载，等它起来再调
+    await pluginsSettled(app);
     const before = cards.length;
     expect(await call('mcp_set_server_enabled', { id: 'zz', enabled: true })).toMatch(/^无变化/);
     expect(cards.length).toBe(before);

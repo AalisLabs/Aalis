@@ -198,7 +198,7 @@ required 的服务在 `onDispose` 时都还在，交接给它们放这里。opti
 
 ### 配置变更如何触发 reload
 
-用户在 WebUI 点保存 → WebUI 调 host-config 的 `applyPluginConfig(instanceId, newConfig)`，宿主拆出密钥、以解析后的配置调 `reload(instanceId, { config })`，成功后写配置文档并落盘。`reload` 本身只改运行态：
+用户在 WebUI 点保存 → WebUI 调 host-config 的 `applyPluginConfig(instanceId, newConfig)`，宿主拆出密钥、以解析后的配置调 `reload(instanceId, { config })`，受理了就写配置文档并落盘，不等重载做完。`reload` 本身只改运行态：
 
 1. 配置先拷贝再挂进 entry
 2. 如果当前 active：关掉你的激活（按登记的逆序等 `onDispose`，异步清理会被等待；这期间显示 `deactivating`）→ 关完回到 pending → 重新激活

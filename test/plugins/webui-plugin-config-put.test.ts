@@ -3,12 +3,15 @@ import type { ConfigSchema } from '@aalis/schema-config';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type ConfigDocument, type HostConfig, hostConfig } from '../../packages/api-host-config/src/index.js';
 import { assertValidInstanceId } from '../../packages/core/src/composition/plugin-definition.js';
-import { App, config, definePlugin, pluginsService } from '../../packages/core/src/index.js';
+import { App, config, definePlugin, lifecycle, pluginsService } from '../../packages/core/src/index.js';
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
 import { type ConfigStore, createConfigStore, installHostConfig } from '../../packages/runtime/src/config-store.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
+import { deferred } from '../helpers/deferred.js';
+import { macrotask } from '../helpers/plugins-settled.js';
+import { within } from '../helpers/settling.js';
 
 // PUT /api/plugins/:name/config 必须与 YAML watch 同一政策：按 configSchema 裁未知键。
 // :name 非法时 core 抛 Error，路由映射为 400 并透出 message（不把管理面输入变成 500）。
@@ -33,8 +36,11 @@ function silentLogger(): Logger {
   return l;
 }
 
+/** 落盘像写文件一样隔一个宏任务才落定：插件按新配置重建得比落盘快的，回执时已经落定 */
+const fileLike = { save: macrotask };
+
 function silentApp(opts?: { config?: Partial<ConfigDocument>; logger?: Logger }): { app: App; store: ConfigStore } {
-  const hosted = hostedApp(opts?.config, { logger: opts?.logger ?? silentLogger() });
+  const hosted = hostedApp(opts?.config, { logger: opts?.logger ?? silentLogger(), provider: fileLike });
   apps.push(hosted.app);
   return hosted;
 }
@@ -207,10 +213,13 @@ describe('PUT /api/plugins/:name/config 与 watch 路径对齐', () => {
 
 describe('PUT /api/plugins/:name/config 按宿主的裁剪政策', () => {
   it('宿主保留未知字段（trimUnknownFields=false）：WebUI 同样不裁、不附「已忽略」，原样再存判为无改动', async () => {
-    const store = createConfigStore({
-      logLevel: 'error',
-      plugins: { target: { apiKey: 'sk-PLACEHOLDER', timeoutMs: 30000, legacyKnob: 1 } },
-    });
+    const store = createConfigStore(
+      {
+        logLevel: 'error',
+        plugins: { target: { apiKey: 'sk-PLACEHOLDER', timeoutMs: 30000, legacyKnob: 1 } },
+      },
+      fileLike,
+    );
     const app = new App({ logLevel: 'error', logger: silentLogger() });
     apps.push(app);
     installHostConfig(app, store, { trimUnknownFields: false });
@@ -334,6 +343,38 @@ describe('PUT /api/plugins/:name/config 无改动时不重建插件', () => {
     expect(w.applies()).toBe(2);
     expect(w.app.plugins.getPlugin('target')?.state).toBe('active');
     expect(w.saves()).toBe(1);
+  });
+});
+
+describe('PUT /api/plugins/:name/config 不等重载做完', () => {
+  it('插件的清理不返回：照常写进配置文档并回 200，回执写尚未激活', async () => {
+    const { app, store } = silentApp({ config: { plugins: { target: { apiKey: 'sk-PLACEHOLDER' } } } });
+    const release = deferred();
+    await registerFromDoc(
+      app,
+      store,
+      definePlugin({
+        name: 'target',
+        configSchema: SCHEMA,
+        uses: { lifecycle },
+        apply({ lifecycle }) {
+          lifecycle.use.onDispose(() => release.promise);
+        },
+      }),
+    );
+    const bound = app.bind({ plugins: pluginsService, hostConfig });
+    const api = attachRoutes({ plugins: bound.plugins.use, hostConfig: bound.hostConfig.use });
+    try {
+      const reply = await within(api.putPlugin('target', { timeoutMs: 5000 }), 1000);
+      expect(reply).toEqual({
+        status: 200,
+        body: { ok: true, message: '插件 target 配置已更新；尚未激活，结果以插件列表为准', ignored: [], removed: [] },
+      });
+      expect(store.getPluginConfig('target')).toMatchObject({ timeoutMs: 5000 });
+      expect(app.plugins.getPlugin('target')?.state).toBe('deactivating');
+    } finally {
+      release.resolve();
+    }
   });
 });
 

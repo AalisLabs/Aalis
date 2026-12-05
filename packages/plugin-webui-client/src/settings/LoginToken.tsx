@@ -14,7 +14,7 @@ import { isRecord, postJson, useJson } from '../rest';
 import './LoginToken.css';
 
 // 设置「系统」里的登录口令：看（默认遮着）、复制、带口令的登录链接的二维码、换新与改成固定。换了之后服务端已把旧口令作废、
-// 断开了各处的连接，这个页面拿新口令登录（换上新的 cookie）接着用，别处的页面要重新登录
+// 断开了各处的连接，回执给这个页面换上了新口令的 cookie，这个页面接着用，别处的页面要重新登录
 
 /** 口令模式与它的说明 */
 const MODES = { ephemeral: 'tokenModeEphemeral', persist: 'tokenModePersist', fixed: 'tokenModeFixed' } as const;
@@ -49,14 +49,12 @@ export function LoginToken() {
   const [failure, setFailure] = useState<string>();
   const fixedId = useId();
 
-  /** 换口令：交回的新口令拿去登录，再重取；不成时写明原因，输入留着 */
+  /** 换口令：回执已带上新口令的 cookie，换成了就重取；不成时写明原因，输入留着 */
   const change = (kind: 'regenerate' | 'fixed', body: unknown) => {
     setConfirming(false);
     setBusy(kind);
     setFailure(undefined);
     postJson(`/api/auth/token/${kind}`, body)
-      .then(parseToken)
-      .then(next => postJson('/api/auth/login', { token: next.token }))
       .then(
         () => {
           setFixed('');

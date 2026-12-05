@@ -142,7 +142,7 @@ describe('applyPluginConfig：只改带标记字段时不重载', () => {
     expect(w.app.plugins.getPlugin('p')?.state).toBe('active');
   });
 
-  // 插件正在关与写文档无关：运行配置没变就只写文档。交给 reload 的话要等它关完，清理不返回时这次保存一直不返回
+  // 插件正在关与写文档无关：运行配置没变就只写文档，不调 reload（它会连带重启去掉这个插件之后站不住的插件）
   it('正在关（提供者没了、清理还没返回）：回 reloaded: false、不调 reload、不等它关完，文档照写', async () => {
     const w = world({ plugins: { p: { known: 1, mood: 'sunny' } } });
     const needed = defineService<object>('hcs-needed');
@@ -374,12 +374,12 @@ describe('host-config 的 watch', () => {
     expect(w.seen.calls).toBe(2);
     failSave = false;
 
-    vi.spyOn(w.app.plugins, 'reload').mockResolvedValue(false);
+    vi.spyOn(w.app.plugins, 'reload').mockReturnValue(false);
     expect(await w.host.applyPluginConfig('p', { known: 3, mood: 'stormy' })).toEqual({ status: 'refused' });
     expect(w.seen.calls, '已登记的实例 refused').toBe(2);
   });
 
-  it('新建后缀实例：受理通知一次；登记被拒、文档撤回时不通知', async () => {
+  it('新建后缀实例：受理通知一次；登记被拒时不写文档、不通知', async () => {
     const w = world({ plugins: { p: {} } });
     await registerFromDoc(
       w.app,
@@ -389,7 +389,7 @@ describe('host-config 的 watch', () => {
 
     expect((await w.host.applyPluginConfig('p:a', { known: 1 })).status).toBe('applied');
     expect(w.seen.calls).toBe(1);
-    vi.spyOn(w.app.plugins, 'register').mockResolvedValue(false);
+    vi.spyOn(w.app.plugins, 'register').mockReturnValue(false);
     expect(await w.host.applyPluginConfig('p:b', { known: 1 })).toEqual({ status: 'refused' });
     expect(w.seen.calls).toBe(1);
   });

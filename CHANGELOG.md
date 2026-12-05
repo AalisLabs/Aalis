@@ -37,7 +37,7 @@
 - @aalis/runtime（破坏性）：`createHostRestart(app, stop, strategy)` 多收一个停机函数；`RestartStrategy.restart` 收到的 `stop` 改为交回 `Promise<boolean>`（停完了没有）；`RespawnOptions` 加 `unstoppedEnv` 与 `beforeExit`。
 - @aalis/runtime：插件停在 `activating` 或 `deactivating` 满 30 秒时记一条 warn 点出它，关闭的那条写明在等谁；同一次只记一次，停机期间不记。
 - @aalis/plugin-webui-server：`PUT /api/config` 只收 `logLevel` 与 `stopTimeoutSeconds`，带 `slowThresholdMs` 回 400；改 `stopTimeoutSeconds` 不标「重启后生效」。核心键按提交的值原样写进配置文档，不再按表单声明换算。
-- @aalis/api-webui（破坏性）、@aalis/plugin-webui-server、@aalis/plugin-webui-client：插件列表的行去掉 `slow` 与 `lingering`。管理动作的回执去掉「仍在激活（超过慢激活阈值，已转入后台）」与「等待 X 的旧实例停下」，停用的回执不再写「超过宽限仍未停下」「配置文件已记为禁用」。重载、保存插件配置、新建实例、删除实例与重新扫描的请求等到动作返回才回应，没有时限：插件的 `apply` 或清理不返回时一直不回；原先激活至多等慢激活阈值、关闭至多等清理宽限，到时照写。启用与停用不等，见「启停与卸载当场记进配置，回执不等插件做完」一节。
+- @aalis/api-webui（破坏性）、@aalis/plugin-webui-server、@aalis/plugin-webui-client：插件列表的行去掉 `slow` 与 `lingering`。管理动作的回执去掉「仍在激活（超过慢激活阈值，已转入后台）」与「等待 X 的旧实例停下」，停用的回执不再写「超过宽限仍未停下」「配置文件已记为禁用」。重载与重新扫描的请求等到动作返回才回应，没有时限：插件的 `apply` 或清理不返回时一直不回；原先激活至多等慢激活阈值、关闭至多等清理宽限，到时照写。启用、停用与删除实例不等，见「启停与卸载当场记进配置，回执不等插件做完」「WebUI 启停与删实例不等插件做完，回执按受理那一刻的状态写」两节；保存插件配置与新建实例不等，见「改插件配置与新建实例受理了就写配置，不等插件做完」一节。
 - @aalis/api-doctor（破坏性）、@aalis/plugin-doctor（破坏性）：依赖追溯的根去掉 `lingering` 一类。诊断删 `plugins.slow` 与 `plugins.lingering` 两项，加 `plugins.closing`（ok 级，有正在关的插件时才有这一项，列出正在关的插件与各自在等谁，或写明在等它自己的初始化、撤回或清理）。
 - @aalis/api-plugin-source、@aalis/runtime：`rescan()` 与 @aalis/runtime 的 `registerConfiguredInstances()` 交回时新登记的插件各自这一次初始化已落定（登记时缺 required 服务的留在 `pending`、不等），没有时限；原先激活超过阈值的转入后台，内核正在等别的激活或关闭时也不等新登记的，都当即交回。
 - @aalis/plugin-package-manager：安装随 `rescan()` 一直等到新插件落定，或包管理自己开始关，不再另等别的插件（原先 `rescan()` 之后还等插件状态都静下来才读新插件的状态写回执，另有插件在初始化时回执跟着等它）；卸载不等实例关完，见「启停与卸载当场记进配置，回执不等插件做完」一节。安装回执「仍在激活」去掉「超过慢激活阈值，已转入后台」；装好了但处于停用状态的回「已安装 X，但它处于停用状态，启用后才会激活」，原先回「已安装并加载：X」；新增一种回执：包管理正在停用、没等到它加载。
@@ -1553,6 +1553,12 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/api-session-protocol（破坏性）：依赖的 zod 由 3.25 升到 4.6（此前的版本都在公告 GHSA-mrhx-c7xc-m3w5 的受影响范围里）。导出的 schema 是 zod 4 的，拿它们组合、取字段或读内部定义的要按 zod 4 写。
 - @aalis/plugin-session-server：参数不合格时回给客户端的说明里，各项的原因换成 zod 4 的缺省文字（如缺了必填项由 `Required` 变为 `Invalid input: expected string, received undefined`）。
+
+### 改插件配置与新建实例受理了就写配置，不等插件做完
+
+- @aalis/runtime、@aalis/api-host-config（破坏性）：`applyPluginConfig` 在重载或登记受理时就提交密钥、写配置文档并落盘，返回时不等重载或登记做完，实例可能还在关或还在初始化，结果看插件状态；共用被改动密钥的其他实例的重载同样只发起、不等。新的后缀实例改成先登记、受理了才写文档与密钥，登记被拒时什么都不写（原先先写、被拒再撤回）。原先等重载或登记做完才写文档、才返回，插件的 `apply` 或清理不返回时一直不返回，配置也没写进文件。经它改配置的 WebUI 保存与新建实例、@aalis/plugin-mcp-client 的 `mcp_set_server_enabled` 随之在受理时返回。
+- @aalis/plugin-webui-server：`PUT /api/plugins/:name/config` 与 `POST /api/plugins/:name/instances` 的回执按落盘完成那一刻的实例状态写：已经激活失败的照旧说明失败及原因，还在关或还在初始化的写「尚未激活，结果以插件列表为准」。
+- @aalis/plugin-webui-server：`POST /api/auth/token/regenerate` 与 `/api/auth/token/fixed` 的回应设新口令的登录 cookie。改成固定口令在宿主受理时就回应，不等本插件按新配置重载做完，回应之前旧实例换成新口令与 `fixed` 模式。@aalis/plugin-webui-client：换口令之后不再另外登录；原先拿交回的口令 `POST /api/auth/login`，改成固定时这一步会落进新旧实例交替的空档。
 
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 

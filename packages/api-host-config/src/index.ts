@@ -62,7 +62,8 @@ declare module '@aalis/core' {
  *
  * 改插件配置用 {@link HostConfig.applyPluginConfig}：它一步完成运行态、文档、密钥与落盘。
  * 其余写方法只改文档，不改运行态；管理动作（plugins.enable / disable、services.prefer）也只改运行态，
- * 不写文档。要跨重启保留启停与偏好，调用方两边都写：先做管理动作，成功后写文档，再 save()。
+ * 不写文档。要跨重启保留启停与偏好，调用方两边都写：先做管理动作，受理了就写文档、再 save()，不等它做完（启停看返回的
+ * 不是 false）。
  * 按实例 id 取放的方法遇到 `__proto__` / `constructor` / `prototype` 这类 id 抛「插件 id 不合法」。
  * 按会话读带标记字段（configSchema 顶层写了 `session` 的字段）的插件声明 {@link ownHostConfig}，不声明本描述符。
  */
@@ -109,7 +110,8 @@ export interface HostConfig {
    *   没有引用时新建键；数组元素里的字段一律新建键；
    * - `''`、空 map、空 list：不是密钥值，原样写进文档。
    *
-   * 运行态不受理（停机中、正在卸载、登记被拒）时返回 `refused`，文档与密钥都不改。
+   * 运行态不受理（停机中、正在卸载、登记被拒）时返回 `refused`，文档与密钥都不改。重载与登记受理了就写文档、落盘并返回，
+   * 不等它们做完：返回时实例可能还在关或还在初始化，结果看插件状态。
    * 受理后返回 `applied`：`reloaded` 为 false 表示解析出的配置与运行态相同、实例不在 error 态，没有重启（带标记的字段不进
    * 运行态，只改它们时不重启）；
    * `saveError` 是落盘失败（拒写用 {@link isConfigSaveRefused} 判定），此时改动已在运行态与文档里生效，只是没写进文件。

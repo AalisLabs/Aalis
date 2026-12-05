@@ -89,16 +89,16 @@ await doc.save()
 
 ### 跨重启保留
 
-改插件配置用 `applyPluginConfig(instanceId, submitted)`：拆出密钥、更新运行态（没登记的后缀实例按同模块定义登记）、写文档并落盘，返回 `refused`（运行态不受理，文档与密钥都没动）或 `applied`（`saveError` 为落盘失败）。`submitted` 是文档形态，密钥字段上的引用表示保持，非空明文表示替换。写入规则见 [api-host-config](../api/api-host-config.md#改插件配置)。
+改插件配置用 `applyPluginConfig(instanceId, submitted)`：拆出密钥、更新运行态（没登记的后缀实例按同模块定义登记）、写文档并落盘，不等重载或登记做完，返回 `refused`（运行态不受理，文档与密钥都没动）或 `applied`（`saveError` 为落盘失败）。`submitted` 是文档形态，密钥字段上的引用表示保持，非空明文表示替换。写入规则见 [api-host-config](../api/api-host-config.md#改插件配置)。
 
-启停与服务偏好仍是管理动作只改运行态，文档写方法只改文档。要让它们在重启后仍然生效，调用方两边都写：先做管理动作，成功后写文档，再 `save()`。
+启停与服务偏好仍是管理动作只改运行态，文档写方法只改文档。要让它们在重启后仍然生效，调用方两边都写：先做管理动作，受理了就写文档、再 `save()`，不等它做完。
 
 ```typescript
 import { optional, pluginsService } from '@aalis/core';
 import { hostConfig } from '@aalis/api-host-config';
 
 // uses: { plugins: pluginsService, doc: optional(hostConfig) }，apply 里：
-if (await plugins.use.disable(id)) {
+if (plugins.use.disable(id) !== false) {
   if (doc.present) {
     doc.use.setPluginEnabled(id, false);
     await doc.use.save();

@@ -6,6 +6,8 @@ import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/rou
 import { hostedApp } from '../fixtures/app.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
+import { deferred } from '../helpers/deferred.js';
+import { within } from '../helpers/settling.js';
 
 // POST /api/plugins/:name/instances 的 config 与 PUT 插件配置同一套：按默认值深合并（只提交半块的分组不能把
 // 默认子键整块顶掉）、按 schema 裁剪并告警、校验 invalid 拒绝。新实例没有存量配置，invalid 一律拦下。
@@ -130,6 +132,32 @@ describe('POST /api/plugins/:name/instances 的配置与改配置同一套', () 
     const reply = await w.create({ suffix: 'x', config: {} });
     expect(reply.body).toEqual({ ok: true, instanceId: 'grouped:x', message: '已创建实例 grouped:x', ignored: [] });
     expect(w.store.getPluginConfig('grouped:x')).toEqual({ timeoutMs: 30, retry: { delayMs: 100, maxTries: 3 } });
+  });
+
+  it('新实例的 apply 不返回：照常写进配置文档、落盘并回 200，回执写尚未激活', async () => {
+    const gate = deferred();
+    const hanging = definePlugin({
+      name: 'grouped',
+      reusable: true,
+      configSchema: grouped.configSchema,
+      uses: { config },
+      apply: ({ config: raw }) => (raw.use.timeoutMs === 60 ? gate.promise : undefined),
+    });
+    const w = await setup(app => app.plugin(hanging));
+    try {
+      const reply = await within(w.create({ suffix: 'x', config: { timeoutMs: 60 } }), 1000);
+      expect(reply.body).toEqual({
+        ok: true,
+        instanceId: 'grouped:x',
+        message: '已创建实例 grouped:x；尚未激活，结果以插件列表为准',
+        ignored: [],
+      });
+      expect(w.store.getPluginConfig('grouped:x')).toMatchObject({ timeoutMs: 60 });
+      expect(w.saves).toHaveLength(1);
+      expect(w.app.plugins.getPlugin('grouped:x')?.state).toBe('activating');
+    } finally {
+      gate.resolve();
+    }
   });
 
   it('主实例不在册、只有后缀实例在：取在册实例的定义照常创建', async () => {

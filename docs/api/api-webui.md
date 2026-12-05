@@ -627,8 +627,8 @@ interface MessageResponse extends OkResponse { message: string }
 | `POST /api/auth/logout` | — | `OkResponse`，清掉登录 cookie |
 | `GET /api/auth/login.js` | — | 登录页的脚本 |
 | `GET /api/auth/token` | — | `TokenResponse`：此刻的口令与口令模式（要登录） |
-| `POST /api/auth/token/regenerate` | — | `TokenResponse`：换成的新口令。`ephemeral` 与 `persist` 模式当场换，`persist` 的先存起来，存不进去回 500、不换；`fixed` 模式回 409 |
-| `POST /api/auth/token/fixed` | `FixedTokenRequest` | `TokenResponse`：改成的固定口令。去掉两头的空白后不到 32 个字符回 400，宿主没有配置文档回 503 |
+| `POST /api/auth/token/regenerate` | — | `TokenResponse`：换成的新口令，设新口令的登录 cookie。`ephemeral` 与 `persist` 模式当场换，`persist` 的先存起来，存不进去回 500、不换；`fixed` 模式回 409 |
+| `POST /api/auth/token/fixed` | `FixedTokenRequest` | `TokenResponse`：改成的固定口令，设新口令的登录 cookie；宿主受理了就回，不等本插件按新配置重载做完。去掉两头的空白后不到 32 个字符回 400，宿主没有配置文档回 503 |
 
 `identity` 是 `UserIdentity`（api-authority），单 owner 下恒为 `{ platform: 'webui', userId: 'console' }`。页面地址带 `?token=` 也能登录：对了设 cookie 并 302 到同一地址，只去掉 `token`，其余查询串照留。
 

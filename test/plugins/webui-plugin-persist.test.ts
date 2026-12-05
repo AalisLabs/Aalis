@@ -21,7 +21,7 @@ import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
 import { deferred } from '../helpers/deferred.js';
-import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 管理动作只改运行态；WebUI 的启停与改配置路由在动作成功后自己写配置文档并落盘。
 // 这里用真实 App 与真实路由：按落盘的文档重建 App，状态要与重启前一致。
@@ -44,6 +44,7 @@ const target = definePlugin({
 });
 
 /**
+ * 落盘像写文件一样隔一个宏任务才落定：插件按新配置重建得比落盘快的，回执时已经落定。
  * `provideDoc: false`：宿主持有文档、照它登记，但不把它作为 host-config 交给插件。
  * `rejectSave`：落盘一律被拒（同 runtime 在配置文件有尚未生效的外部修改时拒写）。
  * `failSave`：落盘一律写入失败（权限、磁盘写满等，文件不变）。两个故障开关经返回的 `faults` 可中途改。
@@ -55,11 +56,13 @@ function world(config: Partial<ConfigDocument>, { provideDoc = true, rejectSave 
   const faults: { rejectSave: boolean; failSave: boolean; duringSave?: () => Promise<void> } = { rejectSave, failSave };
   let onExternal: ((next: ConfigDocument) => void) | undefined;
   const provider: ConfigProvider = {
-    save: snapshot => {
+    save: async snapshot => {
+      const copy = structuredClone(snapshot);
+      await macrotask();
       if (faults.rejectSave) throw new ConfigSaveRefusedError(SAVE_REJECTED);
       if (faults.failSave) throw new Error(SAVE_FAILED);
-      saved.push(structuredClone(snapshot));
-      return faults.duringSave?.();
+      saved.push(copy);
+      await faults.duringSave?.();
     },
     watch: cb => {
       onExternal = cb;
