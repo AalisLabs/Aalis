@@ -9,7 +9,6 @@ import userRelationPlugin, { RelationService, RelationStore } from '../../packag
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
-import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { turnInput } from '../fixtures/turn-input.js';
 
@@ -39,8 +38,6 @@ async function boot(sessions: readonly Record<string, unknown>[] | undefined) {
   await registerHubs(app);
   await app.plugin(memoryInMemory);
   if (sessions) app.bind({ provide }).provide.use(sessionManager, sessionTableManager(sessions));
-  // 会话设置是 user-relation 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
-  await app.plugin(sessionValuesPlugin({}));
   await app.plugin(userRelationPlugin, {
     extractionEnabled: false,
     toolsEnabled: false,
@@ -56,8 +53,20 @@ async function boot(sessions: readonly Record<string, unknown>[] | undefined) {
   await service.observePerson('onebot', 'u1', 'Alice');
   await service.observePerson('onebot', 'u2', 'Bob');
   await service.observePerson('webui', 'console', 'Owner');
-  await service.addPersonPersonEdge({ fromPersonId: 'onebot:u1', toPersonId: 'onebot:u2', relationType: 'friend' });
-  await service.addPersonPersonEdge({ fromPersonId: 'webui:console', toPersonId: 'onebot:u2', relationType: 'friend' });
+  // 会话管理的替身对哪个会话都答在取用范围内：证据记在哪个会话都取得到
+  const evidence = [{ sessionId: GROUP, messageIds: ['<消息>'], extractedAt: 1 }];
+  await service.addPersonPersonEdge({
+    fromPersonId: 'onebot:u1',
+    toPersonId: 'onebot:u2',
+    relationType: 'friend',
+    evidence,
+  });
+  await service.addPersonPersonEdge({
+    fromPersonId: 'webui:console',
+    toPersonId: 'onebot:u2',
+    relationType: 'friend',
+    evidence,
+  });
 
   /** 跑一次这个会话里的注入（默认 onebot 的 u1 说话），上下文的消息不带群号与类型名；注入了就返回 true */
   return async (

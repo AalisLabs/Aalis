@@ -9,8 +9,8 @@
  * - 仅为 direct/immediate 触发（或没经触发判定）的输入的发言者注入（避免 idle/interval 占用 token）
  * - 与 plugin-user-profile 解耦：profile 侧重"是谁/喜好"，relation 侧重"经历过什么/与谁有关系"
  * - 深度 / 宽度由配置控制；带 visited 防环
- * - 当前会话的关系图范围（本插件的按会话字段 recallScope）限于本会话时，跳过全局热点与跨会话事件
- *   （别的会话里抽出的事件、所属跨会话话题），只留本会话的事件；人际关系、关注的事物与同社群活跃成员照常注入
+ * - 只用这一轮的会话取得到的那部分图：事件、实体与边各按证据里记的来源会话判（判法由调用方给），至少一条过得了才用；
+ *   没有证据的判不出来历，不用。人物照留；节点的摘要与整理时按全图算出的社群、重要度不按来处过滤
  * - 失败不阻断 agent 流程：构建抛错由组装器记 warn，本贡献本轮缺席
  */
 
@@ -23,12 +23,14 @@ import type {
   EntityNode,
   EventEventEdge,
   EventNode,
+  EvidenceRef,
   PersonEntityEdge,
   PersonEventEdge,
   PersonNode,
   PersonPersonEdge,
   RelationGraphSnapshot,
 } from './types.js';
+import { edgeEndpoints } from './utils.js';
 
 interface MiddlewareConfig {
   /** BFS 最大深度（0=仅起点，1=直接邻居，2=同事件其他参与者 / 朋友的朋友） */
@@ -52,17 +54,18 @@ interface MiddlewareConfig {
 }
 
 /**
- * 注入贡献用到的：贡献点，这个会话的关系图范围是否限于本会话（platform 是入口平台），与这个会话是不是多方（按会话记下的
- * 聊天窗口，子会话取根会话的；判不出时为否）
+ * 注入贡献用到的：贡献点，会话 sessionId 的这一轮注不注入（在平台 platform 上），取不取得到会话 sourceSessionId 里记下的东西，与这个
+ * 会话是不是多方（按会话记下的聊天窗口，子会话取根会话的；判不出时为否）
  */
 interface ContributionDeps {
   contributions: ServiceSelection<Contributions>;
-  sessionOnly(sessionId: string | undefined, platform: string | undefined): boolean;
+  injects(sessionId: string, platform: string | undefined): boolean;
+  takesFrom(sessionId: string, sourceSessionId: string): boolean;
   multiParty(sessionId: string | undefined): boolean;
 }
 
 export function registerRelationContribution(
-  { contributions, sessionOnly, multiParty }: ContributionDeps,
+  { contributions, injects, takesFrom, multiParty }: ContributionDeps,
   service: RelationService,
   cfg: MiddlewareConfig,
 ): void {
@@ -70,10 +73,22 @@ export function registerRelationContribution(
     id: 'user-relation',
     anchor: 'turn-context',
     async build(view) {
-      // 干跑(token 快照)跳过关系图查询；幂等/落点/查重由组装器按全局键统一保障
-      if (view.dryRun) return null;
-      if (cfg.groupOnly && !multiParty(view.sessionId)) return null;
-      return buildBlock(service, view, cfg, sessionOnly(view.sessionId, view.platform));
+      // 干跑(token 快照)跳过关系图查询；幂等/落点/查重由组装器按全局键统一保障。不在会话里的一轮没有取得到的会话；这一轮的
+      // 会话关了注入的不注入
+      const { sessionId } = view;
+      if (view.dryRun || sessionId === undefined || !injects(sessionId, view.platform)) return null;
+      if (cfg.groupOnly && !multiParty(sessionId)) return null;
+      // 同一个来源会话只判一次：全图的证据记在少数几个会话上
+      const verdicts = new Map<string, boolean>();
+      const takes = (sourceSessionId: string) => {
+        let ok = verdicts.get(sourceSessionId);
+        if (ok === undefined) {
+          ok = takesFrom(sessionId, sourceSessionId);
+          verdicts.set(sourceSessionId, ok);
+        }
+        return ok;
+      };
+      return buildBlock(service, view, cfg, takes);
     },
   });
 }
@@ -82,8 +97,8 @@ async function buildBlock(
   service: RelationService,
   data: PromptContributionView,
   cfg: MiddlewareConfig,
-  /** 关系图范围限于本会话：只留本会话的事件，不出跨会话话题与全局热点 */
-  sessionOnly: boolean,
+  /** 这一轮取不取得到一个会话里记下的东西 */
+  takes: (sourceSessionId: string) => boolean,
 ): Promise<string | null> {
   // 主发言者：点名的输入里有账号的发言者，按人去重、按输入先后
   const personIds = [
@@ -99,18 +114,10 @@ async function buildBlock(
 
   // 全图只加载一次，交给下面几处消费者（各人的子图遍历 + 全局热点）。`loadAll()` 是 O(全图)
   // （实测 3090 条 / 41 MB / ≈540 ms），读两遍是本插件最大的一笔固定开销。
-  const graph = await service.loadAll();
+  const { graph, seenAt } = takenGraph(await service.loadAll(), takes);
   const sections: string[][] = [];
   for (const personId of personIds) {
-    const section = await personSection(
-      service,
-      graph,
-      personId,
-      data.sessionId,
-      cfg,
-      sessionOnly,
-      personIds.length > 1,
-    );
+    const section = await personSection(service, graph, personId, cfg, personIds.length > 1);
     if (section) sections.push(section);
   }
   if (sections.length === 0) return null;
@@ -122,16 +129,13 @@ async function buildBlock(
     ...sections.flat(),
   ];
 
-  // ---- 全局热点（与当前用户子图无关，按 lastMentionedAt 全局排序；本会话限定时不出） ----
-  if (!sessionOnly && (cfg.maxGlobalHotEvents > 0 || cfg.maxGlobalHotEntities > 0)) {
+  // ---- 全局热点（与当前用户子图无关）：取得到的事件与实体，按取得到的证据里最晚的提取时间排 ----
+  if (cfg.maxGlobalHotEvents > 0 || cfg.maxGlobalHotEntities > 0) {
+    const latestFirst = (a: { id: string }, b: { id: string }) => (seenAt.get(b.id) ?? 0) - (seenAt.get(a.id) ?? 0);
     const hotEvents =
-      cfg.maxGlobalHotEvents > 0
-        ? [...graph.events].sort((a, b) => b.lastMentionedAt - a.lastMentionedAt).slice(0, cfg.maxGlobalHotEvents)
-        : [];
+      cfg.maxGlobalHotEvents > 0 ? [...graph.events].sort(latestFirst).slice(0, cfg.maxGlobalHotEvents) : [];
     const hotEntities =
-      cfg.maxGlobalHotEntities > 0
-        ? [...graph.entities].sort((a, b) => b.lastMentionedAt - a.lastMentionedAt).slice(0, cfg.maxGlobalHotEntities)
-        : [];
+      cfg.maxGlobalHotEntities > 0 ? [...graph.entities].sort(latestFirst).slice(0, cfg.maxGlobalHotEntities) : [];
     if (hotEvents.length > 0 || hotEntities.length > 0) {
       lines.push('');
       lines.push('## 最近热点（全局）');
@@ -150,6 +154,42 @@ async function buildBlock(
 }
 
 /**
+ * 这一轮取得到的那部分图：事件、实体与边各按证据里记的来源会话判，至少一条 takes 过得了的才留，没有证据的不留；人物照留，
+ * 连着去掉的事件、实体的边一并去掉。另交回留下的事件、实体各自过得了的证据里最晚的提取时间
+ */
+function takenGraph(
+  snapshot: RelationGraphSnapshot,
+  takes: (sourceSessionId: string) => boolean,
+): { graph: RelationGraphSnapshot; seenAt: Map<string, number> } {
+  const seenAt = new Map<string, number>();
+  const dropped = new Set<string>();
+  const keep = (node: EventNode | EntityNode) => {
+    const at = latestTaken(node.evidence, takes);
+    if (at === undefined) dropped.add(node.id);
+    else seenAt.set(node.id, at);
+    return at !== undefined;
+  };
+  const events = snapshot.events.filter(keep);
+  const entities = snapshot.entities.filter(keep);
+  const edges = snapshot.edges.filter(
+    e => latestTaken(e.evidence, takes) !== undefined && !edgeEndpoints(e).some(id => dropped.has(id)),
+  );
+  return { graph: { persons: snapshot.persons, events, entities, edges }, seenAt };
+}
+
+/** 过得了的证据里最晚的提取时间；一条都过不了（含没有证据）时为 undefined */
+function latestTaken(
+  evidence: readonly EvidenceRef[],
+  takes: (sourceSessionId: string) => boolean,
+): number | undefined {
+  let latest: number | undefined;
+  for (const { sessionId, extractedAt } of evidence) {
+    if (takes(sessionId) && (latest === undefined || extractedAt > latest)) latest = extractedAt;
+  }
+  return latest;
+}
+
+/**
  * 一位主发言者的几个小节（近期事件、人际关系、关注的事物、共现伙伴、同社群活跃成员）；他在关系图里什么都没有时为 undefined。labeled 为真时
  * 各小节标题注明是谁的（这一轮有几个主发言者）
  */
@@ -157,9 +197,7 @@ async function personSection(
   service: RelationService,
   graph: RelationGraphSnapshot,
   personId: string,
-  sessionId: string | undefined,
   cfg: MiddlewareConfig,
-  sessionOnly: boolean,
   labeled: boolean,
 ): Promise<string[] | undefined> {
   const subgraph = await service.traverseSubgraph({
@@ -183,9 +221,7 @@ async function personSection(
   // 自己参与的事件（用于"近期事件"小节）
   const selfEventEdges = personEventEdges.filter(e => e.fromPersonId === personId);
   const selfEventIds = new Set(selfEventEdges.map(e => e.toEventId));
-  const selfEvents = subgraph.events.filter(
-    e => selfEventIds.has(e.id) && (!sessionOnly || e.sessionScope === sessionId),
-  );
+  const selfEvents = subgraph.events.filter(e => selfEventIds.has(e.id));
 
   // 自己的人-人边
   const selfPpEdges = personPersonEdges.filter(e => e.fromPersonId === personId || e.toPersonId === personId);
@@ -193,7 +229,7 @@ async function personSection(
   // 自己的人-实体边
   const selfPentEdges = personEntityEdges.filter(e => e.fromPersonId === personId);
 
-  // 同社群活跃成员（社群标签与 PageRank 由按配额清理写进节点；人不按会话收窄）
+  // 同社群活跃成员（社群标签与 PageRank 由按配额清理按全图写进节点；人照留）
   const community = await service.getCommunityPeers(personId, 5, graph);
 
   if (selfEvents.length === 0 && selfPpEdges.length === 0 && selfPentEdges.length === 0 && community.peers.length === 0)
@@ -240,10 +276,8 @@ async function personSection(
         const tail = overflow > 0 ? ` +${overflow} 人` : '';
         lines.push(`  └ 参与者: ${parts.join(', ')}${tail}`);
       }
-      // Hub 事件：该事件 part-of 一个 global hub → 暴露 hub 与其他兄弟子事件（兄弟来自别的会话，本会话限定时不出）
-      const partOfEdges = sessionOnly
-        ? []
-        : eventEventEdges.filter(e => e.fromEventId === ev.id && e.relationType === 'part-of');
+      // Hub 事件：该事件 part-of 一个 global hub → 暴露 hub 与其他兄弟子事件
+      const partOfEdges = eventEventEdges.filter(e => e.fromEventId === ev.id && e.relationType === 'part-of');
       for (const pe of partOfEdges) {
         const hub = eventById.get(pe.toEventId);
         if (!hub || hub.sessionScope !== 'global') continue;

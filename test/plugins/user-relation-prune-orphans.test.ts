@@ -148,7 +148,6 @@ describe('plugin-user-relation: /relation orphans 与 pruneOrphans 同口径', (
         llm: {} as never,
         i18n: ref(),
         logger: app.logger,
-        sessionOnly: () => false,
       },
       service,
       {

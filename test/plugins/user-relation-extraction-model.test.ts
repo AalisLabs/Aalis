@@ -6,7 +6,6 @@ import { App, provide } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import userRelationPlugin from '../../packages/plugin-user-relation/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
-import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 
 // ════════════════════════════════════════════════════════════
 // 关系图的提取模型（extractionModel）：provider 与 model 两项都填了才按它取，只填一项按没填处理，取 llm 服务按本插件偏好、
@@ -41,8 +40,6 @@ async function extractWith(extractionModel: Record<string, unknown>): Promise<st
   host.provide.use(llm, model('a'), { entryId: 'p-low/a', priority: 0 });
   host.provide.use(llm, model('b'), { entryId: 'p-high/b', priority: 10 });
   await app.plugin(memoryInMemory);
-  // 会话设置是 user-relation 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
-  await app.plugin(sessionValuesPlugin({}));
   await app.plugin(userRelationPlugin, {
     extractionEnabled: true,
     triggerEveryNMessages: 1,

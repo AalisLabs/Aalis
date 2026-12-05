@@ -31,16 +31,12 @@ async function setup() {
     command: (name: string, description?: string, meta?: object) =>
       registry.command(name, description, { ...meta, pluginName: 'relation' }),
   } as unknown as BoundCommands;
-  registerRelationCommands(
-    { commands, platform: ref(), llm: ref(), i18n: ref(), logger: silent, sessionOnly: () => false } as never,
-    service,
-    {
-      eviction: {} as EvictionConfig,
-      consolidateAutoLink: false,
-      consolidateSkipLowScorePairs: false,
-      consolidateLowScoreThreshold: 0,
-    },
-  );
+  registerRelationCommands({ commands, platform: ref(), llm: ref(), i18n: ref(), logger: silent } as never, service, {
+    eviction: {} as EvictionConfig,
+    consolidateAutoLink: false,
+    consolidateSkipLowScorePairs: false,
+    consolidateLowScoreThreshold: 0,
+  });
   const run = (name: string, args: string[]) =>
     registry.execute(name, {
       args,

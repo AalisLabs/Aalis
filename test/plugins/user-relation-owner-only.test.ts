@@ -10,7 +10,6 @@ import userRelationPlugin from '../../packages/plugin-user-relation/src/index.js
 import type { IncomingMessage, Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
-import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 
 // ════════════════════════════════════════════════════════════
@@ -60,8 +59,6 @@ async function boot({ withSessionManager = true } = {}) {
   const isOwner = (platform: string, userId: string) => platform === 'onebot' && userId === OWNER;
   host.provide.use(authority, { isOwner } as never);
   await app.plugin(memoryInMemory);
-  // 会话设置是 user-relation 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
-  await app.plugin(sessionValuesPlugin({}));
   await app.plugin(userRelationPlugin, {
     triggerEveryNMessages: 2,
     agentInjection: false,

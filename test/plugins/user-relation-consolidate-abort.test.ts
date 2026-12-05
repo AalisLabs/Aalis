@@ -17,7 +17,6 @@ import userRelationPlugin, { RelationStore } from '../../packages/plugin-user-re
 import type { EntityNode, EventNode } from '../../packages/plugin-user-relation/src/types.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { ref } from '../fixtures/service-ref.js';
-import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 
 // ════════════════════════════════════════════════════════════
 // 关系图整理（consolidate）是本插件自己发起的：别名核验、事件核验、合并后的摘要重写、层级推断、侧向父实体推断五种模型调用
@@ -141,8 +140,6 @@ async function boot(opts: {
   registry.setExecutionGuard(async () => ({ ok: true }));
   root.provide.use(commands, registry);
   await app.plugin(memoryInMemory);
-  // 会话设置是 user-relation 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
-  await app.plugin(sessionValuesPlugin({}));
   await app.plugin(userRelationPlugin, {
     extractionEnabled: false,
     consolidationModel: { provider: 'zz', model: 'consolidate' },

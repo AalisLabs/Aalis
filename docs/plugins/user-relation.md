@@ -5,7 +5,7 @@
 
 ## 概述
 
-用 LLM 从对话中提取人物、事件、实体及其关系，维护一张人物关系图。每个会话累计 `triggerEveryNMessages` 条入站消息后自动提取一次，受众只有 owner 的会话不提取；开启 `agentInjection` 时，把这一轮点名她的各位发言者（真人输入里 triggerType 为 direct、immediate 或没经触发判定的输入的发言者；带来源的注入不算）的子图速览合在一块里，经 `agent:prompt` 贡献点的 `turn-context` 槽注入；有几位时各小节标题注明是谁的。每位的速览末尾有「同社群活跃成员」一节：他所在社群的人数（含他自己）与社群里 PageRank 最高的 5 位（不含他自己）；社群标签与 PageRank 是按配额清理时写进节点的，没有社群标签或社群里只有他一人时不出这一节；他在图里没有自己的事件与关系、只有同社群的人时，速览里只有这一节。另提供 Agent 工具、`/relation` 指令与 WebUI 的关系图页与原始数据页（见文末），并登记清理类型 `user-relation`、参与 `memory:clear`：仅 scope 为 all 时清空整张图；会话级清理不动它，显式选了 `user-relation` 时回一行未清理，写明是跨会话数据、只在清理全部会话时清。字段与术语对照见 [关系图 · 字段含义速查](./user-relation-graph.md)。
+用 LLM 从对话中提取人物、事件、实体及其关系，维护一张人物关系图。每个会话累计 `triggerEveryNMessages` 条入站消息后自动提取一次，受众只有 owner 的会话不提取；这一轮的会话开着 `agentInjection` 时，把这一轮点名她的各位发言者（真人输入里 triggerType 为 direct、immediate 或没经触发判定的输入的发言者；带来源的注入不算）的子图速览合在一块里，经 `agent:prompt` 贡献点的 `turn-context` 槽注入；有几位时各小节标题注明是谁的。每位的速览末尾有「同社群活跃成员」一节：他所在社群的人数（含他自己）与社群里 PageRank 最高的 5 位（不含他自己）；社群标签与 PageRank 是按配额清理时写进节点的，没有社群标签或社群里只有他一人时不出这一节；他在图里没有自己的事件与关系、只有同社群的人时，速览里只有这一节。另提供 Agent 工具、`/relation` 指令与 WebUI 的关系图页与原始数据页（见文末），并登记清理类型 `user-relation`、参与 `memory:clear`：仅 scope 为 all 时清空整张图；会话级清理不动它，显式选了 `user-relation` 时回一行未清理，写明是跨会话数据、只在清理全部会话时清。字段与术语对照见 [关系图 · 字段含义速查](./user-relation-graph.md)。
 
 ## 插件声明
 
@@ -31,7 +31,7 @@ export default definePlugin({
     embedding: optional(embedding),
     sessionManager: optional(sessionManager),
     authority: optional(authority),
-    sessionFields,
+    sessionFields: optional(sessionFields),
     document: optional(ownHostConfig),
     i18n: optional(i18n),
   },
@@ -53,7 +53,11 @@ export default definePlugin({
 
 `/relation` 的长任务（consolidate、rewrite-weights、event-duplicates、compress、maintain）开始执行时先往当前会话推一句「正在……，请稍候」的回执，只推给有平台适配器认领的会话，定时任务发进群里的也照推；没有认领者的会话（如编排的内部会话）不推。
 
-「关系图范围」`recallScope`（`session` 仅本会话 / `all` 全部，默认 `all`）可按会话设（[api-session-settings](../api/api-session-settings.md)，只有 owner 能改），开着注入（`agentInjection`）、工具（`toolsEnabled`）或 `/relation` 指令（`commandsEnabled`）时才登记，三者都关着时会话设置里不列它。不是 `all` 的（含填错的）一律按仅本会话：注入只留本会话的内容：近期事件只列 `sessionScope` 等于当前会话的事件（全局事件与别的会话的事件都不列，共现伙伴随之收窄），不出「所属跨会话话题」行，也不出「最近热点（全局）」整节；人际关系、关注的事物与同社群活跃成员照常注入。带会话作用域参数 `session_scope` 的六个工具（`user_relation_expand_node`、`user_relation_search_events`、`user_relation_timeline`、`user_relation_recommend_persons`、`user_relation_gossip`、`user_relation_community_overview`）的会话作用域只能是本会话，`user_relation_expand_node` 与 `user_relation_recommend_persons` 随之在去掉别的会话事件的图上展开（只经别的会话的事件才连上的人不在子图与候选里），推荐的分数、共同邻居与解释路径也在这张图上算；没有这个参数的工具同样只取本会话的事件：`user_relation_resolve_node` 不列别的会话的事件，`user_relation_find_path`、`user_relation_score`、`user_relation_shared`、`user_relation_list_edges` 在去掉别的会话的事件（连同连着它们的边）的图上算，路径、分数、共同邻居与边都不经过它们。按节点 id 取单个节点的工具（如 `user_relation_node_score`）给了别的会话的事件 id 时照样取到它。公开指令 `/relation show` 与 `/relation orphans` 与读工具同一判据，只列本会话的事件：`show person` 不列别的会话的事件与连着它们的边，`show event` 给了别的会话的事件 id 回未找到；`orphans` 仍按全图判孤立，事件一节只列本会话的；人、人际关系与实体照常。需 owner 授予的 `/relation event-duplicates` 取自全图，不按范围收窄。范围每轮现读。会话设置是必需依赖，不在时本插件停下：只取插件配置里的值会绕过某个会话设的仅本会话。
+注入只用这一轮取得到的那部分图，取不取得到看会话管理的取用判定（`takeFrom`，见 [api-session-manager](../api/api-session-manager.md#取别的会话的东西)）：事件、实体与边（参与、人际关系、关注，事件之间、事件与实体之间、实体之间的关系）各按证据里记的来源会话逐条判，至少一条证据的来源会话在这一轮所在会话的取用范围内才用，只看范围、不看主人，与跨会话历史、向量记忆的被动注入同一判法；没有证据的（抽取时证据没核对上的、整理时推断出的）判不出来历，不用。人物照留，连着不用的事件、实体的边一并不用。子图在这部分图上展开，「所属跨会话话题」的话题、挂到话题下的边与兄弟事件同样要取得到；「最近热点（全局）」只从取得到的事件与实体里取，按取得到的证据里最晚的提取时间排。范围按这一轮所在的会话现读（会话管理的「取别的会话的范围」`takeScope`，可按会话设），会话管理不在时只取本会话的，不在会话里的一轮不注入。
+
+节点与边上的其余内容不按来处过滤：摘要是跨会话合成的，取得到的事件与实体的摘要里仍可能带着别的会话里得知的事；整理时按全图算出的社群标签与 PageRank（「同社群活跃成员」一节与「核心」「活跃」标记）同样照全图。与用户档案的事实不按来处过滤是同一类。
+
+关系图工具与 `/relation` 查看指令不经这条规则：带会话作用域参数 `session_scope` 的工具（`user_relation_expand_node`、`user_relation_search_events`、`user_relation_timeline`、`user_relation_recommend_persons`、`user_relation_gossip`、`user_relation_community_overview`）照模型传的取、不传不过滤，别的工具与 `/relation show`、`/relation orphans` 取全图。
 
 ## 存储结构
 
@@ -239,7 +243,7 @@ $$
 
 ## 6. 配置
 
-配置 schema 定义在 `packages/plugin-user-relation/src/index.ts`（`configSchema`）。
+配置 schema 定义在 `packages/plugin-user-relation/src/index.ts`（`configSchema`）。`agentInjection` 是按会话字段（会话设置的高级区，可按平台档、平台类型档、场所与本会话设，只有 owner 能改）：每次注入按这一轮所在会话的生效值现读，插件配置里的是全局层；某一层填错的值按关着处理；会话设置不在时只读插件配置里的值。它只管注入，工具与 `/relation` 指令照旧各由 `toolsEnabled`、`commandsEnabled` 开关。
 
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
@@ -269,15 +273,15 @@ $$
 | `evictTargetPct` | number | `0.8` | 淘汰回落目标 (0~1)：开始淘汰后删到上限的这个比例为止。如上限 500、滞回 0.2、该值 0.8 时，到 600 开始淘汰，一次删到 400。 |
 | `weightDecayHalfLifeDays` | number | `180` | 权重时间衰减半衰期（天）：淘汰与排序时，权重随多久没被强化而衰减，每过这么多天减半。0 = 不衰减。 |
 | `weightDecayFloor` | number | `0.3` | 权重衰减下限因子 (0~1)：衰减后的权重不低于原权重的这个比例。默认 0.3。 |
-| `agentInjection` | boolean | `true` | 向 agent 注入关系上下文：把当前发言者的关系图速览注入提示词，放在历史之后、当前消息之前 |
+| `agentInjection` | boolean | `true` | 向 agent 注入关系上下文：把当前发言者的关系图速览注入提示词，放在历史之后、当前消息之前；关系图工具与 `/relation` 指令不归它管。按会话设（见上）。能取哪些会话里记下的事件与关系，看会话管理的「取别的会话的范围」 |
 | `injectionMaxDepth` | number | `2` | 注入：BFS 最大深度：0=仅起点；1=直接邻居；2=同事件其他参与者 / 朋友的朋友。token 敏感，默认 2 |
 | `injectionMaxBreadth` | number | `10` | 注入：单节点展开邻居上限：按 weight 降序展开。默认 10 |
 | `maxInjectedEvents` | number | `5` | 注入：事件条数上限 |
 | `maxInjectedRelations` | number | `8` | 注入：人际关系条数上限 |
 | `maxParticipantsPerEvent` | number | `5` | 注入：每事件展示参与者数：超出会显示 +N 人。默认 5 |
 | `maxCooccurrencePartners` | number | `5` | 注入：共现伙伴展示数：基于事件桥统计的隐式二跳；0 关闭该小节 |
-| `maxGlobalHotEvents` | number | `5` | 注入：全局热点事件数：与当前用户无关，全图最近被提及的事件；0 关闭 |
-| `maxGlobalHotEntities` | number | `5` | 注入：全局热点实体数：与当前用户无关，全图最近被提及的实体；0 关闭 |
+| `maxGlobalHotEvents` | number | `5` | 注入：全局热点事件数：与当前用户无关，取得到的会话里最近提到的事件；0 关闭 |
+| `maxGlobalHotEntities` | number | `5` | 注入：全局热点实体数：与当前用户无关，取得到的会话里最近提到的实体；0 关闭 |
 | `groupOnly` | boolean | `false` | 仅在群聊中注入：私聊一般无需关系图上下文。按会话管理记下的聊天窗口判，根会话（子会话取根会话的）的窗口是多方才注入：OneBot 的群与频道、第三方平台声明的多方类型都算，owner 从 WebUI 往群里插话的一轮也算；WebUI、终端会话不算，不看消息带不带群号。会话管理不在时判不出，不注入 |
 | `toolsEnabled` | boolean | `true` | 向 Agent 暴露 dig 工具：允许模型调用关系图工具：检索、分析、社群，以及改名、修边、删除、合并等写工具 |
 | `commandsEnabled` | boolean | `true` | 注册 /relation 指令：注册 /relation 指令，用于查看、清理与整理关系图；cleanup、consolidate 等维护指令需 owner 授予 |
@@ -304,7 +308,7 @@ $$
 - `communityAlgorithm`：算出的社群写进节点的社群缓存，`user_relation_community_peers` 与 `user_relation_community_bridge` 读它；`user_relation_community_overview` 不传 `algorithm` 时用这里的算法，模型调用时可以临时传 `algorithm` 换一个。louvain 是经典的硬划分；leiden 是 Louvain 加上内部连通性修正（refinement）；slpa 即 Speaker-Listener Label Propagation，原生重叠社区，跨群人物能有多个社群隶属度。
 - `evictTargetPct`：触发后裁到 `floor(上限 × 该值)`，取值限在 0.1 到 1。
 - `weightDecayHalfLifeDays` 与 `weightDecayFloor`：衰减后的权重 `effW = raw × max(0.5^(天数/halfLife), floor)`。长期不被强化的高权重节点因此逐渐让出保护名额；下限保留"老朋友"的底色，不至于完全忘掉。
-- `maxGlobalHotEvents` 与 `maxGlobalHotEntities` 按全图的 `lastMentionedAt` 排序。
+- `maxGlobalHotEvents` 与 `maxGlobalHotEntities` 只取这一轮取得到的事件与实体，按取得到的证据里最晚的提取时间排序（不按记着任何会话里最近一次提及的 `lastMentionedAt`）。
 - `toolsEnabled`：工具名为 `user_relation_*`。写工具带保护门，1 级起能用，不逐次确认：改的是她自己的记忆，不碰本机文件也不对外。
 - `commandsEnabled`：`show`、`orphans`、`forget-me` 与 `consolidation-status` 公开；`cleanup`、`consolidate`、`rewrite-weights`、`event-duplicates`、`compress` 与 `maintain` 是 2 级，需 owner 授予等级。
 - `strictSelfAssertion` 只约束人物之间的边：证据里至少一条消息（`evidence.messageId`）的发言者是 from 方本人。无论开关，人物之间的边的 to 方都须已有人物节点，免得留下孤儿边。

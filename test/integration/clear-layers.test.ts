@@ -81,7 +81,7 @@ async function world(backend?: { memory: MemoryService; logHub: LogHub }) {
   host.provide.use(embedding, { modelId: 'test:A', embed: async () => [0.1, 0.2] });
   host.provide.use(llm, { id: 'stub-model', capabilities: ['chat'], chat: async () => ({ content: '{}' }) } as never);
   host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
-  // memory-vector 与 user-relation 的必需依赖：会话设置的替身，各会话没有自己的值
+  // memory-vector 的必需依赖：会话设置的替身，各会话没有自己的值
   host.provide.use(sessionFields, { register: () => () => {}, chain: () => ({ parts: [] }) } as never);
   // storage / process 与会话管理的替身只为让 onebot 过激活闸：附件缓存的清理因此报失败，不在本测范围
   host.provide.use(storage, {} as never);

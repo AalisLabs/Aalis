@@ -24,11 +24,10 @@
  * 带保护门的写工具（1 级起能用，不逐次确认；reason 必填）：
  *   rename_node / correct_edge / delete_node / delete_edge / merge_nodes / change_entity_kind / split_alias
  *
- * 所有 depth/breadth/limit 参数会被 hardMax 截断，防止 Agent 一次拉满爆 token。session_scope 不超过调用所在会话的关系图范围：
- * 为仅本会话时只能是这个会话；没有这个参数的 resolve_node、find_path、score、shared、list_edges 此时也只取这个会话的事件。
+ * 所有 depth/breadth/limit 参数会被 hardMax 截断，防止 Agent 一次拉满爆 token。
  */
 
-import type { BoundTools, ToolCallContext } from '@aalis/api-tools';
+import type { BoundTools } from '@aalis/api-tools';
 import type { Logger } from '@aalis/core';
 import type { RelationService } from './service.js';
 import { t } from './texts.js';
@@ -65,25 +64,18 @@ interface ToolsConfig {
   debug: boolean;
 }
 
-/** 工具注册用到的能力；sessionOnly 判一个会话的关系图范围是不是仅本会话（按会话现读） */
+/** 工具注册用到的能力 */
 interface ToolsCaps {
   tools: BoundTools;
   logger: Logger;
-  sessionOnly(sessionId: string, platform: string | undefined): boolean;
 }
 
-export function registerRelationTools(
-  { tools, logger, sessionOnly }: ToolsCaps,
-  service: RelationService,
-  cfg: ToolsConfig,
-): void {
+export function registerRelationTools({ tools, logger }: ToolsCaps, service: RelationService, cfg: ToolsConfig): void {
   const groupName = 'user-relation';
 
-  /** 这次调用的会话作用域：关系图范围是仅本会话时只能是调用所在的会话（模型传别的或不传都按它），否则照模型传的、不传不过滤 */
-  const scopeOf = (args: Record<string, unknown>, ctx: ToolCallContext): string | undefined => {
-    if (sessionOnly(ctx.sessionId, ctx.platform)) return ctx.sessionId;
-    return typeof args.session_scope === 'string' && args.session_scope.trim() ? args.session_scope.trim() : undefined;
-  };
+  /** 这次调用的会话作用域：照模型传的，不传不过滤 */
+  const scopeOf = (args: Record<string, unknown>): string | undefined =>
+    typeof args.session_scope === 'string' && args.session_scope.trim() ? args.session_scope.trim() : undefined;
 
   tools.registerGroup({
     name: groupName,
@@ -97,7 +89,7 @@ export function registerRelationTools(
       '- event / entity 节点 ID：UUID 字符串（不含冒号）。',
       '- 只知道名字 / 不确定 ID 时，**先调 user_relation_resolve_node** 把关键词解析成 ID 再传给其它工具。',
       '- 工具收到不存在的 ID 会返回 `{ "error": "节点 "xxx" 不存在", "hint": ... }`；看到这种返回**就是 ID 错了**，不是系统问题，请改用 resolve_node / search_persons 重新拿 ID，不要继续猜参数。',
-      '- session_scope：取值是会话 ID 或 "global"（跨会话的事件）。会话 ID 由系统给，不能按平台、账号或群号拼：用工具结果里事件带的 sessionScope，或用平台的解析会话 ID 工具（如 onebot_resolve_session_id）按群号或 QQ 号查。这个会话的关系图范围是「仅本会话」时一律按本会话，传别的会话不起作用。',
+      '- session_scope：取值是会话 ID 或 "global"（跨会话的事件）。会话 ID 由系统给，不能按平台、账号或群号拼：用工具结果里事件带的 sessionScope，或用平台的解析会话 ID 工具（如 onebot_resolve_session_id）按群号或 QQ 号查。',
       '',
       '🧭 常见任务 → 推荐工具（避免选错）：',
       '- "查 A 与 B 关系紧密 / 是否认识" → 先 `user_relation_resolve_node`（拿到完整 ID）→ `user_relation_score`（**两节点之间** Katz+AA 联系分）',
@@ -170,7 +162,7 @@ export function registerRelationTools(
       },
     },
     groups: [groupName],
-    handler: async (args, ctx) => {
+    handler: async args => {
       const keyword = typeof args.keyword === 'string' ? args.keyword.trim() : '';
       if (!keyword) return JSON.stringify({ error: 'keyword 不能为空' });
       const wanted = new Set(
@@ -188,7 +180,7 @@ export function registerRelationTools(
         for (const e of list) out.push({ kind: 'entity', ...serializeEntity(e) });
       }
       if (wantAll || wanted.has('event')) {
-        const list = await service.searchEvents({ keyword, sessionScope: scopeOf({}, ctx), limit });
+        const list = await service.searchEvents({ keyword, limit });
         for (const e of list) out.push({ kind: 'event', ...serializeEventForSearch(e) });
       }
       return JSON.stringify({ keyword, count: out.length, candidates: out }, null, 2);
@@ -231,7 +223,7 @@ export function registerRelationTools(
       },
     },
     groups: [groupName],
-    handler: async (args, ctx) => {
+    handler: async args => {
       const nodeId = String(args.node_id ?? '').trim();
       const err = await validateNodeId(service, nodeId, 'node_id');
       if (err) return err;
@@ -241,7 +233,7 @@ export function registerRelationTools(
         startNodeIds: [nodeId],
         maxDepth: depth,
         maxBreadth: breadth,
-        sessionScope: scopeOf(args, ctx),
+        sessionScope: scopeOf(args),
       });
       return JSON.stringify(serializeSubgraph(sub), null, 2);
     },
@@ -279,7 +271,7 @@ export function registerRelationTools(
       },
     },
     groups: [groupName],
-    handler: async (args, ctx) => {
+    handler: async args => {
       const from = String(args.from_node_id ?? '').trim();
       const to = String(args.to_node_id ?? '').trim();
       if (!from || !to) return JSON.stringify({ error: 'from_node_id / to_node_id 不能为空' });
@@ -288,7 +280,7 @@ export function registerRelationTools(
       const toErr = await validateNodeId(service, to, 'to_node_id');
       if (toErr) return toErr;
       const depth = clampNum(args.max_depth, cfg.findPathDefaultMaxDepth, 1, cfg.findPathHardMaxDepth);
-      const path = await service.findPath(from, to, depth, scopeOf({}, ctx));
+      const path = await service.findPath(from, to, depth);
       if (!path) return JSON.stringify({ found: false });
       return JSON.stringify(
         {
@@ -364,7 +356,7 @@ export function registerRelationTools(
       },
     },
     groups: [groupName],
-    handler: async (args, ctx) => {
+    handler: async args => {
       const from = String(args.from_node_id ?? '').trim();
       const to = String(args.to_node_id ?? '').trim();
       if (!from || !to) return JSON.stringify({ error: 'from_node_id / to_node_id 不能为空' });
@@ -376,7 +368,7 @@ export function registerRelationTools(
       const topPaths = clampNum(args.top_paths, 3, 1, 20);
       const rawMode = String(args.mode ?? 'symmetric').trim();
       const mode: 'symmetric' | 'directed' = rawMode === 'directed' ? 'directed' : 'symmetric';
-      const r = await service.scoreBetween(from, to, { maxDepth, topPaths, mode, sessionScope: scopeOf({}, ctx) });
+      const r = await service.scoreBetween(from, to, { maxDepth, topPaths, mode });
       return JSON.stringify(
         {
           from_id: r.fromId,
@@ -515,13 +507,13 @@ export function registerRelationTools(
       },
     },
     groups: [groupName],
-    handler: async (args, ctx) => {
+    handler: async args => {
       const keyword = typeof args.keyword === 'string' ? args.keyword : undefined;
       const days = typeof args.days === 'number' && args.days > 0 ? args.days : undefined;
       const pool = await service.searchEvents({
         keyword,
         days,
-        sessionScope: scopeOf(args, ctx),
+        sessionScope: scopeOf(args),
         limit: cfg.searchEventsHardMaxLimit,
       });
       const { items, pagination } = paginate(
@@ -588,7 +580,7 @@ export function registerRelationTools(
       },
     },
     groups: [groupName],
-    handler: async (args, ctx) => {
+    handler: async args => {
       const kinds = Array.isArray(args.kinds)
         ? (args.kinds as unknown[]).filter((k): k is RelationEdge['kind'] => typeof k === 'string')
         : undefined;
@@ -610,7 +602,6 @@ export function registerRelationTools(
         fromId,
         toId,
         days,
-        sessionScope: scopeOf({}, ctx),
         limit: cfg.searchEventsHardMaxLimit * 2,
       });
       const { items, pagination } = paginate(
@@ -655,7 +646,7 @@ export function registerRelationTools(
       },
     },
     groups: [groupName],
-    handler: async (args, ctx) => {
+    handler: async args => {
       const nodeId = String(args.node_id ?? '').trim();
       const err = await validateNodeId(service, nodeId, 'node_id');
       if (err) return err;
@@ -663,7 +654,7 @@ export function registerRelationTools(
       const pool = await service.getTimeline({
         nodeId,
         days,
-        sessionScope: scopeOf(args, ctx),
+        sessionScope: scopeOf(args),
         limit: cfg.searchEventsHardMaxLimit * 2,
       });
       const { items, pagination } = paginate(
@@ -722,14 +713,14 @@ export function registerRelationTools(
       },
     },
     groups: [groupName],
-    handler: async (args, ctx) => {
+    handler: async args => {
       const nodeId = String(args.node_id ?? '').trim();
       if (!nodeId?.includes(':')) {
         return JSON.stringify({ error: 'node_id 必须是 person（platform:userId）' });
       }
       const poolSize = clampNum(args.candidate_pool, 20, 1, 50);
       const depth = clampNum(args.max_depth, 3, 1, 5);
-      const scope = scopeOf(args, ctx);
+      const scope = scopeOf(args);
 
       // 1) 拿 2 跳子图作为候选池
       const sub = await service.traverseSubgraph({
@@ -835,8 +826,8 @@ export function registerRelationTools(
       },
     },
     groups: [groupName],
-    handler: async (args, ctx) => {
-      const scope = scopeOf(args, ctx);
+    handler: async args => {
+      const scope = scopeOf(args);
       const days = typeof args.days === 'number' && args.days >= 0 ? args.days : 7;
       const pool = await service.searchEvents({ days: days > 0 ? days : undefined, sessionScope: scope, limit: 200 });
       const now = Date.now();
@@ -891,7 +882,7 @@ export function registerRelationTools(
       },
     },
     groups: [groupName],
-    handler: async (args, ctx) => {
+    handler: async args => {
       const a = String(args.a_id ?? '').trim();
       const b = String(args.b_id ?? '').trim();
       if (!a || !b) return JSON.stringify({ error: 'a_id / b_id 不能为空' });
@@ -900,7 +891,6 @@ export function registerRelationTools(
         maxDepth: 2,
         topPaths: 1,
         mode: 'symmetric',
-        sessionScope: scopeOf({}, ctx),
       });
       const filtered = r.commonNeighbors.filter(c => {
         if (kind === 'any') return true;
@@ -1062,12 +1052,12 @@ export function registerRelationTools(
       },
     },
     groups: [groupName],
-    handler: async (args, ctx) => {
+    handler: async args => {
       const algorithm =
         args.algorithm === 'leiden' || args.algorithm === 'louvain' || args.algorithm === 'slpa'
           ? (args.algorithm as 'louvain' | 'leiden' | 'slpa')
           : cfg.communityAlgorithm;
-      const sessionScope = scopeOf(args, ctx);
+      const sessionScope = scopeOf(args);
       const topN = typeof args.top_n === 'number' ? args.top_n : undefined;
       const explicitResolution =
         typeof args.resolution === 'number' && Number.isFinite(args.resolution) && args.resolution > 0

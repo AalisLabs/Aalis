@@ -121,7 +121,6 @@ function world({
       llm: ref(),
       i18n,
       logger,
-      sessionOnly: () => false,
     },
     service,
     {

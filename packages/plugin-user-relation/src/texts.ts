@@ -1,7 +1,6 @@
-// 本插件自己的原文字典：显示名（同为关系图页标题与工具分组名）与配置项、工具分组概述，按会话字段「关系图范围」的称呼、说明与
-// 选项，/clear 的类型显示名与结果行，/relation 各指令的说明、回复与立即回执，关系图页（含它的前端 webui/ 经 frame.t 取的字）
-// 与原始数据页，关系名、节点与边的种类、实体类型与事件类别的显示名（存储里的值照旧）。抽取与实体摘要的提示词、注入块、工具与
-// 服务的审计、报错不进字典
+// 本插件自己的原文字典：显示名（同为关系图页标题与工具分组名）与配置项、工具分组概述，/clear 的类型显示名与结果行，/relation
+// 各指令的说明、回复与立即回执，关系图页（含它的前端 webui/ 经 frame.t 取的字）与原始数据页，关系名、节点与边的种类、实体类型
+// 与事件类别的显示名（存储里的值照旧）。抽取与实体摘要的提示词、注入块、工具与服务的审计、报错不进字典
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -72,7 +71,8 @@ const SOURCE = {
   floorLabel: '权重衰减下限因子 (0~1)',
   floorDescription: '衰减后的权重不低于原权重的这个比例。默认 0.3。',
   injectionLabel: '向 agent 注入关系上下文',
-  injectionDescription: '把当前发言者的关系图速览注入提示词，放在历史之后、当前消息之前',
+  injectionDescription:
+    '把当前发言者的关系图速览注入提示词，放在历史之后、当前消息之前；关系图工具与 /relation 指令不归它管，各由「向 Agent 暴露 dig 工具」「注册 /relation 指令」开关。能取哪些会话里记下的事件与关系，看会话管理的「取别的会话的范围」',
   injectionDepthLabel: '注入：BFS 最大深度',
   injectionDepthDescription: '0=仅起点；1=直接邻居；2=同事件其他参与者 / 朋友的朋友。token 敏感，默认 2',
   injectionBreadthLabel: '注入：单节点展开邻居上限',
@@ -84,16 +84,11 @@ const SOURCE = {
   maxCooccurrenceLabel: '注入：共现伙伴展示数',
   maxCooccurrenceDescription: '基于事件桥统计的隐式二跳；0 关闭该小节',
   hotEventsLabel: '注入：全局热点事件数',
-  hotEventsDescription: '与当前用户无关，全图最近被提及的事件；0 关闭',
+  hotEventsDescription: '与当前用户无关，取得到的会话里最近提到的事件；0 关闭',
   hotEntitiesLabel: '注入：全局热点实体数',
-  hotEntitiesDescription: '与当前用户无关，全图最近被提及的实体；0 关闭',
+  hotEntitiesDescription: '与当前用户无关，取得到的会话里最近提到的实体；0 关闭',
   groupOnlyLabel: '仅在群聊中注入',
   groupOnlyDescription: '私聊一般无需关系图上下文',
-  recallScopeLabel: '关系图范围',
-  recallScopeDescription:
-    '注入、关系图工具与 /relation 查看指令取哪些会话的事件。仅本会话时只用本会话的事件，人际关系照常；填错时按仅本会话',
-  recallScopeSession: '仅本会话',
-  recallScopeAll: '全部',
   toolsLabel: '向 Agent 暴露 dig 工具',
   toolsDescription: '允许模型调用关系图工具：检索、分析、社群，以及改名、修边、删除、合并等写工具',
   commandsLabel: '注册 /relation 指令',

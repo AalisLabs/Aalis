@@ -68,8 +68,7 @@
         "hooks",
         "lifecycle",
         "logger",
-        "memory",
-        "session-settings"
+        "memory"
       ],
       "optional": [
         "llm",
@@ -80,6 +79,7 @@
         "commands",
         "platform",
         "host-config",
+        "session-settings",
         "session-manager",
         "authority",
         "i18n"

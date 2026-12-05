@@ -4,7 +4,7 @@
  * 状态三段：
  * - **卸载插件**：服务、提取、注入、工具全部无；不读不写。
  * - **extractionEnabled = false**：服务/查询/注入仍在，只是不再产生新关系（保留历史读取）。
- * - **agentInjection = false**：仍抽取/仍可查询/Agent 工具仍可手动调用，只是不自动注入 system。
+ * - **agentInjection = false**（按会话设）：那个会话里仍抽取/仍可查询/Agent 工具仍可手动调用，只是不自动注入 system。
  * - **toolsEnabled = false**：不向 Agent 暴露 dig 工具。
  *
  * 触发：每个会话每满 triggerEveryNMessages 条真人入站提取一次，窗口是上一批之后到这一批为止的全部对话，
@@ -27,7 +27,7 @@ import { llm } from '@aalis/api-llm';
 import { memory } from '@aalis/api-memory';
 import { persona } from '@aalis/api-persona';
 import { platform } from '@aalis/api-platform';
-import { originChatOf, roomClass, sessionManager } from '@aalis/api-session-manager';
+import { originChatOf, roomClass, sessionManager, takeFrom } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
 import { tools } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
@@ -214,12 +214,14 @@ const configSchema = defineConfig({
     default: 0.3,
   },
   // ────── Middleware 注入侧 ──────
+  // 按会话字段：坏值原样交来，按关着处理
   agentInjection: {
     type: 'boolean',
     onInvalid: 'error',
     label: t('injectionLabel'),
     description: t('injectionDescription'),
     default: true,
+    session: { prominence: 'advanced' },
   },
   injectionMaxDepth: {
     type: 'number',
@@ -273,19 +275,6 @@ const configSchema = defineConfig({
     label: t('groupOnlyLabel'),
     description: t('groupOnlyDescription'),
     default: false,
-  },
-  // 按会话字段：坏值原样交来，按仅本会话处理
-  recallScope: {
-    type: 'select',
-    label: t('recallScopeLabel'),
-    description: t('recallScopeDescription'),
-    default: 'all',
-    onInvalid: 'error',
-    options: [
-      { label: t('recallScopeSession'), value: 'session' },
-      { label: t('recallScopeAll'), value: 'all' },
-    ],
-    session: { prominence: 'advanced' },
   },
 
   // ────── Agent 工具侧 ──────
@@ -459,74 +448,74 @@ function start(caps: Caps): void {
     caps.lifecycle.use.onDispose(() => extractor.settled(), '等在途的关系图提取');
   }
 
-  // ─── 注入、工具与 /relation 指令 ─── 各受 agentInjection、toolsEnabled、commandsEnabled 控制；三者都关着时不登记关系图范围
-  if (cfg.agentInjection || cfg.toolsEnabled || cfg.commandsEnabled) {
-    // 关系图范围：注入、工具与指令的会话作用域都不超过它。每次现读，改了下一轮即生效；不是「全部」的（含写坏了的）一律按仅本会话
-    const fields = caps.sessionFields.use.fields(configSchema, caps);
-    const sessionOnly = (sessionId: string | undefined, platform: string | undefined) =>
-      fields.get(sessionId, { platform }).recallScope !== 'all';
+  // ─── 注入、工具与 /relation 指令 ─── 注入按这一轮的会话读 agentInjection，工具与指令各受 toolsEnabled、commandsEnabled 控制
+  // 注入的开关每轮现读，改了下一轮即生效；坏值按关着
+  const fields = caps.sessionFields.use.fields(configSchema, caps);
+  const injects = (sessionId: string, platform: string | undefined) =>
+    fields.get(sessionId, { platform }).agentInjection === true;
+  // 仅群聊按会话记下的多方标记判（子会话取根会话的）；会话管理不在、会话不在表里或没有聊天窗口时判不出，按否
+  const multiParty = (sessionId: string | undefined) =>
+    sessionId !== undefined && originChatOf(sessionId, caps.sessionManager)?.multiParty === true;
+  // 注入是自动发生的取法：一个会话里记下的东西只取在取用范围内的，不看主人，与跨会话历史、向量记忆的被动注入同一判法；
+  // 会话管理不在时只取得到本会话的
+  const takesFrom = (sessionId: string, sourceSessionId: string) => {
+    const take = takeFrom(caps.sessionManager, sessionId, sourceSessionId);
+    return take.ok && take.inRange;
+  };
+  registerRelationContribution({ contributions: caps.contributions, injects, takesFrom, multiParty }, service, {
+    maxDepth: cfg.injectionMaxDepth,
+    maxBreadth: cfg.injectionMaxBreadth,
+    maxEvents: cfg.maxInjectedEvents,
+    maxRelations: cfg.maxInjectedRelations,
+    maxParticipantsPerEvent: cfg.maxParticipantsPerEvent,
+    maxCooccurrencePartners: cfg.maxCooccurrencePartners,
+    maxGlobalHotEvents: cfg.maxGlobalHotEvents,
+    maxGlobalHotEntities: cfg.maxGlobalHotEntities,
+    groupOnly: cfg.groupOnly,
+  });
 
-    if (cfg.agentInjection) {
-      // 仅群聊按会话记下的多方标记判（子会话取根会话的）；会话管理不在、会话不在表里或没有聊天窗口时判不出，按否
-      const multiParty = (sessionId: string | undefined) =>
-        sessionId !== undefined && originChatOf(sessionId, caps.sessionManager)?.multiParty === true;
-      registerRelationContribution({ contributions: caps.contributions, sessionOnly, multiParty }, service, {
-        maxDepth: cfg.injectionMaxDepth,
-        maxBreadth: cfg.injectionMaxBreadth,
-        maxEvents: cfg.maxInjectedEvents,
-        maxRelations: cfg.maxInjectedRelations,
-        maxParticipantsPerEvent: cfg.maxParticipantsPerEvent,
-        maxCooccurrencePartners: cfg.maxCooccurrencePartners,
-        maxGlobalHotEvents: cfg.maxGlobalHotEvents,
-        maxGlobalHotEntities: cfg.maxGlobalHotEntities,
-        groupOnly: cfg.groupOnly,
-      });
-    }
+  if (cfg.toolsEnabled) {
+    registerRelationTools({ tools: caps.tools.use, logger: caps.logger.use }, service, {
+      defaultMaxDepth: cfg.digToolDefaultMaxDepth,
+      defaultMaxBreadth: cfg.digToolDefaultMaxBreadth,
+      hardMaxDepth: cfg.digToolHardMaxDepth,
+      hardMaxBreadth: cfg.digToolHardMaxBreadth,
+      findPathDefaultMaxDepth: cfg.findPathDefaultMaxDepth,
+      findPathHardMaxDepth: cfg.findPathHardMaxDepth,
+      searchEventsDefaultLimit: cfg.searchEventsDefaultLimit,
+      searchEventsHardMaxLimit: cfg.searchEventsHardMaxLimit,
+      communityAlgorithm: eviction.communityAlgorithm,
+      debug,
+    });
+  }
 
-    if (cfg.toolsEnabled) {
-      registerRelationTools({ tools: caps.tools.use, logger: caps.logger.use, sessionOnly }, service, {
-        defaultMaxDepth: cfg.digToolDefaultMaxDepth,
-        defaultMaxBreadth: cfg.digToolDefaultMaxBreadth,
-        hardMaxDepth: cfg.digToolHardMaxDepth,
-        hardMaxBreadth: cfg.digToolHardMaxBreadth,
-        findPathDefaultMaxDepth: cfg.findPathDefaultMaxDepth,
-        findPathHardMaxDepth: cfg.findPathHardMaxDepth,
-        searchEventsDefaultLimit: cfg.searchEventsDefaultLimit,
-        searchEventsHardMaxLimit: cfg.searchEventsHardMaxLimit,
-        communityAlgorithm: eviction.communityAlgorithm,
-        debug,
-      });
-    }
-
-    if (cfg.commandsEnabled) {
-      const ref = cfg.consolidationModel;
-      const consolidateModel = ref?.provider && ref.model ? { provider: ref.provider, model: ref.model } : undefined;
-      registerRelationCommands(
-        {
-          commands: caps.commands.use,
-          platform: caps.platform,
-          llm: caps.llm,
-          i18n: caps.i18n,
-          logger: caps.logger.use,
-          sessionOnly,
-        },
-        service,
-        {
-          ...(consolidateModel
-            ? {
-                consolidateLLM: {
-                  modelRef: consolidateModel,
-                  disableThinking: cfg.consolidationDisableThinking,
-                },
-              }
-            : {}),
-          eviction,
-          consolidateAutoLink: cfg.consolidationAutoLink,
-          consolidateSkipLowScorePairs: cfg.consolidationSkipLowScorePairs,
-          consolidateLowScoreThreshold: cfg.consolidationLowScoreThreshold,
-        },
-      );
-    }
+  if (cfg.commandsEnabled) {
+    const ref = cfg.consolidationModel;
+    const consolidateModel = ref?.provider && ref.model ? { provider: ref.provider, model: ref.model } : undefined;
+    registerRelationCommands(
+      {
+        commands: caps.commands.use,
+        platform: caps.platform,
+        llm: caps.llm,
+        i18n: caps.i18n,
+        logger: caps.logger.use,
+      },
+      service,
+      {
+        ...(consolidateModel
+          ? {
+              consolidateLLM: {
+                modelRef: consolidateModel,
+                disableThinking: cfg.consolidationDisableThinking,
+              },
+            }
+          : {}),
+        eviction,
+        consolidateAutoLink: cfg.consolidationAutoLink,
+        consolidateSkipLowScorePairs: cfg.consolidationSkipLowScorePairs,
+        consolidateLowScoreThreshold: cfg.consolidationLowScoreThreshold,
+      },
+    );
   }
 
   // 关系图页与原始数据页
@@ -598,12 +587,15 @@ const uses = {
   commands: optional(commands),
   webui: optional(webuiServer),
   embedding: optional(embedding),
-  /** 「仅在群聊中注入」按会话记下的多方标记判，缺席时判不出、不注入；提取按房间类别跳过受众只有 owner 的会话，缺席时照常提取 */
+  /**
+   * 「仅在群聊中注入」按会话记下的多方标记判，缺席时判不出、不注入；注入按它的取用判定取各会话里记下的东西，缺席时只取本会话的；
+   * 提取按房间类别跳过受众只有 owner 的会话，缺席时照常提取
+   */
   sessionManager: optional(sessionManager),
   /** 判平台私聊的对端是不是 owner：这样的会话不提取；缺席时没有人是 owner */
   authority: optional(authority),
-  /** 按会话读关系图范围。必需：不在时按全局的范围召回，某个会话设的只召回本会话会被绕过 */
-  sessionFields,
+  /** 按会话读注入的开关；缺席时取插件配置里的值 */
+  sessionFields: optional(sessionFields),
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
   document: optional(ownHostConfig),
   /** /relation 长任务的立即回执按会话的语言渲染；缺席时按原文 */

@@ -79,7 +79,7 @@ export default defineLocale<Source>()({
   floorDescription: 'Decayed weight never drops below this fraction of the original weight. Default 0.3.',
   injectionLabel: 'Inject relation context for the agent',
   injectionDescription:
-    "Injects an overview of the current speaker's relation graph into the prompt, after the history and before the current message",
+    "Injects an overview of the current speaker's relation graph into the prompt, after the history and before the current message; the relation tools and /relation commands are not governed by this and are switched by “Expose the dig tools to the agent” and “Register the /relation commands”. Which sessions' events and relationships can be taken is set by session management's “Scope for taking from other sessions”",
   injectionDepthLabel: 'Injection: maximum BFS depth',
   injectionDepthDescription:
     '0 = the start node only; 1 = direct neighbors; 2 = other participants of the same events / friends of friends. Costs tokens; default 2',
@@ -92,17 +92,13 @@ export default defineLocale<Source>()({
   maxCooccurrenceLabel: 'Injection: co-occurrence partners shown',
   maxCooccurrenceDescription: 'Implicit two-hop links counted through shared events; 0 turns this section off',
   hotEventsLabel: 'Injection: global trending events',
-  hotEventsDescription: 'The most recently mentioned events in the whole graph, unrelated to the current user; 0 = off',
+  hotEventsDescription:
+    'The events most recently mentioned in the sessions that can be taken from, unrelated to the current user; 0 = off',
   hotEntitiesLabel: 'Injection: global trending entities',
   hotEntitiesDescription:
-    'The most recently mentioned entities in the whole graph, unrelated to the current user; 0 = off',
+    'The entities most recently mentioned in the sessions that can be taken from, unrelated to the current user; 0 = off',
   groupOnlyLabel: 'Inject in group chats only',
   groupOnlyDescription: 'Private chats rarely need relation graph context',
-  recallScopeLabel: 'Relation graph scope',
-  recallScopeDescription:
-    'Which sessions’ events the injection, the relation graph tools and the /relation viewing commands use. With this session only, only this session’s events are used while relationships between people stay; an invalid value counts as this session only',
-  recallScopeSession: 'This session only',
-  recallScopeAll: 'All',
   toolsLabel: 'Expose the dig tools to the agent',
   toolsDescription:
     'Lets the model call the relation graph tools: search, analysis, communities, plus write tools such as rename, fix edges, delete and merge',

@@ -577,6 +577,8 @@ const REMOVED: Array<[string, string]> = [
     '向量记忆自己的跨会话检索范围（四档）：改为按会话的开关 crossSessionRecall，别的会话的命中按取别的会话的规则判',
   ],
   ['跨会话检索模式', '向量记忆自己的跨会话检索范围（四档）：改为按会话的开关「跨会话召回」'],
+  ['recallScope', '关系图自己的按会话范围（本会话、全部）：注入改按证据的来源会话过取别的会话的规则'],
+  ['关系图范围', '关系图自己的按会话范围（本会话、全部）：注入改按证据的来源会话过取别的会话的规则'],
 
   ...['GraphDefinition', 'GraphData', 'GraphKind', 'ChartTone'].map((name): [string, string] => [
     name,

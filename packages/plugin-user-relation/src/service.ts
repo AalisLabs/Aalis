@@ -1714,17 +1714,15 @@ export class RelationService {
   /**
    * 寻找两个人之间的最短关系链。BFS，事件节点作为中间桥（A→事件→B 算 2 跳）。
    * - maxDepth：路径最大边数；超过返回 null。
-   * - sessionScope：只走这个会话作用域的事件（见 withinScope）；不传走全图。
    * - 返回 { nodes, edges } 节点列表按路径顺序排列；找不到返回 null。
    */
   async findPath(
     fromNodeId: string,
     toNodeId: string,
     maxDepth: number,
-    sessionScope?: string,
   ): Promise<{ nodes: Array<PersonNode | EventNode | EntityNode>; edges: RelationEdge[] } | null> {
     if (maxDepth < 1) return null;
-    const snapshot = withinScope(await this.store.loadAll(), sessionScope);
+    const snapshot = await this.store.loadAll();
     const personById = new Map(snapshot.persons.map(p => [p.id, p]));
     const eventById = new Map(snapshot.events.map(e => [e.id, e]));
     const entityById = new Map(snapshot.entities.map(e => [e.id, e]));
@@ -2186,7 +2184,6 @@ export class RelationService {
    * - nodeId：边的任一端等于该 id（用于"这条边和某节点相关"）
    * - fromId/toId：方向敏感（注意无向边的 from/to 由 LLM 提取时给定，未必符合直觉）
    * - days：仅返回 lastReinforcedAt 在 N 天内的；0/未传 → 不限
-   * - sessionScope：连着别的会话作用域的事件的边不列（见 withinScope）；未传 → 不限
    * - limit：返回上限（默认 50）
    * 按 lastReinforcedAt 降序。
    */
@@ -2198,10 +2195,9 @@ export class RelationService {
     fromId?: string;
     toId?: string;
     days?: number;
-    sessionScope?: string;
     limit?: number;
   }): Promise<RelationEdge[]> {
-    const snapshot = withinScope(await this.store.loadAll(), opts.sessionScope);
+    const snapshot = await this.store.loadAll();
     const cutoff = opts.days && opts.days > 0 ? Date.now() - opts.days * 86400_000 : 0;
     const kindSet = opts.kinds && opts.kinds.length > 0 ? new Set(opts.kinds) : undefined;
     const relSet = opts.relationTypes && opts.relationTypes.length > 0 ? new Set(opts.relationTypes) : undefined;

@@ -20,7 +20,6 @@ import schedulerPlugin from '../../packages/plugin-scheduler/src/index.js';
 import skillsPlugin from '../../packages/plugin-skills/src/index.js';
 import todoListPlugin from '../../packages/plugin-todo-list/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
-import userRelationPlugin from '../../packages/plugin-user-relation/src/index.js';
 import { provideAgent } from '../fixtures/agent.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
@@ -93,12 +92,6 @@ const cases: Array<[string, PluginDefinition, PluginDefinition, PluginDefinition
     memoryVectorPlugin,
     settings,
     [vectorDeps],
-  ],
-  [
-    '用户关系：会话设置不在时按全局的范围召回，某个会话设的只召回本会话被绕过',
-    userRelationPlugin,
-    settings,
-    [memoryInMemoryPlugin],
   ],
   ['工具：会话设置不在时按全局的工具分组，比某个会话设的宽', toolsPlugin, settings],
   [

@@ -4,7 +4,6 @@ import { App, provide } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import userRelation from '../../packages/plugin-user-relation/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
-import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -19,8 +18,6 @@ async function boot() {
   await registerHubs(app);
   await app.plugin(memoryInMemory);
   expect(app.plugins.getPlugin(memoryInMemory.name)?.state).toBe('active');
-  // 会话设置是 user-relation 的必需依赖：替身，各会话没有自己的值
-  await app.plugin(sessionValuesPlugin({}));
   const registry = makeToolRegistry(app.logger);
   app.bind({ provide }).provide.use(tools, registry);
   return { app, registry };
