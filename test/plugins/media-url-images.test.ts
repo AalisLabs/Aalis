@@ -6,6 +6,7 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import { storage } from '../../packages/api-storage/src/index.js';
 import { App, LogHub, provide, services } from '../../packages/core/src/index.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';
+import type { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
@@ -75,15 +76,18 @@ it('media 读不到字节的网址图不交给模型', async () => {
   expect(report.successCount).toBe(0);
   expect((msg as { _attachmentDescriptions?: string[] })._attachmentDescriptions?.[0]).toMatch(/获取或识别失败/);
   // 直通主模型：这张丢掉
-  const direct = svc as unknown as { transformModelImages(images: string[]): Promise<string[]> };
-  expect(await direct.transformModelImages([URL_IMAGE])).toEqual([]);
+  const direct = svc as unknown as MediaServiceImpl;
+  expect(await direct.transformModelImages([URL_IMAGE])).toEqual({
+    images: [],
+    failures: [{ reason: expect.stringContaining(URL_IMAGE), source: URL_IMAGE }],
+  });
   // 按网址识图：报失败
   await expect(svc.describeImage(URL_IMAGE, { noCache: true })).rejects.toThrow();
 
   expect(requests).toEqual([]);
   expect(fetched).not.toHaveBeenCalled();
-  // 到达识图与直通各告警一次；按网址识图的失败抛给调用方
-  expect(warns.filter(message => message.includes(URL_IMAGE))).toHaveLength(2);
+  // 到达识图告警一次；直通交回原因（由调用方写进正文、记 error）；按网址识图的失败抛给调用方
+  expect(warns.filter(message => message.includes(URL_IMAGE))).toHaveLength(1);
 });
 
 it('识别处理器取网址图时随调用方的中止信号停下，抛中止原因', async () => {

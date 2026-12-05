@@ -236,6 +236,14 @@ describe('analyze_image：按看图方式返回图片、文字或原因', () => 
     expect(calls).toHaveLength(0);
   });
 
+  it('passthrough + 主模型收不了的图片格式（BMP）：工具层返回原因，不交给主请求', async () => {
+    const bmp = Buffer.from([0x42, 0x4d, 0, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0]).toString('base64');
+    const { result, calls } = await withTool('main', true, `data:image/bmp;base64,${bmp}`);
+    expect(JSON.parse(result.content).error).toMatch(/^图片交不出：格式是 BMP，主模型只收 PNG、JPEG、WebP 与 GIF$/);
+    expect(result.images).toBeUndefined();
+    expect(calls).toHaveLength(0);
+  });
+
   it('历史占位符里的引用是网址：按网址处理', async () => {
     download.next = null;
     const url = 'https://example.invalid/cat.png';

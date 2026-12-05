@@ -208,11 +208,13 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
               error: web ? '图片无法下载，或目标不是图片' : '目标不是图片（文件内容不是受支持的图片格式）',
             });
           }
-          const images = await svc.transformModelImages(
+          const { images, failures } = await svc.transformModelImages(
             [`data:${format.mime};base64,${Buffer.from(bytes).toString('base64')}`],
             callCtx.signal,
           );
-          if (images.length === 0) return JSON.stringify({ error: '图片无法读取或转换为可发送形态' });
+          if (images.length === 0) {
+            return JSON.stringify({ error: `图片交不出：${failures.map(failure => failure.reason).join('；')}` });
+          }
           // content 会落库、也会在后续回合被回看：措辞对未来也成立，并带上来源便于重新查看
           return {
             content: JSON.stringify({

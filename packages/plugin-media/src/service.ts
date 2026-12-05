@@ -984,52 +984,45 @@ export class MediaServiceImpl implements MediaService {
   }
 
   /**
-   * 原图交给主模型之前的形态变换（agent:llm:before 中间件内核 / analyze_image 直通分支）：动图抽帧为多张静图，静图规范化后交出。
-   * 要不要抽帧按来源的字节判（见 needsFrames），网址先下载下来判，静图按读到的字节转成 data URL 交出。
+   * 原图交给主模型之前的形态变换（agent:llm:before 中间件内核 / analyze_image 直通分支）：动图抽帧为多张静图，静图规范化后交出；
+   * 交不出的那一张不交，交回原因与来源（failures），由调用方写给主模型并记日志。要不要抽帧按来源的字节判（见 needsFrames），
+   * 网址先下载下来判，静图按读到的字节转成 data URL 交出。
    *
    * 必须过**形态规范化**：适配器给 attachment.data 的是落盘的存储地址（`attachments:/…`），而 provider 只认 data URI / http /
    * file:// / 绝对路径，原样交出会被当成 base64 送出去，触发 `illegal base64 data at input byte N`（实测 400、整轮回复失败）。已经是
-   * data URI 的逐字节原样返回；网址没取到图片的字节、交不出合法形态的那一张丢弃并 warn——网址不交给 provider 去取，交不出的留着
-   * 等于让整轮请求被 provider 拒收。规范化出的静图同样只交 PNG、JPEG、WebP 与 GIF、每张至多 20 MiB（见 modelImageRejection），
-   * 抽帧产物是本插件按 PNG 产出的，不过这道关。
+   * data URI 的逐字节原样返回；网址没取到图片的字节、交不出合法形态的不交——网址不交给 provider 去取，交不出的留着等于让整轮
+   * 请求被 provider 拒收。规范化出的静图只交 PNG、JPEG、WebP 与 GIF、每张至多 20 MiB（见 modelImageRejection）；动图只交抽出的
+   * 帧（本插件按 PNG 产出，不过这道关），抽不出帧的整张不交。
    *
    * signal（analyze_image 直通分支交这次调用的）与本插件这次激活的合起来（见 callSignal），交给读来源字节与抽帧：中止时
    * 抛中止原因，不等满 ffprobe、ffmpeg 的超时。
    */
-  async transformModelImages(images: string[], callerSignal?: AbortSignal): Promise<string[]> {
+  async transformModelImages(
+    images: string[],
+    callerSignal?: AbortSignal,
+  ): Promise<{ images: string[]; failures: Array<{ reason: string; source: string }> }> {
     const signal = this.callSignal(callerSignal);
-    const out: string[] = [];
-    /**
-     * 交给 provider 前的最后一道：非 data URI 的一律物化成 data URL，网址没取到图片的与物化失败的丢这一张；物化出的 data URL
-     * 再过 modelImageRejection，不能交的同样丢掉并写明原因与来源
-     */
-    const normalized = async (data: string, bytes: Uint8Array | null): Promise<void> => {
+    const out: Awaited<ReturnType<MediaServiceImpl['transformModelImages']>> = { images: [], failures: [] };
+    for (const source of images) {
+      const bytes = await readSourceBytes(source, signal);
+      if (bytes && needsFrames(bytes)) {
+        const frames = await this.framesOf(bytes, this.cfg.animatedImage.maxFrames, signal);
+        if (frames.length > 0) {
+          this.logger.info(`[passthrough] 动图抽帧 ${frames.length} 帧直通主模型`);
+          out.images.push(...frames);
+        } else out.failures.push({ reason: '动图抽不出帧（缺 ffmpeg 或解码不了），主模型只收静图', source });
+        continue;
+      }
       let url: string;
       try {
-        url = await imageToBase64DataUrl(staticImageSource(data, bytes));
+        url = await imageToBase64DataUrl(staticImageSource(source, bytes));
       } catch (err) {
-        this.logger.warn(`[passthrough] 图片无法规范化，本轮丢弃该图: ${(err as Error).message}`);
-        return;
+        out.failures.push({ reason: err instanceof Error ? err.message : String(err), source });
+        continue;
       }
       const rejection = modelImageRejection(url);
-      if (rejection) {
-        this.logger.warn(`[passthrough] 图片${rejection}，本轮丢弃该图: ${data.slice(0, 80)}`);
-        return;
-      }
-      out.push(url);
-    };
-
-    for (const data of images) {
-      const bytes = await readSourceBytes(data, signal);
-      // 抽不出帧的动图退回整图规范化，不丢图：已是 data URI 的原样交出，只有裸 ref 才会在规范化里失败被丢弃
-      const frames =
-        bytes && needsFrames(bytes) ? await this.framesOf(bytes, this.cfg.animatedImage.maxFrames, signal) : [];
-      if (frames.length > 0) {
-        this.logger.info(`[passthrough] 动图抽帧 ${frames.length} 帧直通主模型`);
-        out.push(...frames); // 抽帧产物已是 data URI
-      } else {
-        await normalized(data, bytes);
-      }
+      if (rejection) out.failures.push({ reason: rejection, source });
+      else out.images.push(url);
     }
     return out;
   }

@@ -100,6 +100,7 @@ export default defineLocale<Source>()({
   visionModelBlind:
     '{field} {model} is not registered with the model service as able to see images: mark it as able to see images there, or choose another model',
   unviewableNote: '[{count, plural, one {# image} other {# images}} attached, cannot be seen: {reason}]',
+  undeliverableNote: '[{count, plural, one {# image} other {# images}} could not be delivered: {reasons}]',
   unrecognizedBecause: 'Could not fetch or recognize ({reason}); content unknown',
   snapshotUnreadable:
     '{count, plural, one {# entry was} other {# entries were}} deleted from memory, but this run could not read the description snapshot, so the snapshot on disk was not rewritten and {count, plural, one {it} other {they}} will come back after a restart',

@@ -31,7 +31,7 @@ import { storage as storageService } from '@aalis/api-storage';
 import { tools } from '@aalis/api-tools';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig, type SchemaField } from '@aalis/schema-config';
-import { type TextRef, textOf } from '@aalis/schema-i18n';
+import { type TextRef, textOf, toSource } from '@aalis/schema-i18n';
 import { clearDescriptionCache, closeDescriptionCache, DESCRIPTION_KINDS, loadDescriptionCache } from './cache.js';
 import { buildInputMiddleware } from './input-middleware.js';
 import { DEFAULT_AUDIO_PROMPT, DEFAULT_VISION_BATCH_PROMPT, DEFAULT_VISION_PROMPT } from './llm-adapter.js';
@@ -404,28 +404,42 @@ function run(caps: Caps): void {
   // 输入（agent 只给这一轮的输入挂图，历史消息不带图），每条都变换（插进来的输入各带各的图），
   // 不触碰前缀缓存；dryRun 估算轮跳过（抽帧昂贵且该轮不真正发请求）。
   // 工具交回的图挂在 tool 消息上（agent 只在主模型能看图时挂，下一次请求之前经过这里，之后由 agent 剥掉），
-  // 固定按原图变换：挂不挂 agent 已按主模型能不能看图定了，不看看图方式。
+  // 固定按原图变换：挂不挂 agent 已按主模型能不能看图定了，不看看图方式。交不出的图（网址没取到、格式或体积不收、动图抽不出帧）
+  // 在这条消息的正文后面另起一行写明几张、为什么，记一条 error。
   //
-  // WeakSet 标记「已处理过的消息」：本钩子在工具循环的每轮迭代与插进输入之后都会重跑（轮数默认不限）。取不到的网址图第一次
-  // 变换就被丢掉，标记防的是已经变换好的图每轮再解码、再编码一遍，以及抽帧失败退回的整张动图每轮再写临时文件、再试一遍
-  // 抽帧。每条消息只处理一次，成败皆不重来；消息对象随回合结束被回收，无生命周期管理。
-  const transformed = new WeakSet<object>();
+  // WeakSet 记变换过的 images 数组：本钩子在工具循环的每轮迭代与插进输入之后都会重跑（轮数默认不限），消息也可能被浅拷贝
+  // （带着同一个数组）。按数组认，变换过的不再解码、抽帧，交不出的原因也不再写一遍；同一条消息换上新的图照样变换。成败都不
+  // 重来；数组随回合结束被回收，无生命周期管理。
+  const transformed = new WeakSet<string[]>();
   caps.hooks.use.middleware('agent:llm:before', async (data, next) => {
     // 不交原图的也要进来清空：agent 放入 message.images 的附件引用不清掉会一路畅通到 provider，
     // 被当成 base64 送出去，整轮请求被拒（400 illegal base64 data）。
     if (!data.dryRun) {
       const delivers = svc.route(data.sessionId, data.platform, data.acceptsImages) === 'images';
       for (const m of data.messages) {
-        if ((m.role !== 'user' && m.role !== 'tool') || !m.images?.length || transformed.has(m)) continue;
-        transformed.add(m);
+        if ((m.role !== 'user' && m.role !== 'tool') || !m.images?.length || transformed.has(m.images)) continue;
         try {
-          m.images = m.role === 'tool' || delivers ? await svc.transformModelImages(m.images, data.signal) : [];
+          if (m.role === 'tool' || delivers) {
+            const { images, failures } = await svc.transformModelImages(m.images, data.signal);
+            m.images = images;
+            if (failures.length > 0) {
+              const reasons = failures.map(failure => failure.reason).join('；');
+              const note = toSource(t('undeliverableNote', { count: failures.length, reasons }));
+              m.content = m.content ? `${m.content}\n${note}` : note;
+              logger.error(
+                `这一轮有 ${failures.length} 张图交不出（session=${data.sessionId}）：${failures
+                  .map(failure => `${failure.reason}（${failure.source.slice(0, 80)}）`)
+                  .join('；')}`,
+              );
+            }
+          } else m.images = [];
         } catch (err) {
           // 抽帧与下载只在中止时抛出：本插件停用或重启时这条的图不再交出，这一轮照常往下，不因停用让整轮失败；
           // 这一轮被停下时照抛中止原因，这一轮按中止收尾
           if (!caps.lifecycle.use.signal.aborted) throw err;
           m.images = [];
         }
+        transformed.add(m.images);
       }
     }
     return next();

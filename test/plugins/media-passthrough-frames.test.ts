@@ -3,7 +3,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { processService } from '@aalis/api-process';
 import { storage } from '@aalis/api-storage';
-import { App, type Logger, provide } from '@aalis/core';
+import { App, type Logger, LogHub, provide } from '@aalis/core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
@@ -18,7 +18,8 @@ import { boundNetwork } from '../helpers/bound-network.js';
 
 // ════════════════════════════════════════════════════════════
 // 交给主模型之前的出口变换（transformModelImages + agent:llm:before 中间件）：这一轮按看图方式交原图时静图规范化交出，动图
-// 抽帧为多张静图 data URI；交识图模型的描述或看不了时一张不交给主模型（识别是识图模型的职责，结果已在正文文字里）
+// 抽帧为多张静图 data URI，抽不出帧的不交；交不出的交回原因，中间件写进这条消息的正文、记 error；交识图模型的描述或看不了时
+// 一张不交给主模型（识别是识图模型的职责，结果已在正文文字里）
 // 要不要抽帧按来源的字节判：视频容器，或多帧的 GIF、APNG、动态 WebP；单帧 GIF 按静图。扩展名、data URL 写的类型与
 // 适配器报的 mimeType 都不看。
 // ════════════════════════════════════════════════════════════
@@ -111,18 +112,18 @@ beforeEach(() => {
 describe('transformModelImages：原图交给主模型之前', () => {
   it('passthrough + 静图：原样，不抽帧', async () => {
     const svc = makeSvc();
-    expect(await svc.transformModelImages([STATIC_PNG])).toEqual([STATIC_PNG]);
+    expect(await svc.transformModelImages([STATIC_PNG])).toEqual({ images: [STATIC_PNG], failures: [] });
     expect(mocks.materializeBytes).not.toHaveBeenCalled();
   });
 
   it('passthrough + 存储地址的静图：按读到的字节转成 data URL 交出，类型取判定结果，不按扩展名猜', async () => {
     const svc = makeSvc();
-    expect(await svc.transformModelImages([JPEG_REF])).toEqual([dataUrl('image/jpeg', JPEG)]);
+    expect((await svc.transformModelImages([JPEG_REF])).images).toEqual([dataUrl('image/jpeg', JPEG)]);
   });
 
   it('passthrough + 单帧 GIF：按静图规范化交出，不抽帧', async () => {
     const svc = makeSvc();
-    expect(await svc.transformModelImages([SINGLE_GIF])).toEqual([SINGLE_GIF]);
+    expect((await svc.transformModelImages([SINGLE_GIF])).images).toEqual([SINGLE_GIF]);
     expect(mocks.getFrameCount).not.toHaveBeenCalled();
   });
 
@@ -132,7 +133,7 @@ describe('transformModelImages：原图交给主模型之前', () => {
     ['没有扩展名的存储地址里的两帧 GIF', NOEXT_REF],
   ])('passthrough + %s：抽帧替换，并清理临时文件', async (_label, source) => {
     const svc = makeSvc();
-    expect(await svc.transformModelImages([source])).toEqual(FRAMES);
+    expect((await svc.transformModelImages([source])).images).toEqual(FRAMES);
     expect(mocks.cleanup).toHaveBeenCalledTimes(1);
   });
 
@@ -144,15 +145,19 @@ describe('transformModelImages：原图交给主模型之前', () => {
     expect(indices).toHaveLength(5);
   });
 
-  it('临时文件写不出 / 抽不出帧：已是合法形态的整图原样退回（裸 ref 则丢弃，见 media-model-images）', async () => {
+  it('临时文件写不出 / 抽不出帧：动图整张不交，交回原因与来源', async () => {
     const svc = makeSvc();
+    const unframed = {
+      images: [],
+      failures: [{ reason: expect.stringContaining('动图抽不出帧'), source: ANIMATED_GIF }],
+    };
     mocks.materializeBytes.mockResolvedValueOnce(null);
-    expect(await svc.transformModelImages([ANIMATED_GIF])).toEqual([ANIMATED_GIF]);
+    expect(await svc.transformModelImages([ANIMATED_GIF])).toEqual(unframed);
     mocks.getFrameCount.mockResolvedValueOnce(0);
-    expect(await svc.transformModelImages([ANIMATED_GIF])).toEqual([ANIMATED_GIF]);
+    expect(await svc.transformModelImages([ANIMATED_GIF])).toEqual(unframed);
   });
 
-  it('passthrough：静图只交 PNG、JPEG、WebP 与 GIF，别的图片格式与认不出格式的丢掉并记 warn，写明格式与来源', async () => {
+  it('passthrough：静图只交 PNG、JPEG、WebP 与 GIF，别的图片格式与认不出格式的丢掉，交回格式与来源', async () => {
     const svc = makeSvc();
     const webp = dataUrl('image/webp', bytes('RIFF', le32(4), 'WEBP'));
     const bmp = dataUrl('image/bmp', bytes('BM', le32(0), le32(0), le32(54), le32(40)));
@@ -170,17 +175,17 @@ describe('transformModelImages：原图交给主模型之前', () => {
       SINGLE_GIF,
       svgAsPng,
     ]);
-    expect(out).toEqual([STATIC_PNG, dataUrl('image/jpeg', JPEG), webp, SINGLE_GIF]);
-    const warned = warn.mock.calls.map(([message]) => String(message));
-    expect(warned).toHaveLength(4);
-    expect(warned[0]).toContain('BMP');
-    expect(warned[0]).toContain(bmp.slice(0, 40));
-    expect(warned[1]).toContain('AVIF');
-    expect(warned[2]).toContain('认不出格式');
-    expect(warned[3]).toContain('认不出格式');
+    expect(out.images).toEqual([STATIC_PNG, dataUrl('image/jpeg', JPEG), webp, SINGLE_GIF]);
+    expect(out.failures).toEqual([
+      { reason: expect.stringContaining('BMP'), source: bmp },
+      { reason: expect.stringContaining('AVIF'), source: avif },
+      { reason: expect.stringContaining('认不出格式'), source: svg },
+      { reason: expect.stringContaining('认不出格式'), source: svgAsPng },
+    ]);
+    expect(warn).not.toHaveBeenCalled();
   });
 
-  it('passthrough：每张图解码后至多 20 MiB，超过的丢掉并记 warn；data URL 与存储地址读出的图一样限', async () => {
+  it('passthrough：每张图解码后至多 20 MiB，超过的丢掉，交回原因；data URL 与存储地址读出的图一样限', async () => {
     const svc = makeSvc();
     const limit = 20 * 1024 * 1024;
     const jpegOf = (size: number) => {
@@ -204,14 +209,14 @@ describe('transformModelImages：原图交给主模型之前', () => {
     });
     const out = await svc.transformModelImages([atLimit, overLimit, bigRef]);
     // 只比长度与是否同一串：直接比几十 MB 的串，断言失败时报不回结果
-    expect(out.map(url => url.length)).toEqual([atLimit.length]);
-    expect(out[0] === atLimit).toBe(true);
-    const warned = warn.mock.calls.map(([message]) => String(message));
-    expect(warned).toHaveLength(2);
-    expect(warned[0]).toContain(String(limit + 1));
-    expect(warned[0]).toContain(overLimit.slice(0, 40));
-    expect(warned[1]).toContain(String(limit + 1));
-    expect(warned[1]).toContain(bigRef);
+    expect(out.images.map(url => url.length)).toEqual([atLimit.length]);
+    expect(out.images[0] === atLimit).toBe(true);
+    expect(out.failures.map(f => f.reason)).toEqual([
+      expect.stringContaining(String(limit + 1)),
+      expect.stringContaining(String(limit + 1)),
+    ]);
+    expect(out.failures[0].source === overLimit).toBe(true);
+    expect(out.failures[1].source).toBe(bigRef);
   });
 
   it('passthrough：合规的 data URL 再过一遍原样交出（看图工具直通交出的图，在交给主模型之前的中间件里还会过一遍）', async () => {
@@ -223,16 +228,15 @@ describe('transformModelImages：原图交给主模型之前', () => {
       SINGLE_GIF,
     ];
     const once = await svc.transformModelImages(compliant);
-    expect(once).toEqual(compliant);
-    expect(await svc.transformModelImages(once)).toEqual(compliant);
-    expect(warn).not.toHaveBeenCalled();
+    expect(once).toEqual({ images: compliant, failures: [] });
+    expect(await svc.transformModelImages(once.images)).toEqual({ images: compliant, failures: [] });
   });
 
   it('混合列表保持顺序：静图不动、动图原位展开', async () => {
     const svc = makeSvc();
     mocks.extractFrames.mockResolvedValue(FRAMES.slice(0, 2));
     const out = await svc.transformModelImages([STATIC_PNG, ANIMATED_GIF, SINGLE_GIF]);
-    expect(out).toEqual([STATIC_PNG, ...FRAMES.slice(0, 2), SINGLE_GIF]);
+    expect(out.images).toEqual([STATIC_PNG, ...FRAMES.slice(0, 2), SINGLE_GIF]);
   });
 });
 
@@ -259,7 +263,7 @@ describe('网址来源：先下载下来判，只下一次', () => {
     const svc = makeSvc();
     requests.length = 0;
     const out = await svc.transformModelImages([`${origin}/still`, `${origin}/anim`]);
-    expect(out).toEqual([STATIC_PNG, ...FRAMES]);
+    expect(out.images).toEqual([STATIC_PNG, ...FRAMES]);
     expect(requests, '每张只下一次').toEqual(['/still', '/anim']);
   });
 
@@ -385,9 +389,19 @@ describe('describeImage 按字节判动图', () => {
 });
 
 describe('agent:llm:before 中间件接线', () => {
+  /** media 记的 error */
+  const errors: string[] = [];
+  beforeEach(() => {
+    errors.length = 0;
+  });
+
   /** 装一份真 media：process / storage 是它的 required 依赖，不放桩它停在 pending、中间件不挂 */
   async function bootMedia(visionMode: string, capabilities = ['chat']) {
-    const app = new App({ logLevel: 'error' });
+    const hub = new LogHub();
+    hub.onEntry(entry => {
+      if (entry.level === 'error') errors.push(entry.message);
+    });
+    const app = new App({ logLevel: 'error', logHub: hub });
     await registerHubs(app);
     const host = app.bind({ provide, hooks });
     host.provide.use(processService, {} as never);
@@ -453,10 +467,40 @@ describe('agent:llm:before 中间件接线', () => {
     expect(data.messages[2].images).toEqual([]);
   });
 
-  it('工具循环重跑钩子：每条消息只处理一次（成功不重做，失败不重试）', async () => {
+  it('交不出的图：这条消息（user 与 tool 一样）的正文后面另起一行写明几张、为什么，记一条 error；交得出的照交', async () => {
+    const { app, host } = await bootMedia('main');
+    mocks.materializeBytes.mockResolvedValue(null);
+    const bmp = dataUrl('image/bmp', bytes('BM', le32(0), le32(0), le32(54), le32(40)));
+    const data = {
+      messages: [
+        { role: 'user' as const, content: '看看', images: [STATIC_PNG, ANIMATED_GIF, bmp] },
+        { role: 'tool' as const, content: '{"ok":true}', toolCallId: 'c1', images: [bmp] },
+        { role: 'user' as const, content: '', images: [bmp] },
+      ],
+      tools: [],
+      sessionId: 's',
+      acceptsImages: true,
+      dryRun: false,
+    };
+    await host.hooks.use.run('agent:llm:before', data as never);
+    expect(data.messages[0].images).toEqual([STATIC_PNG]);
+    expect(data.messages[0].content).toMatch(/^看看\n\[2 张图交不出：动图抽不出帧[^；]*；格式是 BMP[^\]]*\]$/);
+    expect(data.messages[1].images).toEqual([]);
+    expect(data.messages[1].content).toMatch(/^\{"ok":true\}\n\[1 张图交不出：格式是 BMP/);
+    // 只有图、没写字的：正文就是这一行
+    expect(data.messages[2].content).toBe('[1 张图交不出：格式是 BMP，主模型只收 PNG、JPEG、WebP 与 GIF]');
+    expect(errors).toEqual([
+      expect.stringContaining('session=s'),
+      expect.stringContaining(bmp.slice(0, 40)),
+      expect.stringContaining(bmp.slice(0, 40)),
+    ]);
+    await app.stop();
+  });
+
+  it('工具循环重跑钩子：同一份 images 只变换一次（成功不重做，失败不重试、原因不重复写）', async () => {
     const { app, host } = await bootMedia('main');
 
-    // 失败形态：临时文件写不出 → 原图放回 images（仍是动图）
+    // 失败形态：临时文件写不出 → 这张不交
     mocks.materializeBytes.mockResolvedValue(null);
     const data = {
       messages: [{ role: 'user' as const, content: '当前', images: [ANIMATED_GIF] }],
@@ -466,11 +510,34 @@ describe('agent:llm:before 中间件接线', () => {
       dryRun: false,
     };
     await host.hooks.use.run('agent:llm:before', data as never);
-    expect(data.messages[0].images).toEqual([ANIMATED_GIF]); // 失败原样退回
-    // 工具循环第二、三轮重跑同一钩子：不得再次尝试抽帧（负缓存生效）
+    expect(data.messages[0].images).toEqual([]);
+    // 工具循环第二、三轮重跑同一钩子：不得再次尝试抽帧，正文里的原因只有一行
     await host.hooks.use.run('agent:llm:before', data as never);
     await host.hooks.use.run('agent:llm:before', data as never);
     expect(mocks.materializeBytes).toHaveBeenCalledTimes(1);
+    expect(data.messages[0].content.match(/交不出/g)).toHaveLength(1);
+    await app.stop();
+  });
+
+  it('按 images 数组认变换过的：浅拷贝的消息带着变换过的图不再变换；同一条消息换上新的图照样变换', async () => {
+    const { app, host } = await bootMedia('main');
+    const message = { role: 'user' as const, content: '当前', images: [ANIMATED_GIF] };
+    const data = { messages: [message], tools: [], sessionId: 's', acceptsImages: true, dryRun: false };
+    await host.hooks.use.run('agent:llm:before', data as never);
+    expect(message.images).toEqual(FRAMES);
+    // 变换过的那一份原样留着（再变换会换成一个新数组）
+    const delivered = message.images;
+    await host.hooks.use.run('agent:llm:before', data as never);
+    expect(message.images).toBe(delivered);
+    data.messages = [{ ...message }];
+    await host.hooks.use.run('agent:llm:before', data as never);
+    expect(data.messages[0].images).toBe(delivered);
+    expect(mocks.extractFrames).toHaveBeenCalledTimes(1);
+    message.images = [ANIMATED_GIF];
+    data.messages = [message];
+    await host.hooks.use.run('agent:llm:before', data as never);
+    expect(mocks.extractFrames).toHaveBeenCalledTimes(2);
+    expect(message.images).toEqual(FRAMES);
     await app.stop();
   });
 

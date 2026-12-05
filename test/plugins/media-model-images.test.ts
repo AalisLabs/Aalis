@@ -48,18 +48,20 @@ function svcWith(): MediaServiceImpl {
 describe('transformModelImages：附件引用不得流向 provider', () => {
   it('已是 data URI 的原样交出（不重复编码）', async () => {
     const out = await svcWith().transformModelImages([DATA_URI]);
-    expect(out).toEqual([DATA_URI]);
+    expect(out.images).toEqual([DATA_URI]);
   });
 
   it('物化不了的附件引用被丢弃，而不是原样外泄', async () => {
     // 无 media 运行时（storage 未注入）→ 规范化必然失败，此时正确行为是丢图，
     // 而不是把附件引用传给 provider 让整轮请求 400。
-    expect(await svcWith().transformModelImages([REF])).toEqual([]);
+    expect(await svcWith().transformModelImages([REF])).toEqual({
+      images: [],
+      failures: [{ reason: expect.any(String), source: REF }],
+    });
   });
 
-  it('可用 storage：动图抽帧失败时附件引用仍被物化成 data URL（修复的正向路径）', async () => {
+  it('可用 storage：附件引用被物化成 data URL（修复的正向路径）', async () => {
     // 上面几条只证明「没外泄」，空数组也算通过；这条才守住「确实变成了合法形态」。
-    // 这里没有 process 运行时，动图抽帧的物化必然失败 → 退回整图规范化。
     const gif = Buffer.from('GIF89a-fake-bytes');
     setMediaRuntime({
       proc: {} as never,
@@ -70,16 +72,16 @@ describe('transformModelImages：附件引用不得流向 provider', () => {
       } as never,
       network: {} as never,
     });
-    const out = await svcWith().transformModelImages([REF]);
-    expect(out).toHaveLength(1);
-    expect(out[0].startsWith('data:image/gif;base64,')).toBe(true);
-    expect(out[0]).toContain(gif.toString('base64'));
+    const { images } = await svcWith().transformModelImages([REF]);
+    expect(images).toHaveLength(1);
+    expect(images[0].startsWith('data:image/gif;base64,')).toBe(true);
+    expect(images[0]).toContain(gif.toString('base64'));
   });
 
   it('多张混合：data URI 保留、附件引用不外泄', async () => {
-    const out = await svcWith().transformModelImages([DATA_URI, REF, DATA_URI]);
-    expect(out.filter(s => s === DATA_URI)).toHaveLength(2);
-    expect(out).not.toContain(REF);
+    const { images } = await svcWith().transformModelImages([DATA_URI, REF, DATA_URI]);
+    expect(images.filter(s => s === DATA_URI)).toHaveLength(2);
+    expect(images).not.toContain(REF);
   });
 });
 
