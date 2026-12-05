@@ -37,7 +37,7 @@ import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { formatLogLine } from '../../packages/schema-log/src/index.js';
-import { hostedApp } from '../fixtures/app.js';
+import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { provideHostLogs } from '../fixtures/host-logs.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
@@ -417,11 +417,15 @@ describe('管理面 REST 的回应与契约', () => {
     });
 
     const port = await freePort();
-    // zz-gone 是没装的插件留下的段，zz-orphan 是没人引用的密钥：两条删除路由各删一个
-    ({ app } = hostedApp(
-      { plugins: { [PROBE]: { level: 1 }, 'zz-gone': {} } },
+    // zz-gone 是没装的插件留下的段，zz-orphan 是没人引用的密钥：两条删除路由各删一个。WebUI 按配置文档登记（改成固定口令写
+    // 它的段）：口令是 persist 模式，存着的就是 TOKEN
+    write(join(home, 'state', 'webui', 'token'), TOKEN);
+    const webui = { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'persist', marketplaceRegistry: SEARCH };
+    const hosted = hostedApp(
+      { plugins: { [PROBE]: { level: 1 }, 'zz-gone': {}, [webuiServerPlugin.name]: webui } },
       { logger, provider: { save() {} }, secrets: { values: { 'zz-orphan': 'o' }, provider: { save() {} } } },
-    ));
+    );
+    ({ app } = hosted);
     provideEvents(app);
     provideHostPaths(app, home);
     provideHostLogs(app, { file: join(home, 'logs', 'latest.log') });
@@ -434,28 +438,24 @@ describe('管理面 REST 的回应与契约', () => {
     );
     registered = recordRegistrations();
     await registerNetwork(app);
-    await app.plugin(webuiServerPlugin, {
-      port,
-      host: '127.0.0.1',
-      autoOpen: false,
-      tokenMode: 'fixed',
-      fixedToken: TOKEN,
-      marketplaceRegistry: SEARCH,
-    });
+    await registerFromDoc(app, hosted.store, webuiServerPlugin);
     await pluginsSettled(app);
     await waitListening(port);
+    // 只比这一次激活登记的：最后改成固定口令时本插件按新配置重载，又登记一遍
+    registered = registered.slice();
 
     const base = `http://127.0.0.1:${port}`;
-    const send = (key: string, path: string, body?: unknown, cookie = true) =>
+    /** cookie 为真时带 COOKIE，是字符串时带它 */
+    const send = (key: string, path: string, body?: unknown, cookie: boolean | string = true) =>
       fetch(`${base}${path}`, {
         method: key.slice(0, key.indexOf(' ')),
         headers: {
-          ...(cookie ? { Cookie: COOKIE } : {}),
+          ...(cookie ? { Cookie: cookie === true ? COOKIE : cookie } : {}),
           ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
         },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
-    const ok = async (key: string, path: string, body?: unknown, cookie = true) => {
+    const ok = async (key: string, path: string, body?: unknown, cookie: boolean | string = true) => {
       const res = await send(key, path, body, cookie);
       const sample = { key, status: res.status, body: await res.json() };
       json.push(sample);
@@ -485,6 +485,7 @@ describe('管理面 REST 的回应与契约', () => {
     await ok('POST /api/auth/login', '/api/auth/login', { token: TOKEN }, false);
     await ok('GET /api/auth/status', '/api/auth/status');
     await ok('POST /api/auth/logout', '/api/auth/logout');
+    await ok('GET /api/auth/token', '/api/auth/token');
 
     // 读
     await ok('GET /api/plugins', '/api/plugins');
@@ -581,6 +582,9 @@ describe('管理面 REST 的回应与契约', () => {
     await fail('GET /api/platforms', '/api/platforms');
     connectionsThrow = false;
 
+    // 换新之后只认新口令：拿它改成固定的 TOKEN（按新配置重载本插件），放在最后
+    const { token: next } = await ok('POST /api/auth/token/regenerate', '/api/auth/token/regenerate');
+    await ok('POST /api/auth/token/fixed', '/api/auth/token/fixed', { token: TOKEN }, `aalis_webui_token=${next}`);
     await ok('POST /api/restart', '/api/restart');
   }, 60_000);
 

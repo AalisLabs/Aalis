@@ -84,7 +84,7 @@ export async function saveAfterApply(
 }
 
 /** 落盘失败的回执，口径见 {@link saveAfterApply}；applyPluginConfig 带回的 saveError 同样用它 */
-function reportSaveFailure(
+export function reportSaveFailure(
   res: express.Response<ErrorResponse>,
   err: unknown,
   reconcile: 'reload' | 'restart',

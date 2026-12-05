@@ -1,0 +1,316 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { hostConfig } from '../../packages/api-host-config/src/index.js';
+import { sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
+import { App, LogHub, provide } from '../../packages/core/src/index.js';
+import webuiServer from '../../packages/plugin-webui-server/src/index.js';
+import { hostedApp, registerFromDoc } from '../fixtures/app.js';
+import { provideHostPaths } from '../fixtures/host-paths.js';
+import { provideEvents } from '../fixtures/hubs.js';
+import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
+import { registerNetwork } from '../fixtures/network.js';
+
+// ════════════════════════════════════════════════════════════
+// 登录口令的查看、换新与改成固定。看要登录，交回口令与口令模式。换新：ephemeral 与 persist 模式当场换成新的随机口令，persist
+// 的存进 token 文件；fixed 模式的口令在配置里，换新回 409。改成固定：至少 32 个字符，写进本实例的配置（tokenMode 为 fixed、
+// fixedToken 为它），本插件按新配置重载。换了之后旧口令立即失效（cookie 与一键登录都不认），开着的连接全部断开、要用新口令
+// 重新登录；access.txt 与运行文件写的是新口令。监听一律在本机回环、端口 0，数据目录是新建的临时目录。
+// ════════════════════════════════════════════════════════════
+
+/** Node 自带的 WebSocket（undici）接受 headers，DOM 类型里没有这个重载 */
+type NodeWebSocketCtor = new (url: string, init: { headers: Record<string, string> }) => WebSocket;
+
+const FIXED = 'zz-fixed-token-placeholder-0000000000';
+/** 正好 32 个字符：固定口令的下限 */
+const NEW_FIXED = 'zz-new-fixed-token-placeholder-1';
+const COOKIE = 'aalis_webui_token';
+const WAIT = { timeout: 3000, interval: 20 };
+
+const apps: App[] = [];
+const homes: string[] = [];
+const sockets: WebSocket[] = [];
+afterEach(async () => {
+  vi.restoreAllMocks();
+  for (const ws of sockets.splice(0)) ws.close();
+  for (const app of apps.splice(0)) await app.stop();
+  for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
+});
+
+/**
+ * 起 webui-server 与它要的最少几样（host-paths、事件、内存 storage、什么都不做的会话服务、网络）。给了 doc 时经宿主的配置
+ * 文档登记（改成固定要写配置），doc.save 是文档的落盘；paths 为假时不给 host-paths（没有运行文件，地址从 access.txt 取）。
+ * 不给 doc 时 warns 收告警
+ */
+async function start(config: Record<string, unknown>, doc?: { save?: () => void }, withPaths = true) {
+  const settings = { port: 0, host: '127.0.0.1', autoOpen: false, ...config };
+  const hub = new LogHub();
+  const warns: string[] = [];
+  hub.onEntry(entry => {
+    if (entry.level === 'warn') warns.push(entry.message);
+  });
+  const hosted = doc
+    ? hostedApp({ plugins: { [webuiServer.name]: settings } }, { provider: doc })
+    : { app: new App({ logLevel: 'warn', logHub: hub }), store: undefined };
+  const { app } = hosted;
+  apps.push(app);
+  const home = mkdtempSync(join(tmpdir(), 'aalis-token-manage-'));
+  homes.push(home);
+  const paths = withPaths ? provideHostPaths(app, home) : undefined;
+  provideEvents(app);
+  const files: MemoryFiles = new Map();
+  const stored = memoryStorage(files);
+  const bound = app.bind({ provide });
+  bound.provide.use(storage, stored);
+  bound.provide.use(sessionProtocol, {
+    connect: () => ({ receive: async () => {}, close() {} }),
+    resolveFile: () => undefined,
+  });
+  await registerNetwork(app);
+  if (hosted.store) await registerFromDoc(app, hosted.store, webuiServer);
+  else await app.plugin(webuiServer, settings);
+  const run = () =>
+    JSON.parse(readFileSync(join(paths?.run ?? '', 'webui.json'), 'utf-8')) as { url: string; cookie: string };
+  const access = (line: string) =>
+    new RegExp(`^${line}: (.+)$`, 'm').exec(String(files.get('data:/webui/access.txt')))?.[1];
+  const accessToken = () => access('Token');
+  await vi.waitFor(() => expect(accessToken()).toBeDefined(), WAIT);
+  const token = accessToken() as string;
+  const url = paths ? (await vi.waitFor(run, WAIT)).url : (access('URL') as string);
+  return { app, url, files, stored, run, accessToken, token, warns };
+}
+
+/** 让 stored.writeFile 的第一次调用停住，交回放行的函数与「停住了没有」 */
+function holdFirstWrite(stored: ReturnType<typeof memoryStorage>) {
+  const write = stored.writeFile;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  let holding = false;
+  stored.writeFile = async (...args) => {
+    if (!holding) {
+      holding = true;
+      await held;
+    }
+    return write(...args);
+  };
+  return { release, holding: () => holding };
+}
+
+/** 带 cookie 发一个请求，交回状态码与回应 */
+async function call(url: string, path: string, token: string, init: { method?: string; body?: unknown } = {}) {
+  const response = await fetch(new URL(path, url), {
+    method: init.method ?? 'GET',
+    headers: { Cookie: `${COOKIE}=${token}`, 'Content-Type': 'application/json' },
+    ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+  });
+  return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+}
+
+/** 这个口令当 cookie 用认不认 */
+const authed = async (url: string, token: string) => (await call(url, 'api/auth/status', token)).body.authed === true;
+
+/** 带着这个口令连 /session，交回等它被关掉的函数 */
+async function openSession(url: string, token: string): Promise<() => Promise<void>> {
+  const target = new URL('session', url);
+  target.protocol = 'ws:';
+  const ws = new (WebSocket as unknown as NodeWebSocketCtor)(target.href, {
+    headers: { cookie: `${COOKIE}=${token}` },
+  });
+  sockets.push(ws);
+  let closed = false;
+  ws.addEventListener('close', () => {
+    closed = true;
+  });
+  await new Promise<void>((resolve, reject) => {
+    ws.onopen = () => resolve();
+    ws.onerror = () => reject(new Error(`连不上 ${target.href}`));
+  });
+  return () => vi.waitFor(() => expect(closed, '连接被关掉').toBe(true), WAIT);
+}
+
+describe('看口令', () => {
+  it('要登录；登录了交回口令与口令模式', async () => {
+    const { url, token } = await start({ tokenMode: 'persist' });
+    expect((await call(url, 'api/auth/token', 'zz-wrong')).status).toBe(401);
+    expect(await call(url, 'api/auth/token', token)).toEqual({ status: 200, body: { token, mode: 'persist' } });
+  });
+});
+
+describe('换新', () => {
+  it('persist：换成新的随机口令并存进 token 文件；旧口令立即失效，开着的连接断开，回应时 access.txt 与运行文件已写成新口令', async () => {
+    const { url, files, run, accessToken, token } = await start({ tokenMode: 'persist' });
+    const closed = await openSession(url, token);
+    const { status, body } = await call(url, 'api/auth/token/regenerate', token, { method: 'POST' });
+    expect(status).toBe(200);
+    const next = body.token as string;
+    expect(body.mode).toBe('persist');
+    expect(next).toMatch(/^[0-9a-f]{48}$/);
+    expect(next).not.toBe(token);
+    expect(files.get('data:/webui/token')).toBe(next);
+    expect(accessToken()).toBe(next);
+    expect(run().cookie).toBe(`${COOKIE}=${next}`);
+    await closed();
+    expect(await authed(url, token)).toBe(false);
+    expect(await authed(url, next)).toBe(true);
+    expect((await fetch(new URL(`?token=${token}`, url), { redirect: 'manual' })).status).toBe(401);
+    await openSession(url, next);
+  });
+
+  it('ephemeral：当场换，不写 token 文件', async () => {
+    const { url, files, token } = await start({ tokenMode: 'ephemeral' });
+    const { body } = await call(url, 'api/auth/token/regenerate', token, { method: 'POST' });
+    expect(body.mode).toBe('ephemeral');
+    expect(await authed(url, body.token as string)).toBe(true);
+    expect(await authed(url, token)).toBe(false);
+    expect(files.has('data:/webui/token')).toBe(false);
+  });
+
+  it('宿主不给数据目录布局（没有运行文件）：照样换，不去写运行文件', async () => {
+    const { url, token, warns } = await start({ tokenMode: 'persist' }, undefined, false);
+    const { status, body } = await call(url, 'api/auth/token/regenerate', token, { method: 'POST' });
+    expect(status).toBe(200);
+    expect(await authed(url, body.token as string)).toBe(true);
+    expect(warns.filter(message => message.includes('运行文件'))).toEqual([]);
+  });
+
+  it('同时换两次：一次一个，后到的那次的口令是最后生效、存下的', async () => {
+    const { url, files, stored, token } = await start({ tokenMode: 'persist' });
+    const { release, holding } = holdFirstWrite(stored);
+    // 每次换新当场取一次 24 字节的随机数作新口令：数到两次就是后一次也到了
+    const draws = vi.spyOn(crypto, 'getRandomValues');
+    const drawn = () => draws.mock.calls.filter(([array]) => array?.byteLength === 24).length;
+    const first = call(url, 'api/auth/token/regenerate', token, { method: 'POST' });
+    await vi.waitFor(() => expect(holding()).toBe(true), WAIT);
+    const second = call(url, 'api/auth/token/regenerate', token, { method: 'POST' });
+    await vi.waitFor(() => expect(drawn()).toBe(2), WAIT);
+    release();
+    const [a, b] = await Promise.all([first, second]);
+    expect(files.get('data:/webui/token')).toBe(b.body.token);
+    expect(await authed(url, b.body.token as string)).toBe(true);
+    expect(await authed(url, a.body.token as string)).toBe(false);
+  });
+
+  it('换到一半停机：等这次换完才算关完', async () => {
+    const { app, url, files, stored, token } = await start({ tokenMode: 'persist' });
+    const { release, holding } = holdFirstWrite(stored);
+    const pending = call(url, 'api/auth/token/regenerate', token, { method: 'POST' });
+    await vi.waitFor(() => expect(holding()).toBe(true), WAIT);
+    let stopped = false;
+    const stopping = app.stop().then(() => {
+      stopped = true;
+    });
+    // 停机里别的几步一会儿就做完；等一会儿它仍没返回，是在等这次换口令
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(stopped).toBe(false);
+    release();
+    await stopping;
+    const { body } = await pending;
+    expect(files.get('data:/webui/token')).toBe(body.token);
+  });
+
+  it('fixed：口令在配置里，回 409，口令不变', async () => {
+    const { url } = await start({ tokenMode: 'fixed', fixedToken: FIXED });
+    const { status, body } = await call(url, 'api/auth/token/regenerate', FIXED, { method: 'POST' });
+    expect(status).toBe(409);
+    expect(body.error).toContain('固定口令');
+    expect(await authed(url, FIXED)).toBe(true);
+  });
+
+  it('配置是 fixed 而 fixedToken 为空：按 persist，换新存进 token 文件', async () => {
+    const { url, files, token } = await start({ tokenMode: 'fixed', fixedToken: '' });
+    expect((await call(url, 'api/auth/token', token)).body.mode).toBe('persist');
+    const { body } = await call(url, 'api/auth/token/regenerate', token, { method: 'POST' });
+    expect(body.mode).toBe('persist');
+    expect(files.get('data:/webui/token')).toBe(body.token);
+  });
+
+  it('persist 的 token 文件写不进去：回 500，口令不变', async () => {
+    const { url, files, stored, token } = await start({ tokenMode: 'persist' });
+    stored.writeFile = async () => {
+      throw new Error('磁盘满了');
+    };
+    const { status, body } = await call(url, 'api/auth/token/regenerate', token, { method: 'POST' });
+    expect(status).toBe(500);
+    expect(body.error).toContain('磁盘满了');
+    expect(await authed(url, token)).toBe(true);
+    // 没换成的那一次不挡后面的
+    stored.writeFile = memoryStorage(files).writeFile;
+    const again = await call(url, 'api/auth/token/regenerate', token, { method: 'POST' });
+    expect(again.status).toBe(200);
+    expect(files.get('data:/webui/token')).toBe(again.body.token);
+  });
+});
+
+describe('改成固定', () => {
+  it('少于 32 个字符的回 400，什么都不改', async () => {
+    const { url, token } = await start({ tokenMode: 'persist' }, {});
+    const { status, body } = await call(url, 'api/auth/token/fixed', token, {
+      method: 'POST',
+      body: { token: '  short  ' },
+    });
+    expect(status).toBe(400);
+    expect(body.error).toContain('32');
+    expect(await authed(url, token)).toBe(true);
+  });
+
+  it('宿主没有配置文档：回 503，口令不变', async () => {
+    const { url, token } = await start({ tokenMode: 'persist' });
+    const { status } = await call(url, 'api/auth/token/fixed', token, { method: 'POST', body: { token: NEW_FIXED } });
+    expect(status).toBe(503);
+    expect(await authed(url, token)).toBe(true);
+  });
+
+  it('按新配置重载了、配置文件没写成：回 500 并写明已生效，新口令照样能用', async () => {
+    const { url, run, token } = await start(
+      { tokenMode: 'persist' },
+      {
+        save() {
+          throw new Error('配置文件写不进去');
+        },
+      },
+    );
+    const { status, body } = await call(url, 'api/auth/token/fixed', token, {
+      method: 'POST',
+      body: { token: NEW_FIXED },
+    });
+    expect(status).toBe(500);
+    expect(body.applied).toBe(true);
+    expect(body.error).toContain('配置文件写不进去');
+    const next = await vi.waitFor(() => {
+      const info = run();
+      if (info.cookie !== `${COOKIE}=${NEW_FIXED}`) throw new Error('运行文件还是旧的');
+      return info.url;
+    }, WAIT);
+    expect(await authed(next, NEW_FIXED)).toBe(true);
+  });
+
+  it('写进本实例的配置（fixed 模式、fixedToken 为它，去掉两头的空白），按新配置重载：新口令能登录，旧的不能，开着的连接断开', async () => {
+    const { app, url, run, token } = await start({ tokenMode: 'persist' }, {});
+    const closed = await openSession(url, token);
+    const { status, body } = await call(url, 'api/auth/token/fixed', token, {
+      method: 'POST',
+      body: { token: ` ${NEW_FIXED} ` },
+    });
+    expect({ status, body }).toEqual({ status: 200, body: { token: NEW_FIXED, mode: 'fixed' } });
+    // 别的配置项照旧
+    expect(app.bind({ hostConfig }).hostConfig.use.getPluginConfig(webuiServer.name)).toMatchObject({
+      port: 0,
+      autoOpen: false,
+      tokenMode: 'fixed',
+      fixedToken: NEW_FIXED,
+    });
+    await closed();
+    // 端口配的是 0，重载之后重新挑：按运行文件里的新地址
+    const next = await vi.waitFor(() => {
+      const info = run();
+      if (info.cookie !== `${COOKIE}=${NEW_FIXED}`) throw new Error('运行文件还是旧的');
+      return info.url;
+    }, WAIT);
+    expect(await authed(next, NEW_FIXED)).toBe(true);
+    expect(await authed(next, token)).toBe(false);
+  });
+});

@@ -142,14 +142,16 @@ export interface AuthSystem {
   verifyWsClient(req: IncomingMessage): boolean;
   /** 解析调用者身份：单 token 模式 → `webui:console`（owner 级，单人语义）；未认证 → undefined。 */
   identify(req: Pick<IncomingMessage, 'headers'>): UserIdentity | undefined;
-  /** 带着就算已认证的 Cookie 请求头的值（`<cookie 名>=<token>`），写进运行文件给本机的客户端 */
+  /** 带着就算已认证的 Cookie 请求头的值（`<cookie 名>=<token>`），写进运行文件给本机的客户端；换了 token 跟着换 */
   readonly cookie: string;
+  /** 换 token：之后的请求与升级只认新的，带旧 cookie 的不再算已认证；已建立的连接由调用方断开 */
+  setToken(next: string): void;
 }
 
 /**
  * 创建单 token 认证系统（单 owner）。
  *
- * - token 由调用方给出，这次激活里不变（persist 模式在创建之前已从 storage 读回，见 index.ts 的 token 解析）
+ * - token 由调用方给出（persist 模式在创建之前已从 storage 读回，见 index.ts 的 token 解析），之后只经 setToken 换
  * - HttpOnly + SameSite=Strict cookie；`?token=` 一键登录；同源 POST /api/auth/login 提交
  * - 请求的主机名与来源已由网络服务在入站时核对（见 @aalis/api-network 的 serve）：DNS 重绑定的网页与跨源的改状态请求到不了
  *   这里，不进登录的比对与计数，带着 cookie 也不放行
@@ -162,12 +164,13 @@ export interface AuthSystem {
  *   登录互不顶掉
  */
 export function createAuthSystem(
-  token: string,
+  initial: string,
   localizer: Pick<Localizer, 'render' | 'languages'>,
   app: Pick<HostPaths, 'name' | 'displayName'>,
 ): AuthSystem {
   const tokenCookie = `${app.name}_webui_token`;
-  const cookieMaxAge = 30 * 24 * 3600; // 30d；进程重启 token 轮换后无效
+  const cookieMaxAge = 30 * 24 * 3600; // 30d；token 换了之后无效
+  let token = initial;
 
   // 登录失败按来源地址计数。本机回环也计数：经同机反向代理来的请求全是回环地址，豁免回环等于不限速；
   // owner 自己输错满额也只等到窗口结束，已登录的页面不受影响。
@@ -304,7 +307,17 @@ export function createAuthSystem(
     return tokenAuthed(req);
   }
 
-  return { install, verifyWsClient, identify, cookie: `${tokenCookie}=${encodeURIComponent(token)}` };
+  return {
+    install,
+    verifyWsClient,
+    identify,
+    get cookie() {
+      return `${tokenCookie}=${encodeURIComponent(token)}`;
+    },
+    setToken(next) {
+      token = next;
+    },
+  };
 }
 
 /**

@@ -24,6 +24,9 @@ export default defineLocale<Source>()({
   registryDescription:
     'Base URL of the npm registry the plugin market searches. Not every mirror supports npm search; in mainland China use a mirror or proxy that does.',
   tokenTooShort: 'fixedToken needs at least {min} characters (currently {length})',
+  tokenPinned:
+    'The login token is a fixed token set in the config and cannot be replaced by a random one; set another fixed token instead',
+  tokenNotSaved: 'The new token could not be saved, so the token was not changed: {error}',
   accessTitle: '# {app} WebUI access credentials (generated)',
   accessGenerated: '# Generated at: {time}',
   accessMode: '# Token mode: {mode}',

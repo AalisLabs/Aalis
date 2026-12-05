@@ -1180,6 +1180,137 @@ describe('系统', () => {
     expect(await section().findByRole('group', { name: 'llm' })).toBeTruthy();
   });
 
+  describe('登录口令', () => {
+    /** 带加号：登录链接里要转义 */
+    const TOKEN = 'zz-token-old+placeholder';
+    const NEXT = 'zz-token-new-placeholder';
+    const FIXED = 'zz-fixed-token-placeholder-0000000000';
+    const block = async () => within(await section().findByRole('region', { name: '登录口令' }));
+
+    /**
+     * 口令的几条路由：换新与改成固定之后 GET 交回新的。fixed.error 在时改成固定回这个错误；hold 给出时换新与改成固定都等它
+     * 交回的落定才回
+     */
+    function tokenRest(mode = 'persist', fixed: { error?: string } = {}, hold?: () => Promise<void>) {
+      let current = { token: TOKEN, mode };
+      return systemRest({
+        '/api/auth/token': () => current,
+        '/api/auth/token/regenerate': async () => {
+          await hold?.();
+          current = { token: NEXT, mode };
+          return current;
+        },
+        '/api/auth/token/fixed': async (request: FakeRequest) => {
+          await hold?.();
+          if (fixed.error) return Response.json({ error: fixed.error }, { status: 400 });
+          current = { token: (request.body as { token: string }).token.trim(), mode: 'fixed' };
+          return current;
+        },
+        '/api/auth/login': { ok: true, identity: { platform: 'webui', userId: 'console' } },
+      });
+    }
+
+    it('口令默认遮着，点「显示口令」才显示；写明口令模式与它的意思；二维码是带口令的登录链接', async () => {
+      app = await renderApp('/settings/system', {}, tokenRest());
+      const token = await block();
+      expect(token.getByText('随机生成，存起来，重启沿用')).toBeTruthy();
+      expect(token.queryByText(TOKEN)).toBeNull();
+      fireEvent.click(token.getByRole('button', { name: '显示口令' }));
+      expect(token.getByText(TOKEN)).toBeTruthy();
+      fireEvent.click(token.getByRole('button', { name: '隐藏口令' }));
+      expect(token.queryByText(TOKEN)).toBeNull();
+
+      expect(token.queryByRole('img', { name: '登录二维码' })).toBeNull();
+      fireEvent.click(token.getByRole('button', { name: '登录二维码' }));
+      const qr = token.getByRole('img', { name: '登录二维码' });
+      expect(qr.querySelector('path')?.getAttribute('d')).toMatch(/^M/);
+      expect(token.getByText(`${location.origin}/?token=zz-token-old%2Bplaceholder`)).toBeTruthy();
+      // 深的模块落在浅的底上：深色主题里两种颜色对调
+      const figure = () => qr.closest('figure') as HTMLElement;
+      expect(figure().hasAttribute('data-swap')).toBe(true);
+      act(() => viewport.scheme(false));
+      expect(figure().hasAttribute('data-swap')).toBe(false);
+    });
+
+    it('回应不是预期的形状：写明原因', async () => {
+      app = await renderApp('/settings/system', {}, systemRest({ '/api/auth/token': { token: TOKEN, mode: 'zz' } }));
+      expect((await (await block()).findByRole('alert')).textContent).toContain('登录口令的回应不是预期的形状');
+    });
+
+    it('换新：确认之后换，拿新口令登录，显示的是新口令', async () => {
+      app = await renderApp('/settings/system', {}, tokenRest());
+      const token = await block();
+      fireEvent.click(token.getByRole('button', { name: '换新' }));
+      const dialog = screen.getByRole('dialog', { name: '换新登录口令？' });
+      expect(dialog.textContent).toContain('旧口令立即失效');
+      fireEvent.click(within(dialog).getByRole('button', { name: '换新' }));
+      await vi.waitFor(() =>
+        expect(calls('/api/auth/login', 'POST').map(call => call.body)).toEqual([{ token: NEXT }]),
+      );
+      expect(calls('/api/auth/token/regenerate', 'POST')).toHaveLength(1);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      fireEvent.click(token.getByRole('button', { name: '显示口令' }));
+      await vi.waitFor(() => expect(token.getByText(NEXT)).toBeTruthy());
+    });
+
+    it('改成固定：送去掉两头空白的口令，拿它登录；固定口令下没有「换新」，写明要换就再改一个固定口令', async () => {
+      app = await renderApp('/settings/system', {}, tokenRest());
+      const token = await block();
+      const submit = token.getByRole('button', { name: '改成固定口令' }) as HTMLButtonElement;
+      expect(submit.disabled, '没写时不能改').toBe(true);
+      fireEvent.change(token.getByLabelText('固定口令'), { target: { value: ` ${FIXED} ` } });
+      fireEvent.click(submit);
+      await vi.waitFor(() =>
+        expect(calls('/api/auth/login', 'POST').map(call => call.body)).toEqual([{ token: FIXED }]),
+      );
+      expect(calls('/api/auth/token/fixed', 'POST').map(call => call.body)).toEqual([{ token: FIXED }]);
+      await vi.waitFor(() => expect(token.getByText('配置里写定的固定口令')).toBeTruthy());
+      expect((token.getByLabelText('固定口令') as HTMLInputElement).value).toBe('');
+      expect(token.queryByRole('button', { name: '换新' })).toBeNull();
+      expect(token.getByText(/要换就再改一个固定口令/)).toBeTruthy();
+    });
+
+    it('换着的时候两个按钮都按不了', async () => {
+      let release = () => {};
+      const hold = () =>
+        new Promise<void>(resolve => {
+          release = resolve;
+        });
+      app = await renderApp('/settings/system', {}, tokenRest('persist', {}, hold));
+      const token = await block();
+      const button = (name: string) => token.getByRole('button', { name }) as HTMLButtonElement;
+      fireEvent.change(token.getByLabelText('固定口令'), { target: { value: FIXED } });
+      fireEvent.click(button('换新'));
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '换新' }));
+      await vi.waitFor(() => expect(calls('/api/auth/token/regenerate', 'POST')).toHaveLength(1));
+      expect([button('换新').disabled, button('改成固定口令').disabled]).toEqual([true, true]);
+      release();
+      await vi.waitFor(() => expect(button('换新').disabled).toBe(false));
+
+      fireEvent.change(token.getByLabelText('固定口令'), { target: { value: FIXED } });
+      fireEvent.click(button('改成固定口令'));
+      await vi.waitFor(() => expect(calls('/api/auth/token/fixed', 'POST')).toHaveLength(1));
+      expect([button('换新').disabled, button('改成固定口令').disabled]).toEqual([true, true]);
+      release();
+    });
+
+    it('改不成：写明原因，口令与输入都留着；再改成了原因就去掉', async () => {
+      const fixed = { error: 'fixedToken 至少要 32 个字符（现在 5 个）' as string | undefined };
+      app = await renderApp('/settings/system', {}, tokenRest('persist', fixed));
+      const token = await block();
+      fireEvent.change(token.getByLabelText('固定口令'), { target: { value: 'short' } });
+      fireEvent.click(token.getByRole('button', { name: '改成固定口令' }));
+      expect((await token.findByRole('alert')).textContent).toContain('至少要 32 个字符');
+      expect((token.getByLabelText('固定口令') as HTMLInputElement).value).toBe('short');
+      expect(calls('/api/auth/login', 'POST')).toEqual([]);
+      fixed.error = undefined;
+      fireEvent.change(token.getByLabelText('固定口令'), { target: { value: FIXED } });
+      fireEvent.click(token.getByRole('button', { name: '改成固定口令' }));
+      await vi.waitFor(() => expect(calls('/api/auth/login', 'POST')).toHaveLength(1));
+      expect(token.queryByRole('alert')).toBeNull();
+    });
+  });
+
   it('保存之后重取宿主配置失败：写「宿主配置没刷新成功」与原因，可以重试，重试成功后显示新值', async () => {
     let failGet = false;
     const rest = systemRest();

@@ -7,10 +7,11 @@ import { tr } from '../language';
 import { useHost } from '../plugins/list';
 import { deleteJson, isRecord, postJson, putJson, useJson } from '../rest';
 import type { Field } from './field';
+import { LoginToken } from './LoginToken';
 import { SettingRow } from './SettingRow';
 import { useServices } from './services';
 
-// 设置的「系统」：宿主配置的核心键（来源是配置文件或默认，要重启的键写明，改了之后出「重启以生效」与重启按钮）、
+// 设置的「系统」：宿主配置的核心键（来源是配置文件或默认，要重启的键写明，改了之后出「重启以生效」与重启按钮）、登录口令、
 // 服务偏好（全局偏好：有几个提供者的服务选用哪一个，界面前端与模型服务也在其中）与数据目录
 
 interface HostConfigView {
@@ -54,6 +55,7 @@ export function SystemSection() {
         />
       )}
       {value && <HostConfig view={value} saved={refetch} />}
+      <LoginToken />
       <ServicePreferences />
       {value?.dataDir && (
         <Block title={tr('dataDirectory')}>

@@ -208,7 +208,7 @@ export interface FakeRequest {
 
 /**
  * 假的 REST：路径（含查询串）→ 回应的 JSON，或按请求算回应的函数（返回 Response 时原样回，可以带状态码）；
- * 登录状态、插件列表、页面表、布局记录、「需要处理」、模型列表、服务列表与界面的语言有缺省的回应（缺省有一个能对话的模型，
+ * 登录状态、登录口令、插件列表、页面表、布局记录、「需要处理」、模型列表、服务列表与界面的语言有缺省的回应（缺省有一个能对话的模型，
  * 首页不出「开始使用」；服务列表为空；语言见 {@link language}），没有的路径回 404。语言包的补充按路径认，不看查询串（ns 的清单
  * 随前端打包的字典而定）。服务端写进页面的语言块与那一刻 GET /api/i18n/languages 的回应相同，见 {@link renderApp}
  */
@@ -238,6 +238,7 @@ const aborted = (signal: AbortSignal | null | undefined) =>
 export function stubRest(rest: FakeRest = {}): FakeRest {
   const routes: FakeRest = {
     '/api/auth/status': { authed: true },
+    '/api/auth/token': { token: 'zz-token-placeholder', mode: 'persist' },
     '/api/plugins': { plugins: [] },
     '/api/pages': { pages: [] },
     '/api/layout': { pinned: [], panelTabs: hostTabs() },

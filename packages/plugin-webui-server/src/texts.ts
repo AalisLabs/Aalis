@@ -23,6 +23,8 @@ const SOURCE = {
   registryDescription:
     '插件市场检索用的 npm registry 地址。不是所有镜像都支持 npm 的搜索接口，国内可填支持搜索的镜像或代理。',
   tokenTooShort: 'fixedToken 至少要 {min} 个字符（现在 {length} 个）',
+  tokenPinned: '登录口令是配置里写定的固定口令，不能换成随机的；要换就改成另一个固定口令',
+  tokenNotSaved: '新口令没能存下，口令没换：{error}',
   accessTitle: '# {app} WebUI 访问凭据（自动生成）',
   accessGenerated: '# 生成时间：{time}',
   accessMode: '# Token 模式：{mode}',

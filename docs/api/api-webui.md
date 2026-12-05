@@ -627,8 +627,21 @@ interface MessageResponse extends OkResponse { message: string }
 | `GET /api/auth/status` | — | `{ authed, identity? }` |
 | `POST /api/auth/logout` | — | `OkResponse`，清掉登录 cookie |
 | `GET /api/auth/login.js` | — | 登录页的脚本 |
+| `GET /api/auth/token` | — | `TokenResponse`：此刻的口令与口令模式（要登录） |
+| `POST /api/auth/token/regenerate` | — | `TokenResponse`：换成的新口令。`ephemeral` 与 `persist` 模式当场换，`persist` 的先存起来，存不进去回 500、不换；`fixed` 模式回 409 |
+| `POST /api/auth/token/fixed` | `FixedTokenRequest` | `TokenResponse`：改成的固定口令。去掉两头的空白后不到 32 个字符回 400，宿主没有配置文档回 503 |
 
 `identity` 是 `UserIdentity`（api-authority），单 owner 下恒为 `{ platform: 'webui', userId: 'console' }`。页面地址带 `?token=` 也能登录：对了设 cookie 并 302 到同一地址，只去掉 `token`，其余查询串照留。
+
+```ts
+interface TokenResponse {
+  token: string;
+  mode: 'ephemeral' | 'persist' | 'fixed'; // 实际的口令模式：配置是 fixed 而固定口令为空的按 persist
+}
+interface FixedTokenRequest { token: string }
+```
+
+换新与改成固定之后旧口令立即失效：cookie 与 `?token=` 都只认新的，开着的 WebSocket 连接全部断开，要用新口令重新登录。改成固定写进本实例的配置（`tokenMode` 为 `fixed`、`fixedToken` 为它），按新配置重载服务端插件；落盘失败的回法与改插件配置相同（`applied: true`）。
 
 ### 插件与宿主配置
 

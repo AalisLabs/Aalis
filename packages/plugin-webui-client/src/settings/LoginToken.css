@@ -1,0 +1,49 @@
+/* 口令一行：口令与它的几个按钮，放不下时换行 */
+.login-token-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.login-token-value {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* 二维码：深的模块落在浅的底上，宽不超过一屏 */
+.login-qr {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.login-qr svg {
+  width: min(16rem, 100%);
+  background: var(--color-bg);
+  fill: var(--color-text);
+}
+
+.login-qr[data-swap] svg {
+  background: var(--color-text);
+  fill: var(--color-bg);
+}
+
+/* 改成固定：标签、输入与按钮一行，窄时换行 */
+.login-token-fixed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.login-token-fixed input {
+  flex: 1 1 16rem;
+  min-width: 0;
+}

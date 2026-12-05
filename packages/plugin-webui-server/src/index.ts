@@ -86,7 +86,7 @@ import { frameTexts, interfaceLanguage, registerI18nRoutes } from './routes/i18n
 import { installedPackageJson, localPackageLookup, registerMarketplaceRoutes } from './routes/marketplace.js';
 import { registerMediaRoutes } from './routes/media.js';
 import { registerPageRoutes } from './routes/pages.js';
-import { registerPluginRoutes, saveAfterApply } from './routes/plugins.js';
+import { registerPluginRoutes, reportSaveFailure, saveAfterApply } from './routes/plugins.js';
 import { registerProxyRoutes } from './routes/proxy.js';
 import { acceptSessionSocket, SESSION_PATH } from './session-transport.js';
 import { t } from './texts.js';
@@ -104,6 +104,9 @@ const browserOpenedFor = new WeakSet<object>();
  * 防猜靠的是 token 本身够长：32 个十六进制字符是 128 位
  */
 const FIXED_TOKEN_MIN_LENGTH = 32;
+
+/** 随机生成的登录口令：24 字节，写成十六进制 */
+const randomToken = () => Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString('hex');
 
 /** 扫描发现、由本插件代登记的前端的优先级：低于插件主动提供的（缺省 0），主动覆盖默认胜出 */
 const DISCOVERED_CLIENT_PRIORITY = -1;
@@ -286,13 +289,44 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   if (fixedToken && fixedToken.length < FIXED_TOKEN_MIN_LENGTH) {
     throw configError(t('tokenTooShort', { min: FIXED_TOKEN_MIN_LENGTH, length: fixedToken.length }));
   }
-  let authToken = fixedToken || Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString('hex');
-  // 本激活自己发起、没有请求在等的写 access.txt（开始监听时写，一次激活至多一次）：关闭时等它落定。停机、停用或重载返回之后
-  // 本实例不再往数据目录里写，接手的实例写下的 access.txt 也不会被旧实例晚到的一次盖掉
+  let authToken = fixedToken || randomToken();
+  /** 实际的口令模式：fixed 而 fixedToken 为空的按 persist */
+  const tokenMode = fixedToken ? 'fixed' : uiConfig.tokenMode === 'ephemeral' ? 'ephemeral' : 'persist';
+  // 本激活自己发起、没有请求在等的写 access.txt（开始监听时写，一次激活至多一次），与在换着的口令（见「看与换口令」）：关闭时
+  // 等它们落定。停机、停用或重载返回之后本实例不再往数据目录里写，接手的实例写下的 access.txt、token 文件与运行文件也不会被
+  // 旧实例晚到的一次盖掉
   let accessWrite: Promise<void> | undefined;
+  /** 换口令一次一个：上一次换完（成没成）才开始下一次，存进 token 文件、认证换认、改写 access.txt 与运行文件不交错 */
+  let tokenChange: Promise<unknown> = Promise.resolve();
   lifecycle.use.onDispose(async () => {
-    await accessWrite;
+    await Promise.all([accessWrite, tokenChange]);
   }, '等访问凭据落盘');
+  // 运行文件：本机的客户端据它找到这个实例，内容是地址与带着就算已认证的 Cookie 串。开始监听时写，换口令时重写，关闭时删；
+  // 内容已不是这次写的（别的 WebUI 服务实例后来写了它）就留着
+  const runFile = caps.paths.present ? join(caps.paths.use.run, 'webui.json') : undefined;
+  /** 写下的内容，没写成时为 undefined */
+  let runFileWrite: Promise<string | undefined> | undefined;
+
+  /**
+   * 写运行文件，交回写下的内容，没写成时为 undefined。按凭据写（0600）：先写随机名的临时文件再改名盖过去，读的一方读不到写了
+   * 一半的
+   */
+  async function writeRunFile(file: string, url: string): Promise<string | undefined> {
+    const content = `${JSON.stringify({ url, cookie: auth.cookie })}\n`;
+    const staging = `${file}.${crypto.randomUUID()}`;
+    try {
+      await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+      await writeFile(staging, content, { mode: 0o600, flag: 'wx' });
+      await rename(staging, file);
+      return content;
+    } catch (err) {
+      logger.use.warn(`运行文件 ${file} 没能写入，本机的客户端找不到这个实例: ${(err as Error).message}`);
+      await rm(staging, { force: true }).catch((cleanup: Error) =>
+        logger.use.warn(`删运行文件的临时文件 ${staging} 失败: ${cleanup.message}`),
+      );
+      return undefined;
+    }
+  }
 
   /** 返回是否真的写成了：调用方据此决定能不能宣称「凭据已写入」。说明行按全局层的语言写 */
   async function writeAccessFile(url: string): Promise<boolean> {
@@ -392,6 +426,71 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   const heartbeat = createWsHeartbeat<WebSocket>({
     onStale: ws => logger.use.debug(`WebUI 客户端心跳超时，回收半开连接 (bufferedAmount=${ws.bufferedAmount})`),
     onError: (_ws, err) => logger.use.warn(`WebUI 客户端连接错误: ${err.message}`),
+  });
+
+  // ---- 看与换口令（要登录；持有口令就是 owner）----
+  // 换新：ephemeral 与 persist 模式当场换成新的随机口令，persist 的先存进 token 文件（存不进去就不换）；fixed 模式的口令在配置里，
+  // 不换，回 409。改成固定：写进本实例的配置，宿主按新配置重载本插件，新的一次激活用它。换了之后旧口令立即失效：认证只认新的，
+  // 开着的连接全部断开，页面重连时查到没登录、回到登录页
+  /** access.txt 与运行文件里写的地址：开始监听之后才有 */
+  let listenUrl: string | undefined;
+  route(expressApp, 'GET /api/auth/token', gate(), (_req, res) => {
+    res.json({ token: authToken, mode: tokenMode });
+  });
+  route(expressApp, 'POST /api/auth/token/regenerate', gate(), async (_req, res) => {
+    if (tokenMode === 'fixed') {
+      res.status(409).json({ error: t('tokenPinned') });
+      return;
+    }
+    const next = randomToken();
+    const change = tokenChange.then(async () => {
+      if (tokenMode === 'persist') await storage.writeFile(tokenFileUri, next, { secret: true });
+      authToken = next;
+      auth.setToken(next);
+      for (const ws of wss.clients) ws.close(1008, '登录口令换了');
+      if (listenUrl === undefined) return;
+      // 开始监听时写的两个文件是旧口令：等它们写完再写，免得晚到的盖掉新的。换口令一次一个，此外没有别的在写
+      await Promise.all([accessWrite, runFileWrite]);
+      await writeAccessFile(listenUrl);
+      if (runFile === undefined) return;
+      runFileWrite = writeRunFile(runFile, listenUrl);
+      await runFileWrite;
+    });
+    tokenChange = change.catch(() => {});
+    try {
+      await change;
+    } catch (err) {
+      res.status(500).json({ error: t('tokenNotSaved', { error: textOf(err) }) });
+      return;
+    }
+    res.json({ token: next, mode: tokenMode });
+  });
+  route(expressApp, 'POST /api/auth/token/fixed', gate(), async (req, res) => {
+    const next = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    if (next.length < FIXED_TOKEN_MIN_LENGTH) {
+      res.status(400).json({ error: t('tokenTooShort', { min: FIXED_TOKEN_MIN_LENGTH, length: next.length }) });
+      return;
+    }
+    if (!caps.hostConfig.present) {
+      res.status(503).json({ error: t('noHostConfig') });
+      return;
+    }
+    const doc = caps.hostConfig.use;
+    const self = lifecycle.use.id;
+    const result = await doc.applyPluginConfig(self, {
+      ...doc.getPluginConfig(self),
+      tokenMode: 'fixed',
+      fixedToken: next,
+    });
+    if (result.status === 'refused') {
+      res.status(409).json({ error: t('refused', { instance: self, action: 'config' }) });
+      return;
+    }
+    if (result.saveError !== undefined) {
+      reportSaveFailure(res, result.saveError, 'reload');
+      return;
+    }
+    res.json({ token: next, mode: 'fixed' });
   });
 
   // 前端静态文件托管：前端包不是插件（无 apply，纯静态资源），托管权在本插件——
@@ -1153,11 +1252,6 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     logger.use.error(
       `WebUI 监听 ${uiConfig.host}:${uiConfig.port} 失败: ${err.message}；WebUI 不可用，其余功能照常运行`,
     );
-  // 运行文件：本机的客户端据它找到这个实例，内容是地址与带着就算已认证的 Cookie 串。开始监听时写，关闭时删；
-  // 内容已不是这次写的（别的 WebUI 服务实例后来写了它）就留着
-  const runFile = caps.paths.present ? join(caps.paths.use.run, 'webui.json') : undefined;
-  /** 写下的内容，没写成时为 undefined */
-  let runFileWrite: Promise<string | undefined> | undefined;
   lifecycle.use.onDispose(async () => {
     const written = await runFileWrite;
     if (runFile === undefined || written === undefined) return;
@@ -1197,25 +1291,8 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   const { port } = server.address() as AddressInfo;
   const url = `http://${displayHost.includes(':') ? `[${displayHost}]` : displayHost}:${port}/`;
   const accessUrl = `${url}?token=${authToken}`;
-  if (runFile !== undefined) {
-    // 按凭据写（0600）：先写随机名的临时文件再改名盖过去，读的一方读不到写了一半的
-    const content = `${JSON.stringify({ url, cookie: auth.cookie })}\n`;
-    const staging = `${runFile}.${crypto.randomUUID()}`;
-    runFileWrite = (async () => {
-      try {
-        await mkdir(dirname(runFile), { recursive: true, mode: 0o700 });
-        await writeFile(staging, content, { mode: 0o600, flag: 'wx' });
-        await rename(staging, runFile);
-        return content;
-      } catch (err) {
-        logger.use.warn(`运行文件 ${runFile} 没能写入，本机的客户端找不到这个实例: ${(err as Error).message}`);
-        await rm(staging, { force: true }).catch((cleanup: Error) =>
-          logger.use.warn(`删运行文件的临时文件 ${staging} 失败: ${cleanup.message}`),
-        );
-        return undefined;
-      }
-    })();
-  }
+  listenUrl = url;
+  if (runFile !== undefined) runFileWrite = writeRunFile(runFile, url);
   logger.use.info(`WebUI 已启动: ${url}`);
   // 多前端时提示恢复页 URL：万一切到无切换 UI 的前端被卡住，可在此切回（详见 client-switch-page.ts）。
   if (clientCandidates.length > 1) {

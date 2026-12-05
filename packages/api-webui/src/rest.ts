@@ -62,6 +62,20 @@ export interface AuthStatusResponse {
   identity?: UserIdentity;
 }
 
+/**
+ * 登录口令（持有它就能以 owner 身份登录）与口令模式：ephemeral 每次启动随机生成，persist 随机生成后存起来、重启沿用，fixed 是
+ * 配置里写定的
+ */
+export interface TokenResponse {
+  token: string;
+  mode: 'ephemeral' | 'persist' | 'fixed';
+}
+
+/** 改成固定口令：去掉两头的空白之后至少 32 个字符 */
+export interface FixedTokenRequest {
+  token: string;
+}
+
 // ----- 插件 -----
 
 /** GET /api/plugins 的一项：一个插件实例；未启动的原因与配置里不合法的值见 PluginBlockers */
@@ -482,6 +496,18 @@ export interface WebuiRestRoutes {
   'POST /api/auth/login': { body: LoginRequest; response: LoginResponse };
   'GET /api/auth/status': { response: AuthStatusResponse };
   'POST /api/auth/logout': { response: OkResponse };
+  /** 看口令（要登录） */
+  'GET /api/auth/token': { response: TokenResponse };
+  /**
+   * 换成新的随机口令，交回它：ephemeral 与 persist 模式当场换（persist 的先存起来，存不进去回 500、不换）；fixed 模式的口令在
+   * 配置里，回 409。换了之后旧口令立即失效，开着的连接全部断开，要用新口令重新登录
+   */
+  'POST /api/auth/token/regenerate': { response: TokenResponse };
+  /**
+   * 改成固定口令，交回它：写进配置（模式改成 fixed），按新配置重新起服务，旧口令立即失效、开着的连接全部断开。不够长回 400，
+   * 配置文档不在回 503
+   */
+  'POST /api/auth/token/fixed': { body: FixedTokenRequest; response: TokenResponse };
 
   'GET /api/plugins': { response: PluginListResponse };
   'PUT /api/plugins/:name/config': { body: PluginConfigRequest; response: PluginConfigResponse };

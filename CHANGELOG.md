@@ -1074,6 +1074,12 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-reach：插件配置加 `instructionFiles`（项目指令文件名，有序列表，默认 `AALIS.md`、`AGENTS.md`，只收单段的文件名，写错了插件不激活）。项目会话里经 `agent:prompt`（锚点 `knowledge`）把项目指令交给模型：本插件内容目录（`self/reach/`）里全局的 `AALIS.md` 在最前，只在项目会话里读；再从项目根往下到当前目录，每层取列表里第一个存在的文件，按层次排；这个会话读不到的那一层（关闭档、指向拒读清单）不带。加进列表的文件不自动受保护，落点仍只看 `landing`。
 - @aalis/plugin-reach：新增指令 `/init`（只有 owner）：以敲它的人的身份在这个会话里起一轮，请她读项目、在项目根写 `AALIS.md`，写它照判定（默认在落点里，非全权档要申请）；不是项目会话、注入的指令、判定写它直接拒的不起，回原因。可选依赖加 `gateway`。
 
+### 在设置里看、换登录口令
+
+- @aalis/api-webui：管理面路由表加 `GET /api/auth/token`（看口令与口令模式）、`POST /api/auth/token/regenerate`（换成新的随机口令）与 `POST /api/auth/token/fixed`（改成固定口令），新增类型 `TokenResponse`、`FixedTokenRequest`。
+- @aalis/plugin-webui-server：实现这三条路由（要登录）。换新在 `ephemeral` 与 `persist` 模式当场换，`persist` 的先存进 token 文件，存不进去不换；`fixed` 模式回 409。改成固定口令至少 32 个字符，写进本插件的配置、按新配置重载。换了之后旧口令立即失效，开着的连接全部断开（换新以 1008「登录口令换了」关闭），`access.txt` 与运行文件写新口令。原先口令只能在配置或 `access.txt` 里看，要换得改配置或删 token 文件再重启。
+- @aalis/plugin-webui-client：设置「系统」加「登录口令」：默认遮着，可显示、复制，可展开带口令的登录链接的二维码；可换新、改成固定口令，成了之后这个页面用新口令接着登录。二维码由打进前端包的 `uqr` 生成（开发依赖）。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：
