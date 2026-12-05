@@ -43,6 +43,7 @@
     "@aalis/api-authority": "workspace:>=0.12.2 <1.0.0",
     "@aalis/api-session-manager": "workspace:>=0.14.1 <1.0.0",
     "@aalis/api-skills": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/api-events": "workspace:>=0.1.1 <1.0.0",
     "@aalis/util-content-dirs": "workspace:>=0.1.0 <1.0.0"
   },
   "devDependencies": {
@@ -71,6 +72,7 @@
       "required": [
         "config",
         "contributions",
+        "events",
         "hooks",
         "lifecycle",
         "logger",

@@ -1,6 +1,6 @@
 // 本插件自己的原文字典：显示名与后台任务的配置项，宿主写的后台任务中断原因与结束通知给人看的那句，按会话字段「工具分组」的
 // 称呼、说明、没设时的含义与此刻实际在用的值的称呼，「单个工具的开关」的称呼、说明与取值不对时的原因，登记没生效与同名工具的
-// 「需要处理」，工具页的文字、动作回执与报错
+// 「需要处理」，两张工具页的文字、状态、动作回执与报错
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -55,6 +55,24 @@ const SOURCE = {
   deleteFailed: '删除工具文件夹失败 {path}: {error}',
   promoted: '已把工具 {name} 提升到全局',
   promoteFailed: '提升工具 {name} 失败: {error}',
+  status: '状态',
+  summary: '概述',
+  stateOn: '开',
+  stateOff: '关',
+  stateSome: '部分开着',
+  toolSwitched: '{on, select, on {开 · 单独开} other {关 · 单独关}}{byName, select, yes {（按名字）} other {}}',
+  toolGrouped: '{on, select, on {开 · 分组开着} other {关 · 分组没开}}',
+  toolUngrouped: '开 · 不属于分组',
+  turnOn: '开',
+  turnOff: '关',
+  clearSwitch: '清除单独设置',
+  inherit: '恢复继承',
+  resetDefault: '恢复默认',
+  inheritDescription: '清掉这一层写的工具分组与单个工具的开关',
+  noLayer: '这个会话没有这一层：子会话只有本会话一层，按 id 留下的空记录与还没有场所记录的会话没有场所层',
+  noPlaceLayer: '这一层没有可列的：子会话只有本会话一层，按 id 留下的空记录与还没有场所记录的会话没有场所层',
+  childOnly: '这一层没有可列的：子会话只有本会话一层',
+  groupNoBase: '分组 {group} 不能单独开关：这一层与上面都没写工具分组时先在「全部分组」选开或关',
 } as const;
 export type Source = typeof SOURCE;
 

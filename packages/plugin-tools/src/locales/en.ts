@@ -54,4 +54,26 @@ export default defineLocale<Source>()({
   deleteFailed: 'Failed to delete the tool folder {path}: {error}',
   promoted: 'Promoted tool {name} to global',
   promoteFailed: 'Failed to promote tool {name}: {error}',
+  status: 'Status',
+  summary: 'Summary',
+  stateOn: 'On',
+  stateOff: 'Off',
+  stateSome: 'Partly on',
+  toolSwitched:
+    '{on, select, on {On · switched on} other {Off · switched off}}{byName, select, yes { (by name)} other {}}',
+  toolGrouped: '{on, select, on {On · group on} other {Off · group off}}',
+  toolUngrouped: 'On · in no group',
+  turnOn: 'On',
+  turnOff: 'Off',
+  clearSwitch: 'Clear switch',
+  inherit: 'Inherit',
+  resetDefault: 'Reset to default',
+  inheritDescription: 'Clear the tool groups and per-tool switches written at this layer',
+  noLayer:
+    'This session has no such layer: a child session has only its own layer, and an empty record kept by id or a session whose place has no record yet has no place layer',
+  noPlaceLayer:
+    'Nothing to list at this layer: a child session has only its own layer, and an empty record kept by id or a session whose place has no record yet has no place layer',
+  childOnly: 'Nothing to list at this layer: a child session has only its own layer',
+  groupNoBase:
+    'Group {group} cannot be switched on its own: when neither this layer nor any above sets tool groups, first choose on or off for "All groups"',
 });

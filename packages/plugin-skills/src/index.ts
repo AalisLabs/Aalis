@@ -2,16 +2,17 @@ import type {} from '@aalis/api-agent'; // declaration merging 激活点（agent
 import { hashedName } from '@aalis/api-authority';
 import { commands } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
+import { events } from '@aalis/api-events';
 import { hooks } from '@aalis/api-hooks';
-import { ownHostConfig } from '@aalis/api-host-config';
+import { ownHostConfig, saveFailureText } from '@aalis/api-host-config';
 import { estimateTextTokens } from '@aalis/api-llm';
 import type {} from '@aalis/api-memory'; // declaration merging 激活点（memory:clear 钩子）——删掉会丢键类型，不可删
 import { reach } from '@aalis/api-reach';
-import { sessionManager } from '@aalis/api-session-manager';
-import { sessionFields } from '@aalis/api-session-settings';
+import { isUnfiled, sessionManager } from '@aalis/api-session-manager';
+import { layerLabel, type SessionSettingsLayer, sessionSettings } from '@aalis/api-session-settings';
 import { type SkillInfo, type SkillSource, type SkillsService, skills } from '@aalis/api-skills';
 import { tools } from '@aalis/api-tools';
-import { webuiServer } from '@aalis/api-webui';
+import { type SessionPageContext, type StatusValue, type TableRow, webuiServer } from '@aalis/api-webui';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textLines, textOf } from '@aalis/schema-i18n';
@@ -161,8 +162,10 @@ const uses = {
   reach: optional(reach),
   /** 会话的场所：限场所的技能只在场所是它的会话里；缺席时只有处处可见的 */
   sessionManager: optional(sessionManager),
-  /** 启用的技能按调用所在的会话读：必需，它不在时只取本插件配置里的值，会话里收窄掉的技能照样能用 */
-  sessionFields,
+  /** 启用的技能按调用所在的会话读，会话右侧的技能页按层读写它（管理面）：必需，它不在时只取本插件配置里的值，会话里收窄掉的技能照样能用 */
+  sessionSettings,
+  /** 场所与会话记录上的设置变了：会话右侧的技能页重取 */
+  events,
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
   document: optional(ownHostConfig),
   contributions,
@@ -189,7 +192,7 @@ async function run(caps: Caps): Promise<void> {
   const { tools, commands, webui, contributions, hooks, provide } = caps;
   const logger = caps.logger.use.child('skills');
   const config: SkillsConfig = parseConfig(configSchema, caps.config.use, logger);
-  const fields = caps.sessionFields.use.fields(configSchema, caps);
+  const fields = caps.sessionSettings.use.fields(configSchema, caps);
 
   // ── 收贡献与读目录 ──
   /** 来源：键是贡献的全局键 */
@@ -199,6 +202,7 @@ async function run(caps: Caps): Promise<void> {
   function changed(): void {
     version++;
     page.invalidate();
+    panel.invalidate();
   }
 
   async function loadSkill(dir: string): Promise<Skill | undefined> {
@@ -498,6 +502,176 @@ async function run(caps: Caps): Promise<void> {
     ],
   });
 
+  // ── 会话右侧的技能页：本会话、场所、全局三个标签，各列这一层看得见的技能，按这一层 enabledSkills 的生效值写状态、写进这一层 ──
+  // 停用在 * 下展开成全部登记的 alias（含所有场所的，同「启用的技能」的可选项），在原名下把原名换成同名其余各条的 alias；启用加上
+  // alias。展开之后新出现的技能不会自动启用，同多选控件取消一项时存下其余各项。子会话只有本会话一层（各项在建立时写在它自己那一层），
+  // 按 id 留下的空记录与还没有场所记录的会话没有场所层，同会话的设置标签
+  const SCOPES = ['session', 'place', 'global'] as const;
+  type Scope = (typeof SCOPES)[number];
+  type Target = { sessionId: string } | { layer: SessionSettingsLayer };
+  const admin = caps.sessionSettings.use;
+  const self = caps.lifecycle.use.id;
+  const ON: StatusValue = { text: t('enabledState') };
+  const OFF: StatusValue = { text: t('disabledState'), state: 'inactive' };
+  const targetOf = (scope: Scope, sessionId: string): Target | undefined => {
+    if (scope === 'session') return { sessionId };
+    const sm = caps.sessionManager.present ? caps.sessionManager.use : undefined;
+    const session = sm?.getSession(sessionId);
+    if (!sm || !session || session.parentId !== undefined) return undefined;
+    if (scope === 'global') return { layer: { scope: 'global' } };
+    const key = sm.placeOf(sessionId).key;
+    return !isUnfiled(session) && sm.getPlace(key) ? { layer: { scope: 'place', key } } : undefined;
+  };
+  /** 这一层的 enabledSkills：自己写的（value）与解析到这一层为止的生效值 */
+  const enabledAt = (target: Target, ctx: SessionPageContext) => {
+    const row = admin
+      .rows('sessionId' in target ? { ...target, at: { platform: ctx.caller.platform } } : target)
+      .find(each => each.plugin === self && each.key === 'enabledSkills');
+    return { own: row?.value, enabled: (row?.effective ?? []) as string[] };
+  };
+  /** 这个标签上看得见的：全局只有处处可见的，另两个是这个会话看得见的 */
+  const listedAt = (scope: Scope, sessionId: string) =>
+    scope === 'global' ? rows().filter(row => row.info.place === undefined) : visible(sessionId);
+  /** 行键是「标签:* 或 alias」：取标签的目标，这个会话没有这一层的回错误 */
+  function parse(rowKey: string, ctx: SessionPageContext) {
+    const at = rowKey.indexOf(':');
+    const scope = SCOPES.find(each => each === rowKey.slice(0, at));
+    const target = scope && targetOf(scope, ctx.sessionId);
+    if (!scope || !target) throw new TextError(t('noLayer'));
+    return { scope, target, rest: rowKey.slice(at + 1) };
+  }
+  /** 写这一层的 enabledSkills；写进配置文件的全局层落盘失败时回执写明 */
+  async function write(target: Target, value: string[] | null) {
+    const { saveError } = await admin.update(target, { plugin: self, key: 'enabledSkills', value });
+    return saveError === undefined ? undefined : saveFailureText(saveError, 'reload');
+  }
+  async function switchSkill(rowKey: string, ctx: SessionPageContext, on: boolean) {
+    const { scope, target, rest } = parse(rowKey, ctx);
+    if (rest === '*') return write(target, on ? ['*'] : []);
+    const row = listedAt(scope, ctx.sessionId).find(each => each.info.alias === rest);
+    if (!row) throw new TextError(t('skillMissing', { name: rest }));
+    const { enabled } = enabledAt(target, ctx);
+    if (on) return write(target, [...new Set([...enabled, rest])]);
+    const all = rows();
+    const expanded = enabled.includes('*')
+      ? all.map(each => each.info.alias)
+      : enabled.flatMap(each =>
+          each === row.info.name
+            ? all.filter(other => other.info.name === each).map(other => other.info.alias)
+            : [each],
+        );
+    return write(
+      target,
+      [...new Set(expanded)].filter(each => each !== rest),
+    );
+  }
+  function skillRows(scope: Scope, ctx: SessionPageContext): TableRow[] {
+    const target = targetOf(scope, ctx.sessionId);
+    if (!target) return [];
+    const { own, enabled } = enabledAt(target, ctx);
+    const all = enabled.includes('*');
+    const written = own !== undefined;
+    return [
+      {
+        key: `${scope}:*`,
+        name: t('allSkills'),
+        status: all ? ON : enabled.length > 0 ? { text: t('someEnabled') } : OFF,
+        canOn: !all,
+        canOff: enabled.length > 0,
+        canInherit: written && scope !== 'global',
+        canReset: written && scope === 'global',
+      },
+      ...listedAt(scope, ctx.sessionId).map(({ info }) => {
+        const byName = !all && !enabled.includes(info.alias) && enabled.includes(info.name);
+        const on = all || byName || enabled.includes(info.alias);
+        return {
+          key: `${scope}:${info.alias}`,
+          name: info.exposed,
+          status: on ? (byName ? { text: t('enabledByName') } : ON) : OFF,
+          source: info.source,
+          description: info.description,
+          canOn: !on,
+          canOff: on,
+          canInherit: false,
+          canReset: false,
+        };
+      }),
+    ];
+  }
+  const EMPTY: Record<Scope, TextRef> = { session: t('noSkills'), place: t('noPlaceLayer'), global: t('childOnly') };
+  const panel = webui.use.definePage({
+    key: 'session-skills',
+    title: t('skills'),
+    icon: 'sparkles',
+    placement: 'session',
+    actions: {
+      skillOn: {
+        label: t('enable'),
+        effect: 'write',
+        row: true,
+        handler: ({ rowKey, ctx }) => switchSkill(rowKey, ctx, true),
+      },
+      skillOff: {
+        label: t('disable'),
+        effect: 'write',
+        row: true,
+        handler: ({ rowKey, ctx }) => switchSkill(rowKey, ctx, false),
+      },
+      skillsInherit: {
+        label: t('inherit'),
+        effect: 'write',
+        row: true,
+        handler: ({ rowKey, ctx }) => write(parse(rowKey, ctx).target, null),
+      },
+      skillsReset: {
+        label: t('resetDefault'),
+        effect: 'write',
+        row: true,
+        handler: ({ rowKey, ctx }) => write(parse(rowKey, ctx).target, null),
+      },
+    },
+    content: {
+      tabs: SCOPES.map(scope => ({
+        key: scope,
+        title: layerLabel(scope),
+        content: [
+          ...(scope === 'session'
+            ? [
+                {
+                  type: 'markdown' as const,
+                  id: 'note-session',
+                  data: ({ ctx }: { ctx: SessionPageContext }) =>
+                    seesLoadSkill(ctx.sessionId, ctx.caller.platform) ? '' : t('noLoadSkill'),
+                },
+              ]
+            : []),
+          {
+            type: 'table' as const,
+            id: `skills-${scope}`,
+            rowKey: 'key',
+            empty: EMPTY[scope],
+            columns: [
+              { key: 'name', label: t('name'), primary: true },
+              { key: 'status', label: t('status'), kind: 'status' as const, primary: true },
+              { key: 'source', label: t('source') },
+              { key: 'description', label: t('description'), kind: 'long-text' as const },
+            ],
+            rowActions: [
+              { action: 'skillOn' as const, visibleWhen: 'canOn' },
+              { action: 'skillOff' as const, visibleWhen: 'canOff' },
+              { action: 'skillsInherit' as const, visibleWhen: 'canInherit' },
+              { action: 'skillsReset' as const, visibleWhen: 'canReset' },
+            ],
+            data: ({ ctx }: { ctx: SessionPageContext }) => skillRows(scope, ctx),
+          },
+        ],
+      })),
+    },
+  });
+  // 场所与会话记录上的值变了另有事件，插件配置（全局层）变了看宿主配置文档
+  caps.events.use.on('session-settings:changed', () => panel.invalidate());
+  caps.document.follow(document => document.watch(() => panel.invalidate()));
+
   // ── session 加载状态 ──
   /** sessionId → 已加载的技能的 alias，按最近一次用过（加载或读它的附属文件）的先后，最久没用的在前 */
   const sessionLoaded = new Map<string, Set<string>>();
@@ -579,11 +753,16 @@ async function run(caps: Caps): Promise<void> {
     return seen.filter(row => enabled.has(row.info.name) || enabled.has(row.info.alias));
   }
 
-  /** 这个会话能用的技能（清单与 /skills 列的）：会话选的工具里有 load_skill（工具服务在、分组与开关选上了它）时是它启用的技能 */
-  function usableSkills(sessionId: string, platform: string | undefined): Row[] {
-    if (!tools.present) return [];
+  /** 会话选的工具里有 load_skill：工具服务在、分组与开关选上了它 */
+  function seesLoadSkill(sessionId: string, platform: string | undefined): boolean {
+    if (!tools.present) return false;
     const definitions = tools.use.getDefinitions({ selection: tools.use.selectionOf(sessionId, platform) });
-    return definitions.some(d => d.function.name === 'load_skill') ? allowed(sessionId, platform) : [];
+    return definitions.some(d => d.function.name === 'load_skill');
+  }
+
+  /** 这个会话能用的技能（清单与 /skills 列的）：会话选的工具里有 load_skill 时是它启用的技能 */
+  function usableSkills(sessionId: string, platform: string | undefined): Row[] {
+    return seesLoadSkill(sessionId, platform) ? allowed(sessionId, platform) : [];
   }
 
   // ── 注入源标记 ──

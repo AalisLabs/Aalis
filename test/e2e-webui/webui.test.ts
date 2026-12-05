@@ -1279,7 +1279,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     expect(problems).toEqual([]);
   }, 60_000);
 
-  it('最少插件组合：「需要处理」为空，首页摘要不出现、标签页标题只有 Aalis，运行状况没有角标；没有计划标签、回滚、压缩与压缩线，用量拆分表的行名照样出现、没有「用量统计」页，没有页面时图标栏只有宿主项（手机上第一层没有固定的页面，入口是运行状况、插件、设置）、右侧面板没有「+」，也没有空着的区域与框架；没有可转后台的工具与派生子会话的插件，模型拿到的工具里没有后台任务工具，没有「后台」标签，头部、左栏与运行状况都没有后台工作，会话行没有子任务展开', async () => {
+  it('最少插件组合：「需要处理」为空，首页摘要不出现、标签页标题只有 Aalis，运行状况没有角标；没有计划标签、回滚、压缩与压缩线，用量拆分表的行名照样出现、没有「用量统计」页，没有页面时图标栏只有宿主项（手机上第一层没有固定的页面，入口是运行状况、插件、设置）、右侧面板的「+」里只有工具页，也没有空着的区域与框架；没有可转后台的工具与派生子会话的插件，模型拿到的工具里没有后台任务工具，没有「后台」标签，头部、左栏与运行状况都没有后台工作，会话行没有子任务展开', async () => {
     const stack = await startStack({ 你好: '好的。' });
     const { page, problems } = await openPage(stack, viewport);
     await networkIdle(page, { idleTime: 300 });
@@ -1339,7 +1339,10 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     expect(tabs).toEqual(phone ? ['设置'] : ['设置', '用量']);
     expect(await page.$$('.setting-row')).not.toHaveLength(0);
     await networkIdle(page, { idleTime: 300 });
-    expect(await page.$$(aria('打开标签', 'button'))).toHaveLength(0);
+    await page.locator(aria('打开标签', 'button')).click();
+    expect(await page.$$eval('[role="menuitem"]', items => items.map(item => item.textContent))).toEqual(['工具']);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[role="menu"]', { hidden: true });
     if (!phone) {
       await page.locator(aria('用量', 'tab')).click();
       await page.waitForSelector(aria('上下文用量', 'table'));
@@ -2212,7 +2215,10 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await reenter();
     await page.waitForSelector(aria('设置', 'tab'), { hidden: true });
     await page.locator(aria('打开标签', 'button')).click();
-    expect(await page.$$eval('[role="menuitem"]', items => items.map(item => item.textContent))).toEqual(['设置']);
+    expect(await page.$$eval('[role="menuitem"]', items => items.map(item => item.textContent))).toEqual([
+      '设置',
+      '工具',
+    ]);
     await page.locator(aria('设置', 'menuitem')).click();
     await page.waitForSelector('.setting-row');
     expect(await tabNames()).toEqual(opened);
@@ -2240,6 +2246,76 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await stack.app.plugins.enable(PAGES_PROBE);
     await page.waitForSelector(`aside ${text(`会话 ${sessionId}`)}`);
     expect(await page.$$(`aside ${aria('已停用', 'tab')}`)).toHaveLength(0);
+    expect(problems).toEqual([]);
+  }, 60_000);
+
+  it('会话右侧的工具页：从「+」打开，三个标签，选中的写进地址；面板宽度下两张表只留主要列、放得下，整页不横向滚动；行上的开关在「更多」里，关掉一个工具后下一轮模型拿到的工具里没有它，别的层不受影响', async () => {
+    const stack = await startStack({ 你好: '好的。', 再来: '又好了。' });
+    const { page, problems } = await openPage(stack, viewport);
+    await newSession(page);
+    await send(page, '你好');
+    const sessionId = await sessionIdOf(page);
+    await page.waitForSelector(text('好的。'));
+    await page.waitForSelector('[aria-label^="上下文已用"]');
+    /** 模型最近一次拿到的工具（不带工具的是会话标题之类的辅助调用） */
+    const offered = () =>
+      stack.requests
+        .filter(request => request.tools)
+        .at(-1)
+        ?.tools?.map(tool => tool.function.name);
+    expect(offered()).toContain(DEPLOY);
+    /** 选中的标签里，工具表上探针工具那一行 */
+    const row = `::-p-xpath(//aside//tbody/tr[td[@data-column="name"]="${DEPLOY}"])`;
+    const status = () => page.$eval(row, element => element.querySelector('td[data-column="status"]')?.textContent);
+    /** 打开那一行的「更多」，回各项的文字 */
+    async function rowMenu() {
+      await page.locator(`${row} ${aria('更多', 'button')}`).click();
+      await page.waitForSelector('[role="menu"]');
+      return page.$$eval('[role="menuitem"]', items => items.map(item => item.textContent));
+    }
+    /** 两张表都只留主要列、放得下，整页不横向滚动 */
+    async function fitsPanel() {
+      expect(await shownColumns(page, 'aside')).toEqual(['name', 'status', 'name', 'status']);
+      expect(
+        await page.$$eval('aside .table-scroll', elements =>
+          elements.every(element => element.scrollWidth <= element.clientWidth),
+        ),
+      ).toBe(true);
+      expect(await sideways(page)).toEqual([]);
+    }
+
+    await openPanel(page);
+    await page.locator(aria('打开标签', 'button')).click();
+    await page.locator(aria('工具', 'menuitem')).click();
+    await page.waitForSelector(row);
+    expect(new URL(page.url()).pathname).toBe(
+      `/s/${encodeURIComponent(sessionId)}/p/${encodeURIComponent('@aalis/plugin-tools')}/session-tools`,
+    );
+    expect(
+      await page.$$eval('aside [role="tablist"][aria-label="工具"] [role="tab"]', tabs =>
+        tabs.map(tab => tab.textContent),
+      ),
+    ).toEqual(['本会话', '场所', '全局（插件配置）']);
+    expect(await status()).toBe('开 · 不属于分组');
+    await fitsPanel();
+
+    expect(await rowMenu()).toEqual(['关']);
+    await page.locator(aria('关', 'menuitem')).click();
+    await expect.poll(status, { timeout: 5000 }).toBe('关 · 单独关');
+    expect(await rowMenu()).toEqual(['开', '清除单独设置']);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[role="menu"]', { hidden: true });
+
+    await page.locator(`aside ${aria('全局（插件配置）', 'tab')}`).click();
+    await page.waitForFunction(() => new URLSearchParams(location.search).get('tab') === 'global');
+    await expect.poll(status, { timeout: 5000 }).toBe('开 · 不属于分组');
+    await fitsPanel();
+
+    if (phone) await page.locator(aria('返回', 'button')).click();
+    await send(page, '再来');
+    await page.waitForSelector(text('又好了。'));
+    expect(offered()).not.toContain(DEPLOY);
+    expect(offered()).not.toEqual([]);
     expect(problems).toEqual([]);
   }, 60_000);
 
@@ -2317,6 +2393,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await page.locator(aria('打开标签', 'button')).click();
     expect(await page.$$eval('[role="menuitem"]', items => items.map(item => item.textContent))).toEqual([
       '后台',
+      '工具',
       '子会话',
     ]);
     await page.locator(aria('子会话', 'menuitem')).click();

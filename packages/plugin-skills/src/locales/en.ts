@@ -25,6 +25,22 @@ export default defineLocale<Source>()({
   notPromotable: 'Skill {name} cannot be promoted: only skills from a project folder can be promoted to global',
   promoted: 'Promoted skill {name} to global',
   promoteFailed: 'Failed to promote skill {name}: {error}',
+  status: 'Status',
+  enabledState: 'Enabled',
+  enabledByName: 'Enabled (by name)',
+  disabledState: 'Not enabled',
+  someEnabled: 'Partly enabled',
+  enable: 'Enable',
+  disable: 'Disable',
+  inherit: 'Inherit',
+  resetDefault: 'Reset to default',
+  noLayer:
+    'This session has no such layer: a child session has only its own layer, and an empty record kept by id or a session whose place has no record yet has no place layer',
+  noPlaceLayer:
+    'Nothing to list at this layer: a child session has only its own layer, and an empty record kept by id or a session whose place has no record yet has no place layer',
+  childOnly: 'Nothing to list at this layer: a child session has only its own layer',
+  noLoadSkill:
+    'The tools chosen for this session do not include load_skill: enabled skills are not listed to the model and cannot be loaded',
   noSkills: 'No skills yet',
   name: 'Name',
   description: 'Description',

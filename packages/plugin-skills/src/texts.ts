@@ -1,5 +1,6 @@
-// 本插件自己的原文字典：显示名、配置项，技能页的文字、列表、动作回执与报错（只读的来源、删不掉技能目录、不能提升与提升失败），工具分组名与概述，
-// 按会话字段「启用的技能」的称呼、说明，与它的可选项来源里的「全部技能」与各项的说明，/skills 指令与它两个参数的说明、回复
+// 本插件自己的原文字典：显示名、配置项，技能页与会话右侧技能页的文字、列表、状态、动作回执与报错（只读的来源、删不掉技能目录、
+// 不能提升与提升失败、没有这一层），工具分组名与概述，按会话字段「启用的技能」的称呼、说明，与它的可选项来源里的「全部技能」与
+// 各项的说明，/skills 指令与它两个参数的说明、回复
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -26,6 +27,19 @@ const SOURCE = {
   notPromotable: '技能 {name} 不能提升：只有来自项目文件夹的技能能提升到全局',
   promoted: '已把技能 {name} 提升到全局',
   promoteFailed: '提升技能 {name} 失败: {error}',
+  status: '状态',
+  enabledState: '启用',
+  enabledByName: '启用（按名字）',
+  disabledState: '没启用',
+  someEnabled: '部分启用',
+  enable: '启用',
+  disable: '停用',
+  inherit: '恢复继承',
+  resetDefault: '恢复默认',
+  noLayer: '这个会话没有这一层：子会话只有本会话一层，按 id 留下的空记录与还没有场所记录的会话没有场所层',
+  noPlaceLayer: '这一层没有可列的：子会话只有本会话一层，按 id 留下的空记录与还没有场所记录的会话没有场所层',
+  childOnly: '这一层没有可列的：子会话只有本会话一层',
+  noLoadSkill: '这个会话选的工具里没有 load_skill：启用的技能不会列给模型，也加载不了',
   noSkills: '还没有技能',
   name: '名称',
   description: '描述',

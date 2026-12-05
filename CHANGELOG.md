@@ -1327,6 +1327,12 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-webui-server：组装页面表时写上 `conditional`。
 - @aalis/plugin-webui-client：会话面板只在带 `conditional` 的页面推来 `page.invalidate` 时重取这个会话适用的页面；适用于全部会话的页面推来的只重取它的数据。这类页面的适用与否不会变，此前每次都多发一次 `GET /api/session-pages`，它在会话被删的那一刻推 invalidate 时，打开着那个会话的界面还会拿到 404。
 
+### 会话右侧的工具、技能两页
+
+- @aalis/plugin-tools：会话右侧面板新增「工具」页（从标签栏的「+」打开），分本会话、场所、全局三个标签，按这一层的生效值列分组与工具的开关状态，开与关写进这一层（单个工具的开关存 alias）；「恢复继承」（全局标签上是「恢复默认」）清掉这一层的工具分组与开关。按会话读写改经会话设置的管理面 `sessionSettings`，不再用 `sessionFields`。
+- @aalis/plugin-skills：会话右侧面板新增「技能」页，三个标签同上，按这一层「启用的技能」的生效值列状态，启用与停用写进这一层；本会话选的工具里没有 `load_skill` 时写明。按会话读写改经 `sessionSettings`，另加必需依赖 `events`（设置变了时重取）。
+- @aalis/api-session-settings：管理面的说明里加上给自己的项做会话面板页的插件。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

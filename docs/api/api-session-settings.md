@@ -141,7 +141,7 @@ interface SessionFieldReader<S> {
 
 ## 管理面 `sessionSettings`
 
-同一个服务名的另一个描述符，只给会话服务、建子会话的插件（plugin-subagent）与给自己的项做短指令的插件（[plugin-reach](../plugins/plugin-reach.md) 的 `/mode`，经 `setAs`）。显式列出交出的方法：
+同一个服务名的另一个描述符，只给会话服务、建子会话的插件（plugin-subagent）、给自己的项做短指令的插件（[plugin-reach](../plugins/plugin-reach.md) 的 `/mode`，经 `setAs`）与给自己的项做会话面板页的插件（[plugin-tools](../plugins/plugin-tools.md) 与 [plugin-skills](../plugins/plugin-skills.md) 的会话右侧两页，经 `rows`、`update` 按层读写）。显式列出交出的方法：
 
 | 方法 | 用处 |
 |---|---|

@@ -20,6 +20,7 @@ import {
   type ToolSelection,
   type ToolService,
   type ToolSummary,
+  type ToolSwitches,
   takenBackgroundParams,
   toolFailed,
 } from '@aalis/api-tools';
@@ -39,14 +40,28 @@ function policyOf(tool: Pick<RegisteredTool, 'policy'>): OperationPolicy {
 const UNGROUPED: ToolSelection = { groups: [], switches: {} };
 
 /**
- * 一条登记在这份选择里选上没有（见 ToolSelection）：开关里有它的 alias 按那一项，否则有原名按那一项，都没有按分组。列举面与执行面
- * 共用这一个判据。开关只认自有键：工具名可能与对象原型上的键同名（如 constructor）
+ * 开关里管这条登记的那一项：有它的 alias 取 alias，否则有原名取原名，都没有为 undefined（按分组）。开关只认自有键：工具名可能与
+ * 对象原型上的键同名（如 constructor）
  */
-function isSelected({ tool, alias }: Pick<Entry, 'tool' | 'alias'>, { groups, switches }: ToolSelection): boolean {
-  const key = Object.hasOwn(switches, alias) ? alias : tool.definition.function.name;
-  if (Object.hasOwn(switches, key)) return switches[key] === 'on';
+export function switchKey({ tool, alias }: Pick<Entry, 'tool' | 'alias'>, switches: ToolSwitches): string | undefined {
+  if (Object.hasOwn(switches, alias)) return alias;
+  const name = tool.definition.function.name;
+  return Object.hasOwn(switches, name) ? name : undefined;
+}
+
+/** 按分组选上没有：不属于任何分组的总是选上 */
+export function inGroups(tool: RegisteredTool, groups: readonly string[]): boolean {
   if (!tool.groups?.length) return true;
   return groups.includes('*') || tool.groups.some(group => groups.includes(group));
+}
+
+/**
+ * 一条登记在这份选择里选上没有（见 ToolSelection）：开关里有管它的一项（{@link switchKey}）按那一项，都没有按分组。列举面、执行面
+ * 与工具页共用这一个判据
+ */
+function isSelected(entry: Pick<Entry, 'tool' | 'alias'>, { groups, switches }: ToolSelection): boolean {
+  const key = switchKey(entry, switches);
+  return key === undefined ? inGroups(entry.tool, groups) : switches[key] === 'on';
 }
 
 /** 按声明可能要人批：门槛高于默认等级，或声明了确认 */
@@ -201,7 +216,7 @@ export class ToolRegistry implements ToolService {
     private readonly notify: (notice: Notice) => NoticeHandle,
     /** 会话的场所键（子会话取根会话的）；取不到时为 undefined，限场所的登记在它里面一条都不出现 */
     private readonly placeOf: (sessionId: string) => string | undefined,
-    /** 登记有增减：工具页重取 */
+    /** 工具或分组的登记有增减：两个工具页重取 */
     private readonly changed: () => void,
   ) {
     this.logger = logger.child('tools');
@@ -443,9 +458,12 @@ export class ToolRegistry implements ToolService {
 
   registerGroup(group: Omit<ToolGroupInfo, 'pluginName'>, contextId: string, seat: string): () => void {
     const off = this._groups.add({ name: group.name, seat, value: { ...group, pluginName: contextId } });
+    this.changed();
     this.logger.debug(`注册工具分组: ${group.name} (来自 ${contextId})`);
     return () => {
-      if (off()) this.logger.debug(`注销工具分组: ${group.name}`);
+      if (!off()) return;
+      this.changed();
+      this.logger.debug(`注销工具分组: ${group.name}`);
     };
   }
 

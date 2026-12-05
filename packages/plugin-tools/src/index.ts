@@ -1,15 +1,15 @@
 import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
 import { ownHostConfig } from '@aalis/api-host-config';
-import { rootSessionOf, sessionManager } from '@aalis/api-session-manager';
-import { sessionFields } from '@aalis/api-session-settings';
+import { isUnfiled, rootSessionOf, sessionManager } from '@aalis/api-session-manager';
+import { sessionSettings } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
 import { backgroundTasks, type ToolSwitches, tools } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
 import { config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { BackgroundTasks, DEFAULT_LIMITS } from './background.js';
-import { defineToolsPage } from './pages.js';
+import { defineSessionToolsPage, defineToolsPage, type PanelScope, type PanelTarget } from './pages.js';
 import { t } from './texts.js';
 import { ToolRegistry } from './tools.js';
 
@@ -72,9 +72,12 @@ export default definePlugin({
     events,
     lifecycle,
     config,
-    /** 按会话读「工具分组」与「单个工具的开关」。必需：不在时各会话取插件配置里的值，比某个会话设的宽，破坏性工具就够得着了 */
-    sessionFields,
-    /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
+    /**
+     * 按会话读「工具分组」与「单个工具的开关」，会话右侧的工具页按层读写它们（管理面）。必需：不在时各会话取插件配置里的值，比某个
+     * 会话设的宽，破坏性工具就够得着了
+     */
+    sessionSettings,
+    /** 按会话字段的全局层：宿主配置文档里本实例的那一段；它变了时会话右侧的工具页重取 */
     document: optional(ownHostConfig),
     /** 后台任务登记写进插件数据；没有时只记在内存里 */
     storage: optional(storage),
@@ -99,7 +102,7 @@ export default definePlugin({
       return rootSessionOf(sm.getSession(sessionId), id => sm.getSession(id))?.createdFrom !== undefined ? ['*'] : [];
     };
     // 同一个值作为字段的 actual 交给会话设置：会话的行上写出来，编辑从它开始，建子会话时写下
-    const fields = caps.sessionFields.use.fields(configSchema, caps, {
+    const fields = caps.sessionSettings.use.fields(configSchema, caps, {
       enabledToolGroups: sessionId => {
         if (sessionId === undefined) return undefined;
         const value = unsetGroups(sessionId);
@@ -144,9 +147,31 @@ export default definePlugin({
       selectionOf,
       notice => caps.webui.use.notify(notice),
       placeOf,
-      () => page.invalidate(),
+      () => {
+        page.invalidate();
+        panel.invalidate();
+      },
     );
     const page = defineToolsPage(caps.webui.use, registry);
+    /** 会话右侧的工具页每个标签写到哪：同会话的设置标签，子会话只有本会话，场所要根会话不是空记录、场所有记录 */
+    const targetOf = (scope: PanelScope, sessionId: string): PanelTarget | undefined => {
+      if (scope === 'session') return { sessionId };
+      const sm = caps.sessionManager.present ? caps.sessionManager.use : undefined;
+      const session = sm?.getSession(sessionId);
+      if (!sm || !session || session.parentId !== undefined) return undefined;
+      if (scope === 'global') return { layer: { scope: 'global' } };
+      const key = sm.placeOf(sessionId).key;
+      return !isUnfiled(session) && sm.getPlace(key) ? { layer: { scope: 'place', key } } : undefined;
+    };
+    const panel = defineSessionToolsPage(caps.webui.use, registry, {
+      settings: caps.sessionSettings.use,
+      self: lifecycle.use.id,
+      targetOf,
+      placeOf,
+    });
+    // 场所与会话记录上的值变了另有事件，插件配置（全局层）变了看宿主配置文档
+    events.use.on('session-settings:changed', () => panel.invalidate());
+    caps.document.follow(document => document.watch(() => panel.invalidate()));
     caps.provide.use(tools, registry);
     caps.provide.use(backgroundTasks, tasks);
   },

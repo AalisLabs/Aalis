@@ -503,8 +503,8 @@ export const sessionFields = defineService<SessionSettingsService, SessionFields
 }));
 
 /**
- * 管理面：只给会话服务、建子会话的插件（建子会话、父会话改子会话的设置）与给自己的项做短指令的插件（经 setAs 写本会话层）。
- * 显式列出交出的方法，不经原型链
+ * 管理面：只给会话服务、建子会话的插件（建子会话、父会话改子会话的设置）、给自己的项做短指令的插件（经 setAs 写本会话层）与给
+ * 自己的项做会话面板页的插件（经 rows、update 按层读写）。显式列出交出的方法，不经原型链
  */
 export const sessionSettings = defineService<SessionSettingsService, SessionSettingsAdmin>('session-settings', port => {
   const provider = port.provider;
