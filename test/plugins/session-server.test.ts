@@ -28,6 +28,7 @@ import {
   RPC_ERROR_CODES,
   SESSION_PROTOCOL_VERSION,
   type SessionMethod,
+  type SessionMethodParams,
   sessionProtocol,
 } from '../../packages/api-session-protocol/src/index.js';
 import { SESSION_LAYERS } from '../../packages/api-session-settings/src/index.js';
@@ -50,7 +51,8 @@ import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 会话服务（plugin-session-server）的前一半：握手；会话列表的分区、分组、状态、排序、搜索与分页，摘要的聊天窗口与场所；
+// 会话服务（plugin-session-server）的前一半：握手；会话列表的分区、分组、状态、排序、搜索与分页，摘要的聊天窗口与场所，
+// 已归档的按最后一次对话排、按时间范围取与日期组；
 // watch 的增量推送；建、改名、归档、删除与批量；会话设置的各行与各层（层表、场所、只能设到场所为止的项、全局默认层由
 // 服务偏好承担的「模型」）；「我的」区的已读；工作区的分组、登记与取消登记、建在工作区里的会话，列本机文件夹。
 // 全部经 sessionProtocol.connect 直接收发帧，不走网络；收到的每个结果与通知都先过协议 schema。
@@ -115,6 +117,10 @@ const OTHER = () => fieldsPlugin('zz-other', OTHER_SCHEMA);
 function clock(at: number): void {
   vi.setSystemTime(at);
 }
+
+/** 服务进程时区里的时刻：年、月（1–12）、日、时、分 */
+const local = (year: number, month: number, date = 1, hours = 0, minutes = 0) =>
+  new Date(year, month - 1, date, hours, minutes).getTime();
 
 /**
  * stored：会话表里预置的记录；mem：记忆后端（给了就不用 stored）；files：插件数据（已读记录）；doc：宿主配置文档（插件配置与 sessionConfig）；
@@ -536,6 +542,153 @@ describe('会话列表', () => {
       place: { key: 'onebot:group:1', kind: 'window', name: '群' },
     });
     expect((await c.fail('sessions/list', { parentId: 'session-nope' })).data?.code).toBe('not-found');
+  });
+
+  it('已归档的按最后一次对话排（最后一轮结束的时刻，没对话过的按建档时刻），归档与改名刷新的最后活动不影响；from、to 按同一个时刻筛，from 含、to 不含，没归档的列表同样筛', async () => {
+    const { server, sm, turn } = await setup();
+    const ids: Record<string, string> = {};
+    for (const [at, name] of [
+      [1_000, 'P'],
+      [2_000, 'Q'],
+      [3_000, 'R'],
+      [4_000, 'S'],
+    ] as const) {
+      clock(at);
+      ids[name] = (await sm.createSession({ name })).id;
+    }
+    clock(5_000);
+    // 静默的一轮：她没开口，不算完成未读，排序只看最后一次对话
+    await turn(ids.P, 'silent');
+    const c = client(server());
+    await c.init();
+    for (const [at, name] of [
+      [6_000, 'P'],
+      [7_000, 'R'],
+      [8_000, 'Q'],
+    ] as const) {
+      clock(at);
+      await c.call('session/archive', { sessionId: ids[name] });
+    }
+    clock(9_000);
+    await c.call('session/rename', { sessionId: ids.R, title: 'R2' });
+    const titles = async (params: SessionMethodParams<'sessions/list'>) =>
+      (await c.list(params)).sessions.map(s => s.title);
+
+    expect(await titles({ archived: true })).toEqual(['P', 'R2', 'Q']);
+    expect(await titles({ archived: true, from: 2_000, to: 5_000 })).toEqual(['R2', 'Q']);
+    expect(await titles({ archived: true, from: 5_000 })).toEqual(['P']);
+    expect(await titles({ archived: true, to: 2_000 })).toEqual([]);
+    expect(await titles({ section: 'owner', from: 4_000 })).toEqual(['S']);
+  });
+
+  it('archived 为真、不给 parentId 时带日期组：已归档的根会话按最后一次对话在服务进程时区里的日子分今天、昨天、近 7 天、近 30 天，更早的今年按月、往年按年（年里有月）；只列有会话的组，新的在前；不受分区、搜索、时间范围与分页影响；别的列表不带', async () => {
+    const { server, sm, turn } = await setup();
+    const NOW = local(2026, 12, 5, 12);
+    const day = (back: number) => local(2026, 12, 5 - back);
+    const archived: string[] = [];
+    const make = async (at: number, archive = true) => {
+      clock(at);
+      const session = await sm.createSession({ name: `S${at}` });
+      if (archive) archived.push(session.id);
+      return session;
+    };
+    await make(local(2026, 12, 5, 0, 1));
+    await make(local(2026, 12, 4, 23, 59));
+    await make(day(6));
+    await make(day(6) - 1);
+    await make(day(29));
+    await make(day(29) - 1);
+    await make(local(2026, 3, 3));
+    await make(local(2025, 12, 31, 23));
+    await make(local(2025, 1, 15));
+    await make(local(2023, 7, 1));
+    await make(local(2024, 5, 1), false);
+    // 2022 年建的、今天才对话过：按最后一次对话算在今天
+    const talked = await make(local(2022, 6, 1));
+    clock(NOW - 60_000);
+    await turn(talked.id);
+    await openRoom(sm, 'onebot:10000:group:1', '群');
+    const room = roomOf(sm, 'onebot:10000:group:1');
+    archived.push(room);
+    // 子会话不算：它要是算进去，会多出 2021 年一组
+    clock(local(2021, 1, 1));
+    const child = await sm.createChildSession(room, { name: '子' });
+    clock(NOW);
+    for (const id of [...archived, child.id]) await sm.updateSession(id, { status: 'archived' });
+    const c = client(server());
+    await c.init();
+
+    const dates = [
+      { span: 'today', from: day(0) },
+      { span: 'yesterday', from: day(1), to: day(0) },
+      { span: 'last7', from: day(6), to: day(1) },
+      { span: 'last30', from: day(29), to: day(6) },
+      { span: 'month', month: 11, from: local(2026, 11), to: day(29) },
+      { span: 'month', month: 3, from: local(2026, 3), to: local(2026, 4) },
+      {
+        span: 'year',
+        year: 2025,
+        from: local(2025, 1),
+        to: local(2026, 1),
+        months: [
+          { month: 12, from: local(2025, 12), to: local(2026, 1) },
+          { month: 1, from: local(2025, 1), to: local(2025, 2) },
+        ],
+      },
+      {
+        span: 'year',
+        year: 2023,
+        from: local(2023, 1),
+        to: local(2024, 1),
+        months: [{ month: 7, from: local(2023, 7), to: local(2023, 8) }],
+      },
+    ];
+    expect((await c.list({ archived: true })).dates).toEqual(dates);
+    for (const params of [
+      { section: 'rooms' as const },
+      { query: '没有这个' },
+      { from: day(1), to: day(0) },
+      { limit: 1, cursor: '3' },
+    ]) {
+      expect((await c.list({ archived: true, ...params })).dates, JSON.stringify(params)).toEqual(dates);
+    }
+    expect((await c.list({ archived: true, from: day(0) })).sessions.map(s => s.id).sort()).toEqual(
+      [archived[0], talked.id, room].sort(),
+    );
+    expect((await c.list()).dates).toBeUndefined();
+    expect((await c.list({ archived: false })).dates).toBeUndefined();
+    expect((await c.list({ parentId: room, archived: true })).dates).toBeUndefined();
+  });
+
+  it('日期组：近 30 天跨进去年时，往年那一年与它的月截到近 30 天的起点；年头一天的今天、昨天各成一组，同一个月的几个会话成一组', async () => {
+    const { server, sm } = await setup();
+    for (const at of [
+      local(2027, 1, 1, 8),
+      local(2026, 12, 31, 8),
+      local(2026, 12, 10),
+      local(2026, 12, 2),
+      local(2026, 12, 1, 23),
+    ]) {
+      clock(at);
+      const session = await sm.createSession({ name: String(at) });
+      await sm.updateSession(session.id, { status: 'archived' });
+    }
+    clock(local(2027, 1, 1, 12));
+    const c = client(server());
+    await c.init();
+    const cut = local(2026, 12, 3);
+    expect((await c.list({ archived: true })).dates).toEqual([
+      { span: 'today', from: local(2027, 1, 1) },
+      { span: 'yesterday', from: local(2026, 12, 31), to: local(2027, 1, 1) },
+      { span: 'last30', from: cut, to: local(2026, 12, 26) },
+      {
+        span: 'year',
+        year: 2026,
+        from: local(2026, 1),
+        to: cut,
+        months: [{ month: 12, from: local(2026, 12), to: cut }],
+      },
+    ]);
   });
 });
 

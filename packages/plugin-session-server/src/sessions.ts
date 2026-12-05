@@ -21,6 +21,7 @@ import {
   type WorkspaceInfo,
 } from '@aalis/api-session-manager';
 import {
+  type DateGroup,
   type RoomGroup,
   RPC_ERROR_CODES,
   type SessionMethodParams,
@@ -94,6 +95,10 @@ async function checked<T>(run: () => T | Promise<T>): Promise<T> {
 /** 写进宿主文档的几层落盘失败时回包另带的那一句 */
 const unsaved = ({ saveError }: { saveError?: unknown }) =>
   saveError === undefined ? {} : { unsaved: saveFailureText(saveError, 'reload') };
+
+/** 最后一次对话的时刻：最后一轮结束的时刻，没对话过的按建档时刻。已归档的按它排、分日期组，时间范围按它筛 */
+const talkedAt = (info: { lastTurn?: { endedAt: number }; createdAt: number }) =>
+  info.lastTurn?.endedAt ?? info.createdAt;
 
 /**
  * 搜索：名称、标题、id 包含查询串（不分大小写），或查询串是「平台:目标」——出生平台与聊天窗口的目标
@@ -298,9 +303,59 @@ export function createSessions(deps: SessionDeps) {
   };
 
   /**
+   * 已归档的根会话的日期组：会话表过一遍、每条读最后一次对话的时刻，日子按服务进程的时区（Date 的本地时间）。近 30 天里分今天、
+   * 昨天、近 7 天、近 30 天，更早的按月，今年的月各成一组，往年的月归在年下面；年与月截到近 30 天的起点。只列有会话的组，新的在前
+   */
+  function dateGroups(): DateGroup[] {
+    const now = new Date();
+    const day = (back: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - back).getTime();
+    /** 近 30 天的起点：更早的按月 */
+    const edge = day(29);
+    const recent: DateGroup[] = [
+      { span: 'today', from: day(0) },
+      { span: 'yesterday', from: day(1), to: day(0) },
+      { span: 'last7', from: day(6), to: day(1) },
+      { span: 'last30', from: edge, to: day(6) },
+    ];
+    const hit = new Set<DateGroup>();
+    /** 近 30 天之前的会话落在的月：年乘 12 加月（0–11） */
+    const months = new Set<number>();
+    for (const info of sm.listSessions({ parentId: null, status: 'archived' })) {
+      const at = talkedAt(info);
+      const group = recent.find(each => at >= each.from);
+      if (group) {
+        hit.add(group);
+        continue;
+      }
+      const date = new Date(at);
+      months.add(date.getFullYear() * 12 + date.getMonth());
+    }
+    const start = (index: number) => new Date(Math.floor(index / 12), index % 12, 1).getTime();
+    const cut = (at: number) => Math.min(at, edge);
+    const month = (index: number) => ({ month: (index % 12) + 1, from: start(index), to: cut(start(index + 1)) });
+    const older: DateGroup[] = [];
+    for (const index of [...months].sort((a, b) => b - a)) {
+      const year = Math.floor(index / 12);
+      const last = older.at(-1);
+      if (year === now.getFullYear()) older.push({ span: 'month', ...month(index) });
+      else if (last?.span === 'year' && last.year === year) last.months.push(month(index));
+      else {
+        older.push({
+          span: 'year',
+          year,
+          from: start(year * 12),
+          to: cut(start(year * 12 + 12)),
+          months: [month(index)],
+        });
+      }
+    }
+    return [...recent.filter(group => hit.has(group)), ...older];
+  }
+
+  /**
    * 根会话：「我的」区在前，需要我处理、出错、完成未读、运行中依次靠前，其余按最后活动；房间在后，按最后活动。
-   * 子会话按最后活动。缺省不含已归档的，archived 为真时只列已归档的；background 只列有后台工作的，归档与否都列；
-   * instance、platform 只列一组房间。
+   * 子会话按最后活动。缺省不含已归档的，archived 为真时只列已归档的，按最后一次对话排，不给 parentId 时另带日期组；
+   * background 只列有后台工作的，归档与否都列；instance、platform 只列一组房间；from、to 按最后一次对话的时刻筛。
    */
   function list(params: SessionMethodParams<'sessions/list'>): SessionMethodResult<'sessions/list'> {
     if (params.cursor !== undefined && !/^\d+$/.test(params.cursor)) {
@@ -311,19 +366,22 @@ export function createSessions(deps: SessionDeps) {
     let rows = (parent ? sm.getChildren(parent.id) : sm.listSessions({ parentId: null })).filter(
       info => params.background || (info.status === 'archived') === archived,
     );
-    const { instance, platform } = params;
+    const { instance, platform, from, to } = params;
     if (instance !== undefined) rows = rows.filter(info => info.originInstance === instance);
     if (platform !== undefined) {
       rows = rows.filter(info => info.originPlatform === platform && info.originInstance === undefined);
     }
     if (params.query) rows = rows.filter(info => matches(info, params.query ?? ''));
+    if (from !== undefined) rows = rows.filter(info => talkedAt(info) >= from);
+    if (to !== undefined) rows = rows.filter(info => talkedAt(info) < to);
     const tasks = deps.runningTasks();
     let listed = rows.map(info => summarize(info, tasks));
     if (!parent && params.section) listed = listed.filter(summary => summary.section === params.section);
     if (params.background) listed = listed.filter(summary => summary.background > 0);
     const rank = (s: SessionSummary) =>
       parent ? 0 : s.section === 'rooms' ? 5 : s.attention ? 0 : s.error ? 1 : s.unread ? 2 : s.running ? 3 : 4;
-    listed.sort((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt);
+    if (archived) listed.sort((a, b) => talkedAt(b) - talkedAt(a));
+    else listed.sort((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt);
 
     const offset = Number(params.cursor ?? 0);
     const end = offset + (params.limit ?? PAGE_SIZE);
@@ -332,6 +390,7 @@ export function createSessions(deps: SessionDeps) {
       nextCursor: end < listed.length ? String(end) : undefined,
       groups: groups(),
       workspaces: workspaces(),
+      ...(archived && !parent ? { dates: dateGroups() } : {}),
     };
   }
 

@@ -249,9 +249,10 @@ export type WorkspaceGroup = z.infer<typeof WorkspaceGroupSchema>;
  * 房间在后，按最后活动从新到旧。给 parentId 时列它的直接子会话，按最后活动从新到旧，不看 section。
  * - instance 只列这个适配器实例接管的房间，platform 只列这个平台还没记下实例的房间（groups 里没有 instance 的那一组），
  *   两者不同时给；房间表据此一次取全一组；
- * - archived 缺省不含已归档的会话，为 true 时只列已归档的；
+ * - archived 缺省不含已归档的会话，为 true 时只列已归档的，按最后一次对话从新到旧排（不分区、不看状态）；
  * - background 只列 background 大于 0 的会话，已归档的与没归档的都列，不与 archived 同时给；
- * - query 按名称、标题、id 匹配（不分大小写），也认「平台:群号」。cursor 取上一页的 nextCursor。
+ * - query 按名称、标题、id 匹配（不分大小写），也认「平台:群号」。cursor 取上一页的 nextCursor；
+ * - from、to 按最后一次对话的时刻筛（最后一轮结束的时刻，没对话过的按建档时刻），from 含、to 不含。
  */
 export const SessionsListParamsSchema = z
   .object({
@@ -262,11 +263,35 @@ export const SessionsListParamsSchema = z
     archived: z.boolean().optional(),
     background: z.literal(true).optional(),
     query: z.string().optional(),
+    from: z.number().optional(),
+    to: z.number().optional(),
     cursor: z.string().optional(),
     limit: z.number().int().min(1).max(200).optional(),
   })
   .refine(p => p.instance === undefined || p.platform === undefined, { message: 'instance 与 platform 不同时给' })
   .refine(p => p.background === undefined || p.archived === undefined, { message: 'background 与 archived 不同时给' });
+
+/** 一个日历月：月（1–12）与这一组的范围 */
+const DateMonthSchema = z.object({ month: z.number().int().min(1).max(12), from: z.number(), to: z.number() });
+
+/**
+ * 已归档的会话按最后一次对话的日子分的一组，日子按服务进程的时区：最后一次对话落在 [from, to) 的会话在这一组，today 没有 to。
+ * today 今天，yesterday 昨天，last7 近 7 天里再早的，last30 近 30 天里再早的；更早的今年的一个月一组（month），往年的一年一组
+ * （year，months 是这一年里有会话的各月，新的在前）。年与月都截到近 30 天的起点
+ */
+export const DateGroupSchema = z.discriminatedUnion('span', [
+  z.object({ span: z.literal('today'), from: z.number() }),
+  z.object({ span: z.enum(['yesterday', 'last7', 'last30']), from: z.number(), to: z.number() }),
+  DateMonthSchema.extend({ span: z.literal('month') }),
+  z.object({
+    span: z.literal('year'),
+    year: z.number().int(),
+    from: z.number(),
+    to: z.number(),
+    months: z.array(DateMonthSchema),
+  }),
+]);
+export type DateGroup = z.infer<typeof DateGroupSchema>;
 
 export const SessionsListResultSchema = z.object({
   sessions: z.array(SessionSummarySchema),
@@ -276,6 +301,8 @@ export const SessionsListResultSchema = z.object({
   groups: z.array(RoomGroupSchema),
   /** 工作区的各组，同样不受分区、搜索与分页影响 */
   workspaces: z.array(WorkspaceGroupSchema),
+  /** archived 为真、不给 parentId 时才有：已归档的根会话的日期组，只列有会话的，新的在前；同样不受分区、搜索、时间范围与分页影响 */
+  dates: z.array(DateGroupSchema).optional(),
 });
 
 /** `sessions/watch` 之后的增量：变了的会话给完整摘要，删掉的给 id，另附最新的房间分组与工作区的各组 */

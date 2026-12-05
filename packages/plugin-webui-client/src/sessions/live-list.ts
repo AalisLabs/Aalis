@@ -9,17 +9,21 @@ import {
   type WorkspaceGroup,
 } from '../protocol/session-client';
 import { inGroup } from '../routes';
+import { talkedAt } from './archive';
 import { STATUS_ORDER, statusOf } from './status';
 
 // 一份会话列表：翻页取全，之后按 sessions/changed 的增量即时更新，断线重连后重取。
 // 增量里的会话按同一份筛选条件判断进不进这份列表，排序也照服务端的规则在本地重排
 
-/** 列表的范围，就是 sessions/list 的参数：「我的」区、一组房间、已归档的、某个会话的子会话、有后台工作的根会话 */
+/**
+ * 列表的范围，就是 sessions/list 的参数：「我的」区、一组房间、已归档的（可以只取最后一次对话落在 [from, to) 的）、某个会话的
+ * 子会话、有后台工作的根会话
+ */
 type SessionListQuery =
   | { section: 'owner' }
   | { instance: string }
   | { platform: string }
-  | { archived: true }
+  | { archived: true; from?: number; to?: number }
   | { parentId: string }
   | { background: true };
 
@@ -33,7 +37,10 @@ function belongs(query: SessionListQuery, s: SessionSummary): boolean {
   if ('parentId' in query) return s.parentId === query.parentId && !s.archived;
   if (s.parentId !== undefined) return false;
   if ('background' in query) return s.background > 0;
-  if ('archived' in query) return s.archived;
+  if ('archived' in query) {
+    const at = talkedAt(s);
+    return s.archived && (query.from === undefined || at >= query.from) && (query.to === undefined || at < query.to);
+  }
   if (s.archived) return false;
   if ('section' in query) return s.section === query.section;
   return inGroup(s, query);
@@ -45,7 +52,9 @@ const rank = (s: SessionSummary) => {
   return status === undefined ? STATUS_ORDER.length : STATUS_ORDER.indexOf(status);
 };
 
+/** 已归档的按最后一次对话从新到旧；「我的」区按状态的先后，其余按最后活动从新到旧 */
 function sorted(query: SessionListQuery, rows: Iterable<SessionSummary>): SessionSummary[] {
+  if ('archived' in query) return [...rows].sort((a, b) => talkedAt(b) - talkedAt(a));
   const byRank = 'section' in query;
   return [...rows].sort((a, b) => (byRank ? rank(a) - rank(b) : 0) || b.updatedAt - a.updatedAt);
 }

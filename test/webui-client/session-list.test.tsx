@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RPC_ERROR_CODES } from '../../packages/api-session-protocol/src/index.js';
+import { type DateGroup, RPC_ERROR_CODES } from '../../packages/api-session-protocol/src/index.js';
 import { SESSION_PROTOCOL } from '../../packages/plugin-webui-client/src/plugins/list.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
@@ -36,6 +36,36 @@ import { snapshot, userMessage } from './items.js';
 const DAY = 24 * 60 * 60_000;
 const NOW = new Date(2026, 9, 3, 15, 0).getTime();
 
+/** 服务进程时区里的时刻：年、月（1–12）、日、时 */
+const local = (year: number, month: number, date = 1, hours = 0) => new Date(year, month - 1, date, hours).getTime();
+const TODAY = local(2026, 10, 3);
+/** 已归档的日期组：今天、昨天、近 7 天、近 30 天、今年的 8 月，与往年的 2025 年（12 月、3 月） */
+const DATES: DateGroup[] = [
+  { span: 'today', from: TODAY },
+  { span: 'yesterday', from: local(2026, 10, 2), to: TODAY },
+  { span: 'last7', from: local(2026, 9, 27), to: local(2026, 10, 2) },
+  { span: 'last30', from: local(2026, 9, 4), to: local(2026, 9, 27) },
+  { span: 'month', month: 8, from: local(2026, 8), to: local(2026, 9, 4) },
+  {
+    span: 'year',
+    year: 2025,
+    from: local(2025, 1),
+    to: local(2026, 1),
+    months: [
+      { month: 12, from: local(2025, 12), to: local(2026, 1) },
+      { month: 3, from: local(2025, 3), to: local(2025, 4) },
+    ],
+  },
+];
+
+/** 假的 sessions/list，已归档的列表另带日期组 */
+const withDates =
+  (pick: Parameters<typeof lists>[0], dates = DATES) =>
+  (params: Parameters<ReturnType<typeof lists>>[0]) => ({
+    ...lists(pick)(params),
+    ...(params.archived ? { dates } : {}),
+  });
+
 let app: Harness | undefined;
 let restoreDialog: () => void;
 
@@ -67,6 +97,9 @@ const titles = (list: HTMLElement) =>
   within(list)
     .queryAllByRole('link')
     .map(link => link.querySelector('.list-item-title')?.firstChild?.textContent);
+/** 归档区里的日期组头（展开开关）上看得到的字，不含「已归档」本身 */
+const headers = (area: HTMLElement) =>
+  [...area.querySelectorAll('.disclosure')].slice(1).map(button => button.textContent);
 
 describe('会话列表', () => {
   it('工作区的组里按需要处理、出错、完成未读、运行中排前，其余按最后活动；行首标记与状态句', async () => {
@@ -482,11 +515,27 @@ describe('行的「更多」与归档区', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('已归档区默认折叠，展开时按 archived 取；行的「更多」能恢复', async () => {
-    const archived = [summary('old', { title: '旧事', archived: true })];
+  it('已归档区默认折叠；展开时只取日期组、只写组头（今天、昨天、近 7 天、近 30 天、今年的月、往年的年），组默认折叠，展开一组才按它的范围取；年展开出它的月，月的读屏名带年；行的「更多」能恢复', async () => {
+    const talked = summary('t1', {
+      title: '今天聊过',
+      archived: true,
+      lastTurn: { outcome: 'replied', endedAt: NOW - 2 * 60 * 60_000 },
+      updatedAt: NOW,
+    });
+    const winter = summary('d1', { title: '去年腊月', archived: true, createdAt: local(2025, 12, 20) });
     const restored: unknown[] = [];
     app = await renderApp('/', {
-      'sessions/list': lists(p => (p.archived ? archived : p.section === 'owner' ? mine : [])),
+      'sessions/list': withDates(p =>
+        !p.archived
+          ? p.section === 'owner'
+            ? mine
+            : []
+          : p.from === TODAY
+            ? [talked]
+            : p.from === local(2025, 12)
+              ? [winter]
+              : [],
+      ),
       'session/unarchive': params => {
         restored.push(params);
         return {};
@@ -496,16 +545,114 @@ describe('行的「更多」与归档区', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(listRequests().some(p => p.archived)).toBe(false);
     fireEvent.click(toggle);
-    const list = await within(left()).findByRole('list', { name: '已归档' });
-    expect(listRequests().find(p => p.archived)).toEqual({ archived: true, limit: 200 });
-    fireEvent.click(within(list).getByRole('button', { name: '更多' }));
+    const area = section('已归档');
+    await within(area).findByRole('button', { name: '今天' });
+    expect(headers(area)).toEqual(['今天', '昨天', '近 7 天', '近 30 天', '8 月', '2025 年']);
+    expect(within(area).queryAllByRole('list')).toEqual([]);
+    expect(listRequests().filter(p => p.archived)).toEqual([{ archived: true, limit: 1 }]);
+
+    fireEvent.click(within(area).getByRole('button', { name: '今天' }));
+    const today = await within(area).findByRole('list', { name: '今天' });
+    expect(titles(today)).toEqual(['今天聊过']);
+    expect(within(today).getByRole('link').querySelector('time')?.textContent, '写最后一次对话的时间').toBe('13:00');
+    expect(
+      listRequests()
+        .filter(p => p.archived)
+        .at(-1),
+    ).toEqual({ archived: true, from: TODAY, limit: 200 });
+
+    fireEvent.click(within(area).getByRole('button', { name: '2025 年' }));
+    expect(headers(area)).toEqual(['今天', '昨天', '近 7 天', '近 30 天', '8 月', '2025 年', '12 月', '3 月']);
+    expect(listRequests().filter(p => p.archived)).toHaveLength(2);
+    fireEvent.click(within(area).getByRole('button', { name: '2025 年 12 月' }));
+    const december = await within(area).findByRole('list', { name: '2025 年 12 月' });
+    expect(titles(december)).toEqual(['去年腊月']);
+    expect(
+      listRequests()
+        .filter(p => p.archived)
+        .at(-1),
+    ).toEqual({
+      archived: true,
+      from: local(2025, 12),
+      to: local(2026, 1),
+      limit: 200,
+    });
+
+    fireEvent.click(within(today).getByRole('button', { name: '更多' }));
     expect(screen.queryByRole('menuitem', { name: '改名' })).toBeNull();
     fireEvent.click(screen.getByRole('menuitem', { name: '恢复' }));
-    await vi.waitFor(() => expect(restored).toEqual([{ sessionId: 'old' }]));
+    await vi.waitFor(() => expect(restored).toEqual([{ sessionId: 't1' }]));
+  });
+
+  it('一组里先显示 50 个，下面「再显示」接着显示 50 个，剩下不到 50 个时写剩下的数', async () => {
+    const many = Array.from({ length: 120 }, (_, i) =>
+      summary(`s${i}`, { title: `会话${i}`, archived: true, createdAt: NOW - 1000 - i }),
+    );
+    app = await renderApp('/', { 'sessions/list': withDates(p => (p.archived ? many : [])) });
+    fireEvent.click(await within(left()).findByRole('button', { name: '已归档' }));
+    fireEvent.click(await within(section('已归档')).findByRole('button', { name: '今天' }));
+    const list = await within(section('已归档')).findByRole('list', { name: '今天' });
+    expect(titles(list)).toHaveLength(50);
+    expect(titles(list)[0]).toBe('会话0');
+    fireEvent.click(within(list).getByRole('button', { name: '再显示 50 个' }));
+    expect(titles(list)).toHaveLength(100);
+    fireEvent.click(within(list).getByRole('button', { name: '再显示 20 个' }));
+    expect(titles(list)).toHaveLength(120);
+    expect(within(list).queryByRole('button', { name: /再显示/ })).toBeNull();
+  });
+
+  it('推送即时更新：展开着的组按最后一次对话增删、重排，恢复了的移出；日期组随推送重取', async () => {
+    let dates: DateGroup[] = [DATES[0]];
+    const first = summary('t1', { title: '甲', archived: true, createdAt: NOW - 3000 });
+    app = await renderApp('/', {
+      'sessions/list': p => ({
+        ...lists(q => (q.archived ? [first] : []))(p),
+        ...(p.archived ? { dates } : {}),
+      }),
+    });
+    fireEvent.click(await within(left()).findByRole('button', { name: '已归档' }));
+    const area = section('已归档');
+    fireEvent.click(await within(area).findByRole('button', { name: '今天' }));
+    const list = await within(area).findByRole('list', { name: '今天' });
+    expect(titles(list)).toEqual(['甲']);
+    const server = FakeWebSocket.at('/session');
+    dates = [DATES[0], DATES[1]];
+    act(() =>
+      server.notify('sessions/changed', {
+        upserts: [
+          summary('t2', {
+            title: '乙',
+            archived: true,
+            createdAt: NOW - 5000,
+            lastTurn: { outcome: 'silent', endedAt: NOW - 1000 },
+          }),
+          summary('t3', { title: '丙', archived: true, createdAt: local(2026, 10, 2, 9) }),
+          summary('t4', { title: '丁', createdAt: NOW - 500 }),
+        ],
+        removes: [],
+        groups: [],
+        workspaces: [HOME_WORKSPACE],
+      }),
+    );
+    expect(titles(list)).toEqual(['乙', '甲']);
+    await within(area).findByRole('button', { name: '昨天' });
+    act(() =>
+      server.notify('sessions/changed', {
+        upserts: [
+          summary('t2', { title: '乙', archived: false, lastTurn: { outcome: 'silent', endedAt: NOW - 1000 } }),
+        ],
+        removes: [],
+        groups: [],
+        workspaces: [HOME_WORKSPACE],
+      }),
+    );
+    expect(titles(list)).toEqual(['甲']);
   });
 
   it('没有归档的会话时写一行', async () => {
-    app = await renderApp('/', { 'sessions/list': lists(() => []) });
+    app = await renderApp('/', {
+      'sessions/list': p => ({ ...lists(() => [])(p), ...(p.archived ? { dates: [] } : {}) }),
+    });
     fireEvent.click(await within(left()).findByRole('button', { name: '已归档' }));
     expect(await within(left()).findByText('没有归档的会话')).toBeTruthy();
   });

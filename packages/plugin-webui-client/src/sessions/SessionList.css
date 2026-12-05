@@ -123,6 +123,11 @@
   display: flex;
 }
 
+/* 往年的月归在年下面，往里缩一级 */
+.archive-months .disclosure {
+  padding-left: var(--space-6);
+}
+
 .room-group-more {
   width: 100%;
   min-height: var(--row-1line);

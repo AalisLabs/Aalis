@@ -201,6 +201,8 @@ const methodSamples: MethodSamples = {
         instance: '@aalis/plugin-adapter-onebot:a',
         archived: true,
         query: '读书',
+        from: 1_000,
+        to: 2_000,
         cursor: '50',
         limit: 50,
       },
@@ -223,6 +225,12 @@ const methodSamples: MethodSamples = {
           { platform: 'telegram', label: 'telegram', rooms: 2, accounts: 1, attention: 0 },
         ],
         workspaces,
+        dates: [
+          { span: 'today', from: 3_000 },
+          { span: 'last30', from: 1_000, to: 2_000 },
+          { span: 'month', month: 3, from: 500, to: 900 },
+          { span: 'year', year: 2025, from: 0, to: 400, months: [{ month: 12, from: 300, to: 400 }] },
+        ],
       },
       invalid: { sessions: [{ ...summary, running: 'yes' }], groups: [], workspaces },
     },
@@ -880,6 +888,17 @@ describe('会话协议 schema 往返', () => {
     expect(roundTrip(schema, bare)).toEqual(bare);
     expect(schema.safeParse({ ...bare, dirs: { home: '/zz' } }).success).toBe(false);
     expect(schema.safeParse({ ...bare, dirs: { home: '/zz', extra: [1] } }).success).toBe(false);
+  });
+
+  it('已归档的日期组：今天没有 to，别的组有；年里的月不带 span；认不出的组、超出 1 到 12 的月、缺 to 的近 7 天被拒', () => {
+    const { dates } = sessionMethods['sessions/list'].result.shape;
+    expect(dates.safeParse([{ span: 'today', from: 1 }]).success).toBe(true);
+    expect(dates.safeParse([{ span: 'week', from: 1, to: 2 }]).success).toBe(false);
+    expect(dates.safeParse([{ span: 'month', month: 13, from: 1, to: 2 }]).success).toBe(false);
+    expect(dates.safeParse([{ span: 'last7', from: 1 }]).success).toBe(false);
+    expect(
+      dates.safeParse([{ span: 'year', year: 2025, from: 1, to: 2, months: [{ month: 0, from: 1, to: 2 }] }]).success,
+    ).toBe(false);
   });
 
   it('sessions/list 的 background 只取 true，不与 archived 同给', () => {

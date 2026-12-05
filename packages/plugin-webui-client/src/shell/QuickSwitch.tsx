@@ -13,9 +13,9 @@ import { addressOf, inGroup, paths } from '../routes';
 import { placeText } from '../sessions/workspaces';
 import './QuickSwitch.css';
 
-// 快速切换：会话由会话服务按名称、id 与「平台:群号」搜（根会话，不含已归档的）；输入了字时另按名字找有自己地址的页面
-// （位置为插件详情或设置的）与插件（显示名、包名、实例 id），不分大小写。三组依次列出，方向键跨组选、回车打开；
-// 会话服务不在时只找页面与插件
+// 快速切换：会话由会话服务按名称、id 与「平台:群号」搜（根会话）；输入了字时另搜已归档的，接在没归档的后面、出处前写「已归档」，
+// 并按名字找有自己地址的页面（位置为插件详情或设置的）与插件（显示名、包名、实例 id），不分大小写。三组依次列出，方向键跨组选、
+// 回车打开；会话服务不在时只找页面与插件
 
 const RESULT_LIMIT = 20;
 
@@ -65,10 +65,13 @@ function Search({ onClose }: { onClose(): void }) {
 
   useEffect(() => {
     let stale = false;
-    client.request('sessions/list', { query: query.trim() || undefined, limit: RESULT_LIMIT }).then(
-      next => {
+    const typed = query.trim();
+    const search = (archived?: true) =>
+      client.request('sessions/list', { query: typed || undefined, archived, limit: RESULT_LIMIT });
+    Promise.all([search(), typed ? search(true) : undefined]).then(
+      ([next, archived]) => {
         if (stale) return;
-        setFound(next);
+        setFound({ ...next, sessions: [...next.sessions, ...(archived?.sessions ?? [])] });
         setError(undefined);
         setActive(0);
       },
@@ -86,14 +89,15 @@ function Search({ onClose }: { onClose(): void }) {
   const sections = [
     {
       label: tr('sessions'),
-      options: (found?.sessions ?? []).map(
-        (session): Option => ({
+      options: (found?.sessions ?? []).map((session): Option => {
+        const place = where(session, found?.groups ?? [], found?.workspaces ?? []);
+        return {
           key: session.id,
           title: session.title,
-          where: where(session, found?.groups ?? [], found?.workspaces ?? []),
+          where: session.archived ? [tr('archived'), place].filter(Boolean).join(' · ') : place,
           to: paths.session(session.id),
-        }),
-      ),
+        };
+      }),
     },
     {
       label: tr('pages'),

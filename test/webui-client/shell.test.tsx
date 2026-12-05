@@ -7,6 +7,7 @@ import {
   type Harness,
   HOME_WORKSPACE,
   installDialog,
+  listRequests,
   lists,
   placeIn,
   pluginRow as plugin,
@@ -47,7 +48,9 @@ afterEach(() => {
 
 const mine = [summary('a', { title: '整理周报' }), summary('b', { title: '读书笔记' })];
 const handlers = {
-  'sessions/list': lists(params => (params.section === 'owner' || params.query !== undefined ? mine : [])),
+  'sessions/list': lists(params =>
+    !params.archived && (params.section === 'owner' || params.query !== undefined) ? mine : [],
+  ),
 };
 
 const shell = () => document.querySelector('[data-phone]') as HTMLElement;
@@ -530,7 +533,9 @@ describe('搜索', () => {
     '/api/pages': { pages: [JOBS, SETTINGS_PAGE, NOTES] },
   };
   const found = {
-    'sessions/list': lists(params => mine.filter(session => !params.query || session.title.includes(params.query))),
+    'sessions/list': lists(params =>
+      params.archived ? [] : mine.filter(session => !params.query || session.title.includes(params.query)),
+    ),
   };
   const dialog = () => screen.getByRole('dialog', { name: '搜索' });
   const input = () => within(dialog()).getByRole('combobox', { name: '搜索会话、页面与插件' });
@@ -662,6 +667,34 @@ describe('搜索', () => {
           .map(option => option.textContent),
       ).toEqual(['周报甲app · work', '周报乙app · personal']),
     );
+  });
+
+  it('输入了字时另搜已归档的会话：接在没归档的后面，出处前写「已归档」；空的输入不列已归档的', async () => {
+    stubViewport(1440);
+    const archived = [summary('z', { title: '旧周报', archived: true })];
+    app = await renderApp('/', {
+      'sessions/list': lists(params =>
+        (params.archived ? archived : mine).filter(s => s.title.includes(params.query ?? '')),
+      ),
+    });
+    press({ key: 'k', code: 'KeyK', metaKey: true });
+    await vi.waitFor(() => expect(groups()).toEqual([['会话', ['整理周报', '读书笔记']]]));
+    expect(listRequests().some(p => p.archived)).toBe(false);
+    type('周报');
+    await vi.waitFor(() =>
+      expect(
+        within(dialog())
+          .getAllByRole('option')
+          .map(option => option.textContent),
+      ).toEqual(['整理周报默认工作区', '旧周报已归档 · 默认工作区']),
+    );
+    expect(listRequests().filter(p => p.query === '周报')).toEqual([
+      { query: '周报', limit: 20 },
+      { query: '周报', archived: true, limit: 20 },
+    ]);
+    fireEvent.keyDown(input(), { key: 'ArrowDown' });
+    fireEvent.keyDown(input(), { key: 'Enter', keyCode: 13 });
+    expect(app.where()).toBe('/s/z');
   });
 
   it('页面表与插件列表没取到时写明原因', async () => {

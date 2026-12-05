@@ -63,7 +63,7 @@ owner 的客户端（WebUI 与终端客户端）与守护进程之间的线上�
 
 | 方法或通知 | 参数 | 结果 |
 |---|---|---|
-| `sessions/list` | `{ section?, parentId?, instance?, platform?, archived?, background?, query?, cursor?, limit? }` | `{ sessions: SessionSummary[], nextCursor?, groups: RoomGroup[], workspaces: WorkspaceGroup[] }` |
+| `sessions/list` | `{ section?, parentId?, instance?, platform?, archived?, background?, query?, from?, to?, cursor?, limit? }` | `{ sessions: SessionSummary[], nextCursor?, groups: RoomGroup[], workspaces: WorkspaceGroup[], dates?: DateGroup[] }` |
 | `sessions/watch` | `{}` | `{}`；之后推 `sessions/changed` |
 | `sessions/changed`（通知） | `{ upserts: SessionSummary[], removes: string[], groups: RoomGroup[], workspaces: WorkspaceGroup[] }` | — |
 | `session/create` | `{ name?, parentId?, workspace? }` | `{ session: SessionSummary }`；带 `parentId` 时会话设置服务不在回 `unsupported`、不建；`workspace` 见下文「工作区」 |
@@ -126,6 +126,12 @@ interface RoomGroup {
   attention: number;          // 组里需要我处理的房间数（房间或它的子会话有推出、还没结的审批）
 }
 
+type DateGroup =                // 已归档的会话按最后一次对话的日子分的一组，见下文「已归档」
+  | { span: 'today'; from: number }
+  | { span: 'yesterday' | 'last7' | 'last30'; from: number; to: number }
+  | { span: 'month'; month: number; from: number; to: number }      // 今年再早的一个月，month 是 1–12
+  | { span: 'year'; year: number; from: number; to: number; months: Array<{ month: number; from: number; to: number }> };
+
 interface WorkspaceGroup {
   key: string;                // 场所键：摘要 place.key 与它相同的根会话在这一组；没有场所的根会话算默认工作区
   name: string;
@@ -140,7 +146,7 @@ interface WorkspaceGroup {
 ### 列表的规则
 
 - **分区**：「我的」（`owner`）是 owner 自己的会话，房间（`rooms`）是 IM 群与私聊（根会话的种类为 `room`）。不给 `section` 时两区都列，「我的」在前。
-- **排序**：「我的」区按需要我处理、出错、完成未读、运行中依次靠前，其余按最后活动从新到旧；房间按最后活动从新到旧，靠分组里的状态露出，不显示未读。
+- **排序**：「我的」区按需要我处理、出错、完成未读、运行中依次靠前，其余按最后活动从新到旧；房间按最后活动从新到旧，靠分组里的状态露出，不显示未读。已归档的列表另按最后一次对话排，见下文「已归档」。
 - **子会话**：不给 `parentId` 时只列根会话；给了就列它的直接子会话，按最后活动从新到旧，`section` 不起作用。父会话不存在回 `not-found`。
 - **归档**：缺省不含已归档的会话；`archived: true` 只列已归档的（界面的「已归档」区），归档的子会话同样按它取。她在已归档的会话里跑一轮不会让它回到列表，只有 `session/unarchive` 才回来。
 - **一组房间**：`instance` 只列这个适配器实例接管的房间，`platform` 只列这个平台还没记下实例的房间（`groups` 里没有 `instance` 的那一组），两者不同时给（同时给回 `invalidParams`）。房间表据此翻页取全一组，筛选与排序在客户端做。
@@ -148,7 +154,13 @@ interface WorkspaceGroup {
 - **后台**：`background: true` 只列 `background` 大于 0 的会话，已归档的与没归档的都列，运行状况的「正在运行」据此取；不与 `archived` 同时给（同时给回 `invalidParams`），只取 `true`。
 - **工作区**：`workspaces` 是工作区的各组，默认工作区在前，其后按登记先后，同样不受分区、搜索与分页影响。
 - **搜索**：`query` 按名称、标题、id 匹配，不分大小写，没取名的会话的默认名不参与匹配；也认「平台:目标」，按会话记下的出生平台与聊天窗口的目标（群号或对端账号）判，例如 `onebot:20001` 命中 QQ 群 20001 的会话。
+- **时间范围**：`from`、`to` 按最后一次对话的时刻筛（最后一轮结束的时刻，即摘要的 `lastTurn.endedAt`，没对话过的按 `createdAt`），`from` 含、`to` 不含，任何列表都能带。
 - **分页**：`limit` 缺省 50、最大 200；`cursor` 取上一页的 `nextCursor`，没有下一页时不给。坏的 `cursor` 回 `invalidParams`。
+
+### 已归档
+
+- **排序**：`archived: true` 的列表按最后一次对话从新到旧，不分区、不看状态；归档与改名刷新的最后活动不影响它。
+- **日期组**：不给 `parentId`、`archived: true` 时结果另带 `dates`：已归档的根会话按最后一次对话的日子分的组，日子按服务进程的时区，只列有会话的组，新的在前，同样不受分区、搜索、时间范围与分页影响。最后一次对话落在 `[from, to)` 的会话在这一组，`today` 没有 `to`（之后的都算今天）。近 30 天之内依次是 `today`（今天）、`yesterday`（昨天）、`last7`（近 7 天里再早的）、`last30`（近 30 天里再早的）；更早的按月：今年的一个月一组（`month`），往年的一年一组（`year`，`months` 是这一年里有会话的各月，新的在前），年与月都截到近 30 天的起点。服务端把会话表过一遍、每条读一个时刻得出，不查库。客户端拿一组的 `from`、`to` 按时间范围取这一组的会话；`dates` 不随推送下发，客户端收到 `sessions/changed` 后重取。
 
 ### 按会话树算的字段
 

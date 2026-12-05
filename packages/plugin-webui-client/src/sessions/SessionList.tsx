@@ -1,3 +1,4 @@
+import type { DateGroup } from '@aalis/api-session-protocol';
 import { Folder, FolderPlus, MessagesSquare, Plus, Search, Table2 } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
@@ -28,6 +29,7 @@ import { entryName, HOST_ENTRIES, useEntryCounts } from '../shell/entries';
 import { SessionGate, SessionsFetchError } from '../shell/SessionGate';
 import { Left, usePhone, useShell } from '../shell/Shell';
 import { useSessionActions } from './actions';
+import { type DateRange, dateLabel, talkedAt, useArchiveDates, yearMonthLabel } from './archive';
 import { useSessionList } from './live-list';
 import { useMine } from './mine';
 import { BackgroundStatus, SessionStatus, statusOf } from './status';
@@ -36,12 +38,14 @@ import { useWorkspaceActions, workspaceHints, workspaceLabel } from './workspace
 import './SessionList.css';
 
 // 左栏的会话列表：只列根会话。「工作区」在上，一个工作区一组（默认工作区在最上），组默认展开；房间按适配器实例分组，组默认
-// 折叠，有需要处理的自动展开；底部是默认折叠的「已归档」。子会话不在这里展开，在会话面板的「后台」标签里按会话树列出；
-// 有后台工作的行写「后台 N」。
+// 折叠，有需要处理的自动展开；底部是默认折叠的「已归档」，按最后一次对话的日子分组、不再按地点分。子会话不在这里展开，在会话
+// 面板的「后台」标签里按会话树列出；有后台工作的行写「后台 N」。
 // 手机上它是第一层，没有图标栏，「开始使用」（没有能对话的模型时）、「需要处理」的摘要、宿主的入口（运行状况带数）与固定的页面列在会话上面
 
 /** 组内露出近这么久她开过口的房间，其余收进「其余 N 个」 */
 const RECENT_REPLY_MS = 7 * 24 * 60 * 60_000;
+/** 已归档的一组里一次多显示这么多个 */
+const ARCHIVE_SHOWN = 50;
 
 export function SessionList() {
   const { openSearch } = useShell();
@@ -321,6 +325,9 @@ function GroupRooms({ query, label, accounts }: { query: RoomGroupAddress; label
   );
 }
 
+/**
+ * 「已归档」：默认折叠，展开时只取日期组、列组头（只写日期）；组默认折叠，展开一组才取它的会话。往年一年一组，展开出它的月
+ */
 function Archive() {
   const [open, setOpen] = useState(false);
   return (
@@ -330,28 +337,94 @@ function Archive() {
           {tr('archived')}
         </Disclosure>
       </div>
-      {open && <ArchivedSessions />}
+      {open && <ArchiveDates />}
     </section>
   );
 }
 
-function ArchivedSessions() {
-  const list = useSessionList({ archived: true });
+function ArchiveDates() {
+  const dates = useArchiveDates();
+  if (dates.error) return <SessionsFetchError what={tr('sessionList')} error={dates.error} retry={dates.retry} />;
+  if (!dates.value) return null;
+  if (dates.value.length === 0) return <p className="session-list-note">{tr('noArchived')}</p>;
+  return dates.value.map(group =>
+    group.span === 'year' ? (
+      <ArchiveYear key={group.year} group={group} />
+    ) : (
+      <ArchiveDate key={group.span === 'month' ? group.month : group.span} label={dateLabel(group)} range={group} />
+    ),
+  );
+}
+
+/** 往年的一年：展开出这一年里有会话的各月，月往里缩一级，读屏名带上年 */
+function ArchiveYear({ group }: { group: Extract<DateGroup, { span: 'year' }> }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div>
+      <div className="section-heading session-group-header">
+        <Disclosure expanded={open} onToggle={() => setOpen(!open)}>
+          {dateLabel(group)}
+        </Disclosure>
+      </div>
+      {open && (
+        <div className="archive-months">
+          {group.months.map(month => (
+            <ArchiveDate
+              key={month.month}
+              label={tr('archiveMonth', { month: month.month })}
+              name={yearMonthLabel(group.year, month.month)}
+              range={month}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 一个日期组：组头写 label，读屏名是 name（看得到的字分不清是哪一年时带上年），展开才取这一组的会话 */
+function ArchiveDate({ label, name = label, range }: { label: string; name?: string; range: DateRange }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div>
+      <div className="section-heading session-group-header">
+        <Disclosure expanded={open} label={name === label ? undefined : name} onToggle={() => setOpen(!open)}>
+          {label}
+        </Disclosure>
+      </div>
+      {open && <ArchivedSessions label={name} range={range} />}
+    </div>
+  );
+}
+
+/** 一组里最后一次对话从新到旧，先显示 ARCHIVE_SHOWN 个，「再显示」接着显示 */
+function ArchivedSessions({ label, range: { from, to } }: { label: string; range: DateRange }) {
+  const list = useSessionList({ archived: true, from, ...(to === undefined ? {} : { to }) });
+  const [shown, setShown] = useState(ARCHIVE_SHOWN);
   if (list.error) return <SessionsFetchError what={tr('sessionList')} error={list.error} retry={list.retry} />;
   if (!list.sessions) return null;
   if (list.sessions.length === 0) return <p className="session-list-note">{tr('noArchived')}</p>;
+  const rest = list.sessions.length - shown;
   return (
-    <List label={tr('archived')}>
-      {list.sessions.map(session => (
+    <List label={label}>
+      {list.sessions.slice(0, shown).map(session => (
         <SessionRow key={session.id} session={session} />
       ))}
+      {rest > 0 && (
+        <li>
+          <button type="button" className="room-group-more" onClick={() => setShown(shown + ARCHIVE_SHOWN)}>
+            {tr('showMore', { count: Math.min(rest, ARCHIVE_SHOWN) })}
+          </button>
+        </li>
+      )}
     </List>
   );
 }
 
 /**
  * 会话的一行：整行可点，「更多」收改名、归档、删除（已归档的是恢复、删除）。
- * 房间以外的是双行，状态句在第二行；房间是单行，不正常时状态代替时间写在右侧。最要紧的状态之外有后台工作时写「后台 N」
+ * 房间以外的是双行，状态句在第二行；房间是单行，不正常时状态代替时间写在右侧。最要紧的状态之外有后台工作时写「后台 N」。
+ * 时间写最后活动，已归档的写最后一次对话（归档按它分组）
  */
 function SessionRow({ session, account }: { session: SessionSummary; account?: boolean }) {
   const actions = useSessionActions();
@@ -363,7 +436,8 @@ function SessionRow({ session, account }: { session: SessionSummary; account?: b
     ) : (
       <SessionStatus session={session} status={status} />
     );
-  const time = <time dateTime={new Date(session.updatedAt).toISOString()}>{listTime(session.updatedAt)}</time>;
+  const at = session.archived ? talkedAt(session) : session.updatedAt;
+  const time = <time dateTime={new Date(at).toISOString()}>{listTime(at)}</time>;
   const room = session.kind === 'room';
   const items = session.archived
     ? [
