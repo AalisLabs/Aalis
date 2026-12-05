@@ -56,8 +56,8 @@ export interface Network {
   /** 给只认代理参数的驱动（如数据库驱动）：连 host 时怎么走，口径同 fetchFixed */
   routeFor(host: string): Route;
   /**
-   * 起子进程用的环境：base 去掉代理变量（见 @aalis/api-process 的 withoutProxyVariables），再按本实例的出口写上代理变量，
-   * 本机回环写进 NO_PROXY；直连时不写。
+   * 起子进程用的环境：base 去掉代理变量（见 @aalis/api-process 的 withoutProxyVariables），再按本实例的出口写上代理变量与
+   * NODE_USE_ENV_PROXY（Node 自带的 fetch 与 http 才认代理变量），本机回环写进 NO_PROXY；直连时不写。
    */
   childEnv(base: Readonly<Record<string, string | undefined>>): Record<string, string | undefined>;
   /**

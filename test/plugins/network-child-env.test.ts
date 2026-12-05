@@ -68,6 +68,12 @@ describe('childEnv', () => {
     });
   });
 
+  it('经代理出口：另写上 NODE_USE_ENV_PROXY，Node 自带的 fetch 与 http 才认代理变量；直连时不写', async () => {
+    const viaProxy = await childEnvOf({ egresses: [{ name: 'p', url: 'http://10.0.0.8:3128' }], defaultEgress: 'p' });
+    expect(viaProxy({}).NODE_USE_ENV_PROXY).toBe('1');
+    expect((await childEnvOf({}))({})).toEqual({});
+  });
+
   it('经不要认证的代理出口：代理地址不带账号密码', async () => {
     const childEnv = await childEnvOf({ egresses: [{ name: 'p', url: 'http://10.0.0.8:3128' }], defaultEgress: 'p' });
     expect(childEnv({}).HTTP_PROXY).toBe('http://10.0.0.8:3128');

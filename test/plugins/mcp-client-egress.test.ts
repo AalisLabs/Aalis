@@ -66,6 +66,7 @@ describe('mcp-client 的连接经它的出口', () => {
       https_proxy: egress.url,
       npm_config_proxy: egress.url,
       npm_config_https_proxy: egress.url,
+      NODE_USE_ENV_PROXY: '1',
       NO_PROXY: 'localhost,127.0.0.1,::1',
       no_proxy: 'localhost,127.0.0.1,::1',
       TOKEN: 'placeholder',

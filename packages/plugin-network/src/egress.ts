@@ -191,6 +191,7 @@ export class Egresses {
       https_proxy: url,
       npm_config_proxy: url,
       npm_config_https_proxy: url,
+      NODE_USE_ENV_PROXY: '1',
       NO_PROXY,
       no_proxy: NO_PROXY,
     };

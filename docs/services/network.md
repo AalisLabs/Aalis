@@ -80,7 +80,7 @@ type NetworkProvider = {
 
 - `agentFor(url)`：给认 `http.Agent` 的库（如 WebSocket 客户端的握手）连 `url` 用的连接池，口径同 `fetchFixed`。`https:`、`wss:` 交 `https.Agent`，其余交 `http.Agent`。经代理出口时每个连接先向代理发 `CONNECT 主机:端口` 建隧道，安全连接在隧道上再做 TLS，`ws:` 与 `wss:` 一个走法；代理不答 200 时连接失败，报错写明出口、目标与代理的回应。
 - `routeFor(host)`：给只认代理参数的驱动（如数据库驱动）：连 `host` 时怎么走，口径同 `fetchFixed`。经代理时交出代理的主机、端口与账号密码；驱动不支持 HTTP 代理时由调用方报错，不要绕开出口直连。
-- `childEnv(base)`：起子进程用的环境。先按 `@aalis/api-process` 的 `withoutProxyVariables` 去掉 `base` 里的代理变量一族（名字不分大小写为 `http_proxy`、`https_proxy`、`all_proxy`、`ftp_proxy`、`no_proxy`、`npm_config_proxy`、`npm_config_https_proxy`、`npm_config_noproxy`）；经代理出口时再写上 `HTTP_PROXY`、`HTTPS_PROXY`、`http_proxy`、`https_proxy`、`npm_config_proxy`、`npm_config_https_proxy` 为代理地址（账号密码按 URL 编码写进去），`NO_PROXY`、`no_proxy` 为 `localhost,127.0.0.1,::1`；直连时只去掉、不写。
+- `childEnv(base)`：起子进程用的环境。先按 `@aalis/api-process` 的 `withoutProxyVariables` 去掉 `base` 里的代理变量一族（名字不分大小写为 `http_proxy`、`https_proxy`、`all_proxy`、`ftp_proxy`、`no_proxy`、`npm_config_proxy`、`npm_config_https_proxy`、`npm_config_noproxy`）；经代理出口时再写上 `HTTP_PROXY`、`HTTPS_PROXY`、`http_proxy`、`https_proxy`、`npm_config_proxy`、`npm_config_https_proxy` 为代理地址（账号密码按 URL 编码写进去），`NODE_USE_ENV_PROXY` 为 `1`（Node 自带的 fetch 与 http 才认代理变量），`NO_PROXY`、`no_proxy` 为 `localhost,127.0.0.1,::1`；直连时只去掉、不写。
 
 ### 2.5 本机代理 `publicProxy`
 

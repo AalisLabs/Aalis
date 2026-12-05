@@ -1383,6 +1383,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-network：监听端口不再登记给触及，去掉可选依赖 `reach`。
 - @aalis/plugin-adapter-onebot、@aalis/plugin-asr-openai、@aalis/plugin-embedding-ollama、@aalis/plugin-embedding-openai、@aalis/plugin-llm-deepseek、@aalis/plugin-llm-ollama、@aalis/plugin-llm-openai、@aalis/plugin-maimai、@aalis/plugin-memory-mongodb、@aalis/plugin-okx-trading、@aalis/plugin-trigger-laya：连的本机服务不再登记端口，去掉可选依赖 `reach`。
 
+### 子进程经代理出口时 Node 自带的 fetch 也认代理
+
+- @aalis/plugin-network：`childEnv` 经代理出口时另写 `NODE_USE_ENV_PROXY=1`。原先只写代理变量，Node 自带的 fetch 与 http 默认不认它们：Node 写的子进程（如 MCP 服务器）用自带的 fetch 联网时不经出口，直连出去；直连时照旧不写。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：
