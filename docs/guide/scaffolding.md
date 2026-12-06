@@ -149,7 +149,7 @@ start({ name: 'Aalis', appDir: here }).catch(err => {
 
 `start()` 是 `@aalis/runtime` 的总入口（`packages/runtime/src/start.ts`）：`name` 是应用的名字（主配置文件名与环境变量名的前缀由它来）；`appDir` 是安装集（这个项目目录），数据目录缺省是它下面的 `data/`；在同一个项目里另开一个实例用 `npm start -- --profile <名>`，数据目录是 `data-<名>/`；设 `AALIS_DATA` 或用 `npm start -- --data <目录>` 启动可以把数据目录放到别处（规则见 [runtime 的「数据目录」](../architecture/runtime.md#数据目录)）。新位置第一次要加 `--init` 初始化，如 `npm start -- --profile <名> --init`，它写的配置与脚手架一样不写平台档（见下文「配置约定」）；它不写语言列表，装了 plugin-i18n 时按它的默认英文显示，要改在设置里改。经 npm 启动时这些参数要放在 `--` 之后，如 `npm start -- --data <目录>`。它读数据目录里的 `aalis.config.yaml`，用 node_modules 加载器扫项目依赖、按 `keywords` 含 `aalis-plugin` 发现插件并加载。
 
-`package.json` 的依赖版本由脚手架逐包向源查：能查到最新版就写 `^<最新版>`，查不到的写 `"latest"`（`npm install` 时再取最新）。
+`package.json` 的依赖版本由脚手架逐包向源查：能查到最新版就写 `^<最新版>`，查不到的写 `"latest"`（`npm install` 时再取最新）。正式版的脚手架只查 `latest` 标签；`npm create aalis@beta` 建出的项目装各包的 beta 版：预发布版的脚手架同时查 `beta` 与 `latest` 两个标签，取版本更高的那个，没有 beta 版或 beta 版比正式版旧的包装正式版。
 
 结尾打印「下一步」：进目录（跳过了安装的另加 `npm install`）、用到 Ollama 时要下载的模型、`npm start`；装了要密钥的插件时逐个点名哪个插件的哪个键要填，写明启动后在 WebUI 插件区填或填进配置文件（`full` 档另装了不少要手配的插件，点名的不是全部，另写一句其余的启动后在「需要处理」里列出）；最后是[第一次运行](./first-run.md)的地址与装更多插件的办法（`full` 档不写后者）。
 

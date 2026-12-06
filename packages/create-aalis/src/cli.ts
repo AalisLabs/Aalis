@@ -18,7 +18,7 @@
 // ============================================================
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { arch, argv, cwd, env, exit, platform, stderr, stdin, stdout, version } from 'node:process';
 import { createInterface } from 'node:readline/promises';
@@ -654,30 +654,70 @@ export function packSearchMiss(registry: string, failed: boolean, language: { na
   return t(official ? 'packSearchEmpty' : 'packSearchEmptyMirror', { registry, ...language });
 }
 
-/** 查 {registry}/{pkg}/latest 的版本；失败返回 null（调用方回退 'latest'）。 */
-async function fetchLatestVersion(registry: string, pkg: string): Promise<string | null> {
+/**
+ * 源上的版本号写法：主.次.修订，可带 `-` 加点分的预发布号（如 0.24.0-beta.2）。npm 发布时把版本号规整成这样（去掉构建号），
+ * 别的写法（带构建号、前缀 v、范围）不认
+ */
+const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+
+/** 查 {registry}/{pkg}/{tag}，即这个标签指向的版本；失败、没有这个标签或版本号认不出写法（见 VERSION）时返回 null */
+async function fetchTagVersion(registry: string, pkg: string, tag: string): Promise<string | null> {
   try {
     const base = registry.replace(/\/+$/, '') || DEFAULT_REGISTRY;
-    const r = await fetch(`${base}/${pkg}/latest`, { signal: AbortSignal.timeout(8000) });
+    const r = await fetch(`${base}/${pkg}/${tag}`, { signal: AbortSignal.timeout(8000) });
     if (!r.ok) return null;
     const j = (await r.json()) as { version?: unknown };
-    return typeof j.version === 'string' ? j.version : null;
+    return typeof j.version === 'string' && VERSION.test(j.version) ? j.version : null;
   } catch {
     return null;
   }
 }
 
 /**
- * 逐包解析写入生成项目 package.json 的版本范围：一律实时查 {registry}/{pkg}/latest。检索结果只用来列出有哪些插件，
- * 它带的版本来自搜索索引，发布后可能还是旧的，写进 `^<旧版>` 会把项目锁在旧次版本上。
- * 解析失败的包回退 `'latest'`（npm install 时再取最新）。解析得到的版本写成 `^<版本>`（0.x caret 锁次版本，每包各取自身最新）。
+ * 按 semver 的先后比两个合 VERSION 写法的版本号，a 在前为负、在后为正：主、次、修订逐段按数字比；相同时不带预发布号的在后；
+ * 都带时预发布号逐段比，都是数字的按数字比，数字段在字母段前，都含字母的按字符编码比，前面的段都相同时段多的在后
  */
-async function resolveDepRanges(registry: string, names: readonly string[]): Promise<Map<string, string>> {
+function compareVersions(a: string, b: string): number {
+  const [x, y] = [a, b].map(v => {
+    const [, major, minor, patch, pre] = VERSION.exec(v) as RegExpExecArray;
+    const ids = pre?.split('.').map(id => (/^\d+$/.test(id) ? Number(id) : id)) ?? [];
+    return { release: [major, minor, patch].map(Number), pre: ids };
+  });
+  const at = x.release.findIndex((n, i) => n !== y.release[i]);
+  if (at !== -1) return x.release[at] - y.release[at];
+  if (x.pre.length === 0 || y.pre.length === 0) return y.pre.length - x.pre.length;
+  for (let i = 0; i < Math.min(x.pre.length, y.pre.length); i++) {
+    const [s, t] = [x.pre[i], y.pre[i]];
+    if (s === t) continue;
+    if (typeof s === 'number') return typeof t === 'number' ? s - t : -1;
+    if (typeof t === 'number') return 1;
+    return s < t ? -1 : 1;
+  }
+  return x.pre.length - y.pre.length;
+}
+
+/**
+ * 逐包解析写入生成项目 package.json 的版本范围：一律实时查源上的标签（{registry}/{pkg}/<标签>）。检索结果只用来列出有哪些插件，
+ * 它带的版本来自搜索索引，发布后可能还是旧的，写进 `^<旧版>` 会把项目锁在旧次版本上。
+ * 装和 create-aalis 自己（版本号 self）同一渠道的包：self 是正式版时只查 latest；带预发布部分（如 0.12.0-beta.1）时 beta 与
+ * latest 都查，取按 semver 更高的那个，没有 beta 标签的就是 latest 的。
+ * 都取不到的包回退 `'latest'`（npm install 时再取最新）。取到的版本写成 `^<版本>`（0.x caret 锁次版本，每包各取自身最新）。
+ */
+export async function resolveDepRanges(
+  registry: string,
+  names: readonly string[],
+  self: string,
+): Promise<Map<string, string>> {
+  const tags = self.includes('-') ? ['latest', 'beta'] : ['latest'];
   const out = new Map<string, string>();
   await Promise.all(
     [...new Set(names)].map(async name => {
-      const v = await fetchLatestVersion(registry, name);
-      out.set(name, v ? `^${v}` : 'latest');
+      const found = await Promise.all(tags.map(tag => fetchTagVersion(registry, name, tag)));
+      const highest = found
+        .filter(v => v !== null)
+        .sort(compareVersions)
+        .at(-1);
+      out.set(name, highest ? `^${highest}` : 'latest');
     }),
   );
   return out;
@@ -1188,8 +1228,10 @@ export async function writeProject(
 ): Promise<void> {
   const { projectName, enabled, ui } = answers;
   mkdirSync(o.dir, { recursive: true });
-  // 逐包解析当前最新版本（一律查注册表的 latest；失败回退 latest）
-  const versions = await resolveDepRanges(o.registry, ['@aalis/core', '@aalis/runtime', ...enabled]);
+  // 逐包解析版本：渠道按 create-aalis 自己 package.json 里的版本号定（见 resolveDepRanges）
+  const self = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8')) as { version: string })
+    .version;
+  const versions = await resolveDepRanges(o.registry, ['@aalis/core', '@aalis/runtime', ...enabled], self);
   writeFileSync(resolve(o.dir, 'package.json'), renderPackageJson(projectName, enabled, versions, ui), 'utf-8');
   writeFileSync(resolve(o.dir, 'index.mjs'), renderEntry(ui), 'utf-8');
   // 数据目录：配置文件存在即算初始化过（runtime 的判据），目录与两个文件都收紧权限

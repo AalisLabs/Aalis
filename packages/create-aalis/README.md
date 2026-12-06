@@ -13,6 +13,8 @@ npm create aalis@latest my-bot -- --yes --lang zh-CN,en        # 指定 Aalis �
 
 终端里的文字按系统语言显示（中文或英文，别的语言按英文）；没给 `--lang` 时第一问选安装界面的语言，最后一问排 Aalis 的语言列表。
 
+`npm create aalis@beta` 建出的项目装各包的 beta 版（没有 beta 版或 beta 版比正式版旧的包装正式版）；`@latest` 只取各包 `latest` 标签的版本。
+
 ## 提供 / 依赖
 
 生成可运行的独立项目：数据目录 `data/`（主配置 `aalis.config.yaml`，要密钥的插件在这里留空项，填进去的密钥启动时移进同目录的 `secrets.yaml`，原处换成引用）与 `start` 入口，写入 `@aalis/core`、`@aalis/runtime` 及所选插件，随后 `npm install`，失败时写明是哪一类原因、怎么修。本机有 Ollama（认 `OLLAMA_HOST`）时对话模型默认用它。本包本身不是插件；运行时依赖 `@aalis/schema-i18n`（终端文字的字典）。
