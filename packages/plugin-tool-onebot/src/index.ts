@@ -220,6 +220,16 @@ type AccountAdapter = PlatformAdapter & {
   callActionAs(selfId: string, action: string, params: Record<string, unknown>): Promise<unknown>;
 };
 
+/** 能把群文件取成会话附件的 OneBot 适配器（非标准扩展 fetchGroupFile，不在平台契约内）：交回附件的存储地址 */
+type GroupFileAdapter = PlatformAdapter & {
+  fetchGroupFile(
+    selfId: string,
+    sessionId: string,
+    file: { groupId: string; fileId: string; busid?: number; name: string },
+    signal?: AbortSignal,
+  ): Promise<string>;
+};
+
 /**
  * 账号所属的 OneBot 实例的适配器：已知账号（不论在不在线）里有它的第一个实例。没有实例认得这个账号时报错，列出各实例已知的账号与
  * 连接状态，分得清是账号写错、账号不属于任何实例，还是连接没上来
@@ -667,7 +677,7 @@ export default definePlugin({
         label: t('dailyGroup'),
         summary: t('dailyGroupSummary'),
         description:
-          '只读查询（群信息/成员/精华/公告/禁言名单/待处理加群申请/好友列表/历史/登录信息）+ 日常低风险互动（戳一戳、好友赞、表情回应、发合并转发）',
+          '只读查询（群信息/成员/精华/公告/群文件/禁言名单/待处理加群申请/好友列表/历史/登录信息）+ 日常低风险互动（戳一戳、好友赞、表情回应、发合并转发）',
       });
       tools.use.registerGroup({
         name: 'onebot-group',
@@ -1706,6 +1716,109 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         };
       });
       return JSON.stringify({ groupId, count: notices.length, notices });
+    },
+  });
+
+  // ---- 群文件列表 ----
+  daily.register({
+    definition: {
+      type: 'function',
+      function: {
+        name: 'onebot_get_group_files',
+        description:
+          '列出群文件：不传 folder_id 列根目录，传了列那个文件夹。文件给 file_id、文件名、busid、大小、上传时间与上传人，文件夹给 folder_id、名字与文件数。' +
+          '要读某个文件时用 onebot_download_group_file 取进来。可传 group_id 跨群查询；不传则默认当前群。能读哪些群按会话管理的跨会话规则（默认同平台）。',
+        parameters: {
+          type: 'object',
+          properties: {
+            folder_id: { type: 'string', description: '可选：文件夹 ID（列表里文件夹的 folder_id）。不传则列根目录。' },
+            group_id: { type: 'string', description: '可选：目标群号。不传则使用当前群会话的群号。' },
+            self_id: SELF_ID_PARAM,
+          },
+          required: [],
+        },
+      },
+    },
+    policy: { level: 'owner', inScope: 0, confirm: false },
+    scoped: true,
+    handler: async (args, callCtx) => {
+      const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
+      // 群文件是那个群里的内容：取用判定同精华列表
+      const target = findRoomId(sessionManager, selfId, 'group', groupId);
+      const verdict = await callCtx.approveFor([takeFrom(sessionManager, callCtx.sessionId, target)]);
+      if (!verdict.ok) throw new Error(toSource(verdict.reason));
+      const folderId = args.folder_id != null && String(args.folder_id).trim() ? String(args.folder_id).trim() : '';
+      const data = (await (folderId
+        ? callAction(platform, selfId, 'get_group_files_by_folder', { group_id: Number(groupId), folder_id: folderId })
+        : callAction(platform, selfId, 'get_group_root_files', { group_id: Number(groupId) }))) as Record<
+        string,
+        unknown
+      > | null;
+      // 空的列表有的实现端给 null
+      const files = listOf(data?.files ?? [], '群文件列表').map(f => ({
+        file_id: f.file_id,
+        file_name: f.file_name,
+        busid: f.busid,
+        file_size: f.file_size,
+        upload_time: f.upload_time,
+        uploader: f.uploader,
+        uploader_name: f.uploader_name,
+      }));
+      const folders = listOf(data?.folders ?? [], '群文件夹列表').map(f => ({
+        folder_id: f.folder_id,
+        folder_name: f.folder_name,
+        total_file_count: f.total_file_count,
+      }));
+      return JSON.stringify({ groupId, ...(folderId ? { folderId } : {}), files, folders });
+    },
+  });
+
+  // ---- 取群文件 ----
+  daily.register({
+    definition: {
+      type: 'function',
+      function: {
+        name: 'onebot_download_group_file',
+        description:
+          '把一个群文件取成这个会话的附件，交回它的附件地址 ref。之后用 read_uploaded_file(ref) 读内容，或用 file_take 取进本机目录。' +
+          'file_id、name 与 busid 取 onebot_get_group_files 列出的。可传 group_id 取别的群的；不传则默认当前群。能取哪些群按会话管理的跨会话规则（默认同平台）。',
+        parameters: {
+          type: 'object',
+          properties: {
+            file_id: { type: 'string', description: '群文件的 file_id' },
+            name: { type: 'string', description: '文件名（列表里的 file_name），附件按它起名、认扩展名' },
+            busid: { type: 'number', description: '可选：列表里这个文件的 busid' },
+            group_id: { type: 'string', description: '可选：目标群号。不传则使用当前群会话的群号。' },
+            self_id: SELF_ID_PARAM,
+          },
+          required: ['file_id', 'name'],
+        },
+      },
+    },
+    policy: { level: 'owner', inScope: 0, confirm: false },
+    scoped: true,
+    handler: async (args, callCtx) => {
+      const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
+      if (!args.file_id || !args.name) throw new Error('参数错误：缺少 file_id 或 name');
+      // 取用判定同列群文件；取进来的存成当前会话的附件
+      const target = findRoomId(sessionManager, selfId, 'group', groupId);
+      const verdict = await callCtx.approveFor([takeFrom(sessionManager, callCtx.sessionId, target)]);
+      if (!verdict.ok) throw new Error(toSource(verdict.reason));
+      const adapter: Partial<GroupFileAdapter> = accountInstance(platform, selfId);
+      if (typeof adapter.fetchGroupFile !== 'function') {
+        throw new Error(
+          `账号 ${selfId} 所在的 OneBot 适配器不能取群文件（fetchGroupFile 不在平台契约内，第三方适配器可不提供）`,
+        );
+      }
+      const name = String(args.name);
+      const file = {
+        groupId,
+        fileId: String(args.file_id),
+        ...(args.busid == null ? {} : { busid: Number(args.busid) }),
+        name,
+      };
+      const ref = await adapter.fetchGroupFile(selfId, callCtx.sessionId, file, callCtx.signal);
+      return JSON.stringify({ ref, name });
     },
   });
 

@@ -5,13 +5,14 @@ import { events } from '../../packages/api-events/src/index.js';
 import { media } from '../../packages/api-media/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
-import { roomAddressOf } from '../../packages/api-session-manager/src/index.js';
+import { roomAddressOf, TAKE_UNKNOWN } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { buildIncomingContent, type IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -39,6 +40,7 @@ import { toolContext } from '../fixtures/tool-call.js';
 // - 表情回应、发合并转发、精华、群公告、禁言名单与待处理的加群申请：动作名与参数照实现端的写法，可选的开关都写明、不靠实现端的
 //   缺省；合并转发的文字作文字段发出（不当 CQ 码），发送人缺省为账号与它记下的昵称；禁言名单与加群申请两种回包形状都认，认不出
 //   的报错。
+// - 群文件：列根目录或某个文件夹，只留要用的字段；取文件交给适配器存成当前会话的附件。都按群的会话过取用判定，过了才向实现端取。
 // 群请求与转发缓存两组启动真适配器加本地的假 OneBot 实现端（记忆用内存实现，转发缓存的持久化层落在里面），其余各组的平台是
 // 宿主桩（tools 同样是只记处理函数的桩）。
 // ════════════════════════════════════════════════════════════
@@ -590,6 +592,149 @@ describe('精华与群公告', () => {
       ],
     });
     expect(sent).toEqual([['_get_group_notice', { group_id: 20002 }]]);
+  });
+});
+
+describe('群文件：列出与取成当前会话的附件', () => {
+  it('列群文件：不写 folder_id 列根目录，写了列那个文件夹；文件只留 id、名字、busid、大小、上传时间与上传人，文件夹只留 id、名字与文件数；列表为 null 的按空', async () => {
+    const { call, sent } = await recording({
+      get_group_root_files: {
+        files: [
+          {
+            group_id: 20002,
+            file_id: 'f/1',
+            file_name: 'a.txt',
+            busid: 102,
+            file_size: 12,
+            upload_time: 100,
+            dead_time: 0,
+            modify_time: 101,
+            download_times: 3,
+            uploader: 30001,
+            uploader_name: '甲',
+          },
+        ],
+        folders: [
+          {
+            group_id: 20002,
+            folder_id: '/d1',
+            folder_name: 'docs',
+            create_time: 50,
+            creator: 30002,
+            creator_name: '',
+            total_file_count: 4,
+          },
+        ],
+      },
+      get_group_files_by_folder: { files: null, folders: null },
+    });
+    expect(JSON.parse(String(await call('onebot_get_group_files', {})))).toEqual({
+      groupId: '20002',
+      files: [
+        {
+          file_id: 'f/1',
+          file_name: 'a.txt',
+          busid: 102,
+          file_size: 12,
+          upload_time: 100,
+          uploader: 30001,
+          uploader_name: '甲',
+        },
+      ],
+      folders: [{ folder_id: '/d1', folder_name: 'docs', total_file_count: 4 }],
+    });
+    expect(JSON.parse(String(await call('onebot_get_group_files', { folder_id: '/d1' })))).toEqual({
+      groupId: '20002',
+      folderId: '/d1',
+      files: [],
+      folders: [],
+    });
+    expect(sent).toEqual([
+      ['get_group_root_files', { group_id: 20002 }],
+      ['get_group_files_by_folder', { group_id: 20002, folder_id: '/d1' }],
+    ]);
+  });
+
+  it('列群文件：回包里的文件或文件夹列表不是对象的数组时报错', async () => {
+    const files = await recording({ get_group_root_files: { files: [null], folders: [] } });
+    await expect(Promise.resolve(files.call('onebot_get_group_files', {}))).rejects.toThrow('返回格式认不出');
+    const folders = await recording({ get_group_root_files: { files: [], folders: 'x' } });
+    await expect(Promise.resolve(folders.call('onebot_get_group_files', {}))).rejects.toThrow('返回格式认不出');
+  });
+
+  it('取群文件：交给适配器的 fetchGroupFile 存成当前会话的附件，交回它的地址与文件名', async () => {
+    const fetched: unknown[][] = [];
+    const ref = 'attachments:/zz/a.0123456789abcdef.txt';
+    const { call } = await recording(
+      {},
+      {
+        fetchGroupFile: async (...args: unknown[]) => {
+          fetched.push(args);
+          return ref;
+        },
+      },
+    );
+    const result = await call('onebot_download_group_file', { file_id: 'f/1', name: 'a.txt', busid: 102 });
+    expect(JSON.parse(String(result))).toEqual({ ref, name: 'a.txt' });
+    expect(fetched).toEqual([[SELF, GROUP, { groupId: '20002', fileId: 'f/1', busid: 102, name: 'a.txt' }, undefined]]);
+  });
+
+  it('取群文件：file_id 或 name 是空串时报参数错误，不取', async () => {
+    const fetched: unknown[] = [];
+    const { call } = await recording(
+      {},
+      {
+        fetchGroupFile: async (...args: unknown[]) => {
+          fetched.push(args);
+          return 'zz';
+        },
+      },
+    );
+    for (const args of [
+      { file_id: '', name: 'a.txt' },
+      { file_id: 'f/1', name: '' },
+    ]) {
+      await expect(Promise.resolve(call('onebot_download_group_file', args))).rejects.toThrow('参数错误');
+    }
+    expect(fetched).toEqual([]);
+  });
+
+  it('取群文件：适配器抛错时报它的原话；适配器没有 fetchGroupFile 时写明', async () => {
+    const failing = await recording(
+      {},
+      {
+        fetchGroupFile: async () => {
+          throw new Error('<占位原话>');
+        },
+      },
+    );
+    await expect(
+      Promise.resolve(failing.call('onebot_download_group_file', { file_id: 'f/1', name: 'a.txt' })),
+    ).rejects.toThrow('<占位原话>');
+    const { call } = await recording();
+    await expect(
+      Promise.resolve(call('onebot_download_group_file', { file_id: 'f/1', name: 'a.txt' })),
+    ).rejects.toThrow('fetchGroupFile 不在平台契约内');
+  });
+
+  it('别的群的群文件：那个群的会话不在取用范围里时报错，不列、不取', async () => {
+    const fetched: unknown[] = [];
+    const { call, sent } = await recording(
+      {},
+      {
+        fetchGroupFile: async (...args: unknown[]) => {
+          fetched.push(args);
+          return 'zz';
+        },
+      },
+    );
+    const outOfScope = toSource(TAKE_UNKNOWN);
+    await expect(Promise.resolve(call('onebot_get_group_files', { group_id: '20009' }))).rejects.toThrow(outOfScope);
+    await expect(
+      Promise.resolve(call('onebot_download_group_file', { group_id: '20009', file_id: 'f/1', name: 'a.txt' })),
+    ).rejects.toThrow(outOfScope);
+    expect(sent).toEqual([]);
+    expect(fetched).toEqual([]);
   });
 });
 

@@ -73,6 +73,7 @@ import {
   isGroupInviteCard,
   normalizeOneBotMessage,
   parseContentToSegments,
+  segmentSource,
   segmentsToText,
   withReply,
 } from './types.js';
@@ -1162,16 +1163,17 @@ function runAdapter(caps: Caps): void {
   }
 
   /**
-   * 发一个实现端不一定有的动作（分块上传、正在输入），同 sendAction；实现端回「不支持」时记进这条连接的 unsupported，调用方据它
-   * 不再发
+   * 发一个实现端不一定有的动作（分块上传、正在输入、取文件下载地址），同 sendAction（abortable 同它）；实现端回「不支持」时记进
+   * 这条连接的 unsupported，调用方据它不再发
    */
   async function sendOptional(
     state: ConnectionState,
     action: string,
     params: Record<string, unknown>,
+    abortable = false,
   ): Promise<unknown> {
     try {
-      return await sendAction(state, action, params);
+      return await sendAction(state, action, params, abortable);
     } catch (err) {
       if (err instanceof OneBotActionError && err.unsupported) state.unsupported.add(action);
       throw err;
@@ -1456,6 +1458,36 @@ function runAdapter(caps: Caps): void {
       }
     },
 
+    /**
+     * 非标准扩展：把账号 selfId 所在群的一个群文件取成会话 sessionId 的会话附件，交回存储地址。下载地址经 {@link fileUrl} 换，下载与
+     * 收到的文件同一条路（经网络服务当不可信网址取，上限同 attachmentCache.maxBytes），name 是附件的原文件名。signal 是调用方的，
+     * 本插件停用时同样停下。连接不可用、换不出地址、下载失败或超过上限时抛错
+     */
+    async fetchGroupFile(
+      selfId: string,
+      sessionId: string,
+      file: { groupId: string; fileId: string; busid?: number; name: string },
+      signal?: AbortSignal,
+    ): Promise<string> {
+      const state = findStateBySelfId(selfId);
+      if (!state || state.status !== 'online' || !state.ws) throw new TextError(t('connectionDown', { selfId }));
+      const url = await fileUrl(state, file);
+      const landed = await cacheOneAttachment(
+        storage,
+        proc,
+        net,
+        'file',
+        url,
+        file.name,
+        input => sessionFiles.write(sessionId, input, { from: PLATFORM }),
+        attachmentMaxBytes,
+        logger.use,
+        AbortSignal.any(signal ? [lifecycle.use.signal, signal] : [lifecycle.use.signal]),
+      );
+      if (!landed) throw new TextError(t('fileNotFetched', { max: attachmentMaxBytes }));
+      return landed;
+    },
+
     /** 处理账号 selfId 收到的好友请求：approve=true 同意，remark 为备注（同意时有效）。没有这条申请、连接不可用时抛错 */
     async handleFriendRequest(selfId: string, userId: string, approve: boolean, remark?: string): Promise<string> {
       const key = friendRequestKey(selfId, userId);
@@ -1501,6 +1533,12 @@ function runAdapter(caps: Caps): void {
     getSentMessages(sessionId: string, limit?: number): Array<{ messageId: string; ts: number; preview: string }>;
     forgetSentMessage(sessionId: string, messageId: string): void;
     uploadFile(sessionId: string, file: string, name: string): Promise<void>;
+    fetchGroupFile(
+      selfId: string,
+      sessionId: string,
+      file: { groupId: string; fileId: string; busid?: number; name: string },
+      signal?: AbortSignal,
+    ): Promise<string>;
     handleFriendRequest(selfId: string, userId: string, approve: boolean, remark?: string): Promise<string>;
     handleGroupRequest(
       selfId: string,
@@ -1808,6 +1846,51 @@ function runAdapter(caps: Caps): void {
     return att.url;
   }
 
+  /**
+   * 群文件、私聊文件的下载地址：调实现端取地址的动作，群文件 get_group_file_url（群号与 file_id，给了 busid 的一并带上），私聊文件
+   * get_private_file_url（只给 file_id），交回它给的地址，只认网址与 base64 的 data URL（同消息段的来源，见 segmentSource）。实现端
+   * 在这条连接上回过不支持的不再发（见 sendOptional）；回失败、不支持，或交回的不是网址时抛错。abortable 同 sendAction
+   */
+  async function fileUrl(
+    state: ConnectionState,
+    { fileId, groupId, busid }: { fileId: string; groupId?: string; busid?: unknown },
+    abortable = false,
+  ): Promise<string> {
+    const action = groupId === undefined ? 'get_private_file_url' : 'get_group_file_url';
+    if (state.unsupported.has(action)) throw new TextError(t('unsupportedAction', { action }));
+    const params =
+      groupId === undefined
+        ? { file_id: fileId }
+        : { group_id: Number(groupId) || groupId, file_id: fileId, ...(busid === undefined ? {} : { busid }) };
+    const data = (await sendOptional(state, action, params, abortable)) as { url?: unknown } | null;
+    const url = segmentSource(data?.url);
+    if (!url) throw new TextError(t('noFileUrl', { action }));
+    return url;
+  }
+
+  /**
+   * 收到的文件（没有网址的文件段、群文件上传通知）的下载地址：带着 file_id、在群或私聊里的经 {@link fileUrl} 换，停用时不等回执。
+   * 换不出的（别的会话类型、没有 file_id、换的时候出错）为空串，出错的记 debug：附件照留、没有来源，与段里没有地址一样
+   */
+  async function receivedFileUrl(
+    state: ConnectionState,
+    sessionType: string,
+    groupId: string | undefined,
+    fileId: unknown,
+    busid?: unknown,
+  ): Promise<string> {
+    if (fileId == null || fileId === '' || !(sessionType === 'private' || (sessionType === 'group' && groupId))) {
+      return '';
+    }
+    const file = { fileId: String(fileId), groupId: sessionType === 'group' ? groupId : undefined, busid };
+    try {
+      return await fileUrl(state, file, true);
+    } catch (err) {
+      logger.use.debug(`OneBot 收到的文件换不出下载地址 (file_id=${file.fileId}): ${err}`);
+      return '';
+    }
+  }
+
   /** 各会话入站的队尾 */
   const inboundTails: Tails = new Map();
 
@@ -1919,11 +2002,15 @@ function runAdapter(caps: Caps): void {
         //    实现常忽略 out_format 参数，返回 amr 原文），随后本地 ffmpeg
         //    强制转 16kHz mono WAV 再落盘，下游 LLM 直接消费。
         //  - 落盘失败的项保留原 URL，正文里写占位 [图片]/[语音]/...。
-        //  - 来源见 segmentSource，语音另经 get_record 换（recordSource）；没有来源的不落盘，附件照留、data 为空。
+        //  - 来源见 segmentSource，语音另经 get_record 换（recordSource），没有网址的文件段经取地址的动作换（receivedFileUrl，
+        //    换出的网址与段里给的一样当它的 URL）；没有来源的不落盘，附件照留、data 为空。
         const atts = event.attachments ?? [];
         const localPaths: (string | null)[] = await Promise.all(
           atts.map(async att => {
             try {
+              if (att.kind === 'file' && !att.url) {
+                att.url = await receivedFileUrl(state, sessionType, groupId, att.segment.data.file_id);
+              }
               const source = att.kind === 'audio' ? await recordSource(state, att) : att.url;
               if (!source) return null;
               const landed = await cacheOneAttachment(
@@ -2427,31 +2514,64 @@ function runAdapter(caps: Caps): void {
       return;
     }
 
-    // 群文件上传 → 转化为 inbound:message；给人看的那句与不带 source 同戳一戳
+    // 群文件上传 → 转化为 inbound:message；给人看的那句与不带 source 同戳一戳。上传的文件收成这条通知的附件：下载地址经
+    // get_group_file_url 换（receivedFileUrl），与收到的文件段同一条路存成会话附件；换不出、存不下的附件照留，同文件段
     if (notice.noticeType === 'group_upload' && notice.groupId) {
-      const selfId = notice.selfId;
-      const sessionId = roomOf(selfId, { sessionType: 'group', groupId: notice.groupId });
+      const { selfId, groupId } = notice;
+      const sessionId = roomOf(selfId, { sessionType: 'group', groupId });
       const fileName = notice.data?.fileName;
-      const content = `[文件上传: ${notice.userId} 上传了 ${fileName == null ? '未知文件' : escapeMarkup(String(fileName))}]`;
+      const name = fileName == null ? undefined : String(fileName);
+      const content = `[文件上传: ${notice.userId} 上传了 ${name === undefined ? '未知文件' : escapeMarkup(name)}]`;
+      const upload = sessionFiles.receive(sessionId, { from: PLATFORM, sender: notice.userId });
 
-      deliverInOrder(sessionId, 'group_upload 处理异常', async () => {
-        const nick = await resolveNickname(state, notice.userId, notice.groupId);
-        return () =>
-          events.use.emit('inbound:message', {
-            content,
-            text: t('uploaded', {
-              user: who(nick, notice.userId, t('someoneSubject')),
-              file: fileName == null ? t('unknownFile') : String(fileName),
-            }),
-            sessionId,
-            platform: 'onebot',
-            selfId,
-            userId: notice.userId,
-            sessionType: 'group',
-            groupId: notice.groupId,
-            noticeType: 'group_upload',
-          });
-      });
+      deliverInOrder(
+        sessionId,
+        'group_upload 处理异常',
+        async () => {
+          const [nick, url] = await Promise.all([
+            resolveNickname(state, notice.userId, groupId),
+            receivedFileUrl(state, 'group', groupId, notice.data?.fileId, notice.data?.busid),
+          ]);
+          const landed = url
+            ? await cacheOneAttachment(
+                storage,
+                proc,
+                net,
+                'file',
+                url,
+                name,
+                upload.store,
+                attachmentMaxBytes,
+                logger.use,
+                lifecycle.use.signal,
+              ).catch(err => {
+                logger.use.debug(`OneBot 群文件上传的附件缓存异常: ${err}`);
+                return null;
+              })
+            : null;
+          return async () => {
+            const message: IncomingMessage = {
+              content,
+              text: t('uploaded', {
+                user: who(nick, notice.userId, t('someoneSubject')),
+                file: name ?? t('unknownFile'),
+              }),
+              sessionId,
+              platform: 'onebot',
+              selfId,
+              userId: notice.userId,
+              sessionType: 'group',
+              groupId,
+              noticeType: 'group_upload',
+              attachments: [{ kind: 'file', data: landed ?? url, name }],
+            };
+            // 收到之后这个会话删过：删除之前的一代，不交出（附件已删）
+            if (!(await upload.handOver(message))) return;
+            return events.use.emit('inbound:message', message);
+          };
+        },
+        upload,
+      );
       return;
     }
 

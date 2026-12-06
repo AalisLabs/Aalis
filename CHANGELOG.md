@@ -1710,6 +1710,13 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-reach（破坏性）：`ProtectedLists` 改为 `{ platform, guardReadWrite, guardWrite }`，原先是 `control`、`landing`、`denyRead`；删 `protectedLists`、`ProtectedListsInput` 与 `ReachPaths`（清单由触及服务的提供者按部署算），不再依赖 @aalis/api-host-paths。`ReachAskReason` 的保护类原因改为 `guard-read-write`、`guard-write`，原先是 `control-plane`、`deny-read`、`landing`。`PathRule` 加 `byName`（按名字写的规则）。`judgeReach` 整个换掉一个路径时，两张清单里以具体路径为根的规则都按上级算，原先只有宿主控制面。
 - @aalis/api-reach（破坏性）：`SandboxPolicy.controlDeny` 改名 `locatedDeny`，收两张清单里写成具体位置的规则，排在 `writeExceptions` 之后；`writeDeny` 只收按名字写的。@aalis/plugin-sandbox-os 按新名字生成规则。
 
+### QQ 收到的文件按 file_id 换下载地址，能列群文件、取群文件
+
+- @aalis/plugin-adapter-onebot：收到的文件段没有网址时，拿段里的 `file_id` 换下载地址（群聊 `get_group_file_url`，私聊 `get_private_file_url`），再照收到的附件存成会话附件。实现端不认取地址的动作时这条连接不再调，附件照留、`data` 为空。原先只读段里 `url` 的网址，实现端只给文件名与 `file_id` 时文件收不下来。
+- @aalis/plugin-adapter-onebot：群文件上传的通知转成的入站带上传的文件当附件，同样经 `get_group_file_url` 换地址、存成会话附件；正文与给人看的那句不变。原先只有那句，文件不收。
+- @aalis/plugin-adapter-onebot：加非标准扩展方法 `fetchGroupFile`（不在平台契约里），把一个群文件取成给定会话的会话附件，交回存储地址。
+- @aalis/plugin-tool-onebot：`onebot-daily` 组加 `onebot_get_group_files`（列群文件，根目录或某个文件夹）与 `onebot_download_group_file`（把一个群文件取成当前会话的附件，交回附件地址），门槛与取用判定同 `onebot_get_essence_msg_list`。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

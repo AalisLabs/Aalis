@@ -1,7 +1,7 @@
 // 本插件自己的原文字典：显示名与配置项，平台通知、请求事件合成的入站与戳一戳、群文件上传转成的入站给人看的那句（写给模型的
 // 正文另带 [notice/…]、处理办法与工具用法），三个平台类型的显示名，/clear 清理转发原文的回执，
 // 摘要模型在长度上限处停下时合并转发摘要末尾的标记，投递失败的原因（两用：时间线与历史按读者的语言，发附件的工具取原文
-// 给模型），与协议设成自动、探测没得出结果时「需要处理」里的提示
+// 给模型），换不出文件下载地址、取不回群文件的原因，与协议设成自动、探测没得出结果时「需要处理」里的提示
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -144,6 +144,10 @@ const SOURCE = {
   wsEmpty: 'ws 为空',
   v12NoFile: 'OneBot v12 连接不支持文件附件',
   typeNoFile: '会话类型 {type} 不支持文件附件',
+  // 换不出群文件、私聊文件的下载地址与取不回群文件的原因：收到的文件记 debug，取群文件的工具交给模型
+  unsupportedAction: '实现端不支持 {action}',
+  noFileUrl: '实现端的 {action} 没有给出下载地址',
+  fileNotFetched: '群文件没能取回：下载失败，或超过附件上限 {max, number} 字节',
   notSentFrom: '从第 {from} 条起没发出',
   unconfirmedMessage: '消息（第 {n} 条）',
   unconfirmedFile: '文件 {name}',

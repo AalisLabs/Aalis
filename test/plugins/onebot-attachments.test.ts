@@ -71,9 +71,18 @@ async function until(cond: () => boolean, ms = 8000): Promise<void> {
 
 /**
  * 假实现端 + onebot（只装它，不装指令插件）+ 会话管理 + 存档，存储是临时数据目录上的 storage-local。recognize 为真时另登记识图的
- * 媒体服务（合并转发里的媒体要它在才落盘、识别）；hold 是要卡住应答的动作，release 放行
+ * 媒体服务（合并转发里的媒体要它在才落盘、识别）；hold 是要卡住应答的动作，release 放行；replies 是各动作回的 data（缺省回机器人
+ * 账号），post 推一个原始事件
  */
-async function boot({ hold, recognize = false }: { hold?: string; recognize?: boolean } = {}) {
+async function boot({
+  hold,
+  recognize = false,
+  replies = {},
+}: {
+  hold?: string;
+  recognize?: boolean;
+  replies?: Record<string, unknown>;
+} = {}) {
   const base = mkdtempSync(join(tmpdir(), 'aalis-onebot-attachments-'));
   cleanups.push(() => rmSync(base, { recursive: true, force: true }));
   const held = deferred();
@@ -93,8 +102,8 @@ async function boot({ hold, recognize = false }: { hold?: string; recognize?: bo
     ws.on('message', raw => {
       const req = JSON.parse(raw.toString()) as { echo?: string; action?: string };
       if (req.action) actions.push(req.action);
-      const reply = () =>
-        ws.send(JSON.stringify({ status: 'ok', retcode: 0, data: { user_id: SELF }, echo: req.echo }));
+      const data = (req.action && replies[req.action]) ?? { user_id: SELF };
+      const reply = () => ws.send(JSON.stringify({ status: 'ok', retcode: 0, data, echo: req.echo }));
       if (req.echo && req.action === hold) void held.promise.then(reply);
       else if (req.echo) reply();
     });
@@ -187,6 +196,7 @@ async function boot({ hold, recognize = false }: { hold?: string; recognize?: bo
     inbound,
     transcodes: () => transcodes,
     release: () => held.resolve(),
+    post: (event: Record<string, unknown>) => socket?.send(JSON.stringify({ time: 0, ...event })),
   };
 }
 
@@ -357,6 +367,30 @@ describe('onebot 收发的附件存成会话附件', () => {
     await host.sessionManager.use.deleteSession(sessionId);
     release();
     // 交出的话会在取完被引用的那条之后很快到：等一会儿没到即不交出
+    await until(() => inbound.length > before, 300).catch(() => {});
+    expect(inbound.length, '删除之前收到的这一条不交出').toBe(before);
+    expect(existsSync(dirOf(sessionId)), '附件不留').toBe(false);
+  });
+
+  it('群文件上传：交出之前（换下载地址期间）删了这个会话：这条通知不交出，存下的附件不留', async () => {
+    const { host, dirOf, pushImage, post, actions, inbound, release } = await boot({
+      hold: 'get_group_file_url',
+      replies: { get_group_file_url: { url: `data:text/plain;base64,${Buffer.from('hello').toString('base64')}` } },
+    });
+    const { sessionId } = await pushImage();
+    const before = inbound.length;
+    post({
+      post_type: 'notice',
+      notice_type: 'group_upload',
+      self_id: Number(SELF),
+      group_id: 20001,
+      user_id: 30002,
+      file: { id: 'f/2', name: 'notes.txt', size: 5, busid: 102 },
+    });
+    await until(() => actions.includes('get_group_file_url'));
+    await host.sessionManager.use.deleteSession(sessionId);
+    release();
+    // 交出的话会在换完地址、存完附件之后很快到：等一会儿没到即不交出
     await until(() => inbound.length > before, 300).catch(() => {});
     expect(inbound.length, '删除之前收到的这一条不交出').toBe(before);
     expect(existsSync(dirOf(sessionId)), '附件不留').toBe(false);

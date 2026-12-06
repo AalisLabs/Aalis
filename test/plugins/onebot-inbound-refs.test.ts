@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { media, sessionAttachments } from '../../packages/api-media/src/index.js';
+import { platform } from '../../packages/api-platform/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
@@ -103,15 +104,24 @@ function memStorage(files: Map<string, Buffer>, reads: string[]) {
 }
 
 /**
- * 假实现端 + onebot 适配器。replies 是各动作回的 data（缺省回机器人账号）；语音转码由 processService 替身给出一段 WAV。
- * post 推一个原始事件，inbound 是适配器发出的入站；storageReads 与 externalReads 是读过的存储地址与本机路径。
- * fileReader 时另装文件读取，readFiles 把一条入站交给它挂在输入阶段的中间件、返回第一个附件的描述；forward 原样并进适配器配置的 forward；
- * network 是网络服务的配置
+ * 假实现端 + onebot 适配器。replies 是各动作回的 data（缺省回机器人账号），fail 里的动作回失败、带给定的返回码，silent 里的
+ * 动作不回；stop 停下应用；语音转码由
+ * processService 替身给出一段 WAV。post 推一个原始事件，inbound 是适配器发出的入站；actions 与 requests 是收到的动作名与请求；
+ * storageReads 与 externalReads 是读过的存储地址与本机路径。fileReader 时另装文件读取，readFiles 把一条入站交给它挂在输入阶段的
+ * 中间件、返回第一个附件的描述；forward 原样并进适配器配置的 forward，attachmentMaxBytes 是适配器配置的附件上限；network 是网络
+ * 服务的配置；adapter 是适配器登记的平台服务
  */
 async function boot(
   protocol: 'v11' | 'v12',
   replies: Record<string, unknown> = {},
-  opts: { fileReader?: boolean; forward?: Record<string, unknown>; network?: Record<string, unknown> } = {},
+  opts: {
+    fileReader?: boolean;
+    forward?: Record<string, unknown>;
+    network?: Record<string, unknown>;
+    fail?: Record<string, number>;
+    silent?: string[];
+    attachmentMaxBytes?: number;
+  } = {},
 ) {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   await new Promise<void>(r => server.once('listening', r));
@@ -123,14 +133,19 @@ async function boot(
       }),
   );
   const actions: string[] = [];
+  const requests: Array<{ action: string; params: Record<string, unknown> }> = [];
   let socket: WsSocket | undefined;
   server.on('connection', ws => {
     socket = ws;
     ws.on('message', raw => {
-      const req = JSON.parse(raw.toString()) as { action: string; echo?: string };
+      const req = JSON.parse(raw.toString()) as { action: string; params: Record<string, unknown>; echo?: string };
       actions.push(req.action);
+      requests.push({ action: req.action, params: req.params });
       const data = replies[req.action] ?? { user_id: SELF };
-      if (req.echo) ws.send(JSON.stringify({ status: 'ok', retcode: 0, data, echo: req.echo }));
+      const retcode = opts.fail?.[req.action];
+      const reply =
+        retcode === undefined ? { status: 'ok', retcode: 0, data } : { status: 'failed', retcode, data: null };
+      if (req.echo && !opts.silent?.includes(req.action)) ws.send(JSON.stringify({ ...reply, echo: req.echo }));
     });
   });
 
@@ -178,6 +193,7 @@ async function boot(
   await app.plugins.register(onebotPlugin, {
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol, selfId: SELF }],
     ...(opts.forward ? { forward: opts.forward } : {}),
+    ...(opts.attachmentMaxBytes ? { attachmentCache: { maxBytes: opts.attachmentMaxBytes } } : {}),
   });
   if (app.plugins.getPlugin(onebotPlugin.name)?.state !== 'active') throw new Error('onebot 适配器未激活');
   if (opts.fileReader && app.plugins.getPlugin(fileReaderPlugin.name)?.state !== 'active') {
@@ -186,6 +202,9 @@ async function boot(
   await until(() => actions.includes(protocol === 'v11' ? 'get_login_info' : 'get_self_info'));
   return {
     actions,
+    requests,
+    stop: () => app.stop(),
+    adapter: app.bind({ platform }).platform.use as unknown as GroupFileAdapter,
     inbound,
     lookedUpIn,
     files,
@@ -371,6 +390,225 @@ describe('onebot 入站：消息段里能当来源读的只有网址与 base64 �
     expect(t.inbound[before].attachments?.map(a => a.data)).toEqual(['']);
     expect(t.externalReads).toEqual([]);
     expect(t.storageReads).toEqual([]);
+  });
+});
+
+/** 适配器把群文件取成会话附件的扩展（不在平台契约内） */
+type GroupFileAdapter = {
+  fetchGroupFile(
+    selfId: string,
+    sessionId: string,
+    file: { groupId: string; fileId: string; busid?: number; name: string },
+    signal?: AbortSignal,
+  ): Promise<string>;
+};
+
+/** 本机的下载桩：/notes.txt 回一段文字，别的回 404；交回它的地址前缀。只为连它，启动适配器时放开私网 */
+async function fileServer(): Promise<string> {
+  const server = createServer((req, res) => {
+    if (req.url === '/notes.txt') res.end('hello');
+    else res.writeHead(404).end();
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  cleanups.push(async () => {
+    await new Promise(resolve => server.close(resolve));
+  });
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+/** 落盘成会话附件的 notes.txt 的地址 */
+const NOTES_REF = /^attachments:\/[^/]+\/notes\.[0-9a-f]{16}\.txt$/;
+
+describe('onebot 入站：文件段与群文件上传按 file_id 换下载地址', () => {
+  const opened = { network: { policy: { blockPrivate: false } } };
+
+  it('群里的文件段只有文件名与 file_id：经 get_group_file_url 换出网址，下载落盘，引用写在原位', async () => {
+    const base = await fileServer();
+    const t = await boot('v11', { get_group_file_url: { url: `${base}/notes.txt` } }, opened);
+    const msg = await groupMessage(t, [
+      text('看'),
+      { type: 'file', data: { file: 'notes.txt', file_id: 'f/1', file_size: '5' } },
+    ]);
+    expect(t.requests.filter(r => r.action === 'get_group_file_url')).toEqual([
+      { action: 'get_group_file_url', params: { group_id: 20001, file_id: 'f/1' } },
+    ]);
+    expect(msg.attachments?.[0]).toMatchObject({
+      kind: 'file',
+      name: 'notes.txt',
+      data: expect.stringMatching(NOTES_REF),
+    });
+    expect(msg.content).toMatch(/^看\[文件 \| ref:attachments:\/[^\]/]+\/notes\.[0-9a-f]{16}\.txt\]$/);
+  });
+
+  it('私聊的文件段：经 get_private_file_url 只给 file_id 换', async () => {
+    const base = await fileServer();
+    const t = await boot('v11', { get_private_file_url: { url: `${base}/notes.txt` } }, opened);
+    const before = t.inbound.length;
+    t.post({
+      post_type: 'message',
+      message_type: 'private',
+      self_id: Number(SELF),
+      user_id: 30001,
+      message_id: 1,
+      message: [{ type: 'file', data: { file: 'notes.txt', file_id: 'zz-opaque', file_size: '5' } }],
+      sender: { nickname: '甲' },
+    });
+    await until(() => t.inbound.length > before);
+    expect(t.requests.filter(r => r.action === 'get_private_file_url')).toEqual([
+      { action: 'get_private_file_url', params: { file_id: 'zz-opaque' } },
+    ]);
+    expect(t.inbound[before].attachments?.[0].data).toMatch(NOTES_REF);
+  });
+
+  it.each([
+    '/zz-placeholder/secret.txt',
+    'file:///zz-placeholder/secret.txt',
+    'data:/zz-placeholder/secret.txt',
+  ])('取地址交回的不是网址（%s）：不读本机文件与存储，附件照留、没有来源', async url => {
+    const t = await boot('v11', { get_group_file_url: { url } });
+    t.files.set('data:/zz-placeholder/secret.txt', Buffer.from('STORED-PLACEHOLDER'));
+    const msg = await groupMessage(t, [{ type: 'file', data: { file: 'secret.txt', file_id: 'f/1' } }]);
+    expect(msg.attachments).toEqual([{ kind: 'file', data: '', name: 'secret.txt' }]);
+    expect(t.externalReads).toEqual([]);
+    expect(t.storageReads).toEqual([]);
+  });
+
+  it('实现端回不支持（1404）：附件照留、没有来源；这条连接上之后的文件段不再去换', async () => {
+    const t = await boot('v11', {}, { fail: { get_group_file_url: 1404 } });
+    const file = { type: 'file', data: { file: 'notes.txt', file_id: 'f/1' } };
+    const first = await groupMessage(t, [file]);
+    const second = await groupMessage(t, [file]);
+    expect([first, second].map(m => [m.content, m.attachments?.[0].data])).toEqual([
+      ['[文件]', ''],
+      ['[文件]', ''],
+    ]);
+    expect(t.actions.filter(a => a === 'get_group_file_url')).toHaveLength(1);
+  });
+
+  it('群文件上传通知：上传的文件经 get_group_file_url（带 busid）换地址、收成这条通知的附件，通知那句照旧', async () => {
+    const base = await fileServer();
+    const t = await boot('v11', { get_group_file_url: { url: `${base}/notes.txt` } }, opened);
+    const before = t.inbound.length;
+    t.post({
+      post_type: 'notice',
+      notice_type: 'group_upload',
+      self_id: Number(SELF),
+      group_id: 20001,
+      user_id: 30001,
+      file: { id: 'f/2', name: 'notes.txt', size: 5, busid: 102 },
+    });
+    await until(() => t.inbound.length > before);
+    const msg = t.inbound[before];
+    expect(t.requests.filter(r => r.action === 'get_group_file_url')).toEqual([
+      { action: 'get_group_file_url', params: { group_id: 20001, file_id: 'f/2', busid: 102 } },
+    ]);
+    expect(msg.content).toBe('[文件上传: 30001 上传了 notes.txt]');
+    expect(msg.attachments).toEqual([{ kind: 'file', data: expect.stringMatching(NOTES_REF), name: 'notes.txt' }]);
+  });
+
+  it('群文件上传通知换不出地址：附件照留、没有来源，通知照常入站', async () => {
+    const t = await boot('v11', {}, { fail: { get_group_file_url: 1404 } });
+    const before = t.inbound.length;
+    t.post({
+      post_type: 'notice',
+      notice_type: 'group_upload',
+      self_id: Number(SELF),
+      group_id: 20001,
+      user_id: 30001,
+      file: { id: 'f/2', name: 'notes.txt', size: 5, busid: 102 },
+    });
+    await until(() => t.inbound.length > before);
+    expect(t.inbound[before].attachments).toEqual([{ kind: 'file', data: '', name: 'notes.txt' }]);
+  });
+
+  it('频道里的文件段不换地址：取地址的动作只认群与私聊', async () => {
+    const t = await boot('v12');
+    const before = t.inbound.length;
+    t.post({
+      type: 'message',
+      detail_type: 'channel',
+      self: { platform: 'qq', user_id: SELF },
+      guild_id: 'g1',
+      channel_id: 'c1',
+      user_id: '30001',
+      message_id: 'm1',
+      message: [text('看'), { type: 'file', data: { file_id: 'f/9' } }],
+    });
+    await until(() => t.inbound.length > before);
+    expect(t.actions.filter(a => a.endsWith('_file_url'))).toEqual([]);
+    expect(t.inbound[before].attachments?.map(a => a.data)).toEqual(['']);
+  });
+
+  it('换地址期间停用：不等实现端回执，停用很快做完', async () => {
+    const t = await boot('v11', {}, { silent: ['get_group_file_url'] });
+    t.post({
+      post_type: 'message',
+      message_type: 'group',
+      self_id: Number(SELF),
+      user_id: 30001,
+      group_id: 20001,
+      message_id: 1,
+      message: [{ type: 'file', data: { file: 'notes.txt', file_id: 'f/1' } }],
+      sender: { nickname: '甲' },
+    });
+    await until(() => t.actions.includes('get_group_file_url'));
+    const started = Date.now();
+    await t.stop();
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+});
+
+describe('onebot 适配器的 fetchGroupFile：把群文件取成会话附件', () => {
+  const opened = { network: { policy: { blockPrivate: false } } };
+  const file = { groupId: '20001', fileId: 'f/1', busid: 102, name: 'notes.txt' };
+
+  it('经 get_group_file_url 换地址、下载，存成给定会话的附件，交回它的地址', async () => {
+    const base = await fileServer();
+    const t = await boot('v11', { get_group_file_url: { url: `${base}/notes.txt` } }, opened);
+    const ref = await t.adapter.fetchGroupFile(SELF, 'zz-session', file);
+    expect(ref).toMatch(/^attachments:\/zz-session\/notes\.[0-9a-f]{16}\.txt$/);
+    expect(t.files.get(ref)?.toString()).toBe('hello');
+    expect(t.requests.filter(r => r.action === 'get_group_file_url')).toEqual([
+      { action: 'get_group_file_url', params: { group_id: 20001, file_id: 'f/1', busid: 102 } },
+    ]);
+  });
+
+  it('实现端回失败：报它的原话', async () => {
+    const t = await boot('v11', {}, { fail: { get_group_file_url: 1404 } });
+    await expect(t.adapter.fetchGroupFile(SELF, 'zz-session', file)).rejects.toThrow(
+      'OneBot action get_group_file_url 失败（retcode=1404）',
+    );
+  });
+
+  it('交回的不是网址：报换不出下载地址，不读', async () => {
+    const t = await boot('v11', { get_group_file_url: { url: '/zz-placeholder/secret.txt' } });
+    await expect(t.adapter.fetchGroupFile(SELF, 'zz-session', file)).rejects.toThrow('没有给出下载地址');
+    expect(t.externalReads).toEqual([]);
+  });
+
+  it('超过附件上限：报取不回、写明上限，不存', async () => {
+    const base = await fileServer();
+    const t = await boot(
+      'v11',
+      { get_group_file_url: { url: `${base}/notes.txt` } },
+      { ...opened, attachmentMaxBytes: 3 },
+    );
+    await expect(t.adapter.fetchGroupFile(SELF, 'zz-session', file)).rejects.toThrow('超过附件上限 3 字节');
+    expect([...t.files.keys()].some(uri => uri.startsWith('attachments:/zz-session/'))).toBe(false);
+  });
+
+  it('账号没有在线的连接：报连接不可用', async () => {
+    const t = await boot('v11');
+    await expect(t.adapter.fetchGroupFile('zz-other', 'zz-session', file)).rejects.toThrow('连接不可用');
+  });
+
+  it('调用方的信号停下时不下载，以中止原因结束', async () => {
+    const base = await fileServer();
+    const t = await boot('v11', { get_group_file_url: { url: `${base}/notes.txt` } }, opened);
+    const stopped = new AbortController();
+    stopped.abort(new Error('zz-停下'));
+    await expect(t.adapter.fetchGroupFile(SELF, 'zz-session', file, stopped.signal)).rejects.toThrow('zz-停下');
+    expect([...t.files.keys()].some(uri => uri.startsWith('attachments:/zz-session/'))).toBe(false);
   });
 });
 

@@ -146,6 +146,10 @@ export default defineLocale<Source>()({
   wsEmpty: 'ws is empty',
   v12NoFile: 'OneBot v12 connections do not support file attachments',
   typeNoFile: 'Session type {type} does not support file attachments',
+  unsupportedAction: 'The OneBot implementation does not support {action}',
+  noFileUrl: '{action} of the OneBot implementation gave no download URL',
+  fileNotFetched:
+    'The group file could not be fetched: the download failed, or it exceeds the attachment limit of {max, number} bytes',
   notSentFrom: 'Not sent from message {from} onward',
   unconfirmedMessage: 'message {n}',
   unconfirmedFile: 'file {name}',

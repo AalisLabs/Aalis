@@ -42,9 +42,9 @@ export default definePlugin({
 
 这意味着 LLM 不需要切到目标群的会话再调工具——一次性把目标 ID 传进来即可。
 
-按群号或 QQ 号找会话的工具（`onebot_resolve_session_id`、`onebot_get_session_history`、写了 `group_id` 或 `user_id` 的 `onebot_recall_self`、`onebot_get_msg` 取到的消息所在的会话、`onebot_get_essence_msg_list` 与 `onebot_get_group_notice` 的目标群）查会话管理的 `findRoom`（平台、账号与聊天窗口）：会话 ID 由会话管理给，不按群号拼。调用方给的群或人在这个账号上还没有会话（会话在机器人收到那里的消息或通知时才建，删掉之后等下一条再建）时报错，不顺手建空会话；会话管理不在时同样报错。`onebot_get_msg` 取到的消息所在的窗口没有会话时按判不出来历拒绝，报错不带那里的群号或 QQ 号：号码取自消息、不是调用方给的，不先于取用判定透露出去。
+按群号或 QQ 号找会话的工具（`onebot_resolve_session_id`、`onebot_get_session_history`、写了 `group_id` 或 `user_id` 的 `onebot_recall_self`、`onebot_get_msg` 取到的消息所在的会话、`onebot_get_essence_msg_list`、`onebot_get_group_notice`、`onebot_get_group_files` 与 `onebot_download_group_file` 的目标群）查会话管理的 `findRoom`（平台、账号与聊天窗口）：会话 ID 由会话管理给，不按群号拼。调用方给的群或人在这个账号上还没有会话（会话在机器人收到那里的消息或通知时才建，删掉之后等下一条再建）时报错，不顺手建空会话；会话管理不在时同样报错。`onebot_get_msg` 取到的消息所在的窗口没有会话时按判不出来历拒绝，报错不带那里的群号或 QQ 号：号码取自消息、不是调用方给的，不先于取用判定透露出去。
 
-取别的会话的东西的六个工具（`onebot_get_session_history`、`onebot_get_msg`、`onebot_get_forward_msg`、`onebot_recall_self`、`onebot_get_essence_msg_list`、`onebot_get_group_notice`）声明了 `scoped`：取之前把目标会话的取用判定经 `approveFor` 交给权限守卫，目标对这一轮的人在范围内时按范围内门槛（`onebot_get_session_history` 1 级，其余 0 级），否则按普通门槛（只有 owner），门槛不够的出卡（见[安全模型](../concepts/security-model.md)的「跨会话读取」）。
+取别的会话的东西的八个工具（`onebot_get_session_history`、`onebot_get_msg`、`onebot_get_forward_msg`、`onebot_recall_self`、`onebot_get_essence_msg_list`、`onebot_get_group_notice`、`onebot_get_group_files`、`onebot_download_group_file`）声明了 `scoped`：取之前把目标会话的取用判定经 `approveFor` 交给权限守卫，目标对这一轮的人在范围内时按范围内门槛（`onebot_get_session_history` 1 级，其余 0 级），否则按普通门槛（只有 owner），门槛不够的出卡（见[安全模型](../concepts/security-model.md)的「跨会话读取」）。
 
 ## 注册工具
 
@@ -80,6 +80,8 @@ export default definePlugin({
 | `onebot_list_self_mutes` | 列出所有"我在被禁言"的群 |
 | `onebot_get_essence_msg_list` | 群的精华消息：消息 id、发送人、设精华的人与时间，内容渲染成文字（图片等写占位）；目标群的会话的取用判定与 `onebot_get_msg` 同样经 `approveFor` 交给权限守卫，过不了时回原因，不向实现端取 |
 | `onebot_get_group_notice` | 群公告：公告 id、发布人、发布时间、文字与图片张数；取用判定同 `onebot_get_essence_msg_list` |
+| `onebot_get_group_files` | 群文件：不写 `folder_id` 列根目录（`get_group_root_files`），写了列那个文件夹（`get_group_files_by_folder`）；文件给 `file_id`、文件名、`busid`、大小、上传时间与上传人，文件夹给 `folder_id`、名字与文件数；取用判定同 `onebot_get_essence_msg_list` |
+| `onebot_download_group_file` | 把一个群文件（`file_id`、`name` 必填，`busid` 可选，取列表里的）取成当前会话的会话附件，交回附件地址 `ref`，之后用读文件的工具读或取进本机目录；经适配器的扩展方法 `fetchGroupFile` 取（见行为说明），取用判定同 `onebot_get_essence_msg_list` |
 | `onebot_get_group_shut_list` | 群里当前被禁言的成员：账号、名字、禁言到期的秒级时间戳与剩余秒数 |
 | `onebot_get_group_join_requests` | 群里还没处理的加群申请：请求 id、申请人账号与名字、验证信息 |
 
@@ -147,7 +149,7 @@ export default definePlugin({
 
 - **adapter 调用**：平台动作按账号找实例：各 OneBot 实例的已知账号（`getConnections`，不论在不在线）里有它的那个，经适配器的非标准扩展 `callActionAs(selfId, action, params)` 发出，适配器再按账号定位连接，与目标会话无关。装了多个 OneBot 实例时，动作总是发到账号所在的实例；没有实例认得这个账号时报错，列出各实例已知的账号与连接状态。
 - **结局**：失败一律报错（执行层按失败记，日志与 WebUI 的工具卡显示失败，模型拿到的是带 `error` 的结果），成功才返回结果。`onebot_recall_self` 全部撤回失败时报错，部分失败仍返回成功并列出失败项。报错只带适配器的原话，不猜原因。
-- **扩展方法按实例取**：撤回自己发的消息（`onebot_recall_self`）按目标会话找到发出消息的实例；处理好友申请、加群申请与入群邀请按当前会话记下的（或 `self_id` 写明的）账号找到收到申请的实例，经它的扩展方法 `handleFriendRequest`、`handleGroupRequest` 处理（缺了报这个实例不支持处理申请），申请通知注入在收到它的账号的会话里，在那里调用即落到对的实例；`onebot_list_self_mutes` 汇总所有实例记下的自身禁言。
+- **扩展方法按实例取**：撤回自己发的消息（`onebot_recall_self`）按目标会话找到发出消息的实例；处理好友申请、加群申请与入群邀请按当前会话记下的（或 `self_id` 写明的）账号找到收到申请的实例，经它的扩展方法 `handleFriendRequest`、`handleGroupRequest` 处理（缺了报这个实例不支持处理申请），申请通知注入在收到它的账号的会话里，在那里调用即落到对的实例；取群文件（`onebot_download_group_file`）按账号找到所在的实例，经它的扩展方法 `fetchGroupFile` 取（缺了报这个实例不能取群文件），存成当前会话的附件，过会话附件服务、不另存一份，取不回时报适配器的原因（实现端不认取地址的动作、下载失败或超过附件上限等）；`onebot_list_self_mutes` 汇总所有实例记下的自身禁言。
 - **群请求认申请类型**：`onebot_approve_join_request` 只处理加群申请，`onebot_handle_group_invite` 只处理入群邀请，账号与类型一起交给适配器，对不上或没有这条申请时报错（可能已处理）。适配器没收到过申请事件的（如机器人离线时提交的、适配器重启之前收到的），按群号、申请人与类型在实现端待处理的列表里找，`onebot_get_group_join_requests` 列出的照样处理得了（见 [plugin-adapter-onebot](./plugin-adapter-onebot.md) 的请求事件一节）。工具只收申请人与群号，不收申请的标识，用的标识只取适配器记下的与实现端列出的。
 - **换动作名只看不支持**：戳一戳的动作名各实现端不同，只在实现端回不支持该动作时才改用另一个动作名（群里 `group_poke` 之后 `send_group_poke`，私聊 `friend_poke` 之后 `send_poke`）；超时、没权限等别的错误原样报出，不换个动作再戳一次。
 - **图像识别联动**：没展开过、按 id 当场获取的转发，`onebot_get_forward_msg` 会把转发消息中的图片交给 `media` 服务的 `describeImage`（若可用；`get_image` 给的地址原样交过去，由 media 读出来按文件头认），识别结果以 `[图片: 描述]` 的形式嵌入返回文本；缓存命中时直接返回适配器缓存的原文与摘要，展开时截断过的在头一行注明「已截断（嵌套超深、节点超限）」中的对应项。
