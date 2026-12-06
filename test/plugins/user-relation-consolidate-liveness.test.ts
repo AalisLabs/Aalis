@@ -339,7 +339,7 @@ describe('user-relation consolidate 严格等价段：本 pass 已被真合并�
 });
 
 describe('user-relation reinforceEntity 身份锁', () => {
-  it('patch.name / patch.entityKind 不改已有实体的名字与类别，只记审计；强化本身照常生效', async () => {
+  function auditLogger() {
     const warns: string[] = [];
     const logger: Logger = {
       debug() {},
@@ -348,19 +348,60 @@ describe('user-relation reinforceEntity 身份锁', () => {
       error() {},
       child: () => logger,
     };
+    return { warns, logger };
+  }
+
+  it('patch.entityKind 不改已有实体的类别，只记审计；强化本身照常生效', async () => {
+    const { warns, logger } = auditLogger();
     const { store, service } = await makeService(logger);
     const e = await service.createEntity({ name: '北京', entityKind: 'work', evidence: [ev()] });
 
-    await service.reinforceEntity(e.id, { name: '上海', entityKind: 'place', evidence: [ev({ messageIds: ['m2'] })] });
+    await service.reinforceEntity(e.id, { name: '北京', entityKind: 'place', evidence: [ev({ messageIds: ['m2'] })] });
     const after = await store.getEntity(e.id);
-    expect(after?.name).toBe('北京');
     expect(after?.entityKind).toBe('work');
     expect(after?.evidence).toHaveLength(2);
     expect(warns.filter(w => w.includes('忽略 entityKind'))).toHaveLength(1);
-    expect(warns.filter(w => w.includes('忽略 name'))).toHaveLength(1);
 
     // normalizeName 后等价（去掉书名号）的写法允许替换展示名
     await service.reinforceEntity(e.id, { name: '《北京》' });
     expect((await store.getEntity(e.id))?.name).toBe('《北京》');
+  });
+
+  it('名字与已有实体的名字、别名都不等价：编号指的不是这个实体，不写入、交回 undefined、记审计', async () => {
+    const { warns, logger } = auditLogger();
+    const { store, service } = await makeService(logger);
+    const e = await service.createEntity({
+      name: '莫干山',
+      entityKind: 'place',
+      summary: '浙北的山',
+      evidence: [ev()],
+    });
+    const before = await store.getEntity(e.id);
+
+    const r = await service.reinforceEntity(e.id, {
+      name: '天目山',
+      aliases: ['天目山竹林步道'],
+      summary: '上周六实际徒步地点',
+      evidence: [ev({ messageIds: ['m2'] })],
+    });
+    expect(r).toBeUndefined();
+    expect(await store.getEntity(e.id)).toEqual(before);
+    expect(warns.filter(w => w.includes('不是这个实体'))).toHaveLength(1);
+  });
+
+  it('名字等于已有实体的一个别名：算同一个实体，照常强化，展示名不变', async () => {
+    const { store, service } = await makeService();
+    const e = await service.createEntity({
+      name: '三角洲行动',
+      aliases: ['三角洲'],
+      entityKind: 'work',
+      evidence: [ev()],
+    });
+
+    const r = await service.reinforceEntity(e.id, { name: '三角洲', evidence: [ev({ messageIds: ['m2'] })] });
+    expect(r?.id).toBe(e.id);
+    const after = await store.getEntity(e.id);
+    expect(after?.name).toBe('三角洲行动');
+    expect(after?.evidence).toHaveLength(2);
   });
 });

@@ -442,8 +442,9 @@ export class RelationService {
     entityId: string,
     patch: {
       /**
-       * 仅作 audit 比对；reinforceEntity **不会**通过此字段改名。传入与 existing.name normalize
-       * 后等价时，允许把 display 写法换成 patch 写法（洗写法）；不等价则记审计后保留 existing.name。
+       * 核对编号指的是不是这个实体，reinforceEntity **不会**通过此字段改名。与 existing.name normalize 后等价时，允许把
+       * display 写法换成 patch 写法（洗写法）；与某个别名等价时照常强化、名字不变；与名字、别名都不等价时，编号指的不是这个
+       * 实体（模型拿已有编号写了另一个对象），记审计、不写入、交回 undefined，由调用方按名字另找或新建。
        */
       name?: string;
       aliases?: string[];
@@ -469,20 +470,20 @@ export class RelationService {
       );
     }
 
-    // P2: 锁 name —— normalize 等价允许覆写 display 写法；不等价记审计后保留 existing.name
+    // P2: 锁 name —— normalize 等价允许覆写 display 写法，等价于某个别名时名字不变；都不等价时这不是同一个实体，不写入
     let finalName = existing.name;
-    if (patch.name) {
-      const trimmedPatch = patch.name.trim();
-      if (trimmedPatch) {
-        if (normalizeName(trimmedPatch) === normalizeName(existing.name)) {
-          finalName = trimmedPatch; // 只是换写法，允许更新 display
-        } else {
-          this._audit(
-            `[user-relation] reinforceEntity 忽略 name 改动：entity=${entityId} kind="${existing.entityKind}" ` +
-              `existing.name="${existing.name}" 收到 patch.name="${trimmedPatch}"；` +
-              `改名请走 renameNode（工具 user_relation_rename_node）`,
-          );
-        }
+    const trimmedPatch = patch.name?.trim();
+    if (trimmedPatch) {
+      const key = normalizeName(trimmedPatch);
+      if (key === normalizeName(existing.name)) {
+        finalName = trimmedPatch; // 只是换写法，允许更新 display
+      } else if (!(existing.aliases ?? []).some(alias => normalizeName(alias) === key)) {
+        this._audit(
+          `[user-relation] reinforceEntity 不是这个实体，不强化：entity=${entityId} kind="${existing.entityKind}" ` +
+            `existing.name="${existing.name}" 收到 patch.name="${trimmedPatch}"；` +
+            `改名请走 renameNode（工具 user_relation_rename_node）`,
+        );
+        return undefined;
       }
     }
 

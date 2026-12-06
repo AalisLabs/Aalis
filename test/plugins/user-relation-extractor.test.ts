@@ -131,7 +131,7 @@ async function setup(llmContent: string | ChatResponse[], cfg: Partial<Extractor
     everySession,
   );
   extractor.start();
-  return { app, host, mem, service, extractor, calls, fail, hold, warns };
+  return { app, host, mem, store, service, extractor, calls, fail, hold, warns };
 }
 
 const mkUserMsg = (messageId: string, userId: string, content: string, nickname?: string): Message => ({
@@ -918,6 +918,45 @@ describe('plugin-user-relation: extractor 的提取窗口：上一批之后到�
     for (const key of ['readWindowSize', 'mode', 'allNewMaxMessages', 'readScope', 'crossSessionMaxAgeMinutes']) {
       expect(keys).not.toContain(key);
     }
+  });
+});
+
+describe('plugin-user-relation: extractor 复用已有实体的编号', () => {
+  it('模型拿一个实体的编号写了不相干的名字：旧实体不动，按给的名字另建', async () => {
+    const extraction = {
+      persons: [],
+      events: [],
+      entities: [
+        {
+          refKey: 'r1',
+          existingEntityId: 'zz-moganshan',
+          name: '天目山',
+          aliases: ['天目山竹林步道'],
+          summary: '上周六实际徒步地点',
+          entityKind: 'place',
+          evidence: { messageIds: ['m1'], quote: '其实是天目山' },
+        },
+      ],
+    };
+    const { app, mem, store, service, extractor } = await setup(JSON.stringify(extraction));
+    const created = await service.createEntity({
+      name: '莫干山',
+      entityKind: 'place',
+      summary: '浙北的山',
+      evidence: [],
+    });
+    await service.deleteEntity(created.id);
+    const before = { ...created, id: 'zz-moganshan' };
+    await store.upsertEntity(before);
+    await mem.saveMessage('sess1', mkUserMsg('m1', 'a', '其实是天目山', 'Alice'));
+    await extractNow(extractor, 'sess1');
+    await app.stop();
+
+    const { entities } = await service.loadAll();
+    expect(entities.find(e => e.id === 'zz-moganshan')).toEqual(before);
+    const tianmu = entities.find(e => e.name === '天目山');
+    expect(tianmu?.aliases).toEqual(['天目山竹林步道']);
+    expect(tianmu?.summary).toBe('上周六实际徒步地点');
   });
 });
 

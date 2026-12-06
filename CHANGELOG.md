@@ -219,6 +219,7 @@
 - @aalis/runtime（破坏性）：重启时新进程沿用本进程的可执行文件、node 层参数与脚本参数，入口是 `.ts` 时不再改用安装集里或 PATH 上的 tsx：Node 直接跑 `.ts` 的部署没装它，插件一请求重启，新进程起不来，本进程以 1 退出。新进程启动出错（可执行文件找不到等）时，失败与回滚的那一句带上出错的原因。`buildRespawnCommand` 去掉参数 `appDir`，`RespawnOptions` 去掉 `appDir`。
 - @aalis/runtime：插件入口按 import 条件解析时，条件取 Node 此刻用的那一组，启动参数与 `NODE_OPTIONS` 里 `--conditions` 给的也算在内。原先写死 `node`、`import`、`default` 与 `module-sync`：带 `--conditions` 启动时，加载器装载的可能不是 Node 自己解析到的那个文件，只在那个条件下才有入口的包被当成解不出入口而跳过。
 - @aalis/plugin-user-relation：整理时别名核验判成上下位、改建的 `part-of` 边计进回执的层级边数（`entityHierarchyEdgesCreated`，回执里「新增 N 条 entity-entity[part-of] 边」），原先只计层级推断那一步建的，这种边建了回执却写 0。
+- @aalis/plugin-user-relation：提取时模型给了已有实体的编号、名字却与那个实体的名字和别名都对不上，原先保留旧名、照收这次的别名与摘要，把另一个对象的信息写进了旧实体（如拿莫干山的编号写天目山，莫干山多了「天目山竹林步道」的别名）；现在那个实体不动，这一条按名字找或新建。名字等于它的某个别名的照常强化。
 
 ### 请求基址的写法由配置校验统一判
 

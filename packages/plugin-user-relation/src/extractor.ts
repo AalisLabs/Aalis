@@ -792,7 +792,8 @@ export class RelationExtractor {
         ? (e.entityKind as EntityKind)
         : 'topic';
       let entityId: string | undefined;
-      // 优先尊重 LLM 指明的 existingEntityId；service.createEntity 内部已按 (kind,name) 强制去重
+      // 优先尊重 LLM 指明的 existingEntityId（名字与那个实体的名字、别名都对不上时不强化，落到下面按名字找或新建）；
+      // service.createEntity 内部已按 (kind,name) 强制去重
       if (e.existingEntityId) {
         const reinforced = await this.service.reinforceEntity(e.existingEntityId, {
           name: e.name,
