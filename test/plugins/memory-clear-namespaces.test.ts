@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { clearMetadataNamespaces, type MemoryService } from '../../packages/api-memory/src/index.js';
@@ -97,14 +97,13 @@ describe('clearMetadataNamespaces：文件后端', () => {
     try {
       await mem.saveMetadata('ns', 'good', { v: 1 });
       await mem.saveMetadata('keep', 'k', { v: 2 });
-      const file = join(dir, 'metadata', 'ns.json');
-      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), broken: { data: 'x' } }));
+      writeFileSync(join(dir, 'metadata', 'ns', 'broken.json'), JSON.stringify({ data: 'x' }));
       const infos: string[] = [];
 
       const [cleared] = await clearMetadataNamespaces(mem, ['ns'], { info: message => void infos.push(message) });
 
       expect(cleared.toSorted()).toEqual(['broken', 'good']);
-      expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({});
+      expect(readdirSync(join(dir, 'metadata', 'ns'))).toEqual([]);
       expect(await mem.getMetadata('keep', 'k')).toEqual({ v: 2 });
       expect(infos).toEqual(['清理时一并删除了 1 条读不出的数据：ns/broken']);
     } finally {

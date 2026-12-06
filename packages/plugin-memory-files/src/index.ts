@@ -12,7 +12,7 @@ import {
 import { storage, toStorageUri } from '@aalis/api-storage';
 import { config, definePlugin, type Logger, lifecycle, logger, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
-import { TextError, type TextRef, textOf } from '@aalis/schema-i18n';
+import { TextError, type TextRef, textOf, toSource } from '@aalis/schema-i18n';
 import { CONTROL_KINDS, type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
 import { t } from './texts.js';
 
@@ -471,18 +471,22 @@ interface Session {
   archive?: LineIndex;
 }
 
-// ===== 元数据：每个命名空间一个 metadata/<文件名>.json，键到 { data, updatedAt } =====
+// ===== 元数据：一条一个 metadata/<命名空间的文件名>/<键的文件名>.json，内容是 { data, updatedAt } =====
 
-/** 元数据文件里的各条，键到条目。文件不在时为空；文件不是 JSON 对象时报错点名，不当作空的：那样之后的写入会把它盖掉 */
-async function readRecords(file: string): Promise<Map<string, unknown>> {
-  const text = await ifPresent(readFile(file, 'utf8'));
-  if (text === undefined) return new Map();
-  return new Map(Object.entries(parseRecord(text, () => t('metadataFileUnreadable', { file }))));
+/**
+ * 一条元数据的文件内容读成条目：是 data 为对象的 JSON 对象时交回 data 与写入时间（没写或不是数字时为 0），否则读不出
+ * （undefined）
+ */
+function entryOf(text: string): { data: Record<string, unknown>; updatedAt: number } | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(value) || !isRecord(value.data)) return undefined;
+  return { data: value.data, updatedAt: typeof value.updatedAt === 'number' ? value.updatedAt : 0 };
 }
-
-/** 条目的数据：条目是带对象 data 的 JSON 对象时是这个对象，否则读不出 */
-const dataOf = (record: unknown): Record<string, unknown> | undefined =>
-  isRecord(record) && isRecord(record.data) ? record.data : undefined;
 
 // ===== MemoryService 实现 =====
 
@@ -514,8 +518,12 @@ class FilesMemoryService implements MemoryService {
     return join(this.dir, 'archive', `${fileName(sessionId)}.jsonl`);
   }
 
-  private metadataFile(namespace: string): string {
-    return join(this.dir, 'metadata', `${fileName(namespace)}.json`);
+  private metadataDir(namespace: string): string {
+    return join(this.dir, 'metadata', fileName(namespace));
+  }
+
+  private metadataFile(namespace: string, key: string): string {
+    return join(this.metadataDir(namespace), `${fileName(key)}.json`);
   }
 
   /** 在这个会话的队里做 task */
@@ -832,10 +840,9 @@ class FilesMemoryService implements MemoryService {
 
   // ----- 结构化元数据 -----
 
-  /** 这个命名空间的各条，在队里读 */
-  private records(namespace: string): Promise<Map<string, unknown>> {
-    const file = this.metadataFile(namespace);
-    return serial(file, () => readRecords(file));
+  /** 这一条的文件内容，在它的队里读；文件不在时为 undefined */
+  private readMetadataFile(file: string): Promise<string | undefined> {
+    return serial(file, () => ifPresent(readFile(file, 'utf8')));
   }
 
   async saveMetadata(namespace: string, key: string, data: Record<string, unknown>): Promise<void> {
@@ -843,33 +850,41 @@ class FilesMemoryService implements MemoryService {
   }
 
   async getMetadata(namespace: string, key: string): Promise<Record<string, unknown> | undefined> {
-    const records = await this.records(namespace);
-    if (!records.has(key)) return undefined;
+    const file = this.metadataFile(namespace, key);
+    const text = await this.readMetadataFile(file);
+    if (text === undefined) return undefined;
     // 读不出的条目（手改或损坏）报错点名：当作没有的话，调用方随后的保存会把这一条盖掉
-    const data = dataOf(records.get(key));
-    if (!data) throw new TextError(t('metadataUnreadable', { namespace, key }));
-    return data;
+    const entry = entryOf(text);
+    if (!entry) throw new TextError(t('metadataUnreadable', { namespace, key, file }));
+    return entry.data;
   }
 
   async listMetadata(namespace: string): Promise<MetadataEntry[]> {
-    // 读不出的条目跳过并点名键，不让整个命名空间读失败；各插件整体清空命名空间时经 listMetadataKeys 列键，这些条目照样删掉。
-    // 写入时间读不出（手加的条目没写、写成别的值）的照常返回，updatedAt 记 0
-    const entries: MetadataEntry[] = [];
-    for (const [key, record] of await this.records(namespace)) {
-      const data = dataOf(record);
-      if (!data) {
-        this.logger.warn(`元数据 ${namespace}/${key} 的 data 不是对象，已跳过`);
-        continue;
-      }
-      const { updatedAt } = record as { updatedAt?: unknown };
-      entries.push({ key, data, updatedAt: typeof updatedAt === 'number' ? updatedAt : 0 });
-    }
-    // 按 key 升序，与另几家后端列出的顺序一致
-    return entries.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    // 读不出的条目跳过并点名，不让整个命名空间读失败；各插件整体清空命名空间时经 listMetadataKeys 列键，这些条目照样删掉。
+    // 写入时间读不出（手加的条目没写、写成别的值）的照常返回，updatedAt 记 0。列出之后被删掉的不算
+    const read = await Promise.all(
+      (await this.listMetadataKeys(namespace)).map(async key => {
+        const file = this.metadataFile(namespace, key);
+        const text = await this.readMetadataFile(file);
+        const entry = text === undefined ? undefined : entryOf(text);
+        if (text !== undefined && !entry) {
+          this.logger.warn(`${toSource(t('metadataUnreadable', { namespace, key, file }))}，已跳过`);
+        }
+        return entry && { key, ...entry };
+      }),
+    );
+    // 键已按升序，与另几家后端列出的顺序一致
+    return read.filter(entry => entry !== undefined);
   }
 
   async listMetadataKeys(namespace: string): Promise<string[]> {
-    return [...(await this.records(namespace)).keys()].sort();
+    // 命名空间的目录下由键转义出来的 .json：临时文件、手放进来的别的文件不算
+    const keys: string[] = [];
+    for (const name of (await ifPresent(readdir(this.metadataDir(namespace)))) ?? []) {
+      const key = name.endsWith('.json') ? idOf(name.slice(0, -'.json'.length)) : undefined;
+      if (key !== undefined) keys.push(key);
+    }
+    return keys.sort();
   }
 
   async deleteMetadata(namespace: string, key: string): Promise<void> {
@@ -877,30 +892,17 @@ class FilesMemoryService implements MemoryService {
   }
 
   async commitMetadata(ops: readonly MetadataOp[]): Promise<void> {
-    // 先把整批的值序列化一遍：不可序列化的让整批不生效、一个文件都不动；值也在调用时定下（写入排在队里）
-    const byNamespace = new Map<string, MetadataOp[]>();
-    for (const op of ops) {
-      const group = byNamespace.get(op.namespace) ?? [];
-      group.push(op.op === 'put' ? { ...op, data: JSON.parse(JSON.stringify(op.data)) } : op);
-      byNamespace.set(op.namespace, group);
-    }
-    // 一个命名空间一个文件，逐个换上：不是全成或全不成，出错时之前的命名空间已换上、出错的与之后的不动
-    for (const [namespace, group] of byNamespace) {
-      const file = this.metadataFile(namespace);
+    // 先把整批写成各条的文件内容：不可序列化的让整批不生效、一个文件都不动；值也在调用时定下（写入排在队里）
+    const updatedAt = Date.now();
+    const writes = ops.map(op => ({
+      file: this.metadataFile(op.namespace, op.key),
+      content: op.op === 'put' ? `${JSON.stringify({ data: op.data, updatedAt }, null, 2)}\n` : undefined,
+    }));
+    // 按次序一条条写，各在这一条的队里：出错即停，之前的已写，出错的与之后的不动。删掉不存在的不建文件
+    for (const { file, content } of writes) {
       await serial(file, async () => {
-        const records = await readRecords(file);
-        const updatedAt = Date.now();
-        let changed = false;
-        for (const op of group) {
-          if (op.op === 'put') {
-            records.set(op.key, { data: op.data, updatedAt });
-            changed = true;
-          } else if (records.delete(op.key)) {
-            changed = true;
-          }
-        }
-        // 没有改动（只删了不存在的键）时不写，也就不为没有数据的命名空间建文件
-        if (changed) await replaceFile(file, `${JSON.stringify(Object.fromEntries(records), null, 2)}\n`);
+        if (content === undefined) await rm(file, { force: true });
+        else await replaceFile(file, content);
       });
     }
   }

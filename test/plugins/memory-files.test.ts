@@ -5,6 +5,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -26,10 +27,10 @@ import { openFilesMemory } from '../fixtures/files-memory.js';
 //   归档文件里的在前：同一毫秒的一组里先留下、后归档的，在前面那条也归档之前带 archived: true 留在活跃文件，排出的就是写入序。
 //   改正文、按时间戳换与删碰到哪个文件重写哪个：只换改到的行，别的行一字不动；先写同目录的临时文件再换上。
 // - 文件名：小写字母、数字、- 与 _ 原样，其余按 UTF-8 每个字节写成 %XX（大写十六进制），只差大小写的两个 id 不撞。
-// - 元数据：每个命名空间一个 metadata/<文件名>.json，键到 { data, updatedAt }，两格缩进，同样先写临时文件再换上；一次提交写到
-//   几个命名空间时逐个文件换上。
+// - 元数据：一条一个文件 metadata/<命名空间的文件名>/<键的文件名>.json，内容是 { data, updatedAt }，两格缩进，同样先写临时文件再
+//   换上；读一条只读它的文件，写一条只写它的文件。一次提交按次序一条条写，出错即停。
 // - 内存里只留两个文件的位置表（各行的时间、位置与几个标记），消息按位置只读要的那几行。用之前核文件的 inode、大小与修改
-//   时间，运行中手改，下一次读就生效。读不出的行、读不出的元数据文件报错点名，不跳过也不当作空的盖掉。
+//   时间，运行中手改，下一次读就生效。读不出的行、读不出的元数据报错点名，不跳过也不当作空的盖掉。
 // - 同一个会话上的读与改排队：并发的追加、重写与读按调用的先后生效；关闭时等在途的落定。
 // - 跨会话最近消息列 messages/ 下的活跃文件。
 // 用真的临时目录（zz- 开头），存储是替身。各种读法与内存后端（同一契约的另一份实现）逐项对照。
@@ -58,7 +59,7 @@ async function reopen(dir: string, config: Record<string, unknown> = {}): Promis
 
 const messagesFile = (dir: string, name: string) => join(dir, 'messages', `${name}.jsonl`);
 const archiveFile = (dir: string, name: string) => join(dir, 'archive', `${name}.jsonl`);
-const metadataFile = (dir: string, name: string) => join(dir, 'metadata', `${name}.json`);
+const metadataFile = (dir: string, namespace: string, key: string) => join(dir, 'metadata', namespace, `${key}.json`);
 /** 文件里的各行，解析成对象（跳过空行） */
 const lines = (file: string): unknown[] =>
   readFileSync(file, 'utf8')
@@ -300,7 +301,7 @@ describe('消息文件', () => {
     expect(contents(await mem.getFullHistory('s'))).toEqual(['k1', 'm1', 'k2', 'm2']);
   });
 
-  it('文件名用 id 转义：小写字母、数字、- 与 _ 原样，其余（含大写字母、. : %）按 UTF-8 每个字节写成 %XX；只差大小写的两个 id 不撞', async () => {
+  it('文件名用 id 转义（会话 id、命名空间与键都是）：小写字母、数字、- 与 _ 原样，其余（含大写字母、. : %）按 UTF-8 每个字节写成 %XX；只差大小写的两个 id 不撞', async () => {
     const { mem, dir } = await open();
     const names: Record<string, string> = {
       'a-b_1': 'a-b_1',
@@ -318,8 +319,9 @@ describe('消息文件', () => {
     );
     for (const id of Object.keys(names)) expect(contents(await mem.getHistory(id))).toEqual([id]);
 
-    await mem.saveMetadata('user:Profile', 'k', { v: 1 });
-    expect(readdirSync(join(dir, 'metadata'))).toEqual(['user%3A%50rofile.json']);
+    await mem.saveMetadata('user:Profile', 'onebot:U1', { v: 1 });
+    expect(readdirSync(join(dir, 'metadata'))).toEqual(['user%3A%50rofile']);
+    expect(readdirSync(join(dir, 'metadata', 'user%3A%50rofile'))).toEqual(['onebot%3A%551.json']);
   });
 
   it('手改：活跃文件、归档文件改了下一次读就生效；把一行从归档文件挪回活跃文件即放回活跃历史；删掉文件即没有', async () => {
@@ -666,28 +668,28 @@ describe('与内存后端逐项对照', () => {
 });
 
 describe('元数据文件', () => {
-  it('每个命名空间一个 metadata/<文件名>.json：键到 { data, updatedAt }，两格缩进；不缓存，手改下一次读就生效', async () => {
+  it('一条一个 metadata/<命名空间的文件名>/<键的文件名>.json：{ data, updatedAt }，两格缩进；不缓存，手改下一次读就生效', async () => {
     const { mem, dir } = await open();
     const before = Date.now();
     await mem.commitMetadata([
       { op: 'put', namespace: 'user:profile', key: 'onebot:u1', data: { facts: ['喜欢猫'] } },
       { op: 'put', namespace: 'user:profile', key: 'onebot:u2', data: { facts: [] } },
     ]);
-    const file = metadataFile(dir, 'user%3Aprofile');
+    expect(readdirSync(join(dir, 'metadata'))).toEqual(['user%3Aprofile']);
+    expect(readdirSync(join(dir, 'metadata', 'user%3Aprofile')).toSorted()).toEqual([
+      'onebot%3Au1.json',
+      'onebot%3Au2.json',
+    ]);
+    const file = metadataFile(dir, 'user%3Aprofile', 'onebot%3Au1');
     const text = readFileSync(file, 'utf8');
     const parsed = JSON.parse(text);
     expect(text).toBe(`${JSON.stringify(parsed, null, 2)}\n`);
-    expect(Object.keys(parsed)).toEqual(['onebot:u1', 'onebot:u2']);
-    expect(parsed['onebot:u1']).toEqual({ data: { facts: ['喜欢猫'] }, updatedAt: expect.any(Number) });
-    expect(parsed['onebot:u1'].updatedAt).toBeGreaterThanOrEqual(before);
+    expect(parsed).toEqual({ data: { facts: ['喜欢猫'] }, updatedAt: expect.any(Number) });
+    expect(parsed.updatedAt).toBeGreaterThanOrEqual(before);
 
-    writeFileSync(
-      file,
-      JSON.stringify({
-        'onebot:u1': { data: { facts: ['喜欢狗'] }, updatedAt: 5 },
-        'onebot:u3': { data: { facts: ['手加的'] } },
-      }),
-    );
+    writeFileSync(file, JSON.stringify({ data: { facts: ['喜欢狗'] }, updatedAt: 5 }));
+    writeFileSync(metadataFile(dir, 'user%3Aprofile', 'onebot%3Au3'), JSON.stringify({ data: { facts: ['手加的'] } }));
+    rmSync(metadataFile(dir, 'user%3Aprofile', 'onebot%3Au2'));
     expect(await mem.getMetadata('user:profile', 'onebot:u1')).toEqual({ facts: ['喜欢狗'] });
     expect(await mem.getMetadata('user:profile', 'onebot:u2')).toBeUndefined();
     expect(await mem.listMetadata('user:profile')).toEqual([
@@ -696,27 +698,54 @@ describe('元数据文件', () => {
     ]);
   });
 
-  it('同一命名空间的并发写入排队，一条不丢；一批在一个命名空间里一次换上，并发读看不到中间态；列出时按 key 升序', async () => {
+  it('只认由键转义出来的 .json：临时文件、别的文件名与以前一个命名空间一个文件的写法都不认', async () => {
+    const { mem, dir } = await open();
+    await mem.saveMetadata('ns', 'k', { v: 1 });
+    writeFileSync(metadataFile(dir, 'ns', 'half'), '{ 写了一半');
+    writeFileSync(`${metadataFile(dir, 'ns', 'tmp')}.tmp`, JSON.stringify({ data: {} }));
+    writeFileSync(metadataFile(dir, 'ns', 'Upper'), JSON.stringify({ data: {} }));
+    writeFileSync(join(dir, 'metadata', 'ns', 'notes.txt'), '手记');
+    writeFileSync(join(dir, 'metadata', 'old.json'), JSON.stringify({ k: { data: { v: 0 }, updatedAt: 1 } }));
+
+    expect(await mem.listMetadataKeys('ns')).toEqual(['half', 'k']);
+    expect(await mem.listMetadataKeys('old')).toEqual([]);
+    expect(await mem.getMetadata('old', 'k')).toBeUndefined();
+  });
+
+  it('读一条只读它的文件、写一条只写它的文件：同一命名空间里别的条目读不出时照常读写', async () => {
+    const { mem, dir } = await open();
+    await mem.saveMetadata('ns', 'good', { v: 1 });
+    await mem.saveMetadata('ns', 'other', { v: 2 });
+    const other = metadataFile(dir, 'ns', 'other');
+    const stamp = statSync(other).mtimeMs;
+    writeFileSync(metadataFile(dir, 'ns', 'broken'), '{ 坏的');
+
+    expect(await mem.getMetadata('ns', 'good')).toEqual({ v: 1 });
+    await mem.saveMetadata('ns', 'good', { v: 3 });
+    await mem.deleteMetadata('ns', 'gone');
+    expect(await mem.getMetadata('ns', 'good')).toEqual({ v: 3 });
+    expect(readFileSync(metadataFile(dir, 'ns', 'broken'), 'utf8')).toBe('{ 坏的');
+    expect(statSync(other).mtimeMs).toBe(stamp);
+  });
+
+  it('同一条上的读写按调用的先后生效（读排在之前发起的写之后），不同条的一条不丢；列出时按 key 升序', async () => {
     const { mem } = await open();
     await Promise.all(Array.from({ length: 20 }, (_, i) => mem.saveMetadata('ns', `k${i}`, { i })));
     const keys = Array.from({ length: 20 }, (_, i) => `k${i}`).toSorted();
     expect(await mem.listMetadataKeys('ns')).toEqual(keys);
     expect((await mem.listMetadata('ns')).map(e => e.key)).toEqual(keys);
 
-    const batch = Array.from({ length: 5 }, (_, i) => ({
-      op: 'put' as const,
-      namespace: 'tear',
-      key: `t${i}`,
-      data: {},
-    }));
-    const inflight = mem.commitMetadata(batch);
-    const during = await mem.listMetadata('tear');
-    await inflight;
-    expect([0, 5]).toContain(during.length);
-    expect((await mem.listMetadata('tear')).map(e => e.key)).toEqual(['t0', 't1', 't2', 't3', 't4']);
+    await Promise.all(Array.from({ length: 10 }, (_, i) => mem.saveMetadata('ns', 'same', { i })));
+    expect(await mem.getMetadata('ns', 'same')).toEqual({ i: 9 });
+
+    const saving = mem.saveMetadata('ns', 'same', { i: 10 });
+    const [read, listed] = await Promise.all([mem.getMetadata('ns', 'same'), mem.listMetadata('ns')]);
+    await saving;
+    expect(read).toEqual({ i: 10 });
+    expect(listed.find(e => e.key === 'same')?.data).toEqual({ i: 10 });
   });
 
-  it('删除、覆盖写与删掉不存在的键；没有改动时不建文件', async () => {
+  it('删除删掉这一条的文件；删掉不存在的键、空的一批不建文件；一批里同一键写两次取后一次', async () => {
     const { mem, dir } = await open();
     await mem.deleteMetadata('none', 'k');
     await mem.commitMetadata([]);
@@ -732,45 +761,63 @@ describe('元数据文件', () => {
       { op: 'put', namespace: 'ns', key: 'a', data: { v: 2 } },
       { op: 'del', namespace: 'ns', key: 'old' },
     ]);
-    expect(await mem.listMetadataKeys('ns')).toEqual(['a']);
+    expect(readdirSync(join(dir, 'metadata', 'ns'))).toEqual(['a.json']);
     expect(await mem.getMetadata('ns', 'a')).toEqual({ v: 2 });
     await mem.deleteMetadata('ns', 'a');
+    expect(readdirSync(join(dir, 'metadata', 'ns'))).toEqual([]);
     expect(await mem.listMetadata('ns')).toEqual([]);
   });
 
-  it('一次提交写到几个命名空间时逐个文件换上：出错的那个与之后的不动，之前的已换上', async () => {
+  it('写一条先写同目录的临时文件再换上：写不成时报错，原文件不动', async () => {
     const { mem, dir } = await open();
-    await mem.saveMetadata('b', 'k', { v: 0 });
-    const broken = metadataFile(dir, 'b');
-    writeFileSync(broken, '{ 坏的');
+    await mem.saveMetadata('ns', 'k', { v: 0 });
+    const file = metadataFile(dir, 'ns', 'k');
+    const before = readFileSync(file, 'utf8');
+    mkdirSync(`${file}.tmp`);
+
+    await expect(mem.saveMetadata('ns', 'k', { v: 1 })).rejects.toThrow();
+    expect(readFileSync(file, 'utf8')).toBe(before);
+    rmSync(`${file}.tmp`, { recursive: true });
+    await mem.saveMetadata('ns', 'k', { v: 1 });
+    expect(await mem.getMetadata('ns', 'k')).toEqual({ v: 1 });
+    expect(readdirSync(join(dir, 'metadata', 'ns'))).toEqual(['k.json']);
+  });
+
+  it('一次提交按次序一条条写，出错即停：之前的已写，出错的与之后的不动', async () => {
+    const { mem, dir } = await open();
+    await mem.saveMetadata('c', 'k', { v: 0 });
+    // 命名空间 b 的位置上是个文件，写不进去
+    mkdirSync(join(dir, 'metadata'), { recursive: true });
+    writeFileSync(join(dir, 'metadata', 'b'), '挡路的');
 
     await expect(
       mem.commitMetadata([
         { op: 'put', namespace: 'a', key: 'k', data: { v: 1 } },
         { op: 'put', namespace: 'b', key: 'k', data: { v: 1 } },
-        { op: 'put', namespace: 'c', key: 'k', data: { v: 1 } },
+        { op: 'del', namespace: 'c', key: 'k' },
       ]),
-    ).rejects.toThrow(`元数据文件 ${broken} 不是 JSON 对象`);
+    ).rejects.toThrow();
     expect(await mem.getMetadata('a', 'k')).toEqual({ v: 1 });
-    expect(await mem.getMetadata('c', 'k')).toBeUndefined();
-    expect(readFileSync(broken, 'utf8')).toBe('{ 坏的');
+    expect(await mem.getMetadata('c', 'k')).toEqual({ v: 0 });
+    expect(readFileSync(join(dir, 'metadata', 'b'), 'utf8')).toBe('挡路的');
   });
 
-  it('元数据文件不是 JSON 对象时，读写这个命名空间都报错点名文件，不当作空的盖掉', async () => {
+  it('读不出的条目（不是 JSON、不是对象、data 不是对象）：读这一条报错点名，不当作没有；写这一条照常盖掉', async () => {
     const { mem, dir } = await open();
     await mem.saveMetadata('ns', 'k', { v: 0 });
-    const file = metadataFile(dir, 'ns');
-    writeFileSync(file, '[1,2]');
-    const named = `元数据文件 ${file} 不是 JSON 对象`;
-
-    await expect(mem.getMetadata('ns', 'k')).rejects.toThrow(named);
-    await expect(mem.listMetadata('ns')).rejects.toThrow(named);
-    await expect(mem.listMetadataKeys('ns')).rejects.toThrow(named);
-    await expect(mem.saveMetadata('ns', 'k', { v: 1 })).rejects.toThrow(named);
-    expect(readFileSync(file, 'utf8')).toBe('[1,2]');
+    const file = metadataFile(dir, 'ns', 'k');
+    for (const content of ['{ 坏的', '[1,2]', JSON.stringify({ data: 'x', updatedAt: 1 })]) {
+      writeFileSync(file, content);
+      await expect(mem.getMetadata('ns', 'k')).rejects.toThrow(
+        `元数据 ns/k 读不出：文件 ${file} 不是 data 为对象的 JSON 对象`,
+      );
+      expect(await mem.listMetadataKeys('ns')).toEqual(['k']);
+    }
+    await mem.saveMetadata('ns', 'k', { v: 1 });
+    expect(await mem.getMetadata('ns', 'k')).toEqual({ v: 1 });
   });
 
-  it('不可序列化的载荷整批不生效，几个命名空间都不动；值按调用那一刻定下', async () => {
+  it('不可序列化的载荷整批不生效，一个文件都不动；值按调用那一刻定下', async () => {
     const { mem } = await open();
     await mem.saveMetadata('ns', 'pre', { keep: true });
     const circular: Record<string, unknown> = {};

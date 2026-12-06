@@ -22,11 +22,16 @@ function recordingWarn() {
 }
 
 /**
- * 用一份文件后端跑 body，跑完（成败都）关掉、删掉临时目录。命名空间 sessions 里一条正常写入的 good，另把元数据文件手改出缺写入
- * 时间、写入时间不是数字与读不出的条目。应用的日志记进 warns（插件的日志经 child 也记在这里）
+ * 用一份文件后端跑 body，跑完（成败都）关掉、删掉临时目录。命名空间 sessions 里一条正常写入的 good，另手写几条缺写入时间、写入
+ * 时间不是数字与读不出的条目（file 交回各条的文件）。应用的日志记进 warns（插件的日志经 child 也记在这里）
  */
 async function withFiles(
-  body: (opened: { mem: MemoryService; warns: string[]; goodAt: number }) => Promise<void>,
+  body: (opened: {
+    mem: MemoryService;
+    warns: string[];
+    goodAt: number;
+    file: (key: string) => string;
+  }) => Promise<void>,
 ): Promise<void> {
   const warns: string[] = [];
   const logger: Logger = {
@@ -39,21 +44,20 @@ async function withFiles(
   const { mem, dir, stop } = await openFilesMemory({}, logger);
   try {
     await mem.saveMetadata('sessions', 'good', { id: 'good' });
-    const file = join(dir, 'metadata', 'sessions.json');
-    const { good } = JSON.parse(readFileSync(file, 'utf8'));
-    writeFileSync(
-      file,
-      JSON.stringify({
-        good,
-        'no-time': { data: { id: 'no-time' } },
-        'text-time': { data: { id: 'text-time' }, updatedAt: 'bogus' },
-        null: { data: null, updatedAt: 3 },
-        array: { data: [1, 2] },
-        bare: { id: 'bare' },
-        plain: 'x',
-      }),
-    );
-    await body({ mem, warns, goodAt: good.updatedAt });
+    const file = (key: string) => join(dir, 'metadata', 'sessions', `${key}.json`);
+    const good = JSON.parse(readFileSync(file('good'), 'utf8'));
+    for (const [key, content] of Object.entries({
+      'no-time': { data: { id: 'no-time' } },
+      'text-time': { data: { id: 'text-time' }, updatedAt: 'bogus' },
+      null: { data: null, updatedAt: 3 },
+      array: { data: [1, 2] },
+      bare: { id: 'bare' },
+      plain: 'x',
+    })) {
+      writeFileSync(file(key), JSON.stringify(content));
+    }
+    writeFileSync(file('broken'), '{ 坏的');
+    await body({ mem, warns, goodAt: good.updatedAt, file });
   } finally {
     await stop();
   }
@@ -120,19 +124,18 @@ describe('listMetadata 跳过读不出的条目', () => {
     ]);
   });
 
-  it('files：data 不是对象的条目跳过并点名；缺写入时间或不是数字的照常返回，updatedAt 为 0', () =>
-    withFiles(async ({ mem, warns, goodAt }) => {
+  it('files：文件不是 data 为对象的 JSON 对象的条目跳过并点名；缺写入时间或不是数字的照常返回，updatedAt 为 0', () =>
+    withFiles(async ({ mem, warns, goodAt, file }) => {
       expect(await mem.listMetadata('sessions')).toEqual([
         { key: 'good', data: { id: 'good' }, updatedAt: goodAt },
         { key: 'no-time', data: { id: 'no-time' }, updatedAt: 0 },
         { key: 'text-time', data: { id: 'text-time' }, updatedAt: 0 },
       ]);
-      expect(warns.toSorted()).toEqual([
-        '元数据 sessions/array 的 data 不是对象，已跳过',
-        '元数据 sessions/bare 的 data 不是对象，已跳过',
-        '元数据 sessions/null 的 data 不是对象，已跳过',
-        '元数据 sessions/plain 的 data 不是对象，已跳过',
-      ]);
+      expect(warns.toSorted()).toEqual(
+        ['array', 'bare', 'broken', 'null', 'plain'].map(
+          key => `元数据 sessions/${key} 读不出：文件 ${file(key)} 不是 data 为对象的 JSON 对象，已跳过`,
+        ),
+      );
     }));
 });
 
@@ -183,7 +186,7 @@ describe('listMetadataKeys 连读不出的条目一并列出', () => {
     withFiles(async ({ mem, warns }) => {
       await mem.saveMetadata('other', 'elsewhere', { id: 'elsewhere' });
       expect(await mem.listMetadataKeys('sessions')).toEqual(
-        ['good', 'no-time', 'text-time', 'null', 'array', 'bare', 'plain'].toSorted(),
+        ['good', 'no-time', 'text-time', 'null', 'array', 'bare', 'plain', 'broken'].toSorted(),
       );
       expect(await mem.listMetadataKeys('none')).toEqual([]);
       expect(warns).toEqual([]);
@@ -226,10 +229,12 @@ describe('getMetadata 读到读不出的条目时报错点名', () => {
     expect(await svc.getMetadata('sessions', 'absent')).toBeUndefined();
   });
 
-  it('files：data 不是对象的条目报错点名；读得出的照常返回，没有的为 undefined', () =>
-    withFiles(async ({ mem }) => {
-      for (const key of ['null', 'array', 'bare', 'plain']) {
-        await expect(mem.getMetadata('sessions', key)).rejects.toThrow(`元数据 sessions/${key} 的 data 不是对象`);
+  it('files：文件不是 data 为对象的 JSON 对象的条目报错点名；读得出的照常返回，没有的为 undefined', () =>
+    withFiles(async ({ mem, file }) => {
+      for (const key of ['null', 'array', 'bare', 'plain', 'broken']) {
+        await expect(mem.getMetadata('sessions', key)).rejects.toThrow(
+          `元数据 sessions/${key} 读不出：文件 ${file(key)} 不是 data 为对象的 JSON 对象`,
+        );
       }
       expect(await mem.getMetadata('sessions', 'good')).toEqual({ id: 'good' });
       expect(await mem.getMetadata('sessions', 'absent')).toBeUndefined();
