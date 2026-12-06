@@ -148,9 +148,11 @@ $$
 整理里的模型调用（别名、事件核验，层级与父实体推断，摘要重写）与实体、事件的向量化接本插件这次激活的中止信号：停用、停机时停在当前这一步、抛中止原因，之前做完的写入留着；写图都在这一步的模型调用或向量化之后，每一步要么做完要么没做。淘汰前的整理被中止时不告警，也不接着淘汰。停用、停机时，关完之前等在途的提取（连同其后的整理与老化）与在途的整理、事件查重、淘汰与孤儿清理（`/relation` 指令、工具与抽取器调进来的都在内）、改名同步落定：已经开始的写入写完，之后不再有写入。开始关之后不再发起新的整理、事件查重、淘汰、孤儿清理与改名同步，几步连着做的停在已发起的那一步：`/relation maintain` 回已中止，提取之后不再接着老化。
 
 主要工作：
-1. **遗留边整理**（计入 `eventEdgesNormalized`）：同一 (person, event) 按吸收规则折叠；同一 (person, entity) 只保留最强 role；同一 (event, entity) 只保留强度最高的关系（part-of > related > about），其余边的 evidence 并入保留边后删除
+1. **遗留边整理**（计入 `eventEdgesNormalized`，只计真有边被并掉的组）：同一人对同一事件、同一实体的角色边按建边规则折叠（见下）；同一 (event, entity) 只保留强度最高的关系（part-of > related > about），其余边的 evidence 并入保留边后删除
 2. **实体层级推断**（`entityHierarchyCandidates` / `entityHierarchyEdgesCreated`）：实体 A 的规范名是 B 的真子串（A 至少 3 个字符，且两者之间尚无 entity-entity 边）时，A 记为 B 的父实体候选。配置了 `consolidationModel` 时经 `inferEntityHierarchy` 核验后建 `part-of` 边（不受 `autoLink` 限制）；未配置时只统计候选
 3. **别名合并**：name/aliases 归一后完全相同的实体记为别名候选；`autoLink` 开启且配置了 `consolidationModel` 时，先经 `verifyAliasPair` 核验，同意才建 `is-alias-of` 边并 `mergeAlias`（留下的一方按合并分挑），否决则不合并并记入否决缓存，判定为上下位则改建 `part-of` 边，模型调用失败的（出错、限流、模型插件重载）这次跳过、不记否决，下次整理再判（事件核验同样）；未配置整理模型时只统计候选、不改图。`autoLink` 与 LLM 同时启用时，还会做宽召回别名核验、事件重复合并、兄弟实体共同父实体推断和合并后摘要重写。经模型核验真合并后留下的实体在库里标上待重写摘要（`summaryStale`），重写写成时去掉；重写没成的（中止、模型失败或回空）下次整理补写
+
+角色边的建边规则（建边、整理与合并共用这一条）：同一人对同一事件、同一实体，同一角色只留一条。人与事件里 participant 与 initiator 并存时并入 initiator；witness 只在没有别的角色时保留，否则并入最强的那个（initiator > participant > target > reporter > witness）；initiator、target、reporter 各自保留，可以并存。人与实体只留最强的角色（enthusiast > creator > owner > critic > participant > visitor > mentioned）。被并掉的边的证据转到并入它的那条上，权重按强化累加，并入的那条没有态度（`sentiment`）时带上被并的那条的。建边时连同要写入的角色一起判，写入并到的那条；升到更强的角色时原来那条改成新角色，id 不变。
 
 ---
 
@@ -166,7 +168,7 @@ $$
 
 1. 方向：留下的一方由调用方定。提取按模型给的边方向（`A is-alias-of B` 即 A 并进 B），整理在没有方向时（严格等价、宽召回与事件重复合并）按合并分（`pickCanonicalByMergeScore`）挑，会话里与全局事件同名的事件并进全局事件，`user_relation_merge_nodes` 工具按调用方指定的 canonical；任一端已不在图里时什么都不改
 2. `canonical.aliases ← uniq(canonical.aliases ∪ {alias.name 或 alias.title} ∪ alias.aliases) \ {canonical 名称}`
-3. 所有引用 `alias.id` 的边 ⇒ rewire 到 `canonical.id`
+3. 所有引用 `alias.id` 的边 ⇒ rewire 到 `canonical.id`；人与事件、人与实体的角色边改指后与同一人在 canonical 上已有的按建边规则折叠（见第 2 节），同一次整理里合并的事件、实体不用等下一次整理
 4. 删除 `alias` 节点
 5. 节点层面不保留合并记录，合并不可逆（经 `user_relation_merge_nodes` 工具合并时会在日志中写一条审计记录）
 

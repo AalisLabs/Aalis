@@ -63,11 +63,8 @@ export function mergeAliases(
   return out.slice(0, MAX_ALIASES_PER_ENTITY);
 }
 
-/**
- * 人-事件角色优先级。同一 (person, event) 只保留最强角色的一条边：
- * 发起者 > 参与者 > 被指向 > 转述者 > 旁观者。语义上强角色含盖弱角色。
- */
-export const PERSON_EVENT_ROLE_RANK: Record<PersonEventEdge['role'], number> = {
+/** 人-事件角色强弱：发起者 > 参与者 > 被指向 > 转述者 > 旁观者 */
+const PERSON_EVENT_ROLE_RANK: Record<PersonEventEdge['role'], number> = {
   initiator: 5,
   participant: 4,
   target: 3,
@@ -75,11 +72,8 @@ export const PERSON_EVENT_ROLE_RANK: Record<PersonEventEdge['role'], number> = {
   witness: 1,
 };
 
-/**
- * 人-实体角色优先级。同一 (person, entity) 只保留最强角色。
- * 热爱 > 创作者 > 拥有者 > 批评者 > 参与者 > 访问者 > 仅提及。
- */
-export const PERSON_ENTITY_ROLE_RANK: Record<PersonEntityEdge['role'], number> = {
+/** 人-实体角色强弱：热爱 > 创作者 > 拥有者 > 批评者 > 参与者 > 访问者 > 仅提及 */
+const PERSON_ENTITY_ROLE_RANK: Record<PersonEntityEdge['role'], number> = {
   enthusiast: 6,
   creator: 5,
   owner: 4,
@@ -88,6 +82,57 @@ export const PERSON_ENTITY_ROLE_RANK: Record<PersonEntityEdge['role'], number> =
   visitor: 1,
   mentioned: 0,
 };
+
+/** 人与事件、人与实体的角色边 */
+export type RoleEdge = PersonEventEdge | PersonEntityEdge;
+
+/**
+ * 同一人对同一事件（或实体）几个角色并存时 role 并到哪个角色上，roles 是并存的全部角色（含 role）。建边、整理与合并共用这一条：
+ * - 人与事件：participant 与 initiator 并存时并入 initiator；witness 只在没有别的角色时保留，否则并入其中最强的；
+ *   initiator、target、reporter 与没有 initiator 时的 participant 各自保留，可以并存。
+ * - 人与实体：只留最强的角色。
+ * 并到的角色总在 roles 里，且它自己不再并到别处。
+ */
+export function roleOwner(kind: RoleEdge['kind'], role: string, roles: ReadonlySet<string>): string {
+  if (kind === 'person-event' && role !== 'witness') {
+    return role === 'participant' && roles.has('initiator') ? 'initiator' : role;
+  }
+  const rank: Record<string, number> = kind === 'person-event' ? PERSON_EVENT_ROLE_RANK : PERSON_ENTITY_ROLE_RANK;
+  return [...roles].reduce((a, b) => (rank[b] > rank[a] ? b : a));
+}
+
+/**
+ * 同一人对同一事件（或实体）的几条角色边按 roleOwner 并成每个角色一条；roles 是判定用的并存角色：整理与合并就是这几条的角色，
+ * 建边时另加要写入的那个。并到同一角色的几条留一条：本来就是这个角色的第一条，没有就是第一条、改成这个角色；其余的经
+ * mergeTwoEdges 并进来（证据合并、权重按强化累加），留下的那条没有态度时带上被并的那条的。返回留下的边（并进过别的或
+ * 改了角色的是新对象）与被并掉的边。
+ */
+export function foldRoleEdges<E extends RoleEdge>(
+  edges: readonly E[],
+  roles: ReadonlySet<string>,
+): { kept: E[]; absorbed: E[] } {
+  const groups = new Map<string, E[]>();
+  for (const e of edges) {
+    const owner = roleOwner(e.kind, e.role, roles);
+    const group = groups.get(owner);
+    if (group) group.push(e);
+    else groups.set(owner, [e]);
+  }
+  const kept: E[] = [];
+  const absorbed: E[] = [];
+  for (const [role, group] of groups) {
+    const keeper = group.find(e => e.role === role) ?? group[0];
+    let merged = keeper.role === role ? keeper : ({ ...keeper, role } as E);
+    for (const e of group) {
+      if (e === keeper) continue;
+      merged = mergeTwoEdges(merged, e);
+      merged.sentiment ??= e.sentiment;
+      absorbed.push(e);
+    }
+    kept.push(merged);
+  }
+  return { kept, absorbed };
+}
 
 /**
  * 各类边的"按 role / relationType 区分"的首次建边默认权重表（保守档）。
@@ -732,17 +777,13 @@ export function isEdgeSelfLoop(e: RelationEdge): boolean {
   }
 }
 
-/** 边的去重键（用于合并冲突检测）。无向边按字典序规范化端点。 */
-export function edgeDedupKey(e: RelationEdge): string {
+/** 边的去重键（用于合并冲突检测）。无向边按字典序规范化端点。角色边不按键去重，按 foldRoleEdges 折叠 */
+export function edgeDedupKey(e: Exclude<RelationEdge, RoleEdge>): string {
   switch (e.kind) {
-    case 'person-event':
-      return `pe|${e.fromPersonId}|${e.toEventId}|${e.role}`;
     case 'person-person': {
       const [a, b] = e.directed ? [e.fromPersonId, e.toPersonId] : [e.fromPersonId, e.toPersonId].sort();
       return `pp|${a}|${b}|${e.relationType}|${e.directed ? 'd' : 'u'}`;
     }
-    case 'person-entity':
-      return `pent|${e.fromPersonId}|${e.toEntityId}|${e.role}`;
     case 'event-event': {
       const [a, b] = e.directed ? [e.fromEventId, e.toEventId] : [e.fromEventId, e.toEventId].sort();
       return `ee|${a}|${b}|${e.relationType}|${e.directed ? 'd' : 'u'}`;
@@ -756,7 +797,7 @@ export function edgeDedupKey(e: RelationEdge): string {
   }
 }
 
-/** 合并两条同 dedupKey 的边：保留 keeper.id，合并 evidence、weight 取强化、时间取较新 */
+/** 合并两条边（同 dedupKey 的，或并到同一角色的角色边）：保留 keeper.id，合并 evidence、weight 取强化、时间取较新 */
 export function mergeTwoEdges<T extends RelationEdge>(keeper: T, incoming: T): T {
   const allEvidence = trimEvidence([...keeper.evidence, ...incoming.evidence]);
   const weight = clamp01(reinforceWeight(keeper.weight ?? 0, incoming.weight ?? 0));

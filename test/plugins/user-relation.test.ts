@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LLMModel } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import type { BoundTools, RegisteredTool } from '../../packages/api-tools/src/index.js';
@@ -7,6 +7,7 @@ import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import {
   type EventEntityEdge,
   type EvidenceRef,
+  type PersonEntityEdge,
   type PersonEventEdge,
   type PersonPersonEdge,
   RelationService,
@@ -24,6 +25,7 @@ import {
   computeEventEmbeddingHash,
   computePageRank,
   cosineSimilarity,
+  edgeEndpoints,
   isEvidenceFullyCovered,
   jaccardChars,
   normalizeRelationType,
@@ -211,6 +213,309 @@ describe('plugin-user-relation: person-event edges', () => {
     });
     expect(eStrongerRole.id).toBe(e1.id);
     expect(eStrongerRole.role).toBe('initiator'); // 升级到 initiator
+  });
+});
+
+describe('plugin-user-relation: 人与事件、人与实体的角色边在建边、整理与合并之后守住建边规则', () => {
+  const P = 'onebot:u1';
+  const Q = 'onebot:u2';
+  /** 每条消息一条证据 */
+  const evs = (...messageIds: string[]) => messageIds.map(m => ev({ messageIds: [m], quote: `q-${m}` }));
+  /** 库里 personId 对 nodeId 的角色边，写成「角色:证据里的消息」，按字典序排 */
+  async function links(store: RelationStore, personId: string, nodeId: string): Promise<string[]> {
+    return (await store.loadAll()).edges
+      .filter((e): e is PersonEventEdge | PersonEntityEdge => e.kind === 'person-event' || e.kind === 'person-entity')
+      .filter(e => edgeEndpoints(e).join('|') === `${personId}|${nodeId}`)
+      .map(
+        e =>
+          `${e.role}:${e.evidence
+            .flatMap(x => x.messageIds)
+            .sort()
+            .join(',')}`,
+      )
+      .sort();
+  }
+  /** 绕过建边直接落库的一条人与事件的角色边：旧版本留下的、不守规则的数据 */
+  const legacyEventEdge = (personId: string, eventId: string, role: PersonEventEdge['role'], ...ids: string[]) =>
+    ({
+      id: globalThis.crypto.randomUUID(),
+      kind: 'person-event',
+      fromPersonId: personId,
+      toEventId: eventId,
+      role,
+      weight: 0.4,
+      firstSeenAt: 1,
+      lastReinforcedAt: 1,
+      evidence: evs(...ids),
+    }) satisfies PersonEventEdge;
+
+  it('建边：升到更强的角色、证据已记过时，那条边改了角色仍留在库里', async () => {
+    const { service, store } = await makeService();
+    const event = await service.createEvent({ title: '<占位事件>', evidence: [ev()] });
+    const first = await service.addPersonEventEdge({
+      fromPersonId: P,
+      toEventId: event.id,
+      role: 'participant',
+      evidence: evs('m1'),
+    });
+    const upserts = vi.spyOn(store, 'upsertEdge');
+    const deletes = vi.spyOn(store, 'deleteEdge');
+    const upgraded = await service.addPersonEventEdge({
+      fromPersonId: P,
+      toEventId: event.id,
+      role: 'initiator',
+      evidence: evs('m1'),
+    });
+    expect(upgraded).toMatchObject({ id: first.id, role: 'initiator' });
+    expect(await links(store, P, event.id)).toEqual(['initiator:m1']);
+    expect([upserts.mock.calls.length, deletes.mock.calls.length]).toEqual([1, 0]);
+  });
+
+  it('建边：同一人对同一实体写入更弱的角色，并进已有的最强那条', async () => {
+    const { service, store } = await makeService();
+    const entity = await service.createEntity({ name: '<占位实体>', entityKind: 'work', evidence: [] });
+    const strong = await service.addPersonEntityEdge({
+      fromPersonId: P,
+      toEntityId: entity.id,
+      role: 'enthusiast',
+      evidence: evs('m1'),
+    });
+    const weak = await service.addPersonEntityEdge({
+      fromPersonId: P,
+      toEntityId: entity.id,
+      role: 'mentioned',
+      evidence: evs('m2'),
+    });
+    expect(weak).toMatchObject({ id: strong.id, role: 'enthusiast' });
+    expect(await links(store, P, entity.id)).toEqual(['enthusiast:m1,m2']);
+  });
+
+  it('建边：证据已记过但带了新说明（人与事件另看态度）时照常写进库', async () => {
+    const { service, store } = await makeService();
+    const event = await service.createEvent({ title: '<占位事件>', evidence: [ev()] });
+    const entity = await service.createEntity({ name: '<占位实体>', entityKind: 'work', evidence: [] });
+    const base = { fromPersonId: P, toEventId: event.id, role: 'participant' as const, evidence: evs('m1') };
+    await service.addPersonEventEdge(base);
+    await service.addPersonEventEdge({ ...base, description: '<占位说明>' });
+    const felt = await service.addPersonEventEdge({ ...base, sentiment: 'negative' });
+    const entityBase = { fromPersonId: P, toEntityId: entity.id, role: 'mentioned' as const, evidence: evs('m2') };
+    await service.addPersonEntityEdge(entityBase);
+    const described = await service.addPersonEntityEdge({ ...entityBase, description: '<占位说明>' });
+    expect(await store.getEdge(felt.id)).toMatchObject({ description: '<占位说明>', sentiment: 'negative' });
+    expect(await store.getEdge(described.id)).toMatchObject({ description: '<占位说明>' });
+  });
+
+  it('建边：证据已记过的重复写入不动库', async () => {
+    const { service, store } = await makeService();
+    const event = await service.createEvent({ title: '<占位事件>', evidence: [ev()] });
+    const entity = await service.createEntity({ name: '<占位实体>', entityKind: 'work', evidence: [] });
+    await service.addPersonEventEdge({
+      fromPersonId: P,
+      toEventId: event.id,
+      role: 'participant',
+      evidence: evs('m1'),
+    });
+    await service.addPersonEntityEdge({
+      fromPersonId: P,
+      toEntityId: entity.id,
+      role: 'mentioned',
+      evidence: evs('m2'),
+    });
+    const upserts = vi.spyOn(store, 'upsertEdge');
+    const deletes = vi.spyOn(store, 'deleteEdge');
+    await service.addPersonEventEdge({
+      fromPersonId: P,
+      toEventId: event.id,
+      role: 'participant',
+      evidence: evs('m1'),
+    });
+    await service.addPersonEntityEdge({
+      fromPersonId: P,
+      toEntityId: entity.id,
+      role: 'mentioned',
+      evidence: evs('m2'),
+    });
+    expect([upserts.mock.calls.length, deletes.mock.calls.length]).toEqual([0, 0]);
+    expect(await links(store, P, event.id)).toEqual(['participant:m1']);
+    expect(await links(store, P, entity.id)).toEqual(['mentioned:m2']);
+  });
+
+  it('建边：库里已有不守规则的几条时，写入别的角色顺带按规则并好，被并的证据不丢', async () => {
+    const { service, store } = await makeService();
+    const event = await service.createEvent({ title: '<占位事件>', evidence: [ev()] });
+    await store.upsertEdge(legacyEventEdge(P, event.id, 'initiator', 'm1'));
+    await store.upsertEdge(legacyEventEdge(P, event.id, 'participant', 'm2'));
+    await service.addPersonEventEdge({ fromPersonId: P, toEventId: event.id, role: 'reporter', evidence: evs('m3') });
+    expect(await links(store, P, event.id)).toEqual(['initiator:m1,m2', 'reporter:m3']);
+  });
+
+  it('整理：可以并存的 participant 与 reporter 两条都留着、证据各在各的，不计入整理数', async () => {
+    const { service, store } = await makeService();
+    const event = await service.createEvent({ title: '<占位事件>', evidence: [ev()] });
+    const other = await service.createEvent({ title: '<占位事件乙>', evidence: [ev()] });
+    await service.addPersonEventEdge({
+      fromPersonId: P,
+      toEventId: other.id,
+      role: 'participant',
+      evidence: evs('m3'),
+    });
+    await service.addPersonEventEdge({
+      fromPersonId: P,
+      toEventId: event.id,
+      role: 'participant',
+      evidence: evs('m1'),
+    });
+    await service.addPersonEventEdge({ fromPersonId: P, toEventId: event.id, role: 'reporter', evidence: evs('m2') });
+    const r = await service.consolidate({});
+    expect(await links(store, P, event.id)).toEqual(['participant:m1', 'reporter:m2']);
+    expect(await links(store, P, other.id)).toEqual(['participant:m3']);
+    expect(r.eventEdgesNormalized).toBe(0);
+  });
+
+  it('整理：不守规则的旧数据按建边规则并好，被并的证据转给并入它的那条，每组计一次', async () => {
+    const { service, store } = await makeService();
+    const event = await service.createEvent({ title: '<占位事件>', evidence: [ev()] });
+    const entity = await service.createEntity({ name: '<占位实体>', entityKind: 'work', evidence: [] });
+    const R = 'onebot:u3';
+    const S = 'onebot:u4';
+    await store.upsertEdge(legacyEventEdge(P, event.id, 'initiator', 'm1'));
+    await store.upsertEdge(legacyEventEdge(P, event.id, 'participant', 'm2', 'm3'));
+    await store.upsertEdge(legacyEventEdge(Q, event.id, 'witness', 'm4'));
+    await store.upsertEdge(legacyEventEdge(Q, event.id, 'target', 'm5'));
+    await store.upsertEdge(legacyEventEdge(R, event.id, 'participant', 'm6'));
+    await store.upsertEdge(legacyEventEdge(R, event.id, 'participant', 'm7'));
+    for (const [role, id] of [
+      ['mentioned', 'm8'],
+      ['enthusiast', 'm9'],
+    ] as const) {
+      await store.upsertEdge({
+        id: globalThis.crypto.randomUUID(),
+        kind: 'person-entity',
+        fromPersonId: S,
+        toEntityId: entity.id,
+        role,
+        weight: 0.4,
+        firstSeenAt: 1,
+        lastReinforcedAt: 1,
+        evidence: evs(id),
+      });
+    }
+    const r = await service.consolidate({});
+    expect(await links(store, P, event.id)).toEqual(['initiator:m1,m2,m3']);
+    expect(await links(store, Q, event.id)).toEqual(['target:m4,m5']);
+    expect(await links(store, R, event.id)).toEqual(['participant:m6,m7']);
+    expect(await links(store, S, entity.id)).toEqual(['enthusiast:m8,m9']);
+    expect(r.eventEdgesNormalized).toBe(4);
+  });
+
+  it('合并事件：同一人的 initiator 与 participant 并成 initiator，participant 的证据在 initiator 上；可以并存的 target 留着', async () => {
+    const { service, store } = await makeService();
+    const kept = await service.createEvent({ title: '<占位事件甲>', evidence: [ev()] });
+    const gone = await service.createEvent({ title: '<占位事件乙>', evidence: [ev()] });
+    const other = await service.createEvent({ title: '<占位事件丙>', evidence: [ev()] });
+    const R = 'onebot:u3';
+    // P：留下的一方上是 initiator，并进来的是 participant 与 target，别的事件上的边不动；Q 反过来，并进来的是 initiator；
+    // R 两边都是 participant
+    await service.addPersonEventEdge({ fromPersonId: P, toEventId: kept.id, role: 'initiator', evidence: evs('m1') });
+    await service.addPersonEventEdge({ fromPersonId: P, toEventId: gone.id, role: 'participant', evidence: evs('m2') });
+    await service.addPersonEventEdge({ fromPersonId: P, toEventId: gone.id, role: 'target', evidence: evs('m3') });
+    await service.addPersonEventEdge({
+      fromPersonId: P,
+      toEventId: other.id,
+      role: 'participant',
+      evidence: evs('m6'),
+    });
+    await service.addPersonEventEdge({ fromPersonId: Q, toEventId: kept.id, role: 'participant', evidence: evs('m4') });
+    const qInitiator = await service.addPersonEventEdge({
+      fromPersonId: Q,
+      toEventId: gone.id,
+      role: 'initiator',
+      evidence: evs('m5'),
+    });
+    const rKept = await service.addPersonEventEdge({
+      fromPersonId: R,
+      toEventId: kept.id,
+      role: 'participant',
+      evidence: evs('m7'),
+    });
+    await service.addPersonEventEdge({ fromPersonId: R, toEventId: gone.id, role: 'participant', evidence: evs('m8') });
+    const r = await service.mergeAlias({ aliasId: gone.id, canonicalId: kept.id, kind: 'event' });
+    expect(await links(store, P, kept.id)).toEqual(['initiator:m1,m2', 'target:m3']);
+    expect(await links(store, P, other.id)).toEqual(['participant:m6']);
+    expect(await links(store, Q, kept.id)).toEqual(['initiator:m4,m5']);
+    expect(await links(store, R, kept.id)).toEqual(['participant:m7,m8']);
+    // 留下的是本来就是并到的角色的那条：Q 的是并进来的 initiator；同角色的两条留留下的一方上那条
+    expect((await store.loadAll()).edges.map(e => e.id)).toEqual(expect.arrayContaining([qInitiator.id, rKept.id]));
+    // 改指后留着的：P 的 target、Q 的 initiator；并掉的：P、R 并进来的 participant，Q 原有的 participant
+    expect(r).toMatchObject({ edgesRewritten: 2, edgesMerged: 3 });
+  });
+
+  it('合并事件：witness 并入同一人在合并后的事件上别的角色；留下的那条没有态度时带上被并的那条的', async () => {
+    const { service, store } = await makeService();
+    const kept = await service.createEvent({ title: '<占位事件甲>', evidence: [ev()] });
+    const gone = await service.createEvent({ title: '<占位事件乙>', evidence: [ev()] });
+    await service.addPersonEventEdge({ fromPersonId: P, toEventId: kept.id, role: 'witness', evidence: evs('m1') });
+    const p = await service.addPersonEventEdge({
+      fromPersonId: P,
+      toEventId: gone.id,
+      role: 'reporter',
+      sentiment: 'positive',
+      evidence: evs('m2'),
+    });
+    const q = await service.addPersonEventEdge({
+      fromPersonId: Q,
+      toEventId: kept.id,
+      role: 'participant',
+      evidence: evs('m3'),
+    });
+    await service.addPersonEventEdge({
+      fromPersonId: Q,
+      toEventId: gone.id,
+      role: 'witness',
+      sentiment: 'negative',
+      evidence: evs('m4'),
+    });
+    await service.mergeAlias({ aliasId: gone.id, canonicalId: kept.id, kind: 'event' });
+    expect(await links(store, P, kept.id)).toEqual(['reporter:m1,m2']);
+    expect(await links(store, Q, kept.id)).toEqual(['participant:m3,m4']);
+    expect(await store.getEdge(p.id)).toMatchObject({ sentiment: 'positive' });
+    expect(await store.getEdge(q.id)).toMatchObject({ sentiment: 'negative' });
+  });
+
+  it('合并实体：同一人对合并后的实体只留最强的角色，证据不丢', async () => {
+    const { service, store } = await makeService();
+    const kept = await service.createEntity({ name: '<占位实体甲>', entityKind: 'work', evidence: [] });
+    const gone = await service.createEntity({ name: '<占位实体乙>', entityKind: 'work', evidence: [] });
+    await service.addPersonEntityEdge({ fromPersonId: P, toEntityId: kept.id, role: 'mentioned', evidence: evs('m1') });
+    await service.addPersonEntityEdge({
+      fromPersonId: P,
+      toEntityId: gone.id,
+      role: 'enthusiast',
+      evidence: evs('m2'),
+    });
+    await service.mergeAlias({ aliasId: gone.id, canonicalId: kept.id, kind: 'entity' });
+    expect(await links(store, P, kept.id)).toEqual(['enthusiast:m1,m2']);
+  });
+
+  it('整理里合并的重复事件：同一次整理之后角色边就守规则', async () => {
+    const { service, store } = await makeService();
+    const a = await service.createEvent({ title: '讨论夏天炎热', sessionScope: 'global', evidence: [ev()] });
+    const b = await service.createEvent({ title: '讨论夏天很热', sessionScope: 'global', evidence: [ev()] });
+    await service.addPersonEventEdge({ fromPersonId: P, toEventId: a.id, role: 'initiator', evidence: evs('m1') });
+    await service.addPersonEventEdge({ fromPersonId: P, toEventId: b.id, role: 'participant', evidence: evs('m2') });
+    const same = stubLLM(async request =>
+      String(request.messages[0]?.content ?? '').includes('事件消歧')
+        ? { content: '{"isSame": true, "reason": "同一件事"}' }
+        : { content: '' },
+    );
+    const r = await service.consolidate({
+      autoLink: true,
+      skipLowScorePairs: false,
+      llm: { models: same, modelRef: {} },
+    });
+    expect(r.eventDuplicatesMerged).toBe(1);
+    const [left] = (await store.loadAll()).events;
+    expect(await links(store, P, left.id)).toEqual(['initiator:m1,m2']);
   });
 });
 

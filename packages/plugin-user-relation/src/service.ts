@@ -73,6 +73,7 @@ import {
   eventPairJaccard,
   findOrphans,
   flipDirectedEdge,
+  foldRoleEdges,
   getEdgeOtherEnd,
   isAliasEdgeDirectionCorrect,
   isAliasMarkerEdge,
@@ -84,12 +85,12 @@ import {
   mergeTwoEdges,
   normalizeName,
   normalizeRelationType,
-  PERSON_ENTITY_ROLE_RANK,
-  PERSON_EVENT_ROLE_RANK,
   pickCanonicalByMergeScore,
+  type RoleEdge,
   reinforceWeight,
   rewriteEdgeIds,
   roleDefaultWeight,
+  roleOwner,
   trimDescription,
   trimEvidence,
   type WeightDecayCfg,
@@ -533,10 +534,16 @@ export class RelationService {
       (e): e is PersonEntityEdge =>
         e.kind === 'person-entity' && e.fromPersonId === input.fromPersonId && e.toEntityId === input.toEntityId,
     );
+    // 已有的几条连同要写入的角色一起按建边规则折叠（只留最强的角色），input 写进留下的那条
+    const roles = new Set<string>([...sameLink.map(e => e.role), input.role]);
+    const { kept, absorbed } = foldRoleEdges(sameLink, roles);
+    const role = roleOwner('person-entity', input.role, roles);
+    const target = kept.find(e => e.role === role);
     const now = Date.now();
-
-    if (sameLink.length === 0) {
-      const fresh: PersonEntityEdge = {
+    let written: PersonEntityEdge;
+    if (!target) {
+      // 没有可并入的那条时 role 就是 input.role：roleOwner 只往并存的角色上并
+      written = {
         id: globalThis.crypto.randomUUID(),
         kind: 'person-entity',
         fromPersonId: input.fromPersonId,
@@ -549,46 +556,35 @@ export class RelationService {
         lastReinforcedAt: now,
         evidence: trimEvidence(input.evidence ?? []),
       };
-      await this.store.upsertEdge(fresh);
-      return fresh;
+    } else if (isEvidenceFullyCovered(input.evidence ?? [], target.evidence) && !input.description) {
+      // 证据已记过、没有新说明：不再强化
+      written = target;
+    } else {
+      written = {
+        ...target,
+        sentiment: input.sentiment ?? target.sentiment,
+        weight: clamp01(reinforceWeight(target.weight, input.weight ?? 0.1)),
+        description: trimDescription(input.description) ?? target.description,
+        lastReinforcedAt: now,
+        evidence: trimEvidence([...(input.evidence ?? []), ...target.evidence]),
+      };
     }
-
-    // 选出当前已存在的最强 role 边作为保留者
-    const strongest = sameLink.reduce((a, b) =>
-      (PERSON_ENTITY_ROLE_RANK[a.role] ?? 0) >= (PERSON_ENTITY_ROLE_RANK[b.role] ?? 0) ? a : b,
+    await this.writeRoleFold(
+      sameLink,
+      target ? kept.map(e => (e === target ? written : e)) : [...kept, written],
+      absorbed,
     );
-    const inputRank = PERSON_ENTITY_ROLE_RANK[input.role] ?? 0;
-    const strongestRank = PERSON_ENTITY_ROLE_RANK[strongest.role] ?? 0;
-    const finalRole = inputRank > strongestRank ? input.role : strongest.role;
+    return written;
+  }
 
-    // 如果证据已被覆盖且 role 未变，则原样返回
-    if (
-      finalRole === strongest.role &&
-      isEvidenceFullyCovered(input.evidence ?? [], strongest.evidence) &&
-      sameLink.length === 1 &&
-      !input.description
-    ) {
-      return strongest;
-    }
-
-    // 合并 evidence + 加权
-    const allEvidence = trimEvidence([...(input.evidence ?? []), ...sameLink.flatMap(e => e.evidence)]);
-    const merged: PersonEntityEdge = {
-      ...strongest,
-      role: finalRole,
-      sentiment: input.sentiment ?? strongest.sentiment,
-      weight: clamp01(reinforceWeight(strongest.weight, input.weight ?? 0.1)),
-      description: trimDescription(input.description) ?? strongest.description,
-      lastReinforcedAt: now,
-      evidence: allEvidence,
-    };
-
-    // 删除其余 weaker 同对边
-    for (const e of sameLink) {
-      if (e.id !== strongest.id) await this.store.deleteEdge(e.id);
-    }
-    await this.store.upsertEdge(merged);
-    return merged;
+  /** 角色边折叠的结果落库：并掉的删掉，留下的里不是 stored 里原来那个对象的（新建、改过的）写入 */
+  private async writeRoleFold(
+    stored: readonly RoleEdge[],
+    kept: readonly RoleEdge[],
+    absorbed: readonly RoleEdge[],
+  ): Promise<void> {
+    for (const e of absorbed) await this.store.deleteEdge(e.id);
+    for (const e of kept) if (!stored.includes(e)) await this.store.upsertEdge(e);
   }
 
   // ----- Edge: event → event -----
@@ -819,133 +815,51 @@ export class RelationService {
       (e): e is PersonEventEdge =>
         e.kind === 'person-event' && e.fromPersonId === input.fromPersonId && e.toEventId === input.toEventId,
     );
+    // 已有的几条连同要写入的角色一起按建边规则折叠（roleOwner），input 写进它该并入的那条
+    const roles = new Set<string>([...sameLink.map(e => e.role), input.role]);
+    const { kept, absorbed } = foldRoleEdges(sameLink, roles);
+    const role = roleOwner('person-event', input.role, roles);
+    const target = kept.find(e => e.role === role);
     const now = Date.now();
-
-    // ─── 第 1 步：按 role 分桶，去除同 role 重复行 ───
-    const byRole = new Map<PersonEventEdge['role'], PersonEventEdge>();
-    for (const e of sameLink) {
-      const prev = byRole.get(e.role);
-      if (!prev) {
-        byRole.set(e.role, e);
-      } else {
-        // 同 role 多条：保留较早的，合并 evidence/权重，删除新的
-        const folded: PersonEventEdge = {
-          ...prev,
-          firstSeenAt: Math.min(prev.firstSeenAt, e.firstSeenAt),
-          lastReinforcedAt: Math.max(prev.lastReinforcedAt, e.lastReinforcedAt),
-          weight: clamp01(Math.max(prev.weight, e.weight)),
-          sentiment: prev.sentiment ?? e.sentiment,
-          description: prev.description ?? e.description,
-          evidence: trimEvidence([...prev.evidence, ...e.evidence]),
-        };
-        byRole.set(e.role, folded);
-        await this.store.deleteEdge(e.id);
-      }
-    }
-
-    // ─── 第 2 步：决定 input 的归属（吸收规则） ───
-    // R1: initiator 吸收 participant —— 若加入 input 后两者并存，participant 并入 initiator
-    // R2: 任何非 witness 角色吸收 witness —— witness 仅在「单独存在」时保留
-    // 其它角色 (target / reporter) 与 initiator / participant 可独立并存
-    const absorberFor = (
-      role: PersonEventEdge['role'],
-      others: Set<PersonEventEdge['role']>,
-    ): PersonEventEdge['role'] => {
-      if (role === 'participant' && others.has('initiator')) return 'initiator';
-      if (role === 'witness') {
-        const candidates = [...others].filter(r => r !== 'witness');
-        if (candidates.length > 0) {
-          return candidates.reduce((a, b) =>
-            (PERSON_EVENT_ROLE_RANK[a] ?? 0) >= (PERSON_EVENT_ROLE_RANK[b] ?? 0) ? a : b,
-          );
-        }
-      }
-      return role;
-    };
-
-    const presentRoles = new Set(byRole.keys());
-    // 把 input 也加入一起考虑
-    const all = new Set(presentRoles);
-    all.add(input.role);
-    // 先解决 input.role
-    const inputTargetRole = absorberFor(input.role, all);
-
-    // ─── 第 3 步：把已存在的旧 role 中需要被吸收的也并入 ───
-    const finalRoles = new Set<PersonEventEdge['role']>();
-    finalRoles.add(inputTargetRole);
-    for (const r of presentRoles) {
-      const tgt = absorberFor(r, all);
-      if (tgt === r) finalRoles.add(r);
-      else {
-        // r 被吸收到 tgt：把这条 role 的 evidence 转移给吸收者
-        const absorbed = byRole.get(r);
-        const absorber = byRole.get(tgt);
-        if (absorbed && absorber) {
-          const merged: PersonEventEdge = {
-            ...absorber,
-            firstSeenAt: Math.min(absorber.firstSeenAt, absorbed.firstSeenAt),
-            lastReinforcedAt: Math.max(absorber.lastReinforcedAt, absorbed.lastReinforcedAt),
-            weight: clamp01(Math.max(absorber.weight, absorbed.weight)),
-            sentiment: absorber.sentiment ?? absorbed.sentiment,
-            description: absorber.description ?? absorbed.description,
-            evidence: trimEvidence([...absorber.evidence, ...absorbed.evidence]),
-          };
-          byRole.set(tgt, merged);
-        } else if (absorbed && !absorber) {
-          // 吸收者尚不存在（input 即将创建），先临时改 role 让它存到 inputTargetRole 上
-          byRole.set(tgt, { ...absorbed, role: tgt });
-        }
-        if (absorbed) await this.store.deleteEdge(absorbed.id);
-        byRole.delete(r);
-        finalRoles.add(tgt);
-      }
-    }
-
-    // ─── 第 4 步：把 input 写入 inputTargetRole 对应的边 ───
-    const target = byRole.get(inputTargetRole);
+    let written: PersonEventEdge;
     if (!target) {
-      const fresh: PersonEventEdge = {
+      // 没有可并入的那条时 role 就是 input.role：roleOwner 只往并存的角色上并
+      written = {
         id: globalThis.crypto.randomUUID(),
         kind: 'person-event',
         fromPersonId: input.fromPersonId,
         toEventId: input.toEventId,
-        role: inputTargetRole,
+        role: input.role,
         sentiment: input.sentiment,
-        weight: clamp01(input.weight ?? roleDefaultWeight('person-event', inputTargetRole)),
+        weight: clamp01(input.weight ?? roleDefaultWeight('person-event', input.role)),
         description: trimDescription(input.description),
         firstSeenAt: now,
         lastReinforcedAt: now,
         evidence: trimEvidence(input.evidence ?? []),
       };
-      await this.store.upsertEdge(fresh);
-      return fresh;
-    }
-
-    // 命中已有 role 行：强化
-    if (
+    } else if (
       isEvidenceFullyCovered(input.evidence ?? [], target.evidence) &&
       !input.description &&
       input.sentiment === undefined
     ) {
-      if (target.role !== inputTargetRole) {
-        const fixed: PersonEventEdge = { ...target, role: inputTargetRole };
-        await this.store.upsertEdge(fixed);
-        return fixed;
-      }
-      return target;
+      // 证据已记过、没有新说明与态度：不再强化
+      written = target;
+    } else {
+      written = {
+        ...target,
+        sentiment: input.sentiment ?? target.sentiment,
+        weight: clamp01(reinforceWeight(target.weight, input.weight ?? 0.1)),
+        description: trimDescription(input.description) ?? target.description,
+        lastReinforcedAt: now,
+        evidence: trimEvidence([...(input.evidence ?? []), ...target.evidence]),
+      };
     }
-
-    const merged: PersonEventEdge = {
-      ...target,
-      role: inputTargetRole,
-      sentiment: input.sentiment ?? target.sentiment,
-      weight: clamp01(reinforceWeight(target.weight, input.weight ?? 0.1)),
-      description: trimDescription(input.description) ?? target.description,
-      lastReinforcedAt: now,
-      evidence: trimEvidence([...(input.evidence ?? []), ...target.evidence]),
-    };
-    await this.store.upsertEdge(merged);
-    return merged;
+    await this.writeRoleFold(
+      sameLink,
+      target ? kept.map(e => (e === target ? written : e)) : [...kept, written],
+      absorbed,
+    );
+    return written;
   }
 
   // ----- Edge: person → person -----
@@ -2282,7 +2196,7 @@ export class RelationService {
 
   // 1) 别名候选发现：实体之间 name/aliases 的等价或高相似对，给出候选
   //    （开启 autoLink 且配了整理模型时，经模型核验后建 is-alias-of 边并真合并；没有模型时只报候选、不改图）
-  // 2) PersonEventEdge 去重：按现行 addPersonEventEdge 吸收规则重排（修正遗留数据）
+  // 2) 角色边整理：同一人对同一事件、同一实体的角色边按建边规则折叠（修正遗留数据）
   // 3) 报告：返回结构化结果，调用方按需展示
   //
   // 注：不做「自动 part-of」步骤（实体名是事件标题子串时自动建边）。
@@ -2973,74 +2887,19 @@ export class RelationService {
     // 活的 事件→canonical 挂载净丢失，随后被 pruneOrphans 当幽灵边清掉）。
     const normSnapshot = await this.store.loadAll();
 
-    // ─── (3) PersonEventEdge 遗留数据整理：对每对 (person,event) 跑一次吸收规则
-    const pairs = new Map<string, PersonEventEdge[]>();
+    // ─── (3)(3b) 角色边遗留数据整理：同一人对同一事件（实体）的几条按建边规则折叠（foldRoleEdges），只计真有边被并掉的组
+    const roleLinks = new Map<string, RoleEdge[]>();
     for (const e of normSnapshot.edges) {
-      if (e.kind !== 'person-event') continue;
-      const k = `${e.fromPersonId}|${e.toEventId}`;
-      if (!pairs.has(k)) pairs.set(k, []);
-      pairs.get(k)!.push(e);
+      if (e.kind !== 'person-event' && e.kind !== 'person-entity') continue;
+      const k = edgeEndpoints(e).join('|');
+      if (!roleLinks.has(k)) roleLinks.set(k, []);
+      roleLinks.get(k)!.push(e);
     }
-    for (const [, list] of pairs.entries()) {
-      if (list.length < 2) continue;
-      // 选 evidence 最多 / weight 最高的作为"代表"，调用 addPersonEventEdge 触发合并
-      const rep = list.reduce((a, b) => (b.evidence.length > a.evidence.length || b.weight > a.weight ? b : a));
-      // 删掉所有现有，再用最高 rank 的 role 写回，触发吸收
-      for (const e of list) {
-        if (e.id !== rep.id) await this.store.deleteEdge(e.id);
-      }
-      // 触发一次 add（input.role 取 rep.role），让逻辑重整
-      await this.addPersonEventEdge({
-        fromPersonId: rep.fromPersonId,
-        toEventId: rep.toEventId,
-        role: rep.role,
-        sentiment: rep.sentiment,
-        weight: rep.weight,
-        description: rep.description,
-        evidence: rep.evidence,
-      });
+    for (const link of roleLinks.values()) {
+      const { kept, absorbed } = foldRoleEdges(link, new Set(link.map(e => e.role)));
+      if (absorbed.length === 0) continue;
+      await this.writeRoleFold(link, kept, absorbed);
       eventEdgesNormalized++;
-    }
-
-    // ─── (3b) PersonEntityEdge 遗留数据整理：同一 (person,entity) 多条不同 role 行 → 留最强 role
-    //    存量里可能有未做 (from,to) 级别去重的边；此处按当前 addPersonEntityEdge 规则修正遗留数据。
-    const peEntityPairs = new Map<string, PersonEntityEdge[]>();
-    for (const e of normSnapshot.edges) {
-      if (e.kind !== 'person-entity') continue;
-      const k = `${e.fromPersonId}|${e.toEntityId}`;
-      if (!peEntityPairs.has(k)) peEntityPairs.set(k, []);
-      peEntityPairs.get(k)!.push(e);
-    }
-    for (const [, list] of peEntityPairs.entries()) {
-      if (list.length < 2) continue;
-      // 选 evidence 最多 / weight 最高的作为"代表"，调用 addPersonEntityEdge 触发"保留最强 role"逻辑
-      const rep = list.reduce((a, b) => (b.evidence.length > a.evidence.length || b.weight > a.weight ? b : a));
-      for (const e of list) {
-        if (e.id !== rep.id) await this.store.deleteEdge(e.id);
-      }
-      await this.addPersonEntityEdge({
-        fromPersonId: rep.fromPersonId,
-        toEntityId: rep.toEntityId,
-        role: rep.role,
-        sentiment: rep.sentiment,
-        weight: rep.weight,
-        description: rep.description,
-        evidence: rep.evidence,
-      });
-      // 进一步：吸收同对、weaker role 的"残留"——遍历 list 中除 rep 之外的 role，逐条 add 触发吸收
-      for (const e of list) {
-        if (e.id === rep.id) continue;
-        await this.addPersonEntityEdge({
-          fromPersonId: e.fromPersonId,
-          toEntityId: e.toEntityId,
-          role: e.role,
-          sentiment: e.sentiment,
-          weight: e.weight,
-          description: e.description,
-          evidence: e.evidence,
-        });
-      }
-      eventEdgesNormalized++; // 共用计数（含人-实体折叠）
     }
 
     // ─── (3c) EventEntityEdge 遗留数据整理：同一 (event,entity) 仅保留最强关系
@@ -3996,7 +3855,8 @@ export class RelationService {
   //  实体之间、事件之间的 is-alias-of 边写入后立即触发（人物之间没有别名，不合并）：
   //    - 照调用方给的方向：aliasId 并进 canonicalId（提取按模型给的边方向，整理在没有方向时先按合并分挑）
   //    - 将所有引用 aliasId 的其它边重写为指向 canonicalId
-  //    - 同 dedup key 冲突时合并 evidence/weight 并删除冗余
+  //    - 同 dedup key 冲突时合并 evidence/weight 并删除冗余；人与事件、人与实体的角色边改指后与同一人在 canonical 上
+  //      已有的按建边规则折叠（foldRoleEdges）
   //    - 合并 alias 的 name（或 title）+ aliases 到 canonical.aliases
   //    - 级联删除 alias 节点本身（含 alias↔canonical 的 is-alias-of 标记边，
   //      由 cascade 自动清掉）
@@ -4019,12 +3879,19 @@ export class RelationService {
     const nodes: ReadonlyArray<{ id: string }> = opts.kind === 'entity' ? snapshot.entities : snapshot.events;
     if (!nodes.some(n => n.id === aliasId) || !nodes.some(n => n.id === canonicalId)) return noop;
 
-    // 索引：未被 alias 引用的现有边按 dedupKey 入索引，用于冲突检测
+    // 索引：未被 alias 引用的现有边按 dedupKey 入索引，用于冲突检测；角色边不按键，收同一人在 canonical 上已有的那几条
     const byKey = new Map<string, RelationEdge>();
+    const storedRoles = new Map<string, RoleEdge[]>();
     for (const e of snapshot.edges) {
       if (edgeReferences(e, aliasId)) continue;
-      byKey.set(edgeDedupKey(e), e);
+      if (e.kind !== 'person-event' && e.kind !== 'person-entity') byKey.set(edgeDedupKey(e), e);
+      else if (edgeEndpoints(e)[1] === canonicalId) {
+        if (!storedRoles.has(e.fromPersonId)) storedRoles.set(e.fromPersonId, []);
+        storedRoles.get(e.fromPersonId)!.push(e);
+      }
     }
+    /** 同一人从 alias 改指到 canonical 的角色边，等改指完与他在 canonical 上已有的一起折叠 */
+    const movedRoles = new Map<string, RoleEdge[]>();
 
     let edgesRewritten = 0;
     let edgesMerged = 0;
@@ -4051,6 +3918,12 @@ export class RelationService {
         continue;
       }
 
+      if (rewritten.kind === 'person-event' || rewritten.kind === 'person-entity') {
+        if (!movedRoles.has(rewritten.fromPersonId)) movedRoles.set(rewritten.fromPersonId, []);
+        movedRoles.get(rewritten.fromPersonId)!.push(rewritten);
+        continue;
+      }
+
       const newKey = edgeDedupKey(rewritten);
       const conflict = byKey.get(newKey);
       if (conflict && conflict.id !== rewritten.id) {
@@ -4064,6 +3937,16 @@ export class RelationService {
         byKey.set(newKey, rewritten);
         edgesRewritten++;
       }
+    }
+
+    // 角色边按建边规则折叠：同角色的并成一条，不能并存的并入该并入的角色，被并的证据转过去
+    for (const [personId, moved] of movedRoles) {
+      const stored = storedRoles.get(personId) ?? [];
+      const link = [...stored, ...moved];
+      const { kept, absorbed } = foldRoleEdges(link, new Set(link.map(e => e.role)));
+      await this.writeRoleFold(stored, kept, absorbed);
+      edgesRewritten += moved.filter(e => !absorbed.includes(e)).length;
+      edgesMerged += absorbed.length;
     }
 
     // 清理涉及 aliasId 的 mergeReject 缓存：alias id 即将被吸收，旧缓存对未来无意义
