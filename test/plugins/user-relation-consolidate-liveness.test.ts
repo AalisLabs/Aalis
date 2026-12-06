@@ -338,19 +338,19 @@ describe('user-relation consolidate 严格等价段：本 pass 已被真合并�
   });
 });
 
-describe('user-relation reinforceEntity 身份锁', () => {
-  function auditLogger() {
-    const warns: string[] = [];
-    const logger: Logger = {
-      debug() {},
-      info() {},
-      warn: (...a: unknown[]) => void warns.push(a.map(String).join(' ')),
-      error() {},
-      child: () => logger,
-    };
-    return { warns, logger };
-  }
+function auditLogger() {
+  const warns: string[] = [];
+  const logger: Logger = {
+    debug() {},
+    info() {},
+    warn: (...a: unknown[]) => void warns.push(a.map(String).join(' ')),
+    error() {},
+    child: () => logger,
+  };
+  return { warns, logger };
+}
 
+describe('user-relation reinforceEntity 身份锁', () => {
   it('patch.entityKind 不改已有实体的类别，只记审计；强化本身照常生效', async () => {
     const { warns, logger } = auditLogger();
     const { store, service } = await makeService(logger);
@@ -402,6 +402,54 @@ describe('user-relation reinforceEntity 身份锁', () => {
     expect(r?.id).toBe(e.id);
     const after = await store.getEntity(e.id);
     expect(after?.name).toBe('三角洲行动');
+    expect(after?.evidence).toHaveLength(2);
+  });
+});
+
+describe('user-relation reinforceEvent 认事件', () => {
+  it('标题与这件事的标题、别名都对不上：编号指的不是这件事，不写入、交回 undefined、记审计', async () => {
+    const { warns, logger } = auditLogger();
+    const { store, service } = await makeService(logger);
+    const e = await service.createEvent({
+      title: '大刘和阿凯吵翻',
+      summary: '两人为借钱的事吵翻',
+      category: 'conflict',
+      evidence: [ev()],
+    });
+    const before = await store.getEvent(e.id);
+
+    const r = await service.reinforceEvent(e.id, {
+      title: '大刘赔钱和好',
+      summary: '大刘把钱还了，两人和好',
+      category: 'collaboration',
+      evidence: [ev({ messageIds: ['m2'] })],
+    });
+    expect(r).toBeUndefined();
+    expect(await store.getEvent(e.id)).toEqual(before);
+    expect(warns.filter(w => w.includes('不是这件事'))).toHaveLength(1);
+  });
+
+  it('标题规整后相同：照常强化，展示写法换成给的', async () => {
+    const { store, service } = await makeService();
+    const e = await service.createEvent({ title: '星图 上线', evidence: [ev()] });
+
+    const r = await service.reinforceEvent(e.id, { title: '星图上线', evidence: [ev({ messageIds: ['m2'] })] });
+    expect(r?.id).toBe(e.id);
+    const after = await store.getEvent(e.id);
+    expect(after?.title).toBe('星图上线');
+    expect(after?.evidence).toHaveLength(2);
+  });
+
+  it('标题等于这件事的一个别名：算同一件事，照常强化，标题不变', async () => {
+    const { store, service } = await makeService();
+    const created = await service.createEvent({ title: '莫干山徒步', evidence: [ev()] });
+    const e = { ...created, aliases: ['周六徒步'] };
+    await store.upsertEvent(e);
+
+    const r = await service.reinforceEvent(e.id, { title: '周六徒步', evidence: [ev({ messageIds: ['m2'] })] });
+    expect(r?.id).toBe(e.id);
+    const after = await store.getEvent(e.id);
+    expect(after?.title).toBe('莫干山徒步');
     expect(after?.evidence).toHaveLength(2);
   });
 });

@@ -334,7 +334,10 @@ export class RelationService {
   }
 
   /**
-   * 强化已有事件：追加 evidence、更新 lastReinforcedAt，可选更新 summary/title/category。
+   * 强化已有事件：追加 evidence、更新 lastReinforcedAt，可选更新 summary/category。
+   *
+   * 认事件：patch.title 与这件事的标题规整后相同时把展示写法换成给的；等于某个别名时照常强化、标题不变；与标题、别名
+   * 都对不上时编号指的不是这件事（模型拿已有编号写了另一件，多是后来的事），记审计、不写入、交回 undefined，由调用方另建。
    *
    * 跨 sessionScope 软护栏：如果新 evidence 全部来自与 existing.sessionScope 不同的会话，
    * 且 existing 不是 'global'，则记录审计但**继续执行**（warn 不阻断）。
@@ -348,6 +351,21 @@ export class RelationService {
     const existing = await this.store.getEvent(eventId);
     if (!existing) return undefined;
 
+    let finalTitle = existing.title;
+    const patchTitle = patch.title?.trim();
+    if (patchTitle) {
+      const key = normalizeName(patchTitle);
+      if (key === normalizeName(existing.title)) {
+        finalTitle = patchTitle;
+      } else if (!(existing.aliases ?? []).some(alias => normalizeName(alias) === key)) {
+        this._audit(
+          `[user-relation] reinforceEvent 不是这件事，不强化：event=${eventId} ` +
+            `existing.title="${existing.title}" 收到 patch.title="${patchTitle}"；改名请走 renameNode（工具 user_relation_rename_node）`,
+        );
+        return undefined;
+      }
+    }
+
     const existingScope = existing.sessionScope;
     const isScopedEvent = existingScope !== 'global';
     if (isScopedEvent && patch.evidence && patch.evidence.length > 0) {
@@ -360,18 +378,9 @@ export class RelationService {
       }
     }
 
-    // P4: title 改动留 audit（不阻断，事件标题本来就比较模糊；但要可追溯）
-    const patchTitle = patch.title?.trim();
-    if (patchTitle && patchTitle !== existing.title) {
-      this._audit(
-        `[user-relation] reinforceEvent 改写 title：event=${eventId} ` +
-          `existing.title="${existing.title}" → new.title="${patchTitle}"`,
-      );
-    }
-
     const merged: EventNode = {
       ...existing,
-      title: patchTitle || existing.title,
+      title: finalTitle,
       summary: patch.summary ?? existing.summary,
       category: patch.category ?? existing.category,
       lastReinforcedAt: Date.now(),

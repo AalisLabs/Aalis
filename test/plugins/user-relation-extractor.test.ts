@@ -960,6 +960,52 @@ describe('plugin-user-relation: extractor 复用已有实体的编号', () => {
   });
 });
 
+describe('plugin-user-relation: extractor 复用已有事件的编号', () => {
+  it('模型拿一件事的编号写了另一件事：旧事件不动，按给的标题另建，两件之间连一条无方向的 related 边', async () => {
+    const extraction = {
+      persons: [],
+      events: [
+        {
+          refKey: 'e1',
+          existingEventId: 'zz-quarrel',
+          title: '大刘赔钱和好',
+          summary: '大刘把钱还了，两人和好',
+          category: 'collaboration',
+          evidence: { messageIds: ['m1'], quote: '大刘把钱还了，俩人又好了' },
+        },
+      ],
+      entities: [],
+    };
+    const { app, mem, store, service, extractor } = await setup(JSON.stringify(extraction));
+    const created = await service.createEvent({
+      title: '大刘和阿凯吵翻',
+      summary: '两人为借钱的事吵翻',
+      category: 'conflict',
+      sessionScope: 'sess1',
+      evidence: [],
+    });
+    await service.deleteEvent(created.id);
+    const before = { ...created, id: 'zz-quarrel' };
+    await store.upsertEvent(before);
+    await mem.saveMessage('sess1', mkUserMsg('m1', 'a', '大刘把钱还了，俩人又好了', 'Alice'));
+    await extractNow(extractor, 'sess1');
+    await app.stop();
+
+    const { events, edges } = await service.loadAll();
+    expect(events.find(e => e.id === 'zz-quarrel')).toEqual(before);
+    const later = events.find(e => e.title === '大刘赔钱和好');
+    expect(later?.summary).toBe('大刘把钱还了，两人和好');
+    expect(edges.filter(e => e.kind === 'event-event')).toEqual([
+      expect.objectContaining({
+        fromEventId: later?.id,
+        toEventId: 'zz-quarrel',
+        relationType: 'related',
+        directed: false,
+      }),
+    ]);
+  });
+});
+
 describe('plugin-user-relation: extractor 的思考档位', () => {
   it('提取是后台调用：带模型的后台调用档位', async () => {
     const { app, mem, extractor, calls } = await setup(JSON.stringify({ persons: [], events: [], entities: [] }));

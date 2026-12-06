@@ -220,6 +220,7 @@
 - @aalis/runtime：插件入口按 import 条件解析时，条件取 Node 此刻用的那一组，启动参数与 `NODE_OPTIONS` 里 `--conditions` 给的也算在内。原先写死 `node`、`import`、`default` 与 `module-sync`：带 `--conditions` 启动时，加载器装载的可能不是 Node 自己解析到的那个文件，只在那个条件下才有入口的包被当成解不出入口而跳过。
 - @aalis/plugin-user-relation：整理时别名核验判成上下位、改建的 `part-of` 边计进回执的层级边数（`entityHierarchyEdgesCreated`，回执里「新增 N 条 entity-entity[part-of] 边」），原先只计层级推断那一步建的，这种边建了回执却写 0。
 - @aalis/plugin-user-relation：提取时模型给了已有实体的编号、名字却与那个实体的名字和别名都对不上，原先保留旧名、照收这次的别名与摘要，把另一个对象的信息写进了旧实体（如拿莫干山的编号写天目山，莫干山多了「天目山竹林步道」的别名）；现在那个实体不动，这一条按名字找或新建。名字等于它的某个别名的照常强化。
+- @aalis/plugin-user-relation：提取时模型给了已有事件的编号、写的却是另一件事（多是后来的事），原先把那件事的标题、摘要、类别整个换掉（如「大刘和阿凯吵翻」被改成「大刘赔钱和好」，吵翻那件从图里没了）；现在标题要与那件事的标题或某个别名规整后相同才强化（`reinforceEvent` 对不上时交回 `undefined`、不改），对不上的按标题另建，新的连一条无方向的 `related` 边到那件事。提取提示写明事情有了后续另建一件，用 `follows` 或 `caused-by` 连到原来那件，沿用旧编号时标题照抄候选。
 
 ### 请求基址的写法由配置校验统一判
 

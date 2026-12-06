@@ -772,6 +772,16 @@ export class RelationExtractor {
           evidence: ev ? [ev] : [],
         });
         eventId = created.id;
+        // 给了已有事件的编号、写的却是另一件（多是后来的事）：旧的没动，新的连一条 related 边过去，留住两件之间的关系。
+        // 分不清是后续还是换了说法，不写先后；换了说法的那件整理时并回去，这条边成了自环随之删掉
+        if (e.existingEventId && (await this.service.getEvent(e.existingEventId))) {
+          await this.service.addEventEventEdge({
+            fromEventId: eventId,
+            toEventId: e.existingEventId,
+            relationType: 'related',
+            evidence: ev ? [ev] : [],
+          });
+        }
       }
       refToEventId.set(e.refKey, eventId);
     }
@@ -1312,6 +1322,7 @@ function buildExtractionPrompt(
       '  · 候选项**无 scope 标签**（即当前 session 自家事件）→ 直接 `existingEventId=<旧 id>`。',
       '  · 候选项标 `scope=global` → 直接 `existingEventId=<旧 id>`。',
       '  · 候选项标 `scope=other:xxx`（其他 session 的同名事件）→ **不要 reinforce**，建本会话自己的新事件即可（后端按会话隔离）。',
+      '- **事情有了后续是另一件事**：和好、上线后的成绩、改期、结果出来了，都另建一个 event，**不要**填原来那件的 `existingEventId`（填了会把原来那件冲掉）；用 `eventEventEdges` 从新的连到原来那件：接着发生的用 `follows`，由它引起的用 `caused-by`。原来那件也在 `events` 里列一条：填它的 `existingEventId`，title 照抄候选清单。',
       '- **事件锚定原则（与 hub-first 配合）**：建一个 event 时先问自己——',
       '  · 「它围绕什么具名对象？」→ 有 → 必须按第 1/2 步抽 entity 并输出 part-of 边（首选路径）。',
       '  · 「它是纯人际事件？」（如 A 与 B 吵架/告白/和好/绝交/退群/相遇，无任何具名对象）→ 允许独立 event，但**必须配合至少一条 personEventEdge 把所有相关方挂上 + 一条 personPersonEdge 表达关系性质**（如 conflict/friend/hostile/reconciled）。否则该事件会沦为孤立浮岛。',
@@ -1424,7 +1435,7 @@ function buildExtractionPrompt(
       '  · 你**默认必须**从该冲突组里挑一项填 `existingEntityId` 复用旧节点，并继承其原有 kind（**不要**写新的 kind 试图"覆盖"——后端 reinforceEntity 已禁止改 kind，传入也会被忽略并留 audit 警告）。',
       '  · 若本轮证据确认该对象的真实 kind 与你想用的某项候选不符，**首选**：复用语义更准的那一项（如对象是游戏本体 → 选 work 那一份）。如果冲突组里**没有**真正语义对得上的项，请加限定词写新 name（例如「三角洲行动(梗)」），避免再造一份同 normalize-name 的"第三份重复"。',
       '  · **绝不能**忽略警告直接新建 `existingEntityId=null` 且 normalize(name) 与冲突项相同的新实体。',
-      '- existingEventId / existingEntityId：若新条目与候选清单中某项实质相同，请填该 id（让旧节点被强化而非重复创建）。',
+      '- existingEventId / existingEntityId：若新条目与候选清单中某项实质相同，请填该 id（让旧节点被强化而非重复创建）；填 existingEventId 时 title 照抄候选清单里那一项。',
       '- 当窗口里没有可靠信号时，对应数组返回空 [] 即可，绝对不要编造。',
       '- **绝不输出裸 `null`、裸字符串或其他非对象 JSON**；完全无可提取时请输出 `{"persons":[],"events":[],"entities":[],"personEventEdges":[],"personEntityEdges":[],"personPersonEdges":[],"eventEventEdges":[],"eventEntityEdges":[],"entityEntityEdges":[]}`。',
     ].join('\n'),
