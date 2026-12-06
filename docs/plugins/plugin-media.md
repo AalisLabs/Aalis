@@ -109,7 +109,7 @@ export default definePlugin({
 | `contextHistory.enabled` | boolean | `true` | 允许媒体识别读取聊天上下文：开启后，识别图片、音频与视频时把近期聊天记录一并交给模型，让它联系上下文识别。对 Whisper 类语音识别后端无效。 |
 | `contextHistory.maxMessages` | number | `4` | 上下文最大消息条数：这一条之前双方说的最近几条（含已压缩归档的，经 api-memory 的 `recentBefore` 读）；这一条一到就记进了聊天记录的（带 `recordedAt`），截到它之前，它与识别期间之后到的话不算 |
 
-`vision.recognizeOnArrival` 开启时，描述进档案与向量库（可被召回），没有触发回复的消息里的图也留下记忆；关闭时主模型经 `analyze_image` 按需查看。`vision.think` 与 `audio.think` 关闭时用模型的后台调用档位（模型插件实例配置的 `thinkingBackground`，出厂多是关闭思考：Ollama 的识图写 `think: false`，音频走兼容接口时传 `reasoning_effort: "none"`）。`vision.prompt` 留空时，auto 档用内置的自路由 prompt（模型看图自判类型、给相应详略），casual 档用内置简洁模板。`video.animatedPrompt` 是 `describeImage` 遇到动图时用的 prompt。动图信息量较低，`animatedImage.maxFrames` 默认 5 已足够。
+`vision.recognizeOnArrival` 开启时，描述进档案与向量库（可被召回），没有触发回复的消息里的图也留下记忆；关闭时主模型经 `analyze_image` 按需查看。`vision.think` 与 `audio.think` 关闭时用模型的后台调用档位（模型插件实例配置的 `thinkingBackground`）。后台档位的出厂值各模型插件不同：Ollama 与 DeepSeek 插件是 `off`（Ollama 的识图写 `think: false`，音频走兼容接口时传 `reasoning_effort: "none"`），OpenAI 兼容与 Anthropic 插件是 `low`；要识别时不思考，把所用模型插件的后台档位设成 `off`。`vision.prompt` 留空时，auto 档用内置的自路由 prompt（模型看图自判类型、给相应详略），casual 档用内置简洁模板。`video.animatedPrompt` 是 `describeImage` 遇到动图时用的 prompt。动图信息量较低，`animatedImage.maxFrames` 默认 5 已足够。
 
 ## 相关
 

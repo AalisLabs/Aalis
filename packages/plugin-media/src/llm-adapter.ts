@@ -157,8 +157,8 @@ interface LlmProcessorOptions {
   /**
    * 是否启用 thinking（思考链）。
    * - true：按模型的默认思考档，模型先内部推理后输出，质量更好但 token 消耗 ~5-8 倍
-   * - false：用模型的后台调用档位（出厂多是关闭思考，Ollama 音频走兼容接口时为 `reasoning_effort: "none"`），token 省但
-   *   全能 prompt 下偶发 echo prompt
+   * - false：用模型的后台调用档位（出厂值各模型插件不同，有的是关闭思考、有的是 low；Ollama 关闭时音频走兼容接口为
+   *   `reasoning_effort: "none"`），token 比默认档省，全能 prompt 下偶发 echo prompt
    * 模型不能调思考时两者一样。
    */
   think?: boolean;
