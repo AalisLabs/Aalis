@@ -2364,6 +2364,7 @@ export class RelationService {
                 parentId,
                 `consolidate LLM 判定 hierarchy：${v.reason}`,
               );
+              if (partOfOutcome === 'built') entityHierarchyEdgesCreated++;
               const outcomeText =
                 partOfOutcome === 'built'
                   ? '（已新建 part-of 边）'
@@ -2773,6 +2774,7 @@ export class RelationService {
               parentId,
               `consolidate LLM 判定 hierarchy：${v.reason}`,
             );
+            if (partOfOutcome === 'built') entityHierarchyEdgesCreated++;
             const outcomeText =
               partOfOutcome === 'built'
                 ? '（已新建 part-of 边）'

@@ -5,6 +5,7 @@ import type { BoundTools, RegisteredTool } from '../../packages/api-tools/src/in
 import { App } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import {
+  type EntityEntityEdge,
   type EventEntityEdge,
   type EvidenceRef,
   type PersonEntityEdge,
@@ -1451,6 +1452,31 @@ describe('plugin-user-relation: consolidate event-entity 去重', () => {
     const snap = await service.loadAll();
     expect(snap.entities.map(e => e.id).sort()).toEqual([work.id, topic.id].sort());
     expect(snap.edges.filter(e => e.kind === 'entity-entity' && e.relationType === 'is-alias-of')).toEqual([]);
+  });
+
+  it.each([
+    ['同名实体的别名核验', '绝航', '绝航'],
+    ['宽召回的别名核验', '三角洲', '三角洲行动'],
+  ])('%s判成层级：建的 part-of 边计进回执的层级边数，不合并', async (_label, parentName, childName) => {
+    const { service } = await makeService();
+    const parent = await service.createEntity({ name: parentName, entityKind: 'work', evidence: [ev()] });
+    const child = await service.createEntity({ name: childName, entityKind: 'topic', evidence: [ev()] });
+    const models = stubLLM(async request => {
+      const system = String(request.messages[0]?.content ?? '');
+      if (!system.includes('实体消歧')) return { content: '' };
+      const user = String(request.messages[1]?.content ?? '');
+      // 题面里 A、B 的先后由整理定：父是类型为 work 的那一个
+      const parentIsA = user.indexOf('类型: work') < user.indexOf('类型: topic');
+      return { content: `{"verdict": "hierarchy", "parent": "${parentIsA ? 'A' : 'B'}", "reason": "子部分"}` };
+    });
+
+    const r = await service.consolidate({ autoLink: true, skipLowScorePairs: false, llm: { models, modelRef: {} } });
+    const partOf = (await service.loadAll()).edges.filter(
+      e => e.kind === 'entity-entity' && e.relationType === 'part-of',
+    ) as EntityEntityEdge[];
+    expect(partOf.map(e => [e.fromEntityId, e.toEntityId])).toEqual([[child.id, parent.id]]);
+    expect(r.entityHierarchyEdgesCreated).toBe(1);
+    expect((await service.loadAll()).entities).toHaveLength(2);
   });
 
   it('别名核验：模型按 {isSame} 回、没有 verdict 时按 verdict 非法处理，不合并', async () => {
