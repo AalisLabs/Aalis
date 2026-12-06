@@ -8,9 +8,9 @@
 // 键按识别它的模型分开：`<模型条目 id>\n<来源键>`，前台的识图模型与后台识图模型各存各的，换了模型的不拿别的模型写的描述。
 // 来源键：会话附件的存储地址带着会话目录（`attachments:/{会话目录}/{原文件名}.{内容哈希}.{扩展名}`，见 @aalis/api-media 的
 // 会话附件约定），同一张图在不同群会落成两个地址。**无上下文**的描述取文件名里的内容哈希（api-media 的 contentHashOf）
-// 做键，让表情包这类高频重复内容跨会话只识别一次；**带会话上下文**的描述（contextHistory 开启、识别时带上了会话语境）
-// 与不是会话附件的存储地址用存储地址做键，只在本会话内复用——否则等于把 A 群的语境搬进 B 群。
-// 网址与 data URI 一律原样做键；但这类来源**落盘后**就有存储地址了，落盘点登记一次「来源 → 落盘地址」别名
+// 做键，让表情包这类高频重复内容跨会话只识别一次；不是会话附件的存储地址原样做键。**带会话上下文**的描述（contextHistory
+// 开启、识别时带上了会话语境）只用这个会话附件目录下的存储地址做键，只在本会话内复用——否则等于把 A 群的语境搬进 B 群。
+// 网址与 data URI 原样做键；但这类来源**落盘后**就有存储地址了，落盘点登记一次「来源 → 落盘地址」别名
 // （见 rememberDescriptionAlias），此后按原始来源串查也落到落盘地址的键上。
 //
 // 落盘：一次识别少则十几秒、动图要一分钟，而纯内存缓存进程一重启就全丢。
@@ -120,31 +120,53 @@ function resolveAlias(source: string): string {
 /**
  * 写入缓存（空串不缓存）。只交识别出的描述：识别失败的说明由调用方挡在外面（见 {@link VIDEO_FAILURE_TEXTS}）。
  *
- * `shareable=false` 时不跨会话共享——描述若掺进了**当前会话的对话上下文**
- * （contextHistory 开启时 vision prompt 里带着近期聊天），
- * 那它就是「这张图在这个群此刻的解读」，复用到别的群等于把 A 群的语境搬进 B 群。
- * 这类描述退回按存储地址（含会话目录）做键，只在本会话内复用。
+ * contextSession 是描述里掺进的对话语境所在的会话（contextHistory 开启时 vision prompt 里带着它的近期聊天），没掺时不给。
+ * 掺了的是「这张图在这个群此刻的解读」，复用到别的群等于把 A 群的语境搬进 B 群：只记在这个会话附件目录下的存储地址上
+ * （见 cacheKey），来源经别名落不到那里的不记。
  */
-export function rememberDescription(model: string, key: string, raw: string, shareable = true, variant?: string): void {
-  if (!raw) return;
-  cache.set(cacheKey(model, key, shareable, variant), raw);
+export function rememberDescription(
+  model: string,
+  key: string,
+  raw: string,
+  contextSession?: string,
+  variant?: string,
+): void {
+  const k = cacheKey(model, key, contextSession, variant);
+  if (!raw || k === undefined) return;
+  cache.set(k, raw);
   schedulePersist();
 }
 
-/** 查询缓存。命中且未过期返回字符串，否则返回 null（有界 Map 自行处理过期与淘汰）。 */
-export function lookupCachedDescription(model: string, key: string, shareable = true, variant?: string): string | null {
-  return cache.get(cacheKey(model, key, shareable, variant)) ?? null;
+/** 查询缓存。命中且未过期返回字符串，否则返回 null（有界 Map 自行处理过期与淘汰）。contextSession 同 rememberDescription */
+export function lookupCachedDescription(
+  model: string,
+  key: string,
+  contextSession?: string,
+  variant?: string,
+): string | null {
+  const k = cacheKey(model, key, contextSession, variant);
+  return k === undefined ? null : (cache.get(k) ?? null);
 }
 
 /**
- * 最终缓存键：模型条目 id，接别名解析 → 内容哈希（shareable）→ 可选的变体后缀。
+ * 最终缓存键：模型条目 id，接别名解析 → 来源键 → 可选的变体后缀。没有语境的来源键是内容哈希（descriptionKey），跨会话共享；
+ * 带 contextSession 语境的来源键是落在这个会话附件目录下的存储地址本身，别的（落盘别名指到别的会话目录、不是会话附件的地址、
+ * 还没落盘的网址与 data URI）没有键：别名表不分会话，A 群落盘登记的别名会把 B 群的同一个来源带到 A 群的条目上。
  * variant 是 describeImage 的非默认详略档（casual/detailed/professional）：同一张图按档位各存一条，
  * 默认档（auto）与到达识别共用无后缀的那条。后缀加在哈希之后，别名与跨会话共享对各档同样生效。
  * describeVideo 的视频描述带 {@link VIDEO_VARIANT} 后缀。
  */
-function cacheKey(model: string, key: string, shareable: boolean, variant?: string): string {
+function cacheKey(
+  model: string,
+  key: string,
+  contextSession: string | undefined,
+  variant?: string,
+): string | undefined {
   const src = resolveAlias(key);
-  const base = shareable ? descriptionKey(src) : src;
+  let base: string;
+  if (contextSession === undefined) base = descriptionKey(src);
+  else if (src.startsWith(`${sessionAttachmentsUri(contextSession)}/`)) base = src;
+  else return undefined;
   return `${model}\n${variant ? `${base}#${variant}` : base}`;
 }
 

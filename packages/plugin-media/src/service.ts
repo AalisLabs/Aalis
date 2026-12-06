@@ -818,9 +818,9 @@ export class MediaServiceImpl implements MediaService {
       const within = AbortSignal.any([signal, deadline]);
       const result: UnitResult = { outcomes: new Map(), items: new Map(), success: 0 };
       const ctxText = await context;
-      // 描述是否可跨会话复用：带了本会话对话上下文的描述属于「此群此刻的解读」，只在本会话内复用（键退回含会话目录的落盘路径），
-      // 否则会把 A 群语境搬进 B 群
-      const shareable = !ctxText;
+      // 带了本会话对话上下文的描述属于「此群此刻的解读」，只在本会话内复用（键只取本会话附件目录下的落盘地址，见 cache 的
+      // cacheKey），否则会把 A 群语境搬进 B 群
+      const contextSession = ctxText ? msg.sessionId : undefined;
       let unrecognized = false;
       /** 一张图识别结束的一行：到达序号、会话、耗时与成败，不记正文与昵称 */
       const recognitionEnded = (began: number, outcome: '成功' | '失败') =>
@@ -837,7 +837,7 @@ export class MediaServiceImpl implements MediaService {
         /** 这张图开始识别的时刻：结束时记一行耗时与成败 */
         let began: number | undefined;
         /** 这张图要等识别模型：它没识别出来（模型出错、没返回内容、停用时还没处理）才算这一步出错 */
-        const waits = !!model && !lookupCachedDescription(model.id, att.data, shareable);
+        const waits = !!model && !lookupCachedDescription(model.id, att.data, contextSession);
         /** 落盘失败但还能识别：记进条目并告警，描述照写、只是不带引用 */
         const unstored = (err: unknown): null => {
           item.error = err instanceof Error ? err.message : String(err);
@@ -854,7 +854,7 @@ export class MediaServiceImpl implements MediaService {
           }
           item.cap = 'vision';
           // 缓存里是裸描述（hint/上下文为空时），按新鲜识别的形态重新包装
-          let raw = lookupCachedDescription(model.id, att.data, shareable);
+          let raw = lookupCachedDescription(model.id, att.data, contextSession);
           if (raw) {
             item.description = imageDescription(raw, await land(i).catch(unstored));
           } else {
@@ -868,9 +868,9 @@ export class MediaServiceImpl implements MediaService {
             raw = await this.recognizeImage(model.describer, att, ctxText, msg.sessionId, within, deadline);
             item.description = imageDescription(raw, imageRef);
             recognitionEnded(began, '成功');
-            // 缓存只存裸描述：无上下文时键空间与 describeImage（转发/工具路径）共用同一内容哈希；带上下文时退回会话内私有键（见
-            // rememberDescription）。存格式化文本会让另一侧拿到嵌套包装，存裸描述则各消费点按自己的形态包装
-            rememberDescription(model.id, att.data, raw, shareable);
+            // 缓存只存裸描述：无上下文时键空间与 describeImage（转发/工具路径）共用同一内容哈希；带上下文时只记在本会话的落盘地址上
+            // （见 rememberDescription）。存格式化文本会让另一侧拿到嵌套包装，存裸描述则各消费点按自己的形态包装
+            rememberDescription(model.id, att.data, raw, contextSession);
           }
           result.outcomes.set(i, { text: item.description, description: raw });
           result.success++;
@@ -1219,7 +1219,7 @@ export class MediaServiceImpl implements MediaService {
     const cacheVariant = detailLevel === 'auto' ? undefined : detailLevel;
     const useCache = opts.noCache !== true && !opts.hint;
     if (useCache) {
-      const cached = lookupCachedDescription(model.id, imageUrl, true, cacheVariant);
+      const cached = lookupCachedDescription(model.id, imageUrl, undefined, cacheVariant);
       if (cached) return cached;
     }
 
@@ -1273,7 +1273,7 @@ export class MediaServiceImpl implements MediaService {
       result = r.descriptions[0] ?? '';
     }
 
-    if (useCache && result) rememberDescription(model.id, imageUrl, result, true, cacheVariant);
+    if (useCache && result) rememberDescription(model.id, imageUrl, result, undefined, cacheVariant);
     return result;
   }
 
@@ -1285,14 +1285,14 @@ export class MediaServiceImpl implements MediaService {
     if (!videoUrl) return '';
     const model = this.visionModel('background', this.caps.visionSettings(opts.sessionId));
     const vision = 'reason' in model ? undefined : model;
-    const cached = vision && lookupCachedDescription(vision.id, videoUrl, true, VIDEO_VARIANT);
+    const cached = vision && lookupCachedDescription(vision.id, videoUrl, undefined, VIDEO_VARIANT);
     if (cached) return cached;
     const att: MessageAttachment = { kind: 'video', data: opts.localPath ?? videoUrl };
     const signal = this.callSignal(opts.signal);
     try {
       const result = await this.processVideo(att, signal, vision?.describer, opts.hint, 'video', opts.sessionId);
       if (!('text' in result)) return result.failure;
-      if (vision) rememberDescription(vision.id, videoUrl, result.text, true, VIDEO_VARIANT);
+      if (vision) rememberDescription(vision.id, videoUrl, result.text, undefined, VIDEO_VARIANT);
       return result.text;
     } catch (err) {
       // 调用方中止、停用、停机时中止不是描述失败：不告警

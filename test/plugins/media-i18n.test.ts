@@ -90,7 +90,7 @@ async function setup(language: string) {
 
 /** 这个房间里带会话语境的一条图片描述（以存储地址为键） */
 const describeInRoom = (file: string) =>
-  rememberDescription('zz/eye', `${sessionAttachmentsUri(ROOM)}/${file}`, '<描述>', false);
+  rememberDescription('zz/eye', `${sessionAttachmentsUri(ROOM)}/${file}`, '<描述>', ROOM);
 
 const CASES = {
   en: {

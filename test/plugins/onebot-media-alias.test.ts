@@ -79,11 +79,11 @@ describe('落盘别名跨 rkey 轮换命中', () => {
     expect(lookupDescriptionByUrl(media, 'https://example.invalid/pic/only-raw.jpg?rkey=k2')).toBeNull();
   });
 
-  it('会话私有描述（shareable=false，带对话语境）不经 URL 路径复用——rkey 归一不改变这一边界', () => {
+  it('会话私有描述（带对话语境）不经 URL 路径复用——rkey 归一不改变这一边界', () => {
     const a = qq('EhQctx', 'CAQSKAB1');
     const landed = 'attachments:/onebot_1_group_2/image.fedcba9876543210.jpg';
     rememberLandedAlias(media, 'image', a, landed);
-    rememberDescription(M, a, '带语境的描述', false);
+    rememberDescription(M, a, '带语境的描述', 'onebot:1:group:2');
     expect(lookupDescriptionByUrl(media, a)).toBeNull();
     expect(lookupDescriptionByUrl(media, qq('EhQctx', 'CAQSKAB2'))).toBeNull();
   });

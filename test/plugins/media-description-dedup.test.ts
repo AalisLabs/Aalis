@@ -11,7 +11,7 @@ import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { MediaConfigResolved } from '../../packages/plugin-media/src/service.js';
 import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
-import { pngMediaRuntime, recognitionCaps } from '../fixtures/service-ref.js';
+import { PNG_BYTES, pngMediaRuntime, recognitionCaps } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
 // 图片描述去重：内容寻址键 + 落盘续命
@@ -115,6 +115,33 @@ describe('带会话上下文的描述不跨会话共享（防语境串台）', (
     await svc.processMessage(msgIn('onebot:t:group:A', p('onebot_t_group_A')));
     expect(describeCount()).toBe(2);
   });
+
+  it('同一张内联图（data URI）先后到 A 群、B 群：B 群重新识别，不经落盘别名拿到 A 群的描述', async () => {
+    // A 群落盘时登记了「这串 data URI → A 群附件地址」的别名；B 群按 data URI 查，别名会把它带到 A 群那条带语境的描述上
+    const { svc, describeCount } = makeSvc({ contextHistory: { enabled: true, maxMessages: 4 } });
+    const inline = `data:image/png;base64,${PNG_BYTES.toString('base64')}`;
+    await svc.processMessage(msgIn('onebot:t:group:A', inline));
+    await svc.processMessage(msgIn('onebot:t:group:B', inline));
+    expect(describeCount(), '带语境的描述不该经别名跨群命中').toBe(2);
+    await svc.processMessage(msgIn('onebot:t:group:B', inline));
+    expect(describeCount(), '同一个群里照样复用').toBe(2);
+  });
+
+  it('会话目录名是另一个会话目录名的前缀时同样不串', async () => {
+    const { svc, describeCount } = makeSvc({ contextHistory: { enabled: true, maxMessages: 4 } });
+    const inline = `data:image/png;base64,${PNG_BYTES.toString('base64')}`;
+    await svc.processMessage(msgIn('onebot:t:group:12', inline));
+    await svc.processMessage(msgIn('onebot:t:group:1', inline));
+    expect(describeCount()).toBe(2);
+  });
+
+  it('带语境的描述只记在本会话附件目录下的地址上：别的存储地址不记、不查', async () => {
+    const { svc, describeCount } = makeSvc({ contextHistory: { enabled: true, maxMessages: 4 } });
+    const shared = 'workspace:/pics/cat.png';
+    await svc.processMessage(msgIn('onebot:t:group:A', shared));
+    await svc.processMessage(msgIn('onebot:t:group:B', shared));
+    expect(describeCount(), '不在会话附件目录下的地址不是哪个会话独有的').toBe(2);
+  });
 });
 
 describe('跨会话去重（真实 processMessage 全流）', () => {
@@ -166,17 +193,17 @@ describe('落盘续命', () => {
     // 这类描述重启即丢，缓存形同虚设。
     const privatePath = 'attachments:/onebot_t_group_Y/image.1234abcd1234abcd.jpg';
     const stored = 'workspace:/pics/cat.png';
-    rememberDescription(M, privatePath, '群里的截图', false);
+    rememberDescription(M, privatePath, '群里的截图', 'onebot:t:group:Y');
     rememberDescription(M, stored, '工作区里的猫');
-    rememberDescription(M, 'data:image/png;base64,QUFBQQ==', '上传的图', false);
-    rememberDescription(M, 'https://example.invalid/pic/abcdef0123456789.jpg', '远端图', false);
+    rememberDescription(M, 'data:image/png;base64,QUFBQQ==', '上传的图');
+    rememberDescription(M, 'https://example.invalid/pic/abcdef0123456789.jpg', '远端图');
     // 详略档后缀（`#detailed`）接在键尾，判定前须剥掉，否则两种键形态都认不出
-    rememberDescription(M, privatePath, '群里的截图（详）', false, 'detailed');
+    rememberDescription(M, privatePath, '群里的截图（详）', 'onebot:t:group:Y', 'detailed');
     rememberDescription(
       M,
       'attachments:/onebot_t_group_Y/image.c0ffee00c0ffee00.jpg',
       '共享的图（详）',
-      true,
+      undefined,
       'detailed',
     );
     await flushDescriptionCache();

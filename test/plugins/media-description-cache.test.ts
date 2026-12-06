@@ -218,9 +218,9 @@ describe('描述缓存按详略档分键', () => {
     expect(describeCount(), '显式 auto 与默认同一条目').toBe(3);
     // 内容哈希键同样分档：档位后缀加在哈希之后，跨会话共享与快照对各档一致
     const hashed = (group: number) => `attachments:/onebot_t_group_${group}/image.0123456789abcdef.jpg`;
-    expect(lookupCachedDescription('p/eye', hashed(1), true, 'detailed')).toBeNull();
-    rememberDescription('p/eye', hashed(1), '详细版', true, 'detailed');
-    expect(lookupCachedDescription('p/eye', hashed(2), true, 'detailed')).toBe('详细版');
+    expect(lookupCachedDescription('p/eye', hashed(1), undefined, 'detailed')).toBeNull();
+    rememberDescription('p/eye', hashed(1), '详细版', undefined, 'detailed');
+    expect(lookupCachedDescription('p/eye', hashed(2), undefined, 'detailed')).toBe('详细版');
     expect(lookupCachedDescription('p/eye', hashed(2))).toBeNull();
   });
 });

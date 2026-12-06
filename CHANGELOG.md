@@ -1660,6 +1660,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-session-server：新增可选依赖 `contributions`（与依赖 @aalis/api-contributions），实现 `sessions/holdings`：给的会话连同各级子会话交给 `session:holdings` 的每一份数，只列个数大于 0 的，一份数的时候抛错只少它那一行、记一条 warn；没有这个工作区回 `not-found`，贡献点服务不在回 `unsupported`。
 - @aalis/plugin-webui-client：删会话与取消登记工作区的确认框打开时请求一次 `sessions/holdings`，在说明之前加一行「会一起停掉并删除：子会话 2 个、在跑的回合 1 个」（取消登记的不列子会话，它们已数进会话数；没有就不加），请求失败写「列不出会一起停掉的：<原因>」。
 
+### 带会话语境的图片描述不再经落盘别名跨会话命中
+
+- @aalis/plugin-media：开着 `contextHistory` 时，按 data URI 或网址到达的图，在 A 会话落盘后登记的「来源 → 落盘地址」别名会让 B 会话的同一张图在落盘之前就查到 A 会话那条带 A 会话语境的描述，不再识别；现在带语境的描述只记在、只从识别时那个会话附件目录下的存储地址上取，别名指到别的会话目录的、不是会话附件的存储地址不记、不查。这类图在别的会话落过盘之后回到本会话时再识别一次。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：
