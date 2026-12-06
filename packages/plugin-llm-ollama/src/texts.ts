@@ -38,7 +38,8 @@ const SOURCE = {
   maxTokensDescription:
     '单次回复最大生成 token 数（num_predict），须为正整数，否则实例转为出错。与系统提示、工具、历史共用上下文窗口，占得越多，留给它们的越少',
   contextLengthLabel: '上下文长度',
-  contextLengthDescription: '模型上下文窗口大小（num_ctx）',
+  contextLengthDescription:
+    '模型上下文窗口大小（num_ctx），每次请求交给 Ollama。越大，模型载入时占的内存越多；内存放不下、载入报错时把它调小，回复上限随之调小',
   keepAliveLabel: '模型保活时间',
   keepAliveDescription: '模型在显存中保留的时间，如 5m、1h、0（立即卸载）',
   thinkingLevelsLabel: '思考档位',

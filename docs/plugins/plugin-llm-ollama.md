@@ -44,8 +44,8 @@ export default definePlugin({
 | `providerCapabilities` | string | `''` | 适配器默认能力：探测不到模型能力时用的能力（另加 chat），逗号分隔。通常留空，填了可能给模型标上它没有的能力。例：chat,tool_calling,streaming |
 | `timeout` | number | `120` | 停顿超时（秒）：多久收不到新的生成内容算超时，持续输出（含思考）不算；不流式的请求要在这段时间内收到完整回复。模型大、上下文长或工具参数很长时宜调大。0 为不限。 |
 | `temperature` | number | `0.7` | 温度：0-2，越高越随机 |
-| `maxTokens` | number | `2048` | 最大 Token：单次回复最大生成 token 数（num_predict），须为正整数，否则实例转为出错。与系统提示、工具、历史共用上下文窗口，占得越多，留给它们的越少 |
-| `contextLength` | number | `8192` | 上下文长度：模型上下文窗口大小（num_ctx） |
+| `maxTokens` | number | `8192` | 最大 Token：单次回复最大生成 token 数（num_predict），须为正整数，否则实例转为出错。与系统提示、工具、历史共用上下文窗口，占得越多，留给它们的越少 |
+| `contextLength` | number | `32768` | 上下文长度：模型上下文窗口大小（num_ctx），每次请求交给 Ollama。越大，模型载入时占的内存越多；内存放不下、载入报错时把它调小，回复上限随之调小 |
 | `keepAlive` | string | `'5m'` | 模型保活时间：模型在显存中保留的时间，如 5m、1h、0（立即卸载） |
 | `thinkingLevels` | string | `'off, on'` | 思考档位：逗号分隔，由浅到深，写的是发给 Ollama 的 think 的值：off、on 是关与开，其余值原样发（如 gpt-oss 的 low、medium、high）。只用于能力里有 thinking 的模型。会话设置的「深度思考」从这里选。空着表示不能调档，请求不带 think。 |
 | `thinkingDefault` | string | `'on'` | 默认档位：会话设置的「深度思考」没设、或设的那一档不在思考档位里时用这一档；须是思考档位里的一个，否则实例转为出错。思考档位空着时不用。 |

@@ -6,7 +6,7 @@ import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 
 // ════════════════════════════════════════════════════════════
-// 没配回复上限与上下文长度时：回复上限 2048、上下文 8192。本地模型的窗口小，回复上限占得多，留给系统提示、工具与历史的就少。
+// 没配回复上限与上下文长度时：回复上限 8192、上下文 32768，自带的后台抽取（关系图一次读约一万多、写两千多 token）照缺省装得下。
 // 模型条目报的与发给 /api/chat 的 num_predict、num_ctx 是同一对数。fetch 用替身，不连本机的 Ollama。
 // ════════════════════════════════════════════════════════════
 
@@ -18,7 +18,7 @@ afterEach(async () => {
 });
 
 describe('plugin-llm-ollama: 回复上限与上下文的缺省', () => {
-  it('回复上限 2048、上下文 8192：模型条目与请求的 options 一致', async () => {
+  it('回复上限 8192、上下文 32768：模型条目与请求的 options 一致', async () => {
     const sent: Array<{ options: Record<string, unknown> }> = [];
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const { pathname } = new URL(String(input));
@@ -36,10 +36,10 @@ describe('plugin-llm-ollama: 回复上限与上下文的缺省', () => {
     if (!model) throw new Error('未注册出 llm model entry');
 
     expect({ maxOutputTokens: model.maxOutputTokens, contextLength: model.contextLength }).toEqual({
-      maxOutputTokens: 2048,
-      contextLength: 8192,
+      maxOutputTokens: 8192,
+      contextLength: 32768,
     });
     await model.chat({ messages: [{ role: 'user', content: '在吗' }] });
-    expect(sent[0]?.options).toMatchObject({ num_predict: 2048, num_ctx: 8192 });
+    expect(sent[0]?.options).toMatchObject({ num_predict: 8192, num_ctx: 32768 });
   });
 });

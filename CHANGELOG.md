@@ -1400,9 +1400,9 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/plugin-office：`doc_save`、`excel_save`、`ppt_save`、`pdf_save` 加可选参数 `filename`：给了存到它（写法同新建文档时的文件名，同样按写交触及的判定），不给存到新建文档时给的位置。原先只能存到新建时给的位置：那里没批时文档虽然留着，换不了位置，只能重建。
 
-### Ollama 回复上限的缺省降到 2048
+### Ollama 的上下文长度与回复上限缺省调大
 
-- @aalis/plugin-llm-ollama：配置 `maxTokens`（单次回复最大生成 token 数，num_predict）的缺省由 4096 改为 2048，`contextLength` 的缺省仍是 8192。回复与系统提示、工具、历史共用上下文窗口，原先缺省的回复上限占去一半窗口，留给其余部分的约 3584 token。配置里写了 `maxTokens` 的不受影响。
+- @aalis/plugin-llm-ollama：配置 `contextLength`（上下文窗口，num_ctx）的缺省由 8192 改为 32768，`maxTokens`（单次回复最大生成 token 数，num_predict）由 4096 改为 8192。原先的缺省装不下自带的后台抽取：关系图一次读约一万多、写两千多 token，回复又与系统提示、工具、历史共用窗口。窗口越大，模型载入时占的内存越多：内存小的机器载入大模型放不下时 Ollama 报错，把这两项调小。配置里写了这两项的不受影响。
 
 ### 「Agent 服务不可用」指向 /doctor
 

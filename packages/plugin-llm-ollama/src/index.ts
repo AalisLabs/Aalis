@@ -144,8 +144,8 @@ const configSchema = defineConfig({
   maxTokens: {
     type: 'number',
     label: t('maxTokensLabel'),
-    // 回复与系统提示、工具、历史共用上下文窗口：缺省的 8192 里回复占四分之一
-    default: 2048,
+    // 回复与系统提示、工具、历史共用上下文窗口：缺省的 32768 里回复占四分之一，自带的后台抽取写得下也读得下
+    default: 8192,
     min: 1,
     integer: true,
     onInvalid: 'error',
@@ -154,7 +154,7 @@ const configSchema = defineConfig({
   contextLength: {
     type: 'number',
     label: t('contextLengthLabel'),
-    default: 8192,
+    default: 32768,
     description: t('contextLengthDescription'),
   },
   keepAlive: {

@@ -37,7 +37,8 @@ export default defineLocale<Source>()({
   maxTokensDescription:
     'Maximum tokens generated per reply (num_predict); must be a positive integer, otherwise the instance goes into error. It shares the context window with the system prompt, tools and history: the more it takes, the less is left for them',
   contextLengthLabel: 'Context length',
-  contextLengthDescription: "Size of the model's context window (num_ctx)",
+  contextLengthDescription:
+    "Size of the model's context window (num_ctx), sent to Ollama with every request. The larger it is, the more memory the model takes when loaded; if it does not fit and loading fails, lower it and lower the reply limit with it",
   keepAliveLabel: 'Model keep-alive',
   keepAliveDescription: 'How long the model stays in GPU memory, such as 5m, 1h, or 0 (unload immediately)',
   thinkingLevelsLabel: 'Thinking levels',
