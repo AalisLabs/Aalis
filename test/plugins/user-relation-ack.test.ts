@@ -238,7 +238,7 @@ describe('/relation 整理与体检：立即反馈与结果按会话的语言', 
         [
           'Relation graph consolidated:',
           '- Alias candidate pairs: 1 (auto-link=off, is-alias-of edges created: 2)',
-          '- EventEntityEdge deduplication, groups rewritten: 3',
+          "- Edges tidied: 3 groups (one person's roles on one event or entity, one event's relations to one entity)",
           '- Entity hierarchy candidate pairs: 4, new entity-entity[part-of] edges: 5',
           '- Lateral parent candidate clusters: 6, new parent entities: 7, new lateral part-of edges: 8',
           '- Duplicate event candidate pairs: 12, events merged: 13',
@@ -249,7 +249,7 @@ describe('/relation 整理与体检：立即反馈与结果按会话的语言', 
         ].join('\n'),
         [
           'Relation graph checkup done:',
-          '[1/2] Consolidate: people 40→30, events 41→31, entities 42→32, edges 43→33; aliases 1 candidate/2 edges, event edges rewritten 3, hierarchy 4 candidates/5 edges, lateral parents 6 clusters/7 created/8 edges, duplicate events 12 candidates/13 merged, model passed 9, rejected 10, summaries rewritten 11',
+          '[1/2] Consolidate: people 40→30, events 41→31, entities 42→32, edges 43→33; aliases 1 candidate/2 edges, edges tidied 3, hierarchy 4 candidates/5 edges, lateral parents 6 clusters/7 created/8 edges, duplicate events 12 candidates/13 merged, model passed 9, rejected 10, summaries rewritten 11',
           '[2/2] Compress: people 30→20, events 31→21, entities 32→22, edges 33→23',
         ].join('\n'),
       ],
@@ -266,7 +266,7 @@ describe('/relation 整理与体检：立即反馈与结果按会话的语言', 
         [
           '关系图整理完成：',
           '- 别名候选：1 对（auto-link=off，已建 2 条 is-alias-of 边）',
-          '- EventEntityEdge 去重：3 组重整',
+          '- 边整理：3 组（同一人对同一事件或实体的角色、同一事件对同一实体的关系）',
           '- 实体层级候选：4 对，新增 5 条 entity-entity[part-of] 边',
           '- 侧向父候选：6 簇，新建父实体 7 个，新增 8 条侧向 part-of 边',
           '- 重复事件候选：12 对，合并 13 个事件',
@@ -277,7 +277,7 @@ describe('/relation 整理与体检：立即反馈与结果按会话的语言', 
         ].join('\n'),
         [
           '关系图体检完成：',
-          '[1/2] 整理：人物 40→30，事件 41→31，实体 42→32，边 43→33；别名 1 候选/2 边，事件边重整 3，层级 4 候选/5 边，侧向父 6 簇/新建 7/边 8，重复事件 12 候选/合并 13，模型通过 9 否决 10 摘要重写 11',
+          '[1/2] 整理：人物 40→30，事件 41→31，实体 42→32，边 43→33；别名 1 候选/2 边，边整理 3，层级 4 候选/5 边，侧向父 6 簇/新建 7/边 8，重复事件 12 候选/合并 13，模型通过 9 否决 10 摘要重写 11',
           '[2/2] 压缩：人物 30→20，事件 31→21，实体 32→22，边 33→23',
         ].join('\n'),
       ],
@@ -290,7 +290,7 @@ describe('/relation 整理与体检：立即反馈与结果按会话的语言', 
       'Running a checkup on the relation graph: consolidating, then compressing (autoLink=off, model=off), please wait…',
       [
         'Relation graph checkup done:',
-        '[1/2] Consolidate: people 40→30, events 41→31, entities 42→32, edges 43→33; aliases 1 candidate/2 edges, event edges rewritten 3, hierarchy 4 candidates/5 edges, lateral parents 6 clusters/7 created/8 edges, duplicate events 12 candidates/13 merged',
+        '[1/2] Consolidate: people 40→30, events 41→31, entities 42→32, edges 43→33; aliases 1 candidate/2 edges, edges tidied 3, hierarchy 4 candidates/5 edges, lateral parents 6 clusters/7 created/8 edges, duplicate events 12 candidates/13 merged',
         '[2/2] Compress: orphans only (no eviction limits set) — people 30→20, events 31→21, entities 32→22, edges 33→23',
       ],
     ],
@@ -299,7 +299,7 @@ describe('/relation 整理与体检：立即反馈与结果按会话的语言', 
       '正在体检关系图：先整理再压缩（autoLink=off，模型=off），请稍候…',
       [
         '关系图体检完成：',
-        '[1/2] 整理：人物 40→30，事件 41→31，实体 42→32，边 43→33；别名 1 候选/2 边，事件边重整 3，层级 4 候选/5 边，侧向父 6 簇/新建 7/边 8，重复事件 12 候选/合并 13',
+        '[1/2] 整理：人物 40→30，事件 41→31，实体 42→32，边 43→33；别名 1 候选/2 边，边整理 3，层级 4 候选/5 边，侧向父 6 簇/新建 7/边 8，重复事件 12 候选/合并 13',
         '[2/2] 压缩：仅清孤儿（未配置淘汰阈值）—人物 30→20，事件 31→21，实体 32→22，边 33→23',
       ],
     ],
@@ -350,9 +350,9 @@ describe('/relation consolidation-status 按会话的语言', () => {
     return replies;
   }
 
-  const COUNTED = '别名候选 1，建别名边 2，事件边整理 3，实体层级候选 4，层级边 5，侧向父候选 6，新建父 7，侧向边 8';
+  const COUNTED = '别名候选 1，建别名边 2，边整理 3，实体层级候选 4，层级边 5，侧向父候选 6，新建父 7，侧向边 8';
   const COUNTED_EN =
-    'Alias candidates 1, alias edges created 2, event edges tidied 3, entity hierarchy candidates 4, hierarchy edges 5, lateral parent candidates 6, parents created 7, lateral edges 8';
+    'Alias candidates 1, alias edges created 2, edges tidied 3, entity hierarchy candidates 4, hierarchy edges 5, lateral parent candidates 6, parents created 7, lateral edges 8';
 
   it('en：时间按读者的语言，条件片段各成一句', async () => {
     const at = `${new Intl.DateTimeFormat('en', { dateStyle: 'short' }).format(AT)} ${new Intl.DateTimeFormat('en', { timeStyle: 'medium' }).format(AT)}`;

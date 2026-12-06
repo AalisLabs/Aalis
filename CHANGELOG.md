@@ -1671,6 +1671,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-user-relation：合并事件、实体（提取时的 `is-alias-of`、整理里的别名与重复事件合并、`user_relation_merge_nodes` 工具）把边改指到留下的节点之后，同一人的角色边按这份判定折叠。原先只把角色相同的并成一条，同一人在合并后的事件上可以同时挂着 initiator 与 participant，人与实体同样可以挂着几个角色；整理里的事件合并排在角色边整理之后，同一次整理收不掉。
 - @aalis/plugin-user-relation：建边时升到更强的角色、要写入的证据已经记过的，原先那条边从库里丢了（返回的边照旧），现在改了角色留在库里、id 不变；库里已有不守规则的几条时，写入别的角色会顺带按判定并好，原先并进去的证据没写回库里。同一人对同一实体升到更强的角色、证据已经记过时不再强化权重，与人与事件一样。
 - @aalis/plugin-user-relation：`/relation consolidate` 的回执多一行「重复事件候选：N 对，合并 M 个事件」，`/relation maintain` 的整理一行多「重复事件 N 候选/合并 M」，原先两处都不写；`/relation consolidation-status` 在重复事件只有合并、没有候选时（会话事件并进同名的全局事件只计合并）也写出这一句，原先只在有候选时写。
+- @aalis/plugin-user-relation：整理回执里计角色边与事件-实体边整理组数的那一行，由「EventEntityEdge 去重：N 组重整」改为「边整理：N 组（同一人对同一事件或实体的角色、同一事件对同一实体的关系）」，体检与状态里的「事件边重整」「事件边整理」改为「边整理」：原先的叫法只说了其中一类。提取提示里「同一 person-entity / person-event 同对只保留最强一条」改为与前文的角色规则一致（人与事件里可以并存的角色各自保留）。
 
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 

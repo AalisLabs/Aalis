@@ -1042,7 +1042,7 @@ export class RelationExtractor {
             });
             if (this.cfg.debug) {
               this.caps.logger.use.debug(
-                `[user-relation] 淘汰前 consolidate 完成: 事件边整理=${cr.eventEdgesNormalized} 层级候选=${cr.entityHierarchyCandidates} 层级边=${cr.entityHierarchyEdgesCreated}`,
+                `[user-relation] 淘汰前 consolidate 完成: 边整理=${cr.eventEdgesNormalized} 层级候选=${cr.entityHierarchyCandidates} 层级边=${cr.entityHierarchyEdgesCreated}`,
               );
             }
           } catch (err) {
@@ -1404,7 +1404,7 @@ function buildExtractionPrompt(
       '  · `enthusiast` —— 需要**深度行为性证据**（规律参与 / 制作内容 / 购买 / 直播 / 多人共同指向同一实体揭示社会连接）；单句「我喜欢 X」**不够**，改用 participant + sentiment=positive。',
       '  · `critic` —— 需要**主动行为性批评**（写了评测 / 公开对抗 / 反复表达负面立场）；单次「我不喜欢 / 我讨厌」**不够**，改用 mentioned + sentiment=negative。',
       '  · 若不确定是行为性还是纯声明，**省略该边**，交给 plugin-user-profile。',
-      '- ⭐ **角色 / 关系升级（重要：让弱关系跟随新证据成长）**：邻居子图（== 候选人已有 1 跳邻居子图 ==）里的 `role=` / 关系类型代表**当前已有的快照**。如果本轮窗口里观察到**更强的信号**，请直接输出**更强的角色/关系**——后端会按 rank 比较自动用强 role 替换旧 role（同一 person-entity / person-event 同对只保留最强一条）：',
+      '- ⭐ **角色 / 关系升级（重要：让弱关系跟随新证据成长）**：邻居子图（== 候选人已有 1 跳邻居子图 ==）里的 `role=` / 关系类型代表**当前已有的快照**。如果本轮窗口里观察到**更强的信号**，请直接输出**更强的角色/关系**——后端会用强 role 替换旧 role（person-entity 同对只留最强一条；person-event 按上面「角色单选最强」那条：participant 并入 initiator、witness 并入别的角色，target、reporter 与它们各自保留）：',
       '  · 人-实体升级路径（按强度排序）：`mentioned → visitor → participant → critic → owner → creator → enthusiast`。例：',
       '    - 邻居里有 `entity[e1] 绝航 (work) role=mentioned w=0.1`，本轮 A 又说「我玩绝航玩了两年，还做了个 mod」 → **直接输出** `personEntityEdges: [{ A→e1 role=enthusiast sentiment=positive existingEntityId=e1 }]`（用 existingEntityId 复用同一实体），后端会把 mentioned 升级为 enthusiast。',
       '    - 邻居里有 `role=visitor`，本轮 A 说「我又去了那家店，买了三件」 → 输出 `role=owner` 或 `participant`。',

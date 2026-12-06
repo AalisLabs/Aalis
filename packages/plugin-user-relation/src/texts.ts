@@ -261,7 +261,7 @@ const SOURCE = {
   consolidated: '关系图整理完成：',
   consolidatedAliases:
     '- 别名候选：{candidates, number} 对（auto-link={autoLink}，已建 {edges, number} 条 is-alias-of 边）',
-  consolidatedEventEdges: '- EventEntityEdge 去重：{groups, number} 组重整',
+  consolidatedEventEdges: '- 边整理：{groups, number} 组（同一人对同一事件或实体的角色、同一事件对同一实体的关系）',
   consolidatedHierarchy: '- 实体层级候选：{candidates, number} 对，新增 {edges, number} 条 entity-entity[part-of] 边',
   consolidatedLateral:
     '- 侧向父候选：{clusters, number} 簇，新建父实体 {parents, number} 个，新增 {edges, number} 条侧向 part-of 边',
@@ -297,7 +297,7 @@ const SOURCE = {
   ackMaintain: '正在体检关系图：先整理再压缩（autoLink={autoLink}，模型={llm}），请稍候…',
   maintained: '关系图体检完成：',
   maintainConsolidated:
-    '[1/2] 整理：人物 {persons0, number}→{persons1, number}，事件 {events0, number}→{events1, number}，实体 {entities0, number}→{entities1, number}，边 {edges0, number}→{edges1, number}；别名 {aliasCandidates, number} 候选/{aliasEdges, number} 边，事件边重整 {eventEdges, number}，层级 {hierarchyCandidates, number} 候选/{hierarchyEdges, number} 边，侧向父 {lateralCandidates, number} 簇/新建 {lateralParents, number}/边 {lateralEdges, number}，重复事件 {duplicateCandidates, number} 候选/合并 {duplicatesMerged, number}',
+    '[1/2] 整理：人物 {persons0, number}→{persons1, number}，事件 {events0, number}→{events1, number}，实体 {entities0, number}→{entities1, number}，边 {edges0, number}→{edges1, number}；别名 {aliasCandidates, number} 候选/{aliasEdges, number} 边，边整理 {eventEdges, number}，层级 {hierarchyCandidates, number} 候选/{hierarchyEdges, number} 边，侧向父 {lateralCandidates, number} 簇/新建 {lateralParents, number}/边 {lateralEdges, number}，重复事件 {duplicateCandidates, number} 候选/合并 {duplicatesMerged, number}',
   maintainCompressed:
     '[2/2] 压缩：人物 {persons1, number}→{persons2, number}，事件 {events1, number}→{events2, number}，实体 {entities1, number}→{entities2, number}，边 {edges1, number}→{edges2, number}',
   maintainOrphansOnly:
@@ -310,7 +310,7 @@ const SOURCE = {
   triggerApi: 'API 调用',
   // 整理的计数（consolidation-status 的摘要；LLM 一句与体检的整理一行共用）；条件片段各成一句，以「，」相连
   consolidateCounts:
-    '别名候选 {aliasCandidates, number}，建别名边 {aliasEdges, number}，事件边整理 {eventEdges, number}，实体层级候选 {hierarchyCandidates, number}，层级边 {hierarchyEdges, number}，侧向父候选 {lateralCandidates, number}，新建父 {lateralParents, number}，侧向边 {lateralEdges, number}',
+    '别名候选 {aliasCandidates, number}，建别名边 {aliasEdges, number}，边整理 {eventEdges, number}，实体层级候选 {hierarchyCandidates, number}，层级边 {hierarchyEdges, number}，侧向父候选 {lateralCandidates, number}，新建父 {lateralParents, number}，侧向边 {lateralEdges, number}',
   consolidateDuplicates: '重复事件候选 {candidates, number}（合并 {merged, number}）',
   consolidateLlm: '模型通过 {verified, number} 否决 {rejected, number} 摘要重写 {rewritten, number}',
   consolidateLlmCached:
