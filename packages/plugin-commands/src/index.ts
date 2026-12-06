@@ -8,7 +8,7 @@ import { type HookContextMap, hooks } from '@aalis/api-hooks';
 import { hostRestart } from '@aalis/api-host-restart';
 import { hostShutdown } from '@aalis/api-host-shutdown';
 import { i18n } from '@aalis/api-i18n';
-import { type ClearTypeContribution, memory } from '@aalis/api-memory';
+import { type ClearTypeContribution, copyMemory, memory } from '@aalis/api-memory';
 import { tools } from '@aalis/api-tools';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, pluginsService, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
@@ -441,4 +441,45 @@ function registerCommands({
     .command('clear.all', t('clearAllDescription'), { policy: { level: 'owner', confirm: true } })
     .option('type', '-t <type:string[]>', clearTypeOption)
     .action(async argv => runClearFromOptions(argv, 'all'));
+
+  // ===== /memory copy —— 把一个记忆服务的全部内容拷到另一个 =====
+  // 源与目标按 memory.list() 的标识取，各自钉在那一条登记上：拷贝途中选中的换了也不跟过去
+
+  async function copyBetween(from: unknown, to: unknown): Promise<TextRef> {
+    const providers = memory.list();
+    if (providers.length === 0) return t('memoryCopyNoProviders');
+    const ids = providers.map(each => each.id).join(', ');
+    if (from === undefined || to === undefined || from === to) {
+      return t('memoryCopyPick', { prefix: registry.prefix, providers: ids });
+    }
+    const [source, target] = [from, to].map(id => providers.find(each => each.id === id));
+    if (!source) return t('memoryCopyUnknown', { id: String(from), providers: ids });
+    if (!target) return t('memoryCopyUnknown', { id: String(to), providers: ids });
+    try {
+      const result = await copyMemory(source.use, target.use, { logger: logger.use });
+      if (!result.copied) return t('memoryCopyTargetNotEmpty', { target: target.id, ...result.target });
+      const { source: counts, unreadable, mismatch } = result;
+      return textLines([
+        t('memoryCopyCounts', { source: source.id, target: target.id, ...counts }),
+        ...(unreadable > 0 ? [t('memoryCopyUnreadable', { count: unreadable })] : []),
+        !mismatch
+          ? t('memoryCopyMatched')
+          : 'session' in mismatch
+            ? t('memoryCopyMismatchSession', { id: mismatch.session })
+            : t('memoryCopyMismatchNamespace', { id: mismatch.namespace }),
+      ]);
+    } catch (err) {
+      return t('memoryCopyFailed', { error: textOf(err) });
+    }
+  }
+
+  commands.use.command('memory', t('memoryDescription'));
+  commands.use
+    // 读遍一个记忆服务、写进另一个：只有 owner，要确认（同 /clear all）
+    .command('memory.copy [from:string] [to:string]', t('memoryCopyDescription'), {
+      policy: { level: 'owner', confirm: true },
+    })
+    .argument('from', t('memoryCopyFrom'))
+    .argument('to', t('memoryCopyTo'))
+    .action(async (_argv, from, to) => copyBetween(from, to));
 }

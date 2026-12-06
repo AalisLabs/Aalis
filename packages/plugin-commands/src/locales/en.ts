@@ -67,4 +67,25 @@ export default defineLocale<Source>()({
   historyClearedSession: "Cleared this session's message history",
   clearFailed: 'Failed to clear: {error}',
   memoryGone: 'The memory service went offline during clearing',
+  memoryDescription: 'Memory service maintenance',
+  memoryCopyDescription:
+    'Copy all of one memory service into another; the target must be empty, and afterwards both sides are compared: messages of each session, their archived state, and metadata',
+  memoryCopyFrom: 'The memory service to copy from',
+  memoryCopyTo: 'The memory service to copy into; it must be empty',
+  memoryCopyPick:
+    'Give two different memory services, the source and the target: {prefix}memory copy <source> <target>. Available: {providers}',
+  memoryCopyUnknown: 'There is no memory service {id}. Available: {providers}',
+  memoryCopyNoProviders: 'No memory service is running, so there is nothing to copy.',
+  memoryCopyTargetNotEmpty:
+    'The target {target} is not empty: it has {sessions, number} sessions and {namespaces, number} metadata namespaces. Nothing was copied.',
+  memoryCopyCounts:
+    'Copied {source} to {target}. The source has {sessions, number} sessions, {messages, number} messages ({archived, number} of them archived), and {metadata, number} metadata entries in {namespaces, number} namespaces.',
+  memoryCopyUnreadable:
+    '{count, number} of the metadata entries could not be read (corrupt data or not an object) and were not copied.',
+  memoryCopyMatched: 'Comparison: both sides are the same.',
+  memoryCopyMismatchSession:
+    'Comparison: the two sides differ; the first difference is in session {id}. This also happens when the source is written to during the copy.',
+  memoryCopyMismatchNamespace:
+    'Comparison: the two sides differ; the first difference is in metadata namespace {id}. This also happens when the source is written to during the copy.',
+  memoryCopyFailed: 'The copy failed: {error}. Whatever was already written to the target stays there.',
 });

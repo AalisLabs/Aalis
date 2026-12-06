@@ -101,6 +101,30 @@ export default definePlugin({
 
 `readSince(memory, sessionId, { since, lead, keep })`：会话里从 `since` 这一刻起 `keep` 认的全部消息（`window`，时间戳不早于 `since`），连同 `since` 之前最近 `lead` 条 `keep` 认的（`lead`），都按时间升序。经 `readRecent` 读（含归档），头一次读 `2 × (lead + 1)` 条；读回的最早一条还不早于 `since`、或 `lead` 不够，又没读完时，读的条数加倍再读。按时间往后读的提取窗口经它读。
 
+## 拷贝
+
+```ts
+function copyMemory(
+  source: MemoryService,
+  target: MemoryService,
+  options: { logger: Pick<Logger, 'info'>; pageSize?: number },
+): Promise<CopyMemoryResult>;
+
+interface MemoryCounts { sessions: number; messages: number; archived: number; namespaces: number; metadata: number }
+type CopyMemoryResult =
+  | { copied: false; target: { sessions: number; namespaces: number } }
+  | { copied: true; source: MemoryCounts; unreadable: number; mismatch?: { session: string } | { namespace: string } };
+```
+
+`copyMemory` 把 `source` 的全部内容（各会话的完整历史连同归档与否、各命名空间的元数据连同写入时间）拷到 `target`，只用 `MemoryService` 的方法，四家之间任意两家都用它。第一方的使用方是 plugin-commands 的 `/memory copy`。
+
+1. `target` 要是空的（`listSessions` 与 `listMetadataNamespaces` 都为空）。不空就不拷，交回 `target` 里的会话数与命名空间数。
+2. 数源：会话、消息、其中归档的、命名空间、元数据条数（读不出的也算）。
+3. 拷：会话按完整历史的次序一页页读（`readEntries`）、一页页写（`appendEntries`），一页 `pageSize` 条（缺省 1000）；命名空间整个读出（`listMetadata`），一次 `commitMetadata` 写进，带原来的 `updatedAt`。读不出的元数据条目拷不了，计入 `unreadable`。
+4. 比对：两边各读一遍，会话与命名空间按 id 排序逐个比：消息逐字段与归档与否，元数据的 `data` 与 `updatedAt`；值为 `undefined` 的字段与没有一样，`null` 与没有不一样。源这一边按存的规则（`storedMessage`、`storedValue`）规整后再比：源里以前写下的、不合规则的值（如 files 旧行里规则之外的字段）拷过去照规则存，不算不一样。不一样时 `mismatch` 点名第一处不一样的会话或命名空间。拷贝途中源有新写入的，比对报不一样；不加锁。
+
+途中每 10 秒经 `logger` 记一条进度（「拷贝记忆：数源 / 拷消息 / 拷元数据 / 比对，第几个……」）。中途出错（读写失败、提供者下线）时抛出，`target` 里已写进的留着。
+
 ## 跨会话取料的范围
 
 取别的会话的东西（跨会话历史的被动注入与 `recent_messages`、向量记忆的被动召回与 `memory_recall` 的命中、关系图的注入、工具与查看指令、读会话历史的工具、按消息 id 取消息）只有一条规则，在会话管理（[api-session-manager](./api-session-manager.md#取别的会话的东西) 的 `canTake`，消费方经 `takeFrom` 调）：给出在不在取用范围内、被动的取法能不能取与东西的主人，范围与被动取用含私聊是 [plugin-session-manager](../plugins/plugin-session-manager.md#配置) 的按会话字段，只有 owner 能改。三种被动注入只取被动的取法能取的（在范围内，私聊窗口里的另看被动取用含私聊；关系图的注入按每个事件、实体与关系的证据记的来源会话判，见 [plugin-user-relation](../plugins/user-relation.md)）；`recent_messages`、`memory_recall` 与关系图的工具、查看指令逐条留对这一轮的人在范围内的，范围外的只给够工具普通门槛的人（关系图的查看指令是 owner）；读会话历史与按消息 id 取消息的工具把判定交给权限守卫，按它定门槛。用不用某种取法各有按会话的开关：跨会话历史的被动注入是 [plugin-memory-history](../plugins/plugin-memory-history.md) 的 `injectEnabled`，向量记忆的跨会话召回是 [plugin-memory-vector](../plugins/plugin-memory-vector.md) 的 `crossSessionRecall`（关着只召回本会话树），关系图的注入是 [plugin-user-relation](../plugins/user-relation.md) 的 `agentInjection`，工具按工具分组。

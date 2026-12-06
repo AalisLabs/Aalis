@@ -1784,6 +1784,11 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-memory-sqlite：消息的 `metadata`、工具调用、分段与元数据的 `data` 里落单的代理项换成 U+FFFD，原先照存（正文这类直接存的字段原先就换成 U+FFFD）。
 - @aalis/plugin-memory-inmemory：消息存的是拷贝，调用方之后改原来的对象不再改到存下的。`content` 没给时存 `null`，可选字段为 `null` 时不存，嵌套的 `Date`、`NaN`、值为 `undefined` 的键与落单的代理项照上面的规则，原先都原样留着；元数据的 `data` 里落单的代理项同样换成 U+FFFD。
 
+### 把一个记忆服务的全部内容拷到另一个
+
+- @aalis/api-memory：新导出 `copyMemory(source, target, { logger, pageSize? })`，只用 `MemoryService` 的方法，四家之间任意两家都用它：目标要是空的（不空就不拷，交回目标里有多少），先数源的条数，按完整历史的次序一页页拷会话、带原来的写入时间拷元数据，拷完两边各读一遍比对（消息逐字段与归档与否，元数据的 data 与 updatedAt），不一样时点名第一处不一样的会话或命名空间；途中每 10 秒记一条进度。读不出的元数据条目拷不了，单独计数。新类型 `MemoryCounts`、`CopyMemoryResult`。
+- @aalis/plugin-commands：新指令 `/memory copy <源> <目标>`，门槛同 `/clear all`（只有 owner、要确认）。源与目标是记忆服务提供者的标识，没给、给错或两个相同时回执列出可选的；回执写源的条数与比对结果，目标不空时写目标里有多少。原先换记忆插件只能从空开始。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

@@ -532,5 +532,7 @@ export function compressionDue(usage: CompressionUsage, lines: CompressionLines)
 
 export const compression = defineService<CompressionService>('compression');
 
+export { type CopyMemoryResult, copyMemory, type MemoryCounts } from './copy.js';
+
 // ----- 服务描述符（调用型：业务层就是提供者的形状）-----
 export const memory = defineService<MemoryService>('memory');

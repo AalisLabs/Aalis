@@ -1,4 +1,4 @@
-// 本插件自己的原文字典：解析与执行的报错、派生的分组说明、当面问的版式与指令的确认问句、/help 的版式，内置指令的说明与回复（含 /clear 的结果行），配置项
+// 本插件自己的原文字典：解析与执行的报错、派生的分组说明、当面问的版式与指令的确认问句、/help 的版式，内置指令的说明与回复（含 /clear 的结果行、/memory copy 的回执），配置项
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -63,6 +63,22 @@ const SOURCE = {
   historyClearedSession: '当前会话消息历史已清空',
   clearFailed: '清空失败：{error}',
   memoryGone: '记忆服务在清理期间下线',
+  memoryDescription: '记忆服务的维护',
+  memoryCopyDescription: '把一个记忆服务的全部内容拷到另一个；目标要是空的，拷完两边比对各会话的消息、归档与否与元数据',
+  memoryCopyFrom: '拷出的记忆服务',
+  memoryCopyTo: '拷进的记忆服务，要是空的',
+  memoryCopyPick: '要给出源与目标两个不同的记忆服务：{prefix}memory copy <源> <目标>。可选的：{providers}',
+  memoryCopyUnknown: '没有记忆服务 {id}。可选的：{providers}',
+  memoryCopyNoProviders: '没有在运行的记忆服务，没有可拷的。',
+  memoryCopyTargetNotEmpty:
+    '目标 {target} 不是空的：有 {sessions, number} 个会话、{namespaces, number} 个元数据命名空间，没有拷。',
+  memoryCopyCounts:
+    '已把 {source} 拷到 {target}。源里有 {sessions, number} 个会话、{messages, number} 条消息（其中归档的 {archived, number} 条）、{namespaces, number} 个命名空间的 {metadata, number} 条元数据。',
+  memoryCopyUnreadable: '其中 {count, number} 条元数据读不出（数据损坏或不是对象），没有拷。',
+  memoryCopyMatched: '比对：两边一样。',
+  memoryCopyMismatchSession: '比对：两边不一样，第一处在会话 {id}。拷贝途中源有新写入时也会这样。',
+  memoryCopyMismatchNamespace: '比对：两边不一样，第一处在元数据命名空间 {id}。拷贝途中源有新写入时也会这样。',
+  memoryCopyFailed: '拷贝失败：{error}。目标里已写进的留着。',
 } as const;
 export type Source = typeof SOURCE;
 
