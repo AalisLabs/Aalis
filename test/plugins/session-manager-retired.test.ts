@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { type RoomAddress, sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { App, provide } from '../../packages/core/src/index.js';
+import { App, LogHub, provide } from '../../packages/core/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
@@ -37,9 +37,9 @@ afterEach(async () => {
 
 const onebotAdapter = adapterPlugin('onebot-a', { platform: 'onebot', sessionTypes: ONEBOT_TYPES });
 
-/** 会话管理与 onebot 的适配器，记忆后端是 mem */
-async function setup(mem = fakeMemory()) {
-  const app = new App({ logLevel: 'error' });
+/** 会话管理与 onebot 的适配器，记忆后端是 mem；给了 logHub 时告警及以上的日志交给它 */
+async function setup(mem = fakeMemory(), logHub?: LogHub) {
+  const app = new App(logHub ? { logLevel: 'warn', logHub } : { logLevel: 'error' });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, sessionManager });
@@ -282,5 +282,166 @@ describe('isRetired：删过、不会再回来的会话 id', () => {
     const back = await setup(fallback);
     expect(back.sm().isRetired(retiredHere), '旧后端里删的写回了旧后端').toBe(true);
     expect(back.sm().isRetired(retiredThere)).toBe(false);
+  });
+});
+
+// ════════════════════════════════════════════════════════════
+// 删过几次（generationOf）：所有会话都记，跟会话表存在同一个后端里（命名空间 sessions-deletions，键是会话 id，内容 { times }），
+// 会话管理重新激活、宿主重启之后照样；按固定 id 建档、删掉之后照常补建的会话也记，补建之后不变。落盘只写变了的；一批在途时同一个
+// id 又删了一次的，下一批写上新的次数。读回时次数不是正整数的不载入、告警；换后端时还没落盘的写回旧后端，不写进新后端
+// ════════════════════════════════════════════════════════════
+
+describe('generationOf：删过几次，跟会话表一起存', () => {
+  it('按固定 id 建档的会话删掉之后是 1，补建不变，会话管理重新激活之后照样是 1；再删一次是 2，宿主重启之后照样', async () => {
+    const mem = fakeMemory();
+    const { app, sm } = await setup(mem);
+    await sm().ensureSession('zz-local');
+    await sm().deleteSession('zz-local');
+    await sm().ensureSession('zz-local');
+    expect(sm().generationOf('zz-local')).toBe(1);
+
+    expect(await app.plugins.reload(sessionManagerPlugin.name)).toBe(true);
+    await pluginsSettled(app);
+    expect(sm().generationOf('zz-local'), '重新激活之后').toBe(1);
+    expect(sm().generationOf('zz-never'), '没删过的').toBe(0);
+    await sm().deleteSession('zz-local');
+    await app.stop();
+
+    expect(await mem.listMetadata('sessions-deletions')).toEqual([{ key: 'zz-local', data: { times: 2 } }]);
+    const back = await setup(mem);
+    expect(back.sm().generationOf('zz-local'), '宿主重启之后').toBe(2);
+  });
+
+  it('id 由会话管理给的会话（连同子会话）同样记，新会话的 id 照旧避开记着的', async () => {
+    const mem = fakeMemory();
+    const first = await setup(mem);
+    const web = await first.sm().createSession({}, { createdFrom: 'webui' });
+    const child = await first.sm().createChildSession(web.id);
+    await first.sm().deleteSession(web.id);
+    await first.app.stop();
+    const rows = await mem.listMetadata('sessions-deletions');
+    expect(Object.fromEntries(rows.map(row => [row.key, row.data]))).toEqual({
+      [web.id]: { times: 1 },
+      [child.id]: { times: 1 },
+    });
+    const { sm } = await setup(mem);
+    expect([sm().generationOf(web.id), sm().generationOf(child.id)]).toEqual([1, 1]);
+  });
+
+  it('落盘只写变了的；一批在途时同一个 id 又删了一次，下一批写上新的次数', async () => {
+    const mem = fakeMemory();
+    const commit = mem.commitMetadata;
+    /** 每一批写的删过的次数 */
+    const written: Array<Array<[string, unknown]>> = [];
+    let hold: { entered: () => void; gate: Promise<void> } | undefined;
+    mem.commitMetadata = async ops => {
+      const deletions = ops.filter(o => o.op === 'put' && o.namespace === 'sessions-deletions');
+      if (deletions.length > 0) written.push(deletions.map(o => [o.key, o.data]));
+      const held = hold;
+      hold = undefined;
+      if (held && deletions.length > 0) {
+        held.entered();
+        await held.gate;
+      }
+      return commit(ops);
+    };
+    const { app, sm } = await setup(mem);
+    await sm().ensureSession('zz-local');
+    let entered!: () => void;
+    const inFlight = new Promise<void>(resolve => (entered = resolve));
+    let release!: () => void;
+    hold = { entered, gate: new Promise<void>(resolve => (release = resolve)) };
+    await sm().deleteSession('zz-local');
+    await inFlight;
+    await sm().ensureSession('zz-local');
+    await sm().deleteSession('zz-local');
+    release();
+    await app.stop();
+
+    expect(written).toEqual([[['zz-local', { times: 1 }]], [['zz-local', { times: 2 }]]]);
+    expect(await mem.listMetadata('sessions-deletions')).toEqual([{ key: 'zz-local', data: { times: 2 } }]);
+  });
+
+  it('记下的次数不是正整数的不载入、记一条 warn，这些会话按没删过算', async () => {
+    const mem = fakeMemory();
+    const stored: Array<[string, unknown]> = [
+      ['zz-zero', 0],
+      ['zz-text', '2'],
+      ['zz-half', 1.5],
+      ['zz-good', 3],
+    ];
+    await mem.commitMetadata(
+      stored.map(([key, times]) => ({ op: 'put', namespace: 'sessions-deletions', key, data: { times } })),
+    );
+    const hub = new LogHub();
+    const warns: string[] = [];
+    const off = hub.onEntry(entry => void (entry.level === 'warn' && warns.push(entry.message)));
+    const { sm } = await setup(mem, hub);
+    await expect.poll(() => sm().generationOf('zz-good')).toBe(3);
+    off();
+    expect(['zz-zero', 'zz-text', 'zz-half'].map(id => sm().generationOf(id))).toEqual([0, 0, 0]);
+    const wrong = warns.filter(message => message.startsWith('删过的次数不是正整数'));
+    expect(wrong).toHaveLength(1);
+    for (const id of ['zz-zero', 'zz-text', 'zz-half']) expect(wrong[0]).toContain(id);
+    expect(wrong[0]).not.toContain('zz-good');
+  });
+
+  it('换后端：还没落盘的次数写回旧后端，不写进新后端；之后照新后端里记下的', async () => {
+    const preferred = fakeMemory();
+    await preferred.commitMetadata([
+      { op: 'put', namespace: 'sessions-deletions', key: 'zz-there', data: { times: 2 } },
+    ]);
+    const fallback = fakeMemory();
+    const app = new App({ logLevel: 'error' });
+    apps.push(app);
+    await registerHubs(app);
+    const host = app.bind({ provide, sessionManager });
+    host.provide.use(memory, fallback as never, { priority: -100 });
+    await app.plugin(sessionManagerPlugin, {});
+    const sm = () => host.sessionManager.use;
+    await sm().ensureSession('zz-here');
+    await sm().deleteSession('zz-here');
+
+    host.provide.use(memory, preferred as never, { priority: 10, entryId: 'memory-preferred' });
+    await pluginsSettled(app);
+    await expect.poll(() => sm().generationOf('zz-there')).toBe(2);
+    expect(sm().generationOf('zz-here')).toBe(0);
+    await sm().ensureSession('zz-other');
+    await app.stop();
+
+    expect(await preferred.listMetadata('sessions-deletions')).toEqual([{ key: 'zz-there', data: { times: 2 } }]);
+    expect(await fallback.listMetadata('sessions-deletions')).toEqual([{ key: 'zz-here', data: { times: 1 } }]);
+  });
+
+  it('换后端时旧后端写不进：没写成的次数也不写进新后端', async () => {
+    const preferred = fakeMemory();
+    const fallback = fakeMemory();
+    const commit = fallback.commitMetadata;
+    let broken = false;
+    fallback.commitMetadata = async ops => {
+      if (broken) throw new Error('<旧后端写不进>');
+      return commit(ops);
+    };
+    const app = new App({ logLevel: 'error' });
+    apps.push(app);
+    await registerHubs(app);
+    const host = app.bind({ provide, sessionManager });
+    host.provide.use(memory, fallback as never, { priority: -100 });
+    await app.plugin(sessionManagerPlugin, {});
+    const sm = () => host.sessionManager.use;
+    await sm().ensureSession('zz-here');
+    broken = true;
+    await sm().deleteSession('zz-here');
+
+    host.provide.use(memory, preferred as never, { priority: 10, entryId: 'memory-preferred' });
+    await pluginsSettled(app);
+    await sm().ensureSession('zz-other');
+    await app.stop();
+
+    expect(
+      (await preferred.listMetadata('sessions')).map(row => row.key),
+      '新后端写过一批',
+    ).toContain('zz-other');
+    expect(await preferred.listMetadata('sessions-deletions')).toEqual([]);
   });
 });

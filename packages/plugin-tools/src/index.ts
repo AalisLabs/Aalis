@@ -1,3 +1,4 @@
+import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
 import { ownHostConfig } from '@aalis/api-host-config';
@@ -70,6 +71,8 @@ export default definePlugin({
     provide,
     /** 后台任务的 tool:output、background:changed 与结束通知；会话删除 */
     events,
+    /** 会话名下的后台任务登记在这里，删会话时由会话管理叫停；不在时会话管理不删会话 */
+    contributions: optional(contributions),
     lifecycle,
     config,
     /**
@@ -116,6 +119,13 @@ export default definePlugin({
       limits: cfg.background,
       signal: lifecycle.use.signal,
       gateway: caps.gateway,
+    });
+    // 删会话：先经会话名下的事叫停在跑的、等它们落定，之后的删除事件里删掉登记
+    caps.contributions.use.contribute('session:holdings', {
+      id: 'background-tasks',
+      label: t('holdingsLabel'),
+      count: sessionIds => tasks.runningIn(sessionIds),
+      stop: sessionIds => tasks.stopSessions(sessionIds),
     });
     events.use.on('session:deleted', sessionId => tasks.deleteSession(sessionId));
     // 关闭时：经门面登记的工具在开始关时已随撤回中止，它们在跑的后台任务已落成 aborted（原因是工具撤回登记）；这里中止余下

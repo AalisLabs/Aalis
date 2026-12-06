@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { agent as agentService } from '../../packages/api-agent/src/index.js';
+import { contributions } from '../../packages/api-contributions/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
@@ -13,6 +14,7 @@ import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { command, hanging, withCommands } from '../fixtures/clearing.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { adapterPlugin, ONEBOT_TYPES } from '../fixtures/session-settings.js';
@@ -88,7 +90,7 @@ async function bootDirect({ logger, after }: { logger?: Logger; after?: After } 
   for (const name of [sessionManagerPlugin.name, agentPlugin.name]) {
     expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
   }
-  const host = app.bind({ agent: agentService, events, hooks, memory, sessionManager });
+  const host = app.bind({ agent: agentService, events, hooks, memory, sessionManager, contributions });
   const outcomes: string[][] = [];
   host.hooks.use.middleware('agent:turn:after', async (data, next) => {
     outcomes.push([data.inputs.map(input => input.message.content).join('+'), data.outcome]);
@@ -173,6 +175,43 @@ async function bootGateway({ after }: { after?: After } = {}) {
 
 /** 让排着的微任务与 I/O 回调执行完毕 */
 const settle = () => new Promise(resolve => setImmediate(resolve));
+
+describe('对话登记会话名下在跑的回合（session:holdings）', () => {
+  it('count 报给的会话里有一轮在跑的个数；stop 停下这些会话在跑的一轮、等它收尾，停止原因写「会话删除」', async () => {
+    const lines: string[] = [];
+    const capture: Logger = {
+      debug() {},
+      info: message => void lines.push(message),
+      warn() {},
+      error() {},
+      child: () => capture,
+    };
+    const { model, host, doomed, say, outcomes } = await bootDirect({ logger: capture });
+    const other = await host.sessionManager.use.createSession({ name: '别的' });
+    const found = host.contributions.use
+      .collect('session:holdings')
+      .find(handle => handle.key.startsWith(`${agentPlugin.name}/`));
+    if (!found) throw new Error('对话没有登记 session:holdings');
+    const holding = found.spec;
+    expect(toSource(holding.label)).toBe('在跑的回合');
+    expect(holding.count([doomed.id, other.id])).toBe(0);
+
+    const held = model.hold(1);
+    const first = say('<甲>');
+    await held.entered;
+    expect(holding.count([doomed.id])).toBe(1);
+    expect(holding.count([doomed.id, other.id])).toBe(1);
+    expect(holding.count([other.id])).toBe(0);
+
+    await holding.stop([doomed.id]);
+    expect(outcomes, 'stop 兑现时这一轮已收尾').toEqual([['<甲>', 'aborted']]);
+    expect(holding.count([doomed.id])).toBe(0);
+    await first;
+    expect(lines.filter(line => line.startsWith('回合结束 ')).map(line => /原因=(\S+)/.exec(line)?.[1])).toEqual([
+      '会话删除',
+    ]);
+  });
+});
 
 describe('删除会话时停掉它在跑的回合', () => {
   it('删除等这个会话的回合停下再清数据；被停的一轮不落库、不外发，别的会话的回合照常执行完毕', async () => {

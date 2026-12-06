@@ -1,5 +1,5 @@
 // 本插件自己的原文字典：显示名，取别的会话的配置项与会话附件的保留期配置项，清空连带删除子会话的结果行，取别的会话被拒的原因，
-// 删除会话的报错，会话附件的服务名、清理类型、清理的结果行与每个会话目录里的说明
+// 删除会话的报错（含没有贡献点服务时），会话附件的服务名、清理类型、清理的结果行与每个会话目录里的说明
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -16,6 +16,8 @@ const SOURCE = {
     '被动的取法（最近消息注入、向量被动召回、关系图注入）取不取范围内的私聊窗口（一对一私聊与 owner 建的会话）里的东西：开着时照取，关掉后这三条不取私聊窗口里的，群里的照取。有人要的取法（工具）不受这一项影响。填错时按关',
   childrenDeleted: '已删除 {count, number} 个子会话',
   deleteFailed: '删除会话时 {count, number} 处出错',
+  noHoldings: '没有贡献点服务，停不了会话名下在跑的事，这时不删会话',
+  holdingsUnstopped: '没有贡献点服务，会话名下在跑的事没能停下',
   attachmentsLabel: '会话附件',
   retentionDaysLabel: '附件保留天数',
   retentionDaysDescription: '会话收发与产生的附件收到超过这么多天就删掉，每小时清一次；0 为不按天数清',

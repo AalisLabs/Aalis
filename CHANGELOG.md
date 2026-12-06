@@ -1648,6 +1648,15 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - create-aalis：对话模型多一项 Claude（@aalis/plugin-llm-anthropic），与 DeepSeek、OpenAI、本机的 Ollama 并列；默认照旧，探到 Ollama 用它，否则 DeepSeek。选了 Claude 时配置里给它留空的 `apiKey`，结尾的「下一步」点名它。
 - create-aalis：只问装哪些插件，不再在选了要密钥的对话模型或 OpenAI Embedding 之后请你粘贴密钥。要密钥的插件照旧在 `data/aalis.config.yaml` 里留空的 `apiKey`，结尾的「下一步」点名装了的每一个，启动后在 WebUI 插件区填或改配置文件；原先粘贴过的写进配置、不点名。
 
+### 删会话先停完再删，确认框列出会一起停掉的
+
+- @aalis/api-session-manager（破坏性）：新增贡献点 `session:holdings`（`SessionHoldings { id, label, count(sessionIds), stop(sessionIds) }`，经 @aalis/api-contributions 的扩展点，为此新增依赖它）：会话名下在跑或排好要跑的一类事（在跑的一轮、后台任务、定时任务等）由手里有它的插件登记，删会话的确认按 `count` 列出，删除按 `stop` 停下。`deleteSession` 的约定改成摘下、删各级子会话之后调各份的 `stop`，全部落定才发 `session:deleted`、清数据；一份抛错只记成出错，删完之后交给调用方；有要删的会话而贡献点服务不在时抛错，什么都不动，`removeWorkspace` 同。`session:deleted` 发出时登记了的各方已停下这个会话名下的事，监听方在这里忘掉按会话记的状态。`generationOf` 改为这个会话开始删除的次数，所有会话都记，跟会话表存在同一个后端里，会话管理重新激活、宿主重启之后照样；按会话 id 记着往后要做的事的一方记下时连同它一起记，之后不相等即删过。`isRetired` 的说明去掉「记着往后要做的事的一方据它认出」。
+- @aalis/plugin-session-manager（破坏性）：删会话按上面的约定叫停会话名下的事。没有贡献点服务时，有要删的会话的删会话与取消登记工作区抛错「没有贡献点服务，停不了会话名下在跑的事，这时不删会话」，什么都不动；删除开始之后它才停用的，记成出错「没有贡献点服务，会话名下在跑的事没能停下」，删除照常做完。各会话删过的次数存进记忆后端元数据的新命名空间 `sessions-deletions`（键是会话 id，内容 `{ times }`，`times` 是正整数，不是的不载入、记一条 warn），跟会话表一起读、换后端、落盘；原先只记在内存里，会话管理重新激活之后从 0 起。
+- @aalis/plugin-agent：登记「在跑的回合」：删会话时经它停下这个会话在跑的一轮、放掉排着的（不归档）并等它收尾；`session:deleted` 时只丢掉这个会话的 token 日志节流状态。
+- @aalis/plugin-tools：新增可选依赖 `contributions`（与依赖 @aalis/api-contributions），登记「后台任务」：删会话时中止这个会话占着的可转后台调用（前台与后台，等审批的也算），后台的落成 `stopped`、不通知，等它们全部落定才往下，不设宽限；原先在 `session:deleted` 里中止、不等落定就删掉登记。`session:deleted` 时只删登记。`background_stop` 的 3 秒宽限不变。
+- @aalis/plugin-scheduler：新增可选依赖 `contributions`（与依赖 @aalis/api-contributions），登记「定时任务」：删会话时经它删掉指着这个会话的动态任务、给配置文件里指着它的任务发提示；不再听 `session:deleted`。动态任务新建与修改时另记目标会话此刻删过的次数，写进持久化文件的 `targetGeneration`（没有这一项的按 0）；激活、到点与立即执行时与会话管理此刻记的不相等即删掉。删除那一刻本插件不在、目标是按固定 id 建档又按同一 id 建回来的会话的，原先认不出、照常执行，现在删掉；建回来之后新建的照常。配置文件里的任务照旧按删过、不会再回来认。
+- @aalis/plugin-subagent：`subagent_delete` 的说明写明会一起停下子代理在跑的一轮与后台任务、撤掉指着它的定时任务。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

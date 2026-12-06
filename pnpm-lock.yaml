@@ -718,6 +718,9 @@ importers:
 
   packages/api-session-manager:
     dependencies:
+      '@aalis/api-contributions':
+        specifier: workspace:>=0.2.1 <1.0.0
+        version: link:../api-contributions
       '@aalis/api-events':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-events
@@ -3077,6 +3080,9 @@ importers:
       '@aalis/api-agent':
         specifier: workspace:>=0.13.1 <1.0.0
         version: link:../api-agent
+      '@aalis/api-contributions':
+        specifier: workspace:>=0.2.1 <1.0.0
+        version: link:../api-contributions
       '@aalis/api-cron-engine':
         specifier: workspace:>=0.9.0 <1.0.0
         version: link:../api-cron-engine
@@ -3775,6 +3781,9 @@ importers:
       '@aalis/api-authority':
         specifier: workspace:>=0.12.0 <1.0.0
         version: link:../api-authority
+      '@aalis/api-contributions':
+        specifier: workspace:>=0.2.1 <1.0.0
+        version: link:../api-contributions
       '@aalis/api-events':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-events

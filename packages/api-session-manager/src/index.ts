@@ -5,6 +5,7 @@
 // 下游应 `import { sessionManager } from '@aalis/api-session-manager'`
 // 写入 uses；不要依赖 impl 包，以免工作区依赖与编译循环。
 
+import type {} from '@aalis/api-contributions'; // declaration merging 锚点（下方 ContributionPointMap 增强）
 import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）
 import { defineService, type ServiceSelection } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
@@ -387,8 +388,10 @@ export interface SessionManagerService {
    */
   ensureSession(id: string, patch?: SessionUpdates): Promise<SessionInfo>;
   /**
-   * 删除会话，连同下面各级子会话：先从表里摘掉并发 `session:deleted`（监听方在这里停掉这个会话在跑的东西），再经 memory:clear
-   * 清它的消息历史与各插件按会话存的数据。删除前后的两代见 {@link generationOf}
+   * 删除会话，连同下面各级子会话：先从表里摘掉，停下在跑的一轮，删各级子会话，再调 `session:holdings` 登记的各份的 stop 停下这个
+   * 会话名下的事、全部落定才往下（没有上限），然后发 `session:deleted`，最后经 memory:clear 清它的消息历史与各插件按会话存的数据。
+   * 一份 stop 抛错只记成出错，不拦住别的与之后各步，删完之后交给调用方。有要删的会话而贡献点服务不在时抛错，什么都不动。删除前后的
+   * 两代见 {@link generationOf}
    */
   deleteSession(id: string): Promise<void>;
 
@@ -432,13 +435,15 @@ export interface SessionManagerService {
    */
   roomSettled(sessionId: string): Promise<boolean>;
   /**
-   * 这个会话此刻的代号，分删除前后的两代：开始删除这个会话时（与收录从此放掉带着这个房间 id 的入站、让别的会话新来的入站在
-   * recordInbound 里等着同一步，同步地，带子会话的先于删子会话）换成这个会话没给过的值；其余时候不变，删过的 id 之后再建档也不变，
-   * 所以删过的 id 的代号要一直留着。只按相等比。
-   * 据它比的有两类：网关每个前置相位之前与交给 agent 的 arrive、handleMessage 之前，agent 在 arrive 记下与交给通道之前（按住期间
+   * 这个会话开始删除的次数，分删除前后的两代：开始删除这个会话时（与收录从此放掉带着这个房间 id 的入站、让别的会话新来的入站在
+   * recordInbound 里等着同一步，同步地，带子会话的先于删子会话）加一；其余时候不变，删过的 id 之后再建档也不变；没删过的为 0。
+   * 所有会话都记，跟会话表存在同一个后端里：会话管理重新激活、宿主重启之后照样；换后端时跟会话表一样，换成新后端里记下的。
+   * 只按相等比。
+   * 据它比的有三类：网关每个前置相位之前与交给 agent 的 arrive、handleMessage 之前，agent 在 arrive 记下与交给通道之前（按住期间
    * 等着的放开之后），放掉删除开始之前已收录的旧一代（见 api-agent 的 arrive 与 handleMessage）；拿到会话 id 之后、写进去之前自己先存东西的一方
-   * （平台适配器存附件与通知入档；网页端存上传的附件），怎么比见 {@link roomSettled}。
-   * 会话管理不在时没有删除，两边都不比
+   * （平台适配器存附件与通知入档；网页端存上传的附件），怎么比见 {@link roomSettled}；按会话 id 记着往后要做的事的一方，记下时连同
+   * 它一起记，之后不相等即记下之后这个会话删过：删除那一刻自己不在、没被叫停的，回来时据此认出并清掉。
+   * 会话管理不在时没有删除，都不比
    */
   generationOf(sessionId: string): number;
   /**
@@ -446,8 +451,7 @@ export interface SessionManagerService {
    * 根会话、子会话）从开始删除那一步起就是（找或建与新建会话都不再交出这个 id，按 id 建档的 ensureSession 抛错），之后一直是：
    * 跟会话表存在同一个后端里，会话管理重新激活、宿主重启之后照样是；换后端时跟会话表一样，换成新后端里记下的；会话表读不出来时
    * 认不出之前删的，读出来之后照样认得。记录上没有这个标记的会话不是（按调用方给的 id 建档的 ensureSession 没有它，删掉之后照常
-   * 按同一个 id 补建）。收录据它放掉入站（见 {@link recordInbound}）；按会话 id 记着往后要做的事的一方据它认出指着删掉的会话的，
-   * 删除那一刻自己不在、没收到 session:deleted 的也认得出
+   * 按同一个 id 补建）。收录据它放掉入站（见 {@link recordInbound}）
    */
   isRetired(sessionId: string): boolean;
 
@@ -514,7 +518,8 @@ export interface SessionManagerService {
   /**
    * 取消登记项目工作区：场所是它的会话树整棵删掉（含归档的，与 deleteSession 相同），再删工作区记录（连同它的
    * metadata）；文件一律不动。取消登记期间在这个工作区里建根会话、再登记它的目录都被拒；删会话抛错时工作区照样取消
-   * 登记，错交给调用方（一处原样交出，几处合成一个 AggregateError）。默认工作区、没有记录的与正在取消登记的 id 抛错
+   * 登记，错交给调用方（一处原样交出，几处合成一个 AggregateError）。默认工作区、没有记录的与正在取消登记的 id 抛错；有要删的会话而
+   * 贡献点服务不在时同 deleteSession，抛错，什么都不动
    */
   removeWorkspace(id: string): Promise<void>;
 
@@ -538,10 +543,36 @@ declare module '@aalis/api-events' {
     'session:updated': [session: SessionInfo];
     'session:completed': [session: SessionInfo];
     /**
-     * 会话已从表里摘掉、它的数据还没清时发：监听方在这里停掉这个会话在跑的东西，清理按会话存的数据也可以在这里做。删除等监听器
-     * 跑完：监听器里等这次删除做完才兑现的东西（如按固定 id 建档的这个会话的入站收录）会互相等着
+     * 会话已从表里摘掉、登记了的各方已停下它名下的事（见 {@link SessionHoldings}）、它的数据还没清时发：监听方在这里忘掉按会话记的
+     * 状态，清理按会话存的东西也可以在这里做。删除等监听器跑完：监听器里等这次删除做完才兑现的东西（如按固定 id 建档的这个会话的
+     * 入站收录）会互相等着
      */
     'session:deleted': [sessionId: string];
+  }
+}
+
+/**
+ * 会话名下的一类在跑或排好要跑的事（如在跑的一轮、后台任务、定时任务）：删会话会把它停下或撤掉的，由手里有它的插件经贡献点
+ * `session:holdings` 登记一份，随登记它的激活撤回。删除确认按 count 列出，删除按 stop 停下。按会话存的数据、插件自己的内部
+ * 状态不在此列
+ */
+export interface SessionHoldings {
+  /** 局部 id（贡献点的约定） */
+  id: string;
+  /** 这一类的称呼：确认里写「<称呼> N 个」，可以是文字对象 */
+  label: string | TextRef;
+  /** 这些会话名下此刻有几个：只数给的这几个会话，子会话由调用方展开。同步给出 */
+  count(sessionIds: readonly string[]): number;
+  /**
+   * 停下或撤掉这些会话名下的这一类，等它们收尾再兑现，没有上限。删会话时由会话管理调：这时会话已从表里摘掉、被按住，不能等这些
+   * 会话的入站与回合（它们在等这次删除做完）。抛错只算这一类没停好
+   */
+  stop(sessionIds: readonly string[]): Promise<void>;
+}
+
+declare module '@aalis/api-contributions' {
+  interface ContributionPointMap {
+    'session:holdings': SessionHoldings;
   }
 }
 

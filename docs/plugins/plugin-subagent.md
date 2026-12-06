@@ -67,7 +67,7 @@ model: <提供者实例 id>/<模型 id>  # 可选
 | `subagent_create` | `task`（必填）、`type`（不填为 `general`）、`name`（不填自动起） | owner / 要 | 派一个子代理，不等它，回 `{ id, name, type, status }` |
 | `subagent_wait` | `ids`（必填）、`timeout_seconds` | 2 / 不要 | 等直接子代理做完这一轮；`timeout_seconds` 为 0 时不等，回此刻状态 |
 | `subagent_set_setting` | `id`、`key`、`value` | owner / 要 | 改一个直接子代理这个会话自己那一层的一项设置 |
-| `subagent_delete` | `id` | owner / 要 | 删一个直接子代理，连同它下面各级与对话记录 |
+| `subagent_delete` | `id` | owner / 要 | 删一个直接子代理，连同它下面各级与对话记录；会一起停下它在跑的一轮与后台任务、撤掉指着它的定时任务 |
 | `session_list` | 无 | 2 / 不要 | 列能传话的会话与它们在跑一轮还是空闲 |
 | `session_send` | `to`（会话 id 或名字）、`message`、`wait`（默认 false） | owner / 要，按范围判 | 给另一个会话传话 |
 | `session_notify_idle` | `to` | 范围内 2、范围外只限 owner / 不要，按范围判 | 另一个会话空闲时通知本会话一次 |

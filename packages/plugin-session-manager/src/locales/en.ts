@@ -14,6 +14,9 @@ export default defineLocale<Source>()({
     'Whether passive taking (recent message injection, passive vector recall, relation graph injection) takes from in-range private windows (one-to-one private chats and sessions the owner created): when on, they are taken; when off, these three take nothing from private windows and still take from groups. Taking that someone asks for (tools) is not affected. An invalid value counts as off',
   childrenDeleted: '{count, plural, one {Deleted # child session} other {Deleted # child sessions}}',
   deleteFailed: '{count, plural, one {# error} other {# errors}} while deleting sessions',
+  noHoldings:
+    'No contribution points service, so what is running under the session can’t be stopped; the session isn’t deleted for now',
+  holdingsUnstopped: 'No contribution points service, so what was running under the session wasn’t stopped',
   attachmentsLabel: 'Session attachments',
   retentionDaysLabel: 'Attachment retention (days)',
   retentionDaysDescription:

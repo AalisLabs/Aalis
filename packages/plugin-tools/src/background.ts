@@ -162,8 +162,11 @@ interface Call {
   readonly controller: AbortController;
   readonly output: OutputTail;
   record?: TaskRecord;
-  /** 被停止（stop）：落定时记为 stopped，不通知 */
+  /** 被停止（stop、叫停会话名下的事）：落定时记为 stopped，不通知 */
   stopRequested?: boolean;
+  /** 让出位置（落定，或占了位置却没执行）时兑现 */
+  readonly released: Promise<void>;
+  readonly markReleased: () => void;
 }
 
 /**
@@ -309,7 +312,7 @@ function settleWithin<T>(promise: Promise<T>, ms: number, signal: AbortSignal): 
 
 /**
  * 后台任务登记与可转后台调用的运行。执行器（ToolRegistry）经它占位置、跑调用、撤回；四个后台任务工具经它查、取输出、
- * 等待与停止；插件把会话删除、停机、停用与存储接到它上面
+ * 等待与停止；插件把会话名下的事、会话删除、停机、停用与存储接到它上面
  */
 export class BackgroundTasks implements BackgroundTaskService {
   readonly limits: BackgroundLimits;
@@ -398,6 +401,10 @@ export class BackgroundTasks implements BackgroundTaskService {
           .map(viewOf),
       });
     }
+    let markReleased = () => {};
+    const released = new Promise<void>(resolve => {
+      markReleased = resolve;
+    });
     const call: Call = {
       sessionId: ctx.sessionId,
       inTurn: counted,
@@ -405,14 +412,17 @@ export class BackgroundTasks implements BackgroundTaskService {
       plan,
       controller: new AbortController(),
       output: new OutputTail(),
+      released,
+      markReleased,
     };
     this.calls.add(call);
     return call;
   }
 
-  /** 占了位置却没执行（守卫拒绝、回合已中止）：放回去 */
+  /** 让出位置：调用落定，或占了位置却没执行（守卫拒绝、回合已中止） */
   release(call: Call): void {
     this.calls.delete(call);
+    call.markReleased();
   }
 
   /**
@@ -450,7 +460,7 @@ export class BackgroundTasks implements BackgroundTaskService {
         return verdict;
       },
     });
-    void settled.then(() => this.calls.delete(call));
+    void settled.then(() => this.release(call));
     if (spec.scoped && !(await Promise.race([judgment, settled.then(() => false)]))) {
       unlink();
       return settled;
@@ -515,9 +525,28 @@ export class BackgroundTasks implements BackgroundTaskService {
     this.writes.request();
   }
 
-  /** 会话删除：停掉它的调用与任务、删掉登记，不通知 */
+  /** 这些会话里在跑的后台任务个数 */
+  runningIn(sessionIds: readonly string[]): number {
+    const ids = new Set(sessionIds);
+    return [...this.records.values()].filter(({ task }) => task.status === 'running' && ids.has(task.sessionId)).length;
+  }
+
+  /**
+   * 叫停这些会话名下的事（删会话时）：中止它们占着的调用（前台与后台，等审批的也算），后台的落成 stopped、不通知，等这些调用
+   * 全部让出位置才兑现。不设宽限：不响应中止的工具会让它一直等到工具返回
+   */
+  async stopSessions(sessionIds: readonly string[]): Promise<void> {
+    const ids = new Set(sessionIds);
+    const stopping = [...this.calls].filter(call => ids.has(call.sessionId));
+    for (const call of stopping) {
+      call.stopRequested = true;
+      call.controller.abort();
+    }
+    await Promise.all(stopping.map(call => call.released));
+  }
+
+  /** 会话删除：删掉它的登记，不通知（在跑的在这之前已叫停，见 stopSessions） */
   deleteSession(sessionId: string): void {
-    for (const call of this.calls) if (call.sessionId === sessionId) call.controller.abort();
     const records = [...this.records.values()].filter(record => record.task.sessionId === sessionId);
     if (records.length === 0) return;
     for (const record of records) this.remove(record);

@@ -27,6 +27,7 @@ export default definePlugin({
     document: optional(ownHostConfig),
     storage: optional(storage),
     sessionManager: optional(sessionManager),
+    contributions: optional(contributions),
     gateway: optional(gateway),
     webui: optional(webuiServer),
   },
@@ -34,7 +35,8 @@ export default definePlugin({
 });
 ```
 
-- `events`：发 `tool:output`、`background:changed` 与后台任务的结束通知；收听 `session:deleted`。
+- `events`：发 `tool:output`、`background:changed` 与后台任务的结束通知；收听 `session:deleted`，删掉这个会话的后台任务登记。
+- 可选 `contributions`：在贡献点 `session:holdings` 登记「后台任务」：删会话的确认里数的是这些会话里在跑的后台任务；会话管理删会话时（发 `session:deleted` 之前）叫停，中止这些会话占着的可转后台调用（前台与后台，等审批的也算），后台的落成 `stopped`、不通知，等它们全部落定才兑现，不设宽限（`background_stop` 的 3 秒宽限不变）。缺席时会话管理不删会话。
 - `lifecycle`：应用停机或本插件停用时，本插件开始关的那一刻工具的登记随之撤回，经它们在跑的后台任务落成 `aborted`，原因写「工具 X 已撤回登记」（见下文「注册 / 注销」）；清理（`onDispose`）把余下还在跑的落成 `aborted`，原因写「应用停止或工具注册表停用时还在跑」，并等写盘落定。存储是可选依赖，这时不保证还在。
 - `sessionSettings`（必需，管理面）与可选的 `document`：按会话读「工具分组」与「单个工具的开关」（`selectionOf`），会话右侧的工具页按层读写它们；宿主配置文档变了时那一页重取。会话设置不在时本插件停下：只取插件配置里的值会比某个会话设的宽。
 - 可选 `sessionManager`：工具分组哪一层都没设时看根会话从哪里建的（见下文「配置」）；缺席时这种会话一律不开。
@@ -108,7 +110,7 @@ WebUI 设置里的「工具」一节（`key: 'tools'`，位置 `settings`）：�
 - **登记**：到时没结束、或带了 `runInBackground`，对话回合里的调用登记成后台任务（`backgroundTasks`），回给模型任务 id、已有输出的末尾（最多 2000 字）与「已转到后台，结束时会通知你；不必等它，可以先回复」。所有会话同一句。没转后台的调用不进登记表。不在对话回合里的调用（不在入站回合里，或没有 `turnId`、`callId`）不转后台：带 `runInBackground` 直接回错，到时中止并回报已有输出。
 - **名额**：`background.maxPerSession` 只数对话回合里的可转后台调用，等审批的也算，不在对话回合里的调用不占名额。满了时在过守卫之前就拒绝，回给模型在跑的任务与「先等待或停掉一个」。
 - **输出**：执行器给每次调用一个输出口 `ToolCallContext.output`：对话回合里的调用（在入站回合里，且有 `turnId` 与 `callId`）转成 `tool:output`，一次调用推出的总量不超过 64 KiB（界面按条目累加输出，前台最多要等 `background.maxWaitSeconds`，持续大量输出的命令不能把它撑满）；可转后台的调用另留进输出缓冲（只留末尾 64 KiB），任务的最后一行、最后输出时间与 `output(id, after)` 都取它。转到后台之后不再发 `tool:output`，只更新登记表并发 `background:changed`。
-- **结局**：结果带 `error` 或命令种类的退出码不为 0 为 `failed`（与会话服务的工具卡同一判据 `toolFailed`），`stop` 停的为 `stopped`，其余 `completed`；结束的留着工具的结果。命令种类的退出码记在任务的 `exitCode`，失败的 `reason` 只取结果里的 `error`。工具撤回登记（所属插件停用）时，执行器把它在跑的调用一并中止，后台的落成 `aborted`；本插件停用时全部落成 `aborted`，此后到的可转后台调用不执行、不过守卫，直接回「工具注册表正在停用，未执行」。会话删除时停掉它的任务并删掉登记；归档不停。
+- **结局**：结果带 `error` 或命令种类的退出码不为 0 为 `failed`（与会话服务的工具卡同一判据 `toolFailed`），`stop` 停的为 `stopped`，其余 `completed`；结束的留着工具的结果。命令种类的退出码记在任务的 `exitCode`，失败的 `reason` 只取结果里的 `error`。工具撤回登记（所属插件停用）时，执行器把它在跑的调用一并中止，后台的落成 `aborted`；本插件停用时全部落成 `aborted`，此后到的可转后台调用不执行、不过守卫，直接回「工具注册表正在停用，未执行」。会话删除时先经 `session:holdings` 停掉它的任务（落成 `stopped`），再随 `session:deleted` 删掉登记；归档不停。
 - **检查点**：转到后台的调用在回合提交之后经存储写的文件不进这一轮的检查点，回滚撤不回（见 [plugin-checkpoint](plugin-checkpoint.md)）。
 - **落盘**：状态变了（登记、结束、删除）才写 `pluginData:/tools/background-tasks.json`，写入排队、整份写入；只记字段（含退出码），不记发起它的身份、输出与结果（读回的任务不再通知，身份没有用处）；每个会话留在跑的与最近 20 条结束的。启动读回时还在跑的落成 `aborted`，原因写「应用重启时还在跑」。读不出来（权限、存储不可用）时告警，本次运行只记在内存里、不覆盖原文件。
 - **结束通知**：正常结束（含失败）时注入一条宿主通知 `inbound:message`：`hostNotice.kind` 为 api-tools 的 `BACKGROUND_TASK_NOTICE`（`background-task`）、`id` 为任务 id、`facts` 为给界面的事实（工具名、结局、用时与失败的命令的退出码，见 [api-tools 的结束通知](../api/api-tools.md#结束通知)），`source` 为 `bg:<任务 id>`，`fromTurn` 是发起它的那次调用所在那一轮（平台、发言者、这一轮的人、来源与那一轮自己的 `fromTurn`），不设 `people`，`platform` 同那一轮（续做跟着发起它的那一轮，见 [security-model](../concepts/security-model.md#宿主通知的身份)），`hostNotice.replyTo` 取发起它那次调用的入站消息 id（`ToolCallContext.inbound.messageId`），她回复这条通知时引用那条消息（支持引用的平台，如 OneBot）。正文写给模型，只写宿主取得的事实：任务 id、工具名、结局与退出码、用时；参数、输出与结果由模型用 `background_output` 取。由结束通知开的回合里转后台的任务不再通知，链只延续一层。被停止的、工具撤回或本插件关闭时中断的都不通知。通知经网关入站，房间在 [plugin-flow-control](plugin-flow-control.md) 的作用域内时对它不查冷却、照查限速，超限吞掉并影子归档；网关不在时不发，日志写明没送到这个会话。

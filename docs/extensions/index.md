@@ -103,6 +103,7 @@
 |---|---|
 | `@aalis/api-agent` | `agent:prompt`（提示词块，锚位 identity / knowledge / context / turn-context / turn-hint） |
 | `@aalis/api-memory` | `memory:clear-type`（`/clear` 的清理类型） |
+| `@aalis/api-session-manager` | `session:holdings`（会话名下在跑或排好要跑的事：删会话时列出、叫停） |
 | `@aalis/api-skills` | `skills:source`（技能来源交的技能目录） |
 
 ---

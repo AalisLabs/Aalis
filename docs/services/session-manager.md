@@ -14,7 +14,7 @@ session-manager 维护对话会话的生命周期（创建 / 查询 / 状态 / �
 - **取别的会话的东西**：一个会话取另一个会话的历史与媒体只有一条规则，就是 `canTake`：给出在不在取用范围内与东西的主人，范围是本插件的按会话字段；谁能取由门槛管（§2.8）。
 - **插件按会话、按场所存的数据**：会话记录与场所记录各有一份 `metadata`，插件自己读写（§2.4）。session-manager 不认识设置：会话设置的场所层与本会话层由 [plugin-session-settings](../plugins/plugin-session-settings.md) 存在这里。
 
-它**不是**消息存储——历史消息存在 `memory` 服务里；本服务只把会话元数据、场所记录与删过的会话 id 持久化到 `memory` 的 metadata 命名空间 `sessions`、`places` 与 `sessions-retired`（`plugin-session-manager/src/index.ts`）。
+它**不是**消息存储——历史消息存在 `memory` 服务里；本服务只把会话元数据、场所记录、删过的会话 id 与各会话删过的次数持久化到 `memory` 的 metadata 命名空间 `sessions`、`places`、`sessions-retired` 与 `sessions-deletions`（`plugin-session-manager/src/index.ts`）。
 
 ## 2. 契约（`@aalis/api-session-manager/src/index.ts`）
 
@@ -33,14 +33,15 @@ updateSession(id: string, updates: SessionUpdates): Promise<SessionInfo>;   // m
 // 供在会话表里没有的会话上写设置时按原样 id 建档。按 id 建出的记录没有出生平台与创建来源，不会成为 IM 房间：房间只由 openRoom 建档（§6.6）。
 // id 删过（isRetired）时抛错、不建档（§2.5）
 ensureSession(id: string, patch?: SessionUpdates): Promise<SessionInfo>;
-deleteSession(id: string): Promise<void>;            // 连同各级子会话：先发 session:deleted，再清数据（§2.5）
+deleteSession(id: string): Promise<void>;            // 连同各级子会话：叫停名下的事、等停完，再发 session:deleted、清数据（§2.5）
 // 入站的收录，可等待，不建档，交回要不要往下交（§2.5）
 recordInbound(message: IncomingMessage): Promise<boolean>;
 // 按地址找 IM 房间；按地址找或建，同步登记；找或建的房间落定（记录落了盘）时兑现（§6.6）
 findRoom(address: RoomAddress): SessionInfo | undefined;
 openRoom(address: RoomAddress): SessionInfo;
 roomSettled(sessionId: string): Promise<boolean>;
-// 这个会话此刻的代号：开始删除时换，删过的 id 不换回去；网关与 agent 按它认出删除之前的一代（§2.5）
+// 这个会话开始删除的次数：开始删除时加一，跟会话表一起落盘；网关与 agent 按它认出删除之前的一代，记着往后要做的事的一方按它
+// 认出记下之后删过（§2.5）
 generationOf(sessionId: string): number;
 // 删过、不会再回来的会话（id 由会话管理给的，从开始删除那一步起）：跟会话表一起落盘，重新激活、重启之后照样认得（§2.5）
 isRetired(sessionId: string): boolean;
@@ -118,12 +119,14 @@ interface SessionInfo {
 'session:created':   [session: SessionInfo];
 'session:updated':   [session: SessionInfo];
 'session:completed': [session: SessionInfo];
-'session:deleted':   [sessionId: string];   // 会话已从表里摘掉、它的数据还没清时发（§2.5）
+'session:deleted':   [sessionId: string];   // 会话已从表里摘掉、登记了的各方已停下它名下的事、它的数据还没清时发（§2.5）
 ```
 
 建、删子会话时父会话的子会话列表也变了：子会话的 `session:created` 或 `session:deleted` 之后，父会话随后发一次 `session:updated`。会话列表据此更新父会话的子会话数（[plugin-session-server](../plugins/plugin-session-server.md) 的增量推送）。
 
 `openRoom` 建的房间的 `session:created` 在落定之内发（§2.1 的 `roomSettled`），删除在自己之内发 `session:deleted`（§2.5），两者都等监听器跑完：前者的监听器里等这个房间的落定或入站收录、后者的监听器里等按固定 id 建档的这个会话的入站收录，会与发射方互相等着。
+
+本 `-api` 包还经 `declare module '@aalis/api-contributions'` 声明了贡献点 `session:holdings`：会在会话里留下在跑或排好要跑的事（在跑的一轮、后台任务、定时任务等）、删会话会把它停下或撤掉的插件登记一份 `SessionHoldings { id, label, count(sessionIds), stop(sessionIds) }`。`count` 同步给出这些会话名下此刻有几个（子会话由调用方展开），删除确认据它列出；`stop` 停下或撤掉、等收尾再兑现，删除时由会话管理在发 `session:deleted` 之前调（§2.5）。登记随登记它的激活撤回，不在的插件不列、不停。
 
 **只想监听这些事件**（而不调用服务）的插件也应当依赖本 `-api` 包——它锚定了 `import type {} from '@aalis/core'` 让 augmentation 生效（`index.ts`）。
 
@@ -139,7 +142,7 @@ interface SessionInfo {
 
 - **收录**：`recordInbound(message)` 是入站的收录，可等待，不建档，交回要不要往下交：IM 房间由适配器经 `openRoom` 建档（§6.6），按 id 建出的空记录也不因入站成为房间。带着删过的 id（`isRetired`）的交回 `false`（删除之前的一代，网关放掉；从开始删除那一步起，删完之后、会话管理重新激活与重启之后也一样）；别的会话正在删除时先等删除做完；`openRoom` 建的档还没落定时先等它落定（带 `source` 的一样），没能落盘的交回 `false`；落在会话表里有的会话上的真人入站，出生平台自己的补名、更新窗口的显示名，还没记下所属实例的再解析一次，不等这些。网关在入站相位之前、会话管理在场时等它，所以指令、回复策略、agent、记忆、人设、工具等读取方看到的都是建档落定、带聊天窗口的会话；建档已落定的房间不等。
 - **空记录**：`isUnfiled(root)` 判根会话是不是按 id 兜底建档留下的空记录（没有出生平台与创建来源）。会话设置对空记录不取场所层；会话协议的会话摘要对它不给场所；`placeOf` 对它照旧回默认工作区。参考实现与会话设置都用这一个判定。
-- **删除**：`deleteSession(id)` 连同下面各级子会话删除，先从表里摘掉，再发 `session:deleted`、经 `memory:clear`（范围 `session`）清它的消息历史与各插件按会话存的数据。`session:deleted` 的监听方在这里停掉这个会话在跑的东西，所以消息历史在它们停下之后才清，回合中途落库的几条不会留在已删会话的归档里。属于这个会话、往后还会动的东西也在这里清掉：第一方的 agent 放掉排着的输入，工具注册表删掉它的后台任务，子任务清掉它的定时器，定时任务删掉指着它的动态任务（配置文件里指着删过的会话的到点不执行、发提示；删除那一刻定时任务不在的，它激活时按 `isRetired` 认出来，见 [plugin-scheduler](../plugins/plugin-scheduler.md)），触发策略停掉它的闲置定时器。摘掉之后整个删除（先删各级子会话，再发事件、清数据）经 agent 的 `clearing` 包住：删子会话之前就停下这个会话的回合并等它收尾（没有时限：不响应中止的工具会让删除一直等到它返回），按住到清完；别的监听方（临时区、上传文件、时间线）跑的时候回合已经停下。摘掉的同一步换这个会话的代号（`generationOf`），网关交给 agent 之前、agent 交给通道之前比它放掉删除之前的一代；删除期间到的同一会话的消息怎么处理（新的一代与旧的一代）见 [api-session-manager](../api/api-session-manager.md) 的 `deleteSession`。参考实现删的是开始时认出的那几条会话记录，不在轮到时按 id 现取：一个会话的子会话在摘掉它之前取好（摘掉之后谁也挂不到它下面），删全部子会话（下一条）与取消登记工作区（§2.7）的目标在开始时取好；删一个要等，途中被单独删掉、又按同一个 id 建回来的会话（按 id 兜底建档，或在它的 id 上开子会话）不是那一条，连同它下面新开的子会话留着，也不算进删掉的个数。
+- **删除**：`deleteSession(id)` 连同下面各级子会话删除，先从表里摘掉、删完各级子会话，再调贡献点 `session:holdings` 登记的各份的 `stop` 叫停这个会话名下的事，一起发、全部落定之后才发 `session:deleted`、经 `memory:clear`（范围 `session`）清它的消息历史与各插件按会话存的数据。所以任何一方删文件、清数据之前，这个会话名下在跑的都已停下，回合中途落库的几条不会留在已删会话的归档里。一份 `stop` 抛错只记成出错，不拦住别的与之后各步，删完之后交给调用方；有要删的会话而贡献点服务不在时抛错，什么都不动。第一方登记的有三份：agent 停下在跑的一轮、放掉排着的输入，工具注册表停下它的后台任务（落成 stopped、不通知、等它们落定），定时任务删掉指着它的动态任务（配置文件里指着删过的会话的到点不执行、发提示；删除那一刻定时任务不在的，它激活时按 `generationOf` 认出来，见 [plugin-scheduler](../plugins/plugin-scheduler.md)）。`session:deleted` 的监听方在这里忘掉按会话记的状态：工具注册表删掉它的后台任务登记，子任务清掉它的定时器，触发策略停掉它的闲置定时器。摘掉之后整个删除（先删各级子会话，再叫停、发事件、清数据）经 agent 的 `clearing` 包住：删子会话之前就停下这个会话的回合并等它收尾（没有时限：不响应中止的工具会让删除一直等到它返回），按住到清完；叫停与别的监听方（临时区、上传文件、时间线）跑的时候回合已经停下。摘掉的同一步换这个会话的代号（`generationOf`），网关交给 agent 之前、agent 交给通道之前比它放掉删除之前的一代；删除期间到的同一会话的消息怎么处理（新的一代与旧的一代）见 [api-session-manager](../api/api-session-manager.md) 的 `deleteSession`。参考实现删的是开始时认出的那几条会话记录，不在轮到时按 id 现取：一个会话的子会话在摘掉它之前取好（摘掉之后谁也挂不到它下面），删全部子会话（下一条）与取消登记工作区（§2.7）的目标在开始时取好；删一个要等，途中被单独删掉、又按同一个 id 建回来的会话（按 id 兜底建档，或在它的 id 上开子会话）不是那一条，连同它下面新开的子会话留着，也不算进删掉的个数。
 - **清空连带删除子会话**：一个会话的消息历史被清空（`memory:clear` 没指定类型或类型含 `context`，且消息历史那一行清成功，按 api-memory 的 `historyCleared` 判）时，参考实现在 `next()` 之后删除它的子会话：范围为 `session` 删这个会话的，为 `all` 删全部子会话。只清别的类型（如 `/clear -t image`）或消息历史没清成时不删。plugin-commands 的 `/clear` 回执据此多一行「已删除 N 个子会话」。
 - **删过的 id 不再建档**：`ensureSession` 遇到删过的 id（`isRetired`，删除进行中的也是）抛错、不建档，`createChildSession` 给还没建档的父会话兜底建档经它，同样抛错：删掉的会话不再回到会话表里。上面删除一条里途中被单独删掉、又按同一个 id 建回来的，只有没有 `idGenerated` 的记录建得回来。
 
@@ -185,7 +188,7 @@ interface SessionInfo {
 
 - `addWorkspace(root)`：root 是已校验的真实路径，目录校验由调用方做，不是绝对路径时抛错。同一个真实路径只登记一个，已登记的返回那一个（`existed: true`），它正在取消登记时抛错；否则生成随机的固定编号（不由路径算：目录改名或搬走后记录还在），显示名取文件夹名，允许重名。
 - `listWorkspaces()`：默认工作区在前，其后按登记先后；目录在不在不存储，由用到它的一方在用时检查。
-- `removeWorkspace(id)`：场所是这个工作区的会话树整棵删掉（含归档的，与 `deleteSession` 相同：停下在跑的回合、各发 `session:deleted`、清各自的数据），再删工作区记录（连同它的 `metadata`）；项目文件夹里的文件一律不动。取消登记期间在这个工作区里建根会话被拒（途中在还没删到的会话下开的子会话随会话树一起删）；删会话抛错时工作区照样取消登记，错交给调用方（一处原样交出，几处合成一个 `AggregateError`）；取消登记期间它的目录不能再登记。默认工作区、没有记录的与正在取消登记的 id 抛错。再添加同一个目录得到的是新工作区。
+- `removeWorkspace(id)`：场所是这个工作区的会话树整棵删掉（含归档的，与 `deleteSession` 相同：停下在跑的回合、叫停各自名下的事、各发 `session:deleted`、清各自的数据），再删工作区记录（连同它的 `metadata`）；项目文件夹里的文件一律不动。取消登记期间在这个工作区里建根会话被拒（途中在还没删到的会话下开的子会话随会话树一起删）；删会话抛错时工作区照样取消登记，错交给调用方（一处原样交出，几处合成一个 `AggregateError`）；取消登记期间它的目录不能再登记。默认工作区、没有记录的与正在取消登记的 id 抛错；有要删的会话而贡献点服务不在时与 `deleteSession` 一样抛错，什么都不动。再添加同一个目录得到的是新工作区。
 
 ### 2.8 取别的会话的东西
 
@@ -219,7 +222,8 @@ interface SessionInfo {
 | `plugin-adapter-onebot` | 收到消息与通知时按地址 `openRoom` 找或建会话（抛错的这一件放掉、记告警），等 `roomSettled` 落定再存附件、入档、把交回的 id 写进入站；出站、认领、平台动作与上传按 `getSession` 与 `roomAddressOf` 取会话记下的账号与窗口（必需依赖） | `plugin-adapter-onebot/src/index.ts` |
 | `plugin-tool-onebot` | 当前会话的账号与窗口按 `roomAddressOf` 取；按调用方给的群号或 QQ 号找会话用 `findRoom`，还没有会话时报错、不建；按 id 取到的消息所在的窗口没有会话时按判不出来历拒绝（可选依赖，缺席时照实报它不在） | `plugin-tool-onebot/src/index.ts` |
 | `plugin-chat-approval` | 审批发往它的根会话记下的聊天窗口（`rootSessionOf`、`roomAddressOf`），回复按消息所在会话记下的聊天窗口认；推审批与提示时按窗口的地址 `openRoom` 找或建、等 `roomSettled` 落定再发，那里的会话删掉之后照样推到另建的会话，抛错的按没送达算；各处按地址的 `roomKey` 记（可选依赖，缺席时不发、不认应答） | `plugin-chat-approval/src/index.ts` |
-| `plugin-agent` | 按 `getSession` 判会话与它的根会话；`session:deleted` 时中止这个会话的回合并等它收尾；被按住的输入在等放开之前记下 `generationOf`、放开之后再比（§2.5） | `plugin-agent/src/index.ts` |
+| `plugin-agent` | 按 `getSession` 判会话与它的根会话；登记 `session:holdings`（在跑的回合），删除时停下这个会话的回合并等它收尾；被按住的输入在等放开之前记下 `generationOf`、放开之后再比（§2.5） | `plugin-agent/src/index.ts` |
+| `plugin-scheduler` | 登记 `session:holdings`（定时任务），删除时删掉指着这个会话的动态任务；动态任务收下时记下目标会话的 `generationOf`，之后不相等即目标删过；配置文件里的任务按 `isRetired` 认（§2.5） | `plugin-scheduler/src/index.ts` |
 | `plugin-subagent` | `createChildSession(parentId, { name, title, inputContext: task, metadata })` 派子代理（metadata 里是会话设置的 `childMetadata` 与子代理类型）；`agent:turn:after` 里回复了的一轮 `completeSession()`；`getChildren` 数并发、`canTake` 判传话的取用范围；用完预算时 `updateSession` 标记；交回结果后闲置到期 `deleteSession()` | `plugin-subagent/src/subagents.ts` |
 | `plugin-session-server` | 会话协议的会话列表与增删改：`listSessions`、`createSession`、`updateSession`、`deleteSession`，摘要的场所取 `placeOf`、`getPlace`（空记录不给，§2.5），分区按 `kind`（§2.2）；工作区的列出、登记与取消登记：`listWorkspaces`、`addWorkspace`、`removeWorkspace`（§2.7）；签发文件句柄时经 api-media 的 `attachmentInRange` 判会话附件（`getSession`、`listSessions` 与 `takeFrom`） | `plugin-session-server/src/sessions.ts` |
 | `plugin-memory-summary` | 选摘要模板读会话记录与 `roomClass`（可选依赖，缺席时用工作模板） | `plugin-memory-summary/src/index.ts` |
@@ -238,19 +242,20 @@ interface SessionInfo {
 **必须复刻的语义**：
 
 - `metadata` 合并式改（顶层键整键替换），会话与场所两种记录都随记录落盘：会话设置的场所层与本会话层存在这里，丢了就丢了设置。
-- `deleteSession` 先发 `session:deleted` 再清数据，agent 才能在清之前停掉在跑的回合（§2.5）。
+- `deleteSession` 先调 `session:holdings` 各份的 `stop`、等它们全部落定，再发 `session:deleted`、清数据（§2.5）：不然在跑的回合与后台命令在数据清掉、文件删掉之后还在写。有要删的会话而贡献点服务不在时抛错、什么都不动：不然名下在跑的没人停。
 - `openRoom` 同步登记（返回之前已记进会话表），同一地址只建一个：不同步的话，同一个群同时到的两条消息各建一个房间。发 `session:created` 之前这个房间不对外（`getSession`、`listSessions`、`findRoom` 都没有它，也不给它发 `session:updated`）：不然记录写不进后端、撤回这个房间时，落定期间拉过列表或收过推送的客户端一直留着一个不存在的会话。`recordInbound` 等这个会话的建档落定再兑现：网关等它，入站管道里的读取方按建档落定的会话取设置。
 - 建档落定（`roomSettled`）包含记录落盘，会话表没读出来时 `openRoom` 不建：不然落盘的防抖期间进程被强杀、读表失败之后读出来之前建的房间，重启或读出来之后按地址找到的是别的会话，记在新 id 下的消息与通知成了孤儿。
 - 不知道这个平台的类型声明时（它的适配器不在）`openRoom` 不建、抛错：多方标记建档时记下、之后不改，猜成多方的一对一窗口在适配器回来之后一直按多方算（会话类别不再是 owner 独占，聊天审批也认不出 owner 的私聊）。
 - 自生成的 id 不取这次激活里删过的，也不取记下的删过的 id：同一 id 的删除做完之前，收录、`session:deleted` 与清数据都按 id 进行，交给新会话会把它的入站放掉、数据清掉；记下的删过的 id 的入站一律放掉。
-- `findRoom` 与 `openRoom` 从开始删除那一步起不再找到删着的房间：不然删除期间与之后到的消息落回删掉的那个会话。同一步起，`recordInbound` 对带着删过的 id（id 由会话管理给的会话：房间、新建的根会话、子会话）的入站一直交回 `false`（删完之后也一样）：不然删除期间才走到收录的那一条（如这个房间建档还没落定时开始删除，在收录里等着的）删完之后按新的一代交给 agent；适配器拿到 id、存附件期间房间删完了，之后才交出的那一条也照样跑完相位。两种都把这一轮与存档记在会话表里没有的 id 下，之后没有删除会清它，回复也没有适配器认领；网页新建的会话与子会话删除期间到的消息不放掉的话，同样记在会话表里没有的 id 下。按调用方给的 id 建档的（`ensureSession`）不算删过：删掉之后照常按同一个 id 补建，它之后的入站是新的一代。id 是不是会话管理给的记在会话记录上（`idGenerated`，建档时写、随记录落盘），只看它，没有它的不算，不按 id 的写法认。删过的 id 跟会话表一起落盘、经 `isRetired` 答出，会话管理重新激活、宿主重启之后照样认得：不然重新激活之后，定时任务等带 `source` 的注入指着删掉的会话时照常交给 agent，这一轮记在会话表里没有的 id 下，回复没有适配器认领；记着这些注入的一方在删除那一刻不在（停用、重载）时也就认不出它们指着删掉的会话。
+- `findRoom` 与 `openRoom` 从开始删除那一步起不再找到删着的房间：不然删除期间与之后到的消息落回删掉的那个会话。同一步起，`recordInbound` 对带着删过的 id（id 由会话管理给的会话：房间、新建的根会话、子会话）的入站一直交回 `false`（删完之后也一样）：不然删除期间才走到收录的那一条（如这个房间建档还没落定时开始删除，在收录里等着的）删完之后按新的一代交给 agent；适配器拿到 id、存附件期间房间删完了，之后才交出的那一条也照样跑完相位。两种都把这一轮与存档记在会话表里没有的 id 下，之后没有删除会清它，回复也没有适配器认领；网页新建的会话与子会话删除期间到的消息不放掉的话，同样记在会话表里没有的 id 下。按调用方给的 id 建档的（`ensureSession`）不算删过：删掉之后照常按同一个 id 补建，它之后的入站是新的一代。id 是不是会话管理给的记在会话记录上（`idGenerated`，建档时写、随记录落盘），只看它，没有它的不算，不按 id 的写法认。删过的 id 跟会话表一起落盘、经 `isRetired` 答出，会话管理重新激活、宿主重启之后照样认得：不然重新激活之后，定时任务等带 `source` 的注入指着删掉的会话时照常交给 agent，这一轮记在会话表里没有的 id 下，回复没有适配器认领。
 - `ensureSession` 遇到删过的 id 抛错、不建档（`createChildSession` 给父会话兜底建档经它）：不然删掉的会话按 id 建回会话表，在列表里、能挂子会话与写设置，入站却一直被收录放掉。
-- `generationOf` 在开始删除的同一步换值，删过的 ID 一直不换回去（§2.5）：不换的话，删除之前已收录、还在半路上的消息在删完之后照常回复，记进已删的会话。同一步起到删完，`recordInbound` 让没记成删过的会话（如按固定 ID 建档的）的入站等删除做完（带子会话的从删子会话之前起）：不等的话，删除期间到的消息按新的一代开轮，随后被这次删除停下、清掉。
+- `generationOf` 在开始删除的同一步加一，删过的 ID 一直不换回去（§2.5）：不换的话，删除之前已收录、还在半路上的消息在删完之后照常回复，记进已删的会话。它跟会话表一起落盘、所有会话都记：不然记着往后要做的事的一方在删除那一刻不在（停用、重载）时，回来认不出它们指着删过的会话（按固定 ID 建档、删掉又建回来的也一样）。同一步起到删完，`recordInbound` 让没记成删过的会话（如按固定 ID 建档的）的入站等删除做完（带子会话的从删子会话之前起）：不等的话，删除期间到的消息按新的一代开轮，随后被这次删除停下、清掉。
 - `canTake` 判不出时拒绝（§2.8）：会话表里没有的、空记录与判不出窗口的根会话之间不跨会话取用。
 
-下面的骨架只有会话表，房间的多方标记不读适配器的类型声明（一律按多方记下，失败关闭），不记所属实例与窗口的场所记录，没有项目工作区（只有默认工作区）、清空时连带删除子会话与持久化（建档落定不等落盘，删过的 id 重新激活之后认不得），写目录的三个方法没有核给的是不是绝对路径（契约要求不是时抛错），删除也不交给 agent 的 `clearing`（删子会话期间这个会话的回合照常运行，到它自己的 `session:deleted` 才停）；取别的会话只认同一棵会话树（在范围内），别的一律判不出：
+下面的骨架只有会话表，房间的多方标记不读适配器的类型声明（一律按多方记下，失败关闭），不记所属实例与窗口的场所记录，没有项目工作区（只有默认工作区）、清空时连带删除子会话与持久化（建档落定不等落盘，删过的 id 与删过的次数重新激活之后认不得），写目录的三个方法没有核给的是不是绝对路径（契约要求不是时抛错），删除也不交给 agent 的 `clearing`（删子会话期间这个会话的回合照常运行，到叫停它名下的事时才停）；取别的会话只认同一棵会话树（在范围内），别的一律判不出：
 
 ```ts
+import { contributions } from '@aalis/api-contributions';
 import { type Events, events } from '@aalis/api-events';
 import { parseWindowKey, windowKey } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
@@ -280,7 +285,7 @@ const DEFAULT_PLACE: PlaceInfo = { kind: 'workspace', key: 'workspace:default' }
 class MySessionManager implements SessionManagerService {
   private sessions = new Map<string, SessionInfo>();
   private places = new Map<string, PlaceInfo>([[DEFAULT_PLACE.key, { ...DEFAULT_PLACE }]]);
-  /** 各会话开始删除的次数（代号）：只记删过的 id，一直留着 */
+  /** 各会话开始删除的次数：只记删过的 id，一直留着（契约要求跨激活，这个骨架没有持久化） */
   private generations = new Map<string, number>();
   /** 正在删除的会话：删完时兑现；这期间到的入站在 recordInbound 里等它（删过的见下一行） */
   private removing = new Map<string, Promise<void>>();
@@ -290,6 +295,8 @@ class MySessionManager implements SessionManagerService {
   private opening = new Map<string, Promise<boolean>>();
   constructor(
     private events: Events,
+    /** 叫停一个会话名下的事，全部落定才兑现，交回各份抛的错 */
+    private stopHoldings: (sessionId: string) => Promise<unknown[]>,
     private clear: (sessionId: string) => Promise<void>,
   ) {}
 
@@ -358,8 +365,9 @@ class MySessionManager implements SessionManagerService {
     return s;
   }
   /**
-   * 先摘掉、换代号、让新来的入站放掉（id 由会话管理给的）或等着（按固定 id 建档的），再删子会话、发事件（监听方停掉在跑的回合），最后清数据。删子会话、清数据的抛错不拦住其余
-   * 几步，做完再交出：这个会话已摘掉，停在半路的话它的数据不清，余下子会话的 parentId 悬空，也无法再删一次
+   * 先摘掉、换代号、让新来的入站放掉（id 由会话管理给的）或等着（按固定 id 建档的），再删子会话、叫停名下的事（在跑的回合等）、发事件，
+   * 最后清数据。删子会话、叫停、清数据的抛错不拦住其余几步，做完再交出：这个会话已摘掉，停在半路的话它的数据不清，余下子会话的
+   * parentId 悬空，也无法再删一次
    */
   async deleteSession(id: string) {
     const s = this.sessions.get(id);
@@ -371,6 +379,7 @@ class MySessionManager implements SessionManagerService {
     this.removing.set(id, new Promise<void>(resolve => (done = resolve)));
     const failures: unknown[] = [];
     for (const child of [...s.children]) await this.deleteSession(child).catch(err => void failures.push(err));
+    failures.push(...(await this.stopHoldings(id)));
     await this.events.emit('session:deleted', id); // emit 逐个接住监听方的抛错，本身不抛
     await this.clear(id).catch(err => void failures.push(err));
     this.removing.delete(id);
@@ -501,8 +510,8 @@ class MySessionManager implements SessionManagerService {
 
 export default definePlugin({
   name: '@me/plugin-session-manager',
-  uses: { provide, events, hooks, logger, memory },
-  apply({ provide, events, hooks, logger, memory }) {
+  uses: { provide, events, hooks, contributions, logger, memory },
+  apply({ provide, events, hooks, contributions, logger, memory }) {
     if (!memory.present) {
       logger.use.error('需要 memory 服务');
       return;
@@ -513,7 +522,17 @@ export default definePlugin({
         memory.use.clearSession(sessionId),
       );
     };
-    provide.use(sessionManager, new MySessionManager(events.use, clear), { label: '会话管理', priority: 50 });
+    // 叫停一个会话名下的事：登记的各份一起叫停，全部落定才兑现，抛错的交回
+    const stopHoldings = async (sessionId: string) => {
+      const settled = await Promise.allSettled(
+        contributions.use.collect('session:holdings').map(async ({ spec }) => spec.stop([sessionId])),
+      );
+      return settled.flatMap(result => (result.status === 'rejected' ? [result.reason] : []));
+    };
+    provide.use(sessionManager, new MySessionManager(events.use, stopHoldings, clear), {
+      label: '会话管理',
+      priority: 50,
+    });
   },
 });
 ```
@@ -525,8 +544,8 @@ export default definePlugin({
 "aalis": {
   "service": {
     "required": ["config", "events", "hooks", "lifecycle", "logger", "memory", "provide"],
-    "optional": ["agent", "host-config", "i18n", "llm", "platform", "session-settings"],
-    "provides": ["session-manager"]
+    "optional": ["agent", "contributions", "host-config", "i18n", "llm", "platform", "session-settings", "storage"],
+    "provides": ["session-attachments", "session-manager"]
   }
 }
 ```
@@ -571,7 +590,7 @@ const { persona } = fields.get(message.sessionId, { platform: message.platform }
 
 ### 6.2 会话隔离边界
 
-`sessionId` 是隔离边界：`deleteSession` 会**递归删子会话**，先发 `session:deleted`，再经 `memory:clear` 钩子清空该会话历史（§2.5，`plugin-session-manager/src/index.ts`）。消费方不要跨 `sessionId` 复用配置或历史；要取别的会话的历史与媒体，一律先调 `takeFrom`（§2.8），不自己判范围。
+`sessionId` 是隔离边界：`deleteSession` 会**递归删子会话**，先叫停名下的事、发 `session:deleted`，再经 `memory:clear` 钩子清空该会话历史（§2.5，`plugin-session-manager/src/index.ts`）。消费方不要跨 `sessionId` 复用配置或历史；要取别的会话的历史与媒体，一律先调 `takeFrom`（§2.8），不自己判范围。
 
 ### 6.3 子代理的任务记在顶层 `inputContext`（关键约定）
 
@@ -601,9 +620,9 @@ IM 房间只由平台适配器经 `openRoom(address)` 找或建：适配器收�
 - 窗口的场所记录：房间建档时建它所在窗口的场所记录（§2.7），owner 的 IM 私聊也一样；显示名先用场所键，之后随出生平台的原生入站更新为群名或对方昵称。
 - 取名按多方标记：多方取消息的 `groupName`，一对一取 `nickname`，没有时不记 `name`，显示为默认名（见 [api-session-manager 的显示名](../api/api-session-manager.md#会话)）。群的首条入站可能是不带群名的戳一戳，这时同样不取名，不回退到发送者昵称。
 - 补名：还没有名字（`name` 缺省）时，后到的出生平台原生入站（`msg.platform` 等于出生平台）带了群名（多方）或昵称（一对一）就补上；从 WebUI 插话的不算，不会把私聊房间起成 owner 的昵称；已有名字的（如 owner 用 `/session.set -n` 起的名）不改；没有聊天窗口的记录（读表时聊天窗口的类型不对被去掉的）判不出取群名还是昵称，不补。
-- 规模：每个来过消息或通知的群与私聊都登记一次（一个机器人账号一个），没有上限。会话表按整表快照落盘（§7.3），每次写的条数随房间数线性增长。删过的 id 只写不删，每删一个 id 由会话管理给的会话（房间、网页新建的会话、子会话：子会话交回结果后闲置到期就删）占一项，存的条数与激活时读进来的条数随删除次数线性增长；落盘只写还没写成的，每次写的条数与删过的总数无关。
+- 规模：每个来过消息或通知的群与私聊都登记一次（一个机器人账号一个），没有上限。会话表按整表快照落盘（§7.3），每次写的条数随房间数线性增长。删过的 id 只写不删，每删一个 id 由会话管理给的会话（房间、网页新建的会话、子会话：子会话交回结果后闲置到期就删）占一项，存的条数与激活时读进来的条数随删除次数线性增长；落盘只写还没写成的，每次写的条数与删过的总数无关。删过的次数同样只写不删，每个删过的会话（含按固定 id 建档的）占一项，同一个 id 再删只改那一项，落盘只写变了的。
 
-删除 IM 房间与删除其他会话相同，走 scope 为 session 的 `memory:clear`（§6.2），清空它在 Aalis 里的消息历史与长期记忆（摘要、向量记忆等），聊天平台里的消息不受影响；房间里转到后台、仍在运行的工具调用由 plugin-tools 收到 `session:deleted` 后停掉，后台任务登记一并删掉；这个窗口之后再来消息或通知时另建一个房间（新的 id），记忆从零开始。
+删除 IM 房间与删除其他会话相同，走 scope 为 session 的 `memory:clear`（§6.2），清空它在 Aalis 里的消息历史与长期记忆（摘要、向量记忆等），聊天平台里的消息不受影响；房间里转到后台、仍在运行的工具调用由 plugin-tools 在删除时停掉并等它们落定（`session:holdings`），后台任务登记随 `session:deleted` 删掉；这个窗口之后再来消息或通知时另建一个房间（新的 id），记忆从零开始。
 
 ### 6.7 子会话的设置在建立时写下
 

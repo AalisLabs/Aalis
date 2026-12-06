@@ -62,6 +62,7 @@ export default defineLocale<Source>()({
   stopped: 'Stopped this turn',
   stopIdle: 'No turn is running',
   stopDenied: 'Only those who have spoken in this turn and the owner can stop it',
+  holdingsLabel: 'running turns',
   modelDescription: 'List or search available chat models. Paged, -p turns the page; e.g. /model grok',
   personaDescription: 'List or search available personas. Paged, -p turns the page',
   pageOptionDescription: 'Page number (default 1)',

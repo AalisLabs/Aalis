@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
+import { contributions } from '../../packages/api-contributions/src/index.js';
 import { cronEngine } from '../../packages/api-cron-engine/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
@@ -98,8 +99,18 @@ const fromConfig = (name: string, sessionId: string, extra: Record<string, unkno
   ...extra,
 });
 
-/** withSessionManager 为 false 时不装会话管理 */
-async function boot(jobs: unknown[] = [], { withSessionManager = true } = {}) {
+/**
+ * withSessionManager 为 false 时不装会话管理；persisted 是激活之前持久化文件里已有的动态任务，deletions 是会话管理记下的各会话
+ * 删过的次数
+ */
+async function boot(
+  jobs: unknown[] = [],
+  {
+    withSessionManager = true,
+    persisted,
+    deletions = {},
+  }: { withSessionManager?: boolean; persisted?: unknown[]; deletions?: Record<string, number> } = {},
+) {
   const hub = new LogHub();
   const logs: LogEntry[] = [];
   const off = hub.onEntry(entry => void logs.push(entry));
@@ -111,18 +122,24 @@ async function boot(jobs: unknown[] = [], { withSessionManager = true } = {}) {
     off();
   });
   await registerHubs(app);
-  const host = app.bind({ provide, services, sessionManager, events });
-  const store = memoryStorage();
+  const host = app.bind({ provide, services, sessionManager, events, contributions });
+  const store = memoryStorage(persisted ? { [JOBS]: JSON.stringify({ jobs: persisted, onceFired: {} }) } : {});
   host.provide.use(storage, store.service as never);
-  host.provide.use(
-    memory,
-    fakeMemory({
-      [ROOM]: generated(ROOM, storedRoom(ROOM)),
-      [OTHER]: generated(OTHER, storedRoom(OTHER)),
-      [WEB]: generated(WEB, { createdFrom: 'webui', children: [CHILD] }),
-      [CHILD]: generated(CHILD, { parentId: WEB }),
-    }) as never,
+  const mem = fakeMemory({
+    [ROOM]: generated(ROOM, storedRoom(ROOM)),
+    [OTHER]: generated(OTHER, storedRoom(OTHER)),
+    [WEB]: generated(WEB, { createdFrom: 'webui', children: [CHILD] }),
+    [CHILD]: generated(CHILD, { parentId: WEB }),
+  });
+  await mem.commitMetadata(
+    Object.entries(deletions).map(([key, times]) => ({
+      op: 'put',
+      namespace: 'sessions-deletions',
+      key,
+      data: { times },
+    })),
   );
+  host.provide.use(memory, mem as never);
   // agent 的替身：定时任务必需它；会话管理删会话时经它的 clearing 按住这个会话，替身直接清
   host.provide.use(agent, {
     arrive: async () => {},
@@ -158,6 +175,21 @@ async function boot(jobs: unknown[] = [], { withSessionManager = true } = {}) {
     /** 持久化文件里的动态任务名 */
     persisted: () =>
       (JSON.parse(store.files.get(JOBS) ?? '{"jobs":[]}').jobs as Array<{ name: string }>).map(j => j.name),
+    /** 持久化文件里的动态任务记下的目标会话删过的次数：任务名 → 次数 */
+    targetGenerations: () =>
+      Object.fromEntries(
+        (
+          JSON.parse(store.files.get(JOBS) ?? '{"jobs":[]}').jobs as Array<{ name: string; targetGeneration: unknown }>
+        ).map(j => [j.name, j.targetGeneration]),
+      ),
+    /** 定时任务登记的会话名下的事（session:holdings） */
+    holdings: () => {
+      const found = host.contributions.use
+        .collect('session:holdings')
+        .find(handle => handle.key.startsWith(`${schedulerPlugin.name}/`));
+      if (!found) throw new Error('定时任务没有登记 session:holdings');
+      return found.spec;
+    },
     /** 持久化文件里配置文件中一次性任务的执行记录 */
     onceFired: () => JSON.parse(store.files.get(JOBS) ?? '{"onceFired":{}}').onceFired as Record<string, string>,
     infos: () => logs.filter(entry => entry.level === 'info').map(entry => entry.message),
@@ -173,6 +205,8 @@ async function boot(jobs: unknown[] = [], { withSessionManager = true } = {}) {
       );
       return JSON.parse(res.content) as Record<string, unknown>;
     },
+    /** 不经会话管理发一次删除事件 */
+    emitDeleted: (sessionId: string) => host.events.use.emit('session:deleted', sessionId),
     /** 订阅着的 cron 任务一齐到点，等执行的开头跑完 */
     async tick() {
       cron.tick();
@@ -424,13 +458,19 @@ describe('删除那一刻本插件不在：激活时按会话管理记下的删�
   });
 });
 
-/** 换到另一个记忆后端：会话表里有 OTHER，记下的删过的 id 里有 ROOM（不发删除事件，会话管理没换，答案变成删过） */
+/**
+ * 换到另一个记忆后端：会话表里有 OTHER，记下的删过的 id 里有 ROOM，ROOM 删过 1 次（不发删除事件，会话管理没换，答案变成删过）
+ */
 async function retireRoomBySwitch(t: Awaited<ReturnType<typeof boot>>) {
   const mem = fakeMemory({ [OTHER]: storedRoom(OTHER) });
-  await mem.commitMetadata([{ op: 'put', namespace: 'sessions-retired', key: ROOM, data: {} }]);
+  await mem.commitMetadata([
+    { op: 'put', namespace: 'sessions-retired', key: ROOM, data: {} },
+    { op: 'put', namespace: 'sessions-deletions', key: ROOM, data: { times: 1 } },
+  ]);
   t.switchMemory(mem);
   await pluginsSettled(t.app);
   expect(t.sm().isRetired(ROOM)).toBe(true);
+  expect(t.sm().generationOf(ROOM)).toBe(1);
 }
 
 describe('动态任务到点、立即执行时才问到目标删过：删掉', () => {
@@ -483,6 +523,97 @@ describe('动态任务到点、立即执行时才问到目标删过：删掉', (
     expect(t.started).toEqual([]);
     expect(t.jobs()).toEqual([]);
     await vi.waitFor(() => expect(t.persisted()).toEqual([]));
+  });
+});
+
+describe('动态任务记下目标会话删过的次数：之后不相等即目标删过', () => {
+  it('停用期间删掉按固定 id 建档的目标会话、按同一 id 建回来，之后启用：指着它的动态任务删掉；回来之后新建的指着它的照常', async () => {
+    const t = await boot();
+    await t.sm().ensureSession(LOCAL);
+    t.svc().addJob(dynamic('before', LOCAL));
+    await vi.waitFor(() => expect(t.persisted()).toEqual(['before']));
+    expect(t.targetGenerations()).toEqual({ before: 0 });
+
+    expect(await t.app.plugins.disable(schedulerPlugin.name)).toBe(true);
+    await t.sm().deleteSession(LOCAL);
+    await t.sm().ensureSession(LOCAL);
+    expect(await t.app.plugins.enable(schedulerPlugin.name)).toBe(true);
+    await pluginsSettled(t.app);
+
+    expect(t.jobs()).toEqual([]);
+    await vi.waitFor(() => expect(t.persisted()).toEqual([]));
+    expect(t.infos()).toContain('目标会话已删除，删掉 1 个定时任务：before');
+
+    t.svc().addJob(dynamic('after', LOCAL));
+    await vi.waitFor(() => expect(t.targetGenerations()).toEqual({ after: 1 }));
+    await t.tick();
+    expect(t.started).toEqual(['after']);
+  });
+
+  it('修改时按此刻的次数重记', async () => {
+    const t = await boot();
+    t.svc().addJob(dynamic('job', OTHER));
+    await t.sm().ensureSession(LOCAL);
+    await t.sm().deleteSession(LOCAL);
+    t.svc().setJob(dynamic('job', LOCAL));
+    await vi.waitFor(() => expect(t.targetGenerations()).toEqual({ job: 1 }));
+    t.svc().pauseJob('job');
+    await vi.waitFor(() => expect(t.svc().getJobs()[0].paused).toBe(true));
+    await new Promise(resolve => setImmediate(resolve));
+    expect(t.targetGenerations(), '暂停改写这一条时次数照留').toEqual({ job: 1 });
+  });
+
+  it('持久化文件里记下的次数：没记的与不是正整数的按 0；激活时与会话管理记的不相等的删掉，相等的照常', async () => {
+    const t = await boot([], {
+      persisted: [
+        dynamic('stale', LOCAL),
+        dynamic('fresh', OTHER),
+        { ...dynamic('kept', LOCAL), targetGeneration: 1 },
+        { ...dynamic('garbled', OTHER), targetGeneration: '1' },
+      ],
+      deletions: { [LOCAL]: 1 },
+    });
+    expect(t.jobs()).toEqual(['fresh', 'kept', 'garbled']);
+    await vi.waitFor(() => expect(t.persisted()).toEqual(['fresh', 'kept', 'garbled']));
+    expect(t.targetGenerations()).toEqual({ fresh: 0, kept: 1, garbled: 0 });
+  });
+});
+
+describe('定时任务登记会话名下的事（session:holdings）', () => {
+  it('count 只数删除会撤掉或停下的：指着给的会话的动态任务，加上指着系统给 id 的会话、启用着的配置文件里的任务；指着按固定 id 建档的会话的配置文件里的任务不算', async () => {
+    const t = await boot([
+      fromConfig('cfg-room', ROOM),
+      fromConfig('cfg-local', LOCAL),
+      fromConfig('cfg-off', ROOM, { enabled: false }),
+    ]);
+    await t.sm().ensureSession(LOCAL);
+    t.svc().addJob(dynamic('dyn-room', ROOM));
+    t.svc().addJob(dynamic('dyn-local', LOCAL));
+    t.svc().addJob(dynamic('dyn-other', OTHER));
+    const { count, label } = t.holdings();
+
+    expect(toSource(label)).toBe('定时任务');
+    expect(count([ROOM])).toBe(2);
+    expect(count([LOCAL])).toBe(1);
+    expect(count([ROOM, LOCAL, OTHER])).toBe(4);
+    expect(count([WEB, CHILD])).toBe(0);
+  });
+
+  it('stop 撤掉指着这些会话的动态任务、落盘、每个会话记一条 info；删除事件不再撤', async () => {
+    const t = await boot();
+    t.svc().addJob(dynamic('to-room', ROOM));
+    t.svc().addJob(dynamic('to-web', WEB));
+    t.svc().addJob(dynamic('to-other', OTHER));
+    await vi.waitFor(() => expect(t.persisted()).toEqual(['to-room', 'to-web', 'to-other']));
+
+    await t.holdings().stop([ROOM, WEB]);
+    expect(t.jobs()).toEqual(['to-other']);
+    await vi.waitFor(() => expect(t.persisted()).toEqual(['to-other']));
+    expect(t.infos()).toContain(`会话 ${ROOM} 已删除，删掉它的 1 个定时任务`);
+    expect(t.infos()).toContain(`会话 ${WEB} 已删除，删掉它的 1 个定时任务`);
+
+    await t.emitDeleted(OTHER);
+    expect(t.jobs()).toEqual(['to-other']);
   });
 });
 

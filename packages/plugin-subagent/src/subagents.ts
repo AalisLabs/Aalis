@@ -832,7 +832,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       function: {
         name: 'subagent_delete',
         description:
-          '删除本会话的一个直接子代理，连同它再派出的各级与对话记录。只能删本会话派出的，不能删根会话或别的会话的子代理。',
+          '删除本会话的一个直接子代理，连同它再派出的各级与对话记录；会一起停下它在跑的一轮与后台任务、撤掉指着它的定时任务。只能删本会话派出的，不能删根会话或别的会话的子代理。',
         parameters: {
           type: 'object',
           properties: { id: { type: 'string', description: '子代理 id' } },

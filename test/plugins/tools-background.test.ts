@@ -21,8 +21,9 @@ import { toolRequest } from '../fixtures/tool-call.js';
 // ════════════════════════════════════════════════════════════
 // 工具执行器一层的转后台（plugin-tools）：声明了 background 的工具多两项参数（runInBackground、waitSeconds），
 // 过了守卫之后先等让出时限，到时没结束就登记成后台任务、先回给模型；登记表（backgroundTasks）可查、可取输出、可停，
-// 停用与撤回时落成 aborted，会话删除时停掉并删掉，状态变了写进插件数据。正常结束（含失败）时向发起它的会话注入结束通知，
-// 身份取发起它的那次调用。四个后台任务工具只在有可转后台的工具时下发；停任务声明只限 owner、要确认，由执行守卫按声明判
+// 停用与撤回时落成 aborted，删会话时先叫停（落成 stopped）、删除时删掉，状态变了写进插件数据。正常结束（含失败）时向
+// 发起它的会话注入结束通知，身份取发起它的那次调用。四个后台任务工具只在有可转后台的工具时下发；停任务声明只限 owner、
+// 要确认，由执行守卫按声明判
 //（这里的守卫是替身，真权限插件下的裁决见 self-acting-confirm.test.ts）。全程假计时器与替身工具，不启动真实进程。
 // ════════════════════════════════════════════════════════════
 
@@ -735,7 +736,7 @@ describe('停止、撤回、停用与会话删除', () => {
     expect(parse(await result)).toEqual({ error: '调用已中止，未执行' });
   });
 
-  it('可转后台的调用等审批时会话被删除：交给守卫的信号随之断开，未决的审批撤销，批下来也不执行', async () => {
+  it('可转后台的调用等审批时会话名下的事被叫停：交给守卫的信号随之断开，未决的审批撤销，批下来也不执行；叫停等守卫回来', async () => {
     let approve = () => {};
     const approval = new Promise<null>(resolve => {
       approve = () => resolve(null);
@@ -744,10 +745,14 @@ describe('停止、撤回、停用与会话删除', () => {
     w.slow();
     const result = w.registry.execute('zz_slow', {}, turn().ctx);
     await flush();
-    w.tasks.deleteSession(SESSION);
+    const stopping = track(w.tasks.stopSessions([SESSION]));
     expect(w.guarded[0].signal?.aborted).toBe(true);
+    await flush();
+    expect(stopping.done()).toBe(false);
     approve();
     expect(parse(await result)).toEqual({ error: '调用已中止，未执行' });
+    await flush();
+    expect(stopping.done()).toBe(true);
     expect(w.runs).toEqual([]);
   });
 
@@ -794,19 +799,63 @@ describe('停止、撤回、停用与会话删除', () => {
     expect(store.writes(), '不再写盘').toBe(writes);
   });
 
-  it('会话删除停掉它的任务并删掉登记，不通知；别的会话照常', async () => {
+  it('叫停会话名下的事：给的会话里在跑的调用（前台与后台）一并中止，全部落定才兑现、不设宽限；后台的落成 stopped，不通知；别的会话照常', async () => {
+    const w = world();
+    w.slow('zz_hang', { hang: true });
+    const mine = parse(await w.registry.execute('zz_hang', { runInBackground: true }, turn().ctx));
+    const foreground = w.registry.execute('zz_hang', {}, turn().ctx);
+    await flush();
+    await w.registry.execute('zz_hang', { runInBackground: true }, turn({ sessionId: OTHER }).ctx);
+    const stopping = track(w.tasks.stopSessions([SESSION]));
+    expect(w.runs.map(r => r.ctx.signal?.aborted)).toEqual([true, true, false]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(stopping.done(), '晚落定的还没落定').toBe(false);
+    w.runs[0].finish();
+    await flush();
+    expect(stopping.done(), '前台的还没落定').toBe(false);
+    w.runs[1].finish();
+    await foreground;
+    await flush();
+    expect(stopping.done()).toBe(true);
+    expect(w.tasks.list().map(t => [t.id === mine.taskId ? 'mine' : t.sessionId, t.status])).toEqual([
+      ['mine', 'stopped'],
+      [OTHER, 'running'],
+    ]);
+    expect(w.notices()).toEqual([]);
+    w.runs[2].finish();
+    await flush();
+    expect(w.notices().map(n => n.sessionId)).toEqual([OTHER]);
+    await expect(w.tasks.stopSessions([SESSION]), '没有在跑的：立即兑现').resolves.toBeUndefined();
+  });
+
+  it('会话名下在跑的后台任务个数：只数给的会话里状态是 running 的，前台的调用与结束的任务不算', async () => {
+    const w = world();
+    w.slow();
+    await w.registry.execute('zz_slow', { runInBackground: true }, turn().ctx);
+    await w.registry.execute('zz_slow', { runInBackground: true }, turn().ctx);
+    void w.registry.execute('zz_slow', {}, turn().ctx);
+    await w.registry.execute('zz_slow', { runInBackground: true }, turn({ sessionId: OTHER }).ctx);
+    w.runs[1].finish();
+    await flush();
+    expect(w.tasks.runningIn([SESSION])).toBe(1);
+    expect(w.tasks.runningIn([SESSION, OTHER])).toBe(2);
+    expect(w.tasks.runningIn(['zz-none'])).toBe(0);
+  });
+
+  it('会话删除只删掉它的登记，不中止、不通知；别的会话照常', async () => {
     const w = world();
     w.slow();
     const mine = parse(await w.registry.execute('zz_slow', { runInBackground: true }, turn().ctx));
     await w.registry.execute('zz_slow', { runInBackground: true }, turn({ sessionId: OTHER }).ctx);
     w.tasks.deleteSession(SESSION);
-    expect(w.runs[0].ctx.signal?.aborted).toBe(true);
-    expect(w.runs[1].ctx.signal?.aborted).toBe(false);
+    expect(w.runs.map(r => r.ctx.signal?.aborted)).toEqual([false, false]);
     await flush();
     expect(w.tasks.list().map(t => t.sessionId)).toEqual([OTHER]);
     expect(w.changes()).toContainEqual({ removed: mine.taskId, sessionId: SESSION });
+    w.runs[0].finish();
     w.runs[1].finish();
     await flush();
+    expect(w.tasks.list().map(t => t.sessionId)).toEqual([OTHER]);
     expect(w.notices().map(n => n.sessionId)).toEqual([OTHER]);
   });
 });

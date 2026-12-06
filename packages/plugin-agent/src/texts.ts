@@ -1,6 +1,6 @@
 // 本插件自己的原文字典：显示名与配置项，发到会话里的「[系统]」「[错误]」与 LLM 解析失败的说明，用量拆分表的分项名，按会话
-// 字段的称呼与说明，/stop 的说明与回复，/model 与 /persona 的说明与分页回复，没装识图插件时这一轮的图看不了、读不出的说明
-// （写给模型，用原文）
+// 字段的称呼与说明，/stop 的说明与回复，删会话时列出的会话名下在跑的回合的称呼，/model 与 /persona 的说明与分页回复，没装识图
+// 插件时这一轮的图看不了、读不出的说明（写给模型，用原文）
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -60,6 +60,7 @@ const SOURCE = {
   stopped: '已停下这一轮',
   stopIdle: '没有在跑的一轮',
   stopDenied: '只有这一轮里说过话的人和 owner 能停',
+  holdingsLabel: '在跑的回合',
   modelDescription: '列出/搜索可用对话模型。分页显示，-p 翻页；如 /model grok',
   personaDescription: '列出/搜索可用人设（分页，-p 翻页）',
   pageOptionDescription: '页码（默认 1）',

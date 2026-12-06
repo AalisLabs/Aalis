@@ -1,11 +1,13 @@
-// 本插件自己的原文字典：显示名（同为工具分组名）与分组概述、配置项与配置报错，计划任务页的文字、调度与状态两列、动作回执与报错
-// （服务拒收的原因同 scheduler_create_job 等工具共用，工具取原文），「最近结果」一列，持久化文件读不出、任务排不上、目标会话已
-// 删除与执行身份写错的提示，保存回执与拒写期间的附注（附注与 scheduler_create_job 共用，工具取原文）
+// 本插件自己的原文字典：显示名（同为工具分组名）与分组概述、删会话时列出的会话名下定时任务的称呼、配置项与配置报错，计划任务页
+// 的文字、调度与状态两列、动作回执与报错（服务拒收的原因同 scheduler_create_job 等工具共用，工具取原文），「最近结果」一列，
+// 持久化文件读不出、任务排不上、目标会话已删除与执行身份写错的提示，保存回执与拒写期间的附注（附注与 scheduler_create_job
+// 共用，工具取原文）
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
 const SOURCE = {
   displayName: '定时任务',
+  holdingsLabel: '定时任务',
   groupSummary: '创建、查看和取消定时/周期性自主行动计划',
   jobsLabel: '计划任务列表',
   jobsDescription: '配置定时/周期性任务，让 AI 主动执行计划。',

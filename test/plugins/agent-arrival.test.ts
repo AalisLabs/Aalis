@@ -179,7 +179,10 @@ async function boot({
     });
   /** 记忆服务的提供者本身（不经活句柄） */
   const backend = () => host.services.use.get(memory) as MemoryService;
-  /** 像会话管理那样删掉 sessionId：换一代，发 session:deleted，再清它的数据（结果行不带 type: 'context'） */
+  /**
+   * 像会话管理那样删掉 sessionId：换一代，发 session:deleted，再清它的数据（结果行不带 type: 'context'）。用到它的用例里删的时候
+   * 没有在跑的一轮，不叫停会话名下的事
+   */
   const deleteSession = async (sessionId: string) => {
     generation++;
     await host.events.use.emit('session:deleted', sessionId);

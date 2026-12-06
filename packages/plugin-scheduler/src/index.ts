@@ -1,4 +1,5 @@
 import { agent } from '@aalis/api-agent';
+import { contributions } from '@aalis/api-contributions';
 import { cronEngine } from '@aalis/api-cron-engine';
 import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
@@ -64,6 +65,11 @@ interface SchedulerJobConfig {
   timeZone?: string;
 }
 
+/** 调度表里的任务：动态任务另记收下时目标会话删过的次数（见 targetDeleted），随任务落盘；配置文件里的任务没有这一项 */
+interface JobConfig extends SchedulerJobConfig {
+  targetGeneration?: number;
+}
+
 interface SchedulerConfig {
   jobs: SchedulerJobConfig[];
   /** 持久化文件路径：动态任务与配置里一次性任务的执行记录 */
@@ -91,7 +97,7 @@ function intervalProblem(seconds: number): TextRef | null {
 // ──────────── 运行时状态 ────────────
 
 interface JobRuntime {
-  config: SchedulerJobConfig;
+  config: JobConfig;
   /** 固定间隔 / 一次性 定时器 */
   timer: ReturnType<typeof setInterval> | null;
   /** cron 订阅 dispose（来自 cron-engine.subscribe） */
@@ -270,10 +276,12 @@ const uses = {
   /** 计划任务页的登记口；无 WebUI 时调度照常运行 */
   webui: optional(webuiServer),
   /**
-   * 认调用所在的会话是不是子会话（在子会话里建任务要写明目标），问目标会话是不是删过（见 targetRetired）；没有会话管理就没有子会话，
+   * 认调用所在的会话是不是子会话（在子会话里建任务要写明目标），问目标会话删过没有（见 targetDeleted）；没有会话管理就没有子会话，
    * 也没有删除
    */
   sessionManager: optional(sessionManager),
+  /** 会话名下的定时任务登记在这里，删会话时由会话管理叫停；不在时会话管理不删会话 */
+  contributions: optional(contributions),
   /**
    * 到点的消息经 inbound:message 交给网关，由它经整条处理链（流控、指令等）交给 agent。必需：往 agent 交消息的只有网关，它不在
    * 时到点的消息没人收、直接丢掉，任务却照样记成执行过（一次性任务也记成执行过）；本插件随网关停下、网关回来再起
@@ -314,7 +322,7 @@ async function run(caps: Caps): Promise<void> {
   // 配置中定义的任务名称集合（不需要持久化）
   const configJobNames = new Set(config.jobs.map(j => j.name));
   // 动态任务集合（需要持久化）
-  const dynamicJobs = new Map<string, SchedulerJobConfig>();
+  const dynamicJobs = new Map<string, JobConfig>();
 
   // ── 持久化读写 （经 storage 抽象，默认 data:/scheduler-jobs.json） ──
   // 文件形状：{ jobs: [动态任务], onceFired: { <配置里一次性任务的名字>: <执行过的那次 runAt 原文> } }
@@ -432,7 +440,7 @@ async function run(caps: Caps): Promise<void> {
           // 随之删掉），回原因
           const rt = runtimes.get(rowKey);
           if (rt?.running) throw new TextError(t('jobRunning', { name: rowKey }));
-          if (rt && skipRetiredTarget(rt)) {
+          if (rt && skipDeletedTarget(rt)) {
             throw new TextError(
               t(configJobNames.has(rowKey) ? 'targetDeletedTrigger' : 'targetDeletedDropped', { name: rowKey }),
             );
@@ -533,7 +541,7 @@ async function run(caps: Caps): Promise<void> {
     ],
   });
 
-  async function loadDynamicJobs(): Promise<{ jobs: SchedulerJobConfig[]; onceFired: Map<string, string> }> {
+  async function loadDynamicJobs(): Promise<{ jobs: JobConfig[]; onceFired: Map<string, string> }> {
     /** 失败出在读文件这一步（persistPath 的根名写错、文件读不了），文件内容未必有错 */
     let reading = true;
     try {
@@ -578,6 +586,8 @@ async function run(caps: Caps): Promise<void> {
           content: String(j.content ?? ''),
           enabled: j.enabled !== false,
           paused: j.paused === true,
+          // 没有这一项的（它加上之前存的）按 0
+          targetGeneration: Number.isSafeInteger(j.targetGeneration) && j.targetGeneration > 0 ? j.targetGeneration : 0,
         };
       });
       return { jobs, onceFired };
@@ -598,7 +608,7 @@ async function run(caps: Caps): Promise<void> {
   // ── 发送调度消息 ──
 
   async function executeJob(rt: JobRuntime): Promise<void> {
-    if (rt.running || skipRetiredTarget(rt)) return;
+    if (rt.running || skipDeletedTarget(rt)) return;
 
     rt.running = true;
     jobsPage.invalidate();
@@ -673,20 +683,30 @@ async function run(caps: Caps): Promise<void> {
   function sessionRetired(sessionId: string): boolean {
     return sessionManager.present && sessionManager.use.isRetired(sessionId);
   }
-  /** 配置文件里目标会话删过的任务各一条指向配置的提示（见 targetRetired）：任务删掉时撤回 */
+  /** 配置文件里目标会话删过的任务各一条指向配置的提示（见 configTargetRetired）：任务删掉时撤回 */
   const retiredTargets = new Map<string, NoticeHandle>();
   function clearRetiredTarget(name: string): void {
     retiredTargets.get(name)?.clear();
     retiredTargets.delete(name);
   }
   /**
-   * 目标会话是不是删过、不会再回来（{@link sessionRetired}），删过的到点与立即执行都不执行。配置文件里启用着的任务的提示跟着答案走：
-   * 删过的发一条、记一条告警（已发的不重发），没删过的撤回（换后端之后答案会变）
+   * 目标会话删过没有，删过的到点与立即执行都不执行。动态任务比收下时记下的删过次数与会话管理此刻记的（generationOf，跟会话表
+   * 一起存着），不相等即收下之后删过：按调用方给的 id 建档的会话删掉之后按同一个 id 建回来的也认得出，删除那一刻本插件不在也一样。
+   * 配置文件里的任务问删过、不会再回来（见 configTargetRetired）。会话管理不在时问不了，按没删过（见 sessionRetired）
    */
-  function targetRetired(rt: JobRuntime): boolean {
+  function targetDeleted(rt: JobRuntime): boolean {
+    if (configJobNames.has(rt.config.name)) return configTargetRetired(rt);
+    return (
+      sessionManager.present && sessionManager.use.generationOf(rt.config.sessionId) !== rt.config.targetGeneration
+    );
+  }
+  /**
+   * 配置文件里的任务的目标会话是不是删过、不会再回来（{@link sessionRetired}）。启用着的任务的提示跟着答案走：删过的发一条、记一条
+   * 告警（已发的不重发），没删过的撤回（换后端之后答案会变）
+   */
+  function configTargetRetired(rt: JobRuntime): boolean {
     const { name, sessionId, enabled } = rt.config;
     const retired = sessionRetired(sessionId);
-    if (!configJobNames.has(name)) return retired;
     if (!retired || !enabled) clearRetiredTarget(name);
     else if (!retiredTargets.has(name)) {
       logger.use.warn(`配置文件里的任务 ${name} 指着的会话 ${sessionId} 已删除，到点不执行`);
@@ -704,11 +724,11 @@ async function run(caps: Caps): Promise<void> {
     return retired;
   }
   /**
-   * 到点与立即执行之前问目标会话删没删过，删过的这次不执行：动态任务随之删掉（{@link dropDeleted}），一次性的也一样；配置文件里的
-   * 任务原因在提示里，每次到点只记调试日志
+   * 到点与立即执行之前问目标会话删没删过（{@link targetDeleted}），删过的这次不执行：动态任务随之删掉（{@link dropDeleted}），
+   * 一次性的也一样；配置文件里的任务原因在提示里，每次到点只记调试日志
    */
-  function skipRetiredTarget(rt: JobRuntime): boolean {
-    if (!targetRetired(rt)) return false;
+  function skipDeletedTarget(rt: JobRuntime): boolean {
+    if (!targetDeleted(rt)) return false;
     if (configJobNames.has(rt.config.name)) {
       logger.use.debug(`任务 ${rt.config.name} 的目标会话 ${rt.config.sessionId} 已删除，这次不执行`);
     } else dropDeleted([rt]);
@@ -729,7 +749,7 @@ async function run(caps: Caps): Promise<void> {
     );
   }
 
-  function initJob(jobCfg: SchedulerJobConfig): void {
+  function initJob(jobCfg: JobConfig): void {
     if (runtimes.has(jobCfg.name)) return;
     clearUnscheduled(jobCfg.name);
 
@@ -842,7 +862,7 @@ async function run(caps: Caps): Promise<void> {
    * 补一次（那时目标照样删过，照样不执行）
    */
   function fireOneShot(rt: JobRuntime): Promise<void> {
-    if (rt.paused || rt.running || skipRetiredTarget(rt)) return Promise.resolve();
+    if (rt.paused || rt.running || skipDeletedTarget(rt)) return Promise.resolve();
     if (rt.timer) clearTimeout(rt.timer as unknown as ReturnType<typeof setTimeout>);
     const { name, runAt } = rt.config;
     if (!configJobNames.has(name)) dynamicJobs.delete(name);
@@ -953,6 +973,12 @@ async function run(caps: Caps): Promise<void> {
     }
   }
 
+  /** 收下的动态任务：另记目标会话此刻删过的次数（见 targetDeleted）；会话管理不在时问不了，记 0 */
+  const received = (job: SchedulerJobConfig): JobConfig => ({
+    ...job,
+    targetGeneration: sessionManager.present ? sessionManager.use.generationOf(job.sessionId) : 0,
+  });
+
   /**
    * 清理段开始之后置位，新建与修改一律拒收：拿着旧服务对象的调用方此时再交来任务，会在本实例上挂清理不再撤的定时器与
    * cron 订阅、照常触发，还按本实例的内存整表写盘，盖掉新实例的文件。删除、暂停与恢复不用拦：清理段清空了调度表，
@@ -1023,8 +1049,9 @@ async function run(caps: Caps): Promise<void> {
       rejectConfigName(job.name);
       rejectInvalidSchedule(job);
       rejectRetiredTarget(job);
-      initJob(job);
-      dynamicJobs.set(job.name, job);
+      const stored = received(job);
+      initJob(stored);
+      dynamicJobs.set(job.name, stored);
       writes.request();
     },
     setJob(job) {
@@ -1035,8 +1062,9 @@ async function run(caps: Caps): Promise<void> {
       rejectRetiredTarget(job);
       const existed = runtimes.get(job.name);
       if (existed) dropJob(existed);
-      initJob(job);
-      dynamicJobs.set(job.name, job);
+      const stored = received(job);
+      initJob(stored);
+      dynamicJobs.set(job.name, stored);
       writes.request();
     },
     removeJob(jobName) {
@@ -1067,8 +1095,8 @@ async function run(caps: Caps): Promise<void> {
   // ── 会话删除：指着它的任务一并清掉 ──
 
   /**
-   * 撤掉目标会话删掉了的动态任务，落盘、页面重取，记一条 info：删除事件来时（deleted 是删掉的会话），与会话管理上线、到点、立即
-   * 执行时问到目标删过的都经这里，发现了就删
+   * 撤掉目标会话删掉了的动态任务，落盘、页面重取，记一条 info：删会话时叫停会话名下的事（deleted 是删掉的会话），与会话管理上线、
+   * 到点、立即执行时问到目标删过的都经这里，发现了就删
    */
   function dropDeleted(rts: readonly JobRuntime[], deleted?: string): void {
     if (rts.length === 0) return;
@@ -1084,20 +1112,37 @@ async function run(caps: Caps): Promise<void> {
   /** 动态任务（不是配置文件里的） */
   const dynamicOnly = (rts: readonly JobRuntime[]) => rts.filter(rt => !configJobNames.has(rt.config.name));
 
-  // 删除事件来时，动态任务不论是哪种会话的都删掉、落盘（按调用方给的 id 建档的会话，如在会话表里没有的会话上写设置时建的，
-  // 删掉之后还能按同一个 id 建回来，指着它的动态任务照样随这次删除删掉）；
-  // 配置文件里的不改配置文件，目标删过、不会再回来的到点不执行并提示改目标会话（见 targetRetired）。子会话随父会话删掉时各自发一次
-  // 删除事件
-  events.use.on('session:deleted', sessionId => {
-    const targeting = [...runtimes.values()].filter(rt => rt.config.sessionId === sessionId);
-    for (const rt of targeting) if (configJobNames.has(rt.config.name)) targetRetired(rt);
-    dropDeleted(dynamicOnly(targeting), sessionId);
+  /** 指着这些会话的任务 */
+  const targeting = (sessionIds: readonly string[]) => {
+    const ids = new Set(sessionIds);
+    return [...runtimes.values()].filter(rt => ids.has(rt.config.sessionId));
+  };
+  // 会话名下的定时任务：删会话时由会话管理叫停。数的是删除会撤掉或停下的：动态任务，加上目标会话由会话管理给 id（删掉之后不会
+  // 再回来）的、启用着的配置文件里的任务。叫停时动态任务不论是哪种会话的都删掉、落盘（按调用方给的 id 建档的会话，如在会话表里
+  // 没有的会话上写设置时建的，删掉之后还能按同一个 id 建回来，指着它的动态任务照样随这次删除删掉）；配置文件里的不改配置文件，
+  // 目标删过、不会再回来的到点不执行并提示改目标会话（见 configTargetRetired）。子会话随父会话删掉时各叫一次
+  caps.contributions.use.contribute('session:holdings', {
+    id: 'jobs',
+    label: t('holdingsLabel'),
+    count: sessionIds =>
+      targeting(sessionIds).filter(
+        rt =>
+          !configJobNames.has(rt.config.name) ||
+          (rt.config.enabled && sessionManager.use.getSession(rt.config.sessionId)?.idGenerated === true),
+      ).length,
+    async stop(sessionIds) {
+      for (const sessionId of sessionIds) {
+        const jobs = targeting([sessionId]);
+        for (const rt of jobs) if (configJobNames.has(rt.config.name)) configTargetRetired(rt);
+        dropDeleted(dynamicOnly(jobs), sessionId);
+      }
+    },
   });
-  // 删除事件只在删的那一刻发，那时本插件不在（停用、重载、依赖停下）就收不到。会话管理上线（含本插件激活、它晚到或换了一家）时按它
-  // 记下的删过的 id 理一遍：目标删过的动态任务删掉、落盘，配置文件里的发提示。会话表里没有的 id 不算删过：判不出是删掉了还是从没
-  // 建过档（任务的目标可以是会话管理没给过的 id，如配置文件里写的内部会话，常常还没建档）。之后答案变了的（换后端）到点与立即执行时认出来（见 skipRetiredTarget）
+  // 叫停只在删的那一刻，那时本插件不在（停用、重载、依赖停下）就叫不到。会话管理上线（含本插件激活、它晚到或换了一家）时按它记下的
+  // 理一遍（见 targetDeleted）：目标删过的动态任务删掉、落盘，配置文件里的发提示。之后答案变了的（换后端）到点与立即执行时认出来
+  // （见 skipDeletedTarget）
   sessionManager.follow(() => {
-    dropDeleted(dynamicOnly([...runtimes.values()].filter(targetRetired)));
+    dropDeleted(dynamicOnly([...runtimes.values()].filter(targetDeleted)));
   });
 
   // ── 注册 AI 工具：让 Agent 可以自主创建/管理任务 ──

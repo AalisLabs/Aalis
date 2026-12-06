@@ -33,7 +33,7 @@ export interface AgentService {
 - 对话调用走业务句柄 `agent.use`（如 `agent.use.handleMessage(message)`）：转发给本插件选中的那一家，每次访问成员重新解析。`handleMessage` 返回时这条输入已落定（所在的一轮结束，或它被放掉、被丢掉）；按调用的先后交进自己的通道（只在会话被按住时让出，放开之后按调用的先后交进），网关据此调了就让同一会话后到的往下交；进了自己的通道时在消息上标交接完的时刻（schema-message 的 `handedOver`）；入口记下这个会话的代号（api-session-manager 的 `generationOf`），交给通道之前（按住期间等着的放开之后）再取一次，变了的是会话删除之前的一代，放掉、不归档。
 - `arrive(message)`：一条入站消息到了。网关过了 `inbound:command`、判定要不要回之前交来，等它返回再往下走。群里（有聊天窗口的会话）不带来源的话在这里经 message-archive 的 `recordArrival` 记进聊天记录（记下的时间戳写在消息的 `recordedAt` 上），聊天记录按到的先后排；之后它在哪一步落定都只把那一条补成最终的样子（下文的「归档」对它就是补那一条），不另记（那一条已被删掉的，如清了消息历史，在它到的位置另记）、不带回合 id；被丢掉、所在的一轮被拦下的那一条照到的时候的样子留着。IM 房间以外的会话里的话与带来源的注入不在这里记。会话被按住（清消息历史、删会话）期间到的等放开再记，放开时会话已换了一代的不记。
 - `abort(sessionId, { turnId?, queued?, reason?, by? })`：停下这个会话在跑的一轮。给了 `turnId` 而对不上（那一轮已结束或换成了新一轮）时什么也不停；`queued` 为真时连同排队与待插入、还没进一轮的输入一起放掉（不开轮，在那一轮收尾时归档，不带回合 id，归档完这一轮才落定），否则它们照常开下一轮；`reason` 只写进回合结束那一行日志；`by` 是停下这一轮的那一个人（平台与账号），不给即没有具体的人，参考实现据此在历史里给下一轮的模型写停下标记（schema-message 的 `TurnStopped`）。返回有没有停下在跑的一轮。
-- `clearing(sessionIds, clear, reason?)`：清消息历史的一方（`/clear` 与会话管理删会话）把整条清理（`memory:clear` 链连同默认动作；会话管理删会话时交来的先删各级子会话、发 `session:deleted`）交给它：先停下这些会话（不给即全部会话）在跑的一轮、放掉排着与待插入的输入（不归档），等它们落定、`arrive` 正在写的写完再跑 `clear`，按住这些会话到 `clear` 结束，这期间到的输入之后再记、再处理。停下与按住在各家清理之外，不看中间件在清理链上的位置。实现者自己的 `session:deleted` 监听在这次按住之内被调用，不能等按住放开。`reason` 同 `abort` 的，只写进回合结束那一行日志。
+- `clearing(sessionIds, clear, reason?)`：清消息历史的一方（`/clear` 与会话管理删会话）把整条清理（`memory:clear` 链连同默认动作；会话管理删会话时交来的先删各级子会话、叫停会话名下的事、发 `session:deleted`）交给它：先停下这些会话（不给即全部会话）在跑的一轮、放掉排着与待插入的输入（不归档），等它们落定、`arrive` 正在写的写完再跑 `clear`，按住这些会话到 `clear` 结束，这期间到的输入之后再记、再处理。停下与按住在各家清理之外，不看中间件在清理链上的位置。实现者自己登记的 `session:holdings` 的 `stop` 与 `session:deleted` 监听在这次按住之内被调用，不能等按住放开。`reason` 同 `abort` 的，只写进回合结束那一行日志。
 - 事件 `agent:queue`：`{ sessionId, waiting }`，这个会话排着与待插入的输入里逐条处理完的，按入队先后。一条列进去之后一直列到它进了一轮之后归档完、被放掉或被丢掉：从排着或待插入进了一轮的照样列着，归档完才移走；群里一到就记过的列着的同时已在聊天记录里。列表变了时发。
 - `assignModel(sessionId, model)`：把这个会话本会话层的对话模型设成 `model`（写进会话设置）。子代理插件给子会话指定模型时，在建好之后、发首条消息之前调；会话设置不在或写入被拒时抛错。
 - `TokenUsageEvent` / `TokenUsageBreakdown` / `TokenUsagePart`：每次 LLM 调用之后通过 `token:usage` 事件 emit 的输入用量：`used` 取模型服务返回的输入 token（没有时取估算），11 桶拆分与按显示次序排好、带显示名的拆分表 `parts`（界面照画）是估算的拆分，另带本回合到这次调用为止是否经过了硬裁剪（`trimmed`）、按没经过硬裁剪的列表估算的历史与工具结果（`untrimmedHistory`）、会话历史的条数（`historyMessages`，只数对话消息，含条数线之外、没发给模型的部分）与所在回合的 `turnId`（回应 `token:request` 的快照不带）。
@@ -66,7 +66,7 @@ export interface AgentService {
 - `plugin-session-server`：停止键（`turn/abort`）调 `agent.use.abort(sessionId, { turnId, reason: '停止键', by: 连接身份 })`，只停在跑的一轮；后台页「全部停止」对每个下级会话调 `abort(id, { queued: true, reason: '全部停止', by: 连接身份 })`。agent 不在时回 `unsupported`。
 - `plugin-flow-control`：禁言（`setMuted` 时长大于 0）调 `abort(sessionId, { queued: true, reason: '禁言' })`，不交 `by`。
 - `plugin-commands`：清消息历史的 `/clear` 把整条 `memory:clear` 链交给 `clearing`（`/clear all` 不给会话 id）。
-- `plugin-session-manager`：删会话时把发 `session:deleted` 与清数据两步交给 `clearing([id], …)`。
+- `plugin-session-manager`：删会话时把删子会话、叫停会话名下的事、发 `session:deleted` 与清数据交给 `clearing([id], …)`。
 
 **钩子订阅方**：`plugin-file-reader` / `plugin-media`（`agent:input:before`，处理文件附件、识别媒体附件）、`plugin-persona`（`agent:reply:before`）、`plugin-checkpoint`、`plugin-session-manager`、`plugin-memory-summary`、`plugin-subagent` / `plugin-tool-search` 等。
 

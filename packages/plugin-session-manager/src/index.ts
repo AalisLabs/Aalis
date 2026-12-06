@@ -41,7 +41,7 @@ import { type SessionFieldReader, sessionFields } from '@aalis/api-session-setti
 import { storage } from '@aalis/api-storage';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
-import { asText, type TextRef, textOf, toSource, truncateParams, withText } from '@aalis/schema-i18n';
+import { asText, TextError, type TextRef, textOf, toSource, truncateParams, withText } from '@aalis/schema-i18n';
 import type { FromTurn, IncomingMessage, Message } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
 import { ATTACHMENT_KINDS, createSessionAttachments } from './attachments.js';
@@ -113,6 +113,8 @@ const SESSIONS = 'sessions';
 const PLACES = 'places';
 /** 删过、不会再回来的会话 id（isRetired）：键是会话 id，内容为空 */
 const RETIRED = 'sessions-retired';
+/** 各会话开始删除的次数（generationOf）：键是会话 id，内容为 `{ times }`，times 是正整数 */
+const DELETIONS = 'sessions-deletions';
 /** 必填字段不对、没有载入的记录移到 `<命名空间>-rejected`：留在原处会被之后同键的建档整条覆盖 */
 const REJECTED_SUFFIX = '-rejected';
 /** 工作区的场所键前缀；默认工作区的 id 为 default */
@@ -150,11 +152,22 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
 
 /**
  * SessionManager 用到的能力：落盘的 memory、会话事件、memory:clear 钩子、标题生成的 LLM 与输出语言、中止读表重试的 lifecycle，
- * 房间建档时取类型声明、解析接管房间的适配器实例的 platform，与取别的会话时看在不在的会话设置（sessionFields）
+ * 房间建档时取类型声明、解析接管房间的适配器实例的 platform，取别的会话时看在不在的会话设置（sessionFields），与删除时叫停会话名下
+ * 的事的贡献点（contributions）
  */
 type ManagerCaps = Pick<
   Caps,
-  'memory' | 'events' | 'hooks' | 'logger' | 'llm' | 'i18n' | 'agent' | 'lifecycle' | 'platform' | 'sessionFields'
+  | 'memory'
+  | 'events'
+  | 'hooks'
+  | 'logger'
+  | 'llm'
+  | 'i18n'
+  | 'agent'
+  | 'lifecycle'
+  | 'platform'
+  | 'sessionFields'
+  | 'contributions'
 >;
 
 /** 回合的结局（api-agent 的 agent:turn:after） */
@@ -171,11 +184,12 @@ interface PlaceRecord extends PlaceInfo {
 /** 存在记忆后端元数据里的两张表 */
 type Table = typeof SESSIONS | typeof PLACES;
 
-/** 从一个后端读出来的会话表、场所记录与删过的会话 id */
+/** 从一个后端读出来的会话表、场所记录、删过的会话 id 与各会话删过的次数 */
 interface Loaded {
   sessions: Map<string, SessionInfo>;
   places: Map<string, PlaceRecord>;
   retired: Set<string>;
+  deletions: Map<string, number>;
 }
 
 class SessionManager implements SessionManagerService {
@@ -249,11 +263,16 @@ class SessionManager implements SessionManagerService {
    */
   private readonly unsavedRetired = new Set<string>();
   /**
-   * 各会话的代号（generationOf）：开始删除的次数，在 remove 里加一，没删过的为 0。只记删过的 id，一直留着（之后同一 id 再建档
-   * 也不换回去，半路上删除之前的一代才认得出来），每个删过的 id 占一项；随这次激活，会话管理重新激活时清空。新会话的 id 避开
-   * 这里的（见 {@link newId}）
+   * 各会话开始删除的次数（generationOf），在 remove 里加一，没删过的为 0。只记删过的 id，一直留着（之后同一 id 再建档也不换回去，
+   * 半路上删除之前的一代与记着往后要做的事的一方才认得出来），每个删过的 id 占一项。与会话表一同读表、换表与落盘，重新激活、重启
+   * 之后照样；落盘只写变了的（见 {@link unsavedDeletions}）。新会话的 id 避开这里的（见 {@link newId}）
    */
-  private readonly generations = new Map<string, number>();
+  private generations = new Map<string, number>();
+  /**
+   * 删过的次数里还没写进会话表所在后端的 id：落盘写这些 id 此刻的次数，写成了、写的期间没再删的去掉，写失败的留着随下一批写；读表时
+   * 清空（换成那一家记下的，加载窗口里新删的随换表时的写回写回旧的那一家）
+   */
+  private readonly unsavedDeletions = new Set<string>();
   /**
    * 在飞的回合：turnId → 所在会话与这一轮的结局（出错、被打断时带原因，被打断时另带这一轮的事实）。agent:turn:before 进出登记
    * 与注销，结局由 agent:turn:after 记下（被拦下的一轮不发它，没有结局）。第一方 agent 同一会话一轮接一轮，契约不限别的实现在同一会话并行几轮，
@@ -389,7 +408,21 @@ class SessionManager implements SessionManagerService {
       sessions,
       places: await this.readTable(instance, PLACES, '场所记录', storedPlace),
       retired: new Set((await instance.listMetadata(RETIRED)).map(entry => entry.key)),
+      deletions: await this.readDeletions(instance),
     };
+  }
+
+  /** 读各会话删过的次数：次数不是正整数的不载入、告警，这个会话按没删过算，下次删它时整条改写 */
+  private async readDeletions(instance: MemoryService): Promise<Map<string, number>> {
+    const deletions = new Map<string, number>();
+    const wrong: string[] = [];
+    for (const { key, data } of await instance.listMetadata(DELETIONS)) {
+      if (Number.isSafeInteger(data.times) && (data.times as number) > 0) deletions.set(key, data.times as number);
+      else wrong.push(key);
+    }
+    if (wrong.length > 0)
+      this.caps.logger.use.warn(`删过的次数不是正整数，没有载入，这些会话按没删过算：${wrong.join('、')}`);
+    return deletions;
   }
 
   /**
@@ -406,6 +439,8 @@ class SessionManager implements SessionManagerService {
     this.places = loaded?.places ?? new Map();
     this.retired = loaded?.retired ?? new Set();
     this.unsavedRetired.clear();
+    this.generations = loaded?.deletions ?? new Map();
+    this.unsavedDeletions.clear();
     if (!this.places.has(DEFAULT_PLACE.key)) this.places.set(DEFAULT_PLACE.key, newPlace(DEFAULT_PLACE));
     this.deleted = { [SESSIONS]: new Map(), [PLACES]: new Map() };
     this.dirty = false;
@@ -492,7 +527,7 @@ class SessionManager implements SessionManagerService {
    * - 一批里先删后写：墓碑的 del 都在记录的 put 之前（del 只发给表里已经没有的键，不会与 put 是同一个键）。停在半途、进程
    *   又停了时，少的是还没写到的新记录，不会旧的没删、新的已写（取消登记后马上再登记同一个目录，重启后同一个目录两条登记）。
    * - 幂等、可重试：两张表每次写的是全量快照（不是增量），删除只针对墓碑；失败时 dirty 复位、墓碑保留，下一次落盘把完整状态
-   *   重写一遍，前一次的半成品被整体覆盖。删过的 id 只增不删，只写还没写成的，失败时留着随下一批再写。
+   *   重写一遍，前一次的半成品被整体覆盖。删过的 id 与删过的次数只增不删，只写还没写成的，失败时留着随下一批再写。
    * 写入目标缺省取等完之后会话表所在的实例：等的期间可能已经换表，换人窗口里当前胜者可能已是新后端，旧表不能写过去。
    * 落定时在途期间有改动的随后排 1 秒后落盘（在途时不排，见 {@link schedule}）；这一批失败而在途期间没有改动的不另排，等下
    * 一次改动或停机再写。
@@ -502,7 +537,7 @@ class SessionManager implements SessionManagerService {
     while (this.flushing) await this.flushing;
     if (!this.dirty || !this.store) return;
     this.dirty = false;
-    const { ops, tombstones, retired } = this.snapshot();
+    const { ops, tombstones, retired, deletions } = this.snapshot();
     let release!: () => void;
     this.flushing = new Promise<void>(resolve => {
       release = resolve;
@@ -518,6 +553,8 @@ class SessionManager implements SessionManagerService {
         if (this.deleted[table].get(key) === token) this.deleted[table].delete(key);
       }
       for (const key of retired) this.unsavedRetired.delete(key);
+      // 写的期间又删了一次的，次数变了：留着随下一批写
+      for (const [key, times] of deletions) if (this.generations.get(key) === times) this.unsavedDeletions.delete(key);
     } finally {
       // 在途期间有没有改动：在失败复位 dirty 之前取，复位不算
       const changed = this.dirty;
@@ -529,10 +566,16 @@ class SessionManager implements SessionManagerService {
   }
 
   /**
-   * 全量快照：两张表的墓碑各一条 del 在前，每条记录一条 put 在后（见 {@link persist}），还没写成的删过的 id 各一条 put 在最后，
-   * 只写不删。它们排在墓碑之后：一批停在半途时，不会已记为删过、记录却还在会话表里（那样按地址找到的是它，之后的入站全被放掉）
+   * 全量快照：两张表的墓碑各一条 del 在前，每条记录一条 put 在后（见 {@link persist}），还没写成的删过的 id 与删过的次数各一条 put
+   * 在最后，只写不删。它们排在墓碑之后：一批停在半途时，不会已记为删过、记录却还在会话表里（那样按地址找到的是它，之后的入站全被
+   * 放掉）
    */
-  private snapshot(): { ops: MetadataOp[]; tombstones: Array<[Table, string, symbol]>; retired: string[] } {
+  private snapshot(): {
+    ops: MetadataOp[];
+    tombstones: Array<[Table, string, symbol]>;
+    retired: string[];
+    deletions: Array<[string, number]>;
+  } {
     const dels: MetadataOp[] = [];
     const puts: MetadataOp[] = [];
     const tombstones: Array<[Table, string, symbol]> = [];
@@ -550,7 +593,9 @@ class SessionManager implements SessionManagerService {
     }
     const retired = [...this.unsavedRetired];
     for (const key of retired) puts.push({ op: 'put', namespace: RETIRED, key, data: {} });
-    return { ops: [...dels, ...puts], tombstones, retired };
+    const deletions = [...this.unsavedDeletions].map((key): [string, number] => [key, this.generationOf(key)]);
+    for (const [key, times] of deletions) puts.push({ op: 'put', namespace: DELETIONS, key, data: { times } });
+    return { ops: [...dels, ...puts], tombstones, retired, deletions };
   }
 
   /**
@@ -780,7 +825,7 @@ class SessionManager implements SessionManagerService {
   }
 
   /**
-   * 新会话的 id：`session-` 加 8 位随机十六进制，撞上会话表里有的、这次激活里删过的、记下的删过的 id 就重抽。删过的不再交出：
+   * 新会话的 id：`session-` 加 8 位随机十六进制，撞上会话表里有的、记下删过次数的、记下的删过的 id 就重抽。删过的不再交出：
    * 删除做完之前收录、session:deleted 与清数据按 id 进行，会把同一 id 的新会话的入站放掉、数据清掉；落定也按代号表判建档之后开始的
    * 删除；记下的删过的 id 的入站一律放掉
    */
@@ -955,10 +1000,12 @@ class SessionManager implements SessionManagerService {
 
   /**
    * 逐个删掉这些会话（各连同下面各级子会话），返回删掉的会话数。删的是开始时认出的这几条记录，不按 id 现取：删一个要等（停回合、
-   * 清数据），轮到某一条时表里这个 id 已经不是它（途中被单独删掉，或删掉之后又按同一个 id 建回来）的跳过。哪一处抛错都不拦住
-   * 其余的，全部做完再交出：一处原样交出，几处合成一个挂着给人看的文字的 AggregateError（各级的摊平成一层）
+   * 叫停会话名下的事、清数据），轮到某一条时表里这个 id 已经不是它（途中被单独删掉，或删掉之后又按同一个 id 建回来）的跳过。哪一处
+   * 抛错都不拦住其余的，全部做完再交出：一处原样交出，几处合成一个挂着给人看的文字的 AggregateError（各级的摊平成一层）。贡献点
+   * 服务不在时抛错，一个都不删（见 {@link requireHoldings}）
    */
   private async removeAll(sessions: readonly SessionInfo[]): Promise<number> {
+    this.requireHoldings(sessions);
     const failures: unknown[] = [];
     let removed = 0;
     for (const session of sessions) removed += await this.remove(session, failures);
@@ -998,14 +1045,17 @@ class SessionManager implements SessionManagerService {
     let done!: () => void;
     this.removing.set(id, new Promise<void>(resolve => (done = resolve)));
     this.generations.set(id, this.generationOf(id) + 1);
+    this.unsavedDeletions.add(id);
 
     // 整个删除交给 agent 的 clearing：它先按住这个会话、停下在跑的一轮并等它收尾，按住到清完，删子会话期间这个会话也不开轮。先删
-    // 各级子会话（含活跃子会话），再发事件、清数据：监听方在事件里停掉这个会话在跑的东西，清数据时就不会有中途写回来的。子会话的
-    // 抛错收进 failures，不拦住余下的子会话与这个会话自己的发事件、清数据、给上一级发 session:updated：这个会话已摘掉，停在半路
-    // 的话它的数据不清，余下子会话的 parentId 悬空，也无法再删一次
+    // 各级子会话（含活跃子会话），再叫停这个会话名下的事、等它们全部停完，才发事件、清数据：任何一方删文件、清数据之前，这个会话
+    // 名下在跑的都已停下，清数据时就不会有中途写回来的。子会话与停不好的抛错收进 failures，不拦住余下的子会话与这个会话自己的
+    // 叫停、发事件、清数据、给上一级发 session:updated：这个会话已摘掉，停在半路的话它的数据不清，余下子会话的 parentId 悬空，也
+    // 无法再删一次
     let removed = 1;
     const finish = async () => {
       for (const child of children) removed += await this.remove(child, failures);
+      await this.stopHoldings(id, failures);
       await this.caps.events.use.emit('session:deleted', id);
       await this.clearDeletedSessionData(id);
     };
@@ -1021,6 +1071,33 @@ class SessionManager implements SessionManagerService {
     if (parent) await this.caps.events.use.emit('session:updated', parent);
     this.caps.logger.use.info(`会话删除: ${toSource(sessionLabel(session))} (${id})`);
     return removed;
+  }
+
+  /**
+   * 有要删的会话时要有贡献点服务：删除要经它叫停会话名下的事，它不在时抛错，什么都不动（这时只能删、停不了，删完之后在跑的东西
+   * 还往删掉的会话里写）
+   */
+  private requireHoldings(sessions: readonly SessionInfo[]): void {
+    if (sessions.length > 0 && !this.caps.contributions.present) throw new TextError(t('noHoldings'));
+  }
+
+  /**
+   * 叫停这个会话名下的事：`session:holdings` 登记的各份的 stop 一起发，全部落定才返回，没有上限。一份抛错、删除开始之后贡献点服务
+   * 才停用（这时叫不到各份）都记一条告警、收进 failures，不拦住删除的其余各步
+   */
+  private async stopHoldings(id: string, failures: unknown[]): Promise<void> {
+    if (!this.caps.contributions.present) {
+      this.caps.logger.use.warn(`删除会话时没有贡献点服务，会话名下在跑的事没能停下 [${id}]`);
+      failures.push(new TextError(t('holdingsUnstopped')));
+      return;
+    }
+    const holdings = this.caps.contributions.use.collect('session:holdings');
+    const settled = await Promise.allSettled(holdings.map(async ({ spec }) => spec.stop([id])));
+    settled.forEach((result, at) => {
+      if (result.status === 'fulfilled') return;
+      this.caps.logger.use.warn(`删除会话时${toSource(holdings[at].spec.label)}没停好 [${id}]:`, result.reason);
+      failures.push(result.reason);
+    });
   }
 
   private async clearDeletedSessionData(id: string): Promise<void> {
@@ -1178,6 +1255,7 @@ class SessionManager implements SessionManagerService {
     // 上（已摘掉的根会话下还没删到的子会话与单独删一个会话时一样，父会话链断开）；途中在它里面建根会话被拒，要删的根会话不会
     // 多出来。删会话抛错时会话树也已全部从表里摘掉（见 removeAll），记录照样删，错照样交出
     const roots = [...this.sessions.values()].filter(s => !s.parentId && this.placeOf(s.id).key === key);
+    this.requireHoldings(roots);
     this.unregistering.add(key);
     let removed: number | undefined;
     try {
@@ -1643,7 +1721,10 @@ const uses = {
   document: optional(ownHostConfig),
   /** 会话附件存在它的 attachments 根里；缺席时写附件抛错，清理、保留期与说明什么都不做 */
   storage: optional(storage),
-  /** 登记会话附件的四种清理类型，/clear -t 才选得中；缺席时登记排队 */
+  /**
+   * 删会话时叫停 session:holdings 登记的各份，缺席时有要删的会话就拒绝删除（见 SessionManager.requireHoldings）；登记会话附件的四种
+   * 清理类型，/clear -t 才选得中，缺席时登记排队
+   */
   contributions: optional(contributions),
   config,
   events,

@@ -3,6 +3,7 @@ import type { Source } from '../texts.js';
 
 export default defineLocale<Source>()({
   displayName: 'Scheduled tasks',
+  holdingsLabel: 'scheduled tasks',
   groupSummary: 'Create, view and cancel scheduled or recurring autonomous action plans',
   jobsLabel: 'Scheduled tasks',
   jobsDescription: 'Configure scheduled or recurring tasks so the AI carries out plans on its own.',

@@ -364,12 +364,8 @@ class DefaultAgent implements AgentService {
     await this.queues.idle(sessionId);
   }
 
-  /**
-   * 会话删除（session:deleted）：停掉这个会话在跑的一轮、放掉排着的（不归档，不等逐条处理）并等它收尾（在 clearing 之内时它已经
-   * 停过）：没有上限，不响应中止的工具会让它一直等到工具返回。再丢弃它的 token 日志节流状态
-   */
-  async sessionDeleted(sessionId: string): Promise<void> {
-    await this.queues.stopAll([sessionId], { archive: false, reason: '会话删除' });
+  /** 会话删除（session:deleted）：丢弃它的 token 日志节流状态。在跑的一轮在这之前已停下（clearing 与会话名下的事） */
+  sessionDeleted(sessionId: string): void {
     this.tokenLogState.delete(sessionId);
   }
 
@@ -2409,7 +2405,17 @@ function run(caps: Caps): void {
   // handleMessage、还在逐条处理或等按住的会话放开的；它们归档时存档的提供者可能已开始关，写不进的由 archiveIncomingMessage
   // 记一条告警，这条输入不进历史
   caps.lifecycle.use.onDispose(() => agentImpl.queues.shutdown(), '停下在跑的回合');
-  // 会话删除：停下这个会话（见 sessionDeleted）
+  // 会话名下在跑的回合：删会话时由会话管理叫停，停掉在跑的一轮、放掉排着的（不归档，不等逐条处理）并等它收尾。这时已在 clearing
+  // 之内停过，立即兑现；没有上限，不响应中止的工具会让它一直等到工具返回
+  caps.contributions.use.contribute('session:holdings', {
+    id: 'turns',
+    label: t('holdingsLabel'),
+    count: sessionIds => {
+      const running = new Set(agentImpl.queues.sessions());
+      return sessionIds.filter(id => running.has(id)).length;
+    },
+    stop: sessionIds => agentImpl.queues.stopAll(sessionIds, { archive: false, reason: '会话删除' }),
+  });
   caps.events.use.on('session:deleted', sessionId => agentImpl.sessionDeleted(sessionId));
   const agent = agentImpl as unknown as InternalAgent;
 

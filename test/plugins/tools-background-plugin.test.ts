@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { contributions } from '../../packages/api-contributions/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import type { SessionInfo } from '../../packages/api-session-manager/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
@@ -11,15 +12,16 @@ import {
 } from '../../packages/api-tools/src/index.js';
 import { type App, definePlugin, lifecycle, provide, services } from '../../packages/core/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideGateway } from '../fixtures/gateway.js';
-import { provideEvents } from '../fixtures/hubs.js';
+import { provideEvents, registerHubs } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
-// plugin-tools 的转后台接线：配置的两项上限、backgroundTasks 服务、会话删除事件与应用停机、
+// plugin-tools 的转后台接线：配置的两项上限、backgroundTasks 服务、会话名下的事的登记、会话删除事件与应用停机、
 // 停用时落成 aborted 并写进插件数据、停用之后不再接可转后台的调用、storage 晚于本插件上线时照样读回。
 // 执行器本身的规则见 tools-background.test.ts，重启读回见 test/integration/background-restart.test.ts。
 // ════════════════════════════════════════════════════════════
@@ -53,12 +55,14 @@ interface Run {
   finish(result?: string): void;
 }
 
-async function start(config: Record<string, unknown> = {}, opts: { storage?: StorageService } = {}) {
+/** hubs 为 true 时装事件、钩子与贡献点三个枢纽插件，否则宿主根直接提供事件总线 */
+async function start(config: Record<string, unknown> = {}, opts: { storage?: StorageService; hubs?: boolean } = {}) {
   const { app } = hostedApp();
-  provideEvents(app);
+  if (opts.hubs) await registerHubs(app);
+  else provideEvents(app);
   provideGateway(app);
   apps.push(app);
-  const host = app.bind({ provide, events, tools, backgroundTasks });
+  const host = app.bind({ provide, events, tools, backgroundTasks, contributions });
   if (opts.storage) host.provide.use(storage, opts.storage);
   // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
   await app.plugins.register(sessionValuesPlugin({}), {});
@@ -127,7 +131,7 @@ describe('plugin-tools 的转后台接线', () => {
     expect(description).toContain('最多 600');
   });
 
-  it('会话删除事件停掉并删掉登记；归档（会话更新为 archived）不停', async () => {
+  it('会话删除事件只删掉登记、不中止（叫停在删除之前，经会话名下的事）；归档（会话更新为 archived）不停', async () => {
     const w = await start();
     await w.run({ runInBackground: true });
     await w.host.events.use.emit('session:updated', { id: SESSION, status: 'archived' } as SessionInfo);
@@ -139,8 +143,30 @@ describe('plugin-tools 的转后台接线', () => {
     ).toEqual(['running']);
     expect(w.runs[0].ctx.signal?.aborted).toBe(false);
     await w.host.events.use.emit('session:deleted', SESSION);
-    expect(w.runs[0].ctx.signal?.aborted).toBe(true);
+    expect(w.runs[0].ctx.signal?.aborted).toBe(false);
     expect(w.tasks().list()).toEqual([]);
+  });
+
+  it('登记会话名下的后台任务：count 数给的会话里在跑的，stop 中止并等落定、落成 stopped', async () => {
+    const w = await start({}, { hubs: true });
+    await w.run({ runInBackground: true });
+    const found = w.host.contributions.use
+      .collect('session:holdings')
+      .find(handle => handle.key.startsWith(`${toolsPlugin.name}/`));
+    if (!found) throw new Error('工具插件没有登记 session:holdings');
+    const holding = found.spec;
+    expect(toSource(holding.label)).toBe('后台任务');
+    expect(holding.count([SESSION])).toBe(1);
+    expect(holding.count(['zz-none'])).toBe(0);
+    await holding.stop([SESSION]);
+    expect(w.runs[0].ctx.signal?.aborted).toBe(true);
+    expect(
+      w
+        .tasks()
+        .list()
+        .map(t => t.status),
+    ).toEqual(['stopped']);
+    expect(w.notices).toEqual([]);
   });
 
   it('正常结束通知发起它的会话；停机途中、工具注册表还没开始关时结束的照常通知', async () => {

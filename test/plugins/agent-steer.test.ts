@@ -131,7 +131,7 @@ async function boot(
   apps.push(app);
   await registerHubs(app);
   const model = new StepModel(opts.decide ?? ((_request, n) => ({ content: `回${n}` })));
-  const host = app.bind({ provide, events, hooks, agent: agentService, memory, tools, services });
+  const host = app.bind({ provide, events, hooks, contributions, agent: agentService, memory, tools, services });
   const generations = new Map<string, number>();
   if (opts.sessions) {
     host.provide.use(sessionManager, {
@@ -216,9 +216,10 @@ async function boot(
         hostNotice: { kind: 'background', id },
         ...extra,
       }),
-    /** 会话管理的替身删会话（不经 clearing）：开始删除时换这个会话的代号，再发 session:deleted */
+    /** 会话管理的替身删会话（不经 clearing）：开始删除时换这个会话的代号，叫停会话名下的事、等它们停完，再发 session:deleted */
     async deleteSession(sessionId: string) {
       generations.set(sessionId, (generations.get(sessionId) ?? 0) + 1);
+      await Promise.all(host.contributions.use.collect('session:holdings').map(({ spec }) => spec.stop([sessionId])));
       await host.events.use.emit('session:deleted', sessionId);
     },
     history: (sessionId: string) => host.memory.use.getHistory(sessionId, 100),
@@ -1505,7 +1506,7 @@ describe('能停下一轮的', () => {
     expect(text(archived[5])).toContain('<迟的描述>');
   });
 
-  it('会话删除（会话管理换代号再发 session:deleted，不经 clearing）：在跑的一轮停下、排队项放掉不归档，删除等它落定；之后同一 id 再来的消息照常开轮', async () => {
+  it('会话删除（会话管理换代号、叫停会话名下的事再发 session:deleted，不经 clearing）：在跑的一轮停下、排队项放掉不归档，删除等它落定；之后同一 id 再来的消息照常开轮', async () => {
     const s = await boot({
       sessions: true,
     });

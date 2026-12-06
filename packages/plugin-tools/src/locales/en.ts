@@ -4,6 +4,7 @@ import type { Source } from '../texts.js';
 export default defineLocale<Source>()({
   displayName: 'Tool registry',
   backgroundLabel: 'Background tasks',
+  holdingsLabel: 'background tasks',
   maxWaitSecondsLabel: 'Longest foreground wait (seconds)',
   maxWaitSecondsDescription:
     'How many seconds at most a tool call that can move to the background waits in the foreground; a waitSeconds from the model above this counts as this. If it has not finished by then, it moves to the background',
