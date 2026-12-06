@@ -19,11 +19,13 @@ import { memoryStorage } from '../fixtures/memory-storage.js';
 
 // ════════════════════════════════════════════════════════════
 // 作用到整个实例（停机、重启）或别的会话、跨会话共用的数据（清全部会话，关系图的清理、整理与改写，别人的档案）的指令只给
-// owner，要不要确认照旧：2 级的群成员敲它们经权限守卫被拒、什么都不动；owner 照常能用。
+// owner，要不要确认照旧：2 级的群成员敲它们经权限守卫被拒、什么都不动；owner 照常能用。只删发指令的人自己数据的指令谁都能用。
 // ════════════════════════════════════════════════════════════
 
 const OWNER = { platform: 'onebot', userId: '<owner 的账号>' };
 const MEMBER = { platform: 'onebot', userId: '30001' };
+/** 0 级的群成员 */
+const STRANGER = { platform: 'onebot', userId: '30003' };
 const GROUP = 'onebot:10000:group:20001';
 /** 别的会话：/clear all 会清到它 */
 const OTHER = 'onebot:10000:private:30002';
@@ -84,6 +86,7 @@ async function boot() {
     if (state !== 'active') throw new Error(`${plugin.name} 未激活（state=${state}）`);
   }
   host.authority.use.setUserLevel(MEMBER, 2);
+  host.authority.use.setUserLevel(STRANGER, 0);
   const service = host.commands.use;
   const run = async (who: typeof OWNER, line: string) => {
     const parsed = service.parseCommand(`/${line}`);
@@ -153,5 +156,21 @@ describe('作用到整个实例或别的会话的指令只给 owner', () => {
     expect(await mem.listMetadataKeys(PROFILE_NS)).toEqual(['onebot:30002']);
     await run(OWNER, 'profile clear nuke');
     expect(await mem.listMetadataKeys(PROFILE_NS)).toEqual([]);
+  });
+});
+
+describe('只删发指令的人自己数据的指令谁都能用', () => {
+  it('声明：/profile clear 与 /relation forget-me 都是 0 级、不确认', async () => {
+    const { service } = await boot();
+    expect(service.get('profile.clear')?.policy).toEqual({ level: 0, confirm: false });
+    expect(service.get('relation.forget-me')?.policy).toEqual({ level: 0, confirm: false });
+  });
+
+  it('/profile clear：0 级成员删掉自己的档案，别人的不动', async () => {
+    const { run, mem } = await boot();
+    await mem.saveMetadata(PROFILE_NS, 'onebot:30003', { facts: [], updatedAt: 1 });
+    await mem.saveMetadata(PROFILE_NS, 'onebot:30002', { facts: [], updatedAt: 1 });
+    await run(STRANGER, 'profile clear');
+    expect(await mem.listMetadataKeys(PROFILE_NS)).toEqual(['onebot:30002']);
   });
 });

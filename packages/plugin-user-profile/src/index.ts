@@ -1495,7 +1495,7 @@ function registerUserProfile({
     });
 
   commands.use
-    .command('profile.clear', t('clearDescription'), { policy: { level: 2, confirm: false } })
+    .command('profile.clear', t('clearDescription'), { policy: { level: 0, confirm: false } })
     .action(async argv => {
       const me = onePerson(argv.session.people);
       if (!me) return t('noIdentityClear');

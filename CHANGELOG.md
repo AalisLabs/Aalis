@@ -1637,7 +1637,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 作用到整个实例或别的会话的指令只给 owner
 
-停机、重启与清理、改写别的会话或各会话共用的数据，后果收不回、波及所有人，门槛由 2 级改为只有 owner，要不要确认照旧。2 级的人敲这些指令被拒（「权限不足："command:…" 只限 owner」），`/help` 与指令菜单里也不再列出。只动这个会话或发出者自己的东西的指令不变，如 `/clear` 仍是 1 级、要确认，`/profile clear` 仍是 2 级。要放给别人的，owner 在权限插件的 `authorityOverrides` 里逐个写，如 `"command:shutdown": { level: 2 }`。
+停机、重启与清理、改写别的会话或各会话共用的数据，后果收不回、波及所有人，门槛由 2 级改为只有 owner，要不要确认照旧。2 级的人敲这些指令被拒（「权限不足："command:…" 只限 owner」），`/help` 与指令菜单里也不再列出。只动这个会话或发出者自己的东西的指令不变，如 `/clear` 仍是 1 级、要确认。要放给别人的，owner 在权限插件的 `authorityOverrides` 里逐个写，如 `"command:shutdown": { level: 2 }`。
 
 - @aalis/plugin-commands：`/shutdown`、`/restart`（整个实例的所有会话一起下线）；`/clear all`（清的是全部会话，owner 的私聊也在内），照旧要确认。
 - @aalis/plugin-user-relation：`/relation cleanup person|event|entity|orphans|all`、`/relation consolidate`、`/relation rewrite-weights`、`/relation event-duplicates`、`/relation compress`、`/relation maintain`。关系图是各会话共用的：删节点、整体清理、整理与改写都作用到别的会话；`event-duplicates` 列出全图的事件标题，配了整理模型时还把判否的记进共用的否决缓存。
@@ -1672,6 +1672,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-user-relation：建边时升到更强的角色、要写入的证据已经记过的，原先那条边从库里丢了（返回的边照旧），现在改了角色留在库里、id 不变；库里已有不守规则的几条时，写入别的角色会顺带按判定并好，原先并进去的证据没写回库里。同一人对同一实体升到更强的角色、证据已经记过时不再强化权重，与人与事件一样。
 - @aalis/plugin-user-relation：`/relation consolidate` 的回执多一行「重复事件候选：N 对，合并 M 个事件」，`/relation maintain` 的整理一行多「重复事件 N 候选/合并 M」，原先两处都不写；`/relation consolidation-status` 在重复事件只有合并、没有候选时（会话事件并进同名的全局事件只计合并）也写出这一句，原先只在有候选时写。
 - @aalis/plugin-user-relation：整理回执里计角色边与事件-实体边整理组数的那一行，由「EventEntityEdge 去重：N 组重整」改为「边整理：N 组（同一人对同一事件或实体的角色、同一事件对同一实体的关系）」，体检与状态里的「事件边重整」「事件边整理」改为「边整理」：原先的叫法只说了其中一类。提取提示里「同一 person-entity / person-event 同对只保留最强一条」改为与前文的角色规则一致（人与事件里可以并存的角色各自保留）。
+
+### 删自己的画像谁都能用
+
+- @aalis/plugin-user-profile：`/profile clear`（只删发指令的人自己的档案，删不到别人的）的门槛改为 0 级，谁都能用，与 `/relation forget-me`（删自己在关系图里的节点）一样。删别人档案里的事实（`/profile forget`）与清空所有人的档案（`/profile clear nuke`）仍只有 owner。
 
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
