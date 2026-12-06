@@ -145,7 +145,6 @@ export function useSessionList(query: SessionListQuery) {
       publish();
     });
     const offReady = client.onReady(() => void load());
-    if (client.state.status === 'open') void load();
     return () => {
       disposed = true;
       offChanged();

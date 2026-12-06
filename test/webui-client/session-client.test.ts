@@ -163,6 +163,27 @@ describe('握手与请求', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(FakeWebSocket.sockets).toHaveLength(1);
   });
+
+  it('握手完成之后才登记的 onReady 当即拿到这一次握手的结果，之后每次握手照常调用；断开之后登记的等下一次握手', async () => {
+    vi.useFakeTimers();
+    client = createSessionClient();
+    const socket = await connect();
+    const late = vi.fn();
+    client.onReady(late);
+    expect(late.mock.calls).toEqual([[init]]);
+
+    socket.drop();
+    const offline = vi.fn();
+    client.onReady(offline);
+    expect(offline).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    const next = { ...init, features: { ...init.features, send: false } };
+    const again = FakeWebSocket.last;
+    again.open();
+    again.reply('initialize', next);
+    await vi.waitFor(() => expect(offline.mock.calls).toEqual([[next]]));
+    expect(late.mock.calls).toEqual([[init], [next]]);
+  });
 });
 
 describe('订阅与去重', () => {

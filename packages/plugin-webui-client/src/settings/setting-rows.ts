@@ -42,8 +42,6 @@ export function useSessionQuery<T>(
     };
     reload.current = load;
     const offs = [client.onReady(load), client.on('session/config/changed', load), ...(more?.(load) ?? [])];
-    // 握手已经完成（查询在握手之后才有，如功能位定下之后）：当即取，不等下一次 onReady
-    if (client.ready) load();
     return () => {
       disposed = true;
       for (const off of offs) off();

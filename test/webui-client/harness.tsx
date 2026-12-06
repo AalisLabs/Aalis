@@ -290,13 +290,18 @@ export function restCalls(): Array<FakeRequest & { path: string }> {
 /**
  * 在 url 上渲染整个前端，等界面画出来、会话连接握手完成；rest 是假的 REST 回应。url 给成几条时，前面的是打开页面之前就有的
  * 历史。page 是服务端写进页面的语言块：缺省照 GET /api/i18n/languages 的回应，false 是没有这一块（直接打开 /index.html、
- * 开发模式）；displayName 是入口页 application-name 里的显示名，缺省是入口文件里写的那个
+ * 开发模式）；displayName 是入口页 application-name 里的显示名，缺省是入口文件里写的那个；handshakeFirst 为真时会话连接先握手完、
+ * 再画界面
  */
 export async function renderApp(
   url: string | string[],
   handlers: FakeHandlers,
   rest?: FakeRest,
-  { page, displayName = 'Aalis' }: { page?: PageLanguage | false; displayName?: string } = {},
+  {
+    page,
+    displayName = 'Aalis',
+    handshakeFirst = false,
+  }: { page?: PageLanguage | false; displayName?: string; handshakeFirst?: boolean } = {},
 ): Promise<Harness> {
   const nameTag = Object.assign(document.createElement('meta'), { name: 'application-name', content: displayName });
   document.head.append(nameTag);
@@ -323,6 +328,7 @@ export async function renderApp(
     return server;
   };
   FakeWebSocket.at('/admin').open();
+  const early = handshakeFirst ? await connect() : undefined;
   render(
     <MemoryRouter initialEntries={[url].flat()}>
       <div data-testid="app">
@@ -331,10 +337,10 @@ export async function renderApp(
       <Where />
     </MemoryRouter>,
   );
-  // 等界面画出来、各处的副作用执行完毕再接上会话连接，用例都从「界面先于握手画好」写起
+  // 等界面画出来、各处的副作用执行完毕再接上会话连接，用例缺省从「界面先于握手画好」写起
   await vi.waitFor(() => expect(screen.getByTestId('app').childElementCount).toBeGreaterThan(0));
   await act(async () => {});
-  const server = await connect();
+  const server = early ?? (await connect());
   return {
     session,
     admin,

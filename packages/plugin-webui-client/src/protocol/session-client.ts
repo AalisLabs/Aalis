@@ -80,10 +80,8 @@ export type ConnectionNotification = Exclude<
 export interface SessionClient {
   /** 握手完成才算 open */
   readonly state: ConnectionState;
-  /** 这一次连接已握手完成（握手后的 onReady 调用之前就为真，state 这时可能还不是 open）：之后登记的 onReady 要到下一次握手才调用 */
-  readonly ready: boolean;
   onState(listener: (state: ConnectionState) => void): () => void;
-  /** 每次握手完成（包括重连后的）时调用 */
+  /** 每次握手完成（包括重连后的）时调用；登记时这一次连接已握手完成的，当即以这一次握手的结果调用一次 */
   onReady(listener: (init: InitializeResult) => void): () => void;
   /** 发一个请求；还没握手时等握手完再发。回来的文字已按读者语言渲染成字符串 */
   request<M extends SessionMethod>(
@@ -153,8 +151,8 @@ export function createSessionClient(): SessionClient {
   const subscriptions = new Map<string, Subscription>();
   const handlers = new Map<string, Set<(params: never) => void>>();
   const readyListeners = new Set<(init: InitializeResult) => void>();
-  /** 当前连接已握手 */
-  let ready = false;
+  /** 当前连接握手的结果；还没握手完、已断开时为空 */
+  let ready: InitializeResult | undefined;
   /** 当前连接已 watch 的增量 */
   const watching = new Set<string>();
   let handshake = handshakeGate();
@@ -250,7 +248,7 @@ export function createSessionClient(): SessionClient {
         protocolVersion: PROTOCOL_VERSION,
         client: CLIENT,
       })) as InitializeResult;
-      ready = true;
+      ready = init;
       handshake.resolve();
       for (const name of Object.keys(WATCHES)) watch(name);
       for (const sessionId of subscriptions.keys()) resubscribe(sessionId);
@@ -274,7 +272,7 @@ export function createSessionClient(): SessionClient {
       for (const waiting of pending.values()) waiting.reject(new ConnectionLostError());
       pending.clear();
       if (ready) handshake = handshakeGate();
-      ready = false;
+      ready = undefined;
       watching.clear();
       for (const subscription of subscriptions.values()) subscription.position = undefined;
     },
@@ -288,12 +286,10 @@ export function createSessionClient(): SessionClient {
     get state() {
       return socket.state;
     },
-    get ready() {
-      return ready;
-    },
     onState: listener => socket.onState(listener),
     onReady(listener) {
       readyListeners.add(listener);
+      if (ready) listener(ready);
       return () => readyListeners.delete(listener);
     },
     request,

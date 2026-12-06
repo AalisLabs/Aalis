@@ -60,15 +60,31 @@ const DIALOG_ARM_MS = 500;
 const MAX_PENDING = 8;
 const MESSAGES_PER_SECOND = 200;
 
-/** 假的 MessagePort：同步投递，按结构化克隆复制；关了以后不再投递 */
+/**
+ * 假的 MessagePort：同步投递，按结构化克隆复制；关了以后不再投递。与真的端口一样，收的一方设上 onmessage 之前发来的
+ * 排着，设上时按先后交出
+ */
 class FakePort {
-  onmessage: ((event: { data: unknown }) => void) | null = null;
+  private listener: ((event: { data: unknown }) => void) | null = null;
+  private readonly queued: unknown[] = [];
   peer?: FakePort;
   closed = false;
 
+  get onmessage() {
+    return this.listener;
+  }
+
+  set onmessage(listener: ((event: { data: unknown }) => void) | null) {
+    this.listener = listener;
+    for (const data of this.queued.splice(0)) listener?.({ data });
+  }
+
   postMessage(data: unknown): void {
-    if (this.closed || this.peer?.closed) return;
-    this.peer?.onmessage?.({ data: structuredClone(data) });
+    const peer = this.peer;
+    if (!peer || this.closed || peer.closed) return;
+    const copy = structuredClone(data);
+    if (peer.listener) peer.listener({ data: copy });
+    else peer.queued.push(copy);
   }
 
   close(): void {
@@ -293,7 +309,7 @@ function countHandlers(harness: Harness) {
     }) as never);
   };
   count(harness.session, 'on');
-  count(harness.session, 'onReady');
+  count(harness.session, 'onState');
   count(harness.admin, 'on');
   count(harness.admin, 'onReconnect');
   return () => ({

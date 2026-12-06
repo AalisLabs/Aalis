@@ -782,6 +782,24 @@ describe('连接状态', () => {
     expect(bar().textContent).toBe('连接断开，正在重连…');
   });
 
+  it('会话连接在界面挂载之前就握手完：功能位照样到位、输入框可用；会话列表、后台任务与会话设置都取了，同一个请求只发一次', async () => {
+    stubViewport(1440);
+    app = await renderApp('/', handlers, undefined, { handshakeFirst: true });
+    const input = within(screen.getByRole('main')).getByRole('textbox', { name: '消息' }) as HTMLTextAreaElement;
+    expect(input.disabled).toBe(false);
+    expect(screen.queryByText('没有对话服务，暂时不能发消息')).toBeNull();
+    expect(await screen.findByText('整理周报')).toBeTruthy();
+    await act(async () => {});
+    const sent = FakeWebSocket.at('/session').frames.map(frame => `${frame.method} ${JSON.stringify(frame.params)}`);
+    for (const method of ['sessions/list', 'background/list', 'session/config/layer/get']) {
+      expect(
+        sent.some(line => line.startsWith(`${method} `)),
+        method,
+      ).toBe(true);
+    }
+    expect(sent.filter((line, i) => sent.indexOf(line) !== i)).toEqual([]);
+  });
+
   it('会话服务不在（关闭码 1013）不算断线；桌面上只在主区写「会话服务未启用」，房间表同样写在主区；手机第一层写在会话列表里', async () => {
     stubViewport(1440);
     app = await renderApp('/', handlers);

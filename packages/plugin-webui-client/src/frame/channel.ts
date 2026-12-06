@@ -346,7 +346,10 @@ function openChannel(frame: Window, host: FrameHost, stop: (stop: FrameStop) => 
       invalidate(event.componentId);
     }),
     admin.onReconnect(() => invalidate()),
-    session.onReady(() => invalidate()),
+    // 通道建立之后的每次握手：建立时已握手完的那一次不算，框架这时还没取过数
+    session.onState(state => {
+      if (state.status === 'open') invalidate();
+    }),
   ];
   if (allowed('sessions.changed')) {
     offs.push(

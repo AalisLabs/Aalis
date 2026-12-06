@@ -79,7 +79,6 @@ export function BackgroundProvider({ children }: { children: ReactNode }) {
       }
     });
     const offReady = client.onReady(() => void load());
-    if (client.state.status === 'open') void load();
     return () => {
       disposed = true;
       offChanged();

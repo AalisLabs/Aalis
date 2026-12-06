@@ -113,7 +113,10 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     };
     void load(written);
     const offs = [
-      session.onReady(() => void load()),
+      // 挂上之后的每次握手：挂上时已握手完的那一次不另取，挂上时已按页面里写好的语言取过
+      session.onState(state => {
+        if (state.status === 'open') void load();
+      }),
       session.on('session/config/changed', () => void load()),
       admin.on('plugins.changed', () => void load()),
     ];

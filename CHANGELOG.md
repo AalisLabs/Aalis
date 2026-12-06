@@ -1727,6 +1727,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/plugin-webui-server：`Sec-Fetch-Site` 为 `cross-site` 的请求与 WebSocket 升级不认登录 cookie，按没登录处理（API 回 401，页面回登录页，升级回 401）。登录 cookie 是 `SameSite=Strict`，本不随跨站请求发出，WebKit 上插件前端的框架（不透明来源）发往宿主的请求却照样带着，原先宿主当成已登录：`/api/pages` 回 200，`/api/media` 照常给出媒体。
 
+### 会话连接握手早于界面接上时功能位不丢
+
+- @aalis/plugin-webui-client：页面加载时会话连接在界面接上之前就握手完（慢设备、主线程忙时），功能位照样按这一次握手到位。原先停在全部没有，输入框一直写「没有对话服务，暂时不能发消息」，回滚、压缩、会话设置、工作区与改动也当作没有，要等下一次重连。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

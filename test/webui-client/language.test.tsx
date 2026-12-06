@@ -130,6 +130,17 @@ describe('界面的语言', () => {
     expect(gets('/api/plugins')).toHaveLength(settled.fetched);
     expect(screen.getByRole('link', { name: 'Market' })).toBeTruthy();
   });
+
+  it('会话连接在界面挂载之前就握手完：只按页面里写好的语言取一次补充，不为那一次握手另取；之后重新握手照常重取', async () => {
+    app = await renderApp('/plugins', {}, plugins({}), { handshakeFirst: true });
+    expect(await screen.findByRole('link', { name: '市场' })).toBeTruthy();
+    await act(async () => {});
+    expect([gets('/api/i18n/languages').length, gets('/api/i18n/messages').length]).toEqual([0, 1]);
+    act(() => app?.session.reconnect());
+    await app.reconnect();
+    await vi.waitFor(() => expect(gets('/api/i18n/languages')).toHaveLength(1));
+  });
+
   it('管理连接推 plugins.changed 也重取：会话设置不在时从插件详情改 i18n 的语言，界面照样跟着换', async () => {
     let chain = ['zh-CN'];
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
