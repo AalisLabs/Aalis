@@ -115,7 +115,7 @@ export default defineLocale<Source>()({
   uninstalledNameTakenByHost:
     '{name} was uninstalled (removed from the root dependencies and node_modules). The host registered a plugin of the same name directly, so this package was never loaded; that plugin and the config file were left unchanged.',
   kindCore: 'core',
-  kindRuntime: 'host',
+  kindRuntime: 'toolchain',
   kindApi: 'service contract',
   kindSchema: 'data schema',
   kindUtil: 'utility library',
@@ -125,7 +125,7 @@ export default defineLocale<Source>()({
   installBundled:
     '{name} ({kind}) is not a plugin that can be installed or uninstalled; the market does not install it. It is put in place by the scaffold or by the plugins that depend on it; to upgrade the installed version, select it in the market and submit with “Update selected”.',
   uninstallVital:
-    '{name} ({kind}) is not a plugin that can be installed or uninstalled; the market does not uninstall it. Without it the instance cannot start and the market goes away too, leaving only the terminal to recover; if you really mean it, run npm uninstall by hand.',
+    '{name} ({kind}) is not a plugin that can be installed or uninstalled; the market does not uninstall it. Without the core (@aalis/core) or the host (@aalis/runtime) the instance cannot start and the market goes away too, leaving only the terminal to recover; if you really mean it, run npm uninstall by hand.',
   uninstallPruned:
     '{name} ({kind}) is not a plugin that can be installed or uninstalled; the market does not uninstall it. npm prunes it automatically along with the plugins that depend on it; to remove it on its own, run npm uninstall by hand.',
 });

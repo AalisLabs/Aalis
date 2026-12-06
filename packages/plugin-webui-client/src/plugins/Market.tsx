@@ -23,12 +23,12 @@ import { InstallDialog } from './InstallDialog';
 import { strings, useHost, usePackageManager } from './list';
 import './Market.css';
 
-// 市场：npm 上带 Aalis 类型关键词的包，加上本地已装的系统组件（内核、宿主、契约、规范、工具库，它们不经关键词检索，
+// 市场：npm 上带 Aalis 类型关键词的包，加上本地已装的系统组件（内核、工具链、契约、规范、工具库，它们不经关键词检索，
 // 免得有人发个同名关键词的包冒充）。插件与前端界面可以装卸，系统组件只能更新；「可更新」由服务端判定，前端不自己比版本。
 // 包有显示名时标题写它，没有时写包名。筛选与搜索在本页做，搜索也匹配显示名与包声明提供的服务；装卸更新同一时刻只做一个
 // （服务端一次只受理一个）。装上插件后跳到它的配置区
 
-/** 一行：检索出的包，或并进来的系统组件（类别另有内核与宿主） */
+/** 一行：检索出的包，或并进来的系统组件（类别另有内核与工具链） */
 type MarketItem = Omit<MarketplacePackage, 'category'> & {
   category: MarketplacePackage['category'] | SystemComponent['kind'];
 };

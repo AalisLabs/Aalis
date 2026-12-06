@@ -1571,7 +1571,7 @@ describe('uninstall', () => {
   // ── 闸一：类型 ──
   it.each([
     ['aalis-core', '内核', '(core)', 'cannot start'],
-    ['aalis-runtime', '宿主', '(host)', 'cannot start'],
+    ['aalis-runtime', '工具链', '(toolchain)', 'cannot start'],
     ['aalis-api', '服务契约', '(service contract)', 'prunes it'],
     ['aalis-schema', '数据规范', '(data schema)', 'prunes it'],
     ['aalis-util', '工具库', '(utility library)', 'prunes it'],

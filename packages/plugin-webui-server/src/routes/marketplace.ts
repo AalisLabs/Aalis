@@ -286,7 +286,7 @@ export function classifySystemComponent(keywords: readonly string[] | undefined)
   return undefined;
 }
 
-/** 组件排序：内核与宿主置顶（更新它们必须全量重启），其余按类型再按名。 */
+/** 组件排序：内核与工具链置顶（更新它们必须全量重启），其余按类型再按名。 */
 const SYSTEM_KIND_ORDER: Record<SystemComponent['kind'], number> = { core: 0, runtime: 1, api: 2, schema: 3, util: 4 };
 export function sortSystemComponents(list: SystemComponent[]): SystemComponent[] {
   return [...list].sort(

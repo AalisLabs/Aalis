@@ -121,7 +121,7 @@ const SOURCE = {
   categorySchema: '数据规范',
   categoryUtil: '工具库',
   categoryCore: '内核',
-  categoryRuntime: '宿主',
+  categoryRuntime: '工具链',
   marketMalformed: '市场的回应不是预期的形状',
   systemComponentsFailed: '系统组件没取到：{error}',
   uninstallPackage: '卸载 {name}',
@@ -133,7 +133,7 @@ const SOURCE = {
   marketUpdatable: '可更新 {updatable, number} 项，选了 {chosen, number} 项',
   selectAll: '全选',
   updateSelected: '更新所选（{count, number}）',
-  marketUpdateCoreNote: '所选含内核或宿主：更新后整个应用重启，新版本启动失败会自动回滚。',
+  marketUpdateCoreNote: '所选含内核或工具链：更新后整个应用重启，新版本启动失败会自动回滚。',
   marketUpdateNote:
     '所选的一起预检、一起安装；装完只改了所选的插件时原地换上新代码，否则重启一次。有一项的依赖对不上就整批不动，把它要的包一并勾上再试。',
   marketEmpty: '市场里没有包',

@@ -402,7 +402,7 @@ export interface MarketplaceResponse {
   warning?: string | TextRef;
 }
 
-/** 系统组件：本地已装的内核、宿主、契约、规范与工具库 */
+/** 系统组件：本地已装的内核、工具链、契约、规范与工具库 */
 export interface SystemComponent {
   name: string;
   /** 本地已装的版本 */

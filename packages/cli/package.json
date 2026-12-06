@@ -46,6 +46,7 @@
     "@aalis/core": ">=0.22.0 <1.0.0"
   },
   "keywords": [
-    "aalis"
+    "aalis",
+    "aalis-runtime"
   ]
 }

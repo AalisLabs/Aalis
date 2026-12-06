@@ -122,7 +122,7 @@ export default defineLocale<Source>()({
   categorySchema: 'Schema',
   categoryUtil: 'Library',
   categoryCore: 'Core',
-  categoryRuntime: 'Host',
+  categoryRuntime: 'Toolchain',
   marketMalformed: 'The market response is not in the expected shape',
   systemComponentsFailed: 'Couldn’t load the system components: {error}',
   uninstallPackage: 'Uninstall {name}',
@@ -135,7 +135,7 @@ export default defineLocale<Source>()({
   selectAll: 'Select all',
   updateSelected: 'Update selected ({count, number})',
   marketUpdateCoreNote:
-    'The selection includes the core or the host: the whole app restarts after the update and rolls back automatically if the new version fails to start.',
+    'The selection includes the core or the toolchain: the whole app restarts after the update and rolls back automatically if the new version fails to start.',
   marketUpdateNote:
     'The selection is checked and installed together; if only the selected plugins changed, their new code is loaded in place, otherwise the app restarts once. If the dependencies of any item don’t match, nothing changes — also select the packages it needs and try again.',
   marketEmpty: 'The market has no packages',

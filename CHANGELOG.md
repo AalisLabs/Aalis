@@ -1760,6 +1760,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - create-aalis：装和它自己同一渠道的包。它自己是预发布版（版本号带预发布部分）时，每个包查 `beta` 与 `latest` 两个标签，取按 semver 更高的版本写成 `^<版本>`，没有 `beta` 标签的取 `latest`；正式版照旧只查 `latest`。原先一律取 `latest`，用预发布版的脚手架建出的项目装的是各包的正式版。源回的版本号不是 `主.次.修订`（可带预发布号）的写法时当作没查到、写 `"latest"`，原先照原样写成 `^<回的值>`。
 
+### 插件市场里带 `aalis-runtime` 的一类改叫「工具链」
+
+- @aalis/plugin-webui-client、@aalis/plugin-package-manager：带 `aalis-runtime` 关键词的一类在插件市场的系统组件与包管理的回执里由「宿主」改叫「工具链」（英文由 Host 改为 Toolchain），与文档里的类型词表一致；市场里「所选含内核或宿主」那句随改。在市场卸载这一类被拒时，回执点名删掉后实例起不来的是 @aalis/core 与 @aalis/runtime，原先说「删掉它实例将无法启动」，对同属这一类的终端客户端不成立。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

@@ -1392,7 +1392,7 @@ describe('市场', () => {
     );
     expect(await screen.findByText('可更新 2 项，选了 0 项')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '全选' }));
-    expect(screen.getByText('所选含内核或宿主：更新后整个应用重启，新版本启动失败会自动回滚。')).toBeTruthy();
+    expect(screen.getByText('所选含内核或工具链：更新后整个应用重启，新版本启动失败会自动回滚。')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '更新所选（2）' }));
     expect(await screen.findByText('zz-theme-ui@1.0.0 需要 @aalis/core@^0.21.0')).toBeTruthy();
     expect(posts('/api/marketplace/update').map(call => call.body)).toEqual([

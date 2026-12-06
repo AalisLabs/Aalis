@@ -100,7 +100,7 @@ const SOURCE = {
   uninstalledNameTakenByHost:
     '{name} 已卸载（已从根依赖与 node_modules 移除）。宿主直接登记了同名的插件，这个包没有加载过，那个插件与配置文件都没有改动。',
   kindCore: '内核',
-  kindRuntime: '宿主',
+  kindRuntime: '工具链',
   kindApi: '服务契约',
   kindSchema: '数据规范',
   kindUtil: '工具库',
@@ -110,7 +110,7 @@ const SOURCE = {
   installBundled:
     '{name} 是{kind}，不是可装卸的插件，市场不负责它的安装。它随脚手架或依赖它的插件自动就位；要升级已装的版本，请在市场勾选它后用「更新所选」提交。',
   uninstallVital:
-    '{name} 是{kind}，不是可装卸的插件，市场不负责它的卸载。删掉它实例将无法启动、市场也随之消失，只能在终端里恢复；确需如此请手动执行 npm uninstall。',
+    '{name} 是{kind}，不是可装卸的插件，市场不负责它的卸载。删掉内核（@aalis/core）或宿主（@aalis/runtime）实例将无法启动、市场也随之消失，只能在终端里恢复；确需删除请手动执行 npm uninstall。',
   uninstallPruned:
     '{name} 是{kind}，不是可装卸的插件，市场不负责它的卸载。它随依赖它的插件被 npm 自动剪枝；确需单独删除请手动执行 npm uninstall。',
 } as const;

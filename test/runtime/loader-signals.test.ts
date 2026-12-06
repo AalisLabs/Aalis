@@ -153,6 +153,12 @@ describe('加载链信号', () => {
     expect(def).toBeNull();
     expect(warns.some(w => w.includes('plugin-fn') && w.includes('没有默认导出插件定义'))).toBe(true);
   });
+
+  it('仓库自托管入口（安装集是仓库根，扫 packages/）：本仓的包都不触发疑似缺关键词告警', async () => {
+    const { logger, warns: local } = capturingLogger();
+    await createFsPluginLoader(join(import.meta.dirname, '..', '..', 'packages')).discover(logger);
+    expect(local.filter(w => w.includes('缺 "aalis-plugin"'))).toEqual([]);
+  });
 });
 
 // 入口与宿主 import() 包名解析到的是同一个文件：exports 取 "." 的 import 条件目标，没有 exports 按 legacy main 规则。
