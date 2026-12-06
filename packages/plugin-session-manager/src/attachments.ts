@@ -37,6 +37,11 @@ const README = 'README.txt';
 const STEM_MAX = 80;
 /** 文件名里不能有的字符：控制字符、Unicode 行段分隔符与 Windows 文件名的保留字符 */
 const UNSAFE_NAME = /[\p{Cc}\u2028\u2029<>:"/\\|?*]/gu;
+/**
+ * 建索引时一批同时读的元信息份数。一个目录可以有上万份附件：逐份等着读，第一次用到要好几秒；一次全发出去又会同时打开上万个文件。
+ * 读文件在 Node 的文件线程池里排队，量过 4、8、16、32、64 份一批，16 起不再变快
+ */
+const META_READS = 16;
 
 /** 一个会话目录的状态 */
 interface Dir {
@@ -148,17 +153,24 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
     return meta;
   }
 
-  /** 按列出来的条目建目录 name 的索引：known 里有的直接用，别的读元信息；没有合规元信息的附件不进索引 */
+  /**
+   * 按列出来的条目建目录 name 的索引：known 里有的直接用，别的读元信息，一批 META_READS 份同时读、一批读完再读下一批；
+   * 索引按条目的次序，没有合规元信息的附件不进索引
+   */
   async function indexOf(
     name: string,
     entries: readonly StorageEntry[],
     known?: Map<string, SessionAttachmentMeta>,
   ): Promise<Map<string, SessionAttachmentMeta>> {
     const files = new Map<string, SessionAttachmentMeta>();
-    for (const entry of entries) {
-      if (entry.isDirectory || !isAttachmentName(entry.name)) continue;
-      const meta = known?.get(entry.name) ?? (await readMeta(`${dirUri(name)}/${entry.name}.json`));
-      if (meta) files.set(entry.name, meta);
+    const names = entries.filter(entry => !entry.isDirectory && isAttachmentName(entry.name)).map(entry => entry.name);
+    for (let start = 0; start < names.length; start += META_READS) {
+      const batch = names.slice(start, start + META_READS);
+      const metas = await Promise.all(batch.map(file => known?.get(file) ?? readMeta(`${dirUri(name)}/${file}.json`)));
+      batch.forEach((file, i) => {
+        const meta = metas[i];
+        if (meta) files.set(file, meta);
+      });
     }
     return files;
   }

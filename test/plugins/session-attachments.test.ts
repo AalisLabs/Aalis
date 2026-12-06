@@ -100,6 +100,27 @@ function gated(files: MemoryFiles) {
   return { storage, hold, calls: (op: Op, uri: string) => counts.get(`${op} ${uri}`) ?? 0 };
 }
 
+/** 内存存储，读元信息（.json）时先经 before(地址) 再读；stats 记读过几份、此刻在读几份、同时在读的最多几份 */
+function metaReads(files: MemoryFiles, before: (uri: string) => Promise<void>) {
+  const base = memoryStorage(files);
+  const stats = { reads: 0, inFlight: 0, peak: 0 };
+  const storage = {
+    ...base,
+    readFile: async (uri: string, encoding?: BufferEncoding) => {
+      if (!uri.endsWith('.json')) return base.readFile(uri, encoding);
+      stats.reads++;
+      stats.peak = Math.max(stats.peak, ++stats.inFlight);
+      try {
+        await before(uri);
+        return await base.readFile(uri, encoding);
+      } finally {
+        stats.inFlight--;
+      }
+    },
+  } as StorageService;
+  return { storage, stats };
+}
+
 /** 在存储里放一份附件与它的元信息（不经服务），交回地址 */
 function seed(files: MemoryFiles, sessionId: string, bytes: Uint8Array, meta: Partial<SessionAttachmentMeta>): string {
   const uri = `${dirOf(sessionId)}/file.${hash(bytes)}.bin`;
@@ -588,6 +609,67 @@ describe('列出、取元信息、删一份', () => {
     const { attachments } = await boot({ files });
     expect((await attachments.list(GROUP)).map(a => a.uri)).toEqual([good]);
     expect(await attachments.get(bad)).toBeUndefined();
+  });
+
+  // 下面几条不按保留期清：激活时的那一遍也会读元信息，读的次数与先后只算用例里做的
+  const NO_RETENTION = { attachments: { retentionDays: 0, maxTotalMB: 0 } };
+
+  it('目录里已有很多份：元信息同时读，同时在读的有上限；只读附件的元信息', async () => {
+    const files: MemoryFiles = new Map();
+    for (let i = 0; i < 100; i++) seed(files, GROUP, Buffer.from(`<${i}>`), {});
+    const { storage: store, stats } = metaReads(files, () => new Promise(r => setTimeout(r, 1)));
+    const { attachments } = await boot({ files, store, config: NO_RETENTION });
+    expect(await attachments.list(GROUP)).toHaveLength(100);
+    expect(stats.peak).toBeGreaterThan(1);
+    expect(stats.peak).toBeLessThan(100);
+    expect(stats.reads).toBe(100);
+  });
+
+  it('同一时刻收到的几份按目录里的次序列出，不随元信息读完的先后变', async () => {
+    const files: MemoryFiles = new Map();
+    const uris = Array.from({ length: 5 }, (_, i) => seed(files, GROUP, Buffer.from(`<${i}>`), { receivedAt: 1 }));
+    // 排在前面的读得慢：先读完的是排在后面的
+    const { storage: store } = metaReads(
+      files,
+      uri => new Promise(r => setTimeout(r, 5 * (uris.length - uris.indexOf(uri.slice(0, -'.json'.length))))),
+    );
+    const { attachments } = await boot({ files, store, config: NO_RETENTION });
+    expect((await attachments.list(GROUP)).map(a => a.uri)).toEqual(uris);
+  });
+
+  it('一份元信息读不了（不是不在）：list 抛这个错，别的不再开读', async () => {
+    const files: MemoryFiles = new Map();
+    const uris = Array.from({ length: 100 }, (_, i) => seed(files, GROUP, Buffer.from(`<${i}>`), {}));
+    const { storage: store, stats } = metaReads(files, async uri => {
+      if (uri === `${uris[0]}.json`) throw new Error('<读不了>');
+      await new Promise(r => setTimeout(r, 5));
+    });
+    const { attachments } = await boot({ files, store, config: NO_RETENTION });
+    await expect(attachments.list(GROUP)).rejects.toThrow('<读不了>');
+    await until(() => stats.inFlight === 0);
+    expect(stats.reads).toBeLessThan(uris.length);
+  });
+
+  it('已在索引里的不重读元信息：按种类清时只读后放进来的', async () => {
+    const files: MemoryFiles = new Map();
+    for (let i = 0; i < 3; i++) seed(files, GROUP, Buffer.from(`<${i}>`), {});
+    const { storage: store, stats } = metaReads(files, async () => {});
+    const { attachments, clear } = await boot({ files, store, config: NO_RETENTION });
+    expect(await attachments.list(GROUP)).toHaveLength(3);
+    const late = seed(files, GROUP, Buffer.from('<后放进来的>'), {});
+    await clear({ scope: 'session', sessionId: GROUP, types: ['video'] });
+    expect(stats.reads).toBe(4);
+    expect((await attachments.list(GROUP)).map(a => a.uri)).toContain(late);
+  });
+
+  it('附件写法的子目录不算附件：旁边有合规的元信息也不列', async () => {
+    const files: MemoryFiles = new Map();
+    const real = seed(files, GROUP, Buffer.from('<真的>'), {});
+    const dir = seed(files, GROUP, Buffer.from('<目录>'), {});
+    files.delete(dir);
+    files.set(`${dir}/inner.txt`, '<目录里的文件>');
+    const { attachments } = await boot({ files, config: NO_RETENTION });
+    expect((await attachments.list(GROUP)).map(a => a.uri)).toEqual([real]);
   });
 });
 
