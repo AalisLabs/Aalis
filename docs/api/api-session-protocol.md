@@ -463,7 +463,7 @@ export default definePlugin({
   apply({ sessionProtocol, approvals }) {
     const surface = approvals.use.registerSurface('webui');
     function accept(socket: WebSocketLike, identity: { platform: string; userId: string }) {
-      if (!sessionProtocol.present) return socket.close(1013, '会话服务不在');
+      if (!sessionProtocol.present) return socket.close(4013, '会话服务不在');
       const conn = sessionProtocol.use.connect(
         { identity, surface, disconnect: reason => socket.close(1000, reason) },
         frame => socket.send(frame),

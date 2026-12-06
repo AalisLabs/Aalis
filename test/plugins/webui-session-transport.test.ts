@@ -266,10 +266,10 @@ describe('/session 接上真的会话服务', () => {
     });
   });
 
-  it('会话服务不在：连接以 1013 关闭并写明原因，不挂起；会话服务上线后新连接照常握手，不用重启 webui-server', async () => {
+  it('会话服务不在：连接以 4013 关闭并写明原因，不挂起；会话服务上线后新连接照常握手，不用重启 webui-server', async () => {
     const { port, sessionServer } = await startStack({ withSessionServer: false });
     const early = await open(port);
-    expect(await early.closed).toEqual({ code: 1013, reason: '会话服务不在' });
+    expect(await early.closed).toEqual({ code: 4013, reason: '会话服务不在' });
 
     await sessionServer();
     const late = await open(port);

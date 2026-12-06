@@ -53,8 +53,11 @@ export function useConnection(): Connection {
 export const useSessionClient = () => useConnection().session;
 export const useFeatures = () => useConnection().features;
 
-/** 会话服务不在时 /session 以这个关闭码断开，客户端照常重连，直到服务回来 */
-export const SERVICE_ABSENT = 1013;
+/**
+ * 会话服务不在时 /session 以这个关闭码断开，客户端照常重连，直到服务回来。用 4000–4999 段的应用关闭码：WebKit 把
+ * 1012–1014 报成 1005，认不出来
+ */
+export const SERVICE_ABSENT = 4013;
 
 export function useConnectionState(client: SessionClient | AdminClient): ConnectionState {
   return useSyncExternalStore(

@@ -1045,7 +1045,7 @@ describe('会话服务未启用', () => {
           : row,
     );
     app = await renderApp('/', { 'sessions/list': lists(() => []) }, pluginRest(rows));
-    act(() => FakeWebSocket.at('/session').drop(1013, '会话服务不在'));
+    act(() => FakeWebSocket.at('/session').drop(4013, '会话服务不在'));
     const main = within(screen.getByRole('main'));
     expect(await main.findByText('会话服务 → 文档库（失败：连不上数据库）')).toBeTruthy();
     expect(main.getByRole('link', { name: '去处理 文档库' }).getAttribute('href')).toBe('/plugins/zz-mongo');
@@ -1065,7 +1065,7 @@ describe('会话服务未启用', () => {
           : row,
     );
     app = await renderApp('/', { 'sessions/list': lists(() => []) }, pluginRest(rows));
-    act(() => FakeWebSocket.at('/session').drop(1013, '会话服务不在'));
+    act(() => FakeWebSocket.at('/session').drop(4013, '会话服务不在'));
     const main = within(screen.getByRole('main'));
     expect(await main.findByText('等待启动：文档库')).toBeTruthy();
     expect(main.getByRole('link', { name: '去处理' }).getAttribute('href')).toBe('/plugins/zz-sessions');
@@ -1082,7 +1082,7 @@ describe('会话服务未启用', () => {
       row.instanceId === 'zz-sessions' ? { ...row, state: 'error', providing: {}, ...over } : row,
     );
     app = await renderApp('/', { 'sessions/list': lists(() => []) }, pluginRest(rows));
-    act(() => FakeWebSocket.at('/session').drop(1013, '会话服务不在'));
+    act(() => FakeWebSocket.at('/session').drop(4013, '会话服务不在'));
     const main = within(screen.getByRole('main'));
     expect(await main.findByText(text)).toBeTruthy();
     expect(main.getByRole('link', { name }).getAttribute('href')).toBe(href);
@@ -1090,7 +1090,7 @@ describe('会话服务未启用', () => {
 
   it('提供会话协议的插件启用着或停用着时写启用后自动连上，「去处理」去它的详情；它没装时链到市场', async () => {
     app = await renderApp('/', { 'sessions/list': lists(() => []) }, pluginRest());
-    act(() => FakeWebSocket.at('/session').drop(1013, '会话服务不在'));
+    act(() => FakeWebSocket.at('/session').drop(4013, '会话服务不在'));
     const main = within(screen.getByRole('main'));
     expect(await main.findByText('提供会话协议的插件启用后，这里会自动连上。')).toBeTruthy();
     expect(main.getByRole('link', { name: '去处理' }).getAttribute('href')).toBe('/plugins/zz-sessions');
@@ -1101,7 +1101,7 @@ describe('会话服务未启用', () => {
       { 'sessions/list': lists(() => []) },
       pluginRest(PLUGINS.filter(row => row.instanceId !== 'zz-sessions')),
     );
-    act(() => FakeWebSocket.at('/session').drop(1013, '会话服务不在'));
+    act(() => FakeWebSocket.at('/session').drop(4013, '会话服务不在'));
     expect((await within(screen.getByRole('main')).findByRole('link', { name: '去市场' })).getAttribute('href')).toBe(
       '/market',
     );

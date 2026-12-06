@@ -5,7 +5,7 @@
 // 这里只搬运文本帧：收到的帧原样交给 receive，服务端要发的帧原样 send，底层连接关闭时 close。
 // 对端是认证出的身份与本插件登记的 webui 审批面：连接上的在场上报与应答记在这个登记身份名下。
 //
-// 会话服务在连接到达时现取：不在就以 1013 关闭并写明原因，客户端稍后重连；它停止或重载时
+// 会话服务在连接到达时现取：不在就以 4013 关闭并写明原因，客户端稍后重连；它停止或重载时
 // 自己断开现有连接，客户端重连时接到新的提供者。本插件不必随它重启。
 // ============================================================
 
@@ -33,7 +33,8 @@ export function acceptSessionSocket(
   service: SessionProtocolService | undefined,
 ): void {
   if (!service) {
-    ws.close(1013, '会话服务不在');
+    // 4000–4999 段的应用关闭码。不用标准的 1013（稍后再试）：WebKit 把 1012–1014 报成 1005，客户端认不出
+    ws.close(4013, '会话服务不在');
     return;
   }
   const conn = service.connect({ ...peer, disconnect: reason => ws.close(1000, closeReason(reason)) }, frame =>
