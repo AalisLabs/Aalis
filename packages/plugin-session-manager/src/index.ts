@@ -1,6 +1,7 @@
 import { basename, isAbsolute } from 'node:path';
 import { agent } from '@aalis/api-agent';
 import { originTurnOf } from '@aalis/api-authority';
+import { commands } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { parseWindowKey, windowKey } from '@aalis/api-gateway';
@@ -80,7 +81,7 @@ const configSchema = defineConfig({
         type: 'number',
         label: t('retentionDaysLabel'),
         description: t('retentionDaysDescription'),
-        default: 30,
+        default: 0,
         min: 0,
         onInvalid: 'error',
       },
@@ -88,8 +89,18 @@ const configSchema = defineConfig({
         type: 'number',
         label: t('maxTotalMBLabel'),
         description: t('maxTotalMBDescription'),
-        default: 2048,
+        default: 0,
         min: 0,
+        onInvalid: 'error',
+      },
+      intervalHours: {
+        type: 'number',
+        label: t('intervalHoursLabel'),
+        description: t('intervalHoursDescription'),
+        default: 1,
+        min: 1,
+        // 按它定时：定时器最长 2^31−1 毫秒（约 596 小时），更长的会被当成 1 毫秒、反复触发；一周够用
+        max: 168,
         onInvalid: 'error',
       },
     },
@@ -103,8 +114,6 @@ const ATTACHMENT_TEXTS = {
   video: ['clearTypeVideo', 'kindVideo'],
   file: ['clearTypeFile', 'kindFile'],
 } as const;
-/** 会话附件按保留期清的间隔 */
-const RETENTION_INTERVAL_MS = 3_600_000;
 
 // ===== 常量 =====
 
@@ -1480,6 +1489,16 @@ class SessionManager implements SessionManagerService {
 
 // ===== 工具函数 =====
 
+/** 写成 `YYYY-MM-DD` 的那一天按本机时区的起止：那天 0 点与第二天 0 点的时间戳；写法不对、没有这一天（如 2 月 30 日）的没有 */
+function dayOf(text: unknown): { start: number; end: number } | undefined {
+  const match = typeof text === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(text) : null;
+  if (!match) return undefined;
+  const [year, month, day] = [Number(match[1]), Number(match[2]) - 1, Number(match[3])];
+  const date = new Date(year, month, day);
+  if (date.getFullYear() !== year || date.getMonth() !== month || date.getDate() !== day) return undefined;
+  return { start: date.getTime(), end: new Date(year, month, day + 1).getTime() };
+}
+
 /**
  * 会话的种类，只由父会话与出生平台推出。新建、建档与加载入表时覆盖写入，调用方传的值与存储里的旧值都不采信
  */
@@ -1726,6 +1745,8 @@ const uses = {
    * 清理类型，/clear -t 才选得中，缺席时登记排队
    */
   contributions: optional(contributions),
+  /** 登记 /attachments clean（按收到时间段清会话附件），缺席时登记排队 */
+  commands: optional(commands),
   config,
   events,
   hooks,
@@ -1807,19 +1828,47 @@ async function run(caps: Caps): Promise<void> {
     }
     await next();
   });
-  // 保留期：激活时清一次，之后每小时一次；清的时候停用的，停在当前这一步，关闭等它
-  let expiring = Promise.resolve();
+  // 保留期：激活时清一次，之后每隔 intervalHours 小时一次。它与 /attachments clean 一个接一个清；清的时候停用的，停在当前这一步，
+  // 关闭等它
+  let cleaning = Promise.resolve();
+  const inTurn = <T>(job: () => Promise<T>): Promise<T> => {
+    const run = cleaning.then(job);
+    cleaning = run.then(
+      () => {},
+      () => {},
+    );
+    return run;
+  };
   const expire = () => {
-    expiring = expiring
-      .then(() => attachments.expire(lifecycle.use.signal))
-      .catch(err => logger.use.warn('会话附件按保留期清理失败:', err));
+    inTurn(() => attachments.expire(lifecycle.use.signal)).catch(err =>
+      logger.use.warn('会话附件按保留期清理失败:', err),
+    );
   };
   expire();
-  const expiryTimer = setInterval(expire, RETENTION_INTERVAL_MS);
+  const expiryTimer = setInterval(expire, retention.intervalHours * 3_600_000);
   lifecycle.use.onDispose(() => {
     clearInterval(expiryTimer);
-    return expiring;
-  }, '停掉会话附件的保留期清理');
+    return cleaning;
+  }, '停掉会话附件的清理');
+  // /attachments clean <起始日期> <结束日期>：清全部会话里收到时间在这几天里的附件，别人的会话也在内：只有 owner，要确认（同
+  // /clear all）。停用时停在当前这一步，回执是中止
+  caps.commands.use.command('attachments', t('attachmentsCommandDescription'));
+  caps.commands.use
+    .command('attachments.clean [from:string] [to:string]', t('cleanDescription'), {
+      policy: { level: 'owner', confirm: true },
+    })
+    .argument('from', t('cleanFrom'))
+    .argument('to', t('cleanTo'))
+    .example('/attachments clean 2026-11-01 2026-11-30')
+    .action(async (_argv, from, to) => {
+      const first = dayOf(from);
+      const last = dayOf(to);
+      if (!first || !last || first.start > last.start) return t('cleanUsage', { prefix: caps.commands.use.prefix });
+      const { signal } = lifecycle.use;
+      const { count, bytes } = await inTurn(() => attachments.cleanBetween(first.start, last.end, signal));
+      signal.throwIfAborted();
+      return t('cleaned', { from: String(from), to: String(to), count, bytes });
+    });
 
   // ===== 清空连带删除子会话 =====
   // 会话的消息历史清成功（结果里 type 为 context 的行都成功了）之后，它的子会话一并删除：范围为 session 删这个会话的，为 all

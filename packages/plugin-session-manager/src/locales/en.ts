@@ -20,10 +20,13 @@ export default defineLocale<Source>()({
   attachmentsLabel: 'Session attachments',
   retentionDaysLabel: 'Attachment retention (days)',
   retentionDaysDescription:
-    'Attachments sent, received and produced in sessions are deleted once they are older than this many days, checked hourly; 0 turns this off',
+    'Attachments sent, received and produced in sessions are deleted once they are older than this many days, checked at the cleanup interval; 0 turns this off',
   maxTotalMBLabel: 'Attachment total limit (MB)',
   maxTotalMBDescription:
-    'When attachments across all sessions add up to more than this many MB, the earliest received are deleted first, checked hourly; 0 turns this off',
+    'When attachments across all sessions add up to more than this many MB, the earliest received are deleted first, checked at the cleanup interval; 0 turns this off',
+  intervalHoursLabel: 'Attachment cleanup interval (hours)',
+  intervalHoursDescription:
+    'How often attachments are cleaned by retention days and the total limit: once on activation, then every this many hours; 1 to 168',
   clearTypeImage: 'Image cache',
   clearTypeAudio: 'Voice cache',
   clearTypeVideo: 'Video cache',
@@ -34,6 +37,15 @@ export default defineLocale<Source>()({
   kindFile: 'files',
   attachmentsCleared: 'Cleared {kind} from session attachments ({count, plural, one {# file} other {# files}})',
   attachmentsFailed: 'Failed to clear {kind} from session attachments: {error}',
+  attachmentsCommandDescription: 'Session attachment maintenance',
+  cleanDescription:
+    'Delete attachments received in a date range. It covers all sessions; dates are YYYY-MM-DD in local time, and both end days are included; attachments still on the way and files without valid metadata are kept, and session directories left without attachments are removed',
+  cleanFrom: 'Start date (YYYY-MM-DD), included',
+  cleanTo: 'End date (YYYY-MM-DD), included',
+  cleanUsage:
+    'Give a start date and an end date, the start no later than the end: {prefix}attachments clean <start date> <end date>. Dates are YYYY-MM-DD in local time, and both end days are included',
+  cleaned:
+    '{count, plural, one {Deleted # session attachment} other {Deleted # session attachments}} received from {from} to {to}, {bytes, size} in total',
   readme:
     'This directory holds attachments sent, received and produced in session "{title}".\nSession id: {id}\n{hasPlatform, select, yes {Platform: {platform}\n} other {}}Place: {place} ({placeKind, select, window {chat window} other {workspace}})\n\nEach attachment is named "original name.content hash.extension"; the file next to it with the same name plus .json holds its metadata: original name, size, kind, format, where it came from, who sent it and when it was received. This note is rewritten when the session or its place is renamed.\n',
 });

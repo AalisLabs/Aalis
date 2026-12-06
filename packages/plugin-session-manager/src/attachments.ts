@@ -3,8 +3,8 @@
 //
 // 同一个会话目录上的写、删、清、收目录与写说明一个接一个做（按目录排队）：清理列完目录之后要写进来的等它做完再写，不会写进
 // 正在删的目录，也不会被它删掉。列出、取元信息与按种类清用内存里的索引：每个目录第一次用到时读一遍元信息，之后随写入与删除改，
-// 保留期每次清的时候按目录列出来的样子重新对一遍（手动删掉的不再留在索引里，新放进来的读进来）。索引里没有附件、也不知道目录在的
-// （删光的、只列过而没有附件的、不在的）排着的操作做完就不再记着，再用到时重新看目录。
+// 保留期与按收到时间清每次清的时候按目录列出来的样子重新对一遍（手动删掉的不再留在索引里，新放进来的读进来）。索引里没有附件、
+// 也不知道目录在的（删光的、只列过而没有附件的、不在的）排着的操作做完就不再记着，再用到时重新看目录。
 // 收到的消息的附件经 receive 存：存下起到这条消息交接完为止还在路上，清理与保留期都不删；删了会话时删除之前那一代的放掉。
 // 说明在写进目录时、会话建档时与会话或场所改名时按会话此刻的样子写，与目录里那份一样的不重写。
 // ════════════════════════════════════════════════════════════
@@ -65,6 +65,13 @@ interface Carried {
 interface Retention {
   days: number;
   maxBytes: number;
+}
+
+/** 一份附件：所在的会话目录、文件名与元信息 */
+interface Item {
+  name: string;
+  file: string;
+  meta: SessionAttachmentMeta;
 }
 
 interface Deps {
@@ -390,14 +397,13 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
   }
 
   /**
-   * 按保留期清一次：收到超过天数的删掉，剩下的总量超过上限时从最早收到的删起；还在路上的不删。每个目录按列出来的样子重新对一遍
-   * 索引，没有附件剩下的目录删掉。signal 断开时不再往下清
+   * 清一遍各会话目录（保留期与按收到时间清共用）：每个目录按列出来的样子重新对一遍索引，pick 从有合规元信息的附件里挑要删的；
+   * 挑出来的逐个目录删，删之前元信息变了的、还在路上的不删，没有附件剩下的目录删掉。signal 断开时不再往下清。回删掉的
    */
-  async function expire(signal: AbortSignal): Promise<void> {
-    if (!storage.present || (retention.days <= 0 && retention.maxBytes <= 0)) return;
-    const all: Array<{ name: string; file: string; meta: SessionAttachmentMeta }> = [];
+  async function cleanEach(pick: (all: Item[]) => Item[], signal: AbortSignal): Promise<Item[]> {
+    const all: Item[] = [];
     for (const entry of (await entriesOf(`${ATTACHMENTS_ROOT}:/`)) ?? []) {
-      if (signal.aborted) return;
+      if (signal.aborted) return [];
       if (!entry.isDirectory) continue;
       const { name } = entry;
       await inDir(name, async dir => {
@@ -405,31 +411,58 @@ export function createSessionAttachments({ storage, sessions, i18n, logger, rete
         for (const [file, meta] of dir.files) all.push({ name, file, meta });
       });
     }
-    all.sort((a, b) => a.meta.receivedAt - b.meta.receivedAt);
-    const cutoff = retention.days > 0 ? Date.now() - retention.days * 86_400_000 : Number.NEGATIVE_INFINITY;
-    let total = all.reduce((sum, { meta }) => sum + (meta.receivedAt < cutoff ? 0 : meta.size), 0);
-    const doomed = new Map<string, typeof all>();
-    for (const item of all) {
-      const expired = item.meta.receivedAt < cutoff;
-      if (!expired && (retention.maxBytes <= 0 || total <= retention.maxBytes)) continue;
-      if (onTheWay(`${dirUri(item.name)}/${item.file}`)) continue;
-      if (!expired) total -= item.meta.size;
+    const doomed = new Map<string, Item[]>();
+    for (const item of pick(all)) {
       const list = doomed.get(item.name);
       if (list) list.push(item);
       else doomed.set(item.name, [item]);
     }
+    const removed: Item[] = [];
     for (const [name, items] of doomed) {
-      if (signal.aborted) return;
+      if (signal.aborted) break;
       await inDir(name, async dir => {
-        for (const { file, meta } of items)
-          if (dir.files?.get(file) === meta && !onTheWay(`${dirUri(name)}/${file}`))
-            await removeAttachment(name, dir, file);
+        for (const item of items)
+          if (
+            dir.files?.get(item.file) === item.meta &&
+            !onTheWay(`${dirUri(name)}/${item.file}`) &&
+            (await removeAttachment(name, dir, item.file))
+          )
+            removed.push(item);
         await sweep(name, dir);
       });
     }
+    return removed;
   }
 
-  return { service, clear, forget, refresh, expire };
+  /** 按保留期清一次：收到超过天数的删掉，剩下的总量超过上限时从最早收到的删起；还在路上的不删，也不算腾出了地方 */
+  async function expire(signal: AbortSignal): Promise<void> {
+    if (!storage.present || (retention.days <= 0 && retention.maxBytes <= 0)) return;
+    await cleanEach(all => {
+      all.sort((a, b) => a.meta.receivedAt - b.meta.receivedAt);
+      const cutoff = retention.days > 0 ? Date.now() - retention.days * 86_400_000 : Number.NEGATIVE_INFINITY;
+      let total = all.reduce((sum, { meta }) => sum + (meta.receivedAt < cutoff ? 0 : meta.size), 0);
+      const doomed: Item[] = [];
+      for (const item of all) {
+        const expired = item.meta.receivedAt < cutoff;
+        if (!expired && (retention.maxBytes <= 0 || total <= retention.maxBytes)) continue;
+        if (onTheWay(`${dirUri(item.name)}/${item.file}`)) continue;
+        if (!expired) total -= item.meta.size;
+        doomed.push(item);
+      }
+      return doomed;
+    }, signal);
+  }
+
+  /** 按收到时间清（/attachments clean）：收到时间在 [start, end) 里的删掉，还在路上的不删；回删掉的份数与合计字节数 */
+  async function cleanBetween(start: number, end: number, signal: AbortSignal) {
+    const removed = await cleanEach(
+      all => all.filter(({ meta }) => meta.receivedAt >= start && meta.receivedAt < end),
+      signal,
+    );
+    return { count: removed.length, bytes: removed.reduce((sum, { meta }) => sum + meta.size, 0) };
+  }
+
+  return { service, clear, forget, refresh, expire, cleanBetween };
 }
 
 /** 元信息的字段合规时交回只带这些字段的一份，否则没有 */

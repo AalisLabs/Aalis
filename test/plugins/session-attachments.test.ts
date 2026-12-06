@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { type Command, type CommandArgv, commands } from '../../packages/api-commands/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
+import { gateway } from '../../packages/api-gateway/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import {
   contentHashOf,
@@ -16,8 +18,10 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
+import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
+import { parseConfig } from '../../packages/schema-config/src/index.js';
 import { localize, resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -29,8 +33,8 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 // 会话附件（api-media 的 sessionAttachments，会话管理提供）：每个会话一个目录 `attachments:/<会话目录>/`，附件名是
 // 「原文件名.内容哈希.扩展名」，旁边一份同名 .json 的元信息，目录里一份说明。收到的消息的附件经 receive 存，交接完之前
-// 清理与保留期都不删；/clear 与删会话按元信息里的种类清；保留期按天数与总量清旧的；会话或场所改名时改写说明。
-// 存储是内存替身（可在某个地址上的列目录、删除处卡住）。
+// 清理与保留期都不删；/clear 与删会话按元信息里的种类清；保留期按天数与总量清旧的，缺省全部留着；/attachments clean 按收到
+// 时间段清；会话或场所改名时改写说明。存储是内存替身（可在某个地址上的列目录、删除处卡住）。
 // ════════════════════════════════════════════════════════════
 
 const GROUP = 'onebot:10000:group:20001';
@@ -38,6 +42,8 @@ const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a
 /** 认不出格式、也不是 UTF-8 文本的字节 */
 const BLOB = Buffer.from([0xff, 0xfe, 0x00, 0x01, 0x02]);
 const DAY = 86_400_000;
+const HOUR = 3_600_000;
+const ROOT = 'attachments:/';
 
 const hash = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex').slice(0, 16);
 const dirOf = (sessionId: string) => sessionAttachmentsUri(sessionId);
@@ -133,25 +139,40 @@ function seed(files: MemoryFiles, sessionId: string, bytes: Uint8Array, meta: Pa
 }
 
 /**
- * 会话管理（记忆在内存里）加内存存储；rooms 预置进会话表的房间（旧写法 id → 群名）。clear 直接跑 memory:clear（与 /clear、删会话
- * 同一条路），回结果行
+ * 会话管理（记忆在内存里）加内存存储；rooms 预置进会话表的房间（旧写法 id → 群名），withCommands 另装指令服务（网关是只满足
+ * 在场的桩）。clear 直接跑 memory:clear（与 /clear、删会话同一条路），回结果行；command 取登记的指令
  */
 async function boot({
   files = new Map(),
   store,
   config = {},
   rooms,
+  withCommands = false,
 }: {
   files?: MemoryFiles;
   store?: StorageService;
   config?: Record<string, unknown>;
   rooms?: Record<string, string>;
+  withCommands?: boolean;
 } = {}) {
   const app = new App({ logLevel: 'error' });
   cleanups.push(() => app.stop());
   await registerHubs(app);
-  const host = app.bind({ provide, events, hooks, contributions, memory, sessionManager, sessionAttachments });
+  const host = app.bind({
+    provide,
+    events,
+    hooks,
+    contributions,
+    memory,
+    sessionManager,
+    sessionAttachments,
+    commands,
+  });
   host.provide.use(storage, store ?? memoryStorage(files));
+  if (withCommands) {
+    host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
+    await app.plugin(commandsPlugin, {});
+  }
   await app.plugin(memoryInMemory);
   await pluginsSettled(app);
   if (rooms) await seedRooms(host.memory.use, rooms);
@@ -162,7 +183,25 @@ async function boot({
     await host.hooks.use.run('memory:clear', data, async () => {});
     return data.results;
   }
-  return { host, files, sm: host.sessionManager.use, attachments: host.sessionAttachments.use, clear };
+  const command = (name: string) => host.commands.use.getAll().find(c => c.name === name);
+  return { app, host, files, sm: host.sessionManager.use, attachments: host.sessionAttachments.use, clear, command };
+}
+
+/** 直接调 /attachments clean 的处理函数（门槛与确认由指令服务的守卫管，声明另有用例核），回执的原文 */
+async function cleanBy(command: (name: string) => Command | undefined, ...args: unknown[]): Promise<string> {
+  const handler = command('attachments.clean')?.handler;
+  if (!handler) throw new Error('/attachments clean 没有登记');
+  const argv: CommandArgv = {
+    session: {
+      sessionId: 'zz-owner',
+      platform: 'webui',
+      userId: 'owner',
+      people: [{ platform: 'webui', userId: 'owner' }],
+      raw: '/attachments clean',
+    },
+    options: {},
+  };
+  return String(toSource((await handler(argv, ...args)) ?? ''));
 }
 
 const message = (sessionId = GROUP): IncomingMessage => ({ sessionId, platform: 'onebot', content: '' });
@@ -551,12 +590,37 @@ describe('保留期', () => {
     for (const uri of [newer, newest]) expect(files.has(uri), uri).toBe(true);
   });
 
-  it('天数与总量填 0 时不按它清', async () => {
+  it('天数与总量缺省都是 0：不按它们清，很旧、很大的附件都留着', async () => {
     const files: MemoryFiles = new Map();
     const old = seed(files, 'zz-a', Buffer.from('<很旧>'), { receivedAt: Date.now() - 365 * DAY });
-    await boot({ files, config: { attachments: { retentionDays: 0, maxTotalMB: 0 } } });
-    await new Promise(r => setTimeout(r, 30));
-    expect(files.has(old)).toBe(true);
+    const large = seed(files, 'zz-b', Buffer.from('<很大>'), { size: 4096 * 1024 * 1024 });
+    const { app } = await boot({ files });
+    // 关闭等激活时的那一遍清完
+    await app.stop();
+    for (const uri of [old, large]) expect(files.has(uri), uri).toBe(true);
+  });
+
+  it('间隔按 intervalHours：激活时清一次，之后每隔这么多小时一次', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const files: MemoryFiles = new Map();
+    const { storage: store, calls } = gated(files);
+    await boot({ files, store, config: { attachments: { retentionDays: 1, intervalHours: 3 } } });
+    await until(() => calls('list', ROOT) === 1);
+    const old = seed(files, 'zz-a', Buffer.from('<过期>'), { receivedAt: Date.now() - 2 * DAY });
+    vi.advanceTimersByTime(3 * HOUR - 1);
+    // 到点清的那一遍在微任务里开始列目录：等一拍宏任务就看得到
+    await new Promise(r => setTimeout(r, 0));
+    expect(calls('list', ROOT), '不到 3 小时不清').toBe(1);
+    vi.advanceTimersByTime(1);
+    await until(() => !files.has(old));
+    expect(calls('list', ROOT)).toBe(2);
+  });
+
+  it('intervalHours 只收 1 到 168：定时器的毫秒数超过 2^31−1 时会当成 1 毫秒', () => {
+    const parse = (intervalHours: number) => () =>
+      parseConfig(sessionManagerPlugin.configSchema ?? {}, { attachments: { intervalHours } });
+    for (const ok of [1, 168]) expect(parse(ok), String(ok)).not.toThrow();
+    for (const bad of [0, 0.5, 169]) expect(parse(bad), String(bad)).toThrow();
   });
 
   it('还在路上的不删，也不当作腾出了地方：照旧从别的里删到不超', async () => {
@@ -569,6 +633,157 @@ describe('保留期', () => {
     vi.advanceTimersByTime(3_600_000);
     await until(() => !files.has(written));
     expect(files.has(carried)).toBe(true);
+  });
+});
+
+describe('按收到时间段清（/attachments clean）', () => {
+  /** 这一天按本机时区的 0 点 */
+  const midnight = (date: string) => new Date(`${date}T00:00:00`).getTime();
+  const USAGE =
+    '要给出起始与结束两个日期，起始不晚于结束：/attachments clean <起始日期> <结束日期>。日期写 YYYY-MM-DD，按本机时区，两头那天都算在内';
+
+  it('门槛同 /clear all：只有 owner、要确认；另登记父指令 attachments', async () => {
+    const { command } = await boot({ withCommands: true });
+    expect(command('attachments.clean')?.policy).toEqual({ level: 'owner', confirm: true });
+    expect(command('attachments.clean')?.policy).toEqual(command('clear.all')?.policy);
+    expect(command('attachments')?.isGroup).toBe(false);
+  });
+
+  it('清全部会话里收到时间在这几天里的，两头那天都算；之外的与没有元信息的不动；清完没有附件的会话目录删掉', async () => {
+    const files: MemoryFiles = new Map();
+    const before = seed(files, 'zz-a', Buffer.alloc(1, 1), { receivedAt: midnight('2026-11-02') - 1 });
+    const first = seed(files, 'zz-a', Buffer.alloc(1000, 2), { receivedAt: midnight('2026-11-02') });
+    const last = seed(files, 'zz-b', Buffer.alloc(1100, 3), { receivedAt: midnight('2026-11-05') - 1 });
+    files.set(`${dirOf('zz-b')}/README.txt`, '<说明>');
+    const after = seed(files, 'zz-c', Buffer.alloc(1, 4), { receivedAt: midnight('2026-11-05') });
+    const bare = `${dirOf('zz-c')}/zz.${hash('zz')}.bin`;
+    files.set(bare, Buffer.from('zz'));
+    const { command } = await boot({ files, withCommands: true });
+
+    expect(await cleanBy(command, '2026-11-02', '2026-11-04')).toBe(
+      '已清掉 2026-11-02 到 2026-11-04 收到的会话附件 2 份，合计 2.1 kB',
+    );
+    for (const uri of [first, last]) {
+      expect(files.has(uri), uri).toBe(false);
+      expect(files.has(`${uri}.json`), uri).toBe(false);
+    }
+    for (const uri of [before, after, bare]) expect(files.has(uri), uri).toBe(true);
+    expect(
+      [...files.keys()].some(key => key.startsWith(`${dirOf('zz-b')}/`)),
+      '会话目录连同说明',
+    ).toBe(false);
+
+    expect(await cleanBy(command, '2026-11-01', '2026-11-01'), '起止同一天').toBe(
+      '已清掉 2026-11-01 到 2026-11-01 收到的会话附件 1 份，合计 1 B',
+    );
+    expect(files.has(before)).toBe(false);
+  });
+
+  it('还在路上的不删，回执不算它', async () => {
+    const { attachments, files, command } = await boot({ withCommands: true });
+    const receipt = attachments.receive(GROUP, { from: 'onebot' });
+    const carried = await receipt.store({ kind: 'image', bytes: Buffer.alloc(10, 1) });
+    const written = await attachments.write(GROUP, { kind: 'image', bytes: Buffer.alloc(20, 2) }, { from: 'zz' });
+    expect(await cleanBy(command, '2000-01-01', '2999-12-31')).toBe(
+      '已清掉 2000-01-01 到 2999-12-31 收到的会话附件 1 份，合计 20 B',
+    );
+    expect(files.has(carried)).toBe(true);
+    expect(files.has(written)).toBe(false);
+  });
+
+  it('参数缺、写法不对、没有这一天、起始晚于结束：不清，回执写正确写法', async () => {
+    const files: MemoryFiles = new Map();
+    const old = seed(files, 'zz-a', Buffer.from('<旧>'), { receivedAt: midnight('2026-11-02') });
+    const { command } = await boot({ files, withCommands: true });
+    for (const args of [
+      [],
+      ['2026-11-02'],
+      ['2026-11-2', '2026-11-04'],
+      ['2026-1-02', '2026-11-04'],
+      ['2026-11-02', '2026/11/04'],
+      ['2026-11-02', '2026-11-04T00:00'],
+      ['x2026-11-02', '2026-11-04'],
+      ['2026-02-30', '2026-11-04'],
+      ['2026-11-03', '2026-11-02'],
+    ])
+      expect(await cleanBy(command, ...args), JSON.stringify(args)).toBe(USAGE);
+    expect(files.has(old)).toBe(true);
+  });
+
+  it('停用时停在当前这一个会话目录，关闭等它清完这个目录；回执是中止', async () => {
+    const files: MemoryFiles = new Map();
+    const { storage: store, hold } = gated(files);
+    const a = seed(files, 'zz-a', Buffer.from('<甲>'), { receivedAt: midnight('2026-11-02') });
+    const b = seed(files, 'zz-b', Buffer.from('<乙>'), { receivedAt: midnight('2026-11-02') });
+    const { app, command } = await boot({ files, store, withCommands: true });
+    const deleting = hold('delete', a);
+    const cleaning = cleanBy(command, '2026-11-02', '2026-11-02');
+    await deleting.reached;
+    const disabling = app.plugins.disable(sessionManagerPlugin.name);
+    if (disabling === false) throw new Error('停用没有受理');
+    let stopped = false;
+    const stopping = disabling.then(() => {
+      stopped = true;
+    });
+    await new Promise(r => setTimeout(r, 20));
+    expect(stopped, '关闭等着这个目录清完').toBe(false);
+    deleting.release();
+    await stopping;
+    await expect(cleaning).rejects.toMatchObject({ name: 'AbortError' });
+    expect(files.has(a)).toBe(false);
+    expect(files.has(b), '没轮到的会话目录').toBe(true);
+  });
+
+  it('列目录的途中停用：没列到的会话目录不再列，什么都不删；回执是中止', async () => {
+    const files: MemoryFiles = new Map();
+    const { storage: store, hold, calls } = gated(files);
+    const a = seed(files, 'zz-a', Buffer.from('<甲>'), { receivedAt: midnight('2026-11-02') });
+    const b = seed(files, 'zz-b', Buffer.from('<乙>'), { receivedAt: midnight('2026-11-02') });
+    const { app, command } = await boot({ files, store, withCommands: true });
+    const listing = hold('list', dirOf('zz-a'));
+    const cleaning = cleanBy(command, '2026-11-02', '2026-11-02');
+    await listing.reached;
+    const disabling = app.plugins.disable(sessionManagerPlugin.name);
+    if (disabling === false) throw new Error('停用没有受理');
+    // 设上关闭标记之后，下一个微任务开始关、断开信号
+    await until(() => app.plugins.getPlugin(sessionManagerPlugin.name)?.state === 'deactivating');
+    await new Promise(r => setTimeout(r, 0));
+    listing.release();
+    await disabling;
+    await expect(cleaning).rejects.toMatchObject({ name: 'AbortError' });
+    expect(calls('list', dirOf('zz-b'))).toBe(0);
+    for (const uri of [a, b]) expect(files.has(uri), uri).toBe(true);
+  });
+
+  it('列完之后、删之前同一份又写进来（收到时间换成这一次的）：这一份不删，不算进回执', async () => {
+    const files: MemoryFiles = new Map();
+    const { storage: store, hold } = gated(files);
+    const bytes = Buffer.from('<同一份>');
+    const again = seed(files, 'zz-a', bytes, { receivedAt: midnight('2026-11-02') });
+    const other = seed(files, 'zz-b', Buffer.from('<乙>'), { receivedAt: midnight('2026-11-02') });
+    const { attachments, command } = await boot({ files, store, withCommands: true });
+    const listing = hold('list', dirOf('zz-b'));
+    const cleaning = cleanBy(command, '2026-11-02', '2026-11-02');
+    await listing.reached;
+    expect(await attachments.write('zz-a', { kind: 'file', name: 'file.bin', bytes }, { from: 'zz' })).toBe(again);
+    listing.release();
+    expect(await cleaning).toBe('已清掉 2026-11-02 到 2026-11-02 收到的会话附件 1 份，合计 5 B');
+    expect(files.has(again)).toBe(true);
+    expect(files.has(other)).toBe(false);
+  });
+
+  it('删的时候附件已经不在了（别处删掉的）：不算进回执', async () => {
+    const files: MemoryFiles = new Map();
+    const { storage: store, hold } = gated(files);
+    const gone = seed(files, 'zz-a', Buffer.from('<别处删了>'), { receivedAt: midnight('2026-11-02') });
+    const { command } = await boot({ files, store, withCommands: true });
+    const deleting = hold('delete', gone);
+    const cleaning = cleanBy(command, '2026-11-02', '2026-11-02');
+    await deleting.reached;
+    files.delete(gone);
+    deleting.release();
+    expect(await cleaning).toBe('已清掉 2026-11-02 到 2026-11-02 收到的会话附件 0 份，合计 0 B');
+    expect([...files.keys()], '元信息与会话目录照样删掉').toEqual([]);
   });
 });
 
