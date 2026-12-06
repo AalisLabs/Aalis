@@ -186,6 +186,22 @@ describe('输入框', () => {
     expect(requests('turn/send')).toEqual([{ sessionId: 'fresh', content: '帮我查一下', attachments: [] }]);
   });
 
+  it.each([
+    ['桌面（新会话就是首页）', 1440, ['/plugins', '/'], '/plugins'],
+    ['手机（新会话是会话列表之后的一层）', 390, ['/', '/new'], '/'],
+  ])('%s：发第一条后，新会话页那一层换成这个会话，后退回到再上一层', async (_, width, entries, before) => {
+    stubViewport(width);
+    app = await renderApp(entries, {
+      'session/create': () => ({ session: summary('fresh', { title: '新会话' }) }),
+      'turn/send': () => ({}),
+    });
+    type('帮我查一下');
+    fireEvent.click(main().getByRole('button', { name: '发送' }));
+    await vi.waitFor(() => expect(app?.where()).toBe('/s/fresh'));
+    app.back();
+    expect(app.where()).toBe(before);
+  });
+
   it('新会话建好了、消息没发出去时，再发用同一个会话，不另建', async () => {
     stubViewport(1440);
     let accept = false;

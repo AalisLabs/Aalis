@@ -111,7 +111,8 @@ const NewSessionPage = memo(function NewSessionPage({
     await writeEdits(client, made.id, settings.edits, made.written);
     await client.request('turn/send', { sessionId: made.id, content, attachments });
     clearSent(NEW_SESSION, content);
-    navigate(paths.session(made.id));
+    // 新会话页换成这个会话，不另加一层：后退回到进新会话页之前的那一层，不再先退到空的新会话页
+    navigate(paths.session(made.id), { replace: true });
   };
   const openSettings = () => (phone ? setDialog(true) : shell.reveal('right'));
   const tab = place !== undefined && <SessionSettings settings={settings} newIn={place} />;
