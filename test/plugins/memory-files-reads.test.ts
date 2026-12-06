@@ -7,8 +7,8 @@ import { openFilesMemory } from '../fixtures/files-memory.js';
 // ════════════════════════════════════════════════════════════
 // 文件记忆读文件的次数：两个文件都只在内存里留位置表，第一次用到与文件变了时整份读一遍建表；写入与重写的同时改好表，不为写而
 // 重建。消息按位置只读要的那几行，相近的几行并成一次读，凑够条数就停。记下插件经 node:fs/promises 的整份读（readFile）与按位置
-// 读（FileHandle.read 与它读的字节数，追加前看末尾有没有换行也算；经 FileHandle.readFile 的整份读也记作 readFile），其余照真实
-// 实现。onOpen 在打开文件之前调，用来在某一步之前手改文件。
+// 读（FileHandle.read 与它读的字节数，追加前看末尾有没有换行也算；经 FileHandle.readFile 的整份读与不给位置、一块块接着读完的
+// FileHandle.read 也记作 readFile，后者一个句柄记一次），其余照真实实现。onOpen 在打开文件之前调，用来在某一步之前手改文件。
 // ════════════════════════════════════════════════════════════
 
 const calls = vi.hoisted(() => [] as Array<{ kind: 'readFile' | 'read'; path: string; bytes: number }>);
@@ -30,8 +30,12 @@ vi.mock('node:fs/promises', async importOriginal => {
         return readAll(...args);
       }) as typeof handle.readFile;
       const read = handle.read.bind(handle);
-      handle.read = ((buffer: Buffer, offset: number, length: number, position: number) => {
-        calls.push({ kind: 'read', path, bytes: length });
+      let scanned = false;
+      handle.read = ((buffer: Buffer, offset: number, length: number, position: number | null) => {
+        // 不给位置、从头往后一块块接着读的是整份读一遍：一个句柄记一次 readFile
+        if (position !== null) calls.push({ kind: 'read', path, bytes: length });
+        else if (!scanned) calls.push({ kind: 'readFile', path, bytes: 0 });
+        scanned ||= position === null;
         return read(buffer, offset, length, position);
       }) as typeof handle.read;
       return handle;
@@ -87,7 +91,7 @@ describe('文件记忆读文件的次数', () => {
     const active = join(dir, 'messages', 's.jsonl');
     const archive = join(dir, 'archive', 's.jsonl');
 
-    // 文件还不在时各读一次；之后第一条追加、第一次归档建出文件
+    // 文件还不在时打不开、不读；之后第一条追加、第一次归档建出文件
     expect(await mem.getFullHistory('s')).toEqual([]);
     for (let i = 0; i < 6; i++) await mem.saveMessage('s', msg(`m${i}`, 1000 * (i + 1)));
     expect(await mem.countHistory('s')).toBe(6);
@@ -102,8 +106,8 @@ describe('文件记忆读文件的次数', () => {
     expect(contents(await mem.getFullHistory('s'))).toEqual(['n0', 'n2', 'n3', 'm4']);
     expect(contents(await mem.getHistory('s'))).toEqual(['n2', 'n3', 'm4']);
     expect(await mem.countHistory('s')).toBe(3);
-    expect(count('readFile', active)).toBe(1 + 4);
-    expect(count('readFile', archive)).toBe(1 + 3);
+    expect(count('readFile', active)).toBe(4);
+    expect(count('readFile', archive)).toBe(3);
   });
 
   it('按位置读归档：相隔不到 64 KiB 的几行并成一次读，隔得远的分开读；范围查询按完整历史的次序一批批读，凑够条数就停', async () => {

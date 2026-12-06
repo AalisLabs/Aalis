@@ -246,6 +246,9 @@ const last = <T>(items: readonly T[], n: number) => items.slice(Math.max(0, item
 /** 位置表每行占几个数：时间戳、起、止、标记（带 archived: true 为 1，事件标记为 2） */
 const STRIDE = 4;
 
+/** 建位置表时一次读进的字节数 */
+const LOAD_CHUNK = 1024 * 1024;
+
 /** 把一行写进 data 的 at 处 */
 function put(data: Float64Array, at: number, { ts, start, end, archived, control }: Row): void {
   data[at] = ts;
@@ -273,21 +276,45 @@ class LineIndex {
   }
 
   /**
-   * 文件此刻的表：建过的（built）与文件的身份相同时就用它；不同（没建过、手改过、别的实例写过）时读整个文件重建，每行都解析一遍，
-   * 读不出的报错点名。文件不在时为空
+   * 文件此刻的表：建过的（built）与文件的身份相同时就用它；不同（没建过、手改过、别的实例写过）时一块块读完整个文件重建，每行都
+   * 解析一遍，读不出的报错点名。文件不在时为空
    */
   static async load(file: string, built: LineIndex | undefined): Promise<LineIndex> {
     // 先取身份再读：两者之间文件被改时，记下的身份比内容旧，下次核对时重建
     const stamp = await stampFile(file);
     if (built && sameStamp(built.stamp, stamp)) return built;
-    const bytes = (await ifPresent(readFile(file))) ?? Buffer.alloc(0);
     const rows: Row[] = [];
-    for (let start = 0, n = 1; start < bytes.length; n++) {
-      const newline = bytes.indexOf(0x0a, start);
-      const end = newline < 0 ? bytes.length : newline;
-      const line = bytes.toString('utf8', start, end);
-      if (line.trim()) rows.push(rowOf(file, parseLine(line, file, n), start, end));
-      start = end + 1;
+    let n = 1;
+    /** 第 n 行：bytes 里 from 到 to（不含换行），在文件里起于 start */
+    const take = (bytes: Buffer, from: number, to: number, start: number) => {
+      const line = bytes.toString('utf8', from, to);
+      if (line.trim()) rows.push(rowOf(file, parseLine(line, file, n), start, start + to - from));
+      n++;
+    };
+    const handle = await ifPresent(open(file, 'r'));
+    if (handle) {
+      try {
+        // 一块块读，不把整个文件读进内存：块里的完整行逐行解析，块末没完的一行拷出来接上下一块
+        const chunk = Buffer.allocUnsafe(LOAD_CHUNK);
+        let pending = Buffer.alloc(0);
+        let at = 0;
+        for (let read = 1; read > 0; ) {
+          ({ bytesRead: read } = await handle.read(chunk, 0, LOAD_CHUNK, null));
+          const bytes =
+            pending.length > 0 ? Buffer.concat([pending, chunk.subarray(0, read)]) : chunk.subarray(0, read);
+          let from = 0;
+          for (let newline = bytes.indexOf(0x0a); newline >= 0; newline = bytes.indexOf(0x0a, from)) {
+            take(bytes, from, newline, at + from);
+            from = newline + 1;
+          }
+          at += from;
+          pending = Buffer.from(bytes.subarray(from));
+        }
+        // 文件末尾没有换行的最后一行
+        if (pending.length > 0) take(pending, 0, pending.length, at);
+      } finally {
+        await handle.close();
+      }
     }
     // sort 是稳定的，同毫秒的保持文件里的先后
     rows.sort((a, b) => a.ts - b.ts);

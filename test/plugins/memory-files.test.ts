@@ -422,6 +422,31 @@ describe('消息文件', () => {
     }
   });
 
+  it('建位置表时一块块读文件：跨块的行、比一块还长的行、多字节文字与末尾没有换行的行都按位置读对；后面块里读不出的行报对行号', async () => {
+    const { mem, dir } = await open();
+    await mem.saveMessage('s', msg('m0', 1));
+    const file = messagesFile(dir, 's');
+    // 约 4.5 MB：300 行多字节正文，第 150 行约 1.5 MB；第 0、50、100…行后面各空一行，最后一行不带换行
+    const texts = Array.from({ length: 300 }, (_, i) =>
+      i === 150 ? '长'.repeat(500_000) : `${i}:${'文'.repeat(3000 + i)}`,
+    );
+    const text = (rows: string[]) =>
+      rows
+        .map((row, i) => (i % 50 === 0 ? `${row}\n\n` : `${row}\n`))
+        .join('')
+        .trimEnd();
+    const rows = texts.map((content, i) => JSON.stringify(msg(content, 1000 + i)));
+    writeFileSync(file, text(rows));
+
+    expect(contents(await mem.getFullHistory('s', Infinity))).toEqual(texts);
+    expect(contents(await mem.getMessagesBySessionRange('s', 1149, 1151))).toEqual(texts.slice(149, 152));
+    expect(contents(await mem.getHistory('s', 1))).toEqual([texts[299]]);
+
+    // 第 250 条前面有 5 个空行
+    writeFileSync(file, text(rows.map((row, i) => (i === 250 ? '[1]' : row))));
+    await expect(mem.getHistory('s')).rejects.toThrow(`消息文件 ${file} 第 256 行不是带数字 timestamp 的 JSON 对象`);
+  });
+
   it('归档文件里一行读不出时，用到归档的读法报错点名文件与行号；取历史与数条数只读活跃文件，照常', async () => {
     const { mem, dir } = await open();
     await mem.saveMessage('s', msg('m0', 1000));
