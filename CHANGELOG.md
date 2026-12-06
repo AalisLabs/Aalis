@@ -1723,6 +1723,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-message-archive：`MessageArchiveService` 加可选方法 `backfillIncoming(sessionId, entries)`：按各条的发送时间插进会话历史，只进历史，不发 `message-archive:written` 与 `inbound:message:archived`，写进了时发一次 `history:changed`。@aalis/plugin-message-archive 实现它。
 - @aalis/schema-message：`WellKnownMetadataKeys` 加 `Backfilled`（`backfilled`），标事后补记进历史的入站。
 
+### 跨站的请求不认登录 cookie
+
+- @aalis/plugin-webui-server：`Sec-Fetch-Site` 为 `cross-site` 的请求与 WebSocket 升级不认登录 cookie，按没登录处理（API 回 401，页面回登录页，升级回 401）。登录 cookie 是 `SameSite=Strict`，本不随跨站请求发出，WebKit 上插件前端的框架（不透明来源）发往宿主的请求却照样带着，原先宿主当成已登录：`/api/pages` 回 200，`/api/media` 照常给出媒体。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

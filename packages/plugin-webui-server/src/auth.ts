@@ -216,7 +216,13 @@ export function createAuthSystem(
     return loginPageHtml(app.displayName, { ...text, lang: pageLanguageOf(text.lang, localizer.languages()) });
   }
 
+  /**
+   * 带着认当前 token 的 cookie，且请求不是跨站的。cookie 是 SameSite=Strict，本不随跨站请求发出，但 WebKit 上不透明来源的
+   * 插件前端框架发往宿主的请求照样带着它（Sec-Fetch-Site 为 cross-site）：这里按这个头兑现 cookie 的属性。
+   * HTTP 请求与 WebSocket 升级都经这里判
+   */
   function tokenAuthed(req: Pick<IncomingMessage, 'headers'>): boolean {
+    if (req.headers['sec-fetch-site'] === 'cross-site') return false;
     const cookieToken = parseCookieValue(req.headers.cookie, tokenCookie());
     return !!cookieToken && tokenEquals(cookieToken, token);
   }

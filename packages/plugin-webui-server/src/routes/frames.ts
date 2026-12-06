@@ -44,7 +44,8 @@ const HOST = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*(?::\d{1,5})?$/;
 /**
  * 框架 CSP：除脚本外按类型放开、不按来源限，样式、字体、图片、音视频与数据请求都能取外站的。只留两道：脚本只认这一页的
  * 目录与公用目录（不许内联与 eval，worker 经回退链同样只认它们），框架里不能再嵌别的网页（frame 与 object 都不给）。
- * 宿主接口靠不同源挡：框架是不透明来源，请求不带登录状态，改状态的请求与 WebSocket 握手按来源被拒
+ * 宿主接口靠不同源挡：框架是不透明来源，发往宿主的请求是跨站的，认证不认跨站请求带的 cookie（auth.ts 的 tokenAuthed），
+ * 改状态的请求与 WebSocket 握手另按来源被拒
  */
 function frameCsp(host: string, token: string): string {
   return [

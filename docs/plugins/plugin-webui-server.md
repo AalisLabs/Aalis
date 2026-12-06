@@ -171,6 +171,7 @@ default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 
 - 名称：`<应用名>_webui_token_<端口>`，应用名取 host-paths 的 `name`（宿主不提供时是 `aalis`），端口是实际监听的（配成 0 时是系统挑的那个）。cookie 不分端口，名字里并进端口，同一台机器上的实例只要应用名或端口有一样不同，登录就互不顶掉。改了端口（含配成 0 时重载挑到另一个）之后，原先的 cookie 不再认，要重新登录一次
 - 属性：`HttpOnly; SameSite=Strict; Path=/; Max-Age=30d`
+- 跨站的请求不认：`Sec-Fetch-Site` 为 `cross-site` 的请求与 WebSocket 升级带着它也按没登录处理（回 401）。`SameSite=Strict` 本就不让它随跨站请求发出，WebKit 上插件前端的框架（不透明来源）发往宿主的请求却照样带着；`same-site`、`same-origin`、`none` 与不带这个头的照常认。
 - 进程重启且 tokenMode=ephemeral 时 cookie 自动失效。
 
 ### 自动打开浏览器

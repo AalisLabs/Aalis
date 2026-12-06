@@ -198,6 +198,26 @@ describe('单 token 登录', () => {
   });
 });
 
+describe('跨站的请求', () => {
+  it('Sec-Fetch-Site 为 cross-site 的请求与 WebSocket 升级不认 cookie：带着正确的 cookie 取 /api/pages、/api/media 也回 401，升级被拒；same-site、same-origin、none 与不带这个头的照旧', async () => {
+    const auth = makeAuth();
+    const cookie = `${COOKIE_NAME}=${TOKEN}`;
+    const requests = [{ path: '/api/pages' }, { path: '/api/media', query: { uri: 'attachments:/a.png' } }];
+    for (const site of ['cross-site', 'same-site', 'same-origin', 'none', undefined]) {
+      const accepted = site !== 'cross-site';
+      const headers = { 'sec-fetch-site': site };
+      for (const request of requests) {
+        const { res, nexted } = await run(auth, makeReq({ ...request, cookie, headers }));
+        expect([nexted, res.statusCode], `${site} ${request.path}`).toEqual([accepted, accepted ? 200 : 401]);
+      }
+      expect(auth.verifyWsClient({ headers: { cookie, ...headers } } as never), `${site} 升级`).toBe(accepted);
+      expect(auth.identify({ headers: { cookie, ...headers } }), `${site} 身份`).toEqual(
+        accepted ? { platform: 'webui', userId: 'console' } : undefined,
+      );
+    }
+  });
+});
+
 describe('cookie 名', () => {
   it('按应用名与端口：应用名相同、端口不同的两个实例各认各的 cookie，同一个浏览器登录一个不顶掉另一个', async () => {
     const a = createAuthSystem(TOKEN, LOCALIZER, DEFAULT_APP_NAMES, () => 3000);
@@ -319,14 +339,14 @@ describe('登录失败限速', () => {
       expect(r.res.redirectTo, `${site} 带着正确的 token 也不设 cookie`).toBeUndefined();
       expect(extractCookie(r.res, COOKIE_NAME)).toBeUndefined();
     }
-    // 已登录的页面被别的站点带着乱写的 token 打开：照常放行
+    // 已登录的页面被同站的别的网页（同一主机别的端口）带着乱写的 token 打开：照常放行。跨站的不带 cookie，见「跨站的请求」
     const authed = await run(
       auth,
       makeReq({
         path: '/',
         query: { token: 'x' },
         cookie: `${COOKIE_NAME}=${TOKEN}`,
-        headers: { 'sec-fetch-site': 'cross-site' },
+        headers: { 'sec-fetch-site': 'same-site' },
       }),
     );
     expect(authed.nexted).toBe(true);
