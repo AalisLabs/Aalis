@@ -42,6 +42,11 @@ import { TextError, textOf } from '@aalis/schema-i18n';
 import { t } from './texts.js';
 
 const PLUGIN_NAME = '@aalis/plugin-storage-local';
+/**
+ * 列目录时一批同时取属性的项数。一个目录可以有上万项：逐项等着取，列一次要零点几秒；一次全发出去又会同时排上万个文件系统调用。
+ * 取属性在 Node 的文件线程池里排队，量过 4、8、16、32、64 项一批，16 起不再变快
+ */
+const LIST_STATS = 16;
 
 /**
  * 这个插件不是沙箱。它做四件事：
@@ -242,25 +247,35 @@ class ScopedStorageService implements StorageService {
     const dispUri = toUri(this.root.name, relPath);
     this.debugSampled(`list:${dispUri}`, `storage.list ${dispUri}`);
 
-    const entries = await readdir(abs);
+    // abs 已是真实路径、在根内，它下面不是链接的项必然在根内：直接拼、取它自己的属性。只有链接按 resolveExisting 取真实路径、
+    // 判在不在根内。一批 LIST_STATS 项同时取，按目录里的次序收
+    const entries = await readdir(abs, { withFileTypes: true });
     const result: StorageEntry[] = [];
-    for (const name of entries) {
-      const childRel = normalizeRelPath(`${relPath}/${name}`);
-      try {
-        const childAbs = await this.resolveExisting(childRel);
-        const childStat = await stat(childAbs);
-        result.push({
-          name,
-          path: childRel,
-          uri: toUri(this.root.name, childRel),
-          isDirectory: childStat.isDirectory(),
-          size: childStat.isDirectory() ? 0 : childStat.size,
-          mtime: childStat.mtime.toISOString(),
-          ext: childStat.isDirectory() ? '' : extname(name).toLowerCase(),
-        });
-      } catch {
-        // 跳过指向根目录外或无法读取的符号链接/条目。
-      }
+    for (let start = 0; start < entries.length; start += LIST_STATS) {
+      const batch = await Promise.all(
+        entries.slice(start, start + LIST_STATS).map(async (entry): Promise<StorageEntry | undefined> => {
+          const { name } = entry;
+          const childRel = normalizeRelPath(`${relPath}/${name}`);
+          try {
+            const childStat = entry.isSymbolicLink()
+              ? await stat(await this.resolveExisting(childRel))
+              : await lstat(join(abs, name));
+            return {
+              name,
+              path: childRel,
+              uri: toUri(this.root.name, childRel),
+              isDirectory: childStat.isDirectory(),
+              size: childStat.isDirectory() ? 0 : childStat.size,
+              mtime: childStat.mtime.toISOString(),
+              ext: childStat.isDirectory() ? '' : extname(name).toLowerCase(),
+            };
+          } catch {
+            // 跳过指向根目录外或无法读取的符号链接/条目。
+            return undefined;
+          }
+        }),
+      );
+      for (const row of batch) if (row) result.push(row);
     }
 
     result.sort((a, b) => {

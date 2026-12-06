@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -115,5 +115,30 @@ describe('storage-local 的固定根表', () => {
     expect(results.map(result => [result.id, result.level])).toEqual(
       STORAGE_ROOTS.filter(name => name !== 'logs').map(name => [`storage.roots.${name}`, 'ok']),
     );
+  });
+
+  it('列目录：根内的链接按指到的东西列出，指到根外的与断掉的不列', async () => {
+    await start();
+    const ws = join(home, 'workspace');
+    mkdirSync(join(ws, 'dir'));
+    writeFileSync(join(ws, 'a.txt'), 'aaa');
+    mkdirSync(join(home, 'zz-outside'));
+    writeFileSync(join(home, 'zz-outside', 'x.txt'), 'x');
+    symlinkSync(join(ws, 'a.txt'), join(ws, 'to-file'));
+    symlinkSync('dir', join(ws, 'to-dir'));
+    symlinkSync(join(home, 'zz-outside'), join(ws, 'out-dir'));
+    symlinkSync(join(home, 'zz-outside', 'x.txt'), join(ws, 'out-file'));
+    symlinkSync(join(ws, 'gone'), join(ws, 'broken'));
+    symlinkSync('../a.txt', join(ws, 'dir', 'up'));
+    symlinkSync('../../zz-outside', join(ws, 'dir', 'escape'));
+    const rows = async (uri: string) =>
+      (await storage.list(uri)).entries.map(entry => [entry.uri, entry.isDirectory, entry.size]);
+    expect(await rows('workspace:/')).toEqual([
+      ['workspace:/dir', true, 0],
+      ['workspace:/to-dir', true, 0],
+      ['workspace:/a.txt', false, 3],
+      ['workspace:/to-file', false, 3],
+    ]);
+    expect(await rows('workspace:/to-dir')).toEqual([['workspace:/to-dir/up', false, 3]]);
   });
 });
