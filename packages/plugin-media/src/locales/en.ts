@@ -18,8 +18,8 @@ export default defineLocale<Source>()({
     'Who looks at the images a turn brings and the ones the image-viewing tool is asked about. Whether a model can see images depends only on the vision capability registered with the model service (reported by the endpoint or overridden per model). When the images cannot be seen, the turn still replies, the text handed to her says why and how to fix it, and the log gets an error. Can be set per session',
   visionModelLabel: 'Vision model',
   visionModelDescription:
-    'The model that writes descriptions when a turn she is answering needs them; the image-viewing tool uses it too. Only models registered with the model service as able to see images count; when none is chosen, the model is gone, or it is not registered as able to see images, nothing can be seen, and a failed recognition does not switch to another model. Can be set per session',
-  visionModelUnset: 'None (images cannot be seen)',
+    'The model that writes descriptions when a turn she is answering or the image-viewing tool needs them. Only models registered with the model service as able to see images count; when none is chosen, the model is gone, or it is not registered as able to see images, images that need a description cannot be seen, and a failed recognition does not switch to another model. Can be set per session',
+  visionModelUnset: 'None (in turns she answers, images that need a description cannot be seen)',
   backgroundVisionModelLabel: 'Background vision model',
   backgroundVisionModelDescription:
     'The model for images in messages she is not asked to answer (recognized on arrival), for describing images she sends, for images in forwarded messages, and for video frames. Empty = same as the vision model. When it cannot be used, those images are kept as references only and the log gets a warning. Can be set per session',
