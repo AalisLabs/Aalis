@@ -32,7 +32,7 @@
 ```sh
 corepack enable                # 启用 pnpm 版本管理
 pnpm install --frozen-lockfile  # 安装依赖
-pnpm -r build                   # 全仓构建
+pnpm build                      # 全仓构建，含仓库根的入口（终端客户端要用）
 pnpm dev --init                 # 第一次：初始化数据目录 data/
 pnpm dev                        # 运行 tsx src/index.ts
 pnpm aalis                      # 另开一个终端：终端客户端连上正在跑的实例（先构建）
