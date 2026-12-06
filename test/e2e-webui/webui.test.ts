@@ -174,6 +174,9 @@ const LONG_FAILURE = '失败：上游服务返回 500 Internal Server Error，�
 /** 「慢慢说」的回复：流出第一段后停在假模型的闸门上（{@link untilAborted}），直到这一轮被停下，停的时机不靠流速 */
 const HELD_REPLY = '这是一段停在半截的回复';
 
+/** 「长回复」的回复：一段一行，几秒内就比一屏长，要流半分钟多才流完 */
+const LONG_REPLY = Array.from({ length: 300 }, (_, i) => `第 ${i + 1} 段。`).join('\n\n');
+
 /** 假模型的闸门：这次请求被中止时才放开（agent 拿到下一段才看中止，闸门不随中止放开的话停止会一直等） */
 const untilAborted = (request: ChatModelRequest) =>
   new Promise<void>(resolve => request.signal?.addEventListener('abort', () => resolve(), { once: true }));
@@ -722,6 +725,89 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     expect(await page.$$('img[src*="example.invalid"]')).toHaveLength(0);
     expect(problems).toEqual([]);
   }, 60_000);
+
+  it('回到最新：时间线在最底下时没有这个按钮，新内容流出时贴底跟随；往上翻后出现在时间线右下角、输入框上方，点按范围不小于图标按钮的（触屏上 44×44）、不被压住，新内容不把看着的那段挪走；点了回到最底下、按钮消失，接着贴底跟随', async () => {
+    const stack = await startStack({ 长回复: LONG_REPLY });
+    const { page, problems } = await openPage(stack, viewport);
+    await newSession(page);
+    await send(page, '长回复');
+    await sessionIdOf(page);
+    const body = 'main .panel-body';
+    const latest = `main ${aria('回到最新', 'button')}`;
+    // 正文相对滚动区的位置：bottom 为 0 即贴着底部；正文变高了就是新内容流出来了
+    const view = () =>
+      page.$eval(body, scroller => {
+        const box = scroller.getBoundingClientRect();
+        const content = (scroller.firstElementChild as HTMLElement).getBoundingClientRect();
+        return { top: content.top - box.top, bottom: Math.round(box.bottom - content.bottom), height: content.height };
+      });
+    const grown = (height: number) =>
+      page.waitForFunction(
+        (body, height) =>
+          (document.querySelector(body)?.firstElementChild?.getBoundingClientRect().height ?? 0) > height,
+        {},
+        body,
+        height,
+      );
+    await page.waitForFunction(
+      body => {
+        const scroller = document.querySelector(body);
+        return scroller !== null && scroller.scrollHeight - scroller.clientHeight > 400;
+      },
+      {},
+      body,
+    );
+    const pinned = await view();
+    expect(pinned.bottom).toBe(0);
+    expect(await page.$(latest)).toBeNull();
+    await grown(pinned.height);
+    expect((await view()).bottom).toBe(0);
+    expect(await page.$(latest)).toBeNull();
+
+    await page.$eval(body, scroller => scroller.scrollBy(0, -300));
+    const button = await page.waitForSelector(latest);
+    const reading = await view();
+    expect(reading.bottom).toBeLessThan(-250);
+    // 点按范围是框与 ::before 取大；四边往里 1 像素取点，都落在按钮上；整块在输入框之上，按钮离时间线的右边与下边都不到 2rem
+    const placed = await button?.evaluate(element => {
+      const box = element.getBoundingClientRect();
+      const before = getComputedStyle(element, '::before');
+      const width = Math.max(box.width, Number.parseFloat(before.width) || 0);
+      const height = Math.max(box.height, Number.parseFloat(before.height) || 0);
+      const x = box.left + box.width / 2;
+      const y = box.top + box.height / 2;
+      const sides = [
+        [x, Math.ceil(y - height / 2) + 1],
+        [x, Math.floor(y + height / 2) - 1],
+        [Math.ceil(x - width / 2) + 1, y],
+        [Math.floor(x + width / 2) - 1, y],
+      ];
+      const composer = document.querySelector('main .composer')?.getBoundingClientRect().top ?? 0;
+      const timeline = document.querySelector('main .panel-body')?.getBoundingClientRect() ?? new DOMRect();
+      return {
+        width: Math.round(width),
+        height: Math.round(height),
+        covered: sides.filter(([px, py]) => !element.contains(document.elementFromPoint(px, py))).length,
+        aboveComposer: y + height / 2 <= composer,
+        inCorner:
+          timeline.right - box.right >= 0 && timeline.right - box.right < 32 && timeline.bottom - box.bottom < 32,
+      };
+    });
+    expect(placed?.width).toBeGreaterThanOrEqual(phone ? 44 : 28);
+    expect(placed?.height).toBeGreaterThanOrEqual(phone ? 44 : 28);
+    expect(placed).toMatchObject({ covered: 0, aboveComposer: true, inCorner: true });
+    await grown(reading.height);
+    expect((await view()).top).toBe(reading.top);
+    expect(await page.$(latest)).not.toBeNull();
+
+    await button?.click();
+    await page.waitForSelector(latest, { hidden: true });
+    const back = await view();
+    expect(back.bottom).toBe(0);
+    await grown(back.height);
+    expect((await view()).bottom).toBe(0);
+    expect(problems).toEqual([]);
+  }, 90_000);
 
   it('会话里的一步（如识别附件）：新会话里发消息，处理期间对话区有一行转圈的说明、这条消息还没出现；做完后那一行拿掉（它不进聊天记录，刷新之后同样没有），这条消息出现', async () => {
     const release = deferred();

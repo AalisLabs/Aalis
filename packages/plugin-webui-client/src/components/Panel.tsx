@@ -1,7 +1,8 @@
-import { ArrowLeft, type LucideIcon } from 'lucide-react';
-import { type ReactNode, useId } from 'react';
+import { ArrowDown, ArrowLeft, type LucideIcon } from 'lucide-react';
+import { type ReactNode, useId, useRef, useState } from 'react';
 import { useBack } from '../back';
 import { tr } from '../language';
+import { IconButton } from './IconButton';
 import './Panel.css';
 
 interface PanelProps {
@@ -18,7 +19,7 @@ interface PanelProps {
   banner?: ReactNode;
   /** 正文下面常显的部分，不随正文滚动 */
   footer?: ReactNode;
-  /** 正文贴着底部：停在底部时新内容出现在视野里，往上翻看时不被拽走 */
+  /** 正文贴着底部：停在底部时新内容出现在视野里，往上翻看时不被拽走；不在最底下时右下角浮着「回到最新」 */
   anchor?: 'end';
   children: ReactNode;
 }
@@ -30,6 +31,33 @@ function Back({ to }: { to: string }) {
     <button type="button" className="panel-back" aria-label={label} title={label} onClick={() => goBack(to)}>
       <ArrowLeft aria-hidden />
     </button>
+  );
+}
+
+/**
+ * 贴着底部的正文：滚动的起点在底部，停在起点时新内容出现在视野里，离开起点时浏览器让看着的那段不动。不在起点时
+ * 「回到最新」浮在正文右下角、底部常显部分之上，点了回到起点，接着贴底跟随
+ */
+function EndAnchored({ children }: { children: ReactNode }) {
+  const body = useRef<HTMLDivElement>(null);
+  const [away, setAway] = useState(false);
+  return (
+    <>
+      <div
+        ref={body}
+        className="panel-body"
+        data-anchor="end"
+        // 起点在底部：在最底下时 scrollTop 是 0，往上翻是负的；不到 1 像素的算在最底下
+        onScroll={event => setAway(event.currentTarget.scrollTop < -1)}
+      >
+        <div className="panel-content">{children}</div>
+      </div>
+      {away && (
+        <div className="panel-latest">
+          <IconButton icon={ArrowDown} label={tr('jumpToLatest')} onClick={() => body.current?.scrollTo({ top: 0 })} />
+        </div>
+      )}
+    </>
   );
 }
 
@@ -48,9 +76,7 @@ export function Panel({ title, icon: Icon, meta, actions, back, banner, footer, 
         {actions && <div className="panel-actions">{actions}</div>}
       </header>
       {banner && <p className="panel-banner">{banner}</p>}
-      <div className="panel-body" data-anchor={anchor}>
-        {anchor ? <div className="panel-content">{children}</div> : children}
-      </div>
+      {anchor ? <EndAnchored>{children}</EndAnchored> : <div className="panel-body">{children}</div>}
       {footer}
     </section>
   );

@@ -77,6 +77,25 @@
   margin-bottom: auto;
 }
 
+/* 「回到最新」浮在正文右下角：按正文与底部常显的部分（输入框）的交界定位，在输入框之上，不占排版位置 */
+.panel-latest {
+  position: relative;
+}
+
+.panel-latest > .icon-button {
+  position: absolute;
+  right: var(--space-4);
+  bottom: var(--space-3);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-1);
+}
+
+/* 悬停底是半透明的，叠在浮层底色上，不透出底下的正文 */
+.panel-latest > .icon-button:hover:not(:disabled) {
+  background: linear-gradient(var(--color-fill-1), var(--color-fill-1)) var(--color-surface-raised);
+}
+
 /* 回上一层：只在手机上有，桌面上上一层就在旁边 */
 .panel-back {
   display: none;

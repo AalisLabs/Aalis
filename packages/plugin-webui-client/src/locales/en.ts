@@ -281,6 +281,7 @@ export default defineLocale<Source>()({
   retry: 'Retry',
   markerUnread: 'Unread',
   back: 'Back',
+  jumpToLatest: 'Jump to latest',
   pictureMissing: 'Image unavailable',
   pictureMissingLabel: '{alt} (unavailable)',
   closeTab: 'Close “{title}”',

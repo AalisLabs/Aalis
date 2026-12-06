@@ -271,6 +271,7 @@ const SOURCE = {
   retry: '重试',
   markerUnread: '未读',
   back: '返回',
+  jumpToLatest: '回到最新',
   pictureMissing: '图片取不到',
   pictureMissingLabel: '{alt}（取不到）',
   closeTab: '关闭「{title}」',
