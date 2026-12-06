@@ -5,7 +5,7 @@ export default defineLocale<Source>()({
   displayName: 'Usage statistics',
   pricesLabel: 'Prices',
   pricesDescription:
-    'Price per million tokens: the key is the model id and the value gives the input, cache-hit and output prices in that order, separated by commas, e.g. 2, 0.5, 8 for deepseek-chat. The cost column only appears once prices are set; models without a price are not counted in the cost',
+    'Price per million tokens: the key is the model id and the value gives the input, cache-hit and output prices in that order, separated by commas, e.g. 2, 0.04, 8 for deepseek-flash. The cost column only appears once prices are set; models without a price are not counted in the cost',
   currencyLabel: 'Currency',
   currencyDescription: 'The currency shown on the cost column; display only',
   badPrice:

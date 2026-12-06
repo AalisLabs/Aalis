@@ -15,7 +15,7 @@ const SOURCE = {
   discoverModelsDescription: '启动时向服务查询可用模型。服务不提供模型列表时关闭，这时只用自定义模型，且必须填写。',
   modelCapabilitiesLabel: '单模型能力覆盖',
   modelCapabilitiesDescription:
-    '逐个模型指定能力。没写的模型能力为 chat、tool_calling、streaming、thinking，写了的为这里写的；都另加上适配器默认能力。不收思考字段的模型写成不含 thinking 的，就不发思考字段；能看图的模型要写上 vision。\n格式：<modelId>: <cap1>,<cap2>,...，每行一条。如：deepseek-chat: chat,tool_calling,streaming\n可用能力：chat / tool_calling / vision / streaming / thinking 等。',
+    '逐个模型指定能力。没写的模型能力为 chat、tool_calling、streaming、thinking，写了的为这里写的；都另加上适配器默认能力。不收思考字段的模型写成不含 thinking 的，就不发思考字段；能看图的模型要写上 vision。\n格式：<modelId>: <cap1>,<cap2>,...，每行一条。如：deepseek-flash: chat,tool_calling,streaming,thinking,vision\n可用能力：chat / tool_calling / vision / streaming / thinking 等。',
   providerCapabilitiesLabel: '适配器默认能力',
   providerCapabilitiesDescription: '给所有模型额外加上的能力，逗号分隔。例：chat,tool_calling,streaming',
   timeoutLabel: '停顿超时（秒）',

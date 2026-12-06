@@ -159,7 +159,7 @@ installHostConfig(app, store); // 再 host-config
 
 ```yaml
 servicePreferences:
-  llm: "@aalis/plugin-llm-deepseek/deepseek-chat"
+  llm: "@aalis/plugin-llm-deepseek/deepseek-flash"
 pluginServicePreferences:
   "@aalis/plugin-memory-summary":
     llm: "@aalis/plugin-llm-ollama/qwen3:8b"

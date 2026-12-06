@@ -6,7 +6,7 @@ const SOURCE = {
   displayName: '用量统计',
   pricesLabel: '单价',
   pricesDescription:
-    '每百万 token 的价格：键是模型 id，值依次写输入、缓存命中、输出三个价，用逗号隔开，如 deepseek-chat 写 2, 0.5, 8。填了才有费用一列，没填单价的模型不算进费用',
+    '每百万 token 的价格：键是模型 id，值依次写输入、缓存命中、输出三个价，用逗号隔开，如 deepseek-flash 写 2, 0.04, 8。填了才有费用一列，没填单价的模型不算进费用',
   currencyLabel: '币种',
   currencyDescription: '费用一列标的币种，只用于显示',
   badPrice: '单价「{model}」要写成输入、缓存命中、输出三个价，用逗号隔开，改正后生效',
