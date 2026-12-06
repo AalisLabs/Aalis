@@ -3,6 +3,7 @@ import { approvals } from '@aalis/api-approval';
 import { authority } from '@aalis/api-authority';
 import { checkpoint } from '@aalis/api-checkpoint';
 import { commands } from '@aalis/api-commands';
+import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
@@ -37,7 +38,8 @@ import { createTurnControl } from './turns.js';
 // plugin-session-server — 会话协议的服务端（契约见 @aalis/api-session-protocol）
 //
 // owner 的客户端经传输层（WebUI 的 WebSocket 等）接到 sessionProtocol.connect。会话本身在 session-manager 里，
-// 本插件把它投影成会话列表（分区、分组、工作区的各组与它们的目录、状态）、按 session:* 事件推增量，转发会话的增删改、工作区的
+// 本插件把它投影成会话列表（分区、分组、工作区的各组与它们的目录、状态）、按 session:* 事件推增量，转发会话的增删改（删之前按
+// 会话管理的 session:holdings 登记列出会一起停掉的）、工作区的
 // 登记与取消登记（目录经触及服务判）、工作区附加目录的增删（经触及服务）与设置（会话设置的管理面：各插件声明的按会话字段与
 // 会话之上的各层），设置、工作区或宿主配置文档变了推 session/config/changed，列本机文件夹给界面选目录，另记「我的」区的已读时间；
 // 订阅一个会话时给出快照，之后把 agent、工具与存档的事件拼成条目推送；条目里她发出的文件给本服务签发的下载句柄，
@@ -95,6 +97,8 @@ const uses = {
   tools: optional(tools),
   /** 后台任务的列表、增量、取输出与停止，摘要里在跑的后台任务数；缺席时这几个方法回 unsupported（watch 与全部停止除外） */
   backgroundTasks: optional(backgroundTasks),
+  /** 删之前列出会一起停掉的，按会话管理的 session:holdings 登记数；缺席时 sessions/holdings 回 unsupported */
+  contributions: optional(contributions),
   /** 出帧里的文字对象按全局层的语言渲染；缺席时按原文 */
   i18n: optional(i18n),
   /**
@@ -163,6 +167,7 @@ async function run(caps: Caps): Promise<void> {
     reach: caps.reach,
     platform: caps.platform,
     settings: caps.sessionSettings,
+    contributions: caps.contributions,
     plugins: caps.plugins.use,
     logger: logger.use,
   });

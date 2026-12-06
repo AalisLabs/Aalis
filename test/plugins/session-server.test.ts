@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type CommandService, commands } from '../../packages/api-commands/src/index.js';
+import { contributions } from '../../packages/api-contributions/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import {
@@ -23,7 +24,7 @@ import {
 import { memory } from '../../packages/api-memory/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
 import { type ReachService, reach } from '../../packages/api-reach/src/index.js';
-import { roomAddressOf, sessionManager } from '../../packages/api-session-manager/src/index.js';
+import { roomAddressOf, type SessionHoldings, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import {
   ErrorFrameSchema,
   RPC_ERROR_CODES,
@@ -36,6 +37,7 @@ import {
 import { SESSION_LAYERS } from '../../packages/api-session-settings/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type App, definePlugin, type Logger, provide, services } from '../../packages/core/src/index.js';
+import contributionsPlugin from '../../packages/plugin-contributions/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
@@ -55,7 +57,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 // 会话服务（plugin-session-server）的前一半：握手；会话列表的分区、分组、状态、排序、搜索与分页，摘要的聊天窗口与场所，
 // 已归档的按最后一次对话排、按时间范围取与日期组；
-// watch 的增量推送；建、改名、归档、删除与批量；会话设置的各行与各层（层表、场所、只能设到场所为止的项、全局默认层由
+// watch 的增量推送；建、改名、归档、删除与批量，删之前列出会一起停掉的；会话设置的各行与各层（层表、场所、只能设到场所为止的项、全局默认层由
 // 服务偏好承担的「模型」）；「我的」区的已读；工作区的分组、登记与取消登记、建在工作区里的会话，列本机文件夹。
 // 全部经 sessionProtocol.connect 直接收发帧，不走网络；收到的每个结果与通知都先过协议 schema。
 // ════════════════════════════════════════════════════════════
@@ -1041,6 +1043,85 @@ describe('建、改名、归档、删除与批量', () => {
     const deleted = await c.call('session/batch', { op: 'delete', ids: [a.id, b.id, bChild.id] });
     expect(deleted.failed).toEqual([{ sessionId: a.id, message: '清理失败' }]);
     expect([b, bChild].map(s => sm.getSession(s.id))).toEqual([undefined, undefined]);
+  });
+});
+
+describe('sessions/holdings', () => {
+  const texts = defineTexts({
+    ns: 'test/session-server-holdings',
+    language: 'zh-CN',
+    source: { kind: '<甲类>' } as const,
+  });
+  /** 登记一份会话名下的事：只数，不停 */
+  const holder = (name: string, spec: Omit<SessionHoldings, 'stop'>) =>
+    definePlugin({
+      name,
+      uses: { contributions },
+      apply: caps => void caps.contributions.use.contribute('session:holdings', { ...spec, stop: async () => {} }),
+    });
+
+  it('按会话：给的会话连同各级子会话（重复的只算一次，不存在的跳过）交给每一份数；子会话数是给的之外的；只列个数大于 0 的，数的时候抛错的只少它那一行', async () => {
+    const { app, server, sm, warns } = await setup();
+    const root = await sm.createSession({ name: '根' });
+    const child = await sm.createChildSession(root.id, { name: '子' });
+    const grandchild = await sm.createChildSession(child.id, { name: '孙' });
+    await sm.createSession({ name: '别的' });
+    const seen: string[][] = [];
+    const count = (ids: readonly string[]) => {
+      seen.push([...ids].sort());
+      return ids.length;
+    };
+    await app.plugin(holder('zz-holder-a', { id: 'a', label: texts('kind'), count }));
+    await app.plugin(holder('zz-holder-b', { id: 'b', label: '<乙类>', count: () => 0 }));
+    const broken = () => {
+      throw new Error('<数不出>');
+    };
+    await app.plugin(holder('zz-holder-c', { id: 'c', label: '<丙类>', count: broken }));
+    const c = client(server());
+    await c.init();
+
+    const result = await c.call('sessions/holdings', { sessionIds: [root.id, child.id, root.id, 'session-nope'] });
+    expect(result).toEqual({ children: 1, items: [{ label: '<甲类>', count: 3 }] });
+    expect(seen).toEqual([[root.id, child.id, grandchild.id].sort()]);
+    expect(warns.filter(line => line.includes('zz-holder-c') && line.includes('<数不出>'))).toHaveLength(1);
+    expect(await c.call('sessions/holdings', { sessionIds: ['session-nope'] })).toEqual({ children: 0, items: [] });
+  });
+
+  it('按工作区：场所是它的根会话（含已归档的）连同各级子会话，子会话数是根会话之外的；没有这个工作区回 not-found', async () => {
+    const { app, server, sm } = await setup();
+    const here = sm.addWorkspace('/zz/holdings').workspace;
+    const there = sm.addWorkspace('/zz/elsewhere').workspace;
+    const a = await sm.createSession({ name: 'A' }, { createdFrom: 'webui', workspace: here.id });
+    const aChild = await sm.createChildSession(a.id, { name: 'A 的子会话' });
+    const b = await sm.createSession({ name: 'B' }, { createdFrom: 'webui', workspace: here.id });
+    await sm.updateSession(b.id, { status: 'archived' });
+    await sm.createSession({ name: 'C' }, { createdFrom: 'webui', workspace: there.id });
+    await sm.createSession({ name: 'D' }, { createdFrom: 'webui' });
+    const seen: string[][] = [];
+    const count = (ids: readonly string[]) => {
+      seen.push([...ids].sort());
+      return ids.length;
+    };
+    await app.plugin(holder('zz-holder-a', { id: 'a', label: '<甲类>', count }));
+    const c = client(server());
+    await c.init();
+
+    expect(await c.call('sessions/holdings', { workspace: `workspace:${here.id}` })).toEqual({
+      children: 1,
+      items: [{ label: '<甲类>', count: 3 }],
+    });
+    expect(seen).toEqual([[a.id, aChild.id, b.id].sort()]);
+    expect((await c.fail('sessions/holdings', { workspace: 'workspace:zz-nope' })).data?.code).toBe('not-found');
+  });
+
+  it('贡献点服务不在时回 unsupported', async () => {
+    const { app, server, sm } = await setup();
+    const root = await sm.createSession({ name: '根' });
+    expect(await app.plugins.disable(contributionsPlugin.name)).toBe(true);
+    await pluginsSettled(app);
+    const c = client(server());
+    await c.init();
+    expect((await c.fail('sessions/holdings', { sessionIds: [root.id] })).data?.code).toBe('unsupported');
   });
 });
 

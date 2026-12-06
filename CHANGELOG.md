@@ -1656,6 +1656,9 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-tools：新增可选依赖 `contributions`（与依赖 @aalis/api-contributions），登记「后台任务」：删会话时中止这个会话占着的可转后台调用（前台与后台，等审批的也算），后台的落成 `stopped`、不通知，等它们全部落定才往下，不设宽限；原先在 `session:deleted` 里中止、不等落定就删掉登记。`session:deleted` 时只删登记。`background_stop` 的 3 秒宽限不变。
 - @aalis/plugin-scheduler：新增可选依赖 `contributions`（与依赖 @aalis/api-contributions），登记「定时任务」：删会话时经它删掉指着这个会话的动态任务、给配置文件里指着它的任务发提示；不再听 `session:deleted`。动态任务新建与修改时另记目标会话此刻删过的次数，写进持久化文件的 `targetGeneration`（没有这一项的按 0）；激活、到点与立即执行时与会话管理此刻记的不相等即删掉。删除那一刻本插件不在、目标是按固定 id 建档又按同一 id 建回来的会话的，原先认不出、照常执行，现在删掉；建回来之后新建的照常。配置文件里的任务照旧按删过、不会再回来认。
 - @aalis/plugin-subagent：`subagent_delete` 的说明写明会一起停下子代理在跑的一轮与后台任务、撤掉指着它的定时任务。
+- @aalis/api-session-protocol：新增只读方法 `sessions/holdings`（参数 `{ sessionIds }`（至少一个）或 `{ workspace }`，结果 `{ children, items: Array<{ label, count }> }`），给删会话与取消登记工作区的确认框列出会一起停掉的；协议版本不变。
+- @aalis/plugin-session-server：新增可选依赖 `contributions`（与依赖 @aalis/api-contributions），实现 `sessions/holdings`：给的会话连同各级子会话交给 `session:holdings` 的每一份数，只列个数大于 0 的，一份数的时候抛错只少它那一行、记一条 warn；没有这个工作区回 `not-found`，贡献点服务不在回 `unsupported`。
+- @aalis/plugin-webui-client：删会话与取消登记工作区的确认框打开时请求一次 `sessions/holdings`，在说明之前加一行「会一起停掉并删除：子会话 2 个、在跑的回合 1 个」（取消登记的不列子会话，它们已数进会话数；没有就不加），请求失败写「列不出会一起停掉的：<原因>」。
 
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 

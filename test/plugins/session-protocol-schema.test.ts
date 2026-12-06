@@ -300,6 +300,13 @@ const methodSamples: MethodSamples = {
       invalid: { failed: [{ sessionId: 'session-3' }] },
     },
   },
+  'sessions/holdings': {
+    params: { valid: { sessionIds: ['session-1', 'session-2'] }, invalid: { sessionIds: [] } },
+    result: {
+      valid: { children: 2, items: [{ label: '后台任务', count: 1 }] },
+      invalid: { children: 0, items: [{ label: '后台任务', count: 0 }] },
+    },
+  },
   'session/config/get': {
     params: { valid: { sessionId: 'session-1' }, invalid: { id: 'session-1' } },
     result: {
@@ -922,6 +929,17 @@ describe('会话协议 schema 往返', () => {
     expect(create.safeParse({ workspace: 'workspace:w1', parentId: 'session-1' }).success).toBe(false);
   });
 
+  it('sessions/holdings：给会话（至少一个）或给工作区；结果的子会话数是非负整数，各类的个数是正整数', () => {
+    const { params, result } = sessionMethods['sessions/holdings'];
+    expect(params.safeParse({ workspace: 'workspace:w1' }).success).toBe(true);
+    expect(params.safeParse({ sessionIds: ['session-1'] }).success).toBe(true);
+    expect(params.safeParse({}).success).toBe(false);
+    expect(result.safeParse({ children: 0, items: [] }).success).toBe(true);
+    expect(result.safeParse({ children: -1, items: [] }).success).toBe(false);
+    expect(result.safeParse({ children: 1.5, items: [] }).success).toBe(false);
+    expect(result.safeParse({ children: 0, items: [{ label: '后台任务', count: 1.5 }] }).success).toBe(false);
+  });
+
   it('列表的结果与 sessions/changed 都要带工作区的各组', () => {
     expect(sessionMethods['sessions/list'].result.safeParse({ sessions: [summary], groups: [] }).success).toBe(false);
     expect(sessionNotifications['sessions/changed'].safeParse({ upserts: [], removes: [], groups: [] }).success).toBe(
@@ -1059,6 +1077,7 @@ describe('会话协议 schema 往返', () => {
         }),
       ],
       [sessionMethods['session/batch'].result, { failed: [{ sessionId: 'session-3', message: text }] }],
+      [sessionMethods['sessions/holdings'].result, { children: 0, items: [{ label: text, count: 1 }] }],
       [
         sessionMethods['turn/rewind'].result,
         {

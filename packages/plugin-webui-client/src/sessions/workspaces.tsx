@@ -23,6 +23,7 @@ import {
   type WorkspaceGroup,
 } from '../protocol/session-client';
 import { FolderPicker, useFolderPicker } from './FolderPicker';
+import { HoldingsLine } from './holdings';
 import { useMine } from './mine';
 import { DirsDialog, useDirsOps } from './WorkspaceDirs';
 import './actions.css';
@@ -218,7 +219,8 @@ function RemoveWorkspaceDialog({
         )
       }
     >
-      {target && tr('unregisterWorkspaceNote', { count: target.sessions, root: target.root })}
+      {target && <HoldingsLine params={{ workspace: target.key }} withChildren={false} />}
+      {target && <p>{tr('unregisterWorkspaceNote', { count: target.sessions, root: target.root })}</p>}
     </Dialog>
   );
 }

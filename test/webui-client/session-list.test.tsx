@@ -29,8 +29,8 @@ import { snapshot, userMessage } from './items.js';
 // ════════════════════════════════════════════════════════════
 // 会话列表：「工作区」在上，一个工作区一组，组里是场所是它的会话；房间按适配器实例分组；状态与排序、行首标记；房间组
 // 默认折叠、有需要处理的自动展开，组内只露出需要处理、出错、被打断、运行中、有后台工作与近 7 天她开过口的房间；归档区；只列根会话，
-// 行上写「后台 N」与出错原因；行的「更多」；推送即时更新；断线重连后重取；翻页取全；新建工作区（逐层选本机文件夹）与取消登记，
-// 在工作区里新建会话
+// 行上写「后台 N」与出错原因；行的「更多」，删除与取消登记的确认框列出会一起停掉的；推送即时更新；断线重连后重取；翻页取全；
+// 新建工作区（逐层选本机文件夹）与取消登记，在工作区里新建会话
 // ════════════════════════════════════════════════════════════
 
 const DAY = 24 * 60 * 60_000;
@@ -528,6 +528,122 @@ describe('行的「更多」与归档区', () => {
     await vi.waitFor(() => expect(deleted).toEqual([{ op: 'delete', ids: ['a'] }]));
     expect((await screen.findByRole('alert')).textContent).toContain('存储写入失败');
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  describe('删除确认框列出会一起停掉的', () => {
+    /** 确认框正文的各段 */
+    const paragraphs = (dialog: HTMLElement) =>
+      [...dialog.querySelectorAll('.dialog-body > p')].map(p => p.textContent);
+    const NOTE = '会话的消息记录与长期记忆都会清空，删除后不能恢复。';
+
+    it('打开时按要删的会话请求一次，在说明之前加一行：子会话与各类各几个', async () => {
+      app = await renderApp('/', {
+        'sessions/list': lists(p => (p.section === 'owner' ? mine : [])),
+        'sessions/holdings': () => ({
+          children: 2,
+          items: [
+            { label: '在跑的回合', count: 1 },
+            { label: '后台任务', count: 3 },
+          ],
+        }),
+      });
+      await menu('删除');
+      const dialog = screen.getByRole('dialog', { name: '删除会话「整理周报」？' });
+      await vi.waitFor(() =>
+        expect(paragraphs(dialog)).toEqual(['会一起停掉并删除：子会话 2 个、在跑的回合 1 个、后台任务 3 个', NOTE]),
+      );
+      expect(requests('sessions/holdings')).toEqual([{ sessionIds: ['a'] }]);
+    });
+
+    it('没有会一起停掉的不加这一行；请求失败写明列不出与原因', async () => {
+      app = await renderApp('/', {
+        'sessions/list': lists(p => (p.section === 'owner' ? mine : [])),
+        'sessions/holdings': () => ({ children: 0, items: [] }),
+      });
+      await menu('删除');
+      const dialog = screen.getByRole('dialog', { name: '删除会话「整理周报」？' });
+      await vi.waitFor(() => expect(requests('sessions/holdings')).toHaveLength(1));
+      await act(async () => {});
+      expect(paragraphs(dialog)).toEqual([NOTE]);
+      fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+
+      server().serve({
+        'sessions/holdings': () => {
+          throw new Error('<没有贡献点服务>');
+        },
+      });
+      await menu('删除');
+      const again = screen.getByRole('dialog', { name: '删除会话「整理周报」？' });
+      await vi.waitFor(() => expect(paragraphs(again)).toEqual(['列不出会一起停掉的：<没有贡献点服务>', NOTE]));
+    });
+
+    it('关上之后才回来的不用：再打开时等这一次的回应', async () => {
+      app = await renderApp('/', { 'sessions/list': lists(p => (p.section === 'owner' ? mine : [])) });
+      await menu('删除');
+      const first = screen.getByRole('dialog', { name: '删除会话「整理周报」？' });
+      await vi.waitFor(() => expect(requests('sessions/holdings')).toHaveLength(1));
+      fireEvent.click(within(first).getByRole('button', { name: '取消' }));
+      await menu('删除');
+      await vi.waitFor(() => expect(requests('sessions/holdings')).toHaveLength(2));
+      const [late] = server().frames.filter(frame => frame.method === 'sessions/holdings');
+      act(() =>
+        server().push({
+          jsonrpc: '2.0',
+          id: late.id,
+          result: { children: 0, items: [{ label: '<旧的>', count: 9 }] },
+        }),
+      );
+      await act(async () => {});
+      const dialog = screen.getByRole('dialog', { name: '删除会话「整理周报」？' });
+      expect(paragraphs(dialog)).toEqual([NOTE]);
+      act(() => server().reply('sessions/holdings', { children: 0, items: [{ label: '定时任务', count: 1 }] }));
+      await vi.waitFor(() => expect(paragraphs(dialog)).toEqual(['会一起停掉并删除：定时任务 1 个', NOTE]));
+    });
+
+    it('开着时换了要删的会话：这一次的回应到之前不显示上一次的，换走之前发的晚到了也不用', async () => {
+      const three = [
+        summary('a', { title: '甲', updatedAt: NOW - 3000 }),
+        summary('b', { title: '乙', updatedAt: NOW - 2000 }),
+        summary('c', { title: '丙', updatedAt: NOW - 1000 }),
+      ];
+      app = await renderApp('/', { 'sessions/list': lists(p => (p.section === 'owner' ? three : [])) });
+      const region = screen.getByRole('region', { name: '工作区' });
+      await within(region).findByRole('link', { name: /甲/ });
+      /** 在标题是 title 的那一行的「更多」里点「删除」：确认框开着时也点得到，换的是它要删的会话 */
+      const remove = (title: string) => {
+        const row = within(region)
+          .getByRole('link', { name: new RegExp(title) })
+          .closest('li') as HTMLElement;
+        fireEvent.click(within(row).getByRole('button', { name: '更多' }));
+        fireEvent.click(screen.getByRole('menuitem', { name: '删除' }));
+      };
+      /** 回应第 index 个 sessions/holdings 请求 */
+      const answer = (index: number, label: string) => {
+        const { id } = server().frames.filter(frame => frame.method === 'sessions/holdings')[index];
+        act(() => server().push({ jsonrpc: '2.0', id, result: { children: 0, items: [{ label, count: 1 }] } }));
+      };
+      const dialog = () => screen.getByRole('dialog');
+
+      remove('甲');
+      await vi.waitFor(() => expect(requests('sessions/holdings')).toHaveLength(1));
+      answer(0, '<甲的>');
+      await vi.waitFor(() => expect(paragraphs(dialog())).toEqual(['会一起停掉并删除：<甲的> 1 个', NOTE]));
+
+      remove('乙');
+      await vi.waitFor(() =>
+        expect(requests('sessions/holdings')).toEqual([{ sessionIds: ['a'] }, { sessionIds: ['b'] }]),
+      );
+      expect(screen.getByRole('dialog', { name: '删除会话「乙」？' })).toBe(dialog());
+      expect(paragraphs(dialog()), '乙的回应还没到').toEqual([NOTE]);
+
+      remove('丙');
+      await vi.waitFor(() => expect(requests('sessions/holdings')).toHaveLength(3));
+      answer(2, '<丙的>');
+      await vi.waitFor(() => expect(paragraphs(dialog())).toEqual(['会一起停掉并删除：<丙的> 1 个', NOTE]));
+      answer(1, '<乙的>');
+      await act(async () => {});
+      expect(paragraphs(dialog()), '换走之前发的晚到了').toEqual(['会一起停掉并删除：<丙的> 1 个', NOTE]);
+    });
   });
 
   it('已归档区默认折叠；展开时只取日期组、只写组头（今天、昨天、近 7 天、近 30 天、今年的月、往年的年），组默认折叠，展开一组才按它的范围取；年展开出它的月，月的读屏名带年；行的「更多」能恢复', async () => {
@@ -1847,6 +1963,23 @@ describe('工作区', () => {
     fireEvent.click(within(confirm).getByRole('button', { name: '取消登记' }));
     await vi.waitFor(() => expect(removed).toEqual([{ key: proj.key }]));
     await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('取消登记的确认框按工作区请求会一起停掉的，在说明之前列出各类；子会话已数进会话数，不另列', async () => {
+    app = await renderApp('/', {
+      'sessions/list': lists(() => [], [], [HOME_WORKSPACE, proj]),
+      'sessions/holdings': () => ({ children: 4, items: [{ label: '定时任务', count: 2 }] }),
+    });
+    fireEvent.click(await within(region()).findByRole('button', { name: '「项目甲」的更多操作' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '取消登记' }));
+    const confirm = screen.getByRole('dialog', { name: '取消登记工作区「项目甲」？' });
+    await vi.waitFor(() =>
+      expect([...confirm.querySelectorAll('.dialog-body > p')].map(p => p.textContent)).toEqual([
+        '会一起停掉并删除：定时任务 2 个',
+        expect.stringContaining('5 个会话'),
+      ]),
+    );
+    expect(requests('sessions/holdings')).toEqual([{ workspace: proj.key }]);
   });
 
   describe('取消登记的确认框', () => {

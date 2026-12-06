@@ -22,6 +22,7 @@ const SOURCE = {
   badCursor: 'cursor 无效：{cursor}',
   historyCursorExpired: '历史游标已失效：{before}',
   noTaskRegistry: '没有后台任务登记',
+  noHoldings: '没有贡献点服务，列不出会一起停掉的',
   noTask: '后台任务不存在：{id}',
   noGateway: '没有消息网关，消息发不出去',
   noAgentForSubsessions: '没有能停止回合的 agent 服务，子会话的回合无法停止',

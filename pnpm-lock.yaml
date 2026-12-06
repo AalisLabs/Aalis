@@ -3220,6 +3220,9 @@ importers:
       '@aalis/api-commands':
         specifier: workspace:>=0.10.1 <1.0.0
         version: link:../api-commands
+      '@aalis/api-contributions':
+        specifier: workspace:>=0.2.1 <1.0.0
+        version: link:../api-contributions
       '@aalis/api-events':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-events

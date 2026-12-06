@@ -72,6 +72,7 @@ owner 的客户端（WebUI 与终端客户端）与守护进程之间的线上�
 | `session/unarchive` | `{ sessionId }` | `{}`，连同子会话，恢复成最后一轮收尾后的状态；没归档的不动 |
 | `session/delete` | `{ sessionId }` | `{}`，连同子会话，并清空它们的消息历史与长期记忆 |
 | `session/batch` | `{ op: 'archive' \| 'delete', ids }` | `{ failed: Array<{ sessionId, message }> }` |
+| `sessions/holdings` | `{ sessionIds }`（至少一个）或 `{ workspace }`（场所键） | `{ children, items: Array<{ label, count }> }`，见下文「删之前列出会一起停掉的」 |
 | `workspace/add` | `{ path }` | `{ workspace: WorkspaceGroup }`，见下文「工作区」 |
 | `workspace/remove` | `{ key }` | `{}`，见下文「工作区」 |
 | `dirs/list` | `{ path? }` | `{ path, parent?, dirs: string[] }`，见下文「工作区」 |
@@ -86,6 +87,8 @@ owner 的客户端（WebUI 与终端客户端）与守护进程之间的线上�
 | `session/config/changed`（通知） | `{}` | — |
 | `session/markSeen` | `{ sessionId }` | `{}` |
 | `features/changed`（通知） | `{ features }` | —，见「握手」的功能位 |
+
+**删之前列出会一起停掉的**：`sessions/holdings` 只读，给删除与取消登记工作区的确认框用。给会话的，各连同下面各级子会话（开始前就不存在的跳过）；给工作区的，是记在它下面的全部会话树（与 `workspace/remove` 删的是同一批）。`children` 是给的会话（给工作区时为它下面的根会话）之外、会一起删掉的子会话个数（非负整数）；`items` 是会话名下在跑或排好要跑的各类（如在跑的回合、后台任务、定时任务），按会话管理的 `session:holdings` 登记数（见 [api-session-manager](./api-session-manager.md) 的「会话名下的事」），只列个数大于 0 的，`label` 是这一类的称呼（文字）、`count` 是正整数；一类数的时候出错只少它那一行。没有这个工作区回 `not-found`，登记处（贡献点服务）不在回 `unsupported`。
 
 ### 摘要
 

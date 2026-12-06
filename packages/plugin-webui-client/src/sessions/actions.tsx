@@ -17,6 +17,7 @@ import { useSessionClient } from '../connection';
 import { tr } from '../language';
 import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
 import { t } from '../texts';
+import { HoldingsLine } from './holdings';
 import './actions.css';
 
 // 会话的改名、归档、恢复与删除：列表行、房间表与会话头共用一处对话框与回报。
@@ -231,7 +232,8 @@ function DeleteDialog({ targets, failed, partial, onClose }: DeleteDialogProps) 
         )
       }
     >
-      {tr('deleteSessionNote')}
+      {targets && <HoldingsLine params={{ sessionIds: targets.map(s => s.id) }} withChildren />}
+      <p>{tr('deleteSessionNote')}</p>
     </Dialog>
   );
 }

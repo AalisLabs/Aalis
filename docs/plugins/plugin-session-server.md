@@ -22,6 +22,7 @@ owner 的客户端经传输层（WebUI 的 WebSocket 端点 `/session`，见 [pl
   - 新建根会话不复制各层，设置经各层实时生效；带 `workspace`（场所键）的建在这个工作区里，键换成工作区的 id 交给建档专用参数，没有这个工作区回 `not-found`、不建。带 `parentId` 新建子会话时，建之前取会话设置管理面的 `childMetadata`（父会话此刻每一项适用于子会话的生效值）并进 metadata 一次写下，入口平台按根会话取；会话设置不在时回 `unsupported`、不建。
   - 归档连同子会话，单个与批量一致；恢复同样连同子会话，状态改回 `completed`（最后一轮收尾后的状态），没归档的不动。
   - 批量逐个执行：开始前就不存在的、执行出错的列进 `failed`，其余照常；删父会话时一并删掉的子会话不算失败。
+  - 删之前看会一起停掉的（`sessions/holdings`，只读）：给会话的，各连同下面各级子会话（重复的只算一次，开始前就不存在的跳过）；给工作区（场所键）的，取场所是它的根会话（含已归档的，与取消登记删的是同一批）连同各级子会话。回给的会话（给工作区时为根会话）之外的子会话个数，与贡献点 `session:holdings` 登记的每一份对这些会话 `count` 出的个数，只列大于 0 的，称呼按读者的语言渲染；一份数的时候抛错只少它那一行、记一条 warn。没有这个工作区回 `not-found`，贡献点服务不在回 `unsupported`。
 - **会话设置**：转给会话设置的管理面（[plugin-session-settings](./plugin-session-settings.md)），本插件不认识具体的项。一行的身份是 `(plugin, key)`：实例 id 与字段名。`session/config/get` 给出适用于这个会话的各行（只能设到场所为止的项不列）：字段声明（去掉函数成员）、显眼程度（`composer` 同一组最多三项、多出的退到 `common`）、本会话的值、生效值与来源（层名），没设的另带 `actual`（声明字段的插件给出的此刻实际在用的值，如没设模型时此刻用的模型），另带 `platform`：平台档按哪个平台取（房间是根会话的出生平台；其余是入口平台，按根会话取：接管根会话 id 的平台适配器，没有时取这条连接的平台）。`session/config/update` 写本会话这一层的一项，`null` 恢复继承。`session/config/layers` 回可以设的各层与层表 `order`（取自 api-session-settings 的 `SESSION_LAYERS`，本插件不另写层表）；`layer/get`、`layer/update` 按层读写全局（插件配置）、平台档、平台类型档与场所，各行带解析到这一层为止的生效值与来源；`layer/get` 带 `newSession` 时给这条连接在这个工作区新建的会话此刻会有的各行，入口平台取这条连接身份的平台（与这条连接建出的会话读设置时同一来源），回包另带 `platform`，场所键不是登记着的工作区回 `not-found`。`session/config/overrides` 回一个实例的各项在全局之外写过的各处，按项分组，子会话逐个列出、带父会话。写宿主配置文档的几层落盘失败时回包另带 `unsaved`（与插件详情保存的回执同一句）。写入被拒（没有这一项、不合字段的值、不适用的项、不合法的层、没有记录的场所键）回 `invalidParams`；会话设置不在时这些方法回 `unsupported`，握手的功能位 `settings` 为假。收到 `session-settings:changed` 或宿主配置文档变了（host-config 的 `watch`）时，以及登记、取消登记工作区之后（见上文「工作区」），给每条连接推 `session/config/changed`。
 - **已读**：`session/markSeen` 记下 owner 看过某个会话的时刻，落在 `pluginData:/session-server/seen.json`。「我的」区的会话在她最近一次开口（`SessionInfo.lastReplyAt`）晚于这个时刻时为完成未读；房间不记未读。会话删除后丢掉它的记录。
 - **订阅与条目**：`session/subscribe` 回快照，之后把 agent、工具与存档的事件拼成条目推给订阅的连接，见下文「条目从哪里来」。
@@ -64,6 +65,7 @@ definePlugin({
     authority: optional(authority),
     tools: optional(tools),
     backgroundTasks: optional(backgroundTasks),
+    contributions: optional(contributions),
     i18n: optional(i18n),
     reach: optional(reach),
   },
@@ -86,6 +88,7 @@ definePlugin({
 - `authority`：判说话人与结算的应答人是不是 owner；缺席时都不是。审批谁能批由发起方给（第一方的执行守卫用权限服务判）。
 - `tools`：工具定义上声明的展示种类；缺席时工具卡与后台任务都没有 `display`，审批卡逐字列出全部参数。
 - `backgroundTasks`：后台任务的列表、增量、取输出与停止，摘要里在跑的后台任务数，工具卡的 `taskId`；缺席时摘要只按子会话的回合算 `background`，`background/list`、`output`、`stop` 回 `unsupported`。
+- `contributions`：`sessions/holdings` 按会话管理的 `session:holdings` 登记数会一起停掉的；缺席时它回 `unsupported`。
 - `i18n`：出帧里的文字对象按全局层的语言渲染（见上文「出帧的文字」）；缺席时按原文。
 - `reach`：登记工作区时判目录（`checkDir`），各组里的主目录（`homeOf`），增删工作区的附加目录（`addDir`、`removeDir`）；缺席时 `workspace/add`、`workspace/dirs/add`、`workspace/dirs/remove` 回 `unsupported`，各组不带 `dirs`，功能位 `workspaces` 为假，`changes/file` 读不了现在的内容、回 `unavailable`。`session/subscribe` 带来的客户端环境（`env`）经 `reportEnv` 交给它，按订阅的会话 id，只交 owner 的连接带的（权限服务不在时都不交）；触及服务缺席时不交，订阅照常。`env` 不写进日志，也不出现在发出的帧里。
 

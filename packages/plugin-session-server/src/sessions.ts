@@ -1,5 +1,6 @@
 // ════════════════════════════════════════════════════════════
-// 会话列表与会话的增删改：摘要、分区与分组、排序与分页、搜索、按组取与归档区；建、改名、归档与恢复、删除与批量；工作区的
+// 会话列表与会话的增删改：摘要、分区与分组、排序与分页、搜索、按组取与归档区；建、改名、归档与恢复、删除与批量，删之前列出
+// 会一起停掉的（子会话与会话名下的事，按会话管理的 session:holdings 登记数）；工作区的
 // 各组、登记与取消登记（目录经触及服务判）；工作区的目录（各组里的主目录与附加目录，附加目录的增删都经触及服务）；会话设置
 // （行、层、写入与写过的各处，转给会话设置的管理面，层表取自 api-session-settings）；已读。会话与工作区本身都在
 // session-manager 里，这里只做投影与转发。
@@ -8,6 +9,7 @@
 // 根会话的。
 // ════════════════════════════════════════════════════════════
 
+import type { Contributions } from '@aalis/api-contributions';
 import { saveFailureText } from '@aalis/api-host-config';
 import { type PlatformAdapter, resolvePlatformBySession } from '@aalis/api-platform';
 import type { ReachService } from '@aalis/api-reach';
@@ -72,6 +74,8 @@ interface SessionDeps {
   platform: ServiceSelection<PlatformAdapter>;
   /** 会话设置的管理面：session/config/* 与建子会话时写下的那一层都经它；不在时这些方法回 unsupported */
   settings: ServiceSelection<SessionSettingsAdmin>;
+  /** 会话名下的事的登记处（session:holdings）：sessions/holdings 按它数；不在时回 unsupported */
+  contributions: ServiceSelection<Pick<Contributions, 'collect'>>;
   /** 组名：适配器实例的显示名 */
   plugins: Pick<PluginManagerService, 'getPlugin'>;
   logger: Logger;
@@ -260,6 +264,28 @@ export function createSessions(deps: SessionDeps) {
 
   /** 工作区的场所键 */
   const workspaceKey = (workspace: WorkspaceInfo) => `workspace:${workspace.id}`;
+
+  /** 场所是 key 的根会话（含已归档的）：取消登记工作区删的就是它们的会话树 */
+  const rootsIn = (key: string) => sm.listSessions({ parentId: null }).filter(root => sm.placeOf(root.id).key === key);
+
+  /**
+   * 删之前看会一起停掉的：given 连同各级子会话（重复的只算一次），给的之外的子会话个数，与登记处每一份数出的个数（只列大于 0 的）。
+   * 一份数的时候抛错只少它那一行，记 warn
+   */
+  function holdingsOf(given: SessionInfo[]): SessionMethodResult<'sessions/holdings'> {
+    if (!deps.contributions.present) throw failure('unsupported', t('noHoldings'));
+    const ids = [...new Set(given.flatMap(info => [info.id, ...descendantsOf(info).map(child => child.id)]))];
+    const items = deps.contributions.use.collect('session:holdings').flatMap(({ key, spec }) => {
+      try {
+        const count = spec.count(ids);
+        return count > 0 ? [{ label: spec.label, count }] : [];
+      } catch (err) {
+        deps.logger.warn(`数会话名下的事时 ${key} 抛错，不列它:`, err);
+        return [];
+      }
+    });
+    return { children: ids.length - new Set(given.map(info => info.id)).size, items };
+  }
 
   /**
    * 各场所的会话数：根会话按 placeOf 归到场所上，连同它下面各级子会话一起数（含已归档的），与取消登记删的是同一批；空记录的
@@ -497,6 +523,7 @@ export function createSessions(deps: SessionDeps) {
     | 'session/unarchive'
     | 'session/delete'
     | 'session/batch'
+    | 'sessions/holdings'
     | 'workspace/add'
     | 'workspace/remove'
     | 'workspace/dirs/add'
@@ -571,6 +598,12 @@ export function createSessions(deps: SessionDeps) {
       }
       return { failed };
     },
+    'sessions/holdings': params =>
+      holdingsOf(
+        'workspace' in params
+          ? rootsIn(workspaceKey(requireWorkspace(params.workspace)))
+          : params.sessionIds.flatMap(id => sm.getSession(id) ?? []),
+      ),
     'workspace/add': async ({ path }) => {
       if (!deps.reach.present) throw failure('unsupported', t('noReach'));
       const check = await deps.reach.use.checkDir(path);

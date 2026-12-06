@@ -344,6 +344,21 @@ export const SessionBatchResultSchema = z.object({
   failed: z.array(z.object({ sessionId: z.string(), message: TextSchema })),
 });
 
+/**
+ * 删之前看会一起停掉的：给会话（各连同下面各级子会话；开始前就不存在的跳过），或工作区的场所键（记在它下面的全部会话树）
+ */
+export const SessionHoldingsParamsSchema = z.union([
+  z.object({ sessionIds: z.array(z.string()).min(1) }),
+  z.object({ workspace: z.string() }),
+]);
+
+export const SessionHoldingsResultSchema = z.object({
+  /** 给的会话（给工作区时为它下面的根会话）之外、会一起删掉的子会话个数 */
+  children: z.number().int().nonnegative(),
+  /** 会话名下在跑或排好要跑的各类，只列个数大于 0 的 */
+  items: z.array(z.object({ label: TextSchema, count: z.number().int().positive() })),
+});
+
 // ----- 工作区、工作区的目录与本机文件夹 -----
 // 本机的绝对路径（工作区登记的目录、工作区的主目录与附加目录、列出的文件夹）只在这条连接上给它的读者
 
@@ -1067,6 +1082,11 @@ export const sessionMethods = {
   /** 删除会话连同子会话，并清空它们的消息历史与长期记忆 */
   'session/delete': { params: SessionTargetSchema, result: EmptySchema },
   'session/batch': { params: SessionBatchParamsSchema, result: SessionBatchResultSchema },
+  /**
+   * 删之前看会一起停掉的（只读）：子会话个数，与会话名下在跑或排好要跑的各类各有几个（按会话管理的 session:holdings 登记数）。
+   * 一类数的时候出错只少它那一行。没有这个工作区回 not-found；登记处不在回 unsupported
+   */
+  'sessions/holdings': { params: SessionHoldingsParamsSchema, result: SessionHoldingsResultSchema },
   /**
    * 登记项目工作区：写法经触及服务判目录（不看会话），不能用的回参数错误、消息是它给的原因；这个目录的工作区正在取消登记时
    * 同样回参数错误。同一个真实路径已登记的回已有的那一组。触及服务不在时回 unsupported
