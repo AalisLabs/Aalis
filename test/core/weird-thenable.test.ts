@@ -39,7 +39,7 @@ const call = (handle: { who(): string }): string => {
 };
 
 describe('怪值返回下 follow 钉住的句柄照常作废', () => {
-  it('attach 返回 then 会抛错的对象', async () => {
+  it('attach 返回 then 会抛错的对象（接口约定「follow 交出的句柄」）', async () => {
     const { host, a, selection } = twoProviders('zz-weird-attach');
     let pinned: { who(): string } | undefined;
     selection.follow(handle => {
@@ -51,7 +51,7 @@ describe('怪值返回下 follow 钉住的句柄照常作废', () => {
     expect(call(pinned!)).toBe('ServiceUnavailableError');
   });
 
-  it('清理返回 then 会抛错的对象', async () => {
+  it('清理返回 then 会抛错的对象（接口约定「follow 交出的句柄」）', async () => {
     const { host, a, selection } = twoProviders('zz-weird-cleanup');
     let pinned: { who(): string } | undefined;
     let cleaned = 0;
@@ -67,7 +67,7 @@ describe('怪值返回下 follow 钉住的句柄照常作废', () => {
     expect(call(pinned!)).toBe('ServiceUnavailableError');
   });
 
-  it('清理返回的对象头一次读 then 不是函数、之后是函数：按普通返回值处理，句柄当场作废，提供者照常关完', async () => {
+  it('清理返回的对象头一次读 then 不是函数、之后是函数：按普通返回值处理，句柄当场作废，提供者照常关完（接口约定「follow 交出的句柄」）', async () => {
     const { host, a, selection } = twoProviders('zz-weird-flipping');
     let pinned: { who(): string } | undefined;
     selection.follow(handle => {
@@ -78,7 +78,7 @@ describe('怪值返回下 follow 钉住的句柄照常作废', () => {
     expect(call(pinned!)).toBe('ServiceUnavailableError');
   });
 
-  it('清理返回 then 一调就抛错的对象：当作撤回被拒，记一条告警，提供者照常关完', async () => {
+  it('清理返回 then 一调就抛错的对象：当作撤回被拒，记一条告警，提供者照常关完（规则 4；接口约定「follow 交出的句柄」）', async () => {
     const warnings: unknown[][] = [];
     const logger: Logger = {
       debug() {},
@@ -107,7 +107,7 @@ describe('怪值返回下 follow 钉住的句柄照常作废', () => {
     expect(String(rejected[0][0])).toContain('撤回拒绝');
   });
 
-  it('清理返回原生 Promise、它自己另挂了一个一调就抛错的 then：抛错同样不落在内核的调用栈上，句柄照常作废', async () => {
+  it('清理返回原生 Promise、它自己另挂了一个一调就抛错的 then：抛错同样不落在内核的调用栈上，句柄照常作废（规则 4；接口约定「follow 交出的句柄」）', async () => {
     const { host, a, selection } = twoProviders('zz-weird-own-then');
     let pinned: { who(): string } | undefined;
     selection.follow(handle => {
@@ -123,7 +123,7 @@ describe('怪值返回下 follow 钉住的句柄照常作废', () => {
     expect(call(pinned!)).toBe('ServiceUnavailableError');
   });
 
-  it('登记表的退订交回 then 一调就抛错的对象：同样当作撤回被拒，记一条告警，登记方照常关完', async () => {
+  it('登记表的退订交回 then 一调就抛错的对象：同样当作撤回被拒，记一条告警，登记方照常关完（规则 4）', async () => {
     const warnings: unknown[][] = [];
     const logger: Logger = {
       debug() {},

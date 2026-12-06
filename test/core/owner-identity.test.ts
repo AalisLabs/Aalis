@@ -27,7 +27,7 @@ const mkApp = () => {
 };
 
 describe('清理身份与逻辑身份分离', () => {
-  it('同名的两次激活：拆掉左边那个，不清掉右边那个的服务', async () => {
+  it('同名的两次激活：拆掉左边那个，不清掉右边那个的服务（规则 1）', async () => {
     const app = mkApp();
     const host = activationHost(app);
     const root = bindActivationFixture(host, host.root);
@@ -40,7 +40,7 @@ describe('清理身份与逻辑身份分离', () => {
     expect(root.caps.services.use.get(defineService<{ who: string }>('svc'))?.who).toBe('R');
   });
 
-  it('同名的两次激活：拆掉左边那个，不清掉右边那个的归属表登记', async () => {
+  it('同名的两次激活：拆掉左边那个，不清掉右边那个的归属表登记（规则 1）', async () => {
     const app = mkApp();
     const host = activationHost(app);
     const root = bindActivationFixture(host, host.root);
@@ -61,7 +61,7 @@ describe('清理身份与逻辑身份分离', () => {
     expect(registry.list()).toEqual(['dup/y=R', 'dup/shared=R']);
   });
 
-  it('撤回不碰同名新激活：旧激活被定下要关、还没开始关时新激活登记的条目完好', async () => {
+  it('撤回不碰同名新激活：旧激活被定下要关、还没开始关时新激活登记的条目完好（规则 1）', async () => {
     const app = mkApp();
     const host = activationHost(app);
     const root = bindActivationFixture(host, host.root);
@@ -80,7 +80,7 @@ describe('清理身份与逻辑身份分离', () => {
     ).toBe(2);
   });
 
-  it('经门面 provide 带 entryId 的 per-entry 子条目也带上 owner，随 dispose 一起清', async () => {
+  it('经门面 provide 带 entryId 的 per-entry 子条目也带上 owner，随 dispose 一起清（规则 1、3）', async () => {
     const app = mkApp();
     const host = activationHost(app);
     const root = bindActivationFixture(host, host.root);

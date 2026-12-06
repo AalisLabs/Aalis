@@ -49,7 +49,7 @@ function makeApp(warns?: string[]): App {
 const stateOf = (app: App, id: string) => app.plugins.getPlugin(id)?.state;
 const statusOf = (app: App, id: string) => app.plugins.getStatus().find(entry => entry.instanceId === id);
 
-describe('被定下要关、等 required 它的插件关完的那一段', () => {
+describe('被定下要关、等 required 它的插件关完的那一段（规则 2、8、13、17）', () => {
   it('提供者照常工作：服务仍被选中、信号未断，状态是 deactivating 并给出在等谁；使用方关完它才开始关', async () => {
     const app = makeApp();
     const host = app.bind({ services });
@@ -105,7 +105,7 @@ describe('被定下要关、等 required 它的插件关完的那一段', () => 
   });
 });
 
-describe('开始关的那一刻它的服务就不在', () => {
+describe('开始关的那一刻它的服务就不在（规则 6、10、12）', () => {
   it.each([
     'disable',
     'reload',
@@ -154,7 +154,7 @@ describe('开始关的那一刻它的服务就不在', () => {
 });
 
 describe('还在初始化就被定下要关', () => {
-  it('信号在定下时断开；已发布的条目在开始关时撤回、不等 apply 落定；清理等 apply 落定之后才跑', async () => {
+  it('信号在定下时断开；已发布的条目在开始关时撤回、不等 apply 落定；清理等 apply 落定之后才跑（规则 2、3、12、15、17）', async () => {
     const app = makeApp();
     const host = app.bind({ services });
     const published = deferred();
@@ -195,7 +195,7 @@ describe('还在初始化就被定下要关', () => {
     expect(stateOf(app, 'slow')).toBe('disabled');
   });
 
-  it('在自己 apply 的同步段里被定下要关：信号当场断开', async () => {
+  it('在自己 apply 的同步段里被定下要关：信号当场断开（规则 2）', async () => {
     const app = makeApp();
     const seen: boolean[] = [];
     await app.plugin(
@@ -250,13 +250,13 @@ describe('关完的那一刻放开登记', () => {
     return misjudged;
   }
 
-  it('订阅方读到没有正在初始化、也没有正在关的插件时，条件成立的登记都已起来过', async () => {
+  it('订阅方读到没有正在初始化、也没有正在关的插件时，条件成立的登记都已起来过（规则 18）', async () => {
     const hits: string[] = [];
     for (let hops = 0; hops < 40; hops++) hits.push(...(await run(hops)));
     expect(hits).toEqual([]);
   });
 
-  it('被拿下的插件关的期间显示 deactivating，订阅方不会在它关完之前读到「都静下来了」', async () => {
+  it('被拿下的插件关的期间显示 deactivating，订阅方不会在它关完之前读到「都静下来了」（规则 6、17、18）', async () => {
     const app = makeApp();
     const host = app.bind({ provide });
     const cleaning = deferred();
@@ -294,7 +294,7 @@ describe('关完的那一刻放开登记', () => {
   });
 });
 
-describe('互相等的几个', () => {
+describe('互相等的几个（规则 13、17）', () => {
   it('互相等的一组同一刻开始关：其中一个的信号监听里再定下 required 它们的插件，两个都不再等它', async () => {
     const app = makeApp();
     await app.plugin(
@@ -332,7 +332,7 @@ describe('互相等的几个', () => {
 });
 
 describe('很长的依赖链与跟随链', () => {
-  it('三千级 required 链停机：从末端起逐级关完，每一级清理时上一级的服务还在', async () => {
+  it('三千级 required 链停机：从末端起逐级关完，每一级清理时上一级的服务还在（规则 13）', async () => {
     const DEPTH = 3000;
     const app = makeApp();
     const links = Array.from({ length: DEPTH }, (_, i) => defineService<{ level: number }>(`zz-deact:chain${i}`));
@@ -360,7 +360,7 @@ describe('很长的依赖链与跟随链', () => {
     expect(closed).toEqual(Array.from({ length: DEPTH }, (_, i) => DEPTH - 1 - i));
   });
 
-  it('一千级跟随链：每一级在挂载时发布下一级的服务、清理时撤回；头上发布之后全部挂上，撤回之后全部清理', async () => {
+  it('一千级跟随链：每一级在挂载时发布下一级的服务、清理时撤回；头上发布之后全部挂上，撤回之后全部清理（规则 11；接口约定「退订」）', async () => {
     const DEPTH = 1000;
     const warns: string[] = [];
     const app = makeApp(warns);
@@ -395,7 +395,7 @@ describe('很长的依赖链与跟随链', () => {
     expect(warns).toEqual([]);
   });
 
-  it('同一个跟随者挂在它的两个服务上：提供者没在关时不给在等谁，开始关之后只列它一次', async () => {
+  it('同一个跟随者挂在它的两个服务上：提供者没在关时不给在等谁，开始关之后只列它一次（规则 12、17）', async () => {
     const app = makeApp();
     const entered = deferred();
     const release = deferred();
@@ -432,7 +432,7 @@ describe('很长的依赖链与跟随链', () => {
     await unloading;
   });
 
-  it('跟随自己发布的服务、这次跟随的清理还没落定：在等谁里不列它自己', async () => {
+  it('跟随自己发布的服务、这次跟随的清理还没落定：在等谁里不列它自己（规则 17）', async () => {
     const app = makeApp();
     const entered = deferred();
     const release = deferred();
@@ -456,7 +456,7 @@ describe('很长的依赖链与跟随链', () => {
     await unloading;
   });
 
-  it('停机时根的取消信号不在停机开始时断：等全部插件关完、根开始关的那一刻才断', async () => {
+  it('停机时根的取消信号不在停机开始时断：等全部插件关完、根开始关的那一刻才断（规则 2、14）', async () => {
     const app = makeApp();
     const host = app.bind({ lifecycle });
     const cleaning = deferred();

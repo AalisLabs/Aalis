@@ -47,7 +47,7 @@ const stopWithin = (app: App, ms: number): Promise<'ok' | 'timeout'> =>
 const state = (app: App, id: string) => app.plugins.getPlugin(id)?.state;
 
 describe('日志回调里停用插件：不被这次改动写回', () => {
-  it('依赖丢失记「插件回到等待」时停用它：之后仍停用，依赖恢复也不再激活', async () => {
+  it('依赖丢失记「插件回到等待」时停用它：之后仍停用，依赖恢复也不再激活（规则 6、8、15、17）', async () => {
     let app!: App;
     let disabling: Promise<boolean> | undefined;
     app = makeApp(
@@ -68,7 +68,7 @@ describe('日志回调里停用插件：不被这次改动写回', () => {
     expect([state(app, 'c-a'), state(app, 'c-b')]).toEqual(['disabled', 'active']);
   });
 
-  it('激活失败记日志时停用它：终态是 disabled，不被写回 error', async () => {
+  it('激活失败记日志时停用它：终态是 disabled，不被写回 error（规则 15、17）', async () => {
     let app!: App;
     let disabling: Promise<boolean> | undefined;
     app = makeApp(
@@ -89,7 +89,7 @@ describe('日志回调里停用插件：不被这次改动写回', () => {
     expect(state(app, 'boom')).toBe('disabled');
   });
 
-  it('初始化期间 required 服务不可用、记日志时停用它：终态是 disabled，不被写回 pending', async () => {
+  it('初始化期间 required 服务不可用、记日志时停用它：终态是 disabled，不被写回 pending（规则 6、15、17）', async () => {
     let app!: App;
     let disabling: Promise<boolean> | undefined;
     app = makeApp(
@@ -116,7 +116,7 @@ describe('日志回调里停用插件：不被这次改动写回', () => {
     expect(state(app, 'zz-retry')).toBe('disabled');
   });
 
-  it('记「插件已激活」时停用它：终态是 disabled，服务不再上线', async () => {
+  it('记「插件已激活」时停用它：终态是 disabled，服务不再上线（规则 3、15、17）', async () => {
     let app!: App;
     let disabling: Promise<boolean> | undefined;
     app = makeApp(
@@ -141,7 +141,7 @@ describe('日志回调里停用插件：不被这次改动写回', () => {
   });
 });
 
-describe('日志回调里调 stop()：停机照常结束', () => {
+describe('日志回调里调 stop()：停机照常结束（规则 7、16）', () => {
   it('激活失败记日志时', async () => {
     let app!: App;
     let stopping: Promise<void> | undefined;
@@ -163,7 +163,7 @@ describe('日志回调里调 stop()：停机照常结束', () => {
   });
 });
 
-describe('评估途中记的日志，回调里登记插件', () => {
+describe('评估途中记的日志，回调里登记插件（规则 6、8、15）', () => {
   it('依赖丢失记「插件回到等待」时登记新插件：新插件照常激活', async () => {
     let app!: App;
     let late: Promise<boolean> | undefined;

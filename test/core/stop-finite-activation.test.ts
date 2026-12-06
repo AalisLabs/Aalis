@@ -12,7 +12,7 @@ import { activationOf, createInspectableApp } from '../helpers/inspectable-app.j
 
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 
-describe('会返回的 apply 被停机拿下', () => {
+describe('会返回的 apply 被停机拿下（规则 3、6、16、17）', () => {
   it.each([
     'resolve',
     'reject',

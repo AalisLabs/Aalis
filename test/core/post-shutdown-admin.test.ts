@@ -86,7 +86,7 @@ async function storeAndWriter(
 }
 
 describe('停机已开始、插件还没开始关', () => {
-  it('await disable 提供者：消费者 onDispose 里仍调得到提供者', async () => {
+  it('await disable 提供者：消费者 onDispose 里仍调得到提供者（规则 13、16）', async () => {
     const { app } = capturingApp();
     const { saved, log } = await storeAndWriter(app);
     const during = async () => {
@@ -99,7 +99,7 @@ describe('停机已开始、插件还没开始关', () => {
     expect(log.indexOf('stopping')).toBeLessThan(log.indexOf('writer-dispose'));
   });
 
-  it('不等结果的 unload 提供者：消费者 onDispose 里仍调得到提供者', async () => {
+  it('不等结果的 unload 提供者：消费者 onDispose 里仍调得到提供者（规则 13、16）', async () => {
     const { app } = capturingApp();
     const { saved, log } = await storeAndWriter(app);
     const during = () => {
@@ -110,7 +110,7 @@ describe('停机已开始、插件还没开始关', () => {
     expect(saved, `log=${log.join('>')}`).toEqual(['writer:last']);
   });
 
-  it('reload 提供者：返回 false、不重建，停机照常关掉原实例', async () => {
+  it('reload 提供者：返回 false、不重建，停机照常关掉原实例（规则 13、16、17）', async () => {
     const { app, warnings } = capturingApp();
     const saved: string[] = [];
     const log: string[] = [];
@@ -168,7 +168,7 @@ describe('停机已开始、插件还没开始关', () => {
     ).toBe(true);
   });
 
-  it('register：返回 false，apply 不执行', async () => {
+  it('register：返回 false，apply 不执行（规则 16）', async () => {
     const { app, warnings } = capturingApp();
     await app.plugin(definePlugin({ name: 'p', apply() {} }));
     let accepted: boolean | undefined;
@@ -193,7 +193,7 @@ describe('停机已开始、插件还没开始关', () => {
     ).toBe(true);
   });
 
-  it('宿主 provide：按正在关的激活拒收登记的规则忽略、不抛，同一次激活只 warn 一条、点名头一条被拒的', async () => {
+  it('宿主 provide：按正在关的激活拒收登记的规则忽略、不抛，同一次激活只 warn 一条、点名头一条被拒的（规则 2、16）', async () => {
     const { app, warnings } = capturingApp();
     const extra = defineService<{ n: number }>('psa-late-prov');
     const second = defineService<{ n: number }>('psa-late-prov-2');
@@ -216,7 +216,7 @@ describe('停机已开始、插件还没开始关', () => {
   });
 });
 
-describe('停机中的 unload', () => {
+describe('停机中的 unload（规则 13、16、17）', () => {
   it('停机进行中外部 await unload、之后才放开消费者的清理：消费者 onDispose 里仍调得到提供者、unload 立即 false', async () => {
     // 停机一开始 store 就被定下要关、记成被停机关掉，等写入方关完才开始关。这时的 unload 若照「已有卸载在途」去等它关完，
     // 要等写入方的清理放开才回来（清理回调里 await 它的话就互等）：停机中的管理动作先判停机、立即返回 false，由停机关掉它。

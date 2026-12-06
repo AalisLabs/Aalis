@@ -70,7 +70,7 @@ const slots = defineService<UniqueHub, { add(slot: Slot): () => void }>('zz-bind
 });
 
 describe('registrar：重入替换后续键不留孤儿', () => {
-  it('合成枢纽：归属表里已有后续键，首挂时 register 重入替换该键，每键一条且关闭后空', async () => {
+  it('合成枢纽：归属表里已有后续键，首挂时 register 重入替换该键，每键一条且关闭后空（规则 1、3）', async () => {
     const { app, host } = world();
     const a = uniqueHub();
     let bound!: { add(slot: Slot): () => void };
@@ -102,7 +102,7 @@ describe('registrar：重入替换后续键不留孤儿', () => {
     expect(new Set(during.filter(x => x.startsWith('z='))).size, `z 挂了两次: ${during}`).toBe(1);
   });
 
-  it('同键替换在当前提供者上立即重挂，旧退订不误删新登记；换人只带最新条目', async () => {
+  it('同键替换在当前提供者上立即重挂，旧退订不误删新登记；换人只带最新条目（规则 1、11）', async () => {
     const { app, host } = world();
     const a = uniqueHub();
     const b = uniqueHub();
@@ -141,7 +141,7 @@ describe('follow：只认函数当清理，别的返回值当作没有清理', (
     expect(warnings).toEqual([]);
   });
 
-  it('返回数字不得当 cleanup，换人与关闭不抛', async () => {
+  it('返回数字不得当 cleanup，换人与关闭不抛（规则 11）', async () => {
     const { app, host, warnings } = world();
     const d = defineService<{ tag: string }>('zz-bind-number-cleanup');
     host.use(d, { tag: 'a' }, { entryId: 'root/a' });
@@ -158,7 +158,7 @@ describe('follow：只认函数当清理，别的返回值当作没有清理', (
     ).toBe(false);
   });
 
-  it('返回对象不得当 cleanup，关闭不抛', async () => {
+  it('返回对象不得当 cleanup，关闭不抛（规则 11）', async () => {
     const { app, host, warnings } = world();
     const d = defineService<{ tag: string }>('zz-bind-object-cleanup');
     host.use(d, { tag: 'a' }, { entryId: 'root/a' });
@@ -175,7 +175,7 @@ describe('follow：只认函数当清理，别的返回值当作没有清理', (
 });
 
 describe('描述符与 optional 包装：造出即冻结，插件定义只收本份 core 造的', () => {
-  it('改名、换 bind、挂字段都抛 TypeError', () => {
+  it('改名、换 bind、挂字段都抛 TypeError（接口约定「描述符」）', () => {
     const d = defineService<{ n: number }>('zz-bind-frozen');
     const o = optional(d);
     expect(() => {
@@ -204,13 +204,13 @@ describe('描述符与 optional 包装：造出即冻结，插件定义只收本
     ['optional() 套 optional()', () => optional(optional(d) as never)],
     ['以描述符为原型派生的对象', () => Object.create(d)],
     ['null', () => null],
-  ])('手写的对象放进 uses：定义时拒绝（%s）', (_label, make) => {
+  ])('手写的对象放进 uses：定义时拒绝（%s）（接口约定「描述符」）', (_label, make) => {
     expect(() => definePlugin({ name: 'c', uses: { s: make() as never }, apply() {} })).toThrow(
       '不是服务描述符（应为 defineService 的结果）',
     );
   });
 
-  it('抄了检测键的手写对象：按另一份 core 造的拒绝', () => {
+  it('抄了检测键的手写对象：按另一份 core 造的拒绝（接口约定「描述符」）', () => {
     const forged = Object.defineProperty({ ...d }, Symbol.for('aalis.core.minted'), { value: true });
     // 直接放进 uses、包在本份的 optional() 里，两处都点名另一份 core
     for (const uses of [{ s: forged }, { s: optional(forged as never) }]) {
@@ -218,7 +218,7 @@ describe('描述符与 optional 包装：造出即冻结，插件定义只收本
     }
   });
 
-  it('没经 definePlugin 的定义带手写描述符：登记时拒绝并记 error', async () => {
+  it('没经 definePlugin 的定义带手写描述符：登记时拒绝并记 error（规则 15；接口约定「描述符」）', async () => {
     const { app, warnings } = world();
     const handwritten = { name: 'c', uses: { s: { ...d } }, apply() {} };
     expect(app.plugin(handwritten as never)).toBe(false);
@@ -227,7 +227,7 @@ describe('描述符与 optional 包装：造出即冻结，插件定义只收本
     expect(warnings.filter(m => m.includes('不是服务描述符（应为 defineService 的结果）'))).toHaveLength(1);
   });
 
-  it('真正的 optional() 缺席时仍激活', async () => {
+  it('真正的 optional() 缺席时仍激活（规则 5、6）', async () => {
     const { app } = world();
     const d = defineService<{ n: number }>('zz-bind-real-opt');
     let ran = false;
@@ -246,7 +246,7 @@ describe('描述符与 optional 包装：造出即冻结，插件定义只收本
 });
 
 describe('provide：空实现与非有限 priority 拒绝', () => {
-  it('第一个参数不是描述符（没有服务名）：拒绝，不登记到空名字下', () => {
+  it('第一个参数不是描述符（没有服务名）：拒绝，不登记到空名字下（接口约定「描述符」）', () => {
     const { app } = world();
     const publish = app.bind({ provide }).provide.use as (descriptor: unknown, implementation: unknown) => unknown;
     for (const wrong of [{}, { name: '' }, { name: '  ' }, { name: 7 }, { bind() {} }]) {
@@ -257,7 +257,7 @@ describe('provide：空实现与非有限 priority 拒绝', () => {
     expect(app.bind({ services }).services.use.get('zz-bind-by-name')).toEqual({ n: 1 });
   });
 
-  it('provide(null) 抛，提供者 error、消费者不得 active', async () => {
+  it('provide(null) 抛，提供者 error、消费者不得 active（规则 6、7）', async () => {
     const ping = defineService<{ ping(): string }>('zz-bind-null');
     const { app, host } = world();
     expect(() => host.use(ping, null as never)).toThrow('provide 的实现不能为空');
@@ -287,7 +287,7 @@ describe('provide：空实现与非有限 priority 拒绝', () => {
     expect(app.plugins.getPlugin('null-cons')?.state).not.toBe('active');
   });
 
-  it('provide(undefined) 抛，不得提供者 active 而消费者永久 pending', async () => {
+  it('provide(undefined) 抛，不得提供者 active 而消费者永久 pending（规则 6、7）', async () => {
     const ping = defineService<{ ping(): string }>('zz-bind-undef');
     const { app, host } = world();
     expect(() => host.use(ping, undefined as never)).toThrow('provide 的实现不能为空');
@@ -346,7 +346,7 @@ describe('defineService：造时校验 name 与 bind', () => {
   });
 });
 
-describe('uses 里同一服务既 required 又 optional：关闭先后按 required 算', () => {
+describe('uses 里同一服务既 required 又 optional：关闭先后按 required 算（规则 13）', () => {
   it('同一份 uses 里 required 与 optional 不论谁在前，提供者都等它关完；只 optional 的不等', async () => {
     const { host } = createActivationFixture();
     const svc = defineService<{ v: number }>('t:dual-use');
@@ -365,7 +365,7 @@ describe('uses 里同一服务既 required 又 optional：关闭先后按 requir
   });
 });
 
-describe('提供者开始关时等挂在它服务上的跟随者交接落定', () => {
+describe('提供者开始关时等挂在它服务上的跟随者交接落定（规则 3、12、17）', () => {
   // 归属表创建即跟随：提供者自己撤下服务时，跟随者的撤回当场发起；提供者随后开始关，要等这次撤回落定才清理
   it('提供者先自己撤下服务、跟随者的撤回还没落定：开始关之后 waitingFor 点名跟随者，撤回落定后才关完', async () => {
     const { host } = createActivationFixture();

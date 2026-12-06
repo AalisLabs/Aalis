@@ -8,6 +8,7 @@ import {
   lifecycle,
   optional,
   provide,
+  services,
 } from '../../packages/core/src/index.js';
 import { closeActivations, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
@@ -72,7 +73,7 @@ const storageDef = (w: World, name: string, options: { entryId: string }) =>
   });
 
 describe('关闭先后只看 required', () => {
-  it('提供者归属按真实激活身份认，不从 entryId 字符串前缀猜', async () => {
+  it('提供者归属按真实激活身份认，不从 entryId 字符串前缀猜（规则 1、13）', async () => {
     const w = world();
     await w.app.plugin(storageDef(w, 'provider', { entryId: 'provider/model' }));
     // 名字合法、恰与上面的 entryId 重合的另一个插件
@@ -90,7 +91,7 @@ describe('关闭先后只看 required', () => {
     expect(w.saved).toEqual(['provider:last']);
   });
 
-  it('optional 的提供者不等使用方：停机时消费者的清理卡住，提供者照样关完', async () => {
+  it('optional 的提供者不等使用方：停机时消费者的清理卡住，提供者照样关完（规则 13）', async () => {
     const w = world();
     const store = defineService<Store>('zz-cp-unfav');
     const entered = deferred();
@@ -129,6 +130,17 @@ describe('关闭先后只看 required', () => {
     await stopping;
     expect(w.log).toEqual(['prov-close', 'cons-close']);
   });
+
+  it('没有要等的：定下之后的下一个微任务开始关，它的条目在这时撤回（规则 13）', async () => {
+    const w = world();
+    await w.app.plugin(storageDef(w, 'solo', { entryId: 'solo' }));
+    const query = w.app.bind({ services }).services.use;
+    const disabling = w.app.plugins.disable('solo');
+    expect(query.get(storage), '定下的那个同步段里还没开始关').toBeDefined();
+    await Promise.resolve();
+    expect(query.get(storage), '下一个微任务里已开始关').toBeUndefined();
+    await disabling;
+  });
 });
 
 describe('重入清理', () => {
@@ -151,7 +163,7 @@ describe('重入清理', () => {
     expect([...live]).toEqual([]);
   });
 
-  it('撤回的异步部分落定之后才进清理段', async () => {
+  it('撤回的异步部分落定之后才进清理段（规则 12）', async () => {
     const w = world();
     const d = defineService<{ tag: string }>('zz-cp-withdraw-order');
     w.host.use(d, { tag: 'a' });
@@ -171,7 +183,7 @@ describe('重入清理', () => {
 });
 
 describe('follow 的串行交接', () => {
-  it('旧清理落定之后跟随边就摘掉：之后停机，提供者卡在自己的清理里时不再把那个跟随者算作在等的', async () => {
+  it('旧清理落定之后跟随边就摘掉：之后停机，提供者卡在自己的清理里时不再把那个跟随者算作在等的（规则 17）', async () => {
     const w = world();
     const d = defineService<{ from: string }>('zz-cp-settled-edge');
     const cleaned = deferred();
@@ -214,7 +226,7 @@ describe('follow 的串行交接', () => {
     await stopping;
   });
 
-  it('主动订阅：旧退订未落定时新实例不挂，同一事件不会触发新旧两个回调', async () => {
+  it('主动订阅：旧退订未落定时新实例不挂，同一事件不会触发新旧两个回调（规则 11）', async () => {
     const w = world();
     const d = defineService<{ subscribe(): () => unknown }>('zz-cp-subscriber');
     const bus = new EventEmitter();
@@ -244,7 +256,7 @@ describe('follow 的串行交接', () => {
     await closeActivations(activationHost(w.app), activation);
   });
 
-  it('排他资源：旧实例释放落定后新实例才申请；等待期间再换人只跟到最新的', async () => {
+  it('排他资源：旧实例释放落定后新实例才申请；等待期间再换人只跟到最新的（规则 11）', async () => {
     const w = world();
     const d = defineService<{ tag: string; acquire(): () => unknown }>('zz-cp-lease');
     const gate = deferred();
@@ -281,7 +293,7 @@ describe('follow 的串行交接', () => {
     expect(owner).toBeUndefined();
   });
 
-  it('旧清理被拒：记 warn（不代表已释放），仍继续挂新实例', async () => {
+  it('旧清理被拒：记 warn（不代表已释放），仍继续挂新实例（规则 4、11）', async () => {
     const w = world();
     const d = defineService<{ tag: string }>('zz-cp-reject');
     const attached: string[] = [];
@@ -300,7 +312,7 @@ describe('follow 的串行交接', () => {
     await closeActivations(activationHost(w.app), activation);
   });
 
-  it('截止点：旧清理阻塞 → 换提供者 → 开始关闭 → 放行旧清理 → 不再发生新挂载', async () => {
+  it('截止点：旧清理阻塞 → 换提供者 → 开始关闭 → 放行旧清理 → 不再发生新挂载（规则 3、11）', async () => {
     const w = world();
     const d = defineService<{ tag: string }>('zz-cp-cutoff');
     const gate = deferred();

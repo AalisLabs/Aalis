@@ -603,7 +603,7 @@ describe('插件与提供者变多时，判定谁随之被拿下时逐条看登�
     return seen.asked + seen.listed;
   }
 
-  it.each(Object.keys(shapes) as Array<keyof typeof shapes>)('%s：规模翻两番，次数不到八倍', async shape => {
+  it.each(Object.keys(shapes) as Array<keyof typeof shapes>)('%s：规模翻两番，次数不到八倍（规则 8）', async shape => {
     expect((await looks(shape, 200)) / (await looks(shape, 50))).toBeLessThan(8);
   });
 

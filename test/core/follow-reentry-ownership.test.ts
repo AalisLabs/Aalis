@@ -67,7 +67,7 @@ async function watch(app: App, follow: (ref: ServiceSelection<Provider>) => void
 }
 
 describe('follow 重入时的资源归属', () => {
-  it('挂载 A 时切到 B：先释放 A，再保留 B 的清理句柄', async () => {
+  it('挂载 A 时切到 B：先释放 A，再保留 B 的清理句柄（规则 11）', async () => {
     const { app, host, trace, live, released, attach } = makeWorld();
     let off!: () => void;
     await watch(app, x => {
@@ -86,7 +86,7 @@ describe('follow 重入时的资源归属', () => {
     expect(released).toEqual(['a:1', 'b:2']);
   });
 
-  it('A → B → A：同一个 provider 的不同挂载不能相互覆盖清理句柄', async () => {
+  it('A → B → A：同一个 provider 的不同挂载不能相互覆盖清理句柄（规则 11）', async () => {
     const { app, host, trace, live, released, attach } = makeWorld();
     let transitions = 0;
     let off!: () => void;
@@ -105,7 +105,7 @@ describe('follow 重入时的资源归属', () => {
     expect([...live]).toEqual([]);
   });
 
-  it.each(['a', 'c'])('cleanup 把选中的那一家从 B 改成 %s：只清一次并重读最后选中的那一家', async target => {
+  it.each(['a', 'c'])('cleanup 把选中的那一家从 B 改成 %s：只清一次并重读最后选中的那一家（规则 11）', async target => {
     const { app, host, trace, live, released, attach } = makeWorld();
     let redirected = false;
     let off!: () => void;
@@ -152,7 +152,7 @@ describe('follow 重入时的资源归属', () => {
     await closing;
   });
 
-  it('重挂回调退订：本次回调的 cleanup 不会遗失，也不会再挂之后选中的那一家', async () => {
+  it('重挂回调退订：本次回调的 cleanup 不会遗失，也不会再挂之后选中的那一家（规则 11）', async () => {
     const { app, host, trace, live, released, attach } = makeWorld();
     let off!: () => void;
     await watch(app, x => {
@@ -172,7 +172,7 @@ describe('follow 重入时的资源归属', () => {
     expect(released).toEqual(['a:1', 'b:2']);
   });
 
-  it('cleanup 内退订：不会重入旧 cleanup，也不会继续挂载', async () => {
+  it('cleanup 内退订：不会重入旧 cleanup，也不会继续挂载（规则 11）', async () => {
     const { app, host, trace, live, released, attach } = makeWorld();
     let stopped = false;
     let off!: () => void;
@@ -196,7 +196,7 @@ describe('follow 重入时的资源归属', () => {
     expect([...live]).toEqual([]);
   });
 
-  it('回调切换了选中的那一家后抛错：仍能挂到新选中的那一家，错误只警告一次', async () => {
+  it('回调切换了选中的那一家后抛错：仍能挂到新选中的那一家，错误只警告一次（规则 4、11）', async () => {
     const { app, host, live, attach, warnings } = makeWorld();
     let off!: () => void;
     await watch(app, x => {
@@ -217,7 +217,7 @@ describe('follow 重入时的资源归属', () => {
     expect([...live]).toEqual([]);
   });
 
-  it('cleanup 切换了选中的那一家后抛错：错误不阻止挂载最后选中的那一家', async () => {
+  it('cleanup 切换了选中的那一家后抛错：错误不阻止挂载最后选中的那一家（规则 4、11）', async () => {
     const { app, host, trace, live, attach, warnings } = makeWorld();
     let off!: () => void;
     await watch(app, x => {
@@ -241,7 +241,7 @@ describe('follow 重入时的资源归属', () => {
     expect([...live]).toEqual([]);
   });
 
-  it('挂载时发生无关服务或没选中的那几家变化：不重复挂载当前选中的那一家', async () => {
+  it('挂载时发生无关服务或没选中的那几家变化：不重复挂载当前选中的那一家（规则 11）', async () => {
     const { app, host, trace, live, attach } = makeWorld();
     const unrelated = defineService('__t:ws-re-unrelated');
     let off!: () => void;
@@ -261,7 +261,7 @@ describe('follow 重入时的资源归属', () => {
     expect([...live]).toEqual([]);
   });
 
-  it('有限长切换链不递归调用挂载回调，每次释放后才进入下一次挂载', async () => {
+  it('有限长切换链不递归调用挂载回调，每次释放后才进入下一次挂载（规则 11）', async () => {
     const { app, host, live, released, attach } = makeWorld();
     let remaining = 200;
     let depth = 0;

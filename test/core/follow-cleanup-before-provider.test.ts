@@ -56,7 +56,7 @@ function follower(trace: string[], cleanup?: () => Promise<void>) {
   });
 }
 
-describe('跟随的清理先于提供者自己的清理', () => {
+describe('跟随的清理先于提供者自己的清理（规则 12；接口约定「follow 交出的句柄」）', () => {
   it('在同一个同步段里先卸提供者、再卸跟随它的下游', async () => {
     const app = world();
     const trace: string[] = [];

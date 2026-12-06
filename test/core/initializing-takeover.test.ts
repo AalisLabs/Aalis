@@ -87,7 +87,7 @@ function world() {
   return { app, host, at, status };
 }
 
-describe('激活没有时限', () => {
+describe('激活没有时限（规则 3、6、15、17）', () => {
   it('apply 不返回、也不响应取消：别的插件照常激活，它的登记一直等；停用它时登记返回，停用本身等到 apply 落定才返回', async () => {
     vi.useFakeTimers();
     try {
@@ -141,7 +141,7 @@ describe('激活没有时限', () => {
 });
 
 describe('lifecycle.signal 的时机', () => {
-  it('开始关的那一刻才 abort：消费者先关时提供者的 signal 未断，各自 onDispose 里自己的已断；reason 是 AbortError', async () => {
+  it('开始关的那一刻才 abort：消费者先关时提供者的 signal 未断，各自 onDispose 里自己的已断；reason 是 AbortError（规则 2、13）', async () => {
     const w = world();
     const svc = defineService<object>('zz-signal-svc');
     const seen: string[] = [];
@@ -185,7 +185,7 @@ describe('lifecycle.signal 的时机', () => {
     'disable',
     'reload',
     'stop',
-  ] as const)('还在初始化的激活在 %s 把它定下要关时当场 abort：调用一返回 apply 就看得到', async action => {
+  ] as const)('还在初始化的激活在 %s 把它定下要关时当场 abort：调用一返回 apply 就看得到（规则 2、15、16）', async action => {
     const w = world();
     const entered = deferred();
     let life!: LifecycleCap;
@@ -225,7 +225,7 @@ describe('lifecycle.signal 的时机', () => {
     expect(getEventListeners(signal, 'abort')).toEqual([]);
   });
 
-  it('停机先把全部激活定下要关再 abort：还在初始化的那个激活的监听器里替已激活的插件登记服务，被拒', async () => {
+  it('停机先把全部激活定下要关再 abort：还在初始化的那个激活的监听器里替已激活的插件登记服务，被拒（规则 2、16）', async () => {
     const w = world();
     const late = defineService<object>('zz-signal-late');
     let provideAsActive!: (descriptor: typeof late, instance: object) => () => void;
@@ -264,7 +264,7 @@ describe('lifecycle.signal 的时机', () => {
   });
 });
 
-describe('旧实例关完之前不启动新实例', () => {
+describe('旧实例关完之前不启动新实例（规则 6、15、17）', () => {
   it('清理没落定：连着两次 reload 都等同一次关闭，关完后只重新激活一次', async () => {
     const w = world();
     const slowStop = deferred();
@@ -352,7 +352,11 @@ describe('旧实例关完之前不启动新实例', () => {
 });
 
 describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () => {
-  it.each(['disable', 'unload', 'reload'] as const)('apply 响应 signal：%s 很快落定，不记 error', async action => {
+  it.each([
+    'disable',
+    'unload',
+    'reload',
+  ] as const)('apply 响应 signal：%s 很快落定，不记 error（规则 2、7、15）', async action => {
     const w = world();
     const entered = deferred();
     let applies = 0;
@@ -381,7 +385,7 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
     }
   });
 
-  it('apply 不响应 signal：reload 一直等到 apply 落定，期间显示 deactivating、等的是自己，不启动新实例', async () => {
+  it('apply 不响应 signal：reload 一直等到 apply 落定，期间显示 deactivating、等的是自己，不启动新实例（规则 3、6、15、17）', async () => {
     const w = world();
     const zombie = deferred();
     releases.push(zombie.resolve);
@@ -425,7 +429,7 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
     expect({ applies, state: w.status('deaf')?.state }).toEqual({ applies: 2, state: 'active' });
   });
 
-  it('还在初始化的激活被停机拿下：登记不陪着等 apply，stop 等到 apply 落定才返回', async () => {
+  it('还在初始化的激活被停机拿下：登记不陪着等 apply，stop 等到 apply 落定才返回（规则 3、14、15、16）', async () => {
     const w = world();
     const entered = deferred();
     const stopping: string[] = [];
@@ -452,7 +456,7 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
     expect(stopping).toEqual(['根清理']);
   });
 
-  it('apply 同步段里触发停机：取消信号在 stop() 返回时已断开，登记不再等这次 apply', async () => {
+  it('apply 同步段里触发停机：取消信号在 stop() 返回时已断开，登记不再等这次 apply（规则 2、15、16）', async () => {
     const w = world();
     const entered = deferred();
     let stopping!: Promise<void>;
@@ -480,7 +484,7 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
     await within(stopping, 1000, 'stop');
   });
 
-  it('提供者重启：仍在初始化的 required 下游并入同一批，先于提供者收场，再按新实例重新激活', async () => {
+  it('提供者重启：仍在初始化的 required 下游并入同一批，先于提供者收场，再按新实例重新激活（规则 3、8、13）', async () => {
     const w = world();
     const svc = defineService<{ v: number }>('zz-inflight-provider');
     const order: string[] = [];
@@ -527,7 +531,7 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
   it.each([
     ['disable', 'pending'],
     ['reload', 'active'],
-  ] as const)('还在初始化的提供者被 %s 拿下、还没关完时登记的依赖方：不建在它上面，等它关完再判定，最终 %s', async (action, final) => {
+  ] as const)('还在初始化的提供者被 %s 拿下、还没关完时登记的依赖方：不建在它上面，等它关完再判定，最终 %s（规则 5、6）', async (action, final) => {
     const w = world();
     const svc = defineService<{ ready: () => boolean }>('zz-letgo-provider');
     const entered = deferred();
@@ -573,7 +577,7 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
   it.each([
     ['disable', 'pending'],
     ['reload', 'active'],
-  ] as const)('已激活的提供者被 %s、等 required 它的插件关完时登记的依赖方：不建在它上面，等它关完再判定，最终 %s', async (action, final) => {
+  ] as const)('已激活的提供者被 %s、等 required 它的插件关完时登记的依赖方：不建在它上面，等它关完再判定，最终 %s（规则 5、6、13、15、17）', async (action, final) => {
     const w = world();
     const svc = defineService<{ generation: number }>('zz-closing-provider');
     const holding = deferred();

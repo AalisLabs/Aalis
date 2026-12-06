@@ -21,7 +21,7 @@ function world() {
 }
 
 describe('inspect 的每一条带登记方的位次 seat', () => {
-  it('宿主的根登记的是空串，给了 entryId 也是', () => {
+  it('宿主的根登记的是空串，给了 entryId 也是（接口约定「动态查询」）', () => {
     const service = defineService<object>('__t:seat-root');
     const { host, seats } = world();
     host.provide.use(service, {});
@@ -32,7 +32,7 @@ describe('inspect 的每一条带登记方的位次 seat', () => {
     ]);
   });
 
-  it('插件登记的是它的实例 id：带后缀的实例是完整的实例 id', async () => {
+  it('插件登记的是它的实例 id：带后缀的实例是完整的实例 id（接口约定「动态查询」）', async () => {
     const service = defineService<object>('__t:seat-plugin');
     const { app, seats } = world();
     const giver = definePlugin({
@@ -49,7 +49,7 @@ describe('inspect 的每一条带登记方的位次 seat', () => {
     ]);
   });
 
-  it('同一个插件在同一服务下登记两条（各带 entryId）：两条的 seat 都是它', async () => {
+  it('同一个插件在同一服务下登记两条（各带 entryId）：两条的 seat 都是它（接口约定「动态查询」）', async () => {
     const service = defineService<object>('__t:seat-twice');
     const { app, seats } = world();
     await app.plugin(
@@ -68,7 +68,7 @@ describe('inspect 的每一条带登记方的位次 seat', () => {
     ]);
   });
 
-  it('替别的逻辑身份登记（entryId 是另一个插件的名字）：seat 仍是登记方；那个插件卸载不撤这一条，登记方卸载才撤', async () => {
+  it('替别的逻辑身份登记（entryId 是另一个插件的名字）：seat 仍是登记方；那个插件卸载不撤这一条，登记方卸载才撤（规则 1、3；接口约定「动态查询」、接口约定「发布的选项」）', async () => {
     const service = defineService<object>('__t:seat-proxy');
     const { app, seats } = world();
     await app.plugin(
@@ -86,7 +86,7 @@ describe('inspect 的每一条带登记方的位次 seat', () => {
     expect(seats(service)).toEqual([]);
   });
 
-  it('插件停用后它的条目不在了，别的登记方的照旧', async () => {
+  it('插件停用后它的条目不在了，别的登记方的照旧（规则 1、3；接口约定「动态查询」）', async () => {
     const service = defineService<object>('__t:seat-gone');
     const { app, host, seats } = world();
     host.provide.use(service, {});

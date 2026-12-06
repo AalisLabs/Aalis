@@ -14,7 +14,7 @@ function silentApp(): App {
 const plugin = (name: string, extra: Partial<Pick<PluginDefinition, 'reusable'>> = {}): PluginDefinition =>
   definePlugin({ name, apply() {}, ...extra });
 
-describe('返回值的形状', () => {
+describe('返回值的形状（规则 15、16）', () => {
   it('受理了的返回 Promise，做完兑现 true；被拒的当场返回 false，不是 Promise', async () => {
     const app = silentApp();
     const acts = [
@@ -37,21 +37,21 @@ describe('返回值的形状', () => {
 });
 
 describe('register 的返回值', () => {
-  it('注册为 disabled 态也是登记（true）', async () => {
+  it('注册为 disabled 态也是登记（true）（规则 15、17）', async () => {
     const app = new App({ logLevel: 'error' });
     expect(await app.plugins.register(plugin('p'), undefined, undefined, { disabled: true })).toBe(true);
     expect(app.plugins.getPlugin('p')?.state).toBe('disabled');
     await app.stop();
   });
 
-  it('App.plugin 透传 register 的结果', async () => {
+  it('App.plugin 透传 register 的结果（规则 15）', async () => {
     const app = silentApp();
     expect(await app.plugin(plugin('p'))).toBe(true);
     expect(app.plugin(plugin('p'))).toBe(false);
     await app.stop();
   });
 
-  it('手写缺 name / 空串 / 危险键 / 带实例后缀 / 宿主根的 id：false + error 一次 + 不登记', async () => {
+  it('手写缺 name / 空串 / 危险键 / 带实例后缀 / 宿主根的 id：false + error 一次 + 不登记（规则 15）', async () => {
     const hub = new LogHub();
     const lines: string[] = [];
     hub.onEntry(e => lines.push(`${e.level}:${e.message}`));
@@ -73,14 +73,14 @@ describe('register 的返回值', () => {
     await app.stop();
   });
 
-  it('App.plugin 对手写缺 name 同样返回 false、不登记', async () => {
+  it('App.plugin 对手写缺 name 同样返回 false、不登记（规则 15）', async () => {
     const app = silentApp();
     expect(app.plugin({ apply() {} } as unknown as PluginDefinition)).toBe(false);
     expect(app.plugins.getStatus()).toEqual([]);
     await app.stop();
   });
 
-  it('非法 instanceId：false + error；合法多实例仍 true', async () => {
+  it('非法 instanceId：false + error；合法多实例仍 true（规则 15）', async () => {
     const hub = new LogHub();
     const lines: string[] = [];
     hub.onEntry(e => lines.push(`${e.level}:${e.message}`));
@@ -101,7 +101,7 @@ describe('register 的返回值', () => {
     await app.stop();
   });
 
-  it('手写 uses 非描述符：false + error，不登记', async () => {
+  it('手写 uses 非描述符：false + error，不登记（规则 15；接口约定「描述符」）', async () => {
     const hub = new LogHub();
     const lines: string[] = [];
     hub.onEntry(e => lines.push(`${e.level}:${e.message}`));
@@ -146,7 +146,7 @@ describe('register 被拒时的日志级别', () => {
   });
 });
 
-describe('unload 的返回值', () => {
+describe('unload 的返回值（规则 15、17）', () => {
   it('不在注册表为 false；卸载完成为 true；join 在途卸载也是 true', async () => {
     const app = silentApp();
     expect(app.plugins.unload('nobody')).toBe(false);
@@ -180,7 +180,7 @@ describe('unload 的返回值', () => {
 });
 
 describe('enable / disable / reload 的 false 分支与停用着的登记', () => {
-  it('主体不在注册表：三个动作都是 false，且各记一条 debug 而非静默', async () => {
+  it('主体不在注册表：三个动作都是 false，且各记一条 debug 而非静默（规则 15）', async () => {
     const hub = new LogHub();
     const lines: string[] = [];
     hub.onEntry(e => lines.push(`${e.level}:${e.message}`));
@@ -193,7 +193,7 @@ describe('enable / disable / reload 的 false 分支与停用着的登记', () =
     await app.stop();
   });
 
-  it('停机进行中：disabled 态的 reload 同样为 false，不换配置', async () => {
+  it('停机进行中：disabled 态的 reload 同样为 false，不换配置（规则 16、17）', async () => {
     const app = silentApp();
     await app.plugins.register(plugin('p'), { v: 1 }, undefined, { disabled: true });
     const stopping = app.stop();
@@ -203,7 +203,7 @@ describe('enable / disable / reload 的 false 分支与停用着的登记', () =
     expect(app.plugins.getPlugin('p')).toMatchObject({ state: 'disabled', config: { v: 1 } });
   });
 
-  it('disable 清掉上一次激活失败的 error', async () => {
+  it('disable 清掉上一次激活失败的 error（规则 17）', async () => {
     const app = silentApp();
     await app.plugins.register(
       definePlugin({
@@ -222,7 +222,7 @@ describe('enable / disable / reload 的 false 分支与停用着的登记', () =
     await app.stop();
   });
 
-  it('卸载在途（正在关）：enable / disable 为 false（被卸载的登记对管理路径单向）', async () => {
+  it('卸载在途（正在关）：enable / disable 为 false（被卸载的登记对管理路径单向）（规则 15、17）', async () => {
     const app = silentApp();
     const gate = deferred();
     const cleaning = deferred();

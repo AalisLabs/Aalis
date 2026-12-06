@@ -56,7 +56,7 @@ function makeApp() {
 }
 
 describe('follow cleanup 走撤回段', () => {
-  it('cleanup 先于 onDispose 执行，与登记先后无关', async () => {
+  it('cleanup 先于 onDispose 执行，与登记先后无关（规则 12）', async () => {
     const { app, host } = makeApp();
     host.provide.use(svcDesc, {});
     const order: string[] = [];
@@ -82,7 +82,7 @@ describe('follow cleanup 走撤回段', () => {
     expect(order).toEqual(['close', 'flush:late', 'flush:early']);
   });
 
-  it('用户 onDispose 执行时，经 follow 交出的枢纽登记与自己 provide 的服务同为已撤回', async () => {
+  it('用户 onDispose 执行时，经 follow 交出的枢纽登记与自己 provide 的服务同为已撤回（规则 12）', async () => {
     const { app, host } = makeApp();
     const hub = makeHub();
     host.provide.use(hubDesc, hub);
@@ -111,7 +111,7 @@ describe('follow cleanup 走撤回段', () => {
     ]);
   });
 
-  it('撤回段回调里登记的 onDispose 赶得上清理链，按逆序最先执行', async () => {
+  it('撤回段回调里登记的 onDispose 赶得上清理链，按逆序最先执行（规则 2、12）', async () => {
     const { app, host } = makeApp();
     host.provide.use(svcDesc, {});
     const order: string[] = [];
@@ -137,7 +137,7 @@ describe('follow cleanup 走撤回段', () => {
     expect(order).toEqual(['withdraw', 'late', 'cleanup:early']);
   });
 
-  it('提供者先关：挂在它上面的跟随在它清理之前就地收掉，跟随方已被定下要关、还没开始关也一样', async () => {
+  it('提供者先关：挂在它上面的跟随在它清理之前就地收掉，跟随方已被定下要关、还没开始关也一样（规则 12）', async () => {
     const { app } = makeApp();
     let providerCleaned = false;
     await app.plugin(
@@ -164,7 +164,7 @@ describe('follow cleanup 走撤回段', () => {
     expect(cleanedAtCleanup).toBe(false);
   });
 
-  it('被定下要关、还没开始关时提供者换了登记：这次激活不再挂新实例，旧的那条等到自己的撤回段才清理', async () => {
+  it('被定下要关、还没开始关时提供者换了登记：这次激活不再挂新实例，旧的那条等到自己的撤回段才清理（规则 12；接口约定「follow 交出的句柄」）', async () => {
     const { app, host } = makeApp();
     const offDep = host.provide.use(depDesc, { id: 'old' });
     const held = defineService('__t:ws-held');

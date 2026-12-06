@@ -683,7 +683,7 @@ async function sweep(
   return found;
 }
 
-describe('内核与参照模型跑同一批场景', () => {
+describe('内核与参照模型跑同一批场景（规则 2、3、5、6、7、8、12、13、15、16、17、18）', () => {
   it.skipIf(ONE)(
     '小规模穷举：状态是模型允许的一种样子，事件的先后符合规则',
     async () => {

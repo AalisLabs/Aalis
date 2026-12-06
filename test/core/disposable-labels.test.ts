@@ -64,7 +64,7 @@ describe('清理链点名', () => {
     await closeActivations(fixture.host, fixture.activation);
   });
 
-  it('onDispose 同一函数登记两次：撤销精确到本次登记，余下条目的逆序不翻转', async () => {
+  it('onDispose 同一函数登记两次：撤销精确到本次登记，余下条目的逆序不翻转（规则 12）', async () => {
     const fixture = makeFixture('dup');
     const baseline = fixture.activation.resources.disposables.labels();
     const log: string[] = [];

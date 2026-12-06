@@ -6,7 +6,7 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 
-describe('follow 串行交接在旧清理同步改了选中的那一家时仍成立', () => {
+describe('follow 串行交接在旧清理同步改了选中的那一家时仍成立（规则 11）', () => {
   it('旧清理的 Promise 落定前不挂新实例；落定后挂的是清理里改选的那一家', async () => {
     const app = new App({ logLevel: 'error' });
     apps.push(app);

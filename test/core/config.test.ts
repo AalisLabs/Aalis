@@ -25,7 +25,7 @@ describe('登记入参：原样生效、拷贝、危险键不进实例配置', (
       },
     });
 
-  it('传入的配置原样生效：core 不补默认值，也不读配置文档', async () => {
+  it('传入的配置原样生效：core 不补默认值，也不读配置文档（接口约定「基础服务」）', async () => {
     const seen: { config?: Record<string, unknown> } = {};
     const app = makeApp();
     await app.plugin(nestedPlugin(seen), { server: { port: 9000 } });
@@ -33,7 +33,7 @@ describe('登记入参：原样生效、拷贝、危险键不进实例配置', (
     expect(seen.config).toEqual({ server: { port: 9000 } });
   });
 
-  it('插件就地改嵌套对象、数组与数组里的纯对象，都改不到调用方传入的对象', async () => {
+  it('插件就地改嵌套对象、数组与数组里的纯对象，都改不到调用方传入的对象（接口约定「基础服务」、接口约定「管理面」）', async () => {
     const payload = { server: { host: 'h', port: 9000 }, hosts: ['file'], jobs: [{ name: 'once', enabled: true }] };
     const app = makeApp();
     await app.plugin(
@@ -57,7 +57,7 @@ describe('登记入参：原样生效、拷贝、危险键不进实例配置', (
     });
   });
 
-  it('数组里的数组也拷开：插件就地改内层、调用方事后改内层，都碰不到对方', async () => {
+  it('数组里的数组也拷开：插件就地改内层、调用方事后改内层，都碰不到对方（接口约定「基础服务」、接口约定「管理面」）', async () => {
     const payload = { matrix: [[1, 2]] };
     const seen: { config?: Record<string, unknown> } = {};
     const app = makeApp();
@@ -112,7 +112,7 @@ describe('登记入参：原样生效、拷贝、危险键不进实例配置', (
     expect(() => definePlugin({ name: '__proto__', apply() {} })).toThrow(/危险键/);
   });
 
-  it('手写定义对象直接 register(__proto__) 返回 false，不入注册表', async () => {
+  it('手写定义对象直接 register(__proto__) 返回 false，不入注册表（规则 15）', async () => {
     const app = makeApp();
     const handwritten = { name: '__proto__', apply() {} } as PluginDefinition;
     expect(app.plugins.register(handwritten)).toBe(false);
@@ -122,7 +122,7 @@ describe('登记入参：原样生效、拷贝、危险键不进实例配置', (
 });
 
 describe('reload 入参拷贝', () => {
-  it('await reload 之后改 payload，entry.config 不得跟着变', async () => {
+  it('await reload 之后改 payload，entry.config 不得跟着变（接口约定「管理面」）', async () => {
     const app = makeApp();
     await app.plugin(
       definePlugin({
@@ -141,7 +141,7 @@ describe('reload 入参拷贝', () => {
     await app.stop();
   });
 
-  it('reload 入参里未铺开的嵌套也要拷：改旧 current.extra 不得改到新快照', async () => {
+  it('reload 入参里未铺开的嵌套也要拷：改旧 current.extra 不得改到新快照（接口约定「管理面」）', async () => {
     const app = makeApp();
     await app.plugin(
       definePlugin({
@@ -171,7 +171,7 @@ describe('reload 入参拷贝', () => {
     await app.stop();
   });
 
-  it('reload 后经内置 config 就地改嵌套，调用方传入的对象不变', async () => {
+  it('reload 后经内置 config 就地改嵌套，调用方传入的对象不变（接口约定「基础服务」、接口约定「管理面」）', async () => {
     let seen: { nested?: { k: number } } | undefined;
     const app = makeApp();
     await app.plugin(
@@ -194,7 +194,7 @@ describe('reload 入参拷贝', () => {
 });
 
 describe('每次激活一份配置', () => {
-  it('插件就地改 config.use：只影响这一次激活，下次激活与管理面看到的仍是当前配置', async () => {
+  it('插件就地改 config.use：只影响这一次激活，下次激活与管理面看到的仍是当前配置（接口约定「基础服务」、接口约定「管理面」）', async () => {
     const app = makeApp();
     const seen: unknown[] = [];
     await app.plugin(
@@ -215,7 +215,7 @@ describe('每次激活一份配置', () => {
     expect(seen).toEqual([{ keywords: ['x', 'y'] }, { keywords: ['x', 'y'] }]);
   });
 
-  it('管理面改 getPlugin().config：进不了注册表，下次激活照旧', async () => {
+  it('管理面改 getPlugin().config：进不了注册表，下次激活照旧（接口约定「管理面」）', async () => {
     const app = makeApp();
     const seen: unknown[] = [];
     await app.plugin(
@@ -243,7 +243,7 @@ describe('每次激活一份配置', () => {
     expect((got[0] as Tagged).tag).toBe('t');
   });
 
-  it('按引用透传的叶子在激活时读不了（登记后被撤销的 Proxy）：这次激活转 error 并记下原因，管理动作照常回布尔', async () => {
+  it('按引用透传的叶子在激活时读不了（登记后被撤销的 Proxy）：这次激活转 error 并记下原因，管理动作照常回布尔（规则 7、15、17）', async () => {
     const app = makeApp();
     class Handle {}
     const { proxy, revoke } = Proxy.revocable(new Handle(), {});

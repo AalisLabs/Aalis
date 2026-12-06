@@ -32,7 +32,7 @@ async function world() {
 }
 
 describe('没变就不通知', () => {
-  it('同一个偏好再设一次、清一个本来没有的偏好（含从没设过偏好的服务）：都不通知', async () => {
+  it('同一个偏好再设一次、清一个本来没有的偏好（含从没设过偏好的服务）：都不通知（规则 11；接口约定「偏好」）', async () => {
     const { host, changes } = await world();
     host.services.use.unprefer(store);
     await macrotask();
@@ -50,7 +50,7 @@ describe('没变就不通知', () => {
     expect(host.services.use.get(store)?.id).toBe('a');
   });
 
-  it('provide 的退订重复调用、激活关闭之后再调：都不再通知', async () => {
+  it('provide 的退订重复调用、激活关闭之后再调：都不再通知（规则 11；接口约定「退订」）', async () => {
     const { app, changes } = await world();
     let off!: () => void;
     await app.plugin(

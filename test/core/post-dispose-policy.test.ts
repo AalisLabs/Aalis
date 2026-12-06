@@ -42,7 +42,7 @@ function makeWorld() {
 /** 关闭标记设上之后头一条被拒的登记记下的那一行（makeWorld 记成「级别|消息 错误文字」，没有错误时末尾留一个空格） */
 const refusal = (id: string, what: string) => `warn|激活 "${id}" 正在关，不再收新的登记（头一条被拒的是 ${what}） `;
 
-describe('订阅类：关完之后拒收、不留副作用', () => {
+describe('订阅类：关完之后拒收、不留副作用（规则 2）', () => {
   it('归属表登记（registrar）：迟到的 add 不进登记表；warn 点名服务与键', async () => {
     const { make, lines, registry } = makeWorld();
     const observer = make('observer');
@@ -110,7 +110,7 @@ describe('订阅类：关完之后拒收、不留副作用', () => {
   });
 });
 
-describe('未关闭时的正常路径回归：拒收检查对没被定下要关的激活没有影响', () => {
+describe('未关闭时的正常路径回归：拒收检查对没被定下要关的激活没有影响（规则 2、3）', () => {
   it('三个订阅入口 + onDispose 正常注册、正常触发、关闭时正常清理', async () => {
     const { make } = makeWorld();
     const fixture = make('alive');
@@ -138,7 +138,7 @@ describe('未关闭时的正常路径回归：拒收检查对没被定下要关�
   });
 });
 
-describe('关闭途中（激活还没关完）：迟到的 onDispose', () => {
+describe('关闭途中（激活还没关完）：迟到的 onDispose（规则 2、3）', () => {
   it('等初始化期间迟到的 onDispose 进链被等待，不报「就地执行」', async () => {
     const { make, lines } = makeWorld();
     const fixture = make('p');
@@ -166,7 +166,7 @@ describe('关闭途中（激活还没关完）：迟到的 onDispose', () => {
 });
 
 describe('清理类迟到登记一律告警并就地执行', () => {
-  it('onDispose：链已取走后登记的就地执行，并记一条告警点名', async () => {
+  it('onDispose：链已取走后登记的就地执行，并记一条告警点名（规则 2、4）', async () => {
     const { make, lines } = makeWorld();
     const fixture = make('p');
     await closeActivations(fixture.host, fixture.activation);
@@ -182,7 +182,7 @@ describe('清理类迟到登记一律告警并就地执行', () => {
     expect(lines.find(l => l.includes('迟到登记的清理 [late-boom] 执行失败'))).toMatch(/^warn\|/);
   });
 
-  it('被定下要关之后被拒的登记，同一次激活只记一条告警，点名头一条被拒的；别的激活各记各的', async () => {
+  it('被定下要关之后被拒的登记，同一次激活只记一条告警，点名头一条被拒的；别的激活各记各的（规则 2）', async () => {
     const { make, lines, registry } = makeWorld();
     const dead = make('dead');
     const other = make('other');

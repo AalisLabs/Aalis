@@ -114,7 +114,7 @@ const agentPlugin = (w: World) =>
   });
 
 describe('关闭数据链：使用方先关完、下层后开始关', () => {
-  it('写入被阻塞期间下层依赖仍可用；放行后数据落盘，关闭顺序 agent → memory → storage', async () => {
+  it('写入被阻塞期间下层依赖仍可用；放行后数据落盘，关闭顺序 agent → memory → storage（规则 3、12、13、16）', async () => {
     const w = world();
     const gate = deferred();
     w.gate = gate.promise;
@@ -140,7 +140,7 @@ describe('关闭数据链：使用方先关完、下层后开始关', () => {
     expect(w.log).toEqual(['close:agent', 'flushed:memory', 'close:memory', 'close:storage']);
   });
 
-  it('落盘被拒绝：停机照常完成，失败出现在诊断里，不谎称已保存', async () => {
+  it('落盘被拒绝：停机照常完成，失败出现在诊断里，不谎称已保存（规则 4）', async () => {
     const w = world();
     const gate = deferred();
     w.gate = gate.promise;
@@ -161,7 +161,7 @@ describe('关闭数据链：使用方先关完、下层后开始关', () => {
     expect(w.log.at(-1)).toBe('close:storage');
   });
 
-  it('提供者换过人：同名服务的新旧两家提供者都等 required 它的消费者关完', async () => {
+  it('提供者换过人：同名服务的新旧两家提供者都等 required 它的消费者关完（规则 8、10、13）', async () => {
     const w = world();
     const app = makeApp(w);
     await app.plugin(agentPlugin(w));
@@ -190,7 +190,7 @@ describe('关闭数据链：使用方先关完、下层后开始关', () => {
     expect(w.persisted.sort()).toEqual(['memory-new:last-words', 'memory-new:via-new', 'memory-old:via-old']);
   });
 
-  it('required 互相等（选中的那一家换了造成）：a、b 合成一组一起开始关、记一条 warn，各自清理时对方的服务已不在；环外的 seed 等这一组关完，a 清理时 ping 仍由 seed 提供', async () => {
+  it('required 互相等（选中的那一家换了造成）：a、b 合成一组一起开始关、记一条 warn，各自清理时对方的服务已不在；环外的 seed 等这一组关完，a 清理时 ping 仍由 seed 提供（规则 12、13）', async () => {
     const w = world();
     const app = makeApp(w);
     const ping = defineService<{ hit(): void }>('zz-rping');
@@ -235,7 +235,7 @@ describe('关闭数据链：使用方先关完、下层后开始关', () => {
   });
 });
 
-describe('清理时自己经 registrar 登记到下层的条目已撤回', () => {
+describe('清理时自己经 registrar 登记到下层的条目已撤回（规则 1、12）', () => {
   it('上层清理时它 required 的下层还在、调用照常落到下层，但它登记在下层的确认回调已摘掉，收不到确认', async () => {
     const w = world();
     const app = makeApp(w);

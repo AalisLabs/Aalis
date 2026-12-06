@@ -17,7 +17,7 @@ const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 const store = defineService<{ write: () => void }>('__t:tr-store');
 
 describe('激活的并发关闭', () => {
-  it('关闭途中再定下一次：等的是同一次关闭，返回时清理已真正完成', async () => {
+  it('关闭途中再定下一次：等的是同一次关闭，返回时清理已真正完成（规则 3）', async () => {
     const app = createInspectableApp({ logLevel: 'error' });
     const host = activationHost(app);
     const log: string[] = [];
@@ -46,7 +46,7 @@ describe('激活的并发关闭', () => {
     await app.stop();
   });
 
-  it('插件激活已经开始关，再定下根：根等到它的清理落定才关完', async () => {
+  it('插件激活已经开始关，再定下根：根等到它的清理落定才关完（规则 14）', async () => {
     const app = createInspectableApp({ logLevel: 'error' });
     const host = activationHost(app);
     const log: string[] = [];
@@ -91,7 +91,7 @@ describe('激活的并发关闭', () => {
   });
 });
 
-describe('App.stop 撞上进行中的 reload', () => {
+describe('App.stop 撞上进行中的 reload（规则 13）', () => {
   it('reload 进行中时停机，使用方照样先关：它落盘先于提供者的清理', async () => {
     const app = createInspectableApp({ logLevel: 'error' });
     const order: string[] = [];

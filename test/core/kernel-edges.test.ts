@@ -64,7 +64,7 @@ describe('Resources 每段结束前的等待', () => {
   });
 });
 
-describe('归属表登记的旧退订句柄', () => {
+describe('归属表登记的旧退订句柄（规则 3）', () => {
   it('插件在 onDispose 里自行退订归属表登记：拆卸时条目已同步撤回，旧句柄无害返回、不产生告警', async () => {
     const { app, warnings } = world();
     const registry = new HubRegistry();
@@ -87,7 +87,7 @@ describe('归属表登记的旧退订句柄', () => {
   });
 });
 
-describe('ServiceContainer 偏好与独占登记', () => {
+describe('ServiceContainer 偏好与独占登记（规则 9、11；接口约定「偏好」、接口约定「发布的选项」）', () => {
   it('独占服务的偏好照常记下、发通知：独占期间指向别家不生效，独占者撤走、那一家登记后生效', async () => {
     const { app } = world();
     const Solo = defineService<{ v: number }>('__t:kernel-edges:solo');
@@ -174,7 +174,7 @@ describe('parseInstanceId', () => {
   });
 });
 
-describe('registrar 换提供者重挂', () => {
+describe('registrar 换提供者重挂（规则 11）', () => {
   interface Item {
     key: string;
   }

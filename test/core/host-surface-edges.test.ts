@@ -21,7 +21,7 @@ function track(app: App): App {
   return app;
 }
 
-describe('选择层的 list()', () => {
+describe('选择层的 list()（规则 9、10）', () => {
   it('required 与 optional 的选择层都按挑选次序列出全部提供者的登记视图', async () => {
     const svc = defineService<{ id: string }>('__t:surface-all');
     const app = track(new App({ logLevel: 'error' }));

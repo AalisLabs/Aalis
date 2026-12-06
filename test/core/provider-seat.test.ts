@@ -28,7 +28,7 @@ async function world(...definitions: Array<ReturnType<typeof provider>>) {
 }
 
 describe('同优先级的提供者按登记方的位次排', () => {
-  it('默认那家重启之后默认仍是它', async () => {
+  it('默认那家重启之后默认仍是它（规则 9、10）', async () => {
     const { app, host, order } = await world(provider('a'), provider('b'));
     expect(order()).toEqual(['a', 'b']);
     await app.plugins.reload('a');
@@ -37,7 +37,7 @@ describe('同优先级的提供者按登记方的位次排', () => {
     await app.stop();
   });
 
-  it('不看加进应用的先后：后登记的插件 id 在前，默认就是它', async () => {
+  it('不看加进应用的先后：后登记的插件 id 在前，默认就是它（规则 9、10）', async () => {
     const { app, host, order } = await world(provider('b'));
     expect(host.svc.use.tag).toBe('b');
     await app.plugin(provider('a'));
@@ -46,20 +46,20 @@ describe('同优先级的提供者按登记方的位次排', () => {
     await app.stop();
   });
 
-  it('宿主的根登记的排在所有插件之前，哪怕登记得更晚', async () => {
+  it('宿主的根登记的排在所有插件之前，哪怕登记得更晚（规则 9）', async () => {
     const { app, host, order } = await world(provider('a'));
     host.provide.use(svc, { tag: 'host' }, { entryId: 'host' });
     expect(order()).toEqual(['host', 'a']);
     await app.stop();
   });
 
-  it('同一个插件登记的几条按登记先后，不按条目 id', async () => {
+  it('同一个插件登记的几条按登记先后，不按条目 id（规则 9）', async () => {
     const { app, order } = await world(provider('m', ['z', 'y']), provider('k'));
     expect(order()).toEqual(['k', 'z', 'y']);
     await app.stop();
   });
 
-  it('后缀实例按完整的实例 id 排在主实例之后', async () => {
+  it('后缀实例按完整的实例 id 排在主实例之后（规则 9）', async () => {
     const { app, order } = await world();
     await app.plugin(provider('p', ['one']), {}, 'p:2');
     await app.plugin(provider('p', ['main']));
@@ -67,7 +67,7 @@ describe('同优先级的提供者按登记方的位次排', () => {
     await app.stop();
   });
 
-  it('位次由 core 按登记方给，登记时在选项里另塞一个不起作用', async () => {
+  it('位次由 core 按登记方给，登记时在选项里另塞一个不起作用（规则 9）', async () => {
     const { app, order } = await world(provider('a'));
     await app.plugin(
       definePlugin({
@@ -80,7 +80,7 @@ describe('同优先级的提供者按登记方的位次排', () => {
     await app.stop();
   });
 
-  it('优先级仍先于位次', async () => {
+  it('优先级仍先于位次（规则 9）', async () => {
     const { app, order } = await world(provider('a'), provider('b', ['b'], 10));
     expect(order()).toEqual(['b', 'a']);
     await app.stop();

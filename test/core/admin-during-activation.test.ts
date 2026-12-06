@@ -77,7 +77,7 @@ function makeGatedPlugin(
 }
 
 describe('unload 撞上 activating 窗口', () => {
-  it('还在初始化的激活被完整关掉：无服务残留、无残留的登记', async () => {
+  it('还在初始化的激活被完整关掉：无服务残留、无残留的登记（规则 1、3、15）', async () => {
     const { app, host, trace } = makeWorld();
     const { definition, entered, release } = makeGatedPlugin(trace);
     const registering = app.plugin(definition);
@@ -95,7 +95,7 @@ describe('unload 撞上 activating 窗口', () => {
     expect(host.hub.use.list()).toEqual([]);
   });
 
-  it('apply 在窗口内抛错也不残留：已被拿下的不写 error', async () => {
+  it('apply 在窗口内抛错也不残留：已被拿下的不写 error（规则 3、7、15）', async () => {
     const { app, host, trace } = makeWorld();
     const { definition, entered, release } = makeGatedPlugin(trace, { failAfterGate: true });
     const registering = app.plugin(definition);
@@ -111,7 +111,7 @@ describe('unload 撞上 activating 窗口', () => {
   });
 });
 
-describe('disable 撞上 activating 窗口', () => {
+describe('disable 撞上 activating 窗口（规则 3、6、15、17）', () => {
   it('去向锁定 disabled，不被激活落定时覆写回 active；服务已撤', async () => {
     const { app, host, trace } = makeWorld();
     const { definition, entered, release } = makeGatedPlugin(trace);
@@ -133,7 +133,7 @@ describe('disable 撞上 activating 窗口', () => {
   });
 });
 
-describe('disable 终态窗口内 provider 重载不得复活消费者', () => {
+describe('disable 终态窗口内 provider 重载不得复活消费者（规则 6、15、17）', () => {
   it('disable 还没完成时 provider 被 reload：消费者终态锁 disabled，不被评估复活', async () => {
     const { app, host, trace } = makeWorld();
     const provider = definePlugin({
@@ -179,7 +179,7 @@ describe('disable 终态窗口内 provider 重载不得复活消费者', () => {
   });
 });
 
-describe('provider 重载时 activating 的 required 下游一并收敛', () => {
+describe('provider 重载时 activating 的 required 下游一并收敛（规则 6、8、15）', () => {
   it('provider 重载时还在初始化的下游同样被拆并以新 provider 重激活', async () => {
     const { app, host, trace } = makeWorld();
     const provider = definePlugin({
@@ -225,7 +225,7 @@ describe('provider 重载时 activating 的 required 下游一并收敛', () => 
   });
 });
 
-describe('error 终态的不变量：激活记录已清', () => {
+describe('error 终态的不变量：激活记录已清（规则 6、7、15、17）', () => {
   it('apply 抛错进 error 后激活记录为空（enable 复活路径依赖此不变量）', async () => {
     const { app } = makeWorld();
     let attempts = 0;
@@ -250,7 +250,7 @@ describe('error 终态的不变量：激活记录已清', () => {
   });
 });
 
-describe('disable 撞 activating 且 apply 抛错：catch 段不再写状态', () => {
+describe('disable 撞 activating 且 apply 抛错：catch 段不再写状态（规则 7、15、17）', () => {
   it('终态锁 disabled 而非 error（catch 让位被删则此处写入 error）', async () => {
     const { app, host, trace } = makeWorld();
     const { definition, entered, release } = makeGatedPlugin(trace, { failAfterGate: true });
@@ -268,7 +268,7 @@ describe('disable 撞 activating 且 apply 抛错：catch 段不再写状态', (
   });
 });
 
-describe('连带关闭期间 disable：去向不被关完时覆写', () => {
+describe('连带关闭期间 disable：去向不被关完时覆写（规则 6、15、17）', () => {
   it('提供者卸载、连带拆卸消费者途中停用消费者：终态 disabled，提供者回来也不重新激活', async () => {
     const { app, trace } = makeWorld();
     let releaseDispose!: () => void;
@@ -316,7 +316,7 @@ describe('连带关闭期间 disable：去向不被关完时覆写', () => {
   });
 });
 
-describe('unload 拆卸未完成时同 id 重装', () => {
+describe('unload 拆卸未完成时同 id 重装（规则 6、15、17）', () => {
   it('窗口内 register 被注册表查重挡下；拆完重装干净（服务在场，无被扫空的假 active）', async () => {
     const { app, host, trace } = makeWorld();
     let releaseDispose!: () => void;
@@ -361,7 +361,7 @@ describe('unload 拆卸未完成时同 id 重装', () => {
   });
 });
 
-describe('并发双 unload', () => {
+describe('并发双 unload（规则 15）', () => {
   it('卸载与同一个 id 的重新登记交错：卸载不把新登记扫出注册表', async () => {
     const { app } = makeWorld();
     const hold = deferred();
@@ -398,7 +398,7 @@ describe('并发双 unload', () => {
   });
 });
 
-describe('reload 换配置撞上 activating 窗口', () => {
+describe('reload 换配置撞上 activating 窗口（规则 6、15）', () => {
   it('旧实例先排空、新实例再以新配置激活（严格串行，不同期）', async () => {
     const { app, host, trace } = makeWorld();
     const { definition, entered, release } = makeGatedPlugin(trace);
@@ -423,7 +423,7 @@ describe('reload 换配置撞上 activating 窗口', () => {
   });
 });
 
-describe('管理动作把仍在初始化的激活定下要关时，当场断开它的取消信号', () => {
+describe('管理动作把仍在初始化的激活定下要关时，当场断开它的取消信号（规则 2、8、17）', () => {
   it('停用提供者：初始化中的依赖方在定下的同步段里被 abort；已激活的依赖方此刻信号未断，开始关之后才清理', async () => {
     const app = new App({ logLevel: 'error' });
     apps.push(app);

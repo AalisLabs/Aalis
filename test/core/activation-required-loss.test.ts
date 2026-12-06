@@ -43,7 +43,7 @@ afterEach(async () => {
 });
 
 describe('初始化期间 required 依赖消失', () => {
-  it('被拿下的那次激活先撤回登记、等真实资源清理后留 pending；依赖恢复重新 apply', async () => {
+  it('被拿下的那次激活先撤回登记、等真实资源清理后留 pending；依赖恢复重新 apply（规则 7、8、12）', async () => {
     const { app, host } = world();
     const entered = deferred();
     const applyGate = deferred();
@@ -101,7 +101,7 @@ describe('初始化期间 required 依赖消失', () => {
     expect([...live]).toEqual([]);
   });
 
-  it('catch 前已恢复仍回滚后重激活', async () => {
+  it('catch 前已恢复仍回滚后重激活（规则 6、7）', async () => {
     const { app, host } = world();
     let off = host.provide.use(dependency, { value: 1 });
     const trace: string[] = [];
@@ -133,7 +133,7 @@ describe('初始化期间 required 依赖消失', () => {
     expect(trace).toEqual(['apply:1', 'cleanup:1', 'apply:2']);
   });
 
-  it('依赖在异步回滚期间恢复，也必须等旧资源清理完成才重新激活', async () => {
+  it('依赖在异步回滚期间恢复，也必须等旧资源清理完成才重新激活（规则 3、6、7）', async () => {
     const { app, host } = world();
     const cleanupEntered = deferred();
     const cleanupGate = deferred();
@@ -178,7 +178,7 @@ describe('初始化期间 required 依赖消失', () => {
     'prototype-forged',
     'optional',
     'foreign',
-  ] as const)('%s 错误即使撞上 required 缺席也仍为 error，不按 required 依赖不可用处理、不自动重试', async kind => {
+  ] as const)('%s 错误即使撞上 required 缺席也仍为 error，不按 required 依赖不可用处理、不自动重试（规则 7）', async kind => {
     const { app, host } = world();
     let foreign: unknown;
     try {
@@ -218,7 +218,7 @@ describe('初始化期间 required 依赖消失', () => {
     expect(applies).toBe(1);
   });
 
-  it('上一轮真实缺失错误被缓存后再次抛出，不得造成陈旧错误重试循环', async () => {
+  it('上一轮真实缺失错误被缓存后再次抛出，不得造成陈旧错误重试循环（规则 7）', async () => {
     const { app, host } = world();
     const off = host.provide.use(dependency, { value: 1 });
     let stale: unknown;
@@ -246,7 +246,7 @@ describe('初始化期间 required 依赖消失', () => {
     expect(activationOf(app, 'consumer')).toBeUndefined();
   });
 
-  it('初始化里连着 30 次用到已被撤的 required 依赖：每次回到 pending、依赖在就再装，不按次数停下；不再丢时照常激活', async () => {
+  it('初始化里连着 30 次用到已被撤的 required 依赖：每次回到 pending、依赖在就再装，不按次数停下；不再丢时照常激活（规则 7）', async () => {
     const { app, host, errors, debugs } = world();
     let off = host.provide.use(dependency, { value: 1 });
     let attempts = 0;
@@ -274,7 +274,11 @@ describe('初始化期间 required 依赖消失', () => {
     expect(debugs.filter(message => message.includes('等待依赖恢复'))).toHaveLength(30);
   });
 
-  it.each(['disable', 'unload', 'stop'] as const)('%s 拿下它之后，缺失错误不得抢回状态或重激活', async action => {
+  it.each([
+    'disable',
+    'unload',
+    'stop',
+  ] as const)('%s 拿下它之后，缺失错误不得抢回状态或重激活（规则 7、15、16、17）', async action => {
     const { app, host } = world();
     const entered = deferred();
     const gate = deferred();

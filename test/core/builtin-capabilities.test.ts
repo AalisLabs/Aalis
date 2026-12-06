@@ -30,7 +30,7 @@ function makeApp() {
 }
 
 describe('内置能力', () => {
-  it('config 是插件自己的配置视图：登记时交来的那一份', async () => {
+  it('config 是插件自己的配置视图：登记时交来的那一份（接口约定「基础服务」）', async () => {
     const app = makeApp();
     let own: unknown;
     await app.plugin(
@@ -46,7 +46,7 @@ describe('内置能力', () => {
     expect(own).toEqual({ greeting: 'hi' });
   });
 
-  it('services：描述符与名字是同一把键——查询、枚举、偏好都认两种写法', async () => {
+  it('services：描述符与名字是同一把键——查询、枚举、偏好都认两种写法（规则 9；接口约定「动态查询」、接口约定「偏好」）', async () => {
     const kv = defineService<{ tag: string }>('__t:kv');
     const app = makeApp();
     for (const tag of ['a', 'b']) {
@@ -80,7 +80,7 @@ describe('内置能力', () => {
     expect(host.services.use.prefer('__t:none', 'x')).toBeUndefined();
   });
 
-  it('provide 的 entryId：条目取给定的逻辑身份（如托管的前端包名，core 不检查格式），清理仍归登记它的激活', async () => {
+  it('provide 的 entryId：条目取给定的逻辑身份（如托管的前端包名，core 不检查格式），清理仍归登记它的激活（规则 1、3；接口约定「发布的选项」）', async () => {
     const face = defineService<{ dir: string }>('__t:face');
     const app = new App({ logLevel: 'error' });
     apps.push(app);
@@ -101,13 +101,42 @@ describe('内置能力', () => {
     expect(host.services.use.all(face)).toEqual([]);
   });
 
-  it('元数据随定义携带，宿主从插件条目上读得到', async () => {
+  it('元数据随定义携带，宿主从插件条目上读得到（接口约定「管理面」）', async () => {
     const app = makeApp();
     await app.plugin(definePlugin({ name: 'meta', displayName: '带元数据', __tMeta: { tag: 'x' }, apply() {} }));
     expect(app.plugins.getPlugin('meta')?.state).toBe('active');
     const definition = app.plugins.getPlugin('meta')?.definition;
     expect(definition?.displayName).toBe('带元数据');
     expect(definition?.__tMeta).toEqual({ tag: 'x' });
+  });
+
+  it('services 各方共用一份：根与各插件拿到的是同一个对象（接口约定「基础服务」）', async () => {
+    const app = makeApp();
+    const root = app.bind({ services });
+    const seen: unknown[] = [];
+    for (const name of ['left', 'right'])
+      await app.plugin(
+        definePlugin({ name, uses: { services }, apply: ({ services }) => void seen.push(services.use) }),
+      );
+    expect(seen[0]).toBe(root.services.use);
+    expect(seen[1]).toBe(root.services.use);
+  });
+
+  it('资源口的 seat 是这次激活的登记位次：根是空串，插件是它的实例 id（接口约定「资源口」）', async () => {
+    const app = makeApp();
+    const seats: string[] = [];
+    const probe = defineService<object, object>('__t:seat', port => {
+      seats.push(port.seat);
+      return {};
+    });
+    app.bind({ provide }).provide.use(probe, {});
+    void app.bind({ probe }).probe.use;
+    await app.plugin(
+      definePlugin({ name: 'seated', reusable: true, uses: { probe }, apply: ({ probe }) => void probe.use }),
+      {},
+      'seated:two',
+    );
+    expect(seats).toEqual(['', 'seated:two']);
   });
 });
 

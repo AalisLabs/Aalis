@@ -21,7 +21,7 @@ afterEach(async () => {
 const stopWithin = (app: App, ms: number): Promise<'ok' | 'timeout'> =>
   Promise.race([app.stop().then(() => 'ok' as const), sleep(ms).then(() => 'timeout' as const)]);
 
-describe('取消信号的监听器里调 stop()', () => {
+describe('取消信号的监听器里调 stop()（规则 16）', () => {
   it('停用提供者时同批仍在初始化的依赖方被 abort，它的监听器里调 stop()：停机照常结束，各插件都清理一次', async () => {
     const app = new App({ logHub: new LogHub() });
     apps.push(app);

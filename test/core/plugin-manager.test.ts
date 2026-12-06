@@ -57,7 +57,7 @@ const serviceA = defineService<{ ping(): string }>('pm-serviceA');
 const shutdownSvc = defineService<Record<string, never>>('pm-shutdown-svc');
 
 describe('App plugin lifecycle', () => {
-  it('register → activate → unload 走完生命周期', async () => {
+  it('register → activate → unload 走完生命周期（规则 15、17）', async () => {
     const { app, state } = makeApp();
     await app.plugin(makePlugin('p1', state));
     expect(state.applied).toEqual(['p1']);
@@ -67,7 +67,7 @@ describe('App plugin lifecycle', () => {
     expect(state.disposed).toEqual(['p1']);
   });
 
-  it('依赖不满足时变为 pending；提供者激活后自动 active', async () => {
+  it('依赖不满足时变为 pending；提供者激活后自动 active（规则 6、15、17）', async () => {
     const { app, state } = makeApp();
     const dependent = definePlugin({
       name: 'consumer',
@@ -98,7 +98,7 @@ describe('App plugin lifecycle', () => {
     expect(state.applied).toContain('consumer');
   });
 
-  it('禁用 active 插件 → dispose 副作用 + state 转为 disabled', async () => {
+  it('禁用 active 插件 → dispose 副作用 + state 转为 disabled（规则 15、17）', async () => {
     const { app, state } = makeApp();
     await app.plugin(makePlugin('p', state));
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
@@ -111,7 +111,7 @@ describe('App plugin lifecycle', () => {
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
   });
 
-  it('apply 抛错 → state=error，错误信息记录到 entry.error', async () => {
+  it('apply 抛错 → state=error，错误信息记录到 entry.error（规则 7、17）', async () => {
     const { app } = makeApp();
     await app.plugin(
       definePlugin({
@@ -127,7 +127,7 @@ describe('App plugin lifecycle', () => {
     expect(entry?.error).toContain('boom-detail');
   });
 
-  it('reusable 插件支持多实例注册，不同 instanceId 独立 dispose', async () => {
+  it('reusable 插件支持多实例注册，不同 instanceId 独立 dispose（规则 15）', async () => {
     const { app, state } = makeApp();
     const reusable = definePlugin({
       name: 'multi',
@@ -156,7 +156,7 @@ describe('App plugin lifecycle', () => {
     expect(app.plugins.getPlugin('multi')).toBeDefined();
   });
 
-  it('非 reusable 插件不允许多实例', async () => {
+  it('非 reusable 插件不允许多实例（规则 15）', async () => {
     const { app, state } = makeApp();
     const solo = makePlugin('solo', state);
     await app.plugin(solo);
@@ -165,7 +165,7 @@ describe('App plugin lifecycle', () => {
     expect(app.plugins.getPlugin('solo:extra')).toBeUndefined();
   });
 
-  it('reusable 的多实例 id 须为「本插件名:后缀」：别的形状被拒，占不到别的插件的 id', async () => {
+  it('reusable 的多实例 id 须为「本插件名:后缀」：别的形状被拒，占不到别的插件的 id（规则 15）', async () => {
     const { app, state } = makeApp();
     const multi = makePlugin('multi', state, { reusable: true });
     expect(app.plugins.register(multi, {}, 'victim')).toBe(false);
@@ -179,7 +179,7 @@ describe('App plugin lifecycle', () => {
     ]);
   });
 
-  it('optional 依赖不级联 reload：下游每次查询拿到当前提供者', async () => {
+  it('optional 依赖不级联 reload：下游每次查询拿到当前提供者（规则 5、8、10）', async () => {
     const { app } = makeApp();
     const eventsLog: string[] = [];
     let svc!: ServiceSelection<{ ok: boolean; tag?: string }>;
@@ -219,7 +219,7 @@ describe('App plugin lifecycle', () => {
     expect(svc.use.tag).toBe('v2');
   });
 
-  it('停机时消费者先关、提供者后关', async () => {
+  it('停机时消费者先关、提供者后关（规则 13、16）', async () => {
     const { app } = makeApp();
     const order: string[] = [];
     await app.plugin(
@@ -252,7 +252,7 @@ describe('App plugin lifecycle', () => {
     expect(await app.plugins.reload('svc-A'), '停机后拒绝重建').toBe(false);
   });
 
-  it('停机：拆卸引起的服务变更不另拆消费者', async () => {
+  it('停机：拆卸引起的服务变更不另拆消费者（规则 16）', async () => {
     const { app } = makeApp();
     const log: string[] = [];
     await app.plugin(
@@ -289,7 +289,7 @@ describe('App plugin lifecycle', () => {
 });
 
 describe('激活归因与级联', () => {
-  it('旁观插件的 plugins.watch 回调抛错，不把刚激活成功的插件打成 error', async () => {
+  it('旁观插件的 plugins.watch 回调抛错，不把刚激活成功的插件打成 error（规则 4）', async () => {
     const { app, state } = makeApp();
     await app.plugin(
       definePlugin({
@@ -310,7 +310,7 @@ describe('激活归因与级联', () => {
     expect(victim?.error).toBeUndefined();
   });
 
-  it('unload 提供者后，依赖它的下游级联转 pending', async () => {
+  it('unload 提供者后，依赖它的下游级联转 pending（规则 8）', async () => {
     const { app, state } = makeApp();
     await app.plugin(
       definePlugin({
@@ -348,7 +348,7 @@ describe('激活归因与级联', () => {
 
 // 配置热重载编排（watch → diff → reload）属宿主层，测试在 test/runtime/config-sync.test.ts。
 
-describe('停机等根激活的清理', () => {
+describe('停机等根激活的清理（规则 16）', () => {
   const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
   it('stop：根激活的异步清理在 stop() 返回前完成', async () => {
@@ -364,7 +364,7 @@ describe('停机等根激活的清理', () => {
   });
 });
 
-describe('管理动作的 info 日志记在目标写下的那一刻', () => {
+describe('管理动作的 info 日志记在目标写下的那一刻（规则 15、17）', () => {
   it('停用还在关的时候又启用：日志的先后就是目标改动的先后；卸载的那一行不等它关完', async () => {
     const lines: string[] = [];
     const logger: Logger = {
@@ -401,7 +401,7 @@ describe('管理动作的 info 日志记在目标写下的那一刻', () => {
   });
 });
 
-describe('初始化途中被定下要关', () => {
+describe('初始化途中被定下要关（规则 15、17）', () => {
   it('apply 之后照常返回：不记「插件已激活」，去向归定下它的那个动作', async () => {
     const lines: string[] = [];
     const logger: Logger = {

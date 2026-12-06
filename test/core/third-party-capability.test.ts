@@ -135,7 +135,7 @@ const hubProvider = (instance: HubService) =>
 
 const state = (app: App, id: string) => app.plugins.getStatus().find(s => s.instanceId === id)?.state;
 
-describe('目标接口：声明描述符，拿按激活绑定的接口', () => {
+describe('目标接口：声明描述符，拿按激活绑定的接口（规则 1、3；接口约定「基础服务」）', () => {
   it('内置的 provide 与未知第三方 zz-hub 同一种接入；卸载后两者的登记都撤净', async () => {
     const { app } = world();
     const instance = makeHub();
@@ -164,7 +164,7 @@ describe('目标接口：声明描述符，拿按激活绑定的接口', () => {
   });
 });
 
-describe('资源身份：同名不同激活互不清扫', () => {
+describe('资源身份：同名不同激活互不清扫（规则 1）', () => {
   it('两个同 id 的激活各登记一条，拆掉一个不清掉另一个的', async () => {
     const { app, host, create } = world();
     const instance = makeHub();
@@ -198,7 +198,7 @@ describe('资源身份：同名不同激活互不清扫', () => {
   });
 });
 
-describe('关闭：根与插件', () => {
+describe('关闭：根与插件（规则 1、3）', () => {
   it('插件的登记归插件激活；单独卸插件只撤插件的，根绑定的登记不动', async () => {
     const { app, host } = world();
     const instance = makeHub();
@@ -214,7 +214,7 @@ describe('关闭：根与插件', () => {
 });
 
 describe('动态依赖：提供者更换、偏好、required 丢失与恢复', () => {
-  it('注册型：换提供者整体重挂到新实例，旧实例撤净；任一微任务只见 0 条或全部', async () => {
+  it('注册型：换提供者整体重挂到新实例，旧实例撤净；任一微任务只见 0 条或全部（规则 11）', async () => {
     const { app, host } = world();
     const first = makeHub('first');
     const offFirst = host.provide.use(hub, first);
@@ -244,7 +244,7 @@ describe('动态依赖：提供者更换、偏好、required 丢失与恢复', (
     expect(second.list()).toHaveLength(20);
   });
 
-  it('required 丢失 → 消费者转 pending 且登记撤回；恢复 → 自动重新激活并重新登记', async () => {
+  it('required 丢失 → 消费者转 pending 且登记撤回；恢复 → 自动重新激活并重新登记（规则 6、8）', async () => {
     const { app } = world();
     const instance = makeHub();
     await app.plugin(hubProvider(instance));
@@ -270,7 +270,7 @@ describe('动态依赖：提供者更换、偏好、required 丢失与恢复', (
     expect(instance.list()).toEqual(['item']);
   });
 
-  it('optional：提供者缺席时照常激活，登记排队到提供者上线', async () => {
+  it('optional：提供者缺席时照常激活，登记排队到提供者上线（规则 5、6、11）', async () => {
     const { app, host } = world();
     await app.plugin(
       definePlugin({
@@ -287,7 +287,7 @@ describe('动态依赖：提供者更换、偏好、required 丢失与恢复', (
 });
 
 describe('失败回滚', () => {
-  it('部分装配失败：先装配的绑定已挂上的跟随全部回滚，插件进 error，apply 不执行', async () => {
+  it('部分装配失败：先装配的绑定已挂上的跟随全部回滚，插件进 error，apply 不执行（规则 3、7）', async () => {
     const { app, host } = world();
     const instance = makeHub();
     host.provide.use(hub, instance);
@@ -324,7 +324,7 @@ describe('失败回滚', () => {
     expect(instance.list()).toEqual([]);
   });
 
-  it('重挂中途某条 register 抛错：其余照挂、该条留待重试，批次的撤回没有丢', async () => {
+  it('重挂中途某条 register 抛错：其余照挂、该条留待重试，批次的撤回没有丢（规则 4、8、11）', async () => {
     const { app, host, warnings } = world();
     const first = makeHub('first');
     host.provide.use(hub, first);
@@ -371,7 +371,7 @@ describe('失败回滚', () => {
 });
 
 describe('关闭契约', () => {
-  it('批量撤回：同步抛错、异步拒绝各自隔离，慢撤回被卸载等到；无未处理拒绝', async () => {
+  it('批量撤回：同步抛错、异步拒绝各自隔离，慢撤回被卸载等到；无未处理拒绝（规则 3、4）', async () => {
     const { app, warnings } = world();
     const instance = makeHub();
     await app.plugin(hubProvider(instance));
@@ -403,7 +403,7 @@ describe('关闭契约', () => {
     expect(warnings.some(w => w.includes('拒绝'))).toBe(true);
   });
 
-  it('手动退订与同键替换启动的异步撤回，由随后的关闭等到', async () => {
+  it('手动退订与同键替换启动的异步撤回，由随后的关闭等到（规则 1、3）', async () => {
     const { app, host, create } = world();
     const instance = makeHub();
     host.provide.use(hub, instance);
@@ -419,7 +419,7 @@ describe('关闭契约', () => {
     expect(instance.list()).toEqual([]);
   });
 
-  it('关闭中迟到的登记（apply 跨 await）：被拒，同一次激活只记一条 warn、点出头一条，不进枢纽；迟到的 onDispose 仍被执行', async () => {
+  it('关闭中迟到的登记（apply 跨 await）：被拒，同一次激活只记一条 warn、点出头一条，不进枢纽；迟到的 onDispose 仍被执行（规则 2）', async () => {
     const { app, warnings } = world();
     const instance = makeHub();
     await app.plugin(hubProvider(instance));
@@ -455,7 +455,7 @@ describe('关闭契约', () => {
     expect(lateCleanup, '迟到的资源清理不泄漏').toBe(true);
   });
 
-  it('旧退订对已被替换的登记无动作', async () => {
+  it('旧退订对已被替换的登记无动作（规则 1）', async () => {
     const { app, host, create } = world();
     const instance = makeHub();
     host.provide.use(hub, instance);
@@ -470,7 +470,7 @@ describe('关闭契约', () => {
   });
 });
 
-describe('宿主：最小内存宿主', () => {
+describe('宿主：最小内存宿主（规则 3、16）', () => {
   it('启动、注册第三方能力、跑插件、停止；根绑定的登记随 stop 撤回', async () => {
     const { app, host } = world();
     const instance = makeHub();

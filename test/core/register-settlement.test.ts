@@ -31,7 +31,7 @@ function gatedModule(
   };
 }
 
-describe('register 的 resolve 语义', () => {
+describe('register 的 resolve 语义（规则 6、15）', () => {
   it('别的插件还在初始化时 register：返回时自己已激活，不等那一个', async () => {
     const trace: string[] = [];
     const app = new App({ logLevel: 'error' });

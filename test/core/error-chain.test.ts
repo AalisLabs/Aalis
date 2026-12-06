@@ -270,7 +270,7 @@ describe('PluginEntry.error 的因果链摘要', () => {
     expect(summarizeError(badErrors), '读取 errors 抛错时不列').toBe('agg');
   });
 
-  it('非 Error 抛出值按附加参数规则渲染：转不成原始值的对象照常记下失败、不抛错', async () => {
+  it('非 Error 抛出值按附加参数规则渲染：转不成原始值的对象照常记下失败、不抛错（规则 7）', async () => {
     expect((await failWith(Object.create(null))).error).toBe('{}');
     expect((await failWith({ code: 'E1' })).error).toBe('{"code":"E1"}');
   });
@@ -312,7 +312,7 @@ describe('PluginEntry.error 的因果链摘要', () => {
     expect(summarizeError(hostile)).toBe('[无法渲染的参数]');
   });
 
-  it('注册校验时抛出转不成原始值的对象：日志照样写出原因，register 返回 false', async () => {
+  it('注册校验时抛出转不成原始值的对象：日志照样写出原因，register 返回 false（规则 15）', async () => {
     const hub = new LogHub();
     const errors: string[] = [];
     hub.onEntry(e => {
@@ -333,7 +333,7 @@ describe('PluginEntry.error 的因果链摘要', () => {
   });
 });
 
-describe('core 错误类带名称', () => {
+describe('core 错误类带名称（规则 10）', () => {
   it('ServiceUnavailableError 的 name 与 stack 首行都是类名', async () => {
     const app = new App({ logHub: new LogHub() });
     const missing = defineService<{ ping(): void }>('error-chain-missing');

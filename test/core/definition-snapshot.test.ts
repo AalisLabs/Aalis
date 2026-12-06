@@ -26,7 +26,7 @@ function makeApp(): App {
 }
 
 describe('定义登记时取定', () => {
-  it('每个字段只读一次：登记、激活、查状态之后 getter 各只执行过一次', async () => {
+  it('每个字段只读一次：登记、激活、查状态之后 getter 各只执行过一次（接口约定「管理面」）', async () => {
     const app = makeApp();
     const reads: Record<string, number> = {};
     const counted = <T>(key: string, value: T) => ({
@@ -51,7 +51,7 @@ describe('定义登记时取定', () => {
     expect(reads).toEqual({ name: 1, displayName: 1, reusable: 1, uses: 1, apply: 1 });
   });
 
-  it('定义校验不过（uses 里有不是描述符的项）：各字段同样只读一次', async () => {
+  it('定义校验不过（uses 里有不是描述符的项）：各字段同样只读一次（规则 15；接口约定「描述符」、接口约定「管理面」）', async () => {
     const app = makeApp();
     let reads = 0;
     const definition = Object.defineProperty({ apply() {}, uses: { bad: 1 } }, 'name', {
@@ -65,7 +65,7 @@ describe('定义登记时取定', () => {
     expect(reads).toBe(1);
   });
 
-  it('登记后就地往 uses 里加一项、把其中一项换成指向别的服务的包装：激活仍按登记时那份', async () => {
+  it('登记后就地往 uses 里加一项、把其中一项换成指向别的服务的包装：激活仍按登记时那份（接口约定「管理面」）', async () => {
     const app = makeApp();
     const a = defineService<{ who(): string }>('snapshot-a');
     const b = defineService<{ who(): string }>('snapshot-b');
@@ -87,7 +87,7 @@ describe('定义登记时取定', () => {
     expect(seen).toEqual([['dep'], 'a']);
   });
 
-  it('登记后把定义的 uses 换掉：提供者下线时日志仍点名登记时依赖的那个服务', async () => {
+  it('登记后把定义的 uses 换掉：提供者下线时日志仍点名登记时依赖的那个服务（接口约定「管理面」）', async () => {
     const infos: string[] = [];
     const logger: Logger = {
       debug() {},
@@ -121,7 +121,7 @@ describe('定义登记时取定', () => {
     expect(seen).toBe(definition);
   });
 
-  it('reusable 的 getter 抛错：登记返回 false、不抛，不进注册表', async () => {
+  it('reusable 的 getter 抛错：登记返回 false、不抛，不进注册表（规则 15）', async () => {
     const app = makeApp();
     const weird = {
       name: 'weird',
@@ -135,7 +135,7 @@ describe('定义登记时取定', () => {
   });
 
   // 手写的定义对象（不经 definePlugin，那里另读一次）：登记时只读一次
-  it('uses 的项是 getter：登记只读一次，激活条件与查状态交出的依赖用的是绑定那一次读到的值', async () => {
+  it('uses 的项是 getter：登记只读一次，激活条件与查状态交出的依赖用的是绑定那一次读到的值（接口约定「管理面」）', async () => {
     const app = makeApp();
     const a = defineService<object>('t:snapshot-a');
     const b = defineService<object>('t:snapshot-b');
@@ -163,7 +163,7 @@ describe('定义登记时取定', () => {
     expect(app.plugins.getStatus().map(s => `${s.instanceId}:${s.state}`)).toEqual(['truthy:active']);
   });
 
-  it('多实例登记也只读一次 reusable：第二次读才抛的 getter 不影响登记', async () => {
+  it('多实例登记也只读一次 reusable：第二次读才抛的 getter 不影响登记（接口约定「管理面」）', async () => {
     const app = makeApp();
     let reads = 0;
     const definition = {
@@ -178,7 +178,7 @@ describe('定义登记时取定', () => {
     expect(app.plugins.getPlugin('multi:1')?.state).toBe('active');
   });
 
-  it('改查状态交出的 uses 碰不到注册表：再查照旧，重启照常激活', async () => {
+  it('改查状态交出的 uses 碰不到注册表：再查照旧，重启照常激活（接口约定「管理面」）', async () => {
     const app = makeApp();
     const svc = defineService<{ v: number }>('snapshot-provided');
     await app.plugin(
@@ -196,7 +196,7 @@ describe('定义登记时取定', () => {
     expect(app.plugins.getPlugin('stat')?.state).toBe('active');
   });
 
-  it('配置的 getter 在拷贝时重入登记同一 id：只登记、只启动一份', async () => {
+  it('配置的 getter 在拷贝时重入登记同一 id：只登记、只启动一份（规则 6、15）', async () => {
     const app = makeApp();
     const svc = defineService<{ gen: number }>('snapshot-dup');
     let gen = 0;
@@ -220,7 +220,7 @@ describe('定义登记时取定', () => {
     expect(app.plugins.getPlugin('dup')?.config).toEqual({ mode: 'inner' });
   });
 
-  it('登记选项的 getter 在读取时重入登记同一 id：只登记、只启动一份', async () => {
+  it('登记选项的 getter 在读取时重入登记同一 id：只登记、只启动一份（规则 6、15）', async () => {
     const app = makeApp();
     const svc = defineService<{ gen: number }>('snapshot-dup-options');
     let gen = 0;
@@ -244,7 +244,7 @@ describe('定义登记时取定', () => {
     expect(app.plugins.getPlugin('dup-options')?.config).toEqual({ mode: 'inner' });
   });
 
-  it('登记选项的 getter 抛错：登记返回 false、不抛，不进注册表', async () => {
+  it('登记选项的 getter 抛错：登记返回 false、不抛，不进注册表（规则 15）', async () => {
     const app = makeApp();
     const options = {
       get disabled(): never {
@@ -255,7 +255,7 @@ describe('定义登记时取定', () => {
     expect(app.plugins.getStatus()).toEqual([]);
   });
 
-  it('宿主日志器的 child 在派生子日志器时重入登记同一 id：只登记、只启动一份', async () => {
+  it('宿主日志器的 child 在派生子日志器时重入登记同一 id：只登记、只启动一份（规则 6、15）', async () => {
     const svc = defineService<{ gen: number }>('snapshot-dup-child');
     let gen = 0;
     const definition = definePlugin({
@@ -290,7 +290,7 @@ describe('定义登记时取定', () => {
     expect(app.plugins.getPlugin('dup-child')?.config).toEqual({ mode: 'inner' });
   });
 
-  it('宿主日志器的 child 在派生子日志器时停机：这次登记被挡下，不入注册表', async () => {
+  it('宿主日志器的 child 在派生子日志器时停机：这次登记被挡下，不入注册表（规则 15、16）', async () => {
     let stopping: Promise<void> | undefined;
     const noop = (): void => {};
     const logger: Logger = {

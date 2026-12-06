@@ -58,7 +58,7 @@ function slowToStop(name: string, gate: Promise<void>, events: string[]) {
 }
 
 describe('拆卸一直等到交给内核的工作落定', () => {
-  it('清理不返回：停用一直等，落定后才返回，期间不告警', async () => {
+  it('清理不返回：停用一直等，落定后才返回，期间不告警（规则 3、15）', async () => {
     const { app, warnings } = world();
     const gate = deferred();
     await app.plugin(slowToStop('slow', gate.promise, []));
@@ -70,7 +70,7 @@ describe('拆卸一直等到交给内核的工作落定', () => {
     await app.stop();
   });
 
-  it('清理不返回：停机一直等，落定后才返回', async () => {
+  it('清理不返回：停机一直等，落定后才返回（规则 3、16）', async () => {
     const { app, warnings } = world();
     const gate = deferred();
     const events: string[] = [];
@@ -83,7 +83,7 @@ describe('拆卸一直等到交给内核的工作落定', () => {
     expect(events).toEqual(['apply#1', 'dispose#1:start', 'dispose#1:end']);
   });
 
-  it('开始关时先撤回这次激活登记的服务，再跑清理：清理没落定时服务已经不在，停用还没返回', async () => {
+  it('开始关时先撤回这次激活登记的服务，再跑清理：清理没落定时服务已经不在，停用还没返回（规则 3、12、15）', async () => {
     const { app } = world();
     const gate = deferred();
     const offered = defineService<{ ok: true }>('teardown-waits-offered');
@@ -112,7 +112,7 @@ describe('拆卸一直等到交给内核的工作落定', () => {
     await app.stop();
   });
 
-  it('段结束前等待期间才交来的清理一并等：前一项落定时又登记的清理，停用等它落定才返回', async () => {
+  it('段结束前等待期间才交来的清理一并等：前一项落定时又登记的清理，停用等它落定才返回（规则 2、3、15）', async () => {
     const { app } = world();
     const first = deferred();
     const second = deferred();
@@ -142,7 +142,7 @@ describe('拆卸一直等到交给内核的工作落定', () => {
 });
 
 describe('同一个 id 的新实例在旧实例的拆卸返回之后才启动', () => {
-  it('重启：新实例的 apply 排在旧实例的清理落定之后', async () => {
+  it('重启：新实例的 apply 排在旧实例的清理落定之后（规则 6、15）', async () => {
     const { app } = world();
     const gate = deferred();
     const events: string[] = [];
@@ -156,7 +156,7 @@ describe('同一个 id 的新实例在旧实例的拆卸返回之后才启动', 
     await app.stop();
   });
 
-  it('停用途中又启用：新实例的 apply 排在旧实例的清理落定之后', async () => {
+  it('停用途中又启用：新实例的 apply 排在旧实例的清理落定之后（规则 6、15、17）', async () => {
     const { app } = world();
     const gate = deferred();
     const events: string[] = [];
@@ -175,7 +175,7 @@ describe('同一个 id 的新实例在旧实例的拆卸返回之后才启动', 
     await app.stop();
   });
 
-  it('卸载：旧实例的拆卸返回之前同 id 登记不上，之后登记得上，新实例随即激活', async () => {
+  it('卸载：旧实例的拆卸返回之前同 id 登记不上，之后登记得上，新实例随即激活（规则 6、15）', async () => {
     const { app } = world();
     const gate = deferred();
     const events: string[] = [];

@@ -61,7 +61,10 @@ const registry = defineService<ReturnType<typeof hub>, { add(item: Item): () => 
 );
 
 describe('registrar ownership survives callbacks that reenter the same key', () => {
-  it.each([true, false])('latest registration wins with provider already present = %s', async present => {
+  it.each([
+    true,
+    false,
+  ])('latest registration wins with provider already present = %s（规则 1、3、11）', async present => {
     const { app, publish } = world();
     const first = hub();
     const second = hub();
@@ -89,7 +92,7 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     expect(second.values()).toEqual([]);
   });
 
-  it('a failed outer registration does not delete a successful reentrant replacement', async () => {
+  it('a failed outer registration does not delete a successful reentrant replacement（规则 1、3）', async () => {
     const { app, publish } = world();
     const provider = hub();
     publish.use(registry, provider);
@@ -109,7 +112,7 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     expect(provider.values()).toEqual([]);
   });
 
-  it('replacement from the old cleanup wins; its in-flight cleanup is awaited', async () => {
+  it('replacement from the old cleanup wins; its in-flight cleanup is awaited（规则 1、3）', async () => {
     const { app, publish } = world();
     const provider = hub();
     publish.use(registry, provider);
@@ -141,7 +144,7 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     expect(provider.values()).toEqual([]);
   });
 
-  it('a stale registration cleanup may throw without removing the live replacement', async () => {
+  it('a stale registration cleanup may throw without removing the live replacement（规则 1、3、4）', async () => {
     const { app, publish, warnings } = world();
     const provider = hub();
     publish.use(registry, provider);
@@ -162,7 +165,7 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     expect(provider.values()).toEqual([]);
   });
 
-  it('asynchronous withdrawal of a superseded registration is awaited and rejection is isolated', async () => {
+  it('asynchronous withdrawal of a superseded registration is awaited and rejection is isolated（规则 1、3、4）', async () => {
     const { app, publish, warnings } = world();
     const provider = hub();
     publish.use(registry, provider);
@@ -192,7 +195,7 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     expect(warnings.flat().map(String).join(' ')).toContain('async withdraw failed');
   });
 
-  it('closing inside register withdraws the returned handle and waits for asynchronous cleanup', async () => {
+  it('closing inside register withdraws the returned handle and waits for asynchronous cleanup（规则 3）', async () => {
     const { app, publish } = world();
     const provider = hub();
     publish.use(registry, provider);

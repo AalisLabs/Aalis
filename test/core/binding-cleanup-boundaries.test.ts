@@ -7,7 +7,7 @@ import { createInspectableApp, pluginActivations } from '../helpers/inspectable-
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 
 describe('binding cleanup boundaries', () => {
-  it('手动撤回的回调里把这次激活定下要关：关闭等这次撤回交回的异步结果落定', async () => {
+  it('手动撤回的回调里把这次激活定下要关：关闭等这次撤回交回的异步结果落定（规则 3）', async () => {
     const { host, activation } = createActivationFixture({ id: 'consumer' });
     let release!: () => void;
     const pending = new Promise<void>(resolve => {
@@ -41,7 +41,7 @@ describe('binding cleanup boundaries', () => {
     expect(premature).toBe(false);
   });
 
-  it('跟随者的清理返回读 then 就抛错的对象：不挡别的跟随者换到新提供者，关闭照常清干净', async () => {
+  it('跟随者的清理返回读 then 就抛错的对象：不挡别的跟随者换到新提供者，关闭照常清干净（规则 11；接口约定「follow 交出的句柄」）', async () => {
     const { host, activation } = createActivationFixture({ id: 'consumer' });
     const service = defineService<{ label: string }>('cleanup-result');
     const first = spawnActivation(host, 'first');
@@ -68,7 +68,7 @@ describe('binding cleanup boundaries', () => {
     expect({ during, after: [...active] }).toEqual({ during: ['B'], after: [] });
   });
 
-  it.each(['follow', 'registrar'] as const)('%s：清理交回的自定义 thenable 只被接一次', async mode => {
+  it.each(['follow', 'registrar'] as const)('%s：清理交回的自定义 thenable 只被接一次（规则 3）', async mode => {
     const { host, activation } = createActivationFixture({ id: 'consumer' });
     let executions = 0;
     const cleanup = {
@@ -97,7 +97,7 @@ describe('binding cleanup boundaries', () => {
   it.each([
     'sync',
     'async',
-  ] as const)('%s watch callback failure does not strand a closed plugin identity', async failure => {
+  ] as const)('%s watch callback failure does not strand a closed plugin identity（规则 4）', async failure => {
     const warnings: unknown[][] = [];
     const logger: Logger = {
       debug() {},

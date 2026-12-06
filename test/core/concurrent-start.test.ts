@@ -47,7 +47,7 @@ afterEach(async () => {
 });
 
 describe('插件各自启动', () => {
-  it('互不相干的同时初始化：一个不返回，别的照常起来，登记只等自己这一件', async () => {
+  it('互不相干的同时初始化：一个不返回，别的照常起来，登记只等自己这一件（规则 6、15）', async () => {
     const app = world();
     const hold = gate();
     void app.plugin(definePlugin({ name: 'stuck', apply: () => hold.promise }));
@@ -55,7 +55,7 @@ describe('插件各自启动', () => {
     expect(states(app, 'stuck', 'free')).toBe('stuck:activating free:active');
   });
 
-  it('一个卡住只挡住必需它的；它起来之后必需方跟着起', async () => {
+  it('一个卡住只挡住必需它的；它起来之后必需方跟着起（规则 6、15）', async () => {
     const app = world();
     const hold = gate();
     void app.plugin(
@@ -77,7 +77,7 @@ describe('插件各自启动', () => {
     expect(states(app, 'provider', 'needs')).toBe('provider:active needs:active');
   });
 
-  it('必需两个服务：哪个先到都只在两个都有人提供时起；等着后一个时前一个被撤回，后一个来了也不起', async () => {
+  it('必需两个服务：哪个先到都只在两个都有人提供时起；等着后一个时前一个被撤回，后一个来了也不起（规则 5、6、8）', async () => {
     const app = world();
     const host = app.bind({ provide });
     let applied = 0;
@@ -104,7 +104,7 @@ describe('插件各自启动', () => {
     offT();
   });
 
-  it('等着服务时被停用：服务来了不起；启用时还缺服务的接着等，服务来了才起', async () => {
+  it('等着服务时被停用：服务来了不起；启用时还缺服务的接着等，服务来了才起（规则 6、15）', async () => {
     const app = world();
     const host = app.bind({ provide });
     let applied = 0;
@@ -124,7 +124,7 @@ describe('插件各自启动', () => {
     off();
   });
 
-  it('服务一发布就算有人提供：提供方还在初始化，必需方已经起来', async () => {
+  it('服务一发布就算有人提供：提供方还在初始化，必需方已经起来（规则 6）', async () => {
     const app = world();
     const hold = gate();
     let seen: string | undefined;
@@ -151,7 +151,7 @@ describe('插件各自启动', () => {
     expect(seen).toBe('provider');
   });
 
-  it('提供方发布之后初始化失败：靠它起来的先关完，它才回滚；必需方回到等待、不记失败', async () => {
+  it('提供方发布之后初始化失败：靠它起来的先关完，它才回滚；必需方回到等待、不记失败（规则 7、8、13、15、17）', async () => {
     const app = world();
     const hold = gate();
     const rolledBack = gate();
@@ -199,7 +199,7 @@ describe('插件各自启动', () => {
     expect(states(app, 'provider', 'needs')).toBe('provider:error needs:pending');
   });
 
-  it('登记不等失败的回滚关完：在自己的 apply 里等着这次登记的插件被同一批拿下时，不互等', async () => {
+  it('登记不等失败的回滚关完：在自己的 apply 里等着这次登记的插件被同一批拿下时，不互等（规则 7、8、15）', async () => {
     const app = world();
     const host = app.bind({ provide });
     const offS = host.provide.use(S, { call: () => 'host' });
@@ -241,7 +241,7 @@ describe('插件各自启动', () => {
     expect(states(app, 'failing', 'bridge', 'waiter')).toBe('failing:error bridge:pending waiter:pending');
   });
 
-  it('初始化途中必需的服务没了：当场定下要关、取消信号断开；初始化返回、关完之后回到等待，服务已回来就再起', async () => {
+  it('初始化途中必需的服务没了：当场定下要关、取消信号断开；初始化返回、关完之后回到等待，服务已回来就再起（规则 2、3、6、8、17）', async () => {
     const app = world();
     const host = app.bind({ provide });
     let off = host.provide.use(T, { call: () => 'host' });
@@ -279,7 +279,7 @@ describe('插件各自启动', () => {
     off();
   });
 
-  it('还在初始化就被停用：等它的登记随之返回，插件的 abort 监听里调了 stopImmediatePropagation 也一样', async () => {
+  it('还在初始化就被停用：等它的登记随之返回，插件的 abort 监听里调了 stopImmediatePropagation 也一样（规则 15、17）', async () => {
     const app = world();
     const hold = gate();
     let returned = false;
@@ -307,7 +307,7 @@ describe('插件各自启动', () => {
     expect(state(app, 'held')).toBe('disabled');
   });
 
-  it('同一批被拿下的各自关完各自放开：已经关完的不等同批里还在清理的，条件成立就再起', async () => {
+  it('同一批被拿下的各自关完各自放开：已经关完的不等同批里还在清理的，条件成立就再起（规则 6、8、13）', async () => {
     const app = world();
     const host = app.bind({ provide });
     let off = host.provide.use(T, { call: () => 'host' });
@@ -336,7 +336,7 @@ describe('插件各自启动', () => {
     off();
   });
 
-  it('同批被拿下的一个在取消信号的监听里放回服务、并重启另一个：另一个关完后只起一次，登记记的是新的那次激活', async () => {
+  it('同批被拿下的一个在取消信号的监听里放回服务、并重启另一个：另一个关完后只起一次，登记记的是新的那次激活（规则 6、15）', async () => {
     const app = world();
     const host = app.bind({ provide });
     let off = host.provide.use(T, { call: () => 'host' });
@@ -379,7 +379,7 @@ describe('插件各自启动', () => {
     off();
   });
 
-  it('一次评估里先起的那个在初始化里撤回了服务：后起的不建在刚站不住的提供者上', async () => {
+  it('一次评估里先起的那个在初始化里撤回了服务：后起的不建在刚站不住的提供者上（规则 5、6、8）', async () => {
     const app = world();
     const host = app.bind({ provide });
     let off = host.provide.use(T, { call: () => 'host' });
@@ -415,7 +415,7 @@ describe('插件各自启动', () => {
     off();
   });
 
-  it('同一次评估里别的几个插件在初始化里撤回过服务：这条登记照样等到自己这一次落定', async () => {
+  it('同一次评估里别的几个插件在初始化里撤回过服务：这条登记照样等到自己这一次落定（规则 15）', async () => {
     const app = world();
     const hold = gate();
     // 发布后当场撤回：每起一个，容器就多记一次撤回
@@ -435,7 +435,7 @@ describe('插件各自启动', () => {
     expect(state(app, 'last')).toBe('active');
   });
 
-  it('被拿下的插件在取消信号的监听里又撤回了服务：同一次评估里接着判的登记不建在随之站不住的提供者上', async () => {
+  it('被拿下的插件在取消信号的监听里又撤回了服务：同一次评估里接着判的登记不建在随之站不住的提供者上（规则 5、6、8）', async () => {
     const app = world();
     const host = app.bind({ provide });
     const U = defineService<Callable>('concurrent-start:u');
@@ -468,7 +468,7 @@ describe('插件各自启动', () => {
     expect(applied).toBe(0);
   });
 
-  it('管理动作的拆卸进行期间，别的插件照常起', async () => {
+  it('管理动作的拆卸进行期间，别的插件照常起（规则 6、15）', async () => {
     const app = world();
     const hold = gate();
     await app.plugin(
@@ -490,7 +490,7 @@ describe('插件各自启动', () => {
     expect(state(app, 'slow-close')).toBe('disabled');
   });
 
-  it('对正在关的插件再停用一次：等同一次关闭做完', async () => {
+  it('对正在关的插件再停用一次：等同一次关闭做完（规则 15）', async () => {
     const app = world();
     const hold = gate();
     await app.plugin(
@@ -512,7 +512,7 @@ describe('插件各自启动', () => {
     expect(state(app, 'slow-close')).toBe('disabled');
   });
 
-  it('停用只等它自己关完：同一批里清理卡着的不等', async () => {
+  it('停用只等它自己关完：同一批里清理卡着的不等（规则 13、15）', async () => {
     const app = world();
     const off = app.bind({ provide }).provide.use(T, { call: () => 'host' });
     const hold = gate();
@@ -534,7 +534,7 @@ describe('插件各自启动', () => {
     expect([returned, states(app, 'a', 'x')]).toEqual([true, 'a:disabled x:deactivating']);
   });
 
-  it('对正在初始化的插件再启用一次：等它这一次落定', async () => {
+  it('对正在初始化的插件再启用一次：等它这一次落定（规则 15）', async () => {
     const app = world();
     const hold = gate();
     void app.plugin(definePlugin({ name: 'slow-start', apply: () => hold.promise }));
@@ -550,7 +550,7 @@ describe('插件各自启动', () => {
     expect(state(app, 'slow-start')).toBe('active');
   });
 
-  it('刚登记、评估还没轮到时启用：等它这一次落定', async () => {
+  it('刚登记、评估还没轮到时启用：等它这一次落定（规则 15）', async () => {
     const app = world();
     const hold = gate();
     void app.plugin(definePlugin({ name: 'fresh', apply: () => hold.promise }));
@@ -565,7 +565,7 @@ describe('插件各自启动', () => {
     expect(state(app, 'fresh')).toBe('active');
   });
 
-  it('初始化失败、回滚还没做完时启用：启用不等回滚，旧的那一次关完之后才起新的', async () => {
+  it('初始化失败、回滚还没做完时启用：启用不等回滚，旧的那一次关完之后才起新的（规则 6、7、15、17）', async () => {
     const app = world();
     const closing = gate();
     let applies = 0;
@@ -590,7 +590,7 @@ describe('插件各自启动', () => {
     expect([applies, state(app, 'p')]).toEqual([2, 'active']);
   });
 
-  it('提供者刚失去必需的服务时登记的插件，不建在它上面', async () => {
+  it('提供者刚失去必需的服务时登记的插件，不建在它上面（规则 5、6、8）', async () => {
     const app = world();
     let off!: () => void;
     let restore!: () => void;
@@ -625,7 +625,7 @@ describe('插件各自启动', () => {
     expect(seen).toEqual(['q(r)']);
   });
 
-  it('别的插件的初始化不返回时，站不住的插件照样被拿下', async () => {
+  it('别的插件的初始化不返回时，站不住的插件照样被拿下（规则 5、8）', async () => {
     const app = world();
     let off!: () => void;
     await app.plugin(
@@ -657,7 +657,7 @@ describe('插件各自启动', () => {
     );
   });
 
-  it('停机：关的期间都显示正在关；关完之后停机关掉的显示已关闭，停机之前被停用的显示停用', async () => {
+  it('停机：关的期间都显示正在关；关完之后停机关掉的显示已关闭，停机之前被停用的显示停用（规则 16、17）', async () => {
     const app = world();
     const closing = gate();
     const entered = deferred();
@@ -688,7 +688,7 @@ describe('插件各自启动', () => {
     expect(states(app, 'slow-close', 'starting')).toBe('slow-close:disabled starting:disposed');
   });
 
-  it('停机时还在初始化的插件：取消信号断开的那一刻，它的状态已是正在关；关完是已关闭', async () => {
+  it('停机时还在初始化的插件：取消信号断开的那一刻，它的状态已是正在关；关完是已关闭（规则 2、16、17）', async () => {
     const app = world();
     let seen: string | undefined;
     void app.plugin(
@@ -709,7 +709,7 @@ describe('插件各自启动', () => {
     expect([seen, state(app, 'starting')]).toEqual(['deactivating', 'disposed']);
   });
 
-  it('初始化的同步段里发起停机：同一次评估里还没起的不再起', async () => {
+  it('初始化的同步段里发起停机：同一次评估里还没起的不再起（规则 6、16、17）', async () => {
     const app = world();
     let applied = 0;
     // 同一个同步段里登记两个，都不必需任何服务：谁先起，谁的 apply 发起停机
@@ -731,7 +731,7 @@ describe('插件各自启动', () => {
     expect([state(app, 'one'), state(app, 'other')].sort()).toEqual(['disposed', 'pending']);
   });
 
-  it('状态订阅：一次初始化落定、一次停用定下、一次停用关完、一次卸载做完，各通知一次以上', async () => {
+  it('状态订阅：一次初始化落定、一次停用定下、一次停用关完、一次卸载做完，各通知一次以上（规则 18）', async () => {
     const app = world();
     const starting = gate();
     const closing = gate();
@@ -765,7 +765,7 @@ describe('插件各自启动', () => {
     off();
   });
 
-  it('状态订阅：通知到的时候该起的已经在初始化中，「没有正在初始化的插件」时全都起来了', async () => {
+  it('状态订阅：通知到的时候该起的已经在初始化中，「没有正在初始化的插件」时全都起来了（规则 18）', async () => {
     const app = world();
     let opened: string | undefined;
     const off = app.plugins.watch(() => {
@@ -798,7 +798,7 @@ describe('插件各自启动', () => {
     expect(opened).toBe('provider:active needs:active chained:active');
   });
 
-  it('状态订阅：在跑的插件初始化返回后隔几个微任务才发布服务（1 至 8 个各试一遍），订阅方读到「没有正在初始化的插件」时，服务已发布的话必需它的已经起来', async () => {
+  it('状态订阅：在跑的插件初始化返回后隔几个微任务才发布服务（1 至 8 个各试一遍），订阅方读到「没有正在初始化的插件」时，服务已发布的话必需它的已经起来（规则 18）', async () => {
     for (let hops = 1; hops <= 8; hops++) {
       const app = world();
       void app.plugin(definePlugin({ name: 'needs', uses: { s: S }, apply() {} }));
@@ -830,7 +830,7 @@ describe('插件各自启动', () => {
     }
   });
 
-  it('状态订阅：重启一个记着失败、回滚已关完的插件，订阅方读到「没有正在初始化的插件」时它已经起来', async () => {
+  it('状态订阅：重启一个记着失败、回滚已关完的插件，订阅方读到「没有正在初始化的插件」时它已经起来（规则 15、18）', async () => {
     const app = world();
     let applied = 0;
     await app.plugin(
@@ -854,7 +854,7 @@ describe('插件各自启动', () => {
     expect([...new Set(seen)]).toEqual(['p:active']);
   });
 
-  it('状态订阅的回调里启用已经启用的插件：不改状态，也不引出新的通知', async () => {
+  it('状态订阅的回调里启用已经启用的插件：不改状态，也不引出新的通知（规则 15、18）', async () => {
     const app = world();
     await app.plugin(definePlugin({ name: 'active', apply() {} }));
     void app.plugin(definePlugin({ name: 'waits', uses: { s: S }, apply() {} }));
@@ -873,7 +873,7 @@ describe('插件各自启动', () => {
     expect(states(app, 'active', 'waits', 'other')).toBe('active:active waits:pending other:active');
   });
 
-  it('状态订阅：前一个订阅方在回调里启用了一个插件，后一个读到「没有正在初始化的插件」时它已经起来', async () => {
+  it('状态订阅：前一个订阅方在回调里启用了一个插件，后一个读到「没有正在初始化的插件」时它已经起来（规则 18）', async () => {
     const app = world();
     await app.plugin(definePlugin({ name: 'x', apply() {} }), {}, undefined, { disabled: true });
     await app.plugin(definePlugin({ name: 'other', apply: () => Promise.resolve() }), {}, undefined, {

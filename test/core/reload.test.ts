@@ -51,7 +51,7 @@ const offering = (name: string, service: typeof A) =>
   definePlugin({ name, uses: { provide }, apply: ({ provide }) => void provide.use(service, { v: 1 }) });
 
 describe('reload：关掉当前这次激活，关完再起一次', () => {
-  it('给 config：新的一次拿到新配置，旧的一次清理时读到的仍是自己那份；入参被拷贝', async () => {
+  it('给 config：新的一次拿到新配置，旧的一次清理时读到的仍是自己那份；入参被拷贝（规则 6、15；接口约定「基础服务」、接口约定「管理面」）', async () => {
     const { app } = makeApp();
     const seen: string[] = [];
     await app.plugin(
@@ -74,7 +74,7 @@ describe('reload：关掉当前这次激活，关完再起一次', () => {
     expect(app.plugins.getPlugin('p')?.config).toEqual({ n: 2 });
   });
 
-  it('给 definition：新的一次跑新定义；旧的一次按它自己的依赖声明关，之后谁站得住按新定义算', async () => {
+  it('给 definition：新的一次跑新定义；旧的一次按它自己的依赖声明关，之后谁站得住按新定义算（规则 8、13、15、17；接口约定「管理面」）', async () => {
     const { app } = makeApp();
     await app.plugin(offering('pa', A));
     await app.plugin(offering('pb', B));
@@ -116,7 +116,7 @@ describe('reload：关掉当前这次激活，关完再起一次', () => {
     expect(stateOf(app, 'p')).toBe('pending');
   });
 
-  it('新定义 required 的服务没有提供者：返回 true，登记留在 pending，服务来了按新定义起', async () => {
+  it('新定义 required 的服务没有提供者：返回 true，登记留在 pending，服务来了按新定义起（规则 6、15）', async () => {
     const { app } = makeApp();
     let fresh = 0;
     await app.plugin(definePlugin({ name: 'p', apply() {} }));
@@ -129,7 +129,7 @@ describe('reload：关掉当前这次激活，关完再起一次', () => {
     expect([stateOf(app, 'p'), fresh]).toEqual(['active', 1]);
   });
 
-  it('缺着服务等待的登记换上不再 required 它的定义：当场起得来，那个服务之后来了也不再起一次', async () => {
+  it('缺着服务等待的登记换上不再 required 它的定义：当场起得来，那个服务之后来了也不再起一次（规则 6、15）', async () => {
     const { app } = makeApp();
     let runs = 0;
     await app.plugin(definePlugin({ name: 'p', uses: { a: A }, apply: () => void runs++ }));
@@ -144,7 +144,7 @@ describe('reload：关掉当前这次激活，关完再起一次', () => {
     expect(runs).toBe(1);
   });
 
-  it('新的一次初始化还没返回时，重载不返回', async () => {
+  it('新的一次初始化还没返回时，重载不返回（规则 15、17）', async () => {
     const { app } = makeApp();
     const gate = deferred();
     let runs = 0;
@@ -169,7 +169,7 @@ describe('reload：关掉当前这次激活，关完再起一次', () => {
     expect(stateOf(app, 'p')).toBe('active');
   });
 
-  it('换了定义之后，旧定义 required 的服务再变动不牵连它：判谁站不住时不去看它', async () => {
+  it('换了定义之后，旧定义 required 的服务再变动不牵连它：判谁站不住时不去看它（规则 8、15）', async () => {
     const { app } = makeApp();
     await app.plugin(offering('pa', A));
     await app.plugin(offering('pb', B));
@@ -196,7 +196,7 @@ describe('reload：关掉当前这次激活，关完再起一次', () => {
     expect(stateOf(app, 'p')).toBe('active');
   });
 
-  it('重载途中再重载：以最后一次给的为准，只再起一次', async () => {
+  it('重载途中再重载：以最后一次给的为准，只再起一次（规则 6、15）', async () => {
     const { app } = makeApp();
     const release = deferred();
     const seen: unknown[] = [];
@@ -219,7 +219,7 @@ describe('reload：关掉当前这次激活，关完再起一次', () => {
     expect(seen).toEqual([1, 3]);
   });
 
-  it('记着失败的登记：清掉失败再试一次', async () => {
+  it('记着失败的登记：清掉失败再试一次（规则 7、15）', async () => {
     const { app } = makeApp();
     let broken = true;
     await app.plugin(
@@ -240,7 +240,7 @@ describe('reload：关掉当前这次激活，关完再起一次', () => {
 });
 
 describe('reload：停用着的登记只换不起', () => {
-  it('返回 true，状态仍是 disabled；启用时按新的定义与配置起', async () => {
+  it('返回 true，状态仍是 disabled；启用时按新的定义与配置起（规则 15、17）', async () => {
     const { app, warns } = makeApp();
     const seen: string[] = [];
     await app.plugin(definePlugin({ name: 'p', apply: () => void seen.push('旧定义') }), { n: 1 }, undefined, {
@@ -258,7 +258,7 @@ describe('reload：停用着的登记只换不起', () => {
     expect(seen).toEqual(['新定义 n=2']);
   });
 
-  it('换了定义：状态条目里取自定义的几项变了，订阅方收到一次通知', async () => {
+  it('换了定义：状态条目里取自定义的几项变了，订阅方收到一次通知（规则 15、18；接口约定「管理面」）', async () => {
     const { app } = makeApp();
     await app.plugin(definePlugin({ name: 'p', apply() {} }), undefined, undefined, { disabled: true });
     await pluginsSettled(app);
@@ -280,7 +280,7 @@ describe('reload：停用着的登记只换不起', () => {
   });
 });
 
-describe('reload：新定义、新配置先校验，不过的什么都不动', () => {
+describe('reload：新定义、新配置先校验，不过的什么都不动（规则 15）', () => {
   const valid = definePlugin({ name: 'p', reusable: true, apply() {} });
   it.each<[string, string, { config?: unknown; definition?: unknown }]>([
     ['新定义的名字与登记的不同', 'p', { definition: definePlugin({ name: 'q', apply() {} }) }],
@@ -309,7 +309,7 @@ describe('reload：新定义、新配置先校验，不过的什么都不动', (
   });
 });
 
-describe('reload：与别的管理动作同一套前置检查', () => {
+describe('reload：与别的管理动作同一套前置检查（规则 15、16）', () => {
   it('不在注册表、卸载在途、停机之后：返回 false，不记 warn', async () => {
     const { app, warns } = makeApp();
     const release = deferred();

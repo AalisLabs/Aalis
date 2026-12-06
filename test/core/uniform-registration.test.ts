@@ -28,7 +28,7 @@ const me = defineService<unknown, symbol>('t:uniform:me', port => port.identity)
 const BUILTINS = ['lifecycle', 'logger', 'config', 'provide', 'services'];
 
 describe('内置服务与第三方同一种登记', () => {
-  it('五项都由根激活独占登记，第三方不能顶替，服务页看到的元数据与宿主服务同形', () => {
+  it('五项都由根激活独占登记，第三方不能顶替，服务页看到的元数据与宿主服务同形（规则 9；接口约定「基础服务」）', () => {
     const app = world();
     const host = app.bind({ provide, services });
     for (const name of [...BUILTINS, 'plugins']) {
@@ -39,7 +39,7 @@ describe('内置服务与第三方同一种登记', () => {
     expect(() => host.provide.use(logger, () => ({}) as never)).toThrow('独占');
   });
 
-  it('只声明 services：动态查到的内置提供者凭自己的身份交出自己的门面，认不出的身份一律拒绝', async () => {
+  it('只声明 services：动态查到的内置提供者凭自己的身份交出自己的门面，认不出的身份一律拒绝（接口约定「基础服务」、接口约定「动态查询」、接口约定「资源口」）', async () => {
     const app = world();
     let ownId: string | undefined;
     let unknown: unknown;
@@ -62,7 +62,7 @@ describe('内置服务与第三方同一种登记', () => {
     expect(String(unknown)).toContain('内置服务 "logger" 收到的身份不属于任何在册的激活');
   });
 
-  it('经动态查询以自己身份取到的 provide 登记的服务同样归自己、卸载即撤回', async () => {
+  it('经动态查询以自己身份取到的 provide 登记的服务同样归自己、卸载即撤回（规则 1、3；接口约定「动态查询」、接口约定「资源口」）', async () => {
     const app = world();
     const S = defineService<{ v: number }>('t:uniform:dynamic');
     await app.plugin(
@@ -82,7 +82,7 @@ describe('内置服务与第三方同一种登记', () => {
 });
 
 describe('原语登记按身份整体切断，不逐条记清理链', () => {
-  it('本激活的跟随清理与 onDispose 运行时，自己的服务登记已不可见', async () => {
+  it('本激活的跟随清理与 onDispose 运行时，自己的服务登记已不可见（规则 12）', async () => {
     const app = world();
     const S = defineService<{ v: number }>('t:uniform:s');
     const Mine = defineService<{ v: number }>('t:uniform:mine');
@@ -106,7 +106,7 @@ describe('原语登记按身份整体切断，不逐条记清理链', () => {
     expect(seen).toEqual(['follow-cleanup mine=gone', 'onDispose mine=gone']);
   });
 
-  it('手动退订直接撤原语登记：退订后服务条目消失并发出变更通知', async () => {
+  it('手动退订直接撤原语登记：退订后服务条目消失并发出变更通知（规则 11；接口约定「退订」）', async () => {
     const app = world();
     const S = defineService<{ v: number }>('t:uniform:manual');
     const gone: string[] = [];

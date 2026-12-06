@@ -20,7 +20,7 @@ function world() {
 
 const tick = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 
-describe('App.stopping', () => {
+describe('App.stopping（规则 16）', () => {
   it('运行中是 false，单独停用、重启插件不改它；stop() 返回之前已是 true，停完之后不变', async () => {
     const app = world();
     await app.plugin(definePlugin({ name: 'p', apply() {} }));

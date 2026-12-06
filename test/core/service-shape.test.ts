@@ -13,6 +13,7 @@ import {
   pluginsService,
   provide,
   type ServiceSelection,
+  type Services,
   services,
 } from '../../packages/core/src/index.js';
 import { activationOf, createInspectableApp } from '../helpers/inspectable-app.js';
@@ -86,7 +87,7 @@ async function consumer(app: App, name = 'consumer') {
   return selection;
 }
 
-describe('两层形状', () => {
+describe('两层形状（接口约定「声明与装配」、接口约定「基础服务」）', () => {
   it('内置项、宿主服务、默认契约与自定义绑定的 caps.xxx 都是同一个选择层，成员集合固定', () => {
     const custom = defineService<object, { register(): void }>('zz-shape-custom', () => ({ register() {} }));
     const caps = world().app.bind({
@@ -105,7 +106,7 @@ describe('两层形状', () => {
 });
 
 describe('业务句柄是活的', () => {
-  it('存下来的 use 句柄换人后打到新的那一家，取到的方法在调用时才解析；required 的提供者换人不重启消费者', async () => {
+  it('存下来的 use 句柄换人后打到新的那一家，取到的方法在调用时才解析；required 的提供者换人不重启消费者（规则 8、9、10）', async () => {
     const { app, host, give } = world();
     give('a');
     let kvs!: ServiceSelection<Kv>;
@@ -131,7 +132,7 @@ describe('业务句柄是活的', () => {
     expect([app.plugins.getPlugin('reader')?.state, applied], '提供者换人不重启消费者').toEqual(['active', 1]);
   });
 
-  it('选不到时访问 use 的成员同步抛 ServiceUnavailableError，点名是哪个服务、谁声明的；present 为假', async () => {
+  it('选不到时访问 use 的成员同步抛 ServiceUnavailableError，点名是哪个服务、谁声明的；present 为假（规则 10）', async () => {
     const { app } = world();
     const kvs = await consumer(app);
     expect(kvs.present).toBe(false);
@@ -139,7 +140,7 @@ describe('业务句柄是活的', () => {
     expect(() => kvs.use.get).toThrow('服务 "zz-shape-kv" 不可用（"consumer" 声明的依赖当前没有提供者）');
   });
 
-  it('then、symbol 键与 toJSON 不转发：await 句柄得到句柄本身，序列化与打印不触发解析', async () => {
+  it('then、symbol 键与 toJSON 不转发：await 句柄得到句柄本身，序列化与打印不触发解析（接口约定「句柄转发什么」）', async () => {
     const { app } = world();
     const kvs = await consumer(app);
     expect(await kvs.use).toBe(kvs.use);
@@ -147,7 +148,7 @@ describe('业务句柄是活的', () => {
     expect((kvs.use as unknown as Record<symbol, unknown>)[Symbol.toPrimitive]).toBeUndefined();
   });
 
-  it('方法以真实实例作 this 调用：用 # 私有字段的提供者照常工作；提供者是函数时句柄可直接调用', async () => {
+  it('方法以真实实例作 this 调用：用 # 私有字段的提供者照常工作；提供者是函数时句柄可直接调用（接口约定「句柄转发什么」）', async () => {
     class Private {
       readonly #secret = 'p';
       reveal(): string {
@@ -166,7 +167,7 @@ describe('业务句柄是活的', () => {
 });
 
 describe('选择层', () => {
-  it('list() 选中的那一条在前、标记与 use 转发到的那一家一致，没撤回的同一条登记再列出时是同一个句柄', async () => {
+  it('list() 选中的那一条在前、标记与 use 转发到的那一家一致，没撤回的同一条登记再列出时是同一个句柄（规则 9、10）', async () => {
     const { app, give } = world();
     give('a');
     give('b', 1);
@@ -180,7 +181,7 @@ describe('选择层', () => {
     expect(kvs.list()[1].use).toBe(entries[1].use);
   });
 
-  it('list() 条目的 use 钉在那一条登记：同一个 id 换了新实例，钉住的句柄抛错而不打到新实例，重新 list() 取到新的', async () => {
+  it('list() 条目的 use 钉在那一条登记：同一个 id 换了新实例，钉住的句柄抛错而不打到新实例，重新 list() 取到新的（规则 10）', async () => {
     const { app, host } = world();
     const off = host.provide.use(kv, impl('old'), { entryId: 'a' });
     const kvs = await consumer(app);
@@ -232,7 +233,7 @@ describe('选择层', () => {
     expect(subscriptions()).toBe(1);
   });
 
-  it('本插件偏好优先于全局偏好，只作用于那一个插件', async () => {
+  it('本插件偏好优先于全局偏好，只作用于那一个插件（规则 9；接口约定「口径」、接口约定「偏好」）', async () => {
     const { app, host, give } = world();
     give('a');
     give('b');
@@ -248,7 +249,7 @@ describe('选择层', () => {
     expect(mine.use.tag).toBe('b');
   });
 
-  it('管理面的 inspect 给 { for } 按那个插件的解析顺序排列，选中的那一条标出依据', async () => {
+  it('管理面的 inspect 给 { for } 按那个插件的解析顺序排列，选中的那一条标出依据（规则 9；接口约定「动态查询」、接口约定「口径」）', async () => {
     const { app, host, give } = world();
     give('a');
     give('b', 1);
@@ -271,7 +272,29 @@ describe('选择层', () => {
     expect(rows()).toEqual(rows({ for: 'other' }));
   });
 
-  it('偏好指向的那家不在场时按下一级挑，回来后自动切回', async () => {
+  it('插件经 services 查：get、all 与不给 for 的 inspect 按全局口径，不看它自己的本插件偏好（接口约定「口径」）', async () => {
+    const { app, host, give } = world();
+    give('a');
+    give('b', 1);
+    let caps!: { kv: ServiceSelection<Kv>; services: ServiceSelection<Services> };
+    await app.plugin(
+      definePlugin({
+        name: 'mine',
+        uses: { kv: optional(kv), services },
+        apply: bound => {
+          caps = bound;
+        },
+      }),
+    );
+    host.services.use.prefer(kv, 'a', { for: 'mine' });
+    const query = caps.services.use;
+    expect(caps.kv.use.tag).toBe('a');
+    expect(query.get(kv)?.tag).toBe('b');
+    expect(query.all(kv).map(view => view.contextId)).toEqual(['b', 'a']);
+    expect(query.inspect(kv).map(info => info.contextId)).toEqual(['b', 'a']);
+  });
+
+  it('偏好指向的那家不在场时按下一级挑，回来后自动切回（规则 9）', async () => {
     const { app, host, give } = world();
     give('a');
     const off = give('b');
@@ -283,7 +306,7 @@ describe('选择层', () => {
     expect(kvs.use.tag).toBe('b');
   });
 
-  it('本插件偏好变化时 follow 先跑旧清理再以新的那一家重挂', async () => {
+  it('本插件偏好变化时 follow 先跑旧清理再以新的那一家重挂（规则 11）', async () => {
     const { app, host, give } = world();
     give('a');
     give('b');
@@ -299,7 +322,7 @@ describe('选择层', () => {
     await expect.poll(() => log).toEqual(['attach a', 'cleanup a', 'attach b']);
   });
 
-  it('use 上的登记在本插件的选择换人时整体重挂', async () => {
+  it('use 上的登记在本插件的选择换人时整体重挂（规则 11）', async () => {
     const { app, host } = world();
     const [a, b] = [hub(), hub()];
     host.provide.use(registry, a, { entryId: 'a' });
@@ -328,7 +351,7 @@ describe('follow 的句柄钉在挂上的那一条登记', () => {
     return { marks, mark: m => void marks.push(m) };
   };
 
-  it('同一个 id 换了新实例：旧挂载的异步清理仍打到旧实例，新实例另挂一次，不告警', async () => {
+  it('同一个 id 换了新实例：旧挂载的异步清理仍打到旧实例，新实例另挂一次，不告警（规则 11；接口约定「follow 交出的句柄」）', async () => {
     const { app, host, warns } = world();
     const [v1, v2] = [make(), make()];
     const off = host.provide.use(marked, v1, { entryId: 'same' });
@@ -356,7 +379,7 @@ describe('follow 的句柄钉在挂上的那一条登记', () => {
     expect(warns).toEqual([]);
   });
 
-  it('提供者撤回时清理仍调得到它（setGuard 这样的 setter），不告警；清理落定之后句柄才失效', async () => {
+  it('提供者撤回时清理仍调得到它（setGuard 这样的 setter），不告警；清理落定之后句柄才失效（接口约定「follow 交出的句柄」）', async () => {
     interface Guarded {
       guard?: string;
       setGuard(guard?: string): void;
@@ -395,7 +418,7 @@ describe('follow 的句柄钉在挂上的那一条登记', () => {
     expect(() => held.guard).toThrow(/（"guard" 钉住的 "hub" 那条登记已失效，同一个 id 的现有登记要重新取句柄）/);
   });
 
-  it('清理同步抛错：记一条撤回抛错的告警，句柄照常失效', async () => {
+  it('清理同步抛错：记一条撤回抛错的告警，句柄照常失效（规则 4；接口约定「follow 交出的句柄」）', async () => {
     const { app, host, warns } = world();
     const off = host.provide.use(marked, make());
     let selection!: ServiceSelection<Marked>;
@@ -459,7 +482,7 @@ describe('follow 的句柄钉在挂上的那一条登记', () => {
 });
 
 describe('自定义绑定', () => {
-  it('经 follow 句柄做的登记打到挂上的那一家，随这次挂载一起撤回', async () => {
+  it('经 follow 句柄做的登记打到挂上的那一家，随这次挂载一起撤回（规则 11；接口约定「follow 交出的句柄」）', async () => {
     const { app, host } = world();
     const [a, b] = [hub(), hub()];
     host.provide.use(registry, a, { entryId: 'a' });
@@ -490,7 +513,7 @@ describe('自定义绑定', () => {
     expect([caps.probe.use.present(), pinned.present()]).toEqual([false, false]);
   });
 
-  it('在活句柄之上包装或添加成员：没覆盖的成员照常转发，选谁仍由 core 定', async () => {
+  it('在活句柄之上包装或添加成员：没覆盖的成员照常转发，选谁仍由 core 定（规则 10；接口约定「句柄转发什么」）', async () => {
     interface Chat {
       tag: string;
       chat(req: { text: string; caller?: string }): string;
@@ -522,7 +545,7 @@ describe('自定义绑定', () => {
 });
 
 describe('缺席与初始化重试', () => {
-  it('钉住的句柄失效不按 required 依赖不可用处理、不自动重试：插件转 error，说明点名那一条', async () => {
+  it('钉住的句柄失效不按 required 依赖不可用处理、不自动重试：插件转 error，说明点名那一条（规则 7）', async () => {
     const { app, give } = world();
     const offA = give('a', 1);
     give('b');
@@ -544,7 +567,7 @@ describe('缺席与初始化重试', () => {
     expect(app.plugins.getPlugin('pinned')?.state).toBe('error');
   });
 
-  it('follow 交出的句柄作废之后同样不按 required 依赖不可用处理、不自动重试：插件转 error', async () => {
+  it('follow 交出的句柄作废之后同样不按 required 依赖不可用处理、不自动重试：插件转 error（规则 7；接口约定「follow 交出的句柄」）', async () => {
     const { app, give } = world();
     give('a');
     let applied = 0;

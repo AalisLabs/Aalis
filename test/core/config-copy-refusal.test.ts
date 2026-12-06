@@ -43,7 +43,7 @@ function mk(): { app: App; log: ReturnType<typeof recording> } {
 }
 
 describe('配置无法拷贝时管理动作返回 false', () => {
-  it('register 一个 config.self = config 的插件：应返回 false、不抛、注册表不变', async () => {
+  it('register 一个 config.self = config 的插件：应返回 false、不抛、注册表不变（规则 15）', async () => {
     const { app } = mk();
     const result = await outcome(app.plugin(definePlugin({ name: 'cyc', apply() {} }), cyclic()));
     expect({ result, registered: app.plugins.getPlugin('cyc') !== undefined }).toEqual({
@@ -52,7 +52,7 @@ describe('配置无法拷贝时管理动作返回 false', () => {
     });
   });
 
-  it('reload 带环状 config：应返回 false、保留旧配置、实例不受影响', async () => {
+  it('reload 带环状 config：应返回 false、保留旧配置、实例不受影响（规则 15）', async () => {
     const { app } = mk();
     let applies = 0;
     await app.plugin(definePlugin({ name: 'p', apply: () => void applies++ }), { v: 1 });
@@ -71,7 +71,7 @@ describe('配置无法拷贝时管理动作返回 false', () => {
     });
   });
 
-  it('共享但无环的引用（同一对象出现两次）照常拷贝成两份', async () => {
+  it('共享但无环的引用（同一对象出现两次）照常拷贝成两份（接口约定「管理面」）', async () => {
     const { app } = mk();
     const shared = { k: 1 };
     const row = [1, 2];
@@ -84,7 +84,7 @@ describe('配置无法拷贝时管理动作返回 false', () => {
     expect(cfg.rows[0]).not.toBe(cfg.rows[1]);
   });
 
-  it('数组里的环同样拒收；拒因写明是环状引用，不靠调用栈溢出', async () => {
+  it('数组里的环同样拒收；拒因写明是环状引用，不靠调用栈溢出（规则 15）', async () => {
     const { app, log } = mk();
     const loop: unknown[] = [];
     loop.push(loop);
@@ -95,7 +95,7 @@ describe('配置无法拷贝时管理动作返回 false', () => {
     expect(log.records.some(r => r.message.includes('call stack'))).toBe(false);
   });
 
-  it('getter 或 Proxy 抛错同样只让本条返回 false，旧配置不变', async () => {
+  it('getter 或 Proxy 抛错同样只让本条返回 false，旧配置不变（规则 15）', async () => {
     const { app } = mk();
     const getterCfg: Record<string, unknown> = {};
     Object.defineProperty(getterCfg, 'k', {
@@ -139,7 +139,7 @@ describe('配置不是纯对象：register 与 reload 一样拒收', () => {
     ['类实例', new Cfg()],
   ];
 
-  it.each(shapes)('%s：register 返回 false、不登记，error 点名插件', async (_, config) => {
+  it.each(shapes)('%s：register 返回 false、不登记，error 点名插件（规则 15）', async (_, config) => {
     const { app, log } = mk();
     const ok = await app.plugin(definePlugin({ name: 'shape', apply() {} }), config as Record<string, unknown>);
     expect({ ok, registered: app.plugins.getPlugin('shape') !== undefined }).toEqual({ ok: false, registered: false });
@@ -148,7 +148,7 @@ describe('配置不是纯对象：register 与 reload 一样拒收', () => {
     ).toBe(true);
   });
 
-  it.each(shapes)('%s：reload 返回 false、保留旧配置，warn 点名插件', async (_, config) => {
+  it.each(shapes)('%s：reload 返回 false、保留旧配置，warn 点名插件（规则 15）', async (_, config) => {
     const { app, log } = mk();
     await app.plugin(definePlugin({ name: 'shape', apply() {} }), { v: 1 });
     const ok = await app.plugins.reload('shape', { config: config as Record<string, unknown> });
@@ -165,7 +165,7 @@ describe('配置不是纯对象：register 与 reload 一样拒收', () => {
   });
 });
 
-describe('登记收下的是拷贝', () => {
+describe('登记收下的是拷贝（接口约定「管理面」）', () => {
   it('登记后调用方改它的配置对象：重启后的 config.use 与 getPlugin 仍是登记时的值', async () => {
     const app = new App({ logLevel: 'error' });
     apps.push(app);
@@ -219,7 +219,7 @@ describe('reload 先拷好新配置，再判定与写入', () => {
   ];
   const quiet = (name: string) => definePlugin({ name, apply() {} });
 
-  it.each(armed)('%s：拷新配置时停机，返回 false，旧配置不变', async (_, make) => {
+  it.each(armed)('%s：拷新配置时停机，返回 false，旧配置不变（规则 15、16）', async (_, make) => {
     const { app } = mk();
     await app.plugin(quiet('p'), { v: 1 });
     let stopping: Promise<void> | undefined;
@@ -231,7 +231,7 @@ describe('reload 先拷好新配置，再判定与写入', () => {
     await stopping;
   });
 
-  it('禁用态的条目，新配置的 getter 里停机：返回 false，仍是禁用态，旧配置不变', async () => {
+  it('禁用态的条目，新配置的 getter 里停机：返回 false，仍是禁用态，旧配置不变（规则 15、16、17）', async () => {
     const { app } = mk();
     await app.plugin(quiet('p'), { v: 1 }, undefined, { disabled: true });
     let stopping: Promise<void> | undefined;
@@ -243,7 +243,7 @@ describe('reload 先拷好新配置，再判定与写入', () => {
     await stopping;
   });
 
-  it('新配置的 getter 里卸载这个插件：返回 false，卸载中的条目上仍是旧配置', async () => {
+  it('新配置的 getter 里卸载这个插件：返回 false，卸载中的条目上仍是旧配置（规则 15）', async () => {
     const { app } = mk();
     await app.plugin(quiet('p'), { v: 1 });
     let unloading: Promise<boolean> | undefined;
@@ -256,7 +256,7 @@ describe('reload 先拷好新配置，再判定与写入', () => {
     expect([await updating, await unloading]).toEqual([false, true]);
   });
 
-  it('id 不在注册表，新配置的 getter 里登记了它：按登记之后的状态判定，返回 true 并换上新配置', async () => {
+  it('id 不在注册表，新配置的 getter 里登记了它：按登记之后的状态判定，返回 true 并换上新配置（规则 15）', async () => {
     const { app } = mk();
     let registering: Promise<boolean> | undefined;
     const next = armed[0][1](() => {

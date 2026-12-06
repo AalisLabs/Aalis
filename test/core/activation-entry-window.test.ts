@@ -92,7 +92,7 @@ function countingLogger(): { logger: Logger; scopes: string[] } {
 }
 
 describe('激活开头不夹外来代码', () => {
-  it('拷配置的陷阱里卸载本插件：返回 true，注册表里没有它，它的服务不在线', async () => {
+  it('拷配置的陷阱里卸载本插件：返回 true，注册表里没有它，它的服务不在线（规则 15）', async () => {
     const app = makeApp();
     let unloading: Promise<boolean> | undefined;
     const { leaf, arm } = armedLeaf(() => {
@@ -107,7 +107,7 @@ describe('激活开头不夹外来代码', () => {
     expect(applies).toBe(0);
   });
 
-  it('拷配置的陷阱里停用本插件：返回 true，状态是 disabled，它的服务不在线', async () => {
+  it('拷配置的陷阱里停用本插件：返回 true，状态是 disabled，它的服务不在线（规则 15、17）', async () => {
     const app = makeApp();
     let disabling: Promise<boolean> | undefined;
     const { leaf, arm } = armedLeaf(() => {
@@ -122,7 +122,7 @@ describe('激活开头不夹外来代码', () => {
     expect(applies).toBe(0);
   });
 
-  it('拷配置的陷阱里改本插件的配置：返回 true，在线的那一个实例拿的是新配置', async () => {
+  it('拷配置的陷阱里改本插件的配置：返回 true，在线的那一个实例拿的是新配置（规则 15）', async () => {
     const app = makeApp();
     let updating: Promise<boolean> | undefined;
     const { leaf, arm } = armedLeaf(() => {
@@ -138,7 +138,7 @@ describe('激活开头不夹外来代码', () => {
     expect(applies).toBe(1);
   });
 
-  it('拷配置的陷阱里停机：stop 落定，这条登记由停机拿下（disposed），不是激活失败', async () => {
+  it('拷配置的陷阱里停机：stop 落定，这条登记由停机拿下（disposed），不是激活失败（规则 16、17）', async () => {
     const app = makeApp();
     let stopping: Promise<void> | undefined;
     const { leaf, arm } = armedLeaf(() => {
@@ -152,7 +152,7 @@ describe('激活开头不夹外来代码', () => {
     expect(applies).toBe(0);
   });
 
-  it('拷配置的陷阱里卸载它 required 依赖的提供者：依赖方回到 pending，apply 没有被调用', async () => {
+  it('拷配置的陷阱里卸载它 required 依赖的提供者：依赖方回到 pending，apply 没有被调用（规则 8、15）', async () => {
     const app = makeApp();
     const dep = defineService<{ ping(): string }>('aew:dep');
     await app.plugin(
@@ -185,7 +185,7 @@ describe('激活开头不夹外来代码', () => {
     expect(applied).toBe(0);
   });
 
-  it('装配函数里卸载本插件：返回 true，注册表里没有它，apply 没有被调用', async () => {
+  it('装配函数里卸载本插件：返回 true，注册表里没有它，apply 没有被调用（规则 15）', async () => {
     const app = makeApp();
     let unloading: Promise<boolean> | undefined;
     const hooked = defineService<object, object>('aew:hooked', port => {
@@ -229,7 +229,7 @@ describe('激活开头不夹外来代码', () => {
     expect(binds).toBe(0);
   });
 
-  it('子日志器在登记时派生一次：启用、重启、改配置都不调用宿主日志器的 child', async () => {
+  it('子日志器在登记时派生一次：启用、重启、改配置都不调用宿主日志器的 child（接口约定「基础服务」）', async () => {
     const { logger, scopes } = countingLogger();
     const app = makeApp(logger);
     const derived = (): number => scopes.filter(scope => scope === 'p').length;

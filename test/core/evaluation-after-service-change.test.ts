@@ -32,7 +32,7 @@ function hopsLater<T>(hops: number, fn: () => T): T | Promise<T> {
   return chain.then(fn);
 }
 
-describe('登记的返回时机不取决于看不见的内部状态', () => {
+describe('登记的返回时机不取决于看不见的内部状态（规则 15）', () => {
   const HOPS = [0, 1, 2, 3];
 
   it.each(HOPS)('应用刚建好，隔 %i 个微任务登记：返回时已激活', async hops => {
@@ -76,7 +76,7 @@ describe('登记的返回时机不取决于看不见的内部状态', () => {
 });
 
 describe('服务变更之后的评估', () => {
-  it('同一个同步段里必需的服务下线又上线：依赖它的插件不拆', async () => {
+  it('同一个同步段里必需的服务下线又上线：依赖它的插件不拆（规则 8）', async () => {
     const app = makeApp();
     const host = app.bind({ provide });
     const off = host.provide.use(dep, { v: 1 });
@@ -98,7 +98,7 @@ describe('服务变更之后的评估', () => {
     expect([applies, disposes, states(app)]).toEqual([1, [], ['rk-steady=active']]);
   });
 
-  it('同一个同步段里连着几次服务变更：只通知一次', async () => {
+  it('同一个同步段里连着几次服务变更：只通知一次（规则 18）', async () => {
     const app = makeApp();
     const host = app.bind({ provide });
     host.provide.use(dep, { v: 1 });
@@ -117,7 +117,7 @@ describe('服务变更之后的评估', () => {
   });
 });
 
-describe('服务变更之后紧接着停机', () => {
+describe('服务变更之后紧接着停机（规则 8、16、17）', () => {
   it('必需的服务下线后在同一个同步段里停机：依赖方随停机关掉，清理只跑一次', async () => {
     const app = makeApp();
     const off = app.bind({ provide }).provide.use(dep, { v: 1 });

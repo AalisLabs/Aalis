@@ -11,7 +11,7 @@ const waitingFor = (app: App, id: string) =>
   app.plugins.getStatus().find(status => status.instanceId === id)?.waitingFor;
 
 describe('停机：没有依赖关系的同时关', () => {
-  it('A、B 互不依赖：两者的清理各等对方的清理开始，同时关才都关得完', async () => {
+  it('A、B 互不依赖：两者的清理各等对方的清理开始，同时关才都关得完（规则 13）', async () => {
     const app = new App({ logHub: new LogHub() });
     const entered = { A: deferred(), B: deferred() };
     const plugin = (name: 'A' | 'B', other: 'A' | 'B') =>
@@ -30,7 +30,7 @@ describe('停机：没有依赖关系的同时关', () => {
     expect([stateOf(app, 'A'), stateOf(app, 'B')]).toEqual(['disposed', 'disposed']);
   });
 
-  it('Q required P 的服务：Q 关完 P 才开始关，Q 卡住时不相干的 A、B 照样关完', async () => {
+  it('Q required P 的服务：Q 关完 P 才开始关，Q 卡住时不相干的 A、B 照样关完（规则 13、17）', async () => {
     const app = new App({ logHub: new LogHub() });
     const sp = defineService<object>('so-p');
     const trail: string[] = [];
@@ -88,7 +88,7 @@ describe('停机：没有依赖关系的同时关', () => {
 });
 
 // X 与谁都不相干；A、B 都 required P 的 s。A 的清理卡在 gate 上；B 的清理等 A 的清理开始后才做完：A、B 同时关才都关得完
-describe('随提供者一起被定下要关的使用方：彼此不排先后', () => {
+describe('随提供者一起被定下要关的使用方：彼此不排先后（规则 8、13、17）', () => {
   const s = defineService<object>('so-batch-s');
 
   async function world() {

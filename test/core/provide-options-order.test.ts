@@ -53,7 +53,7 @@ async function world(onWarn: (line: string) => void = () => {}) {
 }
 
 describe('provide 先读完选项，再判定与写入', () => {
-  it('选项的 getter 里卸载这个插件：这次登记被拒收，容器里没有这一条', async () => {
+  it('选项的 getter 里卸载这个插件：这次登记被拒收，容器里没有这一条（规则 2、15）', async () => {
     const svc = defineService<object>('po:unload');
     const { app, host, cap, lines } = await world();
     const off = cap(
@@ -73,7 +73,7 @@ describe('provide 先读完选项，再判定与写入', () => {
     expect(() => off()).not.toThrow();
   });
 
-  it('选项的 getter 里停机：这次登记被拒收，不记「服务已注册」', async () => {
+  it('选项的 getter 里停机：这次登记被拒收，不记「服务已注册」（规则 2、16）', async () => {
     const svc = defineService<object>('po:stop');
     const { app, cap, lines } = await world();
     let stopping: Promise<void> | undefined;
@@ -93,7 +93,7 @@ describe('provide 先读完选项，再判定与写入', () => {
     await stopping;
   });
 
-  it('选项上的每个 getter 只执行一次', async () => {
+  it('选项上的每个 getter 只执行一次（接口约定「发布的选项」）', async () => {
     const svc = defineService<object>('po:once');
     const { host, cap } = await world();
     const reads: string[] = [];
@@ -129,7 +129,7 @@ describe('provide 先读完选项，再判定与写入', () => {
     expect(host.services.use.inspect(svc).map(info => info.contextId)).toEqual(['model-a', 'model-b']);
   });
 
-  it('告警发出时，跟随这项服务的一方已经换到新登记的这一条', async () => {
+  it('告警发出时，跟随这项服务的一方已经换到新登记的这一条（规则 11）', async () => {
     const svc = defineService<{ n: number }>('po:notified');
     const events: string[] = [];
     const { app, cap } = await world(() => void events.push('warn'));
@@ -139,7 +139,7 @@ describe('provide 先读完选项，再判定与写入', () => {
     expect(events).toEqual(['follow 1', 'follow 2', 'warn']);
   });
 
-  it('登记没成（独占冲突）时不发撞名的告警', async () => {
+  it('登记没成（独占冲突）时不发撞名的告警（规则 9）', async () => {
     const svc = defineService<object>('po:exclusive');
     const twin = defineService<object>('po:exclusive');
     const { host, cap, lines } = await world();

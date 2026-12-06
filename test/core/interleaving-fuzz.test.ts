@@ -61,7 +61,7 @@ async function sweep(profile: Profile) {
   return found;
 }
 
-describe('插件管理随机交错', () => {
+describe('插件管理随机交错（规则 3、6、11、12、13、15、16、17）', () => {
   beforeEach(() => void vi.useFakeTimers());
   afterEach(() => void vi.useRealTimers());
 

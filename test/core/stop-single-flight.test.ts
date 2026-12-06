@@ -50,7 +50,7 @@ interface Box {
 }
 
 describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
-  it('并发两次 stop()：都落定、每个清理只跑一遍', async () => {
+  it('并发两次 stop()：都落定、每个清理只跑一遍（规则 16）', async () => {
     const { app, lines } = capturingApp();
     apps.push(app);
     const flushing = deferred();
@@ -82,7 +82,7 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
     expect({ a, b, flushes, closes }, lines.join(' | ')).toEqual({ a: 'ok', b: 'ok', flushes: 1, closes: 1 });
   });
 
-  it('清理回调里再次请求 stop()：共享完成对象，不重复启动停机', async () => {
+  it('清理回调里再次请求 stop()：共享完成对象，不重复启动停机（规则 12、16）', async () => {
     const { app, lines } = capturingApp();
     apps.push(app);
     const log: string[] = [];
@@ -113,7 +113,7 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
     expect(nested).toBe(stopping);
   });
 
-  it('清理期间的外部 stop() 不提前完成，继续等清理链逐个真正落定', async () => {
+  it('清理期间的外部 stop() 不提前完成，继续等清理链逐个真正落定（规则 3、12、16）', async () => {
     const { app } = capturingApp();
     apps.push(app);
     const flushEntered = deferred();
@@ -170,7 +170,7 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
     }
   });
 
-  it('同步日志回调中的 stop() 也汇入同一关闭，不重复启动停机', async () => {
+  it('同步日志回调中的 stop() 也汇入同一关闭，不重复启动停机（规则 16）', async () => {
     const { logger } = capturingLogger();
     let app: App;
     let nested: Promise<void> | undefined;
@@ -189,7 +189,7 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
     expect(calls).toBe(1);
   });
 
-  it('还在初始化的插件在取消信号的监听里再调 stop()：拿到同一个完成对象，不重复启动停机', async () => {
+  it('还在初始化的插件在取消信号的监听里再调 stop()：拿到同一个完成对象，不重复启动停机（规则 2、16）', async () => {
     const { app, lines } = capturingApp();
     apps.push(app);
     let nested: Promise<void> | undefined;
@@ -215,7 +215,7 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
     expect(lines.filter(line => line === 'info:正在停止...')).toHaveLength(1);
   });
 
-  it('「正在停止...」的日志回调里发起的五个管理动作（reload 带与不带配置各一次）都被拒，条目照常随停机关闭', async () => {
+  it('「正在停止...」的日志回调里发起的五个管理动作（reload 带与不带配置各一次）都被拒，条目照常随停机关闭（规则 16、17）', async () => {
     const { logger } = capturingLogger();
     let app: App;
     const applied: string[] = [];
@@ -276,7 +276,7 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
     expect([...applied].sort()).toEqual(['b', 'c', 'd', 'u']);
   });
 
-  it('stop 完成后再次 stop()：立即落定', async () => {
+  it('stop 完成后再次 stop()：立即落定（规则 16）', async () => {
     const { app } = capturingApp();
     apps.push(app);
     await app.plugin(definePlugin({ name: 'p', apply() {} }));
@@ -284,7 +284,7 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
     expect(await stopWithin(app, 500)).toBe('ok');
   });
 
-  it('没有正在初始化的插件时 Promise.resolve().then(reload) 与 stop() 并行：reload=false 且停机后 disposed', async () => {
+  it('没有正在初始化的插件时 Promise.resolve().then(reload) 与 stop() 并行：reload=false 且停机后 disposed（规则 16、17）', async () => {
     const app = new App({ logLevel: 'error' });
     apps.push(app);
     await app.plugin(
@@ -309,7 +309,7 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
     });
   });
 
-  it('停机中消费者清理期间 unload 提供者：立即 false，不去等正在关的那一次，消费者清理时仍写得进提供者', async () => {
+  it('停机中消费者清理期间 unload 提供者：立即 false，不去等正在关的那一次，消费者清理时仍写得进提供者（规则 13、16）', async () => {
     const { app } = capturingApp();
     apps.push(app);
     const store = defineService<Box>('sf-dispose-unl');

@@ -62,7 +62,7 @@ function world() {
   return { app, create, host: { provide: app.bind({ provide }).provide } };
 }
 
-describe('异步撤回时的提供者切换', () => {
+describe('异步撤回时的提供者切换（规则 3、11）', () => {
   it('不等旧撤回落地就在新选中的那一家上登记（旧提供者已不是选中的那一家）；关闭等到全部还没完成的撤回', async () => {
     const { app, host, create } = world();
     const gate = deferred();
@@ -88,7 +88,7 @@ describe('异步撤回时的提供者切换', () => {
   });
 });
 
-describe('同键替换失败', () => {
+describe('同键替换失败（规则 1）', () => {
   it('替换失败 = 该键完整撤销并抛给调用方；之后换提供者不复活旧登记', async () => {
     const { app, host, create } = world();
     const a = makeHub();
@@ -105,7 +105,7 @@ describe('同键替换失败', () => {
   });
 });
 
-describe('同键替换', () => {
+describe('同键替换（规则 1、11）', () => {
   /** 按登记先后记下名字的登记表 */
   const ordered = defineService<
     { register(name: string): () => void; names(): string[] },
@@ -142,7 +142,7 @@ describe('同键替换', () => {
   });
 });
 
-describe('调用型服务的有状态消费者——follow 取代整插件重启', () => {
+describe('调用型服务的有状态消费者——follow 取代整插件重启（规则 3、8、10、11）', () => {
   interface Sdk {
     tag: string;
     closed: boolean;

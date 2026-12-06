@@ -48,7 +48,7 @@ describe('uses → apply 的类型推导', () => {
     for (const app of apps.splice(0)) await app.stop().catch(() => {});
   });
 
-  it('声明了就拿得到；没声明的看不见；required 与 optional 同一选择层；业务层按描述符推导', async () => {
+  it('声明了就拿得到；没声明的看不见；required 与 optional 同一选择层；业务层按描述符推导（规则 6；接口约定「基础服务」、接口约定「描述符」）', async () => {
     const plugin = definePlugin({
       name: 'typed',
       uses: { kv, maybe: optional(kv), registry, provide, logger, hybrid: optional(hybrid) },
@@ -128,7 +128,7 @@ describe('uses → apply 的类型推导', () => {
     ).toThrow('不是服务描述符');
   });
 
-  it('不声明任何能力的插件照样合法（归属与关闭由框架管理，不取决于声明了什么）', async () => {
+  it('不声明任何能力的插件照样合法（归属与关闭由框架管理，不取决于声明了什么）（规则 6）', async () => {
     const bare = definePlugin({ name: 'bare', apply() {} });
     const app = new App({ logLevel: 'error' });
     apps.push(app);
@@ -215,7 +215,7 @@ describe('定义对象的 uses / apply', () => {
     );
   });
 
-  it('apply 非函数：definePlugin 抛；手写 register 返回 false 且不登记', async () => {
+  it('apply 非函数：definePlugin 抛；手写 register 返回 false 且不登记（规则 15）', async () => {
     expect(() => definePlugin(asDef({ name: 'no-apply' }))).toThrow('插件 "no-apply" 的 apply 必须是函数');
     const app = new App({ logLevel: 'error' });
     apps.push(app);

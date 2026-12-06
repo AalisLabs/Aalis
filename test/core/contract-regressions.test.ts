@@ -73,7 +73,7 @@ const sinkPlugin = (w: World, descriptor: ReturnType<typeof defineService<Sink>>
   });
 
 describe('关闭的先后', () => {
-  it('宿主的根最后关：插件清理时根提供的服务还在，根的清理在全部插件关完之后', async () => {
+  it('宿主的根最后关：插件清理时根提供的服务还在，根的清理在全部插件关完之后（规则 14）', async () => {
     const w = world();
     const store = defineService<Sink>('zz-aa-store');
     const host = w.app.bind({ provide, lifecycle });
@@ -97,7 +97,7 @@ describe('关闭的先后', () => {
     expect(w.log).toEqual(['close:plugin', 'close:root']);
   });
 
-  it('required 依赖消失，一起被拿下的几个：使用方先于它 required 的提供者关完，与注册先后无关', async () => {
+  it('required 依赖消失，一起被拿下的几个：使用方先于它 required 的提供者关完，与注册先后无关（规则 8、13）', async () => {
     for (const consumerFirst of [true, false]) {
       const w = world();
       const gate = defineService<object>('zz-aa-gate');
@@ -139,7 +139,7 @@ describe('关闭的先后', () => {
     }
   });
 
-  it('依赖丢失、随之被拿下：站不住的插件一起被定下要关，使用方清理时它 required 的上游仍在', async () => {
+  it('依赖丢失、随之被拿下：站不住的插件一起被定下要关，使用方清理时它 required 的上游仍在（规则 8、13）', async () => {
     const w = world();
     const gate = defineService<object>('zz-aa-cascade-gate');
     const mem = defineService<Sink>('zz-aa-cascade-mem');
@@ -176,7 +176,7 @@ describe('关闭的先后', () => {
     expect(w.app.plugins.getStatus().map(p => p.state)).toEqual(['pending', 'pending']);
   });
 
-  it('依赖丢失、随之被拿下：已定下要关的提供者不算还在，使用方一起被定下，它清理时剩下的那一家还在', async () => {
+  it('依赖丢失、随之被拿下：已定下要关的提供者不算还在，使用方一起被定下，它清理时剩下的那一家还在（规则 8、13）', async () => {
     const w = world();
     const gate = defineService<object>('zz-aa-closing-gate');
     const mem = defineService<object>('zz-aa-closing-mem');
@@ -211,7 +211,7 @@ describe('关闭的先后', () => {
     expect(seen, w.warnings.join(' | ')).toEqual([true]);
   });
 
-  it('停机途中又来卸载一个提供者：被拒，提供者照旧等 required 它的使用方关完', async () => {
+  it('停机途中又来卸载一个提供者：被拒，提供者照旧等 required 它的使用方关完（规则 13、16）', async () => {
     const w = world();
     const store = defineService<Sink>('zz-aa-store2');
     const gate = deferred();
@@ -259,7 +259,7 @@ describe('等待业务交出来的 Promise', () => {
   });
 });
 
-describe('归属表', () => {
+describe('归属表（规则 3、11）', () => {
   it('register 回调里重入 add：换提供者重挂时每条只登记一次，关闭后枢纽清空', async () => {
     const w = world();
     interface Item {
@@ -309,7 +309,7 @@ describe('归属表', () => {
   });
 });
 
-describe('调度与类型面', () => {
+describe('调度与类型面（规则 15；接口约定「描述符」）', () => {
   it('另一份 core 造的描述符与 optional 包装：注册时按 error 点名拒绝，定义时直接抛错；provide 只按服务名登记、照常可用', async () => {
     type CoreNs = typeof import('../../packages/core/src/index.js');
     const srcRoot = fileURLToPath(new URL('../../packages/core/src', import.meta.url));

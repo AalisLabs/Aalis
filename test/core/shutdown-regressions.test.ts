@@ -29,7 +29,7 @@ async function within<T>(work: false | Promise<T>, ms = 1_000, label = '操作')
 }
 
 describe('停机回归', () => {
-  it('disable 的异步清理中开始 stop：释放后 stop 落定、没有插件停在初始化中，消费者只清理一次、清理时提供者还在', async () => {
+  it('disable 的异步清理中开始 stop：释放后 stop 落定、没有插件停在初始化中，消费者只清理一次、清理时提供者还在（规则 13、15、16）', async () => {
     const app = quietApp();
     const store = defineService<{ save(data: string): void }>('shutdown-regressions:store');
     const entered = deferred();
@@ -163,7 +163,7 @@ describe('停机回归', () => {
     expect.soft(app.plugins.getPlugin(`new-${phase}`)).toBeUndefined();
   }
 
-  it('停机进行中（宿主根卡在清理里），各管理动作拒绝且不改变现有条目', async () => {
+  it('停机进行中（宿主根卡在清理里），各管理动作拒绝且不改变现有条目（规则 16）', async () => {
     const { app, effects } = await setupAdminStates();
     const entered = deferred();
     const release = deferred();
@@ -181,7 +181,7 @@ describe('停机回归', () => {
     }
   });
 
-  it('stop 完成后，各管理动作拒绝且不改变现有条目', async () => {
+  it('stop 完成后，各管理动作拒绝且不改变现有条目（规则 16）', async () => {
     const { app, effects } = await setupAdminStates();
     await within(app.stop());
     await expectAdminRefused(app, effects, 'after-stop');

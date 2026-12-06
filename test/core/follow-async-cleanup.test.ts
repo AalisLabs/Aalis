@@ -66,7 +66,7 @@ async function watch(app: App, attach: Parameters<ServiceSelection<{ id?: string
 }
 
 describe('follow 异步 cleanup', () => {
-  it('拆卸路径：关闭等 cleanup 落地，拒绝记 warn 不逃逸', async () => {
+  it('拆卸路径：关闭等 cleanup 落地，拒绝记 warn 不逃逸（规则 3、4）', async () => {
     const { app, warnings, host } = makeApp();
     host.provide.use(svc, {});
     const { state, cleanup } = slowCleanup(20, 'cleanup failed');
@@ -76,7 +76,7 @@ describe('follow 异步 cleanup', () => {
     expect(warnings.some(w => w.includes('撤回拒绝'))).toBe(true);
   });
 
-  it('手动退订路径：早先启动的 cleanup 由随后的关闭等到', async () => {
+  it('手动退订路径：早先启动的 cleanup 由随后的关闭等到（规则 3、4）', async () => {
     const { app, warnings, host } = makeApp();
     host.provide.use(svc, {});
     const { state, cleanup } = slowCleanup(20, 'off failed');
@@ -88,7 +88,7 @@ describe('follow 异步 cleanup', () => {
     expect(warnings.some(w => w.includes('撤回拒绝'))).toBe(true);
   });
 
-  it('手动退订后不拆卸：清理落地即移出进行中工作的记录，随后关闭不悬挂', async () => {
+  it('手动退订后不拆卸：清理落地即移出进行中工作的记录，随后关闭不悬挂（规则 3）', async () => {
     const { app, host } = makeApp();
     host.provide.use(svc, {});
     const { state, cleanup } = slowCleanup(10);
@@ -100,7 +100,7 @@ describe('follow 异步 cleanup', () => {
     await app.plugins.unload('watcher');
   });
 
-  it('提供者切换路径：旧 cleanup 落定前不挂新实例；关闭等到它；拒绝被接住', async () => {
+  it('提供者切换路径：旧 cleanup 落定前不挂新实例；关闭等到它；拒绝被接住（规则 3、4、11）', async () => {
     const { app, warnings, host } = makeApp();
     const offA = host.provide.use(svc, { id: 'A' }, { entryId: 'root/A' });
     host.provide.use(svc, { id: 'B' }, { entryId: 'root/B' });
@@ -121,7 +121,7 @@ describe('follow 异步 cleanup', () => {
     expect(warnings.some(w => w.includes('撤回拒绝'))).toBe(true);
   });
 
-  it('回调里自退订并返回异步 cleanup：仍被等待', async () => {
+  it('回调里自退订并返回异步 cleanup：仍被等待（规则 3）', async () => {
     const { app, host } = makeApp();
     const { state, cleanup } = slowCleanup(20);
     // 服务晚于订阅上线：attach 在登记通知触发的跟随收敛里跑，此时 off 已赋值

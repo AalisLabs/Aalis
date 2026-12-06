@@ -81,7 +81,7 @@ function consumer(item: string) {
 }
 
 describe('服务变更时 core 的跟随就地收敛', () => {
-  it('自己提供又自己用的服务：激活落定时补登记已落定', async () => {
+  it('自己提供又自己用的服务：激活落定时补登记已落定（规则 11）', async () => {
     const { app } = world();
     const table = hub();
     await app.plugin(selfServing(table));
@@ -89,7 +89,7 @@ describe('服务变更时 core 的跟随就地收敛', () => {
     expect(table.items).toEqual(['builtin']);
   });
 
-  it('选择层的 watch 回调收到时跟随已经收敛', async () => {
+  it('选择层的 watch 回调收到时跟随已经收敛（规则 11）', async () => {
     const { app } = world();
     const table = hub();
     const seen: string[][] = [];
@@ -102,7 +102,7 @@ describe('服务变更时 core 的跟随就地收敛', () => {
   it.each([
     ['可选', 'active'],
     ['必需', 'pending'],
-  ])('提供者撤回时%s依赖的消费方：登记在撤回这次调用里摘掉', async (kind, settled) => {
+  ])('提供者撤回时%s依赖的消费方：登记在撤回这次调用里摘掉（规则 8、11）', async (kind, settled) => {
     const { app, host } = world();
     const table = hub();
     const off = host.provide.use(registry, table);
@@ -123,7 +123,7 @@ describe('服务变更时 core 的跟随就地收敛', () => {
     expect(app.plugins.getPlugin('zz-consumer')?.state).toBe(settled);
   });
 
-  it('切换偏好：登记在切换这次调用里搬到新选中的那一家', async () => {
+  it('切换偏好：登记在切换这次调用里搬到新选中的那一家（规则 11）', async () => {
     const { app, host } = world();
     const first = hub();
     const second = hub();
@@ -137,7 +137,7 @@ describe('服务变更时 core 的跟随就地收敛', () => {
   });
 
   // 服务变更的通知排队送、不嵌套：登记回调里那次 provide 引出的跟随排在后面，等外层这一条送完才挂上
-  it('登记回调里再 provide 另一个服务：那次 provide 返回时它引出的跟随还没挂上，外层的 provide 返回时已挂上，不重复登记', async () => {
+  it('登记回调里再 provide 另一个服务：那次 provide 返回时它引出的跟随还没挂上，外层的 provide 返回时已挂上，不重复登记（规则 11）', async () => {
     const { app } = world();
     const table = hub();
     const second = hub();
@@ -177,7 +177,7 @@ describe('服务变更时 core 的跟随就地收敛', () => {
   it.each([
     '没有别的插件在关',
     '别的插件被停用、卡在清理里',
-  ])('required 依赖撤回（%s）：跟随的清理在撤回这次调用里跑，消费者之后才关', async occupied => {
+  ])('required 依赖撤回（%s）：跟随的清理在撤回这次调用里跑，消费者之后才关（规则 8、11）', async occupied => {
     const { app, host } = world();
     const feature = defineService<object>('zz-sync-required');
     const off = host.provide.use(feature, {});
@@ -211,7 +211,7 @@ describe('服务变更时 core 的跟随就地收敛', () => {
   });
 
   // 原语与归属表条目在同一步里同步撤掉，不等下游交接：下游跟随收敛、watch 回调收到通知时，拆卸中提供者的条目都已不在
-  it('提供者拆卸：本激活的归属表条目先撤，下游跟随与 watch 回调之后才收到', async () => {
+  it('提供者拆卸：本激活的归属表条目先撤，下游跟随与 watch 回调之后才收到（规则 12）', async () => {
     const { app, host } = world();
     const table = hub();
     host.provide.use(registry, table);

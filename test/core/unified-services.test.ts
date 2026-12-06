@@ -31,7 +31,7 @@ function makeApp() {
 const me = defineService<unknown, symbol>('__t:unified-me', port => port.identity);
 
 describe('统一服务：第一方和第三方经过相同的容器与消费者解析', () => {
-  it('启动即枚举全部基础服务', () => {
+  it('启动即枚举全部基础服务（接口约定「基础服务」）', () => {
     const app = makeApp();
     const host = app.bind({ services });
     expect(host.services.use.names().sort()).toEqual(
@@ -39,7 +39,7 @@ describe('统一服务：第一方和第三方经过相同的容器与消费者�
     );
   });
 
-  it('资源口的成员与固定清单一致：不带服务名，binder 写在 defineService(name, …) 的闭包里', () => {
+  it('资源口的成员与固定清单一致：不带服务名，binder 写在 defineService(name, …) 的闭包里（接口约定「资源口」）', () => {
     const shape = defineService<unknown, string[]>('__t:unified-port', port => Object.keys(port).sort());
     expect(makeApp().bind({ shape }).shape.use).toEqual([
       'follow',
@@ -53,7 +53,7 @@ describe('统一服务：第一方和第三方经过相同的容器与消费者�
     ]);
   });
 
-  it('动态查询 config 和 lifecycle 得到提供者，凭调用者自身身份解析出与显式声明一致的视图', async () => {
+  it('动态查询 config 和 lifecycle 得到提供者，凭调用者自身身份解析出与显式声明一致的视图（规则 2；接口约定「基础服务」、接口约定「动态查询」、接口约定「资源口」）', async () => {
     const app = makeApp();
     const seen = new Map<
       string,
@@ -94,7 +94,7 @@ describe('统一服务：第一方和第三方经过相同的容器与消费者�
     expect(seen.get('right')?.viaLookup.signal.aborted).toBe(false);
   });
 
-  it('follow 换提供者时等待旧清理，只挂最新提供者', async () => {
+  it('follow 换提供者时等待旧清理，只挂最新提供者（规则 11）', async () => {
     const app = makeApp();
     const host = app.bind({ provide });
     const version = defineService<{ tag: string }>('__t:follow-version');
@@ -140,7 +140,7 @@ describe('统一服务：第一方和第三方经过相同的容器与消费者�
     }
   });
 
-  it('exclusive 对第一方与第三方使用同一规则，双向拒绝冲突，卸载后释放名称', async () => {
+  it('exclusive 对第一方与第三方使用同一规则，双向拒绝冲突，卸载后释放名称（规则 9；接口约定「基础服务」）', async () => {
     const app = makeApp();
     const host = app.bind({ provide, services });
     const unique = defineService<{ value: number }>('__t:exclusive');
@@ -167,7 +167,7 @@ describe('统一服务：第一方和第三方经过相同的容器与消费者�
     expect(host.services.use.get(ordinary)).toEqual({ value: 4 });
   });
 
-  it('登记型枢纽的登记随消费者撤回，在撤回回调执行前已同步切断', async () => {
+  it('登记型枢纽的登记随消费者撤回，在撤回回调执行前已同步切断（规则 12）', async () => {
     const app = makeApp();
     const host = app.bind({ provide });
     const registry = new HubRegistry();

@@ -37,7 +37,7 @@ function world() {
 const coded = (code: CoreFailureCode, data: Record<string, unknown>) => expect.objectContaining({ code, ...data });
 
 describe('插件失败', () => {
-  it('failure 是 apply 抛出的原值，error 由它现算；失败的那一刻就有值，关的期间是 deactivating、关完是 error；getStatus 与 getPlugin 一致', async () => {
+  it('failure 是 apply 抛出的原值，error 由它现算；失败的那一刻就有值，关的期间是 deactivating、关完是 error；getStatus 与 getPlugin 一致（规则 7、17；接口约定「管理面」）', async () => {
     const app = world();
     const thrown = new Error('外层', { cause: new Error('内层') });
     const cleanup = deferred();
@@ -68,7 +68,7 @@ describe('插件失败', () => {
     expectEntry('error');
   });
 
-  it.each(['enable', 'reload'] as const)('%s 之后重新激活成功，failure 与 error 都清掉', async action => {
+  it.each(['enable', 'reload'] as const)('%s 之后重新激活成功，failure 与 error 都清掉（规则 7、15）', async action => {
     const app = world();
     let attempts = 0;
     await app.plugin(
@@ -88,7 +88,7 @@ describe('插件失败', () => {
     expect(entry.error).toBeUndefined();
   });
 
-  it('抛出 undefined（或不带值的 reject）时 failure 换成说明它的 Error，error 照旧是 undefined 的说明', async () => {
+  it('抛出 undefined（或不带值的 reject）时 failure 换成说明它的 Error，error 照旧是 undefined 的说明（规则 7、17）', async () => {
     const app = world();
     await app.plugin(definePlugin({ name: 'silent', apply: () => Promise.reject() }));
     await pluginsSettled(app);
@@ -113,7 +113,7 @@ describe('插件失败', () => {
     expect(app.plugins.getPlugin('broken')!.error).toBeUndefined();
   });
 
-  it('reload 清掉上一次的失败：required 依赖此刻不在、转回 pending 时不留旧的失败原因', async () => {
+  it('reload 清掉上一次的失败：required 依赖此刻不在、转回 pending 时不留旧的失败原因（规则 15、17）', async () => {
     const app = world();
     const dep = defineService<object>('t:failure-dep');
     const off = app.bind({ provide }).provide.use(dep, {});
@@ -136,7 +136,7 @@ describe('插件失败', () => {
     expect(entry.error).toBeUndefined();
   });
 
-  it('激活失败的那次 apply 里登记的插件照常激活', async () => {
+  it('激活失败的那次 apply 里登记的插件照常激活（规则 6、7）', async () => {
     const app = world();
     let late: Promise<unknown> | undefined;
     await app.plugin(
@@ -157,7 +157,7 @@ describe('插件失败', () => {
 });
 
 describe('core 自己的失败带 code', () => {
-  it('独占登记期间再登记同名：exclusive-conflict，service 是服务名', async () => {
+  it('独占登记期间再登记同名：exclusive-conflict，service 是服务名（规则 9）', async () => {
     const app = world();
     const solo = defineService<object>('__t:failure-solo');
     app.bind({ provide }).provide.use(solo, {}, { exclusive: true });
@@ -175,7 +175,7 @@ describe('core 自己的失败带 code', () => {
     );
   });
 
-  it('选不到提供者：service-unavailable，钉住失效给 provider', async () => {
+  it('选不到提供者：service-unavailable，钉住失效给 provider（规则 10）', async () => {
     const app = world();
     const kv = defineService<{ tag: string }>('__t:failure-kv');
     const host = app.bind({ provide });
@@ -219,7 +219,7 @@ describe('展示值原样转交', () => {
     expect(app.plugins.getStatus().find(s => s.instanceId === 'shown')!.displayName).toBe(display);
   });
 
-  it('服务提供者的 label：inspect、all 与选择层的条目原样给出', async () => {
+  it('服务提供者的 label：inspect、all 与选择层的条目原样给出（接口约定「动态查询」）', async () => {
     const app = world();
     const labelled = defineService<object>('__t:failure-labelled');
     const host = app.bind({ provide, services });

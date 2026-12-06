@@ -155,7 +155,7 @@ const states = (app: App, ids: string[]) => ids.map(id => `${id}:${app.plugins.g
 
 describe('判谁随之被拿下时只认站得住的提供者', () => {
   for (const [name, { build, before, dependents }] of Object.entries(shapes)) {
-    it(`${name}：停用底层提供者，依赖方都回到 pending；启用后全部重新激活`, async () => {
+    it(`${name}：停用底层提供者，依赖方都回到 pending；启用后全部重新激活（规则 5、8）`, async () => {
       const w = await world(build);
       expect(w.call()).toBe(before);
       await w.app.plugins.disable('base');
@@ -168,7 +168,7 @@ describe('判谁随之被拿下时只认站得住的提供者', () => {
       expect(w.call()).toBe(before);
     });
 
-    it(`${name}：底层提供者自己撤回登记，依赖方都回到 pending；重新登记后全部重新激活`, async () => {
+    it(`${name}：底层提供者自己撤回登记，依赖方都回到 pending；重新登记后全部重新激活（规则 5、8）`, async () => {
       const w = await world(build);
       w.withdraw();
       await pluginsSettled(w.app);
@@ -185,7 +185,7 @@ describe('判谁随之被拿下时只认站得住的提供者', () => {
     ['选中的', 'first', 'second'],
     ['没选中的', 'second', 'first'],
   ]) {
-    it(`必需的服务有两家提供，依赖方最先登记：${which}那一家因它自己的依赖被拿下，另一家站得住，依赖方不重启`, async () => {
+    it(`必需的服务有两家提供，依赖方最先登记：${which}那一家因它自己的依赖被拿下，另一家站得住，依赖方不重启（规则 5、8）`, async () => {
       const app = await started([
         plain('consumer', [], [S]),
         plain('foot', [T], []),
@@ -204,7 +204,7 @@ describe('判谁随之被拿下时只认站得住的提供者', () => {
     });
   }
 
-  it('另一家提供者还在初始化、已经登记了服务：算站得住，原来那一家停用后依赖方不重启', async () => {
+  it('另一家提供者还在初始化、已经登记了服务：算站得住，原来那一家停用后依赖方不重启（规则 5、8）', async () => {
     const app = await started([plain('q', [S], []), plain('c', [], [S])]);
     const registered = deferred();
     const release = deferred();
@@ -233,7 +233,7 @@ describe('判谁随之被拿下时只认站得住的提供者', () => {
     expect(applied.get('c')).toBe(1);
   });
 
-  it('停用一个不相干的插件：两级依赖链上的插件都站得住，不重启', async () => {
+  it('停用一个不相干的插件：两级依赖链上的插件都站得住，不重启（规则 8）', async () => {
     const app = await started([plain('p0', [T], []), plain('p1', [S], [T]), plain('c', [], [S]), plain('x', [], [])]);
     await app.plugins.disable('x');
     await pluginsSettled(app);
@@ -241,7 +241,7 @@ describe('判谁随之被拿下时只认站得住的提供者', () => {
     expect([...applied.values()]).toEqual([1, 1, 1, 1]);
   });
 
-  it('同一个服务写在两个键上，另一个 required 服务没了：回到 pending', async () => {
+  it('同一个服务写在两个键上，另一个 required 服务没了：回到 pending（规则 5、8）', async () => {
     const app = await started([plain('ps', [S], []), plain('pt', [T], []), plain('d', [], [S, S, T])]);
     await app.plugins.disable('pt');
     await pluginsSettled(app);

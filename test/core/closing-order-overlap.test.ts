@@ -22,7 +22,7 @@ function world() {
 }
 
 describe('先后被定下要关的激活', () => {
-  it('c 已被定下、在等使用方 d 关完；这时卸载 p（c required p 的 sn，p required c 也提供的 sm）：两者互相等，合成一组、记一条 warn，一起等 d 关完才开始关', async () => {
+  it('c 已被定下、在等使用方 d 关完；这时卸载 p（c required p 的 sn，p required c 也提供的 sm）：两者互相等，合成一组、记一条 warn，一起等 d 关完才开始关（规则 12、13、17）', async () => {
     const { app, trace, knots, status } = world();
     const sn = defineService<{ from: string }>('cpo-r-sn');
     const sm = defineService<{ from: string }>('cpo-r-sm');
@@ -81,7 +81,7 @@ describe('先后被定下要关的激活', () => {
     expect(knotIds(knots[0])).toEqual(['cpo-c', 'cpo-p']);
   });
 
-  it('提供者 p 已被定下、在等使用方 c1 关完；这时又有 required 它的 c2 被定下：p 也等 c2 关完才开始关', async () => {
+  it('提供者 p 已被定下、在等使用方 c1 关完；这时又有 required 它的 c2 被定下：p 也等 c2 关完才开始关（规则 8、13、17）', async () => {
     const { app, trace, knots, status } = world();
     const s = defineService<object>('cpo-late-s');
     const entered = { c1: deferred(), c2: deferred() };
@@ -130,7 +130,7 @@ describe('先后被定下要关的激活', () => {
     expect(knots).toEqual([]);
   });
 
-  it('两个使用方 a、b 已被卸载、卡在清理里，卸载它们共同 required 的提供者 x：x 等两个都关完；随 x 被定下的 y 只被 a 挡着，a 关完它就开始关', async () => {
+  it('两个使用方 a、b 已被卸载、卡在清理里，卸载它们共同 required 的提供者 x：x 等两个都关完；随 x 被定下的 y 只被 a 挡着，a 关完它就开始关（规则 8、13、17）', async () => {
     const { app, trace, status } = world();
     const sx = defineService<object>('cpo-w-sx');
     const sy = defineService<object>('cpo-w-sy');
@@ -185,7 +185,7 @@ describe('先后被定下要关的激活', () => {
     expect(trace).toEqual(['a 清理完', 'y 清理', 'b 清理完', 'x 清理']);
   });
 
-  it('同一次激活被两个管理动作一起定下要关：只关一次、关完起一次新实例，另一个动作做完时不动它', async () => {
+  it('同一次激活被两个管理动作一起定下要关：只关一次、关完起一次新实例，另一个动作做完时不动它（规则 6、15）', async () => {
     const { app, trace } = world();
     const sv = defineService<{ from: string }>('cpo-twice-sv');
     const gates = { c: deferred(), p: deferred() };

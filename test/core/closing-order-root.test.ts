@@ -35,7 +35,7 @@ function world() {
   return { app, log, saved, knots: () => lines.filter(line => line.includes('互相等')) };
 }
 
-describe('关闭先后：宿主的根与插件互用', () => {
+describe('关闭先后：宿主的根与插件互用（规则 13、14）', () => {
   it('根 required 用插件的服务：插件同样不等根，根清理时用不到它；不记互相等', async () => {
     const w = world();
     const store = defineService<Store>('ck-req-store');
@@ -84,7 +84,7 @@ describe('关闭先后：宿主的根与插件互用', () => {
   });
 });
 
-describe('关闭先后：插件之间只靠 optional 互用', () => {
+describe('关闭先后：插件之间只靠 optional 互用（规则 13、14）', () => {
   it('根 optional 用 left、left optional 用 right、right required 根的服务：right 清理时根的服务还在，根清理时插件都已关完；不记互相等', async () => {
     const w = world();
     const g = defineService<Store>('ck-3-g');

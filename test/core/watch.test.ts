@@ -67,7 +67,7 @@ const provider = (name: string) =>
   });
 
 describe('选择层的 watch', () => {
-  it('提供者上线、下线、偏好切换都通知；登记时不调，回调里读到变化后的名单', async () => {
+  it('提供者上线、下线、偏好切换都通知；登记时不调，回调里读到变化后的名单（规则 11）', async () => {
     const { app } = await world();
     const seen: string[][] = [];
     await app.plugin(
@@ -99,7 +99,7 @@ describe('选择层的 watch', () => {
     expect(seen.at(-1)).toEqual(['p1']);
   });
 
-  it('不在变更方的调用栈上调，同一个同步段里的多次变化合并成一次', async () => {
+  it('不在变更方的调用栈上调，同一个同步段里的多次变化合并成一次（规则 11）', async () => {
     const { app } = await world();
     let calls = 0;
     const host = app.bind({ provide, model: optional(model) });
@@ -115,7 +115,7 @@ describe('选择层的 watch', () => {
     expect(calls).toBe(2);
   });
 
-  it('只通知这个服务的变化', async () => {
+  it('只通知这个服务的变化（规则 11）', async () => {
     const { app } = await world();
     let calls = 0;
     const host = app.bind({ provide, model: optional(model) });
@@ -125,7 +125,7 @@ describe('选择层的 watch', () => {
     expect(calls).toBe(0);
   });
 
-  it('退订之后不调，排上之后才退订的也不调', async () => {
+  it('退订之后不调，排上之后才退订的也不调（规则 11）', async () => {
     const { app } = await world();
     const log: string[] = [];
     const host = app.bind({ provide, model: optional(model) });
@@ -140,7 +140,7 @@ describe('选择层的 watch', () => {
     offQueued();
   });
 
-  it('同一个函数登记两次各算一条', async () => {
+  it('同一个函数登记两次各算一条（规则 11）', async () => {
     const { app } = await world();
     let calls = 0;
     const fn = () => void calls++;
@@ -152,7 +152,7 @@ describe('选择层的 watch', () => {
     expect(calls).toBe(1);
   });
 
-  it('订阅方被定下要关之后不调：开始关之前的变化、关完之后的变化都不通知', async () => {
+  it('订阅方被定下要关之后不调：开始关之前的变化、关完之后的变化都不通知（规则 11）', async () => {
     const { app } = await world();
     let calls = 0;
     const held = defineService<object>('watch-test:held');
@@ -202,7 +202,7 @@ describe('选择层的 watch', () => {
     expect(calls).toBe(1);
   });
 
-  it('回调抛错或拒绝：只记在订阅方名下，别的订阅者照常收到', async () => {
+  it('回调抛错或拒绝：只记在订阅方名下，别的订阅者照常收到（规则 4）', async () => {
     const { app, warns } = await world();
     let good = 0;
     await Promise.all([
@@ -237,7 +237,7 @@ describe('选择层的 watch', () => {
     ]);
   });
 
-  it('激活被定下要关之后登记：拒收，同一次激活只告警一条', async () => {
+  it('激活被定下要关之后登记：拒收，同一次激活只告警一条（规则 2）', async () => {
     const { app, warns } = await world();
     let calls = 0;
     let selection!: { watch(fn: () => void): () => void };
@@ -267,7 +267,7 @@ describe('选择层的 watch', () => {
 });
 
 describe('plugins.watch', () => {
-  it('注册、停用、启用、重启、卸载、激活失败之后都通知，最后一次读到动作落定后的状态；登记时不调', async () => {
+  it('注册、停用、启用、重启、卸载、激活失败之后都通知，最后一次读到动作落定后的状态；登记时不调（规则 18）', async () => {
     const { app } = await world();
     const seen: string[] = [];
     app.plugins.watch(
@@ -325,7 +325,7 @@ describe('plugins.watch', () => {
     expect(latest()).toBe('');
   });
 
-  it('只登记禁用条目：名单多了一行照样通知；被拒的登记不通知', async () => {
+  it('只登记禁用条目：名单多了一行照样通知；被拒的登记不通知（规则 15、18）', async () => {
     const { app } = await world();
     const seen: string[] = [];
     app.plugins.watch(
@@ -346,7 +346,7 @@ describe('plugins.watch', () => {
     expect(seen).toEqual(['off=disabled']);
   });
 
-  it('插件经 uses 声明的 plugins 服务登记：自己起来的那次评估里订阅已在，之后的变化照常通知，订阅方开始关闭后不调', async () => {
+  it('插件经 uses 声明的 plugins 服务登记：自己起来的那次评估里订阅已在，之后的变化照常通知，订阅方开始关闭后不调（规则 18）', async () => {
     const { app } = await world();
     const log: string[] = [];
     await app.plugin(
@@ -380,7 +380,7 @@ describe('plugins.watch', () => {
     expect(log).toEqual([]);
   });
 
-  it('停机开始之后不通知', async () => {
+  it('停机开始之后不通知（规则 18）', async () => {
     const { app } = await world();
     let calls = 0;
     await app.plugin(definePlugin({ name: 'a', apply() {} }));
@@ -390,7 +390,7 @@ describe('plugins.watch', () => {
     expect(calls).toBe(0);
   });
 
-  it('停机时还有插件在初始化：它落定时也不通知', async () => {
+  it('停机时还有插件在初始化：它落定时也不通知（规则 18）', async () => {
     const { app } = await world();
     const seen: string[] = [];
     let stopping = false;
@@ -407,7 +407,7 @@ describe('plugins.watch', () => {
     expect(seen).not.toContain('停机之后');
   });
 
-  it('退订之后不调', async () => {
+  it('退订之后不调（规则 18）', async () => {
     const { app } = await world();
     let calls = 0;
     const off = app.plugins.watch(() => void calls++);
@@ -418,7 +418,7 @@ describe('plugins.watch', () => {
     off();
   });
 
-  it('回调抛错：宿主经 app.plugins 登记的记在根名下，插件登记的记在插件名下', async () => {
+  it('回调抛错：宿主经 app.plugins 登记的记在根名下，插件登记的记在插件名下（规则 4）', async () => {
     const { app, warns } = await world();
     app.plugins.watch(() => {
       throw new Error('宿主的回调');
@@ -441,7 +441,7 @@ describe('plugins.watch', () => {
     ]);
   });
 
-  it('激活被定下要关之后登记：拒收，同一次激活只告警一条', async () => {
+  it('激活被定下要关之后登记：拒收，同一次激活只告警一条（规则 2）', async () => {
     const { app, warns } = await world();
     let calls = 0;
     let handle!: { watch(fn: () => void): () => void };

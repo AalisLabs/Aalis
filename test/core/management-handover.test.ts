@@ -53,7 +53,7 @@ describe('管理动作下依赖方先关完、提供者才开始关', () => {
   }
 
   for (const action of ['reload', 'unload', 'disable'] as const) {
-    it(`${action}(提供者)：依赖方先关完，清理时还能用到它`, async () => {
+    it(`${action}(提供者)：依赖方先关完，清理时还能用到它（规则 8、13）`, async () => {
       const { log, applies, state } = await scenario(action, 'mem');
       expect(log.slice(0, 2)).toEqual(['consumer dispose sees mem', 'mem dispose']);
       if (action === 'reload') {
@@ -66,7 +66,7 @@ describe('管理动作下依赖方先关完、提供者才开始关', () => {
   }
 
   for (const action of ['reload', 'unload', 'disable'] as const) {
-    it(`${action}(选中的提供者)、还有站得住的别家：依赖方不重启，提供者撤回登记之后打到剩下的那一家`, async () => {
+    it(`${action}(选中的提供者)、还有站得住的别家：依赖方不重启，提供者撤回登记之后打到剩下的那一家（规则 8、9、10、12、17）`, async () => {
       const app = world();
       const log: string[] = [];
       let applies = 0;
@@ -108,7 +108,7 @@ describe('管理动作下依赖方先关完、提供者才开始关', () => {
     });
   }
 
-  it('unload(选中的提供者)、还有站得住的别家：仍在初始化的依赖方不被拿下，apply 接着跑完', async () => {
+  it('unload(选中的提供者)、还有站得住的别家：仍在初始化的依赖方不被拿下，apply 接着跑完（规则 8、10）', async () => {
     const app = world();
     await app.plugin(memPlugin([], 'mem', 10));
     await app.plugin(memPlugin([], 'mem2'));
@@ -144,7 +144,7 @@ describe('管理动作下依赖方先关完、提供者才开始关', () => {
     expect(app.plugins.getPlugin('consumer')?.state).toBe('active');
   });
 
-  it('多级 required 下游一起被定下要关：逐级先关完，每一级清理时自己的依赖仍在；reload 时整条链各重启一次', async () => {
+  it('多级 required 下游一起被定下要关：逐级先关完，每一级清理时自己的依赖仍在；reload 时整条链各重启一次（规则 6、8、13）', async () => {
     const names = ['storage', 'memory', 'session-manager', 'agent'] as const;
     const svc = Object.fromEntries(names.map(n => [n, defineService<{ name: string }>(`t:handover:${n}`)])) as Record<
       (typeof names)[number],
@@ -200,7 +200,7 @@ describe('管理动作下依赖方先关完、提供者才开始关', () => {
 });
 
 describe('两个管理动作先后定下要关', () => {
-  it('后一个动作要关的提供者，等前一个动作里 required 它、还没关完的插件关完才开始关', async () => {
+  it('后一个动作要关的提供者，等前一个动作里 required 它、还没关完的插件关完才开始关（规则 13、17）', async () => {
     const app = world();
     const S = defineService<object>('t:overlap:s');
     const T = defineService<object>('t:overlap:t');
@@ -244,7 +244,7 @@ describe('两个管理动作先后定下要关', () => {
     expect(seen[0]).toBe('b 清理时 S 在');
   });
 
-  it('被定下要关、还没开始关的提供者不算在：再关剩下那家时，依赖方随这一批先关完，清理时服务仍在', async () => {
+  it('被定下要关、还没开始关的提供者不算在：再关剩下那家时，依赖方随这一批先关完，清理时服务仍在（规则 5、8、13、17）', async () => {
     const app = world();
     const S = defineService<{ gen: string }>('t:overlap:closing');
     const A = defineService<object>('t:overlap:only-a');
@@ -305,7 +305,7 @@ describe('两个管理动作先后定下要关', () => {
 });
 
 describe('提供者清理之前，跟随者交接落定', () => {
-  it('optional 跟随者的异步清理在提供者 onDispose 之前完成，清理期间提供者仍活着', async () => {
+  it('optional 跟随者的异步清理在提供者 onDispose 之前完成，清理期间提供者仍活着（规则 11、12；接口约定「follow 交出的句柄」）', async () => {
     const app = world();
     const S = defineService<{ alive: boolean }>('t:handover:s');
     const log: string[] = [];
@@ -342,7 +342,7 @@ describe('提供者清理之前，跟随者交接落定', () => {
     expect(app.plugins.getPlugin('follower')?.state).toBe('active');
   });
 
-  it('required 跟随者还有站得住的别家可跟：不重启，异步清理在提供者 onDispose 之前完成，随后挂到剩下的那一家', async () => {
+  it('required 跟随者还有站得住的别家可跟：不重启，异步清理在提供者 onDispose 之前完成，随后挂到剩下的那一家（规则 8、11、12；接口约定「follow 交出的句柄」）', async () => {
     const app = world();
     const S = defineService<{ name: string; alive: boolean }>('t:handover:required');
     const log: string[] = [];
@@ -431,7 +431,7 @@ describe('交接逐个驱动跟随者：慢跟随者不阻塞别人，变更通�
   it.each([
     'unload',
     'disable',
-  ] as const)('%s 提供者：前一个跟随者的清理还没落定时，后一个已清理完、watch 的订阅也已收到；提供者等前一个落定才清理', async action => {
+  ] as const)('%s 提供者：前一个跟随者的清理还没落定时，后一个已清理完、watch 的订阅也已收到；提供者等前一个落定才清理（规则 11、12；接口约定「follow 交出的句柄」）', async action => {
     const app = world();
     const log: string[] = [];
     const slow = deferred();
@@ -458,7 +458,7 @@ describe('交接逐个驱动跟随者：慢跟随者不阻塞别人，变更通�
     expect(log).toContain('p dispose');
   });
 
-  it('注册更高优先级的提供者：前一个跟随者的清理还没落定，后一个已换到新选中的那一家', async () => {
+  it('注册更高优先级的提供者：前一个跟随者的清理还没落定，后一个已换到新选中的那一家（规则 9、11）', async () => {
     const app = world();
     const log: string[] = [];
     const slow = deferred();
@@ -472,7 +472,7 @@ describe('交接逐个驱动跟随者：慢跟随者不阻塞别人，变更通�
     await vi.waitFor(() => expect(log).toContain('slow attach p2'));
   });
 
-  it('跟随者已在切走途中（旧清理还没完成）时卸载旧提供者：提供者等这次清理落定才关', async () => {
+  it('跟随者已在切走途中（旧清理还没完成）时卸载旧提供者：提供者等这次清理落定才关（规则 11、12）', async () => {
     const app = world();
     const log: string[] = [];
     await app.plugin(provider(log, 'p1'));
@@ -486,7 +486,7 @@ describe('交接逐个驱动跟随者：慢跟随者不阻塞别人，变更通�
     expect(log.indexOf('f cleanup end')).toBeLessThan(log.indexOf('p1 dispose'));
   });
 
-  it('watch 回调里等这次卸载返回：不与撤回互等', async () => {
+  it('watch 回调里等这次卸载返回：不与撤回互等（规则 3、11）', async () => {
     const app = world();
     const log: string[] = [];
     let unloading: Promise<boolean> | undefined;
@@ -514,7 +514,7 @@ describe('交接逐个驱动跟随者：慢跟随者不阻塞别人，变更通�
   });
 });
 
-describe('包装型提供者', () => {
+describe('包装型提供者（规则 5、6）', () => {
   it('两个包装型提供者（发布并 required 同一服务）先于底层提供者注册：它上线之后全部激活', async () => {
     const S = defineService<{ name: string }>('t:handover:wrapped');
     const app = world();
@@ -544,7 +544,7 @@ describe('包装型提供者', () => {
   });
 });
 
-describe('归属表条目与原语在同一步里同步撤掉，不等下游交接', () => {
+describe('归属表条目与原语在同一步里同步撤掉，不等下游交接（规则 12）', () => {
   it('提供者等慢跟随者交接期间：它登记到枢纽服务的条目已撤', async () => {
     interface Hub {
       add(name: string): () => void;
