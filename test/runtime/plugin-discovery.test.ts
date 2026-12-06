@@ -214,54 +214,21 @@ describe('冷启动：全部登记，等到没有正在初始化的插件才返�
     expect(app.plugins.getPlugin('rs-scan:work')?.state).toBe('active');
   });
 
-  it('找不到插件的单实例配置段逐段告警一次；已发现（含导入失败、定义校验不过）、已登记与多实例键不报', async () => {
-    const warns: string[] = [];
-    const logger: Logger = {
-      debug() {},
-      info() {},
-      warn: (message: string) => void warns.push(message),
-      error() {},
-      child: () => logger,
-    };
-    const { app, discovery } = world(
-      {
-        plugins: {
-          present: {},
-          'present:work': {},
-          broken: {},
-          'bad-def': { apiKey: 'sk-PLACEHOLDER' },
-          'pre-registered': {},
-          'gone-plugin': { apiKey: 'sk-PLACEHOLDER' },
-          'gone-plugin:x': {},
-        },
-      },
-      logger,
-    );
-    await app.plugin(definePlugin({ name: 'pre-registered', apply() {} }));
-    const loader: PluginLoader = {
-      async discover() {
-        return [
-          { name: 'present', source: 'stub' },
-          { name: 'broken', source: 'stub' },
-          // 装着但定义坏了（如包里自带一份 core）：它的配置段不是孤儿，不能引导去删
-          { name: 'bad-def', source: 'stub' },
-        ];
-      },
-      async load(desc) {
-        if (desc.name === 'broken') throw new Error('import failed');
-        if (desc.name === 'bad-def') return { name: 'bad-def', uses: { x: {} }, apply() {} } as never;
-        return definePlugin({ name: desc.name, reusable: true, apply() {} });
-      },
-    };
-    await discovery(loader).loadAll();
-    const orphan = warns.filter(w => w.startsWith('配置段'));
-    expect(orphan).toHaveLength(1);
-    expect(orphan[0]).toContain('"gone-plugin"');
-    expect(orphan[0]).toContain('可能含密钥');
-    expect(orphan[0]).not.toContain('sk-PLACEHOLDER');
-    // 多实例键归实例登记报：合法实例不报，孤儿实例只报一次
-    expect(warns.some(w => w.includes('present:work'))).toBe(false);
-    expect(warns.filter(w => w.includes('gone-plugin:x'))).toHaveLength(1);
+  it('没发现的插件留下的配置段（单实例与后缀实例）不登记、不告警：插件之后才被发现时，热扫描按这些段登记', async () => {
+    const { logger, warnings } = recording();
+    const { app, discovery } = world({ plugins: { late: { k: 1 }, 'late:x': { k: 2 } } }, logger);
+    const definitions: PluginDefinition[] = [];
+    const d = discovery(memoryLoader(definitions));
+    await d.loadAll();
+    expect(app.plugins.getPlugin('late')).toBeUndefined();
+    expect(app.plugins.getPlugin('late:x')).toBeUndefined();
+    // 插件可以晚到（如数据目录里自装、由别的插件接上的）：冷启动时找不到不等于没装
+    definitions.push(definePlugin({ name: 'late', reusable: true, apply() {} }));
+    await d.rescan();
+    await pluginsSettled(app);
+    expect(app.plugins.getPlugin('late')?.config).toEqual({ k: 1 });
+    expect(app.plugins.getPlugin('late:x')?.config).toEqual({ k: 2 });
+    expect(warnings).toEqual([]);
   });
 });
 
@@ -342,7 +309,7 @@ describe('热扫描', () => {
 });
 
 describe('热重载登记配置里的后缀实例', () => {
-  it('模块取注册表里已登记的定义，配置与禁用标记取自文档；已注册的跳过，模块未登记的告警跳过', async () => {
+  it('模块取注册表里已登记的定义，配置与禁用标记取自文档；已注册的跳过，模块没登记的不登记、不告警', async () => {
     const warns: string[] = [];
     const logger: Logger = {
       debug() {},
@@ -365,22 +332,14 @@ describe('热重载登记配置里的后缀实例', () => {
     expect(app.plugins.getPlugin('rs-hot:a')?.state).toBe('active');
     expect(app.plugins.getPlugin('rs-hot:a')?.config).toEqual({ k: 1 });
     expect(app.plugins.getPlugin('rs-hot:off')?.state).toBe('disabled');
-    expect(warns.filter(w => w.includes('"rs-gone:x"'))).toHaveLength(1);
+    expect(app.plugins.getPlugin('rs-gone:x')).toBeUndefined();
 
     await d.registerConfiguredInstances();
-    expect(warns.filter(w => w.includes('已注册'))).toEqual([]);
+    expect(warns).toEqual([]);
   });
 
-  it('主实例已卸载、后缀实例还在册：新出现的后缀段取在册实例的定义照常登记，不报模块未找到', async () => {
-    const warns: string[] = [];
-    const logger: Logger = {
-      debug() {},
-      info() {},
-      warn: (message: string) => void warns.push(message),
-      error() {},
-      child: () => logger,
-    };
-    const { app, store, discovery } = world({}, logger);
+  it('主实例已卸载、后缀实例还在册：新出现的后缀段取在册实例的定义照常登记', async () => {
+    const { app, store, discovery } = world();
     await app.plugin(definePlugin({ name: 'rs-main', reusable: true, apply() {} }));
     const d = discovery(memoryLoader([]));
     store.setPluginConfig('rs-main:a', {});
@@ -392,7 +351,6 @@ describe('热重载登记配置里的后缀实例', () => {
     await d.registerConfiguredInstances();
     await pluginsSettled(app);
     expect(app.plugins.getPlugin('rs-main:b')?.state).toBe('active');
-    expect(warns).toEqual([]);
   });
 
   it('同模块在册实例的定义不一致（主实例换过代码）：取主实例的', async () => {

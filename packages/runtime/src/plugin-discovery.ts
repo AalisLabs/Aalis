@@ -232,7 +232,8 @@ export function createPluginDiscovery(
   /**
    * 配置键里的 `name:suffix` 实例：模块查得到定义才登记，已在注册表的跳过。模块的定义取这一批新登记的（`batch`），
    * 没有就取注册表里该模块在册实例的（{@link moduleDefinitionOf}）：插件名已登记的包不再导入，
-   * 它的后缀实例跟已登记的定义走，与主实例跑同一份代码。
+   * 它的后缀实例跟已登记的定义走，与主实例跑同一份代码。查不到定义的先不登记：模块可能晚到（如别的插件接上的目录里的），
+   * 到时随热扫描登记。
    * 冷启动、热扫描与热重载共用，任何一处都不得少收
    */
   function configuredInstances(batch: ReadonlyMap<string, PluginDefinition> = new Map()): Registration[] {
@@ -242,22 +243,8 @@ export function createPluginDiscovery(
       if (!suffix || app.plugins.getPlugin(configKey)) continue;
       const definition = batch.get(moduleName) ?? moduleDefinitionOf(app, moduleName);
       if (definition) items.push(registration(definition, configKey));
-      else log.warn(`多实例配置 "${configKey}" 对应的模块 "${moduleName}" 未找到，跳过`);
     }
     return items;
-  }
-
-  /**
-   * 单实例配置段找不到对应插件（多为直接 `npm uninstall` 后残留）：冷启动时逐段告警一次。
-   * 发现到却没登记上的（导入失败、定义校验不过）已有加载错误，不重复报；多实例键由 {@link configuredInstances} 报。
-   */
-  function warnOrphanedConfig(discovered: PluginDescriptor[]): void {
-    const attempted = new Set(discovered.map(d => d.name));
-    for (const configKey of Object.keys(doc.get('plugins') ?? {})) {
-      if (parseInstanceId(configKey).suffix) continue;
-      if (attempted.has(configKey) || app.plugins.getPlugin(configKey)) continue;
-      log.warn(`配置段 "${configKey}" 对应的插件未找到，已忽略；若已卸载可删除该段（其中可能含密钥）`);
-    }
   }
 
   return {
@@ -266,7 +253,6 @@ export function createPluginDiscovery(
       log.info(`发现 ${discovered.length} 个插件`);
       const loaded = registrations(await importAll(discovered, false));
       const known = new Map(loaded.map(item => [item.definition.name, item.definition]));
-      warnOrphanedConfig(discovered);
       await register([...loaded, ...configuredInstances(known)]);
       // 调用方接着报没起来的插件，要等到没有正在初始化的插件。登记只等各自这一次初始化，靠别的插件在初始化里发布的服务
       // 才起的插件起在那之后，只有插件状态的通知看得到：通知到时条件成立的都已在初始化中，读到没有 activating 就是它们
