@@ -127,7 +127,7 @@ export interface PluginListItem extends PluginBlockers {
 export interface PluginListResponse {
   plugins: PluginListItem[];
   /**
-   * 配置文档里没装的插件留下的段：实例与它的模块都没登记，插件来源也没说这个包装着却加载失败。config 是文档形态，密钥字段上
+   * 配置文档里没有装载的插件留下的段：实例与它的模块都没登记，插件来源也没说这个包装着却加载失败。config 是文档形态，密钥字段上
    * 是引用
    */
   leftovers: Array<{ instanceId: string; config: Record<string, unknown> }>;

@@ -136,7 +136,7 @@ export default defineLocale<Source>()({
     'Deleted instance {instance} from the config file; shutting down, so the running instance was not unloaded',
   deleting: 'Deleted instance {instance} from the config file; unloading it',
   deleted: 'Deleted instance {instance}',
-  notLeftover: '{instance} is not a config section left by a plugin that is not installed',
+  notLeftover: '{instance} is not a config section left by a plugin that is not loaded',
   leftoverNotDeleted: 'The config of {instance} was not deleted: not written to the config file ({error})',
   leftoverDeleted: 'Deleted the config of {instance}',
   secretNotRemoved:

@@ -29,7 +29,7 @@ const SOURCE = {
   pluginTreeNoMatches: '没有匹配的插件',
   pluginTreeEmpty: '还没有安装插件',
   pluginTreeOtherInstances: '{name}的其余实例',
-  leftoverConfigs: '没装的插件留下的配置',
+  leftoverConfigs: '没有装载的插件留下的配置',
   leftoverSecrets: '含 {count, number} 个密钥',
   deleteLeftover: '删除 {instance} 的配置',
   deleteLeftoverConfirm: '删除 {instance} 的配置？',

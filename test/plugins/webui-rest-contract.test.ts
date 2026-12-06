@@ -415,7 +415,7 @@ describe('管理面 REST 的回应与契约', () => {
     });
 
     const port = await freePort();
-    // zz-gone 是没装的插件留下的段，zz-orphan 是没人引用的密钥：两条删除路由各删一个。WebUI 按配置文档登记（改成固定口令写
+    // zz-gone 是没有装载的插件留下的段，zz-orphan 是没人引用的密钥：两条删除路由各删一个。WebUI 按配置文档登记（改成固定口令写
     // 它的段）：口令是 persist 模式，存着的就是 TOKEN
     write(join(home, 'state', 'webui', 'token'), TOKEN);
     const webui = { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'persist', marketplaceRegistry: SEARCH };

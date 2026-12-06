@@ -27,7 +27,7 @@ export default defineLocale<Source>()({
   pluginTreeNoMatches: 'No matching plugins',
   pluginTreeEmpty: 'No plugins installed yet',
   pluginTreeOtherInstances: 'Other instances of {name}',
-  leftoverConfigs: 'Config left by plugins not installed',
+  leftoverConfigs: 'Config left by plugins not loaded',
   leftoverSecrets: 'Includes {count, plural, one {# secret} other {# secrets}}',
   deleteLeftover: 'Delete the config of {instance}',
   deleteLeftoverConfirm: 'Delete the config of {instance}?',

@@ -129,7 +129,7 @@ const SOURCE = {
   deletedShuttingDown: '已从配置文件删除实例 {instance}；停机中，未卸载运行中的实例',
   deleting: '已从配置文件删除实例 {instance}，正在卸载',
   deleted: '已删除实例 {instance}',
-  notLeftover: '{instance} 不是没装的插件留下的配置段',
+  notLeftover: '{instance} 不是没有装载的插件留下的配置段',
   leftoverNotDeleted: '未删除 {instance} 的配置：未写入配置文件（{error}）',
   leftoverDeleted: '已删除 {instance} 的配置',
   secretNotRemoved: '密钥 {key} 还没删：没保存成（{error}）；下次保存成功时，它仍没人引用就一并删掉',

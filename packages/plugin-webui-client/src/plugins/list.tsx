@@ -9,7 +9,7 @@ import { tr } from '../language';
 import { getJson, isRecord, issuesOf } from '../rest';
 
 // 插件列表：整页取一份，插件登记表变了（plugins.changed）或管理连接重连后重取。插件区、各处的插件显示名、
-// 「会话服务未启用」与页面占位的去处都读它；没装的插件留下的配置段与没人引用的密钥随它一起取
+// 「会话服务未启用」与页面占位的去处都读它；没有装载的插件留下的配置段与没人引用的密钥随它一起取
 
 export type PluginState = 'pending' | 'activating' | 'active' | 'deactivating' | 'disabled' | 'disposed' | 'error';
 
@@ -164,7 +164,7 @@ function parseRow(row: unknown): PluginRow {
   };
 }
 
-/** 没装的插件留下的配置段：实例 id 与文档形态的配置 */
+/** 没有装载的插件留下的配置段：实例 id 与文档形态的配置 */
 type Leftover = PluginListResponse['leftovers'][number];
 
 const isLeftover = (item: unknown): item is Leftover =>
@@ -194,7 +194,7 @@ function parse(body: unknown): PluginList {
 interface Plugins {
   /** 没取到之前为 undefined；重取失败时留着上一次的 */
   plugins?: readonly PluginRow[];
-  /** 没装的插件留下的配置段；没取到之前为空，下两项同 */
+  /** 没有装载的插件留下的配置段；没取到之前为空，下两项同 */
   leftovers: readonly Leftover[];
   /** 密钥存储里没人引用的键 */
   unreferencedSecrets: readonly string[];

@@ -325,7 +325,7 @@ async function setup({
       });
     },
   });
-  // zz-gone 是没装的插件留下的段
+  // zz-gone 是没有装载的插件留下的段
   const setLanguage = provideHostLanguage(app, language, { [OWNER]: { blob: FORGED }, 'zz-gone': { blob: FORGED } });
   if (host) {
     const home = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-webui-i18n-host-')));

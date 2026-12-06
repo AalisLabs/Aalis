@@ -652,7 +652,7 @@ interface FixedTokenRequest { token: string }
 | `POST /api/plugins/scan` | — | `{ ok: true, message, loaded }`：重新扫描插件目录，`loaded` 是新加载的插件 |
 | `POST /api/plugins/:name/instances` | `{ suffix, config? }` | `{ ok: true, message, instanceId, ignored }` |
 | `DELETE /api/plugins/:instanceId/instance` | — | `MessageResponse` |
-| `DELETE /api/plugins/:instanceId/leftover` | — | `MessageResponse`：删掉没装的插件留下的段（`leftovers` 里的一项）与它的停用标记并落盘，落盘之后只有它引用的密钥随之删掉；不是留下的段回 400 |
+| `DELETE /api/plugins/:instanceId/leftover` | — | `MessageResponse`：删掉没有装载的插件留下的段（`leftovers` 里的一项）与它的停用标记并落盘，落盘之后只有它引用的密钥随之删掉；不是留下的段回 400 |
 | `DELETE /api/secrets/:key` | — | `MessageResponse`：删掉密钥存储里一个没人引用的键（`unreferencedSecrets` 里的一个），落盘之后删掉；别的键回 400 |
 | `GET /api/config` | — | `HostConfigResponse` |
 | `PUT /api/config` | 核心键 → 新值，`null` 回到默认；只收核心键，别的顶层键回 400 | `{ ok: true, message, restartNeeded }` |
@@ -695,7 +695,7 @@ interface PluginListItem {
 }
 interface PluginListResponse {
   plugins: PluginListItem[];
-  leftovers: Array<{ instanceId: string; config: Record<string, unknown> }>; // 没装的插件留下的配置段：实例与它的模块都没登记，插件来源也没说这个包装着却加载失败；config 是文档形态
+  leftovers: Array<{ instanceId: string; config: Record<string, unknown> }>; // 没有装载的插件留下的配置段：实例与它的模块都没登记，插件来源也没说这个包装着却加载失败；config 是文档形态
   unreferencedSecrets: string[]; // 密钥存储里没被任何配置段引用的键，只有键名
   secretRefCounts: Record<string, number>; // 密钥键 → 配置文档里引用它的处数
 }

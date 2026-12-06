@@ -305,7 +305,7 @@ describe('实例树', () => {
   });
 });
 
-describe('没装的插件留下的配置与没人引用的密钥', () => {
+describe('没有装载的插件留下的配置与没人引用的密钥', () => {
   const LEFTOVERS = {
     plugins: PLUGINS,
     leftovers: [
@@ -323,8 +323,8 @@ describe('没装的插件留下的配置与没人引用的密钥', () => {
 
   it('列在插件树下方：段写实例 id 与只有它引用的密钥数，密钥写键名；不进「需要处理」', async () => {
     app = await renderApp('/plugins', {}, pluginRest(PLUGINS, { '/api/plugins': LEFTOVERS }));
-    await tree().findByRole('heading', { name: '没装的插件留下的配置' });
-    expect(rowsUnder('没装的插件留下的配置')).toEqual(['zz-gone含 1 个密钥', 'zz-gone:2']);
+    await tree().findByRole('heading', { name: '没有装载的插件留下的配置' });
+    expect(rowsUnder('没有装载的插件留下的配置')).toEqual(['zz-gone含 1 个密钥', 'zz-gone:2']);
     expect(rowsUnder('没人引用的密钥')).toEqual(['zz-orphan']);
     const rail = within(screen.getByRole('navigation', { name: '图标栏' }));
     expect(rail.getByRole('link', { name: '运行状况' })).toBeTruthy();
@@ -377,7 +377,7 @@ describe('没装的插件留下的配置与没人引用的密钥', () => {
       pluginRest(PLUGINS, { '/api/plugins': { ...LEFTOVERS, leftovers: [], unreferencedSecrets: [] } }),
     );
     await tree().findByRole('link', { name: '文档库' });
-    expect(tree().queryByRole('heading', { name: '没装的插件留下的配置' })).toBeNull();
+    expect(tree().queryByRole('heading', { name: '没有装载的插件留下的配置' })).toBeNull();
     expect(tree().queryByRole('heading', { name: '没人引用的密钥' })).toBeNull();
   });
 });

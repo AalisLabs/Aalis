@@ -14,7 +14,7 @@ import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
 
 // ════════════════════════════════════════════════════════════
-// 插件列表交出配置文档里留下的段与密钥存储里没人引用的键，两样都可以删。留下的段是没装的插件的段：实例与它的模块都没登记，
+// 插件列表交出配置文档里留下的段与密钥存储里没人引用的键，两样都可以删。留下的段是没有装载的插件的段：实例与它的模块都没登记，
 // 插件来源也没说这个包装着却加载失败（那样的段等包修好还用得上）。删段连同停用标记，落盘之后只有没人再引用的密钥随之删掉；
 // 删密钥只收没人引用的键。落盘失败的回执与改动类路由同一口径
 // ════════════════════════════════════════════════════════════
@@ -47,7 +47,7 @@ const SECRETS = {
 
 const keyed = { apiKey: { type: 'string', label: 'K', secret: true } } as const;
 
-/** 装着的 here、停用的 off，broken 装着却加载失败；gone 与 gone:2 没装。保存失败按 failSave 抛出，密钥文件按 failSecrets 写不成 */
+/** 装着的 here、停用的 off，broken 装着却加载失败；gone 与 gone:2 没有装载。保存失败按 failSave 抛出，密钥文件按 failSecrets 写不成 */
 async function world() {
   const failSave: { error?: Error } = {};
   const failSecrets = { on: false };
@@ -108,7 +108,7 @@ async function world() {
 }
 
 describe('GET /api/plugins 的 leftovers 与 unreferencedSecrets', () => {
-  it('列出没装的插件留下的段（含后缀实例），段是文档形态；装着的、停用的、装着却加载失败的、模块装着的后缀实例都不列', async () => {
+  it('列出没有装载的插件留下的段（含后缀实例），段是文档形态；装着的、停用的、装着却加载失败的、模块装着的后缀实例都不列', async () => {
     const w = await world();
     const body = await w.list();
     expect(body.leftovers).toEqual([
@@ -140,7 +140,7 @@ describe('DELETE /api/plugins/:instanceId/leftover', () => {
     for (const id of ['here', 'off', 'broken', 'here:extra', 'nope']) {
       expect(await w.removeLeftover(id), id).toEqual({
         status: 400,
-        body: { error: `${id} 不是没装的插件留下的配置段` },
+        body: { error: `${id} 不是没有装载的插件留下的配置段` },
       });
     }
     expect(w.doc.getAll()).toEqual(before);

@@ -105,7 +105,7 @@ function countSecretRefs(value: unknown, into: Record<string, number> = {}): Rec
 }
 
 /**
- * 配置文档里的段是不是没装的插件留下的：它的模块没登记（它自己也就没登记），插件来源也没说这个包装着却加载失败（那样的段等包
+ * 配置文档里的段是不是没有装载的插件留下的：它的模块没登记（它自己也就没登记），插件来源也没说这个包装着却加载失败（那样的段等包
  * 修好还用得上）
  */
 function leftoverOf(
@@ -798,7 +798,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     res.json({ ok: true, message: t(pm.getPlugin(instanceId) ? 'deleting' : 'deleted', { instance: instanceId }) });
   });
 
-  // 删掉没装的插件留下的段，连同停用标记（同名插件装回来时不再以停用态登记），再落盘；落盘之后只有它引用、别处没再引用的密钥
+  // 删掉没有装载的插件留下的段，连同停用标记（同名插件装回来时不再以停用态登记），再落盘；落盘之后只有它引用、别处没再引用的密钥
   // 由宿主随之删掉。没写进文件时撤回文档里的改动，口径同删实例
   route(expressApp, 'DELETE /api/plugins/:instanceId/leftover', gate(), async (req, res) => {
     const instanceId = req.params.instanceId;
