@@ -24,11 +24,15 @@
   scrollbar-width: none;
 }
 
-/* 标签占满标签栏的高度，选中的下划线压在栏的下边线上 */
+/*
+ * 标签占满标签栏的高度，选中的下划线压在栏的下边线上。最窄是点按范围减去标签之间的间距：字短的标签（两个汉字）点按范围
+ * 补到 --hit 见方时，相邻两个不重叠
+ */
 .tabs-tab {
   position: relative;
   flex-shrink: 0;
   align-self: stretch;
+  min-width: calc(var(--hit) - var(--space-4));
   padding: 0;
   border: 0;
   font-size: var(--text-sm);

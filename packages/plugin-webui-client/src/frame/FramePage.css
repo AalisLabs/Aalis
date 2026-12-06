@@ -15,6 +15,11 @@
   color: var(--color-text-2);
 }
 
+/* 框架占满所在的滚动区，滚动区本身不滚：不给它预留滚动槽，常显滚动条时框架右边才不空出一条 */
+:is(.tabs-panel, .panel-body):has(> .frame-page) {
+  scrollbar-gutter: auto;
+}
+
 /* 框架与加载态叠在同一格；格子的大小只由区域定，不受 iframe 的固有尺寸影响 */
 .frame-area {
   display: grid;

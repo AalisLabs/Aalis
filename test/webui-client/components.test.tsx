@@ -145,6 +145,92 @@ describe('Dialog', () => {
     expect(dialog.hasAttribute('open')).toBe(false);
   });
 
+  /** 打开操作发生在框架文档里（插件前端请宿主开外链确认框）：打开时宿主的焦点在 iframe 上；关上时 moveTo 给了就把焦点移到它 */
+  function Framed({ moveTo }: { moveTo?: () => HTMLElement }) {
+    const [shown, setShown] = useState(false);
+    const close = () => {
+      setShown(false);
+      moveTo?.().focus();
+    };
+    return (
+      <>
+        <iframe title="框架" />
+        <button type="button" onClick={() => setShown(true)}>
+          框架请求打开
+        </button>
+        <button type="button">别处</button>
+        <Dialog
+          open={shown}
+          title="打开外部链接？"
+          onClose={close}
+          footer={
+            <button type="button" data-autofocus onClick={close}>
+              取消
+            </button>
+          }
+        >
+          地址
+        </Dialog>
+      </>
+    );
+  }
+
+  it('关上后焦点没有落点时还给打开时宿主的焦点元素：打开时焦点在 iframe 上，按钮或 Esc 关上后焦点回到 iframe', () => {
+    render(<Framed />);
+    const iframe = screen.getByTitle('框架');
+    for (const shut of ['button', 'cancel'] as const) {
+      act(() => iframe.focus());
+      // 不经点按移焦点：打开的那一下在框架里
+      fireEvent.click(screen.getByRole('button', { name: '框架请求打开' }));
+      const dialog = screen.getByRole('dialog');
+      expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: '取消' }));
+      if (shut === 'button') fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+      else act(() => void dialog.dispatchEvent(new Event('cancel', { cancelable: true })));
+      expect(document.activeElement, shut).toBe(iframe);
+    }
+  });
+
+  it('关上时焦点已移到对话框外别处的：不抢回来，打开时的 iframe 也不中途拿到焦点', () => {
+    render(<Framed moveTo={() => screen.getByRole('button', { name: '别处' })} />);
+    const iframe = screen.getByTitle('框架');
+    act(() => iframe.focus());
+    fireEvent.click(screen.getByRole('button', { name: '框架请求打开' }));
+    const focused = vi.fn();
+    iframe.addEventListener('focus', focused);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '取消' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '别处' }));
+    expect(focused).not.toHaveBeenCalled();
+  });
+
+  it('开着被卸下时同样：关上时焦点还在框里，还给打开时的 iframe', () => {
+    const Host = ({ shown }: { shown: boolean }) => (
+      <>
+        <iframe title="框架" />
+        {shown && (
+          <Dialog
+            open
+            title="打开外部链接？"
+            onClose={() => {}}
+            footer={
+              <button type="button" data-autofocus>
+                取消
+              </button>
+            }
+          >
+            地址
+          </Dialog>
+        )}
+      </>
+    );
+    const { rerender } = render(<Host shown={false} />);
+    const iframe = screen.getByTitle('框架');
+    act(() => iframe.focus());
+    rerender(<Host shown />);
+    expect(document.activeElement).toBe(within(screen.getByRole('dialog')).getByRole('button', { name: '取消' }));
+    rerender(<Host shown={false} />);
+    expect(document.activeElement).toBe(iframe);
+  });
+
   /** 危险的确认、不危险的主要按钮与「取消」；submitted 给了就把危险的确认做成正文里那张表单的提交按钮 */
   function Risky({
     confirmed,

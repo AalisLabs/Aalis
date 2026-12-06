@@ -24,7 +24,7 @@
   background: var(--color-fill-2);
 }
 
-/* 当前项：金色指示条，另有底色与 aria-current */
+/* 当前项：金色指示条，另有底色与 aria-current。只是标记，点在它上面的落到行里的链接上 */
 .list-item-row[data-current]::before {
   position: absolute;
   top: var(--space-1);
@@ -34,6 +34,7 @@
   border-radius: var(--radius-full);
   background: var(--color-mark);
   content: "";
+  pointer-events: none;
 }
 
 .list-item-link {

@@ -40,13 +40,20 @@ export function Dialog({ open, title, onClose, size = 'confirm', footer, childre
   const titleId = useId();
 
   // 关上都经 close()，浏览器这才把焦点还给打开它的元素：open 变假时是，开着被卸下时也是。卸下时要赶在节点离开文档之前，
-  // 所以用 useLayoutEffect（它的清理在节点摘掉之前跑）
+  // 所以用 useLayoutEffect（它的清理在节点摘掉之前跑）。打开的操作发生在框架文档里时（插件前端请宿主开确认框）浏览器
+  // 记不到那个元素，关上后焦点停在 body 或关上的框里：这时还给打开时宿主的焦点元素（框架所在的 iframe；它已不在文档里时
+  // focus() 什么都不做）
   useLayoutEffect(() => {
     if (!open) return;
     const dialog = ref.current as HTMLDialogElement;
+    const opener = document.activeElement as HTMLElement | null;
     dialog.showModal();
     dialog.querySelector<HTMLElement>('[data-autofocus]')?.focus();
-    return () => dialog.close();
+    return () => {
+      dialog.close();
+      const focused = document.activeElement;
+      if (focused === document.body || dialog.contains(focused)) opener?.focus();
+    };
   }, [open]);
   const armed = useArmed(open);
   const hold = (event: MouseEvent) => {

@@ -335,7 +335,7 @@ function Archive() {
   const [open, setOpen] = useState(false);
   return (
     <section aria-label={tr('archived')}>
-      <div className="section-heading">
+      <div className="section-heading session-group-header">
         <Disclosure expanded={open} onToggle={() => setOpen(!open)}>
           {tr('archived')}
         </Disclosure>

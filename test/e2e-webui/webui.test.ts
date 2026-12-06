@@ -2977,6 +2977,26 @@ describe('插件前端的隔离', () => {
     expect([...raw.problems, ...probe.problems]).toEqual([]);
   }, 60_000);
 
+  it('放框架的那一层不预留滚动槽（常显滚动条时框架右边不空出一条）：会话面板与插件页都是；会话面板别的标签照旧预留', async () => {
+    const stack = await startStack({ 你好: '在的。' }, [framesPlugin()]);
+    const { page, problems } = await openPage(stack, desktop);
+    const gutter = (selector: string) => page.$eval(selector, element => getComputedStyle(element).scrollbarGutter);
+    const { newSession, send } = onViewport(false);
+    await newSession(page);
+    await send(page, '你好');
+    await page.waitForSelector(text('在的。'));
+    await page.locator(aria('设置', 'tab')).click();
+    expect(await gutter('aside .tabs-panel'), '「设置」标签').toBe('stable');
+    await page.locator(aria('打开标签', 'button')).click();
+    await page.locator(aria('子会话', 'menuitem')).click();
+    await frameIn(page, 'aside');
+    expect(await gutter('aside .tabs-panel'), '会话面板里的框架').toBe('auto');
+    await page.goto(`${stack.origin}${pagePath(FRAMES, 'probe')}`);
+    await frameIn(page, 'main');
+    expect(await gutter('main .panel-body'), '插件页的框架').toBe('auto');
+    expect(problems).toEqual([]);
+  }, 60_000);
+
   it('框架碰不到宿主：读父页面的文档抛错，cookie 与浏览器存储都读不到；顶层直接打开框架地址同样拿不到', async () => {
     const stack = await startStack({}, [framesPlugin()]);
     const { page, frame, problems } = await openFrame(stack);
@@ -3576,7 +3596,7 @@ describe('控件与文字的比例', () => {
     expect(problems).toEqual([]);
   }, 60_000);
 
-  it('触屏：会话页（审批等着）、会话设置（另开着带成员的多选）、会话默认的一层（手机上的第二屏）、房间表（选中一行）、计划任务、插件前端与它的两种确认框、平板的首页里，看得见的可点元素点按范围都不小于 44×44、贴在元素上、不被别的元素压住，有底色的按钮看得见的比点按范围矮；多选里一项只有字那一段能点，末尾不属于任何一项的那一行与复选框左对齐；插件前端的按钮、输入框与宿主的次要按钮、输入框一样，插件自己整个重置掉的按钮不挡住页面别处', async () => {
+  it('触屏：会话页（审批等着）、会话设置（另开着带成员的多选）、会话默认的一层（手机上的第二屏）、房间表（选中一行）、计划任务、插件前端与它的两种确认框、平板竖屏的首页，与平板横屏（1194 宽左栏停靠，1366 宽两侧都停靠）的首页与会话页里，看得见的可点元素点按范围都不小于 44×44、贴在元素上、不被别的元素压住，有底色的按钮看得见的比点按范围矮；多选里一项只有字那一段能点，末尾不属于任何一项的那一行与复选框左对齐；插件前端的按钮、输入框与宿主的次要按钮、输入框一样，插件自己整个重置掉的按钮不挡住页面别处', async () => {
     const stack = await startStack(
       {},
       [cronEnginePlugin, schedulerPlugin, await scaffolded(), framesPlugin(), groupedTools],
@@ -3596,6 +3616,7 @@ describe('控件与文字的比例', () => {
     await page.locator(aria('发送', 'button')).click();
     await page.waitForSelector(aria('审批', 'region'));
     await audit('会话页');
+    const sessionPath = `/s/${encodeURIComponent(await sessionIdOf(page))}`;
     const host = await hostControls(page);
     await page.locator(`main ${aria('更多', 'button')}`).click();
     await page.locator(aria('会话面板', 'menuitem')).click();
@@ -3676,6 +3697,19 @@ describe('控件与文字的比例', () => {
     const other = await openPage(stack, tablet);
     await other.page.waitForSelector(aria('消息', 'textbox'));
     await audit('平板', other.page);
+    const landscapes = [];
+    for (const [where, size] of [
+      ['平板横屏', { width: 1194, height: 834 }],
+      ['大平板横屏', { width: 1366, height: 1024 }],
+    ] as const) {
+      const opened = await openPage(stack, { ...tablet, ...size });
+      landscapes.push(...opened.problems);
+      await opened.page.waitForSelector(aria('消息', 'textbox'));
+      await audit(`${where}的首页`, opened.page);
+      await opened.page.goto(`${stack.origin}${sessionPath}`);
+      await opened.page.waitForSelector(aria('审批', 'region'));
+      await audit(`${where}的会话页`, opened.page);
+    }
 
     expect(faults).toEqual({
       会话页: [],
@@ -3688,11 +3722,15 @@ describe('控件与文字的比例', () => {
       插件前端的确认框: [],
       插件前端的外链确认框: [],
       平板: [],
+      平板横屏的首页: [],
+      平板横屏的会话页: [],
+      大平板横屏的首页: [],
+      大平板横屏的会话页: [],
     });
     expect(filled.length).toBeGreaterThan(0);
     expect(filled.filter(height => height >= 44)).toEqual([]);
-    expect([...problems, ...other.problems]).toEqual([]);
-  }, 90_000);
+    expect([...problems, ...other.problems, ...landscapes]).toEqual([]);
+  }, 150_000);
 
   it('触屏：外观页里看得见的可点元素点按范围都不小于 44×44、不被别的元素压住，「会话面板标签」一节行尾的「下移」与「显示」开关互不压住；平板与手机宽度都是，手机宽度不横向滚动', async () => {
     const stack = await startStack();
