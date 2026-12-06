@@ -64,7 +64,7 @@
 |  |  | `create-aalis-plugin` | 脚手架 CLI，物理生成新插件目录 |
 |  |  | `plugin-tool-browser` | 判断自带的 Chrome 是否已下载（包资产管理） |
 |  |  | `plugin-memory-sqlite/src/index.ts` | `statSync` 取数据库文件的设备号与 inode，判断两个实例是否打开了同一个库 |
-|  |  | `plugin-memory-files/src/index.ts` | `open` / `readFile` / `writeFile` / `rename` / `readdir` / `rm` / `mkdir` / `stat` / `truncate` 读写记忆的消息与元数据文件：新消息与归档追加在文件末尾，归档按位置读要的几行，按 inode、大小与修改时间核文件变了没有，改动先写临时文件再换上，存储服务没有这些 |
+|  |  | `plugin-memory-files/src/index.ts` | `open` / `readFile` / `writeFile` / `rename` / `readdir` / `rm` / `mkdir` / `stat` / `truncate` 读写记忆的消息与元数据文件：新消息与归档追加在文件末尾，消息按位置读要的几行，按 inode、大小与修改时间核文件变了没有，改动先写临时文件再换上，存储服务没有这些 |
 |  |  | `plugin-session-server/src/approvals.ts` | `appendFile` / `mkdir` 追加审批审计：只追加的记录，存储服务没有追加写 |
 |  |  | `plugin-session-server/src/dirs.ts` | `realpath` / `readdir` 列本机文件夹给界面逐层选工作区的目录：要列的是本机任意文件夹，不在存储根里 |
 |  |  | `plugin-usage-stats/src/index.ts` | `appendFile` / `mkdir` / `createReadStream` 追加与按行读回用量账本：只追加的记录，存储服务没有追加写与按行读 |

@@ -1,4 +1,4 @@
-// 本插件自己的原文字典：显示名、配置项、存放位置解析失败（插件失败原因）与读不出的文件
+// 本插件自己的原文字典：显示名、配置项、存放位置解析失败（插件失败原因）、读不出的文件与改动途中被改过的文件
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -12,6 +12,7 @@ const SOURCE = {
   crossSessionMaxLimitDescription: '跨会话最近消息查询允许的最大条数；调用方请求超过此值会被收窄到此上限',
   pathUnresolvable: '无法解析存放位置 {uri}（检查配置项 path）：{error}',
   lineUnreadable: '消息文件 {file} 第 {line} 行不是带数字 timestamp 的 JSON 对象',
+  fileChanged: '消息文件 {file} 在改动途中被改过，这次改动没有写入',
   metadataFileUnreadable: '元数据文件 {file} 不是 JSON 对象',
   metadataUnreadable: '元数据 {namespace}/{key} 的 data 不是对象',
 } as const;

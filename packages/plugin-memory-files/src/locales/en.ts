@@ -14,6 +14,7 @@ export default defineLocale<Source>()({
     'Maximum messages a cross-session recent-messages query may return; larger requests are narrowed to this limit',
   pathUnresolvable: 'Cannot resolve the location {uri} (check the path config item): {error}',
   lineUnreadable: 'Line {line} of the message file {file} is not a JSON object with a numeric timestamp',
+  fileChanged: 'The message file {file} changed while it was being updated; this update was not written',
   metadataFileUnreadable: 'The metadata file {file} is not a JSON object',
   metadataUnreadable: 'The data of metadata {namespace}/{key} is not an object',
 });

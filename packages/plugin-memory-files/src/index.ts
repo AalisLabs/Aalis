@@ -1,4 +1,4 @@
-// biome-ignore lint/style/noRestrictedImports: 新消息与归档在文件末尾追加，归档按位置读要的几行，按 inode、大小与修改时间核文件变了没有，改动先写同目录的临时文件再换上，存储服务没有这些；位置向存储服务要
+// biome-ignore lint/style/noRestrictedImports: 新消息与归档在文件末尾追加，消息按位置读要的几行，按 inode、大小与修改时间核文件变了没有，改动先写同目录的临时文件再换上，存储服务没有这些；位置向存储服务要
 import { mkdir, open, readdir, readFile, rename, rm, stat, truncate, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import {
@@ -95,7 +95,7 @@ async function ifPresent<T>(read: Promise<T>): Promise<T | undefined> {
 }
 
 /**
- * 文件的身份：inode、大小与修改时间。手改（编辑器另存换了文件也算）、别的实例写过都会变，读过的内容按它核还能不能用。
+ * 文件的身份：inode、大小与修改时间。手改（编辑器另存换了文件也算）、别的实例写过都会变，建过的位置表按它核还能不能用。
  * 空文件与不在的文件一样没有内容，都为 undefined
  */
 interface Stamp {
@@ -114,12 +114,17 @@ async function stampFile(file: string): Promise<Stamp | undefined> {
   return stats && stampOf(stats);
 }
 
-/** 先写同目录的临时文件再换上：中途出错或崩溃时原文件不动，不会只写一半。同一个文件的写在队里一个接一个，临时文件名不撞 */
-async function replaceFile(file: string, content: string | Buffer): Promise<void> {
+/**
+ * 先写同目录的临时文件再换上：中途出错或崩溃时原文件不动，不会只写一半。同一个文件的写在队里一个接一个，临时文件名不撞。
+ * 交回换上的文件的身份，在改名之前取（改名不动 inode、大小与修改时间）：改名成了就是换上了，之后没有会出错的步骤
+ */
+async function replaceFile(file: string, content: string | Buffer): Promise<Stamp | undefined> {
   await mkdir(dirname(file), { recursive: true });
   const tmp = `${file}.tmp`;
   await writeFile(tmp, content);
+  const stamp = stampOf(await stat(tmp));
   await rename(tmp, file);
+  return stamp;
 }
 
 /**
@@ -162,21 +167,28 @@ function parseRecord(text: string, unreadable: () => TextRef): Record<string, un
 // 每个会话两个文件，一行一条消息的 JSON：messages/<文件名>.jsonl 是活跃文件，放没归档的；archive/<文件名>.jsonl 是归档文件，
 // 放归档的。完整历史按时间排，同毫秒的归档文件里的在前（各按文件里的先后）。归档时同一毫秒的一组只把按写入序的前缀搬进归档
 // 文件，前缀之后再归档的带 archived: true 留在活跃文件（见 archiveSpan），这样排出的就是写入序。
+// 两个文件在内存里都只留位置表（LineIndex），消息用到才按位置读；改动只换改到的行，别的行一字不动。
 
 /** 存下的消息都有时间戳：没给的写入时补上 */
 type Stored = Message & { timestamp: number };
 
-/** 活跃文件里的一行：一条消息与它归档了没有 */
+/** 文件里的一行：一条消息与它带没带 archived: true */
 interface Entry {
   message: Stored;
   archived: boolean;
 }
 
-/** 归档文件里的一行在索引里的样子：时间戳与在文件里的起止字节（不含换行） */
+/**
+ * 位置表里的一行：所在的文件、时间戳、在文件里的起止字节（不含换行），与不读内容就要用到的两个标记：带没带 archived: true
+ * （活跃文件里带的不进取历史、数条数与跨会话查询）、是不是事件标记（取历史与数条数不数）
+ */
 interface Row {
+  file: string;
   ts: number;
   start: number;
   end: number;
+  archived: boolean;
+  control: boolean;
 }
 
 /** 一行的写法：消息的全部字段原样，归档的在开头带 archived: true */
@@ -190,28 +202,23 @@ function parseLine(line: string, file: string, n: number): Entry {
   return { message: message as unknown as Stored, archived: archived === true };
 }
 
-const timeOf = (item: Row | Entry) => ('ts' in item ? item.ts : item.message.timestamp);
+/** file 里起止在 start、end 的一行（内容是 entry）在位置表里的样子 */
+const rowOf = (file: string, { message, archived }: Entry, start: number, end: number): Row => ({
+  file,
+  ts: message.timestamp,
+  start,
+  end,
+  archived,
+  control: CONTROL_KINDS.includes(message.kind ?? ''),
+});
 
-/** 按时间排好的 length 项（第 i 项的时间是 timeAt(i)）里，第一项时间不早于 ts（after 为真时晚于 ts）的位置 */
-function search(length: number, timeAt: (i: number) => number, ts: number, after = false): number {
-  let lo = 0;
-  let hi = length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    const at = timeAt(mid);
-    if (at < ts || (after && at === ts)) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-}
-
-/** 两列按时间排好的合成一列，同毫秒 a 的在前（a 是归档文件的行时，排出的即完整历史的次序） */
-function merge<A extends Row | Entry, B extends Row | Entry>(a: readonly A[], b: readonly B[]): Array<A | B> {
-  const out: Array<A | B> = [];
+/** 两列按时间排好的行合成一列，同毫秒 a 的在前（a 是归档文件的行时，排出的即完整历史的次序） */
+function merge(a: readonly Row[], b: readonly Row[]): Row[] {
+  const out: Row[] = [];
   let i = 0;
   let j = 0;
   while (i < a.length || j < b.length) {
-    if (j === b.length || (i < a.length && timeOf(a[i]) <= timeOf(b[j]))) out.push(a[i++]);
+    if (j === b.length || (i < a.length && a[i].ts <= b[j].ts)) out.push(a[i++]);
     else out.push(b[j++]);
   }
   return out;
@@ -220,89 +227,119 @@ function merge<A extends Row | Entry, B extends Row | Entry>(a: readonly A[], b:
 /** 最后 n 项：n 为 0 时为空（slice(-0) 是全部），为 Infinity 时为全部 */
 const last = <T>(items: readonly T[], n: number) => items.slice(Math.max(0, items.length - n));
 
-/** 活跃文件里的各条，按时间升序、同毫秒按文件里的先后（即写入序）；空行跳过，文件不在时为空 */
-async function readActive(file: string): Promise<Entry[]> {
-  const text = (await ifPresent(readFile(file, 'utf8'))) ?? '';
-  const entries: Entry[] = [];
-  for (const [i, line] of text.split('\n').entries()) {
-    if (line.trim()) entries.push(parseLine(line, file, i + 1));
-  }
-  // sort 是稳定的，同毫秒的保持文件里的先后
-  return entries.sort((a, b) => a.message.timestamp - b.message.timestamp);
-}
+/** 位置表每行占几个数：时间戳、起、止、标记（带 archived: true 为 1，事件标记为 2） */
+const STRIDE = 4;
 
-/** 把一行的三个数写进 data 的 at 处 */
-function put(data: Float64Array, at: number, { ts, start, end }: Row): void {
+/** 把一行写进 data 的 at 处 */
+function put(data: Float64Array, at: number, { ts, start, end, archived, control }: Row): void {
   data[at] = ts;
   data[at + 1] = start;
   data[at + 2] = end;
+  data[at + 3] = (archived ? 1 : 0) | (control ? 2 : 0);
 }
 
 /**
- * 归档文件的索引：各行按时间、同毫秒按文件里的先后排，每行三个数（时间戳、在文件里的起止字节（不含换行））挨着存在一个
- * Float64Array 里，几十万行不是几十万个对象。连同建索引时文件的身份
+ * 一个文件的位置表：各行按时间、同毫秒按文件里的先后排，每行几个数（见 STRIDE）挨着存在一个 Float64Array 里，几十万行不是几十万
+ * 个对象；不留消息的内容。连同建表时文件的身份
  */
-class ArchiveIndex {
-  constructor(
+class LineIndex {
+  private constructor(
+    readonly file: string,
     private readonly data: Float64Array,
     readonly stamp: Stamp | undefined,
   ) {}
 
-  /** 读整个文件建索引：每行都解析一遍，读不出的报错点名；文件不在时为空 */
-  static async build(file: string, stamp: Stamp | undefined): Promise<ArchiveIndex> {
+  /** 排好的各行存成表 */
+  static of(file: string, rows: readonly Row[], stamp: Stamp | undefined): LineIndex {
+    const data = new Float64Array(rows.length * STRIDE);
+    for (const [i, row] of rows.entries()) put(data, i * STRIDE, row);
+    return new LineIndex(file, data, stamp);
+  }
+
+  /**
+   * 文件此刻的表：建过的（built）与文件的身份相同时就用它；不同（没建过、手改过、别的实例写过）时读整个文件重建，每行都解析一遍，
+   * 读不出的报错点名。文件不在时为空
+   */
+  static async load(file: string, built: LineIndex | undefined): Promise<LineIndex> {
+    // 先取身份再读：两者之间文件被改时，记下的身份比内容旧，下次核对时重建
+    const stamp = await stampFile(file);
+    if (built && sameStamp(built.stamp, stamp)) return built;
     const bytes = (await ifPresent(readFile(file))) ?? Buffer.alloc(0);
     const rows: Row[] = [];
     for (let start = 0, n = 1; start < bytes.length; n++) {
       const newline = bytes.indexOf(0x0a, start);
       const end = newline < 0 ? bytes.length : newline;
       const line = bytes.toString('utf8', start, end);
-      if (line.trim()) rows.push({ ts: parseLine(line, file, n).message.timestamp, start, end });
+      if (line.trim()) rows.push(rowOf(file, parseLine(line, file, n), start, end));
       start = end + 1;
     }
-    rows.sort((a, b) => a.ts - b.ts || a.start - b.start);
-    const data = new Float64Array(rows.length * 3);
-    for (const [i, row] of rows.entries()) put(data, i * 3, row);
-    return new ArchiveIndex(data, stamp);
+    // sort 是稳定的，同毫秒的保持文件里的先后
+    rows.sort((a, b) => a.ts - b.ts);
+    return LineIndex.of(file, rows, stamp);
   }
 
   get size(): number {
-    return this.data.length / 3;
+    return this.data.length / STRIDE;
   }
 
-  private readonly timeAt = (i: number) => this.data[i * 3];
+  /** 第 i 行 */
+  row(i: number): Row {
+    const at = i * STRIDE;
+    const flags = this.data[at + 3];
+    return {
+      file: this.file,
+      ts: this.data[at],
+      start: this.data[at + 1],
+      end: this.data[at + 2],
+      archived: (flags & 1) !== 0,
+      control: (flags & 2) !== 0,
+    };
+  }
 
   /** 第 from 到 to（不含）行 */
-  rows(from: number, to: number): Row[] {
+  rows(from = 0, to = this.size): Row[] {
     const rows: Row[] = [];
-    for (let at = from * 3; at < to * 3; at += 3) {
-      rows.push({ ts: this.data[at], start: this.data[at + 1], end: this.data[at + 2] });
-    }
+    for (let i = from; i < to; i++) rows.push(this.row(i));
     return rows;
+  }
+
+  /** 第一行时间不早于 ts（after 为真时晚于 ts）的位置 */
+  search(ts: number, after = false): number {
+    let lo = 0;
+    let hi = this.size;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      const at = this.data[mid * STRIDE];
+      if (at < ts || (after && at === ts)) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
   }
 
   /** 时间在 [from, to] 之间的行 */
   between(from: number, to: number): Row[] {
-    return this.rows(search(this.size, this.timeAt, from), search(this.size, this.timeAt, to, true));
+    return this.rows(this.search(from), this.search(to, true));
   }
 
-  /** 文件末尾追加了 rows（按时间排好）之后的索引：同毫秒的排在已有的之后 */
-  appended(rows: readonly Row[], stamp: Stamp | undefined): ArchiveIndex {
-    const data = new Float64Array(this.data.length + rows.length * 3);
+  /** 文件末尾追加了 rows（按时间排好）之后的表：同毫秒的排在已有的之后。不晚于每一新行的已有行整段搬过去 */
+  appended(rows: readonly Row[], stamp: Stamp | undefined): LineIndex {
+    const data = new Float64Array(this.data.length + rows.length * STRIDE);
     let i = 0;
-    let j = 0;
-    for (let at = 0; at < data.length; at += 3) {
-      if (j === rows.length || (i < this.size && this.timeAt(i) <= rows[j].ts)) {
-        for (let k = 0; k < 3; k++) data[at + k] = this.data[i * 3 + k];
-        i++;
-      } else {
-        put(data, at, rows[j++]);
-      }
+    let at = 0;
+    for (const row of rows) {
+      const upTo = this.search(row.ts, true);
+      data.set(this.data.subarray(i * STRIDE, upTo * STRIDE), at);
+      at += (upTo - i) * STRIDE;
+      i = upTo;
+      put(data, at, row);
+      at += STRIDE;
     }
-    return new ArchiveIndex(data, stamp);
+    data.set(this.data.subarray(i * STRIDE), at);
+    return new LineIndex(this.file, data, stamp);
   }
 }
 
-/** 按位置读归档文件时，相隔不到这么多字节的几行并成一次读 */
+/** 按位置读文件时，相隔不到这么多字节的几行并成一次读 */
 const READ_GAP = 64 * 1024;
 
 /** 文件里 offset 这个位置所在的行号 */
@@ -313,48 +350,125 @@ async function lineAt(file: string, offset: number): Promise<number> {
   return n;
 }
 
-/** 读出归档文件里的这几行，按给的次序交回 */
-async function readRows(file: string, rows: readonly Row[]): Promise<Stored[]> {
-  if (rows.length === 0) return [];
-  const byStart = [...rows].sort((a, b) => a.start - b.start);
+/** 按位置读出这几行（可以出自两个文件），按给的次序交回 */
+async function readRows(rows: readonly Row[]): Promise<Stored[]> {
   const read = new Map<Row, Stored>();
-  const handle = await open(file, 'r');
-  try {
-    for (let i = 0; i < byStart.length; ) {
-      let j = i + 1;
-      while (j < byStart.length && byStart[j].start - byStart[j - 1].end <= READ_GAP) j++;
-      const from = byStart[i].start;
-      const bytes = Buffer.alloc(byStart[j - 1].end - from);
-      await handle.read(bytes, 0, bytes.length, from);
-      for (const row of byStart.slice(i, j)) {
-        const line = bytes.toString('utf8', row.start - from, row.end - from);
-        let entry: Entry;
-        try {
-          entry = parseLine(line, file, 0);
-        } catch {
-          // 建索引与追加时每一行都是读得出的：这里读不出是那之后文件被手改了。按此刻文件里这个位置所在的行号再解析一遍，报那个错
-          entry = parseLine(line, file, await lineAt(file, row.start));
+  for (const file of new Set(rows.map(row => row.file))) {
+    const byStart = rows.filter(row => row.file === file).sort((a, b) => a.start - b.start);
+    const handle = await open(file, 'r');
+    try {
+      for (let i = 0; i < byStart.length; ) {
+        let j = i + 1;
+        while (j < byStart.length && byStart[j].start - byStart[j - 1].end <= READ_GAP) j++;
+        const from = byStart[i].start;
+        const bytes = Buffer.alloc(byStart[j - 1].end - from);
+        await handle.read(bytes, 0, bytes.length, from);
+        for (const row of byStart.slice(i, j)) {
+          const line = bytes.toString('utf8', row.start - from, row.end - from);
+          let entry: Entry;
+          try {
+            entry = parseLine(line, file, 0);
+          } catch {
+            // 建表与追加时每一行都是读得出的：这里读不出是那之后文件被手改了。按此刻文件里这个位置所在的行号再解析一遍，报那个错
+            entry = parseLine(line, file, await lineAt(file, row.start));
+          }
+          read.set(row, entry.message);
         }
-        read.set(row, entry.message);
+        i = j;
       }
-      i = j;
+    } finally {
+      await handle.close();
     }
-  } finally {
-    await handle.close();
   }
   return rows.map(row => read.get(row) as Stored);
 }
 
-/** 从末尾往前找归档的消息时一次读这么多行 */
+/** 从末尾往前找时一次读这么多行 */
 const SCAN_CHUNK = 1000;
 
+/** 从表的末尾往前、到第 from 行为止，一批 chunk 行地按位置读 wanted 的行，留下 keep 的消息，凑够 limit 条就停；新的在前 */
+async function scanBack(
+  index: LineIndex,
+  { from = 0, chunk, limit }: { from?: number; chunk: number; limit: number },
+  keep: (message: Stored) => boolean,
+  wanted: (row: Row) => boolean = () => true,
+): Promise<Array<{ row: Row; message: Stored }>> {
+  const found: Array<{ row: Row; message: Stored }> = [];
+  for (let end = index.size; end > from && found.length < limit; end -= chunk) {
+    const rows = index.rows(Math.max(from, end - chunk), end).filter(wanted);
+    const messages = await readRows(rows);
+    for (let i = rows.length - 1; i >= 0 && found.length < limit; i--) {
+      if (keep(messages[i])) found.push({ row: rows[i], message: messages[i] });
+    }
+  }
+  return found;
+}
+
 /**
- * 一个会话在内存里的样子，各连同读的时候文件的身份：活跃文件解析好的各条；归档文件的索引（用到归档时才建），不留归档消息的
- * 内容。身份与文件此刻的不同时丢掉重读
+ * 文件内容 bytes（表是 index）里 changes 给的行（键是行的起点）换成 entry 写成的一行，entry 为 undefined 时连同换行删掉；别的行
+ * 一字不动。交回改好的内容与它的各行：次序同 index，改到的按新的一行，其余挪到新的位置
  */
+function splice(
+  bytes: Buffer,
+  index: LineIndex,
+  changes: ReadonlyMap<number, Entry | undefined>,
+): { bytes: Buffer; rows: Row[] } {
+  const rows = index.rows();
+  const removed = new Set<Row>();
+  const parts: Buffer[] = [];
+  /** bytes 里拼到了哪里 */
+  let at = 0;
+  /** 前面的改动让这一行挪了多少字节 */
+  let shift = 0;
+  for (const row of [...rows].sort((a, b) => a.start - b.start)) {
+    const { start, end } = row;
+    row.start += shift;
+    row.end += shift;
+    if (!changes.has(start)) continue;
+    const entry = changes.get(start);
+    parts.push(bytes.subarray(at, start));
+    if (entry) {
+      const line = Buffer.from(toLine(entry).slice(0, -1));
+      parts.push(line);
+      at = end;
+      shift += line.length - (end - start);
+      Object.assign(row, rowOf(row.file, entry, row.start, row.start + line.length));
+    } else {
+      at = end + 1;
+      shift -= end + 1 - start;
+      removed.add(row);
+    }
+  }
+  parts.push(bytes.subarray(at));
+  return { bytes: Buffer.concat(parts), rows: rows.filter(row => !removed.has(row)) };
+}
+
+/**
+ * 换上 index 的文件改过的样子（见 splice；changes 里出自别的文件的行不管），交回换上之后的表，不重建。读文件时先核身份：建表
+ * 之后被改过（手改、别的实例写过）时表里的位置对不上，不写、报错，下次用到时重建
+ */
+async function rewrite(index: LineIndex, changes: ReadonlyMap<Row, Entry | undefined>): Promise<LineIndex> {
+  const own = new Map<number, Entry | undefined>();
+  for (const [row, entry] of changes) if (row.file === index.file) own.set(row.start, entry);
+  if (own.size === 0) return index;
+  const handle = await open(index.file, 'r');
+  let bytes: Buffer;
+  try {
+    if (!sameStamp(stampOf(await handle.stat()), index.stamp)) {
+      throw new TextError(t('fileChanged', { file: index.file }));
+    }
+    bytes = await handle.readFile();
+  } finally {
+    await handle.close();
+  }
+  const next = splice(bytes, index, own);
+  return LineIndex.of(index.file, next.rows, await replaceFile(index.file, next.bytes));
+}
+
+/** 一个会话在内存里的样子：两个文件的位置表，各在第一次用到时建，文件的身份与建表时的不同时重建 */
 interface Session {
-  active?: { entries: Entry[]; stamp?: Stamp };
-  archive?: ArchiveIndex;
+  active?: LineIndex;
+  archive?: LineIndex;
 }
 
 // ===== 元数据：每个命名空间一个 metadata/<文件名>.json，键到 { data, updatedAt } =====
@@ -379,7 +493,7 @@ class FilesMemoryService implements MemoryService {
   private readonly crossSessionMaxLimit: number;
   /** listMetadata 跳过读不出的条目时由它点名 */
   private readonly logger: Pick<Logger, 'warn'>;
-  /** 各会话读过的内容 */
+  /** 各会话的位置表 */
   private readonly sessions = new Map<string, Session>();
 
   constructor(
@@ -416,82 +530,42 @@ class FilesMemoryService implements MemoryService {
     });
   }
 
-  /** 活跃文件的各条：读过的、文件的身份没变时用读过的，变了（手改过、别的实例写过）重读。在队里调 */
-  private async active(sessionId: string, session: Session): Promise<Entry[]> {
-    const file = this.activeFile(sessionId);
-    // 先取身份再读：两者之间文件被改时，记下的身份比内容旧，下次核对时重读
-    const stamp = await stampFile(file);
-    if (!session.active || !sameStamp(session.active.stamp, stamp)) {
-      session.active = { entries: await readActive(file), stamp };
-    }
-    return session.active.entries;
+  /** 活跃文件的位置表（见 LineIndex.load）。在队里调 */
+  private async active(sessionId: string, session: Session): Promise<LineIndex> {
+    session.active = await LineIndex.load(this.activeFile(sessionId), session.active);
+    return session.active;
   }
 
-  /** 归档文件的索引，同 active */
-  private async archive(sessionId: string, session: Session): Promise<ArchiveIndex> {
-    const file = this.archiveFile(sessionId);
-    const stamp = await stampFile(file);
-    if (!session.archive || !sameStamp(session.archive.stamp, stamp)) {
-      session.archive = await ArchiveIndex.build(file, stamp);
-    }
+  /** 归档文件的位置表，同 active */
+  private async archive(sessionId: string, session: Session): Promise<LineIndex> {
+    session.archive = await LineIndex.load(this.archiveFile(sessionId), session.archive);
     return session.archive;
   }
 
-  /** 合并好的各项换成交给调用方的消息：归档的按位置读出，活跃的复制一份（读过的条目不交出去，调用方改了不影响存下的） */
-  private async resolve(sessionId: string, items: readonly (Row | Entry)[]): Promise<Stored[]> {
-    const rows = items.filter((item): item is Row => 'ts' in item);
-    const messages = await readRows(this.archiveFile(sessionId), rows);
-    const read = new Map(rows.map((row, i) => [row, messages[i]]));
-    return items.map(item => ('ts' in item ? (read.get(item) as Stored) : structuredClone(item.message)));
-  }
-
-  /**
-   * 换上改过的文件：rows 给的归档文件的行换成新的一行（值为 undefined 时连同换行删掉），整份读出、换上（换上之后文件的身份变了，
-   * 索引下次用到时重建）；activeEntries 给了时活跃文件整份换上。先换归档文件，后一个出错时前一个已换上
-   */
-  private async rewrite(
-    sessionId: string,
+  /** 两个文件里改到的行换上（见 rewrite）：先归档文件后活跃文件，后一个出错时前一个已换上 */
+  private async rewriteBoth(
     session: Session,
-    rows: ReadonlyMap<Row, string | undefined>,
-    activeEntries?: Entry[],
+    active: LineIndex,
+    archive: LineIndex,
+    changes: ReadonlyMap<Row, Entry | undefined>,
   ): Promise<void> {
-    if (rows.size > 0) {
-      const file = this.archiveFile(sessionId);
-      const bytes = await readFile(file);
-      const parts: Buffer[] = [];
-      let at = 0;
-      for (const [row, line] of [...rows].sort(([a], [b]) => a.start - b.start)) {
-        parts.push(bytes.subarray(at, row.start));
-        if (line !== undefined) parts.push(Buffer.from(line.slice(0, -1)));
-        at = line === undefined ? row.end + 1 : row.end;
-      }
-      parts.push(bytes.subarray(at));
-      await replaceFile(file, Buffer.concat(parts));
-    }
-    if (activeEntries) {
-      const file = this.activeFile(sessionId);
-      await replaceFile(file, activeEntries.map(toLine).join(''));
-      session.active = { entries: activeEntries, stamp: await stampFile(file) };
-    }
+    session.archive = await rewrite(archive, changes);
+    session.active = await rewrite(active, changes);
   }
 
   async saveMessage(sessionId: string, message: Message): Promise<void> {
     // 这一行在调用时定下：写入排在队里，调用方之后改这个对象不影响存下的
-    const line = toLine({ message: { ...message, timestamp: message.timestamp ?? Date.now() }, archived: false });
+    const entry: Entry = { message: { ...message, timestamp: message.timestamp ?? Date.now() }, archived: false };
+    const line = toLine(entry);
     await this.queued(sessionId, async session => {
-      const { before, after } = await appendText(this.activeFile(sessionId), line);
-      const cached = session.active;
-      // 读过的与追加之前的文件相同时把这一条插进去；不同（手改过、别的实例写过）时丢掉，下次读时重读，不为写而读
-      if (!cached || !sameStamp(cached.stamp, before)) {
-        session.active = undefined;
-        return;
-      }
-      const entry: Entry = { message: JSON.parse(line), archived: false };
-      // 插在最后一条不晚于它的之后：同毫秒的按写入序
-      let at = cached.entries.length;
-      while (at > 0 && cached.entries[at - 1].message.timestamp > entry.message.timestamp) at--;
-      cached.entries.splice(at, 0, entry);
-      cached.stamp = after;
+      const file = this.activeFile(sessionId);
+      const { before, after, at } = await appendText(file, line);
+      // 表建过、与追加之前的文件相同时把这一行并进去；不同（手改过、别的实例写过）时丢掉，下次用到时重建，不为写而读
+      const index = session.active;
+      session.active =
+        index && sameStamp(index.stamp, before)
+          ? index.appended([rowOf(file, entry, at, at + Buffer.byteLength(line) - 1)], after)
+          : undefined;
     });
   }
 
@@ -499,22 +573,28 @@ class FilesMemoryService implements MemoryService {
     // 条数为 0 时为空，不带最后一条对话消息之后的标记
     if (limit === 0) return [];
     return this.queued(sessionId, async session => {
-      // 只数对话消息：第 limit+1 新的那条之后的全部，夹在其间的事件标记一并带回；没有这一条（不超过 limit 条）时是全部
-      const active = (await this.active(sessionId, session)).flatMap(e => (e.archived ? [] : [e.message]));
-      const said = active.flatMap((m, i) => (CONTROL_KINDS.includes(m.kind ?? '') ? [] : [i]));
-      const before = said[said.length - limit - 1];
-      return structuredClone(active.slice(before === undefined ? 0 : before + 1));
+      const index = await this.active(sessionId, session);
+      // 只数对话消息：从末尾往前数到第 limit+1 新的那条，取它之后的全部活跃消息，夹在其间的事件标记一并带回；没有这一条（不超过
+      // limit 条）时是全部
+      let from = index.size;
+      for (let said = 0; from > 0; from--) {
+        const row = index.row(from - 1);
+        if (!row.archived && !row.control && ++said > limit) break;
+      }
+      return readRows(index.rows(from).filter(row => !row.archived));
     });
   }
 
   async countHistory(sessionId: string): Promise<number> {
-    return this.queued(
-      sessionId,
-      async session =>
-        (await this.active(sessionId, session)).filter(
-          e => !e.archived && !CONTROL_KINDS.includes(e.message.kind ?? ''),
-        ).length,
-    );
+    return this.queued(sessionId, async session => {
+      const index = await this.active(sessionId, session);
+      let count = 0;
+      for (let i = 0; i < index.size; i++) {
+        const row = index.row(i);
+        if (!row.archived && !row.control) count++;
+      }
+      return count;
+    });
   }
 
   async clearSession(sessionId: string): Promise<void> {
@@ -548,72 +628,84 @@ class FilesMemoryService implements MemoryService {
   async archiveSpan(sessionId: string, { count, keep }: { count: number; keep: readonly number[] }): Promise<number> {
     const kept = new Set(keep);
     return this.queued(sessionId, async session => {
-      // 与 getHistory 同序数位置：时间，同毫秒按写入序；事件标记也占位置。读过的条目不改，换上之后才换
+      const index = await this.active(sessionId, session);
+      const rows = index.rows();
+      // 与 getHistory 同序数位置：时间，同毫秒按写入序；事件标记也占位置
+      const archiving = new Set<Row>();
       let position = 0;
-      let archived = 0;
-      const marked = (await this.active(sessionId, session)).map(entry => {
-        if (entry.archived) return entry;
+      for (const row of rows) {
+        if (row.archived) continue;
         const at = position++;
-        if (at >= count || kept.has(at)) return entry;
-        archived++;
-        return { ...entry, archived: true };
-      });
-      if (archived === 0) return 0;
-      // 同一毫秒的一组里从组头起连续归档的搬进归档文件；碰到没归档的之后，这一组里归档的留在活跃文件（带 archived: true），
-      // 等它前面的也归档了再搬：完整历史里同毫秒的归档文件里的在前，这样排出的仍是写入序
-      const moved: Entry[] = [];
-      const stay: Entry[] = [];
-      let moving = false;
-      for (const [i, entry] of marked.entries()) {
-        if (i === 0 || marked[i - 1].message.timestamp !== entry.message.timestamp) moving = true;
-        moving &&= entry.archived;
-        (moving ? moved : stay).push(entry);
+        if (at < count && !kept.has(at)) archiving.add(row);
       }
-      await this.moveToArchive(sessionId, session, moved, stay);
-      return archived;
+      if (archiving.size === 0) return 0;
+      // 同一毫秒的一组里从组头起连续归档的搬进归档文件；碰到没归档的之后，这一组里归档的留在活跃文件（改写成带 archived: true），
+      // 等它前面的也归档了再搬：完整历史里同毫秒的归档文件里的在前，这样排出的仍是写入序
+      const moved: Row[] = [];
+      const marked: Row[] = [];
+      let moving = false;
+      for (const [i, row] of rows.entries()) {
+        if (i === 0 || rows[i - 1].ts !== row.ts) moving = true;
+        moving &&= row.archived || archiving.has(row);
+        if (moving) moved.push(row);
+        else if (archiving.has(row)) marked.push(row);
+      }
+      const messages = await readRows([...moved, ...marked]);
+      const changes = new Map<Row, Entry | undefined>(moved.map(row => [row, undefined]));
+      for (const [i, row] of marked.entries())
+        changes.set(row, { message: messages[moved.length + i], archived: true });
+      await this.moveToArchive(sessionId, session, index, messages.slice(0, moved.length), changes);
+      return archiving.size;
     });
   }
 
   /**
-   * 把 moved 追加到归档文件，再把活跃文件整份换成 stay。活跃文件没换上时把归档文件截回追加之前、两边都不动；两步之间进程崩溃时
-   * 搬的这几条在两个文件里各一份（见插件文档）
+   * 把 moved 追加到归档文件，再按 changes 换上活跃文件（搬走的行删掉，归档了留下的行改写）。活跃文件没换上时把归档文件截回追加
+   * 之前、两边都不动；两步之间进程崩溃时搬的这几条在两个文件里各一份（见插件文档）
    */
-  private async moveToArchive(sessionId: string, session: Session, moved: Entry[], stay: Entry[]): Promise<void> {
+  private async moveToArchive(
+    sessionId: string,
+    session: Session,
+    active: LineIndex,
+    moved: Stored[],
+    changes: ReadonlyMap<Row, Entry | undefined>,
+  ): Promise<void> {
     const file = this.archiveFile(sessionId);
     // 归档文件里的都是归档的，不带 archived 标记
-    const lines = moved.map(({ message }) => toLine({ message, archived: false }));
+    const entries = moved.map(message => ({ message, archived: false }));
+    const lines = entries.map(toLine);
     const size = (await stampFile(file))?.size ?? 0;
     let appended: Awaited<ReturnType<typeof appendText>> | undefined;
     try {
       if (lines.length > 0) appended = await appendText(file, lines.join(''));
-      await this.rewrite(sessionId, session, new Map(), stay);
+      session.active = await rewrite(active, changes);
     } catch (err) {
       if (lines.length > 0) await ifPresent(truncate(file, size));
       throw err;
     }
     if (!appended) return;
     const index = session.archive;
-    // 索引建过、与追加之前的文件相同时把这几行并进去；不同时丢掉，下次用到时重建
+    // 表建过、与追加之前的文件相同时把这几行并进去；不同时丢掉，下次用到时重建
     if (!index || !sameStamp(index.stamp, appended.before)) {
       session.archive = undefined;
       return;
     }
     let at = appended.at;
-    const rows = moved.map((entry, i) => {
+    const rows = entries.map((entry, i) => {
       const start = at;
       at += Buffer.byteLength(lines[i]);
-      return { ts: entry.message.timestamp, start, end: at - 1 };
+      return rowOf(file, entry, start, at - 1);
     });
     session.archive = index.appended(rows, appended.after);
   }
 
   async getFullHistory(sessionId: string, limit = 200): Promise<Message[]> {
     return this.queued(sessionId, async session => {
-      const entries = await this.active(sessionId, session);
-      const index = await this.archive(sessionId, session);
+      const active = await this.active(sessionId, session);
+      const archive = await this.archive(sessionId, session);
       // 完整历史的最后 limit 条只会出自两边各自的最后 limit 条
-      const rows = index.rows(Math.max(0, index.size - limit), index.size);
-      return this.resolve(sessionId, last(merge(rows, last(entries, limit)), limit));
+      const tail = (index: LineIndex) => index.rows(Math.max(0, index.size - limit));
+      return readRows(last(merge(tail(archive), tail(active)), limit));
     });
   }
 
@@ -625,17 +717,13 @@ class FilesMemoryService implements MemoryService {
     excludeKinds?: string[],
   ): Promise<Message[]> {
     return this.queued(sessionId, async session => {
-      const entries = await this.active(sessionId, session);
-      const index = await this.archive(sessionId, session);
-      const timeAt = (i: number) => entries[i].message.timestamp;
-      const inRange = merge(
-        index.between(fromTs, toTs),
-        entries.slice(search(entries.length, timeAt, fromTs), search(entries.length, timeAt, toTs, true)),
-      );
-      // 按完整历史的次序一批批读，凑够上限就停：区间里用不到的归档不读
+      const active = await this.active(sessionId, session);
+      const archive = await this.archive(sessionId, session);
+      const inRange = merge(archive.between(fromTs, toTs), active.between(fromTs, toTs));
+      // 按完整历史的次序一批批读，凑够上限就停：区间里用不到的不读
       const found: Stored[] = [];
       for (let i = 0; i < inRange.length && found.length < this.rangeQueryLimit; i += this.rangeQueryLimit) {
-        for (const m of await this.resolve(sessionId, inRange.slice(i, i + this.rangeQueryLimit))) {
+        for (const m of await readRows(inRange.slice(i, i + this.rangeQueryLimit))) {
           // kind 缺省的不被 excludeKinds 排除，与另几家后端一致
           if ((!roles?.length || roles.includes(m.role)) && !(m.kind && excludeKinds?.includes(m.kind))) found.push(m);
         }
@@ -649,13 +737,12 @@ class FilesMemoryService implements MemoryService {
     const roles: Array<Message['role']> = query.roles?.length ? query.roles : ['user', 'assistant'];
     const { kinds, excludeKinds, platform, sinceTs } = query;
     // kinds 只留这些 kind 的，没有 kind 的不留；excludeKinds 排除这些 kind 的，没有 kind 的不排除：与另几家后端一致
-    const matches = ({ message: m, archived }: Entry) =>
-      !archived &&
+    const matches = (m: Stored) =>
       roles.includes(m.role) &&
       (!kinds?.length || (m.kind !== undefined && kinds.includes(m.kind))) &&
       !(m.kind && excludeKinds?.includes(m.kind)) &&
       (typeof platform !== 'string' || m.metadata?.[WellKnownMetadataKeys.Platform] === platform);
-    // 会话就是 messages/ 下的活跃文件，读过的只核身份
+    // 会话就是 messages/ 下的活跃文件
     const excluded = new Set(query.excludeSessionIds);
     const ids: string[] = [];
     for (const name of (await ifPresent(readdir(join(this.dir, 'messages')))) ?? []) {
@@ -665,24 +752,20 @@ class FilesMemoryService implements MemoryService {
     const found = await Promise.all(
       ids.map(sessionId =>
         this.queued(sessionId, async session => {
-          // 从末尾往前，每个会话至多取 limit 条：合起来最近的 limit 条不会更多地出自一个会话
-          const entries = await this.active(sessionId, session);
-          const picked: Array<{ sessionId: string; message: Stored }> = [];
-          for (let i = entries.length - 1; i >= 0 && picked.length < limit; i--) {
-            if (typeof sinceTs === 'number' && entries[i].message.timestamp < sinceTs) break;
-            if (matches(entries[i])) picked.push({ sessionId, message: entries[i].message });
-          }
-          return picked;
+          // 从末尾往前、不早于 sinceTs 的没归档的里，每个会话至多取 limit 条：合起来最近的 limit 条不会更多地出自一个会话
+          const index = await this.active(sessionId, session);
+          const from = typeof sinceTs === 'number' ? index.search(sinceTs) : 0;
+          const picked = await scanBack(index, { from, chunk: limit, limit }, matches, row => !row.archived);
+          return picked.map(({ message }) => ({ sessionId, message }));
         }),
       ),
     );
-    // 新的在前取 limit 条，交回时按时间升序。读过的消息对象不就地改（改动都换成新的对象），出了队再复制也是读的那一刻的样子
+    // 新的在前取 limit 条，交回时按时间升序
     return found
       .flat()
       .sort((a, b) => b.message.timestamp - a.message.timestamp)
       .slice(0, limit)
-      .reverse()
-      .map(({ sessionId, message }) => ({ sessionId, message: structuredClone(message) }));
+      .reverse();
   }
 
   async updateMessageContent(sessionId: string, oldText: string, newText: string, recentLimit = 100): Promise<number> {
@@ -690,35 +773,26 @@ class FilesMemoryService implements MemoryService {
     const hit = (m: Message) => m.content?.includes(oldText) === true;
     const replaced = (m: Stored): Stored => ({ ...m, content: (m.content as string).replaceAll(oldText, newText) });
     return this.queued(sessionId, async session => {
-      const entries = await this.active(sessionId, session);
-      const index = await this.archive(sessionId, session);
-      // 归档的从末尾往前一批批读，找到 recentLimit 条就停：合起来最近的 recentLimit 条不会更多地出自归档
-      const archived = new Map<Row, Stored>();
-      for (let end = index.size; end > 0 && archived.size < recentLimit; end -= SCAN_CHUNK) {
-        const chunk = index.rows(Math.max(0, end - SCAN_CHUNK), end);
-        const messages = await readRows(this.archiveFile(sessionId), chunk);
-        for (let i = chunk.length - 1; i >= 0 && archived.size < recentLimit; i--) {
-          if (hit(messages[i])) archived.set(chunk[i], messages[i]);
-        }
-      }
-      const hits = entries.filter(e => hit(e.message));
-      const chosen = last(merge([...archived.keys()].reverse(), hits), recentLimit);
-      const changedRows = new Map<Row, string>();
-      const changedEntries = new Set<Entry>();
-      for (const item of chosen) {
-        if ('ts' in item) {
-          changedRows.set(item, toLine({ message: replaced(archived.get(item) as Stored), archived: false }));
-        } else {
-          changedEntries.add(item);
-        }
-      }
-      await this.rewrite(
-        sessionId,
+      const active = await this.active(sessionId, session);
+      const archive = await this.archive(sessionId, session);
+      // 两个文件各从末尾往前一批批读，找到 recentLimit 条就停：合起来最近的 recentLimit 条不会更多地出自一个文件
+      const scan = async (index: LineIndex) =>
+        (await scanBack(index, { chunk: SCAN_CHUNK, limit: recentLimit }, hit)).reverse();
+      const fromArchive = await scan(archive);
+      const fromActive = await scan(active);
+      const messages = new Map([...fromArchive, ...fromActive].map(({ row, message }) => [row, message]));
+      const chosen = last(
+        merge(
+          fromArchive.map(({ row }) => row),
+          fromActive.map(({ row }) => row),
+        ),
+        recentLimit,
+      );
+      await this.rewriteBoth(
         session,
-        changedRows,
-        changedEntries.size > 0
-          ? entries.map(e => (changedEntries.has(e) ? { ...e, message: replaced(e.message) } : e))
-          : undefined,
+        active,
+        archive,
+        new Map(chosen.map(row => [row, { message: replaced(messages.get(row) as Stored), archived: row.archived }])),
       );
       return chosen.length;
     });
@@ -731,41 +805,28 @@ class FilesMemoryService implements MemoryService {
     metadata: Record<string, unknown>,
   ): Promise<number> {
     return this.queued(sessionId, async session => {
-      const entries = await this.active(sessionId, session);
-      const hitRows = (await this.archive(sessionId, session)).between(timestamp, timestamp);
-      const old = await readRows(this.archiveFile(sessionId), hitRows);
-      // 按写进文件的样子定下：读过的条目里不留调用方的 metadata 对象
-      const replaced = (message: Stored): Stored => JSON.parse(JSON.stringify({ ...message, content, metadata }));
-      let changed = hitRows.length;
-      const next = entries.map(entry => {
-        if (entry.message.timestamp !== timestamp) return entry;
-        changed++;
-        return { ...entry, message: replaced(entry.message) };
-      });
-      await this.rewrite(
-        sessionId,
+      const active = await this.active(sessionId, session);
+      const archive = await this.archive(sessionId, session);
+      const hits = [...archive.between(timestamp, timestamp), ...active.between(timestamp, timestamp)];
+      const old = await readRows(hits);
+      await this.rewriteBoth(
         session,
-        new Map(hitRows.map((row, i) => [row, toLine({ message: replaced(old[i]), archived: false })])),
-        changed > hitRows.length ? next : undefined,
+        active,
+        archive,
+        new Map(hits.map((row, i) => [row, { message: { ...old[i], content, metadata }, archived: row.archived }])),
       );
-      return changed;
+      return hits.length;
     });
   }
 
   async deleteMessagesByTimestamps(sessionId: string, timestamps: number[]): Promise<number> {
     const doomed = new Set(timestamps);
     return this.queued(sessionId, async session => {
-      const entries = await this.active(sessionId, session);
-      const index = await this.archive(sessionId, session);
-      const hitRows = [...doomed].flatMap(ts => index.between(ts, ts));
-      const next = entries.filter(e => !doomed.has(e.message.timestamp));
-      await this.rewrite(
-        sessionId,
-        session,
-        new Map(hitRows.map(row => [row, undefined])),
-        next.length < entries.length ? next : undefined,
-      );
-      return hitRows.length + entries.length - next.length;
+      const active = await this.active(sessionId, session);
+      const archive = await this.archive(sessionId, session);
+      const hits = [...doomed].flatMap(ts => [...archive.between(ts, ts), ...active.between(ts, ts)]);
+      await this.rewriteBoth(session, active, archive, new Map(hits.map(row => [row, undefined])));
+      return hits.length;
     });
   }
 
