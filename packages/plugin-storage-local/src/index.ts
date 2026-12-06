@@ -217,7 +217,7 @@ class ScopedStorageService implements StorageService {
    *
    * 背景：checkpoint manifest / file-reader meta / skills 目录在单次回合里会被反复读 list/read/stat，
    * debug 层级若每次都打一行，单次启动加载就能产生数百行噪声。
-   * 这里用 LRU + 时间窗口去重，保留首次/边界事件，过滤密集重复。
+   * 这里用时间窗口去重，保留首次/边界事件，过滤密集重复。
    * write/delete/download 保持原样（频次低 + 有审计价值）。
    */
   private readonly recentLogAt = new Map<string, number>();
@@ -228,11 +228,13 @@ class ScopedStorageService implements StorageService {
     const now = Date.now();
     const last = this.recentLogAt.get(key);
     if (last !== undefined && now - last < ScopedStorageService.LOG_DEDUP_MS) return;
-    // LRU：超出上限时清理已过期的条目
+    // 表按最近一次记下的先后排（再记时先删再放到末尾）：超出上限时从头清过期的，碰到没过期的就停，后面的都比它新
+    this.recentLogAt.delete(key);
     if (this.recentLogAt.size >= ScopedStorageService.LOG_DEDUP_MAX) {
       const cutoff = now - ScopedStorageService.LOG_DEDUP_MS;
       for (const [k, v] of this.recentLogAt) {
-        if (v < cutoff) this.recentLogAt.delete(k);
+        if (v >= cutoff) break;
+        this.recentLogAt.delete(k);
       }
     }
     this.recentLogAt.set(key, now);
