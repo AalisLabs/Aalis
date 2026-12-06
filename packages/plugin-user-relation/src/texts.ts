@@ -265,6 +265,7 @@ const SOURCE = {
   consolidatedHierarchy: '- 实体层级候选：{candidates, number} 对，新增 {edges, number} 条 entity-entity[part-of] 边',
   consolidatedLateral:
     '- 侧向父候选：{clusters, number} 簇，新建父实体 {parents, number} 个，新增 {edges, number} 条侧向 part-of 边',
+  consolidatedDuplicates: '- 重复事件候选：{candidates, number} 对，合并 {merged, number} 个事件',
   consolidatedLlm: '- 模型核验：通过 {verified, number}，否决 {rejected, number}；摘要重写 {rewritten, number} 条',
   aliasCandidatesHead: '别名候选（前 10 条）：',
   decayOff: 'weight 衰减未启用（halfLifeDays={halfLifeDays}），无需回写。',
@@ -296,7 +297,7 @@ const SOURCE = {
   ackMaintain: '正在体检关系图：先整理再压缩（autoLink={autoLink}，模型={llm}），请稍候…',
   maintained: '关系图体检完成：',
   maintainConsolidated:
-    '[1/2] 整理：人物 {persons0, number}→{persons1, number}，事件 {events0, number}→{events1, number}，实体 {entities0, number}→{entities1, number}，边 {edges0, number}→{edges1, number}；别名 {aliasCandidates, number} 候选/{aliasEdges, number} 边，事件边重整 {eventEdges, number}，层级 {hierarchyCandidates, number} 候选/{hierarchyEdges, number} 边，侧向父 {lateralCandidates, number} 簇/新建 {lateralParents, number}/边 {lateralEdges, number}',
+    '[1/2] 整理：人物 {persons0, number}→{persons1, number}，事件 {events0, number}→{events1, number}，实体 {entities0, number}→{entities1, number}，边 {edges0, number}→{edges1, number}；别名 {aliasCandidates, number} 候选/{aliasEdges, number} 边，事件边重整 {eventEdges, number}，层级 {hierarchyCandidates, number} 候选/{hierarchyEdges, number} 边，侧向父 {lateralCandidates, number} 簇/新建 {lateralParents, number}/边 {lateralEdges, number}，重复事件 {duplicateCandidates, number} 候选/合并 {duplicatesMerged, number}',
   maintainCompressed:
     '[2/2] 压缩：人物 {persons1, number}→{persons2, number}，事件 {events1, number}→{events2, number}，实体 {entities1, number}→{entities2, number}，边 {edges1, number}→{edges2, number}',
   maintainOrphansOnly:

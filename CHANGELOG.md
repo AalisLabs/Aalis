@@ -1670,6 +1670,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-user-relation：整理（`/relation consolidate`、`/relation maintain` 与淘汰前的整理）按这份判定折叠旧数据。原先同一人对同一事件有两条以上的边时只留一条、其余连同证据删掉，可以并存的（如 participant 与 reporter）也删；同一人对同一实体的照旧只留最强的。`eventEdgesNormalized` 只计真有边被并掉的组，原先同一人对同一事件有两条以上的都计。
 - @aalis/plugin-user-relation：合并事件、实体（提取时的 `is-alias-of`、整理里的别名与重复事件合并、`user_relation_merge_nodes` 工具）把边改指到留下的节点之后，同一人的角色边按这份判定折叠。原先只把角色相同的并成一条，同一人在合并后的事件上可以同时挂着 initiator 与 participant，人与实体同样可以挂着几个角色；整理里的事件合并排在角色边整理之后，同一次整理收不掉。
 - @aalis/plugin-user-relation：建边时升到更强的角色、要写入的证据已经记过的，原先那条边从库里丢了（返回的边照旧），现在改了角色留在库里、id 不变；库里已有不守规则的几条时，写入别的角色会顺带按判定并好，原先并进去的证据没写回库里。同一人对同一实体升到更强的角色、证据已经记过时不再强化权重，与人与事件一样。
+- @aalis/plugin-user-relation：`/relation consolidate` 的回执多一行「重复事件候选：N 对，合并 M 个事件」，`/relation maintain` 的整理一行多「重复事件 N 候选/合并 M」，原先两处都不写；`/relation consolidation-status` 在重复事件只有合并、没有候选时（会话事件并进同名的全局事件只计合并）也写出这一句，原先只在有候选时写。
 
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 

@@ -281,6 +281,7 @@ export default defineLocale<Source>()({
     '- Entity hierarchy candidate pairs: {candidates, number}, new entity-entity[part-of] edges: {edges, number}',
   consolidatedLateral:
     '- Lateral parent candidate clusters: {clusters, number}, new parent entities: {parents, number}, new lateral part-of edges: {edges, number}',
+  consolidatedDuplicates: '- Duplicate event candidate pairs: {candidates, number}, events merged: {merged, number}',
   consolidatedLlm:
     '- Model verification: {verified, number} passed, {rejected, number} rejected; summaries rewritten: {rewritten, number}',
   aliasCandidatesHead: 'Alias candidates (first 10):',
@@ -314,7 +315,7 @@ export default defineLocale<Source>()({
     'Running a checkup on the relation graph: consolidating, then compressing (autoLink={autoLink}, model={llm}), please wait…',
   maintained: 'Relation graph checkup done:',
   maintainConsolidated:
-    '[1/2] Consolidate: people {persons0, number}→{persons1, number}, events {events0, number}→{events1, number}, entities {entities0, number}→{entities1, number}, edges {edges0, number}→{edges1, number}; aliases {aliasCandidates, plural, one {# candidate} other {# candidates}}/{aliasEdges, plural, one {# edge} other {# edges}}, event edges rewritten {eventEdges, number}, hierarchy {hierarchyCandidates, plural, one {# candidate} other {# candidates}}/{hierarchyEdges, plural, one {# edge} other {# edges}}, lateral parents {lateralCandidates, plural, one {# cluster} other {# clusters}}/{lateralParents, number} created/{lateralEdges, plural, one {# edge} other {# edges}}',
+    '[1/2] Consolidate: people {persons0, number}→{persons1, number}, events {events0, number}→{events1, number}, entities {entities0, number}→{entities1, number}, edges {edges0, number}→{edges1, number}; aliases {aliasCandidates, plural, one {# candidate} other {# candidates}}/{aliasEdges, plural, one {# edge} other {# edges}}, event edges rewritten {eventEdges, number}, hierarchy {hierarchyCandidates, plural, one {# candidate} other {# candidates}}/{hierarchyEdges, plural, one {# edge} other {# edges}}, lateral parents {lateralCandidates, plural, one {# cluster} other {# clusters}}/{lateralParents, number} created/{lateralEdges, plural, one {# edge} other {# edges}}, duplicate events {duplicateCandidates, plural, one {# candidate} other {# candidates}}/{duplicatesMerged, number} merged',
   maintainCompressed:
     '[2/2] Compress: people {persons1, number}→{persons2, number}, events {events1, number}→{events2, number}, entities {entities1, number}→{entities2, number}, edges {edges1, number}→{edges2, number}',
   maintainOrphansOnly:

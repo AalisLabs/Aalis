@@ -58,7 +58,10 @@ const TRIGGER_NAMES: Record<LastConsolidate['trigger'], TextRef> = {
   api: t('triggerApi'),
 };
 
-/** 整理的各项计数：条件片段（event 重复、LLM 增强与其中的缓存命中）各成一句，以「，」相连 */
+/**
+ * 整理的各项计数：条件片段（event 重复、LLM 增强与其中的缓存命中）各成一句，以「，」相连。event 重复有候选或合并了的才写：
+ * 会话事件并进同名的全局事件只计合并、不计候选
+ */
 function consolidateSummary(counts: ConsolidateCounts): TextRef {
   const parts = [
     t('consolidateCounts', {
@@ -72,7 +75,7 @@ function consolidateSummary(counts: ConsolidateCounts): TextRef {
       lateralEdges: counts.lateralEdgesCreated,
     }),
   ];
-  if (counts.eventDuplicateCandidates > 0) {
+  if (counts.eventDuplicateCandidates > 0 || counts.eventDuplicatesMerged > 0) {
     parts.push(
       t('consolidateDuplicates', { candidates: counts.eventDuplicateCandidates, merged: counts.eventDuplicatesMerged }),
     );
@@ -385,6 +388,7 @@ export function registerRelationCommands(
             parents: r.lateralParentsCreated,
             edges: r.lateralEdgesCreated,
           }),
+          t('consolidatedDuplicates', { candidates: r.eventDuplicateCandidates, merged: r.eventDuplicatesMerged }),
         ];
         if (useLlm) {
           lines.push(
@@ -613,6 +617,8 @@ export function registerRelationCommands(
           lateralCandidates: cr.lateralParentCandidates,
           lateralParents: cr.lateralParentsCreated,
           lateralEdges: cr.lateralEdgesCreated,
+          duplicateCandidates: cr.eventDuplicateCandidates,
+          duplicatesMerged: cr.eventDuplicatesMerged,
         });
         const consolidateLine = useLlm
           ? t('andThen', {
