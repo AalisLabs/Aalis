@@ -628,6 +628,31 @@ function createArchiveService(
       return message;
     },
 
+    async backfillIncoming(sessionId, entries): Promise<void> {
+      // 要记的内容在调用时取走
+      const records = entries.map(({ message, at }) => {
+        const { message: entry } = entryOf(message);
+        return { at, entry: { ...entry, metadata: { ...entry.metadata, [WellKnownMetadataKeys.Backfilled]: true } } };
+      });
+      if (records.length === 0) return;
+      // 不经 write：时间戳不由时钟取，按发送时间插回历史中间，避开已存着的各条；不发写完的通知
+      const written = await queued(sessionId, async () => {
+        if (sessionManager.present && sessionManager.use.isRetired(sessionId)) return false;
+        const store = (memory.list().find(each => each.selected) ?? memory).use;
+        // 按交来的先后写：同一毫秒的几条，先交来的占住那一毫秒，后交来的往后错开
+        let last = 0;
+        for (const { at, entry } of records) {
+          let timestamp = at;
+          while ((await store.getMessagesBySessionRange(sessionId, timestamp, timestamp)).length > 0) timestamp += 1;
+          await store.saveMessage(sessionId, { ...entry, timestamp });
+          last = Math.max(last, timestamp);
+        }
+        clocks.set(sessionId, Math.max(clocks.get(sessionId) ?? 0, last));
+        return true;
+      });
+      if (written) await events.use.emit('history:changed', { sessionId });
+    },
+
     async findByMessageId(sessionId: string, messageId: string, scanLimit?: number): Promise<Message | null> {
       if (!messageId) return null;
       // 缺省 100；撤回反查按需显式传大窗（见 onebot 撤回处）。不把缺省抬到 500：

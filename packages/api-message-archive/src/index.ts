@@ -106,6 +106,17 @@ export interface MessageArchiveService {
   /** 平台 notice/事件入档（系统级条目，不会触发 agent 响应） */
   archiveNotice?(options: ArchiveNoticeOptions): Promise<Message | null>;
   /**
+   * 补记会话 sessionId 里漏掉的入站消息（如平台适配器连上之后取回的、断开期间的消息）：各条按它的发送时间 at（毫秒）插进会话历史
+   * 里它该在的位置，正文与元数据同 archiveIncoming 记的新一条（不记回合），另带 Backfilled（schema-message）。只进历史：不识别
+   * 附件，不发 message-archive:written 与 inbound:message:archived（它们的监听方把收到的当成刚到的消息），写进了至少一条时发
+   * 一次 history:changed（api-memory），读历史的一方据此重新取。
+   *
+   * 时间戳照用 at，与这个会话已存着的一条同一毫秒时往后错开 1 毫秒，直到不撞；同一毫秒的几条按交来的先后排（先交来的在前）。
+   * 补进的晚于时钟（见上）时把时钟抬到最晚的那一条，之后写的排在它后面。排在这个会话的写入里，与别的入口一条接一条；删过的会话不写（同别的入口）。不去重：历史里已有
+   * 的由调用方挡掉
+   */
+  backfillIncoming?(sessionId: string, entries: ReadonlyArray<{ message: IncomingMessage; at: number }>): Promise<void>;
+  /**
    * 在指定会话最近 `scanLimit` 条历史中查找 metadata.messageId 命中的归档消息。
    * 用于"引用回复"反查我方原文（含图片描述等富信息），避免远端再拉一次。
    * 命中返回归档消息；缺省 scanLimit=100。

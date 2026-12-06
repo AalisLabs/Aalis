@@ -814,7 +814,7 @@ export type ArchivedForward = Omit<ForwardedChat, 'content'>;
  *   `sessionType`）。存档写入站消息的，agent 给她自己的回复写这一轮的；向量记忆与最近消息据此写出说话的位置，只用于显示：
  *   判是不是多方读会话记录的 originChat.multiParty（子会话取根会话的）。
  * - `MessageId`：平台侧的消息 id（字符串，即入站消息的 `messageId`），存档写；存档按它反查被引用的原文，关系插件据此把
- *   引用与回复对回消息。
+ *   引用与回复对回消息，平台适配器补存档时据此认哪些已在历史里。
  * - `Source`：这条记录的来源（字符串）：入站消息是它的 `source`（内部注入的来源，真人发言没有）；出站消息记进历史的各条
  *   （文字的事件标记与发出的附件）是出站的 `source`（如指令回复的 command）；插件自己写的其余记录（投递失败）写插件的名字。
  *   会话服务据此标出提问是不是内部注入的、认出指令的回复。
@@ -827,6 +827,8 @@ export type ArchivedForward = Omit<ForwardedChat, 'content'>;
  * - `Arrived`：群里一到就记下、还没判完的入站（true），存档在一到就记下时写；补成最终的样子、在它到的位置另记时不写（交给存档的
  *   archiveIncoming 时已判完：交给了她，或定了不交）。它在历史里的位置是到的时候，不是进一轮的时候；在截断点之后带着它的可能还在
  *   判定、排着或要插进一轮（{@link afterCut}）。
+ * - `Backfilled`：事后补记进历史的入站（true），存档的 backfillIncoming 写：平台适配器连上之后从平台取回的、断开期间漏掉的
+ *   消息，没交给过她，也没经触发判定。
  * - `TriggerType`：入站消息的触发类型（字符串，即 {@link IncomingMessage}.triggerType），存档写。记的是触发判定放行这条时的
  *   结论，供事后审计区分真人消息与系统注入、看出它被放行的理由；放行之后仍可能被流控吞掉。进了一轮的带 `TurnId`（群里一到就
  *   记下的除外，它们不记进没进一轮）。
@@ -872,6 +874,7 @@ export const WellKnownMetadataKeys = {
   TurnId: 'turnId',
   TurnEntry: 'turnEntry',
   Arrived: 'arrived',
+  Backfilled: 'backfilled',
   TriggerType: 'triggerType',
   TurnRecord: 'turnRecord',
   CallId: 'callId',

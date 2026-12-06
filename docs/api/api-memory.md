@@ -163,7 +163,7 @@ function compressionDue(usage: CompressionUsage, lines: CompressionLines): boole
 
 - `memory:messages-deleted`：某会话的若干消息被按时间戳删除（回滚），由动手的检查点发。
 - `memory:messages-rewritten`：某会话已落库的消息正文被改写（`updateMessageContent`，或 `replaceMessageAt` 按时间戳换），由改写的一方在改写成功后发，`messages` 是改写后的整条（时间戳不变）。第一方的发出方有两个：message-archive 给她发出的网址图片与视频补上识图描述（见 [plugin-message-archive](../plugins/plugin-message-archive.md)），media 的 `update_image_description` 写回描述。message-archive 把一到就记的入站补成最终的样子不发它，发的是 `inbound:message:archived`。建派生索引的下游按会话与时间戳换掉旧条目：plugin-memory-vector 删掉旧条目，删到了才按改写后的正文重收录。
-- `history:changed`：会话历史发生结构性变化，会话服务据此通知订阅的客户端重新取快照。
+- `history:changed`：会话历史发生结构性变化（回滚删了这一轮的对话，message-archive 补记进了漏掉的消息），会话服务据此通知订阅的客户端重新取快照。
 
 三个事件的负载都带会话 id，不能当编排的触发源。
 

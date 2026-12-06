@@ -27,6 +27,8 @@ export interface MessageArchiveService {
   archiveNotice?(options: ArchiveNoticeOptions): Promise<Message | null>;
   /** 在指定会话最近 scanLimit 条历史中查找 metadata.messageId 命中的归档消息，缺省 scanLimit=100 */
   findByMessageId?(sessionId: string, messageId: string, scanLimit?: number): Promise<Message | null>;
+  /** 补记会话里漏掉的入站消息：按各条的发送时间 at 插进历史、带 Backfilled，只进历史，写进了时发一次 history:changed */
+  backfillIncoming?(sessionId: string, entries: ReadonlyArray<{ message: IncomingMessage; at: number }>): Promise<void>;
 }
 ```
 
@@ -45,6 +47,7 @@ export interface MessageArchiveService {
 - **`recordOutbound`**（必需）：出站消息记进会话历史的唯一实现，所有平台一条规则。不是她回复的文字记成事件标记（`outboundMarkerMessage`）；附件逐个记、不分来源与种类，按有没有地址分（`outboundAddress`：`ref`，没有时 `data` 是存储地址或网址的取 `data`），有地址的按 `outboundMediaMessage` 记（她发的 role `assistant`，插件发的 role `notice`），元数据带 `SentRef`（文件另带 `SentName`），没有地址的（data URL、`file://` 与本机路径）记成事件标记「[种类] 名字」（`unaddressedText`）并带同一句的文字对象。每条记录带出站的 `Source`、`TurnId`、`CallId`（有才记）。图、音、视频的描述取附件带的，发出即记、不等识图；参考实现给她发的、没带描述的网址图片与视频在后台补描述，补到后经 `memory.replaceMessageAt` 按时间戳改写那一条并发 `memory:messages-rewritten`。全部记录写完才兑现（不等后台的识图），写失败时以原因拒绝，已写成的几条不撤回。要记的内容在调用时同步取走：调用之后对消息的改写不算，调用方不必另做快照。
 - **`archiveNotice?`**（可选）：把平台 notice/事件（禁言、撤回、入群等）作为 `role:'notice'` 系统条目入档，`kind` 取 `noticeType`。返回 `null` 表示内容为空被跳过。
 - **`findByMessageId?`**（可选）：按平台侧 `messageId` 在最近 `scanLimit`（夹取 1..500，缺省 100）条历史里从新往旧反查归档原文，命中我方已烘焙的富文本（含图片描述）。未命中返回 `null`。
+- **`backfillIncoming?`**（可选）：补记一个会话里漏掉的入站消息（平台适配器连上之后从平台取回的、断开期间的消息）。各条按它的发送时间 `at`（毫秒）插进会话历史里它该在的位置，正文与元数据同 `archiveIncoming` 记的新一条（不记回合），另带 `Backfilled`（schema-message）。只进历史：不识别附件，不发 `message-archive:written` 与 `inbound:message:archived`（它们的监听方把收到的当成刚到的消息：向量记忆等它落定才收录、用户档案当成一次互动），写进了至少一条时发一次 `history:changed`，会话服务据此让客户端重新取快照。时间戳照用 `at`，与这个会话已存着的一条同一毫秒时往后错开 1 毫秒、直到不撞，同一毫秒的几条按交来的先后排；补进的晚于这个会话的时钟时把时钟抬到最晚的那一条，之后写的排在它后面。排在这个会话的写入里，删过的会话不写（同别的入口）。不去重：历史里已有的由调用方挡掉。
 
 重要类型（同文件）：
 
@@ -71,7 +74,7 @@ export interface MessageArchiveService {
 **典型消费点**（`plugin-agent` 与 `plugin-trigger-laya` 把它列为 `required`；其余调服务的都列为 `uses optional`，先看 `messageArchive.present` 再经 `messageArchive.use` 调用）：
 
 - `plugin-agent`：主链路。群里（有聊天窗口的会话）不带来源的话在网关交来 `arrive` 时经 `recordArrival` 一到就记；输入在进入一轮时经 `archiveIncoming` 归档（没一到就记过的带回合 id 与进入方式，一到就记过的补成最终的样子），禁言、停机与全部停止放掉的在那一轮收尾时归档（不带回合 id，会话删除与清消息历史放掉的不归档），并用 `saveMessage` 回档 assistant 产物（`packages/plugin-agent/src/index.ts`）。
-- `plugin-adapter-onebot`：`archiveNotice` 入档群事件；`findByMessageId` 反查引用原文；`saveMessage` 入档投递失败提示（一处）。
+- `plugin-adapter-onebot`：`archiveNotice` 入档群事件；`findByMessageId` 反查引用原文；`saveMessage` 入档投递失败提示（一处）；`backfillIncoming` 补记连上之后取回的、断开期间漏掉的消息。
 - `plugin-flow-control` / 触发插件（`plugin-trigger-policy` 等）：把被流控/触发判定「吞掉」的入站消息做 **shadow 归档**（`plugin-flow-control/src/index.ts`；触发插件经 `api-trigger/src/index.ts` 的 `archiveSwallowed`），一到就记过的只补那一条。
 - `plugin-webui-server`：发往 WebUI 自己会话的出站消息经 `recordOutbound` 记进历史，记成了回执才算送达（WebUI 的收件箱就是会话历史）。
 - `plugin-memory-summary`：`saveMessage` 写摘要条目（`plugin-memory-summary/src/index.ts`）。
@@ -79,7 +82,7 @@ export interface MessageArchiveService {
 
 ## 4. 写一个 provider
 
-最小必须实现：`saveMessage` + `recordArrival` + `archiveIncoming` + `recordOutbound`。可选：`archiveNotice`（不实现则 OneBot 等 `if (!archive?.archiveNotice) return;` 静默跳过）、`findByMessageId`（不实现则引用反查回退到平台重新拉取）。消费方一律先判 `archive?.method` 再调，所以漏实现可选方法不会崩，只是降级。
+最小必须实现：`saveMessage` + `recordArrival` + `archiveIncoming` + `recordOutbound`。可选：`archiveNotice`（不实现则 OneBot 等 `if (!archive?.archiveNotice) return;` 静默跳过）、`findByMessageId`（不实现则引用反查回退到平台重新拉取）、`backfillIncoming`（不实现则 OneBot 连上之后不补存档）。消费方一律先判 `archive?.method` 再调，所以漏实现可选方法不会崩，只是降级。
 
 依赖：归档必须落到某个持久层。参考实现用 `memory`（`required`）+ `media`（`optional`，仅做附件识别）。
 

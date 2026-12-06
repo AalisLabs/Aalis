@@ -375,7 +375,7 @@ declare module '@aalis/api-events' {
      * 建派生索引的下游按会话与时间戳换掉旧条目
      */
     'memory:messages-rewritten': [payload: { sessionId: string; messages: Message[] }];
-    /** 某会话的历史发生结构性变化（删除/回滚），前端应重新拉取 */
+    /** 某会话的历史发生结构性变化（删除、回滚，补记进了漏掉的消息），前端应重新拉取 */
     'history:changed': [payload: { sessionId: string }];
   }
 }

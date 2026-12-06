@@ -14,7 +14,7 @@ import {
   sessionAttachmentsUri,
 } from '@aalis/api-media';
 import { memory } from '@aalis/api-memory';
-import { messageArchive, outboundAddress } from '@aalis/api-message-archive';
+import { type MessageArchiveService, messageArchive, outboundAddress } from '@aalis/api-message-archive';
 import { network } from '@aalis/api-network';
 import { type PlatformAdapter, type PlatformConnection, platform, type SessionTypeDecl } from '@aalis/api-platform';
 import { processService } from '@aalis/api-process';
@@ -295,6 +295,11 @@ interface ConnectionState {
   >;
   /** 实现端回过「不支持」的可选动作（见 sendOptional）：这条连接上不再发；连上时清空，实现端换了或升级之后重新试 */
   unsupported: Set<string>;
+  /**
+   * 这次激活里经这条连接（含断开之前的几次）收到的消息 id，最多记 RECEIVED_IDS_MAX 条、满了丢最早的：补存档跳过它们，它们经入站
+   * 那条路交给网关，没进存档的（指令、还在准备交出的）也不补（见 backfillRoom）
+   */
+  received: Set<string>;
 }
 
 /**
@@ -433,6 +438,16 @@ const CONNECT_TIMEOUT = 15000;
 const REJECTED_BODY_LIMIT = 4096;
 /** 私聊「正在输入」的重发间隔：实现端显示一次只亮约 2 秒 */
 const TYPING_INTERVAL = 1000;
+
+// ===== 补存档 =====
+/** 每次向实现端要的历史条数 */
+const BACKFILL_PAGE = 20;
+/** 每个房间最多补的条数：断开太久的只补最近这些 */
+const BACKFILL_LIMIT = 100;
+/** 认存档里已有的消息时读这个会话最近的条数 */
+const BACKFILL_KNOWN_WINDOW = 500;
+/** 每条连接记下的收到的消息 id 条数（见 ConnectionState.received） */
+const RECEIVED_IDS_MAX = 5000;
 
 // ===== 请求事件 =====
 /** 好友申请、入群邀请与加群申请合成的系统通知的 IncomingMessage.source */
@@ -1562,6 +1577,7 @@ function runAdapter(caps: Caps): void {
       lastPong: 0,
       pendingActions: new Map(),
       unsupported: new Set(),
+      received: new Set(),
     };
 
     // 根据配置预设协议版本
@@ -1807,6 +1823,130 @@ function runAdapter(caps: Caps): void {
         if (selfId === state.selfId) muteRecoveryChecked.delete(key);
       }
     }
+
+    // 4. 补存档：断开期间（含停机期间）漏掉的消息
+    startBackfill(state);
+  }
+
+  /** 在跑的补存档：停用时等它们落定 */
+  const backfills = new Set<Promise<void>>();
+
+  /**
+   * 连上之后在后台补存档，不挡收发：这个账号在会话管理里的群与私聊逐个经 {@link backfillRoom} 补。账号不明、存档不在或不能补记
+   * （没有 backfillIncoming）时不补；连接断了、本插件停用时停下
+   */
+  function startBackfill(state: ConnectionState): void {
+    const { ws, selfId, protocol } = state;
+    const archive = messageArchive.present ? messageArchive.use : undefined;
+    const write = archive?.backfillIncoming?.bind(archive);
+    const going = () => state.ws === ws && !lifecycle.use.signal.aborted;
+    const done: Promise<void> = (async () => {
+      if (!ws || !selfId || !protocol || !write) return;
+      for (const session of rooms.listSessions({ parentId: null })) {
+        const room = roomAddressOf(session);
+        if (room?.platform !== PLATFORM || room.selfId !== selfId) continue;
+        if (room.type !== 'group' && room.type !== 'private') continue;
+        if (!going()) return;
+        await backfillRoom({ state, protocol, selfId, going, write }, session.id, room);
+      }
+    })()
+      // 本机的记忆、存档读写出错：这条连接不再补，下次连上再补
+      .catch(err => logger.use.warn('OneBot 补存档出错，这条连接不再补:', err))
+      .finally(() => backfills.delete(done));
+    backfills.add(done);
+  }
+
+  /**
+   * 补一个房间（会话 sessionId，聊天窗口 room）：从最新往旧向实现端取历史（群 get_group_msg_history，私聊 get_friend_msg_history，
+   * 每页 BACKFILL_PAGE 条，第一页不给起点，之后的从上一页最旧的一条往前），取到存档里已有的消息为止（按消息 id 认：这个会话最近
+   * BACKFILL_KNOWN_WINDOW 条里的入站），最多 BACKFILL_LIMIT 条，交给存档的 backfillIncoming 按发送时间补进历史、标明补进来的，
+   * 不交给网关。存档里这个会话一条带消息 id 的入站都没有的（新建的、清过消息历史的）认不出从哪接，不补。
+   * 跳过：经这条连接收到过的（state.received，经入站那条路交给网关）、她自己发的（她的话由出站那条路记）、解析不出的与私聊里的
+   * 入群邀请卡片（同入站）、没有发送时间的。附件不下载（正文里写占位），不取群名、不回查引用。
+   * 实现端不认这个动作时这条连接不再为这一种房间取，记一条 info；回别的失败、连接断开、本插件停用时这个房间一条也不写：只写较新的
+   * 一段的话，下次连上时它成了已有的，更早漏掉的就接不上了
+   */
+  async function backfillRoom(
+    {
+      state,
+      protocol,
+      selfId,
+      going,
+      write,
+    }: {
+      state: ConnectionState;
+      protocol: OneBotProtocol;
+      selfId: string;
+      going: () => boolean;
+      write: NonNullable<MessageArchiveService['backfillIncoming']>;
+    },
+    sessionId: string,
+    room: RoomAddress,
+  ): Promise<void> {
+    const group = room.type === 'group';
+    const action = group ? 'get_group_msg_history' : 'get_friend_msg_history';
+    if (state.unsupported.has(action)) return;
+    const known = new Set<string>();
+    for (const m of await caps.memory.use.getFullHistory(sessionId, BACKFILL_KNOWN_WINDOW)) {
+      const id = m.role === 'user' ? m.metadata?.[WellKnownMetadataKeys.MessageId] : undefined;
+      if (id != null) known.add(String(id));
+    }
+    if (known.size === 0) return;
+    const target = { [group ? 'group_id' : 'user_id']: Number(room.targetId) || room.targetId };
+    const missed: Array<{ message: IncomingMessage; at: number }> = [];
+    const seen = new Set<string>();
+    let before: string | undefined;
+    paging: for (;;) {
+      // 连接换了、本插件停用：不往别的连接上发，这个房间不写
+      if (!going()) return;
+      let data: unknown;
+      try {
+        const start = before === undefined ? {} : { message_id: Number(before) || before };
+        data = await sendOptional(state, action, { ...target, count: BACKFILL_PAGE, ...start }, true);
+      } catch (err) {
+        if (err instanceof OneBotActionError && err.unsupported) {
+          logger.use.info(`OneBot 实现端不支持 ${action}，这条连接不再为${group ? '群' : '私聊'}补存档`);
+        } else if (going()) logger.use.debug(`OneBot 补存档取会话 ${sessionId} 的历史失败，这个房间不补: ${err}`);
+        return;
+      }
+      const page = (data as { messages?: unknown } | null)?.messages;
+      let oldest: string | undefined;
+      // 实现端从早到晚排：倒过来从最新往旧看
+      for (const raw of Array.isArray(page) ? ([...page].reverse() as OneBotRawEvent[]) : []) {
+        const id = raw.message_id == null ? undefined : String(raw.message_id);
+        if (id === undefined || seen.has(id)) continue;
+        seen.add(id);
+        oldest = id;
+        if (known.has(id)) break paging;
+        const event = protocol.parseMessageEvent(raw, selfId, nicknameCache);
+        const time = Number(raw.time);
+        if (!event || event.userId === selfId || !Number.isFinite(time)) continue;
+        if (event.detailType === 'private' && isGroupInviteCard(event.message)) continue;
+        missed.push({
+          at: time * 1000,
+          message: {
+            content: event.text,
+            sessionId,
+            platform: PLATFORM,
+            selfId,
+            messageId: id,
+            userId: event.userId,
+            nickname: event.nickname,
+            sessionType: room.type,
+            ...(group ? { groupId: room.targetId } : {}),
+          },
+        });
+        if (missed.length >= BACKFILL_LIMIT) break paging;
+      }
+      // 这一页没有没见过的：到头了
+      if (oldest === undefined) break;
+      before = oldest;
+    }
+    // 经这条连接收到过的（含取历史期间才收到的）经入站那条路交给网关，不补；按从早到晚交给存档：同一秒里的几条按交来的先后排
+    const entries = missed.filter(({ message }) => !state.received.has(message.messageId as string)).reverse();
+    if (entries.length === 0) return;
+    await write(sessionId, entries);
+    logger.use.debug(`OneBot 补存档：会话 ${sessionId} 补进 ${entries.length} 条`);
   }
 
   function scheduleReconnect(state: ConnectionState): void {
@@ -1956,6 +2096,12 @@ function runAdapter(caps: Caps): void {
         `OneBot[${state.protocol.version}] 消息事件被解析器丢弃（text 为空）: post_type=${String(raw.post_type ?? raw.type ?? '?')}, message_type=${String(raw.message_type ?? raw.detail_type ?? '?')}, segments=[${segs.join(',')}], raw_message=${rawText}`,
       );
       return;
+    }
+    // 补存档跳过它：它经这里交给网关。满了丢最早的（Set 按加入的先后）
+    if (event.messageId && !state.received.has(event.messageId)) {
+      if (state.received.size >= RECEIVED_IDS_MAX)
+        state.received.delete(state.received.values().next().value as string);
+      state.received.add(event.messageId);
     }
 
     // 更新 selfId
@@ -2986,16 +3132,17 @@ function runAdapter(caps: Caps): void {
     states.length = 0;
   });
 
-  // 关闭时先把排着的入站交完，再等在后台写的转发原文落定；等原文落定的期间连接还开着、又收到的照样等它交完，两样交替着
-  // 等到都没有为止（信号断了之后不再开始新的原文写入）。清理按登记的逆序执行：这一段登记在关连接那一段之后，先于它执行。
-  // 这时本插件对外的登记已经撤回；在途的下载（含域名解析）、转码、模型调用与向实现端查资料的请求随信号落定；本机的存储、
-  // 记忆、存档读写不认信号，卡在它们上的等它们做完，不另设上限（停机的总上限由宿主管）
+  // 关闭时先等补存档停下，把排着的入站交完，再等在后台写的转发原文落定；等原文落定的期间连接还开着、又收到的照样等它交完，
+  // 两样交替着等到都没有为止（信号断了之后不再开始新的原文写入）。清理按登记的逆序执行：这一段登记在关连接那一段之后，先于它
+  // 执行。这时本插件对外的登记已经撤回；在途的下载（含域名解析）、转码、模型调用与向实现端查资料、取历史的请求随信号落定；本机的
+  // 存储、记忆、存档读写不认信号，卡在它们上的等它们做完，不另设上限（停机的总上限由宿主管）
   lifecycle.use.onDispose(async () => {
+    await Promise.all(backfills);
     do {
       await Promise.all(inboundTails.values());
       await forwardExpander.settled();
     } while (inboundTails.size > 0);
-  }, '等排着的入站交完、转发原文落盘');
+  }, '等补存档停下、排着的入站交完、转发原文落盘');
 
   // 激活就连接，不等别的插件。建立连接时当场抛错（如凭据里有请求头放不下的字符）只挡住这一条：记下原因，别的连接与适配器照常
   for (const connConfig of connections) {

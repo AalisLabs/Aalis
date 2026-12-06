@@ -1717,6 +1717,12 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-adapter-onebot：加非标准扩展方法 `fetchGroupFile`（不在平台契约里），把一个群文件取成给定会话的会话附件，交回存储地址。
 - @aalis/plugin-tool-onebot：`onebot-daily` 组加 `onebot_get_group_files`（列群文件，根目录或某个文件夹）与 `onebot_download_group_file`（把一个群文件取成当前会话的附件，交回附件地址），门槛与取用判定同 `onebot_get_essence_msg_list`。
 
+### QQ 连上之后补存档
+
+- @aalis/plugin-adapter-onebot：每次连上（含重连、启动）之后，在后台对这个账号已有的群与私聊从最新往旧取实现端的历史（`get_group_msg_history`、`get_friend_msg_history`），取到存档里已有的消息为止，每个房间最多 100 条，经消息存档的 `backfillIncoming` 补进历史。补进来的不交给网关，不触发回复、不进这一轮。实现端不认这两个动作时这条连接不再取，记一条 info。原先断开或停机期间群里与私聊里的消息不进存档。
+- @aalis/api-message-archive：`MessageArchiveService` 加可选方法 `backfillIncoming(sessionId, entries)`：按各条的发送时间插进会话历史，只进历史，不发 `message-archive:written` 与 `inbound:message:archived`，写进了时发一次 `history:changed`。@aalis/plugin-message-archive 实现它。
+- @aalis/schema-message：`WellKnownMetadataKeys` 加 `Backfilled`（`backfilled`），标事后补记进历史的入站。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

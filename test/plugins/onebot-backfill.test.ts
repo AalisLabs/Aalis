@@ -1,0 +1,480 @@
+import type { Buffer } from 'node:buffer';
+import { createRequire } from 'node:module';
+import type { AddressInfo } from 'node:net';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { events } from '../../packages/api-events/src/index.js';
+import { hooks } from '../../packages/api-hooks/src/index.js';
+import { sessionAttachments } from '../../packages/api-media/src/index.js';
+import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
+import { messageArchive } from '../../packages/api-message-archive/src/index.js';
+import { processService } from '../../packages/api-process/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
+import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
+import { App, type Logger, provide, services } from '../../packages/core/src/index.js';
+import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
+import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
+import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
+import { type IncomingMessage, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
+import { provideGateway } from '../fixtures/gateway.js';
+import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
+import { roomsDouble, sessionInfoOf } from '../fixtures/rooms.js';
+import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
+import { wrapMemory } from '../fixtures/wrap-memory.js';
+import { deferred } from '../helpers/deferred.js';
+
+// ════════════════════════════════════════════════════════════
+// onebot 连上之后补存档：对这个账号已有的群与私聊，从最新往旧向实现端取历史（get_group_msg_history、get_friend_msg_history），
+// 取到存档里已有的消息（按消息 id 认）为止，每个房间有上限；漏掉的经存档的 backfillIncoming 按发送时间插进历史、标明是补进来的，
+// 不交给网关。她自己发的、这条连接上收到的不补；存档里这个房间一条入站都没有的认不出从哪接，不补。实现端不认取历史的动作时这条
+// 连接不再取那一种；回别的失败、取到一半连接断开的这个房间不补；停用时不等回执。
+// 本地启动一个假的 OneBot 实现端（WebSocket 服务），历史按 message_id 往前翻页、从早到晚排。
+// ════════════════════════════════════════════════════════════
+
+type WsServer = {
+  on(event: 'connection', cb: (socket: WsSocket) => void): void;
+  once(event: 'listening', cb: () => void): void;
+  address(): AddressInfo;
+  clients: Set<WsSocket>;
+  close(cb: () => void): void;
+};
+type WsSocket = { on(event: 'message', cb: (raw: Buffer) => void): void; send(data: string): void; terminate(): void };
+
+const { WebSocketServer } = createRequire(
+  new URL('../../packages/plugin-adapter-onebot/package.json', import.meta.url),
+)('ws') as { WebSocketServer: new (opts: { host: string; port: number }) => WsServer };
+
+const SELF = '10000';
+const GROUP = `onebot:${SELF}:group:20001`;
+const OTHER_GROUP = `onebot:${SELF}:group:20002`;
+const PRIVATE = `onebot:${SELF}:private:30001`;
+/** 别的账号的房间、别的平台的房间与频道：不归这条连接补 */
+const ELSEWHERE = ['onebot:19999:group:20009', `other:${SELF}:group:20008`, `onebot:${SELF}:channel:5:6`];
+/** 实现端那边的消息时间（秒）从一小时前起 */
+const T = Math.floor(Date.now() / 1000) - 3600;
+
+type Raw = Record<string, unknown>;
+
+/** 实现端历史里的一条：群消息带群号，私聊的不带；发送时间是 T + i 秒 */
+function raw(id: number, i: number, userId: string, text: string, groupId?: number): Raw {
+  return {
+    post_type: 'message',
+    message_type: groupId === undefined ? 'private' : 'group',
+    ...(groupId === undefined ? {} : { group_id: groupId }),
+    message_id: id,
+    real_id: id,
+    time: T + i,
+    self_id: Number(SELF),
+    user_id: Number(userId),
+    sender: { user_id: Number(userId), nickname: `昵称${userId}` },
+    message: [{ type: 'text', data: { text } }],
+  };
+}
+
+const cleanups: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  vi.useRealTimers();
+  for (const c of cleanups.splice(0).reverse()) await c();
+});
+
+/** 等到 cond 成立：不经定时器（有的用例假了 setTimeout） */
+async function until(cond: () => boolean, ms = 8000): Promise<void> {
+  const start = Date.now();
+  while (!cond()) {
+    if (Date.now() - start > ms) throw new Error('等待超时');
+    await new Promise(r => setImmediate(r));
+  }
+}
+
+/**
+ * 假实现端 + 存档 + onebot 适配器。histories 按 `group:<群号>`、`friend:<QQ 号>` 给实现端的历史（从早到晚）；anchors 是装适配器
+ * 之前已在会话历史里的记录（会话 → [消息 id, 发送时间的秒序号, 角色（缺省是入站的 user）]）；archive 为 false 时不装存档；fail 里的动作回失败、带给定的返回码；
+ * onHistory 在回第 nth 个取历史的请求之前调，交回 false 时不回，交回数字时回失败、带这个返回码；memory 给了时在记下 anchors
+ * 之后、装适配器之前把记忆换成一层代理（换掉它交回的那几个方法，inner 是原来的记忆）。rooms 是会话表里的房间。requests 是收到的
+ * 取历史请求，inbound 是交给网关的入站，changed 是发过 history:changed 的会话，lines 是 debug、info 与 warn 日志，drop 让实现端
+ * 断开现有的连接
+ */
+async function boot(opts: {
+  rooms: string[];
+  histories: Record<string, Raw[]>;
+  anchors: Record<string, Array<[string, number, ('user' | 'notice')?]>>;
+  fail?: Record<string, number>;
+  onHistory?: (h: { socket: WsSocket; nth: number }) => false | number | undefined;
+  memory?: (inner: MemoryService) => Partial<Record<keyof MemoryService, unknown>>;
+  archive?: false;
+}) {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await new Promise<void>(r => server.once('listening', r));
+  cleanups.push(
+    () =>
+      new Promise<void>(r => {
+        for (const c of server.clients) c.terminate();
+        server.close(() => r());
+      }),
+  );
+  const requests: Array<{ action: string; params: Raw }> = [];
+  server.on('connection', ws => {
+    ws.on('message', buf => {
+      const req = JSON.parse(buf.toString()) as { action: string; params: Raw; echo?: string };
+      const reply = (body: Raw) => req.echo && ws.send(JSON.stringify({ ...body, echo: req.echo }));
+      const retcode = opts.fail?.[req.action];
+      const history = req.action === 'get_group_msg_history' || req.action === 'get_friend_msg_history';
+      if (history) requests.push({ action: req.action, params: req.params });
+      if (retcode !== undefined) return reply({ status: 'failed', retcode, data: null });
+      if (!history) return reply({ status: 'ok', retcode: 0, data: { user_id: Number(SELF), nickname: '她' } });
+      const hooked = opts.onHistory?.({ socket: ws, nth: requests.length });
+      if (hooked === false) return;
+      if (hooked !== undefined) return reply({ status: 'failed', retcode: hooked, data: null });
+      const key =
+        req.action === 'get_group_msg_history' ? `group:${req.params.group_id}` : `friend:${req.params.user_id}`;
+      const list = opts.histories[key] ?? [];
+      const count = Number(req.params.count);
+      const start = req.params.message_id
+        ? list.findIndex(m => m.message_id === req.params.message_id)
+        : list.length - 1;
+      const messages = start < 0 ? [] : list.slice(Math.max(0, start - count + 1), start + 1);
+      reply({ status: 'ok', retcode: 0, data: { messages } });
+    });
+  });
+
+  const lines: string[] = [];
+  const record = (...args: unknown[]) => void lines.push(args.map(String).join(' '));
+  const logger: Logger = { debug: record, info: record, warn: record, error() {}, child: () => logger };
+  const app = new App({ logger });
+  cleanups.push(() => app.stop());
+  await registerHubs(app);
+  await registerNetwork(app);
+  provideGateway(app);
+  const host = app.bind({ provide, events, hooks, memory, messageArchive, services });
+  const store = {} as StorageService;
+  host.provide.use(storage, store);
+  host.provide.use(sessionAttachments, sessionAttachmentsOver(store));
+  host.provide.use(processService, {} as never);
+  host.provide.use(sessionManager, {
+    ...roomsDouble(),
+    listSessions: () => [...ELSEWHERE, ...opts.rooms].map(id => sessionInfoOf(id)),
+  } as never);
+  await app.plugins.register(memoryInMemoryPlugin, {});
+  if (opts.archive !== false) await app.plugins.register(messageArchivePlugin, {});
+  for (const [sessionId, anchors] of Object.entries(opts.anchors)) {
+    for (const [messageId, i, role = 'user'] of anchors) {
+      await host.memory.use.saveMessage(sessionId, {
+        role,
+        content: `已存的 ${messageId}`,
+        timestamp: (T + i) * 1000,
+        metadata: { [WellKnownMetadataKeys.MessageId]: messageId },
+      });
+    }
+  }
+  if (opts.memory) {
+    const inner = host.services.use.get(memory) as MemoryService;
+    host.provide.use(memory, wrapMemory(inner, opts.memory(inner)), { priority: 100 });
+  }
+  const inbound: IncomingMessage[] = [];
+  host.events.use.on('inbound:message', (m: IncomingMessage) => void inbound.push(m));
+  const changed: string[] = [];
+  host.events.use.on('history:changed', ({ sessionId }) => void changed.push(sessionId));
+  await app.plugins.register(onebotPlugin, {
+    connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol: 'v11', selfId: SELF }],
+  });
+  if (app.plugins.getPlugin(onebotPlugin.name)?.state !== 'active') throw new Error('onebot 适配器未激活');
+  /** 这个会话补进来的各条：[消息 id, 时间戳, 正文] */
+  const backfilled = async (sessionId: string) =>
+    (await host.memory.use.getHistory(sessionId, Infinity))
+      .filter(m => m.metadata?.[WellKnownMetadataKeys.Backfilled] === true)
+      .map(m => [m.metadata?.[WellKnownMetadataKeys.MessageId], m.timestamp, m.content]);
+  const drop = () => {
+    for (const c of server.clients) c.terminate();
+  };
+  return { app, requests, inbound, changed, lines, backfilled, drop };
+}
+
+describe('onebot 连上之后补存档', () => {
+  it('从最新往旧取到存档里已有的那条为止，漏掉的按发送时间补进存档、标明补进来的；她自己发的不补；不交给网关', async () => {
+    const t = await boot({
+      rooms: [GROUP],
+      histories: {
+        'group:20001': [
+          raw(101, 1, '30001', '更早', 20001),
+          raw(102, 2, '30001', '已存', 20001),
+          raw(103, 3, '30002', '漏一', 20001),
+          raw(104, 4, SELF, '她说的', 20001),
+          raw(105, 5, '30003', '漏二', 20001),
+        ],
+      },
+      anchors: { [GROUP]: [['102', 2]] },
+    });
+    await until(() => t.changed.includes(GROUP));
+    expect(await t.backfilled(GROUP)).toEqual([
+      ['103', (T + 3) * 1000, expect.stringContaining('漏一')],
+      ['105', (T + 5) * 1000, expect.stringContaining('漏二')],
+    ]);
+    expect((await t.backfilled(GROUP))[0][2]).toContain('昵称30002');
+    expect(t.requests).toEqual([{ action: 'get_group_msg_history', params: { group_id: 20001, count: 20 } }]);
+    expect(t.inbound).toEqual([]);
+  });
+
+  it('一页里没有已存的那条时从这一页最旧的一条往前接着取；每个房间最多补 100 条，补最新的', async () => {
+    const list = [raw(1000, 0, '30001', '已存', 20001)];
+    for (let i = 1; i <= 130; i += 1) list.push(raw(1000 + i, i, '30002', `漏${i}`, 20001));
+    const t = await boot({ rooms: [GROUP], histories: { 'group:20001': list }, anchors: { [GROUP]: [['1000', 0]] } });
+    await until(() => t.changed.includes(GROUP));
+    const ids = (await t.backfilled(GROUP)).map(([id]) => Number(id));
+    expect(ids).toHaveLength(100);
+    expect(ids[0]).toBe(1031);
+    expect(ids.at(-1)).toBe(1130);
+    expect(t.requests.slice(0, 2).map(r => r.params)).toEqual([
+      { group_id: 20001, count: 20 },
+      { group_id: 20001, count: 20, message_id: 1111 },
+    ]);
+  });
+
+  it('存档里这个房间一条入站都没有的不补、不向实现端取；别的账号、别的平台的房间与频道不归这条连接补', async () => {
+    const t = await boot({
+      rooms: [GROUP, PRIVATE],
+      histories: {
+        'group:20001': [raw(201, 1, '30001', '没有锚', 20001)],
+        'friend:30001': [raw(301, 1, '30001', '已存'), raw(302, 2, '30001', '漏了')],
+      },
+      anchors: {
+        [PRIVATE]: [['301', 1]],
+        [ELSEWHERE[0]]: [['901', 1]],
+        [ELSEWHERE[1]]: [['902', 1]],
+        [ELSEWHERE[2]]: [['903', 1]],
+      },
+    });
+    await until(() => t.changed.includes(PRIVATE));
+    expect(t.requests).toEqual([{ action: 'get_friend_msg_history', params: { user_id: 30001, count: 20 } }]);
+    expect(await t.backfilled(PRIVATE)).toEqual([['302', (T + 2) * 1000, expect.stringContaining('漏了')]]);
+    expect(t.changed).toEqual([PRIVATE]);
+  });
+
+  it('同一秒里的几条按实现端给的先后补', async () => {
+    const t = await boot({
+      rooms: [GROUP],
+      histories: {
+        'group:20001': [
+          raw(102, 2, '30001', '已存', 20001),
+          raw(103, 3, '30002', '先说', 20001),
+          raw(104, 3, '30003', '后说', 20001),
+        ],
+      },
+      anchors: { [GROUP]: [['102', 2]] },
+    });
+    await until(() => t.changed.includes(GROUP));
+    expect((await t.backfilled(GROUP)).map(([id, at]) => [id, at])).toEqual([
+      ['103', (T + 3) * 1000],
+      ['104', (T + 3) * 1000 + 1],
+    ]);
+  });
+
+  it('取到实现端最早的一条也没遇到已存的：补进取到的全部', async () => {
+    const t = await boot({
+      rooms: [GROUP],
+      histories: { 'group:20001': [raw(103, 3, '30002', '漏一', 20001), raw(105, 5, '30003', '漏二', 20001)] },
+      anchors: { [GROUP]: [['102', 2]] },
+    });
+    await until(() => t.changed.includes(GROUP));
+    expect((await t.backfilled(GROUP)).map(([id]) => id)).toEqual(['103', '105']);
+  });
+
+  it('这条连接上收到的消息不补，照常交给网关', async () => {
+    const live = raw(106, 6, '30004', '刚收到', 20001);
+    const t = await boot({
+      rooms: [GROUP],
+      histories: {
+        'group:20001': [raw(102, 2, '30001', '已存', 20001), raw(105, 5, '30003', '漏了', 20001), live],
+      },
+      anchors: { [GROUP]: [['102', 2]] },
+      // 回历史之前先推一条：它也在历史里
+      onHistory: ({ socket }) => void socket.send(JSON.stringify(live)),
+    });
+    await until(() => t.changed.includes(GROUP));
+    expect((await t.backfilled(GROUP)).map(([id]) => id)).toEqual(['105']);
+    await until(() => t.inbound.length > 0);
+    expect(t.inbound.map(m => m.messageId)).toEqual(['106']);
+  });
+
+  it('之前那条连接上收到、还没进存档的消息（指令、还在准备交出的），重连之后不补', async () => {
+    const live = raw(105, 5, '30003', '/指令', 20001);
+    const t = await boot({
+      rooms: [GROUP],
+      histories: { 'group:20001': [raw(102, 2, '30001', '已存', 20001), live] },
+      anchors: { [GROUP]: [['102', 2]] },
+      onHistory: ({ socket, nth }) => void (nth === 1 && socket.send(JSON.stringify(live))),
+    });
+    await until(() => t.requests.length === 1 && t.inbound.length === 1);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    t.drop();
+    await until(() => t.lines.some(line => line.includes('OneBot 连接断开')));
+    vi.advanceTimersByTime(5000);
+    vi.useRealTimers();
+    await until(() => t.requests.length === 2);
+    await new Promise(r => setTimeout(r, 50));
+    expect(await t.backfilled(GROUP)).toEqual([]);
+    expect(t.changed).toEqual([]);
+  });
+
+  it('取历史期间才收到的、已在前一页里的消息不补', async () => {
+    const list = [raw(1000, 0, '30001', '已存', 20001)];
+    for (let i = 1; i <= 30; i += 1) list.push(raw(1000 + i, i, '30002', `漏${i}`, 20001));
+    const t = await boot({
+      rooms: [GROUP],
+      histories: { 'group:20001': list },
+      anchors: { [GROUP]: [['1000', 0]] },
+      // 回第二页之前推第一页里最新的那条
+      onHistory: ({ socket, nth }) => void (nth === 2 && socket.send(JSON.stringify(list[30]))),
+    });
+    await until(() => t.changed.includes(GROUP));
+    const ids = (await t.backfilled(GROUP)).map(([id]) => Number(id));
+    expect(ids).toHaveLength(29);
+    expect(ids).not.toContain(1030);
+  });
+
+  it('实现端不认取群历史的动作：这条连接不再为别的群取，记一条 info；私聊照取', async () => {
+    const t = await boot({
+      rooms: [GROUP, OTHER_GROUP, PRIVATE],
+      histories: { 'friend:30001': [raw(301, 1, '30001', '已存'), raw(302, 2, '30001', '漏了')] },
+      anchors: { [GROUP]: [['102', 2]], [OTHER_GROUP]: [['202', 2]], [PRIVATE]: [['301', 1]] },
+      fail: { get_group_msg_history: 1404 },
+    });
+    await until(() => t.changed.includes(PRIVATE));
+    expect(t.requests.map(r => r.action)).toEqual(['get_group_msg_history', 'get_friend_msg_history']);
+    expect(t.lines.filter(line => line.includes('get_group_msg_history') && line.includes('不再'))).toHaveLength(1);
+  });
+
+  it('实现端回别的失败、取到一半连接断开的房间不补，已取到的不写', async () => {
+    const list = [raw(1000, 0, '30001', '已存', 20001)];
+    for (let i = 1; i <= 30; i += 1) list.push(raw(1000 + i, i, '30002', `漏${i}`, 20001));
+    const failing = await boot({
+      rooms: [GROUP, PRIVATE],
+      histories: {
+        'group:20001': list,
+        'friend:30001': [raw(301, 1, '30001', '已存'), raw(302, 2, '30001', '漏了')],
+      },
+      anchors: { [GROUP]: [['1000', 0]], [PRIVATE]: [['301', 1]] },
+      // 群的第二页回失败
+      onHistory: ({ nth }) => (nth === 2 ? 100 : undefined),
+    });
+    await until(() => failing.changed.includes(PRIVATE));
+    expect(failing.changed).toEqual([PRIVATE]);
+
+    const dropping = await boot({
+      rooms: [GROUP],
+      histories: { 'group:20001': list },
+      anchors: { [GROUP]: [['1000', 0]] },
+      onHistory: ({ socket, nth }) => {
+        if (nth !== 2) return undefined;
+        socket.terminate();
+        return false;
+      },
+    });
+    await until(() => dropping.lines.some(line => line.includes('OneBot 连接断开')));
+    await new Promise(r => setTimeout(r, 50));
+    expect(await dropping.backfilled(GROUP)).toEqual([]);
+    expect(dropping.changed).toEqual([]);
+  });
+
+  it('认已存的只看存档里的入站：别的记录（如撤回通知）里记着的消息 id 不算', async () => {
+    const t = await boot({
+      rooms: [GROUP],
+      histories: {
+        'group:20001': [
+          raw(102, 2, '30001', '已存', 20001),
+          raw(103, 3, '30002', '漏一', 20001),
+          raw(105, 5, '30003', '漏二', 20001),
+        ],
+      },
+      anchors: {
+        [GROUP]: [
+          ['102', 2],
+          ['103', 4, 'notice'],
+        ],
+      },
+    });
+    await until(() => t.changed.includes(GROUP));
+    expect((await t.backfilled(GROUP)).map(([id]) => id)).toEqual(['103', '105']);
+  });
+
+  it('停用时等补存档落定：卡在本机记忆读取上的等它读完，之后不再向实现端取、不再读别的房间', async () => {
+    const gate = deferred();
+    let reads = 0;
+    const t = await boot({
+      rooms: [GROUP, PRIVATE],
+      histories: { 'group:20001': [raw(102, 2, '30001', '已存', 20001), raw(105, 5, '30003', '漏了', 20001)] },
+      anchors: { [GROUP]: [['102', 2]], [PRIVATE]: [['301', 1]] },
+      memory: inner => ({
+        getFullHistory: async (...args: Parameters<MemoryService['getFullHistory']>) => {
+          reads += 1;
+          await gate.promise;
+          return inner.getFullHistory(...args);
+        },
+      }),
+    });
+    await until(() => reads === 1);
+    let stopped = false;
+    const stopping = t.app.stop().then(() => {
+      stopped = true;
+    });
+    await new Promise(r => setTimeout(r, 50));
+    expect(stopped).toBe(false);
+    gate.resolve();
+    await stopping;
+    expect(t.requests).toEqual([]);
+    expect(reads).toBe(1);
+  });
+
+  it('存档不在时不补、不向实现端取', async () => {
+    const t = await boot({
+      rooms: [GROUP],
+      histories: { 'group:20001': [raw(102, 2, '30001', '已存', 20001), raw(105, 5, '30003', '漏了', 20001)] },
+      anchors: { [GROUP]: [['102', 2]] },
+      archive: false,
+    });
+    await until(() => t.lines.some(line => line.includes('OneBot 已连接')));
+    await new Promise(r => setTimeout(r, 50));
+    expect(t.requests).toEqual([]);
+  });
+
+  it('读存档期间连接断了又连上：之前那条连接的补存档不往新连接上发', async () => {
+    const gate = deferred();
+    let reads = 0;
+    const t = await boot({
+      rooms: [GROUP],
+      histories: { 'group:20001': [raw(102, 2, '30001', '已存', 20001), raw(105, 5, '30003', '漏了', 20001)] },
+      anchors: { [GROUP]: [['102', 2]] },
+      memory: inner => ({
+        getFullHistory: async (...args: Parameters<MemoryService['getFullHistory']>) => {
+          reads += 1;
+          await gate.promise;
+          return inner.getFullHistory(...args);
+        },
+      }),
+    });
+    await until(() => reads === 1);
+    // 只假计时器：重连定时器由用例推进，网络 I/O 照常
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    t.drop();
+    await until(() => t.lines.some(line => line.includes('OneBot 连接断开')));
+    vi.advanceTimersByTime(5000);
+    await until(() => reads === 2);
+    vi.useRealTimers();
+    gate.resolve();
+    await until(() => t.changed.includes(GROUP));
+    await new Promise(r => setTimeout(r, 50));
+    expect(t.requests).toHaveLength(1);
+    expect((await t.backfilled(GROUP)).map(([id]) => id)).toEqual(['105']);
+  });
+
+  it('停用时不等取历史的回执，补存档随之停下、不写', async () => {
+    const t = await boot({
+      rooms: [GROUP],
+      histories: { 'group:20001': [raw(102, 2, '30001', '已存', 20001), raw(105, 5, '30003', '漏了', 20001)] },
+      anchors: { [GROUP]: [['102', 2]] },
+      onHistory: () => false,
+    });
+    await until(() => t.requests.length === 1);
+    await t.app.stop();
+    expect(t.changed).toEqual([]);
+  });
+});
