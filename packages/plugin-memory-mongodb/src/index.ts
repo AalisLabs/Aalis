@@ -1,11 +1,14 @@
 import { DEFAULT_APP_NAMES, type HostPaths, hostPaths } from '@aalis/api-host-paths';
 import {
+  type HistoryEntry,
   type MemoryService,
   type MetadataEntry,
   type MetadataOp,
   memory,
   type RecentMessageRecord,
   type RecentMessagesAcrossSessionsQuery,
+  storedMessage,
+  storedValue,
 } from '@aalis/api-memory';
 import { network } from '@aalis/api-network';
 import {
@@ -82,26 +85,30 @@ const configSchema = defineConfig({
 type MongoMemoryConfig = Pick<ConfigOf<typeof configSchema>, 'uri' | 'database'> &
   Partial<Omit<ConfigOf<typeof configSchema>, 'uri' | 'database'>>;
 
-/** 库的归属记录：元数据集合里的一条，命名空间专用，不与插件的元数据混在一起 */
+/** 库的归属记录：元数据集合里的一条，命名空间专用，不与插件的元数据混在一起（不算插件的命名空间，listMetadataNamespaces 不列） */
 const OWNER_NAMESPACE = 'aalis.data';
 const OWNER_KEY = 'owner';
 
 // ===== 数据库文档类型 =====
 
+/**
+ * 一条消息的文档：消息存下的样子（storedMessage）的各字段，没有的字段不写。以前写下的文档里没给的字段是 null（驱动的缺省把
+ * undefined 存成 null），读回时与没有一样
+ */
 interface MessageDocument {
   sessionId: string;
   role: string;
   /** Message.kind（与 role 正交的子分类，如 'event-marker' / 'cross-session-delegation' / 'outbound-image' / 'poke' 等） */
-  kind?: string;
-  content: string | null;
-  toolCalls?: unknown[];
-  toolCallId?: string;
-  name?: string;
+  kind?: string | null;
+  content?: string | null;
+  toolCalls?: unknown[] | null;
+  toolCallId?: string | null;
+  name?: string | null;
   reasoningContent?: string | null;
   timestamp: number;
   archived?: boolean;
-  metadata?: Record<string, unknown>;
-  segments?: unknown[];
+  metadata?: Record<string, unknown> | null;
+  segments?: unknown[] | null;
   createdAt: Date;
 }
 
@@ -152,35 +159,60 @@ export class MongoMemoryService implements MemoryService {
     this.crossSessionMaxLimit = Math.max(1, opts.crossSessionMaxLimit ?? 1000);
   }
 
-  async saveMessage(sessionId: string, message: Message): Promise<void> {
-    await this.collection.insertOne({
-      sessionId,
-      role: message.role,
-      kind: message.kind,
-      content: message.content,
-      toolCalls: message.toolCalls,
-      toolCallId: message.toolCallId,
-      name: message.name,
-      reasoningContent: message.reasoningContent ?? null,
-      timestamp: message.timestamp ?? Date.now(),
-      metadata: message.metadata,
-      segments: message.segments,
-      createdAt: new Date(),
-    });
+  /** 一条消息的文档：消息照存的规则（见 saveMessage）存，没有的字段不写；归档的带 archived: true */
+  private static docOf(sessionId: string, message: Message, archived: boolean): MessageDocument {
+    return { sessionId, ...storedMessage(message), ...(archived ? { archived } : {}), createdAt: new Date() };
   }
 
+  async saveMessage(sessionId: string, message: Message): Promise<void> {
+    await this.collection.insertOne(MongoMemoryService.docOf(sessionId, message, false));
+  }
+
+  async appendEntries(sessionId: string, entries: readonly HistoryEntry[]): Promise<void> {
+    if (entries.length === 0) return;
+    // 有序写入：_id 随写入递增，同毫秒的读回时就是给的先后。不是事务，中途出错时之前的已写
+    await this.collection.insertMany(
+      entries.map(({ message, archived }) => MongoMemoryService.docOf(sessionId, message, archived)),
+      { ordered: true },
+    );
+  }
+
+  async readEntries(sessionId: string, { after, limit }: { after?: number; limit: number }): Promise<HistoryEntry[]> {
+    const later = after === undefined ? {} : { $gt: after };
+    // 第 limit 条的时间戳：读到它那一毫秒的整组为止；不够 limit 条时读完。按 (sessionId, timestamp) 索引跳过前 limit - 1 条，
+    // 不从会话开头数
+    const [edge] = await this.collection
+      .find(after === undefined ? { sessionId } : { sessionId, timestamp: later })
+      .sort({ timestamp: 1 })
+      .skip(limit - 1)
+      .limit(1)
+      .project<{ timestamp: number }>({ _id: 0, timestamp: 1 })
+      .toArray();
+    const range = edge ? { ...later, $lte: edge.timestamp } : later;
+    const docs = await this.collection
+      .find(Object.keys(range).length > 0 ? { sessionId, timestamp: range } : { sessionId })
+      .sort({ timestamp: 1, _id: 1 })
+      .toArray();
+    return docs.map(doc => ({ message: this.docToMessage(doc), archived: doc.archived === true }));
+  }
+
+  async listSessions(): Promise<string[]> {
+    return this.collection.distinct('sessionId');
+  }
+
+  /** 文档读回成消息：以前写下的文档里为 null 的字段与没有一样（见 MessageDocument） */
   private docToMessage(doc: MessageDocument): Message {
     return {
       role: doc.role as Message['role'],
-      kind: doc.kind,
-      content: doc.content,
-      toolCalls: doc.toolCalls as Message['toolCalls'],
-      toolCallId: doc.toolCallId,
-      name: doc.name,
+      kind: doc.kind ?? undefined,
+      content: doc.content ?? null,
+      toolCalls: (doc.toolCalls ?? undefined) as Message['toolCalls'],
+      toolCallId: doc.toolCallId ?? undefined,
+      name: doc.name ?? undefined,
       timestamp: doc.timestamp,
       reasoningContent: doc.reasoningContent ?? undefined,
-      segments: doc.segments as Message['segments'],
-      metadata: doc.metadata,
+      segments: (doc.segments ?? undefined) as Message['segments'],
+      metadata: doc.metadata ?? undefined,
     };
   }
 
@@ -304,7 +336,11 @@ export class MongoMemoryService implements MemoryService {
   // ----- 结构化元数据存储 -----
 
   async saveMetadata(namespace: string, key: string, data: Record<string, unknown>): Promise<void> {
-    await this.meta.updateOne({ namespace, key }, { $set: { data, updatedAt: new Date() } }, { upsert: true });
+    await this.meta.updateOne(
+      { namespace, key },
+      { $set: { data: storedValue(data), updatedAt: new Date() } },
+      { upsert: true },
+    );
   }
 
   async getMetadata(namespace: string, key: string): Promise<Record<string, unknown> | undefined> {
@@ -335,18 +371,24 @@ export class MongoMemoryService implements MemoryService {
     return docs.map(d => d.key);
   }
 
+  async listMetadataNamespaces(): Promise<string[]> {
+    return this.meta.distinct('namespace', { namespace: { $ne: OWNER_NAMESPACE } });
+  }
+
   async commitMetadata(ops: readonly MetadataOp[]): Promise<void> {
     if (ops.length === 0) return;
     // bulkWrite 是单次往返；**但它不是事务**——MongoDB 的多文档事务要求副本集，
     // 而本插件对单机部署也要能用。ordered:true 保证按序执行、遇错即停，
     // 于是失败点之前的写已生效、之后的未执行，不会出现乱序的半新半旧。
+    // 先把整批的 data 存成要存的样子：不可序列化的让整批不生效
+    const data = ops.map(o => (o.op === 'put' ? storedValue(o.data) : undefined));
     await this.meta.bulkWrite(
-      ops.map(o =>
+      ops.map((o, i) =>
         o.op === 'put'
           ? {
               updateOne: {
                 filter: { namespace: o.namespace, key: o.key },
-                update: { $set: { data: o.data, updatedAt: new Date() } },
+                update: { $set: { data: data[i], updatedAt: new Date(o.updatedAt ?? Date.now()) } },
                 upsert: true,
               },
             }
@@ -361,10 +403,12 @@ export class MongoMemoryService implements MemoryService {
   }
 
   async updateMessageContent(sessionId: string, oldText: string, newText: string, recentLimit = 100): Promise<number> {
+    // 两段文字照存的规则（见 saveMessage）
+    const [from, to] = storedValue([oldText, newText]);
     // 找到最近含 oldText 的消息
     const docs = await limited(
       this.collection
-        .find({ sessionId, content: { $regex: oldText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') } })
+        .find({ sessionId, content: { $regex: from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') } })
         .sort({ timestamp: -1 }),
       recentLimit,
     );
@@ -372,8 +416,8 @@ export class MongoMemoryService implements MemoryService {
 
     let count = 0;
     for (const doc of docs) {
-      if (doc.content?.includes(oldText)) {
-        const updated = doc.content.replaceAll(oldText, newText);
+      if (doc.content?.includes(from)) {
+        const updated = doc.content.replaceAll(from, to);
         await this.collection.updateOne({ _id: doc._id }, { $set: { content: updated } });
         count++;
       }
@@ -389,7 +433,7 @@ export class MongoMemoryService implements MemoryService {
   ): Promise<number> {
     const { matchedCount } = await this.collection.updateMany(
       { sessionId, timestamp },
-      { $set: { content, metadata } },
+      { $set: storedValue({ content, metadata }) },
     );
     return matchedCount;
   }

@@ -1775,6 +1775,15 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-memory-files：一次 `commitMetadata` 按次序一条条换上，出错即停：之前的已换上，出错的与之后的不动，并发的读能读到换了一半的一批（与 mongodb 同一档）；原先一个命名空间里的整批一次换上。不可序列化的载荷照旧整批不生效。
 - @aalis/plugin-memory-files：一条读不出（文件不是 `data` 为对象的 JSON 对象）时只影响这一条：`getMetadata` 报「元数据 <命名空间>/<键> 读不出：文件 <文件> 不是 data 为对象的 JSON 对象」，`listMetadata` 跳过它并记 warn，同一命名空间里别的条目照常读写，写这一条照常盖掉它。原先整个命名空间的文件读不出时，读写这个命名空间都报「元数据文件 <文件> 不是 JSON 对象」。
 
+### 四家记忆后端存的一样，加上拷贝用的读写
+
+- @aalis/api-memory（破坏性）：`MemoryService` 加四个必须实现的方法：`listSessions`（有消息的全部会话）、`readEntries`（按完整历史的次序读一页，各带归档与否，同毫秒的一组不拆开）、`appendEntries`（按给的次序接在完整历史末尾，归档与否照给的）、`listMetadataNamespaces`（有元数据的全部命名空间）；新类型 `HistoryEntry`。`MetadataOp` 的 `put` 加可选的 `updatedAt`：给了照它记写入时间。自己实现 `MemoryService` 的后端要补上这些。
+- @aalis/api-memory：写明存的字段，四家一样，新导出 `storedMessage` 与 `storedValue` 是这条规则：消息只存 `role`、`kind`、`content`、`reasoningContent`、`toolCalls`、`toolCallId`、`name`、`timestamp`、`metadata`、`segments`；`content` 没给时存 `null`，其余字段为 `undefined` 或 `null` 时不存；值按 JSON 存（嵌套的 `undefined` 键去掉、`Date` 成 ISO 字符串、`NaN` 与 `Infinity` 成 `null`），字符串里落单的代理项换成 U+FFFD。`replaceMessageAt`、`updateMessageContent` 与元数据的 `data` 同一规则。原先四家各存各的，同一条消息在不同后端读回的不一样，拷贝之后对不上。
+- @aalis/plugin-memory-files：`images`、`audios`、`replay` 与不认识的字段不再存，原先整条原样存、读回；以前写下的行照原样读。可选字段为 `null` 时不写进行里，原先写成 `null`、读回 `null`；`content` 没给时存 `null`，原先没有这个字段。消息与元数据的 `data` 里落单的代理项换成 U+FFFD，原先照存。
+- @aalis/plugin-memory-mongodb：可选字段没给或为 `null` 时不再写成 `null`（原先除 `reasoningContent` 外都存成 `null`、读回 `null`），读回时没有这个字段；以前写下的文档里的 `null` 读回时同样没有。消息里嵌套的 `Date`、`NaN` 与值为 `undefined` 的键，元数据里的 `Date`、BigInt、`Map`，不再按 BSON 原样存，照上面的规则；元数据里有 BigInt 时抛错、整批不生效。
+- @aalis/plugin-memory-sqlite：消息的 `metadata`、工具调用、分段与元数据的 `data` 里落单的代理项换成 U+FFFD，原先照存（正文这类直接存的字段原先就换成 U+FFFD）。
+- @aalis/plugin-memory-inmemory：消息存的是拷贝，调用方之后改原来的对象不再改到存下的。`content` 没给时存 `null`，可选字段为 `null` 时不存，嵌套的 `Date`、`NaN`、值为 `undefined` 的键与落单的代理项照上面的规则，原先都原样留着；元数据的 `data` 里落单的代理项同样换成 U+FFFD。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

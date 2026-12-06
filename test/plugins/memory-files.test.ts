@@ -22,7 +22,7 @@ import { openFilesMemory } from '../fixtures/files-memory.js';
 
 // ════════════════════════════════════════════════════════════
 // 文件记忆：消息与元数据存成人能直接打开、搜索、手改的文件，位置向存储要（缺省 data:/memory）。
-// - 消息：每个会话两个文件，一行一条（消息的全部字段）。messages/<文件名>.jsonl 放没归档的，新消息在末尾追加一行；
+// - 消息：每个会话两个文件，一行一条（消息存下的那些字段，见 api-memory 的 storedMessage）。messages/<文件名>.jsonl 放没归档的，新消息在末尾追加一行；
 //   archive/<文件名>.jsonl 放归档的（不带 archived 标记），归档时把这一段追加到末尾，活跃文件整份换上。完整历史按时间、同毫秒的
 //   归档文件里的在前：同一毫秒的一组里先留下、后归档的，在前面那条也归档之前带 archived: true 留在活跃文件，排出的就是写入序。
 //   改正文、按时间戳换与删碰到哪个文件重写哪个：只换改到的行，别的行一字不动；先写同目录的临时文件再换上。
@@ -70,7 +70,7 @@ const msg = (content: string, timestamp: number): Message => ({ role: 'user', co
 const contents = (messages: Message[]) => messages.map(m => m.content);
 
 describe('消息文件', () => {
-  it('每个会话一个 messages/<文件名>.jsonl，一行一条，存消息的全部字段（工具调用这类结构原样）；读回与存的相同，同毫秒按写入序', async () => {
+  it('每个会话一个 messages/<文件名>.jsonl，一行一条，存消息存下的那些字段（工具调用这类结构原样，图片与音频不存）；读回与存的相同，同毫秒按写入序', async () => {
     const { mem, dir } = await open();
     const turn: Message[] = [
       {
@@ -101,9 +101,10 @@ describe('消息文件', () => {
       },
     ];
     for (const m of turn) await mem.saveMessage('s', m);
+    const stored = turn.map(({ images: _images, audios: _audios, ...m }) => m);
 
-    expect(lines(messagesFile(dir, 's'))).toEqual(turn);
-    expect(await mem.getHistory('s', Infinity)).toEqual(turn);
+    expect(lines(messagesFile(dir, 's'))).toEqual(stored);
+    expect(await mem.getHistory('s', Infinity)).toEqual(stored);
   });
 
   it('按时间排（同毫秒按写入序）：时间戳更早、写得更晚的排到它的位置上，读、按位置归档与完整历史都按这个次序', async () => {
@@ -468,6 +469,47 @@ describe('消息文件', () => {
     expect(readdirSync(join(dir, 'messages'))).toEqual([]);
     expect(readdirSync(join(dir, 'archive'))).toEqual([]);
     expect(await mem.getFullHistory('t')).toEqual([]);
+  });
+
+  it('appendEntries 按完整历史的次序放：一毫秒的一组里从组头起连着归档的进归档文件，碰到没归档的之后归档的带 archived: true 留在活跃文件；另开一个实例读回的一样', async () => {
+    const { mem, dir } = await open();
+    const entries = [
+      { message: msg('a1', 1000), archived: true },
+      { message: msg('a2', 1000), archived: false },
+      { message: msg('a3', 1000), archived: true },
+      { message: msg('b1', 2000), archived: true },
+      { message: msg('b2', 2000), archived: false },
+    ];
+    await mem.appendEntries('s', entries.slice(0, 2));
+    await mem.appendEntries('s', entries.slice(2));
+
+    expect(lines(archiveFile(dir, 's'))).toEqual([msg('a1', 1000), msg('b1', 2000)]);
+    expect(lines(messagesFile(dir, 's'))).toEqual([
+      msg('a2', 1000),
+      { archived: true, ...msg('a3', 1000) },
+      msg('b2', 2000),
+    ]);
+    expect(await mem.readEntries('s', { limit: 10 })).toEqual(entries);
+    const cold = await reopen(dir);
+    expect(await cold.mem.readEntries('s', { limit: 10 })).toEqual(entries);
+    expect(contents(await cold.mem.getHistory('s', Infinity))).toEqual(['a2', 'b2']);
+    await cold.app.stop();
+  });
+
+  it('listSessions 列 messages/ 与 archive/ 下由会话 id 转义出来的 .jsonl，只列有消息的：空文件、只有空行的不算', async () => {
+    const { mem, dir } = await open();
+    mkdirSync(join(dir, 'messages'));
+    mkdirSync(join(dir, 'archive'));
+    const line = `${JSON.stringify(msg('手放的', 1000))}\n`;
+    writeFileSync(messagesFile(dir, 'x'), line);
+    writeFileSync(archiveFile(dir, 'y'), line);
+    writeFileSync(messagesFile(dir, 'y'), '');
+    writeFileSync(messagesFile(dir, 'z'), '');
+    writeFileSync(messagesFile(dir, 'w'), '\n\n');
+    writeFileSync(messagesFile(dir, 'Bad'), line);
+    writeFileSync(join(dir, 'messages', 'n.txt'), line);
+
+    expect((await mem.listSessions()).toSorted()).toEqual(['x', 'y']);
   });
 
   it('跨会话最近消息列 messages/ 下的活跃文件，手放进去的也算；不是由会话 id 转义出来的文件名、不是 .jsonl 的不算', async () => {

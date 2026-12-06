@@ -1,13 +1,16 @@
 import { statSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
 import {
+  type HistoryEntry,
   type MemoryService,
   type MetadataEntry,
   type MetadataOp,
   memory,
   type RecentMessageRecord,
   type RecentMessagesAcrossSessionsQuery,
+  storedMessage,
+  storedValue,
 } from '@aalis/api-memory';
 import { storage, toStorageUri } from '@aalis/api-storage';
 import {
@@ -55,6 +58,22 @@ function inTransaction<T>(db: DatabaseSync, fn: () => T): T {
     throw err;
   }
 }
+
+/** 毫秒时间戳写成元数据 updatedAt 列的格式：与 datetime('now','subsec') 相同，UTC、带毫秒（如 2026-08-01 03:04:05.123） */
+const sqliteTime = (ms: number) => new Date(ms).toISOString().slice(0, 23).replace('T', ' ');
+
+/** 写一条元数据：updatedAt 绑 null 时记此刻，绑 sqliteTime 写成的时刻时照它记 */
+const PUT_METADATA = `
+  INSERT INTO metadata (namespace, key, data, updatedAt) VALUES (?, ?, ?, COALESCE(?, datetime('now','subsec')))
+  ON CONFLICT(namespace, key) DO UPDATE SET data = excluded.data, updatedAt = excluded.updatedAt
+`;
+
+/** 插入一条消息，绑定的次序见 SQLiteMemoryService.insert */
+const INSERT_MESSAGE = `
+  INSERT INTO messages
+    (sessionId, role, kind, content, toolCalls, toolCallId, name, timestamp, reasoningContent, metadata, segments, archived)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`;
 
 /** LIMIT 绑不了 Infinity，取负数即不限条数 */
 const sqlLimit = (limit: number) => (limit === Infinity ? -1 : limit);
@@ -188,25 +207,67 @@ export class SQLiteMemoryService implements MemoryService {
     };
   }
 
-  async saveMessage(sessionId: string, message: Message): Promise<void> {
-    const stmt = this.db.prepare(`
-      INSERT INTO messages (sessionId, role, kind, content, toolCalls, toolCallId, name, timestamp, reasoningContent, metadata, segments)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    stmt.run(
+  /**
+   * 用 INSERT_MESSAGE 编译出的语句插入一条消息（已是 storedMessage 存的样子）；没有的字段存 NULL：node:sqlite 拒绝绑定
+   * undefined
+   */
+  private static insert(
+    statement: StatementSync,
+    sessionId: string,
+    message: Message & { timestamp: number },
+    archived: boolean,
+  ): void {
+    statement.run(
       sessionId,
       message.role,
       message.kind ?? null,
-      // content 缺失时存 NULL：node:sqlite 拒绝绑定 undefined，而助手消息的 content 取自服务商的返回，未必带这个字段
-      message.content ?? null,
+      message.content,
       message.toolCalls ? JSON.stringify(message.toolCalls) : null,
       message.toolCallId ?? null,
       message.name ?? null,
-      message.timestamp ?? Date.now(),
+      message.timestamp,
       message.reasoningContent ?? null,
       message.metadata ? JSON.stringify(message.metadata) : null,
       message.segments ? JSON.stringify(message.segments) : null,
+      archived ? 1 : 0,
     );
+  }
+
+  async saveMessage(sessionId: string, message: Message): Promise<void> {
+    SQLiteMemoryService.insert(this.db.prepare(INSERT_MESSAGE), sessionId, storedMessage(message), false);
+  }
+
+  async appendEntries(sessionId: string, entries: readonly HistoryEntry[]): Promise<void> {
+    // 一个事务，全成或全不成；id 自增，同毫秒的读回时就是给的先后。一批只编译一次语句
+    const stored = entries.map(({ message, archived }) => ({ message: storedMessage(message), archived }));
+    const statement = this.db.prepare(INSERT_MESSAGE);
+    inTransaction(this.db, () => {
+      for (const { message, archived } of stored) SQLiteMemoryService.insert(statement, sessionId, message, archived);
+    });
+  }
+
+  async readEntries(sessionId: string, { after, limit }: { after?: number; limit: number }): Promise<HistoryEntry[]> {
+    const later = after === undefined ? '' : ' AND timestamp > ?';
+    const params: SQLInputValue[] = after === undefined ? [sessionId] : [sessionId, after];
+    // 第 limit 条的时间戳：读到它那一毫秒的整组为止；不够 limit 条时读完
+    const edge = this.db
+      .prepare(`SELECT timestamp FROM messages WHERE sessionId = ?${later} ORDER BY timestamp LIMIT 1 OFFSET ?`)
+      .get(...params, limit - 1) as { timestamp: number } | undefined;
+    const rows = this.db
+      .prepare(`
+        SELECT role, kind, content, toolCalls, toolCallId, name, timestamp, reasoningContent, metadata, segments, archived
+        FROM messages WHERE sessionId = ?${later}${edge ? ' AND timestamp <= ?' : ''}
+        ORDER BY timestamp ASC, id ASC
+      `)
+      .all(...params, ...(edge ? [edge.timestamp] : [])) as Array<
+      Parameters<typeof SQLiteMemoryService.rowToMessage>[0] & { archived: number }
+    >;
+    return rows.map(row => ({ message: SQLiteMemoryService.rowToMessage(row), archived: row.archived !== 0 }));
+  }
+
+  async listSessions(): Promise<string[]> {
+    const rows = this.db.prepare('SELECT DISTINCT sessionId FROM messages').all() as Array<{ sessionId: string }>;
+    return rows.map(row => row.sessionId);
   }
 
   async getHistory(sessionId: string, limit = 50): Promise<Message[]> {
@@ -365,11 +426,7 @@ export class SQLiteMemoryService implements MemoryService {
   // ----- 结构化元数据存储 -----
 
   async saveMetadata(namespace: string, key: string, data: Record<string, unknown>): Promise<void> {
-    const stmt = this.db.prepare(`
-      INSERT INTO metadata (namespace, key, data, updatedAt) VALUES (?, ?, ?, datetime('now','subsec'))
-      ON CONFLICT(namespace, key) DO UPDATE SET data = excluded.data, updatedAt = datetime('now','subsec')
-    `);
-    stmt.run(namespace, key, JSON.stringify(data));
+    this.db.prepare(PUT_METADATA).run(namespace, key, JSON.stringify(storedValue(data)), null);
   }
 
   async getMetadata(namespace: string, key: string): Promise<Record<string, unknown> | undefined> {
@@ -411,16 +468,24 @@ export class SQLiteMemoryService implements MemoryService {
     return rows.map(row => row.key);
   }
 
+  async listMetadataNamespaces(): Promise<string[]> {
+    const rows = this.db.prepare('SELECT DISTINCT namespace FROM metadata').all() as Array<{ namespace: string }>;
+    return rows.map(row => row.namespace);
+  }
+
   async commitMetadata(ops: readonly MetadataOp[]): Promise<void> {
-    const put = this.db.prepare(`
-      INSERT INTO metadata (namespace, key, data, updatedAt) VALUES (?, ?, ?, datetime('now','subsec'))
-      ON CONFLICT(namespace, key) DO UPDATE SET data = excluded.data, updatedAt = datetime('now','subsec')
-    `);
+    const put = this.db.prepare(PUT_METADATA);
     const del = this.db.prepare('DELETE FROM metadata WHERE namespace = ? AND key = ?');
     inTransaction(this.db, () => {
       for (const o of ops) {
-        if (o.op === 'put') put.run(o.namespace, o.key, JSON.stringify(o.data));
-        else del.run(o.namespace, o.key);
+        if (o.op === 'put') {
+          put.run(
+            o.namespace,
+            o.key,
+            JSON.stringify(storedValue(o.data)),
+            o.updatedAt === undefined ? null : sqliteTime(o.updatedAt),
+          );
+        } else del.run(o.namespace, o.key);
       }
     });
   }
@@ -431,6 +496,8 @@ export class SQLiteMemoryService implements MemoryService {
   }
 
   async updateMessageContent(sessionId: string, oldText: string, newText: string, recentLimit = 100): Promise<number> {
+    // 两段文字照存的规则（见 saveMessage）
+    const [from, to] = storedValue([oldText, newText]);
     // 含 oldText 的消息（含归档）里最近 N 条；instr 按字面、区分大小写，不像 LIKE 把 _ 与 % 当通配、不分大小写
     const findStmt = this.db.prepare(`
       SELECT id, content FROM (
@@ -440,7 +507,7 @@ export class SQLiteMemoryService implements MemoryService {
         LIMIT ?
       )
     `);
-    const rows = findStmt.all(sessionId, oldText, sqlLimit(recentLimit)) as Array<{
+    const rows = findStmt.all(sessionId, from, sqlLimit(recentLimit)) as Array<{
       id: number;
       content: string;
     }>;
@@ -449,7 +516,7 @@ export class SQLiteMemoryService implements MemoryService {
     const updateStmt = this.db.prepare('UPDATE messages SET content = ? WHERE id = ?');
     let count = 0;
     for (const row of rows) {
-      const updated = row.content.replaceAll(oldText, newText);
+      const updated = row.content.replaceAll(from, to);
       if (updated !== row.content) {
         updateStmt.run(updated, row.id);
         count++;
@@ -464,8 +531,9 @@ export class SQLiteMemoryService implements MemoryService {
     content: string,
     metadata: Record<string, unknown>,
   ): Promise<number> {
+    const stored = storedValue({ content, metadata });
     const stmt = this.db.prepare('UPDATE messages SET content = ?, metadata = ? WHERE sessionId = ? AND timestamp = ?');
-    return Number(stmt.run(content, JSON.stringify(metadata), sessionId, timestamp).changes);
+    return Number(stmt.run(stored.content, JSON.stringify(stored.metadata), sessionId, timestamp).changes);
   }
 
   async deleteMessagesByTimestamps(sessionId: string, timestamps: number[]): Promise<number> {

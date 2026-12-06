@@ -2,12 +2,15 @@
 import { mkdir, open, readdir, readFile, rename, rm, stat, truncate, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import {
+  type HistoryEntry,
   type MemoryService,
   type MetadataEntry,
   type MetadataOp,
   memory,
   type RecentMessageRecord,
   type RecentMessagesAcrossSessionsQuery,
+  storedMessage,
+  storedValue,
 } from '@aalis/api-memory';
 import { storage, toStorageUri } from '@aalis/api-storage';
 import { config, definePlugin, type Logger, lifecycle, logger, provide } from '@aalis/core';
@@ -61,6 +64,16 @@ function idOf(name: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** 目录 dir 下以 ext 结尾、由 id 转义出来的文件名还原成的 id（手放进来的别的文件不算）；目录不在时为空 */
+async function idsIn(dir: string, ext: string): Promise<string[]> {
+  const ids: string[] = [];
+  for (const name of (await ifPresent(readdir(dir))) ?? []) {
+    const id = name.endsWith(ext) ? idOf(name.slice(0, name.length - ext.length)) : undefined;
+    if (id !== undefined) ids.push(id);
+  }
+  return ids;
 }
 
 /**
@@ -146,6 +159,9 @@ async function appendText(file: string, text: string): Promise<{ before?: Stamp;
   }
 }
 
+/** appendText 交回的：追加之前与之后文件的身份，追加的内容在文件里的起始位置 */
+type Appended = Awaited<ReturnType<typeof appendText>>;
+
 /** 是 JSON 对象（不是 null、数组与别的值） */
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -191,7 +207,7 @@ interface Row {
   control: boolean;
 }
 
-/** 一行的写法：消息的全部字段原样，归档的在开头带 archived: true */
+/** 一行的写法：消息存下的样子（storedMessage），归档的在开头带 archived: true */
 const toLine = ({ message, archived }: Entry) => `${JSON.stringify(archived ? { archived, ...message } : message)}\n`;
 
 /** 一行消息：带数字 timestamp 的 JSON 对象。读不出时报错点名文件与行号，不跳过：跳过之后的重写会把这一行丢掉 */
@@ -337,6 +353,26 @@ class LineIndex {
     data.set(this.data.subarray(i * STRIDE), at);
     return new LineIndex(this.file, data, stamp);
   }
+}
+
+/**
+ * 文件末尾追加了 entries（写成的各行是 lines，appendText 交回 appended）之后的位置表：表（index）建过、与追加之前的文件相同时
+ * 把新行并进去；不同（没建过、手改过、别的实例写过）时为 undefined，下次用到时重建，不为写而读
+ */
+function afterAppend(
+  index: LineIndex | undefined,
+  entries: readonly Entry[],
+  lines: readonly string[],
+  appended: Appended,
+): LineIndex | undefined {
+  if (!index || !sameStamp(index.stamp, appended.before)) return undefined;
+  let at = appended.at;
+  const rows = entries.map((entry, i) => {
+    const start = at;
+    at += Buffer.byteLength(lines[i]);
+    return rowOf(index.file, entry, start, at - 1);
+  });
+  return index.appended(rows, appended.after);
 }
 
 /** 按位置读文件时，相隔不到这么多字节的几行并成一次读 */
@@ -563,18 +599,84 @@ class FilesMemoryService implements MemoryService {
 
   async saveMessage(sessionId: string, message: Message): Promise<void> {
     // 这一行在调用时定下：写入排在队里，调用方之后改这个对象不影响存下的
-    const entry: Entry = { message: { ...message, timestamp: message.timestamp ?? Date.now() }, archived: false };
+    const entry: Entry = { message: storedMessage(message), archived: false };
     const line = toLine(entry);
     await this.queued(sessionId, async session => {
-      const file = this.activeFile(sessionId);
-      const { before, after, at } = await appendText(file, line);
-      // 表建过、与追加之前的文件相同时把这一行并进去；不同（手改过、别的实例写过）时丢掉，下次用到时重建，不为写而读
-      const index = session.active;
-      session.active =
-        index && sameStamp(index.stamp, before)
-          ? index.appended([rowOf(file, entry, at, at + Buffer.byteLength(line) - 1)], after)
-          : undefined;
+      session.active = afterAppend(session.active, [entry], [line], await appendText(this.activeFile(sessionId), line));
     });
+  }
+
+  async appendEntries(sessionId: string, entries: readonly HistoryEntry[]): Promise<void> {
+    if (entries.length === 0) return;
+    // 这几行在调用时定下（同 saveMessage）
+    const stored = entries.map(({ message, archived }) => ({ message: storedMessage(message), archived }));
+    await this.queued(sessionId, async session => {
+      // 接在完整历史的末尾，与 archiveSpan 搬进归档文件的规则同一条：一毫秒的一组里从组头起连着归档的进归档文件；活跃文件里
+      // 已有这一毫秒的之后，归档的带 archived: true 留在活跃文件。完整历史里同毫秒的归档文件里的在前，读回的就是给的先后
+      const active = await this.active(sessionId, session);
+      let activeTs = active.size > 0 ? active.row(active.size - 1).ts : undefined;
+      const toArchive: Entry[] = [];
+      const toActive: Entry[] = [];
+      for (const entry of stored) {
+        if (entry.archived && entry.message.timestamp !== activeTs) {
+          // 归档文件里的都是归档的，不带 archived 标记
+          toArchive.push({ message: entry.message, archived: false });
+        } else {
+          toActive.push(entry);
+          activeTs = entry.message.timestamp;
+        }
+      }
+      // 先归档文件后活跃文件，后一个出错时前一个已写
+      if (toArchive.length > 0) {
+        const lines = toArchive.map(toLine);
+        const appended = await appendText(this.archiveFile(sessionId), lines.join(''));
+        session.archive = afterAppend(session.archive, toArchive, lines, appended);
+      }
+      if (toActive.length > 0) {
+        const lines = toActive.map(toLine);
+        const appended = await appendText(this.activeFile(sessionId), lines.join(''));
+        session.active = afterAppend(session.active, toActive, lines, appended);
+      }
+    });
+  }
+
+  async readEntries(sessionId: string, { after, limit }: { after?: number; limit: number }): Promise<HistoryEntry[]> {
+    return this.queued(sessionId, async session => {
+      const active = await this.active(sessionId, session);
+      const archive = await this.archive(sessionId, session);
+      // 两个表各从晚于 after 的第一行起，按完整历史的次序（同毫秒的归档文件里的在前）一行行取：取够 limit 行之后取完最后一行
+      // 所在的那一毫秒为止。只取要的这些行，不排整个会话
+      let i = after === undefined ? 0 : archive.search(after, true);
+      let j = after === undefined ? 0 : active.search(after, true);
+      const next = (): Row | undefined => {
+        if (i < archive.size && (j === active.size || archive.row(i).ts <= active.row(j).ts)) return archive.row(i++);
+        return j < active.size ? active.row(j++) : undefined;
+      };
+      const rows: Row[] = [];
+      for (let row = next(); row && (rows.length < limit || row.ts === rows[rows.length - 1].ts); row = next()) {
+        rows.push(row);
+      }
+      const messages = await readRows(rows);
+      return rows.map((row, k) => ({ message: messages[k], archived: row.archived || row.file === archive.file }));
+    });
+  }
+
+  async listSessions(): Promise<string[]> {
+    // messages/ 与 archive/ 下的会话文件，只列有消息的：两个文件都没有一行（空文件、只有空行）的不算。一个个建位置表，不同时
+    // 读进几个会话
+    const ids = new Set([
+      ...(await idsIn(join(this.dir, 'messages'), '.jsonl')),
+      ...(await idsIn(join(this.dir, 'archive'), '.jsonl')),
+    ]);
+    const listed: string[] = [];
+    for (const id of ids) {
+      const size = await this.queued(
+        id,
+        async session => (await this.active(id, session)).size + (await this.archive(id, session)).size,
+      );
+      if (size > 0) listed.push(id);
+    }
+    return listed;
   }
 
   async getHistory(sessionId: string, limit = 50): Promise<Message[]> {
@@ -683,7 +785,7 @@ class FilesMemoryService implements MemoryService {
     const entries = moved.map(message => ({ message, archived: false }));
     const lines = entries.map(toLine);
     const size = (await stampFile(file))?.size ?? 0;
-    let appended: Awaited<ReturnType<typeof appendText>> | undefined;
+    let appended: Appended | undefined;
     try {
       if (lines.length > 0) appended = await appendText(file, lines.join(''));
       session.active = await rewrite(active, changes);
@@ -691,20 +793,7 @@ class FilesMemoryService implements MemoryService {
       if (lines.length > 0) await ifPresent(truncate(file, size));
       throw err;
     }
-    if (!appended) return;
-    const index = session.archive;
-    // 表建过、与追加之前的文件相同时把这几行并进去；不同时丢掉，下次用到时重建
-    if (!index || !sameStamp(index.stamp, appended.before)) {
-      session.archive = undefined;
-      return;
-    }
-    let at = appended.at;
-    const rows = entries.map((entry, i) => {
-      const start = at;
-      at += Buffer.byteLength(lines[i]);
-      return rowOf(file, entry, start, at - 1);
-    });
-    session.archive = index.appended(rows, appended.after);
+    if (appended) session.archive = afterAppend(session.archive, entries, lines, appended);
   }
 
   async getFullHistory(sessionId: string, limit = 200): Promise<Message[]> {
@@ -752,11 +841,7 @@ class FilesMemoryService implements MemoryService {
       (typeof platform !== 'string' || m.metadata?.[WellKnownMetadataKeys.Platform] === platform);
     // 会话就是 messages/ 下的活跃文件
     const excluded = new Set(query.excludeSessionIds);
-    const ids: string[] = [];
-    for (const name of (await ifPresent(readdir(join(this.dir, 'messages')))) ?? []) {
-      const id = name.endsWith('.jsonl') ? idOf(name.slice(0, -'.jsonl'.length)) : undefined;
-      if (id !== undefined && !excluded.has(id)) ids.push(id);
-    }
+    const ids = (await idsIn(join(this.dir, 'messages'), '.jsonl')).filter(id => !excluded.has(id));
     const found = await Promise.all(
       ids.map(sessionId =>
         this.queued(sessionId, async session => {
@@ -777,9 +862,10 @@ class FilesMemoryService implements MemoryService {
   }
 
   async updateMessageContent(sessionId: string, oldText: string, newText: string, recentLimit = 100): Promise<number> {
-    // 从最新的往前数含 oldText 的（按字面、区分大小写），归档的也算
-    const hit = (m: Message) => m.content?.includes(oldText) === true;
-    const replaced = (m: Stored): Stored => ({ ...m, content: (m.content as string).replaceAll(oldText, newText) });
+    // 从最新的往前数含 oldText 的（按字面、区分大小写），归档的也算；两段文字照存的规则（见 saveMessage）
+    const [from, to] = storedValue([oldText, newText]);
+    const hit = (m: Message) => m.content?.includes(from) === true;
+    const replaced = (m: Stored): Stored => ({ ...m, content: (m.content as string).replaceAll(from, to) });
     return this.queued(sessionId, async session => {
       const active = await this.active(sessionId, session);
       const archive = await this.archive(sessionId, session);
@@ -812,6 +898,8 @@ class FilesMemoryService implements MemoryService {
     content: string,
     metadata: Record<string, unknown>,
   ): Promise<number> {
+    // 正文与元数据照存的规则（见 saveMessage），在调用时定下
+    const stored = storedValue({ content, metadata });
     return this.queued(sessionId, async session => {
       const active = await this.active(sessionId, session);
       const archive = await this.archive(sessionId, session);
@@ -821,7 +909,7 @@ class FilesMemoryService implements MemoryService {
         session,
         active,
         archive,
-        new Map(hits.map((row, i) => [row, { message: { ...old[i], content, metadata }, archived: row.archived }])),
+        new Map(hits.map((row, i) => [row, { message: { ...old[i], ...stored }, archived: row.archived }])),
       );
       return hits.length;
     });
@@ -879,12 +967,17 @@ class FilesMemoryService implements MemoryService {
 
   async listMetadataKeys(namespace: string): Promise<string[]> {
     // 命名空间的目录下由键转义出来的 .json：临时文件、手放进来的别的文件不算
-    const keys: string[] = [];
-    for (const name of (await ifPresent(readdir(this.metadataDir(namespace)))) ?? []) {
-      const key = name.endsWith('.json') ? idOf(name.slice(0, -'.json'.length)) : undefined;
-      if (key !== undefined) keys.push(key);
+    return (await idsIn(this.metadataDir(namespace), '.json')).sort();
+  }
+
+  async listMetadataNamespaces(): Promise<string[]> {
+    // metadata/ 下由命名空间转义出来的目录，只列有条目的
+    const namespaces: string[] = [];
+    for (const dirent of (await ifPresent(readdir(join(this.dir, 'metadata'), { withFileTypes: true }))) ?? []) {
+      const namespace = dirent.isDirectory() ? idOf(dirent.name) : undefined;
+      if (namespace !== undefined && (await this.listMetadataKeys(namespace)).length > 0) namespaces.push(namespace);
     }
-    return keys.sort();
+    return namespaces;
   }
 
   async deleteMetadata(namespace: string, key: string): Promise<void> {
@@ -893,10 +986,13 @@ class FilesMemoryService implements MemoryService {
 
   async commitMetadata(ops: readonly MetadataOp[]): Promise<void> {
     // 先把整批写成各条的文件内容：不可序列化的让整批不生效、一个文件都不动；值也在调用时定下（写入排在队里）
-    const updatedAt = Date.now();
+    const now = Date.now();
     const writes = ops.map(op => ({
       file: this.metadataFile(op.namespace, op.key),
-      content: op.op === 'put' ? `${JSON.stringify({ data: op.data, updatedAt }, null, 2)}\n` : undefined,
+      content:
+        op.op === 'put'
+          ? `${JSON.stringify({ data: storedValue(op.data), updatedAt: op.updatedAt ?? now }, null, 2)}\n`
+          : undefined,
     }));
     // 按次序一条条写，各在这一条的队里：出错即停，之前的已写，出错的与之后的不动。删掉不存在的不建文件
     for (const { file, content } of writes) {

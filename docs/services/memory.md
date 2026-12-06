@@ -62,7 +62,15 @@ commitMetadata(ops): Promise<void>;                  // 批量提交，原子性
 updateMessageContent(sessionId, oldText, newText, recentLimit?): Promise<number>; // 含 oldText 的消息（含归档）里最近 N 条做文本替换
 replaceMessageAt(sessionId, timestamp, content, metadata): Promise<number>; // 这个时间戳的消息（含归档）换成给的正文与元数据
 deleteMessagesByTimestamps(sessionId, timestamps): Promise<number>; // 按时间戳批删（回滚整轮）
+
+// 拷贝：把一家的全部内容读出来、写进另一家
+listSessions(): Promise<string[]>;                                   // 有消息（活跃或归档）的全部会话
+readEntries(sessionId, { after?, limit }): Promise<HistoryEntry[]>; // 按完整历史的次序读一页，各带归档与否；同毫秒的一组不拆开
+appendEntries(sessionId, entries): Promise<void>;                    // 按给的次序接在完整历史末尾，归档与否照给的
+listMetadataNamespaces(): Promise<string[]>;                         // 有元数据的全部命名空间
 ```
+
+存的字段四家一样：`saveMessage` 只存 `role / kind / content / reasoningContent / toolCalls / toolCallId / name / timestamp / metadata / segments`，值按 JSON 存、落单的代理项换成 U+FFFD；元数据的 `data` 同一规则。规则全文见 [api-memory](../api/api-memory.md) 的「存的字段」。
 
 ### 2.3 跨会话查询类型
 
@@ -112,7 +120,7 @@ DI 按名挑选：本插件偏好 > 全局偏好 > priority > 位次（见 `docs
 
 ### 要实现的方法
 
-接口里的方法都要实现，消费方直接调用，不判方法在不在；参考实现（sqlite、inmemory）可以对照。`listMetadata` 遇到读不出的条目（数据损坏、不是对象）要跳过并记一条点名 namespace 与 key 的 warn，不让整个命名空间读失败；读不到写入时间时 `updatedAt` 返回 0。`listMetadataKeys` 只列键、不读 `data`，读不出的条目也要列出：插件整体清空命名空间时经 `clearMetadataNamespaces` 按它列键，连这些条目一并删除（见 [api-memory](../api/api-memory.md)）。
+接口里的方法都要实现，消费方直接调用，不判方法在不在；参考实现（sqlite、inmemory）可以对照。写消息（`saveMessage`、`appendEntries`）前经 `storedMessage`，改写已有消息（`replaceMessageAt`、`updateMessageContent`）与写元数据的 `data` 前经 `storedValue`（两者都从 `@aalis/api-memory` 导出），存下的与读回的才与另几家一样。`listMetadata` 遇到读不出的条目（数据损坏、不是对象）要跳过并记一条点名 namespace 与 key 的 warn，不让整个命名空间读失败；读不到写入时间时 `updatedAt` 返回 0。`listMetadataKeys` 只列键、不读 `data`，读不出的条目也要列出：插件整体清空命名空间时经 `clearMetadataNamespaces` 按它列键，连这些条目一并删除（见 [api-memory](../api/api-memory.md)）。
 
 ### 双源元数据必须同步
 

@@ -38,19 +38,46 @@ interface MemoryService {
   updateMessageContent(sessionId: string, oldText: string, newText: string, recentLimit?: number): Promise<number>;
   replaceMessageAt(sessionId: string, timestamp: number, content: string, metadata: Record<string, unknown>): Promise<number>;
   deleteMessagesByTimestamps(sessionId: string, timestamps: number[]): Promise<number>;
+
+  // 拷贝：把一家的全部内容读出来、写进另一家
+  listSessions(): Promise<string[]>;
+  readEntries(sessionId: string, page: { after?: number; limit: number }): Promise<HistoryEntry[]>;
+  appendEntries(sessionId: string, entries: readonly HistoryEntry[]): Promise<void>;
+  listMetadataNamespaces(): Promise<string[]>;
 }
+
+interface HistoryEntry { message: Message; archived: boolean }
+type MetadataOp =
+  | { op: 'put'; namespace: string; key: string; data: Record<string, unknown>; updatedAt?: number }
+  | { op: 'del'; namespace: string; key: string };
 ```
+
+接口里的方法都要实现，消费方直接调用，不判方法在不在。
+
+- **存的字段**（`saveMessage`）：四家存的与读回的一样，规则是导出的 `storedMessage(message)`，四家写入前都经它（自写后端也要经它）：
+  - 只存 `role`、`kind`、`content`、`reasoningContent`、`toolCalls`、`toolCallId`、`name`、`timestamp`、`metadata`、`segments`；别的字段（`images`、`audios`、`replay` 与不认识的）不存，调用方不能指望读回来。
+  - `content` 没给时存 `null`；`timestamp` 没给时补写入时刻。其余字段为 `undefined` 或 `null` 时不存，读回时值为 `undefined`；空串、空数组、空对象照存。
+  - 值按 JSON 存：嵌套里值为 `undefined` 的键去掉、数组里的 `undefined` 成 `null`、`Date` 成 ISO 字符串、`NaN` 与 `Infinity` 成 `null`。
+  - 字符串（含嵌套的值与对象的键）里落单的代理项（半个 UTF-16 字符）换成 U+FFFD；成对的（如 emoji）照存。
+  - 改写已有消息的 `replaceMessageAt`（正文与元数据）、`updateMessageContent`（要换的与换成的文字）照同一规则存。单个值的规则是导出的 `storedValue(value)`，交出的是拷贝，不可序列化的（循环引用、BigInt）抛错。
+  - 元数据的 `data`（`saveMetadata`、`commitMetadata`）照 `storedValue` 的规则存，四家读回的一样；有不可序列化的值时抛错，`commitMetadata` 整批不生效。
 
 - **带条数的读法**（`getHistory`、`getFullHistory` 的 `limit`，`getRecentMessagesAcrossSessions` 的 `query.limit`，`updateMessageContent` 的 `recentLimit`）一个规则：条数是非负整数或 `Infinity`（调用方保证），为 0 时返回空（`updateMessageContent` 一条都不改），为 `Infinity` 时返回全部（跨会话查询照样收窄到后端配置的上限）。
 - **`getHistory`**：最近 `limit` 条活跃（未归档）对话消息，按时间升序（同毫秒按写入序）。条数只数对话消息：schema-message 的 `CONTROL_KINDS`（回合记录、压缩分隔线这类事件标记）不发给模型，不占条数。读出的是第 `limit + 1` 新的那条对话消息之后的全部活跃消息，夹在其间的标记一并带回；对话消息不超过 `limit` 条时是全部活跃消息。
 - **`countHistory`**：活跃对话消息的条数，与 `getHistory` 按条数读同一口径（`getHistory(sessionId, Infinity)` 里不属于 `CONTROL_KINDS` 的条数）。
 - **`getFullHistory`**：含已归档的完整历史，给界面画：最近 `limit` 条，事件标记也占条数。
-- **`archiveSpan`**：把最早的 `count` 条活跃消息（顺序与 `getHistory` 相同：时间，同毫秒按写入序；inmemory 只按写入序，假定时间戳随写入递增）标为归档，其中 `keep` 列出的位置（这一段里从 0 数的下标）不归档、原样留在活跃历史里；返回归档条数。`count` 与 `keep` 按位置数，事件标记也占位置（与按条数读不同），即 `getHistory(sessionId, Infinity)` 里的位置。
+- **`archiveSpan`**：把最早的 `count` 条活跃消息（顺序与 `getHistory` 相同：时间，同毫秒按写入序）标为归档，其中 `keep` 列出的位置（这一段里从 0 数的下标）不归档、原样留在活跃历史里；返回归档条数。`count` 与 `keep` 按位置数，事件标记也占位置（与按条数读不同），即 `getHistory(sessionId, Infinity)` 里的位置。
   - `count` 与 `keep` 的元素都是非负整数（调用方保证），`count` 为 0 时什么都不归档；大于活跃条数时这一段就是全部活跃消息。`keep` 里落在这一段之外的下标不起作用，重复的下标与一个相同。
   - 位置按调用这一刻的活跃历史算。调用方读快照之后若有写入插进这一段（时间戳早于段尾的晚到消息、按时间戳删除），归档的会错位：调用方要在调用之前核对快照。之后追加的新消息在这一段之外，不受影响。
   - 原子性按后端分档（与 `commitMetadata` 同一口径）：sqlite 与 inmemory 全成或全不成；mongodb 是一次 `updateMany`，不是事务，中途出错时可能只归档了一部分。
   - 归档的消息不再进 `getHistory`；`getFullHistory` 照样有，按原来的顺序（留下的与归档的照时间交错）。
 - **`replaceMessageAt`**：把指定会话里这个时间戳的消息（含归档的，归档与否不变）的正文与元数据换成给的，返回改到的条数。同一会话里经 message-archive 写下的各条时间戳各不相同，按它认得出是哪一条。
+- **拷贝用的读写**：
+  - `listSessions`：有消息（活跃或归档）的全部会话 id，次序不定；清掉的、消息删光的不列。
+  - `readEntries`：按完整历史的次序（同 `getFullHistory`：时间，同毫秒按写入序）读一页，各带归档与否：时间戳晚于 `after` 的前 `limit` 条，最后一条所在那一毫秒的整组都带上（所以可能多于 `limit` 条）；`after` 不给时从头读。把一页最后一条的时间戳当 `after` 读下一页，读到空页为止，拼起来就是完整历史。`limit` 是正整数（调用方保证）。
+  - `appendEntries`：按给的次序接在这个会话完整历史的末尾，归档与否照给的，消息照 `saveMessage` 的规则存，同毫秒的几条读回时就是给的先后。各条的时间戳按次序不降，且不早于这个会话里已有的（调用方保证）。一次调用的原子性按后端分档：sqlite 与 inmemory 全成或全不成；mongodb 是一次有序的 `insertMany`，files 先写归档文件再写活跃文件，都不是事务，中途出错时可能只写进了一部分。
+  - `listMetadataNamespaces`：有元数据的全部命名空间，次序不定；删光的不列，后端自己记账用的（mongodb 的库归属记录）不算。
+  - `commitMetadata` 的 `put` 给了 `updatedAt`（毫秒时间戳，非负整数，调用方保证）时照它记这一条的写入时间，不给时记此刻；`listMetadata` 读回的 `updatedAt` 四家都精确到毫秒。
 
 ## 消费方式
 

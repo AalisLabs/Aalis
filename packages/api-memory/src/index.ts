@@ -50,10 +50,54 @@ export interface MetadataEntry {
   updatedAt: number;
 }
 
-/** `commitMetadata` 的一条操作。`put` 覆盖写，`del` 删除（不存在则忽略）。 */
+/**
+ * `commitMetadata` 的一条操作。`put` 覆盖写，`del` 删除（不存在则忽略）。`put` 给了 updatedAt（毫秒时间戳，非负整数，调用方
+ * 保证）时照它记这一条的写入时间，不给时记此刻：拷贝时保留原来的写入时间
+ */
 export type MetadataOp =
-  | { op: 'put'; namespace: string; key: string; data: Record<string, unknown> }
+  | { op: 'put'; namespace: string; key: string; data: Record<string, unknown>; updatedAt?: number }
   | { op: 'del'; namespace: string; key: string };
+
+/** 完整历史里的一条：消息与它归档了没有 */
+export interface HistoryEntry {
+  message: Message;
+  archived: boolean;
+}
+
+/** JSON 文本里落单的代理项的转义（JSON.stringify 把它写成 \udXXX，成对的照字符写出）；「\\」整个匹配掉，它后面的 u 不是转义 */
+const LONE_SURROGATE_ESCAPE = /\\\\|\\ud[89a-f][0-9a-f]{2}/g;
+
+/**
+ * 值存下的样子：按 JSON 存（同 JSON.parse(JSON.stringify(value))：值为 undefined 的键去掉、数组里的 undefined 成 null、Date
+ * 成 ISO 字符串、NaN 与 Infinity 成 null），字符串（含对象的键）里落单的代理项（半个 UTF-16 字符）换成 U+FFFD。交出的是拷贝；
+ * 不可序列化的（循环引用、BigInt）抛错。四家后端写消息的各字段（见 {@link storedMessage}）与元数据的 data 都经它
+ */
+export function storedValue<T>(value: T): T {
+  const json = JSON.stringify(value).replace(LONE_SURROGATE_ESCAPE, matched =>
+    matched === '\\\\' ? matched : '\\ufffd',
+  );
+  return JSON.parse(json) as T;
+}
+
+/**
+ * 一条消息存下的样子，四家后端写入前都经它，读回的就是它（见 {@link MemoryService.saveMessage}）：只留 role、kind、content、
+ * reasoningContent、toolCalls、toolCallId、name、timestamp、metadata、segments；content 没给时为 null，timestamp 没给时补此刻；
+ * 其余字段为 undefined 或 null 时没有；值经 {@link storedValue}
+ */
+export function storedMessage(message: Message): Message & { timestamp: number } {
+  return storedValue({
+    role: message.role,
+    kind: message.kind ?? undefined,
+    content: message.content ?? null,
+    reasoningContent: message.reasoningContent ?? undefined,
+    toolCalls: message.toolCalls ?? undefined,
+    toolCallId: message.toolCallId ?? undefined,
+    name: message.name ?? undefined,
+    timestamp: message.timestamp ?? Date.now(),
+    metadata: message.metadata ?? undefined,
+    segments: message.segments ?? undefined,
+  });
+}
 
 /**
  * 带条数的读法（getHistory、getFullHistory 的 limit，getRecentMessagesAcrossSessions 的 query.limit，updateMessageContent
@@ -61,6 +105,16 @@ export type MetadataOp =
  * 为 Infinity 时返回全部（跨会话查询照样收窄到后端配置的上限）
  */
 export interface MemoryService {
+  /**
+   * 存一条消息，四家存的字段与读回的一样（{@link storedMessage} 是这条规则）：
+   * - 只存 role、kind、content、reasoningContent、toolCalls、toolCallId、name、timestamp、metadata、segments；别的字段（images、
+   *   audios、replay 与不认识的）不存，调用方不能指望读回来。
+   * - content 没给时存 null；timestamp 没给时补写入时刻。其余字段为 undefined 或 null 时不存，读回时值为 undefined；空串、空数组、
+   *   空对象照存。
+   * - 值按 JSON 存：嵌套里值为 undefined 的键去掉、数组里的 undefined 成 null、Date 成 ISO 字符串、NaN 与 Infinity 成 null。
+   * - 字符串（含嵌套的值与对象的键）里落单的代理项换成 U+FFFD。
+   * 改写已有消息的 replaceMessageAt（正文与元数据）、updateMessageContent（要换的与换成的文字）照同一规则存
+   */
   saveMessage(sessionId: string, message: Message): Promise<void>;
   /**
    * 最近 limit 条活跃（未归档）对话消息，按时间升序（同毫秒按写入序）。条数只数对话消息：schema-message 的 CONTROL_KINDS
@@ -154,7 +208,10 @@ export interface MemoryService {
   // 抬成 Aalis 的公开契约。
   // ═══════════════════════════════════════════════════════════════════════
 
-  /** 保存结构化元数据（namespace 隔离，key 唯一） */
+  /**
+   * 保存结构化元数据（namespace 隔离，key 唯一）。data 照 {@link storedValue} 的规则存，四家读回的一样（同消息的值：按 JSON
+   * 存，落单的代理项换成 U+FFFD）；不可序列化的（循环引用、BigInt）抛错，什么都不写
+   */
   saveMetadata(namespace: string, key: string, data: Record<string, unknown>): Promise<void>;
   /** 读取元数据，没有这一条时为 undefined。条目读不出（数据损坏、不是对象）时抛错，点名 namespace 与 key */
   getMetadata(namespace: string, key: string): Promise<Record<string, unknown> | undefined>;
@@ -192,10 +249,7 @@ export interface MemoryService {
    * 因此调用方要么容忍半新半旧、要么自己具备重试能力（如会话管理每次写全量快照，
    * 失败后 dirty 复位、下次自愈）。
    *
-   * `data` 必须是 **JSON 可序列化**的值。循环引用会让三家后端都抛错（sqlite/inmemory 在
-   * `JSON.stringify`、mongodb 在 BSON 序列化），且都是整批不生效；其余违例不一定抛错，且各后端
-   * 结果不一致（sqlite/inmemory 上函数/`undefined` 被静默丢弃、Map 变成 `{}`、BigInt 抛错；
-   * mongodb 上 BigInt/Map 照存）。
+   * 各条的 `data` 照 saveMetadata 的规则存；有一条不可序列化（循环引用、BigInt）时抛错，整批不生效。
    */
   commitMetadata(ops: readonly MetadataOp[]): Promise<void>;
 
@@ -215,6 +269,26 @@ export interface MemoryService {
 
   /** 按时间戳批量删除指定会话的消息（用于回滚整轮对话），返回实际删除条数 */
   deleteMessagesByTimestamps(sessionId: string, timestamps: number[]): Promise<number>;
+
+  // ----- 拷贝：把一家的全部内容读出来、写进另一家 -----
+
+  /** 有消息（活跃或归档）的全部会话 id，次序不定 */
+  listSessions(): Promise<string[]>;
+  /**
+   * 按完整历史的次序（同 getFullHistory：时间，同毫秒按写入序）读一页，各带归档与否：时间戳晚于 after 的前 limit 条，最后一条
+   * 所在那一毫秒的整组都带上（所以可能多于 limit 条）；after 不给时从头读。把一页最后一条的时间戳当 after 读下一页，读到空页
+   * 为止，拼起来就是完整历史，同毫秒的一组不会拆在两页。limit 是正整数（调用方保证）
+   */
+  readEntries(sessionId: string, page: { after?: number; limit: number }): Promise<HistoryEntry[]>;
+  /**
+   * 按给的次序接在这个会话完整历史的末尾，归档与否照给的，消息照 saveMessage 的规则存：同毫秒的几条读回时就是给的先后。
+   * 各条的时间戳按次序不降，且不早于这个会话里已有的（调用方保证）。拷贝把读出的一页页依次写进空会话，读回的与读出的逐条
+   * 一样。一次调用的原子性按后端分档：sqlite 与 inmemory 全成或全不成；mongodb 是一次有序的 insertMany，files 先写归档文件
+   * 再写活跃文件，都不是事务，中途出错时可能只写进了一部分
+   */
+  appendEntries(sessionId: string, entries: readonly HistoryEntry[]): Promise<void>;
+  /** 有元数据的全部命名空间，次序不定（后端自己记账用的不算） */
+  listMetadataNamespaces(): Promise<string[]>;
 }
 
 /** clearMetadataNamespaces 的 info 里最多点名几条读不出的条目 */
