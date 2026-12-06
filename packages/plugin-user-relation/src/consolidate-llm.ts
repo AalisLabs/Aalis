@@ -115,7 +115,6 @@ export async function verifyAliasPair(
   model: LLMModel,
   a: EntityNode,
   b: EntityNode,
-  disableThinking = true,
   signal?: AbortSignal,
   context?: AliasPairContext,
 ): Promise<AliasPairResult> {
@@ -178,7 +177,7 @@ export async function verifyAliasPair(
     const resp = await model.chat({
       messages: prompt,
       temperature: 0,
-      think: disableThinking ? model.thinking?.background : undefined,
+      think: model.thinking?.background,
       signal,
     });
     const raw = typeof resp.content === 'string' ? resp.content : JSON.stringify(resp.content);
@@ -225,7 +224,6 @@ export async function verifyEventPair(
   model: LLMModel,
   a: EventNode,
   b: EventNode,
-  disableThinking = true,
   signal?: AbortSignal,
   context?: EventPairContext,
 ): Promise<{ isSame: boolean; reason: string; failed?: true }> {
@@ -275,7 +273,7 @@ export async function verifyEventPair(
     const resp = await model.chat({
       messages: prompt,
       temperature: 0,
-      think: disableThinking ? model.thinking?.background : undefined,
+      think: model.thinking?.background,
       signal,
     });
     const raw = typeof resp.content === 'string' ? resp.content : JSON.stringify(resp.content);
@@ -301,7 +299,6 @@ export async function rewriteEntitySummary(
     recentEvents: Array<Pick<EventNode, 'title' | 'summary'>>;
     relatedPersons: Array<Pick<PersonNode, 'displayName'>>;
   },
-  disableThinking = true,
   signal?: AbortSignal,
 ): Promise<string | undefined> {
   const prompt = [
@@ -335,7 +332,7 @@ export async function rewriteEntitySummary(
     const resp = await model.chat({
       messages: prompt,
       temperature: 0.2,
-      think: disableThinking ? model.thinking?.background : undefined,
+      think: model.thinking?.background,
       signal,
     });
     const raw = typeof resp.content === 'string' ? resp.content : JSON.stringify(resp.content);
@@ -362,7 +359,6 @@ export async function inferEntityHierarchy(
   logger: Logger | undefined,
   model: LLMModel,
   candidates: Array<{ parent: EntityNode; child: EntityNode }>,
-  disableThinking = true,
   signal?: AbortSignal,
 ): Promise<Array<{ parentId: string; childId: string; confirmed: boolean; reason: string }>> {
   if (candidates.length === 0) return [];
@@ -388,7 +384,7 @@ export async function inferEntityHierarchy(
     const resp = await model.chat({
       messages: prompt,
       temperature: 0,
-      think: disableThinking ? model.thinking?.background : undefined,
+      think: model.thinking?.background,
       signal,
     });
     const raw = typeof resp.content === 'string' ? resp.content : JSON.stringify(resp.content);
@@ -441,7 +437,6 @@ export async function inferMissingParent(
   logger: Logger | undefined,
   model: LLMModel,
   candidate: { parentName: string; kind: string; siblings: EntityNode[] },
-  disableThinking = true,
   signal?: AbortSignal,
 ): Promise<{ accept: boolean; suggestedName?: string; reason: string }> {
   const siblingLines = candidate.siblings.map(s => `- ${s.name}${s.summary ? `（${s.summary.slice(0, 40)}）` : ''}`);
@@ -471,7 +466,7 @@ export async function inferMissingParent(
     const resp = await model.chat({
       messages: prompt,
       temperature: 0,
-      think: disableThinking ? model.thinking?.background : undefined,
+      think: model.thinking?.background,
       signal,
     });
     const raw = typeof resp.content === 'string' ? resp.content : JSON.stringify(resp.content);

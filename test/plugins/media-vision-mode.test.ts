@@ -52,7 +52,7 @@ const described = (desc: string) =>
 function cfg(vision: Partial<MediaConfigResolved['vision']> = {}): MediaConfigResolved {
   return {
     recognitionTimeoutMs: 60_000,
-    vision: { recognizeOnArrival: true, background: true, maxTokens: 300, think: false, ...vision },
+    vision: { recognizeOnArrival: true, background: true, maxTokens: 300, ...vision },
     audio: { mode: 'disabled' },
     video: { mode: 'disabled' },
     animatedImage: { maxFrames: 4 },

@@ -510,6 +510,9 @@ const REMOVED: Array<[string, string]> = [
   ['session:compressing', '压缩进度的专门事件，并进会话里的一步（session:step）'],
   ['scheduler:job:error', '定时任务执行失败的事件：投递是发出即走、事件派发从不抛错，它从来发不出来'],
   ['lightestThinking', '模型最浅的一档：后台调用改带模型的后台调用档位（ThinkingLevels.background），由实例配置'],
+  ['disableThinking', '关系图提取与整理各自的「禁用思考」开关：后台调用一律带模型的后台调用档位'],
+  ['DisableThinking', '关系图插件配置 extractionDisableThinking、consolidationDisableThinking'],
+  ['ThinkDescription', '媒体插件识图、转写各自的「启用思考链」开关（vision.think、audio.think）'],
   [
     'extractThinkTags',
     '正文里任意位置的 <think> 标签都拆成思考：三家改用 api-llm 的 reasoningSplitter，只认正文开头的一段',

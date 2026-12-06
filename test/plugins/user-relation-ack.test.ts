@@ -130,7 +130,7 @@ function world({
     },
     service,
     {
-      consolidateLLM: { modelRef: { provider: 'zz', model: 'zz-model' }, disableThinking: true },
+      consolidateLLM: { modelRef: { provider: 'zz', model: 'zz-model' } },
       eviction: { maxPersons, weightDecayHalfLifeDays: 30, weightDecayFloor: 0.1 } as EvictionConfig,
       consolidateAutoLink: false,
       consolidateSkipLowScorePairs: false,

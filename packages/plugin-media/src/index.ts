@@ -106,12 +106,6 @@ const configSchema = defineConfig({
         onInvalid: 'error',
         description: t('visionMaxTokensDescription'),
       },
-      think: {
-        type: 'boolean',
-        label: t('thinkLabel'),
-        default: false,
-        description: t('visionThinkDescription'),
-      },
       prompt: {
         type: 'textarea',
         label: t('visionPromptLabel'),
@@ -162,12 +156,6 @@ const configSchema = defineConfig({
         integer: true,
         onInvalid: 'error',
         description: t('audioMaxTokensDescription'),
-      },
-      think: {
-        type: 'boolean',
-        label: t('thinkLabel'),
-        default: true,
-        description: t('audioThinkDescription'),
       },
       prompt: {
         type: 'textarea',
@@ -253,7 +241,6 @@ function resolveCfg(cfg: ConfigOf<typeof configSchema>): MediaConfigResolved {
       recognizeOnArrival: cfg.vision.recognizeOnArrival,
       background: cfg.vision.background,
       maxTokens: cfg.vision.maxTokens,
-      think: cfg.vision.think,
       prompt: cfg.vision.prompt || undefined,
       batchPrompt: cfg.vision.batchPrompt || undefined,
     },
@@ -262,7 +249,6 @@ function resolveCfg(cfg: ConfigOf<typeof configSchema>): MediaConfigResolved {
       prefer: cfg.audio.prefer || undefined,
       language: cfg.audio.language || undefined,
       maxTokens: cfg.audio.maxTokens,
-      think: cfg.audio.think,
       prompt: cfg.audio.prompt || undefined,
     },
     video: {

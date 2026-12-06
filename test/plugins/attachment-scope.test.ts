@@ -475,7 +475,7 @@ describe('写入：会话附件服务交回的地址判据都接受', () => {
 
   const mediaConfig = {
     recognitionTimeoutMs: 60_000,
-    vision: { recognizeOnArrival: false, delivery: 'auto', maxTokens: 300, think: false },
+    vision: { recognizeOnArrival: false, delivery: 'auto', maxTokens: 300 },
     audio: { mode: 'disabled' },
     video: { mode: 'disabled' },
     animatedImage: { maxFrames: 4 },

@@ -57,7 +57,7 @@ const LANDED = /^\[图片 \| ref:attachments:\/webui-default\/image\.[0-9a-f]{16
 function cfg(recognizeOnArrival: boolean): MediaConfigResolved {
   return {
     recognitionTimeoutMs: 60_000,
-    vision: { recognizeOnArrival, background: true, maxTokens: 300, think: false },
+    vision: { recognizeOnArrival, background: true, maxTokens: 300 },
     audio: { mode: 'disabled' },
     video: { mode: 'disabled' },
     animatedImage: { maxFrames: 4 },

@@ -2216,7 +2216,7 @@ export class RelationService {
     opts: {
       autoLink?: boolean;
       /** 可选：传入后 consolidate 末尾会调用 LLM 做别名核验与摘要重写 */
-      llm?: { models: ServiceSelection<LLMModel>; modelRef: ModelRef; disableThinking?: boolean };
+      llm?: { models: ServiceSelection<LLMModel>; modelRef: ModelRef };
       /** 调用来源标识，仅用于 getLastConsolidateInfo() 报告。默认 api。 */
       triggerSource?: 'manual' | 'eviction' | 'api';
       /**
@@ -2281,7 +2281,6 @@ export class RelationService {
 
     // 解析可选 LLM 模型（A: 别名核验；B: 合并后摘要重写）
     const llmModel = opts.llm ? resolveConsolidateModel(opts.llm.models, opts.llm.modelRef) : undefined;
-    const llmDisableThinking = opts.llm?.disableThinking ?? true;
     // 这一轮的 embedding 提供者钉在开头选中的那一条登记上，中途换人不跟过去：两家的向量空间不同，不能混在一轮里比
     const embedding = this.embedding?.list().find(entry => entry.selected)?.use;
     /** 经模型确认真合并后留下的实体：库里标上待重写摘要，这一轮的重写没写成时下一轮补写 */
@@ -2349,7 +2348,7 @@ export class RelationService {
             );
             continue;
           }
-          const v = await verifyAliasPair(llmModel, a, b, llmDisableThinking, this.signal);
+          const v = await verifyAliasPair(llmModel, a, b, this.signal);
           // 模型调用失败（出错、限流、模型插件重载）不是否决：这一对这次不判，不记缓存，下次整理再判
           if (v.failed) {
             this.logger?.info(`[user-relation] consolidate LLM 核验没有判成，这次跳过 ${a.id} ↔ ${b.id}: ${v.reason}`);
@@ -2741,7 +2740,7 @@ export class RelationService {
           );
           continue;
         }
-        const v = await verifyAliasPair(llmModel, a, b, llmDisableThinking, this.signal, {
+        const v = await verifyAliasPair(llmModel, a, b, this.signal, {
           aEvidenceQuotes: (a.evidence ?? [])
             .slice(-3)
             .map(ev => (ev.quote ?? '').trim())
@@ -3011,7 +3010,6 @@ export class RelationService {
             recentEvents: recentEvents.slice(0, 6),
             relatedPersons: relatedPersons.slice(0, 8),
           },
-          llmDisableThinking,
           this.signal,
         );
         // 没写成（模型失败或回空）：标记留着，下次整理补写
@@ -3056,13 +3054,7 @@ export class RelationService {
 
       if (hierarchyCandidates.length > 0 && llmModel) {
         // LLM 核验：批量确认
-        const results = await inferEntityHierarchy(
-          this.logger,
-          llmModel,
-          hierarchyCandidates,
-          llmDisableThinking,
-          this.signal,
-        );
+        const results = await inferEntityHierarchy(this.logger, llmModel, hierarchyCandidates, this.signal);
         for (const r of results) {
           if (!r.confirmed) continue;
           await this.addEntityEntityEdge({
@@ -3147,7 +3139,6 @@ export class RelationService {
             this.logger,
             llmModel,
             { parentName: cluster.lcp, kind, siblings: cluster.members },
-            llmDisableThinking,
             this.signal,
           );
           if (!verdict.accept) {
@@ -3198,7 +3189,6 @@ export class RelationService {
     if (opts.autoLink && llmModel && opts.llm) {
       const r = await this._consolidateEventDuplicates({
         llmModel,
-        disableThinking: llmDisableThinking,
         embedding,
         dryRun: false,
       });
@@ -3271,7 +3261,6 @@ export class RelationService {
   private async _consolidateEventDuplicates(opts: {
     llmModel?: LLMModel;
     embedding?: EmbeddingService;
-    disableThinking?: boolean;
     /** dryRun=true: 仅返回候选 + LLM 终判结果，不执行 mergeAlias */
     dryRun?: boolean;
     fusedThreshold?: number;
@@ -3333,7 +3322,7 @@ export class RelationService {
         return { verdict: { isSame: false, reason: `mergeReject 缓存：${cached.reason}` }, cacheHit: true };
       }
 
-      const verdict = await verifyEventPair(llmModel, a, b, opts.disableThinking ?? true, this.signal, {
+      const verdict = await verifyEventPair(llmModel, a, b, this.signal, {
         aEvidenceQuotes: (a.evidence ?? [])
           .slice(-3)
           .map(ev => (ev.quote ?? '').trim())
@@ -3668,7 +3657,7 @@ export class RelationService {
   }
 
   private async runFindEventDuplicates(
-    opts: { llm?: { models: ServiceSelection<LLMModel>; modelRef: ModelRef; disableThinking?: boolean } } = {},
+    opts: { llm?: { models: ServiceSelection<LLMModel>; modelRef: ModelRef } } = {},
   ): Promise<{
     candidates: Array<{
       aId: string;
@@ -3693,7 +3682,6 @@ export class RelationService {
     const embedding = this.embedding?.list().find(entry => entry.selected)?.use;
     const r = await this._consolidateEventDuplicates({
       llmModel,
-      disableThinking: opts.llm?.disableThinking ?? true,
       embedding,
       dryRun: true,
     });

@@ -21,15 +21,9 @@ export default defineLocale<Source>()({
     'During extraction, each known speaker in the window comes with their one-hop neighborhood (linked events, entities and relationships, by weight, highest first), up to this many. 0 = off',
   extractionModelLabel: 'Model for extraction',
   extractionModelDescription: 'Pick a cheap model with chat capability; leave empty to use the default chat model',
-  extractionThinkingLabel: 'Extraction: turn off thinking',
-  extractionThinkingDescription:
-    "When on, extraction uses the model's background level (set in the model plugin, usually thinking off), so thinking does not use up the output and leave the reply empty; no effect when the model has no thinking control. On by default",
   consolidationModelLabel: 'Model for consolidation',
   consolidationModelDescription:
     'The model used to consolidate the graph: it verifies aliases, infers entity hierarchies and rewrites summaries after merges. When empty, consolidation only tidies old edges, and aliases and hierarchies are only counted as candidates without changing the graph.',
-  consolidationThinkingLabel: 'Consolidation: turn off thinking',
-  consolidationThinkingDescription:
-    'Same as “Extraction: turn off thinking”, applied to the consolidation model. On by default',
   autoLinkDescription:
     'When on and a consolidation model is set, aliases are merged and hierarchy edges built after the model verifies them; without a consolidation model, candidates are only counted and the graph is not changed.',
   skipLowLabel: 'Consolidation: skip low-score candidates',

@@ -274,7 +274,6 @@ export interface MediaConfigResolved {
     background: boolean;
     /** 输出上限，不填用模型自己的（会思考的模型把思考也算在里面） */
     maxTokens?: number;
-    think: boolean;
     prompt?: string;
     /** 多图批量描述 prompt，留空则回落 prompt / 内置默认 */
     batchPrompt?: string;
@@ -291,8 +290,6 @@ export interface MediaConfigResolved {
     language?: string;
     /** 输出上限，不填用模型自己的（思考与正文共用） */
     maxTokens?: number;
-    /** 开启时按模型的默认思考档（识别质量 ↑，但 token 成本 ×5-8），关闭时用模型的后台调用档位。默认 true */
-    think: boolean;
     /** 自定义 prompt。留空使用 LLM adapter 内置的全能描述 prompt */
     prompt?: string;
   };
@@ -1158,12 +1155,10 @@ export class MediaServiceImpl implements MediaService {
           prompt: this.cfg.vision.prompt,
           batchPrompt: this.cfg.vision.batchPrompt,
           maxTokens: this.cfg.vision.maxTokens,
-          think: this.cfg.vision.think,
         },
         audio: {
           prompt: this.cfg.audio.prompt,
           maxTokens: this.cfg.audio.maxTokens,
-          think: this.cfg.audio.think,
         },
       },
     );

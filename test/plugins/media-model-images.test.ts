@@ -38,7 +38,7 @@ const DATA_URI = dataUrl('image/png', png());
 function svcWith(): MediaServiceImpl {
   const cfg = {
     recognitionTimeoutMs: 60_000,
-    vision: { recognizeOnArrival: true, background: true, maxTokens: 300, think: false, prompt: '' },
+    vision: { recognizeOnArrival: true, background: true, maxTokens: 300, prompt: '' },
     audio: { mode: 'disabled' },
     video: { mode: 'disabled' },
     animatedImage: { maxFrames: 4 },

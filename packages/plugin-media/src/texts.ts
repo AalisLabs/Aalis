@@ -34,9 +34,6 @@ const SOURCE = {
   visionMaxTokensLabel: '描述最大 token',
   visionMaxTokensDescription:
     '不填时用模型自己的输出上限：会思考的模型把思考也算在上限里，另设的小上限会被思考用光、描述为空。填了按填的发，模型因上限停下时在描述末尾标出。须为正整数，否则实例转为出错',
-  thinkLabel: '启用思考链',
-  visionThinkDescription:
-    '开启时用模型的默认思考档，识别可能更准但更耗 token；关闭时用模型的后台调用档位。模型不能调思考时无效。',
   visionPromptLabel: '单图描述 prompt',
   visionPromptDescription:
     '填写后替换 auto 与 casual 档的描述 prompt，detailed 与 professional 档仍用内置模板。留空时用内置 prompt。\n内置简洁模板供参考：{prompt}',
@@ -57,8 +54,6 @@ const SOURCE = {
   audioMaxTokensLabel: '最大输出 token',
   audioMaxTokensDescription:
     '只对能识别音频的模型生效。不填时用模型自己的输出上限：思考与正文共用上限，另设的小上限会被思考用光、转写为空。填了按填的发，因上限停下时在转写末尾标出；须为正整数，否则实例转为出错。',
-  audioThinkDescription:
-    '只对能识别音频的模型生效。开启时用模型的默认思考档，识别更准，但 token 消耗约为 5 到 8 倍；关闭时用模型的后台调用档位。模型不能调思考时无效。',
   audioPromptLabel: '自定义 prompt',
   audioPromptDescription: '只对能识别音频的模型生效。留空使用内置全能描述 prompt。\n默认：{prompt}',
   videoLabel: '视频识别',

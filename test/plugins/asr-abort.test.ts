@@ -194,9 +194,9 @@ describe('plugin-media 经 asr 桥接转写', () => {
         lifecycle: fixedRef({ signal: activation.signal } as never),
       },
       {
-        vision: { maxTokens: 300, think: false },
-        audio: { mode: 'enabled', maxTokens: 1024, think: true },
-        video: { maxTokens: 300, think: false },
+        vision: { maxTokens: 300 },
+        audio: { mode: 'enabled', maxTokens: 1024 },
+        video: { maxTokens: 300 },
       } as unknown as MediaConfigResolved,
     );
     const bridge = service.pickProcessor('audio');

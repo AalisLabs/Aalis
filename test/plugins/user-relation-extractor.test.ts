@@ -124,7 +124,6 @@ async function setup(llmContent: string | ChatResponse[], cfg: Partial<Extractor
       candidateEventDays: 7,
       candidateEventLimit: 20,
       senderNeighborhoodEdgeLimit: 0,
-      disableThinking: true,
       strictSelfAssertion: false,
       debug: false,
       ...cfg,
@@ -277,7 +276,6 @@ describe('plugin-user-relation: extractor', () => {
           ...EXTRACTOR_DEFAULTS,
           triggerEveryNMessages: 1,
           senderNeighborhoodEdgeLimit: 100, // 打开邻居采集，否则它自己就跳过了
-          disableThinking: true,
           debug: false,
         },
         everySession,
@@ -924,22 +922,12 @@ describe('plugin-user-relation: extractor 的提取窗口：上一批之后到�
 });
 
 describe('plugin-user-relation: extractor 的思考档位', () => {
-  it('开着「提取时禁用思考」时提取带模型的后台调用档位，关掉时不带档位（按模型的默认档）', async () => {
-    for (const [disableThinking, think] of [
-      [true, 'low'],
-      [false, undefined],
-    ] as const) {
-      const { app, mem, extractor, calls } = await setup(JSON.stringify({ persons: [], events: [], entities: [] }), {
-        disableThinking,
-      });
-      await mem.saveMessage('sess1', mkUserMsg('m1', 'a', '在吗', 'Alice'));
-      await extractNow(extractor, 'sess1');
-      await app.stop();
-      expect(
-        calls.map(call => call.think),
-        String(disableThinking),
-      ).toEqual([think]);
-    }
+  it('提取是后台调用：带模型的后台调用档位', async () => {
+    const { app, mem, extractor, calls } = await setup(JSON.stringify({ persons: [], events: [], entities: [] }));
+    await mem.saveMessage('sess1', mkUserMsg('m1', 'a', '在吗', 'Alice'));
+    await extractNow(extractor, 'sess1');
+    await app.stop();
+    expect(calls.map(call => call.think)).toEqual(['low']);
   });
 });
 
@@ -972,7 +960,6 @@ describe('plugin-user-relation: extractor 随停用中止', () => {
         ...EXTRACTOR_DEFAULTS,
         triggerEveryNMessages: 1,
         senderNeighborhoodEdgeLimit: 0,
-        disableThinking: true,
         debug: false,
       },
       everySession,
@@ -1037,7 +1024,6 @@ describe('plugin-user-relation: 淘汰前的整理随停用中止', () => {
         ...EXTRACTOR_DEFAULTS,
         triggerEveryNMessages: 1,
         senderNeighborhoodEdgeLimit: 0,
-        disableThinking: true,
         debug: false,
         evictionEnabled: true,
         maxEntities: 1,

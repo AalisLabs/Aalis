@@ -135,7 +135,7 @@ async function boot({
   setMediaRuntime({ proc: {} as never, storage: { readFile: async () => PNG } as never, network: {} as never });
   const cfg = {
     recognitionTimeoutMs: 60_000,
-    vision: { recognizeOnArrival: true, background: true, maxTokens: 300, think: false, prompt: '' },
+    vision: { recognizeOnArrival: true, background: true, maxTokens: 300, prompt: '' },
     audio: { mode: 'enabled', prefer: '', language: '' },
     video: { mode: 'disabled' },
     animatedImage: { maxFrames: 4 },

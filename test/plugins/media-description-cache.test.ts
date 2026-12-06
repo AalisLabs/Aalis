@@ -31,8 +31,8 @@ const logger = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {
 const cfg = (maxTokens = 300) =>
   ({
     recognitionTimeoutMs: 60_000,
-    vision: { recognizeOnArrival: true, background: true, maxTokens, think: false, prompt: '' },
-    audio: { mode: 'disabled', maxTokens: 2048, think: true },
+    vision: { recognizeOnArrival: true, background: true, maxTokens, prompt: '' },
+    audio: { mode: 'disabled', maxTokens: 2048 },
     video: { mode: 'disabled' },
     animatedImage: { maxFrames: 4 },
     contextHistory: { enabled: false, maxMessages: 0 },

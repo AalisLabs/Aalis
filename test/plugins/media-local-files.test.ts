@@ -42,7 +42,7 @@ const MEMBER = { platform: 'onebot', userId: '30001' };
 const SEND_OUT_OF_SCOPE =
   '这个引用不在这一轮能取的范围里：只认会话里的附件引用（工具结果或历史里的 ref），认不出是哪个会话的也不能取；本机文件用 path';
 const CONFIG = {
-  vision: { recognizeOnArrival: false, delivery: 'passthrough', maxTokens: 300, think: false },
+  vision: { recognizeOnArrival: false, delivery: 'passthrough', maxTokens: 300 },
   audio: { mode: 'disabled' },
   video: { mode: 'disabled' },
   animatedImage: { maxFrames: 4 },

@@ -67,7 +67,7 @@ const warn = vi.fn();
 function makeSvc(recognizeOnArrival = false, answer?: ReturnType<typeof visionAnswering>): MediaServiceImpl {
   const cfg = {
     recognitionTimeoutMs: 60_000,
-    vision: { recognizeOnArrival, background: true, maxTokens: 300, think: false },
+    vision: { recognizeOnArrival, background: true, maxTokens: 300 },
     animatedImage: { maxFrames: 5 },
     video: { mode: 'disabled', maxFrames: 5, framePrefix: '[画面] ' },
     audio: { mode: 'disabled' },

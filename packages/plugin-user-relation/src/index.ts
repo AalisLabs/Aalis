@@ -83,24 +83,12 @@ const configSchema = defineConfig({
     label: t('extractionModelLabel'),
     description: t('extractionModelDescription'),
   },
-  extractionDisableThinking: {
-    type: 'boolean',
-    label: t('extractionThinkingLabel'),
-    description: t('extractionThinkingDescription'),
-    default: true,
-  },
 
   // ────── Consolidate（图整理 + 自动别名合并 + 可选 LLM 增强）──────
   consolidationModel: {
     type: 'llm-ref',
     label: t('consolidationModelLabel'),
     description: t('consolidationModelDescription'),
-  },
-  consolidationDisableThinking: {
-    type: 'boolean',
-    label: t('consolidationThinkingLabel'),
-    description: t('consolidationThinkingDescription'),
-    default: true,
   },
   consolidationAutoLink: {
     type: 'boolean',
@@ -417,7 +405,6 @@ function start(caps: Caps): void {
           cfg.extractionModel?.provider && cfg.extractionModel.model
             ? { provider: cfg.extractionModel.provider, model: cfg.extractionModel.model }
             : undefined,
-        disableThinking: cfg.extractionDisableThinking,
         strictSelfAssertion: cfg.strictSelfAssertion,
         evictionEnabled: cfg.evictionEnabled,
         maxPersons: eviction.maxPersons,
@@ -434,7 +421,6 @@ function start(caps: Caps): void {
         communityAlgorithm: eviction.communityAlgorithm,
         consolidateAfterEviction: cfg.consolidateAfterEviction,
         consolidateLLMModelRef: cfg.consolidationModel,
-        consolidateLLMDisableThinking: cfg.consolidationDisableThinking,
         consolidateAutoLink: cfg.consolidationAutoLink,
         consolidateSkipLowScorePairs: cfg.consolidationSkipLowScorePairs,
         consolidateLowScoreThreshold: cfg.consolidationLowScoreThreshold,
@@ -527,7 +513,6 @@ function start(caps: Caps): void {
           ? {
               consolidateLLM: {
                 modelRef: consolidateModel,
-                disableThinking: cfg.consolidationDisableThinking,
               },
             }
           : {}),

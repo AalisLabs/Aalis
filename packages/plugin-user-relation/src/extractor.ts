@@ -52,8 +52,6 @@ export interface ExtractorConfig {
   senderNeighborhoodEdgeLimit: number;
   /** LLM model 引用；为空走默认 'llm' service */
   extractionModel?: ModelRef;
-  /** 是否禁用思考模式（思考型模型上）。提取是结构化输出任务，默认禁用以避免 budget 被 reasoning 占满 */
-  disableThinking: boolean;
   /** 严格自证：仅 person-person 边要求 evidence 中至少一条由 from 方本人发出（evidence.messageId.sender == fromPersonId） */
   strictSelfAssertion: boolean;
   /** 自动老化：每次写入完成后扫一遍并按 quota 删除（profile 风格，不开调度器）。默认 true。 */
@@ -96,8 +94,6 @@ export interface ExtractorConfig {
   consolidateAfterEviction: boolean;
   /** consolidation 使用的 LLM 模型（可选；为空时整理只统计别名与层级候选、不改图） */
   consolidateLLMModelRef?: ModelRef;
-  /** consolidation LLM 是否禁用思考模式 */
-  consolidateLLMDisableThinking: boolean;
   /** consolidation 是否自动建别名/层级边（对应 consolidate({ autoLink }) 参数） */
   consolidateAutoLink: boolean;
   /** F3：宽召回阶段双方低权 entity 是否跳过 LLM 核验 */
@@ -126,7 +122,6 @@ export const EXTRACTOR_CONFIG_DEFAULTS = {
   candidateEventDays: 7,
   candidateEventLimit: 20,
   senderNeighborhoodEdgeLimit: 8,
-  disableThinking: true,
   strictSelfAssertion: true,
   evictionEnabled: true,
   maxPersons: 1500,
@@ -142,7 +137,6 @@ export const EXTRACTOR_CONFIG_DEFAULTS = {
   weightDecayFloor: 0.3,
   communityAlgorithm: 'louvain',
   consolidateAfterEviction: true,
-  consolidateLLMDisableThinking: true,
   consolidateAutoLink: false,
   consolidateSkipLowScorePairs: true,
   consolidateLowScoreThreshold: 0.2,
@@ -403,7 +397,7 @@ export class RelationExtractor {
     );
 
     const { signal } = this.caps.lifecycle.use;
-    const first = await callLLM(modelEntry.use, promptMessages, this.cfg.disableThinking, signal);
+    const first = await callLLM(modelEntry.use, promptMessages, signal);
     let result = readExtraction(first);
     if (result.kind === 'parse-error') {
       // 截断，或 util-json-repair 剥过围栏、修过裸引号仍不是合法 JSON（空回复也算）：给模型一次明确反馈再来一次，
@@ -423,7 +417,7 @@ export class RelationExtractor {
             '就输出 `{"persons":[],"events":[],"entities":[],"personEventEdges":[],"personEntityEdges":[],"personPersonEdges":[],"eventEventEdges":[],"eventEntityEdges":[],"entityEntityEdges":[]}`。',
         } as Message,
       ];
-      const retry = await callLLM(modelEntry.use, retryMessages, this.cfg.disableThinking, signal);
+      const retry = await callLLM(modelEntry.use, retryMessages, signal);
       result = readExtraction(retry);
       if (result.kind === 'parse-error') {
         this.caps.logger.use.warn(
@@ -1035,7 +1029,6 @@ export class RelationExtractor {
                     llm: {
                       models: this.caps.llm,
                       modelRef: this.cfg.consolidateLLMModelRef,
-                      disableThinking: this.cfg.consolidateLLMDisableThinking,
                     },
                   }
                 : {}),
@@ -1513,13 +1506,12 @@ function renderSenderNeighbors(neighbors: SenderNeighborhood[]): string {
 async function callLLM(
   model: LLMModel,
   messages: Message[],
-  disableThinking: boolean,
   signal: AbortSignal,
 ): Promise<{ text: string; finishReason: ChatResponse['finishReason'] }> {
   const resp = await model.chat({
     messages,
     temperature: 0,
-    think: disableThinking ? model.thinking?.background : undefined,
+    think: model.thinking?.background,
     signal,
   });
   const text = typeof resp.content === 'string' ? resp.content : JSON.stringify(resp.content);

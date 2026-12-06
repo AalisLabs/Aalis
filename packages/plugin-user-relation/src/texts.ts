@@ -21,14 +21,9 @@ const SOURCE = {
     '提取时，对窗口内每位已知发言人附带其 1 跳邻居子图（已关联的事件/实体/人际关系，按权重降序），上限条数。0 = 关闭',
   extractionModelLabel: '提取使用的模型',
   extractionModelDescription: '建议挑一个具备 chat 能力的便宜模型；留空则使用默认的对话模型',
-  extractionThinkingLabel: '提取：禁用思考模式',
-  extractionThinkingDescription:
-    '开启时提取用模型的后台调用档位（模型插件里配，通常是关闭思考），免得思考占满输出、返回空内容；模型不能调思考时不起作用。默认开启',
   consolidationModelLabel: '整理使用的模型',
   consolidationModelDescription:
     '整理关系图用的模型，用来核验别名、推断实体层级与重写合并后的摘要。留空时整理只规整旧边，别名与层级只统计候选、不改图。',
-  consolidationThinkingLabel: '整理：禁用思考模式',
-  consolidationThinkingDescription: '同「提取：禁用思考模式」，作用于整理用的模型。默认开启',
   autoLinkDescription: '开启且配置了整理模型时，经模型核验后自动合并别名、建层级边；没配整理模型时只统计候选、不改图。',
   skipLowLabel: '整理：跳过低分候选',
   skipLowDescription: '开启时，两端综合分都低于阈值的别名候选不交给模型核验，以节省模型调用。默认开启。',

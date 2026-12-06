@@ -37,11 +37,10 @@ function makeSvc(visionPromptOverride = ''): {
       recognizeOnArrival: true,
       background: true,
       maxTokens: 300,
-      think: false,
       prompt: visionPromptOverride,
     },
-    audio: { maxTokens: 1024, think: true },
-    video: { maxTokens: 300, think: false },
+    audio: { maxTokens: 1024 },
+    video: { maxTokens: 300 },
     animatedImage: { maxFrames: 4 },
   } as unknown as MediaConfigResolved;
   const eye = visionLLM('p/eye', req => {

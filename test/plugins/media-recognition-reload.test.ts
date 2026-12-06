@@ -15,7 +15,7 @@ const silent = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {
 
 const cfg = {
   recognitionTimeoutMs: 60_000,
-  vision: { recognizeOnArrival: true, background: true, maxTokens: 300, think: false, prompt: '' },
+  vision: { recognizeOnArrival: true, background: true, maxTokens: 300, prompt: '' },
   audio: { mode: 'disabled', prefer: '', language: '' },
   video: { mode: 'disabled' },
   animatedImage: { maxFrames: 4 },

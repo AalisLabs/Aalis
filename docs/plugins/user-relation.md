@@ -254,9 +254,7 @@ $$
 | `candidateEventLimit` | number | `20` | 候选事件最大数量：控制 prompt 体积 |
 | `senderNeighborhoodEdgeLimit` | number | `8` | 候选人 1 跳邻居展示上限：提取时，对窗口内每位已知发言人附带其 1 跳邻居子图（已关联的事件/实体/人际关系，按权重降序），上限条数。0 = 关闭 |
 | `extractionModel` | llm-ref | — | 提取使用的模型：建议挑一个具备 chat 能力的便宜模型；留空则使用默认的对话模型 |
-| `extractionDisableThinking` | boolean | `true` | 提取：禁用思考模式：开启时提取用模型的后台调用档位（模型插件里配，通常是关闭思考），免得思考占满输出、返回空内容；模型不能调思考时不起作用。默认开启 |
 | `consolidationModel` | llm-ref | — | 整理使用的模型：整理关系图用的模型，用来核验别名、推断实体层级与重写合并后的摘要。留空时整理只规整旧边，别名与层级只统计候选、不改图。 |
-| `consolidationDisableThinking` | boolean | `true` | 整理：禁用思考模式：同「提取：禁用思考模式」，作用于整理用的模型。默认开启 |
 | `consolidationAutoLink` | boolean | `false` | Consolidate autoLink：开启且配置了整理模型时，经模型核验后自动合并别名、建层级边；没配整理模型时只统计候选、不改图。 |
 | `consolidationSkipLowScorePairs` | boolean | `true` | 整理：跳过低分候选：开启时，两端综合分都低于阈值的别名候选不交给模型核验，以节省模型调用。默认开启。 |
 | `consolidationLowScoreThreshold` | number | `0.2` | 整理：低分阈值：综合分低于这个值算低分，取 0 到 1，默认 0.2。设 0 即不跳过；只在开启「整理：跳过低分候选」时生效。 |
@@ -301,7 +299,7 @@ $$
 表中略去的细节：
 
 - `extractionEnabled` 是写入的总开关，只停提取；要彻底不用，停用整个插件。
-- `extractionDisableThinking`：提取是结构化输出任务，思考型模型（如 deepseek-v4-flash）开着思考时可能把 token 预算全花在推理上、返回空内容。
+- 提取与整理的模型调用都是后台调用，带所选模型的后台调用档位（模型插件实例配置的 `thinkingBackground`）。提取是结构化输出任务，思考型模型开着思考时可能把输出上限全花在推理上、返回空内容，后台档位一般设成关闭思考。
 - `consolidationModel` 用于 `/relation consolidate`、`/relation maintain` 与淘汰前的自动整理，做三件事：别名候选的语义核验、合并后摘要重写、实体层级推断（见第 2 节）。推荐选上下文大的模型。
 - `consolidationSkipLowScorePairs` 与 `consolidationLowScoreThreshold` 只作用于宽召回阶段的别名候选。综合分即节点的 `compositeScore`，两端都低于阈值说明两端都在 edge 档，合并价值低；默认阈值 0.2 与分档（`scoreToTier`）里 edge 档的边界一致。
 - `consolidateAfterEviction` 的顺序与 `/relation maintain` 一致：先整理再淘汰，PageRank 在去重后的图上算，入出度更完整。

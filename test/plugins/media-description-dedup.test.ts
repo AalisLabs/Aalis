@@ -47,7 +47,7 @@ function makeSvc(over: Record<string, unknown> = {}): { svc: MediaServiceImpl; d
   let n = 0;
   const cfg = {
     recognitionTimeoutMs: 60_000,
-    vision: { recognizeOnArrival: true, background: true, maxTokens: 300, think: false, prompt: '' },
+    vision: { recognizeOnArrival: true, background: true, maxTokens: 300, prompt: '' },
     audio: { mode: 'disabled' },
     video: { mode: 'disabled' },
     animatedImage: { maxFrames: 4 },

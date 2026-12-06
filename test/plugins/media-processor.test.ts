@@ -27,9 +27,9 @@ function caps(over: Partial<MediaServiceCaps> = {}): MediaServiceCaps {
 
 const cfg = {
   recognitionTimeoutMs: 60_000,
-  vision: { maxTokens: 300, think: false },
-  audio: { maxTokens: 1024, think: true },
-  video: { maxTokens: 300, think: false },
+  vision: { maxTokens: 300 },
+  audio: { maxTokens: 1024 },
+  video: { maxTokens: 300 },
 } as unknown as MediaConfigResolved;
 
 // ════════════════════════════════════════════════════════════
@@ -56,7 +56,7 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
         asr: ref([{ instance: asrSvc, contextId: '@aalis/plugin-asr-whisper-cpp', priority: 5, label: 'whisper.cpp' }]),
         llm: ref([{ instance: audioLLM as unknown as LLMModel, contextId: '@aalis/plugin-llm-ollama:main/gemma' }]),
       }),
-      { ...cfg, audio: { mode: 'enabled', prefer, maxTokens: 1024, think: true } } as unknown as MediaConfigResolved,
+      { ...cfg, audio: { mode: 'enabled', prefer, maxTokens: 1024 } } as unknown as MediaConfigResolved,
     );
   }
 
@@ -102,7 +102,7 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
           { instance: audioLLM, contextId: '@aalis/plugin-llm-ollama:main/gemma', priority: 0, label: 'ollama' },
         ]),
       }),
-      { ...cfg, audio: { mode: 'enabled', maxTokens: 1024, think: true } } as unknown as MediaConfigResolved,
+      { ...cfg, audio: { mode: 'enabled', maxTokens: 1024 } } as unknown as MediaConfigResolved,
     );
     const llmProc = s.listProcessors('audio').find(p => p.name.startsWith('llm:'));
     expect(llmProc).toBeDefined(); // scanLLMProcessors 确实把 audio LLM 包进了 audio 池
@@ -123,7 +123,7 @@ describe('MediaService 音频统一池（asr 桥 + 音频 LLM 一个池）', () 
     };
     const s = new MediaServiceImpl(caps({ asr: ref([{ instance: ear, contextId: 'fake-audio' }]) }), {
       ...cfg,
-      audio: { mode: 'enabled', maxTokens: 1024, think: true },
+      audio: { mode: 'enabled', maxTokens: 1024 },
       contextHistory: { enabled: false, maxMessages: 0 },
     } as unknown as MediaConfigResolved);
     await s.processMessage({
@@ -274,8 +274,8 @@ describe('LLM 识别在长度上限处停下', () => {
 describe('LLM 识别的思考档位', () => {
   beforeAll(stubMediaRuntime);
 
-  /** 包一个会思考的识别模型（后台调用档位故意不是最浅的一档），按 think 开关识图或转写一次，交回请求带的档位 */
-  async function thinkOf(cap: 'vision' | 'audio', think: boolean): Promise<Array<string | undefined>> {
+  /** 包一个会思考的识别模型（后台调用档位故意不是最浅的一档），识图或转写一次，交回请求带的档位 */
+  async function thinkOf(cap: 'vision' | 'audio'): Promise<Array<string | undefined>> {
     const thinks: Array<string | undefined> = [];
     const model = {
       id: 'zz-model',
@@ -300,7 +300,7 @@ describe('LLM 识别的思考档位', () => {
         logger,
         signal: new AbortController().signal,
       },
-      { vision: { maxTokens: 2048, think }, audio: { maxTokens: 2048, think } },
+      { vision: { maxTokens: 2048 }, audio: { maxTokens: 2048 } },
     );
     if (cap === 'vision') {
       await found?.describe?.({ attachments: [{ kind: 'image', data: IMAGE_DATA_URL }], mode: 'single' });
@@ -310,11 +310,8 @@ describe('LLM 识别的思考档位', () => {
     return thinks;
   }
 
-  it('看图与转写：思考关着带模型的后台调用档位，开着不带档位（按模型的默认档）', async () => {
-    for (const cap of ['vision', 'audio'] as const) {
-      expect(await thinkOf(cap, false), cap).toEqual(['low']);
-      expect(await thinkOf(cap, true), cap).toEqual([undefined]);
-    }
+  it('看图与转写都是后台调用：带模型的后台调用档位', async () => {
+    for (const cap of ['vision', 'audio'] as const) expect(await thinkOf(cap), cap).toEqual(['low']);
   });
 });
 

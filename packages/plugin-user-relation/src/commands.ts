@@ -114,7 +114,7 @@ export function registerRelationCommands(
   { commands: cmds, gateway, llm, logger, authority, takenFor }: CommandsCaps,
   service: RelationService,
   options: {
-    consolidateLLM?: { modelRef: { provider: string; model: string }; disableThinking: boolean };
+    consolidateLLM?: { modelRef: { provider: string; model: string } };
     eviction: EvictionConfig;
     /** consolidate 是否默认开 autoLink（/relation maintain 需要） */
     consolidateAutoLink: boolean;
@@ -329,7 +329,6 @@ export function registerRelationCommands(
             llm: {
               models: llm,
               modelRef: options.consolidateLLM.modelRef,
-              disableThinking: options.consolidateLLM.disableThinking,
             },
           }
         : {}),
@@ -455,7 +454,6 @@ export function registerRelationCommands(
                 llm: {
                   models: llm,
                   modelRef: options.consolidateLLM.modelRef,
-                  disableThinking: options.consolidateLLM.disableThinking,
                 },
               }
             : {}),

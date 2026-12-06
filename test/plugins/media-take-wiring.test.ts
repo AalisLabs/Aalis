@@ -117,7 +117,7 @@ async function setup(sessionScoped: string[] = []) {
   });
   setMediaRuntime({ proc: {} as never, storage: fileStorage, network: {} as never });
   const config = {
-    vision: { recognizeOnArrival: false, delivery: 'passthrough', maxTokens: 300, think: false },
+    vision: { recognizeOnArrival: false, delivery: 'passthrough', maxTokens: 300 },
     audio: { mode: 'disabled' },
     video: { mode: 'disabled' },
     animatedImage: { maxFrames: 4 },

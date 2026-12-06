@@ -51,7 +51,6 @@ function makeSvc(visionGate?: Promise<void>, looks?: readonly string[]) {
       recognizeOnArrival: true,
       background: true,
       maxTokens: 300,
-      think: false,
       prompt: '',
     },
     audio: { mode: 'enabled' },

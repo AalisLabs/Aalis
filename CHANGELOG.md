@@ -1674,6 +1674,13 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-user-relation：`/relation consolidate` 的回执多一行「重复事件候选：N 对，合并 M 个事件」，`/relation maintain` 的整理一行多「重复事件 N 候选/合并 M」，原先两处都不写；`/relation consolidation-status` 在重复事件只有合并、没有候选时（会话事件并进同名的全局事件只计合并）也写出这一句，原先只在有候选时写。
 - @aalis/plugin-user-relation：整理回执里计角色边与事件-实体边整理组数的那一行，由「EventEntityEdge 去重：N 组重整」改为「边整理：N 组（同一人对同一事件或实体的角色、同一事件对同一实体的关系）」，体检与状态里的「事件边重整」「事件边整理」改为「边整理」：原先的叫法只说了其中一类。提取提示里「同一 person-entity / person-event 同对只保留最强一条」改为与前文的角色规则一致（人与事件里可以并存的角色各自保留）。
 
+### 后台调用的思考档位只在模型服务那里设
+
+后台调用（画像与关系图的提取、关系图整理、识图、转写、摘要、会话标题、合并转发展开、搜索结果压缩）一律带所用模型的后台调用档位（模型插件实例配置的 `thinkingBackground`），插件里不再各有思考开关。跟人对话的思考档位仍是会话设置里「模型」下面的「思考档位」。
+
+- @aalis/plugin-user-relation（破坏性）：删掉配置 `extractionDisableThinking`、`consolidationDisableThinking`；`RelationService.consolidate` 与 `findEventDuplicates` 的 `llm` 参数去掉 `disableThinking`。原先这两项关掉时提取或整理不带档位、按模型的默认档思考，缺省是开着（带后台档位），缺省配置下行为不变。
+- @aalis/plugin-media（破坏性）：删掉配置 `vision.think`、`audio.think`。转写改为带后台调用档位，原先 `audio.think` 缺省开着、按模型的默认档思考；识图缺省本来就带后台档位，行为不变。
+
 ### 删自己的画像谁都能用
 
 - @aalis/plugin-user-profile：`/profile clear`（只删发指令的人自己的档案，删不到别人的）的门槛改为 0 级，谁都能用，与 `/relation forget-me`（删自己在关系图里的节点）一样。删别人档案里的事实（`/profile forget`）与清空所有人的档案（`/profile clear nuke`）仍只有 owner。

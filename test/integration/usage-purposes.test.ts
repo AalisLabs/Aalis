@@ -62,7 +62,6 @@ const MEDIA_CONFIG = {
     recognizeOnArrival: true,
     background: true,
     maxTokens: 300,
-    think: false,
     prompt: '',
   },
   audio: { mode: 'disabled' },

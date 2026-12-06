@@ -154,14 +154,6 @@ interface LlmProcessorOptions {
    * 用光、正文为空
    */
   maxTokens?: number;
-  /**
-   * 是否启用 thinking（思考链）。
-   * - true：按模型的默认思考档，模型先内部推理后输出，质量更好但 token 消耗 ~5-8 倍
-   * - false：用模型的后台调用档位（出厂值各模型插件不同，有的是关闭思考、有的是 low；Ollama 关闭时音频走兼容接口为
-   *   `reasoning_effort: "none"`），token 比默认档省，全能 prompt 下偶发 echo prompt
-   * 模型不能调思考时两者一样。
-   */
-  think?: boolean;
 }
 
 /** 原样交给模型的音频格式（文件头判定的格式名）；别的（AMR、SILK、视频容器、认不出的）先经 ffmpeg 转成 WAV */
@@ -282,7 +274,6 @@ function wrapLLMAsProcessor(
       const hintBlock = input.hint ? `\n\n额外要求：${input.hint}` : '';
       const prompt = `${base}${ctxBlock}${hintBlock}`;
       const maxTokens = input.maxTokens ?? opts.maxTokens;
-      const think = opts.think ?? false;
 
       // 图片走 images[] 字段；视频帧已被预处理拆为图片再调用本方法。
       const images = await Promise.all(
@@ -293,13 +284,14 @@ function wrapLLMAsProcessor(
       const t0 = Date.now();
       logger.info(
         `[${cap}.describe] 调用 ${llm.id}，${images.length} 张图 (${sizes.join('/')}), ` +
-          `prompt=${prompt.length}字, maxTokens=${maxTokens ?? '模型自己的'}, think=${think}`,
+          `prompt=${prompt.length}字, maxTokens=${maxTokens ?? '模型自己的'}`,
       );
       // 视觉识别里图片就是全部内容，取不到就该抛，不能让模型对着占位文字编
       const resp = await llm.chat({
         messages,
         maxTokens,
-        think: think ? undefined : llm.thinking?.background,
+        // 识图是后台调用：带模型的后台调用档位
+        think: llm.thinking?.background,
         requireImages: true,
         sessionId: input.sessionId,
         purpose: '识图',
@@ -312,7 +304,7 @@ function wrapLLMAsProcessor(
         logger.warn(
           `[${cap}.describe] ${llm.id} 空响应：${Date.now() - t0}ms, 图源=[${sizes.join('/')}], ` +
             `prompt=${prompt.length}字, completionTokens=${resp.usage?.completionTokens ?? '?'}/${maxTokens ?? '模型自己的'}, ` +
-            `finish=${resp.finishReason ?? '?'}, think=${think}`,
+            `finish=${resp.finishReason ?? '?'}`,
         );
       } else {
         logger.info(
@@ -338,15 +330,15 @@ function wrapLLMAsProcessor(
       const audios = [b64];
       const messages: Message[] = [{ role: 'user', content: prompt, audios }];
       const maxTokens = opts.maxTokens;
-      const think = opts.think ?? true;
       const t0 = Date.now();
       logger.info(
-        `[audio.transcribe] 调用 ${llm.id}，音频 ${sizeKB}KB, prompt ${prompt.length}字, maxTokens=${maxTokens ?? '模型自己的'}, think=${think}`,
+        `[audio.transcribe] 调用 ${llm.id}，音频 ${sizeKB}KB, prompt ${prompt.length}字, maxTokens=${maxTokens ?? '模型自己的'}`,
       );
       const resp = await llm.chat({
         messages,
         maxTokens,
-        think: think ? undefined : llm.thinking?.background,
+        // 转写是后台调用：带模型的后台调用档位
+        think: llm.thinking?.background,
         sessionId: input.sessionId,
         purpose: '转写',
         signal: stop,
@@ -358,7 +350,7 @@ function wrapLLMAsProcessor(
         // 空响应通常不是“非语音”：结束原因与用量一并打出来，便于排查
         logger.warn(
           `[audio.transcribe] ${llm.id} 空响应：${Date.now() - t0}ms, sizeKB=${sizeKB}, prompt=${prompt.length}字, ` +
-            `completionTokens=${resp.usage?.completionTokens ?? '?'}/${maxTokens ?? '模型自己的'}, finish=${resp.finishReason ?? '?'}, think=${think}`,
+            `completionTokens=${resp.usage?.completionTokens ?? '?'}/${maxTokens ?? '模型自己的'}, finish=${resp.finishReason ?? '?'}`,
         );
       } else {
         logger.info(
@@ -379,7 +371,7 @@ function wrapLLMAsProcessor(
 
 /**
  * 扫描当前全部 LLM entry，按其声明的能力返回应注册的 MediaProcessor 数组。
- * @param opts 按 cap 分开的参数（vision/audio 各自配 prompt/maxTokens/think）
+ * @param opts 按 cap 分开的参数（vision/audio 各自配 prompt/maxTokens）
  *
  * 不注册 `video.passthrough`（原生视频 LLM）与 `document.image`：service 从不按这两个 cap 选
  * processor（视频一律走「抽帧 → vision」，文件交给 file-reader），注册只会让配置面多出永不生效的键。

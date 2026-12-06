@@ -43,9 +43,9 @@ function setup(visionMode: 'model' | 'auto' = 'model', activation = new AbortCon
   };
   const cfg = {
     recognitionTimeoutMs: 60_000,
-    vision: { recognizeOnArrival: true, background: true, maxTokens: 300, think: false, prompt: '' },
-    audio: { maxTokens: 1024, think: true },
-    video: { maxTokens: 300, think: false },
+    vision: { recognizeOnArrival: true, background: true, maxTokens: 300, prompt: '' },
+    audio: { maxTokens: 1024 },
+    video: { maxTokens: 300 },
     animatedImage: { maxFrames: 4 },
   } as unknown as MediaConfigResolved;
   const svc = new MediaServiceImpl(

@@ -22,7 +22,7 @@ const LIMIT_MS = 300;
 function cfg(): MediaConfigResolved {
   return {
     recognitionTimeoutMs: LIMIT_MS,
-    vision: { recognizeOnArrival: true, background: true, maxTokens: 300, think: false },
+    vision: { recognizeOnArrival: true, background: true, maxTokens: 300 },
     audio: { mode: 'enabled' },
     video: { mode: 'frames-only', maxFrames: 1, framePrefix: '[画面] ' },
     animatedImage: { maxFrames: 4 },

@@ -383,7 +383,6 @@ const RELATION_CFG = {
   consolidateLowScoreThreshold: 0,
   triggerEveryNMessages: 3,
   senderNeighborhoodEdgeLimit: 0,
-  disableThinking: true,
   strictSelfAssertion: false,
   debug: false,
 } satisfies ExtractorConfig;
