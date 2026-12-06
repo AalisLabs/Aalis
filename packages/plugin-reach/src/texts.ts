@@ -86,7 +86,7 @@ const SOURCE = {
   guardUnknownCategory: '{label}：没有这个内置类别：{entry}',
   // 给模型的环境说明：按两项受保护的路径的内置类别分两类写
   protectedPaths:
-    '受保护的（在会话的目录里也算）：读写都要申请的是密钥与凭据（~/.ssh、~/.aws 这类凭据目录与文件，.env 开头的环境文件）、浏览器的资料、别的应用的数据、本应用的内部数据；写要申请的是存下就会自动执行或生效的地方（shell 与登录配置、git 的钩子与配置、开机自启、.envrc 与 .vscode 这类项目配置、AALIS.md 与 AGENTS.md、人设与技能）与本应用的配置、日志和代码；owner 另外列进来的同样。文件工具碰到这些要在 `_approval.reason` 写为什么要这样做；命令读写这些要在 `_approval.request` 的 read、write 里写路径',
+    '受保护的（在会话的目录里也算）：读写都要申请的是密钥与凭据（~/.ssh、~/.aws 这类凭据目录与文件，.env 开头的环境文件，含 .envrc）、浏览器的资料、别的应用的数据、本应用的内部数据；写要申请的是存下就会自动执行或生效的地方（shell 与登录配置、git 的钩子与配置、开机自启、.vscode 这类项目配置、AALIS.md 与 AGENTS.md、人设与技能）与本应用的配置、日志和代码；owner 另外列进来的同样。文件工具碰到这些要在 `_approval.reason` 写为什么要这样做；命令读写这些要在 `_approval.request` 的 read、write 里写路径',
   // 目录不能用的原因
   dirForm: '只收绝对路径或 ~ 开头的写法：{path}',
   dirMissing: '目录不存在或读不到：{path}',

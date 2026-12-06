@@ -91,7 +91,7 @@ const SANDBOXED_APPROVAL_SCHEMA = {
     request: {
       type: 'object',
       description:
-        '命令确实要读写沙箱外的路径、联网或在本机执行时写（沙箱里被拒会报 Operation not permitted 等），只管这一条命令、要 owner 批：host 为在本机执行；read、write 为要读、要写的路径（绝对路径，或相对当前目录的路径）；network 为联网。只写要的几项，不用出沙箱的不写',
+        '命令确实要读写沙箱外的路径、联网或在本机执行时写（沙箱里被拒会报 Operation not permitted 等），只管这一条命令、要 owner 批：host 为在本机执行（连本机自己起的服务与内网也申请它：沙箱里的命令联网也只通公网）；read、write 为要读、要写的路径（绝对路径，或相对当前目录的路径）；network 为联网。只写要的几项，不用出沙箱的不写',
       properties: {
         host: { type: 'boolean' },
         read: { type: 'array', items: { type: 'string' } },
