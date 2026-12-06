@@ -1682,6 +1682,11 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-user-relation（破坏性）：删掉配置 `extractionDisableThinking`、`consolidationDisableThinking`；`RelationService.consolidate` 与 `findEventDuplicates` 的 `llm` 参数去掉 `disableThinking`。原先这两项关掉时提取或整理不带档位、按模型的默认档思考，缺省是开着（带后台档位），缺省配置下行为不变。
 - @aalis/plugin-media（破坏性）：删掉配置 `vision.think`、`audio.think`。转写改为带后台调用档位，原先 `audio.think` 缺省开着、按模型的默认档思考；识图缺省本来就带后台档位，行为不变。
 
+### 画像不记一时的心情，关系图不把玩笑建成关系
+
+- @aalis/plugin-user-profile：提取提示加一条：一时的心情、感受（如「今天好困」）不写进画像；近期处境只写过几天还成立的状态、正在进行的事与短期计划。原先只在人际关系一类里限了单次情绪，别的类会把一时的心情记成近期处境。
+- @aalis/plugin-user-relation：提取提示写明发话人自己表明不是认真说的（反话、玩笑、说完就否认）那句话不作为任何人际关系的依据，不论类型写成什么，拿不准就不建。原先「发话人自己说我和 X 是某关系就建边」没有排除这种，反话与玩笑照字面建了边。
+
 ### 删自己的画像谁都能用
 
 - @aalis/plugin-user-profile：`/profile clear`（只删发指令的人自己的档案，删不到别人的）的门槛改为 0 级，谁都能用，与 `/relation forget-me`（删自己在关系图里的节点）一样。删别人档案里的事实（`/profile forget`）与清空所有人的档案（`/profile clear nuke`）仍只有 owner。

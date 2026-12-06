@@ -731,6 +731,7 @@ function registerUserProfile({
       '即使 sourceQuote 出自目标用户原话，也要先在脑中追问：' +
       '\n   - 这是 ta 在说自己，还是在评价/复述别人？（比如目标用户说"小明会写檄文" → 这是关于小明的，不写）' +
       '\n   - 是认真陈述，还是反讽/否定/假设/角色扮演？（"我可不喜欢爵士" → 否定，不写；跑团扮演 NPC 的台词 → 不写）' +
+      '\n   - 是一时的心情、感受，还是过几天还成立的事？（"今天好困""刚才被气到了" → 一时的，不写；"这个月在准备考研" → 写）' +
       '\n   - 如果原始依据来自「其他用户」的发言，即使在说目标用户，也不允许写入（他人可能记错、说反话）' +
       '\n   **拿不准就不写。profile 漏几条没关系，写错才麻烦。**' +
       `\n   ⚠️ 例外——\`人际关系\` 类：除上述通用规则外，该类还允许记录目标用户**与 ${botName} 之间长期可观察的关系模式**，` +
@@ -749,7 +750,7 @@ function registerUserProfile({
       `\n5. 每条 text 用一句简洁的 ${outputLanguageFor(i18n, { host: true }, 'zh-CN')}，不超过 ${cfg.maxFactCharsPerItem} 个字符，不带「用户」「他」等代词，直接陈述事实` +
       '\n6. 如果没有任何更新，或所有候选都拿不准，三个数组都返回空——**保守优先**' +
       `\n7. category 必须是以下之一：${KNOWN_CATEGORIES.join('、')}` +
-      '\n8. 每条 add/update 都必须给出 temporality：长期稳定偏好、性格、身份、人际关系用 permanent；近期状态、正在进行的事、短期计划用 temporary' +
+      '\n8. 每条 add/update 都必须给出 temporality：长期稳定偏好、性格、身份、人际关系用 permanent；过几天还成立的近期状态、正在进行的事、短期计划用 temporary（一时的心情不算，见第 1 条）' +
       '\n9. 如果对话中出现明确或隐含时间（如“最近”“上周”“今年4月”“昨天”），用 timeHint 记录简短时间线索；没有就省略或用空字符串' +
       '\n\n输出严格的 JSON（不要其他文本）：' +
       '\n{"add": [{"text": "...", "category": "...", "temporality": "permanent|temporary", "timeHint": "...", "sourceQuote": "目标用户发言中的原话片段"}], "update": [{"id": "已知事实的id", "text": "新表述", "category": "...", "temporality": "permanent|temporary", "timeHint": "...", "sourceQuote": "目标用户发言中的原话片段"}], "remove": [{"id": "已知事实的id", "sourceQuote": "目标用户发言中的原话片段"}]}';
