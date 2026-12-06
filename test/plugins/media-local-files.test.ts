@@ -191,7 +191,7 @@ describe('发文件的 path', () => {
     });
   });
 
-  it('拒读清单里的要问，没批不读不发；不是图片的回文件头的话；超过上限的不读；都不拷；关闭档拒', async () => {
+  it('读写都要批的要问，没批不读不发；不是图片的回文件头的话；超过上限的不读；都不拷；关闭档拒', async () => {
     const { paths, webui, ssh, sent, cards, call, tier } = await start();
     await tier(webui, 'workspace');
     expect(await call('send_attachment', { kind: 'image', path: ssh }, ownerTurn(webui))).toEqual({ error: '没批' });
@@ -247,7 +247,7 @@ describe('发文件的 path', () => {
 });
 
 describe('看图的 path', () => {
-  it('接在当前目录后，按读判、经本机文件视图读；拒读清单里的要问，没批不读', async () => {
+  it('接在当前目录后，按读判、经本机文件视图读；读写都要批的要问，没批不读', async () => {
     const { webui, ssh, cards, call, tier } = await start();
     await tier(webui, 'workspace');
     const viewed = await call('analyze_image', { path: 'img/a.png' }, ownerTurn(webui));

@@ -42,23 +42,63 @@ export default defineLocale<Source>()({
     'How much the chat window folder and the session temp area may hold together in the isolated tier: measured before each command starts, which is refused when over; no single file may exceed it either (not limited per file on Windows). Extra directories are not counted',
   instructionFilesLabel: 'Project instruction file names',
   instructionFilesDescription:
-    "In project sessions, each folder from the project root down to the current folder contributes the first of these files that exists, and they go into her prompt layer by layer; the AALIS.md in this plugin's content folder (self/reach/) is global, comes first and is likewise read only in project sessions. One file name per line, earlier ones are tried first. Adding a file here does not protect it: for her to ask before changing it, add it to the protected landing points as well",
+    "In project sessions, each folder from the project root down to the current folder contributes the first of these files that exists, and they go into her prompt layer by layer; the AALIS.md in this plugin's content folder (self/reach/) is global, comes first and is likewise read only in project sessions. One file name per line, earlier ones are tried first. Adding a file here does not protect it: for her to ask before changing it, add it to the paths needing approval to write as well",
   instructionFileBadName: 'Project instruction file names: write a file name only, without folders: {entry}',
-  landingLabel: 'Protected landing points',
-  landingDescription:
-    "Places where whatever is saved gets executed or takes effect automatically. Outside full access, writing them needs a request the owner approves, and sandboxed commands cannot write them. One entry per line: entries starting with ~/ are paths under the user's home folder, and every folder holding them counts too; entries starting with / are absolute paths; entries like self:/ are storage addresses; anything else is a regular expression matched right after a slash in the path, such as \\.envrc$. The default kinds: self:/ holds her personas, skills and the plugins she wrote, which take effect once saved; .git hooks and config run on the next git operation; shell and login files, the global ssh and git config and login items run at the next login or boot; project configs such as .envrc, .vscode and .husky run when the project is opened or a tool runs; AALIS.md and AGENTS.md are project instructions, read into her prompt on the next turn; .aalis/ holds project settings. Remove an entry and that kind can be changed without asking outside full access. The git folders of the repositories holding the session's folders are protected per repository on top of this, even with the .git entry removed",
-  landingEmpty: 'Protected landing points contain an empty entry',
-  landingNoPath: 'Protected landing points: ~/ must be followed by a path: {entry}',
-  landingNoRoot: 'Protected landing points: no such storage root: {entry}',
-  landingBadPattern: 'Protected landing points: not a valid regular expression: {entry}',
+  guardReadWriteLabel: 'Paths needing approval to read or write',
+  guardReadWriteDescription:
+    "Outside full access, reading or writing these places needs a request the owner approves, and sandboxed commands can neither read nor write them. The checked items are built-in kinds whose paths are worked out for this deployment; uncheck one and that kind can be read and written without asking outside full access: unchecking “Aalis data and secrets” lets her read the secrets and change her own permission state in the sandbox. Add your own at the end: entries starting with ~/ are paths under the user's home folder, entries starting with / are absolute paths, entries like self:/ are storage addresses, anything else is a regular expression matched right after a slash in the path, such as \\.secret$. For entries naming a concrete place, renaming or deleting any folder holding it needs approval too",
+  guardWriteLabel: 'Paths needing approval to write',
+  guardWriteDescription:
+    "Places where whatever is saved gets executed or takes effect automatically. Outside full access, writing them needs a request the owner approves, and sandboxed commands cannot write them. The checked items are built-in kinds whose paths are worked out for this deployment; uncheck one and that kind can be changed without asking outside full access: unchecking “Aalis config and logs” lets her edit the config file in the sandbox, these two lists included; unchecking “Aalis program” lets her change the code she runs, effective at the next start. The git folders of the repositories holding the session's folders are protected per repository on top of this, even with “Git hooks and config” unchecked. Add your own at the end: entries starting with ~/ are paths under the user's home folder, entries starting with / are absolute paths, entries like self:/ are storage addresses, anything else is a regular expression matched right after a slash in the path, such as Makefile$. For entries naming a concrete place, renaming or deleting any folder holding it needs approval too",
+  guardHostData: 'Aalis data and secrets',
+  guardHostDataNote:
+    'Everything in the data folder except the default workspace, the chat window folders, self, the logs and the main config: secrets.yaml, plugin state, caches, runtime files, the temp area and session attachments; the data folders of other instances in the same deployment',
+  guardCredentials: 'Credentials',
+  guardCredentialsNote:
+    '~/.ssh, ~/.aws, ~/.config/gh, ~/.gnupg, ~/.npmrc, ~/.netrc, ~/.git-credentials, ~/.docker/config.json, ~/.kube/config',
+  guardKeychain: 'Keychain',
+  guardKeychainNote: '~/Library/Keychains',
+  guardEnv: '.env files',
+  guardEnvNote:
+    'Files and folders anywhere whose names start with .env, except .env.example, .env.sample and .env.template',
+  guardBrowsers: 'Browser data',
+  guardBrowsersNote: 'Settings and data of common browsers: cookies, history, saved passwords',
+  guardOtherApps: "Other apps' data",
+  guardOtherAppsNote: '~/Library/Containers, ~/Library/Group Containers: where sandboxed apps keep their data',
+  guardHostConfig: 'Aalis config and logs',
+  guardHostConfigNote: 'The main config file (where these two lists are written too) and the log folder',
+  guardHostProgram: 'Aalis program',
+  guardHostProgramNote:
+    'Dependencies and build output of the install folder (plus those of each package in source form), plugin packages loaded from elsewhere and the node_modules of every folder above; in npm form also package.json and the entry file',
+  guardSelf: 'Her personas, skills and plugins',
+  guardSelfNote: 'The whole self:/ folder, which takes effect once saved',
+  guardGit: 'Git hooks and config',
+  guardGitNote:
+    'Every .git itself and the hooks, config, submodules and worktree admin folders inside it, run on the next git operation',
+  guardShell: 'Shell and login files',
+  guardShellNote:
+    'The rc and profile files of each shell, ~/.config/fish, ~/.ssh, ~/.gitconfig, ~/.config/git, run at the next login',
+  guardAutostart: 'Login items',
+  guardAutostartNote:
+    'What runs automatically at login: ~/Library/LaunchAgents on macOS, ~/.config/systemd/user and ~/.config/autostart on Linux',
+  guardProjectConfig: 'Project configs that run automatically',
+  guardProjectConfigNote:
+    '.envrc, tasks.json and settings.json in .vscode, *.code-workspace, .husky, .pre-commit-config.yaml, and the executable configs of other agents and editors (inside .claude, .cursor, .codex, and .mcp.json), run when the project is opened or a tool runs',
+  guardInstructions: 'Project instructions',
+  guardInstructionsNote: 'AALIS.md, AGENTS.md and the project-level .aalis/, read into her prompt on the next turn',
+  guardEmpty: '{label} contain an empty entry',
+  guardNoPath: '{label}: ~/ must be followed by a path: {entry}',
+  guardNoRoot: '{label}: no such storage root: {entry}',
+  guardBadPattern: '{label}: not a valid regular expression: {entry}',
+  guardUnknownCategory: '{label}: no such built-in kind: {entry}',
   protectedPaths:
-    "Protected (inside the session's folders too): secrets and credentials (credential folders and files such as ~/.ssh and ~/.aws, environment files starting with .env), browser data and this application's internal data need a request to read or write; places where whatever is saved runs or takes effect automatically (shell and login files, git hooks and config, login items, project configs such as .envrc and .vscode, AALIS.md and AGENTS.md, personas and skills) and this application's code need a request to write. File tools touching these say why in `_approval.reason`; commands reading or writing these list the paths under read and write in `_approval.request`",
+    "Protected (inside the session's folders too): reading or writing needs a request for secrets and credentials (credential folders and files such as ~/.ssh and ~/.aws, environment files starting with .env), browser data, other apps' data and this application's internal data; writing needs a request for places where whatever is saved runs or takes effect automatically (shell and login files, git hooks and config, login items, project configs such as .envrc and .vscode, AALIS.md and AGENTS.md, personas and skills) and this application's config, logs and code; the same goes for whatever the owner adds. File tools touching these say why in `_approval.reason`; commands reading or writing these list the paths under read and write in `_approval.request`",
   dirForm: 'Only absolute paths or paths starting with ~ are accepted: {path}',
   dirMissing: 'Directory does not exist or cannot be read: {path}',
   dirNotDir: 'Not a directory: {path}',
   dirTooBroad: 'Cannot be the user home directory itself or the root directory: {path}',
   dirProtected:
-    '{path} is in a protected area (secrets, credentials, browser data, the data directory and running code of this application)',
+    '{path} is in a protected area (the data directory of this application, or listed in the protected paths)',
   dirHoldsProtected: '{path} contains a protected entry ({inner}); the scope is too broad',
   dirOverlaps: '{path} overlaps the home directory or an extra directory here ({other})',
   dirDescription:

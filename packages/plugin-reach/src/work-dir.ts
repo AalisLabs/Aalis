@@ -16,7 +16,7 @@ interface WorkDirContext {
   readonly userHome: string;
   /** 数据目录与它布局里各目录的真实路径：在其中哪一个里面都算在数据目录里 */
   readonly dataRoots: readonly string[];
-  /** 激活时算好、按真实路径补过根的三张清单 */
+  /** 激活时算好、按真实路径补过根的两张清单 */
   readonly lists: ProtectedLists;
 }
 
@@ -60,13 +60,13 @@ export async function checkWorkDir(given: string, ctx: WorkDirContext): Promise<
   // 太宽：根目录、用户主目录本身
   if (dirname(path) === path || sameDir(path, userHome, platform)) return { refusal: t('dirTooBroad', { path }) };
 
-  // 受保护：数据目录里（不看例外），或落在宿主控制面、拒读清单里
-  const listed = [...lists.control, ...lists.denyRead].some(rule => matchesRule(rule, path, platform));
+  // 受保护：数据目录里（不看例外，也不看配置里勾没勾它那一类），或落在两张清单里
+  const listed = [...lists.guardReadWrite, ...lists.guardWrite].some(rule => matchesRule(rule, path, platform));
   if (dataRoots.some(root => within(root, path, platform)) || listed) return { refusal: t('dirProtected', { path }) };
 
-  // 包住受保护的：拒读清单里以具体路径为根的规则与数据目录各处，根在这个目录里面；按正则写的不算。macOS 上根按数据卷的
-  // 写法再比一次：那个写法里换不成短写法的几层（数据卷本身、它的上级等）装着整个数据卷
-  const inner = [...lists.denyRead.flatMap(rule => ('path' in rule ? [rule.path] : [])), ...dataRoots].find(
+  // 包住受保护的：读写都要批的里以具体路径为根的规则与数据目录各处，根在这个目录里面；按正则写的不算。macOS 上根按数据卷
+  // 的写法再比一次：那个写法里换不成短写法的几层（数据卷本身、它的上级等）装着整个数据卷
+  const inner = [...lists.guardReadWrite.flatMap(rule => ('path' in rule ? [rule.path] : [])), ...dataRoots].find(
     root => within(path, root, platform) || (platform === 'darwin' && within(path, DATA_VOLUME + root, platform)),
   );
   if (inner !== undefined) return { refusal: t('dirHoldsProtected', { path, inner }) };

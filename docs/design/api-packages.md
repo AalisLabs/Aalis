@@ -118,7 +118,7 @@ await entry?.use.chat({ messages });
 | `api-host-shutdown` | — | `host-shutdown` | — | `HostShutdown`：请求宿主走完停机后退出（`shutdown`，已在停机时不另起一次）；由宿主提供，不能由插件关掉的宿主不提供 |
 | `api-host-paths` | — | `host-paths` | — | `HostPaths`：数据目录、安装集与宿主自己用的各处的绝对路径；由宿主提供 |
 | `api-plugin-source` | — | `plugin-source` | — | `PluginSourceService`；导出插件入口判定 `pluginDefinitionOf`；由宿主提供 |
-| `api-reach` | — | `reach` | — | `ReachService`（`forCall` 签发凭据）、`ReachCredential` 与品牌符号、`resolveReach` / `judgeReach`、三张受保护清单 `protectedLists`、`SandboxPolicy` / `sandboxPolicyOf`；默认提供者 plugin-reach |
+| `api-reach` | — | `reach` | — | `ReachService`（`forCall` 签发凭据）、`ReachCredential` 与品牌符号、`resolveReach` / `judgeReach`、两张受保护清单 `ProtectedLists`、`SandboxPolicy` / `sandboxPolicyOf`；默认提供者 plugin-reach |
 | `api-approval` | — | `approvals` | — | `ApprovalService`, `Approval`, `ApprovalRequest`, `ApprovalOutcome`, `ApprovalSettlement`, `ApprovalSurface`；业务层带 `registerSurface`；注入事件 `approval:created` / `approval:settled`；卡片清洗 `sanitizeForCard`；默认提供者 plugin-session-server |
 | `api-asr` | — | `asr` | — | `ASRService`, `TranscribeInput`, `TranscribeResult` |
 | `api-checkpoint` | — | `checkpoint` | — | `CheckpointService`, `CheckpointTurn`, `RollbackScope`, `RollbackResult`；注入事件 `checkpoint:changed`；默认提供者 plugin-checkpoint |

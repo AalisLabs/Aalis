@@ -4,18 +4,21 @@ import {
   matchesRule,
   type PathRule,
   type ProtectedLists,
-  type ProtectedListsInput,
-  protectedLists,
   type Reach,
   type ReachCredential,
   type ReachDecision,
   type ReachInput,
-  type ReachPaths,
   type ReachService,
   resolveReach,
 } from '../../packages/api-reach/src/index.js';
 import { issueCredential } from '../../packages/plugin-reach/src/credential.js';
-import { defaultLanding, landingRules } from '../../packages/plugin-reach/src/landing.js';
+import {
+  type GuardContext,
+  type GuardList,
+  guardField,
+  guardRules,
+  type ReachPaths,
+} from '../../packages/plugin-reach/src/guards.js';
 import { derivePaths } from '../../packages/runtime/src/data-dir.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 
@@ -40,17 +43,26 @@ export const reachPaths = (data: string, app: string): ReachPaths => ({
   ...storageDirsIn(data),
 });
 
-/** 三张清单：宿主控制面与拒读清单按布局生成，落点取触及插件配置的默认条目（只认得默认条目里的存储地址 self:/） */
-export async function listsOf(input: ProtectedListsInput): Promise<ProtectedLists> {
-  const landing = await landingRules(defaultLanding(input.platform), {
-    userHome: input.userHome,
-    data: input.paths.data,
-    rootPath: async root => {
-      if (root !== 'self') throw new Error(`测试件只认得 self 根：${root}`);
-      return input.paths.self;
-    },
-  });
-  return { ...protectedLists(input), landing };
+/** 部署：触及插件激活时按它现算内置类别；存储根在数据目录下同名的目录 */
+export type Deployment = Omit<GuardContext, 'rootPath'>;
+
+/** 部署加上存储根的位置（数据目录下同名的目录），交给 guardRules */
+export const contextOf = (deployment: Deployment): GuardContext => ({
+  ...deployment,
+  rootPath: async root => join(deployment.paths.data, root),
+});
+
+/** 一项配置的默认（这个系统上的内置类别全勾）换成的规则 */
+export const defaultRules = (list: GuardList, deployment: Deployment) =>
+  guardRules(list, guardField(list, deployment.platform).default, contextOf(deployment));
+
+/** 两张清单：触及插件两项配置的默认 */
+export async function listsOf(deployment: Deployment): Promise<ProtectedLists> {
+  return {
+    platform: deployment.platform,
+    guardReadWrite: await defaultRules('guardReadWrite', deployment),
+    guardWrite: await defaultRules('guardWrite', deployment),
+  };
 }
 
 export const PATHS = reachPaths('/u/.aalis', '/opt/aalis');

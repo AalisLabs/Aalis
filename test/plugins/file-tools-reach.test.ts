@@ -264,9 +264,9 @@ describe('一次调用的全部目标一起交判定', () => {
     expect(await call('file_list', {})).not.toHaveProperty('error');
   });
 
-  it('整个换掉装着宿主控制面的目录（删除、移走）要问，它在围栏里也一样', async () => {
+  it('整个换掉装着只有写要批的具体位置的目录（删除、移走）要问，它在围栏里也一样', async () => {
     const { project, sm, session, call } = await start();
-    // 安装集目录本身不在清单里，它下面的 node_modules 是宿主控制面；当附加目录放进围栏
+    // 安装集目录本身不在清单里，它下面的 node_modules 在只有写要批的路径里（Aalis 的程序）；当附加目录放进围栏
     await sm.setExtraRoots(sm.placeOf(session), [dirs.app]);
     expect(await call('file_delete', { path: dirs.app })).toEqual({ error: '没批' });
     // 目标在主目录里，不问
@@ -283,7 +283,7 @@ describe('一次调用的全部目标一起交判定', () => {
   });
 });
 
-describe('拒读清单里的不带出', () => {
+describe('读写都要批的不带出', () => {
   it('列目录、目录树、搜索不带出 .env（显示隐藏文件时一样）；读它要问', async () => {
     const { project, asks, call } = await start();
     writeFileSync(join(project, '.env'), 'TOKEN=zz-secret\n');
@@ -296,7 +296,7 @@ describe('拒读清单里的不带出', () => {
       matchCount: 0,
     });
     expect(await call('file_read', { path: '.env' })).toHaveProperty('error');
-    expect(asks().at(-1)?.[0]).toContain('在拒读清单里');
+    expect(asks().at(-1)?.[0]).toContain('读写都要批的位置');
   });
 });
 
@@ -417,7 +417,7 @@ describe('读环境变量', () => {
     process.env.ZZ_ENV_PROBE = 'probe';
     try {
       expect(await call('env_get', { names: ['ZZ_ENV_PROBE'] })).toEqual({ error: '没批' });
-      expect(asks().at(-1)).toEqual([expect.stringMatching(/^读环境变量：在拒读清单里/)]);
+      expect(asks().at(-1)).toEqual([expect.stringMatching(/^读环境变量：读写都要批的位置/)]);
       grantAll();
       expect(await call('env_get', { names: ['ZZ_ENV_PROBE'] })).toEqual({ variables: { ZZ_ENV_PROBE: 'probe' } });
       await tier('full');
@@ -456,9 +456,10 @@ describe('聊天窗口的文件夹', () => {
 describe('给模型的环境说明', () => {
   /** 命令在沙箱里跑的档位在档位之后写的受保护的几类与碰到时怎么申请 */
   const PROTECTED =
-    '受保护的（在会话的目录里也算）：密钥与凭据（~/.ssh、~/.aws 这类凭据目录与文件，.env 开头的环境文件）、浏览器的资料、' +
-    '本应用的内部数据，读写都要申请；存下就会自动执行或生效的地方（shell 与登录配置、git 的钩子与配置、开机自启、' +
-    '.envrc 与 .vscode 这类项目配置、AALIS.md 与 AGENTS.md、人设与技能）与本应用的代码，写要申请。' +
+    '受保护的（在会话的目录里也算）：读写都要申请的是密钥与凭据（~/.ssh、~/.aws 这类凭据目录与文件，.env 开头的环境文件）、' +
+    '浏览器的资料、别的应用的数据、本应用的内部数据；写要申请的是存下就会自动执行或生效的地方（shell 与登录配置、' +
+    'git 的钩子与配置、开机自启、.envrc 与 .vscode 这类项目配置、AALIS.md 与 AGENTS.md、人设与技能）与本应用的配置、' +
+    '日志和代码；owner 另外列进来的同样。' +
     '文件工具碰到这些要在 `_approval.reason` 写为什么要这样做；命令读写这些要在 `_approval.request` 的 read、write 里写路径';
 
   /** 触及插件交给提示词的那一份，按这个会话建 */

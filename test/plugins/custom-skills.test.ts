@@ -16,7 +16,7 @@ import { removeTemp, skillSource, tempDir, turn, writeSkill } from '../fixtures/
 
 // ════════════════════════════════════════════════════════════
 // 用户技能：全局目录（数据目录的 self/custom-skills）与各项目里的 .aalis/skills 交给技能注册表（让位），写技能的六个工具在
-// 「技能编写」组：会话在项目工作区里时新建落这个项目，别的落全局；写之前按要写的每个文件交判定（都是落点）；新建与提升的撞名
+// 「技能编写」组：会话在项目工作区里时新建落这个项目，别的落全局；写之前按要写的每个文件交判定（都在只有写要批的路径里）；新建与提升的撞名
 // 报错；改、删只认自己目录里的，插件带的只读。起真的触及、本地存储与会话管理；工具表是记下登记的替身，处理函数直接调。监听
 // 一律挂不上，注册表每回合比对目录，写完跑一次回合开始的钩子就读到。
 // ════════════════════════════════════════════════════════════
@@ -133,7 +133,7 @@ async function start(seed: (at: { global: string; p: string; q: string }) => voi
   };
 }
 
-const landing = (path: string) => `写 ${path}：这里会被自动执行或用于持久化`;
+const guarded = (path: string) => `写 ${path}：改要批的位置（会被自动执行或生效的，或你列进来的）`;
 
 describe('写技能的工具', () => {
   it('六个工具在「技能编写」组，声明 scoped、只限 owner、不确认', async () => {
@@ -176,13 +176,13 @@ describe('新建落在哪', () => {
 });
 
 describe('写之前交判定', () => {
-  it('SKILL.md 与每个附属文件各交一项写（落点）：没批不写，批了才写；全权档不问；关闭档拒', async () => {
+  it('SKILL.md 与每个附属文件各交一项写（改要批）：没批不写，批了才写；全权档不问；关闭档拒', async () => {
     const { call, sessions, roots, cards, asksOf, deny, tier } = await start();
     const at = join(realpathSync(roots.p), '.aalis', 'skills', 'zz-new');
     deny();
     const args = { name: 'zz-new', description: '新的', files: [{ relPath: 'scripts/run.sh', content: 'echo hi' }] };
     expect(await call('skill_create', args, sessions.p)).toEqual({ error: '没批' });
-    expect(asksOf(cards.at(-1))).toEqual([landing(join(at, 'SKILL.md')), landing(join(at, 'scripts', 'run.sh'))]);
+    expect(asksOf(cards.at(-1))).toEqual([guarded(join(at, 'SKILL.md')), guarded(join(at, 'scripts', 'run.sh'))]);
     expect(existsSync(at)).toBe(false);
     await tier(sessions.p, 'full');
     expect(await call('skill_create', args, sessions.p)).toMatchObject({ ok: true });
@@ -212,10 +212,10 @@ describe('每次写各交一张卡', () => {
     await call('skill_add_file', { skill: 'zz-demo', relPath: 'scripts/a.sh', content: 'echo a' }, sessions.plain);
     await call('skill_remove_file', { skill: 'zz-demo', relPath: 'scripts/a.sh' }, sessions.plain);
     expect(cards.map(asksOf)).toEqual([
-      [landing(join(at, 'SKILL.md'))],
-      [landing(join(at, 'SKILL.md'))],
-      [landing(join(at, 'scripts', 'a.sh'))],
-      [landing(join(at, 'scripts', 'a.sh'))],
+      [guarded(join(at, 'SKILL.md'))],
+      [guarded(join(at, 'SKILL.md'))],
+      [guarded(join(at, 'scripts', 'a.sh'))],
+      [guarded(join(at, 'scripts', 'a.sh'))],
     ]);
   });
 });
@@ -315,7 +315,7 @@ describe('提升', () => {
     const from = join(realpathSync(roots.p), '.aalis', 'skills', 'zz-up');
     const to = join(realpathSync(roots.global), 'zz-up');
     expect(await call('skill_promote', { name: 'zz-up' }, sessions.p)).toMatchObject({ ok: true });
-    expect(asksOf(cards.at(-1))).toEqual([landing(from), landing(to)]);
+    expect(asksOf(cards.at(-1))).toEqual([guarded(from), guarded(to)]);
     expect(existsSync(join(to, 'SKILL.md'))).toBe(true);
     expect(existsSync(from)).toBe(false);
     expect(skills.find('zz-up', sessions.q)?.place).toBeUndefined();

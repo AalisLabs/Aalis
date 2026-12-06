@@ -103,7 +103,7 @@ export interface LocalStat extends LocalEntry {
  * 写入、移动、删除与新建目录之前交检查点快照（在场时），自动建的上级目录要新建的每一级各交一次
  */
 export interface LocalFiles {
-  /** 列目录：读不得的项（拒读清单里的、经链接指到范围外的）不列；path 是目录的真实路径接上名字；先目录后文件，各按名字排 */
+  /** 列目录：读不得的项（读写都要批的、经链接指到范围外的）不列；path 是目录的真实路径接上名字；先目录后文件，各按名字排 */
   list(path: string): Promise<LocalEntry[]>;
   stat(path: string): Promise<LocalStat>;
   /**

@@ -1,0 +1,372 @@
+// ============================================================
+// 受保护的路径：插件配置 guardReadWrite（读写都要批）与 guardWrite（只有写要批）的条目换成路径规则。每项是一列勾选：
+// - 内置类别：@ 打头的名字，规则按这次的部署现算，配置里只存名字（以后版本往某一类里加路径，所有人自动带上）。某类在这个
+//   系统上没有条目时不列出；
+// - 自己加的，四种写法按先后认：`~/` 开头的是用户主目录下的这一处与它下面的全部；绝对路径是这一处与它下面的全部；存储地址
+//   （如 `self:/`）是存储的这个根下的这一处与它下面的全部；其余是正则，整条接在 `/` 后面对路径匹配（对路径里任一层起的那一截）。
+//   数据目录自己所在的路径不算：数据目录里只看它下面的那一截，实例数据目录自己叫 .aalis 时，它里面的不因此都算。
+// 按名字匹配写的（正则，内置类别里的同样）规则带 byName，其余写成具体位置：上面各级目录整个换掉也要批，由判定按规则的根认
+// （api-reach 的 judgeReach），这里不另补
+// ============================================================
+
+import { join } from 'node:path';
+import { DATA_DIR_NAME, type HostPaths } from '@aalis/api-host-paths';
+import { GIT_DIR_LANDING, type PathRule } from '@aalis/api-reach';
+import { isHostAbsolutePath, isStorageUri, STORAGE_ROOTS, type StorageRoot } from '@aalis/api-storage';
+import type { TextRef } from '@aalis/schema-i18n';
+import { t } from './texts.js';
+
+/** 两项配置的键：读写都要批的、只有写要批的 */
+export type GuardList = 'guardReadWrite' | 'guardWrite';
+
+/** 触及用到的数据目录布局：宿主给的，加上存储定的几处位置 */
+export type ReachPaths = HostPaths & {
+  readonly state: string;
+  readonly cache: string;
+  readonly tmp: string;
+  /** 默认工作区 */
+  readonly workspace: string;
+  /** 聊天窗口的文件夹各在它下面 */
+  readonly places: string;
+  /** 存下来就会自己生效的内容（人设、技能、她写的插件等） */
+  readonly self: string;
+  /** 会话收发与产生的附件 */
+  readonly attachments: string;
+};
+
+/** 这次的部署：内置类别按它现算，自己加的存储地址按 rootPath 取根 */
+export interface GuardContext {
+  readonly paths: ReachPaths;
+  /** 操作系统用户的主目录（真实路径） */
+  readonly userHome: string;
+  readonly platform: NodeJS.Platform;
+  /** 安装集的形态：源码形态下有 packages/；npm 形态是 create-aalis 生成的项目 */
+  readonly form: 'source' | 'npm';
+  /** 安装集以外、守护进程加载了代码或会去找代码的目录，如经链接装进来的插件、按 Node 的规则往上找包的各级 node_modules */
+  readonly codeDirs: readonly string[];
+  /** 守护进程的入口文件（启动脚本的真实路径），取不到时不给；只在 npm 形态下算 */
+  readonly entry?: string;
+  /** 存储根的本机目录 */
+  rootPath(root: StorageRoot): Promise<string>;
+}
+
+interface Category {
+  readonly name: `@${string}`;
+  readonly list: GuardList;
+  readonly label: TextRef;
+  readonly description: TextRef;
+  /** 只在这几个系统上有条目；不写的各系统都有 */
+  readonly platforms?: readonly NodeJS.Platform[];
+  rules(ctx: GuardContext): PathRule[];
+}
+
+/** 用户主目录下的这几处；主目录是根目录（容器里常见）时拼出的是 /.ssh，不是 //.ssh */
+const inHome = (ctx: GuardContext, ...rels: string[]): PathRule[] =>
+  rels.map(rel => ({ path: `${ctx.userHome.replace(/\/+$/, '')}/${rel}` }));
+
+/**
+ * 按名字匹配的正则，整条接在斜杠后面（括起来：最外层有选择时也是整条）；数据目录自己所在的路径不算，数据目录里只看它下面
+ * 的那一截
+ */
+function byName(regex: string, data: string): PathRule[] {
+  const tail = `(${regex})`;
+  return [
+    { pattern: `/${tail}`, except: [{ path: data }], byName: true },
+    { under: data, rest: `^/(.*/)?${tail}`, byName: true },
+  ];
+}
+
+const MAC_BROWSERS = [
+  'Library/Application Support/Google',
+  'Library/Application Support/Chromium',
+  'Library/Application Support/BraveSoftware',
+  'Library/Application Support/Microsoft Edge',
+  'Library/Application Support/Microsoft Edge Beta',
+  'Library/Application Support/Microsoft Edge Dev',
+  'Library/Application Support/Microsoft Edge Canary',
+  'Library/Application Support/Firefox',
+  'Library/Application Support/Vivaldi',
+  'Library/Application Support/Arc',
+  'Library/Application Support/com.operasoftware.Opera',
+  'Library/Application Support/com.operasoftware.OperaGX',
+  'Library/Safari',
+  'Library/Containers/com.apple.Safari',
+  'Library/Cookies',
+];
+
+const LINUX_BROWSERS = [
+  '.config/google-chrome',
+  '.config/google-chrome-beta',
+  '.config/google-chrome-unstable',
+  '.config/chromium',
+  '.config/BraveSoftware',
+  '.config/microsoft-edge',
+  '.config/microsoft-edge-beta',
+  '.config/microsoft-edge-dev',
+  '.config/vivaldi',
+  '.config/opera',
+  '.mozilla',
+  'snap/firefox',
+  'snap/chromium',
+  'snap/brave',
+  // Flatpak 装的浏览器
+  '.var/app/org.mozilla.firefox',
+  '.var/app/com.google.Chrome',
+  '.var/app/org.chromium.Chromium',
+  '.var/app/com.brave.Browser',
+  '.var/app/com.microsoft.Edge',
+];
+
+/** 内置类别，按配置界面列出的先后 */
+const CATEGORIES: readonly Category[] = [
+  {
+    name: '@aalis-data',
+    list: 'guardReadWrite',
+    label: t('guardHostData'),
+    description: t('guardHostDataNote'),
+    // 数据目录下只放行默认工作区、聊天窗口的文件夹、self 三个目录整个、本实例的日志与主配置；本会话临时区由触及按会话放回。
+    // secrets.yaml 与布局里的目录常链接到别处（dotfiles 仓库、别的磁盘），另以它们为根各列一条，才能按真实路径补上
+    rules: ({ paths }) => [
+      {
+        path: paths.data,
+        except: [paths.workspace, paths.places, paths.self, paths.logs, paths.config].map(path => ({ path })),
+      },
+      ...[paths.secrets, paths.state, paths.cache, paths.run, paths.tmp, paths.attachments].map(path => ({ path })),
+      // 同一部署下其他实例的数据目录：部署目录下缺省的 data/ 与别的 profile 的 data-<名>/
+      { under: paths.app, rest: `^/${DATA_DIR_NAME}(-[^/]*)?(/|$)`, except: [{ path: paths.data }] },
+    ],
+  },
+  {
+    name: '@credentials',
+    list: 'guardReadWrite',
+    label: t('guardCredentials'),
+    description: t('guardCredentialsNote'),
+    rules: ctx =>
+      inHome(
+        ctx,
+        '.ssh',
+        '.aws',
+        '.config/gh',
+        '.gnupg',
+        '.npmrc',
+        '.netrc',
+        '.git-credentials',
+        '.docker/config.json',
+        '.kube/config',
+      ),
+  },
+  {
+    name: '@keychain',
+    list: 'guardReadWrite',
+    label: t('guardKeychain'),
+    description: t('guardKeychainNote'),
+    platforms: ['darwin'],
+    rules: ctx => inHome(ctx, 'Library/Keychains'),
+  },
+  {
+    name: '@env',
+    list: 'guardReadWrite',
+    label: t('guardEnv'),
+    description: t('guardEnvNote'),
+    rules: () => [
+      { pattern: '/\\.env[^/]*(/|$)', except: [{ pattern: '/\\.env\\.(example|sample|template)$' }], byName: true },
+    ],
+  },
+  {
+    name: '@browsers',
+    list: 'guardReadWrite',
+    label: t('guardBrowsers'),
+    description: t('guardBrowsersNote'),
+    platforms: ['darwin', 'linux'],
+    rules: ctx => inHome(ctx, ...(ctx.platform === 'darwin' ? MAC_BROWSERS : LINUX_BROWSERS)),
+  },
+  {
+    name: '@other-apps',
+    list: 'guardReadWrite',
+    label: t('guardOtherApps'),
+    description: t('guardOtherAppsNote'),
+    platforms: ['darwin'],
+    rules: ctx => inHome(ctx, 'Library/Containers', 'Library/Group Containers'),
+  },
+  {
+    name: '@aalis-config',
+    list: 'guardWrite',
+    label: t('guardHostConfig'),
+    description: t('guardHostConfigNote'),
+    rules: ({ paths }) => [{ path: paths.config }, { path: paths.logs }],
+  },
+  {
+    name: '@aalis-program',
+    list: 'guardWrite',
+    label: t('guardHostProgram'),
+    description: t('guardHostProgramNote'),
+    // 守护进程加载的代码：安装集的依赖与构建产物（源码形态下另有各包的），以及安装集以外加载的；npm 形态下另有每次启动在宿主上
+    // 执行的入口与插件发现读依赖的 package.json（源码形态下它们是在改的源码）
+    rules: ({ paths, codeDirs, form, entry }) => [
+      { path: `${paths.app}/node_modules` },
+      { path: `${paths.app}/dist` },
+      { under: paths.app, rest: '^/packages/[^/]+/(dist|node_modules)(/|$)' },
+      ...codeDirs.map(path => ({ path })),
+      ...(form === 'npm' ? [{ path: `${paths.app}/package.json` }, ...(entry ? [{ path: entry }] : [])] : []),
+    ],
+  },
+  {
+    name: '@self',
+    list: 'guardWrite',
+    label: t('guardSelf'),
+    description: t('guardSelfNote'),
+    rules: ({ paths }) => [{ path: paths.self }],
+  },
+  {
+    name: '@git',
+    list: 'guardWrite',
+    label: t('guardGit'),
+    description: t('guardGitNote'),
+    // .git 本身（子模块工作树里文件形式的也是）与它里面的钩子、配置
+    rules: ({ paths }) => byName(`\\.git($|/${GIT_DIR_LANDING})`, paths.data),
+  },
+  {
+    name: '@shell',
+    list: 'guardWrite',
+    label: t('guardShell'),
+    description: t('guardShellNote'),
+    rules: ctx =>
+      inHome(
+        ctx,
+        '.profile',
+        '.bashrc',
+        '.bash_profile',
+        '.bash_login',
+        '.bash_logout',
+        '.zshenv',
+        '.zprofile',
+        '.zshrc',
+        '.zlogin',
+        '.zlogout',
+        '.kshrc',
+        '.cshrc',
+        '.tcshrc',
+        '.login',
+        '.logout',
+        '.config/fish',
+        '.ssh',
+        '.gitconfig',
+        '.config/git',
+      ),
+  },
+  {
+    name: '@autostart',
+    list: 'guardWrite',
+    label: t('guardAutostart'),
+    description: t('guardAutostartNote'),
+    platforms: ['darwin', 'linux'],
+    rules: ctx =>
+      ctx.platform === 'darwin'
+        ? inHome(ctx, 'Library/LaunchAgents')
+        : inHome(ctx, '.config/systemd/user', '.config/autostart'),
+  },
+  {
+    name: '@project-config',
+    list: 'guardWrite',
+    label: t('guardProjectConfig'),
+    description: t('guardProjectConfigNote'),
+    // 项目里会被工具自动执行的配置，其他代理与编辑器的可执行配置；装着它们的 .vscode 这几个目录本身也算
+    rules: ({ paths }) =>
+      [
+        '\\.envrc$',
+        '\\.(vscode|claude|cursor|codex)$',
+        '\\.vscode/(tasks|settings)\\.json$',
+        '[^/]*\\.code-workspace$',
+        '\\.husky(/|$)',
+        '\\.pre-commit-config\\.yaml$',
+        '\\.claude/settings(\\.local)?\\.json$',
+        '\\.mcp\\.json$',
+        '\\.cursor/(hooks|mcp|permissions|sandbox|cli)\\.json$',
+        '\\.codex/(config\\.toml|hooks\\.json)$',
+        '\\.codex/(rules|hooks)(/|$)',
+      ].flatMap(regex => byName(regex, paths.data)),
+  },
+  {
+    name: '@instructions',
+    list: 'guardWrite',
+    label: t('guardInstructions'),
+    description: t('guardInstructionsNote'),
+    // 项目指令与项目级设置
+    rules: ({ paths }) => [...byName('(AALIS|AGENTS)\\.md$', paths.data), ...byName('\\.aalis(/|$)', paths.data)],
+  },
+];
+
+/** 这一项在这个系统上的内置类别 */
+const categoriesOf = (list: GuardList, platform: NodeJS.Platform) =>
+  CATEGORIES.filter(category => category.list === list && (category.platforms?.includes(platform) ?? true));
+
+const LABELS: Record<GuardList, TextRef> = {
+  guardReadWrite: t('guardReadWriteLabel'),
+  guardWrite: t('guardWriteLabel'),
+};
+
+const isHomeEntry = (entry: string) => entry.startsWith('~/');
+/** ~/ 后面的那一截，去掉末尾的斜杠 */
+const homeRel = (entry: string) => entry.slice(2).replace(/\/+$/, '');
+
+/** 存储地址里的根名；不是存储地址或根名不认得时为 undefined */
+function storageRootOf(entry: string): StorageRoot | undefined {
+  if (!isStorageUri(entry)) return undefined;
+  const root = entry.slice(0, entry.indexOf(':'));
+  return (STORAGE_ROOTS as readonly string[]).includes(root) ? (root as StorageRoot) : undefined;
+}
+
+/** 一条写得对不对：对的为 undefined，不对的给原因。按 guardRules 认的先后判 */
+function entryProblem(list: GuardList, entry: string, platform: NodeJS.Platform): TextRef | undefined {
+  const label = LABELS[list];
+  if (entry.trim() === '') return t('guardEmpty', { label });
+  if (entry.startsWith('@'))
+    return categoriesOf(list, platform).some(category => category.name === entry)
+      ? undefined
+      : t('guardUnknownCategory', { label, entry });
+  if (isHomeEntry(entry)) return homeRel(entry) ? undefined : t('guardNoPath', { label, entry });
+  if (isHostAbsolutePath(entry)) return undefined;
+  if (isStorageUri(entry)) return storageRootOf(entry) ? undefined : t('guardNoRoot', { label, entry });
+  try {
+    new RegExp(`/(${entry})`);
+    return undefined;
+  } catch {
+    return t('guardBadPattern', { label, entry });
+  }
+}
+
+/**
+ * 一项配置的字段：勾选列表，选项是这个系统上的内置类别（各带一行说明），默认全勾；自己加的接在末尾。写错的整份不用：拒绝
+ * 激活，不悄悄回落到默认
+ */
+export function guardField(list: GuardList, platform: NodeJS.Platform) {
+  const categories = categoriesOf(list, platform);
+  return {
+    type: 'multiselect' as const,
+    label: LABELS[list],
+    description: list === 'guardReadWrite' ? t('guardReadWriteDescription') : t('guardWriteDescription'),
+    options: categories.map(({ name, label, description }) => ({ label, value: name, description })),
+    default: categories.map(category => category.name as string),
+    allowCustom: true as const,
+    onInvalid: 'error' as const,
+    validate: (value: unknown) =>
+      (value as string[]).map(entry => entryProblem(list, entry, platform)).find(problem => problem !== undefined),
+  };
+}
+
+/** 一项配置的条目换成路径规则（条目先经 guardField 的 validate 判过） */
+export async function guardRules(list: GuardList, entries: readonly string[], ctx: GuardContext): Promise<PathRule[]> {
+  const rules: PathRule[] = [];
+  for (const entry of entries) {
+    const category = categoriesOf(list, ctx.platform).find(each => each.name === entry);
+    if (category) rules.push(...category.rules(ctx));
+    else if (isHomeEntry(entry)) rules.push(...inHome(ctx, homeRel(entry)));
+    else if (isHostAbsolutePath(entry)) rules.push({ path: entry });
+    else {
+      const root = storageRootOf(entry);
+      if (root) rules.push({ path: join(await ctx.rootPath(root), entry.slice(entry.indexOf(':/') + 2)) });
+      else rules.push(...byName(entry, ctx.paths.data));
+    }
+  }
+  return rules;
+}

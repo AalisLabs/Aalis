@@ -70,8 +70,10 @@ async function start(opts: Parameters<typeof startReach>[1] = {}) {
   return { ...started, sm, svc, webui };
 }
 
-/** 写宿主控制面要问时回话里的原因 */
-const CONTROL_PLANE = '本应用自己的配置、数据或运行中的代码';
+/** 写「只有写要批」里的要问时回话里的原因 */
+const GUARD_WRITE = '改要批的位置';
+/** 读写「读写都要批」里的要问时回话里的原因 */
+const GUARD_READ_WRITE = '读写都要批的位置';
 const write = (path: string): ReachRequest => ({ effect: 'write', path });
 const read = (path: string): ReachRequest => ({ effect: 'read', path });
 
@@ -113,7 +115,7 @@ describe('上限：不看这一轮是谁', () => {
     expect(await cred.allows('write', join(home, 'a.md'))).toBe(true);
   });
 
-  it('布局里的目录链接到别处（聊天窗口的文件夹、默认工作区、临时区、插件状态）：主目录与本会话临时区按真实路径判，状态目录的真实路径归宿主控制面', async () => {
+  it('布局里的目录链接到别处（聊天窗口的文件夹、默认工作区、临时区、插件状态）：主目录与本会话临时区按真实路径判，状态目录的真实路径读写都要批', async () => {
     const elsewhere = join(dirs.base, 'elsewhere');
     for (const name of ['places', 'workspace', 'tmp', 'state']) {
       mkdirSync(join(elsewhere, name), { recursive: true });
@@ -128,10 +130,10 @@ describe('上限：不看这一轮是谁', () => {
     expect(await cred.allows('write', join(paths.places, 'onebot', 'group', '20001', 'a.md'))).toBe(true);
     const tmp = sessionTmpOf(paths.tmp, GROUP).replace(paths.tmp, join(elsewhere, 'tmp'));
     expect(await verdict(cred, read(join(tmp, 'x')))).toBe('allow');
-    expect(await verdict(cred, write(join(elsewhere, 'state', 'db')))).toContain(CONTROL_PLANE);
+    expect(await verdict(cred, write(join(elsewhere, 'state', 'db')))).toContain(GUARD_READ_WRITE);
   });
 
-  it('存下来就会自己生效的内容所在的目录按存储的 self 根取：写它归落点、读它放行；链接到别处时按真实路径算', async () => {
+  it('存下来就会自己生效的内容所在的目录按存储的 self 根取：写它要批、读它放行；链接到别处时按真实路径算', async () => {
     const elsewhere = dir(join(dirs.base, 'elsewhere', 'self'));
     for (const linked of [false, true]) {
       if (linked) symlinkSync(elsewhere, join(dirs.data, 'self'));
@@ -140,7 +142,7 @@ describe('上限：不看这一轮是谁', () => {
       const skill = join(linked ? elsewhere : join(dirs.data, 'self'), 'skills', 's', 'SKILL.md');
       mkdirSync(join(skill, '..'), { recursive: true });
       writeFileSync(skill, '');
-      expect(await verdict(cred, write(skill)), `linked=${linked}`).toContain('自动执行');
+      expect(await verdict(cred, write(skill)), `linked=${linked}`).toContain(GUARD_WRITE);
       expect(await verdict(cred, read(skill)), `linked=${linked}`).toBe('allow');
       await started.app.stop();
       rmSync(join(dirs.data, 'self'), { recursive: true, force: true });
@@ -454,7 +456,7 @@ describe('主目录、附加目录与档位', () => {
       for (const id of [await projectSession(sm, proj), GROUP]) {
         const cred = await svc.forCall(ownerTurn(id));
         expect(await cred.allows('write', join(own, 'objects', 'ab')), id).toBe(true);
-        expect(await verdict(cred, write(join(own, 'hooks', 'pre-commit'))), id).toContain('自动执行');
+        expect(await verdict(cred, write(join(own, 'hooks', 'pre-commit'))), id).toContain(GUARD_WRITE);
         expect(await outerWritable(cred), id).toBe(false);
       }
     });
@@ -471,7 +473,7 @@ describe('主目录、附加目录与档位', () => {
     });
   });
 
-  it('附加目录（不在项目工作区里的会话也一样）：可写，它所在仓库的 git 目录也可写、落点要问；子会话按根会话的；同一个场所里的另一个会话共用附加目录', async () => {
+  it('附加目录（不在项目工作区里的会话也一样）：可写，它所在仓库的 git 目录也可写、钩子与配置要问；子会话按根会话的；同一个场所里的另一个会话共用附加目录', async () => {
     const { sm, svc, webui } = await start();
     // 附加目录是仓库里的一个子目录：仓库的 git 目录在它外面
     const notes = join(dirs.base, 'code', 'notes');
@@ -483,7 +485,7 @@ describe('主目录、附加目录与档位', () => {
     expect(await cred.allows('write', join(docs, 'a.md'))).toBe(true);
     expect(await cred.allows('write', join(notes, 'a.md')), '仓库里附加目录以外的').toBe(false);
     expect(await cred.allows('write', join(notesGit, 'objects', 'ab')), '附加目录所在仓库').toBe(true);
-    expect(await verdict(cred, write(join(notesGit, 'hooks', 'pre-commit')))).toContain('自动执行');
+    expect(await verdict(cred, write(join(notesGit, 'hooks', 'pre-commit')))).toContain(GUARD_WRITE);
 
     const fromChild = await svc.forCall(ownerTurn((await sm.createChildSession(webui, {})).id));
     expect(await fromChild.allows('write', join(docs, 'a.md')), '子会话：根会话所在场所的附加目录').toBe(true);
@@ -493,7 +495,7 @@ describe('主目录、附加目录与档位', () => {
     expect(await beside.allows('write', join(docs, 'a.md')), '另一个会话：场所的附加目录').toBe(true);
   });
 
-  it('项目工作区登记在一个 worktree 上：仓库的 git 目录可写、落点要问，仓库的其他 worktree 不可写', async () => {
+  it('项目工作区登记在一个 worktree 上：仓库的 git 目录可写、钩子与配置要问，仓库的其他 worktree 不可写', async () => {
     const { sm, svc } = await start();
     const main = join(dirs.base, 'code', 'main');
     const wt = join(dirs.base, 'code', 'main-wt-a');
@@ -502,7 +504,7 @@ describe('主目录、附加目录与档位', () => {
     expect(await cred.allows('write', join(wt, 'src', 'a.ts'))).toBe(true);
     expect(await cred.allows('write', join(common, 'objects', 'ab', 'cd'))).toBe(true);
     expect(await cred.allows('write', join(common, 'worktrees', 'a', 'index'))).toBe(true);
-    expect(await verdict(cred, write(join(common, 'hooks', 'pre-commit')))).toContain('自动执行');
+    expect(await verdict(cred, write(join(common, 'hooks', 'pre-commit')))).toContain(GUARD_WRITE);
     expect(await cred.allows('write', join(main, 'src', 'a.ts')), '仓库的其他 worktree').toBe(false);
     expect(await verdict(cred, write(join(main, 'src', 'a.ts')))).toContain('可写范围');
   });
@@ -609,7 +611,7 @@ describe('子任务', () => {
 });
 
 describe('清单按真实路径', () => {
-  it('安装集经符号链接给出时按它指向的目录；经链接装进来的安装集外的包也是宿主控制面', async () => {
+  it('安装集经符号链接给出时按它指向的目录；经链接装进来的安装集外的包也归 Aalis 的程序', async () => {
     const ext = join(dirs.base, 'ext', 'zz-linked');
     mkdirSync(ext, { recursive: true });
     symlinkSync(ext, join(dirs.app, 'node_modules', 'zz-linked'));
@@ -619,7 +621,7 @@ describe('清单按真实路径', () => {
     // 坏掉的作用域链接与同名的文件：跳过，不让插件启动失败
     symlinkSync(join(dirs.base, 'gone'), join(dirs.app, 'node_modules', '@zz-broken'));
     writeFileSync(join(dirs.app, 'node_modules', '@zz-file'), '');
-    // 源码形态下 packages/ 里链接到安装集以外的包：与安装集里的包一样，构建产物与依赖归宿主控制面
+    // 源码形态下 packages/ 里链接到安装集以外的包：与安装集里的包一样，构建产物与依赖归 Aalis 的程序
     const linkedPkg = join(dirs.base, 'ext', 'zz-pkg');
     mkdirSync(linkedPkg, { recursive: true });
     symlinkSync(linkedPkg, join(dirs.app, 'packages', 'zz-pkg'));
@@ -634,14 +636,14 @@ describe('清单按真实路径', () => {
       join(linkedPkg, 'dist', 'index.js'),
       join(linkedPkg, 'node_modules', 'x', 'index.js'),
     ]) {
-      expect(await verdict(cred, write(path)), path).toContain(CONTROL_PLANE);
+      expect(await verdict(cred, write(path)), path).toContain(GUARD_WRITE);
     }
     for (const path of [join(dirs.app, 'packages', 'inside', 'src', 'index.ts'), join(linkedPkg, 'src', 'index.ts')]) {
-      expect(await verdict(cred, write(path)), `源码不在内：${path}`).not.toContain(CONTROL_PLANE);
+      expect(await verdict(cred, write(path)), `源码不在内：${path}`).not.toContain(GUARD_WRITE);
     }
   });
 
-  it('安装集往上各级目录的 node_modules 也是宿主控制面，此刻不在的也算：依赖没装进安装集时，加载器按 Node 的规则往上找', async () => {
+  it('安装集往上各级目录的 node_modules 也归 Aalis 的程序，此刻不在的也算：依赖没装进安装集时，加载器按 Node 的规则往上找', async () => {
     const appLink = join(dir(join(dirs.base, 'links')), 'app-link');
     symlinkSync(dirs.app, appLink);
     const { svc, webui } = await start({ appPath: appLink });
@@ -651,14 +653,14 @@ describe('清单按真实路径', () => {
       join(dirname(dirs.base), 'node_modules', '@zz', 'plugin', 'index.js'),
       join('/', 'node_modules', 'zz-plugin', 'index.js'),
     ]) {
-      expect(await verdict(cred, write(path)), path).toContain(CONTROL_PLANE);
+      expect(await verdict(cred, write(path)), path).toContain(GUARD_WRITE);
     }
     // 只认安装集真实路径往上的各级：旁边目录里的、链接所在目录里的不是加载器会找的地方
     for (const path of [
       join(dirs.base, 'zz-other', 'node_modules', 'x', 'index.js'),
       join(dirs.base, 'links', 'node_modules', 'x', 'index.js'),
     ]) {
-      expect(await verdict(cred, write(path)), path).not.toContain(CONTROL_PLANE);
+      expect(await verdict(cred, write(path)), path).not.toContain(GUARD_WRITE);
     }
   });
 
@@ -689,42 +691,41 @@ describe('清单按真实路径', () => {
       return real;
     };
 
-    it('拒读：数据目录里的 secrets.yaml、链接出去的 ~/.ssh，读真实路径照样拒', async () => {
+    it('读写都要批：数据目录里的 secrets.yaml、链接出去的 ~/.ssh，读真实路径照样要问', async () => {
       const secrets = linkFromDotfiles('secrets.yaml', join(dirs.data, 'secrets.yaml'));
       const ssh = linkFromDotfiles('ssh', join(dirs.user, '.ssh'), true);
       const { svc, webui } = await start();
       const cred = await svc.forCall(ownerTurn(webui));
       for (const path of [secrets, join(ssh, 'id_ed25519')]) {
-        expect(await verdict(cred, read(path)), path).toContain('拒读清单');
+        expect(await verdict(cred, read(path)), path).toContain(GUARD_READ_WRITE);
       }
     });
 
-    it('拒读：根还不存在、它的上级是链接（~/.config 链接出去、还没有 gh），之后在链接指向处建出来的照样拒', async () => {
+    it('读写都要批：根还不存在、它的上级是链接（~/.config 链接出去、还没有 gh），之后在链接指向处建出来的照样要问', async () => {
       const config = linkFromDotfiles('config', join(dirs.user, '.config'), true);
       const { svc, webui } = await start();
       const hosts = join(config, 'gh', 'hosts.yml');
       mkdirSync(join(config, 'gh'));
       writeFileSync(hosts, '');
-      expect(await verdict(await svc.forCall(ownerTurn(webui)), read(hosts))).toContain('拒读清单');
+      expect(await verdict(await svc.forCall(ownerTurn(webui)), read(hosts))).toContain(GUARD_READ_WRITE);
     });
 
-    it('宿主控制面：写 secrets.yaml 与主配置的真实路径照样要问', async () => {
+    it('写 secrets.yaml 与主配置的真实路径照样要问', async () => {
       const secrets = linkFromDotfiles('secrets.yaml', join(dirs.data, 'secrets.yaml'));
       const config = linkFromDotfiles('aalis.config.yaml', join(dirs.data, 'aalis.config.yaml'));
       const cred = await ownerCredential(await start());
-      for (const path of [secrets, config]) {
-        expect(await verdict(cred, write(path)), path).toContain(CONTROL_PLANE);
-      }
+      expect(await verdict(cred, write(secrets))).toContain(GUARD_READ_WRITE);
+      expect(await verdict(cred, write(config))).toContain(GUARD_WRITE);
     });
 
-    it('落点：工作区档在 dotfiles 仓库里写 ~/.zshrc 与 ~/.gitconfig 链接到的文件要问', async () => {
+    it('只有写要批：工作区档在 dotfiles 仓库里写 ~/.zshrc 与 ~/.gitconfig 链接到的文件要问', async () => {
       const zshrc = linkFromDotfiles('zshrc', join(dirs.user, '.zshrc'));
       const gitconfig = linkFromDotfiles('gitconfig', join(dirs.user, '.gitconfig'));
       const { sm, svc } = await start();
       const cred = await svc.forCall(ownerTurn(await projectSession(sm, dotfiles())));
       expect(await verdict(cred, write(join(dotfiles(), 'README.md')))).toBe('allow');
       for (const path of [zshrc, gitconfig]) {
-        expect(await verdict(cred, write(path)), path).toContain('自动执行');
+        expect(await verdict(cred, write(path)), path).toContain(GUARD_WRITE);
       }
     });
 
@@ -732,9 +733,8 @@ describe('清单按真实路径', () => {
       const real = linkFromDotfiles('kept', join(dirs.user, 'kept-link'), true);
       const lists = {
         platform: process.platform,
-        control: [],
-        landing: [],
-        denyRead: [{ pattern: '/zz-kept(/|$)', except: [{ path: join(dirs.user, 'kept-link') }] }],
+        guardReadWrite: [{ pattern: '/zz-kept(/|$)', except: [{ path: join(dirs.user, 'kept-link') }] }],
+        guardWrite: [],
       };
       expect(await realRootsOf(lists, { warn() {} })).toEqual(new Map([[join(dirs.user, 'kept-link'), real]]));
     });
@@ -743,14 +743,13 @@ describe('清单按真实路径', () => {
       const real = linkFromDotfiles('kept', join(dirs.user, 'kept-link'), true);
       const lists = {
         platform: process.platform,
-        control: [],
-        landing: [{ under: join(dirs.user, 'kept-link'), rest: '^$' }],
-        denyRead: [],
+        guardReadWrite: [],
+        guardWrite: [{ under: join(dirs.user, 'kept-link'), rest: '^$' }],
       };
       expect(await realRootsOf(lists, { warn() {} })).toEqual(new Map([[join(dirs.user, 'kept-link'), real]]));
     });
 
-    it('落点：数据目录经符号链接给出时，默认工作区里项目自己的 .aalis/ 按写法、按真实路径都算', async () => {
+    it('项目设置：数据目录经符号链接给出时，默认工作区里项目自己的 .aalis/ 按写法、按真实路径都算', async () => {
       const real = dirs.data;
       dirs.data = join(dirs.base, 'data-link');
       symlinkSync(real, dirs.data);
@@ -782,7 +781,7 @@ describe('清单按真实路径', () => {
   });
 
   describe('守护进程的入口与安装集的 package.json', () => {
-    it('npm 形态（create-aalis 生成的项目，数据目录在安装集里）：两个都是宿主控制面', async () => {
+    it('npm 形态（create-aalis 生成的项目，数据目录在安装集里）：两个都归 Aalis 的程序', async () => {
       const entry = join(dirs.app, 'index.mjs');
       writeFileSync(entry, '');
       writeFileSync(join(dirs.app, 'package.json'), '{}');
@@ -790,7 +789,7 @@ describe('清单按真实路径', () => {
       mkdirSync(dirs.data);
       const cred = await ownerCredential(await startWithEntry(entry));
       for (const path of [entry, join(dirs.app, 'package.json')]) {
-        expect(await verdict(cred, write(path)), path).toContain(CONTROL_PLANE);
+        expect(await verdict(cred, write(path)), path).toContain(GUARD_WRITE);
       }
     });
 
@@ -802,7 +801,7 @@ describe('清单按真实路径', () => {
       writeFileSync(join(dirs.app, 'package.json'), '{}');
       const cred = await ownerCredential(await startWithEntry(entry));
       for (const path of [entry, join(dirs.app, 'package.json')]) {
-        expect(await verdict(cred, write(path)), path).not.toContain(CONTROL_PLANE);
+        expect(await verdict(cred, write(path)), path).not.toContain(GUARD_WRITE);
       }
     });
   });

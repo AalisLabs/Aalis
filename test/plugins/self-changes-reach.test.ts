@@ -23,8 +23,8 @@ import {
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 改本应用自己的几样经判定：编排定义的写与删按写定义文件的真实路径判（在内容目录里，整个内容目录是落点），开关 MCP 服务器按写
-// 主配置文件判（宿主控制面）。写技能的判定见 custom-skills 的用例。起真的触及、本地存储、会话管理与权限，数据目录、安装集与
+// 改本应用自己的几样经判定：编排定义的写与删按写定义文件的真实路径判（在内容目录里，整个内容目录在只有写要批的路径里），开关 MCP 服务器按写
+// 主配置文件判（也在只有写要批的路径里）。写技能的判定见 custom-skills 的用例。起真的触及、本地存储、会话管理与权限，数据目录、安装集与
 // 操作系统用户的主目录都在一个临时目录里；工具表是记下登记的替身，处理函数直接调，取用判定由用例给（记下每次交来的判定）。
 // ════════════════════════════════════════════════════════════
 
@@ -123,17 +123,17 @@ async function start() {
 }
 
 describe('编排定义的写与删', () => {
-  it('声明 scoped，照旧只限 owner、要确认；按写定义文件的真实路径交判定：工作区档是落点、要问，没批不定义、不删，批了照做；全权档不问；关闭档拒', async () => {
+  it('声明 scoped，照旧只限 owner、要确认；按写定义文件的真实路径交判定：工作区档改要批、要问，没批不定义、不删，批了照做；全权档不问；关闭档拒', async () => {
     const { paths, registered, call, cards, lastAsks, tier, grantAll } = await start();
     for (const name of ['workflow_define', 'workflow_remove']) {
       expect(registered.get(name)?.scoped, name).toBe(true);
       expect(registered.get(name)?.policy, name).toEqual({ level: 'owner', confirm: true });
     }
     const file = join(realpathSync(paths.self), 'subagent', 'workflows', 'zz-wf.yaml');
-    const landing = `写 ${file}：这里会被自动执行或用于持久化`;
+    const guarded = `写 ${file}：改要批的位置（会被自动执行或生效的，或你列进来的）`;
     const ids = async () => (await call('workflow_list', {})).workflows.map((w: { id: string }) => w.id);
     expect(await call('workflow_define', { yaml: WORKFLOW })).toEqual({ error: '没批' });
-    expect(lastAsks()).toEqual([landing]);
+    expect(lastAsks()).toEqual([guarded]);
     expect(existsSync(file)).toBe(false);
     expect(await ids()).toEqual([]);
     await tier('full');
@@ -143,7 +143,7 @@ describe('编排定义的写与删', () => {
     expect(existsSync(file)).toBe(true);
     await tier('workspace');
     expect(await call('workflow_remove', { id: 'zz-wf' })).toEqual({ error: '没批' });
-    expect(lastAsks()).toEqual([landing]);
+    expect(lastAsks()).toEqual([guarded]);
     expect(await ids()).toEqual(['zz-wf']);
     await tier('off');
     expect((await call('workflow_remove', { id: 'zz-wf' })).error).toMatch(/没有本地效果/);
@@ -170,7 +170,7 @@ describe('开关 MCP 服务器', () => {
     expect(tool?.policy).toEqual({ level: 'owner', confirm: false });
     const enabled = () => (store.getPluginConfig(MCP) as { servers: Array<{ enabled: boolean }> }).servers[0].enabled;
     expect(await call('mcp_set_server_enabled', { id: 'zz', enabled: true })).toBe('失败：没批');
-    expect(lastAsks()).toEqual([`写 ${paths.config}：这是本应用自己的配置、数据或运行中的代码`]);
+    expect(lastAsks()).toEqual([`写 ${paths.config}：改要批的位置（会被自动执行或生效的，或你列进来的）`]);
     expect(enabled()).toBe(false);
     await tier('off');
     expect(await call('mcp_set_server_enabled', { id: 'zz', enabled: true })).toMatch(/^失败：.*没有本地效果/);

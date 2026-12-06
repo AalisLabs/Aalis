@@ -622,7 +622,7 @@ function registerTools(caps: Caps, workflows: Workflows): void {
     description: '定义、运行、查询自主工作流（DAG）',
   });
 
-  /** 写或删编排定义之前按定义文件的真实路径交判定（定义在内容目录里，它整个是落点）：不许时交回回给模型的话 */
+  /** 写或删编排定义之前按定义文件的真实路径交判定（定义在内容目录里，它整个在只有写要批的路径里）：不许时交回回给模型的话 */
   async function refusedDefinitionWrite(callCtx: ToolCallContext, id: string): Promise<string | undefined> {
     const path = await workflows.localPath(id);
     const credential = await caps.reach.use.forCall(callCtx);

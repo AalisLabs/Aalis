@@ -23,12 +23,12 @@ import {
   type ProtectedLists,
   type ReachCredential,
   type ReachInput,
-  type ReachPaths,
   resolveReach,
 } from '../../packages/api-reach/src/index.js';
 import { type StorageService, storage as storageService } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import { issueCredential } from '../../packages/plugin-reach/src/credential.js';
+import type { ReachPaths } from '../../packages/plugin-reach/src/guards.js';
 import { realOf } from '../../packages/plugin-reach/src/host-dirs.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
@@ -51,7 +51,7 @@ let outside: string;
 let plugins: string;
 let app: App;
 let paths: ReachPaths;
-/** 安装集外加载的插件目录 plugins/zz-ext 归宿主控制面 */
+/** 安装集外加载的插件目录 plugins/zz-ext 在只有写要批的路径里（Aalis 的程序） */
 let lists: ProtectedLists;
 let storage: StorageService;
 /** 检查点替身收到的改动：路径、操作、移动的目标 */
@@ -200,7 +200,7 @@ describe('本机文件视图', () => {
     expect(readFileSync(join(outside, 'secret.txt'), 'utf8')).toBe('S');
   });
 
-  it('列目录不带出读不得的（拒读清单里的、经链接指到范围外的），各项是真实路径', async () => {
+  it('列目录不带出读不得的（读写都要批的、经链接指到范围外的），各项是真实路径', async () => {
     writeFileSync(join(project, 'a.md'), 'a');
     writeFileSync(join(project, '.env'), 'TOKEN=1');
     mkdirSync(join(project, 'sub'));
@@ -213,7 +213,7 @@ describe('本机文件视图', () => {
     ]);
   });
 
-  it('移动两端与删除按整个换掉判：装着宿主控制面某条规则的根的目录删不得、移不得，里面别的照常', async () => {
+  it('移动两端与删除按整个换掉判：装着受保护路径里某个具体位置的目录删不得、移不得，里面别的照常', async () => {
     mkdirSync(join(plugins, 'other'));
     writeFileSync(join(plugins, 'other', 'a.txt'), 'a');
     const files = storage.local!(credentialOf('workspace', { extraRoots: [plugins] }));

@@ -4,7 +4,7 @@
 // 规则默认拒，后写的压过先写的；各段照 SandboxPolicy 写明的先后翻：
 //   读：默认可读（有 readWithin 时默认拒，只放它列的根、系统目录与工具链目录，根目录下的链接只放查属性）→ readDeny 拒
 //   → readAllow 放回；
-//   写：只放 write → writeDeny 拒 → writeExceptions 放回 → controlDeny 拒 → writeAllow 放回；
+//   写：只放 write → writeDeny 拒 → writeExceptions 放回 → locatedDeny 拒 → writeAllow 放回；
 //   联网：unix socket 只放给的目录里的，开关都一样；关时 IP 一律不通；开时出网只放本机公网代理的那个端口，命令起的服务照样
 //   能监听、应答。
 // 正则照原样交给 Seatbelt：不区分大小写的卷上它按不分大小写比（与触及在 macOS 上的判法一致）。
@@ -145,8 +145,8 @@ function writeClauses(policy: SandboxPolicy): string[] {
     ]),
     ...clause('allow', 'file-write*', policy.writeExceptions.map(ruleFilter)),
     ...clause('deny', 'file-write*', [
-      ...policy.controlDeny.map(ruleFilter),
-      ...literals(pinned(policy.controlDeny, policy.write)),
+      ...policy.locatedDeny.map(ruleFilter),
+      ...literals(pinned(policy.locatedDeny, policy.write)),
     ]),
     ...clause('allow', 'file-write*', policy.writeAllow.map(ruleFilter)),
   ];

@@ -424,7 +424,7 @@ class ScopedStorageService implements StorageService {
     if (access !== 'read') this.requireWritable();
     const abs = access === 'write' ? await this.resolveForWrite(relPath) : await this.resolveExisting(relPath);
     // 以写、删的方式交出目录时连子树一起查。以读的方式交出目录（命令的工作目录等）不查子树：拿到目录的工具
-    // 本来就能按绝对路径读任何文件，挡它们靠沙箱的拒读清单，在这里拒只会让数据目录的上级目录用不了
+    // 本来就能按绝对路径读任何文件，挡它们靠沙箱对读写都要批的路径的拒读，在这里拒只会让数据目录的上级目录用不了
     await this.guard.check(abs, access === 'read' ? 'read' : 'write', access !== 'read');
     this.logger.debug(`storage.resolveLocalPath ${toUri(this.root.name, relPath)} access=${access}`);
     return abs;
@@ -663,7 +663,7 @@ class LocalView implements LocalFiles {
     const entries: LocalEntry[] = [];
     for (const name of await readdir(dir)) {
       const child = join(dir, name);
-      // 断掉的链接、读不了的跳过；跟随链接后读不得的（拒读清单里的、指到范围外的）不列
+      // 断掉的链接、读不了的跳过；跟随链接后读不得的（读写都要批的、指到范围外的）不列
       const real = await realpath(child).catch(() => undefined);
       if (real === undefined || !(await this.credential.allows('read', real))) continue;
       const s = await stat(real).catch(() => undefined);

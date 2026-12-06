@@ -658,9 +658,6 @@ importers:
       '@aalis/api-authority':
         specifier: workspace:>=0.12.0 <1.0.0
         version: link:../api-authority
-      '@aalis/api-host-paths':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-host-paths
       '@aalis/schema-i18n':
         specifier: workspace:>=0.1.2 <1.0.0
         version: link:../schema-i18n

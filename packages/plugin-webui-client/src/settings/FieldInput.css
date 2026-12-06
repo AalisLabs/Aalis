@@ -18,10 +18,23 @@
   line-height: var(--leading-sm);
 }
 
-/* 带说明的一项：名字下面一行写说明 */
+/* 字多折行时复选框不被挤小 */
+.field-check > input {
+  flex-shrink: 0;
+}
+
+/* 带说明的一项：名字下面一行写说明；复选框对齐名字那一行，不随说明的行数挪到中间 */
 .field-check-text {
   display: flex;
   flex-direction: column;
+}
+
+.field-check:has(> .field-check-text) {
+  align-items: flex-start;
+}
+
+.field-check:has(> .field-check-text) > input {
+  margin-top: calc((var(--leading-sm) - var(--icon-sm)) / 2);
 }
 
 /* 作者默认的说明只占一行，悬停看全文 */

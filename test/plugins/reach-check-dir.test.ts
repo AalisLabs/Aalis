@@ -38,8 +38,9 @@ afterEach(async () => {
   removeDirs(dirs);
 });
 
-async function start() {
-  const started = await startReach(dirs);
+/** reach 是触及插件的配置，不给即默认 */
+async function start(reach?: Record<string, unknown>) {
+  const started = await startReach(dirs, reach === undefined ? {} : { reach });
   apps.push(started.app);
   return { paths: started.paths, sm: started.host.sessionManager.use, svc: started.host.reach.use };
 }
@@ -207,11 +208,28 @@ describe('checkDir', () => {
     }
   });
 
-  it('拒读清单里按正则写的条目：落在里面算受保护，装着它不算（同一部署下别的实例的数据目录）', async () => {
+  it('去掉「Aalis 的数据与密钥」的勾：数据目录与它布局里的目录照样不能当工作区，装着它的照样拒', async () => {
+    const { paths, svc } = await start({ guardReadWrite: ['@credentials'] });
+    for (const path of [paths.workspace, paths.tmp, paths.state]) dir(path);
+    for (const given of [paths.data, paths.workspace, paths.tmp, paths.state]) {
+      expect(codeOf(await svc.checkDir(given)), given).toBe('dirProtected');
+    }
+    expect(codeOf(await svc.checkDir(at('inst')))).toBe('dirHoldsProtected');
+  });
+
+  it('读写都要批的里按正则写的条目：落在里面算受保护，装着它不算（同一部署下别的实例的数据目录）', async () => {
     const other = dir(join(dirs.app, 'data-other', 'x'));
     const { svc } = await start();
     expect(codeOf(await svc.checkDir(other))).toBe('dirProtected');
     expect(await svc.checkDir(dirs.app)).toEqual({ path: dirs.app });
+  });
+
+  it('数据目录经符号链接给出、两项受保护的路径都去掉了内置类别：数据目录里布局以外的文件夹按真实路径照样不能当工作区', async () => {
+    const real = dirs.data;
+    dirs.data = at('data-link');
+    symlinkSync(real, dirs.data);
+    const { svc } = await start({ guardReadWrite: [], guardWrite: [] });
+    expect(codeOf(await svc.checkDir(dir(join(real, 'zz-other'))))).toBe('dirProtected');
   });
 
   it('数据目录经符号链接给出时按它的真实路径判：激活之后才建出来的布局目录里的文件夹也一样', async () => {
@@ -376,7 +394,7 @@ describe.runIf(process.platform === 'darwin')('macOS 上的写法：不分大小
     expect(sm.getPlace(place.key)?.extraRoots).toBeUndefined();
   });
 
-  it('宿主给的数据目录是数据卷的写法：两种写法的默认工作区与数据目录照样受保护，装着数据目录的上级照样拒；加不进去，写短写法的 secrets.yaml 照样判宿主控制面', async () => {
+  it('宿主给的数据目录是数据卷的写法：两种写法的默认工作区与数据目录照样受保护，装着数据目录的上级照样拒；加不进去，写短写法的 secrets.yaml 照样读写都要批', async () => {
     const short = dirs.data;
     dirs.data = VOLUME + short;
     const { paths, sm, svc } = await start();
@@ -390,7 +408,7 @@ describe.runIf(process.platform === 'darwin')('macOS 上的写法：不分大小
     const credential = await svc.forCall(ownerTurn(webui));
     expect(await credential.require([{ effect: 'write', path: join(short, 'secrets.yaml') }])).toMatchObject({
       allowed: false,
-      message: expect.stringContaining('本应用自己的配置'),
+      message: expect.stringContaining('读写都要批的位置'),
     });
   });
 

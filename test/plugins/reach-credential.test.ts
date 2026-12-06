@@ -137,7 +137,7 @@ describe('回给模型的话按原因写，不带档位名', () => {
     return verdict.allowed ? 'allowed' : verdict.message;
   };
 
-  it('范围外读、范围外写、沙箱外执行、默认不联网、落点、宿主控制面、拒读清单、环境变量、越界策略为拒', async () => {
+  it('范围外读、范围外写、沙箱外执行、默认不联网、只有写要批的、读写都要批的、环境变量、越界策略为拒', async () => {
     expect([
       await message('isolated', { effect: 'read', path: '/u/elsewhere/x' }),
       await message('workspace', { effect: 'write', path: '/u/elsewhere/x' }),
@@ -153,10 +153,10 @@ describe('回给模型的话按原因写，不带档位名', () => {
       '写 /u/elsewhere/x：超出了可写范围，要 owner 批准，这里没有可用的审批',
       '在沙箱外执行命令：要在沙箱外执行，要 owner 批准，这里没有可用的审批',
       '执行要联网的命令：这个会话默认不联网，要 owner 批准，这里没有可用的审批',
-      '写 /u/.gitconfig：这里会被自动执行或用于持久化，要 owner 批准，这里没有可用的审批',
-      '写 /u/.aalis/aalis.config.yaml：这是本应用自己的配置、数据或运行中的代码，要 owner 批准，这里没有可用的审批',
-      '读 /u/.ssh/id_ed25519：在拒读清单里（密钥、凭据、浏览器资料、本应用的内部数据），要 owner 批准，这里没有可用的审批',
-      '读环境变量：在拒读清单里（密钥、凭据、浏览器资料、本应用的内部数据），要 owner 批准，这里没有可用的审批',
+      '写 /u/.gitconfig：改要批的位置（会被自动执行或生效的，或你列进来的），要 owner 批准，这里没有可用的审批',
+      '写 /u/.aalis/aalis.config.yaml：改要批的位置（会被自动执行或生效的，或你列进来的），要 owner 批准，这里没有可用的审批',
+      '读 /u/.ssh/id_ed25519：读写都要批的位置（密钥、凭据、私人数据，或你列进来的），要 owner 批准，这里没有可用的审批',
+      '读环境变量：读写都要批的位置（密钥、凭据、私人数据，或你列进来的），要 owner 批准，这里没有可用的审批',
       '读 /u/elsewhere/x：不在这个会话可读的范围里，越界策略是直接拒绝',
     ]);
   });
@@ -271,7 +271,7 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
         { ok: true, inRange: false, ask: '在沙箱外执行命令：要在沙箱外执行' },
       ],
       [{ ok: true, inRange: false }],
-      [{ ok: true, inRange: false, ask: '读环境变量：在拒读清单里（密钥、凭据、浏览器资料、本应用的内部数据）' }],
+      [{ ok: true, inRange: false, ask: '读环境变量：读写都要批的位置（密钥、凭据、私人数据，或你列进来的）' }],
     ]);
   });
 
@@ -290,7 +290,7 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
     });
   });
 
-  it('批过的目标存储兜底认：范围外读的批准连它下面也认（下面拒读清单里的照旧不认）；写只认批的那一个；没批的不认', async () => {
+  it('批过的目标存储兜底认：范围外读的批准连它下面也认（下面「读写都要批」里的照旧不认）；写只认批的那一个；没批的不认', async () => {
     const { credential } = issue('isolated');
     expect(await credential.allows('read', OUT)).toBe(false);
     await credential.require(
@@ -343,7 +343,7 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
     expect(credential.networkUnavailable).toBeUndefined();
   });
 
-  it('存储兜底按整个换掉判（改名、删除、移走）：装着宿主控制面某条规则的根的目录要问、不认，批过这一个之后认', async () => {
+  it('存储兜底按整个换掉判（改名、删除、移走）：装着某条写成具体位置的规则的根的目录要问、不认，批过这一个之后认', async () => {
     const { credential } = issue('workspace', { extraRoots: ['/opt/plugins'] });
     expect(await credential.allows('write', '/opt/plugins')).toBe(true);
     expect(await credential.allows('write', '/opt/plugins', true)).toBe(false);

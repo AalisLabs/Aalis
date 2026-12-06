@@ -159,7 +159,7 @@ describe('office 用本机的真实路径', () => {
     expect(existsSync(join(project, 'b.docx'))).toBe(false);
   });
 
-  it('读图：本机图片按读判，相对路径接在当前目录后；围栏外的照读、不问；拒读清单里的要问，没批不读；关闭档拒', async () => {
+  it('读图：本机图片按读判，相对路径接在当前目录后；围栏外的照读、不问；读写都要批的要问，没批不读；关闭档拒', async () => {
     const { project, outside, call, cards, tier } = await start();
     mkdirSync(join(project, 'img'));
     writeFileSync(join(project, 'img', 'a.png'), PNG);

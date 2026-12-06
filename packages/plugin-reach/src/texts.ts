@@ -1,4 +1,4 @@
-// 本插件自己的原文字典：显示名、按会话设置与配置项（含项目指令文件名、受保护的落点与它们写错时的原因）、给模型的受保护路径说明、目录不能用的原因、/dir 一组、/mode 与 /init 的说明与回话、没有可用的沙箱时的说明
+// 本插件自己的原文字典：显示名、按会话设置与配置项（含项目指令文件名、两项受保护的路径与它们的内置类别、写错时的原因）、给模型的受保护路径说明、目录不能用的原因、/dir 一组、/mode 与 /init 的说明与回话、没有可用的沙箱时的说明
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -37,24 +37,62 @@ const SOURCE = {
     '隔离档里聊天窗口的文件夹与本会话临时区合计最多多少：每条命令起之前量，超了不执行；单个文件也不超过它（Windows 上不限单个文件）。附加目录不量',
   instructionFilesLabel: '项目指令文件名',
   instructionFilesDescription:
-    '项目会话里，从项目根往下到当前目录，每层目录取这里第一个存在的文件，按层次放进她的提示词；本插件内容目录（self/reach/）里的 AALIS.md 是全局的，放在最前，也只在项目会话里读。一行一个文件名，写在前面的先取。加进这里的文件不会因此受保护：要她改它之前先申请，就把它也加进受保护的落点',
+    '项目会话里，从项目根往下到当前目录，每层目录取这里第一个存在的文件，按层次放进她的提示词；本插件内容目录（self/reach/）里的 AALIS.md 是全局的，放在最前，也只在项目会话里读。一行一个文件名，写在前面的先取。加进这里的文件不会因此受保护：要她改它之前先申请，就把它也加进只有写要批的路径',
   instructionFileBadName: '项目指令文件名：只写文件名，不带目录：{entry}',
-  landingLabel: '受保护的落点',
-  landingDescription:
-    '存下来就会被自动执行或生效的地方。非全权档写它们要申请、owner 批，沙箱里的命令写不了。一行一条：~/ 开头的是用户主目录下的路径，装着它的各级目录本身也算；/ 开头的是绝对路径；self:/ 这类是存储地址；其余是正则，接在路径里的斜杠后面匹配，如 \\.envrc$。默认的几类：self:/ 是她的人设、技能与她写的插件，存下就生效；.git 的钩子与配置在下一次 git 操作时执行；shell 与登录配置、ssh 与 git 的全局配置、开机自启在下一次登录或开机时执行；.envrc、.vscode、.husky 这类项目配置在打开项目、跑工具时执行；AALIS.md、AGENTS.md 是项目指令，下一轮就读进她的提示词；.aalis/ 是项目设置。删掉一条，那一类在非全权档里不问就能改。会话的目录所在仓库的 git 目录另按仓库保护，删掉 .git 那一条也照旧',
-  landingEmpty: '受保护的落点里有空的条目',
-  landingNoPath: '受保护的落点：~/ 后面要写路径：{entry}',
-  landingNoRoot: '受保护的落点：没有这个存储根：{entry}',
-  landingBadPattern: '受保护的落点：不是合法的正则：{entry}',
-  // 给模型的环境说明：按拒读清单与落点、宿主控制面的默认条目分类写
+  guardReadWriteLabel: '读写都要批的路径',
+  guardReadWriteDescription:
+    '非全权档读或写这些位置要申请、owner 批，沙箱里的命令读写不了。勾选的是内置的几类，包含哪些路径按这次的部署算；去掉勾，那一类在非全权档里不问就能读写，如去掉「Aalis 的数据与密钥」，她在沙箱里能读密钥、改自己的权限状态。末尾可以加自己的：~/ 开头的是用户主目录下的路径，/ 开头的是绝对路径，self:/ 这类是存储地址，其余是正则，接在路径里的斜杠后面匹配，如 \\.secret$。写成具体位置的，装着它的各级目录改名、删掉也要批',
+  guardWriteLabel: '只有写要批的路径',
+  guardWriteDescription:
+    '存下来就会被自动执行或生效的地方。非全权档写这些位置要申请、owner 批，沙箱里的命令写不了。勾选的是内置的几类，包含哪些路径按这次的部署算；去掉勾，那一类在非全权档里不问就能改：去掉「Aalis 的配置与日志」，她在沙箱里能改配置文件，包括这两项清单本身；去掉「Aalis 的程序」，她能改自己运行的代码，下次启动生效。会话的目录所在仓库的 git 目录另按仓库保护，去掉「git 仓库的钩子与配置」也照旧。末尾可以加自己的：~/ 开头的是用户主目录下的路径，/ 开头的是绝对路径，self:/ 这类是存储地址，其余是正则，接在路径里的斜杠后面匹配，如 Makefile$。写成具体位置的，装着它的各级目录改名、删掉也要批',
+  guardHostData: 'Aalis 的数据与密钥',
+  guardHostDataNote:
+    '数据目录里除默认工作区、聊天窗口的文件夹、self、日志与主配置以外的全部：secrets.yaml、插件状态、缓存、运行中的文件、临时区、会话附件；同一部署下别的实例的数据目录',
+  guardCredentials: '凭据',
+  guardCredentialsNote:
+    '~/.ssh、~/.aws、~/.config/gh、~/.gnupg、~/.npmrc、~/.netrc、~/.git-credentials、~/.docker/config.json、~/.kube/config',
+  guardKeychain: '钥匙串',
+  guardKeychainNote: '~/Library/Keychains',
+  guardEnv: '.env 文件',
+  guardEnvNote: '各处名字以 .env 开头的文件与目录，.env.example、.env.sample、.env.template 除外',
+  guardBrowsers: '浏览器资料',
+  guardBrowsersNote: '常见浏览器的配置与数据：Cookie、历史、保存的密码',
+  guardOtherApps: '别的应用的数据',
+  guardOtherAppsNote: '~/Library/Containers、~/Library/Group Containers：沙箱里的应用存数据的地方',
+  guardHostConfig: 'Aalis 的配置与日志',
+  guardHostConfigNote: '主配置文件（这两项清单也写在里面）与日志目录',
+  guardHostProgram: 'Aalis 的程序',
+  guardHostProgramNote:
+    '安装目录的依赖与构建产物（源码形态下另有各包的），在别处加载的插件包与往上各级的 node_modules；npm 形态下另有 package.json 与入口文件',
+  guardSelf: '她自己的人设、技能与插件',
+  guardSelfNote: 'self:/ 整个目录，存下就生效',
+  guardGit: 'git 仓库的钩子与配置',
+  guardGitNote: '各处的 .git 本身与它里面的钩子、配置、子模块与 worktree 的管理目录，下一次 git 操作时执行',
+  guardShell: 'shell 与登录配置',
+  guardShellNote:
+    '各 shell 的 rc 与 profile 文件、~/.config/fish、~/.ssh、~/.gitconfig、~/.config/git，下一次登录时执行',
+  guardAutostart: '开机自启',
+  guardAutostartNote:
+    '登录时自动运行的项：macOS 上是 ~/Library/LaunchAgents，Linux 上是 ~/.config/systemd/user 与 ~/.config/autostart',
+  guardProjectConfig: '项目里会自动执行的配置',
+  guardProjectConfigNote:
+    '.envrc、.vscode 里的 tasks.json 与 settings.json、*.code-workspace、.husky、.pre-commit-config.yaml，以及别的代理与编辑器的可执行配置（.claude、.cursor、.codex 里的与 .mcp.json），打开项目、跑工具时执行',
+  guardInstructions: '项目指令',
+  guardInstructionsNote: 'AALIS.md、AGENTS.md 与项目级的 .aalis/，下一轮就读进她的提示词',
+  guardEmpty: '{label}里有空的条目',
+  guardNoPath: '{label}：~/ 后面要写路径：{entry}',
+  guardNoRoot: '{label}：没有这个存储根：{entry}',
+  guardBadPattern: '{label}：不是合法的正则：{entry}',
+  guardUnknownCategory: '{label}：没有这个内置类别：{entry}',
+  // 给模型的环境说明：按两项受保护的路径的内置类别分两类写
   protectedPaths:
-    '受保护的（在会话的目录里也算）：密钥与凭据（~/.ssh、~/.aws 这类凭据目录与文件，.env 开头的环境文件）、浏览器的资料、本应用的内部数据，读写都要申请；存下就会自动执行或生效的地方（shell 与登录配置、git 的钩子与配置、开机自启、.envrc 与 .vscode 这类项目配置、AALIS.md 与 AGENTS.md、人设与技能）与本应用的代码，写要申请。文件工具碰到这些要在 `_approval.reason` 写为什么要这样做；命令读写这些要在 `_approval.request` 的 read、write 里写路径',
+    '受保护的（在会话的目录里也算）：读写都要申请的是密钥与凭据（~/.ssh、~/.aws 这类凭据目录与文件，.env 开头的环境文件）、浏览器的资料、别的应用的数据、本应用的内部数据；写要申请的是存下就会自动执行或生效的地方（shell 与登录配置、git 的钩子与配置、开机自启、.envrc 与 .vscode 这类项目配置、AALIS.md 与 AGENTS.md、人设与技能）与本应用的配置、日志和代码；owner 另外列进来的同样。文件工具碰到这些要在 `_approval.reason` 写为什么要这样做；命令读写这些要在 `_approval.request` 的 read、write 里写路径',
   // 目录不能用的原因
   dirForm: '只收绝对路径或 ~ 开头的写法：{path}',
   dirMissing: '目录不存在或读不到：{path}',
   dirNotDir: '不是目录：{path}',
   dirTooBroad: '不能是用户主目录本身或根目录：{path}',
-  dirProtected: '{path} 在受保护的范围里（密钥、凭据、浏览器资料、本应用的数据目录与运行中的代码）',
+  dirProtected: '{path} 在受保护的范围里（本应用的数据目录，或受保护的路径里列着的）',
   dirHoldsProtected: '{path} 里面有受保护的条目（{inner}），范围太大',
   dirOverlaps: '{path} 与这里的主目录或已有的附加目录重叠（{other}）',
   // 指令

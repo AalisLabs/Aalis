@@ -25,7 +25,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 项目指令文件：项目会话里从项目根往下到当前目录，每层目录取插件配置 instructionFiles 里第一个存在的文件，按层次拼进提示词，
-// 全局的 AALIS.md（存储里触及的内容目录）放在最前、只在项目会话里读；这个会话自己读不到的（关闭档、指向拒读清单）不带。
+// 全局的 AALIS.md（存储里触及的内容目录）放在最前、只在项目会话里读；这个会话自己读不到的（关闭档、指向读写都要批的路径）不带。
 // /init 让她在项目根写 AALIS.md：以敲它的人的身份起一轮带说明的输入，写这个文件照判定，非全权档要申请。
 // ════════════════════════════════════════════════════════════
 
@@ -263,7 +263,7 @@ describe('项目指令文件', () => {
     expect(await instructions('zz-orphan')).toBeNull();
   });
 
-  it('这个会话自己读不到的不带：指向拒读清单的不带，关闭档里项目的都不带（全局的照带）', async () => {
+  it('这个会话自己读不到的不带：指向读写都要批的路径的不带，关闭档里项目的都不带（全局的照带）', async () => {
     const { project, instructions, global, setTier } = await start();
     const key = put(join(dirs.user, '.ssh', 'id_ed25519'), 'PRIVATE KEY');
     symlinkSync(key, join(project, 'AALIS.md'));
@@ -351,7 +351,7 @@ describe('/init', () => {
       const result = await credential.require([{ effect: 'write', path: join(project, 'AALIS.md') }]);
       return result.allowed ? 'allow' : result.message;
     };
-    expect(await writeIt()).toContain('这里会被自动执行或用于持久化');
+    expect(await writeIt()).toContain('改要批的位置（会被自动执行或生效的，或你列进来的）');
     await setTier('full');
     expect(await writeIt()).toBe('allow');
   });

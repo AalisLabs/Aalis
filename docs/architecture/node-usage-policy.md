@@ -79,7 +79,7 @@
 |  |  | `plugin-mcp-server`（仅 `node:http` 的类型） | 经 `serve` 交来的请求与回应：监听由网络服务开 |
 | `node:net` | 出站与监听走 `@aalis/api-network`（`network` 服务） | `plugin-network` | 网络服务的实现：判地址（`BlockList` / `isIP`），本机代理直连判过的目标（`connect`） |
 | `node:os` | 走 `system_info` 工具聚合返回 | `plugin-tool-system/src/tools/system.ts` | 该工具的本意就是暴露系统信息 |
-|  |  | `plugin-reach` | `homedir` / `userInfo`：拒读清单与落点按用户主目录生成，子进程环境取 owner 的 login shell |
+|  |  | `plugin-reach` | `homedir` / `userInfo`：受保护的路径按用户主目录生成，子进程环境取 owner 的 login shell |
 |  |  | `plugin-sandbox-os` | `homedir`：推工具链目录时不把用户主目录整个放出来 |
 |  |  | `plugin-session-server/src/dirs.ts` | `homedir`：列本机文件夹时不给路径就从用户主目录列起 |
 | `node:sqlite` | 消息与元数据走 `@aalis/api-memory`（`memory` 服务） | `plugin-memory-sqlite/src/index.ts` | `MemoryService` 的 SQLite 实现 |

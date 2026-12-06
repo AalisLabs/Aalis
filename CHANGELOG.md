@@ -1682,6 +1682,17 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/schema-config：`SchemaField.options` 的每项加可选的 `description`（字符串或文字对象，给人看的一行说明，如这一项包含什么）。取值范围、`parseConfig`、`validateConfig` 与 `ConfigOf` 的推导不变。
 - @aalis/plugin-webui-client：多选的勾选列表把静态选项的 `description` 写在选项名字下面，复选框以它为读屏描述；原先只有动态可选项带的说明会显示。
 
+### 受保护的路径并成两张清单，按类别勾选
+
+- @aalis/plugin-reach（破坏性）：插件配置 `landing`（受保护的落点）删除，改为两项勾选：`guardReadWrite`（读写都要批的路径）与 `guardWrite`（只有写要批的路径）。每项前面是内置的几类，配置里存 `@` 打头的类别名，包含哪些路径在激活时按这次的部署算，默认全勾；自己加的接在末尾，写法同原先的 `landing`（`~/` 开头、绝对路径、存储地址、正则），另认这一项在这个系统上的类别名，不认得的 `@` 名字整份配置不用。配置文件里留着的 `landing` 不再起作用。原先写死的宿主控制面与拒读清单并进这两项：数据目录的内部状态与密钥、凭据、钥匙串、`.env*`、浏览器资料在读写都要批的路径里，主配置与日志、守护进程加载的代码、`self/` 在只有写要批的路径里，都可以去掉勾。
+- @aalis/plugin-reach：macOS 上读写都要批的路径多一类「别的应用的数据」（`~/Library/Containers`、`~/Library/Group Containers`）：非全权档读写它们要批，沙箱里的命令读写不了。原先只读档与工作区档读它们不问。
+- @aalis/plugin-reach：写成具体位置的条目（`~/` 开头、绝对路径、存储地址，与内置类别里的具体路径），装着它的各级目录一直到根目录整个换掉（改名、删除、移走）都要批，两项一样。原先 `~/` 开头的落点另把装着它的各级目录本身（到用户主目录为止，不含）列进落点，建、改名、删这些目录都要批，绝对路径与存储地址的落点、拒读清单不算上级；现在只有整个换掉要批，在它们里面建文件、建它们本身按所在位置判。
+- @aalis/plugin-reach：沙箱里围栏下 `node_modules` 的放行只放开按名字写的条目（正则，与内置类别里按名字写的），写成具体位置的照样拦。原先落点与拒读清单里的都放开（只有宿主控制面放不开）：自己加的具体路径、会话所在仓库的 git 目录落在围栏下的 `node_modules` 里时，沙箱里的命令照写。
+- @aalis/plugin-reach：审批卡与回给模型的话里，受保护的原因由三种并成两种：「读写都要批的位置（密钥、凭据、私人数据，或你列进来的）」「改要批的位置（会被自动执行或生效的，或你列进来的）」。原先是「在拒读清单里（密钥、凭据、浏览器资料、本应用的内部数据）」「这是本应用自己的配置、数据或运行中的代码」「这里会被自动执行或用于持久化」。给模型的环境说明里受保护的那一行按两类改写。
+- @aalis/plugin-reach：项目工作区与附加目录的目录校验，落在只有写要批的路径里的目录（如 `~/.config/fish`、项目里的 `.vscode`）也拒，原先只拒宿主控制面与拒读清单里的；数据目录里的照旧按数据目录的布局拒，不看配置里去没去掉「Aalis 的数据与密钥」。拒的原因由「在受保护的范围里（密钥、凭据、浏览器资料、本应用的数据目录与运行中的代码）」改为「在受保护的范围里（本应用的数据目录，或受保护的路径里列着的）」。
+- @aalis/api-reach（破坏性）：`ProtectedLists` 改为 `{ platform, guardReadWrite, guardWrite }`，原先是 `control`、`landing`、`denyRead`；删 `protectedLists`、`ProtectedListsInput` 与 `ReachPaths`（清单由触及服务的提供者按部署算），不再依赖 @aalis/api-host-paths。`ReachAskReason` 的保护类原因改为 `guard-read-write`、`guard-write`，原先是 `control-plane`、`deny-read`、`landing`。`PathRule` 加 `byName`（按名字写的规则）。`judgeReach` 整个换掉一个路径时，两张清单里以具体路径为根的规则都按上级算，原先只有宿主控制面。
+- @aalis/api-reach（破坏性）：`SandboxPolicy.controlDeny` 改名 `locatedDeny`，收两张清单里写成具体位置的规则，排在 `writeExceptions` 之后；`writeDeny` 只收按名字写的。@aalis/plugin-sandbox-os 按新名字生成规则。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

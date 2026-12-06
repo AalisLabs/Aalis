@@ -4,6 +4,7 @@ import {
   judgeReach,
   matchesRule,
   type PathRule,
+  type ProtectedLists,
   type Reach,
   type ReachRequest,
   type SandboxPolicy,
@@ -13,10 +14,10 @@ import { DEFAULT_PLACE, PATHS, PROJECT, PROXY, reachOf, SESSION_TMP } from '../f
 
 // ════════════════════════════════════════════════════════════
 // 沙箱策略只由触及生成，与工具边界同一份清单。各段的先后（后面的压过前面的）：
-// - 读：默认可读（有 readWithin 时默认拒、只放它列的根）→ readDeny（规则自带例外）拒 → readAllow（本会话临时区、这条命令
-//   批过的确切路径）放回；
-// - 写：默认拒 → write 放 → writeDeny（落点、拒读清单）拒 → writeExceptions（锚定在可写根下的 node_modules）放回
-//   → controlDeny（宿主控制面）拒 → writeAllow（这条命令批过的确切路径）放回。
+// - 读：默认可读（有 readWithin 时默认拒、只放它列的根）→ readDeny（读写都要批的，规则自带例外）拒 → readAllow（本会话临时区、
+//   这条命令批过的确切路径）放回；
+// - 写：默认拒 → write 放 → writeDeny（两张清单里按名字匹配写的）拒 → writeExceptions（锚定在可写根下的 node_modules）放回
+//   → locatedDeny（两张清单里写成具体位置的）拒 → writeAllow（这条命令批过的确切路径）放回。
 // 下面的 canRead、canWrite 照这个先后对一个路径求值，生成器（Seatbelt、bwrap）必须给出同样的结果。
 // ════════════════════════════════════════════════════════════
 
@@ -36,7 +37,7 @@ function canWrite(policy: SandboxPolicy, path: string): boolean {
   let ok = under(policy.write, path);
   if (hit(policy.writeDeny, path)) ok = false;
   if (hit(policy.writeExceptions, path)) ok = true;
-  if (hit(policy.controlDeny, path)) ok = false;
+  if (hit(policy.locatedDeny, path)) ok = false;
   return ok || hit(policy.writeAllow, path);
 }
 
@@ -95,20 +96,20 @@ describe('命令联网与读的范围按触及的属性', () => {
 describe('工作区档', () => {
   const policy = sandboxPolicyOf(reachOf(PROJECT));
 
-  it('写：可写范围放行，落点拒，项目里的 node_modules 例外只在锚定的根下，宿主控制面排在最后', () => {
+  it('写：可写范围放行，两张清单里的拒，项目里的 node_modules 例外只在锚定的根下、只放开按名字匹配写的', () => {
     const cases: Array<[string, boolean]> = [
       ['/u/code/proj/src/a.ts', true],
       ['/u/extra/x', true],
       ['/u/code/proj/.git/objects/ab/cd', true],
       [`${SESSION_TMP}/x`, true],
-      [`${PATHS.self}/skills/s/SKILL.md`, false], // self 是落点，沙箱里拒写
+      [`${PATHS.self}/skills/s/SKILL.md`, false], // self 只有写要批，沙箱里拒写
       ['/u/code/proj-wt-b/x', false],
       ['/u/elsewhere/x', false],
       ['/u/code/proj/.git/hooks/pre-commit', false],
       ['/u/code/proj/.vscode/settings.json', false],
       ['/u/code/proj/.git/commondir', false],
       ['/u/code/proj/.git/worktrees/wt/HEAD', true],
-      // 装着落点的目录本身拒写：在别处摆好整棵子树再改名到位行不通
+      // 按名字写的目录本身拒写：在别处摆好整棵子树再改名到位行不通
       ['/u/code/proj/.vscode', false],
       ['/u/code/proj/.git/modules/sub', false],
       ['/u/code/proj/.git/worktrees/wt', false],
@@ -122,22 +123,45 @@ describe('工作区档', () => {
     expect(cases.map(([path]) => [path, canWrite(policy, path)])).toEqual(cases);
   });
 
-  it('主目录就是运行中的安装集时，宿主控制面压过 node_modules 例外', () => {
+  it('主目录就是运行中的安装集时，Aalis 的程序（写成具体位置）压过 node_modules 例外', () => {
     const running = sandboxPolicyOf(reachOf({ place: { home: '/opt/aalis' } }));
     expect(canWrite(running, '/opt/aalis/packages/core/src/index.ts')).toBe(true);
     expect(canWrite(running, '/opt/aalis/node_modules/x/.vscode/settings.json')).toBe(false);
     expect(canWrite(running, '/opt/aalis/packages/core/dist/index.js')).toBe(false);
   });
 
-  it('git 目录不叫 .git 时按这份触及的 git 目录拒写落点，它里面的 HEAD 照常可写', () => {
+  it('git 目录不叫 .git 时按这份触及的 git 目录拒写钩子与配置，它里面的 HEAD 照常可写', () => {
     const bare = sandboxPolicyOf(reachOf({ place: { home: '/u/code/proj-wt' }, gitDirs: ['/u/code/proj.git'] }));
     expect(canWrite(bare, '/u/code/proj.git/hooks/pre-commit')).toBe(false);
     expect(canWrite(bare, '/u/code/proj.git/config')).toBe(false);
     expect(canWrite(bare, '/u/code/proj.git/worktrees/wt/HEAD')).toBe(true);
     expect(canWrite(bare, '/u/code/proj.git/objects/ab/cd')).toBe(true);
+    // 伪装裸仓库要的 HEAD 是按名字写的：工作目录里拦，依赖包里同名的照写
+    expect(canWrite(bare, '/u/code/proj-wt/HEAD')).toBe(false);
+    expect(canWrite(bare, '/u/code/proj-wt/node_modules/pkg/HEAD')).toBe(true);
   });
 
-  it('读：拒读清单，本会话临时区放回', () => {
+  it('node_modules 例外只放开按名字匹配写的（byName）：写成具体位置的不论在哪张清单都不放开', () => {
+    const lists: ProtectedLists = {
+      platform: 'linux',
+      guardReadWrite: [{ path: '/u/code/proj/node_modules/zz-secret' }, { pattern: '/zz-key$', byName: true }],
+      guardWrite: [{ path: '/u/code/proj/node_modules/.zz-hooks' }, { pattern: '/zz-name$', byName: true }],
+    };
+    const own = sandboxPolicyOf(reachOf({ ...PROJECT, lists }));
+    const cases: Array<[string, boolean]> = [
+      ['/u/code/proj/node_modules/.zz-hooks/x', false],
+      ['/u/code/proj/node_modules/zz-secret', false],
+      ['/u/code/proj/node_modules/pkg/zz-name', true],
+      ['/u/code/proj/node_modules/pkg/zz-key', true],
+      ['/u/code/proj/src/zz-name', false],
+      ['/u/code/proj/src/zz-key', false],
+    ];
+    expect(cases.map(([path]) => [path, canWrite(own, path)])).toEqual(cases);
+    expect(own.writeDeny.length > 0 && own.writeDeny.every(rule => rule.byName)).toBe(true);
+    expect(own.locatedDeny.length > 0 && own.locatedDeny.every(rule => !rule.byName)).toBe(true);
+  });
+
+  it('读：读写都要批的拒，本会话临时区放回', () => {
     const cases: Array<[string, boolean]> = [
       ['/u/code/proj/src/a.ts', true],
       [`${PATHS.logs}/latest.log`, true],
@@ -175,7 +199,7 @@ describe('这条命令批过的目标', () => {
   const write = (path: string): ReachRequest => ({ effect: 'write', path });
   const read = (path: string): ReachRequest => ({ effect: 'read', path });
 
-  it('范围外写的路径并进可写的根：其下照写，其下的落点、拒读清单与宿主控制面照样拒写', () => {
+  it('范围外写的路径并进可写的根：其下照写，其下两张清单里的照样拒写', () => {
     const policy = sandboxPolicyOf(reachOf(PROJECT), [write('/u/elsewhere/repo'), write('/opt')]);
     expect(canWrite(policy, '/u/elsewhere/repo')).toBe(true);
     expect(canWrite(policy, '/u/elsewhere/repo/a.txt')).toBe(true);
@@ -189,7 +213,7 @@ describe('这条命令批过的目标', () => {
       expect(canWrite(policy, path)).toBe(false);
   });
 
-  it('落点、拒读清单与宿主控制面里的写：只放回批过的那一个确切路径，排在宿主控制面拒写之后', () => {
+  it('两张清单里的写：只放回批过的那一个确切路径，排在各段拒写之后', () => {
     const approved = [
       '/u/code/proj/.git/config',
       '/u/code/proj/.vscode',
@@ -210,7 +234,7 @@ describe('这条命令批过的目标', () => {
       expect(canWrite(policy, path)).toBe(false);
   });
 
-  it('范围外读的路径并进可读的根（读限在围栏内的档位），其下拒读清单里的照样读不到；拒读清单里的读只放回那一个确切路径', () => {
+  it('范围外读的路径并进可读的根（读限在围栏内的档位），其下读写都要批的照样读不到；它里面的读只放回那一个确切路径', () => {
     const isolated = sandboxPolicyOf(reachOf({ ...PROJECT, tier: 'isolated' }), [
       read('/u/elsewhere/lib'),
       read('/u/.ssh/config'),
@@ -262,7 +286,7 @@ describe('这条命令批过的目标', () => {
 });
 
 describe('与工具边界同源', () => {
-  // 落点在工具边界上是问、在沙箱里是拒，不在比对之列
+  // 两张清单在工具边界上是问、在沙箱里是拒，比的是放不放行
   const paths = [
     '/u/code/proj/src/a.ts',
     DEFAULT_PLACE.home,

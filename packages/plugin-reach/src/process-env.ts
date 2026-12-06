@@ -34,7 +34,7 @@ const RETRY_AFTER_MS = 60_000;
 /** ssh-agent 的 socket：ssh-agent 不对沙箱开放，经 SSH 的推送要宿主执行 */
 const SSH_AGENT_SOCK = 'SSH_AUTH_SOCK';
 /**
- * npm 定义的认证键：令牌、用户名与密码、客户端证书与私钥（文件或内联）。~/.npmrc 在拒读清单里，沙箱里的 npm 读的是去掉这些键
+ * npm 定义的认证键：令牌、用户名与密码、客户端证书与私钥（文件或内联）。~/.npmrc 读写都要批，沙箱里的 npm 读的是去掉这些键
  * 的副本
  */
 const NPMRC_SECRET = /(^|:)(_authToken|_auth|_password|username|password|(cert|key)(file)?)\s*=/i;

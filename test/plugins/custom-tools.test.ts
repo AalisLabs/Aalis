@@ -231,7 +231,7 @@ async function start({
   };
 }
 
-const landing = (path: string) => `写 ${path}：这里会被自动执行或用于持久化`;
+const guarded = (path: string) => `写 ${path}：改要批的位置（会被自动执行或生效的，或你列进来的）`;
 
 describe('tool.yaml 登记成工具', () => {
   it('名字、说明、参数照文件；owner、范围内 0 级、scoped、sandboxed、可转后台，分组 custom-tools、让位，项目的限场所', async () => {
@@ -549,7 +549,7 @@ describe('写工具的工具', () => {
     }
   });
 
-  it('新建：项目的会话里落这个项目的 .aalis/tools，别的落全局；每个文件各交一项写（落点）；下一回合登记上', async () => {
+  it('新建：项目的会话里落这个项目的 .aalis/tools，别的落全局；每个文件各交一项写（改要批）；下一回合登记上', async () => {
     const { call, sessions, roots, cards, asksOf, specs, placeOf } = await start();
     expect(existsSync(roots.global)).toBe(true);
     const created = await call(
@@ -560,7 +560,7 @@ describe('写工具的工具', () => {
     expect(created).toMatchObject({ ok: true });
     expect(created.message).toContain('下一回合生效');
     const at = join(realpathSync(roots.p), '.aalis', 'tools', 'zz_new');
-    expect(asksOf(cards.at(-1))).toEqual([landing(join(at, 'tool.yaml')), landing(join(at, 'run.sh'))]);
+    expect(asksOf(cards.at(-1))).toEqual([guarded(join(at, 'tool.yaml')), guarded(join(at, 'run.sh'))]);
     expect(readFileSync(join(at, 'run.sh'), 'utf-8')).toBe('echo hi');
     expect(specs.get(`zz_new\u0000${placeOf(sessions.p)}`)?.definition.function.description).toBe('新的');
     expect(await call('custom_tool_create', echo('zz_g'), sessions.plain)).toMatchObject({ ok: true });
@@ -662,10 +662,10 @@ describe('写工具的工具', () => {
     expect(updated).toMatchObject({ ok: true });
     const at = join(realpathSync(roots.global), 'zz_shared');
     expect(asksOf(cards.at(-1))).toEqual([
-      landing(join(at, 'tool.yaml')),
-      landing(join(at, 'new.txt')),
-      landing(join(at, 'old.txt')),
-      landing(join(at, 'none.txt')),
+      guarded(join(at, 'tool.yaml')),
+      guarded(join(at, 'new.txt')),
+      guarded(join(at, 'old.txt')),
+      guarded(join(at, 'none.txt')),
     ]);
     expect(specs.get('zz_shared\u0000')?.definition.function.description).toBe('改过的');
     expect(existsSync(join(at, 'old.txt'))).toBe(false);
@@ -676,7 +676,7 @@ describe('写工具的工具', () => {
       { name: alias, files: [{ relPath: 'more.txt', content: '再加' }] },
       sessions.plain,
     );
-    expect(asksOf(cards.at(-1))).toEqual([landing(join(at, 'more.txt'))]);
+    expect(asksOf(cards.at(-1))).toEqual([guarded(join(at, 'more.txt'))]);
     // 按原名找时自己的优先：插件的那条露出原名，按原名看的仍是用户工具
     expect(await call('custom_tool_show', { name: 'zz_shared' }, sessions.plain)).toMatchObject({ path: at });
 
@@ -687,7 +687,7 @@ describe('写工具的工具', () => {
     expect(cards.at(-1)?.map(each => each.ok)).toEqual([true]);
 
     expect(await call('custom_tool_delete', { name: 'zz_g' }, sessions.plain)).toMatchObject({ ok: true });
-    expect(asksOf(cards.at(-1))).toEqual([landing(g)]);
+    expect(asksOf(cards.at(-1))).toEqual([guarded(g)]);
     expect(existsSync(g)).toBe(false);
     expect(specs.has('zz_g\u0000')).toBe(false);
   });
@@ -705,7 +705,7 @@ describe('写工具的工具', () => {
     const from = join(realpathSync(roots.p), '.aalis', 'tools', 'zz_up');
     const to = join(realpathSync(roots.global), 'zz_up');
     expect(await call('custom_tool_promote', { name: 'zz_up' }, sessions.p)).toMatchObject({ ok: true });
-    expect(asksOf(cards.at(-1))).toEqual([landing(from), landing(to)]);
+    expect(asksOf(cards.at(-1))).toEqual([guarded(from), guarded(to)]);
     expect(existsSync(join(to, 'tool.yaml'))).toBe(true);
     expect(existsSync(from)).toBe(false);
     expect(specs.has('zz_up\u0000')).toBe(true);

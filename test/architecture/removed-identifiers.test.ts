@@ -617,6 +617,15 @@ const REMOVED: Array<[string, string]> = [
   ['guardLocalPort', '插件登记、命令在沙箱里拒连的本机端口：沙箱里的命令联网只连得上网络服务的公网代理'],
   ['loopbackPort', '插件连的地址是本机回环时取端口，给本机端口的登记用'],
   ['localPorts', '触及与沙箱策略里拒连的本机端口'],
+  // 受保护路径并成两张清单（读写都要批、只有写要批），类别与清单由触及插件按部署算，契约只留两张清单的形状与判定
+  ['protectedLists', '触及契约里按部署算受保护清单的函数：清单由触及插件按部署与配置算'],
+  ['ProtectedListsInput', '触及契约里按部署算受保护清单的输入：清单由触及插件按部署与配置算'],
+  ['宿主控制面', '受保护清单的宿主控制面：并进两张受保护清单'],
+  ['拒读清单', '受保护清单的拒读清单：改为读写都要批的路径'],
+  ['denyRead', '受保护清单的拒读清单：改为读写都要批的路径 guardReadWrite'],
+  ['deny-read', '要问的原因「在拒读清单里」：改为 guard-read-write（读写都要批的位置）'],
+  ['control-plane', '要问的原因「写宿主控制面」：并进 guard-write（改要批的位置）'],
+  ['controlDeny', '沙箱策略里宿主控制面的拒写：改为按具体位置的拒写 locatedDeny'],
 ];
 
 /** [事件名, 删掉的是什么]：不论引号、反引号都不能再出现 */
@@ -669,13 +678,17 @@ const REMOVED_IN_PACKAGE: Array<[string, string, string]> = [
   ['plugin-webui-server', 'relationGraphDefaultSpacing', '关系图的布局疏密不归 WebUI 管：由提供关系图的插件配置'],
   ['plugin-session-manager', 'api-webui', '会话页与它的页面动作，由会话协议取代'],
   // git 自己的 worktree（git 目录里的 worktrees 管理目录）是正当用法：会话记下的 worktree 只在会话管理与触及插件里查，
-  // 触及契约的落点正则里有 git 的那个目录，只查字段的写法
+  // 触及契约里 git 目录要批的那几项有 git 的那个目录，只查字段的写法
   ...['api-session-manager', 'plugin-session-manager', 'plugin-reach'].map((pkg): [string, string, string] => [
     pkg,
     'worktrees',
     '会话记下的 worktree（会话记录的 worktrees、触及输入的 worktrees）：附加目录做的是同一件事',
   ]),
   ['api-reach', 'worktrees:', '触及输入的 worktrees：附加目录做的是同一件事'],
+  ['api-reach', 'landing', '受保护清单的落点与要问的原因 landing：改为只有写要批的路径 guardWrite 与原因 guard-write'],
+  ['api-reach', 'ReachPaths', '数据目录布局的类型：挪进触及插件，契约不按部署算清单'],
+  ['api-reach', '@aalis/api-host-paths', '触及契约对宿主路径的依赖：清单由触及插件按部署算'],
+  ['plugin-reach', 'landing', '配置项 landing（落点）：改为只有写要批的路径 guardWrite'],
   // 常见的词，只在技能注册表里查
   ['plugin-skills', 'rescan', '手动重扫：每个目录有监听，挂不上的每回合比对'],
   ['plugin-skills', 'listSkillFiles', '服务方法：列附属文件归 skill_list_files'],

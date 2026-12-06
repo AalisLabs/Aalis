@@ -5,8 +5,8 @@
  * 见 ReachService.forCall）。本包只有类型与纯函数：
  * - 档位、每一档的属性（`TIER_TRAITS`）、比两档宽窄的 `tierWithin` 与越界策略；
  * - `resolveReach` 解析出一份触及，`judgeReach` 判一个目标放行、问或拒；
- * - 三张清单：宿主控制面、持久化与自动执行落点、拒读清单。`protectedLists` 生成宿主控制面与拒读清单，落点由触及服务的提供者
- *   给，`withRealRoots` 按真实路径补上链接出去的根，工具边界与沙箱用同一份；
+ * - 两张受保护的清单：读写都要批的、只有写要批的。条目由触及服务的提供者给，`withRealRoots` 按真实路径补上链接出去的根，
+ *   工具边界与沙箱用同一份；
  * - `sandboxPolicyOf` 按触及生成沙箱策略，`commandOnline` 判沙箱里的命令该不该联网（联网只连得上公网代理 `CommandProxy`）；
  * - 触及凭据 `ReachCredential` 的类型与品牌符号：凭据只由触及插件构造，工具经触及服务按这次调用签发后转交；
  * - 触及服务 `reach`：按一次工具调用签发凭据，给出场所的主目录（`homeOf`）；
@@ -17,7 +17,6 @@
  */
 
 import type { Judgment, OriginTurn, Verdict } from '@aalis/api-authority';
-import { DATA_DIR_NAME, type HostPaths } from '@aalis/api-host-paths';
 import { defineService } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
 
@@ -35,7 +34,7 @@ export type AccessTier = (typeof ACCESS_TIERS)[number];
 /**
  * 一个档位的属性。判定、沙箱策略与凭据只读这些属性，不比较档位名：加一档或改一档只改 TIER_TRAITS。
  * - exec：命令在哪跑；none 即这一档没有本地效果，别的属性都没有；
- * - read：可读的范围：全机，或只有围栏、仓库的 git 目录与本会话临时区；两种都减拒读清单；
+ * - read：可读的范围：全机，或只有围栏、仓库的 git 目录与本会话临时区；两种都减读写都要批的；
  * - write：不问就能写的范围：本会话临时区、围栏（连同仓库的 git 目录与本会话临时区）、全机；
  * - network：命令联网，只有命令在沙箱里跑的档位有，是设置取「按档位」时的值；
  * - limited：命令受上限（{@link CommandLimits}），只有命令在沙箱里跑的档位有这一项。
@@ -102,7 +101,7 @@ export type BoundaryPolicy = 'ask' | 'deny';
 export type CommandNetwork = 'tier' | 'on' | 'off';
 
 // ════════════════════════════════════════════════════════════
-// 路径规则与三张清单
+// 路径规则与两张清单
 // ════════════════════════════════════════════════════════════
 
 /**
@@ -120,8 +119,11 @@ export type PathMatcher =
   | { readonly pattern: string }
   | { readonly under: string; readonly rest: string };
 
-/** 清单里的一条：命中 matcher 且不在 except 里 */
-export type PathRule = PathMatcher & { readonly except?: readonly PathMatcher[] };
+/**
+ * 清单里的一条：命中 matcher 且不在 except 里。byName：这一条是按名字匹配写的（正则，不指具体位置），会撞上依赖包里同名的
+ * 文件，沙箱里工作目录下 node_modules 的放行只放开这种；没有这一项的是写成具体位置的，一律不放开
+ */
+export type PathRule = PathMatcher & { readonly except?: readonly PathMatcher[]; readonly byName?: true };
 
 /** 路径落在这条规则里：命中它、且不在它的例外里 */
 export function matchesRule(rule: PathRule, path: string, platform: NodeJS.Platform): boolean {
@@ -149,157 +151,27 @@ const slash = (path: string, platform: NodeJS.Platform) => (platform === 'win32'
 const keyOf = (path: string, platform: NodeJS.Platform) =>
   foldsCase(platform) ? slash(path, platform).toLowerCase() : slash(path, platform);
 
-/** 触及用到的数据目录布局：宿主给的，加上存储定的几处位置 */
-export type ReachPaths = HostPaths & {
-  readonly state: string;
-  readonly cache: string;
-  readonly tmp: string;
-  /** 默认工作区 */
-  readonly workspace: string;
-  /** 聊天窗口的文件夹各在它下面 */
-  readonly places: string;
-  /** 存下来就会自己生效的内容（人设、技能、她写的插件等） */
-  readonly self: string;
-  /** 会话收发与产生的附件 */
-  readonly attachments: string;
-};
-
-export interface ProtectedListsInput {
-  readonly paths: ReachPaths;
-  /** 操作系统用户的主目录 */
-  readonly userHome: string;
-  readonly platform: NodeJS.Platform;
-  /** 安装集的形态：源码形态下有 packages/；npm 形态是 create-aalis 生成的项目 */
-  readonly form: 'source' | 'npm';
-  /** 安装集以外、守护进程加载了代码或会去找代码的目录，如经链接装进来的插件、按 Node 的规则往上找包的各级 node_modules */
-  readonly codeDirs: readonly string[];
-  /** 守护进程的入口文件（启动脚本的真实路径），取不到时不给；只在 npm 形态下归宿主控制面 */
-  readonly entry?: string;
-}
-
 export interface ProtectedLists {
   readonly platform: NodeJS.Platform;
-  /** 宿主控制面（改 Aalis 自己）：命令在沙箱里跑的档位写它要问，沙箱里写不了 */
-  readonly control: readonly PathRule[];
   /**
-   * 持久化与自动执行落点：命令在沙箱里跑的档位写它要问，沙箱里写不了。由触及服务的提供者给出，装着落点的目录本身也算，
-   * 免得在别处摆好整棵子树再改名到位。伪装裸仓库要的 HEAD 与不叫 .git 的 git 目录由触及按它的 git 目录补上
-   */
-  readonly landing: readonly PathRule[];
-  /**
-   * 拒读清单：命令在沙箱里跑的档位读写它都要问，沙箱里读不到；在宿主上执行的命令（命令在宿主上跑的档位，以及批准过的
+   * 读写都要批的：命令在沙箱里跑的档位读写它都要问，沙箱里读写不了；在宿主上执行的命令（命令在宿主上跑的档位，以及批准过的
    * 宿主执行）约束不到
    */
-  readonly denyRead: readonly PathRule[];
+  readonly guardReadWrite: readonly PathRule[];
+  /**
+   * 只有写要批的：命令在沙箱里跑的档位写它要问，沙箱里写不了。伪装裸仓库要的 HEAD 与不叫 .git 的 git 目录由触及按这份触及的
+   * git 目录补上
+   */
+  readonly guardWrite: readonly PathRule[];
 }
 
-const MAC_BROWSERS = [
-  'Library/Application Support/Google',
-  'Library/Application Support/Chromium',
-  'Library/Application Support/BraveSoftware',
-  'Library/Application Support/Microsoft Edge',
-  'Library/Application Support/Microsoft Edge Beta',
-  'Library/Application Support/Microsoft Edge Dev',
-  'Library/Application Support/Microsoft Edge Canary',
-  'Library/Application Support/Firefox',
-  'Library/Application Support/Vivaldi',
-  'Library/Application Support/Arc',
-  'Library/Application Support/com.operasoftware.Opera',
-  'Library/Application Support/com.operasoftware.OperaGX',
-  'Library/Safari',
-  'Library/Containers/com.apple.Safari',
-  'Library/Cookies',
-];
-
-const LINUX_BROWSERS = [
-  '.config/google-chrome',
-  '.config/google-chrome-beta',
-  '.config/google-chrome-unstable',
-  '.config/chromium',
-  '.config/BraveSoftware',
-  '.config/microsoft-edge',
-  '.config/microsoft-edge-beta',
-  '.config/microsoft-edge-dev',
-  '.config/vivaldi',
-  '.config/opera',
-  '.mozilla',
-  'snap/firefox',
-  'snap/chromium',
-  'snap/brave',
-  // Flatpak 装的浏览器
-  '.var/app/org.mozilla.firefox',
-  '.var/app/com.google.Chrome',
-  '.var/app/org.chromium.Chromium',
-  '.var/app/com.brave.Browser',
-  '.var/app/com.microsoft.Edge',
-];
-
 /**
- * git 目录里的落点（接在 git 目录后面的正则）：钩子、配置、commondir（git 把它指向的目录当共用目录，配置与钩子都从那里取）；
- * 子模块的名字可以带斜杠、可以嵌套，按目录名列不全，modules 整棵都算；worktree 的管理目录本身也算，免得整棵改名到位
+ * git 目录里写了就会被执行或读作配置的地方（接在 git 目录后面的正则）：钩子、配置、commondir（git 把它指向的目录当共用目录，
+ * 配置与钩子都从那里取）；子模块的名字可以带斜杠、可以嵌套，按目录名列不全，modules 整棵都算；worktree 的管理目录本身也算，
+ * 免得整棵改名到位
  */
 export const GIT_DIR_LANDING =
   '(hooks(/|$)|config$|(.+/)?(config\\.worktree|commondir)$|modules(/|$)|worktrees(/[^/]+)?$)';
-
-/** 按数据目录布局、用户主目录与平台生成宿主控制面与拒读清单 */
-export function protectedLists(input: ProtectedListsInput): Omit<ProtectedLists, 'landing'> {
-  const { paths, platform } = input;
-  const mac = platform === 'darwin';
-  const linux = platform === 'linux';
-  // 用户主目录是根目录（容器里常见）时拼出的是 /.ssh，不是 //.ssh
-  const userHome = input.userHome.replace(/\/+$/, '');
-  const inUserHome = (...rels: string[]): PathRule[] => rels.map(rel => ({ path: `${userHome}/${rel}` }));
-  return {
-    platform,
-    control: [
-      // 数据目录下除默认工作区、聊天窗口的文件夹、临时区与 self（落点的默认条目里有它）以外的全部。主配置与 secrets.yaml 常链接到别处
-      // （dotfiles 仓库），布局里的目录也可能链接到别的磁盘：另以它们为根各列一条，才能按真实路径补上（withRealRoots）
-      { path: paths.data, except: [paths.workspace, paths.places, paths.tmp, paths.self].map(path => ({ path })) },
-      ...[paths.config, paths.secrets, paths.state, paths.logs, paths.cache, paths.run, paths.attachments].map(
-        path => ({
-          path,
-        }),
-      ),
-      // 守护进程加载的代码：安装集的依赖与构建产物（源码形态下另有各包的），以及安装集以外加载的插件
-      { path: `${paths.app}/node_modules` },
-      { path: `${paths.app}/dist` },
-      { under: paths.app, rest: '^/packages/[^/]+/(dist|node_modules)(/|$)' },
-      ...input.codeDirs.map(path => ({ path })),
-      // npm 形态：每次启动在宿主上执行的入口，与插件发现读依赖的 package.json（源码形态下它们是在改的源码）
-      ...(input.form === 'npm'
-        ? [{ path: `${paths.app}/package.json` }, ...(input.entry ? [{ path: input.entry }] : [])]
-        : []),
-    ],
-    denyRead: [
-      // 数据目录下只放行默认工作区、聊天窗口的文件夹、self 三个目录整个、本实例的日志与主配置；本会话临时区由触及按会话
-      // 放回。secrets.yaml 与布局里拒读的目录另各列一条，理由同宿主控制面
-      {
-        path: paths.data,
-        except: [paths.workspace, paths.places, paths.self, paths.logs, paths.config].map(path => ({ path })),
-      },
-      ...[paths.secrets, paths.state, paths.cache, paths.run, paths.tmp, paths.attachments].map(path => ({ path })),
-      // 同一部署下其他实例的数据目录：部署目录下缺省的 data/ 与别的 profile 的 data-<名>/
-      { under: paths.app, rest: `^/${DATA_DIR_NAME}(-[^/]*)?(/|$)`, except: [{ path: paths.data }] },
-      // 凭据
-      ...inUserHome(
-        '.ssh',
-        '.aws',
-        '.config/gh',
-        '.gnupg',
-        '.npmrc',
-        '.netrc',
-        '.git-credentials',
-        '.docker/config.json',
-        '.kube/config',
-      ),
-      ...(mac ? inUserHome('Library/Keychains') : []),
-      { pattern: '/\\.env[^/]*(/|$)', except: [{ pattern: '/\\.env\\.(example|sample|template)$' }] },
-      // 浏览器的配置与数据
-      ...(mac ? inUserHome(...MAC_BROWSERS) : []),
-      ...(linux ? inUserHome(...LINUX_BROWSERS) : []),
-    ],
-  };
-}
 
 /**
  * 按真实路径补一份，路径上有符号链接（`realOf` 给出的真实路径与写法不同）的才补：
@@ -336,7 +208,7 @@ export function withRealRoots(lists: ProtectedLists, realOf: (path: string) => s
           : matcher;
       return [rule, { path: real, ...(rule.except && { except: rule.except.map(moved) }) }];
     });
-  return { ...lists, control: expand(lists.control), landing: expand(lists.landing), denyRead: expand(lists.denyRead) };
+  return { ...lists, guardReadWrite: expand(lists.guardReadWrite), guardWrite: expand(lists.guardWrite) };
 }
 
 // ════════════════════════════════════════════════════════════
@@ -352,7 +224,7 @@ export interface ReachInput {
   readonly place: { readonly home: string };
   /** 会话所在场所的附加可写目录 */
   readonly extraRoots: readonly string[];
-  /** 主目录与附加目录所在仓库的 git 目录（common dir）：写限在围栏内的档位可写，落点除外 */
+  /** 主目录与附加目录所在仓库的 git 目录（common dir）：写限在围栏内的档位可写，里面只有写要批的除外 */
   readonly gitDirs: readonly string[];
   /** 本会话临时区 */
   readonly sessionTmp: string;
@@ -410,7 +282,7 @@ interface LocalReachBase {
   readonly proxy: CommandProxy;
   /** 命令的上限：属性 limited 的档位才有 */
   readonly limits?: CommandLimits;
-  /** 这份触及的三张清单：落点按仓库的 git 目录补上（见 resolveReach） */
+  /** 这份触及的两张清单：只有写要批的按仓库的 git 目录补上（见 resolveReach） */
   readonly lists: ProtectedLists;
 }
 
@@ -432,8 +304,8 @@ export type Reach = { readonly exec: 'none' } | LocalReach;
 export const NO_LOCAL_EFFECT: Reach = Object.freeze({ exec: 'none' });
 
 /**
- * 解析触及：档位有本地效果的有本地效果。落点按这份触及的 git 目录补上：git 目录不一定叫 .git（裸仓库、分开放的 git 目录），它本身
- * 与它里面的落点照样拦；伪装裸仓库要的 HEAD 是落点，.git 与这些 git 目录里的除外
+ * 解析触及：档位有本地效果的有本地效果。只有写要批的按这份触及的 git 目录补上：git 目录不一定叫 .git（裸仓库、分开放的 git
+ * 目录），它本身与它里面的 GIT_DIR_LANDING 照样拦；伪装裸仓库要的 HEAD 也算，.git 与这些 git 目录里的除外
  */
 export function resolveReach(input: ReachInput): Reach {
   const traits = TIER_TRAITS[input.tier];
@@ -444,9 +316,9 @@ export function resolveReach(input: ReachInput): Reach {
   const fenced = [...new Set([...fence, ...input.gitDirs, input.sessionTmp])];
   const workRoots = traits.write === 'fence' ? fence : [];
   const writable = traits.write === 'fence' ? fenced : traits.write === 'tmp' ? [input.sessionTmp] : [];
-  const landing = [
-    ...input.lists.landing,
-    { pattern: '/HEAD$', except: [{ pattern: '/\\.git/' }, ...input.gitDirs.map(path => ({ path }))] },
+  const guardWrite: PathRule[] = [
+    ...input.lists.guardWrite,
+    { pattern: '/HEAD$', except: [{ pattern: '/\\.git/' }, ...input.gitDirs.map(path => ({ path }))], byName: true },
     ...input.gitDirs.map(dir => ({ under: dir, rest: `^($|/${GIT_DIR_LANDING})` })),
   ];
   const local: LocalReachBase = {
@@ -460,7 +332,7 @@ export function resolveReach(input: ReachInput): Reach {
       network !== undefined && (input.commandNetwork === 'tier' ? network : input.commandNetwork) === 'on',
     proxy: input.proxy,
     ...(traits.exec === 'sandbox' && traits.limited && { limits: input.limits }),
-    lists: { ...input.lists, landing },
+    lists: { ...input.lists, guardWrite },
   };
   return traits.exec === 'sandbox' ? { ...local, exec: 'sandbox', traits } : { ...local, exec: 'host', traits };
 }
@@ -476,12 +348,11 @@ export type ReachRequest =
   | { readonly effect: 'network' };
 
 /**
- * 要问的原因：越界（范围外读、范围外写、宿主执行、命令默认不联网时联网），与三样保护（写宿主控制面、读写拒读清单、
- * 写落点）
+ * 要问的原因：越界（范围外读、范围外写、宿主执行、命令默认不联网时联网），与两张清单（读或写「读写都要批」里的，写「只有写要批」里的）
  */
 export type ReachAskReason =
   | { readonly kind: 'boundary'; readonly target: 'read-path' | 'write-path' | 'host-exec' | 'network' }
-  | { readonly kind: 'control-plane' | 'deny-read' | 'landing' };
+  | { readonly kind: 'guard-read-write' | 'guard-write' };
 
 /**
  * 判定：放行；问；拒——没有本地效果，按编号够到文件的写法（判不出是哪个路径，不可申请），或越界策略为拒（带着本来要问的原因）
@@ -494,16 +365,17 @@ export type ReachDecision =
 
 const ALLOW: ReachDecision = { verdict: 'allow' };
 const WRITE_PATH: ReachAskReason = { kind: 'boundary', target: 'write-path' };
+const GUARD_READ_WRITE: ReachAskReason = { kind: 'guard-read-write' };
 
 /** macOS 上按卷与文件编号够到文件的两种写法：取不到真实路径，判不出是哪个路径 */
 const BY_ID_ROOTS = ['/.vol', '/.resolve'];
 
 /**
- * 判一个目标放行、问或拒。没有本地效果的一律拒；命令在宿主上跑的档位（全权）一律放行，三样保护也不拦；其余按属性：
+ * 判一个目标放行、问或拒。没有本地效果的一律拒；命令在宿主上跑的档位（全权）一律放行，两张清单也不拦；其余按属性：
  * - macOS 上按编号够到文件的写法（BY_ID_ROOTS 下的路径）读写一律拒；
- * - 三样保护不论在不在围栏内都要问：写宿主控制面，读拒读清单（本会话临时区除外），写拒读清单里的路径与读同样（排在落点与
- *   可写的根之前），写落点；读环境变量与读拒读清单里的同样问（里面有密钥）；
- * - 整个换掉一个路径（whole）时，它是宿主控制面某条以具体目录或文件为根的规则的根本身或上级的，按宿主控制面问：换掉上级就
+ * - 两张清单不论在不在围栏内都要问：读写都要批的（本会话临时区除外）读与写都问，排在只有写要批的与可写的根之前；只有写要批的
+ *   写要问；读环境变量与读「读写都要批」里的同样问（里面有密钥）；
+ * - 整个换掉一个路径（whole）时，它是某张清单里一条写成具体位置的规则（{ path }）的根本身或上级的，按那张清单问：换掉上级就
  *   换掉了里面受保护的那一条，不用写它本身。
  */
 export function judgeReach(reach: Reach, request: ReachRequest): ReachDecision {
@@ -516,15 +388,18 @@ export function judgeReach(reach: Reach, request: ReachRequest): ReachDecision {
   const within = (root: string, path: string) => matchesRule({ path: root }, path, lists.platform);
   const listed = (rules: readonly PathRule[], path: string) =>
     rules.some(rule => matchesRule(rule, path, lists.platform));
-  const denyRead = (path: string) => !within(reach.sessionTmp, path) && listed(lists.denyRead, path);
+  const guarded = (path: string) => !within(reach.sessionTmp, path) && listed(lists.guardReadWrite, path);
+  /** 整个换掉 path 就换掉了 rules 里一条写成具体位置的规则：path 是它的根本身或上级 */
+  const replaces = (rules: readonly PathRule[], path: string) =>
+    rules.some(rule => 'path' in rule && within(path, rule.path));
   if ('path' in request && lists.platform === 'darwin' && BY_ID_ROOTS.some(root => within(root, request.path)))
     return { verdict: 'deny', rule: 'by-id-path' };
   switch (request.effect) {
     case 'read': {
-      if ('env' in request) return ask({ kind: 'deny-read' });
+      if ('env' in request) return ask(GUARD_READ_WRITE);
       const { path } = request;
       if (within(reach.sessionTmp, path)) return ALLOW;
-      if (denyRead(path)) return ask({ kind: 'deny-read' });
+      if (guarded(path)) return ask(GUARD_READ_WRITE);
       return traits.read === 'fence' && !reach.readRoots?.some(root => within(root, path))
         ? ask({ kind: 'boundary', target: 'read-path' })
         : ALLOW;
@@ -535,13 +410,9 @@ export function judgeReach(reach: Reach, request: ReachRequest): ReachDecision {
       return reach.commandNetwork ? ALLOW : ask({ kind: 'boundary', target: 'network' });
     case 'write': {
       const { path } = request;
-      if (
-        listed(lists.control, path) ||
-        (request.whole && lists.control.some(rule => 'path' in rule && within(path, rule.path)))
-      )
-        return ask({ kind: 'control-plane' });
-      if (denyRead(path)) return ask({ kind: 'deny-read' });
-      if (listed(lists.landing, path)) return ask({ kind: 'landing' });
+      if (guarded(path) || (request.whole && replaces(lists.guardReadWrite, path))) return ask(GUARD_READ_WRITE);
+      if (listed(lists.guardWrite, path) || (request.whole && replaces(lists.guardWrite, path)))
+        return ask({ kind: 'guard-write' });
       return reach.writable.some(root => within(root, path)) ? ALLOW : ask(WRITE_PATH);
     }
   }
@@ -555,7 +426,7 @@ export function judgeReach(reach: Reach, request: ReachRequest): ReachDecision {
  * 沙箱策略：只由触及生成，工具不自己拼。各段的先后（后面的压过前面的），生成器照这个顺序翻译：
  * - 读：默认可读（有 readWithin 时默认拒，只放它列的根与命令运行少不了的系统目录、工具链目录）→ readDeny 拒 →
  *   readAllow 放回；
- * - 写：默认拒 → write 放 → writeDeny 拒 → writeExceptions 放回 → controlDeny 拒 → writeAllow 放回。
+ * - 写：默认拒 → write 放 → writeDeny 拒 → writeExceptions 放回 → locatedDeny 拒 → writeAllow 放回。
  */
 export interface SandboxPolicy {
   /**
@@ -563,19 +434,19 @@ export interface SandboxPolicy {
    * 没有时默认可读
    */
   readonly readWithin?: readonly string[];
-  /** 拒读清单（规则自带例外） */
+  /** 读写都要批的（规则自带例外） */
   readonly readDeny: readonly PathRule[];
-  /** 拒读之后放回：本会话临时区，与这条命令批过的拒读清单里的确切路径 */
+  /** 拒读之后放回：本会话临时区，与这条命令批过的「读写都要批」里的确切路径 */
   readonly readAllow: readonly PathRule[];
   /** 可写的根，含这条命令批过的范围外写 */
   readonly write: readonly string[];
-  /** 落点与拒读清单拒写（本会话临时区不算在拒读清单里） */
+  /** 两张清单里按名字匹配写的（byName）拒写（本会话临时区不算在读写都要批的里） */
   readonly writeDeny: readonly PathRule[];
   /** 拒写之后放回：锚定在可写范围各根下的项目内 node_modules */
   readonly writeExceptions: readonly PathRule[];
-  /** 宿主控制面拒写，排在上面各段之后 */
-  readonly controlDeny: readonly PathRule[];
-  /** 最后放回：这条命令批过的落点、拒读清单与宿主控制面里的写，只放那一个确切路径 */
+  /** 两张清单里写成具体位置的拒写（同样不算本会话临时区），排在上面各段之后 */
+  readonly locatedDeny: readonly PathRule[];
+  /** 最后放回：这条命令批过的两张清单里的写，只放那一个确切路径 */
   readonly writeAllow: readonly PathRule[];
   /**
    * 命令联网：off 不联网；联网时出网只连得上本机 proxyPort 上的公网代理，直连别处、连本机别的端口都拒。两种都不管命令自己起的
@@ -606,9 +477,9 @@ export function commandOnline(reach: Reach, approved: readonly ReachRequest[]): 
 /**
  * 按触及生成这条命令的沙箱策略；命令不在沙箱里执行的触及（没有本地效果，或命令在宿主上跑的档位）没有沙箱策略。approved 是这条
  * 命令批过的目标，此刻仍要问的才放，按要问的原因放：范围外读、范围外写的路径并进可读、可写的根（其下要按别的原因问的照样拒）；
- * 拒读清单里的读，与落点、拒读清单、宿主控制面里的写只放那一个确切路径；该联网（{@link commandOnline}）且有公网代理时联网，只连
- * 得上它。确切路径的写放在宿主控制面拒写之后：判定先认宿主控制面，按落点或拒读清单批过的路径不在宿主控制面里，放在哪一段
- * 结果相同
+ * 「读写都要批」里的读，与两张清单里的写只放那一个确切路径，放在各段拒写之后：批过的是这个路径本身，不论它落在哪一段；该联网
+ * （{@link commandOnline}）且有公网代理时联网，只连得上它。工作目录下 node_modules 的放行排在按名字匹配写的拒写之后、写成具体位置
+ * 的拒写之前：装依赖写进来的同名文件放得进，写成具体位置的一处在哪都拦
  */
 export function sandboxPolicyOf(reach: Reach, approved: readonly ReachRequest[] = []): SandboxPolicy {
   if (reach.exec !== 'sandbox') throw new Error(`这次调用的命令不在沙箱里执行（${reach.exec}），没有沙箱策略`);
@@ -618,17 +489,21 @@ export function sandboxPolicyOf(reach: Reach, approved: readonly ReachRequest[] 
       'path' in request && request.effect === effect && (reason.kind === 'boundary') === root ? [request.path] : [],
     );
   const exact = (effect: 'read' | 'write') => paths(effect, false).map(path => ({ under: path, rest: '^$' }));
+  const writeGuards: readonly PathRule[] = [
+    ...reach.lists.guardReadWrite.map(rule => ({
+      ...rule,
+      except: [...(rule.except ?? []), { path: reach.sessionTmp }],
+    })),
+    ...reach.lists.guardWrite,
+  ];
   return {
     ...(reach.traits.read === 'fence' && { readWithin: [...(reach.readRoots ?? []), ...paths('read', true)] }),
-    readDeny: reach.lists.denyRead,
+    readDeny: reach.lists.guardReadWrite,
     readAllow: [{ path: reach.sessionTmp }, ...exact('read')],
     write: [...reach.writable, ...paths('write', true)],
-    writeDeny: [
-      ...reach.lists.landing,
-      ...reach.lists.denyRead.map(rule => ({ ...rule, except: [...(rule.except ?? []), { path: reach.sessionTmp }] })),
-    ],
+    writeDeny: writeGuards.filter(rule => rule.byName),
     writeExceptions: reach.workRoots.map(root => ({ under: root, rest: '^/(.*/)?node_modules/' })),
-    controlDeny: reach.lists.control,
+    locatedDeny: writeGuards.filter(rule => !rule.byName),
     writeAllow: exact('write'),
     network: commandOnline(reach, approved) && 'port' in reach.proxy ? { proxyPort: reach.proxy.port } : 'off',
     unixSockets: [...reach.workRoots, reach.sessionTmp],
@@ -688,7 +563,7 @@ export interface ReachCredential {
   ): Promise<ReachVerdict>;
   /**
    * 存储兜底：判一个绝对路径此刻能不能读写，路径同样先规整；whole 同 {@link ReachRequest}（整个换掉这个路径：改名、删除、
-   * 移走的两端）。认这次调用批过的一次性目标：批的那一个路径；批过读的，它下面只是范围外读的也认（落进拒读清单等要按别的原因
+   * 移走的两端）。认这次调用批过的一次性目标：批的那一个路径；批过读的，它下面只是范围外读的也认（落进两张清单等要按别的原因
    * 问的不认）
    */
   allows(effect: 'read' | 'write', path: string, whole?: true): Promise<boolean>;

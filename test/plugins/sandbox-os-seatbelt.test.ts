@@ -12,10 +12,10 @@ import { seatbeltProfile } from '../../packages/plugin-sandbox-os/src/seatbelt.j
 // ════════════════════════════════════════════════════════════
 // macOS 沙箱（Seatbelt）：触及给的沙箱策略经 seatbeltProfile 翻成规则，用真实的 sandbox-exec 跑，与沙箱服务的 spawn 同一份规则；
 // 只在 macOS 上测。各段按策略的先后：
-// - 写：只有可写的根；拒写（目录、整条路径的正则、目录加余下一截的正则，规则自带的例外）→ 放回 → 宿主控制面拒写压过放回
+// - 写：只有可写的根；拒写（目录、整条路径的正则、目录加余下一截的正则，规则自带的例外）→ 放回 → 具体位置的拒写压过放回
 //   → 最后放回的确切路径压过一切；拒写规则的根在可写的根里时，根的各级上级不能改名、删除；硬链接与符号链接写不到根外。正则
 //   不分大小写。
-// - 读：默认可读，拒读清单读不到、放回的读得到；读限在根里时根外读不到、列不出，系统命令照常，给的工具链目录里读得到，放回的
+// - 读：默认可读，拒读的读不到、放回的读得到；读限在根里时根外读不到、列不出，系统命令照常，给的工具链目录里读得到，放回的
 //   确切路径读得到，经根目录下的链接（/etc、/var、/tmp）写的路径照真实路径判；sh 与命令行工具的转发程序（/usr/bin/git 等）照常。
 // - 联网：关时连不上本机端口，也监听不了；开时只连得上公网代理的端口，本机别的端口经 127.0.0.1、0.0.0.0、::1 与 IPv4 映射的
 //   IPv6 写法都连不上，UDP 也发不过去，起的服务照样能监听、应答；unix socket 只连得上、建得出给的目录里的；解析主机名的 socket
@@ -56,7 +56,7 @@ const policy = (over: Partial<SandboxPolicy> = {}): SandboxPolicy => ({
   write: [W],
   writeDeny: [],
   writeExceptions: [],
-  controlDeny: [],
+  locatedDeny: [],
   writeAllow: [],
   network: 'off',
   unixSockets: [],
@@ -133,7 +133,7 @@ describe.skipIf(!darwin)('Seatbelt 沙箱的写', () => {
     expect(writes(p, join(W, 'pzqqr', 'x', 'f'))).toBe(true);
   });
 
-  it('规则自带的例外不拦；拒写之后放回的照写；宿主控制面压过放回', () => {
+  it('规则自带的例外不拦；拒写之后放回的照写；具体位置的拒写压过放回', () => {
     mkdirSync(join(W, 'locked', 'node_modules', 'ctl'), { recursive: true });
     const p = policy({
       writeDeny: [
@@ -141,7 +141,7 @@ describe.skipIf(!darwin)('Seatbelt 沙箱的写', () => {
         { path: join(W, 'locked') },
       ],
       writeExceptions: [{ under: W, rest: '^/locked/node_modules/' }],
-      controlDeny: [{ path: join(W, 'locked', 'node_modules', 'ctl') }],
+      locatedDeny: [{ path: join(W, 'locked', 'node_modules', 'ctl') }],
     });
     expect(writes(p, join(W, '.env.local'))).toBe(false);
     expect(writes(p, join(W, '.env.example'))).toBe(true);
@@ -150,21 +150,21 @@ describe.skipIf(!darwin)('Seatbelt 沙箱的写', () => {
     expect(writes(p, join(W, 'locked', 'node_modules', 'ctl', 'x'))).toBe(false);
   });
 
-  it('最后放回的确切路径：宿主控制面与拒写里的、可写的根外的都写得进，只限那一个路径', () => {
+  it('最后放回的确切路径：两段拒写里的、可写的根外的都写得进，只限那一个路径', () => {
     mkdirSync(join(W, 'ctl'));
     const p = policy({
-      writeDeny: [{ path: join(W, 'landing') }],
-      controlDeny: [{ path: join(W, 'ctl') }],
+      writeDeny: [{ path: join(W, 'denied') }],
+      locatedDeny: [{ path: join(W, 'ctl') }],
       writeAllow: [
         { under: join(W, 'ctl', 'x'), rest: '^$' },
-        { under: join(W, 'landing'), rest: '^$' },
+        { under: join(W, 'denied'), rest: '^$' },
         { under: join(O, 'f'), rest: '^$' },
       ],
     });
     expect(writes(p, join(W, 'ctl', 'x'))).toBe(true);
     expect(writes(p, join(W, 'ctl', 'y'))).toBe(false);
-    expect(run(p, `mkdir '${join(W, 'landing')}'`).status).toBe(0);
-    expect(writes(p, join(W, 'landing', 'a'))).toBe(false);
+    expect(run(p, `mkdir '${join(W, 'denied')}'`).status).toBe(0);
+    expect(writes(p, join(W, 'denied', 'a'))).toBe(false);
     expect(writes(p, join(O, 'f'))).toBe(true);
     expect(writes(p, join(O, 'g'))).toBe(false);
   });
@@ -173,7 +173,7 @@ describe.skipIf(!darwin)('Seatbelt 沙箱的写', () => {
     mkdirSync(join(W, 'app', 'node_modules'), { recursive: true });
     mkdirSync(join(W, 'app', 'packages', 'a', 'dist'), { recursive: true });
     const p = policy({
-      controlDeny: [
+      locatedDeny: [
         { path: join(W, 'app', 'node_modules') },
         { under: join(W, 'app'), rest: '^/packages/[^/]+/(dist|node_modules)(/|$)' },
       ],
@@ -188,7 +188,7 @@ describe.skipIf(!darwin)('Seatbelt 沙箱的写', () => {
 });
 
 describe.skipIf(!darwin)('Seatbelt 沙箱的读', () => {
-  it('默认可读；拒读清单里的读不到，放回的读得到', () => {
+  it('默认可读；拒读的读不到，放回的读得到', () => {
     mkdirSync(join(O, 'back'));
     writeFileSync(join(O, 's'), 'secret');
     writeFileSync(join(O, 'back', 't'), 'ok');

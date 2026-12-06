@@ -18,7 +18,7 @@ import { codeOf, DEFAULT_PLACE, LIMITS, LISTS, PATHS, PROJECT, reachOf, SESSION_
 
 // ════════════════════════════════════════════════════════════
 // 触及：按档位判，不看这一轮是谁（谁能做交给门槛）。关闭档没有本地效果；全权档一律放行；其余各档读、写、执行、联网都按档位的
-// 属性判，不比较档位名，三样保护（宿主控制面、拒读清单、落点）要问。
+// 属性判，不比较档位名，两张清单（读写都要批的、只有写要批的）要问。
 // 判定的短码见 fixtures/reach.ts 的 codeOf。五列依次是关闭、只读、隔离、工作区、全权。
 // ════════════════════════════════════════════════════════════
 
@@ -27,9 +27,8 @@ const W = 'ask:write-path';
 const RP = 'ask:read-path';
 const H = 'ask:host-exec';
 const N = 'ask:network';
-const L = 'ask:landing';
-const C = 'ask:control-plane';
-const R = 'ask:deny-read';
+const G = 'ask:guard-write';
+const R = 'ask:guard-read-write';
 const NONE = 'deny:no-local-effect';
 
 type Row = [
@@ -190,25 +189,27 @@ describe('读：按档位的属性', () => {
     '/u/.config/google-chrome/Default/Cookies',
     '/u/code/proj/.env',
     '/u/code/proj/.env.local',
-    `${DEFAULT_PLACE.home}/.env`, // 默认工作区在数据目录的拒读里重新放行，.env 照样拒
+    `${DEFAULT_PLACE.home}/.env`, // 默认工作区在 Aalis 的数据里放行，.env 照样要问
   ];
   const codes = (tier: AccessTier, paths: string[], input: Partial<ReachInput> = {}) =>
     paths.map(path => codeOf(judgeReach(reachOf({ tier, ...PROJECT, ...input }), read(path))));
 
-  it.each(['readonly', 'workspace'] as const)('%s：全机，拒读清单里的要问', tier => {
+  it.each(['readonly', 'workspace'] as const)('%s：全机，读写都要批的要问', tier => {
     expect(codes(tier, allowed).filter(code => code !== A)).toEqual([]);
     expect(codes(tier, denied).filter(code => code !== R)).toEqual([]);
   });
 
-  it('全权：一律放行，拒读清单里的也是', () => {
+  it('全权：一律放行，读写都要批的也是', () => {
     expect(codes('full', [...allowed, ...denied]).filter(code => code !== A)).toEqual([]);
   });
 
-  it('越界策略为拒时拒读清单里的直接拒', () => {
-    expect(codes('workspace', denied, { onBoundary: 'deny' }).filter(code => code !== 'refuse:deny-read')).toEqual([]);
+  it('越界策略为拒时读写都要批的直接拒', () => {
+    expect(
+      codes('workspace', denied, { onBoundary: 'deny' }).filter(code => code !== 'refuse:guard-read-write'),
+    ).toEqual([]);
   });
 
-  it('隔离档：只有围栏、仓库的 git 目录与本会话临时区；别处要问，拒读清单里的要问，越界策略为拒时别处直接拒', () => {
+  it('隔离档：只有围栏、仓库的 git 目录与本会话临时区；别处要问，读写都要批的要问，越界策略为拒时别处直接拒', () => {
     const inside = [
       '/u/code/proj/src/a.ts',
       '/u/code/proj/.env.example',
@@ -255,40 +256,40 @@ describe('写：按档位', () => {
         ['附加可写目录', write('/u/extra/x'), NONE, W, A, A, A],
         ['仓库的 git 目录', write('/u/code/proj/.git/objects/ab/cd'), NONE, W, A, A, A],
         ['本会话临时区', write(`${SESSION_TMP}/x`), NONE, A, A, A, A],
-        ['self 下的技能：落点', write(`${PATHS.self}/skills/s/SKILL.md`), NONE, L, L, L, A],
-        ['写拒读清单里的按读判，围栏里的也要问', write('/u/code/proj/.env'), NONE, R, R, R, A],
-        ['拒读清单与落点都列着的（~/.ssh）按拒读清单', write('/u/.ssh/authorized_keys'), NONE, R, R, R, A],
+        ['self 下的技能：只有写要批', write(`${PATHS.self}/skills/s/SKILL.md`), NONE, G, G, G, A],
+        ['写读写都要批的按读判，围栏里的也要问', write('/u/code/proj/.env'), NONE, R, R, R, A],
+        ['两张清单都列着的（~/.ssh）按读写都要批', write('/u/.ssh/authorized_keys'), NONE, R, R, R, A],
         ['仓库的其他 worktree', write('/u/code/proj-wt-b/x'), NONE, W, W, W, A],
         ['范围外', write('/u/elsewhere/x'), NONE, W, W, W, A],
         ['默认工作区', write(`${PATHS.workspace}/x`), NONE, W, W, W, A],
-        ['别的会话的临时区：拒读清单里', write(`${PATHS.tmp}/sessions/b3Q/x`), NONE, R, R, R, A],
-        ['同一部署下其他实例的数据目录：拒读清单里', write('/opt/aalis/data-dev/state/x'), NONE, R, R, R, A],
-        ['落点：git 钩子', write('/u/code/proj/.git/hooks/pre-commit'), NONE, L, L, L, A],
-        ['落点：git 配置', write('/u/code/proj/.git/config'), NONE, L, L, L, A],
-        ['落点：~/.gitconfig', write('/u/.gitconfig'), NONE, L, L, L, A],
-        ['落点：项目指令', write('/u/code/proj/AGENTS.md'), NONE, L, L, L, A],
-        ['宿主控制面：插件状态', write(`${PATHS.state}/x`), NONE, C, C, C, A],
-        ['宿主控制面：主配置', write(PATHS.config), NONE, C, C, C, A],
-        ['宿主控制面：secrets.yaml', write(PATHS.secrets), NONE, C, C, C, A],
-        ['宿主控制面：日志', write(`${PATHS.logs}/latest.log`), NONE, C, C, C, A],
-        ['self 下的编排定义：落点', write(`${PATHS.self}/workflow/daily.yaml`), NONE, L, L, L, A],
-        ['宿主控制面：数据目录里布局以外的', write(`${PATHS.data}/zz-other/x`), NONE, C, C, C, A],
-        ['宿主控制面：安装集的依赖', write('/opt/aalis/node_modules/x/index.js'), NONE, C, C, C, A],
-        ['宿主控制面：安装集的构建产物', write('/opt/aalis/packages/core/dist/index.js'), NONE, C, C, C, A],
-        ['宿主控制面：安装集外的插件目录', write('/opt/plugins/zz-ext/index.js'), NONE, C, C, C, A],
+        ['别的会话的临时区：读写都要批', write(`${PATHS.tmp}/sessions/b3Q/x`), NONE, R, R, R, A],
+        ['同一部署下其他实例的数据目录：读写都要批', write('/opt/aalis/data-dev/state/x'), NONE, R, R, R, A],
+        ['git 钩子', write('/u/code/proj/.git/hooks/pre-commit'), NONE, G, G, G, A],
+        ['git 配置', write('/u/code/proj/.git/config'), NONE, G, G, G, A],
+        ['~/.gitconfig', write('/u/.gitconfig'), NONE, G, G, G, A],
+        ['项目指令', write('/u/code/proj/AGENTS.md'), NONE, G, G, G, A],
+        ['Aalis 的数据：插件状态', write(`${PATHS.state}/x`), NONE, R, R, R, A],
+        ['Aalis 的配置：主配置', write(PATHS.config), NONE, G, G, G, A],
+        ['Aalis 的数据：secrets.yaml', write(PATHS.secrets), NONE, R, R, R, A],
+        ['Aalis 的日志', write(`${PATHS.logs}/latest.log`), NONE, G, G, G, A],
+        ['self 下的编排定义：只有写要批', write(`${PATHS.self}/workflow/daily.yaml`), NONE, G, G, G, A],
+        ['Aalis 的数据：数据目录里布局以外的', write(`${PATHS.data}/zz-other/x`), NONE, R, R, R, A],
+        ['Aalis 的程序：安装集的依赖', write('/opt/aalis/node_modules/x/index.js'), NONE, G, G, G, A],
+        ['Aalis 的程序：安装集的构建产物', write('/opt/aalis/packages/core/dist/index.js'), NONE, G, G, G, A],
+        ['Aalis 的程序：安装集外的插件目录', write('/opt/plugins/zz-ext/index.js'), NONE, G, G, G, A],
       ],
       PROJECT,
     );
   });
 
-  it('整个换掉一个路径（改名、删除、移走）：是宿主控制面某条规则的根本身或它的上级的，按宿主控制面问；别的照写判', () => {
+  it('整个换掉一个路径（改名、删除、移走）：是某条写成具体位置的规则的根本身或它的上级的，按那张清单问；别的照写判', () => {
     const whole = (path: string): ReachRequest => ({ effect: 'write', path, whole: true });
     expectRows(
       [
-        ['数据目录的上级（用户主目录）', whole('/u'), NONE, C, C, C, A],
-        ['安装集的上级', whole('/opt'), NONE, C, C, C, A],
-        ['安装集外的插件目录本身', whole('/opt/plugins/zz-ext'), NONE, C, C, C, A],
-        ['登记的目录的上级（不装着宿主控制面）', whole('/u/code'), NONE, W, W, W, A],
+        ['数据目录的上级（用户主目录）', whole('/u'), NONE, R, R, R, A],
+        ['安装集的上级', whole('/opt'), NONE, G, G, G, A],
+        ['安装集外的插件目录本身', whole('/opt/plugins/zz-ext'), NONE, G, G, G, A],
+        ['登记的目录的上级（不装着写成具体位置的条目）', whole('/u/code'), NONE, W, W, W, A],
         ['登记的目录里的文件', whole('/u/code/proj/src/a.ts'), NONE, W, A, A, A],
         ['数据目录里放行的默认工作区本身', whole(PATHS.workspace), NONE, W, W, W, A],
       ],
@@ -309,10 +310,10 @@ describe('写：按档位', () => {
     expect(codeOf(judgeReach(darwin('workspace'), { effect: 'read', path: '/u/.volume/a' }))).toBe('allow');
   });
 
-  it('伪装裸仓库要的 HEAD 是落点，仓库的 git 目录里的除外', () => {
+  it('伪装裸仓库要的 HEAD 只有写要批，仓库的 git 目录里的除外', () => {
     expectRows(
       [
-        ['git 目录以外的 HEAD', write('/u/code/proj/fake/HEAD'), NONE, L, L, L, A],
+        ['git 目录以外的 HEAD', write('/u/code/proj/fake/HEAD'), NONE, G, G, G, A],
         ['.git 里的 HEAD', write('/u/code/proj/.git/HEAD'), NONE, W, A, A, A],
         ['worktree 的 HEAD', write('/u/code/proj/.git/worktrees/wt/HEAD'), NONE, W, A, A, A],
       ],
@@ -320,20 +321,20 @@ describe('写：按档位', () => {
     );
   });
 
-  it('git 目录不叫 .git（裸仓库加 worktree）：按这份触及的 git 目录补上落点，它里面的 HEAD 不算', () => {
+  it('git 目录不叫 .git（裸仓库加 worktree）：按这份触及的 git 目录补上钩子与配置，它里面的 HEAD 不算', () => {
     expectRows(
       [
-        ['钩子', write('/u/code/proj.git/hooks/pre-commit'), NONE, L, L, L, A],
-        ['配置', write('/u/code/proj.git/config'), NONE, L, L, L, A],
-        ['commondir', write('/u/code/proj.git/commondir'), NONE, L, L, L, A],
-        ['worktree 的配置', write('/u/code/proj.git/worktrees/wt/config.worktree'), NONE, L, L, L, A],
-        ['worktree 的管理目录', write('/u/code/proj.git/worktrees/wt'), NONE, L, L, L, A],
-        ['子模块', write('/u/code/proj.git/modules/sub/config'), NONE, L, L, L, A],
-        ['git 目录本身', write('/u/code/proj.git'), NONE, L, L, L, A],
+        ['钩子', write('/u/code/proj.git/hooks/pre-commit'), NONE, G, G, G, A],
+        ['配置', write('/u/code/proj.git/config'), NONE, G, G, G, A],
+        ['commondir', write('/u/code/proj.git/commondir'), NONE, G, G, G, A],
+        ['worktree 的配置', write('/u/code/proj.git/worktrees/wt/config.worktree'), NONE, G, G, G, A],
+        ['worktree 的管理目录', write('/u/code/proj.git/worktrees/wt'), NONE, G, G, G, A],
+        ['子模块', write('/u/code/proj.git/modules/sub/config'), NONE, G, G, G, A],
+        ['git 目录本身', write('/u/code/proj.git'), NONE, G, G, G, A],
         ['HEAD', write('/u/code/proj.git/HEAD'), NONE, W, A, A, A],
         ['worktree 的 HEAD', write('/u/code/proj.git/worktrees/wt/HEAD'), NONE, W, A, A, A],
         ['对象', write('/u/code/proj.git/objects/ab/cd'), NONE, W, A, A, A],
-        ['git 目录以外的 HEAD', write('/u/code/elsewhere/HEAD'), NONE, L, L, L, A],
+        ['git 目录以外的 HEAD', write('/u/code/elsewhere/HEAD'), NONE, G, G, G, A],
       ],
       { place: { home: '/u/code/proj-wt' }, gitDirs: ['/u/code/proj.git'] },
     );
@@ -342,8 +343,8 @@ describe('写：按档位', () => {
   it('git 目录与工作树分开放（--separate-git-dir）', () => {
     expectRows(
       [
-        ['配置', write('/u/gitdirs/sep/config'), NONE, L, L, L, A],
-        ['钩子', write('/u/gitdirs/sep/hooks/post-checkout'), NONE, L, L, L, A],
+        ['配置', write('/u/gitdirs/sep/config'), NONE, G, G, G, A],
+        ['钩子', write('/u/gitdirs/sep/hooks/post-checkout'), NONE, G, G, G, A],
         ['HEAD', write('/u/gitdirs/sep/HEAD'), NONE, W, A, A, A],
       ],
       { ...PROJECT, gitDirs: ['/u/gitdirs/sep'] },
@@ -356,7 +357,7 @@ describe('写：按档位', () => {
         ['默认工作区目录', write(`${DEFAULT_PLACE.home}/a.md`), NONE, W, A, A, A],
         ['项目目录', write('/u/code/proj/src/a.ts'), NONE, W, W, W, A],
         ['本会话临时区', write(`${SESSION_TMP}/x`), NONE, A, A, A, A],
-        ['self 下的人设：落点', write(`${PATHS.self}/persona/default.yaml`), NONE, L, L, L, A],
+        ['self 下的人设：只有写要批', write(`${PATHS.self}/persona/default.yaml`), NONE, G, G, G, A],
       ],
       {},
     );
@@ -422,15 +423,15 @@ describe('执行、联网与环境变量', () => {
 
 describe('越界策略为拒：要问的一律直接拒', () => {
   it('项目工作区', () => {
-    const [RW, RL, RH, RN] = ['refuse:write-path', 'refuse:landing', 'refuse:host-exec', 'refuse:network'];
-    const [RC, RR] = ['refuse:control-plane', 'refuse:deny-read'];
+    const [RW, RG, RH, RN] = ['refuse:write-path', 'refuse:guard-write', 'refuse:host-exec', 'refuse:network'];
+    const RR = 'refuse:guard-read-write';
     expectRows(
       [
         ['范围外写', write('/u/elsewhere/x'), NONE, RW, RW, RW, A],
-        ['落点', write('/u/.gitconfig'), NONE, RL, RL, RL, A],
-        ['self', write(`${PATHS.self}/skills/s/SKILL.md`), NONE, RL, RL, RL, A],
-        ['宿主控制面', write(PATHS.config), NONE, RC, RC, RC, A],
-        ['写拒读清单里的', write('/u/code/proj/.env'), NONE, RR, RR, RR, A],
+        ['只有写要批的', write('/u/.gitconfig'), NONE, RG, RG, RG, A],
+        ['self', write(`${PATHS.self}/skills/s/SKILL.md`), NONE, RG, RG, RG, A],
+        ['主配置', write(PATHS.config), NONE, RG, RG, RG, A],
+        ['写读写都要批的', write('/u/code/proj/.env'), NONE, RR, RR, RR, A],
         ['宿主执行', HOST_EXEC, NONE, RH, RH, RH, A],
         ['联网', COMMAND_NET, NONE, RN, RN, A, A],
         ['读环境变量', ENV, NONE, RR, RR, RR, A],

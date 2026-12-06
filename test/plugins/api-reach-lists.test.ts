@@ -1,45 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import {
-  matchesRule,
-  type PathRule,
-  type ProtectedLists,
-  protectedLists,
-  withRealRoots,
-} from '../../packages/api-reach/src/index.js';
+import { matchesRule, type PathRule, type ProtectedLists, withRealRoots } from '../../packages/api-reach/src/index.js';
 import { CODE_DIR, inList, LISTS, listsOf, PATHS, reachPaths, USER } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
-// 三张清单：宿主控制面、持久化与自动执行落点、拒读清单。宿主控制面与拒读清单由数据目录布局、用户主目录与平台生成，落点是
-// 触及插件的配置（默认条目见 reach-landing 的用例），工具边界与沙箱用同一份。路径是真实路径；macOS 与 Windows 上比较不分
-// 大小写，Windows 的分隔符两种都认。
+// 两张清单：读写都要批的、只有写要批的。条目是触及插件的两项配置（内置类别与自己加的见 reach-guards 的用例），这里取默认（内置
+// 类别全勾），工具边界与沙箱用同一份。路径是真实路径；macOS 与 Windows 上比较不分大小写，Windows 的分隔符两种都认。
 // ════════════════════════════════════════════════════════════
 
+type List = 'guardReadWrite' | 'guardWrite';
+
 /** 每个路径在清单里命中与否，与期望逐条比对 */
-function expectHits<L extends 'control' | 'landing' | 'denyRead'>(
-  list: L,
-  cases: Array<[string, boolean]>,
-  lists: Pick<ProtectedLists, 'platform' | L> = LISTS,
-) {
+function expectHits(list: List, cases: Array<[string, boolean]>, lists: ProtectedLists = LISTS) {
   expect(cases.map(([path]) => [path, inList(lists[list], path, lists)])).toEqual(cases);
 }
 
-describe('宿主控制面', () => {
-  it('数据目录下除默认工作区、聊天窗口的文件夹、临时区与 self 以外的全部；安装集的依赖与构建产物；安装集外加载的插件目录', () => {
-    expectHits('control', [
-      [`${PATHS.state}/db`, true],
+describe('Aalis 的配置与日志、Aalis 的程序（只有写要批）', () => {
+  it('主配置与日志；安装集的依赖与构建产物；安装集外加载的插件目录；数据目录里别的不在这一张', () => {
+    expectHits('guardWrite', [
       [PATHS.config, true],
-      [PATHS.secrets, true],
       [`${PATHS.logs}/latest.log`, true],
-      [`${PATHS.run}/aalis.sock`, true],
-      [`${PATHS.data}/zz-other/x`, true],
+      [`${PATHS.state}/db`, false],
+      [PATHS.secrets, false],
       [`${PATHS.workspace}/a.md`, false],
       [`${PATHS.places}/onebot/group/20001/a.md`, false],
-      [PATHS.places, false],
       [`${PATHS.tmp}/sessions/7331/x`, false],
-      // self 不在控制面里，归落点（见下文「self」）；她写的插件也在里面，宿主当代码装载，写它要批而不是一律拒
-      [`${PATHS.self}/skills/s/SKILL.md`, false],
-      [`${PATHS.self}/persona/default.yaml`, false],
-      [`${PATHS.self}/plugins/zz/dist/index.js`, false],
+      // self 整个只有写要批：她写的插件也在里面，宿主当代码装载，写它要批而不是一律拒
+      [`${PATHS.self}/plugins/zz/dist/index.js`, true],
       ['/opt/aalis/node_modules/@aalis/core/dist/index.js', true],
       ['/opt/aalis/dist/index.js', true],
       ['/opt/aalis/packages/core/dist/index.js', true],
@@ -52,9 +38,9 @@ describe('宿主控制面', () => {
     ]);
   });
 
-  it('npm 形态（create-aalis 生成的项目，数据目录在安装集里）：另有守护进程的入口与安装集的 package.json', () => {
+  it('npm 形态（create-aalis 生成的项目，数据目录在安装集里）：另有守护进程的入口与安装集的 package.json', async () => {
     const npm = (entry?: string) =>
-      protectedLists({
+      listsOf({
         paths: reachPaths('/u/proj/data', '/u/proj'),
         userHome: USER,
         platform: 'linux',
@@ -63,21 +49,21 @@ describe('宿主控制面', () => {
         ...(entry ? { entry } : {}),
       });
     expectHits(
-      'control',
+      'guardWrite',
       [
         ['/u/proj/index.mjs', true],
         ['/u/proj/package.json', true],
         ['/u/proj/README.md', false],
       ],
-      npm('/u/proj/index.mjs'),
+      await npm('/u/proj/index.mjs'),
     );
     expectHits(
-      'control',
+      'guardWrite',
       [
         ['/u/proj/index.mjs', false],
         ['/u/proj/package.json', true],
       ],
-      npm(),
+      await npm(),
     );
   });
 });
@@ -92,36 +78,27 @@ describe('按真实路径补上链接出去的根', () => {
     };
     const lists = withRealRoots(LISTS, path => real[path]);
     expectHits(
-      'control',
+      'guardReadWrite',
       [
         ['/data/aalis/state/db', true],
         ['/data/aalis/workspace/a.md', false],
+        ['/data/aalis/logs/latest.log', false],
         ['/data/aalis/places/onebot/group/20001/a.md', false],
-        ['/data/aalis/tmp/sessions/7331/x', false],
+        ['/data/aalis/tmp/sessions/7331/x', true],
         [`${PATHS.workspace}/a.md`, false],
         ['/u/dotfiles/secrets.yaml', true],
       ],
       lists,
     );
-    expectHits(
-      'denyRead',
-      [
-        ['/data/aalis/state/db', true],
-        ['/data/aalis/logs/latest.log', false],
-        ['/data/aalis/places/onebot/group/20001/a.md', false],
-        ['/u/dotfiles/secrets.yaml', true],
-      ],
-      lists,
-    );
-    expectHits('landing', [['/u/dotfiles/zshrc', true]], lists);
+    expectHits('guardWrite', [['/u/dotfiles/zshrc', true]], lists);
     expect(
-      lists.landing.length - LISTS.landing.length,
+      lists.guardWrite.length - LISTS.guardWrite.length,
       '~/.zshrc 一条，按正则写的条目在数据目录里面的那一份各一条',
-    ).toBe(1 + LISTS.landing.filter(rule => 'under' in rule && rule.under === PATHS.data).length);
-    expect(lists.denyRead.length - LISTS.denyRead.length, '数据目录与 secrets.yaml 各一条').toBe(2);
+    ).toBe(1 + LISTS.guardWrite.filter(rule => 'under' in rule && rule.under === PATHS.data).length);
+    expect(lists.guardReadWrite.length - LISTS.guardReadWrite.length, '数据目录与 secrets.yaml 各一条').toBe(2);
   });
 
-  it('数据目录布局里的目录自己链接到别处：按真实路径同样在宿主控制面与拒读清单里（各按它原本在不在）', () => {
+  it('数据目录布局里的目录自己链接到别处：按真实路径同样在两张清单里（各按它原本在哪一张）', () => {
     const real: Record<string, string> = Object.fromEntries(
       (['state', 'cache', 'run', 'logs', 'tmp', 'attachments'] as const).map(name => [
         PATHS[name],
@@ -130,19 +107,16 @@ describe('按真实路径补上链接出去的根', () => {
     );
     const lists = withRealRoots(LISTS, path => real[path]);
     expectHits(
-      'control',
+      'guardWrite',
       [
-        ['/elsewhere/state/db', true],
-        ['/elsewhere/cache/x', true],
-        ['/elsewhere/run/aalis.sock', true],
+        ['/elsewhere/state/db', false],
         ['/elsewhere/logs/latest.log', true],
         ['/elsewhere/tmp/sessions/7331/x', false],
-        ['/elsewhere/attachments/x/a.0123456789abcdef.png', true],
       ],
       lists,
     );
     expectHits(
-      'denyRead',
+      'guardReadWrite',
       [
         ['/elsewhere/state/db', true],
         ['/elsewhere/cache/x', true],
@@ -156,7 +130,7 @@ describe('按真实路径补上链接出去的根', () => {
   });
 
   it('只看某个目录下面的正则规则：这个目录的真实路径与写法不同时另加一份', async () => {
-    // 数据目录沿另一个写法给出，真实的那个自己叫 .aalis：它本身不算落点，它里面（默认工作区里的项目）再出现的 .aalis 照样算
+    // 数据目录沿另一个写法给出，真实的那个自己叫 .aalis：它本身不算，它里面（默认工作区里的项目）再出现的 .aalis 照样算
     const declared = await listsOf({
       paths: reachPaths('/link/inst/data', '/opt/aalis'),
       userHome: USER,
@@ -164,11 +138,9 @@ describe('按真实路径补上链接出去的根', () => {
       form: 'source',
       codeDirs: [],
     });
-    const real = (path: string) =>
-      path === '/u/.config' ? '/u/dotfiles/config' : path.replace('/link/inst/data', '/real/home/.aalis');
-    const lists = withRealRoots(declared, real);
+    const lists = withRealRoots(declared, path => path.replace('/link/inst/data', '/real/home/.aalis'));
     expectHits(
-      'landing',
+      'guardWrite',
       [
         ['/real/home/.aalis/workspace/a.md', false],
         ['/real/home/.aalis/workspace/repo/.aalis/settings.json', true],
@@ -176,17 +148,13 @@ describe('按真实路径补上链接出去的根', () => {
         ['/link/inst/data/workspace/a.md', false],
         ['/link/inst/data/workspace/repo/.aalis/settings.json', true],
         ['/elsewhere/.aalis/settings.json', true],
-        // 装着落点的目录本身：~/.config 链接出去时，它指向的那个目录本身也算（整个换掉它，里面的落点就跟着换了）
-        ['/u/dotfiles/config', true],
-        ['/u/dotfiles/config/zz-app/settings.json', false],
-        ['/u/dotfiles/configs', false],
       ],
       lists,
     );
   });
 
   it('只看某个目录下面的正则规则带着例外：另加的那一份里，例外的真实路径同样在', async () => {
-    // 安装集与它里面的数据目录都沿另一个写法给出：按真实路径，别的实例的数据目录照样拒读，本实例的照样是例外
+    // 安装集与它里面的数据目录都沿另一个写法给出：按真实路径，别的实例的数据目录照样读写都要批，本实例的照样是例外
     const declared = await listsOf({
       paths: reachPaths('/link/proj/data', '/link/proj'),
       userHome: USER,
@@ -196,7 +164,7 @@ describe('按真实路径补上链接出去的根', () => {
     });
     const lists = withRealRoots(declared, path => path.replace('/link/proj', '/u/proj'));
     expectHits(
-      'denyRead',
+      'guardReadWrite',
       [
         ['/u/proj/data/workspace/a.md', false],
         ['/u/proj/data/state/db', true],
@@ -207,7 +175,7 @@ describe('按真实路径补上链接出去的根', () => {
       lists,
     );
     expectHits(
-      'control',
+      'guardWrite',
       [
         ['/u/proj/packages/zz-core/dist/index.js', true],
         ['/u/proj/packages/zz-core/src/index.ts', false],
@@ -217,7 +185,7 @@ describe('按真实路径补上链接出去的根', () => {
   });
 
   it('按整条路径写的正则规则本身不补；它的例外里以具体路径给的，真实路径与写法不同时再加一项', async () => {
-    // 数据目录在安装集里、沿另一个写法给出：同一部署下别的实例的数据目录按安装集拼的正则拒读，本实例的数据目录是它的例外
+    // 数据目录在安装集里、沿另一个写法给出：同一部署下别的实例的数据目录按安装集拼的正则读写都要批，本实例的数据目录是它的例外
     const declared = await listsOf({
       paths: reachPaths('/link/proj/data', '/u/proj'),
       userHome: USER,
@@ -227,7 +195,7 @@ describe('按真实路径补上链接出去的根', () => {
     });
     const lists = withRealRoots(declared, path => path.replace('/link/proj', '/u/proj'));
     expectHits(
-      'denyRead',
+      'guardReadWrite',
       [
         ['/u/proj/data/workspace/a.md', false],
         ['/u/proj/data/state/db', true],
@@ -249,9 +217,9 @@ describe('按真实路径补上链接出去的根', () => {
   });
 });
 
-describe('拒读清单', () => {
-  it('数据目录里只放行默认工作区、聊天窗口的文件夹、self、本实例的日志与主配置；其他实例的数据目录整个拒读', () => {
-    expectHits('denyRead', [
+describe('读写都要批的', () => {
+  it('数据目录里只放行默认工作区、聊天窗口的文件夹、self、本实例的日志与主配置；其他实例的数据目录整个都要批', async () => {
+    expectHits('guardReadWrite', [
       [PATHS.secrets, true],
       [`${PATHS.state}/db`, true],
       [`${PATHS.run}/aalis.sock`, true],
@@ -276,7 +244,7 @@ describe('拒读清单', () => {
       ['/opt/aalis/packages/zz-pkg/data/a.json', false], // 只认部署目录顶层的
       ['/u/.aalis-x/aalis.config.yaml', false],
     ]);
-    const dev = protectedLists({
+    const dev = await listsOf({
       paths: reachPaths('/opt/aalis/data-dev', '/opt/aalis'),
       userHome: '/u',
       platform: 'linux',
@@ -284,7 +252,7 @@ describe('拒读清单', () => {
       codeDirs: [],
     });
     expectHits(
-      'denyRead',
+      'guardReadWrite',
       [
         ['/opt/aalis/data/aalis.config.yaml', true],
         ['/opt/aalis/data-dev/logs/latest.log', false],
@@ -294,7 +262,7 @@ describe('拒读清单', () => {
   });
 
   it('凭据文件、浏览器配置目录与 .env*（豁免三种样例文件）', () => {
-    expectHits('denyRead', [
+    expectHits('guardReadWrite', [
       ['/u/.ssh/id_ed25519', true],
       ['/u/.aws/credentials', true],
       ['/u/.config/gh/hosts.yml', true],
@@ -321,8 +289,8 @@ describe('拒读清单', () => {
     ]);
   });
 
-  it('macOS 的钥匙串与浏览器目录', () => {
-    const mac = protectedLists({
+  it('macOS 的钥匙串、浏览器目录与别的应用的数据', async () => {
+    const mac = await listsOf({
       paths: reachPaths('/Users/u/.aalis', '/opt/aalis'),
       userHome: '/Users/u',
       platform: 'darwin',
@@ -330,7 +298,7 @@ describe('拒读清单', () => {
       codeDirs: [],
     });
     expectHits(
-      'denyRead',
+      'guardReadWrite',
       [
         ['/Users/u/Library/Keychains/login.keychain-db', true],
         ['/Users/u/Library/Application Support/Google/Chrome/Default/Cookies', true],
@@ -338,6 +306,9 @@ describe('拒读清单', () => {
         ['/Users/u/Library/Application Support/Microsoft Edge Beta/Default/Cookies', true],
         ['/Users/u/Library/Application Support/com.operasoftware.OperaGX/Cookies', true],
         ['/Users/u/Library/Application Support/Code/User/settings.json', false],
+        ['/Users/u/Library/Containers/zz.app/Data/x', true],
+        ['/Users/u/Library/Group Containers/zz.group/x', true],
+        ['/Users/u/Library/Caches/x', false],
       ],
       mac,
     );
@@ -345,7 +316,7 @@ describe('拒读清单', () => {
 });
 
 describe('用户主目录是根目录', () => {
-  it('容器里没有 passwd 条目的用户 HOME 常是 /：凭据、shell 落点与其他实例的数据目录照样命中', async () => {
+  it('容器里没有 passwd 条目的用户 HOME 常是 /：凭据、shell 配置与其他实例的数据目录照样命中', async () => {
     const rooted = await listsOf({
       paths: reachPaths('/.aalis', '/opt/aalis'),
       userHome: '/',
@@ -354,7 +325,7 @@ describe('用户主目录是根目录', () => {
       codeDirs: [],
     });
     expectHits(
-      'denyRead',
+      'guardReadWrite',
       [
         ['/.ssh/id_ed25519', true],
         ['/.aws/credentials', true],
@@ -363,7 +334,7 @@ describe('用户主目录是根目录', () => {
       ],
       rooted,
     );
-    expectHits('landing', [['/.bashrc', true]], rooted);
+    expectHits('guardWrite', [['/.bashrc', true]], rooted);
   });
 });
 
@@ -405,7 +376,7 @@ describe('大小写与分隔符', () => {
       codeDirs: [],
     });
     expectHits(
-      'denyRead',
+      'guardReadWrite',
       [
         ['/users/U/.SSH/id_ed25519', true],
         ['/Users/u/code/p/.ENV', true],
@@ -414,15 +385,16 @@ describe('大小写与分隔符', () => {
       mac,
     );
     expectHits(
-      'landing',
+      'guardWrite',
       [
         ['/Users/u/code/p/.GIT/HOOKS/pre-commit', true],
         ['/Users/u/code/p/Agents.md', true],
+        ['/Users/u/.AALIS/AALIS.CONFIG.YAML', true],
       ],
       mac,
     );
     expectHits(
-      'control',
+      'guardReadWrite',
       [
         ['/Users/u/.AALIS/state/db', true],
         ['/Users/u/.aalis/WORKSPACE/a.md', false],
@@ -432,8 +404,8 @@ describe('大小写与分隔符', () => {
   });
 
   it('Linux 上区分大小写：.GIT 不是 git 的目录', () => {
-    expectHits('landing', [['/u/code/p/.GIT/hooks/pre-commit', false]]);
-    expectHits('denyRead', [['/U/.ssh/id_ed25519', false]]);
+    expectHits('guardWrite', [['/u/code/p/.GIT/hooks/pre-commit', false]]);
+    expectHits('guardReadWrite', [['/U/.ssh/id_ed25519', false]]);
   });
 
   it('Windows 上不分大小写，反斜杠与斜杠都认', async () => {
@@ -445,18 +417,18 @@ describe('大小写与分隔符', () => {
       codeDirs: [],
     });
     expectHits(
-      'denyRead',
+      'guardReadWrite',
       [
         ['c:\\users\\U\\.ssh\\id_ed25519', true],
         ['C:/Users/u/.aalis/secrets.yaml', true],
+        ['C:\\Users\\u\\.aalis\\state\\db', true],
       ],
       win,
     );
-    expectHits('landing', [['D:\\code\\p\\.git\\hooks\\pre-commit', true]], win);
     expectHits(
-      'control',
+      'guardWrite',
       [
-        ['C:\\Users\\u\\.aalis\\state\\db', true],
+        ['D:\\code\\p\\.git\\hooks\\pre-commit', true],
         ['C:\\aalis\\packages\\core\\dist\\index.js', true],
       ],
       win,

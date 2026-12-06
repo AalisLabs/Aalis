@@ -1,6 +1,6 @@
 // biome-ignore lint/style/noRestrictedImports: 本会话临时区按 0700 建、随会话删
 import { mkdir, rm } from 'node:fs/promises';
-// biome-ignore lint/style/noRestrictedImports: 拒读清单与落点按操作系统用户的主目录生成
+// biome-ignore lint/style/noRestrictedImports: 受保护的路径按操作系统用户的主目录生成
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type {} from '@aalis/api-agent'; // agent:prompt 贡献点的键类型（declaration merging），删掉会丢
@@ -20,9 +20,8 @@ import {
   type CommandProxy,
   judgeReach,
   NO_LOCAL_EFFECT,
-  protectedLists,
+  type ProtectedLists,
   type Reach,
-  type ReachPaths,
   type ReachService,
   reach,
   resolveReach,
@@ -37,9 +36,9 @@ import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provid
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textLines, textOf, toSource } from '@aalis/schema-i18n';
 import { issueCredential } from './credential.js';
+import { type GuardContext, guardField, guardRules, type ReachPaths } from './guards.js';
 import { canonicalPath, codeDirsOf, entryOf, formOf, gitDirOf, realOf, realRootsOf } from './host-dirs.js';
 import { instructionFileProblem, projectInstructions } from './instructions.js';
-import { defaultLanding, landingEntryProblem, landingRules } from './landing.js';
 import { loginEnvs } from './process-env.js';
 import { SWEEP_EVERY_MS, sessionTmpOf, sweepSessionTmp } from './session-tmp.js';
 import { t } from './texts.js';
@@ -50,8 +49,8 @@ import { checkWorkDir, expandDir, overlapRefusal, sameDir } from './work-dir.js'
 //
 // 按一次工具调用签发凭据，不看这一轮是谁（谁能做交给门槛），不挂在会话树上的子会话没有本地效果；主目录是会话管理给的场所的
 // 文件夹（现算，不建），附加目录取会话所在场所的记录，档位、越界策略与命令联网是本插件的三项按会话
-// 设置（每次判的时候按这次调用的入口平台现读），仓库的 git 目录按磁盘找，三张清单在激活时按数据目录布局、插件配置的落点与真实
-// 路径算好；交给
+// 设置（每次判的时候按这次调用的入口平台现读），仓库的 git 目录按磁盘找，两张受保护的清单在激活时按插件配置的两项、数据目录
+// 布局与真实路径算好；交给
 // api-reach 的 resolveReach 定上限。主目录、附加目录、git 目录与命令联网经的公网代理在签发时取好。场所的主目录另经 homeOf 给出。另管本会话临时区
 // 与子进程环境，判人给的目录能不能当项目工作区、给场所增删附加目录，并登记在会话里看与改它所在场所的附加目录的
 // /dir status、/dir add、/dir rm，与看、改档位的 /mode。
@@ -134,7 +133,7 @@ const configSchema = defineConfig({
     min: 1,
     integer: true,
   },
-  // 下面两项写错的整份不用：拒绝激活，不悄悄回落到默认
+  // 下面三项写错的整份不用：拒绝激活，不悄悄回落到默认
   instructionFiles: {
     type: 'list',
     label: t('instructionFilesLabel'),
@@ -143,14 +142,8 @@ const configSchema = defineConfig({
     onInvalid: 'error',
     validate: value => (value as string[]).map(instructionFileProblem).find(problem => problem !== undefined),
   },
-  landing: {
-    type: 'list',
-    label: t('landingLabel'),
-    description: t('landingDescription'),
-    default: defaultLanding(process.platform),
-    onInvalid: 'error',
-    validate: value => (value as string[]).map(landingEntryProblem).find(problem => problem !== undefined),
-  },
+  guardReadWrite: guardField('guardReadWrite', process.platform),
+  guardWrite: guardField('guardWrite', process.platform),
 });
 
 const uses = {
@@ -166,7 +159,7 @@ const uses = {
   sessionSettings,
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
   document: optional(ownHostConfig),
-  /** 宿主的数据目录布局：三张清单按它与存储给的几处 */
+  /** 宿主的数据目录布局：内置类别按它与存储给的几处 */
   paths: hostPaths,
   /**
    * 状态、缓存、临时区、默认工作区、聊天窗口的文件夹与存下来就生效的内容这几处位置向它要，激活时取一次。必需：没有它给不出
@@ -245,25 +238,24 @@ async function run(caps: Caps): Promise<void> {
     self,
     attachments,
   });
-  const declared = {
-    ...protectedLists({
-      paths,
-      userHome,
-      platform: process.platform,
-      form: await formOf(app),
-      codeDirs: await codeDirsOf(app),
-      entry: await entryOf(),
-    }),
-    landing: await landingRules(cfg.landing, {
-      userHome,
-      data: paths.data,
-      rootPath: root => caps.storage.use.resolveLocalPath(`${root}:/`),
-    }),
+  const deployment: GuardContext = {
+    paths,
+    userHome,
+    platform: process.platform,
+    form: await formOf(app),
+    codeDirs: await codeDirsOf(app),
+    entry: await entryOf(),
+    rootPath: root => caps.storage.use.resolveLocalPath(`${root}:/`),
+  };
+  const declared: ProtectedLists = {
+    platform: process.platform,
+    guardReadWrite: await guardRules('guardReadWrite', cfg.guardReadWrite, deployment),
+    guardWrite: await guardRules('guardWrite', cfg.guardWrite, deployment),
   };
   const realRoots = await realRootsOf(declared, logger.use);
   const lists = withRealRoots(declared, root => realRoots.get(root));
-  /** 数据目录的真实路径，取不到时是它的写法 */
-  const dataDir = realRoots.get(paths.data) ?? paths.data;
+  /** 数据目录的真实路径，取不到时是它的写法：按布局取，不看清单里有没有它（配置里可以去掉它那一类） */
+  const dataDir = await realOf(paths.data, process.platform).catch(() => paths.data);
   /** 往上找 git 目录时停下的地方：数据目录的写法与真实路径 */
   const dataDirs = [paths.data, dataDir];
   /**
@@ -516,7 +508,7 @@ async function run(caps: Caps): Promise<void> {
   }
 
   // 项目指令，只在项目会话里交料：全局的 AALIS.md（本插件的内容目录里，宿主的设置，不经判定）在最前；项目里的按配置的文件名
-  // 逐层取，这个会话读不到的（关闭档、指向拒读清单）不带。会话级、改了文件下一轮才变，放在历史之前
+  // 逐层取，这个会话读不到的（关闭档、指向读写都要批的）不带。会话级、改了文件下一轮才变，放在历史之前
   caps.contributions.use.contribute('agent:prompt', {
     id: 'instructions',
     anchor: 'knowledge',

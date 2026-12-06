@@ -249,11 +249,9 @@ function why(reason: ReachAskReason, unsandboxed: TextRef | undefined): string {
         'host-exec': '要在沙箱外执行',
         network: '这个会话默认不联网',
       }[reason.target];
-    case 'landing':
-      return '这里会被自动执行或用于持久化';
-    case 'control-plane':
-      return '这是本应用自己的配置、数据或运行中的代码';
-    case 'deny-read':
-      return '在拒读清单里（密钥、凭据、浏览器资料、本应用的内部数据）';
+    case 'guard-read-write':
+      return '读写都要批的位置（密钥、凭据、私人数据，或你列进来的）';
+    case 'guard-write':
+      return '改要批的位置（会被自动执行或生效的，或你列进来的）';
   }
 }

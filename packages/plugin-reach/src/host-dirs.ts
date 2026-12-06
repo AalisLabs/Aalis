@@ -95,7 +95,7 @@ export async function realOf(path: string, platform: NodeJS.Platform): Promise<s
  */
 export async function realRootsOf(lists: ProtectedLists, logger: Pick<Logger, 'warn'>): Promise<Map<string, string>> {
   const roots = new Set(
-    [...lists.control, ...lists.landing, ...lists.denyRead].flatMap(rule =>
+    [...lists.guardReadWrite, ...lists.guardWrite].flatMap(rule =>
       'path' in rule
         ? [rule.path]
         : [
@@ -116,7 +116,7 @@ export async function realRootsOf(lists: ProtectedLists, logger: Pick<Logger, 'w
 }
 
 /**
- * 安装集以外、守护进程加载了代码或会去找代码的目录，归宿主控制面（安装集里的已由清单按安装集的目录覆盖）：
+ * 安装集以外、守护进程加载了代码或会去找代码的目录，归「Aalis 的程序」（安装集里的已由这一类按安装集的目录覆盖）：
  * - 安装集 node_modules 顶层（含 `@scope/` 下）解析到安装集以外的包，整个目录；
  * - 源码形态下 packages/ 里链接到安装集以外的包，与安装集里的包一样只算构建产物与依赖；
  * - 安装集往上各级目录的 node_modules，此刻不在的也算：依赖没装进安装集时，加载插件与插件解析依赖都按 Node 的规则从安装集的
