@@ -575,3 +575,27 @@ describe('动态可选项', () => {
     expect(await form().findByText('默认：网页')).toBeTruthy();
   });
 });
+
+describe('静态可选项的说明', () => {
+  it('多选里带说明的选项：名字下面一行写说明，复选框以名字为读屏名、以说明为描述；去掉勾的照样列着', async () => {
+    const schema = {
+      kinds: {
+        type: 'multiselect',
+        label: '类别',
+        default: ['a', 'b'],
+        options: [
+          { label: '甲类', value: 'a', description: '甲类包含的路径' },
+          { label: '乙类', value: 'b' },
+        ],
+      },
+    } satisfies ConfigSchema;
+    await boot('zz-kinds', schema, { kinds: ['b'] });
+    const first = form().getByRole('checkbox', { name: '甲类' });
+    expect((first as HTMLInputElement).checked).toBe(false);
+    expect(first.getAttribute('aria-describedby')).toBeTruthy();
+    expect(document.getElementById(first.getAttribute('aria-describedby') as string)?.textContent).toBe(
+      '甲类包含的路径',
+    );
+    expect(form().getByRole('checkbox', { name: '乙类' }).getAttribute('aria-describedby')).toBeNull();
+  });
+});

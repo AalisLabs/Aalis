@@ -94,7 +94,7 @@ export function valueKey(field: Field, value: unknown): string {
   return model ? `${model.provider}\n${model.model}` : typeof value === 'string' ? value : JSON.stringify(value);
 }
 
-/** 字段自己的选项：静态的 options，开关是开与关 */
+/** 字段自己的选项：静态的 options（带说明的连同说明），开关是开与关 */
 export function staticOptions(field: Field): Option[] {
   if (field.type === 'boolean') {
     return [
@@ -102,7 +102,12 @@ export function staticOptions(field: Field): Option[] {
       { key: 'false', label: tr('switchOff'), value: false },
     ];
   }
-  return (field.options ?? []).map(option => ({ key: String(option.value), label: option.label, value: option.value }));
+  return (field.options ?? []).map(option => ({
+    key: String(option.value),
+    label: option.label,
+    value: option.value,
+    ...(option.description !== undefined && { description: option.description }),
+  }));
 }
 
 const strings = (value: unknown): string[] =>

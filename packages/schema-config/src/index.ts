@@ -80,9 +80,10 @@ export interface SchemaField {
   onInvalid?: 'error';
   /**
    * select / multiselect 类型的静态选项。没有 dynamicOptions、allowCustom 不为 true 时即取值范围：
-   * 值按字符串与选项值比较，parseConfig 取选项声明的原值（数字选项存成字符串也能归位）
+   * 值按字符串与选项值比较，parseConfig 取选项声明的原值（数字选项存成字符串也能归位）。description 是给人看的
+   * 一行说明（如这一项包含什么），呈现方写在选项名字下面，不参与取值判定
    */
-  options?: Array<{ label: string | TextRef; value: string | number }>;
+  options?: Array<{ label: string | TextRef; value: string | number; description?: string | TextRef }>;
   /**
    * select / multiselect 的动态选项来源：服务名（WebUI 经 webui-server 调该服务的 listModels() 或等价方法获取选项）。
    * 声明后静态 options 不再是取值范围：parseConfig / validateConfig 只查取值是字符串或数字，ConfigOf 推为 string / string[]

@@ -1677,6 +1677,11 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/plugin-user-profile：`/profile clear`（只删发指令的人自己的档案，删不到别人的）的门槛改为 0 级，谁都能用，与 `/relation forget-me`（删自己在关系图里的节点）一样。删别人档案里的事实（`/profile forget`）与清空所有人的档案（`/profile clear nuke`）仍只有 owner。
 
+### 多选的选项带一行说明
+
+- @aalis/schema-config：`SchemaField.options` 的每项加可选的 `description`（字符串或文字对象，给人看的一行说明，如这一项包含什么）。取值范围、`parseConfig`、`validateConfig` 与 `ConfigOf` 的推导不变。
+- @aalis/plugin-webui-client：多选的勾选列表把静态选项的 `description` 写在选项名字下面，复选框以它为读屏描述；原先只有动态可选项带的说明会显示。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

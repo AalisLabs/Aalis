@@ -56,7 +56,7 @@ export interface WebuiClientProvider {
 
 ### 配置表单用到的字段属性
 
-本包不向 `SchemaField` 注入属性。`secret`（值是凭据）与影响取值判定的 `dynamicOptions` / `allowCustom`（`parseConfig` / `validateConfig` 据此决定是否查选项成员资格）都由 `@aalis/schema-config` 声明，插件用到它们不必引入本包。动作的 `input` 用同一套字段。`secret` 字段在 WebUI 里的呈现见第 5 节。
+本包不向 `SchemaField` 注入属性。`secret`（值是凭据）与影响取值判定的 `dynamicOptions` / `allowCustom`（`parseConfig` / `validateConfig` 据此决定是否查选项成员资格）都由 `@aalis/schema-config` 声明，插件用到它们不必引入本包。多选的静态选项可带 `description`（一行说明），勾选列表写在选项名字下面。动作的 `input` 用同一套字段。`secret` 字段在 WebUI 里的呈现见第 5 节。
 
 `subsystem` 写在 `definePlugin({ subsystem })`（`PluginDefinition` 字段，core 不读）。`extends` 经本包 declaration merging 挂到 `PluginMeta`。
 

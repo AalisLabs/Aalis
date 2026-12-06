@@ -6,7 +6,7 @@ import {
   type SchemaField,
   validateConfig,
 } from '../../packages/schema-config/src/index.js';
-import { isTextError, resolveText } from '../../packages/schema-i18n/src/index.js';
+import { defineTexts, isTextError, resolveText } from '../../packages/schema-i18n/src/index.js';
 
 // ════════════════════════════════════════════════════════════
 // parseConfig — 按 schema 解析插件拿到的配置
@@ -365,6 +365,23 @@ describe('parseConfig list / map / multiselect 逐项丢弃', () => {
     expect(validateConfig({ m: field('multiselect', { ordered: true, options }) }, { m: [8, 'a', '8', 'a'] })).toEqual(
       [],
     );
+  });
+
+  it('选项带一行说明（字符串或文字对象）：取值范围、校验与解析照旧', () => {
+    const note = defineTexts({ ns: '@zz/option-note', language: 'zh-CN', source: { b: '乙' } as const })('b');
+    const schema = {
+      m: {
+        type: 'multiselect',
+        label: 'M',
+        options: [
+          { label: 'A', value: 'a', description: '甲' },
+          { label: 'B', value: 'b', description: note },
+        ],
+      },
+    } satisfies ConfigSchema;
+    expect(validateConfig(schema, { m: ['a', 'b'] })).toEqual([]);
+    expect(validateConfig(schema, { m: ['c'] }).map(issue => issue.path)).toEqual(['m[0]']);
+    expect(parse(schema, { m: ['b', 'c'] }).config).toEqual({ m: ['b'] });
   });
 
   it('multiselect 不声明 ordered：重复项照旧保留', () => {

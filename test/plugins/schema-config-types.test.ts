@@ -51,6 +51,16 @@ const configSchema = defineConfig({
   pick: { type: 'select', label: '补全', allowCustom: true, options: [{ label: '自动', value: '' }] },
   model: { type: 'select', label: '动态', dynamicOptions: 'embedding', options: [{ label: 'A', value: 'a' }] },
   tags: { type: 'multiselect', label: '标签', default: [], options: [{ label: 'A', value: 'a' }] },
+  // 选项可以带一行说明，取值照样收窄到选项值
+  kinds: {
+    type: 'multiselect',
+    label: '类别',
+    default: ['x'],
+    options: [
+      { label: 'X', value: 'x', description: '说明' },
+      { label: 'Y', value: 'y' },
+    ],
+  },
   hosts: { type: 'multiselect', label: '主机', allowCustom: true, options: [{ label: 'A', value: 'a' }] },
   groups: { type: 'multiselect', label: '分组', dynamicOptions: 'toolGroups' },
   args: { type: 'list', label: '参数', default: [] },
@@ -116,6 +126,7 @@ assertType<
       mode: 'a' | 2;
       level: 'low' | 'high';
       tags: 'a'[];
+      kinds: ('x' | 'y')[];
       args: string[];
       audio: { prefer: ''; think?: boolean | undefined };
       servers: { id: string; port?: number | undefined }[];
@@ -185,7 +196,7 @@ if (group && 'fields' in group && group.fields.prefer) {
   group.fields.prefer.options = [{ label: '自动', value: '' }, ...['whisper'].map(p => ({ label: p, value: p }))];
 }
 const prefer: SchemaField = configSchema.audio.fields.prefer;
-prefer.options?.push({ label: 'asr', value: 'asr' });
+prefer.options?.push({ label: 'asr', value: 'asr', description: '语音识别' });
 
 // 宽类型 schema 照常可用
 const core = parseConfig(CORE_CONFIG_SCHEMA, {});
