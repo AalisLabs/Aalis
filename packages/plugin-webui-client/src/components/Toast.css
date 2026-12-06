@@ -1,12 +1,15 @@
+/* 各种宽度都出在顶栏下面、水平居中：底部是输入框（手机上还有软键盘），出在下面会盖住它的按钮。新的一条靠近顶栏 */
 .toasts {
   position: fixed;
-  right: var(--space-4);
-  bottom: calc(var(--space-4) + env(safe-area-inset-bottom));
+  top: calc(var(--header-h) + env(safe-area-inset-top));
+  right: 0;
+  left: 0;
   z-index: var(--z-toast);
   display: flex;
-  flex-direction: column;
+  flex-direction: column-reverse;
   gap: var(--space-2);
   width: min(var(--toast-w), calc(100% - 2 * var(--space-4)));
+  margin: 0 auto;
   pointer-events: none;
 }
 
@@ -39,16 +42,4 @@
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-
-/* 手机上在顶部：底部是输入框与软键盘。新的一条靠近边缘 */
-@media (max-width: 47.99em) {
-  .toasts {
-    top: calc(var(--header-h) + env(safe-area-inset-top));
-    right: var(--space-4);
-    bottom: auto;
-    left: var(--space-4);
-    width: auto;
-    flex-direction: column-reverse;
-  }
 }

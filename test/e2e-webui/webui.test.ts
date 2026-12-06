@@ -2894,6 +2894,50 @@ describe('页面在外壳里的位置', () => {
   }, 60_000);
 });
 
+describe('提示条', () => {
+  it('桌面、平板竖屏与手机上都出在顶栏下面、水平居中，最宽 22.5rem、窄时两边各留 1rem，新的一条靠近顶栏，不盖住输入框', async () => {
+    const stack = await startStack({ 你好: '你好呀' });
+    const tablet: Viewport = { width: 834, height: 1194, isMobile: true, hasTouch: true, deviceScaleFactor: 2 };
+    const places: Record<string, unknown> = {};
+    for (const [name, viewport] of Object.entries({
+      桌面: VIEWPORTS.desktop,
+      平板竖屏: tablet,
+      手机: VIEWPORTS.phone,
+    })) {
+      const { page, problems } = await openPage(stack, viewport);
+      await onViewport(viewport === VIEWPORTS.phone).newSession(page);
+      // 平板竖屏是桌面的排版、触屏的输入（回车换行）：一律按发送键发
+      await (await page.waitForSelector(aria('消息', 'textbox')))?.type('你好');
+      await page.locator(aria('发送', 'button')).click();
+      await page.waitForSelector(text('你好呀'));
+      // 归档、恢复、再归档：两条「已归档」（带撤销的停 8 秒）同时在
+      for (const item of ['归档', '恢复', '归档']) {
+        await page.locator(`main ${aria('更多', 'button')}`).click();
+        await page.locator(aria(item, 'menuitem')).click();
+      }
+      await page.waitForFunction(() => document.querySelectorAll('.toast').length === 2);
+      places[name] = await page.evaluate(() => {
+        const box = (element: Element | null) => element?.getBoundingClientRect() ?? new DOMRect();
+        const [older, newer] = [...document.querySelectorAll('.toast')].map(box);
+        return {
+          belowHeader: Math.round(newer.top - box(document.querySelector('main .panel-header')).bottom),
+          newerAbove: newer.bottom <= older.top,
+          clearOfComposer: older.bottom <= box(document.querySelector('main .composer')).top,
+          offCenter: Math.round(Math.abs(newer.left + newer.width / 2 - innerWidth / 2)),
+          width: Math.round(newer.width),
+        };
+      });
+      expect(problems).toEqual([]);
+    }
+    const under = { belowHeader: 0, newerAbove: true, clearOfComposer: true, offCenter: 0 };
+    expect(places).toEqual({
+      桌面: { ...under, width: 360 },
+      平板竖屏: { ...under, width: 360 },
+      手机: { ...under, width: 390 - 32 },
+    });
+  }, 90_000);
+});
+
 describe('连着的输入', () => {
   it('手机上连点「更多」里的「删除」：菜单与确认框都贴底，第二下落在刚出现的确认框的「删除」上，不算数，会话还在；等一下再点才删', async () => {
     const stack = await startStack({ 你好: '你好呀' });
