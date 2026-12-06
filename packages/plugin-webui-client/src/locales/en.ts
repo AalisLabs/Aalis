@@ -439,7 +439,7 @@ export default defineLocale<Source>()({
   unregisterNamed: 'Unregister “{name}”',
   unregisteredUnclean: '“{name}” was unregistered, but some sessions weren’t fully deleted: {error}',
   unregisterWorkspaceNote:
-    'This deletes the {count, plural, one {# session} other {# sessions}} filed under it (archived ones and child sessions included), and running turns stop. Files in the folder {root} are left as they are.',
+    'This deletes the {count, plural, one {# session} other {# sessions}} filed under it (archived ones and child sessions included). Files in the folder {root} are left as they are.',
   folderPath: 'Folder path',
   folders: 'Folders',
   parentFolder: 'Up one level',

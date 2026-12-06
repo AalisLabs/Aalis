@@ -428,7 +428,7 @@ const SOURCE = {
   unregisterNamed: '取消登记「{name}」',
   unregisteredUnclean: '「{name}」已取消登记，有会话没删干净：{error}',
   unregisterWorkspaceNote:
-    '会删掉记在它下面的 {count, number} 个会话（含已归档的与子会话），在跑的回合会停下。文件夹 {root} 里的文件不动。',
+    '会删掉记在它下面的 {count, number} 个会话（含已归档的与子会话）。文件夹 {root} 里的文件不动。',
   folderPath: '文件夹路径',
   folders: '文件夹',
   parentFolder: '上一级',

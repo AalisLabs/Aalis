@@ -1957,7 +1957,8 @@ describe('工作区', () => {
     const confirm = screen.getByRole('dialog', { name: '取消登记工作区「项目甲」？' });
     expect(confirm.textContent).toContain('5 个会话');
     expect(confirm.textContent).toContain('含已归档的与子会话');
-    expect(confirm.textContent).toContain('在跑的回合会停下');
+    expect(confirm.textContent).toContain('含已归档的与子会话）。文件夹');
+    expect(confirm.textContent).not.toContain('在跑的回合');
     expect(confirm.textContent).toContain(proj.root);
     expect(document.activeElement).toBe(within(confirm).getByRole('button', { name: '取消' }));
     fireEvent.click(within(confirm).getByRole('button', { name: '取消登记' }));
