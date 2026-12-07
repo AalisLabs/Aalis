@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
@@ -53,7 +53,7 @@ it('市场按服务端页翻页，并在刷新时重新请求当前页', async (
   expect(await screen.findByText('first')).toBeTruthy();
   expect(screen.getByText('第 1 / 2 页')).toBeTruthy();
   expect((screen.getByRole('button', { name: '上一页' }) as HTMLButtonElement).disabled).toBe(true);
-  fireEvent.click(screen.getByRole('button', { name: '版本详情' }));
+  fireEvent.click(screen.getByRole('button', { name: '详情' }));
   expect(await screen.findByRole('dialog', { name: '选择「first」的版本' })).toBeTruthy();
   expect(restCalls().some(call => call.path === '/api/marketplace/versions?name=first')).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: '取消' }));
@@ -64,4 +64,47 @@ it('市场按服务端页翻页，并在刷新时重新请求当前页', async (
   expect(restCalls().some(call => call.path === second)).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: '刷新' }));
   await vi.waitFor(() => expect(restCalls().some(call => call.path === refreshed)).toBe(true));
+});
+
+it('详情随所选版本展示发布时间和依赖，且不可升级版本仍可查看', async () => {
+  const path = '/api/marketplace?q=&channel=stable&page=1&kind=plugin&status=all';
+  app = await renderApp(
+    '/market',
+    {},
+    {
+      [path]: { packages: [pkg('first')], total: 1, page: 1, pageSize: 10 },
+      '/api/system-components': { components: [] },
+      '/api/marketplace/versions?name=first': {
+        versions: [
+          { version: '1.1.0', channel: 'stable', upgradable: true },
+          { version: '1.0.0', channel: 'stable', upgradable: false },
+        ],
+      },
+      '/api/marketplace/versions?name=first&version=1.1.0': {
+        version: '1.1.0',
+        publishedAt: '2026-12-01T00:00:00.000Z',
+        dependencies: { react: '^19.0.0' },
+        peerDependencies: {},
+        optionalDependencies: {},
+        service: { required: ['storage'], provides: ['search'] },
+      },
+      '/api/marketplace/versions?name=first&version=1.0.0': {
+        version: '1.0.0',
+        dependencies: {},
+        peerDependencies: {},
+        optionalDependencies: {},
+      },
+    },
+  );
+  fireEvent.click(await screen.findByRole('button', { name: '详情' }));
+  expect(await screen.findByText('react')).toBeTruthy();
+  expect(screen.getByText('^19.0.0')).toBeTruthy();
+  expect(screen.getByText('storage')).toBeTruthy();
+  expect(screen.getByText('search')).toBeTruthy();
+  expect(screen.getByText(/2026/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('combobox', { name: '选择版本' }));
+  fireEvent.click(screen.getByRole('option', { name: /1.0.0/ }));
+  expect(await screen.findByText('暂无发布时间')).toBeTruthy();
+  expect(screen.getByText('无依赖')).toBeTruthy();
+  expect(within(screen.getByRole('dialog')).getByRole('button', { name: '安装' }).hasAttribute('disabled')).toBe(true);
 });
