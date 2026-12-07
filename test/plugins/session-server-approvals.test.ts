@@ -1389,6 +1389,28 @@ describe('会话协议上的审批', () => {
     expect(pushedAttention()).toBe(false);
   });
 
+  it('同一工具再申请审批时，新卡清除上一张的结算', async () => {
+    const { mine, connect, request, flush, openTurn } = await setup();
+    const c = await connect();
+    const sub = await c.subscribe(mine);
+    const turn = openTurn(mine);
+    await turn.tool('start', 'call-1', { path: 'demo', name: 'demo' });
+    const ids = { turnId: turn.turnId, callId: 'call-1', tool: 'site_publish' };
+    const one = request(mine, { ...ids, asks: ['读取目录'] });
+    await flush();
+    await approve(c, pushed(c)[0]);
+    await one.promise;
+    const two = request(mine, { ...ids, asks: ['部署到作品站'] });
+    await flush();
+    const next = pushed(c).at(-1)!;
+    expect(next.asks).toContain('部署到作品站');
+    const pending = c.timeline(mine, sub).find(x => x.itemId === 'call-1');
+    expect(pending).toMatchObject({ approvalId: next.id });
+    expect(pending).not.toHaveProperty('settlement');
+    await approve(c, next);
+    await two.promise;
+    await turn.end();
+  });
   it('快照带这个会话未结的审批；工具卡挂上 approvalId、结算后带上结算（订阅着的连接收到重推），被拒的状态是 denied，结算写进工具结果的元数据', async () => {
     const { host, mine, connect, request, flush, openTurn } = await setup();
     const c = await connect();

@@ -54,6 +54,36 @@ const exec = toolCall('c1', 'exec', {
 const execApproval = approval('ap1', { facts: { command: 'npm run lint', cwd: '/repo', params: {} } });
 
 describe('审批卡', () => {
+  it('同一调用的下一张审批仍展示作品网址、文件与批准按钮', async () => {
+    const row = toolCall('p1', 'site_publish', {
+      status: 'running',
+      args: { path: 'demo', name: 'demo' },
+      approvalId: 'a1',
+    });
+    const fields = {
+      tool: 'site_publish',
+      callId: 'p1',
+      asks: ['发到 https://demo.example.test', 'index.html（12 B）', '共 1 个文件，12 B'],
+    };
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () => snapshot([turn('t1'), row], { approvals: [approval('a1', fields)] }),
+    });
+    await timeline();
+    expect(card().getByText(/demo\.example\.test/).textContent).toContain('index.html');
+    expect(card().getByRole('button', { name: '批准' })).toBeTruthy();
+    expect(card().getByRole('button', { name: '拒绝' })).toBeTruthy();
+    const old = { state: 'approved' as const, source: 'answer' as const, at: Date.now() };
+    act(() => server().notify('approval/settled', { approvalId: 'a1', ...old }));
+    act(() => push('started', { ...row, settlement: old }));
+    expect(screen.queryByRole('region', { name: '审批' })).toBeNull();
+    act(() => push('started', { ...row, approvalId: 'a2' }));
+    act(() =>
+      server().notify('approval/requested', { approval: approval('a2', { ...fields, asks: ['更新作品 demo'] }) }),
+    );
+    expect(card().getByText(/更新作品 demo/)).toBeTruthy();
+    expect(card().getByRole('button', { name: '批准' })).toBeTruthy();
+  });
+
   it('挂在工具卡下面：标题带工具名，命令与目录，只有批准与拒绝两种决定（拒绝可附理由），没有倒计时；工具行写「等你批准」', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () => snapshot([turn('t1'), exec], { approvals: [execApproval] }),

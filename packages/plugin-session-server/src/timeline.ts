@@ -639,6 +639,9 @@ export function createTimeline(deps: TimelineDeps) {
     if (settlement) {
       item.settlement = settlementItem(settlement, deps.isOwner);
       if (settlement.state !== 'approved') item.status = 'denied';
+    } else {
+      // 同一调用可能先请求读取文件，再请求对外发布。新卡只显示自己的处理结果。
+      delete item.settlement;
     }
     emit(turn.sessionId, 'item/started', item);
   }
