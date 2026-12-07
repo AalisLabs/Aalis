@@ -6,7 +6,7 @@ import type { PackageManagerService } from '@aalis/api-package-manager';
 import { declaredProvidesOf } from '@aalis/api-plugin-source';
 import type { DependencyNode, MarketplacePackage, PackageCategory, SystemComponent } from '@aalis/api-webui';
 import type { Logger, PluginManagerService, ServiceSelection, Services } from '@aalis/core';
-import { TextError, type TextRef, textOf, toSource } from '@aalis/schema-i18n';
+import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
 import { classifyDepSpec, compareVersions, type DepOrigin, isRegistryDep, isUpgrade } from '@aalis/util-dep-spec';
 import type express from 'express';
 import { displayNameOf, type LocalScanEntry } from '../client-discovery.js';
@@ -54,6 +54,7 @@ export function installedPackageJson(appDir: string, name: string): string | und
 
 interface NpmSearchResponse {
   total?: number;
+  stale?: boolean;
   objects?: Array<{
     package: {
       name: string;
@@ -571,6 +572,7 @@ export function registerMarketplaceRoutes(
 ): void {
   const searchBase = registryBase.replace(/\/+$/, '') || DEFAULT_REGISTRY;
   const manifestCache = new Map<string, { until: number; value: LatestManifest | undefined }>();
+  const indexCache = new Map<string, { until: number; retryAt: number; value?: NpmSearchResponse }>();
   const cachedLatest = async (
     base: string,
     name: string,
@@ -655,28 +657,74 @@ export function registerMarketplaceRoutes(
     /** 已装判定与版本展示共用，每个包名只读一次盘 */
     const localOf = localPackageLookup(appDir, localPkgs);
     const gone = clientGone(res);
-    // 四类关键词各发一条检索（npm 的 keywords 逗号是 AND 非 OR），并行后按包名合并去重 = OR。
+    // npm 的关键词组合是交集，每个相关类型单独查询后按包名合并。
     const fetchKw = async (kw: string): Promise<NpmSearchResponse> => {
+      const cached = indexCache.get(kw);
+      const now = Date.now();
+      if (cached && now < cached.retryAt) {
+        if (cached.value) return { ...cached.value, stale: true };
+        throw new TextError(t('registryStatus', { status: 429 }));
+      }
+      if (cached?.value && now < cached.until && req.query.fresh !== '1') return cached.value;
       const objects: NonNullable<NpmSearchResponse['objects']> = [];
       let fetched = 0;
-      for (let from = 0; ; from += 100) {
-        const r = await caps.network.fetchFixed(buildSearchUrl('', kw, registryBase, from), {
-          signal: AbortSignal.any([AbortSignal.timeout(SEARCH_TIMEOUT_MS), gone]),
-        });
-        if (!r.ok) throw new TextError(t('registryStatus', { status: r.status }));
-        const body = (await r.json()) as NpmSearchResponse;
-        if (!Array.isArray(body?.objects)) throw new TextError(t('marketIndexMalformed'));
-        const batch = body.objects;
-        fetched += batch.length;
-        objects.push(...batch.filter(o => o.package.keywords?.includes(kw)));
-        if (batch.length < 100 || fetched >= 10000 || (typeof body.total === 'number' && fetched >= body.total)) break;
+      try {
+        for (let from = 0; ; from += 100) {
+          const r = await caps.network.fetchFixed(buildSearchUrl('', kw, searchBase, from), {
+            signal: AbortSignal.any([AbortSignal.timeout(SEARCH_TIMEOUT_MS), gone]),
+          });
+          if (r.status === 429) {
+            const header = r.headers.get('Retry-After');
+            const seconds = Number(header);
+            const retryAt =
+              header && Number.isFinite(seconds)
+                ? Date.now() + Math.max(0, seconds) * 1000
+                : header && Number.isFinite(Date.parse(header))
+                  ? Date.parse(header)
+                  : Date.now() + 30_000;
+            const current = indexCache.get(kw);
+            indexCache.set(kw, {
+              until: current?.until ?? 0,
+              retryAt: Math.max(current?.retryAt ?? 0, retryAt),
+              value: current?.value,
+            });
+          }
+          if (!r.ok) throw new TextError(t('registryStatus', { status: r.status }));
+          const body = (await r.json()) as NpmSearchResponse;
+          if (!Array.isArray(body?.objects)) throw new TextError(t('marketIndexMalformed'));
+          const batch = body.objects;
+          fetched += batch.length;
+          objects.push(...batch.filter(o => o.package.keywords?.includes(kw)));
+          if (batch.length < 100 || fetched >= 10000 || (typeof body.total === 'number' && fetched >= body.total))
+            break;
+        }
+        const value = { objects };
+        if (!gone.aborted) {
+          const current = indexCache.get(kw);
+          indexCache.set(kw, { until: Date.now() + 60_000, retryAt: current?.retryAt ?? 0, value });
+        }
+        return value;
+      } catch (error) {
+        if (gone.aborted) throw error;
+        const snapshot = indexCache.get(kw)?.value;
+        if (snapshot) return { ...snapshot, stale: true };
+        throw error;
       }
-      return { objects };
     };
-    const settled = await Promise.allSettled(AALIS_KEYWORDS.map(fetchKw));
+    const keywords = AALIS_KEYWORDS.filter(
+      keyword =>
+        kind === 'all' ||
+        (kind === 'system' ? keyword !== 'aalis-plugin' && keyword !== 'aalis-interface' : keyword === `aalis-${kind}`),
+    );
+    if (keywords.length === 0) {
+      res.json({ packages: [], total: 0, page, pageSize: 10 });
+      return;
+    }
+    const settled = await Promise.allSettled(keywords.map(fetchKw));
     if (gone.aborted) return;
     const okResults = settled.filter((s): s is PromiseFulfilledResult<NpmSearchResponse> => s.status === 'fulfilled');
     const failed = settled.find((s): s is PromiseRejectedResult => s.status === 'rejected');
+    const stale = okResults.some(r => r.value.stale);
     if (okResults.length === 0) {
       // 都失败了，说明取第一条的原因
       const reason = textOf((settled[0] as PromiseRejectedResult).reason);
@@ -751,18 +799,15 @@ export function registerMarketplaceRoutes(
       total: candidateAll.length,
       page,
       pageSize: 10,
-      ...(failed && 'error' in source
+      ...(stale || failed || 'error' in source
         ? {
-            warning: t('searchPartialNoInstallSource', {
-              searchError: textOf(failed.reason),
-              installError: source.error,
-            }),
+            warning: textClauses([
+              ...(stale ? [t('searchStale')] : []),
+              ...(failed ? [t('searchPartial', { error: textOf(failed.reason) })] : []),
+              ...('error' in source ? [source.error] : []),
+            ]),
           }
-        : failed
-          ? { warning: t('searchPartial', { error: textOf(failed.reason) }) }
-          : 'error' in source
-            ? { warning: source.error }
-            : {}),
+        : {}),
     });
   });
 

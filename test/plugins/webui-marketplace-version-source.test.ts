@@ -173,6 +173,140 @@ type Component = { name: string; latest?: string; updatable: boolean };
 
 const installSource = { registry: async () => INSTALL, serviceDependents: () => [] };
 
+describe('市场类型目录限流', () => {
+  it('首次进入插件列表只请求插件索引，切换到系统组件只请求对应三类', async () => {
+    const { get } = mount(installSource);
+    const indexQueries = () =>
+      requested.filter(url => url.includes('/-/v1/search')).map(url => new URL(url).searchParams.get('text'));
+    await get('/api/marketplace', { kind: 'plugin', status: 'available', page: '1' });
+    expect(indexQueries()).toEqual(['keywords:aalis-plugin']);
+    await get('/api/marketplace', { kind: 'system', page: '1' });
+    expect(indexQueries().sort()).toEqual([
+      'keywords:aalis-api',
+      'keywords:aalis-plugin',
+      'keywords:aalis-schema',
+      'keywords:aalis-util',
+    ]);
+  });
+
+  it('翻页、过滤和搜索复用同一批类型目录，手动刷新重新获取', async () => {
+    const { get } = mount(installSource);
+    await get('/api/marketplace', { page: '1' });
+    await get('/api/marketplace', { page: '2', kind: 'plugin' });
+    await get('/api/marketplace', { q: 'memory' });
+    expect(requested.filter(u => u.includes('/-/v1/search'))).toHaveLength(5);
+    await get('/api/marketplace', { fresh: '1' });
+    expect(requested.filter(u => u.includes('/-/v1/search'))).toHaveLength(10);
+  });
+
+  it('429 期间保留成功快照并提示过期，限流窗口内刷新不再重试', async () => {
+    const { get } = mount(installSource);
+    await get('/api/marketplace');
+    const original = globalThis.fetch;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) =>
+      String(input).includes('/-/v1/search')
+        ? new Response('', { status: 429, headers: { 'Retry-After': '30' } })
+        : original(input, init),
+    );
+    const limited = (await get('/api/marketplace', { fresh: '1' })).body as { packages: Card[]; warning?: string };
+    expect(limited.packages.some(p => p.name === 'zz-plugin-a')).toBe(true);
+    expect(limited.warning).toMatch(/过期|不完整/);
+    const count = requested.filter(u => u.includes('/-/v1/search')).length;
+    await get('/api/marketplace', { fresh: '1' });
+    expect(requested.filter(u => u.includes('/-/v1/search'))).toHaveLength(count);
+  });
+
+  it('首次遇到 429 时按本地名单降级，限流结束后可恢复目录', async () => {
+    const original = globalThis.fetch;
+    let limited = true;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) =>
+      limited && String(input).includes('/-/v1/search')
+        ? new Response('', { status: 429, headers: { 'Retry-After': '0' } })
+        : original(input, init),
+    );
+    const { get } = mount(installSource, ['zz-plugin-a']);
+    const offline = (await get('/api/marketplace')).body as { packages: Card[]; warning?: string };
+    expect(offline.warning).toMatch(/只能管理本地/);
+    expect(offline.packages.map(p => p.name)).toContain('zz-plugin-a');
+    limited = false;
+    const recovered = (await get('/api/marketplace')).body as { packages: Card[]; warning?: string };
+    expect(recovered.warning).toBeUndefined();
+    expect(recovered.packages.map(p => p.name)).toContain('zz-plugin-c');
+  });
+
+  it('并发的迟到成功不会清除另一次请求确定的限流窗口', async () => {
+    const original = globalThis.fetch;
+    let pluginCalls = 0;
+    let releaseFirst: ((response: Response) => void) | undefined;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes('/-/v1/search') && new URL(url).searchParams.get('text') === 'keywords:aalis-plugin') {
+        pluginCalls++;
+        if (pluginCalls === 1)
+          return new Promise<Response>(resolve => {
+            releaseFirst = resolve;
+          });
+        return new Response('', { status: 429, headers: { 'Retry-After': '60' } });
+      }
+      return original(input, init);
+    });
+    const { get } = mount(installSource);
+    const first = get('/api/marketplace');
+    await expect.poll(() => pluginCalls).toBe(1);
+    await get('/api/marketplace', { fresh: '1' });
+    releaseFirst?.(json({ objects: SEARCH_HITS }));
+    await first;
+    await get('/api/marketplace', { fresh: '1' });
+    expect(pluginCalls).toBe(2);
+  });
+
+  it('并发的迟到 429 保留另一请求刚写入的成功快照', async () => {
+    const original = globalThis.fetch;
+    let pluginCalls = 0;
+    let releaseFirst: ((response: Response) => void) | undefined;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes('/-/v1/search') && new URL(url).searchParams.get('text') === 'keywords:aalis-plugin') {
+        pluginCalls++;
+        if (pluginCalls === 1)
+          return new Promise<Response>(resolve => {
+            releaseFirst = resolve;
+          });
+      }
+      return original(input, init);
+    });
+    const { get } = mount(installSource);
+    const first = get('/api/marketplace');
+    await expect.poll(() => pluginCalls).toBe(1);
+    await get('/api/marketplace', { fresh: '1' });
+    releaseFirst?.(new Response('', { status: 429, headers: { 'Retry-After': '60' } }));
+    const result = (await first).body as { packages: Card[]; warning?: string };
+    expect(result.packages.map(p => p.name)).toContain('zz-plugin-a');
+    expect(result.warning).toMatch(/过期/);
+    await get('/api/marketplace', { fresh: '1' });
+    expect(pluginCalls).toBe(2);
+  });
+
+  it.each(['date', 'missing'])('Retry-After 为 %s 时限制无快照的重复刷新', async variant => {
+    const original = globalThis.fetch;
+    let searchCalls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input).includes('/-/v1/search')) {
+        searchCalls++;
+        return new Response('', {
+          status: 429,
+          headers: variant === 'date' ? { 'Retry-After': new Date(Date.now() + 60_000).toUTCString() } : {},
+        });
+      }
+      return original(input, init);
+    });
+    const { get } = mount(installSource, ['zz-plugin-a']);
+    await get('/api/marketplace');
+    await get('/api/marketplace', { fresh: '1' });
+    expect(searchCalls).toBe(5);
+  });
+});
+
 describe('全量可更新清单', () => {
   it('按安装集枚举插件与系统组件，不依赖市场检索与分页', async () => {
     const { get } = mount(installSource, ['zz-plugin-a', '@zz/api-b']);
