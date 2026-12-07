@@ -42,6 +42,13 @@ it('市场按服务端页翻页，并在刷新时重新请求当前页', async (
       [second]: { packages: [pkg('second')], total: 11, page: 2, pageSize: 10 },
       [refreshed]: { packages: [pkg('second')], total: 11, page: 2, pageSize: 10 },
       '/api/system-components': { components: [] },
+      '/api/marketplace/versions?name=first&version=1.0.0': {
+        version: '1.0.0',
+        publishedAt: '2026-05-01T00:00:00Z',
+        dependencies: {},
+        peerDependencies: {},
+        optionalDependencies: {},
+      },
       '/api/marketplace/versions?name=first': {
         versions: [
           { version: '1.1.0-beta.10', channel: 'beta', upgradable: true },
@@ -54,8 +61,8 @@ it('市场按服务端页翻页，并在刷新时重新请求当前页', async (
   expect(screen.getByText('第 1 / 2 页')).toBeTruthy();
   expect((screen.getByRole('button', { name: '上一页' }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: '详情' }));
-  expect(await screen.findByRole('dialog', { name: '选择「first」的版本' })).toBeTruthy();
-  expect(restCalls().some(call => call.path === '/api/marketplace/versions?name=first')).toBe(true);
+  expect(await screen.findByRole('dialog', { name: '「first」详情' })).toBeTruthy();
+  await vi.waitFor(() => expect(document.querySelector('time[datetime="2026-05-01T00:00:00Z"]')).toBeTruthy());
   fireEvent.click(screen.getByRole('button', { name: '取消' }));
   fireEvent.click(screen.getByRole('button', { name: '下一页' }));
   expect(await screen.findByText('second')).toBeTruthy();
@@ -72,7 +79,7 @@ it('详情随所选版本展示发布时间和依赖，且不可升级版本仍�
     '/market',
     {},
     {
-      [path]: { packages: [pkg('first')], total: 1, page: 1, pageSize: 10 },
+      [path]: { packages: [{ ...pkg('first'), version: '1.1.0' }], total: 1, page: 1, pageSize: 10 },
       '/api/system-components': { components: [] },
       '/api/marketplace/versions?name=first': {
         versions: [
@@ -107,7 +114,7 @@ it('详情随所选版本展示发布时间和依赖，且不可升级版本仍�
   fireEvent.click(screen.getByRole('combobox', { name: '选择版本' }));
   fireEvent.click(screen.getByRole('option', { name: /1.0.0/ }));
   expect(await screen.findByText('暂无发布时间')).toBeTruthy();
-  expect(screen.getByText('无依赖')).toBeTruthy();
+  expect(screen.getByText('此版本未声明 npm 包依赖')).toBeTruthy();
   expect(within(screen.getByRole('dialog')).getByRole('button', { name: '安装' }).hasAttribute('disabled')).toBe(true);
 });
 

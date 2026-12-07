@@ -90,6 +90,7 @@ export function VersionDialog({
     setLoading(true);
     getJson(`/api/marketplace/versions?${new URLSearchParams({ name: pkg.name })}`, controller.signal)
       .then(body => {
+        if (controller.signal.aborted) return;
         if (!isRecord(body) || !Array.isArray(body.versions)) throw new Error(tr('marketMalformed'));
         const rows = body.versions.filter(
           (row): row is VersionRow =>
@@ -103,6 +104,7 @@ export function VersionDialog({
         setInstalledVersion(installed);
         setChosen(
           rows.find(row => row.version === installed)?.version ??
+            rows.find(row => row.version === pkg.version)?.version ??
             rows.find(row => row.upgradable)?.version ??
             rows[0]?.version ??
             '',
