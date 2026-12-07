@@ -90,6 +90,8 @@ interface SetupOptions {
    * 与 runtime 一样写进文档的 plugins（按会话字段的全局层取自文档）
    */
   hostConfig?: string;
+  /** Laya 先于规则插件登记（部署里按发现次序就是这样）；缺省规则插件先登记 */
+  layaFirst?: boolean;
 }
 
 async function setup(opts: SetupOptions = {}) {
@@ -100,7 +102,8 @@ async function setup(opts: SetupOptions = {}) {
   booted.push(app);
   const plugins: Array<[typeof triggerPolicyPlugin | typeof layaPlugin, Record<string, unknown>]> = [];
   if (opts.policy !== false) plugins.push([triggerPolicyPlugin, opts.policy ?? {}]);
-  if (opts.laya !== false) plugins.push([layaPlugin, { endpoint: sidecar.url, ...opts.laya }]);
+  if (opts.laya !== false) plugins.push([layaPlugin, { endpoint: sidecar.url, externalSidecar: true, ...opts.laya }]);
+  if (opts.layaFirst) plugins.reverse();
   const sections = Object.fromEntries(plugins.map(([def, config]) => [def.name, config]));
   const store =
     opts.hostConfig === undefined ? undefined : createConfigStore({ ...parseYaml(opts.hostConfig), plugins: sections });
@@ -180,6 +183,31 @@ describe('触发插件二选一', () => {
     h.prefer(RULE_LABEL);
     expect((await h.send(groupMsg('第 3 条'))).reached).toBe(false);
     expect((await h.send(groupMsg('第 4 条'))).reached).toBe(true);
+  });
+
+  it('Laya 由本插件启动侧车却没填 sidecarDir、先于规则插件登记：不生效时不记 error；生效后判定第一条消息时记一条判定不可用，之后不再记', async () => {
+    // 登记 Laya 的那一刻 trigger 服务只有它一家、被选中；规则插件登记后（优先级更高）接管
+    const h = await setup({ policy: EVERY_MESSAGE, laya: { externalSidecar: false }, layaFirst: true });
+    const errors = () => h.logs.filter(e => e.level === 'error' && e.message.startsWith('[laya]')).map(e => e.message);
+    // 断言「没记」之前让选中变化的回调都跑完
+    await new Promise(r => setImmediate(r));
+    expect(
+      h.host.services.use.all(trigger).map(v => toSource(v.label)),
+      '没有偏好时规则生效',
+    ).toEqual([RULE_LABEL, 'Laya 模型']);
+    expect(errors()).toEqual([]);
+    expect((await h.send(groupMsg('x'))).message.triggerType).toBe('interval');
+    expect(errors()).toEqual([]);
+    h.prefer('Laya 模型');
+    await new Promise(r => setImmediate(r));
+    expect(errors(), '切过去还没判定消息').toEqual([]);
+    expect((await h.send(groupMsg('第 1 条'))).reached).toBe(false);
+    expect((await h.send(groupMsg('第 2 条'))).reached).toBe(false);
+    expect(sidecar.requests).toBe(0);
+    expect(errors()).toEqual([
+      '[laya] 判定不可用（启动不了侧车：由本插件启动侧车时要填 sidecarDir（侧车目录的绝对路径）；侧车由外部启动的，打开 externalSidecar），' +
+        '已转为只回点名（按 triggerOnAt / triggerOnPoke / 名字识别），其余消息吞掉并归档',
+    ]);
   });
 
   it('偏好切到规则：即时生效，Laya 不再请求侧车；切回 Laya 同样即时', async () => {

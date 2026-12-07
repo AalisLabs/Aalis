@@ -17,9 +17,12 @@ export default defineLocale<Source>()({
   muteKeywordsLabel: 'Mute keywords (comma- or newline-separated)',
   muteTimeSecondsLabel: 'Mute duration on keyword match (seconds)',
   endpointLabel: 'Sidecar address',
+  externalSidecarLabel: 'Sidecar started externally',
+  externalSidecarDescription:
+    'When on, this plugin does not start a sidecar process and only connects to an already running sidecar (a system service or one started by hand) at the sidecar address. When off, this plugin starts and manages the sidecar, and the sidecar directory is required.',
   sidecarDirLabel: 'Sidecar directory',
   sidecarDirDescription:
-    'Absolute path of the directory containing the laya-listener sidecar. When set, this plugin starts and manages the sidecar process, and the sidecar address must be http://127.0.0.1:<port>. Empty = the sidecar runs externally and is only reached at the sidecar address.',
+    'Absolute path of the laya-listener sidecar directory, which holds laya_listener.py, .venv-run and models/current. Required when this plugin starts the sidecar, and the sidecar address must then be http://127.0.0.1:<port>; not used when the sidecar is started externally.',
   timeoutMsLabel: 'Request timeout (ms)',
   timeoutMsDescription:
     'Includes reading the whole response body. A timeout counts as one failure, and this message falls back to replying only when mentioned.',
@@ -53,7 +56,9 @@ export default defineLocale<Source>()({
     'the sidecar is not managed by this plugin: another sidecar was already running on the port before the first launch; to have this plugin manage it, stop that one first (uninstall it if it is a system service), then restart this application or switch the trigger preference away and back',
   blind:
     '{count} of the last {total} messages with images had only image pointers and no content descriptions when judged: “Image recognition → Recognize images on arrival” is off in “Multimodal media recognition” (vision.recognizeOnArrival), or no recognition model is available',
-  notManaged: 'not managing the sidecar: {problem}',
+  notManaged: 'cannot start the sidecar: {problem}',
+  dirMissing:
+    'sidecarDir (absolute path of the sidecar directory) is required when this plugin starts the sidecar; if the sidecar is started externally, turn on externalSidecar',
   dirNotAbsolute: 'sidecarDir must be an absolute path (currently: {dir})',
   badEndpoint:
     'to manage the sidecar, its address must be http://127.0.0.1:<port> (no path): the sidecar only listens locally and takes the port from here (currently: {endpoint})',

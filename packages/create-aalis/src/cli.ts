@@ -411,6 +411,7 @@ const STATIC_OTHERS = [
   'tool-browser',
   'tool-math',
   'tool-onebot',
+  'trigger-laya',
   'usage-stats',
   'websearch-serper',
 ].map(s => `@aalis/plugin-${s}`);

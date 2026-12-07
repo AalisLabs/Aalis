@@ -17,9 +17,12 @@ const SOURCE = {
   muteKeywordsLabel: '禁言关键词（逗号或换行分隔）',
   muteTimeSecondsLabel: '禁言关键词命中时长（秒）',
   endpointLabel: '侧车地址',
+  externalSidecarLabel: '侧车由外部启动',
+  externalSidecarDescription:
+    '打开后本插件不启动侧车进程，只按侧车地址连接已在运行的侧车（系统服务或手动启动的）；关着时由本插件启动并管理侧车，要填侧车目录。',
   sidecarDirLabel: '侧车目录',
   sidecarDirDescription:
-    '侧车 laya-listener 所在目录的绝对路径。填了由本插件启动并管理侧车进程，侧车地址须为 http://127.0.0.1:<端口>；留空 = 侧车由外部运行，只按侧车地址连接。',
+    '侧车 laya-listener 所在目录的绝对路径，目录里有 laya_listener.py、.venv-run 与 models/current。由本插件启动侧车时必填，侧车地址须为 http://127.0.0.1:<端口>；侧车由外部启动时不用。',
   timeoutMsLabel: '请求超时（毫秒）',
   timeoutMsDescription: '含读完响应体。超时计一次失败，本条按后备判定只回点名。',
   historyRowsLabel: '历史行数',
@@ -49,7 +52,8 @@ const SOURCE = {
     '侧车不由本插件托管：本插件首次启动侧车进程前，端口上已有别的侧车在运行；要改由本插件托管，先停掉它（系统服务要卸载），再重启本应用或把 trigger 偏好切走再切回',
   blind:
     '近 {total} 条带图消息有 {count} 条判定时只有图片指针、没有内容描述：「多模态媒体识别」未开启「图像识别 → 接触到图片立即识别」（vision.recognizeOnArrival），或没有可用的识别模型',
-  notManaged: '不托管侧车：{problem}',
+  notManaged: '启动不了侧车：{problem}',
+  dirMissing: '由本插件启动侧车时要填 sidecarDir（侧车目录的绝对路径）；侧车由外部启动的，打开 externalSidecar',
   dirNotAbsolute: 'sidecarDir 须为绝对路径（当前：{dir}）',
   badEndpoint:
     '托管侧车时侧车地址须为 http://127.0.0.1:<端口>（不带路径），侧车只监听本机、端口取自这里（当前：{endpoint}）',

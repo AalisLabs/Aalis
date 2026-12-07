@@ -62,9 +62,10 @@ export interface Sidecar {
 
 /**
  * 托管的目标：侧车目录与端口。侧车只监听 127.0.0.1，端口取侧车地址的，所以地址必须是 http://127.0.0.1:<端口>
- * （不带路径）；不合要求时返回原因，本插件不托管
+ * （不带路径）；目录没填、不是绝对路径或地址不合要求时返回原因，本插件启动不了侧车
  */
 export function sidecarTarget(dir: string, endpoint: string): { dir: string; port: number } | { problem: TextRef } {
+  if (!dir) return { problem: t('dirMissing') };
   if (!dir.startsWith('/')) return { problem: t('dirNotAbsolute', { dir }) };
   let url: URL | undefined;
   try {

@@ -109,7 +109,7 @@ async function boot(trigger?: TriggerChoice) {
     host.provide.use(memory, { getFullHistory: async () => [] } as never);
     host.provide.use(messageArchive, { archiveIncoming: async () => undefined } as never);
     await registerNetwork(app);
-    await app.plugins.register(layaPlugin, { endpoint: sidecar.url, ...trigger.config });
+    await app.plugins.register(layaPlugin, { endpoint: sidecar.url, externalSidecar: true, ...trigger.config });
   }
   await app.plugins.register(commandsPlugin, {});
   const triggerPlugin = trigger && { policy: triggerPolicyPlugin, laya: layaPlugin }[trigger.kind];

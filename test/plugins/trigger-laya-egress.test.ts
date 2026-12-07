@@ -43,7 +43,7 @@ it('trigger-laya 的连接经它的出口', async () => {
     egresses: [{ name: 'fake', url: proxy.url }],
     instanceEgress: [{ instance: layaPlugin.name, egress: 'fake' }],
   });
-  await app.plugins.register(layaPlugin, { endpoint: 'http://192.0.2.1' });
+  await app.plugins.register(layaPlugin, { endpoint: 'http://192.0.2.1', externalSidecar: true });
   const check = checks.find(c => c.id === 'trigger.laya');
   if (!check) throw new Error('Laya 没有登记诊断项');
 

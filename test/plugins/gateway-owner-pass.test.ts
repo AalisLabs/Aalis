@@ -184,7 +184,16 @@ async function setup(opts: SetupOptions) {
   ]);
   plugins.push(
     sidecar
-      ? [layaPlugin, { endpoint: sidecar.url, audience: opts.audience, muteKeywords: MUTE_WORD, muteTimeSeconds: 600 }]
+      ? [
+          layaPlugin,
+          {
+            endpoint: sidecar.url,
+            externalSidecar: true,
+            audience: opts.audience,
+            muteKeywords: MUTE_WORD,
+            muteTimeSeconds: 600,
+          },
+        ]
       : [
           triggerPolicyPlugin,
           {

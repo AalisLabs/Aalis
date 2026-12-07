@@ -891,6 +891,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-session-manager：设置「取别的会话的范围」的说明里，同平台一项改写成终端客户端经 WebUI 连进来、与 WebUI 同属一个平台；原先写 WebUI、终端各算一个平台。
 - @aalis/runtime：不再声明 `terminal:claimed`、`terminal:released` 两个事件，`ConsoleSinkHandle` 去掉 `bindEvents` 与 `colorized`。原先实例进程里的终端界面占住终端时发这两个事件，控制台日志据此停写；实例进程里不再有占住终端的界面，控制台日志一直照写。
 
+### Laya 判定插件发到 npm，外部启动的侧车单独一个开关
+
+- @aalis/plugin-trigger-laya（破坏性）：发到 npm，原先是私有包、只在仓库里用；内核下限从 0.18 抬到 0.22（它用到事件契约与网络服务）。新配置 `externalSidecar`（缺省关）：关着时由本插件启动侧车，`sidecarDir` 必填；开着时只按 `endpoint` 连已在运行的侧车，`sidecarDir` 不用。原先 `sidecarDir` 留空就表示侧车由外部启动，现在留空且 `externalSidecar` 关着时启动不了侧车。启动不了侧车时（`sidecarDir` 没填、不是绝对路径，或 `endpoint` 不是 `http://127.0.0.1:<端口>`）诊断报 error 并写明原因，判定一律按后备，不连 `endpoint` 上的侧车，算判定不可用（生效后判定第一条消息时记一条 error，同 memory 缺席；不生效时不记）；原先目录写法不对或地址不合要求时诊断只报 warn，照常连 `endpoint`。README 写明侧车目录的布局（`laya_listener.py`、`.venv-run`、`models/current`）与 `sidecarDir` 怎么填。
+
 ### 配置文件
 
 - @aalis/schema-config（破坏性）：`defaultsFrom` 给必填的 `string`、`textarea` 字段产出空串占位，条件是字段是密钥或没有默认值。宿主同步插件配置时把占位写进配置文档：必填的 API key 写成 `apiKey: ""`；带默认值的必填密钥（如 @aalis/plugin-memory-mongodb 的 `uri`）同样写成空串，默认值不写进文件。在 WebUI 把这类字段提交成 `null` 时回到空串，`GET /api/plugins` 的 `defaultConfig` 也带上占位。`required` 字段的空串与没写同义：没有默认值的照旧激活失败、进「需要处理」，有默认值的照旧用默认值。`select`、数字、列表等别的类型，与数组元素里的字段，都不产出。原先密钥字段一律不产出，没写默认值的字段不产出，WebUI 提交 `null` 时删掉没有默认值的键。

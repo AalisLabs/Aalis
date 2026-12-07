@@ -43,6 +43,12 @@ export const configSchema = defineConfig({
     format: 'base-url',
     onInvalid: 'error',
   },
+  externalSidecar: {
+    type: 'boolean',
+    label: t('externalSidecarLabel'),
+    default: false,
+    description: t('externalSidecarDescription'),
+  },
   sidecarDir: {
     type: 'string',
     label: t('sidecarDirLabel'),

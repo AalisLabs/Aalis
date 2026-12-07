@@ -15,6 +15,7 @@ describe('trigger-laya 配置解析', () => {
   it('保留默认 sidecar 管理方式与逗号名单派生；生效范围与阈值按会话读，不在插件配置的解析结果里', () => {
     expect(readConfig({})).toMatchObject({
       endpoint: 'http://127.0.0.1:17878',
+      externalSidecar: false,
       sidecarDir: '',
       triggerNames: [],
       muteKeywords: [],

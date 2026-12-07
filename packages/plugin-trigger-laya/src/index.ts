@@ -189,7 +189,7 @@ function run(caps: Caps): void {
 
   let failures = 0;
   let openUntil = 0;
-  /** 判定不可用的原因（侧车熔断、memory 缺席、托管的侧车退出或没能启动侧车进程），诊断项写出它；undefined = 可用 */
+  /** 判定不可用的原因（侧车熔断、memory 缺席、启动不了侧车、托管的侧车退出或没能启动侧车进程），诊断项写出它；undefined = 可用 */
   let down: TextRef | undefined;
   let downSince = 0;
 
@@ -241,10 +241,11 @@ function run(caps: Caps): void {
 
   // ----- 托管侧车 -----
 
-  /** 托管的目标；undefined = 没配 sidecarDir，侧车由外部运行 */
-  const target = cfg.sidecarDir ? sidecarTarget(cfg.sidecarDir, cfg.endpoint) : undefined;
+  /** 托管的目标；undefined = 侧车由外部启动 */
+  const target = cfg.externalSidecar ? undefined : sidecarTarget(cfg.sidecarDir, cfg.endpoint);
   const managed = target && !('problem' in target) ? target : undefined;
-  if (target && 'problem' in target) logger.use.error(`[laya] 不托管侧车：${toSource(target.problem)}`);
+  /** 由本插件启动侧车却启动不了的原因（没填目录、写法不对）：不连侧车地址上别的侧车，一律按后备判定，算判定不可用 */
+  const unmanageable = target && 'problem' in target ? target.problem : undefined;
   /** 正在托管的侧车；没配托管、本插件不生效或停用后为 undefined */
   let sidecar: Sidecar | undefined;
 
@@ -337,6 +338,11 @@ function run(caps: Caps): void {
     }
     const mem = caps.memory.use;
     if (circuitOpen()) return fallback('侧车熔断中');
+    // 只在判定时记：启动时插件逐个登记，本插件可能短暂被选中，那时不判定消息
+    if (unmanageable) {
+      goDown(t('notManaged', { problem: unmanageable }));
+      return fallback('启动不了侧车');
+    }
     // 托管的侧车没就绪：不发请求。首次启动是正常过程，不算不可用；重启中的原因已在退出时记下
     const state = sidecar?.state;
     if (state?.kind === 'starting') return fallback(state.restarts === 0 ? '侧车启动中' : '侧车重启中');
@@ -543,10 +549,10 @@ function run(caps: Caps): void {
       // 当前判定不了的原因（报 error）与要留意的情况（报 warn）
       const problems: TextRef[] = [];
       const notes: TextRef[] = [];
-      if (target && 'problem' in target) notes.push(t('notManaged', { problem: target.problem }));
       const state = sidecar?.state;
       let online: TextRef | undefined;
-      if (state?.kind === 'starting' || state?.kind === 'waiting') {
+      if (unmanageable) problems.push(t('notManaged', { problem: unmanageable }));
+      else if (state?.kind === 'starting' || state?.kind === 'waiting') {
         const now = Date.now();
         if (state.kind === 'waiting') {
           const wait = Math.max(0, Math.ceil((state.until - now) / 1000));
@@ -594,6 +600,6 @@ function run(caps: Caps): void {
   const global = fields.get();
   logger.use.info(
     `[laya] 已启用 (生效范围=${global.audience}, 阈值=${global.threshold ?? '侧车'}, endpoint=${cfg.endpoint}, ` +
-      `侧车=${managed ? `托管 ${managed.dir}` : '外部运行'})`,
+      `侧车=${managed ? `托管 ${managed.dir}` : cfg.externalSidecar ? '外部启动' : '启动不了'})`,
   );
 }

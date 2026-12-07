@@ -1,10 +1,9 @@
 {
   "name": "@aalis/plugin-trigger-laya",
   "version": "0.2.0",
-  "private": true,
   "license": "MIT",
   "author": "Ace Nyan <ace@acenyan.com>",
-  "description": "Laya 触发判定：经本机侧车由 Laya 模型判定群消息要不要开口的触发插件，与 trigger-policy 二选一（private，不发布到 npm）",
+  "description": "Laya 触发判定：经本机侧车由 Laya 模型判定群消息要不要开口的触发插件，与 trigger-policy 二选一",
   "displayName": "Laya 触发判定",
   "type": "module",
   "keywords": [
@@ -48,7 +47,7 @@
     "typescript": "^5.7.0"
   },
   "peerDependencies": {
-    "@aalis/core": ">=0.18.0 <1.0.0"
+    "@aalis/core": ">=0.22.0 <1.0.0"
   },
   "aalis": {
     "service": {

@@ -234,7 +234,7 @@ function fakeMedia(finish: (msg: IncomingMessage) => Promise<void> = async () =>
 }
 
 interface SetupOptions {
-  /** Laya 配置；endpoint 默认指向假侧车 */
+  /** Laya 配置；endpoint 默认指向假侧车，侧车默认由外部启动（假侧车） */
   laya?: Record<string, unknown>;
   /** memory 替身；null = 不提供 memory */
   memory?: Partial<MemoryService> | null;
@@ -307,7 +307,7 @@ async function setup(opts: SetupOptions = {}) {
   if (opts.sessions) await app.plugins.register(sessionValuesPlugin(opts.sessions), {});
   if (opts.process) host.provide.use(processService, opts.process);
   await registerNetwork(app);
-  await app.plugins.register(layaPlugin, { endpoint: sidecar.url, ...opts.laya });
+  await app.plugins.register(layaPlugin, { endpoint: sidecar.url, externalSidecar: true, ...opts.laya });
   // 激活闸：依赖缺席时插件停在 pending 而不报错，不核状态会让整组用例伪装成绿
   for (const def of [layaPlugin, ...(opts.realArchive ? [memoryInMemory, messageArchivePlugin] : [])]) {
     const state = app.plugins.getPlugin(def.name)?.state;
@@ -1385,7 +1385,7 @@ describe('plugin-trigger-laya：托管侧车', () => {
   async function managed(opts: { exitOnAbort?: boolean } = {}) {
     sidecar.health = DOWN;
     const proc = fakeProcess(opts);
-    const t = await setup({ laya: { sidecarDir: DIR }, process: proc.service });
+    const t = await setup({ laya: { externalSidecar: false, sidecarDir: DIR }, process: proc.service });
     await vi.waitFor(() => expect(proc.children).toHaveLength(1));
     return { ...t, proc };
   }
@@ -1559,7 +1559,7 @@ describe('plugin-trigger-laya：托管侧车', () => {
   });
 
   it('首次启动侧车进程前地址上已有侧车：不启动、直接用它（不需要 process 服务），记 warn；诊断报 warn 并说明怎么改由本插件托管', async () => {
-    const { send, logs, diagnose } = await setup({ laya: { sidecarDir: DIR } });
+    const { send, logs, diagnose } = await setup({ laya: { externalSidecar: false, sidecarDir: DIR } });
     await vi.waitFor(() => expect(byLevel(logs, 'warn')).toHaveLength(1));
     expect(byLevel(logs, 'warn')[0]).toContain(
       '上已有侧车在运行（系统服务或手动启动的），本插件不启动侧车进程，直接使用它',
@@ -1576,7 +1576,7 @@ describe('plugin-trigger-laya：托管侧车', () => {
 
   it('没有 process 服务：无法启动侧车进程，记一条 error、按后备判定、诊断报 error；服务装上后下一次重试照常启动侧车进程', async () => {
     sidecar.health = DOWN;
-    const { host, send, logs, diagnose } = await setup({ laya: { sidecarDir: DIR } });
+    const { host, send, logs, diagnose } = await setup({ laya: { externalSidecar: false, sidecarDir: DIR } });
     await vi.waitFor(() => expect(byLevel(logs, 'error')).toHaveLength(1));
     expect(byLevel(logs, 'error')[0]).toBe(
       `[laya] 判定不可用（process 服务缺席，无法启动侧车进程，1s 后重启），${FALLBACK_TAIL}`,
@@ -1596,26 +1596,69 @@ describe('plugin-trigger-laya：托管侧车', () => {
     expect(byLevel(logs, 'error')).toHaveLength(1);
   }, 10_000);
 
-  it('配置不合要求（目录不是绝对路径、地址不是 127.0.0.1）：记 error、不托管，按侧车地址照常判定，诊断报 warn', async () => {
+  it('由本插件启动侧车却没填 sidecarDir：不启动侧车进程、不发请求、按后备判定，判定第一条时记一条判定不可用，诊断报 error，启动日志写启动不了', async () => {
+    const proc = fakeProcess();
+    const { send, logs, diagnose } = await setup({ laya: { externalSidecar: false }, process: proc.service });
+    expect(byLevel(logs, 'error'), '还没判定消息').toEqual([]);
+    expect((await send(groupMsg('随便聊聊'))).reached).toBe(false);
+    expect((await send(groupMsg(`${AT}在吗`))).reached).toBe(true);
+    expect(byLevel(logs, 'error')).toEqual([
+      `[laya] 判定不可用（启动不了侧车：由本插件启动侧车时要填 sidecarDir（侧车目录的绝对路径）；侧车由外部启动的，打开 externalSidecar），${FALLBACK_TAIL}`,
+    ]);
+    expect(sidecar.requests).toHaveLength(0);
+    expect(proc.children).toHaveLength(0);
+    expect(decisions(logs).at(-1)?.message).toContain('后备判定=启动不了侧车');
+    expect(byLevel(logs, 'info').find(m => m.startsWith('[laya] 已启用'))).toContain('侧车=启动不了)');
+    const result = await diagnose();
+    expect(result.level).toBe('error');
+    expect(result.message).toBe(
+      'Laya 触发判定生效中：启动不了侧车：由本插件启动侧车时要填 sidecarDir（侧车目录的绝对路径）；侧车由外部启动的，打开 externalSidecar，按后备判定只回点名',
+    );
+  });
+
+  it('配置不合要求（目录不是绝对路径、地址不是 127.0.0.1）：不启动侧车进程，按后备判定、记判定不可用，诊断报 error', async () => {
     const proc = fakeProcess();
     const { send, logs, diagnose } = await setup({
-      laya: { sidecarDir: 'models/listener-sidecar' },
+      laya: { externalSidecar: false, sidecarDir: 'models/listener-sidecar' },
       process: proc.service,
     });
+    expect((await send(groupMsg('随便聊聊'))).reached).toBe(false);
     expect(byLevel(logs, 'error')).toEqual([
-      '[laya] 不托管侧车：sidecarDir 须为绝对路径（当前：models/listener-sidecar）',
+      `[laya] 判定不可用（启动不了侧车：sidecarDir 须为绝对路径（当前：models/listener-sidecar）），${FALLBACK_TAIL}`,
     ]);
-    expect((await send(groupMsg('随便聊聊'))).reached).toBe(true);
+    expect(sidecar.requests).toHaveLength(0);
     expect(proc.children).toHaveLength(0);
     expect(await diagnose()).toMatchObject({
-      level: 'warn',
+      level: 'error',
       message:
-        'Laya 触发判定生效中：侧车在线（版本 v-test）；不托管侧车：sidecarDir 须为绝对路径（当前：models/listener-sidecar）',
+        'Laya 触发判定生效中：启动不了侧车：sidecarDir 须为绝对路径（当前：models/listener-sidecar），按后备判定只回点名',
     });
 
-    const other = await setup({ laya: { sidecarDir: DIR, endpoint: 'http://localhost:1' }, process: proc.service });
+    const other = await setup({
+      laya: { externalSidecar: false, sidecarDir: DIR, endpoint: 'http://localhost:1' },
+      process: proc.service,
+    });
+    expect((await other.send(groupMsg('随便聊聊'))).reached).toBe(false);
     expect(byLevel(other.logs, 'error')[0]).toContain('托管侧车时侧车地址须为 http://127.0.0.1:<端口>');
     expect(proc.children).toHaveLength(0);
+  });
+
+  it('侧车由外部启动：填了 sidecarDir 也不启动侧车进程，按侧车地址判定，诊断不提托管，启动日志写外部启动', async () => {
+    const proc = fakeProcess();
+    const { send, logs, diagnose } = await setup({
+      laya: { externalSidecar: true, sidecarDir: DIR },
+      process: proc.service,
+    });
+    expect((await send(groupMsg('随便聊聊'))).reached).toBe(true);
+    expect(sidecar.requests).toHaveLength(1);
+    expect(proc.children).toHaveLength(0);
+    expect(byLevel(logs, 'error')).toEqual([]);
+    expect(byLevel(logs, 'info').find(m => m.startsWith('[laya] 已启用'))).toContain('侧车=外部启动)');
+    expect(await diagnose()).toMatchObject({
+      level: 'ok',
+      message: 'Laya 触发判定生效中：侧车在线（版本 v-test）',
+      detail: `endpoint=${sidecar.url}`,
+    });
   });
 });
 
