@@ -28,10 +28,13 @@ import { isTextRef, type TextRef } from '@aalis/schema-i18n';
 import {
   type ArchivedAttachment,
   type ArchivedForward,
+  ATTACHMENT_REF_KINDS,
+  buildAttachmentRefMatcher,
   type ContentSegment,
   type ForwardFacts,
   groupToolCalls,
   type Message,
+  type MessageAttachment,
   type OutgoingMessage,
   parseAttachmentRefs,
   WellKnownKinds,
@@ -155,16 +158,20 @@ function sentAttachments(message: Message, signFile: SignFile): Attachment[] | u
   );
 }
 
-/** 存档里提问的附件清单：按类型取，不是数组、种类不认识的项不认，名字、地址与描述不是字符串的当没有 */
-function askedAttachments(value: unknown, signFile: SignFile): Attachment[] {
+/** 存档里提问的附件清单认得的项：不是数组、种类不认识的项不认，名字、地址与描述不是字符串的当没有 */
+function askedEntries(
+  value: unknown,
+): Array<{ kind: Attachment['kind']; ref?: string; name?: string; description?: string }> {
   if (!Array.isArray(value)) return [];
   return value.flatMap(entry =>
     isRecord(entry) && typeof entry.kind === 'string' && ATTACHMENT_KINDS.has(entry.kind)
       ? [
-          described(
-            restored(entry.kind as Attachment['kind'], text(entry.ref), text(entry.name), signFile),
-            text(entry.description),
-          ),
+          {
+            kind: entry.kind as Attachment['kind'],
+            ref: text(entry.ref),
+            name: text(entry.name),
+            description: text(entry.description),
+          },
         ]
       : [],
   );
@@ -201,14 +208,23 @@ function forwardFacts(value: unknown): ForwardFacts | undefined {
 }
 
 /**
- * 发言人的话给人看的写法：随消息转发来的聊天记录另成一栏，文字里去掉它们的占位，连同占位留下的首尾空白；没有转发的原样
+ * 发言人的话给人看的写法：随消息转发来的聊天记录另成一栏，附件另行显示的（shown：种类与地址；画成图与卡片，或只报个数），文字里
+ * 去掉它们的占位（附件占位带不带描述都算），连同占位留下的首尾空白；两样都没有的原样
  */
-export function spokenText(spoken: string, forwards: readonly { id: string }[] | undefined): string {
-  if (!forwards?.length) return spoken;
-  return withForwards(
-    spoken,
-    forwards.map(({ id }) => ({ id, content: '' })),
-  ).trim();
+export function spokenText(
+  spoken: string,
+  forwards: readonly { id: string }[] | undefined,
+  shown: readonly { kind: MessageAttachment['kind']; ref: string }[],
+): string {
+  if (!forwards?.length && shown.length === 0) return spoken;
+  let out = forwards?.length
+    ? withForwards(
+        spoken,
+        forwards.map(({ id }) => ({ id, content: '' })),
+      )
+    : spoken;
+  for (const { kind, ref } of shown) out = out.replace(buildAttachmentRefMatcher(ATTACHMENT_REF_KINDS[kind], ref), '');
+  return out.trim();
 }
 
 /** 存档里宿主通知给界面的事实：只认字符串与有限数的项，不是对象或一项都不认时没有 */
@@ -329,14 +345,21 @@ export function archivedItem(
   if (message.role === 'user' && !isTextRef(recorded)) {
     const spoken = meta?.[WellKnownMetadataKeys.SpokenContent];
     const forwards = archivedForwards(meta?.[WellKnownMetadataKeys.Forwards]);
+    const asked = askedEntries(meta?.[WellKnownMetadataKeys.Attachments]);
     return {
       kind: 'user-message',
       itemId,
       turnId,
       ...entryOf(message),
       at,
-      text: spokenText(typeof spoken === 'string' ? spoken : (message.content ?? ''), forwards),
-      attachments: askedAttachments(meta?.[WellKnownMetadataKeys.Attachments], signFile),
+      text: spokenText(
+        typeof spoken === 'string' ? spoken : (message.content ?? ''),
+        forwards,
+        asked.flatMap(({ kind, ref }) => (ref ? [{ kind, ref }] : [])),
+      ),
+      attachments: asked.map(({ kind, ref, name, description }) =>
+        described(restored(kind, ref, name, signFile), description),
+      ),
       ...(forwards.length > 0 ? { forwards: forwards.map(({ facts }) => (facts ? { facts } : {})) } : {}),
       speaker: speakerOf(message, isOwner),
     };

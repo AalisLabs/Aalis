@@ -49,6 +49,7 @@ import type {
   SessionNotificationParams,
   SessionSummary,
 } from '@aalis/api-session-protocol';
+import { isWebUrl, storageRootOf } from '@aalis/api-storage';
 import type { TodoItem, TodoListService } from '@aalis/api-todo-list';
 import { type ToolDisplay, type ToolExecuteMessage, type ToolOutputMessage, toolFailed } from '@aalis/api-tools';
 import type { Logger, ServiceSelection } from '@aalis/core';
@@ -57,6 +58,7 @@ import {
   awaitDelivery,
   type IncomingMessage,
   type Message,
+  type MessageAttachment,
   type OutboundDeliveryResult,
   type OutgoingMessage,
   type SessionStepMessage,
@@ -190,6 +192,21 @@ interface TimelineDeps {
   /** 插件停用时中止：不再等平台的送达结果 */
   signal: AbortSignal;
   logger: Pick<Logger, 'warn'>;
+}
+
+/** 能当地址的写法（同存档记附件清单）：网址，以及根是存储根之一的存储地址 */
+const isAddress = (value: string | undefined): value is string =>
+  value !== undefined && (isWebUrl(value) || storageRootOf(value) !== undefined);
+
+/**
+ * 排着的提问带的附件的地址，取法同存档记附件清单：data 是地址时取它，不是（内联数据）时取预处理写在 ref 上的落盘地址。列表另报
+ * 附件个数，正文里去掉它们的占位
+ */
+function counted(message: IncomingMessage): Array<{ kind: MessageAttachment['kind']; ref: string }> {
+  return (message.attachments ?? []).flatMap(({ kind, data, ref }) => {
+    const address = [data, ref].find(isAddress);
+    return address ? [{ kind, ref: address }] : [];
+  });
 }
 
 export function createTimeline(deps: TimelineDeps) {
@@ -768,12 +785,12 @@ export function createTimeline(deps: TimelineDeps) {
 
   /**
    * agent:queue 报的这个会话等着的输入（见 api-agent），整份替换。各条写说话人、给人看的那句（宿主通知与平台事件合成的入站取
-   * 它们的文字对象，同时间线上的通知；提问取发言人的话，去掉随它转发来的聊天记录的占位）与附件个数
+   * 它们的文字对象，同时间线上的通知；提问取发言人的话，去掉随它转发来的聊天记录与它带的附件的占位）与附件个数
    */
   function queue(sessionId: string, waiting: readonly IncomingMessage[]): void {
     const entries = waiting.map(message => ({
       speaker: speaker(message),
-      text: message.hostNotice?.text ?? message.text ?? spokenText(message.content, message.forwards),
+      text: message.hostNotice?.text ?? message.text ?? spokenText(message.content, message.forwards, counted(message)),
       attachments: message.attachments?.length ?? 0,
     }));
     const item: Item<'queue'> = { kind: 'queue', itemId: 'queue', at: Date.now(), entries };

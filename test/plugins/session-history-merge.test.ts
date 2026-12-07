@@ -284,6 +284,59 @@ describe('历史归并', () => {
     for (const item of items) expect(SessionItemSchema.safeParse(item).success).toBe(true);
   });
 
+  it('提问的文字去掉已按附件画出来的那些附件占位（带描述的也算）与它们留下的首尾空白；清单里没有的占位、不认的项对应的占位照留', () => {
+    const K = WellKnownMetadataKeys;
+    const A = 'attachments:/s/image.a.jpg';
+    const B = 'attachments:/s/image.b.jpg';
+    const V = 'attachments:/s/video.c.mp4';
+    const items = mergeArchive(
+      [
+        {
+          role: 'user',
+          content: `[甲(7)]: 看这个 [图片 | ref:${A}]\n[图片 | ref:${B}]`,
+          timestamp: 1,
+          metadata: {
+            [K.SpokenContent]: `看这个 [图片 | ref:${A}]\n[图片 | ref:${B}]`,
+            [K.Attachments]: [{ kind: 'image', ref: A }],
+          },
+        },
+        {
+          role: 'user',
+          content: `[甲(7)]: [图片: 一只猫 | ref:${A}][视频 | ref:${V}]`,
+          timestamp: 2,
+          metadata: {
+            [K.SpokenContent]: `[图片: 一只猫 | ref:${A}][视频 | ref:${V}]`,
+            [K.Attachments]: [
+              { kind: 'image', ref: A },
+              { kind: 'video', ref: V },
+            ],
+          },
+        },
+        {
+          role: 'user',
+          content: `[甲(7)]: 看<forward id="F1">[合并转发消息]</forward> [图片 | ref:${A}] [文件 | ref:${A}]`,
+          timestamp: 3,
+          metadata: {
+            [K.SpokenContent]: `看<forward id="F1">[合并转发消息]</forward> [图片 | ref:${A}] [文件 | ref:${A}]`,
+            [K.Forwards]: [{ id: 'F1' }],
+            [K.Attachments]: [
+              { kind: 'image', ref: A },
+              { kind: 'sticker', ref: A },
+            ],
+          },
+        },
+      ],
+      context(),
+      new Map(),
+    );
+    expect(items.map(item => item.kind === 'user-message' && item.text)).toEqual([
+      `看这个 \n[图片 | ref:${B}]`,
+      '',
+      `看  [文件 | ref:${A}]`,
+    ]);
+    for (const item of items) expect(SessionItemSchema.parse(item)).toEqual(item);
+  });
+
   it('提问随附的转发：文字去掉转发的占位（同一段出现几次都去掉）与它留下的首尾空白，转发另成 forwards（只带事实）；Forwards 按类型取，条数、参与者与文字不合形状的当没有事实，没列出的人数与截断标志不合的只丢这一项；没有转发的文字原样', () => {
     const K = WellKnownMetadataKeys;
     const ENV = '<forward id="F1" count=1 participants="丙(3)">\n1. 丙(3): 你好\n</forward>';

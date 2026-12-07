@@ -4875,7 +4875,7 @@ describe('接 agent 与网关', () => {
     expect(queued((await fresh.subscribe(s.id)).snapshot.items), '列表空了，快照不带').toBeUndefined();
   });
 
-  it('排着的宿主通知与平台事件合成的入站：列表里写给人看的那句，不写给模型的正文；随提问转发来的聊天记录不露出占位', async () => {
+  it('排着的宿主通知与平台事件合成的入站：列表里写给人看的那句，不写给模型的正文；随提问转发来的聊天记录与按附件计数的附件不露出占位', async () => {
     const entered = deferred();
     const release = deferred();
     const { host, s, c, sub } = await startAgent([callProbe, { content: '完成' }], async () => {
@@ -4906,15 +4906,34 @@ describe('接 agent 与网关', () => {
       platform: 'webui',
       userId: 'console',
     });
+    // 附件的地址同存档记附件清单：data 是地址时取它（ref 上另有落盘地址也一样），内联数据取 ref 上的落盘地址；根不是存储根的
+    // 不算地址，占位留着
+    const pictured = host.agent.use.handleMessage({
+      content:
+        '图在这 [图片 | ref:attachments:/s/image.a.jpg] [图片 | ref:https://example.com/b.jpg] ' +
+        '[图片 | ref:attachments:/s/image.c.jpg] [图片 | ref:https://example.com/e.jpg] [文件 | ref:nope:/x.txt] ' +
+        '[图片 | ref:attachments:/s/image.d.jpg]',
+      attachments: [
+        { kind: 'image', data: 'attachments:/s/image.a.jpg' },
+        { kind: 'image', data: 'https://example.com/b.jpg' },
+        { kind: 'image', data: PNG_DATA_URL, ref: 'attachments:/s/image.c.jpg' },
+        { kind: 'image', data: 'https://example.com/e.jpg', ref: 'attachments:/s/image.e.jpg' },
+        { kind: 'file', data: 'nope:/x.txt', name: 'x.txt' },
+      ],
+      sessionId: s.id,
+      platform: 'webui',
+      userId: 'console',
+    });
     await vi.waitFor(() =>
-      expect(queued(c.timeline(s.id, sub))?.entries.map(e => e.text)).toEqual([
-        '<给人看的那句>',
-        '<平台事件那句>',
-        '看',
+      expect(queued(c.timeline(s.id, sub))?.entries.map(e => [e.text, e.attachments])).toEqual([
+        ['<给人看的那句>', 0],
+        ['<平台事件那句>', 0],
+        ['看', 0],
+        ['图在这     [文件 | ref:nope:/x.txt] [图片 | ref:attachments:/s/image.d.jpg]', 5],
       ]),
     );
     release.resolve();
-    await Promise.all([notice, event, forwarded]);
+    await Promise.all([notice, event, forwarded, pictured]);
   });
 
   /** 实时与刷新后逐条比对的：输入与她的话（正文与附件），工具卡的 id、状态、结果与审批结算 */
