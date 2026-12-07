@@ -217,7 +217,7 @@ export function Market() {
     return terms.every(term => haystack.includes(term));
   });
 
-  const updatable = shown.filter(pkg => pkg.updatable);
+  const updatable = state.error ? [] : shown.filter(pkg => pkg.updatable);
   const chosen = updatable.filter(pkg => selected.has(pkg.name));
   const pageCount = Math.ceil(state.total / 10);
   const changePage = (next: number) => {

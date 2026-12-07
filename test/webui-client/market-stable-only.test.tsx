@@ -47,5 +47,5 @@ it('stable view cannot install a package with only preview releases', async () =
   );
   expect(await screen.findByText('zz-preview')).toBeTruthy();
   expect((screen.getByRole('button', { name: '安装' }) as HTMLButtonElement).disabled).toBe(true);
-  expect(screen.getByRole('button', { name: '版本详情' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '详情' })).toBeTruthy();
 });

@@ -120,6 +120,26 @@ it('初次进入市场加载时显示加载环，取数失败后结束加载状�
   expect(screen.queryByRole('status', { name: '正在加载' })).toBeNull();
 });
 
+it('第二页加载失败后不能更新上一页的包', async () => {
+  app = await renderApp(
+    '/market',
+    {},
+    {
+      '/api/marketplace?q=&channel=stable&page=1&kind=plugin&status=all': {
+        packages: [{ ...pkg('first'), installed: true, updatable: true }],
+        total: 11,
+      },
+      '/api/marketplace?q=&channel=stable&page=2&kind=plugin&status=all': () =>
+        Promise.reject(new Error('next page unavailable')),
+      '/api/system-components': { components: [] },
+    },
+  );
+  expect(await screen.findByRole('button', { name: '全选本页' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+  expect(await screen.findByText(/next page unavailable/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '全选本页' })).toBeNull();
+});
+
 it('版本详情取数时显示加载环', async () => {
   const path = '/api/marketplace?q=&channel=stable&page=1&kind=plugin&status=all';
   let releaseDetails: ((value: unknown) => void) | undefined;
