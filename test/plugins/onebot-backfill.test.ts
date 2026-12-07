@@ -99,6 +99,8 @@ async function boot(opts: {
   histories: Record<string, Raw[]>;
   anchors: Record<string, Array<[string, number, ('user' | 'notice')?]>>;
   fail?: Record<string, number>;
+  loginFailure?: boolean;
+  loginFailureText?: string;
   onHistory?: (h: { socket: WsSocket; nth: number }) => false | number | undefined;
   memory?: (inner: MemoryService) => Partial<Record<keyof MemoryService, unknown>>;
   archive?: false;
@@ -120,6 +122,8 @@ async function boot(opts: {
       const retcode = opts.fail?.[req.action];
       const history = req.action === 'get_group_msg_history' || req.action === 'get_friend_msg_history';
       if (history) requests.push({ action: req.action, params: req.params });
+      if (opts.loginFailure && history)
+        return reply({ status: 'failed', retcode: 100, message: opts.loginFailureText ?? 'QQ未登录', data: null });
       if (retcode !== undefined) return reply({ status: 'failed', retcode, data: null });
       if (!history) return reply({ status: 'ok', retcode: 0, data: { user_id: Number(SELF), nickname: '她' } });
       const hooked = opts.onHistory?.({ socket: ws, nth: requests.length });
@@ -186,10 +190,105 @@ async function boot(opts: {
   const drop = () => {
     for (const c of server.clients) c.terminate();
   };
-  return { app, requests, inbound, changed, lines, backfilled, drop };
+  const sendEvent = (event: Raw) => {
+    for (const c of server.clients) c.send(JSON.stringify(event));
+  };
+  return { app, requests, inbound, changed, lines, backfilled, drop, sendEvent };
 }
 
 describe('onebot 连上之后补存档', () => {
+  it('账号未登录只暂停当前连接，收到同账号有效消息后补未处理房间一次', async () => {
+    const opts = {
+      rooms: [GROUP, OTHER_GROUP],
+      histories: {
+        'group:20001': [raw(101, 1, '30001', '已存', 20001), raw(102, 2, '30001', '漏了', 20001)],
+        'group:20002': [raw(201, 1, '30001', '已存', 20002), raw(202, 2, '30001', '漏了', 20002)],
+      },
+      anchors: {
+        [GROUP]: [['101', 1]] as Array<[string, number]>,
+        [OTHER_GROUP]: [['201', 1]] as Array<[string, number]>,
+      },
+      loginFailure: true,
+    };
+    const t = await boot(opts);
+    await until(() => t.requests.length === 1);
+    await new Promise(r => setTimeout(r, 20));
+    expect(t.requests).toHaveLength(1);
+    t.sendEvent({ post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: Number(SELF) });
+    await new Promise(r => setTimeout(r, 20));
+    expect(t.requests).toHaveLength(1);
+    opts.loginFailure = false;
+    t.sendEvent(raw(999, 5, '30001', '上线', 20001));
+    await until(() => t.changed.includes(OTHER_GROUP));
+    expect((await t.backfilled(GROUP)).map(([id]) => id)).toEqual(['102']);
+    expect((await t.backfilled(OTHER_GROUP)).map(([id]) => id)).toEqual(['202']);
+    expect(t.requests).toHaveLength(3);
+  });
+
+  it('普通返回码 100 只跳过失败房间，其他房间继续补', async () => {
+    const t = await boot({
+      rooms: [GROUP, OTHER_GROUP],
+      histories: { 'group:20002': [raw(201, 1, '30001', '已存', 20002), raw(202, 2, '30001', '漏了', 20002)] },
+      anchors: { [GROUP]: [['101', 1]], [OTHER_GROUP]: [['201', 1]] },
+      onHistory: ({ nth }) => (nth === 1 ? 100 : undefined),
+    });
+    await until(() => t.changed.includes(OTHER_GROUP));
+    expect(t.requests).toHaveLength(2);
+    expect((await t.backfilled(OTHER_GROUP)).map(([id]) => id)).toEqual(['202']);
+  });
+
+  it('英文未登录原话暂停，其他错误文本不暂停', async () => {
+    const english = await boot({
+      rooms: [GROUP, OTHER_GROUP],
+      histories: {},
+      anchors: { [GROUP]: [['101', 1]], [OTHER_GROUP]: [['201', 1]] },
+      loginFailure: true,
+      loginFailureText: 'QQ is not logged in',
+    });
+    await until(() => english.requests.length === 1);
+    await new Promise(r => setTimeout(r, 20));
+    expect(english.requests).toHaveLength(1);
+    const unrelated = await boot({
+      rooms: [GROUP, OTHER_GROUP],
+      histories: {},
+      anchors: { [GROUP]: [['101', 1]], [OTHER_GROUP]: [['201', 1]] },
+      loginFailure: true,
+      loginFailureText: '其他账号消息：QQ 未登录',
+    });
+    await until(() => unrelated.requests.length === 2);
+    expect(unrelated.requests).toHaveLength(2);
+  });
+
+  it('同账号明确在线心跳按边沿恢复，持续在线和其他账号不反复补', async () => {
+    const opts = {
+      rooms: [GROUP, OTHER_GROUP],
+      histories: { 'group:20002': [raw(201, 1, '30001', '已存', 20002), raw(202, 2, '30001', '漏了', 20002)] },
+      anchors: {
+        [GROUP]: [['101', 1]] as Array<[string, number]>,
+        [OTHER_GROUP]: [['201', 1]] as Array<[string, number]>,
+      },
+      loginFailure: true,
+    };
+    const t = await boot(opts);
+    await until(() => t.requests.length === 1);
+    const heartbeat = (selfId: number, online?: boolean, good = online) =>
+      t.sendEvent({ post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: selfId, status: { online, good } });
+    heartbeat(19999, true);
+    heartbeat(Number(SELF));
+    heartbeat(Number(SELF), true, false);
+    await new Promise(r => setTimeout(r, 20));
+    expect(t.requests).toHaveLength(1);
+    heartbeat(Number(SELF), true);
+    await until(() => t.requests.length === 2);
+    heartbeat(Number(SELF), true);
+    await new Promise(r => setTimeout(r, 20));
+    expect(t.requests).toHaveLength(2);
+    opts.loginFailure = false;
+    heartbeat(Number(SELF), false);
+    heartbeat(Number(SELF), true);
+    await until(() => t.changed.includes(OTHER_GROUP));
+    expect((await t.backfilled(OTHER_GROUP)).map(([id]) => id)).toEqual(['202']);
+  });
   it('从最新往旧取到存档里已有的那条为止，漏掉的按发送时间补进存档、标明补进来的；她自己发的不补；不交给网关', async () => {
     const t = await boot({
       rooms: [GROUP],

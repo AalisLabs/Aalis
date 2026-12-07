@@ -300,6 +300,10 @@ interface ConnectionState {
    * 那条路交给网关，没进存档的（指令、还在准备交出的）也不补（见 backfillRoom）
    */
   received: Set<string>;
+  /** 实现端明确报当前账号未登录时暂停本连接补存档，直到同账号的入站消息证明已恢复。 */
+  backfillLoginPaused?: boolean;
+  /** 同一连接已经看过 online=true，持续在线心跳不反复触发补存档。 */
+  backfillOnlineSeen?: boolean;
 }
 
 /**
@@ -322,6 +326,7 @@ class OneBotActionError extends Error {
   readonly action: string;
   readonly retcode: number;
   readonly unsupported: boolean;
+  readonly detail: string | undefined;
   constructor(action: string, retcode: number, unsupported: boolean, detail: string | undefined) {
     const text = detail ? t('actionFailedDetail', { action, retcode, detail }) : t('actionFailed', { action, retcode });
     super(text.source);
@@ -329,6 +334,7 @@ class OneBotActionError extends Error {
     this.action = action;
     this.retcode = retcode;
     this.unsupported = unsupported;
+    this.detail = detail;
   }
 }
 
@@ -1665,6 +1671,8 @@ function runAdapter(caps: Caps): void {
       // 协议未定（设成自动、还没探出）的不算在线：探出之后才算（见 onConnected）
       if (state.protocol) state.status = 'online';
       state.unsupported.clear();
+      state.backfillLoginPaused = false;
+      state.backfillOnlineSeen = false;
       state.lastPong = Date.now();
       logger.use.info(`OneBot 已连接: ${state.config.url}`);
 
@@ -1846,7 +1854,7 @@ function runAdapter(caps: Caps): void {
         const room = roomAddressOf(session);
         if (room?.platform !== PLATFORM || room.selfId !== selfId) continue;
         if (room.type !== 'group' && room.type !== 'private') continue;
-        if (!going()) return;
+        if (!going() || state.backfillLoginPaused) return;
         await backfillRoom({ state, protocol, selfId, going, write }, session.id, room);
       }
     })()
@@ -1906,6 +1914,14 @@ function runAdapter(caps: Caps): void {
       } catch (err) {
         if (err instanceof OneBotActionError && err.unsupported) {
           logger.use.info(`OneBot 实现端不支持 ${action}，这条连接不再为${group ? '群' : '私聊'}补存档`);
+        } else if (
+          err instanceof OneBotActionError &&
+          err.retcode === 100 &&
+          /^(?:QQ\s*未登录|账号\s*未登录|QQ is not logged in)$/i.test(err.detail?.trim() ?? '') &&
+          going()
+        ) {
+          state.backfillLoginPaused = true;
+          logger.use.info('OneBot 账号未登录，暂停这条连接补存档，等待同账号入站消息或明确在线心跳后再补');
         } else if (going()) logger.use.debug(`OneBot 补存档取会话 ${sessionId} 的历史失败，这个房间不补: ${err}`);
         return;
       }
@@ -2096,6 +2112,11 @@ function runAdapter(caps: Caps): void {
         `OneBot[${state.protocol.version}] 消息事件被解析器丢弃（text 为空）: post_type=${String(raw.post_type ?? raw.type ?? '?')}, message_type=${String(raw.message_type ?? raw.detail_type ?? '?')}, segments=[${segs.join(',')}], raw_message=${rawText}`,
       );
       return;
+    }
+    const reportedSelfId = raw.self_id ?? raw.self?.user_id;
+    if (state.backfillLoginPaused && reportedSelfId != null && String(reportedSelfId) === state.selfId) {
+      state.backfillLoginPaused = false;
+      startBackfill(state);
     }
     // 补存档跳过它：它经这里交给网关。满了丢最早的（Set 按加入的先后）
     if (event.messageId && !state.received.has(event.messageId)) {
@@ -2769,7 +2790,20 @@ function runAdapter(caps: Caps): void {
         );
       }
     } else if (meta.subType === 'heartbeat') {
-      // 心跳事件不输出日志
+      const status = raw.status as { online?: unknown; good?: unknown } | undefined;
+      if (meta.selfId === state.selfId && status?.online === false) state.backfillOnlineSeen = false;
+      if (
+        meta.selfId === state.selfId &&
+        status?.online === true &&
+        status.good === true &&
+        !state.backfillOnlineSeen
+      ) {
+        state.backfillOnlineSeen = true;
+        if (state.backfillLoginPaused) {
+          state.backfillLoginPaused = false;
+          startBackfill(state);
+        }
+      }
     } else if (meta.subType === 'status_update') {
       logger.use.debug(`OneBot[${state.protocol.version}] 状态更新事件`);
     } else {
