@@ -1,7 +1,7 @@
 # 终端客户端
 
-**包名**: `@aalis/cli`（这一版不发布到 npm，在仓库里的部署使用）  
-**源码**: `packages/cli/src/`，部署自带的入口是仓库根的 `src/cli.ts`
+**包名**: `@aalis/cli`  
+**源码**: `packages/cli/src/`，部署自带的入口：仓库里是仓库根的 `src/cli.ts`，create-aalis 建的项目里是 `cli.mjs`
 
 ## 概述
 
@@ -11,6 +11,17 @@
 
 ## 怎么起
 
+create-aalis 建的项目（装了 WebUI 服务的才有终端入口，见[脚手架](./scaffolding.md)）：
+
+```sh
+npm start                          # 一个终端：起实例
+npm run aalis                      # 另一个终端：连上它
+npm run aalis -- --profile dev     # 连 data-dev/ 上的实例（npm 要在 -- 之后才把参数传给脚本）
+npm run aalis -- --help            # 用法
+```
+
+仓库里的部署：
+
 ```sh
 pnpm build                  # 第一次与改过代码之后
 pnpm start                  # 一个终端：起实例
@@ -18,6 +29,8 @@ pnpm aalis                  # 另一个终端：连上它
 pnpm aalis --profile dev    # 连 data-dev/ 上的实例
 pnpm aalis --help           # 用法
 ```
+
+自己写入口的，调 `runClient({ appDir })`（`appDir` 是部署目录，同宿主入口传给 `start` 的那个），把它交回的退出码设成进程的退出码。
 
 数据目录的规则与宿主相同（取 runtime 的同一份解析）：`--data <目录>` 优先，其次环境变量 `AALIS_DATA`，再次 `--profile <名>` 或 `AALIS_PROFILE`（部署目录下的 `data-<名>/`），都没有时是部署目录下的 `data/`；相对路径按启动时的工作目录解析。`--data` 与 `--profile` 同时给出、profile 名不合法、参数认不出时写明哪一项，退出码 2。
 

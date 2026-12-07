@@ -9,8 +9,9 @@
 //   npm create aalis@latest my-bot -- --yes --lang zh-CN,en → 指定 Aalis 的语言列表（安装界面也按它显示）
 //
 // 产出一个独立项目目录：package.json（依赖 @aalis/core + @aalis/runtime + 所选插件）、
-// index.mjs（一行 start 启动）、数据目录 data/（aalis.config.yaml 与 secrets.yaml）、README、.gitignore，
-// 随后自动 npm install，失败时按 npm 的报错写明是哪一类、怎么修。启动：cd my-bot && npm start。
+// index.mjs（一行 start 启动）、数据目录 data/（aalis.config.yaml 与 secrets.yaml）、README、.gitignore，装了 WebUI 服务的
+// 再带终端客户端的入口 cli.mjs（npm run aalis）；随后自动 npm install，失败时按 npm 的报错写明是哪一类、怎么修。
+// 启动：cd my-bot && npm start。
 //
 // 默认装 standard 档的常用一套；本机有 Ollama（认 OLLAMA_HOST）时对话模型默认用它，零 key 可用。
 // 所选插件即写入 dependencies，由 @aalis/runtime 的 node_modules 加载器在启动时发现并加载。
@@ -729,6 +730,7 @@ export async function resolveDepRanges(
 const DOCS = 'https://aalis.acenyan.com';
 const FIRST_RUN_URL = `${DOCS}/guide/first-run`;
 const TROUBLESHOOTING_URL = `${DOCS}/guide/troubleshooting`;
+const TERMINAL_URL = `${DOCS}/guide/terminal`;
 /** webui-server 的默认监听地址与端口 */
 const WEBUI_URL = 'http://127.0.0.1:3000';
 
@@ -738,6 +740,8 @@ interface Copy {
   description(projectName: string): string;
   /** 入口 index.mjs 的注释 */
   entry: string;
+  /** 终端客户端入口 cli.mjs 的注释 */
+  client: string;
   /** 配置里没有插件段时 plugins 上方的注释 */
   config: string;
   readme(o: { projectName: string; hasWebui: boolean; plugins: number }): string;
@@ -749,6 +753,8 @@ const COPY: Record<UiLanguage, Copy> = {
     entry: `// 从本目录的 node_modules 加载已装的 @aalis 插件。数据目录（配置、密钥、数据、日志）缺省是本目录下的 data/，
 // 用 npm start -- --profile <名> 另开的实例在 data-<名>/；设 AALIS_DATA 或用 npm start -- --data <目录> 可换到别处
 // （npm 要在 -- 之后才把参数传给脚本）。默认开启控制台彩色日志 + data/logs/latest.log 文件日志（无 TTY 时自动关闭染色）。`,
+    client: `// 终端客户端：连上本项目里正在跑的实例（先 npm start），在终端里聊天、应答审批。数据目录的规则同 index.mjs：
+// npm run aalis -- --profile <名> 连 data-<名>/ 上的实例，--data <目录> 或 AALIS_DATA 换到别处；npm run aalis -- --help 看用法。`,
     config:
       '# 启用的插件用默认配置启动；需要密钥/地址的在下方 plugins 段填写（密钥在启动时移进同目录的 secrets.yaml，本处换成引用；data/ 已在 .gitignore 里，不入库）。',
     readme: ({ projectName, hasWebui, plugins }) => `# ${projectName}
@@ -764,7 +770,7 @@ npm start
 
 - 第一次运行要做什么：${FIRST_RUN_URL}
 - 安装或启动失败：${TROUBLESHOOTING_URL}
-
+${hasWebui ? `- 在终端里聊天：实例跑着时，另开一个终端运行 \`npm run aalis\`（用法见 ${TERMINAL_URL}）\n` : ''}
 ## 配置
 
 - 数据目录是 \`data/\`：配置、密钥、数据与日志都在里面（已在 \`.gitignore\` 里，不会入库）。设 \`AALIS_DATA\` 或用 \`npm start -- --data <目录>\` 可换到别处。
@@ -789,6 +795,10 @@ npm install @aalis/plugin-<name>
 // defaults to data/ here, and an instance started with npm start -- --profile <name> uses data-<name>/; set AALIS_DATA or
 // use npm start -- --data <directory> to move it (npm passes arguments to the script only after --).
 // Colored console logs and the data/logs/latest.log file log are on by default (coloring turns off without a TTY).`,
+    client: `// Terminal client: connects to the running instance of this project (start it with npm start first) to chat and answer
+// approvals in the terminal. The data directory follows the same rules as index.mjs: npm run aalis -- --profile <name>
+// connects to the instance on data-<name>/, --data <directory> or AALIS_DATA moves it elsewhere; npm run aalis -- --help
+// shows the usage.`,
     config:
       '# Enabled plugins start with their default configuration; fill in keys and addresses in the plugins section below (on start, keys move into secrets.yaml in this directory and are replaced by references here; data/ is in .gitignore and not committed).',
     readme: ({ projectName, hasWebui, plugins }) => `# ${projectName}
@@ -804,7 +814,7 @@ npm start
 
 - What to do on the first run: ${FIRST_RUN_URL}
 - If it fails to install or start: ${TROUBLESHOOTING_URL}
-
+${hasWebui ? `- Chat in the terminal: while the instance is running, run \`npm run aalis\` in another terminal (usage: ${TERMINAL_URL})\n` : ''}
 ## Configuration
 
 - The data directory is \`data/\`: configuration, secrets, data and logs all live there (it is in \`.gitignore\` and not committed). Set \`AALIS_DATA\` or use \`npm start -- --data <directory>\` to move it elsewhere.
@@ -825,18 +835,22 @@ New plugins load after you restart the instance${hasWebui ? ' or use Rescan plug
   },
 };
 
+/** 终端客户端经 WebUI 服务连上实例：装了 WebUI 服务的项目才带它（依赖、入口 cli.mjs 与 npm run aalis） */
+const CLIENT = '@aalis/cli';
+
+/** 写进 package.json 的依赖：内核、runtime、所选插件，装了 WebUI 服务的再加终端客户端 */
+function dependencyNames(enabled: Set<string>): string[] {
+  return ['@aalis/core', '@aalis/runtime', ...[...enabled].sort(), ...(enabled.has(WEBUI) ? [CLIENT] : [])];
+}
+
 export function renderPackageJson(
   projectName: string,
   enabled: Set<string>,
   versions: Map<string, string>,
   ui: UiLanguage,
 ): string {
-  const range = (n: string): string => versions.get(n) ?? 'latest';
-  const deps: Record<string, string> = {
-    '@aalis/core': range('@aalis/core'),
-    '@aalis/runtime': range('@aalis/runtime'),
-  };
-  for (const n of [...enabled].sort()) deps[n] = range(n);
+  const deps: Record<string, string> = {};
+  for (const n of dependencyNames(enabled)) deps[n] = versions.get(n) ?? 'latest';
   return `${JSON.stringify(
     {
       name: projectName,
@@ -847,6 +861,7 @@ export function renderPackageJson(
       engines: { node: `>=${MIN_NODE}` },
       scripts: {
         start: 'node index.mjs',
+        ...(enabled.has(WEBUI) ? { aalis: 'node cli.mjs' } : {}),
       },
       dependencies: deps,
     },
@@ -867,6 +882,17 @@ start({ name: 'Aalis', appDir: here }).catch(err => {
   console.error('Aalis failed to start:', err);
   process.exit(1);
 });
+`;
+}
+
+/** 终端客户端的入口：部署目录同 index.mjs，数据目录的规则与宿主相同 */
+export function renderClient(ui: UiLanguage): string {
+  return `import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { runClient } from '@aalis/cli';
+
+${COPY[ui].client}
+process.exitCode = await runClient({ appDir: dirname(fileURLToPath(import.meta.url)) });
 `;
 }
 
@@ -1220,7 +1246,7 @@ async function orderLanguages(p: Prompter, defaults: readonly string[]): Promise
 }
 
 /**
- * 写出项目：package.json、入口、数据目录（配置与空的密钥文件）、.gitignore 与 README。生成物的语言只取 answers.ui（第一问选的
+ * 写出项目：package.json、入口（装了 WebUI 服务的另有终端客户端的入口）、数据目录（配置与空的密钥文件）、.gitignore 与 README。生成物的语言只取 answers.ui（第一问选的
  * 安装界面语言），不看识别到的系统语言
  */
 export async function writeProject(
@@ -1232,9 +1258,10 @@ export async function writeProject(
   // 逐包解析版本：渠道按 create-aalis 自己 package.json 里的版本号定（见 resolveDepRanges）
   const self = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8')) as { version: string })
     .version;
-  const versions = await resolveDepRanges(o.registry, ['@aalis/core', '@aalis/runtime', ...enabled], self);
+  const versions = await resolveDepRanges(o.registry, dependencyNames(enabled), self);
   writeFileSync(resolve(o.dir, 'package.json'), renderPackageJson(projectName, enabled, versions, ui), 'utf-8');
   writeFileSync(resolve(o.dir, 'index.mjs'), renderEntry(ui), 'utf-8');
+  if (enabled.has(WEBUI)) writeFileSync(resolve(o.dir, 'cli.mjs'), renderClient(ui), 'utf-8');
   // 数据目录：配置文件存在即算初始化过（runtime 的判据），目录与两个文件都收紧权限
   const homeDir = resolve(o.dir, 'data');
   mkdirSync(homeDir, { recursive: true, mode: 0o700 });

@@ -131,6 +131,13 @@ describe('create-aalis 生成的项目', () => {
       expect((await stat(join(home, 'aalis.config.yaml'))).mode & 0o777).toBe(0o600);
       const entry = await readFile(join(dir, 'my-bot', 'index.mjs'), 'utf-8');
       expect(entry).toContain("start({ name: 'Aalis', appDir: here })");
+      // 缺省平台有 WebUI 服务：终端客户端经它连上实例，项目带终端入口、它的包与 npm run aalis
+      const client = await readFile(join(dir, 'my-bot', 'cli.mjs'), 'utf-8');
+      expect(client).toContain(
+        'process.exitCode = await runClient({ appDir: dirname(fileURLToPath(import.meta.url)) });',
+      );
+      expect(pkg.scripts).toEqual({ start: 'node index.mjs', aalis: 'node cli.mjs' });
+      expect(pkg.dependencies['@aalis/cli']).toBe('^0.17.0');
       const ignored = (await readFile(join(dir, 'my-bot', '.gitignore'), 'utf-8')).split('\n');
       expect(ignored, '配置、密钥与数据都在数据目录里，必须忽略；只忽略根上的 data 与 data-<名>').toEqual(
         expect.arrayContaining(['/data/', '/data-*/']),

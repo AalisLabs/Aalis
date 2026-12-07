@@ -142,9 +142,9 @@ WebUI 要 token 登录。一键登录的链接写在数据目录的 `state/webui
 
 ## 终端客户端连不上
 
-[终端客户端](./terminal.md)（仓库里的部署用 `pnpm aalis`）写「… is not running on <数据目录>: there is no <运行文件>」或「Cannot connect to ws://…/session: …」时，按这几样查：
+[终端客户端](./terminal.md)（create-aalis 建的项目用 `npm run aalis`，仓库里的部署用 `pnpm aalis`）写「… is not running on <数据目录>: there is no <运行文件>」或「Cannot connect to ws://…/session: …」时，按这几样查：
 
-- **实例在跑吗**：它只连正在跑的实例，先在另一个终端 `pnpm start`。
+- **实例在跑吗**：它只连正在跑的实例，先在另一个终端 `npm start`（仓库里 `pnpm start`）。
 - **数据目录对吗**：它按与宿主相同的规则定数据目录，实例是带 `--profile` 或 `--data`（或对应的环境变量）起的，它也要带同样的。连上之后帮助页（`Ctrl+G`）的「连接」一节写着地址与数据目录。
 - **WebUI 服务开着吗**：它经 WebUI 服务连接，地址与登录用的 Cookie 读自数据目录的 `run/webui.json`，由 WebUI 服务开始监听后写下。WebUI 服务没装、停用了或还没起来（见上文「WebUI 一直不出现」）时没有这个文件。
 - **运行文件是之前留下的**：实例没走完停机就退出（崩溃、被强行结束）时来不及删它，里面的地址已经没人监听；重新启动实例会写新的。

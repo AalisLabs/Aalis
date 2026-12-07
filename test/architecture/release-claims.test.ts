@@ -16,9 +16,9 @@ const CORE_PEER_022 = '>=0.22.0 <1.0.0';
  * 依赖的 api-memory 要 core 0.22 起，同样取这个下限，共 63 个；工作流的插件与契约包两个删掉之后剩 61 个；再之后新加的
  * api-skills 与 plugin-custom-skills 同样取这个下限，共 63 个；再之后新加的 plugin-custom-tools 同样取这个下限，共 64 个；
  * 再之后新加的 plugin-llm-anthropic 同样取这个下限，共 65 个；再之后新加的 util-openai-compat 同样取这个下限，共 66 个；之后公开的
- * plugin-trigger-laya 同样取这个下限（它用到事件契约，从私有时的 0.18 抬上来），共 67 个
+ * plugin-trigger-laya 同样取这个下限（它用到事件契约，从私有时的 0.18 抬上来），共 67 个；再之后公开的 cli 同样取这个下限，共 68 个
  */
-const CORE_PEER_022_COUNT = 67;
+const CORE_PEER_022_COUNT = 68;
 const CORE_PEER_021 = '>=0.21.0 <1.0.0';
 /**
  * 2026-10-31 一节发布的包里带 core peer 的 107 个一律抬到 0.21（新版插件的显示名与页面标题是文字对象，core 0.21 起才收）；
@@ -73,7 +73,7 @@ function gte(a: [number, number, number], b: [number, number, number]): boolean 
 }
 
 describe('发布声明（2026-11-14 一节）', () => {
-  it('带 @aalis/core peer 的包：api-doctor 为 >=0.23.0 <1.0.0，67 个为 >=0.22.0 <1.0.0，44 个为 >=0.21.0 <1.0.0，其余 10 个留在更早的下限', () => {
+  it('带 @aalis/core peer 的包：api-doctor 为 >=0.23.0 <1.0.0，68 个为 >=0.22.0 <1.0.0，44 个为 >=0.21.0 <1.0.0，其余 10 个留在更早的下限', () => {
     const hits: Array<{ dir: string; spec: string }> = [];
     for (const dir of dirs()) {
       const manifest = readManifest(dir);

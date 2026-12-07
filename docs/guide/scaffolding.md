@@ -122,13 +122,14 @@ npm start
 
 ```
 my-bot/
-├── package.json        # @aalis/core + @aalis/runtime + 所选插件（版本见下），engines 写 Node 24.15.0 起
+├── package.json        # @aalis/core + @aalis/runtime + 所选插件（装了 WebUI 服务的另加 @aalis/cli；版本见下），engines 写 Node 24.15.0 起
 ├── index.mjs           # 一行 start 启动
+├── cli.mjs             # 终端客户端的入口，npm run aalis 起它（装了 WebUI 服务才有）
 ├── data/               # 数据目录（**不入库**）：配置、密钥、数据与日志都在这里
 │   ├── aalis.config.yaml   # 主配置：logLevel / plugins（含 plugin-i18n 的语言列表）/ disabledPlugins；密钥字段只放引用
 │   └── secrets.yaml        # 密钥的值（生成时为空，0600）
 ├── .gitignore          # node_modules/ /data/ /data-*/ *.log dist/
-└── README.md           # 启动、配置、装更多插件，以及第一次运行与安装排障的文档地址
+└── README.md           # 启动、终端客户端、配置、装更多插件，以及第一次运行与安装排障的文档地址
 ```
 
 首次启动后，`data/` 里还会出现 `state/`（数据库、向量库、会话、checkpoint、WebUI 凭据等）、`self/`（人设与技能）、`tmp/`、`cache/`、`logs/`（`latest.log`）、`run/`（实例锁）、`workspace/`（文件工具的默认工作根）、`places/`（聊天窗口各自的文件夹）与 `attachments/`（各会话收发与产生的附件）。这些子目录由用到它们的部分在启动时建出（多数是存储插件的根），完整布局见 [runtime 的「数据目录」](../architecture/runtime.md#数据目录)。
@@ -148,6 +149,8 @@ start({ name: 'Aalis', appDir: here }).catch(err => {
 ```
 
 `start()` 是 `@aalis/runtime` 的总入口（`packages/runtime/src/start.ts`）：`name` 是应用的名字（主配置文件名与环境变量名的前缀由它来）；`appDir` 是安装集（这个项目目录），数据目录缺省是它下面的 `data/`；在同一个项目里另开一个实例用 `npm start -- --profile <名>`，数据目录是 `data-<名>/`；设 `AALIS_DATA` 或用 `npm start -- --data <目录>` 启动可以把数据目录放到别处（规则见 [runtime 的「数据目录」](../architecture/runtime.md#数据目录)）。新位置第一次要加 `--init` 初始化，如 `npm start -- --profile <名> --init`，它写的配置与脚手架一样不写平台档（见下文「配置约定」）；它不写语言列表，装了 plugin-i18n 时按它的默认英文显示，要改在设置里改。经 npm 启动时这些参数要放在 `--` 之后，如 `npm start -- --data <目录>`。它读数据目录里的 `aalis.config.yaml`，用 node_modules 加载器扫项目依赖、按 `keywords` 含 `aalis-plugin` 发现插件并加载。
+
+装了 WebUI 服务的项目另有终端客户端的入口 `cli.mjs`：依赖里加 `@aalis/cli`，脚本里加 `aalis`。实例跑着时另开一个终端运行 `npm run aalis`，在终端里聊天、应答审批；数据目录的规则同 `index.mjs`，参数同样放在 `--` 之后，如 `npm run aalis -- --profile <名>`。用法见[终端客户端](./terminal.md)。
 
 `package.json` 的依赖版本由脚手架逐包向源查：能查到最新版就写 `^<最新版>`，查不到的写 `"latest"`（`npm install` 时再取最新）。正式版的脚手架只查 `latest` 标签；`npm create aalis@beta` 建出的项目装各包的 beta 版：预发布版的脚手架同时查 `beta` 与 `latest` 两个标签，取版本更高的那个，没有 beta 版或 beta 版比正式版旧的包装正式版。
 
