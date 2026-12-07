@@ -84,8 +84,8 @@ it('详情随所选版本展示发布时间和依赖，且不可升级版本仍�
         version: '1.1.0',
         publishedAt: '2026-12-01T00:00:00.000Z',
         dependencies: { react: '^19.0.0' },
-        peerDependencies: {},
-        optionalDependencies: {},
+        peerDependencies: { vite: '^6' },
+        optionalDependencies: { sharp: '^0.34' },
         service: { required: ['storage'], provides: ['search'] },
       },
       '/api/marketplace/versions?name=first&version=1.0.0': {
@@ -101,10 +101,46 @@ it('详情随所选版本展示发布时间和依赖，且不可升级版本仍�
   expect(screen.getByText('^19.0.0')).toBeTruthy();
   expect(screen.getByText('storage')).toBeTruthy();
   expect(screen.getByText('search')).toBeTruthy();
+  expect(screen.getByText('sharp')).toBeTruthy();
+  expect(screen.getByText('^0.34')).toBeTruthy();
   expect(screen.getByText(/2026/)).toBeTruthy();
   fireEvent.click(screen.getByRole('combobox', { name: '选择版本' }));
   fireEvent.click(screen.getByRole('option', { name: /1.0.0/ }));
   expect(await screen.findByText('暂无发布时间')).toBeTruthy();
   expect(screen.getByText('无依赖')).toBeTruthy();
   expect(within(screen.getByRole('dialog')).getByRole('button', { name: '安装' }).hasAttribute('disabled')).toBe(true);
+});
+
+it('已安装且无可升级版本时，首次打开详情显示已装版本', async () => {
+  const path = '/api/marketplace?q=&channel=stable&page=1&kind=plugin&status=all';
+  app = await renderApp(
+    '/market',
+    {},
+    {
+      [path]: { packages: [{ ...pkg('first'), version: '2.0.0', installed: true }], total: 1, page: 1, pageSize: 10 },
+      '/api/system-components': { components: [] },
+      '/api/marketplace/versions?name=first': {
+        installed: '1.0.0',
+        versions: [
+          { version: '0.9.0', channel: 'stable', upgradable: false },
+          { version: '1.0.0', channel: 'stable', upgradable: false },
+        ],
+      },
+      '/api/marketplace/versions?name=first&version=1.0.0': {
+        version: '1.0.0',
+        dependencies: { lodash: '^4' },
+        peerDependencies: {},
+        optionalDependencies: {},
+      },
+    },
+  );
+  fireEvent.click(await screen.findByRole('button', { name: '详情' }));
+  expect(await screen.findByText('lodash')).toBeTruthy();
+  expect(restCalls().some(call => call.path === '/api/marketplace/versions?name=first&version=1.0.0')).toBe(true);
+  expect(
+    within(screen.getByRole('dialog')).getByRole('button', { name: '更新到此版本' }).hasAttribute('disabled'),
+  ).toBe(true);
+  fireEvent.click(screen.getByRole('combobox', { name: '选择版本' }));
+  expect(screen.getByRole('option', { name: /1.0.0.*已安装/ })).toBeTruthy();
+  expect(screen.getByRole('option', { name: /0.9.0.*不可降级/ })).toBeTruthy();
 });

@@ -73,6 +73,7 @@ export function VersionDialog({
   onChoose(version: string, channel: 'stable' | 'beta' | 'prerelease'): void;
 }) {
   const [versions, setVersions] = useState<VersionRow[]>([]);
+  const [installedVersion, setInstalledVersion] = useState('');
   const [chosen, setChosen] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -83,6 +84,7 @@ export function VersionDialog({
     if (!pkg) return;
     const controller = new AbortController();
     setVersions([]);
+    setInstalledVersion('');
     setChosen('');
     setError('');
     setLoading(true);
@@ -97,9 +99,12 @@ export function VersionDialog({
             typeof row.upgradable === 'boolean',
         );
         setVersions(rows);
+        const installed = typeof body.installed === 'string' ? body.installed : '';
+        setInstalledVersion(installed);
         setChosen(
-          rows.find(row => row.version === pkg.version && row.upgradable)?.version ??
+          rows.find(row => row.version === installed)?.version ??
             rows.find(row => row.upgradable)?.version ??
+            rows[0]?.version ??
             '',
         );
         setLoading(false);
@@ -163,7 +168,7 @@ export function VersionDialog({
           value={chosen}
           options={versions.map(row => ({
             value: row.version,
-            label: `${row.version} · ${row.channel}${row.upgradable ? '' : ` · ${tr('marketNoDowngrade')}`}`,
+            label: `${row.version} · ${row.channel}${row.version === installedVersion ? ` · ${tr('marketInstalledVersion')}` : row.upgradable ? '' : ` · ${tr('marketNoDowngrade')}`}`,
           }))}
           onChange={setChosen}
         />

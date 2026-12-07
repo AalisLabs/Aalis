@@ -149,6 +149,7 @@ const SOURCE = {
   marketVersionsFor: '选择「{name}」的版本',
   marketChooseVersion: '选择版本',
   marketNoDowngrade: '不可降级',
+  marketInstalledVersion: '已安装',
   marketUpdateVersion: '更新到此版本',
   marketNoVersions: '安装源没有可选的正式版、Beta 或 Alpha 版本',
   marketUpdatable: '可更新 {updatable, number} 项，选了 {chosen, number} 项',
