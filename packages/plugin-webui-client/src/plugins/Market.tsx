@@ -1,4 +1,4 @@
-import type { MarketplacePackage, SystemComponent } from '@aalis/api-webui';
+import type { MarketplacePackage, MarketplaceUpdatesResponse, SystemComponent } from '@aalis/api-webui';
 import { type TextRef, textClauses } from '@aalis/schema-i18n';
 import { LoaderCircle, Package, RotateCw, TriangleAlert } from 'lucide-react';
 import { useEffect, useId, useReducer, useRef, useState } from 'react';
@@ -35,6 +35,28 @@ type MarketItem = Omit<MarketplacePackage, 'category'> & {
 };
 type Category = MarketItem['category'];
 type Origin = NonNullable<MarketItem['origin']>;
+type UpdateTarget = MarketplaceUpdatesResponse['targets'][number];
+
+function parseAllUpdates(body: unknown): UpdateTarget[] {
+  if (
+    !isRecord(body) ||
+    !Array.isArray(body.targets) ||
+    !body.targets.every(
+      item =>
+        isRecord(item) &&
+        typeof item.name === 'string' &&
+        item.name.length > 0 &&
+        typeof item.from === 'string' &&
+        item.from.length > 0 &&
+        typeof item.version === 'string' &&
+        item.version.length > 0,
+    ) ||
+    new Set(body.targets.map(item => item.name)).size !== body.targets.length
+  ) {
+    throw new Error(tr('marketUpdatesIncomplete'));
+  }
+  return body.targets as UpdateTarget[];
+}
 
 /** 只有插件与前端界面是自己装的；其余随脚手架就位，或随依赖它的插件自动装卸 */
 const INSTALLABLE: ReadonlySet<Category> = new Set(['plugin', 'interface']);
@@ -51,6 +73,9 @@ const kindOf = (category: Category): Exclude<Kind, 'all'> =>
 
 const STATES = { all: t('marketStateAll'), installed: t('installed'), available: t('marketStateAvailable') };
 type State = keyof typeof STATES;
+
+const PUBLISHERS = { all: t('marketAllPublishers'), official: t('official'), 'third-party': t('community') };
+type Publisher = keyof typeof PUBLISHERS;
 
 const choicesOf = (labels: Readonly<Record<string, TextRef>>) =>
   Object.entries(labels).map(([value, label]) => ({ value, label: text(label) }));
@@ -125,14 +150,17 @@ async function loadMarket(
   page: number,
   kind: Kind,
   status: State,
+  publisher: Publisher,
   fresh: boolean,
 ) {
   const [market, system] = await Promise.all([
     getJson(
-      `/api/marketplace?${new URLSearchParams({ q: query, channel, page: String(page), kind, status, ...(fresh ? { fresh: '1' } : {}) })}`,
+      `/api/marketplace?${new URLSearchParams({ q: query, channel, page: String(page), kind, status, ...(publisher === 'all' ? {} : { publisher }), ...(fresh ? { fresh: '1' } : {}) })}`,
       signal,
     ).then(parseMarket),
-    page === 1 ? systemComponents(signal) : Promise.resolve({ packages: [] as MarketItem[], warning: undefined }),
+    page === 1 && (kind === 'system' || kind === 'all') && status !== 'available'
+      ? systemComponents(signal)
+      : Promise.resolve({ packages: [] as MarketItem[], warning: undefined }),
   ]);
   const listed = new Set(market.packages.map(pkg => pkg.name));
   return {
@@ -165,6 +193,7 @@ export function Market() {
   const [page, setPage] = useState(1);
   const [kind, setKind] = useState<Kind>('plugin');
   const [status, setStatus] = useState<State>('all');
+  const [publisher, setPublisher] = useState<Publisher>('all');
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [updating, setUpdating] = useState(false);
   const busy = action.busy ?? (updating ? 'update' : undefined);
@@ -174,6 +203,10 @@ export function Market() {
   /** 卸载确认框开着时是要卸的包与框里的选择 */
   const [uninstalling, setUninstalling] = useState<{ pkg: MarketItem; removeConfig: boolean }>();
   const [update, setUpdate] = useState<{ ok: boolean; message: string; conflicts: string[] }>();
+  const [allPreview, setAllPreview] = useState<{ channel: string; targets?: UpdateTarget[]; error?: string }>();
+  const previewRequest = useRef<AbortController | null>(null);
+  const submitting = useRef(false);
+  useEffect(() => () => previewRequest.current?.abort(), []);
   const searchId = useId();
 
   // version 是刷新的次数，变了就重取
@@ -184,7 +217,7 @@ export function Market() {
     const timer = setTimeout(
       () => {
         lastVersion.current = version;
-        loadMarket(controller.signal, query, channel, page, kind, status, fresh).then(
+        loadMarket(controller.signal, query, channel, page, kind, status, publisher, fresh).then(
           ({ packages, warnings, total }) => {
             if (controller.signal.aborted) return;
             setState({ packages, warnings, total });
@@ -203,7 +236,7 @@ export function Market() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [version, query, channel, page, kind, status]);
+  }, [version, query, channel, page, kind, status, publisher]);
 
   const packages = state.packages ?? [];
   const terms = lower(query.trim()).split(/\s+/).filter(Boolean);
@@ -211,12 +244,21 @@ export function Market() {
     if (kind !== 'all' && kindOf(pkg.category) !== kind) return false;
     if (status === 'installed' && !pkg.installed) return false;
     if (status === 'available' && pkg.installed) return false;
+    if (publisher !== 'all' && pkg.official !== (publisher === 'official')) return false;
     const haystack = lower(
-      [pkg.name, pkg.displayName ?? '', pkg.description, pkg.author ?? '', ...pkg.provides].join(' '),
+      [
+        pkg.name,
+        pkg.displayName ?? '',
+        pkg.description,
+        pkg.author ?? '',
+        ...(pkg.keywords ?? []),
+        ...pkg.provides,
+      ].join(' '),
     );
     return terms.every(term => haystack.includes(term));
   });
 
+  const hasFilters = terms.length > 0 || publisher !== 'all' || kind !== 'all' || status !== 'all';
   const updatable = state.error ? [] : shown.filter(pkg => pkg.updatable);
   const chosen = updatable.filter(pkg => selected.has(pkg.name));
   const pageCount = Math.ceil(state.total / 10);
@@ -242,13 +284,15 @@ export function Market() {
 
   // 更新的结果写在更新条上：没过预检时逐条列出冲突。要重启时页面随管理连接重连重新加载；不用重启（原地换上了新代码，或宿主
   // 不能自己重启）时重取列表，更新过的不再列成可更新，回执留着
-  const applyUpdates = async () => {
+  const applyUpdates = async (targets: { name: string; version: string }[], selectedChannel = channel) => {
+    if (submitting.current) return;
+    submitting.current = true;
     setUpdating(true);
     setUpdate(undefined);
     try {
       const reply = await postJson('/api/marketplace/update', {
-        channel,
-        targets: chosen.map(pkg => ({ name: pkg.name, version: pkg.version })),
+        channel: selectedChannel,
+        targets,
       });
       const body = isRecord(reply) ? reply : {};
       const ok = body.ok === true;
@@ -261,8 +305,30 @@ export function Market() {
     } catch (err) {
       setUpdate({ ok: false, message: (err as Error).message, conflicts: [] });
     } finally {
+      submitting.current = false;
       setUpdating(false);
     }
+  };
+
+  const closeAllPreview = () => {
+    previewRequest.current?.abort();
+    setAllPreview(undefined);
+  };
+  const previewAll = () => {
+    previewRequest.current?.abort();
+    const controller = new AbortController();
+    previewRequest.current = controller;
+    setAllPreview({ channel });
+    void (async () => {
+      try {
+        const targets = parseAllUpdates(
+          await getJson(`/api/marketplace/updates?${new URLSearchParams({ channel })}`, controller.signal),
+        );
+        if (!controller.signal.aborted) setAllPreview({ channel, targets });
+      } catch (error) {
+        if (!controller.signal.aborted) setAllPreview({ channel, error: (error as Error).message });
+      }
+    })();
   };
 
   return (
@@ -297,6 +363,7 @@ export function Market() {
                 { value: 'prerelease', label: tr('marketPrerelease') },
               ]}
               onChange={value => {
+                closeAllPreview();
                 setChannel(value);
                 setPage(1);
                 setSelected(new Set());
@@ -313,6 +380,15 @@ export function Market() {
               }}
             />
             <Select
+              aria-label={tr('marketPublisher')}
+              value={publisher}
+              options={choicesOf(PUBLISHERS)}
+              onChange={value => {
+                setPublisher(value as Publisher);
+                changePage(1);
+              }}
+            />
+            <Select
               aria-label={tr('status')}
               value={status}
               options={choicesOf(STATES)}
@@ -323,56 +399,57 @@ export function Market() {
               }}
             />
           </div>
-          {(updatable.length > 0 || update) && (
-            <div className="market-updates">
-              {updatable.length > 0 && (
-                <>
-                  <p className="market-updates-text">
-                    {tr('marketUpdatable', { updatable: updatable.length, chosen: chosen.length })}
-                  </p>
-                  <Button
-                    variant="text"
-                    disabled={busy !== undefined || loading}
-                    onClick={() => setSelected(new Set(updatable.map(pkg => pkg.name)))}
-                  >
-                    {tr('selectAll')}
-                  </Button>
-                  <Button
-                    variant="primary"
-                    busy={busy === 'update'}
-                    disabled={chosen.length === 0 || busy !== undefined || loading}
-                    onClick={() => void applyUpdates()}
-                  >
-                    {tr('updateSelected', { count: chosen.length })}
-                  </Button>
-                  <p className="market-updates-note">
-                    {tr(
-                      chosen.some(pkg => pkg.category === 'core' || pkg.category === 'runtime')
-                        ? 'marketUpdateCoreNote'
-                        : 'marketUpdateNote',
-                    )}
-                  </p>
-                </>
-              )}
-              {update && (
-                <div
-                  className="market-updates-result"
-                  role={update.ok ? 'status' : 'alert'}
-                  data-ok={update.ok || undefined}
+          <div className="market-updates">
+            <Button variant="text" disabled={busy !== undefined} onClick={previewAll}>
+              {tr('marketUpdateAll')}
+            </Button>
+            {updatable.length > 0 && (
+              <>
+                <p className="market-updates-text">
+                  {tr('marketUpdatable', { updatable: updatable.length, chosen: chosen.length })}
+                </p>
+                <Button
+                  variant="text"
+                  disabled={busy !== undefined || loading}
+                  onClick={() => setSelected(new Set(updatable.map(pkg => pkg.name)))}
                 >
-                  <p>{update.message}</p>
-                  {!update.ok && packageManager && <LogsLink source={packageManager} />}
-                  {update.conflicts.length > 0 && (
-                    <ul>
-                      {update.conflicts.map(conflict => (
-                        <li key={conflict}>{conflict}</li>
-                      ))}
-                    </ul>
+                  {tr('selectAll')}
+                </Button>
+                <Button
+                  variant="primary"
+                  busy={busy === 'update'}
+                  disabled={chosen.length === 0 || busy !== undefined || loading}
+                  onClick={() => void applyUpdates(chosen.map(pkg => ({ name: pkg.name, version: pkg.version })))}
+                >
+                  {tr('updateSelected', { count: chosen.length })}
+                </Button>
+                <p className="market-updates-note">
+                  {tr(
+                    chosen.some(pkg => pkg.category === 'core' || pkg.category === 'runtime')
+                      ? 'marketUpdateCoreNote'
+                      : 'marketUpdateNote',
                   )}
-                </div>
-              )}
-            </div>
-          )}
+                </p>
+              </>
+            )}
+            {update && (
+              <div
+                className="market-updates-result"
+                role={update.ok ? 'status' : 'alert'}
+                data-ok={update.ok || undefined}
+              >
+                <p>{update.message}</p>
+                {!update.ok && packageManager && <LogsLink source={packageManager} />}
+                {update.conflicts.length > 0 && (
+                  <ul>
+                    {update.conflicts.map(conflict => (
+                      <li key={conflict}>{conflict}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
           <div className="market-results">
             {loading && (
               <div className="market-results-loading" role="status" aria-label={tr('loading')}>
@@ -386,10 +463,10 @@ export function Market() {
                 state.packages &&
                 (shown.length === 0 ? (
                   <EmptyState
-                    title={tr(packages.length === 0 ? 'marketEmpty' : 'marketNoMatch')}
+                    title={tr(hasFilters ? 'marketNoMatch' : 'marketEmpty')}
                     description={terms.length > 0 ? tr('marketSearchHint') : undefined}
                     action={
-                      packages.length > 0 && (
+                      hasFilters && (
                         <Button
                           variant="text"
                           onClick={() => {
@@ -397,6 +474,7 @@ export function Market() {
                             changePage(1);
                             setKind('all');
                             setStatus('all');
+                            setPublisher('all');
                           }}
                         >
                           {tr('clearFilters')}
@@ -456,6 +534,81 @@ export function Market() {
         onClose={() => setInstalling(undefined)}
         onSettled={reload}
       />
+      <Dialog
+        open={allPreview !== undefined}
+        title={tr('marketUpdateAll')}
+        size="form"
+        onClose={closeAllPreview}
+        footer={
+          allPreview && (
+            <>
+              <Button data-autofocus onClick={closeAllPreview}>
+                {tr('cancel')}
+              </Button>
+              {allPreview.targets && allPreview.targets.length > 0 && (
+                <Button
+                  variant="primary"
+                  busy={updating}
+                  disabled={busy !== undefined}
+                  onClick={() => {
+                    if (!allPreview.targets) return;
+                    const targets = allPreview.targets.map(({ name, version }) => ({ name, version }));
+                    const selectedChannel = allPreview.channel;
+                    closeAllPreview();
+                    void applyUpdates(targets, selectedChannel);
+                  }}
+                >
+                  {tr('marketConfirmUpdateAll')}
+                </Button>
+              )}
+            </>
+          )
+        }
+      >
+        {allPreview &&
+          (allPreview.error ? (
+            <div role="alert">{allPreview.error}</div>
+          ) : !allPreview.targets ? (
+            <p role="status" className="market-dialog-loading">
+              <LoaderCircle aria-hidden className="spin" />
+              {tr('loading')}
+            </p>
+          ) : allPreview.targets.length === 0 ? (
+            <p>{tr('marketNoUpdates')}</p>
+          ) : (
+            <>
+              <p>
+                {tr('marketUpdateAllSummary', {
+                  count: allPreview.targets.length,
+                  channel: tr(
+                    allPreview.channel === 'stable'
+                      ? 'marketStable'
+                      : allPreview.channel === 'beta'
+                        ? 'marketBeta'
+                        : 'marketPrerelease',
+                  ),
+                })}
+              </p>
+              <ul className="market-update-all-list">
+                {allPreview.targets.map(target => (
+                  <li key={target.name}>
+                    {target.name}: {target.from} → {target.version}
+                  </li>
+                ))}
+              </ul>
+              <p>
+                {tr(
+                  allPreview.targets.some(
+                    target =>
+                      target.name === '@aalis/core' || target.name === '@aalis/runtime' || target.name === '@aalis/cli',
+                  )
+                    ? 'marketUpdateCoreNote'
+                    : 'marketUpdateNote',
+                )}
+              </p>
+            </>
+          ))}
+      </Dialog>
       <VersionDialog
         pkg={detail}
         busy={busy !== undefined}

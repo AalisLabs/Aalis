@@ -245,3 +245,46 @@ it('已安装且无可升级版本时，首次打开详情显示已装版本', a
   expect(screen.getByRole('option', { name: /1.0.0.*已安装/ })).toBeTruthy();
   expect(screen.getByRole('option', { name: /0.9.0.*不可降级/ })).toBeTruthy();
 });
+
+it('第二页切换发布来源时，从第一页查第三方稳定插件；空结果仍可清除筛选', async () => {
+  const first = '/api/marketplace?q=&channel=stable&page=1&kind=plugin&status=all';
+  const third = '/api/marketplace?q=&channel=stable&page=1&kind=plugin&status=available&publisher=third-party';
+  const community = { ...pkg('@community/plugin-budget'), official: false };
+  app = await renderApp(
+    '/market',
+    {},
+    {
+      [first]: { packages: [pkg('@aalis/plugin-first')], total: 11 },
+      [first.replace('page=1', 'page=2')]: { packages: [pkg('@aalis/plugin-last')], total: 11 },
+      [first.replace('status=all', 'status=available')]: { packages: [pkg('@aalis/plugin-first')], total: 11 },
+      [third.replace('page=1', 'page=2').replace('&publisher=third-party', '')]: {
+        packages: [pkg('@aalis/plugin-last')],
+        total: 11,
+      },
+      [third]: { packages: [community], total: 1 },
+      [third.replace('third-party', 'official')]: { packages: [], total: 0 },
+      [first.replace('kind=plugin', 'kind=all')]: { packages: [pkg('@aalis/plugin-first'), community], total: 2 },
+      '/api/system-components': { components: [] },
+    },
+  );
+  const choose = (label: string, option: string) => {
+    fireEvent.click(screen.getByRole('combobox', { name: label }));
+    fireEvent.click(screen.getByRole('option', { name: option }));
+  };
+  await screen.findByText('@aalis/plugin-first');
+  choose('状态', '没装');
+  await vi.waitFor(() =>
+    expect(restCalls().some(call => call.path === first.replace('status=all', 'status=available'))).toBe(true),
+  );
+  fireEvent.click(await screen.findByRole('button', { name: '下一页' }));
+  await screen.findByText('@aalis/plugin-last');
+  choose('发布来源', '第三方');
+  expect(await screen.findByText('@community/plugin-budget')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '下一页' })).toBeNull();
+  expect(restCalls().some(call => call.path === '/api/system-components')).toBe(false);
+  choose('发布来源', '官方');
+  expect(await screen.findByText('没有符合筛选的包')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
+  expect(await screen.findByText('@community/plugin-budget')).toBeTruthy();
+  expect(screen.getByText('@aalis/plugin-first')).toBeTruthy();
+});

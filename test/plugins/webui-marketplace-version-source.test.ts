@@ -78,6 +78,7 @@ const PACKUMENTS: Record<string, unknown> = {
     },
   },
   [`${INSTALL}/@zz/api-b/latest`]: { name: '@zz/api-b', version: '0.2.0' },
+  [`${INSTALL}/@zz/api-b`]: { 'dist-tags': { latest: '0.2.0' }, versions: { '0.2.0': { version: '0.2.0' } } },
   [`${INSTALL}/zz-plugin-remote`]: {
     'dist-tags': { latest: '3.0.0' },
     versions: {
@@ -171,6 +172,133 @@ type Card = { name: string; version: string; updatable: boolean; provides: strin
 type Component = { name: string; latest?: string; updatable: boolean };
 
 const installSource = { registry: async () => INSTALL, serviceDependents: () => [] };
+
+describe('全量可更新清单', () => {
+  it('按安装集枚举插件与系统组件，不依赖市场检索与分页', async () => {
+    const { get } = mount(installSource, ['zz-plugin-a', '@zz/api-b']);
+    const reply = await get('/api/marketplace/updates', { channel: 'stable', page: '2', q: 'nothing' });
+    expect(reply.status).toBe(200);
+    expect(reply.body).toEqual({
+      targets: [
+        { name: '@zz/api-b', from: '0.1.0', version: '0.2.0' },
+        { name: 'zz-plugin-a', from: '1.0.0', version: '1.1.0' },
+      ],
+    });
+    expect(requested.every(url => !url.includes('/-/v1/search'))).toBe(true);
+  });
+
+  it('十二个已装更新目标不受当前搜索与分页限制，并整批交给更新服务', async () => {
+    const names = Array.from({ length: 12 }, (_, i) => `zz-plugin-bulk-${String(i + 1).padStart(2, '0')}`);
+    writeFileSync(
+      join(project, 'package.json'),
+      JSON.stringify({
+        dependencies: Object.fromEntries(names.map(name => [name, '^1.0.0'])),
+      }),
+    );
+    for (const name of names) {
+      mkdirSync(join(project, 'node_modules', name), { recursive: true });
+      writeFileSync(
+        join(project, 'node_modules', name, 'package.json'),
+        JSON.stringify({
+          name,
+          version: '1.0.0',
+          keywords: ['aalis-plugin'],
+        }),
+      );
+    }
+    vi.mocked(globalThis.fetch).mockImplementation(async input => {
+      requested.push(String(input));
+      const name = String(input).slice(`${INSTALL}/`.length);
+      return names.includes(name)
+        ? json({ 'dist-tags': { latest: '1.1.0' }, versions: { '1.1.0': { version: '1.1.0' } } })
+        : new Response('not found', { status: 404 });
+    });
+    const update = vi.fn(async () => ({ ok: true, message: 'updated' }));
+    const { get, post } = mount({ ...installSource, update } as never);
+    const reply = await get('/api/marketplace/updates', {
+      channel: 'stable',
+      q: 'does-not-match',
+      page: '2',
+      kind: 'api',
+      status: 'uninstalled',
+    });
+    expect(reply.status).toBe(200);
+    const expected = names.map(name => ({ name, from: '1.0.0', version: '1.1.0' }));
+    expect(reply.body).toEqual({ targets: expected });
+    expect(requested).toHaveLength(12);
+    const targets = expected.map(({ name, version }) => ({ name, version }));
+    expect((await post('/api/marketplace/update', { targets })).status).toBe(200);
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledWith(targets);
+  });
+
+  it('无可更新目标返回空数组，非 registry 来源不会进入目标', async () => {
+    writeFileSync(
+      join(project, 'package.json'),
+      JSON.stringify({
+        dependencies: {
+          'zz-plugin-a': 'file:../plugin-a',
+          '@zz/api-b': '^0.1.0',
+        },
+      }),
+    );
+    const reply = await mount(installSource).get('/api/marketplace/updates');
+    expect(reply.body).toEqual({ targets: [{ name: '@zz/api-b', from: '0.1.0', version: '0.2.0' }] });
+    expect(requested).not.toContain(`${INSTALL}/zz-plugin-a`);
+    writeFileSync(
+      join(project, 'package.json'),
+      JSON.stringify({ dependencies: { 'zz-plugin-a': 'file:../plugin-a' } }),
+    );
+    expect((await mount(installSource).get('/api/marketplace/updates')).body).toEqual({ targets: [] });
+  });
+
+  it('当前渠道无可选版时跳过，beta 渠道可选时列入', async () => {
+    writeFileSync(join(project, 'package.json'), JSON.stringify({ dependencies: { 'zz-plugin-beta-only': '^1.0.0' } }));
+    mkdirSync(join(project, 'node_modules', 'zz-plugin-beta-only'), { recursive: true });
+    writeFileSync(
+      join(project, 'node_modules', 'zz-plugin-beta-only', 'package.json'),
+      JSON.stringify({
+        name: 'zz-plugin-beta-only',
+        version: '1.0.0',
+        keywords: ['aalis-plugin'],
+      }),
+    );
+    vi.mocked(globalThis.fetch).mockImplementation(async input =>
+      String(input) === `${INSTALL}/zz-plugin-beta-only`
+        ? json({ 'dist-tags': { beta: '1.1.0-beta.1' }, versions: { '1.1.0-beta.1': { version: '1.1.0-beta.1' } } })
+        : new Response('not found', { status: 404 }),
+    );
+    const { get } = mount(installSource);
+    expect((await get('/api/marketplace/updates')).body).toEqual({ targets: [] });
+    expect((await get('/api/marketplace/updates', { channel: 'beta' })).body).toEqual({
+      targets: [{ name: 'zz-plugin-beta-only', from: '1.0.0', version: '1.1.0-beta.1' }],
+    });
+  });
+
+  it('依赖声明残缺或安装源元数据损坏时明确报错', async () => {
+    writeFileSync(join(project, 'package.json'), JSON.stringify({ dependencies: null }));
+    expect((await mount(installSource).get('/api/marketplace/updates')).status).toBe(503);
+    writeFileSync(join(project, 'package.json'), JSON.stringify({ dependencies: { 'zz-plugin-a': null } }));
+    expect((await mount(installSource).get('/api/marketplace/updates')).status).toBe(503);
+    writeFileSync(join(project, 'package.json'), JSON.stringify({ dependencies: { 'zz-plugin-a': '^1.0.0' } }));
+    vi.mocked(globalThis.fetch).mockImplementation(async () => json({ versions: null }));
+    expect((await mount(installSource).get('/api/marketplace/updates')).status).toBe(502);
+  });
+
+  it('任一安装源版本不可判定时明确报错，不返回部分目标', async () => {
+    vi.mocked(globalThis.fetch).mockImplementation(async input =>
+      String(input) === `${INSTALL}/@zz/api-b`
+        ? new Response('unavailable', { status: 503 })
+        : String(input) in PACKUMENTS
+          ? json(PACKUMENTS[String(input)])
+          : new Response('not found', { status: 404 }),
+    );
+    const reply = await mount(installSource).get('/api/marketplace/updates');
+    expect(reply.status).toBe(502);
+    expect(reply.body).toHaveProperty('error');
+    expect(reply.body).not.toHaveProperty('targets');
+  });
+});
 
 describe('市场的版本来源与安装源一致', () => {
   it('beta 渠道精确选版，允许历史 beta 并拒绝跨渠道版本', async () => {

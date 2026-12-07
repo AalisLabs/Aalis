@@ -52,8 +52,12 @@ function market(offline: boolean) {
     () => new Map(names.map(name => [name, { version: '1.0.0', keywords: ['aalis-plugin'], provides: [], deps: [] }])),
     () => {},
   );
-  return async (page?: string) => {
-    const body = (await invoke('GET /api/marketplace', { query: { q: '', ...(page ? { page } : {}) } })).body as {
+  return async (page?: string, publisher?: string) => {
+    const body = (
+      await invoke('GET /api/marketplace', {
+        query: { q: '', ...(page ? { page } : {}), ...(publisher ? { publisher } : {}) },
+      })
+    ).body as {
       packages: Array<{ name: string }>;
       total: number;
       pageSize?: number;
@@ -68,5 +72,12 @@ for (const offline of [false, true])
       expect((await get()).packages.map(pkg => pkg.name)).toEqual(names);
       expect((await get('1')).packages.map(pkg => pkg.name)).toEqual(names.slice(0, 10));
       expect((await get('2')).packages.map(pkg => pkg.name)).toEqual(names.slice(10));
+    });
+    it('applies publisher before pagination and total, including offline fallback', async () => {
+      const get = market(offline);
+      expect((await get('1', 'official')).packages).toEqual([]);
+      expect((await get('1', 'official')).total).toBe(0);
+      expect((await get('2', 'third-party')).packages.map(pkg => pkg.name)).toEqual(names.slice(10));
+      expect((await get('2', 'third-party')).total).toBe(12);
     });
   });

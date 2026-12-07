@@ -396,6 +396,10 @@ export interface MarketplacePackage {
   links?: { npm?: string; homepage?: string; repository?: string };
 }
 
+export interface MarketplaceUpdatesResponse {
+  targets: Array<{ name: string; from: string; version: string }>;
+}
+
 export interface MarketplaceResponse {
   packages: MarketplacePackage[];
   total?: number;
@@ -577,9 +581,18 @@ export interface WebuiRestRoutes {
   'POST /api/layout': { body: LayoutOperation; response: LayoutRecords };
 
   'GET /api/marketplace': {
-    query: { q?: string; channel?: string; page?: string; kind?: string; status?: string; fresh?: string };
+    query: {
+      q?: string;
+      channel?: string;
+      page?: string;
+      kind?: string;
+      status?: string;
+      publisher?: string;
+      fresh?: string;
+    };
     response: MarketplaceResponse;
   };
+  'GET /api/marketplace/updates': { query: { channel?: string }; response: MarketplaceUpdatesResponse };
   'GET /api/marketplace/versions': {
     query: { name: string; version?: string };
     response:

@@ -407,6 +407,8 @@ describe('管理面 REST 的回应与契约', () => {
         });
       }
       if (url === `${INSTALL}/@zz/api-probe/latest`) return reply({ name: '@zz/api-probe', version: '0.2.0' });
+      if (url === `${INSTALL}/@zz/api-probe`)
+        return reply({ 'dist-tags': { latest: '0.2.0' }, versions: { '0.2.0': { version: '0.2.0' } } });
       if (url === `${INSTALL}/@zz%2Fapi-probe`) {
         return reply({
           'dist-tags': { latest: '0.2.0' },
@@ -540,6 +542,7 @@ describe('管理面 REST 的回应与契约', () => {
 
     // 市场
     await ok('GET /api/marketplace', '/api/marketplace?q=');
+    await ok('GET /api/marketplace/updates', '/api/marketplace/updates?channel=stable');
     await ok('GET /api/marketplace/versions', '/api/marketplace/versions?name=zz-plugin-remote');
     await ok('GET /api/system-components', '/api/system-components');
     await ok('GET /api/marketplace/depgraph', `/api/marketplace/depgraph?name=${enc('@zz/api-probe')}`);

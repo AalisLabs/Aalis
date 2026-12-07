@@ -1446,6 +1446,73 @@ describe('市场', () => {
     ]);
   });
 
+  it('更新全部忽略当前页筛选，预览当前渠道的完整目标；取消不提交，确认只提交清单里的版本', async () => {
+    app = await renderApp(
+      '/market',
+      {},
+      marketRest({
+        '/api/marketplace/updates?channel=stable': {
+          targets: [
+            { name: 'zz-theme-ui', from: '0.9.0', version: '1.0.0' },
+            { name: '@aalis/core', from: '0.19.0', version: '0.20.0' },
+          ],
+        },
+        '/api/marketplace/update': { ok: true, restarting: true, message: '正在重启' },
+      }),
+    );
+    fireEvent.change(screen.getByLabelText('搜索'), { target: { value: '没有这个' } });
+    fireEvent.click(await screen.findByRole('button', { name: '更新全部' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '更新全部' }));
+    expect(await dialog.findByText(/zz-theme-ui.*0.9.0.*1.0.0/)).toBeTruthy();
+    expect(dialog.getByText(/@aalis\/core.*0.19.0.*0.20.0/)).toBeTruthy();
+    expect(dialog.getByText(/稳定版/)).toBeTruthy();
+    expect(dialog.getByText(/整个应用重启/)).toBeTruthy();
+    fireEvent.click(dialog.getByRole('button', { name: '取消' }));
+    expect(posts('/api/marketplace/update')).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: '更新全部' }));
+    fireEvent.click(
+      await within(await screen.findByRole('dialog', { name: '更新全部' })).findByRole('button', {
+        name: '确认更新全部',
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(posts('/api/marketplace/update').map(call => call.body)).toEqual([
+        {
+          channel: 'stable',
+          targets: [
+            { name: 'zz-theme-ui', version: '1.0.0' },
+            { name: '@aalis/core', version: '0.20.0' },
+          ],
+        },
+      ]),
+    );
+  });
+
+  it('完整清单为空或结构错误时不给全量提交', async () => {
+    app = await renderApp('/market', {}, marketRest({ '/api/marketplace/updates?channel=stable': { targets: [] } }));
+    fireEvent.click(await screen.findByRole('button', { name: '更新全部' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '更新全部' }));
+    expect(await dialog.findByText('当前渠道没有可更新项')).toBeTruthy();
+    expect(dialog.queryByRole('button', { name: '确认更新全部' })).toBeNull();
+    fireEvent.click(dialog.getByRole('button', { name: '取消' }));
+    expect(posts('/api/marketplace/update')).toHaveLength(0);
+  });
+
+  it('全量清单缺失条目版本时阻止提交并明确报错', async () => {
+    app = await renderApp(
+      '/market',
+      {},
+      marketRest({
+        '/api/marketplace/updates?channel=stable': { targets: [{ name: 'zz-theme-ui', from: '0.9.0' }] },
+      }),
+    );
+    fireEvent.click(await screen.findByRole('button', { name: '更新全部' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '更新全部' }));
+    expect((await dialog.findByRole('alert')).textContent).toContain('未能检查完整更新清单');
+    expect(dialog.queryByRole('button', { name: '确认更新全部' })).toBeNull();
+    expect(posts('/api/marketplace/update')).toHaveLength(0);
+  });
+
   it('更新完不用重启：重取列表，更新过的不再列成可更新，回执留着', async () => {
     let updated = false;
     app = await renderApp(
