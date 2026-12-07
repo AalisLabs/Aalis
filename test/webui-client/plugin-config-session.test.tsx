@@ -69,6 +69,12 @@ const SCHEMA = {
     ...MODEL_TEXT,
     session: { appliesTo: ALL, prominence: 'composer', preference: 'llm', unset: '跟随服务偏好' },
   },
+  visionModel: {
+    type: 'llm-ref',
+    label: '识图模型',
+    ...MODEL_TEXT,
+    session: { appliesTo: ALL, prominence: 'common', unset: '没选（前台图片无法描述）' },
+  },
   think: {
     type: 'select',
     label: '深度思考',
@@ -237,6 +243,14 @@ const bar = () => document.querySelector('.config-bar')?.textContent ?? '';
 const pushPlugins = () => act(() => FakeWebSocket.at('/admin').push({ type: 'plugins.changed' }));
 
 describe('作者默认', () => {
+  it('无默认模型的配置按 session.unset 展示未设置含义', async () => {
+    await boot();
+    const select = rowOf('识图模型').getByRole('combobox');
+    expect(select.textContent).toContain('没选（前台图片无法描述）');
+    fireEvent.click(select);
+    expect(screen.getByRole('option', { name: '没选（前台图片无法描述）' })).toBeTruthy();
+  });
+
   it('等于默认标「默认」；不等写「默认：<值>」（选项写标签、开关写开或关、列表按界面语言连接、空列表写「无」、长文字一行写完悬停看全文）并有「恢复默认」；密钥不写默认值；没有作者默认的项设了写「默认：不设」；对象数组写 N 项', async () => {
     await boot();
     await vi.waitFor(() => expect(rowOf('最大工具迭代').getByText('默认：30')).toBeTruthy());

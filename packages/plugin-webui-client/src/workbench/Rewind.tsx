@@ -1,5 +1,5 @@
 import type { SessionMethodParams, SessionMethodResult } from '@aalis/api-session-protocol';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { useToast } from '../components/Toast';
@@ -20,6 +20,7 @@ export interface RewindTarget {
   scope: SessionMethodParams<'turn/rewind'>['scope'];
   /** 这一轮有转到后台的调用（工具卡带 taskId） */
   backgrounded: boolean;
+  range?: boolean;
 }
 
 type RewindResult = SessionMethodResult<'turn/rewind'>;
@@ -66,11 +67,12 @@ export function useRewindUndo(sessionId: string) {
   const client = useSessionClient();
   const toast = useToast();
   const sessions = useProvider(SESSION_PROTOCOL);
-  return async (turnId: string) => {
+  return async (turnId: string, rangeId?: string) => {
     try {
-      const result = await client.request('turn/rewind/undo', { sessionId, turnId });
+      const result = await client.request('turn/rewind/undo', { sessionId, turnId, ...(rangeId && { rangeId }) });
       const changes = changesOf(result);
-      if (changes.length > 0) toast({ kind: 'success', text: tr('rewindUndone', { changes }) });
+      if (rangeId && result.ok) toast({ kind: 'success', text: tr('rangeUndone') });
+      else if (changes.length > 0) toast({ kind: 'success', text: tr('rewindUndone', { changes }) });
       reportLeftovers(toast, sessions, result, 'rewindUndoErrors');
     } catch (err) {
       toast({
@@ -100,19 +102,53 @@ export function RewindDialog({
   const undo = useRewindUndo(sessionId);
   const [busy, setBusy] = useState(false);
 
-  const rewind = async ({ turnId, scope }: RewindTarget) => {
+  const [previewState, setPreview] = useState<{
+    target: RewindTarget;
+    sessionId: string;
+    preview?: SessionMethodResult<'turn/rewind/preview'>;
+    error?: string;
+  }>();
+  useEffect(() => {
+    if (!target?.range) return;
+    let active = true;
+    client.request('turn/rewind/preview', { sessionId, turnId: target.turnId, scope: target.scope }).then(
+      preview => {
+        if (active) setPreview({ target, sessionId, preview });
+      },
+      (err: Error) => {
+        if (active) setPreview({ target, sessionId, error: err.message });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [client, sessionId, target]);
+  const current = previewState?.target === target && previewState?.sessionId === sessionId ? previewState : undefined;
+  const preview = current?.preview;
+  const scopeLabels = { chat: 'rangeChat', code: 'rangeCode', 'code-and-chat': 'rangeBoth' } as const;
+  const rewind = async ({ turnId, scope, range }: RewindTarget) => {
+    if (range && !preview?.complete) return;
     setBusy(true);
     try {
-      const result = await client.request('turn/rewind', { sessionId, turnId, scope });
+      const result = await client.request('turn/rewind', {
+        sessionId,
+        turnId,
+        scope,
+        ...(range && preview && { expectedRevision: preview.revision }),
+      });
       if (result.prompt !== undefined) restore(result.prompt);
       const changes = changesOf(result);
-      // 改了文件的才有撤销记录
+      // 单轮回滚只保存文件的撤销记录，范围回滚在更动之前保存恢复记录。
       const files = result.restored.length + result.deleted.length > 0;
-      if (changes.length > 0) {
+      if (changes.length > 0 || result.rangeId) {
         toast({
-          kind: 'success',
-          text: tr('rewound', { changes }),
-          ...(files ? { action: { label: tr('rewindUndo'), run: () => void undo(turnId) } } : {}),
+          kind: result.ok ? 'success' : 'danger',
+          text: changes.length ? tr('rewound', { changes }) : tr('rangeRecoveryAvailable'),
+          ...(result.rangeId
+            ? { action: { label: tr('rangeUndo'), run: () => void undo(turnId, result.rangeId) } }
+            : files && !range
+              ? { action: { label: tr('rewindUndo'), run: () => void undo(turnId) } }
+              : {}),
         });
       } else if (result.conflicts.length === 0 && result.errors.length === 0) {
         toast({ kind: 'success', text: tr('rewindNothing') });
@@ -134,7 +170,7 @@ export function RewindDialog({
   return (
     <Dialog
       open={target !== undefined}
-      title={target ? text(TEXT[target.scope].title) : ''}
+      title={target?.range ? tr(scopeLabels[target.scope]) : target ? text(TEXT[target.scope].title) : ''}
       onClose={onClose}
       footer={
         target && (
@@ -142,14 +178,42 @@ export function RewindDialog({
             <Button data-autofocus onClick={onClose}>
               {tr('cancel')}
             </Button>
-            <Button variant="primary" danger busy={busy} onClick={() => void rewind(target)}>
+            <Button
+              variant="primary"
+              danger
+              busy={busy}
+              disabled={target.range && !preview?.complete}
+              onClick={() => void rewind(target)}
+            >
               {tr('rewind')}
             </Button>
           </>
         )
       }
     >
-      {target && <p>{text(TEXT[target.scope].body)}</p>}
+      {target?.range ? (
+        <div aria-live="polite">
+          <p>{tr('rangeBoundary')}</p>
+          {preview && (
+            <p>
+              {tr('rangeSize', {
+                turns: preview.turnIds.length,
+                messages: preview.messageCount,
+                files: preview.fileCount,
+              })}
+            </p>
+          )}
+          {current?.error ? (
+            <p role="alert">{current.error}</p>
+          ) : !preview ? (
+            <p>{tr('reading')}</p>
+          ) : (
+            !preview.complete && <p>{tr('rangeIncomplete')}</p>
+          )}
+        </div>
+      ) : (
+        target && <p>{text(TEXT[target.scope].body)}</p>
+      )}
       {files && <p>{tr('rewindLimits')}</p>}
       {files && target.backgrounded && <p>{tr('rewindBackgrounded')}</p>}
     </Dialog>

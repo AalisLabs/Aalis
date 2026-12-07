@@ -27,20 +27,20 @@ export const awaitingApproval = (item: ToolCallItem) => item.approvalId !== unde
 export const hidden = (item: Entry) =>
   item.kind === 'tool-call' && item.lookup === true && item.status !== 'failed' && !awaitingApproval(item);
 
-/** 收起会藏掉要看的东西；taskRunning 是转到后台的调用的任务还在跑 */
-const holding = (call: ToolCallItem, taskRunning: (taskId: string) => boolean) =>
+/** 收起会藏掉要看的东西；taskVisible 表示后台任务仍需直接展示 */
+const holding = (call: ToolCallItem, taskVisible: (taskId: string) => boolean) =>
   awaitingApproval(call) ||
   call.status === 'failed' ||
   call.status === 'generating' ||
   call.status === 'running' ||
-  (call.taskId !== undefined && taskRunning(call.taskId));
+  (call.taskId !== undefined && taskVisible(call.taskId));
 
-export function rowsOf(items: readonly Entry[], live: boolean, taskRunning: (taskId: string) => boolean): Row[] {
+export function rowsOf(items: readonly Entry[], live: boolean, taskVisible: (taskId: string) => boolean): Row[] {
   const rows: Row[] = [];
   /** 挨着的同一批工具调用：两个起收成一行 */
   let batch: ToolCallItem[] = [];
   const flush = (atEnd: boolean) => {
-    if (batch.length >= 2 && !batch.some(call => holding(call, taskRunning)) && !(live && atEnd)) {
+    if (batch.length >= 2 && !batch.some(call => holding(call, taskVisible)) && !(live && atEnd)) {
       rows.push({ group: batch });
     } else rows.push(...batch.map(item => ({ item })));
     batch = [];

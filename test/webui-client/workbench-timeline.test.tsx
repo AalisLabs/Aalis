@@ -590,6 +590,57 @@ describe('时间线', () => {
     expect(log.queryAllByRole('button', { name: '回滚这一轮' })).toHaveLength(0);
   });
 
+  it.each([true, false])('范围回滚使用预览的修订号，有恢复记录就可撤销（执行完整 %s）', async completed => {
+    let complete = false;
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([turn('t1', { outcome: 'replied' }), agentMessage('a1', '第一轮'), rewind([{ turnId: 't1' }])]),
+      'turn/rewind/preview': () => ({ revision: 'r1', turnIds: ['t1', 't2'], fileCount: 0, messageCount: 4, complete }),
+      'turn/rewind': () => ({
+        ok: completed,
+        restored: [],
+        deleted: [],
+        errors: completed ? [] : [{ path: '', reason: '写入中断' }],
+        conflicts: [],
+        deletedMessages: completed ? 4 : 0,
+        rangeId: 'range-1',
+        prompt: '原提问',
+      }),
+      'turn/rewind/undo': () => ({
+        ok: true,
+        restored: [],
+        deleted: [],
+        errors: [],
+        conflicts: [],
+        deletedMessages: 0,
+      }),
+    });
+    const log = within(await timeline());
+    act(() => server().notify('features/changed', { features: { ...INIT.features, rewindRange: true } }));
+    const open = () => {
+      fireEvent.click(log.getByRole('button', { name: '回到这一轮之前' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: '回滚从这里起的对话' }));
+      return within(screen.getByRole('dialog'));
+    };
+    const first = open();
+    await first.findByText('检查点不足以安全回滚这段记录。');
+    expect((first.getByRole('button', { name: '回滚' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(first.getByRole('button', { name: '取消' }));
+    complete = true;
+    const next = open();
+    await next.findByText(/2 轮、4 条消息、0 个文件/);
+    fireEvent.click(next.getByRole('button', { name: '回滚' }));
+    await vi.waitFor(() =>
+      expect(requests('turn/rewind')).toEqual([
+        { sessionId: 's1', turnId: 't1', scope: 'chat', expectedRevision: 'r1' },
+      ]),
+    );
+    fireEvent.click(await screen.findByRole('button', { name: '撤销这次回滚' }));
+    await vi.waitFor(() =>
+      expect(requests('turn/rewind/undo')).toEqual([{ sessionId: 's1', turnId: 't1', rangeId: 'range-1' }]),
+    );
+  });
+
   it('回滚入口只给 rewind 条目列出的回合，菜单按它能回滚什么出项；回滚过文件的出「撤销文件回滚」，直接撤销、不另确认', async () => {
     const asked = (n: number) => [
       userMessage(`u${n}`, `第 ${n} 句`),
@@ -1607,12 +1658,12 @@ describe('收起、没有回复与运行指示', () => {
       ...fields,
     });
 
-  it('模型一次回复里发出的一批工具调用收成一行（按展示种类计数），点开看每一条；挨着的不同批分开收，一批只有一个的与没有批次的不收；思考与写给用户的正文不收；收起的内容不在页面上', async () => {
+  it('正在运行时模型一次回复里发出的一批工具调用收成一行（按展示种类计数），点开看每一条；挨着的不同批分开收，一批只有一个的与没有批次的不收；思考与写给用户的正文不收；收起的内容不在页面上', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
         snapshot([
           userMessage('u1', '整理一下'),
-          turn('t1', { outcome: 'replied' }),
+          turn('t1'),
           reasoning('r1', '先看看文件'),
           command('c1', 'ls', { batch: 'b1' }),
           edit('c2', 'a.ts', { batch: 'b1' }),
@@ -1626,9 +1677,10 @@ describe('收起、没有回复与运行指示', () => {
           command('n2', 'id'),
           agentMessage('a2', '做完了'),
           userMessage('u2', '再跑两条'),
-          turn('t2', { outcome: 'replied' }),
+          turn('t2'),
           command('c8', 'npm run lint', { turnId: 't2', batch: 'b4' }),
           command('c9', 'npm run build', { turnId: 't2', batch: 'b4' }),
+          agentMessage('done2', '已开始检查', { turnId: 't2' }),
         ]),
     });
     const log = within(await timeline());
@@ -1678,13 +1730,16 @@ describe('收起、没有回复与运行指示', () => {
         ]),
     });
     const log = within(await timeline());
-    expect(log.getByRole('button', { name: '执行了 2 条命令' })).toBeTruthy();
+    const process = log.getByRole('button', { name: /5 次工具调用.*1 次失败/ });
     expect(log.queryByRole('button', { name: /执行 ls/ })).toBeNull();
-    expect(log.getAllByRole('button', { name: /调用 search_tools/ })).toHaveLength(2);
+    expect(log.getAllByRole('button', { name: /调用 search_tools/ })).toHaveLength(1);
+    fireEvent.click(process);
+    expect(log.getByRole('button', { name: /执行 ls/ })).toBeTruthy();
+    expect(log.getAllByRole('button', { name: /调用 search_tools/ })).toHaveLength(4);
     expect(log.getByRole('button', { name: /调用 search_tools.*失败/ })).toBeTruthy();
   });
 
-  it('被别人的话隔出来、只有不占行的找工具调用的一段不画', async () => {
+  it('被别人的话隔出来的找工具记录可按原顺序展开', async () => {
     const other = { platform: 'onebot', userId: '20001', nickname: '小林', owner: false };
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
@@ -1701,6 +1756,7 @@ describe('收起、没有回复与运行指示', () => {
     expect([...log.querySelectorAll('.turn')].map(node => node.textContent)).toEqual([
       expect.stringContaining('<开轮>'),
       expect.stringContaining('<别人的话>'),
+      expect.stringContaining('1 次工具调用'),
       expect.stringContaining('<又一句>'),
       expect.stringContaining('<回复>'),
     ]);
@@ -1718,11 +1774,12 @@ describe('收起、没有回复与运行指示', () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
         snapshot([
-          turn('t1', { outcome: 'replied' }),
+          turn('t1'),
           unknown('k1', 'b1'),
           unknown('k2', 'b2'),
           unknown('k3', 'b2'),
           command('k4', 'ls', { batch: 'b2' }),
+          agentMessage('answer', '处理中'),
         ]),
     });
     const log = within(await timeline());
@@ -1738,7 +1795,7 @@ describe('收起、没有回复与运行指示', () => {
       {
         'session/subscribe': () =>
           snapshot([
-            turn('t1', { outcome: 'replied' }),
+            turn('t1'),
             command('c1', 'ls', { batch: 'b1' }),
             edit('c2', 'a.ts', { batch: 'b1' }),
             toolCall('c3', 'web_search', { batch: 'b1' }),
@@ -1778,9 +1835,10 @@ describe('收起、没有回复与运行指示', () => {
         ]),
     });
     const log = within(await timeline());
-    expect(log.getByRole('button', { name: /执行 a3/ })).toBeTruthy();
+    expect(log.getByRole('button', { name: /4 次工具调用.*1 次失败/ })).toBeTruthy();
+    expect(log.queryByRole('button', { name: /执行 a3/ })).toBeNull();
     expect(log.getByRole('button', { name: /执行 b2/ })).toBeTruthy();
-    expect(log.getByRole('button', { name: '执行了 3 条命令' })).toBeTruthy();
+    expect(log.getByRole('button', { name: /5 次工具调用/ })).toBeTruthy();
     expect(log.queryByRole('button', { name: /执行 c2/ })).toBeNull();
     expect(log.getByRole('button', { name: /执行 e2/ }), '中间一条还在运行').toBeTruthy();
     expect(log.getByRole('button', { name: /执行 d3/ })).toBeTruthy();
@@ -1788,7 +1846,7 @@ describe('收起、没有回复与运行指示', () => {
     act(() => push('completed', command('d3', 'd3', { turnId: 't2', batch: 'b5' })));
     expect(log.getByRole('button', { name: /执行 d1/ }), '这一轮还在跑：末尾那一批不收').toBeTruthy();
     act(() => push('completed', turn('t2', { outcome: 'replied' })));
-    expect(log.getAllByRole('button', { name: '执行了 3 条命令' })).toHaveLength(2);
+    expect(log.getByRole('button', { name: /3 次工具调用/ })).toBeTruthy();
     expect(log.queryByRole('button', { name: /执行 d1/ })).toBeNull();
   });
 

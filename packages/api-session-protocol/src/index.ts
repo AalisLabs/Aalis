@@ -26,7 +26,7 @@ import { asText, isTextRef, type TextRef } from '@aalis/schema-i18n';
 import { z } from 'zod';
 
 /** 协议版本（0.x 三段，见文件头）：握手时比的部分不同即断开。0.20 那一代报两段的 1.0 */
-export const SESSION_PROTOCOL_VERSION = '0.5.0';
+export const SESSION_PROTOCOL_VERSION = '0.5.1';
 
 /** 给人看的文字：服务端交出字符串或文字对象，发出前按全局层的语言渲染成字符串 */
 const TextSchema = z.union([z.string(), z.custom<TextRef>(isTextRef)]);
@@ -128,6 +128,7 @@ export const InitializeParamsSchema = z.object({
 export const FeaturesSchema = z.object({
   send: z.boolean(),
   rewind: z.boolean(),
+  rewindRange: z.boolean().optional(),
   compress: z.boolean(),
   settings: z.boolean(),
   workspaces: z.boolean(),
@@ -934,6 +935,15 @@ export const TurnRewindParamsSchema = z.object({
   sessionId: z.string(),
   turnId: z.string(),
   scope: z.enum(['code', 'chat', 'code-and-chat']),
+  expectedRevision: z.string().optional(),
+});
+
+export const TurnRewindPreviewResultSchema = z.object({
+  revision: z.string(),
+  turnIds: z.array(z.string()),
+  fileCount: z.number().int().nonnegative(),
+  messageCount: z.number().int().nonnegative(),
+  complete: z.boolean(),
 });
 
 /**
@@ -948,6 +958,8 @@ export const TurnRewindResultSchema = z.object({
   conflicts: z.array(z.string()),
   deletedMessages: z.number().int().nonnegative(),
   prompt: z.string().optional(),
+  rangeId: z.string().optional(),
+  turnIds: z.array(z.string()).optional(),
 });
 
 // ════════════════════════════════════════════════════════════
@@ -1168,9 +1180,10 @@ export const sessionMethods = {
    */
   'session/compress': { params: SessionTargetSchema, result: EmptySchema },
   'turn/rewind': { params: TurnRewindParamsSchema, result: TurnRewindResultSchema },
+  'turn/rewind/preview': { params: TurnRewindParamsSchema, result: TurnRewindPreviewResultSchema },
   /** 撤销这一轮上一次回滚对文件做的改动；没有可撤销的回滚时结果里写原因 */
   'turn/rewind/undo': {
-    params: z.object({ sessionId: z.string(), turnId: z.string() }),
+    params: z.object({ sessionId: z.string(), turnId: z.string(), rangeId: z.string().optional() }),
     result: TurnRewindResultSchema,
   },
   /** 清空待办 */

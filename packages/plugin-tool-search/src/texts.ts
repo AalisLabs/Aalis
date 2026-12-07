@@ -17,6 +17,8 @@ const SOURCE = {
   alwaysDirectToolsDescription: '即使启用工具搜索层，也始终直接暴露这些工具的完整定义。填写工具名，如 web_search。',
   maxDiscoveredKeepLabel: '已发现工具队列上限',
   maxDiscoveredKeepDescription: '从消息历史推断出的已发现工具最多保留几个，按最近使用保留，0 为不限。',
+  stableDispatchLabel: '固定工具调用入口',
+  stableDispatchDescription: '搜索后通过固定 dispatch_tool 入口调用已发现工具，保持顶层工具定义稳定。',
 } as const;
 export type Source = typeof SOURCE;
 

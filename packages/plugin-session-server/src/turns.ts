@@ -14,11 +14,16 @@ import { type GatewayService, inOrder, type Tails } from '@aalis/api-gateway';
 import type { AttachmentReceipt, SessionAttachmentsService } from '@aalis/api-media';
 import type { CompressionService } from '@aalis/api-memory';
 import type { ReachService } from '@aalis/api-reach';
-import type { SessionInfo } from '@aalis/api-session-manager';
+import { type SessionInfo, sessionKind } from '@aalis/api-session-manager';
 import type { SessionMethodParams, SessionPeer } from '@aalis/api-session-protocol';
 import type { TodoListService } from '@aalis/api-todo-list';
 import type { Logger, ServiceSelection } from '@aalis/core';
-import type { IncomingMessage, Message, MessageAttachment } from '@aalis/schema-message';
+import {
+  type IncomingMessage,
+  type Message,
+  type MessageAttachment,
+  WellKnownMetadataKeys,
+} from '@aalis/schema-message';
 import { detectMediaFormat, FILE_HEAD_BYTES } from '@aalis/util-file-signature';
 import { failure, type MethodHandlers } from './connection.js';
 import { t } from './texts.js';
@@ -31,6 +36,25 @@ const RESUME_PROMPT =
   '[接着做] 上面被打断的那一轮现在接着做。已经执行完的工具调用以上面的记录为准，不再重做；结果写着被中止或出错的那几次，先查清做到了哪一步再定要不要重做。';
 
 type OutgoingAttachment = NonNullable<SessionMethodParams<'turn/send'>['attachments']>[number];
+
+type RangeCheckpoint = CheckpointService &
+  Required<Pick<CheckpointService, 'previewRange' | 'rollbackRange' | 'undoRange'>>;
+
+/** 旧提供者只有单轮方法。对选中登记的句柄核对范围方法，调用期间固定这一家。 */
+export function selectedRangeCheckpoint(selection: ServiceSelection<CheckpointService>): RangeCheckpoint | undefined {
+  const provider = selection.list().find(entry => entry.selected)?.use;
+  if (!provider) return undefined;
+  try {
+    return typeof provider.previewRange === 'function' &&
+      typeof provider.rollbackRange === 'function' &&
+      typeof provider.undoRange === 'function'
+      ? (provider as RangeCheckpoint)
+      : undefined;
+  } catch (err) {
+    if (err instanceof Error && err.name === 'ServiceUnavailableError') return undefined;
+    throw err;
+  }
+}
 
 interface TurnControlDeps {
   events: Events;
@@ -51,6 +75,8 @@ interface TurnControlDeps {
   requireSession(id: string): SessionInfo;
   /** 这个会话有回合在跑 */
   isRunning(sessionId: string): boolean;
+  isOwner(platform: string, userId: string): boolean;
+  runningBackground(sessionId: string): number;
   /** 请 agent 重发某会话的用量 */
   requestUsage(sessionId: string, platform: string): void;
   /** 这几条存档消息里 owner 发的提问的文字（同时间线上提问条目的文字），空行连起来；没有时没有 */
@@ -86,6 +112,11 @@ export function createTurnControl(deps: TurnControlDeps) {
 
   /** 各会话在途的发送的队尾 */
   const sending: Tails = new Map();
+  const rangeBusy = new Set<string>();
+  const compressing = new Set<string>();
+  const ensureNotRangeBusy = (sessionId: string) => {
+    if (rangeBusy.has(sessionId)) throw failure('conflict', t('rangeBusy'));
+  };
 
   /**
    * 发一条入站消息：附件先存下来，同一会话的各条按发来的先后交出（api-gateway 的 inOrder）。存附件从收到时就开始（同一会话的
@@ -97,6 +128,7 @@ export function createTurnControl(deps: TurnControlDeps) {
    * 网关收下就回，回合的进展经条目推送
    */
   function send(peer: SessionPeer, sessionId: string, content: string, attachments: OutgoingAttachment[] = []) {
+    ensureNotRangeBusy(sessionId);
     if (!deps.gateway.present) throw failure('unsupported', t('noGateway'));
     const { platform, userId } = peer.identity;
     const upload = deps.attachments.receive(sessionId, { from: platform, sender: userId });
@@ -106,6 +138,7 @@ export function createTurnControl(deps: TurnControlDeps) {
       );
       return async () => {
         deps.signal.throwIfAborted();
+        ensureNotRangeBusy(sessionId);
         const message: IncomingMessage = {
           content,
           sessionId,
@@ -131,8 +164,10 @@ export function createTurnControl(deps: TurnControlDeps) {
    * 不等续的那一轮跑完。交出之后网关报的错只记告警（请求已经回了）
    */
   function resume(sessionId: string) {
+    ensureNotRangeBusy(sessionId);
     return inOrder(sending, sessionId, async () => async () => {
       deps.signal.throwIfAborted();
+      ensureNotRangeBusy(sessionId);
       const { lastTurn } = requireSession(sessionId);
       if (!deps.gateway.present) throw failure('unsupported', t('noGateway'));
       const origin = lastTurn?.outcome === 'interrupted' ? lastTurn.origin : undefined;
@@ -165,6 +200,46 @@ export function createTurnControl(deps: TurnControlDeps) {
     return { checkpoint, credential };
   }
 
+  function rangeRewinder() {
+    const provider = selectedRangeCheckpoint(deps.checkpoint);
+    if (!provider) throw failure('unsupported', t('noCheckpointRange'));
+    return provider;
+  }
+
+  function requireRangeIdle(sessionId: string, peer: SessionPeer) {
+    const { platform, userId } = peer.identity;
+    if (!deps.isOwner(platform, userId) || sessionKind(requireSession(sessionId)) !== 'owner')
+      throw failure('forbidden', t('rangeOwnerOnly'));
+    if (
+      deps.isRunning(sessionId) ||
+      deps.runningBackground(sessionId) > 0 ||
+      sending.has(sessionId) ||
+      resuming.has(sessionId) ||
+      compressing.has(sessionId) ||
+      rangeBusy.has(sessionId)
+    )
+      throw failure('conflict', t('rangeWait'));
+  }
+
+  async function withRangeGuard<T>(sessionId: string, peer: SessionPeer, run: () => Promise<T>): Promise<T> {
+    requireRangeIdle(sessionId, peer);
+    rangeBusy.add(sessionId);
+    try {
+      return await run();
+    } finally {
+      rangeBusy.delete(sessionId);
+    }
+  }
+  async function withLegacyRewindGuard<T>(sessionId: string, run: () => Promise<T>): Promise<T> {
+    ensureNotRangeBusy(sessionId);
+    rangeBusy.add(sessionId);
+    try {
+      return await run();
+    } finally {
+      rangeBusy.delete(sessionId);
+    }
+  }
+
   const handlers: Pick<
     MethodHandlers,
     | 'turn/send'
@@ -173,6 +248,7 @@ export function createTurnControl(deps: TurnControlDeps) {
     | 'turn/abort'
     | 'session/compress'
     | 'turn/rewind'
+    | 'turn/rewind/preview'
     | 'turn/rewind/undo'
     | 'plan/clear'
     | 'commands/list'
@@ -205,23 +281,55 @@ export function createTurnControl(deps: TurnControlDeps) {
     },
     'session/compress': async ({ sessionId }, conn) => {
       requireSession(sessionId);
+      ensureNotRangeBusy(sessionId);
       if (!deps.compression.present) throw failure('unsupported', t('noCompression'));
       const compression = deps.compression.use;
-      await compression.compress(sessionId, { reason: 'manual' });
+      compressing.add(sessionId);
+      try {
+        await compression.compress(sessionId, { reason: 'manual' });
+      } finally {
+        compressing.delete(sessionId);
+      }
       deps.requestUsage(sessionId, conn.peer.identity.platform);
       return {};
     },
-    'turn/rewind': async ({ sessionId, turnId, scope }, conn) => {
-      const { checkpoint, credential } = await rewinder(sessionId, conn.peer);
-      // 删掉的各条不上线，只交回其中 owner 发的话：群里的输入不带回合 id，客户端按回合认不出那一轮的输入
-      const { removedMessages, ...result } = await checkpoint.rollback(sessionId, turnId, scope, credential);
-      const prompt = deps.ownerPrompt(sessionId, removedMessages);
-      return prompt === undefined ? result : { ...result, prompt };
+    'turn/rewind/preview': async ({ sessionId, turnId, scope }, conn) => {
+      return withRangeGuard(sessionId, conn.peer, async () => {
+        const checkpoint = rangeRewinder();
+        return checkpoint.previewRange(sessionId, turnId, scope);
+      });
     },
-    'turn/rewind/undo': async ({ sessionId, turnId }, conn) => {
-      const { checkpoint, credential } = await rewinder(sessionId, conn.peer);
-      const { removedMessages: _none, ...result } = await checkpoint.undoRollback(sessionId, turnId, credential);
-      return result;
+    'turn/rewind': async ({ sessionId, turnId, scope, expectedRevision }, conn) => {
+      const run = async () => {
+        const { checkpoint, credential } = await rewinder(sessionId, conn.peer);
+        const range = expectedRevision === undefined ? undefined : rangeRewinder();
+        // 删掉的各条不上线，只交回其中 owner 发的话：群里的输入不带回合 id，客户端按回合认不出那一轮的输入
+        const { removedMessages, ...result } =
+          expectedRevision === undefined
+            ? await checkpoint.rollback(sessionId, turnId, scope, credential)
+            : await range!.rollbackRange(sessionId, turnId, scope, expectedRevision, credential);
+        const draftMessages =
+          expectedRevision === undefined
+            ? removedMessages
+            : removedMessages.filter(message => message.metadata?.[WellKnownMetadataKeys.TurnId] === turnId);
+        const prompt = deps.ownerPrompt(sessionId, draftMessages);
+        return prompt === undefined ? result : { ...result, prompt };
+      };
+      return expectedRevision === undefined
+        ? withLegacyRewindGuard(sessionId, run)
+        : withRangeGuard(sessionId, conn.peer, run);
+    },
+    'turn/rewind/undo': async ({ sessionId, turnId, rangeId }, conn) => {
+      const run = async () => {
+        const { checkpoint, credential } = await rewinder(sessionId, conn.peer);
+        const range = rangeId === undefined ? undefined : rangeRewinder();
+        const { removedMessages: _none, ...result } =
+          rangeId === undefined
+            ? await checkpoint.undoRollback(sessionId, turnId, credential)
+            : await range!.undoRange(sessionId, rangeId, credential);
+        return result;
+      };
+      return rangeId === undefined ? withLegacyRewindGuard(sessionId, run) : withRangeGuard(sessionId, conn.peer, run);
     },
     'plan/clear': async ({ sessionId }) => {
       requireSession(sessionId);

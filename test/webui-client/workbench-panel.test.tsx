@@ -1061,7 +1061,7 @@ describe('右侧面板与会话头', () => {
     fireEvent.click(panel().getByRole('button', { name: '完成' }));
 
     fireEvent.click(settingRow('模型').getByRole('button', { name: /模型/ }));
-    expect(settingRow('模型').getByRole('combobox', { name: '模型' }).textContent).toBe('跟随默认');
+    expect(settingRow('模型').getByRole('combobox', { name: '模型' }).textContent).toBe('跟随服务偏好');
   });
 
   it('哪一层都没设、此刻实际在用的是不开时，勾选框一项不勾，勾一项存这一项', async () => {
@@ -1456,7 +1456,7 @@ describe('右侧面板与会话头', () => {
     fireEvent.click(settingRow('深度思考').getByRole('button', { name: /深度思考/ }));
     const select = settingRow('深度思考').getByRole('combobox', { name: '深度思考' });
     expect(select.textContent).toBe('最高');
-    expect(optionsOf(select)).toEqual(['不选', '最高', '关', '开（默认）']);
+    expect(optionsOf(select)).toEqual(['按模型的默认档', '最高', '关', '开（默认）']);
     expect(document.activeElement, '弹层里的 Esc 只关弹层，编辑还开着').toBe(select);
     fireEvent.keyDown(select, { key: 'Escape' });
 

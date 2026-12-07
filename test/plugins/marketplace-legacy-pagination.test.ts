@@ -1,0 +1,72 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { registerMarketplaceRoutes } from '../../packages/plugin-webui-server/src/routes/marketplace.js';
+import { fixedRef } from '../fixtures/service-ref.js';
+import { captureRoutes } from '../fixtures/webui-routes.js';
+
+const names = Array.from({ length: 12 }, (_, i) => `zz-market-${String(i + 1).padStart(2, '0')}`);
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+function market(offline: boolean) {
+  const appDir = mkdtempSync(join(tmpdir(), 'aalis-market-pages-'));
+  dirs.push(appDir);
+  writeFileSync(join(appDir, 'package.json'), JSON.stringify({ dependencies: {} }));
+  const { expressApp, invoke } = captureRoutes();
+  const logger = {
+    debug() {},
+    info() {},
+    warn() {},
+    error() {},
+    child() {
+      return this;
+    },
+  };
+  registerMarketplaceRoutes(
+    expressApp as never,
+    {
+      logger,
+      plugins: fixedRef({ getStatus: () => [] } as never),
+      services: { inspect: () => [] },
+      packageManager: fixedRef({ registry: async () => 'https://install.invalid' } as never),
+      appDir,
+      network: {
+        fetchFixed: async (url: string) => {
+          if (url.includes('/-/v1/search'))
+            return offline
+              ? new Response('offline', { status: 503 })
+              : Response.json({
+                  objects: new URL(url).searchParams.get('text')?.startsWith('keywords:aalis-plugin')
+                    ? names.map(name => ({ package: { name, version: '1.0.0', keywords: ['aalis-plugin'] } }))
+                    : [],
+                });
+          return Response.json({ version: '1.0.0' });
+        },
+      },
+    } as never,
+    () => (_req: unknown, _res: unknown, next: () => void) => next(),
+    'https://search.invalid',
+    () => new Map(names.map(name => [name, { version: '1.0.0', keywords: ['aalis-plugin'], provides: [], deps: [] }])),
+    () => {},
+  );
+  return async (page?: string) => {
+    const body = (await invoke('GET /api/marketplace', { query: { q: '', ...(page ? { page } : {}) } })).body as {
+      packages: Array<{ name: string }>;
+      total: number;
+      pageSize?: number;
+    };
+    return body;
+  };
+}
+for (const offline of [false, true])
+  describe(offline ? 'offline market fallback' : 'online market', () => {
+    it('returns all results to old clients, and ten per page when page is explicit', async () => {
+      const get = market(offline);
+      expect((await get()).packages.map(pkg => pkg.name)).toEqual(names);
+      expect((await get('1')).packages.map(pkg => pkg.name)).toEqual(names.slice(0, 10));
+      expect((await get('2')).packages.map(pkg => pkg.name)).toEqual(names.slice(10));
+    });
+  });

@@ -69,6 +69,15 @@ const FLOWS: Record<string, { tool: string; args: Record<string, unknown>; reply
 
 /** 假模型：不带工具定义的辅助调用（标题、摘要、档案与关系的抽取）回一句标题；照 FLOWS 走工具，别的话回 GREETING */
 function script(request: ChatModelRequest): ChatResponse {
+  if (
+    request.messages.some(
+      message =>
+        typeof message.content === 'string' &&
+        message.content.includes('"add"') &&
+        message.content.includes('"update"'),
+    )
+  )
+    return { content: '{"add":[],"update":[],"remove":[]}' };
   if (!request.tools) return { content: '标准档会话' };
   const said = request.messages.findLast(message => message.role === 'user')?.content;
   const flow = Object.entries(FLOWS).find(([words]) => typeof said === 'string' && said.includes(words))?.[1];
@@ -79,7 +88,7 @@ function script(request: ChatModelRequest): ChatResponse {
     toolCalls: [{ id: `call-${name}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }],
   });
   if (last?.role === 'user') return call('search_tools', { query: flow.tool });
-  if (String(last?.content).startsWith('{"found"')) return call(flow.tool, flow.args);
+  if (String(last?.content).startsWith('{"found"')) return call('dispatch_tool', { name: flow.tool, args: flow.args });
   return { content: flow.reply };
 }
 
@@ -166,6 +175,47 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
   const phone = width === 'phone';
   const { newSession, send, openPanel, openBackground } = onViewport(phone);
 
+  it('范围只回对话：从前一提问删除后续两轮，刷新后仍只留更早的一轮', async () => {
+    const stack = await start();
+    const { page } = await openWebui(e2e.browser, stack.origin, viewport, cleanups);
+    await newSession(page);
+    await send(page, '你好');
+    const sessionId = await sessionIdOf(page);
+    stack.resume();
+    await page.waitForSelector(text(GREETING));
+    await page.waitForSelector('::-p-aria(正在运行)', { hidden: true });
+    await send(page, '写周报');
+    await page.waitForSelector(text('周报写好了。'));
+    await send(page, '排计划');
+    await page.waitForSelector(text('计划排好了。'));
+    await page.waitForSelector('::-p-aria(正在运行)', { hidden: true });
+    await page.waitForFunction(() => [...document.querySelectorAll('.turn')].at(-1)?.querySelector('.turn-rewind'));
+
+    const turn = (await page.$$('.turn')).at(-2);
+    if (!phone) await turn?.hover();
+    await (await turn?.$(aria('回到这一轮之前', 'button')))?.click();
+    await page.locator(aria('回滚从这里起的对话', 'menuitem')).click();
+    const dialog = aria('回滚从这里起的对话', 'dialog');
+    await page.waitForFunction(() => document.querySelector('dialog[open]')?.textContent?.includes('预览范围含 2 轮'));
+    await untilArmed();
+    await page.locator(`${dialog} ${aria('回滚', 'button')}`).click();
+    await page.waitForSelector(aria('撤销这次回滚', 'button'));
+
+    const visible = () => page.$$eval('.turn', turns => turns.map(turn => turn.textContent ?? '').join('\n'));
+    await page.waitForFunction(() => document.querySelectorAll('.turn').length === 1);
+    expect(await visible()).toContain('你好');
+    expect(await visible()).toContain(GREETING);
+    for (const removed of ['写周报', '周报写好了。', '排计划', '计划排好了。', `写入 ${REPORT}`])
+      expect(await visible()).not.toContain(removed);
+
+    await page.goto(`${stack.origin}/s/${encodeURIComponent(sessionId)}`);
+    await page.waitForSelector(text(GREETING));
+    expect(await page.$$('.turn')).toHaveLength(1);
+    expect(await visible()).toContain('你好');
+    for (const removed of ['写周报', '周报写好了。', '排计划', '计划排好了。', `写入 ${REPORT}`])
+      expect(await visible()).not.toContain(removed);
+  }, 90_000);
+
   it('会话：流式回复；模型经工具搜索找到工具再调用，回滚撤回写的文件；计划标签；压缩线；要批准的命令转后台、在「后台」里停掉；会话设置就地改', async () => {
     const stack = await start();
     const { page, problems } = await openWebui(e2e.browser, stack.origin, viewport, cleanups);
@@ -184,21 +234,38 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     // 工具卡：先用工具搜索找到写文件的工具（只为找工具的调用不占行）；工作区档里写会话的目录不用批准，文件落在默认工作区里
     await send(page, '写周报');
     await page.waitForSelector(text('周报写好了。'));
-    const lines = () => page.$$eval('.tool-line-text', cells => cells.map(cell => cell.textContent));
-    expect(await lines()).toEqual([`写入 ${REPORT}`]);
+    const process = await page.waitForSelector('.tool-group button[aria-expanded="false"]');
+    expect(await process?.evaluate(element => element.textContent)).toContain('处理过程');
+    expect(await page.$$(text(`写入 ${REPORT}`))).toHaveLength(0);
+    await process?.click();
+    await page.waitForSelector(`.tool-group-items ${text(`写入 ${REPORT}`)}`);
     // WebUI 的会话在默认工作区，它是存储的 workspace 根
     const report = join(await stack.app.bind({ storage }).storage.use.resolveLocalPath('workspace:/'), REPORT);
     expect(readFileSync(report, 'utf-8')).toBe('# 周报\n');
 
-    // 回滚：检查点记下了这一轮写的文件，提交之后这一轮出回滚入口（平时藏着，悬停在这一轮上才出现，触屏上常显），回滚后文件没了
+    // 后续再有一轮：范围回滚从写周报的提问开始，预览必须把这一轮也算进去。
+    await send(page, '你好，继续');
+    await page.waitForFunction(
+      greeting =>
+        [...document.querySelectorAll('.message[data-from="agent"]')].filter(row => row.textContent?.includes(greeting))
+          .length >= 2,
+      {},
+      GREETING,
+    );
+    await page.waitForSelector('::-p-aria(正在运行)', { hidden: true });
     await page.waitForFunction(() => [...document.querySelectorAll('.turn')].at(-1)?.querySelector('.turn-rewind'));
-    const turn = (await page.$$('.turn')).at(-1);
+
+    // 回滚：选择倒数第二轮，预览覆盖它和后续一轮，文件在确认后删除。
+    await page.waitForFunction(() => [...document.querySelectorAll('.turn')].at(-2)?.querySelector('.turn-rewind'));
+    const turn = (await page.$$('.turn')).at(-2);
     if (!phone) await turn?.hover();
-    await (await turn?.$(aria('回滚这一轮', 'button')))?.click();
-    await page.locator(aria('回滚文件改动', 'menuitem')).click();
-    await page.waitForSelector(aria('回滚这一轮的文件改动？', 'dialog'));
+    await (await turn?.$(aria('回到这一轮之前', 'button')))?.click();
+    await page.locator(aria('回滚从这里起的文件改动', 'menuitem')).click();
+    const confirm = aria('回滚从这里起的文件改动', 'dialog');
+    await page.waitForSelector(`${confirm} ${text('范围从这轮提问开始，一直到会话末尾。')}`);
+    await page.waitForFunction(() => document.querySelector('dialog[open]')?.textContent?.includes('预览范围含 2 轮'));
     await untilArmed();
-    await page.locator(`${aria('回滚这一轮的文件改动？', 'dialog')} ${aria('回滚', 'button')}`).click();
+    await page.locator(`${confirm} ${aria('回滚', 'button')}`).click();
     await toastSays(page, '已回滚：删除 1 个文件');
     expect(existsSync(report)).toBe(false);
 

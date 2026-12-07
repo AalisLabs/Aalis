@@ -18,6 +18,18 @@ import type { TextRef } from '@aalis/schema-i18n';
 import type { Message } from '@aalis/schema-message';
 
 export interface CheckpointService {
+  /** Preview a suffix of the session, beginning before the target turn's first input. */
+  previewRange?(sessionId: string, targetTurnId: string, scope: RollbackScope): Promise<RangePreview>;
+  /** Execute only if the preview still describes the current history and manifests. */
+  rollbackRange?(
+    sessionId: string,
+    targetTurnId: string,
+    scope: RollbackScope,
+    expectedRevision: string,
+    credential?: ReachCredential,
+  ): Promise<RangeRollbackResult>;
+  /** Undo the last range rewind, including its removed chat messages. */
+  undoRange?(sessionId: string, rangeId: string, credential?: ReachCredential): Promise<RangeRollbackResult>;
   /**
    * 本机文件视图即将改动 path（真实路径）时调用，是 op 执行前的一次性快照机会。改动记进调用所在的那一轮：
    * 同一会话里同时有几轮在跑时，按写入发生在哪一轮的异步上下文里归属，不在任何一轮里的改动不记。
@@ -62,6 +74,19 @@ export interface CheckpointService {
    * 路径取最早的一次（改名按目标路径算，没有目标路径的按源路径）。回滚不删记录，回滚过的照列
    */
   changes(sessionId: string): Promise<CheckpointChange[]>;
+}
+
+export interface RangePreview {
+  revision: string;
+  turnIds: string[];
+  fileCount: number;
+  messageCount: number;
+  complete: boolean;
+}
+
+export interface RangeRollbackResult extends RollbackResult {
+  rangeId?: string;
+  turnIds: string[];
 }
 
 /** 一轮检查点能回滚什么（{@link CheckpointService.turns} 的一项） */

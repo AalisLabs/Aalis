@@ -4,6 +4,8 @@ import type {
   CheckpointChange,
   CheckpointService,
   CheckpointTurn,
+  RangePreview,
+  RangeRollbackResult,
   RollbackResult,
   RollbackScope,
 } from '@aalis/api-checkpoint';
@@ -19,7 +21,7 @@ import {
 } from '@aalis/api-storage';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { configError } from '@aalis/schema-config';
-import { type TextRef, textOf, toSource } from '@aalis/schema-i18n';
+import { TextError, type TextRef, textOf, toSource } from '@aalis/schema-i18n';
 import { type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
 import { type CheckpointConfig, configSchema } from './config.js';
 import { type PathState, type StateReader, stateOf, unchanged } from './path-state.js';
@@ -134,6 +136,7 @@ export class CheckpointServiceImpl implements CheckpointService {
   private readonly committing = new Set<TurnManifest>();
   /** 正在回滚或撤销的回合（按回合目录记）：同一轮同一时刻只跑一个 */
   private readonly rewinding = new Set<string>();
+  private readonly rangeRewinding = new Set<string>();
   /** 读失败的告警记录：位置（会话目录或 manifest URI）→ 已告警过的原因 */
   private readonly readFailures = new Map<string, string>();
 
@@ -216,7 +219,25 @@ export class CheckpointServiceImpl implements CheckpointService {
         // 从这一轮开始时的墙钟（放宽 200ms 容纳各方取时间的先后）读到末尾：这一轮写下的各条，存档给的时间戳不早于这一轮里的时刻，
         // 却可能远晚于结束时的墙钟（存档按会话错开，这个会话存着的最后一条晚于此刻时之后各条都排在它后面，如重启之前墙钟偏快、
         // 重启之后被校回），按结束时的墙钟截会漏掉
-        const msgs = await memory.getMessagesBySessionRange(m.sessionId, m.startedAt - 200, Number.POSITIVE_INFINITY);
+        // readEntries 从 after 排他起读，并把页尾同毫秒的整组读完；不必每轮扫全会话。
+        const msgs: Message[] = [];
+        if (memory.readEntries) {
+          let after = m.startedAt - 201;
+          for (;;) {
+            const page = await memory.readEntries(m.sessionId, { after, limit: 256 });
+            if (!page.length) break;
+            msgs.push(...page.map(entry => entry.message));
+            const next = page[page.length - 1].message.timestamp;
+            if (typeof next !== 'number' || next <= after) throw new Error('Invalid memory page timestamp');
+            after = next;
+            if (page.length < 256) break;
+          }
+        } else {
+          // 旧记忆替身没有分页接口时仍按时间段取；received 另补本轮更早的输入。
+          msgs.push(
+            ...(await memory.getMessagesBySessionRange(m.sessionId, m.startedAt - 200, Number.POSITIVE_INFINITY)),
+          );
+        }
         const ours = msgs.filter(({ metadata }) => metadata?.[WellKnownMetadataKeys.TurnId] === m.turnId);
         const stamps = ours.map(msg => msg.timestamp).filter((t): t is number => typeof t === 'number');
         m.messageTimestamps = [...new Set([...turn.received(), ...stamps])];
@@ -431,6 +452,261 @@ export class CheckpointServiceImpl implements CheckpointService {
   }
 
   // ──────────── 回滚 ────────────
+
+  async previewRange(sessionId: string, targetTurnId: string, scope: RollbackScope): Promise<RangePreview> {
+    const memory = this._memory?.use;
+    if (!memory) throw new TextError(t('noMemory'));
+    const history = await memory.getFullHistory(sessionId, Infinity);
+    const manifests = await this.manifests(sessionId);
+    const target = manifests.find(m => m.turnId === targetTurnId);
+    if (!target?.messageTimestamps?.length) throw new TextError(t('rangeTargetIncomplete'));
+    const stampsOfTarget = new Set(target.messageTimestamps);
+    const index = this.rangeStart(history, targetTurnId, stampsOfTarget);
+    if (index < 0) throw new TextError(t('rangeTargetGone'));
+    const boundary = history[index].timestamp;
+    const boundaryGroup = history.filter(m => m.timestamp === boundary);
+    const ambiguousBoundary =
+      history.slice(0, index).some(m => m.timestamp === boundary) ||
+      (boundaryGroup.length > 1 &&
+        boundaryGroup.some(m => m.metadata?.[WellKnownMetadataKeys.TurnId] !== targetTurnId));
+    const suffix = history.slice(index);
+    const stamps = new Set(suffix.map(m => m.timestamp));
+    const selected = manifests.filter(
+      m => m.messageTimestamps?.some(t => stamps.has(t)) || (m.files.length > 0 && m.startedAt >= target.startedAt),
+    );
+    const byId = new Map(selected.map(m => [m.turnId, m]));
+    const ordered: string[] = [];
+    for (const message of suffix) {
+      const id = message.metadata?.[WellKnownMetadataKeys.TurnId];
+      if (typeof id === 'string' && !ordered.includes(id)) ordered.push(id);
+    }
+    for (const m of selected.sort((a, b) => a.startedAt - b.startedAt || a.turnId.localeCompare(b.turnId))) {
+      if (!ordered.includes(m.turnId)) ordered.push(m.turnId);
+    }
+    let archived = false;
+    if (scope !== 'code' && memory.readEntries) {
+      let after: number | undefined;
+      for (;;) {
+        const page = await memory.readEntries(sessionId, { after, limit: 256 });
+        if (!page.length) break;
+        if (page.some(e => e.archived && stamps.has(e.message.timestamp))) {
+          archived = true;
+          break;
+        }
+        after = page[page.length - 1].message.timestamp;
+      }
+    }
+    const hasSummary = scope !== 'code' && !!(await memory.getMetadata?.('summary', sessionId));
+    const complete =
+      !ambiguousBoundary &&
+      !archived &&
+      !hasSummary &&
+      ordered.every(id => byId.has(id)) &&
+      selected.every(
+        m =>
+          m.messageTimestamps !== undefined &&
+          m.after !== undefined &&
+          (scope === 'chat' || m.files.every(f => !f.skipped)),
+      ) &&
+      !this.live().some(m => m.sessionId === sessionId);
+    const revision = await this.historyHash({ targetTurnId, scope, history, manifests, hasSummary });
+    return {
+      revision,
+      turnIds: ordered,
+      fileCount: new Set(selected.flatMap(m => m.files.map(f => f.toPath ?? f.path))).size,
+      messageCount: suffix.length,
+      complete,
+    };
+  }
+
+  async rollbackRange(
+    sessionId: string,
+    targetTurnId: string,
+    scope: RollbackScope,
+    expectedRevision: string,
+    credential?: ReachCredential,
+  ): Promise<RangeRollbackResult> {
+    if (this.rangeRewinding.has(sessionId))
+      return { ...rollbackResult([{ path: '', reason: t('rewinding') }]), turnIds: [] };
+    this.rangeRewinding.add(sessionId);
+    let inProgress: RangeRollbackResult | undefined;
+    try {
+      const preview = await this.previewRange(sessionId, targetTurnId, scope);
+      if (!preview.complete || preview.revision !== expectedRevision)
+        return {
+          ...rollbackResult([{ path: '', reason: t('rangeIncomplete') }]),
+          turnIds: preview.turnIds,
+        };
+      const manifests = await Promise.all(preview.turnIds.map(id => this.getManifest(sessionId, id)));
+      if (manifests.some(m => !m || (scope !== 'chat' && m.undo)))
+        return {
+          ...rollbackResult([{ path: '', reason: t('rangeUnavailable') }]),
+          turnIds: preview.turnIds,
+        };
+      const result: RangeRollbackResult = { ...rollbackResult(), turnIds: preview.turnIds };
+      inProgress = result;
+      const memory = this._memory?.use;
+      const history = scope === 'code' ? [] : await memory!.getFullHistory(sessionId, Infinity);
+      const firstStamps = new Set(manifests[0]!.messageTimestamps!);
+      const start = this.rangeStart(history, targetTurnId, firstStamps);
+      const removed = start < 0 ? [] : history.slice(start);
+      // New history invalidates the preview before any file or message mutation.
+      if ((await this.previewRange(sessionId, targetTurnId, scope)).revision !== expectedRevision)
+        return {
+          ...rollbackResult([{ path: '', reason: t('rangePreviewExpired') }]),
+          turnIds: preview.turnIds,
+        };
+      const rangeId = crypto.randomUUID();
+      const undo = {
+        sessionId,
+        turnIds: preview.turnIds,
+        fileTurnIds: scope === 'chat' ? [] : manifests.filter(m => m!.files.length > 0).map(m => m!.turnId),
+        messages: removed,
+        ...(scope === 'code' ? {} : { remainingHash: await this.historyHash(history.slice(0, start)) }),
+      };
+      // Durable recovery must precede every destructive operation.
+      await this.storage.writeFile(this.rangeUndoUri(sessionId, rangeId), JSON.stringify(undo));
+      result.rangeId = rangeId;
+      if (scope !== 'chat') for (const m of [...manifests].reverse()) await this.rollbackFiles(m!, credential, result);
+      if (scope !== 'code' && removed.length && result.errors.length === 0 && result.conflicts.length === 0) {
+        if (JSON.stringify(await memory!.getFullHistory(sessionId, Infinity)) !== JSON.stringify(history)) {
+          result.errors.push({ path: '', reason: t('rangeHistoryChanged') });
+        }
+      }
+      if (scope !== 'code' && removed.length && result.errors.length === 0 && result.conflicts.length === 0) {
+        const timestamps = removed.map(m => m.timestamp).filter((t): t is number => typeof t === 'number');
+        try {
+          result.deletedMessages = await memory!.deleteMessagesByTimestamps(sessionId, timestamps);
+          result.removedMessages = removed;
+          if (result.deletedMessages !== timestamps.length)
+            result.errors.push({ path: '', reason: t('rangeHistoryChanged') });
+          this._emitMessagesDeleted?.(sessionId, timestamps);
+          this._emitHistoryChanged?.(sessionId);
+        } catch (err) {
+          result.errors.push({ path: '', reason: textOf(err) });
+        }
+      }
+      result.ok = result.errors.length === 0 && result.conflicts.length === 0;
+      return result;
+    } catch (err) {
+      if (inProgress) {
+        inProgress.errors.push({ path: '', reason: textOf(err) });
+        inProgress.ok = false;
+        return inProgress;
+      }
+      return { ...rollbackResult([{ path: '', reason: textOf(err) }]), turnIds: [] };
+    } finally {
+      this.rangeRewinding.delete(sessionId);
+    }
+  }
+
+  async undoRange(sessionId: string, rangeId: string, credential?: ReachCredential): Promise<RangeRollbackResult> {
+    let record:
+      | { sessionId: string; turnIds: string[]; fileTurnIds: string[]; messages: Message[]; remainingHash?: string }
+      | undefined;
+    try {
+      record = JSON.parse(String(await this.storage.readFile(this.rangeUndoUri(sessionId, rangeId)))) as typeof record;
+    } catch {
+      /* No durable undo record. */
+    }
+    if (
+      !record ||
+      !Array.isArray(record.turnIds) ||
+      !Array.isArray(record.fileTurnIds) ||
+      !Array.isArray(record.messages) ||
+      record.sessionId !== sessionId ||
+      !(await Promise.all(record.turnIds.map(id => this.getManifest(sessionId, id)))).every(Boolean) ||
+      this.rangeRewinding.has(sessionId)
+    )
+      return {
+        ...rollbackResult([{ path: '', reason: t('noUndo') }]),
+        turnIds: [],
+      };
+    this.rangeRewinding.add(sessionId);
+    const result: RangeRollbackResult = { ...rollbackResult(), turnIds: record.turnIds };
+    try {
+      const memory = this._memory?.use;
+      if (record.messages.length && !memory)
+        return {
+          ...rollbackResult([{ path: '', reason: t('noMemory') }]),
+          turnIds: record.turnIds,
+        };
+      if (memory && record.messages.length) {
+        const existing = await memory.getFullHistory(sessionId, Infinity);
+        const removedStamps = new Set(record.messages.map(m => m.timestamp));
+        const originals = new Map<string, number>();
+        for (const m of record.messages) {
+          const key = JSON.stringify(m);
+          originals.set(key, (originals.get(key) ?? 0) + 1);
+        }
+        const hasUnexpected = existing.some(m => {
+          if (!removedStamps.has(m.timestamp)) return false;
+          const key = JSON.stringify(m);
+          const left = originals.get(key) ?? 0;
+          if (left === 0) return true;
+          originals.set(key, left - 1);
+          return false;
+        });
+        if (
+          hasUnexpected ||
+          (await this.historyHash(existing.filter(m => !removedStamps.has(m.timestamp)))) !== record.remainingHash
+        )
+          return {
+            ...rollbackResult([{ path: '', reason: t('rangeUndoUnsafe') }]),
+            turnIds: record.turnIds,
+          };
+      }
+      for (const id of record.fileTurnIds ?? []) {
+        if (!(await this.getManifest(sessionId, id))?.undo) continue;
+        const undone = await this.undoRollback(sessionId, id, credential);
+        result.restored.push(...undone.restored);
+        result.deleted.push(...undone.deleted);
+        result.errors.push(...undone.errors);
+        result.conflicts.push(...undone.conflicts);
+      }
+      if (memory && record.messages.length) {
+        const existing = new Map<string, number>();
+        for (const m of await memory.getFullHistory(sessionId, Infinity)) {
+          const key = JSON.stringify(m);
+          existing.set(key, (existing.get(key) ?? 0) + 1);
+        }
+        for (const message of record.messages) {
+          const key = JSON.stringify(message);
+          const left = existing.get(key) ?? 0;
+          if (left > 0) existing.set(key, left - 1);
+          else await memory.saveMessage(sessionId, message);
+        }
+      }
+      if (record.messages.length) this._emitHistoryChanged?.(sessionId);
+      await this.storage.delete(this.rangeUndoUri(sessionId, rangeId));
+      result.ok = result.errors.length === 0 && result.conflicts.length === 0;
+      return result;
+    } catch (err) {
+      result.errors.push({ path: '', reason: textOf(err) });
+      result.ok = false;
+      return result;
+    } finally {
+      this.rangeRewinding.delete(sessionId);
+    }
+  }
+
+  private rangeUndoUri(sessionId: string, rangeId: string): string {
+    return joinUri(joinUri(this.cfg.rootUri, encodeSegment(sessionId)), `range-undo-${encodeSegment(rangeId)}.json`);
+  }
+
+  private rangeStart(history: readonly Message[], turnId: string, stamps: ReadonlySet<number>): number {
+    return history.findIndex(
+      m =>
+        m.metadata?.[WellKnownMetadataKeys.TurnId] === turnId ||
+        (typeof m.timestamp === 'number' && stamps.has(m.timestamp)),
+    );
+  }
+
+  private async historyHash(value: unknown): Promise<string> {
+    const bytes = new TextEncoder().encode(JSON.stringify(value));
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    return [...digest].map(byte => byte.toString(16).padStart(2, '0')).join('');
+  }
 
   async rollback(
     sessionId: string,
@@ -702,9 +978,11 @@ export class CheckpointServiceImpl implements CheckpointService {
    * keepTurns + 1 份），GC 在提交后异步跑，不拖回合
    */
   private async gc(sessionId: string): Promise<void> {
+    let removedTurn = false;
     const remove = async (dir: StorageEntry) => {
       try {
         await this.storage.delete(dir.uri);
+        removedTurn = true;
       } catch (err) {
         // 同一会话的几次清理撞在一起时可能删同一个回合，已不在就是删过了
         if (!isStorageNotFound(err)) this.logger.warn(`GC 删除回合 ${dir.name} 失败: ${(err as Error).message}`);
@@ -727,6 +1005,25 @@ export class CheckpointServiceImpl implements CheckpointService {
     if (this.cfg.keepTurns > 0) {
       committed.sort((a, b) => b.startedAt - a.startedAt);
       for (const { dir } of committed.slice(this.cfg.keepTurns)) await remove(dir);
+    }
+    // Undo files contain removed chat text. Drop them when retention has removed
+    // any checkpoint they depend on, rather than retaining private history forever.
+    if (removedTurn && !this.rangeRewinding.has(sessionId)) {
+      const remaining = new Set((await this.turnDirs(sessionId)).map(d => d.name));
+      const sessionDir = joinUri(this.cfg.rootUri, encodeSegment(sessionId));
+      const entries = await this.storage.list(sessionDir).then(
+        x => x.entries,
+        () => [] as StorageEntry[],
+      );
+      for (const entry of entries.filter(e => !e.isDirectory && e.name.startsWith('range-undo-'))) {
+        try {
+          const record = JSON.parse(String(await this.storage.readFile(entry.uri))) as { turnIds?: string[] };
+          if (record.turnIds?.every(id => remaining.has(encodeSegment(id)))) continue;
+          await this.storage.delete(entry.uri);
+        } catch (err) {
+          this.logger.warn(`checkpoint 清理范围撤销记录失败 ${entry.uri}: ${toSource(textOf(err))}`);
+        }
+      }
     }
     if (this.cfg.keepSessions <= 0) return;
     let sessions: Array<{ name: string; uri: string }>;

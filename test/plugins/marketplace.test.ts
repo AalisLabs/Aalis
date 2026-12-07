@@ -10,6 +10,7 @@ import {
   type LocalPkgInfo,
   matchesQuery,
   resolveLocalInfo,
+  selectMarketVersion,
   sortSystemComponents,
   toLocalPackages,
   toManifest,
@@ -34,6 +35,38 @@ describe('buildSearchUrl（单类型关键词；调用方对四类各发一条�
       'https://npm.example.com/-/v1/search?text=keywords%3Aaalis-api&size=100',
     );
     expect(buildSearchUrl('', 'aalis-plugin', '')).toContain('registry.npmjs.org');
+  });
+});
+
+describe('market release channels', () => {
+  const packument = {
+    'dist-tags': { latest: '1.0.0' },
+    versions: { '1.0.0': {}, '1.1.0-alpha.3': {}, '1.1.0-beta.2': {}, '1.1.0-beta.10': {}, '2.0.0-rc.1': {} },
+  };
+  it('defaults to latest and includes stable in opt-in channels', () => {
+    expect(selectMarketVersion(packument, 'stable')).toBe('1.0.0');
+    expect(selectMarketVersion(packument, 'beta')).toBe('1.1.0-beta.10');
+    expect(selectMarketVersion(packument, 'prerelease')).toBe('1.1.0-beta.10');
+    expect(selectMarketVersion({ 'dist-tags': { latest: '2.0.0' }, versions: packument.versions }, 'beta')).toBe(
+      '2.0.0',
+    );
+  });
+  it('preflight reads the exact chosen version', () => {
+    expect(
+      toManifest(
+        {
+          'dist-tags': { latest: '1.0.0' },
+          versions: {
+            '1.0.0': { dependencies: { stable: '*' } },
+            '1.1.0-beta.2': { dependencies: { beta: '*' } },
+          },
+        },
+        '1.1.0-beta.2',
+      )?.dependencies,
+    ).toEqual(['beta']);
+  });
+  it('supports search offsets beyond the first hundred', () => {
+    expect(buildSearchUrl('', 'aalis-plugin', 'https://registry.example', 100)).toContain('&from=100');
   });
 });
 

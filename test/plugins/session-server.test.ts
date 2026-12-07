@@ -240,7 +240,15 @@ describe('握手', () => {
       server: { name: '@aalis/plugin-session-server' },
       identity: { platform: 'webui', userId: 'console' },
       surface: 'webui',
-      features: { send: false, rewind: false, compress: false, settings: true, workspaces: false, changes: false },
+      features: {
+        send: false,
+        rewind: false,
+        rewindRange: false,
+        compress: false,
+        settings: true,
+        workspaces: false,
+        changes: false,
+      },
     });
     expect(c.disconnects).toEqual([]);
   });

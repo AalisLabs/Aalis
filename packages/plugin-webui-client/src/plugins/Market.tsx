@@ -1,7 +1,7 @@
 import type { MarketplacePackage, SystemComponent } from '@aalis/api-webui';
 import { type TextRef, textClauses } from '@aalis/schema-i18n';
 import { Package, RotateCw, TriangleAlert } from 'lucide-react';
-import { useEffect, useId, useReducer, useState } from 'react';
+import { useEffect, useId, useReducer, useRef, useState } from 'react';
 import { Badge } from '../components/Badge';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
@@ -21,6 +21,7 @@ import { messageOf, usePluginAction } from './action';
 import { UninstallWarning } from './disclosure';
 import { InstallDialog } from './InstallDialog';
 import { strings, useHost, usePackageManager } from './list';
+import { VersionDialog } from './VersionDialog';
 import './Market.css';
 
 // 市场：npm 上带 Aalis 类型关键词的包，加上本地已装的系统组件（内核、工具链、契约、规范、工具库，它们不经关键词检索，
@@ -74,7 +75,7 @@ const CATEGORY_NAMES: Record<Category, TextRef> = {
 };
 
 /** GET /api/marketplace 的回应；「开始使用」也用它。旧版服务端的包没有 provides，按没有声明提供服务处理 */
-export function parseMarket(body: unknown): { packages: MarketplacePackage[]; warning?: string } {
+export function parseMarket(body: unknown): { packages: MarketplacePackage[]; warning?: string; total: number } {
   if (
     !isRecord(body) ||
     !Array.isArray(body.packages) ||
@@ -85,6 +86,7 @@ export function parseMarket(body: unknown): { packages: MarketplacePackage[]; wa
   return {
     packages: body.packages.map(pkg => ({ ...pkg, provides: strings(pkg.provides) })) as MarketplacePackage[],
     warning: typeof body.warning === 'string' ? body.warning : undefined,
+    total: typeof body.total === 'number' ? body.total : body.packages.length,
   };
 }
 
@@ -116,15 +118,27 @@ async function systemComponents(signal: AbortSignal): Promise<{ packages: Market
   }
 }
 
-async function loadMarket(signal: AbortSignal) {
+async function loadMarket(
+  signal: AbortSignal,
+  query: string,
+  channel: string,
+  page: number,
+  kind: Kind,
+  status: State,
+  fresh: boolean,
+) {
   const [market, system] = await Promise.all([
-    getJson('/api/marketplace?q=', signal).then(parseMarket),
-    systemComponents(signal),
+    getJson(
+      `/api/marketplace?${new URLSearchParams({ q: query, channel, page: String(page), kind, status, ...(fresh ? { fresh: '1' } : {}) })}`,
+      signal,
+    ).then(parseMarket),
+    page === 1 ? systemComponents(signal) : Promise.resolve({ packages: [] as MarketItem[], warning: undefined }),
   ]);
   const listed = new Set(market.packages.map(pkg => pkg.name));
   return {
     packages: [...market.packages, ...system.packages.filter(pkg => !listed.has(pkg.name))],
     warnings: [market.warning, system.warning].filter((text): text is string => text !== undefined),
+    total: market.total,
   };
 }
 
@@ -136,8 +150,10 @@ const safeLink = (pkg: MarketItem) => {
 
 export function Market() {
   const [version, reload] = useReducer((n: number) => n + 1, 0);
-  const [state, setState] = useState<{ packages?: MarketItem[]; warnings: string[]; error?: Error }>({
+  const lastVersion = useRef(version);
+  const [state, setState] = useState<{ packages?: MarketItem[]; warnings: string[]; error?: Error; total: number }>({
     warnings: [],
+    total: 0,
   });
   const [loading, setLoading] = useState(true);
   const action = usePluginAction();
@@ -145,12 +161,16 @@ export function Market() {
   const packageManager = usePackageManager();
   const toast = useToast();
   const [query, setQuery] = useState('');
+  const [channel, setChannel] = useState('stable');
+  const [page, setPage] = useState(1);
   const [kind, setKind] = useState<Kind>('plugin');
   const [status, setStatus] = useState<State>('all');
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [updating, setUpdating] = useState(false);
   const busy = action.busy ?? (updating ? 'update' : undefined);
   const [installing, setInstalling] = useState<MarketItem>();
+  const [installChannel, setInstallChannel] = useState('stable');
+  const [detail, setDetail] = useState<MarketItem>();
   /** 卸载确认框开着时是要卸的包与框里的选择 */
   const [uninstalling, setUninstalling] = useState<{ pkg: MarketItem; removeConfig: boolean }>();
   const [update, setUpdate] = useState<{ ok: boolean; message: string; conflicts: string[] }>();
@@ -159,20 +179,30 @@ export function Market() {
   // version 是刷新的次数，变了就重取
   useEffect(() => {
     const controller = new AbortController();
+    const fresh = lastVersion.current !== version;
     setLoading(true);
-    loadMarket(controller.signal).then(
-      ({ packages, warnings }) => {
-        setState({ packages, warnings });
-        setLoading(false);
+    const timer = setTimeout(
+      () => {
+        lastVersion.current = version;
+        loadMarket(controller.signal, query, channel, page, kind, status, fresh).then(
+          ({ packages, warnings, total }) => {
+            setState({ packages, warnings, total });
+            setLoading(false);
+          },
+          (error: Error) => {
+            if (controller.signal.aborted) return;
+            setState(current => ({ ...current, error }));
+            setLoading(false);
+          },
+        );
       },
-      (error: Error) => {
-        if (controller.signal.aborted) return;
-        setState(current => ({ ...current, error }));
-        setLoading(false);
-      },
+      query ? 500 : 0,
     );
-    return () => controller.abort();
-  }, [version]);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [version, query, channel, page, kind, status]);
 
   const packages = state.packages ?? [];
   const updatable = packages.filter(pkg => pkg.updatable);
@@ -210,6 +240,7 @@ export function Market() {
     setUpdate(undefined);
     try {
       const reply = await postJson('/api/marketplace/update', {
+        channel,
         targets: chosen.map(pkg => ({ name: pkg.name, version: pkg.version })),
       });
       const body = isRecord(reply) ? reply : {};
@@ -245,19 +276,44 @@ export function Market() {
               type="search"
               value={query}
               placeholder={tr('marketSearchPlaceholder')}
-              onChange={event => setQuery(event.target.value)}
+              onChange={event => {
+                setQuery(event.target.value);
+                setPage(1);
+              }}
+            />
+            <Select
+              aria-label={tr('marketChannel')}
+              value={channel}
+              options={[
+                { value: 'stable', label: tr('marketStable') },
+                { value: 'beta', label: tr('marketBeta') },
+                { value: 'prerelease', label: tr('marketPrerelease') },
+              ]}
+              onChange={value => {
+                setChannel(value);
+                setPage(1);
+                setSelected(new Set());
+              }}
             />
             <Select
               aria-label={tr('type')}
               value={kind}
               options={choicesOf(KINDS)}
-              onChange={value => setKind(value as Kind)}
+              onChange={value => {
+                setKind(value as Kind);
+                setPage(1);
+                setSelected(new Set());
+              }}
             />
             <Select
               aria-label={tr('status')}
               value={status}
               options={choicesOf(STATES)}
-              onChange={value => setStatus(value as State)}
+              onChange={value => {
+                setStatus(value as State);
+                setPage(1);
+                setSelected(new Set());
+              }}
             />
           </div>
           {(updatable.length > 0 || update) && (
@@ -324,6 +380,7 @@ export function Market() {
                       variant="text"
                       onClick={() => {
                         setQuery('');
+                        setPage(1);
                         setKind('all');
                         setStatus('all');
                       }}
@@ -349,15 +406,72 @@ export function Market() {
                         return next;
                       })
                     }
-                    onAsk={install => (install ? setInstalling(pkg) : setUninstalling({ pkg, removeConfig: false }))}
+                    onAsk={install => {
+                      if (install) {
+                        setInstallChannel(channel);
+                        setInstalling(pkg);
+                      } else setUninstalling({ pkg, removeConfig: false });
+                    }}
+                    onDetail={() => setDetail(pkg)}
                   />
                 ))}
               </ul>
             ))
           )}
+          {state.total > 10 && (
+            <nav className="market-pages" aria-label={tr('marketPages')}>
+              <Button disabled={page <= 1 || loading} onClick={() => setPage(page - 1)}>
+                {tr('marketPrevious')}
+              </Button>
+              <span>
+                {page} / {Math.ceil(state.total / 10)}
+              </span>
+              <Button disabled={page >= Math.ceil(state.total / 10) || loading} onClick={() => setPage(page + 1)}>
+                {tr('marketNext')}
+              </Button>
+            </nav>
+          )}
         </div>
       </Panel>
-      <InstallDialog pkg={installing} action={action} onClose={() => setInstalling(undefined)} onSettled={reload} />
+      <InstallDialog
+        pkg={installing}
+        channel={installChannel}
+        action={action}
+        onClose={() => setInstalling(undefined)}
+        onSettled={reload}
+      />
+      <VersionDialog
+        pkg={detail}
+        busy={busy !== undefined}
+        onClose={() => setDetail(undefined)}
+        onChoose={(version, selectedChannel) => {
+          if (!detail) return;
+          if (!detail.installed) {
+            setInstallChannel(selectedChannel);
+            setInstalling({ ...detail, version });
+            setDetail(undefined);
+            return;
+          }
+          setUpdating(true);
+          void postJson('/api/marketplace/update', {
+            channel: selectedChannel,
+            targets: [{ name: detail.name, version }],
+          })
+            .then(reply => {
+              const body = isRecord(reply) ? reply : {};
+              toast({
+                kind: body.ok === true ? 'success' : 'danger',
+                text: typeof body.message === 'string' ? body.message : tr('updateFailed'),
+              });
+              if (body.ok === true && body.restarting !== true) reload();
+            })
+            .catch(err => toast({ kind: 'danger', text: (err as Error).message }))
+            .finally(() => {
+              setUpdating(false);
+              setDetail(undefined);
+            });
+        }}
+      />
       <Dialog
         open={uninstalling !== undefined}
         title={uninstalling ? tr('uninstallConfirm', { name: uninstalling.pkg.name }) : ''}
@@ -394,9 +508,10 @@ interface MarketEntryProps {
   selected: boolean;
   onSelect(selected: boolean): void;
   onAsk(install: boolean): void;
+  onDetail(): void;
 }
 
-function MarketEntry({ pkg, busy, selected, onSelect, onAsk }: MarketEntryProps) {
+function MarketEntry({ pkg, busy, selected, onSelect, onAsk, onDetail }: MarketEntryProps) {
   const link = safeLink(pkg);
   const title = pkg.displayName ?? pkg.name;
   const shownVersion = pkg.installed ? pkg.resolved : pkg.version;
@@ -438,6 +553,9 @@ function MarketEntry({ pkg, busy, selected, onSelect, onAsk }: MarketEntryProps)
         )}
         {meta.length > 0 && <p className="market-entry-meta">{meta.join(' · ')}</p>}
         <div className="market-entry-actions">
+          <Button variant="text" onClick={onDetail}>
+            {tr('marketDetails')}
+          </Button>
           {pkg.updatable && (
             <label className="field-check">
               <input
@@ -456,7 +574,7 @@ function MarketEntry({ pkg, busy, selected, onSelect, onAsk }: MarketEntryProps)
               {tr('uninstall')}
             </Button>
           ) : (
-            <Button disabled={busy !== undefined} onClick={() => onAsk(true)}>
+            <Button disabled={busy !== undefined || !pkg.version} onClick={() => onAsk(true)}>
               {tr('install')}
             </Button>
           )}

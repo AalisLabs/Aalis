@@ -48,12 +48,19 @@ const configSchema = defineConfig({
     default: 20,
     description: t('maxDiscoveredKeepDescription'),
   },
+  stableDispatch: {
+    type: 'boolean',
+    label: t('stableDispatchLabel'),
+    default: true,
+    description: t('stableDispatchDescription'),
+  },
 });
 
 // ===== 常量 =====
 
 /** search_tools 自身的工具名 */
 const SEARCH_TOOL_NAME = 'search_tools';
+const DISPATCH_TOOL_NAME = 'dispatch_tool';
 const CATALOG_MAX_CHARS = 3200;
 const SUMMARY_MAX_CHARS = 90;
 const GROUP_TOOL_EXAMPLES = 3;
@@ -64,9 +71,11 @@ const GROUP_TOOL_EXAMPLES = 3;
  * 构建 search_tools 的工具定义
  * 当 showToolNames 开启时，description 中会附带本轮可用能力目录。
  */
-function buildSearchToolDef(catalog?: string): ToolDefinition {
+function buildSearchToolDef(catalog?: string, stableDispatch = false): ToolDefinition {
   let description =
-    '发现并激活系统中的功能工具。搜索到的工具会被系统自动激活，你可以直接调用它们（搜索结果直接包含完整参数定义）。' +
+    (stableDispatch
+      ? '发现系统中的功能工具。搜索结果包含完整参数定义；通过 dispatch_tool 的 name、args 调用搜索到的工具。'
+      : '发现并激活系统中的功能工具。搜索到的工具会被系统自动激活，你可以直接调用它们（搜索结果直接包含完整参数定义）。') +
     '\n本工具仅用于发现可调用的功能工具，不会返回任何实际内容。' +
     '\n能直接回答的简单问题无需调用工具；需要工具时，先搜索再直接调用即可。';
 
@@ -113,7 +122,7 @@ function buildSearchToolDef(catalog?: string): ToolDefinition {
  */
 function searchTools(summaries: ToolSummary[], query: string, groups: readonly ToolGroupInfo[]): ToolSummary[] {
   // 排除 search_tools 自身
-  const pool = summaries.filter(s => s.name !== SEARCH_TOOL_NAME);
+  const pool = summaries.filter(s => s.name !== SEARCH_TOOL_NAME && s.name !== DISPATCH_TOOL_NAME);
 
   if (!query.trim()) return pool;
 
@@ -156,7 +165,7 @@ function capabilityCatalog(
 ): string {
   const byName = new Map(summaries.map(summary => [summary.name, summary]));
   const visible = defs
-    .filter(def => def.function.name !== SEARCH_TOOL_NAME)
+    .filter(def => def.function.name !== SEARCH_TOOL_NAME && def.function.name !== DISPATCH_TOOL_NAME)
     .map(
       (def): ToolSummary =>
         byName.get(def.function.name) ?? { name: def.function.name, description: def.function.description },
@@ -289,7 +298,7 @@ export function extractDiscoveredTools(
     if (msg.role === 'assistant' && msg.toolCalls) {
       for (const tc of msg.toolCalls) {
         const name = tc.function.name;
-        if (name === SEARCH_TOOL_NAME) continue;
+        if (name === SEARCH_TOOL_NAME || name === DISPATCH_TOOL_NAME) continue;
         if (!respondedToolCallIds.has(tc.id)) continue;
         if (ordered.has(name)) ordered.delete(name);
         ordered.set(name, true);
@@ -346,6 +355,7 @@ function registerToolSearch({ tools, hooks, logger, config }: Caps): void {
   const maxSearchResults = cfg.maxSearchResults;
   const alwaysDirectTools = normalizeToolNames(cfg.alwaysDirectTools);
   const maxDiscoveredKeep = Math.max(0, Math.floor(cfg.maxDiscoveredKeep));
+  const stableDispatch = cfg.stableDispatch;
   const discoveredRegistry = new DiscoveredToolsRegistry(maxDiscoveredKeep);
   // /clear 等记忆清除时同步遗忘发现集,与"会话重新开始"的语义对齐;发现集属会话上下文,只随 context 清
   hooks.use.middleware('memory:clear', async (data, next) => {
@@ -362,9 +372,45 @@ function registerToolSearch({ tools, hooks, logger, config }: Caps): void {
     return;
   }
 
+  if (stableDispatch) {
+    tools.use.register({
+      definition: {
+        type: 'function',
+        function: {
+          name: DISPATCH_TOOL_NAME,
+          description: '调用 search_tools 已发现的工具。name 填搜索结果中的准确工具名，args 填其参数。',
+          parameters: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: '已发现工具的准确名称' },
+              args: { type: 'object', description: '按搜索结果中的 parameters 填写' },
+            },
+            required: ['name', 'args'],
+          },
+        },
+      },
+      policy: { level: 0, confirm: false },
+      lookup: true,
+      handler: async () => JSON.stringify({ error: 'dispatch_tool 只能由 agent 在调用前转换为真实工具' }),
+    });
+    hooks.use.middleware('agent:tool:before', async (data, next) => {
+      if (data.name === DISPATCH_TOOL_NAME) {
+        const name = data.args.name;
+        const args = data.args.args;
+        if (typeof name !== 'string' || !discoveredRegistry.peek(data.toolCallContext.sessionId).has(name)) {
+          throw new Error('工具尚未在此会话发现');
+        }
+        if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('工具参数必须是对象');
+        data.name = name;
+        data.args = args as Record<string, unknown>;
+      }
+      await next();
+    });
+  }
+
   // 注册 search_tools 工具（初始定义，钩子中会动态更新 description）
   tools.use.register({
-    definition: buildSearchToolDef(),
+    definition: buildSearchToolDef(undefined, stableDispatch),
     policy: { level: 0, confirm: false },
     lookup: true,
     async handler(args: Record<string, unknown>, callCtx: ToolCallContext) {
@@ -376,7 +422,11 @@ function registerToolSearch({ tools, hooks, logger, config }: Caps): void {
         typeof args.limit === 'number' && Number.isFinite(args.limit) && args.limit > 0
           ? Math.max(1, Math.floor(args.limit))
           : defaultLimit;
-      const effectiveLimit = Math.min(defaultLimit, requestedLimit);
+      const effectiveLimit = Math.min(
+        defaultLimit,
+        requestedLimit,
+        stableDispatch && maxDiscoveredKeep > 0 ? maxDiscoveredKeep : Infinity,
+      );
 
       // handler 由 tools 提供者自己调用，正常情况下它必然在场；缺席只可能是拆卸竞态
       if (!tools.present) return JSON.stringify({ error: '工具服务当前不可用，请稍后重试' });
@@ -395,14 +445,22 @@ function registerToolSearch({ tools, hooks, logger, config }: Caps): void {
       const defs = service.getDefinitions(filter);
       const defMap = new Map(defs.map(d => [d.function.name, d]));
 
+      const alreadyDiscovered = stableDispatch ? discoveredRegistry.peek(callCtx.sessionId) : new Set<string>();
       const toolDetails = paged.map(t => {
         const def = defMap.get(t.name);
+        // 精确点名可按需重取 schema：历史裁剪后模型可能记得名称却忘了参数。
+        const fresh = !alreadyDiscovered.has(t.name) || query.trim().toLowerCase() === t.name.toLowerCase();
         return {
           name: t.name,
           description: t.description,
-          parameters: def?.function.parameters,
+          ...(!stableDispatch || fresh ? { parameters: def?.function.parameters } : {}),
         };
       });
+      if (stableDispatch)
+        discoveredRegistry.absorb(
+          callCtx.sessionId,
+          paged.map(tool => tool.name),
+        );
 
       // 收集搜索结果所在分组中未包含的其他工具，作为关联提示
       const resultNames = new Set(paged.map(r => r.name));
@@ -433,7 +491,9 @@ function registerToolSearch({ tools, hooks, logger, config }: Caps): void {
         hint:
           paged.length > 0
             ? (hasMore ? `还有 ${allResults.length - next} 个没给：用 offset=${next} 查看下一页。` : '') +
-              '给出的工具已激活，参数定义在结果里，调用它们不必再为拿参数搜索。这并不代表同组工具都已激活，也不代表相关或类似的工具都已激活，对于其他工具你仍然需要使用 search_tools 激活。'
+              (stableDispatch
+                ? '给出的工具可通过 dispatch_tool 调用，name 填准确工具名，args 按参数定义填写。这不代表同组或相关工具已发现。'
+                : '给出的工具已激活，参数定义在结果里，调用它们不必再为拿参数搜索。这并不代表同组工具都已激活，也不代表相关或类似的工具都已激活，对于其他工具你仍然需要使用 search_tools 激活。')
             : allResults.length > 0
               ? `offset 超出匹配数 ${allResults.length}。`
               : '未找到匹配的工具，请尝试其他关键词。',
@@ -446,8 +506,11 @@ function registerToolSearch({ tools, hooks, logger, config }: Caps): void {
   hooks.use.middleware('agent:llm:before', async (data, next) => {
     const allDefs = data.tools;
 
-    // 工具数量不超过阈值时，跳过搜索层 (+1 因为 search_tools 自身也在列表中)
-    if (allDefs.length <= maxDirectTools + 1) {
+    // 工具很少时直接提供全部定义，搜索与调度入口不占阈值。
+    const smallTools = allDefs.filter(def => def.function.name !== DISPATCH_TOOL_NAME);
+    const functionalCount = smallTools.filter(def => def.function.name !== SEARCH_TOOL_NAME).length;
+    if (functionalCount <= maxDirectTools) {
+      if (stableDispatch) data.tools = smallTools;
       await next();
       return;
     }
@@ -459,26 +522,32 @@ function registerToolSearch({ tools, hooks, logger, config }: Caps): void {
     );
 
     // 本轮工具已由 agent 按会话选的工具过滤；摘要只取说明、分组与 direct，给模型的以 allDefs 为准。
-    const otherToolNames = allDefs.map(d => d.function.name).filter(n => n !== SEARCH_TOOL_NAME);
+    const otherToolNames = allDefs
+      .map(d => d.function.name)
+      .filter(n => n !== SEARCH_TOOL_NAME && n !== DISPATCH_TOOL_NAME);
     const service = tools.present ? tools.use : undefined;
     const summaries =
       service?.getSummaries({ selection: { groups: ['*'], switches: {} }, sessionId: data.sessionId }) ?? [];
     const catalog = showToolNames ? capabilityCatalog(allDefs, summaries, service?.getGroups() ?? []) : undefined;
-    const searchDef = buildSearchToolDef(catalog);
+    const searchDef = buildSearchToolDef(catalog, stableDispatch);
     // 直出的：配置里的名单，加上登记时声明了 direct 的
     const direct = new Set([...alwaysDirectTools, ...summaries.filter(s => s.direct).map(s => s.name)]);
 
     // 构建筛选后的工具列表：search_tools + 直出工具 + 已发现工具完整定义
     const filtered: ToolDefinition[] = [searchDef];
+    if (stableDispatch) {
+      const dispatch = allDefs.find(def => def.function.name === DISPATCH_TOOL_NAME);
+      if (dispatch) filtered.push(dispatch);
+    }
     const visibleToolNames = new Set<string>();
     let directVisibleCount = 0;
     let discoveredVisibleCount = 0;
     for (const def of allDefs) {
       const toolName = def.function.name;
-      if (toolName === SEARCH_TOOL_NAME) continue;
+      if (toolName === SEARCH_TOOL_NAME || toolName === DISPATCH_TOOL_NAME) continue;
       const isDirect = direct.has(toolName);
       const isDiscovered = discovered.has(toolName);
-      if (!isDirect && !isDiscovered) continue;
+      if (!isDirect && (stableDispatch || !isDiscovered)) continue;
       if (visibleToolNames.has(toolName)) continue;
       visibleToolNames.add(toolName);
       if (isDirect) directVisibleCount += 1;

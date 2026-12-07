@@ -262,6 +262,7 @@ function Editor({ field, value, options, labelId, busy, onCommit, onClose }: Edi
         onChange={next => (instant ? onCommit(next ?? null, field.type === 'multiselect') : setDraft(next))}
         common={{ id, 'aria-labelledby': labelId }}
         options={options}
+        emptyChoice={field.session?.unset ?? (isModelField(field) ? tr('followDefault') : tr('selectNone'))}
       />
       {field.type === 'multiselect' && (
         <Button variant="text" onClick={onClose}>

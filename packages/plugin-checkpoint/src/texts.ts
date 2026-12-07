@@ -38,6 +38,13 @@ const SOURCE = {
   noUndo: '没有可以撤销的回滚',
   undoNotSaved: '文件回滚完了，撤销记录没存下，不能撤销：{error}',
   undoNotCleared: '撤销完了，清单里的撤销记录没删掉：{error}',
+  rangeTargetIncomplete: '目标回合没有完整的检查点',
+  rangeTargetGone: '目标回合的输入已不在历史中',
+  rangeIncomplete: '范围检查点不完整，或预览已过期',
+  rangeUnavailable: '范围检查点不可用，或文件已回滚',
+  rangePreviewExpired: '范围预览已过期',
+  rangeHistoryChanged: '范围回滚期间历史发生变化',
+  rangeUndoUnsafe: '回滚后的历史已变化，不能安全撤销',
 } as const;
 export type Source = typeof SOURCE;
 

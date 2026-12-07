@@ -544,11 +544,12 @@ function ConfigRow({
         ) : (
           <FieldInput
             field={field}
-            value={value}
+            value={field.type === 'select' && value === undefined ? field.default : value}
             onChange={onChange}
             common={common}
             placeholder={formatPlaceholder(field.format)}
             options={options}
+            emptyChoice={field.default !== undefined ? false : field.session?.unset}
           />
         )
       }

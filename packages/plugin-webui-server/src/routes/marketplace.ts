@@ -7,7 +7,7 @@ import { declaredProvidesOf } from '@aalis/api-plugin-source';
 import type { DependencyNode, MarketplacePackage, PackageCategory, SystemComponent } from '@aalis/api-webui';
 import type { Logger, PluginManagerService, ServiceSelection, Services } from '@aalis/core';
 import { TextError, type TextRef, textOf, toSource } from '@aalis/schema-i18n';
-import { classifyDepSpec, type DepOrigin, isRegistryDep, isUpgrade } from '@aalis/util-dep-spec';
+import { classifyDepSpec, compareVersions, type DepOrigin, isRegistryDep, isUpgrade } from '@aalis/util-dep-spec';
 import type express from 'express';
 import { displayNameOf, type LocalScanEntry } from '../client-discovery.js';
 import type { RouteGate } from '../gate.js';
@@ -52,6 +52,7 @@ export function installedPackageJson(appDir: string, name: string): string | und
 }
 
 interface NpmSearchResponse {
+  total?: number;
   objects?: Array<{
     package: {
       name: string;
@@ -392,18 +393,21 @@ export function toLocalPackages(local: ReadonlyMap<string, LocalPkgInfo>, q = ''
 }
 
 /** npm packument → 装前能力清单（读 latest 版本的 aalis.service + 依赖名）。纯函数，便于单测。 */
-export function toManifest(packument: {
-  'dist-tags'?: { latest?: string };
-  versions?: Record<
-    string,
-    {
-      aalis?: { service?: PluginManifest['service'] };
-      dependencies?: Record<string, unknown>;
-      peerDependencies?: Record<string, unknown>;
-    }
-  >;
-}): PluginManifest | null {
-  const latest = packument['dist-tags']?.latest;
+export function toManifest(
+  packument: {
+    'dist-tags'?: { latest?: string };
+    versions?: Record<
+      string,
+      {
+        aalis?: { service?: PluginManifest['service'] };
+        dependencies?: Record<string, unknown>;
+        peerDependencies?: Record<string, unknown>;
+      }
+    >;
+  },
+  version?: string,
+): PluginManifest | null {
+  const latest = version ?? packument['dist-tags']?.latest;
   if (!latest) return null;
   const v = packument.versions?.[latest];
   // 远端 packument 是**不可信输入**：依赖键与 aalis.service 都由包作者任意填写，
@@ -430,14 +434,38 @@ export function toManifest(packument: {
  * 注意：npm search 的 `keywords:a,b` 是 **AND**（须同时含），不是 OR——故四类关键词不能逗号合并成一条查询
  * （会要求一个包同时是 plugin+util+api+interface → 0 结果）。改为每类发一条、调用方合并，见 registerMarketplaceRoutes。
  */
-export function buildSearchUrl(q: string, keyword: string, registryBase: string = DEFAULT_REGISTRY): string {
+export function buildSearchUrl(q: string, keyword: string, registryBase: string = DEFAULT_REGISTRY, from = 0): string {
   const text = q ? `keywords:${keyword} ${q}` : `keywords:${keyword}`;
   const base = registryBase.replace(/\/+$/, '') || DEFAULT_REGISTRY;
-  return `${base}/-/v1/search?text=${encodeURIComponent(text)}&size=100`;
+  return `${base}/-/v1/search?text=${encodeURIComponent(text)}&size=100${from ? `&from=${from}` : ''}`;
+}
+
+type MarketChannel = 'stable' | 'beta' | 'prerelease';
+function versionChannel(version: string): 'stable' | 'beta' | 'alpha' | 'other' {
+  if (compareVersions(version, version) === undefined) return 'other';
+  if (/-alpha(?:[.-]|$)/i.test(version)) return 'alpha';
+  if (/-beta(?:[.-]|$)/i.test(version)) return 'beta';
+  return version.includes('-') ? 'other' : 'stable';
+}
+function allowedInChannel(version: string, channel: MarketChannel): boolean {
+  const kind = versionChannel(version);
+  return (
+    kind === 'stable' || (kind === 'beta' && channel !== 'stable') || (kind === 'alpha' && channel === 'prerelease')
+  );
+}
+export function selectMarketVersion(
+  packument: { 'dist-tags'?: Record<string, string>; versions?: Record<string, unknown> },
+  channel: MarketChannel,
+): string | undefined {
+  const latest = packument['dist-tags']?.latest;
+  if (channel === 'stable' && latest && versionChannel(latest) === 'stable') return latest;
+  return [...Object.keys(packument.versions ?? {}), ...(latest && versionChannel(latest) === 'stable' ? [latest] : [])]
+    .filter(v => allowedInChannel(v, channel))
+    .sort((a, b) => compareVersions(b, a) ?? 0)[0];
 }
 
 /**
- * 按精确包名向 base 源取 `/{包}/latest`：最新版这一份的清单，版本、显示名与声明提供的服务一次拿到，每包一次请求。
+ * 稳定版先取 `/{包}/latest`；它指向预发布时再读完整版本表，选最高正式版。显式预发布渠道直接读版本表。
  * 查不到（离线、源上没有该包、非 2xx、超时、格式不对、包名不合法）返回 undefined，调用方当作「最新版未知」：不显示可更新。
  * 包名来自检索结果，进 URL 路径前过 {@link PKG_NAME_RE}；带作用域的包名不转义斜杠，各源都认这种写法。客户端断开时随
  * signal 停下（见 route.ts 的 clientGone）
@@ -447,15 +475,35 @@ async function fetchLatest(
   base: string,
   name: string,
   signal: AbortSignal,
+  channel: MarketChannel = 'stable',
 ): Promise<LatestManifest | undefined> {
   if (!PKG_NAME_RE.test(name)) return undefined;
   try {
-    const r = await network.fetchFixed(`${base}/${name}/latest`, {
+    const r = await network.fetchFixed(`${base}/${name}${channel === 'stable' ? '/latest' : ''}`, {
       signal: AbortSignal.any([AbortSignal.timeout(SEARCH_TIMEOUT_MS), signal]),
     });
     if (!r.ok) return undefined;
-    const manifest = (await r.json()) as { version?: unknown };
-    return typeof manifest.version === 'string'
+    const body = (await r.json()) as {
+      version?: unknown;
+      versions?: Record<string, unknown>;
+      'dist-tags'?: Record<string, string>;
+    };
+    if (channel === 'stable' && typeof body.version === 'string' && versionChannel(body.version) === 'stable') {
+      return { version: body.version, displayName: displayNameOf(body), provides: declaredProvidesOf(body) };
+    }
+    const packument =
+      channel === 'stable'
+        ? ((await network
+            .fetchFixed(`${base}/${name}`, {
+              signal: AbortSignal.any([AbortSignal.timeout(SEARCH_TIMEOUT_MS), signal]),
+            })
+            .then(r => (r.ok ? r.json() : undefined))) as typeof body | undefined)
+        : body;
+    if (!packument) return undefined;
+    const version = selectMarketVersion(packument, channel);
+    const manifest = packument.versions?.[version ?? ''] as { version?: unknown } | undefined;
+    if (manifest) manifest.version = version;
+    return manifest && typeof manifest.version === 'string'
       ? { version: manifest.version, displayName: displayNameOf(manifest), provides: declaredProvidesOf(manifest) }
       : undefined;
   } catch {
@@ -497,6 +545,21 @@ export function registerMarketplaceRoutes(
   rediscoverClients: () => void,
 ): void {
   const searchBase = registryBase.replace(/\/+$/, '') || DEFAULT_REGISTRY;
+  const manifestCache = new Map<string, { until: number; value: LatestManifest | undefined }>();
+  const cachedLatest = async (
+    base: string,
+    name: string,
+    signal: AbortSignal,
+    channel: MarketChannel,
+    fresh = false,
+  ) => {
+    const key = `${base}|${name}|${channel}`;
+    const cached = manifestCache.get(key);
+    if (!fresh && cached && cached.until > Date.now()) return cached.value;
+    const value = await fetchLatest(caps.network, base, name, signal, channel);
+    if (!signal.aborted) manifestCache.set(key, { until: Date.now() + 60_000, value });
+    return value;
+  };
   /**
    * 查版本用的源。package-manager 在场时是它报告的安装源，最新版与「可更新」才与真正装到的一致；
    * 不在场时装卸更新都不可用，退回检索源只作展示。安装源查不到时返回 error：调用方不查最新版，并如实说明。
@@ -512,10 +575,39 @@ export function registerMarketplaceRoutes(
       return { error: t('noInstallSource', { error: reason }) };
     }
   };
+  const fetchPackument = async (name: string, signal: AbortSignal) => {
+    if (!PKG_NAME_RE.test(name)) return undefined;
+    const source = await versionSource();
+    if ('error' in source) return undefined;
+    const r = await caps.network.fetchFixed(`${source.base}/${name.replace('/', '%2F')}`, {
+      signal: AbortSignal.any([AbortSignal.timeout(SEARCH_TIMEOUT_MS), signal]),
+    });
+    return r.ok ? ((await r.json()) as Parameters<typeof selectMarketVersion>[0]) : undefined;
+  };
   // 市场列表：npm registry keyword 检索 + 标注已装。网络失败降级为空列表 + warning，
   // 不阻塞 WebUI（管理读档，与 /api/plugins 同级）。
   route(expressApp, 'GET /api/marketplace', gate(), async (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const channel: MarketChannel =
+      req.query.channel === 'beta' || req.query.channel === 'prerelease' ? req.query.channel : 'stable';
+    const kind = typeof req.query.kind === 'string' ? req.query.kind : 'all';
+    const filterStatus = typeof req.query.status === 'string' ? req.query.status : 'all';
+    const paged = req.query.page !== undefined;
+    const page = Math.max(1, Math.min(10000, Number.parseInt(String(req.query.page ?? '1'), 10) || 1));
+    const paginate = (packages_: MarketplacePackage[]) => {
+      const filtered = packages_.filter(
+        pkg =>
+          (kind === 'all' ||
+            (kind === 'system' ? pkg.category !== 'plugin' && pkg.category !== 'interface' : pkg.category === kind)) &&
+          (filterStatus === 'all' || (filterStatus === 'installed' ? pkg.installed : !pkg.installed)),
+      );
+      return {
+        packages: paged ? filtered.slice((page - 1) * 10, page * 10) : filtered,
+        total: filtered.length,
+        page,
+        pageSize: 10,
+      };
+    };
     const status = caps.plugins.present ? caps.plugins.use.getStatus() : [];
     // 已装判定独立于 getStatus（后者只含已加载运行时插件，漏掉不作为插件加载的 api/前端/核心）。
     // 同一次解析顺带取出本地版本：卡片上的 version 是 npm latest，只有拿到本地 resolved
@@ -531,11 +623,23 @@ export function registerMarketplaceRoutes(
     const gone = clientGone(res);
     // 四类关键词各发一条检索（npm 的 keywords 逗号是 AND 非 OR），并行后按包名合并去重 = OR。
     const fetchKw = async (kw: string): Promise<NpmSearchResponse> => {
-      const r = await caps.network.fetchFixed(buildSearchUrl(q, kw, registryBase), {
-        signal: AbortSignal.any([AbortSignal.timeout(SEARCH_TIMEOUT_MS), gone]),
-      });
-      if (!r.ok) throw new TextError(t('registryStatus', { status: r.status }));
-      return (await r.json()) as NpmSearchResponse;
+      const objects: NonNullable<NpmSearchResponse['objects']> = [];
+      for (let from = 0; ; from += 100) {
+        const r = await caps.network.fetchFixed(buildSearchUrl(q, kw, registryBase, from), {
+          signal: AbortSignal.any([AbortSignal.timeout(SEARCH_TIMEOUT_MS), gone]),
+        });
+        if (!r.ok) throw new TextError(t('registryStatus', { status: r.status }));
+        const body = (await r.json()) as NpmSearchResponse;
+        const batch = body.objects ?? [];
+        objects.push(...batch);
+        if (
+          batch.length < 100 ||
+          objects.length >= 10000 ||
+          (typeof body.total === 'number' && objects.length >= body.total)
+        )
+          break;
+      }
+      return { objects };
     };
     const settled = await Promise.allSettled(AALIS_KEYWORDS.map(fetchKw));
     const okResults = settled.filter((s): s is PromiseFulfilledResult<NpmSearchResponse> => s.status === 'fulfilled');
@@ -550,14 +654,13 @@ export function registerMarketplaceRoutes(
         if (info) local.set(n, info);
       }
       res.json({
-        packages: toLocalPackages(local, q),
+        ...paginate(toLocalPackages(local, q)),
         warning: t('searchOffline', { error: reason }),
       });
       return;
     }
     const byName = new Map<string, NonNullable<NpmSearchResponse['objects']>[number]>();
     for (const r of okResults) for (const o of r.value.objects ?? []) byName.set(o.package.name, o);
-    const merged: NpmSearchResponse = { objects: [...byName.values()] };
     const installed = augmentInstalled(
       [...byName.keys()],
       new Set(status.map(p => p.name)),
@@ -567,18 +670,83 @@ export function registerMarketplaceRoutes(
     // 搜索词也要在提供的服务上匹配，所以先取清单、建卡片时再按搜索词过滤
     const source = await versionSource();
     const latest = new Map<string, LatestManifest>();
-    if ('base' in source) {
+    // 服务名和 displayName 不在 npm search 的常规字段里；搜索时补齐所有包的清单后过滤。
+    // 清单有短时缓存，普通浏览只读当页，输入搜索做 500ms 防抖。
+    if (q && 'base' in source) {
       await Promise.all(
         [...byName.keys()].map(async n => {
-          const manifest = await fetchLatest(caps.network, source.base, n, gone);
+          const manifest = await cachedLatest(source.base, n, gone, channel, req.query.fresh === '1');
+          if (manifest) latest.set(n, manifest);
+        }),
+      );
+    }
+    const candidateAll = [...byName.values()]
+      .filter(o =>
+        matchesQuery(
+          {
+            ...o.package,
+            displayName: localOf(o.package.name)?.displayName ?? latest.get(o.package.name)?.displayName,
+            provides: localOf(o.package.name)?.provides ?? latest.get(o.package.name)?.provides,
+          },
+          q,
+        ),
+      )
+      .filter(
+        o =>
+          kind === 'all' ||
+          (kind === 'system'
+            ? !['plugin', 'interface'].includes(classifyPackage(o.package.keywords ?? []))
+            : classifyPackage(o.package.keywords ?? []) === kind),
+      )
+      .filter(
+        o =>
+          filterStatus === 'all' ||
+          (filterStatus === 'installed' ? installed.has(o.package.name) : !installed.has(o.package.name)),
+      );
+    const candidatePage = paged ? candidateAll.slice((page - 1) * 10, page * 10) : candidateAll;
+    const candidateNames = candidatePage.map(o => o.package.name);
+    if ('base' in source) {
+      await Promise.all(
+        candidateNames.map(async n => {
+          const manifest = await cachedLatest(source.base, n, gone, channel, req.query.fresh === '1');
           if (manifest) latest.set(n, manifest);
         }),
       );
     }
     res.json({
-      packages: toMarketplacePackages(merged, installed, n => latest.get(n), localOf, q),
+      packages: toMarketplacePackages({ objects: candidatePage }, installed, n => latest.get(n), localOf, ''),
+      total: candidateAll.length,
+      page,
+      pageSize: 10,
       ...('error' in source ? { warning: source.error } : {}),
     });
+  });
+
+  route(expressApp, 'GET /api/marketplace/versions', gate(), async (req, res) => {
+    const name = typeof req.query.name === 'string' ? req.query.name : '';
+    if (!PKG_NAME_RE.test(name)) {
+      res.status(400).json({ error: t('packageNameInvalid') });
+      return;
+    }
+    try {
+      const packument = await fetchPackument(name, clientGone(res));
+      if (!packument) {
+        res.status(503).json({ error: t('packageNameInvalid') });
+        return;
+      }
+      const local = caps.appDir ? localPackageLookup(caps.appDir, getLocalPackages())(name) : undefined;
+      const versions = Object.keys(packument.versions ?? {})
+        .filter(v => versionChannel(v) !== 'other')
+        .sort((a, b) => compareVersions(b, a) ?? 0)
+        .map(version => ({
+          version,
+          channel: versionChannel(version) as 'stable' | 'beta' | 'alpha',
+          upgradable: !local?.version || isUpgrade(local.version, version),
+        }));
+      res.json({ versions, installed: local?.version });
+    } catch (err) {
+      res.status(503).json({ error: textOf(err) });
+    }
   });
 
   // 系统组件：内核 / 宿主 / 契约 / 规范 / 工具库。**列表只来自本地实况**（已装包 + 根依赖表），
@@ -647,7 +815,8 @@ export function registerMarketplaceRoutes(
   // 装前（target 本地不存在）：下载一次 packument 取其直接依赖作根种子，深层仍走本地图。
   route(expressApp, 'GET /api/marketplace/depgraph', gate(), async (req, res) => {
     const name = typeof req.query.name === 'string' ? req.query.name.trim() : '';
-    if (!name || !PKG_NAME_RE.test(name)) {
+    const version = typeof req.query.version === 'string' ? req.query.version.trim() : undefined;
+    if (!name || !PKG_NAME_RE.test(name) || (version && compareVersions(version, version) === undefined)) {
       res.status(400).json({ error: t('packageNameInvalid') });
       return;
     }
@@ -657,14 +826,14 @@ export function registerMarketplaceRoutes(
     // target 本地没有（装前浏览）→ 向安装源下载 packument 取 latest 的直接依赖 + 服务，注入工作图当根种子。
     let rootServices: { provides: string[]; requires: string[] } | undefined;
     let upstreamMap = depMap;
-    const source = depMap.has(name) ? undefined : await versionSource();
+    const source = depMap.has(name) && !version ? undefined : await versionSource();
     if (source && 'base' in source) {
       try {
         const r = await caps.network.fetchFixed(`${source.base}/${name.replace('/', '%2F')}`, {
           signal: AbortSignal.any([AbortSignal.timeout(SEARCH_TIMEOUT_MS), clientGone(res)]),
         });
         if (r.ok) {
-          const m = toManifest((await r.json()) as Parameters<typeof toManifest>[0]);
+          const m = toManifest((await r.json()) as Parameters<typeof toManifest>[0], version);
           if (m) {
             upstreamMap = new Map(depMap).set(name, m.dependencies ?? []);
             if (m.service) rootServices = { provides: m.service.provides ?? [], requires: m.service.required ?? [] };
@@ -729,9 +898,35 @@ export function registerMarketplaceRoutes(
       res.status(503).json({ error: t('noPackageManagerInstall') });
       return;
     }
+    const version = req.body?.version;
+    const requestedChannel = req.body?.channel;
+    const channel: MarketChannel =
+      requestedChannel === 'beta' || requestedChannel === 'prerelease' ? requestedChannel : 'stable';
+    if (
+      version !== undefined &&
+      (typeof version !== 'string' ||
+        compareVersions(version, version) === undefined ||
+        !PKG_NAME_RE.test(npmPkg) ||
+        !['stable', 'beta', 'prerelease'].includes(requestedChannel))
+    ) {
+      res.status(400).json({ error: t('packageNameInvalid') });
+      return;
+    }
     const pkgMgr = caps.packageManager.use;
     try {
-      const result = await pkgMgr.install(npmPkg);
+      if (version !== undefined) {
+        const packument = await fetchPackument(npmPkg, clientGone(res));
+        const local = caps.appDir ? localPackageLookup(caps.appDir, getLocalPackages())(npmPkg) : undefined;
+        if (
+          !packument?.versions?.[version] ||
+          !allowedInChannel(version, channel) ||
+          (local?.version && !isUpgrade(local.version, version))
+        ) {
+          res.status(409).json({ error: 'Selected version is unavailable or does not upgrade the installed version' });
+          return;
+        }
+      }
+      const result = await pkgMgr.install(version ? `${npmPkg}@${version}` : npmPkg);
       // 装成功就重跑前端发现：新装的 aalis-interface 包要立刻可选，不能等重启。
       if (result.ok) rediscoverClients();
       res.json(result);
@@ -774,6 +969,11 @@ export function registerMarketplaceRoutes(
   // peer 冲突只有对整张版本映射一次预检才能发现，且重启次数恒为 1（与改了多少包无关）。
   route(expressApp, 'POST /api/marketplace/update', gate(), async (req, res) => {
     const raw = req.body?.targets;
+    const requestedChannel = req.body?.channel;
+    if (requestedChannel !== undefined && !['stable', 'beta', 'prerelease'].includes(requestedChannel)) {
+      res.status(400).json({ error: t('packageNameInvalid') });
+      return;
+    }
     if (!Array.isArray(raw) || raw.length === 0) {
       res.status(400).json({ error: t('targetsRequired') });
       return;
@@ -792,6 +992,18 @@ export function registerMarketplaceRoutes(
     }
     const pkgMgr = caps.packageManager.use;
     try {
+      if (requestedChannel !== undefined) {
+        const chosen = await Promise.all(targets.map(target => fetchPackument(target.name, clientGone(res))));
+        if (
+          targets.some(
+            (target, index) =>
+              !chosen[index]?.versions?.[target.version] || !allowedInChannel(target.version, requestedChannel),
+          )
+        ) {
+          res.status(409).json({ error: 'Selected update version is no longer available in this channel' });
+          return;
+        }
+      }
       const result = await pkgMgr.update(targets);
       // 要重启时进程即将退出：先把响应刷出去，否则客户端只会看到连接被切断。
       res.json(result);

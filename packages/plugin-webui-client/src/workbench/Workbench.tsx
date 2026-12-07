@@ -436,6 +436,7 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
                 <Timeline
                   sessionId={sessionId}
                   room={summary.kind === 'room'}
+                  personal={summary.kind === 'owner'}
                   items={live.items}
                   streaming={live.streaming}
                   approvalOf={id => approvals.get(id) ?? live.approvals.get(id)}

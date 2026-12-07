@@ -117,10 +117,12 @@ async function setup({
   slowHistory = false,
   beforeWrite,
   logger = silent,
+  legacyCheckpoint = false,
 }: {
   slowHistory?: boolean;
   beforeWrite?: (uri: string) => Promise<void>;
   logger?: Logger;
+  legacyCheckpoint?: boolean;
 } = {}) {
   const app = new App({ logLevel: 'error', logger });
   apps.push(app);
@@ -150,6 +152,8 @@ async function setup({
 
   /** 交给检查点的回滚与撤销：范围（撤销记 undo）、会话、回合 */
   const rewinds: Array<[RollbackScope | 'undo', string, string]> = [];
+  const rangeCalls: string[] = [];
+  let rangeHold: Promise<void> | undefined;
   /** 各次回滚与撤销交给检查点的凭据，按先后 */
   const rewindCredentials: unknown[] = [];
   /** 删对话时检查点交出的删掉的各条：用例按需填 */
@@ -160,7 +164,39 @@ async function setup({
     asked: [] as string[],
     holds: [] as Promise<void>[],
   };
-  host.provide.use(checkpoint, {
+  const checkpointProvider = {
+    async previewRange(_sessionId: string, _turnId: string, _scope: RollbackScope) {
+      rangeCalls.push('preview');
+      await rangeHold;
+      return { revision: 'r1', turnIds: ['t-1', 't-2'], fileCount: 2, messageCount: 4, complete: true };
+    },
+    async rollbackRange(_sessionId: string, _turnId: string, _scope: RollbackScope, expectedRevision: string) {
+      rangeCalls.push(`rollback:${expectedRevision}`);
+      return {
+        ok: true,
+        restored: [],
+        deleted: [],
+        errors: [],
+        conflicts: [],
+        deletedMessages: 4,
+        removedMessages: [],
+        rangeId: 'range-1',
+        turnIds: ['t-1', 't-2'],
+      };
+    },
+    async undoRange(_sessionId: string, rangeId: string) {
+      rangeCalls.push(`undo:${rangeId}`);
+      return {
+        ok: true,
+        restored: [],
+        deleted: [],
+        errors: [],
+        conflicts: [],
+        deletedMessages: 0,
+        removedMessages: [],
+        turnIds: ['t-1', 't-2'],
+      };
+    },
     async turns(sessionId: string): Promise<CheckpointTurn[]> {
       rewindable.asked.push(sessionId);
       const listed = rewindable.turns.get(sessionId) ?? [];
@@ -199,7 +235,14 @@ async function setup({
         removedMessages: [],
       };
     },
-  } as never);
+  };
+  const {
+    previewRange: _previewRange,
+    rollbackRange: _rollbackRange,
+    undoRange: _undoRange,
+    ...oldCheckpointProvider
+  } = checkpointProvider;
+  host.provide.use(checkpoint, (legacyCheckpoint ? oldCheckpointProvider : checkpointProvider) as never);
 
   const plans = new Map<string, TodoItem[]>();
   host.provide.use(todoList, {
@@ -384,6 +427,10 @@ async function setup({
     stored,
     plans,
     rewinds,
+    rangeCalls,
+    holdRange: (wait: Promise<void>) => {
+      rangeHold = wait;
+    },
     rewindCredentials,
     removedMessages,
     rewindable,
@@ -3945,6 +3992,75 @@ describe('回合控制', () => {
     ]);
   });
 
+  it('范围回滚先预览，再按相同 revision 执行并按 rangeId 撤销；群聊被服务端拒绝', async () => {
+    const { server, sm, rangeCalls } = await setup();
+    const s = await sm.createSession({ name: 'S' });
+    const c = client(server());
+    expect((await c.init()).features.rewindRange).toBe(true);
+    expect(await c.call('turn/rewind/preview', { sessionId: s.id, turnId: 't-1', scope: 'code-and-chat' })).toEqual({
+      revision: 'r1',
+      turnIds: ['t-1', 't-2'],
+      fileCount: 2,
+      messageCount: 4,
+      complete: true,
+    });
+    expect(
+      await c.call('turn/rewind', { sessionId: s.id, turnId: 't-1', scope: 'code-and-chat', expectedRevision: 'r1' }),
+    ).toMatchObject({ rangeId: 'range-1', turnIds: ['t-1', 't-2'] });
+    expect(await c.call('turn/rewind/undo', { sessionId: s.id, turnId: 't-1', rangeId: 'range-1' })).toMatchObject({
+      turnIds: ['t-1', 't-2'],
+    });
+    expect(rangeCalls).toEqual(['preview', 'rollback:r1', 'undo:range-1']);
+    const forbidden = await c.fail('turn/rewind/preview', { sessionId: ROOM, turnId: 't-1', scope: 'chat' });
+    expect(forbidden.data?.code).toBe('forbidden');
+    expect(forbidden.message).toBe('范围回滚只限 owner 自己的会话');
+  });
+
+  it('旧检查点提供者只有单轮方法时，不宣告范围能力并拒绝范围请求，单轮仍可用', async () => {
+    const { server, sm, rewinds } = await setup({ legacyCheckpoint: true });
+    const s = await sm.createSession({ name: 'S' });
+    const c = client(server());
+    const hello = await c.init();
+    expect(hello.features.rewind).toBe(true);
+    expect(hello.features.rewindRange).toBe(false);
+    expect((await c.fail('turn/rewind/preview', { sessionId: s.id, turnId: 't-1', scope: 'chat' })).data?.code).toBe(
+      'unsupported',
+    );
+    expect(
+      (await c.fail('turn/rewind', { sessionId: s.id, turnId: 't-1', scope: 'chat', expectedRevision: 'r1' })).data
+        ?.code,
+    ).toBe('unsupported');
+    expect((await c.fail('turn/rewind/undo', { sessionId: s.id, turnId: 't-1', rangeId: 'r1' })).data?.code).toBe(
+      'unsupported',
+    );
+    expect((await c.call('turn/rewind', { sessionId: s.id, turnId: 't-1', scope: 'chat' })).ok).toBe(true);
+    expect((await c.call('turn/rewind/undo', { sessionId: s.id, turnId: 't-1' })).ok).toBe(true);
+    expect(rewinds).toEqual([
+      ['chat', s.id, 't-1'],
+      ['undo', s.id, 't-1'],
+    ]);
+  });
+
+  it('范围预览等待期间阻止发送、压缩和第二次范围操作', async () => {
+    const { server, sm, rangeCalls, holdRange } = await setup();
+    const s = await sm.createSession({ name: 'S' });
+    const c = client(server());
+    await c.init();
+    const gate = deferred<void>();
+    holdRange(gate.promise);
+    const preview = c.call('turn/rewind/preview', { sessionId: s.id, turnId: 't-1', scope: 'chat' });
+    await vi.waitFor(() => expect(rangeCalls).toEqual(['preview']));
+    const blocked = await c.fail('turn/send', { sessionId: s.id, content: 'late' });
+    expect(blocked.data?.code).toBe('conflict');
+    expect(blocked.message).toBe('范围回滚正在进行');
+    expect((await c.fail('session/compress', { sessionId: s.id })).data?.code).toBe('conflict');
+    expect((await c.fail('turn/rewind/preview', { sessionId: s.id, turnId: 't-1', scope: 'chat' })).data?.code).toBe(
+      'conflict',
+    );
+    gate.resolve();
+    expect((await preview).complete).toBe(true);
+  });
+
   it('turn/rewind 按发起回滚的那条连接（入口平台与身份）经触及签发凭据交给检查点写回；触及不在时不给', async () => {
     const { app, server, sm, rewindCredentials } = await setup();
     const s = await sm.createSession({ name: 'S' });
@@ -4071,6 +4187,7 @@ describe('回合控制', () => {
     expect(hello.features).toEqual({
       send: false,
       rewind: false,
+      rewindRange: false,
       compress: false,
       settings: false,
       workspaces: false,
@@ -4081,7 +4198,15 @@ describe('回合控制', () => {
     const offCheckpoint = host.provide.use(checkpoint, {} as never);
     await vi.waitFor(() =>
       expect(pushed()).toEqual([
-        { send: false, rewind: true, compress: false, settings: false, workspaces: false, changes: true },
+        {
+          send: false,
+          rewind: true,
+          rewindRange: false,
+          compress: false,
+          settings: false,
+          workspaces: false,
+          changes: true,
+        },
       ]),
     );
     const offCompression = host.provide.use(compression, { compressAt: () => undefined, compress: async () => {} });
@@ -4089,6 +4214,7 @@ describe('回合控制', () => {
       expect(pushed().at(-1)).toEqual({
         send: false,
         rewind: true,
+        rewindRange: false,
         compress: true,
         settings: false,
         workspaces: false,
@@ -4100,6 +4226,7 @@ describe('回合控制', () => {
       expect(pushed().at(-1)).toEqual({
         send: false,
         rewind: false,
+        rewindRange: false,
         compress: true,
         settings: false,
         workspaces: false,
@@ -4111,6 +4238,7 @@ describe('回合控制', () => {
       expect(pushed().at(-1)).toEqual({
         send: false,
         rewind: false,
+        rewindRange: false,
         compress: false,
         settings: false,
         workspaces: false,
@@ -4127,6 +4255,7 @@ describe('回合控制', () => {
       expect(pushed().at(-1)).toEqual({
         send: false,
         rewind: false,
+        rewindRange: false,
         compress: false,
         settings: false,
         workspaces: false,
@@ -4134,12 +4263,60 @@ describe('回合控制', () => {
       }),
     );
     expect(pushed()).toEqual([
-      { send: false, rewind: true, compress: false, settings: false, workspaces: false, changes: true },
-      { send: false, rewind: true, compress: true, settings: false, workspaces: false, changes: true },
-      { send: false, rewind: false, compress: true, settings: false, workspaces: false, changes: false },
-      { send: false, rewind: false, compress: false, settings: false, workspaces: false, changes: false },
-      { send: false, rewind: true, compress: false, settings: false, workspaces: false, changes: true },
-      { send: false, rewind: false, compress: false, settings: false, workspaces: false, changes: false },
+      {
+        send: false,
+        rewind: true,
+        rewindRange: false,
+        compress: false,
+        settings: false,
+        workspaces: false,
+        changes: true,
+      },
+      {
+        send: false,
+        rewind: true,
+        rewindRange: false,
+        compress: true,
+        settings: false,
+        workspaces: false,
+        changes: true,
+      },
+      {
+        send: false,
+        rewind: false,
+        rewindRange: false,
+        compress: true,
+        settings: false,
+        workspaces: false,
+        changes: false,
+      },
+      {
+        send: false,
+        rewind: false,
+        rewindRange: false,
+        compress: false,
+        settings: false,
+        workspaces: false,
+        changes: false,
+      },
+      {
+        send: false,
+        rewind: true,
+        rewindRange: false,
+        compress: false,
+        settings: false,
+        workspaces: false,
+        changes: true,
+      },
+      {
+        send: false,
+        rewind: false,
+        rewindRange: false,
+        compress: false,
+        settings: false,
+        workspaces: false,
+        changes: false,
+      },
     ]);
 
     const later = client(host.sessionProtocol.use);
@@ -4147,6 +4324,7 @@ describe('回合控制', () => {
     expect((await later.init()).features, '握手给的是当前的功能位').toEqual({
       send: false,
       rewind: false,
+      rewindRange: false,
       compress: true,
       settings: false,
       workspaces: false,

@@ -61,6 +61,8 @@ interface FieldInputProps {
   dependency?: string;
   /** 调用方已经取到的可选项：给了就不再另取 */
   options?: FieldOptions;
+  /** false: 作者默认由已有恢复按钮处理；字符串：此层未设置时的准确含义。 */
+  emptyChoice?: string | false;
 }
 
 type ChoiceProps = FieldInputProps & { options: FieldOptions };
@@ -116,26 +118,22 @@ function OwnOptions(props: FieldInputProps) {
 }
 
 /** 选择：不是必填的可以选空的一项（交出 undefined）；empty 是空的那一项的名字 */
-function Choices({
-  field,
-  value,
-  onChange,
-  common,
-  options,
-  empty = tr('selectNone'),
-}: ChoiceProps & { empty?: string }) {
+function Choices({ field, value, onChange, common, options, emptyChoice = tr('selectNone') }: ChoiceProps) {
   const choices = withCurrent(field, options.options, value, options.names);
+  // 空字符串是作者可声明的合法取值，不能拿它代表「未设置」。
+  let unsetKey = '__aalis_unset__';
+  while (choices.some(option => option.key === unsetKey)) unsetKey += '_';
   return (
     <>
       <Select
         {...common}
-        value={value === undefined ? '' : valueKey(field, value)}
+        value={value === undefined ? unsetKey : valueKey(field, value)}
         options={[
-          ...(field.required ? [] : [{ value: '', label: empty }]),
+          ...(field.required || emptyChoice === false ? [] : [{ value: unsetKey, label: emptyChoice }]),
           ...choices.map(option => ({ value: option.key, label: optionLabel(option) })),
         ]}
         placeholder={tr('selectPlaceholder')}
-        onChange={key => onChange(choices.find(option => option.key === key)?.value)}
+        onChange={key => onChange(key === unsetKey ? undefined : choices.find(option => option.key === key)?.value)}
       />
       {options.error && <p className="field-note">{tr('optionsFailed', { error: options.error.message })}</p>}
     </>
@@ -169,7 +167,7 @@ function ModelInput(props: ChoiceProps) {
   };
   return (
     <div className="field-model">
-      <Choices {...props} empty={tr('followDefault')} />
+      <Choices {...props} emptyChoice={props.emptyChoice === undefined ? tr('followDefault') : props.emptyChoice} />
       <IconButton icon={RotateCw} label={tr('refreshModels')} disabled={!provider || busy} onClick={refresh} />
     </div>
   );

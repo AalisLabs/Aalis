@@ -35,8 +35,12 @@ function namesIn(node: ChainNode, pick: (node: ChainNode) => boolean): string[] 
   return [...new Set(names)];
 }
 
-function useGraph(name: string) {
-  return useJson(`/api/marketplace/depgraph?${new URLSearchParams({ name })}`, parseGraph, 0);
+function useGraph(name: string, version?: string) {
+  return useJson(
+    `/api/marketplace/depgraph?${new URLSearchParams({ name, ...(version ? { version } : {}) })}`,
+    parseGraph,
+    0,
+  );
 }
 
 /**
@@ -59,8 +63,8 @@ export function Lines({ lines, children }: { lines: Array<[string, string[] | Re
   );
 }
 
-export function InstallDisclosure({ name }: { name: string }) {
-  const { value: graph, error } = useGraph(name);
+export function InstallDisclosure({ name, version }: { name: string; version?: string }) {
+  const { value: graph, error } = useGraph(name, version);
   if (error) return <p>{tr('dependenciesFailed', { error: error.message })}</p>;
   if (!graph) return <p>{tr('dependenciesLoading')}</p>;
   return (

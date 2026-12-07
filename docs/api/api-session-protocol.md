@@ -14,7 +14,7 @@ owner 的客户端（WebUI 与终端客户端）与守护进程之间的线上�
 
 与 [api-platform](../services/platform.md) 的分工：平台契约管 Aalis 接入外部聊天平台（连接、账号、按会话发消息），每个 IM 适配器一个实例；会话协议管 owner 自己的客户端怎么看到和操作会话，IM 房间经平台契约产生会话，owner 经会话协议看到同一批会话。
 
-**版本**：`SESSION_PROTOCOL_VERSION` 现为 `0.5.0`，标 experimental。协议号只跟协议自己的变化走，不跟包版本：没到 1.0 写成 0.x 三段，不兼容的修改升第二位，只做加法升第三位，握手比前两段；1.0 以后不兼容的修改升第一位，握手比第一段。对象 schema 不拒多余的键，旧客户端读到新加的字段照常解析。0.20 发布的那一代报两段的 `1.0`。
+**版本**：`SESSION_PROTOCOL_VERSION` 现为 `0.5.1`，标 experimental。协议号只跟协议自己的变化走，不跟包版本：没到 1.0 写成 0.x 三段，不兼容的修改升第二位，只做加法升第三位，握手比前两段；1.0 以后不兼容的修改升第一位，握手比第一段。对象 schema 不拒多余的键，旧客户端读到新加的字段照常解析。0.20 发布的那一代报两段的 `1.0`。
 
 ## 帧
 
@@ -329,10 +329,13 @@ interface ApprovalSettlement {
 | `turn/resume` | `{ sessionId }` | `{}`；接着做被打断的最近一轮（摘要的 `interrupted` 为真时可用），交出就回，进展经条目推送。注入的是一条宿主通知（种类 `turn-resume`，来源 `session-server:resume`），带被打断的那一轮的事实（api-session-manager 的 `lastTurn.origin`）：续的那一轮的人、平台与类别都随那一轮，不随发起请求的连接。与 `turn/send` 排在同一队里，轮到时才核：最近一轮没有被打断（含没有记下事实的）、这个会话有回合在跑、上一次接着做的那一条还没落定（续的那一轮还没结束，也没在入站相位被挡下）时回 `conflict` |
 | `turn/abort` | `{ sessionId, turnId? }` | `{}`；停下这个会话在跑的一轮（排着的随即开下一轮），带 `turnId` 时只在那一轮还在跑时停，对不上回 `expected-turn-mismatch` |
 | `session/compress` | `{ sessionId }` | `{}`；调压缩服务，压完才回，进度以 `compress` 通知推送，之后推最新用量。没压成（摘要模型不在或失败、期间会话被清空或历史被改动）回 `internalError`，错误信息写明原因，压缩通知同样写明失败；这个会话正在压缩时直接拒绝，同样回 `internalError`，时间线上没有新的通知 |
+| `turn/rewind/preview` | `{ sessionId, turnId, scope }` | 个人工作区会话的范围预览。服务宣告 `rewindRange` 后可用。返回修订号、涉及的回合、文件数、消息数与是否可执行。 |
 | `turn/rewind` | `{ sessionId, turnId, scope: 'code' \| 'chat' \| 'code-and-chat' }` | `code` 只回滚文件，`chat` 只删这一轮的对话，`code-and-chat` 两样都做。回滚结果，字段同 [api-checkpoint](./api-checkpoint.md) 的 `RollbackResult`（删掉的各条 `removedMessages` 不上线）：恢复、删除的文件，没能回滚的与原因，这一轮之后又被改过、没有动的（`conflicts`），删掉的消息条数（`deletedMessages`）；删掉的输入里有 owner 发的提问时另有 `prompt`（它们的文字，同提问条目的文字，空行连起来；客户端放回输入框）。回合 id 就是 agent 的 `turnId`。检查点只按已提交（收尾）的回合回滚，在跑的回合没有可回滚的清单；界面只在这个会话没有回合在跑时，给 `rewind` 条目列出的回合出回滚入口，菜单只出那一轮能做的几项 |
 | `turn/rewind/undo` | `{ sessionId, turnId }` | 撤销这一轮上一次回滚对文件做的改动，结果同 `turn/rewind`（没有 `prompt`）；上一次回滚之后又被改过的不动、列进 `conflicts`，没有可撤销的回滚时 `errors` 里写原因 |
 | `plan/clear` | `{ sessionId }` | `{}` |
 | `commands/list` | `{ sessionId }` | `{ prefix, commands: [{ name, summary }] }`：输入框的指令菜单。指令的前缀，与这条连接的身份在这个会话里能用的指令（过滤同 `/help`），按名字排；`name` 是照着敲的写法（不带前缀，各级之间空格隔开），`summary` 是说明的第一句，按这个会话的语言渲染好。指令随插件上下线增减，没有变更通知，要用时现取 |
+
+范围回滚在 `turn/rewind` 的参数加上预览给出的 `expectedRevision`。成功保存恢复记录时结果带 `rangeId`，将它与原回合编号一起交给 `turn/rewind/undo` 可恢复这次范围回滚。省略这些可选参数时，两个方法按单轮执行。
 
 发给 agent 的附件（`OutgoingAttachmentSchema`）只有 `data` 与 `name`，`data` 要是 base64 的 data URL，不是的（如存储地址）不合参数。种类由会话服务按文件头判定，交给下游的类型是判定格式的 MIME，不是媒体的写 `application/octet-stream`：浏览器报的类型靠扩展名猜（`.ts` 报成 `video/mp2t`），不随附件发，下游也看不到。附件先存下来，入站消息里带存储地址（见 [plugin-session-server 的「发来的附件」](../plugins/plugin-session-server.md#发来的附件)）。所需的服务（网关、agent、检查点、压缩、待办、指令）不在时，`turn/send` 与 `turn/continue`、`turn/resume`、`turn/abort`、`turn/rewind`、`turn/rewind/undo`、`session/compress`、`plan/clear`、`commands/list` 回 `unsupported`。
 

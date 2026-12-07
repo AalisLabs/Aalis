@@ -455,6 +455,13 @@ function groupTimeline(group: Message[]) {
       if (call) {
         call.result = cur.content ?? '';
         call.callId = callId;
+        // 旧格式没有 segments：provider 的函数名必须原样归档供回放，工具卡另用执行时记下的真名与内层参数。
+        const actual = text(cur.metadata?.[WellKnownMetadataKeys.ActualToolName]);
+        const actualArgs = cur.metadata?.[WellKnownMetadataKeys.ActualToolArguments];
+        if (actual && isRecord(actualArgs)) {
+          call.name = actual;
+          call.args = actualArgs;
+        }
       }
       continue;
     }

@@ -42,6 +42,13 @@ const SEARCH_HITS = [
 ];
 
 const PACKUMENTS: Record<string, unknown> = {
+  [`${INSTALL}/zz-plugin-a`]: {
+    'dist-tags': { latest: '1.1.0' },
+    versions: {
+      '0.9.0': { version: '0.9.0' },
+      '1.1.0': { version: '1.1.0' },
+    },
+  },
   [`${INSTALL}/zz-plugin-a/latest`]: {
     name: 'zz-plugin-a',
     version: '1.1.0',
@@ -53,6 +60,15 @@ const PACKUMENTS: Record<string, unknown> = {
     version: '2.0.0',
     displayName: '网页工具',
     aalis: { service: { provides: ['embedding', { evil: true }] } },
+  },
+  [`${INSTALL}/zz-plugin-c`]: {
+    'dist-tags': { latest: '2.0.0' },
+    versions: {
+      '2.0.0': { version: '2.0.0' },
+      '2.1.0-beta.2': { version: '2.1.0-beta.2' },
+      '2.2.0-alpha.1': { version: '2.2.0-alpha.1' },
+      '2.1.0-beta.10': { version: '2.1.0-beta.10' },
+    },
   },
   [`${INSTALL}/@zz/api-b/latest`]: { name: '@zz/api-b', version: '0.2.0' },
   [`${INSTALL}/zz-plugin-remote`]: {
@@ -140,7 +156,8 @@ function mount(
     () => {},
   );
   const get = (path: string, query: Record<string, string> = {}) => invoke(`GET ${path}`, { query });
-  return { get, warns };
+  const post = (path: string, body: unknown) => invoke(`POST ${path}`, { body });
+  return { get, post, warns };
 }
 
 type Card = { name: string; version: string; updatable: boolean; provides: string[]; displayName?: string };
@@ -149,6 +166,48 @@ type Component = { name: string; latest?: string; updatable: boolean };
 const installSource = { registry: async () => INSTALL, serviceDependents: () => [] };
 
 describe('市场的版本来源与安装源一致', () => {
+  it('beta 渠道精确选版，允许历史 beta 并拒绝跨渠道版本', async () => {
+    const install = vi.fn(async () => ({ ok: true }));
+    const { get, post } = mount({ ...installSource, install } as never);
+    const listed = (await get('/api/marketplace', { channel: 'beta' })).body as { packages: Card[] };
+    expect(listed.packages.find(p => p.name === 'zz-plugin-c')?.version).toBe('2.1.0-beta.10');
+    expect(
+      (await post('/api/marketplace/install', { name: 'zz-plugin-c', version: '2.1.0-beta.2', channel: 'beta' }))
+        .status,
+    ).toBe(200);
+    expect(
+      (await post('/api/marketplace/install', { name: 'zz-plugin-c', version: '2.1.0-beta.10', channel: 'stable' }))
+        .status,
+    ).toBe(409);
+    expect(
+      (await post('/api/marketplace/install', { name: 'zz-plugin-c', version: '2.1.0-beta.10', channel: 'beta' }))
+        .status,
+    ).toBe(200);
+    expect(install).toHaveBeenCalledWith('zz-plugin-c@2.1.0-beta.10');
+    const alpha = { name: 'zz-plugin-c', version: '2.2.0-alpha.1' };
+    expect((await post('/api/marketplace/install', { ...alpha, channel: 'beta' })).status).toBe(409);
+    expect((await post('/api/marketplace/install', { ...alpha, channel: 'prerelease' })).status).toBe(200);
+  });
+  it('详情按需列出安装源所有正式与 beta 版本，并禁止已装包降级', async () => {
+    const { get, post } = mount({ ...installSource, install: vi.fn(async () => ({ ok: true })) } as never);
+    const detail = (await get('/api/marketplace/versions', { name: 'zz-plugin-c' })).body as {
+      versions: Array<{ version: string; channel: string; upgradable: boolean }>;
+    };
+    expect(detail.versions).toEqual([
+      { version: '2.2.0-alpha.1', channel: 'alpha', upgradable: true },
+      { version: '2.1.0-beta.10', channel: 'beta', upgradable: true },
+      { version: '2.1.0-beta.2', channel: 'beta', upgradable: true },
+      { version: '2.0.0', channel: 'stable', upgradable: true },
+    ]);
+    expect(requested).toContain(`${INSTALL}/zz-plugin-c`);
+    const installed = (await get('/api/marketplace/versions', { name: 'zz-plugin-a' })).body as {
+      versions: Array<{ version: string; upgradable: boolean }>;
+    };
+    expect(installed.versions.find(row => row.version === '0.9.0')?.upgradable).toBe(false);
+    expect(
+      (await post('/api/marketplace/install', { name: 'zz-plugin-a', version: '0.9.0', channel: 'stable' })).status,
+    ).toBe(409);
+  });
   it('卡片的最新版与可更新按安装源查，不用检索结果自带的版本号；每包只取一次 /{包}/latest', async () => {
     const { get } = mount(installSource);
     const reply = await get('/api/marketplace', { q: '' });

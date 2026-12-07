@@ -12,7 +12,8 @@ import { usePackageManager } from './list';
 
 interface InstallDialogProps {
   /** 要装的包；没有时确认框关着 */
-  pkg?: Pick<MarketplacePackage, 'name' | 'official'>;
+  pkg?: Pick<MarketplacePackage, 'name' | 'official' | 'version'>;
+  channel?: string;
   action: PluginAction;
   onClose(): void;
   /** 装完（无论成败）之后 */
@@ -20,15 +21,16 @@ interface InstallDialogProps {
 }
 
 /** 装一个包：先确认（依赖披露与来源提示），装上插件后跳到它详情的配置区。市场与「开始使用」用同一个 */
-export function InstallDialog({ pkg, action, onClose, onSettled }: InstallDialogProps) {
+export function InstallDialog({ pkg, channel, action, onClose, onSettled }: InstallDialogProps) {
   const toast = useToast();
   const navigate = useNavigate();
   const source = usePackageManager();
-  const install = async (name: string) => {
+  const install = async (name: string, version?: string) => {
     await action.run(
       `install:${name}`,
       tr('installPackage', { name }),
-      () => postJson('/api/marketplace/install', { name }),
+      () =>
+        postJson('/api/marketplace/install', { name, ...(version ? { version, channel: channel ?? 'stable' } : {}) }),
       reply => {
         onClose();
         toast({ kind: 'success', text: messageOf(reply) ?? tr('installedPackage', { name }) });
@@ -50,7 +52,11 @@ export function InstallDialog({ pkg, action, onClose, onSettled }: InstallDialog
             <Button data-autofocus onClick={onClose}>
               {tr('cancel')}
             </Button>
-            <Button variant="primary" busy={action.busy !== undefined} onClick={() => void install(pkg.name)}>
+            <Button
+              variant="primary"
+              busy={action.busy !== undefined}
+              onClick={() => void install(pkg.name, pkg.version)}
+            >
               {tr('install')}
             </Button>
           </>
@@ -59,7 +65,7 @@ export function InstallDialog({ pkg, action, onClose, onSettled }: InstallDialog
     >
       {pkg && (
         <>
-          <InstallDisclosure name={pkg.name} />
+          <InstallDisclosure name={pkg.name} version={pkg.version} />
           <p>{tr(pkg.official ? 'installFromNpm' : 'installCommunityFromNpm')}</p>
         </>
       )}

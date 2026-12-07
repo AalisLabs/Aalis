@@ -37,7 +37,7 @@ async function world() {
   const app = new App({ logLevel: 'error' });
   apps.push(app);
   await registerHubs(app);
-  await app.plugin(toolSearch, { maxDirectTools: 1 });
+  await app.plugin(toolSearch, { maxDirectTools: 1, stableDispatch: false });
   const host = app.bind({ hooks });
   /** 本轮发给模型的工具名（不含 search_tools） */
   async function visible(messages: Message[]): Promise<string[]> {

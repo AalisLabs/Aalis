@@ -172,7 +172,7 @@ describe('开始使用', () => {
       noSessions,
       rest({
         '/api/plugins/zz-local/enable': { ok: true, message: '插件 zz-local 已启用' },
-        '/api/marketplace/depgraph?name=%40aalis%2Fplugin-zz-deepseek': {
+        '/api/marketplace/depgraph?name=%40aalis%2Fplugin-zz-deepseek&version=1.0.0': {
           upstream: { name: '@aalis/plugin-zz-deepseek', present: false, children: [] },
           downstream: { name: '@aalis/plugin-zz-deepseek', present: false, children: [] },
           services: { required: [], provides: ['llm'] },

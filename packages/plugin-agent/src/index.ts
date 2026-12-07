@@ -1298,6 +1298,13 @@ class DefaultAgent implements AgentService {
               ...resultMetadata,
               [WellKnownMetadataKeys.TurnId]: turnId,
               [WellKnownMetadataKeys.CallId]: callId,
+              // Provider 回放必须保留它实际调用的 dispatch_tool；归档另记守卫实际执行的真名。
+              ...(toolName !== toolCall.function.name
+                ? {
+                    [WellKnownMetadataKeys.ActualToolName]: toolName,
+                    [WellKnownMetadataKeys.ActualToolArguments]: toolArgs,
+                  }
+                : {}),
             },
           };
           llmBeforeData.messages.push(toolMessage);

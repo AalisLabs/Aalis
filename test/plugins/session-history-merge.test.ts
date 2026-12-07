@@ -425,6 +425,37 @@ describe('历史归并', () => {
     ]);
   });
 
+  it('旧格式 dispatch 存档的工具卡取真实名和内层参数，provider 调用原样保留', () => {
+    const assistant: Message = {
+      role: 'assistant',
+      content: null,
+      timestamp: 1,
+      toolCalls: [
+        {
+          id: 'd',
+          type: 'function',
+          function: { name: 'dispatch_tool', arguments: '{"name":"read_file","args":{"path":"a.txt"}}' },
+        },
+      ],
+    };
+    const result: Message = {
+      role: 'tool',
+      content: '内容',
+      toolCallId: 'd',
+      timestamp: 2,
+      metadata: {
+        [WellKnownMetadataKeys.CallId]: 'real-call',
+        [WellKnownMetadataKeys.ActualToolName]: 'read_file',
+        [WellKnownMetadataKeys.ActualToolArguments]: { path: 'a.txt' },
+      },
+    };
+    expect(merged([assistant, result])).toEqual([
+      { kind: 'tool', name: 'read_file', args: { path: 'a.txt' }, result: '内容' },
+    ]);
+    expect(assistant.toolCalls?.[0].function.name).toBe('dispatch_tool');
+    expect(assistant.toolCalls?.[0].function.arguments).toBe('{"name":"read_file","args":{"path":"a.txt"}}');
+  });
+
   it('回复的模型与 token 按类型取：存档里是 null 或空串的（存储把 undefined 存成 null）当没有，条目照样过协议的校验', () => {
     const items = mergeArchive(
       [

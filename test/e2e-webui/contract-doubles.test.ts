@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { approvals } from '../../packages/api-approval/src/index.js';
-import { checkpoint, type RollbackResult } from '../../packages/api-checkpoint/src/index.js';
+import { checkpoint, type RangeRollbackResult, type RollbackResult } from '../../packages/api-checkpoint/src/index.js';
 import { type Events, events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import type { ChatModelRequest, ChatResponse } from '../../packages/api-llm/src/index.js';
@@ -66,6 +66,7 @@ function busOf(bus: { current?: Pick<Events, 'emit'> }): Pick<Events, 'emit'> {
 function doubles() {
   const plans = new Map<string, TodoItem[]>();
   const rewound: string[] = [];
+  const rangeRewound: string[][] = [];
   /** 各会话收尾了的回合，新到旧 */
   const settled = new Map<string, string[]>();
   const bus: { current?: Pick<Events, 'emit'> } = {};
@@ -100,6 +101,30 @@ function doubles() {
           return result(['/w/草稿.md']);
         },
         undoRollback: async () => result([]),
+        previewRange: async (sessionId, turnId) => {
+          const newest = settled.get(sessionId) ?? [];
+          const at = newest.indexOf(turnId);
+          if (at < 0) throw new Error('检查点不存在');
+          const turnIds = newest.slice(0, at + 1).reverse();
+          return {
+            revision: turnIds.join(','),
+            turnIds,
+            fileCount: turnIds.length,
+            messageCount: turnIds.length,
+            complete: true,
+          };
+        },
+        rollbackRange: async (sessionId, turnId, _scope, expectedRevision): Promise<RangeRollbackResult> => {
+          const preview = await (async () => {
+            const newest = settled.get(sessionId) ?? [];
+            return newest.slice(0, newest.indexOf(turnId) + 1).reverse();
+          })();
+          if (preview.join(',') !== expectedRevision)
+            return { ...result([]), ok: false, errors: [{ path: '', reason: '预览已过期' }], turnIds: preview };
+          rangeRewound.push(preview);
+          return { ...result(['/w/草稿.md']), rangeId: `range-${rangeRewound.length}`, turnIds: preview };
+        },
+        undoRange: async () => ({ ...result([]), turnIds: [] }),
         changes: async () => [],
       });
       provide.use(todoList, {
@@ -118,6 +143,7 @@ function doubles() {
   return {
     plugin,
     rewound,
+    rangeRewound,
     async plan(sessionId: string, items: TodoItem[]) {
       plans.set(sessionId, items);
       await busOf(bus).emit('todo:updated', sessionId, items);
@@ -219,6 +245,7 @@ async function startDoubles() {
   return {
     origin: `http://127.0.0.1:${port}`,
     rewound: contract.rewound,
+    rangeRewound: contract.rangeRewound,
     plan: contract.plan,
     start: background.start,
   };
@@ -251,14 +278,17 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     // 效果撤不回
     await page.waitForFunction(() => [...document.querySelectorAll('.turn')].at(-1)?.querySelector('.turn-rewind'));
     if (!phone) await page.hover('.turn:has(.turn-rewind)');
-    await page.locator(aria('回滚这一轮', 'button')).click();
-    await page.locator(aria('回滚文件改动', 'menuitem')).click();
-    const confirm = aria('回滚这一轮的文件改动？', 'dialog');
+    await page.locator(aria('回到这一轮之前', 'button')).click();
+    await page.locator(aria('回滚从这里起的文件改动', 'menuitem')).click();
+    const confirm = aria('回滚从这里起的文件改动', 'dialog');
+    await page.waitForSelector(`${confirm} ${text('预览范围含 1 轮、1 条消息、1 个文件。')}`);
     await page.waitForSelector(`${confirm} ${text('回滚只撤回经存储的文件改动，命令与外部工具的效果撤不回。')}`);
     await untilArmed();
     await page.locator(`${confirm} ${aria('回滚', 'button')}`).click();
     await toastSays(page, '已回滚：恢复 1 个文件');
-    expect(stack.rewound).toHaveLength(1);
+    expect(stack.rangeRewound).toHaveLength(1);
+    expect(stack.rangeRewound[0]).toHaveLength(1);
+    expect(stack.rewound).toHaveLength(0);
 
     // 计划：待办替身发 todo:updated，计划标签出现
     await stack.plan(sessionId, PLAN);

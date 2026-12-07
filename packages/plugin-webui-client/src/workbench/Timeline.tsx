@@ -18,7 +18,7 @@ import type { SessionItem } from '../protocol/session-client';
 import { SessionsFetchError } from '../shell/SessionGate';
 import { t } from '../texts';
 import { Attachments } from './Attachments';
-import { groupSummary, hidden, kindOf, rowsOf } from './fold';
+import { awaitingApproval, groupSummary, hidden, kindOf, rowsOf } from './fold';
 import type { RewindItem, TimelineItem } from './live-session';
 import { RewindDialog, type RewindTarget, useRewindUndo } from './Rewind';
 import { TOOL_ICONS, ToolCall } from './ToolCall';
@@ -30,7 +30,7 @@ import './Timeline.css';
 // 挨着的同一批工具调用（会话协议的 batch：模型一次回复里发出的）两个起收成一行，按展示种类计数，点开才渲染里面的条目；思考、
 // 写给用户的正文与别的条目把一批隔开；其中有等审批、失败或还在跑的（含转到后台、后台任务还在跑的），或者是还在跑的这一轮最后
 // 一段末尾那一批，不收，免得藏掉要看的东西。只为找工具的调用（lookup）不占行，失败的与等审批的除外。终端照同一条规则，见
-// test/architecture/tool-call-fold-parity.test.ts。
+// test/architecture/tool-call-fold-parity.test.ts。回合收尾后，相邻的思考与调用（含找工具的调用）另收成一段，展开按原顺序看。
 // 没有回复、最后一段只有输入（与会话里的一步）的一轮在输入下面只写一行「没有回复」，中间只隔着不在回合里的提问与步骤的几轮合成
 // 一行「N 轮没有回复」写在最后一轮，被并掉的几轮照常显示输入，房间不刷屏靠合并。
 // 后台任务的结束通知按它带的事实画成一行状态，写给模型的那句话不显示；指令的回复是一张卡，只认段落与列表，其余通知是一行。
@@ -161,7 +161,9 @@ function outcomeLine(block: Block, silent: number | undefined): string | undefin
  * 条目的一段写不出）
  */
 const drawn = (block: Block, silent: number | undefined) =>
-  block.items.some(item => !hidden(item)) || block.source !== undefined || outcomeLine(block, silent) !== undefined;
+  block.items.some(item => block.turn?.outcome !== undefined || !hidden(item)) ||
+  block.source !== undefined ||
+  outcomeLine(block, silent) !== undefined;
 
 /** 工具卡、思考、提问随附的转发与附件描述的折叠：默认收起，「全部展开」「全部折叠」改默认并清掉逐张的设置 */
 export function useFold() {
@@ -184,6 +186,7 @@ interface TimelineProps {
   sessionId: string;
   /** 房间：逐条写说话人与时间 */
   room: boolean;
+  personal?: boolean;
   items: readonly TimelineItem[];
   streaming: ReadonlySet<string>;
   /** 按 id 找这次调用未结的审批：推给这条连接的，或订阅快照里带来的 */
@@ -206,6 +209,7 @@ interface TimelineProps {
 
 export function Timeline(props: TimelineProps) {
   const { items, before, loadEarlier } = props;
+  const { rewindRange } = useFeatures();
   const { blocks, silent } = useMemo(() => {
     const all = toBlocks(items);
     const counts = silentCounts(all);
@@ -241,6 +245,7 @@ export function Timeline(props: TimelineProps) {
                 setRewinding({
                   turnId: block.turnId as string,
                   scope,
+                  range: Boolean(rewindRange && props.personal),
                   // 按整轮判：一轮在跑时插进来的消息把它隔成几段，回滚撤销的是整轮
                   backgrounded: items.some(
                     item => item.turnId === block.turnId && item.kind === 'tool-call' && item.taskId !== undefined,
@@ -303,12 +308,22 @@ function TurnBlock({ block, last, latestTurn, silent, checkpoint, onRewind, onUn
   const recorded = block.turn !== undefined || block.items.some(item => !isStep(item));
   // 改过文件、没回滚过的能回滚文件，回滚过、没撤销的能撤销，有对话的能删对话
   const files = checkpoint?.files === true && !checkpoint.undo;
+  const range = features.rewindRange === true && props.personal === true;
+  const canRewindFiles = files || (range && checkpoint?.chat);
   const choices = [
-    ...(files ? [{ label: tr('rewindCode'), onSelect: () => onRewind('code') }] : []),
+    ...(canRewindFiles ? [{ label: tr(range ? 'rangeCode' : 'rewindCode'), onSelect: () => onRewind('code') }] : []),
     ...(checkpoint?.undo ? [{ label: tr('rewindUndo'), onSelect: onUndo }] : []),
-    ...(checkpoint?.chat ? [{ label: tr('rewindChat'), danger: true, onSelect: () => onRewind('chat') }] : []),
-    ...(files && checkpoint?.chat
-      ? [{ label: tr('rewindCodeAndChat'), danger: true, onSelect: () => onRewind('code-and-chat') }]
+    ...(checkpoint?.chat
+      ? [{ label: tr(range ? 'rangeChat' : 'rewindChat'), danger: true, onSelect: () => onRewind('chat') }]
+      : []),
+    ...(canRewindFiles && checkpoint?.chat
+      ? [
+          {
+            label: tr(range ? 'rangeBoth' : 'rewindCodeAndChat'),
+            danger: true,
+            onSelect: () => onRewind('code-and-chat'),
+          },
+        ]
       : []),
   ];
   const rewindable =
@@ -326,13 +341,14 @@ function TurnBlock({ block, last, latestTurn, silent, checkpoint, onRewind, onUn
   return (
     <div className="turn">
       {block.source !== undefined && <p className="message-meta">{tr('messageFrom', { source: block.source })}</p>}
-      {rowsOf(block.items, !settled && block.ending, taskId => tasks?.get(taskId)?.status === 'running').map(row =>
-        'group' in row ? (
-          <CallGroup key={row.group[0].itemId} group={row.group} last={last} {...props} />
-        ) : (
-          <Entry key={row.item.itemId} item={row.item} last={last} {...props} />
-        ),
-      )}
+      <TurnEntries
+        {...props}
+        last={last}
+        entries={block.items}
+        finished={block.turn?.outcome !== undefined}
+        live={!settled && block.ending}
+        taskVisible={id => tasks === undefined || ['running', 'failed'].includes(tasks.get(id)?.status ?? '')}
+      />
       {outcomeText && (
         <p className="turn-outcome" data-outcome={outcomeOf(block)}>
           {outcomeText}
@@ -346,7 +362,7 @@ function TurnBlock({ block, last, latestTurn, silent, checkpoint, onRewind, onUn
       )}
       {rewindable && (
         <div className="turn-rewind">
-          <Menu label={tr('rewindTurn')} icon={RotateCcw} items={choices} />
+          <Menu label={tr(range ? 'rangeTitle' : 'rewindTurn')} icon={RotateCcw} items={choices} />
         </div>
       )}
     </div>
@@ -356,6 +372,87 @@ function TurnBlock({ block, last, latestTurn, silent, checkpoint, onRewind, onUn
 interface EntryProps extends TimelineProps {
   item: Exclude<TimelineItem, Item<'turn'>>;
   last: boolean;
+}
+
+type ProcessEntry = Item<'reasoning'> | Item<'tool-call'>;
+
+/** 只收起已结束回合里相邻的思考和工具。正文、审批、后台任务都保留在原位。 */
+function TurnEntries({
+  entries,
+  finished,
+  live,
+  taskVisible,
+  last,
+  ...props
+}: TimelineProps & {
+  entries: Block['items'];
+  finished: boolean;
+  live: boolean;
+  last: boolean;
+  taskVisible(id: string): boolean;
+}) {
+  const rows = (items: Block['items']) =>
+    rowsOf(items, live, taskVisible).map(row =>
+      'group' in row ? (
+        <CallGroup key={row.group[0].itemId} group={row.group} last={last} {...props} />
+      ) : (
+        <Entry key={row.item.itemId} item={row.item} last={last} {...props} />
+      ),
+    );
+  if (!finished) return rows(entries);
+
+  const parts: React.ReactNode[] = [];
+  let run: ProcessEntry[] = [];
+  const flush = () => {
+    if (!run.length) return;
+    const batch = run[0].kind === 'tool-call' ? run[0].batch : undefined;
+    const completedBackgroundBatch =
+      batch !== undefined &&
+      run.some(item => item.kind === 'tool-call' && item.taskId !== undefined) &&
+      run.every(item => item.kind === 'tool-call' && item.batch === batch);
+    if ((run.length === 1 && !hidden(run[0])) || completedBackgroundBatch) {
+      parts.push(...rows(run));
+    } else {
+      const key = `process/${run[0].itemId}`;
+      const open = props.fold.isOpen(key);
+      const thoughts = run.filter(item => item.kind === 'reasoning').length;
+      const failures = run.filter(item => item.kind === 'tool-call' && item.status === 'failed').length;
+      parts.push(
+        <div key={key} className="tool-group">
+          <Disclosure expanded={open} onToggle={() => props.fold.toggle(key)}>
+            {tr('turnProcess', { thoughts, calls: run.length - thoughts })}
+            {failures > 0 && <span className="process-failures">{tr('processFailures', { count: failures })}</span>}
+          </Disclosure>
+          {open && (
+            <div className="tool-group-items">
+              {run.map(item => (
+                <Entry key={item.itemId} item={item} last={last} {...props} />
+              ))}
+            </div>
+          )}
+        </div>,
+      );
+    }
+    run = [];
+  };
+  for (const item of entries) {
+    if (
+      !props.streaming.has(item.itemId) &&
+      (item.kind === 'reasoning' ||
+        (item.kind === 'tool-call' &&
+          !awaitingApproval(item) &&
+          item.status !== 'generating' &&
+          item.status !== 'running' &&
+          !(item.taskId && taskVisible(item.taskId))))
+    ) {
+      run.push(item);
+    } else {
+      flush();
+      parts.push(<Entry key={item.itemId} item={item} last={last} {...props} />);
+    }
+  }
+  flush();
+  return parts;
 }
 
 /** 收成一行的一批工具调用：点开才渲染里面的条目，开合与工具卡一样跟着「全部展开」「全部折叠」 */

@@ -15,6 +15,10 @@
   gap: var(--space-1);
 }
 
+.process-failures {
+  color: var(--color-danger-text);
+}
+
 .timeline-time {
   font-size: var(--text-xs);
   line-height: var(--leading-xs);

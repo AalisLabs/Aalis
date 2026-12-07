@@ -878,6 +878,8 @@ export const WellKnownMetadataKeys = {
   TriggerType: 'triggerType',
   TurnRecord: 'turnRecord',
   CallId: 'callId',
+  ActualToolName: 'actualToolName',
+  ActualToolArguments: 'actualToolArguments',
   ModelInfo: 'modelInfo',
   SentRef: 'ref',
   SentName: 'name',

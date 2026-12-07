@@ -477,6 +477,13 @@ const methodSamples: MethodSamples = {
       invalid: { ok: true, restored: [], deleted: [], errors: [], deletedMessages: 0 },
     },
   },
+  'turn/rewind/preview': {
+    params: { valid: { sessionId: 's1', turnId: 't1', scope: 'chat' }, invalid: { sessionId: 's1' } },
+    result: {
+      valid: { revision: 'r1', turnIds: ['t1'], messageCount: 2, fileCount: 0, complete: true },
+      invalid: { revision: 'r1', turnIds: ['t1'], messageCount: -2, fileCount: 0, complete: true },
+    },
+  },
   'turn/rewind/undo': {
     params: { valid: { sessionId: 'session-1', turnId: 't1' }, invalid: { sessionId: 'session-1' } },
     result: {

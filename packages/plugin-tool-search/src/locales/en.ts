@@ -19,4 +19,7 @@ export default defineLocale<Source>()({
   maxDiscoveredKeepLabel: 'Discovered tool queue limit',
   maxDiscoveredKeepDescription:
     'How many discovered tools inferred from the message history are kept, most recently used first; 0 = no limit.',
+  stableDispatchLabel: 'Stable tool dispatch',
+  stableDispatchDescription:
+    'Call discovered tools through a fixed dispatch_tool entry to keep the top-level tool definitions stable.',
 });

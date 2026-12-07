@@ -398,6 +398,9 @@ export interface MarketplacePackage {
 
 export interface MarketplaceResponse {
   packages: MarketplacePackage[];
+  total?: number;
+  page?: number;
+  pageSize?: number;
   /** 检索源或安装源查不到时的说明 */
   warning?: string | TextRef;
 }
@@ -445,6 +448,8 @@ export interface DependencyGraphResponse {
 
 export interface PackageRequest {
   name: string;
+  version?: string;
+  channel?: 'stable' | 'beta' | 'prerelease';
 }
 
 /** 卸载：removeConfig 不给为 false，配置段与密钥留着 */
@@ -452,6 +457,7 @@ export interface UninstallRequest extends PackageRequest, UninstallOptions {}
 
 export interface UpdateRequest {
   targets: UpdateTarget[];
+  channel?: 'stable' | 'beta' | 'prerelease';
 }
 
 // ----- 多语言 -----
@@ -570,7 +576,17 @@ export interface WebuiRestRoutes {
   'GET /api/layout': { response: LayoutRecords };
   'POST /api/layout': { body: LayoutOperation; response: LayoutRecords };
 
-  'GET /api/marketplace': { query: { q?: string }; response: MarketplaceResponse };
+  'GET /api/marketplace': {
+    query: { q?: string; channel?: string; page?: string; kind?: string; status?: string; fresh?: string };
+    response: MarketplaceResponse;
+  };
+  'GET /api/marketplace/versions': {
+    query: { name: string };
+    response: {
+      versions: Array<{ version: string; channel: 'stable' | 'beta' | 'alpha'; upgradable: boolean }>;
+      installed?: string;
+    };
+  };
   'GET /api/system-components': { response: SystemComponentsResponse };
   'GET /api/marketplace/depgraph': { query: { name: string }; response: DependencyGraphResponse };
   /** 包管理拒绝时也回 200，ok 为 false、message 写原因 */
