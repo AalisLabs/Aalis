@@ -1,3 +1,4 @@
+import { LoaderCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
@@ -16,7 +17,7 @@ interface VersionDetails {
   dependencies: Record<string, string>;
   peerDependencies: Record<string, string>;
   optionalDependencies: Record<string, string>;
-  service?: { required?: string[]; provides?: string[] };
+  service?: { required?: string[]; optional?: string[]; provides?: string[] };
 }
 
 function stringMap(value: unknown): value is Record<string, string> {
@@ -38,7 +39,10 @@ function readDetails(body: unknown, version: string): VersionDetails {
             !body.service.required.every((item: unknown) => typeof item === 'string'))) ||
         (body.service.provides !== undefined &&
           (!Array.isArray(body.service.provides) ||
-            !body.service.provides.every((item: unknown) => typeof item === 'string')))))
+            !body.service.provides.every((item: unknown) => typeof item === 'string'))) ||
+        (body.service.optional !== undefined &&
+          (!Array.isArray(body.service.optional) ||
+            !body.service.optional.every((item: unknown) => typeof item === 'string')))))
   )
     throw new Error(tr('marketMalformed'));
   return body as unknown as VersionDetails;
@@ -162,7 +166,12 @@ export function VersionDialog({
       }
     >
       {error && <p role="alert">{error}</p>}
-      {!error && loading && <p>{tr('dependenciesLoading')}</p>}
+      {!error && loading && (
+        <p className="market-dialog-loading" role="status">
+          <LoaderCircle aria-hidden className="spin" />
+          {tr('dependenciesLoading')}
+        </p>
+      )}
       {!error && !loading && versions.length === 0 && <p>{tr('marketNoVersions')}</p>}
       {versions.length > 0 && (
         <Select
@@ -177,7 +186,12 @@ export function VersionDialog({
       )}
       {selected && (
         <div className="market-version-details" aria-live="polite">
-          {detailsLoading && <p>{tr('dependenciesLoading')}</p>}
+          {detailsLoading && (
+            <p className="market-dialog-loading" role="status">
+              <LoaderCircle aria-hidden className="spin" />
+              {tr('dependenciesLoading')}
+            </p>
+          )}
           {detailsError && <p role="alert">{detailsError}</p>}
           {details && (
             <>
@@ -195,6 +209,7 @@ export function VersionDialog({
               <DetailList label={tr('marketPeerDependencies')} items={details.peerDependencies} />
               <DetailList label={tr('marketOptionalDependencies')} items={details.optionalDependencies} />
               <DetailList label={tr('marketRequires')} items={details.service?.required ?? []} />
+              <DetailList label={tr('marketOptionalServices')} items={details.service?.optional ?? []} />
               <DetailList label={tr('marketProvides')} items={details.service?.provides ?? []} />
               {Object.keys(details.dependencies).length +
                 Object.keys(details.peerDependencies).length +

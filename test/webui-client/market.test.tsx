@@ -73,6 +73,79 @@ it('市场按服务端页翻页，并在刷新时重新请求当前页', async (
   await vi.waitFor(() => expect(restCalls().some(call => call.path === refreshed)).toBe(true));
 });
 
+it('翻页取数时保留导航并显示加载环，旧条目不可操作', async () => {
+  const first = '/api/marketplace?q=&channel=stable&page=1&kind=plugin&status=all';
+  const second = '/api/marketplace?q=&channel=stable&page=2&kind=plugin&status=all';
+  let releaseSecond: ((value: unknown) => void) | undefined;
+  app = await renderApp(
+    '/market',
+    {},
+    {
+      [first]: { packages: [pkg('first')], total: 11, page: 1, pageSize: 10 },
+      [second]: () =>
+        new Promise(resolve => {
+          releaseSecond = resolve;
+        }),
+      '/api/system-components': { components: [] },
+    },
+  );
+  fireEvent.click(await screen.findByRole('button', { name: '下一页' }));
+  expect(await screen.findByRole('status', { name: '正在加载' })).toBeTruthy();
+  expect(screen.getByRole('navigation', { name: '市场分页' })).toBeTruthy();
+  expect(screen.getByText('first').closest('[inert]')).toBeTruthy();
+  await vi.waitFor(() => expect(releaseSecond).toBeDefined());
+  releaseSecond?.({ packages: [pkg('second')], total: 11, page: 2, pageSize: 10 });
+  expect(await screen.findByText('second')).toBeTruthy();
+  expect(screen.queryByRole('status', { name: '正在加载' })).toBeNull();
+});
+
+it('初次进入市场加载时显示加载环，取数失败后结束加载状态', async () => {
+  const path = '/api/marketplace?q=&channel=stable&page=1&kind=plugin&status=all';
+  let rejectLoad: ((error: Error) => void) | undefined;
+  app = await renderApp(
+    '/market',
+    {},
+    {
+      [path]: () =>
+        new Promise((_resolve, reject) => {
+          rejectLoad = reject;
+        }),
+      '/api/system-components': { components: [] },
+    },
+  );
+  expect(await screen.findByRole('status', { name: '正在加载' })).toBeTruthy();
+  await vi.waitFor(() => expect(rejectLoad).toBeDefined());
+  rejectLoad?.(new Error('market unavailable'));
+  expect(await screen.findByText(/market unavailable/)).toBeTruthy();
+  expect(screen.queryByRole('status', { name: '正在加载' })).toBeNull();
+});
+
+it('版本详情取数时显示加载环', async () => {
+  const path = '/api/marketplace?q=&channel=stable&page=1&kind=plugin&status=all';
+  let releaseDetails: ((value: unknown) => void) | undefined;
+  app = await renderApp(
+    '/market',
+    {},
+    {
+      [path]: { packages: [pkg('first')], total: 1, page: 1, pageSize: 10 },
+      '/api/system-components': { components: [] },
+      '/api/marketplace/versions?name=first': {
+        versions: [{ version: '1.0.0', channel: 'stable', upgradable: true }],
+      },
+      '/api/marketplace/versions?name=first&version=1.0.0': () =>
+        new Promise(resolve => {
+          releaseDetails = resolve;
+        }),
+    },
+  );
+  fireEvent.click(await screen.findByRole('button', { name: '详情' }));
+  expect(await within(screen.getByRole('dialog')).findByRole('status')).toBeTruthy();
+  await vi.waitFor(() => expect(releaseDetails).toBeDefined());
+  releaseDetails?.({ version: '1.0.0', dependencies: {}, peerDependencies: {}, optionalDependencies: {} });
+  expect(await screen.findByText('此版本未声明 npm 包依赖')).toBeTruthy();
+  expect(within(screen.getByRole('dialog')).queryByRole('status')).toBeNull();
+});
+
 it('详情随所选版本展示发布时间和依赖，且不可升级版本仍可查看', async () => {
   const path = '/api/marketplace?q=&channel=stable&page=1&kind=plugin&status=all';
   app = await renderApp(
@@ -93,7 +166,7 @@ it('详情随所选版本展示发布时间和依赖，且不可升级版本仍�
         dependencies: { react: '^19.0.0' },
         peerDependencies: { vite: '^6' },
         optionalDependencies: { sharp: '^0.34' },
-        service: { required: ['storage'], provides: ['search'] },
+        service: { required: ['storage'], optional: ['cache'], provides: ['search'] },
       },
       '/api/marketplace/versions?name=first&version=1.0.0': {
         version: '1.0.0',
@@ -108,6 +181,7 @@ it('详情随所选版本展示发布时间和依赖，且不可升级版本仍�
   expect(screen.getByText('^19.0.0')).toBeTruthy();
   expect(screen.getByText('storage')).toBeTruthy();
   expect(screen.getByText('search')).toBeTruthy();
+  expect(screen.getByText('cache')).toBeTruthy();
   expect(screen.getByText('sharp')).toBeTruthy();
   expect(screen.getByText('^0.34')).toBeTruthy();
   expect(screen.getByText(/2026/)).toBeTruthy();

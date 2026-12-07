@@ -186,8 +186,28 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     expect(Math.min(layout.leftGap, layout.rightGap)).toBeGreaterThanOrEqual(12);
     expect(layout.height).toBeGreaterThanOrEqual(phone ? 44 : 36);
     expect(layout.fits).toBe(true);
+    let marketRequest = deferred();
+    await page.setRequestInterception(true);
+    page.on('request', async request => {
+      if (new URL(request.url()).pathname === '/api/marketplace') await marketRequest.promise;
+      if (!request.isInterceptResolutionHandled()) await request.continue();
+    });
+    const expectLoadingRing = async () => {
+      try {
+        const ring = await page.waitForSelector('.market-results-loading svg', { visible: true });
+        expect(await ring?.isIntersectingViewport()).toBe(true);
+      } finally {
+        marketRequest.resolve();
+      }
+      await page.waitForSelector('.market-results-loading', { hidden: true });
+    };
     await page.locator(`main ${aria('下一页', 'button')}`).click();
+    await expectLoadingRing();
     await page.waitForSelector(`main ${text('第 2 / 2 页')}`);
+    await page.goto(`${stack.origin}/plugins`);
+    marketRequest = deferred();
+    await page.goto(`${stack.origin}/market`, { waitUntil: 'domcontentloaded' });
+    await expectLoadingRing();
     await page.locator(`main ${aria('搜索', 'searchbox')}`).fill('embedding');
     await page.waitForSelector(`main ${text('提供：embedding')}`);
     const listed = await page.$$eval('main .market-entry-title > :first-child', titles =>

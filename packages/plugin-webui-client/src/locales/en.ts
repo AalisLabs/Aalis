@@ -145,6 +145,7 @@ export default defineLocale<Source>()({
   marketPeerDependencies: 'Peer dependencies',
   marketOptionalDependencies: 'Optional dependencies',
   marketRequires: 'Required services',
+  marketOptionalServices: 'Optional services',
   marketProvides: 'Provided services',
   marketNoDependencies: 'This version declares no npm package dependencies',
   marketVersionsFor: 'Details for {name}',

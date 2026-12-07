@@ -144,6 +144,7 @@ const SOURCE = {
   marketPeerDependencies: '对等依赖',
   marketOptionalDependencies: '可选依赖',
   marketRequires: '需要的服务',
+  marketOptionalServices: '可选服务',
   marketProvides: '提供的服务',
   marketNoDependencies: '此版本未声明 npm 包依赖',
   marketVersionsFor: '「{name}」详情',

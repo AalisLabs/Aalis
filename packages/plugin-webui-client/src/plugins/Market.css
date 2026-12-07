@@ -178,3 +178,29 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+.market-results {
+  position: relative;
+  min-height: 7rem;
+}
+
+.market-results-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  background: var(--color-surface-raised);
+  opacity: 0.9;
+}
+
+.market-results-loading svg {
+  width: var(--icon-lg);
+  height: var(--icon-lg);
+}
+
+.market-dialog-loading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}

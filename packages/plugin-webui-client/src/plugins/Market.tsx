@@ -1,6 +1,6 @@
 import type { MarketplacePackage, SystemComponent } from '@aalis/api-webui';
 import { type TextRef, textClauses } from '@aalis/schema-i18n';
-import { Package, RotateCw, TriangleAlert } from 'lucide-react';
+import { LoaderCircle, Package, RotateCw, TriangleAlert } from 'lucide-react';
 import { useEffect, useId, useReducer, useRef, useState } from 'react';
 import { Badge } from '../components/Badge';
 import { Button } from '../components/Button';
@@ -186,6 +186,7 @@ export function Market() {
         lastVersion.current = version;
         loadMarket(controller.signal, query, channel, page, kind, status, fresh).then(
           ({ packages, warnings, total }) => {
+            if (controller.signal.aborted) return;
             setState({ packages, warnings, total });
             setLoading(false);
           },
@@ -331,7 +332,7 @@ export function Market() {
                   </p>
                   <Button
                     variant="text"
-                    disabled={loading || busy !== undefined}
+                    disabled={busy !== undefined || loading}
                     onClick={() => setSelected(new Set(updatable.map(pkg => pkg.name)))}
                   >
                     {tr('selectAll')}
@@ -339,7 +340,7 @@ export function Market() {
                   <Button
                     variant="primary"
                     busy={busy === 'update'}
-                    disabled={loading || chosen.length === 0 || busy !== undefined}
+                    disabled={chosen.length === 0 || busy !== undefined || loading}
                     onClick={() => void applyUpdates()}
                   >
                     {tr('updateSelected', { count: chosen.length })}
@@ -372,58 +373,67 @@ export function Market() {
               )}
             </div>
           )}
-          {state.error ? (
-            <FetchError what={tr('market')} error={state.error} retry={reload} source={host} />
-          ) : (
-            state.packages &&
-            (shown.length === 0 ? (
-              <EmptyState
-                title={tr(packages.length === 0 ? 'marketEmpty' : 'marketNoMatch')}
-                description={terms.length > 0 ? tr('marketSearchHint') : undefined}
-                action={
-                  packages.length > 0 && (
-                    <Button
-                      variant="text"
-                      onClick={() => {
-                        setQuery('');
-                        changePage(1);
-                        setKind('all');
-                        setStatus('all');
-                      }}
-                    >
-                      {tr('clearFilters')}
-                    </Button>
-                  )
-                }
-              />
-            ) : (
-              <ul className="market-list" aria-label={tr('packages')}>
-                {shown.map(pkg => (
-                  <MarketEntry
-                    key={pkg.name}
-                    pkg={pkg}
-                    busy={busy}
-                    selected={selected.has(pkg.name)}
-                    onSelect={on =>
-                      setSelected(current => {
-                        const next = new Set(current);
-                        if (on) next.add(pkg.name);
-                        else next.delete(pkg.name);
-                        return next;
-                      })
+          <div className="market-results">
+            {loading && (
+              <div className="market-results-loading" role="status" aria-label={tr('loading')}>
+                <LoaderCircle aria-hidden className="spin" />
+              </div>
+            )}
+            <div inert={loading}>
+              {state.error && !loading ? (
+                <FetchError what={tr('market')} error={state.error} retry={reload} source={host} />
+              ) : (
+                state.packages &&
+                (shown.length === 0 ? (
+                  <EmptyState
+                    title={tr(packages.length === 0 ? 'marketEmpty' : 'marketNoMatch')}
+                    description={terms.length > 0 ? tr('marketSearchHint') : undefined}
+                    action={
+                      packages.length > 0 && (
+                        <Button
+                          variant="text"
+                          onClick={() => {
+                            setQuery('');
+                            changePage(1);
+                            setKind('all');
+                            setStatus('all');
+                          }}
+                        >
+                          {tr('clearFilters')}
+                        </Button>
+                      )
                     }
-                    onAsk={install => {
-                      if (install) {
-                        setInstallChannel(channel);
-                        setInstalling(pkg);
-                      } else setUninstalling({ pkg, removeConfig: false });
-                    }}
-                    onDetail={() => setDetail(pkg)}
                   />
-                ))}
-              </ul>
-            ))
-          )}
+                ) : (
+                  <ul className="market-list" aria-label={tr('packages')}>
+                    {shown.map(pkg => (
+                      <MarketEntry
+                        key={pkg.name}
+                        pkg={pkg}
+                        busy={busy}
+                        selected={selected.has(pkg.name)}
+                        onSelect={on =>
+                          setSelected(current => {
+                            const next = new Set(current);
+                            if (on) next.add(pkg.name);
+                            else next.delete(pkg.name);
+                            return next;
+                          })
+                        }
+                        onAsk={install => {
+                          if (install) {
+                            setInstallChannel(channel);
+                            setInstalling(pkg);
+                          } else setUninstalling({ pkg, removeConfig: false });
+                        }}
+                        onDetail={() => setDetail(pkg)}
+                      />
+                    ))}
+                  </ul>
+                ))
+              )}
+            </div>
+          </div>
           {pageCount > 1 && (
             <nav className="market-pages" aria-label={tr('marketPages')}>
               <Button disabled={page <= 1 || loading} onClick={() => changePage(page - 1)}>
