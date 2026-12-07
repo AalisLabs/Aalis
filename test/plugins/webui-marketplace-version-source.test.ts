@@ -73,7 +73,7 @@ const PACKUMENTS: Record<string, unknown> = {
         dependencies: { '@aalis/core': '>=0.2.0 <1.0.0', '../bad': '*' },
         peerDependencies: { '@aalis/api-network': '>=0.2.0 <1.0.0' },
         optionalDependencies: { 'optional-lib': '^1.0.0' },
-        aalis: { service: { required: ['network'], provides: ['browser'] } },
+        aalis: { service: { required: ['network'], optional: ['memory'], provides: ['browser'] } },
       },
     },
   },
@@ -225,10 +225,45 @@ describe('市场的版本来源与安装源一致', () => {
       dependencies: { '@aalis/core': '>=0.2.0 <1.0.0' },
       peerDependencies: { '@aalis/api-network': '>=0.2.0 <1.0.0' },
       optionalDependencies: { 'optional-lib': '^1.0.0' },
-      service: { required: ['network'], provides: ['browser'] },
+      service: { required: ['network'], optional: ['memory'], provides: ['browser'] },
     });
     expect((await get('/api/marketplace/versions', { name: 'zz-plugin-c', version: '9.9.9' })).status).toBe(404);
     expect((await get('/api/marketplace/versions', { name: 'zz-plugin-c', version: '../bad' })).status).toBe(400);
+    expect((await get('/api/marketplace/versions', { name: 'zz-plugin-c', version: '../bad' })).body).toEqual({
+      error: 'version 必须是合法版本号',
+    });
+    expect((await get('/api/marketplace/versions', { name: 'zz-plugin-c', version: '9.9.9' })).body).toEqual({
+      error: '所选版本不存在',
+    });
+    const older = (await get('/api/marketplace/versions', { name: 'zz-plugin-c', version: '2.0.0' })).body as Record<
+      string,
+      unknown
+    >;
+    expect(older).toEqual({ version: '2.0.0', dependencies: {}, peerDependencies: {}, optionalDependencies: {} });
+  });
+  it('安装源不可用时给可读错误，不把故障说成包名无效', async () => {
+    const { get } = mount({
+      registry: async () => {
+        throw new Error('registry down');
+      },
+      serviceDependents: () => [],
+    });
+    const reply = await get('/api/marketplace/versions', { name: 'zz-plugin-c', version: '2.0.0' });
+    expect(reply.status).toBe(503);
+    expect(reply.body).toEqual({ error: '暂时无法读取安装源的版本信息' });
+  });
+  it('精确版本的依赖区间不静默截断', async () => {
+    const manifest = (
+      PACKUMENTS[`${INSTALL}/zz-plugin-c`] as { versions: Record<string, { dependencies?: Record<string, string> }> }
+    ).versions['2.0.0'];
+    manifest.dependencies = Object.fromEntries(Array.from({ length: 205 }, (_, i) => [`dep-${i}`, '^1.0.0']));
+    try {
+      const { get } = mount(installSource);
+      const reply = await get('/api/marketplace/versions', { name: 'zz-plugin-c', version: '2.0.0' });
+      expect(Object.keys((reply.body as { dependencies: Record<string, string> }).dependencies)).toHaveLength(205);
+    } finally {
+      delete manifest.dependencies;
+    }
   });
   it('卡片的最新版与可更新按安装源查，不用检索结果自带的版本号；每包只取一次 /{包}/latest', async () => {
     const { get } = mount(installSource);

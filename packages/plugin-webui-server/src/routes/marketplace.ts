@@ -725,14 +725,18 @@ export function registerMarketplaceRoutes(
   route(expressApp, 'GET /api/marketplace/versions', gate(), async (req, res) => {
     const name = typeof req.query.name === 'string' ? req.query.name : '';
     const version = typeof req.query.version === 'string' ? req.query.version : undefined;
-    if (!PKG_NAME_RE.test(name) || (version !== undefined && compareVersions(version, version) === undefined)) {
+    if (!PKG_NAME_RE.test(name)) {
       res.status(400).json({ error: t('packageNameInvalid') });
+      return;
+    }
+    if (version !== undefined && compareVersions(version, version) === undefined) {
+      res.status(400).json({ error: t('marketVersionInvalid') });
       return;
     }
     try {
       const packument = await fetchPackument(name, clientGone(res));
       if (!packument) {
-        res.status(503).json({ error: t('packageNameInvalid') });
+        res.status(503).json({ error: t('marketVersionsUnavailable') });
         return;
       }
       if (version !== undefined) {
@@ -745,24 +749,22 @@ export function registerMarketplaceRoutes(
             }
           | undefined;
         if (!raw) {
-          res.status(404).json({ error: t('packageNameInvalid') });
+          res.status(404).json({ error: t('marketVersionMissing') });
           return;
         }
         const dependencies = (value: unknown): Record<string, string> =>
           value && typeof value === 'object' && !Array.isArray(value)
             ? Object.fromEntries(
-                Object.entries(value)
-                  .filter(([name, range]) => PKG_NAME_RE.test(name) && typeof range === 'string')
-                  .slice(0, 200),
+                Object.entries(value).filter(([name, range]) => PKG_NAME_RE.test(name) && typeof range === 'string'),
               )
             : {};
         const service = raw.aalis?.service;
         const services =
           service && typeof service === 'object' && !Array.isArray(service)
-            ? (service as { required?: unknown; provides?: unknown })
+            ? (service as { required?: unknown; optional?: unknown; provides?: unknown })
             : undefined;
         const strings = (value: unknown) =>
-          Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string').slice(0, 200) : [];
+          Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
         const time = (packument as typeof packument & { time?: Record<string, unknown> }).time?.[version];
         res.json({
           version,
@@ -771,7 +773,13 @@ export function registerMarketplaceRoutes(
           peerDependencies: dependencies(raw.peerDependencies),
           optionalDependencies: dependencies(raw.optionalDependencies),
           ...(services
-            ? { service: { required: strings(services.required), provides: strings(services.provides) } }
+            ? {
+                service: {
+                  required: strings(services.required),
+                  optional: strings(services.optional),
+                  provides: strings(services.provides),
+                },
+              }
             : {}),
         });
         return;

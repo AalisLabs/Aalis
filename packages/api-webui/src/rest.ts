@@ -593,7 +593,7 @@ export interface WebuiRestRoutes {
           dependencies: Record<string, string>;
           peerDependencies: Record<string, string>;
           optionalDependencies: Record<string, string>;
-          service?: { required: string[]; provides: string[] };
+          service?: { required: string[]; optional: string[]; provides: string[] };
         };
   };
   'GET /api/system-components': { response: SystemComponentsResponse };
