@@ -724,7 +724,8 @@ export function registerMarketplaceRoutes(
 
   route(expressApp, 'GET /api/marketplace/versions', gate(), async (req, res) => {
     const name = typeof req.query.name === 'string' ? req.query.name : '';
-    if (!PKG_NAME_RE.test(name)) {
+    const version = typeof req.query.version === 'string' ? req.query.version : undefined;
+    if (!PKG_NAME_RE.test(name) || (version !== undefined && compareVersions(version, version) === undefined)) {
       res.status(400).json({ error: t('packageNameInvalid') });
       return;
     }
@@ -732,6 +733,47 @@ export function registerMarketplaceRoutes(
       const packument = await fetchPackument(name, clientGone(res));
       if (!packument) {
         res.status(503).json({ error: t('packageNameInvalid') });
+        return;
+      }
+      if (version !== undefined) {
+        const raw = packument.versions?.[version] as
+          | {
+              dependencies?: unknown;
+              peerDependencies?: unknown;
+              optionalDependencies?: unknown;
+              aalis?: { service?: unknown };
+            }
+          | undefined;
+        if (!raw) {
+          res.status(404).json({ error: t('packageNameInvalid') });
+          return;
+        }
+        const dependencies = (value: unknown): Record<string, string> =>
+          value && typeof value === 'object' && !Array.isArray(value)
+            ? Object.fromEntries(
+                Object.entries(value)
+                  .filter(([name, range]) => PKG_NAME_RE.test(name) && typeof range === 'string')
+                  .slice(0, 200),
+              )
+            : {};
+        const service = raw.aalis?.service;
+        const services =
+          service && typeof service === 'object' && !Array.isArray(service)
+            ? (service as { required?: unknown; provides?: unknown })
+            : undefined;
+        const strings = (value: unknown) =>
+          Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string').slice(0, 200) : [];
+        const time = (packument as typeof packument & { time?: Record<string, unknown> }).time?.[version];
+        res.json({
+          version,
+          ...(typeof time === 'string' && !Number.isNaN(Date.parse(time)) ? { publishedAt: time } : {}),
+          dependencies: dependencies(raw.dependencies),
+          peerDependencies: dependencies(raw.peerDependencies),
+          optionalDependencies: dependencies(raw.optionalDependencies),
+          ...(services
+            ? { service: { required: strings(services.required), provides: strings(services.provides) } }
+            : {}),
+        });
         return;
       }
       const local = caps.appDir ? localPackageLookup(caps.appDir, getLocalPackages())(name) : undefined;

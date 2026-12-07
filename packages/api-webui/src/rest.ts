@@ -581,11 +581,20 @@ export interface WebuiRestRoutes {
     response: MarketplaceResponse;
   };
   'GET /api/marketplace/versions': {
-    query: { name: string };
-    response: {
-      versions: Array<{ version: string; channel: 'stable' | 'beta' | 'alpha'; upgradable: boolean }>;
-      installed?: string;
-    };
+    query: { name: string; version?: string };
+    response:
+      | {
+          versions: Array<{ version: string; channel: 'stable' | 'beta' | 'alpha'; upgradable: boolean }>;
+          installed?: string;
+        }
+      | {
+          version: string;
+          publishedAt?: string;
+          dependencies: Record<string, string>;
+          peerDependencies: Record<string, string>;
+          optionalDependencies: Record<string, string>;
+          service?: { required: string[]; provides: string[] };
+        };
   };
   'GET /api/system-components': { response: SystemComponentsResponse };
   'GET /api/marketplace/depgraph': { query: { name: string }; response: DependencyGraphResponse };

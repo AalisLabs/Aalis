@@ -63,11 +63,18 @@ const PACKUMENTS: Record<string, unknown> = {
   },
   [`${INSTALL}/zz-plugin-c`]: {
     'dist-tags': { latest: '2.0.0' },
+    time: { '2.1.0-beta.10': '2026-12-07T08:00:00.000Z' },
     versions: {
       '2.0.0': { version: '2.0.0' },
       '2.1.0-beta.2': { version: '2.1.0-beta.2' },
       '2.2.0-alpha.1': { version: '2.2.0-alpha.1' },
-      '2.1.0-beta.10': { version: '2.1.0-beta.10' },
+      '2.1.0-beta.10': {
+        version: '2.1.0-beta.10',
+        dependencies: { '@aalis/core': '>=0.2.0 <1.0.0', '../bad': '*' },
+        peerDependencies: { '@aalis/api-network': '>=0.2.0 <1.0.0' },
+        optionalDependencies: { 'optional-lib': '^1.0.0' },
+        aalis: { service: { required: ['network'], provides: ['browser'] } },
+      },
     },
   },
   [`${INSTALL}/@zz/api-b/latest`]: { name: '@zz/api-b', version: '0.2.0' },
@@ -207,6 +214,21 @@ describe('市场的版本来源与安装源一致', () => {
     expect(
       (await post('/api/marketplace/install', { name: 'zz-plugin-a', version: '0.9.0', channel: 'stable' })).status,
     ).toBe(409);
+  });
+  it('只按所选版本返回发布日期、依赖区间与服务声明', async () => {
+    const { get } = mount(installSource);
+    const reply = await get('/api/marketplace/versions', { name: 'zz-plugin-c', version: '2.1.0-beta.10' });
+    expect(reply.status).toBe(200);
+    expect(reply.body).toEqual({
+      version: '2.1.0-beta.10',
+      publishedAt: '2026-12-07T08:00:00.000Z',
+      dependencies: { '@aalis/core': '>=0.2.0 <1.0.0' },
+      peerDependencies: { '@aalis/api-network': '>=0.2.0 <1.0.0' },
+      optionalDependencies: { 'optional-lib': '^1.0.0' },
+      service: { required: ['network'], provides: ['browser'] },
+    });
+    expect((await get('/api/marketplace/versions', { name: 'zz-plugin-c', version: '9.9.9' })).status).toBe(404);
+    expect((await get('/api/marketplace/versions', { name: 'zz-plugin-c', version: '../bad' })).status).toBe(400);
   });
   it('卡片的最新版与可更新按安装源查，不用检索结果自带的版本号；每包只取一次 /{包}/latest', async () => {
     const { get } = mount(installSource);
