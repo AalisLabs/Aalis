@@ -224,6 +224,12 @@
 - @aalis/plugin-user-relation：提取时模型给了已有事件的编号、写的却是另一件事（多是后来的事），原先把那件事的标题、摘要、类别整个换掉（如「大刘和阿凯吵翻」被改成「大刘赔钱和好」，吵翻那件从图里没了）；现在标题要与那件事的标题或某个别名规整后相同才强化（`reinforceEvent` 对不上时交回 `undefined`、不改），对不上的按标题另建，新的连一条无方向的 `related` 边到那件事。提取提示写明事情有了后续另建一件，用 `follows` 或 `caused-by` 连到原来那件，沿用旧编号时标题照抄候选。
 - @aalis/plugin-llm-deepseek、@aalis/plugin-usage-stats：配置说明里的示例模型名 `deepseek-chat`（DeepSeek 官方已停用）换成 `deepseek-flash`；DeepSeek 插件文档去掉「只收 user 消息里的图」（官方现在 user、system、tool 消息里的图都收）。只改文字。
 
+### 改插件配置时由宿主补默认值、裁剪
+
+- @aalis/api-host-config（破坏性）：删 `HostConfig.trimUnknownFields`。`applyPluginConfig` 先按宿主的配置政策规范化提交（补 `configSchema` 派生的默认值，宿主裁剪时删掉 schema 外字段，与加载插件时同步配置同一政策），再拆密钥、更新运行态、写文档；提交里顶层值为 `null` 的键是清空：有默认值的原地回到默认值，没有的删掉。结果 `applied` 加 `changed`（这个实例在文档里的那一段变没变）与 `trimmed`（裁掉的字段路径，分组里的写成 `组.键`）。原先它把提交原样写进文档，经它写进去的 schema 外字段要到下次启动或配置热重载才裁掉。
+- @aalis/runtime：`applyPluginConfig` 照上一条实现，裁掉字段时记一条 warn「配置同步：<实例> 裁掉 schema 外字段 [...]」，与配置同步同一句；被拒时不记。
+- @aalis/plugin-webui-server：保存插件配置与新建实例不再自己补默认值、裁剪，交给 `applyPluginConfig`，响应的 `ignored`、`removed` 按宿主带回的 `trimmed` 分，裁剪的 warn 由宿主记。「配置无改动」按宿主说的运行态与文档都没变判定：提交的密钥明文与已存的相同时也回「无改动」，原先回「已更新」。
+
 ### 请求基址的写法由配置校验统一判
 
 - @aalis/schema-config：字段的 `format` 加 `'base-url'`：http 或 https 的完整地址，不带查询串或片段（末尾单独一个 `?` 或 `#` 也不行），也不带用户名或密码；判定忽略首尾空白，交给插件的值也去掉首尾空白。不符时的说明是「须为 http 或 https 的完整地址，不带查询串或片段（? 或 # 之后的部分），也不带用户名或密码」，保存配置时就报。

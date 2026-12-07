@@ -116,7 +116,7 @@ describe('applyPluginConfig：只改带标记字段时不重载', () => {
     const update = vi.spyOn(w.app.plugins, 'reload');
 
     const result = await w.host.applyPluginConfig('p', { known: 1, mood: 'stormy' });
-    expect(result).toEqual({ status: 'applied', reloaded: false });
+    expect(result).toEqual({ status: 'applied', reloaded: false, changed: true, trimmed: [] });
     expect(update).not.toHaveBeenCalled();
     expect(w.store.getPluginConfig('p')).toEqual({ known: 1, mood: 'stormy' });
     expect(w.app.plugins.getPlugin('p')?.config).toEqual({ known: 1 });
@@ -137,7 +137,7 @@ describe('applyPluginConfig：只改带标记字段时不重载', () => {
     fail = false;
 
     const result = await w.host.applyPluginConfig('p', { known: 1, mood: 'stormy' });
-    expect(result).toEqual({ status: 'applied', reloaded: true });
+    expect(result).toEqual({ status: 'applied', reloaded: true, changed: true, trimmed: [] });
     expect(update).toHaveBeenCalledWith('p', { config: { known: 1 } });
     expect(w.app.plugins.getPlugin('p')?.state).toBe('active');
   });
@@ -175,7 +175,7 @@ describe('applyPluginConfig：只改带标记字段时不重载', () => {
       w.host.applyPluginConfig('p', { known: 1, mood: 'stormy' }),
       new Promise(resolve => setTimeout(() => resolve('一直没返回'), 200)),
     ]);
-    expect(result).toEqual({ status: 'applied', reloaded: false });
+    expect(result).toEqual({ status: 'applied', reloaded: false, changed: true, trimmed: [] });
     expect(update).not.toHaveBeenCalled();
     expect(w.store.getPluginConfig('p')).toEqual({ known: 1, mood: 'stormy' });
     release.resolve();
@@ -365,6 +365,8 @@ describe('host-config 的 watch', () => {
     expect(await w.host.applyPluginConfig('p', { known: 2, mood: 'sunny' })).toEqual({
       status: 'applied',
       reloaded: false,
+      changed: false,
+      trimmed: [],
     });
     expect(w.seen.calls, '文档没变').toBe(1);
 

@@ -23,12 +23,9 @@ import { parseInstanceId } from '@aalis/core';
 import {
   CORE_CONFIG_SCHEMA,
   CORE_RESTART_KEYS,
-  type ConfigSchema,
-  deepMergeDefaults,
   defaultsFrom,
   isSecretRef,
   mapSecretFields,
-  removeExtraFields,
   type SchemaIssue,
   validateConfig,
 } from '@aalis/schema-config';
@@ -56,6 +53,16 @@ function fieldNotes(ignored: readonly string[], removed: readonly string[] = [])
     ignored: ignored.length > 0 ? t('ignoredNote', { fields: ignored.join(', ') }) : '',
     removed: removed.length > 0 ? t('removedNote', { fields: removed.join(', ') }) : '',
   };
+}
+
+/**
+ * 宿主裁掉的字段（applyPluginConfig 带回的 trimmed）分两类回给请求方，不静默吞掉却回复成功：在本次提交的某个顶层键上
+ * 或它之下的记 ignored，原配置里原有、本次没提交的记 removed
+ */
+function splitTrimmed(trimmed: readonly string[], submitted: Record<string, unknown>) {
+  const keys = Object.keys(submitted);
+  const fromSubmission = (path: string) => keys.some(key => path === key || path.startsWith(`${key}.`));
+  return { ignored: trimmed.filter(fromSubmission), removed: trimmed.filter(path => !fromSubmission(path)) };
 }
 
 /**
@@ -198,7 +205,7 @@ interface PluginRoutesCaps {
   dataDir?: string;
   /** 本地已装包的版本，每取一次列表现查一遍（装卸与更新会改它） */
   versions(): (name: string) => string | undefined;
-  /** 裁剪 schema 外字段时点名 warn，保存全局配置后重启失败时记 error；测试可不传 */
+  /** 保存全局配置后重启失败时记 error；测试可不传 */
   logger?: Logger;
 }
 
@@ -216,45 +223,6 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     if (name !== caps.self) return false;
     res.status(409).json({ error: t('selfDisable', { name }) });
     return true;
-  };
-
-  /**
-   * 把提交的插件配置合进基线（改配置时是配置文档里的原配置，建实例时是空对象），改配置与建实例同一套：
-   * 提交里的顶层键整键替换基线的同名键（分组、数组整块替换），没提交的保持原值；值为 null 的顶层键视为删除，
-   * 有默认值的回到默认值、没有的不写（前端清空数字、llm-ref 选「继承默认」时发 null，JSON 丢掉的键只是没提交）。
-   * 之后按 schema 默认值深合并补齐缺的键，只写了半块的分组也补齐其余默认子键。基线的键在前、缺的默认键追加到末尾，
-   * 写回时保留配置文件里原有的键序。
-   * 宿主裁剪且有 schema 时再裁掉未知键并 warn（与宿主的配置同步同一政策，host-config 的 trimUnknownFields）：
-   * 本次提交里的记 ignored，基线里原有、本次没提交的记 removed，由调用方回给请求方，不静默吞掉却回复成功
-   */
-  const mergeSubmittedConfig = (
-    doc: HostConfig,
-    instanceId: string,
-    schema: ConfigSchema | undefined,
-    base: Record<string, unknown>,
-    submitted: Record<string, unknown>,
-  ): { merged: Record<string, unknown>; ignored: string[]; removed: string[] } => {
-    const defaults = defaultsFrom(schema);
-    const replaced: Record<string, unknown> = { ...base, ...submitted };
-    for (const [key, value] of Object.entries(submitted)) {
-      if (value !== null) continue;
-      if (Object.hasOwn(defaults, key)) replaced[key] = defaults[key];
-      else delete replaced[key];
-    }
-    let merged = deepMergeDefaults(defaults, replaced);
-    const ignored: string[] = [];
-    const removed: string[] = [];
-    if (doc.trimUnknownFields !== false && schema && Object.keys(schema).length > 0) {
-      const shape = schema as Record<string, unknown>;
-      for (const [key, value] of Object.entries(merged)) {
-        removeExtraFields({ [key]: value }, shape, Object.hasOwn(submitted, key) ? ignored : removed);
-      }
-      merged = removeExtraFields(merged, shape);
-      if (ignored.length + removed.length > 0) {
-        caps.logger?.warn(`配置同步：${instanceId} 裁掉 schema 外字段 [${[...ignored, ...removed].join(', ')}]`);
-      }
-    }
-    return { merged, ignored, removed };
   };
 
   // 获取插件列表及状态
@@ -455,25 +423,15 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     // entry.config = newConfig 直接顶掉）。基线取配置文档里的原配置而非裸默认值：defaultsFrom 只收录声明了
     // default 的键，而 apiKey / accessToken 这类 secret 多数**没有** default，以裸默认值打底时请求里没带 apiKey，
     // 整体替换后用户的密钥就从内存态与 yaml 一起消失。叠上原配置后语义才是真正的部分更新：没提交的字段保持原样，
-    // 要清空得显式提交。
+    // 要清空得显式提交：提交的顶层键整键替换原配置的同名键（分组、数组整块替换），值为 null 的由宿主清空（有默认值的回到
+    // 默认值，前端清空数字、llm-ref 选「继承默认」时发 null）。补默认值与裁掉 schema 外字段归宿主的配置政策（applyPluginConfig）。
     // 原配置是文档形态，密钥字段上是引用；前端原样发回引用即保持原值，发明文即替换（由宿主拆进密钥存储）。
     const entry = pm.getPlugin(pluginName);
     const schema = entry?.definition?.configSchema;
+    const submitted = newConfig as Record<string, unknown>;
     let docConfig: Record<string, unknown>;
-    let stored: Record<string, unknown>;
-    let merged: Record<string, unknown>;
-    let ignored: string[];
-    let removed: string[];
     try {
       docConfig = doc.getPluginConfig(pluginName);
-      stored = deepMergeDefaults(defaultsFrom(schema), docConfig);
-      ({ merged, ignored, removed } = mergeSubmittedConfig(
-        doc,
-        pluginName,
-        schema,
-        docConfig,
-        newConfig as Record<string, unknown>,
-      ));
     } catch (err) {
       res.status(400).json({ error: textOf(err) });
       return;
@@ -483,7 +441,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       res.status(404).json({ error: t('pluginMissing', { instance: pluginName }) });
       return;
     }
-    const notes = fieldNotes(ignored, removed);
+    const merged = { ...docConfig, ...submitted };
 
     // 保存前校验，拦新不追旧：只拒绝本次编辑**新引入**的 invalid（配错了）。
     // 存量问题放行——否则带着历史脏值（或 schema 表达不了的多态字段，如字符串与数组两种写法都收的
@@ -491,10 +449,12 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     // 对它们已有告警。missing（没配全）也放行：半成品配置是启用插件配到一半的
     // 正常中间态。
     // 存量按「去掉下标的路径 + 原因」计数，新配置里同类问题的条数超出存量才算新增：list / multiselect /
-    // 数组删掉前面的元素后，存量坏元素的下标会前移，按原路径比会把它误判成新增
+    // 数组删掉前面的元素后，存量坏元素的下标会前移，按原路径比会把它误判成新增。
+    // 校验的是宿主规范化之前的两份：补默认只填缺的键、裁剪只删 schema 外的键，validateConfig 只看 schema 里的键，
+    // null 与缺失都不算 invalid，规范化不增减这里要拦的 invalid（schema 自己的默认值不合法时除外，那是插件的错）
     const issueKey = (i: { path: string; message: string }) => `${i.path.replace(/\[\d+\]/g, '[]')}|${i.message}`;
     const preExisting = new Map<string, number>();
-    for (const i of validateConfig(schema, stored)) {
+    for (const i of validateConfig(schema, docConfig)) {
       const key = issueKey(i);
       preExisting.set(key, (preExisting.get(key) ?? 0) + 1);
     }
@@ -524,8 +484,10 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       refuse(pm, res, pluginName, 'config');
       return;
     }
+    const { ignored, removed } = splitTrimmed(result.trimmed, submitted);
+    const notes = fieldNotes(ignored, removed);
     // 运行态与文档都没变：回「无改动」。只有运行态没变（例如文档里补了配置段）照常按已更新回报，插件没有重建
-    if (!result.reloaded && isDeepStrictEqual(merged, docConfig)) {
+    if (!result.reloaded && !result.changed) {
       if (result.saveError !== undefined) {
         reportSaveFailure(res, result.saveError, 'reload');
         return;
@@ -704,26 +666,19 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       res.status(400).json({ error: t('instanceExists', { instance: instanceId }) });
       return;
     }
-    // 与改配置同一套合并与裁剪，基线是空对象。校验不分存量：新实例没有历史配置，类型不符的值一律拒绝，
-    // missing 照样放行（半成品配置是配到一半的正常中间态）
+    // 提交的就是新实例的配置，补默认值、清空 null、裁剪由宿主做，与改配置同一套。校验不分存量：新实例没有历史配置，
+    // 类型不符的值一律拒绝，missing 照样放行（半成品配置是配到一半的正常中间态）
     const schema = sourceModule.configSchema;
-    const { merged: mergedConfig, ignored } = mergeSubmittedConfig(
-      doc,
-      instanceId,
-      schema,
-      {},
-      config as Record<string, unknown>,
-    );
-    const issues = validateConfig(schema, mergedConfig).filter(i => i.kind === 'invalid');
+    const submitted = config as Record<string, unknown>;
+    const issues = validateConfig(schema, submitted).filter(i => i.kind === 'invalid');
     if (issues.length > 0) {
       res.status(400).json({ error: t('configInvalid', { issues: issuesText(issues) }), issues: issueViews(issues) });
       return;
     }
-    const notes = fieldNotes(ignored);
     // 宿主登记受理了才写文档与密钥、落盘，不等它初始化；文档里残留的禁用标记照旧生效，以禁用态登记
     let result: ApplyPluginConfigResult;
     try {
-      result = await doc.applyPluginConfig(instanceId, mergedConfig);
+      result = await doc.applyPluginConfig(instanceId, submitted);
     } catch (err) {
       res.status(400).json({ error: textOf(err) });
       return;
@@ -733,6 +688,9 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       res.status(409).json({ error: t('instanceRefused', { instance: instanceId }) });
       return;
     }
+    // 新实例没有原配置，裁掉的都在提交里
+    const ignored = result.trimmed;
+    const notes = fieldNotes(ignored);
     // 回执按此刻的状态说明，口径同改配置：还在初始化的写尚未激活；激活已经失败、转为 error 的，实例与配置照样保留并落盘
     // （改配置保存即重试激活）。失败看失败说明、写进了配置文件就回 2xx：实例已登记，表单该收起，留着再点「创建」只会得到
     // 「已存在」

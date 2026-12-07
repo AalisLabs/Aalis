@@ -42,7 +42,7 @@ export function awaitsUnload(store: ConfigStore, instanceId: string): boolean {
 
 export interface ConfigSyncOptions {
   /**
-   * 是否按 configSchema 裁剪未知字段（默认 `true`）。
+   * 是否按 configSchema 裁剪未知字段（默认 `true`），配置同步与 host-config 的 applyPluginConfig 同一政策。
    * 设为 `false` 时保留 schema 外的字段——适合允许手写实验性配置、
    * 或 schema 滞后于实现的场景。
    */
@@ -270,6 +270,28 @@ export function configToReload(
   return config;
 }
 
+/**
+ * 宿主的插件配置政策，配置同步与 host-config 的 applyPluginConfig 共用：把 configSchema 派生的默认值深合并进配置，
+ * 宿主裁剪时（缺省）按 configSchema 删掉 schema 外字段。`trimmed` 是删掉的字段路径（分组里的写成 `组.键`）。不改入参
+ */
+export function normalizePluginConfig(
+  schema: PluginDefinition['configSchema'],
+  config: Record<string, unknown>,
+  opts?: ConfigSyncOptions,
+): { config: Record<string, unknown>; trimmed: string[] } {
+  const merged = deepMergeDefaults(defaultsFrom(schema), config);
+  const trimmed: string[] = [];
+  if (!(opts?.trimUnknownFields ?? true) || !schema || Object.keys(schema).length === 0) {
+    return { config: merged, trimmed };
+  }
+  return { config: removeExtraFields(merged, schema, trimmed), trimmed };
+}
+
+/** 裁掉了 schema 外字段时点名记一条 warn，配置同步与 applyPluginConfig 同一句 */
+export function warnTrimmed(app: App, id: string, trimmed: readonly string[]): void {
+  if (trimmed.length > 0) app.logger.warn(`配置同步：${id} 裁掉 schema 外字段 [${trimmed.join(', ')}]`);
+}
+
 // ---- helpers ----
 
 /**
@@ -287,12 +309,9 @@ function syncPluginConfig(
 ): boolean {
   const schema = definition.configSchema;
   const fileConfig = store.getPluginConfig(id);
-  let merged = deepMergeDefaults(defaultsFrom(schema), fileConfig);
-  if ((opts?.trimUnknownFields ?? true) && schema && Object.keys(schema).length > 0) {
-    const removed: string[] = [];
-    merged = removeExtraFields(merged, schema, removed);
-    if (removed.length > 0) app.logger.warn(`配置同步：${id} 裁掉 schema 外字段 [${removed.join(', ')}]`);
-  }
+  const normalized = normalizePluginConfig(schema, fileConfig, opts);
+  warnTrimmed(app, id, normalized.trimmed);
+  let merged = normalized.config;
   // 密钥字段上的明文（手写进配置文件的、旧配置里的）移进密钥存储，文档里换成引用。这会改写用户刚编辑过的文件，
   // 日志只写路径与键，不写值
   const { doc, writes, placed } = store.splitPluginSecrets(id, schema, merged, base);

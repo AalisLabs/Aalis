@@ -67,7 +67,6 @@ definePlugin({
 
 ```ts
 interface HostConfig {
-  readonly trimUnknownFields?: boolean;
   watch(fn: () => void | Promise<void>): () => void; // 文档在内存里被改了之后调 fn，见下文「变化通知」
   get<K extends keyof ConfigDocument>(key: K): ConfigDocument[K];
   getAll(): Readonly<ConfigDocument>;
@@ -89,12 +88,11 @@ interface HostConfig {
 
 type ApplyPluginConfigResult =
   | { status: 'refused' }
-  | { status: 'applied'; reloaded: boolean; saveError?: unknown };
+  | { status: 'applied'; reloaded: boolean; changed: boolean; trimmed: string[]; saveError?: unknown };
 ```
 
 本接口读写的都是**文档形态**：schema 里 `secret: true` 的字段在文档里是引用 `{ $secret: '<键>' }`，值在宿主的密钥存储里（Node 宿主是数据目录的 `secrets.yaml`），宿主交给插件（运行态、`config` 服务）之前解析成原值。
 
-- `trimUnknownFields`：宿主的裁剪政策。为 `true` 时宿主同步插件配置会按 `configSchema` 删掉 schema 外字段，不声明时按 `true` 处理；替宿主写插件配置的管理面（如 WebUI 保存插件配置）按它决定裁不裁，与宿主同一政策。Node 宿主取 `start({ configSync })` 的 `trimUnknownFields`，缺省为 `true`；别的宿主保留未知字段时 provide 本服务须填 `false`。
 - `set` 写一个顶层字段，只改文档。`plugins` 不能经它整块替换，宿主会抛错；改插件配置用 `applyPluginConfig` 或 `setPluginConfig`。
 - `getPluginConfig` 返回实例在文档里的配置，密钥字段上是引用、不是原值；插件要原值读自己的 `config`。
 - 读法（`get`、`getAll`、`getPluginConfig`、`getServicePreferences`）返回复制品，写方法存的也是入参的复制品：之后改这些对象都不影响文档，要改经写方法写回。
@@ -110,16 +108,17 @@ type ApplyPluginConfigResult =
 
 ## 改插件配置
 
-`applyPluginConfig(instanceId, submitted)` 一步完成拆出密钥、更新运行态、写文档与落盘：
+`applyPluginConfig(instanceId, submitted)` 一步完成规范化、拆出密钥、更新运行态、写文档与落盘：
 
-1. 按实例的 schema 把 `submitted` 里密钥字段上的新值拆出来暂存，文档里换成引用；
-2. 已登记的实例经 `reload(id, { config })` 换上解析后的配置（解析结果与运行态相同、实例不在 `error` 态时不重启）；没登记的后缀实例按同模块已登记的定义登记（模块须声明 `reusable`）；
-3. 重载或登记受理了（或不用重启）就提交密钥、写文档，不等它们做完；文档里引用了被改动的键的其他实例，按新值重新加载，同样不等；
-4. 落盘（先密钥、后文档）。
+1. 按宿主的配置政策规范化 `submitted`：补上 `configSchema` 派生的默认值，宿主裁剪时删掉 schema 外字段，与宿主加载插件时同步配置同一政策（Node 宿主取 `start({ configSync })` 的 `trimUnknownFields`，缺省裁剪）；
+2. 按实例的 schema 把密钥字段上的新值拆出来暂存，文档里换成引用；
+3. 已登记的实例经 `reload(id, { config })` 换上解析后的配置（解析结果与运行态相同、实例不在 `error` 态时不重启）；没登记的后缀实例按同模块已登记的定义登记（模块须声明 `reusable`）；
+4. 重载或登记受理了（或不用重启）就提交密钥、写文档，不等它们做完；文档里引用了被改动的键的其他实例，按新值重新加载，同样不等；
+5. 落盘（先密钥、后文档）。
 
 返回时插件可能还在关或还在初始化，结果看插件状态。
 
-`submitted` 是文档形态，密钥字段上另可写新值：
+`submitted` 是文档形态。顶层值为 `null` 的键是清空：有默认值的回到默认值，没有的删掉，键在配置里的位置不变。密钥字段上另可写新值：
 
 - 引用 `{ $secret: '<键>' }`：保持原值（写别的键即改为指向那个键）；
 - 非空明文：顶层与分组里的字段写进该实例当前文档在同一位置引用的那个键，键被别的配置共用时一并改到它们；那里没有引用时新建键。数组元素里的字段一律新建键（元素可能被重排或增删，按下标找到的可能是别的元素的键）；
@@ -127,7 +126,7 @@ type ApplyPluginConfigResult =
 
 新键是 `<实例 id>.<字段路径>`，数组元素里的字段路径不带下标，被占用时依次加 `-2`、`-3`。宿主没有密钥存储时不拆，值原样进文档。本次提交新引入的悬空引用（键不在密钥存储里、也不是这次写入的）被拒绝：抛错，运行态与文档都不动；提交前就悬空、原样带回的不拦。
 
-返回值：运行态不受理（停机中、等着卸载的后缀实例、要换配置而实例正在卸载，或新的后缀实例登记被拒）时为 `{ status: 'refused' }`，文档与密钥都不改。受理后为 `{ status: 'applied', reloaded, saveError? }`：`reloaded` 为 `false` 表示解析出的配置与运行态相同、实例不在 `error` 态，没有重启（可按会话覆盖的字段不进运行态，只改它们时不重启；正在关的同样不重启，初始化失败后回滚还没关完的也算正在关，关完显示 `error` 之后的保存才重试）；`saveError` 是落盘失败的原因（拒写用 `isConfigSaveRefused` 判定），此时改动已在运行态与文档里生效，只是没写进文件。实例 id 不合法、实例不存在且没有可用来新建它的同模块定义时抛错。
+返回值：运行态不受理（停机中、等着卸载的后缀实例、要换配置而实例正在卸载，或新的后缀实例登记被拒）时为 `{ status: 'refused' }`，文档与密钥都不改。受理后为 `{ status: 'applied', reloaded, changed, trimmed, saveError? }`：`reloaded` 为 `false` 表示解析出的配置与运行态相同、实例不在 `error` 态，没有重启（可按会话覆盖的字段不进运行态，只改它们时不重启；正在关的同样不重启，初始化失败后回滚还没关完的也算正在关，关完显示 `error` 之后的保存才重试）；`changed` 是这个实例在文档里的那一段变没变；`trimmed` 是裁掉的 schema 外字段的路径（分组里的写成 `组.键`），宿主另记一条告警；`saveError` 是落盘失败的原因（拒写用 `isConfigSaveRefused` 判定），此时改动已在运行态与文档里生效，只是没写进文件。实例 id 不合法、实例不存在且没有可用来新建它的同模块定义时抛错。
 
 ## 变化通知
 

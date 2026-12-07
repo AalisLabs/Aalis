@@ -236,9 +236,7 @@ describe('PUT /api/plugins/:name/config 按宿主的裁剪政策', () => {
       }),
     );
     const bound = app.bind({ plugins: pluginsService, hostConfig });
-    const host = bound.hostConfig.use;
-    expect(host.trimUnknownFields, 'host-config 如实声明宿主的裁剪政策').toBe(false);
-    const api = attachRoutes({ plugins: bound.plugins.use, hostConfig: host });
+    const api = attachRoutes({ plugins: bound.plugins.use, hostConfig: bound.hostConfig.use });
 
     const reply = await api.putPlugin('target', { timeoutMs: 60000, sneaky: true });
     expect(reply.body).toEqual({ ok: true, message: '插件 target 配置已更新', ignored: [], removed: [] });
@@ -482,35 +480,46 @@ describe('PUT /api/plugins/:name/config 保留配置块键序', () => {
   });
 });
 
+const NESTED: ConfigSchema = {
+  apiKey: { type: 'string', label: 'API Key' },
+  timeoutMs: { type: 'number', label: '超时', default: 30000 },
+  retry: {
+    label: '重试',
+    fields: {
+      delayMs: { type: 'number', label: '间隔', default: 100 },
+      maxTries: { type: 'number', label: '次数' },
+    },
+  },
+  hosts: {
+    type: 'array',
+    label: '主机',
+    items: { url: { type: 'string', label: '地址' }, port: { type: 'number', label: '端口', default: 80 } },
+  },
+};
+
+async function bootNested(target: Record<string, unknown>) {
+  const { app, store } = silentApp({ config: { plugins: { target } } });
+  await registerFromDoc(app, store, definePlugin({ name: 'target', configSchema: NESTED, apply() {} }));
+  const bound = app.bind({ plugins: pluginsService, hostConfig });
+  const api = attachRoutes({
+    plugins: bound.plugins.use,
+    hostConfig: bound.hostConfig.use,
+  });
+  return { app, store, api };
+}
+
+describe('PUT /api/plugins/:name/config 分组里的未声明子字段', () => {
+  it('提交的分组里多出的子字段算本次忽略，不算从文件移除', async () => {
+    const { store, api } = await bootNested({ apiKey: 'sk-PLACEHOLDER', legacyKnob: 1 });
+
+    const reply = await api.putPlugin('target', { retry: { maxTries: 5, extra: true } });
+    expect(reply.status).toBe(200);
+    expect(reply.body).toMatchObject({ ignored: ['retry.extra'], removed: ['legacyKnob'] });
+    expect(store.getPluginConfig('target').retry).toEqual({ maxTries: 5, delayMs: 100 });
+  });
+});
+
 describe('PUT /api/plugins/:name/config 清空顶层字段', () => {
-  const NESTED: ConfigSchema = {
-    apiKey: { type: 'string', label: 'API Key' },
-    timeoutMs: { type: 'number', label: '超时', default: 30000 },
-    retry: {
-      label: '重试',
-      fields: {
-        delayMs: { type: 'number', label: '间隔', default: 100 },
-        maxTries: { type: 'number', label: '次数' },
-      },
-    },
-    hosts: {
-      type: 'array',
-      label: '主机',
-      items: { url: { type: 'string', label: '地址' }, port: { type: 'number', label: '端口', default: 80 } },
-    },
-  };
-
-  async function bootNested(target: Record<string, unknown>) {
-    const { app, store } = silentApp({ config: { plugins: { target } } });
-    await registerFromDoc(app, store, definePlugin({ name: 'target', configSchema: NESTED, apply() {} }));
-    const bound = app.bind({ plugins: pluginsService, hostConfig });
-    const api = attachRoutes({
-      plugins: bound.plugins.use,
-      hostConfig: bound.hostConfig.use,
-    });
-    return { app, store, api };
-  }
-
   it('值为 null 的顶层键删除后按默认值处理；分组整块替换并补齐默认子键，数组整块替换', async () => {
     const { app, store, api } = await bootNested({
       apiKey: 'sk-PLACEHOLDER',

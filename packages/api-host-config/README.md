@@ -7,7 +7,7 @@
 - `hostConfig`：服务描述符。Node 宿主 `@aalis/runtime` 把配置文档（`aalis.config.yaml`）以它独占登记在根上；别的宿主要让插件读写文档，自己提供。管理类插件（WebUI、市场、authority）在 `uses` 里声明它。
 - `HostConfig`：文档读写面加 `save()`。读写的是文档形态：schema 里 `secret: true` 的字段在文档里是引用 `{ $secret: '<键>' }`，值在宿主的密钥存储里，插件读原值用自己的 `config`。
   - 读法（`get`、`getAll`、`getPluginConfig`、`getServicePreferences`）返回复制品，写方法存的也是入参的复制品：之后改这些对象都不影响文档，要改经写方法写回。
-  - 改插件配置用 `applyPluginConfig(instanceId, submitted)`：拆出密钥、更新运行态、写文档并落盘一步完成，不等重载或登记做完，返回 `{ status: 'refused' }` 或 `{ status: 'applied', reloaded, saveError? }`。
+  - 改插件配置用 `applyPluginConfig(instanceId, submitted)`：按宿主的配置政策补默认值、裁剪，拆出密钥、更新运行态、写文档并落盘一步完成，不等重载或登记做完，返回 `{ status: 'refused' }` 或 `{ status: 'applied', reloaded, changed, trimmed, saveError? }`。
   - `setPluginConfig` 只写文档，密钥字段上的非空明文抛错（宿主查得到 schema 时）。
   - `unreferencedSecrets()` 列出密钥存储里没有被任何配置段引用的键（只有键名），`removeSecret(key)` 删其中一个，`save()` 之后生效。
   - `danglingSecrets()` 列出配置里引用了密钥存储里没有的键的已登记实例，各带它悬空的引用（字段位置与键）。

@@ -138,7 +138,8 @@ describe('mcp-client 自服务开关落盘', () => {
     );
     expect(out.content).toContain('enabled=true');
     await pluginsSettled(app);
-    expect(store.getPluginConfig(NAME)).toEqual({ servers: [{ ...server, enabled: true }], extraTop: true });
+    // 插件写回时原样带着 extraTop，它在 schema 外，宿主按裁剪政策当场裁掉；数组元素里的 extra 不在裁剪范围内
+    expect(store.getPluginConfig(NAME)).toEqual({ servers: [{ ...server, enabled: true }] });
   });
 
   it('落盘被拒：回执说明运行态已切换、插件正在重载，配置文件没写进去与原因', async () => {

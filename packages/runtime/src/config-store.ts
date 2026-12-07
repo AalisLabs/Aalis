@@ -29,7 +29,13 @@ import {
 } from '@aalis/schema-config';
 import { TextError } from '@aalis/schema-i18n';
 import { describeConfig } from './config-notes.js';
-import { awaitsUnload, type ConfigSyncOptions, configToReload } from './config-sync.js';
+import {
+  awaitsUnload,
+  type ConfigSyncOptions,
+  configToReload,
+  normalizePluginConfig,
+  warnTrimmed,
+} from './config-sync.js';
 import type { ConfigNotes } from './config-text.js';
 import { definitionOf } from './plugin-discovery.js';
 import {
@@ -73,11 +79,9 @@ export interface SecretProvider {
  * 表示文档是否交给了 provider 落盘（provider 不提供 save 时为 false），失败原样以拒绝传出。插件拿到的 `save()` 由
  * {@link installHostConfig} 包上说明、日志与「拒绝已处理」，
  * 两者名字不同，本对象因此不能被误当成 HostConfig 直接交出去。
- * 裁剪政策 `trimUnknownFields` 是宿主的同步政策、不属文档，同样由 {@link installHostConfig} 填入；`danglingSecrets` 要各实例的
- * schema，也在那里给。
+ * `applyPluginConfig` 与 `danglingSecrets` 要各实例的定义，也在那里给。
  */
-export interface ConfigStore
-  extends Omit<HostConfig, 'save' | 'trimUnknownFields' | 'applyPluginConfig' | 'watch' | 'danglingSecrets'> {
+export interface ConfigStore extends Omit<HostConfig, 'save' | 'applyPluginConfig' | 'watch' | 'danglingSecrets'> {
   persist(notes: ConfigNotes): Promise<boolean>;
   /** 订阅「文档在内存里被改了」（host-config 的 watch 接在这里，见 {@link ConfigStore.changed}）；返回退订 */
   subscribe(fn: () => void): () => void;
@@ -388,16 +392,17 @@ function reloadSecretSharers(app: App, store: ConfigStore, keys: ReadonlySet<str
 /**
  * 把文档接到 App：以 host-config 服务独占登记在根激活上，应用文档里的服务偏好。
  * 须在注册任何插件之前调用，偏好才先于全部提供者生效。
- * `opts` 传交给配置同步（withPluginConfigSync / installConfigHotReload）的同一份：host-config 的
- * `trimUnknownFields` 据此声明宿主的裁剪政策（缺省与配置同步一样按裁剪）。
+ * `opts` 传交给配置同步（withPluginConfigSync / installConfigHotReload）的同一份：applyPluginConfig 按它的政策补默认、裁剪。
  */
 export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyncOptions): void {
   const host = app.bind({ provide, services });
-  // 文档在内存里确实变了才通知：read 取写入所及的那一段，写前写后各取一次比较（写入相同的值不通知）
-  const notifyIfChanged = (read: () => unknown, write: () => void): void => {
+  // 文档在内存里确实变了才通知：read 取写入所及的那一段，写前写后各取一次比较（写入相同的值不通知）。返回变没变
+  const notifyIfChanged = (read: () => unknown, write: () => void): boolean => {
     const before = read();
     write();
-    if (!isDeepStrictEqual(before, read())) store.changed();
+    const changed = !isDeepStrictEqual(before, read());
+    if (changed) store.changed();
+    return changed;
   };
   const sectionOf = (instanceId: string): Record<string, unknown> | undefined =>
     Object.hasOwn(store.getAll().plugins, instanceId) ? store.getPluginConfig(instanceId) : undefined;
@@ -425,7 +430,17 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
     const definition = entry?.definition ?? definitionOf(app, instanceId);
     if (!definition) throw new TextError(t('noDefinition', { instance: instanceId }));
     const schema = definition.configSchema;
-    const { doc, writes, placed } = store.splitPluginSecrets(instanceId, schema, submitted);
+    // 顶层为 null 的键是清空：有默认值的原地换成默认值，没有的删掉，键序不变（与 parseConfig 把 null 当缺失一致）。
+    // 之后按宿主政策补默认、裁剪，与配置同步同一份（normalizePluginConfig）。fromEntries 建自有键，__proto__ 这类键不碰原型
+    const defaults = defaultsFrom(schema);
+    const cleared = Object.fromEntries(
+      Object.entries(submitted).flatMap(([key, value]): Array<[string, unknown]> => {
+        if (value !== null) return [[key, value]];
+        return Object.hasOwn(defaults, key) ? [[key, defaults[key]]] : [];
+      }),
+    );
+    const { config: normalized, trimmed } = normalizePluginConfig(schema, cleared, opts);
+    const { doc, writes, placed } = store.splitPluginSecrets(instanceId, schema, normalized);
     const { config: resolved, dangling } = store.resolvePluginConfig(instanceId, schema, doc, writes);
     if (dangling.length > 0) {
       // 本次提交新引入的悬空引用（键既不在密钥存储里、也不是这次写入的）拒收，运行态与文档都不动；
@@ -452,10 +467,11 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
       app.plugins.register(definition, resolved, instanceId, { disabled: store.isPluginDisabled(instanceId) }) === false
     )
       return { status: 'refused' };
-    // 受理了就写文档、落盘，不等重载或登记做完：受理的那一刻运行态的目标已经是这份配置，被拒的什么都没写。登记与写文档在
-    // 同一个同步段里，登记之后的热重载看到的文档已有这一段，不会按没有这一段的文件把它卸掉
+    // 受理了就写文档、落盘，不等重载或登记做完：受理的那一刻运行态的目标已经是这份配置，被拒的什么都没写（也不记裁剪）。
+    // 登记与写文档在同一个同步段里，登记之后的热重载看到的文档已有这一段，不会按没有这一段的文件把它卸掉
+    warnTrimmed(app, instanceId, trimmed);
     store.commitSecrets(writes);
-    notifyIfChanged(
+    const changed = notifyIfChanged(
       () => sectionOf(instanceId),
       () => store.setPluginConfig(instanceId, doc),
     );
@@ -465,10 +481,10 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
       () => undefined,
       (saveError: unknown) => ({ saveError }),
     );
-    if (failed) return { status: 'applied', reloaded, ...failed };
+    if (failed) return { status: 'applied', reloaded, changed, trimmed, ...failed };
     // 写成之后才记：落盘失败时值只在内存里
     for (const { path, key } of placed) app.logger.info(`已把 ${instanceId} 的 ${path} 写进 secrets.yaml（键 ${key}）`);
-    return { status: 'applied', reloaded };
+    return { status: 'applied', reloaded, changed, trimmed };
   };
 
   // 读法交出复制品（与写方法存入参的复制品对称）：插件就地改读到的值改不到文档，改了再写回照常算改动、照常通知
@@ -535,7 +551,6 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
           () => store.getServicePreferences(scope)[name],
           () => store.removeServicePreference(name, scope),
         ),
-      trimUnknownFields: opts?.trimUnknownFields ?? true,
       save,
     },
     { exclusive: true },

@@ -7,8 +7,8 @@ import { captureRoutes } from '../fixtures/webui-routes.js';
 
 // ════════════════════════════════════════════════════════════
 // PUT /api/plugins/:name/config 是部分更新：交给宿主的配置整体替换运行态与配置文档，路由以配置文档里的已存值为基线，
-// 请求里的字段盖上去，缺的键按默认值补齐。这组用例守的是：请求没带的字段保持已存值，没有 default 的密钥（apiKey 这类）
-// 也不丢；显式传空串能清空；有 default 的字段没提交时是已存值，不回退默认值；默认值读 definition.configSchema。
+// 请求里的字段盖上去（补默认值归宿主）。这组用例守的是：请求没带的字段保持已存值，没有 default 的密钥（apiKey 这类）
+// 也不丢；显式传空串能清空；有 default 的字段没提交时是已存值，不回退默认值。
 // ════════════════════════════════════════════════════════════
 
 /** 只有一家的选择层桩 */
@@ -38,7 +38,7 @@ function setup() {
     // 宿主一步完成运行态与文档：路由只把合并后的这一份交给 applyPluginConfig
     applyPluginConfig: async (_n: string, cfg: Record<string, unknown>) => {
       received = cfg;
-      return { status: 'applied' as const, reloaded: true };
+      return { status: 'applied' as const, reloaded: true, changed: true, trimmed: [] };
     },
     save: async () => {},
   };
@@ -48,11 +48,7 @@ function setup() {
       restart: { use: { restart() {} } },
       source: ref(),
       plugins: stub<PluginManagerService>({
-        getPlugin: () => ({
-          definition: { configSchema: SCHEMA },
-          // 诱饵：生产若误读 module，defaultsFrom 会打上 FROM_MODULE，下面用例会红
-          module: { configSchema: { ...SCHEMA, trap: { type: 'string', default: 'FROM_MODULE' } } },
-        }),
+        getPlugin: () => ({ definition: { configSchema: SCHEMA } }),
       }),
       hostConfig: stub<HostConfig>(hostConfig),
       tools: ref(),
@@ -83,7 +79,6 @@ describe('PUT 插件配置：部分更新不得抹掉无 default 的密钥', () 
       got()?.apiKey,
       '裸 defaults 打底时该键整条消失——reload 换配置是整体替换，密钥就此从内存与 yaml 一起没了',
     ).toBe('sk-REAL-SECRET');
-    expect(got()?.trap, '打底必须读 definition.configSchema，不得读 module').toBeUndefined();
   });
 
   it('显式传空串仍可清空（部分更新不等于改不掉）', async () => {

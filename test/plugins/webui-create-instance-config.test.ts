@@ -51,7 +51,8 @@ async function setup(register: (app: App) => false | Promise<unknown> = app => a
     child: () => logger,
   };
   const saves: number[] = [];
-  const { app, store } = hostedApp({}, { provider: { save: () => void saves.push(1) } });
+  // 裁剪的告警由宿主记：宿主与路由用同一个日志器
+  const { app, store } = hostedApp({}, { logger, provider: { save: () => void saves.push(1) } });
   apps.push(app);
   await register(app);
   const bound = app.bind({ plugins: pluginsService, hostConfig });

@@ -143,7 +143,7 @@ describe('applyPluginConfig', () => {
     await registerFromDoc(w.app, w.store, p.definition);
 
     const result = await w.host().applyPluginConfig('p', { model: 'm2', apiKey: 'sk-PLACEHOLDER-1' });
-    expect(result).toEqual({ status: 'applied', reloaded: true });
+    expect(result).toEqual({ status: 'applied', reloaded: true, changed: true, trimmed: [] });
     expect(w.store.getPluginConfig('p')).toEqual({ model: 'm2', apiKey: { $secret: 'p.apiKey' } });
     await pluginsSettled(w.app);
     expect(p.seen.at(-1)).toEqual({ model: 'm2', apiKey: 'sk-PLACEHOLDER-1' });
@@ -161,9 +161,20 @@ describe('applyPluginConfig', () => {
     expect(p.seen).toEqual([{ model: 'm1', apiKey: 'sk-PLACEHOLDER' }]);
 
     const result = await w.host().applyPluginConfig('p', { model: 'm1', apiKey: { $secret: 'k' } });
-    expect(result).toEqual({ status: 'applied', reloaded: false });
+    expect(result).toEqual({ status: 'applied', reloaded: false, changed: false, trimmed: [] });
     expect(p.seen).toHaveLength(1);
     expect(w.order).toEqual(['config']);
+  });
+
+  it('提交与已存相同的密钥明文：写回原来那个键，文档段与运行态都没变，changed 与 reloaded 都为 false', async () => {
+    const w = world({ plugins: { p: { model: 'm1', apiKey: { $secret: 'k' } } } }, { k: 'sk-PLACEHOLDER' });
+    const p = probe('p');
+    await registerFromDoc(w.app, w.store, p.definition);
+
+    const result = await w.host().applyPluginConfig('p', { model: 'm1', apiKey: 'sk-PLACEHOLDER' });
+    expect(result).toEqual({ status: 'applied', reloaded: false, changed: false, trimmed: [] });
+    expect(w.store.getPluginConfig('p')).toEqual({ model: 'm1', apiKey: { $secret: 'k' } });
+    expect(p.seen).toHaveLength(1);
   });
 
   it('替换被共用的键：写进那个键，共用它的实例按新值重载', async () => {
@@ -175,7 +186,7 @@ describe('applyPluginConfig', () => {
     await registerFromDoc(w.app, w.store, b.definition);
 
     await w.host().applyPluginConfig('a', { apiKey: 'new-PLACEHOLDER' });
-    expect(w.store.getPluginConfig('a')).toEqual(shared);
+    expect(w.store.getPluginConfig('a')).toEqual({ ...shared, model: 'm1' });
     await pluginsSettled(w.app);
     expect(b.seen.at(-1)?.apiKey).toBe('new-PLACEHOLDER');
     expect(w.app.plugins.getPlugin('b')?.config).toMatchObject({ apiKey: 'new-PLACEHOLDER' });
@@ -224,6 +235,8 @@ describe('applyPluginConfig', () => {
       expect(await within(w.host().applyPluginConfig('a', { apiKey: 'new-PLACEHOLDER' }), 1000)).toEqual({
         status: 'applied',
         reloaded: true,
+        changed: true,
+        trimmed: [],
       });
       expect(w.savedSecrets.at(-1)).toEqual({ shared: 'new-PLACEHOLDER' });
       expect(w.app.plugins.getPlugin('b')?.state).toBe('deactivating');
@@ -252,6 +265,8 @@ describe('applyPluginConfig', () => {
       expect(await within(w.host().applyPluginConfig('p', { model: 'm2' }), 1000)).toEqual({
         status: 'applied',
         reloaded: true,
+        changed: true,
+        trimmed: [],
       });
       expect(w.app.plugins.getPlugin('p')?.state).toBe('deactivating');
       expect(w.savedConfigs.at(-1)?.plugins.p).toEqual({ model: 'm2' });
@@ -277,6 +292,8 @@ describe('applyPluginConfig', () => {
       expect(await within(w.host().applyPluginConfig('p:b', { model: 'm2' }), 1000)).toEqual({
         status: 'applied',
         reloaded: true,
+        changed: true,
+        trimmed: [],
       });
       expect(w.app.plugins.getPlugin('p:b')?.state).toBe('activating');
       expect(w.savedConfigs.at(-1)?.plugins['p:b']).toEqual({ model: 'm2' });
@@ -311,7 +328,7 @@ describe('applyPluginConfig', () => {
     expect(created.status).toBe('applied');
     expect(w.app.plugins.getPlugin('p:b')?.state).toBe('active');
     expect(p.seen.at(-1)).toMatchObject({ apiKey: 'sk-PLACEHOLDER-B' });
-    expect(w.store.getPluginConfig('p:b')).toEqual({ apiKey: { $secret: 'p:b.apiKey' } });
+    expect(w.store.getPluginConfig('p:b')).toEqual({ apiKey: { $secret: 'p:b.apiKey' }, model: 'm1' });
 
     const register = w.app.plugins.register.bind(w.app.plugins);
     w.app.plugins.register = () => false;
@@ -778,10 +795,10 @@ describe('登记、同步与热重载', () => {
     expect((result as { saveError?: Error }).saveError?.message).toBe('写盘失败');
     expect(w.savedConfigs).toEqual([]);
     w.emit.secrets?.({ other: 'x', added: 'y' });
-    expect(w.store.resolvePluginConfig('p', SCHEMA).config).toEqual({ apiKey: 'typed-PLACEHOLDER' });
+    expect(w.store.resolvePluginConfig('p', SCHEMA).config).toEqual({ apiKey: 'typed-PLACEHOLDER', model: 'm1' });
     await w.host().save();
     expect(w.savedSecrets.at(-1)).toEqual({ other: 'x', added: 'y', 'p.apiKey': 'typed-PLACEHOLDER' });
-    expect(w.savedConfigs.at(-1)?.plugins.p).toEqual({ apiKey: { $secret: 'p.apiKey' } });
+    expect(w.savedConfigs.at(-1)?.plugins.p).toEqual({ apiKey: { $secret: 'p.apiKey' }, model: 'm1' });
   });
 
   it('密钥文件拒写之后修好：同主配置拒写，按文件核对——没写成的密钥作废、文档退回文件上那一份，插件按文件重载', async () => {
@@ -796,7 +813,7 @@ describe('登记、同步与热重载', () => {
     await w.host().applyPluginConfig('p', { apiKey: 'v3-PLACEHOLDER' });
     await w.host().applyPluginConfig('q', { apiKey: 'typed-PLACEHOLDER' });
     expect(p.seen.at(-1)?.apiKey).toBe('v3-PLACEHOLDER');
-    expect(w.store.getPluginConfig('q')).toEqual({ apiKey: { $secret: 'q.apiKey' } });
+    expect(w.store.getPluginConfig('q')).toEqual({ apiKey: { $secret: 'q.apiKey' }, model: 'm1' });
 
     // 用户修好密钥文件，同一个键写了自己的值
     w.emit.secrets?.({ k: 'v2-PLACEHOLDER' });
@@ -884,7 +901,7 @@ describe('登记、同步与热重载', () => {
     w.host().set('logLevel', 'debug');
     w.emit.secrets?.({ other: 'x', 'p.apiKey': 'typed-PLACEHOLDER', added: 'y' });
     expect(w.store.get('logLevel')).toBe('debug');
-    expect(w.store.getPluginConfig('p')).toEqual({ apiKey: { $secret: 'p.apiKey' } });
+    expect(w.store.getPluginConfig('p')).toEqual({ apiKey: { $secret: 'p.apiKey' }, model: 'm1' });
   });
 
   it('运行中把引用改成明文：写进原来那个键（同 WebUI 替换），旧值不留在 secrets.yaml', async () => {

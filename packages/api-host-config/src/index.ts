@@ -69,11 +69,6 @@ declare module '@aalis/core' {
  */
 export interface HostConfig {
   /**
-   * 宿主的裁剪政策：为 true 时，宿主同步插件配置会按 configSchema 删掉 schema 外字段；宿主不声明时按 true 处理
-   * （与 Node 宿主的缺省一致）。替宿主写插件配置的管理面（如 WebUI）按它决定裁不裁，与宿主同一政策。
-   */
-  readonly trimUnknownFields?: boolean;
-  /**
    * 文档在内存里确实被改了之后调用 fn，含义是「请重读」，不说明改了哪里：写方法改完、且改前改后确实不同时（写入相同的值
    * 不调；读法交出的是复制品，就地改了再写回照常调；setPluginEnabled 不调，启停由插件管理面的 watch 通知），applyPluginConfig
    * 受理且文档变了时（落盘失败也调，refused 不调），加载插件时补写了它的配置段之后（默认值、裁剪），配置热重载换下文档之后
@@ -102,18 +97,20 @@ export interface HostConfig {
    */
   setPluginConfig(instanceId: string, config: Record<string, unknown>): void;
   /**
-   * 改一个实例的配置并让它生效：拆出密钥、更新运行态（未登记的后缀实例按同模块的定义登记）、写文档、落盘。
+   * 改一个实例的配置并让它生效：按宿主的配置政策规范化（补 configSchema 派生的默认值；宿主裁剪时删掉 schema 外字段，
+   * 与它加载插件时同步配置同一政策）、拆出密钥、更新运行态（未登记的后缀实例按同模块的定义登记）、写文档、落盘。
    *
-   * `submitted` 是文档形态，密钥字段上另可写新值：
-   * - 引用 `{ $secret: '<键>' }`：保持（或改指向那个键）；
-   * - 非空明文：顶层与分组里的字段写进该实例当前文档在同一位置引用的键（键被别处共用时一并改到它们），
-   *   没有引用时新建键；数组元素里的字段一律新建键；
-   * - `''`、空 map、空 list：不是密钥值，原样写进文档。
+   * `submitted` 是文档形态：
+   * - 顶层值为 null 的键是清空：有默认值的回到默认值，没有的删掉，键在配置里的位置不变；
+   * - 密钥字段上另可写新值：引用 `{ $secret: '<键>' }` 保持（或改指向那个键）；非空明文在顶层与分组里的字段写进该实例
+   *   当前文档在同一位置引用的键（键被别处共用时一并改到它们），没有引用时新建键，数组元素里的字段一律新建键；
+   *   `''`、空 map、空 list 不是密钥值，原样写进文档。
    *
    * 运行态不受理（停机中、正在卸载、登记被拒）时返回 `refused`，文档与密钥都不改。重载与登记受理了就写文档、落盘并返回，
    * 不等它们做完：返回时实例可能还在关或还在初始化，结果看插件状态。
    * 受理后返回 `applied`：`reloaded` 为 false 表示解析出的配置与运行态相同、实例不在 error 态，没有重启（带标记的字段不进
-   * 运行态，只改它们时不重启）；
+   * 运行态，只改它们时不重启）；`changed` 是这个实例在文档里的那一段变没变；`trimmed` 是裁掉的 schema 外字段的路径
+   * （分组里的写成 `组.键`），宿主另记一条告警；
    * `saveError` 是落盘失败（拒写用 {@link isConfigSaveRefused} 判定），此时改动已在运行态与文档里生效，只是没写进文件。
    * 参数不合法时抛错：id 不合法，submitted 不是纯对象（null、数组、标量），或实例没登记、也没有可用来新建它的同模块定义（模块须已登记且声明 reusable）。
    */
@@ -151,7 +148,7 @@ export interface HostConfig {
 /** {@link HostConfig.applyPluginConfig} 的结果 */
 export type ApplyPluginConfigResult =
   | { status: 'refused' }
-  | { status: 'applied'; reloaded: boolean; saveError?: unknown };
+  | { status: 'applied'; reloaded: boolean; changed: boolean; trimmed: string[]; saveError?: unknown };
 
 /**
  * 宿主因配置源有尚未生效的外部修改而拒绝保存：可预期的拒绝（盘上内容受保护），不是落盘故障。

@@ -322,17 +322,96 @@ describe('watch', () => {
   });
 });
 
-describe('host-config 的裁剪政策（installHostConfig 按配置同步选项填）', () => {
-  it('缺省与配置同步一样为裁剪；传 trimUnknownFields=false 即为 false', () => {
-    const policyOf = (opts?: { trimUnknownFields?: boolean }) => {
-      const app = new App({ logLevel: 'error' });
-      apps.push(app);
-      installHostConfig(app, emptyStore(), opts);
-      return app.bind({ hostConfig }).hostConfig.use.trimUnknownFields;
+describe('applyPluginConfig 按宿主的配置政策规范化提交（与配置同步同一份）', () => {
+  const SCHEMA = {
+    model: { type: 'string', label: 'M', default: 'm1' },
+    timeoutMs: { type: 'number', label: 'T', default: 30000 },
+    note: { type: 'string', label: 'N' },
+    retry: { label: 'R', fields: { delayMs: { type: 'number', label: 'D', default: 100 } } },
+  } as const;
+
+  async function boot(section: Record<string, unknown>, opts?: { trimUnknownFields?: boolean }) {
+    const warns: string[] = [];
+    const logger: Logger = {
+      debug() {},
+      info() {},
+      warn: (...a: unknown[]) => void warns.push(a.map(String).join(' ')),
+      error() {},
+      child: () => logger,
     };
-    expect(policyOf()).toBe(true);
-    expect(policyOf({})).toBe(true);
-    expect(policyOf({ trimUnknownFields: false })).toBe(false);
+    const store = createConfigStore({ logLevel: 'error', plugins: { p: section } });
+    const app = new App({ logLevel: 'error', logger });
+    apps.push(app);
+    installHostConfig(app, store, opts);
+    const seen: Record<string, unknown>[] = [];
+    const definition = definePlugin({
+      name: 'p',
+      configSchema: SCHEMA,
+      uses: { config },
+      apply({ config: raw }) {
+        seen.push(raw.use as Record<string, unknown>);
+      },
+    });
+    await registerFromDoc(app, store, definition);
+    return { app, store, seen, warns, host: app.bind({ hostConfig }).hostConfig.use };
+  }
+
+  it('补默认值、裁掉 schema 外字段（含分组里的）：文档与运行态都没有它们，结果带回被裁的路径并 warn', async () => {
+    const w = await boot({ model: 'm1', timeoutMs: 30000, retry: { delayMs: 100 } });
+
+    const result = await w.host.applyPluginConfig('p', { model: 'm2', sneaky: 1, retry: { extra: true } });
+    expect(result).toEqual({ status: 'applied', reloaded: true, changed: true, trimmed: ['sneaky', 'retry.extra'] });
+    const expected = { model: 'm2', retry: { delayMs: 100 }, timeoutMs: 30000 };
+    expect(w.store.getPluginConfig('p')).toEqual(expected);
+    await pluginsSettled(w.app);
+    expect(w.seen.at(-1)).toEqual(expected);
+    expect(w.warns).toContain('配置同步：p 裁掉 schema 外字段 [sneaky, retry.extra]');
+  });
+
+  it('宿主保留未知字段（trimUnknownFields=false）：照样补默认值，schema 外字段留着，trimmed 为空', async () => {
+    const w = await boot({ model: 'm1' }, { trimUnknownFields: false });
+
+    const result = await w.host.applyPluginConfig('p', { model: 'm2', sneaky: 1 });
+    expect(result).toEqual({ status: 'applied', reloaded: true, changed: true, trimmed: [] });
+    expect(w.store.getPluginConfig('p')).toEqual({
+      model: 'm2',
+      sneaky: 1,
+      timeoutMs: 30000,
+      retry: { delayMs: 100 },
+    });
+    expect(w.warns).toEqual([]);
+  });
+
+  it('顶层为 null 的键是清空：有默认值的原地回到默认值，没有的删掉，键序不变', async () => {
+    const w = await boot({ timeoutMs: 60000, note: 'x', model: 'm2', retry: { delayMs: 100 } });
+
+    const result = await w.host.applyPluginConfig('p', {
+      timeoutMs: null,
+      note: null,
+      model: 'm2',
+      retry: { delayMs: 100 },
+    });
+    expect(result).toEqual({ status: 'applied', reloaded: true, changed: true, trimmed: [] });
+    expect(w.store.getPluginConfig('p')).toEqual({ timeoutMs: 30000, model: 'm2', retry: { delayMs: 100 } });
+    expect(Object.keys(w.store.getPluginConfig('p'))).toEqual(['timeoutMs', 'model', 'retry']);
+  });
+
+  it('规范化之后与文档、运行态都相同：changed 与 reloaded 都为 false（只多带 schema 外字段也算）', async () => {
+    const w = await boot({ model: 'm1', timeoutMs: 30000, retry: { delayMs: 100 } });
+
+    const result = await w.host.applyPluginConfig('p', { model: 'm1', sneaky: 1 });
+    expect(result).toEqual({ status: 'applied', reloaded: false, changed: false, trimmed: ['sneaky'] });
+    expect(w.seen).toHaveLength(1);
+  });
+
+  it('被拒时什么都不写，也不 warn', async () => {
+    const w = await boot({ model: 'm1' });
+    w.app.plugins.reload = () => false;
+
+    const result = await w.host.applyPluginConfig('p', { model: 'm2', sneaky: 1 });
+    expect(result).toEqual({ status: 'refused' });
+    expect(w.store.getPluginConfig('p')).toEqual({ model: 'm1' });
+    expect(w.warns.filter(line => line.includes('裁掉'))).toEqual([]);
   });
 });
 
