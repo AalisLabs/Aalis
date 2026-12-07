@@ -88,6 +88,7 @@ function broken(name: string, displayName: string, provides: string[], message: 
 const PACKAGES = [
   { name: '@aalis/plugin-zz-onboard-chat', description: '另一个对话模型', provides: ['llm'] },
   { name: '@aalis/plugin-zz-onboard-embed', description: '文本向量', provides: ['embedding'] },
+  ...Array.from({ length: 9 }, (_, i) => ({ name: `zz-page-${i + 1}`, description: '', provides: [] })),
 ];
 async function fakeRegistry(): Promise<string> {
   const port = await freePort();
@@ -172,6 +173,21 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await page.waitForSelector(text(REPLY));
 
     await page.goto(`${stack.origin}/market`);
+    await page.waitForSelector('.market-pages');
+    const layout = await page.$eval('.market-pages', nav => {
+      const [previous, count, next] = Array.from(nav.children, el => el.getBoundingClientRect());
+      return {
+        leftGap: count.left - previous.right,
+        rightGap: next.left - count.right,
+        height: Math.min(previous.height, next.height),
+        fits: nav.scrollWidth <= nav.clientWidth,
+      };
+    });
+    expect(Math.min(layout.leftGap, layout.rightGap)).toBeGreaterThanOrEqual(12);
+    expect(layout.height).toBeGreaterThanOrEqual(phone ? 44 : 36);
+    expect(layout.fits).toBe(true);
+    await page.locator(`main ${aria('下一页', 'button')}`).click();
+    await page.waitForSelector(`main ${text('第 2 / 2 页')}`);
     await page.locator(`main ${aria('搜索', 'searchbox')}`).fill('embedding');
     await page.waitForSelector(`main ${text('提供：embedding')}`);
     const listed = await page.$$eval('main .market-entry-title > :first-child', titles =>

@@ -205,8 +205,6 @@ export function Market() {
   }, [version, query, channel, page, kind, status]);
 
   const packages = state.packages ?? [];
-  const updatable = packages.filter(pkg => pkg.updatable);
-  const chosen = updatable.filter(pkg => selected.has(pkg.name));
   const terms = lower(query.trim()).split(/\s+/).filter(Boolean);
   const shown = packages.filter(pkg => {
     if (kind !== 'all' && kindOf(pkg.category) !== kind) return false;
@@ -217,6 +215,14 @@ export function Market() {
     );
     return terms.every(term => haystack.includes(term));
   });
+
+  const updatable = shown.filter(pkg => pkg.updatable);
+  const chosen = updatable.filter(pkg => selected.has(pkg.name));
+  const pageCount = Math.ceil(state.total / 10);
+  const changePage = (next: number) => {
+    setSelected(new Set());
+    setPage(next);
+  };
 
   // 装卸做完连同市场一起重取
   const uninstall = async ({ pkg, removeConfig }: NonNullable<typeof uninstalling>) => {
@@ -278,7 +284,7 @@ export function Market() {
               placeholder={tr('marketSearchPlaceholder')}
               onChange={event => {
                 setQuery(event.target.value);
-                setPage(1);
+                changePage(1);
               }}
             />
             <Select
@@ -325,7 +331,7 @@ export function Market() {
                   </p>
                   <Button
                     variant="text"
-                    disabled={busy !== undefined}
+                    disabled={loading || busy !== undefined}
                     onClick={() => setSelected(new Set(updatable.map(pkg => pkg.name)))}
                   >
                     {tr('selectAll')}
@@ -333,7 +339,7 @@ export function Market() {
                   <Button
                     variant="primary"
                     busy={busy === 'update'}
-                    disabled={chosen.length === 0 || busy !== undefined}
+                    disabled={loading || chosen.length === 0 || busy !== undefined}
                     onClick={() => void applyUpdates()}
                   >
                     {tr('updateSelected', { count: chosen.length })}
@@ -380,7 +386,7 @@ export function Market() {
                       variant="text"
                       onClick={() => {
                         setQuery('');
-                        setPage(1);
+                        changePage(1);
                         setKind('all');
                         setStatus('all');
                       }}
@@ -418,15 +424,15 @@ export function Market() {
               </ul>
             ))
           )}
-          {state.total > 10 && (
+          {pageCount > 1 && (
             <nav className="market-pages" aria-label={tr('marketPages')}>
-              <Button disabled={page <= 1 || loading} onClick={() => setPage(page - 1)}>
+              <Button disabled={page <= 1 || loading} onClick={() => changePage(page - 1)}>
                 {tr('marketPrevious')}
               </Button>
-              <span>
-                {page} / {Math.ceil(state.total / 10)}
+              <span aria-live="polite" aria-atomic="true">
+                {tr('tablePage', { page, count: pageCount })}
               </span>
-              <Button disabled={page >= Math.ceil(state.total / 10) || loading} onClick={() => setPage(page + 1)}>
+              <Button disabled={page >= pageCount || loading} onClick={() => changePage(page + 1)}>
                 {tr('marketNext')}
               </Button>
             </nav>

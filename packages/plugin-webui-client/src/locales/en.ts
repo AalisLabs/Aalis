@@ -145,7 +145,7 @@ export default defineLocale<Source>()({
   marketUpdateVersion: 'Update to this version',
   marketNoVersions: 'No stable, beta or alpha versions are available from the install registry',
   marketUpdatable: '{updatable, plural, one {# update} other {# updates}} available, {chosen, number} selected',
-  selectAll: 'Select all',
+  selectAll: 'Select this page',
   updateSelected: 'Update selected ({count, number})',
   marketUpdateCoreNote:
     'The selection includes the core or the toolchain: the whole app restarts after the update and rolls back automatically if the new version fails to start.',

@@ -144,7 +144,7 @@ const SOURCE = {
   marketUpdateVersion: '更新到此版本',
   marketNoVersions: '安装源没有可选的正式版、Beta 或 Alpha 版本',
   marketUpdatable: '可更新 {updatable, number} 项，选了 {chosen, number} 项',
-  selectAll: '全选',
+  selectAll: '全选本页',
   updateSelected: '更新所选（{count, number}）',
   marketUpdateCoreNote: '所选含内核或工具链：更新后整个应用重启，新版本启动失败会自动回滚。',
   marketUpdateNote:

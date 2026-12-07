@@ -1402,8 +1402,13 @@ describe('市场', () => {
     );
     expect(await toastOf('卸载 zz-theme-ui失败：目录没有写入权限')).toBe('/health/logs?plugin=zz-packages');
 
-    fireEvent.click(screen.getByRole('button', { name: '全选' }));
-    fireEvent.click(screen.getByRole('button', { name: '更新所选（2）' }));
+    const selectPage = screen.getByRole<HTMLButtonElement>('button', { name: '全选本页' });
+    await vi.waitFor(() => expect(selectPage.disabled).toBe(false));
+    fireEvent.click(selectPage);
+    fireEvent.click(screen.getByRole('button', { name: '更新所选（1）' }));
+    expect(posts('/api/marketplace/update').map(call => call.body)).toEqual([
+      { channel: 'stable', targets: [{ name: 'zz-theme-ui', version: '1.0.0' }] },
+    ]);
     const result = (await screen.findByText('连不上 npm 的源')).closest('.market-updates-result') as HTMLElement;
     expect(logsOf(result)).toBe('/health/logs?plugin=zz-packages');
 
@@ -1426,7 +1431,7 @@ describe('市场', () => {
     );
     choose(screen.getByRole('combobox', { name: '类型' }), '全部');
     expect(await screen.findByText('可更新 2 项，选了 0 项')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '全选' }));
+    fireEvent.click(screen.getByRole('button', { name: '全选本页' }));
     expect(screen.getByText('所选含内核或工具链：更新后整个应用重启，新版本启动失败会自动回滚。')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '更新所选（2）' }));
     expect(await screen.findByText('zz-theme-ui@1.0.0 需要 @aalis/core@^0.21.0')).toBeTruthy();
@@ -1458,7 +1463,7 @@ describe('市场', () => {
       }),
     );
     choose(screen.getByRole('combobox', { name: '类型' }), '全部');
-    fireEvent.click(await screen.findByRole('button', { name: '全选' }));
+    fireEvent.click(await screen.findByRole('button', { name: '全选本页' }));
     fireEvent.click(screen.getByRole('button', { name: '更新所选（1）' }));
     await vi.waitFor(() => expect(screen.queryByRole('button', { name: /更新所选/ })).toBeNull());
     expect(screen.getByText('已更新 zz-theme-ui@1.0.0，已换上新代码，不用重启')).toBeTruthy();
@@ -1473,7 +1478,7 @@ describe('市场', () => {
       }),
     );
     choose(screen.getByRole('combobox', { name: '类型' }), '全部');
-    fireEvent.click(await screen.findByRole('button', { name: '全选' }));
+    fireEvent.click(await screen.findByRole('button', { name: '全选本页' }));
     const lists = () =>
       restCalls().filter(call => call.method === 'GET' && call.path.startsWith('/api/marketplace?')).length;
     const before = lists();
