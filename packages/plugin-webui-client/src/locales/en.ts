@@ -547,7 +547,8 @@ export default defineLocale<Source>()({
   writing: 'Writing',
   reasoningStreaming: 'Thinking for {duration}',
   reasoningDone: 'Thought for {duration}',
-  reasoningDoneTokens: 'Thought for {duration} · {tokens} tokens',
+  reasoningTokens: ' · {tokens} tokens',
+  reasoningTokensAbout: ' · about {tokens} tokens',
   reasoning: 'Thinking',
   rawJson: 'Raw JSON',
   forwardedChat:

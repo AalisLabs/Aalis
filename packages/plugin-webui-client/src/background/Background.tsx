@@ -32,8 +32,8 @@ import './Background.css';
 const COMMAND_TAIL = 16;
 /** 日志只留末尾这么多字，同登记表里输出缓冲的大小 */
 const LOG_KEEP = 64 * 1024;
-/** 走着的耗时每秒更新 */
-const TICK_MS = 1000;
+/** 走着的耗时每 0.1 秒更新：不到一分钟的写到十分之一秒 */
+const TICK_MS = 100;
 
 const commandOf = (task: BackgroundTask) => (task.display?.kind === 'command' ? task.display : undefined);
 
@@ -56,7 +56,7 @@ function splitTasks(tasks: readonly BackgroundTask[]): [BackgroundTask[], Backgr
   return [running, ended];
 }
 
-/** 整页一个每秒走一次的时钟：有人看着才走，各处走着的耗时同一拍更新，同一个任务在几处显示的耗时不会对不上 */
+/** 整页一个每 0.1 秒走一次的时钟：有人看着才走，各处走着的耗时同一拍更新，同一个任务在几处显示的耗时不会对不上 */
 const clock = { now: Date.now(), listeners: new Set<() => void>(), timer: undefined as number | undefined };
 
 function subscribeClock(listener: () => void): () => void {

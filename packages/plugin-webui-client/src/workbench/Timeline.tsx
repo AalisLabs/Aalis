@@ -646,17 +646,23 @@ interface ReasoningProps {
   onToggle(): void;
 }
 
-/** 思考：在想时写从开始想起走着的用时，想完写用了多久，服务商报了思考用的 token 的另写 token；没记用时的（旧的历史）只写「思考」 */
+/**
+ * 思考：在想时写从开始想起走着的用时，想完写用了多久，没记用时的（旧的历史）只写「思考」；后面写 token，服务商报了思考用的 token 的
+ * 写它，没报的（在想时还没报）写按收到的字数估的
+ */
 function Reasoning({ item, streaming, open, onToggle }: ReasoningProps) {
   const now = useNow(streaming);
   const { durationMs, tokens } = item;
-  const label = streaming
+  const time = streaming
     ? tr('reasoningStreaming', { duration: duration(Math.max(0, now - item.at)) })
     : durationMs === undefined
       ? tr('reasoning')
-      : tokens === undefined
-        ? tr('reasoningDone', { duration: duration(durationMs) })
-        : tr('reasoningDoneTokens', { duration: duration(durationMs), tokens: compactNumber(tokens) });
+      : tr('reasoningDone', { duration: duration(durationMs) });
+  const count =
+    tokens === undefined
+      ? tr('reasoningTokensAbout', { tokens: compactNumber(approxTokens(item.text)) })
+      : tr('reasoningTokens', { tokens: compactNumber(tokens) });
+  const label = time + count;
   return (
     <div className="reasoning">
       <Disclosure expanded={open} onToggle={onToggle}>
@@ -669,6 +675,23 @@ function Reasoning({ item, streaming, open, onToggle }: ReasoningProps) {
       )}
     </div>
   );
+}
+
+/** 中日韩文字与全角符号 */
+const WIDE = /[\u2E80-\u9FFF\uA000-\uA4FF\uAC00-\uD7FF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFEF]/;
+
+/**
+ * 文字大约多少 token，只供显示：中日韩文字与全角符号每字约 0.6，其余每字约 0.3（常见模型的经验值）。估上下文用量的那一份为不超
+ * 限额保守取高（中文每字 1.5），拿来显示会比服务商报的实数高出一截
+ */
+function approxTokens(text: string): number {
+  let wide = 0;
+  let narrow = 0;
+  for (const char of text) {
+    if (WIDE.test(char)) wide++;
+    else narrow++;
+  }
+  return Math.round(wide * 0.6 + narrow * 0.3);
 }
 
 type ForwardFacts = NonNullable<NonNullable<Item<'user-message'>['forwards']>[number]['facts']>;
