@@ -1033,7 +1033,7 @@ describe('条目', () => {
     ]);
   });
 
-  it('房间里没发出去的标「未发出」：重试丢掉的那版、静默结束的、平台没收下的；owner 自己的会话不标', async () => {
+  it('房间里没发出去的标「未发出」：没过定稿校验的那版写原因（这一版是空的另出一条通知）、静默结束的、平台没收下的；owner 自己的会话不标', async () => {
     const { server, sm, host, openTurn } = await setup();
     const mine = await sm.createSession({ name: '我的' });
     host.events.use.on('outbound:message', msg => {
@@ -1048,10 +1048,19 @@ describe('条目', () => {
     const retried = openTurn(ROOM);
     await retried.text('第一版');
     await retried.replyCheck();
+    await retried.stream({ rejected: '缺失字段: mood' });
     await retried.text('第二版');
     await retried.replyCheck();
     await retried.reply('第二版');
     await retried.finish('replied');
+
+    const emptied = openTurn(ROOM);
+    await emptied.text('第一版不合格');
+    await emptied.replyCheck();
+    await emptied.stream({ rejected: 'JSON 解析失败' });
+    await emptied.replyCheck();
+    await emptied.stream({ rejected: '回复是空的' });
+    await emptied.finish('silent');
 
     const quiet = openTurn(ROOM);
     await quiet.text('想说又没说');
@@ -1061,19 +1070,27 @@ describe('条目', () => {
     await vi.waitFor(() => {
       const messages = c.timeline(ROOM, room).filter(i => i.kind === 'agent-message');
       expect(messages.map(m => [m.text, m.kind === 'agent-message' && m.undelivered?.reason])).toEqual([
-        ['第一版', expect.stringContaining('重试')],
+        ['第一版', '没有发出：缺失字段: mood'],
         ['第二版', expect.stringContaining('群已解散')],
+        ['第一版不合格', '没有发出：JSON 解析失败'],
         ['想说又没说', expect.stringContaining('静默')],
       ]);
+      expect(
+        c.timeline(ROOM, room).flatMap(i => (i.kind === 'notice' && i.topic === 'rejected' ? [i.text] : [])),
+      ).toEqual(['有一版回复是空的，没有发出：回复是空的']);
     });
 
     const ownTurn = openTurn(mine.id);
     await ownTurn.text('只给自己看');
     await ownTurn.replyCheck();
+    await ownTurn.stream({ rejected: 'JSON 解析失败' });
+    await ownTurn.replyCheck();
+    await ownTurn.stream({ rejected: '回复是空的' });
     await ownTurn.finish('silent');
     const ownMessages = c.timeline(mine.id, own).filter(i => i.kind === 'agent-message');
     expect(ownMessages).toHaveLength(1);
     expect(ownMessages[0]).not.toHaveProperty('undelivered');
+    expect(c.timeline(mine.id, own).filter(i => i.kind === 'notice')).toEqual([]);
   });
 
   it('房间里分条只发出了一部分的回复标「只发出了前 K 条」，不套「没有发出」', async () => {
@@ -3447,7 +3464,7 @@ describe('历史', () => {
     ).toBe('not-found');
   });
 
-  it('重试的各版正文各成一条：房间里最后一版是回复，之前的标「未发出」；owner 自己的会话不标', async () => {
+  it('重试的各版正文各成一条：房间里最后一版是回复，没过校验的那版标「没有发出」与原因（原因是文字对象）；owner 自己的会话不标', async () => {
     const { server, sm, archive } = await setup();
     const mine = await sm.createSession({ name: '我的' });
     for (const sessionId of [ROOM, mine.id]) {
@@ -3459,6 +3476,7 @@ describe('历史', () => {
         segments: [
           { type: 'reasoning_text', content: '想一想' },
           { type: 'text', content: '第一版' },
+          { type: 'rejected', reason: { i18n: 'zz-test', key: 'missing', source: '缺失字段: mood' } },
           { type: 'text', content: '第二版' },
         ],
       });
@@ -3468,7 +3486,7 @@ describe('历史', () => {
     const said = (items: SessionItem[]) =>
       items.flatMap(i => (i.kind === 'agent-message' ? [[i.text, i.undelivered?.reason]] : []));
     expect(said((await c.call('session/history', { sessionId: ROOM })).items)).toEqual([
-      ['第一版', expect.stringContaining('重试')],
+      ['第一版', '没有发出：缺失字段: mood'],
       ['第二版', undefined],
     ]);
     expect(said((await c.call('session/history', { sessionId: mine.id })).items)).toEqual([

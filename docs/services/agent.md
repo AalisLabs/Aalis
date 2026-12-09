@@ -49,7 +49,7 @@ export interface AgentService {
 | `agent:llm:after` | 每次 LLM 返回后 | `{ response, messages }` |
 | `agent:tool:before` | 每个工具执行前 | `{ name, args, toolCallContext }` |
 | `agent:tool:after` | 每个工具执行后 | `{ name, result, toolCallContext }` |
-| `agent:reply:before` | 定稿前，回复校验/修复 | `{ content, archiveContent?, visibleContent?, sessionId, …; retryRequested?, retryFeedback?, attempt?, maxRetries? }` |
+| `agent:reply:before` | 定稿前，回复校验/修复 | `{ content, archiveContent?, visibleContent?, sessionId, …; rejection?, retryFeedback?, attempt?, maxRetries? }` |
 | `agent:turn:after` | 回合终态（五条路径都发；这一轮被 `agent:turn:before` 拦下时不发） | `{ inputs, reply, outcome, error?, sessionId, turnId }`。`outcome ∈ 'replied'｜'silent'｜'aborted'｜'interrupted'｜'error'`；`error` 只在结局为 `error`、`interrupted` 时带，是一句原因 |
 
 钩子用 `hooks.use.middleware` 注册，`hooks` 描述符来自 `@aalis/api-hooks`（见 [api-hooks](../api/api-hooks.md)）。要让 TS 看到这些键，需把 `@aalis/api-agent` 加进依赖。
@@ -155,7 +155,7 @@ export default definePlugin({
 
 **新消息怎么处理（通道层）**：默认不打断在跑的一轮：真人消息叠进由真人消息开的那一轮或排在它之后，带来源的注入各自成一轮；会话的「新消息进来的方式」可以改成结束后追加或打断。规则见 [plugin-agent](../plugins/plugin-agent.md) 的「新消息怎么处理」。
 
-**reply:before 重试协议**：钩子可置 `retryRequested=true` + `retryFeedback` + `maxRetries`；用尽后若仍 `retryRequested` 强制把 `content` 置空。上游吐空流时同样按此重试，只是没有失败输出可回放，只追加反馈消息。
+**reply:before 重试协议**：钩子判这一版不合格时写 `rejection`（给人看的一句原因）、`retryFeedback`（给模型的反馈）与 `maxRetries`。agent 在时间线里这一版之后记一段 `rejected` 并推一条流式消息；重试次数不到 `maxRetries` 时带上反馈重新请求，到了就把 `content` 置空，这一轮不回复。上游吐空流时同样按此重试，只是没有失败输出可回放，只追加反馈消息。
 
 **落库口径**：`content` 是外发内容，`archiveContent` 缺省时等于 LLM 原文、是落库内容，`visibleContent` 缺省时等于 `content`、是可见正文。可见正文与落库内容不同时（如落库的是结构化输出的整串 JSON），agent 把它写进 assistant 消息 metadata 的 `visibleContent` 键（`WellKnownMetadataKeys.VisibleContent`）。
 

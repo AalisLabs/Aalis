@@ -6,6 +6,7 @@ import { hooks } from '../../packages/api-hooks/src/index.js';
 import { App, type BoundOf } from '../../packages/core/src/index.js';
 import personaPlugin from '../../packages/plugin-persona/src/index.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
+import { type TextRef, toSource } from '../../packages/schema-i18n/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 
@@ -13,6 +14,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 // 角色卡的 outputFormatRetries 必须真的传到重试闸：asCard 曾漏抄这个键，
 // 于是卡里写多少都被解析处当"未设"→ 一律回落缺省 1 次重试，写 0 也照样重试一次。
 // 真 fs 角色卡 + 真 agent:reply:before 钩子驱动（生产路径），断言 0 = 不重试。
+// 解不开的一版判不合格（rejection 写一句给人看的原因，带解析失败的说明），正文不动：重试还是丢掉由 agent 按名额定。
 // 回复只认卡上声明的回复字段：缺了就重试，不拿别名或别的字段顶上；没有 outputFormat 的卡不动回复，以 { 开头的照原样交出。
 // ════════════════════════════════════════════════════════════
 
@@ -64,7 +66,7 @@ describe('persona 角色卡 outputFormatRetries（真 fs + 真钩子）', () => 
     rmSync(base, { recursive: true, force: true });
   });
 
-  it('角色卡 outputFormatRetries: 0 → 不重试，首次不合格即丢弃', async () => {
+  it('角色卡 outputFormatRetries: 0 → 名额是 0，不合格的一版判不合格、带原因，正文不动', async () => {
     await boot('zz-no-retry');
 
     // 缺 mood 字段（声明字段必须齐全）→ 校验失败
@@ -77,8 +79,8 @@ describe('persona 角色卡 outputFormatRetries（真 fs + 真钩子）', () => 
     await host.hooks.use.run('agent:reply:before', data as never);
 
     expect(data.maxRetries).toBe(0);
-    expect(data.retryRequested).not.toBe(true);
-    expect(data.content).toBe('');
+    expect(toSource(data.rejection as TextRef)).toContain('缺失字段: mood');
+    expect(data.content).toBe('{"message":"你好"}');
   });
 
   it('角色卡未写该键 → 仍是缺省 1 次重试', async () => {
@@ -93,7 +95,7 @@ describe('persona 角色卡 outputFormatRetries（真 fs + 真钩子）', () => 
     await host.hooks.use.run('agent:reply:before', data as never);
 
     expect(data.maxRetries).toBe(1);
-    expect(data.retryRequested).toBe(true);
+    expect(data.rejection).toBeDefined();
   });
 
   it('带链接的纯文本回复触发重试时，只要求修正格式并保留应传达的正文', async () => {
@@ -107,7 +109,7 @@ describe('persona 角色卡 outputFormatRetries（真 fs + 真钩子）', () => 
     };
     await host.hooks.use.run('agent:reply:before', data as never);
 
-    expect(data.retryRequested).toBe(true);
+    expect(toSource(data.rejection as TextRef)).toContain('JSON 解析失败');
     expect(data.retryFeedback).toContain('只修正格式');
     expect(data.retryFeedback).toContain('保留本来需要传达的正文');
     expect(data.retryFeedback).not.toContain('汇报已完成 / 不想再对外发送新内容');
@@ -122,10 +124,10 @@ describe('persona 角色卡 outputFormatRetries（真 fs + 真钩子）', () => 
 
     expect(corrected.content).toBe(`报告已生成：${url}`);
     expect(corrected.visibleContent).toBe(`报告已生成：${url}`);
-    expect(corrected.retryRequested).not.toBe(true);
+    expect(corrected.rejection).toBeUndefined();
   });
 
-  it('显式空 message 可以静默；最终仍不合格则丢弃原始内容', async () => {
+  it('显式空 message 可以静默；重试的那一版不合格照样判不合格', async () => {
     await boot('zz-default');
     const silent: Record<string, unknown> = {
       sessionId: 'zz-silent',
@@ -136,7 +138,7 @@ describe('persona 角色卡 outputFormatRetries（真 fs + 真钩子）', () => 
     await host.hooks.use.run('agent:reply:before', silent as never);
     expect(silent.content).toBe('');
     expect(silent.visibleContent).toBe('');
-    expect(silent.retryRequested).not.toBe(true);
+    expect(silent.rejection).toBeUndefined();
 
     const invalid: Record<string, unknown> = {
       sessionId: 'zz-invalid',
@@ -145,8 +147,7 @@ describe('persona 角色卡 outputFormatRetries（真 fs + 真钩子）', () => 
       attempt: 1,
     };
     await host.hooks.use.run('agent:reply:before', invalid as never);
-    expect(invalid.retryRequested).toBe(false);
-    expect(invalid.content).toBe('');
+    expect(toSource(invalid.rejection as TextRef)).toContain('JSON 解析失败');
     expect(invalid.archiveContent).toBeUndefined();
   });
 
@@ -158,7 +159,7 @@ describe('persona 角色卡 outputFormatRetries（真 fs + 真钩子）', () => 
     const data: Record<string, unknown> = { sessionId: 'zz-missing', platform: 'test', content, attempt: 0 };
     await host.hooks.use.run('agent:reply:before', data as never);
 
-    expect(data.retryRequested).toBe(true);
+    expect(toSource(data.rejection as TextRef)).toContain('回复字段');
     expect(data.content).not.toBe(standIn);
   });
 

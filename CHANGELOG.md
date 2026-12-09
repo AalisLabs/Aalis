@@ -15,6 +15,10 @@
 - @aalis/plugin-mcp-client（破坏性）：工具档位去掉 `auto`（按工具自报的注解定门槛），加 `owner` 档并作缺省：没配档位的服务器全部工具只有 owner、要确认；写了 `auto` 的条目按无效跳过。删掉导出的 `deriveMcpToolPolicy`。
 - @aalis/plugin-image-sender：`send_attachment` 的 `kind` 加 `file`：任何格式照原样按文件发出，不核文件头；网址、会话附件与本机文件三种来源都收，本机文件照旧最多 100 MiB，门槛不变。发出的附件带原文件名：本机文件取文件名，会话附件取元信息里记的原文件名，网址不带。
 - @aalis/util-openai-compat（用它的各对话模型插件）、@aalis/plugin-llm-ollama：上游在状态码 200 的应答流里回一帧报错（`error` 字段有值，不是 null 或 false）时，按出错抛出「<服务商> 在应答流里报错」并带上上游说明，整帧摘录记 warn；原先跳过这一帧，交回一次没有内容的回复。
+- @aalis/api-agent（破坏性）：`agent:reply:before` 的 `retryRequested` 换成 `rejection`（这一版不合格，给人看的一句原因，可以是文字对象）。写了它，agent 在时间线里这一版之后记一段 `rejected` 并推一片带 `rejected` 的流式消息，重试次数不到 `maxRetries` 时带上 `retryFeedback` 重新请求，到了就丢掉正文、这一轮不回复；中间件不必再在用尽时自己清空正文。@aalis/schema-message：`ContentSegment` 加 `rejected`（`reason`），`StreamChunkMessage` 加 `rejected`。
+- @aalis/plugin-persona：结构化输出解不开时写 `rejection`「没按规定的格式回复：<原因>」，重试用尽时不再自己清空正文，由 agent 丢掉。
+- @aalis/plugin-agent：没落库回复的一轮（静默、被停下、被打断、出错），记回合记录的事件标记带上这一轮的时间线。
+- @aalis/plugin-session-server：房间里没过定稿校验的那一版标「没有发出：<原因>」，原先一律标「没有发出：格式校验没通过，已重试」；那一版什么也没说的另出一条通知（`topic` 为 `rejected`）「有一版回复是空的，没有发出：<原因>」。没落库回复的一轮刷新后从回合记录带的时间线还原她说过的话与工具卡，标法同实时推送，原先刷新后这些话就没了。不再按一轮说了几版推断重试：旧存档里没有 `rejected` 段的几版不再标「已重试」。
 - 同一次工具调用先获准读取文件、再请求对外发布时，WebUI 会显示第二张审批卡，owner 可以继续批准或拒绝。
 - 工作台在个人会话中支持从选定提问回滚到末尾，确认前列出涉及的轮次、消息和文件。回复结束后可以展开处理过程查看思考与工具记录。
 - 工具搜索默认把新发现的参数说明追加到对话末尾。插件市场支持分页、全目录搜索、刷新与按正式版或预发布版本安装。媒体等配置项有明确默认值时，插件设置直接显示该值。

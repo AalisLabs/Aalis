@@ -118,11 +118,11 @@ describe('人设服务按会话解析', () => {
     expect(svc.getSystemPrompt({ sessionId: 'other' })).not.toContain('只用英文回答');
     expect(svc.getSystemPrompt({ sessionId: 'plain' })).not.toContain('"message"');
     expect(svc.getSystemPrompt({ sessionId: 'other' })).toContain('"message"');
-    // 回复钩子同样按会话：不用结构化输出的会话不按格式解析，纯文本照旧交出、不要求重试
+    // 回复钩子同样按会话：不用结构化输出的会话不按格式解析，纯文本照旧交出、不判不合格
     const plain = await reply('plain', '你好');
     expect(plain.content).toBe('你好');
-    expect(plain.retryRequested).not.toBe(true);
-    expect((await reply('other', '你好')).retryRequested).toBe(true);
+    expect(plain.rejection).toBeUndefined();
+    expect((await reply('other', '你好')).rejection).toBeDefined();
   });
 
   it('回复经不经结构化输出按会话答：卡有输出格式、这个会话没关掉的经；关掉的、卡没有输出格式的不经', async () => {

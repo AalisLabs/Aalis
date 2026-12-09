@@ -75,11 +75,14 @@ import {
   type MergeContext,
   notAccepted,
   producedBy,
-  RETRIED,
+  REJECTED_TOPIC,
   readHistory,
+  rejectedEmpty,
   replyModel,
   spokenText,
   turnOf,
+  UNSENT,
+  unsentRejected,
 } from './history.js';
 import { t } from './texts.js';
 
@@ -116,14 +119,6 @@ function merge(
   return [...merged, ...sorted.slice(next).map(({ item }) => item)];
 }
 
-/** 房间里她没回复就收尾的一轮，说过的话按怎么收的尾写原因 */
-const UNSENT: Record<Exclude<Outcome, 'replied'>, TextRef> = {
-  silent: t('unsentSilent'),
-  aborted: t('unsentAborted'),
-  interrupted: t('unsentInterrupted'),
-  error: t('unsentError'),
-};
-
 interface Turn {
   turnId: string;
   sessionId: string;
@@ -154,7 +149,7 @@ interface Turn {
   lastDelta: number;
   /** 最近的一段思考：这次模型调用里思考用的 token 后到，记在它上面 */
   thought?: Item<'reasoning'>;
-  /** 最近一次工具调用之后她说的话：最后一版是回复，之前的是重试丢掉的 */
+  /** 最近一次工具调用或没过定稿校验的那一版之后她说的话：最后一条是回复 */
   candidates: Item<'agent-message'>[];
   outcome?: Outcome;
   /** 房间里她的回复，回合结束时看平台收没收下 */
@@ -371,8 +366,8 @@ export function createTimeline(deps: TimelineDeps) {
   }
 
   /**
-   * 她这一轮的回复：最后一版流式正文就是它（没有流式正文时是写下回复时新增的那一条，见 written；没写下的在这里新增），之前的几版
-   * 在房间里是重试丢掉的（见 unsent）。正文换成发往平台的这一份：流式的是模型的原样输出，结构化输出时是整串信封（带 pending，这时
+   * 她这一轮的回复：最后一条流式正文就是它（没有流式正文时是写下回复时新增的那一条，见 written；没写下的在这里新增），之前的几条
+   * 收起（见 unsent；没过定稿校验的几版判出时已收起）。正文换成发往平台的这一份：流式的是模型的原样输出，结构化输出时是整串信封（带 pending，这时
    * 去掉），平台收到的是解出的正文。agent 先落库回复再发出：写下回复时这一步已落定
    */
   function reply(turn: Turn, out: OutgoingMessage): void {
@@ -385,7 +380,7 @@ export function createTimeline(deps: TimelineDeps) {
     delete item.pending;
     if (out.modelInfo) item.model = replyModel(out.modelInfo);
     if (open && open !== item) complete(turn, open);
-    for (const discarded of unsent(candidates.slice(0, -1), turn.room ? RETRIED : undefined)) complete(turn, discarded);
+    for (const discarded of unsent(candidates.slice(0, -1))) complete(turn, discarded);
     complete(turn, item);
     if (turn.room) turn.replies.push({ message: out, item });
   }
@@ -534,6 +529,7 @@ export function createTimeline(deps: TimelineDeps) {
     if (chunk.reasoningDelta) append(turn, 'reasoning', chunk.reasoningDelta);
     if (chunk.contentDelta) append(turn, 'agent-message', chunk.contentDelta);
     if (chunk.toolCallProgress) generating(turn, chunk.toolCallProgress);
+    if (chunk.rejected !== undefined) rejected(turn, chunk.rejected);
     // 这次模型调用里思考用的 token：记在最近的一段思考上（就是这次调用推的最后一段），已收尾的再推一次
     const { thought } = turn;
     if (chunk.reasoningTokens !== undefined && thought) {
@@ -556,6 +552,26 @@ export function createTimeline(deps: TimelineDeps) {
       });
       complete(turn, notice);
     }
+  }
+
+  /**
+   * 这一版没过定稿校验（见 ContentSegment 的 rejected）：房间里说了话的标「没有发出」与原因，什么也没说的另出一条通知；之后说的
+   * 是新的一版
+   */
+  function rejected(turn: Turn, reason: string | TextRef): void {
+    if (turn.room && turn.candidates.length === 0) {
+      const notice = produce(turn, {
+        kind: 'notice',
+        itemId: `${turn.turnId}/${++turn.next}`,
+        turnId: turn.turnId,
+        at: Date.now(),
+        topic: REJECTED_TOPIC,
+        text: rejectedEmpty(reason),
+        attachments: [],
+      });
+      complete(turn, notice);
+    }
+    dropCandidates(turn, turn.room ? unsentRejected(reason) : undefined);
   }
 
   /**

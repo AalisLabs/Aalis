@@ -916,39 +916,25 @@ async function run(caps: Caps): Promise<void> {
       const message = err instanceof Error ? err.message : String(err);
       const preview = jsonStr.length > 300 ? `${jsonStr.slice(0, 300)}...` : jsonStr;
 
-      const maxRetries = outputFormat.retries;
-      const attempt = data.attempt ?? 0;
-      // 把允许的重试次数透给 agent，agent 据此决定循环次数
-      data.maxRetries = maxRetries;
-
-      if (attempt < maxRetries) {
-        // 还有重试名额：要求模型严格按照 outputFormat 重新输出 JSON
-        logger.use.debug(
-          `outputFormat 解码失败 (attempt=${attempt}/${maxRetries})，请求重试：${message}; json=${preview}`,
-        );
-        const fieldSpec = Object.entries(outputFormat.fields)
-          .map(
-            ([k, v]) =>
-              `  - "${k}"（${v.description ?? ''}${k === outputFormat.replyField ? '；最终回复内容写在这里' : ''}）`,
-          )
-          .join('\n');
-        data.retryRequested = true;
-        data.retryFeedback =
-          '你的上一条回复没有按照规定的 JSON 输出格式返回（解析失败原因：' +
-          message +
-          '）。请严格按照以下字段输出一个合法 JSON 对象（不要包 markdown 代码块，所有声明的字段都必须出现，缺一不可）：\n' +
-          fieldSpec +
-          '\n请勿输出任何 JSON 之外的文本。' +
-          '\n请只修正格式，保留本来需要传达的正文，并写入回复字段；确实不需对外回复时，才将回复字段留空（空字符串）。';
-      } else {
-        // 重试用尽：静默丢弃（避免原始 JSON 被当成回复发出）
-        logger.use.warn(
-          `outputFormat 解码连续 ${attempt + 1} 次失败（已用尽 ${maxRetries} 次重试），静默丢弃回复：${message}; json=${preview}`,
-        );
-        data.retryRequested = false;
-        data.retryFeedback = undefined;
-        data.content = '';
-      }
+      // 判不合格、透出允许的重试次数：重试还是丢掉由 agent 按名额定
+      logger.use.debug(
+        `outputFormat 解码失败 (attempt=${data.attempt ?? 0}/${outputFormat.retries})：${message}; json=${preview}`,
+      );
+      const fieldSpec = Object.entries(outputFormat.fields)
+        .map(
+          ([k, v]) =>
+            `  - "${k}"（${v.description ?? ''}${k === outputFormat.replyField ? '；最终回复内容写在这里' : ''}）`,
+        )
+        .join('\n');
+      data.maxRetries = outputFormat.retries;
+      data.rejection = t('replyRejected', { message });
+      data.retryFeedback =
+        '你的上一条回复没有按照规定的 JSON 输出格式返回（解析失败原因：' +
+        message +
+        '）。请严格按照以下字段输出一个合法 JSON 对象（不要包 markdown 代码块，所有声明的字段都必须出现，缺一不可）：\n' +
+        fieldSpec +
+        '\n请勿输出任何 JSON 之外的文本。' +
+        '\n请只修正格式，保留本来需要传达的正文，并写入回复字段；确实不需对外回复时，才将回复字段留空（空字符串）。';
     }
   });
 }

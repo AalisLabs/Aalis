@@ -28,4 +28,5 @@ export default defineLocale<Source>()({
   clearedAll: 'Cleared the persona state of all sessions',
   clearedSession: 'Cleared the persona state of this session',
   clearFailed: 'Clearing persona state failed: {error}',
+  replyRejected: 'Reply not in the required format: {message}',
 });

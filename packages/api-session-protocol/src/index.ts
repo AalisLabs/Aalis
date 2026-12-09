@@ -616,8 +616,8 @@ const itemBase = {
  * - agent-message：她的文字与附件（可以只有附件）、模型与这一轮的 token。一轮的回复写发往平台的正文：回复经结构化输出时
  *   模型交出的是整串信封，流式时照原样推、带 pending（还不是给人看的正文），回复发出时换成平台收到的正文、去掉 pending，没成为
  *   回复的收起时去掉 pending、留原样；历史里取 agent 记下的可见正文（schema-message 的 VisibleContent）；房间里没发出去的
- *   （工具调用之前说的、重试丢掉的、没回复就收尾的一轮里说的、平台没收下的）带 undelivered。没回复就收尾的一轮说的话不落库，
- *   只在实时推送里，历史里没有这几条；其余几种历史里同样标出；
+ *   （工具调用之前说的、没过定稿校验的那一版、没回复就收尾的一轮里说的、平台没收下的）带 undelivered，reason 写原因，历史里
+ *   同样标出（没回复就收尾的一轮从 agent 记在回合记录上的时间线还原）；
  * - reasoning：思考文字。想完（流式收尾）时带 durationMs：第一个到最后一个思考增量到的间隔；这次模型调用里思考用的 token 服务商报了
  *   的另带 tokens，调用结束才知道，记在这次调用最后一段思考上，那时已想完的再推一次。历史里同样还原，存档没记的（旧数据）没有；
  * - tool-call：工具名、参数、状态、流式输出（exec 等）、结果摘要、耗时；display 是按工具声明解析好的展示，没声明的没有，
@@ -634,6 +634,7 @@ const itemBase = {
  *   没人应答、撤销）状态是 denied。转到后台的调用带 taskId（后台任务的 id），结果是转后台时回给模型的那段，任务的状态、
  *   最后一行与输出看后台任务。sentToRoom、approvalId、settlement、taskId 与停止时还没结束随工具结果落库，历史里同样还原；
  * - notice：宿主事件（会话里的一步、插件发的宿主通知、工具调用达到上限等），topic 区分种类，canContinue 表示可以 turn/continue。
+ *   房间里没过定稿校验、什么也没说的一版是 topic 为 rejected 的一条，text 写原因，历史里同样还原。
  *   会话里的一步（schema-message 的 session:step，如识别附件、压缩）从开始推到结束：topic 是它的 kind，text 是报的一方给的那句，
  *   带 step，在做的为 running，做完、出错后为 ended、text 换成结果那一句；kind 与别的通知种类同名时同样按 step 认它是一步。
  *   在某一轮里、这一轮报出结局之前开始的带这一轮的 turnId。它只在实时推送与在做时的快照里，不进历史：排在开始时这个会话里写下的
@@ -708,7 +709,7 @@ export const SessionItemSchema = z.discriminatedUnion('kind', [
     undelivered: z.object({ reason: TextSchema }).optional(),
     /**
      * 结构化输出的一轮里她说的话还没定：text 是模型交出的信封原样，不是给人看的正文。回复发出时换成正文、去掉这一项；没成为回复的
-     * （工具调用之前说的、重试丢掉的、没回复就收尾的一轮里说的）收起时去掉这一项，text 留原样
+     * （工具调用之前说的、没过定稿校验的、没回复就收尾的一轮里说的）收起时去掉这一项，text 留原样
      */
     pending: z.literal(true).optional(),
   }),

@@ -15,7 +15,14 @@ import messageArchivePlugin from '../../packages/plugin-message-archive/src/inde
 import personaPlugin from '../../packages/plugin-persona/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
-import { type Message, type OutgoingMessage, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
+import { type TextRef, toSource } from '../../packages/schema-i18n/src/index.js';
+import {
+  type IncomingMessage,
+  type Message,
+  type OutgoingMessage,
+  type StreamChunkMessage,
+  WellKnownMetadataKeys,
+} from '../../packages/schema-message/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
@@ -34,6 +41,9 @@ import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 //   5. 回复的正文只剥漏出的协议标记：表格分隔行不改写，落库的时间线与正文同一份净化。
 //   6. 空闲开话题的提示是宿主写给模型的指令：以 system 指令块交出，照常带易变块；提示词贡献的落点同普通轮，
 //      历史为空时也不落到提示之后。
+//   7. 不合格的一版：时间线在它之后记一段 rejected（带 persona 写的原因），同时推一条流式消息；名额用完仍不合格的丢掉正文、
+//      这一轮静默，回合记录的标记带上这一轮的时间线。重试合格就停，不把名额用完；只转述宿主结果的一轮回空照样重试，
+//      不推流式消息，落库的回复不带时间线。
 // ════════════════════════════════════════════════════════════
 
 const AGENT_CONFIG = {
@@ -78,6 +88,7 @@ const plainCard = 'name: zz-plain\ndescription: 纯文本人设\nprompt: 正常�
 const CARDS: Record<string, string> = {
   'zz-fmt': fmtCard(false),
   'zz-client': fmtCard(true).replace('name: zz-fmt', 'name: zz-client'),
+  'zz-fmt2': `${fmtCard(false).replace('name: zz-fmt', 'name: zz-fmt2')}outputFormatRetries: 2\n`,
   'zz-plain': plainCard,
 };
 
@@ -106,19 +117,25 @@ describe('agent 定稿：空流重试与可见正文落库（outputFormat 人设
     const host = app.bind({ events, agent: agentService, memory, hooks });
     const sent: OutgoingMessage[] = [];
     const archived: Message[] = [];
+    const streams: StreamChunkMessage[] = [];
     host.events.use.on('outbound:message', msg => {
       sent.push(msg);
+    });
+    host.events.use.on('outbound:stream', chunk => {
+      streams.push(chunk);
     });
     host.events.use.on('assistant:message:archived', ({ message }) => {
       archived.push(message);
     });
-    const say = () =>
+    /** 说一句；extra 换掉这条输入的字段 */
+    const say = (extra: Partial<IncomingMessage> = {}) =>
       host.agent.use.handleMessage({
         content: '你好',
         sessionId: SESSION,
         platform: 'test',
         userId: 'u1',
         sessionType: 'private',
+        ...extra,
       });
     /** token:request 的快照交给 agent:llm:before 的消息 */
     const snapshot = async (): Promise<Message[]> => {
@@ -131,7 +148,7 @@ describe('agent 定稿：空流重试与可见正文落库（outputFormat 人设
       off();
       return seen;
     };
-    return { host, recorder, sent, archived, say, snapshot };
+    return { host, recorder, sent, archived, streams, say, snapshot };
   };
 
   beforeEach(() => {
@@ -156,6 +173,79 @@ describe('agent 定稿：空流重试与可见正文落库（outputFormat 人设
     expect(feedback.role).toBe('system');
     expect(String(feedback.content)).toContain('JSON');
     expect(retry.filter(m => m.role === 'assistant')).toEqual([]);
+  });
+
+  /** 时间线里不合格的标记：原因换成渲染好的原文，便于比较 */
+  const readable = (segments: Message['segments']) =>
+    segments?.map(s => (s.type === 'rejected' ? { type: s.type, reason: toSource(s.reason as TextRef) } : s));
+
+  it('不合格的一版：时间线在它之后记 rejected 与原因，同时推一条流式消息；重试合格的照常外发', async () => {
+    const { sent, archived, streams, say } = await boot('zz-fmt', [{ content: '不是 JSON' }, { content: RAW_JSON }]);
+    await say();
+
+    expect(sent.map(m => m.content)).toEqual(['你好呀']);
+    const reason = expect.stringContaining('JSON 解析失败');
+    expect(readable(archived[0].segments)).toEqual([
+      { type: 'text', content: '不是 JSON' },
+      { type: 'rejected', reason },
+      { type: 'text', content: RAW_JSON },
+    ]);
+    expect(streams.filter(c => c.rejected !== undefined).map(c => toSource(c.rejected as TextRef))).toEqual([reason]);
+  });
+
+  it('名额用完仍不合格（重试回空）：丢掉正文、这一轮静默，回合记录的标记带上这一轮的时间线', async () => {
+    const { host, sent, archived, say } = await boot('zz-fmt', [{ content: '不是 JSON' }, { content: '' }]);
+    await say();
+
+    expect(sent).toEqual([]);
+    expect(archived).toEqual([]);
+    const stored = await host.memory.use.getHistory(SESSION, Infinity);
+    const marker = stored.find(m => m.metadata?.[WellKnownMetadataKeys.TurnRecord] !== undefined);
+    expect(marker?.metadata?.[WellKnownMetadataKeys.TurnRecord]).toMatchObject({ outcome: 'silent' });
+    const reason = expect.stringContaining('JSON 解析失败');
+    expect(readable(marker?.segments)).toEqual([
+      { type: 'text', content: '不是 JSON' },
+      { type: 'rejected', reason },
+      { type: 'rejected', reason },
+    ]);
+  });
+
+  it('名额用完仍不合格的一版不外发、不落库成回复', async () => {
+    const { sent, archived, say } = await boot('zz-fmt', [{ content: '不是 JSON' }, { content: '还不是 JSON' }]);
+    await say();
+
+    expect(sent).toEqual([]);
+    expect(archived).toEqual([]);
+  });
+
+  it('允许重试 2 次、第一次重试就合格：外发它，不再请求', async () => {
+    const { recorder, sent, say } = await boot('zz-fmt2', [
+      { content: '不是 JSON' },
+      { content: RAW_JSON },
+      { content: '多出来的一次' },
+    ]);
+    await say();
+
+    expect(recorder.length).toBe(2);
+    expect(sent.map(m => m.content)).toEqual(['你好呀']);
+  });
+
+  it('只转述宿主结果的一轮回了空：照样重试，不推「这一版不合格」，落库的回复不带时间线', async () => {
+    const { recorder, sent, archived, streams, say } = await boot('zz-plain', [{ content: '' }, { content: '结果' }]);
+    await say({
+      content: '结果',
+      source: 'zz:probe',
+      userId: undefined,
+      people: [],
+      hostNotice: { kind: 'zz-probe', reportOnly: true },
+    });
+
+    expect(recorder.length).toBe(2);
+    expect(sent.map(m => m.content)).toEqual(['结果']);
+    expect(streams.filter(c => c.rejected !== undefined)).toEqual([]);
+    const reply = archived.find(m => m.role === 'assistant');
+    expect(reply?.content).toBe('结果');
+    expect(reply?.segments).toBeUndefined();
   });
 
   it('服务端解码：content 落整串 JSON，metadata 带解码后的可见正文', async () => {

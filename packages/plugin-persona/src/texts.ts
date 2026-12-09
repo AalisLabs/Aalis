@@ -1,4 +1,4 @@
-// 本插件自己的原文字典：显示名、配置项，按会话字段的称呼、说明与选项，/clear 的类型显示名与结果行
+// 本插件自己的原文字典：显示名、配置项，按会话字段的称呼、说明与选项，/clear 的类型显示名与结果行，回复不合格的原因
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -26,6 +26,7 @@ const SOURCE = {
   clearedAll: '所有会话角色状态已清空',
   clearedSession: '当前会话角色状态已清空',
   clearFailed: '角色状态清空失败：{error}',
+  replyRejected: '没按规定的格式回复：{message}',
 } as const;
 export type Source = typeof SOURCE;
 

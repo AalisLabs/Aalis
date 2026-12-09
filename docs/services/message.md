@@ -22,7 +22,7 @@
 | --- | --- | --- | --- |
 | `Message` | interface | `index.ts` | LLM 对话上下文消息主体：`role`/`content`/`toolCalls`/`name`/`kind`/`segments`/`images`/`audios`/`metadata` 等 |
 | `ToolCall` | interface | `index.ts` | assistant 消息的 `tool_calls` 载荷（OpenAI 协议字段：`id`/`type:'function'`/`function{name,arguments}`） |
-| `ContentSegment` | type（三联合） | `index.ts` | assistant 输出的有序时间线：`text` / `reasoning_text` / `tool_call`（后者带 `startTime`/`endTime` 与这次调用的 `callId`） |
+| `ContentSegment` | type（四联合） | `index.ts` | assistant 输出的有序时间线：`text` / `reasoning_text` / `tool_call`（带 `startTime`/`endTime` 与这次调用的 `callId`） / `rejected`（上一版没过定稿校验，带原因） |
 | `WellKnownRole` | type | `index.ts` | `'system' \| 'user' \| 'assistant' \| 'tool'`——chat 协议直接接受的四种 |
 | `MessageRole` | type | `index.ts` | `WellKnownRole \| (string & {})`——四种标准 + 任意扩展 role（如 `'notice'`） |
 

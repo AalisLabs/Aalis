@@ -86,8 +86,8 @@ describe('子会话不带人设', () => {
 
     const child = await reply('child', json);
     expect(child.content, '子会话的回复原样交出').toBe(json);
-    expect(child.retryRequested).not.toBe(true);
-    expect((await reply('child', '纯文本')).retryRequested, '纯文本不要求重试').not.toBe(true);
+    expect(child.rejection).toBeUndefined();
+    expect((await reply('child', '纯文本')).rejection, '纯文本不判不合格').toBeUndefined();
     const childVolatile = await volatile('child');
     expect(childVolatile).toContain('当前时间');
     expect(childVolatile).toContain('# 当前会话环境');

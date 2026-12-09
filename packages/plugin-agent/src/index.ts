@@ -785,9 +785,16 @@ class DefaultAgent implements AgentService {
     /** 这一轮落过工具调用组 */
     let savedGroups = false;
     /**
-     * 收尾：还没写回合记录的（静默、被停下、被打断、出错）落一条只带回合 id 与记录的事件标记，不进模型、不进摘要，会话服务据此在
-     * 历史里还原这一轮的结局；被停下、被打断的先落一条给下一轮的模型看的停下标记或被打断标记。再发 agent:turn:after。error 在
-     * 出错与被打断时给
+     * 这一轮的时间线：各次模型调用与工具执行的输出按到达的先后拼接，保留「思考、回答、工具、思考、回答」的交错，没过定稿校验的
+     * 那一版之后记一段 rejected
+     */
+    const turnSegments: ContentSegment[] = [];
+    /** 落库时带的时间线：只转述宿主结果的一轮不带（它不推流式片段） */
+    const shownSegments = () => (!reportOnly && turnSegments.length > 0 ? turnSegments : undefined);
+    /**
+     * 收尾：还没写回合记录的（静默、被停下、被打断、出错）落一条带回合 id、记录与这一轮时间线的事件标记，不进模型、不进摘要，会话
+     * 服务据此在历史里还原这一轮的结局与她没发出的话；被停下、被打断的先落一条给下一轮的模型看的停下标记或被打断标记。再发
+     * agent:turn:after。error 在出错与被打断时给
      */
     const end = async (
       outcome: TurnOutcome,
@@ -810,11 +817,13 @@ class DefaultAgent implements AgentService {
               : interruptedNote(toSource(error!), turnId),
           );
         }
+        const segments = shownSegments();
         await this.saveToMemory(sessionId, {
           role: 'system',
           kind: WellKnownKinds.EventMarker,
           content: '',
           timestamp: Date.now(),
+          ...(segments && { segments }),
           metadata: { [WellKnownMetadataKeys.TurnId]: turnId, [WellKnownMetadataKeys.TurnRecord]: recordOf(outcome) },
         });
       }
@@ -1076,9 +1085,7 @@ class DefaultAgent implements AgentService {
       /** 这一次模型回复里各工具调用在生成进度里配好的 callId 与工具名，按调用的位置 */
       let generating = firstResult.generating;
 
-      // 维护本轮（一次完整对话回合）的统一时间线 segments：
-      // 多次 LLM 调用 + 工具执行的输出按到达顺序拼接，保留模型原本的"思考/回答/工具/思考/回答"交错。
-      const turnSegments: ContentSegment[] = [...firstResult.segments];
+      turnSegments.push(...firstResult.segments);
 
       let response: ChatResponse = firstResult;
 
@@ -1405,21 +1412,26 @@ class DefaultAgent implements AgentService {
         if (reportOnly && (attemptedTools || !responseData.content.trim() || missingLink)) {
           responseData.content = '';
           responseData.maxRetries = Math.max(1, responseData.maxRetries ?? 0);
-          responseData.retryRequested = true;
+          responseData.rejection ??= t('reportOnlyRejected');
           responseData.retryFeedback =
             `${responseData.retryFeedback ?? ''}\n本轮只需转述已给出的宿主结果，不要调用工具或查询状态。` +
             '请沿用当前人设和规定的回复格式，给出包含结果与已有链接的非空回复。';
         }
+        const { rejection } = responseData;
+        if (rejection === undefined) return;
+        turnSegments.push({ type: 'rejected', reason: rejection });
+        if (!reportOnly) {
+          await this.caps.events.use.emit('outbound:stream', { sessionId, turnId, platform, rejected: rejection });
+        }
       };
       await validateReply();
 
-      // 重试循环：当 hook（如 persona 的 outputFormat 解析）报告 retryRequested 时，
-      // 把失败的 assistant 输出 + 系统反馈追加到消息列表，重新请求 LLM；最多按 maxRetries 次。
-      // maxRetries 由 hook 端写入（plugin-persona 从 outputFormat.retries 读取，默认 1）。
+      // 重试循环：hook（如 persona 的 outputFormat 解析）判这一版不合格时，把失败的 assistant 输出与系统反馈追加到消息列表，
+      // 重新请求 LLM，最多 maxRetries 次（由 hook 写入，plugin-persona 取 outputFormat.retries，缺省 1）。
       // 上游吐空流同样会被判不合格：此时没有可回放的失败输出，只追加系统反馈再请求一次。
       const maxRetries = Math.max(0, responseData.maxRetries ?? 0);
       let attempt = 0;
-      while (responseData.retryRequested && attempt < maxRetries) {
+      while (responseData.rejection !== undefined && attempt < maxRetries) {
         attempt++;
         this.logger.debug(
           `agent:reply:before 请求重试 (attempt=${attempt}/${maxRetries}, session=${sessionId}): ${responseData.retryFeedback ?? '(无反馈)'}`,
@@ -1450,24 +1462,22 @@ class DefaultAgent implements AgentService {
         accUsage(response.usage);
         rawLlmContent = response.content ?? '';
 
-        // 用新输出再次跑 hook；hook 端根据 attempt 决定继续重试或走兜底（静默丢弃）
+        // 用新输出再次跑 hook
         responseData.content = rawLlmContent;
         responseData.archiveContent = undefined;
         responseData.visibleContent = undefined;
-        responseData.retryRequested = false;
+        responseData.rejection = undefined;
         responseData.retryFeedback = undefined;
         responseData.attempt = attempt;
         await validateReply();
       }
 
-      // 双保险：循环结束后若 hook 仍标记 retryRequested（理论上 persona 已在用尽时自动走兜底），
-      // 强制把 content 置空，避免原始未校验内容被外发。
-      if (responseData.retryRequested) {
+      // 名额用完仍不合格：丢掉正文，这一轮不回复
+      if (responseData.rejection !== undefined) {
         this.logger.warn(
-          `agent:reply:before 重试用尽但 retryRequested 仍为 true，强制丢弃回复内容 (session=${sessionId})`,
+          `回复不合格、重试用尽 (${maxRetries} 次)，丢弃 (session=${sessionId})：${toSource(responseData.rejection)}; 原文=${rawLlmContent.slice(0, 300)}`,
         );
         responseData.content = '';
-        responseData.retryRequested = false;
       }
 
       replyContent = responseData.content;
@@ -1491,8 +1501,6 @@ class DefaultAgent implements AgentService {
       if (replyContent.trim().length === 0) {
         this.logger.debug(`空回复，跳过发送 (session=${sessionId})`);
       } else {
-        const visibleSegments = !reportOnly && turnSegments.length > 0 ? turnSegments : undefined;
-
         // 在 assistant 最终持久化时记录 modelInfo：前端从消息历史可还原 "这条回复
         // 由哪个 model 生成、用了多少 token"，方便用户验证模型切换是否生效。
         const turnModelInfo = {
@@ -1521,7 +1529,7 @@ class DefaultAgent implements AgentService {
           reasoningContent: reportOnly ? undefined : response.reasoningContent,
           timestamp: Date.now(),
           metadata: finalAssistantMetadata,
-          segments: visibleSegments,
+          segments: shownSegments(),
         });
         recorded = true;
 

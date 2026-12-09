@@ -246,6 +246,7 @@ describe('坏数据只坏它自己', () => {
       { role: 'assistant', content: null, toolCalls: 'oops', timestamp: 4 },
       { role: 'assistant', content: '', segments: 'oops', timestamp: 5 },
       { role: 'assistant', content: '', segments: [null, { type: 'tool_call', name: 5 }], timestamp: 6 },
+      { role: 'assistant', content: '', segments: [{ type: 'rejected', reason: 42 }], timestamp: 6.5 },
       { role: 'assistant', content: '想', reasoningContent: 5, timestamp: 7 },
       { role: 'user', content: 42, timestamp: 8, metadata: owner },
       { role: 'user', content: '时间不对', timestamp: '昨天', metadata: owner },
@@ -272,7 +273,7 @@ describe('坏数据只坏它自己', () => {
     const history = await c.call('session/history', { sessionId: id, limit: 3 });
     expect(history.items.map(brief).at(-1)).toBe('user-message:之后');
     // 没进历史的写明是哪个会话、几条，不默默丢掉
-    expect(warnings.filter(line => line.includes(id))).toContainEqual(expect.stringContaining('9 条'));
+    expect(warnings.filter(line => line.includes(id))).toContainEqual(expect.stringContaining('10 条'));
   });
 
   it('重复的 callId、只有调用没有结果、断在半截的回合：只影响自己那几条', async () => {

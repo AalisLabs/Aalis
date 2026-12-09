@@ -152,7 +152,7 @@ describe('token:usage 在每次模型调用之后发', () => {
     });
     host.hooks.use.middleware('agent:reply:before', async (data, next) => {
       if (data.attempt === 0) {
-        data.retryRequested = true;
+        data.rejection = '测试判不合格';
         data.maxRetries = 1;
       }
       await next();

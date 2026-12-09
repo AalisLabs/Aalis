@@ -851,6 +851,123 @@ describe('服务端归并的条目', () => {
     expect(said(false).map(([, reason]) => reason)).toEqual([undefined, undefined, undefined]);
   });
 
+  it('房间里没过定稿校验的几版标「没有发出」与原因，重试那一版是空的另出一条通知；没落库回复的一轮从回合记录的标记带的时间线还原，最后没过校验之外的话按结局标；owner 自己的会话不标', () => {
+    const record = (turnId: string, outcome: string) => ({
+      [WellKnownMetadataKeys.TurnId]: turnId,
+      [WellKnownMetadataKeys.TurnRecord]: { outcome, from: 0 },
+    });
+    const raw: Message[] = [
+      { role: 'user', content: '在吗', timestamp: 1, metadata: { [WellKnownMetadataKeys.TurnId]: 't1' } },
+      {
+        role: 'assistant',
+        content: '{"message":"在"}',
+        timestamp: 2,
+        segments: [
+          { type: 'text', content: '我先查' },
+          { type: 'tool_call', name: 'search', args: {}, result: 'ok' },
+          { type: 'text', content: '不是 JSON' },
+          { type: 'rejected', reason: 'JSON 解析失败' },
+          { type: 'text', content: '{"message":"在"}' },
+        ],
+        metadata: { ...record('t1', 'replied'), [WellKnownMetadataKeys.VisibleContent]: '在' },
+      },
+      { role: 'user', content: '人呢', timestamp: 3, metadata: { [WellKnownMetadataKeys.TurnId]: 't2' } },
+      {
+        role: 'system',
+        kind: WellKnownKinds.EventMarker,
+        content: '',
+        timestamp: 4,
+        segments: [
+          { type: 'text', content: '又不是 JSON' },
+          { type: 'rejected', reason: { i18n: 'zz-test', key: 'bad', source: '格式不对' } },
+          { type: 'text', content: '' },
+          { type: 'rejected', reason: '回复是空的' },
+        ],
+        metadata: record('t2', 'silent'),
+      },
+      {
+        role: 'system',
+        kind: WellKnownKinds.EventMarker,
+        content: '',
+        timestamp: 5,
+        segments: [{ type: 'text', content: '说到一半' }],
+        metadata: record('t3', 'aborted'),
+      },
+    ];
+    const shown = (room: boolean) =>
+      mergeArchive(raw, context(room), new Map()).flatMap(i =>
+        i.kind === 'agent-message'
+          ? [['agent', i.text, toSource(i.undelivered?.reason)]]
+          : i.kind === 'notice'
+            ? [['notice', toSource(i.text)]]
+            : i.kind === 'turn'
+              ? [['turn', i.outcome]]
+              : [],
+      );
+    expect(shown(true)).toEqual([
+      ['agent', '我先查', '没有发出：调用工具之前说的话不发到房间里'],
+      ['agent', '不是 JSON', '没有发出：JSON 解析失败'],
+      ['agent', '在', undefined],
+      ['turn', 'replied'],
+      ['agent', '又不是 JSON', '没有发出：格式不对'],
+      ['notice', '有一版回复是空的，没有发出：回复是空的'],
+      ['turn', 'silent'],
+      ['agent', '说到一半', '没有发出：这一轮已停止'],
+      ['turn', 'aborted'],
+    ]);
+    expect(shown(false)).toEqual([
+      ['agent', '我先查', undefined],
+      ['agent', '不是 JSON', undefined],
+      ['agent', '在', undefined],
+      ['turn', 'replied'],
+      ['agent', '又不是 JSON', undefined],
+      ['turn', 'silent'],
+      ['agent', '说到一半', undefined],
+      ['turn', 'aborted'],
+    ]);
+  });
+
+  it('回合记录不带时间线（旧存档）：不与这一轮的工具调用组成一组，话与工具卡的时刻照它们自己那条的', () => {
+    const turn = { [WellKnownMetadataKeys.TurnId]: 't9' };
+    const raw: Message[] = [
+      { role: 'user', content: '查一下', timestamp: 10, metadata: turn },
+      {
+        role: 'assistant',
+        content: '我查一下',
+        toolCalls: [{ id: 'c9', type: 'function', function: { name: 'read', arguments: '{}' } }],
+        timestamp: 11,
+        metadata: turn,
+      },
+      { role: 'tool', content: 'ok', toolCallId: 'c9', timestamp: 12, metadata: turn },
+      {
+        role: 'system',
+        kind: WellKnownKinds.EventMarker,
+        content: '',
+        timestamp: 13,
+        metadata: { ...turn, [WellKnownMetadataKeys.TurnRecord]: { outcome: 'aborted', from: 0 } },
+      },
+    ];
+    expect(mergeArchive(raw, context(true), new Map()).map(i => [i.kind, i.at])).toEqual([
+      ['user-message', 10],
+      ['agent-message', 11],
+      ['tool-call', 11],
+      ['turn', 13],
+    ]);
+  });
+
+  it('组外的工具结果（调用不在存档里）：不与之后的回复成一组，回复的条目 id 照它自己那条的', () => {
+    const turn = { [WellKnownMetadataKeys.TurnId]: 't8' };
+    const raw: Message[] = [
+      { role: 'user', content: '在吗', timestamp: 20, metadata: turn },
+      { role: 'tool', content: 'ok', toolCallId: 'gone', timestamp: 21, metadata: turn },
+      { role: 'assistant', content: '在', timestamp: 22, metadata: turn },
+    ];
+    expect(mergeArchive(raw, context(), new Map()).map(i => [i.kind, i.itemId])).toEqual([
+      ['user-message', '20'],
+      ['agent-message', '22/0'],
+    ]);
+  });
+
   it('条目带回合 id、说话人与 notice 的种类；同一份存档每次归并出同样的 itemId', () => {
     const raw: Message[] = [
       { role: 'user', content: '问', timestamp: 1, metadata: { platform: 'webui', userId: 'console' } },

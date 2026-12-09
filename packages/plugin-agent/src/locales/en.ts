@@ -79,4 +79,6 @@ export default defineLocale<Source>()({
     "[{count, plural, one {# image} other {# images}} attached, cannot be seen: this turn's main model is not registered as able to see images and no image recognition plugin is installed; mark the main model as able to see images in the model service, or install Multimodal media recognition and choose a vision model]",
   imagesUnreadable:
     '[{count, plural, one {# image could not be read and was} other {# images could not be read and were}} not handed to you]',
+  reportOnlyRejected:
+    'In a turn that only relays a host result, the reply called a tool, was empty or left out a link the host gave',
 });

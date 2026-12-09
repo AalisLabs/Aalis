@@ -51,6 +51,8 @@ export interface ToolCall {
  *   增量到的时刻（用于显示想了多久），tokens 是这次模型调用里思考用的 token（服务商报了才有，记在这次调用的最后一段思考上）
  * - tool_call：工具调用片段（startTime/endTime 用于时长展示；callId 同这次调用的 ToolCallContext.callId，
  *   历史里的工具卡据它与实时推送对上，参数没解析成、没有执行的调用没有）
+ * - rejected：上一版回复没过定稿校验（如结构化输出解不开），记在那一版之后；reason 是给人看的一句原因。上一个 rejected 或
+ *   工具调用之后说的话就是这一版，什么也没说的是空的一版
  *
  * 该数组若存在则为渲染顺序的真相；同时 message.content / reasoningContent
  * 仍保留为派生镜像，供 LLM API 与历史压缩等纯文本消费者使用。
@@ -66,7 +68,8 @@ export type ContentSegment =
       startTime?: number;
       endTime?: number;
       callId?: string;
-    };
+    }
+  | { type: 'rejected'; reason: string | TextRef };
 
 /**
  * 标准 LLM role（OpenAI / DeepSeek / Ollama 等 chat 协议直接接受的四种）。
@@ -608,6 +611,8 @@ export interface StreamChunkMessage {
    * 思考上
    */
   reasoningTokens?: number;
+  /** 这一版回复没过定稿校验，见 {@link ContentSegment} 的 rejected：判出时单独推一次 */
+  rejected?: string | TextRef;
   done?: boolean;
   /** 当工具调用次数达到上限时为 true，前端可据此提示用户继续 */
   toolLimitReached?: boolean;

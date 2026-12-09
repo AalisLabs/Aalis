@@ -24,12 +24,13 @@ import type { IncomingMessage, Message, TurnRecord } from '@aalis/schema-message
  * 依据它们：
  * - 落库的回复与工具结果在元数据里按 schema-message 登记的键（WellKnownMetadataKeys）记下回合与调用的 id、
  *   这一轮的模型与 token、她在这个平台上的身份；
- * - 房间里一轮只把最后一条回复交给平台，工具调用之前说的话与格式校验没通过而重试丢掉的几版不发出；
+ * - 房间里一轮只把最后一条回复交给平台，工具调用之前说的话与没过定稿校验的几版不发出；没过校验的那一版之后在时间线里记一段
+ *   rejected（schema-message 的 ContentSegment）；
  * - 输入在进入一轮时经 message-archive 归档（archiveIncoming 带这一轮的回合 id 与进入方式，记成登记的键 TurnId、TurnEntry；
  *   经 arrive 一到就记下的只补那一条，不带回合）。下文的「归档」都指经 archiveIncoming 记下或补完；一到就记下的那一条之后被放掉、
  *   丢掉或拦下时照样留在历史里。每一轮在 agent:turn:after 之前写一条回合记录（登记的键 TurnRecord：结局、来源与截断点，截断点是
- *   这一轮第一条输入的位置，schema-message 的 placeOf），记在最后落库的那条回复上，没有落库回复的一轮另落一条只带回合 id 与它的
- *   事件标记。会话服务按这两样还原时间线：不交回合时，输入不归进这一轮；不写回合记录时，历史里没有这一轮的结局与来源，压缩找不到
+ *   这一轮第一条输入的位置，schema-message 的 placeOf），记在最后落库的那条回复上，没有落库回复的一轮另落一条带回合 id、它与这一轮
+ *   时间线的事件标记。会话服务按这两样还原时间线：不交回合时，输入不归进这一轮；不写回合记录时，历史里没有这一轮的结局与来源，压缩找不到
  *   截断点、不压一到就记下的话。读会话历史当这一轮的上文时跳过截断点之后一到就记下、还没补成最终样子的各条（schema-message 的
  *   afterCut：还在判定、排着或插进这一轮的话，插进来的作为输入交给模型）；那时已判完、补成了最终样子的照常在上文里。被停下或被
  *   打断的一轮在历史里已有这一轮的输入或工具调用时，参考实现在回合记录之前另落一条停下标记（schema-message 的 TurnStopped，被停下
@@ -170,15 +171,12 @@ declare module '@aalis/api-hooks' {
       sessionId: string;
       platform?: string;
       /**
-       * 当中间件检测到回复无法满足约束（如 outputFormat 解析失败）时，
-       * 可将其置为 true 触发 agent 重试。agent 会按 `maxRetries` 循环重试，
-       * 用尽次数后若仍 true，会强制把 content 置空以避免错误内容外发。
+       * 这一版回复不合格（如结构化输出解不开）：中间件写一句给人看的原因（可以是文字对象）。agent 把它记进时间线（schema-message
+       * 的 ContentSegment rejected）并推一条流式消息；重试过的次数（attempt）不到 `maxRetries` 时带上 retryFeedback 请模型重写，
+       * 到了就丢掉正文，这一轮不回复
        */
-      retryRequested?: boolean;
-      /**
-       * 重试时附加给模型的反馈系统消息内容，描述本次失败原因与修复要求。
-       * 仅在 retryRequested === true 时生效。
-       */
+      rejection?: string | TextRef;
+      /** 重试时附给模型的反馈（系统消息）：失败原因与修复要求。只在写了 rejection、还要重试时用 */
       retryFeedback?: string;
       /**
        * 当前已重试的次数（首次进入 hook 时为 0；agent 每次重试后递增）。

@@ -3,15 +3,15 @@
 //
 // 读回的存档先按 schema-message 的 groupToolCalls 归组（夹在工具调用与结果之间的别的消息挪到这组之后）。她一轮的输出在存档里
 // 有两种格式：新格式是最后一条带时间线（segments）的回复，覆盖这一轮之前按旧格式落库的工具调用组；旧格式是分条的 assistant
-// （带 toolCalls）与 tool 结果。同一轮里相邻的 assistant 与 tool 消息成一组，两种格式都归并成按时间顺序的思考、正文与工具调用
+// （带 toolCalls）与 tool 结果。同一轮里相邻的 assistant、tool 消息与带时间线的回合记录（没落库回复的一轮）成一组，两种格式都归并成按时间顺序的思考、正文与工具调用
 // 条目；每次模型调用说的话各成一条（重试的各版不连在一起）。提问、通知与发出的附件各自单独成条（她发的附件是只有附件的她的
 // 消息，插件发的是带附件的通知）；提问的正文、附件与随附的转发取存档另记的发言人写的话（去掉转发的占位）、附件清单与转发，
 // 宿主通知另带它的 id 与给界面的事实，通知与事件标记的文字先取存档另记的文字对象（没记的旧记录取正文）。进了一轮的输入（提问
-// 与通知）带回合 id 与进入方式；agent 写的回合记录在它之后还原成回合条目（结局与来源），只带记录的事件标记不另成条。
+// 与通知）带回合 id 与进入方式；agent 写的回合记录在它之后还原成回合条目（结局与来源），记录它的事件标记不另成条。
 // 存档元数据只按 schema-message 登记的键读（WellKnownMetadataKeys），会话服务自己写进工具结果元数据的几个除外：工具卡的审批结算、「已发出」、回合停止时还没结束、命令的退出码与转到后台的
 // 任务 id 取自工具结果的元数据（会话服务在结果落库前写上），没有结果的调用（重启或中断）同样算没结束。
-// 房间里她只把最后的回复发进房间（api-agent 的约定）：工具调用之前说的话、重试丢掉的几版标「未发出」，平台没收下的回复
-// 按适配器记的投递失败标出，与实时推送一致。
+// 房间里她只把最后的回复发进房间（api-agent 的约定）：工具调用之前说的话、没过定稿校验的几版（时间线的 rejected，写原因）、
+// 没落库回复的一轮最后说的话（按结局）标「未发出」，平台没收下的回复按适配器记的投递失败标出，与实时推送一致。
 // ════════════════════════════════════════════════════════════
 
 import { type MemoryService, readRecent } from '@aalis/api-memory';
@@ -37,6 +37,7 @@ import {
   type MessageAttachment,
   type OutgoingMessage,
   parseAttachmentRefs,
+  type TurnRecord,
   WellKnownKinds,
   WellKnownMetadataKeys,
   withForwards,
@@ -53,8 +54,17 @@ export const HISTORY_PAGE = 100;
 
 /** 房间里她在工具调用之前说的话：agent 只把最后的回复交给平台 */
 export const BEFORE_TOOL_UNSENT = t('beforeToolUnsent');
-/** 房间里重试丢掉的几版：最后一版才是回复 */
-export const RETRIED = t('retried');
+/** 房间里她没回复就收尾的一轮，最后说的话按怎么收的尾写原因 */
+export const UNSENT: Record<Exclude<TurnRecord['outcome'], 'replied'>, TextRef> = {
+  silent: t('unsentSilent'),
+  aborted: t('unsentAborted'),
+  interrupted: t('unsentInterrupted'),
+  error: t('unsentError'),
+};
+/** 房间里没过定稿校验的那一版（时间线的 rejected）：说了话的标这一句，什么也没说的另出一条这个话题的通知（{@link rejectedEmpty}） */
+export const unsentRejected = (reason: string | TextRef) => t('unsentRejected', { reason });
+export const REJECTED_TOPIC = 'rejected';
+export const rejectedEmpty = (reason: string | TextRef) => t('rejectedEmpty', { reason });
 /**
  * 平台没收下她发出的消息，error 是投递结果给的原因原话：逐条发出停在中途的（sentPieces 是已发出的条数）写只发出了前几条，
  * 其余结果未知的（unconfirmed，可能已经送达）写可能已经发出，剩下的写没有发出
@@ -328,7 +338,7 @@ function recordedTurn(message: Message): Item<'turn'> | undefined {
  * 单独成条的存档消息：提问、通知（含压缩分隔线、指令的回复与平台事件合成的入站）、发出的附件（她发的是只有附件的她的消息，
  * 插件发的是带附件的通知，topic 同事件标记按来源取）。都带归进的回合 id（{@link turnOf}），与实时推送一样并进回合；进了一轮的
  * 提问与通知另带进入方式；随提问转发来的聊天记录另成 forwards（只带给界面的事实），文字里去掉它们的占位。她的回复
- * 与工具调用要成组归并，带回合记录的（只带记录的事件标记）、其余系统消息与组外的工具结果不显示，都回 undefined。itemId 缺省
+ * 与工具调用要成组归并，带回合记录的（记录它的事件标记）、其余系统消息与组外的工具结果不显示，都回 undefined。itemId 缺省
  * 按 {@link archivedItemId}
  */
 export function archivedItem(
@@ -405,10 +415,13 @@ export function archivedItem(
   return undefined;
 }
 
-/** 成组的消息：她的回复（不是发出的附件）与带 toolCallId 的工具结果 */
-const inGroup = (m: Message) => (m.role === 'assistant' && !sentRefs(m)) || (m.role === 'tool' && !!m.toolCallId);
+/** 成组的消息：她的回复（不是发出的附件）、带 toolCallId 的工具结果，与带时间线的回合记录（没落库回复的一轮记在它上面） */
+const inGroup = (m: Message) =>
+  (m.role === 'assistant' && !sentRefs(m)) ||
+  (m.role === 'tool' && !!m.toolCallId) ||
+  (!!m.segments?.length && m.metadata?.[WellKnownMetadataKeys.TurnRecord] !== undefined);
 
-/** agent 为她这一轮写下的产出：这一步的工具调用组、回复（成组的消息）与回合记录（只带记录的事件标记） */
+/** agent 为她这一轮写下的产出：这一步的工具调用组、回复（成组的消息）与回合记录（记录它的事件标记） */
 export const producedBy = (m: Message) => inGroup(m) || m.metadata?.[WellKnownMetadataKeys.TurnRecord] !== undefined;
 
 /** cur 接着 prev 在同一组：都是成组的消息，且属于同一轮（旧数据没记回合的不分） */
@@ -526,7 +539,8 @@ function recordedApproval(metadata: Record<string, unknown> | undefined) {
  * 参数不是对象的（旧存档里模型给出的 null、数组等）按空参数显示。带时间线的回复记着整轮：这一轮被并入的输入或先落库的
  * 附件把它隔成了几组时，前几组已出过的工具卡在 shownCalls 里，从最后一张出过的之后接着出。以回复收尾的一组，最后一次工具
  * 调用之后的最后一条是回复，记下了可见正文的显示它、不显示信封；房间里 failures 里有这一轮的就标平台
- * 没收下，其余她说的话标未发出
+ * 没收下，其余她说的话标未发出：没过定稿校验的那一版写校验的原因（什么也没说的另出一条通知），工具调用之前的写调用工具之前，
+ * 以回合记录收尾的一组最后说的写这一轮的结局
  */
 function mergeGroup(
   group: Message[],
@@ -538,6 +552,8 @@ function mergeGroup(
   const { ordered, lastAt, model, results, batches, replied, visible } = groupTimeline(group);
   const turnId = group.map(turnOf).find(id => id !== undefined);
   const items: SessionItem[] = [];
+  /** 这一版说的话：上一个 rejected 或工具调用之后的 */
+  const version: Item<'agent-message'>[] = [];
   const id = () => `${base}/${items.length}`;
   const earlier = ordered.map(s => s.type === 'tool_call' && s.callId !== undefined && shownCalls.has(s.callId));
   for (const segment of ordered.slice(earlier.lastIndexOf(true) + 1)) {
@@ -602,9 +618,34 @@ function mergeGroup(
           ...(start !== undefined && end !== undefined ? { durationMs: end - start } : {}),
           ...(tokens === undefined ? {} : { tokens }),
         });
+    } else if (segment.type === 'rejected') {
+      // 上一个 rejected 或工具调用之后说的话是没过校验的这一版
+      if (context.room && version.length === 0) {
+        items.push({
+          kind: 'notice',
+          itemId: id(),
+          turnId,
+          at: lastAt,
+          topic: REJECTED_TOPIC,
+          text: rejectedEmpty(segment.reason),
+          attachments: [],
+        });
+      }
+      if (context.room) for (const said of version) said.undelivered = { reason: unsentRejected(segment.reason) };
+      version.length = 0;
     } else {
-      items.push({ kind: 'agent-message', itemId: id(), turnId, at: lastAt, text: segment.content, attachments: [] });
+      const said: Item<'agent-message'> = {
+        kind: 'agent-message',
+        itemId: id(),
+        turnId,
+        at: lastAt,
+        text: segment.content,
+        attachments: [],
+      };
+      items.push(said);
+      if (said.text !== '') version.push(said);
     }
+    if (segment.type === 'tool_call') version.length = 0;
   }
   const shown = items.filter(i => !((i.kind === 'agent-message' || i.kind === 'reasoning') && i.text === ''));
   const lastCall = shown.map(i => i.kind).lastIndexOf('tool-call');
@@ -614,8 +655,13 @@ function mergeGroup(
   if (reply && visible !== undefined) reply.text = visible;
   if (reply && model) reply.model = model;
   if (context.room) {
+    // 没落库回复的一轮：最后说的、没标过的话按这一轮的结局写原因
+    const outcome = recordedTurn(group.at(-1) as Message)?.outcome;
+    const ended = outcome === undefined || outcome === 'replied' ? undefined : UNSENT[outcome];
     for (const { item, index } of said) {
-      if (item !== reply) item.undelivered = { reason: index < lastCall ? BEFORE_TOOL_UNSENT : RETRIED };
+      if (item === reply || item.undelivered) continue;
+      const reason = index < lastCall ? BEFORE_TOOL_UNSENT : ended;
+      if (reason) item.undelivered = { reason };
     }
     const failure = turnId === undefined ? undefined : failures.get(turnId);
     if (reply && failure !== undefined) reply.undelivered = { reason: failure };
@@ -669,7 +715,7 @@ export function mergeArchive(
   for (let i = 0; i < raw.length; ) {
     const message = raw[i] as Message;
     let end = i + 1;
-    if (message.role === 'assistant' && inGroup(message)) {
+    if (message.role !== 'tool' && inGroup(message)) {
       while (end < raw.length && sameGroup(raw[end - 1] as Message, raw[end] as Message)) end++;
       for (const item of mergeGroup(raw.slice(i, end), context, failures, shownCalls, idOf(message))) {
         if (item.kind === 'tool-call') shownCalls.add(item.itemId);
@@ -696,6 +742,7 @@ const isTime = (value: unknown) => finite(value) !== undefined;
 function wellFormedSegment(segment: unknown): boolean {
   if (!isRecord(segment)) return false;
   if (segment.type === 'text' || segment.type === 'reasoning_text') return isText(segment.content);
+  if (segment.type === 'rejected') return isText(segment.reason) || isTextRef(segment.reason);
   return (
     segment.type === 'tool_call' &&
     isText(segment.name) &&

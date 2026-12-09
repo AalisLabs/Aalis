@@ -199,6 +199,8 @@ interface OutgoingMessage {
 
 服务商报了一次模型调用里思考用的 token、这次调用推过思考时，agent 在这次调用的增量都推完之后另推一片 `reasoningTokens`，算在这次调用推的最后一段思考上。存档的时间线（`Message.segments`）里思考段（`reasoning_text`）同样记着它（`tokens`），另记这一段第一个与最后一个增量到的时刻（`startTime`、`endTime`）；会话服务据此给思考条目带上用时与 token。
 
+一版回复没过定稿校验时，agent 单独推一片 `rejected`（给人看的一句原因，可以是文字对象），时间线里这一版之后同样记一段 `rejected`（`reason`）；上一个 `rejected` 或工具调用之后说的话就是这一版。
+
 ## 工具函数（runtime exports）
 
 ```ts
