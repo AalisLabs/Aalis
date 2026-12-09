@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { llm } from '../../packages/api-llm/src/index.js';
-import { App, LogHub, services } from '../../packages/core/src/index.js';
+import { App, services } from '../../packages/core/src/index.js';
 import llmOllama from '../../packages/plugin-llm-ollama/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 两次刷新并发时，新模型只算一次新增：两次刷新都在等同一个模型的能力探测，先返回的那次登记它，
@@ -43,7 +44,7 @@ describe('plugin-llm-ollama: 并发刷新不重复计入新增', () => {
       }),
     );
 
-    const app = new App({ logLevel: 'warn', logHub: new LogHub() });
+    const app = new App({ logger: silentLogger() });
     provideEvents(app);
     await registerNetwork(app);
     apps.push(app);
@@ -85,7 +86,7 @@ describe('plugin-llm-ollama: 并发刷新不重复计入新增', () => {
       }),
     );
 
-    const app = new App({ logLevel: 'warn', logHub: new LogHub() });
+    const app = new App({ logger: silentLogger() });
     provideEvents(app);
     await registerNetwork(app);
     apps.push(app);

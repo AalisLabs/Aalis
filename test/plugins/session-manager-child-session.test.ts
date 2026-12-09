@@ -6,13 +6,14 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 背景：带 source 的注入回合（定时任务、编排）可能落在还没建档的会话上，createChildSession 原本对未建档的父
 // 直接抛「父会话不存在」，在这些会话里派子代理必败。
 // 契约：父档缺失时先 ensureSession 兜底建档，再挂子会话。
 
 async function setup() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   await registerHubs(app);
   const host = app.bind({ provide, events, sessionManager });
   host.provide.use(memory, fakeMemory() as never);

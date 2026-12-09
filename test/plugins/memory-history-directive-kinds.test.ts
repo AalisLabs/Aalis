@@ -12,6 +12,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { seedRooms } from '../fixtures/rooms.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { type RequestDraft, toolContext } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 跨会话注入不带指令类消息（安全）。
@@ -41,7 +42,7 @@ afterEach(async () => {
 });
 
 async function setup() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, services });

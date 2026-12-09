@@ -8,25 +8,24 @@
 
 ```typescript
 import { App } from '@aalis/core';
+import { DefaultLogger, LogHub } from '@aalis/schema-log';
 
-const app = new App({ logLevel: 'info' });
+const app = new App({ logger: new DefaultLogger('myapp', 'info', new LogHub()) });
 ```
 
 core 不感知"文件系统 / 进程 / 终端"等任何 I/O 概念，也不持有配置文档。插件从哪里来、配置存在哪里由宿主负责：
 宿主把插件定义连同各实例的配置与禁用标记经 `app.plugin` 交进来。重启与关机也是宿主的事：core 没有重启的概念，`stop()` 只把插件关完、不结束进程；宿主以 `host-restart`、`host-shutdown` 服务提供（见 [api-host-restart](../api/api-host-restart.md)、[api-host-shutdown](../api/api-host-shutdown.md)）。
 Node 宿主 `@aalis/runtime` 的做法见文末与 [运行态与配置文档](config.md)。
 
-`AppOptions` 的字段全部可选：
+`AppOptions` 只有一个字段，必给：
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `logLevel` | `LogLevel` | 默认 Logger 的级别；缺省 `'info'`。注入了 `logger` 时不用 |
-| `logHub` | `LogHub` | 自定义日志通道；缺省=`LogHub.default`（进程级共享）。注入了 `logger` 时不用 |
-| `logger` | `Logger` | 自定义 Logger 实现；缺省=`DefaultLogger`（根 scope 是 `app`，写入 logHub）。注入的实现须保证日志方法与 `child` 不抛错、日志方法不返回 thenable、`child` 交回的也是这样的 Logger；`app.logger` 就是注入的（或缺省的）这个对象。插件的子日志器在登记时经 `child` 派生（每条通过定义与配置校验的登记一次），它的各次激活共用同一个。插件管理器（作用域 `plugins`）的日志推迟一个微任务交给它，彼此先后不变：日志回调里发起的管理动作或 `stop()` 看到的是改完之后的状态；插件自己的日志不推迟。要按 App 固定日志时间戳，注入 `new DefaultLogger('aalis', level, hub, now)` |
+| `logger` | `Logger` | 宿主的 Logger 实现。core 只定接口、不带实现，也不读时钟：级别、去处与时间戳都是这个 logger 的事（`@aalis/schema-log` 有现成的 `DefaultLogger`，写进它的 `LogHub`）。注入的实现须保证日志方法与 `child` 不抛错、日志方法不返回 thenable、`child` 交回的也是这样的 Logger；`app.logger` 就是注入的这个对象。插件的子日志器在登记时经 `child` 派生（每条通过定义与配置校验的登记一次），它的各次激活共用同一个。插件管理器（作用域 `plugins`）的日志推迟一个微任务交给它，彼此先后不变：日志回调里发起的管理动作或 `stop()` 看到的是改完之后的状态；插件自己的日志不推迟 |
 
 构造时：
 
-- 初始化服务容器、logger 及根激活
+- 初始化服务容器与根激活，`app.logger` 就是传入的那一个
 - 创建 `ActivationHost`：直接登记 `provide` 的提供者来自举，再由根激活经 `provide` 独占登记其余四项基础服务
 - 创建 `PluginManager`，由根激活经 `provide` 独占登记 `pluginsService`：它在容器里是按调用方的激活交出门面的函数，门面上只有契约列出的方法；PluginManager 本体不外露；`getPlugin` 交出调用时刻的浅快照，不含内部激活记录
 

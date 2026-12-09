@@ -45,7 +45,7 @@ const issuesText = (issues: readonly SchemaIssue[]) =>
 const withAside = (text: TextRef, aside: TextRef | undefined) => (aside ? textClauses([text, aside]) : text);
 
 /** 插件失败的说明：没有时写「详见日志」 */
-const reasonOf = (entry: Pick<PluginStatusEntry, 'failure' | 'error'>) => failureText(entry) ?? t('seeLog');
+const reasonOf = (entry: Pick<PluginStatusEntry, 'failure'>) => failureText(entry) ?? t('seeLog');
 
 /** 裁掉的未声明字段的两句括注，没有的为空 */
 function fieldNotes(ignored: readonly string[], removed: readonly string[] = []) {
@@ -500,7 +500,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     // 禁用态只换上新配置、保持禁用，启用时按它激活
     const after = pm.getPlugin(pluginName);
     const failure =
-      after?.error !== undefined ? t('reactivateFailed', { name: pluginName, reason: reasonOf(after) }) : undefined;
+      after?.failure !== undefined ? t('reactivateFailed', { name: pluginName, reason: reasonOf(after) }) : undefined;
     const aside =
       after?.state === 'disabled' ? t('disabledNewConfig') : notYetActiveAfterApply(pm, caps, pluginName, after?.state);
     if (result.saveError !== undefined) {
@@ -598,7 +598,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     res.json({
       ok: true,
       message:
-        after?.error !== undefined
+        after?.failure !== undefined
           ? t('reloadFailed', { name: pluginName, reason: reasonOf(after) })
           : withAside(t('reloaded', { name: pluginName }), aside),
     });
@@ -696,7 +696,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     // 「已存在」
     const after = pm.getPlugin(instanceId);
     const failure =
-      after?.error !== undefined ? t('instanceFailed', { instance: instanceId, reason: reasonOf(after) }) : undefined;
+      after?.failure !== undefined ? t('instanceFailed', { instance: instanceId, reason: reasonOf(after) }) : undefined;
     const aside =
       after?.state === 'disabled' ? t('instanceDisabled') : notYetActiveAfterApply(pm, caps, instanceId, after?.state);
     if (result.saveError !== undefined) {

@@ -11,6 +11,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { removeTemp, skillSource, tempDir, writeSkill } from '../fixtures/skill-dirs.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 技能的设置页：过登记门槛，表格列全部登记（露出的名字、说明、来源、附属文件），选中一行在详情里看属性与 SKILL.md 正文；
@@ -55,7 +56,7 @@ async function boot({
     { 'scripts/run.sh': 'echo hi', ...files },
   );
   writeSkill(pack, 'zz-bundled', { description: '插件带的' });
-  app = new App({ logLevel: 'error' });
+  app = new App({ logger: silentLogger() });
   await registerHubs(app);
   pages = pageHost();
   app.bind({ provide }).provide.use(webuiServer, pages.service);

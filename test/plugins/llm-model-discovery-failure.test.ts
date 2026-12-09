@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { llm } from '../../packages/api-llm/src/index.js';
-import { App, LogHub, type PluginDefinition, services } from '../../packages/core/src/index.js';
+import { App, type PluginDefinition, services } from '../../packages/core/src/index.js';
 import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
 import llmOllama from '../../packages/plugin-llm-ollama/src/index.js';
 import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
+import { DefaultLogger, LogHub, summarizeError } from '../../packages/schema-log/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -105,7 +106,7 @@ async function world() {
     if (entry.level === 'warn') warns.push(entry.message);
     if (entry.level === 'error') errors.push(entry.message);
   });
-  const app = new App({ logLevel: 'info', logHub: hub });
+  const app = new App({ logger: new DefaultLogger('app', 'info', hub) });
   provideEvents(app);
   await registerNetwork(app);
   apps.push(app);
@@ -178,12 +179,12 @@ describe('没有可注册的模型：实例转 error，错误信息写明原因'
 
     const instance = app.plugins.getPlugin(plugin.name);
     expect(instance?.state).toBe('error');
-    expect(instance?.error, '错误信息没有写明原因').toContain(reason);
+    expect(summarizeError(instance?.failure), '错误信息没有写明原因').toContain(reason);
     if (mode !== 'empty') {
-      expect(instance?.error, '发现失败却说已连接').not.toContain('已连接');
+      expect(summarizeError(instance?.failure), '发现失败却说已连接').not.toContain('已连接');
       // 修法写在原因之前：原因里可能带着一段响应体
       const fix = plugin === llmOllama ? '确认 Ollama 在运行、baseUrl 写对' : '检查 apiKey、baseUrl 与网络';
-      expect(instance?.error, '错误信息没有写怎么修').toMatch(
+      expect(summarizeError(instance?.failure), '错误信息没有写怎么修').toMatch(
         new RegExp(`^取不到(?: Ollama 的)?模型列表，没有可注册的模型：${fix}`),
       );
     }
@@ -207,8 +208,8 @@ describe('没有可注册的模型：实例转 error，错误信息写明原因'
 
     const instance = app.plugins.getPlugin(llmOllama.name);
     expect(instance?.state).toBe('error');
-    expect(instance?.error, '错误信息没有写明原因').toContain('没有可用的对话模型');
-    expect(instance?.error, '错误信息没有点名被跳过的模型').toContain(model);
+    expect(summarizeError(instance?.failure), '错误信息没有写明原因').toContain('没有可用的对话模型');
+    expect(summarizeError(instance?.failure), '错误信息没有点名被跳过的模型').toContain(model);
     expect(warns).toEqual([]);
     expect(errors, `应只有一条激活失败日志: ${JSON.stringify(errors)}`).toHaveLength(1);
     expect(errors[0], '配置错误的日志不该带堆栈').not.toMatch(STACK_FRAME);
@@ -264,7 +265,9 @@ describe('启动时模型发现失败：日志不说「已连接」', () => {
         `注册结果没有说明发现失败: ${JSON.stringify(logs)}`,
       ).toBe(true);
     } else {
-      expect(app.plugins.getPlugin(plugin.name)?.error, '错误信息没有写明发现失败的原因').toContain('ECONNREFUSED');
+      expect(summarizeError(app.plugins.getPlugin(plugin.name)?.failure), '错误信息没有写明发现失败的原因').toContain(
+        'ECONNREFUSED',
+      );
     }
   });
 });
@@ -296,7 +299,7 @@ describe('关闭 discoverModels：不发发现请求、不记 warn，只注册 c
     await pluginsSettled(app);
 
     expect(app.plugins.getPlugin(plugin.name)?.state).toBe('error');
-    expect(app.plugins.getPlugin(plugin.name)?.error).toContain('缺少配置项 customModels');
+    expect(summarizeError(app.plugins.getPlugin(plugin.name)?.failure)).toContain('缺少配置项 customModels');
     expect(state.discoveryCalls).toBe(0);
   });
 });
@@ -343,8 +346,8 @@ describe('响应是 200 但不是模型列表：写明原因并带上响应摘�
 
     const instance = app.plugins.getPlugin(plugin.name);
     expect(instance?.state).toBe('error');
-    expect(instance?.error).toContain('响应不是模型列表');
-    expect(instance?.error, '没有带上响应摘录').toContain(excerpt);
+    expect(summarizeError(instance?.failure)).toContain('响应不是模型列表');
+    expect(summarizeError(instance?.failure), '没有带上响应摘录').toContain(excerpt);
   });
 
   it.each(withoutCustom)('$name / 不是 JSON：写明并带上一行摘录', async ({ plugin, config }) => {
@@ -352,7 +355,7 @@ describe('响应是 200 但不是模型列表：写明原因并带上响应摘�
     const { app, errors } = await world();
     await app.plugin(plugin, config);
 
-    const error = app.plugins.getPlugin(plugin.name)?.error ?? '';
+    const error = summarizeError(app.plugins.getPlugin(plugin.name)?.failure);
     expect(error).toContain('响应不是 JSON: <html> <head><title>portal</title></head> </html>');
     expect(error, '错误信息带着响应体里的换行').not.toMatch(/[\r\n]/);
     expect(errors, `应只有一条激活失败日志: ${JSON.stringify(errors)}`).toHaveLength(1);
@@ -364,7 +367,7 @@ describe('响应是 200 但不是模型列表：写明原因并带上响应摘�
     const { app } = await world();
     await app.plugin(plugin, config);
 
-    const error = app.plugins.getPlugin(plugin.name)?.error ?? '';
+    const error = summarizeError(app.plugins.getPlugin(plugin.name)?.failure);
     expect(error).toContain('响应不是模型列表');
     expect(error.endsWith('…'), '摘录没有截断').toBe(true);
     expect(error.length, `错误信息带着整段响应，长 ${error.length}`).toBeLessThan(1_000);
@@ -415,6 +418,6 @@ describe('baseUrl 不是 http 或 https 的完整地址、带用户名或密码�
     expect(errors[0], '配置错误的日志不该带堆栈').not.toMatch(STACK_FRAME);
     expect(modelIds(), '不该注册任何条目').toEqual([]);
     expect(state.discoveryCalls + state.shown.length, '不该发出请求').toBe(0);
-    for (const text of [instance?.error ?? '', ...logs]) expect(text).not.toContain(SECRET);
+    for (const text of [summarizeError(instance?.failure), ...logs]) expect(text).not.toContain(SECRET);
   });
 });

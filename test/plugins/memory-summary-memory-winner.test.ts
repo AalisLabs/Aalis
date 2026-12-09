@@ -10,6 +10,7 @@ import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { endTurn } from '../fixtures/memory-summary.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 一次摘要只认开头取到的 memory 实例。
@@ -99,7 +100,7 @@ afterEach(async () => {
 });
 
 async function setup(first: StubMemory, model: LLMModel) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks, compression });

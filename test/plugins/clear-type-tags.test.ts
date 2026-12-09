@@ -11,6 +11,7 @@ import personaPlugin from '../../packages/plugin-persona/src/index.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // /clear 的类型由处理它的插件经 memory:clear-type 登记，并按 memory:clear 结果行上的 type 判断显式指定的类型有没有处理者，
@@ -26,7 +27,7 @@ afterEach(async () => {
 async function world() {
   const base = mkdtempSync(join(tmpdir(), 'aalis-clear-tags-'));
   cleanups.push(() => rmSync(base, { recursive: true, force: true }));
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideHostPaths(app, base);

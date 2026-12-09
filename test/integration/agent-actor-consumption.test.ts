@@ -13,6 +13,7 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 名单的消费端（agent → ToolCallContext）。
@@ -32,7 +33,7 @@ async function runTurn(
   incoming: IncomingMessage,
   probe: { groups?: string[]; recorder?: ChatModelRequest[]; toolsConfig?: Record<string, unknown> } = {},
 ): Promise<ToolCallContext | undefined> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   await registerHubs(app);
   const host = app.bind({ tools, agent: agentService });
   const toolCallResponse: ChatResponse = {

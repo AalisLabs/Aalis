@@ -15,6 +15,7 @@ import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { provideRooms } from '../fixtures/rooms.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 出站的回复引用（OutgoingMessage.replyTo）：onebot 只给第一条分条加引用段，v11 与 v12 各按自己的消息段写法；
@@ -108,7 +109,7 @@ async function boot(protocol: 'v11' | 'v12') {
     });
   });
 
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);

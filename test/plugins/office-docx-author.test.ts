@@ -4,13 +4,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { reach } from '../../packages/api-reach/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
-import { App, LogHub, provide } from '../../packages/core/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import office from '../../packages/plugin-office/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { localDeps } from '../fixtures/local-deps.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { readZipEntries } from '../fixtures/zip-entries.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // Word 文档没给作者时，作者写应用的显示名：宿主经 host-paths 给出，不提供时按缺省。工具登记与存储是替身
@@ -23,7 +24,7 @@ afterEach(async () => {
 
 /** 激活 office，建一个文档、不给作者就保存，返回文档属性里的作者；给了 displayName 时宿主提供 host-paths */
 async function savedCreator(displayName?: string): Promise<string | undefined> {
-  const app = new App({ logLevel: 'error', logHub: new LogHub() });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   if (displayName !== undefined)
     provideHostPaths(app, join(tmpdir(), 'office-docx-author-unused'), undefined, 'zz', displayName);

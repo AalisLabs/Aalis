@@ -3,9 +3,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import mcpServer from '../../packages/plugin-mcp-server/src/index.js';
+import { summarizeError } from '../../packages/schema-log/src/index.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { freePort } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // mcp-server 经网络服务监听：主机名与来源先由网络服务核对，不过的不交给它，带着对的令牌也一样；监听地址不是本机回环时要网络
@@ -22,7 +24,7 @@ afterEach(async () => {
 /** 启动插件，工具服务是空的；交回端口与插件的状态 */
 async function start(bind = '127.0.0.1') {
   const port = await freePort();
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   app.bind({ provide }).provide.use(tools, {
     getAll: () => [],
@@ -90,7 +92,7 @@ describe('mcp-server 的入站核对', () => {
   it('监听地址不是本机回环、网络服务没打开开关：激活失败，原因写明怎么打开', async () => {
     const { plugin } = await start('192.0.2.1');
     expect(plugin?.state).toBe('error');
-    expect(plugin?.error).toContain(
+    expect(summarizeError(plugin?.failure)).toContain(
       '监听地址 192.0.2.1 不是本机回环地址：先在网络出口的「入站」里打开「允许监听本机以外的地址」。',
     );
   });

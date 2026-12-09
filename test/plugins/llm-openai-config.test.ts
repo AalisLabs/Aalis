@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type LLMModel, llm } from '../../packages/api-llm/src/index.js';
-import { App, LogHub, services } from '../../packages/core/src/index.js';
+import { App, services } from '../../packages/core/src/index.js';
 import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
+import { DefaultLogger, LogHub, summarizeError } from '../../packages/schema-log/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -56,7 +57,7 @@ async function start(config: Record<string, unknown>) {
   hub.onEntry(entry => {
     if (entry.level === 'warn') warns.push(entry.message);
   });
-  const app = new App({ logLevel: 'info', logHub: hub });
+  const app = new App({ logger: new DefaultLogger('app', 'info', hub) });
   provideEvents(app);
   await registerNetwork(app);
   apps.push(app);
@@ -64,7 +65,7 @@ async function start(config: Record<string, unknown>) {
   await pluginsSettled(app);
   const model = (): LLMModel => {
     const found = app.bind({ services }).services.use.all(llm)[0]?.instance;
-    if (!found) throw new Error(`未登记模型：${app.plugins.getPlugin(llmOpenai.name)?.error}`);
+    if (!found) throw new Error(`未登记模型：${summarizeError(app.plugins.getPlugin(llmOpenai.name)?.failure)}`);
     return found;
   };
   return { app, model, sent, requests, warns };
@@ -89,7 +90,7 @@ describe('baseUrl：缺省走官方默认；显式非法值拒绝激活', () => 
   ])('$name 时配置错误且不发请求', async ({ baseUrl }) => {
     const { app, requests } = await start({ apiKey: 'secret-key', baseUrl });
     expect(app.plugins.getPlugin(llmOpenai.name)?.state).toBe('error');
-    expect(app.plugins.getPlugin(llmOpenai.name)?.error).toContain('baseUrl');
+    expect(summarizeError(app.plugins.getPlugin(llmOpenai.name)?.failure)).toContain('baseUrl');
     expect(requests).toEqual([]);
   });
 
@@ -155,14 +156,14 @@ describe('apiKey 只在 OpenAI 官方端点必填', () => {
   it('别家端点显式写错 apiKey 类型：拒绝激活，不发无鉴权请求', async () => {
     const { app, requests } = await start({ baseUrl: GATEWAY.baseUrl, apiKey: { value: 'secret' } });
     expect(app.plugins.getPlugin(llmOpenai.name)?.state).toBe('error');
-    expect(app.plugins.getPlugin(llmOpenai.name)?.error).toContain('apiKey');
+    expect(summarizeError(app.plugins.getPlugin(llmOpenai.name)?.failure)).toContain('apiKey');
     expect(requests).toEqual([]);
   });
   it('官方端点、apiKey 为空串：实例转 error，点名 apiKey', async () => {
     const { app } = await start({ baseUrl: 'https://api.openai.com/v1', apiKey: '' });
 
     expect(app.plugins.getPlugin(llmOpenai.name)?.state).toBe('error');
-    expect(app.plugins.getPlugin(llmOpenai.name)?.error).toContain('缺少配置项 apiKey');
+    expect(summarizeError(app.plugins.getPlugin(llmOpenai.name)?.failure)).toContain('缺少配置项 apiKey');
   });
 
   it('别家端点不填 apiKey：照常激活，请求不带 Authorization', async () => {

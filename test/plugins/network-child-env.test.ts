@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { withoutProxyVariables } from '../../packages/api-process/src/index.js';
 import { App } from '../../packages/core/src/index.js';
 import { networkFor, registerNetwork } from '../fixtures/network.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 子进程的代理变量：代理变量一族（名字不分大小写）由 withoutProxyVariables 去掉；网络服务的 childEnv 在此之上按调用方实例的
@@ -14,7 +15,7 @@ afterEach(async () => {
 });
 
 async function childEnvOf(config: Record<string, unknown>) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerNetwork(app, config);
   return (await networkFor(app, 'spawner')).childEnv;

@@ -16,6 +16,7 @@ import { type StorageService, storage as storageService } from '../../packages/a
 import { App } from '../../packages/core/src/index.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // storage-local 的宿主控制文件兜底：密钥文件读写都拒、主配置拒写，不管经哪个根进来。
@@ -37,7 +38,7 @@ describe('storage-local 宿主控制文件兜底', () => {
     writeFileSync(join(home, 'aalis.config.yaml'), 'logLevel: info\n');
     // 工作区目录是指向数据目录上级的链接：workspace 根盖住了整个数据目录
     symlinkSync(base, join(home, 'workspace'));
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     provideHostPaths(app, home);
     await app.plugin(storageLocal);
     storage = app.bind({ storage: storageService }).storage.use;
@@ -107,7 +108,7 @@ describe('storage-local 宿主控制文件兜底', () => {
       // 工作区链接改指数据目录上级经 firmlink 的那条路径
       rmSync(join(home, 'workspace'));
       symlinkSync(`/System/Volumes/Data${base}`, join(home, 'workspace'));
-      const other = new App({ logLevel: 'error' });
+      const other = new App({ logger: silentLogger() });
       provideHostPaths(other, home);
       await other.plugin(storageLocal);
       try {

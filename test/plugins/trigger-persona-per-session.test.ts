@@ -14,6 +14,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { HUB_PLUGINS } from '../fixtures/hubs.js';
 import { phaseData } from '../fixtures/inbound-phase.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 名字表按会话取人设：会话的「人设」指定角色卡时，点名识别用那张卡的名字与昵称，别的会话照旧用主卡，两边不串。
@@ -59,7 +60,7 @@ async function boot() {
   writeFileSync(join(cardsDir, 'default.yaml'), 'name: 主卡名\nnick_name: [主卡昵称]\ndescription: d\nprompt: p\n');
   writeFileSync(join(cardsDir, 'bob.yaml'), 'name: 副卡名\nnick_name: [副卡昵称]\ndescription: d\nprompt: p\n');
 
-  app = new App({ logLevel: 'error' });
+  app = new App({ logger: silentLogger() });
   provideHostPaths(app, base);
   await Promise.all([
     ...HUB_PLUGINS.map(definition => app!.plugin(definition)),

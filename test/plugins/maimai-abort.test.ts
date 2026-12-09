@@ -11,6 +11,7 @@ import { provideEvents, registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 查分器请求接中止信号，与 timeoutMs 谁先到按谁停：工具接这次调用的（回合中止时停下），指令的契约不带信号，接本插件
@@ -43,7 +44,7 @@ function hangingApi(): AbortSignal[] {
 
 /** 只开工具的 maimai，返回工具注册表 */
 async function bootTools() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   apps.push(app);
   // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
@@ -75,7 +76,7 @@ describe('maimai 查询随中止停下', () => {
 
   it('指令途中停用：交给 fetch 的信号随之断开，不按连不上回', async () => {
     const sent = hangingApi();
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const host = app.bind({ provide, commands: commandsService });

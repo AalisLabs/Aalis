@@ -9,6 +9,7 @@ import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { provideSchedulerDeps } from '../fixtures/scheduler.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 配置里的一次性任务按闹钟做：响过就关。执行前把「任务名 + runAt」记进持久化文件，之后每次激活（宿主重启、重载本插件、
@@ -40,7 +41,7 @@ afterEach(async () => {
 
 /** 启动一个实例：storage 是 mem（换实例时文件留着），配置里放 jobs；返回执行过的任务名（按次）。激活落定即返回 */
 async function boot(mem: ReturnType<typeof memoryStorage>, jobs: unknown[]) {
-  app = new App({ logLevel: 'error' });
+  app = new App({ logger: silentLogger() });
   provideEvents(app);
   const host = app.bind({ provide, events });
   host.provide.use(cronEngine, cronEngineStub as never);

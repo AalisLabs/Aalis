@@ -9,6 +9,7 @@ import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { type TextRef, toSource } from '../../packages/schema-i18n/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 角色卡的 outputFormatRetries 必须真的传到重试闸：asCard 曾漏抄这个键，
@@ -29,7 +30,7 @@ describe('persona 角色卡 outputFormatRetries（真 fs + 真钩子）', () => 
   /** 选中的卡写成主卡 default.yaml */
   const boot = async (name: string): Promise<void> => {
     writeFileSync(join(base, 'self', 'persona', 'default.yaml'), CARDS[name]);
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     await registerHubs(app);
     provideHostPaths(app, base);
     // storage 先装：persona 要等存储在场才激活，这样登记它时就当场激活完

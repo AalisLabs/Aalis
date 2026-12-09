@@ -6,6 +6,7 @@ import { App, provide } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import userProfile from '../../packages/plugin-user-profile/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // user_profile_lookup：按 user_key，或按 platform + user_id 查一个用户的档案。
@@ -14,7 +15,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 const TS = Date.UTC(2026, 0, 15, 8, 0, 0);
 
 async function setup() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   await registerHubs(app);
   const host = app.bind({ provide, memory });
   host.provide.use(llm, { chat: async () => ({ content: '' }) } as never);

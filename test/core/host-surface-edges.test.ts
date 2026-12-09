@@ -1,14 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  App,
-  definePlugin,
-  defineService,
-  type LogEntry,
-  LogHub,
-  optional,
-  pluginsService,
-  provide,
-} from '../../packages/core/src/index.js';
+import { App, definePlugin, defineService, optional, pluginsService, provide } from '../../packages/core/src/index.js';
+import { DefaultLogger, type LogEntry, LogHub } from '../../packages/schema-log/src/index.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 宿主与插件用得到的接口里几处平时测不到的返回：选择层的 list()、默认 Logger 的级别、插件管理服务查不到插件时的返回。
 
@@ -24,7 +17,7 @@ function track(app: App): App {
 describe('选择层的 list()（规则 9、10）', () => {
   it('required 与 optional 的选择层都按挑选次序列出全部提供者的登记视图', async () => {
     const svc = defineService<{ id: string }>('__t:surface-all');
-    const app = track(new App({ logLevel: 'error' }));
+    const app = track(new App({ logger: silentLogger() }));
     const host = app.bind({ provide });
     host.provide.use(svc, { id: 'low' }, { entryId: 'root/low' });
     host.provide.use(svc, { id: 'high' }, { priority: 5, entryId: 'root/high' });
@@ -50,7 +43,7 @@ describe('默认 Logger', () => {
     const hub = new LogHub();
     const entries: LogEntry[] = [];
     hub.onEntry(entry => void entries.push(entry));
-    const app = track(new App({ logHub: hub }));
+    const app = track(new App({ logger: new DefaultLogger('app', 'info', hub) }));
     entries.length = 0;
     app.logger.debug('调试信息');
     app.logger.info('常规信息');
@@ -65,7 +58,7 @@ describe('provide 的登记日志', () => {
     hub.onEntry(entry => {
       if (entry.level === 'debug' && entry.message.startsWith('服务已注册')) registered.push(entry.message);
     });
-    const app = track(new App({ logLevel: 'debug', logHub: hub }));
+    const app = track(new App({ logger: new DefaultLogger('app', 'debug', hub) }));
     const svc = defineService<{ id: string }>('__t:surface-log');
     await app.plugin(
       definePlugin({
@@ -94,7 +87,7 @@ describe('provide 的登记日志', () => {
 
 describe('插件管理服务的快照', () => {
   it('getPlugin 查不到的实例返回 undefined，不抛', () => {
-    const app = track(new App({ logLevel: 'error' }));
+    const app = track(new App({ logger: silentLogger() }));
     const { plugins } = app.bind({ plugins: pluginsService });
     expect(plugins.use.getPlugin('nope')).toBeUndefined();
   });

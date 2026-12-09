@@ -13,6 +13,7 @@ import { defineTexts, type TextRef } from '../../packages/schema-i18n/src/index.
 import type { IncomingMessage, MessageAttachment } from '../../packages/schema-message/src/index.js';
 import { renderIn } from '../fixtures/host-language.js';
 import { emptyMediaCaps, ref } from '../fixtures/service-ref.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // MediaService 的处理器池：音频按 audio.prefer（processor.name）挑，没给或不在时按 priority 确定性回落；识图不经这里挑（只用
@@ -160,7 +161,7 @@ describe('MediaService LLM processor 缓存跟随 llm 偏好切换', () => {
     });
 
   it('偏好切到 B 后，prefer 留空的自动选择跟着换到 B', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     try {
       await app.plugin(llmProvider('zz-llm-a'));
       await app.plugin(llmProvider('zz-llm-b'));

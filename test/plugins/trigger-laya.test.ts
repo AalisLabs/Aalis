@@ -22,12 +22,13 @@ import {
   sessionManager,
 } from '../../packages/api-session-manager/src/index.js';
 import { trigger } from '../../packages/api-trigger/src/index.js';
-import { App, type LogEntry, LogHub, provide, services } from '../../packages/core/src/index.js';
+import { App, provide, services } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import layaPlugin from '../../packages/plugin-trigger-laya/src/index.js';
 import { createSelfCheck } from '../../packages/plugin-trigger-laya/src/self-check.js';
 import { defineTexts, localize, resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
+import { DefaultLogger, type LogEntry, LogHub } from '../../packages/schema-log/src/index.js';
 import { buildIncomingContent, type IncomingMessage, type Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { phaseData } from '../fixtures/inbound-phase.js';
@@ -257,7 +258,7 @@ async function setup(opts: SetupOptions = {}) {
   const logHub = new LogHub();
   const logs: LogEntry[] = [];
   logHub.onEntry(e => logs.push(e));
-  const app = new App({ logLevel: 'debug', logHub });
+  const app = new App({ logger: new DefaultLogger('app', 'debug', logHub) });
   booted.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, hooks, services, messageArchive });

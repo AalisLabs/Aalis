@@ -8,11 +8,12 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
-import { App, type LogEntry, LogHub, provide, services } from '../../packages/core/src/index.js';
+import { App, provide, services } from '../../packages/core/src/index.js';
 import schedulerPlugin, { scheduler } from '../../packages/plugin-scheduler/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { DefaultLogger, type LogEntry, LogHub } from '../../packages/schema-log/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { pageHost } from '../fixtures/page-host.js';
@@ -114,7 +115,7 @@ async function boot(
   const hub = new LogHub();
   const logs: LogEntry[] = [];
   const off = hub.onEntry(entry => void logs.push(entry));
-  const app = new App({ logLevel: 'info', logHub: hub });
+  const app = new App({ logger: new DefaultLogger('app', 'info', hub) });
   const pages = pageHost();
   cleanups.push(async () => {
     await app.stop();

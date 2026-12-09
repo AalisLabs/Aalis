@@ -7,6 +7,7 @@ import sessionManagerPlugin from '../../packages/plugin-session-manager/src/inde
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { adapterPlugin, ONEBOT_TYPES } from '../fixtures/session-settings.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 会话种类：入表时按父会话与出生平台推出并覆盖写入，调用方传的值与存储里的旧值都不采信。
 // 种类由纯函数 sessionKind 给出：子会话为 task，有出生平台为 room（含 owner 自己的私聊），其余为 owner。
@@ -20,7 +21,7 @@ afterEach(async () => {
 });
 
 async function setup(initial: Record<string, Record<string, unknown>> = {}) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, sessionManager });

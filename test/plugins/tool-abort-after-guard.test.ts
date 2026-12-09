@@ -5,6 +5,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 守卫（authority 的人工确认）可能等很久：期间回合被停下（停止键、禁言等）后，
@@ -12,7 +13,7 @@ import { toolRequest } from '../fixtures/tool-call.js';
 // ════════════════════════════════════════════════════════════
 
 async function setup() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
   await app.plugins.register(sessionValuesPlugin({}), {});

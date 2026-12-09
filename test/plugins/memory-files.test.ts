@@ -19,6 +19,7 @@ import memoryFiles from '../../packages/plugin-memory-files/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { openFilesMemory } from '../fixtures/files-memory.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 文件记忆：消息与元数据存成人能直接打开、搜索、手改的文件，位置向存储要（缺省 data:/memory）。
@@ -49,7 +50,7 @@ async function open(config?: Record<string, unknown>) {
 
 /** 在已有的目录上另开一个实例（另一个应用）：内存里什么都没有，全从文件读 */
 async function reopen(dir: string, config: Record<string, unknown> = {}): Promise<{ mem: MemoryService; app: App }> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   app.bind({ provide }).provide.use(storage, { resolveLocalPath: async () => dir } as unknown as StorageService);
   await app.plugins.register(memoryFiles, config);
   const mem = app.bind({ services }).services.use.get(memory);
@@ -643,7 +644,7 @@ describe('与内存后端逐项对照', () => {
     7, 99, 2024,
   ])('随机的写入（时间戳有重的、有晚到的）、归档、改与删之后，各种读法与内存后端相同；另开一个实例只从文件读也相同（种子 %i）', async seed => {
     const { mem, dir } = await open({ rangeQueryLimit: 5 });
-    const ref = new App({ logLevel: 'error' });
+    const ref = new App({ logger: silentLogger() });
     await ref.plugin(memoryInMemory, { rangeQueryLimit: 5 });
     const expected = ref.bind({ services }).services.use.get(memory) as MemoryService;
     let state = seed;
@@ -918,7 +919,7 @@ describe('存放位置', () => {
 
   /** 经插件激活，存储的解析换成 resolve；交回应用与它此刻选中的 memory */
   async function activate(config: Record<string, unknown>, resolve: StorageService['resolveLocalPath']) {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     app.bind({ provide }).provide.use(storage, { resolveLocalPath: resolve } as unknown as StorageService);
     await app.plugins.register(memoryFiles, config);

@@ -11,6 +11,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { turnInput } from '../fixtures/turn-input.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 关系图的「仅在群聊中注入」（groupOnly）按会话记下的多方标记判：根会话的聊天窗口是多方才注入（子会话取根会话的），
@@ -33,7 +34,7 @@ afterEach(async () => {
 
 /** 装上关系图插件（只开注入、仅群聊），会话表里是这些记录；会话管理不装时 sessions 为 undefined */
 async function boot(sessions: readonly Record<string, unknown>[] | undefined) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   await app.plugin(memoryInMemory);

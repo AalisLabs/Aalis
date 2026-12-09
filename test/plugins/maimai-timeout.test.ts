@@ -7,6 +7,7 @@ import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // MaimaiClient.request 的 fetch 此前不带 signal。工具执行面没有外层超时，对端不应答即那轮
@@ -45,7 +46,7 @@ describe('plugin-maimai: 查分器请求必须带超时', () => {
   });
 
   async function setup(timeoutMs?: number): Promise<ToolService> {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     provideEvents(app);
     apps.push(app);
     // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值

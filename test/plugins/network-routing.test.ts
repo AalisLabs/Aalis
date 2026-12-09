@@ -8,6 +8,7 @@ import { App, definePlugin, provide } from '../../packages/core/src/index.js';
 import networkPlugin from '../../packages/plugin-network/src/index.js';
 import { networkFor, registerNetwork } from '../fixtures/network.js';
 import { type FakeEgress, fakeEgress } from '../helpers/fake-egress.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 网络服务按调用方的插件实例选出口：按实例指定的优先，没指定的走默认出口，默认出口初始是直连；目标是本机回环的一律直连；
@@ -27,7 +28,7 @@ afterEach(async () => {
 });
 
 async function world(config: Record<string, unknown> = {}): Promise<App> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerNetwork(app, config);
   return app;

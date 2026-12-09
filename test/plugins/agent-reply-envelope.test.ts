@@ -26,6 +26,7 @@ import {
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // agent 定稿、外发与落库（真 fs 角色卡 + mock LLM + 真 persona 钩子）：
@@ -98,7 +99,7 @@ describe('agent 定稿：空流重试与可见正文落库（outputFormat 人设
 
   const boot = async (card: string, responses: ChatResponse[]) => {
     writeFileSync(join(base, 'self', 'persona', 'default.yaml'), CARDS[card]);
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     await registerHubs(app);
     provideHostPaths(app, base);
     await app.plugin(storageLocalPlugin, {});

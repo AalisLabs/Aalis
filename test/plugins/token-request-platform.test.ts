@@ -2,16 +2,18 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { TokenUsageEvent } from '../../packages/api-agent/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { App, LogHub } from '../../packages/core/src/index.js';
+import { App } from '../../packages/core/src/index.js';
 import agent from '../../packages/plugin-agent/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchive from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { localize, resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { openRoom } from '../fixtures/rooms.js';
 import { adapterPlugin, ONEBOT_TYPES } from '../fixtures/session-settings.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // token:request 的 platform：处理器按它解析模型、会话配置与提示词贡献方的
@@ -42,7 +44,7 @@ function requireActive(...names: string[]): void {
 }
 
 async function boot() {
-  app = new App({ logLevel: 'error' });
+  app = new App({ logger: silentLogger() });
   await registerHubs(app);
   const mockLLM = createMockLLMPlugin({});
   await app.plugin(mockLLM);
@@ -103,7 +105,7 @@ describe('token 日志节流状态随会话删除清理', () => {
     logHub.onEntry(e => {
       if (e.message.includes('[token-usage:')) lines.push(e.message);
     });
-    app = new App({ logLevel: 'info', logHub });
+    app = new App({ logger: new DefaultLogger('app', 'info', logHub) });
     await registerHubs(app);
     const mockLLM = createMockLLMPlugin({});
     await app.plugin(mockLLM);

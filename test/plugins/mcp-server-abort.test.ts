@@ -9,6 +9,7 @@ import { registerNetwork } from '../fixtures/network.js';
 import { freePort } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { within } from '../helpers/settling.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // mcp-server 替客户端调工具时，交给工具的中止信号随客户端取消这次调用（notifications/cancelled；连接断开、被新连接挤掉时
@@ -65,7 +66,7 @@ describe('mcp-server 交给工具的中止信号', () => {
 
   it('本插件停用：信号断开，在途的调用随之结束，停机落定', async () => {
     const port = await freePort();
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     const { seen, ended, service } = probeTools();
     app.bind({ provide }).provide.use(tools, service as never);
     await registerNetwork(app);

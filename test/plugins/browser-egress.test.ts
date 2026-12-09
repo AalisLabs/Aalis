@@ -12,6 +12,7 @@ import { networkFor, registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { type FakeEgress, fakeEgress } from '../helpers/fake-egress.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // tool-browser 的连接经它的出口：浏览器每次启动都显式带上网络服务给本实例的本机代理（--proxy-server）、撤掉回环绕过代理的
@@ -85,7 +86,7 @@ afterEach(async () => {
 async function start(browserConfig: Record<string, unknown>, proc?: object, browserEgress = 'metered') {
   const egress = await fakeEgress();
   egresses.push(egress);
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   provideEvents(app);
   const host = app.bind({ provide });

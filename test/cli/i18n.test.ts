@@ -9,7 +9,7 @@ import { i18n } from '../../packages/api-i18n/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import en from '../../packages/cli/src/locales/en.js';
-import { type Logger, optional, provide } from '../../packages/core/src/index.js';
+import { optional, provide } from '../../packages/core/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
@@ -43,7 +43,6 @@ const t = defineTexts({
 });
 
 const CONSOLE = { platform: 'webui', userId: 'console' };
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
@@ -64,7 +63,7 @@ async function setup({
 }) {
   const home = mkdtempSync(join(tmpdir(), 'aalis-cli-i18n-'));
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
-  const { app } = hostedApp({ plugins: { [i18nPlugin.name]: { language } } }, { logger: silent });
+  const { app } = hostedApp({ plugins: { [i18nPlugin.name]: { language } } });
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);

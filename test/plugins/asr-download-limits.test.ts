@@ -9,6 +9,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import asrOpenai from '../../packages/plugin-asr-openai/src/index.js';
 import asrWhisper from '../../packages/plugin-asr-whisper-cpp/src/index.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 两个 ASR 插件的远程音频下载与 plugin-media 同口径：带超时信号、20 MiB 流式限额。
@@ -78,7 +79,7 @@ function stubFetch(probe: Probe): void {
 }
 
 async function bootAsr(plugin: PluginDefinition, config: Record<string, unknown>, probe: Probe): Promise<ASRService> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   const host = app.bind({ provide, asr });
   host.provide.use(processService, {

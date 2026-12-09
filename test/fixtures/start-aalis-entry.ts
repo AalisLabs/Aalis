@@ -101,6 +101,8 @@ if (mode === 'tty' || mode === 'tty-respawn') {
   process.on('uncaughtException', err => appendFileSync(resolve(process.cwd(), 'uncaught.txt'), `${String(err)}\n`));
 }
 
+/** e2e-probe 经 host-logs 订阅到的实时日志条数 */
+let liveLogs = 0;
 const plugin = definePlugin({
   name: 'e2e-probe',
   configSchema: {
@@ -109,8 +111,9 @@ const plugin = definePlugin({
     // 密钥字段：值存进 secrets.yaml，first-config.json 记下的是解析后的原值
     token: { type: 'string', label: 'T', secret: true },
   },
-  uses: { provide, lifecycle, config, logger, shutdown: optional(hostShutdown) },
-  async apply({ provide, lifecycle, config, logger, shutdown }) {
+  uses: { provide, lifecycle, config, logger, shutdown: optional(hostShutdown), logs: optional(hostLogs) },
+  async apply({ provide, lifecycle, config, logger, shutdown, logs }) {
+    if (logs.present) logs.use.subscribe(() => liveLogs++);
     writeFileSync(resolve(process.cwd(), 'first-config.json'), JSON.stringify(config.use));
     if (gen === 2 && restartAt === 'gen2') writeFileSync(GEN2_APPLYING, '');
     // 指令服务的替身：配置文档里的服务偏好指向它
@@ -308,6 +311,7 @@ if (mode === 'daemon' || mode === 'default-loader' || (mode === 'restart' && gen
     JSON.stringify({
       probeConfig: host.get(hostConfig)?.getPluginConfig('e2e-probe') ?? null,
       preferred: host.preferred(commands) ?? null,
+      liveLogs: liveLogs > 0,
     }),
   );
   const root = app.bind({ provide });

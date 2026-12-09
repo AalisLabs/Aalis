@@ -6,6 +6,7 @@ import userRelation from '../../packages/plugin-user-relation/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -13,7 +14,7 @@ afterEach(async () => {
 });
 
 async function boot() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   await app.plugin(memoryInMemory);

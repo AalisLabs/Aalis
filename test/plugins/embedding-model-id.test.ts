@@ -6,6 +6,7 @@ import { App, type PluginDefinition, services } from '../../packages/core/src/in
 import embeddingOllama from '../../packages/plugin-embedding-ollama/src/index.js';
 import embeddingOpenai from '../../packages/plugin-embedding-openai/src/index.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // EmbeddingService.modelId 是向量空间标识：消费方（user-relation）把它并入向量
@@ -34,7 +35,7 @@ describe('embedding 提供者声明 modelId', () => {
   async function modelIdOf(plugin: PluginDefinition, config: Record<string, unknown>): Promise<string | undefined> {
     const fake = await startFake();
     servers.push(fake.server);
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerNetwork(app);
     await app.plugins.register(plugin, { ...config, baseUrl: fake.baseUrl });

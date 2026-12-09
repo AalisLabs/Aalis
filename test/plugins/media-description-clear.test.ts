@@ -20,6 +20,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { visionLLM } from '../fixtures/service-ref.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 图片描述缓存参与 memory:clear（/clear 与删除会话），按图片、视频各回一行、各标 type。
@@ -77,7 +78,7 @@ function fakeStorage(seed: Record<string, string>, { readError, readGate, writeG
 
 async function boot(seed: Record<string, string>, opts: StorageOpts = {}) {
   const store = fakeStorage(seed, opts);
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, hooks, media: mediaService, services });

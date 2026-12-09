@@ -3,7 +3,9 @@ import { type PluginSourceService, pluginSource } from '../../packages/api-plugi
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import customPluginsPlugin from '../../packages/plugin-custom-plugins/src/index.js';
+import { summarizeError } from '../../packages/schema-log/src/index.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // @aalis/plugin-custom-plugins：把自己的内容目录（self:/custom-plugins）交给宿主的插件来源接上，目录变了、静下来就叫宿主对一遍，
@@ -24,7 +26,7 @@ async function boot(options: { removal?: Promise<void>; addDirectory?: boolean }
   const calls: string[] = [];
   const rules: Array<(specifier: string) => boolean> = [];
   const watching = { change: undefined as (() => void) | undefined };
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   const host = app.bind({ provide });
   host.provide.use(storage, {
@@ -121,7 +123,7 @@ describe('plugin-custom-plugins', () => {
     const { app, calls } = await boot({ addDirectory: false });
     const entry = app.plugins.getPlugin(NAME);
     expect(entry?.state).toBe('error');
-    expect(entry?.error).toContain('宿主的插件来源不能从安装集之外的目录装载插件');
+    expect(summarizeError(entry?.failure)).toContain('宿主的插件来源不能从安装集之外的目录装载插件');
     expect(calls).toEqual([]);
   });
 });

@@ -13,6 +13,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { emptyMediaCaps } from '../fixtures/service-ref.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 出口形态变换：主模型 images 字段里绝不能出现附件引用原串
@@ -113,7 +114,7 @@ describe('transformModelImages：截断的图与边太长的图不交', () => {
 
 describe('agent:llm:before 中间件：主模型读描述时也必须过形态闸', () => {
   it('看图方式是识图模型时末条 user 的附件引用不会原样送到 provider（现场 400 的那条路径）', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     await registerHubs(app);
     const host = app.bind({ provide, hooks });
     // media 把 process / session-manager / storage 声明为 required：不放桩它就停在 pending，中间件根本没挂上。
@@ -143,7 +144,7 @@ describe('agent:llm:before 中间件：主模型读描述时也必须过形态�
   });
 
   it('同一轮两条带图的 user 消息（插进来的输入各带各的图）：每条都规范化，不只末条', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     await registerHubs(app);
     const host = app.bind({ provide, hooks });
     host.provide.use(processService, {} as never);
@@ -171,7 +172,7 @@ describe('agent:llm:before 中间件：主模型读描述时也必须过形态�
   });
 
   it('交原图时同一条消息里的截断的图与边太长的图不交、好图照交，正文后面写明几张交不出与原因', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     await registerHubs(app);
     const host = app.bind({ provide, hooks });
     host.provide.use(processService, {} as never);

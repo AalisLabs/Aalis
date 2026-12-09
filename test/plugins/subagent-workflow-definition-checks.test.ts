@@ -17,6 +17,7 @@ import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { passingReach } from '../fixtures/reach.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 编排定义的当场校验。
@@ -65,7 +66,7 @@ const contentFile = (...path: string[]) => join(base, 'self', 'subagent', ...pat
 const defsDir = () => contentFile('workflows');
 
 async function boot(): Promise<void> {
-  app = new App({ logLevel: 'error' });
+  app = new App({ logger: silentLogger() });
   await registerHubs(app);
   pages = pageHost();
   app.bind({ provide }).provide.use(webuiServer, pages.service);

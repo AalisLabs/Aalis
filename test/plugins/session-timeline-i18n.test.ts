@@ -15,7 +15,7 @@ import {
   sessionProtocol,
 } from '../../packages/api-session-protocol/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { type App, type Logger, provide } from '../../packages/core/src/index.js';
+import { type App, provide } from '../../packages/core/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import memorySummary from '../../packages/plugin-memory-summary/src/index.js';
@@ -74,8 +74,6 @@ const OWNER = { platform: 'webui', userId: 'console' };
 /** 预置在会话表里的房间 */
 const ROOM = 'onebot:10000:group:20001';
 
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
-
 const apps: App[] = [];
 const homes: string[] = [];
 afterEach(async () => {
@@ -88,7 +86,7 @@ afterEach(async () => {
  * 存储与 owner 判定是替身，会话表里预置了 ROOM。全局默认层的语言是 en，setLanguage 改它
  */
 async function setup({ summaryFails = false } = {}) {
-  const { app } = hostedApp(i18nSection(['en']), { logger: silent });
+  const { app } = hostedApp(i18nSection(['en']));
   apps.push(app);
   const home = mkdtempSync(join(tmpdir(), 'aalis-timeline-i18n-'));
   homes.push(home);

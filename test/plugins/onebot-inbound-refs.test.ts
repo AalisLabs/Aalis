@@ -29,6 +29,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { roomsDouble } from '../fixtures/rooms.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // onebot 入站按消息段渲染：落盘了的图片、语音、视频与文件，引用写在各自消息段的位置，落盘不了的写占位；引用消息里的图片按
@@ -149,7 +150,7 @@ async function boot(
     });
   });
 
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.push(() => app.stop());
   await registerHubs(app);
   await registerNetwork(app, opts.network);

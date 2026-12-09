@@ -8,6 +8,7 @@ import { App, definePlugin, provide } from '../../packages/core/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // /clear 的预检：各插件的 memory:clear 中间件先于消息清理运行，放行之后消息历史清不了，就留下「消息还在、摘要、待办、
@@ -21,7 +22,7 @@ afterEach(async () => {
 
 /** 记忆后端替身：只有两个清理方法；withMemory=false 时不提供记忆服务 */
 async function world(withMemory = true) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, commands: commandsService });

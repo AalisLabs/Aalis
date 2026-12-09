@@ -3,6 +3,7 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import { App } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 衰减回写（rewriteWeights）与 PageRank 回写（evictByQuota 第 4 步）按快照逐条写库，
@@ -24,7 +25,7 @@ afterEach(async () => {
  * 也可在 commitMetadata 执行前 / 执行后、返回前插入动作（让清空停在指定阶段）
  */
 async function makeWorld() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   const host = app.bind({ memory });
   await app.plugins.register(memoryInMemory, {});

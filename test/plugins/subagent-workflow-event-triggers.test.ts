@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { reach } from '../../packages/api-reach/src/index.js';
 import { tools as toolsService } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
-import { App, type Logger, LogHub, provide, services } from '../../packages/core/src/index.js';
+import { App, type Logger, provide, services } from '../../packages/core/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
 import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
@@ -13,6 +13,7 @@ import type { TriggerSpec, WorkflowDef } from '../../packages/plugin-subagent/sr
 import { TriggerManager } from '../../packages/plugin-subagent/src/workflow/triggers.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
@@ -105,7 +106,7 @@ describe('订阅不可作触发源的事件的定义', () => {
     logHub.onEntry(entry => {
       if (entry.level === 'warn') warnings.push(entry.message);
     });
-    app = new App({ logLevel: 'warn', logHub });
+    app = new App({ logger: new DefaultLogger('app', 'warn', logHub) });
     await registerHubs(app);
     pages = pageHost();
     app.bind({ provide }).provide.use(webuiServer, pages.service);

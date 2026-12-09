@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { type PackageManagerService, packageManager } from '../../packages/api-package-manager/src/index.js';
-import { type App, type Logger, provide } from '../../packages/core/src/index.js';
+import { type App, provide } from '../../packages/core/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import { createPackageManager, type PackageManagerDeps } from '../../packages/plugin-package-manager/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
@@ -20,7 +20,6 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 
 const TOKEN = 'zz-package-results-token-placeholder';
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 const t = defineTexts({
   ns: '@zz/package-results',
@@ -48,7 +47,7 @@ afterEach(async () => {
 
 async function setup(service: PackageManagerService = fake) {
   const port = await freePort();
-  const { app } = hostedApp(i18nSection(['en']), { logger: silent });
+  const { app } = hostedApp(i18nSection(['en']));
   provideEvents(app);
   provideMemoryStorage(app);
   apps.push(app);

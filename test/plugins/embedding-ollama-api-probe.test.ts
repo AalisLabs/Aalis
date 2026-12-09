@@ -5,6 +5,7 @@ import { type EmbeddingService, embedding } from '../../packages/api-embedding/s
 import { App, services } from '../../packages/core/src/index.js';
 import embeddingOllama from '../../packages/plugin-embedding-ollama/src/index.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 新旧 API 探测（真 HTTP 服务）：
@@ -59,7 +60,7 @@ describe('plugin-embedding-ollama: 新旧 API 探测', () => {
   });
 
   async function load(baseUrl: string): Promise<EmbeddingService> {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerNetwork(app);
     await app.plugins.register(embeddingOllama, { baseUrl, model: 'm', timeoutMs: 2000, retries: 0 });

@@ -16,9 +16,11 @@ import subagent from '../../packages/plugin-subagent/src/index.js';
 import todo from '../../packages/plugin-todo-list/src/index.js';
 import flat from '../../packages/plugin-vectorstore-flat/src/index.js';
 import lancedb from '../../packages/plugin-vectorstore-lancedb/src/index.js';
+import { summarizeError } from '../../packages/schema-log/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 const dbConnect = vi.hoisted(() =>
   vi.fn(async () => {
@@ -34,7 +36,7 @@ afterEach(async () => {
 });
 
 async function activate(plugin: PluginDefinition, config: Record<string, unknown>) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   apps.push(app);
   const calls: string[] = [];
@@ -84,7 +86,7 @@ describe('配置解析先于资源访问与工具注册', () => {
   ])('$plugin.name：显式无效 $field 拒绝激活', async ({ plugin, config, field }) => {
     const { entry, calls } = await activate(plugin, config);
     expect(entry?.state).toBe('error');
-    expect(entry?.error).toContain(field);
+    expect(summarizeError(entry?.failure)).toContain(field);
     expect(calls).toEqual([]);
     expect(dbConnect).not.toHaveBeenCalled();
   });
@@ -113,7 +115,7 @@ describe('配置解析先于资源访问与工具注册', () => {
   ])('$plugin.name：后置语义与分组开关拒绝无效值', async ({ plugin, config, field }) => {
     const { entry, calls } = await activate(plugin, config);
     expect(entry?.state).toBe('error');
-    expect(entry?.error).toContain(field);
+    expect(summarizeError(entry?.failure)).toContain(field);
     expect(calls).toEqual([]);
     expect(dbConnect).not.toHaveBeenCalled();
   });

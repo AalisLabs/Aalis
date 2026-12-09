@@ -5,6 +5,7 @@ import type { Activation } from '../../packages/core/src/orchestration/activatio
 import { Registry } from '../../packages/plugin-contributions/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { closeActivations, createActivationFixture, spawnActivation } from '../helpers/activation.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // plugin-contributions 的登记表经 contributions 门面（归属表）使用：全局键、同键替换、随激活撤回。
 
@@ -158,7 +159,7 @@ describe('plugin-contributions 登记表 / contributions 门面', () => {
   });
 
   it('reusable 同一定义多实例：贡献按实例 id 分命名空间，互不顶替、卸载其一不误清另一个', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     await registerHubs(app);
     const root = app.bind({ contributions });
     const definition = definePlugin({

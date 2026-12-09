@@ -8,7 +8,7 @@ import { processService } from '../../packages/api-process/src/index.js';
 import { sessionFields } from '../../packages/api-session-settings/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type VectorStoreService, vectorstore } from '../../packages/api-vectorstore/src/index.js';
-import { App, LogHub, provide, services } from '../../packages/core/src/index.js';
+import { App, provide, services } from '../../packages/core/src/index.js';
 import onebot from '../../packages/plugin-adapter-onebot/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
@@ -19,11 +19,13 @@ import todoList from '../../packages/plugin-todo-list/src/index.js';
 import userProfile from '../../packages/plugin-user-profile/src/index.js';
 import userRelation from '../../packages/plugin-user-relation/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { renderIn } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // /clear 按层清理（同一 App 装上持有各命名空间的插件，经 /clear 指令驱动）：
@@ -58,7 +60,7 @@ afterEach(async () => {
 
 /** backend：换用给定的记忆后端（不装 memory-inmemory），info 及以上的日志记进 logHub */
 async function world(backend?: { memory: MemoryService; logHub: LogHub }) {
-  const app = new App({ logLevel: backend ? 'info' : 'error', logHub: backend?.logHub });
+  const app = new App({ logger: backend ? new DefaultLogger('app', 'info', backend.logHub) : silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, services, commands: commandsService });

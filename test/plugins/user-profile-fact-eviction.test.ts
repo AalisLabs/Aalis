@@ -39,7 +39,7 @@ async function extract(facts: SeedFact[], reply: unknown) {
     error() {},
     child: () => logger,
   };
-  const app = new App({ logLevel: 'error', logger });
+  const app = new App({ logger });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, memory });

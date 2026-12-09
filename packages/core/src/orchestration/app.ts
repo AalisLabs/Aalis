@@ -2,7 +2,7 @@ import type { PluginManagerService } from '../types/app.js';
 
 import { ServiceContainer } from '../primitives/services.js';
 
-import { DefaultLogger, type Logger, LogHub, type LogLevel } from '../infrastructure/logger.js';
+import type { Logger } from '../infrastructure/logger.js';
 
 import { provide } from '../composition/core-services.js';
 import type { BoundOf, Uses } from '../composition/descriptors.js';
@@ -19,27 +19,14 @@ import { PluginManager } from './plugin.js';
  * App 构造选项
  *
  * core 不感知"文件系统 / 进程 / 终端"等任何 I/O 概念，也不持有配置文档：插件从哪里来、
- * 配置存在哪里、怎么重启都是宿主的事，core 只接收注册时交来的插件定义、配置与禁用标记。
- * 选项全部可省。
+ * 配置存在哪里、怎么重启、日志写到哪里都是宿主的事，core 只接收注册时交来的插件定义、配置与禁用标记。
  */
 export interface AppOptions {
-  /** 默认 Logger 的级别；缺省 'info'。注入了 `logger` 时不用 */
-  logLevel?: LogLevel;
   /**
-   * 注入自定义 LogHub。多 App 沙盒 / 集成测试 / 嵌入多实例场景下
-   * 可以传入 `new LogHub()`使每个 App 拥有独立的日志通道，不互相串台。
-   * 缺省 = `LogHub.default`（进程级共享，runtime sink 默认订阅的也是它）。注入了 `logger` 时不用
-   */
-  logHub?: LogHub;
-  /**
-   * 注入自定义 Logger 实现。
-   * 注入后 core 不再写 LogHub 管线——runtime 的 console/file/webui sink
-   * 监听的是 LogHub，是否对接由注入方自理。缺省 = DefaultLogger（根 scope 是 `app`，写入 logHub）。要按 App 固定日志时间戳，
-   * 注入 `new DefaultLogger('app', level, hub, now)`。
-   * 注入的实现须满足 {@link Logger} 写明的要求；`app.logger` 就是注入的（或缺省的）这个对象。
+   * 日志器：core 的日志都交给它，`app.logger` 就是这个对象；须满足 {@link Logger} 写明的要求。
    * 插件管理器（作用域 `plugins`）的日志推迟一个微任务交给它，彼此先后不变：日志回调里发起的管理动作或 `stop()` 看到的是改完之后的状态；插件自己的日志不推迟。
    */
-  logger?: Logger;
+  logger: Logger;
 }
 
 /**
@@ -49,8 +36,8 @@ export interface AppOptions {
  * 不接触任何外部 I/O。宿主需要的环境能力经 `AppOptions` 注入。
  *
  * @example
- * // 浏览器/嵌入式：插件与各自的配置由宿主直接交给 core
- * const app = new App({});
+ * // 浏览器/嵌入式：日志器、插件与各自的配置由宿主直接交给 core
+ * const app = new App({ logger });
  * await Promise.all([app.plugin(memoryPlugin, { maxItems: 100 }), app.plugin(agentPlugin)]);
  *
  * // Node 宿主由 @aalis/runtime 提供插件发现、配置文档与 fs/yaml/spawn 实现
@@ -67,8 +54,7 @@ export class App {
   readonly #stopped: Promise<void>;
 
   constructor(options: AppOptions) {
-    this.logger =
-      options.logger ?? new DefaultLogger('app', options.logLevel ?? 'info', options.logHub ?? LogHub.default);
+    this.logger = options.logger;
     // 1. 根激活。原语注册表不外露，插件与宿主都经描述符取用
     this.#host = new ActivationHost(new ServiceContainer(), this.logger);
     this.#stopped = this.#host.root.closed.then(() => this.logger.info('已停止'));

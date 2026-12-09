@@ -11,6 +11,7 @@ import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { provideSchedulerDeps } from '../fixtures/scheduler.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 定时任务的范围：
@@ -36,7 +37,7 @@ afterEach(async () => {
 });
 
 async function setup(config: Record<string, unknown> = {}) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   provideEvents(app);
   const host = app.bind({ provide, services });

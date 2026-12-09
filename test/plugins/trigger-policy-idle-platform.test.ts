@@ -10,6 +10,7 @@ import {
 } from '../../packages/plugin-trigger-policy/src/idle-scheduler.js';
 import { createState, type TriggerSessionState } from '../../packages/plugin-trigger-policy/src/state.js';
 import { fixedRef } from '../fixtures/service-ref.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 import { resolveTriggerPolicySettings } from './trigger-policy-config.js';
 
 // 背景：platform 档 all-quiet 策略在「已达标但无候选」和「根本没有活动记录」两种情形下
@@ -30,7 +31,7 @@ interface FakeFlow {
 
 /** global 是全局层的参数，sessions 是各会话自己设的（会话 id → 值）；调度器按会话现读 */
 function setup(global: Record<string, unknown>, sessions: Record<string, Record<string, unknown>> = {}) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   const bound = app.bind({ logger });
   const flow: FakeFlow = { muted: new Set(), cooling: new Set(), limited: new Set() };
   const trigger = { active: true };

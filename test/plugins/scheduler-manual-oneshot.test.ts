@@ -8,6 +8,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { provideSchedulerDeps } from '../fixtures/scheduler.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 没到点的一次性任务手动执行（计划任务页「立即执行」与服务的 triggerJob 都经它）算执行过：与到点同一条路走，先记下再执行，
@@ -36,7 +37,7 @@ afterEach(async () => {
 
 /** 起一个实例（配置里放 jobs），交回执行过的任务名（按次）与 scheduler 服务 */
 async function boot(mem: ReturnType<typeof memoryStorage>, jobs: unknown[]) {
-  app = new App({ logLevel: 'error' });
+  app = new App({ logger: silentLogger() });
   provideEvents(app);
   const host = app.bind({ provide, events, services });
   host.provide.use(cronEngine, {

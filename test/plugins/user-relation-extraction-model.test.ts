@@ -6,6 +6,7 @@ import { App, provide } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import userRelationPlugin from '../../packages/plugin-user-relation/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 关系图的提取模型（extractionModel）：provider 与 model 两项都填了才按它取，只填一项按没填处理，取 llm 服务按本插件偏好、
@@ -22,7 +23,7 @@ afterEach(async () => {
 
 /** 两家提供者：p-low/a（优先级低）与 p-high/b（优先级高，没指定时挑它）。跑一轮提取，返回被调的模型 */
 async function extractWith(extractionModel: Record<string, unknown>): Promise<string[]> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, memory });

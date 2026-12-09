@@ -1,12 +1,13 @@
 // ============================================================
 // failure.ts — 插件失败给人看的说明
 //
-// core 只存失败的原值（PluginStatusEntry.failure）与它的摘要（error），不碰字典。说明在这里按原值现取：挂了文字对象的错误
-// 取它，core 自己的失败按 code 给本包字典的说明，其余用 core 的摘要。出口只交出这里给的说明，不下发原值。
+// core 只存失败的原值（PluginStatusEntry.failure），不碰字典、不出文字。说明在这里按原值现取：挂了文字对象的错误
+// 取它，core 自己的失败按 code 给本包字典的说明，其余给原值的一行摘要。出口只交出这里给的说明，不下发原值。
 // ============================================================
 
 import type { CoreFailureCode, PluginStatusEntry } from '@aalis/core';
 import { isTextError, type TextRef } from '@aalis/schema-i18n';
+import { summarizeError } from '@aalis/schema-log';
 import { t } from './texts.js';
 
 /** core 自己的失败挂的数据属性（各 code 带哪几项见 core 的 CoreFailureCode） */
@@ -34,8 +35,10 @@ function describeFailure({ failure }: Pick<PluginStatusEntry, 'failure'>): TextR
 
 /**
  * 插件失败给人看的说明：挂了文字对象的错误（TextError、configError 等）取它，core 自己的失败按 code 给本包字典的说明，
- * 其余用 core 的摘要 error。没有失败时 undefined
+ * 其余给原值的一行摘要（错误消息后接 cause 链各层的首行）。没有失败时 undefined
  */
-export function failureText(entry: Pick<PluginStatusEntry, 'failure' | 'error'>): string | TextRef | undefined {
-  return isTextError(entry.failure) ? entry.failure.text : (describeFailure(entry) ?? entry.error);
+export function failureText(entry: Pick<PluginStatusEntry, 'failure'>): string | TextRef | undefined {
+  const { failure } = entry;
+  if (failure === undefined) return undefined;
+  return isTextError(failure) ? failure.text : (describeFailure(entry) ?? summarizeError(failure));
 }

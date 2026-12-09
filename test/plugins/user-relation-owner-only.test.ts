@@ -11,6 +11,7 @@ import type { IncomingMessage, Message } from '../../packages/schema-message/src
 import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 关系图不从受众只有 owner 的会话里提取：WebUI 与终端建的会话、对端是 owner 的平台私聊里的话不计数、不提取。按会话管理
@@ -32,7 +33,7 @@ afterEach(async () => {
  * withSessionManager 为假时不装会话管理
  */
 async function boot({ withSessionManager = true } = {}) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, memory });

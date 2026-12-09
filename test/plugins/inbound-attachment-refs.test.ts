@@ -32,6 +32,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { roomsDouble } from '../fixtures/rooms.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 存档的附件清单（metadata 的 Attachments）是附件判据认的「历史里系统记下的引用」：地址只取附件的 data 与预处理时写在附件
@@ -91,7 +92,7 @@ async function boot() {
       if (req.echo) ws.send(JSON.stringify({ status: 'ok', retcode: 0, data: { user_id: SELF }, echo: req.echo }));
     });
   });
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);

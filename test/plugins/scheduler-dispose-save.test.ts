@@ -9,6 +9,7 @@ import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { provideSchedulerDeps } from '../fixtures/scheduler.js';
 import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 动态任务的增删改排队下发整表写盘、不等它落定。拆卸若也不等，重启时新实例读文件读在旧实例那次写之前：
@@ -45,7 +46,7 @@ const job = (name: string) => ({
 
 /** 启动一个实例：真 tools 与 scheduler、内存 storage（slowWrites 时每次写盘慢 WRITE_MS）、假 cron-engine */
 async function start(slowWrites = false) {
-  app = new App({ logLevel: 'error' });
+  app = new App({ logger: silentLogger() });
   provideEvents(app);
   const mem = memoryStorage();
   const service = slowWrites

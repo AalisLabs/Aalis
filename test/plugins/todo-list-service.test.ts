@@ -6,6 +6,7 @@ import { App, provide } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import todoListPlugin from '../../packages/plugin-todo-list/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 待办服务（api-todo-list）：会话客户端经它读当前计划、清空计划。读到的就是工具写下的那份；
@@ -20,7 +21,7 @@ afterEach(async () => {
 });
 
 async function boot(enabled: boolean) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   await app.plugin(memoryInMemory, {});

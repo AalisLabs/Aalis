@@ -1,16 +1,16 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DefaultLogger } from '@aalis/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type ConfigDocument, ConfigSaveRefusedError } from '../../packages/api-host-config/src/index.js';
-import { LogHub } from '../../packages/core/src/index.js';
 import { type ConfigProvider, createConfigStore } from '../../packages/runtime/src/config-store.js';
 import { createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { NO_NOTES } from '../fixtures/app.js';
 import { quiet, settle, sleep, waitFor } from '../helpers/fs-watch.js';
 
-const configLogger = new DefaultLogger('aalis:config');
+const hub = new LogHub();
+const configLogger = new DefaultLogger('aalis:config', 'info', hub);
 
 // ════════════════════════════════════════════════════════════
 // 配置落盘的读-改-写竞态：save 此前不看盘上实况，整份覆写进程内的旧文档，
@@ -189,7 +189,7 @@ describe('save 写前比对磁盘实况', () => {
 describe('fs.watch 不可用', () => {
   it('告警一次，说明手改需重启才生效', () => {
     const warns: string[] = [];
-    const offHub = LogHub.default.onEntry(e => {
+    const offHub = hub.onEntry(e => {
       if (e.level === 'warn' && e.scope === 'aalis:config') warns.push(e.message);
     });
     try {
@@ -208,7 +208,7 @@ describe('fs.watch 不可用', () => {
 describe('fs.watch 出错', () => {
   it('告警并停止监听，不成为未捕获异常（未接 error 的 watcher 发 error 会带倒进程）', () => {
     const warns: string[] = [];
-    const offHub = LogHub.default.onEntry(e => {
+    const offHub = hub.onEntry(e => {
       if (e.level === 'warn' && e.scope === 'aalis:config') warns.push(e.message);
     });
     try {

@@ -1,13 +1,13 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DefaultLogger } from '@aalis/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { LogHub } from '../../packages/core/src/index.js';
 import { createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { atomicWrite, quiet, settle, waitFor } from '../helpers/fs-watch.js';
 
-const configLogger = new DefaultLogger('aalis:config');
+const hub = new LogHub();
+const configLogger = new DefaultLogger('aalis:config', 'info', hub);
 
 // ════════════════════════════════════════════════════════════
 // FsYamlConfigProvider 解析守卫 —— 坏配置必须有信号，好配置不受影响。
@@ -28,7 +28,7 @@ describe('FsYamlConfigProvider 解析守卫', () => {
     dir = mkdtempSync(join(tmpdir(), 'aalis-parse-guard-'));
     file = join(dir, 'aalis.config.yaml');
     warns = [];
-    offHub = LogHub.default.onEntry(e => {
+    offHub = hub.onEntry(e => {
       if (e.level === 'warn' && e.scope === 'aalis:config') warns.push(e.message);
     });
   });

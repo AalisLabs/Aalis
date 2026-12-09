@@ -4,6 +4,7 @@ import { App, provide } from '../../packages/core/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // once 记录按「现存定义集」清理：列目录失败那次启动看到的是空集，曾据此把记录全清——
@@ -36,7 +37,7 @@ function fakeStorage(listError: string) {
 /** 启动一次子代理插件再停掉（dispose 等落盘），返回运行历史文件里的 once 记录 */
 async function bootOnce(listError: string): Promise<Record<string, number>> {
   const store = fakeStorage(listError);
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   await registerHubs(app);
   // 宿主侧提供桩 storage：只实现本用例走到的那几个方法
   app.bind({ provide }).provide.use(storage, store.service as never);

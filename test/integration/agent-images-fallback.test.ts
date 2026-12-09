@@ -18,6 +18,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // media 缺席时的图片兜底（agent 侧）：
@@ -43,7 +44,7 @@ async function loadStack(
   recorder: ChatModelRequest[],
   opts: { media?: boolean; storage?: boolean; dataDir?: string; vision?: boolean } = {},
 ) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   await registerHubs(app);
   const host = app.bind({ provide, agent: agentService });
   await app.plugin(createMockLLMPlugin({ responses: [{ content: 'ok' }], recorder, vision: opts.vision ?? true }));

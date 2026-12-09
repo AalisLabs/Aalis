@@ -4,8 +4,9 @@ import { sessionAttachments } from '../../packages/api-media/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
-import { App, LogHub, provide } from '../../packages/core/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import fileReaderPlugin from '../../packages/plugin-file-reader/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { textPdf } from '../fixtures/file-heads.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -85,7 +86,7 @@ afterEach(async () => {
 async function uploaded(data: Buffer, sessionId = GROUP, agentSignal = new AbortController().signal) {
   const logHub = new LogHub();
   logHub.onEntry(entry => void warns.push(entry.message));
-  const app = new App({ logLevel: 'warn', logHub });
+  const app = new App({ logger: new DefaultLogger('app', 'warn', logHub) });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, hooks });

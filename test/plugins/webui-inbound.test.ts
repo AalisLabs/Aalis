@@ -32,7 +32,7 @@ async function start(host: string, port: number) {
     error: (message: string) => void logs.error.push(message),
     child: () => logger,
   };
-  const app = new App({ logLevel: 'info', logger });
+  const app = new App({ logger });
   apps.push(app);
   provideEvents(app);
   provideMemoryStorage(app);

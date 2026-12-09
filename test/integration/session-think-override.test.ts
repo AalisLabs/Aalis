@@ -16,6 +16,7 @@ import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/in
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话的深度思考档位端到端：/session.set 把模型与档位写进本会话层 → agent 每一轮按会话读，当前模型有这一档才把它装进请求，
@@ -80,7 +81,7 @@ function models(sent: Sent[]) {
 }
 
 async function loadStack(sent: Sent[]) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   await registerHubs(app);
   // 指令判门槛要权限服务：u1 是 owner，项与层的门槛都过
   app.bind({ provide }).provide.use(authority, {

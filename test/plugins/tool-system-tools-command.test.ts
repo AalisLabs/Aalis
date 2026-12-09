@@ -13,6 +13,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // /tools 列开着的工具组：缺 storage、process 的照列（调用时才报服务不可用），回复不带表情与勾。
@@ -25,7 +26,7 @@ afterEach(async () => {
 
 describe('/tools', () => {
   it('shell 开着但没有 process 服务：照列 shell', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const host = app.bind({ provide, commands: commandsService });

@@ -2,6 +2,7 @@ import { type MemoryService, memory } from '../../packages/api-memory/src/index.
 import { App, services } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import { SQLiteMemoryService } from '../../packages/plugin-memory-sqlite/src/index.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 import { fakeMongoMemory } from './fake-mongo.js';
 import { openFilesMemory } from './files-memory.js';
 
@@ -21,7 +22,7 @@ export const MEMORY_BACKENDS: ReadonlyArray<readonly [string, OpenMemory]> = [
   [
     'inmemory',
     async limits => {
-      const app = new App({ logLevel: 'error' });
+      const app = new App({ logger: silentLogger() });
       await app.plugin(memoryInMemory, limits);
       const mem = app.bind({ services }).services.use.get(memory);
       if (!mem) throw new Error('memory 服务未就绪');

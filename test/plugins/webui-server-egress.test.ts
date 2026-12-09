@@ -7,6 +7,7 @@ import { registerNetwork } from '../fixtures/network.js';
 import { fakeEgress } from '../helpers/fake-egress.js';
 import { loopbackOnly } from '../helpers/loopback-only.js';
 import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // WebUI 替网页做的出站经网络服务、走本实例的出口：插件市场连配置里的插件源（固定服务），图片代理取网页给的网址（不可信网址）。
@@ -25,7 +26,7 @@ afterEach(async () => {
 it('WebUI 的插件市场与图片代理经它的出口', async () => {
   const egress = await fakeEgress();
   cleanups.push(egress.close);
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.unshift(() => app.stop());
   provideEvents(app);
   provideMemoryStorage(app);

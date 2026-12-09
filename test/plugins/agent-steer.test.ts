@@ -45,6 +45,7 @@ import { toolRequest } from '../fixtures/tool-call.js';
 import { wrapMemory } from '../fixtures/wrap-memory.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 通道层：默认的进来方式下新消息从不打断在跑的一轮（另两种进来方式在文件末尾）。每个会话同一时刻最多一轮；真人消息插进由真人消息开、还收输入的一轮（每次调用模型之前，
@@ -127,7 +128,7 @@ async function boot(
     values?: Record<string, Record<string, unknown>>;
   } = {},
 ) {
-  const app = opts.levels ? hostedApp().app : new App({ logLevel: 'error' });
+  const app = opts.levels ? hostedApp().app : new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const model = new StepModel(opts.decide ?? ((_request, n) => ({ content: `回${n}` })));

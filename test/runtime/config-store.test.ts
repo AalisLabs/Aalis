@@ -340,7 +340,7 @@ describe('applyPluginConfig 按宿主的配置政策规范化提交（与配置�
       child: () => logger,
     };
     const store = createConfigStore({ logLevel: 'error', plugins: { p: section } });
-    const app = new App({ logLevel: 'error', logger });
+    const app = new App({ logger });
     apps.push(app);
     installHostConfig(app, store, opts);
     const seen: Record<string, unknown>[] = [];

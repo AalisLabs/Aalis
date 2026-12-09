@@ -6,7 +6,7 @@
 // ============================================================
 
 import type { LogFilter } from '@aalis/api-webui';
-import type { LogEntry, LogLevel } from '@aalis/core';
+import type { LogEntry, LogLevel } from '@aalis/schema-log';
 
 const LEVELS: readonly LogLevel[] = ['debug', 'info', 'warn', 'error'];
 

@@ -11,6 +11,7 @@ import sessionManagerPlugin from '../../packages/plugin-session-manager/src/inde
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 全量压缩期间她照常回了一轮：这一轮在切分点之后，落定后仍是活跃历史；下一轮的上下文是摘要，
@@ -29,7 +30,7 @@ it('压缩期间到达的一轮落定后仍是活跃的，下一轮的上下文�
   const gate = new Promise<void>(r => (release = r));
   const recorder: ChatModelRequest[] = [];
   let replies = 0;
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   await app.plugin(

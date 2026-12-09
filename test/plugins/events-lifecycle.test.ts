@@ -5,6 +5,7 @@ import eventsPlugin, { Bus } from '../../packages/plugin-events/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { closeActivations, createActivationFixture, spawnActivation } from '../helpers/activation.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // events 门面随插件激活的登记与撤回，以及提供者不在、重启、换人时的行为：经真实 App + plugin-events 驱动。
@@ -21,8 +22,8 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 
-function world(logger?: Logger): App {
-  const app = new App({ logLevel: 'error', logger });
+function world(logger: Logger = silentLogger()): App {
+  const app = new App({ logger });
   apps.push(app);
   return app;
 }

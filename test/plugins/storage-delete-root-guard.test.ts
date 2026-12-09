@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
-import { App, type LogEntry, LogHub } from '../../packages/core/src/index.js';
+import { App } from '../../packages/core/src/index.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
+import { DefaultLogger, type LogEntry, LogHub } from '../../packages/schema-log/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 
 // ════════════════════════════════════════════════════════════
@@ -30,7 +31,7 @@ describe('storage.delete 删根守卫 (真 fs)', () => {
     logs = [];
     const logHub = new LogHub();
     logHub.onEntry(entry => void logs.push(entry));
-    app = new App({ logLevel: 'info', logHub });
+    app = new App({ logger: new DefaultLogger('app', 'info', logHub) });
     provideHostPaths(app, base);
     await app.plugin(storageLocal);
     // 插件没激活的话 storage 没有提供者，测出来的「拒绝」就与守卫无关了

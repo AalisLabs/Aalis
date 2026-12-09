@@ -3,7 +3,7 @@ import { commands } from '../../packages/api-commands/src/index.js';
 import { type EmbeddingService, embedding } from '../../packages/api-embedding/src/index.js';
 import { type ChatModelRequest, type ChatResponse, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { App, definePlugin, LogHub, provide } from '../../packages/core/src/index.js';
+import { App, definePlugin, provide } from '../../packages/core/src/index.js';
 import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import {
@@ -15,6 +15,7 @@ import {
 } from '../../packages/plugin-user-relation/src/consolidate-llm.js';
 import userRelationPlugin, { RelationStore } from '../../packages/plugin-user-relation/src/index.js';
 import type { EntityNode, EventNode } from '../../packages/plugin-user-relation/src/types.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { ref } from '../fixtures/service-ref.js';
 
@@ -94,7 +95,7 @@ async function boot(opts: {
   hub.onEntry(entry => {
     if (entry.level === 'warn') warns.push(entry.message);
   });
-  const app = new App({ logLevel: 'warn', logHub: hub });
+  const app = new App({ logger: new DefaultLogger('app', 'warn', hub) });
   apps.push(app);
   await registerHubs(app);
   const signals: Array<AbortSignal | undefined> = [];

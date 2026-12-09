@@ -11,6 +11,7 @@ import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { freePort, isListening, webuiCookie } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // persist 模式的 token 存在 storage 里：storage 是必需依赖，它不在时本插件不起；起来时先读回持久化的 token（没有就写下这次
@@ -66,7 +67,7 @@ describe('webui-server 的 token 与访问凭据文件', () => {
     base = mkdtempSync(join(tmpdir(), 'aalis-webui-token-'));
     mkdirSync(join(base, 'state'), { recursive: true });
     port = await freePort();
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     provideEvents(app);
     provideHostPaths(app, base);
     await registerNetwork(app);

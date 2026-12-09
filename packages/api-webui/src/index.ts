@@ -4,10 +4,11 @@
 // 事件类型、管理面 REST（rest.ts）、主题的令牌表与文件格式（theme.ts），以及服务描述符。
 
 import type { UnmetService } from '@aalis/api-doctor';
-import type { LogEntry, LogLevel, PluginState } from '@aalis/core';
+import type { PluginState } from '@aalis/core';
 import { defineService } from '@aalis/core';
 import type { SchemaIssue } from '@aalis/schema-config';
 import type { TextRef } from '@aalis/schema-i18n';
+import type { LogEntry, LogLevel } from '@aalis/schema-log';
 import type { Notice, NoticeHandle, PageDefinition, PageHandle, PagePlacement } from './page.js';
 import { t } from './texts.js';
 

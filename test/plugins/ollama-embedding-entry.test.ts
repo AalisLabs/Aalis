@@ -4,6 +4,7 @@ import { App } from '../../packages/core/src/index.js';
 import ollama from '../../packages/plugin-llm-ollama/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // /api/show 说了话就是权威：探测成功但映射不出对话能力（embedding 专用模型报
@@ -30,7 +31,7 @@ function stubOllama(caps: Record<string, string[] | null>): void {
 
 async function registeredEntries(caps: Record<string, string[] | null>, config: Record<string, unknown> = {}) {
   stubOllama(caps);
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   await registerNetwork(app);
   const host = app.bind({ llm });

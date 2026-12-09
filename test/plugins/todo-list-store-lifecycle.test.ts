@@ -10,6 +10,7 @@ import todoList from '../../packages/plugin-todo-list/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // todo 的清单只存在 memory 里：服务与工具 handler 每次读写当前选中的后端，不留本地缓存。
@@ -18,7 +19,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 type ToolHandler = (args: Record<string, unknown>, ctx: unknown) => Promise<string>;
 
 async function boot() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   await registerHubs(app);
   await app.plugins.register(memoryInMemory, {});
   const host = app.bind({ provide, services, hooks, events });

@@ -8,6 +8,7 @@ import { localDeps } from '../fixtures/local-deps.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { type FakeEgress, fakeEgress } from '../helpers/fake-egress.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // office 插入网址图片时经网络服务取不可信网址，走本实例的出口。目标写文档用地址 192.0.2.1，由假出口应答（正文是 GIF 的
@@ -22,7 +23,7 @@ afterEach(async () => {
 it('office 的连接经它的出口', async () => {
   const proxy: FakeEgress = await fakeEgress({ body: 'GIF89a' });
   cleanups.push(proxy.close);
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.unshift(() => app.stop());
   const host = app.bind({ provide });
   const registered = new Map<string, Omit<RegisteredTool, 'pluginName'>>();

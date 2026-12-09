@@ -281,7 +281,7 @@ describe('非 Error 抛出值的文案', () => {
     expect(w.app.plugins.getPlugin('odd-def')).toBeUndefined();
   });
 
-  it('apply 以非 Error 值拒绝：失败的那一刻 error 就是 String 化的原值，回滚关的期间是 deactivating，关完是 error（规则 7、17）', async () => {
+  it('apply 以非 Error 值拒绝：失败的那一刻 failure 就是抛出的原值，回滚关的期间是 deactivating，关完是 error（规则 7、17）', async () => {
     const w = world();
     const gate = deferred();
     await w.app.plugin(
@@ -295,10 +295,10 @@ describe('非 Error 抛出值的文案', () => {
       }),
     );
     const status = () => w.app.plugins.getStatus().find(p => p.instanceId === 'odd-apply');
-    expect(status()).toMatchObject({ state: 'deactivating', error: '404' });
+    expect(status()).toMatchObject({ state: 'deactivating', failure: 404 });
     gate.resolve();
     await pluginsSettled(w.app);
-    expect(status()).toMatchObject({ state: 'error', error: '404' });
+    expect(status()).toMatchObject({ state: 'error', failure: 404 });
     expect(w.at('error')).toContain('插件 "odd-apply" 激活失败: 404');
   });
 });

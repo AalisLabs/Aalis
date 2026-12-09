@@ -1,7 +1,6 @@
 import { mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DefaultLogger } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parse, stringify } from 'yaml';
 import { hostConfig } from '../../packages/api-host-config/src/index.js';
@@ -10,7 +9,6 @@ import {
   config,
   definePlugin,
   type Logger,
-  type LogLevel,
   pluginsService,
   type ServiceSelection,
 } from '../../packages/core/src/index.js';
@@ -22,6 +20,7 @@ import { createFsSecretsProvider, createFsYamlConfigProvider } from '../../packa
 import { parseConfig } from '../../packages/schema-config/src/index.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 金丝雀：密钥只进 secrets.yaml，不进 aalis.config.yaml，也不经 WebUI 的读接口回到浏览器。
@@ -82,10 +81,10 @@ describe('金丝雀密钥不进主配置文件', () => {
       load: async () => probe,
     };
 
-    const { config: doc, provider } = createFsYamlConfigProvider(configPath, new DefaultLogger('aalis:config'));
-    const secrets = createFsSecretsProvider(secretsPath, new DefaultLogger('aalis:secrets'));
+    const { config: doc, provider } = createFsYamlConfigProvider(configPath, silentLogger());
+    const secrets = createFsSecretsProvider(secretsPath, silentLogger());
     const store = createConfigStore(doc, provider, secrets);
-    const app = new App({ logLevel: store.get('logLevel') as LogLevel, logger: silent });
+    const app = new App({ logger: silent });
     apps.push(app);
     installHostConfig(app, store);
     const discovery = createPluginDiscovery(app, loader, store, withPluginConfigSync(app, store));

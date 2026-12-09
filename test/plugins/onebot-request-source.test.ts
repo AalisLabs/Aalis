@@ -13,6 +13,7 @@ import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { provideRooms } from '../fixtures/rooms.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // OneBot 请求事件（好友申请、入群邀请、加群申请）合成的「[系统通知] …」是系统侧注入，要带 source：
@@ -70,7 +71,7 @@ describe('plugin-adapter-onebot：请求事件的系统通知', () => {
       });
     });
 
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     cleanups.push(() => app.stop());
     await registerHubs(app);
     provideGateway(app);

@@ -24,6 +24,7 @@ import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
 import { StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 编排写了 sessionId 的 agent 节点经网关送达（真的网关、流控、agent 与子代理插件，模型是能阻塞某一次调用的替身）：节点的指令在
@@ -61,7 +62,7 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 const allowAll = { forCall: async () => ({ require: async () => ({ allowed: true }) }) } as unknown as ReachService;
 
 async function boot() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const model = new StepModel((_request, n) => ({ content: `回${n}` }));

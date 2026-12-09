@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DefaultLogger, LogHub } from '../../packages/core/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 
 // 一次分发只送达它开始时已订阅的：分发途中新订阅的不收这一条，分发途中退订的不再收到。
 // 每次订阅一条，同一函数订阅两次各算各的、各自退订。

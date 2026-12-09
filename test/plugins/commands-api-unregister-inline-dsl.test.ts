@@ -14,6 +14,7 @@ import { commands } from '../../packages/api-commands/src/index.js';
 import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import { ref } from '../fixtures/service-ref.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 const mkLogger = () => {
   const l = { warn() {}, debug() {}, info() {}, error() {}, child: () => mkLogger() };
@@ -22,7 +23,7 @@ const mkLogger = () => {
 
 /** 注册一条指令，随后让 commands 提供者下线，返回旧注册表里剩下的节点名。 */
 async function namesAfterProviderDown(declaration: string): Promise<string[]> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   const host = app.bind({ provide });
   const registry = new CommandRegistry(mkLogger() as never, ref(), ref());
   const handle = host.provide.use(commands, registry);

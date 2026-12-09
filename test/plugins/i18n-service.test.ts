@@ -18,6 +18,7 @@ import { expectProcessTimeZoneDistinct } from '../fixtures/process-time-zone.js'
 import { storedRoom } from '../fixtures/rooms.js';
 import { sessionValuesPlugin, startSettings } from '../fixtures/session-settings.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // plugin-i18n 的 i18n 服务：两种读者的语言链（会话读者按会话设置的 language，宿主读者取全局层即本插件配置里的 language，
@@ -66,7 +67,7 @@ afterEach(async () => {
 async function boot(
   options: { hubs?: boolean; language?: unknown; sessions?: Record<string, Record<string, unknown>> } = {},
 ): Promise<{ app: App; svc: I18nService }> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   if (options.hubs) await registerHubs(app);
   else provideEvents(app);
@@ -213,7 +214,7 @@ describe('render', () => {
   });
 
   it('语言包与贡献点一致：一起登记时晚于 i18n 发布的包，靠它的插件在 apply 里就用得上', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     // 先后只靠 required 依赖排定：包要 i18n，交付之后才发布 delivered；读者要 delivered
@@ -260,7 +261,7 @@ describe('render', () => {
   });
 
   it('访问时抛错的语言包跳过，不影响 i18n 与别的包', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const broken = { id: 'broken', language: 'ja' } as LanguagePack;

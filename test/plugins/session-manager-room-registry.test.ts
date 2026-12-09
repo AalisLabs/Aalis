@@ -12,6 +12,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { ONEBOT_TYPES } from '../fixtures/session-settings.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // IM 房间由找或建（openRoom）登记（建档与来源字段见 session-manager-rooms.test.ts 与 session-origin-fields.test.ts）；
@@ -61,7 +62,7 @@ async function setup(
   adapters: Partial<PlatformAdapter>[] = [],
   { instances = false, stored = {} }: { instances?: boolean; stored?: Record<string, Record<string, unknown>> } = {},
 ) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks, sessionManager });

@@ -7,6 +7,7 @@ import { type GuardList, guardField, guardRules } from '../../packages/plugin-re
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import { validateConfig } from '../../packages/schema-config/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { summarizeError } from '../../packages/schema-log/src/index.js';
 import {
   codeOf,
   contextOf,
@@ -433,7 +434,7 @@ describe('触及插件的配置', () => {
       await pluginsSettled(app);
       const entry = app.plugins.getPlugin(reachPlugin.name);
       expect(entry?.state).toBe('error');
-      expect(entry?.error).toContain(reason);
+      expect(summarizeError(entry?.failure)).toContain(reason);
       for (const done of apps.splice(0)) await done.stop();
     }
   });

@@ -29,6 +29,7 @@ import { callTool, StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 import { wrapMemory } from '../fixtures/wrap-memory.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 群里（有聊天窗口的会话）人说的话过了指令相位就记进聊天记录，再判要不要回：判定卡住一条时，聊天记录照样按到的先后。
 // 本机会话与带来源的注入照旧，进了一轮或被放掉时才记
@@ -71,7 +72,7 @@ async function boot({
   /** 对话请求（摘要请求之外）怎么答：不给即第 n 次答「回n」 */
   decide?: (request: ChatModelRequest, n: number) => ChatResponse;
 } = {}) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({

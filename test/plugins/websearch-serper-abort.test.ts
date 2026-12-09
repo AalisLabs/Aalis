@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type ChatModelRequest, llm } from '../../packages/api-llm/src/index.js';
 import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
-import { App, LogHub, provide } from '../../packages/core/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import serper, { webSearch } from '../../packages/plugin-websearch-serper/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
@@ -45,7 +46,7 @@ async function boot(compress = false) {
   hub.onEntry(entry => {
     if (entry.level === 'warn' || entry.level === 'error') errors.push(entry.message);
   });
-  const app = new App({ logLevel: 'warn', logHub: hub });
+  const app = new App({ logger: new DefaultLogger('app', 'warn', hub) });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, webSearch });

@@ -16,14 +16,13 @@ interface PluginEntry {
   instanceId: string;          // 登记时给的；没给的是 definition.name
   config: Record<string, unknown>;
   state: PluginState;
-  error?: string;              // 激活失败的说明，由 failure 现算：错误消息后接 cause 链摘要
   failure?: unknown;           // 激活失败时抛出的原值（core 自己的失败带 code，见下文）
 }
 ```
 
-公开条目不含内部激活记录与依赖表；依赖信息只在 `getStatus()` 条目的 `uses` 里（包含 Core 基础服务）。`getStatus()` 条目同样带 `error` 与 `failure`。
+公开条目不含内部激活记录与依赖表；依赖信息只在 `getStatus()` 条目的 `uses` 里（包含 Core 基础服务）。`getStatus()` 条目同样带 `failure`。
 
-`failure` 可能不可序列化、可能含敏感数据，`enable`、`disable`、`reload` 清掉之前一直留在内存里：展示方只取其中挂的文字对象与 `code`，不整体序列化或下发。core 自己的失败是挂 `code` 与数据属性的普通 Error，取值见包根类型 `CoreFailureCode`：
+`failure` 可能不可序列化、可能含敏感数据，`enable`、`disable`、`reload` 清掉之前一直留在内存里：展示方只取其中挂的文字对象与 `code`，不整体序列化或下发；要一句说明时用 `@aalis/schema-log` 的 `summarizeError(failure)`（错误消息后接 cause 链各层的首行），`@aalis/api-doctor` 的 `failureText` 按文字对象、`code`、这句摘要的先后取。core 自己的失败是挂 `code` 与数据属性的普通 Error，取值见包根类型 `CoreFailureCode`：
 
 | code | 情形 | 数据 |
 |---|---|---|
@@ -44,7 +43,7 @@ interface PluginEntry {
 | `deactivating` | 正在关：从被定下要关到关完都显示它，关完才按去向显示（`pending`、`disabled`、`error`、`disposed`，卸载的离开注册表）。`getStatus()` 条目的 `waitingFor` 给出它还在等的别的激活的 id（插件的实例 id，宿主的根是 `root`），空数组就是在等它自己这一边：初始化返回、它登记在别处的条目撤回完、清理返回 |
 | `disabled` | 手动禁用 |
 | `disposed` | 停机时被关掉，关完之后显示；终态，不再变 |
-| `error` | 激活失败（带 `error` 信息：错误消息后接 cause 链各层的首行，以 ` ← ` 相连，至多 5 层；`AggregateError` 层之后接至多 3 条子错误的首行，以 `; ` 相连；上一层首行与本层首行相同，或以冒号接本层首行结尾时，省略本层；非 Error 的值只取首行、至多 200 字符。之后的评估不会自动重试，需 `enable` / `reload`） |
+| `error` | 激活失败（原值在 `failure`，见上文）。之后的评估不会自动重试，需 `enable` / `reload` |
 
 ## 生命周期流程
 

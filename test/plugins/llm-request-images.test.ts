@@ -1,9 +1,10 @@
 import { Buffer } from 'node:buffer';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type ChatModelRequest, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
-import { App, LogHub, type PluginDefinition } from '../../packages/core/src/index.js';
+import { App, type PluginDefinition } from '../../packages/core/src/index.js';
 import deepseekPlugin from '../../packages/plugin-llm-deepseek/src/index.js';
 import openaiPlugin from '../../packages/plugin-llm-openai/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 
@@ -77,7 +78,7 @@ async function modelOf(plugin: PluginDefinition, config: Record<string, unknown>
   hub.onEntry(entry => {
     if (entry.level === 'warn') warns.push(entry.message);
   });
-  const app = new App({ logLevel: 'warn', logHub: hub });
+  const app = new App({ logger: new DefaultLogger('app', 'warn', hub) });
   provideEvents(app);
   apps.push(app);
   await registerNetwork(app, NETWORK);

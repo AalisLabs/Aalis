@@ -13,6 +13,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { freePort, webuiCookie } from '../helpers/net.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // GET /api/media?uri=<存储地址>：聊天里的图片、视频、音频按存储地址取。只有 owner（cookie）能取；按文件头判定
@@ -42,7 +43,7 @@ describe('WebUI 媒体路由', () => {
     // 根外的一张真图：路径穿越真的读到它时会以图片回 200
     writeFileSync(join(base, 'outside.png'), PNG);
     port = await freePort();
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     provideEvents(app);
     provideHostPaths(app, base);
     // 图片代理的上游是本机的桩：网络服务只放行公网地址这一条为此关掉

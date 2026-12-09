@@ -30,7 +30,10 @@ const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: ()
 /** 各插件的包清单声明要提供的服务，按 plugin() 造出的状态条目记 */
 const declaredOf = new WeakMap<object, readonly string[]>();
 
-/** 一个插件的状态条目：插件名不给就是实例 id；requires 与 optional 是它 uses 里的服务。provides 是它的包清单声明，记进 declaredOf */
+/**
+ * 一个插件的状态条目：插件名不给就是实例 id；requires 与 optional 是它 uses 里的服务。provides 是它的包清单声明，记进 declaredOf。
+ * 失败的原值给 failure，只要一句消息时给 error（造成以它为消息的 Error）
+ */
 function plugin(
   instanceId: string,
   state: PluginState,
@@ -47,8 +50,7 @@ function plugin(
     name: fields.name ?? instanceId,
     instanceId,
     state,
-    error: fields.error,
-    failure: fields.failure,
+    failure: fields.failure ?? (fields.error === undefined ? undefined : new Error(fields.error)),
     uses: [
       ...(fields.requires ?? []).map(service => ({ key: service, service, kind: 'required' as const })),
       ...(fields.optional ?? []).map(service => ({ key: service, service, kind: 'optional' as const })),
@@ -565,7 +567,7 @@ describe('describeUnmet：启动告警、诊断与回执里的一句', () => {
     const exclusive = Object.assign(new Error('core 的诊断句'), { code: 'exclusive-conflict', service: 'llm' });
     const unmet = unmetOf([
       plugin('a', 'pending', { requires: ['llm', 'sa'] }),
-      plugin('model', 'error', { provides: ['llm'], error: 'core 的诊断句', failure: exclusive }),
+      plugin('model', 'error', { provides: ['llm'], failure: exclusive }),
       plugin('b', 'pending', { requires: ['sb'], provides: ['sa'] }),
       plugin('x', 'activating', { provides: ['sb'] }),
     ]).get('a');
@@ -579,7 +581,6 @@ describe('describeUnmet：启动告警、诊断与回执里的一句', () => {
 describe('failureText：插件失败给人看的说明', () => {
   const failed = (data: Record<string, unknown>) => ({
     failure: Object.assign(new Error('core 的诊断句'), data),
-    error: 'core 的摘要',
   });
 
   it.each([
@@ -603,19 +604,22 @@ describe('failureText：插件失败给人看的说明', () => {
     expect(typeof text === 'object' && [text.source, resolveText(text, ['en'])]).toEqual([source, english]);
   });
 
-  it('不认识的 code、没有 code 时用 core 给的 error，没有失败时 undefined', () => {
-    expect(failureText(failed({ code: 'ENOENT' }))).toBe('core 的摘要');
-    expect(failureText(failed({}))).toBe('core 的摘要');
+  it('不认识的 code、没有 code 时是原值的一行摘要（消息后接 cause 链各层的首行），没有失败时 undefined', () => {
+    expect(failureText(failed({ code: 'ENOENT' }))).toBe('core 的诊断句');
+    expect(failureText(failed({}))).toBe('core 的诊断句');
+    const chained = new Error('打不开数据库', { cause: new Error('文件被占用\n第二行') });
+    expect(failureText({ failure: chained })).toBe('打不开数据库 ← 文件被占用');
+    expect(failureText({ failure: '抛出的不是 Error' })).toBe('抛出的不是 Error');
     expect(failureText({})).toBeUndefined();
   });
 
-  it('挂了文字对象的先取它，其次按 code，再其次 core 给的 error', () => {
+  it('挂了文字对象的先取它，其次按 code，再其次原值的摘要', () => {
     const t = defineTexts({ ns: 'test/doctor-failure', language: 'zh-CN', source: { broken: '坏了' } });
     const texted = withText(
       Object.assign(new Error('坏了'), { code: 'exclusive-conflict', service: 'llm' }),
       t('broken'),
     );
-    expect(failureText({ failure: texted, error: '坏了' })).toBe(texted.text);
+    expect(failureText({ failure: texted })).toBe(texted.text);
     expect(toSource(failureText(failed({ code: 'exclusive-conflict', service: 'llm' })))).toBe(
       '服务 llm 为独占登记，不能再添加提供者',
     );

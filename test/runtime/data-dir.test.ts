@@ -11,7 +11,6 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DefaultLogger } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import {
@@ -28,6 +27,7 @@ import {
 import { setupFileLogger } from '../../packages/runtime/src/file-logger.js';
 import { createNodeModulesPluginLoader } from '../../packages/runtime/src/node-modules-loader.js';
 import { createFsPluginLoader, createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // @aalis/runtime — 数据目录的解析、派生与初始化
@@ -197,7 +197,7 @@ describe('isFullyAbsolute', () => {
   });
 
   it('宿主件的路径参数拒收相对路径，不按调用那一刻的 cwd 解析', async () => {
-    expect(() => createFsYamlConfigProvider('aalis.config.yaml', new DefaultLogger('aalis:config'))).toThrow(
+    expect(() => createFsYamlConfigProvider('aalis.config.yaml', silentLogger())).toThrow(
       'Config file path must be an absolute path',
     );
     expect(() => createFsPluginLoader('packages')).toThrow('Packages directory must be an absolute path');

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../packages/core/src/index.js';
 import { networkFor, registerNetwork } from '../fixtures/network.js';
 import { type FakeEgress, fakeEgress } from '../helpers/fake-egress.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 取不可信的网址（fetchUntrusted）：只收 http 与 https，按出口策略判端口、主机名与地址，不是公网单播的拒绝，IPv4 映射与
@@ -40,7 +41,7 @@ afterEach(async () => {
 });
 
 async function untrusted(config: Record<string, unknown>) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerNetwork(app, config);
   return networkFor(app, 'fetcher');

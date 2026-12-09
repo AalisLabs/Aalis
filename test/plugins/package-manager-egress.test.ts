@@ -7,6 +7,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { type FakeEgress, fakeEgress } from '../helpers/fake-egress.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 包管理起的 npm 拿到的环境由网络服务按包管理这个实例的出口给：去掉宿主环境里继承来的代理变量，经代理出口时写上出口的
@@ -23,7 +24,7 @@ afterEach(async () => {
 
 /** 登记网络服务（配置 networkConfig）与包管理，查一次安装源；交回交给 npm 的环境 */
 async function npmEnvUnder(networkConfig: Record<string, unknown>) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   const calls: Array<{ cmd: string; env?: Record<string, string | undefined> }> = [];
   const host = app.bind({ provide, services });

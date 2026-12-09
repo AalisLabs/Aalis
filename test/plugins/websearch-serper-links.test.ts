@@ -5,6 +5,7 @@ import serper from '../../packages/plugin-websearch-serper/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // web_search 的自然结果：链接是搜索引擎的跳转链接（主机 google.com 或 www.google.com、路径 /goto）的，点开可能打不开，这一条
@@ -31,7 +32,7 @@ async function search(links: string[]): Promise<string> {
     'fetch',
     vi.fn(async () => Response.json({ organic })),
   );
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide });

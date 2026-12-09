@@ -1,0 +1,159 @@
+// 日志记录的词汇、日志中枢与写进中枢的 Logger 实现。环境无关：只用 ES 标准库，不执行 I/O。
+
+import type { Logger } from '@aalis/core';
+import { stringifyArg } from './render.js';
+
+export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
+
+export interface LogEntry {
+  /** 进程内单调递增的稳定序号（每个 LogHub 实例独立计数）。用作下游 React/UI key 与分页 cursor。 */
+  seq: number;
+  /** 本地时区 ISO-8601 时间戳（如 `2026-05-27T09:09:16.028+01:00`）。
+   *  保留完整日期与偏移，便于人读与机器解析；sink 按需截取显示。 */
+  timestamp: string;
+  level: LogLevel;
+  scope: string;
+  message: string;
+}
+
+const LEVEL_PRIORITY: Record<LogLevel, number> = {
+  debug: 0,
+  info: 1,
+  warn: 2,
+  error: 3,
+};
+
+/**
+ * 日志中枢：纯 pub-sub 通道。
+ *
+ * 设计原则：
+ * - **零 I/O 知识**：LogHub 不感知 stdout / 文件 / TTY / 染色等任何渲染细节
+ * - **零状态**：不持有任何 buffer，订阅之前推送的条目不补发
+ * - **写一次，多处订阅**：`push` 同步广播给开始分发时已订阅的 `onEntry` 订阅者：分发途中新订阅的
+ *   不收这一条，途中退订的跳过；每次订阅一条，同一函数订阅两次各收一份、各自退订。单个订阅者抛错（含返回被拒的
+ *   Promise）不影响其余订阅者，也不让日志调用抛出。订阅者本身就是日志的去处，它的失败无处可报，就此丢弃
+ *
+ * 中枢由宿主建，写进它的 Logger 与读它的 sink 拿的是同一个：一个进程里的宿主建一个，沙盒与集成测试各建各的。
+ */
+export class LogHub {
+  #listeners = new Set<{ fn: (entry: LogEntry) => void }>();
+  /** 单调递增的 entry seq；首条 = 0。 */
+  #nextSeq = 0;
+
+  /** 分配下一个 seq 给即将 push 的 entry（Logger 内部使用）。 */
+  allocSeq(): number {
+    return this.#nextSeq++;
+  }
+
+  onEntry(listener: (entry: LogEntry) => void): () => void {
+    const subscription = { fn: listener };
+    this.#listeners.add(subscription);
+    return () => {
+      this.#listeners.delete(subscription);
+    };
+  }
+
+  /** 接收一条日志（Logger 内部调用） */
+  push(entry: LogEntry): void {
+    for (const sub of [...this.#listeners]) {
+      if (!this.#listeners.has(sub)) continue;
+      try {
+        Promise.resolve(sub.fn(entry)).catch(() => {});
+      } catch {
+        // 订阅者的失败无处可报
+      }
+    }
+  }
+}
+
+/**
+ * 写进日志中枢的 Logger 实现：按级别过滤，把附加参数渲染进正文，成一条 {@link LogEntry} 推给 {@link LogHub}。
+ */
+export class DefaultLogger implements Logger {
+  readonly #scope: string;
+  readonly #minLevel: LogLevel;
+  readonly #hub: LogHub;
+  readonly #now: () => Date;
+
+  /**
+   * @param scope    日志作用域（构造前缀）
+   * @param minLevel 最低输出级别
+   * @param hub      写进哪个日志中枢
+   */
+  constructor(
+    scope: string,
+    minLevel: LogLevel,
+    hub: LogHub,
+    /**
+     * 时钟：日志时间戳的唯一时间来源，缺省墙上时间。要按 App 固定时间戳（快照测试、回放），构造时传入，
+     * 再作为 `AppOptions.logger` 注入；child 继承同一时钟。
+     */
+    now: () => Date = () => new Date(),
+  ) {
+    this.#scope = scope;
+    this.#minLevel = minLevel;
+    this.#hub = hub;
+    this.#now = now;
+  }
+
+  child(scope: string): Logger {
+    return new DefaultLogger(`${this.#scope}:${scope}`, this.#minLevel, this.#hub, this.#now);
+  }
+
+  debug(message: string, ...args: unknown[]): void {
+    this.#log('debug', message, ...args);
+  }
+
+  info(message: string, ...args: unknown[]): void {
+    this.#log('info', message, ...args);
+  }
+
+  warn(message: string, ...args: unknown[]): void {
+    this.#log('warn', message, ...args);
+  }
+
+  error(message: string, ...args: unknown[]): void {
+    this.#log('error', message, ...args);
+  }
+
+  #log(level: LogLevel, message: string, ...args: unknown[]): void {
+    if (LEVEL_PRIORITY[level] < LEVEL_PRIORITY[this.#minLevel]) return;
+
+    // 本地时区 ISO 时间戳（YYYY-MM-DDTHH:mm:ss.sss±HH:mm）——信息保真且贴近人读。
+    // sink（console / WebUI）按显示需求自行截取，不在源头丢日期。
+    const timestamp = formatLocalIso(this.#now());
+    // 将额外参数（错误对象 / 上下文等）序列化并拼到 message 末尾，
+    // 避免 sink 只读 message 时丢失错误细节。**保持运行时中立**：只用纯 ES
+    // 原语，不依赖 node:util / window 等任何宿主 API。
+    const tail = args.length === 0 ? '' : ` ${args.map(stringifyArg).join(' ')}`;
+    const entry: LogEntry = {
+      seq: this.#hub.allocSeq(),
+      timestamp,
+      level,
+      scope: this.#scope,
+      message: `${message}${tail}`,
+    };
+    this.#hub.push(entry);
+  }
+}
+
+/**
+ * 把 `Date` 渲染成本地时区 ISO-8601（带显式偏移），如：
+ *   `2026-05-27T09:09:16.028+01:00` / `2026-05-27T00:09:16.028Z`（UTC）
+ *
+ * 设计：日志默认以"运维所在地"读，避免把伦敦同事的 09:00 印成 08:00；
+ * 偏移段保证仍是合法 ISO-8601，下游解析器 (`new Date(...)`) 也能精确还原。
+ * 偏移 0 时输出 `Z` 以贴近通用习惯。零运行时依赖。
+ */
+function formatLocalIso(d: Date): string {
+  const pad = (n: number, w = 2): string => String(n).padStart(w, '0');
+  const offMin = -d.getTimezoneOffset();
+  const sign = offMin >= 0 ? '+' : '-';
+  const abs = Math.abs(offMin);
+  const offStr = offMin === 0 ? 'Z' : `${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+  return (
+    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
+    `T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}` +
+    offStr
+  );
+}

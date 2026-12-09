@@ -26,6 +26,7 @@ import { storedRoom } from '../fixtures/rooms.js';
 import { fixedRef, ref, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 /** analyze_image 直通分支的远端下载桩：只替换 safeFetchBuffer，其余走原实现；seen 记下下载的网址，next 为空时按下载失败抛错 */
 const download = vi.hoisted(() => ({
@@ -168,7 +169,7 @@ describe('analyze_image：按看图方式返回图片、文字或原因', () => 
     uri: string,
     extraArgs: Record<string, unknown> = {},
   ) {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     provideEvents(app);
     // 工具经宿主根激活的绑定门面登记，落进 plugin-tools 的真实注册表
     const host = app.bind({ services, tools, memory, events });
@@ -325,7 +326,7 @@ describe('analyze_image：存储里的图先过附件判据、读一次、核文
     image: string,
     opts: { visionMode: 'main' | 'model'; call?: ToolCallRequest; sessions?: SessionInfo[]; archived?: Message[] },
   ) {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     provideEvents(app);
     const host = app.bind({ services, tools, memory, events });
     // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
@@ -464,7 +465,7 @@ describe('analyze_image：存储里的图先过附件判据、读一次、核文
 
 describe('update_image_description：只改调用所在会话', () => {
   it('传 session_id 被参数校验拒；不传时改调用所在会话', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     provideEvents(app);
     const updates: Array<[string, string, string]> = [];
     const history: Message[] = [{ role: 'user', content: '[图片 | ref:attachments:/s/a.png]', timestamp: 1 }];

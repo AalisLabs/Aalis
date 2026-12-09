@@ -10,6 +10,7 @@ import { defineTexts, type TextRef } from '../../packages/schema-i18n/src/index.
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话记下每一轮的结局与用量：一轮结束时写 lastTurn（结局、结束时间，出错时带 agent:turn:after 给的原因，可以是文字对象），
@@ -33,7 +34,7 @@ const t = defineTexts({
 
 /** stored 预置会话表（重启时交上一次落盘的） */
 async function setup(stored?: Record<string, Record<string, unknown>>) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks, sessionManager });

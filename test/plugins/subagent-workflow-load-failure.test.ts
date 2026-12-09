@@ -20,6 +20,7 @@ import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { passingReach } from '../fixtures/reach.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 工作流的运行历史（含 once 记录与定义者记录）是整份快照：读不懂时必须拒写，once 也不能据空记录安排。
@@ -193,7 +194,7 @@ describe('工作流：once 记录读不出时不安排 once', () => {
   const calls = async () => ((await call('workflow_get_runs')).runs as unknown[]).length;
 
   const boot = async () => {
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     await registerHubs(app);
     pages = pageHost();
     app.bind({ provide }).provide.use(webuiServer, pages.service);

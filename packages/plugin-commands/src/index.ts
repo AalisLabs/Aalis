@@ -285,7 +285,7 @@ function registerCommands({
   commands.use.command('status', t('statusDescription'), { policy: { level: 0, confirm: false } }).action(async () => {
     const status = plugins.present ? plugins.use.getStatus() : undefined;
     const active = status?.filter(p => p.state === 'active').length ?? 0;
-    const failed = status?.filter(p => p.error !== undefined).length ?? 0;
+    const failed = status?.filter(p => p.failure !== undefined).length ?? 0;
     return textLines([
       t('statusTitle'),
       '',

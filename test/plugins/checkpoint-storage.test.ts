@@ -31,11 +31,13 @@ import { t } from '../../packages/plugin-checkpoint/src/texts.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
 import { parseConfig } from '../../packages/schema-config/src/index.js';
+import { summarizeError } from '../../packages/schema-log/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fullCredential } from '../fixtures/reach.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 const parseServiceConfig = (raw: unknown) => normalizeConfig(parseConfig(configSchema, raw), '/d/tmp');
 
@@ -64,7 +66,7 @@ describe('checkpoint × storage (真 fs)', () => {
     base = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-cp-')));
     ws = join(base, 'ws');
     mkdirSync(ws, { recursive: true });
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     await registerHubs(app);
     provideHostPaths(app, base);
     await app.plugins.register(storageLocalPlugin, {});
@@ -504,7 +506,7 @@ describe('checkpoint rootDir 配置', () => {
   });
 
   it('真实 App 激活在注册 checkpoint 服务前拒绝错误 rootDir', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     try {
       await registerHubs(app);
       // 激活时先取数据目录 tmp 的真实路径：替身给出它，拒绝只能来自 rootDir
@@ -513,7 +515,7 @@ describe('checkpoint rootDir 配置', () => {
       await app.plugins.register(checkpointPlugin, { rootDir: 'relative/path' });
       await pluginsSettled(app);
       expect(app.plugins.getPlugin(checkpointPlugin.name)?.state).toBe('error');
-      expect(app.plugins.getPlugin(checkpointPlugin.name)?.error).toMatch(/rootDir/);
+      expect(summarizeError(app.plugins.getPlugin(checkpointPlugin.name)?.failure)).toMatch(/rootDir/);
       expect(app.bind({ services }).services.use.get(checkpoint)).toBeUndefined();
     } finally {
       await app.stop();

@@ -6,6 +6,7 @@ import skillsPlugin from '../../packages/plugin-skills/src/index.js';
 import { HUB_PLUGINS } from '../fixtures/hubs.js';
 import { removeTemp, skillSource, tempDir, writeSkill } from '../fixtures/skill-dirs.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 技能服务一发布，激活时已在的来源交的目录已读完：发布那一刻起别的插件就会经它列出、加载技能。
@@ -25,7 +26,7 @@ describe('技能表载入', () => {
     const dir = tempDir('zz-skills-load-');
     temps.push(dir);
     writeSkill(dir, 'zz-demo', { description: '演示技能' });
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     // skills 的必需依赖：会话设置的替身，各会话没有自己的值
     app.bind({ provide }).provide.use(sessionSettings, {
       register: () => () => {},

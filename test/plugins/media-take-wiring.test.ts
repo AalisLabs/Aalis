@@ -14,12 +14,12 @@ import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { registerMediaTools } from '../../packages/plugin-media/src/tools.js';
 import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-message/src/index.js';
-import { silentLogger } from '../fixtures/authority.js';
 import { png } from '../fixtures/file-heads.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { emptyMediaCaps } from '../fixtures/service-ref.js';
 import { ONEBOT_TYPES, SAME_PLATFORM_CONFIG, startSettings } from '../fixtures/session-settings.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 发媒体、看图的工具与回复里的媒体标记接上会话管理的取用规则（真的会话管理，读范围设成同平台）：

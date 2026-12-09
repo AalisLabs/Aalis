@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type ToolCallContext, type ToolExecutionResult, tools } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
-import { App, LogHub, provide } from '../../packages/core/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
@@ -71,7 +72,7 @@ async function start() {
   hub.onEntry(entry => {
     if (entry.level === 'debug') debugs.push(entry.message);
   });
-  const app = new App({ logLevel: 'debug', logHub: hub });
+  const app = new App({ logger: new DefaultLogger('app', 'debug', hub) });
   apps.push(app);
   provideEvents(app);
   const host = app.bind({ provide });

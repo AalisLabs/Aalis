@@ -6,6 +6,7 @@ import sessionTools from '../../packages/plugin-tool-session/src/index.js';
 import { type Message, WellKnownKinds } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 读会话历史给模型（session-history 服务，session_get_history 与 onebot_get_session_history 都经它）：事件标记
@@ -37,7 +38,7 @@ afterEach(async () => {
  * 的结果
  */
 async function readHistory(args: Record<string, unknown>, stored = STORED, archived: Message[] = []) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide });

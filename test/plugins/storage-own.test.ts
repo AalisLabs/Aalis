@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type PluginDirStorage, storage } from '../../packages/api-storage/src/index.js';
 import { App, definePlugin, type Logger } from '../../packages/core/src/index.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
+import { summarizeError } from '../../packages/schema-log/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -21,7 +22,7 @@ describe('插件的私有目录 storage.own', () => {
 
   beforeEach(async () => {
     home = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-storage-own-')));
-    app = new App({ logLevel: 'error', logger: silent });
+    app = new App({ logger: silent });
     provideHostPaths(app, home);
     await app.plugin(storageLocal);
   });
@@ -73,7 +74,11 @@ describe('插件的私有目录 storage.own', () => {
       await app.plugins.register(definePlugin({ name, uses: { storage }, apply() {} }), {});
       await pluginsSettled(app);
       const entry = app.plugins.getPlugin(name);
-      expect([name, entry?.state, entry?.error]).toEqual([name, 'error', expect.stringContaining('取不出目录名')]);
+      expect([name, entry?.state, summarizeError(entry?.failure)]).toEqual([
+        name,
+        'error',
+        expect.stringContaining('取不出目录名'),
+      ]);
     }
   });
 

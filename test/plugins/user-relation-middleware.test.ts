@@ -12,6 +12,7 @@ import type { EvidenceRef } from '../../packages/plugin-user-relation/src/types.
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { turnInput } from '../fixtures/turn-input.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 /**
  * 登记贡献（middleware）与收集贡献（组装器）共用宿主根激活绑定的 contributions + logger，
@@ -20,7 +21,7 @@ import { turnInput } from '../fixtures/turn-input.js';
  * 仅群聊见 user-relation-group-only.test.ts）。
  */
 async function setup() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   await registerHubs(app);
   const host = app.bind({ contributions, logger, memory });
   await app.plugins.register(memoryInMemory, {});

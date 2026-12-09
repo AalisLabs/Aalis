@@ -25,6 +25,7 @@ import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js'
 import type { TextRef } from '../../packages/schema-i18n/src/index.js';
 import { ref } from '../fixtures/service-ref.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 /** 测试指令的权限声明：0 级、不确认（没写的只有 owner、要确认，没有守卫时被拒） */
 const OPEN = { level: 0, confirm: false } as const;
@@ -90,7 +91,7 @@ function makeCommandService(): { svc: CommandService; cmds: Map<string, Register
 
 // ===== 宿主与探针 =====
 
-const newApp = () => new App({ logLevel: 'error' });
+const newApp = () => new App({ logger: silentLogger() });
 
 /**
  * 提供者上下线经服务变更通知到达跟随者，并可能触发插件的评估：先等宏任务把微任务队列排空，

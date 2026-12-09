@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { App, definePlugin, pluginsService, services } from '../../packages/core/src/index.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 插件管理服务由提供方控制暴露面：只交出契约列出的方法，PluginManager 本体不进容器（提供者是「身份 → 门面」，
 // 看它交出的门面）。
@@ -10,7 +11,7 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 function world() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   return app;
 }
@@ -44,7 +45,7 @@ describe('宿主服务只交出契约方法', () => {
     const app = world();
     await app.plugin(definePlugin({ name: 'p', apply() {} }), { v: 1 });
     const snap = app.plugins.getPlugin('p')!;
-    expect(keysOf(snap)).toEqual(['config', 'definition', 'error', 'failure', 'instanceId', 'state']);
+    expect(keysOf(snap)).toEqual(['config', 'definition', 'failure', 'instanceId', 'state']);
     snap.state = 'disabled';
     const now = app.plugins.getPlugin('p')!;
     expect(now.state).toBe('active');

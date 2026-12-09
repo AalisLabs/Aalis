@@ -6,6 +6,7 @@ import { type StorageService, storage as storageService } from '../../packages/a
 import { App } from '../../packages/core/src/index.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // storage.writeFile 原子写的权限位回归（真 fs）。
@@ -25,7 +26,7 @@ describe('storage.writeFile 权限位（真 fs）', () => {
   beforeEach(async () => {
     base = mkdtempSync(join(tmpdir(), 'aalis-wmode-'));
     ws = join(base, 'workspace');
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     provideHostPaths(app, base);
     await app.plugin(storageLocal);
     // 停在 pending 会让「没有提供者」看起来像路由出错，先把激活闸的结果钉死

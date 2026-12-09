@@ -20,6 +20,7 @@ import { fakeMemory } from '../fixtures/session-memory.js';
 import { SAME_PLATFORM, sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { type RequestDraft, toolContext } from '../fixtures/tool-call.js';
 import { inputFromLastUser } from '../fixtures/turn-input.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 召回按出生平台：IM 房间不论从哪个入口驱动，跨会话料的「当前平台」都是会话管理记下的出生平台（子会话取根会话的），
@@ -88,7 +89,7 @@ function requireActive(app: App, name: string): void {
 
 describe('memory-history：按群判', () => {
   async function setup() {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const host = app.bind({ provide, services });
@@ -164,7 +165,7 @@ describe('memory-vector：按群判', () => {
   }
 
   async function setup() {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const host = app.bind({ provide, services });
@@ -251,7 +252,7 @@ describe('memory-vector：按群判', () => {
 
 describe('session-history：按出生平台判', () => {
   async function setup() {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const host = app.bind({ provide });

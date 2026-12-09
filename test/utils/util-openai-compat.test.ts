@@ -2,8 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { type ChatModelRequest, type ChatStreamChunk, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import { network } from '../../packages/api-network/src/index.js';
-import { App, definePlugin, LogHub, lifecycle, logger, provide, services } from '../../packages/core/src/index.js';
+import { App, definePlugin, lifecycle, logger, provide, services } from '../../packages/core/src/index.js';
 import { textLines } from '../../packages/schema-i18n/src/index.js';
+import { DefaultLogger, LogHub, summarizeError } from '../../packages/schema-log/src/index.js';
 import {
   type APIUsage,
   type CompatConfig,
@@ -109,7 +110,7 @@ async function start(dialect: Partial<Dialect> = {}, config: Partial<CompatConfi
   const hub = new LogHub();
   const logs: Array<{ level: string; message: string }> = [];
   hub.onEntry(entry => logs.push({ level: entry.level, message: entry.message }));
-  const app = new App({ logLevel: 'debug', logHub: hub });
+  const app = new App({ logger: new DefaultLogger('app', 'debug', hub) });
   provideEvents(app);
   await registerNetwork(app, net);
   apps.push(app);
@@ -609,7 +610,7 @@ describe('登记', () => {
   it('连 api.openai.com 而没有 apiKey：报缺 apiKey，不发请求', async () => {
     const sent = stubFetch();
     const { app, entries } = await start({}, { apiKey: undefined, baseUrl: 'https://api.openai.com/v1' });
-    expect(app.plugins.getPlugin('zz-compat')?.error).toContain('缺少配置项 apiKey');
+    expect(summarizeError(app.plugins.getPlugin('zz-compat')?.failure)).toContain('缺少配置项 apiKey');
     expect(entries()).toEqual([]);
     expect(sent).toEqual([]);
   });

@@ -8,7 +8,7 @@ import type {
   LLMUsageEvent,
 } from '../../packages/api-llm/src/index.js';
 import { isTransient, llm, retrying, TransientError } from '../../packages/api-llm/src/index.js';
-import { App, LogHub, type PluginDefinition, services } from '../../packages/core/src/index.js';
+import { App, type PluginDefinition, services } from '../../packages/core/src/index.js';
 import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
 import llmOllama from '../../packages/plugin-llm-ollama/src/index.js';
 import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
@@ -17,6 +17,7 @@ import type { SessionStepMessage } from '../../packages/schema-message/src/index
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { skipRetryWaits } from '../helpers/retries.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 模型请求的退避重试（api-llm 的 retrying）：服务商把连接没建立或中途断开、按停顿计的时限到了、服务端 5xx 报成 TransientError，
@@ -347,7 +348,7 @@ afterEach(async () => {
 });
 
 async function start(plugin: PluginDefinition, config: Record<string, unknown>) {
-  const app = new App({ logLevel: 'error', logHub: new LogHub() });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   await registerNetwork(app);
   apps.push(app);

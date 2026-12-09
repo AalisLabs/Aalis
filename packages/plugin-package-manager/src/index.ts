@@ -128,7 +128,7 @@ const KIND_NAMES: Readonly<Record<NonNullable<ReturnType<typeof nonMarketKind>>,
 };
 
 /** 服务依赖者闸读的插件状态：谁 required 什么，以及 pending 的目标是缺还是在等（api-doctor 的共享判据） */
-type ServiceStatus = Pick<PluginStatusEntry, 'name' | 'instanceId' | 'state' | 'error' | 'uses'>;
+type ServiceStatus = Pick<PluginStatusEntry, 'name' | 'instanceId' | 'state' | 'failure' | 'uses'>;
 
 /** 服务依赖者闸读的服务登记：当前有提供者的服务名与各条登记的登记方（core 的 services，同 api-doctor 的 servicesBySeat） */
 type ServiceRegistry = Parameters<typeof servicesBySeat>[0];

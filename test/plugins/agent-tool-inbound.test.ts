@@ -25,6 +25,7 @@ import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 工具调用的回合来源（ToolCallContext.inbound）：只由 agent 工具循环填写，source 取本回合入站消息的 source。
@@ -53,7 +54,7 @@ async function agentTurn(incoming: IncomingMessage): Promise<ToolCallContext | u
 
 /** 同 agentTurn，另记下 agent:llm:before 看到的入站身份、中止信号与本会话归档的消息 */
 async function observedAgentTurn(incoming: IncomingMessage) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ tools, agent: agentService, hooks, memory });
@@ -173,7 +174,7 @@ describe('续做：工具调用上下文取发起它的那一轮（通知的 fro
 
 describe('ToolCallContext.inbound：其他调用方不填写', () => {
   it('workflow 的 tool 节点（由一次带 inbound 的调用触发的 run）：inbound 为 undefined', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     await app.plugin(toolsPlugin, {});

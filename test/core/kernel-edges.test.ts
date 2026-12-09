@@ -1,17 +1,16 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   type App,
-  DefaultLogger,
   definePlugin,
   defineService,
   type Logger,
-  LogHub,
   lifecycle,
   optional,
   provide,
   services,
 } from '../../packages/core/src/index.js';
 import { Resources } from '../../packages/core/src/infrastructure/resources.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { HubRegistry, hub } from '../helpers/hub.js';
 import { createInspectableApp } from '../helpers/inspectable-app.js';
 

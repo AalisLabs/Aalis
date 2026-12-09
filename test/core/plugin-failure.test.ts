@@ -10,13 +10,12 @@ import {
   provide,
   services,
 } from '../../packages/core/src/index.js';
-import { summarizeError } from '../../packages/core/src/infrastructure/logger.js';
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 插件失败只存一份：记录上是抛出的原值 failure，error 是投影时由它现算的摘要；core 自己的失败是挂 code 与数据的普通 Error。
+// 插件失败只存一份：记录上是抛出的原值 failure；core 自己的失败是挂 code 与数据的普通 Error。
 // 展示值（插件显示名、服务提供者的 label）core 不读、不校验，原样转交给展示方。
 // ════════════════════════════════════════════════════════════
 
@@ -37,7 +36,7 @@ function world() {
 const coded = (code: CoreFailureCode, data: Record<string, unknown>) => expect.objectContaining({ code, ...data });
 
 describe('插件失败', () => {
-  it('failure 是 apply 抛出的原值，error 由它现算；失败的那一刻就有值，关的期间是 deactivating、关完是 error；getStatus 与 getPlugin 一致（规则 7、17；接口约定「管理面」）', async () => {
+  it('failure 是 apply 抛出的原值；失败的那一刻就有值，关的期间是 deactivating、关完是 error；getStatus 与 getPlugin 一致（规则 7、17；接口约定「管理面」）', async () => {
     const app = world();
     const thrown = new Error('外层', { cause: new Error('内层') });
     const cleanup = deferred();
@@ -55,11 +54,9 @@ describe('插件失败', () => {
       const entry = app.plugins.getPlugin('broken')!;
       expect(entry.state).toBe(state);
       expect(entry.failure).toBe(thrown);
-      expect(entry.error).toBe(summarizeError(thrown));
       const status = app.plugins.getStatus().find(s => s.instanceId === 'broken')!;
       expect(status.state).toBe(state);
       expect(status.failure).toBe(thrown);
-      expect(status.error).toBe(summarizeError(thrown));
     };
     // 清理卡着：还在关
     expectEntry('deactivating');
@@ -68,7 +65,7 @@ describe('插件失败', () => {
     expectEntry('error');
   });
 
-  it.each(['enable', 'reload'] as const)('%s 之后重新激活成功，failure 与 error 都清掉（规则 7、15）', async action => {
+  it.each(['enable', 'reload'] as const)('%s 之后重新激活成功，failure 清掉（规则 7、15）', async action => {
     const app = world();
     let attempts = 0;
     await app.plugin(
@@ -85,17 +82,25 @@ describe('插件失败', () => {
     const entry = app.plugins.getPlugin('flaky')!;
     expect(entry.state).toBe('active');
     expect(entry.failure).toBeUndefined();
-    expect(entry.error).toBeUndefined();
   });
 
-  it('抛出 undefined（或不带值的 reject）时 failure 换成说明它的 Error，error 照旧是 undefined 的说明（规则 7、17）', async () => {
+  it('抛出 undefined（或不带值的 reject）时 failure 换成说明它的 Error（规则 7、17）', async () => {
     const app = world();
     await app.plugin(definePlugin({ name: 'silent', apply: () => Promise.reject() }));
     await pluginsSettled(app);
     const entry = app.plugins.getPlugin('silent')!;
     expect(entry.state).toBe('error');
     expect(entry.failure).toBeInstanceOf(Error);
-    expect(entry.error).toBe('undefined');
+    expect((entry.failure as Error).message).toBe('undefined');
+  });
+
+  it('抛出 null 时 failure 就是 null，照样记着失败：换成 Error 的只有 undefined', async () => {
+    const app = world();
+    await app.plugin(definePlugin({ name: 'nil', apply: () => Promise.reject(null) }));
+    await pluginsSettled(app);
+    const entry = app.plugins.getPlugin('nil')!;
+    expect(entry.state).toBe('error');
+    expect(entry.failure).toBeNull();
   });
 
   it('disable 清掉上一次的失败', async () => {
@@ -110,7 +115,6 @@ describe('插件失败', () => {
     );
     await app.plugins.disable('broken');
     expect(app.plugins.getPlugin('broken')!.failure).toBeUndefined();
-    expect(app.plugins.getPlugin('broken')!.error).toBeUndefined();
   });
 
   it('reload 清掉上一次的失败：required 依赖此刻不在、转回 pending 时不留旧的失败原因（规则 15、17）', async () => {
@@ -133,7 +137,6 @@ describe('插件失败', () => {
     const entry = app.plugins.getPlugin('flaky')!;
     expect(entry.state).toBe('pending');
     expect(entry.failure).toBeUndefined();
-    expect(entry.error).toBeUndefined();
   });
 
   it('激活失败的那次 apply 里登记的插件照常激活（规则 6、7）', async () => {
@@ -237,5 +240,21 @@ describe('展示值原样转交', () => {
       }),
     );
     expect(label).toBe(display);
+  });
+});
+
+describe('core 错误类带名称（规则 10）', () => {
+  it('ServiceUnavailableError 的 name 与 stack 首行都是类名', () => {
+    const app = world();
+    const missing = defineService<{ ping(): void }>('failure-missing');
+    let unavailable: unknown;
+    try {
+      app.bind({ missing }).missing.use.ping();
+    } catch (error) {
+      unavailable = error;
+    }
+    expect(unavailable).toBeInstanceOf(Error);
+    expect((unavailable as Error).name).toBe('ServiceUnavailableError');
+    expect((unavailable as Error).stack).toMatch(/^ServiceUnavailableError: 服务 "failure-missing" 不可用/);
   });
 });

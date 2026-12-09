@@ -7,6 +7,7 @@ import { App, definePlugin, provide } from '../../packages/core/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // /clear 在跑 memory:clear 中间件链之前预检记忆后端（清不了消息历史就整条不执行），链上的中间件
@@ -39,7 +40,7 @@ function memoryProvider(name: string, backend: ReturnType<typeof makeBackend>, p
 
 /** 装 plugin-commands、一个记忆后端 mem-a，以及一个让 memory:clear 链阻塞、直到放行的中间件 */
 async function world(memA: ReturnType<typeof makeBackend>) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, commands: commandsService });

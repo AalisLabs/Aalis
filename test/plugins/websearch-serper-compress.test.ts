@@ -11,6 +11,7 @@ import serper from '../../packages/plugin-websearch-serper/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 网页搜索的结果压缩：不另设输出上限，用模型自己的（思考算在上限里的模型，写死的小上限会被思考用光）；模型在上限处停下（模型
@@ -60,7 +61,7 @@ async function setup({
         new Response(JSON.stringify({ organic: [{ title: '<标题>', link: 'https://example.com', snippet }] })),
     ),
   );
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide });

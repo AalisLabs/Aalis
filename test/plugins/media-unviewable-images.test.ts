@@ -32,6 +32,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { emptyMediaCaps, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 识图模型用不了（没选、不在、没登记看图能力）时图照样落盘、写成不带描述的引用——此前到达即识别开着却没有处理器、或识别返回
@@ -143,7 +144,7 @@ describe('识图模型用不了', () => {
 
   it('存档：附件清单带上落盘后的地址，正文写图片引用', async () => {
     const written = landInMemory();
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     await app.plugins.register(memoryInMemory, {});
@@ -298,7 +299,7 @@ async function bootWithDoctor() {
       files.set(uri, Buffer.from(data));
     },
   } as unknown as StorageService;
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, services });

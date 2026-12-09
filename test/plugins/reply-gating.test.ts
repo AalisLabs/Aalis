@@ -18,6 +18,7 @@ import { storedRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 回复闸门：trigger-policy 决定要不要开口，flow-control 只做节流硬闸。
@@ -134,7 +135,7 @@ async function advance(ms: number): Promise<void> {
 }
 
 async function setup(opts: SetupOptions = {}): Promise<Harness> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   booted.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks, gateway, flowControl });

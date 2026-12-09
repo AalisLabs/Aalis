@@ -12,6 +12,7 @@ import sessionManagerPlugin from '../../packages/plugin-session-manager/src/inde
 import type { IncomingMessage, Message, OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 宿主通知回合（plugin-agent 渲染面）：宿主撰写的事件通知不是任何人的发言。
@@ -64,7 +65,7 @@ function promptProbe(name: string, id: string, anchor: string, out: string) {
 }
 
 async function boot(opts: { probes?: boolean } = {}) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const recorder: ChatModelRequest[] = [];

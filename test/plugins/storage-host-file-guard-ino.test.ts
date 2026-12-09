@@ -6,6 +6,7 @@ import { type StorageService, storage as storageService } from '../../packages/a
 import { App } from '../../packages/core/src/index.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 宿主控制文件兜底按 (dev, ino) 认身份。Windows 的文件 ID 是 64 位（NTFS 高 16 位是序号），
@@ -51,7 +52,7 @@ describe('storage-local 宿主控制文件兜底：超过 2^53 的文件 ID', ()
     writeFileSync(join(home, 'secrets.yaml'), 'key: SECRET-VALUE\n');
     writeFileSync(join(home, 'aalis.config.yaml'), 'logLevel: info\n');
     writeFileSync(join(ws, 'notes.txt'), 'hello');
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     provideHostPaths(app, home);
     await app.plugin(storageLocal);
     storage = app.bind({ storage: storageService }).storage.use;

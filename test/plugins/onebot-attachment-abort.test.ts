@@ -16,6 +16,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { settledFlag } from '../helpers/settling.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 附件的下载与语音转码接本插件这次激活的中止信号：入站消息、出站附件与合并转发里的媒体，停用时在途的下载随之断开、
@@ -92,7 +93,7 @@ async function boot(replies: Record<string, unknown> = {}) {
     });
   });
 
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);

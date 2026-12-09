@@ -3,6 +3,7 @@ import { App } from '../../packages/core/src/index.js';
 import memoryMongo from '../../packages/plugin-memory-mongodb/src/index.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { type FakeEgress, fakeEgress } from '../helpers/fake-egress.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // memory-mongodb 连接前向网络服务要连数据库主机的走法：数据库驱动只认 SOCKS5 代理，出口是 HTTP 代理而数据库主机不在本机
@@ -39,7 +40,7 @@ afterEach(async () => {
 async function activate(uri: string): Promise<{ failure: unknown; proxy: FakeEgress }> {
   const proxy = await fakeEgress();
   cleanups.push(proxy.close);
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.unshift(() => app.stop());
   await registerNetwork(app, {
     egresses: [{ name: 'fake', url: proxy.url }],

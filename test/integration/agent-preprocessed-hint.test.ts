@@ -10,6 +10,7 @@ import type { IncomingMessage, MessageAttachment } from '../../packages/schema-m
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 预处理附件的提示（「综合作答、不逐项转述」）按本轮附件判：附件描述里有带描述正文的项才给。一项去掉不带描述的附件引用
@@ -26,7 +27,7 @@ afterEach(async () => {
 
 async function send(message: IncomingMessage): Promise<ChatModelRequest> {
   const recorder: ChatModelRequest[] = [];
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ agent: agentService });

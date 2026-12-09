@@ -15,10 +15,12 @@ import okx from '../../packages/plugin-okx-trading/src/index.js';
 import browser from '../../packages/plugin-tool-browser/src/index.js';
 import serper from '../../packages/plugin-websearch-serper/src/index.js';
 import { parseConfig, validateConfig } from '../../packages/schema-config/src/index.js';
+import { summarizeError } from '../../packages/schema-log/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 实际走 App 激活路径；fetch 与进程服务均由替身接管，不连接外部服务。
 const apps: App[] = [];
@@ -36,7 +38,7 @@ async function activate(plugin: PluginDefinition, config: Record<string, unknown
       return Response.json({ data: [{ id: 'm' }], embeddings: [[1]], choices: [] });
     }),
   );
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   apps.push(app);
   const registry = makeToolRegistry(app.logger);
@@ -83,14 +85,14 @@ describe('关键配置在副作用前拒绝', () => {
   ])('$plugin.name：无效 $field 不发请求', async ({ plugin, config, field }) => {
     const { app, requests } = await activate(plugin, config);
     expect(app.plugins.getPlugin(plugin.name)?.state).toBe('error');
-    expect(app.plugins.getPlugin(plugin.name)?.error).toContain(field);
+    expect(summarizeError(app.plugins.getPlugin(plugin.name)?.failure)).toContain(field);
     expect(requests).toEqual([]);
   });
 
   it('whisper 进程参数无效时不调用进程服务', async () => {
     const { app, requests, processes } = await activate(whisper, { modelPath: '/model.bin', threads: 'bad' }, true);
     expect(app.plugins.getPlugin(whisper.name)?.state).toBe('error');
-    expect(app.plugins.getPlugin(whisper.name)?.error).toContain('threads');
+    expect(summarizeError(app.plugins.getPlugin(whisper.name)?.failure)).toContain('threads');
     expect(requests).toEqual([]);
     expect(processes).toEqual([]);
   });
@@ -104,7 +106,7 @@ describe('关键配置在副作用前拒绝', () => {
       confirmRealMoney: 'true',
     });
     expect(app.plugins.getPlugin(okx.name)?.state).toBe('error');
-    expect(app.plugins.getPlugin(okx.name)?.error).toContain('confirmRealMoney');
+    expect(summarizeError(app.plugins.getPlugin(okx.name)?.failure)).toContain('confirmRealMoney');
     expect(requests).toEqual([]);
     expect(registerTool).not.toHaveBeenCalled();
     expect(registerGroup).not.toHaveBeenCalled();
@@ -161,7 +163,7 @@ describe('请求基址不是 http 或 https 的完整地址、带查询串或片
     const { app, requests } = await activate(plugin, { ...extra, baseUrl });
     const instance = app.plugins.getPlugin(plugin.name);
     expect(instance?.state).toBe('error');
-    expect(instance?.error).toBe(
+    expect(summarizeError(instance?.failure)).toBe(
       '配置项 baseUrl 须为 http 或 https 的完整地址，不带查询串或片段（? 或 # 之后的部分），也不带用户名或密码，改正后生效',
     );
     expect(requests).toEqual([]);
@@ -180,7 +182,7 @@ describe('缺必填配置：激活失败并点名缺的键，WebUI 标「待配�
     const { app, requests, processes, registerTool } = await activate(plugin, {}, withProcess);
     const entry = app.plugins.getPlugin(plugin.name);
     expect(entry?.state).toBe('error');
-    expect(entry?.error).toBe(`缺少配置项 ${missing[0]}，填入后生效`);
+    expect(summarizeError(entry?.failure)).toBe(`缺少配置项 ${missing[0]}，填入后生效`);
     expect(
       validateConfig(plugin.configSchema, {})
         .filter(issue => issue.kind === 'missing')

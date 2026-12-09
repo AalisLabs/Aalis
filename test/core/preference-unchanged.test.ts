@@ -1,15 +1,8 @@
 // 没变就不通知：同值设偏好、清一个本来没有的偏好、重复退订同一条登记都是空操作，不发服务变更通知。
 // 监听者里无条件重做这些（插件集合一变就把配置里的偏好再套一遍）不会自己触发自己、在微任务里一直转下去。
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  App,
-  definePlugin,
-  defineService,
-  LogHub,
-  optional,
-  provide,
-  services,
-} from '../../packages/core/src/index.js';
+import { App, definePlugin, defineService, optional, provide, services } from '../../packages/core/src/index.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 const store = defineService<{ id: string }>('zz-pref-store');
 const macrotask = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -20,7 +13,7 @@ afterEach(async () => {
 });
 
 async function world() {
-  const app = new App({ logLevel: 'error', logHub: new LogHub() });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   const host = app.bind({ provide, services, store: optional(store) });
   host.provide.use(store, { id: 'a' }, { entryId: 'root/a' });

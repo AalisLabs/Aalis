@@ -3,6 +3,7 @@ import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.j
 import { App, provide } from '../../packages/core/src/index.js';
 import okxTrading, { ACCOUNT_READ_OKX_TOOLS, MUTATING_OKX_TOOLS } from '../../packages/plugin-okx-trading/src/index.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // OKX 工具权限三分结构——全量快照 + 补集断言。
@@ -45,7 +46,7 @@ interface Captured {
 /** 装载插件（全开关打开），用桩 tools 提供者收下它注册的每个工具及其权限声明 */
 async function captureRegistrations(): Promise<Captured[]> {
   const captured: Captured[] = [];
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   const host = app.bind({ provide });
   host.provide.use(tools, {
     register(tool: Omit<RegisteredTool, 'pluginName'>) {

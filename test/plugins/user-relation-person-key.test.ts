@@ -21,7 +21,7 @@ afterEach(async () => {
 
 /** 关系图服务（内存记忆）与登记了 /relation 指令的指令表；调用方的权限一律放行 */
 async function setup() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silent });
   apps.push(app);
   await app.plugin(memoryInMemory);
   const service = new RelationService(new RelationStore(app.bind({ memory }).memory.use));

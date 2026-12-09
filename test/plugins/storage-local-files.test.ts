@@ -34,6 +34,7 @@ import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { LIMITS, listsOf, storageDirsIn } from '../fixtures/reach.js';
 import { within } from '../helpers/settling.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 本机文件视图：按一张触及凭据读写本机的真实路径。每次操作按凭据此刻的判定再核一次（批过的一次性目标也认），判定之后
@@ -67,7 +68,7 @@ beforeEach(async () => {
   plugins = join(base, 'plugins');
   for (const dir of [data, project, outside, join(plugins, 'zz-ext')]) mkdirSync(dir, { recursive: true });
   writeFileSync(join(data, 'secrets.yaml'), 'key: SECRET\n');
-  app = new App({ logLevel: 'error' });
+  app = new App({ logger: silentLogger() });
   paths = { ...provideHostPaths(app, data), ...storageDirsIn(data) };
   lists = await listsOf({
     paths,
@@ -303,7 +304,7 @@ describe('本机文件视图', () => {
 
 describe('业务层的 local', () => {
   it('选中的存储没有本机文件视图时，调用本身抛错，调用方不用判存在', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     app.bind({ provide }).provide.use(storageService, {} as StorageService);
     const bound = app.bind({ storage: storageService }).storage.use;
     expect(() => bound.local({} as ReachCredential)).toThrow('存储提供者不支持 local');

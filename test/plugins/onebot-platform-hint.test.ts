@@ -14,6 +14,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { turnInput } from '../fixtures/turn-input.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // OneBot 声明的三个类型带显示名（进本插件的字典，有英文）；平台提示里「群聊历史含多位群友」那一句按会话记下的聊天窗口的类型查
@@ -33,7 +34,7 @@ afterEach(async () => {
 });
 
 async function boot() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   provideGateway(app);

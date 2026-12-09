@@ -490,6 +490,7 @@ const REMOVED: Array<[string, string]> = [
   ['关闭计划', '按收尾与关两阶段排关闭的计划：关闭的先后只看 required，被定下要关的等用它的都关完'],
   ['aalis.core.minted', 'core 给自己造的描述符打的跨副本检测键：定义校验只认本份造过的名单'],
   ['rivalOf', '同一服务名来自两个描述符对象时的告警：core 只按名字登记'],
+  ['LogHub.default', '进程级的缺省日志中枢：中枢由宿主自己建，runtime 的那一个是它导出的 logHub'],
   ['appService', 'core 的 app 服务（只有 stop）的描述符：插件请求停机经宿主的 host-shutdown 服务'],
   ['AppService', 'core 的 app 服务（只有 stop）的接口：插件请求停机经宿主的 host-shutdown 服务'],
   ['whenService', '按服务名等提供者到位再挂载的方法：跟随选中的那一家用选择层的 follow'],
@@ -679,6 +680,9 @@ const PAGE_SYNTAX_EXEMPT = [
 const REMOVED_IN_PACKAGE: Array<[string, string, string]> = [
   ['core', 'onReady', '应用启动完毕才跑的回调'],
   ['core', 'onDrain', '收尾回调'],
+  ['core', 'DefaultLogger', '日志的实现：在 @aalis/schema-log，core 只留 Logger 接口，实现由宿主注入'],
+  ['core', 'LogHub', '日志中枢：在 @aalis/schema-log，由宿主建'],
+  ['core', 'summarizeError', '抛出值的一行摘要：在 @aalis/schema-log，core 的状态只带失败的原值 failure'],
   ['plugin-webui-server', 'doctor:updated', '旧 /ws 上诊断页的刷新特判'],
   ['plugin-webui-server', 'api-todo-list', '旧 /ws 推送待办'],
   ['plugin-webui-server', 'relationGraphDefaultSpacing', '关系图的布局疏密不归 WebUI 管：由提供关系图的插件配置'],

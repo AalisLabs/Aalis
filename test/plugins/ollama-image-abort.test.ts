@@ -2,8 +2,9 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { llm } from '../../packages/api-llm/src/index.js';
-import { App, LogHub } from '../../packages/core/src/index.js';
+import { App } from '../../packages/core/src/index.js';
 import ollama from '../../packages/plugin-llm-ollama/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 
@@ -39,7 +40,7 @@ async function boot() {
   hub.onEntry(entry => {
     if (entry.level === 'warn') warns.push(entry.message);
   });
-  const app = new App({ logLevel: 'warn', logHub: hub });
+  const app = new App({ logger: new DefaultLogger('app', 'warn', hub) });
   provideEvents(app);
   cleanups.push(() => app.stop());
   // 网络服务的出口策略不只放行公网地址：只为连本机的上游桩

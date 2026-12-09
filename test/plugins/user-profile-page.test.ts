@@ -14,6 +14,7 @@ import { renderIn } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 用户档案页：插件详情里一张带详情的表格，列出有事实的人；详情列出各条事实。只删不改：删一条事实、清空一个人，
@@ -42,7 +43,7 @@ const fact = (id: string, text: string, updatedAt: number, extra: Record<string,
 
 /** extract 是事实提取时模型回的 JSON；给了就每条消息都提取一次 */
 async function setup(extract?: unknown) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   await app.plugin(memoryInMemory);

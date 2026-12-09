@@ -126,23 +126,26 @@ WebUI 的启停路由按这种方式持久化；WebUI 的改配置与新建实�
 
 ```typescript
 import { hostPaths } from '@aalis/api-host-paths';
-import { App, DefaultLogger, type LogLevel, provide } from '@aalis/core';
+import { App, provide } from '@aalis/core';
 import {
   createConfigStore,
   createFsSecretsProvider,
   createFsYamlConfigProvider,
   derivePaths,
   installHostConfig,
+  logHub,
 } from '@aalis/runtime';
+import { DefaultLogger, type LogLevel } from '@aalis/schema-log';
 
 // 数据目录与安装集，均为绝对路径；第三个参数里的 name 是应用名，displayName 是给人看的写法（不给时就是应用名）
 const paths = derivePaths('/srv/aalis/home', '/srv/aalis/app', { name: 'aalis', displayName: 'Aalis' });
-// 两个文件读写与监听中的告警记在交给它们的日志器上
-const logger = new DefaultLogger('aalis');
-const { config, provider } = createFsYamlConfigProvider(paths.config, logger.child('config'));
+// 日志写进 runtime 的日志中枢 logHub：runtime 的终端与文件日志、host-logs 都只订阅这一个。
+// 两个文件读写与监听中的告警记在交给它们的日志器上；配置还没读进来，级别先用 info
+const early = new DefaultLogger('aalis', 'info', logHub);
+const { config, provider } = createFsYamlConfigProvider(paths.config, early.child('config'));
 // 不给第三个参数则没有密钥存储
-const store = createConfigStore(config, provider, createFsSecretsProvider(paths.secrets, logger.child('secrets')));
-const app = new App({ logLevel: store.get('logLevel') as LogLevel });
+const store = createConfigStore(config, provider, createFsSecretsProvider(paths.secrets, early.child('secrets')));
+const app = new App({ logger: new DefaultLogger('aalis', store.get('logLevel') as LogLevel, logHub) });
 app.bind({ provide }).provide.use(hostPaths, paths, { exclusive: true }); // 先 host-paths
 installHostConfig(app, store); // 再 host-config
 // 登记插件时按 store.resolvePluginConfig 解析出的配置与 { disabled } 登记（createPluginDiscovery 即如此）

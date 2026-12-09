@@ -10,7 +10,7 @@ import {
   sessionSettings,
 } from '../../packages/api-session-settings/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
-import { type App, LogHub } from '../../packages/core/src/index.js';
+import type { App } from '../../packages/core/src/index.js';
 import { formatTimeLabel } from '../../packages/plugin-agent/src/helpers.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
@@ -18,6 +18,7 @@ import messageArchivePlugin from '../../packages/plugin-message-archive/src/inde
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
+import { LogHub } from '../../packages/schema-log/src/index.js';
 import { type Message, WellKnownKinds } from '../../packages/schema-message/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';

@@ -11,6 +11,7 @@ import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { HUB_PLUGINS } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 人设插件的四项按会话设置（人设、额外提示、不用结构化输出、客户端渲染 JSON）：字段写在人设插件的 configSchema 上，人设
@@ -48,7 +49,7 @@ async function boot(sessions: Record<string, Record<string, unknown>>) {
   writeFileSync(join(dir, 'default.yaml'), formatCard('主卡'));
   writeFileSync(join(dir, 'client.yaml'), formatCard('客户端卡', true));
   writeFileSync(join(dir, 'bare.yaml'), ['name: 无格式卡', 'description: d', 'prompt: 无格式卡 正文', ''].join('\n'));
-  app = new App({ logLevel: 'error' });
+  app = new App({ logger: silentLogger() });
   provideHostPaths(app, base);
   await Promise.all([
     ...HUB_PLUGINS.map(definition => app!.plugin(definition)),

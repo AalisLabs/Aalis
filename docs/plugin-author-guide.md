@@ -50,7 +50,7 @@ await plugins.use.reload(lifecycle.use.id);
 - `plugins`：core 在根激活上提供的插件管理面。
 - `hostConfig`（配置文档，`@aalis/api-host-config`）：由宿主提供。Node 宿主 `@aalis/runtime` 会提供，别的宿主不一定；缺席时要降级的插件写 `optional(hostConfig)`。
 - `hostPaths`（数据目录与安装集的绝对路径，`@aalis/api-host-paths`）：由宿主提供，Node 宿主同样会提供。插件要定位这些目录时声明它，不读 `process.cwd()`。
-- `hostLogs`（读日志流，`@aalis/api-host-logs`）：由宿主提供，Node 宿主同样会提供。写日志用 `logger`；要读整个日志流（日志页一类）时声明它，不直接订阅 core 的日志中枢 `LogHub`（有 architecture 守卫）。
+- `hostLogs`（读日志流，`@aalis/api-host-logs`）：由宿主提供，Node 宿主同样会提供。写日志用 `logger`；要读整个日志流（日志页一类）时声明它，不直接订阅日志中枢 `LogHub`（`@aalis/schema-log`；有 architecture 守卫）。
 - `hostRestart`（请求宿主重启，`@aalis/api-host-restart`）：由宿主提供，不能重启的宿主（如嵌入式宿主）不提供；写成 `optional(hostRestart)`，先看 `present`。
 - `hostShutdown`（请求宿主关机，`@aalis/api-host-shutdown`）：由宿主提供，不能由插件关掉的宿主不提供；写成 `optional(hostShutdown)`，先看 `present`。
 - `events` / `hooks` / `contributions`（`@aalis/api-events` / `@aalis/api-hooks` / `@aalis/api-contributions`）：由插件提供，默认提供者是 `@aalis/plugin-events` / `@aalis/plugin-hooks` / `@aalis/plugin-contributions`。部署里缺了它们，依赖它们的插件停在 pending。
@@ -215,10 +215,11 @@ import { App } from '@aalis/core';
 import contributionsPlugin from '@aalis/plugin-contributions';
 import eventsPlugin from '@aalis/plugin-events';
 import hooksPlugin from '@aalis/plugin-hooks';
+import { DefaultLogger, LogHub } from '@aalis/schema-log';
 import myPlugin from './src/index.js';
 
 it('required 依赖到场后激活', async () => {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: new DefaultLogger('test', 'error', new LogHub()) });
   // 事件、钩子与贡献点由插件提供：插件用到它们时，测试里要一并登记三个默认提供者（部署里由宿主随其他插件整批发现登记）
   await Promise.all([app.plugin(eventsPlugin), app.plugin(hooksPlugin), app.plugin(contributionsPlugin)]);
   await app.plugin(fakeDepProvider);
@@ -239,7 +240,7 @@ it('required 依赖到场后激活', async () => {
 | 一个独立插件实例（默认）| `app.plugin(definition, cfg)` |
 | 按会话/租户差异化配置或服务 | **键控解析**：按 key 查表（参考会话设置的读取器 `fields.get(sessionId)`），不需要上下文隔离 |
 | 同一份定义跑多套独立配置 | 以另一个实例 id 再登记一次：`app.plugin(definition, cfg, '<实例 id>')`（插件内经 `plugins.register` 同签名）；要由宿主按配置文档的 `name:suffix` 段登记，定义声明 `reusable: true`。每个实例是独立的一条登记，各有自己的激活。约束见第 4 节 |
-| 完全独立的事件总线 / 日志通道 / 服务容器 | `new App(options)` 新建 App；日志通道另传独立的 `logHub` |
+| 完全独立的事件总线 / 日志通道 / 服务容器 | `new App({ logger })` 新建 App；日志通道随各自注入的 logger |
 
 宿主取根激活绑定用 `app.bind(uses)`，与插件同一套描述符；登记归属根激活、随 App 停止撤回。插件拿的是自己激活的绑定，不复用这里的。
 

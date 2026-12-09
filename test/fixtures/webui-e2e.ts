@@ -19,12 +19,14 @@ import { hostLogs } from '../../packages/api-host-logs/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { declaredProvidesOf, pluginSource } from '../../packages/api-plugin-source/src/index.js';
 import { webuiClient } from '../../packages/api-webui/src/index.js';
-import { type App, DefaultLogger, LogHub, type PluginDefinition, provide } from '../../packages/core/src/index.js';
+import { type App, type PluginDefinition, provide } from '../../packages/core/src/index.js';
 import { MINIMAL_BASE } from '../../packages/create-aalis/src/cli.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { setupFileLogger } from '../../packages/runtime/src/file-logger.js';
 import { createHostLogs } from '../../packages/runtime/src/host-logs.js';
+import { logHub } from '../../packages/runtime/src/log-hub.js';
+import { DefaultLogger } from '../../packages/schema-log/src/index.js';
 import { freePort } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { hostedApp } from './app.js';
@@ -193,7 +195,7 @@ export async function webuiStack(options: {
   // 与 runtime 一样注入以应用名为根的日志器：这份替身里的应用叫 aalis（下面的文件日志与 host-paths 同此）
   const { app } = hostedApp(
     { ...doc, plugins: { ...sections, ...doc?.plugins, [I18N]: i18n } },
-    { logger: new DefaultLogger('aalis', 'info') },
+    { logger: new DefaultLogger('aalis', 'info', logHub) },
   );
   cleanups.push(async () => {
     await app.stop();
@@ -202,9 +204,9 @@ export async function webuiStack(options: {
   const { logs } = provideHostPaths(app, home);
   const fileLog = await setupFileLogger(join(logs, 'latest.log'), 'aalis:runtime');
   cleanups.push(() => fileLog.dispose());
-  // 与 runtime 一样在根上提供读日志的 host-logs：历史读这份文件日志，实时接默认中枢
+  // 与 runtime 一样在根上提供读日志的 host-logs：历史读这份文件日志，实时接 runtime 的中枢
   const host = app.bind({ provide }).provide;
-  host.use(hostLogs, createHostLogs(LogHub.default, fileLog, app.logger), { exclusive: true });
+  host.use(hostLogs, createHostLogs(logHub, fileLog, app.logger), { exclusive: true });
   host.use(webuiClient, { getClientDir: () => clientDir });
   // 与 runtime 一样在根上提供插件来源（口径见上）：界面经它读包清单声明的服务，没在跑的提供者只有这样认得出
   host.use(

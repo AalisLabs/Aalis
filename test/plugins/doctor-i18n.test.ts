@@ -1,7 +1,7 @@
 import { platform } from 'node:process';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type CheckLevel, doctor } from '../../packages/api-doctor/src/index.js';
-import { type App, defineService, type Logger, provide } from '../../packages/core/src/index.js';
+import { type App, defineService, provide } from '../../packages/core/src/index.js';
 import doctorPlugin from '../../packages/plugin-doctor/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
@@ -21,7 +21,6 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 const TOKEN = 'zz-doctor-i18n-token-placeholder';
 const DOCTOR = '@aalis/plugin-doctor';
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 const t = defineTexts({
   ns: '@zz/doctor-i18n',
@@ -38,7 +37,7 @@ afterEach(async () => {
 
 async function setup(servicePreferences: Record<string, string> = {}) {
   const port = await freePort();
-  const { app } = hostedApp({ ...i18nSection(['en']), servicePreferences }, { logger: silent });
+  const { app } = hostedApp({ ...i18nSection(['en']), servicePreferences });
   provideEvents(app);
   provideMemoryStorage(app);
   apps.push(app);

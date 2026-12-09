@@ -10,6 +10,7 @@ import {
 import { App } from '../../packages/core/src/index.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // watch 文件 URI 分支：曾直接 fs.watch 文件本身——回调给的 filename 是文件自己的名字，
@@ -40,7 +41,7 @@ describe('storage-local watch', () => {
     // data 根是插件内部根，映射到数据目录的 state/
     mkdirSync(join(base, 'state', 'notes'), { recursive: true });
     writeFileSync(join(base, 'state', 'notes', 'a.txt'), 'v0');
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     provideHostPaths(app, base);
     await app.plugin(storageLocal, {});
     // 停在 pending 会让「没有事件」看起来像被测行为出错，先把激活闸的结果钉死

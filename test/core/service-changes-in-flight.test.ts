@@ -3,7 +3,6 @@ import {
   App,
   definePlugin,
   defineService,
-  LogHub,
   lifecycle,
   optional,
   type Provide,
@@ -15,6 +14,7 @@ import {
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 const svcA = defineService<unknown>('qsc-a');
 const svcB = defineService<unknown>('qsc-b');
@@ -35,10 +35,7 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
 
   beforeEach(() => {
     releases = [];
-    app = new App({
-      logLevel: 'error',
-      logHub: new LogHub(),
-    });
+    app = new App({ logger: silentLogger() });
     host = app.bind({ provide, services });
   });
 

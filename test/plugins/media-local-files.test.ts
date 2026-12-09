@@ -18,10 +18,10 @@ import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugi
 import { registerMediaTools } from '../../packages/plugin-media/src/tools.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-message/src/index.js';
-import { silentLogger } from '../fixtures/authority.js';
 import { dir, ownerTurn, type ReachDirs, reachDirs, removeDirs, startReach } from '../fixtures/reach-host.js';
 import { emptyMediaCaps } from '../fixtures/service-ref.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 发文件、看图与回复里的媒体标记遇到本机文件：用真实路径（绝对，或相对会话的当前目录），按读交触及的判定，过了经存储的本机文件

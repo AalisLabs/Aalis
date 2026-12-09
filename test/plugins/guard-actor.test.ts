@@ -13,6 +13,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { provideEvents, registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 守卫上下文的这一轮的人（tools、commands → guard → authority）：
@@ -24,7 +25,7 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 
 describe('守卫上下文的这一轮的人', () => {
   it('plugin-tools 把这一轮的人交给守卫，platform 保持会话值', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     provideEvents(app);
     // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
     await app.plugins.register(sessionValuesPlugin({}), {});
@@ -50,7 +51,7 @@ describe('守卫上下文的这一轮的人', () => {
   });
 
   it('plugin-commands：聊天里敲的指令，这一轮的人是发出者本人，没有账号的是空名单', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     await registerHubs(app);
     await app.plugin(gatewayPlugin);
     await app.plugin(commandsPlugin);

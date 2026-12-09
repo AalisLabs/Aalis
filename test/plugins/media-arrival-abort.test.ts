@@ -9,8 +9,9 @@ import { type MediaService, media } from '../../packages/api-media/src/index.js'
 import { type ExecResult, type ProcessService, processService } from '../../packages/api-process/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
-import { App, definePlugin, LogHub, provide } from '../../packages/core/src/index.js';
+import { App, definePlugin, provide } from '../../packages/core/src/index.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';
+import { DefaultLogger, LogHub, summarizeError } from '../../packages/schema-log/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
@@ -124,7 +125,7 @@ async function boot(hang: Hang, frames = 2) {
   hub.onEntry(entry => {
     if (entry.level === 'warn') warns.push(entry.message);
   });
-  const app = new App({ logLevel: 'warn', logHub: hub });
+  const app = new App({ logger: new DefaultLogger('app', 'warn', hub) });
   apps.push(app);
   await registerHubs(app);
   const bound = app.bind({ media, hooks });
@@ -135,7 +136,8 @@ async function boot(hang: Hang, frames = 2) {
     video: { mode: 'frames+asr' },
     audio: { mode: 'enabled' },
   });
-  if (!bound.media.present) throw new Error(`plugin-media 没有激活：${app.plugins.getPlugin(mediaPlugin.name)?.error}`);
+  if (!bound.media.present)
+    throw new Error(`plugin-media 没有激活：${summarizeError(app.plugins.getPlugin(mediaPlugin.name)?.failure)}`);
   const service: MediaService = bound.media.use;
   return {
     service,

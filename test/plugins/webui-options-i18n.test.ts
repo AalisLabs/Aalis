@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
-import { type App, definePlugin, type Logger, lifecycle, provide } from '../../packages/core/src/index.js';
+import { type App, definePlugin, lifecycle, provide } from '../../packages/core/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
@@ -23,7 +23,6 @@ import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 
 const TOKEN = 'zz-options-i18n-token-placeholder-0';
 const OWNER = '@zz/options-i18n';
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 const t = defineTexts({
   ns: OWNER,
@@ -84,7 +83,7 @@ const owner = definePlugin({
 
 async function setup({ withI18n = true }: { withI18n?: boolean } = {}) {
   const port = await freePort();
-  const { app } = hostedApp(i18nSection(['en']), { logger: silent });
+  const { app } = hostedApp(i18nSection(['en']));
   provideEvents(app);
   provideMemoryStorage(app);
   apps.push(app);

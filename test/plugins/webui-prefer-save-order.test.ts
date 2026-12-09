@@ -1,7 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Logger } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { webuiClient } from '../../packages/api-webui/src/index.js';
@@ -11,6 +10,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { freePort, webuiCookie } from '../helpers/net.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 切换前端偏好的处理器要做三件事：改服务偏好、写配置、重挂静态目录。前两件与第三件同属
@@ -20,12 +20,6 @@ import { freePort, webuiCookie } from '../helpers/net.js';
 // ════════════════════════════════════════════════════════════
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
-
-function silentLogger(): Logger {
-  const noop = () => undefined;
-  const l = { debug: noop, info: noop, warn: noop, error: noop, child: () => l } as unknown as Logger;
-  return l;
-}
 
 function makeFakeStorage(): StorageService {
   return {
@@ -161,7 +155,7 @@ describe('webui-server 前端偏好切换：重挂不依赖落盘成功', () => 
   });
 
   it('宿主没提供配置文档：POST/DELETE prefer 都回 503，偏好与静态目录都不动', async () => {
-    const { host, dirA, home, prefer, unprefer } = await boot(new App({ logLevel: 'error', logger: silentLogger() }));
+    const { host, dirA, home, prefer, unprefer } = await boot(new App({ logger: silentLogger() }));
     const res = await prefer();
     expect(res.status).toBe(503);
     expect(host.webuiClient.use.getClientDir(), '改了却存不下：运行态不动').toBe(dirA);

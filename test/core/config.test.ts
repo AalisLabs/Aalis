@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { App, config, definePlugin } from '../../packages/core/src/index.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // core 只持各实例的运行配置：登记与 reload 时把入参拷进注册表，每次激活与 getPlugin 再各交一份拷贝；危险键不进实例配置。
 // 配置文档（默认值合并、危险键检查、落盘、外部变更）在 runtime，
@@ -10,7 +11,7 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 function makeApp(): App {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   return app;
 }
@@ -240,7 +241,7 @@ describe('每次激活一份配置', () => {
     await expect(app.plugins.reload('zz-revoked')).resolves.toBe(true);
     const [status] = app.plugins.getStatus();
     expect(status.state).toBe('error');
-    expect(status.error).toContain('revoked');
+    expect(String(status.failure)).toContain('revoked');
   });
 
   it('宿主根（app.bind）取到的配置是空对象', () => {

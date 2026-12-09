@@ -11,6 +11,7 @@ import {
   withForwards,
 } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 入站消息的归档文本：schema-message 的 buildIncomingContent，归档与触发判定共用；说话人由调用方给（谁算说话人见
@@ -105,7 +106,7 @@ describe('归档', () => {
   });
 
   async function archiveService() {
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     await registerHubs(app);
     await app.plugins.register(memoryInMemory, {});
     await app.plugins.register(messageArchivePlugin, { debugLogs: false });

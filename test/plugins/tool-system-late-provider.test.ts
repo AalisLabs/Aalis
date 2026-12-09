@@ -5,10 +5,11 @@ import { reach } from '../../packages/api-reach/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type LocalStat, storage } from '../../packages/api-storage/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
-import { App, LogHub, provide } from '../../packages/core/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import toolSystem from '../../packages/plugin-tool-system/src/index.js';
 import { localDeps } from '../fixtures/local-deps.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // storage、process 是 tool-system 的 optional 依赖：不在激活的条件里，本插件激活时它们在不在只看时机。工具照常登记，调用那一刻
@@ -45,7 +46,7 @@ const parse = (out: Awaited<ReturnType<RegisteredTool['handler']>>) =>
 
 /** 只装 tool-system 与触及、会话管理、网络服务的替身（storage、process 都不在）；call 直接调登记下来的工具，withdrawn 记下被撤的工具名 */
 async function boot() {
-  const app = new App({ logLevel: 'error', logHub: new LogHub() });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   const host = app.bind({ provide });
   const registered = new Map<string, Omit<RegisteredTool, 'pluginName'>>();

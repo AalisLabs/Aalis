@@ -72,7 +72,7 @@ async function setup({
   withI18n?: boolean;
   llm?: PluginDefinition;
 } = {}) {
-  const app = new App({ logLevel: 'error', logger: silent });
+  const app = new App({ logger: silent });
   apps.push(app);
   const home = mkdtempSync(join(tmpdir(), 'aalis-chat-replies-i18n-'));
   homes.push(home);

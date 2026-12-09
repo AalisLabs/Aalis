@@ -15,6 +15,7 @@ import { HUB_PLUGINS } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // persona 跟随 storage（follow）：挂上即挂监听并全量扫描。storage 是它的必需依赖，有存储在场才激活：
@@ -105,7 +106,7 @@ describe('persona 的目录监听跟随 storage 提供者', () => {
 
   /** 一起登记，persona 写在 storage-local 前面：它等 storage-local 发布存储才激活 */
   async function boot(): Promise<void> {
-    app = new App({ logLevel: 'debug', logger: recordingLogger(logs) });
+    app = new App({ logger: recordingLogger(logs) });
     provideHostPaths(app, base);
     await Promise.all([
       ...HUB_PLUGINS.map(definition => app.plugin(definition)),
@@ -139,7 +140,7 @@ describe('persona 的目录监听跟随 storage 提供者', () => {
 
   it('另有一家存储时选中的那家卸载：persona 不重启，在另一家上重扫', async () => {
     writeCard(cardsDir(), 'zzlocal');
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     provideHostPaths(app, base);
     // 另一家：根上提供的内存存储，优先级低于 storage-local
     const other = memoryStorage(new Map([['self:/persona/zzmem.yaml', 'name: zzmem\ndescription: d\nprompt: p\n']]));
@@ -162,7 +163,7 @@ describe('persona 的目录监听跟随 storage 提供者', () => {
   });
 
   it('运行中 storage-local 上线、成为选中的那家：persona 不重启，关掉旧的一家上的监听、在它上面重挂', async () => {
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     provideHostPaths(app, base);
     await Promise.all(HUB_PLUGINS.map(definition => app.plugin(definition)));
     // 先只有根上提供的内存存储（优先级低于 storage-local），它的监听只记挂上与关掉的次数
@@ -192,7 +193,7 @@ describe('persona 的目录监听跟随 storage 提供者', () => {
 
   // 头一家上补建目录前的 stat 停住时，优先级更高的另一家上线、成为选中的那家，它上面的扫描停在列目录；这时放行头一家
   it('初始化途中选中的存储换成另一家：persona 等在另一家上扫完才对外', async () => {
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     await Promise.all(HUB_PLUGINS.map(definition => app.plugin(definition)));
     const host = app.bind({ provide, contributions });
     const card = (name: string) => `name: ${name}\ndescription: d\nprompt: p\n`;
@@ -231,7 +232,7 @@ describe('persona 的目录监听跟随 storage 提供者', () => {
     // 逐步后移换的时刻，直到它落在发布之后：发布之前的每一步都试到。头一家不停住，另一家的扫描停在列目录
     for (let steps = 0, published = false; !published; steps++) {
       if (steps > 500) throw new Error('服务一直没有发布');
-      app = new App({ logLevel: 'error' });
+      app = new App({ logger: silentLogger() });
       await Promise.all(HUB_PLUGINS.map(definition => app.plugin(definition)));
       const host = app.bind({ provide, services });
       host.provide.use(storage, memoryStorage(new Map()), { entryId: 'one' });
@@ -262,7 +263,7 @@ describe('persona 的目录监听跟随 storage 提供者', () => {
 
   it('storage 先上线：persona 激活完，已有的人设已载入', async () => {
     writeCard(cardsDir(), 'zzpre');
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     provideHostPaths(app, base);
     await Promise.all([...HUB_PLUGINS.map(definition => app.plugin(definition)), app.plugin(storageLocal)]);
     await app.plugin(personaPlugin);

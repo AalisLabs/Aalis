@@ -9,6 +9,7 @@ import {
   provide,
 } from '../../packages/core/src/index.js';
 import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // stop() 只停一次：重入汇入同一 Promise，清理回调里再调不另起一次停机。
 // stop() 在同步段里进入停机态，避免 reload 在那个微任务的空隙里抢在停机之前执行、留下一条停在 pending 的条目。
@@ -285,7 +286,7 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
   });
 
   it('没有正在初始化的插件时 Promise.resolve().then(reload) 与 stop() 并行：reload=false 且停机后 disposed（规则 16、17）', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await app.plugin(
       definePlugin({

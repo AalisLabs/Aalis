@@ -16,6 +16,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 在子会话里建定时任务要写明目标：子会话没有窗口，不传 sessionId 时默认的目标就是调用所在的子会话，子会话删掉时任务
@@ -31,7 +32,7 @@ afterEach(async () => {
 });
 
 async function boot() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.push(() => app.stop());
   await registerHubs(app);
   const host = app.bind({ provide, services, sessionManager });

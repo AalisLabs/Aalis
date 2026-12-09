@@ -12,6 +12,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import type { IncomingMessage, Message, StreamChunkMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // agent 记下每一步思考想了多久、用了多少 token：时间线里的思考段带它第一段与最后一段增量到的时刻；服务商报了这次调用里思考用的
@@ -54,7 +55,7 @@ async function start(calls: Script[]) {
   const clock = { now: 1 };
   vi.spyOn(Date, 'now').mockImplementation(() => clock.now);
   const model = scriptedModel(calls, clock);
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   await app.plugin(

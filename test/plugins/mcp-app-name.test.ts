@@ -7,12 +7,12 @@ import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import mcpClient from '../../packages/plugin-mcp-client/src/index.js';
 import mcpServer from '../../packages/plugin-mcp-server/src/index.js';
-import { silentLogger } from '../fixtures/authority.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 import { freePort } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // MCP 两端自报的名字按应用名派生：客户端 `<应用名>-mcp-client`，服务端 `<应用名>-mcp-server`；宿主经 host-paths 给应用名，
@@ -46,7 +46,7 @@ afterEach(async () => {
 
 /** 新建应用；给了 name 时宿主提供 host-paths，应用名是它 */
 function appWith(name?: string): App {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   if (name !== undefined) provideHostPaths(app, join(tmpdir(), 'mcp-app-name-unused'), undefined, name);
   return app;

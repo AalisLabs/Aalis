@@ -39,7 +39,7 @@ afterEach(async () => {
 });
 
 async function room(language: string) {
-  const { app } = hostedApp(i18nSection([language]), { logger: silent });
+  const { app } = hostedApp(i18nSection([language]));
   apps.push(app);
   await registerHubs(app);
   await registerNetwork(app);

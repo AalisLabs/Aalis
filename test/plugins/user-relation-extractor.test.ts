@@ -1,4 +1,4 @@
-import { App, LogHub, lifecycle, logger, provide, services } from '@aalis/core';
+import { App, lifecycle, logger, provide, services } from '@aalis/core';
 import { describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { type ChatModelRequest, type ChatResponse, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
@@ -12,6 +12,7 @@ import { EXTRACTOR_CONFIG_DEFAULTS, RelationExtractor } from '../../packages/plu
 import userRelationPlugin from '../../packages/plugin-user-relation/src/index.js';
 import { RelationService } from '../../packages/plugin-user-relation/src/service.js';
 import { RelationStore } from '../../packages/plugin-user-relation/src/store.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import {
   type IncomingMessage,
   type Message,
@@ -102,7 +103,7 @@ async function setup(llmContent: string | ChatResponse[], cfg: Partial<Extractor
   hub.onEntry(entry => {
     if (entry.level === 'warn') warns.push(entry.message);
   });
-  const app = new App({ logLevel: 'warn', logHub: hub });
+  const app = new App({ logger: new DefaultLogger('app', 'warn', hub) });
   provideEvents(app);
   const host = bindHost(app);
   await app.plugins.register(memoryInMemory, {});
@@ -1023,7 +1024,7 @@ describe('plugin-user-relation: extractor 随停用中止', () => {
     hub.onEntry(entry => {
       if (entry.level === 'warn') warns.push(entry.message);
     });
-    const app = new App({ logLevel: 'warn', logHub: hub });
+    const app = new App({ logger: new DefaultLogger('app', 'warn', hub) });
     provideEvents(app);
     const host = bindHost(app);
     await app.plugins.register(memoryInMemory, {});
@@ -1065,7 +1066,7 @@ describe('plugin-user-relation: 淘汰前的整理随停用中止', () => {
     hub.onEntry(entry => {
       if (entry.level === 'warn') warns.push(entry.message);
     });
-    const app = new App({ logLevel: 'warn', logHub: hub });
+    const app = new App({ logger: new DefaultLogger('app', 'warn', hub) });
     provideEvents(app);
     const host = bindHost(app);
     await app.plugins.register(memoryInMemory, {});

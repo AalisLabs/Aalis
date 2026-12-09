@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { processService } from '../../packages/api-process/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { App, definePlugin, LogHub, type PluginDefinition, provide } from '../../packages/core/src/index.js';
+import { App, definePlugin, type PluginDefinition, provide } from '../../packages/core/src/index.js';
 import asrOpenai from '../../packages/plugin-asr-openai/src/index.js';
 import whisper from '../../packages/plugin-asr-whisper-cpp/src/index.js';
 import embeddingOpenai from '../../packages/plugin-embedding-openai/src/index.js';
@@ -11,6 +11,7 @@ import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
 import serper from '../../packages/plugin-websearch-serper/src/index.js';
 import { configError, missingConfigError } from '../../packages/schema-config/src/index.js';
 import { defineTexts, isTextError, resolveText } from '../../packages/schema-i18n/src/index.js';
+import { DefaultLogger, LogHub, summarizeError } from '../../packages/schema-log/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -39,7 +40,7 @@ async function world() {
   hub.onEntry(entry => {
     if (entry.level === 'error') errors.push(entry.message);
   });
-  const app = new App({ logLevel: 'info', logHub: hub });
+  const app = new App({ logger: new DefaultLogger('app', 'info', hub) });
   provideEvents(app);
   await registerNetwork(app);
   apps.push(app);
@@ -80,7 +81,7 @@ describe('缺必填配置：激活失败日志只有一行，不带堆栈', () =
     expect(line).toContain(`ConfigError: 缺少配置项 ${field}`);
     expect(line, '配置错误的日志不该带堆栈').not.toMatch(STACK_FRAME);
     expect(line.includes('\n'), `日志应只有一行: ${line}`).toBe(false);
-    expect(app.plugins.getPlugin(plugin.name)?.error).toContain(`缺少配置项 ${field}`);
+    expect(summarizeError(app.plugins.getPlugin(plugin.name)?.failure)).toContain(`缺少配置项 ${field}`);
   });
 });
 

@@ -10,6 +10,7 @@ import userProfile from '../../packages/plugin-user-profile/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { provideHostLanguage } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 事实提取的提示词：每条事实的语言取自全局层的语言列表（经 api-i18n 的 outputLanguageFor，读者是 host），不写死中文；
@@ -25,7 +26,7 @@ afterEach(async () => {
 
 describe('plugin-user-profile: 事实的语言', () => {
   it('全局层设 ja-JP：system 写「一句简洁的 日本語 (日本)（ja-JP）」，上限按字符', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const host = app.bind({ provide, events, memory });
@@ -66,7 +67,7 @@ describe('plugin-user-profile: 事实的语言', () => {
 
   /** 装上档案插件，存一条目标用户的话与她的一条回复，触发一次提取，交回提取请求的 system 与 user */
   async function extractOnce(personaName?: () => string) {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const host = app.bind({ provide, events, memory });
@@ -117,7 +118,7 @@ describe('plugin-user-profile: 事实的语言', () => {
 
 describe('plugin-user-profile: 提取的思考档位', () => {
   it('画像提取与输出不合格后的重试都带模型的后台调用档位（故意不是最浅的一档）', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const host = app.bind({ provide, events, memory });

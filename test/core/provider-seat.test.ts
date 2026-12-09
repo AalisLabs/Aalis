@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { App, definePlugin, defineService, LogHub, provide, services } from '../../packages/core/src/index.js';
+import { App, definePlugin, defineService, provide, services } from '../../packages/core/src/index.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 同优先级的提供者按登记方的位次排：宿主的根最前，插件按实例 id 的码元序，同一登记方的几条按登记先后。
@@ -20,7 +21,7 @@ function provider(name: string, entries: string[] = [name], priority?: number) {
 }
 
 async function world(...definitions: Array<ReturnType<typeof provider>>) {
-  const app = new App({ logHub: new LogHub() });
+  const app = new App({ logger: silentLogger() });
   const host = app.bind({ provide, services, svc });
   await Promise.all(definitions.map(definition => app.plugin(definition)));
   return { app, host, order: () => host.services.use.all(svc).map(view => view.contextId) };

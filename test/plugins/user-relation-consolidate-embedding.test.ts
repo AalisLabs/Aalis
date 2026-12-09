@@ -6,6 +6,7 @@ import { App, provide, services } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
 import { ref } from '../fixtures/service-ref.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 一轮整理里的向量出自同一家 embedding 提供者：开头选中的那一家，中途偏好切到另一家也不跟过去。
 // 两家的向量空间不同，混在一轮里算出的相似度没有意义。
@@ -27,7 +28,7 @@ const DISAGREEING_LLM = {
 
 describe('user-relation 整理中途换了 embedding 提供者', () => {
   it('这一轮的向量都由开头选中的那一家算，记下的模型标识也是它的', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     const host = app.bind({ memory, embedding, provide, services });
     await app.plugins.register(memoryInMemory, {});
     const calls: string[] = [];

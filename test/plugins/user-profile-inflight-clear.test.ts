@@ -14,6 +14,7 @@ import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import userProfile from '../../packages/plugin-user-profile/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 事实提取是「读快照 → 调 LLM（几秒到几十秒）→ 合并写回」。
@@ -95,7 +96,7 @@ afterEach(async () => {
 });
 
 async function setup(config: Record<string, unknown>, reply: unknown) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks, memory });

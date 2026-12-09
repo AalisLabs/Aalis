@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import memorySqlite from '../../packages/plugin-memory-sqlite/src/index.js';
+import { summarizeError } from '../../packages/schema-log/src/index.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -72,7 +73,7 @@ describe('plugin-memory-sqlite 开库失败', () => {
     const { entry } = await activate();
 
     expect(entry?.state).toBe('error');
-    expect(entry?.error).toBe(TOO_OLD);
+    expect(summarizeError(entry?.failure)).toBe(TOO_OLD);
   });
 
   it('Node 太旧、连 process.getBuiltinModule 都没有：同样说明需要的 Node 版本与升级方法', async () => {
@@ -80,7 +81,7 @@ describe('plugin-memory-sqlite 开库失败', () => {
     const { entry } = await activate();
 
     expect(entry?.state).toBe('error');
-    expect(entry?.error).toBe(TOO_OLD);
+    expect(summarizeError(entry?.failure)).toBe(TOO_OLD);
   });
 
   it('node:sqlite 缺本插件要用的接口（连接上没有 isTransaction）：同样说明，并关掉刚开的连接', async () => {
@@ -98,7 +99,7 @@ describe('plugin-memory-sqlite 开库失败', () => {
     const { entry } = await activate();
 
     expect(entry?.state).toBe('error');
-    expect(entry?.error).toBe(TOO_OLD);
+    expect(summarizeError(entry?.failure)).toBe(TOO_OLD);
     expect(opened).toEqual([{ closed: true }]);
   });
 
@@ -107,7 +108,7 @@ describe('plugin-memory-sqlite 开库失败', () => {
     const { entry, thrown } = await activate(undefined, original);
 
     expect(entry?.state).toBe('error');
-    expect(entry?.error).toBe('无法解析数据库路径 data:/aalis.db（检查配置项 path）：根 data 不可写');
+    expect(summarizeError(entry?.failure)).toBe('无法解析数据库路径 data:/aalis.db（检查配置项 path）：根 data 不可写');
     expect(thrown?.cause).toBe(original);
   });
 
@@ -115,7 +116,7 @@ describe('plugin-memory-sqlite 开库失败', () => {
     const { entry, thrown } = await activate(undefined, undefined, { path: '/private/tmp/x/aalis.db' });
 
     expect(entry?.state).toBe('error');
-    expect(entry?.error).toBe(
+    expect(summarizeError(entry?.failure)).toBe(
       '这里要写 storage URI（<根名>:/<路径>，如 data:/aalis.db），不能写本机路径 "/private/tmp/x/aalis.db"',
     );
     expect(thrown?.name).toBe('ConfigError');
@@ -126,7 +127,7 @@ describe('plugin-memory-sqlite 开库失败', () => {
     const { entry, thrown } = await activate(join(dir, 'missing', 'aalis.db'));
 
     expect(entry?.state).toBe('error');
-    expect(entry?.error).toBe(
+    expect(summarizeError(entry?.failure)).toBe(
       `SQLite 打开失败（检查目录 ${join(dir, 'missing')} 存在且可写，或在配置项 path 换个位置）：unable to open database file`,
     );
     expect((thrown?.cause as NodeJS.ErrnoException | undefined)?.code).toBe('ERR_SQLITE_ERROR');

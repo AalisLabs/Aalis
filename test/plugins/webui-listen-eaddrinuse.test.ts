@@ -1,7 +1,8 @@
 import { createServer } from 'node:net';
 import { describe, expect, it } from 'vitest';
-import { App, LogHub } from '../../packages/core/src/index.js';
+import { App } from '../../packages/core/src/index.js';
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
@@ -22,7 +23,7 @@ describe('webui-server：监听端口被占', () => {
     logHub.onEntry(e => {
       if (e.level === 'error') errors.push(e.message);
     });
-    const app = new App({ logLevel: 'warn', logHub });
+    const app = new App({ logger: new DefaultLogger('app', 'warn', logHub) });
     provideEvents(app);
     provideMemoryStorage(app);
     try {

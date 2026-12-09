@@ -21,6 +21,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { noNetwork } from '../fixtures/no-network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 画→出站请求→编码 链路测试（真 App/storage/process/Chromium/ffmpeg，会话附件由真的会话管理提供）：
@@ -50,7 +51,7 @@ describe('绘图产物 → OneBot WebSocket 前的出站编码链路', () => {
   beforeEach(async () => {
     base = mkdtempSync(join(tmpdir(), 'aalis-draw-chain-'));
     for (const d of ['state', 'tmp']) mkdirSync(join(base, d), { recursive: true });
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     await registerHubs(app);
     provideHostPaths(app, base);
     await app.plugin(storageLocal, {});

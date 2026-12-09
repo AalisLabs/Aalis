@@ -9,11 +9,13 @@ import { type StorageService, storage } from '../../packages/api-storage/src/ind
 import { App, definePlugin, provide } from '../../packages/core/src/index.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';
 import type { TextRef } from '../../packages/schema-i18n/src/index.js';
+import { summarizeError } from '../../packages/schema-log/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { gif } from '../fixtures/file-heads.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 识别与转写的记账归属：动图走 describeImage 时的帧识别、视频音轨的转写，发出的 llm:usage 都带上这条消息（这次调用）
@@ -109,7 +111,7 @@ async function boot(
       provide.use(llm, metered(model, events.use), { entryId: 'fake-host/seer' });
     },
   });
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const usages: LLMUsageEvent[] = [];
@@ -126,7 +128,8 @@ async function boot(
     audio: { mode: 'enabled' },
     contextHistory: { enabled: false },
   });
-  if (!bound.media.present) throw new Error(`plugin-media 没有激活：${app.plugins.getPlugin(mediaPlugin.name)?.error}`);
+  if (!bound.media.present)
+    throw new Error(`plugin-media 没有激活：${summarizeError(app.plugins.getPlugin(mediaPlugin.name)?.failure)}`);
   const service: MediaService | undefined = bound.media.use;
   return { service, usages, calls: proc.calls, steps };
 }

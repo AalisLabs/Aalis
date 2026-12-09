@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ConfigSaveRefusedError, hostConfig, isConfigSaveRefused } from '../../packages/api-host-config/src/index.js';
-import { type App, DefaultLogger } from '../../packages/core/src/index.js';
+import type { App } from '../../packages/core/src/index.js';
 import { createConfigStore } from '../../packages/runtime/src/config-store.js';
 import { createFsSecretsProvider, createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
 import {
@@ -14,6 +14,7 @@ import {
   type TextRef,
 } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp, NO_NOTES } from '../fixtures/app.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // @aalis/runtime 给人看的文字
@@ -52,7 +53,7 @@ describe('拒写说明', () => {
     dirs.push(dir);
     const file = join(dir, name);
     writeFileSync(file, 'mark: a\n');
-    const { provider } = open(file, new DefaultLogger('aalis:config'));
+    const { provider } = open(file, silentLogger());
     writeFileSync(file, 'mark: b\n');
     let thrown: unknown;
     try {

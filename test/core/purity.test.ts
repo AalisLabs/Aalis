@@ -36,8 +36,6 @@ const BANNED_TOKENS = [
 /** 包根运行时导出的固定清单：与 packages/core/src/index.ts 的值导出对齐，不从 index 自动派生 */
 const RUNTIME_EXPORTS = [
   'App',
-  'DefaultLogger',
-  'LogHub',
   'config',
   'definePlugin',
   'defineService',
@@ -99,6 +97,11 @@ const FORBIDDEN_ROOT_EXPORTS = [
   'MiddlewareNext',
   'ContributionSpec',
   'ContributionHandle',
+  // 0.24：日志的实现、记录类型与中枢外迁到 @aalis/schema-log，core 只留 Logger 接口
+  'DefaultLogger',
+  'LogHub',
+  'LogEntry',
+  'LogLevel',
 ] as const;
 
 function* walkTs(dir: string): Generator<string> {
@@ -165,8 +168,10 @@ describe('core 公开面快照（增删必须是有意识的决定）', () => {
   MiddlewareNext,
   ContributionSpec,
   ContributionHandle,
+  LogEntry,
+  LogLevel,
 } from '@aalis/core';
-import { ContributionRegistry, createApp, RestartStrategy, EventBus, formatLogLine, HookRegistry, parseLogLine, PluginManager, requiresBounceOnDepChange, ServiceContainer, serviceFactory, unwrapPluginModule, useModule, pluginDefinitionOf, ConfigManager, hostConfig, hooks, contributions } from '@aalis/core';
+import { ContributionRegistry, createApp, RestartStrategy, EventBus, formatLogLine, HookRegistry, parseLogLine, PluginManager, requiresBounceOnDepChange, ServiceContainer, serviceFactory, unwrapPluginModule, useModule, pluginDefinitionOf, ConfigManager, hostConfig, hooks, contributions, DefaultLogger, LogHub } from '@aalis/core';
 `;
     const good = runTscProbe(header);
     expect(good, `合法探针应能编过，实际：${good.join('\n') || '（零错误）'}`).toEqual([]);
@@ -179,15 +184,6 @@ import { ContributionRegistry, createApp, RestartStrategy, EventBus, formatLogLi
         `${name} 应无法从包根导入，实际：${errs.join('\n')}`,
       ).toBe(true);
     }
-  });
-
-  it('类型面可以从包根导入 LogEntry / LogLevel', () => {
-    const errs = runTscProbe(`import type { LogEntry, LogLevel } from '@aalis/core';
-const level: LogLevel = 'info';
-const entry: LogEntry = { seq: 0, timestamp: 't', level, scope: 's', message: 'm' };
-void entry;
-`);
-    expect(errs, `LogEntry / LogLevel 应可从 @aalis/core 导入，实际：${errs.join('\n') || '（零错误）'}`).toEqual([]);
   });
 
   it.each(['context', 'activation'])('公开 PluginEntry 类型不含 %s 字段', field => {

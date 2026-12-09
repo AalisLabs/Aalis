@@ -10,6 +10,7 @@ import asrWhisper from '../../packages/plugin-asr-whisper-cpp/src/index.js';
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { emptyMediaCaps, fixedRef, ref } from '../fixtures/service-ref.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 转写接调用方的中止信号（TranscribeInput.signal）：远程音频的下载、云端转写请求、ffmpeg 转码与 whisper-cli 随之停下，
@@ -52,7 +53,7 @@ const untilAborted = (signal: AbortSignal | undefined, error: () => unknown) =>
  * 中止信号
  */
 async function boot(plugin: PluginDefinition, config: Record<string, unknown>, hang?: string) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.push(() => app.stop());
   const host = app.bind({ provide, asr });
   const execs: Array<{ cmd: string; signal?: AbortSignal }> = [];

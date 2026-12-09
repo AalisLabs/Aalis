@@ -44,7 +44,6 @@ import {
   type BoundOf,
   config,
   definePlugin,
-  type LogEntry,
   lifecycle,
   logger,
   optional,
@@ -64,6 +63,7 @@ import {
   textOf,
   toSource,
 } from '@aalis/schema-i18n';
+import type { LogEntry } from '@aalis/schema-log';
 import type { OutgoingMessage } from '@aalis/schema-message';
 import express from 'express';
 import { type WebSocket, WebSocketServer } from 'ws';

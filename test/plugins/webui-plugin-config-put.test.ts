@@ -219,7 +219,7 @@ describe('PUT /api/plugins/:name/config 按宿主的裁剪政策', () => {
       },
       fileLike,
     );
-    const app = new App({ logLevel: 'error', logger: silentLogger() });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     installHostConfig(app, store, { trimUnknownFields: false });
     let applies = 0;

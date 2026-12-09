@@ -1,13 +1,13 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DefaultLogger } from '@aalis/core';
 import { afterEach, expect, it } from 'vitest';
 import { App, definePlugin, type Logger } from '../../packages/core/src/index.js';
 import { createConfigStore, installHostConfig } from '../../packages/runtime/src/config-store.js';
 import { installConfigHotReload } from '../../packages/runtime/src/config-sync.js';
 import { createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
 import { atomicWrite, settle, waitFor } from '../helpers/fs-watch.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 热重载里的配置同步在变更处理器同步执行的那一段里就保存：补回 schema 默认值，随即落盘。
@@ -35,7 +35,7 @@ it('热重载里配置同步补回的默认值随这次读入落盘，保存不�
     error() {},
     child: () => logger,
   };
-  const { config, provider } = createFsYamlConfigProvider(path, new DefaultLogger('aalis:config'));
+  const { config, provider } = createFsYamlConfigProvider(path, silentLogger());
   const store = createConfigStore(config, provider);
   const app = new App({ logger });
   apps.push(app);

@@ -13,6 +13,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 续做与真人消息互不打断：带来源的注入不停下别的一轮，它开的一轮也不被新消息停下。发起它的人在同一会话说话，她的话排在续做那一轮之后单独一轮；宿主通知
@@ -45,7 +46,7 @@ async function waitFor(pred: () => boolean, label: string): Promise<void> {
 
 /** 模型第一次调用卡住的工具，之后一律回文字；卡住的工具等到放行或本回合中止 */
 async function boot() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   await app.plugin(createMockLLMPlugin({ responses: [callHold, { content: '好' }] }));

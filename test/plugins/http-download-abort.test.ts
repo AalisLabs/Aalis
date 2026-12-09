@@ -9,6 +9,7 @@ import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { localDeps } from '../fixtures/local-deps.js';
 import { networkFor, registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // http_download 声明可转后台，只认执行器给这次调用的中止信号，不另设超时：本地测试服务器先回响应头与一段正文、
@@ -26,7 +27,7 @@ const requested: string[] = [];
 const closed: string[] = [];
 
 beforeAll(async () => {
-  app = new App({ logLevel: 'error' });
+  app = new App({ logger: silentLogger() });
   await registerNetwork(app, { policy: { blockPrivate: false } });
   network = await networkFor(app, 'http-tools');
   server = createServer((req, res) => {

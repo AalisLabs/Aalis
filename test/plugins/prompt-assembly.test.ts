@@ -9,6 +9,7 @@ import {
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fixedRef } from '../fixtures/service-ref.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 测试从源码路径导入，api-agent 对 '@aalis/api-contributions' 的 declaration
 // merging 不在此路径生效——vitest 不做类型检查，用 never 断言绕过键约束。
@@ -35,7 +36,7 @@ interface Harness {
 }
 
 async function boot(): Promise<Harness> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   booted.push(app);
   await registerHubs(app);
   const host = app.bind({ contributions, logger });

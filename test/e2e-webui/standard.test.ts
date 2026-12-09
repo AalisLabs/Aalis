@@ -9,7 +9,7 @@ import { sessionSettings } from '../../packages/api-session-settings/src/index.j
 import { storage } from '../../packages/api-storage/src/index.js';
 import { backgroundTasks } from '../../packages/api-tools/src/index.js';
 import type { WebuiRestResponse } from '../../packages/api-webui/src/index.js';
-import { LogHub, type PluginDefinition } from '../../packages/core/src/index.js';
+import type { PluginDefinition } from '../../packages/core/src/index.js';
 import {
   defaultPicks,
   MINIMAL_BASE,
@@ -17,6 +17,7 @@ import {
   pluginSettings,
   renderConfig,
 } from '../../packages/create-aalis/src/cli.js';
+import { logHub } from '../../packages/runtime/src/log-hub.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import {
   aria,
@@ -103,7 +104,7 @@ const { cleanups } = e2e;
 async function start() {
   const logged: string[] = [];
   const greeting = deferred();
-  const off = LogHub.default.onEntry(entry => {
+  const off = logHub.onEntry(entry => {
     if (entry.level === 'warn' || entry.level === 'error') logged.push(entry.message);
   });
   cleanups.push(async () => off());

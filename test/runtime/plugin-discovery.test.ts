@@ -20,6 +20,7 @@ import {
 import { t as runtimeText } from '../../packages/runtime/src/texts.js';
 import { resolveText, TextError, type TextRef } from '../../packages/schema-i18n/src/index.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 宿主层的插件发现：冷启动登记完等到没有正在初始化的插件才返回，热扫描只等新登记的各自落定、只报真正登记的、
 // 与冷启动同样收齐配置里的 name:suffix 实例；登记时各实例的配置与禁用标记取自配置文档。经它登记的包声明要提供的服务按
@@ -29,9 +30,9 @@ const apps: App[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
-function world(doc: Partial<ConfigDocument> = {}, logger?: Logger) {
+function world(doc: Partial<ConfigDocument> = {}, logger: Logger = silentLogger()) {
   const store = createConfigStore(doc);
-  const app = new App({ logLevel: 'error', logger });
+  const app = new App({ logger });
   apps.push(app);
   return { app, store, discovery: (loader: PluginLoader) => createPluginDiscovery(app, loader, store) };
 }

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { hashedName } from '../../packages/api-authority/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
-import { type App, definePlugin, type Logger, type PluginDefinition } from '../../packages/core/src/index.js';
+import { type App, definePlugin, type PluginDefinition } from '../../packages/core/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
@@ -20,7 +20,6 @@ import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 // ════════════════════════════════════════════════════════════
 
 const TOKEN = 'zz-option-sources-token-placeholder';
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 const apps: App[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
@@ -58,7 +57,7 @@ const owner = definePlugin({
 
 async function get(path: string, extra: PluginDefinition[] = []): Promise<unknown> {
   const port = await freePort();
-  const { app } = hostedApp({}, { logger: silent });
+  const { app } = hostedApp();
   apps.push(app);
   await registerHubs(app);
   provideMemoryStorage(app);

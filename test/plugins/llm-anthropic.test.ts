@@ -2,13 +2,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import type { ChatModelRequest, ChatStreamChunk, LLMModel, LLMUsageEvent } from '../../packages/api-llm/src/index.js';
 import { isTransient, LLMCapabilities, llm } from '../../packages/api-llm/src/index.js';
-import { App, LogHub, services } from '../../packages/core/src/index.js';
+import { App, services } from '../../packages/core/src/index.js';
 import anthropic from '../../packages/plugin-llm-anthropic/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { skipRetryWaits } from '../helpers/retries.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // plugin-llm-anthropic 经官方 SDK 发请求，SDK 的 fetch 是网络服务的 fetchFixed（它再调全局 fetch，这里换成替身，不联网）。
@@ -159,7 +161,7 @@ async function start(config: Record<string, unknown> = {}) {
   const hub = new LogHub();
   const logs: Array<{ level: string; message: string }> = [];
   hub.onEntry(entry => void logs.push({ level: entry.level, message: entry.message }));
-  const app = new App({ logLevel: 'debug', logHub: hub });
+  const app = new App({ logger: new DefaultLogger('app', 'debug', hub) });
   provideEvents(app);
   // 192.0.2.2 是图片的地址，由替身应答：出口策略不判它
   await registerNetwork(app, { policy: { trustedHosts: ['192.0.2.2'] } });
@@ -984,7 +986,7 @@ describe('模型能力按 Models API 的报告', () => {
     const deadline = new AbortController();
     const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal);
     restore.push(() => timeout.mockRestore());
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     provideEvents(app);
     await registerNetwork(app);
     apps.push(app);
@@ -1021,7 +1023,7 @@ describe('模型能力按 Models API 的报告', () => {
 
   it('models 空着：配置错误，不登记', async () => {
     stubFetch();
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     provideEvents(app);
     await registerNetwork(app);
     apps.push(app);

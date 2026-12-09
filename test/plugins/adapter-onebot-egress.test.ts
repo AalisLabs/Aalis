@@ -18,6 +18,7 @@ import { roomsDouble } from '../fixtures/rooms.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { fakeEgress } from '../helpers/fake-egress.js';
 import { loopbackOnly } from '../helpers/loopback-only.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // onebot 连实现端的 WebSocket 与下载收到的附件都走本实例的出口。目标写文档用地址 192.0.2.1，由假出口应答；附件的网址来自
@@ -58,7 +59,7 @@ async function until(cond: () => boolean, what: string): Promise<void> {
 async function boot(url: string) {
   const proxy = await fakeEgress({ body: 'via egress' });
   cleanups.push(proxy.close);
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.unshift(() => app.stop());
   await registerHubs(app);
   await registerNetwork(app, {

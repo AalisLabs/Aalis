@@ -11,6 +11,7 @@ import {
 } from '../../packages/core/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // required 服务只认站得住的提供者：依赖方自己的登记、只靠依赖方撑着的那一家都不算。
 // 底层提供者走了之后，包装它的插件、互相必需的一对，连同它们的下游一起回到 pending；底层提供者回来后全部重新激活。
@@ -47,7 +48,7 @@ interface World {
 }
 
 async function world(shape: (app: App) => PluginDefinition[]): Promise<World> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   let off!: () => void;
   let register!: () => void;
@@ -107,7 +108,7 @@ const plain = (name: string, offers: Array<typeof S>, needs: Array<typeof S>, pr
 
 /** 建一个 App，一次登记这些插件，各等自己这一次激活落定 */
 async function started(definitions: PluginDefinition[]): Promise<App> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await Promise.all(definitions.map(definition => app.plugin(definition)));
   return app;

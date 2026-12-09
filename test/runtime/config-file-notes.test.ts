@@ -1,7 +1,6 @@
 import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DefaultLogger } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parse, stringify } from 'yaml';
 import { type ConfigDocument, hostConfig, hostConfigNotes } from '../../packages/api-host-config/src/index.js';
@@ -18,6 +17,7 @@ import { createFsSecretsProvider, createFsYamlConfigProvider } from '../../packa
 import { localize, resolveText } from '../../packages/schema-i18n/src/index.js';
 import { NO_NOTES } from '../fixtures/app.js';
 import { atomicWrite, quiet, settle, waitFor } from '../helpers/fs-watch.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 主配置文件什么时候写、写成什么
@@ -58,7 +58,7 @@ function world(yaml: string) {
     error() {},
     child: () => logger,
   };
-  const { config, provider } = createFsYamlConfigProvider(path, new DefaultLogger('aalis:config'));
+  const { config, provider } = createFsYamlConfigProvider(path, silentLogger());
   const store = createConfigStore(config, provider);
   const app = new App({ logger });
   apps.push(app);
@@ -97,7 +97,7 @@ describe('写出的文本', () => {
 
   it('值为空集合的顶层键不写，plugins 与 disabledPlugins 总写', async () => {
     const path = tempFile('aalis.config.yaml', 'logLevel: info\n');
-    const { provider } = createFsYamlConfigProvider(path, new DefaultLogger('aalis:config'));
+    const { provider } = createFsYamlConfigProvider(path, silentLogger());
     await provider.save?.(
       {
         logLevel: 'info',
@@ -160,7 +160,7 @@ describe('写出的文本', () => {
       );
     };
     const path = tempFile('aalis.config.yaml', 'logLevel: info\n');
-    const { provider } = createFsYamlConfigProvider(path, new DefaultLogger('aalis:config'));
+    const { provider } = createFsYamlConfigProvider(path, silentLogger());
     for (let round = 0; round < 300; round++) {
       const config: ConfigDocument = { logLevel: pick(['info', 'debug']), plugins: {} };
       for (const id of ['p1', 'p2', 'p3']) if (next() < 0.6) config.plugins[id] = value(1) as Record<string, unknown>;
@@ -208,7 +208,7 @@ describe('生成的文本与盘上相同', () => {
   it.runIf(process.platform !== 'win32')('密钥文件照样重写：权限位收回 0600', async () => {
     const path = tempFile('secrets.yaml', 'a: 1\n');
     chmodSync(path, 0o644);
-    const { provider } = createFsSecretsProvider(path, new DefaultLogger('aalis:secrets'));
+    const { provider } = createFsSecretsProvider(path, silentLogger());
     await provider.save?.({ a: 1 });
     expect(readFileSync(path, 'utf-8')).toBe('a: 1\n');
     expect(statSync(path).mode & 0o777).toBe(0o600);
@@ -347,7 +347,7 @@ describe('配置文档的落盘', () => {
         },
       },
     );
-    const app = new App({});
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     const notes = zh(app, store);
     const other: ConfigNotes = { ...notes, header: ['另一份'] };

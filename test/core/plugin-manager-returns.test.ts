@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { App, definePlugin, LogHub, lifecycle, type PluginDefinition } from '../../packages/core/src/index.js';
+import { App, definePlugin, lifecycle, type PluginDefinition } from '../../packages/core/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 管理动作返回值的统一口径（PluginManagerService 的 JSDoc）：
 //   当场返回 false = 主体不在注册表、本次动作被状态 / 政策规则挡下，或入参校验不过；其余受理，返回做完时兑现 true 的 Promise，含幂等。
 // 本文件测五个动作的返回值、register 被拒时的日志级别，与 App.plugin 的转发。
 
 function silentApp(): App {
-  return new App({ logLevel: 'error' });
+  return new App({ logger: silentLogger() });
 }
 
 const plugin = (name: string): PluginDefinition => definePlugin({ name, apply() {} });
@@ -37,7 +39,7 @@ describe('返回值的形状（规则 15、16）', () => {
 
 describe('register 的返回值', () => {
   it('注册为 disabled 态也是登记（true）（规则 15、17）', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     expect(await app.plugins.register(plugin('p'), undefined, undefined, { disabled: true })).toBe(true);
     expect(app.plugins.getPlugin('p')?.state).toBe('disabled');
     await app.stop();
@@ -54,7 +56,7 @@ describe('register 的返回值', () => {
     const hub = new LogHub();
     const lines: string[] = [];
     hub.onEntry(e => lines.push(`${e.level}:${e.message}`));
-    const app = new App({ logLevel: 'warn', logHub: hub });
+    const app = new App({ logger: new DefaultLogger('app', 'warn', hub) });
 
     expect(app.plugins.register(plugin('root'))).toBe(false);
     expect(app.plugins.register(plugin(''))).toBe(false);
@@ -90,7 +92,7 @@ describe('register 的返回值', () => {
     const hub = new LogHub();
     const lines: string[] = [];
     hub.onEntry(e => lines.push(`${e.level}:${e.message}`));
-    const app = new App({ logLevel: 'warn', logHub: hub });
+    const app = new App({ logger: new DefaultLogger('app', 'warn', hub) });
 
     expect(
       app.plugins.register({
@@ -113,7 +115,7 @@ describe('register 被拒时的日志级别', () => {
     const hub = new LogHub();
     const lines: string[] = [];
     hub.onEntry(e => lines.push(`${e.level}:${e.message}`));
-    const app = new App({ logLevel: 'debug', logHub: hub });
+    const app = new App({ logger: new DefaultLogger('app', 'debug', hub) });
     const cyclic: Record<string, unknown> = {};
     cyclic.self = cyclic;
     expect(await app.plugins.register(plugin('p'))).toBe(true);
@@ -168,7 +170,7 @@ describe('enable / disable / reload 的 false 分支与停用着的登记', () =
     const hub = new LogHub();
     const lines: string[] = [];
     hub.onEntry(e => lines.push(`${e.level}:${e.message}`));
-    const app = new App({ logLevel: 'debug', logHub: hub });
+    const app = new App({ logger: new DefaultLogger('app', 'debug', hub) });
     expect(app.plugins.enable('nobody')).toBe(false);
     expect(app.plugins.disable('nobody')).toBe(false);
     expect(app.plugins.reload('nobody')).toBe(false);
@@ -187,7 +189,7 @@ describe('enable / disable / reload 的 false 分支与停用着的登记', () =
     expect(app.plugins.getPlugin('p')).toMatchObject({ state: 'disabled', config: { v: 1 } });
   });
 
-  it('disable 清掉上一次激活失败的 error（规则 17）', async () => {
+  it('disable 清掉上一次激活失败的 failure（规则 17）', async () => {
     const app = silentApp();
     await app.plugins.register(
       definePlugin({
@@ -198,11 +200,11 @@ describe('enable / disable / reload 的 false 分支与停用着的登记', () =
       }),
     );
     await pluginsSettled(app);
-    expect(app.plugins.getPlugin('p')).toMatchObject({ state: 'error', error: 'boom' });
+    expect(app.plugins.getPlugin('p')).toMatchObject({ state: 'error', failure: new Error('boom') });
     expect(await app.plugins.disable('p')).toBe(true);
     expect(app.plugins.getPlugin('p')?.state).toBe('disabled');
-    expect(app.plugins.getPlugin('p')?.error).toBeUndefined();
-    expect(app.plugins.getStatus()[0].error).toBeUndefined();
+    expect(app.plugins.getPlugin('p')?.failure).toBeUndefined();
+    expect(app.plugins.getStatus()[0].failure).toBeUndefined();
     await app.stop();
   });
 

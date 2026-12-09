@@ -9,7 +9,7 @@ import { reach } from '../../packages/api-reach/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { type App, type Logger, provide } from '../../packages/core/src/index.js';
+import { type App, provide } from '../../packages/core/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
@@ -28,7 +28,6 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 文件视图用替身
 // ════════════════════════════════════════════════════════════
 
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 const CREDENTIAL = Object.freeze({});
 
 const apps: App[] = [];
@@ -59,7 +58,7 @@ const added = (text: string) => ({ op: 'added', text });
  * 路径
  */
 async function setup({ withReach = true } = {}) {
-  const { app } = hostedApp({}, { logger: silent });
+  const { app } = hostedApp();
   apps.push(app);
   const home = mkdtempSync(join(tmpdir(), 'aalis-session-server-changes-'));
   homes.push(home);

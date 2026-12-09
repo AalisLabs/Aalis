@@ -27,6 +27,7 @@ import { removeTemp, skillSource, tempDir, turn, writeSkill } from '../fixtures/
 import { toolRequest } from '../fixtures/tool-call.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 技能注册表：技能经贡献点 skills:source 由来源交来，注册表只管读目录、跟着变动重读、按同名规则算露出的名字与注入。
@@ -108,7 +109,7 @@ interface BootOptions {
 }
 
 async function boot(opts: BootOptions = {}) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, services, contributions, logger, hooks, commands });

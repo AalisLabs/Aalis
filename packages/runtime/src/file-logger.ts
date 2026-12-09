@@ -1,8 +1,8 @@
 import { appendFile, mkdir, rename, writeFile } from 'node:fs/promises';
 import { dirname, extname } from 'node:path';
-import { DefaultLogger, LogHub } from '@aalis/core';
-import { formatLogLine } from '@aalis/schema-log';
+import { DefaultLogger, formatLogLine } from '@aalis/schema-log';
 import { assertAbsolute } from './data-dir.js';
+import { logHub } from './log-hub.js';
 
 /** 启动时保留的上几轮日志份数：latest.1.log（上一轮）到 latest.5.log，更早的被挤掉。 */
 const LOG_HISTORY_COUNT = 5;
@@ -29,7 +29,7 @@ export async function appendCrashLog(label: string, err: unknown, logFile: strin
   await appendFile(
     logFile,
     formatLogLine({
-      seq: LogHub.default.allocSeq(),
+      seq: logHub.allocSeq(),
       timestamp: new Date().toISOString(),
       level: 'error',
       scope,
@@ -76,12 +76,12 @@ export async function setupFileLogger(logFile: string, scope: string): Promise<F
   }
   // 清空是队列里的第一次写入，紧接着订阅：此后到的条目都排在清空之后写，等清空的这段时间里也不丢
   let queue: Promise<void> = writeFile(logFile, '');
-  const logger = new DefaultLogger(scope);
+  const logger = new DefaultLogger(scope, 'info', logHub);
   /** 已经点出过的失败（按错误码）：点出它的那条 error 也经日志中枢回到这里再写一次，同样失败时不再记 */
   const reported = new Set<string>();
   /** 清空失败、没装上：排在清空后面的条目随之写不成，这次失败已经抛给调用方，不为它们另记 */
   let failed = false;
-  const off = LogHub.default.onEntry(entry => {
+  const off = logHub.onEntry(entry => {
     queue = queue
       .then(() => appendFile(logFile, formatLogLine(entry)))
       .catch((err: unknown) => {

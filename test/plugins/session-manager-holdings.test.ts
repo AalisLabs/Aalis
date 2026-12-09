@@ -14,6 +14,7 @@ import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 删会话先停完再删：会话名下在跑或排好要跑的事由手里有它的插件登记到 session:holdings。删除在摘下会话、删完各级子会话之后，
@@ -55,7 +56,7 @@ async function setup({
   holders?: ReturnType<typeof holder>[];
   clearing?: (ids: unknown, clear: () => Promise<unknown>) => Promise<void>;
 } = {}) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   for (const hub of withContributions ? [eventsPlugin, hooksPlugin, contributionsPlugin] : [eventsPlugin, hooksPlugin])
     await app.plugin(hub);

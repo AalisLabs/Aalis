@@ -16,6 +16,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 子会话没有窗口：它的 id 由会话管理给，记录里没有出生平台与聊天窗口，平台适配器按记录认领时不认领它，出站不交给平台。
@@ -71,7 +72,7 @@ async function boot() {
     });
   });
 
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);

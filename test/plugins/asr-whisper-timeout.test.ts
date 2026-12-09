@@ -5,6 +5,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import whisper from '../../packages/plugin-asr-whisper-cpp/src/index.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 两处 execFile 必须带 timeout：LocalProcessService.spawn 只在 opts.timeout>0 时才武装
@@ -18,7 +19,7 @@ interface Call {
 }
 
 function makeApp(calls: Call[]) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   // 宿主侧按根激活取绑定接口：桩服务与真实插件经同一条发布门面进容器
   const host = app.bind({ provide, asr });
   host.provide.use(processService, {

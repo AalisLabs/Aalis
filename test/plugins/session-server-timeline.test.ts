@@ -124,7 +124,7 @@ async function setup({
   logger?: Logger;
   legacyCheckpoint?: boolean;
 } = {}) {
-  const app = new App({ logLevel: 'error', logger });
+  const app = new App({ logger });
   apps.push(app);
   const home = provideHome(app);
   await registerHubs(app);
@@ -4213,7 +4213,7 @@ describe('回合控制', () => {
   it('没有网关、agent、检查点、待办服务时，对应的方法回 unsupported；网关不在时不发入站消息', async () => {
     const warned: string[] = [];
     const logger: Logger = { ...silent, warn: message => void warned.push(message), child: () => logger };
-    const app = new App({ logLevel: 'error', logger });
+    const app = new App({ logger });
     apps.push(app);
     const home = provideHome(app);
     await registerHubs(app);
@@ -4250,7 +4250,7 @@ describe('回合控制', () => {
   });
 
   it('功能位：握手回发送、回滚、压缩、会话设置、登记工作区与改动六项，发送看对话、回滚与改动看检查点、压缩与会话设置看各自的服务在不在；服务上下线时推 features/changed', async () => {
-    const app = new App({ logLevel: 'error', logger: silent });
+    const app = new App({ logger: silent });
     apps.push(app);
     const home = provideHome(app);
     await registerHubs(app);
@@ -4592,7 +4592,7 @@ async function startAgent(
   /** 会话 S 的创建来源：不给即没有（受众判为 internal） */
   creation?: Pick<SessionCreation, 'createdFrom'>,
 ) {
-  const app = new App({ logLevel: 'error', logger: silent });
+  const app = new App({ logger: silent });
   apps.push(app);
   const home = provideHome(app);
   await registerHubs(app);

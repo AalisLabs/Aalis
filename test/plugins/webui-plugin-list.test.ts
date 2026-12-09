@@ -26,6 +26,7 @@ import { fixedRef } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // GET /api/plugins 必须按 instanceId 归属工具 / 指令 / displayName。
 // 生产里 tools.register 的 pluginName 就是 contextId（= instanceId）；按 definition.name
@@ -323,7 +324,7 @@ describe('WebUI 插件列表按 instanceId 归属工具与指令', () => {
   });
 
   it('宿主不提供配置文档：给运行态配置，去掉密钥字段（运行态里是原值）', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await app.plugin(definePlugin({ name: 'secret-probe', configSchema: SECRET_SCHEMA, apply() {} }), {
       apiKey: 'sk-PLACEHOLDER-TOP',

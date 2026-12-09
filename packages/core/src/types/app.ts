@@ -22,8 +22,6 @@ export interface PluginStatusEntry {
    * 撤回完、清理返回。core 不计时，卡住时靠这一项看出卡在谁身上
    */
   waitingFor?: string[];
-  /** 同 {@link PluginEntry.error} */
-  error?: string;
   /** 同 {@link PluginEntry.failure} */
   failure?: unknown;
   // 配置详情（config / configSchema）不属状态摘要——

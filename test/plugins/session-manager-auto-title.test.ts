@@ -1,4 +1,4 @@
-import { LogHub, provide } from '@aalis/core';
+import { provide } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
@@ -7,6 +7,7 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import { type SessionManagerService, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
+import { LogHub } from '../../packages/schema-log/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';

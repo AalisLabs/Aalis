@@ -10,6 +10,7 @@ import { defineTexts } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 const t = defineTexts({
   ns: '@zz/tool-search-catalog',
@@ -24,7 +25,7 @@ afterEach(async () => {
 });
 
 async function world(showToolNames = true, firstGroupTools = 0, maxSearchResults = 10) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   // 工具注册表必需会话设置：替身，各会话没有自己的值
@@ -295,7 +296,7 @@ describe('search_tools 可用能力目录', () => {
 
 describe('限场所的工具', () => {
   it('在场所是它的会话里搜得到，声明 direct 的直接给；别的会话里都没有', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     // 会话的场所：room-1 在项目一里，其余在默认工作区

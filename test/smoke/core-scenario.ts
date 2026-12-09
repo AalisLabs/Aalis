@@ -4,7 +4,7 @@ import type * as Core from '@aalis/core';
 // core 多运行时冒烟的场景（由 core-multi-runtime.test.ts 转译后分别交给 Node、Chromium 主线程与 Worker）
 //
 // 只用参数交来的 core 包根导出；本模块没有运行期 import（上面的类型导入转译时擦除），也不碰 process、
-// Buffer、console 等宿主专有件，日志经 AppOptions.logHub 注入的中枢收集。
+// Buffer、console 等宿主专有件，日志由场景里注入的 logger 收集。
 // 异步只走微任务，结果因此不随机器负载变化。
 // ════════════════════════════════════════════════════════════
 
@@ -26,16 +26,18 @@ export interface SmokeResult {
 }
 
 export async function smoke(core: typeof Core): Promise<SmokeResult> {
-  const { App, definePlugin, defineService, lifecycle, LogHub, provide } = core;
+  const { App, definePlugin, defineService, lifecycle, provide } = core;
 
-  const hub = new LogHub();
   const warnings: string[] = [];
-  hub.onEntry(entry => {
-    if (entry.level === 'warn' || entry.level === 'error') {
-      warnings.push(`${entry.level} ${entry.scope} ${entry.message}`);
-    }
+  /** 只收 warn 与 error 的 logger：一行是级别、scope 与各参数 */
+  const scoped = (scope: string): Core.Logger => ({
+    debug() {},
+    info() {},
+    warn: (...args) => void warnings.push(['warn', scope, ...args].join(' ')),
+    error: (...args) => void warnings.push(['error', scope, ...args].join(' ')),
+    child: name => scoped(`${scope}:${name}`),
   });
-  const app = new App({ logHub: hub });
+  const app = new App({ logger: scoped('app') });
 
   /** apply 走完的先后（各插件在 apply 末尾记一笔） */
   const loaded: string[] = [];

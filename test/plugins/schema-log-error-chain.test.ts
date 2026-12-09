@@ -1,18 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  App,
-  DefaultLogger,
-  definePlugin,
-  defineService,
-  LogHub,
-  type PluginDefinition,
-} from '../../packages/core/src/index.js';
-import { summarizeError } from '../../packages/core/src/infrastructure/logger.js';
+import { App, definePlugin, type PluginDefinition } from '../../packages/core/src/index.js';
+import { DefaultLogger, LogHub, summarizeError } from '../../packages/schema-log/src/index.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 错误因果链：DefaultLogger 在最外层 stack 之后逐层列出 cause 与 AggregateError 的子错误，
-// PluginEntry.error 与注册校验失败的原因在消息后接 cause 链摘要；两者共用层数上限与循环保护，渲染绝不抛。
+// summarizeError 给抛出值（如插件失败的原值 PluginEntry.failure）的摘要在消息后接 cause 链；两者共用层数上限与循环保护，渲染绝不抛。
 // ════════════════════════════════════════════════════════════
 
 function capture() {
@@ -168,7 +161,7 @@ describe('DefaultLogger 渲染错误因果链', () => {
   });
 });
 
-describe('PluginEntry.error 的因果链摘要', () => {
+describe('summarizeError：抛出值的因果链摘要', () => {
   const apps: App[] = [];
   afterEach(async () => {
     for (const app of apps.splice(0)) await app.stop();
@@ -180,7 +173,7 @@ describe('PluginEntry.error 的因果链摘要', () => {
     hub.onEntry(e => {
       if (e.level === 'error') errors.push(e.message);
     });
-    const app = new App({ logHub: hub });
+    const app = new App({ logger: new DefaultLogger('app', 'info', hub) });
     apps.push(app);
     await app.plugin(
       definePlugin({
@@ -193,7 +186,7 @@ describe('PluginEntry.error 的因果链摘要', () => {
     await pluginsSettled(app);
     const entry = app.plugins.getPlugin('failing');
     expect(entry?.state).toBe('error');
-    return { error: entry?.error, errors };
+    return { error: summarizeError(entry?.failure), errors };
   }
 
   it('消息后接各层消息首行，以 ← 相连；激活失败的日志带出完整因果链', async () => {
@@ -318,7 +311,7 @@ describe('PluginEntry.error 的因果链摘要', () => {
     hub.onEntry(e => {
       if (e.level === 'error') errors.push(e.message);
     });
-    const app = new App({ logHub: hub });
+    const app = new App({ logger: new DefaultLogger('app', 'info', hub) });
     apps.push(app);
     const definition = {
       name: 'odd-uses',
@@ -330,22 +323,5 @@ describe('PluginEntry.error 的因果链摘要', () => {
     expect(app.plugins.register(definition)).toBe(false);
     await macrotask(); // 管理器的日志推迟一个微任务交给宿主
     expect(errors).toEqual(['插件的定义或登记选项无效，拒绝注册: {}']);
-  });
-});
-
-describe('core 错误类带名称（规则 10）', () => {
-  it('ServiceUnavailableError 的 name 与 stack 首行都是类名', async () => {
-    const app = new App({ logHub: new LogHub() });
-    const missing = defineService<{ ping(): void }>('error-chain-missing');
-    let unavailable: unknown;
-    try {
-      app.bind({ missing }).missing.use.ping();
-    } catch (error) {
-      unavailable = error;
-    }
-    expect(unavailable).toBeInstanceOf(Error);
-    expect((unavailable as Error).name).toBe('ServiceUnavailableError');
-    expect((unavailable as Error).stack).toMatch(/^ServiceUnavailableError: 服务 "error-chain-missing" 不可用/);
-    await app.stop();
   });
 });

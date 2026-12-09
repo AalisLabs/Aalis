@@ -6,18 +6,13 @@ import type { ToolRegistry } from '../../packages/plugin-tools/src/tools.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 枢纽服务的退订闭包必须按「这一次登记」比对，而不是按 name + contextId：
 // 同一登记者用同名重注册后，旧闭包仍然成立的判据会把新登记一起删掉。
 // 枢纽登记表一律按条目引用退订；这里钉住工具分组；工具表的同名登记由 tools-seat-order 的用例守着，webui 页面的在 webui-page-registry 的用例里。
 // ════════════════════════════════════════════════════════════
-
-function silentLogger(): Logger {
-  const noop = () => undefined;
-  const l = { debug: noop, info: noop, warn: noop, error: noop, child: () => l } as unknown as Logger;
-  return l;
-}
 
 const def = (name: string) => ({
   type: 'function' as const,
@@ -69,7 +64,7 @@ describe('tools 绑定：同名替换与整体重挂', () => {
   });
 
   async function world() {
-    const app = new App({ logLevel: 'error', logger: silentLogger() });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     const host = app.bind({ provide });
     const reg = makeToolRegistry(silentLogger());
@@ -176,7 +171,6 @@ describe('tools 绑定：同名替换与整体重挂', () => {
   function warningWorld() {
     const warnings: string[] = [];
     const app = new App({
-      logLevel: 'error',
       logger: {
         ...silentLogger(),
         warn: (m: unknown) => warnings.push(String(m)),

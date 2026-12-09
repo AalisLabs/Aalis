@@ -27,6 +27,7 @@ import { createMockLLMPlugin, type MockLLMOptions } from '../fixtures/mock-llm.j
 import { fullCredential } from '../fixtures/reach.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 回合 id 与工具调用 id：agent 在回合开始时生成 turnId，回合开始的钩子、流式片段、工具开始与结束、用量、
@@ -61,7 +62,7 @@ async function startAgent(
   handler: (ctx: ToolCallContext) => Promise<string>,
   before?: (app: App) => Promise<void>,
 ) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   await before?.(app);

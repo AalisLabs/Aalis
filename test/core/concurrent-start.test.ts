@@ -190,7 +190,7 @@ describe('插件各自启动', () => {
     // 登记在结局定下时返回：这时两个都已被定下要关，失败当场记下；提供方在等 needs 关完
     await providing;
     expect(states(app, 'provider', 'needs')).toBe('provider:deactivating needs:deactivating');
-    expect(app.plugins.getPlugin('provider')?.error).toMatch(/初始化失败/);
+    expect(String(app.plugins.getPlugin('provider')?.failure)).toMatch(/初始化失败/);
     expect(app.plugins.getStatus().find(entry => entry.instanceId === 'provider')?.waitingFor).toEqual(['needs']);
     needsClosing.resolve();
     await rolledBack.promise;
@@ -581,7 +581,7 @@ describe('插件各自启动', () => {
     );
     // 登记在结局定下时返回：已记失败，回滚卡在清理里，这期间显示正在关
     expect(state(app, 'p')).toBe('deactivating');
-    expect(app.plugins.getPlugin('p')?.error).toMatch(/初始化失败/);
+    expect(String(app.plugins.getPlugin('p')?.failure)).toMatch(/初始化失败/);
     expect(await app.plugins.enable('p')).toBe(true);
     // 启用清掉了失败，旧的那一次还在关
     expect([applies, state(app, 'p'), app.plugins.getPlugin('p')?.failure]).toEqual([1, 'deactivating', undefined]);

@@ -1,12 +1,12 @@
 import { chmodSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DefaultLogger } from '@aalis/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { LogHub } from '../../packages/core/src/index.js';
 import { createFsSecretsProvider } from '../../packages/runtime/src/providers.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 
-const secretsLogger = new DefaultLogger('aalis:secrets');
+const hub = new LogHub();
+const secretsLogger = new DefaultLogger('aalis:secrets', 'info', hub);
 
 // ════════════════════════════════════════════════════════════
 // @aalis/runtime — secrets.yaml
@@ -25,7 +25,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'aalis-secrets-'));
   file = join(dir, 'secrets.yaml');
   warns = [];
-  detach = LogHub.default.onEntry(entry => {
+  detach = hub.onEntry(entry => {
     if (entry.level === 'warn' && entry.scope === 'aalis:secrets') warns.push(entry.message);
   });
 });

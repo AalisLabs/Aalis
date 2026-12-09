@@ -20,6 +20,7 @@ import { registerNetwork } from '../fixtures/network.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 浏览器工具的两条实证缺陷（真 Chromium + 真本机 http 服务 + 真 fs）：
@@ -99,7 +100,7 @@ beforeAll(async () => {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   port = (server.address() as { port: number }).port;
 
-  app = new App({ logLevel: 'error' });
+  app = new App({ logger: silentLogger() });
   await registerHubs(app);
   provideHostPaths(app, base);
   // attachments 根映射到数据目录的 attachments/

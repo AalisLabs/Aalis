@@ -3,14 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, w
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import {
-  App,
-  DefaultLogger,
-  definePlugin,
-  type Logger,
-  lifecycle,
-  type PluginDefinition,
-} from '../../packages/core/src/index.js';
+import { App, definePlugin, type Logger, lifecycle, type PluginDefinition } from '../../packages/core/src/index.js';
 import {
   attachPluginDirectory,
   directorySync,
@@ -18,6 +11,7 @@ import {
 } from '../../packages/runtime/src/plugin-directories.js';
 import type { PluginDescriptor, PluginLoader } from '../../packages/runtime/src/plugin-discovery.js';
 import { macrotask } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 安装集之外的插件目录：宿主把它接成原加载器之后的插件来源，接它的一方叫宿主把目录与登记对一遍。
 
@@ -122,7 +116,7 @@ describe('不在接着的目录里的包照旧交给宿主的加载器', () => {
   afterAll(() => {
     for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
   });
-  const logger = new DefaultLogger('myapp:loader');
+  const logger = silentLogger();
   const desc: PluginDescriptor = { name: 'zz-hosted', source: 'mem' };
   function wrap(primary: Pick<PluginLoader, 'load' | 'reload' | 'stale'>) {
     const dir = mkdtempSync(join(tmpdir(), 'aalis-plugin-dirs-'));
@@ -459,7 +453,7 @@ describe('接上的目录的句柄', () => {
       error: (...args: unknown[]) => void errors.push(args.map(String).join(' ')),
       child: () => logger,
     };
-    const app = new App({ logLevel: 'error', logger });
+    const app = new App({ logger });
     apps.push(app);
     for (const definition of held) await app.plugin(definition);
     const calls: string[] = [];

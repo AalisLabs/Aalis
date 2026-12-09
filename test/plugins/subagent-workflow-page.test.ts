@@ -18,6 +18,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 工作流页：新建或覆盖是带输入的动作（粘贴完整 YAML），「查看 YAML」是定义表格的详情，启用与停用按行状态显示。定义表列出
@@ -78,7 +79,7 @@ const storedRun = (runId: string, status: WorkflowRun['status']): WorkflowRun =>
 };
 
 async function boot(config: Record<string, unknown> = {}) {
-  app = new App({ logLevel: 'error' });
+  app = new App({ logger: silentLogger() });
   await registerHubs(app);
   pages = pageHost();
   app.bind({ provide }).provide.use(webuiServer, pages.service);

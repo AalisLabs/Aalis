@@ -13,7 +13,7 @@ import { sessionProtocol } from '../../packages/api-session-protocol/src/index.j
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { type LocalFiles, storage } from '../../packages/api-storage/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
-import { type App, type Logger, type PluginDefinition, provide } from '../../packages/core/src/index.js';
+import { type App, type PluginDefinition, provide } from '../../packages/core/src/index.js';
 import checkpointPlugin from '../../packages/plugin-checkpoint/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
@@ -47,7 +47,6 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 const CHAT = 'zz-chat';
 const ROOM = `${CHAT}:bot:group:1`;
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 const apps: App[] = [];
 const homes: string[] = [];
@@ -85,7 +84,7 @@ async function turn(app: App, sessionId: string, turnId: string, inside: (files:
 describe('回滚结果里的原因按全局层的语言', () => {
   async function setup(language = 'en') {
     const paths = home();
-    const { app } = hostedApp(doc([language]), { logger: silent });
+    const { app } = hostedApp(doc([language]));
     apps.push(app);
     provideHostPaths(app, paths.dir);
     await registerHubs(app);
@@ -213,7 +212,7 @@ describe('/clear 清检查点的结果行按房间的语言', () => {
     ['zh-CN', ['当前会话无检查点', '当前会话的检查点已清空（1 轮）', '所有检查点已清空（1 个会话）']],
   ])('%s 房间：没有检查点、清本会话、清全部', async (language, expected) => {
     const paths = home();
-    const { app } = hostedApp(doc(), { logger: silent });
+    const { app } = hostedApp(doc());
     apps.push(app);
     provideHostPaths(app, paths.dir);
     await registerHubs(app);

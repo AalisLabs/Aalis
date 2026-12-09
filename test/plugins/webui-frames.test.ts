@@ -297,7 +297,7 @@ async function setup({ instance = OWNER } = {}) {
     error: (...args: unknown[]) => void logs.push(`error ${args.map(String).join(' ')}`),
     child: () => logger,
   };
-  const app = new App({ logLevel: 'info', logger });
+  const app = new App({ logger });
   provideEvents(app);
   apps.push(app);
   provideHostPaths(app, tempDir());

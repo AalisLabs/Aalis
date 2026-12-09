@@ -5,6 +5,7 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 关停时 session-manager 必须自己把仍 active 的会话收口并落盘。
 // 回合钩子收不到的 active 只能靠这里：没装 agent 时的；装了 agent 时，建会话不给状态的一建就是 active，首轮还没开始就停机的。
@@ -13,7 +14,7 @@ import { fakeMemory } from '../fixtures/session-memory.js';
 describe('关停：active 会话自行收口落盘', () => {
   it('stop() 时 active 会话被收口落盘，waiting 不动', async () => {
     const store = fakeMemory();
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     await registerHubs(app);
     const host = app.bind({ provide, sessionManager });
     host.provide.use(memory, store as never);

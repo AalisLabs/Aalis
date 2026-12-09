@@ -8,6 +8,7 @@ import lancedbPlugin, { LanceDBVectorStore } from '../../packages/plugin-vectors
 import { deferred } from '../helpers/deferred.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 import { settledFlag } from '../helpers/settling.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 表生命周期：建表失败一次不让之后的写入跟着失败；表已由别的实例建好时打开它而不是再建；清空之后再写入重新建表。
@@ -226,7 +227,7 @@ describe('插件激活失败', () => {
       opened.push({ db, table } as Internals);
       throw new Error('zz-取条数失败');
     });
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     app.bind({ provide }).provide.use(storage, { resolveLocalPath: async () => dir } as never);
     await app.plugins.register(lancedbPlugin, {});
     await pluginsSettled(app);
@@ -246,7 +247,7 @@ describe('插件激活失败', () => {
       stores.push(this);
       return init.call(this);
     });
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     app.bind({ provide }).provide.use(storage, { resolveLocalPath: async () => dir } as never);
     await app.plugins.register(lancedbPlugin, {});
     await pluginsSettled(app);

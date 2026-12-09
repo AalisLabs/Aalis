@@ -8,6 +8,7 @@ import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 页面与登录态都归打开它的根会话（子会话归它的根会话）：
@@ -129,7 +130,7 @@ afterEach(async () => {
 });
 
 async function start() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   apps.push(app);
   const host = app.bind({ provide, events });

@@ -10,6 +10,7 @@ import { toolContext } from '../fixtures/tool-call.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 import { settledFlag, within } from '../helpers/settling.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 浏览器工具理会调用的中止信号（这一轮被停下、工具撤回登记）：
@@ -207,7 +208,7 @@ afterEach(async () => {
 });
 
 async function start(config: Record<string, unknown> = {}) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   apps.push(app);
   const host = app.bind({ provide });

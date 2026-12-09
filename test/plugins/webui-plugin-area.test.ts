@@ -1,7 +1,6 @@
 import { once } from 'node:events';
 import { Agent, request } from 'node:http';
 import type { Socket } from 'node:net';
-import type { Logger } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type ConfigDocument, hostConfig } from '../../packages/api-host-config/src/index.js';
 import { hostRestart } from '../../packages/api-host-restart/src/index.js';
@@ -33,7 +32,6 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 真实 App 与真实路由，配置落盘用内存 provider。路由挂在一个叫 console 的插件里，它就是「界面所在」；
 // webui-server 自己的配置校验另行启动真的 webui-server
 
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 const apps: App[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
@@ -44,7 +42,7 @@ const SELF = 'console';
 function world(doc: Partial<ConfigDocument> = {}, versions: Record<string, string> = {}) {
   const saved: ConfigDocument[] = [];
   const provider: ConfigProvider = { save: snapshot => void saved.push(structuredClone(snapshot)) };
-  const { app, store } = hostedApp(doc, { logger: silent, provider });
+  const { app, store } = hostedApp(doc, { provider });
   apps.push(app);
   const { expressApp, invoke } = captureRoutes();
   const panel = definePlugin({
@@ -210,7 +208,7 @@ describe('webui-server 自己的配置', () => {
           [webuiServer.name]: { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN },
         },
       },
-      { logger: silent, provider },
+      { provider },
     );
     provideEvents(app);
     provideMemoryStorage(app);
@@ -233,14 +231,11 @@ describe('webui-server 自己的配置', () => {
   it('重载自己之后，承载那次请求的 keep-alive 连接应答完即关闭，后面的请求落到新实例', async () => {
     const TOKEN = 'zz-self-reload-token-placeholder-00';
     const port = await freePort();
-    const { app, store } = hostedApp(
-      {
-        plugins: {
-          [webuiServer.name]: { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN },
-        },
+    const { app, store } = hostedApp({
+      plugins: {
+        [webuiServer.name]: { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN },
       },
-      { logger: silent },
-    );
+    });
     provideEvents(app);
     provideMemoryStorage(app);
     apps.push(app);

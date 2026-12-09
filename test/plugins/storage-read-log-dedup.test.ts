@@ -29,7 +29,7 @@ describe('storage-local 读路径的 debug 日志去重', () => {
       error() {},
       child: () => logger,
     };
-    app = new App({ logLevel: 'debug', logger });
+    app = new App({ logger });
     provideHostPaths(app, home);
     await app.plugin(storageLocal);
     storage = app.bind({ storage: storageService }).storage.use;

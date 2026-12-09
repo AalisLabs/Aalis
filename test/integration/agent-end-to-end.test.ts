@@ -17,6 +17,7 @@ import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-mes
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 /**
  * 端到端集成测试
@@ -26,7 +27,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
  */
 
 async function loadStack(opts: { responses: ChatResponse[]; recorder?: ChatModelRequest[] }) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   await registerHubs(app);
   const host = app.bind({ events, agent: agentService, memory: memoryService, llm: llmService });
 

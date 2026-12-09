@@ -11,6 +11,7 @@ import {
 } from '../../packages/core/src/index.js';
 import { accepted } from '../helpers/accepted.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 定义在登记时取定：core 用到的字段（name、displayName、apply、uses）当场读一次，之后各处读这一份。
 // 登记后再改定义对象不生效；读选项、读字段、拷配置、派生子日志器这些会执行外部代码的步骤都在查重之前，查重与写入之间不再执行外部代码。
@@ -20,7 +21,7 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 function makeApp(): App {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   return app;
 }

@@ -13,6 +13,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 合成回合（scheduler / workflow / idle）不经适配器，消息上没有 sessionType，
@@ -33,7 +34,7 @@ describe('persona 合成回合的会话类型取会话记下的聊天窗口', ()
   let svc: PersonaService;
 
   const boot = async (): Promise<void> => {
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     await registerHubs(app);
     host = app.bind(hostUses);
     // persona 的必需依赖：空的内存存储，人设用内置的默认角色

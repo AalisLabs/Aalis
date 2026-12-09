@@ -6,6 +6,7 @@ import { tools } from '../../packages/api-tools/src/index.js';
 import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import mcpServer from '../../packages/plugin-mcp-server/src/index.js';
 import { validateConfig } from '../../packages/schema-config/src/index.js';
+import { summarizeError } from '../../packages/schema-log/src/index.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { freePort, isListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -40,7 +41,7 @@ async function start(config: Record<string, unknown>) {
     error: record('error'),
     child: () => logger,
   };
-  const app = new App({ logLevel: 'error', logger });
+  const app = new App({ logger });
   apps.push(app);
   const calls: unknown[] = [];
   app.bind({ provide }).provide.use(tools, {
@@ -63,7 +64,7 @@ async function start(config: Record<string, unknown>) {
   await app.plugins.register(mcpServer, { port, ...config });
   await pluginsSettled(app);
   const entry = app.plugins.getPlugin(mcpServer.name);
-  return { app, port, calls, logs, state: entry?.state, error: entry?.error };
+  return { app, port, calls, logs, state: entry?.state, error: summarizeError(entry?.failure) };
 }
 
 /** SDK 的 SSE 客户端，请求头带对的令牌 */

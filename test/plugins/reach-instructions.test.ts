@@ -10,6 +10,7 @@ import { sessionSettings } from '../../packages/api-session-settings/src/index.j
 import { type App, provide } from '../../packages/core/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
+import { summarizeError } from '../../packages/schema-log/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import {
   dir,
@@ -306,7 +307,7 @@ describe('项目指令文件名的配置', () => {
       await pluginsSettled(app);
       const plugin = app.plugins.getPlugin(reachPlugin.name);
       expect(plugin?.state, bad).toBe('error');
-      expect(plugin?.error).toContain(`只写文件名，不带目录：${bad}`);
+      expect(summarizeError(plugin?.failure)).toContain(`只写文件名，不带目录：${bad}`);
     }
   });
 });

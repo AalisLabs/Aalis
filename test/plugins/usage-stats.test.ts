@@ -16,6 +16,7 @@ import { type InfoItem, type PageTab, type TableRow, webuiServer } from '../../p
 import { App, definePlugin, type Logger, provide } from '../../packages/core/src/index.js';
 import usageStats from '../../packages/plugin-usage-stats/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { summarizeError } from '../../packages/schema-log/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
@@ -75,7 +76,7 @@ async function start(home: string, config: Record<string, unknown> = {}) {
     error: (...args: unknown[]) => void warnings.push(args.map(String).join(' ')),
     child: () => logger,
   };
-  const app = new App({ logLevel: 'warn', logger });
+  const app = new App({ logger });
   provideEvents(app);
   apps.push(app);
   app.bind({ provide }).provide.use(storage, memoryStorage(new Map(), home));
@@ -89,7 +90,7 @@ async function start(home: string, config: Record<string, unknown> = {}) {
     pages,
     warnings,
     state: () => app.plugins.getPlugin(usageStats.name)?.state,
-    error: () => app.plugins.getPlugin(usageStats.name)?.error,
+    error: () => summarizeError(app.plugins.getPlugin(usageStats.name)?.failure),
     /** 发一次用量，等账本落盘 */
     async record(at: Date, usage: Partial<LLMUsageEvent>) {
       vi.setSystemTime(at);

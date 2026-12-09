@@ -13,6 +13,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { visionLLM } from '../fixtures/service-ref.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 识图的提示只带这条消息、引用与最近前文，不带发送者的用户画像：识图如实描述图，结合画像理解是她的事（她读到描述时
@@ -26,7 +27,7 @@ afterEach(async () => {
 
 describe('plugin-media: 识图不带发送者画像', () => {
   it('识图提示不带发送者的画像（最近前文照带，配置用默认）', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const host = app.bind({ provide, memory, media: mediaService });

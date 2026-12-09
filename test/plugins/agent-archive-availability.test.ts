@@ -16,6 +16,7 @@ import {
 } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // agent 必需的存档服务（message-archive）：输入、回复、工具调用组、停下标记与回合记录都经它写进历史。收尾时 agent 停下在跑的
@@ -37,7 +38,7 @@ const shape = (m: Message) => {
 };
 
 async function boot() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const model = new StepModel(() => ({ content: '已回复' }));

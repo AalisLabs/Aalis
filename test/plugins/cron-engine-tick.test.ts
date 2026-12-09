@@ -1,8 +1,10 @@
-import { App, LogHub, services } from '@aalis/core';
+import { App, services } from '@aalis/core';
 import type { LogEntry } from '@aalis/schema-log';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type CronEngine, cronEngine } from '../../packages/api-cron-engine/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // cron-engine 主循环：整分钟边界重排 + 回补
@@ -42,7 +44,7 @@ async function withEngine(startWall: number, fn: (h: Harness) => Promise<void> |
   const off = hub.onEntry((e: LogEntry) => {
     if (e.level === 'warn') warns.push(e.message);
   });
-  const app = new App({ logLevel: 'warn', logHub: hub });
+  const app = new App({ logger: new DefaultLogger('app', 'warn', hub) });
   await app.plugin(cronEnginePlugin, {});
   if (app.plugins.getPlugin(cronEnginePlugin.name)?.state !== 'active')
     throw new Error('cron-engine 未激活，后面的 tick 断言会变成空转');
@@ -173,7 +175,7 @@ describe('cron-engine 整分钟 tick', () => {
   });
 
   it('开始关之后到点的 tick 不再排下一轮：lifecycle.signal 已断', async () => {
-    const app = new App({ logLevel: 'warn', logHub: new LogHub() });
+    const app = new App({ logger: silentLogger() });
     try {
       await app.plugin(cronEnginePlugin, {});
       // 根跟随 cronEngine：cron-engine 开始关的那一刻断开信号、撤回服务，跟随的清理当场被调，这时它自己的清理还没跑

@@ -12,6 +12,7 @@ import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fullCredential, storageDirsIn } from '../fixtures/reach.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // checkpoint × 真的数据目录布局：经本机文件视图写数据目录的 tmp 下（各会话的临时区）的不记，清理不经检查点，记了回滚只会报
@@ -32,7 +33,7 @@ describe('checkpoint × 数据目录布局', () => {
     base = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-cp-layout-')));
     project = join(base, 'proj');
     mkdirSync(project);
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     await registerHubs(app);
     provideHostPaths(app, join(base, 'data'));
     tmp = storageDirsIn(join(base, 'data')).tmp;

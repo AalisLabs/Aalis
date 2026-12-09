@@ -20,7 +20,6 @@ import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugi
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { type IncomingMessage, type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
-import { silentLogger } from '../fixtures/authority.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
@@ -28,6 +27,7 @@ import { storedRoom } from '../fixtures/rooms.js';
 import { emptyMediaCaps, fixedRef, ref } from '../fixtures/service-ref.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 附件判据（api-media 的 attachmentInScope）只认会话附件目录（`attachments:/<会话目录>/`）里的：按目录名反查会话（按大小写折叠比，
@@ -381,7 +381,7 @@ describe('签发下载句柄的判据（attachmentForOwner）', () => {
 describe('写入：会话附件服务交回的地址判据都接受', () => {
   /** 会话管理（记忆在内存里）提供的会话附件服务，存储是内存替身 */
   async function provider() {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     cleanups.push(() => app.stop());
     await registerHubs(app);
     const files: MemoryFiles = new Map();

@@ -503,7 +503,7 @@ describe('plugin-hooks：登记表的两种上报经本插件的日志器告警'
       error() {},
       child: () => logger,
     };
-    const app = new App({ logLevel: 'warn', logger });
+    const app = new App({ logger });
     try {
       await app.plugin(hooksPlugin);
       const member = (name: string, handler: (next: () => Promise<void>) => Promise<void>) =>

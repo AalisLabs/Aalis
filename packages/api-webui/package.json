@@ -32,6 +32,7 @@
     "@aalis/api-session-protocol": "workspace:>=0.2.0 <1.0.0",
     "@aalis/schema-config": "workspace:>=0.16.0 <1.0.0",
     "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/schema-log": "workspace:>=0.2.0 <1.0.0",
     "@aalis/util-dep-spec": "workspace:>=0.1.1 <1.0.0"
   },
   "devDependencies": {

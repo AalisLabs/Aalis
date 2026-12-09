@@ -6,10 +6,10 @@ import type { StorageService } from '../../packages/api-storage/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { LocalProcessService } from '../../packages/plugin-process-local/src/index.js';
 import { registerShellTools } from '../../packages/plugin-tool-system/src/tools/shell.js';
-import { silentLogger } from '../fixtures/authority.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { localDeps, NO_SANDBOX } from '../fixtures/local-deps.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // exec 的输出边跑边写：stdout 与 stderr 按到达顺序写进执行器给这次调用的输出口（ToolCallContext.output），

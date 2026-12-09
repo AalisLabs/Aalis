@@ -23,6 +23,7 @@ import { type IncomingMessage, WellKnownKinds } from '../../packages/schema-mess
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin, type MockLLMOptions } from '../fixtures/mock-llm.js';
 import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 被打断的一轮：处理消息的插件停下时还在跑的一轮（停机、重载、停用），与模型请求瞬时失败（重试用尽，或流式交出一块之后断开）的
@@ -40,8 +41,11 @@ afterEach(async () => {
 
 const text = (source: string): TextRef => ({ i18n: 'test', key: 'k', source });
 
-async function boot(llmPlugin = createMockLLMPlugin({ responses: [{ content: '回复' }] }), logger?: Logger) {
-  const app = new App(logger ? { logger } : { logLevel: 'error' });
+async function boot(
+  llmPlugin = createMockLLMPlugin({ responses: [{ content: '回复' }] }),
+  logger: Logger = silentLogger(),
+) {
+  const app = new App({ logger });
   apps.push(app);
   await registerHubs(app);
   await app.plugin(llmPlugin);

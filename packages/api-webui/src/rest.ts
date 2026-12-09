@@ -17,9 +17,10 @@ import type { UserIdentity } from '@aalis/api-authority';
 import type {} from '@aalis/api-contributions'; // declaration merging 锚点（下方 ContributionPointMap 增强）
 import type { InstallResult, UninstallOptions, UpdateResult, UpdateTarget } from '@aalis/api-package-manager';
 import type { PlatformConnection } from '@aalis/api-platform';
-import type { LogEntry, PluginState, SelectionBasis } from '@aalis/core';
+import type { PluginState, SelectionBasis } from '@aalis/core';
 import type { ConfigSchema, WireConfigSchema } from '@aalis/schema-config';
 import type { Localized, TextRef } from '@aalis/schema-i18n';
+import type { LogEntry } from '@aalis/schema-log';
 import type { DepOrigin } from '@aalis/util-dep-spec';
 import type { FrameTexts } from './frame.js';
 import type { AttentionItem, ConfigIssueView, ExtendDeclaration, LogFilter, PluginBlockers } from './index.js';

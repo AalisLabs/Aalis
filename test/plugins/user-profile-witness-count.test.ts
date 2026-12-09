@@ -9,6 +9,7 @@ import messageArchivePlugin from '../../packages/plugin-message-archive/src/inde
 import userProfile from '../../packages/plugin-user-profile/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // inbound:message:archived 上的 witness 路径是 interactionCount / lastInteractionAt
@@ -20,7 +21,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 const PROFILE_NS = 'user:profile';
 
 async function setup(config: Record<string, unknown>) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   await registerHubs(app);
   const host = app.bind({ provide, events, memory: memoryService });
   host.provide.use(llm, { chat: async () => ({ content: '' }) } as never);

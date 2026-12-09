@@ -10,6 +10,7 @@ import type { CommandRegistry } from '../../packages/plugin-commands/src/command
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import hooksPlugin from '../../packages/plugin-hooks/src/index.js';
 import { provideEvents, registerHubs } from '../fixtures/hubs.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // /clear 的类型由处理它的插件经贡献点 memory:clear-type 登记：-t 的可选项、帮助里的说明与「不认识的类型」都按登记表现取，
@@ -43,7 +44,7 @@ function probe(name: string, types: Array<{ id: string; label: string }>, handle
 
 /** 装 plugin-commands 与只有 clear/clearAll 的记忆替身，不装存储；noContributions 时只装钩子插件、不装贡献点插件 */
 async function world(opts: { probes?: ReturnType<typeof probe>[]; noContributions?: boolean } = {}) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.push(() => app.stop());
   if (opts.noContributions) {
     provideEvents(app);

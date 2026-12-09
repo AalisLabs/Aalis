@@ -6,6 +6,7 @@ import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import { defineTexts, fingerprint, type LanguagePack, resolveText } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // plugin-i18n 的「翻译」页：按 ns 与语言列出齐全度、缺几条、过时、冲突与坏条目，选中一行给出两种待译骨架。
@@ -43,7 +44,7 @@ afterEach(async () => {
 });
 
 async function boot(): Promise<PageHost> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   const host = pageHost();
   hosts.push(host);

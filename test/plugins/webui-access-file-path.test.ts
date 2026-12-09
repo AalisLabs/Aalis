@@ -103,10 +103,7 @@ afterEach(async () => {
 describe('webui-server 启动日志里的 access.txt 绝对路径', () => {
   it('首启（文件此前不存在）也给出真绝对路径，而不是把 URI 重复一遍', async () => {
     const lines: string[] = [];
-    const app = new App({
-      logLevel: 'debug',
-      logger: makeCapturingLogger(lines),
-    });
+    const app = new App({ logger: makeCapturingLogger(lines) });
     provideEvents(app);
     apps.push(app);
     app.bind({ provide }).provide.use(storage, makeFakeStorage());
@@ -132,10 +129,7 @@ describe('webui-server 启动日志里的 access.txt 绝对路径', () => {
 
   it('写入失败时不宣称「已写入」，而是指路手工登录', async () => {
     const lines: string[] = [];
-    const app = new App({
-      logLevel: 'debug',
-      logger: makeCapturingLogger(lines),
-    });
+    const app = new App({ logger: makeCapturingLogger(lines) });
     provideEvents(app);
     apps.push(app);
     app.bind({ provide }).provide.use(storage, makeFakeStorage({ failWrite: true }));
@@ -178,7 +172,7 @@ describe('停机等本实例自己发起的写盘落定', () => {
 
   /** 启动本插件并等到监听之后（access.txt 此时已开始写） */
   async function start(files: StorageService) {
-    const app = new App({ logLevel: 'error', logger: makeCapturingLogger([]) });
+    const app = new App({ logger: makeCapturingLogger([]) });
     provideEvents(app);
     apps.push(app);
     app.bind({ provide }).provide.use(storage, files);
@@ -205,7 +199,7 @@ describe('停机等本实例自己发起的写盘落定', () => {
 describe('启动日志里对 token 的说明', () => {
   it('storage 写不进：不说 token 已持久化、不指向写不出的文件', async () => {
     const lines: string[] = [];
-    const app = new App({ logLevel: 'debug', logger: makeCapturingLogger(lines) });
+    const app = new App({ logger: makeCapturingLogger(lines) });
     provideEvents(app);
     apps.push(app);
     app.bind({ provide }).provide.use(storage, makeFakeStorage({ failWrite: true }));
@@ -221,7 +215,7 @@ describe('启动日志里对 token 的说明', () => {
 
   it('tokenMode 选了 fixed 而 fixedToken 留空（按 persist 处理）：不说 token 来自配置', async () => {
     const lines: string[] = [];
-    const app = new App({ logLevel: 'debug', logger: makeCapturingLogger(lines) });
+    const app = new App({ logger: makeCapturingLogger(lines) });
     provideEvents(app);
     apps.push(app);
     app.bind({ provide }).provide.use(storage, makeFakeStorage());
@@ -240,7 +234,7 @@ describe('启动日志里对 token 的说明', () => {
     ['fixedToken 有值', { tokenMode: 'fixed', fixedToken: 'k'.repeat(32) }, 'token 来自配置 fixedToken，固定不变'],
   ])('%s：照实说', async (_name, config, said) => {
     const lines: string[] = [];
-    const app = new App({ logLevel: 'debug', logger: makeCapturingLogger(lines) });
+    const app = new App({ logger: makeCapturingLogger(lines) });
     provideEvents(app);
     apps.push(app);
     app.bind({ provide }).provide.use(storage, makeFakeStorage());

@@ -1,15 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type ConfigDocument, hostConfig } from '../../packages/api-host-config/src/index.js';
-import {
-  type App,
-  config,
-  definePlugin,
-  defineService,
-  LogHub,
-  lifecycle,
-  provide,
-} from '../../packages/core/src/index.js';
+import { type App, config, definePlugin, defineService, lifecycle, provide } from '../../packages/core/src/index.js';
 import type { ConfigProvider } from '../../packages/runtime/src/config-store.js';
 import {
   handleConfigChanged,
@@ -18,6 +10,7 @@ import {
 } from '../../packages/runtime/src/config-sync.js';
 import { createPluginDiscovery, type PluginLoader } from '../../packages/runtime/src/plugin-discovery.js';
 import type { ConfigSchema, SchemaField } from '../../packages/schema-config/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { hostedApp, registerFromDoc, type TempConfigHandle, tempConfig } from '../fixtures/app.js';
 import { deferred } from '../helpers/deferred.js';
 import { settle, waitFor } from '../helpers/fs-watch.js';
@@ -40,6 +33,7 @@ const SCHEMA: ConfigSchema = {
 
 const NO_PLUGINS: PluginLoader = { discover: async () => [], load: async () => null };
 
+const hub = new LogHub();
 const apps: App[] = [];
 const temps: TempConfigHandle[] = [];
 afterEach(async () => {
@@ -49,7 +43,7 @@ afterEach(async () => {
 });
 
 function world(doc: Partial<ConfigDocument>, provider?: ConfigProvider) {
-  const w = hostedApp(doc, { provider });
+  const w = hostedApp(doc, { provider, logHub: hub });
   apps.push(w.app);
   const host = w.app.bind({ hostConfig }).hostConfig.use;
   /** watch 的回调被调了几次 */
@@ -257,7 +251,7 @@ describe('host-config 的 watch', () => {
   it('回调抛错或返回被拒的 Promise：各记一条 error，别的订阅方照常调，不变成未处理的拒绝', async () => {
     const w = world({});
     const errors: string[] = [];
-    const offHub = LogHub.default.onEntry(entry => {
+    const offHub = hub.onEntry(entry => {
       if (entry.level === 'error') errors.push(entry.message);
     });
     try {
@@ -458,12 +452,15 @@ describe('热重载', () => {
 
   // 独有的是 installConfigHotReload 接上真实文件监听这一段；解析失败不投递本身由 config-provider-parse-guard 守着
   it('经文件监听：配置文件解析失败、文档没换时不通知；改对之后通知', async () => {
-    const temp = tempConfig('logLevel: error\nplugins:\n  p: { known: 1 }\n');
+    const temp = tempConfig(
+      'logLevel: error\nplugins:\n  p: { known: 1 }\n',
+      new DefaultLogger('aalis:config', 'info', hub),
+    );
     temps.push(temp);
     const w = world(temp.config, temp.provider);
     installConfigHotReload(w.app, w.store, createPluginDiscovery(w.app, NO_PLUGINS, w.store));
     const warns: string[] = [];
-    const off = LogHub.default.onEntry(e => {
+    const off = hub.onEntry(e => {
       if (e.level === 'warn' && e.scope === 'aalis:config') warns.push(e.message);
     });
     await settle();

@@ -5,6 +5,7 @@ import asrOpenai from '../../packages/plugin-asr-openai/src/index.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { fakeEgress } from '../helpers/fake-egress.js';
 import { loopbackOnly } from '../helpers/loopback-only.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // plugin-asr-openai 的出站都经网络服务、按本实例的出口走：转写连配置里的服务地址，网址形式的音频先取回。服务地址与音频网址
@@ -25,7 +26,7 @@ const WAV = `data:audio/wav;base64,${Buffer.from('RIFF\0\0\0\0WAVEfmt ', 'latin1
 it('plugin-asr-openai 的连接经它的出口', async () => {
   const egress = await fakeEgress({ body: JSON.stringify({ text: '你好' }) });
   cleanups.push(egress.close);
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.push(() => app.stop());
   await registerNetwork(app, {
     egresses: [{ name: 'out', url: egress.url }],

@@ -14,6 +14,7 @@ import { registerNetwork } from '../fixtures/network.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // /maimai 的帮助由指令系统生成：裸敲 /maimai 回的就是 /help maimai，查询目标与条数是带说明的位置参数，
@@ -31,7 +32,7 @@ afterEach(async () => {
 
 /** sessionId 是指令所在的会话；sessions 是会话管理里的记录（只用 getSession），不给时不装会话管理 */
 async function setup(sessionId = 'onebot:10000:group:20001', sessions?: SessionInfo[]) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, commands: commandsService });
@@ -219,7 +220,7 @@ describe('/maimai 与工具共用处理函数：指令交出文字对象，工�
 
   /** 工具与指令都装上：tool 返回工具结果，command 返回指令回复按 languages 渲染的结果 */
   async function setupBoth() {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const host = app.bind({ provide, commands: commandsService, tools });

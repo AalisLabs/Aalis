@@ -7,6 +7,7 @@ import whisper from '../../packages/plugin-asr-whisper-cpp/src/index.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { fakeEgress } from '../helpers/fake-egress.js';
 import { loopbackOnly } from '../helpers/loopback-only.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // plugin-asr-whisper-cpp 只在取网址形式的音频时出站：经网络服务、按本实例的出口走。音频网址写文档用地址 192.0.2.1，由假
@@ -24,7 +25,7 @@ afterEach(async () => {
 it('plugin-asr-whisper-cpp 的连接经它的出口', async () => {
   const egress = await fakeEgress();
   cleanups.push(egress.close);
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.push(() => app.stop());
   const host = app.bind({ provide });
   host.provide.use(processService, {

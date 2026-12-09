@@ -28,6 +28,7 @@ import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -122,7 +123,7 @@ const cases: Array<[string, PluginDefinition, PluginDefinition, PluginDefinition
 
 describe('依赖的服务不在时插件跟着停下', () => {
   it.each(cases)('%s：提供者卸掉之后插件停在 pending，提供者回来再起', async (_, plugin, source, extras = []) => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     provideMemoryStorage(app);

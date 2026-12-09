@@ -47,7 +47,7 @@ export function liveSeats(status: readonly Pick<PluginStatusEntry, 'instanceId' 
 }
 
 /** 判据读的插件状态：core 插件状态快照里的这几项 */
-type PluginStatus = Pick<PluginStatusEntry, 'name' | 'instanceId' | 'state' | 'uses' | 'error' | 'failure'>;
+type PluginStatus = Pick<PluginStatusEntry, 'name' | 'instanceId' | 'state' | 'uses' | 'failure'>;
 
 /** 往下追根时的插件：状态加上这个实例提供的服务（此刻登记着的并上它的包清单声明的） */
 type PluginSnapshot = PluginStatus & { provides: readonly string[] };
@@ -55,7 +55,7 @@ type PluginSnapshot = PluginStatus & { provides: readonly string[] };
 /**
  * 一条链的根：
  * - `error`：根插件激活失败（含失败之后还在关的），`error` 是它的失败说明（{@link failureText}：挂了文字对象的取它，core 自己的
- *   失败按 code，其余是 core 的摘要；失败的原值不在这里）；
+ *   失败按 code，其余是原值的一行摘要；失败的原值不在这里）；
  * - `disabled`：根插件已停用；
  * - `starting`：根插件在启动（激活中，或它要的都在了、还没起；正在关、没有失败的也这样算）。只是在等，不算缺；
  * - `withdrawn`：根插件在运行，包清单声明了 `service`，此刻却没有登记着（一直没登记，或激活之后自己撤回了，例如模型
@@ -96,7 +96,7 @@ function rootOf(provider: PluginSnapshot, service: string): UnmetRoot | undefine
   switch (provider.state) {
     case 'deactivating':
     case 'error': {
-      if (provider.state === 'deactivating' && provider.error === undefined) return undefined;
+      if (provider.state === 'deactivating' && provider.failure === undefined) return undefined;
       const error = failureText(provider);
       return { kind: 'error', instance, ...(error !== undefined && { error }) };
     }

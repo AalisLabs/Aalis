@@ -17,6 +17,7 @@ import { provideHostLanguage } from '../fixtures/host-language.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { noNetwork } from '../fixtures/no-network.js';
 import { fixedRef } from '../fixtures/service-ref.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 一段转发交出给模型的展开（信封）与给界面的事实，两样出自同一份事实。摘要不可用时，信封与事实的文字退化为截断的原文。信封随
@@ -193,7 +194,7 @@ describe('合并转发摘要在长度上限处停下', () => {
   });
 
   it('全局层设 en：标记按 host 读者的语言', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     provideEvents(app);
     apps.push(app);
     provideHostLanguage(app, ['en']);

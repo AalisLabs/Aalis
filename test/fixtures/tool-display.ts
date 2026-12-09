@@ -1,7 +1,7 @@
 import type { BoundTools, ToolDisplay } from '../../packages/api-tools/src/index.js';
 import { registerFileTools } from '../../packages/plugin-tool-system/src/tools/file.js';
 import { registerShellTools } from '../../packages/plugin-tool-system/src/tools/shell.js';
-import { silentLogger } from './authority.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 import { stubBoundTools } from './bound-tools.js';
 import { localDeps, NO_SANDBOX } from './local-deps.js';
 

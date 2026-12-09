@@ -5,6 +5,7 @@ import deepseekPlugin from '../../packages/plugin-llm-deepseek/src/index.js';
 import openaiPlugin from '../../packages/plugin-llm-openai/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 前缀缓存命中量的上报（打真实适配器，非重抄映射）
@@ -42,7 +43,7 @@ function stubFetch(modelId: string, usage: Record<string, unknown>): void {
 
 async function chatWith(plugin: PluginDefinition, modelId: string, usage: Record<string, unknown>) {
   stubFetch(modelId, usage);
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   await registerNetwork(app);
   await app.plugins.register(plugin, { apiKey: 'test-key' });
@@ -129,7 +130,7 @@ describe('前缀缓存命中量上报', () => {
       return new Response(frames, { status: 200, headers: { 'content-type': 'text/event-stream' } });
     }) as typeof fetch;
 
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     provideEvents(app);
     await registerNetwork(app);
     await app.plugins.register(openaiPlugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid/v1' });
@@ -178,7 +179,7 @@ describe('思考用的 token 上报', () => {
       }
       return new Response(frames, { status: 200, headers: { 'content-type': 'text/event-stream' } });
     }) as typeof fetch;
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     provideEvents(app);
     await registerNetwork(app);
     await app.plugins.register(plugin, { apiKey: 'test-key' });

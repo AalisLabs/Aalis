@@ -21,6 +21,7 @@ import { type Message, WellKnownKinds } from '../../packages/schema-message/src/
 import { registerHubs } from '../fixtures/hubs.js';
 import { callTool, StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 硬裁剪（按 token 的那一维）：发出的列表分头部（第一条非 system 之前：人设、技能、摘要等，属于历史的 system 消息不算）、历史与
@@ -86,7 +87,7 @@ afterEach(async () => {
 async function boot(
   decide: (request: ChatModelRequest, n: number) => ChatResponse = (_r, n) => ({ content: `<答${n}>` }),
 ) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const model = new StepModel(decide, 4096);

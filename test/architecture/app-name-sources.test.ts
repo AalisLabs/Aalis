@@ -9,14 +9,14 @@ import { describe, expect, it } from 'vitest';
 //
 // 以 runtime 为底座的应用可以不叫 aalis（start 的 name）：日志的根 scope、终端提示的前缀与环境变量名的前缀都由宿主
 // 按应用名派生。插件用 core 发的 logger 写日志，要名字就经 host-paths 取（name、displayName 与 envPrefix）。
-// 所以 core（定义日志器）与 runtime（宿主）之外，packages 下的源码不自建日志器（不引用 DefaultLogger），不写以
+// 所以 schema-log（定义日志器）与 runtime（宿主）之外，packages 下的源码不自建日志器（不引用 DefaultLogger），不写以
 // `[aalis]` 打头的文字，也不出现 `AALIS_` 打头的环境变量名（属性名、方括号里的键、整串就是它的字符串）。
 //
 // 扫描面是 packages/*/src，测试不在其列。
 // ════════════════════════════════════════════════════════════
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
-const EXEMPT = new Set(['core', 'runtime']);
+const EXEMPT = new Set(['schema-log', 'runtime']);
 const ENV_NAME = /^AALIS_[A-Z0-9_]+$/;
 
 /** 一个源文件里把应用名写死的位置（`行:列`） */
@@ -53,7 +53,10 @@ function sourceFiles(dir: string): string[] {
 
 describe('应用名守卫', () => {
   it.each([
-    ['自建日志器', "import { DefaultLogger } from '@aalis/core';\nconst log = new DefaultLogger('aalis:mine');"],
+    [
+      '自建日志器',
+      "import { DefaultLogger, LogHub } from '@aalis/schema-log';\nconst log = new DefaultLogger('aalis:mine', 'info', new LogHub());",
+    ],
     ['写死的终端前缀', "console.error('[aalis] 出错了');"],
     ['模板串里写死的终端前缀', `console.error(\`[aalis] \${reason}\`);`],
     ['读环境变量', 'const dir = process.env.AALIS_DATA;'],
@@ -68,7 +71,7 @@ describe('应用名守卫', () => {
     expect(findHardcodedName('fixture.ts', code)).toEqual([]);
   });
 
-  it('core 与 runtime 之外的包不把应用名写死', () => {
+  it('schema-log 与 runtime 之外的包不把应用名写死', () => {
     const packages = join(ROOT, 'packages');
     const files = readdirSync(packages, { withFileTypes: true })
       .filter(d => d.isDirectory() && !EXEMPT.has(d.name))

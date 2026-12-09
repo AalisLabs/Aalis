@@ -8,6 +8,7 @@ import userProfile from '../../packages/plugin-user-profile/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 用户档案停用时，清理等本插件自己发起的后台写（旁观关系更新、事实提取）落定：已经开始的写入写完，停用落定之后
@@ -29,7 +30,7 @@ afterEach(async () => {
 });
 
 async function boot(config: Record<string, unknown>, gateWhen: (doc: Record<string, unknown>) => boolean) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, memory });

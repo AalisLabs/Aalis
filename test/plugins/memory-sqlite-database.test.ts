@@ -8,6 +8,7 @@ import { type StorageService, storage } from '../../packages/api-storage/src/ind
 import { App, provide, services } from '../../packages/core/src/index.js';
 import memorySqlite, { SQLiteMemoryService } from '../../packages/plugin-memory-sqlite/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 数据库用 Node 自带的 node:sqlite。
@@ -59,7 +60,7 @@ afterEach(async () => {
 
 /** 经插件开临时目录下的 aalis.db */
 async function activate(): Promise<{ app: App; mem: SQLiteMemoryService }> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   app.bind({ provide }).provide.use(storage, {
     resolveLocalPath: async () => join(dir, 'aalis.db'),

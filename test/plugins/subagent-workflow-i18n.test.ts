@@ -78,7 +78,7 @@ async function boot() {
   mkdirSync(join(base, 'state', 'plugins', 'subagent'), { recursive: true });
   writeFileSync(join(base, 'state', 'plugins', 'subagent', 'workflow-runs.json'), JSON.stringify({ runs: [STORED] }));
   const port = await freePort();
-  const { app } = hostedApp(i18nSection(['en']), { logger: silent });
+  const { app } = hostedApp(i18nSection(['en']));
   apps.push(app);
   await registerHubs(app);
   provideHostPaths(app, base);

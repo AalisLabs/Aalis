@@ -117,7 +117,8 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 ## 五、内核负面清单（永不进入 core）
 
 消息 / 会话 / 命令 / 用户 / 人设 / 调度 / 鉴权 / 存储 / LLM / 表单与渲染词汇 /
-插件发现与加载 / 配置文档与持久化 / 配置同步政策 / 多实例的配置文件编排 / 任何 `node:` API 与运行时依赖。
+插件发现与加载 / 配置文档与持久化 / 配置同步政策 / 多实例的配置文件编排 / 日志的实现（级别、渲染、去处）/ 时钟与定时器 /
+任何 `node:` API 与运行时依赖。
 领域词汇一律经扩展点（契约包 `@aalis/api-events` 的 `EventMap`、`@aalis/api-hooks` 的 `HookContextMap`、
 `@aalis/api-contributions` 的 `ContributionPointMap`）与服务描述符由 `-api` 包注入。服务类型随描述符走，不经一张全局类型表。
 插件元数据（`PluginMeta`）由 schema-config / api-webui 等经 declaration merging 挂字段，core 对那些字段零感知。
@@ -126,7 +127,7 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 
 | 层 | 成员 | 承诺 |
 |---|---|---|
-| stable | `definePlugin` / `defineService` / `optional`、选择层 `ServiceSelection` 的 `list()` / `use` / `present` / `follow()` / `watch()` 与条目 `ProviderEntry`、业务句柄的转发语义、基础服务描述符（`logger` / `config` / `lifecycle` / `provide` / `services`）、宿主描述符（`pluginsService`）、`App.plugin` / `App.bind` / `App.plugins` 与 `AppOptions` 的全部成员：宿主注入件 `logger` / `logHub`，调节项 `logLevel`（接口即清单）、`PluginManagerService` 接口的全部成员（接口即清单，不在此另抄一份）、core 自己的失败所带 `code` 的取值与各自的数据属性（`CoreFailureCode`：`exclusive-conflict` 带 `service`，`service-unavailable` 带 `service` 与 `provider`） | 1.x 内不破坏 |
+| stable | `definePlugin` / `defineService` / `optional`、选择层 `ServiceSelection` 的 `list()` / `use` / `present` / `follow()` / `watch()` 与条目 `ProviderEntry`、业务句柄的转发语义、基础服务描述符（`logger` / `config` / `lifecycle` / `provide` / `services`）、宿主描述符（`pluginsService`）、`App.plugin` / `App.bind` / `App.plugins` 与 `AppOptions` 的全部成员：宿主注入件 `logger`（接口即清单）、`PluginManagerService` 接口的全部成员（接口即清单，不在此另抄一份）、core 自己的失败所带 `code` 的取值与各自的数据属性（`CoreFailureCode`：`exclusive-conflict` 带 `service`，`service-unavailable` 带 `service` 与 `provider`） | 1.x 内不破坏 |
 | internal | `@internal` 标注成员、私有方法、激活记录类、注册表类 `ServiceContainer` 与 `PluginManager` 类、`DisposableChain` 等未从包根导出者 | 无承诺 |
 
 ## 七、版本号语义
@@ -140,7 +141,7 @@ core 源码按职责分目录；各条里的「依赖」「引用」写的是允
 
 - **资源内核** `kernel/`（`disposable-chain.ts`）：清理链、逆序排空、错误隔离与上报；链取走后才登记的异步清理交给使用方记着。只引用本层，不认识服务、配置或激活记录。
 - **协作原语** `primitives/`（services）：服务注册表及登记元数据。依赖 kernel 与基础词汇，不认识激活记录、Logger 或 Config；诊断经回调送出。
-- **基础设施** `infrastructure/`（resources、config-values、logger）：一次激活的资源记录与关闭过程（撤回、清理两条链，初始化等待，完成信号，进行中工作的记录）、配置值的安全处理（跳过危险键与拷贝）、日志通道。依赖 kernel、primitives 与基础词汇，不负责服务装配和插件调度。
+- **基础设施** `infrastructure/`（resources、config-values、logger）：一次激活的资源记录与关闭过程（撤回、清理两条链，初始化等待，完成信号，进行中工作的记录）、配置值的安全处理（跳过危险键与拷贝）、日志接口 `Logger` 与推迟转交的包装。依赖 kernel、primitives 与基础词汇，不负责服务装配和插件调度。
 - **服务装配** `composition/`：`descriptors` 保存服务描述符、类型推导与依赖提取；`binding` 保存选择层、活句柄、资源口、不可用错误与 `follow` / `watch` / `registrar`；`core-services` 定义内置五项的描述符与提供者；其余包含 runtime 接线与 plugin-definition。依赖基础设施、原语、kernel 与基础词汇，不 import 编排层。
 - **插件编排** `orchestration/`（app、activation、activation-host、closing、plugin、plugin-activation、host-services）：创建激活、经根激活登记内置服务、启动、调度、关闭的先后，以及管理服务描述符。最上层，其下各层与 `types/` 的文件都可引用。
 

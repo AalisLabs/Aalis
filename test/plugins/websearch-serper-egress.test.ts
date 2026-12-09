@@ -6,6 +6,7 @@ import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { fakeEgress } from '../helpers/fake-egress.js';
 import { loopbackOnly } from '../helpers/loopback-only.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // websearch-serper 连搜索接口（网页与图片搜索，地址写死在代码里，https）走本实例的出口：经假出口建隧道，假出口收到 TLS
@@ -23,7 +24,7 @@ afterEach(async () => {
 it('websearch-serper 的连接经它的出口', async () => {
   const proxy = await fakeEgress();
   cleanups.push(proxy.close);
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.unshift(() => app.stop());
   const registered = new Map<string, Omit<RegisteredTool, 'pluginName'>>();
   app.bind({ provide }).provide.use(tools, {

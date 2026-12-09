@@ -14,6 +14,7 @@ import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { provideRooms } from '../fixtures/rooms.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 type WsSocket = { on(event: 'message', cb: (raw: Buffer) => void): void; send(data: string): void; terminate(): void };
 type WsServer = {
@@ -85,7 +86,7 @@ async function boot(protocol: Protocol, nicknames: Record<string, string> = {}, 
     });
   });
 
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);

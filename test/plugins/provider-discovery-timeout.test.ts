@@ -9,6 +9,7 @@ import serper from '../../packages/plugin-websearch-serper/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 「接连接但不回包」的端点必须有 AbortSignal 兜底。
@@ -71,7 +72,7 @@ afterEach(() => {
 describe('模型发现请求带超时', () => {
   it('Ollama /api/tags', async () => {
     const cap = captureFetch();
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     provideEvents(app);
     await registerNetwork(app);
     await load(app, ollama, { baseUrl: 'http://127.0.0.1:11434' });
@@ -81,7 +82,7 @@ describe('模型发现请求带超时', () => {
 
   it('OpenAI /models', async () => {
     const cap = captureFetch();
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     provideEvents(app);
     await registerNetwork(app);
     await load(app, openai, { apiKey: 'k', baseUrl: 'https://gw.invalid/v1' });
@@ -91,7 +92,7 @@ describe('模型发现请求带超时', () => {
 
   it('DeepSeek /models', async () => {
     const cap = captureFetch();
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     provideEvents(app);
     await registerNetwork(app);
     await load(app, deepseek, { apiKey: 'k', baseUrl: 'https://gw.invalid' });
@@ -101,7 +102,7 @@ describe('模型发现请求带超时', () => {
 
   it('Anthropic /v1/models/<id>', async () => {
     const cap = captureFetch();
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     provideEvents(app);
     await registerNetwork(app);
     await load(app, anthropic, { apiKey: 'k' });
@@ -113,7 +114,7 @@ describe('模型发现请求带超时', () => {
 describe('serper search_images 带超时（挂起时不占死限流槽）', () => {
   it('图片搜索请求带 signal', async () => {
     const cap = captureFetch();
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     const handlers: Record<string, Handler> = {};
     app.bind({ provide }).provide.use(tools, {
       register: (t: { definition: { function: { name: string } }; handler: Handler }) => {

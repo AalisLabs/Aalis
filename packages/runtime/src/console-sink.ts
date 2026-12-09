@@ -1,11 +1,11 @@
-import { LogHub } from '@aalis/core';
 import type { LogEntry, LogLevel } from '@aalis/schema-log';
 import chalk from 'chalk';
+import { logHub } from './log-hub.js';
 
 /**
  * Console sink —— 运行时层的 stdout 输出（按需染色）。
  *
- * 与 file-logger 对偶：core 仅产生 LogEntry（零 I/O 知识），染色 / 终端假设全在本宿主层。
+ * 与 file-logger 对偶：日志器只产生 LogEntry（零 I/O 知识），染色 / 终端假设全在本宿主层。
  * 所有 stdout 输出都从这里走；webui-only / 嵌入式部署不装本 sink 即无需 chalk。
  *
  * 染色检测顺序（命中即决定）：
@@ -79,7 +79,7 @@ export function installConsoleSink(
   const log = opts.target === 'stderr' ? console.error : console.log;
   const minPriority = LEVEL_PRIORITY[opts.minLevel ?? 'debug'];
   return {
-    dispose: LogHub.default.onEntry(entry => {
+    dispose: logHub.onEntry(entry => {
       if (LEVEL_PRIORITY[entry.level] >= minPriority) log(formatEntry(entry));
     }),
   };

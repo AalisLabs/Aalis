@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatModelRequest, LLMModel } from '../../packages/api-llm/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
-import { App, LogHub, type PluginDefinition, services } from '../../packages/core/src/index.js';
+import { App, type PluginDefinition, services } from '../../packages/core/src/index.js';
 import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
 import llmOllama from '../../packages/plugin-llm-ollama/src/index.js';
 import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
+import { DefaultLogger, LogHub, summarizeError } from '../../packages/schema-log/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { skipRetryWaits } from '../helpers/retries.js';
@@ -61,7 +62,7 @@ async function start(plugin: PluginDefinition, config: Record<string, unknown>) 
     if (entry.level === 'warn') warns.push(entry.message);
     if (entry.level === 'error') errors.push(entry.message);
   });
-  const app = new App({ logLevel: 'info', logHub: hub });
+  const app = new App({ logger: new DefaultLogger('app', 'info', hub) });
   provideEvents(app);
   await registerNetwork(app);
   apps.push(app);
@@ -115,7 +116,7 @@ describe('模型发现遇到非 2xx：原因里的响应体截断成一行，提
     state.discovery = '404';
     const { app, errors } = await start(plugin, config);
 
-    const error = app.plugins.getPlugin(plugin.name)?.error ?? '';
+    const error = summarizeError(app.plugins.getPlugin(plugin.name)?.failure);
     expect(error).toContain('HTTP 404');
     expect(error.length, `错误信息带着整页 HTML，长 ${error.length}`).toBeLessThanOrEqual(MAX_LEN);
     expect(error, '错误信息带着响应体里的换行').not.toMatch(LINE_BREAK);

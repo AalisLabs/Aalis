@@ -9,12 +9,13 @@ import {
   type VectorStoreService,
   vectorstore,
 } from '../../packages/api-vectorstore/src/index.js';
-import { App, LogHub, logger, provide } from '../../packages/core/src/index.js';
+import { App, logger, provide } from '../../packages/core/src/index.js';
 import {
   assemblePromptContributions,
   type PromptAssemblyCaps,
 } from '../../packages/plugin-agent/src/prompt-assembly.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
@@ -70,7 +71,7 @@ async function setup(opts: { memory?: MemoryService } = {}) {
   hub.onEntry(entry => {
     if (entry.level === 'warn') warns.push(entry.message);
   });
-  const app = new App({ logLevel: 'warn', logHub: hub });
+  const app = new App({ logger: new DefaultLogger('app', 'warn', hub) });
   await registerHubs(app);
   // 宿主侧的根绑定：既用来摆桩服务，也是下面组装 agent:prompt 贡献要的那两样能力
   const host = app.bind({ provide, contributions, logger });

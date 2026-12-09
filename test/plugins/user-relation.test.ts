@@ -36,6 +36,7 @@ import {
 } from '../../packages/plugin-user-relation/src/utils.js';
 import { ref } from '../fixtures/service-ref.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 const apps: App[] = [];
 
@@ -51,7 +52,7 @@ afterEach(async () => {
 });
 
 async function makeService() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await app.plugin(memoryInMemory);
   // 装载过激活闸：没激活时服务根本不在，后面的断言会以「取不到 memory」的形式含糊失败

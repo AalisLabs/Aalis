@@ -10,7 +10,7 @@
 import type { PluginEntry, PluginState } from '../types/plugin.js';
 
 import { cloneConfigObject } from '../infrastructure/config-values.js';
-import { type Logger, type LogWriter, summarizeError } from '../infrastructure/logger.js';
+import type { Logger, LogWriter } from '../infrastructure/logger.js';
 
 import { missingRequiredService } from '../composition/binding.js';
 import type { DefinitionSpec } from '../composition/plugin-definition.js';
@@ -20,10 +20,10 @@ import type { ActivationHost } from './activation-host.js';
 
 /**
  * 注册表里的记录：公开的 {@link PluginEntry} 里的定义、id、配置与失败，加上取定的定义、子日志器、目标与这次激活
- * （不进公开类型）。显示的状态不存，由 {@link stateOf} 现算；失败只存一份 failure，error 在投影时现算。
+ * （不进公开类型）。显示的状态不存，由 {@link stateOf} 现算；失败只存抛出的原值 failure。
  * failure 只在激活失败的那个同步段里写入，enable、disable、reload 都先清掉它
  */
-export interface PluginRecord extends Omit<PluginEntry, 'error' | 'state'> {
+export interface PluginRecord extends Omit<PluginEntry, 'state'> {
   /** 从 definition 取定的定义（登记时，换定义的重载时再取一次）：core 只读它，不回到 definition 上现读 */
   spec: DefinitionSpec;
   /** 登记时派生的子日志器：这条登记的每次激活都用它 */
@@ -110,7 +110,7 @@ export async function activatePlugin(entry: PluginRecord, deps: ActivationDeps):
     } else {
       logger.error(`插件 "${entry.instanceId}" 激活失败:`, err);
       // 抛出 undefined 时没有原值可存：换成说明它的 Error，免得 error 态没有原因
-      entry.failure = err === undefined ? new Error(summarizeError(err)) : err;
+      entry.failure = err === undefined ? new Error('undefined') : err;
     }
     deps.fall(entry);
   }

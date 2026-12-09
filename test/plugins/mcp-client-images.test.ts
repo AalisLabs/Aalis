@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { type RegisteredTool, wrapUntrustedContent } from '../../packages/api-tools/src/index.js';
 import { bridgeClientToTools } from '../../packages/plugin-mcp-client/src/index.js';
-import { silentLogger } from '../fixtures/authority.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 桥进来的 MCP 工具交回的图：这次调用的主模型能看图、结果不是错误时，带 data 与 mimeType 的 image 块转成 data URL 交给

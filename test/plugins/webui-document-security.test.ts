@@ -10,6 +10,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // WebUI 的文档级安全：HTML 响应带文档级 CSP（只许同源脚本，样式放开内联给 Mermaid），webui-server 自己直出的页面
@@ -35,7 +36,7 @@ describe('WebUI 的文档级安全', () => {
     writeFileSync(join(dist, 'index.html'), INDEX);
     writeFileSync(join(dist, 'assets', 'app.js'), 'console.log(1)');
     port = await freePort();
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     provideEvents(app);
     provideHostPaths(app, base);
     app.bind({ provide }).provide.use(webuiClient, { getClientDir: () => dist });

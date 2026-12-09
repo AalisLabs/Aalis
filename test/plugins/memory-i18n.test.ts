@@ -8,7 +8,7 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type VectorStoreService, vectorstore } from '../../packages/api-vectorstore/src/index.js';
-import { type App, type Logger, provide } from '../../packages/core/src/index.js';
+import { type App, provide } from '../../packages/core/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
@@ -36,7 +36,6 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 const CHAT = 'zz-chat';
 const ROOM = `${CHAT}:bot:group:1`;
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 const apps: App[] = [];
 const homes: string[] = [];
@@ -49,7 +48,7 @@ afterEach(async () => {
 async function setup(language: string) {
   const home = mkdtempSync(join(tmpdir(), 'zz-memory-i18n-'));
   homes.push(home);
-  const { app } = hostedApp(i18nSection([language]), { logger: silent });
+  const { app } = hostedApp(i18nSection([language]));
   apps.push(app);
   provideHostPaths(app, home);
   await registerHubs(app);

@@ -10,6 +10,7 @@ import type { CommandRegistry } from '../../packages/plugin-commands/src/command
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // commands 的 inbound 相位：名单的消费端 + 经 owner 审批的注入
@@ -30,7 +31,7 @@ interface Captured {
 }
 
 async function runInbound(message: Record<string, unknown>): Promise<Captured> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   await registerHubs(app);
   await app.plugin(gatewayPlugin);
   await app.plugin(commandsPlugin);

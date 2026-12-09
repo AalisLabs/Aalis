@@ -22,6 +22,7 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { removeTemp, skillSource, tempDir, writeSkill } from '../fixtures/skill-dirs.js';
 import { type RequestDraft, toolRequest } from '../fixtures/tool-call.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // plugin-skills 的 agent:prompt 贡献（discovery / activation 两类块）：
@@ -68,7 +69,7 @@ async function setup(config: Record<string, unknown> = {}, opts: SetupOptions = 
   const dir = tempDir('zz-skills-contribution-');
   temps.push(dir);
   for (const { folder, files, ...rest } of opts.skills ?? []) writeSkill(dir, folder ?? rest.name, rest, files);
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, services, contributions, logger, hooks });

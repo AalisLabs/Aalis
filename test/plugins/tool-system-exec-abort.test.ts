@@ -7,12 +7,12 @@ import type { StorageService } from '../../packages/api-storage/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { LocalProcessService } from '../../packages/plugin-process-local/src/index.js';
 import { registerShellTools } from '../../packages/plugin-tool-system/src/tools/shell.js';
-import { silentLogger } from '../fixtures/authority.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { localDeps, NO_SANDBOX } from '../fixtures/local-deps.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { alive } from '../helpers/processes.js';
 import { within } from '../helpers/settling.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // exec 声明可转后台，只认执行器给这次调用的中止信号（前台时随回合中止，转后台之后随停止、撤回与停用中止），不另设超时。

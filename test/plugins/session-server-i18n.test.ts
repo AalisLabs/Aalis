@@ -198,7 +198,7 @@ async function setup({
   plugins?: Record<string, Record<string, unknown>>;
 } = {}) {
   const doc = { plugins: { ...(language ? i18nSection(language).plugins : {}), ...plugins } };
-  const { app, store } = hostedApp(doc, { logger: silent });
+  const { app, store } = hostedApp(doc);
   apps.push(app);
   const home = mkdtempSync(join(tmpdir(), 'aalis-session-i18n-'));
   homes.push(home);
@@ -341,7 +341,7 @@ describe('会话协议按全局默认层的语言渲染', () => {
   });
 
   it('i18n 的 render 抛错时不抛，只告警一次：出帧按原文发出，各连接照常收到；不再抛错之后照常渲染', async () => {
-    const app = new App({ logLevel: 'error', logger: silent });
+    const app = new App({ logger: silent });
     provideEvents(app);
     apps.push(app);
     await app.plugin(i18nPlugin);
@@ -471,7 +471,7 @@ describe('会话协议按全局默认层的语言渲染', () => {
   });
 
   it('业务错误的原因可以是文字对象（failure 收 TextRef），同样按全局默认层的语言渲染', async () => {
-    const app = new App({ logLevel: 'error', logger: silent });
+    const app = new App({ logger: silent });
     provideEvents(app);
     apps.push(app);
     await app.plugin(i18nPlugin);

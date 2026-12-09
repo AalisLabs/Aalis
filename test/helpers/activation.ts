@@ -1,15 +1,8 @@
-import {
-  config,
-  DefaultLogger,
-  type Logger,
-  lifecycle,
-  logger,
-  provide,
-  services,
-} from '../../packages/core/src/index.js';
+import { config, type Logger, lifecycle, logger, provide, services } from '../../packages/core/src/index.js';
 import type { Activation } from '../../packages/core/src/orchestration/activation.js';
 import { ActivationHost } from '../../packages/core/src/orchestration/activation-host.js';
 import { ServiceContainer } from '../../packages/core/src/primitives/services.js';
+import { silentLogger } from './silent-logger.js';
 
 /** 真实内置能力装配；激活记录与插件能调用的能力保持分开。 */
 export function bindActivationFixture(host: ActivationHost, activation: Activation) {
@@ -26,7 +19,7 @@ export function bindActivationFixture(host: ActivationHost, activation: Activati
  * 激活须一并给出（或先前已定下）
  */
 export async function closeActivations(host: ActivationHost, ...batch: Activation[]): Promise<void> {
-  host.order.decide(batch, new DefaultLogger('test', 'error'));
+  host.order.decide(batch, silentLogger());
   await Promise.all(batch.map(activation => activation.closed));
 }
 
@@ -36,7 +29,7 @@ export function spawnActivation(host: ActivationHost, id: string): Activation {
 }
 
 export function createActivationFixture(options: { id?: string; logger?: Logger } = {}) {
-  const log = options.logger ?? new DefaultLogger('test', 'error');
+  const log = options.logger ?? silentLogger();
   const host = new ActivationHost(new ServiceContainer(), log);
   const activation = options.id && options.id !== 'root' ? spawnActivation(host, options.id) : host.root;
   return bindActivationFixture(host, activation);

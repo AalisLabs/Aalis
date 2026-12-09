@@ -5,6 +5,7 @@ import { tools } from '../../packages/api-tools/src/index.js';
 import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import mcpServer, { buildMcpServer } from '../../packages/plugin-mcp-server/src/index.js';
 import { parseConfig, validateConfig } from '../../packages/schema-config/src/index.js';
+import { summarizeError } from '../../packages/schema-log/src/index.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { freePort, isListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -40,7 +41,7 @@ afterEach(async () => {
 async function start(toolGroups: unknown, port?: number) {
   const listenPort = port ?? (await freePort());
   const { logger, errors, infos } = captureLogger();
-  const app = new App({ logLevel: 'error', logger });
+  const app = new App({ logger });
   apps.push(app);
   app.bind({ provide }).provide.use(tools, {
     getAll: () => [],
@@ -58,7 +59,7 @@ async function start(toolGroups: unknown, port?: number) {
   });
   await pluginsSettled(app);
   const entry = app.plugins.getPlugin(mcpServer.name);
-  return { port: listenPort, errors, infos, state: entry?.state, error: entry?.error };
+  return { port: listenPort, errors, infos, state: entry?.state, error: summarizeError(entry?.failure) };
 }
 
 describe('plugin-mcp-server toolGroups', () => {

@@ -15,6 +15,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { type RequestDraft, toolContext } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // send_attachment 的 ref 只收会话里的附件引用（与网址）。
@@ -50,7 +51,7 @@ describe('send_attachment 的 ref', () => {
     writeFileSync(join(base, 'attachments', 'onebot_x_group_2', 'other.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0]));
     mkdirSync(join(base, 'state', 'secret'), { recursive: true });
     writeFileSync(join(base, 'state', 'secret', 'config.yaml'), 'token: PLACEHOLDER\n');
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     provideEvents(app);
     handlers = {};
     const host = app.bind({ provide, events });

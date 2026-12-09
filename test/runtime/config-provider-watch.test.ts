@@ -1,13 +1,13 @@
 import { existsSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DefaultLogger } from '@aalis/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
 import { NO_NOTES } from '../fixtures/app.js';
 import { atomicWrite, quiet, settle, sleep, waitFor } from '../helpers/fs-watch.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
-const configLogger = new DefaultLogger('aalis:config');
+const configLogger = silentLogger();
 
 // ════════════════════════════════════════════════════════════
 // FsYamlConfigProvider.watch —— 配置文件外部变更监听

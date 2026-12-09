@@ -15,6 +15,7 @@ import { fakeMemory } from '../fixtures/session-memory.js';
 import { adapterPlugin, ONEBOT_TYPES, recordingLogger } from '../fixtures/session-settings.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 按地址找房间（findRoom）与找或建（openRoom）：地址是平台、机器人账号与聊天窗口的类型名、目标，按会话记下的字段比，
@@ -46,7 +47,7 @@ afterEach(async () => {
 /** 会话管理与一个按会话记录认领账号 10000 的 onebot 适配器（实例 onebot-a）；mem 是记忆后端，stored 预置会话表 */
 async function setup(mem = fakeMemory()) {
   const warns: string[] = [];
-  const app = new App({ logLevel: 'error', logger: recordingLogger(warns) });
+  const app = new App({ logger: recordingLogger(warns) });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, sessionManager });
@@ -199,7 +200,7 @@ describe('findRoom：按记录找', () => {
     const LEGACY = 'onebot:10000:group:20001';
     const fallback = fakeMemory();
     const preferred = fakeMemory({ [LEGACY]: storedRoom(LEGACY) });
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const host = app.bind({ provide, sessionManager });
@@ -431,7 +432,7 @@ describe('新房间的记录落了盘才往里写', () => {
       await gate.promise;
       return list(namespace);
     };
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const host = app.bind({ provide, sessionManager });

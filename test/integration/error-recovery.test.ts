@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { App, definePlugin, defineService, lifecycle, provide } from '../../packages/core/src/index.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 /**
  * 异常恢复测试：插件出错不应炸掉宿主或泄漏资源
@@ -13,7 +14,7 @@ const p1svc = defineService<Record<string, never>>('p1svc');
 const p2svc = defineService<Record<string, never>>('p2svc');
 
 function tempApp() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   return {
     app,
     cleanup: async () => {
@@ -42,7 +43,7 @@ describe('插件错误恢复', () => {
       await pluginsSettled(app);
       const status = app.plugins.getStatus().find(s => s.instanceId === '@test/bad-apply');
       expect(status?.state).toBe('error');
-      expect(status?.error).toMatch(/boom on apply/);
+      expect(String(status?.failure)).toMatch(/boom on apply/);
       // app 仍然可用
       expect(host.lifecycle.use.signal.aborted).toBe(false);
       // 后续注册其他插件正常

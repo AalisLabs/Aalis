@@ -11,6 +11,7 @@ import { storedRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 子会话没有窗口：取别的会话的规则按根会话判，群里建的子任务读同平台的私聊与在群里读一样放行（按子会话自己判不出平台，
@@ -28,7 +29,7 @@ afterEach(async () => {
 });
 
 async function setup() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, sessionManager, history: optional(sessionHistory) });

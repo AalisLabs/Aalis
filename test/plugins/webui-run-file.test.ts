@@ -57,7 +57,7 @@ async function launch(host = '127.0.0.1', prepare?: (paths: HostPaths) => void) 
     error() {},
     child: () => logger,
   };
-  const app = new App({ logLevel: 'info', logger });
+  const app = new App({ logger });
   apps.push(app);
   const home = mkdtempSync(join(tmpdir(), 'aalis-run-file-'));
   homes.push(home);

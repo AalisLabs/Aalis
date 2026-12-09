@@ -6,6 +6,7 @@ import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { fakeEgress } from '../helpers/fake-egress.js';
 import { loopbackOnly } from '../helpers/loopback-only.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // plugin-llm-anthropic 的出站都经网络服务、按本实例的出口走：SDK 的 fetch 是网络服务的 fetchFixed，查模型信息与生成（chat 与
@@ -38,7 +39,7 @@ const REPLY = [
 it('plugin-llm-anthropic 的连接经它的出口', async () => {
   const egress = await fakeEgress({ body: REPLY });
   cleanups.push(egress.close);
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.push(() => app.stop());
   provideEvents(app);
   await registerNetwork(app, {

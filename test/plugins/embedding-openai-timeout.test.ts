@@ -5,6 +5,7 @@ import { embedding } from '../../packages/api-embedding/src/index.js';
 import { App, services } from '../../packages/core/src/index.js';
 import embeddingOpenai from '../../packages/plugin-embedding-openai/src/index.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // embed()/listModels() 原先两处 fetch 都不带 signal、构造函数也不接超时参数：请求永不
@@ -88,7 +89,7 @@ describe('plugin-embedding-openai: 请求自带超时', () => {
       const fake = await startStalling();
       servers.push(fake.server);
 
-      const app = new App({ logLevel: 'error' });
+      const app = new App({ logger: silentLogger() });
       apps.push(app);
       const host = app.bind({ services });
 
@@ -116,7 +117,7 @@ describe('plugin-embedding-openai: 请求自带超时', () => {
   it('调用方 signal 会关闭在飞请求，且同一实例随后仍能正常 embed', async () => {
     const fake = await startControlled();
     servers.push(fake.server);
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     const host = app.bind({ services });
     await registerNetwork(app);
@@ -146,7 +147,7 @@ describe('plugin-embedding-openai: 请求自带超时', () => {
   it('调用方没给信号，embed 途中停用插件：在飞请求随之关闭，以中止原因拒绝', async () => {
     const fake = await startControlled();
     servers.push(fake.server);
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     const host = app.bind({ services });
     await registerNetwork(app);

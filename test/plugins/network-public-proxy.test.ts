@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../packages/core/src/index.js';
 import { networkFor, registerNetwork } from '../fixtures/network.js';
 import { type FakeEgress, fakeEgress } from '../helpers/fake-egress.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 只放行公网地址的本机代理（publicProxy）：收 CONNECT 与绝对地址形式的 http 请求，目标按取不可信网址的规则判（端口、
@@ -38,7 +39,7 @@ afterEach(async () => {
 });
 
 async function world(config: Record<string, unknown>): Promise<App> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerNetwork(app, config);
   return app;

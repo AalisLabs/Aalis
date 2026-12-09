@@ -84,14 +84,14 @@ interface AttentionDeps {
 
 export function createAttention(deps: AttentionDeps) {
   const faults = (): AttentionItem[] =>
-    deps.plugins().flatMap(({ instanceId, state, error, failure, lacking, waiting, unconfigured, invalid }) =>
+    deps.plugins().flatMap(({ instanceId, state, failure, lacking, waiting, unconfigured, invalid }) =>
       state === 'error' || (state === 'pending' && lacking.length > 0) || invalid.length > 0
         ? [
             {
               kind: 'plugin' as const,
               instance: instanceId,
               state,
-              ...(error !== undefined && { error: failureText({ failure, error }) }),
+              ...(failure !== undefined && { error: failureText({ failure }) }),
               lacking,
               waiting,
               unconfigured,

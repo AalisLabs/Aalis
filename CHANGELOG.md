@@ -161,7 +161,12 @@
 - @aalis/core：定义校验处遇到另一份 `@aalis/core` 造的描述符、`optional` 包装，照旧拒绝，报错由「来自另一份 @aalis/core」改为与手写对象相同的「不是服务描述符（应为 defineService 的结果）」，句末附装了两份 core 的排查地址。
 - @aalis/core（破坏性）：删宿主服务 `appService` 与类型 `AppService`。插件请求关机改用 `host-shutdown`。
 - @aalis/core（破坏性）：删 `AppOptions.version` 与构造时记的 `Aalis Core <版本>` 一行。@aalis/runtime：构造 App 之后记两行版本，先 `Aalis Runtime <版本>`，后 `Aalis Core <版本>`。
-- @aalis/core（破坏性）：交来的 logger（注入的或缺省的）原样使用，不再包一层：日志方法或 `child` 抛错不再被吞，`app.logger` 就是注入的对象；插件的 logger 是登记时派生的那一个，各次激活是同一个对象；`app.logger` 与插件 logger 的方法拆下来单独调用（如 `const { info } = app.logger`），原先经包装层转发、照常记，现在调的就是交来的对象的方法，缺省的 `DefaultLogger` 这样调抛 `TypeError`。对注入的实现的要求写进 `Logger` 的接口说明：四个日志方法与 `child` 不抛错，日志方法不返回 thenable，`child` 交回的同样满足。
+- @aalis/core（破坏性）：日志的实现搬到 `@aalis/schema-log`，core 只留 `Logger` 接口。删导出 `DefaultLogger`、`LogHub`、`LogEntry`、`LogLevel`（都改从 `@aalis/schema-log` 引）；`AppOptions` 只剩必给的 `logger`，删 `logLevel` 与 `logHub`：宿主造好 logger 交进来，如 `new App({ logger: new DefaultLogger('myapp', 'info', new LogHub()) })`。core 不再读时钟。
+- @aalis/core（破坏性）：`PluginEntry` 与 `PluginStatusEntry` 去掉 `error`（由 `failure` 现算的那句说明），只留抛出的原值 `failure`。要一句说明用 `@aalis/schema-log` 的 `summarizeError(failure)`，给人看的用 `@aalis/api-doctor` 的 `failureText(entry)`。
+- @aalis/schema-log：新增导出 `DefaultLogger`、`LogHub` 与 `summarizeError`，`LogEntry`、`LogLevel` 改在本包定义。`LogHub` 不再有进程级的 `LogHub.default`；`DefaultLogger` 的级别与中枢两个参数必给（原先缺省 `'info'` 与 `LogHub.default`）。
+- @aalis/runtime：新增导出 `logHub`，runtime 的日志中枢：`start` 给 App 造的 logger、终端与文件日志、`host-logs` 都接在它上面（原先接 core 的 `LogHub.default`）。
+- @aalis/api-doctor（破坏性）：`failureText(entry)` 不再读 `entry.error`；没有文字对象、也不是认识的 code 时给 `summarizeError(entry.failure)`。
+- @aalis/core（破坏性）：交来的 logger 原样使用，不再包一层：日志方法或 `child` 抛错不再被吞，`app.logger` 就是注入的对象；插件的 logger 是登记时派生的那一个，各次激活是同一个对象；`app.logger` 与插件 logger 的方法拆下来单独调用（如 `const { info } = app.logger`），原先经包装层转发、照常记，现在调的就是交来的对象的方法，`@aalis/schema-log` 的 `DefaultLogger` 这样调抛 `TypeError`。对注入的实现的要求写进 `Logger` 的接口说明：四个日志方法与 `child` 不抛错，日志方法不返回 thenable，`child` 交回的同样满足。
 - @aalis/core：`stop()` 先进入停机态、把在跑的插件与根一起定下要关，再记「正在停止...」：日志器回调里发起的管理动作一律返回 false，原先仍被接受。
 - @aalis/core：同一次激活以同一个条目 id 重复 `provide` 不再告警。
 - @aalis/core（破坏性，类型）：`ServiceInfo`（`services.inspect` 的条目）加必填的 `seat`：登记方的位次，宿主的根是空串，插件是它的实例 id。手写这个接口的对象（如测试里的替身）要补上才能通过类型检查。

@@ -7,7 +7,7 @@ import { type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { type App, type Logger, provide } from '../../packages/core/src/index.js';
+import { type App, provide } from '../../packages/core/src/index.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';
 import type { SchemaField } from '../../packages/schema-config/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
@@ -21,7 +21,6 @@ import { sessionTableManager } from '../fixtures/session-table.js';
 // 写在配置表单的 live 对象上。媒体插件可能先于 asr、llm 的提供者激活，激活时池是空的：提供者上线、下线时随之刷新。
 // ════════════════════════════════════════════════════════════
 
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 const tick = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 
 const apps: App[] = [];
@@ -56,7 +55,7 @@ describe('音频识别后端的可选项', () => {
   it('随 asr 与有音频能力的模型上线、下线刷新', async () => {
     const home = mkdtempSync(join(tmpdir(), 'zz-media-prefer-'));
     homes.push(home);
-    const { app } = hostedApp({}, { logger: silent });
+    const { app } = hostedApp();
     apps.push(app);
     provideHostPaths(app, home);
     await registerHubs(app);

@@ -37,6 +37,7 @@ import {
 } from '../fixtures/session-settings.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { turnInput } from '../fixtures/turn-input.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 取别的会话的东西，消费方只调会话管理的规则（契约的包装函数），不看是谁要取。工具把这次要取的目标的判定经工具调用上下文的
@@ -510,7 +511,7 @@ describe('跨会话历史与召回过规则', () => {
     sessionValues: Record<string, Record<string, unknown>> = {},
     withAuthority = true,
   ) {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const host = app.bind({ provide, services });

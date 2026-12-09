@@ -18,6 +18,7 @@ import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话级提示选项在真实回合与 token:request 快照里口径一致：
@@ -46,7 +47,7 @@ describe('会话级提示选项：真实回合与 token:request 快照', () => {
   let app: App;
 
   const boot = async (trimThresholdRatio: number, systemPrompt = '') => {
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     await registerHubs(app);
     provideHostPaths(app, base);
     await app.plugin(storageLocalPlugin, {});

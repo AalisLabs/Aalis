@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from 'vitest';
 import { type LLMModel, llm, resolveLLMModel, type ThinkingLevels } from '../../packages/api-llm/src/index.js';
-import { type App, definePlugin, type Logger, lifecycle, provide, services } from '../../packages/core/src/index.js';
+import { type App, definePlugin, lifecycle, provide, services } from '../../packages/core/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideEvents } from '../fixtures/hubs.js';
@@ -18,7 +18,6 @@ import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 // 模型引用时回 400。
 
 const TOKEN = 'zz-refresh-token-placeholder-0000';
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 const apps: App[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
@@ -91,7 +90,7 @@ async function thinkingOptions(port: number, dependency?: string): Promise<{ sta
 /** 启动 webui-server 与两个模型提供者：zz-dynamic 带 refresh、m1 能调思考，zz-static 不带 refresh、不能调思考 */
 async function boot(): Promise<{ app: App; port: number }> {
   const port = await freePort();
-  const { app } = hostedApp({}, { logger: silent });
+  const { app } = hostedApp();
   provideEvents(app);
   provideMemoryStorage(app);
   apps.push(app);

@@ -130,7 +130,7 @@ async function setup({ chat = false }: { chat?: boolean } = {}) {
   /** 记下的 info 日志 */
   const infos: string[] = [];
   const logger: Logger = { ...silent, info: message => void infos.push(message), child: () => logger };
-  const app = new App({ logLevel: 'error', logger });
+  const app = new App({ logger });
   apps.push(app);
   await registerHubs(app);
   await app.plugin(memoryInMemoryPlugin);

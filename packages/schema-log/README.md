@@ -1,11 +1,14 @@
 # @aalis/schema-log
 
-日志记录与日志行格式的共享契约，以 peer 依赖引用 `@aalis/core` 的日志记录类型（仅类型导入），不执行 I/O。
+日志的实现、记录类型与日志行格式，不执行 I/O。`Logger` 接口在 `@aalis/core`（本包以 peer 依赖引用，仅类型导入）；core 不带实现，宿主造好 logger 经 `AppOptions.logger` 交给它。
 
-- `LogEntry`、`LogLevel`：Core 日志通道、宿主与前端共享的数据类型，从 `@aalis/core` 原样转导出。
+- `LogEntry`、`LogLevel`：日志中枢、宿主与前端共享的记录类型。
+- `LogHub`：日志中枢。logger 把记录推给它，要读日志的（终端、文件、日志页）经 `onEntry` 订阅；`seq` 由它按先后分配。单个监听器抛错（含返回被拒的 Promise）不影响其余监听器，也不让日志调用抛出；监听器本身就是日志的去处，它的错误不再上报。没有进程级的缺省中枢：宿主自己 `new LogHub()`，要隔离就各用各的。
+- `DefaultLogger`：`new DefaultLogger(scope, minLevel, hub, now?)`，实现 core 的 `Logger`。低于 `minLevel` 的丢弃；`child(name)` 的 scope 是 `scope:name`，级别、中枢与时钟随父；时间戳取 `now()`（不给时是当前时间），写成带本地时区偏移的 ISO-8601。附加参数渲染到消息末尾：错误对象输出 stack，其后沿 `cause` 逐层另起一行、以 `[cause] 名称: 消息` 开头（至多 5 层，循环引用与超出层数时末行写明），`AggregateError` 另列 `[errors] N 项` 并逐项缩进列出（至多 10 条），多行消息原样续行；只有最外层带 stack，不展开错误对象的其它属性。渲染绝不抛。
+- `summarizeError(value)`：抛出值的一行说明，给展示方用（如插件激活失败的原因 `PluginEntry.failure`）。Error 是消息后接 cause 链各层的首行，以 ` ← ` 相连（层数上限与循环保护同上；上一层首行已以本层首行结尾的省略本层）；`AggregateError` 之后接子错误的首行（至多 3 条）；别的值取渲染结果的首行并限 200 字符。绝不抛。
 - `formatLogLine`、`parseLogLine`：宿主写入、CLI 和 WebUI 读取日志文件时共用的编解码函数。
 
-日志通道 `LogHub` 与 `Logger` 接口仍由 `@aalis/core` 提供；文件写入、终端显示、历史分页由各消费者负责。
+文件写入、终端显示、历史分页由各消费者负责。
 
 新写入使用带版本的 JSON 行，每条以 LF 结束：
 

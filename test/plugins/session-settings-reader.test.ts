@@ -13,6 +13,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { openRoom } from '../fixtures/rooms.js';
 import { ALL, fieldsPlugin, ONEBOT_TYPES, SCHEMA, startSettings } from '../fixtures/session-settings.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 读取器：插件在 apply 里调 fields() 拿到它，按会话读自己的带标记字段。全局值取宿主文档里本实例那一段的原样值（没有宿主文档
@@ -59,7 +60,7 @@ describe('全局层', () => {
 
   it('没有宿主文档：取 caps.config 里的同名键', async () => {
     const A = fieldsPlugin('zz-a', SCHEMA);
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     await app.plugin(A.definition, { iterations: 7 });

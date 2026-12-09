@@ -14,6 +14,7 @@ import { fixedRef, PNG_BYTES, pngMediaRuntime, recognitionCaps } from '../fixtur
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // processMessage 对同一条消息（同一个对象与它的展开拷贝）只处理一次
@@ -181,7 +182,7 @@ afterEach(async () => {
 
 /** 真实 file-reader 挂在输入阶段的处理，存储换成内存桩（会话附件接在它上面）；writeGate 设上后存盘在它落定前不返回 */
 async function bootFileReader() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   booted.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, hooks });

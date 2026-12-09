@@ -3,7 +3,8 @@ import type { StorageService } from '../../packages/api-storage/src/index.js';
 import { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import { resolveText, type TextRef, toSource } from '../../packages/schema-i18n/src/index.js';
 import { identityKey, parseIdentityKey } from '../../packages/schema-message/src/index.js';
-import { mkConfig, noFileStorage, silentLogger } from '../fixtures/authority.js';
+import { mkConfig, noFileStorage } from '../fixtures/authority.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // AuthorityManager —— 数字等级加权限组（authorize: deny>owner>封禁>等级够门槛>所属组覆盖；owner 管理 setUserLevel 与 setUserGroups）

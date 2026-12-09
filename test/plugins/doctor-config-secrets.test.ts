@@ -8,6 +8,7 @@ import { type Localized, resolveText, type TextRef, toSource } from '../../packa
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 诊断「配置引用的密钥不在密钥存储里」：不走 parseConfig 的插件拿到引用对象不会激活失败，只看日志的话没人发现。
@@ -72,6 +73,6 @@ describe('诊断：配置引用的密钥不在密钥存储里', () => {
   });
 
   it('宿主配置服务不在时报一条通过', async () => {
-    expect(await checksOf(new App({ logLevel: 'error' }))).toMatchObject([{ id: 'config.secrets', level: 'ok' }]);
+    expect(await checksOf(new App({ logger: silentLogger() }))).toMatchObject([{ id: 'config.secrets', level: 'ok' }]);
   });
 });

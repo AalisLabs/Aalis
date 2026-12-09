@@ -4,10 +4,10 @@
 // 符号链接），各走一遍「导入、改盘上的文件、重新导入」，把每一步读到的内容以一行 JSON 写到 stdout。
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DefaultLogger } from '../../packages/core/src/index.js';
 import { createNodeModulesPluginLoader } from '../../packages/runtime/src/node-modules-loader.js';
 import type { PluginLoader } from '../../packages/runtime/src/plugin-discovery.js';
 import { createFsPluginLoader } from '../../packages/runtime/src/providers.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 /** 夹具插件的定义：把包内各文件与包外依赖导出的东西挂在定义上，据此看每一份来自哪一次导入 */
 interface Probe {
@@ -19,7 +19,7 @@ interface Probe {
 
 const [base] = process.argv.slice(2) as [string];
 const modules = join(base, 'proj', 'node_modules');
-const logger = new DefaultLogger('myapp:loader');
+const logger = silentLogger();
 
 function writeLib(dir: string, name: string, source: string): void {
   mkdirSync(dir, { recursive: true });

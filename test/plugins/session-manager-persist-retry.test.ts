@@ -6,6 +6,7 @@ import sessionManagerPlugin from '../../packages/plugin-session-manager/src/inde
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 会话表落盘失败后可重试：每次写全量快照，删除只针对墓碑；提交失败时墓碑保留，下一次落盘把删除补上。
 // 墓碑按令牌清：提交期间新删的会话留下新令牌，不被这次提交的收尾清掉。
@@ -25,8 +26,8 @@ const session = (id: string) => ({
 
 type Persistable = { persist(): Promise<void> };
 
-async function setup(store: ReturnType<typeof fakeMemory>, options: ConstructorParameters<typeof App>[0] = {}) {
-  const app = new App({ logLevel: 'error', ...options });
+async function setup(store: ReturnType<typeof fakeMemory>, { logger = silentLogger() }: { logger?: Logger } = {}) {
+  const app = new App({ logger });
   await registerHubs(app);
   const host = app.bind({ provide, sessionManager });
   host.provide.use(memory, store as never);

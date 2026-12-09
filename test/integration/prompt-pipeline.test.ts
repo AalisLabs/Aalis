@@ -17,6 +17,7 @@ import type { IncomingMessage, Message, OutgoingMessage, ToolCall } from '../../
 import { registerHubs } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 /**
  * 提示词管线端到端集成测试
@@ -174,7 +175,7 @@ const ACTIVE_IDS = [
 ];
 
 async function loadStack(replies: ProbeReply[]): Promise<Stack> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   await registerHubs(app);
   const host = app.bind({ events, memory, agent });
   const recorder: Message[][] = [];

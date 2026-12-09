@@ -75,7 +75,7 @@ async function boot() {
     error() {},
     child: () => logger,
   } as unknown as Logger;
-  const app = new App({ logLevel: 'error', logger });
+  const app = new App({ logger });
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);

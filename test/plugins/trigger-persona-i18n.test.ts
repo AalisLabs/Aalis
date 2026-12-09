@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { failureText } from '../../packages/api-doctor/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import type { App, Logger } from '../../packages/core/src/index.js';
+import type { App } from '../../packages/core/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
@@ -33,7 +33,6 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 const CHAT = 'zz-chat';
 const ROOM = `${CHAT}:bot:group:1`;
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 const apps: App[] = [];
 const homes: string[] = [];
@@ -46,7 +45,7 @@ afterEach(async () => {
 async function setup(language: string, laya: Record<string, unknown> = {}) {
   const home = mkdtempSync(join(tmpdir(), 'zz-trigger-persona-i18n-'));
   homes.push(home);
-  const { app } = hostedApp(i18nSection([language]), { logger: silent });
+  const { app } = hostedApp(i18nSection([language]));
   apps.push(app);
   provideHostPaths(app, home);
   await registerHubs(app);

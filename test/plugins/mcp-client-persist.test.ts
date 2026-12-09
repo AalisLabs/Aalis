@@ -49,7 +49,6 @@ describe('mcp-client 自服务开关落盘', () => {
     const { app, store } = hostedApp(
       { plugins: { [NAME]: { servers: [server] } } },
       {
-        logger: silent,
         provider: {
           save: snapshot => {
             saved.push(structuredClone(snapshot));
@@ -83,7 +82,7 @@ describe('mcp-client 自服务开关落盘', () => {
     expect((saved[0].plugins[NAME] as Servers).servers[0]).toEqual({ ...server, enabled: true });
 
     // 按落盘文档重建：开关不回退
-    const rebuilt = hostedApp(structuredClone(saved[0]), { logger: silent });
+    const rebuilt = hostedApp(structuredClone(saved[0]));
     apps.push(rebuilt.app);
     rebuilt.app.bind({ provide }).provide.use(tools, makeToolRegistry(silent));
     await registerNetwork(rebuilt.app);
@@ -94,7 +93,7 @@ describe('mcp-client 自服务开关落盘', () => {
 
   it('不加引号的数字 id：解析按字符串收，开关按同一口径找到条目，文档里的原值不动', async () => {
     const server = { id: 7, command: 'aalis-test-missing-mcp-command', enabled: false };
-    const { app, store } = hostedApp({ plugins: { [NAME]: { servers: [server] } } }, { logger: silent });
+    const { app, store } = hostedApp({ plugins: { [NAME]: { servers: [server] } } });
     apps.push(app);
     const registry = makeToolRegistry(silent);
     registry.setExecutionGuard(async () => ({ ok: true }));
@@ -116,10 +115,7 @@ describe('mcp-client 自服务开关落盘', () => {
 
   it('trim 后的 id 能找到文档原条目，写回只改变 enabled', async () => {
     const server = { id: '  fs  ', command: 'node', args: [''], env: { TOKEN: 'x' }, enabled: false, extra: 42 };
-    const { app, store } = hostedApp(
-      { plugins: { [NAME]: { servers: [server], extraTop: true } } },
-      { logger: silent },
-    );
+    const { app, store } = hostedApp({ plugins: { [NAME]: { servers: [server], extraTop: true } } });
     apps.push(app);
     const registry = makeToolRegistry(silent);
     registry.setExecutionGuard(async () => ({ ok: true }));
@@ -147,7 +143,6 @@ describe('mcp-client 自服务开关落盘', () => {
     const { app, store } = hostedApp(
       { plugins: { [NAME]: { servers: [server] } } },
       {
-        logger: silent,
         provider: {
           save: () => {
             throw new ConfigSaveRefusedError('配置文件有尚未生效的外部修改，为免覆盖已拒绝本次保存');
@@ -186,7 +181,6 @@ describe('mcp-client 自服务开关落盘', () => {
     const { app, store } = hostedApp(
       { plugins: { [NAME]: { servers: [server] } } },
       {
-        logger: silent,
         provider: {
           save: () => {
             if (refuse) throw new ConfigSaveRefusedError('配置文件有尚未生效的外部修改，为免覆盖已拒绝本次保存');
@@ -222,7 +216,7 @@ describe('mcp-client 自服务开关落盘', () => {
 
   it('宿主没提供 host-config：直接返回失败，运行态配置不变，也不 reload', async () => {
     // 不经 hostedApp：宿主不装配置文档，插件的 host-config 可选依赖为空；plugins 服务照常在场
-    const app = new App({ logLevel: 'error', logger: silent });
+    const app = new App({ logger: silent });
     apps.push(app);
     const host = app.bind({ provide });
     const registry = makeToolRegistry(silent);

@@ -5,6 +5,7 @@ import { App, provide } from '../../packages/core/src/index.js';
 import mcpServer from '../../packages/plugin-mcp-server/src/index.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { freePort } from '../helpers/net.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // createServer 的 async 回调此前全程无 try/catch，且第一行用 Host 头拼 URL base。
@@ -44,7 +45,7 @@ describe('plugin-mcp-server: 畸形 Host 不得终止进程', () => {
 
   it('空 Host 头：正常应答，且不产生未处理拒绝', async () => {
     const port = await freePort();
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     const host = app.bind({ provide });
     host.provide.use(tools, {

@@ -3,6 +3,7 @@ import { type App, defineService } from '../../packages/core/src/index.js';
 import { bindActivationFixture, closeActivations, spawnActivation } from '../helpers/activation.js';
 import { HubRegistry, hub } from '../helpers/hub.js';
 import { activationHost, createInspectableApp, pluginActivations } from '../helpers/inspectable-app.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 两次激活可以用同一字符串 id：id 是逻辑身份（路由 / 显示 / 贡献键 / 偏好 / 前缀查询），
@@ -21,7 +22,7 @@ afterEach(async () => {
   }
 });
 const mkApp = () => {
-  const app = createInspectableApp({ logLevel: 'error' });
+  const app = createInspectableApp({ logger: silentLogger() });
   apps.push(app);
   return app;
 };

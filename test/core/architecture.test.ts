@@ -277,7 +277,7 @@ describe('core 扩展点：增广只能用裸包名说明符', () => {
     for (const file of walk(SRC_DIR)) {
       offenders.push(...externalReferenceViolations(file, parse(file)));
     }
-    expect(offenders, 'core 运行时环境无关，日志类型在 core 内定义').toEqual([]);
+    expect(offenders, 'core 运行时环境无关，用到的类型都在 core 内定义').toEqual([]);
   });
 
   it('任何层都拒绝外部包引用，含纯类型导入', () => {
@@ -410,6 +410,38 @@ describe('core 环境无关：只用 ES 标准库与登记的宿主全局', () =
 //
 // vitest.core-coverage.config.ts 把 core 的四项覆盖率阈值定为 100。覆盖不到的分支只能补测试或删掉，
 // 不能用 ignore 注释把它从分母里拿走。
+describe('core 不读时钟、不设定时器', () => {
+  const CLOCKS = new Set(['Date', 'performance', 'setTimeout', 'setInterval', 'setImmediate']);
+  /** 一个源文件里以标识符出现的时钟与定时器（`行:名字`）；注释与字符串里的不算 */
+  function clocksIn(fileName: string, text: string): string[] {
+    const sf = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
+    const hits: string[] = [];
+    const visit = (node: ts.Node) => {
+      if (ts.isIdentifier(node) && CLOCKS.has(node.text)) {
+        hits.push(`${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1}:${node.text}`);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+    return hits;
+  }
+
+  it('探针认得出取时间与设定时器的写法，注释与字符串里的不算', () => {
+    expect(clocksIn('probe.ts', 'const now = () => new Date();\nsetTimeout(() => {}, 1);')).toEqual([
+      '1:Date',
+      '2:setTimeout',
+    ]);
+    expect(clocksIn('probe.ts', "// new Date()\nconst s = 'Date';")).toEqual([]);
+  });
+
+  it('packages/core/src 不引用 Date、performance 与各种定时器：时间由宿主注入的实现去取', () => {
+    const offenders = walk(SRC_DIR).flatMap(file =>
+      clocksIn(file, readFileSync(file, 'utf-8')).map(hit => `${relToSrc(file)}:${hit}`),
+    );
+    expect(offenders).toEqual([]);
+  });
+});
+
 describe('core 源码不含覆盖率 ignore 注释', () => {
   it('packages/core/src 下没有 v8 / c8 / istanbul 的 ignore 注释', () => {
     const offenders: string[] = [];
@@ -425,7 +457,7 @@ describe('core 源码不含覆盖率 ignore 注释', () => {
 //
 // 去掉注释与空行后的代码行数。上限按改动后的实测值设定，不留余量；抬高上限的提交要写明理由，不能随别的改动一并抬高。
 // 计数方法：逐字符状态机去注释（识别字符串、模板串含嵌套 ${}），再数非空行。
-const CORE_CODE_LINE_CEILING = 2036;
+const CORE_CODE_LINE_CEILING = 1720;
 
 /** 去掉注释：字符串与模板串里的 `//` `/*` 不算注释 */
 function stripComments(src: string): string {

@@ -18,6 +18,7 @@ import { createConfigStore } from '../../packages/runtime/src/config-store.js';
 import { installConfigHotReload, withPluginConfigSync } from '../../packages/runtime/src/config-sync.js';
 import { createPluginDiscovery, type PluginLoader } from '../../packages/runtime/src/plugin-discovery.js';
 import { type ConfigSchema, parseConfig } from '../../packages/schema-config/src/index.js';
+import { summarizeError } from '../../packages/schema-log/src/index.js';
 import { hostedApp, NO_NOTES, registerFromDoc } from '../fixtures/app.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
@@ -621,7 +622,7 @@ describe('登记、同步与热重载', () => {
     expect(w.lines.some(l => l.startsWith('error') && l.includes('missing-key'))).toBe(true);
     const entry = w.app.plugins.getPlugin('p');
     expect(entry?.state).toBe('error');
-    expect(entry?.error).toContain('missing-key');
+    expect(summarizeError(entry?.failure)).toContain('missing-key');
   });
 
   it('danglingSecrets 列出各实例配置里悬空的引用（实例、字段位置与键，数组元素里的也列），解析得到的不列；补上之后为空', async () => {

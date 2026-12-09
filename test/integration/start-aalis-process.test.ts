@@ -164,6 +164,18 @@ describe('start 启动与停机（真实子进程）', () => {
     expect(entries.map(e => e.level)).not.toContain('debug');
   });
 
+  it('配置文件顶层的 logLevel 管着 App 的日志器：写 debug 时 core 的 debug 日志也进日志文件', async () => {
+    const dir = project();
+    writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: debug\nplugins: {}\n');
+    const r = await run(dir, []);
+    expect(r.code).toBe(0);
+    const levels = readLog(dir)
+      .trim()
+      .split('\n')
+      .map(line => (JSON.parse(line.slice(line.indexOf(' ') + 1)) as { level: string }).level);
+    expect(levels).toContain('debug');
+  });
+
   it('stopTimeoutSeconds 写成 .inf：停机时的告警照原样显示收到的值，不显示成 null；停完 exit 0', async () => {
     const dir = project();
     writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nstopTimeoutSeconds: .inf\nplugins: {}\n');
@@ -223,6 +235,7 @@ describe('start 启动与停机（真实子进程）', () => {
     expect(JSON.parse(readFileSync(join(dir, 'host.json'), 'utf8'))).toEqual({
       probeConfig: { known: 3, nested: { filled: 9 } },
       preferred: 'e2e-probe',
+      liveLogs: true,
     });
     // 宿主在根上提供的服务都是独占登记：再登记一个同名的提供者被拒，插件抢不走
     expect(JSON.parse(readFileSync(join(dir, 'exclusive.json'), 'utf8'))).toEqual([

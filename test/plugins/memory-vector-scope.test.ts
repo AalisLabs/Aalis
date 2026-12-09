@@ -16,6 +16,7 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { turnInput } from '../fixtures/turn-input.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 跨会话召回（crossSessionRecall，可按会话设）：开着时被动召回与 memory_recall 里别的会话的命中逐条按取别的会话的规则判
@@ -87,7 +88,7 @@ interface SetupOptions {
 }
 
 async function setup(opts: SetupOptions = {}) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, services });

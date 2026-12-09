@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import memorySqlite from '../../packages/plugin-memory-sqlite/src/index.js';
+import { summarizeError } from '../../packages/schema-log/src/index.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -132,7 +133,7 @@ describe('plugin-memory-sqlite 多实例的数据库位置', () => {
       [`${NAME}:b`, {}],
     ]);
     expect(state(NAME)?.state).toBe('error');
-    expect(state(NAME)?.error).toContain('path');
+    expect(summarizeError(state(NAME)?.failure)).toContain('path');
     expect(state(`${NAME}:b`)?.state).toBe('active');
     expect(native.opened).toEqual([join(dir, 'aalis-b.db')]);
   });
@@ -157,7 +158,7 @@ describe('plugin-memory-sqlite 多实例的数据库位置', () => {
 
     expect(state(NAME)?.state).toBe('active');
     expect(state(`${NAME}:c`)?.state).toBe('error');
-    expect(state(`${NAME}:c`)?.error).toBe(clash(db, NAME, `${NAME}:c`));
+    expect(summarizeError(state(`${NAME}:c`)?.failure)).toBe(clash(db, NAME, `${NAME}:c`));
     const thrown = logger.errors.flat().find((a): a is Error => a instanceof Error);
     expect(thrown?.name).toBe('ConfigError');
     expect(thrown?.stack).toBeUndefined();
@@ -180,7 +181,9 @@ describe('plugin-memory-sqlite 多实例的数据库位置', () => {
     await register(`${NAME}:ln`, { path: 'data/alias.db' });
 
     expect(state(`${NAME}:ln`)?.state).toBe('error');
-    expect(state(`${NAME}:ln`)?.error).toBe(clash(alias, NAME, `${NAME}:ln`, `（经路径 ${db} 打开）`));
+    expect(summarizeError(state(`${NAME}:ln`)?.failure)).toBe(
+      clash(alias, NAME, `${NAME}:ln`, `（经路径 ${db} 打开）`),
+    );
     expect(native.closed).toEqual([alias]);
   });
 
@@ -192,7 +195,7 @@ describe('plugin-memory-sqlite 多实例的数据库位置', () => {
 
     expect(state(NAME)?.state).toBe('active');
     expect(state(`${NAME}:ci`)?.state).toBe('error');
-    expect(state(`${NAME}:ci`)?.error).toBe(
+    expect(summarizeError(state(`${NAME}:ci`)?.failure)).toBe(
       clash(join(dir, 'AALIS.db'), NAME, `${NAME}:ci`, `（经路径 ${join(dir, 'aalis.db')} 打开）`),
     );
   });
@@ -206,7 +209,7 @@ describe('plugin-memory-sqlite 多实例的数据库位置', () => {
     ]);
 
     expect([NAME, `${NAME}:b`, `${NAME}:c`].map(id => state(id)?.state)).toEqual(['active', 'active', 'error']);
-    expect(state(`${NAME}:c`)?.error).toBe(clash(join(dir, 'aalis.db'), NAME, `${NAME}:c`));
+    expect(summarizeError(state(`${NAME}:c`)?.failure)).toBe(clash(join(dir, 'aalis.db'), NAME, `${NAME}:c`));
   });
 
   it('实例自己重启（改配置）不算撞库', async () => {
@@ -227,7 +230,7 @@ describe('plugin-memory-sqlite 开库之后的失败', () => {
     const { state } = await start([[NAME, {}]]);
 
     expect(state(NAME)?.state).toBe('error');
-    expect(state(NAME)?.error).toBe(message);
+    expect(summarizeError(state(NAME)?.failure)).toBe(message);
     expect(native.closed).toEqual([join(dir, 'aalis.db')]);
   });
 });

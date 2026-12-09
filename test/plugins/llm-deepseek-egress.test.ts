@@ -6,6 +6,7 @@ import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { fakeEgress } from '../helpers/fake-egress.js';
 import { loopbackOnly } from '../helpers/loopback-only.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // plugin-llm-deepseek 的出站都经网络服务、按本实例的出口走：列模型与生成（非流式、流式）连配置里的服务地址，消息里网址形式的
@@ -29,7 +30,7 @@ const REPLY = JSON.stringify({
 it('plugin-llm-deepseek 的连接经它的出口', async () => {
   const egress = await fakeEgress({ body: REPLY });
   cleanups.push(egress.close);
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.push(() => app.stop());
   provideEvents(app);
   await registerNetwork(app, {

@@ -4,7 +4,6 @@ import {
   App,
   definePlugin,
   defineService,
-  LogHub,
   lifecycle,
   optional,
   type Provide,
@@ -15,6 +14,7 @@ import {
 } from '../../packages/core/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 interface Hub {
   readonly items: string[];
@@ -51,7 +51,7 @@ function world(): {
   app: App;
   host: { provide: ServiceSelection<Provide>; services: ServiceSelection<Services> };
 } {
-  const app = new App({ logLevel: 'error', logHub: new LogHub() });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   const host = app.bind({ provide, services });
   return { app, host };

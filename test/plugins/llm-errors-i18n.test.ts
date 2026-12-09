@@ -11,6 +11,7 @@ import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { skipRetryWaits } from '../helpers/retries.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 三个对话模型服务的报错按读者的语言：对话请求非 2xx 与超时抛带文字对象的错误（经 agent 的「[错误] …」进聊天），上游的
@@ -48,7 +49,7 @@ function stubFetch(discovery: 'ok' | 'html', chat: () => Response) {
 }
 
 async function start(plugin: PluginDefinition, config: Record<string, unknown>): Promise<App> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   await registerNetwork(app);
   apps.push(app);

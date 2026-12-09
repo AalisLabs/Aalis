@@ -21,6 +21,7 @@ import ollamaPlugin from '../../packages/plugin-llm-ollama/src/index.js';
 import openaiPlugin from '../../packages/plugin-llm-openai/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 模型调用的记账：服务商登记模型时套上 metered，调用拿到用量就发 llm:usage；调用方插件实例由 llm 的绑定接口按
@@ -76,7 +77,7 @@ async function setup(reported: ChatResponse['usage'] | null = USAGE) {
       bound = caps.llm;
     },
   });
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   await registerNetwork(app);
   apps.push(app);
@@ -190,7 +191,7 @@ describe('第一方服务商登记的模型都记账', () => {
         bound = caps.llm;
       },
     });
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     provideEvents(app);
     await registerNetwork(app);
     apps.push(app);

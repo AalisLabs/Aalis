@@ -6,6 +6,7 @@ import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // tool-onebot 与可选依赖的上线顺序无关：OneBot 工具只在出现 OneBot 平台时注册，但适配器可能在它激活之后才上线，
@@ -30,7 +31,7 @@ function adapter(name: string): PlatformAdapter {
 
 /** 真实 App；tools 由宿主提供桩实现，记下注册的工具名与注册调用次数；rooms 时会话管理是按旧写法 id 找房间的替身 */
 async function setup({ rooms = true }: { rooms?: boolean } = {}) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   await registerHubs(app);
   booted.push(app);
   if (rooms) provideRooms(app);

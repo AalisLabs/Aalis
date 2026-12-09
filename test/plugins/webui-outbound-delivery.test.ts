@@ -14,6 +14,7 @@ import { registerNetwork } from '../fixtures/network.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { deferred } from '../helpers/deferred.js';
 import { freePort } from '../helpers/net.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 发往 WebUI 自己会话的出站消息：会话历史就是 WebUI 的收件箱，回执表示这条消息已经由 message-archive 的 recordOutbound
@@ -59,7 +60,7 @@ interface StartOptions {
 async function startWebui(opts: StartOptions = {}) {
   const port = await freePort();
   const token = 'outbound-delivery-test-token-0000';
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   provideMemoryStorage(app);
   apps.push(app);

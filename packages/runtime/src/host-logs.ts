@@ -1,7 +1,7 @@
 import { open } from 'node:fs/promises';
 import type { HostLogs } from '@aalis/api-host-logs';
-import type { LogEntry, Logger, LogHub } from '@aalis/core';
-import { parseLogLine } from '@aalis/schema-log';
+import type { Logger } from '@aalis/core';
+import { type LogEntry, type LogHub, parseLogLine } from '@aalis/schema-log';
 import type { FileLoggerHandle } from './file-logger.js';
 
 /** 从文件末尾往前最多扫这么多字节：筛得很窄、往前翻得很深时也有界，更早的去看 logs/latest.log 本体 */

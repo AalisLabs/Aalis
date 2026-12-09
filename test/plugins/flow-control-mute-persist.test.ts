@@ -4,14 +4,16 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type FlowControlService, flowControl } from '../../packages/api-flow-control/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { App, definePlugin, LogHub, lifecycle, optional, provide, services } from '../../packages/core/src/index.js';
+import { App, definePlugin, lifecycle, optional, provide, services } from '../../packages/core/src/index.js';
 import flowControlPlugin from '../../packages/plugin-flow-control/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 禁言表持久化：storage 是 required，激活时读回整表，禁言改动整表写回；storage 下线时本插件随之停下，重新上线后重新读回。
@@ -83,7 +85,7 @@ describe('flow-control 禁言表持久化', () => {
       JSON.stringify({ 'zz-old': { platform: 'onebot', mutedUntil: Date.now() + 3600_000 } }),
     );
 
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     await registerHubs(app);
     provideHostPaths(app, base);
     await storageLocal();
@@ -92,7 +94,7 @@ describe('flow-control 禁言表持久化', () => {
   });
 
   it('storage 下线：本插件随之停下、不再提供服务；重新上线后重新激活，从文件读回禁言', async () => {
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     await registerHubs(app);
     provideHostPaths(app, base);
     await Promise.all([storageLocal(), app.plugin(gatewayPlugin, {})]);
@@ -116,7 +118,7 @@ describe('flow-control 禁言表持久化', () => {
       JSON.stringify({ 'zz-old': { platform: 'onebot', mutedUntil: Date.now() + 3600_000 } }),
     );
 
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     await registerHubs(app);
     provideHostPaths(app, base);
     await Promise.all([storageLocal(), app.plugin(gatewayPlugin, {})]);
@@ -144,7 +146,7 @@ describe('flow-control 禁言表持久化', () => {
   // 关完才开始关）
   it('被定下要关之后、开始关之前排上的写：清理等它落完，停机返回时已写进 storage', async () => {
     const p = provider();
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     await registerHubs(app);
     await app.plugin(
       definePlugin({
@@ -186,7 +188,7 @@ describe('flow-control 禁言表持久化', () => {
   // 关闭的先后只看 required，flow-control 照样整个关完 storage 才开始关
   it('storage 提供者与 flow-control 经 optional 依赖成环：停机前排着的禁言照样写进 storage', async () => {
     const p = provider();
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     await registerHubs(app);
     await app.plugin(flowControlPlugin, {});
     await app.plugin(
@@ -220,7 +222,7 @@ describe('flow-control 禁言表持久化', () => {
     const until = Date.now() + 3600_000;
     writeFileSync(join(base, 'state', MUTES), JSON.stringify({ 'zz-old': { platform: 'onebot', mutedUntil: until } }));
 
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     await registerHubs(app);
     provideHostPaths(app, base);
     await Promise.all([app.plugin(flowControlPlugin, {}), app.plugin(gatewayPlugin, {}), storageLocal()]);
@@ -244,7 +246,7 @@ describe('flow-control 禁言表持久化', () => {
     const settle = () => new Promise(r => setTimeout(r, 150));
     const mutesPath = () => join(base, 'state', MUTES);
     const bootStorageFirst = async () => {
-      app = new App({ logLevel: 'error' });
+      app = new App({ logger: silentLogger() });
       await registerHubs(app);
       provideHostPaths(app, base);
       await Promise.all([storageLocal(), app.plugin(gatewayPlugin, {}), app.plugin(flowControlPlugin, {})]);
@@ -289,7 +291,7 @@ describe('flow-control 禁言表持久化', () => {
       logHub.onEntry(entry => {
         if (entry.level === 'warn' && entry.scope.includes('plugin-flow-control')) warnings.push(entry.message);
       });
-      app = new App({ logLevel: 'warn', logHub });
+      app = new App({ logger: new DefaultLogger('app', 'warn', logHub) });
       await registerHubs(app);
       provideHostPaths(app, base);
       await Promise.all([storageLocal(), app.plugin(gatewayPlugin, {}), app.plugin(flowControlPlugin, {})]);

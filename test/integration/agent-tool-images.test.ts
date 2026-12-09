@@ -16,6 +16,7 @@ import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 工具结果携图（analyze_image 直通分支的原语）在 agent 工具循环里的接线：
@@ -32,7 +33,7 @@ const IMG = 'data:image/png;base64,iVBORw0KGgo=';
 const SESSION = 'test:tool-images';
 
 async function runTurn(vision: boolean) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   await registerHubs(app);
   const host = app.bind({
     tools,

@@ -7,6 +7,7 @@ import openaiPlugin from '../../packages/plugin-llm-openai/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 三家模型插件交出的思考内容：服务商单独给的思考字段（reasoning_content、reasoning，Ollama 的 thinking）照原样算思考；
@@ -43,7 +44,7 @@ const twice = (content: string, reasoning: string) => [
 ];
 
 async function start(plugin: PluginDefinition, config: Record<string, unknown>): Promise<(id: string) => LLMModel> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   await registerNetwork(app);
   apps.push(app);

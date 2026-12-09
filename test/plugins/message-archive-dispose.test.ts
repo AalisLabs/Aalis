@@ -10,6 +10,7 @@ import type { OutgoingMessage } from '../../packages/schema-message/src/index.js
 import { registerHubs } from '../fixtures/hubs.js';
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 消息归档停用时，清理等本插件自己发起的后台写（送达之后记出站、她发的网址图片补描述）落定：已经开始的写入写完，
@@ -27,7 +28,7 @@ afterEach(async () => {
 });
 
 async function boot(gated: 'saveMessage' | 'replaceMessageAt') {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks });

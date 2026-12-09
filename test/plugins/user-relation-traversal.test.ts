@@ -4,6 +4,7 @@ import { App } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import { RelationService } from '../../packages/plugin-user-relation/src/service.js';
 import { RelationStore } from '../../packages/plugin-user-relation/src/store.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 /** 每个用例各建自己的 App（图数据彼此隔离），用例结束统一停掉，监听器不外溢 */
 const booted: App[] = [];
@@ -15,7 +16,7 @@ afterEach(async () => {
 });
 
 async function setup() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   booted.push(app);
   await app.plugin(memoryInMemory);
   // 激活闸下「没激活」不报错，核一下状态，别让空存储伪装成绿

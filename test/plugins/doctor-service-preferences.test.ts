@@ -8,6 +8,7 @@ import { createConfigStore, installHostConfig } from '../../packages/runtime/src
 import { type Localized, toSource } from '../../packages/schema-i18n/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 诊断「服务偏好未生效」：配置文档里每个服务的偏好，指向的提供者此刻不在这个服务里时报一条警告，写明实际在用哪个
@@ -24,7 +25,7 @@ async function boot(
   servicePreferences: Record<string, string>,
   pluginServicePreferences?: Record<string, Record<string, string>>,
 ) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   apps.push(app);
   installHostConfig(app, createConfigStore({ servicePreferences, pluginServicePreferences }));

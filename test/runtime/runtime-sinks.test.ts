@@ -1,11 +1,12 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DefaultLogger, LogHub } from '@aalis/core';
 import { parseLogLine } from '@aalis/schema-log';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installConsoleSink } from '../../packages/runtime/src/console-sink.js';
 import { appendCrashLog, setupFileLogger } from '../../packages/runtime/src/file-logger.js';
+import { logHub } from '../../packages/runtime/src/log-hub.js';
+import { DefaultLogger } from '../../packages/schema-log/src/index.js';
 
 /**
  * runtime/console-sink + file-logger 集成测试
@@ -45,7 +46,7 @@ describe('runtime console-sink', () => {
   it('installConsoleSink 接管输出后 Logger.info 走 console.log', () => {
     const handle = installConsoleSink();
     try {
-      new DefaultLogger('runtime-test').info('hello-from-runtime');
+      new DefaultLogger('runtime-test', 'info', logHub).info('hello-from-runtime');
       expect(captured.some(line => line.includes('hello-from-runtime'))).toBe(true);
       expect(captured.some(line => line.includes('runtime-test'))).toBe(true);
     } finally {
@@ -61,7 +62,7 @@ describe('runtime console-sink', () => {
     };
     const handle = installConsoleSink({ target: 'stderr' });
     try {
-      new DefaultLogger('runtime-test').info('to-stderr');
+      new DefaultLogger('runtime-test', 'info', logHub).info('to-stderr');
       expect(errCaptured.some(line => line.includes('to-stderr'))).toBe(true);
       expect(captured.some(line => line.includes('to-stderr'))).toBe(false);
     } finally {
@@ -73,7 +74,7 @@ describe('runtime console-sink', () => {
   it("minLevel: 'warn' 时 warn 照写，info 不写", () => {
     const handle = installConsoleSink({ minLevel: 'warn' });
     try {
-      const logger = new DefaultLogger('runtime-test');
+      const logger = new DefaultLogger('runtime-test', 'info', logHub);
       logger.info('below-min');
       logger.warn('at-min');
       expect(captured.some(line => line.includes('at-min'))).toBe(true);
@@ -87,7 +88,7 @@ describe('runtime console-sink', () => {
     const handle = installConsoleSink();
     handle.dispose();
     captured.length = 0;
-    new DefaultLogger('after-dispose').info('should-not-appear');
+    new DefaultLogger('after-dispose', 'info', logHub).info('should-not-appear');
     expect(captured.some(line => line.includes('should-not-appear'))).toBe(false);
   });
 });
@@ -106,8 +107,8 @@ describe('runtime file-logger', () => {
   it('setupFileLogger 记录后续日志到文件', async () => {
     const handle = await setupFileLogger(logFile, 'aalis:runtime');
     try {
-      new DefaultLogger('flog').warn('later-msg');
-      new DefaultLogger('flog').info('another');
+      new DefaultLogger('flog', 'info', logHub).warn('later-msg');
+      new DefaultLogger('flog', 'info', logHub).info('another');
       await handle.flush();
       // 追加是异步队列，再给一个 microtask 并 flush
       await new Promise(r => setImmediate(r));
@@ -137,7 +138,7 @@ describe('runtime file-logger', () => {
     try {
       const setup = setupFileLogger(logFile, 'aalis:runtime');
       await started;
-      new DefaultLogger('flog').info('while-truncating');
+      new DefaultLogger('flog', 'info', logHub).info('while-truncating');
       release();
       const handle = await setup;
       await handle.dispose();
@@ -150,8 +151,8 @@ describe('runtime file-logger', () => {
 
   it('清空文件写不成：装载以拒绝传出，订阅随之撤回', async () => {
     const offs: Array<ReturnType<typeof vi.fn>> = [];
-    const onEntry = LogHub.default.onEntry.bind(LogHub.default);
-    const spy = vi.spyOn(LogHub.default, 'onEntry').mockImplementation(listener => {
+    const onEntry = logHub.onEntry.bind(logHub);
+    const spy = vi.spyOn(logHub, 'onEntry').mockImplementation(listener => {
       const off = vi.fn(onEntry(listener));
       offs.push(off);
       return off;
@@ -171,7 +172,7 @@ describe('runtime file-logger', () => {
   it('换行被转义为字面 \\n', async () => {
     const handle = await setupFileLogger(logFile, 'aalis:runtime');
     try {
-      new DefaultLogger('flog').error('line1\nline2');
+      new DefaultLogger('flog', 'info', logHub).error('line1\nline2');
       await handle.flush();
       await new Promise(r => setImmediate(r));
       await handle.flush();
@@ -188,8 +189,11 @@ describe('runtime file-logger', () => {
   it('appendCrashLog 写入 Error 堆栈', async () => {
     const file = join(dir, 'crash.log');
     const err = new Error('crashy');
+    const next = logHub.allocSeq() + 1;
     await appendCrashLog('test-crash', err, file, 'aalis:runtime');
     const entry = parseLogLine(readFileSync(file, 'utf-8').trimEnd());
+    // 序号接着本进程日志中枢的往下排：同一份日志文件里不与别的记录重号
+    expect(entry?.seq).toBe(next);
     expect(entry?.level).toBe('error');
     expect(entry?.message).toBe(`test-crash: ${err.stack}`);
   });
@@ -212,8 +216,8 @@ describe('runtime file-logger', () => {
   it('文件记录包含递增 seq，可被 parseLogLine 反解', async () => {
     const handle = await setupFileLogger(logFile, 'aalis:runtime');
     try {
-      new DefaultLogger('flog').info('alpha');
-      new DefaultLogger('flog').warn('beta');
+      new DefaultLogger('flog', 'info', logHub).info('alpha');
+      new DefaultLogger('flog', 'info', logHub).warn('beta');
       await handle.flush();
       await new Promise(r => setImmediate(r));
       await handle.flush();
@@ -239,7 +243,7 @@ describe('runtime file-logger', () => {
     await first.dispose();
     const second = await setupFileLogger(logFile, 'aalis:runtime');
     try {
-      new DefaultLogger('flog').info('only-once');
+      new DefaultLogger('flog', 'info', logHub).info('only-once');
       await second.flush();
       await new Promise(r => setImmediate(r));
       await second.flush();
@@ -264,7 +268,7 @@ describe('runtime file-logger', () => {
   it('首次启动没有旧日志：照常新建 latest.log，不产生历史文件，也不告警', async () => {
     const handle = await setupFileLogger(logFile, 'aalis:runtime');
     try {
-      new DefaultLogger('flog').info('fresh-start');
+      new DefaultLogger('flog', 'info', logHub).info('fresh-start');
       await handle.flush();
       await new Promise(r => setImmediate(r));
       await handle.flush();
@@ -303,7 +307,7 @@ describe('runtime file-logger', () => {
     writeFileSync(join(historyFile(5), 'keep'), 'x');
     const handle = await setupFileLogger(logFile, 'aalis:runtime');
     try {
-      new DefaultLogger('flog').info('this-run');
+      new DefaultLogger('flog', 'info', logHub).info('this-run');
       await handle.flush();
       await new Promise(r => setImmediate(r));
       await handle.flush();

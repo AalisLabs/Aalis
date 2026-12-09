@@ -8,6 +8,7 @@ import { parseConfig } from '../../packages/schema-config/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 const readConfig = (raw: unknown) => normalizeConfig(parseConfig(configSchema, raw));
 
@@ -74,7 +75,7 @@ describe('trigger-laya 配置解析', () => {
   });
 
   it('真实 App 激活在注册 trigger 服务前拒绝无效 endpoint', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     try {
       await registerHubs(app);
       // 本插件的必需依赖：缺了停在 pending，走不到读配置

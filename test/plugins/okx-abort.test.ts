@@ -4,6 +4,7 @@ import { App, provide } from '../../packages/core/src/index.js';
 import okxTrading from '../../packages/plugin-okx-trading/src/index.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // OKX 的请求接这次工具调用的中止信号，与 timeoutMs 谁先到按谁停。查询（GET）中止或超时了就是没查到；改变状态的请求（POST：
@@ -38,7 +39,7 @@ async function boot(config: Record<string, unknown> = {}, respond?: () => Promis
     }),
   );
   const registered = new Map<string, ToolSpec>();
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   app.bind({ provide }).provide.use(tools, {
     register(tool: ToolSpec) {

@@ -44,6 +44,7 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { inputFromLastUser } from '../fixtures/turn-input.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 宿主通知原语：宿主撰写的事件通知（IncomingMessage.hostNotice）不是任何人的发言。
@@ -86,7 +87,7 @@ afterEach(async () => {
 });
 
 function newApp(): App {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   return app;
 }

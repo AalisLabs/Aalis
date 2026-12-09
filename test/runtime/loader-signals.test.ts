@@ -5,14 +5,18 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { pluginDefinitionOf } from '../../packages/api-plugin-source/src/index.js';
-import { App, DefaultLogger, type Logger, LogHub } from '../../packages/core/src/index.js';
+import { App, type Logger } from '../../packages/core/src/index.js';
 import { createConfigStore } from '../../packages/runtime/src/config-store.js';
 import { installConsoleSink } from '../../packages/runtime/src/console-sink.js';
+import { logHub } from '../../packages/runtime/src/log-hub.js';
 import { createNodeModulesPluginLoader, loadPluginDefinition } from '../../packages/runtime/src/node-modules-loader.js';
 import { createPluginDiscovery, type PluginDescriptor } from '../../packages/runtime/src/plugin-discovery.js';
 import { createFsPluginLoader } from '../../packages/runtime/src/providers.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
-const loaderLogger = new DefaultLogger('aalis:loader');
+const hub = new LogHub();
+const loaderLogger = new DefaultLogger('aalis:loader', 'info', hub);
 
 // ════════════════════════════════════════════════════════════
 // 加载链信号：「装了没反应」死门族的告警锚。
@@ -85,7 +89,7 @@ describe('加载链信号', () => {
     writePkg(nm, 'libish', { main: 'index.mjs', peerDependencies: { '@aalis/core': '*' } }, 'export const x = 1;\n');
     writePkg(nm, 'broken', { main: 'missing.mjs', keywords: ['aalis-plugin'] });
     warns = [];
-    offHub = LogHub.default.onEntry(e => {
+    offHub = hub.onEntry(e => {
       if (e.level === 'warn' && e.scope === 'aalis:loader') warns.push(e.message);
     });
   });
@@ -225,7 +229,7 @@ describe('插件入口按 import 条件解析', () => {
     deps['lib-not-plugin'] = '1.0.0';
     writeFileSync(join(proj, 'package.json'), JSON.stringify({ name: 'proj', dependencies: deps }));
     warns = [];
-    offHub = LogHub.default.onEntry(e => {
+    offHub = hub.onEntry(e => {
       if (e.level === 'warn' && e.scope === 'aalis:loader') warns.push(e.message);
     });
   });
@@ -301,7 +305,7 @@ describe('加载器交出包清单', () => {
     ['node_modules 加载器', () => createNodeModulesPluginLoader(proj)],
     ['扫 packages 目录的加载器', () => createFsPluginLoader(join(proj, 'node_modules'))],
   ])('%s：停用的插件也按包清单答出它声明要提供的服务', async (_label, loader) => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     try {
       const discovery = createPluginDiscovery(
         app,
@@ -403,7 +407,7 @@ describe('两份 @aalis/core', () => {
       errCaptured.push(args.map(String).join(' '));
     };
     const handle = installConsoleSink({ target: 'stderr', minLevel: 'warn' });
-    const app = new App({ logLevel: 'info' });
+    const app = new App({ logger: new DefaultLogger('app', 'info', logHub) });
     try {
       await createPluginDiscovery(
         app,

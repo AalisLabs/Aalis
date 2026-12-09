@@ -4,7 +4,6 @@ import {
   type BoundOf,
   definePlugin,
   defineService,
-  type Logger,
   provide,
   type ServiceSelection,
 } from '../../packages/core/src/index.js';
@@ -21,7 +20,6 @@ import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 // ════════════════════════════════════════════════════════════
 
 const TOKEN = 'plugin-prefer-test-token-00000000';
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 interface Who {
   who(): string;
@@ -47,7 +45,7 @@ afterEach(async () => {
 
 async function start() {
   const saved: unknown[] = [];
-  const { app, store } = hostedApp({}, { logger: silent, provider: { save: doc => void saved.push(doc) } });
+  const { app, store } = hostedApp({}, { provider: { save: doc => void saved.push(doc) } });
   provideEvents(app);
   provideMemoryStorage(app);
   apps.push(app);

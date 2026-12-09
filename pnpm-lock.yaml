@@ -289,6 +289,9 @@ importers:
       '@aalis/schema-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
+      '@aalis/schema-log':
+        specifier: workspace:>=0.2.0 <1.0.0
+        version: link:../schema-log
     devDependencies:
       '@aalis/core':
         specifier: workspace:*
@@ -399,6 +402,10 @@ importers:
         version: 5.9.3
 
   packages/api-host-logs:
+    dependencies:
+      '@aalis/schema-log':
+        specifier: workspace:>=0.2.0 <1.0.0
+        version: link:../schema-log
     devDependencies:
       '@aalis/core':
         specifier: workspace:*
@@ -952,6 +959,9 @@ importers:
       '@aalis/schema-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
+      '@aalis/schema-log':
+        specifier: workspace:>=0.2.0 <1.0.0
+        version: link:../schema-log
       '@aalis/util-dep-spec':
         specifier: workspace:>=0.1.1 <1.0.0
         version: link:../util-dep-spec
@@ -4442,6 +4452,9 @@ importers:
       '@aalis/schema-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
+      '@aalis/schema-log':
+        specifier: workspace:>=0.2.0 <1.0.0
+        version: link:../schema-log
       '@aalis/schema-message':
         specifier: workspace:>=0.11.0 <1.0.0
         version: link:../schema-message

@@ -4,6 +4,7 @@ import { App, definePlugin, lifecycle, provide } from '../../packages/core/src/i
 import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { ref } from '../fixtures/service-ref.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 指令执行途中被中止（处理函数抛的是中止原因，如所属插件停用、停机时随本插件这次激活的信号停下）：不是执行失败，回「已中止」，
@@ -27,7 +28,7 @@ describe('指令执行途中被中止', () => {
       },
       child: () => logger,
     };
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     const registry = new CommandRegistry(logger as never, ref(), ref());
     app.bind({ provide }).provide.use(commands, registry);

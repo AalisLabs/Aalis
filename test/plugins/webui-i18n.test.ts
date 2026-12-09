@@ -292,7 +292,7 @@ async function setup({
     error: quiet,
     child: () => logger,
   };
-  const app = new App({ logLevel: 'info', logger });
+  const app = new App({ logger });
   if (!withHubs) provideEvents(app);
   apps.push(app);
   const frameModule = framePackage();

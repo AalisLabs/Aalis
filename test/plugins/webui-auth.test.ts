@@ -7,6 +7,7 @@ import { createAuthSystem, LOGIN_FAILURE_ADDRESSES_MAX } from '../../packages/pl
 import { createRouteGate, type RouteGate } from '../../packages/plugin-webui-server/src/gate.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { createLocalizer } from '../../packages/plugin-webui-server/src/localize.js';
+import { summarizeError } from '../../packages/schema-log/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
@@ -470,7 +471,7 @@ describe('固定 token 的长度', () => {
 
   /** 只看激活成败；给一个空闲端口，激活成功的不去占默认端口 */
   async function activate(fixedToken: string) {
-    const app = new App({ logLevel: 'error', logger: silent });
+    const app = new App({ logger: silent });
     provideEvents(app);
     provideMemoryStorage(app);
     apps.push(app);
@@ -484,8 +485,8 @@ describe('固定 token 的长度', () => {
   it('fixed 模式的 token 去掉首尾空白后不足 32 个字符：激活失败并写明原因', async () => {
     const short = await activate(`  ${'k'.repeat(31)}  `);
     expect(short?.state).toBe('error');
-    expect(short?.error).toContain('fixedToken');
-    expect(short?.error).toContain('32');
+    expect(summarizeError(short?.failure)).toContain('fixedToken');
+    expect(summarizeError(short?.failure)).toContain('32');
   });
 
   it('够 32 个字符的照常激活；留空的仍按 persist 处理', async () => {

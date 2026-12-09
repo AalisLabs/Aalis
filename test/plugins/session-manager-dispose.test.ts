@@ -1,4 +1,4 @@
-import { LogHub, provide, services } from '@aalis/core';
+import { provide, services } from '@aalis/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
@@ -28,7 +28,7 @@ const ANSWER_MS = 50;
 
 async function boot() {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-  const { app } = hostedApp({ logLevel: 'error' }, { logHub: new LogHub() });
+  const { app } = hostedApp({ logLevel: 'error' });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, hooks, sessionManager, services });

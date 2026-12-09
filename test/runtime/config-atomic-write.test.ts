@@ -10,13 +10,13 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DefaultLogger } from '@aalis/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConfigProvider } from '../../packages/runtime/src/config-store.js';
 import { createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
 import { NO_NOTES } from '../fixtures/app.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
-const configLogger = new DefaultLogger('aalis:config');
+const configLogger = silentLogger();
 
 // ════════════════════════════════════════════════════════════
 // 配置落盘此前是 writeFileSync 原地覆盖（O_CREAT|O_TRUNC）：写中断时截断已经发生、写入没完成，

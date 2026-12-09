@@ -11,13 +11,15 @@ import { Bus } from '../../packages/plugin-events/src/index.js';
 import schedulerPlugin, { type SchedulerService, scheduler } from '../../packages/plugin-scheduler/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { summarizeError } from '../../packages/schema-log/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
-import { mkConfig, noFileStorage, silentLogger } from '../fixtures/authority.js';
+import { mkConfig, noFileStorage } from '../fixtures/authority.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { pageHost } from '../fixtures/page-host.js';
 import { provideSchedulerDeps } from '../fixtures/scheduler.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // scheduler 触发时代谁执行：任务存的是建它那一轮的人（`平台:账号` 的名单），触发时消息带这份名单，那一轮的等级与权限组按
@@ -38,7 +40,7 @@ async function peopleOfTriggeredJob(
   jobName = 'j',
   storageSeed?: Record<string, string>,
 ): Promise<{ people: People; emitted: boolean }> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   const host = app.bind({ provide, services, events });
   // 内存 storage 必需而非锦上添花：没有它，`loadDynamicJobs` 的 `readFile` 必抛并被内层 catch 吞成 `[]`，
@@ -111,7 +113,7 @@ describe('scheduler 的名单不得由缺省推断出 owner', () => {
 
   it('静态 YAML 任务的名单写成不是列表 → 拒绝激活，不按「不写」补成 owner', async () => {
     for (const bad of ['onebot:10001', true, { platform: 'onebot', userId: '10001' }]) {
-      const app = new App({ logLevel: 'error' });
+      const app = new App({ logger: silentLogger() });
       provideEvents(app);
       try {
         app.bind({ provide }).provide.use(storage, memoryStorage().service as never);
@@ -124,7 +126,7 @@ describe('scheduler 的名单不得由缺省推断出 owner', () => {
         await pluginsSettled(app);
         const entry = app.plugins.getPlugin(schedulerPlugin.name);
         expect(entry?.state, JSON.stringify(bad)).toBe('error');
-        expect(entry?.error).toContain('people');
+        expect(summarizeError(entry?.failure)).toContain('people');
       } finally {
         await app.stop();
       }
@@ -162,7 +164,7 @@ describe('scheduler 的名单不得由缺省推断出 owner', () => {
 
 describe('静态任务的名单写错：不载入，提示去改配置', () => {
   async function start(storageSeed?: Record<string, string>) {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     provideEvents(app);
     const host = app.bind({ provide, services });
     host.provide.use(storage, memoryStorage(storageSeed).service as never);
@@ -241,7 +243,7 @@ describe('静态任务的名单写错：不载入，提示去改配置', () => {
 describe('scheduler_create_job 存这次调用那一轮的人', () => {
   /** 以这一轮的人调 scheduler_create_job（守卫放行），触发建好的任务，回它发出的消息 */
   async function triggeredBy(people: Array<{ platform: string; userId: string }>) {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     provideEvents(app);
     const host = app.bind({ provide, services, events });
     host.provide.use(storage, memoryStorage().service as never);
@@ -294,7 +296,7 @@ describe('scheduler_create_job 存这次调用那一轮的人', () => {
 
 describe('执行任务发的事件', () => {
   it('只发任务开始、那条消息与任务完成，不另广播通用的触发事件', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     const bus = new Bus(app.logger);
     const emitted: string[] = [];
     const emit = bus.emit.bind(bus);

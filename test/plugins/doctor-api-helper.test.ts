@@ -22,6 +22,7 @@ import {
   doctor,
 } from '../../packages/api-doctor/src/index.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ===== 桩 DoctorService =====
 
@@ -107,7 +108,7 @@ const spec = (id: string, extra?: Partial<CheckSpec>): CheckSpec => ({
 let app: App;
 
 beforeEach(() => {
-  app = new App({ logLevel: 'error' });
+  app = new App({ logger: silentLogger() });
 });
 
 afterEach(async () => {

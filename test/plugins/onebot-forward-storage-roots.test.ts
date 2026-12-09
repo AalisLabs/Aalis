@@ -23,6 +23,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { noNetwork } from '../fixtures/no-network.js';
 import { fixedRef } from '../fixtures/service-ref.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 合并转发媒体落盘按 URI 路由到 attachments 根。
@@ -62,7 +63,7 @@ describe('合并转发媒体落盘按 URI 路由（真实 storage-local 多根�
 
   beforeEach(async () => {
     base = mkdtempSync(join(tmpdir(), 'aalis-onebot-fwd-roots-'));
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     provideHostPaths(app, base);
     await registerHubs(app);
     // attachments 根映射到数据目录的 attachments/

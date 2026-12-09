@@ -9,7 +9,7 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
-import { type App, type Logger, provide } from '../../packages/core/src/index.js';
+import { type App, provide } from '../../packages/core/src/index.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
@@ -46,7 +46,6 @@ const ROOMS = [1, 2, 3, 4, 5, 6].map(n => `${CHAT}:bot:group:${n}`);
 const DENIED = '权限不足："command:zz-admin" 需等级 2（当前 0）';
 /** 门槛 2 的指令与工具：未登记的用户是默认等级 0 */
 const LEVEL_2 = { level: 2, confirm: false } as const;
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 const apps: App[] = [];
 const homes: string[] = [];
@@ -56,7 +55,7 @@ afterEach(async () => {
 });
 
 async function setup() {
-  const { app } = hostedApp({ owners: [{ platform: CHAT, userId: OWNER }] }, { logger: silent });
+  const { app } = hostedApp({ owners: [{ platform: CHAT, userId: OWNER }] });
   apps.push(app);
   const home = mkdtempSync(join(tmpdir(), 'aalis-authority-i18n-'));
   homes.push(home);
@@ -176,7 +175,7 @@ describe('权限页与 users.json 读不出的提示按全局层的语言', () =
   /** users.json 是 version 4（读不懂、拒写）；工具服务替身登记着 zz-a 的一个工具 */
   async function page() {
     const port = await freePort();
-    const { app } = hostedApp(i18nSection(['en']), { logger: silent });
+    const { app } = hostedApp(i18nSection(['en']));
     apps.push(app);
     const host = app.bind({ provide });
     host.provide.use(storage, {

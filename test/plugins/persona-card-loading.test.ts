@@ -6,13 +6,15 @@ import type {} from '../../packages/api-agent/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { type PersonaService, persona } from '../../packages/api-persona/src/index.js';
 import { createBotNames } from '../../packages/api-trigger/src/index.js';
-import { App, type LogEntry, LogHub, services } from '../../packages/core/src/index.js';
+import { App, services } from '../../packages/core/src/index.js';
 import personaPlugin from '../../packages/plugin-persona/src/index.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
+import { DefaultLogger, type LogEntry, LogHub } from '../../packages/schema-log/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { HUB_PLUGINS } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // persona 从 storage 载入角色卡：
@@ -98,7 +100,7 @@ describe('persona 角色卡载入（真 storage-local）', () => {
       // 人设卡在存储的内容目录 self:/persona/，即数据目录的 self/persona
       config: { timeInjection: false, ...config },
     };
-    app = new App({ logLevel: logHub ? 'warn' : 'error', logHub });
+    app = new App({ logger: logHub ? new DefaultLogger('app', 'warn', logHub) : silentLogger() });
     provideHostPaths(app, base, base, 'aalis', displayName);
     // 跟随人设服务：它一发布就同步挂上
     if (atPublish) app.bind({ persona }).persona.follow(svc => atPublish(svc));

@@ -22,6 +22,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // send_attachment 的 ref 发会话附件前按文件头核对格式。
@@ -52,7 +53,7 @@ const BIG = `attachments:/${OWNER_SESSION}/big.png`;
  * owner 是 webui:console
  */
 function startApp(histories: Record<string, Message[]>) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   const handlers: Record<string, ToolHandler> = {};
   const host = app.bind({ provide, events });

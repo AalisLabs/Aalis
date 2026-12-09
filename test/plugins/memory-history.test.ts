@@ -21,6 +21,7 @@ import { SAME_PLATFORM_CONFIG, sessionValuesPlugin } from '../fixtures/session-s
 import { toolRequest } from '../fixtures/tool-call.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 /** 这些会话在会话表里都是群（平台各给各的）：跨会话历史按读别的会话的规则逐条过，会话表里没有的取不到 */
 const GROUPS: Record<string, string> = {
@@ -63,7 +64,7 @@ async function boot(
   sessionValues: Record<string, Record<string, unknown>> = {},
   platforms: Record<string, Record<string, unknown>> = {},
 ) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   await registerHubs(app);
   const host = app.bind({ services, contributions, logger });
   await app.plugin(memoryInMemory);
@@ -262,7 +263,7 @@ describe('plugin-memory-history', () => {
 
   it('会话设置不在时开关取插件配置里的值（读不出能读到的会话，只取得到本会话树里的）', async () => {
     for (const injectEnabled of [true, false]) {
-      const app = new App({ logLevel: 'error' });
+      const app = new App({ logger: silentLogger() });
       await registerHubs(app);
       const host = app.bind({ services, contributions, logger });
       await app.plugin(memoryInMemory);

@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   type App,
-  DefaultLogger,
   definePlugin,
   defineService,
   type Logger,
@@ -13,6 +12,7 @@ import { ServiceContainer } from '../../packages/core/src/primitives/services.js
 import { closeActivations, createActivationFixture, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableApp } from '../helpers/inspectable-app.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 const OWNER = Symbol('owner');
 
@@ -274,7 +274,7 @@ describe('provide：空实现与非有限 priority 拒绝', () => {
       }),
     );
     expect(app.plugins.getPlugin('null-prov')?.state).toBe('error');
-    expect(app.plugins.getPlugin('null-prov')?.error).toMatch(/provide 的实现不能为空/);
+    expect(String(app.plugins.getPlugin('null-prov')?.failure)).toMatch(/provide 的实现不能为空/);
     expect(required).toBe('unset');
     expect(app.plugins.getPlugin('null-cons')?.state).not.toBe('active');
   });
@@ -295,7 +295,7 @@ describe('provide：空实现与非有限 priority 拒绝', () => {
     );
     await app.plugin(definePlugin({ name: 'undef-cons', uses: { ping }, apply() {} }));
     expect(app.plugins.getPlugin('undef-prov')?.state).toBe('error');
-    expect(app.plugins.getPlugin('undef-prov')?.error).toMatch(/provide 的实现不能为空/);
+    expect(String(app.plugins.getPlugin('undef-prov')?.failure)).toMatch(/provide 的实现不能为空/);
     expect(app.plugins.getPlugin('undef-cons')?.state).toBe('pending');
   });
 
@@ -351,7 +351,7 @@ describe('uses 里同一服务既 required 又 optional：关闭先后按 requir
     const onlyOptional = spawnActivation(host, 'only-optional');
     host.bind(onlyOptional, { b: optional(svc) });
     const consumers = [both, bothOptionalFirst];
-    host.order.decide([provider, ...consumers, onlyOptional], new DefaultLogger('test', 'error'));
+    host.order.decide([provider, ...consumers, onlyOptional], silentLogger());
     expect([...provider.waitingFor].sort()).toEqual(consumers.map(consumer => consumer.id).sort());
     await closeActivations(host, provider, ...consumers, onlyOptional, host.root);
   });

@@ -86,7 +86,7 @@ function registerBackgroundTool(host: { tools: { use: { register(tool: never): u
  * 并以 aborted 结束这个会话未结束的回合。registry 为假时不装工具注册表（没有后台任务登记）与只为它装的会话设置
  */
 async function setup({ registry = true }: { registry?: boolean } = {}) {
-  const app = new App({ logLevel: 'error', logger: silent });
+  const app = new App({ logger: silent });
   apps.push(app);
   const home = mkdtempSync(join(tmpdir(), 'aalis-session-background-'));
   homes.push(home);
@@ -562,7 +562,7 @@ describe('没有后台任务登记', () => {
  * 一个会话 S（有标题，不为起标题调模型）与一条握过手的连接
  */
 async function setupWithAgent(responses: ChatResponse[]) {
-  const app = new App({ logLevel: 'error', logger: silent });
+  const app = new App({ logger: silent });
   apps.push(app);
   const home = mkdtempSync(join(tmpdir(), 'aalis-session-background-'));
   homes.push(home);

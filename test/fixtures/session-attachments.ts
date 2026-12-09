@@ -2,7 +2,7 @@ import type { SessionAttachmentsService } from '../../packages/api-media/src/ind
 import type { SessionManagerService } from '../../packages/api-session-manager/src/index.js';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
 import { createSessionAttachments } from '../../packages/plugin-session-manager/src/attachments.js';
-import { silentLogger } from './authority.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 import { fixedRef, ref } from './service-ref.js';
 
 /**

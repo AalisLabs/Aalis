@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { type ChatModelRequest, llm } from '../../packages/api-llm/src/index.js';
 import type { ToolDefinition } from '../../packages/api-tools/src/index.js';
-import { App, LogHub } from '../../packages/core/src/index.js';
+import { App } from '../../packages/core/src/index.js';
 import ollamaPlugin from '../../packages/plugin-llm-ollama/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -53,7 +54,7 @@ async function start() {
   const infos: string[] = [];
   const logHub = new LogHub();
   logHub.onEntry(entry => void (entry.level === 'info' && infos.push(entry.message)));
-  const app = new App({ logLevel: 'info', logHub });
+  const app = new App({ logger: new DefaultLogger('app', 'info', logHub) });
   provideEvents(app);
   await registerNetwork(app);
   apps.push(app);

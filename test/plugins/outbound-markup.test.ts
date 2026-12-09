@@ -9,7 +9,7 @@ import { gateway } from '../../packages/api-gateway/src/index.js';
 import { platform, sendPlatformMessage } from '../../packages/api-platform/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { App, LogHub, provide } from '../../packages/core/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
@@ -18,6 +18,7 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { LogHub } from '../../packages/schema-log/src/index.js';
 import type { OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideGateway } from '../fixtures/gateway.js';
@@ -25,6 +26,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { provideRooms } from '../fixtures/rooms.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 出站正文默认按纯文字发：只有带 markup 的（她的回复）才把 <at>、<image|record|video url>、<reply>、<face> 解析成
@@ -467,7 +469,7 @@ describe('onebot：她回复里媒体标记的网址先经网络服务取下来'
 describe('发出方：只有 agent 的回复设 markup', () => {
   /** chat 为假时模型不带对话能力，agent 解析不出模型 */
   async function bootAgent(chat: boolean) {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     cleanups.push(() => app.stop());
     await registerHubs(app);
     const plugins = [

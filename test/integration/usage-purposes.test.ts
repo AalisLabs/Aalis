@@ -22,6 +22,7 @@ import { memoryStorage } from '../fixtures/memory-files.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { emptyMediaCaps } from '../fixtures/service-ref.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 对话、子任务、摘要与识图的模型调用都带上用途与会话，经服务商登记的 metered 模型发出 llm:usage，记进用量账本：
@@ -74,7 +75,7 @@ describe('模型调用的用途与会话', () => {
   it('对话、子任务、摘要、识图都记进账本，带用途、会话与调用方', async () => {
     const home = mkdtempSync(join(tmpdir(), 'aalis-usage-purposes-'));
     homes.push(home);
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     app.bind({ provide }).provide.use(storage, memoryStorage(new Map(), home));

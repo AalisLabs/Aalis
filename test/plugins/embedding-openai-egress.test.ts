@@ -5,6 +5,7 @@ import embeddingOpenai from '../../packages/plugin-embedding-openai/src/index.js
 import { registerNetwork } from '../fixtures/network.js';
 import { fakeEgress } from '../helpers/fake-egress.js';
 import { loopbackOnly } from '../helpers/loopback-only.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // plugin-embedding-openai 的出站都经网络服务、按本实例的出口走：启动时的连通性检查、向量化与列模型都连配置里的服务地址。
@@ -24,7 +25,7 @@ const REPLY = JSON.stringify({ data: [{ id: 'm', embedding: [0.1, 0.2] }] });
 it('plugin-embedding-openai 的连接经它的出口', async () => {
   const egress = await fakeEgress({ body: REPLY });
   cleanups.push(egress.close);
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.push(() => app.stop());
   await registerNetwork(app, {
     egresses: [{ name: 'out', url: egress.url }],

@@ -78,7 +78,7 @@ afterEach(async () => {
 async function setup(decide: (n: number) => ChatResponse, { rows = 40, columns = 100 } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'aalis-cli-turn-'));
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
-  const app = new App({ logLevel: 'error', logger: silent });
+  const app = new App({ logger: silent });
   cleanups.push(() => app.stop());
   await registerHubs(app);
   const model: StepModel = new StepModel(

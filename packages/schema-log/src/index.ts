@@ -1,8 +1,10 @@
-// 日志行编解码的共享契约：记录类型来自 Core，本包只做纯字符串变换，不执行 I/O。
+// 日志的共享契约：日志记录的词汇、日志中枢与写进中枢的 Logger 实现（logger.ts），附加参数与抛出值的渲染
+// （render.ts），以及下面的日志行编解码。都不执行 I/O。
 
-import type { LogEntry, LogLevel } from '@aalis/core';
+import type { LogEntry } from './logger.js';
 
-export type { LogEntry, LogLevel };
+export { DefaultLogger, type LogEntry, LogHub, type LogLevel } from './logger.js';
+export { summarizeError } from './render.js';
 
 // ----- 单行日志序列化契约（format ↔ parse 对偶） -----
 //

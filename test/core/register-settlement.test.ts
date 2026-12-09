@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { App, definePlugin, type PluginDefinition, pluginsService } from '../../packages/core/src/index.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // register 的 resolve 语义：登记完成，再等这条登记自己这一次激活落定，不等别的插件的初始化。
 // 宿主冷启动「等到没有正在初始化的插件才返回」与热扫描「别的插件不等」的用例在 test/runtime/plugin-discovery.test.ts。
@@ -34,7 +35,7 @@ function gatedModule(
 describe('register 的 resolve 语义（规则 6、15）', () => {
   it('别的插件还在初始化时 register：返回时自己已激活，不等那一个', async () => {
     const trace: string[] = [];
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     const g = gatedModule('slow', trace);
     const registering = app.plugin(g.module);
     await g.entered;
@@ -52,7 +53,7 @@ describe('register 的 resolve 语义（规则 6、15）', () => {
   });
 
   it('apply 里 await 登记另一个插件：等到它这一次激活落定，不与自己的初始化互等', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     const inner = definePlugin({ name: 'inner', apply() {} });
     let seen: string | undefined;
     await app.plugin(

@@ -5,6 +5,7 @@ import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
 import openai from '../../packages/plugin-llm-openai/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // OpenAI 兼容与 DeepSeek provider 的模型能力。
@@ -35,7 +36,7 @@ async function capabilitiesOf(
   config: Record<string, unknown>,
 ): Promise<Record<string, string[]>> {
   stubModels(ids);
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   await registerNetwork(app);
   const host = app.bind({ llm });

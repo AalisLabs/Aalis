@@ -137,7 +137,7 @@ describe('persona 的目录重扫', () => {
 
   async function bootWith(fake: ReturnType<typeof gatedStorage>): Promise<void> {
     logs = [];
-    app = new App({ logLevel: 'debug', logger: recordingLogger(logs) });
+    app = new App({ logger: recordingLogger(logs) });
     await registerHubs(app);
     app.bind({ provide }).provide.use(storage, fake.service as never);
     // persona 的必需依赖：会话设置的替身，各会话没有自己的值

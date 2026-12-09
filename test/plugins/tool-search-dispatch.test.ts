@@ -8,6 +8,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -16,7 +17,7 @@ afterEach(async () => {
 
 describe('stable tool dispatch', () => {
   it('keeps provider tools fixed and executes only discovered, selected real tools', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     await app.plugin(sessionValuesPlugin({}));

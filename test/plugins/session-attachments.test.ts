@@ -29,6 +29,7 @@ import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
 import { seedRooms } from '../fixtures/rooms.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话附件（api-media 的 sessionAttachments，会话管理提供）：每个会话一个目录 `attachments:/<会话目录>/`，附件名是
@@ -162,7 +163,7 @@ async function boot({
   rooms?: Record<string, string>;
   withCommands?: boolean;
 } = {}) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.push(() => app.stop());
   await registerHubs(app);
   const host = app.bind({
@@ -313,7 +314,7 @@ describe('写入（write）', () => {
   });
 
   it('存储不在时写入抛错；/clear 不清附件、不出结果行（指令对显式选的类型说明没人处理、未清理）', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     cleanups.push(() => app.stop());
     await registerHubs(app);
     await app.plugin(memoryInMemory);

@@ -1,13 +1,15 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { type ChatModelRequest, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
-import { App, LogHub, type PluginDefinition } from '../../packages/core/src/index.js';
+import { App, type PluginDefinition } from '../../packages/core/src/index.js';
 import deepseekPlugin from '../../packages/plugin-llm-deepseek/src/index.js';
 import ollamaPlugin from '../../packages/plugin-llm-ollama/src/index.js';
 import openaiPlugin from '../../packages/plugin-llm-openai/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { DefaultLogger, LogHub, summarizeError } from '../../packages/schema-log/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 import { runTscProbe } from '../helpers/tsc-probe.js';
 
 // ════════════════════════════════════════════════════════════
@@ -60,7 +62,7 @@ async function start(
 ) {
   const sent: Array<{ path: string; body: Body }> = [];
   stubFetch(models, sent);
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   await registerNetwork(app);
   apps.push(app);
@@ -211,7 +213,7 @@ describe('DeepSeek', () => {
     const { app } = await start(deepseekPlugin, config({ thinkingDefault: 'auto' }), MODELS);
     const instance = app.plugins.getPlugin(deepseekPlugin.name);
     expect(instance?.state).toBe('error');
-    expect(instance?.error).toContain('默认档位「auto」不在思考档位（off, low, high, max）里');
+    expect(summarizeError(instance?.failure)).toContain('默认档位「auto」不在思考档位（off, low, high, max）里');
   });
 });
 
@@ -289,7 +291,7 @@ describe('请求的 debug 日志写明这次的思考档位', () => {
     hub.onEntry(entry => {
       if (entry.level === 'debug') debug.push(entry.message);
     });
-    const app = new App({ logLevel: 'debug', logHub: hub });
+    const app = new App({ logger: new DefaultLogger('app', 'debug', hub) });
     provideEvents(app);
     await registerNetwork(app);
     apps.push(app);

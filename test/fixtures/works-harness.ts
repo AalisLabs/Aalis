@@ -16,9 +16,10 @@ import { type WorksSite, worksSite } from '../../packages/api-publish/src/index.
 import { type ReachRequest, reach } from '../../packages/api-reach/src/index.js';
 import { type LocalFiles, storage } from '../../packages/api-storage/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
-import { App, LogHub, provide } from '../../packages/core/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import reviewPlugin from '../../packages/plugin-publish-review/src/index.js';
 import sitePlugin from '../../packages/plugin-works-site/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { type FakePages, startFakePages } from './fake-pages.js';
 
 // ════════════════════════════════════════════════════════════
@@ -99,7 +100,7 @@ export async function startHarness(): Promise<Harness> {
   const hub = new LogHub();
   const logs: string[] = [];
   hub.onEntry(entry => logs.push(entry.message));
-  const app = new App({ logHub: hub, logLevel: 'debug' });
+  const app = new App({ logger: new DefaultLogger('app', 'debug', hub) });
   const host = app.bind({ provide, site: worksSite });
   const registered = new Map<string, Spec>();
   host.provide.use(tools, {

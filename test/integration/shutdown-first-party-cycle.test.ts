@@ -23,6 +23,7 @@ import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 第一方插件之间常有一边必需、另一边可选的依赖（agent 必需 session-manager 记下每一轮的结局，session-manager 以 optional
 // 用 agent 中止回合）。关闭的先后只看 required：使用方先关完，提供方才开始关；只有 optional 的一边不排先后，也不该在每次
@@ -83,7 +84,7 @@ function recordingLogger(lines: string[]): Logger {
 describe('标准第一方组合的关停', () => {
   it('一边必需、另一边可选的第一方插件正常停机，不报依赖互相等', async () => {
     const lines: string[] = [];
-    const app = new App({ logLevel: 'error', logger: recordingLogger(lines) });
+    const app = new App({ logger: recordingLogger(lines) });
     await registerHubs(app);
     await app.plugin(createMockLLMPlugin({ responses: [{ content: 'ok' }] }));
     await app.plugin(memoryInMemoryPlugin);
@@ -104,7 +105,7 @@ describe('标准第一方组合的关停', () => {
 
   it('停机时还在进行的一轮以 interrupted 落定，停机等到它', async () => {
     const lines: string[] = [];
-    const app = new App({ logLevel: 'error', logger: recordingLogger(lines) });
+    const app = new App({ logger: recordingLogger(lines) });
     await registerHubs(app);
     await app.plugin(createMockLLMPlugin({ latencyMs: 180, responses: [{ content: 'should-not-land' }] }));
     await app.plugin(memoryInMemoryPlugin);
@@ -142,7 +143,7 @@ describe('标准第一方组合的关停', () => {
     expect(outcomes).toEqual(['interrupted']);
   });
   it('停机打断的一轮，会话管理记下的结局是 interrupted、带这一轮的事实并落盘：agent 先停下回合、通知到会话管理，会话管理才关', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     await registerHubs(app);
     const mem = fakeMemory();
     app.bind({ provide }).provide.use(memory, mem as never);
@@ -173,7 +174,7 @@ describe('标准第一方组合的关停', () => {
     ['模型插件装在 agent 之前', true],
     ['模型插件装在 agent 之后', false],
   ])('停机时 agent 在等模型输出（%s）：这一轮记成被打断，会话里不多一句出错', async (_, modelFirst) => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     await registerHubs(app);
     const model = hangingModel();
     if (modelFirst) await app.plugin(model.plugin);

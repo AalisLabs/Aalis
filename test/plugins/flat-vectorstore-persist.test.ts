@@ -8,6 +8,7 @@ import { type VectorStoreService, vectorstore } from '../../packages/api-vectors
 import { App, type BoundOf, definePlugin, lifecycle, provide, services } from '../../packages/core/src/index.js';
 import vectorstoreFlat, { FlatVectorStore } from '../../packages/plugin-vectorstore-flat/src/index.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // flat 向量库的两处落地问题：
@@ -49,7 +50,7 @@ describe('plugin-vectorstore-flat 落盘与损坏容错（真 fs）', () => {
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'aalis-flat-'));
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     host = app.bind(hostUses);
     host.provide.use(
       storage,
@@ -155,7 +156,7 @@ describe('plugin-vectorstore-flat 的 storage 依赖（拓扑序）', () => {
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'aalis-flat-topo-'));
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     host = app.bind(hostUses);
   });
 

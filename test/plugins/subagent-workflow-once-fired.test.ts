@@ -18,6 +18,7 @@ import { passingReach } from '../fixtures/reach.js';
 import { ref } from '../fixtures/service-ref.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // once 触发器一生只触发一次：firedAt 与运行历史同落运行历史文件，
@@ -50,7 +51,7 @@ describe('workflow once 触发器只触发一次（真 fs 持久化）', () => {
   const defsDir = () => join(base, 'self', 'subagent', 'workflows');
 
   const boot = async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     provideHostPaths(app, base);

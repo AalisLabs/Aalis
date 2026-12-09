@@ -74,7 +74,7 @@ async function setup(options: { hub?: boolean } = {}) {
     error() {},
     child: () => logger,
   };
-  const app = new App({ logLevel: 'warn', logger });
+  const app = new App({ logger });
   provideEvents(app);
   provideMemoryStorage(app);
   apps.push(app);

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { memory } from '../../packages/api-memory/src/index.js';
-import type { App, Logger } from '../../packages/core/src/index.js';
+import type { App } from '../../packages/core/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
@@ -22,7 +22,6 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 const CHAT = 'zz-chat';
 const ROOM = `${CHAT}:bot:group:1`;
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -30,7 +29,7 @@ afterEach(async () => {
 });
 
 async function room(language: string, defaultBindOnPrivateChat: boolean) {
-  const { app } = hostedApp(i18nSection([language]), { logger: silent });
+  const { app } = hostedApp(i18nSection([language]));
   apps.push(app);
   await registerHubs(app);
   await app.plugin(memoryInMemory);

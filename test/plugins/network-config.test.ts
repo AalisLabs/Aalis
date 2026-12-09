@@ -6,6 +6,7 @@ import networkPlugin from '../../packages/plugin-network/src/index.js';
 import { validateConfig } from '../../packages/schema-config/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { networkFor, registerNetwork } from '../fixtures/network.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 网络服务的配置：写错的项由 schema 的校验当场标出；重名的出口与重复指定的实例记 error、只用第一条；对不上的出口记 error；
@@ -160,7 +161,7 @@ describe('启动日志', () => {
 
 describe('可选项来源', () => {
   it('network-egresses 列 direct 与配置里的出口名，network-instances 列插件实例', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     await registerNetwork(app, { egresses: [{ name: 'p', url: 'http://10.0.0.1:1' }] });

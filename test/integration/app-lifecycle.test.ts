@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { hostConfig } from '../../packages/api-host-config/src/index.js';
 import { App, defineService, lifecycle, pluginsService, provide } from '../../packages/core/src/index.js';
 import { hostedApp, tempConfig } from '../fixtures/app.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 /**
  * App 生命周期与配置文档集成测试（文档经 runtime 的 installHostConfig 接上）
@@ -13,7 +14,7 @@ const shared = defineService<{ v: number }>('shared');
 
 describe('App 生命周期', () => {
   it('App 仅靠最小选项可构造；配置文档由宿主接上，裸 core 上没有', () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     expect(app.plugins).toBeDefined();
     expect(app.bind({ hostConfig }).hostConfig.present).toBe(false);
     expect(hostedApp().app.bind({ hostConfig }).hostConfig.present).toBe(true);
@@ -26,7 +27,7 @@ describe('App 生命周期', () => {
   });
 
   it('app.stop 关闭根激活：清理执行时 App.stopping 已是 true、根的取消信号已断', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     const host = app.bind({ lifecycle });
     const seen: string[] = [];
     host.lifecycle.use.onDispose(() => {
@@ -65,7 +66,7 @@ describe('App 生命周期', () => {
   });
 
   it('内置 plugins 服务经描述符可取', () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     const host = app.bind({ pluginsService });
     expect(host.pluginsService.present).toBe(true);
     expect(host.pluginsService.use.getStatus()).toEqual(app.plugins.getStatus());

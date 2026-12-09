@@ -10,6 +10,7 @@ import mediaPlugin from '../../packages/plugin-media/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 识图与转写的输出上限：配置里不填时请求不带 maxTokens，用模型自己的输出上限（会思考的模型把思考也算在上限里，另设的小上限
@@ -57,7 +58,7 @@ async function boot(config: Record<string, unknown>) {
       files.delete(uri);
     },
   } as unknown as StorageService;
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, services });

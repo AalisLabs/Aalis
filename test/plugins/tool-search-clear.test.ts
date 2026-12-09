@@ -6,6 +6,7 @@ import { App } from '../../packages/core/src/index.js';
 import toolSearch from '../../packages/plugin-tool-search/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 已发现工具集属会话上下文，只在清理类型为空或含 context 时重置。
@@ -34,7 +35,7 @@ afterEach(async () => {
 });
 
 async function world() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   await app.plugin(toolSearch, { maxDirectTools: 1, stableDispatch: false });

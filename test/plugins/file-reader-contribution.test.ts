@@ -27,6 +27,7 @@ import messageArchivePlugin from '../../packages/plugin-message-archive/src/inde
 import { archivedItem } from '../../packages/plugin-session-server/src/history.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { textLines, toSource } from '../../packages/schema-i18n/src/index.js';
+import { summarizeError } from '../../packages/schema-log/src/index.js';
 import {
   type IncomingMessage,
   type Message,
@@ -42,6 +43,7 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // plugin-file-reader 的 agent:prompt 贡献（局部 id = file-reader-history，
@@ -173,7 +175,7 @@ async function setup(
     take?: AccessVerdict;
   } = {},
 ): Promise<Fixture> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   await registerHubs(app);
   await registerNetwork(app, opts.network);
   const host = app.bind({ provide, services, contributions, hooks, logger });
@@ -1392,7 +1394,7 @@ describe('plugin-file-reader: read_uploaded_file', () => {
       await pluginsSettled(fx.app);
       const entry = fx.app.plugins.getPlugin(fileReaderPlugin.name);
       expect(entry?.state).toBe('error');
-      expect(String(entry?.error)).toContain('toolDefaultMaxLength');
+      expect(String(summarizeError(entry?.failure))).toContain('toolDefaultMaxLength');
     } finally {
       await fx.dispose();
     }

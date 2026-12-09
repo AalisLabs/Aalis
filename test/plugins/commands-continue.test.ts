@@ -84,7 +84,7 @@ type TriggerChoice = { kind: 'policy' | 'laya'; config?: Record<string, unknown>
 
 async function boot(trigger?: TriggerChoice) {
   const errors: string[] = [];
-  const app = new App({ logLevel: 'error', logger: errorLogger(errors) });
+  const app = new App({ logger: errorLogger(errors) });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, gateway, commands, flowControl });

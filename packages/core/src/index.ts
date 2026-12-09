@@ -18,13 +18,7 @@ export type {
 export type { SelectionBasis, ServiceInfo, ServiceView } from './primitives/services.js';
 
 // ----- 日志 -----
-export {
-  DefaultLogger,
-  type LogEntry,
-  type Logger,
-  LogHub,
-  type LogLevel,
-} from './infrastructure/logger.js';
+export type { Logger } from './infrastructure/logger.js';
 
 // ----- 内置能力 -----
 export {

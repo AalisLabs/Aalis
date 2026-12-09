@@ -9,6 +9,7 @@ import triggerPolicyPlugin from '../../packages/plugin-trigger-policy/src/index.
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { phaseData } from '../fixtures/inbound-phase.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 受众只有 owner 的会话（房间类别 owner-only）不做闲置注入：authority 到位之前进来的 owner 私聊按普通一对一建了状态，之后判得出
@@ -65,7 +66,7 @@ afterEach(async () => {
 
 async function setup(policy: Record<string, unknown>) {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, hooks, events });

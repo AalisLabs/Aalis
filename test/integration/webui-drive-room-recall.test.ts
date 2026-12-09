@@ -20,6 +20,7 @@ import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { seedRooms } from '../fixtures/rooms.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 从 WebUI 驱动 IM 群房间时，跨会话料按群判：memory-history 的注入按取别的会话的规则，从群取同平台别的群，
@@ -39,7 +40,7 @@ afterEach(async () => {
 });
 
 async function loadStack() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   app.bind({ provide }).provide.use(storage, memoryStorage(new Map()));

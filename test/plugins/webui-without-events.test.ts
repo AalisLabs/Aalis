@@ -7,6 +7,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { freePort, waitListening } from '../helpers/net.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 事件总线由一个普通插件提供，可以经管理页停用。提供管理页的插件不能随它下线：停用会写进配置，界面跟着下线的话
@@ -22,7 +23,7 @@ describe('管理页不随事件总线下线', () => {
 
   it('停用 plugin-events：本插件仍是 active，端口照常应答', async () => {
     const port = await freePort();
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     cleanups.push(() => app.stop());
     await registerHubs(app);
     provideMemoryStorage(app);
@@ -36,7 +37,7 @@ describe('管理页不随事件总线下线', () => {
   });
 
   it('停用 plugin-events：plugin-i18n 仍是 active', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     cleanups.push(() => app.stop());
     await registerHubs(app);
     provideMemoryStorage(app);

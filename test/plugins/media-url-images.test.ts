@@ -4,9 +4,10 @@ import { type MediaProcessor, media } from '../../packages/api-media/src/index.j
 import { processService } from '../../packages/api-process/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { App, LogHub, provide, services } from '../../packages/core/src/index.js';
+import { App, provide, services } from '../../packages/core/src/index.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';
 import type { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
@@ -39,7 +40,7 @@ async function mediaWithVision() {
   hub.onEntry(entry => {
     if (entry.level === 'warn') warns.push(entry.message);
   });
-  const app = new App({ logLevel: 'warn', logHub: hub });
+  const app = new App({ logger: new DefaultLogger('app', 'warn', hub) });
   cleanups.push(() => app.stop());
   await registerHubs(app);
   const host = app.bind({ provide, services });

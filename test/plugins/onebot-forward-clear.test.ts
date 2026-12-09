@@ -18,6 +18,7 @@ import { registerNetwork } from '../fixtures/network.js';
 import { noNetwork } from '../fixtures/no-network.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { fixedRef } from '../fixtures/service-ref.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 合并转发原文（持久化命名空间 onebot:forward 与进程内缓存）是聊天内容，归入 context：
@@ -50,7 +51,7 @@ afterEach(async () => {
 });
 
 async function inMemory(): Promise<{ app: App; mem: MemoryService }> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   provideGateway(app);

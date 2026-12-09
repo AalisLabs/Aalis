@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { network } from '../../packages/api-network/src/index.js';
 import { worksSite } from '../../packages/api-publish/src/index.js';
-import { App, LogHub, provide } from '../../packages/core/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import sitePlugin from '../../packages/plugin-works-site/src/index.js';
 import { startFakePages } from '../fixtures/fake-pages.js';
 import { type Harness, startHarness } from '../fixtures/works-harness.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 作品站：每件作品发到 Pages 项目里与作品同名的分支上，网址是这个分支的别名。文件按类型传上去，建部署之后等它到完成；
@@ -177,7 +178,7 @@ describe('作品站', () => {
   it('两个 Pages 实例并列提供目的地，保留自定义名称和稳定实例 ID', async () => {
     const personal = await startFakePages('personal');
     const business = await startFakePages('business');
-    const app = new App({ logHub: new LogHub() });
+    const app = new App({ logger: silentLogger() });
     try {
       const host = app.bind({ provide, site: worksSite });
       host.provide.use(network, {

@@ -6,8 +6,9 @@ import { hostConfig } from '../../packages/api-host-config/src/index.js';
 import { sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { webuiServer as webuiService } from '../../packages/api-webui/src/index.js';
-import { App, definePlugin, LogHub, lifecycle, provide } from '../../packages/core/src/index.js';
+import { App, definePlugin, lifecycle, provide } from '../../packages/core/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
@@ -56,7 +57,7 @@ async function start(config: Record<string, unknown>, doc?: { save?: () => void 
   });
   const hosted = doc
     ? hostedApp({ plugins: { [webuiServer.name]: settings } }, { provider: doc })
-    : { app: new App({ logLevel: 'warn', logHub: hub }), store: undefined };
+    : { app: new App({ logger: new DefaultLogger('app', 'warn', hub) }), store: undefined };
   const { app } = hosted;
   apps.push(app);
   const home = mkdtempSync(join(tmpdir(), 'aalis-token-manage-'));

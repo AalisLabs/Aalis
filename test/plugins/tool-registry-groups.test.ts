@@ -4,6 +4,7 @@ import { tools as toolsService } from '../../packages/api-tools/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 分组过滤语义（getDefinitions / getSummaries 共用一套）：
 //   无分组的通用工具恒可见；带分组的只在命中 groups 时可见；'*' = 全部分组。
@@ -16,7 +17,7 @@ const only = (f?: { groups?: string[] }) => f && { selection: { groups: f.groups
 async function withRegistry(
   fn: (names: (f?: { groups?: string[] }) => string[], summaries: (f?: { groups?: string[] }) => string[]) => void,
 ): Promise<void> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
   await app.plugins.register(sessionValuesPlugin({}), {});

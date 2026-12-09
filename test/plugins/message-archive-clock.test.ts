@@ -9,6 +9,7 @@ import messageArchivePlugin from '../../packages/plugin-message-archive/src/inde
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { wrapMemory } from '../fixtures/wrap-memory.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 经存档写进会话历史的各条时间戳各不相同：回滚按时间戳删、补识别结果按时间戳认，同一毫秒里的两条会被一并删掉或补错
 
@@ -21,7 +22,7 @@ afterEach(async () => {
 });
 
 async function setup() {
-  const app = new App({ logLevel: 'warn' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   await app.plugin(memoryInMemoryPlugin);

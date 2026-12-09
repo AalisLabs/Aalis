@@ -13,6 +13,7 @@ import { registerNetwork } from '../fixtures/network.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // onebot 适配器停用时，清理回调等展开之后在后台写的转发原文（持久化与过期清理）落定，开始关之后不再开始写：停用落定
@@ -61,7 +62,7 @@ async function receiveForward(memoryDouble: Record<string, unknown>): Promise<Ap
     });
   });
 
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);

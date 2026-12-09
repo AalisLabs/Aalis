@@ -7,7 +7,7 @@ import { sessionAttachmentsUri } from '../../packages/api-media/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { type App, type Logger, provide } from '../../packages/core/src/index.js';
+import { type App, provide } from '../../packages/core/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
@@ -33,7 +33,6 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 const CHAT = 'zz-chat';
 const ROOM = `${CHAT}:bot:group:1`;
 const SNAPSHOT = 'data:/media/descriptions.json';
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 const apps: App[] = [];
 const homes: string[] = [];
@@ -61,7 +60,7 @@ const STORAGE = {
 async function setup(language: string) {
   const home = mkdtempSync(join(tmpdir(), 'zz-media-i18n-'));
   homes.push(home);
-  const { app } = hostedApp(i18nSection([language]), { logger: silent });
+  const { app } = hostedApp(i18nSection([language]));
   apps.push(app);
   provideHostPaths(app, home);
   await registerHubs(app);

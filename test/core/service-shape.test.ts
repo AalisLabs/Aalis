@@ -18,6 +18,7 @@ import {
 } from '../../packages/core/src/index.js';
 import { activationOf, createInspectableApp } from '../helpers/inspectable-app.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // caps.xxx 两层：选择层（list / use / present / follow / watch）由 core 定、只读；业务层是活句柄，每次访问按
@@ -220,7 +221,7 @@ describe('选择层', () => {
   });
 
   it('已撤回的条目在下一次 list() 时作废：它的 bind 经资源口建的归属表随即退订，不留到本激活关闭', async () => {
-    const app = createInspectableApp({ logLevel: 'error' });
+    const app = createInspectableApp({ logger: silentLogger() });
     apps.push(app);
     const host = app.bind({ provide });
     let bound = 0;
@@ -583,7 +584,7 @@ describe('缺席与初始化重试', () => {
       }),
     );
     // 登记在失败、开始回滚时返回：失败当场记下，关完之后是 error，不回到等待
-    expect(app.plugins.getPlugin('pinned')?.error).toContain('钉住的 "a" 那条登记已失效');
+    expect(String(app.plugins.getPlugin('pinned')?.failure)).toContain('钉住的 "a" 那条登记已失效');
     await pluginsSettled(app);
     expect(app.plugins.getPlugin('pinned')?.state).toBe('error');
   });
@@ -607,7 +608,7 @@ describe('缺席与初始化重试', () => {
         },
       }),
     );
-    expect(app.plugins.getPlugin('followed')?.error).toContain('钉住的 "a" 那条登记已失效');
+    expect(String(app.plugins.getPlugin('followed')?.failure)).toContain('钉住的 "a" 那条登记已失效');
     await pluginsSettled(app);
     expect([app.plugins.getPlugin('followed')?.state, applied]).toEqual(['error', 1]);
   });

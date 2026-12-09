@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { network } from '../../packages/api-network/src/index.js';
 import { type ToolCallContext, type ToolExecutionResult, tools } from '../../packages/api-tools/src/index.js';
-import { App, type AppOptions, LogHub, provide } from '../../packages/core/src/index.js';
+import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 浏览器的启动：
@@ -84,10 +86,10 @@ afterEach(() => {
 });
 
 async function startBrowserTools(
-  appOptions: AppOptions = {},
+  logger: Logger = silentLogger(),
   config: Record<string, unknown> = {},
 ): Promise<{ app: App; handlers: Record<string, Handler> }> {
-  const app = new App({ logLevel: 'error', ...appOptions });
+  const app = new App({ logger });
   provideEvents(app);
   const host = app.bind({ provide });
   const handlers: Record<string, Handler> = {};
@@ -176,7 +178,7 @@ describe('启动单飞与停用', () => {
   });
 
   it('停用信号断开之后、清理还没轮到时开新页面：手上的浏览器不再交出，调用报已停用', async () => {
-    const { app, handlers } = await startBrowserTools({}, { maxPages: 1 });
+    const { app, handlers } = await startBrowserTools(undefined, { maxPages: 1 });
     expect((await navigate(handlers)).error).toBeUndefined();
     // 第二次开新页面先关掉第一页：关页面等用例放行，放行落在停用信号断开之后、清理之前
     const pageClosing = deferred();
@@ -215,7 +217,7 @@ describe('停用时浏览器关闭一直阻塞或失败', () => {
     hub.onEntry(entry => {
       if (entry.level === 'warn') warns.push(entry.message);
     });
-    const { app, handlers } = await startBrowserTools({ logLevel: 'warn', logHub: hub });
+    const { app, handlers } = await startBrowserTools(new DefaultLogger('app', 'warn', hub));
     fake.closeResult.mockRejectedValueOnce(new Error('zz-close 失败'));
     const pending = navigate(handlers);
     await new Promise(r => setTimeout(r, 20));

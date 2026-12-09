@@ -13,6 +13,7 @@ import { App, provide, services } from '../../packages/core/src/index.js';
 import embeddingOllama from '../../packages/plugin-embedding-ollama/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 「服务注册成功 != 模型可用」：连通性检查失败只 warn、服务照常注册（刻意，Ollama 可能
@@ -123,7 +124,7 @@ describe('plugin-embedding-ollama: 健康状况对用户可见', () => {
   });
 
   async function boot(fake: Fake, model = 'nomic-embed-text', over: Record<string, unknown> = {}) {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     const doctor = makeDoctor();
     const host = app.bind({ provide, services });

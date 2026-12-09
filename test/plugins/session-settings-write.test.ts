@@ -13,6 +13,7 @@ import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/in
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { fieldsPlugin, ONEBOT_TYPES, SCHEMA, startSettings } from '../fixtures/session-settings.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 写入：全部校验在提供者的 update 里，不判门槛。全局层的普通字段在最新文档上只改这一个键再落盘，不经 reload 与
@@ -369,7 +370,7 @@ describe('存放', () => {
 
   it('宿主没有提供配置文档：平台档与平台类型档为空，写全局层与这两层被拒，场所与本会话照写', async () => {
     const a = fieldsPlugin('zz-a', SCHEMA);
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const host = app.bind({ provide, sessionManager, sessionSettings });

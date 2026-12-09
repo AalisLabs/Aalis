@@ -37,6 +37,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 从被测模块的依赖契约推导类型，避免测试直接 import api 包（knip unlisted-dep）
 type ProcessService = PackageManagerDeps['proc'];
@@ -560,11 +561,12 @@ describe('install（只有一条路径：写根依赖）', () => {
     expect(toSource(r.message)).toContain('npm');
   });
 
+  /** 一条状态：error 给了就是失败了，原值是以它为消息的 Error */
   const entry = (instanceId: string, state: PluginState, error?: string) => ({
     name: '@scope/foo',
     instanceId,
     state,
-    error,
+    failure: error === undefined ? undefined : new Error(error),
     uses: [],
   });
 
@@ -1665,7 +1667,7 @@ describe('自锁闸：生产接线算出的撤销通道名单', () => {
   async function bootWithChannels() {
     const { App, definePlugin, defineService, provide, services } = await import('../../packages/core/src/index.js');
     const packageManagerPlugin = (await import('../../packages/plugin-package-manager/src/index.js')).default;
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
 
     /** 提供单个服务的桩插件：实例 id = 包名，于是 contextId 也是包名（与真实加载器一致）。 */
     const stubPlugin = (pkg: string, service: string) => {

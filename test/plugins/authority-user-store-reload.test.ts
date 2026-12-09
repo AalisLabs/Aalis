@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
 import { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
-import { mkConfig, silentLogger } from '../fixtures/authority.js';
+import { mkConfig } from '../fixtures/authority.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // users.json 重读与写盘失败：重读以文件重建内存表，再叠加自上次成功落盘以来改过的键（内存优先）。
 // 读取期间与写盘失败之后的改动还没进文件，按文件值覆盖就是静默撤回封禁；

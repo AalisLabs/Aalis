@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { App, config, definePlugin, type Logger } from '../../packages/core/src/index.js';
 import { accepted } from '../helpers/accepted.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 管理动作只返回布尔：配置拷贝失败（环状引用、getter 或 Proxy 抛错）时本条返回 false、记一条（register 记 error，reload 记 warn），
 // 不让 register / reload 整个拒绝。只用公开 API。
@@ -167,7 +168,7 @@ describe('配置不是纯对象：register 与 reload 一样拒收', () => {
 
 describe('登记收下的是拷贝（接口约定「管理面」）', () => {
   it('登记后调用方改它的配置对象：重启后的 config.use 与 getPlugin 仍是登记时的值', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     const seen: unknown[] = [];
     const cfg = { a: 1, nested: { list: [[1]] } };

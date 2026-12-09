@@ -13,6 +13,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import type { Message, ProviderReplay } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 服务商要原样带回的数据（schema-message 的 replay）：模型在工具循环里回的那一次带着它，agent 把这条 assistant 消息交给
@@ -36,7 +37,7 @@ it('工具循环里回的 replay 随 assistant 消息交给下一次请求，落
   const responses = (request: ChatModelRequest): ChatResponse =>
     request.messages.some(m => m.role === 'tool') ? { content: '<回复>' } : toolCall;
 
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   try {
     await registerHubs(app);
     await use(app, createMockLLMPlugin({ responses, recorder }));

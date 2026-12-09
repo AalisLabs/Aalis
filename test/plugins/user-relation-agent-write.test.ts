@@ -3,9 +3,10 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import { App, services } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import { type EvidenceRef, RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 async function makeService() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   const host = app.bind({ memory });
   await app.plugins.register(memoryInMemory, {});
   if (!host.memory.present) throw new Error('memory service missing');

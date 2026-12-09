@@ -140,7 +140,7 @@ describe('经绑定接口登记：插件重启不换位置', () => {
 
   it('先登记的插件重启之后，它的工具仍排在前面', async () => {
     const { logger } = quiet();
-    const app = new App({ logLevel: 'error', logger });
+    const app = new App({ logger });
     apps.push(app);
     const registry = makeToolRegistry(logger);
     await app.plugin(
@@ -172,7 +172,7 @@ describe('经绑定接口登记：插件重启不换位置', () => {
 
   it('运行中再登记同名的：旧的那条先撤回，新的一条排到这个插件那一段的末尾；重启后按登记先后', async () => {
     const { logger } = quiet();
-    const app = new App({ logLevel: 'error', logger });
+    const app = new App({ logger });
     apps.push(app);
     const registry = makeToolRegistry(logger);
     app.bind({ provide }).provide.use(tools, registry);
@@ -201,7 +201,7 @@ describe('经绑定接口登记：插件重启不换位置', () => {
 
   it('宿主的根经绑定接口登记：排在实例 id 码元序靠前的插件之前，同名时根的那条生效', async () => {
     const { logger } = quiet();
-    const app = new App({ logLevel: 'error', logger });
+    const app = new App({ logger });
     apps.push(app);
     const registry = makeToolRegistry(logger);
     app.bind({ provide }).provide.use(tools, registry);

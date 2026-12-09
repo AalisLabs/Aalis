@@ -2,12 +2,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { type RoomAddress, sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { App, LogHub, provide } from '../../packages/core/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { adapterPlugin, ONEBOT_TYPES } from '../fixtures/session-settings.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 删过、不会再回来的会话 id（isRetired）：id 由会话管理给的会话（IM 房间、网页新建的会话、子会话）从开始删除那一步起就是，
@@ -39,7 +41,7 @@ const onebotAdapter = adapterPlugin('onebot-a', { platform: 'onebot', sessionTyp
 
 /** 会话管理与 onebot 的适配器，记忆后端是 mem；给了 logHub 时告警及以上的日志交给它 */
 async function setup(mem = fakeMemory(), logHub?: LogHub) {
-  const app = new App(logHub ? { logLevel: 'warn', logHub } : { logLevel: 'error' });
+  const app = new App({ logger: logHub ? new DefaultLogger('app', 'warn', logHub) : silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, sessionManager });
@@ -259,7 +261,7 @@ describe('isRetired：删过、不会再回来的会话 id', () => {
     const preferred = fakeMemory();
     const retiredThere = await deletedRoom(preferred);
     const fallback = fakeMemory();
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const host = app.bind({ provide, sessionManager });
@@ -392,7 +394,7 @@ describe('generationOf：删过几次，跟会话表一起存', () => {
       { op: 'put', namespace: 'sessions-deletions', key: 'zz-there', data: { times: 2 } },
     ]);
     const fallback = fakeMemory();
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const host = app.bind({ provide, sessionManager });
@@ -422,7 +424,7 @@ describe('generationOf：删过几次，跟会话表一起存', () => {
       if (broken) throw new Error('<旧后端写不进>');
       return commit(ops);
     };
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const host = app.bind({ provide, sessionManager });

@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type ChatStreamChunk, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
-import { App, type LogEntry, LogHub, type PluginDefinition } from '../../packages/core/src/index.js';
+import { App, type PluginDefinition } from '../../packages/core/src/index.js';
 import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
 import ollama from '../../packages/plugin-llm-ollama/src/index.js';
 import openai from '../../packages/plugin-llm-openai/src/index.js';
+import { DefaultLogger, type LogEntry, LogHub } from '../../packages/schema-log/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 
@@ -53,8 +54,12 @@ function stubProvider(chatBody: string): void {
   );
 }
 
-async function loadModel(plugin: PluginDefinition, config: Record<string, unknown>, hub?: LogHub): Promise<LLMModel> {
-  const app = new App({ logLevel: 'warn', logHub: hub });
+async function loadModel(
+  plugin: PluginDefinition,
+  config: Record<string, unknown>,
+  hub = new LogHub(),
+): Promise<LLMModel> {
+  const app = new App({ logger: new DefaultLogger('app', 'warn', hub) });
   provideEvents(app);
   await registerNetwork(app);
   apps.push(app);

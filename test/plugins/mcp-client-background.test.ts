@@ -5,9 +5,9 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RegisteredTool, ToolExecutionResult } from '../../packages/api-tools/src/index.js';
 import { bridgeClientToTools } from '../../packages/plugin-mcp-client/src/index.js';
-import { silentLogger } from '../fixtures/authority.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 桥进来的 MCP 工具声明可转后台：调用带上执行器给这次调用的中止信号（中止时 SDK 向服务端发

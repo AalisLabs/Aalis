@@ -11,6 +11,7 @@ import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/in
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 历史消息的时间标注只加在发给模型的那一份上：存着的消息不变。内存记忆直接交出存着的消息对象，
@@ -25,7 +26,7 @@ afterEach(async () => {
 
 describe('历史消息的时间标注', () => {
   it('发给模型的历史带时间标注，存着的用户消息不带', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const recorder: ChatModelRequest[] = [];

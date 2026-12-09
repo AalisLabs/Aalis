@@ -7,7 +7,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { readRunFile } from '../../packages/cli/src/instance.js';
 import { fetchLanguage } from '../../packages/cli/src/language.js';
 import { connectSession, type SessionLink } from '../../packages/cli/src/transport.js';
-import { type Logger, provide } from '../../packages/core/src/index.js';
+import { provide } from '../../packages/core/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
@@ -26,7 +26,6 @@ import { registerNetwork } from '../fixtures/network.js';
 // 语言（全局层的语言链）；Cookie 改错了连不上，也取不到语言。
 // ════════════════════════════════════════════════════════════
 
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 const WEBUI = { host: '127.0.0.1', port: 0, autoOpen: false };
 
 const cleanups: Array<() => unknown> = [];
@@ -38,7 +37,7 @@ afterEach(async () => {
 async function startInstance() {
   const home = mkdtempSync(join(tmpdir(), 'aalis-cli-real-'));
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
-  const { app } = hostedApp({ plugins: { [i18nPlugin.name]: { language: ['en'] } } }, { logger: silent });
+  const { app } = hostedApp({ plugins: { [i18nPlugin.name]: { language: ['en'] } } });
   cleanups.push(() => app.stop());
   const paths = provideHostPaths(app, home);
   await registerHubs(app);

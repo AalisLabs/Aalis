@@ -152,14 +152,16 @@ describe('trigger-policy TTL 清扫', () => {
 // inbound:trigger 相位（走真实插件装配，不装 gateway 插件 / flow-control）
 // ════════════════════════════════════════════════════════════
 
-import { App, type LogEntry, LogHub, provide } from '@aalis/core';
+import { App, provide } from '@aalis/core';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { type Hooks, hooks } from '../../packages/api-hooks/src/index.js';
 import triggerPolicyPlugin from '../../packages/plugin-trigger-policy/src/index.js';
+import { DefaultLogger, type LogEntry, LogHub } from '../../packages/schema-log/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { phaseData } from '../fixtures/inbound-phase.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 /** 每条消息都达到计数阈值：非直触发的群消息一律判 interval，用来观察是否走到了意愿评估 */
 const EVERY_MESSAGE = { intervalMode: 'fixed', fixedInterval: 1 };
@@ -170,7 +172,7 @@ async function setupPolicy(
   personas: PersonaService[] = [],
   sessions?: Record<string, Record<string, unknown>>,
 ) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   await registerHubs(app);
   const host = app.bind({ provide, hooks });
   host.provide.use(gateway, {} as never); // 满足 required 依赖；相位判定本身不经过 gateway
@@ -395,7 +397,7 @@ describe('trigger-policy inbound:trigger（判定日志）', () => {
     logHub.onEntry(e => {
       if (e.message.startsWith('[trigger] 判定')) lines.push(e);
     });
-    const app = new App({ logLevel: 'debug', logHub });
+    const app = new App({ logger: new DefaultLogger('app', 'debug', logHub) });
     await registerHubs(app);
     const host = app.bind({ provide, hooks });
     host.provide.use(gateway, {} as never);
@@ -417,7 +419,7 @@ describe('trigger-policy inbound:trigger（判定日志）', () => {
     logHub.onEntry(e => {
       if (e.message.startsWith('[trigger] 判定')) lines.push(e.message);
     });
-    const app = new App({ logLevel: 'debug', logHub });
+    const app = new App({ logger: new DefaultLogger('app', 'debug', logHub) });
     await registerHubs(app);
     const host = app.bind({ provide, hooks });
     host.provide.use(gateway, {} as never);

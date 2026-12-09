@@ -2,7 +2,7 @@ import type { PluginManagerService, PluginStatusEntry } from '../types/index.js'
 import type { PluginEntry } from '../types/plugin.js';
 
 import { cloneConfigObject, ownConfigObject } from '../infrastructure/config-values.js';
-import { deferredLogger, type Logger, type LogWriter, summarizeError } from '../infrastructure/logger.js';
+import { deferredLogger, type Logger, type LogWriter } from '../infrastructure/logger.js';
 
 import { type DefinitionSpec, type PluginDefinition, validateDefinition } from '../composition/plugin-definition.js';
 
@@ -439,7 +439,6 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
         state,
         uses: entry.spec.deps.map(dep => ({ ...dep })),
         waitingFor: state === 'deactivating' ? entry.activation!.waitingFor : undefined,
-        error: errorOf(entry.failure),
         failure: entry.failure,
       };
     });
@@ -451,7 +450,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     if (!entry) return undefined;
     const { definition, config, failure } = entry;
     const state = stateOf(entry);
-    return { definition, instanceId, config: cloneConfigObject(config), state, error: errorOf(failure), failure };
+    return { definition, instanceId, config: cloneConfigObject(config), state, failure };
   }
 
   /**
@@ -525,9 +524,4 @@ async function finish(work?: Promise<unknown>): Promise<true> {
 /** 有激活在跑、没被定下要关的登记：已激活的，与仍在初始化的 */
 function running(entry: PluginRecord): boolean {
   return entry.activation !== undefined && !entry.activation.resources.disposed;
-}
-
-/** 投影给管理面的失败说明：由 failure 现算 */
-function errorOf(failure: unknown): string | undefined {
-  return failure === undefined ? undefined : summarizeError(failure);
 }

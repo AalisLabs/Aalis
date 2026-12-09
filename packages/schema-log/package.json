@@ -33,5 +33,5 @@
     "aalis",
     "aalis-schema"
   ],
-  "description": "日志记录类型与日志行编解码的共享契约"
+  "description": "日志的实现（DefaultLogger、LogHub）、记录类型、错误摘要与日志行编解码"
 }

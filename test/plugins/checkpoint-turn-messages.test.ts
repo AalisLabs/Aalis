@@ -34,6 +34,7 @@ import { fullCredential, storageDirsIn } from '../fixtures/reach.js';
 import { seedRooms } from '../fixtures/rooms.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 连对话回滚按回合认消息：一轮提交时记下属于这一轮的消息。这一轮收下的各条输入按它们记在会话历史里的时间戳认（归档交回的那一条
@@ -71,7 +72,7 @@ describe('连对话回滚只删这一轮的消息', () => {
   }) => {
     const base = mkdtempSync(join(tmpdir(), 'aalis-cp-turn-'));
     dirs.push(base);
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     provideHostPaths(app, base);
@@ -168,7 +169,7 @@ describe('连对话回滚只删这一轮的消息', () => {
   it('没有回复的一轮的回合记录（只带记录的事件标记）随这一轮一起删；提交之后告知这个会话能回滚的回合变了', async () => {
     const base = mkdtempSync(join(tmpdir(), 'aalis-cp-turn-'));
     dirs.push(base);
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     provideHostPaths(app, base);
@@ -213,7 +214,7 @@ describe('会话的时钟跑在墙钟前面', () => {
   it('会话里存着时间戳晚于此刻的一条：这一轮的输入与回复的时间戳都晚于这一轮结束时的墙钟，连对话回滚照样删全', async () => {
     const base = mkdtempSync(join(tmpdir(), 'aalis-cp-turn-'));
     dirs.push(base);
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     provideHostPaths(app, base);
@@ -250,7 +251,7 @@ describe('停机时还在跑的回合', () => {
   it('memory 提供者经 optional 依赖用到 checkpoint、两者成环：停机时提交照样记下这一轮的消息时间戳', async () => {
     const base = mkdtempSync(join(tmpdir(), 'aalis-cp-turn-'));
     dirs.push(base);
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     provideHostPaths(app, base);
@@ -292,7 +293,7 @@ describe('停机时还在跑的回合', () => {
   it('被定下要关之后、开始关之前才开始的一轮：清理时照样提交', async () => {
     const base = mkdtempSync(join(tmpdir(), 'aalis-cp-turn-'));
     dirs.push(base);
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     provideHostPaths(app, base);
@@ -355,7 +356,7 @@ describe('记忆的提供者在一轮进行中停用', () => {
   ])('这一轮结束后提供者又启用：连对话回滚删掉这一轮的消息（%s）', async (_name, editsFile) => {
     const base = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-cp-turn-')));
     dirs.push(base);
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     provideHostPaths(app, base);
@@ -424,7 +425,7 @@ describe('记忆的提供者自己撤回登记', () => {
   async function world() {
     const base = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-cp-turn-')));
     dirs.push(base);
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     provideHostPaths(app, base);
@@ -524,7 +525,7 @@ describe('连对话回滚读要删的各条', () => {
   async function world(range: { limit?: number; throws?: boolean; absent?: boolean } = {}) {
     const base = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-cp-turn-')));
     dirs.push(base);
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     provideHostPaths(app, base);

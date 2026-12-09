@@ -3,6 +3,7 @@ import { asr } from '../../packages/api-asr/src/index.js';
 import { App } from '../../packages/core/src/index.js';
 import asrOpenai from '../../packages/plugin-asr-openai/src/index.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // transcribe 的 fetch 此前不带 signal。调用方（plugin-media）与工具执行面都没有外层超时：
@@ -35,7 +36,7 @@ describe('plugin-asr-openai: 请求必须带超时', () => {
 
   /** 装载插件并捞出它 provide 的 asr 服务；激活闸会把没激活的插件静静留在 pending，故先核状态 */
   async function bootOpenai(config: Record<string, unknown>): Promise<App> {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerNetwork(app);
     await app.plugin(asrOpenai, config);

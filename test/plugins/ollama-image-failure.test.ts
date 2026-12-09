@@ -12,6 +12,7 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { provideEvents, registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 图片拿不到时的两种语义，由调用方经 requireImages 声明。
@@ -33,7 +34,7 @@ const UNREACHABLE = 'http://127.0.0.1:1/nope.png';
 const WAV_1B = 'data:audio/wav;base64,UklGRg==';
 
 async function makeModel(): Promise<LLMModel> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   await registerNetwork(app);
   // 启动时的模型发现与能力探测答空，不连本机的 Ollama
@@ -151,7 +152,7 @@ describe('Ollama 图片获取失败的两种语义', () => {
 describe('media 视觉识别的接线', () => {
   it('describe 调用向 model 声明了 requireImages', async () => {
     let seen: Record<string, unknown> | undefined;
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     const host = app.bind({ provide, llm, logger });
     host.provide.use(llm, {
       id: 'fake/vision',
@@ -179,7 +180,7 @@ describe('media 视觉识别的接线', () => {
 // ════════════════════════════════════════════════════════════
 describe('识别失败的如实上报', () => {
   it('失败写进描述位，且 successCount 不增', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     await registerHubs(app);
     const host = app.bind({ provide, services });
     host.provide.use(llm, {

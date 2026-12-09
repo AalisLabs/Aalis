@@ -3,16 +3,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { tools } from '../../packages/api-tools/src/index.js';
-import { App, LogHub, services } from '../../packages/core/src/index.js';
+import { App, services } from '../../packages/core/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import schedulerPlugin, { type SchedulerService, scheduler } from '../../packages/plugin-scheduler/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { provideSchedulerDeps } from '../fixtures/scheduler.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 动态任务整表落盘：激活时那次读若不是「文件不存在」而是别的失败（文件损坏、结构不对），
@@ -58,7 +60,7 @@ describe('scheduler 动态任务：加载失败后拒绝整表回写', () => {
   beforeEach(() => {
     base = mkdtempSync(join(tmpdir(), 'aalis-sched-load-'));
     mkdirSync(join(base, 'state'), { recursive: true });
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     provideEvents(app);
     provideHostPaths(app, base);
   });
@@ -155,7 +157,7 @@ describe('scheduler 动态任务：加载失败后拒绝整表回写', () => {
 
     await app.stop();
     rmSync(join(base, jobsFile));
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     provideEvents(app);
     provideHostPaths(app, base);
     await registerStorage();
@@ -170,7 +172,7 @@ describe('scheduler 动态任务：加载失败后拒绝整表回写', () => {
     logHub.onEntry(entry => {
       if (entry.level === 'warn' && entry.scope.includes('plugin-scheduler')) warnings.push(entry.message);
     });
-    app = new App({ logLevel: 'warn', logHub });
+    app = new App({ logger: new DefaultLogger('app', 'warn', logHub) });
     provideEvents(app);
     provideHostPaths(app, base);
     writeFileSync(join(base, jobsFile), '[{"name":"zz-old-1"');

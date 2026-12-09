@@ -6,9 +6,9 @@
 
 ## 概述
 
-写日志是 core 发给每个插件的 `logger`；读整个日志流是宿主的管理能力：日志里有用户消息、路径与报错细节，不随 `logger` 发给每个插件，要读的插件在 `uses` 里声明本服务，订阅归本次激活。历史在宿主那里（Node 宿主是数据目录的 `logs/latest.log`），core 只有实时的日志通道，所以读日志的服务由宿主提供，不进 core。
+写日志是 core 发给每个插件的 `logger`；读整个日志流是宿主的管理能力：日志里有用户消息、路径与报错细节，不随 `logger` 发给每个插件，要读的插件在 `uses` 里声明本服务，订阅归本次激活。历史在宿主那里（Node 宿主是数据目录的 `logs/latest.log`），core 只把日志写给宿主注入的 logger，日志的去处与历史都在宿主那里，所以读日志的服务由宿主提供，不进 core。
 
-本包定义 `hostLogs` 描述符（服务名 `host-logs`）与服务接口 `HostLogs`，不含实现。Node 宿主 `@aalis/runtime` 在根上独占提供它；其他宿主要给插件读日志，需自行 provide 本描述符。除了 core 与 runtime，`packages` 下的源码不引用 core 的日志中枢 `LogHub`（architecture 守卫 `test/architecture/log-hub-readers.test.ts` 会拦下）。
+本包定义 `hostLogs` 描述符（服务名 `host-logs`）与服务接口 `HostLogs`，不含实现。Node 宿主 `@aalis/runtime` 在根上独占提供它；其他宿主要给插件读日志，需自行 provide 本描述符。除了定义它的 `@aalis/schema-log` 与 runtime，`packages` 下的源码不引用日志中枢 `LogHub`（architecture 守卫 `test/architecture/log-hub-readers.test.ts` 会拦下）。
 
 ## 服务接口
 
@@ -26,7 +26,7 @@ interface HostLogs {
 
 ## Node 宿主的做法
 
-`start` 在登记任何插件之前，以 `createHostLogs(LogHub.default, fileLogger, app.logger)` 独占提供本服务：实时接默认日志中枢（runtime 不给 App 注入别的中枢），历史读本轮的 `logs/latest.log`（启动期的日志也写在里面）。读历史之前先等文件日志把已记下的写完；从文件末尾往前最多扫 16 MiB。
+`start` 在登记任何插件之前，以 `createHostLogs(logHub, fileLogger, app.logger)` 独占提供本服务：实时接 runtime 的日志中枢 `logHub`（`start` 给 App 造的 logger、终端与文件日志都接在它上面），历史读本轮的 `logs/latest.log`（启动期的日志也写在里面）。读历史之前先等文件日志把已记下的写完；从文件末尾往前最多扫 16 MiB。
 
 ## 使用
 

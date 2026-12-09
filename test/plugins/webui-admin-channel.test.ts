@@ -11,17 +11,9 @@ import {
   webuiClient,
   webuiServer,
 } from '../../packages/api-webui/src/index.js';
-import {
-  App,
-  type AppOptions,
-  DefaultLogger,
-  definePlugin,
-  type Logger,
-  LogHub,
-  provide,
-  services,
-} from '../../packages/core/src/index.js';
+import { App, type AppOptions, definePlugin, type Logger, provide, services } from '../../packages/core/src/index.js';
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideHostLogs } from '../fixtures/host-logs.js';
 import { provideEvents } from '../fixtures/hubs.js';
@@ -45,6 +37,8 @@ const WEBUI_CONFIG = { host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', f
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 const apps: App[] = [];
+/** host-logs 接的中枢：推给页面的日志从这里来 */
+const pageHub = new LogHub();
 const sockets: WebSocket[] = [];
 const rawSockets: Socket[] = [];
 const dirs: string[] = [];
@@ -55,12 +49,12 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-/** 在 app 上装 webui-server（前面的插件由 setup 装）并启动；推给页面的日志取 host-logs，它接进程级的默认中枢 */
+/** 在 app 上装 webui-server（前面的插件由 setup 装）并启动；推给页面的日志取 host-logs，它接 pageHub */
 async function start(app: App, setup?: (app: App) => Promise<void>) {
   apps.push(app);
   provideEvents(app);
   provideMemoryStorage(app);
-  provideHostLogs(app);
+  provideHostLogs(app, { hub: pageHub });
   const port = await freePort();
   await setup?.(app);
   await registerNetwork(app);
@@ -69,7 +63,7 @@ async function start(app: App, setup?: (app: App) => Promise<void>) {
   return port;
 }
 
-const quietApp = (options: Partial<AppOptions> = {}) => new App({ logLevel: 'error', logger: silent, ...options });
+const quietApp = (options: Partial<AppOptions> = {}) => new App({ logger: silent, ...options });
 
 /** 一条 /admin 连接：收到的事件按到达顺序留存 */
 async function openAdmin(port: number) {
@@ -99,14 +93,14 @@ describe('/admin 管理面推送', () => {
   });
 
   it('日志：订阅之后才推、退订之后不推，可以再订阅；认不出的消息只告警，连接照常', async () => {
-    // webui-server 自己的告警进这个中枢；推给页面的日志取 host-logs 接的默认中枢，探针往那里写
+    // webui-server 自己的告警进这个中枢；推给页面的日志取 host-logs 接的 pageHub，探针往那里写
     const hub = new LogHub();
     const warns: string[] = [];
     hub.onEntry(e => {
       if (e.level === 'warn' && e.message.startsWith('WebUI /admin')) warns.push(e.message);
     });
-    const port = await start(new App({ logLevel: 'warn', logHub: hub }));
-    const probe = new DefaultLogger('admin-probe', 'info');
+    const port = await start(new App({ logger: new DefaultLogger('app', 'warn', hub) }));
+    const probe = new DefaultLogger('admin-probe', 'info', pageHub);
     const a = await openAdmin(port);
     const b = await openAdmin(port);
 
@@ -166,7 +160,7 @@ describe('/admin 管理面推送', () => {
   });
 
   it('宿主配置文档变了（host-config 的 watch）：推 plugins.changed，插件详情与界面语言据它重取', async () => {
-    const { app } = hostedApp({}, { logger: silent });
+    const { app } = hostedApp();
     const port = await start(app);
     const a = await openAdmin(port);
     const doc = app.bind({ hostConfig }).hostConfig.use;
@@ -223,7 +217,7 @@ describe('/admin 管理面推送', () => {
         provide.use(webuiClient, { getClientDir: () => dir });
       },
     });
-    const { app } = hostedApp({}, { logger: silent });
+    const { app } = hostedApp();
     const port = await start(app, async app => void (await app.plugin(client)));
     const a = await openAdmin(port);
 
@@ -260,7 +254,7 @@ describe('/admin 管理面推送', () => {
       warn: (...args) => void (String(args[0]).includes('前端提供者') && orphaned.push(String(args[0]))),
       child: () => logger,
     };
-    const app = quietApp({ logLevel: 'info', logger });
+    const app = quietApp({ logger });
     const port = await start(app, async app => void (await app.plugin(clientOf('zz-client-late-seat', 'B'))));
     // 开门之前的插件变化不重挂：启动只挂一次
     expect(mounts).toHaveLength(1);

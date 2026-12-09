@@ -13,6 +13,7 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { inputFromLastUser } from '../fixtures/turn-input.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 只召回本会话（跨会话召回关着，或 memory_recall 传 scope: session）时，检索把 { sessionId: 当前会话 } 作为 filter 交给存储，
@@ -51,7 +52,7 @@ afterEach(async () => {
  * honorsFilter 为 false 时不认 filter，照旧交回全库最近的
  */
 async function setup(crossSessionRecall: boolean, honorsFilter = true) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide });

@@ -9,6 +9,7 @@ import { RelationService, RelationStore } from '../../packages/plugin-user-relat
 import type { TextRef } from '../../packages/schema-i18n/src/index.js';
 import { renderIn } from '../fixtures/host-language.js';
 import { ref } from '../fixtures/service-ref.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // pruneOrphans 一趟收敛：删完悬空边后，"被引用"的统计必须只看存活边。
@@ -17,7 +18,7 @@ import { ref } from '../fixtures/service-ref.js';
 // ════════════════════════════════════════════════════════════
 
 async function makeService() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   await app.plugin(memoryInMemory);
   // 激活闸下「没激活」不报错，核一下状态，别让空存储伪装成绿
   const state = app.plugins.getPlugin(memoryInMemory.name)?.state;

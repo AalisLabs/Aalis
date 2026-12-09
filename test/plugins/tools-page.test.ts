@@ -9,6 +9,7 @@ import { renderIn } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 工具的设置页：过登记门槛，表格列全部登记（含限场所的与以 alias 露出的），写露出的名字、说明、来源、场所与让位给谁；选中一行
@@ -44,7 +45,7 @@ async function boot({ fail = false }: { fail?: boolean } = {}) {
     calls.push(what);
     if (fail) throw new Error(`EACCES: permission denied, ${what}`);
   };
-  app = new App({ logLevel: 'error' });
+  app = new App({ logger: silentLogger() });
   await registerHubs(app);
   pages = pageHost();
   app.bind({ provide }).provide.use(webuiServer, pages.service);

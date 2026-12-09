@@ -23,6 +23,7 @@ import { registerNetwork } from '../fixtures/network.js';
 import { modelRef, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 看图方式四档（自动、主模型、识图模型、不识别）与前后台识图模型：
@@ -354,7 +355,7 @@ function sees(id: string, description: string): LLMModel {
 async function boot(config: Record<string, unknown>, sessions: Record<string, Record<string, unknown>> = {}) {
   landInMemory();
   const store = { writeFile: async () => {} } as unknown as StorageService;
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, services, media });

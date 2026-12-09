@@ -377,7 +377,7 @@ export const CORE_CONFIG_SCHEMA: ConfigSchema = {
 };
 
 /**
- * 宿主配置里只在启动时读、改了要重启才生效的核心键：runtime 启动时读它们交给 core，WebUI 设置页据此标「重启后生效」。
+ * 宿主配置里只在启动时读、改了要重启才生效的核心键：WebUI 设置页据此标「重启后生效」。
  * runtime 改了哪些键只在启动时读，同步改这一份
  */
 export const CORE_RESTART_KEYS: readonly string[] = ['logLevel'];
@@ -652,7 +652,7 @@ export function removeExtraFields(
 /**
  * 配置错误：name 为 `ConfigError`，不带 stack。插件因配置缺失或不可用而无法激活时在 apply 里抛出。
  *
- * 实例照常转入 error 态，但这不是程序出错：core 的 DefaultLogger 对没有 stack 的错误只写「名称: 消息」，
+ * 实例照常转入 error 态，但这不是程序出错：日志（`@aalis/schema-log` 的 DefaultLogger）对没有 stack 的错误只写「名称: 消息」，
  * 激活失败日志因此只有一行，不像程序崩溃。缺必填项用 {@link missingConfigError}。
  * 收文字对象时挂上它（schema-i18n 的 withText，name 不变），出口按读者语言显示，message 是它的原文。
  */

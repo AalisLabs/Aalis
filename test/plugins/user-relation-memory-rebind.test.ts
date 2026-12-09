@@ -7,6 +7,7 @@ import userRelationPlugin from '../../packages/plugin-user-relation/src/index.js
 import { registerHubs } from '../fixtures/hubs.js';
 import { ref } from '../fixtures/service-ref.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // user-relation 每次调用解析当前 memory 胜者。
@@ -73,7 +74,7 @@ afterEach(async () => {
 
 describe('plugin-user-relation: memory 换胜者后读写跟随当前胜者', () => {
   it('偏好切到另一个提供者后，指令的读写落到新胜者，插件不重启', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const low = new StubMemory();

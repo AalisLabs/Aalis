@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { App, definePlugin, defineService, provide, services } from '../../packages/core/src/index.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -8,7 +9,7 @@ afterEach(async () => {
 
 describe('follow 串行交接在旧清理同步改了选中的那一家时仍成立（规则 11）', () => {
   it('旧清理的 Promise 落定前不挂新实例；落定后挂的是清理里改选的那一家', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     const S = defineService<{ name: string }>('t:reentry:s');
     const host = app.bind({ provide, services });

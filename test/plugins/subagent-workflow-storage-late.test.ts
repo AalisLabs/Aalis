@@ -15,6 +15,7 @@ import { passingReach } from '../fixtures/reach.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 子代理插件的工作流依赖的服务晚于本插件上线或中途下线：
@@ -60,7 +61,7 @@ describe('工作流：依赖晚于本插件上线或中途下线', () => {
     base = mkdtempSync(join(tmpdir(), 'aalis-wf-late-'));
     mkdirSync(join(base, 'state', 'plugins', 'subagent'), { recursive: true });
     mkdirSync(join(base, 'self', 'subagent'), { recursive: true });
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     await registerHubs(app);
     provideHostPaths(app, base);
     // 写与删编排定义要交判定：放行一切的替身

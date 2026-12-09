@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { App, definePlugin, defineService, provide, services } from '../../packages/core/src/index.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 一条登记归登记它的那次激活，不看条目的逻辑身份（entryId）：inspect 每一条的 seat 是登记方的位次（宿主的根是空串，
 // 插件是它的实例 id），登记方关闭时它的条目随之撤回。
@@ -11,7 +12,7 @@ afterEach(async () => {
 });
 
 function world() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   const host = app.bind({ provide, services });
   /** 该服务此刻各条的逻辑身份与位次 */

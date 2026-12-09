@@ -15,6 +15,7 @@ import {
   provide,
   services,
 } from '../../packages/core/src/index.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 内置能力（config / services / provide）、插件元数据随定义携带、插件自己的配置视图。
 
@@ -82,7 +83,7 @@ describe('内置能力', () => {
 
   it('provide 的 entryId：条目取给定的逻辑身份（如托管的前端包名，core 不检查格式），清理仍归登记它的激活（规则 1、3；接口约定「发布的选项」）', async () => {
     const face = defineService<{ dir: string }>('__t:face');
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await app.plugin(
       definePlugin({

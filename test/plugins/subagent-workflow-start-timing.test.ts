@@ -13,6 +13,7 @@ import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
 import { passingReach } from '../fixtures/reach.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // cron、interval、once 与事件触发从本插件激活起就开始，不等别的插件：一个插件初始化一直不结束时，到点的 cron 与 interval 照样
@@ -56,7 +57,7 @@ afterEach(async () => {
  * slow 为真时先登记一个初始化一直不结束的插件
  */
 async function boot(files: MemoryFiles, slow = false) {
-  const instance = new App({ logLevel: 'error' });
+  const instance = new App({ logger: silentLogger() });
   app = instance;
   await registerHubs(instance);
   const host = instance.bind({ provide, tools: toolsService });

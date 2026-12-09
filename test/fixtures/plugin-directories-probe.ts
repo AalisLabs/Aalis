@@ -4,13 +4,14 @@
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { DefaultLogger, type PluginDefinition } from '../../packages/core/src/index.js';
+import type { PluginDefinition } from '../../packages/core/src/index.js';
 import { createNodeModulesPluginLoader } from '../../packages/runtime/src/node-modules-loader.js';
 import { withPluginDirectories } from '../../packages/runtime/src/plugin-directories.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 真实路径：加载器交回的包目录是解开符号链接之后的，下面按目录认包
 const base = realpathSync(process.argv[2] as string);
-const logger = new DefaultLogger('myapp:loader');
+const logger = silentLogger();
 const app = join(base, 'app');
 const pluginDir = join(base, 'data', 'plugins');
 

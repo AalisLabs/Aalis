@@ -44,6 +44,7 @@ export {
 } from './data-dir.js';
 export { appendCrashLog, type FileLoggerHandle, setupFileLogger } from './file-logger.js';
 export { createHostLogs } from './host-logs.js';
+export { logHub } from './log-hub.js';
 export { createNodeModulesPluginLoader } from './node-modules-loader.js';
 export {
   createPluginDiscovery,

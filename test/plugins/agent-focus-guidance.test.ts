@@ -10,6 +10,7 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { sessionInfoOf } from '../fixtures/rooms.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 群聊焦点指引：多方与否取会话管理里根会话记下的聊天窗口（建档时按出生平台的适配器声明算出），每轮开轮时取一次，不按每条
@@ -24,7 +25,7 @@ afterEach(async () => {
 
 async function boot() {
   const recorder: ChatModelRequest[] = [];
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   app.bind({ provide }).provide.use(sessionManager, {

@@ -5,9 +5,10 @@ import type { App } from '../../packages/core/src/index.js';
 import { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { FromTurn, IncomingMessage } from '../../packages/schema-message/src/index.js';
-import { mkConfig, noFileStorage, silentLogger } from '../fixtures/authority.js';
+import { mkConfig, noFileStorage } from '../fixtures/authority.js';
 import { type SubagentHubOptions, startSubagentHub } from '../fixtures/subagent.js';
 import { type RequestDraft, toolContext } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话之间传话只有 session_send：给本会话树里的会话（子代理、父会话、兄弟）或别的根会话。to 写 id 或名字：id 认本树的会话与别的

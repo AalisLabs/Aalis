@@ -64,7 +64,6 @@ interface PluginEntry {
   instanceId: string;
   config: Record<string, unknown>;
   state: PluginState;
-  error?: string;    // 由 failure 现算
   failure?: unknown; // 激活失败时抛出的原值
 }
 
@@ -72,7 +71,7 @@ type CoreFailureCode = 'exclusive-conflict' | 'service-unavailable';
 
 ```
 
-公开类型不声明内部激活记录。`getPlugin()` 交出调用时刻的浅快照：之后的状态变化不改它，要最新的就再调一次或看 `getStatus()`，写它也进不了注册表；`config` 是当前配置的一份拷贝，`definition` 是这条登记的定义对象（登记时交的，`reload` 换过就是换上的那一个；字段在交来时已取定，改它不生效），状态与配置变更须经管理 API。状态摘要 `PluginStatusEntry` 同样带 `error` 与 `failure`，另含 `waitingFor`（只在 `deactivating` 时有：它还在等的别的激活的 id，空数组就是在等它自己的初始化、撤回或清理）；`uses` 是完整声明的快照，每项为 `{ key, service, kind: 'required' | 'optional' }`，保留参数别名，零声明为 `[]`。Core 基础服务也计入。配置详情经 `getPlugin(instanceId)` 从 `entry.config` / `entry.definition` 读取。
+公开类型不声明内部激活记录。`getPlugin()` 交出调用时刻的浅快照：之后的状态变化不改它，要最新的就再调一次或看 `getStatus()`，写它也进不了注册表；`config` 是当前配置的一份拷贝，`definition` 是这条登记的定义对象（登记时交的，`reload` 换过就是换上的那一个；字段在交来时已取定，改它不生效），状态与配置变更须经管理 API。状态摘要 `PluginStatusEntry` 同样带 `failure`，另含 `waitingFor`（只在 `deactivating` 时有：它还在等的别的激活的 id，空数组就是在等它自己的初始化、撤回或清理）；`uses` 是完整声明的快照，每项为 `{ key, service, kind: 'required' | 'optional' }`，保留参数别名，零声明为 `[]`。Core 基础服务也计入。配置详情经 `getPlugin(instanceId)` 从 `entry.config` / `entry.definition` 读取。
 
 ---
 
@@ -179,7 +178,7 @@ core 不持配置文档，也不导出配置类型；插件自己的配置视图
 
 表单词汇（`ConfigSchema` / `SchemaField` / …）在 `@aalis/schema-config`。权限词汇（`OperationPolicy`、`Threshold` 等）在 `@aalis/api-authority`。
 
-日志接口与通道：`Logger` / `LogHub` / `DefaultLogger`，日志记录类型 `LogEntry` / `LogLevel`。`LogHub` 的单个监听器抛错（含返回被拒的 Promise）不影响其余监听器，也不让日志调用抛出；监听器本身就是日志的去处，它的错误不再上报。`DefaultLogger` 把附加参数渲染到消息末尾：错误对象输出 stack，其后沿 `cause` 逐层另起一行、以 `[cause] 名称: 消息` 开头（至多 5 层，循环引用与超出层数时末行写明），`AggregateError` 另列 `[errors] N 项` 并逐项缩进列出（至多 10 条），多行消息原样续行；只有最外层带 stack，不展开错误对象的其它属性。行编解码 `formatLogLine` / `parseLogLine` 由 `@aalis/schema-log` 提供，它以 peer 依赖引用 Core 的记录类型。
+日志：core 只定接口 `Logger`（四个日志方法与 `child`），实现由宿主经 `AppOptions.logger` 注入。现成的实现与记录类型在 `@aalis/schema-log`：`DefaultLogger` / `LogHub`、`LogEntry` / `LogLevel`、行编解码 `formatLogLine` / `parseLogLine` 与抛出值的一行摘要 `summarizeError`，各自的行为见该包的 README。
 
 ---
 

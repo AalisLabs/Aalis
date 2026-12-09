@@ -24,7 +24,7 @@ afterEach(async () => {
 });
 async function makeApp() {
   const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };
-  const app = new App({ logLevel: 'error', logger });
+  const app = new App({ logger });
   apps.push(app);
   await registerHubs(app);
   return app;

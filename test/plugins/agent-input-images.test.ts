@@ -31,6 +31,7 @@ import { sessionTableManager } from '../fixtures/session-table.js';
 import { callTool, StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 她这一轮的输入自己带的图：这一轮的图交原图给主模型时（看图方式自动且主模型能看图，或看图方式是主模型），进这一轮之前不等这张
@@ -117,7 +118,7 @@ async function boot({
   decide?: ConstructorParameters<typeof StepModel>[0];
 } = {}) {
   const log = warns ? recordingLogger(warns) : errors ? errorLogger(errors) : silent;
-  const app = new App(warns || errors ? { logger: log } : { logLevel: 'error' });
+  const app = new App({ logger: warns || errors ? log : silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks, memory, messageArchive, agent });

@@ -20,6 +20,7 @@ import { registerNetwork } from '../fixtures/network.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { accepted } from '../helpers/accepted.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // onebot 入站的先后：同一个会话里先收到的先交出去。带附件的消息要等附件落盘才交、合并转发要等摘要写完才交，后收到的
@@ -89,7 +90,7 @@ async function boot({
   /** 给了：摘要模型的回答由它定，不停在 landing 上 */
   summarize?: (request: SummaryRequest) => Promise<string>;
   /** 给了：并进应用的选项 */
-  options?: AppOptions;
+  options?: Partial<AppOptions>;
   /** 给了：登记成媒体服务（合并转发里的媒体由它识别） */
   mediaService?: Partial<MediaService>;
 } = {}) {
@@ -122,7 +123,7 @@ async function boot({
     });
   });
 
-  const app = new App({ logLevel: 'error', ...options });
+  const app = new App({ logger: silentLogger(), ...options });
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);

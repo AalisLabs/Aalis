@@ -12,6 +12,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 她的回复落库时记下的自身账号随窗口：子会话没有窗口，取根会话的。多账号时，在后上线的账号所在的群里建的子任务，
@@ -46,7 +47,7 @@ afterEach(async () => {
 
 describe('回复记下的自身账号随窗口', () => {
   it('多账号时群里建的子任务：回复记的是群所在的账号', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     await app.plugin(createMockLLMPlugin({ responses: [{ content: '<回复>' }] }));

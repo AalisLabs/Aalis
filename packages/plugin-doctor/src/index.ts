@@ -300,7 +300,7 @@ function registerBuiltinChecks(
       const pm = plugins.use;
       const status = pm.getStatus();
       // 失败按失败说明认：初始化失败、回滚还没做完的仍显示 deactivating
-      const errored = status.filter(s => s.error !== undefined);
+      const errored = status.filter(s => s.failure !== undefined);
       const active = status.filter(s => s.state === 'active');
       const closing = status.filter(s => s.state === 'deactivating');
       // 缺与在等：与 WebUI 同一判据（api-doctor），缺的沿链追到根；只在等提供者启动的不算未就绪。

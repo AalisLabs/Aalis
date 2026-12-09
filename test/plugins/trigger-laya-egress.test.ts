@@ -10,6 +10,7 @@ import { phaseData } from '../fixtures/inbound-phase.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { fakeEgress } from '../helpers/fake-egress.js';
 import { loopbackOnly } from '../helpers/loopback-only.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // trigger-laya 连判定侧车（配置里的 endpoint）走本实例的出口：一条群消息的判定请求与诊断项对 /health 的探测。侧车地址写
@@ -26,7 +27,7 @@ afterEach(async () => {
 it('trigger-laya 的连接经它的出口', async () => {
   const proxy = await fakeEgress();
   cleanups.push(proxy.close);
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.unshift(() => app.stop());
   await registerHubs(app);
   const host = app.bind({ provide, hooks });

@@ -15,6 +15,7 @@ import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import memorySummary from '../../packages/plugin-memory-summary/src/index.js';
 import messageArchive from '../../packages/plugin-message-archive/src/index.js';
 import type { TurnRecord } from '../../packages/schema-message/src/index.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 import { registerHubs } from './hubs.js';
 
 /**
@@ -83,9 +84,9 @@ export const requestTokens = (request: ChatModelRequest) =>
 export async function setupSummary(
   config: Record<string, unknown> = {},
   model: LLMModel = fakeSummaryLLM().model,
-  logger?: Logger,
+  logger: Logger = silentLogger(),
 ) {
-  const app = new App({ logLevel: 'error', logger });
+  const app = new App({ logger });
   await registerHubs(app);
   const host = app.bind({ provide, services, hooks, events });
   await app.plugin(memoryInMemory);

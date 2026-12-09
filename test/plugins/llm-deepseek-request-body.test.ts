@@ -5,6 +5,7 @@ import { App, services } from '../../packages/core/src/index.js';
 import deepseekPlugin from '../../packages/plugin-llm-deepseek/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // plugin-llm-deepseek 的请求体里 DeepSeek 自己的字段：用桩 fetch 截下 chat 与 chatStream 各一次的请求体。强制 JSON 输出只对
 // 不带工具的请求生效（json_object 与工具调用互斥）；strictToolCalls 开着时工具定义一律 strict，关着时沿用工具自己声明的；
@@ -43,7 +44,7 @@ function stubFetch(bodies: Body[]): void {
 async function bodiesOf(config: Record<string, unknown>, request: Partial<ChatModelRequest> = {}): Promise<Body[]> {
   const bodies: Body[] = [];
   stubFetch(bodies);
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   await registerNetwork(app);
   await app.plugin(deepseekPlugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid', ...config });

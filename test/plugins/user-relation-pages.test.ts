@@ -8,6 +8,7 @@ import { registerRelationPages } from '../../packages/plugin-user-relation/src/w
 import { localize, resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 关系图页与原始数据页：经 webui-server 的真实登记表登记（质量门槛）、取数与调动作（闸门）。
@@ -31,7 +32,7 @@ afterEach(async () => {
 });
 
 async function boot() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   const pages = pageHost();
   running.push({ app, pages });
   app.bind({ provide }).provide.use(webuiServer, pages.service);
@@ -210,7 +211,7 @@ describe('关系图原始数据页', () => {
 
 describe('关系图的疏密配置', () => {
   async function spacingWith(config: Record<string, unknown>) {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     const pages = pageHost();
     running.push({ app, pages });
     await registerHubs(app);

@@ -8,6 +8,7 @@ import personaPlugin from '../../packages/plugin-persona/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 子会话（有父会话的会话）不带人设：系统提示里没有人设卡、会话级额外提示与结构化输出说明，易变上下文里没有上一轮状态，回复不经
@@ -34,7 +35,7 @@ afterEach(async () => {
 });
 
 async function boot() {
-  app = new App({ logLevel: 'error' });
+  app = new App({ logger: silentLogger() });
   await registerHubs(app);
   const host = app.bind({ provide, services, hooks });
   host.provide.use(storage, memoryStorage(new Map([['self:/persona/default.yaml', CARD]])));

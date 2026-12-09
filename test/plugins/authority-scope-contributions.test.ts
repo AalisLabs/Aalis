@@ -18,6 +18,7 @@ import { memoryStorage } from '../fixtures/memory-storage.js';
 import { pageHost } from '../fixtures/page-host.js';
 import { type ReachDirs, reachDirs, removeDirs, startReach } from '../fixtures/reach-host.js';
 import { provideSchedulerDeps } from '../fixtures/scheduler.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 判范围的插件把范围的说明按「对象:动作」交给贡献点 authority:scope：触及交本机的读、写、跑命令与联网（前三项随档位变），会话管理交
@@ -128,7 +129,7 @@ describe('范围的说明', () => {
   });
 
   it('定时任务交操作定时任务，固定、不随设置变：删、停、恢复按任务的主人判', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const host = app.bind({ provide });
@@ -147,7 +148,7 @@ describe('范围的说明', () => {
   });
 
   it('发布审核交操作作品，固定、不随设置变：更新与下线按作品的主人判', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const host = app.bind({ provide });
@@ -166,7 +167,7 @@ describe('范围的说明', () => {
   });
 
   it('OneBot 工具不交范围说明：发群公告按操作别的会话判', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const host = app.bind({ provide });

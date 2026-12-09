@@ -6,6 +6,7 @@ import { defineTexts, type LocalizeSkip } from '../../packages/schema-i18n/src/i
 import { provideHostLanguage } from '../fixtures/host-language.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { expectProcessTimeZoneDistinct } from '../fixtures/process-time-zone.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // localizeFor：出口的统一写法。i18n 在场时交给服务的 render，缺席时按原文语言重新渲染（带转义，时间按服务进程的时区）；
@@ -86,7 +87,7 @@ describe('outputLanguageFor', () => {
   });
 
   it('i18n 在场：取读者语言链的第一项，写成「自称（标签）」；没有语言包的语言照取', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     provideEvents(app);
     apps.push(app);
     const setLanguage = provideHostLanguage(app, ['ja-JP', 'zh-CN']);

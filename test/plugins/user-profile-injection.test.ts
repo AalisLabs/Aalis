@@ -10,6 +10,7 @@ import userProfilePlugin from '../../packages/plugin-user-profile/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 关系分只给真人的话：她回复的点名与插话叠加增量，每条归档的入站加旁观增量；带来源的注入（子任务的任务消息、好友申请通知等）
@@ -25,7 +26,7 @@ afterEach(async () => {
 });
 
 async function boot() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   await app.plugin(stepModelPlugin(new StepModel(() => ({ content: '好' }))));

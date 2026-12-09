@@ -8,6 +8,7 @@ import media from '../../packages/plugin-media/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 图片描述缓存是模块级共享的：本插件这次激活关掉时（onDispose）落盘一次，之后晚到的描述只进内存、不再由这次激活排落盘定时器，
@@ -25,7 +26,7 @@ afterEach(async () => {
 /** 装上真插件：存储是只记写入的替身，读盘由 readFile 定；交回 App 与写过的地址 */
 async function boot(readFile: (uri: string) => Promise<unknown>) {
   const writes: string[] = [];
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide });

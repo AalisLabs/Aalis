@@ -3,7 +3,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { processService } from '@aalis/api-process';
 import { storage } from '@aalis/api-storage';
-import { App, type Logger, LogHub, provide } from '@aalis/core';
+import { App, type Logger, provide } from '@aalis/core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
@@ -43,6 +43,7 @@ vi.mock(import('../../packages/plugin-media/src/ffmpeg.js'), async importOrigina
 });
 
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 
 const dataUrl = (mime: string, bytes: Uint8Array) => `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`;
@@ -396,7 +397,7 @@ describe('agent:llm:before 中间件接线', () => {
     hub.onEntry(entry => {
       if (entry.level === 'error') errors.push(entry.message);
     });
-    const app = new App({ logLevel: 'error', logHub: hub });
+    const app = new App({ logger: new DefaultLogger('app', 'error', hub) });
     await registerHubs(app);
     const host = app.bind({ provide, hooks });
     host.provide.use(processService, {} as never);

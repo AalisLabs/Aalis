@@ -6,6 +6,7 @@ import { App, provide } from '../../packages/core/src/index.js';
 import userProfile from '../../packages/plugin-user-profile/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 先读后改再写的路径必须严格读取：getMetadata 抛错时中止本次写入，只有返回空才算「不存在」。
@@ -87,7 +88,7 @@ afterEach(async () => {
 });
 
 async function setup(config: Record<string, unknown>, history: Message[] = []) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events });

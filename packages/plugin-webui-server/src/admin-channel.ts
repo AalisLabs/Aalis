@@ -8,7 +8,8 @@
 // ============================================================
 
 import type { LogFilter, WebuiAdminEvent } from '@aalis/api-webui';
-import type { LogEntry, Logger } from '@aalis/core';
+import type { Logger } from '@aalis/core';
+import type { LogEntry } from '@aalis/schema-log';
 import { WebSocket } from 'ws';
 import { parseLogFilter } from './logs.js';
 

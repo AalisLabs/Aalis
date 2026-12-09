@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { App, DefaultLogger, definePlugin, defineService, optional, provide } from '../../packages/core/src/index.js';
+import { App, definePlugin, defineService, optional, provide } from '../../packages/core/src/index.js';
 import { Resources } from '../../packages/core/src/infrastructure/resources.js';
 import { ActivationHost } from '../../packages/core/src/orchestration/activation-host.js';
 import { ServiceContainer } from '../../packages/core/src/primitives/services.js';
 import { spawnActivation } from '../helpers/activation.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 插件变多、依赖链变长时，编排里量的几项次数不按平方涨。每条用例量一项，量的是次数，不量耗时：
@@ -12,7 +13,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 激活看一遍，找互相等的。
 // ════════════════════════════════════════════════════════════
 
-const log = new DefaultLogger('test', 'error');
+const log = silentLogger();
 
 /** fn 同步执行期间的 Map 查表次数 */
 function mapLookups(fn: () => void): number {
@@ -575,7 +576,7 @@ describe('插件与提供者变多时，判定谁随之被拿下时逐条看登�
    * x 的条目要走，必需 ground 的插件都得重新证明站得住。related 给 false 时 x 什么都不发布
    */
   async function looks(shape: keyof typeof shapes, count: number, related = true): Promise<number> {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     const [ground] = services('ground', 1);
     app.bind({ provide }).provide.use(ground, {});
     const definitions = [
@@ -617,7 +618,7 @@ describe('插件与提供者变多时，判定谁随之被拿下时逐条看登�
   // ownersOf 交出的条数因此随两者的乘积涨，不在这里量；这里量判定与点名各自向容器问的次数
   it('底层提供者撤回登记，count 家提供者与 count 个依赖方随它被拿下：规模翻两番，逐条问登记的次数不到八倍', async () => {
     const asked = async (count: number): Promise<number> => {
-      const app = new App({ logLevel: 'error' });
+      const app = new App({ logger: silentLogger() });
       const [floor, shared] = services('loss', 2);
       let off!: () => void;
       const base = definePlugin({

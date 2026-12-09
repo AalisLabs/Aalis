@@ -9,6 +9,7 @@ import {
   provide,
   type ServiceSelection,
 } from '../../packages/core/src/index.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 类型推导：uses 声明 → apply 参数。负向用例用 @ts-expect-error 标出——该行若不再报错，
@@ -105,7 +106,7 @@ describe('uses → apply 的类型推导', () => {
         caps.provide.use(kv, { fetch: () => 1 });
       },
     });
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await app.plugin(plugin);
     const status = app.plugins.getStatus().find(p => p.instanceId === 'typed');
@@ -129,7 +130,7 @@ describe('uses → apply 的类型推导', () => {
 
   it('不声明任何能力的插件照样合法（归属与关闭由框架管理，不取决于声明了什么）（规则 6）', async () => {
     const bare = definePlugin({ name: 'bare', apply() {} });
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await app.plugin(bare);
     expect(app.plugins.getPlugin('bare')?.state).toBe('active');
@@ -158,7 +159,7 @@ describe('定义对象的 uses / apply', () => {
 
   it('apply 非函数：definePlugin 抛；手写 register 返回 false 且不登记（规则 15）', async () => {
     expect(() => definePlugin(asDef({ name: 'no-apply' }))).toThrow('插件 "no-apply" 的 apply 必须是函数');
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     expect(app.plugins.register(asDef({ name: 'no-apply' }))).toBe(false);
     expect(app.plugins.getPlugin('no-apply')).toBeUndefined();

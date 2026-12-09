@@ -12,6 +12,7 @@ import { storedRoom } from '../fixtures/rooms.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 网关按先后：同一个会话的入站收录之后就排进一条队。记进聊天记录（agent 的 arrive）等前一条定了位置（记下了；没记的到交给
@@ -30,7 +31,7 @@ afterEach(async () => {
 const tick = () => new Promise(resolve => setTimeout(resolve, 20));
 
 async function setup() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks, gateway });

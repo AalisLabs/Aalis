@@ -72,9 +72,9 @@ function world(config: Partial<ConfigDocument>, { provideDoc = true, rejectSave 
     },
   };
   const { app, store } = provideDoc
-    ? hostedApp(config, { logger: silent, provider })
+    ? hostedApp(config, { provider })
     : {
-        app: new App({ logLevel: 'error', logger: silent }),
+        app: new App({ logger: silent }),
         store: createConfigStore({ logLevel: 'error', plugins: {}, ...config }, provider),
       };
   apps.push(app);
@@ -155,7 +155,7 @@ function stuckOnDispose(reusable = false) {
 async function restartFrom(saved: ConfigDocument[], definition: PluginDefinition) {
   const snapshot = saved.at(-1);
   if (!snapshot) throw new Error('从未落盘');
-  const { app, store } = hostedApp(structuredClone(snapshot), { logger: silent });
+  const { app, store } = hostedApp(structuredClone(snapshot));
   apps.push(app);
   await registerFromDoc(app, store, definition);
   return app.plugins.getPlugin(definition.name);

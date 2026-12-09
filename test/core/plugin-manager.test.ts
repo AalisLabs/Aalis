@@ -14,6 +14,7 @@ import {
 } from '../../packages/core/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // activating 窗口里的管理动作（unload / disable / reload 撞上还没返回的 apply）
 // 由 admin-during-activation.test.ts 守；本文件测调度的常规路径。
@@ -29,7 +30,7 @@ afterEach(async () => {
 });
 
 function makeApp(): { app: App; state: ScratchState } {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   return { app, state: { applied: [], disposed: [] } };
 }
@@ -119,7 +120,7 @@ describe('App plugin lifecycle', () => {
     await pluginsSettled(app);
     const entry = app.plugins.getPlugin('boom');
     expect(entry?.state).toBe('error');
-    expect(entry?.error).toContain('boom-detail');
+    expect(String(entry?.failure)).toContain('boom-detail');
   });
 
   it('同一份定义以不同的 instanceId 登记多次：各自激活、各自 dispose（规则 15）', async () => {
@@ -289,7 +290,7 @@ describe('激活归因与级联', () => {
 
     const victim = app.plugins.getPlugin('victim');
     expect(victim?.state).toBe('active');
-    expect(victim?.error).toBeUndefined();
+    expect(victim?.failure).toBeUndefined();
   });
 
   it('unload 提供者后，依赖它的下游级联转 pending（规则 8）', async () => {
@@ -334,7 +335,7 @@ describe('停机等根激活的清理（规则 16）', () => {
   const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
   it('stop：根激活的异步清理在 stop() 返回前完成', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     let rootCleaned = false;
     app.bind({ lifecycle }).lifecycle.use.onDispose(async () => {

@@ -13,6 +13,7 @@ import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { localDeps } from '../fixtures/local-deps.js';
 import { networkFor, registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // doc_add_image / ppt_add_image 的图片：
@@ -37,7 +38,7 @@ let base: string;
 const hang = { requested: 0, closed: 0 };
 
 beforeAll(async () => {
-  app = new App({ logLevel: 'error' });
+  app = new App({ logger: silentLogger() });
   await registerNetwork(app, { policy: { blockPrivate: false } }); // 只为连本机测试服务
   network = await networkFor(app, 'office-images');
   server = createServer((req, res) => {

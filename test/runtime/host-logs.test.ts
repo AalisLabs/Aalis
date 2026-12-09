@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hostLogs } from '../../packages/api-host-logs/src/index.js';
-import { App, DefaultLogger, definePlugin, type LogEntry, LogHub, provide } from '../../packages/core/src/index.js';
+import { App, definePlugin, provide } from '../../packages/core/src/index.js';
 import { createHostLogs } from '../../packages/runtime/src/host-logs.js';
-import { formatLogLine } from '../../packages/schema-log/src/index.js';
+import { DefaultLogger, formatLogLine, type LogEntry, LogHub } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
@@ -39,7 +39,7 @@ function world(snapshot: boolean) {
     write(taken ?? unwritten.splice(0));
   };
   const log = new DefaultLogger('aalis:zz-probe', 'debug', hub);
-  const app = new App({ logLevel: 'error', logHub: hub });
+  const app = new App({ logger: new DefaultLogger('app', 'error', hub) });
   apps.push(app);
   app.bind({ provide }).provide.use(hostLogs, createHostLogs(hub, { path, flush }, app.logger), { exclusive: true });
   return { app, log, release: gate.resolve };

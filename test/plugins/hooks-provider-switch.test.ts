@@ -6,6 +6,7 @@ import { Registry as ContributionTable } from '../../packages/plugin-contributio
 import { Registry as HookTable } from '../../packages/plugin-hooks/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 钩子与贡献点由插件提供之后，提供者本身会上下线或换人。本文件钉住这几种情形下的实际行为：
@@ -27,8 +28,8 @@ const apps: App[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
-function world(logger?: Logger): App {
-  const app = new App({ logLevel: 'error', logger });
+function world(logger: Logger = silentLogger()): App {
+  const app = new App({ logger });
   apps.push(app);
   return app;
 }

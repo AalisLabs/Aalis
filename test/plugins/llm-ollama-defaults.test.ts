@@ -4,6 +4,7 @@ import { App } from '../../packages/core/src/index.js';
 import ollamaPlugin from '../../packages/plugin-llm-ollama/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 没配回复上限与上下文长度时：回复上限 8192、上下文 32768，自带的后台抽取（关系图一次读约一万多、写两千多 token）照缺省装得下。
@@ -27,7 +28,7 @@ describe('plugin-llm-ollama: 回复上限与上下文的缺省', () => {
       sent.push(JSON.parse(String(init?.body)));
       return Response.json({ message: { role: 'assistant', content: '好的' }, done: true });
     }) as typeof fetch;
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     provideEvents(app);
     await registerNetwork(app);
     apps.push(app);

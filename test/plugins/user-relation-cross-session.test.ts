@@ -75,7 +75,7 @@ async function boot({
   injection = true,
   hot = 0,
 } = {}) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silent });
   apps.push(app);
   await registerHubs(app);
   await app.plugin(memoryInMemory);

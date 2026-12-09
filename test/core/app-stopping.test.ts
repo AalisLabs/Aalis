@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { App, definePlugin, lifecycle } from '../../packages/core/src/index.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // App.stopping：应用是否已开始停机，给持有 App 本体的宿主读。
@@ -13,7 +14,7 @@ afterEach(async () => {
 });
 
 function world() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   return app;
 }

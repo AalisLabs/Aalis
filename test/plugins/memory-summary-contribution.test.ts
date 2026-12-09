@@ -9,6 +9,7 @@ import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import memorySummary from '../../packages/plugin-memory-summary/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 测试从源码路径导入，api-agent 对 '@aalis/api-contributions' 的 declaration merging
 // 不在此路径生效，用 never 断言绕过键约束。
@@ -42,7 +43,7 @@ afterEach(async () => {
  * 贡献根本不会登记。所以这里总是先备齐服务，再装插件并核激活。
  */
 async function setup() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   await registerHubs(app);
   started.push(app);
   const host = app.bind({ provide, services });

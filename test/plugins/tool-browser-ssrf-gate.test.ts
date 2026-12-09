@@ -8,6 +8,7 @@ import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 浏览器经网络服务的本机代理连网（真 Chromium + 测试自己在本机启动的 http / udp 服务）：
@@ -211,7 +212,7 @@ afterAll(async () => {
 async function startBrowserTools(
   network: Record<string, unknown>,
 ): Promise<{ app: App; handlers: Record<string, Handler> }> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   const host = app.bind({ provide });
   const handlers: Record<string, Handler> = {};

@@ -178,8 +178,8 @@ const approval = (id: string, sessionId: string): Approval => ({
 
 /** 给了 doc 时 App 带配置文档（host-config），extra 按文档登记；没给时没有配置文档，extra 以空配置登记 */
 async function start(extra: Parameters<App['plugin']>[0][] = [], doc?: Partial<ConfigDocument>) {
-  const hosted = doc && hostedApp(doc, { logger: silent });
-  const app = hosted ? hosted.app : new App({ logLevel: 'error', logger: silent });
+  const hosted = doc && hostedApp(doc);
+  const app = hosted ? hosted.app : new App({ logger: silent });
   provideEvents(app);
   provideMemoryStorage(app);
   app.bind({ provide }).provide.use(pluginSource, {

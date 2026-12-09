@@ -5,6 +5,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ToolService.execute 的结果形态：handler 返回字符串或 {content, images}，execute 一律归一为
 // ToolExecutionResult；错误路径（未找到 / 参数校验 / 抛错）同样是 {content: JSON 错误}，
@@ -14,7 +15,7 @@ import { toolRequest } from '../fixtures/tool-call.js';
 const OPEN = { level: 0, confirm: false } as const;
 
 async function withTools(fn: (svc: ToolService) => Promise<void>): Promise<void> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
   await app.plugins.register(sessionValuesPlugin({}), {});

@@ -18,6 +18,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 /** 只有全局层（插件配置）时一个会话的参数：与插件按会话读的同一解析 */
 const settingsOf = (raw: Record<string, unknown>) =>
@@ -38,7 +39,7 @@ describe('flow-control 按会话的参数', () => {
   });
 
   it('激活后只管生效范围内的房间：WebUI 会话回复后不进冷却，群照常', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     try {
       await registerHubs(app);
       const host = app.bind({ events, provide, services });

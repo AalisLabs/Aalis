@@ -8,6 +8,7 @@ import triggerPolicyPlugin from '../../packages/plugin-trigger-policy/src/index.
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { phaseData } from '../fixtures/inbound-phase.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话删掉时清掉触发策略里它的状态：session 档按会话排的闲置定时器停掉，不再往删掉的会话里注入闲置提示；platform 档挑主动开聊的
@@ -39,7 +40,7 @@ afterEach(async () => {
 /** retired 是会话管理答删过的 id */
 async function setup(policy: Record<string, unknown>, retired = new Set<string>()) {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, hooks, events });

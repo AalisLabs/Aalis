@@ -1,7 +1,7 @@
 import { storage } from '@aalis/api-storage';
 import { tools } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
-import { App, type BoundOf, LogHub, provide, services } from '@aalis/core';
+import { App, type BoundOf, provide, services } from '@aalis/core';
 import type { LogEntry } from '@aalis/schema-log';
 import { describe, expect, it, vi } from 'vitest';
 import { authority } from '../../packages/api-authority/src/index.js';
@@ -11,6 +11,7 @@ import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import schedulerPlugin, { type SchedulerService, scheduler } from '../../packages/plugin-scheduler/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { renderIn } from '../fixtures/host-language.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
@@ -18,6 +19,7 @@ import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { provideSchedulerDeps } from '../fixtures/scheduler.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 计划任务页：新建与编辑是带输入的动作（编辑是行动作，按这一行预填），暂停与恢复按行状态显示。
@@ -66,7 +68,7 @@ async function withScheduler(
   const off = hub.onEntry((e: LogEntry) => {
     if (e.level === 'warn') warns.push(e.message);
   });
-  const app = new App({ logLevel: 'warn', logHub: hub });
+  const app = new App({ logger: new DefaultLogger('app', 'warn', hub) });
   provideEvents(app);
   const host = app.bind(uses);
   const store = memoryStorage();
@@ -475,7 +477,7 @@ describe('行上的动作', () => {
 
 describe('激活中的页面', () => {
   it('持久化文件读完之前页面不登记；读完后表格同时有配置文件与持久化文件里的任务', async () => {
-    const app = new App({ logLevel: 'warn' });
+    const app = new App({ logger: silentLogger() });
     provideEvents(app);
     const host = app.bind(uses);
     const store = memoryStorage({

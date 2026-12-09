@@ -6,7 +6,7 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import { sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
-import { type App, type Logger, provide } from '../../packages/core/src/index.js';
+import { type App, provide } from '../../packages/core/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
@@ -28,7 +28,6 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 
 const BG = 'zz_bg';
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 const apps: App[] = [];
 const homes: string[] = [];
@@ -39,7 +38,7 @@ afterEach(async () => {
 
 /** 全局语言（plugin-i18n 的配置段）是 language；返回后台任务推送里中断原因的取法 */
 async function setup({ withI18n = true, language }: { withI18n?: boolean; language: string[] }) {
-  const { app } = hostedApp(i18nSection(language), { logger: silent });
+  const { app } = hostedApp(i18nSection(language));
   apps.push(app);
   const home = mkdtempSync(join(tmpdir(), 'aalis-session-background-i18n-'));
   homes.push(home);

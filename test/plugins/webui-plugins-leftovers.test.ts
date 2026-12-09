@@ -1,4 +1,4 @@
-import type { Logger, PluginManagerService } from '@aalis/core';
+import type { PluginManagerService } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   type ConfigDocument,
@@ -18,8 +18,6 @@ import { captureRoutes } from '../fixtures/webui-routes.js';
 // 插件来源也没说这个包装着却加载失败（那样的段等包修好还用得上）。删段连同停用标记，落盘之后只有没人再引用的密钥随之删掉；
 // 删密钥只收没人引用的键。落盘失败的回执与改动类路由同一口径
 // ════════════════════════════════════════════════════════════
-
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -54,7 +52,6 @@ async function world() {
   const savedSecrets: Record<string, unknown>[] = [];
   // 宿主的文档沿用传入的 disabledPlugins 数组：每次给一份新的，前一条用例的启停改不到这里
   const { app, store } = hostedApp(structuredClone(DOC), {
-    logger: silent,
     provider: {
       save: () => {
         if (failSave.error) throw failSave.error;

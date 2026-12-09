@@ -17,6 +17,7 @@ import {
   systemOf,
   usageEvent,
 } from '../fixtures/memory-summary.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 挑原文：摘要输入里能整体留下的单位（一条不带工具调用的消息，或工具调用连同它的全部结果）按时间编号，开头标
@@ -588,7 +589,7 @@ describe('plugin-memory-summary: 挑原文的提示词', () => {
 describe('plugin-memory-summary: 落定期间插进一条', () => {
   it('写摘要之后、归档之前，一条晚到的消息时间戳插进了归档段：不归档，摘要回滚到写入前，保留的工具组没被拆开', async () => {
     const store = new SQLiteMemoryService(new DatabaseSync(':memory:'), { logger: { warn() {} } });
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const host = app.bind({ provide, events, compression });

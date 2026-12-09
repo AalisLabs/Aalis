@@ -20,6 +20,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { adapterPlugin, ONEBOT_TYPES } from '../fixtures/session-settings.js';
 import { StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 删除会话时停掉这个会话在跑的回合：会话管理把整个删除（删子会话、发 session:deleted、清数据）交给 agent 的 clearing，它先停下
@@ -76,9 +77,9 @@ afterEach(async () => {
 type After = (app: App) => Promise<unknown>;
 
 /** 只有会话管理与 agent 的一套：模型立即作答，记下各轮的输入与结局；给了 logger 时日志交给它 */
-async function bootDirect({ logger, after }: { logger?: Logger; after?: After } = {}) {
+async function bootDirect({ logger = silentLogger(), after }: { logger?: Logger; after?: After } = {}) {
   const model = new StepModel((_request, n) => ({ content: `回${n}` }));
-  const app = new App({ logLevel: logger ? 'info' : 'error', logger });
+  const app = new App({ logger });
   apps.push(app);
   await registerHubs(app);
   await app.plugin(stepModelPlugin(model));
@@ -110,7 +111,7 @@ const GROUP = { platform: 'onebot', selfId: '10000', type: 'group', targetId: '2
 /** 会话管理、网关与 agent 的一套：onebot 的群经网关入站（声明了类型的 onebot 适配器在）；记下各轮的输入与结局 */
 async function bootGateway({ after }: { after?: After } = {}) {
   const model = new StepModel((_request, n) => ({ content: `回${n}` }));
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   for (const plugin of [
@@ -223,7 +224,7 @@ describe('删除会话时停掉它在跑的回合', () => {
     const held = heldModel(() => {
       if (++inflight === 2) wake();
     });
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     await app.plugin(held.plugin);

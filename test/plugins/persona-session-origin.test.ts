@@ -13,6 +13,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话环境按会话记下的来源字段：WebUI 往 IM 房间插话时，这一轮的回复发进房间，会话事实（平台、自身账号、会话类型与群号）
@@ -45,7 +46,7 @@ describe('persona 会话环境按出生平台', () => {
   let svc: PersonaService;
 
   const boot = async ({ withSessionManager = true } = {}): Promise<void> => {
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     await registerHubs(app);
     host = app.bind(hostUses);
     // persona 的必需依赖：空的内存存储，人设用内置的默认角色

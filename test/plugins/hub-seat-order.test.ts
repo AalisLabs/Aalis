@@ -8,6 +8,7 @@ import { App, definePlugin, defineService, provide } from '../../packages/core/s
 import { Bus } from '../../packages/plugin-events/src/index.js';
 import { Registry } from '../../packages/plugin-hooks/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 钩子链与事件监听跨插件按登记方的位次排，与同优先级的服务提供者同一条规则：宿主的根最前，插件按实例 id 的码元序，
@@ -44,7 +45,7 @@ function member(name: string, trail: string[], tags: string[] = [name]) {
 }
 
 async function world() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ hooks, events });
@@ -153,7 +154,7 @@ describe('提供者按（位次，登记序）排', () => {
 
 describe('绑定口的 seat', () => {
   it('根激活是空串，插件激活是它的实例 id', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     const seats = defineService<object, { seat: string }>('zz-seat-probe', port => ({ seat: port.seat }));
     const host = app.bind({ provide, seats });

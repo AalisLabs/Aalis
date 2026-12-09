@@ -17,6 +17,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 排着的群聊与限速（真的网关、流控、触发策略与 agent；模型是能阻塞某一次调用的替身）：限速是「这个窗口里最多回几次」，在到达时
@@ -42,7 +43,7 @@ const groupMessage = (userId: string, content: string): IncomingMessage => ({
 
 describe('排着的群聊与限速', () => {
   it('限速 60 秒 2 次、冷却 0、每条都触发：一位群友的话开的一轮在跑时另三位各说一句没点名的话，放行后一共只回 2 次', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     app.bind({ provide }).provide.use(storage, memoryStorage(new Map()));

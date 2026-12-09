@@ -11,6 +11,7 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { registerHubs } from '../fixtures/hubs.js';
 import { wrapMemory } from '../fixtures/wrap-memory.js';
 import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 存档不往删过、不会再回来的会话（会话管理的 isRetired）里写：写进去的没有谁再清（删除的清理已经跑过，或跑完之后就不再有）。
 // 一到就记、补成最终样子（含被判定或流控吞掉时的影子归档）、她的输出与工具结果、出站与平台通知都经同一个写入口，一条规则；
@@ -25,7 +26,7 @@ afterEach(async () => {
 });
 
 async function setup() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, services, events, memory, messageArchive });

@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { validateDefinition } from '../../packages/core/src/composition/plugin-definition.js';
-import { DefaultLogger, definePlugin, type Logger, lifecycle } from '../../packages/core/src/index.js';
+import { definePlugin, type Logger, lifecycle } from '../../packages/core/src/index.js';
 import type { Activation } from '../../packages/core/src/orchestration/activation.js';
 import { activatePlugin, type PluginRecord, stateOf } from '../../packages/core/src/orchestration/plugin-activation.js';
 import { closeActivations, createActivationFixture, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ============================================================
 // 关闭与还没完成的初始化：关完时，初始化里迟到登记的异步清理已经落定。
@@ -169,7 +170,7 @@ describe('关闭与还没完成的初始化之间的竞态', () => {
 
     const activating = activatePlugin(entry, {
       host,
-      logger: new DefaultLogger('test'),
+      logger: silentLogger(),
       fall() {},
       released() {},
     });

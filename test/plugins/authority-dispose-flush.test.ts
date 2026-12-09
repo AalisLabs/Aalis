@@ -5,10 +5,11 @@ import { type App, definePlugin, type Logger, lifecycle, optional, provide } fro
 import { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
-import { mkConfig, silentLogger } from '../fixtures/authority.js';
+import { mkConfig } from '../fixtures/authority.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // users.json 落盘：save() 只把写排上写链就同步返回。拆卸路径必须 await flushed()，
 // 否则停机退出与 reload 会丢掉封禁/等级。plugin-authority 在 lifecycle.onDispose 里

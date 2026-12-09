@@ -4,6 +4,7 @@ import { App, services } from '../../packages/core/src/index.js';
 import openaiPlugin from '../../packages/plugin-llm-openai/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // plugin-llm-openai 的请求体编码：用桩 fetch 捕获请求体，锚定输出上限字段与温度。插件不按模型名认推理模型：
 // 输出上限写进哪个字段由实例的 maxTokensParam 定，温度只在实例填了时发（端点收不收温度交给实例配置）。
@@ -37,7 +38,7 @@ function stubFetch(modelId: string, bodies: Record<string, unknown>[]): void {
 async function bodiesOf(modelId: string, config: Record<string, unknown>, request: Partial<ChatModelRequest>) {
   const bodies: Record<string, unknown>[] = [];
   stubFetch(modelId, bodies);
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   await registerNetwork(app);
   await app.plugin(openaiPlugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid/v1', ...config });

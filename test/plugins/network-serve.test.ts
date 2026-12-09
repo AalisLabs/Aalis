@@ -3,6 +3,7 @@ import { type AddressInfo, connect } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../../packages/core/src/index.js';
 import { networkFor, registerNetwork } from '../fixtures/network.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 网络服务的监听（serve）：每个请求先核对主机名（IP 地址、localhost、监听地址或主机白名单里的），不在的回 421；改状态的请求与
@@ -18,7 +19,7 @@ afterEach(async () => {
 });
 
 async function world(config: Record<string, unknown> = {}): Promise<App> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerNetwork(app, config);
   return app;

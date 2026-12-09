@@ -17,6 +17,7 @@ import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { sessionInfoOf } from '../fixtures/rooms.js';
 import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // file-reader 的会话面板「上传的文件」：取代宿主写死的文件标签。只在本会话收到过文件时出现，列出本会话附件里种类是文件的
@@ -43,7 +44,7 @@ interface BootOptions {
 
 /** `files` 是盘上内容，测试可以直接改 */
 async function boot({ refuse }: BootOptions = {}) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   const pages = pageHost({ sessions: id => sessionInfoOf(id) });
   running.push({ app, pages });
   await registerHubs(app);

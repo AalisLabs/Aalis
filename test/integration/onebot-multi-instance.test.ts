@@ -28,6 +28,7 @@ import { storedRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 一个 OneBot 插件装成两个实例、各带自己的机器人账号时，按会话记下的账号找到所属实例：
@@ -73,7 +74,7 @@ async function world(accounts: { a: Account[]; b: Account[] }) {
       }),
     );
 
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);

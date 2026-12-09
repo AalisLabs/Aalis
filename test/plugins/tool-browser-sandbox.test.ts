@@ -9,6 +9,7 @@ import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 是否带 Chromium 沙箱由配置 sandbox 决定：
@@ -74,7 +75,7 @@ afterEach(async () => {
 });
 
 async function navigate(config: Record<string, unknown> = {}) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   apps.push(app);
   const host = app.bind({ provide });

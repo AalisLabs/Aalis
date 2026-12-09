@@ -8,6 +8,7 @@ import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { MEMORY_BACKENDS } from '../fixtures/memory-backends.js';
 import { wrapMemory } from '../fixtures/wrap-memory.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // /memory copy <源> <目标>：把一个记忆服务的全部内容拷到另一个，门槛同 /clear all（只有 owner、要确认）。源与目标是
@@ -35,7 +36,7 @@ const provider = (name: string, mem: MemoryService) =>
 /** 装 plugin-commands 与两个 sqlite 记忆服务 mem-a、mem-b（可以换掉 mem-b） */
 async function world(wrapB: (mem: MemoryService) => MemoryService = mem => mem) {
   if (!openSqlite) throw new Error('没有 sqlite');
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, commands: commandsService });

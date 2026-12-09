@@ -6,6 +6,7 @@ import { App, provide } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import userProfile from '../../packages/plugin-user-profile/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 事实提取被输出上限截断（模型插件报 finishReason 'length'）时不收下：JSON 看着完整也当解析失败，走已有的重试；正文为空
@@ -33,7 +34,7 @@ afterEach(async () => {
  * 写下的事实
  */
 async function extract(replies: ChatResponse[] | ((request: ChatModelRequest) => ChatResponse), model: object = {}) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, memory });

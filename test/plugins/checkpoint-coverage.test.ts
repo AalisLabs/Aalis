@@ -8,6 +8,7 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { ONEBOT_TYPES, startSettings } from '../fixtures/session-settings.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 哪些回合记检查点：按会话读 coverage，默认按受众，只记受众只有 owner 的会话（WebUI、终端、owner 自己的 IM 私聊）。
@@ -109,7 +110,7 @@ describe('默认只记受众只有 owner 的会话', () => {
 
 describe('会话管理不在', () => {
   it('判不出受众，WebUI 的一轮也不记', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const store = recordingStorage();

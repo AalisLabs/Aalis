@@ -7,10 +7,12 @@ import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
 import ollama from '../../packages/plugin-llm-ollama/src/index.js';
 import openai from '../../packages/plugin-llm-openai/src/index.js';
 import media from '../../packages/plugin-media/src/index.js';
+import { summarizeError } from '../../packages/schema-log/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // maxTokens 须为正整数：三家模型插件的 maxTokens，以及 plugin-media 交给识别模型的 vision.maxTokens、audio.maxTokens。
@@ -56,7 +58,7 @@ async function start(plugin: PluginDefinition, config: Record<string, unknown>) 
     'fetch',
     vi.fn(async () => Response.json({})),
   );
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   await registerNetwork(app);
@@ -74,7 +76,7 @@ describe('maxTokens 须为正整数', () => {
     for (const maxTokens of [0, 1.5]) {
       const state = await start(plugin, config(maxTokens));
       expect(state?.state, `maxTokens=${maxTokens}`).toBe('error');
-      expect(state?.error).toContain('maxTokens');
+      expect(summarizeError(state?.failure)).toContain('maxTokens');
     }
   });
 

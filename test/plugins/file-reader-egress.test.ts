@@ -14,6 +14,7 @@ import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { type FakeEgress, fakeEgress } from '../helpers/fake-egress.js';
 import { within } from '../helpers/settling.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // file-reader 下载附件的网址经网络服务取不可信网址，走本实例的出口。目标写文档用地址 192.0.2.1，由假出口应答；只放行
@@ -29,7 +30,7 @@ afterEach(async () => {
 it('file-reader 的连接经它的出口', async () => {
   const proxy: FakeEgress = await fakeEgress({ body: 'via egress' });
   cleanups.push(proxy.close);
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.unshift(() => app.stop());
   await registerHubs(app);
   const host = app.bind({ provide, hooks });
@@ -61,7 +62,7 @@ it('file-reader 的连接经它的出口', async () => {
 });
 
 it('下载中 agent 停下（输入阶段的信号断开）：下载随之中止，这个附件不写描述，消息照常往下交', async () => {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.unshift(() => app.stop());
   await registerHubs(app);
   const host = app.bind({ provide, hooks });

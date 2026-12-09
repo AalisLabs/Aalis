@@ -3,11 +3,12 @@ import { commands } from '../../packages/api-commands/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { type ChatModelRequest, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { App, LogHub, provide } from '../../packages/core/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import userRelationPlugin, { RelationStore } from '../../packages/plugin-user-relation/src/index.js';
 import type { EntityNode, EventNode, PersonNode } from '../../packages/plugin-user-relation/src/types.js';
+import { DefaultLogger, LogHub, summarizeError } from '../../packages/schema-log/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { ref } from '../fixtures/service-ref.js';
@@ -67,7 +68,7 @@ async function boot(config: Record<string, unknown>) {
   hub.onEntry(entry => {
     if (entry.level === 'warn') warns.push(entry.message);
   });
-  const app = new App({ logLevel: 'warn', logHub: hub });
+  const app = new App({ logger: new DefaultLogger('app', 'warn', hub) });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, memory });
@@ -105,7 +106,7 @@ async function boot(config: Record<string, unknown>) {
   await app.plugin(memoryInMemory);
   await app.plugin(userRelationPlugin, config);
   if (app.plugins.getPlugin(userRelationPlugin.name)?.state !== 'active')
-    throw new Error(`关系图插件没有激活：${app.plugins.getPlugin(userRelationPlugin.name)?.error}`);
+    throw new Error(`关系图插件没有激活：${summarizeError(app.plugins.getPlugin(userRelationPlugin.name)?.failure)}`);
   return { app, host, calls, registry, warns, store: new RelationStore(host.memory.use) };
 }
 

@@ -71,9 +71,7 @@ const SENTENCES = {
 const DRIVER = `
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { DefaultLogger } from '@aalis/core';
 
-const loaderLogger = new DefaultLogger('aalis:loader');
 const [appDir, root, withI18n] = process.argv.slice(2);
 const load = path => import(pathToFileURL(join(root, 'packages', path)).href);
 const { App, optional, provide } = await load('core/dist/index.js');
@@ -94,6 +92,7 @@ const hostPlugins = await Promise.all(
 );
 const i18nPlugin = withI18n === 'i18n' ? (await load('plugin-i18n/dist/index.js')).default : undefined;
 const quiet = () => {};
+const silent = { debug: quiet, info: quiet, warn: quiet, error: quiet, child: () => silent };
 // 等到没有正在初始化的插件：先让出一轮宏任务，只绕微任务的工作在这之前都已做完；还有插件在初始化就等下一次状态通知再看
 const settled = async app => {
   for (;;) {
@@ -109,11 +108,11 @@ const settled = async app => {
 };
 const loader = createNodeModulesPluginLoader(appDir, { hostCoreDir: join(root, 'packages/core') });
 const report = {};
-for (const desc of await loader.discover(loaderLogger)) {
+for (const desc of await loader.discover(silent)) {
   const errors = [];
   const logger = { debug: quiet, info: quiet, warn: quiet, error: (...args) => errors.push(args.map(String).join(' ')) };
   logger.child = () => logger;
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silent });
   const host = app.bind({ provide, tools, sessionManager, sessionSettings, i18n: optional(i18n) });
   host.provide.use(memory, {
     listMetadata: async () => [],
@@ -147,7 +146,7 @@ for (const desc of await loader.discover(loaderLogger)) {
   // 会话设置自己的指令不算：只记生成的插件登记的
   commandList.length = 0;
   descriptions.length = 0;
-  await app.plugin(await loader.load(desc, loaderLogger));
+  await app.plugin(await loader.load(desc, silent));
   await settled(app);
   const admin = host.sessionSettings.use;
   const toolService = host.tools.use;

@@ -5,6 +5,7 @@ import { type BoundCommands, commands } from '../../packages/api-commands/src/in
 import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { ref } from '../fixtures/service-ref.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 简易 logger（仅 child + 几个等级，足以驱动 CommandRegistry）
 function makeLogger(warns?: string[]): Logger {
@@ -51,7 +52,7 @@ async function withCmdApp(
     unload: (id: string) => Promise<void>;
   }) => Promise<void>,
 ): Promise<void> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   const r = openRegistry(makeLogger(), ref(), ref());
   app.bind({ provide }).provide.use(commands, r);
   const load = async (id: string, register: (bound: BoundCommands) => void): Promise<void> => {

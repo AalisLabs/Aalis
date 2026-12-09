@@ -11,6 +11,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import asrOpenai from '../../packages/plugin-asr-openai/src/index.js';
 import asrWhisper from '../../packages/plugin-asr-whisper-cpp/src/index.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 音频的文件名与临时文件：
@@ -40,7 +41,7 @@ async function bootAsr(
   config: Record<string, unknown>,
   services: { process: Record<string, unknown>; storage: Record<string, unknown> },
 ): Promise<ASRService> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   const host = app.bind({ provide, asr });
   // 桩先就位：whisper-cpp 把 process / storage 声明成 required，缺席会被激活闸挡在 pending

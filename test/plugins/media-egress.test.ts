@@ -12,6 +12,7 @@ import { registerNetwork } from '../fixtures/network.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { fakeEgress } from '../helpers/fake-egress.js';
 import { loopbackOnly } from '../helpers/loopback-only.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // plugin-media 取网址形式的图片都经网络服务、按本实例的出口走。图片网址写文档用地址 192.0.2.1，由假出口应答；用例
@@ -28,7 +29,7 @@ afterEach(async () => {
 it('plugin-media 的连接经它的出口', async () => {
   const egress = await fakeEgress();
   cleanups.push(egress.close);
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.push(() => app.stop());
   await registerHubs(app);
   const host = app.bind({ provide, services });

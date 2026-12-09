@@ -12,12 +12,13 @@ import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import { type IncomingMessage, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
-import { mkConfig, noFileStorage, silentLogger } from '../fixtures/authority.js';
+import { mkConfig, noFileStorage } from '../fixtures/authority.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 入站归档文本的发送者前缀按房间类别：带 source 的注入与受众只有 owner 的会话不加；owner 从别的平台往房间里插话写

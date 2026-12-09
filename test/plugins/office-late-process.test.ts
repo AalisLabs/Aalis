@@ -3,11 +3,12 @@ import { type ExecResult, processService } from '../../packages/api-process/src/
 import { reach } from '../../packages/api-reach/src/index.js';
 import { type LocalStat, storage } from '../../packages/api-storage/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
-import { App, LogHub, provide } from '../../packages/core/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import office from '../../packages/plugin-office/src/index.js';
 import { localDeps } from '../fixtures/local-deps.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // process 是 office 的 optional 依赖：不在激活的条件里，本插件激活时它在不在只看时机。之后才上线（启用、安装、
@@ -21,7 +22,7 @@ afterEach(async () => {
 
 describe('office：process 晚于本插件上线', () => {
   it('pdf_convert 调到之后上线的 process 服务', async () => {
-    const app = new App({ logLevel: 'error', logHub: new LogHub() });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     const host = app.bind({ provide });
     let convert: Omit<RegisteredTool, 'pluginName'> | undefined;

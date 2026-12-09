@@ -4,6 +4,7 @@ import { App, services } from '../../packages/core/src/index.js';
 import ollama from '../../packages/plugin-llm-ollama/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 流式请求被提前退出时必须 cancel 响应体，不能只 releaseLock。
@@ -17,7 +18,7 @@ import { registerNetwork } from '../fixtures/network.js';
 const apps: App[] = [];
 
 async function makeModel(): Promise<LLMModel> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   await registerNetwork(app);
   apps.push(app);

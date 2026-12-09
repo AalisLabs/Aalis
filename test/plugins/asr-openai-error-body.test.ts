@@ -3,6 +3,7 @@ import { asr } from '../../packages/api-asr/src/index.js';
 import { App } from '../../packages/core/src/index.js';
 import asrOpenai from '../../packages/plugin-asr-openai/src/index.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 转写请求的应答不是 2xx 时，报错带上状态码与响应体的前 200 个字：上游常回整页 HTML 错误页，整段进报错会把一页
@@ -27,7 +28,7 @@ it('应答不是 2xx：报错里的响应体截到 200 字', async () => {
     'fetch',
     vi.fn(async () => new Response(page, { status: 502 })),
   );
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerNetwork(app);
   await app.plugin(asrOpenai, { apiKey: 'k', baseUrl: 'https://gw.invalid/v1' });

@@ -11,7 +11,7 @@ import { platform } from '../../packages/api-platform/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type SessionItem, sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { type App, definePlugin, type Logger, provide } from '../../packages/core/src/index.js';
+import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
@@ -47,8 +47,6 @@ const t = defineTexts({
 
 const ROOM = 'onebot:10000:group:1';
 
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
-
 const apps: App[] = [];
 const homes: string[] = [];
 afterEach(async () => {
@@ -75,7 +73,7 @@ const adapterPlugin = definePlugin({
  * setLanguage 改它。平台没收下她发进房间的消息：送达结果的原因是文字对象，并像适配器一样记下投递失败
  */
 async function setup() {
-  const { app } = hostedApp(i18nSection(['en']), { logger: silent });
+  const { app } = hostedApp(i18nSection(['en']));
   apps.push(app);
   const home = mkdtempSync(join(tmpdir(), 'aalis-delivery-i18n-'));
   homes.push(home);

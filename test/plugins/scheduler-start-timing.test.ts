@@ -13,6 +13,7 @@ import { memoryStorage } from '../fixtures/memory-storage.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { provideSchedulerDeps } from '../fixtures/scheduler.js';
 import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 到点执行从本插件激活起就开始，不等别的插件：一个插件初始化一直不结束时，过期的一次性任务（配置里的与持久化的）照样执行一次、
@@ -50,7 +51,7 @@ afterEach(async () => {
  * 不给 agent。delivered 是投递出的消息内容（按次）
  */
 async function root(mem: ReturnType<typeof memoryStorage>, { agent = true } = {}) {
-  const instance = new App({ logLevel: 'error' });
+  const instance = new App({ logger: silentLogger() });
   app = instance;
   provideEvents(instance);
   const host = instance.bind({ provide, events, services });

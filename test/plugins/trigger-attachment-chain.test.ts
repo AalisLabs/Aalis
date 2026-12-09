@@ -24,6 +24,7 @@ import { memoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { pngMediaRuntime, recognitionCaps } from '../fixtures/service-ref.js';
 import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 附件识别整条链：图一到就开始识别，同一条消息只识别一次
@@ -117,7 +118,7 @@ async function setup(opts: {
   /** media 的「接触到图片立即识别」：缺省开 */
   recognizeOnArrival?: boolean;
 }) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   booted.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks, gateway, messageArchive, memory });

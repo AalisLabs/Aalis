@@ -1,4 +1,3 @@
-import type { Logger } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type ConfigDocument, hostConfig } from '../../packages/api-host-config/src/index.js';
 import { hostRestart } from '../../packages/api-host-restart/src/index.js';
@@ -20,7 +19,6 @@ import { deferred } from '../helpers/deferred.js';
 // 停机开始后 core 的管理动作一律返回 false。插件还在注册表里时，路由要回「拒绝」（409），不能说插件不存在。
 // 真实 App + 真实路由，配置落盘用内存 provider；不监听端口、不连任何外部服务。
 
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 const apps: App[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
@@ -29,7 +27,7 @@ afterEach(async () => {
 function world(config: Partial<ConfigDocument>) {
   const saved: ConfigDocument[] = [];
   const provider: ConfigProvider = { save: snapshot => void saved.push(structuredClone(snapshot)) };
-  const { app, store } = hostedApp(config, { logger: silent, provider });
+  const { app, store } = hostedApp(config, { provider });
   apps.push(app);
   const { expressApp, invoke } = captureRoutes();
   const panel = definePlugin({

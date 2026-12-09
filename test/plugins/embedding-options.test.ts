@@ -7,9 +7,11 @@ import { App, type PluginDefinition } from '../../packages/core/src/index.js';
 import embeddingOllama from '../../packages/plugin-embedding-ollama/src/index.js';
 import embeddingOpenai from '../../packages/plugin-embedding-openai/src/index.js';
 import type { ConfigSchema, SchemaField } from '../../packages/schema-config/src/index.js';
+import { summarizeError } from '../../packages/schema-log/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 两个向量化提供者各经贡献点 webui:options 交自己的可选项来源，配置里「Embedding 模型」的下拉指向它：来源只列本实例连着的
@@ -50,7 +52,7 @@ describe('向量化提供者的模型下拉', () => {
     const ollama = await fakeServer({ ollama: ['zz-ollama-a', 'zz-ollama-b'] });
     const openai = await fakeServer({ openai: ['zz-openai-a'] });
     servers.push(ollama.server, openai.server);
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     await registerNetwork(app);
@@ -103,7 +105,7 @@ describe('向量化提供者的 baseUrl 不是 http 或 https 的完整地址、
         return Response.json({ data: [{ embedding: [0.1] }], embeddings: [[0.1]] });
       }),
     );
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     await registerNetwork(app);
@@ -112,7 +114,7 @@ describe('向量化提供者的 baseUrl 不是 http 或 https 的完整地址、
 
     const instance = app.plugins.getPlugin(plugin.name);
     expect(instance?.state).toBe('error');
-    expect(instance?.error).toBe(
+    expect(summarizeError(instance?.failure)).toBe(
       '配置项 baseUrl 须为 http 或 https 的完整地址，不带查询串或片段（? 或 # 之后的部分），也不带用户名或密码，改正后生效',
     );
     expect(requested, '不该发出请求').toEqual([]);
@@ -144,7 +146,7 @@ describe('向量化提供者取模型列表随停用中止', () => {
     });
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     servers.push(server);
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}${suffix}`;

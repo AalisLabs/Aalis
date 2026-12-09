@@ -3,17 +3,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LogFilter, WebuiAdminClientMessage, WebuiAdminEvent } from '../../packages/api-webui/src/index.js';
+import { App, definePlugin } from '../../packages/core/src/index.js';
+import storageLocal from '../../packages/plugin-storage-local/src/index.js';
+import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import {
-  App,
   DefaultLogger,
-  definePlugin,
+  formatLogLine,
   type LogEntry,
   LogHub,
   type LogLevel,
-} from '../../packages/core/src/index.js';
-import storageLocal from '../../packages/plugin-storage-local/src/index.js';
-import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
-import { formatLogLine } from '../../packages/schema-log/src/index.js';
+} from '../../packages/schema-log/src/index.js';
 import { provideHostLogs } from '../fixtures/host-logs.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
@@ -41,6 +40,8 @@ afterEach(async () => {
 });
 
 const probe = definePlugin({ name: 'zz-log-a', reusable: true, apply() {} });
+/** host-logs 接的中枢：推给页面的日志从这里来 */
+const pageHub = new LogHub();
 const other = definePlugin({ name: 'zz-log-b', apply() {} });
 
 const line = (seq: number, level: LogLevel, scope: string, message: string): LogEntry => ({
@@ -64,8 +65,8 @@ const HISTORY = [
 ];
 
 /**
- * 启动 webui-server：host-logs 的历史读临时数据目录的 logs/latest.log，实时接进程级的默认中枢；装着 zz-log-a、它的实例 2 与
- * zz-log-b。应用自己的日志进 hub（只收告警及以上），不进推给页面的默认中枢
+ * 启动 webui-server：host-logs 的历史读临时数据目录的 logs/latest.log，实时接 pageHub；装着 zz-log-a、它的实例 2 与
+ * zz-log-b。应用自己的日志进 hub（只收告警及以上），不进推给页面的 pageHub
  */
 async function start(hub = new LogHub()) {
   const home = mkdtempSync(join(tmpdir(), 'aalis-webui-logs-'));
@@ -73,11 +74,11 @@ async function start(hub = new LogHub()) {
   mkdirSync(join(home, 'logs'));
   const file = join(home, 'logs', 'latest.log');
   writeFileSync(file, HISTORY.map(formatLogLine).join(''));
-  const app = new App({ logLevel: 'warn', logHub: hub });
+  const app = new App({ logger: new DefaultLogger('app', 'warn', hub) });
   provideEvents(app);
   apps.push(app);
   provideHostPaths(app, home);
-  provideHostLogs(app, { file });
+  provideHostLogs(app, { hub: pageHub, file });
   const port = await freePort();
   await app.plugin(storageLocal, {});
   await app.plugin(probe);
@@ -172,10 +173,10 @@ describe('实时日志', () => {
       if (entry.level === 'warn' && entry.message.startsWith('WebUI /admin')) warns.push(entry.message);
     });
     const port = await start(hub);
-    // 推给页面的日志取 host-logs，它接进程级的默认中枢；探针往那里写，作用域与插件的一样
-    const a = new DefaultLogger('aalis:zz-log-a', 'debug');
-    const a2 = new DefaultLogger('aalis:zz-log-a:2', 'debug');
-    const b = new DefaultLogger('aalis:zz-log-b', 'debug');
+    // 推给页面的日志取 host-logs，它接 pageHub；探针往那里写，作用域与插件的一样
+    const a = new DefaultLogger('aalis:zz-log-a', 'debug', pageHub);
+    const a2 = new DefaultLogger('aalis:zz-log-a:2', 'debug', pageHub);
+    const b = new DefaultLogger('aalis:zz-log-b', 'debug', pageHub);
     const conn = await openAdmin(port);
     /** 等这条连接上之前的消息都生效：垫一条认不出的消息，它的告警出来时前面的都处理过了 */
     const settled = async () => {

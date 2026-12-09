@@ -6,6 +6,7 @@ import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import { RelationService, RelationStore } from '../../packages/plugin-user-relation/src/index.js';
 import type { EntityNode, EvidenceRef } from '../../packages/plugin-user-relation/src/types.js';
 import { ref } from '../fixtures/service-ref.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // consolidate「落笔核实况」不变量——僵尸节点复活 + 重复铸边回归。
@@ -24,7 +25,7 @@ import { ref } from '../fixtures/service-ref.js';
 // ════════════════════════════════════════════════════════════
 
 async function makeService(logger?: Logger) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   const host = app.bind({ memory });
   await app.plugins.register(memoryInMemory, {});
   if (!host.memory.present) throw new Error('memory service missing');

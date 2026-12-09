@@ -4,7 +4,8 @@ import { markTriggered } from '../../packages/api-trigger/src/index.js';
 import { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import { originKind } from '../../packages/plugin-authority/src/authority-model.js';
 import { type FromTurn, type IncomingMessage, onePerson } from '../../packages/schema-message/src/index.js';
-import { mkConfig, noFileStorage, silentLogger } from '../fixtures/authority.js';
+import { mkConfig, noFileStorage } from '../fixtures/authority.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 发起回合的类别：按这一轮从哪里来判，不看会话类型与受众，也不判是不是 owner。

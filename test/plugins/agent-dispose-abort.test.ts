@@ -15,6 +15,7 @@ import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { within } from '../helpers/settling.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 拆卸（reload / unload / stop）必须中止进行中的回合，走已有 AbortError 收尾
@@ -32,7 +33,7 @@ const AGENT_CONFIG = {
 
 describe('plugin-agent 拆卸时中止在飞回合', () => {
   it('拆卸后在飞回合以 interrupted 收尾，而不是在已拆卸的激活上执行完投递', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     await registerHubs(app);
     // 每个 chunk 前等 300ms：给拆卸留出「回合在飞」的窗口
     await app.plugin(createMockLLMPlugin({ latencyMs: 300, responses: [{ content: '回复内容' }] }));
@@ -71,7 +72,7 @@ describe('plugin-agent 拆卸时中止在飞回合', () => {
   });
 
   it('手动 abort 会中止正在构建的 prompt 贡献，且不会开始 LLM 或投递消息', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     await registerHubs(app);
     const recorder: ChatModelRequest[] = [];
 
@@ -170,7 +171,7 @@ describe('plugin-agent 拆卸时中止在飞回合', () => {
     let memoryOpenAtAbort = false;
     let turnDone = false;
 
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     await registerHubs(app);
     await app.plugin(createMockLLMPlugin({ latencyMs: 200, responses: [{ content: 'should-not-land' }] }));
     await app.plugin(memoryInMemoryPlugin);
@@ -276,7 +277,7 @@ describe('plugin-agent 提交点前被中止的回合不落库、不外发', () 
       },
     });
 
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     await registerHubs(app);
     await app.plugin(createMockLLMPlugin({ responses }));
     await app.plugin(memoryInMemoryPlugin);
@@ -355,7 +356,7 @@ describe('plugin-agent 输入阶段的信号', () => {
       },
     });
 
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     await registerHubs(app);
     await app.plugin(createMockLLMPlugin({ responses: [{ content: '回复内容' }] }));
     await app.plugin(memoryInMemoryPlugin);

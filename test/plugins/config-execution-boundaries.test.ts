@@ -5,9 +5,11 @@ import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import draw from '../../packages/plugin-draw/src/index.js';
 import toolSystem from '../../packages/plugin-tool-system/src/index.js';
+import { summarizeError } from '../../packages/schema-log/src/index.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 只装服务替身以满足激活依赖；不提供实际进程、文件或网络操作能力，也不调用工具 handler。
 const apps: App[] = [];
@@ -16,7 +18,7 @@ afterEach(async () => {
 });
 
 async function start(plugin: typeof toolSystem | typeof draw, config: Record<string, unknown>) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   const host = app.bind({ provide });
   const registry = makeToolRegistry(app.logger);
@@ -45,7 +47,7 @@ describe('执行工具配置边界', () => {
   ])('tool-system 的坏访问配置拒绝激活：%j', async config => {
     const { state, registerTool, registerGroup } = await start(toolSystem, config);
     expect(state?.state).toBe('error');
-    expect(state?.error).toContain('配置项');
+    expect(summarizeError(state?.failure)).toContain('配置项');
     expect(registerTool).not.toHaveBeenCalled();
     expect(registerGroup).not.toHaveBeenCalled();
   });
@@ -56,8 +58,8 @@ describe('执行工具配置边界', () => {
   ])('draw 的坏浏览器配置在引擎构造前拒绝：%j', async config => {
     const { state, registerTool, registerGroup } = await start(draw, config);
     expect(state?.state).toBe('error');
-    expect(state?.error).toContain('配置项');
-    expect(state?.error).toContain(Object.keys(config)[0]);
+    expect(summarizeError(state?.failure)).toContain('配置项');
+    expect(summarizeError(state?.failure)).toContain(Object.keys(config)[0]);
     expect(registerTool).not.toHaveBeenCalled();
     expect(registerGroup).not.toHaveBeenCalled();
   });

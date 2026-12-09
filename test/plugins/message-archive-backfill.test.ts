@@ -8,6 +8,7 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import { type IncomingMessage, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 补记漏掉的入站消息（backfillIncoming）：按各条的发送时间插进会话历史里它该在的位置，标明是补进来的；只进历史，不发写完与
 // 入站已归档的通知（这两样的监听方会把它们当成刚到的消息），写进了时发一次 history:changed 让读历史的一方重新取。
@@ -21,7 +22,7 @@ afterEach(async () => {
 });
 
 async function setup() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, memory, messageArchive });

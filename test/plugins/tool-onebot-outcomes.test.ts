@@ -19,6 +19,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // tool-onebot 的结局：失败一律抛错（执行层按失败记），成功才返回结果。
@@ -98,7 +99,7 @@ async function withStub(
   extra: Record<string, unknown> = {},
   host: { storage?: unknown; media?: unknown } = {},
 ) {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);
@@ -813,7 +814,7 @@ describe('禁言名单与待处理的加群申请：两种回包形状都认', (
 
 describe('会话管理不在', () => {
   it('onebot_get_msg 认不出取到的消息在哪个会话：当前群里的消息也按判不出来历拒绝，报错不带原文', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     cleanups.push(() => app.stop());
     await registerHubs(app);
     const call = toolRecorder(app);
@@ -973,7 +974,7 @@ async function withAdapter(
     });
   });
 
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);
@@ -1002,7 +1003,7 @@ async function withAdapter(
 describe('处理申请：按账号找所属实例，要的只是处理申请的两个方法', () => {
   /** 当前账号在线的 OneBot 适配器，只带 methods 里的方法（不带 callActionAs） */
   async function onlyWith(methods: Record<string, unknown>) {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     cleanups.push(() => app.stop());
     await registerHubs(app);
     provideRooms(app);

@@ -1,7 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DefaultLogger } from '@aalis/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type ConfigDocument, hostConfig } from '../../packages/api-host-config/src/index.js';
 import {
@@ -15,6 +14,7 @@ import {
 import { type ConfigProvider, createConfigStore, installHostConfig } from '../../packages/runtime/src/config-store.js';
 import { installConfigHotReload } from '../../packages/runtime/src/config-sync.js';
 import { createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 本插件偏好与全局偏好放在同一份配置文档里：经 host-config 写、随文档落盘，启动时与热重载时应用到运行态。
@@ -54,10 +54,10 @@ afterEach(async () => {
 async function boot(source: { path: string } | { doc: Partial<ConfigDocument>; provider: ConfigProvider }) {
   const { config, provider } =
     'path' in source
-      ? createFsYamlConfigProvider(source.path, new DefaultLogger('aalis:config'))
+      ? createFsYamlConfigProvider(source.path, silentLogger())
       : { config: { logLevel: 'error', plugins: {}, ...source.doc }, provider: source.provider };
   const store = createConfigStore(config, provider);
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   installHostConfig(app, store);
   const selections: Record<string, ServiceSelection<Who>> = {};

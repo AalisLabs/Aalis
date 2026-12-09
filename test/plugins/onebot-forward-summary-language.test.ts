@@ -14,6 +14,7 @@ import { provideHostLanguage } from '../fixtures/host-language.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { noNetwork } from '../fixtures/no-network.js';
 import { fixedRef } from '../fixtures/service-ref.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 合并转发摘要的输出语言取自全局层的语言列表（经 api-i18n 的 outputLanguageFor，读者是 host），不写死简体中文；
@@ -45,7 +46,7 @@ afterEach(async () => {
 
 /** 起一个带 i18n 的应用（全局层设 ja-JP），用替身模型展开一条两个节点的合并转发，交回展开后的正文 */
 async function expandWith(model: unknown): Promise<string> {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   apps.push(app);
   provideHostLanguage(app, ['ja-JP']);

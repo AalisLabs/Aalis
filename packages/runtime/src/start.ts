@@ -6,16 +6,7 @@ import { envPrefix, hostPaths } from '@aalis/api-host-paths';
 import { hostRestart } from '@aalis/api-host-restart';
 import { hostShutdown } from '@aalis/api-host-shutdown';
 import { pluginSource } from '@aalis/api-plugin-source';
-import {
-  App,
-  DefaultLogger,
-  LogHub,
-  type LogLevel,
-  type PluginStatusEntry,
-  provide,
-  type ServiceInfo,
-  services,
-} from '@aalis/core';
+import { App, type PluginStatusEntry, provide, type ServiceInfo, services } from '@aalis/core';
 import {
   CORE_CONFIG_SCHEMA,
   CORE_RESTART_KEYS,
@@ -24,6 +15,7 @@ import {
   type SchemaField,
 } from '@aalis/schema-config';
 import { isTextError, resolveText } from '@aalis/schema-i18n';
+import { DefaultLogger, type LogLevel } from '@aalis/schema-log';
 import { createConfigStore, installHostConfig } from './config-store.js';
 import {
   alignConfigFile,
@@ -44,6 +36,7 @@ import {
 import { appendCrashLog, type FileLoggerHandle, setupFileLogger } from './file-logger.js';
 import { createHostLogs } from './host-logs.js';
 import { acquireInstanceLock } from './instance-lock.js';
+import { logHub } from './log-hub.js';
 import { createNodeModulesPluginLoader } from './node-modules-loader.js';
 import { attachPluginDirectory, withPluginDirectories } from './plugin-directories.js';
 import { createPluginDiscovery, type PluginLoader } from './plugin-discovery.js';
@@ -333,8 +326,8 @@ export async function start(opts: StartOptions): Promise<App> {
       process.exit(1);
     }
   };
-  // 配置读进来之前就要记日志的几处（配置与密钥文件的读写、核心键的告警）用它：级别取缺省，App 的日志器要读到 logLevel 才建
-  const early = new DefaultLogger(name);
+  // 配置读进来之前就要记日志的几处（配置与密钥文件的读写、核心键的告警）用它：级别用 info，App 的日志器要读到 logLevel 才建
+  const early = new DefaultLogger(name, 'info', logHub);
   const configLogger = early.child('config');
   const { config, provider } = loadOrExit(() => createFsYamlConfigProvider(paths.config, configLogger));
   const secrets = loadOrExit(() => createFsSecretsProvider(paths.secrets, early.child('secrets')));
@@ -348,8 +341,8 @@ export async function start(opts: StartOptions): Promise<App> {
     const received = typeof value === 'number' ? String(value) : JSON.stringify(value);
     configLogger.warn(`配置项 ${key} 的值 ${received} 不可用：${read.invalid.source}，按默认值处理`);
   };
-  // 只在启动时读、改了要重启的核心键（schema-config 的 CORE_RESTART_KEYS）在这里读一次交给 core：缺省的配置文档已补成
-  // 默认值，不合法的交给 core 默认。改成热生效或新加启动时才读的键，同步改那一份
+  // 只在启动时读、改了要重启的核心键（schema-config 的 CORE_RESTART_KEYS）在这里读一次：缺省的配置文档已补成默认值，
+  // 不合法的是 undefined，用它的地方按默认值。改成热生效或新加启动时才读的键，同步改那一份
   const startup = Object.fromEntries(CORE_RESTART_KEYS.map(key => [key, coreValue(key)]));
   /**
    * 停机之后、退出之前：给停机尾声的日志一个 tick 入队，再等文件日志写完，latest.log 才含完整的关闭日志。只写完、不退订：
@@ -361,7 +354,9 @@ export async function start(opts: StartOptions): Promise<App> {
   };
   /** 终止信号、输出断开或插件请求的关机（host-shutdown）发起停机时 abort。交给重启策略：重启途中收到的就此停下，不启动新进程，也不改退出码 */
   const terminating = new AbortController();
-  const app = new App({ logger: new DefaultLogger(name, startup.logLevel as LogLevel | undefined) });
+  const app = new App({
+    logger: new DefaultLogger(name, (startup.logLevel as LogLevel | undefined) ?? 'info', logHub),
+  });
   /** 停掉 App，至多等配置的 stopTimeoutSeconds：每次停机时现读，改了不用重启 */
   const stop = (): Promise<boolean> =>
     stopWithin(app, (coreValue('stopTimeoutSeconds') ?? defaultsFrom(CORE_CONFIG_SCHEMA).stopTimeoutSeconds) as number);
@@ -374,9 +369,9 @@ export async function start(opts: StartOptions): Promise<App> {
   // 初始化或关闭迟迟不结束的插件由宿主点出来（内核不计时），先于任何插件登记接上
   reportSlowPlugins(app);
   // 宿主路径、日志与配置文档先于任何插件接上：插件激活时就要用到，文档里的服务偏好要在全部提供者上线前生效。
-  // 日志接 App 写的那个中枢（runtime 不注入，即默认中枢），历史读本轮的文件日志
+  // 日志接 App 的日志器写的那个中枢（logHub），历史读本轮的文件日志
   host.provide.use(hostPaths, paths, { exclusive: true });
-  host.provide.use(hostLogs, createHostLogs(LogHub.default, fileLogger, app.logger), { exclusive: true });
+  host.provide.use(hostLogs, createHostLogs(logHub, fileLogger, app.logger), { exclusive: true });
   const strategy = hostArgs.service
     ? createServiceRestartStrategy({ name, signal: terminating.signal, beforeExit: flushLogs })
     : createProcessRespawnStrategy({

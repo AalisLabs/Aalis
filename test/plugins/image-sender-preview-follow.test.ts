@@ -8,6 +8,7 @@ import imageSenderPlugin from '../../packages/plugin-image-sender/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // preview_image 随 media 在场注册：识别全靠 media，media 缺席时这个工具只会返回
@@ -23,7 +24,7 @@ describe('preview_image 跟随 media 在场', () => {
 
   beforeEach(async () => {
     registered.clear();
-    app = new App({ logLevel: 'error' });
+    app = new App({ logger: silentLogger() });
     provideEvents(app);
     const host = app.bind({ provide, events });
     host.provide.use(sessionManager, sessionTableManager([]));
@@ -60,7 +61,7 @@ describe('preview_image 跟随 media 在场', () => {
 
 /** 真插件装进 App，识图替身一直不回、只在收到的信号断开时按中止原因落定（收到时已断的立即落定），记下收到的信号 */
 async function bootPreview() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   provideEvents(app);
   const host = app.bind({ provide });
   host.provide.use(sessionManager, sessionTableManager([]));

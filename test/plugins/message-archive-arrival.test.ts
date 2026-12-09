@@ -13,6 +13,7 @@ import { recordingLogger } from '../fixtures/session-settings.js';
 import { wrapMemory } from '../fixtures/wrap-memory.js';
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 存档的两个入口：recordArrival 是话一到就记（记的是到的那一刻的样子，不等附件识别、不带回合，带 Arrived，记下的时间戳写在消息的
 // recordedAt 上；带附件的记下之后交给媒体服务开始识别）；archiveIncoming 是把这条话记成最终的样子，到了就记过的（这条消息，或它的展开拷贝）按时间戳补成现在的样子、
@@ -51,8 +52,8 @@ function debugLogger(debugs: string[]): Logger {
 }
 
 async function setup(opts: SetupOptions = {}) {
-  const logger = opts.warns ? recordingLogger(opts.warns) : opts.debugs ? debugLogger(opts.debugs) : undefined;
-  const app = new App(logger ? { logger } : { logLevel: 'warn' });
+  const logger = opts.warns ? recordingLogger(opts.warns) : opts.debugs ? debugLogger(opts.debugs) : silentLogger();
+  const app = new App({ logger });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, services, events, hooks, memory, messageArchive });

@@ -14,6 +14,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { deferred } from '../helpers/deferred.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // onebot 适配器把收到的转发条目（展开结果与收到它的会话）存进记忆服务的元数据，重启之后工具按 id 取用靠它。记忆服务是适配器的
@@ -121,7 +122,7 @@ async function boot(db: ReturnType<typeof database>) {
     });
   });
 
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);

@@ -2,8 +2,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DefaultLogger, type LogEntry, LogHub } from '../../packages/core/src/index.js';
 import { setupFileLogger } from '../../packages/runtime/src/file-logger.js';
+import { logHub } from '../../packages/runtime/src/log-hub.js';
+import { DefaultLogger, type LogEntry } from '../../packages/schema-log/src/index.js';
 
 // ════════════════════════════════════════════════════════════
 // 文件日志写不进去时：经日志管线记一条 error 点出来（控制台与界面的日志页看得到），写明哪个文件、什么原因。
@@ -17,11 +18,11 @@ describe('文件日志写失败', () => {
     const logs = join(dir, 'logs');
     const file = join(logs, 'latest.log');
     const reported: LogEntry[] = [];
-    const off = LogHub.default.onEntry(entry => {
+    const off = logHub.onEntry(entry => {
       if (entry.scope === 'aalis:runtime' && entry.level === 'error') reported.push(entry);
     });
     const handle = await setupFileLogger(file, 'aalis:runtime');
-    const log = new DefaultLogger('file-log-probe', 'info');
+    const log = new DefaultLogger('file-log-probe', 'info', logHub);
     // 提示本身也排进写入队列：冲洗两遍，把它引出的那一次写入也等完
     const settle = async (): Promise<void> => {
       await handle.flush();
@@ -69,11 +70,11 @@ describe('文件日志写失败', () => {
     // 文件名超长：目录建得出来，清空这一次写入失败
     const file = join(dir, 'logs', `${'x'.repeat(300)}.log`);
     const reported: LogEntry[] = [];
-    const off = LogHub.default.onEntry(entry => {
+    const off = logHub.onEntry(entry => {
       if (entry.scope === 'aalis:runtime' && entry.level === 'error') reported.push(entry);
     });
     // 清空期间一直有日志进来，排在清空后面
-    const log = new DefaultLogger('file-log-probe', 'info');
+    const log = new DefaultLogger('file-log-probe', 'info', logHub);
     let pumping = true;
     const pump = (): void => {
       if (!pumping) return;

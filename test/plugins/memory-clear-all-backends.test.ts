@@ -5,6 +5,7 @@ import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import { MongoMemoryService } from '../../packages/plugin-memory-mongodb/src/index.js';
 import { SQLiteMemoryService } from '../../packages/plugin-memory-sqlite/src/index.js';
 import { openFilesMemory } from '../fixtures/files-memory.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // clearAll 只清消息（含归档），不碰元数据。
@@ -47,7 +48,7 @@ describe('clearAll 只清消息与归档', () => {
   });
 
   it('inmemory', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     await app.plugin(memoryInMemory);
     const mem = app.bind({ services }).services.use.get(memory);
     if (!mem) throw new Error('memory 服务未就绪');

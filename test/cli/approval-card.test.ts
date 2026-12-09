@@ -47,7 +47,7 @@ afterEach(async () => {
 async function setup({ owner = isOwner }: { owner?: (platform: string, userId?: string) => boolean } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'aalis-cli-approvals-'));
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
-  const app = new App({ logLevel: 'error', logger: silent });
+  const app = new App({ logger: silent });
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);

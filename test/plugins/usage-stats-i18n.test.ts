@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { type App, config, definePlugin, type Logger, provide } from '../../packages/core/src/index.js';
+import { type App, config, definePlugin, provide } from '../../packages/core/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import usageStats from '../../packages/plugin-usage-stats/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
@@ -26,7 +26,6 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 
 const TOKEN = 'zz-usage-stats-i18n-token-placeholder';
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 const t = defineTexts({
   ns: '@zz/usage-stats-i18n',
@@ -68,7 +67,7 @@ afterEach(async () => {
 /** 数据目录 home、全局语言 language：启动 plugin-i18n、before 启动的插件、usage-stats 与 webui-server；回 app 与取 REST 的 request */
 async function serve(home: string, language: string, before: (app: App) => Promise<unknown> = async () => {}) {
   const port = await freePort();
-  const { app } = hostedApp(i18nSection([language]), { logger: silent });
+  const { app } = hostedApp(i18nSection([language]));
   provideEvents(app);
   app.bind({ provide }).provide.use(storage, memoryStorage(new Map(), home));
   apps.push(app);

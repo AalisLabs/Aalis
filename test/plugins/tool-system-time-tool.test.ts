@@ -10,6 +10,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // system_time 不看人设：人设往提示词里注入了当前时间，系统工具照样登记 system_time。
@@ -22,7 +23,7 @@ afterEach(async () => {
 
 describe('system_time', () => {
   it('人设开了时间注入时照样登记', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const registry = makeToolRegistry(app.logger);

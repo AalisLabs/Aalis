@@ -20,6 +20,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import type { IncomingMessage, Message, StreamChunkMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // agent 的两层入站钩子：agent:input:before 每条输入一次（data 是这条消息与 agent 这次激活的信号）；agent:turn:before 每轮
@@ -34,7 +35,7 @@ afterEach(async () => {
 });
 
 async function start() {
-  const app = new App({ logLevel: 'error' });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
   const recorder: ChatModelRequest[] = [];
@@ -266,7 +267,7 @@ describe('回合结束与提示词贡献带这一轮的输入', () => {
 
 describe('这次调用的模型窗口', () => {
   it('提示词贡献的视图（真实回合与 token:request 的快照）与工具调用的上下文都带模型登记的 contextLength', async () => {
-    const app = new App({ logLevel: 'error' });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
     const call: ChatModelRequest['messages'][number]['toolCalls'] = [

@@ -10,6 +10,7 @@ import {
 } from '../../packages/core/src/index.js';
 import { accepted } from '../helpers/accepted.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 激活开头：建激活记录、把条目写成 activating、挂上记录在同一个同步段里做完，中间不执行外来代码。
 // 这一段附近的外来代码有两处：每次激活拷一份配置时，按引用透传的叶子上的 Proxy 陷阱；宿主日志器的 child。
@@ -30,7 +31,7 @@ afterEach(async () => {
 });
 
 function makeApp(logger?: Logger): App {
-  const app = logger ? new App({ logger }) : new App({ logLevel: 'error' });
+  const app = logger ? new App({ logger }) : new App({ logger: silentLogger() });
   apps.push(app);
   return app;
 }
@@ -148,7 +149,7 @@ describe('激活开头不夹外来代码', () => {
     arm();
     await app.plugins.enable('p');
     await stopping;
-    expect(app.plugins.getStatus().map(item => [item.state, item.error])).toEqual([['disposed', undefined]]);
+    expect(app.plugins.getStatus().map(item => [item.state, item.failure])).toEqual([['disposed', undefined]]);
     expect(applies).toBe(0);
   });
 

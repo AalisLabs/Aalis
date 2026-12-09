@@ -7,6 +7,7 @@ import { provideEvents } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 被压到后台的页面上的操作（真 Chromium + 本机 http 服务）：
@@ -64,7 +65,7 @@ beforeAll(async () => {
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  app = new App({ logLevel: 'error' });
+  app = new App({ logger: silentLogger() });
   provideEvents(app);
   const host = app.bind({ provide });
   host.provide.use(tools, {
