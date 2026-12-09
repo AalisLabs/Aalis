@@ -365,13 +365,10 @@ const REMOVED: Array<[string, string]> = [
   ['replaceStreamingBlock', '终端聊天区按下标重建流式块：聊天区改成条目表'],
   ['expandForwardsInText', '合并转发的展开替换进入站正文：展开另放 forwards，见 expandForwards'],
   ['buildEnvelope', '合并转发的信封单独拼：信封与给界面的事实由 forwardedChat 一起交出'],
-  // 白纸、远端代理与作品发布改做仓外的扩展插件，主仓不留对它们的认识。六个包按目录名登记，文档页与它们的链接一起查
+  // 白纸与远端代理改做仓外的扩展插件，主仓不留对它们的认识。三个包按目录名登记，文档页与它们的链接一起查
   ['plugin-paper', '白纸枢纽插件，改做仓外的扩展插件'],
   ['api-remote-agent', '远端代理契约，改做仓外的扩展插件'],
   ['plugin-remote-agent-cursor', '远端代理的 Cursor 提供者，改做仓外的扩展插件'],
-  ['api-publish', '作品发布契约，改做仓外的扩展插件'],
-  ['plugin-publish-review', '作品审核插件，改做仓外的扩展插件'],
-  ['plugin-works-site', '作品站插件，改做仓外的扩展插件'],
   ['白纸', '白纸，改做仓外的扩展插件'],
   ['paperEnabled', '白纸插件的会话设置项'],
   ['paperName', '白纸插件的会话设置项'],

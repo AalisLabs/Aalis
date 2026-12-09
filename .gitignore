@@ -6,6 +6,8 @@ docs/.vitepress/cache/
 !packages/plugin-webui-client/public/*.js
 # 关系图页的插件前端是手写的浏览器模块，不经构建，随包发布
 !packages/plugin-user-relation/webui/*.js
+# 「从浏览器发布」页的插件前端同样是手写的浏览器模块，随包发布
+!packages/plugin-publish-review/webui/*.js
 *.d.ts
 !**/src/**/*.d.ts
 *.js.map

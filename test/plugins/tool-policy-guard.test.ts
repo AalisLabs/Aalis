@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { approvals } from '../../packages/api-approval/src/index.js';
 import {
+  authority,
   type ExecutionGuardContext,
   type OperationPolicy,
   UNDECLARED_POLICY,
 } from '../../packages/api-authority/src/index.js';
 import { embedding } from '../../packages/api-embedding/src/index.js';
+import { worksSite } from '../../packages/api-publish/src/index.js';
 import { vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { type PluginDefinition, provide } from '../../packages/core/src/index.js';
 import customSkills from '../../packages/plugin-custom-skills/src/index.js';
@@ -16,6 +19,7 @@ import media from '../../packages/plugin-media/src/index.js';
 import memoryHistory from '../../packages/plugin-memory-history/src/index.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import office from '../../packages/plugin-office/src/index.js';
+import publishReview from '../../packages/plugin-publish-review/src/index.js';
 import scheduler from '../../packages/plugin-scheduler/src/index.js';
 import skills from '../../packages/plugin-skills/src/index.js';
 import subagent from '../../packages/plugin-subagent/src/index.js';
@@ -57,6 +61,16 @@ const vectorBackends: Around = {
       clear: async () => {},
       save: async () => {},
     });
+  },
+};
+
+/** 发布审核要的作品站、审批与权限：只为让它激活的替身 */
+const worksHost: Around = {
+  async before(app) {
+    const host = app.bind({ provide }).provide;
+    host.use(worksSite, { urlOf: async () => '', deploy: async () => '' });
+    host.use(approvals, {} as never);
+    host.use(authority, {} as never);
   },
 };
 
@@ -241,6 +255,17 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
     });
   });
 
+  it('发布审核的五个声明了 scoped，普通门槛只有 owner、范围内门槛 0、不确认', async () => {
+    const { registered } = await plugins.boot(publishReview, {}, worksHost);
+    expect(registered.map(tool => [tool.definition.function.name, tool.policy, tool.scoped])).toEqual(
+      ['site_destinations', 'site_list', 'site_get', 'site_unpublish', 'site_publish'].map(name => [
+        name,
+        { level: 'owner', inScope: 0, confirm: false },
+        true,
+      ]),
+    );
+  });
+
   it('关系图读图的 17 个声明了 scoped，普通门槛只有 owner、范围内门槛 0、不确认；改图的 7 个照旧 1 级、不确认', async () => {
     const { registered } = await plugins.boot(userRelation, { extractionEnabled: false }, memoryAndModel);
     const writes = [
@@ -380,6 +405,7 @@ describe('声明了 scoped 的工具', () => {
       memoryHistory: await scopedOf(memoryHistory, {}, memoryAndModel),
       memoryVector: await scopedOf(memoryVector, {}, vectorBackends),
       fileReader: await scopedOf(fileReader),
+      publishReview: await scopedOf(publishReview, {}, worksHost),
     }).toEqual({
       system: [
         'cd',
@@ -435,6 +461,7 @@ describe('声明了 scoped 的工具', () => {
       memoryHistory: ['recent_messages'],
       memoryVector: ['memory_recall'],
       fileReader: ['read_uploaded_file'],
+      publishReview: ['site_destinations', 'site_get', 'site_list', 'site_publish', 'site_unpublish'],
     });
   });
 });

@@ -17,6 +17,8 @@ import { asText, toSource } from '../../packages/schema-i18n/src/index.js';
 // 的 provides 在代码里没有对照物（插件提供什么看它运行时的登记），
 // 不在这里核对。
 //
+// 定义的 name 等于包名：运行时发现插件时两者不一致的拒载。
+//
 // package.json 顶层的 displayName 是市场与「开始使用」在装前给包写的显示
 // 名，与定义的 displayName 同为一个名字的两处：核对它等于定义显示名的原文
 // （文字对象取 source）。
@@ -53,13 +55,14 @@ describe('manifest 双源核对', () => {
     expect(depNames({ config, lifecycle, logger, provide, services }, true).sort()).toEqual(fromModule);
   });
 
-  it('全部 aalis-plugin 包的 aalis.service 与 default 定义的 uses 一致，显示名与定义的显示名原文一致', async () => {
+  it('全部 aalis-plugin 包的定义名是包名，aalis.service 与 default 定义的 uses 一致，显示名与定义的显示名原文一致', async () => {
     const drifts: string[] = [];
     let audited = 0;
     for (const pkg of readdirSync(PACKAGES)) {
       const pkgJsonPath = join(PACKAGES, pkg, 'package.json');
       if (!existsSync(pkgJsonPath)) continue;
       const meta = JSON.parse(readFileSync(pkgJsonPath, 'utf-8')) as {
+        name?: string;
         keywords?: string[];
         displayName?: unknown;
         aalis?: { service?: { required?: string[]; optional?: string[] } };
@@ -80,6 +83,7 @@ describe('manifest 双源核对', () => {
         continue;
       }
       const def = ns.default;
+      if (def.name !== meta.name) drifts.push(`${pkg}.name: package.json=${meta.name} 代码=${def.name}`);
       const uses = (def.uses ?? {}) as Uses;
       const svc = meta.aalis?.service ?? {};
       const pairs: Array<[string, string[], string[]]> = [
@@ -102,7 +106,7 @@ describe('manifest 双源核对', () => {
     expect(audited).toBeGreaterThan(50); // 防自僵：现扫描面 60 包，塌方要出声
     expect(
       drifts,
-      `双源漂移：aalis.service（市场/预检读它）与 default 定义的 uses（运行时真相）必须一致，` +
+      `双源漂移：定义的 name 是包名，aalis.service（市场/预检读它）与 default 定义的 uses（运行时真相）必须一致，` +
         `displayName 与定义的显示名原文一致。\n` +
         `修法=以代码为准更新 package.json（或反之，若代码漏声明）：\n${drifts.join('\n')}`,
     ).toEqual([]);

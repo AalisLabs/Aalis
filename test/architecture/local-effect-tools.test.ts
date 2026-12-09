@@ -78,6 +78,10 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
     kinds: ['reach', 'fs', 'process'],
     why: 'pdf_convert 的转换（soffice，插件自己定的命令）经 prepareCommand 按档位进沙箱或在本机起，命令本身、出沙箱的申请、输入按读、输出目录按写一起交判定；准了经本机文件视图取输入的真实路径、建输出目录',
   },
+  'plugin-publish-review/src/index.ts': {
+    kinds: ['reach', 'fs'],
+    why: 'site_publish 要发的文件夹经 localCall 按读交判定，文件夹在范围内时再按每个要发的文件交判定，过了经本机文件视图列目录、读文件；查询、下线作品的工具交范围内的判定，不碰本机',
+  },
   'plugin-subagent/src/subagents.ts': {
     kinds: ['reach'],
     why: 'session_send 与 session_notify_idle 对目标会话按取用范围交判定，不碰本机',

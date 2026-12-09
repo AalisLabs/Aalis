@@ -30,6 +30,7 @@
 - @aalis/plugin-webui-client：走着的用时（思考、后台任务）每 0.1 秒更新，原先每秒一跳、小数位看着不动；思考的标题后面写 token，服务商还没报或没报的写按收到的字数估的「约 N token」，报了的写实数。
 - @aalis/plugin-reach：给模型的环境说明里「当前目录」一行拆成单独一块，放在历史之后（锚点 `turn-context`）：原先在历史之前，一 cd 历史之前的部分就对不上服务商的前缀缓存。
 - @aalis/api-session-protocol、@aalis/plugin-session-server、@aalis/plugin-webui-client：订阅的快照加 `streaming`，列出在途条目里还在流式的思考与她说的话。原先订阅晚于流式开始时（刷新页面、新会话发出第一条之后才打开），WebUI 把在想的思考当成已经想完，不写「正在思考」、不计时，回复也没有「正在输出」，直到这一条收尾。
+- @aalis/api-publish、@aalis/plugin-publish-review、@aalis/plugin-works-site：作品发布的三个包回到主仓维护。现在的形状：契约是 `works-site` 服务（目的地按登记 ID 认，能管理的提供 `management`：列出、查询、按版本新建与更新、下线）；Cloudflare Pages 目的地每件作品一个分支、一个网址，可以登记多个实例；发布审核提供 `works-publish` 工具组的五个工具（`site_destinations`、`site_list`、`site_get`、`site_publish`、`site_unpublish`）与 WebUI 的「作品管理」「从浏览器发布」两页，默认每次发布与下线都要 owner 批准，可配限定发布授权。与 0.2.0 的写法不兼容：`publish` 服务、提名与审核流水线都已不在。插件名即包名，目的地 ID 随之是 `@aalis/plugin-works-site` 起头的登记 ID。
 - 同一次工具调用先获准读取文件、再请求对外发布时，WebUI 会显示第二张审批卡，owner 可以继续批准或拒绝。
 - 工作台在个人会话中支持从选定提问回滚到末尾，确认前列出涉及的轮次、消息和文件。回复结束后可以展开处理过程查看思考与工具记录。
 - 工具搜索默认把新发现的参数说明追加到对话末尾。插件市场支持分页、全目录搜索、刷新与按正式版或预发布版本安装。媒体等配置项有明确默认值时，插件设置直接显示该值。

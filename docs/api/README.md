@@ -43,6 +43,7 @@
 | [api-memory](./api-memory.md) | `memory` 描述符 | plugin-memory-inmemory / sqlite / mongodb / vector |
 | [api-package-manager](./api-package-manager.md) | `packageManager` 描述符（服务名 `package-manager`）+ `PackageManagerService` | plugin-package-manager |
 | [api-plugin-source](./api-plugin-source.md) | `pluginSource` 描述符（服务名 `plugin-source`）+ 插件入口判定 `pluginDefinitionOf` | 宿主提供（`@aalis/runtime`） |
+| [api-publish](./api-publish.md) | `worksSite` 描述符（服务名 `works-site`）+ `WorksSite` 与管理接口 `WorksManagement`；目的地的挑选与列举、能发的文件类型、作品名写法与上限 | plugin-works-site；使用方 plugin-publish-review |
 | [api-reach](./api-reach.md) | `reach` 描述符（服务名 `reach`）+ `ReachService`；档位（五档与属性表 `TIER_TRAITS`）与越界策略、`resolveReach` / `judgeReach`、两张受保护清单 `ProtectedLists`、沙箱策略 `sandboxPolicyOf`、触及凭据的类型与品牌符号 | plugin-reach |
 | [schema-i18n](./schema-i18n.md) | 给人看的文字对象：原文字典、消息格式与按读者语言解析（库，无 service） | 没有实现，各包直接依赖 |
 | [schema-message](./schema-message.md) | 消息数据契约（无 service） | 由各 adapter 直接 emit |

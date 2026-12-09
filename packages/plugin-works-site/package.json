@@ -1,0 +1,58 @@
+{
+  "name": "@aalis/plugin-works-site",
+  "version": "0.2.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AalisLabs/Aalis.git",
+    "directory": "packages/plugin-works-site"
+  },
+  "author": "Ace Nyan <ace@acenyan.com>",
+  "bugs": {
+    "url": "https://github.com/AalisLabs/Aalis/issues"
+  },
+  "homepage": "https://github.com/AalisLabs/Aalis#readme",
+  "description": "把作品发到 Cloudflare Pages：每件作品一个分支，各有自己的网址",
+  "displayName": "作品站",
+  "keywords": [
+    "aalis",
+    "aalis-plugin"
+  ],
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch"
+  },
+  "dependencies": {
+    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/schema-config": "workspace:>=0.17.1 <1.0.0",
+    "@aalis/api-publish": "workspace:>=0.2.0 <1.0.0",
+    "@aalis/schema-i18n": "workspace:>=0.1.2 <1.0.0"
+  },
+  "devDependencies": {
+    "@aalis/core": "workspace:*",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  },
+  "peerDependencies": {
+    "@aalis/core": ">=0.22.0 <1.0.0"
+  },
+  "aalis": {
+    "service": {
+      "provides": [
+        "works-site"
+      ],
+      "required": [
+        "config",
+        "network",
+        "provide"
+      ],
+      "optional": []
+    }
+  }
+}

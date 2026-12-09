@@ -1,0 +1,67 @@
+{
+  "name": "@aalis/plugin-publish-review",
+  "version": "0.2.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AalisLabs/Aalis.git",
+    "directory": "packages/plugin-publish-review"
+  },
+  "author": "Ace Nyan <ace@acenyan.com>",
+  "bugs": {
+    "url": "https://github.com/AalisLabs/Aalis/issues"
+  },
+  "homepage": "https://github.com/AalisLabs/Aalis#readme",
+  "description": "管理部署目的地的作品，按会话授权发布或申请批准",
+  "displayName": "发布审核",
+  "keywords": [
+    "aalis",
+    "aalis-plugin"
+  ],
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "webui"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch"
+  },
+  "dependencies": {
+    "@aalis/api-approval": "workspace:>=0.3.1 <1.0.0",
+    "@aalis/api-authority": "workspace:>=0.12.2 <1.0.0",
+    "@aalis/api-reach": "workspace:>=0.4.1 <1.0.0",
+    "@aalis/api-storage": "workspace:>=0.10.2 <1.0.0",
+    "@aalis/api-tools": "workspace:>=0.14.1 <1.0.0",
+    "@aalis/api-webui": "workspace:>=0.15.1 <1.0.0",
+    "@aalis/schema-config": "workspace:>=0.17.1 <1.0.0",
+    "@aalis/api-publish": "workspace:>=0.2.0 <1.0.0",
+    "@aalis/schema-i18n": "workspace:>=0.1.2 <1.0.0"
+  },
+  "devDependencies": {
+    "@aalis/core": "workspace:*",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  },
+  "peerDependencies": {
+    "@aalis/core": ">=0.22.0 <1.0.0"
+  },
+  "aalis": {
+    "service": {
+      "required": [
+        "approvals",
+        "authority",
+        "config",
+        "reach",
+        "storage",
+        "works-site"
+      ],
+      "optional": [
+        "tools",
+        "webui-server"
+      ]
+    }
+  }
+}

@@ -1,0 +1,41 @@
+# api-publish — 作品发布契约
+
+**包名**: `@aalis/api-publish`  
+**源码**: `packages/api-publish/src/index.ts`  
+**实现**: `@aalis/plugin-works-site`（Cloudflare Pages 目的地）；使用方 `@aalis/plugin-publish-review`
+
+## 概述
+
+作品是一个文件夹里的静态网页：网页、样式、脚本与图片，根上有 `index.html`。发布方核对文件与目的地的授权后交给作品站，作品站把这些字节原样发到网上。本包定义作品站服务 `worksSite`（服务名 `works-site`）、目的地的挑选与列举、能发的文件类型、作品名的写法与一件作品的上限，发布方与作品站按同一份判，不含实现。
+
+## 服务
+
+```typescript
+interface WorksSite {
+  readonly management?: WorksManagement;
+  urlOf(name: string, signal?: AbortSignal): Promise<string>;
+  deploy(name: string, files: readonly SiteFile[], signal?: AbortSignal): Promise<string>;
+}
+```
+
+- `urlOf`：作品发出去之后的网址；这个名字发不了时抛错，消息交给模型。
+- `deploy`：把文件作为作品发出去，换掉这个名字原有的内容，交回网址。只实现这两项的目的地无法核对远端是否已有同名作品。
+- `management`：管理已部署的作品。查询以远端为准，写入前核对调用方看到的版本：
+  - `identity`：远端站点的非密钥标识。改指到别的站点时变，只改显示名称时不变。
+  - `list`、`get`：在线的作品（`PublishedWork`：`name`、`url`、`version`、可选的 `updatedAt` 与 `state`）。`state` 为 `cleanup-pending` 表示稳定入口已下线、旧链接还在清理，仍须能按这个版本重试下线。
+  - `publish(name, files, expectedVersion)`：`expectedVersion` 为 `null` 时只许新建；成功时交回作品的稳定入口，更新后网址不变。
+  - `unpublish(name, expectedVersion)`：交回入口的去向（`removed` 移除、`replaced` 换成下线页、`still-online` 仍在提供原作品）与还可能访问到原内容的网址。
+
+## 目的地
+
+可以有多个提供者，每个是一个目的地，按登记 ID 认。
+
+- `selectDestination(entries, id?)`：给了 ID 时取那一个；没给时只有一个就取它，有几个时取插件或全局服务偏好明确选定的那一个，只有优先级排序时报错、要求指定。ID 不存在或重复时报错。
+- `listDestinations(entries)`：每个目的地的 ID、显示名称（登记时的 `label`，没有时用 ID）、是不是当前偏好、能不能管理，能管理的带站点身份。
+
+## 文件与名字
+
+- `WORK_NAME`：作品名，小写字母、数字与连字符，1 到 28 个字符，首尾不是连字符。作品站拿它当网址的一段。
+- `LIMITS`：一件作品最多 200 个文件、合计 25 MiB。
+- `contentTypeOf(path)`：能发的类型（html、htm、css、js、mjs、png、jpg、jpeg、gif、webp、avif、svg、ico）的内容类型，别的为 `undefined`。`STATIC_EXTENSIONS` 是这些扩展名。
+- `sitePathProblem(path)`：路径不能发的原因。路径段只能有字母、数字、点、下划线与连字符，不能是 `.` 或 `..`；类型要能发；根上的 `_worker.js` 是 Cloudflare Pages 留给服务端脚本的名字，不发。
