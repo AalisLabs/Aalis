@@ -69,7 +69,7 @@ export default definePlugin({
   只在列举面拦是不够的——被提示注入的模型可以叫出一个本回合没下发给它的名字，而安全模型把
   LLM 输出列为不可信。不传该字段的调用方（mcp-server / workflow）行为不变，它们各自另有暴露面控制。
 - **权限声明**：工具的门槛与要不要确认由作者写在 `policy` 里（`{ level, inScope?, confirm }`），没写的按 `UNDECLARED_POLICY`
-  （2 级、要确认）；owner 可经 authority 配置 `authorityOverrides`（能力键 `tool:<name>` → `{ level?, inScope?, confirm? }`）
+  （只有 owner、要确认）；owner 可经 authority 配置 `authorityOverrides`（能力键 `tool:<name>` → `{ level?, inScope?, confirm? }`）
   逐项改写，无需改插件。
 - **申请参数**：按声明可能要人批的工具（门槛高于默认等级，或声明了确认）的参数表补 `_approval`（`{ reason }`），声明了 `sandboxed`
   的起命令的工具不论门槛都补、另多一个出沙箱的申请 `request`。执行时任何调用里的这一项都先取出，写法不对回正确写法，原因交给守卫、

@@ -90,7 +90,7 @@ interface CommandMeta {
 
 ### 权限声明
 
-`policy` 写门槛（`level`：整数，或 `'owner'` 即只有 owner）与要不要确认（`confirm`：向发出者本人核对意图），含义同 [api-authority 的「权限声明」](./api-authority.md#权限声明)。按原名执行时点路径上各层（含同名的几层）写了的声明取最严：门槛取高、要确认的取要，子节点写低了也放不宽父分组的；按 alias 执行时取祖先各层与那一层的（见下文「同名」）。一路都没写的按 `UNDECLARED_POLICY`（2 级、要确认）。`Command.policy` 是取最严之后的结果。owner 可在 authority 配置的 `authorityOverrides` 里按能力键改（键形如 `command:clear.all`，值形如 `{ level: 1, confirm: false }`；写 alias 的只管那一层，见 [api-authority 的「两种写法」](./api-authority.md#两种写法)）。
+`policy` 写门槛（`level`：整数，或 `'owner'` 即只有 owner）与要不要确认（`confirm`：向发出者本人核对意图），含义同 [api-authority 的「权限声明」](./api-authority.md#权限声明)。按原名执行时点路径上各层（含同名的几层）写了的声明取最严：门槛取高、要确认的取要，子节点写低了也放不宽父分组的；按 alias 执行时取祖先各层与那一层的（见下文「同名」）。一路都没写的按 `UNDECLARED_POLICY`（只有 owner、要确认）。`Command.policy` 是取最严之后的结果。owner 可在 authority 配置的 `authorityOverrides` 里按能力键改（键形如 `command:clear.all`，值形如 `{ level: 1, confirm: false }`；写 alias 的只管那一层，见 [api-authority 的「两种写法」](./api-authority.md#两种写法)）。
 
 ### 同名
 

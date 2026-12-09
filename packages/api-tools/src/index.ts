@@ -212,7 +212,7 @@ export interface RegisteredTool {
   definition: ToolDefinition;
   handler: (args: Record<string, unknown>, ctx: ToolCallContext) => Promise<string | ToolExecutionResult>;
   pluginName: string;
-  /** 权限声明（门槛与要不要确认）；没写的按 api-authority 的 UNDECLARED_POLICY（2 级、要确认） */
+  /** 权限声明（门槛与要不要确认）；没写的按 api-authority 的 UNDECLARED_POLICY（只有 owner、要确认） */
   policy?: OperationPolicy;
   /** 工具所属分组（用于按平台筛选，未设置时始终可用） */
   groups?: string[];

@@ -90,7 +90,7 @@ class FakeToolService implements ToolService {
       exposed: t.definition.function.name,
       description: t.definition.function.description,
       pluginName: t.pluginName,
-      // 同真实的工具服务：没写声明的按 2 级、要确认
+      // 同真实的工具服务：没写声明的只有 owner、要确认
       policy: t.policy ?? UNDECLARED_POLICY,
       groups: t.groups,
     }));
@@ -255,6 +255,9 @@ describe('plugin-mcp-server — buildMcpServer 通过 InMemoryTransport 暴露 A
 // ===== Test A2：toolGroups 白名单在 CallTool 同样强制（防绕过）=====
 
 describe('plugin-mcp-server — toolGroups 白名单 ListTools/CallTool 一致强制', () => {
+  /** 探针工具都是 0 级、不确认：这里只测分组白名单 */
+  const OPEN = { level: 0, confirm: false } as const;
+
   async function setupGroups() {
     const tools = new FakeToolService();
     tools.register({
@@ -263,6 +266,7 @@ describe('plugin-mcp-server — toolGroups 白名单 ListTools/CallTool 一致�
         function: { name: 'pub_a', description: 'A 组', parameters: { type: 'object', properties: {} } },
       },
       groups: ['a'],
+      policy: OPEN,
       handler: async () => 'a-ok',
     });
     tools.register({
@@ -275,6 +279,7 @@ describe('plugin-mcp-server — toolGroups 白名单 ListTools/CallTool 一致�
         },
       },
       groups: ['a'],
+      policy: OPEN,
       handler: async () => 'a-args-ok',
     });
     tools.register({
@@ -283,13 +288,14 @@ describe('plugin-mcp-server — toolGroups 白名单 ListTools/CallTool 一致�
         function: { name: 'pub_b', description: 'B 组（未暴露）', parameters: { type: 'object', properties: {} } },
       },
       groups: ['b'],
+      policy: OPEN,
       handler: async () => 'b-ok',
     });
     const server = buildMcpServer(
       tools,
       {
         toolGroups: ['a'], // 只暴露 a 组
-        maxLevel: 2, // 这几个探针工具没写声明，按 2 级
+        maxLevel: 0,
       },
       'aalis',
     );
@@ -324,13 +330,14 @@ describe('plugin-mcp-server — toolGroups 白名单 ListTools/CallTool 一致�
         function: { name: 'g_x', description: 'x', parameters: { type: 'object', properties: {} } },
       },
       groups: ['x'],
+      policy: OPEN,
       handler: async () => 'x',
     });
     const server = buildMcpServer(
       tools,
       {
         toolGroups: ['*'],
-        maxLevel: 2, // 这几个探针工具没写声明，按 2 级
+        maxLevel: 0,
       },
       'aalis',
     );
@@ -374,8 +381,7 @@ describe('plugin-mcp-client — bridgeClientToTools 把远端 MCP 工具注册�
           name: 'lookup',
           description: '只读查询',
           inputSchema: { type: 'object', properties: {} },
-          // 钉住 annotations 经真实 SDK 原样到达并被分档消费（sensitive 分支是活代码）：
-          // 若未来 spec/SDK 剥掉注解，此处会静默全落 restricted，该断言即红。
+          // 自称只读：门槛只看配置，不按工具自报的注解放宽
           annotations: { readOnlyHint: true },
         },
       ],
@@ -411,13 +417,28 @@ describe('plugin-mcp-client — bridgeClientToTools 把远端 MCP 工具注册�
       required: ['who'],
     });
     expect(t?.groups).toEqual(['mcp:remote']);
-    // 没带注解的远端工具按「未知即可破坏」失败关闭到 2 级；桥接进来的工具一律要确认
-    expect(t?.policy).toEqual({ level: 2, confirm: true });
-    // 自称只读的工具经真实 SDK 送达注解 → 1 级。此断言同时钉住「annotations 会被 listTools 原样透传」——SDK/spec 变动剥掉
-    // 注解时会在此转红
+    // 没配档位的服务器：全部工具只有 owner、要确认，自称只读的也一样
+    expect(t?.policy).toEqual({ level: 'owner', confirm: true });
     const ro = registered.find(r => r.definition.function.name === 'mcp_remote_lookup');
-    expect(ro?.policy).toEqual({ level: 1, confirm: true });
+    expect(ro?.policy).toEqual({ level: 'owner', confirm: true });
 
+    await client.close();
+    await server.close();
+  });
+
+  it.each([
+    ['owner', 'owner'],
+    ['public', 0],
+    ['sensitive', 1],
+    ['restricted', 2],
+  ] as const)('服务器配的档位 %s 定下它全部工具的门槛（%s），一律要确认', async (visibility, level) => {
+    const { client, server } = await setupRemote();
+    const tools = new FakeToolService();
+    await bridgeClientToTools(makeBridgeCaps(tools), client, { id: 'remote', command: '<irrelevant>', visibility });
+    expect(tools.list().map(r => r.policy)).toEqual([
+      { level, confirm: true },
+      { level, confirm: true },
+    ]);
     await client.close();
     await server.close();
   });

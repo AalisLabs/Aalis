@@ -173,7 +173,7 @@ describe('help: 各平台通用的纯文本', () => {
 });
 
 describe('help: 没有权限插件时按执行时的 fail-closed 列', () => {
-  it('只列默认等级能用、不用确认的指令；没写声明的按 2 级、要确认，不列', () => {
+  it('只列默认等级能用、不用确认的指令；没写声明的只有 owner、要确认，不列', () => {
     const r = new CommandRegistry(silent, ref(), ref());
     r.command('open', '公开', OPEN).action(() => 'ok');
     r.command('ask', '要确认', { policy: { level: 0, confirm: true } }).action(() => 'ok');

@@ -71,7 +71,7 @@ type ToolCallRequest = Omit<ToolCallContext, 'approveFor'>; // 调用方交给�
 
 `background` 声明工具可以转后台（响应 `signal`、晚些拿到结果仍有意义）：执行器给它的参数表补 `runInBackground` 与 `waitSeconds`，在前台等满让出时限还没结束就登记成后台任务、先回给模型，结束时通知发起它的会话（见 [api-tools](../api/api-tools.md#可转后台)、[plugin-tools](../plugins/plugin-tools.md#转后台与后台任务)）。
 
-`handler` 返回字符串即纯文本结果；需要把图片交给主模型亲眼看时返回 `ToolExecutionResult`（`{ content, images? }`）。`policy` 是权限声明（`{ level, inScope?, confirm }`，见 [api-authority](../api/api-authority.md#权限声明)），没写的按 `UNDECLARED_POLICY`（2 级、要确认）。
+`handler` 返回字符串即纯文本结果；需要把图片交给主模型亲眼看时返回 `ToolExecutionResult`（`{ content, images? }`）。`policy` 是权限声明（`{ level, inScope?, confirm }`，见 [api-authority](../api/api-authority.md#权限声明)），没写的按 `UNDECLARED_POLICY`（只有 owner、要确认）。
 
 ### 2.3 服务接口 `ToolService`
 

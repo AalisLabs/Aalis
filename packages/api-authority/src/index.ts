@@ -37,8 +37,8 @@ export interface OperationPolicy {
   confirm: boolean;
 }
 
-/** 没写权限声明的操作（今后新登记的、第三方的）按它：2 级、要确认 */
-export const UNDECLARED_POLICY: OperationPolicy = Object.freeze({ level: 2, confirm: true });
+/** 没写权限声明的操作（今后新登记的、第三方的）按它：只有 owner、要确认 */
+export const UNDECLARED_POLICY: OperationPolicy = Object.freeze({ level: 'owner', confirm: true });
 
 /** 门槛比高低用的数：只有 owner 为正无穷 */
 export function thresholdRank(threshold: Threshold): number {

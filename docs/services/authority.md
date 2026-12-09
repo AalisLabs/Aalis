@@ -20,7 +20,7 @@ export interface OperationPolicy {
   inScope?: Threshold;  // 范围内门槛：只给动作可能落在某个范围（围栏、取用范围）里的工具，判定这次动作在范围内时改用它
   confirm: boolean;     // 要不要确认
 }
-export const UNDECLARED_POLICY: OperationPolicy; // { level: 2, confirm: true }：没写声明的操作按它
+export const UNDECLARED_POLICY: OperationPolicy; // { level: 'owner', confirm: true }：没写声明的操作按它
 export function thresholdRank(threshold: Threshold): number; // 比高低用：只有 owner 为正无穷
 ```
 

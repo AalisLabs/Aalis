@@ -56,7 +56,7 @@ interface RegisteredTool {
   definition: ToolDefinition;             // OpenAI 风格函数声明
   handler: (args, callCtx: ToolCallContext) => Promise<string | ToolExecutionResult>; // { content, images? }：images 交主模型亲眼看
   pluginName: string;
-  policy?: OperationPolicy;               // 权限声明：门槛与要不要确认；没写的按 UNDECLARED_POLICY（2 级、要确认）
+  policy?: OperationPolicy;               // 权限声明：门槛与要不要确认；没写的按 UNDECLARED_POLICY（只有 owner、要确认）
   groups?: string[];                      // 工具分组，未设置时始终可用
   display?: ToolDisplay;                  // 工具卡与审批卡上的展示种类
   background?: { yieldSeconds?: number }; // 可以转后台，见下文

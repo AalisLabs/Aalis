@@ -35,7 +35,7 @@ interface OperationPolicy {
   confirm: boolean;                  // 要不要确认（轴 B）
 }
 
-const UNDECLARED_POLICY: OperationPolicy;           // { level: 2, confirm: true }：没写权限声明的操作按它
+const UNDECLARED_POLICY: OperationPolicy;           // { level: 'owner', confirm: true }：没写权限声明的操作按它
 function thresholdRank(threshold: Threshold): number; // 门槛比高低用的数：只有 owner 为正无穷
 function hashedName(name: string, source: string): string; // 只指一条登记的写法，见下文「两种写法」
 
@@ -103,7 +103,7 @@ type ExecutionGuard = (ctx: ExecutionGuardContext) => Promise<Verdict>;
 | `inScope` | 范围内门槛：只有动作可能落在某个范围（围栏、取用范围）里的工具有。这次动作在范围内（由判定得出）时改用它，判定不在时按普通门槛 | 读写文件的工具 `0` |
 | `confirm` | 要不要确认。确认是操作的属性，不分人：工具是一张够这次门槛的人能批的审批，指令是向发出者本人核对意图 | 跑命令、删文件 `true` |
 
-没写声明的按 `UNDECLARED_POLICY`（2 级、要确认）。指令没有范围内门槛（`CommandPolicy`）。三项 owner 都能在
+没写声明的按 `UNDECLARED_POLICY`（只有 owner、要确认）。指令没有范围内门槛（`CommandPolicy`）。三项 owner 都能在
 `config.authorityOverrides` 里逐个改。
 
 ## 服务接口

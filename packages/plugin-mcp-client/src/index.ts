@@ -9,7 +9,7 @@
  * - 工具名加前缀 `mcp_<server-id>_<tool-name>` 避免与本地工具冲突
  * - 每个 server 注册一个工具分组 `mcp:<server-id>`
  * - 激活关闭时断开所有 client 连接（lifecycle.onDispose）
- * - 工具的门槛按 server 的 visibility 配置（默认 auto，按工具注解定），一律要确认
+ * - 工具的门槛按 server 的 visibility 配置（默认只有 owner），一律要确认
  * - 连不上的 server 发一条 error 提示（WebUI 的「需要处理」与插件详情），提示归属这次激活：改好配置重载后撤回
  */
 
@@ -107,10 +107,10 @@ const configSchema = defineConfig({
         type: 'select',
         label: t('visibilityLabel'),
         description: t('visibilityDescription'),
-        default: 'auto',
+        default: 'owner',
         onInvalid: 'error',
         options: [
-          { label: t('visibilityAuto'), value: 'auto' },
+          { label: t('visibilityOwner'), value: 'owner' },
           { label: t('visibilityPublic'), value: 'public' },
           { label: t('visibilitySensitive'), value: 'sensitive' },
           { label: t('visibilityRestricted'), value: 'restricted' },
@@ -124,35 +124,19 @@ const configSchema = defineConfig({
 /** 一条 server 配置（parseConfig 解析后的形状） */
 type ServerSpec = ConfigOf<typeof configSchema>['servers'][number];
 
-/** server 级档位：auto 按工具注解定门槛；其余三档定下全部工具的门槛。 */
-type McpServerTier = ServerSpec['visibility'];
+/**
+ * server 配的档位定下它全部工具的门槛，缺省只有 owner；工具自报的注解不看。远端做什么插件看不见，一律要确认，owner 可在权限页
+ * 逐个改门槛、关掉确认
+ */
+const TIER_LEVEL = { owner: 'owner', public: 0, sensitive: 1, restricted: 2 } as const satisfies Record<
+  ServerSpec['visibility'],
+  NonNullable<RegisteredTool['policy']>['level']
+>;
 
 interface ToolMeta {
   name: string;
   description?: string;
   inputSchema?: Record<string, unknown>;
-  /** MCP 2025-03 起的工具行为注解（server 自报 hint，不可全信）。 */
-  annotations?: {
-    readOnlyHint?: boolean;
-    destructiveHint?: boolean;
-    idempotentHint?: boolean;
-    openWorldHint?: boolean;
-  };
-}
-
-/**
- * MCP 工具的权限声明：门槛按 server 配置的档位（public 0、sensitive 1、restricted 2）；auto（缺省）按工具注解定，自称只读且
- * 没有破坏提示的 1 级，其余 2 级（未知按可破坏算，失败关闭）。注解是 server 自报的（不可信面），只决定 1 级还是 2 级。
- * 远端做什么插件看不见，一律要确认，owner 可在权限页逐个关掉
- */
-export function deriveMcpToolPolicy(
-  annotations: ToolMeta['annotations'],
-  serverTier?: McpServerTier,
-): NonNullable<RegisteredTool['policy']> {
-  const readOnly = annotations?.readOnlyHint === true && annotations?.destructiveHint !== true;
-  const level =
-    serverTier === 'public' ? 0 : serverTier === 'sensitive' ? 1 : serverTier === 'restricted' ? 2 : readOnly ? 1 : 2;
-  return { level, confirm: true };
 }
 
 async function run(caps: Caps): Promise<void> {
@@ -371,7 +355,7 @@ async function connectServer(caps: Caps, spec: ServerSpec): Promise<void> {
 
 /**
  * 把一个已连接的 MCP Client 上暴露的所有工具桥接进 Aalis ToolService。
- * 导出以便集成测试直接传入 InMemoryTransport 配对的 client；spec 只用到 id 与 visibility（缺省按 auto）。
+ * 导出以便集成测试直接传入 InMemoryTransport 配对的 client；spec 只用到 id 与 visibility（缺省只有 owner）。
  */
 export async function bridgeClientToTools(
   caps: BridgeCaps,
@@ -405,7 +389,7 @@ export async function bridgeClientToTools(
     caps.tools.register({
       definition,
       groups: [`mcp:${spec.id}`],
-      policy: deriveMcpToolPolicy(t.annotations, spec.visibility),
+      policy: { level: TIER_LEVEL[spec.visibility ?? 'owner'], confirm: true },
       ...(yieldable ? { background: {} } : {}),
       handler: async (args, ctx) => {
         try {

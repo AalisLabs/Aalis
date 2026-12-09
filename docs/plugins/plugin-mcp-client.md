@@ -41,7 +41,7 @@ plugins:
         env:
           GITHUB_PERSONAL_ACCESS_TOKEN: "ghp_xxx"
         enabled: true            # 可省略，默认 true
-        visibility: auto         # auto | public | sensitive | restricted（默认 auto，按工具注解定门槛）
+        visibility: owner        # owner | public | sensitive | restricted（默认 owner，只有 owner）
 
       - id: fs
         command: npx
@@ -81,9 +81,9 @@ MCP 服务器子进程的环境：SDK 只取宿主的 `HOME`、`LOGNAME`、`PATH
 
 ## 安全注意事项
 
-- 外部 server 是**不受信任的第三方进程**。服务器配置的档次 `visibility` 换算成桥进来的工具的门槛：`public` 0 级、`sensitive`
-  1 级、`restricted` 2 级；默认 `auto` 按工具注解定，自称只读（`readOnlyHint`）且没有破坏提示的 1 级，其余 2 级（未知按可破坏算，
-  失败关闭）。只有确认全部工具都只读的 server，才应显式放宽为 `public`。
+- 外部 server 是**不受信任的第三方进程**。服务器配置的档次 `visibility` 换算成桥进来的工具的门槛：默认 `owner` 只有 owner，
+  `public` 0 级、`sensitive` 1 级、`restricted` 2 级。工具自报的注解（如 `readOnlyHint`）不看。只有确认全部工具都只读的 server，
+  才应显式放宽为 `public`。
 - 桥进来的工具一律要确认：远端做什么插件看不见，每次调用要够门槛的人批；出不了审批卡的一轮（不是人亲手发起的）直接拒。
   owner 可在权限页逐个关掉确认，关掉后对所有会话生效，够门槛的人就能直接调用。
 - 本应用的门槛照常生效：等级不够的调用按 [plugin-authority](./plugin-authority.md) 的规则出卡或拒，owner 不受等级限制。

@@ -117,7 +117,7 @@ export type CommandPolicy = Omit<OperationPolicy, 'inScope'>;
 export interface CommandMeta {
   /**
    * 权限声明。按原名执行取点路径上各节点（含同名的几层）写了的里最严的：门槛取高、要确认的取要；按 alias 执行取那一层与
-   * 祖先各节点各层写了的里最严的。没写的节点按路径上写了的，一路都没写的按 api-authority 的 UNDECLARED_POLICY（2 级、要确认）
+   * 祖先各节点各层写了的里最严的。没写的节点按路径上写了的，一路都没写的按 api-authority 的 UNDECLARED_POLICY（只有 owner、要确认）
    */
   policy?: CommandPolicy;
   /** 自定义 usage 文本：用户照着敲的写法，不翻译 */

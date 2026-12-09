@@ -68,7 +68,7 @@ const CHAT = 'zz-chat';
 /** 预置在会话表里的聊天平台房间（记齐了来源字段）：经网关的原生入站会执行整条相位链（兜底回复也是出站），房间不由入站建 */
 const ROOMS = [1, 2, 3].map(n => `${CHAT}:bot:group:${n}`);
 const OWNER = { platform: 'webui', userId: 'console' };
-/** 测试指令的权限声明：0 级、不确认（没有执行守卫，没写的按 2 级、要确认，被拒） */
+/** 测试指令的权限声明：0 级、不确认（没有执行守卫，没写的只有 owner、要确认，被拒） */
 const OPEN = { level: 0, confirm: false } as const;
 
 /** render 与 chainOf 都抛它的 i18n 替身 */

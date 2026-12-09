@@ -26,7 +26,7 @@ import type { TextRef } from '../../packages/schema-i18n/src/index.js';
 import { ref } from '../fixtures/service-ref.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
-/** 测试指令的权限声明：0 级、不确认（没写的按 2 级、要确认，没有守卫时被拒） */
+/** 测试指令的权限声明：0 级、不确认（没写的只有 owner、要确认，没有守卫时被拒） */
 const OPEN = { level: 0, confirm: false } as const;
 
 // ===== 桩 CommandService =====

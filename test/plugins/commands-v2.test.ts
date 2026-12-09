@@ -31,7 +31,7 @@ async function runLine(r: CommandRegistry, line: string) {
 }
 
 /**
- * 注册表，挂上放行守卫代替 plugin-authority：这里测的是解析与登记，不是鉴权（没有守卫时没写声明的指令按 2 级、要确认，
+ * 注册表，挂上放行守卫代替 plugin-authority：这里测的是解析与登记，不是鉴权（没有守卫时没写声明的指令只有 owner、要确认，
  * 一律被拒）。测权限声明的用例看的是生效的声明，或自己换上守卫
  */
 function openRegistry(...args: ConstructorParameters<typeof CommandRegistry>): CommandRegistry {
@@ -180,7 +180,7 @@ describe('commands v2 — 链式 builder', () => {
     expect(ran).toEqual([]);
   });
 
-  it('权限声明沿点路径取最严（等级取高、确认取或），没写的节点取路径上写了的，一路都没写的按 2 级、要确认', async () => {
+  it('权限声明沿点路径取最严（等级取高、确认取或），没写的节点取路径上写了的，一路都没写的只有 owner、要确认', async () => {
     const r = openRegistry(makeLogger(), ref(), ref());
     r.command('a.b', '', { policy: { level: 1, confirm: false } }).action(async () => 'b');
     r.command('a.b.c', '').action(async () => 'c');
@@ -189,7 +189,7 @@ describe('commands v2 — 链式 builder', () => {
     expect(r.get('a.b.c')!.policy, '继承自父').toEqual({ level: 1, confirm: false });
     expect(r.get('a.b.c.d')!.policy, '等级取祖先的 1，确认取自己的').toEqual({ level: 1, confirm: true });
     r.command('x', '').action(async () => 'x');
-    expect(r.get('x')!.policy).toEqual({ level: 2, confirm: true });
+    expect(r.get('x')!.policy).toEqual({ level: 'owner', confirm: true });
     // 生效的声明进守卫上下文
     let seen: OperationPolicy | undefined;
     r.setExecutionGuard(async ctx => {

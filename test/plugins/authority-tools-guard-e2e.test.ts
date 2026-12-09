@@ -22,7 +22,7 @@ import { toolRequest } from '../fixtures/tool-call.js';
 //
 // 这里同样不测 authorize 的数学（那有密集单测），只测接线事实：
 //   1. 门槛高于调用者等级的工具执行不到，够的执行到，只有 owner 的只有 owner 执行到
-//   2. 没写声明的工具按 2 级、要确认
+//   2. 没写声明的工具只有 owner、要确认
 //   3. owner 在宿主配置 authorityOverrides 里对一个操作改的门槛与确认生效
 // 另加一条：工具的身份取自 `ToolCallContext` 的这一轮的人（people），而 scheduler 触发的 AI 正是靠它把
 // **创建者**带过来、按他此刻的等级判的（plugin-agent 经 originTurnOf 按 `incoming.people ?? 发言者` 拼）。
@@ -85,6 +85,7 @@ async function runTool(
 const OWNER: Caller = { platform: 'webui', userId: 'console' };
 const ALICE: Caller = { platform: 'onebot', userId: 'alice' };
 const L1: OperationPolicy = { level: 1, confirm: false };
+const L2_CONFIRM: OperationPolicy = { level: 2, confirm: true };
 const overrides = (policy: Partial<OperationPolicy>) => ({ authorityOverrides: { 'tool:probe_tool': policy } });
 
 describe('authority 执行守卫真的挂在 tools 上', () => {
@@ -116,14 +117,13 @@ describe('authority 执行守卫真的挂在 tools 上', () => {
     expect(out).toContain('审批服务不在');
   });
 
-  it('没写声明的工具按 2 级、要确认：关掉确认后 1 级被等级挡、2 级执行到；不关时 2 级与 owner 被确认挡', async () => {
-    const low = await runTool(undefined, ALICE, { level: 1, appConfig: overrides({ confirm: false }) });
-    expect(low.ran).toBe(false);
-    expect(low.out).toContain('需等级 2');
-    expect((await runTool(undefined, ALICE, { level: 2, appConfig: overrides({ confirm: false }) })).ran).toBe(true);
-    const enough = await runTool(undefined, ALICE, { level: 2 });
-    expect([enough.ran, enough.out.includes('审批服务不在')]).toEqual([false, true]);
+  it('没写声明的工具只有 owner、要确认：owner 也被确认挡；关掉确认后 owner 执行到，9 级照旧只限 owner', async () => {
     expect((await runTool(undefined, OWNER)).out).toContain('审批服务不在');
+    const appConfig = overrides({ confirm: false });
+    expect((await runTool(undefined, OWNER, { appConfig })).ran).toBe(true);
+    const high = await runTool(undefined, ALICE, { level: 9, appConfig });
+    expect(high.ran, '关掉确认把门槛也放宽了').toBe(false);
+    expect(high.out).toContain('只限 owner');
   });
 
   it('覆盖能把门槛调成只有 owner，也能把只有 owner 调低', async () => {
@@ -134,13 +134,13 @@ describe('authority 执行守卫真的挂在 tools 上', () => {
     expect(lowered.ran).toBe(true);
   });
 
-  it('覆盖关掉没写声明的工具的确认：门槛不变，够门槛的非 owner 直接做，不在回合里的调用也能用', async () => {
+  it('覆盖关掉要确认的工具的确认：门槛不变，够门槛的非 owner 直接做，不在回合里的调用也能用', async () => {
     const appConfig = overrides({ confirm: false });
-    expect((await runTool(undefined, ALICE, { level: 2, appConfig })).ran, '确认的覆盖只对 owner 生效了').toBe(true);
-    expect((await runTool(undefined, ALICE, { level: 1, appConfig })).ran, '关掉确认把门槛也放宽了').toBe(false);
+    expect((await runTool(L2_CONFIRM, ALICE, { level: 2, appConfig })).ran, '确认的覆盖只对 owner 生效了').toBe(true);
+    expect((await runTool(L2_CONFIRM, ALICE, { level: 1, appConfig })).ran, '关掉确认把门槛也放宽了').toBe(false);
     // toolRequest 不带 inbound：不在由入站消息驱动的回合里（编排的节点、MCP 服务端等）
     const autonomous = await runTool(
-      undefined,
+      L2_CONFIRM,
       { ...ALICE, people: [{ platform: 'onebot', userId: 'alice' }] },
       {
         level: 2,

@@ -66,7 +66,7 @@ const DOC_EXAMPLE = {
       args: ['-y', '@modelcontextprotocol/server-github'],
       env: { GITHUB_PERSONAL_ACCESS_TOKEN: 'ghp_xxx' },
       enabled: true,
-      visibility: 'auto',
+      visibility: 'owner',
     },
     {
       id: 'fs',
@@ -118,15 +118,16 @@ describe('plugin-mcp-client args / env', () => {
     expect(warns.filter(w => w.includes('已忽略'))).toHaveLength(2);
   });
 
-  it('无效 enabled/visibility 拒绝条目，禁止回退到启用或 auto', async () => {
+  it('无效 enabled/visibility 拒绝条目，不回退到启用或缺省档位；auto 档已去掉，按无效算', async () => {
     const { warns, registry } = await start([
       { id: 'bad-enabled', command: 'npx', enabled: 'false' },
       { id: 'bad-tier', command: 'npx', visibility: 'bogus' },
+      { id: 'old-auto', command: 'npx', visibility: 'auto' },
       { id: 'off', command: 'npx', enabled: false },
       { id: 'good', command: 'npx', visibility: 'restricted' },
     ]);
     expect(spawned).toEqual([{ command: 'npx', args: [], env: {} }]);
-    expect(warns.filter(w => w.includes('已忽略'))).toHaveLength(2);
+    expect(warns.filter(w => w.includes('已忽略'))).toHaveLength(3);
     const out = await registry.execute('mcp_list_servers', {}, toolRequest({ sessionId: 't' }));
     expect(JSON.parse(out.content).map((s: { id: string }) => s.id)).toEqual(['off', 'good']);
   });
@@ -154,8 +155,8 @@ describe('plugin-mcp-client mcp_list_servers', () => {
     ]);
     const out = await registry.execute('mcp_list_servers', {}, toolRequest({ sessionId: 't' }));
     expect(JSON.parse(out.content)).toEqual([
-      { index: 0, id: 'x', command: 'npx', enabled: false, visibility: 'auto' },
-      { index: 1, id: '7', command: 'node', enabled: true, visibility: 'auto' },
+      { index: 0, id: 'x', command: 'npx', enabled: false, visibility: 'owner' },
+      { index: 1, id: '7', command: 'node', enabled: true, visibility: 'owner' },
     ]);
   });
 });

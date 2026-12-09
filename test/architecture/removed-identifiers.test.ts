@@ -629,6 +629,7 @@ const REMOVED: Array<[string, string]> = [
   ['deny-read', '要问的原因「在拒读清单里」：改为 guard-read-write（读写都要批的位置）'],
   ['control-plane', '要问的原因「写宿主控制面」：并进 guard-write（改要批的位置）'],
   ['controlDeny', '沙箱策略里宿主控制面的拒写：改为按具体位置的拒写 locatedDeny'],
+  ['deriveMcpToolPolicy', 'MCP 工具的 auto 档（按工具自报的注解定门槛）：改为只看服务器配的档位，缺省只有 owner'],
 ];
 
 /** [事件名, 删掉的是什么]：不论引号、反引号都不能再出现 */

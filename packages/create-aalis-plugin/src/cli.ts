@@ -852,7 +852,7 @@ const COPY: Record<Language, Copy> = {
     effectiveValue:
       '        // 按这次调用所在的会话读配置项的生效值：本会话、群、平台档等逐层叠出，哪一层都没设时是插件配置里的值',
     registerTool: '    // 注册 AI 可调用的工具。登记随这次激活撤回；tools 服务晚上线或换人时自动重挂',
-    policy: `      // 权限声明：门槛（几级以上能经自然语言驱动它，'owner' 即只有 owner）与要不要确认，没写的按 2 级、要确认。
+    policy: `      // 权限声明：门槛（几级以上能经自然语言驱动它，'owner' 即只有 owner）与要不要确认，没写的只有 owner、要确认。
       // 只读且不涉隐私的写 0 级；涉隐私的提高门槛；写、删、执行的写高门槛并要确认。owner 能在权限页逐个改。
       // 参见 Aalis 安全模型文档 concepts/security-model.md「插件作者怎么写权限声明」。`,
     background: `      // 耗时长、晚些拿到结果仍有用的工具（构建、下载、渲染）可以声明 background: {} 让执行器转后台：handler 要响应
@@ -860,7 +860,7 @@ const COPY: Record<Language, Copy> = {
     forModel: '          // 给模型的说明与结果写成字符串，不进字典',
     toolDescription: '示例工具：返回问候语',
     handlerResult: '      // handler 返回 string 即纯文本结果；需要把图交给主模型时返回 { content, images }',
-    registerCommand: '    // 注册斜杠命令：权限声明与工具的一样（没写的按 2 级、要确认），这个示例谁都能用、不确认',
+    registerCommand: '    // 注册斜杠命令：权限声明与工具的一样（没写的只有 owner、要确认），这个示例谁都能用、不确认',
     registerPage: '    // 登记 WebUI 页面：组件、数据源与动作一次给出，出现在本插件详情里；登记随这次激活撤回',
     registerFrame: `    // 登记一个自带前端的 WebUI 页面：webui/ 里的静态网页在宿主画的隔离框架里显示，只能经宿主调这里声明的数据源与
     // 动作。出现在本插件详情里；登记随这次激活撤回`,
@@ -986,7 +986,7 @@ ${
     registerTool: `    // Register a tool the AI can call. The registration is withdrawn with this activation and re-attached automatically
     // when the tools service comes online later or changes hands`,
     policy: `      // Permission declaration: the threshold (the level needed to drive it in natural language; 'owner' means owner only)
-      // and whether calls need confirmation; undeclared ones are level 2 and need confirmation. Read-only and not private:
+      // and whether calls need confirmation; undeclared ones are owner only and need confirmation. Read-only and not private:
       // level 0; private: a higher threshold; write, delete or execute: a high threshold and confirmation. The owner can
       // change each one on the permissions page.
       // See "How plugin authors write permission declarations" in the Aalis security model doc concepts/security-model.md.`,
@@ -998,7 +998,7 @@ ${
     toolDescription: 'Sample tool: returns a greeting',
     handlerResult:
       '      // A string returned from the handler is a plain-text result; to give images to the main model return { content, images }',
-    registerCommand: `    // Register a slash command. Its permission declaration works as for tools (undeclared: level 2, confirmation);
+    registerCommand: `    // Register a slash command. Its permission declaration works as for tools (undeclared: owner only, confirmation);
     // this example is open to everyone without confirmation`,
     registerPage: `    // Register a WebUI page: components, data sources and actions are given at once. It appears in this plugin's details
     // and is withdrawn with this activation`,

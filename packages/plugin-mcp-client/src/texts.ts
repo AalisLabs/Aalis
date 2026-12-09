@@ -19,8 +19,8 @@ const SOURCE = {
   enabledDescription: '关闭可临时跳过该 server 而不删除整条配置。',
   visibilityLabel: '工具档位',
   visibilityDescription:
-    '这个服务器全部工具的门槛。auto 按工具自报的注解定：只读的 1 级，其余 2 级。不论哪一档，调用都要确认，由够门槛的人批，可在权限页逐个关掉。',
-  visibilityAuto: 'auto（按注解定）',
+    '这个服务器全部工具的门槛，缺省只有 owner。不论哪一档，调用都要确认，由够门槛的人批；门槛与确认都可在权限页逐个改。',
+  visibilityOwner: 'owner（只有 owner）',
   visibilityPublic: 'public（0 级）',
   visibilitySensitive: 'sensitive（1 级）',
   visibilityRestricted: 'restricted（2 级）',

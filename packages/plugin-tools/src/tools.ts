@@ -31,7 +31,7 @@ import { type BackgroundTasks, DEFAULT_YIELD_SECONDS, errorIn, exitCodeOf, inTur
 import { backgroundTaskTools } from './background-tools.js';
 import { t } from './texts.js';
 
-/** 工具的权限声明：没写的按 2 级、要确认 */
+/** 工具的权限声明：没写的只有 owner、要确认 */
 function policyOf(tool: Pick<RegisteredTool, 'policy'>): OperationPolicy {
   return tool.policy ?? UNDECLARED_POLICY;
 }
