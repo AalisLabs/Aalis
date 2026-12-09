@@ -198,14 +198,14 @@ describe('选择层', () => {
     expect(kvs.list()[0].use.get()).toBe('new');
   });
 
-  it('已撤回的条目在下一次 list() 时作废：它的 bind 经资源口挂的跟随随即退订，不留到本激活关闭', async () => {
+  it('已撤回的条目在下一次 list() 时作废：它的 bind 经资源口建的归属表随即退订，不留到本激活关闭', async () => {
     const app = createInspectableApp({ logLevel: 'error' });
     apps.push(app);
     const host = app.bind({ provide });
     let bound = 0;
     const followed = defineService<Kv, Kv>('zz-shape-followed', port => {
       bound++;
-      port.follow(() => {});
+      port.registrar<string>({ key: item => item, register: () => () => {} });
       return port.provider;
     });
     const off = host.provide.use(followed, impl('a'));
@@ -219,7 +219,7 @@ describe('选择层', () => {
         },
       }),
     );
-    // 每个目标的跟随在撤回链上记一条订阅
+    // 每个目标的归属表在撤回链上记一条订阅
     const subscriptions = () =>
       activationOf(app, 'lister')
         ?.resources.withdrawals.labels()

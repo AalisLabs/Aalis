@@ -272,7 +272,6 @@ function createTarget<P, B>(
       return current() !== undefined;
     },
     provider: forward(instance),
-    follow: attach => follow(entry => attach(entry.instance as P), false),
     registrar<Item>(options: {
       key(item: Item): string;
       register(provider: P, item: Item): () => unknown;

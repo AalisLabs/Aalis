@@ -42,7 +42,6 @@ describe('统一服务：第一方和第三方经过相同的容器与消费者�
   it('资源口的成员与固定清单一致：不带服务名，binder 写在 defineService(name, …) 的闭包里（接口约定「资源口」）', () => {
     const shape = defineService<unknown, string[]>('__t:unified-port', port => Object.keys(port).sort());
     expect(makeApp().bind({ shape }).shape.use).toEqual([
-      'follow',
       'id',
       'identity',
       'logger',
@@ -172,12 +171,9 @@ describe('统一服务：第一方和第三方经过相同的容器与消费者�
     const host = app.bind({ provide });
     const registry = new HubRegistry();
     host.provide.use(hub, registry);
-    // 这个描述符的 bind 交给消费者一个函数：调用时挂一个跟随，它的清理在消费者的撤回段执行，记下登记表此刻的内容
+    // 消费者在这个服务上挂一个跟随，它的清理在消费者的撤回段执行，记下登记表此刻的内容
     const atWithdrawal: string[][] = [];
-    const probe = defineService<object, () => void>(
-      '__t:withdrawal-probe',
-      port => () => void port.follow(() => () => void atWithdrawal.push(registry.list())),
-    );
+    const probe = defineService<object>('__t:withdrawal-probe');
     host.provide.use(probe, {});
     await app.plugin(
       definePlugin({
@@ -185,7 +181,7 @@ describe('统一服务：第一方和第三方经过相同的容器与消费者�
         uses: { hub, probe },
         apply({ hub, probe }) {
           hub.use.add('before', 'v');
-          probe.use();
+          probe.follow(() => () => void atWithdrawal.push(registry.list()));
           hub.use.add('after', 'v');
         },
       }),

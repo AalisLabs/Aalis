@@ -152,7 +152,7 @@
 ### core 公开面的其余改动
 
 - @aalis/core（破坏性）：删选择层的 `of(id)`。按 id 取某一家改在 `list()` 上找：`caps.x.list().find(p => p.id === id)?.use`，没有这一家时得到 `undefined`。取到的句柄钉在那一条登记上：那一家撤回之后访问抛 `ServiceUnavailableError`，经它登记的各项（契约的 `bind` 给的登记方法）一并撤掉；同一个 id 重新登记了要再找一次（原先 `of(id)` 的句柄打到新的那一条，登记的各项随之重挂）。
-- @aalis/core（破坏性）：删资源口（`BindingPort`）的 `track()`。契约的 `bind` 要随使用方这次激活清理的东西，跟提供者有关的用 `follow`，按键登记到提供者上的用 `registrar`；与提供者无关的，资源口不再代管，由使用方在 `onDispose` 里清，或放到提供者一侧。改用 `follow`、`registrar` 之后，使用方被定下要关起的新登记被拒收；原先 `track` 照收。
+- @aalis/core（破坏性）：删资源口（`BindingPort`）的 `track()` 与 `follow()`。契约的 `bind` 要随使用方这次激活清理的东西，按键登记到提供者上的用 `registrar`；随提供者换人、要等旧清理落定再挂新的有状态资源，由使用方的插件用选择层的 `follow`；与提供者无关的，资源口不再代管，由使用方在 `onDispose` 里清，或放到提供者一侧。改用 `registrar` 之后，使用方被定下要关起的新登记被拒收；原先 `track` 照收。
 - @aalis/core（破坏性）：删宿主服务 `appService` 与类型 `AppService`。插件请求关机改用 `host-shutdown`。
 - @aalis/core（破坏性）：删 `AppOptions.version` 与构造时记的 `Aalis Core <版本>` 一行。@aalis/runtime：构造 App 之后记两行版本，先 `Aalis Runtime <版本>`，后 `Aalis Core <版本>`。
 - @aalis/core（破坏性）：交来的 logger（注入的或缺省的）原样使用，不再包一层：日志方法或 `child` 抛错不再被吞，`app.logger` 就是注入的对象；插件的 logger 是登记时派生的那一个，各次激活是同一个对象；`app.logger` 与插件 logger 的方法拆下来单独调用（如 `const { info } = app.logger`），原先经包装层转发、照常记，现在调的就是交来的对象的方法，缺省的 `DefaultLogger` 这样调抛 `TypeError`。对注入的实现的要求写进 `Logger` 的接口说明：四个日志方法与 `child` 不抛错，日志方法不返回 thenable，`child` 交回的同样满足。

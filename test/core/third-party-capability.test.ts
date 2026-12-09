@@ -287,20 +287,25 @@ describe('动态依赖：提供者更换、偏好、required 丢失与恢复', (
 });
 
 describe('失败回滚', () => {
-  it('部分装配失败：先装配的绑定已挂上的跟随全部回滚，插件进 error，apply 不执行（规则 3、7）', async () => {
+  it('部分装配失败：先装配的绑定已挂上的登记全部回滚，插件进 error，apply 不执行（规则 3、7）', async () => {
     const { app, host } = world();
     const instance = makeHub();
     host.provide.use(hub, instance);
     const events: string[] = [];
     const eager = defineService<HubService, null>('zz-hub', port => {
-      port.follow(provider => {
-        const off = provider.register({ name: 'eager' }, port.id);
-        events.push('attached');
-        return () => {
-          events.push('withdrawn');
-          return off();
-        };
-      });
+      port
+        .registrar<HubItem>({
+          key: item => item.name,
+          register: (provider, item) => {
+            const off = provider.register(item, port.id);
+            events.push('attached');
+            return () => {
+              events.push('withdrawn');
+              return off();
+            };
+          },
+        })
+        .add({ name: 'eager' });
       return null;
     });
     const broken = defineService<unknown, never>('zz-broken', () => {

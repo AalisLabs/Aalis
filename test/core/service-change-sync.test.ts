@@ -215,12 +215,7 @@ describe('服务变更时 core 的跟随就地收敛', () => {
     const { app, host } = world();
     const table = hub();
     host.provide.use(registry, table);
-    const feature = defineService<object, { follow(attach: () => () => void): () => void }>(
-      'zz-sync-feature',
-      port => ({
-        follow: attach => port.follow(attach),
-      }),
-    );
+    const feature = defineService<object>('zz-sync-feature');
     const heard: string[][] = [];
     app.bind({ feature: optional(feature) }).feature.watch(() => void heard.push([...table.items]));
     const atCleanup: string[][] = [];
@@ -240,7 +235,7 @@ describe('服务变更时 core 的跟随就地收敛', () => {
           name: 'zz-follower',
           uses: { f: optional(feature) },
           apply({ f }) {
-            f.use.follow(() => () => void atCleanup.push([...table.items]));
+            f.follow(() => () => void atCleanup.push([...table.items]));
           },
         }),
       ),

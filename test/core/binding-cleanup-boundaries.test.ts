@@ -79,16 +79,12 @@ describe('binding cleanup boundaries', () => {
       },
     };
     const resource = defineService<object, { acquire(): void }>('cleanup-thenable', port => ({
-      acquire() {
-        if (mode === 'follow') {
-          port.follow(() => () => cleanup);
-        } else {
-          port.registrar<string>({ key: item => item, register: () => () => cleanup }).add('item');
-        }
-      },
+      acquire: () => void port.registrar<string>({ key: item => item, register: () => () => cleanup }).add('item'),
     }));
     host.bind(host.root, { provide }).provide.use(resource, {});
-    host.bind(activation, { resource }).resource.use.acquire();
+    const bound = host.bind(activation, { resource }).resource;
+    if (mode === 'follow') bound.follow(() => () => cleanup);
+    else bound.use.acquire();
     await closeActivations(host, activation);
     await closeActivations(host, host.root);
     expect(executions).toBe(1);

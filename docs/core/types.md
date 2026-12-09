@@ -110,7 +110,7 @@ interface ServiceView<T = unknown> {
   label?: unknown;
 }
 
-interface BindingPort<P> { /* id, identity, seat, logger, present, provider, follow, registrar */ }
+interface BindingPort<P> { /* id, identity, seat, logger, present, provider, registrar */ }
 interface Registrar<Item> {
   add(item: Item): () => void;
 }
