@@ -442,7 +442,7 @@ describe('推送：发在发起它的窗口里', () => {
       '要什么人批：只有 owner',
       `原因：${REASON}`,
       `命令：${command}`,
-      '能批的人引用这条消息回复「同意」，或「拒绝」加原因；要的人回复「拒绝」可以撤掉它；1 分钟内不回按过期。',
+      '能批的人引用这条消息回复「同意」或「这一轮都同意」（这一轮里再要这个工具不再问），或「拒绝」加原因；要的人回复「拒绝」可以撤掉它；1 分钟内不回按过期。',
     ]);
   });
 
@@ -1220,6 +1220,45 @@ describe('1 级以上的人能批的审批（群里）', () => {
     expect(s.received.map(m => m.messageId)).toContain(viaA.messageId);
     await s.reply('同意', id, inGroup(L1, GROUP_B));
     expect((await r.result).approved).toBe(true);
+  });
+
+  it('有回合、没有要问的项的卡：末行另写「这一轮都同意」；1 级群友回它，这张批准、批的人是他，同一轮再要这个工具不再发审批消息、直接批准；别的回合照常发', async () => {
+    const s = await setup();
+    const first = s.ask(GROUP, undefined, [OWNER_QQ], { turnId: 'turn-g' });
+    const { id, message } = await s.posted();
+    expect(message.content.split('\n').at(-1)).toBe(
+      '能批的人引用这条消息回复「同意」或「这一轮都同意」（这一轮里再要这个工具不再问），或「拒绝」加原因；要的人回复「拒绝」可以撤掉它；1 分钟内不回按过期。',
+    );
+    const answer = await s.reply('这一轮都同意', id, inGroup(L1));
+    const outcome = await first.result;
+    expect(outcome.approved).toBe(true);
+    expect(await s.responder(outcome.approvalId)).toEqual(L1);
+    expect(s.received.map(m => m.messageId)).not.toContain(answer.messageId);
+    expect((await s.ask(GROUP, { command: 'ls dist' }, [OWNER_QQ], { turnId: 'turn-g' }).result).approved).toBe(true);
+    expect(s.posts()).toHaveLength(1);
+    s.ask(GROUP, undefined, [OWNER_QQ], { turnId: 'turn-h' });
+    await s.posted(2);
+  });
+
+  it.each([
+    '这一轮都同意。',
+    '  这一轮都同意！',
+    'Approve Turn',
+  ])('「这一轮都同意」的写法与「同意」一样认：%j', async text => {
+    const s = await setup();
+    const r = s.ask(GROUP, undefined, [OWNER_QQ], { turnId: 'turn-g' });
+    const { id } = await s.posted();
+    await s.reply(text, id, inGroup(L1));
+    expect((await r.result).approved).toBe(true);
+  });
+
+  it('没有回合的卡回「这一轮都同意」：不生效，回一句这张没有这一项，卡照旧等', async () => {
+    const s = await setup();
+    const r = s.ask();
+    const { id } = await s.posted();
+    await s.reply('这一轮都同意', id, inGroup(L1));
+    await vi.waitFor(() => expect(s.lines('应答没有生效', GROUP)).toEqual(['应答没有生效：这张审批没有这一项']));
+    expect(r.outcome).toBeUndefined();
   });
 });
 

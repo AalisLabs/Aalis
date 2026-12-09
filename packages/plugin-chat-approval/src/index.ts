@@ -2,7 +2,7 @@
 // 聊天审批：IM 里的审批面（登记名 chat），接着聊天窗口，群与私聊同一条规则：这个窗口发起的审批（连同它的子会话里的）一推出
 // 就发在这个窗口里，不看那里有谁、谁最近说过话，不论要什么人批；同一张只发一条，不转发到别的窗口。
 // 卡上写工具、谁要的、要什么人批、原因，子会话里的另写一行是哪个子任务（审批对象的来源链），再列事实。
-// 在这个窗口里亲手引用那条审批消息回复「同意」或「拒绝 原因」即结，应答带上回复的人，由审批服务核他能不能批；这一轮的那个人
+// 在这个窗口里亲手引用那条审批消息回复「同意」「这一轮都同意」（卡上有这一项时）或「拒绝 原因」即结，应答带上回复的人，由审批服务核他能不能批；这一轮的那个人
 // 回复「拒绝」撤掉自己这张；回复不交给 agent。发消息与认引用都按聊天窗口（平台、机器人账号、窗口），不按会话 id：那里的会话
 // 删掉之后，经会话管理按地址找或建的会话接着用。只经契约组合，不认平台：窗口取会话表记下的聊天窗口，引用取投递结果里的平台消息 id。
 // ════════════════════════════════════════════════════════════
@@ -43,13 +43,14 @@ const MEMORY = 1000;
 /** 应答首尾不论的一个字：空白（含全角空格）与标点 */
 const EDGE = /[\s。！!.~，,？?：:]/;
 /**
- * 应答词，英文不分大小写：整条恰为「同意」「approve」为批准（「同意吗」「同意不了」不算）；「拒绝」「deny」开头为拒绝，后面可带
- * 原因（「denylist」不算）
+ * 应答词，英文不分大小写：整条恰为「同意」「approve」为批准（「同意吗」「同意不了」不算），恰为「这一轮都同意」「approve turn」为
+ * 这一轮都批；「拒绝」「deny」开头为拒绝，后面可带原因（「denylist」不算）
  */
 const APPROVE = /^(?:同意|approve)$/i;
+const APPROVE_TURN = /^(?:这一轮都同意|approve turn)$/i;
 const DENY = /^(?:拒绝|deny\b)/i;
 
-type Answer = { decision: 'approve' } | { decision: 'deny'; note?: string };
+type Answer = { decision: 'approve' | 'approve-turn' } | { decision: 'deny'; note?: string };
 
 /** 去掉开头的空白与标点（逐字扫描） */
 function trimStartEdges(text: string): string {
@@ -67,7 +68,9 @@ function answerOf(content: string): Answer | undefined {
   const text = trimStartEdges(at?.index === 0 ? content.slice(at[0].length) : content);
   let end = text.length;
   while (end > 0 && EDGE.test(text[end - 1])) end--;
-  if (APPROVE.test(text.slice(0, end))) return { decision: 'approve' };
+  const whole = text.slice(0, end);
+  if (APPROVE.test(whole)) return { decision: 'approve' };
+  if (APPROVE_TURN.test(whole)) return { decision: 'approve-turn' };
   const match = DENY.exec(text);
   if (!match) return undefined;
   const note = trimStartEdges(text.slice(match[0].length)).trimEnd();
@@ -94,18 +97,20 @@ function whoCanApprove(approver: Approval['approver'], holder: string | TextRef 
 
 /**
  * 审批消息：工具，谁要的（这一轮恰好一个人时是他的账号；几个人的一轮没有账号），要什么人批，原因，申请的项，子任务，命令、目录、文件、
- * 改动、参数各起一行（多行的按原文换行，参数一项一行），末行是怎么回复（几个人的一轮没有能撤掉它的人，不写撤回）。子任务一行只在子会话里的审批有，写来源链的各级标题（默认名
+ * 改动、参数各起一行（多行的按原文换行，参数一项一行），末行是怎么回复（卡上有「这一轮都批」的另写它的回法；几个人的一轮没有能撤掉
+ * 它的人，不写撤回）。子任务一行只在子会话里的审批有，写来源链的各级标题（默认名
  * 是文字对象，原样作参数）。原因由模型写，与会话名一样压成一行再清洗截断。末行写还剩几分钟（按审批的到期时刻算，不足一分钟按一分钟，
  * 墙钟已过到期时刻、等待的计时器还没到时也写一分钟）
  */
 function requestText(
-  { tool, origin, approver, holder, reason, asks, facts, expiresAt, chain }: Approval,
+  { tool, origin, approver, holder, reason, asks, facts, options, expiresAt, chain }: Approval,
   now: number,
 ): TextRef {
   const { command, cwd, diff, params } = facts;
   const titles = (chain ?? []).map(({ title }) => (typeof title === 'string' ? oneLine(title) : title));
   const { userId } = origin.actor;
   const minutes = Math.max(1, Math.ceil((expiresAt - now) / 60_000));
+  const turn = options.includes('approve-turn') ? 'yes' : 'no';
   return textLines([
     t('request', { tool: sanitizeForCard(tool) }),
     userId === '' ? t('askerSeveral') : t('asker', { who: oneLine(userId) }),
@@ -119,7 +124,7 @@ function requestText(
     ...(cwd === undefined ? [] : [t('factCwd', { value: fact(cwd) })]),
     ...(diff ? [t('factFile', { value: fact(diff.path) }), t('factPatch', { value: fact(diff.patch) })] : []),
     ...(Object.keys(params).length > 0 ? [t('factParams', { value: fact(paramsForCard(params)) })] : []),
-    userId === '' ? t('howToAnswerSeveral', { minutes }) : t('howToAnswer', { minutes }),
+    userId === '' ? t('howToAnswerSeveral', { minutes, turn }) : t('howToAnswer', { minutes, turn }),
   ]);
 }
 

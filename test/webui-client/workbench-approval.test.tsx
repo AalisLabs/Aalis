@@ -10,7 +10,7 @@ import { agentMessage, approval, push, snapshot, toolCall, turn, userMessage } f
 
 // ════════════════════════════════════════════════════════════
 // 审批卡：挂在工具卡下面，事实取会话服务按展示种类给出的命令、目录与 diff，没声明的逐字列出全部参数，显示前一律清洗、
-// 完整列出不限高；只有批准与拒绝（拒绝可附理由），不显示倒计时，出现时不抢输入框的焦点；结算后收成工具行上的一句
+// 完整列出不限高；批准、这一轮都批（卡上有这一项时）与拒绝（拒绝可附理由），不显示倒计时，出现时不抢输入框的焦点；结算后收成工具行上的一句
 // （结果、原因与时间），刷新后从条目恢复
 // ════════════════════════════════════════════════════════════
 
@@ -412,6 +412,65 @@ describe('审批卡', () => {
     expect(log.getByRole('button', { name: /执行 rm -rf build/ }).textContent).toContain('已拒绝 · 09:05');
     expect(log.getByRole('button', { name: /执行 sleep 9/ }).textContent).toContain('已撤销 · 回合已结束 · 09:05');
     expect(screen.queryByRole('region', { name: '审批' })).toBeNull();
+  });
+
+  it('卡上有「这一轮都批」的：按钮排在批准之后，点它发 approve-turn；没有这一项的卡不显示它', async () => {
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([turn('t1'), exec, toolCall('c2', 'exec', { status: 'running', approvalId: 'ap2' })], {
+          approvals: [
+            { ...execApproval, options: ['approve', 'approve-turn', 'deny'] },
+            approval('ap2', { callId: 'c2' }),
+          ],
+        }),
+      'approval/respond': () => ({}),
+    });
+    await timeline();
+    const [first, second] = screen.getAllByRole('region', { name: '审批' }).map(node => within(node));
+    expect(first.getAllByRole('button').map(button => button.textContent)).toEqual([
+      '批准',
+      '这一轮都批',
+      '拒绝',
+      '拒绝并附理由',
+    ]);
+    expect(second.queryByRole('button', { name: '这一轮都批' })).toBeNull();
+    fireEvent.click(first.getByRole('button', { name: '这一轮都批' }));
+    await vi.waitFor(() =>
+      expect(requests('approval/respond')).toEqual([
+        { approvalId: 'ap1', decision: 'approve-turn', contentHash: 'hash-ap1' },
+      ]),
+    );
+  });
+
+  it('按「这一轮都批」批准的（点的那张与之后免卡的）：结算句写明', async () => {
+    const at = new Date(2026, 9, 3, 9, 5).getTime();
+    const member = { platform: 'onebot', userId: '30001', nickname: '<群友>', owner: false };
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([
+          toolCall('c1', 'exec', {
+            display: { kind: 'command', command: 'make' },
+            approvalId: 'ap1',
+            settlement: {
+              state: 'approved',
+              source: 'answer',
+              at,
+              by: { platform: 'webui', userId: 'console', owner: true },
+              forTurn: true,
+            },
+          }),
+          toolCall('c2', 'exec', {
+            display: { kind: 'command', command: 'npm test' },
+            approvalId: 'ap2',
+            settlement: { state: 'approved', source: 'answer', at, by: member, forTurn: true },
+          }),
+        ]),
+    });
+    const log = within(await timeline());
+    expect(log.getByRole('button', { name: /执行 make/ }).textContent).toContain('已批准 · 这一轮都批 · 09:05');
+    expect(log.getByRole('button', { name: /执行 npm test/ }).textContent).toContain(
+      '已批准 · 这一轮都批 · <群友> · 09:05',
+    );
   });
 
   it('不是 owner 批的、拒的：结算句写出是谁', async () => {

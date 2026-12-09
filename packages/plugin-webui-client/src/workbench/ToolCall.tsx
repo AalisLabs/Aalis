@@ -41,13 +41,14 @@ const SETTLED_BY: Record<Exclude<Settlement['source'], 'answer'>, TextRef> = {
   shutdown: t('settledByShutdown'),
 };
 
-/** 结算写成一句：结果、原因与时间；不是 owner 批的、拒的写出是谁 */
-function settlementText({ state, source, at, by }: Settlement): string {
+/** 结算写成一句：结果、原因与时间；按「这一轮都批」批准的写明；不是 owner 批的、拒的写出是谁 */
+function settlementText({ state, source, at, by, forTurn }: Settlement): string {
   const time = clockTime(at);
   if (source === 'answer') {
     const approved = state === 'approved';
-    if (!by || by.owner) return tr(approved ? 'settledApproved' : 'settledDenied', { time });
-    return tr(approved ? 'settledApprovedBy' : 'settledDeniedBy', { who: speakerName(by), time });
+    const turn = forTurn ? 'yes' : 'no';
+    if (!by || by.owner) return tr(approved ? 'settledApproved' : 'settledDenied', { time, turn });
+    return tr(approved ? 'settledApprovedBy' : 'settledDeniedBy', { who: speakerName(by), time, turn });
   }
   const reason = SETTLED_BY[source];
   return state === 'cancelled' ? tr('settledCancelled', { reason, time }) : tr('settledAsDenied', { reason, time });
@@ -230,7 +231,7 @@ function ApprovalCard({ approval }: { approval: Approval }) {
     setNote('');
   };
 
-  const respond = (decision: 'approve' | 'deny') => {
+  const respond = (decision: Approval['options'][number]) => {
     setBusy(true);
     setError(undefined);
     const reason = decision === 'deny' && note.trim() ? { note: note.trim() } : {};
@@ -310,6 +311,11 @@ function ApprovalCard({ approval }: { approval: Approval }) {
           <Button variant="primary" busy={busy} onClick={() => respond('approve')}>
             {tr('approve')}
           </Button>
+          {approval.options.includes('approve-turn') && (
+            <Button variant="text" disabled={busy} onClick={() => respond('approve-turn')}>
+              {tr('approveTurn')}
+            </Button>
+          )}
           <Button variant="text" disabled={busy} onClick={() => respond('deny')}>
             {tr('deny')}
           </Button>

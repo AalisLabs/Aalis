@@ -63,7 +63,7 @@ type View = 'chat' | 'help';
 /** 输入框的提示符，也是 owner 说的话的署名 */
 const PROMPT = 'You';
 
-type Decision = 'approve' | 'deny';
+type Decision = Approval['options'][number];
 
 /** 卡片结算后在聊天区留的话 */
 const SETTLED_LINES = {
@@ -162,8 +162,12 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
     this.queueRender();
   }
 
-  settled(approvalId: string, state: keyof typeof SETTLED_LINES): void {
-    this.closeCard(approvalId, tool => t(SETTLED_LINES[state], { tool }));
+  settled({
+    approvalId,
+    state,
+    forTurn,
+  }: Pick<SessionNotificationParams<'approval/settled'>, 'approvalId' | 'state' | 'forTurn'>): void {
+    this.closeCard(approvalId, tool => t(SETTLED_LINES[state], { tool, turn: forTurn ? 'yes' : 'no' }));
   }
 
   lost(sessionId: string, error: RequestFailed): void {
@@ -311,14 +315,21 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
     }
   };
 
-  /** ← 选批准、→ 选拒绝，回车确定选中的一项；Ctrl+Y 直接批准、Ctrl+N 直接拒绝 */
+  /**
+   * ←、→ 在卡上的几项（批准、这一轮都批、拒绝）之间移，到头不再动，没选时 ← 选第一项、→ 选最后一项；回车确定选中的一项；
+   * Ctrl+Y 直接批准、Ctrl+N 直接拒绝
+   */
   private handleCardKey(key: readline.Key): void {
     if (key.ctrl && (key.name === 'y' || key.name === 'n')) {
       this.answer(key.name === 'y' ? 'approve' : 'deny');
       return;
     }
     if (key.name === 'left' || key.name === 'right') {
-      this.choice = key.name === 'left' ? 'approve' : 'deny';
+      const { options } = this.cards[0];
+      const left = key.name === 'left';
+      const at = this.choice === undefined ? -1 : options.indexOf(this.choice);
+      const next = at < 0 ? (left ? 0 : options.length - 1) : at + (left ? -1 : 1);
+      this.choice = options[Math.min(options.length - 1, Math.max(0, next))];
       this.queueRender();
       return;
     }
@@ -770,8 +781,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
       labels: FACT_LABELS,
       several: t('askerSeveral'),
       approver: whoCanApprove(card),
-      approve: t('approve'),
-      deny: t('deny'),
+      options: { approve: t('approve'), 'approve-turn': t('approveTurn'), deny: t('deny') },
       keys: t('cardKeys'),
     });
     const title = `${chalk.bold.yellow(text.heading)} ${text.subject}`;
@@ -795,7 +805,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
     const facts = rows.flatMap(([label, value]) => factLines(label, labelWidth, clipped(value), inner - 2));
     const option = (decision: Decision, label: string) =>
       this.choice === decision ? chalk.inverse(`❯ ${label}`) : `  ${label}`;
-    const choices = `${option('approve', text.approve)}   ${option('deny', text.deny)}`;
+    const choices = card.options.map(decision => option(decision, text.options[decision])).join('   ');
     // 应答行放不下按键提示时，提示另起一行（再放不下就折行）
     const answer =
       stringWidth(`${choices}   ${text.keys}`) < inner

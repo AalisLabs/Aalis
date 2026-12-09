@@ -82,7 +82,7 @@ export interface SessionViewSink {
   /** 推来一张审批 */
   requested(approval: Approval): void;
   /** 推来过的审批结算了 */
-  settled(approvalId: string, state: Settled['state']): void;
+  settled(settlement: Settled): void;
   /** 会话设置或宿主配置变了：全局层的语言可能变了 */
   configChanged(): void;
   /** 重新订阅当前会话（重连、epoch 变了、resync 之后）被会话服务拒了 */
@@ -278,8 +278,7 @@ export class SessionView {
         this.sink.requested((params as Localized<SessionNotificationParams<'approval/requested'>>).approval);
         return;
       case 'approval/settled': {
-        const { approvalId, state } = params as Settled;
-        this.sink.settled(approvalId, state);
+        this.sink.settled(params as Settled);
         return;
       }
       case 'session/config/changed':

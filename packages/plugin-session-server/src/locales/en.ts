@@ -61,6 +61,7 @@ export default defineLocale<Source>()({
   noAdapter: 'Not sent: no platform adapter took this message',
   sendFailed: 'Not sent: sending failed ({error})',
   responderCannotAnswer: 'The responder cannot answer this approval',
+  optionUnavailable: 'This approval does not offer that option',
   approvalSettled: 'This approval has already been settled',
   noSuchApproval: 'No such approval: {id}',
   contentHashMismatch: 'The content hash does not match',

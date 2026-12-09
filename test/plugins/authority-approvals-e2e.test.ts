@@ -161,10 +161,10 @@ async function setup({
   }
 
   let seq = 0;
-  /** 按 agent 工具循环的填法调一次探针：带回合与调用 id */
-  const call = (ctx: Ctx, signal?: AbortSignal, args: Record<string, unknown> = ARGS) => {
+  /** 按 agent 工具循环的填法调一次探针：带回合与调用 id；不给回合时每次一个新回合 */
+  const call = (ctx: Ctx, signal?: AbortSignal, args: Record<string, unknown> = ARGS, turnId?: string) => {
     seq++;
-    const full: ToolCallRequest = { ...ctx, turnId: `turn-${seq}`, callId: `call-${seq}`, signal };
+    const full: ToolCallRequest = { ...ctx, turnId: turnId ?? `turn-${seq}`, callId: `call-${seq}`, signal };
     return { ctx: full, result: host.tools.use.execute(PROBE, args, full) };
   };
   const pushed = (): Approval[] => conn?.notifications('approval/requested').map(p => p.approval) ?? [];
@@ -173,7 +173,7 @@ async function setup({
     await vi.waitFor(() => expect(pushed()).toHaveLength(n));
     return pushed()[n - 1];
   };
-  const answer = (approval: Approval, decision: 'approve' | 'deny', note?: string) =>
+  const answer = (approval: Approval, decision: 'approve' | 'approve-turn' | 'deny', note?: string) =>
     conn?.call('approval/respond', { approvalId: approval.id, decision, contentHash: approval.contentHash, note });
   const auditFile = join(state, 'audit', 'approvals.jsonl');
   return {
@@ -416,6 +416,25 @@ describe('门槛不够的出卡：够门槛的人能批', () => {
     expect((await result).content).toBe('ran');
     expect((await s.call(several(ROOM, [L2_QQ, L1_QQ]), undefined, { command: 'ls' }).result).content).toBe('ran');
     expect(s.pushed(), '人人都够的不出卡').toHaveLength(1);
+  });
+});
+
+describe('这一轮都批：只免批的那张卡上的人，后来的人按等级', () => {
+  it('门槛 1 级，0 级的群友要、owner 点了这一轮都批：同一轮再调直接执行；进来 1 级的人照样免，进来别的 0 级的人出卡；下一轮照常出卡', async () => {
+    const s = await setup({ level: 1, confirm: false });
+    s.host.authority.use.setUserLevel(L1_QQ, 1);
+    const other = { platform: 'onebot', userId: '30004' };
+    const first = s.call(hand(ROOM, MEMBER_QQ), undefined, ARGS, 'turn-x');
+    await s.answer(await s.card(), 'approve-turn');
+    expect((await first.result).content).toBe('ran');
+    expect((await s.call(hand(ROOM, MEMBER_QQ), undefined, ARGS, 'turn-x').result).content).toBe('ran');
+    expect((await s.call(several(ROOM, [MEMBER_QQ, L1_QQ]), undefined, ARGS, 'turn-x').result).content).toBe('ran');
+    expect(s.pushed()).toHaveLength(1);
+    s.call(several(ROOM, [MEMBER_QQ, other]), undefined, ARGS, 'turn-x');
+    expect(await s.card(2)).toMatchObject({ approver: 1, origin: SEVERAL_ORIGIN });
+    await s.answer(s.pushed()[1], 'deny');
+    s.call(hand(ROOM, MEMBER_QQ));
+    expect(await s.card(3)).toMatchObject({ approver: 1, origin: { actor: MEMBER_QQ } });
   });
 });
 

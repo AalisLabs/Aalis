@@ -419,6 +419,29 @@ describe('模态应答', () => {
     });
   });
 
+  it('有回合的卡多一项「这一轮都批」，排在批准与拒绝之间：← → 在三项间移、到头不再动，选它回车即这一轮都批，聊天区写明；同一轮再要这个工具不再出卡', async () => {
+    const s = await setup();
+    await s.type('a');
+    const r = s.request({ turnId: 'turn-a' });
+    await settle();
+    await s.press('left');
+    expect(s.frame()).toContain('❯ 批准');
+    await s.press('right');
+    expect(s.frame()).toContain('❯ 这一轮都批');
+    await s.press('right');
+    await s.press('right');
+    expect(s.frame()).toContain('❯ 拒绝');
+    await s.press('left');
+    expect(s.frame()).toContain('❯ 这一轮都批');
+    await s.press('return');
+    expect(r.outcome).toMatchObject({ approved: true });
+    expect(s.frame()).toContain('审批 exec：已批准（这一轮都批）');
+    const again = s.request({ turnId: 'turn-a', args: { command: 'pwd' } });
+    await settle();
+    expect(again.outcome).toMatchObject({ approved: true });
+    expect(s.frame()).not.toContain('需要批准');
+  });
+
   it.each([
     ['Ctrl+Y 批准', 'y', { approved: true }],
     ['Ctrl+N 拒绝', 'n', { approved: false, source: 'answer' }],

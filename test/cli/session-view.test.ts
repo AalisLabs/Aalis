@@ -95,7 +95,7 @@ function makeView() {
     delta: (itemId, text) => void deltas.push([itemId, text]),
     tasks() {},
     requested: approval => void requested.push(approval),
-    settled: (approvalId, state) => void settled.push([approvalId, state]),
+    settled: ({ approvalId, state }) => void settled.push([approvalId, state]),
     configChanged: () => void configChanges++,
     lost: (sessionId, error) => void lost.push([sessionId, error.message]),
   });

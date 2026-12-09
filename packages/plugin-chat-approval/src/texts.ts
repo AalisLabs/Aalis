@@ -22,8 +22,9 @@ const SOURCE = {
   factParams: '参数：{value}',
   clipped: '{head}…（省略 {count, number} 字）…{tail}',
   howToAnswer:
-    '能批的人引用这条消息回复「同意」，或「拒绝」加原因；要的人回复「拒绝」可以撤掉它；{minutes, number} 分钟内不回按过期。',
-  howToAnswerSeveral: '能批的人引用这条消息回复「同意」，或「拒绝」加原因；{minutes, number} 分钟内不回按过期。',
+    '能批的人引用这条消息回复「同意」{turn, select, yes {或「这一轮都同意」（这一轮里再要这个工具不再问）} other {}}，或「拒绝」加原因；要的人回复「拒绝」可以撤掉它；{minutes, number} 分钟内不回按过期。',
+  howToAnswerSeveral:
+    '能批的人引用这条消息回复「同意」{turn, select, yes {或「这一轮都同意」（这一轮里再要这个工具不再问）} other {}}，或「拒绝」加原因；{minutes, number} 分钟内不回按过期。',
   answerElsewhere: '这条审批无法在这里应答，请到 WebUI 或终端处理。',
   alreadySettled: '这张已经处理过。',
   answerRefused: '应答没有生效：{reason}',

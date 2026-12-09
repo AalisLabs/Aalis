@@ -60,6 +60,7 @@ const SOURCE = {
   noAdapter: '没有发出：没有平台适配器接手这条消息',
   sendFailed: '没有发出：发送出错（{error}）',
   responderCannotAnswer: '应答人不能批这一张',
+  optionUnavailable: '这张审批没有这一项',
   approvalSettled: '这个审批已经结算',
   noSuchApproval: '没有这个审批：{id}',
   contentHashMismatch: '内容哈希对不上',

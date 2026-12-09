@@ -37,7 +37,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话服务提供的审批（approvals）：卡上写的、客户端在场才问、聊天窗口里的直接推、同会话排队、先答先得与两项核验、这一轮的
-// 那个人撤自己的卡、各种结算（没人在场、等满时限、在场的面消失、发起方撤卡、回合结束或中止、拆卸）、回给模型的话、成对的审计，
+// 那个人撤自己的卡、这一轮都批、各种结算（没人在场、等满时限、在场的面消失、发起方撤卡、回合结束或中止、拆卸）、回给模型的话、成对的审计，
 // 以及审批在会话协议上的样子（推送、快照、工具卡、会话列表）。能不能出卡由发起方（执行守卫）判，不在这里测。
 // 审批面由测试插件登记；WebUI 的连接经会话协议上报在场与应答，聊天窗口的推送与应答经带聊天窗口推送的审批面。时钟用假的，不真等。
 // ════════════════════════════════════════════════════════════
@@ -1522,5 +1522,152 @@ describe('会话协议上的审批', () => {
       ['created', 'pending'],
       ['settled', 'approved'],
     ]);
+  });
+});
+
+describe('这一轮都批：同一回合里同一条登记之后的调用不再出卡', () => {
+  /** 点「这一轮都批」 */
+  const approveTurn = (c: ReturnType<typeof client>, approval: Approval) =>
+    c.call('approval/respond', {
+      approvalId: approval.id,
+      decision: 'approve-turn',
+      contentHash: approval.contentHash,
+    });
+  /** 群里等级不够的人要的、只有 owner 能批的一张 */
+  const memberAsks = (over: Partial<ApprovalRequest> = {}): Partial<ApprovalRequest> => ({
+    people: [MEMBER],
+    approver: 1,
+    turnId: 'turn-x',
+    ...over,
+  });
+
+  it('有回合、没有判定要问的项的卡才有这一项；没有回合的、带要问的项的只有批准与拒绝', async () => {
+    const { mine, connect, request, flush } = await setup();
+    const c = await connect();
+    request(mine, { turnId: 'turn-a' });
+    request(ROOM, memberAsks({ asks: ['<要问的项>'] }));
+    request(OWNER_DM, { people: [OWNER_QQ] });
+    await flush();
+    expect(pushed(c).map(approval => [approval.sessionId, approval.options])).toEqual([
+      [mine, ['approve', 'approve-turn', 'deny']],
+      [ROOM, ['approve', 'deny']],
+      [OWNER_DM, ['approve', 'deny']],
+    ]);
+  });
+
+  it('点了它：这张批准、结算带 forTurn；之后同一回合同一条登记的调用参数不同也不出卡、直接批准，工具卡带同样的结算，审计记批它的那一张，日志写这一轮都批', async () => {
+    const { mine, connect, request, flush, openTurn, audit, infos } = await setup();
+    const c = await connect();
+    const sub = await c.subscribe(mine);
+    const turn = openTurn(mine);
+    await turn.tool('start', 'call-1', { command: 'ls' });
+    const first = request(mine, { turnId: turn.turnId, callId: 'call-1' });
+    await flush();
+    const [approval] = pushed(c);
+    await approveTurn(c, approval);
+    await flush();
+    const settlement = { state: 'approved', source: 'answer', at: Date.now(), by: OWNER_SPEAKER, forTurn: true };
+    expect(first.outcome).toEqual({ approvalId: approval.id, approved: true });
+    expect(c.notifications('approval/settled')).toEqual([{ approvalId: approval.id, ...settlement }]);
+
+    await turn.tool('start', 'call-2', { command: 'pwd' });
+    const second = request(mine, { turnId: turn.turnId, callId: 'call-2', args: { command: 'pwd' } });
+    await flush();
+    expect(second.outcome).toMatchObject({ approved: true });
+    expect(pushed(c)).toHaveLength(1);
+    expect(c.timeline(mine, sub).find(item => item.itemId === 'call-2')).toMatchObject({ settlement });
+
+    const lines = await audit(4);
+    expect(lines[1]).toMatchObject({ type: 'decision', id: approval.id, source: 'answer', forTurn: true });
+    expect(lines[3]).toMatchObject({
+      type: 'decision',
+      id: second.outcome?.approvalId,
+      state: 'approved',
+      source: 'answer',
+      responder: OWNER,
+      grant: approval.id,
+      waitedMs: 0,
+    });
+    expect(lines[3]).not.toHaveProperty('surface');
+    expect(infos.filter(message => message.startsWith('审批'))).toEqual([
+      `审批结算：会话 ${mine}，工具 exec，批准（有人应答，这一轮都批）`,
+      `审批结算：会话 ${mine}，工具 exec，批准（这一轮已有人点了这一轮都批）`,
+    ]);
+    await turn.end();
+  });
+
+  it('只免那张卡上的人与此刻能批的人：别的会话、别的回合、别的登记、带要问的项、名单里多了不能批又不在那张卡上的人、点的人此刻批不了，照常出卡；罩着的不排在等着的卡后面', async () => {
+    const { connect, request, flush } = await setup();
+    const c = await connect();
+    // owner 在 QQ 上的账号也在场：只有它能批的卡有人可推
+    await connect({ identity: OWNER_QQ });
+    request(ROOM, memberAsks());
+    await flush();
+    await approveTurn(c, pushed(c)[0]);
+    await flush();
+    const carded = [
+      request(OWNER_DM, memberAsks()),
+      request(ROOM, memberAsks({ turnId: 'turn-y' })),
+      request(ROOM, memberAsks({ tool: 'file_write' })),
+      request(ROOM, memberAsks({ asks: ['<要问的项>'] })),
+      request(ROOM, memberAsks({ people: [MEMBER, STRANGER] })),
+      request(ROOM, memberAsks({ canAnswer: who => who.userId === OWNER_QQ.userId })),
+    ];
+    // 这个群里此刻有卡在等：罩着的照样当场批准
+    const covered = [
+      request(ROOM, memberAsks({ args: { command: 'pwd' } })),
+      // 后来进来的人能批：照样免
+      request(ROOM, memberAsks({ people: [MEMBER, OWNER_QQ] })),
+    ];
+    await flush();
+    for (const r of covered) expect(r.outcome).toMatchObject({ approved: true });
+    for (const r of carded) expect(r.outcome).toBeUndefined();
+    expect(pushed(c).map(approval => approval.sessionId)).toEqual([ROOM, OWNER_DM, ROOM]);
+  });
+
+  it('排着的同一回合同一登记的卡：点了之后当场一并批准，紧接着轮到的不推出，排在别的卡后面的也是；别的卡照常推出', async () => {
+    const { connect, request, flush } = await setup();
+    const c = await connect();
+    const first = request(ROOM, memberAsks());
+    const next = request(ROOM, memberAsks({ args: { command: 'pwd' } }));
+    const other = request(ROOM, memberAsks({ tool: 'file_write' }));
+    const behind = request(ROOM, memberAsks({ args: { command: 'id' } }));
+    await flush();
+    await approveTurn(c, pushed(c)[0]);
+    await flush();
+    for (const r of [first, next, behind]) expect(r.outcome).toMatchObject({ approved: true });
+    expect(other.outcome).toBeUndefined();
+    expect(pushed(c).map(approval => approval.tool)).toEqual(['exec', 'file_write']);
+  });
+
+  it('回合结束之后不再算：同一个回合 id 再来的请求照常出卡', async () => {
+    const { mine, connect, request, flush, openTurn } = await setup();
+    const c = await connect();
+    const turn = openTurn(mine);
+    request(mine, { turnId: turn.turnId });
+    await flush();
+    await approveTurn(c, pushed(c)[0]);
+    await flush();
+    await turn.end();
+    const late = request(mine, { turnId: turn.turnId });
+    await flush();
+    expect(late.outcome).toBeUndefined();
+    expect(pushed(c)).toHaveLength(2);
+  });
+
+  it('没有这一项的卡点了它：回 forbidden，卡照旧等', async () => {
+    const { mine, connect, request, flush } = await setup();
+    const c = await connect();
+    const r = request(mine);
+    await flush();
+    const [approval] = pushed(c);
+    const failed = await c.fail('approval/respond', {
+      approvalId: approval.id,
+      decision: 'approve-turn',
+      contentHash: approval.contentHash,
+    });
+    expect(failed.data?.code).toBe('forbidden');
+    await flush();
+    expect(r.outcome).toBeUndefined();
   });
 });

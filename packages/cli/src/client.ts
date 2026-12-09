@@ -70,7 +70,7 @@ export async function runTerminal(deps: TerminalDeps): Promise<number> {
     delta: (itemId, text) => tui.delta(itemId, text),
     tasks: () => tui.tasks(),
     requested: approval => tui.requested(approval),
-    settled: (approvalId, state) => tui.settled(approvalId, state),
+    settled: settlement => tui.settled(settlement),
     lost: (sessionId, error) => tui.lost(sessionId, error),
     configChanged: () => void refreshLanguage(),
   });

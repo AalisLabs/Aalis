@@ -9,6 +9,7 @@
 // 来源链（根会话以下的各级子会话）。等满 60 秒、覆盖它的在场接入都离开且 30 秒内没有回来、发起方撤卡、回合结束或中止、服务停止时结算。
 // 应答先答先得：已结算的一律回已结算；还在等的，id 由本服务签发、归这个接入覆盖（否则不认识），应答人（客户端的身份，聊天窗口里
 // 是回复的人）能批这一张（这一轮恰好一个人时他拒绝自己这张除外，算撤卡），内容哈希一致。
+// 「这一轮都批」按回合记下点的那一张，同一会话同一回合同一条登记之后的请求合条件的不出卡、按批准结算（排着的当场结算），回合结束即删。
 // 请求与决定成对追加到数据目录的 state/audit/approvals.jsonl，不进模型上下文；每个结算另记一行 info 日志（会话、工具、结局、原因）。
 // ════════════════════════════════════════════════════════════
 
@@ -93,6 +94,16 @@ interface Pending {
   delivered: Set<Attendee>;
 }
 
+/** 有人点了「这一轮都批」的一张：它的 id 与请求，点的人 */
+interface Grant {
+  id: string;
+  req: ApprovalRequest;
+  who: ApprovalIdentity;
+}
+
+/** 结算的应答人：有人应答的是他、他所在的审批面与说明（点的是「这一轮都批」的带 forTurn）；免卡批准的是罩着它的那一次 */
+type Answered = { who: ApprovalIdentity; surface: SurfaceRecord; note?: string; forTurn?: true } | { grant: Grant };
+
 /** 工具卡认审批用的几项：推出的审批对象，或发起时就结算、没有对象的请求 */
 type ApprovalRef = Pick<Approval, 'id' | 'sessionId' | 'turnId' | 'callId'>;
 
@@ -164,6 +175,19 @@ function denialFor(source: ApprovalSource, note: string | undefined): string {
   return `需要批准的操作没有执行。原因：${reason}。能否再申请：${again}。`;
 }
 
+/** 日志里的结算原因 */
+function reasonOf(source: ApprovalSource, by: Answered | undefined): string {
+  if (source !== 'answer') return REASONS[source][0];
+  if (by && 'grant' in by) return '这一轮已有人点了这一轮都批';
+  return by?.forTurn ? '有人应答，这一轮都批' : '有人应答';
+}
+
+/** 请求带回合、没有判定要问的项：卡上有「这一轮都批」 */
+const turnable = (req: ApprovalRequest): req is ApprovalRequest & { turnId: string } =>
+  req.turnId !== undefined && !req.asks?.length;
+
+const sameIdentity = (a: ApprovalIdentity, b: ApprovalIdentity) => a.platform === b.platform && a.userId === b.userId;
+
 // ───────── 服务 ─────────
 
 export function createApprovals(deps: ApprovalDeps) {
@@ -172,6 +196,8 @@ export function createApprovals(deps: ApprovalDeps) {
   const queues = new Map<string, Pending[]>();
   /** 最近结算的审批 id */
   const settledIds = createBoundedMap<string, true>({ max: SETTLED_MEMORY });
+  /** 按回合记下点了「这一轮都批」的各张 */
+  const grants = new Map<string, Grant[]>();
   /** 每个会话从什么时候起推出的审批没有覆盖它的在场接入：这个会话的重连宽限从这一刻算 */
   const uncoveredSince = new Map<string, number>();
   /** 定在最早到期的那个会话的宽限上：有没了覆盖的会话时才有 */
@@ -204,23 +230,44 @@ export function createApprovals(deps: ApprovalDeps) {
   /** 这一轮恰好一个人时是他：可以拒绝自己这张，算撤卡；几个人或没有人的一轮没有这样的人 */
   const initiates = (who: ApprovalIdentity, { req }: Pending) => {
     const one = onePerson(req.people);
-    return one?.platform === who.platform && one.userId === who.userId;
+    return one !== undefined && sameIdentity(one, who);
   };
   /**
-   * 推给谁、算谁在场都看这一条：接入覆盖这张，且客户端的身份能批（不能批的，推给它、算它在场都只会让审批空等；聊天窗口那一份
-   * 不看谁）。canAnswer 是发起方交来的回调，取消信号的 abort 监听与定时器回调里也会经这里调到它，那里抛出去就是未捕获异常：
-   * 抛错按不能批算，只告警
+   * 这个人此刻能批这一张。canAnswer 是发起方交来的回调，取消信号的 abort 监听与定时器回调里也会经这里调到它，那里抛出去就是
+   * 未捕获异常：抛错按不能批算，只告警
    */
-  const attends = (attendee: Attendee, pending: Pending) => {
-    if (!covers(attendee, pending)) return false;
-    if (attendee.who === undefined) return true;
+  const answers = (req: ApprovalRequest, who: ApprovalIdentity) => {
     try {
-      return pending.req.canAnswer(attendee.who);
+      return req.canAnswer(who);
     } catch (err) {
       deps.logger.warn('审批发起方给的 canAnswer 出错，按不能批算:', err);
       return false;
     }
   };
+  /**
+   * 推给谁、算谁在场都看这一条：接入覆盖这张，且客户端的身份能批（不能批的，推给它、算它在场都只会让审批空等；聊天窗口那一份
+   * 不看谁）
+   */
+  const attends = (attendee: Attendee, pending: Pending) =>
+    covers(attendee, pending) && (attendee.who === undefined || answers(pending.req, attendee.who));
+  /**
+   * 罩着这一张的「这一轮都批」：同一会话同一回合同一条登记，这一张没有要问的项，点的人此刻能批它，它的名单里此刻不能批的人都在
+   * 点的那一张的名单里
+   */
+  const grantFor = ({ req }: Pending) =>
+    turnable(req)
+      ? grants
+          .get(req.turnId)
+          ?.find(
+            grant =>
+              grant.req.sessionId === req.sessionId &&
+              grant.req.alias === req.alias &&
+              answers(req, grant.who) &&
+              req.people.every(
+                person => grant.req.people.some(other => sameIdentity(other, person)) || answers(req, person),
+              ),
+          )
+      : undefined;
   /** 它此刻在场：聊天窗口那一份一直在场；客户端最近一次活动在时限内，或推给它的卡还没结 */
   const isPresent = (attendee: Attendee, now: number) =>
     attendee.who === undefined || now < attendee.until || attendee.held.size > 0;
@@ -277,12 +324,7 @@ export function createApprovals(deps: ApprovalDeps) {
     recheck();
   }
 
-  function settle(
-    pending: Pending,
-    state: SettledState,
-    source: ApprovalSource,
-    by?: { who: ApprovalIdentity; surface: SurfaceRecord; note?: string },
-  ): void {
+  function settle(pending: Pending, state: SettledState, source: ApprovalSource, by?: Answered): void {
     pending.offAbort?.();
     clearTimeout(pending.timer);
     const { sessionId } = pending.req;
@@ -291,7 +333,15 @@ export function createApprovals(deps: ApprovalDeps) {
     if (index >= 0) queue.splice(index, 1);
     if (queue.length === 0) queues.delete(sessionId);
     const now = Date.now();
-    const settlement: ApprovalSettlement = { state, source, at: now, ...(by && { by: by.who }) };
+    const responder = by && ('grant' in by ? by.grant.who : by.who);
+    const forTurn = by !== undefined && ('grant' in by || by.forTurn === true);
+    const settlement: ApprovalSettlement = {
+      state,
+      source,
+      at: now,
+      ...(responder && { by: responder }),
+      ...(forTurn && { forTurn: true }),
+    };
     const approval = pending.approval;
     if (approval) {
       approval.state = state;
@@ -307,19 +357,22 @@ export function createApprovals(deps: ApprovalDeps) {
     const { turnId, callId, tool } = pending.req;
     tell('结算', () => deps.changed({ id: pending.id, sessionId, turnId, callId }, settlement));
     // 每个结算一行 info，发起时没人在场的请求也在里面，运行状况的日志按提供审批服务的实例筛出它们
-    const reason = source === 'answer' ? '有人应答' : REASONS[source][0];
-    deps.logger.info(`审批结算：会话 ${sessionId}，工具 ${tool}，${OUTCOMES[state]}（${reason}）`);
+    deps.logger.info(`审批结算：会话 ${sessionId}，工具 ${tool}，${OUTCOMES[state]}（${reasonOf(source, by)}）`);
     audit({
       type: 'decision',
       id: pending.id,
       at: now,
       state,
       source,
-      ...(by && {
-        responder: by.who,
-        surface: { name: by.surface.name, plugin: by.surface.registrant },
-        note: by.note,
-      }),
+      ...(by &&
+        ('grant' in by
+          ? { responder: by.grant.who, grant: by.grant.id }
+          : {
+              responder: by.who,
+              surface: { name: by.surface.name, plugin: by.surface.registrant },
+              note: by.note,
+              ...(by.forTurn && { forTurn: true }),
+            })),
       waitedMs: now - pending.at,
     });
     pending.resolve(
@@ -329,7 +382,7 @@ export function createApprovals(deps: ApprovalDeps) {
             approvalId: pending.id,
             approved: false,
             source,
-            message: denialFor(source, by?.note),
+            message: denialFor(source, by && !('grant' in by) ? by.note : undefined),
           },
     );
     if (index === 0 && queue.length > 0) show(queue[0]);
@@ -341,6 +394,11 @@ export function createApprovals(deps: ApprovalDeps) {
     const withdrawn = withdrawnBy(pending);
     if (withdrawn) {
       settle(pending, 'cancelled', withdrawn);
+      return;
+    }
+    const grant = grantFor(pending);
+    if (grant) {
+      settle(pending, 'approved', 'answer', { grant });
       return;
     }
     const now = Date.now();
@@ -364,7 +422,7 @@ export function createApprovals(deps: ApprovalDeps) {
       ...(req.holder && { holder: req.holder }),
       reason: req.reason,
       ...(req.asks && { asks: req.asks }),
-      options: ['approve', 'deny'],
+      options: turnable(req) ? ['approve', 'approve-turn', 'deny'] : ['approve', 'deny'],
       contentHash: pending.contentHash,
       expiresAt: now + APPROVAL_WAIT_MS,
       state: 'pending',
@@ -385,11 +443,13 @@ export function createApprovals(deps: ApprovalDeps) {
     return undefined;
   }
 
-  /** 发起时就结算的：服务已停、发起方不要了、没人在场 */
-  function refusalOf(pending: Pending): [SettledState, ApprovalSource] | undefined {
+  /** 发起时就结算的：服务已停、发起方不要了、有「这一轮都批」罩着、没人在场 */
+  function arrival(pending: Pending): [SettledState, ApprovalSource, Answered?] | undefined {
     if (closed) return ['cancelled', 'shutdown'];
     const withdrawn = withdrawnBy(pending);
     if (withdrawn) return ['cancelled', withdrawn];
+    const grant = grantFor(pending);
+    if (grant) return ['approved', 'answer', { grant }];
     if (present(pending.at, pending).length === 0) return ['expired', 'absent'];
     return undefined;
   }
@@ -426,9 +486,9 @@ export function createApprovals(deps: ApprovalDeps) {
         ...(holder && { holder }),
         reason,
       });
-      const refusal = refusalOf(pending);
-      if (refusal) {
-        settle(pending, ...refusal);
+      const settled = arrival(pending);
+      if (settled) {
+        settle(pending, ...settled);
         return;
       }
       const onAbort = () => settle(pending, 'cancelled', 'turn-ended');
@@ -456,14 +516,28 @@ export function createApprovals(deps: ApprovalDeps) {
         ? refuse('approval-settled', t('approvalSettled'))
         : refuse('not-found', t('noSuchApproval', { id: answer.approvalId }));
     }
-    const withdraws = answer.decision === 'deny' && initiates(who, pending);
+    const { decision } = answer;
+    if (!pending.approval.options.includes(decision)) return refuse('forbidden', t('optionUnavailable'));
+    const withdraws = decision === 'deny' && initiates(who, pending);
     if (!withdraws && !pending.req.canAnswer(who)) return refuse('forbidden', t('responderCannotAnswer'));
     if (answer.contentHash !== pending.approval.contentHash) return refuse('hash-mismatch', t('contentHashMismatch'));
-    settle(pending, answer.decision === 'approve' ? 'approved' : 'denied', 'answer', {
+    const forTurn = decision === 'approve-turn';
+    const { sessionId, turnId } = pending.req;
+    // 先记下再结算：结算时轮到的下一张若被罩着，推出前就按批准结算（推出的因此都不被罩着）；排在后面、被罩着的随后一并结算
+    if (forTurn && turnId !== undefined)
+      grants.set(turnId, [...(grants.get(turnId) ?? []), { id: pending.id, req: pending.req, who }]);
+    settle(pending, decision === 'deny' ? 'denied' : 'approved', 'answer', {
       who,
       surface: attendee.surface,
       note: answer.note,
+      ...(forTurn && { forTurn: true }),
     });
+    if (forTurn) {
+      for (const queued of [...(queues.get(sessionId) ?? [])]) {
+        const grant = grantFor(queued);
+        if (grant) settle(queued, 'approved', 'answer', { grant });
+      }
+    }
     return { ok: true };
   }
 
@@ -529,8 +603,11 @@ export function createApprovals(deps: ApprovalDeps) {
     service,
     /** 这个会话有推出、还没结的审批 */
     pendingIn: (sessionId: string) => queues.get(sessionId)?.[0]?.approval !== undefined,
-    /** 回合结束：它发起的、还没结的审批按 cancelled 结算 */
-    turnEnded: (turnId: string) => settleAll(pending => pending.req.turnId === turnId, 'turn-ended'),
+    /** 回合结束：这一回合点的「这一轮都批」不再算，它发起的、还没结的审批按 cancelled 结算 */
+    turnEnded: (turnId: string) => {
+      grants.delete(turnId);
+      settleAll(pending => pending.req.turnId === turnId, 'turn-ended');
+    },
     /** 服务停止：没结的全部按 cancelled 结算，之后的请求直接拒绝 */
     close() {
       closed = true;

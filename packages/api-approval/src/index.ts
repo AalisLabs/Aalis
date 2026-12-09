@@ -35,7 +35,7 @@ export interface ApprovalOrigin {
  */
 export interface ApprovalRequest {
   sessionId: string;
-  /** 发起它的回合；回合结束或中止时没结的审批按 cancelled 结算 */
+  /** 发起它的回合；回合结束或中止时没结的审批按 cancelled 结算。没有回合的卡不能「这一轮都批」 */
   turnId?: string;
   /** 这次工具调用的 id，客户端据它把审批卡挂到工具卡上 */
   callId?: string;
@@ -107,8 +107,11 @@ export interface Approval {
   reason: string;
   /** 申请的项：判定要问的各项与原因 */
   asks?: string[];
-  /** 可选的应答；拒绝可以附说明 */
-  options: Array<'approve' | 'deny'>;
+  /**
+   * 可选的应答：批准；这一轮都批（这一回合里同一条登记之后的调用免卡，见 {@link ApprovalService.request}），请求带回合、没有
+   * 判定要问的项时才有；拒绝，可以附说明
+   */
+  options: Array<'approve' | 'approve-turn' | 'deny'>;
   /** 请求内容（会话、回合、调用、工具与参数）的哈希，应答时原样带回 */
   contentHash: string;
   /** 到期的时刻（毫秒时间戳），是这张审批自己的事实：审批服务推出时按它的等待时限填，到时没人应答即按过期结算 */
@@ -123,7 +126,8 @@ export interface Approval {
 
 /**
  * 结算从哪里来：
- * - `answer`：能批的人应答（批准或拒绝），或这一轮的那个人拒绝（撤掉自己这张卡）；
+ * - `answer`：能批的人应答（批准或拒绝），或这一轮的那个人拒绝（撤掉自己这张卡）；有人点了「这一轮都批」而免卡批准的也是
+ *   它（结算带 forTurn，应答人是点的人）；
  * - `absent`：没人在场：发起时没有覆盖它的在场接入，或等待中它们都没了（客户端断开、变为不在场，审批面的登记撤回），且宽限内
  *   没有恢复。根会话是聊天窗口的审批在有审批面接着聊天窗口时一直有覆盖，不会这样结算；
  * - `timeout`：等满时限；
@@ -139,6 +143,8 @@ export interface ApprovalSettlement {
   source: ApprovalSource;
   at: number;
   by?: ApprovalIdentity;
+  /** 按「这一轮都批」批准的：点的那一张，与之后因它免卡的调用 */
+  forTurn?: true;
 }
 
 /** 审批的结局。拒绝时 message 是回给模型的话：写明被什么拦下、能不能再申请 */
@@ -160,14 +166,15 @@ export interface ApprovalSink {
 
 export interface ApprovalAnswer {
   approvalId: string;
-  decision: 'approve' | 'deny';
+  /** 审批对象的 options 里有的一项 */
+  decision: 'approve' | 'approve-turn' | 'deny';
   /** 原样带回审批对象的 contentHash */
   contentHash: string;
   note?: string;
 }
 
 /**
- * 应答被拒的原因：`forbidden` 应答人不能批这一张（这一轮的那个人拒绝自己这张不算）；`not-found` 不是本服务签发的 id，或还在等的审批不归这个接入覆盖；
+ * 应答被拒的原因：`forbidden` 应答人不能批这一张（这一轮的那个人拒绝自己这张不算），或这张没有所选的一项；`not-found` 不是本服务签发的 id，或还在等的审批不归这个接入覆盖；
  * `approval-settled` 已经结算（先答先得，后到的都是它，不论接入覆盖不覆盖它）；`hash-mismatch` 内容哈希对不上；
  * `unavailable` 审批服务不在
  */
@@ -226,7 +233,12 @@ export interface SurfaceBinding {
 
 /** 提供者契约。审批面不直接在这里登记：经 {@link approvals} 的绑定门面登记，随激活撤回 */
 export interface ApprovalService {
-  /** 发起一个审批并等它结算。signal 是发起方的中止信号（回合中止、工具撤回登记等），中止即按 cancelled 结算 */
+  /**
+   * 发起一个审批并等它结算。signal 是发起方的中止信号（回合中止、工具撤回登记等），中止即按 cancelled 结算。
+   * 同一会话同一回合里已有人对同一条登记（alias）点了「这一轮都批」时，这一张不出卡、按批准结算（在排着的也当场结算），条件是：
+   * 它没有判定要问的项，点的人此刻能批它（canAnswer），它的 people 里此刻不能批的人都在点的那一张的 people 里。回合结束之后
+   * 这一回合点的不再算
+   */
   request(req: ApprovalRequest, signal?: AbortSignal): Promise<ApprovalOutcome>;
   /** 已推给审批面、还没结算的审批 */
   list(filter?: { sessionId?: string }): Approval[];

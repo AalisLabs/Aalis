@@ -545,13 +545,15 @@ const SettledStateSchema = ApprovalStateSchema.exclude(['pending']);
 
 /**
  * 审批的结算，与 @aalis/api-approval 的 ApprovalSettlement 对应：结局、从哪里来（有人应答、没人在场、超时、会话的档位或越界策略
- * 变了而撤卡、回合结束、服务停止）、结算的时刻，有人应答的带上应答人（说话人的写法，客户端据 owner 判是不是 owner 批的）
+ * 变了而撤卡、回合结束、服务停止）、结算的时刻，有人应答的带上应答人（说话人的写法，客户端据 owner 判是不是 owner 批的）；
+ * 按「这一轮都批」批准的（点的那一张，与之后因它免卡的调用，来源都是有人应答、应答人是点的人）带 forTurn
  */
 export const ApprovalSettlementSchema = z.object({
   state: SettledStateSchema,
   source: z.enum(['answer', 'absent', 'timeout', 'settings-changed', 'turn-ended', 'shutdown']),
   at: z.number(),
   by: SpeakerSchema.optional(),
+  forTurn: z.literal(true).optional(),
 });
 
 /**
@@ -833,7 +835,8 @@ export const ApprovalSchema = z.object({
   reason: z.string(),
   /** 申请的项：判定要问的各项与原因 */
   asks: z.array(z.string()).optional(),
-  options: z.array(z.enum(['approve', 'deny'])),
+  /** 可选的应答：批准、这一轮都批（这一回合里同一条登记之后的调用免卡；请求带回合、没有要问的项时才有）、拒绝 */
+  options: z.array(z.enum(['approve', 'approve-turn', 'deny'])),
   /** 应答时原样带回 */
   contentHash: z.string(),
   /** 到期的时刻（毫秒时间戳） */
@@ -1059,7 +1062,8 @@ export const PresenceUpdateParamsSchema = z.object({ active: z.boolean() });
 
 export const ApprovalRespondParamsSchema = z.object({
   approvalId: z.string(),
-  decision: z.enum(['approve', 'deny']),
+  /** 审批对象的 options 里有的一项 */
+  decision: z.enum(['approve', 'approve-turn', 'deny']),
   contentHash: z.string(),
   /** 说明：拒绝时回给模型 */
   note: z.string().optional(),
