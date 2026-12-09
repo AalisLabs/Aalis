@@ -887,14 +887,15 @@ describe('条目', () => {
     await t.finish('silent');
   });
 
-  it('她的回复带结构化输出的信封：流式时是原样，回复发出时换成发往平台的正文；刷新后的快照与历史里是存档记的可见正文', async () => {
+  it('她的回复带结构化输出的信封：流式时是原样，回复发出时换成发往平台的正文、raw 带信封原样（回复之前说的别的话不带）；刷新后的快照与历史里同样是存档记的可见正文与信封', async () => {
     const { server, sm, openTurn } = await setup();
     const s = await sm.createSession({ name: 'S' });
     const envelope = '{"mood":"平静","message":"你好呀"}';
     const c = client(server());
     await c.init();
     const sub = await c.subscribe(s.id);
-    const said = (items: SessionItem[]) => items.flatMap(i => (i.kind === 'agent-message' ? [i.text] : []));
+    const said = (items: SessionItem[]) =>
+      items.flatMap(i => (i.kind === 'agent-message' ? [i.raw === undefined ? i.text : [i.text, i.raw]] : []));
 
     const t = openTurn(s.id);
     await t.ask();
@@ -909,12 +910,49 @@ describe('条目', () => {
     });
     await t.reply('你好呀');
     await t.finish('replied');
-    expect(said(c.timeline(s.id, sub))).toEqual(['你好呀']);
+    expect(said(c.timeline(s.id, sub))).toEqual([['你好呀', envelope]]);
 
     const again = client(server());
     await again.init();
-    expect(said((await again.subscribe(s.id)).snapshot.items)).toEqual(['你好呀']);
-    expect(said((await again.call('session/history', { sessionId: s.id })).items)).toEqual(['你好呀']);
+    expect(said((await again.subscribe(s.id)).snapshot.items)).toEqual([['你好呀', envelope]]);
+    expect(said((await again.call('session/history', { sessionId: s.id })).items)).toEqual([['你好呀', envelope]]);
+
+    // 没有流式正文的回复：写下时出现，同样带信封；不经结构化输出的回复没有 raw
+    const u = openTurn(s.id);
+    await u.ask();
+    await u.replyCheck();
+    await u.save({
+      role: 'assistant',
+      content: '{"message":"在"}',
+      metadata: { [WellKnownMetadataKeys.VisibleContent]: '在' },
+    });
+    await u.reply('在');
+    await u.finish('replied');
+    const v = openTurn(s.id);
+    await v.ask();
+    await v.text('来了');
+    await v.replyCheck();
+    await v.save({ role: 'assistant', content: '来了', segments: [{ type: 'text', content: '来了' }] });
+    await v.reply('来了');
+    await v.finish('replied');
+    expect(said(c.timeline(s.id, sub)).slice(1)).toEqual([['在', '{"message":"在"}'], '来了']);
+
+    // 回复之前另说过一段的一轮（中间隔着思考）：信封只挂在回复那一版上
+    const w = openTurn(s.id);
+    await w.ask();
+    await w.text('先查一下');
+    await w.think('想想');
+    await w.text('{"message":"查到了"}');
+    await w.replyCheck();
+    await w.save({
+      role: 'assistant',
+      content: '{"message":"查到了"}',
+      segments: [{ type: 'text', content: '{"message":"查到了"}' }],
+      metadata: { [WellKnownMetadataKeys.VisibleContent]: '查到了' },
+    });
+    await w.reply('查到了');
+    await w.finish('replied');
+    expect(said(c.timeline(s.id, sub)).slice(3)).toEqual(['先查一下', ['查到了', '{"message":"查到了"}']]);
   });
 
   /** 人设服务的替身：structured 里的会话的回复经结构化输出；asked 记下每次问的会话与平台 */

@@ -137,23 +137,34 @@
 }
 
 .reasoning,
-.forwarded {
+.forwarded,
+.message-raw {
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   color: var(--color-text-3);
 }
 
 .reasoning .disclosure,
-.forwarded .disclosure {
+.forwarded .disclosure,
+.message-raw .disclosure {
   padding: var(--space-0-5) var(--space-1);
 }
 
 .reasoning-text,
-.forwarded-text {
+.forwarded-text,
+.message-raw-text {
   margin-top: var(--space-1);
   padding-left: var(--space-3);
   border-left: 2px solid var(--color-border);
   color: var(--color-text-2);
+}
+
+.message-raw-text {
+  margin-bottom: 0;
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .notice {

@@ -21,6 +21,7 @@ import { Attachments } from './Attachments';
 import { awaitingApproval, groupSummary, hidden, kindOf, rowsOf } from './fold';
 import type { RewindItem, TimelineItem } from './live-session';
 import { RewindDialog, type RewindTarget, useRewindUndo } from './Rewind';
+import { rawJsonOpen } from './raw-json';
 import { TOOL_ICONS, ToolCall } from './ToolCall';
 import './Timeline.css';
 
@@ -603,6 +604,7 @@ function AgentMessage({ item, room, sessionId, streaming, fold }: AgentMessagePr
       ) : (
         item.text && <Markdown text={item.text} streaming={streaming} />
       )}
+      {item.raw !== undefined && <RawJson raw={item.raw} />}
       <Attachments attachments={item.attachments} sessionId={sessionId} itemId={item.itemId} fold={fold} />
       {streaming && !item.pending && <LoaderCircle className="spin message-streaming" aria-label={tr('writing')} />}
       {meta.length > 0 && (
@@ -614,6 +616,27 @@ function AgentMessage({ item, room, sessionId, streaming, fold }: AgentMessagePr
       )}
     </div>
   );
+}
+
+/** 回复的原始 JSON：模型交出的信封，解得开的排好缩进；默认展不展开照设置「外观」里存在本浏览器的 */
+function RawJson({ raw }: { raw: string }) {
+  const [open, setOpen] = useState(rawJsonOpen);
+  return (
+    <div className="message-raw">
+      <Disclosure expanded={open} onToggle={() => setOpen(!open)}>
+        {tr('rawJson')}
+      </Disclosure>
+      {open && <pre className="message-raw-text">{indented(raw)}</pre>}
+    </div>
+  );
+}
+
+function indented(raw: string): string {
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2);
+  } catch {
+    return raw;
+  }
 }
 
 interface ReasoningProps {

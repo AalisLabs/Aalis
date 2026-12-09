@@ -927,6 +927,26 @@ describe('服务端归并的条目', () => {
     ]);
   });
 
+  it('回复记了可见正文（经结构化输出）：正文写可见正文，raw 带模型交出的信封原样；没记的回复没有 raw', () => {
+    const raw: Message[] = [
+      { role: 'user', content: '在吗', timestamp: 1 },
+      {
+        role: 'assistant',
+        content: '{"mood":"平静","message":"在"}',
+        timestamp: 2,
+        metadata: { [WellKnownMetadataKeys.VisibleContent]: '在' },
+      },
+      { role: 'user', content: '人呢', timestamp: 3 },
+      { role: 'assistant', content: '来了', timestamp: 4 },
+    ];
+    expect(
+      mergeArchive(raw, context(), new Map()).flatMap(i => (i.kind === 'agent-message' ? [[i.text, i.raw]] : [])),
+    ).toEqual([
+      ['在', '{"mood":"平静","message":"在"}'],
+      ['来了', undefined],
+    ]);
+  });
+
   it('回合记录不带时间线（旧存档）：不与这一轮的工具调用组成一组，话与工具卡的时刻照它们自己那条的', () => {
     const turn = { [WellKnownMetadataKeys.TurnId]: 't9' };
     const raw: Message[] = [

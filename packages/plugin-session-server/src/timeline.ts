@@ -755,13 +755,18 @@ export function createTimeline(deps: TimelineDeps) {
     const turn = turnId === undefined ? undefined : turns.get(turnId);
     const ours = turn?.sessionId === sessionId;
     if (ours && producedBy(stored)) {
-      // 没有流式正文的回复（只报不答的宿主通知那一轮，模型只出了思考的）在写下时出现，发出时补上模型与送达结果：等到发出才出现的话，
-      // 写下与发出之间写进聊天记录的会排到它前面
-      if (stored.role === 'assistant' && !stored.toolCalls?.length && turn.candidates.length === 0) {
+      if (stored.role === 'assistant' && !stored.toolCalls?.length) {
         const visible = stored.metadata?.[WellKnownMetadataKeys.VisibleContent];
-        const said = message(turn, typeof visible === 'string' ? visible : (stored.content ?? ''));
-        turn.candidates.push(said);
-        push(turn, 'item/started', said);
+        // 没有流式正文的回复（只报不答的宿主通知那一轮，模型只出了思考的）在写下时出现，发出时补上模型与送达结果：等到发出才出现的
+        // 话，写下与发出之间写进聊天记录的会排到它前面
+        if (turn.candidates.length === 0) {
+          const said = message(turn, typeof visible === 'string' ? visible : (stored.content ?? ''));
+          turn.candidates.push(said);
+          push(turn, 'item/started', said);
+        }
+        // 记了可见正文的是结构化输出的信封：回复那一条（发出时收尾）带上它，与历史同一份
+        const last = turn.candidates.at(-1);
+        if (last && typeof visible === 'string') last.raw = stored.content ?? '';
       }
       land(turn, at);
       if (stored.metadata?.[WellKnownMetadataKeys.TurnRecord] !== undefined) turn.recorded = at;

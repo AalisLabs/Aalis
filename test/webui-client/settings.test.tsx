@@ -775,6 +775,28 @@ describe('外观', () => {
     expect(document.documentElement.dataset.size).toBe('standard');
   });
 
+  it('对话：「默认展开原始 JSON」默认关，开关都存进本浏览器，再打开时照存着的', async () => {
+    app = await renderApp('/settings/appearance', {}, settingsRest());
+    const toggle = () => section().getByRole('switch', { name: '默认展开原始 JSON' });
+    await section().findByRole('switch', { name: '默认展开原始 JSON' });
+    expect(toggle().getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(toggle());
+    expect(toggle().getAttribute('aria-checked')).toBe('true');
+    expect(stored('rawJson')).toBe(true);
+    app.close();
+    app = await renderApp('/settings/appearance', {}, settingsRest());
+    expect((await section().findByRole('switch', { name: '默认展开原始 JSON' })).getAttribute('aria-checked')).toBe(
+      'true',
+    );
+    fireEvent.click(toggle());
+    expect(stored('rawJson')).toBe(false);
+    app.close();
+    app = await renderApp('/settings/appearance', {}, settingsRest());
+    expect((await section().findByRole('switch', { name: '默认展开原始 JSON' })).getAttribute('aria-checked')).toBe(
+      'false',
+    );
+  });
+
   it('导入：只写了几个令牌的主题按同种类的偏中性补齐，出现在主题文件与选择里，选中后逐个写进令牌；对比度不达标的列出来，仍可使用', async () => {
     app = await renderApp('/settings/appearance', {}, settingsRest());
     await section().findByRole('switch', { name: '跟随系统' });

@@ -273,6 +273,9 @@ export default defineLocale<Source>()({
   sizeStandard: 'Standard',
   sizeLarge: 'Large',
   sizeXLarge: 'Extra large',
+  rawJsonDefaultOpen: 'Expand raw JSON by default',
+  rawJsonNote:
+    'Replies produced through structured output have a “Raw JSON” section showing exactly what the model returned; with this on it starts expanded. Stored in this browser.',
   pluginThemes: 'Plugin themes',
   themeFiles: 'Theme files',
   themeFilesNote:
@@ -546,6 +549,7 @@ export default defineLocale<Source>()({
   reasoningDone: 'Thought for {duration}',
   reasoningDoneTokens: 'Thought for {duration} · {tokens} tokens',
   reasoning: 'Thinking',
+  rawJson: 'Raw JSON',
   forwardedChat:
     'Forwarded chat: {count, plural, one {# message} other {# messages}}; participants: {names, list}{more, plural, =0 {} one { and # other} other { and # others}}',
   forwardedCutOff: '(Only the beginning is shown)',

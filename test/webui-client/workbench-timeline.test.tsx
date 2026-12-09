@@ -126,6 +126,37 @@ describe('时间线', () => {
     expect(main().getByText('默认工作区')).toBeTruthy();
   });
 
+  it('经结构化输出的回复（带 raw）：下面有「原始 JSON」，默认收起，点开是排好缩进的信封、再点收起，解不开的照原样；没有 raw 的回复没有这一项；设置里开了默认展开的一开始就展开', async () => {
+    const items = [
+      turn('t1', { outcome: 'replied' }),
+      agentMessage('a1', '你好呀', { raw: '{"mood":"平静","message":"你好呀"}' }),
+      agentMessage('a2', '半截', { raw: '{"message":"半' }),
+      agentMessage('a3', '普通回复'),
+    ];
+    app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot(items) });
+    const log = within(await timeline());
+    const toggles = log.getAllByRole('button', { name: '原始 JSON' });
+    expect(toggles).toHaveLength(2);
+    expect(toggles.map(toggle => toggle.getAttribute('aria-expanded'))).toEqual(['false', 'false']);
+    const rawOf = (text: string) => log.getByText(text).closest('.message')?.querySelector('pre')?.textContent;
+    expect(rawOf('你好呀')).toBeUndefined();
+    for (const toggle of toggles) fireEvent.click(toggle);
+    expect(rawOf('你好呀')).toBe('{\n  "mood": "平静",\n  "message": "你好呀"\n}');
+    expect(rawOf('半截')).toBe('{"message":"半');
+    expect(rawOf('普通回复')).toBeUndefined();
+    fireEvent.click(toggles[0]);
+    expect(toggles[0].getAttribute('aria-expanded')).toBe('false');
+    expect(rawOf('你好呀')).toBeUndefined();
+    app.close();
+
+    localStorage.setItem('aalis.rawJson', 'true');
+    app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot(items) });
+    const again = within(await timeline());
+    expect(
+      again.getAllByRole('button', { name: '原始 JSON' }).map(toggle => toggle.getAttribute('aria-expanded')),
+    ).toEqual(['true', 'true']);
+  });
+
   it('流式：started 之后的增量接在正文后面，completed 的全文是正本', async () => {
     app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot([]) });
     const log = within(await timeline());

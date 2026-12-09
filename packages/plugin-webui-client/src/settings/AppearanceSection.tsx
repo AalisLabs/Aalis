@@ -16,9 +16,11 @@ import { pageName, refOf, sameRef, usePages } from '../pages/registry';
 import { useHost, usePluginNames } from '../plugins/list';
 import { t } from '../texts';
 import { hostTabTitle } from '../workbench/panel-tabs';
+import { rawJsonOpen, setRawJsonOpen } from '../workbench/raw-json';
 
-// 设置的「外观」：主题的选择（跟随系统时深浅各选一个），界面大小，主题文件的导出与导入，快捷栏（图标栏上固定的页面）与
-// 会话面板标签的顺序与开关。主题的选择与界面大小存本浏览器；快捷栏与面板标签是布局记录，跟着 owner 走
+// 设置的「外观」：主题的选择（跟随系统时深浅各选一个），界面大小，主题文件的导出与导入，回复的原始 JSON 默认展不展开，
+// 快捷栏（图标栏上固定的页面）与会话面板标签的顺序与开关。主题的选择、界面大小与原始 JSON 存本浏览器；快捷栏与面板标签是
+// 布局记录，跟着 owner 走
 
 const KINDS: Record<ThemeKind, TextRef> = { dark: t('themeDark'), light: t('themeLight') };
 
@@ -34,6 +36,7 @@ export function AppearanceSection() {
       <Themes />
       <InterfaceSize />
       <ThemeFiles />
+      <Conversation />
       <PinnedOrder />
       <PanelTabsOrder />
     </div>
@@ -121,6 +124,23 @@ function InterfaceSize() {
         onChange={value => chooseSize(value as Size)}
       />
       <p className="settings-note">{tr('interfaceSizeNote')}</p>
+    </Block>
+  );
+}
+
+function Conversation() {
+  const [open, setOpen] = useState(rawJsonOpen);
+  const change = (next: boolean) => {
+    setRawJsonOpen(next);
+    setOpen(next);
+  };
+  return (
+    <Block title={tr('conversation')}>
+      <div className="settings-field">
+        <span aria-hidden>{tr('rawJsonDefaultOpen')}</span>
+        <Toggle label={tr('rawJsonDefaultOpen')} checked={open} onChange={change} />
+      </div>
+      <p className="settings-note">{tr('rawJsonNote')}</p>
     </Block>
   );
 }
