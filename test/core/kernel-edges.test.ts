@@ -8,7 +8,6 @@ import {
   LogHub,
   lifecycle,
   optional,
-  parseInstanceId,
   provide,
   services,
 } from '../../packages/core/src/index.js';
@@ -159,18 +158,6 @@ describe('DefaultLogger 附加参数与时间戳渲染', () => {
       '2026-01-02T03:04:05.006-03:30',
       '2026-01-02T03:04:05.006+05:45',
     ]);
-  });
-});
-
-describe('parseInstanceId', () => {
-  it('第一个 ":" 起是实例后缀，带不带 scope 同一规则，后缀里可以有 "/"；插件 name 含 ":" 即视为带后缀', () => {
-    expect(parseInstanceId('@scope/plugin:main')).toEqual({ moduleName: '@scope/plugin', suffix: 'main' });
-    expect(parseInstanceId('@scope/plugin')).toEqual({ moduleName: '@scope/plugin' });
-    expect(parseInstanceId('@scope/plugin:a/b')).toEqual({ moduleName: '@scope/plugin', suffix: 'a/b' });
-    expect(parseInstanceId('plain:a/b')).toEqual({ moduleName: 'plain', suffix: 'a/b' });
-    expect(parseInstanceId('plain')).toEqual({ moduleName: 'plain' });
-    // 模块名是 npm 包名，不含 ':'；name 里出现 ':' 一律当作带了实例后缀
-    expect(() => definePlugin({ name: 'odd:scope/plugin', apply() {} })).toThrow(/实例后缀/);
   });
 });
 

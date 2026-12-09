@@ -1,5 +1,6 @@
 import { declaredProvidesOf, type PluginSourceService } from '@aalis/api-plugin-source';
-import { type App, type Logger, lifecycle, type PluginDefinition, parseInstanceId } from '@aalis/core';
+import { type App, type Logger, lifecycle, type PluginDefinition } from '@aalis/core';
+import { parseInstanceId } from '@aalis/schema-config';
 import { type TextRef, textOf } from '@aalis/schema-i18n';
 import type { ConfigStore } from './config-store.js';
 import { describeDangling } from './secrets.js';
@@ -181,8 +182,9 @@ export function createPluginDiscovery(
 
   /**
    * 导入一批描述符，交回导入成了的定义与各自的描述符；单个失败只记该条，不拖累其余。
-   * 插件名即包名，是登记的身份：名字已登记的、同一批里已导入过同名一份的，在导入之前跳过；导入后定义名与包名不同的拒载。
-   * 只有导入成了的那份占名：前面的没导入成（导入失败、拒载）时照常导入后面同名的
+   * 插件名即包名，是登记的身份、配置文档里的键。包名不能作插件名的最先拒载：带 `:` 的会被读成另一个插件的后缀实例
+   * （{@link parseInstanceId}），`root` 与空串是内核留给宿主根的实例 id 与位次。名字已登记的、同一批里已导入过同名一份的，
+   * 在导入之前跳过；导入后定义名与包名不同的拒载。只有导入成了的那份占名：前面的没导入成（导入失败、拒载）时照常导入后面同名的
    */
   async function importAll(
     descriptors: PluginDescriptor[],
@@ -191,6 +193,11 @@ export function createPluginDiscovery(
     const imported = new Map<PluginDefinition, PluginDescriptor>();
     const seen = new Map<string, PluginDescriptor>();
     for (const desc of descriptors) {
+      if (desc.name === '' || desc.name === 'root' || parseInstanceId(desc.name).suffix !== undefined) {
+        failures.set(desc.name, t('unusablePackageName'));
+        log.error(`插件包 "${desc.name}" 的包名不能作插件名（不能带 ":"，不能是 "root" 或空串），已拒绝加载`);
+        continue;
+      }
       if (app.plugins.getPlugin(desc.name)) {
         // 经本驱动登记过的是已加载的包，不再导入；宿主直接登记的占着这个名字
         if (!isOurs(desc.name)) log.warn(`插件 "${desc.name}" 已由宿主直接登记，跳过发现到的同名包`);
@@ -230,7 +237,7 @@ export function createPluginDiscovery(
   }
 
   /**
-   * 配置键里的 `name:suffix` 实例：模块查得到定义才登记，已在注册表的跳过。模块的定义取这一批新登记的（`batch`），
+   * 配置键里的 `name:suffix` 实例：模块查得到定义、定义声明了 reusable 才登记，已在注册表的跳过。模块的定义取这一批新登记的（`batch`），
    * 没有就取注册表里该模块在册实例的（{@link moduleDefinitionOf}）：插件名已登记的包不再导入，
    * 它的后缀实例跟已登记的定义走，与主实例跑同一份代码。查不到定义的先不登记：模块可能晚到（如别的插件接上的目录里的），
    * 到时随热扫描登记。
@@ -242,7 +249,12 @@ export function createPluginDiscovery(
       const { moduleName, suffix } = parseInstanceId(configKey);
       if (!suffix || app.plugins.getPlugin(configKey)) continue;
       const definition = batch.get(moduleName) ?? moduleDefinitionOf(app, moduleName);
-      if (definition) items.push(registration(definition, configKey));
+      if (!definition) continue;
+      if (!definition.reusable) {
+        log.error(`插件 "${moduleName}" 未声明 reusable，配置里的实例 "${configKey}" 不登记`);
+        continue;
+      }
+      items.push(registration(definition, configKey));
     }
     return items;
   }
@@ -313,12 +325,17 @@ export function createPluginDiscovery(
         app.plugins
           .getStatus()
           .filter(status => status.name === name)
-          .map(status =>
-            app.plugins.reload(status.instanceId, {
+          .map(status => {
+            // 后缀实例只跑声明了 reusable 的定义：新定义不再声明的，这个实例不换，在跑的那一次不动
+            if (status.instanceId !== name && !definition.reusable) {
+              log.warn(`插件 "${name}" 的新定义没有声明 reusable，实例 "${status.instanceId}" 不换上它`);
+              return false;
+            }
+            return app.plugins.reload(status.instanceId, {
               definition,
               config: registration(definition, status.instanceId).config,
-            }),
-          ),
+            });
+          }),
       );
       return accepted.every(Boolean);
     },

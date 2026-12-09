@@ -106,13 +106,13 @@ export default definePlugin({
 });
 ```
 
-声明后允许同一份定义通过 `name:suffix` 注册多次（典型用例：多个 LLM provider 配多套 API key）。需要保证：
+声明后宿主按配置文档里的 `name:suffix` 段给同一份定义登记多个实例（典型用例：多个 LLM provider 配多套 API key）。需要保证：
 
 - `apply` 内**不直接注册全局命令**（会重复注册），改为通过 `commands` 服务路由，handler 内根据 `lifecycle.use.id` 区分实例
 - 如果提供服务，所有实例提供的服务**同名**，下游各按 priority + preference 选中其中一家（域能力另由 `*-api` helper 按实例/句柄元数据过滤）；服务实例之间互不串扰
 - `displayName` 内最好包含配置区分信息（`` displayName: `OpenAI / ${cfg.model}` ``）让 WebUI 能区分
 
-没有多实例需求就不要声明 reusable——重复注册会从直接挡下变成静默允许，掩盖配置 bug。
+没有多实例需求就不要声明 reusable：配置文档里误写的 `name:suffix` 段会从报错、不登记变成多起一个实例，掩盖配置错误。
 
 ### 反模式：单实例 apply 内多次 `provide` 同一服务名
 
@@ -238,7 +238,7 @@ it('required 依赖到场后激活', async () => {
 |---|---|
 | 一个独立插件实例（默认）| `app.plugin(definition, cfg)` |
 | 按会话/租户差异化配置或服务 | **键控解析**：按 key 查表（参考会话设置的读取器 `fields.get(sessionId)`），不需要上下文隔离 |
-| 同一份定义跑多套独立配置 | 定义声明 `reusable: true`，再以 `app.plugin(definition, cfg, 'name:suffix')` 注册（插件内经 `plugins.register` 同签名）；每个实例是独立的一条登记，各有自己的激活。约束见第 4 节 |
+| 同一份定义跑多套独立配置 | 以另一个实例 id 再登记一次：`app.plugin(definition, cfg, '<实例 id>')`（插件内经 `plugins.register` 同签名）；要由宿主按配置文档的 `name:suffix` 段登记，定义声明 `reusable: true`。每个实例是独立的一条登记，各有自己的激活。约束见第 4 节 |
 | 完全独立的事件总线 / 日志通道 / 服务容器 | `new App(options)` 新建 App；日志通道另传独立的 `logHub` |
 
 宿主取根激活绑定用 `app.bind(uses)`，与插件同一套描述符；登记归属根激活、随 App 停止撤回。插件拿的是自己激活的绑定，不复用这里的。

@@ -115,6 +115,12 @@ export default definePlugin({
 - **未知字段裁剪**：`removeExtraFields` 把 `map` 当作叶子整体保留，不按键裁剪。
 - **缺省 UI**（WebUI 的 SchemaForm）：两者都渲染为多行文本框。`list` 每行一项，空白行忽略；`map` 每行一条 `KEY=VALUE`，按第一个 `=` 切分，键去掉首尾空白，值原样保留，缺少 `=` 或键为空的行不保存。现有的数字、布尔项或值按字符串显示，编辑后写成字符串；其余无法按这套规则逐行表达的值（项或值本身含换行、`list` 含空白项、`null`、嵌套的数组或对象等）会让该字段只读显示，需在配置文件中编辑。旧版存下的空串按空列表 / 空映射显示，保存时写成 `[]` / `{}`。
 
+## 实例 id 与多实例（`parseInstanceId` / `reusable`）
+
+- 实例 id 是配置文档 `plugins` 段的键：主实例是插件名，同一个插件的其它实例写成 `插件名:后缀`。
+- **`parseInstanceId(instanceId)`**：切成 `{ moduleName, suffix }`，无后缀时 `suffix` 为 `undefined`。以第一个 `:` 切开，后缀里可以再出现 `/` 或 `:`。
+- **`reusable`**：本包经 declaration merging 挂到插件定义上的字段。声明 `reusable: true` 的插件才按 `插件名:后缀` 的配置段登记多个实例；core 不读它，按它放行的是宿主。
+
 ## 消费方式：用宽区间，别用 caret
 
 依赖本包时写宽区间（与 `@aalis/core` 的 peerDep 同一风格），下界写用到的功能最早出现的版本：

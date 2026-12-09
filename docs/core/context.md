@@ -20,9 +20,9 @@ export default definePlugin({
 });
 ```
 
-`definePlugin` 在模块加载时校验声明表（`name` 合法、`uses` 每一项都是描述符或 `optional()` 包装）并原样返回，好让 `apply` 的参数类型从 `uses` 推导出来。加载器只接受 **default 导出的定义对象**。
+`definePlugin` 在模块加载时校验声明表（`uses` 每一项都是描述符或 `optional()` 包装）并原样返回，好让 `apply` 的参数类型从 `uses` 推导出来。加载器只接受 **default 导出的定义对象**。
 
-`name` 须为 trim 后非空的字符串，不含实例后缀 `:suffix`（只用于 `register` 的 instanceId），不能是 `__proto__` / `constructor` / `prototype`，也不能是 `root`（宿主根的实例 id）。危险键这一条只保证 id 写进普通对象当键（配置文档、管理面索引）时安全，读取继承属性仍要用 `Object.hasOwn`。`instanceId` 同规则（允许 `name:suffix`）。手写、未经 `definePlugin` 的对象在 `register` 还会再做一遍同样的校验：校验失败（含定义里有另一份 `@aalis/core` 造的描述符或 `optional` 包装）返回 `false` 并记 error，不抛错。定义期 `definePlugin` 抛错；登记期不抛、返回 `false`。
+core 不看 `name` 与 `instanceId` 的写法，只要求实例 id 没被占用：宿主根占着 `root` 与空串，已登记的各占各的。插件名与包名一致、包名不带 `:` 也不与宿主根占着的两个相同、多实例写成 `name:suffix`、不用 `__proto__` 这类键，是宿主 `@aalis/runtime` 的规矩，由它在发现与读写配置文档时查。手写、未经 `definePlugin` 的对象在 `register` 还会再做一遍定义校验：校验失败（含定义里有另一份 `@aalis/core` 造的描述符或 `optional` 包装）返回 `false` 并记 error，不抛错。定义期 `definePlugin` 抛错；登记期不抛、返回 `false`。
 
 字段：
 
@@ -31,7 +31,7 @@ export default definePlugin({
 | `name` | 插件名，与 `package.json` 的 `name` 一致；单实例时即实例 id |
 | `displayName` / `subsystem` | 展示元数据。core 不读、不校验 `subsystem` 取值 |
 | `uses` | 用到的全部能力。键是 `apply` 的参数名，值是 `defineService` 造的描述符（手写的同形对象不收）；可选依赖包一层 `optional()`。没有默认注入 |
-| `reusable` | 允许同一份定义以 `name:suffix` 多次注册；默认 false |
+| `reusable` | 由 `@aalis/schema-config` 声明、宿主读：允许同一份定义按配置文档里的 `name:suffix` 段登记多个实例；默认 false。core 不读它 |
 | `apply(caps)` | 拿到各项选择层后的装配。可返回 Promise |
 
 `PluginMeta` 是空接口：core 对额外字段零感知，只原样带在定义上。配置表单（`configSchema`）由 `@aalis/schema-config`、对 core 的扩展声明（`extends`）由 `@aalis/api-webui` 经 declaration merging 挂进来。详见 [types.md](types.md)。

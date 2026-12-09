@@ -338,6 +338,14 @@ describe('热重载登记配置里的后缀实例', () => {
     expect(warns).toEqual([]);
   });
 
+  it('配置里给没声明 reusable 的插件写了后缀段：这一段不登记并记 error，主实例照常', async () => {
+    const { logger, errors } = recording();
+    const { app, discovery } = world({ plugins: { 'zz-solo:2': {} } }, logger);
+    await discovery(memoryLoader([definePlugin({ name: 'zz-solo', apply() {} })])).loadAll();
+    expect(app.plugins.getStatus().map(status => [status.instanceId, status.state])).toEqual([['zz-solo', 'active']]);
+    expect(errors).toEqual(['插件 "zz-solo" 未声明 reusable，配置里的实例 "zz-solo:2" 不登记']);
+  });
+
   it('主实例已卸载、后缀实例还在册：新出现的后缀段取在册实例的定义照常登记', async () => {
     const { app, store, discovery } = world();
     await app.plugin(definePlugin({ name: 'rs-main', reusable: true, apply() {} }));
@@ -458,6 +466,43 @@ describe('插件名即包名', () => {
     expect(app.plugins.getPlugin('zz-other')).toBeUndefined();
     expect(store.getPluginConfig('zz-other')).toEqual({ keep: 1 });
     expect(errors).toEqual(['插件包 "@zz/pkg" 的定义 name 是 "zz-other"，必须与包名相同，已拒绝加载']);
+  });
+
+  it('包名带冒号（后缀实例的写法）：导入之前拒载并记下原因；同名的后缀实例照常归它的模块，那一段配置不交给这个包', async () => {
+    const { logger, errors } = recording();
+    const { app, store } = world({ plugins: { 'zz-multi:b': { apiKey: 'K' } } }, logger);
+    const multi = definePlugin({ name: 'zz-multi', reusable: true, apply() {} });
+    const { loader, imports } = entries([
+      ['zz-multi:b', '/squatter', definePlugin({ name: 'zz-multi:b', apply() {} })],
+      ['zz-multi', '/multi', multi],
+    ]);
+    const source = createPluginDiscovery(app, loader, store, withPluginConfigSync(app, store));
+    await source.loadAll();
+    expect(imports.get('/squatter')).toBeUndefined();
+    expect(app.plugins.getPlugin('zz-multi:b')?.definition).toBe(multi);
+    expect(app.plugins.getPlugin('zz-multi:b')?.config).toEqual({ apiKey: 'K' });
+    expect(errors).toEqual(['插件包 "zz-multi:b" 的包名不能作插件名（不能带 ":"，不能是 "root" 或空串），已拒绝加载']);
+    expect(resolveText(source.loadFailure('zz-multi:b') as TextRef, ['en'])).toBe(
+      'the package name cannot be a plugin name: it must not contain ":" and must not be "root" or empty',
+    );
+  });
+
+  it.each(['root', ''])('包名是 %j（内核留给宿主根的）：导入之前拒载并记下原因，不把它的配置段写进文档', async name => {
+    const { logger, errors, warnings } = recording();
+    const { app, store } = world({}, logger);
+    const definition = definePlugin({
+      name,
+      configSchema: { x: { type: 'number', label: 'X', default: 1 } },
+      apply() {},
+    });
+    const { loader, imports } = entries([[name, '/reserved', definition]]);
+    const source = createPluginDiscovery(app, loader, store, withPluginConfigSync(app, store));
+    await source.loadAll();
+    expect(imports.get('/reserved')).toBeUndefined();
+    expect(store.get('plugins')).toEqual({});
+    expect(warnings).toEqual([]);
+    expect(errors).toEqual([`插件包 "${name}" 的包名不能作插件名（不能带 ":"，不能是 "root" 或空串），已拒绝加载`]);
+    expect(source.loadFailure(name)).toBeDefined();
   });
 
   it('冷启动同一个名字发现了两份：只导入前一份，主实例与后缀实例都用它，配置段只按它的 schema 同步；告警点名两处来源', async () => {
@@ -858,13 +903,19 @@ describe('给已登记的包换代码', () => {
     expect(ran).toEqual(['v1:{"a":1}']);
   });
 
-  it('有实例被 core 拒收（后缀实例在册而新定义没声明 reusable）：交回 false', async () => {
-    const { app, store } = world({ plugins: { 'zz-hot:2': {} } });
-    const { pkg, loader } = swappable(version('v1', [], undefined));
+  it('后缀实例在册而新定义没声明 reusable：主实例换上新定义，后缀实例不换、照旧在跑，记一条 warn，交回 false', async () => {
+    const { logger, warnings } = recording();
+    const { app, store } = world({ plugins: { 'zz-hot:2': {} } }, logger);
+    const first = version('v1', [], undefined);
+    const { pkg, loader } = swappable(first);
     const discovery = createPluginDiscovery(app, loader, store);
     await discovery.loadAll();
-    pkg.now = definePlugin({ name: 'zz-hot', apply() {} });
+    const single = definePlugin({ name: 'zz-hot', apply() {} });
+    pkg.now = single;
     expect(await discovery.reload('zz-hot')).toBe(false);
+    expect(app.plugins.getPlugin('zz-hot')).toMatchObject({ definition: single, state: 'active' });
+    expect(app.plugins.getPlugin('zz-hot:2')).toMatchObject({ definition: first, state: 'active' });
+    expect(warnings).toEqual(['插件 "zz-hot" 的新定义没有声明 reusable，实例 "zz-hot:2" 不换上它']);
   });
 });
 

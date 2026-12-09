@@ -116,9 +116,9 @@ export class App {
    *
    * @param definition 插件定义（definePlugin 的产物）
    * @param config     实例配置（纯对象，不传即 {}），原样生效：core 不合并默认值，也不读配置文档（那是宿主的事）
-   * @param instanceId 实例 ID（多实例时为 `name:suffix`，留空则使用 definition.name）
+   * @param instanceId 实例 id，留空则使用 definition.name；同一份定义可以用不同的 id 登记多次
    * @param options.disabled 以禁用态登记（宿主按配置文档的禁用名单传入）
-   * @returns 同 `plugins.register`：被拒（重名、未声明 reusable 的多实例、多实例 id 不是 name:后缀、校验失败等）时当场返回
+   * @returns 同 `plugins.register`：被拒（实例 id 已被占用、定义校验失败、配置无效、停机中）时当场返回
    *   false，拒因已记一笔；受理了返回上面那个 Promise，兑现为 true
    */
   plugin(

@@ -13,4 +13,4 @@ export type { PluginManagerService, PluginStatusEntry } from './app.js';
 // core 自己的失败的 code
 export type { CoreFailureCode } from './failure.js';
 // 插件注册表词汇
-export { type PluginEntry, type PluginState, parseInstanceId } from './plugin.js';
+export type { PluginEntry, PluginState } from './plugin.js';

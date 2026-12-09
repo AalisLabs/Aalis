@@ -1,4 +1,4 @@
-// ----- 插件系统类型与纯辅助函数 -----
+// ----- 插件系统类型 -----
 //
 // 与运行时实现 (PluginManager) 分离，避免下游消费者只为类型而拉入 class。
 // 实现详见 ../orchestration/plugin.ts。
@@ -17,7 +17,7 @@ export type PluginState = 'pending' | 'activating' | 'active' | 'deactivating' |
 /** 注册表里的一条插件实例（管理面经 `plugins.getPlugin` 读到的形状） */
 export interface PluginEntry {
   definition: PluginDefinition;
-  /** 实例 ID：单实例时与 definition.name 相同，多实例时为 `name:suffix` */
+  /** 实例 id：登记时给的；没给的是 definition.name */
   instanceId: string;
   config: Record<string, unknown>;
   state: PluginState;
@@ -32,19 +32,4 @@ export interface PluginEntry {
    * 只有声明了 pluginsService 的插件读得到（管理面）
    */
   failure?: unknown;
-}
-
-/**
- * 解析插件实例 ID
- *
- * 格式：`@scope/plugin-name:suffix` 或 `plugin-name:suffix` → { moduleName, suffix }；无 suffix 时 suffix 为 undefined。
- * 模块名是 npm 包名，不含 ':'，所以第一个 ':' 就是后缀的起点，后缀里可以再出现 '/' 或 ':'。
- */
-export function parseInstanceId(instanceId: string): { moduleName: string; suffix?: string } {
-  const colonIdx = instanceId.indexOf(':');
-  if (colonIdx < 0) return { moduleName: instanceId };
-  return {
-    moduleName: instanceId.slice(0, colonIdx),
-    suffix: instanceId.slice(colonIdx + 1),
-  };
 }

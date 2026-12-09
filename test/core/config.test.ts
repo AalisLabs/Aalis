@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { App, config, definePlugin, type PluginDefinition } from '../../packages/core/src/index.js';
+import { App, config, definePlugin } from '../../packages/core/src/index.js';
 
 // core 只持各实例的运行配置：登记与 reload 时把入参拷进注册表，每次激活与 getPlugin 再各交一份拷贝；危险键不进实例配置。
 // 配置文档（默认值合并、危险键检查、落盘、外部变更）在 runtime，
@@ -106,18 +106,6 @@ describe('登记入参：原样生效、拷贝、危险键不进实例配置', (
     expect(seen.config?.ok).toBe(true);
     expect(Object.hasOwn(seen.config as object, 'constructor')).toBe(false);
     expect(Object.hasOwn(seen.config as object, 'prototype')).toBe(false);
-  });
-
-  it('definePlugin 以 __proto__ 为 name 时定义期即抛，文案含危险键', () => {
-    expect(() => definePlugin({ name: '__proto__', apply() {} })).toThrow(/危险键/);
-  });
-
-  it('手写定义对象直接 register(__proto__) 返回 false，不入注册表（规则 15）', async () => {
-    const app = makeApp();
-    const handwritten = { name: '__proto__', apply() {} } as PluginDefinition;
-    expect(app.plugins.register(handwritten)).toBe(false);
-    expect(app.plugins.getPlugin('__proto__')).toBeUndefined();
-    expect(app.plugins.getStatus()).toEqual([]);
   });
 });
 

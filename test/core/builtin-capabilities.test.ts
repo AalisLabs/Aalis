@@ -132,7 +132,7 @@ describe('内置能力', () => {
     app.bind({ provide }).provide.use(probe, {});
     void app.bind({ probe }).probe.use;
     await app.plugin(
-      definePlugin({ name: 'seated', reusable: true, uses: { probe }, apply: ({ probe }) => void probe.use }),
+      definePlugin({ name: 'seated', uses: { probe }, apply: ({ probe }) => void probe.use }),
       {},
       'seated:two',
     );

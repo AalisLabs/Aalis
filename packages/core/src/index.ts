@@ -6,13 +6,12 @@
 // ============================================================
 
 // ----- 通用数据契约 -----
-export {
-  type CoreFailureCode,
-  type PluginEntry,
-  type PluginManagerService,
-  type PluginState,
-  type PluginStatusEntry,
-  parseInstanceId,
+export type {
+  CoreFailureCode,
+  PluginEntry,
+  PluginManagerService,
+  PluginState,
+  PluginStatusEntry,
 } from './types/index.js';
 
 // ----- 原语的数据契约（注册表本身不外露，登记一律经描述符与资源口） -----

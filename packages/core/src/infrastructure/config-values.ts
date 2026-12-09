@@ -14,10 +14,6 @@
 
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
-export function isUnsafeConfigKey(key: string): boolean {
-  return UNSAFE_KEYS.has(key);
-}
-
 export function isPlainConfigObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const proto = Object.getPrototypeOf(value);
@@ -33,7 +29,7 @@ function isPlainConfigArray(value: unknown): value is unknown[] {
 function cloneEntries(obj: object, path: Set<object>): Record<string, unknown> {
   return Object.fromEntries(
     Object.entries(obj)
-      .filter(([key]) => !isUnsafeConfigKey(key))
+      .filter(([key]) => !UNSAFE_KEYS.has(key))
       .map(([key, item]) => [key, cloneConfigValue(item, path)]),
   );
 }

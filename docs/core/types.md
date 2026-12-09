@@ -20,7 +20,6 @@ interface PluginDefinition<U = {}> extends PluginMeta {
   displayName?: unknown; // 展示值，core 原样转交
   subsystem?: string;
   uses?: U;
-  reusable?: boolean;
   apply(caps: BoundOf<U>): void | Promise<void>;
 }
 
@@ -29,7 +28,7 @@ function definePlugin<U extends object = {}>(
 ): PluginDefinition<U>;
 ```
 
-`name` 须为 trim 后非空的字符串，不含 `:suffix`（只用于 instanceId），不能是 `__proto__` / `constructor` / `prototype`（只保证 id 写进普通对象当键时安全），也不能是 `root`（宿主根的实例 id）。
+core 不看 `name` 的写法；没另给实例 id 的登记以它为实例 id，实例 id 只要求没被占用（宿主根占着 `root` 与空串）。`reusable` 由 `@aalis/schema-config` 声明、宿主读。
 
 `uses` 逐项核对：某一项不是描述符（也不是 `optional()` 的返回值）时，编译错误只落在这一项上，其余绑定照常推导，apply 里不会连带出现「类型为 never」的报错。
 
@@ -71,10 +70,9 @@ interface PluginEntry {
 
 type CoreFailureCode = 'exclusive-conflict' | 'service-unavailable';
 
-function parseInstanceId(instanceId: string): { moduleName: string; suffix?: string };
 ```
 
-公开类型不声明内部激活记录。`getPlugin()` 交出调用时刻的浅快照：之后的状态变化不改它，要最新的就再调一次或看 `getStatus()`，写它也进不了注册表；`config` 是当前配置的一份拷贝，`definition` 是这条登记的定义对象（登记时交的，`reload` 换过就是换上的那一个；字段在交来时已取定，改它不生效），状态与配置变更须经管理 API。状态摘要 `PluginStatusEntry` 同样带 `error` 与 `failure`，另含 `reusable` 与 `waitingFor`（只在 `deactivating` 时有：它还在等的别的激活的 id，空数组就是在等它自己的初始化、撤回或清理）；`uses` 是完整声明的快照，每项为 `{ key, service, kind: 'required' | 'optional' }`，保留参数别名，零声明为 `[]`。Core 基础服务也计入。配置详情经 `getPlugin(instanceId)` 从 `entry.config` / `entry.definition` 读取。
+公开类型不声明内部激活记录。`getPlugin()` 交出调用时刻的浅快照：之后的状态变化不改它，要最新的就再调一次或看 `getStatus()`，写它也进不了注册表；`config` 是当前配置的一份拷贝，`definition` 是这条登记的定义对象（登记时交的，`reload` 换过就是换上的那一个；字段在交来时已取定，改它不生效），状态与配置变更须经管理 API。状态摘要 `PluginStatusEntry` 同样带 `error` 与 `failure`，另含 `waitingFor`（只在 `deactivating` 时有：它还在等的别的激活的 id，空数组就是在等它自己的初始化、撤回或清理）；`uses` 是完整声明的快照，每项为 `{ key, service, kind: 'required' | 'optional' }`，保留参数别名，零声明为 `[]`。Core 基础服务也计入。配置详情经 `getPlugin(instanceId)` 从 `entry.config` / `entry.definition` 读取。
 
 ---
 
@@ -157,7 +155,7 @@ type Provide = <D extends ServiceDescriptor<any, any>>(
 ) => () => void;
 ```
 
-`PluginManagerService` 见 [plugin.md](plugin.md)。五个管理动作返回 `false | Promise<true>`：被拒时当场返回 false（主体不在注册表或被状态 / 政策挡下，含定义或实例 id 校验失败），其余受理（含幂等），返回做完时兑现 true 的 Promise；正常运行中对正在卸载的实例再调 `unload`，会等那一次卸载做完。自进入停机态起新发起的五个动作都当场返回 false，不改条目状态或配置，也不再拿下谁；关闭由这次停机负责，完整完成信号是 `app.stop()`。每个动作只等自己这一件，各自等到什么见 [plugin.md](plugin.md) 的管理动作口径。
+`PluginManagerService` 见 [plugin.md](plugin.md)。五个管理动作返回 `false | Promise<true>`：被拒时当场返回 false（主体不在注册表或被状态 / 政策挡下，含定义校验失败、实例 id 已被占用），其余受理（含幂等），返回做完时兑现 true 的 Promise；正常运行中对正在卸载的实例再调 `unload`，会等那一次卸载做完。自进入停机态起新发起的五个动作都当场返回 false，不改条目状态或配置，也不再拿下谁；关闭由这次停机负责，完整完成信号是 `app.stop()`。每个动作只等自己这一件，各自等到什么见 [plugin.md](plugin.md) 的管理动作口径。
 
 ---
 
@@ -187,6 +185,6 @@ core 不持配置文档，也不导出配置类型；插件自己的配置视图
 
 ## 编排
 
-`App` / `AppOptions`；`PluginEntry` / `PluginState` / `parseInstanceId`。插件加载器 `PluginLoader` / `PluginDescriptor` 在 `@aalis/runtime`，插件包入口判定 `pluginDefinitionOf` 在 `@aalis/api-plugin-source`。
+`App` / `AppOptions`；`PluginEntry` / `PluginState`。插件加载器 `PluginLoader` / `PluginDescriptor` 在 `@aalis/runtime`，插件包入口判定 `pluginDefinitionOf` 在 `@aalis/api-plugin-source`。
 
 事件的 `Events` / `EventHandler` / `EventBus`、钩子的 `Hooks` / `MiddlewareFn` / `MiddlewareNext` 与贡献点的 `Contributions` / `ContributionSpec` / `ContributionHandle` 见 [api-events](../api/api-events.md)、[api-hooks](../api/api-hooks.md)、[api-contributions](../api/api-contributions.md)。

@@ -50,7 +50,7 @@ function builtin<B>(name: string): ServiceDescriptor<(identity: symbol) => B, B>
 // ----- lifecycle -----
 
 export interface LifecycleCap {
-  /** 这次激活的实例 id（多实例为 `name:suffix`）：日志、展示、路由用的逻辑名 */
+  /** 这次激活的实例 id：日志、展示、路由用的逻辑名 */
   readonly id: string;
   /**
    * 这次激活的取消信号，用于中止 apply 里发起的长任务（`fetch(url, { signal })`、循环里查 `signal.aborted`）。

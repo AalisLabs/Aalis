@@ -170,13 +170,13 @@ export default definePlugin({
 
 ## 7. `PluginMeta`
 
-插件定义的元数据扩展点（core 对这里的字段零感知，只原样带在定义上）。`PluginDefinition` 自持 `name` / `displayName` / `subsystem` / `uses` / `reusable` / `apply`。
+插件定义的元数据扩展点（core 对这里的字段零感知，只原样带在定义上）。`PluginDefinition` 自持 `name` / `displayName` / `subsystem` / `uses` / `apply`。
 
 **扩展者**：
 
 | 包 | 注入的字段 |
 |---|---|
-| `@aalis/schema-config` | `configSchema`（插件配置表单 schema，默认值经 `defaultsFrom` 派生） |
+| `@aalis/schema-config` | `configSchema`（插件配置表单 schema，默认值经 `defaultsFrom` 派生）、`reusable`（允许宿主按配置文档的 `name:suffix` 段登记多个实例） |
 | `@aalis/api-webui` | `extends`（对 core 扩展的声明，仅前端展示；页面与提示在 apply 里经 `webui.use.definePage` / `notify`） |
 
 `subsystem` 是 `PluginDefinition` 上的展示字符串，core 不读不校验；第一方界面认的 id 见 `DEFAULT_SUBSYSTEM_METADATA`。

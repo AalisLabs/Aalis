@@ -34,11 +34,7 @@ function makeApp(): { app: App; state: ScratchState } {
   return { app, state: { applied: [], disposed: [] } };
 }
 
-function makePlugin(
-  name: string,
-  state: ScratchState,
-  overrides: Partial<Pick<PluginDefinition, 'reusable'>> = {},
-): PluginDefinition {
+function makePlugin(name: string, state: ScratchState): PluginDefinition {
   return definePlugin({
     name,
     uses: { lifecycle },
@@ -48,7 +44,6 @@ function makePlugin(
         state.disposed.push(name);
       });
     },
-    ...overrides,
   });
 }
 
@@ -127,11 +122,10 @@ describe('App plugin lifecycle', () => {
     expect(entry?.error).toContain('boom-detail');
   });
 
-  it('reusable 插件支持多实例注册，不同 instanceId 独立 dispose（规则 15）', async () => {
+  it('同一份定义以不同的 instanceId 登记多次：各自激活、各自 dispose（规则 15）', async () => {
     const { app, state } = makeApp();
-    const reusable = definePlugin({
+    const multi = definePlugin({
       name: 'multi',
-      reusable: true,
       uses: { lifecycle },
       apply({ lifecycle }) {
         state.applied.push(lifecycle.use.id);
@@ -140,9 +134,9 @@ describe('App plugin lifecycle', () => {
         });
       },
     });
-    await app.plugin(reusable);
-    await app.plugins.register(reusable, {}, 'multi:one');
-    await app.plugins.register(reusable, {}, 'multi:two');
+    await app.plugin(multi);
+    await app.plugins.register(multi, {}, 'multi:one');
+    await app.plugins.register(multi, {}, 'multi:two');
     expect(state.applied).toContain('multi');
     expect(state.applied).toContain('multi:one');
     expect(state.applied).toContain('multi:two');
@@ -156,26 +150,14 @@ describe('App plugin lifecycle', () => {
     expect(app.plugins.getPlugin('multi')).toBeDefined();
   });
 
-  it('非 reusable 插件不允许多实例（规则 15）', async () => {
+  it('实例 id 的写法不限：不是「插件名:后缀」的也收，各是独立的一条（规则 15）', async () => {
     const { app, state } = makeApp();
-    const solo = makePlugin('solo', state);
-    await app.plugin(solo);
-    expect(app.plugins.getPlugin('solo')?.state).toBe('active');
-    await app.plugins.register(solo, {}, 'solo:extra');
-    expect(app.plugins.getPlugin('solo:extra')).toBeUndefined();
-  });
-
-  it('reusable 的多实例 id 须为「本插件名:后缀」：别的形状被拒，占不到别的插件的 id（规则 15）', async () => {
-    const { app, state } = makeApp();
-    const multi = makePlugin('multi', state, { reusable: true });
-    expect(app.plugins.register(multi, {}, 'victim')).toBe(false);
-    expect(app.plugins.register(multi, {}, 'other:x')).toBe(false);
-    expect(app.plugins.register(multi, {}, 'multi:')).toBe(false);
-    expect(await app.plugins.register(makePlugin('victim', state), {})).toBe(true);
-    expect(await app.plugins.register(multi, {}, 'multi:x')).toBe(true);
-    expect(app.plugins.getStatus().map(s => [s.instanceId, s.name])).toEqual([
-      ['victim', 'victim'],
-      ['multi:x', 'multi'],
+    const multi = makePlugin('multi', state);
+    expect(await app.plugins.register(multi, {}, 'other:x')).toBe(true);
+    expect(await app.plugins.register(multi, {}, 'plain')).toBe(true);
+    expect(app.plugins.getStatus().map(s => [s.instanceId, s.name, s.state])).toEqual([
+      ['other:x', 'multi', 'active'],
+      ['plain', 'multi', 'active'],
     ]);
   });
 

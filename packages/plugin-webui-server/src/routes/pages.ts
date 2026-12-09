@@ -8,7 +8,8 @@
 
 import type { UserIdentity } from '@aalis/api-authority';
 import type { ErrorResponse, FrameTexts, WebuiAdminEvent } from '@aalis/api-webui';
-import { type Logger, parseInstanceId } from '@aalis/core';
+import type { Logger } from '@aalis/core';
+import { parseInstanceId } from '@aalis/schema-config';
 import type express from 'express';
 import type { RouteGate } from '../gate.js';
 import { LayoutFull, type LayoutStore, parseLayoutOperation } from '../layout.js';

@@ -11,8 +11,7 @@ function silentApp(): App {
   return new App({ logLevel: 'error' });
 }
 
-const plugin = (name: string, extra: Partial<Pick<PluginDefinition, 'reusable'>> = {}): PluginDefinition =>
-  definePlugin({ name, apply() {}, ...extra });
+const plugin = (name: string): PluginDefinition => definePlugin({ name, apply() {} });
 
 describe('返回值的形状（规则 15、16）', () => {
   it('受理了的返回 Promise，做完兑现 true；被拒的当场返回 false，不是 Promise', async () => {
@@ -51,53 +50,39 @@ describe('register 的返回值', () => {
     await app.stop();
   });
 
-  it('手写缺 name / 空串 / 危险键 / 带实例后缀 / 宿主根的 id：false + error 一次 + 不登记（规则 15）', async () => {
+  it('实例 id 与宿主根的 id（root）或位次（空串）相同：false + warn 一次 + 不登记，与重名同一句（规则 15）', async () => {
     const hub = new LogHub();
     const lines: string[] = [];
     hub.onEntry(e => lines.push(`${e.level}:${e.message}`));
     const app = new App({ logLevel: 'warn', logHub: hub });
 
-    // 手写对象绕过 definePlugin：类型上缺 name，运行期必须拒登记
-    expect(app.plugins.register({ apply() {} } as unknown as PluginDefinition)).toBe(false);
-    expect(app.plugins.register({ name: '', apply() {} })).toBe(false);
-    expect(app.plugins.register({ name: 'constructor', apply() {} })).toBe(false);
-    expect(app.plugins.register({ name: 'a:b', apply() {} })).toBe(false);
-    expect(app.plugins.register({ name: 'root', apply() {} })).toBe(false);
-
+    expect(app.plugins.register(plugin('root'))).toBe(false);
+    expect(app.plugins.register(plugin(''))).toBe(false);
+    expect(app.plugins.register(plugin('p'), {}, 'root')).toBe(false);
+    expect(app.plugins.register(plugin('p'), {}, '')).toBe(false);
     expect(app.plugins.getStatus()).toEqual([]);
-    expect(JSON.parse(JSON.stringify(app.plugins.getStatus()))).toEqual([]);
 
     await macrotask(); // 管理器的日志推迟一个微任务交给宿主
-    const errors = lines.filter(l => l.startsWith('error:') && l.includes('拒绝注册'));
-    expect(errors, '每个非法定义恰好 error 一次').toHaveLength(5);
+    expect(lines).toEqual([
+      'warn:实例 id "root" 已被占用，跳过',
+      'warn:实例 id "" 已被占用，跳过',
+      'warn:实例 id "root" 已被占用，跳过',
+      'warn:实例 id "" 已被占用，跳过',
+    ]);
     await app.stop();
   });
 
-  it('App.plugin 对手写缺 name 同样返回 false、不登记（规则 15）', async () => {
+  it('名字与实例 id 的写法不限：带冒号的、与对象原型成员同名的照收（规则 15）', async () => {
     const app = silentApp();
-    expect(app.plugin({ apply() {} } as unknown as PluginDefinition)).toBe(false);
-    expect(app.plugins.getStatus()).toEqual([]);
-    await app.stop();
-  });
-
-  it('非法 instanceId：false + error；合法多实例仍 true（规则 15）', async () => {
-    const hub = new LogHub();
-    const lines: string[] = [];
-    hub.onEntry(e => lines.push(`${e.level}:${e.message}`));
-    const app = new App({ logLevel: 'warn', logHub: hub });
-    const reusable = plugin('q', { reusable: true });
-
-    expect(app.plugins.register(reusable, {}, '')).toBe(false);
-    expect(app.plugins.register(reusable, {}, 'constructor')).toBe(false);
-    expect(await app.plugins.register(reusable, {}, 'q:second')).toBe(true);
-    expect(app.plugins.getPlugin('q:second')?.state).toBe('active');
-    expect(app.plugins.getPlugin('')).toBeUndefined();
-    expect(app.plugins.getPlugin('constructor')).toBeUndefined();
-
-    const errors = lines.filter(l => l.startsWith('error:') && l.includes('拒绝注册'));
-    expect(errors, '空串与危险键各 error 一次').toHaveLength(2);
-    expect(errors.some(l => l.includes('缺少合法 instanceId'))).toBe(true);
-    expect(errors.some(l => l.includes('危险键') && l.includes('instanceId'))).toBe(true);
+    expect(await app.plugins.register(plugin('a:b'))).toBe(true);
+    expect(await app.plugins.register(plugin('constructor'))).toBe(true);
+    expect(await app.plugins.register(plugin('p'), {}, '__proto__')).toBe(true);
+    expect(app.plugins.getStatus().map(s => [s.instanceId, s.name, s.state])).toEqual([
+      ['a:b', 'a:b', 'active'],
+      ['constructor', 'constructor', 'active'],
+      ['__proto__', 'p', 'active'],
+    ]);
+    expect(app.plugins.getPlugin('toString')).toBeUndefined();
     await app.stop();
   });
 
@@ -133,16 +118,15 @@ describe('register 被拒时的日志级别', () => {
     cyclic.self = cyclic;
     expect(await app.plugins.register(plugin('p'))).toBe(true);
 
-    expect(app.plugins.register({ name: '', apply() {} }), '定义校验失败').toBe(false);
-    expect(app.plugins.register(plugin('p'), {}, 'p:second'), '未声明 reusable').toBe(false);
+    expect(app.plugins.register({ name: 'no-apply' } as PluginDefinition), '定义校验失败').toBe(false);
     expect(app.plugins.register(plugin('c'), cyclic), '配置无法拷贝').toBe(false);
     expect(app.plugins.register(plugin('p')), '重名').toBe(false);
     const stopping = app.stop();
     expect(app.plugins.register(plugin('late')), '停机中').toBe(false);
     await stopping;
 
-    const refusals = lines.filter(l => /拒绝注册|不允许多实例|已注册，跳过|停机态/.test(l)).map(l => l.split(':')[0]);
-    expect(refusals).toEqual(['error', 'error', 'error', 'warn', 'debug']);
+    const refusals = lines.filter(l => /拒绝注册|已被占用|停机态/.test(l)).map(l => l.split(':')[0]);
+    expect(refusals).toEqual(['error', 'error', 'warn', 'debug']);
   });
 });
 

@@ -2,7 +2,6 @@ import type { Logger, PluginManagerService, ServiceSelection } from '@aalis/core
 import type { ConfigSchema } from '@aalis/schema-config';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type ConfigDocument, type HostConfig, hostConfig } from '../../packages/api-host-config/src/index.js';
-import { assertValidInstanceId } from '../../packages/core/src/composition/plugin-definition.js';
 import { App, config, definePlugin, lifecycle, pluginsService } from '../../packages/core/src/index.js';
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
 import { type ConfigStore, createConfigStore, installHostConfig } from '../../packages/runtime/src/config-store.js';
@@ -583,38 +582,24 @@ describe('PUT /api/plugins/:name/config 请求体', () => {
 });
 
 describe('PUT /api/plugins/:name/config 非法 id', () => {
-  it(':name 是危险键时 core 抛 Error，路由返回 400 并透出 message', async () => {
-    // `constructor` 是定义闸已拒的形状（危险键）。在窄面外用同一道闸包一层，
-    // 钉的是路由「core 抛 Error → 400 + message」而不是自己猜非法规则。
+  it(':name 被宿主的配置文档拒收（抛 Error）时，路由返回 400 并透出 message', async () => {
+    // 在窄面外包一层只会抛错的闸：钉的是路由「宿主抛 Error → 400 + message」，不看宿主按什么规则拒
     const { app } = silentApp();
     const bound = app.bind({ plugins: pluginsService, hostConfig });
-    const inner = bound.hostConfig.use;
-    const gated: HostConfig = Object.create(inner) as HostConfig;
-    gated.getPluginConfig = (id: string) => {
-      assertValidInstanceId(id);
-      return inner.getPluginConfig(id);
+    const refuse = (id: string): never => {
+      throw new Error(`拒收实例 id ${id}`);
     };
-    gated.setPluginConfig = (id: string, cfg: Record<string, unknown>) => {
-      assertValidInstanceId(id);
-      inner.setPluginConfig(id, cfg);
-    };
+    const gated: HostConfig = Object.create(bound.hostConfig.use) as HostConfig;
+    gated.getPluginConfig = refuse;
+    gated.setPluginConfig = refuse;
     const api = attachRoutes({
       plugins: bound.plugins.use,
       hostConfig: gated,
     });
 
-    const illegal = 'constructor';
-    let thrown: Error | undefined;
-    try {
-      assertValidInstanceId(illegal);
-    } catch (err) {
-      thrown = err as Error;
-    }
-    expect(thrown).toBeInstanceOf(Error);
-
-    const put = await api.putPlugin(illegal, { timeoutMs: 1 });
+    const put = await api.putPlugin('constructor', { timeoutMs: 1 });
     expect(put.status).toBe(400);
-    expect((put.body as { error: string }).error).toBe(thrown?.message);
+    expect((put.body as { error: string }).error).toBe('拒收实例 id constructor');
   });
 
   it('PUT /api/plugins/__proto__/config 返回 400 且 message 含 插件 id 不合法：__proto__', async () => {

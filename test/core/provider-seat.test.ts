@@ -12,7 +12,6 @@ const svc = defineService<{ tag: string }>('zz-seat');
 function provider(name: string, entries: string[] = [name], priority?: number) {
   return definePlugin({
     name,
-    reusable: true,
     uses: { provide },
     apply({ provide }) {
       for (const tag of entries) provide.use(svc, { tag }, { entryId: tag, priority });

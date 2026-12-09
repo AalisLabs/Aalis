@@ -281,31 +281,34 @@ describe('reload：停用着的登记只换不起', () => {
 });
 
 describe('reload：新定义、新配置先校验，不过的什么都不动（规则 15）', () => {
-  const valid = definePlugin({ name: 'p', reusable: true, apply() {} });
+  const valid = definePlugin({ name: 'p', apply() {} });
   it.each<[string, string, { config?: unknown; definition?: unknown }]>([
-    ['新定义的名字与登记的不同', 'p', { definition: definePlugin({ name: 'q', apply() {} }) }],
-    [
-      '新定义的名字与登记的不同，声明了 reusable',
-      'p',
-      { definition: definePlugin({ name: 'q', reusable: true, apply() {} }) },
-    ],
-    ['多实例的登记换上没有声明 reusable 的定义', 'p:two', { definition: definePlugin({ name: 'p', apply() {} }) }],
     ['新定义校验不过（没有 apply）', 'p', { definition: { name: 'p' } }],
     ['新配置不是纯对象', 'p', { config: [1, 2] }],
     ['新定义合法、新配置不是纯对象', 'p', { definition: valid, config: new Map() }],
   ])('%s：返回 false、记一条 warn，在跑的那一次不动', async (_label, id, change) => {
     const { app, warns } = makeApp();
     let runs = 0;
-    const original = definePlugin({ name: 'p', reusable: true, apply: () => void runs++ });
+    const original = definePlugin({ name: 'p', apply: () => void runs++ });
     await app.plugin(original, { n: 1 });
-    await app.plugins.register(original, { n: 1 }, 'p:two');
-    expect(runs).toBe(2);
+    expect(runs).toBe(1);
 
     const changed = change as { config?: Record<string, unknown>; definition?: PluginDefinition };
     expect(app.plugins.reload(id, changed)).toBe(false);
     await pluginsSettled(app);
-    expect([warns.length, runs, stateOf(app, id)]).toEqual([1, 2, 'active']);
+    expect([warns.length, runs, stateOf(app, id)]).toEqual([1, 1, 'active']);
     expect(app.plugins.getPlugin(id)).toMatchObject({ definition: original, config: { n: 1 } });
+  });
+
+  it('换上名字不同的定义：照换，实例 id 不变，状态里的 name 跟着新定义', async () => {
+    const { app, warns } = makeApp();
+    const ran: string[] = [];
+    await app.plugin(definePlugin({ name: 'p', apply: () => void ran.push('p') }));
+    const renamed = definePlugin({ name: 'q', apply: () => void ran.push('q') });
+    expect(await app.plugins.reload('p', { definition: renamed })).toBe(true);
+    expect(ran).toEqual(['p', 'q']);
+    expect(app.plugins.getStatus().map(s => [s.instanceId, s.name, s.state])).toEqual([['p', 'q', 'active']]);
+    expect(warns).toEqual([]);
   });
 });
 

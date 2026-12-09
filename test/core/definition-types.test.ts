@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { assertValidInstanceId } from '../../packages/core/src/composition/plugin-definition.js';
 import {
   App,
   definePlugin,
@@ -135,64 +134,6 @@ describe('uses → apply 的类型推导', () => {
     await app.plugin(bare);
     expect(app.plugins.getPlugin('bare')?.state).toBe('active');
     expect(app.plugins.getStatus().find(p => p.instanceId === 'bare')?.uses).toEqual([]);
-  });
-});
-
-describe('定义对象的 name', () => {
-  it('缺 name、空串在 definePlugin 即抛', () => {
-    expect(() =>
-      // @ts-expect-error name 是必填字段；运行期同样拒绝，不把 undefined 当实例 id
-      definePlugin({
-        apply() {},
-      }),
-    ).toThrow(/缺少合法 name/);
-
-    expect(() =>
-      definePlugin({
-        name: '',
-        apply() {},
-      }),
-    ).toThrow(/缺少合法 name/);
-  });
-
-  it('name 不能含 instanceId 的 ":" 后缀分隔；"#" 不受限', () => {
-    expect(() =>
-      definePlugin({
-        name: 'mod:inst',
-        apply() {},
-      }),
-    ).toThrow(/实例后缀/);
-
-    expect(definePlugin({ name: 'a#b', apply() {} }).name).toBe('a#b');
-    expect(() => assertValidInstanceId('mod:a#b')).not.toThrow();
-
-    // 作用域包名含 '/'，不含 ':'——这是合法 name
-    expect(definePlugin({ name: '@scope/plugin', apply() {} }).name).toBe('@scope/plugin');
-  });
-
-  it('空白 name（trim 后空）与空串同类拒绝', () => {
-    expect(() => definePlugin({ name: '   ', apply() {} })).toThrow('插件定义缺少合法 name（须为非空字符串）');
-    expect(() => definePlugin({ name: '\t\n', apply() {} })).toThrow('插件定义缺少合法 name（须为非空字符串）');
-  });
-
-  it('name 不能是 __proto__ / constructor / prototype', () => {
-    for (const name of ['__proto__', 'constructor', 'prototype']) {
-      expect(() => definePlugin({ name, apply() {} }), name).toThrow(
-        `插件 "${name}" 的 name 不能使用危险键（__proto__ / constructor / prototype）`,
-      );
-    }
-    expect(() => assertValidInstanceId('__proto__')).toThrow(
-      'instanceId "__proto__" 不能使用危险键（__proto__ / constructor / prototype）',
-    );
-    // 这项校验只管写进普通对象当键时危险的原串；带空白的串本身不危险，id 存储时也不 trim
-    expect(definePlugin({ name: ' __proto__ ', apply() {} }).name).toBe(' __proto__ ');
-  });
-
-  it('name 不能是 root：它是宿主根的实例 id', () => {
-    expect(() => definePlugin({ name: 'root', apply() {} })).toThrow('插件的 name 不能是 "root"：它是宿主根的实例 id');
-    // 只挡这一个原串
-    expect(definePlugin({ name: '@scope/root', apply() {} }).name).toBe('@scope/root');
-    expect(definePlugin({ name: 'Root', apply() {} }).name).toBe('Root');
   });
 });
 

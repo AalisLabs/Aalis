@@ -19,13 +19,13 @@ import type {
   ServiceSelection,
   Services,
 } from '@aalis/core';
-import { parseInstanceId } from '@aalis/core';
 import {
   CORE_CONFIG_SCHEMA,
   CORE_RESTART_KEYS,
   defaultsFrom,
   isSecretRef,
   mapSecretFields,
+  parseInstanceId,
   type SchemaIssue,
   validateConfig,
 } from '@aalis/schema-config';
@@ -291,11 +291,11 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
         invalid: p.invalid,
         tools: toolsByPlugin.get(p.instanceId) ?? [],
         commands: commandsByPlugin.get(p.instanceId) ?? [],
-        reusable: p.reusable ?? false,
-        // extends / config / configSchema / defaultConfig 非内核状态摘要字段
+        // reusable / extends / config / configSchema / defaultConfig 非内核状态摘要字段
         // （getStatus 只含内核事实）：从配置文档与 entry.definition 补齐给前端。
         // 配置给文档形态：密钥字段上是引用，不是原值；前端据它建编辑草稿，引用原样发回即保持原值。
         // 宿主不提供配置文档时给运行态，去掉密钥字段（运行态里是原值）
+        reusable: entry?.definition?.reusable ?? false,
         extends: entry?.definition?.extends,
         configSection: Object.hasOwn(sections, p.instanceId),
         config: doc ? doc.getPluginConfig(p.instanceId) : mapSecretFields(schema, entry?.config ?? {}, () => undefined),

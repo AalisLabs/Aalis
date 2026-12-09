@@ -11,6 +11,8 @@ export default defineLocale<Source>()({
   unsafePluginId: 'Invalid plugin id: {id}',
   noPluginDefinition: 'the entry has no default export of a plugin definition',
   definitionNameMismatch: 'the definition is named "{name}", which differs from the package name',
+  unusablePackageName:
+    'the package name cannot be a plugin name: it must not contain ":" and must not be "root" or empty',
   notMapping: 'The config of plugin {instance} must be a mapping, not null, an array or a scalar',
   sectionNotMapping: '{at} in the config document is not a mapping (got {kind})',
   sectionNotList: '{at} in the config document is not a list (got {kind})',

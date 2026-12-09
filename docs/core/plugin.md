@@ -13,7 +13,7 @@
 ```typescript
 interface PluginEntry {
   definition: PluginDefinition;
-  instanceId: string;          // 单实例时与 definition.name 相同，多实例时为 `name:suffix`
+  instanceId: string;          // 登记时给的；没给的是 definition.name
   config: Record<string, unknown>;
   state: PluginState;
   error?: string;              // 激活失败的说明，由 failure 现算：错误消息后接 cause 链摘要
@@ -32,7 +32,7 @@ interface PluginEntry {
 
 插件显示名 `displayName` 是展示值（字符串或文字对象，类型 `unknown`）：core 不读、不校验，原样转交给展示方。
 
-`parseInstanceId(instanceId)`：`@scope/plugin-name:suffix` 或 `plugin-name:suffix` → `{ moduleName, suffix }`；无 suffix 时 `suffix` 为 `undefined`。模块名是 npm 包名、不含 `:`，因此以第一个 `:` 切开，带不带 scope 同一规则；后缀里可以再出现 `/` 或 `:`。
+实例 id 的写法是宿主的约定，core 不解析，见 `@aalis/schema-config` 的 `parseInstanceId`。
 
 ## 插件状态
 
@@ -97,11 +97,11 @@ core 不给 `apply` 设时限。一个 `apply` 不返回时，条目停在 `acti
 
 五个管理动作（`register` / `unload` / `enable` / `disable` / `reload`）受理与否在调用当场判定，返回 `false | Promise<true>`，两种都可以直接 `await`：
 
-**false**（当场返回，不是 Promise）= 被拒：主体不在注册表，或本次动作被状态 / 政策规则挡下，例如重名、未声明 `reusable` 的多实例、多实例 id 不是 `name:后缀`、卸载在途、`reload` 的新定义或新配置无效，以及**定义或实例 id 校验失败**（含空白、危险键 `__proto__` / `constructor` / `prototype`、宿主根的 id `root`）。从进入停机态起，新发起的五个动作都当场返回 false，不改状态或配置。
+**false**（当场返回，不是 Promise）= 被拒：主体不在注册表，或本次动作被状态 / 政策规则挡下，例如实例 id 已被占用（已登记过，或与宿主根的 id `root`、位次空串相同）、卸载在途、`reload` 的新定义或新配置无效，以及**定义校验失败**。从进入停机态起，新发起的五个动作都当场返回 false，不改状态或配置。
 
 **Promise** = 正常运行中其余都受理，含主体已在目标态的幂等情形；做完时兑现 true。正常运行中，对已在途卸载再次 `unload` 会 join 首次卸载，兑现时该实例已拆卸并离开注册表；进入停机后不再 join 或新增拆卸。
 
-每个 false 分支都已记一笔日志：注册被拒、该插件或实例因此不会运行的记 error（读登记选项时抛错；定义或实例 id 校验失败，含定义里有另一份 `@aalis/core` 造的对象；未声明 `reusable` 的多实例；多实例 id 不是 `name:后缀`；配置无效）；重名这类只是重复请求被忽略的、`reload` 的新定义或新配置无效的，与其余政策挡下的记 warn；主体不存在、卸载在途与停机中 debug。停机完整完成信号是 `app.stop()`。
+每个 false 分支都已记一笔日志：注册被拒、该插件或实例因此不会运行的记 error（读登记选项时抛错；定义校验失败，含定义里有另一份 `@aalis/core` 造的对象；配置无效）；实例 id 已被占用这类只是重复请求被忽略的、`reload` 的新定义或新配置无效的，与其余政策挡下的记 warn；主体不存在、卸载在途与停机中 debug。停机完整完成信号是 `app.stop()`。
 
 管理动作只改运行态（实例配置、禁用态），不写配置文档。要跨重启保留，调用方在动作受理后（返回的不是 false）经 host-config 写文档并 `save()`，不必等它做完：受理的那一刻目标已经改了。见 [运行态与配置文档](config.md)。
 
@@ -113,9 +113,9 @@ core 不给 `apply` 设时限。一个 `apply` 不返回时，条目停在 `acti
 
 ### `register(definition, config?, instanceId?, options?)`
 
-注册并尝试激活。`config` 原样生效（core 不合并默认值、不读配置文档）；`options.disabled` 为 `true` 时以禁用态登记、不激活。手写的定义对象（没经 `definePlugin`）在这里补上同一道校验。读 `options` 时抛错、缺 / 空 / 非法 `name`、`apply` 不是函数、`uses` 不是纯对象或里面有不是 `defineService` / `optional()` 造出来的对象（手写的同形对象也算）、非法 `instanceId`（空、危险键），以及定义里有另一份 `@aalis/core` 造的描述符或 `optional` 包装，各记一笔 error 并返回 false。不传 `config` 即 `{}`；配置无效（不是纯对象：`null`、数组、原始值、类实例；或无法拷贝：环状引用、读取抛错的 getter 或 Proxy）时同样记 error 并返回 false，不登记。停机中当场返回 false，不登记。
+注册并尝试激活。`config` 原样生效（core 不合并默认值、不读配置文档）；`options.disabled` 为 `true` 时以禁用态登记、不激活。手写的定义对象（没经 `definePlugin`）在这里补上同一道校验。读 `options` 时抛错、`apply` 不是函数、`uses` 不是纯对象或里面有不是 `defineService` / `optional()` 造出来的对象（手写的同形对象也算），以及定义里有另一份 `@aalis/core` 造的描述符或 `optional` 包装，各记一笔 error 并返回 false。不传 `config` 即 `{}`；配置无效（不是纯对象：`null`、数组、原始值、类实例；或无法拷贝：环状引用、读取抛错的 getter 或 Proxy）时同样记 error 并返回 false，不登记。停机中当场返回 false，不登记。
 
-定义在登记时取定：core 用到的字段（`name`、`displayName`、`reusable`、`uses`、`apply`）当场各读一次，之后的激活与状态都读这一份；登记后再改定义对象不生效，要换定义走 `reload(instanceId, { definition })`。读选项、读字段、拷配置与派生子日志器都在判停机与查重之前完成，其中的 getter、Proxy 或宿主日志器的 `child` 重入登记同一 id 时，重入的那次先登记，外层这次按重名被拒。
+定义在登记时取定：core 用到的字段（`name`、`displayName`、`uses`、`apply`）当场各读一次，之后的激活与状态都读这一份；登记后再改定义对象不生效，要换定义走 `reload(instanceId, { definition })`。读选项、读字段、拷配置与派生子日志器都在判停机与查重之前完成，其中的 getter、Proxy 或宿主日志器的 `child` 重入登记同一 id 时，重入的那次先登记，外层这次按重名被拒。
 
 ### `unload(instanceId)`
 
@@ -129,7 +129,7 @@ core 不给 `apply` 设时限。一个 `apply` 不返回时，条目停在 `acti
 
 重启、换配置、换定义是同一个动作：把当前这次激活关掉 → 关完回到 `pending` → 按登记上的定义与配置再起一次，等这一次激活的结局定下。`change` 都不给就是原样重启；给 `config` 换上新的运行配置；给 `definition` 换上新定义（换代码）。
 
-- 新定义过与 `register` 相同的校验，名字须与这条登记的相同，多实例的登记还须声明 `reusable`；新配置的规则同 `register`，拷贝后再挂到 entry，插件经内置 `config` 就地改嵌套不会改到调用方的对象。有一样不过就什么都不动：记一条 warn，返回 false，在跑的那一次照常跑。读 `change` 与新定义的字段、拷新配置都在前置检查之前完成（同 `register`）：其中执行的 getter 或 Proxy 陷阱里发起的动作，前置检查按动作之后的状态判定；新定义或新配置无效时不再做前置检查。
+- 新定义过与 `register` 相同的校验，名字不必与原来的相同（实例 id 不变）；新配置的规则同 `register`，拷贝后再挂到 entry，插件经内置 `config` 就地改嵌套不会改到调用方的对象。有一样不过就什么都不动：记一条 warn，返回 false，在跑的那一次照常跑。读 `change` 与新定义的字段、拷新配置都在前置检查之前完成（同 `register`）：其中执行的 getter 或 Proxy 陷阱里发起的动作，前置检查按动作之后的状态判定；新定义或新配置无效时不再做前置检查。
 - 校验过了当场换到登记上：在跑的这一次带着它起来时的定义与配置关（关闭的先后看它自己的依赖声明），之后谁站得住按新定义算。
 - 去掉本插件之后站不住的插件随之重启，仍站得住的不重启（先后见上文「关闭的先后只看 required」一段）。有状态的接线经 `follow` 在换人时交接。
 - `disabled` 态只换不起：换上新的定义或配置、保持禁用，返回的 Promise 当即兑现 true，启用时按新的起。

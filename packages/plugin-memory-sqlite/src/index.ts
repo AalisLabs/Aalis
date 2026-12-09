@@ -13,17 +13,8 @@ import {
   storedValue,
 } from '@aalis/api-memory';
 import { storage, toStorageUri } from '@aalis/api-storage';
-import {
-  config,
-  definePlugin,
-  type LifecycleCap,
-  type Logger,
-  lifecycle,
-  logger,
-  parseInstanceId,
-  provide,
-} from '@aalis/core';
-import { configError, defineConfig, parseConfig } from '@aalis/schema-config';
+import { config, definePlugin, type LifecycleCap, type Logger, lifecycle, logger, provide } from '@aalis/core';
+import { configError, defineConfig, parseConfig, parseInstanceId } from '@aalis/schema-config';
 import { TextError, textOf } from '@aalis/schema-i18n';
 import { CONTROL_KINDS, type ContentSegment, type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
 import { t } from './texts.js';

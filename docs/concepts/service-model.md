@@ -162,7 +162,7 @@ required 的服务没有站得住的提供者时插件停在 pending（站得住
 4. **动态 `services.use.get` 当依赖**：不计入激活条件、不排关闭的先后，关闭期间可能取到空。
 5. **期待内核按能力选服务**：把能力写进实例元数据，靠 `*-api` helper 过滤。
 6. **manifest 与 `definePlugin` 不一致**：两条独立链路都要写、要对齐。
-7. **缺 `name` / 非法 `instanceId`**：`definePlugin` 与 `register` 两层拒绝（非空字符串、不是危险键；`name` 不含 `:suffix`；`instanceId` 允许 `name:suffix`）。
+7. **实例 id 被占用**：`register` 拒绝与已登记的、与宿主根的 id `root` 或位次空串相同的实例 id。名字与实例 id 的写法（包名、`name:suffix`、不用危险键）由宿主在发现与读写配置文档时查。
 
 ---
 

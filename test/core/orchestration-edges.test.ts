@@ -277,7 +277,7 @@ describe('非 Error 抛出值的文案', () => {
     } as unknown as PluginDefinition;
     expect(w.app.plugins.register(definition)).toBe(false);
     await macrotask(); // 管理器的日志推迟一个微任务交给宿主
-    expect(w.at('error')).toContain('插件的定义、实例 id 或登记选项无效，拒绝注册: uses 读取失败');
+    expect(w.at('error')).toContain('插件的定义或登记选项无效，拒绝注册: uses 读取失败');
     expect(w.app.plugins.getPlugin('odd-def')).toBeUndefined();
   });
 

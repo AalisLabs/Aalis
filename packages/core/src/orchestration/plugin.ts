@@ -1,15 +1,10 @@
 import type { PluginManagerService, PluginStatusEntry } from '../types/index.js';
-import { type PluginEntry, parseInstanceId } from '../types/plugin.js';
+import type { PluginEntry } from '../types/plugin.js';
 
 import { cloneConfigObject, ownConfigObject } from '../infrastructure/config-values.js';
 import { deferredLogger, type Logger, type LogWriter, summarizeError } from '../infrastructure/logger.js';
 
-import {
-  assertValidInstanceId,
-  type DefinitionSpec,
-  type PluginDefinition,
-  validateDefinition,
-} from '../composition/plugin-definition.js';
+import { type DefinitionSpec, type PluginDefinition, validateDefinition } from '../composition/plugin-definition.js';
 
 import type { Activation } from './activation.js';
 import type { ActivationHost } from './activation-host.js';
@@ -191,7 +186,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
    *
    * @param definition 插件定义（definePlugin 的产物）
    * @param config    实例配置，原样生效（入参会被拷贝，调用方之后改它不影响实例）
-   * @param instanceId 实例 ID（多实例时为 `name:suffix`，留空则使用 definition.name）
+   * @param instanceId 实例 id，留空则使用 definition.name
    * @param options.disabled 以禁用态登记，不激活；之后经 enable 启用
    * @returns 见 {@link PluginManagerService}
    */
@@ -209,9 +204,8 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     try {
       disabled = options?.disabled === true;
       spec = validateDefinition(definition);
-      if (instanceId !== undefined) assertValidInstanceId(instanceId);
     } catch (err) {
-      this.#logger.error('插件的定义、实例 id 或登记选项无效，拒绝注册:', err);
+      this.#logger.error('插件的定义或登记选项无效，拒绝注册:', err);
       return false;
     }
     const id = instanceId ?? spec.name;
@@ -227,21 +221,11 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     const logger = this.#host.root.logger.child(id);
 
     if (this.#host.root.resources.disposed) return this.#refuse('register', id, '处于停机态');
-    if (this.#plugins.has(id)) {
-      this.#logger.warn(`插件 "${id}" 已注册，跳过`);
+    // 实例 id 不与已有的激活相撞：宿主根占着它的 id 与位次（空串），其余是已登记的插件
+    const { root } = this.#host;
+    if (id === root.id || id === root.seat || this.#plugins.has(id)) {
+      this.#logger.warn(`实例 id "${id}" 已被占用，跳过`);
       return false;
-    }
-    // 多实例的 id 须为「name:后缀」：宿主按 id 的前缀找回定义（parseInstanceId），别的形状还会占掉别的插件的 id
-    if (id !== spec.name) {
-      if (!spec.reusable) {
-        this.#logger.error(`插件 "${spec.name}" 未声明 reusable，不允许多实例注册 "${id}"`);
-        return false;
-      }
-      const { moduleName, suffix } = parseInstanceId(id);
-      if (moduleName !== spec.name || !suffix) {
-        this.#logger.error(`插件 "${spec.name}" 的多实例 id 须为 "${spec.name}:<后缀>"，拒绝注册 "${id}"`);
-        return false;
-      }
     }
     const entry: PluginRecord = { definition, spec, instanceId: id, config: copy, logger, enabled: !disabled };
     this.#plugins.set(id, entry);
@@ -453,7 +437,6 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
         instanceId: entry.instanceId,
         displayName: entry.spec.displayName,
         state,
-        reusable: entry.spec.reusable,
         uses: entry.spec.deps.map(dep => ({ ...dep })),
         waitingFor: state === 'deactivating' ? entry.activation!.waitingFor : undefined,
         error: errorOf(entry.failure),
@@ -498,13 +481,6 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     }
     const entry = this.#target('reload', instanceId);
     if (!entry) return false;
-    // 换的是同一个插件的定义：名字不同的是另一个插件，走卸载加登记。多实例的登记与登记时同一条要求
-    if (swap && (swap.spec.name !== entry.spec.name || (instanceId !== swap.spec.name && !swap.spec.reusable))) {
-      this.#logger.warn(
-        `reload: 定义 "${swap.spec.name}" 换不到插件 "${instanceId}" 上（名字须与登记的相同，多实例须声明 reusable），不重载`,
-      );
-      return false;
-    }
     if (swap) {
       this.#unindex(entry);
       Object.assign(entry, swap);

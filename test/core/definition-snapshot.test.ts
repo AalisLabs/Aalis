@@ -12,7 +12,7 @@ import {
 import { accepted } from '../helpers/accepted.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
-// 定义在登记时取定：core 用到的字段（name、displayName、reusable、apply、uses）当场读一次，之后各处读这一份。
+// 定义在登记时取定：core 用到的字段（name、displayName、apply、uses）当场读一次，之后各处读这一份。
 // 登记后再改定义对象不生效；读选项、读字段、拷配置、派生子日志器这些会执行外部代码的步骤都在查重之前，查重与写入之间不再执行外部代码。
 
 const apps: App[] = [];
@@ -39,7 +39,6 @@ describe('定义登记时取定', () => {
     const definition = Object.defineProperties({} as PluginDefinition, {
       name: counted('name', 'counted'),
       displayName: counted('displayName', '计数'),
-      reusable: counted('reusable', false),
       uses: counted('uses', { lifecycle }),
       apply: counted('apply', () => {}),
     });
@@ -48,7 +47,7 @@ describe('定义登记时取定', () => {
     await app.plugins.reload('counted');
     app.plugins.getStatus();
     expect(app.plugins.getPlugin('counted')?.state).toBe('active');
-    expect(reads).toEqual({ name: 1, displayName: 1, reusable: 1, uses: 1, apply: 1 });
+    expect(reads).toEqual({ name: 1, displayName: 1, uses: 1, apply: 1 });
   });
 
   it('定义校验不过（uses 里有不是描述符的项）：各字段同样只读一次（规则 15；接口约定「描述符」、接口约定「管理面」）', async () => {
@@ -121,19 +120,6 @@ describe('定义登记时取定', () => {
     expect(seen).toBe(definition);
   });
 
-  it('reusable 的 getter 抛错：登记返回 false、不抛，不进注册表（规则 15）', async () => {
-    const app = makeApp();
-    const weird = {
-      name: 'weird',
-      apply() {},
-      get reusable(): boolean {
-        throw new Error('reusable boom');
-      },
-    } as PluginDefinition;
-    expect(app.plugin(weird, undefined, 'weird:1')).toBe(false);
-    expect(app.plugins.getStatus()).toEqual([]);
-  });
-
   // 手写的定义对象（不经 definePlugin，那里另读一次）：登记时只读一次
   it('uses 的项是 getter：登记只读一次，激活条件与查状态交出的依赖用的是绑定那一次读到的值（接口约定「管理面」）', async () => {
     const app = makeApp();
@@ -161,21 +147,6 @@ describe('定义登记时取定', () => {
     });
     expect(result).toBe(true);
     expect(app.plugins.getStatus().map(s => `${s.instanceId}:${s.state}`)).toEqual(['truthy:active']);
-  });
-
-  it('多实例登记也只读一次 reusable：第二次读才抛的 getter 不影响登记（接口约定「管理面」）', async () => {
-    const app = makeApp();
-    let reads = 0;
-    const definition = {
-      name: 'multi',
-      apply() {},
-      get reusable(): boolean {
-        if (++reads > 1) throw new Error('reusable read twice');
-        return true;
-      },
-    } as PluginDefinition;
-    expect(await app.plugin(definition, undefined, 'multi:1')).toBe(true);
-    expect(app.plugins.getPlugin('multi:1')?.state).toBe('active');
   });
 
   it('改查状态交出的 uses 碰不到注册表：再查照旧，重启照常激活（接口约定「管理面」）', async () => {

@@ -20,10 +20,9 @@ import {
   lifecycle,
   logger,
   optional,
-  parseInstanceId,
   provide,
 } from '@aalis/core';
-import { type ConfigOf, configError, defineConfig, parseConfig } from '@aalis/schema-config';
+import { type ConfigOf, configError, defineConfig, parseConfig, parseInstanceId } from '@aalis/schema-config';
 import { TextError, textOf } from '@aalis/schema-i18n';
 import { CONTROL_KINDS, type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
 import { type Collection, type Db, type FindCursor, MongoClient } from 'mongodb';

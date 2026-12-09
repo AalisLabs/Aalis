@@ -12,8 +12,14 @@
 
 import { isDeepStrictEqual } from 'node:util';
 import { type ConfigDocument, isConfigSaveRefused } from '@aalis/api-host-config';
-import { type App, lifecycle, type PluginDefinition, parseInstanceId, services } from '@aalis/core';
-import { deepMergeDefaults, defaultsFrom, removeExtraFields, validateConfig } from '@aalis/schema-config';
+import { type App, lifecycle, type PluginDefinition, services } from '@aalis/core';
+import {
+  deepMergeDefaults,
+  defaultsFrom,
+  parseInstanceId,
+  removeExtraFields,
+  validateConfig,
+} from '@aalis/schema-config';
 import { describeConfig } from './config-notes.js';
 import { applyServicePreferences, type ConfigStore } from './config-store.js';
 import type { ConfigNotes } from './config-text.js';

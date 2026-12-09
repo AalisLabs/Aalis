@@ -44,7 +44,6 @@ const RUNTIME_EXPORTS = [
   'lifecycle',
   'logger',
   'optional',
-  'parseInstanceId',
   'pluginsService',
   'provide',
   'services',

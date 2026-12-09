@@ -199,8 +199,8 @@ export interface StorageService {
   local?(credential: ReachCredential): LocalFiles;
 }
 
-import { defineService, parseInstanceId } from '@aalis/core';
-import { configError } from '@aalis/schema-config';
+import { defineService } from '@aalis/core';
+import { configError, parseInstanceId } from '@aalis/schema-config';
 import { t } from './texts.js';
 
 /** 存储 URI 的 scheme 文法：`<root>:/<path>`，root 以字母开头 + 字母/数字/下划线/连字符。 */

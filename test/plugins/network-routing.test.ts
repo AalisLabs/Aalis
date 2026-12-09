@@ -280,8 +280,13 @@ describe('独占登记', () => {
     });
   });
 
-  it('不能开第二个实例', async () => {
+  it('开第二个实例：它提供 network 时同样报独占冲突，头一个照常', async () => {
     const app = await world();
-    expect(app.plugin(networkPlugin, {}, '@aalis/plugin-network:second')).toBe(false);
+    await app.plugin(networkPlugin, {}, '@aalis/plugin-network:second');
+    expect(app.plugins.getPlugin('@aalis/plugin-network:second')?.failure).toMatchObject({
+      code: 'exclusive-conflict',
+      service: 'network',
+    });
+    expect(app.plugins.getPlugin('@aalis/plugin-network')?.state).toBe('active');
   });
 });

@@ -1137,6 +1137,20 @@ export function isUnsafeConfigKey(key: string): boolean {
   return UNSAFE_CONFIG_KEYS.has(key);
 }
 
+/**
+ * 解析插件实例 id，即配置文档 `plugins` 段的键：主实例是插件名（npm 包名，不含 ':'），同一个插件的其它实例写成
+ * 「插件名:后缀」。`@scope/plugin-name:suffix` 或 `plugin-name:suffix` → { moduleName, suffix }，无后缀时 suffix 为 undefined。
+ * 第一个 ':' 就是后缀的起点，后缀里可以再出现 '/' 或 ':'
+ */
+export function parseInstanceId(instanceId: string): { moduleName: string; suffix?: string } {
+  const colonIdx = instanceId.indexOf(':');
+  if (colonIdx < 0) return { moduleName: instanceId };
+  return {
+    moduleName: instanceId.slice(0, colonIdx),
+    suffix: instanceId.slice(colonIdx + 1),
+  };
+}
+
 function isPlainConfigObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const proto = Object.getPrototypeOf(value);
@@ -1181,13 +1195,19 @@ export function cloneConfigObject(obj: Record<string, unknown>): Record<string, 
 import type {} from '@aalis/core';
 
 // ============================================================
-// PluginMeta.configSchema 由本包经 declaration merging 挂上——
-// core 对表单词汇零感知（词汇出核），插件拿到的却是强类型（写错
+// PluginMeta.configSchema 与 reusable 由本包经 declaration merging 挂上——
+// core 对表单词汇与配置段的写法零感知（词汇出核），插件拿到的却是强类型（写错
 // type / 漏 label 在编译期即报），而非以前 core 声明的 opaque Record。
 // ============================================================
 declare module '@aalis/core' {
   interface PluginMeta {
     /** 配置表单 Schema：插件配置的唯一声明来源（默认值经 defaultsFrom 派生）。 */
     configSchema?: ConfigSchema;
+    /**
+     * 允许同一份定义按配置文档里的多个段（`name:suffix`，见 {@link parseInstanceId}）登记多个实例，每个实例有独立的
+     * 激活、配置与 id。默认 false：只按主实例那一段登记一次。core 不读它，按它放行的是宿主。适合多实例的有
+     * LLM / embedding / 平台适配器、存储后端等。
+     */
+    reusable?: boolean;
   }
 }

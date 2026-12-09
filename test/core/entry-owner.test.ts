@@ -37,7 +37,6 @@ describe('inspect 的每一条带登记方的位次 seat', () => {
     const { app, seats } = world();
     const giver = definePlugin({
       name: 'giver',
-      reusable: true,
       uses: { provide },
       apply: ({ provide }) => void provide.use(service, {}),
     });
