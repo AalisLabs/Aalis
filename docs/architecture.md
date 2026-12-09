@@ -390,7 +390,7 @@ hooks.use.middleware('my-plugin:before', async (data, next) => {
 ```
 每个外部身份 → 一个整数等级（缺省 0，封禁 = 负数），另可属于任意几个权限组
 owner        → ∞（靠 owners 列表归属，不在等级轴上，永不能被设成有限值）
-每个操作     → 一个门槛（权限声明的普通门槛：整数，或 'owner' 即只有 owner；没写声明的按 2 级）
+每个操作     → 一个门槛（权限声明的普通门槛：整数，或 'owner' 即只有 owner；没写声明的只有 owner、要确认）
 权限组       → 一组放行条目（authorityGroups：tool:… / command:… 可带通配，tool-group:<分组名>）
 
 门槛（先命中的算）:
