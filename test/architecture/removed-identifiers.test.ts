@@ -3,8 +3,7 @@ import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 // ════════════════════════════════════════════════════════════
-// 已删除的机制不留痕迹：下表的标识在仓库的代码、测试与文档里一处都不能再出现（CHANGELOG 与 core 契约文档里
-// 按版本记历史的表格行记的是历史，不查）。
+// 已删除的机制不留痕迹：下表的标识在仓库的代码、测试与文档里一处都不能再出现（CHANGELOG 记的是历史，不查）。
 // 删掉一套机制时把它的标识加进来；某个标识日后被正当地重新用上，先改这里的说明再删行。
 // ════════════════════════════════════════════════════════════
 
@@ -645,10 +644,6 @@ const REMOVED_EVENTS: Array<[string, string]> = [
   ['workflow:run:error', '编排运行失败或取消：运行的起止看运行历史与工作流页'],
   ['workflow:node:done', '编排的一个节点结束：节点的结果看运行历史'],
 ];
-/** core 契约文档按版本记历史的表格逐版写着删掉的名字，那些行不查 */
-const HISTORY_FILE = 'docs/design/core-contract.md';
-/** 历史表格的一行：以版本号开头 */
-const HISTORY_ROW = /^\| \d+\.\d+\.\d+ \|.*$/gm;
 
 /**
  * [标识, 删掉的是什么]：页面契约第一版的写法。界面客户端的菜单项也有 danger、表格也有自己的搜索框，
@@ -805,8 +800,7 @@ function scannedFiles(): string[] {
 
 describe('已删除的机制不留痕迹', () => {
   const files = scannedFiles().map(file => {
-    const text = readFileSync(join(ROOT, file), 'utf-8');
-    return [file, file === HISTORY_FILE ? text.replace(HISTORY_ROW, '') : text] as const;
+    return [file, readFileSync(join(ROOT, file), 'utf-8')] as const;
   });
   it.each(REMOVED)('%s（%s）', identifier => {
     const hits = files.filter(([, text]) => text.includes(identifier)).map(([file]) => file);
