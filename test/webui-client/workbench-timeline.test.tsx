@@ -207,6 +207,23 @@ describe('时间线', () => {
     expect(labels()).toEqual(['思考 · 约 2 token', '思考了 1 分 15 秒 · 1.2k token', '正在思考 0.0 秒 · 约 1 token']);
   });
 
+  it('快照里还在流式的思考与回复（streaming 里有的）：思考写「正在思考」并计时、回复带「正在输出」；收尾之后照常', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(AT + 2_000);
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([reasoning('r1', '想一想'), agentMessage('a1', '我来')], { streaming: ['r1', 'a1'] }),
+    });
+    const log = within(await timeline());
+    const label = () => log.getByRole('button', { name: /思考/ }).textContent;
+    expect(label()).toMatch(/^正在思考 2\.\d 秒 · 约 2 token$/);
+    expect(log.getByLabelText('正在输出')).toBeTruthy();
+    act(() => push('completed', reasoning('r1', '想一想', { durationMs: 1_500 })));
+    act(() => push('completed', agentMessage('a1', '我来')));
+    expect(label()).toBe('思考了 1.5 秒 · 约 2 token');
+    expect(log.queryByLabelText('正在输出')).toBeNull();
+  });
+
   it('命令太长的工具卡行：保留首尾，中间写明省略了多少字', async () => {
     app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot([]) });
     const log = within(await timeline());

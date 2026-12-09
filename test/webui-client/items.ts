@@ -110,7 +110,7 @@ export const approval = (id: string, fields: Partial<Approval> = {}): Approval =
 /** 订阅的快照：会话 s1（「我的」区），条目按给的顺序 */
 export function snapshot(
   items: SessionItem[],
-  fields: { session?: Partial<SessionSummary>; approvals?: Approval[]; before?: string } = {},
+  fields: { session?: Partial<SessionSummary>; approvals?: Approval[]; before?: string; streaming?: string[] } = {},
 ): SessionSnapshot {
   return {
     epoch: EPOCH,
@@ -118,6 +118,7 @@ export function snapshot(
     session: summary('s1', { title: '整理周报', ...fields.session }),
     items,
     approvals: fields.approvals ?? [],
+    streaming: fields.streaming ?? [],
     ...(fields.before === undefined ? {} : { before: fields.before }),
   };
 }

@@ -86,6 +86,7 @@ export function useLiveSession(sessionId: string) {
             ...EMPTY,
             summary: snapshot.session,
             approvals: new Map(snapshot.approvals.map(approval => [approval.id, approval])),
+            streaming: new Set(snapshot.streaming),
             before: snapshot.before,
             removed: current.removed,
           }),

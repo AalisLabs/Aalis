@@ -54,6 +54,7 @@ function snapshot(sessionId: string, epoch: string, seq: number): Snapshot {
     },
     items: [],
     approvals: [],
+    streaming: [],
   };
 }
 

@@ -919,6 +919,7 @@ export function createTimeline(deps: TimelineDeps) {
     const usage = usages.get(sessionId);
     const open = unsettledOf(sessionId);
     const ongoing = structuredClone(open.flatMap(turn => [...turn.items.values()]));
+    const streaming = open.flatMap(turn => (turn.streaming ? [turn.streaming.itemId] : []));
     const running = [...(steps.get(sessionId)?.values() ?? [])];
     const inProgress = structuredClone(running.map(({ item }) => item));
     const extras = structuredClone(
@@ -965,6 +966,7 @@ export function createTimeline(deps: TimelineDeps) {
           ...(rewindable.length > 0 ? [rewindItem(rewindable)] : []),
         ],
         approvals,
+        streaming,
         before: history.before,
       };
     } catch (err) {

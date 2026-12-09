@@ -618,6 +618,27 @@ describe('订阅与快照', () => {
     expect(b.timeline(s.id, subB)).toEqual(a.timeline(s.id, subA));
   });
 
+  it('快照带还在流式的条目：思考在想、她在说时订阅，streaming 里是那一条（之后还有增量与收尾推来）；流收尾之后订阅的没有', async () => {
+    const { server, sm, openTurn } = await setup();
+    const s = await sm.createSession({ name: 'S' });
+    const t = openTurn(s.id);
+    await t.ask();
+    const subscribeNow = async () => {
+      const c = client(server());
+      await c.init();
+      return (await c.subscribe(s.id)).snapshot;
+    };
+    const idOf = (items: SessionItem[], kind: SessionItem['kind']) => items.find(i => i.kind === kind)?.itemId;
+    await t.think('想一想');
+    const thinking = await subscribeNow();
+    expect(thinking.streaming).toEqual([idOf(thinking.items, 'reasoning')]);
+    await t.text('我来');
+    const saying = await subscribeNow();
+    expect(saying.streaming).toEqual([idOf(saying.items, 'agent-message')]);
+    await t.streamDone();
+    expect((await subscribeNow()).streaming).toEqual([]);
+  });
+
   it('epoch 每次启动换一个：会话服务重启后旧连接断开，新快照与之后的推送带新的 epoch', async () => {
     const { app, server, sm, openTurn } = await setup();
     const s = await sm.createSession({ name: 'S' });

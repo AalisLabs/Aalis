@@ -413,9 +413,17 @@ const methodSamples: MethodSamples = {
           },
         ],
         approvals: [approval],
+        streaming: ['i1'],
         before: 'c1',
       },
-      invalid: { epoch: 'e1', seq: 3, session: summary, items: [], approvals: [{ ...approval, state: 'waiting' }] },
+      invalid: {
+        epoch: 'e1',
+        seq: 3,
+        session: summary,
+        items: [],
+        approvals: [{ ...approval, state: 'waiting' }],
+        streaming: [],
+      },
     },
   },
   'session/unsubscribe': {

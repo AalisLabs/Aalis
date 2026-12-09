@@ -243,14 +243,14 @@ interface SettingLayerInfo {
 
 | 方法或通知 | 参数 | 结果 |
 |---|---|---|
-| `session/subscribe` | `{ sessionId, env? }` | 快照 `{ epoch, seq, session, items, approvals, before? }` |
+| `session/subscribe` | `{ sessionId, env? }` | 快照 `{ epoch, seq, session, items, approvals, streaming, before? }` |
 | `session/unsubscribe` | `{ sessionId }` | `{}` |
 | `session/history` | `{ sessionId, before?, limit? }` | `{ items, before? }` |
 | `item/started`、`item/completed`（通知） | `{ sessionId, epoch, seq, item, insertBefore?, replace? }` | — |
 | `item/delta`（通知） | `{ sessionId, epoch, seq, itemId, text }` | — |
 | `session/resync`（通知） | `{ sessionId, epoch, seq }` | — |
 
-- **快照**：订阅一律先回快照，内容是最近一页历史、在途回合已产出的条目、会话当前的计划（`plan`）、最近一次用量（`usage`）与能回滚的回合（`rewind`），以及这个会话推出、还没结的审批（`approvals`，见下文「审批」）。还没有用量时，服务端在快照之后请 agent 算一次，结果按推送到达。一条连接可以订阅多个会话；重复订阅同一个会话等于重新取快照。
+- **快照**：订阅一律先回快照，内容是最近一页历史、在途回合已产出的条目、会话当前的计划（`plan`）、最近一次用量（`usage`）与能回滚的回合（`rewind`），以及这个会话推出、还没结的审批（`approvals`，见下文「审批」）。`streaming` 是在途条目里还在流式的（思考与她说的话）的 `itemId`：之后还有它们的增量与收尾推来，客户端据此把它们当成正在输出（订阅晚于流式开始时也一样，如刷新页面、新会话发出第一条之后才打开）。还没有用量时，服务端在快照之后请 agent 算一次，结果按推送到达。一条连接可以订阅多个会话；重复订阅同一个会话等于重新取快照。
 - **客户端的环境**：`session/subscribe` 的 `env` 是客户端进程的环境变量（键与值都是字符串），完整给出。只收 owner 的连接给的：换掉这个会话树此前收到的那一份，本机执行命令时以它代替 owner 的登录环境；不带 `env` 的订阅不动已有的那一份。别人的连接带了也照常订上，环境不收。
 - **推送与去重**：之后的推送带 `epoch`（会话服务每次启动换一个）与 `seq`。`seq` 在一个 `epoch` 内递增，同一会话的推送 `seq` 递增但不一定连续。客户端丢掉 `seq` 不大于快照的推送；`epoch` 变了就重新订阅。快照回应发出之前，这条连接收不到这个会话的推送。不按 `seq` 补发，快照本身就能从断线中恢复。
 - **条目的增量与正本**：`item/started` 放入一个条目；`item/delta` 的 `text` 接在条目的流式文字后面（消息与思考的正文，`tool-call` 的输出）；`item/completed` 里的全文是唯一正本，按 `itemId` 覆盖。一次成形的条目不经 `started` 直接 `completed`；同一个条目可以再次 `completed`，例如平台的送达结果晚到。新的条目接在最后；带 `insertBefore` 的排在那个 `itemId` 的条目之前，客户端没有那一条时接在最后。`insertBefore` 只在第一次放入这个条目时起作用，已有的同一 `itemId` 原地覆盖、不挪位置。带 `replace: true` 的只换掉客户端已有的同一 `itemId`，没有就不放：落了库的消息被改写（一到就记下的那一条补完识别结果、写回图片描述）时按同一个 `itemId` 重推，客户端没有的在还没翻出或已裁掉的更早部分里。存档消息的 `itemId` 是它的时间戳（成组归并的加序号），改写之后不变。

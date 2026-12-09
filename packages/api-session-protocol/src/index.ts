@@ -850,7 +850,7 @@ export const ApprovalSchema = z.object({
 });
 
 /**
- * 订阅一律先回快照：最近一页历史、在途回合已产出的条目、会话当前的计划与用量，以及未结的审批。之后的推送带 epoch 与 seq：
+ * 订阅一律先回快照：最近一页历史、在途回合已产出的条目（还在流式的另列 itemId）、会话当前的计划与用量，以及未结的审批。之后的推送带 epoch 与 seq：
  * seq 在一个 epoch 内递增，客户端丢掉 seq 不大于快照 seq 的推送；epoch 变了（会话服务重启过）就重新订阅。
  * 快照回应发出之前，这条连接收不到这个会话的推送。before 是更早一页历史的游标。
  */
@@ -861,6 +861,8 @@ export const SessionSnapshotSchema = z.object({
   items: z.array(SessionItemSchema),
   /** 这个会话已推给审批面、还没结算的审批 */
   approvals: z.array(ApprovalSchema),
+  /** 在途条目里还在流式的（思考与她说的话）的 itemId：之后还有它们的增量与收尾推来 */
+  streaming: z.array(z.string()),
   before: z.string().optional(),
 });
 
