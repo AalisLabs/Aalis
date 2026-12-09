@@ -246,7 +246,7 @@ plugins:
 <a id="two-cores"></a>
 ## 7. 装了两份 @aalis/core
 
-`@aalis/core` 在一个进程里只能有一份。npm 与 pnpm 都允许依赖树中存在同名包的多份安装；两份 core 同处一个进程时，日志中枢等进程级身份会静默分裂。因此 Aalis 在加载与注册两处核对 core 的身份，发现另一份即拒绝相关插件，其余插件照常加载。
+`@aalis/core` 在一个进程里只能有一份。npm 与 pnpm 都允许依赖树中存在同名包的多份安装；两份 core 同处一个进程时，日志中枢等进程级身份会静默分裂，一份造的服务描述符另一份也不认。因此 runtime 在加载时核对 core 的身份，core 在定义校验处只收自己造的描述符，发现另一份即拒绝相关插件，其余插件照常加载。
 
 ### 报错
 
@@ -258,10 +258,10 @@ runtime 的插件加载器在 import 插件之前，按 node_modules 逐级上�
 
 判据是包目录而不是版本号，两份版本相同同样会被拒绝。
 
-加载器只核对插件包目录解析到的那一份。其余情形（插件依赖的契约包解析到另一份 core，或插件经自定义加载器载入、在代码中直接注册）由 core 自身拦截：每份 core 给自己创建的描述符与 `optional` 包装打上本副本的标记，`definePlugin` 与插件注册遇到另一份 core 创建的对象即报错：
+加载器只核对插件包目录解析到的那一份。其余情形（插件依赖的契约包解析到另一份 core，或插件经自定义加载器载入、在代码中直接注册）由 core 自身拦截：每份 core 只认自己创建的描述符与 `optional` 包装，`definePlugin` 与插件注册遇到另一份 core 创建的对象，与遇到手写的对象一样报错：
 
 ```text
-插件 "@your-scope/plugin-hello" 的 uses.logger 来自另一份 @aalis/core：进程里装了两份 core，只能装一份（……）
+插件 "@your-scope/plugin-hello" 的 uses.logger 不是服务描述符（应为 defineService 的结果）。进程里装了两份 @aalis/core 时另一份造的也不收，排查见 ……
 ```
 
 ### 确认装了几份

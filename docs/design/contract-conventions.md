@@ -6,7 +6,7 @@
 
 ## 服务名
 
-- 服务身份就是描述符的 `name`。第三方契约的服务名带包名前缀，如 `@your-scope/api-weather` 的服务取名 `@your-scope/api-weather/forecast`；不带前缀的短名留给第一方 `@aalis/api-*`。撞名的后果与 core 的告警见 [契约包](./api-packages.md#注册自己的服务与钩子)。
+- 服务身份就是描述符的 `name`。第三方契约的服务名带包名前缀，如 `@your-scope/api-weather` 的服务取名 `@your-scope/api-weather/forecast`；不带前缀的短名留给第一方 `@aalis/api-*`。撞名的后果见 [契约包](./api-packages.md#注册自己的服务与钩子)。
 - 一个服务名只对应一份描述符，由一个契约包导出。别的包要用这个服务就导入这份描述符，不另造同名的。
 
 ## 业务层

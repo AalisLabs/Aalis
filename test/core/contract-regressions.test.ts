@@ -310,7 +310,7 @@ describe('归属表（规则 3、11）', () => {
 });
 
 describe('调度与类型面（规则 15；接口约定「描述符」）', () => {
-  it('另一份 core 造的描述符与 optional 包装：注册时按 error 点名拒绝，定义时直接抛错；provide 只按服务名登记、照常可用', async () => {
+  it('另一份 core 造的描述符与 optional 包装：注册时按 error 拒绝，定义时直接抛错，报错带装了两份 core 的排查地址；provide 只按服务名登记、照常可用', async () => {
     type CoreNs = typeof import('../../packages/core/src/index.js');
     const srcRoot = fileURLToPath(new URL('../../packages/core/src', import.meta.url));
     const dir = mkdtempSync(join(tmpdir(), 'aalis-core-copy-'));
@@ -327,14 +327,14 @@ describe('调度与类型面（规则 15；接口约定「描述符」）', () =
       child: () => logger,
     };
     const w = world({ logger });
-    // 另一份 core 的 definePlugin 只认自己的检测键，能造出定义；交到宿主注册时被拒
+    // 另一份 core 的 definePlugin 认得它自己造的描述符，能造出定义；交到宿主注册时被拒
     expect(w.app.plugin(B.definePlugin({ name: 'mixed', uses: { logger: B.logger }, apply() {} }))).toBe(false);
     expect(
       w.app.plugin(B.definePlugin({ name: 'mixed-opt', uses: { x: B.optional(B.defineService('x')) }, apply() {} })),
     ).toBe(false);
     await tick(); // 管理器的日志推迟一个微任务交给宿主
-    expect(errors.filter(l => l.includes('另一份 @aalis/core'))).toHaveLength(2);
-    expect(warns.filter(l => l.includes('另一份 @aalis/core'))).toEqual([]);
+    expect(errors.filter(l => l.includes('不是服务描述符') && l.includes('装了两份 @aalis/core'))).toHaveLength(2);
+    expect(warns).toEqual([]);
     expect(w.app.plugins.getStatus()).toEqual([]);
     // 本份 core 的 definePlugin 在定义时就拒绝另一份的描述符；排查指引给文档站地址：npm 装的项目里没有仓库的 docs/ 目录
     expect(() => definePlugin({ name: 'ours', uses: { logger: B.logger }, apply() {} })).toThrow(

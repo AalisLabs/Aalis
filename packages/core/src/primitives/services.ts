@@ -55,8 +55,6 @@ export interface ServiceEntry {
   owner: symbol;
   /** 可选的展示标签（如 "OpenAI / gpt-4o"）。展示值（字符串或文字对象）：core 不读、不校验，原样转交给展示方 */
   label?: unknown;
-  /** 登记所用的描述符，只比身份（见 {@link ServiceContainer.rivalOf}） */
-  descriptor?: object;
 }
 
 const NO_ENTRIES: readonly ServiceEntry[] = [];
@@ -93,7 +91,7 @@ export class ServiceContainer {
     instance: unknown,
     contextId: string,
     owner: symbol,
-    options: { priority?: number; label?: unknown; exclusive?: boolean; descriptor?: object; seat?: string },
+    options: { priority?: number; label?: unknown; exclusive?: boolean; seat?: string },
   ): () => boolean {
     // 空实现会骗过缺席判断；非有限 priority 相减得 NaN，比较器退到只比位次，排序失去全序
     if (instance === null || instance === undefined) {
@@ -118,7 +116,6 @@ export class ServiceContainer {
       contextId,
       owner,
       label: options.label,
-      descriptor: options.descriptor,
     };
     list.push(entry);
     this.#owned.set(owner, (this.#owned.get(owner) ?? new Set<string>()).add(name));
@@ -136,14 +133,6 @@ export class ServiceContainer {
       if (!current.some(other => other.owner === owner)) this.#owned.get(owner)!.delete(name);
       return true;
     };
-  }
-
-  /**
-   * 同名条目里不是以这个描述符登记的一条的逻辑身份；没有则 undefined
-   * @internal
-   */
-  rivalOf(name: string, descriptor: object): string | undefined {
-    return this.#entries.get(name)?.find(entry => entry.descriptor !== descriptor)?.contextId;
   }
 
   /**

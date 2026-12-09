@@ -10,23 +10,23 @@ import {
   services,
 } from '../../packages/core/src/index.js';
 
-// provide 先把选项读完，再判定这次激活是否已被定下要关，随后写入容器：选项上的 getter 在读的时候执行，撞名的告警
-// （宿主的日志器）在写入之后才发。判定与写入之间不执行外来代码。
+// provide 先把选项读完，再判定这次激活是否已被定下要关，随后写入容器：选项上的 getter 在读的时候执行，「服务已注册」
+// 这条日志（宿主的日志器）在写入并通知之后才记。判定与写入之间不执行外来代码。
 
 const apps: App[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 
-/** 一个应用、一个已激活的插件 p（交出它的 provide 能力）；onWarn 在宿主日志器收到 warn 时调用 */
-async function world(onWarn: (line: string) => void = () => {}) {
+/** 一个应用、一个已激活的插件 p（交出它的 provide 能力）；onLine 在宿主日志器收到每一条时调用 */
+async function world(onLine: (line: string) => void = () => {}) {
   const lines: string[] = [];
   const tag =
     (level: string) =>
     (...args: unknown[]) => {
       const line = `${level}|${args.map(String).join(' ')}`;
       lines.push(line);
-      if (level === 'warn') onWarn(line);
+      onLine(line);
     };
   const logger: Logger = {
     debug: tag('debug'),
@@ -129,23 +129,24 @@ describe('provide 先读完选项，再判定与写入', () => {
     expect(host.services.use.inspect(svc).map(info => info.contextId)).toEqual(['model-a', 'model-b']);
   });
 
-  it('告警发出时，跟随这项服务的一方已经换到新登记的这一条（规则 11）', async () => {
+  it('「服务已注册」记下时，跟随这项服务的一方已经换到新登记的这一条（规则 9、11）', async () => {
     const svc = defineService<{ n: number }>('po:notified');
     const events: string[] = [];
-    const { app, cap } = await world(() => void events.push('warn'));
+    const { app, cap } = await world(line => {
+      if (line.startsWith('debug|服务已注册: po:notified')) events.push('logged');
+    });
     app.bind({ svc: optional(svc) }).svc.follow(handle => void events.push(`follow ${handle.n}`));
     cap(svc, { n: 1 });
-    cap(defineService<{ n: number }>('po:notified'), { n: 2 }, { priority: 1 });
-    expect(events).toEqual(['follow 1', 'follow 2', 'warn']);
+    cap(svc, { n: 2 }, { priority: 1, entryId: 'p/2' });
+    expect(events).toEqual(['follow 1', 'logged', 'follow 2', 'logged']);
   });
 
-  it('登记没成（独占冲突）时不发撞名的告警（规则 9）', async () => {
+  it('登记没成（独占冲突）时不记「服务已注册」（规则 9）', async () => {
     const svc = defineService<object>('po:exclusive');
-    const twin = defineService<object>('po:exclusive');
     const { host, cap, lines } = await world();
     cap(svc, {}, { exclusive: true });
-    expect(() => cap(twin, {})).toThrow(/独占登记/);
-    expect(lines.filter(line => line.startsWith('warn|'))).toEqual([]);
+    expect(() => cap(svc, {}, { entryId: 'p/2' })).toThrow(/独占登记/);
+    expect(lines.filter(line => line.includes('服务已注册'))).toEqual(['debug|服务已注册: po:exclusive']);
     expect(host.services.use.inspect(svc)).toHaveLength(1);
   });
 });

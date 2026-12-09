@@ -141,7 +141,7 @@ describe('内置能力', () => {
 });
 
 describe('同名服务的描述符', () => {
-  it('同一服务名以另一个描述符对象登记：照常登记，warn 点名两边并说明两种成因', async () => {
+  it('同一服务名以另一个描述符对象登记：照常登记，不告警', async () => {
     const warnings: string[] = [];
     const logger: Logger = {
       debug() {},
@@ -162,7 +162,6 @@ describe('同名服务的描述符', () => {
           provide.use(descriptor, { from: name });
         },
       });
-    // 一个起完再登记下一个：告警点名的是先后两次登记
     await app.plugin(provider('first', shared));
     await app.plugin(provider('second', shared));
     await app.plugin(provider('third', copy));
@@ -173,8 +172,6 @@ describe('同名服务的描述符', () => {
         .services.use.all(shared)
         .map(view => view.instance.from),
     ).toEqual(['first', 'second', 'third']);
-    expect(warnings.filter(line => line.includes('描述符对象'))).toEqual([
-      expect.stringMatching(/服务 "__t:same-name".*"first".*"third".*同一个服务名.*装了两份/),
-    ]);
+    expect(warnings).toEqual([]);
   });
 });

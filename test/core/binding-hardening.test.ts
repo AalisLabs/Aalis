@@ -210,14 +210,6 @@ describe('描述符与 optional 包装：造出即冻结，插件定义只收本
     );
   });
 
-  it('抄了检测键的手写对象：按另一份 core 造的拒绝（接口约定「描述符」）', () => {
-    const forged = Object.defineProperty({ ...d }, Symbol.for('aalis.core.minted'), { value: true });
-    // 直接放进 uses、包在本份的 optional() 里，两处都点名另一份 core
-    for (const uses of [{ s: forged }, { s: optional(forged as never) }]) {
-      expect(() => definePlugin({ name: 'c', uses: uses as never, apply() {} })).toThrow('另一份 @aalis/core');
-    }
-  });
-
   it('没经 definePlugin 的定义带手写描述符：登记时拒绝并记 error（规则 15；接口约定「描述符」）', async () => {
     const { app, warnings } = world();
     const handwritten = { name: 'c', uses: { s: { ...d } }, apply() {} };

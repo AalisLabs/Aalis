@@ -488,6 +488,8 @@ const REMOVED: Array<[string, string]> = [
   ],
   ['close-plan', '按收尾与关两阶段排关闭的计划所在的模块：关闭的先后只看 required，被定下要关的等用它的都关完'],
   ['关闭计划', '按收尾与关两阶段排关闭的计划：关闭的先后只看 required，被定下要关的等用它的都关完'],
+  ['aalis.core.minted', 'core 给自己造的描述符打的跨副本检测键：定义校验只认本份造过的名单'],
+  ['rivalOf', '同一服务名来自两个描述符对象时的告警：core 只按名字登记'],
   ['appService', 'core 的 app 服务（只有 stop）的描述符：插件请求停机经宿主的 host-shutdown 服务'],
   ['AppService', 'core 的 app 服务（只有 stop）的接口：插件请求停机经宿主的 host-shutdown 服务'],
   ['whenService', '按服务名等提供者到位再挂载的方法：跟随选中的那一家用选择层的 follow'],

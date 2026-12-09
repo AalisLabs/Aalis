@@ -163,20 +163,13 @@ export function coreProviders(
     if (typeof name !== 'string' || name.trim() === '') {
       throw new Error('provide 的第一个参数不是服务描述符（应为 defineService 的结果）');
     }
-    // 先读完选项再判定：选项上的 getter 在这里执行完，撞名的告警（宿主的日志器）在写入之后才发，判定与写入之间没有外来代码。
+    // 先读完选项再判定：选项上的 getter 在这里执行完，日志（宿主的日志器）在写入并通知之后才记，判定与写入之间没有外来代码。
     // entryId 是普通读取（原型链上的照样读到），其余项只拷自有的可枚举属性；每项只读一次
     const { entryId: given, ...rest } = options ?? {};
     if (c.resources.refuses(`provide("${name}")`)) return () => {};
     const entryId = given ?? c.id;
-    const rival = container.rivalOf(name, descriptor);
-    const off = container.register(name, implementation, entryId, c.owner, { ...rest, descriptor, seat: c.seat });
+    const off = container.register(name, implementation, entryId, c.owner, { ...rest, seat: c.seat });
     runtime.serviceChanged(name, 'registered');
-    if (rival !== undefined)
-      c.logger.warn(
-        `服务 "${name}" 的登记来自两个不同的描述符对象：已有 "${rival}"，现在 "${c.id}"（照常登记）。` +
-          `可能是两个无关的契约取了同一个服务名，也可能是同一个 api 包装了两份：对照两边导入描述符的包，` +
-          `包名不同是撞名（服务名应带包名前缀），包名相同用 npm ls <包名> 查重复安装、去重后只留一份。`,
-      );
     // 一个激活登记多个条目（每个模型、每个存储根各一条）时带上条目 id，否则同名的登记行无从区分
     c.logger.debug(entryId === c.id ? `服务已注册: ${name}` : `服务已注册: ${name}（${entryId}）`);
     // 重复退订、激活关闭后再退订都是空操作，不通知。已被定下要关的激活撤回条目不算自行撤回：靠它站着的在它被定下时已一起定下

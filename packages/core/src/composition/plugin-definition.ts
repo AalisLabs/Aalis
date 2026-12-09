@@ -7,15 +7,7 @@
 
 import { isPlainConfigObject, isUnsafeConfigKey } from '../infrastructure/config-values.js';
 
-import {
-  assertOwnCopy,
-  type BoundOf,
-  type CheckedUses,
-  dependencies,
-  isOptional,
-  isOwnDescriptor,
-  type Uses,
-} from './descriptors.js';
+import { type BoundOf, type CheckedUses, dependencies, isOptional, isOwnDescriptor, type Uses } from './descriptors.js';
 
 /**
  * 插件元数据的扩展点：core 对这里的字段零感知，只原样带在插件定义上。配置表单（configSchema）由
@@ -124,9 +116,11 @@ export function validateDefinition(definition: PluginDefinition): DefinitionSpec
   for (const [key, use] of Object.entries(uses)) {
     // 另一份 core 的 optional 包装在这里不算包装，按它本身查，与外来的描述符落在同一处
     const descriptor: unknown = isOptional(use) ? use.optional : use;
-    assertOwnCopy(descriptor, `插件 "${name}" 的 uses.${key} `);
     if (!isOwnDescriptor(descriptor)) {
-      throw new Error(`插件 "${name}" 的 uses.${key} 不是服务描述符（应为 defineService 的结果）`);
+      throw new Error(
+        `插件 "${name}" 的 uses.${key} 不是服务描述符（应为 defineService 的结果）。进程里装了两份 @aalis/core 时另一份造的` +
+          `也不收，排查见 https://aalis.acenyan.com/guide/third-party-plugin#two-cores`,
+      );
     }
     copy[key] = use as Uses[string];
   }

@@ -252,7 +252,7 @@ export function resolveMyService(
 }
 ```
 
-服务身份就是描述符的 `name`：两个无关的契约取了同一个名字，它们的提供者会落进同一个服务池。第三方契约的服务名带上包名前缀，如 `@your-scope/api-weather` 的服务取名 `@your-scope/api-weather/forecast`；不带前缀的短名留给第一方 `@aalis/api-*`。同一服务名以不同的描述符对象登记时，core 照常登记，在 `provide` 处记一条 warn，点名两边（成因是契约撞名，或同一个契约包装了两份）。
+服务身份就是描述符的 `name`：两个无关的契约取了同一个名字，它们的提供者会落进同一个服务池。第三方契约的服务名带上包名前缀，如 `@your-scope/api-weather` 的服务取名 `@your-scope/api-weather/forecast`；不带前缀的短名留给第一方 `@aalis/api-*`。core 只按名字登记，分不出两个同名的描述符是不是同一个契约。
 
 服务名、业务层、登记方法、在场判断与同步异步的约定见 [契约约定](./contract-conventions.md)。
 
