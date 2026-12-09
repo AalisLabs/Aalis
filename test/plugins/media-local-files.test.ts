@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, truncateSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Judgment, OriginTurn } from '../../packages/api-authority/src/index.js';
@@ -171,9 +171,10 @@ describe('发文件的 path', () => {
       sent: { kind: 'image', via: 'path', ref: expect.stringMatching(copied(webui)) },
     });
     expect(cards).toEqual([[{ ok: true, inRange: false }]]);
-    expect(sent.map(message => message.attachments)).toEqual([
-      [{ kind: 'image', data: out.sent.ref, ref: out.sent.ref }],
-    ]);
+    expect(
+      sent.map(message => message.attachments),
+      '发出的附件带原文件名',
+    ).toEqual([[{ kind: 'image', data: out.sent.ref, ref: out.sent.ref, name: 'a.png' }]]);
     expect(readdirSync(attachmentsDir(webui)).filter(isAttachmentName)).toHaveLength(1);
     // 元信息带原文件名，来历记发它的插件，没有发来的人
     const meta = JSON.parse(readFileSync(join(attachmentsDir(webui), `${out.sent.ref.split('/').pop()}.json`), 'utf8'));
@@ -210,6 +211,37 @@ describe('发文件的 path', () => {
     expect((await call('send_attachment', { kind: 'image', path: 'img/a.png' }, ownerTurn(webui))).error).toBeTruthy();
     expect(sent).toEqual([]);
     expect(existsSync(attachmentsDir(webui))).toBe(false);
+  });
+
+  it('kind 为 file：任何格式都不核文件头，拷进会话附件、按文件发出；超过上限的照旧不读', async () => {
+    const { paths, webui, sent, call, tier } = await start();
+    await tier(webui, 'workspace');
+    mkdirSync(join(paths.workspace, 'site'), { recursive: true });
+    writeFileSync(join(paths.workspace, 'site', 'index.html'), '<!doctype html><p>占位</p>\n');
+    const out = await call('send_attachment', { kind: 'file', path: 'site/index.html' }, ownerTurn(webui));
+    expect(out).toMatchObject({
+      ok: true,
+      sent: {
+        kind: 'file',
+        via: 'path',
+        ref: expect.stringMatching(new RegExp(`^attachments:/${sessionDirName(webui)}/index\\.[0-9a-f]{16}\\.html$`)),
+      },
+    });
+    const meta = JSON.parse(readFileSync(join(attachmentsDir(webui), `${out.sent.ref.split('/').pop()}.json`), 'utf8'));
+    expect(meta).toMatchObject({ name: 'index.html', kind: 'file', from: '@aalis/plugin-image-sender' });
+    // 按 ref 再发：名字取会话附件元信息里记的原文件名，QQ 上收到的文件照旧叫 index.html
+    expect(await call('send_attachment', { kind: 'file', ref: out.sent.ref }, ownerTurn(webui))).toMatchObject({
+      ok: true,
+    });
+    const file = { kind: 'file', data: out.sent.ref, ref: out.sent.ref, name: 'index.html' };
+    expect(sent.map(message => message.attachments)).toEqual([[file], [file]]);
+    const big = join(paths.workspace, 'big.bin');
+    writeFileSync(big, '');
+    truncateSync(big, 101 * 1024 * 1024);
+    expect((await call('send_attachment', { kind: 'file', path: big }, ownerTurn(webui))).error).toMatch(
+      /最多发 100 MiB/,
+    );
+    expect(sent).toHaveLength(2);
   });
 
   it('ref 写不在会话附件目录下的存储地址：取不了，owner 也一样', async () => {

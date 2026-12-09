@@ -60,9 +60,11 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
+/** 只有读文件与列目录（会话附件服务取元信息时列目录，这里的附件都没有元信息） */
 const fileStorage = {
   readFile: async (uri: string) => read(uri),
   readFileRange: async (uri: string, start: number, end: number) => read(uri).subarray(start, end),
+  list: async () => ({ entries: [] }),
 } as unknown as StorageService;
 
 function read(uri: string): Uint8Array {

@@ -124,7 +124,7 @@ describe('绘图产物 → OneBot WebSocket 前的出站编码链路', () => {
       { warn: () => {} },
       new AbortController().signal,
     );
-    expect(local).toMatch(/^attachments:\/onebot_t_group_7\/image\.[0-9a-f]{16}\.gif$/);
+    expect(local, '发出的附件带着原文件名，落盘落成的就是画出来的那一份').toBe(drawn.ref);
     const { segments } = await materializeAttachments(
       [{ kind: 'image', data: local ?? '' }],
       files,

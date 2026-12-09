@@ -210,6 +210,17 @@ describe('send_attachment 发送存储库内的文件前核对文件头', () => 
     );
   });
 
+  it('kind 为 file：会话附件目录里不是媒体的文件不核文件头、照原样发出；不存在的照实报错；认不出的 kind 拒', async () => {
+    const uri = `${RECEIVED}/config.yaml`;
+    expect(await send({ kind: 'file', ref: uri })).toEqual({ ok: true, sent: { kind: 'file', via: 'ref', ref: uri } });
+    expect(outbound.map(m => m.attachments)).toEqual([[{ kind: 'file', data: uri, ref: uri }]]);
+    expect((await send({ kind: 'file', ref: `${RECEIVED}/missing.txt` })).error).toBe(
+      `存储资源不存在: ${RECEIVED}/missing.txt`,
+    );
+    expect((await send({ kind: 'doc', ref: uri })).error).toBe('kind 必须是 image / audio / video / file 之一');
+    expect(outbound).toHaveLength(1);
+  });
+
   it.each([
     ['owner 在自己的会话里', OWNER_CALL],
     ['群友在群里', ROOM_CALL],

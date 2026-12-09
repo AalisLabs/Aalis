@@ -1,9 +1,9 @@
 // ============================================================
-// @aalis/plugin-image-sender — 让 agent 主动发送图片/语音/视频
+// @aalis/plugin-image-sender — 让 agent 主动发送图片/语音/视频/文件
 //
 // 工具：
 //   1. preview_image    —— 在选图前用 vision 看清候选图（搜索结果标题常误导）
-//   2. send_attachment  —— 统一的出站附件接口：把 image/audio/video 发出去；
+//   2. send_attachment  —— 统一的出站附件接口：把 image/audio/video/file 发出去；
 //                          送达之后由 message-archive 记进会话历史（recordOutbound），
 //                          让"AI 之前发过的图/视频"能被 memory_recall 召回
 //
@@ -13,9 +13,9 @@
 //
 // send_attachment 来源三选一：url（网址）/ ref（会话里的附件引用）/ path（本机文件）。
 // ref 先过附件判据（@aalis/api-media 的 attachmentScopeOf：别的会话的附件换成会话管理的取用判定），path 按读交触及的判定，都经
-// 工具调用上下文的 approveFor（声明了 scoped，门槛与出卡由权限守卫判，网址交空列表），过了再读文件头核对格式（见
-// @aalis/util-file-signature）。本机文件核过之后拷成调用所在会话的附件再发，发出的附件与记进历史的是拷贝的存储地址；拷贝随
-// 会话附件清理。
+// 工具调用上下文的 approveFor（声明了 scoped，门槛与出卡由权限守卫判，网址交空列表），过了再读文件头：媒体按 kind 核对格式
+//（见 @aalis/util-file-signature），文件不核、任何格式照原样发。本机文件过了这些之后拷成调用所在会话的附件再发，发出的附件与
+// 记进历史的是拷贝的存储地址；拷贝随会话附件清理。
 // 此插件不直接调用平台 API，而是 emit `outbound:message`（含 attachments[]）；
 // 由各 platform adapter（OneBot / WebUI）按自身能力处理结构化附件。
 // ============================================================
@@ -55,6 +55,14 @@ const LOCAL_MAX_BYTES = 100 * 1024 * 1024;
 /** 回复正文里的媒体标记：与 onebot 适配器解析的写法相同 */
 const MEDIA_MARKUP = /<(image|video|record)\s+url=["']([^"']*)["']\s*\/>/g;
 const MARKUP_KIND: Record<string, MediaKind> = { image: 'image', video: 'video', record: 'audio' };
+/** send_attachment 能发的附件种类：媒体按文件头核对格式，文件任何格式都照原样发 */
+type SendKind = MediaKind | 'file';
+const SEND_KINDS: readonly SendKind[] = ['image', 'audio', 'video', 'file'];
+
+/** 文件头与 kind 不符时的拒发说明；文件不核 */
+function headRejection(head: Uint8Array, kind: SendKind): string | null {
+  return kind === 'file' ? null : checkMediaHead(head, kind);
+}
 
 // tools 与 hooks 不入激活闸：登记走归属表，提供者上线后自动补挂。
 // 会话管理必需：它不在时判据认不出别的会话，目录名与本会话相同的别的会话的附件会被当成本会话的放行。记忆给附件判据读历史，
@@ -97,14 +105,15 @@ function registerImageSender(caps: Caps): void {
 
   /**
    * 本机文件拷成会话附件：路径接在凭据的当前目录后，按读交判定（call 带的 approveFor 交给它），过了经本机文件视图读，超过上限的
-   * 不读，核文件头是 kind 的受支持格式，带着文件名写进 sessionId 的会话附件，交回存储地址。判定不许、读不出、会话附件不在时抛错
+   * 不读，媒体核文件头是 kind 的受支持格式，带着文件名写进 sessionId 的会话附件，交回存储地址与文件名。判定不许、读不出、会话
+   * 附件不在时抛错
    */
   async function copyLocal(
     call: Parameters<typeof localCall>[1],
     path: string,
-    kind: MediaKind,
+    kind: SendKind,
     sessionId: string,
-  ): Promise<{ ok: true; uri: string } | { ok: false; error: string }> {
+  ): Promise<{ ok: true; uri: string; name: string } | { ok: false; error: string }> {
     const local = await localCall({ reach: caps.reach.use, storage }, call);
     const target = local.credential.at(path);
     const files = await local.open([{ effect: 'read', path: target }]);
@@ -112,10 +121,11 @@ function registerImageSender(caps: Caps): void {
     if (size > LOCAL_MAX_BYTES) return { ok: false, error: `文件太大（${size} 字节），本机文件最多发 100 MiB` };
     const bytes = (await files.readFile(target)) as Buffer<ArrayBuffer>;
     const head = bytes.subarray(0, FILE_HEAD_BYTES);
-    const rejection = checkMediaHead(head, kind);
+    const rejection = headRejection(head, kind);
     if (rejection) return { ok: false, error: rejection };
-    const uri = await caps.attachments.use.write(sessionId, { kind, bytes, name: basename(target) }, { from: NAME });
-    return { ok: true, uri };
+    const name = basename(target);
+    const uri = await caps.attachments.use.write(sessionId, { kind, bytes, name }, { from: NAME });
+    return { ok: true, uri, name };
   }
 
   /**
@@ -132,10 +142,10 @@ function registerImageSender(caps: Caps): void {
     }
   });
 
-  // 核对会话附件能否按 kind 发送：只读文件头，按 kind 核对格式，不符时交回拒发说明。发的是存储地址，送达形态由平台适配器
-  // 决定：onebot 读回内容内联，超过内联上限时再核对一次文件头才交宿主路径；预先换成 file:// 的话，适配器落不了盘的大文件只能
-  // 原样透传、无从核对
-  async function storageMediaRejection(uri: string, kind: MediaKind): Promise<string | undefined> {
+  // 核对会话附件能否按 kind 发送：只读文件头（读不出就是不存在），媒体按 kind 核对格式，不符时交回拒发说明。发的是存储地址，
+  // 送达形态由平台适配器决定：onebot 读回内容内联，超过内联上限时再核对一次文件头才交宿主路径；预先换成 file:// 的话，适配器
+  // 落不了盘的大文件只能原样透传、无从核对
+  async function storageMediaRejection(uri: string, kind: SendKind): Promise<string | undefined> {
     let head: Uint8Array;
     try {
       head = await storage.readFileRange(uri, 0, FILE_HEAD_BYTES);
@@ -143,7 +153,7 @@ function registerImageSender(caps: Caps): void {
       if (isStorageNotFound(err)) return `存储资源不存在: ${uri}`;
       throw err;
     }
-    return checkMediaHead(head, kind) ?? undefined;
+    return headRejection(head, kind) ?? undefined;
   }
 
   // ── preview_image ─────────────────────────────────────────────────────────
@@ -227,14 +237,14 @@ function registerImageSender(caps: Caps): void {
       function: {
         name: 'send_attachment',
         description:
-          '主动向当前会话发送一个附件（图片 / 语音 / 视频，仅附件本身，不带文字）。\n' +
-          '使用场景：用户请求"发个表情包"、"发刚才那张图/那段语音给我"、"在网上找张猫的图"等。\n' +
+          '主动向当前会话发送一个附件（图片 / 语音 / 视频 / 文件，仅附件本身，不带文字）。\n' +
+          '使用场景：用户请求"发个表情包"、"发刚才那张图/那段语音给我"、"在网上找张猫的图"、"把做好的网页发给我"等。\n' +
           'kind 必填，指定附件类型；来源三选一：\n' +
           '  - url：网络资源 URL（http/https）。\n' +
-          '  - ref：会话里的媒体引用：工具结果里的 ref，或历史消息里 [图片/音频/视频: ... | ref:xxx] 中完整的 xxx，\n' +
-          '    用于"把之前那条媒体重发/转发回去"。\n' +
+          '  - ref：会话里的附件引用：工具结果里的 ref，或历史消息里 [图片/音频/视频/文件: ... | ref:xxx] 中完整的 xxx，\n' +
+          '    用于"把之前那条附件重发/转发回去"。\n' +
           '  - path：本机文件：绝对路径，或相对当前目录的路径。\n' +
-          'ref 能指向本会话收到或产生的媒体；别的会话的媒体按 owner 给这个会话设的取用范围。\n' +
+          'ref 能指向本会话收到或产生的附件；别的会话的附件按 owner 给这个会话设的取用范围。\n' +
           '建议流程（图片）：search_images 拿候选 URL →（有 preview_image 时可先看清内容）→ send_attachment 选其一发出。\n' +
           '只有返回 ok:true 才能说已发送；返回 error 时没有成功确认，下载失败可改选另一张图片，不要反复重发同一失效地址。\n' +
           '若想重发自己之前在本会话发过的媒体，先用 memory_recall 按描述检索历史，从命中消息里找到 ref 再传 ref。\n' +
@@ -245,13 +255,13 @@ function registerImageSender(caps: Caps): void {
           properties: {
             kind: {
               type: 'string',
-              enum: ['image', 'audio', 'video'],
-              description: '附件类型：image=图片，audio=语音，video=视频。',
+              enum: [...SEND_KINDS],
+              description: '附件类型：image=图片，audio=语音，video=视频，file=文件（任何格式，照原样发出）。',
             },
             url: { type: 'string', description: '网络资源 URL（http/https）。' },
             ref: {
               type: 'string',
-              description: '会话里的媒体引用：工具结果里的 ref，或历史里 [... | ref:xxx] 中完整的 xxx。',
+              description: '会话里的附件引用：工具结果里的 ref，或历史里 [... | ref:xxx] 中完整的 xxx。',
             },
             path: { type: 'string', description: '本机文件：绝对路径，或相对当前目录的路径。' },
           },
@@ -262,9 +272,9 @@ function registerImageSender(caps: Caps): void {
     policy: { level: 'owner', inScope: 0, confirm: false },
     scoped: true,
     handler: async (args, callCtx) => {
-      const kind = (args.kind as string)?.trim() as MediaKind;
-      if (kind !== 'image' && kind !== 'audio' && kind !== 'video') {
-        return JSON.stringify({ error: 'kind 必须是 image / audio / video 之一' });
+      const kind = (args.kind as string)?.trim() as SendKind;
+      if (!SEND_KINDS.includes(kind)) {
+        return JSON.stringify({ error: `kind 必须是 ${SEND_KINDS.join(' / ')} 之一` });
       }
       const url = (args.url as string)?.trim();
       const ref = (args.ref as string)?.trim().replace(/^ref:/, '');
@@ -272,6 +282,8 @@ function registerImageSender(caps: Caps): void {
 
       /** 要发的：网址，或会话附件的存储地址（判过、核过文件头的） */
       let data: string;
+      /** 原文件名（QQ 上收到的文件叫它）：本机文件取文件名，会话附件取元信息里记的，网址没有 */
+      let name: string | undefined;
       let via: 'url' | 'ref' | 'path';
       try {
         if (url) {
@@ -297,12 +309,15 @@ function registerImageSender(caps: Caps): void {
           const rejection = isStorageUri(uri) && (await storageMediaRejection(uri, kind));
           if (rejection) return JSON.stringify({ error: rejection });
           data = uri;
+          name =
+            isStorageUri(uri) && caps.attachments.present ? (await caps.attachments.use.get(uri))?.name : undefined;
           via = 'ref';
         } else if (path) {
           // 本机文件按读交判定（门槛与出卡由权限守卫判），拷成会话附件再发
           const copied = await copyLocal(callCtx, path, kind, callCtx.sessionId);
           if (!copied.ok) return JSON.stringify({ error: copied.error });
           data = copied.uri;
+          name = copied.name;
           via = 'path';
         } else {
           return JSON.stringify({ error: '必须提供 url / ref / path 之一' });
@@ -310,7 +325,7 @@ function registerImageSender(caps: Caps): void {
 
         // 等待传输确认，不等识图：送达之后由 message-archive 记进会话历史，网址的图在后台补描述。
         // ref 是稳定的地址，平台落盘后改写 data 也不影响记进历史的那一份
-        const attachment: MessageAttachment = { kind, data, ref: data };
+        const attachment: MessageAttachment = { kind, data, ref: data, ...(name ? { name } : {}) };
         const outgoing: OutgoingMessage = {
           sessionId: callCtx.sessionId,
           platform: callCtx.platform,
