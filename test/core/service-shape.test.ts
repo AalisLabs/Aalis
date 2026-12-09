@@ -164,6 +164,27 @@ describe('业务句柄是活的', () => {
     expect(caps.priv.use.reveal()).toBe('p');
     expect(caps.fn.use(1)).toBe(2);
   });
+
+  it('bind 里以 port.provider 为原型的对象上赋值，值落在那个对象自己身上：与函数自带成员同名的 name、length、caller、arguments 也能覆盖，没覆盖的成员照常转发，提供者不被改（接口约定「句柄转发什么」）', () => {
+    const real = { name: 'real', length: 9, caller: 'c', arguments: 'a', ping: () => 'pong' };
+    const keys = ['name', 'length', 'caller', 'arguments'] as const;
+    const named = defineService<typeof real, { ping(): string }>('zz-shape-own-names', port =>
+      Object.assign(Object.create(port.provider), Object.fromEntries(keys.map(key => [key, `mine-${key}`]))),
+    );
+    const app = world().app;
+    app.bind({ provide }).provide.use(named, real);
+    const bound = app.bind({ named }).named.use;
+    for (const key of keys) {
+      expect(Object.getOwnPropertyDescriptor(bound, key)).toEqual({
+        value: `mine-${key}`,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    }
+    expect(bound.ping()).toBe('pong');
+    expect(real).toMatchObject({ name: 'real', length: 9, caller: 'c', arguments: 'a' });
+  });
 });
 
 describe('选择层', () => {

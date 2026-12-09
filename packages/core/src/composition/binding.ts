@@ -62,6 +62,8 @@ interface BindingScope {
  * 活句柄：每次访问成员都经 resolve 取当前实例，缺席时 resolve 同步抛错。then、symbol 键、toJSON 不转发：
  * `await` 句柄不会把它当成 thenable，打印与序列化不触发解析。取到的方法在调用时才再解析，以真实实例作 this 调用，
  * 用 # 私有字段的提供者才不会出错；属性在读取时解析。目标取 resolve 本身（一个函数），提供者是函数时句柄可直接调用。
+ * 以句柄为原型的对象上给它自己还没有的成员赋值，值落在那个对象自己身上，建出的属性与普通赋值建的相同：不接的话赋值
+ * 沿原型链问到目标函数，函数自带的 name、length、caller、arguments 会挡住同名的赋值。
  */
 function forward<P>(resolve: () => P): P {
   return new Proxy(resolve, {
@@ -74,6 +76,8 @@ function forward<P>(resolve: () => P): P {
         return Reflect.apply(self[key], self, args);
       };
     },
+    set: (_, key, value, receiver) =>
+      Reflect.defineProperty(receiver, key, { value, writable: true, enumerable: true, configurable: true }),
     apply: (_, __, args) => Reflect.apply(resolve() as (...args: unknown[]) => unknown, undefined, args),
   }) as P;
 }
