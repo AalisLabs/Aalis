@@ -462,25 +462,35 @@ describe('给模型的环境说明', () => {
     '日志和代码；owner 另外列进来的同样。' +
     '文件工具碰到这些要在 `_approval.reason` 写为什么要这样做；命令读写这些要在 `_approval.request` 的 read、write 里写路径';
 
-  /** 触及插件交给提示词的那一份，按这个会话建 */
-  async function environment(started: Awaited<ReturnType<typeof start>>, sessionId: string) {
-    const [entry] = started.bound.contributions.use
+  /** 触及插件交给提示词的一块（按贡献的 id 找）：交回它的槽与按这个会话建出的内容 */
+  async function contributed(started: Awaited<ReturnType<typeof start>>, id: string, sessionId?: string) {
+    const entry = started.bound.contributions.use
       .collect('agent:prompt')
-      .filter(each => each.key.startsWith(`${REACH}`));
+      .find(each => each.key.startsWith(`${REACH}`) && each.key.endsWith(`/${id}`));
     const spec = entry?.spec as PromptContribution | undefined;
-    return spec?.build({ sessionId, platform: 'webui', inputs: [], dryRun: false, messages: [] });
+    return {
+      anchor: spec?.anchor,
+      text: await spec?.build({ sessionId, platform: 'webui', inputs: [], dryRun: false, messages: [] }),
+    };
   }
+  const environment = async (started: Awaited<ReturnType<typeof start>>, sessionId: string) =>
+    (await contributed(started, 'environment', sessionId)).text;
+  const currentDir = async (started: Awaited<ReturnType<typeof start>>, sessionId: string) =>
+    (await contributed(started, 'current-dir', sessionId)).text;
 
-  it('没有会话的提示词不给环境说明', async () => {
+  it('没有会话的提示词不给环境说明与当前目录', async () => {
     const started = await start();
-    const [entry] = started.bound.contributions.use
-      .collect('agent:prompt')
-      .filter(each => each.key.startsWith(`${REACH}`));
-    const spec = entry?.spec as PromptContribution | undefined;
-    expect(await spec?.build({ platform: 'webui', inputs: [], dryRun: false, messages: [] })).toBeNull();
+    expect((await contributed(started, 'environment')).text).toBeNull();
+    expect((await contributed(started, 'current-dir')).text).toBeNull();
   });
 
-  it('档位、受保护的路径、没有可用的沙箱（没起沙箱插件）、主目录、附加目录与当前目录各一行；关闭档只有档位', async () => {
+  it('环境说明放在历史之前，当前目录随 cd 变、单独一块放在历史之后（一 cd 历史之前的部分就对不上服务商的前缀缓存）', async () => {
+    const started = await start();
+    expect((await contributed(started, 'environment', started.session)).anchor).toBe('context');
+    expect((await contributed(started, 'current-dir', started.session)).anchor).toBe('turn-context');
+  });
+
+  it('档位、受保护的路径、没有可用的沙箱（没起沙箱插件）、主目录与附加目录各一行，当前目录另一块；关闭档只有档位、没有当前目录', async () => {
     const started = await start();
     const { project, sm, session, call, tier } = started;
     const notes = dir(join(dirs.base, 'notes'));
@@ -494,11 +504,12 @@ describe('给模型的环境说明', () => {
         '没有可用的沙箱（没有插件提供沙箱：装上并启用提供沙箱的插件）：每条命令都要批准，批了在本机直接执行',
         `主目录：${project}`,
         `附加目录：${notes}`,
-        `当前目录：${sub}`,
       ].join('\n'),
     );
+    expect(await currentDir(started, session)).toBe(`当前目录：${sub}`);
     await tier('off');
     expect(await environment(started, session)).toBe('档位：关闭——不读写本机的文件，不跑命令');
+    expect(await currentDir(started, session)).toBeNull();
   });
 
   it('命令在沙箱里跑的三档在档位之后一行写出受保护的几类与碰到时怎么申请；关闭档与全权档不写', async () => {
@@ -529,8 +540,8 @@ describe('给模型的环境说明', () => {
         PROTECTED,
         '没有可用的沙箱（没有插件提供沙箱：装上并启用提供沙箱的插件）：每条命令都要批准，批了在本机直接执行',
         `主目录：${project}`,
-        `当前目录：${project}`,
       ].join('\n'),
     );
+    expect(await currentDir(started, session)).toBe(`当前目录：${project}`);
   });
 });

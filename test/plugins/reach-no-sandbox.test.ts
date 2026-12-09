@@ -88,7 +88,9 @@ async function start() {
     );
   };
   const environment = async () => {
-    const [entry] = bound.contributions.use.collect('agent:prompt').filter(each => each.key.startsWith(REACH));
+    const entry = bound.contributions.use
+      .collect('agent:prompt')
+      .find(each => each.key.startsWith(REACH) && each.key.endsWith('/environment'));
     const spec = entry?.spec as PromptContribution | undefined;
     return spec?.build({ sessionId: session, platform: 'webui', inputs: [], dryRun: false, messages: [] });
   };

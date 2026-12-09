@@ -474,8 +474,8 @@ async function run(caps: Caps): Promise<void> {
   };
 
   // 给模型的环境说明：档位一行；命令在沙箱里跑的档位另一行按类写出受保护的路径与碰到时怎么申请（不写的话她事先不知道哪些要
-  // 申请，先被拦一次才补），此刻没有可用的沙箱时再一行写明；有本地效果的档位另有主目录、附加目录（有才写）与当前目录（会话字段，
-  // 没有时是主目录）。会话级、偶尔才变，放在历史之前
+  // 申请，先被拦一次才补），此刻没有可用的沙箱时再一行写明；有本地效果的档位另有主目录与附加目录（有才写）。会话级、偶尔才变，
+  // 放在历史之前
   caps.contributions.use.contribute('agent:prompt', {
     id: 'environment',
     anchor: 'context',
@@ -494,8 +494,20 @@ async function run(caps: Caps): Promise<void> {
         ...(missing ? [`没有可用的沙箱（${toSource(missing)}）：每条命令都要批准，批了在本机直接执行`] : []),
         `主目录：${home}`,
         ...(extraRoots.length > 0 ? [`附加目录：${extraRoots.join('、')}`] : []),
-        `当前目录：${sm.getSession(view.sessionId)?.currentDir ?? home}`,
       ].join('\n');
+    },
+  });
+
+  // 有本地效果的档位的当前目录（会话字段，没有时是主目录）随 cd 变，单独一块放在历史之后：放在历史之前的话，一 cd 历史之前的部分
+  // 就对不上服务商的前缀缓存
+  caps.contributions.use.contribute('agent:prompt', {
+    id: 'current-dir',
+    anchor: 'turn-context',
+    build(view) {
+      if (!view.sessionId) return null;
+      const { tier } = fields.get(view.sessionId, view);
+      if (TIER_TRAITS[tier].exec === 'none') return null;
+      return `当前目录：${sm.getSession(view.sessionId)?.currentDir ?? dirsOf(view.sessionId).home}`;
     },
   });
 
@@ -508,7 +520,8 @@ async function run(caps: Caps): Promise<void> {
   }
 
   // 项目指令，只在项目会话里交料：全局的 AALIS.md（本插件的内容目录里，宿主的设置，不经判定）在最前；项目里的按配置的文件名
-  // 逐层取，这个会话读不到的（关闭档、指向读写都要批的）不带。会话级、改了文件下一轮才变，放在历史之前
+  // 逐层取，这个会话读不到的（关闭档、指向读写都要批的）不带。会话级，放在历史之前；改了文件、cd 进出放着指令文件的目录或改了
+  // 档位，下一轮才变
   caps.contributions.use.contribute('agent:prompt', {
     id: 'instructions',
     anchor: 'knowledge',
