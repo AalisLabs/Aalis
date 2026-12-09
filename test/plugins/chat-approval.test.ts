@@ -240,8 +240,9 @@ async function setup({
   host.authority.use.setUserLevel(L1, 1);
 
   let runs = 0;
+  // 门槛只有 owner、要确认：卡上写只有 owner 能批，这一轮里的群友批不了
   host.tools.use.register({
-    policy: { level: 0, confirm: true },
+    policy: { level: 'owner', confirm: true },
     display: { kind: 'command', fields: { command: 'command' } },
     definition: {
       type: 'function',

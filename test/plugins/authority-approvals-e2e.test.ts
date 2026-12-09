@@ -31,8 +31,8 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 
 // ════════════════════════════════════════════════════════════
 // 要人批的工具调用 → 执行守卫 → 审批，整条接线：真实的工具注册表、权限插件与会话服务，一个 WebUI 审批面上有一条在场的
-// owner 连接。守卫按次序判：硬禁与封禁拒；门槛不够或要 owner 确认（全权档不问确认）的出卡；出卡要这一轮是人亲手发起的、
-// 越界策略是问、调用里写了原因、审批服务在。能批的人：要 owner 确认的只有 owner，否则够门槛的人。
+// owner 连接。守卫按次序判：硬禁与封禁拒；门槛不够或要确认（全权档不问确认）的出卡；出卡要这一轮是人亲手发起的、
+// 越界策略是问、调用里写了原因、审批服务在。能批的人：判定要问的只有 owner，否则够这次门槛的人。
 // 上下文按 agent 工具循环的填法构造；房间是会话表里预置的记录；档位与越界策略由触及的替身给。
 // ════════════════════════════════════════════════════════════
 
@@ -245,7 +245,7 @@ const several = (sessionId: string, people: Ctx['people']): Ctx => ({
   inbound: {},
 });
 
-describe('要 owner 确认的出卡：人亲手发起的一轮，不论是谁、在哪个会话', () => {
+describe('要确认的出卡：人亲手发起的一轮，不论是谁、在哪个会话', () => {
   const rows: Array<[string, Ctx, { platform: string; userId: string }]> = [
     ['owner 在 WebUI 亲手发起', hand(MINE, OWNER), OWNER],
     ['owner 在自己的 QQ 私聊亲手发起（推到 WebUI）', hand(OWNER_DM, OWNER_QQ), OWNER_QQ],
@@ -258,13 +258,15 @@ describe('要 owner 确认的出卡：人亲手发起的一轮，不论是谁、
     ['owner 在群里转到后台的调用，结束后的续做', resumed(ROOM, handTurn(OWNER_QQ)), OWNER_QQ],
   ];
 
-  it.each(rows)('%s：卡上写谁要的、只有 owner 能批与原因，批准后执行，卡上带着回合与调用 id', async (_l, ctx, who) => {
+  it.each(
+    rows,
+  )('%s：卡上写谁要的、要什么人批（这次的门槛 0 级）与原因，批准后执行，卡上带着回合与调用 id', async (_l, ctx, who) => {
     const s = await setup();
     const { ctx: full, result } = s.call(ctx);
     const approval = await s.card();
     expect(approval).toMatchObject({ sessionId: ctx.sessionId, turnId: full.turnId, callId: full.callId, tool: PROBE });
     expect(approval.origin).toEqual({ actor: who });
-    expect(approval).toMatchObject({ approver: 'owner', reason: REASON });
+    expect(approval).toMatchObject({ approver: 0, reason: REASON });
     expect(approval.facts).toEqual({ command: 'rm -rf build', params: {} });
     expect(s.runs(), '批准之前不得执行').toBe(0);
     await s.answer(approval, 'approve');
@@ -313,11 +315,11 @@ describe('要 owner 确认的出卡：人亲手发起的一轮，不论是谁、
     expect(s.runs()).toBe(1);
   });
 
-  it('几个人同在的一轮也出卡：只有 owner 能批，谁要的写有几个人；owner 批了就执行', async () => {
+  it('几个人同在的一轮也出卡：够这次门槛的人能批，谁要的写有几个人；owner 批了就执行', async () => {
     const s = await setup();
     const { result } = s.call(several(ROOM, [OWNER_QQ, MEMBER_QQ]));
     const approval = await s.card();
-    expect(approval).toMatchObject({ approver: 'owner', origin: SEVERAL_ORIGIN, reason: REASON });
+    expect(approval).toMatchObject({ approver: 0, origin: SEVERAL_ORIGIN, reason: REASON });
     expect(s.runs(), '批准之前不得执行').toBe(0);
     await s.answer(approval, 'approve');
     expect((await result).content).toBe('ran');
@@ -372,7 +374,7 @@ describe('要 owner 确认的出卡：人亲手发起的一轮，不论是谁、
     expect(request).toMatchObject({
       type: 'request',
       people: [MEMBER_QQ],
-      approver: 'owner',
+      approver: 0,
       reason: REASON,
       rule: `tool:${PROBE} 声明要确认`,
     });
@@ -396,10 +398,10 @@ describe('门槛不够的出卡：够门槛的人能批', () => {
     expect(s.pushed()).toEqual([]);
   });
 
-  it('门槛不够又要确认：只有 owner 能批', async () => {
+  it('门槛不够又要确认：够门槛（1 级）的人能批', async () => {
     const s = await setup({ level: 1 });
     const { result } = s.call(hand(ROOM, MEMBER_QQ));
-    expect(await s.card()).toMatchObject({ approver: 'owner' });
+    expect(await s.card()).toMatchObject({ approver: 1 });
     await s.answer(s.pushed()[0], 'approve');
     expect((await result).content).toBe('ran');
   });
@@ -540,7 +542,7 @@ describe('全权档不问确认，门槛照旧', () => {
   it('没有触及服务时按不是全权：确认照问', async () => {
     const s = await setup();
     s.call(hand(MINE, OWNER));
-    expect(await s.card()).toMatchObject({ approver: 'owner' });
+    expect(await s.card()).toMatchObject({ approver: 0 });
   });
 });
 

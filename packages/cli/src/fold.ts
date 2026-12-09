@@ -28,7 +28,7 @@ function displayOf({ display }: ToolCallItem): Display | undefined {
   return display?.kind === 'command' || display?.kind === 'file-change' ? display : undefined;
 }
 
-/** 等 owner 批准 */
+/** 等人批准 */
 const awaitingApproval = (call: ToolCallItem) => call.approvalId !== undefined && call.settlement === undefined;
 
 /** 不占行的条目：只为找工具、本身不做事的调用（lookup），也不把一批隔开；失败的与等审批的照常显示 */

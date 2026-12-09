@@ -26,7 +26,7 @@ export type Threshold = number | 'owner';
  * - level：普通门槛；
  * - inScope：范围内门槛，只有动作可能落在某个范围（围栏、取用范围）里的工具有。这次动作在范围内（由判定得出）时改用它，判定
  *   不在时按普通门槛；
- * - confirm：要不要 owner 确认。确认是操作的属性，不分人：工具由模型调用，确认是一张只有 owner 能批的审批；指令由人亲手输入，
+ * - confirm：要不要确认。确认是操作的属性，不分人：工具由模型调用，确认是一张够这次门槛的人能批的审批；指令由人亲手输入，
  *   确认是向发出者本人核对意图（{@link ExecutionGuardContext.confirmIntent}）。
  *
  * 三项 owner 都能在 config.authorityOverrides 里逐个改。
@@ -126,15 +126,15 @@ export interface ExecutionGuardContext {
   /**
    * 声明了 scoped 的工具这次调用要碰的全部目标各自的判定（经工具调用上下文的 approveFor 交来）：取别的会话的东西，或碰本机。
    * 没给的不是这种调用。有拒的按第一个拒的原因拒、不出卡；全部在范围内（{@link withinScope}）且声明了范围内门槛时按范围内门槛判，
-   * 否则按普通门槛；有带 ask 的要 owner 确认（全权档与受信来源也不免），卡上写各项的 ask；出卡时范围外的目标都属于同一个主人
-   * （不是 owner）、又不要 owner 确认的，他本人也能批
+   * 否则按普通门槛；有带 ask 的要 owner 批（全权档与受信来源也不免），卡上写各项的 ask；出卡时范围外的目标都属于同一个主人
+   * （不是 owner）、又不要确认的，他本人也能批
    */
   judgments?: readonly Judgment[];
 }
 
 /**
  * 一个目标的判定：取别的会话的一样东西（会话管理的取用规则给），或碰本机的一个目标（触及凭据给）。放行的带在不在范围内（取用
- * 范围；碰本机的是围栏）与东西的主人（一对一窗口是对端，owner 的面是 owner，群与同一棵会话树里的没有）；要 owner 确认的带
+ * 范围；碰本机的是围栏）与东西的主人（一对一窗口是对端，owner 的面是 owner，群与同一棵会话树里的没有）；要 owner 批的带
  * ask，写这一项与原因；判不出或不可申请的拒绝，带一句原因
  */
 export type Judgment =

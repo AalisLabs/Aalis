@@ -393,7 +393,7 @@ describe('定义编排要 owner 审批', () => {
   it('确认没关、没有审批服务时拒绝、不保存', async () => {
     const s = await boot({ authorityOverrides: {} });
     const result = await s.tool('workflow_define', { yaml: MANUAL }, OWNER);
-    expect(result.error).toContain('要 owner 确认；审批服务不在');
+    expect(result.error).toContain('要确认；审批服务不在');
     expect(await s.listed()).toEqual([]);
     expect(existsSync(defFile())).toBe(false);
   });

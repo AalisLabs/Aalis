@@ -100,14 +100,14 @@ interface ExecutionGuardContext {
 }
 // 放行 { ok: true }；拦截 { ok: false, reason }
 type ExecutionGuard = (ctx: ExecutionGuardContext) => Promise<Verdict>;
-// 一个目标的判定（取别的会话的一样东西，或碰本机的一个目标）：放行的带在不在范围内与东西的主人，要 owner 确认的带 ask；
+// 一个目标的判定（取别的会话的一样东西，或碰本机的一个目标）：放行的带在不在范围内与东西的主人，要 owner 批的带 ask；
 // 判不出或不可申请的拒绝。withinScope(people, 判定) 答对这一轮的人在不在范围内（有主人的，要这一轮恰好是主人一个人）
 type Judgment =
   | { ok: true; inRange: boolean; holder?: { platform: string; userId: string } | 'owner'; ask?: string | TextRef }
   | { ok: false; reason: string | TextRef };
 ```
 
-`judgments` 只在声明了 `scoped` 的工具的处理函数调 `approveFor` 时给：执行器在处理函数之前不过守卫，处理函数取之前交判定，守卫这时判一次（门槛、确认与出卡）。判法见 [api-authority 的守卫流程](../api/api-authority.md#守卫流程-门槛、确认与出卡)：判定里有拒的拒、不出卡；要取的全部对这一轮的人在范围内（`withinScope`）且声明了范围内门槛时按范围内门槛，否则按普通门槛；有带 `ask` 的要 owner 确认，只有 owner 能批，卡上写申请的项；出卡时范围外的都属于同一个主人（不是 owner）的，他本人也能批。
+`judgments` 只在声明了 `scoped` 的工具的处理函数调 `approveFor` 时给：执行器在处理函数之前不过守卫，处理函数取之前交判定，守卫这时判一次（门槛、确认与出卡）。判法见 [api-authority 的守卫流程](../api/api-authority.md#守卫流程-门槛、确认与出卡)：判定里有拒的拒、不出卡；要取的全部对这一轮的人在范围内（`withinScope`）且声明了范围内门槛时按范围内门槛，否则按普通门槛；有带 `ask` 的只有 owner 能批，卡上写申请的项；出卡时范围外的都属于同一个主人（不是 owner）的，他本人也能批。
 
 没有注入守卫时，参考实现 plugin-tools / plugin-commands 按 fail-closed 处理：等同所有人都是默认等级（`DEFAULT_AUTHORITY`）、没人能确认。普通门槛高于默认等级或要确认的操作一律拒绝，其余照常执行。
 
@@ -237,10 +237,10 @@ export default definePlugin({
       // 按等级裁决这一轮的人
       const denied = impl.authorize(g.people, { capability, level, toolGroups: g.toolGroups });
       if (denied) return { ok: false, reason: denied };
-      // 判定里有要问的（带 ask）同样要 owner 确认
+      // 判定里有要问的（带 ask）同样要确认
       const asked = judgments.some(judgment => judgment.ok && judgment.ask !== undefined);
       if (!g.policy.confirm && !asked) return { ok: true };
-      // 要确认：指令调 g.confirmIntent，工具出审批卡请 owner 批（approvals.request）；做不到就拒，不能当作放行
+      // 要确认：指令调 g.confirmIntent，工具出审批卡请人批（approvals.request）；做不到就拒，不能当作放行
       return { ok: false, reason: `操作已取消：${capability} 需要确认` };
     };
     // 停用时摘掉：守卫闭包里是这次激活的状态，摘掉后 commands / tools 退回 fail-closed
@@ -266,7 +266,7 @@ export default definePlugin({
 // 工具：RegisteredTool.policy，packages/api-tools/src/index.ts
 tools.use.register({
   name: 'exec', /* ... */,
-  policy: { level: 'owner', inScope: 0, confirm: true }, // 普通门槛只有 owner，范围内门槛 0；执行前由 owner 审批
+  policy: { level: 'owner', inScope: 0, confirm: true }, // 普通门槛只有 owner，范围内门槛 0；要确认：执行前出卡，由够这次门槛的人批
 });
 // 真实例：packages/plugin-tool-system/src/tools/shell.ts（exec 工具）
 // 指令：CommandMeta.policy，packages/api-commands/src/index.ts（指令没有范围内门槛）

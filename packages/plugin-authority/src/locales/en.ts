@@ -54,7 +54,7 @@ export default defineLocale<Source>()({
   confirmYes: 'Required',
   confirmNo: 'Not required',
   confirmHint:
-    "When required, a tool call needs the owner's approval and a command asks the sender in person; it applies to everyone in every session. Leave it empty to follow the plugin's declaration",
+    "When required, a tool call needs approval from someone who meets its threshold and a command asks the sender in person; it applies to everyone in every session. Leave it empty to follow the plugin's declaration",
   policySummary:
     '{level}{scoped, select, yes {; in scope {inScope}} other {}}{confirm, select, yes {; confirmation required} other {}}',
   declared: "Plugin's declaration",
@@ -115,7 +115,7 @@ export default defineLocale<Source>()({
   intentDeclined: 'Operation cancelled: {capability} was not confirmed by the sender',
   approvalsAbsent:
     '{need}; the approval service is absent (provided by @aalis/plugin-session-server), so no approval card can be raised',
-  needsConfirm: '{capability} needs the owner to confirm',
+  needsConfirm: '{capability} needs confirmation',
   noCardAutonomous: '{need}; this turn was not started by a person, so no approval card can be raised',
   noCardBoundary: '{need}; this session refuses everything that would need approval',
   noCardReason:
@@ -143,7 +143,7 @@ export default defineLocale<Source>()({
   groupsCleared: 'Cleared the permission groups of {target}',
   groupsTab: 'Permission groups',
   groupsTable:
-    "Groups only grant: an operation above a member's level is allowed when an entry in one of their groups covers it; hard denials and bans still refuse first. Groups do not open tool group gates, and tools that need confirmation still need the owner's approval. Members can use local tools that need no confirmation (such as file_read and file_write) in tool groups the session has enabled. Wildcards and tool-group: also cover tools registered later.",
+    "Groups only grant: an operation above a member's level is allowed when an entry in one of their groups covers it; hard denials and bans still refuse first. Groups do not open tool group gates, and tools that need confirmation still need approval. Members can use local tools that need no confirmation (such as file_read and file_write) in tool groups the session has enabled. Wildcards and tool-group: also cover tools registered later.",
   groupsEmpty: 'No permission groups yet',
   groupName: 'Group name',
   groupGrants: 'Grant entries',

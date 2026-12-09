@@ -206,7 +206,7 @@ const outcome = await service.request(
     tool: name,
     args,
     rule: `${capability} 声明需确认`,
-    approver: 'owner', // 要 owner 确认的：只有 owner 能批
+    approver: 'owner', // 门槛是 owner 的，或判定要问的：只有 owner 能批
     reason, // 调用里写的原因
     canAnswer: who => authority.isOwner(who.platform, who.userId),
   },

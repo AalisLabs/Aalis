@@ -22,7 +22,7 @@ Aalis 内部的 `ToolService` 抽象与 MCP 协议是同构的：
 
 ## 安全边界
 
-- **plugin-mcp-client**：外部 server 是不受信任的第三方进程，工具档位默认 `auto`——按工具注解定门槛：自称只读（readOnlyHint）且没有破坏提示 → 1 级，有破坏提示或未声明 → 2 级。确认纯查询类 server 才显式放宽为 `public`（0 级）。桥进来的工具一律要 owner 确认，owner 可在权限页逐个关掉
+- **plugin-mcp-client**：外部 server 是不受信任的第三方进程，工具档位默认 `auto`——按工具注解定门槛：自称只读（readOnlyHint）且没有破坏提示 → 1 级，有破坏提示或未声明 → 2 级。确认纯查询类 server 才显式放宽为 `public`（0 级）。桥进来的工具一律要确认，由够门槛的人批，owner 可在权限页逐个关掉
 - **plugin-mcp-server**：每个请求要带令牌（Authorization: Bearer），默认 `bind: 127.0.0.1` + `maxLevel: 0`，`ListTools` 与 `CallTool` 两端都只留门槛不高于 `maxLevel` 的工具（只有 owner 的一律不暴露）；工具执行仍走 Aalis 完整能力统一闸
 
 ## 工具命名

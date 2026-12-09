@@ -355,14 +355,14 @@ export default defineLocale<Source>()({
 
 工具声明用 OpenAI 函数调用协议的嵌套形状 `{ type: 'function', function: { name, description, parameters } }`（`ToolDefinition`，`packages/api-tools/src/index.ts`），不是平铺的 `{ name, description }`。`handler` 返回 `Promise<string | ToolExecutionResult>`——字符串即纯文本；需要把图片交给主模型时返回 `{ content, images }`。
 
-`policy` 是工具的权限声明：门槛（几级以上能经自然语言驱动它，`'owner'` 即只有 owner）与要不要 owner 确认。模板的示例工具只读、不涉隐私，写 `{ level: 0, confirm: false }`。怎么定：
+`policy` 是工具的权限声明：门槛（几级以上能经自然语言驱动它，`'owner'` 即只有 owner）与要不要确认。模板的示例工具只读、不涉隐私，写 `{ level: 0, confirm: false }`。怎么定：
 
 | 用在 | 写法 | 谁能用 |
 |---|---|---|
 | 只读、不涉隐私 | `{ level: 0, confirm: false }` | 任何人 |
 | 涉隐私（别人的消息、账户数据） | 提高门槛，如 `{ level: 1, confirm: false }` | 等级够的用户 |
 | 碰本机（读写文件、跑命令） | 普通门槛写 `'owner'` | 只有 owner |
-| 写、删、执行 | 高门槛加 `confirm: true` | 等级够的用户，每次要 owner 批，owner 自己用也要 |
+| 写、删、执行 | 高门槛加 `confirm: true` | 等级够的用户每次也要人批，够这次门槛的人能批，owner 自己用也要 |
 
 什么都不写时按 2 级、要确认，所以只读的工具要写明 0 级，别人才用得了。owner 能在权限页逐个改。详见 [安全模型的「插件作者怎么写权限声明」](../concepts/security-model.md#插件作者怎么写权限声明)。耗时长、晚些拿到结果仍有用的工具（构建、下载、渲染）可以声明 `background: {}`，交给执行器转后台，要求见 [插件作者指南「长任务与取消」](../plugin-author-guide.md#长任务与取消)；模板的示例工具是即时的，不声明，只在注释里写了声明法。
 

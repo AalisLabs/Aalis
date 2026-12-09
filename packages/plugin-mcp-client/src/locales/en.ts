@@ -21,7 +21,7 @@ export default defineLocale<Source>()({
   enabledDescription: 'Turn off to skip this server for now without deleting the whole entry.',
   visibilityLabel: 'Tool level',
   visibilityDescription:
-    "The threshold of all tools of this server. auto follows the annotations the tools report: read-only ones are level 1, the rest level 2. Whatever the level, calls need the owner's confirmation, which can be turned off per tool on the permissions page.",
+    'The threshold of all tools of this server. auto follows the annotations the tools report: read-only ones are level 1, the rest level 2. Whatever the level, calls need approval from someone who meets the threshold; confirmation can be turned off per tool on the permissions page.',
   visibilityAuto: 'auto (by annotations)',
   visibilityPublic: 'public (level 0)',
   visibilitySensitive: 'sensitive (level 1)',

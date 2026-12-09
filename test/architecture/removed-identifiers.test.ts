@@ -506,7 +506,7 @@ const REMOVED: Array<[string, string]> = [
   ['selfInitiatedActor', '没有人的注入回填的无主体身份：没有人的注入写空名单 people: []'],
   ['actorPlatform', '定时任务的执行身份字段：换成 people（平台:账号 的列表）'],
   ['actorUserId', '定时任务的执行身份字段：换成 people（平台:账号 的列表）'],
-  ['noCardSeveral', '几个人同在的一轮出不了要 owner 确认的卡的拒绝语：几个人同轮照样出卡，只有 owner 能批'],
+  ['noCardSeveral', '几个人同在的一轮出不了要确认的卡的拒绝语：几个人同轮照样出卡'],
   ['session:compressing', '压缩进度的专门事件，并进会话里的一步（session:step）'],
   ['scheduler:job:error', '定时任务执行失败的事件：投递是发出即走、事件派发从不抛错，它从来发不出来'],
   ['lightestThinking', '模型最浅的一档：后台调用改带模型的后台调用档位（ThinkingLevels.background），由实例配置'],

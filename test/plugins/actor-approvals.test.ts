@@ -8,8 +8,8 @@ import { answerOf, approvalApp, cardOf, closeApprovalApps } from '../fixtures/ap
 
 // ════════════════════════════════════════════════════════════
 // 一轮的人与审批（真的工具注册表、权限插件与会话服务）：
-// - 执行守卫判这一轮的人（名单里每个人各自现查）：做得了照常执行；门槛不够的出一张够门槛的人能批的审批，声明了确认的出一张只有 owner 能批的
-//   审批，批过的调用不换身份，它派生的（转后台的结束通知）也是；
+// - 执行守卫判这一轮的人（名单里每个人各自现查）：做得了照常执行；门槛不够的、声明了确认的都出一张够这次门槛的人能批的审批，判定要问的
+//   （碰本机）只有 owner 能批；批过的调用不换身份，它派生的（转后台的结束通知）也是；
 // - 取别的会话的东西（声明了 scoped 的工具，处理函数经 approveFor 交这次要取的目标的判定）：处理函数之前不过守卫，守卫在
 //   approveFor 里判；全部在范围内按范围内门槛，否则按普通门槛，不够就出卡，范围外的都属于同一个主人时他本人也能批。
 // 房间里发起的审批推到测试审批面的聊天窗口推送，窗口里的应答带上回复的人（`window.answer(who, …)`）；owner 的 WebUI 是一条在场的
@@ -24,8 +24,9 @@ const OWNER_QQ = { platform: 'onebot', userId: '99999' };
 const L0 = { platform: 'onebot', userId: '30000' };
 const L1 = { platform: 'onebot', userId: '30001' };
 
-/** 门槛 1 的探针；声明了确认的探针与它可转后台的一份；声明了 scoped、处理函数里调 approveFor 的探针（普通门槛只有 owner、范围内 0 的，与只有普通门槛 1 的） */
+/** 门槛 1 的探针与它声明了确认的一份；声明了确认的 0 级探针与它可转后台的一份；声明了 scoped、处理函数里调 approveFor 的探针（普通门槛只有 owner、范围内 0 的，与只有普通门槛 1 的） */
 const LEVEL_1 = 'zz_level1_probe';
+const LEVEL_1_CONFIRM = 'zz_level1_confirm_probe';
 const CONFIRM = 'zz_confirm_probe';
 const BG_CONFIRM = 'zz_bg_confirm_probe';
 const TAKE = 'zz_take_probe';
@@ -75,6 +76,7 @@ async function setup() {
     return verdict.ok ? 'taken' : `refused: ${String(verdict.reason)}`;
   };
   probe(LEVEL_1, { policy: { level: 1, confirm: false } });
+  probe(LEVEL_1_CONFIRM, { policy: { level: 1, confirm: true } });
   probe(CONFIRM, { policy: CONFIRMED });
   probe(BG_CONFIRM, { policy: CONFIRMED, background: {} });
   probe(TAKE, { policy: { level: 'owner', inScope: 0, confirm: false }, scoped: true }, take);
@@ -129,6 +131,17 @@ describe('一个人的一轮：执行守卫判这个人', () => {
     expect(s.seen[0].people).toEqual([L0]);
   });
 
+  it('声明了确认的 1 级工具：1 级群友自己调，出一张 1 级以上能批的卡，0 级群友批不了，他本人能批', async () => {
+    const s = await setup();
+    const result = s.call(L1, LEVEL_1_CONFIRM);
+    const card = await cardOf(s.window);
+    expect(card).toMatchObject({ approver: 1, origin: { actor: L1 } });
+    expect(s.window.answer(L0, card, 'approve')).toMatchObject({ ok: false, refusal: 'forbidden' });
+    expect(s.window.answer(L1, card, 'approve')).toEqual({ ok: true });
+    expect(await result).toBe('ran');
+    expect(s.seen[0].people).toEqual([L1]);
+  });
+
   it('owner 在 WebUI 批：照这一轮的人执行，结算写明是她批的', async () => {
     const s = await setup();
     const result = s.call(OWNER_QQ, CONFIRM);
@@ -173,14 +186,13 @@ describe('几个人同在的一轮：名单里每个人各自过，人人都过�
     expect(s.seen.map(ctx => ctx.people)).toEqual([[L0, L1]]);
   });
 
-  it('同轮调声明了确认的：出卡，只有 owner 能批，名单里的 1 级群友在窗口里批不了；owner 批了就执行', async () => {
+  it('同轮调声明了确认的 1 级工具：人人够门槛也出卡，够 1 级的人能批，名单里的 1 级群友在窗口里批了就执行', async () => {
     const s = await setup();
-    const result = together(s, [OWNER_QQ, L1], CONFIRM);
-    await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(1));
-    const [card] = s.webuiCards();
-    expect(card).toMatchObject({ approver: 'owner', origin: SEVERAL });
-    expect(s.window.answer(L1, card, 'approve')).toMatchObject({ ok: false, refusal: 'forbidden' });
-    await s.answerOnWebui(card, 'approve');
+    const result = together(s, [OWNER_QQ, L1], LEVEL_1_CONFIRM);
+    const card = await cardOf(s.window);
+    expect(card).toMatchObject({ approver: 1, origin: SEVERAL });
+    expect(s.window.answer(L0, card, 'approve')).toMatchObject({ ok: false, refusal: 'forbidden' });
+    expect(s.window.answer(L1, card, 'approve')).toEqual({ ok: true });
     expect(await result).toBe('ran');
   });
 
@@ -269,15 +281,14 @@ describe('取别的会话的东西：声明了 scoped 的工具经 approveFor �
     expect(await result).toBe('taken');
   });
 
-  it('要 owner 确认的：范围外的都属于同一个主人也不带他，只有 owner 能批', async () => {
+  it('声明了确认的：范围外的都属于同一个主人也不带他，按这次的门槛（0 级）谁都能批', async () => {
     const s = await setup();
     s.setJudgments([heldBy(PEER)]);
     const result = s.call(L0, TAKE_CONFIRM);
-    await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(1));
-    expect(s.webuiCards()[0]).toMatchObject({ approver: 'owner' });
-    expect(s.webuiCards()[0]).not.toHaveProperty('holder');
-    expect(s.window.answer(PEER, s.webuiCards()[0], 'approve')).toMatchObject({ ok: false, refusal: 'forbidden' });
-    await s.answerOnWebui(s.webuiCards()[0], 'approve');
+    const card = await cardOf(s.window);
+    expect(card).toMatchObject({ approver: 0 });
+    expect(card).not.toHaveProperty('holder');
+    expect(s.window.answer(L0, card, 'approve')).toEqual({ ok: true });
     expect(await result).toBe('taken');
   });
 

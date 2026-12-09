@@ -121,9 +121,9 @@ async function run(caps: Caps): Promise<void> {
   } while (loaded !== loading);
   caps.provide.use(authorityService, manager);
 
-  // ===== 执行守卫：判定里有拒的 → 硬禁与封禁 → 门槛 → 要不要 owner 确认 → 直接做，或要人批 =====
+  // ===== 执行守卫：判定里有拒的 → 硬禁与封禁 → 门槛 → 要不要确认 → 直接做，或要人批 =====
   // 判这一轮的人（守卫上下文的 people）：名单里每个人此刻的等级与组都现查，人人都过才算。声明了 scoped 的工具经 approveFor 交来
-  // 判定（取别的会话的东西、碰本机），按在不在范围内取门槛，判定要问的要 owner 确认
+  // 判定（取别的会话的东西、碰本机），按在不在范围内取门槛，判定要问的要 owner 批
   const isOwner = (who: UserIdentity) => manager.isOwner(who.platform, who.userId);
   /** 会话此刻的档位与越界策略；触及不在时没有，按不是全权（确认照问）、越界要问 */
   const boundaryOf = ({ sessionId, platform }: ExecutionGuardContext) =>
@@ -145,7 +145,7 @@ async function run(caps: Caps): Promise<void> {
     const level = g.judgments && outside.length === 0 && policy.inScope !== undefined ? policy.inScope : policy.level;
     const access = manager.access(g.people, capability, level, g.toolGroups, alias);
     if (access && 'refused' in access) return { ok: false, reason: access.refused };
-    // 要 owner 确认：判定要问的一律要（越界或碰受保护的路径是这个会话的档位定的，受信来源也不免）；声明了确认、档位不是全权的
+    // 要确认：判定要问的一律要（越界或碰受保护的路径是这个会话的档位定的，受信来源也不免）；声明了确认、档位不是全权的
     // 也要（owner 也受它约束，防注入借权），没人可问的受信来源（skipConfirm）只在这一轮的人都是 owner 的账号时免
     const boundary = boundaryOf(g);
     const confirm =
@@ -162,9 +162,10 @@ async function run(caps: Caps): Promise<void> {
       return (await g.confirmIntent()) ? { ok: true } : { ok: false, reason: t('intentDeclined', { capability }) };
     }
 
-    // 工具由模型调用：要人批，几个人的一轮也一样。要 owner 确认的只有 owner 能批，否则够门槛的人能批（批的那一刻按等级算，名单里
-    // 的人也算）；范围外的都属于同一个主人、又不是 owner（owner 本来就能批）时，他本人也能批
-    const approver: Threshold = confirm ? 'owner' : level;
+    // 工具由模型调用：要人批，几个人的一轮也一样。判定要问的（越界、碰受保护的路径）只有 owner 能批；门槛不够的与声明了确认的由
+    // 够这次门槛的人批（批的那一刻按等级算，名单里的人也算）；不要确认、范围外的都属于同一个主人、又不是 owner（owner 本来就能批）
+    // 时，他本人也能批
+    const approver: Threshold = asks.length > 0 ? 'owner' : level;
     const [holder, ...others] = outside.map(judgment => judgment.holder);
     const holderToo =
       !confirm &&

@@ -20,7 +20,7 @@ import { deferred } from '../helpers/deferred.js';
 // 通道层接上多条输入之后一轮按谁算（真的 agent、工具注册表、权限插件、会话管理与会话服务；模型是能阻塞某一次调用的替身；会话
 // 都是默认的进来方式）：真人的话不论谁说的都叠进在跑的一轮；每批工具调用按此刻已进了这一轮的各条输入拼出这一轮的人（owner 的
 // 几个账号按字面算几个人）；叠进来之前已执行的不受影响。等级与权限组每次判都现查，名单里人人都过才做；不够的回差多少（门槛探针
-// 的调用不写原因，出不了审批卡）；要 owner 确认的照样出卡，只有 owner 能批；批过的调用不换名单。在等的审批不因新消息撤销，新消息
+// 的调用不写原因，出不了审批卡）；门槛只有 owner、要确认的照样出卡，只有 owner 能批；批过的调用不换名单。在等的审批不因新消息撤销，新消息
 // 等它结了这批工具之后才插进去。派生的一轮（后台任务的结束通知开的续做）带着发起它的那次调用的名单，到它跑的时候现查。
 // ════════════════════════════════════════════════════════════
 
@@ -57,7 +57,7 @@ async function setup(decide: (n: number) => ChatResponse, config: Partial<Config
   const release = deferred();
   for (const [name, extra] of [
     [LEVEL_1, { policy: { level: 1, confirm: false } }],
-    [CONFIRM, { policy: { level: 0, confirm: true } }],
+    [CONFIRM, { policy: { level: 'owner', confirm: true } }],
   ] as const) {
     s.host.tools.use.register({
       ...extra,
