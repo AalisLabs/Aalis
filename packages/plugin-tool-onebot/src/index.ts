@@ -1171,9 +1171,15 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
         },
       },
     },
-    policy: { level: 0, confirm: false },
+    policy: { level: 1, inScope: 0, confirm: false },
+    scoped: true,
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
+      // 目标是这个会话所在的群（同一账号的同一个群）算范围内：判定交给 approveFor，门槛与出卡由权限守卫定，不放行时不查权限、不发出
+      const current = currentRoom(sessionManager, callCtx);
+      const inRange = current?.type === 'group' && current.selfId === selfId && current.targetId === groupId;
+      const verdict = await callCtx.approveFor([{ ok: true, inRange }]);
+      if (!verdict.ok) throw new Error(toSource(verdict.reason));
 
       await assertAdminPermission(platform, selfId, groupId);
       callCtx.signal?.throwIfAborted();

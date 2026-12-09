@@ -327,7 +327,7 @@ WebUI 里工作区的「目录」对话框也能增删那个工作区的附加�
 | 项 | 含义 |
 |---|---|
 | `level` | 普通门槛：整数（几级以上能用），或 `'owner'`（只有 owner） |
-| `inScope` | 范围内门槛，可选，只给动作可能落在某个范围（围栏、取用范围）里的工具：判定这次动作在范围内时改用它，判定不在时按普通门槛 |
+| `inScope` | 范围内门槛，可选，只给动作可能落在某个范围（围栏、取用范围、这个会话所在的群）里的工具：判定这次动作在范围内时改用它，判定不在时按普通门槛 |
 | `confirm` | 要不要确认：工具是一张够这次门槛的人能批的审批，指令是向发出者本人核对意图；不分人，owner 自己发起的也要 |
 
 没写声明的按 `UNDECLARED_POLICY`（只有 owner、要确认）。owner 能在权限页逐个改这三项（`authorityOverrides`），改了对所有会话生效。
@@ -365,11 +365,12 @@ commands.use.command('profile.clear.nuke', '【危险】清空所有用户档案
 
 ### 官方插件里刻意设成 0 级的那些
 
-`plugin-tool-onebot` 的群管与查询工具（34 个，含 `onebot_group_ban` / `onebot_group_kick` /
+`plugin-tool-onebot` 的群管与查询工具（33 个，含 `onebot_group_ban` / `onebot_group_kick` /
 `onebot_set_group_admin` / `onebot_delete_msg` / `onebot_approve_join_request`）、
 `plugin-office` 不碰本机文件的工具、`plugin-maimai` 的全部工具声明 `{ level: 0, confirm: false }`
-（任意群成员，含等级 0，都能经自然语言驱动）。onebot 取别的会话的六个工具（见下文「跨会话读取」）与 office 读写本机文件的
-工具（各格式的保存、插图、`pdf_convert`）普通门槛只有 owner，不在此列。
+（任意群成员，含等级 0，都能经自然语言驱动）。onebot 取别的会话的八个工具（见下文「跨会话读取」）与 office 读写本机文件的
+工具（各格式的保存、插图、`pdf_convert`）普通门槛只有 owner，不在此列；发群公告（`onebot_send_group_notice`）也不在此列：
+目标是这个会话所在的群时 0 级，发到别的群 1 级。
 
 这是**明确的取舍，不是遗漏**。对 onebot 而言尤其是设计核心而非疏忽：
 

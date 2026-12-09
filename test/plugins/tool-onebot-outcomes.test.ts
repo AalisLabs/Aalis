@@ -7,7 +7,7 @@ import { type PlatformAdapter, platform } from '../../packages/api-platform/src/
 import { processService } from '../../packages/api-process/src/index.js';
 import { roomAddressOf, TAKE_UNKNOWN } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
+import { type RegisteredTool, type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
@@ -65,7 +65,7 @@ async function until(cond: () => boolean, ms = 5000): Promise<void> {
   }
 }
 
-/** 只记处理函数的 tools 桩；call 以 OneBot 会话的上下文调一个工具 */
+/** 只记处理函数的 tools 桩；call 以 OneBot 会话的上下文调一个工具，给了 approveFor 的用它代替上下文的取用判定 */
 function toolRecorder(app: App) {
   const handlers = new Map<string, RegisteredTool['handler']>();
   app.bind({ provide }).provide.use(tools, {
@@ -75,10 +75,17 @@ function toolRecorder(app: App) {
     },
     registerGroup: () => () => {},
   } as never);
-  return (name: string, args: Record<string, unknown>, sessionId = GROUP, signal?: AbortSignal) => {
+  return (
+    name: string,
+    args: Record<string, unknown>,
+    sessionId = GROUP,
+    signal?: AbortSignal,
+    approveFor?: ToolCallContext['approveFor'],
+  ) => {
     const handler = handlers.get(name);
     if (!handler) throw new Error(`工具 ${name} 未注册`);
-    return handler(args, toolContext({ sessionId, platform: 'onebot', signal }));
+    const context = toolContext({ sessionId, platform: 'onebot', signal });
+    return handler(args, approveFor ? { ...context, approveFor } : context);
   };
 }
 
@@ -526,6 +533,42 @@ describe('精华与群公告', () => {
       ['_send_group_notice', notice({ group_id: 20009, content: '<公告二>', pinned: 1, confirm_required: 1 })],
       ['_del_group_notice', { group_id: 20002, notice_id: 'zz-notice' }],
     ]);
+  });
+
+  it('发公告交一个判定：目标是这个会话所在的群（同一账号的同一个群）才在范围内，别的群、别的账号、私聊里写明群号的（号码与对端 QQ 号相同的也一样）都不在；不放行时报它的原因，不查权限、不发出', async () => {
+    const { call, sent } = await recording();
+    const judged: unknown[] = [];
+    const record: ToolCallContext['approveFor'] = async take => {
+      judged.push(...take);
+      return { ok: true };
+    };
+    const notice = (args: Record<string, unknown>, sessionId = GROUP) =>
+      call('onebot_send_group_notice', { content: 'zz', ...args }, sessionId, undefined, record);
+    await notice({});
+    await notice({ group_id: '20002' });
+    await notice({ group_id: '20009' });
+    await notice({ group_id: '20002', self_id: OTHER });
+    await notice({ group_id: '20002' }, PRIVATE);
+    await notice({ group_id: '30001' }, PRIVATE);
+    const inRange = (yes: boolean) => ({ ok: true, inRange: yes });
+    expect(judged).toEqual([
+      inRange(true),
+      inRange(true),
+      inRange(false),
+      inRange(false),
+      inRange(false),
+      inRange(false),
+    ]);
+    sent.length = 0;
+    await expect(
+      Promise.resolve(
+        call('onebot_send_group_notice', { content: 'zz' }, GROUP, undefined, async () => ({
+          ok: false,
+          reason: 'zz-拒',
+        })),
+      ),
+    ).rejects.toThrow('zz-拒');
+    expect(sent).toEqual([]);
   });
 
   it.each([

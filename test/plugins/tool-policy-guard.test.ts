@@ -313,7 +313,13 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
     );
   });
 
-  it('onebot 的其余 34 个（群管、资料、互动、请求处理）0 级、不确认', async () => {
+  it('发群公告：普通门槛 1、范围内门槛 0、不确认，声明了 scoped（目标是这个会话所在的群算范围内）', async () => {
+    const { registered } = await plugins.boot(toolOnebot, {}, onebotOnline);
+    const notice = registered.find(tool => tool.definition.function.name === 'onebot_send_group_notice');
+    expect([notice?.policy, notice?.scoped]).toEqual([{ level: 1, inScope: 0, confirm: false }, true]);
+  });
+
+  it('onebot 的其余 33 个（群管、资料、互动、请求处理）0 级、不确认', async () => {
     const onebot = await policiesOf(toolOnebot, {}, onebotOnline);
     const take = [
       'onebot_get_session_history',
@@ -325,8 +331,10 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
       'onebot_get_group_files',
       'onebot_download_group_file',
     ];
-    const rest = [...onebot].filter(([name]) => name.startsWith('onebot_') && !take.includes(name));
-    expect(rest).toHaveLength(34);
+    const rest = [...onebot].filter(
+      ([name]) => name.startsWith('onebot_') && !take.includes(name) && name !== 'onebot_send_group_notice',
+    );
+    expect(rest).toHaveLength(33);
     for (const [name, policy] of rest) expect(policy, name).toEqual({ level: 0, confirm: false });
   });
 });
@@ -422,6 +430,7 @@ describe('声明了 scoped 的工具', () => {
         'onebot_get_msg',
         'onebot_get_session_history',
         'onebot_recall_self',
+        'onebot_send_group_notice',
       ],
       memoryHistory: ['recent_messages'],
       memoryVector: ['memory_recall'],

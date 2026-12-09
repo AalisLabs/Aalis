@@ -46,6 +46,8 @@ export default definePlugin({
 
 取别的会话的东西的八个工具（`onebot_get_session_history`、`onebot_get_msg`、`onebot_get_forward_msg`、`onebot_recall_self`、`onebot_get_essence_msg_list`、`onebot_get_group_notice`、`onebot_get_group_files`、`onebot_download_group_file`）声明了 `scoped`：取之前把目标会话的取用判定经 `approveFor` 交给权限守卫，目标对这一轮的人在范围内时按范围内门槛（`onebot_get_session_history` 1 级，其余 0 级），否则按普通门槛（只有 owner），门槛不够的出卡（见[安全模型](../concepts/security-model.md)的「跨会话读取」）。
 
+发群公告（`onebot_send_group_notice`）同样声明了 `scoped`：发之前交一个判定，目标是这个会话所在的群（同一账号的同一个群）时在范围内、按范围内门槛 0 级，别的群（含在私聊、子任务会话里写明群号的）按普通门槛 1 级，都不确认，门槛不够的出卡；判定不放行时不查机器人的群角色、不发出。其余群管、资料、互动与请求处理的工具 0 级、不确认。
+
 ## 注册工具
 
 ### 群管理（`groupManagement.enabled`）
