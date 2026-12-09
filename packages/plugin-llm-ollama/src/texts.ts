@@ -61,6 +61,7 @@ const SOURCE = {
   discoveryNotList: '响应不是模型列表（需要 models 数组，每项带字符串 name）：{excerpt}',
   discoveryFailed: '模型发现失败 {url}: {error}',
   emptyBody: 'Ollama API 返回了空的响应体，无法进行流式读取',
+  streamError: 'Ollama 在应答流里报错',
   imagesUnavailable: '图片全部获取失败（共 {count} 张），拒绝降级为纯文本请求',
   audioDataUrlOnly: 'Ollama 兼容接口的音频只收 data:audio/<格式>;base64, 形式（插件不读本地路径与链接）',
   audioFormatUnsupported: 'Ollama 兼容接口不接受 {format} 音频',

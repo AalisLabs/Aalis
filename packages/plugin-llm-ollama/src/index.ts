@@ -214,6 +214,8 @@ interface OllamaTool {
 }
 
 interface OllamaChatResponse {
+  /** 中途出错时流里只有这一项 */
+  error?: unknown;
   model: string;
   message: {
     role: string;
@@ -278,6 +280,13 @@ class OllamaClient {
     this.keepAlive = config.keepAlive;
     this.logger = logger;
     this.proc = proc;
+  }
+
+  /** 应答流里报的错：整行摘录记 warn，抛出带上游说明的一行，没有说明时写详情见日志 */
+  private streamError(line: string): Error {
+    this.logger.warn(`Ollama 应答流里报错: ${bodyExcerpt(line)}`);
+    const message = upstreamMessage(line);
+    return new TextError(textClauses([t('streamError'), message ? t('upstreamMessage', { message }) : t('seeLogs')]));
   }
 
   /**
@@ -570,8 +579,10 @@ class OllamaClient {
       }
     }, 30_000);
 
+    /** 上游在应答流里报错的那一行：读完流之后按错误抛出 */
+    let streamFailure: string | undefined;
     try {
-      while (true) {
+      read: while (true) {
         const { done, value } = await reader.read();
         if (done) break;
         if (!firstChunkLogged) {
@@ -590,6 +601,11 @@ class OllamaClient {
 
           try {
             const data = JSON.parse(trimmed) as OllamaChatResponse;
+            // 中途出错时 Ollama 在流里回一行 {"error": …}：停下读流，不当成一次空回复
+            if (data.error) {
+              streamFailure = trimmed;
+              break read;
+            }
             // 带生成内容的帧重新计时：正文（含开头标签里的思考）、原生思考、工具调用
             if (data.message?.content || data.message?.thinking || data.message?.tool_calls?.length) timer.touch();
 
@@ -655,6 +671,7 @@ class OllamaClient {
       await reader.cancel().catch(() => {});
     }
 
+    if (streamFailure !== undefined) throw this.streamError(streamFailure);
     // 流意外结束时交出留着的、补发 done
     yield* leftover();
     const finalChunk: ChatStreamChunk = { done: true };

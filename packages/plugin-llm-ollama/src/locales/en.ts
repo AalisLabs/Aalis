@@ -61,6 +61,7 @@ export default defineLocale<Source>()({
     'the response is not a model list (it needs a models array whose items each have a string name): {excerpt}',
   discoveryFailed: 'Model discovery failed for {url}: {error}',
   emptyBody: 'The Ollama API returned an empty response body, so the stream cannot be read',
+  streamError: 'Ollama reported an error in the response stream',
   imagesUnavailable: 'Could not get any of the images ({count} in total); refusing to fall back to a text-only request',
   audioDataUrlOnly:
     "Ollama's compatible API only accepts audio as data:audio/<format>;base64, (the plugin does not read local paths or links)",

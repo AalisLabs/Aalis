@@ -161,3 +161,65 @@ describe('OpenAI 兼容的两家：报错的原文在 @aalis/util-openai-compat 
     expect(err.text).toMatchObject({ i18n: '@aalis/util-openai-compat', key: 'pluginClosed', params: { provider } });
   });
 });
+
+describe('应答流里的报错：按上游的错误抛出，不当成一次空回复', () => {
+  /** 状态码 200 的流里一帧错误，后面跟着结束帧：读到错误就停，不读到结束 */
+  const streamed = (name: string) =>
+    name === 'llm-ollama'
+      ? new Response(
+          `${JSON.stringify({ error: 'Missing reasoning_content zz' })}\n` +
+            `${JSON.stringify({ model: 'm', message: { role: 'assistant', content: '' }, done: true })}\n`,
+        )
+      : new Response(
+          `data: ${JSON.stringify({ error: { message: 'Missing reasoning_content zz', type: 'invalid_request_error' } })}\n\ndata: [DONE]\n\n`,
+          { headers: { 'content-type': 'text/event-stream' } },
+        );
+
+  it.each(cases)('$name', async ({ name, plugin, config, provider }) => {
+    stubFetch('ok', () => streamed(name));
+    const app = await start(plugin, config);
+    const handle = app.bind({ services }).services.use.all(llm)[0]?.instance;
+    if (!handle?.chatStream) throw new Error(`${plugin.name} 未登记能流式对话的模型`);
+    const chunks: unknown[] = [];
+    const err = await (async () => {
+      for await (const chunk of handle.chatStream?.({ messages: [{ role: 'user', content: '在吗' }] }) ?? []) {
+        chunks.push(chunk);
+      }
+    })().then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    if (!isTextError(err)) throw new Error(`没有按错误抛出：${String(err)}；收到 ${JSON.stringify(chunks)}`);
+    expect(resolveText(err.text, ['en'])).toBe(
+      `${provider} reported an error in the response stream; upstream message: Missing reasoning_content zz`,
+    );
+    expect(err.message).toBe(`${provider} 在应答流里报错；上游说明：Missing reasoning_content zz`);
+    expect(chunks).toEqual([]);
+  });
+
+  /** 正常帧里带着值为 null 或 false 的 error 字段：不算报错 */
+  const nullError = (name: string) =>
+    name === 'llm-ollama'
+      ? new Response(
+          `${JSON.stringify({ model: 'm', message: { role: 'assistant', content: '在' }, done: false, error: null })}\n` +
+            `${JSON.stringify({ model: 'm', message: { role: 'assistant', content: '的' }, done: false, error: false })}\n` +
+            `${JSON.stringify({ model: 'm', message: { role: 'assistant', content: '' }, done: true })}\n`,
+        )
+      : new Response(
+          `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: '在' } }], error: null })}\n\n` +
+            `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: '的' } }], error: false })}\n\ndata: [DONE]\n\n`,
+          { headers: { 'content-type': 'text/event-stream' } },
+        );
+
+  it.each(cases)('$name：error 为 null 或 false 的帧照常读', async ({ name, plugin, config }) => {
+    stubFetch('ok', () => nullError(name));
+    const app = await start(plugin, config);
+    const handle = app.bind({ services }).services.use.all(llm)[0]?.instance;
+    if (!handle?.chatStream) throw new Error(`${plugin.name} 未登记能流式对话的模型`);
+    let text = '';
+    for await (const chunk of handle.chatStream({ messages: [{ role: 'user', content: '在吗' }] })) {
+      text += chunk.contentDelta ?? '';
+    }
+    expect(text).toBe('在的');
+  });
+});

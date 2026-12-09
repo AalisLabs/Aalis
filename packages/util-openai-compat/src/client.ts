@@ -255,6 +255,16 @@ export class CompatClient {
     return new Failure(httpErrorMessage(provider, status, body, rejected));
   }
 
+  /** 上游在应答流里报的错：整帧摘录记 warn，抛出带上游说明的一行，没有说明时写详情见日志 */
+  private streamError(frame: string): Error {
+    const { provider } = this.dialect;
+    this.logger.warn(`${provider} 应答流里报错: ${bodyExcerpt(frame)}`);
+    const message = upstreamMessage(frame);
+    return new TextError(
+      textClauses([t('streamError', { provider }), message ? t('upstreamMessage', { message }) : t('seeLogs')]),
+    );
+  }
+
   /** 使用方已停用或重载（停用之后还拿着旧句柄发来的请求）：不发，报插件已停用或重载、这次请求没有发出 */
   private refuseIfClosed(): void {
     if (this.activation.aborted) throw new TextError(t('pluginClosed', { provider: this.dialect.provider }));
@@ -541,8 +551,10 @@ export class CompatClient {
       }
     }, 30_000);
 
+    /** 上游在应答流里报错的那一帧：读完流之后按错误抛出 */
+    let streamFailure: string | undefined;
     try {
-      while (true) {
+      read: while (true) {
         const { done, value } = await reader.read();
         if (done) break;
         if (!firstChunkLogged) {
@@ -567,6 +579,11 @@ export class CompatClient {
 
           try {
             const data = JSON.parse(payload);
+            // 上游在应答流里报错（中转站与兼容端点中途出错时在状态码 200 的流里这样回）：停下读流，不当成一次空回复
+            if (data.error) {
+              streamFailure = payload;
+              break read;
+            }
             const chunk: ChatStreamChunk = {};
 
             // usage 与结束原因必须在 delta 守卫**之前**取：OpenAI 的 include_usage 形态把 usage 挂在 `choices: []` 的
@@ -633,6 +650,7 @@ export class CompatClient {
       await reader.cancel().catch(() => {});
     }
 
+    if (streamFailure !== undefined) throw this.streamError(streamFailure);
     // 流意外结束（未见 [DONE]）也要交出留着的
     yield* leftover();
     yield { done: true, toolCalls: finalizeToolCalls(), finishReason };

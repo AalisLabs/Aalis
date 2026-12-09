@@ -24,6 +24,7 @@ const SOURCE = {
   discoveryFailed: '模型发现失败 {url}: {error}',
   emptyChoices: '{provider} 返回了空的 choices',
   emptyBody: '{provider} API 返回了空的响应体，无法进行流式读取',
+  streamError: '{provider} 在应答流里报错',
   imagesUnavailable: '图片全部获取失败（共 {count} 张），拒绝降级为纯文本请求',
   apiKeyRequired: '使用 OpenAI 官方 API 时必填',
   customModelsRequired: '关闭 discoverModels 时必填',
