@@ -22,22 +22,23 @@ export class ActivationHost {
 
   constructor(services: ServiceContainer, logger: Logger) {
     // 订阅按只看哪个服务分开放，不分服务的（只有插件管理器）在 undefined 名下。一次变更只调不分服务的与看这个服务的：
-    // 订阅很多、各看各的服务时不把全部订阅调一遍。不分服务的先调：插件管理器先记下这次变更，跟随回调里再发起的管理动作
-    // 看到的是记过之后的。名下的集合建了就留着：送的途中退订、又订阅同一个服务的，落在正被遍历的那个集合里，这一次里照样调到
+    // 订阅很多、各看各的服务时不把全部订阅调一遍。不分服务的在变更发生时当场调：插件管理器只记账、不执行外来代码，
+    // 跟随回调里再发起的管理动作看到的总是记过之后的，送的途中引出的变更也一样。看这个服务的排队送。
+    // 名下的集合建了就留着：送的途中退订、又订阅同一个服务的，落在正被遍历的那个集合里，这一次里照样调到
     const watchers = new Map<string | undefined, Set<(name: string, change?: ServiceChange) => void>>();
-    // 还没送出的服务变更。送的途中再来的（跟随者在挂载或清理里又发布、撤回了服务）排在后面，由正在送的那一次接着送完：
+    // 还没送给看它的订阅的服务名。送的途中再来的（跟随者在挂载或清理里又发布、撤回了服务）排在后面，由正在送的那一次接着送完：
     // 通知不嵌套，跟随一级套一级时调用栈不随级数涨。最外层那次变更返回时，它引出的跟随都已收敛
-    const queue: Array<[name: string, change?: ServiceChange]> = [];
+    const queue: string[] = [];
     let sending = false;
     this.runtime = {
       services,
       serviceChanged: (name, change) => {
-        queue.push([name, change]);
+        for (const watcher of watchers.get(undefined) ?? []) watcher(name, change);
+        queue.push(name);
         if (sending) return;
         sending = true;
         try {
-          for (const [next, kind] of queue)
-            for (const only of [undefined, next]) for (const watcher of watchers.get(only) ?? []) watcher(next, kind);
+          for (const next of queue) for (const watcher of watchers.get(next) ?? []) watcher(next);
         } finally {
           queue.length = 0;
           sending = false;

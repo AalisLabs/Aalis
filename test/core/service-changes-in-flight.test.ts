@@ -368,3 +368,51 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
     expect(app.plugins.getPlugin('only-b')?.state).toBe('pending');
   });
 });
+
+describe('一次服务变更送达途中的自行撤回', () => {
+  it('跟随的挂载回调里先自行撤回一个条目、再卸载另一家提供者：靠这两家站着的使用方与被卸载的那一家同一刻被定下（规则 8）', async () => {
+    const app = new App({ logger: silentLogger() });
+    const host = app.bind({ provide });
+    const s = defineService<unknown>('qsc-nested-s');
+    const t = defineService<unknown>('qsc-nested-t');
+    const z = defineService<unknown>('qsc-nested-z');
+    let withdrawS!: () => void;
+    let seen: unknown;
+    await app.plugins.register(
+      definePlugin({
+        name: 'p',
+        uses: { provide },
+        apply: ({ provide }) => {
+          withdrawS = provide.use(s, {});
+        },
+      }),
+    );
+    // r1 必需 s、发布 t；x 也发布 t；r2 必需 t：s 撤回、x 被卸载之后 t 没有站得住的提供者
+    await app.plugins.register(
+      definePlugin({ name: 'r1', uses: { provide, s }, apply: ({ provide }) => void provide.use(t, {}) }),
+    );
+    await app.plugins.register(
+      definePlugin({ name: 'x', uses: { provide }, apply: ({ provide }) => void provide.use(t, {}, { priority: 1 }) }),
+    );
+    await app.plugins.register(definePlugin({ name: 'r2', uses: { t }, apply() {} }));
+    await app.plugins.register(
+      definePlugin({
+        name: 'f',
+        uses: { z: optional(z) },
+        apply: ({ z }) => {
+          z.follow(() => {
+            withdrawS();
+            void app.plugins.unload('x');
+            seen = [app.plugins.getPlugin('r1')?.state, app.plugins.getPlugin('r2')?.state];
+            return () => {};
+          });
+        },
+      }),
+    );
+
+    // 这次发布的送达驱动 f 的挂载：s 的撤回发生在送达途中
+    host.provide.use(z, {});
+    expect(seen).toEqual(['deactivating', 'deactivating']);
+    await app.stop();
+  });
+});
