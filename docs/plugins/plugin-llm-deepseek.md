@@ -63,7 +63,6 @@ definePlugin({
 - **`baseUrl` 校验**: 字段声明 `format: 'base-url'`，由配置校验判：不是 http 或 https 的完整地址、带查询串或片段（`?` 或 `#` 之后的部分）或带用户名或密码（`user:pass@`）的 `baseUrl` 保存配置时就报，读配置时报配置错误，实例转为出错、不发请求，错误信息不带 URL；密钥填在 `apiKey`。带凭据的 URL 本就发不出请求（fetch 拒绝），凭据还会出现在报错与 WebUI 的模型下拉里；插件在 `baseUrl` 后面拼路径，带查询串或片段时拼出来的地址是坏的
 - **能力覆盖**: 没写 `modelCapabilities` 的模型能力为 `chat`、`tool_calling`、`streaming`、`thinking`，不按模型名推断；不收思考字段的模型写成不含 `thinking` 的，就不发思考字段。`modelCapabilities` 每行按**最后一个**冒号切分模型 id 与能力段，`baseUrl` 指向兼容网关时带冒号的模型 id（如 `qwen3:8b`）照原样写即可。模型的最终能力是 `providerCapabilities` 与它自己的能力（覆盖，没写覆盖时为上面四项）的并集
 - **图片输入**: 带图的 user 消息编成文字之后的 `image_url` 段。工具结果里的图由 `prepareLLMMessages` 挪到这段工具应答之后的一条 user 消息上。网址形式的图先经网络服务的 `fetchUntrusted` 在本机取回、内联成 data URL 再发（见 [api-llm 的网址形式的图片](../api/api-llm.md#网址形式的图片)），不把网址交给服务商去取；取不到的（应答不是 2xx、超过 20 MiB、30 秒内没取完、被出口策略拒绝或连不上）丢掉这张并记一条 warn，请求照发；请求带 `requireImages` 时一张都没留下就报「图片全部获取失败（共 N 张），拒绝降级为纯文本请求」，不发请求。插件不按模型名推断 `vision`：要让能看图的模型（如 `deepseek-flash`）看图，在 `modelCapabilities` 里写上它的完整能力并带 `vision`，例如 `deepseek-flash: chat,tool_calling,streaming,thinking,vision`（这一行代替缺省的四项能力，漏写的能力就没有了）。`vision` 决定 media 能否选它做识别模型，以及它做主模型时能不能亲眼看图
-- **system 位置归一化**: DeepSeek 把请求里所有 system 消息提升到上下文最前部，排在历史之后的每轮材料会让历史的前缀缓存失效。出口因此把首个非 system 消息之后的 system 消息改为 `user`，一律补 `[系统提示]` 标记（自带 `[系统通知]` 这类标记的也补），空内容保持原样。本轮指令块豁免：`metadata.injector` 属于 `DIRECTIVE_KINDS`（workflow 代发的任务、宿主通知、空闲开话题的提示）的消息保持 system，改成 user 会被模型当成真实用户在指挥。代价是它们渲染时被提到上下文最前部、离决策点远；这类回合低频，牺牲该轮缓存（见[消息到 LLM 的处理流水线](../concepts/message-llm-pipeline.md) §9）
 
 ## 配置校验
 

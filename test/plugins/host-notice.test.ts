@@ -48,7 +48,7 @@ import { inputFromLastUser } from '../fixtures/turn-input.js';
 // ════════════════════════════════════════════════════════════
 // 宿主通知原语：宿主撰写的事件通知（IncomingMessage.hostNotice）不是任何人的发言。
 // 归档为 notice / host-notice、只留宿主正文；不进向量记忆、抽取与记忆扩窗。
-// plugin-agent 的渲染面见 agent-host-notice.test.ts，DeepSeek 的豁免见 deepseek-system-placement.test.ts。
+// plugin-agent 的渲染面见 agent-host-notice.test.ts。
 // ════════════════════════════════════════════════════════════
 
 const ROOM = 'onebot:10000:group:20001';

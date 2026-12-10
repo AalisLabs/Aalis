@@ -8,7 +8,8 @@ import { registerNetwork } from '../fixtures/network.js';
 
 // plugin-llm-deepseek 的请求体里 DeepSeek 自己的字段：用桩 fetch 截下 chat 与 chatStream 各一次的请求体。强制 JSON 输出只对
 // 不带工具的请求生效（json_object 与工具调用互斥）；strictToolCalls 开着时工具定义一律 strict，关着时沿用工具自己声明的；
-// 消息里的思考写成 reasoning_content 交回去（工具调用循环里要带）；流式不发 stream_options；模型发现与对话请求带同一组请求头。
+// 消息里的思考写成 reasoning_content 交回去（工具调用循环里要带）；历史之后的 system 消息原样按 system 发、位置不变；流式不发
+// stream_options；模型发现与对话请求带同一组请求头。
 
 const realFetch = globalThis.fetch;
 /** 桩 fetch 收到的每次请求（含模型发现）的网址与请求头 */
@@ -112,6 +113,19 @@ it('消息里的思考写成 reasoning_content 交回去', async () => {
   for (const body of await bodiesOf({}, { messages })) {
     expect(body.messages[1]).toMatchObject({ role: 'assistant', reasoning_content: '要查时间' });
     expect('reasoning_content' in body.messages[0]).toBe(false);
+  }
+});
+
+it('历史之后的 system 消息原样按 system 发，位置不变：不改写成 user，也不加标记', async () => {
+  const messages: ChatModelRequest['messages'] = [
+    { role: 'system', content: '人设' },
+    { role: 'user', content: '(12/10 10:00) [甲(10001)]: 早' },
+    { role: 'assistant', content: '早' },
+    { role: 'system', content: '当前状态：平静' },
+    { role: 'user', content: '(12/10 10:01) [甲(10001)]: 在吗' },
+  ];
+  for (const body of await bodiesOf({}, { messages })) {
+    expect(body.messages.map(m => [m.role, m.content])).toEqual(messages.map(m => [m.role, m.content]));
   }
 });
 

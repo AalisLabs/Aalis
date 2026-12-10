@@ -1711,7 +1711,7 @@ class DefaultAgent implements AgentService {
     const body = archived?.content ?? buildIncomingContent(message, this.speakerOf(message));
     const at = archived?.timestamp ?? Date.now();
     const content = `(${formatTimeLabel(at, Date.now())}) ${body}`;
-    // 空闲提示是宿主写给模型的指令，不是谁的发言：标成本轮的指令块，锚位、裁剪与 DeepSeek 的 system 归位都按它认
+    // 空闲提示是宿主写给模型的指令，不是谁的发言：标成本轮的指令块，锚位与裁剪都按它认
     if (message.triggerType === 'idle') {
       return { role: 'system', content, metadata: { injector: WellKnownKinds.IdlePrompt } };
     }

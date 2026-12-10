@@ -2,8 +2,6 @@ import { events } from '@aalis/api-events';
 import { network } from '@aalis/api-network';
 import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
-import type { Message } from '@aalis/schema-message';
-import { DIRECTIVE_KINDS } from '@aalis/schema-message';
 import { type APIUsage, type Dialect, provideModels, THINKING_PARAMS } from '@aalis/util-openai-compat';
 import { stripLeakedSpecialTokens } from '@aalis/util-text-normalize';
 import { t } from './texts.js';
@@ -105,36 +103,6 @@ const configSchema = defineConfig({
   },
 });
 
-// ===== 消息角色归一化（前缀缓存关键） =====
-
-/**
- * 把「首个非 system 消息之后」出现的所有 system 消息转为 user 角色，内容一律补一个 `[系统提示]` 标记，让模型知道这不是
- * 用户在说话。头部连续 system 区（人设/技能/摘要）原样保留。
- *
- * 原因：DeepSeek 渲染时把 messages 里**所有** system 消息提升合并到上下文最前部，与数组位置无关。于是刻意排在历史之后的
- * 每轮易变块（当前状态/焦点/检索材料等），渲染后实际落在 append-only 历史**之前**——内容每轮一变，历史整段前缀缓存作废，
- * 跨回合命中恒等于头部大小（实测 ~30%）；历史中段的通知（notice→system）同理，每来一条打断一次。转为 user 后按数组位置
- * 顺序渲染：头部稳定区+历史可跨回合命中，每轮材料真正落在决策点旁（实测同历史换尾块，system 形态命中 10112/62330，user
- * 形态命中 61184/61623）。
- */
-export function normalizeSystemPlacement(messages: Message[]): Message[] {
-  let leadingEnd = 0;
-  while (leadingEnd < messages.length && messages[leadingEnd].role === 'system') leadingEnd++;
-  return messages.map((m, i) => {
-    if (i < leadingEnd || m.role !== 'system') return m;
-    // 本轮指令块（proactive 代发任务、宿主通知、空闲开话题的提示）豁免：它必须以 system 呈现，转 user 模型会把它当成
-    // 真实用户在指挥。代价是 DeepSeek 渲染时把它提到上下文最前部、离决策点远；这类回合低频，牺牲该轮缓存可接受。
-    // injector 只存在于请求期构造的消息上，不会命中历史记录。
-    const injector = m.metadata?.injector;
-    if (typeof injector === 'string' && DIRECTIVE_KINDS.includes(injector)) return m;
-    const content = m.content ?? '';
-    // 空内容块保持原样，不产出「[系统提示] 」空壳 user 消息
-    if (!content.trim()) return m;
-    // 标记用换行拼接：块首若是 markdown 标题（# 开头），空格拼接会让 # 脱离行首失去语义
-    return { ...m, role: 'user', content: `[系统提示]\n${content}` };
-  });
-}
-
 // ===== 漏进正文的工具调用标记 =====
 
 /**
@@ -229,7 +197,6 @@ async function registerModels(caps: Caps): Promise<void> {
       // 与配置说明一致：只对不带工具的请求生效
       ...(cfg.forceJsonOutput && !tools ? { response_format: { type: 'json_object' } } : {}),
     }),
-    messages: normalizeSystemPlacement,
     // 工具调用循环中交回思考内容；历史消息（从记忆加载）不含思考
     sendsReasoning: true,
     strictTools: cfg.strictToolCalls,
