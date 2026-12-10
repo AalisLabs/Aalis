@@ -104,9 +104,6 @@ export class ActivationHost {
 
   bind<U extends Uses>(activation: Activation, uses: U): BoundOf<U> {
     const deps = dependencies(uses);
-    // 根的不记：根等全部插件激活关完才开始关，不让插件等它（见 ClosingOrder）
-    if (activation.seat !== '')
-      for (const { descriptor, required } of deps) if (required) activation.required.add(descriptor.name);
     const binding = {
       id: activation.id,
       owner: activation.owner,

@@ -28,7 +28,7 @@ export class Activation {
   /** 本次激活的那份配置：插件激活建好之后填一次（见 activatePlugin），根激活恒为空 */
   config: Readonly<Record<string, unknown>> = {};
   readonly resources: Resources;
-  /** 声明为 required 的服务名；根的不记（见 ActivationHost.bind） */
+  /** 声明为 required 的服务名，插件激活建好时记下（见 activatePlugin）。根的不记：它等全部插件激活关完才开始关，不让插件等它 */
   readonly required = new Set<string>();
   /** 初始化已经成功返回（根激活没有初始化，建好就是）。还不是就被定下要关的，取消信号在定下时断开 */
   ready = false;

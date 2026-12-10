@@ -4,6 +4,7 @@ import {
   definePlugin,
   defineService,
   type Logger,
+  lifecycle,
   optional,
   provide,
   services,
@@ -12,7 +13,6 @@ import { ServiceContainer } from '../../packages/core/src/primitives/services.js
 import { closeActivations, createActivationFixture, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableApp } from '../helpers/inspectable-app.js';
-import { silentLogger } from '../helpers/silent-logger.js';
 
 const OWNER = Symbol('owner');
 
@@ -392,20 +392,29 @@ describe('bind 抛错：建到一半的目标当场作废，它经资源口登�
 
 describe('uses 里同一服务既 required 又 optional：关闭先后按 required 算（规则 13）', () => {
   it('同一份 uses 里 required 与 optional 不论谁在前，提供者都等它关完；只 optional 的不等', async () => {
-    const { host } = createActivationFixture();
+    const { app } = world();
     const svc = defineService<{ v: number }>('t:dual-use');
-    const provider = spawnActivation(host, 'provider');
-    host.bind(provider, { provide }).provide.use(svc, { v: 1 });
-    const both = spawnActivation(host, 'both');
-    host.bind(both, { a: svc, b: optional(svc) });
-    const bothOptionalFirst = spawnActivation(host, 'both-optional-first');
-    host.bind(bothOptionalFirst, { b: optional(svc), a: svc });
-    const onlyOptional = spawnActivation(host, 'only-optional');
-    host.bind(onlyOptional, { b: optional(svc) });
-    const consumers = [both, bothOptionalFirst];
-    host.order.decide([provider, ...consumers, onlyOptional], silentLogger());
-    expect([...provider.waitingFor].sort()).toEqual(consumers.map(consumer => consumer.id).sort());
-    await closeActivations(host, provider, ...consumers, onlyOptional, host.root);
+    const gate = deferred<void>();
+    const consumer = (name: string, uses: Record<string, unknown>) =>
+      definePlugin({
+        name,
+        uses: { lifecycle, ...uses },
+        apply: ({ lifecycle }) => void lifecycle.use.onDispose(() => gate.promise),
+      });
+    await app.plugins.register(
+      definePlugin({ name: 'provider', uses: { provide }, apply: ({ provide }) => void provide.use(svc, { v: 1 }) }),
+    );
+    await app.plugins.register(consumer('both', { a: svc, b: optional(svc) }));
+    await app.plugins.register(consumer('both-optional-first', { b: optional(svc), a: svc }));
+    await app.plugins.register(consumer('only-optional', { b: optional(svc) }));
+
+    // 停机把四个一起拿下：提供者等必需它的两个关完，只 optional 的那个不在它等的里面
+    const stopped = app.stop();
+    await tick();
+    const provider = app.plugins.getStatus().find(status => status.instanceId === 'provider');
+    expect([...(provider?.waitingFor ?? [])].sort()).toEqual(['both', 'both-optional-first']);
+    gate.resolve();
+    await stopped;
   });
 });
 

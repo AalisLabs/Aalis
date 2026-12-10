@@ -5,6 +5,7 @@ import {
   definePlugin,
   defineService,
   type Logger,
+  lifecycle,
   provide,
   services,
 } from '../../packages/core/src/index.js';
@@ -241,5 +242,32 @@ describe('激活开头不夹外来代码', () => {
     await app.plugins.reload('p', { config: { v: 2 } });
     expect(app.plugins.getStatus().map(item => item.state)).toEqual(['active']);
     expect(derived()).toBe(1);
+  });
+});
+
+describe('装配之前被拿下的激活照样算它必需服务的使用方', () => {
+  it('拷配置的陷阱里停用它必需的那家提供者：提供者开始关的时候它已经关完（规则 13）', async () => {
+    const app = makeApp();
+    let seen: string | undefined;
+    await app.plugins.register(
+      definePlugin({
+        name: 'b',
+        uses: { provide, lifecycle },
+        apply({ provide, lifecycle }) {
+          provide.use(svc, { tag: 'b' });
+          lifecycle.use.signal.addEventListener('abort', () => {
+            seen = app.plugins.getPlugin('a')?.state;
+          });
+        },
+      }),
+    );
+    const { leaf, arm } = armedLeaf(() => void app.plugins.disable('b'));
+    await app.plugins.register(definePlugin({ name: 'a', uses: { s: svc }, apply() {} }), { leaf }, undefined, {
+      disabled: true,
+    });
+    arm();
+    await app.plugins.enable('a');
+    await pluginsSettled(app);
+    expect(seen).toBe('pending');
   });
 });

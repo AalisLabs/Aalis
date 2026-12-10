@@ -76,10 +76,11 @@ export async function activatePlugin(entry: PluginRecord, deps: ActivationDeps):
   const { host, logger } = deps;
   const { definition, spec } = entry;
 
-  // 建激活记录与挂记录在同一个同步段里做完，中间不执行外来代码：之后的外来代码（拷配置时的陷阱、装配函数、apply）
-  // 里发起的管理动作，拿下的都是挂好的这次激活，下方照常让位
+  // 建激活记录、挂记录、记下它必需的服务在同一个同步段里做完，中间不执行外来代码：之后的外来代码（拷配置时的陷阱、
+  // 装配函数、apply）里发起的管理动作，拿下的都是挂好的这次激活，关闭的先后已经把它算作这些服务的使用方，下方照常让位
   const activation = host.create(entry.instanceId, entry.logger, () => deps.released(entry), deps.progressed);
   entry.activation = activation;
+  for (const name of spec.required) activation.required.add(name);
   try {
     // 配置每次激活一份：插件改它只影响本次激活，碰不到注册表与下一次激活。按引用透传的叶子此刻可能
     // 读不了（如登记后被撤销的 Proxy），照激活失败处理
