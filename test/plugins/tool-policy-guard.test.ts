@@ -170,11 +170,10 @@ describe('碰本机的第一方工具：普通门槛只有 owner', () => {
 });
 
 describe('放大开销或跨会话生效的：只有 owner、要确认', () => {
-  it('子代理的建、删、改设置与会话之间传话；工作流的定义、跑、删；定时任务的建、删、停、启；停后台任务', async () => {
+  it('子代理的建、删、改设置；工作流的定义、跑、删；定时任务的建、删、停、启；停后台任务', async () => {
     const found = {
       ...pick(await policiesOf(subagent), [
         'subagent_create',
-        'session_send',
         'subagent_delete',
         'subagent_set_setting',
         'workflow_define',
@@ -222,6 +221,12 @@ describe('放大开销或跨会话生效的：只有 owner、要确认', () => {
 });
 
 describe('取别的会话的工具：普通门槛只有 owner，范围内门槛照原先的门槛', () => {
+  it('会话之间传话：读范围内的 1 级、不确认，范围外只有 owner、要确认（对方那一轮的回复交回本会话，等于读）', async () => {
+    expect(pick(await policiesOf(subagent), ['session_send'])).toEqual({
+      session_send: { level: 'owner', inScope: 1, confirm: true },
+    });
+  });
+
   it('读历史的两个 1 级；取消息、取转发、撤回自己、列精华与公告、列群文件与取群文件的 0 级；跨会话近期消息与向量召回 1 级；读收到的文件 0 级', async () => {
     const found = {
       ...pick(await policiesOf(sessionTools), ['session_get_history']),
@@ -394,6 +399,7 @@ describe('声明了 touches 的工具', () => {
     const read = ['local:read'];
     const write = ['local:write'];
     const readWrite = ['local:read', 'local:write'];
+    const readNetwork = ['local:read', 'local:network'];
     const command = ['local:exec', 'local:read', 'local:write', 'local:network'];
     const session = ['session:read'];
     const attachment = ['session:read', 'local:read'];
@@ -430,15 +436,15 @@ describe('声明了 touches 的工具', () => {
         file_take: ['session:read', 'local:write'],
         file_tree: read,
         file_write: write,
-        http_download: write,
+        http_download: ['local:write', 'local:network'],
       },
       office: {
-        doc_add_image: read,
+        doc_add_image: readNetwork,
         doc_save: write,
         excel_save: write,
         pdf_convert: command,
         pdf_save: write,
-        ppt_add_image: read,
+        ppt_add_image: readNetwork,
         ppt_save: write,
       },
       imageSender: { send_attachment: attachment },

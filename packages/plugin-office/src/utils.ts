@@ -2,6 +2,7 @@ import type { Network } from '@aalis/api-network';
 import type { ReachService } from '@aalis/api-reach';
 import { type BoundStorage, isWebUrl, localCall } from '@aalis/api-storage';
 import type { ToolCallContext } from '@aalis/api-tools';
+import { toSource } from '@aalis/schema-i18n';
 import { detectMediaFormat, FILE_HEAD_BYTES, type MediaFormat } from '@aalis/util-file-signature';
 
 /** 碰本机的读写：按这次调用经触及判定，经存储的本机文件视图 */
@@ -34,7 +35,8 @@ const DOWNLOAD_TIMEOUT_MS = 15_000;
 
 /**
  * 从网址或本机路径加载图片，格式按文件头认（不看扩展名与 Content-Type），内容不是图片的抛错。
- * - http/https 网址：经网络服务当不可信网址下载，带超时，按流式累计限额读取响应体；这次工具调用中止时随之停下，抛中止原因
+ * - http/https 网址：外部网址没有范围管，先按范围外交判定（按普通门槛判），没放行抛它的原因；过了经网络服务当不可信网址
+ *   下载，带超时，按流式累计限额读取响应体；这次工具调用中止时随之停下，抛中止原因
  * - 其它是本机路径：接在当前目录后，按读交判定，经本机文件视图读
  */
 export async function loadImage(
@@ -43,9 +45,7 @@ export async function loadImage(
   source: string,
   ctx: ToolCallContext,
 ): Promise<{ buffer: Buffer; format: MediaFormat }> {
-  const buffer = isWebUrl(source)
-    ? await downloadImage(network, source, ctx.signal)
-    : await readLocal(local, ctx, source);
+  const buffer = isWebUrl(source) ? await downloadImage(network, source, ctx) : await readLocal(local, ctx, source);
   const format = detectMediaFormat(buffer.subarray(0, FILE_HEAD_BYTES));
   if (format?.kind !== 'image') throw new Error(`不是图片: ${source}`);
   return { buffer, format };
@@ -58,8 +58,10 @@ export async function loadImage(
 async function downloadImage(
   network: Pick<Network, 'fetchUntrusted'>,
   source: string,
-  signal: AbortSignal | undefined,
+  { signal, approveFor }: ToolCallContext,
 ): Promise<Buffer> {
+  const verdict = await approveFor([{ ok: true, inRange: false }]);
+  if (!verdict.ok) throw new Error(toSource(verdict.reason));
   const timeout = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS);
   const resp = await network.fetchUntrusted(source, { signal: signal ? AbortSignal.any([timeout, signal]) : timeout });
   if (!resp.ok) {

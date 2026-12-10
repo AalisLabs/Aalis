@@ -151,7 +151,7 @@ describe('session_notify_idle', () => {
 });
 
 describe('权限声明', () => {
-  it('七个工具都在 subagent 组；改动别的会话的只限 owner、要确认，只看的 2 级，空闲通知范围内 2 级；两个传话的按范围判', async () => {
+  it('七个工具都在 subagent 组；建、删、改设置只限 owner、要确认，只看的 2 级，空闲通知范围内 2 级、传话范围内 1 级，这两个按范围判', async () => {
     const { hub } = await setup();
     const declared = Object.fromEntries(
       [...hub.registered]
@@ -165,7 +165,11 @@ describe('权限声明', () => {
       subagent_set_setting: { groups: ['subagent'], policy: owner, touches: undefined },
       subagent_delete: { groups: ['subagent'], policy: owner, touches: undefined },
       session_list: { groups: ['subagent'], policy: { level: 2, confirm: false }, touches: undefined },
-      session_send: { groups: ['subagent'], policy: owner, touches: ['session:read'] },
+      session_send: {
+        groups: ['subagent'],
+        policy: { level: 'owner', inScope: 1, confirm: true },
+        touches: ['session:read'],
+      },
       session_notify_idle: {
         groups: ['subagent'],
         policy: { level: 'owner', inScope: 2, confirm: false },
@@ -177,6 +181,8 @@ describe('权限声明', () => {
 
 describe('经工具注册表与权限守卫', () => {
   const OWNER = { platform: 'onebot', userId: '99999' };
+  const L0 = { platform: 'onebot', userId: '30000' };
+  const L1 = { platform: 'onebot', userId: '30001' };
   const L2 = { platform: 'onebot', userId: '30002' };
 
   async function guarded(doc: Record<string, unknown> = {}) {
@@ -194,6 +200,7 @@ describe('经工具注册表与权限守卫', () => {
     });
     apps.push(started.app);
     const host = started.app.bind({ tools, authority });
+    host.authority.use.setUserLevel(L1, 1);
     host.authority.use.setUserLevel(L2, 2);
     const web = await started.sm.createSession({ name: '<网页会话>' }, { createdFrom: 'webui' });
     const run = async (name: string, args: Record<string, unknown>, who: { platform: string; userId: string }) =>
@@ -224,11 +231,13 @@ describe('经工具注册表与权限守卫', () => {
     expect(await run('session_notify_idle', { to: web.id }, OWNER)).toBe(JSON.stringify({ idle: true }));
   });
 
-  it('传话：要确认（没有审批服务时拒）；owner 关掉确认后 owner 发起的放行，2 级的人只限 owner', async () => {
+  it('传话：读范围内的会话 1 级、不确认，0 级的不够；范围外只限 owner、要确认（没有审批服务时 owner 也拒）', async () => {
     const asked = await guarded();
-    expect(await asked.run('session_send', { to: ROOM_B, message: '<话>' }, OWNER)).toContain('审批服务不在');
-    const { run } = await guarded({ authorityOverrides: { 'tool:session_send': { confirm: false } } });
-    expect(await run('session_send', { to: ROOM_B, message: '<话>' }, L2)).toContain('只限 owner');
-    expect(await run('session_send', { to: ROOM_B, message: '<话>' }, OWNER)).toContain('消息网关不可用');
+    expect(await asked.run('session_send', { to: ROOM_B, message: '<话>' }, L1)).toContain('消息网关不可用');
+    expect(await asked.run('session_send', { to: ROOM_B, message: '<话>' }, L0)).toContain('需等级 1');
+    expect(await asked.run('session_send', { to: asked.web.id, message: '<话>' }, OWNER)).toContain('审批服务不在');
+    const { web, run } = await guarded({ authorityOverrides: { 'tool:session_send': { confirm: false } } });
+    expect(await run('session_send', { to: web.id, message: '<话>' }, L2)).toContain('只限 owner');
+    expect(await run('session_send', { to: web.id, message: '<话>' }, OWNER)).toContain('消息网关不可用');
   });
 });

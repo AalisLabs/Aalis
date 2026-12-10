@@ -15,7 +15,7 @@ const SOURCE = {
   scopeExecRule:
     '只在隔离档里算范围内；工作区档的沙箱读得到整台机器、默认联网，算范围外。只读档与全权档没有这条线，都按普通门槛',
   scopeNetworkLabel: '联网',
-  scopeNetworkRule: '命令要联网一律算范围外，按普通门槛',
+  scopeNetworkRule: '联网一律算范围外，按普通门槛：命令要联网、工具按网址下载都是',
   scopeWhere: '会话设置里的「档位」：全局、平台档、平台类型档、场所与本会话都能设，/mode 改本会话',
   // 按会话设置
   tierLabel: '档位',

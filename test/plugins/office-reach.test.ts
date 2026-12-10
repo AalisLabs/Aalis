@@ -70,6 +70,8 @@ async function start() {
   const session = await projectSession(host.sessionManager.use, project);
   const cards: Judgment[][] = [];
   let grant = false;
+  /** 给了就拒，原因是它 */
+  let refusal: string | undefined;
   const call = async (name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> => {
     const tool = registered.get(name);
     if (!tool) throw new Error(`没有登记 ${name}`);
@@ -77,6 +79,7 @@ async function start() {
       ...ownerTurn(session),
       approveFor: async judgments => {
         cards.push([...judgments]);
+        if (refusal !== undefined) return { ok: false, reason: refusal };
         const asked = judgments.find(each => each.ok && each.ask !== undefined);
         return grant || !asked ? { ok: true } : { ok: false, reason: '没批' };
       },
@@ -92,6 +95,9 @@ async function start() {
     tier: (value: string) => settings.update({ sessionId: session }, { plugin: reachPlugin.name, key: 'tier', value }),
     grantAll: () => {
       grant = true;
+    },
+    refuse: (reason: string | undefined) => {
+      refusal = reason;
     },
   };
 }
@@ -178,5 +184,18 @@ describe('office 用本机的真实路径', () => {
 
     await tier('off');
     await expect(call('doc_add_image', { docId, source: 'img/a.png' })).rejects.toThrow();
+  });
+
+  it('读图：来源是网址时按范围外交判定（外部网址没有范围管），没放行不下载', async () => {
+    const { call, cards, refuse } = await start();
+    const { docId } = await call('doc_create', { filename: 'u.docx' });
+    // 本机回环地址：网络服务当不可信网址拒，不连出去；放行时报的是它的错
+    const source = 'http://127.0.0.1:9/zz.png';
+    refuse('<不许>');
+    await expect(call('doc_add_image', { docId, source })).rejects.toThrow('<不许>');
+    expect(cards.at(-1)).toEqual([{ ok: true, inRange: false }]);
+    refuse(undefined);
+    await expect(call('doc_add_image', { docId, source })).rejects.not.toThrow('<不许>');
+    expect(cards).toHaveLength(2);
   });
 });

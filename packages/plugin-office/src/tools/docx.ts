@@ -456,7 +456,7 @@ export function registerDocxTools(
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
-    touches: ['local:read'],
+    touches: ['local:read', 'local:network'],
     async handler(args, callCtx) {
       const { state } = sessions.require(String(args.docId), 'docx').doc as { state: DocState };
       const { buffer, format } = await loadImage(local, network, String(args.source), callCtx);

@@ -23,8 +23,8 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { passingReach } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
-// 替 owner 在后台继续做、存下来以后自己生效、或替人去别的会话做事的工具统一「只有 owner、要确认」：子代理的建、改设置、删与
-// 会话之间传话，编排的定义、跑、删，定时任务的建、停、启、删，停后台任务。只看不改的（等子代理、列会话、列编排、看运行记录、看
+// 替 owner 在后台继续做、存下来以后自己生效、或替人去别的会话做事的工具统一「只有 owner、要确认」：子代理的建、改设置、删，
+// 编排的定义、跑、删，定时任务的建、停、启、删，停后台任务（会话之间传话按读别的会话判，见 subagent-sessions.test.ts）。只看不改的（等子代理、列会话、列编排、看运行记录、看
 // 定时任务）定 2 级、不确认。别人的一轮门槛不够，拒绝，owner 关掉确认也一样；owner 的一轮里，owner 在覆盖（authorityOverrides）里把这一项的
 // 确认关掉就免，不关的出卡给 owner 批，没有审批服务时拒绝。
 // 真工具注册表、权限插件、子代理（含编排）与定时任务插件；会话管理、会话设置与网关用替身，记下子代理插件经它们做的事；编排
@@ -59,7 +59,6 @@ nodes:
 /** 只有 owner、要确认的工具与一次合法调用的参数（background_stop 的任务 id 由用例补上） */
 const OWNER_CONFIRM: Array<[string, Record<string, unknown>]> = [
   ['subagent_create', { task: '<任务>' }],
-  ['session_send', { to: CHILD, message: '<追问>' }],
   ['subagent_set_setting', { id: CHILD, key: 'persona', value: '<人设>' }],
   ['subagent_delete', { id: CHILD }],
   ['scheduler_create_job', { name: 'zz-job', content: '提醒', interval: 3600 }],

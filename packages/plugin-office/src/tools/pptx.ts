@@ -562,7 +562,7 @@ export function registerPptTools(
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
-    touches: ['local:read'],
+    touches: ['local:read', 'local:network'],
     async handler(args, callCtx) {
       const state = requireState(String(args.docId));
       const slide = getSlide(state, args.slideNumber as number | undefined);

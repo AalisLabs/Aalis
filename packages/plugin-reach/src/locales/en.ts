@@ -13,7 +13,8 @@ export default defineLocale<Source>()({
   scopeExecRule:
     "Within scope only in the isolated tier; the workspace tier's sandbox can read the whole machine and is online by default, so it is outside scope. The read-only and full tiers have no such line and always use the normal threshold",
   scopeNetworkLabel: 'Network access',
-  scopeNetworkRule: 'A command that goes online is always outside scope and uses the normal threshold',
+  scopeNetworkRule:
+    'Going online is always outside scope and uses the normal threshold, whether a command goes online or a tool downloads from a URL',
   scopeWhere:
     'The “Access tier” session setting: global, platform, platform type, place and this session can each set it; /mode changes this session',
   tierLabel: 'Access tier',
