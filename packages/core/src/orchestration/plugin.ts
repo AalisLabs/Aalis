@@ -278,7 +278,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   #unindex(entry: PluginRecord): void {
     for (const name of entry.spec.required) {
       this.#blocked.get(name)?.delete(entry);
-      this.#requirers.get(name)?.delete(entry);
+      this.#requirers.get(name)!.delete(entry);
     }
   }
 
@@ -493,14 +493,8 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     // 停用着的只换不起：状态条目里取自定义的几项可能变了，评估之后订阅方收到通知
     this.#request();
     if (!entry.enabled) return Promise.resolve(true as const);
-    return this.#restart(entry);
-  }
-
-  /** 重载的后半：关掉在跑的这一次，关完之后与登记一样等新的这一次（见 {@link #landed}） */
-  async #restart(entry: PluginRecord): Promise<true> {
-    await this.#takeDown(entry);
-    await this.#landed(entry);
-    return true;
+    // 关掉在跑的这一次，关完之后与登记一样等新的这一次（见 #landed）
+    return finish(this.#takeDown(entry).then(() => this.#landed(entry)));
   }
 
   /**

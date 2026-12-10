@@ -149,12 +149,6 @@ export class Resources {
     this.#hooks.afterCleanup();
   }
 
-  /** 记一项进行中的工作（交来的 Promise 不拒绝）。关闭的各段不在调用方的栈上结束：同步段途中发起了关闭，拿到的句柄也来得及补登 */
-  #holdInflight(work: Promise<void>): void {
-    const settled: Promise<void> = work.then(() => void this.#inflight.delete(settled));
-    this.#inflight.add(settled);
-  }
-
   /** 每段结束前：等进行中的工作落定，期间新记的一并等 */
   async #settle(): Promise<void> {
     while (this.#inflight.size > 0) await Promise.all(this.#inflight);
@@ -174,7 +168,9 @@ export class Resources {
       () => undefined,
       error => this.#logger.warn(`${label} 撤回拒绝（已忽略）:`, error),
     );
-    this.#holdInflight(settled);
+    // 记进进行中的工作，落定自删。关闭的各段不在调用方的栈上结束：同步段途中发起了关闭，拿到的句柄也来得及补登
+    const held: Promise<void> = settled.then(() => void this.#inflight.delete(held));
+    this.#inflight.add(held);
     return settled;
   }
 
