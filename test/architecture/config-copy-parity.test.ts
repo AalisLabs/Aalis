@@ -115,6 +115,19 @@ describe('core / schema-config 配置拷贝规则对齐', () => {
     }
   });
 
+  it('原型为 null 的对象两边都按纯对象逐层拷，拷出来的是普通对象', () => {
+    const inner = Object.assign(Object.create(null), { b: 2 });
+    const bare = Object.assign(Object.create(null), { a: 1, inner });
+    for (const clone of [cloneFromCore, cloneFromSchema]) {
+      const out = clone({ bare }).bare as { a: number; inner: { b: number } };
+      expect(out).toEqual({ a: 1, inner: { b: 2 } });
+      expect(out).not.toBe(bare);
+      expect(out.inner).not.toBe(inner);
+      expect(Object.getPrototypeOf(out)).toBe(Object.prototype);
+      expect(Object.getPrototypeOf(out.inner)).toBe(Object.prototype);
+    }
+  });
+
   it('数组自己带 constructor（指向数组子类）：两边都拷成普通数组', () => {
     class Weird extends Array<number> {}
     const fixture = { list: Object.assign([1, 2], { constructor: Weird }) };
