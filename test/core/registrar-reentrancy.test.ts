@@ -300,4 +300,49 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     expect(provider.offered, 'the entry after the one that closed the consumer is never offered').toEqual(['first']);
     expect(provider.values()).toEqual([]);
   });
+
+  it('a provider that takes itself offline inside register keeps nothing; the next provider gets the entry（规则 3、11）', async () => {
+    const { app, publish } = world();
+    const first = hub();
+    const second = hub();
+    const offFirst = publish.use(registry, first);
+    const host = activationHost(app);
+    const activation = spawnActivation(host, 'consumer');
+    const bound = host.bind(activation, { registry: optional(registry) }).registry;
+    bound.use.add({ key: 'k', value: 'v', during: () => void offFirst() });
+    expect(first.values(), 'the handle from the provider that left is withdrawn on the spot').toEqual([]);
+    publish.use(registry, second);
+    await tick();
+    expect(second.values()).toEqual(['v']);
+    await closeActivations(host, activation);
+    expect(second.values()).toEqual([]);
+  });
+
+  it('switching away and back inside register keeps the handle the reentrant re-registration took（规则 1、3）', async () => {
+    const { app, publish } = world();
+    const first = hub();
+    const second = hub();
+    publish.use(registry, first);
+    const host = activationHost(app);
+    const activation = spawnActivation(host, 'consumer');
+    const bound = host.bind(activation, { registry: optional(registry) }).registry;
+    let away = false;
+    bound.use.add({
+      key: 'k',
+      value: 'v',
+      during() {
+        if (away) return;
+        away = true;
+        // A higher-priority provider comes and goes while the first register call is still running.
+        publish.use(registry, second, { priority: 1 })();
+      },
+    });
+    expect(first.offered).toEqual(['v', 'v']);
+    expect(first.values(), 'the outer call finds the entry already registered and withdraws its own handle').toEqual([
+      'v',
+    ]);
+    expect(second.values()).toEqual([]);
+    await closeActivations(host, activation);
+    expect(first.values()).toEqual([]);
+  });
 });
