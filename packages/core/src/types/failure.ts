@@ -1,9 +1,9 @@
 // ============================================================
-// failure.ts — core 自己的失败的 code（基础词汇，各层都可引用）
+// failure.ts — core 抛出的失败里带 code 的几种（基础词汇，各层都可引用）
 // ============================================================
 
 /**
- * core 自己抛出的失败带的 `code`：普通 Error 挂上 `code` 与数据属性（Node 惯例），message 是给日志的中文诊断句；
+ * core 抛出的失败里带 `code` 的几种：普通 Error 挂上 `code` 与数据属性（Node 惯例），message 是给日志的中文诊断句；
  * 展示方按 code 给说明（core 不碰字典）。
  * - `exclusive-conflict`：服务为独占登记期间又登记同名提供者；`service`
  * - `service-unavailable`：业务句柄选不到提供者（name 为 `ServiceUnavailableError`）；`service`，钉住的那一家另给 `provider`

@@ -22,7 +22,7 @@ interface PluginEntry {
 
 公开条目不含内部激活记录与依赖表；依赖信息只在 `getStatus()` 条目的 `uses` 里（包含 Core 基础服务）。`getStatus()` 条目同样带 `failure`。
 
-`failure` 可能不可序列化、可能含敏感数据，`enable`、`disable`、`reload` 清掉之前一直留在内存里：展示方只取其中挂的文字对象与 `code`，不整体序列化或下发；要一句说明时用 `@aalis/schema-log` 的 `summarizeError(failure)`（错误消息后接 cause 链各层的首行），`@aalis/api-doctor` 的 `failureText` 按文字对象、`code`、这句摘要的先后取。core 自己的失败是挂 `code` 与数据属性的普通 Error，取值见包根类型 `CoreFailureCode`：
+`failure` 可能不可序列化、可能含敏感数据，`enable`、`disable`、`reload` 清掉之前一直留在内存里：展示方只取其中挂的文字对象与 `code`，不整体序列化或下发；要一句说明时用 `@aalis/schema-log` 的 `summarizeError(failure)`（错误消息后接 cause 链各层的首行），`@aalis/api-doctor` 的 `failureText` 按文字对象、`code`、这句摘要的先后取。core 抛出的失败里，下面两种是挂 `code` 与数据属性的普通 Error（`code` 的取值见包根类型 `CoreFailureCode`）：
 
 | code | 情形 | 数据 |
 |---|---|---|

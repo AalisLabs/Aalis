@@ -57,7 +57,7 @@ export interface ServiceSelection<B> {
   follow(attach: (handle: B) => FollowCleanup): () => void;
   /**
    * 这个服务的提供者或选择可能变了时调用 fn（提供者上线、下线、偏好切换），不说明变了什么：
-   * 回调里重读 `list()`、`present`。登记时不调；每次变化在下一个微任务里调一次，期间的多次变化合并成一次；已退订的、
+   * 回调里重读 `list()`、`present`。登记时不调（一次服务变更送达途中登记的，这一次也调到）；每次变化在下一个微任务里调一次，期间的多次变化合并成一次；已退订的、
    * 本激活已被定下要关的不调；抛错与拒绝只记在本激活名下。返回退订，随这次激活撤回。只跟选中的那一家建资源用 follow
    */
   watch(fn: () => void | Promise<void>): () => void;
