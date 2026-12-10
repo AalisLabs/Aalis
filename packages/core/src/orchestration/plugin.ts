@@ -476,7 +476,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     entry.failure = undefined;
     // 停用着的只换不起：状态条目里取自定义的几项可能变了，评估之后订阅方收到通知
     this.#request();
-    if (!entry.enabled) return Promise.resolve(true as const);
+    if (!entry.enabled) return finish();
     // 关掉在跑的这一次，关完之后与登记一样等新的这一次（见 #landed）
     return finish(this.#takeDown(entry).then(() => this.#landed(entry)));
   }
