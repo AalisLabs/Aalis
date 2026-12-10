@@ -163,7 +163,7 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
 
 配置同步与热重载把在册的每个实例都当作配置文档里的一段来管。绕过发现驱动直接登记（`plugins.register`）的实例也在其中，登记方要照这套约定：
 
-- 实例 id 写成定义名（主实例），或 `定义名:后缀`（定义声明了 `reusable`），不用 `__proto__` / `constructor` / `prototype`。runtime 不查直接登记的 id。
+- 定义名照发现时对包名的要求写：不带 `:`，不是 `root`、空白，或 `__proto__` / `constructor` / `prototype`。实例 id 写成定义名（主实例），或 `定义名:后缀`（定义声明了 `reusable`）。runtime 不查直接登记的定义名与 id。
 - 配置以文档为准：下一次同步时它的配置换成文档里那一段，文档里没有段的按 schema 的默认值建段、写回文件。
 - 后缀实例由文档里的段定义：文档里没有段的后缀实例，下一次热重载时被卸载。
 
