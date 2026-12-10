@@ -180,7 +180,7 @@ describe('清理类迟到登记一律告警并就地执行', () => {
     expect(lines.filter(l => l.includes('late-dispose'))).toEqual([
       expect.stringMatching(/^warn\|.*\[late-dispose\].*就地执行/),
     ]);
-    expect(lines.find(l => l.includes('迟到登记的清理 [late-boom] 执行失败'))).toMatch(/^warn\|/);
+    expect(lines.find(l => l.includes('迟到登记的清理 [late-boom] 撤回抛错'))).toMatch(/^warn\|/);
   });
 
   it('被定下要关之后被拒的登记，同一次激活只记一条告警，点名头一条被拒的；别的激活各记各的（规则 2）', async () => {

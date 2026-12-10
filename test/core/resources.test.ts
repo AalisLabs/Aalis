@@ -95,4 +95,17 @@ describe('Resources', () => {
     });
     expect(withdrawn).toBe(1);
   });
+
+  it('关完之后才登记的异步清理被拒：拒绝被接住并按 label 点名（登记方拿不到这个返回值，没人接就成了进程的 unhandledRejection）', async () => {
+    const { resources, warnings } = world();
+    await resources.close();
+    const late = new Error('late');
+    resources.onDispose(async () => {
+      throw late;
+    }, 'y');
+    await tick();
+    expect(warnings.filter(args => args.includes(late)).map(args => String(args[0]))).toEqual([
+      expect.stringContaining('[y]'),
+    ]);
+  });
 });

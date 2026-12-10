@@ -58,7 +58,7 @@ describe('Resources 每段结束前的等待', () => {
     await life.close();
 
     expect(order).toEqual(['late']);
-    expect(warnings).toEqual(['DisposableChain: 已过了这一段，迟到登记的清理 [late] 就地执行']);
+    expect(warnings).toEqual(['激活 "t" 已过了这一段，迟到登记的清理 [late] 就地执行']);
   });
 });
 

@@ -3,14 +3,14 @@ import { describe, expect, it } from 'vitest';
 import { type CleanupReporter, DisposableChain } from '../../packages/core/src/kernel/disposable-chain.js';
 
 const silent: CleanupReporter = { warn() {} };
-/** 链交给使用方记着的异步清理 */
-const held: Promise<void>[] = [];
-const hold = (work: Promise<void>) => void held.push(work);
+/** 链取走之后才登记、交给使用方的清理 */
+const handed: Array<[fn: () => unknown, label?: string]> = [];
+const late = (fn: () => unknown, label?: string) => void handed.push([fn, label]);
 
 describe('DisposableChain', () => {
   it('逆序执行清理函数', async () => {
     const order: number[] = [];
-    const chain = new DisposableChain(silent, hold);
+    const chain = new DisposableChain(silent, late);
     chain.push(() => order.push(1));
     chain.push(() => order.push(2));
     chain.push(() => order.push(3));
@@ -21,7 +21,7 @@ describe('DisposableChain', () => {
   it('单个清理函数异常不中断其他（被 swallow）', async () => {
     const order: number[] = [];
     const warned: unknown[][] = [];
-    const chain = new DisposableChain({ warn: (...args) => void warned.push(args) }, hold);
+    const chain = new DisposableChain({ warn: (...args) => void warned.push(args) }, late);
     chain.push(() => order.push(1));
     chain.push(() => {
       throw new Error('boom');
@@ -33,21 +33,32 @@ describe('DisposableChain', () => {
     expect(warned).toHaveLength(1);
   });
 
-  it('取走后再 push 立即执行，异步返回值交给使用方', async () => {
-    const chain = new DisposableChain(silent, hold);
+  it('取走后再 push：链不收也不执行，连同 label 交给使用方', async () => {
+    const chain = new DisposableChain(silent, late);
     await chain.disposeAsync();
+    handed.length = 0;
     let ran = false;
-    held.length = 0;
-    chain.push(async () => {
+    const fn = () => {
       ran = true;
+    };
+    chain.push(fn, 'late');
+    expect([handed, ran, chain.labels()]).toEqual([[[fn, 'late']], false, []]);
+  });
+
+  it('没给 label 的清理被拒：告警按它在链里的位置点名', async () => {
+    const messages: string[] = [];
+    const chain = new DisposableChain({ warn: message => void messages.push(message) }, late);
+    chain.push(() => {});
+    chain.push(async () => {
+      throw new Error('unnamed');
     });
-    expect(ran).toBe(true);
-    expect(held).toHaveLength(1);
+    await chain.disposeAsync();
+    expect(messages).toEqual(['DisposableChain: dispose 抛出，已忽略 [#1]:']);
   });
 
   it('重复 disposeAsync 无副作用', async () => {
     const order: number[] = [];
-    const chain = new DisposableChain(silent, hold);
+    const chain = new DisposableChain(silent, late);
     chain.push(() => order.push(1));
     await chain.disposeAsync();
     await chain.disposeAsync();
@@ -56,7 +67,7 @@ describe('DisposableChain', () => {
 
   it('remove 精确移除登记项不执行', async () => {
     const order: number[] = [];
-    const chain = new DisposableChain(silent, hold);
+    const chain = new DisposableChain(silent, late);
     const fn = () => order.push(99);
     chain.push(() => order.push(1));
     chain.push(fn);
@@ -68,7 +79,7 @@ describe('DisposableChain', () => {
   it('dispose 期间清理项移除同链的其他项：取走时在表里的项照旧各执行一次', async () => {
     // 激活关闭时，链上撤回登记的清理项会 remove 自己或别的项
     const order: number[] = [];
-    const chain = new DisposableChain(silent, hold);
+    const chain = new DisposableChain(silent, late);
     const a = () => order.push(1);
     const b = () => order.push(2);
     chain.push(a);
@@ -89,7 +100,7 @@ describe('DisposableChain.disposeAsync', () => {
 
   it('异步项按逆序串行完成（后一项等前一项 settle）', async () => {
     const order: string[] = [];
-    const chain = new DisposableChain(silent, hold);
+    const chain = new DisposableChain(silent, late);
     chain.push(async () => {
       order.push('a:start');
       await sleep(20);

@@ -3,19 +3,13 @@ export interface CleanupReporter {
   warn(message: string, ...args: unknown[]): void;
 }
 
-/** 链取走后才登记、就地执行的异步清理交给使用方记着：它之后还有哪一段要结束，就在那一段结束前等（交出的 Promise 不会拒绝，拒绝链已上报） */
-type Hold = (work: Promise<void>) => void;
+/** 链取走后才登记的清理不进链，原样交给使用方处置：它握着资源，不能忽略 */
+type Late = (fn: () => unknown, label?: string) => void;
 
 interface Entry {
   fn: () => unknown;
   /** 可选来源标注，仅用于诊断日志（抛错时点名是哪一项）。 */
   label?: string;
-}
-
-/** 诊断用的条目标识：有 label 用 label，否则退到链内序号；两者都没有则不加缀。 */
-function describe(label?: string, index?: number): string {
-  if (label) return ` [${label}]`;
-  return index === undefined ? '' : ` [#${index}]`;
 }
 
 /**
@@ -57,37 +51,17 @@ export class DisposableChain {
   /** 链是否已被取走（见 disposeAsync） */
   #disposed = false;
   readonly #logger: CleanupReporter;
-  readonly #hold: Hold;
+  readonly #late: Late;
 
-  constructor(logger: CleanupReporter, hold: Hold) {
+  constructor(logger: CleanupReporter, late: Late) {
     this.#logger = logger;
-    this.#hold = hold;
+    this.#late = late;
   }
 
-  /**
-   * 追加一个清理函数。链已取走后追加会立刻执行并记一条 warn（迟到的登记多半是登记方的时序问题，但握着资源，不能忽略）；
-   * 抛错与拒绝记 warn，异步返回值交给使用方（见 {@link Hold}）。
-   * 登记方拿不到这个返回值：拒绝必须在这里接住，否则成了进程的 unhandledRejection。
-   */
+  /** 追加一个清理函数。链已取走后追加的交给使用方（见 {@link Late}） */
   push(fn: () => unknown, label?: string): void {
-    if (!this.#disposed) {
-      this.#items.push({ fn, label });
-      return;
-    }
-    const who = describe(label);
-    this.#logger.warn(`DisposableChain: 已过了这一段，迟到登记的清理${who} 就地执行`);
-    try {
-      const ret = fn();
-      if (isThenable(ret)) {
-        const work = Promise.resolve(ret).then(
-          () => undefined,
-          err => this.#logger.warn(`DisposableChain: 异步清理拒绝，已忽略${who}:`, err),
-        );
-        this.#hold(work);
-      }
-    } catch (err) {
-      this.#logger.warn(`DisposableChain: 迟到登记的清理${who} 执行失败:`, err);
-    }
+    if (this.#disposed) this.#late(fn, label);
+    else this.#items.push({ fn, label });
   }
 
   /** 链序标签名单（未命名项为 undefined 占位）。供测试读的方法，纯读不执行。 */
@@ -118,7 +92,8 @@ export class DisposableChain {
         const ret = items[i].fn();
         if (isThenable(ret)) await ret;
       } catch (err) {
-        this.#logger.warn(`DisposableChain: dispose 抛出，已忽略${describe(items[i].label, i)}:`, err);
+        // 点名是哪一项：有 label 用 label，否则用链内序号
+        this.#logger.warn(`DisposableChain: dispose 抛出，已忽略 [${items[i].label || `#${i}`}]:`, err);
       }
     }
   }

@@ -47,9 +47,15 @@ export class Resources {
     this.#id = id;
     this.#logger = logger;
     this.#hooks = hooks;
-    const hold = (work: Promise<void>): void => this.#holdInflight(work);
-    this.withdrawals = new DisposableChain(logger, hold);
-    this.disposables = new DisposableChain(logger, hold);
+    // 链取走之后才登记的：记一条 warn（多半是登记方的时序问题）并当场执行，与撤回走同一条路。登记方拿不到它的返回值，
+    // 拒绝在那里接住，异步的部分在这一段结束前等
+    const late = (fn: () => unknown, label?: string): void => {
+      const what = `迟到登记的清理${label ? ` [${label}]` : ''}`;
+      this.#logger.warn(`激活 "${this.#id}" 已过了这一段，${what} 就地执行`);
+      this.withdraw(fn, what);
+    };
+    this.withdrawals = new DisposableChain(logger, late);
+    this.disposables = new DisposableChain(logger, late);
   }
 
   /** 关闭标记已设 */
@@ -154,7 +160,7 @@ export class Resources {
     while (this.#inflight.size > 0) await Promise.all(this.#inflight);
   }
 
-  /** 清理异常就地隔离；异步的部分交回它的落定（不拒绝，拒绝已记下），并在这一段结束前等待。 */
+  /** 当场执行一项撤回或迟到登记的清理：异常就地隔离；异步的部分交回它的落定（不拒绝，拒绝已记下），并在这一段结束前等待。 */
   withdraw(off: () => unknown, label: string): Promise<void> | undefined {
     let result: unknown;
     try {
