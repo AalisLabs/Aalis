@@ -28,7 +28,8 @@ const SOURCE = {
   // 插件包没加载上的原因（插件来源的 loadFailure）
   noPluginDefinition: '入口没有默认导出插件定义',
   definitionNameMismatch: '定义的 name 是 "{name}"，与包名不同',
-  unusablePackageName: '包名不能作插件名：不能带 ":"，不能是 "root" 或空串',
+  unusablePackageName:
+    '包名不能作插件名：不能带 ":"，不能是 "root"、空白，或 "__proto__" / "constructor" / "prototype"',
   // 写进配置文件的说明（见 config-notes.ts）
   configHeader: '两行配置之间的整行注释由系统按各项的说明生成，写盘时会改写；要留话请写在行尾（键: 值  # 留言）',
   noteLabeled: '{label}：{description}',

@@ -1,6 +1,6 @@
 import { declaredProvidesOf, type PluginSourceService } from '@aalis/api-plugin-source';
 import { type App, type Logger, lifecycle, type PluginDefinition } from '@aalis/core';
-import { parseInstanceId } from '@aalis/schema-config';
+import { isUnsafeConfigKey, parseInstanceId } from '@aalis/schema-config';
 import { type TextRef, textOf } from '@aalis/schema-i18n';
 import type { ConfigStore } from './config-store.js';
 import { describeDangling } from './secrets.js';
@@ -183,7 +183,8 @@ export function createPluginDiscovery(
   /**
    * 导入一批描述符，交回导入成了的定义与各自的描述符；单个失败只记该条，不拖累其余。
    * 插件名即包名，是登记的身份、配置文档里的键。包名不能作插件名的最先拒载：带 `:` 的会被读成另一个插件的后缀实例
-   * （{@link parseInstanceId}），`root` 与空串是内核留给宿主根的实例 id 与位次。名字已登记的、同一批里已导入过同名一份的，
+   * （{@link parseInstanceId}），`root` 与空串是内核留给宿主根的实例 id 与位次，纯空白的在文档里认不出来，
+   * `__proto__` / `constructor` / `prototype` 不能当文档的键。名字已登记的、同一批里已导入过同名一份的，
    * 在导入之前跳过；导入后定义名与包名不同的拒载。只有导入成了的那份占名：前面的没导入成（导入失败、拒载）时照常导入后面同名的
    */
   async function importAll(
@@ -193,9 +194,16 @@ export function createPluginDiscovery(
     const imported = new Map<PluginDefinition, PluginDescriptor>();
     const seen = new Map<string, PluginDescriptor>();
     for (const desc of descriptors) {
-      if (desc.name === '' || desc.name === 'root' || parseInstanceId(desc.name).suffix !== undefined) {
+      if (
+        desc.name.trim() === '' ||
+        desc.name === 'root' ||
+        parseInstanceId(desc.name).suffix !== undefined ||
+        isUnsafeConfigKey(desc.name)
+      ) {
         failures.set(desc.name, t('unusablePackageName'));
-        log.error(`插件包 "${desc.name}" 的包名不能作插件名（不能带 ":"，不能是 "root" 或空串），已拒绝加载`);
+        log.error(
+          `插件包 "${desc.name}" 的包名不能作插件名（不能带 ":"，不能是 "root"、空白，或 "__proto__" / "constructor" / "prototype"），已拒绝加载`,
+        );
         continue;
       }
       if (app.plugins.getPlugin(desc.name)) {
@@ -219,7 +227,7 @@ export function createPluginDiscovery(
 
   /**
    * 备好一批导入出来的定义的登记项，与登记在同一个同步段里调：导入之后来源撤掉了的在这里丢掉，之后到登记没有间隙。
-   * 单个失败（含 id 撞上危险键、文档拒取）只记该条。跳过、拒载与丢掉都在 prepare 之前：留给 core 去拒收为时已晚，
+   * 单个失败（如定义的 configSchema 读不了）只记该条。跳过、拒载与丢掉都在 prepare 之前：留给 core 去拒收为时已晚，
    * 它们的 schema 已同步进同名的配置段。prepare 整批调用一次
    */
   function registrations(imported: Map<PluginDefinition, PluginDescriptor>): Registration[] {

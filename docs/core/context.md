@@ -22,7 +22,7 @@ export default definePlugin({
 
 `definePlugin` 在模块加载时校验声明表（`uses` 每一项都是描述符或 `optional()` 包装）并原样返回，好让 `apply` 的参数类型从 `uses` 推导出来。加载器只接受 **default 导出的定义对象**。
 
-core 不看 `name` 与 `instanceId` 的写法，只要求实例 id 没被占用：宿主根占着 `root` 与空串，已登记的各占各的。插件名与包名一致、包名不带 `:` 也不与宿主根占着的两个相同、多实例写成 `name:suffix`、不用 `__proto__` 这类键，是宿主 `@aalis/runtime` 的规矩，由它在发现与读写配置文档时查。手写、未经 `definePlugin` 的对象在 `register` 还会再做一遍定义校验：校验失败（含定义里有另一份 `@aalis/core` 造的描述符或 `optional` 包装）返回 `false` 并记 error，不抛错。定义期 `definePlugin` 抛错；登记期不抛、返回 `false`。
+core 不看 `name` 与 `instanceId` 的写法，只要求实例 id 没被占用：宿主根占着 `root` 与空串，已登记的各占各的。插件名与包名一致、包名不带 `:` 也不与宿主根占着的两个相同、多实例写成 `name:suffix`、不用 `__proto__` 这类键，是宿主 `@aalis/runtime` 的规矩，由它在发现与读写配置文档时查；在它之下直接登记的实例要自己照这套写法（见 [Node 宿主](../architecture/runtime.md) 的「直接登记的实例」）。手写、未经 `definePlugin` 的对象在 `register` 还会再做一遍定义校验：校验失败（含定义里有另一份 `@aalis/core` 造的描述符或 `optional` 包装）返回 `false` 并记 error，不抛错。定义期 `definePlugin` 抛错；登记期不抛、返回 `false`。
 
 字段：
 

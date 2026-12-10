@@ -409,7 +409,7 @@ describe('按配置文档登记', () => {
     expect(app.plugins.getPlugin('c')?.config).toEqual({ k: 3 });
   });
 
-  it('实例 id 撞上危险键、文档拒取时只记该条，其余照常登记', async () => {
+  it('备登记项时出错（定义的 configSchema 读不了）只记该条，其余照常登记', async () => {
     const errors: string[] = [];
     const logger: Logger = {
       debug() {},
@@ -419,21 +419,27 @@ describe('按配置文档登记', () => {
       child: () => logger,
     };
     const { app, discovery } = world({}, logger);
-    // 手写定义绕过 definePlugin 的定义期校验；自定义加载器可能交来这种东西
-    const unsafe = { name: 'constructor', apply() {} } as PluginDefinition;
+    // 手写定义：自定义加载器可能交来这种东西
+    const broken = {
+      name: 'broken',
+      get configSchema(): never {
+        throw new Error('schema 读不了');
+      },
+      apply() {},
+    } as PluginDefinition;
     const loader: PluginLoader = {
       async discover() {
         return [
-          { name: 'constructor', source: 'stub' },
+          { name: 'broken', source: 'stub' },
           { name: 'fine', source: 'stub' },
         ];
       },
       async load(desc) {
-        return desc.name === 'constructor' ? unsafe : definePlugin({ name: 'fine', apply() {} });
+        return desc.name === 'broken' ? broken : definePlugin({ name: 'fine', apply() {} });
       },
     };
     await discovery(loader).loadAll();
-    expect(errors).toContain('加载插件 "constructor" 失败:');
+    expect(errors).toContain('加载插件 "broken" 失败:');
     expect(app.plugins.getPlugin('fine')?.state).toBe('active');
   });
 });
@@ -482,13 +488,22 @@ describe('插件名即包名', () => {
     expect(imports.get('/squatter')).toBeUndefined();
     expect(app.plugins.getPlugin('zz-multi:b')?.definition).toBe(multi);
     expect(app.plugins.getPlugin('zz-multi:b')?.config).toEqual({ apiKey: 'K' });
-    expect(errors).toEqual(['插件包 "zz-multi:b" 的包名不能作插件名（不能带 ":"，不能是 "root" 或空串），已拒绝加载']);
+    expect(errors).toEqual([
+      '插件包 "zz-multi:b" 的包名不能作插件名（不能带 ":"，不能是 "root"、空白，或 "__proto__" / "constructor" / "prototype"），已拒绝加载',
+    ]);
     expect(resolveText(source.loadFailure('zz-multi:b') as TextRef, ['en'])).toBe(
-      'the package name cannot be a plugin name: it must not contain ":" and must not be "root" or empty',
+      'the package name cannot be a plugin name: it must not contain ":" and must not be "root", blank, or one of "__proto__" / "constructor" / "prototype"',
     );
   });
 
-  it.each(['root', ''])('包名是 %j（内核留给宿主根的）：导入之前拒载并记下原因，不把它的配置段写进文档', async name => {
+  it.each([
+    'root',
+    '',
+    '  ',
+    '__proto__',
+    'constructor',
+    'prototype',
+  ])('包名是 %j（内核留给宿主根的、空白的、不能当配置文档的键的）：导入之前拒载并记下原因，不把它的配置段写进文档', async name => {
     const { logger, errors, warnings } = recording();
     const { app, store } = world({}, logger);
     const definition = definePlugin({
@@ -502,7 +517,9 @@ describe('插件名即包名', () => {
     expect(imports.get('/reserved')).toBeUndefined();
     expect(store.get('plugins')).toEqual({});
     expect(warnings).toEqual([]);
-    expect(errors).toEqual([`插件包 "${name}" 的包名不能作插件名（不能带 ":"，不能是 "root" 或空串），已拒绝加载`]);
+    expect(errors).toEqual([
+      `插件包 "${name}" 的包名不能作插件名（不能带 ":"，不能是 "root"、空白，或 "__proto__" / "constructor" / "prototype"），已拒绝加载`,
+    ]);
     expect(source.loadFailure(name)).toBeDefined();
   });
 
@@ -950,8 +967,14 @@ describe('没加载上的原因', () => {
         'zz-throws-localized': { throws: new TextError(runtimeText('unsafePluginId', { id: 'zz-x' })) },
         'zz-no-default': null,
         'zz-misnamed': fine('zz-other'),
-        // 手写定义绕过 definePlugin 的定义期校验：实例 id 撞上危险键，文档拒取
-        constructor: { name: 'constructor', apply() {} } as PluginDefinition,
+        // 手写定义：configSchema 读不了，备登记项时出错
+        'zz-broken': {
+          name: 'zz-broken',
+          get configSchema(): never {
+            throw new Error('schema 读不了');
+          },
+          apply() {},
+        } as PluginDefinition,
         'zz-fine': fine('zz-fine'),
       }),
     );
@@ -965,7 +988,7 @@ describe('没加载上的原因', () => {
     expect(inEnglish(source.loadFailure('zz-misnamed'))).toBe(
       'the definition is named "zz-other", which differs from the package name',
     );
-    expect(inEnglish(source.loadFailure('constructor'))).toBe('Invalid plugin id: constructor');
+    expect(source.loadFailure('zz-broken')).toBe('schema 读不了');
     expect(app.plugins.getPlugin('zz-fine')?.state).toBe('active');
     expect(source.loadFailure('zz-fine')).toBeUndefined();
     expect(source.loadFailure('zz-never-seen')).toBeUndefined();

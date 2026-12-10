@@ -239,7 +239,7 @@ it('required 依赖到场后激活', async () => {
 |---|---|
 | 一个独立插件实例（默认）| `app.plugin(definition, cfg)` |
 | 按会话/租户差异化配置或服务 | **键控解析**：按 key 查表（参考会话设置的读取器 `fields.get(sessionId)`），不需要上下文隔离 |
-| 同一份定义跑多套独立配置 | 以另一个实例 id 再登记一次：`app.plugin(definition, cfg, '<实例 id>')`（插件内经 `plugins.register` 同签名）；要由宿主按配置文档的 `name:suffix` 段登记，定义声明 `reusable: true`。每个实例是独立的一条登记，各有自己的激活。约束见第 4 节 |
+| 同一份定义跑多套独立配置 | `@aalis/runtime` 宿主下：定义声明 `reusable: true`，在配置文档里加 `name:suffix` 段，宿主按段登记，实例与它的配置都以文档为准。自己组装、不接配置同步的宿主：以另一个实例 id 再登记一次 `app.plugin(definition, cfg, '<实例 id>')`。每个实例是独立的一条登记，各有自己的激活。约束见第 4 节 |
 | 完全独立的事件总线 / 日志通道 / 服务容器 | `new App({ logger })` 新建 App；日志通道随各自注入的 logger |
 
 宿主取根激活绑定用 `app.bind(uses)`，与插件同一套描述符；登记归属根激活、随 App 停止撤回。插件拿的是自己激活的绑定，不复用这里的。
