@@ -26,6 +26,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 // 项目指令文件：项目会话里从项目根往下到当前目录，每层目录取插件配置 instructionFiles 里第一个存在的文件，按层次拼进提示词，
 // 全局的 AALIS.md（存储里触及的内容目录）放在最前、只在项目会话里读；这个会话自己读不到的（关闭档、指向读写都要批的路径）不带。
+// 全局的与项目根那一层放在历史之前；项目根往下随当前目录变的那几层另一块，放在历史之后，cd 不改历史之前的部分。
 // /init 让她在项目根写 AALIS.md：以敲它的人的身份起一轮带说明的输入，写这个文件照判定，非全权档要申请。
 // ════════════════════════════════════════════════════════════
 
@@ -82,13 +83,18 @@ async function start(
   const sm = host.sessionManager.use;
   const project = dir(join(dirs.user, 'proj'));
   const session = await projectSession(sm, project);
-  /** 这个会话在 platform（缺省 webui）上的一轮交给模型的项目指令（各块），没有时为 null */
-  const instructions = async (sessionId = session, platform = 'webui') => {
-    const entry = bound.contributions.use.collect('agent:prompt').find(each => each.key === `${REACH}/instructions`);
+  /** 这个会话在 platform（缺省 webui）上的一轮里，局部 id 为 id 的那份贡献交给模型的各块，没有时为 null */
+  const built = async (id: string, sessionId: string, platform: string) => {
+    const entry = bound.contributions.use.collect('agent:prompt').find(each => each.key === `${REACH}/${id}`);
     const spec = entry?.spec as PromptContribution | undefined;
-    if (!spec) throw new Error('没有登记项目指令');
+    if (!spec) throw new Error(`没有登记 ${id}`);
+    expect(spec.anchor).toBe(id === 'instructions' ? 'knowledge' : 'turn-context');
     return spec.build({ sessionId, platform, inputs: [], dryRun: false, messages: [] });
   };
+  /** 放在历史之前的项目指令：全局的与项目根那一层 */
+  const instructions = (sessionId = session, platform = 'webui') => built('instructions', sessionId, platform);
+  /** 放在历史之后的项目指令：项目根往下到当前目录的那几层 */
+  const dirInstructions = (sessionId = session, platform = 'webui') => built('dir-instructions', sessionId, platform);
   /** 以 who 的身份在 sessionId 里执行一行指令；userId 为 undefined 时是注入的指令 */
   const run = async (who: { platform: string; userId?: string }, sessionId: string, line: string) => {
     const parsed = bound.commands.use.parseCommand(`/${line}`);
@@ -125,6 +131,7 @@ async function start(
     project,
     session,
     instructions,
+    dirInstructions,
     run,
     injected,
     gate,
@@ -138,8 +145,8 @@ async function start(
 }
 
 describe('项目指令文件', () => {
-  it('从项目根往下到当前目录，每层取列表里第一个存在的文件，按层次拼，全局的在最前', async () => {
-    const { sm, project, session, instructions, global } = await start();
+  it('从项目根往下到当前目录，每层取列表里第一个存在的文件，按层次拼，全局的在最前；项目根往下的那几层放在历史之后', async () => {
+    const { sm, project, session, instructions, dirInstructions, global } = await start();
     put(join(project, 'AALIS.md'), '根的指令');
     put(join(project, 'AGENTS.md'), '根的另一份，有 AALIS.md 时不取');
     put(join(project, 'a', 'AGENTS.md'), 'a 的指令');
@@ -147,27 +154,32 @@ describe('项目指令文件', () => {
     put(join(project, 'a', 'b', 'c', 'AALIS.md'), 'c 的指令');
     put(join(project, 'other', 'AALIS.md'), '不在当前目录这条路上');
     put(global, '全局的指令');
+    expect(await dirInstructions()).toBeNull();
     await sm.setCurrentDir(session, join(project, 'a', 'b', 'c'));
     expect(await instructions()).toEqual([
       `全局指令（${global}）：\n全局的指令`,
       `项目指令（${join(project, 'AALIS.md')}）：\n根的指令`,
+    ]);
+    expect(await dirInstructions()).toEqual([
       `项目指令（${join(project, 'a', 'AGENTS.md')}）：\na 的指令`,
       `项目指令（${join(project, 'a', 'b', 'c', 'AALIS.md')}）：\nc 的指令`,
     ]);
   });
 
   it('当前目录不在项目根里时只取项目根那一层；没有任何指令文件时不交料', async () => {
-    const { sm, project, session, instructions } = await start();
+    const { sm, project, session, instructions, dirInstructions } = await start();
     expect(await instructions()).toBeNull();
     put(join(project, 'AALIS.md'), '根的指令');
     const elsewhere = dir(join(dirs.base, 'elsewhere'));
     put(join(elsewhere, 'AALIS.md'), '别处的');
     await sm.setCurrentDir(session, elsewhere);
     expect(await instructions()).toEqual([`项目指令（${join(project, 'AALIS.md')}）：\n根的指令`]);
+    expect(await dirInstructions()).toBeNull();
     // 项目根的上级同样不在项目根里
     put(join(dirs.user, 'AALIS.md'), '上级的');
     await sm.setCurrentDir(session, dirs.user);
     expect(await instructions()).toEqual([`项目指令（${join(project, 'AALIS.md')}）：\n根的指令`]);
+    expect(await dirInstructions()).toBeNull();
   });
 
   it('按配置的列表与它的先后取：默认不读 CLAUDE.md，加进列表才读', async () => {
@@ -190,19 +202,22 @@ describe('项目指令文件', () => {
     expect(await instructions()).toEqual([expect.stringContaining('agents')]);
   });
 
-  it('当前目录被换成了文件：那一层没有，上面的照取；某一层读不到（没有权限）时这一轮不交料，报错', async () => {
-    const { sm, project, session, instructions } = await start();
+  it('当前目录被换成了文件：那一层没有，上面的照取；某一层读不到（没有权限）时那一块这一轮不交料，报错', async () => {
+    const { sm, project, session, instructions, dirInstructions } = await start();
     put(join(project, 'AALIS.md'), '根的指令');
-    const a = dir(join(project, 'a'));
-    await sm.setCurrentDir(session, a);
+    put(join(project, 'a', 'b', 'AALIS.md'), 'b 的指令');
+    const a = join(project, 'a');
+    await sm.setCurrentDir(session, join(a, 'b'));
     rmSync(a, { recursive: true });
     writeFileSync(a, '');
     expect(await instructions()).toEqual([expect.stringContaining('根的指令')]);
+    expect(await dirInstructions()).toBeNull();
     rmSync(a);
-    dir(a);
+    put(join(a, 'b', 'AALIS.md'), 'b 的指令');
     chmodSync(a, 0o000);
     try {
-      await expect(instructions()).rejects.toThrow('EACCES');
+      expect(await instructions()).toEqual([expect.stringContaining('根的指令')]);
+      await expect(dirInstructions()).rejects.toThrow('EACCES');
     } finally {
       chmodSync(a, 0o755);
     }
@@ -225,15 +240,14 @@ describe('项目指令文件', () => {
   });
 
   it('子会话随根会话的场所，按它自己的当前目录取', async () => {
-    const { sm, project, session, instructions } = await start();
+    const { sm, project, session, instructions, dirInstructions } = await start();
     put(join(project, 'AALIS.md'), '根的指令');
     put(join(project, 'sub', 'AALIS.md'), 'sub 的指令');
     const child = await sm.createChildSession(session, {});
     await sm.setCurrentDir(child.id, join(project, 'sub'));
-    expect(await instructions(child.id)).toEqual([
-      expect.stringContaining('根的指令'),
-      expect.stringContaining('sub 的指令'),
-    ]);
+    expect(await instructions(child.id)).toEqual([expect.stringContaining('根的指令')]);
+    expect(await dirInstructions(child.id)).toEqual([expect.stringContaining('sub 的指令')]);
+    expect(await dirInstructions()).toBeNull();
   });
 
   it('父会话链断了的子会话不带：读回的坏数据里父会话不认它，它的场所虽是项目，它没有本地效果', async () => {
@@ -246,12 +260,12 @@ describe('项目指令文件', () => {
       updatedAt: 1,
       ...more,
     });
-    const { instructions } = await start(
+    const { instructions, dirInstructions } = await start(
       {},
       {
         stored: {
-          'zz-root': row('zz-root', { workspace: 'w1' }),
-          'zz-orphan': row('zz-orphan', { parentId: 'zz-root' }),
+          'zz-root': row('zz-root', { workspace: 'w1', currentDir: join(project, 'a') }),
+          'zz-orphan': row('zz-orphan', { parentId: 'zz-root', currentDir: join(project, 'a') }),
         },
         places: {
           'workspace:w1': { key: 'workspace:w1', kind: 'workspace', root: project, createdAt: 1, updatedAt: 1 },
@@ -259,21 +273,28 @@ describe('项目指令文件', () => {
       },
     );
     put(join(project, 'AALIS.md'), '根的指令');
+    put(join(project, 'a', 'AALIS.md'), 'a 的指令');
     expect(await instructions('zz-root')).toEqual([expect.stringContaining('根的指令')]);
+    expect(await dirInstructions('zz-root')).toEqual([expect.stringContaining('a 的指令')]);
     expect(await instructions('zz-orphan')).toBeNull();
+    expect(await dirInstructions('zz-orphan')).toBeNull();
   });
 
   it('这个会话自己读不到的不带：指向读写都要批的路径的不带，关闭档里项目的都不带（全局的照带）', async () => {
-    const { project, instructions, global, setTier } = await start();
+    const { sm, session, project, instructions, dirInstructions, global, setTier } = await start();
     const key = put(join(dirs.user, '.ssh', 'id_ed25519'), 'PRIVATE KEY');
     symlinkSync(key, join(project, 'AALIS.md'));
     put(join(project, 'a', 'AALIS.md'), 'a 的指令');
+    symlinkSync(key, join(dir(join(project, 'a', 'b')), 'AALIS.md'));
+    await sm.setCurrentDir(session, join(project, 'a', 'b'));
     expect(await instructions()).toBeNull();
+    expect(await dirInstructions()).toEqual([expect.stringContaining('a 的指令')]);
     put(global, '全局的指令');
     put(join(project, 'AGENTS.md'), '有 AALIS.md 时不取');
     expect(await instructions()).toEqual([`全局指令（${global}）：\n全局的指令`]);
     await setTier('off');
     expect(await instructions()).toEqual([`全局指令（${global}）：\n全局的指令`]);
+    expect(await dirInstructions()).toBeNull();
   });
 });
 

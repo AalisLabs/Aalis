@@ -16,21 +16,24 @@ export function instructionFileProblem(entry: string): TextRef | undefined {
     : undefined;
 }
 
+/** 项目根往下到当前目录、不含项目根的各层目录，按层次（cwd 不在 root 下时没有；两者都是真实路径） */
+export function layersBelow(root: string, cwd: string): string[] {
+  const rel = relative(root, cwd);
+  const inside = rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+  const layers: string[] = [];
+  if (inside) for (const segment of rel.split(sep)) layers.push(join(layers[layers.length - 1] ?? root, segment));
+  return layers;
+}
+
 /**
- * 项目指令：从 root 往下到 cwd 的各层（两头都算，cwd 不在 root 里时只有 root；两者都是真实路径），每层取 names 里第一个存在
- * 的文件（链接按指向的算）。readable 给出这个会话读得到时要读的真实路径，读不到的那一层不带、也不改取列表里的下一个。按层次
- * 给出路径与正文
+ * 项目指令：layers 的各层目录按先后，每层取 names 里第一个存在的文件（链接按指向的算）。readable 给出这个会话读得到时要读的
+ * 真实路径，读不到的那一层不带、也不改取列表里的下一个。按层次给出路径与正文
  */
 export async function projectInstructions(
-  root: string,
-  cwd: string,
+  layers: readonly string[],
   names: readonly string[],
   readable: (path: string) => Promise<string | undefined>,
 ): Promise<{ path: string; text: string }[]> {
-  const rel = relative(root, cwd);
-  const inside = rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
-  const layers = [root];
-  if (inside) for (const segment of rel.split(sep)) layers.push(join(layers[layers.length - 1]!, segment));
   const found: { path: string; text: string }[] = [];
   for (const layer of layers) {
     const path = await firstFileIn(layer, names);

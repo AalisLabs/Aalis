@@ -38,7 +38,7 @@ import { TextError, type TextRef, textLines, textOf, toSource } from '@aalis/sch
 import { issueCredential } from './credential.js';
 import { type GuardContext, guardField, guardRules, type ReachPaths } from './guards.js';
 import { canonicalPath, codeDirsOf, entryOf, formOf, gitDirOf, realOf, realRootsOf } from './host-dirs.js';
-import { instructionFileProblem, projectInstructions } from './instructions.js';
+import { instructionFileProblem, layersBelow, projectInstructions } from './instructions.js';
 import { loginEnvs } from './process-env.js';
 import { SWEEP_EVERY_MS, sessionTmpOf, sweepSessionTmp } from './session-tmp.js';
 import { t } from './texts.js';
@@ -519,9 +519,21 @@ async function run(caps: Caps): Promise<void> {
     return sm.listWorkspaces().find(each => place.key === `workspace:${each.id}`)?.root;
   }
 
-  // 项目指令，只在项目会话里交料：全局的 AALIS.md（本插件的内容目录里，宿主的设置，不经判定）在最前；项目里的按配置的文件名
-  // 逐层取，这个会话读不到的（关闭档、指向读写都要批的）不带。会话级，放在历史之前；改了文件、cd 进出放着指令文件的目录或改了
-  // 档位，下一轮才变
+  /** 这个会话在 platform 上读得到的项目指令（layers 各层的），每个文件一块；读不到的（关闭档、指向读写都要批的）不带 */
+  async function projectBlocks(sessionId: string, platform: string | undefined, layers: readonly string[]) {
+    // 当前目录是项目根或在项目外时没有要读的层，不去算触及（要往上找 .git、取真实路径，每轮都会白做）
+    if (layers.length === 0) return [];
+    const reachNow = await reachOf(sessionId, platform ?? 'unknown');
+    const found = await projectInstructions(layers, cfg.instructionFiles, async path => {
+      const real = await realOf(path, lists.platform);
+      return judgeReach(reachNow(), { effect: 'read', path: real }).verdict === 'allow' ? real : undefined;
+    });
+    return found.map(({ path, text }) => `项目指令（${path}）：\n${text}`);
+  }
+
+  // 项目指令，只在项目会话里交料，分两块。全局的 AALIS.md（本插件的内容目录里，宿主的设置，不经判定）与项目根那一层放在历史
+  // 之前，改了文件或档位下一轮才变；项目根往下到当前目录的那几层随 cd 变，另一块放在历史之后：放在历史之前的话，cd 进出放着
+  // 指令文件的目录时历史之前的部分就对不上服务商的前缀缓存
   caps.contributions.use.contribute('agent:prompt', {
     id: 'instructions',
     anchor: 'knowledge',
@@ -538,13 +550,23 @@ async function run(caps: Caps): Promise<void> {
           throw err;
         },
       );
-      const reachNow = await reachOf(sessionId, view.platform ?? 'unknown');
-      const cwd = sm.getSession(sessionId)?.currentDir ?? root;
-      const project = await projectInstructions(root, cwd, cfg.instructionFiles, async path => {
-        const real = await realOf(path, lists.platform);
-        return judgeReach(reachNow(), { effect: 'read', path: real }).verdict === 'allow' ? real : undefined;
-      });
-      const blocks = [...global, ...project.map(({ path, text }) => `项目指令（${path}）：\n${text}`)];
+      const blocks = [...global, ...(await projectBlocks(sessionId, view.platform, [root]))];
+      return blocks.length > 0 ? blocks : null;
+    },
+  });
+  caps.contributions.use.contribute('agent:prompt', {
+    id: 'dir-instructions',
+    anchor: 'turn-context',
+    async build(view) {
+      const { sessionId } = view;
+      if (sessionId === undefined) return null;
+      const root = projectRootOf(sessionId);
+      if (root === undefined) return null;
+      const blocks = await projectBlocks(
+        sessionId,
+        view.platform,
+        layersBelow(root, sm.getSession(sessionId)?.currentDir ?? root),
+      );
       return blocks.length > 0 ? blocks : null;
     },
   });
