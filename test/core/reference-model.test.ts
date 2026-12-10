@@ -707,3 +707,76 @@ describe('内核与参照模型跑同一批场景（规则 2、3、5、6、7、8
     120_000 + SEEDS * 100,
   );
 });
+
+/**
+ * checkOrder 自己报不报得出来：手写的事件串。a 必需 s、发布 t，b 必需 t、发布 s，两个互相等，合成一组；u 必需 s，是组外的
+ * 使用方；r 也发布 s。r、a、b、u 依次起来，停机，之后谁开始关、谁关完由各用例给出
+ */
+describe('checkOrder 查互相等的一组（规则 13）', () => {
+  const plugins: ModelPlugin[] = [
+    { id: 'a', requires: ['s'], publishes: ['t'], fails: false },
+    { id: 'b', requires: ['t'], publishes: ['s'], fails: false },
+    { id: 'u', requires: ['s'], publishes: [], fails: false },
+    { id: 'r', requires: [], publishes: ['s'], fails: false },
+  ];
+  /** 停机之后依次开始关或关完的插件，各带当时的微任务计数；停机与它之前的事件计数都是 0 */
+  const check = (closes: Array<[kind: 'closing' | 'closed', id: string, tick: number]>): string[] =>
+    checkOrder(
+      plugins,
+      [
+        ...['r', 'a', 'b', 'u'].flatMap(id =>
+          (['begin', 'publish', 'end'] as const).map(kind => ({ kind, id, tick: 0 })),
+        ),
+        { kind: 'stop', tick: 0 },
+        ...closes.map(([kind, id, tick]) => ({ kind, id, tick })),
+        { kind: 'stopped', tick: closes[closes.length - 1][2] },
+      ],
+      PROMPT,
+    );
+
+  it('a 先开始关，组外必需 b 的 u 还没关完：报出来', () => {
+    // 计数都是 0，只看先后
+    expect(
+      check([
+        ['closing', 'a', 0],
+        ['closed', 'a', 0],
+        ['closing', 'u', 0],
+        ['closed', 'u', 0],
+        ['closing', 'b', 0],
+        ['closed', 'b', 0],
+        ['closing', 'r', 0],
+        ['closed', 'r', 0],
+      ]),
+    ).toEqual(['一组一起等 13 a 开始关时 u 还没关完，u 必需同组的 b 发布的服务']);
+  });
+
+  it('u 先关完，a、b 在同一个微任务里开始关：不报', () => {
+    expect(
+      check([
+        ['closing', 'u', 1],
+        ['closed', 'u', 2],
+        ['closing', 'a', 3],
+        ['closing', 'b', 3],
+        ['closed', 'a', 4],
+        ['closed', 'b', 4],
+        ['closing', 'r', 5],
+        ['closed', 'r', 6],
+      ]),
+    ).toEqual([]);
+  });
+
+  it('a、b 在不同的微任务里开始关：报出来', () => {
+    expect(
+      check([
+        ['closing', 'u', 1],
+        ['closed', 'u', 2],
+        ['closing', 'a', 3],
+        ['closing', 'b', 4],
+        ['closed', 'a', 5],
+        ['closed', 'b', 5],
+        ['closing', 'r', 6],
+        ['closed', 'r', 7],
+      ]),
+    ).toEqual(['一组一起开始 16 b 与同组的 a 不在同一个同步段里开始关：微任务计数 4 与 3']);
+  });
+});

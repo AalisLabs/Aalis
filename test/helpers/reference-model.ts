@@ -262,19 +262,22 @@ export type LifecycleEvent =
  *   拿下要带全      卸载、停用或重载点到的插件在跑，这个动作就当场拿下它；一批被拿下之后，没被拿下的激活都站得住；
  *   失败不自起      一次激活初始化失败之后，有人对这个插件发起了管理动作，它才会再开始初始化；
  *   使用方先关完    一次激活开始关的那一刻，必需它所发布的服务、已经被拿下的别的激活都已经关完（不论谁先被拿下）；
+ *   一组一起等      一次激活开始关的那一刻，必需同组别的成员所发布的服务、已经被拿下、不在这一组里的激活都已经关完；
+ *   一组一起开始    同一组的几个开始关时的微任务计数相同；
  *   拿下才关        一次激活开始关的时候已经被拿下；
  *   落定后才关完    一次激活的初始化落定之后，它才关完（开始关不等初始化落定）；
  *   至多一次        同一个 id 至多一次激活活着；
  *   停机之后        停机开始之后不再有初始化开始，停机返回时没有活着的激活；
  *   不白等          一次激活被拿下之后，从没有要等的那一刻（它被拿下，或必需它所发布的服务、已被拿下的别的激活里最后一个
  *                   关完；成环的几个合起来算）到开始关，不超过 prompt 个微任务：别的激活关得再慢也不拖住它。
- * 每个事件带着它发生时的微任务计数 tick，由调用方数；它没在数的那一段里各事件计数相同，那一段查不出白等，也不会误报。
+ * 每个事件带着它发生时的微任务计数 tick，由调用方数；它没在数的那一段里各事件计数相同，那一段查不出白等，也查不出
+ * 不在同一个同步段里开始关，两者都不会误报。
  * prompt 由调用方给：比内核从没有要等的到开始关自己要绕的微任务多，比场景里一次慢的初始化或清理少。
- * 成环：一批激活被拿下的那一刻，在被拿下、还没开始关的激活里，沿「必需对方已发布的服务」互相够得着的两个。这样的两个之间
- * 从此不讲「使用方先关完」，谁先谁后都行。
+ * 成环：一批激活被拿下的那一刻，在被拿下、还没开始关的激活里，沿「必需对方已发布的服务」互相够得着的两个。一次激活连同与它
+ * 成环的各个是一组：组里彼此之间不讲「使用方先关完」，一起开始关的那个同步段里谁先谁后都行。
  * 同一次看到不止一个初始化失败的：它们各是一批，谁靠谁、谁在哪一批从外面分不出来。合起来查「不无故拿下」「拿下要带全」
  * 结果不变（逐批拿下站不住的，与一次去掉这几个再拿下站不住的，留下的是同一些）；这样看到的激活彼此之间不讲
- * 「使用方先关完」。
+ * 「使用方先关完」「一组一起等」。
  */
 export function checkOrder(
   plugins: ModelPlugin[],
@@ -291,8 +294,8 @@ export function checkOrder(
     pub: boolean;
     /** 初始化落定了 */
     ended: boolean;
-    /** 开始关了：它的条目从这一刻起不在 */
-    begun: boolean;
+    /** 开始关时的微任务计数：它的条目从这一刻起不在；还没开始关的没有 */
+    begun?: number;
     /** 第几批被拿下的；还没被拿下的没有 */
     batch?: number;
     /** 被拿下之后，从这个计数起没有要等的了 */
@@ -311,7 +314,7 @@ export function checkOrder(
   let target: string | undefined;
   let stopping = false;
 
-  const published = (a: Alive): string[] => (a.pub && !a.begun ? a.plugin.publishes : []);
+  const published = (a: Alive): string[] => (a.pub && a.begun === undefined ? a.plugin.publishes : []);
   const needs = (x: Alive, y: Alive): boolean =>
     x !== y && x.plugin.requires.some(service => published(y).includes(service));
   /** 同一次看到、其实分属几批的两个：彼此的先后不查 */
@@ -328,7 +331,7 @@ export function checkOrder(
     }
     batches++;
     // 被拿下、还没开始关的激活里互相够得着的，记成成环的一对
-    const waiting = alive.filter(a => a.batch !== undefined && !a.begun);
+    const waiting = alive.filter(a => a.batch !== undefined && a.begun === undefined);
     const reach = new Map(waiting.map(from => [from, new Set<Alive>()]));
     for (const from of waiting) {
       const seen = reach.get(from)!;
@@ -366,7 +369,7 @@ export function checkOrder(
       );
       if (lacks.length > 0)
         out.push(`起步有依赖 ${at} ${event.id} 开始初始化时，它必需的 ${lacks.join('、')} 没有在场的条目`);
-      alive.push({ id: event.id, plugin, pub: false, ended: false, begun: false, free: 0, knot: new Set() });
+      alive.push({ id: event.id, plugin, pub: false, ended: false, free: 0, knot: new Set() });
     } else if (event.kind === 'publish') {
       const a = find(at, event.id, x => !x.pub);
       if (a) a.pub = true;
@@ -398,17 +401,34 @@ export function checkOrder(
         event.tick,
       );
     } else if (event.kind === 'closing') {
-      const a = find(at, event.id, x => !x.begun);
+      const a = find(at, event.id, x => x.begun === undefined);
       if (!a) return;
       if (a.batch === undefined) out.push(`拿下才关 ${at} ${a.id} 开始关时还没被拿下`);
       for (const other of alive)
         if (other.batch !== undefined && needs(other, a) && !a.knot.has(other) && !apart(a, other))
           out.push(`使用方先关完 ${at} ${a.id} 开始关时 ${other.id} 还没关完，${other.id} 必需 ${a.id} 发布的服务`);
+      for (const member of a.knot) {
+        for (const other of alive)
+          if (
+            other.batch !== undefined &&
+            other !== a &&
+            !a.knot.has(other) &&
+            needs(other, member) &&
+            !apart(member, other)
+          )
+            out.push(
+              `一组一起等 ${at} ${a.id} 开始关时 ${other.id} 还没关完，${other.id} 必需同组的 ${member.id} 发布的服务`,
+            );
+        if (member.begun !== undefined && member.begun !== event.tick)
+          out.push(
+            `一组一起开始 ${at} ${a.id} 与同组的 ${member.id} 不在同一个同步段里开始关：微任务计数 ${event.tick} 与 ${member.begun}`,
+          );
+      }
       if (event.tick - a.free > prompt)
         out.push(`不白等 ${at} ${a.id} 没有要等的了，过了 ${event.tick - a.free} 个微任务才开始关`);
-      a.begun = true;
+      a.begun = event.tick;
     } else if (event.kind === 'closed') {
-      const a = find(at, event.id, x => x.begun);
+      const a = find(at, event.id, x => x.begun !== undefined);
       if (!a) return;
       if (!a.ended) out.push(`落定后才关完 ${at} ${a.id} 关完时它的初始化还没落定`);
       // 等它的提供者（连同与提供者成环的）从这一刻起少等一个
