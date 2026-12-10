@@ -122,7 +122,7 @@ async function run(caps: Caps): Promise<void> {
   caps.provide.use(authorityService, manager);
 
   // ===== 执行守卫：判定里有拒的 → 硬禁与封禁 → 门槛 → 要不要确认 → 直接做，或要人批 =====
-  // 判这一轮的人（守卫上下文的 people）：名单里每个人此刻的等级与组都现查，人人都过才算。声明了 scoped 的工具经 approveFor 交来
+  // 判这一轮的人（守卫上下文的 people）：名单里每个人此刻的等级与组都现查，人人都过才算。声明了 touches 的工具经 approveFor 交来
   // 判定（取别的会话的东西、碰本机），按在不在范围内取门槛，判定要问的要 owner 批
   const isOwner = (who: UserIdentity) => manager.isOwner(who.platform, who.userId);
   /** 会话此刻的档位与越界策略；触及不在时没有，按不是全权（确认照问）、越界要问 */
@@ -457,6 +457,7 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
         display: t('toolOperation', { name: tool.name, plugin: tool.pluginName, place: tool.place ?? 'none' }),
         pluginName: tool.pluginName,
         policy: tool.policy,
+        touches: tool.touches,
       })),
       ...(sessionSettings.present ? sessionSettings.use.getAll() : []).map(entry => ({
         type: 'setting' as const,
@@ -1004,6 +1005,7 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
                   columns: [
                     { key: 'display', label: t('operation'), primary: true },
                     { key: 'kind', label: t('kind') },
+                    { key: 'touches', label: t('touches') },
                     { key: 'declared', label: t('declared') },
                     { key: 'effective', label: t('effective'), primary: true },
                   ],
@@ -1014,6 +1016,13 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
                   ],
                   data({ rowKey }) {
                     const set = overrides();
+                    // 工具碰的范围按登记的称呼写，没登记的写原样
+                    const labels = new Map(
+                      (contributions.present ? contributions.use.collect('authority:scope') : []).map(({ spec }) => [
+                        spec.id,
+                        spec.label,
+                      ]),
+                    );
                     return operations()
                       .filter(op => op.pluginName === rowKey)
                       .map(op => {
@@ -1022,6 +1031,10 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
                           capability: op.capability,
                           display: op.display,
                           kind: KIND_TEXT[op.type],
+                          touches:
+                            op.type === 'tool' && op.touches
+                              ? t('touchedScopes', { scopes: op.touches.map(id => labels.get(id) ?? id) })
+                              : '',
                           declared: policyText(op.policy),
                           // 不带 hash 的覆盖也管着这一条时写明：改这一行改不动它
                           effective:

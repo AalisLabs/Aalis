@@ -123,10 +123,10 @@ async function start() {
 }
 
 describe('编排定义的写与删', () => {
-  it('声明 scoped，照旧只限 owner、要确认；按写定义文件的真实路径交判定：工作区档改要批、要问，没批不定义、不删，批了照做；全权档不问；关闭档拒', async () => {
+  it('声明碰本机的写，照旧只限 owner、要确认；按写定义文件的真实路径交判定：工作区档改要批、要问，没批不定义、不删，批了照做；全权档不问；关闭档拒', async () => {
     const { paths, registered, call, cards, lastAsks, tier, grantAll } = await start();
     for (const name of ['workflow_define', 'workflow_remove']) {
-      expect(registered.get(name)?.scoped, name).toBe(true);
+      expect(registered.get(name)?.touches, name).toEqual(['local:write']);
       expect(registered.get(name)?.policy, name).toEqual({ level: 'owner', confirm: true });
     }
     const file = join(realpathSync(paths.self), 'subagent', 'workflows', 'zz-wf.yaml');
@@ -163,10 +163,10 @@ describe('编排定义的写与删', () => {
 });
 
 describe('开关 MCP 服务器', () => {
-  it('声明 scoped、只限 owner、不确认；改之前按写主配置文件交判定：工作区档要问，没批不改；批了照改、改进配置文档；关闭档拒；没有变化的不交', async () => {
+  it('声明碰本机的写、只限 owner、不确认；改之前按写主配置文件交判定：工作区档要问，没批不改；批了照改、改进配置文档；关闭档拒；没有变化的不交', async () => {
     const { app, paths, registered, call, cards, lastAsks, store, tier, grantAll } = await start();
     const tool = registered.get('mcp_set_server_enabled');
-    expect(tool?.scoped).toBe(true);
+    expect(tool?.touches).toEqual(['local:write']);
     expect(tool?.policy).toEqual({ level: 'owner', confirm: false });
     const enabled = () => (store.getPluginConfig(MCP) as { servers: Array<{ enabled: boolean }> }).servers[0].enabled;
     expect(await call('mcp_set_server_enabled', { id: 'zz', enabled: true })).toBe('失败：没批');

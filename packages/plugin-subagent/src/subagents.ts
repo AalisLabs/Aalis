@@ -938,7 +938,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     // 追问子代理、给别的会话传话都让对方再跑一轮：与 subagent_create 同一规则，范围内外都只限 owner、要确认。目标解析出来以后
     // 交取用判定
     policy: { level: 'owner', confirm: true },
-    scoped: true,
+    touches: ['session:read'],
     definition: {
       type: 'function',
       function: {
@@ -1002,7 +1002,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     groups: ['subagent'],
     // 只交出「空闲了」：范围内 2 级，范围外只限 owner，不确认
     policy: { level: 'owner', inScope: 2, confirm: false },
-    scoped: true,
+    touches: ['session:read'],
     definition: {
       type: 'function',
       function: {

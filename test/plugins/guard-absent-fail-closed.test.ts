@@ -132,7 +132,7 @@ describe('tools：没有守卫时 fail-closed', () => {
     expect(ran).toEqual([]);
   });
 
-  it('声明了 scoped 的工具：处理函数之前不判，取用判定按同一口径判（门槛高于默认等级的拒绝，范围内门槛不看），判定里有拒的照它拒，回合里的调用也一样', async () => {
+  it('声明了 touches 的工具：处理函数之前不判，取用判定按同一口径判（门槛高于默认等级的拒绝，范围内门槛不看），判定里有拒的照它拒，回合里的调用也一样', async () => {
     const registry = makeToolRegistry(silent);
     const inRange: Judgment[] = [{ ok: true, inRange: true }];
     for (const [name, policy, take] of [
@@ -143,7 +143,7 @@ describe('tools：没有守卫时 fail-closed', () => {
       registry.register(
         {
           policy,
-          scoped: true,
+          touches: ['session:read'],
           definition: {
             type: 'function',
             function: { name, description: name, parameters: { type: 'object', properties: {} } },

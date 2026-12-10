@@ -8,8 +8,8 @@ import { describe, expect, it } from 'vitest';
 // plugin-tools 除外）的源码，认四类写法：经触及签发凭据或交判定（reach）、按本机路径读写文件（fs）、起进程（process）、
 // 改插件配置（config）。命中的文件逐个登记理由，多了少了都红：新加的碰本机的写法要先写明它经不经判定、为什么。
 //
-// 交判定的工具声明 scoped：执行器不在处理函数之前过守卫，判定交来时才过（没声明的会过两次）；声明了 scoped 而不交判定的，
-// 守卫一次都不过。所以声明了 scoped 的插件正好是交判定的这些；各插件里哪些工具声明了 scoped、门槛写没写由
+// 交判定的工具声明碰的范围（touches）：执行器不在处理函数之前过守卫，判定交来时才过（没声明的会过两次）；声明了 touches 而不交
+// 判定的，守卫一次都不过。所以声明了 touches 的插件正好是交判定的这些；各插件里哪些工具声明了碰哪些范围、门槛写没写由
 // test/plugins/tool-policy-guard 启动插件核。已登记的文件里新加一个碰本机却不交判定的工具，这里抓不到，靠各工具自己的用例。
 //
 // 另：`_approval`（调用里写的原因与出沙箱的申请，执行器给要问的工具与起命令的工具补进参数表）只在执行器、工具契约与权限契约、
@@ -80,7 +80,7 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
   },
   'plugin-publish-review/src/index.ts': {
     kinds: ['reach', 'fs'],
-    why: 'site_publish 要发的文件夹经 localCall 按读交判定，文件夹在范围内时再按每个要发的文件交判定，过了经本机文件视图列目录、读文件；查询、下线作品的工具交范围内的判定，不碰本机',
+    why: 'site_publish 要发的文件夹经 localCall 按读交判定，文件夹在范围内时再按每个要发的文件交判定，过了经本机文件视图列目录、读文件',
   },
   'plugin-subagent/src/subagents.ts': {
     kinds: ['reach'],
@@ -182,17 +182,17 @@ describe('碰本机的第一方工具', () => {
     for (const [file, { why }] of Object.entries(REGISTERED)) expect(why.length, file).toBeGreaterThan(0);
   });
 
-  it('声明了 scoped 的插件正好是交判定的那些', () => {
+  it('声明了 touches 的插件正好是交判定的那些', () => {
     const packageOf = (file: string) => file.split('/')[0];
     const judging = new Set(
       Object.entries(REGISTERED)
         .filter(([, { kinds }]) => kinds.includes('reach'))
         .map(([file]) => packageOf(file)),
     );
-    const scoped = new Set(
-      TOOL_PLUGINS.filter(pkg => packageSources(pkg).some(({ text }) => /\bscoped: true\b/.test(text))),
+    const touching = new Set(
+      TOOL_PLUGINS.filter(pkg => packageSources(pkg).some(({ text }) => /\btouches: \[/.test(text))),
     );
-    expect(scoped).toEqual(judging);
+    expect(touching).toEqual(judging);
   });
 
   it('`_approval` 只在执行器、工具契约与权限契约、权限插件、校验用户工具参数名与触及的环境说明里出现', () => {

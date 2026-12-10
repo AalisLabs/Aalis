@@ -3,9 +3,12 @@ import type { Source } from '../texts.js';
 
 export default defineLocale<Source>()({
   displayName: 'Session management',
-  scopeLabel: "Other sessions' content",
-  scopeRule:
-    'When reading chat history, memories, the relation graph or attachments from other sessions: the session tree this session is in (the subtasks it dispatched and the session that dispatched it included) is always within scope; a one-to-one private window counts only for a turn of the person at its other end alone, and sessions the owner created count for nobody; group windows and other multi-party windows follow which types of which platforms are ticked in “Readable sessions”',
+  scopeReadLabel: 'Read other sessions',
+  scopeReadRule:
+    'When reading chat history, memories, the relation graph or attachments from other sessions: the session tree this session is in (the subtasks it dispatched and the session that dispatched it included) and the window it is in are always within scope; a one-to-one private window counts only for a turn of the person at its other end alone, and sessions the owner created count for nobody; group windows and other multi-party windows follow which types of which platforms are ticked in “Readable sessions”',
+  scopeOperateLabel: 'Act on other sessions',
+  scopeOperateRule:
+    'The session tree this session is in and the window it is in are within scope; a one-to-one private window counts only for a turn of the person at its other end alone, and sessions the owner created count for nobody; everything else is outside scope',
   scopeWhere:
     'The “Readable sessions” session setting: global, platform, platform type, place and this session can each set it; only the owner can change it',
   readScopeLabel: 'Readable sessions',

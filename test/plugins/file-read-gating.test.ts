@@ -7,7 +7,7 @@ import { localDeps } from '../fixtures/local-deps.js';
 // ════════════════════════════════════════════════════════════
 // file 工具的权限声明：
 //   读文件/内容 = 信息暴露向量。文件工具碰本机，普通门槛只限 owner，范围内门槛 0（档位把读写限在围栏内、动作又在围栏内时用它）。
-//   都声明 scoped：处理函数把要碰的路径交判定，在不在范围内由判定给，要问的由守卫出卡；问不问只看档位与判定，读写都不声明确认。
+//   都声明碰的范围（touches）：处理函数把要碰的路径交判定，在不在范围内由判定给，要问的由守卫出卡；问不问只看档位与判定，读写都不声明确认。
 // ════════════════════════════════════════════════════════════
 
 function captureFileTools(): Record<string, Omit<RegisteredTool, 'pluginName'>> {
@@ -44,7 +44,7 @@ describe('file 工具的权限声明：只限 owner、范围内 0 级', () => {
       'file_mkdir',
     ]) {
       expect(tools[name]?.policy, name).toEqual({ level: 'owner', inScope: 0, confirm: false });
-      expect(tools[name]?.scoped, name).toBe(true);
+      expect(tools[name]?.touches, name).toBeDefined();
     }
   });
 });

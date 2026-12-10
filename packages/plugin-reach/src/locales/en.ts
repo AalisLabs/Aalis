@@ -3,9 +3,17 @@ import type { Source } from '../texts.js';
 
 export default defineLocale<Source>()({
   displayName: 'Reach',
-  scopeLabel: 'Local files and commands',
-  scopeRule:
-    "In the isolated and workspace tiers, a call is within scope when every path it reads or writes is in the session's directories: the chat window's folder or the workspace, the extra directories, the git directories of the repositories they are in and the session temp area; reads also count directories that plugins share read-only. Commands count only in the isolated tier: the workspace tier's sandbox can read the whole machine and is online by default. The read-only and full tiers have no such line and always use the normal threshold. Protected locations still need the owner's approval within scope",
+  scopeReadLabel: 'Read local files',
+  scopeReadRule:
+    "In the isolated and workspace tiers, a call is within scope when every path it reads is in the session's directories: the chat window's folder or the workspace, the extra directories, the git directories of the repositories they are in, the session temp area and directories that plugins share read-only. The read-only and full tiers have no such line and always use the normal threshold. Protected locations still need the owner's approval within scope",
+  scopeWriteLabel: 'Write local files',
+  scopeWriteRule:
+    "In the isolated and workspace tiers, a call is within scope when every path it writes is in the session's directories: the chat window's folder or the workspace, the extra directories, the git directories of the repositories they are in and the session temp area. The read-only and full tiers have no such line and always use the normal threshold. Protected locations still need the owner's approval within scope",
+  scopeExecLabel: 'Run local commands',
+  scopeExecRule:
+    "Within scope only in the isolated tier; the workspace tier's sandbox can read the whole machine and is online by default, so it is outside scope. The read-only and full tiers have no such line and always use the normal threshold",
+  scopeNetworkLabel: 'Network access',
+  scopeNetworkRule: 'A command that goes online is always outside scope and uses the normal threshold',
   scopeWhere:
     'The “Access tier” session setting: global, platform, platform type, place and this session can each set it; /mode changes this session',
   tierLabel: 'Access tier',

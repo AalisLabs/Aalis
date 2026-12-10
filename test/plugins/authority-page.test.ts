@@ -41,6 +41,8 @@ interface OpNode {
   name: string;
   pluginName: string;
   policy: OperationPolicy;
+  /** 只有工具有：碰哪些范围 */
+  touches?: readonly [string, ...string[]];
 }
 
 function fakeCommandService(
@@ -67,7 +69,7 @@ function fakeCommandService(
     },
     unregister: () => {},
     getAll: () =>
-      nodes.map(node => ({
+      nodes.map(({ touches: _touches, ...node }) => ({
         ...node,
         alias: hashedName(node.name, node.pluginName),
         exposed: node.name,
@@ -466,6 +468,27 @@ describe('操作门槛', () => {
   ];
   const rowsOf = async (pages: PageHost, plugin: string) =>
     toSource(await pages.data<Array<Record<string, unknown>>>('authority', 'operations', { rowKey: plugin }));
+
+  it('工具那一行列出它碰的范围：按登记的称呼，没登记的写原样；指令与不碰范围的工具空着', async () => {
+    const { pages } = await boot({
+      operations: [
+        {
+          name: 'tk',
+          pluginName: 'zz-a',
+          policy: { level: 'owner', inScope: 0, confirm: false },
+          touches: ['local:read', 'zz:poke'],
+        },
+        { name: 'pl', pluginName: 'zz-a', policy: { level: 0, confirm: false } },
+      ],
+      scopes: [{ id: 'local:read', label: '读本机文件', rule: '<规则>' }],
+    });
+    expect((await rowsOf(pages, 'zz-a')).map(row => [row.capability, row.touches])).toEqual([
+      [commandKey('tk', 'zz-a'), ''],
+      [commandKey('pl', 'zz-a'), ''],
+      [toolKey('tk', 'zz-a'), '读本机文件、zz:poke'],
+      [toolKey('pl', 'zz-a'), ''],
+    ]);
+  });
 
   it('按插件分组；详情里每项带插件的声明与生效的声明（有范围内门槛的分范围内、范围外两行，各带门槛与确认），指令与工具两半都有', async () => {
     const { pages } = await boot({

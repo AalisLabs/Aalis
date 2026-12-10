@@ -294,7 +294,7 @@ export default definePlugin({
         },
       },
       policy: TOOL_POLICY,
-      scoped: true,
+      touches: ['session:read'],
       handler: async (args, callCtx) => {
         // 按条过滤的搜索没有单独一样要批的东西：交空列表，按范围内门槛过守卫。对这一轮的人在范围内的记录照交；范围外的，
         // 这一轮的人人人都够工具的普通门槛（权限服务按 owner 的覆盖与权限组判）才交，权限服务不在时不交

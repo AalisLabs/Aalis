@@ -473,13 +473,35 @@ async function run(caps: Caps): Promise<void> {
     },
   };
 
-  // 本机的范围随档位变：说明交给权限的实现列出
-  caps.contributions.use.contribute('authority:scope', {
-    id: 'scope',
-    label: t('scopeLabel'),
-    rule: t('scopeRule'),
-    field: 'tier' satisfies keyof typeof configSchema,
-    where: t('scopeWhere'),
+  // 本机的范围：读、写与跑命令随档位变，联网一律在范围外。说明交给权限的实现列出
+  const tier = 'tier' satisfies keyof typeof configSchema;
+  const where = t('scopeWhere');
+  const scopes = caps.contributions.use;
+  scopes.contribute('authority:scope', {
+    id: 'local:read',
+    label: t('scopeReadLabel'),
+    rule: t('scopeReadRule'),
+    field: tier,
+    where,
+  });
+  scopes.contribute('authority:scope', {
+    id: 'local:write',
+    label: t('scopeWriteLabel'),
+    rule: t('scopeWriteRule'),
+    field: tier,
+    where,
+  });
+  scopes.contribute('authority:scope', {
+    id: 'local:exec',
+    label: t('scopeExecLabel'),
+    rule: t('scopeExecRule'),
+    field: tier,
+    where,
+  });
+  scopes.contribute('authority:scope', {
+    id: 'local:network',
+    label: t('scopeNetworkLabel'),
+    rule: t('scopeNetworkRule'),
   });
 
   // 给模型的环境说明：档位一行；命令在沙箱里跑的档位另一行按类写出受保护的路径与碰到时怎么申请（不写的话她事先不知道哪些要

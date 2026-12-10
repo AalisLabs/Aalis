@@ -128,10 +128,10 @@ async function start() {
 }
 
 describe('取文件', () => {
-  it('声明 scoped，碰本机：普通门槛只有 owner，范围内 0 级，不确认；在系统工具的文件工具里', async () => {
+  it('声明碰读别的会话与写本机：普通门槛只有 owner，范围内 0 级，不确认；在系统工具的文件工具里', async () => {
     const { registered } = await start();
     const tool = registered.get('file_take');
-    expect(tool?.scoped).toBe(true);
+    expect(tool?.touches).toEqual(['session:read', 'local:write']);
     expect(tool?.policy).toEqual({ level: 'owner', inScope: 0, confirm: false });
     expect(tool?.definition.function.parameters.required).toEqual(['ref', 'path']);
   });

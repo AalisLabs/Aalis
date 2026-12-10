@@ -114,7 +114,7 @@ export interface ToolCallContext {
    */
   output?: (text: string) => void;
   /**
-   * 取用判定，执行器给每次调用一份，只给声明了 {@link RegisteredTool.scoped} 的工具用：处理函数在取之前调一次，交这次要取的全部
+   * 取用判定，执行器给每次调用一份，只给声明了 {@link RegisteredTool.touches} 的工具用：处理函数在取之前调一次，交这次要取的全部
    * 目标各自的判定（不取别的会话的东西的交空列表），执行器连同这次调用交给权限守卫判（门槛、确认与出卡），过了放行，过不了回它的
    * 原因；守卫不在时判定里有拒的照样拒，其余按声明判，同处理函数之前的那一道
    */
@@ -226,14 +226,16 @@ export interface RegisteredTool {
    */
   background?: { yieldSeconds?: number };
   /**
-   * 取别的会话的东西：要不要人批看取的是什么，处理函数里才知道。执行器不在调处理函数之前过守卫，守卫在处理函数调
-   * {@link ToolCallContext.approveFor} 时判；可转后台的，判定交完、守卫回来之前不转后台（要求立即转的也一样）
+   * 碰哪些范围，按「对象:动作」写，与贡献点 `authority:scope` 登记的范围说明的 id 对应（如 local:read、local:write、
+   * session:read），权限页照它列出这个工具碰的范围。碰别的会话或本机的工具声明：要不要人批看碰的是什么，处理函数里才知道。
+   * 执行器不在调处理函数之前过守卫，守卫在处理函数调 {@link ToolCallContext.approveFor} 时判；可转后台的，判定交完、守卫回来
+   * 之前不转后台（要求立即转的也一样）
    */
-  scoped?: true;
+  touches?: readonly [string, ...string[]];
   /**
    * 起命令的工具：命令按会话的档位进沙箱，调用可以在 `_approval` 的 `request` 里申请出沙箱（{@link SandboxEscape}）。执行器给它的
    * `_approval` 补上 `request`，核对写法后经 {@link ToolCallContext.escape} 交给处理函数；处理函数连同命令交判定，一般也声明
-   * {@link scoped}
+   * {@link touches}
    */
   sandboxed?: true;
   /**
@@ -337,6 +339,8 @@ export interface ToolService {
     display?: ToolDisplay;
     /** 登记时声明了 {@link RegisteredTool.lookup} */
     lookup?: true;
+    /** 登记时声明的 {@link RegisteredTool.touches} */
+    touches?: readonly [string, ...string[]];
   }>;
 
   /**

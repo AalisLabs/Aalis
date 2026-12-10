@@ -320,7 +320,7 @@ describe('名单里的人等级中途变了：下一次判按新的', () => {
   it('同一批里一个调用降了乙的等级，另一个调用之后才判：按乙此刻的 0 级判、过不了', async () => {
     const A = { platform: 'onebot', userId: '30001' };
     const B = { platform: 'onebot', userId: '30002' };
-    /** 门槛 1、执行时把乙降到 0 级的探针；门槛 1、声明了 scoped、等降级之后才交判定的探针 */
+    /** 门槛 1、执行时把乙降到 0 级的探针；门槛 1、声明了 touches、等降级之后才交判定的探针 */
     const DEMOTE = 'zz_steer_demote';
     const LATE = 'zz_steer_late';
     const batch: ChatResponse = {
@@ -347,7 +347,7 @@ describe('名单里的人等级中途变了：下一次判按新的', () => {
       demoted.resolve();
       return 'demoted';
     });
-    probe(LATE, { scoped: true }, async ctx => {
+    probe(LATE, { touches: ['session:read'] }, async ctx => {
       await demoted.promise;
       const verdict = await ctx.approveFor([]);
       return verdict.ok ? 'taken' : toSource(verdict.reason);

@@ -269,7 +269,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         definition: { type: 'function', function: def.declaration },
         // 与 exec 同：命令在哪跑、要不要问由判定按档位定
         policy: { level: 'owner', inScope: 0, confirm: false },
-        scoped: true,
+        touches: ['local:exec', 'local:read', 'local:write', 'local:network'],
         sandboxed: true,
         background: {},
         groups: [TOOLS_GROUP],
@@ -496,13 +496,13 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         '同一文件夹里的脚本经 TOOL_DIR 取，如 sh "$TOOL_DIR/run.sh"',
     },
   };
-  // 写工具是碰本机、写下以后自己生效的内容：只限 owner、没有范围内门槛，写之前交判定（声明 scoped），问不问看档位与判定，
+  // 写工具是碰本机、写下以后自己生效的内容：只限 owner、没有范围内门槛，写之前交判定（声明碰本机的写，看的工具声明读），问不问看档位与判定，
   // 不另声明确认
   const authoring = {
     policy: { level: 'owner', confirm: false },
-    scoped: true,
+    touches: ['local:write'],
     groups: [AUTHORING_GROUP],
-  } satisfies Pick<RegisteredTool, 'policy' | 'scoped' | 'groups'>;
+  } satisfies Pick<RegisteredTool, 'policy' | 'touches' | 'groups'>;
 
   caps.tools.use.registerGroup({
     name: AUTHORING_GROUP,
@@ -672,6 +672,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
 
   caps.tools.use.register({
     ...authoring,
+    touches: ['local:read'],
     definition: {
       type: 'function',
       function: {

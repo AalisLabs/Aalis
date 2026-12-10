@@ -234,7 +234,7 @@ async function start({
 const guarded = (path: string) => `写 ${path}：改要批的位置（会被自动执行或生效的，或你列进来的）`;
 
 describe('tool.yaml 登记成工具', () => {
-  it('名字、说明、参数照文件；owner、范围内 0 级、scoped、sandboxed、可转后台，分组 custom-tools、让位，项目的限场所', async () => {
+  it('名字、说明、参数照文件；owner、范围内 0 级、碰本机的读写、命令与联网、sandboxed、可转后台，分组 custom-tools、让位，项目的限场所', async () => {
     const parameters = {
       type: 'object',
       properties: { text: { type: 'string', description: '要说的' } },
@@ -254,7 +254,7 @@ describe('tool.yaml 登记成工具', () => {
     expect(say?.definition.function).toEqual({ name: 'zz_say', description: 'zz_say 的说明', parameters });
     expect(say).toMatchObject({
       policy: { level: 'owner', inScope: 0, confirm: false },
-      scoped: true,
+      touches: ['local:exec', 'local:read', 'local:write', 'local:network'],
       sandboxed: true,
       background: {},
       groups: ['custom-tools'],
@@ -539,12 +539,12 @@ describe('管理页的钩子', () => {
 });
 
 describe('写工具的工具', () => {
-  it('五个工具在「工具编写」组，声明 scoped、只限 owner、不确认', async () => {
+  it('五个工具在「工具编写」组，看的声明碰本机的读、其余碰本机的写，只限 owner、不确认', async () => {
     const { specs } = await start();
     for (const name of AUTHORING) {
       const spec = specs.get(`${name}\u0000`);
       expect(spec?.groups, name).toEqual(['tool-authoring']);
-      expect(spec?.scoped, name).toBe(true);
+      expect(spec?.touches, name).toEqual([name === 'custom_tool_show' ? 'local:read' : 'local:write']);
       expect(spec?.policy, name).toEqual({ level: 'owner', confirm: false });
     }
   });

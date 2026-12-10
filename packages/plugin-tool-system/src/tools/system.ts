@@ -96,7 +96,7 @@ export function registerSystemTools(tools: BoundTools, config: LocalDeps): void 
       },
     },
     policy: { level: 'owner', confirm: false },
-    scoped: true,
+    touches: ['local:read'],
     handler: async (args, callCtx) => {
       // 环境变量里有密钥：读之前与读那些读写都要批的位置一样交判定
       const { credential } = await localCall(config, callCtx);
@@ -230,7 +230,7 @@ export function registerSystemTools(tools: BoundTools, config: LocalDeps): void 
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
-    scoped: true,
+    touches: ['local:read'],
     handler: async (args, callCtx) => {
       try {
         const local = await localCall(config, callCtx);

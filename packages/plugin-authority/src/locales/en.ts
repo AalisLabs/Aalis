@@ -121,6 +121,8 @@ export default defineLocale<Source>()({
   overridden: 'Changed',
   operation: 'Operation',
   kind: 'Kind',
+  touches: 'Scopes touched',
+  touchedScopes: '{scopes, list}',
   confirm: 'Confirmation',
   rulesTab: 'Deny',
   rulesEmpty: 'No capabilities are denied',

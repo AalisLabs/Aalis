@@ -136,11 +136,11 @@ async function start(seed: (at: { global: string; p: string; q: string }) => voi
 const guarded = (path: string) => `写 ${path}：改要批的位置（会被自动执行或生效的，或你列进来的）`;
 
 describe('写技能的工具', () => {
-  it('六个工具在「技能编写」组，声明 scoped、只限 owner、不确认', async () => {
+  it('六个工具在「技能编写」组，声明碰本机的写、只限 owner、不确认', async () => {
     const { registered } = await start();
     for (const name of AUTHORING) {
       expect(registered.get(name)?.groups, name).toEqual(['skill-authoring']);
-      expect(registered.get(name)?.scoped, name).toBe(true);
+      expect(registered.get(name)?.touches, name).toEqual(['local:write']);
       expect(registered.get(name)?.policy, name).toEqual({ level: 'owner', confirm: false });
     }
   });

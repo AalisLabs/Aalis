@@ -9,7 +9,7 @@
 
 import { isAbsolute } from 'node:path';
 import { approvals } from '@aalis/api-approval';
-import { authority, type Judgment } from '@aalis/api-authority';
+import { authority, type Judgment, type OperationPolicy } from '@aalis/api-authority';
 import {
   LIMITS,
   listDestinations,
@@ -27,7 +27,6 @@ import { type ToolCallContext, tools } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
 import { config, definePlugin, optional, type ProviderEntry } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
-import { toSource } from '@aalis/schema-i18n';
 import { t } from './texts.js';
 import { createUploadPage } from './upload.js';
 import { registerWorksPage } from './webui.js';
@@ -146,8 +145,8 @@ export default definePlugin({
       description: string,
       properties: Record<string, unknown>,
       required: string[],
+      policy: OperationPolicy,
       handler: (args: Record<string, unknown>, ctx: ToolCallContext) => Promise<string>,
-      policy = { level: 'owner' as const, inScope: 0, confirm: false },
     ) {
       tools.use.register({
         definition: {
@@ -159,7 +158,6 @@ export default definePlugin({
           },
         },
         policy,
-        scoped: true,
         groups: [GROUP],
         handler,
       });
@@ -169,21 +167,16 @@ export default definePlugin({
       '列出当前可用作品站目的地及管理能力',
       {},
       [],
-      async (_args, ctx) => {
-        const verdict = await ctx.approveFor([{ ok: true, inRange: true }]);
-        if (!verdict.ok) throw new Error(toSource(verdict.reason));
-        return JSON.stringify(listDestinations(site.list()));
-      },
-      { level: 'owner', inScope: 0, confirm: false },
+      { level: 0, confirm: false },
+      async () => JSON.stringify(listDestinations(site.list())),
     );
     register(
       'site_list',
       '列出当前目的地的作品；仅查询已允许公开的作品',
       { destination: { type: 'string' } },
       [],
+      { level: 0, confirm: false },
       async (args, ctx) => {
-        const verdict = await ctx.approveFor([{ ok: true, inRange: true }]);
-        if (!verdict.ok) throw new Error(toSource(verdict.reason));
         const entry = destination(site, args.destination);
         const m = managed(entry);
         if (!m) throw new Error('这个目的地不支持列出作品');
@@ -196,9 +189,8 @@ export default definePlugin({
       '查询指定作品',
       { destination: { type: 'string' }, name: { type: 'string' } },
       ['name'],
+      { level: 0, confirm: false },
       async (args, ctx) => {
-        const verdict = await ctx.approveFor([{ ok: true, inRange: true }]);
-        if (!verdict.ok) throw new Error(toSource(verdict.reason));
         const entry = destination(site, args.destination);
         const m = managed(entry);
         if (!m) throw new Error('这个目的地不支持查询作品');
@@ -210,6 +202,7 @@ export default definePlugin({
       '下线一件作品，须由 owner 审批',
       { destination: { type: 'string' }, name: { type: 'string' }, reason: { type: 'string' } },
       ['name', 'reason'],
+      { level: 'owner', confirm: false },
       async (args, ctx) => {
         const name = String(args.name);
         if (!WORK_NAME.test(name)) throw new Error('作品名不合写法');
@@ -219,8 +212,6 @@ export default definePlugin({
         if (!m) throw new Error('这个目的地不支持下线');
         const before = await m.get(name, ctx.signal);
         if (!before) throw new Error('作品不存在');
-        const control = await ctx.approveFor([{ ok: true, inRange: false }]);
-        if (!control.ok) throw new Error(toSource(control.reason));
         const outcome = await approvals.use.request(
           {
             sessionId: ctx.sessionId,
@@ -274,7 +265,7 @@ export default definePlugin({
       },
       // 读本机：与文件工具同一个门槛；发出去另由下面的审批卡把关
       policy: { level: 'owner', inScope: 0, confirm: false },
-      scoped: true,
+      touches: ['local:read'],
       groups: [GROUP],
       async handler(args, ctx) {
         const { reason, ...shown } = args;

@@ -1152,7 +1152,7 @@ async function run(caps: Caps): Promise<void> {
       },
     },
     policy: RECALL_POLICY,
-    scoped: true,
+    touches: ['session:read'],
     handler: async (args, callCtx): Promise<string> => {
       const query = String(args.query ?? '').trim();
       if (!query) return JSON.stringify({ error: 'query 不能为空' });

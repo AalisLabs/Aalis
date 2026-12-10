@@ -156,20 +156,20 @@ describe('权限声明', () => {
     const declared = Object.fromEntries(
       [...hub.registered]
         .filter(([, tool]) => tool.groups?.includes('subagent'))
-        .map(([name, tool]) => [name, { groups: tool.groups, policy: tool.policy, scoped: tool.scoped }]),
+        .map(([name, tool]) => [name, { groups: tool.groups, policy: tool.policy, touches: tool.touches }]),
     );
     const owner = { level: 'owner', confirm: true };
     expect(declared).toEqual({
-      subagent_create: { groups: ['subagent'], policy: owner, scoped: undefined },
-      subagent_wait: { groups: ['subagent'], policy: { level: 2, confirm: false }, scoped: undefined },
-      subagent_set_setting: { groups: ['subagent'], policy: owner, scoped: undefined },
-      subagent_delete: { groups: ['subagent'], policy: owner, scoped: undefined },
-      session_list: { groups: ['subagent'], policy: { level: 2, confirm: false }, scoped: undefined },
-      session_send: { groups: ['subagent'], policy: owner, scoped: true },
+      subagent_create: { groups: ['subagent'], policy: owner, touches: undefined },
+      subagent_wait: { groups: ['subagent'], policy: { level: 2, confirm: false }, touches: undefined },
+      subagent_set_setting: { groups: ['subagent'], policy: owner, touches: undefined },
+      subagent_delete: { groups: ['subagent'], policy: owner, touches: undefined },
+      session_list: { groups: ['subagent'], policy: { level: 2, confirm: false }, touches: undefined },
+      session_send: { groups: ['subagent'], policy: owner, touches: ['session:read'] },
       session_notify_idle: {
         groups: ['subagent'],
         policy: { level: 'owner', inScope: 2, confirm: false },
-        scoped: true,
+        touches: ['session:read'],
       },
     });
   });

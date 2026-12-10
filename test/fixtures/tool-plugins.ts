@@ -86,7 +86,7 @@ export function toolPlugins() {
   return {
     /**
      * 只启动这一个插件，交出它所在的工具表（其中也有工具表自带的后台任务工具）；`registered` 是插件登记进来的声明原样
-     * （查询结果里没有的 scoped、没写时为空的 policy 从这里看）
+     * （没写时为空的 policy 从这里看）
      */
     async boot(definition: PluginDefinition, config: Record<string, unknown> = {}, around: Around = {}) {
       const app = new App({ logger: silent });

@@ -3,7 +3,7 @@
  *
  * `SessionHistoryService.getHistory` 是读会话历史的统一入口：通用工具 `session_get_history` 与平台专属工具（如
  * `onebot_get_session_history`）都经它读，每次把会话管理给的取用判定（api-session-manager 的 `accessOf`）经工具调用上下文的
- * approveFor 交出，调它的工具声明 scoped。
+ * approveFor 交出，调它的工具声明碰 session:read（touches）。
  */
 
 import type { ToolCallContext } from '@aalis/api-tools';

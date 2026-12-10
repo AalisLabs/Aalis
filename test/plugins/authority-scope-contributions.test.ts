@@ -12,8 +12,9 @@ import { pageHost } from '../fixtures/page-host.js';
 import { type ReachDirs, reachDirs, removeDirs, startReach } from '../fixtures/reach-host.js';
 
 // ════════════════════════════════════════════════════════════
-// 判范围的插件把范围的说明交给贡献点 authority:scope：触及（本机文件与命令，随档位变）、会话管理（别的会话的东西，随取别的会话
-// 的范围变）、OneBot 工具（发群公告的群，固定）。随设置变的，field 是这个实例登记过的会话设置字段。
+// 判范围的插件把范围的说明按「对象:动作」交给贡献点 authority:scope：触及交本机的读、写、跑命令与联网（前三项随档位变），会话管理交
+// 读别的会话（随「能读到的会话」变）与操作别的会话（固定）。随设置变的，field 是这个实例登记过的会话设置字段。OneBot 工具不另交：
+// 发群公告按操作别的会话判。
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
@@ -34,17 +35,37 @@ const scopesOf = (app: App) =>
   );
 
 describe('范围的说明', () => {
-  it('触及与会话管理各交一份，field 是自己登记过的会话设置字段', async () => {
+  it('触及与会话管理按「对象:动作」交，随设置变的 field 是自己登记过的会话设置字段', async () => {
     dirs = reachDirs();
     const { app } = await startReach(dirs);
     apps.push(app);
     const scopes = scopesOf(app);
-    expect(Object.keys(scopes).sort()).toEqual(['@aalis/plugin-reach/scope', '@aalis/plugin-session-manager/scope']);
-    expect(scopes['@aalis/plugin-reach/scope']).toMatchObject({ label: '本机文件与命令', field: 'tier' });
-    expect(scopes['@aalis/plugin-session-manager/scope']).toMatchObject({
-      label: '别的会话的东西',
-      field: 'readScope',
-    });
+    const fieldOf = (key: string) => [scopes[key]?.label, scopes[key]?.field];
+    expect(Object.keys(scopes).sort()).toEqual([
+      '@aalis/plugin-reach/local:exec',
+      '@aalis/plugin-reach/local:network',
+      '@aalis/plugin-reach/local:read',
+      '@aalis/plugin-reach/local:write',
+      '@aalis/plugin-session-manager/session:operate',
+      '@aalis/plugin-session-manager/session:read',
+    ]);
+    expect(
+      [
+        '@aalis/plugin-reach/local:read',
+        '@aalis/plugin-reach/local:write',
+        '@aalis/plugin-reach/local:exec',
+        '@aalis/plugin-reach/local:network',
+        '@aalis/plugin-session-manager/session:read',
+        '@aalis/plugin-session-manager/session:operate',
+      ].map(fieldOf),
+    ).toEqual([
+      ['读本机文件', 'tier'],
+      ['写本机文件', 'tier'],
+      ['跑本机命令', 'tier'],
+      ['联网', undefined],
+      ['读别的会话', 'readScope'],
+      ['操作别的会话', undefined],
+    ]);
     const fields = app
       .bind({ sessionSettings })
       .sessionSettings.use.getAll()
@@ -54,7 +75,7 @@ describe('范围的说明', () => {
     );
   });
 
-  it('权限页照真的会话设置列出两行：全局的值写可选项的称呼', async () => {
+  it('权限页按全局键的顺序、照真的会话设置逐项列出：随设置变的写全局的值（可选项的称呼）与去哪改，固定的两样都空着', async () => {
     dirs = reachDirs();
     const { app } = await startReach(dirs);
     apps.push(app);
@@ -62,13 +83,18 @@ describe('范围的说明', () => {
     app.bind({ provide }).provide.use(webuiServer, pages.service);
     const rows = toSource(await pages.data<Array<Record<string, unknown>>>('authority', 'scopes'));
     pages.dispose();
-    expect(rows.map(row => [row.label, row.current])).toEqual([
-      ['本机文件与命令', '全局（插件配置）：工作区'],
-      ['别的会话的东西', '全局（插件配置）：*'],
+    // 第三项：写没写去哪改（随设置变的写，固定的不写）
+    expect(rows.map(row => [row.label, row.current, row.where !== ''])).toEqual([
+      ['跑本机命令', '全局（插件配置）：工作区', true],
+      ['联网', '', false],
+      ['读本机文件', '全局（插件配置）：工作区', true],
+      ['写本机文件', '全局（插件配置）：工作区', true],
+      ['操作别的会话', '', false],
+      ['读别的会话', '全局（插件配置）：*', true],
     ]);
   });
 
-  it('OneBot 工具在登记群管工具时交一份发群公告的群，规则固定、没有设置项', async () => {
+  it('OneBot 工具不交范围说明：发群公告按操作别的会话判', async () => {
     const app = new App({ logLevel: 'error' });
     apps.push(app);
     await registerHubs(app);
@@ -82,9 +108,6 @@ describe('范围的说明', () => {
     };
     host.provide.use(platform, onebot);
     await app.plugin(toolOnebot);
-    const scopes = scopesOf(app);
-    expect(Object.keys(scopes)).toEqual(['@aalis/plugin-tool-onebot/group-notice']);
-    expect(scopes['@aalis/plugin-tool-onebot/group-notice']).toMatchObject({ label: '发群公告的群' });
-    expect(scopes['@aalis/plugin-tool-onebot/group-notice']).not.toHaveProperty('field');
+    expect(scopesOf(app)).toEqual({});
   });
 });

@@ -104,30 +104,6 @@ describe('发布审核', () => {
     expect(h.cards).toHaveLength(1);
   });
 
-  it('只读查询也经过宿主配置策略', async () => {
-    h.approveFor = () => ({ ok: false, reason: '宿主策略拒绝' });
-    for (const name of ['site_destinations', 'site_list', 'site_get']) {
-      expect((await h.call(name, { name: 'my-game' })).error).toBe('宿主策略拒绝');
-    }
-    expect(h.cards).toHaveLength(0);
-  });
-
-  it('判定拒绝的原因是文字对象时，报错写它的原文', async () => {
-    h.approveFor = () => ({ ok: false, reason: { i18n: 'host', key: 'denied', source: '宿主策略拒绝' } });
-    for (const name of ['site_destinations', 'site_list', 'site_get']) {
-      expect((await h.call(name, { name: 'my-game' })).error).toBe('宿主策略拒绝');
-    }
-  });
-
-  it('下线被判定拒绝、原因是文字对象时，报错写它的原文，不出卡', async () => {
-    site();
-    expect(await publish()).toMatchObject({ files: 4 });
-    const cards = h.cards.length;
-    h.approveFor = () => ({ ok: false, reason: { i18n: 'host', key: 'denied', source: '宿主策略拒绝' } });
-    expect((await h.call('site_unpublish', { name: 'my-game', reason: '下线作品' })).error).toBe('宿主策略拒绝');
-    expect(h.cards).toHaveLength(cards);
-  });
-
   it('审批期间同一提供方的远端身份改变即停止发布', async () => {
     site();
     const management = h.site.management;
@@ -174,7 +150,6 @@ describe('发布审核', () => {
     const result = await h.call('site_unpublish', { name: 'my-game', reason: '清理旧链接' });
     expect(result).toHaveProperty('entry');
     expect(h.cards.at(-1)?.tool).toBe('site_unpublish');
-    expect(h.judged.at(-1)).toEqual([{ ok: true, inRange: false }]);
   });
 
   it('明确授权可以单独允许更新，仍须匹配当前版本', async () => {

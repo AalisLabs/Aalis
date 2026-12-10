@@ -118,6 +118,8 @@ const SOURCE = {
   overridden: '改过的',
   operation: '操作',
   kind: '种类',
+  touches: '碰的范围',
+  touchedScopes: '{scopes, list}',
   confirm: '确认',
   rulesTab: '禁用',
   rulesEmpty: '没有禁用的能力',

@@ -3,7 +3,7 @@
 //
 // 由 plugin-image-recognition 移植而来。让 agent 主动分析图片（会话里的附件引用 / URL / data URI，或本机文件），
 // 以及把识别结果写回调用所在会话的历史消息。会话里的图先过附件判据（@aalis/api-media 的 attachmentScopeOf：别的会话的
-// 换成会话管理的取用判定），本机文件按读交触及的判定，都交给工具调用上下文的 approveFor（声明了 scoped，网址与 data URI 交
+// 换成会话管理的取用判定），本机文件按读交触及的判定，都交给工具调用上下文的 approveFor（声明碰读别的会话与读本机，网址与 data URI 交
 // 空列表），过了再读一次、按文件头认格式。
 // ============================================================
 
@@ -161,7 +161,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
     // 本地识图模型慢时一张图可达数分钟：等多久由执行器的让出时限管，中止信号一路交给识图的模型调用
     background: {},
     policy: { level: 'owner', inScope: 0, confirm: false },
-    scoped: true,
+    touches: ['session:read', 'local:read'],
     handler: async (args, callCtx) => {
       try {
         const customPrompt = (args.prompt as string) || undefined;

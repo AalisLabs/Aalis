@@ -247,7 +247,7 @@ function registerSelfServiceTools(caps: Caps, configured: readonly ServerSpec[])
     groups: ['mcp:_meta'],
     // 写配置并触发重载，改的是本应用自己：只有 owner，改之前按写主配置文件交判定
     policy: { level: 'owner', confirm: false },
-    scoped: true,
+    touches: ['local:write'],
     handler: async (args, callCtx) => {
       const id = typeof args.id === 'string' ? args.id : '';
       if (!id) return '失败：参数 id 必填';

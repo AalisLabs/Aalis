@@ -199,7 +199,7 @@ export function registerPdfTools(
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
-    scoped: true,
+    touches: ['local:write'],
     async handler(args, callCtx) {
       const session = sessions.require(String(args.docId));
       const state = session.doc as PdfState;
@@ -239,7 +239,7 @@ export function registerPdfTools(
     // 转换大文档可能很久：等多久由执行器的让出时限管，停只认执行器给这次调用的中止信号。失败一律抛出，执行器转成 error
     background: {},
     policy: { level: 'owner', inScope: 0, confirm: false },
-    scoped: true,
+    touches: ['local:exec', 'local:read', 'local:write', 'local:network'],
     sandboxed: true,
     async handler(args, ctx) {
       if (!proc.present) throw new Error('PDF 转换需要 process 服务，请启用 @aalis/plugin-process-local。');

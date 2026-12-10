@@ -3,10 +3,6 @@ import type { Source } from '../texts.js';
 
 export default defineLocale<Source>()({
   displayName: 'OneBot tools',
-  noticeScopeLabel: 'Group for group notices',
-  noticeScopeRule:
-    'Within scope when the target is the group this session is in (the same group on the same QQ account); any other group is outside scope',
-  noticeScopeWhere: 'Fixed; there is no setting',
   groupManagementLabel: 'Group management tools',
   groupManagementEnabledLabel: 'Enable group management tools',
   groupManagementEnabledDescription: 'Mute, kick, set group cards, recall messages and more',

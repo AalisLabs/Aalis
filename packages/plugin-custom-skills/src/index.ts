@@ -213,12 +213,13 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
       required: ['relPath', 'content'],
     },
   };
-  // 写技能是碰本机、写下以后自己生效的内容（load_skill 注入正文）：只限 owner、没有范围内门槛，写之前交判定（声明 scoped），
+  // 写技能是碰本机、写下以后自己生效的内容（load_skill 注入正文）：只限 owner、没有范围内门槛，写之前交判定（声明碰本机的写），
   // 问不问看档位与判定，不另声明确认
-  const authoring = { policy: { level: 'owner', confirm: false }, scoped: true, groups: [GROUP] } satisfies Pick<
-    RegisteredTool,
-    'policy' | 'scoped' | 'groups'
-  >;
+  const authoring = {
+    policy: { level: 'owner', confirm: false },
+    touches: ['local:write'],
+    groups: [GROUP],
+  } satisfies Pick<RegisteredTool, 'policy' | 'touches' | 'groups'>;
 
   caps.tools.use.registerGroup({
     name: GROUP,

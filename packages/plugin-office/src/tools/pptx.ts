@@ -562,7 +562,7 @@ export function registerPptTools(
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
-    scoped: true,
+    touches: ['local:read'],
     async handler(args, callCtx) {
       const state = requireState(String(args.docId));
       const slide = getSlide(state, args.slideNumber as number | undefined);
@@ -980,7 +980,7 @@ export function registerPptTools(
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
-    scoped: true,
+    touches: ['local:write'],
     async handler(args, callCtx) {
       const session = sessions.require(String(args.docId), 'pptx');
       const state = session.doc as PptState;

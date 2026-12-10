@@ -473,9 +473,21 @@ describe('不在对话回合里的调用（不在入站回合里，或没有 tur
     expect(w.outputs()).toEqual([]);
   });
 
-  it('声明了 scoped 的工具处理函数之前不过守卫，处理函数里的取用判定照样经守卫判，守卫拒了照它拒', async () => {
+  it('查询结果照登记带上碰的范围，没声明的没有', () => {
+    const w = world();
+    w.plain('zz_touching', async () => 'ok', { touches: ['session:read', 'local:write'] });
+    w.plain('zz_plain', async () => 'ok');
+    expect(w.registry.getAll().map(t => [t.name, t.touches])).toEqual([
+      ['zz_touching', ['session:read', 'local:write']],
+      ['zz_plain', undefined],
+    ]);
+  });
+
+  it('声明了 touches 的工具处理函数之前不过守卫，处理函数里的取用判定照样经守卫判，守卫拒了照它拒', async () => {
     const w = world({ guard: async ctx => (ctx.people[0]?.userId === 'zz-stranger' ? 'zz-stranger 取不到' : null) });
-    w.plain('zz_plain', async (_args, ctx) => JSON.stringify(await ctx.approveFor(IN_RANGE)), { scoped: true });
+    w.plain('zz_plain', async (_args, ctx) => JSON.stringify(await ctx.approveFor(IN_RANGE)), {
+      touches: ['session:read'],
+    });
     const stranger = toolRequest({ sessionId: 'zz-mcp', platform: 'mcp', userId: 'zz-stranger' });
     expect(parse(await w.registry.execute('zz_plain', {}, outside))).toEqual({ ok: true });
     expect(parse(await w.registry.execute('zz_plain', {}, stranger))).toEqual({
@@ -667,7 +679,7 @@ describe('停止、撤回、停用与会话删除', () => {
     });
     const w = world({ guard: onTake(approval) });
     const off = w.plain('zz_plain', async (_args, ctx) => JSON.stringify(await ctx.approveFor(IN_RANGE)), {
-      scoped: true,
+      touches: ['session:read'],
     });
     const result = w.registry.execute('zz_plain', {}, turn().ctx);
     await flush();
@@ -860,13 +872,13 @@ describe('停止、撤回、停用与会话删除', () => {
   });
 });
 
-describe('可转后台的、声明了 scoped 的调用：取用判定交完、守卫回来之前不转后台', () => {
-  /** 可转后台、声明了 scoped 的 zz_bg_take，处理函数是 handler */
+describe('可转后台的、声明了 touches 的调用：取用判定交完、守卫回来之前不转后台', () => {
+  /** 可转后台、声明了 touches 的 zz_bg_take，处理函数是 handler */
   const takeTool = (w: ReturnType<typeof world>, handler: RegisteredTool['handler']) =>
     w.registry.register(
       {
         background: {},
-        scoped: true,
+        touches: ['session:read'],
         definition: {
           type: 'function',
           function: {

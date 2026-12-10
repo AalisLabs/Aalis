@@ -127,7 +127,7 @@ export interface ExecutionGuardContext {
   /** 调用里写的出沙箱申请（`_approval` 的 `request`，原样）：没写原因、出不了卡时，回的写法照它填 */
   request?: Readonly<Record<string, unknown>>;
   /**
-   * 声明了 scoped 的工具这次调用要碰的全部目标各自的判定（经工具调用上下文的 approveFor 交来）：取别的会话的东西，或碰本机。
+   * 声明了 touches 的工具这次调用要碰的全部目标各自的判定（经工具调用上下文的 approveFor 交来）：取别的会话的东西，或碰本机。
    * 没给的不是这种调用。有拒的按第一个拒的原因拒、不出卡；全部在范围内（{@link withinScope}）且声明了范围内门槛时按范围内门槛与
    * inScopeConfirm 判，否则按普通门槛与 confirm；有带 ask 的要 owner 批（全权档与受信来源也不免），卡上写各项的 ask；出卡时范围外的目标都属于同一个主人
    * （不是 owner）、又不要确认的，他本人也能批
@@ -157,8 +157,9 @@ export function withinScope(people: TurnPeople, judgment: Extract<Judgment, { ok
 }
 
 /**
- * 一种范围的说明：判这种范围、给判定写 inRange 的插件交给贡献点 `authority:scope`，权限的实现照登记列给 owner 看。field 是交它的
- * 插件实例自己的一个会话设置字段，范围随它变的给：列出它现在在各层的值
+ * 一种范围的说明：判这种范围、给判定写 inRange 的插件交给贡献点 `authority:scope`，贡献的 id 写成「对象:动作」（如 local:read、
+ * session:read），工具登记的 touches 引用它；权限的实现照登记列给 owner 看。field 是交它的插件实例自己的一个会话设置字段，
+ * 范围随它变的给：列出它现在在各层的值
  */
 export interface ScopeContribution {
   /** 这种范围管的是什么，如本机文件、别的会话的东西 */

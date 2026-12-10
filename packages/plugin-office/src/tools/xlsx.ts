@@ -578,7 +578,7 @@ export function registerExcelTools(tools: BoundTools, sessions: DocSessionManage
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
-    scoped: true,
+    touches: ['local:write'],
     async handler(args, callCtx) {
       const session = sessions.require(String(args.docId), 'xlsx');
       const wb = session.doc as ExcelJS.Workbook;

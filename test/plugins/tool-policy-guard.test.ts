@@ -255,18 +255,18 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
     });
   });
 
-  it('发布审核的五个声明了 scoped，普通门槛只有 owner、范围内门槛 0、不确认', async () => {
+  it('发布审核：列目的地、列作品、看作品 0 级，撤下只有 owner，都不碰范围；发布读本机，普通门槛只有 owner、范围内门槛 0；都不确认', async () => {
     const { registered } = await plugins.boot(publishReview, {}, worksHost);
-    expect(registered.map(tool => [tool.definition.function.name, tool.policy, tool.scoped])).toEqual(
-      ['site_destinations', 'site_list', 'site_get', 'site_unpublish', 'site_publish'].map(name => [
-        name,
-        { level: 'owner', inScope: 0, confirm: false },
-        true,
-      ]),
-    );
+    expect(registered.map(tool => [tool.definition.function.name, tool.policy, tool.touches])).toEqual([
+      ['site_destinations', { level: 0, confirm: false }, undefined],
+      ['site_list', { level: 0, confirm: false }, undefined],
+      ['site_get', { level: 0, confirm: false }, undefined],
+      ['site_unpublish', { level: 'owner', confirm: false }, undefined],
+      ['site_publish', { level: 'owner', inScope: 0, confirm: false }, ['local:read']],
+    ]);
   });
 
-  it('关系图读图的 17 个声明了 scoped，普通门槛只有 owner、范围内门槛 0、不确认；改图的 7 个照旧 1 级、不确认', async () => {
+  it('关系图读图的 17 个碰读别的会话，普通门槛只有 owner、范围内门槛 0、不确认；改图的 7 个照旧 1 级、不确认', async () => {
     const { registered } = await plugins.boot(userRelation, { extractionEnabled: false }, memoryAndModel);
     const writes = [
       'user_relation_rename_node',
@@ -277,18 +277,18 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
       'user_relation_change_entity_kind',
       'user_relation_split_alias',
     ];
-    const declared = registered.map(tool => [tool.definition.function.name, tool.policy, tool.scoped] as const);
+    const declared = registered.map(tool => [tool.definition.function.name, tool.policy, tool.touches] as const);
     const reads = declared.filter(([name]) => !writes.includes(name));
     expect(reads).toHaveLength(17);
-    for (const [name, policy, scoped] of reads) {
-      expect([policy, scoped], name).toEqual([{ level: 'owner', inScope: 0, confirm: false }, true]);
+    for (const [name, policy, touches] of reads) {
+      expect([policy, touches], name).toEqual([{ level: 'owner', inScope: 0, confirm: false }, ['session:read']]);
     }
-    for (const [name, policy, scoped] of declared.filter(([name]) => writes.includes(name))) {
-      expect([policy, scoped], name).toEqual([{ level: 1, confirm: false }, undefined]);
+    for (const [name, policy, touches] of declared.filter(([name]) => writes.includes(name))) {
+      expect([policy, touches], name).toEqual([{ level: 1, confirm: false }, undefined]);
     }
   });
 
-  it('取别的会话的十四个都声明了 scoped：执行器不在处理函数之前过守卫，守卫只在处理函数交判定时判（不取别的会话的照旧在处理函数之前判）', async () => {
+  it('取别的会话的十四个都声明了 touches：执行器不在处理函数之前过守卫，守卫只在处理函数交判定时判（不取别的会话的照旧在处理函数之前判）', async () => {
     /** 每个插件的这几个工具各调一次（参数过得了参数表），交出守卫收到的 [工具名, 带没带判定] */
     const guardedOf = async (definition: PluginDefinition, calls: Record<string, object>, around: Around = {}) => {
       const registry = await plugins.boot(definition, {}, around);
@@ -338,10 +338,10 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
     );
   });
 
-  it('发群公告：普通门槛 1、范围内门槛 0、不确认，声明了 scoped（目标是这个会话所在的群算范围内）', async () => {
+  it('发群公告：普通门槛 1、范围内门槛 0、不确认，碰操作别的会话（目标是这个会话所在的群算范围内）', async () => {
     const { registered } = await plugins.boot(toolOnebot, {}, onebotOnline);
     const notice = registered.find(tool => tool.definition.function.name === 'onebot_send_group_notice');
-    expect([notice?.policy, notice?.scoped]).toEqual([{ level: 1, inScope: 0, confirm: false }, true]);
+    expect([notice?.policy, notice?.touches]).toEqual([{ level: 1, inScope: 0, confirm: false }, ['session:operate']]);
   });
 
   it('onebot 的其余 33 个（群管、资料、互动、请求处理）0 级、不确认', async () => {
@@ -365,103 +365,118 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
 });
 
 describe('起命令的工具', () => {
-  it('声明了 sandboxed 的正好是 exec 与 pdf_convert，也都声明了 scoped', async () => {
+  it('声明了 sandboxed 的正好是 exec 与 pdf_convert，碰本机的读写、命令与联网', async () => {
     const sandboxed = [
       ...(await plugins.boot(toolSystem, {}, {})).registered,
       ...(await plugins.boot(office, {}, {})).registered,
     ].filter(tool => tool.sandboxed);
-    expect(sandboxed.map(tool => [tool.definition.function.name, tool.scoped])).toEqual([
-      ['exec', true],
-      ['pdf_convert', true],
+    const command = ['local:exec', 'local:read', 'local:write', 'local:network'];
+    expect(sandboxed.map(tool => [tool.definition.function.name, tool.touches])).toEqual([
+      ['exec', command],
+      ['pdf_convert', command],
     ]);
   });
 });
 
-describe('声明了 scoped 的工具', () => {
-  it('交判定的插件里声明了 scoped 的正好是交判定的工具，门槛都写明', async () => {
-    /** 这个插件声明了 scoped 的工具名；它们都写了门槛 */
-    const scopedOf = async (
+describe('声明了 touches 的工具', () => {
+  it('交判定的插件里声明了 touches 的正好是交判定的工具，写明碰哪些「对象:动作」，门槛都写明', async () => {
+    /** 这个插件声明了 touches 的工具名到它碰的范围；它们都写了门槛 */
+    const touchesOf = async (
       definition: PluginDefinition,
       config: Record<string, unknown> = {},
       around: Around = {},
     ) => {
       const { registered } = await plugins.boot(definition, config, around);
-      const scoped = registered.filter(tool => tool.scoped);
-      for (const tool of scoped) expect(tool.policy, tool.definition.function.name).toBeDefined();
-      return scoped.map(tool => tool.definition.function.name).sort();
+      const touching = registered.filter(tool => tool.touches);
+      for (const tool of touching) expect(tool.policy, tool.definition.function.name).toBeDefined();
+      return Object.fromEntries(touching.map(tool => [tool.definition.function.name, tool.touches]));
     };
+    const read = ['local:read'];
+    const write = ['local:write'];
+    const readWrite = ['local:read', 'local:write'];
+    const command = ['local:exec', 'local:read', 'local:write', 'local:network'];
+    const session = ['session:read'];
+    const attachment = ['session:read', 'local:read'];
     expect({
-      system: await scopedOf(toolSystem),
-      office: await scopedOf(office),
-      imageSender: await scopedOf(imageSender),
-      media: await scopedOf(media),
-      skills: await scopedOf(skills),
-      customSkills: await scopedOf(customSkills, {}, withSkills),
-      customTools: await scopedOf(customTools, {}, withLocalContent),
-      subagent: await scopedOf(subagent),
-      mcpClient: await scopedOf(mcpClient, MCP_CONFIG),
-      sessionTools: await scopedOf(sessionTools),
-      toolOnebot: await scopedOf(toolOnebot, {}, onebotOnline),
-      memoryHistory: await scopedOf(memoryHistory, {}, memoryAndModel),
-      memoryVector: await scopedOf(memoryVector, {}, vectorBackends),
-      fileReader: await scopedOf(fileReader),
-      publishReview: await scopedOf(publishReview, {}, worksHost),
+      system: await touchesOf(toolSystem),
+      office: await touchesOf(office),
+      imageSender: await touchesOf(imageSender),
+      media: await touchesOf(media),
+      skills: await touchesOf(skills),
+      customSkills: await touchesOf(customSkills, {}, withSkills),
+      customTools: await touchesOf(customTools, {}, withLocalContent),
+      subagent: await touchesOf(subagent),
+      mcpClient: await touchesOf(mcpClient, MCP_CONFIG),
+      sessionTools: await touchesOf(sessionTools),
+      toolOnebot: await touchesOf(toolOnebot, {}, onebotOnline),
+      memoryHistory: await touchesOf(memoryHistory, {}, memoryAndModel),
+      memoryVector: await touchesOf(memoryVector, {}, vectorBackends),
+      fileReader: await touchesOf(fileReader),
+      publishReview: await touchesOf(publishReview, {}, worksHost),
     }).toEqual({
-      system: [
-        'cd',
-        'env_get',
-        'exec',
-        'file_append',
-        'file_delete',
-        'file_edit',
-        'file_info',
-        'file_list',
-        'file_mkdir',
-        'file_move',
-        'file_read',
-        'file_search',
-        'file_take',
-        'file_tree',
-        'file_write',
-        'http_download',
-      ],
-      office: ['doc_add_image', 'doc_save', 'excel_save', 'pdf_convert', 'pdf_save', 'ppt_add_image', 'ppt_save'],
-      imageSender: ['send_attachment'],
-      media: ['analyze_image'],
-      skills: [],
-      customSkills: [
-        'skill_add_file',
-        'skill_create',
-        'skill_delete',
-        'skill_promote',
-        'skill_remove_file',
-        'skill_update',
-      ],
-      customTools: [
-        'custom_tool_create',
-        'custom_tool_delete',
-        'custom_tool_promote',
-        'custom_tool_show',
-        'custom_tool_update',
-      ],
-      subagent: ['session_notify_idle', 'session_send', 'workflow_define', 'workflow_remove'],
-      mcpClient: ['mcp_set_server_enabled'],
-      sessionTools: ['session_get_history'],
-      toolOnebot: [
-        'onebot_download_group_file',
-        'onebot_get_essence_msg_list',
-        'onebot_get_forward_msg',
-        'onebot_get_group_files',
-        'onebot_get_group_notice',
-        'onebot_get_msg',
-        'onebot_get_session_history',
-        'onebot_recall_self',
-        'onebot_send_group_notice',
-      ],
-      memoryHistory: ['recent_messages'],
-      memoryVector: ['memory_recall'],
-      fileReader: ['read_uploaded_file'],
-      publishReview: ['site_destinations', 'site_get', 'site_list', 'site_publish', 'site_unpublish'],
+      system: {
+        cd: read,
+        env_get: read,
+        exec: command,
+        file_append: readWrite,
+        file_delete: write,
+        file_edit: readWrite,
+        file_info: read,
+        file_list: read,
+        file_mkdir: write,
+        file_move: write,
+        file_read: read,
+        file_search: read,
+        file_take: ['session:read', 'local:write'],
+        file_tree: read,
+        file_write: write,
+        http_download: write,
+      },
+      office: {
+        doc_add_image: read,
+        doc_save: write,
+        excel_save: write,
+        pdf_convert: command,
+        pdf_save: write,
+        ppt_add_image: read,
+        ppt_save: write,
+      },
+      imageSender: { send_attachment: attachment },
+      media: { analyze_image: attachment },
+      skills: {},
+      customSkills: {
+        skill_add_file: write,
+        skill_create: write,
+        skill_delete: write,
+        skill_promote: write,
+        skill_remove_file: write,
+        skill_update: write,
+      },
+      customTools: {
+        custom_tool_create: write,
+        custom_tool_delete: write,
+        custom_tool_promote: write,
+        custom_tool_show: read,
+        custom_tool_update: write,
+      },
+      subagent: { session_notify_idle: session, session_send: session, workflow_define: write, workflow_remove: write },
+      mcpClient: { mcp_set_server_enabled: write },
+      sessionTools: { session_get_history: session },
+      toolOnebot: {
+        onebot_download_group_file: session,
+        onebot_get_essence_msg_list: session,
+        onebot_get_forward_msg: session,
+        onebot_get_group_files: session,
+        onebot_get_group_notice: session,
+        onebot_get_msg: session,
+        onebot_get_session_history: session,
+        onebot_recall_self: session,
+        onebot_send_group_notice: ['session:operate'],
+      },
+      memoryHistory: { recent_messages: session },
+      memoryVector: { memory_recall: session },
+      fileReader: { read_uploaded_file: session },
+      publishReview: { site_publish: read },
     });
   });
 });

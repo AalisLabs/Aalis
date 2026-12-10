@@ -97,7 +97,7 @@ async function start() {
 }
 
 describe('office 用本机的真实路径', () => {
-  it('碰本机的工具（保存、读图、转换）声明 scoped：范围内门槛 0 级随判定生效', async () => {
+  it('碰本机的工具（保存、读图、转换）声明碰的范围（touches）：范围内门槛 0 级随判定生效', async () => {
     const { registered } = await start();
     for (const name of [
       'doc_save',
@@ -109,7 +109,7 @@ describe('office 用本机的真实路径', () => {
       'pdf_convert',
     ]) {
       const tool = registered.get(name);
-      expect(tool?.scoped, name).toBe(true);
+      expect(tool?.touches, name).toBeDefined();
       expect(tool?.policy, name).toEqual({ level: 'owner', inScope: 0, confirm: false });
     }
   });

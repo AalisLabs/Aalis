@@ -194,7 +194,7 @@ class SeatTable<T> {
  * - 一张按场所、让位与登记方位次排的登记表（见 SeatTable），同名的都留着，每条露出一个名字（见 exposures），被压住的那条露出
  *   名字加 hash、发一条「需要处理」；另加四个自带的后台任务工具：它们的名字保留，同名登记被拒并告警
  * - register() 返回退订，退订按条目身份，由绑定门面在激活撤回时调用
- * - 通过 setExecutionGuard() 注入统一权限/安全检查钩子：处理函数之前过；声明了 scoped 的在处理函数交取用判定（approveFor）时过
+ * - 通过 setExecutionGuard() 注入统一权限/安全检查钩子：处理函数之前过；声明了 touches 的在处理函数交取用判定（approveFor）时过
  *
  * 声明了 background 的工具由执行器转后台（见 background.ts）；四个后台任务工具只在选上的工具里有可转后台的时才可见，它们自己也认
  * 开关。
@@ -459,6 +459,7 @@ export class ToolRegistry implements ToolService {
       groups: t.groups,
       display: t.display,
       lookup: t.lookup,
+      touches: t.touches,
     }));
   }
 
@@ -572,8 +573,8 @@ export class ToolRegistry implements ToolService {
       const withdrawn = entry.withdrawn.signal;
       const signal = callCtx.signal ? AbortSignal.any([callCtx.signal, withdrawn]) : withdrawn;
       const guarded = call ? AbortSignal.any([signal, call.controller.signal]) : signal;
-      // 声明了 scoped 的在处理函数交判定时过守卫（approveFor）
-      if (!tool.scoped) {
+      // 声明了 touches 的在处理函数交判定时过守卫（approveFor）
+      if (!tool.touches) {
         const verdict = await this.guard(entry, toolArgs, { ...callCtx, signal: guarded }, approval);
         // 撤回与中止先认，守卫因此撤掉审批的拒绝不算这次调用的结局：撤回的登记的处理函数是旧实例的闭包，可转后台与否都不再交给
         // 它；同名的新登记也不接手，审批按的是这个登记的声明
@@ -602,7 +603,7 @@ export class ToolRegistry implements ToolService {
         args: callArgs,
         ctx: callCtx,
         display: tool.display,
-        scoped: tool.scoped === true,
+        awaitsJudgment: tool.touches !== undefined,
         approve: (ctx, judgments) => this.guard(entry, toolArgs, ctx, approval, judgments),
         invoke: ctx => this.invoke(entry, toolArgs, { ...ctx, ...escaping }),
       });
@@ -641,7 +642,7 @@ export class ToolRegistry implements ToolService {
   }
 
   /**
-   * 过执行守卫：处理函数之前，或声明了 scoped 的处理函数交判定时（带 judgments）；拒绝时回原因（交给模型，取原文）。守卫可能等过一轮
+   * 过执行守卫：处理函数之前，或声明了 touches 的处理函数交判定时（带 judgments）；拒绝时回原因（交给模型，取原文）。守卫可能等过一轮
    * 审批：期间回合若已被停下（停止键、禁言、停机等），不替停下的回合执行
    */
   private async guard(

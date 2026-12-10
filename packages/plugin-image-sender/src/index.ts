@@ -13,7 +13,7 @@
 //
 // send_attachment 来源三选一：url（网址）/ ref（会话里的附件引用）/ path（本机文件）。
 // ref 先过附件判据（@aalis/api-media 的 attachmentScopeOf：别的会话的附件换成会话管理的取用判定），path 按读交触及的判定，都经
-// 工具调用上下文的 approveFor（声明了 scoped，门槛与出卡由权限守卫判，网址交空列表），过了再读文件头：媒体按 kind 核对格式
+// 工具调用上下文的 approveFor（声明碰读别的会话与读本机，门槛与出卡由权限守卫判，网址交空列表），过了再读文件头：媒体按 kind 核对格式
 //（见 @aalis/util-file-signature），文件不核、任何格式照原样发。本机文件过了这些之后拷成调用所在会话的附件再发，发出的附件与
 // 记进历史的是拷贝的存储地址；拷贝随会话附件清理。
 // 此插件不直接调用平台 API，而是 emit `outbound:message`（含 attachments[]）；
@@ -277,7 +277,7 @@ function registerImageSender(caps: Caps): void {
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
-    scoped: true,
+    touches: ['session:read', 'local:read'],
     handler: async (args, callCtx) => {
       const kind = (args.kind as string)?.trim() as SendKind;
       if (!SEND_KINDS.includes(kind)) {

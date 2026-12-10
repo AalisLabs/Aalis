@@ -1,5 +1,4 @@
 import { withinScope } from '@aalis/api-authority';
-import { contributions } from '@aalis/api-contributions';
 import { media } from '@aalis/api-media';
 import {
   getPlatformAdapters,
@@ -105,8 +104,6 @@ const uses = {
    * 会话，一律按判不出来历拒绝
    */
   sessionManager: optional(sessionManager),
-  /** 发群公告按群判范围，说明经它交给权限的实现；缺席时登记留着，它上线后生效 */
-  contributions: optional(contributions),
   logger,
   config,
 };
@@ -696,15 +693,7 @@ export default definePlugin({
         description: '影响 bot 账号本身的人际关系：退群、删好友、处理好友申请、接受/拒绝入群邀请',
       });
 
-      if (cfg.groupManagement.enabled) {
-        registerGroupManagementTools(caps, bundle);
-        caps.contributions.use.contribute('authority:scope', {
-          id: 'group-notice',
-          label: t('noticeScopeLabel'),
-          rule: t('noticeScopeRule'),
-          where: t('noticeScopeWhere'),
-        });
-      }
+      if (cfg.groupManagement.enabled) registerGroupManagementTools(caps, bundle);
       if (cfg.groupInfo.enabled) registerGroupInfoTools(caps, bundle);
       if (cfg.account.enabled) registerAccountTools(caps, bundle);
       if (cfg.interaction.enabled) registerInteractionTools(caps, bundle);
@@ -1067,7 +1056,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
-    scoped: true,
+    touches: ['session:read'],
     handler: async (args, callCtx) => {
       const selfId = resolveSelfId(caps, callCtx, args);
       const argGroupId = args.group_id != null && String(args.group_id).trim() ? String(args.group_id).trim() : '';
@@ -1183,7 +1172,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
       },
     },
     policy: { level: 1, inScope: 0, confirm: false },
-    scoped: true,
+    touches: ['session:operate'],
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
       // 目标是这个会话所在的群（同一账号的同一个群）算范围内：判定交给 approveFor，门槛与出卡由权限守卫定，不放行时不查权限、不发出
@@ -1274,7 +1263,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
-    scoped: true,
+    touches: ['session:read'],
     handler: async (args, callCtx) => {
       const selfId = resolveSelfId(caps, callCtx, args);
       if (!args.id) throw new Error('参数错误：缺少 id（合并转发 ID）。请使用 <forward id="..."> 中的 id 字符串。');
@@ -1594,7 +1583,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
-    scoped: true,
+    touches: ['session:read'],
     handler: async (args, callCtx) => {
       const selfId = resolveSelfId(caps, callCtx, args);
       if (!args.message_id) throw new Error('参数错误：缺少 message_id');
@@ -1680,7 +1669,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
-    scoped: true,
+    touches: ['session:read'],
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
       // 精华是那个群里的消息：那个群的会话的取用判定交给 approveFor（同 onebot_get_msg），过了才向实现端取
@@ -1712,7 +1701,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
-    scoped: true,
+    touches: ['session:read'],
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
       // 公告是那个群里的内容：取用判定同精华列表
@@ -1757,7 +1746,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
-    scoped: true,
+    touches: ['session:read'],
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
       // 群文件是那个群里的内容：取用判定同精华列表
@@ -1813,7 +1802,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
-    scoped: true,
+    touches: ['session:read'],
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
       if (!args.file_id || !args.name) throw new Error('参数错误：缺少 file_id 或 name');
@@ -2445,7 +2434,7 @@ function registerSessionHistoryTools(
       },
     },
     policy: { level: 'owner', inScope: 1, confirm: false },
-    scoped: true,
+    touches: ['session:read'],
     handler: async (args, callCtx) => {
       const targetType = String(args.target_type ?? '').toLowerCase();
       const targetId = String(args.target_id ?? '').trim();

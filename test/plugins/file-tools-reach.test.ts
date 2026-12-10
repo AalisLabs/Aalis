@@ -160,7 +160,7 @@ describe('相对路径、真实路径与声明', () => {
     expect(await call('cwd', {})).toMatchObject({ cwd: project });
   });
 
-  it('文件工具都取用判定（scoped），都不声明确认；参数说明里没有存储地址', async () => {
+  it('文件工具都声明碰的范围（touches），都不声明确认；参数说明里没有存储地址', async () => {
     const { registered } = await start();
     const names = [
       'file_read',
@@ -178,7 +178,7 @@ describe('相对路径、真实路径与声明', () => {
     ];
     for (const name of names) {
       const tool = registered.get(name);
-      expect(tool?.scoped, name).toBe(true);
+      expect(tool?.touches, name).toBeDefined();
       expect(tool?.policy?.confirm, name).toBe(false);
       expect(JSON.stringify(tool?.definition), name).not.toMatch(/storage URI|workspace:\//);
     }
@@ -409,10 +409,10 @@ describe('下载', () => {
 });
 
 describe('读环境变量', () => {
-  it('env_get 声明 scoped、只限 owner、不确认；读之前交判定：工作区档要问，没批不读，批了照读；全权档不问；关闭档拒', async () => {
+  it('env_get 声明碰本机的读、只限 owner、不确认；读之前交判定：工作区档要问，没批不读，批了照读；全权档不问；关闭档拒', async () => {
     const { registered, call, asks, tier, grantAll } = await start();
     const tool = registered.get('env_get');
-    expect(tool?.scoped).toBe(true);
+    expect(tool?.touches).toEqual(['local:read']);
     expect(tool?.policy).toEqual({ level: 'owner', confirm: false });
     process.env.ZZ_ENV_PROBE = 'probe';
     try {

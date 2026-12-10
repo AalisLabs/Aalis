@@ -199,8 +199,8 @@ interface RunSpec {
   ctx: ToolCallRequest;
   /** 结局按它取退出码 */
   display?: ToolDisplay;
-  /** 工具声明了 scoped：处理函数交判定之前不转后台 */
-  scoped: boolean;
+  /** 工具声明了 touches：处理函数交判定之前不转后台 */
+  awaitsJudgment: boolean;
   /** 取用判定（ToolCallContext.approveFor），按交来的上下文经守卫判 */
   approve(ctx: ToolCallRequest, judgments: readonly Judgment[]): Promise<Verdict>;
   /** 带上这次调用的中止信号、输出口与取用判定跑工具；不拒绝 */
@@ -426,9 +426,9 @@ export class BackgroundTasks implements BackgroundTaskService {
   }
 
   /**
-   * 执行一次占到位置、过了守卫（声明了 scoped 的在处理函数交判定时过）的可转后台调用。让出时限从这里算起，前台时回合中止一并
+   * 执行一次占到位置、过了守卫（声明了 touches 的在处理函数交判定时过）的可转后台调用。让出时限从这里算起，前台时回合中止一并
    * 中止它。到时没结束或要求立即转后台：对话回合里的调用登记成后台任务、摘掉与回合的联动，先回给模型任务 id 与已有输出的末尾；
-   * 不在对话回合里的（没有可通知的对话）中止并回报已有输出。声明了 scoped 的，处理函数交判定、守卫回来之前（守卫可能在等人批，
+   * 不在对话回合里的（没有可通知的对话）中止并回报已有输出。声明了 touches 的，处理函数交判定、守卫回来之前（守卫可能在等人批，
    * 等待随这次调用中止撤销）不转后台，要求立即转的也一样，让出时限从判定过了算起；没交判定就结束的与判定没过的，在前台等处理
    * 函数回
    */
@@ -461,7 +461,7 @@ export class BackgroundTasks implements BackgroundTaskService {
       },
     });
     void settled.then(() => this.release(call));
-    if (spec.scoped && !(await Promise.race([judgment, settled.then(() => false)]))) {
+    if (spec.awaitsJudgment && !(await Promise.race([judgment, settled.then(() => false)]))) {
       unlink();
       return settled;
     }

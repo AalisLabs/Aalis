@@ -1818,13 +1818,18 @@ async function run(caps: Caps): Promise<void> {
 
   // 注册服务
   provide.use(sessionManager, manager, { label: t('displayName') });
-  // 读别的会话的范围随读范围变：说明交给权限的实现列出
+  // 读别的会话的范围随「能读到的会话」变，操作别的会话的固定：说明交给权限的实现列出
   caps.contributions.use.contribute('authority:scope', {
-    id: 'scope',
-    label: t('scopeLabel'),
-    rule: t('scopeRule'),
+    id: 'session:read',
+    label: t('scopeReadLabel'),
+    rule: t('scopeReadRule'),
     field: 'readScope' satisfies keyof typeof configSchema,
     where: t('scopeWhere'),
+  });
+  caps.contributions.use.contribute('authority:scope', {
+    id: 'session:operate',
+    label: t('scopeOperateLabel'),
+    rule: t('scopeOperateRule'),
   });
 
   // ===== 会话附件 =====

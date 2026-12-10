@@ -507,7 +507,7 @@ async function run(caps: Caps): Promise<void> {
     },
     // 先判后读：附件判据认不出的不读；别的会话的交取用判定，门槛与出卡由权限守卫判
     policy: { level: 'owner', inScope: 0, confirm: false },
-    scoped: true,
+    touches: ['session:read'],
     handler: async (args: Record<string, unknown>, callCtx: ToolCallContext): Promise<string> => {
       const given = args.maxLength;
       if (given !== undefined && !(Number.isInteger(given) && (given as number) >= 1)) {

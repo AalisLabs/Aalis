@@ -104,7 +104,7 @@ export function registerRelationTools(
   }) =>
     tools.register({
       policy: READ_POLICY,
-      scoped: true,
+      touches: ['session:read'],
       definition,
       groups: [groupName],
       handler: async (args, callCtx) => {
