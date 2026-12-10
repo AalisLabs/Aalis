@@ -96,7 +96,9 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
   },
   'plugin-tool-onebot/src/index.ts': {
     kinds: ['reach'],
-    why: '取别的会话的消息、转发、历史与撤回自己发的消息按读别的会话交判定，不碰本机',
+    why:
+      '取别的会话里的消息、转发、历史与群文件等按读别的会话交判定，撤回自己发的消息交读与操作两项；按群号或 QQ 号对窗口做事、' +
+      '查资料的工具把那个窗口的聊天地址交会话管理，按操作或读判；都不碰本机',
   },
   'plugin-tool-session/src/index.ts': {
     kinds: ['reach'],

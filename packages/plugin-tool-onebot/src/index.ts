@@ -8,8 +8,15 @@ import {
   resolvePlatformBySession,
 } from '@aalis/api-platform';
 import { type SessionHistoryReadResult, sessionHistory } from '@aalis/api-session-history';
-import { ACCESS_UNKNOWN, accessOf, type RoomAddress, roomAddressOf, sessionManager } from '@aalis/api-session-manager';
-import type { BoundTools, ToolCallContext, ToolFunction } from '@aalis/api-tools';
+import {
+  ACCESS_UNKNOWN,
+  type AccessAction,
+  accessOf,
+  type RoomAddress,
+  roomAddressOf,
+  sessionManager,
+} from '@aalis/api-session-manager';
+import type { BoundTools, RegisteredTool, ToolCallContext, ToolFunction } from '@aalis/api-tools';
 import { tools, withToolGroups } from '@aalis/api-tools';
 import { type BoundOf, config, definePlugin, logger, optional } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
@@ -98,10 +105,10 @@ const uses = {
   /**
    * 当前会话的账号与群、私聊按它记下的取；按群号或 QQ 号找会话（解析会话 id、读历史、撤回自己的消息、取消息、列精华与公告）查它的
    * 记录。onebot_get_msg 取到的消息所在的会话、onebot_recall_self 的目标会话、精华与公告列表的目标群的会话与
-   * onebot_get_forward_msg 取的转发收到它的会话按它的
-   * 规则给取用判定（accessOf），交给工具调用上下文的 approveFor。不在时判不出当前会话是哪个群或私聊，要找会话的工具照实报错；
-   * 只有同一个会话 id 判得出来历（accessOf 的退路）：撤回与取转发只取得到当前会话里的，onebot_get_msg 认不出取到的消息在哪个
-   * 会话，一律按判不出来历拒绝
+   * onebot_get_forward_msg 取的转发收到它的会话按它的规则给判定（accessOf）；按群号或 QQ 号对一个窗口做事、查资料的工具按目标窗口
+   * 的聊天地址给判定（approveWindow）。判定交给工具调用上下文的 approveFor。不在时判不出当前会话是哪个群或私聊，要找会话的工具
+   * 照实报错，聊天地址按范围外判；会话只有同一个会话 id 判得出来历（accessOf 的退路）：撤回与取转发只取得到当前会话里的，
+   * onebot_get_msg 认不出取到的消息在哪个会话，一律按判不出来历拒绝
    */
   sessionManager: optional(sessionManager),
   logger,
@@ -150,6 +157,41 @@ function findRoomId(sessionManager: SessionRef, selfId: string, type: 'group' | 
   if (!room) throw new Error(`${who}在账号 ${selfId} 上还没有会话（会话在机器人收到那里的消息或通知时才建）`);
   return room.id;
 }
+
+/**
+ * 对账号 selfId 上的一个群或一个人的私聊做的事交判定：按聊天地址经会话管理判（accessOf：会话表里没有这个窗口也判得出，当前会话
+ * 判不出时按范围外），在查权限、发出动作之前；不放行时抛它的原因（交给模型的取原文）。群是多方的，私聊的主人是对端
+ */
+async function approveWindow(
+  sessionManager: SessionRef,
+  callCtx: ToolCallContext,
+  action: AccessAction,
+  selfId: string,
+  type: 'group' | 'private',
+  targetId: string,
+): Promise<void> {
+  const target = { platform: 'onebot', selfId, type, targetId, multiParty: type === 'group' };
+  const verdict = await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, target, action)]);
+  if (!verdict.ok) throw new Error(toSource(verdict.reason));
+}
+
+/** 群管：对这个会话所在的群 0 级；对别的群 2 级、要确认 */
+const GROUP_ADMIN = {
+  policy: { level: 2, inScope: 0, confirm: true },
+  touches: ['session:operate'],
+} satisfies Pick<RegisteredTool, 'policy' | 'touches'>;
+
+/** 按群号或 QQ 号对一个窗口做的日常操作：范围内外都是 0 级，范围外那一行 owner 可以在权限页单独调高 */
+const WINDOW_OPERATE = {
+  policy: { level: 0, inScope: 0, confirm: false },
+  touches: ['session:operate'],
+} satisfies Pick<RegisteredTool, 'policy' | 'touches'>;
+
+/** 按群号或 QQ 号查一个群或一个人的资料：范围内外都是 0 级，范围外那一行 owner 可以在权限页单独调高 */
+const WINDOW_READ = {
+  policy: { level: 0, inScope: 0, confirm: false },
+  touches: ['session:read'],
+} satisfies Pick<RegisteredTool, 'policy' | 'touches'>;
 
 /** 每个用到机器人账号的工具都带的 self_id 参数 */
 const SELF_ID_PARAM = {
@@ -730,9 +772,10 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
         },
       },
     },
-    policy: { level: 0, confirm: false },
+    ...GROUP_ADMIN,
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
+      await approveWindow(sessionManager, callCtx, 'operate', selfId, 'group', groupId);
       const duration = typeof args.duration === 'number' ? args.duration : 60;
 
       await assertAdminPermission(platform, selfId, groupId, String(args.user_id));
@@ -781,9 +824,10 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
         },
       },
     },
-    policy: { level: 0, confirm: false },
+    ...GROUP_ADMIN,
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
+      await approveWindow(sessionManager, callCtx, 'operate', selfId, 'group', groupId);
 
       await assertAdminPermission(platform, selfId, groupId);
       callCtx.signal?.throwIfAborted();
@@ -815,9 +859,10 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
         },
       },
     },
-    policy: { level: 0, confirm: false },
+    ...GROUP_ADMIN,
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
+      await approveWindow(sessionManager, callCtx, 'operate', selfId, 'group', groupId);
 
       await assertAdminPermission(platform, selfId, groupId, String(args.user_id));
       callCtx.signal?.throwIfAborted();
@@ -848,13 +893,14 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
         },
       },
     },
-    policy: { level: 0, confirm: false },
+    ...GROUP_ADMIN,
     handler: async (args, callCtx) => {
       const argGroupId = args.group_id != null && String(args.group_id).trim() ? String(args.group_id).trim() : '';
       const selfId = resolveSelfId(caps, callCtx, args);
       const current = currentRoom(sessionManager, callCtx);
       const groupId = argGroupId || (current?.type === 'group' ? current.targetId : '');
       if (!groupId) throw notInRoom(sessionManager, '请提供 group_id，或在要退出的群聊中调用此工具');
+      await approveWindow(sessionManager, callCtx, 'operate', selfId, 'group', groupId);
 
       await callAction(platform, selfId, 'set_group_leave', {
         group_id: Number(groupId),
@@ -883,9 +929,10 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
         },
       },
     },
-    policy: { level: 0, confirm: false },
+    ...GROUP_ADMIN,
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
+      await approveWindow(sessionManager, callCtx, 'operate', selfId, 'group', groupId);
 
       await assertAdminPermission(platform, selfId, groupId);
       callCtx.signal?.throwIfAborted();
@@ -917,9 +964,10 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
         },
       },
     },
-    policy: { level: 0, confirm: false },
+    ...GROUP_ADMIN,
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
+      await approveWindow(sessionManager, callCtx, 'operate', selfId, 'group', groupId);
 
       await assertAdminPermission(platform, selfId, groupId);
       callCtx.signal?.throwIfAborted();
@@ -951,9 +999,10 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
         },
       },
     },
-    policy: { level: 0, confirm: false },
+    ...GROUP_ADMIN,
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
+      await approveWindow(sessionManager, callCtx, 'operate', selfId, 'group', groupId);
 
       await assertAdminPermission(platform, selfId, groupId, undefined, true);
       callCtx.signal?.throwIfAborted();
@@ -987,9 +1036,10 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
         },
       },
     },
-    policy: { level: 0, confirm: false },
+    ...GROUP_ADMIN,
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
+      await approveWindow(sessionManager, callCtx, 'operate', selfId, 'group', groupId);
 
       await assertAdminPermission(platform, selfId, groupId, undefined, true);
       callCtx.signal?.throwIfAborted();
@@ -1055,8 +1105,8 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
         },
       },
     },
-    policy: { level: 'owner', inScope: 0, confirm: false },
-    touches: ['session:read'],
+    policy: { level: 0, inScope: 0, confirm: false },
+    touches: ['session:read', 'session:operate'],
     handler: async (args, callCtx) => {
       const selfId = resolveSelfId(caps, callCtx, args);
       const argGroupId = args.group_id != null && String(args.group_id).trim() ? String(args.group_id).trim() : '';
@@ -1068,8 +1118,12 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
       else {
         throw notInRoom(sessionManager, '当前不在 OneBot 会话中，请用 group_id 或 user_id 指定要撤回的目标会话。');
       }
-      // 目标会话的取用判定交给 approveFor（同 onebot_get_msg）：不放行时在读发出记录之前报错，不撤回，报错里没有她在那里说的话
-      const verdict = await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, targetSessionId, 'read')]);
+      // 目标会话交读与操作两项判定（撤回的回执里带着她在那里说的话）：不放行时在读发出记录之前报错，不撤回，报错里没有她在那里
+      // 说的话
+      const verdict = await callCtx.approveFor([
+        accessOf(sessionManager, callCtx.sessionId, targetSessionId, 'read'),
+        accessOf(sessionManager, callCtx.sessionId, targetSessionId, 'operate'),
+      ]);
       if (!verdict.ok) throw new Error(toSource(verdict.reason));
 
       // 发出记录在发消息的那个实例里：按目标会话路由
@@ -1175,11 +1229,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
     touches: ['session:operate'],
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
-      // 目标是这个会话所在的群（同一账号的同一个群）算范围内：判定交给 approveFor，门槛与出卡由权限守卫定，不放行时不查权限、不发出
-      const current = currentRoom(sessionManager, callCtx);
-      const inRange = current?.type === 'group' && current.selfId === selfId && current.targetId === groupId;
-      const verdict = await callCtx.approveFor([{ ok: true, inRange }]);
-      if (!verdict.ok) throw new Error(toSource(verdict.reason));
+      await approveWindow(sessionManager, callCtx, 'operate', selfId, 'group', groupId);
 
       await assertAdminPermission(platform, selfId, groupId);
       callCtx.signal?.throwIfAborted();
@@ -1217,9 +1267,11 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
         },
       },
     },
-    policy: { level: 0, confirm: false },
+    policy: { level: 1, inScope: 0, confirm: false },
+    touches: ['session:operate'],
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
+      await approveWindow(sessionManager, callCtx, 'operate', selfId, 'group', groupId);
 
       await assertAdminPermission(platform, selfId, groupId);
       callCtx.signal?.throwIfAborted();
@@ -1339,9 +1391,10 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         },
       },
     },
-    policy: { level: 0, confirm: false },
+    ...WINDOW_READ,
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
+      await approveWindow(sessionManager, callCtx, 'read', selfId, 'group', groupId);
       const data = await callAction(platform, selfId, 'get_group_info', {
         group_id: Number(groupId),
       });
@@ -1368,9 +1421,10 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         },
       },
     },
-    policy: { level: 0, confirm: false },
+    ...WINDOW_READ,
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
+      await approveWindow(sessionManager, callCtx, 'read', selfId, 'group', groupId);
       const userId = args.user_id ? String(args.user_id) : selfId;
       const data = await callAction(platform, selfId, 'get_group_member_info', {
         group_id: Number(groupId),
@@ -1403,9 +1457,10 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         },
       },
     },
-    policy: { level: 0, confirm: false },
+    ...WINDOW_READ,
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
+      await approveWindow(sessionManager, callCtx, 'read', selfId, 'group', groupId);
       const data = await callAction(platform, selfId, 'get_group_member_list', {
         group_id: Number(groupId),
       });
@@ -1472,7 +1527,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         },
       },
     },
-    policy: { level: 0, confirm: false },
+    ...WINDOW_READ,
     handler: async (args, callCtx) => {
       const argGroupId = args.group_id != null && String(args.group_id).trim() ? String(args.group_id).trim() : '';
       const selfId = resolveSelfId(caps, callCtx, args);
@@ -1482,6 +1537,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         if (current?.type !== 'group') throw notInRoom(sessionManager, '当前不在群聊中，请显式传入 group_id');
         groupId = current.targetId;
       }
+      await approveWindow(sessionManager, callCtx, 'read', selfId, 'group', groupId);
       let info: Record<string, unknown> | null = null;
       try {
         info = (await callAction(platform, selfId, 'get_group_member_info', {
@@ -1635,9 +1691,10 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         },
       },
     },
-    policy: { level: 0, confirm: false },
+    ...WINDOW_READ,
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
+      await approveWindow(sessionManager, callCtx, 'read', selfId, 'group', groupId);
       const honorType = typeof args.type === 'string' ? args.type : 'all';
       const data = await callAction(platform, selfId, 'get_group_honor_info', {
         group_id: Number(groupId),
@@ -1839,9 +1896,10 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         parameters: groupOnly,
       },
     },
-    policy: { level: 0, confirm: false },
+    ...WINDOW_READ,
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
+      await approveWindow(sessionManager, callCtx, 'read', selfId, 'group', groupId);
       const data = await callAction(platform, selfId, 'get_group_shut_list', { group_id: Number(groupId) });
       // 两种回包：QQ 的成员对象（uin、nick、cardName、shutUpTime）与 { user_id, nickname, shut_up_time }；到期时刻都是秒级时间戳。
       // 有的实现端只列没到期的，这里统一只留没到期的
@@ -1874,9 +1932,10 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         parameters: groupOnly,
       },
     },
-    policy: { level: 0, confirm: false },
+    ...WINDOW_READ,
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
+      await approveWindow(sessionManager, callCtx, 'read', selfId, 'group', groupId);
       // 按群号与「只要没处理的」筛、条数，都写明：有的实现端照这几个参数筛，不认的回全部（各群、处理过的也在），下面再筛一遍
       const data = await callAction(platform, selfId, 'get_group_system_msg', {
         group_id: Number(groupId),
@@ -2045,9 +2104,10 @@ function registerAccountTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
         },
       },
     },
-    policy: { level: 0, confirm: false },
+    ...WINDOW_READ,
     handler: async (args, callCtx) => {
       const selfId = resolveSelfId(caps, callCtx, args);
+      await approveWindow(sessionManager, callCtx, 'read', selfId, 'private', String(args.user_id));
       const data = await callAction(platform, selfId, 'get_stranger_info', {
         user_id: Number(args.user_id),
         no_cache: !!args.no_cache,
@@ -2139,7 +2199,7 @@ function registerInteractionTools(caps: ToolCaps, bundle: OneBotToolBundle): voi
         },
       },
     },
-    policy: { level: 0, confirm: false },
+    ...WINDOW_OPERATE,
     handler: async (args, callCtx) => {
       const selfId = resolveSelfId(caps, callCtx, args);
       const current = currentRoom(sessionManager, callCtx);
@@ -2152,6 +2212,7 @@ function registerInteractionTools(caps: ToolCaps, bundle: OneBotToolBundle): voi
         if (!argUserId) {
           throw new Error('群聊戳一戳必须显式提供 user_id（要戳的对象）。');
         }
+        await approveWindow(sessionManager, callCtx, 'operate', selfId, 'group', groupId);
         await callFirstSupported(
           platform,
           selfId,
@@ -2170,6 +2231,7 @@ function registerInteractionTools(caps: ToolCaps, bundle: OneBotToolBundle): voi
           '无法判断戳一戳目标：当前不在 OneBot 会话内，请显式传入 group_id+user_id 或 user_id。',
         );
       }
+      await approveWindow(sessionManager, callCtx, 'operate', selfId, 'private', userId);
       await callFirstSupported(
         platform,
         selfId,
@@ -2229,9 +2291,10 @@ function registerInteractionTools(caps: ToolCaps, bundle: OneBotToolBundle): voi
         },
       },
     },
-    policy: { level: 0, confirm: false },
+    ...WINDOW_OPERATE,
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
+      await approveWindow(sessionManager, callCtx, 'operate', selfId, 'group', groupId);
       await callAction(platform, selfId, 'send_group_sign', {
         group_id: Number(groupId),
       });
@@ -2314,7 +2377,7 @@ function registerInteractionTools(caps: ToolCaps, bundle: OneBotToolBundle): voi
         },
       },
     },
-    policy: { level: 0, confirm: false },
+    ...WINDOW_OPERATE,
     handler: async (args, callCtx) => {
       const selfId = resolveSelfId(caps, callCtx, args);
       const current = currentRoom(sessionManager, callCtx);
@@ -2326,6 +2389,7 @@ function registerInteractionTools(caps: ToolCaps, bundle: OneBotToolBundle): voi
       if (!groupId && !userId) {
         throw notInRoom(sessionManager, '当前不在 OneBot 群或私聊会话中，请用 group_id 或 user_id 指定发到哪里');
       }
+      await approveWindow(sessionManager, callCtx, 'operate', selfId, groupId ? 'group' : 'private', groupId || userId);
       // 发送人是账号与实例记下的它的昵称：各实现端对没写名字的节点各有缺省，这里写明
       const nickname =
         accountInstance(platform, selfId)
@@ -2384,7 +2448,7 @@ function registerSessionHistoryTools(
         },
       },
     },
-    policy: { level: 0, confirm: false },
+    ...WINDOW_READ,
     handler: async (args, callCtx) => {
       const targetType = String(args.target_type ?? '').toLowerCase();
       const targetId = String(args.target_id ?? '').trim();
@@ -2393,6 +2457,7 @@ function registerSessionHistoryTools(
       }
       if (!targetId) throw new Error('target_id 不能为空');
       const selfId = resolveSelfId(caps, callCtx, args);
+      await approveWindow(sessionManager, callCtx, 'read', selfId, targetType, targetId);
       return JSON.stringify({
         ok: true,
         sessionId: findRoomId(sessionManager, selfId, targetType, targetId),
@@ -2492,7 +2557,7 @@ type RequestAdapter = PlatformAdapter & {
 };
 
 function registerRequestTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
-  const { platform, logger } = caps;
+  const { platform, logger, sessionManager } = caps;
   const { group, personal } = bundle;
   /**
    * 处理申请的账号与 OneBot 适配器：申请挂在收到它的实例上，按当前会话记下的（或 self_id 写明的）账号找实例。
@@ -2516,6 +2581,10 @@ function registerRequestTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
   const handleGroupRequest =
     (subType: 'add' | 'invite') => async (args: Record<string, unknown>, callCtx: ToolCallContext) => {
       const { selfId, adapter } = requestHandler(callCtx, args);
+      // 审批加群申请是对那个群做群管，按操作交判定；入群邀请是机器人账号自己的事，不对哪个会话做事
+      if (subType === 'add') {
+        await approveWindow(sessionManager, callCtx, 'operate', selfId, 'group', String(args.group_id));
+      }
       return adapter.handleGroupRequest(
         selfId,
         subType,
@@ -2580,7 +2649,7 @@ function registerRequestTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
         },
       },
     },
-    policy: { level: 0, confirm: false },
+    ...GROUP_ADMIN,
     handler: handleGroupRequest('add'),
   });
 

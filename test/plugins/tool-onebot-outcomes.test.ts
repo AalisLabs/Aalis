@@ -535,42 +535,6 @@ describe('精华与群公告', () => {
     ]);
   });
 
-  it('发公告交一个判定：目标是这个会话所在的群（同一账号的同一个群）才在范围内，别的群、别的账号、私聊里写明群号的（号码与对端 QQ 号相同的也一样）都不在；不放行时报它的原因，不查权限、不发出', async () => {
-    const { call, sent } = await recording();
-    const judged: unknown[] = [];
-    const record: ToolCallContext['approveFor'] = async take => {
-      judged.push(...take);
-      return { ok: true };
-    };
-    const notice = (args: Record<string, unknown>, sessionId = GROUP) =>
-      call('onebot_send_group_notice', { content: 'zz', ...args }, sessionId, undefined, record);
-    await notice({});
-    await notice({ group_id: '20002' });
-    await notice({ group_id: '20009' });
-    await notice({ group_id: '20002', self_id: OTHER });
-    await notice({ group_id: '20002' }, PRIVATE);
-    await notice({ group_id: '30001' }, PRIVATE);
-    const inRange = (yes: boolean) => ({ ok: true, inRange: yes });
-    expect(judged).toEqual([
-      inRange(true),
-      inRange(true),
-      inRange(false),
-      inRange(false),
-      inRange(false),
-      inRange(false),
-    ]);
-    sent.length = 0;
-    await expect(
-      Promise.resolve(
-        call('onebot_send_group_notice', { content: 'zz' }, GROUP, undefined, async () => ({
-          ok: false,
-          reason: 'zz-拒',
-        })),
-      ),
-    ).rejects.toThrow('zz-拒');
-    expect(sent).toEqual([]);
-  });
-
   it.each([
     ['onebot_send_group_notice', { content: 'zz' }],
     ['onebot_delete_group_notice', { notice_id: 'zz' }],

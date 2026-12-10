@@ -46,8 +46,8 @@ import { turnInput } from '../fixtures/turn-input.js';
 // - 读历史的两个工具都经会话历史服务的 getHistory 交目标会话的判定；拒绝时服务回 { error: 原因 }，session_get_history 照交，
 //   onebot_get_session_history 报错；还没有会话的报错
 // - onebot_get_msg 取到的消息按它所在的窗口找会话交判定；判不出对端的（她自己发的私聊消息）、那个窗口还没有会话的按判不出拒绝
-// - onebot_recall_self 交指定的目标会话的判定，不放行时在读发出记录之前报错：报错里没有她在那里说的话，也不撤回；指定的群或人
-//   还没有会话时同样报错
+// - onebot_recall_self 交指定的目标会话的读与操作两项判定（操作只有本会话在范围内），不放行时在读发出记录之前报错：报错里没有
+//   她在那里说的话，也不撤回；指定的群或人还没有会话时同样报错
 // - onebot_get_essence_msg_list 与 onebot_get_group_notice 交目标群的会话的判定（没写 group_id 时是当前群），过了才向实现端取；
 //   那个群还没有会话的报错，不取
 // - onebot_get_forward_msg 取的转发在收到它的几处里挑一处交：在范围内的优先，其次判得出来历的；命中适配器缓存的与没展开过、要按
@@ -338,7 +338,10 @@ describe('onebot_recall_self 过规则', () => {
     };
   }
 
-  it('交目标会话的判定：本会话与同平台别人的私聊照常撤回；还没有会话的私聊报错，不读发出记录、不撤回，报错不带她在那里说的话', async () => {
+  /** 对本会话的操作：在范围内，被动的取法只对读 */
+  const HERE_OPERATE: AccessVerdict = { ok: true, inRange: true, passive: false };
+
+  it('交目标会话的读与操作两项判定：本会话与同平台别人的私聊照常撤回；还没有会话的私聊报错，不读发出记录、不撤回，报错不带她在那里说的话', async () => {
     const { call, deleted, asked, judged } = await setup();
     expect(await call({})).toContain('<群里她说的>');
     expect(await call({ user_id: '30002' })).toContain('<B 私聊里她说的>');
@@ -351,16 +354,19 @@ describe('onebot_recall_self 过规则', () => {
     expect(refused).not.toContain('<会话表里没有的私聊里她说的>');
     expect(deleted).toEqual([201, 203]);
     expect(asked).not.toContain(P9);
-    expect(judged).toEqual([[IN], [heldBy('30002', true)]]);
+    expect(judged).toEqual([
+      [IN, HERE_OPERATE],
+      [heldBy('30002', true), heldBy('30002', false)],
+    ]);
   });
 
-  it('范围按取的一方判：群的本会话层设成本会话时同平台私聊交范围外的判定；只把私聊设成本会话时在范围内', async () => {
+  it('读的范围按取的一方判：群的本会话层设成本会话时同平台私聊的读在范围外；只把私聊设成本会话时在范围内；操作都在范围外', async () => {
     const scoped = await setup([G1]);
     await scoped.call({ user_id: '30002' });
-    expect(scoped.judged).toEqual([[heldBy('30002', false)]]);
+    expect(scoped.judged).toEqual([[heldBy('30002', false), heldBy('30002', false)]]);
     const target = await setup([PB]);
     await target.call({ user_id: '30002' });
-    expect(target.judged).toEqual([[heldBy('30002', true)]]);
+    expect(target.judged).toEqual([[heldBy('30002', true), heldBy('30002', false)]]);
   });
 
   it('取用判定拒绝时照它拒绝：回它给的原因，不读发出记录、不撤回', async () => {

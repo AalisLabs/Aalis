@@ -227,14 +227,13 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
     });
   });
 
-  it('读历史的两个 1 级；取消息、取转发、撤回自己、列精华与公告、列群文件与取群文件的 0 级；跨会话近期消息与向量召回 1 级；读收到的文件 0 级', async () => {
+  it('读历史的两个 1 级；取消息、取转发、列精华与公告、列群文件与取群文件的 0 级；跨会话近期消息与向量召回 1 级；读收到的文件 0 级', async () => {
     const found = {
       ...pick(await policiesOf(sessionTools), ['session_get_history']),
       ...pick(await policiesOf(toolOnebot, {}, onebotOnline), [
         'onebot_get_session_history',
         'onebot_get_msg',
         'onebot_get_forward_msg',
-        'onebot_recall_self',
         'onebot_get_essence_msg_list',
         'onebot_get_group_notice',
         'onebot_get_group_files',
@@ -249,7 +248,6 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
       onebot_get_session_history: ['owner', 1],
       onebot_get_msg: ['owner', 0],
       onebot_get_forward_msg: ['owner', 0],
-      onebot_recall_self: ['owner', 0],
       onebot_get_essence_msg_list: ['owner', 0],
       onebot_get_group_notice: ['owner', 0],
       onebot_get_group_files: ['owner', 0],
@@ -342,29 +340,63 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
       ]),
     );
   });
+});
 
-  it('发群公告：普通门槛 1、范围内门槛 0、不确认，碰操作别的会话（目标是这个会话所在的群算范围内）', async () => {
-    const { registered } = await plugins.boot(toolOnebot, {}, onebotOnline);
-    const notice = registered.find(tool => tool.definition.function.name === 'onebot_send_group_notice');
-    expect([notice?.policy, notice?.touches]).toEqual([{ level: 1, inScope: 0, confirm: false }, ['session:operate']]);
+describe('onebot 按群号或 QQ 号对一个窗口做事、查资料的：本会话所在的窗口在范围内', () => {
+  /** 群管九个 */
+  const ADMIN = [
+    'onebot_group_ban',
+    'onebot_group_whole_ban',
+    'onebot_group_kick',
+    'onebot_leave_group',
+    'onebot_set_group_card',
+    'onebot_set_group_name',
+    'onebot_set_group_special_title',
+    'onebot_set_group_admin',
+    'onebot_approve_join_request',
+  ];
+  /** 发删群公告 */
+  const NOTICE = ['onebot_send_group_notice', 'onebot_delete_group_notice'];
+  /** 两行都是 0 级的操作 */
+  const OPERATE = ['onebot_send_group_sign', 'onebot_poke', 'onebot_send_forward_msg', 'onebot_recall_self'];
+  /** 按群号或 QQ 号查资料的九个 */
+  const READ = [
+    'onebot_get_group_info',
+    'onebot_get_group_member_info',
+    'onebot_get_group_member_list',
+    'onebot_get_self_mute_status',
+    'onebot_get_group_honor_info',
+    'onebot_get_group_shut_list',
+    'onebot_get_group_join_requests',
+    'onebot_get_stranger_info',
+    'onebot_resolve_session_id',
+  ];
+  /** 取别的会话的东西的七个（见上一组） */
+  const TAKE = [
+    'onebot_get_session_history',
+    'onebot_get_msg',
+    'onebot_get_forward_msg',
+    'onebot_get_essence_msg_list',
+    'onebot_get_group_notice',
+    'onebot_get_group_files',
+    'onebot_download_group_file',
+  ];
+
+  it('群管范围内 0 级、范围外 2 级要确认；发删群公告范围内 0、范围外 1；群打卡、戳一戳、发合并转发、撤回自己与查资料的两行都是 0 级', async () => {
+    const onebot = await policiesOf(toolOnebot, {}, onebotOnline);
+    const expected = (names: string[], policy: object) => names.map(name => [name, policy]);
+    expect([...ADMIN, ...NOTICE, ...OPERATE, ...READ].map(name => [name, onebot.get(name)])).toEqual([
+      ...expected(ADMIN, { level: 2, inScope: 0, confirm: true }),
+      ...expected(NOTICE, { level: 1, inScope: 0, confirm: false }),
+      ...expected([...OPERATE, ...READ], { level: 0, inScope: 0, confirm: false }),
+    ]);
   });
 
-  it('onebot 的其余 33 个（群管、资料、互动、请求处理）0 级、不确认', async () => {
+  it('其余 11 个（列全部的、只给消息 id 的、机器人账号自己的人际关系与处理申请）0 级、不确认，不判', async () => {
     const onebot = await policiesOf(toolOnebot, {}, onebotOnline);
-    const take = [
-      'onebot_get_session_history',
-      'onebot_get_msg',
-      'onebot_get_forward_msg',
-      'onebot_recall_self',
-      'onebot_get_essence_msg_list',
-      'onebot_get_group_notice',
-      'onebot_get_group_files',
-      'onebot_download_group_file',
-    ];
-    const rest = [...onebot].filter(
-      ([name]) => name.startsWith('onebot_') && !take.includes(name) && name !== 'onebot_send_group_notice',
-    );
-    expect(rest).toHaveLength(33);
+    const judged = new Set([...ADMIN, ...NOTICE, ...OPERATE, ...READ, ...TAKE]);
+    const rest = [...onebot].filter(([name]) => name.startsWith('onebot_') && !judged.has(name));
+    expect(rest).toHaveLength(11);
     for (const [name, policy] of rest) expect(policy, name).toEqual({ level: 0, confirm: false });
   });
 });
@@ -402,6 +434,7 @@ describe('声明了 touches 的工具', () => {
     const readNetwork = ['local:read', 'local:network'];
     const command = ['local:exec', 'local:read', 'local:write', 'local:network'];
     const session = ['session:read'];
+    const operate = ['session:operate'];
     const attachment = ['session:read', 'local:read'];
     expect({
       system: await touchesOf(toolSystem),
@@ -476,8 +509,30 @@ describe('声明了 touches 的工具', () => {
         onebot_get_group_notice: session,
         onebot_get_msg: session,
         onebot_get_session_history: session,
-        onebot_recall_self: session,
-        onebot_send_group_notice: ['session:operate'],
+        onebot_recall_self: ['session:read', 'session:operate'],
+        onebot_send_group_notice: operate,
+        onebot_delete_group_notice: operate,
+        onebot_group_ban: operate,
+        onebot_group_whole_ban: operate,
+        onebot_group_kick: operate,
+        onebot_leave_group: operate,
+        onebot_set_group_card: operate,
+        onebot_set_group_name: operate,
+        onebot_set_group_special_title: operate,
+        onebot_set_group_admin: operate,
+        onebot_approve_join_request: operate,
+        onebot_send_group_sign: operate,
+        onebot_poke: operate,
+        onebot_send_forward_msg: operate,
+        onebot_get_group_info: session,
+        onebot_get_group_member_info: session,
+        onebot_get_group_member_list: session,
+        onebot_get_self_mute_status: session,
+        onebot_get_group_honor_info: session,
+        onebot_get_group_shut_list: session,
+        onebot_get_group_join_requests: session,
+        onebot_get_stranger_info: session,
+        onebot_resolve_session_id: session,
       },
       memoryHistory: { recent_messages: session },
       memoryVector: { memory_recall: session },
