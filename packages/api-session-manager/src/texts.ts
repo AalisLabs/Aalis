@@ -6,7 +6,7 @@ const SOURCE = {
   defaultWorkspace: '默认工作区',
   sessionName: '会话 {t, datetime, short}',
   subtaskName: '子任务 {t, time, short}',
-  takeUnknown: '判不出会话的来历，不跨会话取用',
+  accessUnknown: '判不出会话的来历，不跨会话读或操作',
 } as const;
 export type Source = typeof SOURCE;
 

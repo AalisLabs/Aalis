@@ -2,7 +2,7 @@
  * api-session-history —— `session-history` 服务的公共类型。
  *
  * `SessionHistoryService.getHistory` 是读会话历史的统一入口：通用工具 `session_get_history` 与平台专属工具（如
- * `onebot_get_session_history`）都经它读，每次把会话管理给的取用判定（api-session-manager 的 `takeFrom`）经工具调用上下文的
+ * `onebot_get_session_history`）都经它读，每次把会话管理给的取用判定（api-session-manager 的 `accessOf`）经工具调用上下文的
  * approveFor 交出，调它的工具声明 scoped。
  */
 

@@ -125,7 +125,7 @@ async function boot(
   host.provide.use(sessionManager, {
     getSession: (id: string) => (id === PARENT ? parent : id === CHILD && childAlive ? child : undefined),
     getChildren: (id: string) => (id === PARENT && childAlive ? [child] : []),
-    canTake: () => ({ ok: true, inRange: true }),
+    canAccess: () => ({ ok: true, inRange: true }),
     listSessions: () => [],
     isRetired: () => false,
     generationOf: () => 0,

@@ -5,7 +5,7 @@ import { events } from '../../packages/api-events/src/index.js';
 import { media } from '../../packages/api-media/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
-import { roomAddressOf, TAKE_UNKNOWN } from '../../packages/api-session-manager/src/index.js';
+import { ACCESS_UNKNOWN, roomAddressOf } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type RegisteredTool, type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
@@ -760,7 +760,7 @@ describe('群文件：列出与取成当前会话的附件', () => {
     ).rejects.toThrow('fetchGroupFile 不在平台契约内');
   });
 
-  it('别的群的群文件：那个群的会话不在取用范围里时报错，不列、不取', async () => {
+  it('别的群的群文件：那个群的会话不在能读到的会话里时报错，不列、不取', async () => {
     const fetched: unknown[] = [];
     const { call, sent } = await recording(
       {},
@@ -771,7 +771,7 @@ describe('群文件：列出与取成当前会话的附件', () => {
         },
       },
     );
-    const outOfScope = toSource(TAKE_UNKNOWN);
+    const outOfScope = toSource(ACCESS_UNKNOWN);
     await expect(Promise.resolve(call('onebot_get_group_files', { group_id: '20009' }))).rejects.toThrow(outOfScope);
     await expect(
       Promise.resolve(call('onebot_download_group_file', { group_id: '20009', file_id: 'f/1', name: 'a.txt' })),
@@ -866,7 +866,7 @@ describe('会话管理不在', () => {
       () => undefined,
       (err: Error) => err.message,
     );
-    expect(refused).toBe('判不出会话的来历，不跨会话取用');
+    expect(refused).toBe('判不出会话的来历，不跨会话读或操作');
   });
 });
 

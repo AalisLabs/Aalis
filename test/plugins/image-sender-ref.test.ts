@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { type Events, events } from '../../packages/api-events/src/index.js';
-import { type SessionInfo, sessionManager, TAKE_UNKNOWN } from '../../packages/api-session-manager/src/index.js';
+import { ACCESS_UNKNOWN, type SessionInfo, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import imageSenderPlugin from '../../packages/plugin-image-sender/src/index.js';
@@ -73,7 +73,7 @@ describe('send_attachment 的 ref', () => {
     host.provide.use(sessionManager, {
       getSession: (id: string) => rooms.get(id),
       listSessions: () => [...rooms.values()],
-      canTake: () => ({ ok: false, reason: TAKE_UNKNOWN }),
+      canAccess: () => ({ ok: false, reason: ACCESS_UNKNOWN }),
     } as never);
     const isOwner = (p: string, u?: string) => p === 'onebot' && u === OWNER_QQ;
     host.provide.use(authority, { isOwner } as never);
@@ -157,7 +157,7 @@ describe('send_attachment 的 ref', () => {
         },
       ),
     );
-    expect(out.error).toBe(toSource(TAKE_UNKNOWN));
+    expect(out.error).toBe(toSource(ACCESS_UNKNOWN));
     expect(outbound).toHaveLength(0);
   });
 

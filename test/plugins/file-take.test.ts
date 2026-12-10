@@ -3,12 +3,13 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Judgment } from '../../packages/api-authority/src/index.js';
 import { sessionDirName } from '../../packages/api-media/src/index.js';
-import { TAKE_UNKNOWN } from '../../packages/api-session-manager/src/index.js';
+import { ACCESS_UNKNOWN } from '../../packages/api-session-manager/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
+import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import toolSystemPlugin from '../../packages/plugin-tool-system/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
@@ -108,6 +109,8 @@ async function start() {
     cards,
     take,
     tier: (value: string) => settings.update({ sessionId: session }, { plugin: reachPlugin.name, key: 'tier', value }),
+    readScope: (value: string[]) =>
+      settings.update({ sessionId: session }, { plugin: sessionManagerPlugin.name, key: 'readScope', value }),
     grantAll: () => {
       grant = true;
     },
@@ -158,7 +161,8 @@ describe('取文件', () => {
   });
 
   it('别的会话收到的：在取用范围内的按普通门槛（不算在范围内），与写的判定在一张卡上；不在范围内的直接拒，不出卡', async () => {
-    const { project, other, cards, take } = await start();
+    const { project, other, cards, take, readScope } = await start();
+    await readScope(['webui:private']);
     expect(await take({ ref: received(other), path: 'w.pdf' })).toMatchObject({ ok: true });
     expect(cards).toEqual([
       [
@@ -184,7 +188,7 @@ describe('取文件', () => {
     // 按 id 兜底建档的空记录判不出来历
     await sm.ensureSession('zz:orphan');
     await store.writeFile(received('zz:orphan'), PDF);
-    expect(await take({ ref: received('zz:orphan'), path: 'o.pdf' })).toEqual({ error: toSource(TAKE_UNKNOWN) });
+    expect(await take({ ref: received('zz:orphan'), path: 'o.pdf' })).toEqual({ error: toSource(ACCESS_UNKNOWN) });
     expect(existsSync(join(project, 'o.pdf'))).toBe(false);
   });
 

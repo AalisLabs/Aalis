@@ -19,6 +19,11 @@ import {
   sessionTypesOf,
 } from '@aalis/api-platform';
 import {
+  ACCESS_UNKNOWN,
+  type AccessAction,
+  type AccessTarget,
+  type AccessVerdict,
+  holderOfAddress,
   type NewSessionFields,
   type OriginChat,
   type PlaceInfo,
@@ -34,8 +39,6 @@ import {
   sessionKind,
   sessionLabel,
   sessionManager,
-  TAKE_UNKNOWN,
-  type TakeVerdict,
   type WorkspaceInfo,
 } from '@aalis/api-session-manager';
 import { type SessionFieldReader, sessionFields } from '@aalis/api-session-settings';
@@ -50,29 +53,30 @@ import { t } from './texts.js';
 
 // ===== 配置 =====
 
-// 取别的会话的东西（canTake）的范围与被动的取法含不含私聊：按会话字段，按取的一方所在的会话生效。坏值原样交来，范围按本会话、
-// 被动取用含私聊按关
+/** 读范围与自动带进来的会话里代表全部「平台:类型」的那一项（含以后才接上的平台与类型） */
+const ALL_SCOPES = '*';
+/** 两项的可选项来源：读范围只列多方的类型（一对一窗口的读按主人判，勾不勾不改结果），自动带进来的列全部类型 */
+const MULTI_PARTY_TYPES_SOURCE = 'session-types-multi-party';
+const SESSION_TYPES_SOURCE = 'session-types';
+
+// 读别的会话（canAccess）的范围与自动带进来的会话：按会话字段，按读的一方所在的会话生效。各是一组「平台:类型」，`*` 是全部；
+// 坏值原样交来，按一项不勾
 const configSchema = defineConfig({
-  takeScope: {
-    type: 'select',
-    label: t('takeScopeLabel'),
-    description: t('takeScopeDescription'),
-    default: 'platform',
+  readScope: {
+    type: 'multiselect',
+    label: t('readScopeLabel'),
+    default: [ALL_SCOPES],
+    dynamicOptions: MULTI_PARTY_TYPES_SOURCE,
     onInvalid: 'error',
-    options: [
-      { label: t('takeScopeSession'), value: 'session' },
-      { label: t('takeScopePlatform'), value: 'platform' },
-      { label: t('takeScopeAll'), value: 'all' },
-    ],
-    session: { prominence: 'advanced' },
+    session: { prominence: 'common' },
   },
-  passiveTakePrivate: {
-    type: 'boolean',
-    label: t('passiveTakePrivateLabel'),
-    description: t('passiveTakePrivateDescription'),
-    default: true,
+  passiveScope: {
+    type: 'multiselect',
+    label: t('passiveScopeLabel'),
+    default: [ALL_SCOPES],
+    dynamicOptions: SESSION_TYPES_SOURCE,
     onInvalid: 'error',
-    session: { prominence: 'advanced' },
+    session: { prominence: 'common' },
   },
   attachments: {
     label: t('attachmentsLabel'),
@@ -129,8 +133,6 @@ const REJECTED_SUFFIX = '-rejected';
 /** 工作区的场所键前缀；默认工作区的 id 为 default */
 const WORKSPACE_PREFIX = 'workspace:';
 const DEFAULT_WORKSPACE = 'default';
-/** 同一会话、同一棵会话树：在范围内，被动的取法能取，不带主人 */
-const IN_RANGE: TakeVerdict = Object.freeze({ ok: true, inRange: true, passive: true });
 const DEFAULT_PLACE: SessionPlace = Object.freeze({
   kind: 'workspace',
   key: `${WORKSPACE_PREFIX}${DEFAULT_WORKSPACE}`,
@@ -300,10 +302,10 @@ class SessionManager implements SessionManagerService {
   private roomIndex: Map<string, SessionInfo> | undefined;
   private readonly lookup = (id: string) => this.sessions.get(id);
 
-  /** take 读取的一方所在会话此刻的取别的会话的范围与被动取用含不含私聊（生效值，坏值原样） */
+  /** scopes 读一方所在会话此刻的读范围与自动带进来的会话（生效值，坏值原样） */
   constructor(
     caps: ManagerCaps,
-    private readonly take: SessionFieldReader<typeof configSchema>,
+    private readonly scopes: SessionFieldReader<typeof configSchema>,
   ) {
     this.caps = caps;
   }
@@ -884,26 +886,59 @@ class SessionManager implements SessionManagerService {
     }
   }
 
-  // ---- 取别的会话的东西 ----
+  // ---- 对别的会话做事 ----
 
-  canTake(currentId: string, targetId: string): TakeVerdict {
-    if (currentId === targetId) return IN_RANGE;
+  canAccess(currentId: string, target: AccessTarget, action: AccessAction): AccessVerdict {
+    // 同一会话、同一棵会话树、当前会话所在的窗口：在范围内，被动的取法读时能取，不带主人
+    const here: AccessVerdict = { ok: true, inRange: true, passive: action === 'read' };
     const current = rootSessionOf(this.sessions.get(currentId), this.lookup);
-    const target = rootSessionOf(this.sessions.get(targetId), this.lookup);
-    // 同一棵会话树：两个判不出的根会话（都是 undefined）不算相同
-    if (current && current === target) return IN_RANGE;
     const from = platformOf(current);
-    const to = platformOf(target);
-    if (!current || !target || from === undefined || to === undefined) return { ok: false, reason: TAKE_UNKNOWN };
-    // 主人：一对一窗口是对端；没有聊天窗口的（判得出平台，就是带创建来源的 owner 的面）是 owner
-    const chat = target.originChat;
+    if (typeof target !== 'string') {
+      const chat = current?.originChat;
+      const same =
+        chat !== undefined &&
+        from === target.platform &&
+        chat.selfId === target.selfId &&
+        chat.type === target.type &&
+        chat.targetId === target.targetId;
+      if (same) return here;
+      const holder = holderOfAddress(target);
+      // 当前会话判不出：不知道它在哪个窗口，按范围外
+      if (!current || from === undefined)
+        return { ok: true, inRange: false, passive: false, ...(holder && { holder }) };
+      return this.judge(currentId, from, `${target.platform}:${target.type}`, action, holder);
+    }
+    if (currentId === target) return here;
+    const root = rootSessionOf(this.sessions.get(target), this.lookup);
+    // 同一棵会话树：两个判不出的根会话（都是 undefined）不算相同
+    if (current && current === root) return here;
+    const to = platformOf(root);
+    if (!current || !root || from === undefined || to === undefined) return { ok: false, reason: ACCESS_UNKNOWN };
+    // 主人：一对一窗口是对端；没有聊天窗口的（判得出平台，就是带创建来源的 owner 的面）是 owner，类型按 private
+    const chat = root.originChat;
     const holder = chat ? (chat.multiParty ? undefined : { platform: to, userId: chat.targetId }) : 'owner';
-    // 经会话设置按会话读：它不在时读到的只有全局层，某个会话收窄过的范围就放宽了，读不出就算范围外；范围写坏了的按本会话
-    const values = this.caps.sessionFields.present ? this.take.get(currentId, { platform: from }) : undefined;
-    const inRange = values?.takeScope === 'all' || (values?.takeScope === 'platform' && from === to);
-    // 被动的取法：有主人的（一对一窗口与 owner 的面）是私聊，开关开着才取；写坏了的按关
-    const passive = inRange && (holder === undefined || values?.passiveTakePrivate === true);
-    return { ok: true, inRange, passive, ...(holder && { holder }) };
+    return this.judge(currentId, from, `${to}:${chat?.type ?? 'private'}`, action, holder);
+  }
+
+  /**
+   * 别处的目标（不在当前会话那棵树、也不是它所在的窗口）：读按当前会话的读范围与自动带进来的会话判「平台:类型」key；操作在范围外。
+   * 经会话设置按会话读：它不在时读到的只有全局层，某个会话收窄过的范围就放宽了，读不出就算范围外、被动的不取
+   */
+  private judge(
+    currentId: string,
+    from: string,
+    key: string,
+    action: AccessAction,
+    holder: { platform: string; userId: string } | 'owner' | undefined,
+  ): AccessVerdict {
+    const values =
+      action === 'read' && this.caps.sessionFields.present ? this.scopes.get(currentId, { platform: from }) : undefined;
+    return {
+      ok: true,
+      inRange: ticked(values?.readScope, key),
+      passive: ticked(values?.passiveScope, key),
+      ...(holder && { holder }),
+    };
   }
 
   // ---- CRUD ----
@@ -1506,6 +1541,11 @@ function describeSession(session: Pick<SessionInfo, 'parentId' | 'originPlatform
   return { kind: sessionKind(session) };
 }
 
+/** 一组「平台:类型」里有没有 key：`*` 是全部；不是列表的（坏值、读不到）一项不算 */
+function ticked(scopes: unknown, key: string): boolean {
+  return Array.isArray(scopes) && (scopes.includes(ALL_SCOPES) || scopes.includes(key));
+}
+
 /**
  * 判得出的根会话的平台：IM 房间（出生平台加聊天窗口）取出生平台，owner 的面（有创建来源）取创建来源。不在会话表里的、按 id
  * 兜底建档的空记录与只记了出生平台、没有聊天窗口的旧房间记录判不出
@@ -1732,8 +1772,8 @@ const uses = {
   /** 房间建档时取平台的类型声明记下聊天窗口（适配器不在时不建档）；解析接管房间的适配器实例（originInstance） */
   platform: optional(platform),
   /**
-   * 按会话读取别的会话的范围；缺席时跨会话取用一律拒（读不到某个会话收窄过的范围）。plugin-session-settings 以 required
-   * 用会话管理：这边可选，读取器的登记随它上线补上
+   * 按会话取读范围与自动带进来的会话；缺席时别的会话一律在范围外、被动的不取（读不到某个会话收窄过的范围）。
+   * plugin-session-settings 以 required 用会话管理：这边可选，读取器的登记随它上线补上
    */
   sessionFields: optional(sessionFields),
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
@@ -1778,12 +1818,12 @@ async function run(caps: Caps): Promise<void> {
 
   // 注册服务
   provide.use(sessionManager, manager, { label: t('displayName') });
-  // 取别的会话的东西的范围随取用范围变：说明交给权限的实现列出
+  // 读别的会话的范围随读范围变：说明交给权限的实现列出
   caps.contributions.use.contribute('authority:scope', {
     id: 'scope',
     label: t('scopeLabel'),
     rule: t('scopeRule'),
-    field: 'takeScope' satisfies keyof typeof configSchema,
+    field: 'readScope' satisfies keyof typeof configSchema,
     where: t('scopeWhere'),
   });
 

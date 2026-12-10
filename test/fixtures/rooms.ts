@@ -5,12 +5,12 @@ import { gateway, windowKey } from '../../packages/api-gateway/src/index.js';
 import { sessionAttachments } from '../../packages/api-media/src/index.js';
 import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import {
+  ACCESS_UNKNOWN,
   type RoomAddress,
   type SessionInfo,
   type SessionManagerService,
   sessionKind,
   sessionManager,
-  TAKE_UNKNOWN,
 } from '../../packages/api-session-manager/src/index.js';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
@@ -180,7 +180,7 @@ export async function roomCommands(
  */
 export function roomsDouble(): Pick<
   SessionManagerService,
-  'getSession' | 'findRoom' | 'openRoom' | 'roomSettled' | 'recordInbound' | 'generationOf' | 'isRetired' | 'canTake'
+  'getSession' | 'findRoom' | 'openRoom' | 'roomSettled' | 'recordInbound' | 'generationOf' | 'isRetired' | 'canAccess'
 > {
   const room = ({ platform, selfId = '', type, targetId }: RoomAddress) =>
     sessionInfoOf(`${platform}:${selfId}:${type}:${targetId}`);
@@ -192,8 +192,13 @@ export function roomsDouble(): Pick<
     recordInbound: async () => true,
     generationOf: () => 0,
     isRetired: () => false,
-    canTake: (current, target) =>
-      current === target ? { ok: true, inRange: true, passive: true } : { ok: false, reason: TAKE_UNKNOWN },
+    // 只认同一会话 id；聊天地址判不出当前会话在哪个窗口，按范围外
+    canAccess: (current, target, action) =>
+      current === target
+        ? { ok: true, inRange: true, passive: action === 'read' }
+        : typeof target === 'string'
+          ? { ok: false, reason: ACCESS_UNKNOWN }
+          : { ok: true, inRange: false, passive: false },
   };
 }
 

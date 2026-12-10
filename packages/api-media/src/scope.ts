@@ -3,7 +3,7 @@
 //
 // 只认会话附件目录（`attachments:/<会话目录>/`）里的：按目录名反查会话，本会话树的与调用所在会话历史里系统记下的能取，别的会话
 // （含与本会话树撞名的）交还给调用方判；不在会话附件目录下的存储地址一律不能取（本机文件用真实路径，经触及判）。第一方的判据是
-// attachmentScopeOf：别的会话的换成会话管理的取用判定（api-session-manager 的 takeFrom）；发附件、看图的工具把交还的判定交给
+// attachmentScopeOf：别的会话的换成会话管理的取用判定（api-session-manager 的 accessOf）；发附件、看图的工具把交还的判定交给
 // 工具调用上下文的 approveFor，回复里的媒体标记只认在取用范围内的；取文件也只认在取用范围内的，取时按普通门槛。界面下载句柄
 // 不读历史，按 attachmentInRange 判。
 //
@@ -12,7 +12,7 @@
 // 读到的是同一个目录），几个会话落进同一个目录时，本会话树以外的每个都要过取用判定，与本会话树撞名也一样。
 // ============================================================
 
-import { rootSessionOf, type SessionManagerService, type TakeVerdict, takeFrom } from '@aalis/api-session-manager';
+import { type AccessVerdict, accessOf, rootSessionOf, type SessionManagerService } from '@aalis/api-session-manager';
 import { isHostAbsolutePath, isStorageUri, isWebUrl, parseStorageUri } from '@aalis/api-storage';
 import type { ServiceSelection } from '@aalis/core';
 import { type ArchivedAttachment, type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
@@ -117,22 +117,22 @@ export async function attachmentInScope(
 
 /**
  * 第一方的判据：交出这次调用判 target 的函数（{@link attachmentInScope}）。能取时交还要过的取用判定：别的会话的附件每个候选换成
- * 会话管理的取用判定（takeFrom，当前会话是调用所在会话），不看身份；不能取时没有。工具把交还的判定交给工具调用上下文的
+ * 会话管理的取用判定（accessOf，当前会话是调用所在会话），不看身份；不能取时没有。工具把交还的判定交给工具调用上下文的
  * approveFor；回复里的标记只认全部在取用范围内的
  */
 export function attachmentScopeOf(
   call: AttachmentScopeCall,
   services: { sessionManager: Sessions; history: AttachmentScopeDeps['history'] },
-): (target: string) => Promise<readonly TakeVerdict[] | undefined> {
+): (target: string) => Promise<readonly AccessVerdict[] | undefined> {
   const { sessionManager, history } = services;
   const deps: AttachmentScopeDeps = { sessions: sessionManager.present ? sessionManager.use : undefined, history };
   return async target =>
-    (await attachmentInScope(target, call, deps))?.map(id => takeFrom(sessionManager, call.sessionId, id));
+    (await attachmentInScope(target, call, deps))?.map(id => accessOf(sessionManager, call.sessionId, id, 'read'));
 }
 
 /**
  * 这个会话能不能取会话附件 target，给界面签发下载句柄时判：按目录名反查出的会话（见 ownersOf）要么在本会话树里，要么经会话
- * 管理的取用判定（takeFrom）在取用范围内；本会话树以外的每个都要在范围内，一个都反查不到时不能。不读历史（签发是同步的），
+ * 管理的取用判定（accessOf）在取用范围内；本会话树以外的每个都要在范围内，一个都反查不到时不能。不读历史（签发是同步的），
  * 不是会话附件目录下的地址回 false
  */
 export function attachmentInRange(target: string, sessionId: string, sessionManager: Sessions): boolean {
@@ -140,7 +140,7 @@ export function attachmentInRange(target: string, sessionId: string, sessionMana
   const owners = uri && ownersOf(uri, sessionId, sessionManager.present ? sessionManager.use : undefined);
   if (!owners || (!owners.mine && owners.others.length === 0)) return false;
   return owners.others.every(id => {
-    const verdict = takeFrom(sessionManager, sessionId, id);
+    const verdict = accessOf(sessionManager, sessionId, id, 'read');
     return verdict.ok && verdict.inRange;
   });
 }

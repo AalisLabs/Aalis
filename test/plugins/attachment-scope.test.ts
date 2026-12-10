@@ -11,7 +11,7 @@ import {
   sessionAttachmentsUri,
   sessionDirName,
 } from '../../packages/api-media/src/index.js';
-import { type SessionInfo, TAKE_UNKNOWN, type TakeVerdict } from '../../packages/api-session-manager/src/index.js';
+import { ACCESS_UNKNOWN, type AccessVerdict, type SessionInfo } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { App, type LifecycleCap, type Logger, provide } from '../../packages/core/src/index.js';
@@ -34,7 +34,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 候选取并集），都在本会话树里的与调用所在会话历史里系统记下的能取、没有要判的会话，本会话树以外的候选（含与本会话树撞名的）
 // 交还给调用方判（第一方的 attachmentScopeOf 换成会话管理的取用判定，交给工具调用上下文的 approveFor）；不在会话附件目录下的
 // 一律不能取，历史里记过的也一样（本机文件用真实路径，经触及判，见 media-local-files）。签发下载句柄的 attachmentInRange 不读
-// 历史，本会话树以外的都要在取用范围内。取用规则本身由会话管理的参数化表钉住（session-take-rule），这里只看分流。会话表与
+// 历史，本会话树以外的都要在取用范围内。取用规则本身由会话管理的参数化表钉住（session-access-rule），这里只看分流。会话表与
 // 历史都是内存替身；写入一节用真的会话附件服务（会话管理提供，存储是内存替身）写，断言判据接受它交回的地址，是会话目录名的
 // 唯一守卫；另核绘图与媒体识别经它写、记下各自的来历。
 // ════════════════════════════════════════════════════════════
@@ -197,11 +197,11 @@ describe('目录名有损', () => {
     const sessions = {
       getSession: (id: string) => table.get(id),
       listSessions: () => [...table.values()],
-      canTake: (current: string, target: string) => {
+      canAccess: (current: string, target: string) => {
         asked.push([current, target]);
         return target === passing
           ? { ok: true as const, inRange: true, passive: true }
-          : { ok: false as const, reason: TAKE_UNKNOWN };
+          : { ok: false as const, reason: ACCESS_UNKNOWN };
       },
     };
     const judge = attachmentScopeOf(
@@ -213,7 +213,7 @@ describe('目录名有损', () => {
     expect(found).toEqual(
       expect.arrayContaining([
         { ok: true, inRange: true, passive: true },
-        { ok: false, reason: TAKE_UNKNOWN },
+        { ok: false, reason: ACCESS_UNKNOWN },
       ]),
     );
     expect(asked.map(([current]) => current)).toEqual([GROUP, GROUP]);
@@ -319,19 +319,19 @@ describe('调用所在会话历史里系统记下的引用', () => {
 
 describe('签发下载句柄的判据（attachmentInRange）', () => {
   /** 会话管理的选择：取用判定按 verdicts 给（没列的会话判不出），记下问过的 */
-  function manager(verdicts: Record<string, TakeVerdict> = {}) {
+  function manager(verdicts: Record<string, AccessVerdict> = {}) {
     const asked: string[][] = [];
     const use = {
       ...sessionTable,
-      canTake: (current: string, target: string) => {
+      canAccess: (current: string, target: string) => {
         asked.push([current, target]);
-        return verdicts[target] ?? { ok: false as const, reason: TAKE_UNKNOWN };
+        return verdicts[target] ?? { ok: false as const, reason: ACCESS_UNKNOWN };
       },
     };
     return { asked, selection: { present: true, use: use as never } };
   }
-  const inRange: TakeVerdict = { ok: true, inRange: true, passive: true };
-  const outOfRange: TakeVerdict = { ok: true, inRange: false, passive: false };
+  const inRange: AccessVerdict = { ok: true, inRange: true, passive: true };
+  const outOfRange: AccessVerdict = { ok: true, inRange: false, passive: false };
 
   it('本会话树的签发，不问取用判定', () => {
     const { asked, selection } = manager();

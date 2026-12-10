@@ -43,14 +43,14 @@ describe('范围的说明', () => {
     expect(scopes['@aalis/plugin-reach/scope']).toMatchObject({ label: '本机文件与命令', field: 'tier' });
     expect(scopes['@aalis/plugin-session-manager/scope']).toMatchObject({
       label: '别的会话的东西',
-      field: 'takeScope',
+      field: 'readScope',
     });
     const fields = app
       .bind({ sessionSettings })
       .sessionSettings.use.getAll()
       .map(entry => `${entry.plugin}/${entry.key}`);
     expect(fields).toEqual(
-      expect.arrayContaining(['@aalis/plugin-reach/tier', '@aalis/plugin-session-manager/takeScope']),
+      expect.arrayContaining(['@aalis/plugin-reach/tier', '@aalis/plugin-session-manager/readScope']),
     );
   });
 
@@ -64,7 +64,7 @@ describe('范围的说明', () => {
     pages.dispose();
     expect(rows.map(row => [row.label, row.current])).toEqual([
       ['本机文件与命令', '全局（插件配置）：工作区'],
-      ['别的会话的东西', '全局（插件配置）：同平台'],
+      ['别的会话的东西', '全局（插件配置）：*'],
     ]);
   });
 

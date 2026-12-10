@@ -56,7 +56,7 @@ async function loadStack() {
   await app.plugin(triggerPolicyPlugin, {});
   await app.plugin(flowControlPlugin, {});
   await app.plugin(sessionManagerPlugin, {});
-  // 取别的会话的范围经会话设置按会话读：它不在时跨会话取用一律拒
+  // 读范围经会话设置按会话读：它不在时别的会话一律在范围外
   await app.plugin(sessionValuesPlugin({}));
   await app.plugin(memoryHistoryPlugin, { maxAgeMinutes: 0, perSessionLimit: 0 });
   await app.plugin(agentPlugin, { systemPrompt: 'test bot' });

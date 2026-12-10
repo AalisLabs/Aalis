@@ -187,7 +187,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
     const from = async () => ({ sessionId: await nodes.anchor(def.id, def.name ?? def.id), people });
     /**
      * 送进已有会话之前：运行身份要够 session_send 的门槛（owner 改过的按改过的）。不问确认：节点是自主的一轮，出不了卡，编排的定义
-     * 与这次启动已经过 owner 确认；运行不在任何会话里，取用范围按范围外算，门槛就是它的普通门槛
+     * 与这次启动已经过 owner 确认；运行不在任何会话里，别的会话按范围外算，门槛就是它的普通门槛
      */
     const mayDrive = (sessionId: string) => {
       if (!caps.authority.present) throw new TextError(t('driveNoAuthority', { session: sessionId }));

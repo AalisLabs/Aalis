@@ -7,7 +7,7 @@ import { hooks } from '../../packages/api-hooks/src/index.js';
 import { type MediaService, media, sessionAttachments } from '../../packages/api-media/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
-import { sessionManager, type TakeVerdict } from '../../packages/api-session-manager/src/index.js';
+import { type AccessVerdict, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import {
   type StorageEntry,
   type StorageListResult,
@@ -170,7 +170,7 @@ async function setup(
     sessions?: Record<string, unknown>[];
     owners?: Array<{ platform: string; userId: string }>;
     network?: Record<string, unknown>;
-    take?: TakeVerdict;
+    take?: AccessVerdict;
   } = {},
 ): Promise<Fixture> {
   const app = new App({ logLevel: 'error' });
@@ -184,7 +184,7 @@ async function setup(
   const { take } = opts;
   host.provide.use(sessionManager, {
     ...sessionTableManager(opts.sessions ?? []),
-    ...(take ? { canTake: () => take } : {}),
+    ...(take ? { canAccess: () => take } : {}),
   });
   const { owners } = opts;
   if (owners) {

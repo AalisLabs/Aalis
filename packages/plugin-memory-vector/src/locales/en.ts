@@ -40,7 +40,7 @@ export default defineLocale<Source>()({
   recallRolesOthers: "Recall only the other party (filter out the AI's own replies)",
   crossSessionRecallLabel: 'Cross-session recall',
   crossSessionRecallDescription:
-    "Whether passive recall and memory_recall take memories from other sessions: when on, each hit from another session is judged by the rule for taking from other sessions; when off, only this session and the subtasks it dispatched are recalled. Which sessions can be taken from is set by session management's “Scope for taking from other sessions”",
+    "Whether passive recall and memory_recall take memories from other sessions: when on, each hit from another session is judged by the rule for reading other sessions; when off, only this session and the subtasks it dispatched are recalled. Which sessions can be taken from: passive recall follows session management's “Sessions brought in automatically”, memory_recall follows “Readable sessions”",
   clearedAll: 'Cleared all vector memory',
   clearedSession: 'Cleared the vector memory of this session ({count, plural, one {# entry} other {# entries}})',
   clearUnsupported:

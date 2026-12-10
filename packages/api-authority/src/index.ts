@@ -25,7 +25,7 @@ export type Threshold = number | 'owner';
 /**
  * 一个操作（工具、指令）的权限声明，登记时给：
  * - level：普通门槛；
- * - inScope：范围内门槛，只有动作可能落在某个范围（围栏、取用范围）里的工具有。这次动作在范围内（由判定得出）时改用它，判定
+ * - inScope：范围内门槛，只有动作可能落在某个范围（围栏、别的会话的范围）里的工具有。这次动作在范围内（由判定得出）时改用它，判定
  *   不在时按普通门槛；
  * - confirm：要不要确认。确认是操作的属性，不分人：工具由模型调用，确认是一张够这次门槛的人能批的审批；指令由人亲手输入，
  *   确认是向发出者本人核对意图（{@link ExecutionGuardContext.confirmIntent}）。按普通门槛判的那一次看它；
@@ -145,8 +145,8 @@ export type Judgment =
   | { ok: false; reason: string | TextRef };
 
 /**
- * 取别的会话的一样东西对这一轮的人在不在范围内：有主人的，这一轮恰好是主人一个人（平台与账号相同）才算，不看取用范围；几个人与
- * 没有人的一轮不算其中任何一个人。没主人的，在取用范围内。主人是 owner、或这一轮的人是 owner 的另一个账号时按范围外算：owner 够
+ * 对一个目标做的事对这一轮的人在不在范围内：有主人的，这一轮恰好是主人一个人（平台与账号相同）才算，不看判定的 inRange；几个人与
+ * 没有人的一轮不算其中任何一个人。没主人的，按判定的 inRange。主人是 owner、或这一轮的人是 owner 的另一个账号时按范围外算：owner 够
  * 任何门槛，范围内外对他结局一样
  */
 export function withinScope(people: TurnPeople, judgment: Extract<Judgment, { ok: true }>): boolean {

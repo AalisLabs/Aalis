@@ -8,7 +8,7 @@ import { ownHostConfig } from '@aalis/api-host-config';
 import { memory, recentBefore } from '@aalis/api-memory';
 import type {} from '@aalis/api-message-archive'; // message-archive:written 事件的键类型
 import { platform, sessionTypeLabel } from '@aalis/api-platform';
-import { rootSessionOf, sessionManager, type TakeVerdict, takeFrom } from '@aalis/api-session-manager';
+import { type AccessVerdict, accessOf, rootSessionOf, sessionManager } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
 import { tools } from '@aalis/api-tools';
 import { type VectorSearchResult, vectorstore } from '@aalis/api-vectorstore';
@@ -276,7 +276,7 @@ const uses = {
   embedding,
   memory: optional(memory),
   tools: optional(tools),
-  /** 别的会话的命中按它的取用规则判（takeFrom），本会话树按它的会话表认；不在时只召回本会话的 */
+  /** 别的会话的命中按它的取用规则判（accessOf），本会话树按它的会话表认；不在时只召回本会话的 */
   sessionManager: optional(sessionManager),
   /** memory_recall 范围外的命中按工具的普通门槛裁决；不在时不交范围外的 */
   authority: optional(authority),
@@ -471,7 +471,7 @@ async function run(caps: Caps): Promise<void> {
 
   /**
    * 检索并排序：search 与所在会话 → 同模型 → 准入 → minScore → 时间加权 → 同用户加权 → 按终分降序。
-   * 所在会话：给了 keep（跨会话召回开着）时先取全库最近的，逐条按会话管理给的取用判定（takeFrom）由 keep 定留不留；没给时只留
+   * 所在会话：给了 keep（跨会话召回开着）时先取全库最近的，逐条按会话管理给的取用判定（accessOf）由 keep 定留不留；没给时只留
    * 本会话树，本会话的由存储只在本会话的向量里找（search 的 filter），别的会话的高分向量占满全库最近的那一批时本会话的照样
    * 召回到，树里还有别的会话（父会话、子任务）时它们另从全库最近的那一批里取。
    * 同模型：queryModelId 取自算查询向量的那个提供者；声明了时只留同模型的向量（存量向量按存量标记
@@ -485,7 +485,7 @@ async function run(caps: Caps): Promise<void> {
     candidateCount: number,
     scope: {
       curSessionId: string;
-      keep: ((take: TakeVerdict) => boolean) | undefined;
+      keep: ((take: AccessVerdict) => boolean) | undefined;
       boostUserIds: readonly string[];
     },
   ): Promise<RankedHit[]> {
@@ -494,7 +494,7 @@ async function run(caps: Caps): Promise<void> {
     let candidates: VectorSearchResult[];
     if (keep) {
       candidates = (await vectorstore.use.search(queryVec, candidateCount)).filter(c =>
-        keep(takeFrom(sessionManager, curSessionId, sessionOf(c))),
+        keep(accessOf(sessionManager, curSessionId, sessionOf(c), 'read')),
       );
     } else {
       // 存储不认 filter 时交回的是全库最近的，同样只留本会话的
@@ -976,7 +976,7 @@ async function run(caps: Caps): Promise<void> {
         const { modelId } = provider;
         const queryVec = await provider.embed(query, { signal: data.signal });
         data.signal?.throwIfAborted();
-        // 自动发生的取法不带这一轮的人：别的会话的只留被动的取法能取的（在取用范围内，私聊窗口另看会话的开关），不看主人
+        // 自动发生的取法不带这一轮的人：别的会话的只留被动的取法能取的（在会话管理的「自动带进来的会话」里），不看主人
         const ranked = await rankCandidates(queryVec, modelId, candidateCount, {
           curSessionId,
           keep: crossRecall ? take => take.ok && take.passive : undefined,

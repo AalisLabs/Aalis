@@ -6,11 +6,11 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { type OriginTurn, originTurnOf } from '@aalis/api-authority';
 import type { ModelRef } from '@aalis/api-llm';
 import {
+  accessOf,
   rootSessionOf,
   type SessionInfo,
   type SessionManagerService,
   sessionLabel,
-  takeFrom,
 } from '@aalis/api-session-manager';
 import type { SessionAt } from '@aalis/api-session-settings';
 import type { RegisteredTool, ToolCallContext } from '@aalis/api-tools';
@@ -869,7 +869,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     const tree = treeOf(sm, sessionId);
     const others = sm.listSessions({ parentId: null }).filter(root => {
       if (root.id === tree[0]?.id) return false;
-      const verdict = takeFrom(sessionManager, sessionId, root.id);
+      const verdict = accessOf(sessionManager, sessionId, root.id, 'read');
       return verdict.ok && verdict.inRange;
     });
     return [...tree, ...others];
@@ -963,7 +963,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       if (!text.trim()) return failed('缺少要传的话');
       const target = resolve(sm, String(args.to ?? '').trim(), callCtx.sessionId);
       if (typeof target === 'string') return target;
-      const verdict = await callCtx.approveFor([takeFrom(sessionManager, callCtx.sessionId, target.id)]);
+      const verdict = await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, target.id, 'read')]);
       if (!verdict.ok) return failed(toSource(verdict.reason));
       if (!gateway.present) return failed('消息网关不可用，发不出');
       if (hopsOf(callCtx) >= cfg.maxHops) return failed(`传话链已有 ${hopsOf(callCtx)} 层，停下等人来`);
@@ -1021,7 +1021,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       if (own && recordOf(own).workflow !== undefined) return failed('编排的锚会话不收空闲通知');
       const target = resolve(sm, String(args.to ?? '').trim(), callCtx.sessionId);
       if (typeof target === 'string') return target;
-      const verdict = await callCtx.approveFor([takeFrom(sessionManager, callCtx.sessionId, target.id)]);
+      const verdict = await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, target.id, 'read')]);
       if (!verdict.ok) return failed(toSource(verdict.reason));
       if ((inflight.get(target.id) ?? 0) === 0) return json({ idle: true });
       if (!agent.present) return failed('agent 服务不可用，等不了对方空闲');

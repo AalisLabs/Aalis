@@ -5,7 +5,7 @@ export default defineLocale<Source>()({
   displayName: 'Cross-session history context',
   injectEnabledLabel: 'Inject into the prompt',
   injectEnabledDescription:
-    "Automatically inject recent messages from other sessions before every model call; the recent_messages tool is not governed by this and is switched by the “Session history reading” tool group. Which sessions can be taken from is set by session management's “Scope for taking from other sessions”.",
+    "Automatically inject recent messages from other sessions before every model call; the recent_messages tool is not governed by this and is switched by the “Session history reading” tool group. Which sessions can be taken from is set by session management's “Sessions brought in automatically”.",
   limitLabel: 'Injected message limit',
   limitDescription: 'Maximum messages per injection; also used when a tool call does not specify limit.',
   maxAgeMinutesLabel: 'Time window (minutes)',

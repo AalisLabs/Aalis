@@ -12,7 +12,7 @@ import type { Events } from '@aalis/api-events';
 import { attachmentRef, attachmentScopeOf } from '@aalis/api-media';
 import type { MemoryService } from '@aalis/api-memory';
 import type { ReachService } from '@aalis/api-reach';
-import type { SessionManagerService, TakeVerdict } from '@aalis/api-session-manager';
+import type { AccessVerdict, SessionManagerService } from '@aalis/api-session-manager';
 import { type BoundStorage, isStorageNotFound, isStorageUri, isWebUrl, localCall } from '@aalis/api-storage';
 import { type BoundTools, type ToolCallContext, wrapUntrustedContent } from '@aalis/api-tools';
 import type { ServiceSelection } from '@aalis/core';
@@ -93,7 +93,9 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
       const direct = isWebUrl(ref) || (ref.startsWith('data:') && !isStorageUri(ref));
       const uri = direct ? undefined : attachmentRef(ref);
       if (!direct && !uri) return { error: 'image 要写会话里的附件引用或网址；本机文件用 path' };
-      const take: readonly TakeVerdict[] | undefined = uri ? await attachmentScopeOf(callCtx, scopeServices)(uri) : [];
+      const take: readonly AccessVerdict[] | undefined = uri
+        ? await attachmentScopeOf(callCtx, scopeServices)(uri)
+        : [];
       if (!take) return { error: OUT_OF_SCOPE };
       const verdict = await callCtx.approveFor(take);
       if (!verdict.ok) return { error: toSource(verdict.reason) };
@@ -119,7 +121,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
         name: 'analyze_image',
         description:
           '查看一张图片或动图的内容：image 写会话里的附件引用（工具结果里的 ref、历史消息里的 `[图片 | ref:…]`）或网络 URL，' +
-          '本机文件用 path。会话里的图能看本会话收到或产生的；别的会话的按 owner 给这个会话设的取用范围。\n' +
+          '本机文件用 path。会话里的图能看本会话收到或产生的；别的会话的按这个会话能读到的会话与这一轮的人判。\n' +
           '按这个会话的看图方式交付：或把图片直接随结果交给你查看（此时 prompt/detail_level 不生效；若你看不到图片，请如实说明），' +
           '或返回识图模型的文字描述；看不了时返回原因。\n' +
           '支持自定义提示词，例如：「提取图中所有文字」「描述 UI 布局」「找到按钮位置」等。\n' +

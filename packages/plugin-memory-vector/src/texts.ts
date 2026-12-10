@@ -36,7 +36,7 @@ const SOURCE = {
   recallRolesOthers: '只召回对方（过滤 AI 自己的回复）',
   crossSessionRecallLabel: '跨会话召回',
   crossSessionRecallDescription:
-    '被动召回与 memory_recall 取不取别的会话的记忆：开着时别的会话的命中逐条按取别的会话的规则判，关着只召回本会话与它派出的子任务。能取哪些会话，看会话管理的「取别的会话的范围」',
+    '被动召回与 memory_recall 取不取别的会话的记忆：开着时别的会话的命中逐条按读别的会话的规则判，关着只召回本会话与它派出的子任务。能取哪些会话：被动召回看会话管理的「自动带进来的会话」，memory_recall 看「能读到的会话」',
   clearedAll: '所有向量记忆已清空',
   clearedSession: '向量记忆已清空（{count, number} 条）',
   clearUnsupported:

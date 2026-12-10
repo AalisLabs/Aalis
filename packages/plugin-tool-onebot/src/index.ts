@@ -9,7 +9,7 @@ import {
   resolvePlatformBySession,
 } from '@aalis/api-platform';
 import { type SessionHistoryReadResult, sessionHistory } from '@aalis/api-session-history';
-import { type RoomAddress, roomAddressOf, sessionManager, TAKE_UNKNOWN, takeFrom } from '@aalis/api-session-manager';
+import { ACCESS_UNKNOWN, accessOf, type RoomAddress, roomAddressOf, sessionManager } from '@aalis/api-session-manager';
 import type { BoundTools, ToolCallContext, ToolFunction } from '@aalis/api-tools';
 import { tools, withToolGroups } from '@aalis/api-tools';
 import { type BoundOf, config, definePlugin, logger, optional } from '@aalis/core';
@@ -100,8 +100,8 @@ const uses = {
    * 当前会话的账号与群、私聊按它记下的取；按群号或 QQ 号找会话（解析会话 id、读历史、撤回自己的消息、取消息、列精华与公告）查它的
    * 记录。onebot_get_msg 取到的消息所在的会话、onebot_recall_self 的目标会话、精华与公告列表的目标群的会话与
    * onebot_get_forward_msg 取的转发收到它的会话按它的
-   * 规则给取用判定（takeFrom），交给工具调用上下文的 approveFor。不在时判不出当前会话是哪个群或私聊，要找会话的工具照实报错；
-   * 只有同一个会话 id 判得出来历（takeFrom 的退路）：撤回与取转发只取得到当前会话里的，onebot_get_msg 认不出取到的消息在哪个
+   * 规则给取用判定（accessOf），交给工具调用上下文的 approveFor。不在时判不出当前会话是哪个群或私聊，要找会话的工具照实报错；
+   * 只有同一个会话 id 判得出来历（accessOf 的退路）：撤回与取转发只取得到当前会话里的，onebot_get_msg 认不出取到的消息在哪个
    * 会话，一律按判不出来历拒绝
    */
   sessionManager: optional(sessionManager),
@@ -1080,7 +1080,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
         throw notInRoom(sessionManager, '当前不在 OneBot 会话中，请用 group_id 或 user_id 指定要撤回的目标会话。');
       }
       // 目标会话的取用判定交给 approveFor（同 onebot_get_msg）：不放行时在读发出记录之前报错，不撤回，报错里没有她在那里说的话
-      const verdict = await callCtx.approveFor([takeFrom(sessionManager, callCtx.sessionId, targetSessionId)]);
+      const verdict = await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, targetSessionId, 'read')]);
       if (!verdict.ok) throw new Error(toSource(verdict.reason));
 
       // 发出记录在发消息的那个实例里：按目标会话路由
@@ -1297,9 +1297,9 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       const reply = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
       const recorded = reply.__aalisForwardEntry === true || reply.__aalisForwardReceipt === true;
       const sessionIds = recorded && Array.isArray(reply.sessionIds) ? reply.sessionIds.map(String) : [];
-      const verdicts = sessionIds.map(id => takeFrom(sessionManager, callCtx.sessionId, id));
+      const verdicts = sessionIds.map(id => accessOf(sessionManager, callCtx.sessionId, id, 'read'));
       const picked = verdicts.find(v => v.ok && withinScope(callCtx.people, v)) ?? verdicts.find(v => v.ok);
-      const verdict = picked ? await callCtx.approveFor([picked]) : { ok: false as const, reason: TAKE_UNKNOWN };
+      const verdict = picked ? await callCtx.approveFor([picked]) : { ok: false as const, reason: ACCESS_UNKNOWN };
       if (!verdict.ok) throw new Error(toSource(verdict.reason));
 
       // 展开过的直接返回原文给 LLM，无需再做协议端结构解析
@@ -1582,7 +1582,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       function: {
         name: 'onebot_get_msg',
         description:
-          '按 message_id 获取单条消息的完整内容（包括发送者、消息段等）。可用于回溯查看历史中的某条消息，或在收到撤回通知后查看被撤回的内容。消息所在的会话按会话管理的跨会话规则判（默认同平台）。',
+          '按 message_id 获取单条消息的完整内容（包括发送者、消息段等）。可用于回溯查看历史中的某条消息，或在收到撤回通知后查看被撤回的内容。消息所在的会话按会话管理的跨会话规则判。',
         parameters: {
           type: 'object',
           properties: {
@@ -1616,8 +1616,8 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       // 那个会话的取用判定交给 approveFor
       const verdict =
         target === undefined
-          ? { ok: false as const, reason: TAKE_UNKNOWN }
-          : await callCtx.approveFor([takeFrom(sessionManager, callCtx.sessionId, target)]);
+          ? { ok: false as const, reason: ACCESS_UNKNOWN }
+          : await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, target, 'read')]);
       if (!verdict.ok) throw new Error(toSource(verdict.reason));
       return JSON.stringify(data);
     },
@@ -1675,7 +1675,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       function: {
         name: 'onebot_get_essence_msg_list',
         description:
-          '列出群的精华消息（发送人、设精华的人与时间、内容）。可传 group_id 跨群查询；不传则默认当前群。能读哪些群按会话管理的跨会话规则（默认同平台）。',
+          '列出群的精华消息（发送人、设精华的人与时间、内容）。可传 group_id 跨群查询；不传则默认当前群。能读哪些群按会话管理的跨会话规则。',
         parameters: groupOnly,
       },
     },
@@ -1685,7 +1685,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
       // 精华是那个群里的消息：那个群的会话的取用判定交给 approveFor（同 onebot_get_msg），过了才向实现端取
       const target = findRoomId(sessionManager, selfId, 'group', groupId);
-      const verdict = await callCtx.approveFor([takeFrom(sessionManager, callCtx.sessionId, target)]);
+      const verdict = await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, target, 'read')]);
       if (!verdict.ok) throw new Error(toSource(verdict.reason));
       const data = await callAction(platform, selfId, 'get_essence_msg_list', { group_id: Number(groupId) });
       const essences = listOf(data, '精华消息列表').map(e => ({
@@ -1707,7 +1707,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       function: {
         name: 'onebot_get_group_notice',
         description:
-          '列出群公告（公告 ID、发布人、发布时间、文字与图片张数）。可传 group_id 跨群查询；不传则默认当前群。能读哪些群按会话管理的跨会话规则（默认同平台）。',
+          '列出群公告（公告 ID、发布人、发布时间、文字与图片张数）。可传 group_id 跨群查询；不传则默认当前群。能读哪些群按会话管理的跨会话规则。',
         parameters: groupOnly,
       },
     },
@@ -1717,7 +1717,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
       // 公告是那个群里的内容：取用判定同精华列表
       const target = findRoomId(sessionManager, selfId, 'group', groupId);
-      const verdict = await callCtx.approveFor([takeFrom(sessionManager, callCtx.sessionId, target)]);
+      const verdict = await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, target, 'read')]);
       if (!verdict.ok) throw new Error(toSource(verdict.reason));
       const data = await callAction(platform, selfId, '_get_group_notice', { group_id: Number(groupId) });
       const notices = listOf(data, '群公告列表').map(n => {
@@ -1744,7 +1744,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         name: 'onebot_get_group_files',
         description:
           '列出群文件：不传 folder_id 列根目录，传了列那个文件夹。文件给 file_id、文件名、busid、大小、上传时间与上传人，文件夹给 folder_id、名字与文件数。' +
-          '要读某个文件时用 onebot_download_group_file 取进来。可传 group_id 跨群查询；不传则默认当前群。能读哪些群按会话管理的跨会话规则（默认同平台）。',
+          '要读某个文件时用 onebot_download_group_file 取进来。可传 group_id 跨群查询；不传则默认当前群。能读哪些群按会话管理的跨会话规则。',
         parameters: {
           type: 'object',
           properties: {
@@ -1762,7 +1762,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
       // 群文件是那个群里的内容：取用判定同精华列表
       const target = findRoomId(sessionManager, selfId, 'group', groupId);
-      const verdict = await callCtx.approveFor([takeFrom(sessionManager, callCtx.sessionId, target)]);
+      const verdict = await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, target, 'read')]);
       if (!verdict.ok) throw new Error(toSource(verdict.reason));
       const folderId = args.folder_id != null && String(args.folder_id).trim() ? String(args.folder_id).trim() : '';
       const data = (await (folderId
@@ -1798,7 +1798,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         name: 'onebot_download_group_file',
         description:
           '把一个群文件取成这个会话的附件，交回它的附件地址 ref。之后用 read_uploaded_file(ref) 读内容，或用 file_take 取进本机目录。' +
-          'file_id、name 与 busid 取 onebot_get_group_files 列出的。可传 group_id 取别的群的；不传则默认当前群。能取哪些群按会话管理的跨会话规则（默认同平台）。',
+          'file_id、name 与 busid 取 onebot_get_group_files 列出的。可传 group_id 取别的群的；不传则默认当前群。能取哪些群按会话管理的跨会话规则。',
         parameters: {
           type: 'object',
           properties: {
@@ -1819,7 +1819,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       if (!args.file_id || !args.name) throw new Error('参数错误：缺少 file_id 或 name');
       // 取用判定同列群文件；取进来的存成当前会话的附件
       const target = findRoomId(sessionManager, selfId, 'group', groupId);
-      const verdict = await callCtx.approveFor([takeFrom(sessionManager, callCtx.sessionId, target)]);
+      const verdict = await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, target, 'read')]);
       if (!verdict.ok) throw new Error(toSource(verdict.reason));
       const adapter: Partial<GroupFileAdapter> = accountInstance(platform, selfId);
       if (typeof adapter.fetchGroupFile !== 'function') {
@@ -2422,7 +2422,7 @@ function registerSessionHistoryTools(
         description: [
           '按 QQ 群号或 QQ 号读取对应 OneBot 会话最近若干条历史消息。',
           '适用场景：用户明确要求你回忆某个群/私聊最近说过什么，或需要核实另一个 OneBot 会话的原文上下文。',
-          '能读哪些会话按会话管理的跨会话规则（默认同平台）；如需语义搜索历史，请优先使用 memory_recall。',
+          '能读哪些会话按会话管理的跨会话规则；如需语义搜索历史，请优先使用 memory_recall。',
         ].join('\n'),
         parameters: {
           type: 'object',

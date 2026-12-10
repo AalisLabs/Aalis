@@ -56,7 +56,7 @@ async function setup(schedulerConfig: Record<string, unknown> = {}) {
   host.provide.use(sessionManager, {
     getSession: (id: string) => sessions[id],
     getChildren: (id: string) => (id === PARENT ? [sessions[CHILD]] : []),
-    canTake: () => ({ ok: true, inRange: true }),
+    canAccess: () => ({ ok: true, inRange: true }),
     listSessions: () => [],
     recordInbound: async () => true,
     generationOf: () => 0,

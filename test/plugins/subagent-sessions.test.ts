@@ -9,7 +9,7 @@ import subagent from '../../packages/plugin-subagent/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import type { FromTurn } from '../../packages/schema-message/src/index.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
-import { startSettings } from '../fixtures/session-settings.js';
+import { SAME_PLATFORM_CONFIG, startSettings } from '../fixtures/session-settings.js';
 import { type SubagentHubOptions, startSubagentHub } from '../fixtures/subagent.js';
 import { type RequestDraft, toolRequest } from '../fixtures/tool-call.js';
 
@@ -41,7 +41,7 @@ async function setup(opts: SubagentHubOptions = {}) {
 
 describe('session_list', () => {
   it('列本会话树与取用范围内的根会话；范围外的、判不出来历的、别的树里的子代理不列', async () => {
-    const { hub, create } = await setup();
+    const { hub, create } = await setup({ doc: { sessionConfig: SAME_PLATFORM_CONFIG } });
     const child = await create();
     const grandchild = await create({ sessionId: child, platform: 'onebot', inbound: {}, turnId: 'tc' });
     await hub.sm.createSession({ name: '<网页会话>' }, { createdFrom: 'webui' });

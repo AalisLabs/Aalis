@@ -44,11 +44,11 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
   },
   'plugin-file-reader/src/index.ts': {
     kinds: ['reach'],
-    why: 'read_uploaded_file 读别的会话收到的文件按取用范围交判定，不碰本机',
+    why: 'read_uploaded_file 读别的会话收到的文件按读别的会话交判定，不碰本机',
   },
   'plugin-image-sender/src/index.ts': {
     kinds: ['reach'],
-    why: 'send_attachment 的 path 与回复里写本机路径的媒体标记按读交判定；会话里的媒体按取用范围交判定',
+    why: 'send_attachment 的 path 与回复里写本机路径的媒体标记按读交判定；会话里的媒体按读别的会话交判定',
   },
   'plugin-mcp-client/src/index.ts': {
     kinds: ['reach', 'config'],
@@ -60,15 +60,15 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
   },
   'plugin-media/src/tools.ts': {
     kinds: ['reach'],
-    why: 'analyze_image 的 path 按读交判定；会话里的媒体按取用范围交判定',
+    why: 'analyze_image 的 path 按读交判定；会话里的媒体按读别的会话交判定',
   },
   'plugin-memory-history/src/index.ts': {
     kinds: ['reach'],
-    why: 'recent_messages 取别的会话的消息按取用范围交判定，不碰本机',
+    why: 'recent_messages 取别的会话的消息按读别的会话交判定，不碰本机',
   },
   'plugin-memory-vector/src/index.ts': {
     kinds: ['reach'],
-    why: 'memory_recall 取别的会话的记忆按取用范围交判定，不碰本机',
+    why: 'memory_recall 取别的会话的记忆按读别的会话交判定，不碰本机',
   },
   'plugin-office/src/utils.ts': {
     kinds: ['reach'],
@@ -84,7 +84,7 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
   },
   'plugin-subagent/src/subagents.ts': {
     kinds: ['reach'],
-    why: 'session_send 与 session_notify_idle 对目标会话按取用范围交判定，不碰本机',
+    why: 'session_send 与 session_notify_idle 对目标会话按读别的会话交判定，不碰本机',
   },
   'plugin-subagent/src/workflow/index.ts': {
     kinds: ['reach', 'fs'],
@@ -96,11 +96,11 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
   },
   'plugin-tool-onebot/src/index.ts': {
     kinds: ['reach'],
-    why: '取别的会话的消息、转发、历史与撤回自己发的消息按取用范围交判定，不碰本机',
+    why: '取别的会话的消息、转发、历史与撤回自己发的消息按读别的会话交判定，不碰本机',
   },
   'plugin-tool-session/src/index.ts': {
     kinds: ['reach'],
-    why: 'session_get_history 取别的会话的历史按取用范围交判定，不碰本机',
+    why: 'session_get_history 取别的会话的历史按读别的会话交判定，不碰本机',
   },
   'plugin-tool-system/src/diff.ts': {
     kinds: ['process'],
@@ -124,7 +124,7 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
   },
   'plugin-user-relation/src/tools.ts': {
     kinds: ['reach'],
-    why: '读图的工具取别的会话来的事件、实体、边与人按取用范围交判定，不碰本机',
+    why: '读图的工具取别的会话来的事件、实体、边与人按读别的会话交判定，不碰本机',
   },
 };
 

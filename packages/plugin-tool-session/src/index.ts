@@ -1,6 +1,6 @@
 import { memory } from '@aalis/api-memory';
 import { type SessionHistoryReadResult, type SessionHistoryService, sessionHistory } from '@aalis/api-session-history';
-import { sessionManager, takeFrom } from '@aalis/api-session-manager';
+import { accessOf, sessionManager } from '@aalis/api-session-manager';
 import { tools } from '@aalis/api-tools';
 import { type BoundOf, config, definePlugin, logger, optional, provide } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
@@ -39,7 +39,7 @@ const uses = {
   config,
   provide,
   memory: optional(memory),
-  /** 能不能读目标会话按它的规则判（takeFrom）；不在时只能读当前会话 */
+  /** 能不能读目标会话按它的规则判（accessOf）；不在时只能读当前会话 */
   sessionManager: optional(sessionManager),
 };
 type Caps = BoundOf<typeof uses>;
@@ -159,7 +159,7 @@ function createSessionHistoryService(
       if (!targetSessionId) return { error: 'sessionId 不能为空' };
 
       // 会话管理给的取用判定交给 approveFor（门槛与出卡由权限守卫判）
-      const verdict = await callCtx.approveFor([takeFrom(sessionManager, callCtx.sessionId, targetSessionId)]);
+      const verdict = await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, targetSessionId, 'read')]);
       if (!verdict.ok) return { error: toSource(verdict.reason) };
 
       const limit = Math.max(1, Math.min(cfg.maxLimit, Math.floor(Number(options.limit) || cfg.defaultLimit)));
@@ -247,7 +247,7 @@ function registerSessionHistoryTools(
           '  取该会话落在区间内的消息（含归档完整记录），按时间正序返回最早的 limit 条；',
           '  窗口内更多时结果带 truncated:true（请缩小时间窗再查）。',
           '适合在用户明确提到另一个会话、需要核实原文上下文、或要查「某段时间里聊了什么」时使用。',
-          '能读哪些会话按会话管理的跨会话规则（默认同平台）；不要把它当作全局搜索工具，语义检索请用 memory_recall。',
+          '能读哪些会话按会话管理的跨会话规则；不要把它当作全局搜索工具，语义检索请用 memory_recall。',
         ].join('\n'),
         parameters: {
           type: 'object',

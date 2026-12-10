@@ -5,7 +5,7 @@ import { hooks } from '../../packages/api-hooks/src/index.js';
 import { sessionDirName } from '../../packages/api-media/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { reach } from '../../packages/api-reach/src/index.js';
-import { sessionManager, type TakeVerdict } from '../../packages/api-session-manager/src/index.js';
+import { type AccessVerdict, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { type RegisteredTool, type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
@@ -18,15 +18,15 @@ import { silentLogger } from '../fixtures/authority.js';
 import { png } from '../fixtures/file-heads.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { emptyMediaCaps } from '../fixtures/service-ref.js';
-import { ONEBOT_TYPES, startSettings } from '../fixtures/session-settings.js';
+import { ONEBOT_TYPES, SAME_PLATFORM_CONFIG, startSettings } from '../fixtures/session-settings.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
-// 发媒体、看图的工具与回复里的媒体标记接上会话管理的取用规则（真的会话管理，默认的范围：同平台）：
+// 发媒体、看图的工具与回复里的媒体标记接上会话管理的取用规则（真的会话管理，读范围设成同平台）：
 // - send_attachment 的 ref 与 analyze_image 的 image 按这次调用过 api-media 的 attachmentScopeOf：别的会话的经契约的包装函数换成取用
 //   判定，不看是谁要取，范围按取的一方，交给工具调用上下文的 approveFor、照它的结论（门槛与出卡由守卫判）；不在会话附件目录下的
 //   存储地址谁都取不了、不交；网址与 data URI 不取别的会话的东西，交空的判定。逐行的表跑 send_attachment，analyze_image 只核接线；
-// - 她回复里存储地址的标记过同一份判据，范围外的不转，取用范围按出站的目标会话。
+// - 她回复里存储地址的标记过同一份判据，范围外的不转，范围按出站的目标会话判。
 // 本机文件（真实路径）的那一半见 media-local-files。存储、权限与工具服务是替身。
 // ════════════════════════════════════════════════════════════
 
@@ -73,13 +73,14 @@ function read(uri: string): Uint8Array {
   return data;
 }
 
-/** sessionScoped 里的会话本会话层的取用范围设成本会话 */
+/** sessionScoped 里的会话本会话层的读范围与自动带进来的会话设成一项不勾 */
 async function setup(sessionScoped: string[] = []) {
   const handlers = new Map<string, RegisteredTool['handler']>();
   const isOwner = (platform: string, userId?: string) =>
     (platform === OWNER.platform && userId === OWNER.userId) ||
     (platform === OWNER_WEBUI.platform && userId === OWNER_WEBUI.userId);
   const started = await startSettings({
+    doc: { sessionConfig: SAME_PLATFORM_CONFIG },
     adapters: [{ platform: 'onebot', sessionTypes: ONEBOT_TYPES }],
     stored: Object.fromEntries([G1, G2, PB, PO, X1].map(id => [id, storedRoom(id)])),
     first: [
@@ -112,7 +113,9 @@ async function setup(sessionScoped: string[] = []) {
   const { app } = started;
   apps.push(app);
   for (const sessionId of sessionScoped) {
-    await started.admin.update({ sessionId }, { plugin: SM, key: 'takeScope', value: 'session' });
+    for (const key of ['readScope', 'passiveScope']) {
+      await started.admin.update({ sessionId }, { plugin: SM, key, value: [] });
+    }
   }
   started.host.events.use.on('outbound:message', message => {
     message.delivery = Promise.resolve({ ok: true });
@@ -172,13 +175,13 @@ function inG1(who: { platform: string; userId: string }, refuse?: string) {
   return { ctx, judged };
 }
 
-const IN: TakeVerdict = { ok: true, inRange: true, passive: true };
-const OUT: TakeVerdict = { ok: true, inRange: false, passive: false };
+const IN: AccessVerdict = { ok: true, inRange: true, passive: true };
+const OUT: AccessVerdict = { ok: true, inRange: false, passive: false };
 const PNG_URI = `data:image/png;base64,${Buffer.from(PNG).toString('base64')}`;
 
-/** judgment：交给 approveFor 的判定，没有的是取不了、不交；sessionScoped：本会话层的取用范围设成本会话的会话 */
+/** judgment：交给 approveFor 的判定，没有的是取不了、不交；sessionScoped：本会话层的读范围与自动带进来的会话设成一项不勾的会话 */
 const ROWS: Array<
-  [label: string, who: typeof A, target: string, judgment: TakeVerdict[] | undefined, sessionScoped?: string[]]
+  [label: string, who: typeof A, target: string, judgment: AccessVerdict[] | undefined, sessionScoped?: string[]]
 > = [
   ['群成员取同平台别的群的', A, imageOf(G2), [IN]],
   ['群的本会话层设成本会话时，群成员取同平台别的群的', A, imageOf(G2), [OUT], [G1]],
@@ -282,7 +285,7 @@ describe('她回复里存储地址的标记：别的会话的按出站的目标�
   });
   const tag = (uri: string) => `<image url="${uri}"/>`;
 
-  it('取用范围按出站的目标会话判：带着这一轮的回合 id 发往别的会话的，那个会话自己的媒体照转', async () => {
+  it('范围按出站的目标会话判：带着这一轮的回合 id 发往别的会话的，那个会话自己的媒体照转', async () => {
     const { replyIn } = await setup();
     expect(await replyIn([said(G1, A)], tag(imageOf(X1)), X1)).toEqual([imageOf(X1)]);
   });

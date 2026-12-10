@@ -6,9 +6,9 @@ import { events } from '../../packages/api-events/src/index.js';
 import type { SessionAttachmentsService } from '../../packages/api-media/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import {
+  ACCESS_UNKNOWN,
   type SessionInfo,
   type SessionManagerService,
-  TAKE_UNKNOWN,
 } from '../../packages/api-session-manager/src/index.js';
 import type { BoundStorage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallRequest, tools, wrapUntrustedContent } from '../../packages/api-tools/src/index.js';
@@ -345,7 +345,7 @@ describe('analyze_image：存储里的图先过附件判据、读一次、核文
       },
     } as unknown as BoundStorage;
     setMediaRuntime({ proc: {} as never, storage: storageStub, network: {} as never });
-    // 会话管理的取用规则是一律不放行的替身：取用规则本身由 session-take-rule 钉住
+    // 会话管理的取用规则是一律不放行的替身：取用规则本身由 session-access-rule 钉住
     const sessions = new Map((opts.sessions ?? []).map(info => [info.id, info]));
     registerMediaTools(
       {
@@ -353,7 +353,7 @@ describe('analyze_image：存储里的图先过附件判据、读一次、核文
         sessionManager: fixedRef({
           getSession: (id: string) => sessions.get(id),
           listSessions: () => [...sessions.values()],
-          canTake: () => ({ ok: false, reason: TAKE_UNKNOWN }),
+          canAccess: () => ({ ok: false, reason: ACCESS_UNKNOWN }),
         } as unknown as SessionManagerService),
         storage: fixedRef(storageStub),
         reach: ref(),
@@ -437,7 +437,7 @@ describe('analyze_image：存储里的图先过附件判据、读一次、核文
         sessions: [GROUP, 'onebot:10000:group:20002'].map(id => storedRoom(id) as unknown as SessionInfo),
       },
     );
-    expect(JSON.parse(result.content).error).toBe(toSource(TAKE_UNKNOWN));
+    expect(JSON.parse(result.content).error).toBe(toSource(ACCESS_UNKNOWN));
     expect(calls).toHaveLength(0);
     expect(reads).toEqual([]);
   });

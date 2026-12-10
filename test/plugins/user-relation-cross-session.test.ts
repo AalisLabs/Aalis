@@ -26,27 +26,27 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { seedRooms } from '../fixtures/rooms.js';
 import { ref } from '../fixtures/service-ref.js';
-import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { SAME_PLATFORM, SAME_PLATFORM_CONFIG, sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { turnInput } from '../fixtures/turn-input.js';
 
 // ════════════════════════════════════════════════════════════
 // 关系图的注入按会话管理的取用判定取料：事件、实体与边（参与、人际关系、关注、所属话题）各按证据里记的来源会话逐条判，至少
-// 一条证据的来源会话在这一轮会话的取用范围内才注入；没有证据的判不出来历，不注入。最近热点只从过得了的证据里取，按这些证据
-// 的提取时间排。范围按这一轮的会话读；这一轮的会话关了「被动取用含私聊」时一对一窗口里的不取。会话管理不在时只取本会话的。
+// 一条证据的来源会话是这一轮会话自动带进来的会话才注入；没有证据的判不出来历，不注入。最近热点只从过得了的证据里取，按这些证据
+// 的提取时间排。自动带进来的会话按这一轮的会话读。会话管理不在时只取本会话的。
 // 注入不注入按这一轮的会话读 agentInjection（按会话字段，插件配置里的是全局层，填错按关）。
 // 关系图工具与 /relation 查看指令是有人要的取法，按这一轮的人过同一条规则：事件、实体与边各按证据记的来源会话判，至少一条对
-// 这一轮的人在取用范围内（有主人的私聊只算主人本人）才取，人物只取有取得到的边连着的；这一轮的人够工具的普通门槛（指令是 owner）
+// 这一轮的人在范围内（有主人的私聊只算主人本人）才取，人物只取有取得到的边连着的；这一轮的人够工具的普通门槛（指令是 owner）
 // 时取全图。
 // ════════════════════════════════════════════════════════════
 
 /** 这一轮所在的群 */
 const G1 = 'onebot:10000:group:20001';
-/** 同平台别的群：默认的取用范围（同平台）内 */
+/** 同平台别的群：读范围设成同平台时在范围内 */
 const G2 = 'onebot:10000:group:20002';
-/** 同平台一对一窗口：默认的取用范围内 */
+/** 同平台一对一窗口：读范围设成同平台时在范围内 */
 const PB = 'onebot:10000:private:30002';
-/** 别的平台的群：默认的取用范围外 */
+/** 别的平台的群：读范围设成同平台时在范围外 */
 const X1 = 'chat2:777:group:40001';
 /** 不在会话表里的私聊：判不出来历 */
 const P9 = 'onebot:10000:private:30009';
@@ -66,13 +66,13 @@ const ev = (sessionId: string, extractedAt = 1): EvidenceRef => ({
 
 /**
  * 装上关系图插件（只开注入，全局层的注入开关是 injection，最近热点事件与实体各 hot 条）；withSessions 为真时另装会话管理，会话表
- * 里有 G1、G2、PB、X1（P9 不在），sessionValues 是各会话本会话层的设置，platformValues 是各平台档的设置。图里先有 u1。返回写图
+ * 里有 G1、G2、PB、X1（P9 不在），sessionValues 是各会话本会话层的设置，platformValues 是各平台档的设置（缺省两项范围按同平台）。图里先有 u1。返回写图
  * 用的服务与存储，与跑一次某个会话（缺省 G1）里 u1 点名她的注入、交回注入块正文的函数
  */
 async function boot({
   withSessions = true,
   sessionValues = {} as Record<string, Record<string, unknown>>,
-  platformValues = {} as Record<string, Record<string, unknown>>,
+  platformValues = SAME_PLATFORM as Record<string, Record<string, unknown>>,
   injection = true,
   hot = 0,
 } = {}) {
@@ -336,21 +336,21 @@ describe('plugin-user-relation：注入按证据的来源会话过取用判定',
     expect(hot).not.toContain('<别的平台热物>');
   });
 
-  it('取用范围按这一轮的会话读：它的本会话层设成本会话时只取本会话的；只把别的会话设成本会话不影响这里', async () => {
-    const scoped = await boot({ sessionValues: { [G1]: { takeScope: 'session' } } });
+  it('自动带进来的按这一轮的会话读：它的本会话层一项不勾时只取本会话的；只把别的会话设成这样不影响这里', async () => {
+    const scoped = await boot({ sessionValues: { [G1]: { passiveScope: [] } } });
     await joined(scoped.service, '<本群开黑>', G1);
     await joined(scoped.service, '<群二聚会>', G2);
     const text = await scoped.inject();
     expect(text).toContain('<本群开黑>');
     expect(text).not.toContain('<群二聚会>');
 
-    const other = await boot({ sessionValues: { [G2]: { takeScope: 'session' } } });
+    const other = await boot({ sessionValues: { [G2]: { passiveScope: [] } } });
     await joined(other.service, '<群二聚会>', G2);
     expect(await other.inject()).toContain('<群二聚会>');
   });
 
-  it('这一轮的会话关了被动取用含私聊：范围内一对一窗口里的不注入，别的群的照出', async () => {
-    const { service, inject } = await boot({ sessionValues: { [G1]: { passiveTakePrivate: false } } });
+  it('这一轮的会话自动带进来的只勾群：一对一窗口里的不注入，别的群的照出', async () => {
+    const { service, inject } = await boot({ sessionValues: { [G1]: { passiveScope: ['onebot:group'] } } });
     await joined(service, '<群二聚会>', G2);
     await joined(service, '<B 私聊约饭>', PB);
     const text = await inject();
@@ -426,7 +426,9 @@ describe('plugin-user-relation：注入按会话开关', () => {
   });
 
   it('按这一轮的平台读平台档：平台档关掉时这个平台上的会话不注入', async () => {
-    const { service, inject } = await boot({ platformValues: { onebot: { agentInjection: false } } });
+    const { service, inject } = await boot({
+      platformValues: { ...SAME_PLATFORM, onebot: { ...SAME_PLATFORM.onebot, agentInjection: false } },
+    });
     await joined(service, '<群二聚会>', G2);
     expect(await inject(G1)).toBe('');
   });
@@ -463,6 +465,7 @@ async function relationHost(hostConfig: Record<string, unknown> = {}, users: Rec
         agentInjection: false,
       },
     },
+    sessionConfig: SAME_PLATFORM_CONFIG,
     ...hostConfig,
   });
   apps.push(app);

@@ -17,12 +17,12 @@ import type { Message } from '../../packages/schema-message/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
-import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { SAME_PLATFORM_CONFIG, sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
-/** 这些会话在会话表里都是群（平台各给各的）：跨会话历史按取别的会话的规则逐条过，会话表里没有的取不到 */
+/** 这些会话在会话表里都是群（平台各给各的）：跨会话历史按读别的会话的规则逐条过，会话表里没有的取不到 */
 const GROUPS: Record<string, string> = {
   current: 'onebot',
   other: 'onebot',
@@ -80,7 +80,7 @@ async function boot(
   );
   await app.plugin(sessionManagerPlugin, smConfig);
   if (app.plugins.getPlugin(sessionManagerPlugin.name)?.state !== 'active') throw new Error('会话管理未激活');
-  // 取别的会话的范围经会话设置按会话读：它不在时跨会话取用一律拒
+  // 读范围与自动带进来的会话经会话设置按会话读：它不在时别的会话一律在范围外
   await app.plugin(sessionValuesPlugin(sessionValues, platforms));
   return { app, host, memory };
 }
@@ -108,8 +108,8 @@ async function saveAcross(
 }
 
 describe('plugin-memory-history', () => {
-  it('范围全部：注入跨会话最近消息为独立 system block', async () => {
-    const { app, host, memory } = await boot({ takeScope: 'all' });
+  it('缺省（自动带进来的是全部）：注入跨会话最近消息为独立 system block', async () => {
+    const { app, host, memory } = await boot();
 
     const baseTs = Date.now() - 10_000;
     await saveAcross(memory, [
@@ -156,8 +156,8 @@ describe('plugin-memory-history', () => {
     expect(messages[4].role).toBe('user');
   });
 
-  it('范围同平台（默认）：仅注入当前会话所在平台的消息', async () => {
-    const { app, host, memory } = await boot();
+  it('自动带进来的只勾 onebot 的群：只注入 onebot 群里的消息', async () => {
+    const { app, host, memory } = await boot({ passiveScope: ['onebot:group'] });
 
     const baseTs = Date.now() - 5000;
     await saveAcross(memory, [
@@ -186,8 +186,12 @@ describe('plugin-memory-history', () => {
     expect(messages[0].content).not.toContain('WEB');
   });
 
-  it('范围同平台（默认）：WebUI 会话的一轮带上别的 WebUI 会话的近期消息，群里的一轮不带', async () => {
-    const { app, host, memory } = await boot();
+  it('自动带进来的按平台档设：WebUI 那一层勾 WebUI，WebUI 会话的一轮带上别的 WebUI 会话的；onebot 那一层只勾群，群里的一轮不带', async () => {
+    const { app, host, memory } = await boot(
+      {},
+      {},
+      { onebot: { passiveScope: ['onebot:group'] }, webui: { passiveScope: ['webui:private'] } },
+    );
     await saveAcross(memory, [{ sessionId: 'w2', platform: 'webui', content: 'OTHER-WEBUI', ts: Date.now() - 1000 }]);
     await app.plugin(memoryHistory, { maxAgeMinutes: 0 });
     await pluginsSettled(app);
@@ -256,7 +260,7 @@ describe('plugin-memory-history', () => {
     expect(await historyBlock(host, 'current')).toBeUndefined();
   });
 
-  it('会话设置不在时开关取插件配置里的值（取用范围读不出，只取得到本会话树里的）', async () => {
+  it('会话设置不在时开关取插件配置里的值（读不出能读到的会话，只取得到本会话树里的）', async () => {
     for (const injectEnabled of [true, false]) {
       const app = new App({ logLevel: 'error' });
       await registerHubs(app);
@@ -401,7 +405,7 @@ describe('plugin-memory-history', () => {
 
 const GUARDED_GROUP = 'onebot:10000:group:20000';
 const OTHER_GROUP = 'onebot:10000:group:20009';
-/** 别的平台的群：默认范围（同平台）下在范围外 */
+/** 别的平台的群：读范围设成同平台时在范围外 */
 const FOREIGN_GROUP = 'other-im:group:30000';
 const GROUP_OWNER = { platform: 'onebot', userId: '20003' };
 
@@ -411,6 +415,7 @@ async function bootGuarded(hostConfig: Record<string, unknown> = {}, users: Reco
   const { app, store } = hostedApp({
     owners: [GROUP_OWNER],
     plugins: { [memoryHistory.name]: { maxAgeMinutes: 0 } },
+    sessionConfig: SAME_PLATFORM_CONFIG,
     ...hostConfig,
   });
   await registerHubs(app);

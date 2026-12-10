@@ -128,7 +128,7 @@ export function registerRelationCommands(
   cmds.command('relation.cleanup', t('cleanupDescription'));
 
   /**
-   * 查看指令那一轮的人取得到的那部分图：这一轮的人都是 owner 的账号时是全图，否则只有对他们在取用范围内的（指令没有范围内门槛，
+   * 查看指令那一轮的人取得到的那部分图：这一轮的人都是 owner 的账号时是全图，否则只有对他们在范围内的（指令没有范围内门槛，
    * 范围外的只给 owner）
    */
   const takenBy = (session: CommandArgv['session'], graph: RelationGraphSnapshot) =>

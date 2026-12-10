@@ -5,9 +5,9 @@ import { embedding } from '../../packages/api-embedding/src/index.js';
 import { memory as memoryService } from '../../packages/api-memory/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
 import {
+  type AccessVerdict,
   roomAddressOf,
   type SessionManagerService,
-  type TakeVerdict,
 } from '../../packages/api-session-manager/src/index.js';
 import type { SessionSettingsAdmin } from '../../packages/api-session-settings/src/index.js';
 import {
@@ -28,14 +28,20 @@ import sessionTools from '../../packages/plugin-tool-session/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { seedRooms, storedRoom } from '../fixtures/rooms.js';
-import { ONEBOT_TYPES, sessionValuesPlugin, startSettings } from '../fixtures/session-settings.js';
+import {
+  ONEBOT_TYPES,
+  SAME_PLATFORM,
+  SAME_PLATFORM_CONFIG,
+  sessionValuesPlugin,
+  startSettings,
+} from '../fixtures/session-settings.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { turnInput } from '../fixtures/turn-input.js';
 
 // ════════════════════════════════════════════════════════════
 // 取别的会话的东西，消费方只调会话管理的规则（契约的包装函数），不看是谁要取。工具把这次要取的目标的判定经工具调用上下文的
 // approveFor 交出、照它的结论（门槛与出卡由守卫判，见 actor-approvals.test.ts；这里的 approveFor 记下交来的判定，有拒的回第一个
-// 拒的）；只看范围的（被动注入、recent_messages）把范围外的当不许。范围取默认（同平台），另有几条只把取的一方或只把目标的
+// 拒的）；只看范围的（被动注入、recent_messages）把范围外的当不许。范围按夹具设成同平台，另有几条只把取的一方或只把目标的
 // 本会话层设成本会话：范围按取的一方判。
 // - 读历史的两个工具都经会话历史服务的 getHistory 交目标会话的判定；拒绝时服务回 { error: 原因 }，session_get_history 照交，
 //   onebot_get_session_history 报错；还没有会话的报错
@@ -64,10 +70,10 @@ const A = { platform: 'onebot', userId: '30001' };
 /** 平台替身认得的账号：工具的平台动作按账号找实例（OneBot 适配器的扩展 callActionAs） */
 const ACCOUNT = [{ id: `onebot:${SELF}`, platform: 'onebot', selfId: SELF, status: 'online' as const }];
 const OWNER = { platform: 'onebot', userId: '39999' };
-/** 交来的取用判定：在范围内或范围外（被动取用含私聊开着，被动的取法能不能取与之相同），私聊带着对端（主人） */
-const IN: TakeVerdict = { ok: true, inRange: true, passive: true };
-const OUT: TakeVerdict = { ok: true, inRange: false, passive: false };
-const heldBy = (userId: string, inRange: boolean): TakeVerdict => ({
+/** 交来的取用判定：在范围内或范围外（被动的取法能不能取与之相同），私聊带着对端（主人） */
+const IN: AccessVerdict = { ok: true, inRange: true, passive: true };
+const OUT: AccessVerdict = { ok: true, inRange: false, passive: false };
+const heldBy = (userId: string, inRange: boolean): AccessVerdict => ({
   ok: true,
   inRange,
   passive: inRange,
@@ -118,10 +124,12 @@ function toolRecorder() {
   return { plugin, call };
 }
 
-/** 经会话设置的管理面把这些会话本会话层的取用范围设成本会话 */
+/** 经会话设置的管理面把这些会话本会话层的读范围与自动带进来的会话都设成一项不勾（只有本会话） */
 async function scopeToSession(admin: SessionSettingsAdmin, sessionIds: readonly string[]) {
   for (const sessionId of sessionIds) {
-    await admin.update({ sessionId }, { plugin: sessionManagerPlugin.name, key: 'takeScope', value: 'session' });
+    for (const key of ['readScope', 'passiveScope']) {
+      await admin.update({ sessionId }, { plugin: sessionManagerPlugin.name, key, value: [] });
+    }
   }
 }
 
@@ -134,10 +142,11 @@ describe('读历史的工具与 onebot_get_msg 过规则', () => {
     105: { message_type: 'private', sender: { user_id: 30009 }, message: '<会话表里没有的私聊里的>' },
   };
 
-  /** sessionScoped 里的会话本会话层的取用范围设成本会话；approveFor 给了时代替工具调用上下文的取用判定 */
+  /** sessionScoped 里的会话本会话层的读范围与自动带进来的会话设成一项不勾；approveFor 给了时代替工具调用上下文的取用判定 */
   async function setup(sessionScoped: string[] = [], approveFor?: ToolCallContext['approveFor']) {
     const recorder = toolRecorder();
     const started = await startSettings({
+      doc: { sessionConfig: SAME_PLATFORM_CONFIG },
       adapters: [
         {
           platform: 'onebot',
@@ -212,12 +221,13 @@ describe('读历史的工具与 onebot_get_msg 过规则', () => {
 describe('精华与公告列表过规则', () => {
   const LISTS = ['onebot_get_essence_msg_list', 'onebot_get_group_notice'];
 
-  /** sessionScoped 里的会话本会话层的取用范围设成本会话；approveFor 给了时代替工具调用上下文的取用判定 */
+  /** sessionScoped 里的会话本会话层的读范围与自动带进来的会话设成一项不勾；approveFor 给了时代替工具调用上下文的取用判定 */
   async function setup(sessionScoped: string[] = [], approveFor?: ToolCallContext['approveFor']) {
     const recorder = toolRecorder();
     /** 向实现端取的动作与群号 */
     const fetched: string[] = [];
     const started = await startSettings({
+      doc: { sessionConfig: SAME_PLATFORM_CONFIG },
       adapters: [
         {
           platform: 'onebot',
@@ -285,7 +295,7 @@ describe('onebot_recall_self 过规则', () => {
     [P9]: [{ messageId: '209', ts: 0, preview: '<会话表里没有的私聊里她说的>' }],
   };
 
-  /** sessionScoped 里的会话本会话层的取用范围设成本会话；approveFor 给了时代替工具调用上下文的取用判定 */
+  /** sessionScoped 里的会话本会话层的读范围与自动带进来的会话设成一项不勾；approveFor 给了时代替工具调用上下文的取用判定 */
   async function setup(sessionScoped: string[] = [], approveFor?: ToolCallContext['approveFor']) {
     const recorder = toolRecorder();
     const deleted: unknown[] = [];
@@ -309,6 +319,7 @@ describe('onebot_recall_self 过规则', () => {
       },
     } as Partial<PlatformAdapter>;
     const started = await startSettings({
+      doc: { sessionConfig: SAME_PLATFORM_CONFIG },
       adapters: [adapter],
       owners: [OWNER],
       stored: Object.fromEntries([G1, PB].map(id => [id, storedRoom(id)])),
@@ -394,10 +405,11 @@ describe('onebot_get_forward_msg 过规则', () => {
     raw: { messages: [{ type: 'node', data: { nickname: '甲', content: '<原始数据>' } }] },
   };
 
-  /** sessionScoped 里的会话本会话层的取用范围设成本会话；approveFor 给了时代替工具调用上下文的取用判定；speaker 是这一轮的人 */
+  /** sessionScoped 里的会话本会话层的读范围与自动带进来的会话设成一项不勾；approveFor 给了时代替工具调用上下文的取用判定；speaker 是这一轮的人 */
   async function setup(sessionScoped: string[] = [], approveFor?: ToolCallContext['approveFor'], speaker = A.userId) {
     const recorder = toolRecorder();
     const started = await startSettings({
+      doc: { sessionConfig: SAME_PLATFORM_CONFIG },
       adapters: [
         {
           platform: 'onebot',
@@ -420,7 +432,7 @@ describe('onebot_get_forward_msg 过规则', () => {
     return { judged, get: (id: string) => recorder.call('onebot_get_forward_msg', { id }, callCtx) };
   }
 
-  it('几处里挑一处交：在范围内的优先（没主人的看取用范围，有主人的看是不是这一轮的人），没有就交第一处；没记会话的判不出，报错不带原文', async () => {
+  it('几处里挑一处交：在范围内的优先（没主人的看能读到的会话，有主人的看是不是这一轮的人），没有就交第一处；没记会话的判不出，报错不带原文', async () => {
     const { get, judged } = await setup();
     expect(await get('F-g2')).toContain('<别的群收到的>');
     expect(await get('F-b')).toContain('<B 私聊里收到的>');
@@ -532,7 +544,7 @@ describe('跨会话历史与召回过规则', () => {
     });
     const recorder = toolRecorder();
     await app.plugin(recorder.plugin);
-    await app.plugin(sessionValuesPlugin(sessionValues));
+    await app.plugin(sessionValuesPlugin(sessionValues, SAME_PLATFORM));
     await app.plugin(sessionManagerPlugin);
     await app.plugin(memoryHistory, { maxAgeMinutes: 0, ...config });
     await app.plugin(memoryVector, {
@@ -595,7 +607,7 @@ describe('跨会话历史与召回过规则', () => {
     expect(out).not.toContain('<没记会话记忆>');
   });
 
-  it('recent_messages 与 memory_recall 按条过滤：交空列表；对这一轮的人在范围内的照交（群看取用范围，私聊只对对端本人），范围外的够普通门槛才交，权限服务不在时不交；判不出来历的谁都不交', async () => {
+  it('recent_messages 与 memory_recall 按条过滤：交空列表；对这一轮的人在范围内的照交（群看能读到的会话，私聊只对对端本人），范围外的够普通门槛才交，权限服务不在时不交；判不出来历的谁都不交', async () => {
     const all = ['群二', 'B 私聊', 'owner 私聊', '别的平台'];
     const expected: Array<[string, string, readonly string[], boolean]> = [
       ['群成员 A', A.userId, ['群二'], true],
@@ -649,21 +661,21 @@ describe('跨会话历史与召回过规则', () => {
     });
   });
 
-  it('范围按取的一方判：群的本会话层设成本会话时被动注入与 recent_messages 都不带同平台别的群的，只把那个群设成本会话时照带', async () => {
-    const scoped = await setup({}, { [G1]: { takeScope: 'session' } });
+  it('范围按读的一方判：群的本会话层两项都一项不勾时被动注入与 recent_messages 都不带同平台别的群的，只把那个群设成这样时照带', async () => {
+    const scoped = await setup({}, { [G1]: { readScope: [], passiveScope: [] } });
     await scoped.save(G2, '<群二原文>');
     for (const out of [await scoped.passive(), await scoped.recent({ userId: A.userId })]) {
       expect(out).not.toContain('<群二原文>');
     }
-    const target = await setup({}, { [G2]: { takeScope: 'session' } });
+    const target = await setup({}, { [G2]: { readScope: [], passiveScope: [] } });
     await target.save(G2, '<群二原文>');
     for (const out of [await target.passive(), await target.recent({ userId: A.userId })]) {
       expect(out).toContain('<群二原文>');
     }
   });
 
-  it('这一轮的会话关了被动取用含私聊：被动注入与向量的被动召回不取范围内私聊窗口里的，群里的照取；recent_messages 与 memory_recall 照旧取得到', async () => {
-    const { save, passive, search } = await setup({}, { [G1]: { passiveTakePrivate: false } });
+  it('这一轮的会话自动带进来的只勾群：被动注入与向量的被动召回不取私聊窗口里的，群里的照取；recent_messages 与 memory_recall 照旧取得到', async () => {
+    const { save, passive, search } = await setup({}, { [G1]: { passiveScope: ['onebot:group'] } });
     await save(G2, '<群二原文>');
     await save(PB, '<B 私聊原文>');
     await save(PO, '<owner 私聊原文>');
@@ -685,8 +697,11 @@ describe('跨会话历史与召回过规则', () => {
     }
   });
 
-  it('逐条过：每会话上限为 0、别的平台的刷屏时照样取满上限条同平台的消息', async () => {
-    const { save, passive } = await setup({ limit: 3, perSessionLimit: 0 });
+  it('逐条过：每会话上限为 0、自动带进来的不含的平台刷屏时照样取满上限条带得进来的消息', async () => {
+    const { save, passive } = await setup(
+      { limit: 3, perSessionLimit: 0 },
+      { [G1]: { passiveScope: ['onebot:group'] } },
+    );
     for (const i of [1, 2, 3]) await save(G2, `<群二第${i}条>`);
     for (let i = 0; i < 20; i++) await save(X1, `<别的平台刷屏${i}>`, 'chat2');
     const block = await passive();

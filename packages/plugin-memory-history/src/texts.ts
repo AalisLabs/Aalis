@@ -6,7 +6,7 @@ const SOURCE = {
   displayName: '跨会话历史上下文',
   injectEnabledLabel: '被动注入 prompt',
   injectEnabledDescription:
-    '每次调用模型前，自动注入别的会话的近期消息；recent_messages 工具不归它管，由「会话历史读取」工具分组开关。能取哪些会话，看会话管理的「取别的会话的范围」。',
+    '每次调用模型前，自动注入别的会话的近期消息；recent_messages 工具不归它管，由「会话历史读取」工具分组开关。能取哪些会话，看会话管理的「自动带进来的会话」。',
   limitLabel: '注入条数上限',
   limitDescription: '每次注入的最大消息条数；工具调用未指定 limit 时也用这个值。',
   maxAgeMinutesLabel: '时间窗口（分钟）',

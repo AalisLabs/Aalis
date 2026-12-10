@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type Judgment, originTurnOf } from '../../packages/api-authority/src/index.js';
-import { TAKE_UNKNOWN } from '../../packages/api-session-manager/src/index.js';
+import { ACCESS_UNKNOWN } from '../../packages/api-session-manager/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
 import { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
@@ -172,11 +172,11 @@ describe('寻址', () => {
         },
       },
     );
-    expect(seen).toEqual([{ ok: true, inRange: false, passive: false, holder: 'owner' }]);
+    expect(seen).toEqual([{ ok: true, inRange: true, passive: true, holder: 'owner' }]);
     expect(JSON.parse(String(out))).toEqual({ error: '<拒>' });
 
     const blank = await hub.sm.createSession({ name: '<空记录>' });
-    expect((await send({ to: blank.id })).error).toBe(toSource(TAKE_UNKNOWN));
+    expect((await send({ to: blank.id })).error).toBe(toSource(ACCESS_UNKNOWN));
     expect(sent()).toEqual([]);
   });
 

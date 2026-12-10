@@ -56,19 +56,19 @@ describe('建子会话与送出任务', () => {
     ]);
   });
 
-  it('只适用于房间与只能设到场所的项不写；取别的会话的范围写下父会话此刻的本会话，之后父会话放宽了子会话不变', async () => {
+  it('只适用于房间与只能设到场所的项不写；读范围写下父会话此刻的值（一项不勾），之后父会话放宽了子会话不变', async () => {
     const { hub, create } = await setup();
     for (const [key, value] of Object.entries({ language: ['zh-CN'], roomNote: '<群备注>' })) {
       await hub.admin.update({ layer: { scope: 'place', key: WINDOW } }, { plugin: 'zz-agent', key, value });
     }
-    await hub.admin.update({ sessionId: ROOM }, { plugin: SM, key: 'takeScope', value: 'session' });
+    await hub.admin.update({ sessionId: ROOM }, { plugin: SM, key: 'readScope', value: [] });
     const { id } = await create();
     expect(hub.fieldsOf.agent().get(id)).toMatchObject({ language: ['en'], roomNote: '' });
-    const scopeOf = (sessionId: string) => traceOf(hub.admin, SM, sessionId).values.takeScope;
-    expect(scopeOf(id)).toBe('session');
-    await hub.admin.update({ sessionId: ROOM }, { plugin: SM, key: 'takeScope', value: null });
-    expect(scopeOf(ROOM)).toBe('platform');
-    expect(scopeOf(id)).toBe('session');
+    const scopeOf = (sessionId: string) => traceOf(hub.admin, SM, sessionId).values.readScope;
+    expect(scopeOf(id)).toEqual([]);
+    await hub.admin.update({ sessionId: ROOM }, { plugin: SM, key: 'readScope', value: null });
+    expect(scopeOf(ROOM)).toEqual(['*']);
+    expect(scopeOf(id)).toEqual([]);
   });
 
   it('会话设置不在：回错误、不建', async () => {

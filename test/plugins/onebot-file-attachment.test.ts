@@ -13,7 +13,7 @@ import { type MemoryService, memory } from '../../packages/api-memory/src/index.
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { callPlatformAction, platform } from '../../packages/api-platform/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
-import { type SessionInfo, sessionManager, TAKE_UNKNOWN } from '../../packages/api-session-manager/src/index.js';
+import { ACCESS_UNKNOWN, type SessionInfo, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { App, type Logger, provide } from '../../packages/core/src/index.js';
@@ -372,7 +372,7 @@ async function boot(
   host.provide.use(sessionManager, {
     ...roomsDouble(),
     listSessions: () => (opts.gateway ? [GROUP, PRIVATE] : []).map(id => storedRoom(id) as unknown as SessionInfo),
-    canTake: () => ({ ok: false, reason: TAKE_UNKNOWN }),
+    canAccess: () => ({ ok: false, reason: ACCESS_UNKNOWN }),
   } as never);
   await registerNetwork(app, { policy: { blockPrivate: false } }); // 只为连本机测试服务
   await app.plugins.register(onebotPlugin, {

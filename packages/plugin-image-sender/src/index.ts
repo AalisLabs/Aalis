@@ -29,7 +29,7 @@ import { hooks } from '@aalis/api-hooks';
 import { attachmentRef, attachmentScopeOf, media, sessionAttachments } from '@aalis/api-media';
 import { memory } from '@aalis/api-memory';
 import { type ReachService, reach } from '@aalis/api-reach';
-import { sessionManager, type TakeVerdict } from '@aalis/api-session-manager';
+import { type AccessVerdict, sessionManager } from '@aalis/api-session-manager';
 import { isHostAbsolutePath, isStorageNotFound, isStorageUri, isWebUrl, localCall, storage } from '@aalis/api-storage';
 import { tools } from '@aalis/api-tools';
 import { type BoundOf, definePlugin, logger, optional } from '@aalis/core';
@@ -298,7 +298,7 @@ function registerImageSender(caps: Caps): void {
           const uri = attachmentRef(ref);
           if (!uri)
             return JSON.stringify({ error: 'ref 要写会话里的附件引用（工具结果或历史里的 ref）；本机文件用 path' });
-          let take: readonly TakeVerdict[] = [];
+          let take: readonly AccessVerdict[] = [];
           if (isStorageUri(uri)) {
             const judged = await attachmentScopeOf(callCtx, scopeServices)(uri);
             if (!judged) return JSON.stringify({ error: OUT_OF_SCOPE });

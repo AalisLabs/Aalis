@@ -9,8 +9,8 @@
  *
  * 注入策略：
  *   - 向 `agent:prompt` 贡献点交一块（turn-context 锚位：随其它会话滚动、准每轮变，落历史后护前缀缓存）。
- *   - 能取哪些会话的消息按会话管理给的判定逐条判（takeFrom）：被动注入只取被动的取法能取的（在取用范围内，私聊窗口另看
- *     会话的开关）；recent_messages 取对这一轮的人在范围内的（api-authority 的 withinScope），够工具普通门槛的人范围外的也取。
+ *   - 能取哪些会话的消息按会话管理给的判定逐条判（accessOf）：被动注入只取被动的取法能取的（在会话管理的「自动带进来的
+ *     会话」里）；recent_messages 取对这一轮的人在范围内的（api-authority 的 withinScope），够工具普通门槛的人范围外的也取。
  *   - 注入不注入按会话设（injectEnabled），能取哪些会话看会话管理的取用判定。
  *   - 排重由组装器统一按全局键做，贡献方无需自查。
  *   - 同步注册 `recent_messages` 工具供 agent 主动查询，用不用由「会话历史读取」工具分组按会话开关。
@@ -26,7 +26,7 @@ import { authority, type OperationPolicy, withinScope } from '@aalis/api-authori
 import { contributions } from '@aalis/api-contributions';
 import { ownHostConfig } from '@aalis/api-host-config';
 import { memory, type RecentMessageRecord } from '@aalis/api-memory';
-import { sessionManager, type TakeVerdict, takeFrom } from '@aalis/api-session-manager';
+import { type AccessVerdict, accessOf, sessionManager } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
 import { tools } from '@aalis/api-tools';
 import { config, definePlugin, logger, optional } from '@aalis/core';
@@ -158,12 +158,12 @@ const uses = {
   logger,
   contributions,
   tools: optional(tools),
-  /** 能取哪些会话的消息按它的规则判（takeFrom）；不在时只取得到当前会话的 */
+  /** 能取哪些会话的消息按它的规则判（accessOf）；不在时只取得到当前会话的 */
   sessionManager: optional(sessionManager),
   /** recent_messages 范围外的记录按工具的普通门槛裁决；不在时不交范围外的 */
   authority: optional(authority),
   /**
-   * 按会话读被动注入的开关；缺席时取插件配置里的值。这时会话管理读不出取用范围，别的会话都在范围外，被动注入只取得到本会话树里的
+   * 按会话读被动注入的开关；缺席时取插件配置里的值。这时会话管理读不出范围，别的会话都在范围外，被动注入只取得到本会话树里的
    */
   sessionFields: optional(sessionFields),
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
@@ -189,7 +189,7 @@ export default definePlugin({
      */
     async function queryRecent(
       currentSessionId: string,
-      keep: (verdict: TakeVerdict) => boolean,
+      keep: (verdict: AccessVerdict) => boolean,
       opts: QueryOptions = {},
     ): Promise<RecentMessageRecord[]> {
       // 每次查询取当前提供者：换后端时下一次查询自然走新实例
@@ -222,7 +222,7 @@ export default definePlugin({
         const rec = raw[i];
         let ok = allowed.get(rec.sessionId);
         if (ok === undefined) {
-          const verdict = takeFrom(sessionManager, currentSessionId, rec.sessionId);
+          const verdict = accessOf(sessionManager, currentSessionId, rec.sessionId, 'read');
           ok = keep(verdict);
           allowed.set(rec.sessionId, ok);
         }
@@ -272,7 +272,7 @@ export default definePlugin({
         function: {
           name: TOOL_NAME,
           description:
-            '查询别的会话的近期消息，可用于了解最近的对话动态。能取哪些会话按会话管理的跨会话规则（默认同平台）。返回按时间升序排列的消息片段，每条格式为 [time][platform/session][role/sender] content。',
+            '查询别的会话的近期消息，可用于了解最近的对话动态。能取哪些会话按会话管理的跨会话规则。返回按时间升序排列的消息片段，每条格式为 [time][platform/session][role/sender] content。',
           parameters: {
             type: 'object',
             properties: {
@@ -308,7 +308,7 @@ export default definePlugin({
             level: TOOL_POLICY.level,
             toolGroups: TOOL_GROUPS,
           }) === null;
-        const keep = (take: TakeVerdict) => take.ok && (wide || withinScope(people, take));
+        const keep = (take: AccessVerdict) => take.ok && (wide || withinScope(people, take));
         const records = await queryRecent(callCtx.sessionId, keep, {
           limit: typeof args.limit === 'number' ? args.limit : undefined,
           maxAgeMinutes: typeof args.maxAgeMinutes === 'number' ? args.maxAgeMinutes : undefined,

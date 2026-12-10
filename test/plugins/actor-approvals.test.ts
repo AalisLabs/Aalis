@@ -233,7 +233,7 @@ describe('取别的会话的东西：声明了 scoped 的工具经 approveFor �
   const heldBy = (holder: Identity | 'owner', inRange = true): Judgment => ({ ok: true, inRange, holder });
   const PEER = { platform: 'onebot', userId: '30002' };
 
-  it('全部在范围内按范围内门槛：没主人且在取用范围内的、主人就是这一轮的人的（不看取用范围），0 级群友直接取到，不出卡', async () => {
+  it('全部在范围内按范围内门槛：没主人且在能读到的会话里的、主人就是这一轮的人的（不看能读到的会话），0 级群友直接取到，不出卡', async () => {
     const s = await setup();
     s.setJudgments([IN_RANGE, heldBy(L0, false)]);
     expect(await s.call(L0, TAKE)).toBe('taken');

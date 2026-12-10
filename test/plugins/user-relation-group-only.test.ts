@@ -53,7 +53,7 @@ async function boot(sessions: readonly Record<string, unknown>[] | undefined) {
   await service.observePerson('onebot', 'u1', 'Alice');
   await service.observePerson('onebot', 'u2', 'Bob');
   await service.observePerson('webui', 'console', 'Owner');
-  // 会话管理的替身对哪个会话都答在取用范围内：证据记在哪个会话都取得到
+  // 会话管理的替身对哪个会话都答在能读到的会话里：证据记在哪个会话都取得到
   const evidence = [{ sessionId: GROUP, messageIds: ['<消息>'], extractedAt: 1 }];
   await service.addPersonPersonEdge({
     fromPersonId: 'onebot:u1',

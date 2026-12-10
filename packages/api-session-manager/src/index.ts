@@ -305,29 +305,53 @@ export function fromElsewhere(
   return room?.originPlatform !== undefined && room.originPlatform !== message.platform;
 }
 
+/** 对别的会话做的事：读它的东西（历史、媒体、资料），或对它做操作（往里送消息、对那个聊天窗口做群管、公告等） */
+export type AccessAction = 'read' | 'operate';
+
 /**
- * 取别的会话的东西（{@link SessionManagerService.canTake}）：判得出来历的，答在不在取用范围内、被动的取法（自动发生、不是有人要的）
- * 能不能取（passive）与东西的主人（一对一窗口是对端，owner 的面是 owner，群与同一棵会话树里的没有）；判不出的拒绝，带一句原因，
- * 交给模型的取它的 source。范围外的不是拒，谁能取由门槛管
+ * 一个聊天窗口的地址：平台名、机器人账号、类型名、目标（群号或对端账号）与多方标记。会话表里没有这个窗口时也判得出（按群号操作
+ * 一个从没聊过的群）；多方标记由给地址的一方按适配器的声明给
  */
-export type TakeVerdict =
+export type ChatAddress = RoomAddress & Pick<OriginChat, 'multiParty'>;
+
+/** 要判的目标：会话 id，或聊天窗口的地址 */
+export type AccessTarget = string | ChatAddress;
+
+/**
+ * 对别的会话做一件事的判定（{@link SessionManagerService.canAccess}）：判得出来历的，答在不在范围内、被动的取法（自动发生、
+ * 不是有人要的，只对读）能不能取（passive）与东西的主人（一对一窗口是对端，owner 的面是 owner，群与同一棵会话树里的没有）；
+ * 判不出的拒绝，带一句原因，交给模型的取它的 source。范围外的不是拒，谁能做由门槛管
+ */
+export type AccessVerdict =
   | { ok: true; inRange: boolean; passive: boolean; holder?: { platform: string; userId: string } | 'owner' }
   | { ok: false; reason: TextRef };
 
 /** 判不出会话的来历时的原因：会话管理不在、会话不在会话表里或判不出窗口。包装函数与会话管理的实现共用 */
-export const TAKE_UNKNOWN = t('takeUnknown');
+export const ACCESS_UNKNOWN = t('accessUnknown');
+
+/** 聊天地址的主人：一对一的是对端，多方的没有 */
+export function holderOfAddress(address: ChatAddress): { platform: string; userId: string } | undefined {
+  return address.multiParty ? undefined : { platform: address.platform, userId: address.targetId };
+}
 
 /**
- * 取别的会话的东西：消费方一律调它，不直接调方法、不各写退路。会话管理在时转调 {@link SessionManagerService.canTake}；
- * 不在时只有同一会话 id 在范围内，其余判不出
+ * 对别的会话做一件事：消费方一律调它，不直接调方法、不各写退路。会话管理在时转调 {@link SessionManagerService.canAccess}；
+ * 不在时同一会话 id 在范围内，别的会话 id 判不出，聊天地址在范围外（判不出当前会话在哪个窗口）
  */
-export function takeFrom(
+export function accessOf(
   sessionManager: Pick<ServiceSelection<SessionManagerService>, 'present' | 'use'>,
   currentId: string,
-  targetId: string,
-): TakeVerdict {
-  if (sessionManager.present) return sessionManager.use.canTake(currentId, targetId);
-  return currentId === targetId ? { ok: true, inRange: true, passive: true } : { ok: false, reason: TAKE_UNKNOWN };
+  target: AccessTarget,
+  action: AccessAction,
+): AccessVerdict {
+  if (sessionManager.present) return sessionManager.use.canAccess(currentId, target, action);
+  if (typeof target !== 'string') {
+    const holder = holderOfAddress(target);
+    return { ok: true, inRange: false, passive: false, ...(holder && { holder }) };
+  }
+  return currentId === target
+    ? { ok: true, inRange: true, passive: action === 'read' }
+    : { ok: false, reason: ACCESS_UNKNOWN };
 }
 
 /**
@@ -355,7 +379,7 @@ export type SessionUpdates = Partial<Pick<SessionInfo, 'name' | 'status' | 'meta
  *
  * 设计要点：
  * - 会话管理不认识设置：插件按会话、按场所存的数据放在两种记录的 metadata 里（如会话设置）
- * - 取别的会话的东西（历史、媒体）只有一条规则，就是 {@link canTake}，提供者必须实现；消费方经 {@link takeFrom} 调
+ * - 对别的会话做事（读历史、媒体，操作那个窗口）只有一条规则，就是 {@link canAccess}，提供者必须实现；消费方经 {@link accessOf} 调
  * - 树形结构通过 parentId/children 维护，支持未来的任务拆分场景
  * - 会话生命周期事件通过 EventBus 广播
  */
@@ -455,19 +479,22 @@ export interface SessionManagerService {
    */
   isRetired(sessionId: string): boolean;
 
-  // ---- 取别的会话的东西 ----
+  // ---- 对别的会话做事 ----
 
   /**
-   * 当前会话 current 取会话 target 的东西（历史、媒体）：只看两个会话，不看是谁要取。依次：
-   * 1. 同一会话 id，或两边的根会话都判得出且是同一个（同一棵会话树）：在范围内，被动的取法能取，不带主人
-   * 2. 任一边的根会话判不出（不在会话表里、父会话链断了、按 id 兜底建档的空记录、有出生平台却没有聊天窗口）：拒绝
-   * 3. 范围，取当前会话的生效值：本会话的都在范围外；同平台要两边根会话的平台相等；全部都在范围内；读不到范围的在范围外。根会话
-   *    的平台：IM 房间取出生平台，owner 的面（WebUI、终端与项目会话）取创建来源。主人按目标的根会话：一对一窗口（聊天窗口不是
-   *    多方）是对端（出生平台与目标账号），owner 的面是 owner，群没有
-   * 4. 被动的取法：在范围内，并且目标没有主人或当前会话的生效值许被动的取私聊（有主人的一对一窗口与 owner 的面算私聊），才能取
-   * 范围与许不许被动的取私聊由提供者按会话给出，对所有人一样。同步给出，不抛错
+   * 当前会话 current 对目标 target（会话 id 或聊天地址）做一件事（读或操作）：只看两边，不看是谁要做。依次：
+   * 1. 同一会话 id、两边的根会话都判得出且是同一个（同一棵会话树），或目标地址就是当前会话的根会话所在的聊天窗口（平台、机器人
+   *    账号、类型、目标都相同）：在范围内，不带主人；被动的取法读时能取
+   * 2. 目标是会话 id、任一边的根会话判不出（不在会话表里、父会话链断了、按 id 兜底建档的空记录、有出生平台却没有聊天窗口）：拒绝。
+   *    目标是聊天地址、当前会话判不出：在范围外，不拒
+   * 3. 目标的「平台:类型」：IM 房间取出生平台与聊天窗口的类型，owner 的面（WebUI、终端与项目会话）取创建来源与 private，聊天地址
+   *    取它自己的。主人：一对一窗口（聊天窗口不是多方）是对端，owner 的面是 owner，群没有
+   * 4. 读：目标的「平台:类型」在当前会话的读范围里才在范围内；被动的取法看它在不在当前会话的「自动带进来的会话」里，与读范围
+   *    各管各的。两项都是提供者的按会话字段，`*` 是全部，读不到或写坏了的按一项不勾
+   * 5. 操作：上面第 1 条之外都在范围外；被动的取法恒为否
+   * 同步给出，不抛错
    */
-  canTake(currentId: string, targetId: string): TakeVerdict;
+  canAccess(currentId: string, target: AccessTarget, action: AccessAction): AccessVerdict;
 
   // ---- 树形操作 ----
   // 会话的消息历史被清空（memory:clear 没指定类型或类型含 context，且消息历史那一行清成功）时，它的子会话一并删除：

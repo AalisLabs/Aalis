@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { embedding } from '../../packages/api-embedding/src/index.js';
 import { memory as memoryService } from '../../packages/api-memory/src/index.js';
-import { sessionManager, TAKE_UNKNOWN, type TakeVerdict } from '../../packages/api-session-manager/src/index.js';
+import { ACCESS_UNKNOWN, type AccessVerdict, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { type VectorSearchResult, vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { App, logger, provide, services } from '../../packages/core/src/index.js';
@@ -22,7 +22,7 @@ import { turnInput } from '../fixtures/turn-input.js';
 // （被动召回只留被动的取法能取的，不看主人），关着只召回本会话树（本会话、它的父会话与派出的子任务）。哪一层填错时按关着。
 // 同用户加权只管排序：这一轮发言者说的或 @ 到他的命中分数乘系数，不放宽能取的会话。
 // 会话管理的替身按下面的表给判定：本会话树里的在范围内，别的照 VERDICTS，没列的判不出；被动的取法能不能取与在不在范围内
-// 相同（被动取用含私聊开着）。
+// 相同。
 // ════════════════════════════════════════════════════════════
 
 const BASE_TS = Date.UTC(2026, 0, 1, 12, 0, 0);
@@ -36,8 +36,8 @@ const WEB = 'webui-console-1';
 const LOST = 'onebot:10000:group:20009';
 const TREE = new Set([CUR, TASK]);
 
-const IN_RANGE: TakeVerdict = { ok: true, inRange: true, passive: true };
-const VERDICTS: Record<string, TakeVerdict> = {
+const IN_RANGE: AccessVerdict = { ok: true, inRange: true, passive: true };
+const VERDICTS: Record<string, AccessVerdict> = {
   [OTHER]: IN_RANGE,
   [PRIV]: { ok: true, inRange: true, passive: true, holder: { platform: 'onebot', userId: '30001' } },
   [WEB]: { ok: true, inRange: false, passive: false, holder: 'owner' },
@@ -113,10 +113,10 @@ async function setup(opts: SetupOptions = {}) {
   });
   host.provide.use(sessionManager, {
     ...sessionTableManager(SESSIONS),
-    canTake: (current: string, target: string): TakeVerdict =>
+    canAccess: (current: string, target: string): AccessVerdict =>
       current === target || (TREE.has(current) && TREE.has(target))
         ? IN_RANGE
-        : (VERDICTS[target] ?? { ok: false, reason: TAKE_UNKNOWN }),
+        : (VERDICTS[target] ?? { ok: false, reason: ACCESS_UNKNOWN }),
   });
   const toolHandlers = new Map<string, ToolHandler>();
   host.provide.use(tools, {

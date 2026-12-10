@@ -3,7 +3,7 @@ import type { Judgment } from '../../packages/api-authority/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { embedding } from '../../packages/api-embedding/src/index.js';
 import { memory as memoryService } from '../../packages/api-memory/src/index.js';
-import type { TakeVerdict } from '../../packages/api-session-manager/src/index.js';
+import type { AccessVerdict } from '../../packages/api-session-manager/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { type VectorSearchResult, vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { App, logger, provide, services } from '../../packages/core/src/index.js';
@@ -17,7 +17,7 @@ import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
-import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { SAME_PLATFORM, sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { type RequestDraft, toolContext } from '../fixtures/tool-call.js';
 import { inputFromLastUser } from '../fixtures/turn-input.js';
 
@@ -111,8 +111,8 @@ describe('memory-history：按群判', () => {
     const { handlers, stub } = toolRecorder();
     host.provide.use(tools, stub);
     await app.plugin(sessionManagerPlugin);
-    // 取别的会话的范围经会话设置按会话读：它不在时别的会话一律在范围外
-    await app.plugin(sessionValuesPlugin({}));
+    // 读范围经会话设置按会话读：它不在时别的会话一律在范围外
+    await app.plugin(sessionValuesPlugin({}, SAME_PLATFORM));
     await app.plugin(memoryHistory, { maxAgeMinutes: 0, perSessionLimit: 0 });
     requireActive(app, sessionManagerPlugin.name);
     requireActive(app, memoryHistory.name);
@@ -195,8 +195,8 @@ describe('memory-vector：按群判', () => {
     const { handlers, stub } = toolRecorder();
     host.provide.use(tools, stub);
     await app.plugin(sessionManagerPlugin);
-    // 取别的会话的范围经会话设置按会话读，会话设置也是 memory-vector 的必需依赖：替身不给任何会话层
-    await app.plugin(sessionValuesPlugin({}));
+    // 读范围经会话设置按会话读，会话设置也是 memory-vector 的必需依赖：替身不给任何会话层
+    await app.plugin(sessionValuesPlugin({}, SAME_PLATFORM));
     await app.plugins.register(memoryVector, {
       search: { topK: 10, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },
       contextExpand: { window: 0, crossSession: true },
@@ -265,8 +265,8 @@ describe('session-history：按出生平台判', () => {
     } as never);
     host.provide.use(memoryService, fakeMemory(WITH_OWNER_FACES) as never);
     await app.plugin(sessionManagerPlugin);
-    // 取别的会话的范围经会话设置按会话读：它不在时别的会话一律在范围外
-    await app.plugin(sessionValuesPlugin({}));
+    // 读范围经会话设置按会话读：它不在时别的会话一律在范围外
+    await app.plugin(sessionValuesPlugin({}, SAME_PLATFORM));
     await app.plugin(sessionTools);
     requireActive(app, sessionManagerPlugin.name);
     requireActive(app, sessionTools.name);
@@ -284,9 +284,9 @@ describe('session-history：按出生平台判', () => {
     };
   }
 
-  const IN_RANGE: TakeVerdict = { ok: true, inRange: true, passive: true };
+  const IN_RANGE: AccessVerdict = { ok: true, inRange: true, passive: true };
 
-  it('安全：WebUI 入口往群房间发消息，同平台别的群在取用范围内，WebUI 的会话在范围外、主人是 owner', async () => {
+  it('安全：WebUI 入口往群房间发消息，同平台别的群在能读到的会话里，WebUI 的会话在范围外、主人是 owner', async () => {
     const read = await setup();
     expect(await read(WEBUI_INTO_GROUP, OTHER_GROUP)).toMatchObject({
       result: { ok: true, sessionId: OTHER_GROUP },

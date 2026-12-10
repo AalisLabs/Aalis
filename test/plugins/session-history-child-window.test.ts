@@ -37,7 +37,7 @@ async function setup() {
     registerGroup: () => () => {},
   } as never);
   host.provide.use(memory, fakeMemory(Object.fromEntries([GROUP, PRIVATE].map(id => [id, storedRoom(id)]))) as never);
-  // 取别的会话的范围经会话设置按会话读：它不在时跨会话取用一律拒
+  // 读范围经会话设置按会话读：它不在时别的会话一律在范围外
   await Promise.all([app.plugin(sessionManagerPlugin), app.plugin(sessionValuesPlugin({})), app.plugin(sessionTools)]);
   const sm = host.sessionManager.use;
   return {

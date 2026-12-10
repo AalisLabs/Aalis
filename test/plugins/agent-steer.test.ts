@@ -1112,7 +1112,7 @@ describe('能停下一轮的', () => {
       {
         getSession: (id: string) => sessionInfoOf(id, id === child ? WEBUI.sessionId : undefined),
         getChildren: (id: string) => (id === WEBUI.sessionId ? [sessionInfoOf(child, WEBUI.sessionId)] : []),
-        canTake: () => ({ ok: true, inRange: true }),
+        canAccess: () => ({ ok: true, inRange: true }),
         listSessions: () => [],
         recordInbound: async () => true,
         generationOf: () => 0,
