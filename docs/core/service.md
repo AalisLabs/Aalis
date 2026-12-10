@@ -132,9 +132,7 @@ interface Services {
 
 ## ServiceContainer
 
-容器不外露：注册走 `provide.use(descriptor, impl)`，消费走 `uses` 后的选择层或 `services.use.get`，宿主同样经 `app.bind` 取这两项。
-
-容器按名字存取，不认识类型——实现是否满足契约由描述符在 `provide` 处约束。`register` 的 `owner` 是清理归属，必填（激活门面自动传入）。`unregisterByOwner` 按 owner 而非 contextId 批量清理，同名激活互不误清。
+容器不外露：注册走 `provide.use(descriptor, impl)`，消费走 `uses` 后的选择层或 `services.use.get`，宿主同样经 `app.bind` 取这两项。容器按名字存取，不认识类型，实现是否满足契约由描述符在 `provide` 处约束。
 
 宿主要用内置五项的接口经 `app.bind`，如 `app.bind({ lifecycle }).lifecycle.use`；动态查询与登记元数据经 `app.bind({ services }).services.use`。
 

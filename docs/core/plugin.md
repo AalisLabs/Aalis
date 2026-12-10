@@ -50,9 +50,9 @@ interface PluginEntry {
 ```
 register(definition, config?, instanceId?, { disabled? })
   │
-  ├─ 校验 definition / instanceId（失败 → false）
-  ├─ 创建 PluginEntry（状态 = pending；以 { disabled: true } 登记则为 disabled），配置拷贝后原样挂上
-  ├─ 从 uses 抽出 required / optional
+  ├─ 读登记选项、校验 definition（取定 uses 里的 required / optional）、拷配置（任一步失败 → false）
+  ├─ 停机中、实例 id 已被占用 → false
+  ├─ 记下这条登记（配置原样挂上；以 { disabled: true } 登记则显示 disabled，否则 pending）
   └─ 请求一次评估
         required 服务都有没在关的提供者 → 激活（activatePlugin：建激活、装配能力并调用 apply）
         否则保持 pending，等待服务变更
@@ -100,7 +100,7 @@ core 不给 `apply` 设时限。一个 `apply` 不返回时，条目停在 `acti
 
 **Promise** = 正常运行中其余都受理，含主体已在目标态的幂等情形；做完时兑现 true。正常运行中，对已在途卸载再次 `unload` 会 join 首次卸载，兑现时该实例已拆卸并离开注册表；进入停机后不再 join 或新增拆卸。
 
-每个 false 分支都已记一笔日志：注册被拒、该插件或实例因此不会运行的记 error（读登记选项时抛错；定义校验失败，含定义里有另一份 `@aalis/core` 造的对象；配置无效）；实例 id 已被占用这类只是重复请求被忽略的、`reload` 的新定义或新配置无效的，与其余政策挡下的记 warn；主体不存在、卸载在途与停机中 debug。停机完整完成信号是 `app.stop()`。
+每个 false 分支都已记一笔日志：注册被拒、该插件或实例因此不会运行的记 error（读登记选项时抛错；定义校验失败，含定义里有另一份 `@aalis/core` 造的对象；配置无效）；实例 id 已被占用这类只是重复请求被忽略的、`reload` 的新定义或新配置无效的记 warn；主体不存在、卸载在途与停机中 debug。停机完整完成信号是 `app.stop()`。
 
 管理动作只改运行态（实例配置、禁用态），不写配置文档。要跨重启保留，调用方在动作受理后（返回的不是 false）经 host-config 写文档并 `save()`，不必等它做完：受理的那一刻目标已经改了。见 [运行态与配置文档](config.md)。
 

@@ -1,7 +1,6 @@
 // ----- 插件系统类型 -----
 //
-// 与运行时实现 (PluginManager) 分离，避免下游消费者只为类型而拉入 class。
-// 实现详见 ../orchestration/plugin.ts。
+// 类型在 types/、实现在 ../orchestration/plugin.ts：分层见契约第八节。
 
 import type { PluginDefinition } from '../composition/plugin-definition.js';
 

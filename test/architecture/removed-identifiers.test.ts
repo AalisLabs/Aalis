@@ -682,7 +682,7 @@ const REMOVED_IN_PACKAGE: Array<[string, string, string]> = [
   ['core', 'onDrain', '收尾回调'],
   ['core', 'DefaultLogger', '日志的实现：在 @aalis/schema-log，core 只留 Logger 接口，实现由宿主注入'],
   ['core', 'LogHub', '日志中枢：在 @aalis/schema-log，由宿主建'],
-  ['core', 'summarizeError', '抛出值的一行摘要：在 @aalis/schema-log，core 的状态只带失败的原值 failure'],
+  ['core', 'summarizeError', '抛出值的摘要：在 @aalis/schema-log，core 的状态只带失败的原值 failure'],
   ['plugin-webui-server', 'doctor:updated', '旧 /ws 上诊断页的刷新特判'],
   ['plugin-webui-server', 'api-todo-list', '旧 /ws 推送待办'],
   ['plugin-webui-server', 'relationGraphDefaultSpacing', '关系图的布局疏密不归 WebUI 管：由提供关系图的插件配置'],

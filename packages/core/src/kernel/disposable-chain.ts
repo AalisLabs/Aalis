@@ -42,9 +42,6 @@ export function adopt(value: PromiseLike<unknown>): Promise<unknown> {
  * - `push(fn, label?)` 追加清理函数（label 仅进诊断日志）
  * - `remove(fn)` 精确移除单个清理函数（不执行）
  * - `disposeAsync()` 逆序**串行等待**每个清理函数（含异步返回值）
- *
- * 相比散落的 `this._disposables: (() => void)[]`，集中管理能避免
- * 「忘记 push / 忘记清空 / 错误处理不一致」等低级 bug。
  */
 export class DisposableChain {
   #items: Entry[] = [];

@@ -390,9 +390,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     return [...seeds, ...live.filter(entry => lacking.get(entry)! > 0)];
   }
 
-  /**
-   * 启用一个已禁用的插件
-   */
+  /** 启用：停用着的、记着失败的改回启用并清掉失败；已经启用的不改（见 {@link PluginManagerService}） */
   enable(instanceId: string): false | Promise<true> {
     const entry = this.#target('enable', instanceId);
     if (!entry) return false;
@@ -407,9 +405,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     return finish(this.#landed(entry));
   }
 
-  /**
-   * 禁用一个活跃的插件
-   */
+  /** 停用：启用着的（在跑、pending 或记着失败）改成停用，在跑的这一次拿下；已经停用的不改 */
   disable(instanceId: string): false | Promise<true> {
     const entry = this.#target('disable', instanceId);
     if (!entry) return false;
@@ -429,8 +425,6 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
    * 编译期保证两边不漂移。
    */
   getStatus(): PluginStatusEntry[] {
-    // 状态摘要只含内核事实。配置详情（config / configSchema）与展示元数据（subsystem / extends）
-    // 由消费者经 getPlugin(instanceId) 从 entry.config / entry.definition 读取——core 状态契约不携带。
     // 定义的各项取自取定的那份（登记时，或 `reload` 换定义时）；每次交出新的数组与对象，调用方改它们碰不到注册表
     return [...this.#plugins.values()].map(entry => {
       const state = stateOf(entry);
