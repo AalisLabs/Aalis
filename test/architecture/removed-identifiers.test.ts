@@ -442,9 +442,9 @@ const REMOVED: Array<[string, string]> = [
   ['lingering?:', '状态条目里「旧实例还没停下」的标记：拆卸没返回就是旧实例还在'],
   ["'lingering'", '状态条目里「旧实例还没停下」的标记：拆卸没返回就是旧实例还在'],
   ['dropOutbound', '激活关完时丢掉没落定的跟随边：拆卸等撤回落定，关完时没有这样的边'],
-  ['pluginAll', 'App 的批量登记入口：插件逐个经 App.plugin 登记，各自起'],
+  ['pluginAll', 'App 的批量登记入口：插件逐个经 plugins.register 登记，各自起'],
   ['registerAll', '插件管理器的批量登记：插件逐个经 register 登记，各自起'],
-  ['PluginRegistration', '批量登记入口的条目类型：登记的参数就是 App.plugin 的参数'],
+  ['PluginRegistration', '批量登记入口的条目类型：登记的参数就是 plugins.register 的参数'],
   ['topoSortByDeps', '激活之前按依赖排的拓扑序：激活没有先后，一条登记的条件成立就起'],
   ['plugin-topology', '激活拓扑排序所在的模块：激活没有先后，一条登记的条件成立就起'],
   // idle 是常见的词（网络空闲、空闲触发等），只登记旧接口的调用写法

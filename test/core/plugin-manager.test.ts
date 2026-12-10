@@ -107,7 +107,7 @@ describe('App plugin lifecycle', () => {
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
   });
 
-  it('apply 抛错 → state=error，错误信息记录到 entry.error（规则 7、17）', async () => {
+  it('apply 抛错 → state=error，抛出的原值记在 entry.failure（规则 7、17）', async () => {
     const { app } = makeApp();
     await app.plugins.register(
       definePlugin({

@@ -13,7 +13,7 @@ import {
 import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import type { ProcessService } from '../../packages/api-process/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
-import { App, type Logger, type ServiceSelection } from '../../packages/core/src/index.js';
+import { App, type ServiceSelection } from '../../packages/core/src/index.js';
 import { createForwardExpander, type ForwardConfig } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
@@ -47,13 +47,7 @@ const CFG: ForwardConfig = {
 const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52]);
 const PNG_DATA_URI = `data:image/png;base64,${PNG_BYTES.toString('base64')}`;
 
-const logger: Logger = {
-  info() {},
-  warn() {},
-  debug() {},
-  error() {},
-  child: () => logger,
-};
+const logger = silentLogger();
 
 describe('合并转发媒体落盘按 URI 路由（真实 storage-local 多根）', () => {
   let base: string;

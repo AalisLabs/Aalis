@@ -31,7 +31,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // - 记录读不出的那次运行里 onceFired 为空，runAt 已过的 once 被补触发——每次重启都重放一次。
 // ════════════════════════════════════════════════════════════
 
-const logger = { child: () => logger, debug() {}, info() {}, warn() {}, error() {} } as unknown as Logger;
+const logger = silentLogger();
 const coded = (code: string, message: string) => Object.assign(new Error(message), { code });
 
 /** 假 storage：readFile 按给定方式失败或返回内容，只数 writeFile 次数 */

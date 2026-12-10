@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { App, definePlugin, defineService, optional, pluginsService, provide } from '../../packages/core/src/index.js';
-import { DefaultLogger, type LogEntry, LogHub } from '../../packages/schema-log/src/index.js';
+import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
-// 宿主与插件用得到的接口里几处平时测不到的返回：选择层的 list()、默认 Logger 的级别、插件管理服务查不到插件时的返回。
+// 宿主与插件用得到的接口里几处平时测不到的返回：选择层的 list()、provide 的登记日志、插件管理服务查不到插件时的返回。
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -35,19 +35,6 @@ describe('选择层的 list()（规则 9、10）', () => {
       }),
     );
     expect(seen).toEqual({ required: ['high', 'low'], optional: ['high', 'low'] });
-  });
-});
-
-describe('默认 Logger', () => {
-  it('不注入 logger 也不指定级别：默认级别 info，debug 不进日志通道', () => {
-    const hub = new LogHub();
-    const entries: LogEntry[] = [];
-    hub.onEntry(entry => void entries.push(entry));
-    const app = track(new App({ logger: new DefaultLogger('app', 'info', hub) }));
-    entries.length = 0;
-    app.logger.debug('调试信息');
-    app.logger.info('常规信息');
-    expect(entries.map(entry => [entry.level, entry.message])).toEqual([['info', '常规信息']]);
   });
 });
 

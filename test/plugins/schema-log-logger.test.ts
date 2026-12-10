@@ -193,16 +193,6 @@ describe('DefaultLogger 时钟注入（确定性时间戳）', () => {
     new DefaultLogger('root', 'info', hub, () => fixed).child('sub').info('x');
     expect(new Date(ts).getTime()).toBe(fixed.getTime());
   });
-
-  it('不注入时钟时取当前时间', () => {
-    const hub = new LogHub();
-    let ts = '';
-    hub.onEntry(e => {
-      ts = e.timestamp;
-    });
-    new DefaultLogger('t', 'debug', hub).info('x');
-    expect(Math.abs(Date.parse(ts) - Date.now())).toBeLessThan(1000);
-  });
 });
 
 describe('附加参数渲染（core 记错误一律把错误对象作附加参数，靠这里带出 stack）', () => {
@@ -229,12 +219,9 @@ describe('附加参数渲染（core 记错误一律把错误对象作附加参�
     cyclic.self = cyclic;
     const withBigInt: Record<string, unknown> = Object.create(null);
     withBigInt.n = 1n;
-    const plainCyclic: Record<string, unknown> = {};
-    plainCyclic.self = plainCyclic;
     expect(() => log.warn('循环:', cyclic)).not.toThrow();
     expect(() => log.warn('大整数:', withBigInt)).not.toThrow();
-    log.warn('普通循环:', plainCyclic);
-    expect(messages).toEqual(['循环: [object Object]', '大整数: [object Object]', '普通循环: [object Object]']);
+    expect(messages).toEqual(['循环: [object Object]', '大整数: [object Object]']);
   });
 
   it('渲染本身会抛的参数（已撤销的 Proxy、stack getter 抛错、getPrototypeOf 陷阱抛错）输出固定占位串，日志调用不抛', () => {

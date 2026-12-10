@@ -5,7 +5,7 @@ import type { MediaService } from '../../packages/api-media/src/index.js';
 import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import type { ProcessService } from '../../packages/api-process/src/index.js';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
-import { App, type Logger } from '../../packages/core/src/index.js';
+import { App } from '../../packages/core/src/index.js';
 import { createForwardExpander, type ForwardConfig } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import { withForwards } from '../../packages/schema-message/src/index.js';
@@ -21,7 +21,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 目标长度按字符计。会话管理的替身里会话读者是 en（没设），读者错按会话时变成 English。摘要模型用替身，记下收到的消息
 // ════════════════════════════════════════════════════════════
 
-const logger: Logger = { info() {}, warn() {}, debug() {}, error() {}, child: () => logger };
+const logger = silentLogger();
 
 const CFG: ForwardConfig = {
   enabled: true,

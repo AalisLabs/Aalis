@@ -5,7 +5,7 @@ import type { MediaService } from '../../packages/api-media/src/index.js';
 import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import type { ProcessService } from '../../packages/api-process/src/index.js';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
-import { App, type Logger, type ServiceSelection } from '../../packages/core/src/index.js';
+import { App, type ServiceSelection } from '../../packages/core/src/index.js';
 import { type ExpandedForward, forwardedChat } from '../../packages/plugin-adapter-onebot/src/forward.js';
 import { createForwardExpander, type ForwardConfig } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
@@ -88,7 +88,7 @@ describe('forwardedChat：信封与给界面的事实', () => {
 // 缓存。摘要模型用替身，记下收到的请求
 // ════════════════════════════════════════════════════════════
 
-const logger: Logger = { info() {}, warn() {}, debug() {}, error() {}, child: () => logger };
+const logger = silentLogger();
 
 const CFG: ForwardConfig = {
   enabled: true,

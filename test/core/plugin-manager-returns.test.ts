@@ -7,7 +7,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // 管理动作返回值的统一口径（PluginManagerService 的 JSDoc）：
 //   当场返回 false = 主体不在注册表、本次动作被状态 / 政策规则挡下，或入参校验不过；其余受理，返回做完时兑现 true 的 Promise，含幂等。
-// 本文件测五个动作的返回值、register 被拒时的日志级别，与 App.plugin 的转发。
+// 本文件测五个动作的返回值与 register 被拒时的日志级别。
 
 function silentApp(): App {
   return new App({ logger: silentLogger() });
@@ -42,13 +42,6 @@ describe('register 的返回值', () => {
     const app = new App({ logger: silentLogger() });
     expect(await app.plugins.register(plugin('p'), undefined, undefined, { disabled: true })).toBe(true);
     expect(app.plugins.getPlugin('p')?.state).toBe('disabled');
-    await app.stop();
-  });
-
-  it('App.plugin 透传 register 的结果（规则 15）', async () => {
-    const app = silentApp();
-    expect(await app.plugins.register(plugin('p'))).toBe(true);
-    expect(app.plugins.register(plugin('p'))).toBe(false);
     await app.stop();
   });
 

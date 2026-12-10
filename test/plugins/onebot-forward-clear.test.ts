@@ -6,7 +6,7 @@ import type { MediaService } from '../../packages/api-media/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { type ProcessService, processService } from '../../packages/api-process/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
-import { App, type Logger, provide, services } from '../../packages/core/src/index.js';
+import { App, provide, services } from '../../packages/core/src/index.js';
 import { createForwardExpander, type ForwardConfig } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
 import onebot from '../../packages/plugin-adapter-onebot/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
@@ -31,7 +31,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 const NS = 'onebot:forward';
 const entry = (id: string) => ({ fullText: `${id} 的原文`, count: 1, participants: ['甲'] });
 
-const logger: Logger = { info() {}, warn() {}, debug() {}, error() {}, child: () => logger };
+const logger = silentLogger();
 
 const CFG: ForwardConfig = {
   enabled: true,
