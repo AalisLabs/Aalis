@@ -112,7 +112,7 @@ describe('回滚结果里的原因按全局层的语言', () => {
       { definition: sessionServerPlugin },
       { definition: i18nPlugin },
     ];
-    await Promise.all(plugins.map(({ definition, config }) => app.plugin(definition, config ?? {})));
+    await Promise.all(plugins.map(({ definition, config }) => app.plugins.register(definition, config ?? {})));
     await pluginsSettled(app);
     for (const { definition } of plugins) {
       const state = app.plugins.getPlugin(definition.name)?.state;
@@ -216,7 +216,7 @@ describe('/clear 清检查点的结果行按房间的语言', () => {
     apps.push(app);
     provideHostPaths(app, paths.dir);
     await registerHubs(app);
-    await app.plugin(memoryInMemory);
+    await app.plugins.register(memoryInMemory);
     await seedRooms(app.bind({ memory }).memory.use, { [ROOM]: ROOM });
     const plugins: Array<{ definition: PluginDefinition; config?: Record<string, unknown> }> = [
       { definition: storageLocalPlugin },
@@ -227,7 +227,7 @@ describe('/clear 清检查点的结果行按房间的语言', () => {
       { definition: commandsPlugin },
       { definition: i18nPlugin },
     ];
-    await Promise.all(plugins.map(({ definition, config }) => app.plugin(definition, config ?? {})));
+    await Promise.all(plugins.map(({ definition, config }) => app.plugins.register(definition, config ?? {})));
     await pluginsSettled(app);
     const host = app.bind({ provide, events, commands, gateway, sessionSettings });
     // 权限插件的执行守卫：一律放行（/clear 要确认，没有守卫时拒绝执行）

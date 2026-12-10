@@ -52,7 +52,7 @@ async function setup(language: string) {
   apps.push(app);
   provideHostPaths(app, home);
   await registerHubs(app);
-  await app.plugin(memoryInMemory);
+  await app.plugins.register(memoryInMemory);
   const host = app.bind({ provide, memory, sessionProtocol });
   await seedRooms(host.memory.use, { [ROOM]: ROOM });
   let release!: () => void;
@@ -86,7 +86,7 @@ async function setup(language: string) {
     commandsPlugin,
     i18nPlugin,
   ];
-  await Promise.all(plugins.map(definition => app.plugin(definition, {})));
+  await Promise.all(plugins.map(definition => app.plugins.register(definition, {})));
   await pluginsSettled(app);
   for (const { name } of plugins) {
     const state = app.plugins.getPlugin(name)?.state;

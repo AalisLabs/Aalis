@@ -146,7 +146,7 @@ async function setup({
     });
   }
   // 房间要在会话管理读表之前预置进记忆后端
-  await app.plugin(memoryInMemory);
+  await app.plugins.register(memoryInMemory);
   await seedRooms(app.bind({ memory }).memory.use, Object.fromEntries(ROOMS.map(id => [id, id])));
   const plugins = [
     sessionManagerPlugin,
@@ -157,7 +157,7 @@ async function setup({
     ...(withI18n && !i18nService ? [i18nPlugin] : []),
   ];
   // 与 runtime 一样连着登记
-  await Promise.all(plugins.map(definition => app.plugin(definition, {})));
+  await Promise.all(plugins.map(definition => app.plugins.register(definition, {})));
   await pluginsSettled(app);
   for (const { name } of [memoryInMemory, ...plugins]) {
     const state = app.plugins.getPlugin(name)?.state;
@@ -243,7 +243,7 @@ describe('指令回复按会话的语言', () => {
 
   it('回复发往 WebUI 会话：送达记进存档之后，连接按全局层的语言看到通知（没设时按 en）', async () => {
     const s = await setup();
-    await s.app.plugin(messageArchivePlugin, { debugLogs: false });
+    await s.app.plugins.register(messageArchivePlugin, { debugLogs: false });
     // WebUI 自己的会话：出站记进存档即算送达（同 plugin-webui-server 的认领）
     const archive = s.app.bind({ messageArchive }).messageArchive;
     s.host.events.use.on('outbound:message', message => {

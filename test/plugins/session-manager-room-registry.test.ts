@@ -74,16 +74,20 @@ async function setup(
   if (instances) {
     // 两个 onebot 实例按会话记下的账号认领：a 管 10000，b 管 20000
     const accountOf = (id: string) => roomAddressOf(host.sessionManager.use.getSession(id))?.selfId;
-    await app.plugin(adapterPlugin('onebot-a', { platform: 'onebot', canHandle: id => accountOf(id) === '10000' }));
-    await app.plugin(adapterPlugin('onebot-b', { platform: 'onebot', canHandle: id => accountOf(id) === '20000' }));
-    await app.plugin(
+    await app.plugins.register(
+      adapterPlugin('onebot-a', { platform: 'onebot', canHandle: id => accountOf(id) === '10000' }),
+    );
+    await app.plugins.register(
+      adapterPlugin('onebot-b', { platform: 'onebot', canHandle: id => accountOf(id) === '20000' }),
+    );
+    await app.plugins.register(
       adapterPlugin('webui', {
         platform: 'webui',
         canHandle: id => host.sessionManager.use.getSession(id)?.createdFrom === 'webui',
       }),
     );
   }
-  await app.plugin(sessionManagerPlugin);
+  await app.plugins.register(sessionManagerPlugin);
   const state = app.plugins.getPlugin(sessionManagerPlugin.name)?.state;
   if (state !== 'active') throw new Error(`session-manager 未激活（state=${state}）`);
   const sm = host.sessionManager.use;
@@ -388,7 +392,7 @@ describe('状态在回合开始时翻 active', () => {
     const seen: (string | undefined)[] = [];
     let mode: 'swallow' | 'throw' = 'swallow';
     // 插件 id 排在 session-manager 之后，链上在它的中间件后面
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-turn-tail',
         uses: { hooks },

@@ -38,7 +38,7 @@ describe('登记的返回时机不取决于看不见的内部状态（规则 15�
 
   it.each(HOPS)('应用刚建好，隔 %i 个微任务登记：返回时已激活', async hops => {
     const app = makeApp();
-    await hopsLater(hops, () => app.plugin(slow('rk-first')));
+    await hopsLater(hops, () => app.plugins.register(slow('rk-first')));
     expect(states(app)).toEqual(['rk-first=active']);
   });
 
@@ -46,7 +46,7 @@ describe('登记的返回时机不取决于看不见的内部状态（规则 15�
     const app = makeApp();
     await pluginsSettled(app);
     app.bind({ provide }).provide.use(dep, { v: 1 });
-    await hopsLater(hops, () => app.plugin(slow('rk-consumer', { dep })));
+    await hopsLater(hops, () => app.plugins.register(slow('rk-consumer', { dep })));
     expect(states(app)).toEqual(['rk-consumer=active']);
   });
 
@@ -55,7 +55,7 @@ describe('登记的返回时机不取决于看不见的内部状态（规则 15�
     const off = app.bind({ provide }).provide.use(spare, {});
     await pluginsSettled(app);
     off();
-    await hopsLater(hops, () => app.plugin(slow('rk-late')));
+    await hopsLater(hops, () => app.plugins.register(slow('rk-late')));
     expect(states(app)).toEqual(['rk-late=active']);
   });
 
@@ -65,13 +65,13 @@ describe('登记的返回时机不取决于看不见的内部状态（规则 15�
     host.provide.use(dep, { v: 1 });
     await pluginsSettled(app);
     host.services.use.prefer(dep, 'elsewhere');
-    await hopsLater(hops, () => app.plugin(slow('rk-consumer', { dep })));
+    await hopsLater(hops, () => app.plugins.register(slow('rk-consumer', { dep })));
     expect(states(app)).toEqual(['rk-consumer=active']);
   });
 
   it('刚建好的应用上在同一个同步段里连着登记几个：返回时全部已激活', async () => {
     const app = makeApp();
-    await Promise.all(['a', 'b', 'c'].map(name => app.plugin(slow(`rk-${name}`))));
+    await Promise.all(['a', 'b', 'c'].map(name => app.plugins.register(slow(`rk-${name}`))));
     expect(states(app)).toEqual(['rk-a=active', 'rk-b=active', 'rk-c=active']);
   });
 });
@@ -83,7 +83,7 @@ describe('服务变更之后的评估', () => {
     const off = host.provide.use(dep, { v: 1 });
     let applies = 0;
     const disposes: string[] = [];
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'rk-steady',
         uses: { dep, lifecycle },
@@ -103,7 +103,7 @@ describe('服务变更之后的评估', () => {
     const app = makeApp();
     const host = app.bind({ provide });
     host.provide.use(dep, { v: 1 });
-    await app.plugin(definePlugin({ name: 'rk-needs', uses: { dep }, apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'rk-needs', uses: { dep }, apply() {} }));
     let notified = 0;
     app.plugins.watch(() => void notified++);
     const burst = async (times: number): Promise<number> => {
@@ -123,7 +123,7 @@ describe('服务变更之后紧接着停机（规则 8、16、17）', () => {
     const app = makeApp();
     const off = app.bind({ provide }).provide.use(dep, { v: 1 });
     const disposes: string[] = [];
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'rk-dependent',
         uses: { dep, lifecycle },

@@ -63,7 +63,7 @@ async function start() {
     resolveFile: () => undefined,
   });
   await registerNetwork(app);
-  await app.plugin(webuiServer, { ...WEBUI_CONFIG, port });
+  await app.plugins.register(webuiServer, { ...WEBUI_CONFIG, port });
   await waitListening(port);
   return { port, peers, warns };
 }

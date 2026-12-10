@@ -387,8 +387,8 @@ describe('写入：会话附件服务交回的地址判据都接受', () => {
     const files: MemoryFiles = new Map();
     const host = app.bind({ provide, sessionAttachments });
     host.provide.use(storage, memoryStorage(files));
-    await app.plugin(memoryInMemory);
-    await app.plugin(sessionManagerPlugin);
+    await app.plugins.register(memoryInMemory);
+    await app.plugins.register(sessionManagerPlugin);
     await pluginsSettled(app);
     return { files, attachments: host.sessionAttachments.use };
   }

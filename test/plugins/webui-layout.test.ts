@@ -71,9 +71,15 @@ async function setup(options: { home?: string; pluginPages?: number; panelPages?
   const paths = provideHostPaths(app, home);
   await registerNetwork(app);
   await Promise.all([
-    app.plugin(storageLocalPlugin, {}),
-    app.plugin(webuiServerPlugin, { host: '127.0.0.1', port, autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN }),
-    app.plugin(pageOwner(options.pluginPages ?? 3, options.panelPages ?? 3)),
+    app.plugins.register(storageLocalPlugin, {}),
+    app.plugins.register(webuiServerPlugin, {
+      host: '127.0.0.1',
+      port,
+      autoOpen: false,
+      tokenMode: 'fixed',
+      fixedToken: TOKEN,
+    }),
+    app.plugins.register(pageOwner(options.pluginPages ?? 3, options.panelPages ?? 3)),
   ]);
   await waitListening(port);
 

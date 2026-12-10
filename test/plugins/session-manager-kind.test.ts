@@ -26,7 +26,7 @@ async function setup(initial: Record<string, Record<string, unknown>> = {}) {
   await registerHubs(app);
   const host = app.bind({ provide, events, sessionManager });
   host.provide.use(memory, fakeMemory(initial) as never);
-  await app.plugin(sessionManagerPlugin);
+  await app.plugins.register(sessionManagerPlugin);
   const state = app.plugins.getPlugin(sessionManagerPlugin.name)?.state;
   if (state !== 'active') throw new Error(`session-manager 未激活（state=${state}）`);
   return { app, sm: host.sessionManager.use, host };
@@ -46,7 +46,7 @@ describe('sessionKind', () => {
 describe('会话种类字段', () => {
   it('WebUI 根会话与 cli-default 为 owner，子会话为 task；找或建的房间为 room，按 id 建档的不是', async () => {
     const { app, sm } = await setup();
-    await app.plugin(adapterPlugin('zz-onebot', { platform: 'onebot', sessionTypes: ONEBOT_TYPES }));
+    await app.plugins.register(adapterPlugin('zz-onebot', { platform: 'onebot', sessionTypes: ONEBOT_TYPES }));
     const root = await sm.createSession({ name: '新会话' });
     const child = await sm.createChildSession(root.id, { name: '子会话' });
     const cli = await sm.ensureSession('cli-default');

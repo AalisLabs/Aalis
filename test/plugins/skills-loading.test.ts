@@ -34,9 +34,9 @@ describe('技能表载入', () => {
     } as never);
     const seen: string[][] = [];
     app.bind({ skills }).skills.follow(svc => void seen.push(svc.list().map(s => s.name)));
-    await Promise.all(HUB_PLUGINS.map(definition => app.plugin(definition)));
-    await app.plugin(skillSource('zz-pack', { dirs: () => [{ dir }] }));
-    await app.plugin(skillsPlugin, {});
+    await Promise.all(HUB_PLUGINS.map(definition => app.plugins.register(definition)));
+    await app.plugins.register(skillSource('zz-pack', { dirs: () => [{ dir }] }));
+    await app.plugins.register(skillsPlugin, {});
     await pluginsSettled(app);
     expect(app.plugins.getPlugin(skillsPlugin.name)?.state, 'skills 未激活').toBe('active');
     expect(seen, '发布时技能表是空的').toEqual([['zz-demo']]);

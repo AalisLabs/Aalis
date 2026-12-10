@@ -51,7 +51,7 @@ async function setup(
   homes.push(home);
   provideHostPaths(app, home);
   await registerHubs(app);
-  await app.plugin(memoryInMemoryPlugin);
+  await app.plugins.register(memoryInMemoryPlugin);
   const host = app.bind({ provide, events, memory, sessionManager, sessionProtocol });
   host.provide.use(storage, memoryStorage(new Map(), home));
   host.provide.use(authority, { isOwner: (p: string, u?: string) => p === 'webui' && u === 'console' } as never);
@@ -61,8 +61,8 @@ async function setup(
   for (const [sessionId, messages] of Object.entries(archive)) {
     for (const message of messages) await mem.saveMessage(sessionId, message as Message);
   }
-  await app.plugin(sessionManagerPlugin, {});
-  await app.plugin(sessionServerPlugin, {});
+  await app.plugins.register(sessionManagerPlugin, {});
+  await app.plugins.register(sessionServerPlugin, {});
   const c = client(host.sessionProtocol.use);
   await c.init();
   return { c, mem, events: host.events, sm: host.sessionManager.use };

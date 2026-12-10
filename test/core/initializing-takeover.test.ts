@@ -96,9 +96,9 @@ describe('激活没有时限（规则 3、6、15、17）', () => {
       releases.push(gate.resolve);
       const applied: string[] = [];
       const settled: string[] = [];
-      const stuck = w.app.plugin(definePlugin({ name: 'stuck', apply: () => gate.promise }));
+      const stuck = w.app.plugins.register(definePlugin({ name: 'stuck', apply: () => gate.promise }));
       void accepted(stuck).then(() => void settled.push('register stuck'));
-      const other = w.app.plugin(definePlugin({ name: 'other', apply: () => void applied.push('other') }));
+      const other = w.app.plugins.register(definePlugin({ name: 'other', apply: () => void applied.push('other') }));
       void accepted(other).then(() => void settled.push('register other'));
 
       await vi.advanceTimersByTimeAsync(10 * 60_000);
@@ -146,7 +146,7 @@ describe('lifecycle.signal 的时机', () => {
     const svc = defineService<object>('zz-signal-svc');
     const seen: string[] = [];
     let providerLife!: LifecycleCap;
-    await w.app.plugin(
+    await w.app.plugins.register(
       definePlugin({
         name: 'provider',
         uses: { provide, lifecycle },
@@ -157,7 +157,7 @@ describe('lifecycle.signal 的时机', () => {
         },
       }),
     );
-    await w.app.plugin(
+    await w.app.plugins.register(
       definePlugin({
         name: 'consumer',
         uses: { svc, lifecycle },
@@ -189,7 +189,7 @@ describe('lifecycle.signal 的时机', () => {
     const w = world();
     const entered = deferred();
     let life!: LifecycleCap;
-    const registering = w.app.plugin(
+    const registering = w.app.plugins.register(
       definePlugin({
         name: 'inflight',
         uses: { lifecycle },
@@ -211,7 +211,7 @@ describe('lifecycle.signal 的时机', () => {
   it('激活关闭之后，内核不在它的取消信号上留监听', async () => {
     const w = world();
     let signal!: AbortSignal;
-    await w.app.plugin(
+    await w.app.plugins.register(
       definePlugin({
         name: 'p',
         uses: { lifecycle },
@@ -229,7 +229,7 @@ describe('lifecycle.signal 的时机', () => {
     const w = world();
     const late = defineService<object>('zz-signal-late');
     let provideAsActive!: (descriptor: typeof late, instance: object) => () => void;
-    await w.app.plugin(
+    await w.app.plugins.register(
       definePlugin({
         name: 'active',
         uses: { provide },
@@ -240,7 +240,7 @@ describe('lifecycle.signal 的时机', () => {
     );
     const entered = deferred();
     let accepted: boolean | undefined;
-    void w.app.plugin(
+    void w.app.plugins.register(
       definePlugin({
         name: 'inflight',
         uses: { lifecycle },
@@ -271,7 +271,7 @@ describe('旧实例关完之前不启动新实例（规则 6、15、17）', () =
     releases.push(slowStop.resolve);
     const cleaning = deferred();
     let applies = 0;
-    await w.app.plugin(
+    await w.app.plugins.register(
       definePlugin({
         name: 'slowstop',
         uses: { lifecycle },
@@ -329,7 +329,7 @@ describe('旧实例关完之前不启动新实例（规则 6、15、17）', () =
         throw new Error('激活失败');
       },
     });
-    const registering = w.app.plugin(def);
+    const registering = w.app.plugins.register(def);
     await cleaning.promise;
     const acting = w.app.plugins[action]('slowfail');
     let acted = false;
@@ -343,7 +343,7 @@ describe('旧实例关完之前不启动新实例（规则 6、15、17）', () =
     release.resolve();
     expect(await acting).toBe(true);
     await registering;
-    if (action === 'unload') expect(await w.app.plugin(def)).toBe(true);
+    if (action === 'unload') expect(await w.app.plugins.register(def)).toBe(true);
     await pluginsSettled(w.app);
     expect(w.status('slowfail')?.state, '旧实例关完后重新激活').toBe('active');
     expect(applies).toBe(2);
@@ -360,7 +360,7 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
     const w = world();
     const entered = deferred();
     let applies = 0;
-    const registering = w.app.plugin(
+    const registering = w.app.plugins.register(
       definePlugin({
         name: 'responsive',
         uses: { lifecycle },
@@ -391,7 +391,7 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
     releases.push(zombie.resolve);
     const entered = deferred();
     let applies = 0;
-    const registering = w.app.plugin(
+    const registering = w.app.plugins.register(
       definePlugin({
         name: 'deaf',
         apply() {
@@ -434,7 +434,7 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
     const entered = deferred();
     const stopping: string[] = [];
     w.host.lifecycle.use.onDispose(() => void stopping.push('根清理'));
-    const registering = w.app.plugin(
+    const registering = w.app.plugins.register(
       definePlugin({
         name: 'deaf',
         apply() {
@@ -462,7 +462,7 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
     let stopping!: Promise<void>;
     let life!: LifecycleCap;
     let abortedAtOnce: boolean | undefined;
-    const registering = w.app.plugin(
+    const registering = w.app.plugins.register(
       definePlugin({
         name: 'self-stop',
         uses: { lifecycle },
@@ -489,7 +489,7 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
     const svc = defineService<{ v: number }>('zz-inflight-provider');
     const order: string[] = [];
     const seen: number[] = [];
-    await w.app.plugin(
+    await w.app.plugins.register(
       definePlugin({
         name: 'prov',
         uses: { provide, config, lifecycle },
@@ -502,7 +502,7 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
       { v: 1 },
     );
     const entered = deferred();
-    const registering = w.app.plugin(
+    const registering = w.app.plugins.register(
       definePlugin({
         name: 'cons',
         uses: { svc, lifecycle },
@@ -537,7 +537,7 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
     const entered = deferred();
     let applies = 0;
     const seen: boolean[] = [];
-    const registering = w.app.plugin(
+    const registering = w.app.plugins.register(
       definePlugin({
         name: 'prov',
         uses: { provide, lifecycle },
@@ -555,7 +555,7 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
     );
     await entered.promise;
     const acting = w.app.plugins[action]('prov');
-    const consuming = w.app.plugin(
+    const consuming = w.app.plugins.register(
       definePlugin({
         name: 'cons',
         uses: { svc },
@@ -586,7 +586,7 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
     let generations = 0;
     let holders = 0;
     const seen: number[] = [];
-    await w.app.plugin(
+    await w.app.plugins.register(
       definePlugin({
         name: 'prov',
         uses: { provide },
@@ -596,7 +596,7 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
       }),
     );
     // required prov 的插件：清理卡住时，prov 已被定下要关、还没开始关
-    await w.app.plugin(
+    await w.app.plugins.register(
       definePlugin({
         name: 'holder',
         uses: { svc, lifecycle },
@@ -614,7 +614,7 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
     // prov 照常工作，服务仍在容器里、照常被选中
     expect(w.status('prov')).toMatchObject({ state: 'deactivating', waitingFor: ['holder'] });
     expect(w.host.services.use.get(svc)?.generation).toBe(1);
-    const consuming = w.app.plugin(
+    const consuming = w.app.plugins.register(
       definePlugin({
         name: 'cons',
         uses: { svc },

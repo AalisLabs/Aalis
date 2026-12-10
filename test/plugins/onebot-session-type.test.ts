@@ -95,7 +95,7 @@ async function boot(protocol: 'v11' | 'v12') {
   await app.plugins.register(onebotPlugin, {
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol, selfId: SELF }],
   });
-  await app.plugin(sessionManagerPlugin);
+  await app.plugins.register(sessionManagerPlugin);
   for (const name of [onebotPlugin.name, sessionManagerPlugin.name]) {
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);

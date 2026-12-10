@@ -105,8 +105,8 @@ beforeAll(async () => {
   provideHostPaths(app, base);
   // attachments 根映射到数据目录的 attachments/
   await app.plugins.register(storageLocal);
-  await app.plugin(memoryInMemory);
-  await app.plugin(sessionManagerPlugin);
+  await app.plugins.register(memoryInMemory);
+  await app.plugins.register(sessionManagerPlugin);
   host = app.bind(hostUses);
   handlers = {};
   pages = pageHost();

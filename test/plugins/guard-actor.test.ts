@@ -53,8 +53,8 @@ describe('守卫上下文的这一轮的人', () => {
   it('plugin-commands：聊天里敲的指令，这一轮的人是发出者本人，没有账号的是空名单', async () => {
     const app = new App({ logger: silentLogger() });
     await registerHubs(app);
-    await app.plugin(gatewayPlugin);
-    await app.plugin(commandsPlugin);
+    await app.plugins.register(gatewayPlugin);
+    await app.plugins.register(commandsPlugin);
     const { commands, events } = app.bind({ commands: commandsService, events: eventsService });
     const seen: ExecutionGuardContext[] = [];
     commands.use.setExecutionGuard(async g => {

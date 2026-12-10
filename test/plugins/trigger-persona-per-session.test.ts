@@ -63,12 +63,12 @@ async function boot() {
   app = new App({ logger: silentLogger() });
   provideHostPaths(app, base);
   await Promise.all([
-    ...HUB_PLUGINS.map(definition => app!.plugin(definition)),
-    app.plugin(storageLocal),
-    app.plugin(sessionValuesPlugin({ [SESSION_BOB]: { persona: 'bob' } })),
+    ...HUB_PLUGINS.map(definition => app!.plugins.register(definition)),
+    app.plugins.register(storageLocal),
+    app.plugins.register(sessionValuesPlugin({ [SESSION_BOB]: { persona: 'bob' } })),
   ]);
   // 存储已发布再登记 persona：它激活完两张卡都已载入
-  await app.plugin(personaPlugin, { timeInjection: false });
+  await app.plugins.register(personaPlugin, { timeInjection: false });
   const host = app.bind({ provide, hooks, services });
   host.provide.use(gateway, {} as never); // 满足 trigger-policy 的 required 依赖；相位判定本身不经过 gateway
   // 计数到不了阈值：没点名的消息一律吞掉，点名的记 immediate 放行

@@ -40,7 +40,7 @@ it('plugin-asr-whisper-cpp 的连接经它的出口', async () => {
     instanceEgress: [{ instance: whisper.name, egress: 'out' }],
     policy: { blockPrivate: false, allowedPorts: [80] },
   });
-  await app.plugin(whisper, { modelPath: '/nonexistent/ggml.bin' });
+  await app.plugins.register(whisper, { modelPath: '/nonexistent/ggml.bin' });
   const service = app.bind({ services }).services.use.get(asr);
   if (!service) throw new Error('没有登记出语音识别服务');
 

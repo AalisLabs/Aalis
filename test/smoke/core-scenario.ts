@@ -88,9 +88,9 @@ export async function smoke(core: typeof Core): Promise<SmokeResult> {
   });
 
   // 依赖方先到：required 服务缺席，停在 pending；提供者登记后级联激活
-  await app.plugin(consumer);
+  await app.plugins.register(consumer);
   const consumerAlone = app.plugins.getPlugin('consumer')?.state;
-  await app.plugin(provider);
+  await app.plugins.register(provider);
   await settled();
   const cascade = { consumerAlone, loaded: loaded.splice(0), states: states() };
 

@@ -299,11 +299,11 @@ async function setup(appConfig: object = {}) {
   const { app } = hostedApp(appConfig);
   apps.push(app);
   await registerHubs(app);
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(gatewayPlugin);
-  await app.plugin(commandsPlugin);
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(gatewayPlugin);
+  await app.plugins.register(commandsPlugin);
   app.bind({ provide }).provide.use(storage, memoryStorage().service as never);
-  await app.plugin(authorityPlugin);
+  await app.plugins.register(authorityPlugin);
   for (const p of [gatewayPlugin, commandsPlugin, authorityPlugin]) {
     const state = app.plugins.getPlugin(p.name)?.state;
     if (state !== 'active') throw new Error(`${p.name} 未激活（state=${state}）`);
@@ -476,7 +476,7 @@ describe('help: 按调用者的等级过滤', () => {
 describe('/status：只给计数', () => {
   it('群成员调用：写插件在跑与出错的个数、工具数、指令数，不列服务名、不用 emoji；末尾写「逐项检查用 /doctor」', async () => {
     const { app, ask } = await setup();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-broken',
         apply() {
@@ -500,7 +500,7 @@ describe('/status：只给计数', () => {
         throw new Error('坏了');
       },
     });
-    await app.plugin(slowBroken);
+    await app.plugins.register(slowBroken);
     try {
       expect(app.plugins.getPlugin(slowBroken.name)?.state, '前置：回滚卡在清理上').toBe('deactivating');
       expect(await ask(MEMBER, '/status')).toContain('- 插件：在跑 7 个，出错 1 个');

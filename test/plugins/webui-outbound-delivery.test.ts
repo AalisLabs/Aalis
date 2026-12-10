@@ -87,8 +87,14 @@ async function startWebui(opts: StartOptions = {}) {
   }
   await registerNetwork(app);
   await Promise.all([
-    app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: token }),
-    ...(opts.noArchive ? [] : [app.plugin(messageArchive, { debugLogs: false })]),
+    app.plugins.register(webuiServer, {
+      port,
+      host: '127.0.0.1',
+      autoOpen: false,
+      tokenMode: 'fixed',
+      fixedToken: token,
+    }),
+    ...(opts.noArchive ? [] : [app.plugins.register(messageArchive, { debugLogs: false })]),
   ]);
   const delivered: OutgoingMessage[] = [];
   app.bind({ events }).events.use.on('outbound:delivered', message => {

@@ -78,21 +78,21 @@ async function startStack({ withSessionServer = true } = {}) {
   apps.push(app);
   const paths = provideHome(app);
   await registerHubs(app);
-  await app.plugin(createMockLLMPlugin({ responses: [{ content: '你好呀' }] }));
-  await app.plugin(toolsPlugin, {});
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(gatewayPlugin);
-  await app.plugin(agentPlugin, { systemPrompt: 'test' });
+  await app.plugins.register(createMockLLMPlugin({ responses: [{ content: '你好呀' }] }));
+  await app.plugins.register(toolsPlugin, {});
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(gatewayPlugin);
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
   app.bind({ provide }).provide.use(storage, memoryStorage(new Map(), paths.data));
-  await app.plugin(sessionManagerPlugin, {});
+  await app.plugins.register(sessionManagerPlugin, {});
   const sessionServer = async () => {
-    await app.plugin(sessionServerPlugin, {});
+    await app.plugins.register(sessionServerPlugin, {});
     expect(app.plugins.getPlugin(sessionServerPlugin.name)?.state, '会话服务未激活').toBe('active');
   };
   if (withSessionServer) await sessionServer();
   await registerNetwork(app);
-  await app.plugin(webuiServer, { ...WEBUI_CONFIG, port });
+  await app.plugins.register(webuiServer, { ...WEBUI_CONFIG, port });
   await waitListening(port);
   return { app, port, paths, sessionServer };
 }
@@ -117,7 +117,7 @@ async function startWithStub() {
     resolveFile: () => undefined,
   });
   await registerNetwork(app);
-  await app.plugin(webuiServer, { ...WEBUI_CONFIG, port });
+  await app.plugins.register(webuiServer, { ...WEBUI_CONFIG, port });
   await waitListening(port);
   return { app, port, links };
 }

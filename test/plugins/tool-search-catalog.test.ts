@@ -29,9 +29,9 @@ async function world(showToolNames = true, firstGroupTools = 0, maxSearchResults
   apps.push(app);
   await registerHubs(app);
   // 工具注册表必需会话设置：替身，各会话没有自己的值
-  await app.plugin(sessionValuesPlugin({}));
-  await app.plugin(toolsPlugin);
-  await app.plugin(toolSearch, { maxDirectTools: 1, showToolNames, maxSearchResults, stableDispatch: false });
+  await app.plugins.register(sessionValuesPlugin({}));
+  await app.plugins.register(toolsPlugin);
+  await app.plugins.register(toolSearch, { maxDirectTools: 1, showToolNames, maxSearchResults, stableDispatch: false });
   const host = app.bind({ hooks, tools });
   const service = host.tools.use;
   if (firstGroupTools > 0) {
@@ -304,9 +304,9 @@ describe('限场所的工具', () => {
       getSession: () => undefined,
       placeOf: (id: string) => ({ key: id === 'room-1' ? 'workspace:p1' : 'workspace:default' }),
     } as never);
-    await app.plugin(sessionValuesPlugin({}));
-    await app.plugin(toolsPlugin);
-    await app.plugin(toolSearch, { maxDirectTools: 1 });
+    await app.plugins.register(sessionValuesPlugin({}));
+    await app.plugins.register(toolsPlugin);
+    await app.plugins.register(toolSearch, { maxDirectTools: 1 });
     const host = app.bind({ hooks, tools });
     const service = host.tools.use;
     for (const [name, direct] of [

@@ -164,12 +164,12 @@ async function boot({
 
   const answer = decide ?? ((_request, n) => ({ content: `回${n}` }));
   const model = sees ? new VisionModel(answer) : new StepModel(answer);
-  await app.plugin(stepModelPlugin(model));
-  await app.plugin(sessionValuesPlugin({}));
-  await app.plugin(toolsPlugin, { enabledToolGroups: [] });
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(agentPlugin, { systemPrompt: 'test' });
+  await app.plugins.register(stepModelPlugin(model));
+  await app.plugins.register(sessionValuesPlugin({}));
+  await app.plugins.register(toolsPlugin, { enabledToolGroups: [] });
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
   await pluginsSettled(app);
 
   const archived: Message[] = [];

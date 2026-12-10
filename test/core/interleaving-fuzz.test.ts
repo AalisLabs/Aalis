@@ -37,7 +37,9 @@ async function runWorld(seed: number, profile: Profile): Promise<Violation[]> {
   };
   watch(
     'plugin',
-    Promise.all(w.defs.map(definition => w.app.plugin(definition, undefined, undefined, { disabled: r.chance(0.1) }))),
+    Promise.all(
+      w.defs.map(definition => w.app.plugins.register(definition, undefined, undefined, { disabled: r.chance(0.1) })),
+    ),
   );
   for (let step = 0; step < steps; step++) {
     if (step === stopAt) watch('stop', w.stop());

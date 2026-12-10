@@ -174,8 +174,8 @@ describe('analyze_image：按看图方式返回图片、文字或原因', () => 
     // 工具经宿主根激活的绑定门面登记，落进 plugin-tools 的真实注册表
     const host = app.bind({ services, tools, memory, events });
     // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
-    await app.plugin(sessionValuesPlugin({}));
-    await app.plugin(toolsPlugin);
+    await app.plugins.register(sessionValuesPlugin({}));
+    await app.plugins.register(toolsPlugin);
     // 主模型能不能看图只看工具上下文的 acceptsImages
     const { svc, calls } = visionService({}, { visionMode });
     registerMediaTools({ ...host, sessionManager: ref(), storage: ref(), reach: ref() }, svc);
@@ -330,8 +330,8 @@ describe('analyze_image：存储里的图先过附件判据、读一次、核文
     provideEvents(app);
     const host = app.bind({ services, tools, memory, events });
     // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
-    await app.plugin(sessionValuesPlugin({}));
-    await app.plugin(toolsPlugin);
+    await app.plugins.register(sessionValuesPlugin({}));
+    await app.plugins.register(toolsPlugin);
     const { svc, calls } = visionService({}, { visionMode: opts.visionMode });
     const reads: string[] = [];
     const storageStub = {
@@ -478,8 +478,8 @@ describe('update_image_description：只改调用所在会话', () => {
     } as unknown as MemoryService;
     const host = app.bind({ services, tools, events });
     // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
-    await app.plugin(sessionValuesPlugin({}));
-    await app.plugin(toolsPlugin);
+    await app.plugins.register(sessionValuesPlugin({}));
+    await app.plugins.register(toolsPlugin);
     const { svc } = visionService({});
     registerMediaTools(
       { ...host, memory: fixedRef(memoryStub), sessionManager: ref(), storage: ref(), reach: ref() },

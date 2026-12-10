@@ -176,10 +176,10 @@ async function world(stored: Record<string, Record<string, unknown>> = {}) {
   const [a, b] = [await connect('111'), await connect('222')];
   await registerNetwork(app);
   await Promise.all([
-    app.plugin(onebotPlugin, { connections: [a] }, A),
-    app.plugin(onebotPlugin, { connections: [b] }, B),
-    app.plugin(sessionManagerPlugin),
-    app.plugin(toolOnebot),
+    app.plugins.register(onebotPlugin, { connections: [a] }, A),
+    app.plugins.register(onebotPlugin, { connections: [b] }, B),
+    app.plugins.register(sessionManagerPlugin),
+    app.plugins.register(toolOnebot),
   ]);
   await pluginsSettled(app);
   for (const id of [A, B, sessionManagerPlugin.name, toolOnebot.name]) {
@@ -240,7 +240,7 @@ async function withRoomsDouble() {
     mutedAt.push(isMuted(message.sessionId));
   });
   await registerNetwork(app);
-  await app.plugin(onebotPlugin, { connections: [{ url: server.url, protocol: 'v11', selfId: '111' }] });
+  await app.plugins.register(onebotPlugin, { connections: [{ url: server.url, protocol: 'v11', selfId: '111' }] });
   await until(() => aggregatePlatformConnections(host.platform).some(c => c.status === 'online'), '账号连上');
   const selfMutes = () =>
     getPlatformAdapters(host.platform).flatMap(adapter =>
@@ -808,7 +808,7 @@ describe('工具按会话记录与账号', () => {
 
   it('另一个平台的适配器接着同一个 QQ 账号：那里的房间 onebot 不认领，群工具也不把它当成当前群', async () => {
     const { app, host, server, sm, tool } = await world();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-other-adapter',
         uses: { provide },

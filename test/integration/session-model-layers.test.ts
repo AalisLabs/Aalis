@@ -53,12 +53,12 @@ function models(answered: string[]) {
 async function boot(answered: string[]) {
   const { app } = hostedApp();
   await registerHubs(app);
-  await app.plugin(models(answered));
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(sessionManagerPlugin);
-  await app.plugin(sessionSettingsPlugin);
-  await app.plugin(agentPlugin, { systemPrompt: 'test bot' });
+  await app.plugins.register(models(answered));
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(sessionSettingsPlugin);
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test bot' });
   await pluginsSettled(app);
   expect(app.plugins.getPlugin(agentPlugin.name)?.state).toBe('active');
   const host = app.bind({ agent: agentService, sessionSettings, services });

@@ -33,10 +33,10 @@ async function boot() {
     generationOf: () => 0,
   } as unknown as SessionManagerService);
   let replies = 0;
-  await app.plugin(createMockLLMPlugin({ recorder, responses: () => ({ content: `好 ${++replies}` }) }));
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(agentPlugin, { systemPrompt: 'test' });
+  await app.plugins.register(createMockLLMPlugin({ recorder, responses: () => ({ content: `好 ${++replies}` }) }));
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
   expect(app.plugins.getPlugin(agentPlugin.name)?.state).toBe('active');
   const agent = app.bind({ agent: agentService }).agent.use;
   /** 这一轮发给模型的请求里有没有焦点指引 */

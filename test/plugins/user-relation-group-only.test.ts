@@ -37,9 +37,9 @@ async function boot(sessions: readonly Record<string, unknown>[] | undefined) {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
-  await app.plugin(memoryInMemory);
+  await app.plugins.register(memoryInMemory);
   if (sessions) app.bind({ provide }).provide.use(sessionManager, sessionTableManager(sessions));
-  await app.plugin(userRelationPlugin, {
+  await app.plugins.register(userRelationPlugin, {
     extractionEnabled: false,
     toolsEnabled: false,
     commandsEnabled: false,

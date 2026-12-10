@@ -22,7 +22,7 @@ describe('选择层的 list()（规则 9、10）', () => {
     host.provide.use(svc, { id: 'low' }, { entryId: 'root/low' });
     host.provide.use(svc, { id: 'high' }, { priority: 5, entryId: 'root/high' });
     let seen: { required: string[]; optional: string[] } | undefined;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'lister',
         uses: { must: svc, maybe: optional(svc) },
@@ -60,7 +60,7 @@ describe('provide 的登记日志', () => {
     });
     const app = track(new App({ logger: new DefaultLogger('app', 'debug', hub) }));
     const svc = defineService<{ id: string }>('__t:surface-log');
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'multi',
         uses: { provide },
@@ -70,7 +70,7 @@ describe('provide 的登记日志', () => {
         },
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'single',
         uses: { provide },

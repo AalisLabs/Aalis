@@ -266,7 +266,7 @@ describe('agentFor', () => {
 describe('独占登记', () => {
   it('第二家提供 network 报独占冲突', async () => {
     const app = await world();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'intruder',
         uses: { provide },
@@ -283,7 +283,7 @@ describe('独占登记', () => {
 
   it('开第二个实例：它提供 network 时同样报独占冲突，头一个照常', async () => {
     const app = await world();
-    await app.plugin(networkPlugin, {}, '@aalis/plugin-network:second');
+    await app.plugins.register(networkPlugin, {}, '@aalis/plugin-network:second');
     expect(app.plugins.getPlugin('@aalis/plugin-network:second')?.failure).toMatchObject({
       code: 'exclusive-conflict',
       service: 'network',

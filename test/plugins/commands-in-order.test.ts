@@ -51,16 +51,16 @@ async function boot({ whileBusy }: { whileBusy?: 'queue' } = {}) {
     generationOf: (id: string) => generations.get(id) ?? 0,
   });
   const model = new StepModel((_request, n) => ({ content: `回${n}` }));
-  await app.plugin(stepModelPlugin(model));
-  await app.plugin(sessionValuesPlugin({}));
-  await app.plugin(toolsPlugin, {});
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(gatewayPlugin);
-  await app.plugin(commandsPlugin);
+  await app.plugins.register(stepModelPlugin(model));
+  await app.plugins.register(sessionValuesPlugin({}));
+  await app.plugins.register(toolsPlugin, {});
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(gatewayPlugin);
+  await app.plugins.register(commandsPlugin);
   app.bind({ provide }).provide.use(storage, memoryStorage().service as never);
-  await app.plugin(authorityPlugin);
-  await app.plugin(agentPlugin, { systemPrompt: 'test', ...(whileBusy && { whileBusy }) });
+  await app.plugins.register(authorityPlugin);
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test', ...(whileBusy && { whileBusy }) });
   for (const p of [gatewayPlugin, commandsPlugin, authorityPlugin, agentPlugin]) {
     expect(app.plugins.getPlugin(p.name)?.state, `${p.name} 未激活`).toBe('active');
   }

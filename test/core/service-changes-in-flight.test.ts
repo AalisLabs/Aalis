@@ -48,7 +48,7 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
     const entered = deferred();
     const gate = deferred();
     releases.push(gate.resolve);
-    const registering = app.plugin(
+    const registering = app.plugins.register(
       definePlugin({
         name: 'busy',
         uses: { lifecycle },
@@ -77,7 +77,7 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
 
   async function requiredA(name: string, opts: { dispose?: () => void | Promise<void> } = {}) {
     const state = { applies: 0, disposes: 0, values: [] as unknown[][] };
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name,
         uses: { lifecycle, a: svcA },
@@ -97,7 +97,7 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
 
   async function requiredB(name: string) {
     const state = { applies: 0, disposes: 0, values: [] as unknown[][] };
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name,
         uses: { lifecycle, b: svcB },
@@ -116,7 +116,7 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
 
   async function requiredBoth(name: string, opts: { dispose?: () => void | Promise<void> } = {}) {
     const state = { applies: 0, disposes: 0, values: [] as unknown[][] };
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name,
         uses: { lifecycle, a: svcA, b: svcB },
@@ -160,7 +160,7 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
     const onlyA = await requiredA('only-a');
     const onlyB = await requiredB('only-b');
     const unrelated = { applies: 0, disposes: 0 };
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'unrelated',
         uses: { lifecycle, never: optional(svcNever) },
@@ -173,7 +173,7 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
       }),
     );
     const lazy = { applies: 0, disposes: 0 };
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'lazy',
         uses: { lifecycle, a: optional(svcA) },
@@ -237,7 +237,7 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
     await pause(phase);
     const values: unknown[] = [];
     let disposes = 0;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'new-consumer',
         uses: { lifecycle, a: svcA },
@@ -287,7 +287,7 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
     // 普通变化不得在停机之外再拆一次。消费者保持 active 直到 shutdown 成批关掉。
     const remove = host.provide.use(svcA, {});
     const state = { applies: 0, disposes: 0 };
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'consumer',
         uses: { lifecycle, a: optional(svcA) },

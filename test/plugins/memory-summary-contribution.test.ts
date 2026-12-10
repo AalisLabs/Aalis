@@ -49,11 +49,11 @@ async function setup() {
   const host = app.bind({ provide, services });
   /** 组装器只要「枚举贡献」与「记日志」两样能力，从根激活绑定即可 */
   const assembly = app.bind({ contributions, logger });
-  await app.plugin(memoryInMemory);
+  await app.plugins.register(memoryInMemory);
   const store = host.services.use.get(memory);
   if (!store) throw new Error('memory 服务未就绪');
   host.provide.use(llm, fakeLLMModel());
-  await app.plugin(memorySummary);
+  await app.plugins.register(memorySummary);
   if (app.plugins.getPlugin(memorySummary.name)?.state !== 'active') {
     throw new Error('plugin-memory-summary 未激活');
   }
@@ -140,8 +140,8 @@ describe('plugin-memory-summary: agent:prompt 贡献', () => {
     // `@aalis/plugin-memory-summary/memory-summary`，首字符 '@'(0x40) 排在字母之前，
     // 故 `zz-` 前缀稳压其后。否则被测块错标成 knowledge 时两者仍按同样次序落位，
     // 断言恒真、变异测不出。
-    await app.plugin(anchorProbe('probe-identity', 'idn', 'identity', 'IDN'));
-    await app.plugin(anchorProbe('zz-probe-knowledge', 'kn', 'knowledge', 'KN'));
+    await app.plugins.register(anchorProbe('probe-identity', 'idn', 'identity', 'IDN'));
+    await app.plugins.register(anchorProbe('zz-probe-knowledge', 'kn', 'knowledge', 'KN'));
 
     const messages = baseMessages();
     await assemblePromptContributions(assembly, { messages, sessionId: 's-a' }, []);

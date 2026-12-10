@@ -42,9 +42,9 @@ async function boot() {
   const host = app.bind({ provide, contributions, logger, platform });
   host.provide.use(storage, {} as never);
   host.provide.use(processService, {} as never);
-  await app.plugin(memoryInMemoryPlugin);
+  await app.plugins.register(memoryInMemoryPlugin);
   await registerNetwork(app);
-  await app.plugin(onebotPlugin, { connections: [] });
+  await app.plugins.register(onebotPlugin, { connections: [] });
   if (app.plugins.getPlugin(onebotPlugin.name)?.state !== 'active') throw new Error('onebot 适配器未激活');
   return host;
 }

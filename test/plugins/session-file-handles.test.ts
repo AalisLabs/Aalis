@@ -63,12 +63,18 @@ async function setup() {
   host.provide.use(authority, { isOwner: (p: string, u?: string) => p === 'webui' && u === 'console' } as never);
   await registerNetwork(app);
   await Promise.all([
-    app.plugin(storageLocalPlugin, {}),
-    app.plugin(memoryInMemoryPlugin),
-    app.plugin(messageArchivePlugin, { debugLogs: false }),
-    app.plugin(sessionManagerPlugin, {}),
-    app.plugin(sessionServerPlugin, {}),
-    app.plugin(webuiServer, { host: '127.0.0.1', port, autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN }),
+    app.plugins.register(storageLocalPlugin, {}),
+    app.plugins.register(memoryInMemoryPlugin),
+    app.plugins.register(messageArchivePlugin, { debugLogs: false }),
+    app.plugins.register(sessionManagerPlugin, {}),
+    app.plugins.register(sessionServerPlugin, {}),
+    app.plugins.register(webuiServer, {
+      host: '127.0.0.1',
+      port,
+      autoOpen: false,
+      tokenMode: 'fixed',
+      fixedToken: TOKEN,
+    }),
   ]);
   await pluginsSettled(app);
   await waitListening(port);

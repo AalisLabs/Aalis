@@ -64,7 +64,7 @@ async function loadModel(
   await registerNetwork(app);
   apps.push(app);
   const host = app.bind({ llm });
-  await app.plugin(plugin, config);
+  await app.plugins.register(plugin, config);
   const state = app.plugins.getPlugin(plugin.name)?.state;
   if (state !== 'active') throw new Error(`${plugin.name} 未激活（state=${state}）`);
   const model = host.llm.list()[0]?.use;

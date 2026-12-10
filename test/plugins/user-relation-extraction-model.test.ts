@@ -40,8 +40,8 @@ async function extractWith(extractionModel: Record<string, unknown>): Promise<st
     }) as never;
   host.provide.use(llm, model('a'), { entryId: 'p-low/a', priority: 0 });
   host.provide.use(llm, model('b'), { entryId: 'p-high/b', priority: 10 });
-  await app.plugin(memoryInMemory);
-  await app.plugin(userRelationPlugin, {
+  await app.plugins.register(memoryInMemory);
+  await app.plugins.register(userRelationPlugin, {
     extractionEnabled: true,
     triggerEveryNMessages: 1,
     agentInjection: false,

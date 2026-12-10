@@ -36,10 +36,10 @@ async function boot() {
   const pages = pageHost();
   running.push({ app, pages });
   app.bind({ provide }).provide.use(webuiServer, pages.service);
-  await app.plugin(memoryInMemory);
+  await app.plugins.register(memoryInMemory);
   const mem = app.bind({ memory }).memory.use;
   const service = new RelationService(new RelationStore(mem));
-  await app.plugin(
+  await app.plugins.register(
     definePlugin({
       name: PLUGIN,
       uses: { webui: webuiServer, logger },
@@ -216,8 +216,8 @@ describe('关系图的疏密配置', () => {
     running.push({ app, pages });
     await registerHubs(app);
     app.bind({ provide }).provide.use(webuiServer, pages.service);
-    await app.plugin(memoryInMemory);
-    await app.plugin(relationPlugin, { extractionEnabled: false, ...config });
+    await app.plugins.register(memoryInMemory);
+    await app.plugins.register(relationPlugin, { extractionEnabled: false, ...config });
     expect(pages.logs).toEqual([]);
     return (await pages.data<GraphSource>('user-relation', 'graph')).spacing;
   }

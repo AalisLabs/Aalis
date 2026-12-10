@@ -53,14 +53,14 @@ async function setup(mem = fakeMemory()) {
   const host = app.bind({ provide, events, sessionManager });
   host.provide.use(memory, mem as never);
   const sm = () => host.sessionManager.use;
-  await app.plugin(
+  await app.plugins.register(
     adapterPlugin('onebot-a', {
       platform: 'onebot',
       sessionTypes: ONEBOT_TYPES,
       canHandle: id => roomAddressOf(sm().getSession(id))?.selfId === '10000',
     }),
   );
-  await app.plugin(sessionManagerPlugin);
+  await app.plugins.register(sessionManagerPlugin);
   if (app.plugins.getPlugin(sessionManagerPlugin.name)?.state !== 'active') throw new Error('会话管理未激活');
   const created: SessionInfo[] = [];
   host.events.use.on('session:created', session => void created.push(structuredClone(session)));
@@ -205,8 +205,8 @@ describe('findRoom：按记录找', () => {
     await registerHubs(app);
     const host = app.bind({ provide, sessionManager });
     host.provide.use(memory, fallback as never, { priority: -100 });
-    await app.plugin(adapterPlugin('onebot-a', { platform: 'onebot', sessionTypes: ONEBOT_TYPES }));
-    await app.plugin(sessionManagerPlugin, {});
+    await app.plugins.register(adapterPlugin('onebot-a', { platform: 'onebot', sessionTypes: ONEBOT_TYPES }));
+    await app.plugins.register(sessionManagerPlugin, {});
     const sm = () => host.sessionManager.use;
     const before = sm().openRoom(GROUP);
     expect(await sm().roomSettled(before.id)).toBe(true);
@@ -239,7 +239,9 @@ describe('入站收录不建房间', () => {
 
   it('按 id 建出的空记录收到原生入站：不补出生平台与聊天窗口，仍不是房间（有适配器按 id 认领它也一样）', async () => {
     const { app, sm } = await setup();
-    await app.plugin(adapterPlugin('onebot-by-id', { platform: 'onebot', canHandle: id => id === 'zz-filed' }));
+    await app.plugins.register(
+      adapterPlugin('onebot-by-id', { platform: 'onebot', canHandle: id => id === 'zz-filed' }),
+    );
     await sm.ensureSession('zz-filed');
     await sm.recordInbound(fromGroup('zz-filed'));
     await new Promise(resolve => setImmediate(resolve));
@@ -437,8 +439,8 @@ describe('新房间的记录落了盘才往里写', () => {
     await registerHubs(app);
     const host = app.bind({ provide, sessionManager });
     host.provide.use(memory, fallback as never, { priority: -100 });
-    await app.plugin(adapterPlugin('onebot-a', { platform: 'onebot', sessionTypes: ONEBOT_TYPES }));
-    await app.plugin(sessionManagerPlugin, {});
+    await app.plugins.register(adapterPlugin('onebot-a', { platform: 'onebot', sessionTypes: ONEBOT_TYPES }));
+    await app.plugins.register(sessionManagerPlugin, {});
     const sm = () => host.sessionManager.use;
 
     host.provide.use(memory, preferred as never, { priority: 10, entryId: 'memory-preferred' });

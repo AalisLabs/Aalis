@@ -61,7 +61,7 @@ async function start() {
     },
   } as never);
   bound.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} } as never);
-  await app.plugin(commandsPlugin, {});
+  await app.plugins.register(commandsPlugin, {});
   await pluginsSettled(app);
   const session = await projectSession(host.sessionManager.use, dir(join(dirs.base, 'proj')));
   /** 提供一家沙箱（交回撤回）：spawn 用不到 */

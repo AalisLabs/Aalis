@@ -179,7 +179,7 @@ describe('范围的说明', () => {
       sendMessage: async () => {},
     };
     host.provide.use(platform, onebot);
-    await app.plugin(toolOnebot);
+    await app.plugins.register(toolOnebot);
     expect(scopesOf(app)).toEqual({});
   });
 });

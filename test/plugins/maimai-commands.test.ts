@@ -41,9 +41,9 @@ async function setup(sessionId = 'onebot:10000:group:20001', sessions?: SessionI
     const table = new Map(sessions.map(s => [s.id, s]));
     host.provide.use(sessionManager, { getSession: (id: string) => table.get(id) } as never);
   }
-  await app.plugin(commandsPlugin, {});
+  await app.plugins.register(commandsPlugin, {});
   await registerNetwork(app);
-  await app.plugin(maimaiPlugin, { developerToken: 'tok', enableTools: false });
+  await app.plugins.register(maimaiPlugin, { developerToken: 'tok', enableTools: false });
   const registry = host.commands.use as unknown as CommandRegistry;
   /**
    * 谁发的：speaker 是 QQ 30001 敲的；anonymous 是会话认不出发消息的人（没有 userId，这一轮没有人）；injected 是
@@ -226,11 +226,11 @@ describe('/maimai 与工具共用处理函数：指令交出文字对象，工�
     const host = app.bind({ provide, commands: commandsService, tools });
     host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
     // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
-    await app.plugin(sessionValuesPlugin({}));
-    await app.plugin(toolsPlugin, {});
-    await app.plugin(commandsPlugin, {});
+    await app.plugins.register(sessionValuesPlugin({}));
+    await app.plugins.register(toolsPlugin, {});
+    await app.plugins.register(commandsPlugin, {});
     await registerNetwork(app);
-    await app.plugin(maimaiPlugin, { developerToken: 'tok' });
+    await app.plugins.register(maimaiPlugin, { developerToken: 'tok' });
     const registry = host.commands.use as unknown as CommandRegistry;
     return {
       tool: async (name: string, args: Record<string, unknown>) =>

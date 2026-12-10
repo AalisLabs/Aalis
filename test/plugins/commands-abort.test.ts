@@ -47,7 +47,7 @@ describe('指令执行途中被中止', () => {
         );
       },
     });
-    await app.plugin(owner);
+    await app.plugins.register(owner);
 
     const reply = registry.run('slow', {
       args: [],

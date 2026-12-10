@@ -99,7 +99,7 @@ describe('App.stop 撞上进行中的 reload（规则 13）', () => {
     const flushing = deferred();
     const flushed = deferred();
 
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'prov',
         uses: { provide, lifecycle },
@@ -111,7 +111,7 @@ describe('App.stop 撞上进行中的 reload（规则 13）', () => {
         },
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'cons',
         uses: { store, lifecycle },
@@ -128,7 +128,7 @@ describe('App.stop 撞上进行中的 reload（规则 13）', () => {
       }),
     );
     // 被 reload 的第三个插件：停机时它的重启还在进行
-    await app.plugin(definePlugin({ name: 'noisy', apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'noisy', apply() {} }));
     expect(app.plugins.getPlugin('prov')?.state).toBe('active');
     expect(app.plugins.getPlugin('cons')?.state).toBe('active');
     expect(app.plugins.getPlugin('noisy')?.state).toBe('active');

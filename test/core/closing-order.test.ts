@@ -75,10 +75,10 @@ const storageDef = (w: World, name: string, options: { entryId: string }) =>
 describe('关闭先后只看 required', () => {
   it('提供者归属按真实激活身份认，不从 entryId 字符串前缀猜（规则 1、13）', async () => {
     const w = world();
-    await w.app.plugin(storageDef(w, 'provider', { entryId: 'provider/model' }));
+    await w.app.plugins.register(storageDef(w, 'provider', { entryId: 'provider/model' }));
     // 名字合法、恰与上面的 entryId 重合的另一个插件
-    await w.app.plugin(definePlugin({ name: 'provider/model', apply() {} }));
-    await w.app.plugin(
+    await w.app.plugins.register(definePlugin({ name: 'provider/model', apply() {} }));
+    await w.app.plugins.register(
       definePlugin({
         name: 'consumer',
         uses: { storage, lifecycle },
@@ -119,8 +119,8 @@ describe('关闭先后只看 required', () => {
         });
       },
     });
-    await w.app.plugin(provider);
-    await w.app.plugin(consumer);
+    await w.app.plugins.register(provider);
+    await w.app.plugins.register(consumer);
     expect(w.app.plugins.getPlugin('cons')?.state).toBe('active');
     expect(w.app.plugins.getPlugin('prov')?.state).toBe('active');
     const stopping = w.app.stop();
@@ -133,7 +133,7 @@ describe('关闭先后只看 required', () => {
 
   it('没有要等的：定下之后的下一个微任务开始关，它的条目在这时撤回（规则 13）', async () => {
     const w = world();
-    await w.app.plugin(storageDef(w, 'solo', { entryId: 'solo' }));
+    await w.app.plugins.register(storageDef(w, 'solo', { entryId: 'solo' }));
     const query = w.app.bind({ services }).services.use;
     const disabling = w.app.plugins.disable('solo');
     expect(query.get(storage), '定下的那个同步段里还没开始关').toBeDefined();
@@ -190,7 +190,7 @@ describe('follow 的串行交接', () => {
     const entered = deferred();
     const gate = deferred();
     let withdraw!: () => void;
-    await w.app.plugin(
+    await w.app.plugins.register(
       definePlugin({
         name: 'zz-settled-follower',
         uses: { d: optional(d) },
@@ -199,7 +199,7 @@ describe('follow 的串行交接', () => {
         },
       }),
     );
-    await w.app.plugin(
+    await w.app.plugins.register(
       definePlugin({
         name: 'zz-settled-provider',
         uses: { provide, lifecycle },

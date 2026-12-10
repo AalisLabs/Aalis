@@ -62,8 +62,8 @@ describe('跟随的清理先于提供者自己的清理（规则 12；接口约�
   it('在同一个同步段里先卸提供者、再卸跟随它的下游', async () => {
     const app = world();
     const trace: string[] = [];
-    await app.plugin(provider(trace));
-    await app.plugin(follower(trace));
+    await app.plugins.register(provider(trace));
+    await app.plugins.register(follower(trace));
     await Promise.all([app.plugins.unload('p'), app.plugins.unload('c')]);
     expect(trace).toEqual(['c 的跟随清理（提供者还在）', 'p 清理']);
   });
@@ -71,8 +71,8 @@ describe('跟随的清理先于提供者自己的清理（规则 12；接口约�
   it('同上，下游自己的清理还要跨一圈事件循环', async () => {
     const app = world();
     const trace: string[] = [];
-    await app.plugin(provider(trace));
-    await app.plugin(follower(trace, tick));
+    await app.plugins.register(provider(trace));
+    await app.plugins.register(follower(trace, tick));
     expect(app.plugins.getPlugin('c')?.state).toBe('active');
     await Promise.all([app.plugins.unload('p'), app.plugins.unload('c')]);
     expect(trace).toEqual(['c 的跟随清理（提供者还在）', 'p 清理']);
@@ -81,8 +81,8 @@ describe('跟随的清理先于提供者自己的清理（规则 12；接口约�
   it('先卸下游、再卸提供者：次序照旧', async () => {
     const app = world();
     const trace: string[] = [];
-    await app.plugin(provider(trace));
-    await app.plugin(follower(trace, tick));
+    await app.plugins.register(provider(trace));
+    await app.plugins.register(follower(trace, tick));
     await Promise.all([app.plugins.unload('c'), app.plugins.unload('p')]);
     expect(trace).toEqual(['c 的跟随清理（提供者还在）', 'p 清理']);
   });
@@ -105,8 +105,8 @@ describe('跟随的清理先于提供者自己的清理（规则 12；接口约�
           });
         },
       });
-    await app.plugin(mutual('a', upstream, peer));
-    await app.plugin(mutual('b', peer, upstream));
+    await app.plugins.register(mutual('a', upstream, peer));
+    await app.plugins.register(mutual('b', peer, upstream));
     await app.stop();
     expect([...trace].sort()).toEqual(['a 的跟随清理（对方还在）', 'b 的跟随清理（对方还在）']);
   });
@@ -159,8 +159,8 @@ describe('经 follow 交出的句柄挂上的登记：提供者等它们撤完�
   it('跟随的清理与登记的撤回都跨事件循环：撤回落定之后提供者才清理', async () => {
     const trace: string[] = [];
     const app = world();
-    await app.plugin(hubProvider(trace));
-    await app.plugin(hubFollower());
+    await app.plugins.register(hubProvider(trace));
+    await app.plugins.register(hubFollower());
     await app.plugins.disable('p');
     expect(trace).toEqual(['p 初始化', 'p 撤掉 k', 'p 清理']);
   });
@@ -168,8 +168,8 @@ describe('经 follow 交出的句柄挂上的登记：提供者等它们撤完�
   it('重载提供者：旧的一次连同这条撤回关完之后才起新的', async () => {
     const trace: string[] = [];
     const app = world();
-    await app.plugin(hubProvider(trace));
-    await app.plugin(hubFollower());
+    await app.plugins.register(hubProvider(trace));
+    await app.plugins.register(hubFollower());
     await app.plugins.reload('p');
     expect(trace).toEqual(['p 初始化', 'p 撤掉 k', 'p 清理', 'p 初始化']);
   });
@@ -177,8 +177,8 @@ describe('经 follow 交出的句柄挂上的登记：提供者等它们撤完�
   it('跟随的清理途中经句柄新登记的一条，同样等它撤完', async () => {
     const trace: string[] = [];
     const app = world();
-    await app.plugin(hubProvider(trace));
-    await app.plugin(hubFollower(true));
+    await app.plugins.register(hubProvider(trace));
+    await app.plugins.register(hubFollower(true));
     await app.plugins.disable('p');
     expect(trace).toEqual(['p 初始化', 'p 撤掉 k', 'p 撤掉 late', 'p 清理']);
   });
@@ -191,7 +191,7 @@ describe('提供者开始关时只驱动还挂在它上面的登记（规则 11�
     const app = world();
     const oldWithdrawal = deferred();
     const userCleanup = deferred();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'p',
         uses: { provide },
@@ -200,7 +200,7 @@ describe('提供者开始关时只驱动还挂在它上面的登记（规则 11�
         },
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'c',
         uses: { hub: optional(hub), provide },
@@ -210,7 +210,7 @@ describe('提供者开始关时只驱动还挂在它上面的登记（规则 11�
         },
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'u',
         uses: { gate, lifecycle },
@@ -252,7 +252,7 @@ describe('跟随自己发布的条目：这条跟随是它自己的，清理在�
     const app = world();
     const trace: string[] = [];
     const applying = deferred();
-    void app.plugin(
+    void app.plugins.register(
       definePlugin({
         name: 'self',
         uses: { provide, lifecycle, mine: optional(own) },
@@ -281,7 +281,7 @@ describe('跟随自己发布的条目：这条跟随是它自己的，清理在�
     const app = world();
     const trace: string[] = [];
     const handover = deferred();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'self',
         uses: { provide, lifecycle, mine: optional(own) },
@@ -292,7 +292,7 @@ describe('跟随自己发布的条目：这条跟随是它自己的，清理在�
         },
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'u',
         uses: { theirs: optional(own) },

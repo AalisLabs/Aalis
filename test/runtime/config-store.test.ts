@@ -630,7 +630,7 @@ describe('启动偏好与文档的边界', () => {
         }),
         definePlugin({ name: 'low', uses: { provide }, apply: ({ provide }) => void provide.use(svc, { id: 'low' }) }),
         definePlugin({ name: 'consumer', uses: { svc }, apply: ({ svc }) => void seen.push(svc.use.id) }),
-      ].map(definition => app.plugin(definition)),
+      ].map(definition => app.plugins.register(definition)),
     );
     await pluginsSettled(app);
     expect(seen).toEqual(['low']);

@@ -41,8 +41,8 @@ describe('inspect 的每一条带登记方的位次 seat', () => {
       uses: { provide },
       apply: ({ provide }) => void provide.use(service, {}),
     });
-    await app.plugin(giver);
-    await app.plugin(giver, {}, 'giver:2');
+    await app.plugins.register(giver);
+    await app.plugins.register(giver, {}, 'giver:2');
     expect(seats(service)).toEqual([
       ['giver', 'giver'],
       ['giver:2', 'giver:2'],
@@ -52,7 +52,7 @@ describe('inspect 的每一条带登记方的位次 seat', () => {
   it('同一个插件在同一服务下登记两条（各带 entryId）：两条的 seat 都是它（接口约定「动态查询」）', async () => {
     const service = defineService<object>('__t:seat-twice');
     const { app, seats } = world();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'twice',
         uses: { provide },
@@ -71,14 +71,14 @@ describe('inspect 的每一条带登记方的位次 seat', () => {
   it('替别的逻辑身份登记（entryId 是另一个插件的名字）：seat 仍是登记方；那个插件卸载不撤这一条，登记方卸载才撤（规则 1、3；接口约定「动态查询」、接口约定「发布的选项」）', async () => {
     const service = defineService<object>('__t:seat-proxy');
     const { app, seats } = world();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'proxy',
         uses: { provide },
         apply: ({ provide }) => void provide.use(service, {}, { entryId: 'claimant' }),
       }),
     );
-    await app.plugin(definePlugin({ name: 'claimant', apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'claimant', apply() {} }));
     expect(seats(service)).toEqual([['claimant', 'proxy']]);
     await app.plugins.unload('claimant');
     expect(seats(service)).toEqual([['claimant', 'proxy']]);
@@ -92,8 +92,8 @@ describe('inspect 的每一条带登记方的位次 seat', () => {
     host.provide.use(service, {});
     const giver = (name: string) =>
       definePlugin({ name, uses: { provide }, apply: ({ provide }) => void provide.use(service, {}) });
-    await app.plugin(giver('a'));
-    await app.plugin(giver('b'));
+    await app.plugins.register(giver('a'));
+    await app.plugins.register(giver('b'));
     expect(seats(service)).toEqual([
       ['root', ''],
       ['a', 'a'],

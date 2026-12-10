@@ -67,7 +67,7 @@ async function setup({
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);
-  await app.plugin(memoryInMemoryPlugin);
+  await app.plugins.register(memoryInMemoryPlugin);
   provideHostPaths(app, home);
   const host = app.bind({ provide, approvals, tools, hostConfig, i18n: optional(i18n) });
   host.provide.use(storage, memoryStorage(new Map(), home));
@@ -76,7 +76,7 @@ async function setup({
   host.provide.use(authority, {
     isOwner: (p: string, u?: string) => consoleIsOwner && p === 'webui' && u === 'console',
   } as never);
-  await app.plugin(toolsPlugin, {});
+  await app.plugins.register(toolsPlugin, {});
   declareToolSystemDisplays(host.tools.use);
   for (const definition of [
     sessionManagerPlugin,
@@ -84,7 +84,7 @@ async function setup({
     sessionServerPlugin,
     ...(withI18n ? [i18nPlugin] : []),
   ]) {
-    await app.plugin(definition, {});
+    await app.plugins.register(definition, {});
   }
   const term = await openTerminal(app, {
     rows,

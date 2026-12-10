@@ -72,7 +72,7 @@ async function launch(host = '127.0.0.1', prepare?: (paths: HostPaths) => void) 
     resolveFile: () => undefined,
   });
   await registerNetwork(app);
-  await app.plugin(webuiServer, { ...CONFIG, host });
+  await app.plugins.register(webuiServer, { ...CONFIG, host });
   return { app, paths, files, infos, warns };
 }
 

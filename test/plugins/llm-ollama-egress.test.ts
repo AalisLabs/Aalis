@@ -41,7 +41,7 @@ it('plugin-llm-ollama 的连接经它的出口', async () => {
     instanceEgress: [{ instance: ollamaPlugin.name, egress: 'out' }],
     policy: { blockPrivate: false },
   });
-  await app.plugin(ollamaPlugin, { baseUrl: 'http://192.0.2.1', timeout: 5 });
+  await app.plugins.register(ollamaPlugin, { baseUrl: 'http://192.0.2.1', timeout: 5 });
   const model = app.bind({ llm }).llm.list()[0]?.use;
   if (!model?.chatStream) throw new Error('没有登记出模型');
 

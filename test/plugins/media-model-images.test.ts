@@ -123,7 +123,7 @@ describe('agent:llm:before 中间件：主模型读描述时也必须过形态�
     host.provide.use(storage, {} as never);
     const media = (await import('../../packages/plugin-media/src/index.js')).default;
     await registerNetwork(app);
-    await app.plugin(media, { visionMode: 'model' });
+    await app.plugins.register(media, { visionMode: 'model' });
     if (app.plugins.getPlugin(media.name)?.state !== 'active') throw new Error('plugin-media 未激活');
 
     const data = {
@@ -152,7 +152,7 @@ describe('agent:llm:before 中间件：主模型读描述时也必须过形态�
     host.provide.use(storage, {} as never);
     const media = (await import('../../packages/plugin-media/src/index.js')).default;
     await registerNetwork(app);
-    await app.plugin(media, { visionMode: 'model' });
+    await app.plugins.register(media, { visionMode: 'model' });
     if (app.plugins.getPlugin(media.name)?.state !== 'active') throw new Error('plugin-media 未激活');
 
     const data = {
@@ -180,7 +180,7 @@ describe('agent:llm:before 中间件：主模型读描述时也必须过形态�
     host.provide.use(storage, {} as never);
     const media = (await import('../../packages/plugin-media/src/index.js')).default;
     await registerNetwork(app);
-    await app.plugin(media, { visionMode: 'main' });
+    await app.plugins.register(media, { visionMode: 'main' });
     if (app.plugins.getPlugin(media.name)?.state !== 'active') throw new Error('plugin-media 未激活');
 
     const good = dataUrl('image/png', sizedPng(640, 360));

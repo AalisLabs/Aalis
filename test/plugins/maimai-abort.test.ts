@@ -81,9 +81,9 @@ describe('maimai 查询随中止停下', () => {
     await registerHubs(app);
     const host = app.bind({ provide, commands: commandsService });
     host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
-    await app.plugin(commandsPlugin, {});
+    await app.plugins.register(commandsPlugin, {});
     await registerNetwork(app);
-    await app.plugin(maimaiPlugin, { developerToken: 'tok', enableTools: false });
+    await app.plugins.register(maimaiPlugin, { developerToken: 'tok', enableTools: false });
     const registry = host.commands.use as unknown as CommandRegistry;
     const parsed = registry.parseCommand('/maimai info 123');
     if (!parsed) throw new Error('不是指令');

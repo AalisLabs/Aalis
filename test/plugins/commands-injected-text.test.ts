@@ -80,9 +80,9 @@ async function setup(schedulerConfig: Record<string, unknown> = {}) {
     cronEnginePlugin,
     subagentPlugin,
   ]) {
-    await app.plugin(plugin);
+    await app.plugins.register(plugin);
   }
-  await app.plugin(schedulerPlugin, schedulerConfig);
+  await app.plugins.register(schedulerPlugin, schedulerConfig);
   await pluginsSettled(app);
   for (const p of [gatewayPlugin, commandsPlugin, authorityPlugin, toolsPlugin, subagentPlugin, schedulerPlugin]) {
     const state = app.plugins.getPlugin(p.name)?.state;

@@ -23,7 +23,7 @@ function provider(name: string, entries: string[] = [name], priority?: number) {
 async function world(...definitions: Array<ReturnType<typeof provider>>) {
   const app = new App({ logger: silentLogger() });
   const host = app.bind({ provide, services, svc });
-  await Promise.all(definitions.map(definition => app.plugin(definition)));
+  await Promise.all(definitions.map(definition => app.plugins.register(definition)));
   return { app, host, order: () => host.services.use.all(svc).map(view => view.contextId) };
 }
 
@@ -40,7 +40,7 @@ describe('同优先级的提供者按登记方的位次排', () => {
   it('不看加进应用的先后：后登记的插件 id 在前，默认就是它（规则 9、10）', async () => {
     const { app, host, order } = await world(provider('b'));
     expect(host.svc.use.tag).toBe('b');
-    await app.plugin(provider('a'));
+    await app.plugins.register(provider('a'));
     expect(order()).toEqual(['a', 'b']);
     expect(host.svc.use.tag).toBe('a');
     await app.stop();
@@ -61,15 +61,15 @@ describe('同优先级的提供者按登记方的位次排', () => {
 
   it('后缀实例按完整的实例 id 排在主实例之后（规则 9）', async () => {
     const { app, order } = await world();
-    await app.plugin(provider('p', ['one']), {}, 'p:2');
-    await app.plugin(provider('p', ['main']));
+    await app.plugins.register(provider('p', ['one']), {}, 'p:2');
+    await app.plugins.register(provider('p', ['main']));
     expect(order()).toEqual(['main', 'one']);
     await app.stop();
   });
 
   it('位次由 core 按登记方给，登记时在选项里另塞一个不起作用（规则 9）', async () => {
     const { app, order } = await world(provider('a'));
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'z',
         uses: { provide },

@@ -38,7 +38,7 @@ async function boot(contextLength: number, { systemPrompt = 'test bot', callsToo
   const recorder: ChatModelRequest[] = [];
   let replies = 0;
   let toolPending = callsTool;
-  await app.plugin(
+  await app.plugins.register(
     createMockLLMPlugin({
       contextLength,
       recorder,
@@ -53,12 +53,12 @@ async function boot(contextLength: number, { systemPrompt = 'test bot', callsToo
       },
     }),
   );
-  if (callsTool) await app.plugin(toolsPlugin, {});
-  await app.plugin(memoryInMemory);
-  await app.plugin(messageArchive, { debugLogs: false });
-  await app.plugin(sessionManagerPlugin);
+  if (callsTool) await app.plugins.register(toolsPlugin, {});
+  await app.plugins.register(memoryInMemory);
+  await app.plugins.register(messageArchive, { debugLogs: false });
+  await app.plugins.register(sessionManagerPlugin);
   await registerFromDoc(app, store, agentPlugin);
-  await app.plugin(memorySummary);
+  await app.plugins.register(memorySummary);
   await pluginsSettled(app);
   for (const plugin of [sessionManagerPlugin, agentPlugin, memorySummary]) {
     expect(app.plugins.getPlugin(plugin.name)?.state, `${plugin.name} 未激活`).toBe('active');

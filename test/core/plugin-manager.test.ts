@@ -55,7 +55,7 @@ const shutdownSvc = defineService<Record<string, never>>('pm-shutdown-svc');
 describe('App plugin lifecycle', () => {
   it('register → activate → unload 走完生命周期（规则 15、17）', async () => {
     const { app, state } = makeApp();
-    await app.plugin(makePlugin('p1', state));
+    await app.plugins.register(makePlugin('p1', state));
     expect(state.applied).toEqual(['p1']);
     expect(app.plugins.getPlugin('p1')?.state).toBe('active');
 
@@ -84,11 +84,11 @@ describe('App plugin lifecycle', () => {
       },
     });
 
-    await app.plugin(dependent);
+    await app.plugins.register(dependent);
     expect(app.plugins.getPlugin('consumer')?.state).toBe('pending');
     expect(state.applied).not.toContain('consumer');
 
-    await app.plugin(provider);
+    await app.plugins.register(provider);
     await pluginsSettled(app);
     expect(app.plugins.getPlugin('consumer')?.state).toBe('active');
     expect(state.applied).toContain('consumer');
@@ -96,7 +96,7 @@ describe('App plugin lifecycle', () => {
 
   it('禁用 active 插件 → dispose 副作用 + state 转为 disabled（规则 15、17）', async () => {
     const { app, state } = makeApp();
-    await app.plugin(makePlugin('p', state));
+    await app.plugins.register(makePlugin('p', state));
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
 
     await app.plugins.disable('p');
@@ -109,7 +109,7 @@ describe('App plugin lifecycle', () => {
 
   it('apply 抛错 → state=error，错误信息记录到 entry.error（规则 7、17）', async () => {
     const { app } = makeApp();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'boom',
         apply: () => {
@@ -135,7 +135,7 @@ describe('App plugin lifecycle', () => {
         });
       },
     });
-    await app.plugin(multi);
+    await app.plugins.register(multi);
     await app.plugins.register(multi, {}, 'multi:one');
     await app.plugins.register(multi, {}, 'multi:two');
     expect(state.applied).toContain('multi');
@@ -167,7 +167,7 @@ describe('App plugin lifecycle', () => {
     const eventsLog: string[] = [];
     let svc!: ServiceSelection<{ ok: boolean; tag?: string }>;
 
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'svc-provider',
         uses: { provide, config },
@@ -179,7 +179,7 @@ describe('App plugin lifecycle', () => {
       }),
       { tag: 'v1' },
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'svc-consumer',
         uses: { lifecycle, mysvc: optional(mysvc) },
@@ -205,7 +205,7 @@ describe('App plugin lifecycle', () => {
   it('停机时消费者先关、提供者后关（规则 13、16）', async () => {
     const { app } = makeApp();
     const order: string[] = [];
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'svc-A',
         uses: { provide, lifecycle },
@@ -217,7 +217,7 @@ describe('App plugin lifecycle', () => {
         },
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'cons-B',
         uses: { lifecycle, serviceA },
@@ -238,7 +238,7 @@ describe('App plugin lifecycle', () => {
   it('停机：拆卸引起的服务变更不另拆消费者（规则 16）', async () => {
     const { app } = makeApp();
     const log: string[] = [];
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'p-svc',
         uses: { provide, lifecycle },
@@ -250,7 +250,7 @@ describe('App plugin lifecycle', () => {
         },
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'c-svc',
         uses: { lifecycle, s: optional(shutdownSvc) },
@@ -275,7 +275,7 @@ describe('App plugin lifecycle', () => {
     apps.push(app);
     const needed = defineService<object>('zz-needed');
     let withdraw!: () => void;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'provider',
         uses: { provide },
@@ -286,7 +286,7 @@ describe('App plugin lifecycle', () => {
     );
     const seen: unknown[] = [];
     const initializing = deferred();
-    void app.plugin(
+    void app.plugins.register(
       definePlugin({
         name: 'consumer',
         uses: { needed, lifecycle },
@@ -310,7 +310,7 @@ describe('App plugin lifecycle', () => {
 describe('激活归因与级联', () => {
   it('旁观插件的 plugins.watch 回调抛错，不把刚激活成功的插件打成 error（规则 4）', async () => {
     const { app, state } = makeApp();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'observer',
         uses: { plugins: pluginsService },
@@ -321,7 +321,7 @@ describe('激活归因与级联', () => {
         },
       }),
     );
-    await app.plugin(makePlugin('victim', state));
+    await app.plugins.register(makePlugin('victim', state));
     await pluginsSettled(app);
 
     const victim = app.plugins.getPlugin('victim');
@@ -331,7 +331,7 @@ describe('激活归因与级联', () => {
 
   it('unload 提供者后，依赖它的下游级联转 pending（规则 8）', async () => {
     const { app, state } = makeApp();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'provider',
         uses: { provide, lifecycle },
@@ -344,7 +344,7 @@ describe('激活归因与级联', () => {
         },
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'consumer',
         uses: { lifecycle, mysvc },
@@ -396,7 +396,7 @@ describe('管理动作的 info 日志记在目标写下的那一刻（规则 15�
     const app = new App({ logger });
     apps.push(app);
     const hold = deferred();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'x',
         uses: { lifecycle },
@@ -434,7 +434,7 @@ describe('初始化途中被定下要关（规则 15、17）', () => {
     apps.push(app);
     const entered = deferred();
     const gate = deferred();
-    const registering = app.plugin(
+    const registering = app.plugins.register(
       definePlugin({
         name: 'x',
         apply() {

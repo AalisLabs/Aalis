@@ -40,7 +40,7 @@ describe('storage-local 宿主控制文件兜底', () => {
     symlinkSync(base, join(home, 'workspace'));
     app = new App({ logger: silentLogger() });
     provideHostPaths(app, home);
-    await app.plugin(storageLocal);
+    await app.plugins.register(storageLocal);
     storage = app.bind({ storage: storageService }).storage.use;
   });
 
@@ -110,7 +110,7 @@ describe('storage-local 宿主控制文件兜底', () => {
       symlinkSync(`/System/Volumes/Data${base}`, join(home, 'workspace'));
       const other = new App({ logger: silentLogger() });
       provideHostPaths(other, home);
-      await other.plugin(storageLocal);
+      await other.plugins.register(storageLocal);
       try {
         const alias = other.bind({ storage: storageService }).storage.use;
         await expect(alias.delete('workspace:/home')).rejects.toThrow('目录里有宿主的密钥文件或主配置');

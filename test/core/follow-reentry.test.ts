@@ -18,7 +18,7 @@ describe('follow 串行交接在旧清理同步改了选中的那一家时仍成
     host.provide.use(S, { name: 'C' }, { priority: 0, entryId: 'prov-c' });
     const log: string[] = [];
     let pending = 0;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'f',
         uses: { s: S, services },

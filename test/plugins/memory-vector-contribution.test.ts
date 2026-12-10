@@ -143,8 +143,8 @@ async function setup(opts: SetupOptions = {}) {
   const host = app.bind({ provide, services, events });
   /** 组装器只要「枚举贡献」与「记日志」两样能力，从根激活绑定即可 */
   const assembly = app.bind({ contributions, logger });
-  if (opts.withMemory) await app.plugin(memoryInMemory);
-  if (opts.withArchive) await app.plugin(messageArchivePlugin, { debugLogs: false });
+  if (opts.withMemory) await app.plugins.register(memoryInMemory);
+  if (opts.withArchive) await app.plugins.register(messageArchivePlugin, { debugLogs: false });
 
   // 会话表为空、取用规则一律在范围内：别的会话的命中照常召回
   host.provide.use(sessionManager, sessionTableManager([]));
@@ -169,9 +169,9 @@ async function setup(opts: SetupOptions = {}) {
     registerGroup: () => () => {},
   } as never);
   // 会话设置是 memory-vector 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
-  await app.plugin(sessionValuesPlugin({}));
+  await app.plugins.register(sessionValuesPlugin({}));
 
-  await app.plugin(memoryVector, {
+  await app.plugins.register(memoryVector, {
     // timeWeight=0：排名只看语义分，杜绝「当前时间」渗进断言
     search: { topK: 5, timeWeight: 0, userPriorityBoost: 2, perItemMaxChars: 0, minScore: 0, ...opts.search },
     contextExpand: { window: 0, crossSession: true, ...opts.contextExpand },
@@ -311,7 +311,7 @@ describe('plugin-memory-vector: agent:prompt 贡献', () => {
     // （键形如 `@aalis/plugin-memory-vector/memory-vector`，'@' 的码元在字母之前，
     // 故 zz- 前缀落在其后）。否则 anchor 错标成 knowledge 时两块仍按同样次序落位，
     // 锚位断言恒真。
-    await app.plugin(anchorProbe('zz-probe-knowledge', 'kn', 'knowledge', 'KN'));
+    await app.plugins.register(anchorProbe('zz-probe-knowledge', 'kn', 'knowledge', 'KN'));
 
     // 检索词取这一轮输入归档的正文，不带 agent 发给模型时加的时间标签（"(刚刚) "）。
     // fixture 带一轮历史：没有它时"第一条非 system"与"最后一条 user"重合，
@@ -401,7 +401,7 @@ describe('plugin-memory-vector: agent:prompt 贡献', () => {
       searchThrows: true,
       hits: [hit(0.9, { sessionId: 's-a', timestamp: BASE_TS, content: '拿不到的记忆' })],
     });
-    await app.plugin(anchorProbe('probe', 'probe', 'context', 'PROBE-OK'));
+    await app.plugins.register(anchorProbe('probe', 'probe', 'context', 'PROBE-OK'));
 
     const messages = baseMessages();
     await assemblePromptContributions(assembly, { messages, sessionId: 's-cur' }, inputFromLastUser(messages));

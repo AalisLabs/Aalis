@@ -143,7 +143,7 @@ describe('经绑定接口登记：插件重启不换位置', () => {
     const app = new App({ logger });
     apps.push(app);
     const registry = makeToolRegistry(logger);
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'provider',
         uses: { provide },
@@ -159,8 +159,8 @@ describe('经绑定接口登记：插件重启不换位置', () => {
           tools.use.register(tool(`${name}-tool`));
         },
       });
-    await app.plugin(member('a'));
-    await app.plugin(member('b'));
+    await app.plugins.register(member('a'));
+    await app.plugins.register(member('b'));
     const names = () => registry.getDefinitions().map(d => d.function.name);
     const groups = () => registry.getGroups().map(g => g.name);
     expect(names()).toEqual(['a-tool', 'b-tool']);
@@ -177,7 +177,7 @@ describe('经绑定接口登记：插件重启不换位置', () => {
     const registry = makeToolRegistry(logger);
     app.bind({ provide }).provide.use(tools, registry);
     let again: (() => void) | undefined;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'a',
         uses: { tools },
@@ -187,7 +187,7 @@ describe('经绑定接口登记：插件重启不换位置', () => {
         },
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({ name: 'b', uses: { tools }, apply: ({ tools }) => void tools.use.register(tool('b1')) }),
     );
     const names = () => registry.getDefinitions().map(d => d.function.name);
@@ -205,7 +205,7 @@ describe('经绑定接口登记：插件重启不换位置', () => {
     apps.push(app);
     const registry = makeToolRegistry(logger);
     app.bind({ provide }).provide.use(tools, registry);
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'a',
         uses: { tools },

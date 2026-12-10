@@ -138,7 +138,7 @@ async function start() {
     cleanups,
     doc,
   });
-  for (const name of unstartable) await app.plugin(await load(name), {});
+  for (const name of unstartable) await app.plugins.register(await load(name), {});
   await pluginsSettled(app);
   await waitListening(port);
   return {

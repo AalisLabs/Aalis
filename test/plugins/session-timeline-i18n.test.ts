@@ -118,21 +118,21 @@ async function setup({ summaryFails = false } = {}) {
         : {},
     ).model,
   );
-  await app.plugin(memoryInMemory);
+  await app.plugins.register(memoryInMemory);
   await seedRooms(host.memory.use, { [ROOM]: '群' });
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(sessionManagerPlugin, {});
-  await app.plugin(sessionServerPlugin, {});
-  await app.plugin(memorySummary, {});
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(sessionManagerPlugin, {});
+  await app.plugins.register(sessionServerPlugin, {});
+  await app.plugins.register(memorySummary, {});
   await registerNetwork(app);
-  await app.plugin(webuiServerPlugin, {
+  await app.plugins.register(webuiServerPlugin, {
     port: await freePort(),
     host: '127.0.0.1',
     autoOpen: false,
     tokenMode: 'fixed',
     fixedToken: 'zz-timeline-i18n-token-placeholder-0',
   });
-  await app.plugin(i18nPlugin);
+  await app.plugins.register(i18nPlugin);
   for (const plugin of [sessionServerPlugin, memorySummary, webuiServerPlugin, i18nPlugin]) {
     const state = app.plugins.getPlugin(plugin.name)?.state;
     if (state !== 'active') throw new Error(`${plugin.name} 未激活（state=${state}）`);

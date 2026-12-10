@@ -54,7 +54,7 @@ describe('storage-local 的固定根表', () => {
   });
 
   async function start(config: Record<string, unknown> = {}) {
-    await app.plugin(storageLocal, config);
+    await app.plugins.register(storageLocal, config);
     storage = app.bind({ storage: storageService }).storage.use;
   }
 
@@ -81,7 +81,7 @@ describe('storage-local 的固定根表', () => {
   it('有一个根的目录建不出来：激活失败，不登记 storage', async () => {
     // workspace 的位置被一个同名文件占着
     writeFileSync(join(home, 'workspace'), 'x');
-    await app.plugin(storageLocal);
+    await app.plugins.register(storageLocal);
     await pluginsSettled(app);
     expect(app.plugins.getPlugin(storageLocal.name)?.state).toBe('error');
     expect(app.bind({ services }).services.use.get(storageService)).toBeUndefined();

@@ -101,19 +101,19 @@ async function boot({ appConfig = {}, asks = true }: { appConfig?: object; asks?
   });
   bound.provide.use(reach, stubReach(asks));
   const model = new StepModel((_request, n) => ({ content: `回${n}` }));
-  await app.plugin(stepModelPlugin(model));
-  await app.plugin(sessionValuesPlugin({}));
-  await app.plugin(toolsPlugin, {});
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(gatewayPlugin);
-  await app.plugin(commandsPlugin);
+  await app.plugins.register(stepModelPlugin(model));
+  await app.plugins.register(sessionValuesPlugin({}));
+  await app.plugins.register(toolsPlugin, {});
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(gatewayPlugin);
+  await app.plugins.register(commandsPlugin);
   bound.provide.use(storage, memoryStorage().service as never);
-  await app.plugin(authorityPlugin);
-  await app.plugin(agentPlugin, { systemPrompt: 'test' });
-  await app.plugin(processLocalPlugin);
+  await app.plugins.register(authorityPlugin);
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
+  await app.plugins.register(processLocalPlugin);
   await registerNetwork(app);
-  await app.plugin(toolSystem);
+  await app.plugins.register(toolSystem);
   for (const p of [gatewayPlugin, commandsPlugin, authorityPlugin, agentPlugin, toolSystem]) {
     expect(app.plugins.getPlugin(p.name)?.state, `${p.name} 未激活`).toBe('active');
   }

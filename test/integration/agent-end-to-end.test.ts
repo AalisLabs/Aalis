@@ -36,11 +36,11 @@ async function loadStack(opts: { responses: ChatResponse[]; recorder?: ChatModel
     outbound.push(m);
   });
 
-  await app.plugin(createMockLLMPlugin({ responses: opts.responses, recorder: opts.recorder }));
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(sessionManagerPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(agentPlugin, {
+  await app.plugins.register(createMockLLMPlugin({ responses: opts.responses, recorder: opts.recorder }));
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(agentPlugin, {
     systemPrompt: 'you are a test bot',
     toolResultMaxRatio: 0.15,
     trimThresholdRatio: 1.0,

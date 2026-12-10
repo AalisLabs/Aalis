@@ -96,10 +96,10 @@ async function world(accounts: { a: Account[]; b: Account[] }) {
   const connectionsB = await connections(accounts.b);
   await registerNetwork(app);
   await Promise.all([
-    app.plugin(onebotPlugin, { connections: connectionsA }, A),
-    app.plugin(onebotPlugin, { connections: connectionsB }, B),
-    app.plugin(sessionManagerPlugin),
-    app.plugin(toolOnebot),
+    app.plugins.register(onebotPlugin, { connections: connectionsA }, A),
+    app.plugins.register(onebotPlugin, { connections: connectionsB }, B),
+    app.plugins.register(sessionManagerPlugin),
+    app.plugins.register(toolOnebot),
   ]);
   await pluginsSettled(app);
   for (const id of [A, B, sessionManagerPlugin.name, toolOnebot.name]) {

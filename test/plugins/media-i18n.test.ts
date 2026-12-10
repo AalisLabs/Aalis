@@ -74,11 +74,11 @@ async function setup(language: string) {
   } as never);
   host.provide.use(processService, {} as never);
   host.provide.use(storage, STORAGE as never);
-  await app.plugin(memoryInMemory);
+  await app.plugins.register(memoryInMemory);
   await seedRooms(host.memory.use, { [ROOM]: ROOM });
   const plugins = [mediaPlugin, sessionManagerPlugin, sessionSettingsPlugin, gatewayPlugin, commandsPlugin, i18nPlugin];
   await registerNetwork(app);
-  await Promise.all(plugins.map(definition => app.plugin(definition, {})));
+  await Promise.all(plugins.map(definition => app.plugins.register(definition, {})));
   await pluginsSettled(app);
   for (const { name } of plugins) {
     const state = app.plugins.getPlugin(name)?.state;

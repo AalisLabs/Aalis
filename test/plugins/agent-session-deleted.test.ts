@@ -82,11 +82,11 @@ async function bootDirect({ logger = silentLogger(), after }: { logger?: Logger;
   const app = new App({ logger });
   apps.push(app);
   await registerHubs(app);
-  await app.plugin(stepModelPlugin(model));
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(sessionManagerPlugin);
-  await app.plugin(agentPlugin, { systemPrompt: 'test' });
+  await app.plugins.register(stepModelPlugin(model));
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
   await after?.(app);
   for (const name of [sessionManagerPlugin.name, agentPlugin.name]) {
     expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
@@ -121,11 +121,11 @@ async function bootGateway({ after }: { after?: After } = {}) {
     sessionManagerPlugin,
     gatewayPlugin,
   ]) {
-    await app.plugin(plugin, {});
+    await app.plugins.register(plugin, {});
   }
-  await app.plugin(agentPlugin, {});
+  await app.plugins.register(agentPlugin, {});
   await after?.(app);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
   for (const name of [sessionManagerPlugin.name, gatewayPlugin.name, agentPlugin.name]) {
     expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
   }
@@ -227,11 +227,11 @@ describe('删除会话时停掉它在跑的回合', () => {
     const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
-    await app.plugin(held.plugin);
-    await app.plugin(memoryInMemoryPlugin);
-    await app.plugin(messageArchivePlugin, { debugLogs: false });
-    await app.plugin(sessionManagerPlugin);
-    await app.plugin(agentPlugin, { systemPrompt: 'test' });
+    await app.plugins.register(held.plugin);
+    await app.plugins.register(memoryInMemoryPlugin);
+    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+    await app.plugins.register(sessionManagerPlugin);
+    await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
     for (const name of [sessionManagerPlugin.name, agentPlugin.name]) {
       expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
     }

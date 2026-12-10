@@ -228,11 +228,11 @@ async function setup({
       };
     },
   } satisfies Pick<CheckpointService, 'turns' | 'rollback'> as never);
-  await app.plugin(adapterPlugin('qq', '10000'));
-  await app.plugin(adapterPlugin('qq-pool', '40000'), {}, 'qq-pool:work');
-  await app.plugin(sessionManagerPlugin, {});
+  await app.plugins.register(adapterPlugin('qq', '10000'));
+  await app.plugins.register(adapterPlugin('qq-pool', '40000'), {}, 'qq-pool:work');
+  await app.plugins.register(sessionManagerPlugin, {});
   await registerFromDoc(app, store, sessionSettingsPlugin);
-  await app.plugin(sessionServerPlugin, {});
+  await app.plugins.register(sessionServerPlugin, {});
   const surfaces: Record<string, ApprovalSurface> = {};
   const surfacePlugin = definePlugin({
     name: '@zz/session-i18n-surface',
@@ -241,7 +241,7 @@ async function setup({
       surfaces.webui = approvals.use.registerSurface('webui');
     },
   });
-  await app.plugin(surfacePlugin);
+  await app.plugins.register(surfacePlugin);
   const settings = fieldsPlugin('@zz/session-i18n-settings', SCHEMA, TONE_ACTUAL).definition;
   await registerFromDoc(app, store, settings);
   if (withI18n) await registerFromDoc(app, store, i18nPlugin);
@@ -343,7 +343,7 @@ describe('会话协议按全局默认层的语言渲染', () => {
     const app = new App({ logger: silent });
     provideEvents(app);
     apps.push(app);
-    await app.plugin(i18nPlugin);
+    await app.plugins.register(i18nPlugin);
     const real = app.bind({ i18n }).i18n.use;
     let broken = true;
     const flaky: I18nService = {
@@ -473,7 +473,7 @@ describe('会话协议按全局默认层的语言渲染', () => {
     const app = new App({ logger: silent });
     provideEvents(app);
     apps.push(app);
-    await app.plugin(i18nPlugin);
+    await app.plugins.register(i18nPlugin);
     const handlers = {
       'session/archive': ({ sessionId }: { sessionId: string }) => {
         throw failure('not-found', t('gone', { id: sessionId }));

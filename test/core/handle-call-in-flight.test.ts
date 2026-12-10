@@ -43,12 +43,12 @@ async function world() {
         lifecycle.use.onDispose(() => void disposed.push(id));
       },
     });
-  await app.plugin(provider('a', () => gate.promise));
-  await app.plugin(provider('b', async () => 'from-b'));
+  await app.plugins.register(provider('a', () => gate.promise));
+  await app.plugins.register(provider('b', async () => 'from-b'));
   host.services.use.prefer(store, 'a');
   let applies = 0;
   let handle!: Store;
-  await app.plugin(
+  await app.plugins.register(
     definePlugin({
       name: CONSUMER,
       uses: { store },

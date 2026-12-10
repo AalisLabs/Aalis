@@ -75,12 +75,16 @@ async function boot() {
     chat: async () => ({ content: '{}' }),
   } as unknown as LLMModel;
   host.provide.use(llm, model, { entryId: 'stub/model' });
-  await app.plugin(memoryInMemory);
-  await app.plugin(gatewayPlugin);
-  await app.plugin(commandsPlugin);
-  await app.plugin(authorityPlugin);
-  await app.plugin(userRelationPlugin, { extractionEnabled: false, toolsEnabled: false, agentInjection: false });
-  await app.plugin(userProfilePlugin, { extractEveryNMessages: 0 });
+  await app.plugins.register(memoryInMemory);
+  await app.plugins.register(gatewayPlugin);
+  await app.plugins.register(commandsPlugin);
+  await app.plugins.register(authorityPlugin);
+  await app.plugins.register(userRelationPlugin, {
+    extractionEnabled: false,
+    toolsEnabled: false,
+    agentInjection: false,
+  });
+  await app.plugins.register(userProfilePlugin, { extractEveryNMessages: 0 });
   for (const plugin of [commandsPlugin, authorityPlugin, userRelationPlugin, userProfilePlugin]) {
     const state = app.plugins.getPlugin(plugin.name)?.state;
     if (state !== 'active') throw new Error(`${plugin.name} 未激活（state=${state}）`);

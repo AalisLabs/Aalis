@@ -64,7 +64,7 @@ describe('音频识别后端的可选项', () => {
     host.provide.use(sessionManager, sessionTableManager([]));
     host.provide.use(storage, STORAGE as never);
     await registerNetwork(app);
-    await app.plugin(mediaPlugin, {});
+    await app.plugins.register(mediaPlugin, {});
     expect(app.plugins.getPlugin(mediaPlugin.name)?.state).toBe('active');
     expect(preferOptions(), '激活时池是空的，只有「自动」').toEqual(['']);
 

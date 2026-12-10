@@ -54,7 +54,7 @@ function makeWorld() {
 }
 
 async function watch(app: App, follow: (ref: ServiceSelection<Provider>) => void) {
-  await app.plugin(
+  await app.plugins.register(
     definePlugin({
       name: 'watcher',
       uses: { x: optional(svc) },

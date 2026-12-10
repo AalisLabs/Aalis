@@ -62,7 +62,7 @@ async function activate(plugin: PluginDefinition, config: Record<string, unknown
     host.provide.use(storage, { readFile: async () => new Uint8Array(), writeFile: async () => {} } as never);
   }
   await registerNetwork(app);
-  await app.plugin(plugin, config);
+  await app.plugins.register(plugin, config);
   await pluginsSettled(app);
   return { app, requests, processes, registry, registerTool, registerGroup };
 }

@@ -26,7 +26,7 @@ describe('flow-control 禁言表持久化', () => {
   let base: string;
   let app: App;
 
-  const storageLocal = () => app.plugin(storageLocalPlugin);
+  const storageLocal = () => app.plugins.register(storageLocalPlugin);
 
   const readMutes = (): Record<string, { mutedUntil: number }> =>
     JSON.parse(readFileSync(join(base, 'state', MUTES), 'utf-8'));
@@ -89,7 +89,7 @@ describe('flow-control 禁言表持久化', () => {
     await registerHubs(app);
     provideHostPaths(app, base);
     await storageLocal();
-    await Promise.all([app.plugin(gatewayPlugin, {}), app.plugin(flowControlPlugin, {})]);
+    await Promise.all([app.plugins.register(gatewayPlugin, {}), app.plugins.register(flowControlPlugin, {})]);
     expect(svcOf().isMuted('zz-old')).toBe(true);
   });
 
@@ -97,8 +97,8 @@ describe('flow-control 禁言表持久化', () => {
     app = new App({ logger: silentLogger() });
     await registerHubs(app);
     provideHostPaths(app, base);
-    await Promise.all([storageLocal(), app.plugin(gatewayPlugin, {})]);
-    await app.plugin(flowControlPlugin, {});
+    await Promise.all([storageLocal(), app.plugins.register(gatewayPlugin, {})]);
+    await app.plugins.register(flowControlPlugin, {});
     svcOf().setMuted('zz-a', 600, 'onebot');
 
     await app.plugins.disable('@aalis/plugin-storage-local');
@@ -121,8 +121,8 @@ describe('flow-control 禁言表持久化', () => {
     app = new App({ logger: silentLogger() });
     await registerHubs(app);
     provideHostPaths(app, base);
-    await Promise.all([storageLocal(), app.plugin(gatewayPlugin, {})]);
-    await app.plugin(flowControlPlugin, {});
+    await Promise.all([storageLocal(), app.plugins.register(gatewayPlugin, {})]);
+    await app.plugins.register(flowControlPlugin, {});
     const svc = svcOf();
     // 让第一次写变慢，第二次写就排在写链上
     const local = storageOf();
@@ -148,7 +148,7 @@ describe('flow-control 禁言表持久化', () => {
     const p = provider();
     app = new App({ logger: silentLogger() });
     await registerHubs(app);
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-storage',
         uses: { provide },
@@ -157,8 +157,8 @@ describe('flow-control 禁言表持久化', () => {
         },
       }),
     );
-    await Promise.all([app.plugin(gatewayPlugin, {}), app.plugin(flowControlPlugin, {})]);
-    await app.plugin(
+    await Promise.all([app.plugins.register(gatewayPlugin, {}), app.plugins.register(flowControlPlugin, {})]);
+    await app.plugins.register(
       definePlugin({
         name: 'zz-late-caller',
         uses: { lifecycle, fc: flowControl },
@@ -190,8 +190,8 @@ describe('flow-control 禁言表持久化', () => {
     const p = provider();
     app = new App({ logger: silentLogger() });
     await registerHubs(app);
-    await app.plugin(flowControlPlugin, {});
-    await app.plugin(
+    await app.plugins.register(flowControlPlugin, {});
+    await app.plugins.register(
       definePlugin({
         name: 'zz-storage-cycle',
         uses: { provide, flow: optional(flowControl) },
@@ -225,7 +225,11 @@ describe('flow-control 禁言表持久化', () => {
     app = new App({ logger: silentLogger() });
     await registerHubs(app);
     provideHostPaths(app, base);
-    await Promise.all([app.plugin(flowControlPlugin, {}), app.plugin(gatewayPlugin, {}), storageLocal()]);
+    await Promise.all([
+      app.plugins.register(flowControlPlugin, {}),
+      app.plugins.register(gatewayPlugin, {}),
+      storageLocal(),
+    ]);
     await pluginsSettled(app);
     const svc = svcOf();
 
@@ -249,7 +253,11 @@ describe('flow-control 禁言表持久化', () => {
       app = new App({ logger: silentLogger() });
       await registerHubs(app);
       provideHostPaths(app, base);
-      await Promise.all([storageLocal(), app.plugin(gatewayPlugin, {}), app.plugin(flowControlPlugin, {})]);
+      await Promise.all([
+        storageLocal(),
+        app.plugins.register(gatewayPlugin, {}),
+        app.plugins.register(flowControlPlugin, {}),
+      ]);
       await pluginsSettled(app);
     };
 
@@ -294,7 +302,11 @@ describe('flow-control 禁言表持久化', () => {
       app = new App({ logger: new DefaultLogger('app', 'warn', logHub) });
       await registerHubs(app);
       provideHostPaths(app, base);
-      await Promise.all([storageLocal(), app.plugin(gatewayPlugin, {}), app.plugin(flowControlPlugin, {})]);
+      await Promise.all([
+        storageLocal(),
+        app.plugins.register(gatewayPlugin, {}),
+        app.plugins.register(flowControlPlugin, {}),
+      ]);
       await pluginsSettled(app);
       expect(warnings.filter(line => line.includes('解析禁言表失败'))).toHaveLength(1);
       const loaded = warnings.length;

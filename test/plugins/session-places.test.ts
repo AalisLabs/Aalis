@@ -388,7 +388,7 @@ describe('场所记录', () => {
     await registerHubs(app);
     const host = app.bind({ provide, sessionManager });
     host.provide.use(memory, fallback as never, { priority: -100 });
-    await app.plugin(sessionManagerPlugin);
+    await app.plugins.register(sessionManagerPlugin);
     const sm = () => host.sessionManager.use;
     sm().addWorkspace(folder('switch'));
 

@@ -56,7 +56,7 @@ async function withCmdApp(
   const r = openRegistry(makeLogger(), ref(), ref());
   app.bind({ provide }).provide.use(commands, r);
   const load = async (id: string, register: (bound: BoundCommands) => void): Promise<void> => {
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: id,
         uses: { commands },

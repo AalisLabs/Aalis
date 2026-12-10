@@ -66,7 +66,7 @@ async function start(
   provideEvents(app);
   await registerNetwork(app);
   apps.push(app);
-  await app.plugin(plugin, config);
+  await app.plugins.register(plugin, config);
   await pluginsSettled(app);
   const entries = app.bind({ llm }).llm.list();
   const model = (id: string): LLMModel => {
@@ -296,7 +296,12 @@ describe('请求的 debug 日志写明这次的思考档位', () => {
     await registerNetwork(app);
     apps.push(app);
     const levels = { thinkingLevels: 'low, high', thinkingDefault: 'high', thinkingBackground: 'low' };
-    await app.plugin(plugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid', modelCapabilities: CAPS, ...levels });
+    await app.plugins.register(plugin, {
+      apiKey: 'test-key',
+      baseUrl: 'https://gw.invalid',
+      modelCapabilities: CAPS,
+      ...levels,
+    });
     const model = app
       .bind({ llm })
       .llm.list()

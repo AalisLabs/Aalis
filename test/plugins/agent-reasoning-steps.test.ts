@@ -58,18 +58,18 @@ async function start(calls: Script[]) {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
-  await app.plugin(
+  await app.plugins.register(
     definePlugin({
       name: model.providerId,
       uses: { provide },
       apply: ({ provide }) => void provide.use(llm, model, { entryId: `${model.providerId}/${model.id}` }),
     }),
   );
-  await app.plugin(toolsPlugin, {});
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(sessionManagerPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(agentPlugin, { systemPrompt: 'test' });
+  await app.plugins.register(toolsPlugin, {});
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
   await pluginsSettled(app);
   expect(app.plugins.getPlugin(agentPlugin.name)?.state).toBe('active');
   const host = app.bind({ agent: agentService, events, tools });

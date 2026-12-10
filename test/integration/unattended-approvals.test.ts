@@ -52,7 +52,7 @@ describe('无人值守的多步任务', () => {
     const { app } = hostedApp({});
     apps.push(app);
     await registerHubs(app);
-    await app.plugin(memoryInMemoryPlugin);
+    await app.plugins.register(memoryInMemoryPlugin);
     const home = mkdtempSync(join(tmpdir(), 'aalis-unattended-'));
     homes.push(home);
     provideHostPaths(app, home);
@@ -66,14 +66,14 @@ describe('无人值守的多步任务', () => {
       call('call-2', NOTES, { text: '部署需要 owner 在场批准' }),
       { content: '部署需要你批准，已把步骤记进笔记。' },
     ];
-    await app.plugin(createMockLLMPlugin({ responses, recorder }));
-    await app.plugin(toolsPlugin, {});
-    await app.plugin(authorityPlugin, {});
-    await app.plugin(sessionManagerPlugin, {});
-    await app.plugin(sessionSettingsPlugin, {});
-    await app.plugin(sessionServerPlugin, {});
-    await app.plugin(messageArchivePlugin, { debugLogs: false });
-    await app.plugin(agentPlugin, { systemPrompt: 'test' });
+    await app.plugins.register(createMockLLMPlugin({ responses, recorder }));
+    await app.plugins.register(toolsPlugin, {});
+    await app.plugins.register(authorityPlugin, {});
+    await app.plugins.register(sessionManagerPlugin, {});
+    await app.plugins.register(sessionSettingsPlugin, {});
+    await app.plugins.register(sessionServerPlugin, {});
+    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+    await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
     await pluginsSettled(app);
     for (const definition of [toolsPlugin, authorityPlugin, sessionServerPlugin, agentPlugin]) {
       expect(app.plugins.getPlugin(definition.name)?.state, `${definition.name} 未激活`).toBe('active');

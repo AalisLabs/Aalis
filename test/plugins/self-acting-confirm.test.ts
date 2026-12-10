@@ -156,14 +156,14 @@ async function boot(
   } as never);
   // agent 的替身：定时任务必需它，用例不执行任务
   provideAgent(host.provide.use);
-  await app.plugin(storageLocalPlugin);
-  await app.plugin(toolsPlugin, {});
-  await app.plugin(cronEnginePlugin, {});
-  if (opts.approvals) await app.plugin(approvalsDouble(opts.approvals), {});
-  await app.plugin(authorityPlugin, {});
-  await app.plugin(schedulerPlugin, {});
+  await app.plugins.register(storageLocalPlugin);
+  await app.plugins.register(toolsPlugin, {});
+  await app.plugins.register(cronEnginePlugin, {});
+  if (opts.approvals) await app.plugins.register(approvalsDouble(opts.approvals), {});
+  await app.plugins.register(authorityPlugin, {});
+  await app.plugins.register(schedulerPlugin, {});
   host.provide.use(reach, passingReach);
-  await app.plugin(subagentPlugin, {});
+  await app.plugins.register(subagentPlugin, {});
   for (const p of [toolsPlugin, authorityPlugin, schedulerPlugin, subagentPlugin]) {
     const state = app.plugins.getPlugin(p.name)?.state;
     if (state !== 'active') throw new Error(`${p.name} 未激活（state=${state}）`);

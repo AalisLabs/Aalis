@@ -49,13 +49,13 @@ async function boot() {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
-  await app.plugin(createMockLLMPlugin({ responses: [callHold, { content: '好' }] }));
-  await app.plugin(toolsPlugin, {});
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(sessionManagerPlugin);
-  await app.plugin(sessionSettingsPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(agentPlugin, { systemPrompt: 'test' });
+  await app.plugins.register(createMockLLMPlugin({ responses: [callHold, { content: '好' }] }));
+  await app.plugins.register(toolsPlugin, {});
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(sessionSettingsPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
   for (const name of [toolsPlugin.name, agentPlugin.name]) {
     expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
   }

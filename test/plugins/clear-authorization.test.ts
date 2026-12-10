@@ -36,11 +36,11 @@ async function setup() {
   const { app } = hostedApp();
   apps.push(app);
   await registerHubs(app);
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(gatewayPlugin);
-  await app.plugin(commandsPlugin);
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(gatewayPlugin);
+  await app.plugins.register(commandsPlugin);
   app.bind({ provide }).provide.use(storage, memoryStorage().service as never);
-  await app.plugin(authorityPlugin);
+  await app.plugins.register(authorityPlugin);
   for (const p of [gatewayPlugin, commandsPlugin, authorityPlugin]) {
     const state = app.plugins.getPlugin(p.name)?.state;
     if (state !== 'active') throw new Error(`${p.name} 未激活（state=${state}）`);

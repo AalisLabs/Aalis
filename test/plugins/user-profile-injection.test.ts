@@ -29,13 +29,13 @@ async function boot() {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
-  await app.plugin(stepModelPlugin(new StepModel(() => ({ content: '好' }))));
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(stepModelPlugin(new StepModel(() => ({ content: '好' }))));
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
   // agent 的必需依赖
-  await app.plugin(sessionManagerPlugin);
-  await app.plugin(agentPlugin, { systemPrompt: 'test' });
-  await app.plugin(userProfilePlugin, { extractEveryNMessages: 0 });
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
+  await app.plugins.register(userProfilePlugin, { extractEveryNMessages: 0 });
   for (const { name } of [agentPlugin, userProfilePlugin]) {
     expect(app.plugins.getPlugin(name)?.state, name).toBe('active');
   }

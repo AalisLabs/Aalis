@@ -78,14 +78,14 @@ async function boot({
   const app = new App({ logger: silent });
   apps.push(app);
   await registerHubs(app);
-  await app.plugin(memoryInMemory);
+  await app.plugins.register(memoryInMemory);
   const mem = app.bind({ memory }).memory.use;
   if (withSessions) {
     await seedRooms(mem, { [G1]: '<群一>', [G2]: '<群二>', [PB]: '<B>', [X1]: '<别的平台的群>' });
-    await app.plugin(sessionValuesPlugin(sessionValues, platformValues));
-    await app.plugin(sessionManagerPlugin);
+    await app.plugins.register(sessionValuesPlugin(sessionValues, platformValues));
+    await app.plugins.register(sessionManagerPlugin);
   }
-  await app.plugin(userRelationPlugin, {
+  await app.plugins.register(userRelationPlugin, {
     extractionEnabled: false,
     toolsEnabled: false,
     commandsEnabled: false,
@@ -476,11 +476,11 @@ async function relationHost(hostConfig: Record<string, unknown> = {}, users: Rec
   );
   const registry = new CommandRegistry(silent, host.authority, ref());
   host.provide.use(commands, registry as never);
-  await app.plugin(memoryInMemory);
+  await app.plugins.register(memoryInMemory);
   const mem = app.bind({ memory }).memory.use;
   await seedRooms(mem, { [G1]: '<群一>', [G2]: '<群二>', [PB]: '<B>', [X1]: '<别的平台的群>' });
-  await app.plugin(toolsPlugin, {});
-  await app.plugin(authorityPlugin, {});
+  await app.plugins.register(toolsPlugin, {});
+  await app.plugins.register(authorityPlugin, {});
   await registerFromDoc(app, store, sessionManagerPlugin);
   await registerFromDoc(app, store, sessionSettingsPlugin);
   await registerFromDoc(app, store, userRelationPlugin);

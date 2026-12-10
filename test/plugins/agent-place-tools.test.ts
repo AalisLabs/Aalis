@@ -35,13 +35,15 @@ async function boot() {
   apps.push(app);
   await registerHubs(app);
   const recorder: ChatModelRequest[] = [];
-  await app.plugin(createMockLLMPlugin({ contextLength: 1_000_000, responses: [{ content: '好' }], recorder }));
-  await app.plugin(toolsPlugin, {});
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(sessionManagerPlugin);
-  await app.plugin(sessionSettingsPlugin);
-  await app.plugin(agentPlugin, { systemPrompt: 'test' });
+  await app.plugins.register(
+    createMockLLMPlugin({ contextLength: 1_000_000, responses: [{ content: '好' }], recorder }),
+  );
+  await app.plugins.register(toolsPlugin, {});
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(sessionSettingsPlugin);
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
   const host = app.bind({ agent: agentService, tools, events, sessionManager, sessionSettings });
   const sm = host.sessionManager.use;
   const { workspace } = sm.addWorkspace('/zz-project');

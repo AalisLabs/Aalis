@@ -43,7 +43,7 @@ async function serverEnvUnder(networkConfig: Record<string, unknown>, env: Recor
   apps.push(app);
   app.bind({ provide }).provide.use(tools, makeToolRegistry(silent));
   await registerNetwork(app, networkConfig);
-  await app.plugin(mcpClient, { servers: [{ id: 'zz', command: 'zz-mcp-server', env }] });
+  await app.plugins.register(mcpClient, { servers: [{ id: 'zz', command: 'zz-mcp-server', env }] });
   expect(spawned).toHaveLength(1);
   return spawned[0].env;
 }

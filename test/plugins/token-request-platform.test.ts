@@ -47,7 +47,7 @@ async function boot() {
   app = new App({ logger: silentLogger() });
   await registerHubs(app);
   const mockLLM = createMockLLMPlugin({});
-  await app.plugin(mockLLM);
+  await app.plugins.register(mockLLM);
   await app.plugins.register(memoryInMemory, {});
   await app.plugins.register(messageArchive, { debugLogs: false });
   await app.plugins.register(sessionManagerPlugin, {});
@@ -80,7 +80,7 @@ describe('token:request 的平台归属', () => {
   it('IM 房间缺省 platform：按会话记下的出生平台归属，子会话取根会话的，不查已注册的适配器', async () => {
     // 建档按 onebot 适配器的类型声明记下聊天窗口；建完停用它：出生平台是建档时记下的字段，适配器不在时同样按它
     const { seen, host } = await boot();
-    await app.plugin(adapterPlugin('zz-onebot', { platform: 'onebot', sessionTypes: ONEBOT_TYPES }));
+    await app.plugins.register(adapterPlugin('zz-onebot', { platform: 'onebot', sessionTypes: ONEBOT_TYPES }));
     const room = await openRoom(host.sessionManager.use, 'onebot:10000:group:20001');
     await app.plugins.disable('zz-onebot');
     const task = await host.sessionManager.use.createChildSession(room);
@@ -108,7 +108,7 @@ describe('token 日志节流状态随会话删除清理', () => {
     app = new App({ logger: new DefaultLogger('app', 'info', logHub) });
     await registerHubs(app);
     const mockLLM = createMockLLMPlugin({});
-    await app.plugin(mockLLM);
+    await app.plugins.register(mockLLM);
     await app.plugins.register(memoryInMemory, {});
     await app.plugins.register(messageArchive, { debugLogs: false });
     // agent 的必需依赖

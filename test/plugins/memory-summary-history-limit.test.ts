@@ -41,11 +41,11 @@ async function setup(summaryLLM = fakeSummaryLLM()) {
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks, memory, sessionManager, compression });
-  await app.plugin(memoryInMemory);
-  await app.plugin(messageArchive, { debugLogs: false });
-  await app.plugin(sessionManagerPlugin);
+  await app.plugins.register(memoryInMemory);
+  await app.plugins.register(messageArchive, { debugLogs: false });
+  await app.plugins.register(sessionManagerPlugin);
   host.provide.use(llm, summaryLLM.model);
-  await app.plugin(memorySummary);
+  await app.plugins.register(memorySummary);
   expect(app.plugins.getPlugin(memorySummary.name)?.state, `${memorySummary.name} 未激活`).toBe('active');
   const statuses: string[] = [];
   host.events.use.on('session:step', info => void statuses.push(`${info.sessionId}:${info.status}`));

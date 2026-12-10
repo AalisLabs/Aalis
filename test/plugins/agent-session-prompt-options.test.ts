@@ -50,15 +50,17 @@ describe('会话级提示选项：真实回合与 token:request 快照', () => {
     app = new App({ logger: silentLogger() });
     await registerHubs(app);
     provideHostPaths(app, base);
-    await app.plugin(storageLocalPlugin, {});
+    await app.plugins.register(storageLocalPlugin, {});
     const recorder: ChatModelRequest[] = [];
-    await app.plugin(createMockLLMPlugin({ responses: [{ content: '{"mood":"平静","message":"好"}' }], recorder }));
-    await app.plugin(memoryInMemoryPlugin);
-    await app.plugin(messageArchivePlugin, { debugLogs: false });
-    await app.plugin(sessionManagerPlugin, {});
-    await app.plugin(sessionSettingsPlugin, {});
-    await app.plugin(personaPlugin, { timeInjection: false });
-    await app.plugin(agentPlugin, { systemPrompt, trimThresholdRatio });
+    await app.plugins.register(
+      createMockLLMPlugin({ responses: [{ content: '{"mood":"平静","message":"好"}' }], recorder }),
+    );
+    await app.plugins.register(memoryInMemoryPlugin);
+    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+    await app.plugins.register(sessionManagerPlugin, {});
+    await app.plugins.register(sessionSettingsPlugin, {});
+    await app.plugins.register(personaPlugin, { timeInjection: false });
+    await app.plugins.register(agentPlugin, { systemPrompt, trimThresholdRatio });
     for (const id of [storageLocalPlugin.name, sessionManagerPlugin.name, personaPlugin.name, agentPlugin.name]) {
       const state = app.plugins.getPlugin(id)?.state;
       if (state !== 'active') throw new Error(`插件 ${id} 未激活（state=${state}）`);

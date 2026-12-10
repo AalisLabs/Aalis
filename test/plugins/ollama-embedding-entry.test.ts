@@ -35,7 +35,7 @@ async function registeredEntries(caps: Record<string, string[] | null>, config: 
   provideEvents(app);
   await registerNetwork(app);
   const host = app.bind({ llm });
-  await app.plugin(ollama, { baseUrl: 'http://127.0.0.1:11434', ...config });
+  await app.plugins.register(ollama, { baseUrl: 'http://127.0.0.1:11434', ...config });
   // 插件没激活时 entry 表恒空，`toEqual([...])` 只会红在"少了谁"上；先点名真实原因。
   if (app.plugins.getPlugin('@aalis/plugin-llm-ollama')?.state !== 'active')
     throw new Error('plugin-llm-ollama 未激活');

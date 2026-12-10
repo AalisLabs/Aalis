@@ -42,11 +42,11 @@ async function boot() {
   apps.push(app);
   await registerHubs(app);
   const model = new StepModel(() => ({ content: '已回复' }));
-  await app.plugin(memoryPlugin);
-  await app.plugin(sessionManagerPlugin);
-  await app.plugin(archivePlugin, { debugLogs: false });
-  await app.plugin(stepModelPlugin(model));
-  await app.plugin(agentPlugin);
+  await app.plugins.register(memoryPlugin);
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(archivePlugin, { debugLogs: false });
+  await app.plugins.register(stepModelPlugin(model));
+  await app.plugins.register(agentPlugin);
   expect(app.plugins.getPlugin(agentPlugin.name)?.state).toBe('active');
   const host = app.bind({ agent, memory, events });
   const replies: string[] = [];

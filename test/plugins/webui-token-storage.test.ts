@@ -38,8 +38,8 @@ describe('webui-server 的 token 与访问凭据文件', () => {
     return /^Token: (.+)$/m.exec(readFileSync(accessFile(), 'utf-8'))?.[1];
   };
 
-  const storageLocal = () => app.plugin(storageLocalPlugin);
-  const webui = () => app.plugin(webuiServerPlugin, { port, host: '127.0.0.1', autoOpen: false });
+  const storageLocal = () => app.plugins.register(storageLocalPlugin);
+  const webui = () => app.plugins.register(webuiServerPlugin, { port, host: '127.0.0.1', autoOpen: false });
 
   /** `?token=` 一键登录的状态码：302 = token 被认，401 = 不认 */
   const loginStatus = async (token: string): Promise<number> =>

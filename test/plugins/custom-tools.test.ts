@@ -172,8 +172,8 @@ async function start({
     q: await project(q),
     plain: (await sm.createSession({}, { createdFrom: 'webui' })).id,
   };
-  await app.plugin(otherTools);
-  await app.plugin(customToolsPlugin, config);
+  await app.plugins.register(otherTools);
+  await app.plugins.register(customToolsPlugin, config);
   /** 激活刚完成、还没有任何回合时登记着的 */
   const atStart = [...specs.keys()];
   for (const id of Object.values(sessions)) await turn(bound.hooks, id);

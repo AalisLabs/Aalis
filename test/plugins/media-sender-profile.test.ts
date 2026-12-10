@@ -41,13 +41,13 @@ describe('plugin-media: 识图不带发送者画像', () => {
       async delete() {},
     } as never);
     await registerNetwork(app);
-    await app.plugin(memoryInMemory);
+    await app.plugins.register(memoryInMemory);
     const prompts: string[] = [];
     const eye = visionLLM('zz/vision', req => {
       prompts.push(String(req.messages[0].content));
       return '<描述>';
     });
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz',
         uses: { provide },
@@ -56,7 +56,7 @@ describe('plugin-media: 识图不带发送者画像', () => {
         },
       }),
     );
-    await app.plugin(media, { visionModel: { provider: 'zz', model: 'vision' } });
+    await app.plugins.register(media, { visionModel: { provider: 'zz', model: 'vision' } });
     if (app.plugins.getPlugin(media.name)?.state !== 'active') throw new Error('plugin-media 未激活');
     await host.memory.use.saveMetadata('user:profile', 'onebot:u1', {
       facts: [{ id: 'f1', text: '<画像事实>', temporality: 'permanent', observedAt: 1, updatedAt: 1 }],

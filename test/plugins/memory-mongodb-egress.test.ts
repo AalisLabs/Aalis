@@ -46,7 +46,7 @@ async function activate(uri: string): Promise<{ failure: unknown; proxy: FakeEgr
     egresses: [{ name: 'fake', url: proxy.url }],
     instanceEgress: [{ instance: memoryMongo.name, egress: 'fake' }],
   });
-  await app.plugin(memoryMongo, { uri });
+  await app.plugins.register(memoryMongo, { uri });
   return { failure: app.plugins.getStatus().find(s => s.instanceId === memoryMongo.name)?.failure, proxy };
 }
 

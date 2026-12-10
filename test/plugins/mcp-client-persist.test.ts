@@ -223,7 +223,9 @@ describe('mcp-client 自服务开关落盘', () => {
     registry.setExecutionGuard(async () => ({ ok: true }));
     host.provide.use(tools, registry);
     await registerNetwork(app);
-    await app.plugin(mcpClient, { servers: [{ id: 'a', command: 'aalis-test-missing-mcp-command', enabled: false }] });
+    await app.plugins.register(mcpClient, {
+      servers: [{ id: 'a', command: 'aalis-test-missing-mcp-command', enabled: false }],
+    });
     await pluginsSettled(app);
     expect(app.plugins.getPlugin(NAME)?.state).toBe('active');
     // reload 会拆掉重建、插件状态随之变化：这之后不该再有插件状态的通知

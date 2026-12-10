@@ -18,10 +18,10 @@ describe('App.stop 关掉全部插件（规则 3、16、17）', () => {
           caps.lifecycle.use.onDispose(() => void closed.push(name));
         },
       });
-    await app.plugin(mk('solo'));
-    await app.plugin(mk('a', A));
-    await app.plugin(mk('b', B, { a: A }));
-    await app.plugin(mk('c', undefined, { b: B }));
+    await app.plugins.register(mk('solo'));
+    await app.plugins.register(mk('a', A));
+    await app.plugins.register(mk('b', B, { a: A }));
+    await app.plugins.register(mk('c', undefined, { b: B }));
     expect(app.plugins.getStatus().map(p => p.state)).toEqual(['active', 'active', 'active', 'active']);
     const lookup = app.bind({ services }).services;
     await app.stop();

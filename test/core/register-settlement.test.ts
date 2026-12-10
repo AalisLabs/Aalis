@@ -37,10 +37,10 @@ describe('register 的 resolve 语义（规则 6、15）', () => {
     const trace: string[] = [];
     const app = new App({ logger: silentLogger() });
     const g = gatedModule('slow', trace);
-    const registering = app.plugin(g.module);
+    const registering = app.plugins.register(g.module);
     await g.entered;
 
-    await app.plugin(definePlugin({ name: 'fast', apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'fast', apply() {} }));
     expect(app.plugins.getPlugin('fast')?.state).toBe('active');
     expect(app.plugins.getPlugin('slow')?.state).toBe('activating');
     expect(trace).toEqual(['slow:enter']);
@@ -56,7 +56,7 @@ describe('register 的 resolve 语义（规则 6、15）', () => {
     const app = new App({ logger: silentLogger() });
     const inner = definePlugin({ name: 'inner', apply() {} });
     let seen: string | undefined;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'outer',
         uses: { plugins: pluginsService },

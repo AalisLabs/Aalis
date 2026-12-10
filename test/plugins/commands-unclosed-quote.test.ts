@@ -32,17 +32,17 @@ async function setup(platform: NodeJS.Platform = process.platform) {
   await registerHubs(app);
   // 权限插件必需存储
   app.bind({ provide }).provide.use(storage, memoryStorage().service as never);
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(gatewayPlugin);
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(gatewayPlugin);
   const actual = Object.getOwnPropertyDescriptor(process, 'platform');
   Object.defineProperty(process, 'platform', { ...actual, value: platform });
   try {
-    await app.plugin(commandsPlugin);
+    await app.plugins.register(commandsPlugin);
     await pluginsSettled(app);
   } finally {
     Object.defineProperty(process, 'platform', actual ?? {});
   }
-  await app.plugin(authorityPlugin);
+  await app.plugins.register(authorityPlugin);
   await pluginsSettled(app);
   const host = app.bind({ events, hooks, commands });
   const ran: string[] = [];

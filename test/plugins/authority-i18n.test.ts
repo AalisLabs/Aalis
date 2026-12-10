@@ -64,7 +64,7 @@ async function setup() {
   const host = app.bind({ provide, events, commands, gateway, sessionSettings, tools });
   host.provide.use(storage, memoryStorage(new Map()));
   // 房间要在会话管理读表之前预置进记忆后端
-  await app.plugin(memoryInMemory);
+  await app.plugins.register(memoryInMemory);
   await seedRooms(app.bind({ memory }).memory.use, Object.fromEntries(ROOMS.map(id => [id, id])));
   const plugins = [
     sessionManagerPlugin,
@@ -75,7 +75,7 @@ async function setup() {
     authorityPlugin,
     i18nPlugin,
   ];
-  await Promise.all(plugins.map(definition => app.plugin(definition, {})));
+  await Promise.all(plugins.map(definition => app.plugins.register(definition, {})));
   await pluginsSettled(app);
   for (const { name } of [memoryInMemory, ...plugins]) {
     const state = app.plugins.getPlugin(name)?.state;
@@ -196,10 +196,16 @@ describe('权限页与 users.json 读不出的提示按全局层的语言', () =
       setExecutionGuard: () => {},
     } as never);
     await registerHubs(app);
-    await app.plugin(i18nPlugin);
-    await app.plugin(authorityPlugin);
+    await app.plugins.register(i18nPlugin);
+    await app.plugins.register(authorityPlugin);
     await registerNetwork(app);
-    await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
+    await app.plugins.register(webuiServer, {
+      port,
+      host: '127.0.0.1',
+      autoOpen: false,
+      tokenMode: 'fixed',
+      fixedToken: TOKEN,
+    });
     await pluginsSettled(app);
     await waitListening(port);
     const request = async (path: string, init: RequestInit = {}) =>

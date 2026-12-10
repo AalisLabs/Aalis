@@ -69,8 +69,8 @@ describe('合并转发媒体落盘按 URI 路由（真实 storage-local 多根�
     // attachments 根映射到数据目录的 attachments/
     await app.plugins.register(storageLocalPlugin);
     expect(app.plugins.getPlugin(storageLocalPlugin.name)?.state, 'storage-local 未激活').toBe('active');
-    await app.plugin(memoryInMemory);
-    await app.plugin(sessionManagerPlugin);
+    await app.plugins.register(memoryInMemory);
+    await app.plugins.register(sessionManagerPlugin);
     ({ storage: storageRef, sessionAttachments: attachmentsRef } = app.bind({ storage, sessionAttachments }));
   });
 

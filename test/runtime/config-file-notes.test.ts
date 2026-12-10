@@ -71,7 +71,8 @@ function world(yaml: string) {
     text: () => readFileSync(path, 'utf-8'),
     /** 文件被重写就换一个 inode（写临时文件再 rename） */
     inode: () => statSync(path).ino,
-    register: (definition = plugin) => app.plugin(definition, store.getPluginConfig(definition.name), definition.name),
+    register: (definition = plugin) =>
+      app.plugins.register(definition, store.getPluginConfig(definition.name), definition.name),
   };
 }
 

@@ -45,7 +45,7 @@ async function search(links: string[]): Promise<string> {
     registerGroup: () => () => {},
   } as never);
   await registerNetwork(app);
-  await app.plugin(serper, { apiKey: '<密钥>' });
+  await app.plugins.register(serper, { apiKey: '<密钥>' });
   return handlers.get('web_search')!({ query: '<关键词>', numResults: links.length }, toolContext({ sessionId: 's' }));
 }
 

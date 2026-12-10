@@ -24,7 +24,7 @@ const tick = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 describe('App.stopping（规则 16）', () => {
   it('运行中是 false，单独停用、重启插件不改它；stop() 返回之前已是 true，停完之后不变', async () => {
     const app = world();
-    await app.plugin(definePlugin({ name: 'p', apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'p', apply() {} }));
     expect(app.stopping).toBe(false);
     await app.plugins.reload('p');
     await app.plugins.disable('p');
@@ -38,7 +38,7 @@ describe('App.stopping（规则 16）', () => {
   it('停机一开始就读得到：仍在初始化的插件在取消信号的监听器里读到 true', async () => {
     const app = world();
     let atAbort: boolean | undefined;
-    void app.plugin(
+    void app.plugins.register(
       definePlugin({
         name: 'initializing',
         uses: { lifecycle },
@@ -61,7 +61,7 @@ describe('lifecycle 不带应用整体的状态', () => {
   it('插件与宿主根拿到的 lifecycle 都只有 id、signal、onDispose', async () => {
     const app = world();
     let members: string[] | undefined;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'p',
         uses: { lifecycle },

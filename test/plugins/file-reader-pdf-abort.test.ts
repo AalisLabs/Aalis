@@ -103,7 +103,7 @@ async function uploaded(data: Buffer, sessionId = GROUP, agentSignal = new Abort
     registerGroup: () => () => {},
   } as never);
   await registerNetwork(app);
-  await app.plugin(fileReaderPlugin, {});
+  await app.plugins.register(fileReaderPlugin, {});
   const message: IncomingMessage = {
     content: '看看这个',
     sessionId,

@@ -10,5 +10,5 @@ import { sessionValuesPlugin } from './session-settings.js';
 export async function provideSchedulerDeps(app: App, { agent: withAgent = true } = {}): Promise<void> {
   provideGateway(app);
   if (withAgent) provideAgent(app.bind({ provide }).provide.use);
-  await app.plugin(sessionValuesPlugin({}));
+  await app.plugins.register(sessionValuesPlugin({}));
 }

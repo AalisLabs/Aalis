@@ -85,8 +85,8 @@ async function setup(decide: (n: number) => ChatResponse, { rows = 40, columns =
     (request): ChatResponse =>
       request.tools ? decide(model.requests.filter(each => each.tools).length) : { content: '<标题>' },
   );
-  await app.plugin(stepModelPlugin(model));
-  await app.plugin(memoryInMemoryPlugin);
+  await app.plugins.register(stepModelPlugin(model));
+  await app.plugins.register(memoryInMemoryPlugin);
   provideHostPaths(app, home);
   const host = app.bind({ provide, events, tools, sessionManager, approvals, messageArchive });
   host.provide.use(storage, memoryStorage(new Map(), home));
@@ -102,10 +102,10 @@ async function setup(decide: (n: number) => ChatResponse, { rows = 40, columns =
     },
     clear: async () => {},
   });
-  await app.plugin(toolsPlugin, {});
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(gatewayPlugin);
-  await app.plugin(agentPlugin, { systemPrompt: 'test' });
+  await app.plugins.register(toolsPlugin, {});
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(gatewayPlugin);
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
   const probeGate = deferred<void>();
   host.tools.use.register({
     definition: {
@@ -150,9 +150,9 @@ async function setup(decide: (n: number) => ChatResponse, { rows = 40, columns =
     },
     policy: OPEN,
   });
-  await app.plugin(sessionManagerPlugin, {});
-  await app.plugin(sessionSettingsPlugin, {});
-  await app.plugin(sessionServerPlugin, {});
+  await app.plugins.register(sessionManagerPlugin, {});
+  await app.plugins.register(sessionSettingsPlugin, {});
+  await app.plugins.register(sessionServerPlugin, {});
   await pluginsSettled(app);
   for (const definition of [agentPlugin, gatewayPlugin, sessionServerPlugin]) {
     const state = app.plugins.getPlugin(definition.name)?.state;

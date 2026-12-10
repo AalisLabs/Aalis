@@ -92,8 +92,8 @@ async function setup({ registry = true }: { registry?: boolean } = {}) {
   homes.push(home);
   provideHostPaths(app, home);
   await registerHubs(app);
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
   const host = app.bind({ provide, events, hooks, tools, backgroundTasks, sessionManager, sessionProtocol });
   host.provide.use(storage, memoryStorage(new Map(), home));
 
@@ -118,10 +118,10 @@ async function setup({ registry = true }: { registry?: boolean } = {}) {
     idle: async () => {},
   };
   host.provide.use(agent, agentDouble);
-  if (registry) await app.plugin(toolsPlugin, {});
-  await app.plugin(sessionManagerPlugin, {});
-  if (registry) await app.plugin(sessionSettingsPlugin, {});
-  await app.plugin(sessionServerPlugin, {});
+  if (registry) await app.plugins.register(toolsPlugin, {});
+  await app.plugins.register(sessionManagerPlugin, {});
+  if (registry) await app.plugins.register(sessionSettingsPlugin, {});
+  await app.plugins.register(sessionServerPlugin, {});
   for (const name of [sessionManagerPlugin.name, sessionServerPlugin.name, ...(registry ? [toolsPlugin.name] : [])]) {
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);
@@ -568,18 +568,18 @@ async function setupWithAgent(responses: ChatResponse[]) {
   homes.push(home);
   provideHostPaths(app, home);
   await registerHubs(app);
-  await app.plugin(createMockLLMPlugin({ responses }));
-  await app.plugin(toolsPlugin, {});
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(agentPlugin, { systemPrompt: 'test' });
+  await app.plugins.register(createMockLLMPlugin({ responses }));
+  await app.plugins.register(toolsPlugin, {});
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
   const host = app.bind({ provide, tools, backgroundTasks, agent, sessionManager, sessionProtocol, memory });
   host.provide.use(storage, memoryStorage(new Map(), home));
   const runs: Run[] = [];
   registerBackgroundTool(host, runs);
-  await app.plugin(sessionManagerPlugin, {});
-  await app.plugin(sessionSettingsPlugin, {});
-  await app.plugin(sessionServerPlugin, {});
+  await app.plugins.register(sessionManagerPlugin, {});
+  await app.plugins.register(sessionSettingsPlugin, {});
+  await app.plugins.register(sessionServerPlugin, {});
   await pluginsSettled(app);
   const sm = host.sessionManager.use;
   const s = await sm.createSession({ name: 'S' });

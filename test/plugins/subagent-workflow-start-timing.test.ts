@@ -73,7 +73,7 @@ async function boot(files: MemoryFiles, slow = false) {
     nextFireTime: () => null,
   } as never);
   // tools 的必需依赖：会话设置的替身，各会话没有自己的值
-  await instance.plugin(sessionValuesPlugin({}));
+  await instance.plugins.register(sessionValuesPlugin({}));
   await instance.plugins.register(toolsPlugin, {});
   host.tools.use.setExecutionGuard(async () => ({ ok: true }));
   /** 调一个工具，结果按 JSON 读 */

@@ -58,7 +58,7 @@ async function start(app: App, setup?: (app: App) => Promise<void>) {
   const port = await freePort();
   await setup?.(app);
   await registerNetwork(app);
-  await app.plugin(webuiServerPlugin, { ...WEBUI_CONFIG, port });
+  await app.plugins.register(webuiServerPlugin, { ...WEBUI_CONFIG, port });
   await waitListening(port);
   return port;
 }
@@ -148,7 +148,7 @@ describe('/admin 管理面推送', () => {
   it('插件停用与启用之后都推 plugins.changed', async () => {
     const probePlugin = definePlugin({ name: 'admin-probe-plugin', apply() {} });
     const app = quietApp();
-    const port = await start(app, async app => void (await app.plugin(probePlugin)));
+    const port = await start(app, async app => void (await app.plugins.register(probePlugin)));
     const a = await openAdmin(port);
 
     await app.plugins.disable(probePlugin.name);
@@ -218,7 +218,7 @@ describe('/admin 管理面推送', () => {
       },
     });
     const { app } = hostedApp();
-    const port = await start(app, async app => void (await app.plugin(client)));
+    const port = await start(app, async app => void (await app.plugins.register(client)));
     const a = await openAdmin(port);
 
     const res = await fetch(`http://127.0.0.1:${port}/api/services/webui-client/prefer`, {
@@ -255,7 +255,7 @@ describe('/admin 管理面推送', () => {
       child: () => logger,
     };
     const app = quietApp({ logger });
-    const port = await start(app, async app => void (await app.plugin(clientOf('zz-client-late-seat', 'B'))));
+    const port = await start(app, async app => void (await app.plugins.register(clientOf('zz-client-late-seat', 'B'))));
     // 开门之前的插件变化不重挂：启动只挂一次
     expect(mounts).toHaveLength(1);
     const a = await openAdmin(port);
@@ -272,11 +272,11 @@ describe('/admin 管理面推送', () => {
     expect(await mark()).toBe('B');
 
     // 同优先级按位次：实例名排在前面的后来者胜出
-    expect(await change(() => app.plugin(clientOf('aa-client-early-seat', 'A')))).toBe('A');
+    expect(await change(() => app.plugins.register(clientOf('aa-client-early-seat', 'A')))).toBe('A');
     await vi.waitFor(() => expect(a.count('client.reload')).toBe(1));
 
     // 胜者没换的插件变化不重挂
-    expect(await change(() => app.plugin(definePlugin({ name: 'zz-unrelated', apply() {} })))).toBe('A');
+    expect(await change(() => app.plugins.register(definePlugin({ name: 'zz-unrelated', apply() {} })))).toBe('A');
     expect(a.count('client.reload')).toBe(1);
 
     expect(await change(() => app.plugins.disable('aa-client-early-seat'))).toBe('B');
@@ -288,7 +288,7 @@ describe('/admin 管理面推送', () => {
     expect(a.count('client.reload')).toBe(2);
     expect(orphaned).toEqual([`已没有前端提供者（webui-client），仍在托管最后挂上的前端目录: ${dirOf.B}`]);
     // 还是一家不剩时的别的插件变化不再告警
-    await change(() => app.plugin(definePlugin({ name: 'zz-unrelated-later', apply() {} })));
+    await change(() => app.plugins.register(definePlugin({ name: 'zz-unrelated-later', apply() {} })));
     expect(orphaned).toHaveLength(1);
     // 又有了提供者之后再一家不剩：再告警一次
     expect(await change(() => app.plugins.enable('aa-client-early-seat'))).toBe('A');
@@ -307,7 +307,7 @@ describe('/admin 管理面推送', () => {
     expect(warns.some(line => line.includes('未发现任何前端'))).toBe(true);
     const a = await openAdmin(port);
     const before = a.count('plugins.changed');
-    await app.plugin(definePlugin({ name: 'zz-unrelated', apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'zz-unrelated', apply() {} }));
     await pluginsSettled(app);
     await vi.waitFor(() => expect(a.count('plugins.changed')).toBeGreaterThan(before));
     expect(warns.filter(line => line.includes('前端提供者'))).toEqual([]);

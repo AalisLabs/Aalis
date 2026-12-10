@@ -65,13 +65,13 @@ async function activate(plugin: PluginDefinition, config: Record<string, unknown
   host.provide.use(hooks, new HookRegistry());
   host.provide.use(contributions, new ContributionRegistry());
   // todo-list 的必需依赖
-  await app.plugin(memoryInMemoryPlugin);
+  await app.plugins.register(memoryInMemoryPlugin);
   // office 的必需依赖（触及只要在场：用例不调工具）
   await registerNetwork(app);
   host.provide.use(reach, {} as never);
   // subagent 的必需依赖（编排的触发器经它订阅；用例不调）
   host.provide.use(cronEngine, {} as never);
-  await app.plugin(plugin, config);
+  await app.plugins.register(plugin, config);
   await pluginsSettled(app);
   return { entry: app.plugins.getPlugin(plugin.name), calls };
 }

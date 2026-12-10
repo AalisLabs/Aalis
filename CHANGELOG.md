@@ -161,6 +161,7 @@
 - @aalis/core：描述符的 `bind` 抛错时，它已经经 `registrar` 登记的各项当场撤掉，错误照旧抛给装配或取用的一方；原先这些登记留到使用方关闭。
 - @aalis/core：`apply` 交回的 Promise 实例上另挂了 `then` 的，初始化什么时候落定按这个 `then` 算，关闭等它落定才清理；原先关闭可能不等 `apply` 落定。
 - @aalis/core（破坏性）：`defineService` 不再检查 `name` 是不是字符串、`bind` 是不是函数（这两种入参违反它的声明类型）；空串与纯空白的 `name` 照旧抛错。
+- @aalis/core（破坏性）：删 `App.plugin()`。它与 `app.plugins.register()` 是同一件事，登记插件改用后者，参数与返回值相同。
 - @aalis/core：清理开始之后才登记的 `onDispose` 当场执行时记的 warn 换了说法：「DisposableChain: 已过了这一段，迟到登记的清理 … 就地执行」改为「激活 "<id>" 已过了这一段，迟到登记的清理 … 就地执行」，它抛错、拒绝时的两条改为「迟到登记的清理 … 撤回抛错（已忽略）」「迟到登记的清理 … 撤回拒绝（已忽略）」。执行与等待不变。
 - @aalis/core：同一服务名以不同的描述符对象登记时不再记 warn，照常登记。
 - @aalis/core（破坏性）：名字与实例 id 的写法不再由 core 管。删导出 `parseInstanceId`（改从 `@aalis/schema-config` 引）；`PluginDefinition.reusable` 的声明挪到 `@aalis/schema-config`（引了它的插件写法不变），`PluginStatusEntry` 去掉 `reusable`（从 `getPlugin(id).definition.reusable` 读）。`definePlugin` 与 `register` 不再校验 `name`、`instanceId` 的写法（空白、`__proto__` 这类键、带 `:` 的名字），不再要求多实例声明 `reusable`、实例 id 写成 `name:后缀`。实例 id 只要求没被占用：已登记过的、与宿主根的 id `root` 或位次空串相同的，记 warn「实例 id … 已被占用，跳过」并返回 false（原先重名记「插件 … 已注册，跳过」，名字是 `root` 时 `definePlugin` 抛错）。这些约定由宿主查，见下一条。

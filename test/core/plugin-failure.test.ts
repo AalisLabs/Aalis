@@ -40,7 +40,7 @@ describe('插件失败', () => {
     const app = world();
     const thrown = new Error('外层', { cause: new Error('内层') });
     const cleanup = deferred();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'broken',
         uses: { lifecycle },
@@ -68,7 +68,7 @@ describe('插件失败', () => {
   it.each(['enable', 'reload'] as const)('%s 之后重新激活成功，failure 清掉（规则 7、15）', async action => {
     const app = world();
     let attempts = 0;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'flaky',
         apply() {
@@ -86,7 +86,7 @@ describe('插件失败', () => {
 
   it('抛出 undefined（或不带值的 reject）时 failure 换成说明它的 Error（规则 7、17）', async () => {
     const app = world();
-    await app.plugin(definePlugin({ name: 'silent', apply: () => Promise.reject() }));
+    await app.plugins.register(definePlugin({ name: 'silent', apply: () => Promise.reject() }));
     await pluginsSettled(app);
     const entry = app.plugins.getPlugin('silent')!;
     expect(entry.state).toBe('error');
@@ -96,7 +96,7 @@ describe('插件失败', () => {
 
   it('抛出 null 时 failure 就是 null，照样记着失败：换成 Error 的只有 undefined', async () => {
     const app = world();
-    await app.plugin(definePlugin({ name: 'nil', apply: () => Promise.reject(null) }));
+    await app.plugins.register(definePlugin({ name: 'nil', apply: () => Promise.reject(null) }));
     await pluginsSettled(app);
     const entry = app.plugins.getPlugin('nil')!;
     expect(entry.state).toBe('error');
@@ -105,7 +105,7 @@ describe('插件失败', () => {
 
   it('disable 清掉上一次的失败', async () => {
     const app = world();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'broken',
         apply() {
@@ -121,7 +121,7 @@ describe('插件失败', () => {
     const app = world();
     const dep = defineService<object>('t:failure-dep');
     const off = app.bind({ provide }).provide.use(dep, {});
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'flaky',
         uses: { dep },
@@ -142,12 +142,12 @@ describe('插件失败', () => {
   it('激活失败的那次 apply 里登记的插件照常激活（规则 6、7）', async () => {
     const app = world();
     let late: Promise<unknown> | undefined;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'failing',
         async apply() {
           await null;
-          late = accepted(app.plugin(definePlugin({ name: 'late', apply() {} })));
+          late = accepted(app.plugins.register(definePlugin({ name: 'late', apply() {} })));
           throw new Error('激活失败');
         },
       }),
@@ -164,7 +164,7 @@ describe('core 自己的失败带 code', () => {
     const app = world();
     const solo = defineService<object>('__t:failure-solo');
     app.bind({ provide }).provide.use(solo, {}, { exclusive: true });
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'intruder',
         uses: { provide },
@@ -184,7 +184,7 @@ describe('core 自己的失败带 code', () => {
     const host = app.bind({ provide });
     const off = host.provide.use(kv, { tag: 'a' }, { entryId: 'a' });
     let selection: { use: { tag: string }; list(): { use: { tag: string } }[] };
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'reader',
         uses: { kv: optional(kv) },
@@ -218,7 +218,7 @@ describe('展示值原样转交', () => {
 
   it('插件显示名：getStatus 原样给出', async () => {
     const app = world();
-    await app.plugin(definePlugin({ name: 'shown', displayName: display, apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'shown', displayName: display, apply() {} }));
     expect(app.plugins.getStatus().find(s => s.instanceId === 'shown')!.displayName).toBe(display);
   });
 
@@ -230,7 +230,7 @@ describe('展示值原样转交', () => {
     expect(host.services.use.inspect(labelled)[0].label).toBe(display);
     expect(host.services.use.all(labelled)[0].label).toBe(display);
     let label: unknown;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'lister',
         uses: { labelled },

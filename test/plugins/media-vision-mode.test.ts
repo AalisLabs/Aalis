@@ -362,7 +362,7 @@ async function boot(config: Record<string, unknown>, sessions: Record<string, Re
   host.provide.use(processService, {} as never);
   host.provide.use(sessionManager, sessionTableManager([]));
   host.provide.use(storage, store);
-  await app.plugin(sessionValuesPlugin(sessions));
+  await app.plugins.register(sessionValuesPlugin(sessions));
   await app.plugins.register(doctorPlugin, {});
   await registerNetwork(app);
   await app.plugins.register(

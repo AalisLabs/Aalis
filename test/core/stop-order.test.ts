@@ -26,7 +26,7 @@ describe('停机：没有依赖关系的同时关', () => {
           });
         },
       });
-    await Promise.all([app.plugin(plugin('A', 'B')), app.plugin(plugin('B', 'A'))]);
+    await Promise.all([app.plugins.register(plugin('A', 'B')), app.plugins.register(plugin('B', 'A'))]);
     await app.stop();
     expect([stateOf(app, 'A'), stateOf(app, 'B')]).toEqual(['disposed', 'disposed']);
   });
@@ -72,7 +72,7 @@ describe('停机：没有依赖关系的同时关', () => {
           uses: { lifecycle },
           apply: ({ lifecycle }) => void lifecycle.use.onDispose(cleanup('B', done.B.resolve)),
         }),
-      ].map(definition => app.plugin(definition)),
+      ].map(definition => app.plugins.register(definition)),
     );
     await pluginsSettled(app);
     expect(app.plugins.getStatus().map(status => status.state)).toEqual(['active', 'active', 'active', 'active']);
@@ -134,7 +134,7 @@ describe('随提供者一起被定下要关的使用方：彼此不排先后（�
           }),
       }),
     ];
-    for (const definition of definitions) await app.plugin(definition);
+    for (const definition of definitions) await app.plugins.register(definition);
     expect(app.plugins.getStatus().map(status => status.state)).toEqual(['active', 'active', 'active', 'active']);
     return { app, trail, withdraw: () => withdraw(), aEntered, aGate, bDone };
   }

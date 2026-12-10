@@ -59,7 +59,7 @@ async function boot(options: { removal?: Promise<void>; addDirectory?: boolean }
   };
   if (options.addDirectory === false) delete source.addDirectory;
   host.provide.use(pluginSource, source as PluginSourceService);
-  await app.plugin(customPluginsPlugin);
+  await app.plugins.register(customPluginsPlugin);
   await pluginsSettled(app);
   return { app, calls, rules, change: () => watching.change?.() };
 }

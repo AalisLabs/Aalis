@@ -72,7 +72,7 @@ async function boot(plugin: PluginDefinition, config: Record<string, unknown>, h
     readFile: async () => '转写文本',
   } as never);
   await registerNetwork(app, { policy: { blockPrivate: false } }); // 网络服务的出口策略不只放行公网地址：只为连本机的上游桩
-  await app.plugin(plugin, config);
+  await app.plugins.register(plugin, config);
   if (!host.asr.present) throw new Error(`${plugin.name} 没有注册 asr`);
   return { service: host.asr.use as ASRService, execs, disable: () => app.plugins.disable(plugin.name) };
 }

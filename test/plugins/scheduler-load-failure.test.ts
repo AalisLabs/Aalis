@@ -42,12 +42,12 @@ describe('scheduler 动态任务：加载失败后拒绝整表回写', () => {
   let base: string;
   let app: App;
 
-  const registerStorage = () => app.plugin(storageLocalPlugin);
+  const registerStorage = () => app.plugins.register(storageLocalPlugin);
   const registerScheduler = async () => {
     await provideSchedulerDeps(app);
-    await app.plugin(toolsPlugin, {});
-    await app.plugin(cronEnginePlugin, {});
-    await app.plugin(schedulerPlugin, { jobs: [] });
+    await app.plugins.register(toolsPlugin, {});
+    await app.plugins.register(cronEnginePlugin, {});
+    await app.plugins.register(schedulerPlugin, { jobs: [] });
   };
   const svcOf = (): SchedulerService => {
     const svc = app.bind({ services }).services.use.get(scheduler);

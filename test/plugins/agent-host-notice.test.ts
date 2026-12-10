@@ -69,15 +69,15 @@ async function boot(opts: { probes?: boolean } = {}) {
   apps.push(app);
   await registerHubs(app);
   const recorder: ChatModelRequest[] = [];
-  await app.plugin(createMockLLMPlugin({ responses: [{ content: '收到' }], recorder }));
-  await app.plugin(memoryInMemory);
-  await app.plugin(sessionManagerPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(createMockLLMPlugin({ responses: [{ content: '收到' }], recorder }));
+  await app.plugins.register(memoryInMemory);
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
   if (opts.probes) {
-    await app.plugin(promptProbe('p-tctx', 'tc', 'turn-context', 'TURN-CONTEXT-BLOCK'));
-    await app.plugin(promptProbe('p-hint', 'th', 'turn-hint', 'TURN-HINT-BLOCK'));
+    await app.plugins.register(promptProbe('p-tctx', 'tc', 'turn-context', 'TURN-CONTEXT-BLOCK'));
+    await app.plugins.register(promptProbe('p-hint', 'th', 'turn-hint', 'TURN-HINT-BLOCK'));
   }
-  await app.plugin(agentPlugin, { systemPrompt: 'persona' });
+  await app.plugins.register(agentPlugin, { systemPrompt: 'persona' });
   for (const name of [agentPlugin.name, messageArchivePlugin.name, ...(opts.probes ? ['p-tctx', 'p-hint'] : [])]) {
     expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
   }

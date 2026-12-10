@@ -44,8 +44,8 @@ async function extract(replies: ChatResponse[] | ((request: ChatModelRequest) =>
     return typeof replies === 'function' ? replies(request) : replies[Math.min(requests.length, replies.length) - 1];
   });
   host.provide.use(llm, { id: 'stub-model', capabilities: ['chat'], ...model, chat } as never);
-  await app.plugin(memoryInMemory);
-  await app.plugin(userProfile, { extractEveryNMessages: 1, relationIncrementWitness: 0 });
+  await app.plugins.register(memoryInMemory);
+  await app.plugins.register(userProfile, { extractEveryNMessages: 1, relationIncrementWitness: 0 });
   const said = {
     role: 'user',
     content: '我喜欢猫',

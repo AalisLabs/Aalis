@@ -33,7 +33,7 @@ it('plugin-asr-openai 的连接经它的出口', async () => {
     instanceEgress: [{ instance: asrOpenai.name, egress: 'out' }],
     policy: { blockPrivate: false, allowedPorts: [80] },
   });
-  await app.plugin(asrOpenai, { apiKey: 'k', baseUrl: 'http://192.0.2.1/v1' });
+  await app.plugins.register(asrOpenai, { apiKey: 'k', baseUrl: 'http://192.0.2.1/v1' });
   const service = app.bind({ services }).services.use.get(asr);
   if (!service) throw new Error('没有登记出语音识别服务');
 

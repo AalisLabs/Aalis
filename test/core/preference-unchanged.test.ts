@@ -46,7 +46,7 @@ describe('没变就不通知', () => {
   it('provide 的退订重复调用、激活关闭之后再调：都不再通知（规则 11；接口约定「退订」）', async () => {
     const { app, changes } = await world();
     let off!: () => void;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-pref-provider',
         uses: { provide },

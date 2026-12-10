@@ -163,7 +163,7 @@ describe('apply 交回的 thenable 接成内核自己的 Promise', () => {
     const app = new App({ logger: silentLogger() });
     const order: string[] = [];
     let settle = () => {};
-    void app.plugin(
+    void app.plugins.register(
       definePlugin({
         name: 'p',
         uses: { lifecycle },

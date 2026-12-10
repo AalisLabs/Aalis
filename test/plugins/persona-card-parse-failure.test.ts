@@ -55,8 +55,8 @@ describe('persona 坏角色卡的告警与守卫（真 fs）', () => {
     await registerHubs(app);
     provideHostPaths(app, base);
     // storage 先装：persona 要等存储在场才激活，这样登记它时就当场激活完
-    await app.plugin(storageLocal, {});
-    await app.plugin(personaPlugin, {});
+    await app.plugins.register(storageLocal, {});
+    await app.plugins.register(personaPlugin, {});
     // 停在 pending 的插件一行都不跑，日志断言会退化成「什么都没发生」的假绿
     expect(app.plugins.getPlugin(storageLocal.name)?.state, 'storage-local 未激活').toBe('active');
     expect(app.plugins.getPlugin(personaPlugin.name)?.state, 'persona 未激活').toBe('active');

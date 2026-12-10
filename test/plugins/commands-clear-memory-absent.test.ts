@@ -32,7 +32,7 @@ async function world(withMemory = true) {
   host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
   // 登记 vector 类型，记下每次 memory:clear 中间件被调用时的 scope：代表其它插件的清理是否已经发生
   const middlewareRuns: string[] = [];
-  await app.plugin(
+  await app.plugins.register(
     definePlugin({
       name: 'clear-probe',
       uses: { hooks, contributions },
@@ -45,7 +45,7 @@ async function world(withMemory = true) {
       },
     }),
   );
-  await app.plugin(commandsPlugin, {});
+  await app.plugins.register(commandsPlugin, {});
 
   async function run(name: 'clear' | 'clear.all', type?: string[]): Promise<string> {
     const cmd = host.commands.use.getAll().find(c => c.name === name);

@@ -36,7 +36,7 @@ it('WebUI 的插件市场与图片代理经它的出口', async () => {
     policy: { blockPrivate: false },
   });
   const port = await freePort();
-  await app.plugin(webuiServer, {
+  await app.plugins.register(webuiServer, {
     host: '127.0.0.1',
     port,
     autoOpen: false,

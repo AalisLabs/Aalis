@@ -101,7 +101,7 @@ describe('定义登记时取定', () => {
     const real = defineService<{ v: number }>('snapshot-real');
     const withdraw = app.bind({ provide }).provide.use(real, { v: 1 });
     const consumer = definePlugin({ name: 'needs-real', uses: { real }, apply() {} });
-    await app.plugin(consumer);
+    await app.plugins.register(consumer);
     (consumer as { uses?: object }).uses = { ghost: defineService('snapshot-ghost') };
     withdraw();
     await pluginsSettled(app);
@@ -117,7 +117,7 @@ describe('定义登记时取定', () => {
         seen = this;
       },
     } as PluginDefinition;
-    await app.plugin(definition);
+    await app.plugins.register(definition);
     expect(seen).toBe(definition);
   });
 
@@ -143,7 +143,7 @@ describe('定义登记时取定', () => {
 
   it('登记选项 disabled 只认 true：1 这类真值不算，照常激活', async () => {
     const app = makeApp();
-    const result = await app.plugin(definePlugin({ name: 'truthy', apply() {} }), undefined, undefined, {
+    const result = await app.plugins.register(definePlugin({ name: 'truthy', apply() {} }), undefined, undefined, {
       disabled: 1 as unknown as boolean,
     });
     expect(result).toBe(true);
@@ -153,7 +153,7 @@ describe('定义登记时取定', () => {
   it('改查状态交出的 uses 碰不到注册表：再查照旧，重启照常激活（接口约定「管理面」）', async () => {
     const app = makeApp();
     const svc = defineService<{ v: number }>('snapshot-provided');
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'stat',
         uses: { provide },
@@ -182,11 +182,11 @@ describe('定义登记时取定', () => {
     let inner: Promise<boolean> | undefined;
     const config = {
       get mode() {
-        inner ??= accepted(app.plugin(definition, { mode: 'inner' }));
+        inner ??= accepted(app.plugins.register(definition, { mode: 'inner' }));
         return 'outer';
       },
     };
-    const outer = await app.plugin(definition, config);
+    const outer = await app.plugins.register(definition, config);
     expect([outer, await inner]).toEqual([false, true]);
     expect(gen).toBe(1);
     expect(app.plugins.getPlugin('dup')?.config).toEqual({ mode: 'inner' });
@@ -206,11 +206,11 @@ describe('定义登记时取定', () => {
     let inner: Promise<boolean> | undefined;
     const options = {
       get disabled() {
-        inner ??= accepted(app.plugin(definition, { mode: 'inner' }));
+        inner ??= accepted(app.plugins.register(definition, { mode: 'inner' }));
         return false;
       },
     };
-    const outer = await app.plugin(definition, { mode: 'outer' }, undefined, options);
+    const outer = await app.plugins.register(definition, { mode: 'outer' }, undefined, options);
     expect([outer, await inner]).toEqual([false, true]);
     expect(gen).toBe(1);
     expect(app.plugins.getPlugin('dup-options')?.config).toEqual({ mode: 'inner' });
@@ -223,7 +223,7 @@ describe('定义登记时取定', () => {
         throw new Error('选项读取失败');
       },
     };
-    expect(app.plugin(definePlugin({ name: 'odd-options', apply() {} }), {}, undefined, options)).toBe(false);
+    expect(app.plugins.register(definePlugin({ name: 'odd-options', apply() {} }), {}, undefined, options)).toBe(false);
     expect(app.plugins.getStatus()).toEqual([]);
   });
 
@@ -249,14 +249,14 @@ describe('定义登记时取定', () => {
       child(scope) {
         if (scope === 'dup-child' && !fired) {
           fired = true;
-          inner = accepted(app.plugin(definition, { mode: 'inner' }));
+          inner = accepted(app.plugins.register(definition, { mode: 'inner' }));
         }
         return logger;
       },
     };
     const app = new App({ logger });
     apps.push(app);
-    const outer = await app.plugin(definition, { mode: 'outer' });
+    const outer = await app.plugins.register(definition, { mode: 'outer' });
     expect([outer, await inner]).toEqual([false, true]);
     expect(gen).toBe(1);
     expect(app.plugins.getPlugin('dup-child')?.config).toEqual({ mode: 'inner' });
@@ -277,7 +277,7 @@ describe('定义登记时取定', () => {
     };
     const app = new App({ logger });
     apps.push(app);
-    expect(app.plugin(definePlugin({ name: 'late', apply() {} }))).toBe(false);
+    expect(app.plugins.register(definePlugin({ name: 'late', apply() {} }))).toBe(false);
     await stopping;
     expect(app.plugins.getStatus()).toEqual([]);
   });

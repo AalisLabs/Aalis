@@ -17,6 +17,7 @@ import {
   definePlugin,
   defineService,
   type Logger,
+  type PluginDefinition,
   provide,
   services,
 } from '../../packages/core/src/index.js';
@@ -177,7 +178,7 @@ const approval = (id: string, sessionId: string): Approval => ({
 });
 
 /** 给了 doc 时 App 带配置文档（host-config），extra 按文档登记；没给时没有配置文档，extra 以空配置登记 */
-async function start(extra: Parameters<App['plugin']>[0][] = [], doc?: Partial<ConfigDocument>) {
+async function start(extra: PluginDefinition[] = [], doc?: Partial<ConfigDocument>) {
   const hosted = doc && hostedApp(doc);
   const app = hosted ? hosted.app : new App({ logger: silent });
   provideEvents(app);
@@ -191,10 +192,10 @@ async function start(extra: Parameters<App['plugin']>[0][] = [], doc?: Partial<C
   apps.push(app);
   const port = await freePort();
   for (const definition of extra) {
-    await (hosted ? registerFromDoc(app, hosted.store, definition) : app.plugin(definition, {}));
+    await (hosted ? registerFromDoc(app, hosted.store, definition) : app.plugins.register(definition, {}));
   }
   await registerNetwork(app);
-  await app.plugin(webuiServerPlugin, {
+  await app.plugins.register(webuiServerPlugin, {
     host: '127.0.0.1',
     port,
     autoOpen: false,
@@ -383,7 +384,7 @@ describe('「需要处理」的读口与 attention.changed', () => {
     const entered = deferred();
     const gate = deferred();
     const { app, attention, row } = await start([patient, needy]);
-    const registering = app.plugin(slowProvider(entered.resolve, gate.promise), {});
+    const registering = app.plugins.register(slowProvider(entered.resolve, gate.promise), {});
     try {
       await entered.promise;
       expect((await attention()).map(item => item.kind === 'plugin' && item.instance)).toEqual([needy.name]);

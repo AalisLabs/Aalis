@@ -48,7 +48,7 @@ async function bootAsr(
   host.provide.use(processService, services.process as never);
   host.provide.use(storage, services.storage as never);
   await registerNetwork(app, { policy: { blockPrivate: false } }); // 网络服务的出口策略不只放行公网地址：只为连本机的测试服务
-  await app.plugin(plugin, config);
+  await app.plugins.register(plugin, config);
   const state = app.plugins.getPlugin(plugin.name)?.state;
   if (state !== 'active') throw new Error(`插件 ${plugin.name} 未激活（state=${state}）`);
   if (!host.asr.present) throw new Error('插件未注册 asr');

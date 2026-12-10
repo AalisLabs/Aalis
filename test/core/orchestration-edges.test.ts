@@ -55,8 +55,8 @@ describe('required 真环（规则 5、6）', () => {
     const a = defineService<object>('zz-oe-cyc-a');
     const b = defineService<object>('zz-oe-cyc-b');
     const applied: string[] = [];
-    await w.app.plugin(definePlugin({ name: 'outside', apply: () => void applied.push('outside') }));
-    await w.app.plugin(
+    await w.app.plugins.register(definePlugin({ name: 'outside', apply: () => void applied.push('outside') }));
+    await w.app.plugins.register(
       definePlugin({
         name: 'cyc-a',
         uses: { b, provide },
@@ -66,7 +66,7 @@ describe('required 真环（规则 5、6）', () => {
         },
       }),
     );
-    await w.app.plugin(
+    await w.app.plugins.register(
       definePlugin({
         name: 'cyc-b',
         uses: { a, provide },
@@ -83,7 +83,7 @@ describe('required 真环（规则 5、6）', () => {
     ]);
 
     // 后注册的 seed 同时补上两项：环内两者随后起来
-    await w.app.plugin(
+    await w.app.plugins.register(
       definePlugin({
         name: 'seed',
         uses: { provide },
@@ -110,7 +110,7 @@ describe('关闭先后：required 与 optional 混成的环（规则 13）', () 
     const x = defineService<object>('zz-oe-mix-x');
     const trail: string[] = [];
     const closes = (name: string) => () => void trail.push(name);
-    await w.app.plugin(
+    await w.app.plugins.register(
       definePlugin({
         name: 'seed',
         uses: { provide, lifecycle },
@@ -121,7 +121,7 @@ describe('关闭先后：required 与 optional 混成的环（规则 13）', () 
       }),
     );
     // y required s、optional 用 x 的服务；x required y 的 t：x 与 y 之间只有一边是 required
-    await w.app.plugin(
+    await w.app.plugins.register(
       definePlugin({
         name: 'y',
         uses: { s, xs: optional(x), provide, lifecycle },
@@ -131,7 +131,7 @@ describe('关闭先后：required 与 optional 混成的环（规则 13）', () 
         },
       }),
     );
-    await w.app.plugin(
+    await w.app.plugins.register(
       definePlugin({
         name: 'x',
         uses: { t, provide, lifecycle },
@@ -142,7 +142,7 @@ describe('关闭先后：required 与 optional 混成的环（规则 13）', () 
       }),
     );
     // w required t，又以更高优先级提供 s：y 与 w 互相 required
-    await w.app.plugin(
+    await w.app.plugins.register(
       definePlugin({
         name: 'w',
         uses: { t, provide, lifecycle },
@@ -169,7 +169,7 @@ describe('管理动作的幂等早退（规则 15）', () => {
   it('已启用再 enable、已禁用再 disable：直接返回 true，不重跑激活也不重复登记', async () => {
     const w = world();
     let applies = 0;
-    await w.app.plugin(definePlugin({ name: 'steady', apply: () => void applies++ }));
+    await w.app.plugins.register(definePlugin({ name: 'steady', apply: () => void applies++ }));
     expect(stateOf(w.app, 'steady')).toBe('active');
 
     expect(await w.app.plugins.enable('steady')).toBe(true);
@@ -201,7 +201,7 @@ describe('卸载在途时再 unload（规则 15）', () => {
       },
     });
     const fresh = definePlugin({ name: 'waiting', apply() {} });
-    await w.app.plugin(stale);
+    await w.app.plugins.register(stale);
     expect(stateOf(w.app, 'waiting')).toBe('active');
 
     const first = w.app.plugins.unload('waiting');
@@ -235,10 +235,10 @@ describe('卸载在途时再 unload（规则 15）', () => {
     const w = world();
     const service = defineService<object>('zz-oe-join-s');
     const withdraw = w.host.use(service, {});
-    await w.app.plugin(definePlugin({ name: 'idle', apply() {} }), undefined, undefined, { disabled: true });
+    await w.app.plugins.register(definePlugin({ name: 'idle', apply() {} }), undefined, undefined, { disabled: true });
     let again: Promise<boolean> | undefined;
     let left: unknown = 'not yet';
-    void w.app.plugin(
+    void w.app.plugins.register(
       definePlugin({
         name: 'starting',
         uses: { service, lifecycle },
@@ -284,7 +284,7 @@ describe('非 Error 抛出值的文案', () => {
   it('apply 以非 Error 值拒绝：失败的那一刻 failure 就是抛出的原值，回滚关的期间是 deactivating，关完是 error（规则 7、17）', async () => {
     const w = world();
     const gate = deferred();
-    await w.app.plugin(
+    await w.app.plugins.register(
       definePlugin({
         name: 'odd-apply',
         uses: { lifecycle },
@@ -331,8 +331,8 @@ describe('评估的合并', () => {
     app.plugins.watch(() => {});
     counting.mockRestore();
     // 两条登记都缺 svc、不起激活：评估只由这两次登记请求
-    void app.plugin(definePlugin({ name: 'first', uses: { svc }, apply() {} }));
-    void app.plugin(definePlugin({ name: 'second', uses: { svc }, apply() {} }));
+    void app.plugins.register(definePlugin({ name: 'first', uses: { svc }, apply() {} }));
+    void app.plugins.register(definePlugin({ name: 'second', uses: { svc }, apply() {} }));
     await pluginsSettled(app);
     expect([stateOf(app, 'first'), stateOf(app, 'second')]).toEqual(['pending', 'pending']);
     expect(evaluations).toBe(1);

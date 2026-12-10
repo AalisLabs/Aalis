@@ -230,10 +230,10 @@ describe('plugin-memory-summary: 摘要预算', () => {
     await registerHubs(app);
     const summaryLLM = fakeSummaryLLM({ contextLength: 64_000, maxOutputTokens: 8000 });
     const host = app.bind({ provide, events, memory, compression, sessionManager });
-    await app.plugin(memoryInMemory);
-    await app.plugin(messageArchive, { debugLogs: false });
-    await app.plugin(sessionManagerPlugin);
-    await app.plugin(sessionSettingsPlugin);
+    await app.plugins.register(memoryInMemory);
+    await app.plugins.register(messageArchive, { debugLogs: false });
+    await app.plugins.register(sessionManagerPlugin);
+    await app.plugins.register(sessionSettingsPlugin);
     host.provide.use(llm, summaryLLM.model);
     await registerFromDoc(app, store, memorySummary);
     const sm = host.sessionManager.use;

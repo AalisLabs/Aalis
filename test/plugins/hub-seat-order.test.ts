@@ -73,7 +73,7 @@ describe.each(['hooks', 'events'] as const)('%s：跨插件按登记方的位次
 
   it('插件重启之后，它的登记仍在原来的位置', async () => {
     const { app, trail, ran } = await world();
-    await Promise.all([app.plugin(member('a', trail)), app.plugin(member('b', trail))]);
+    await Promise.all([app.plugins.register(member('a', trail)), app.plugins.register(member('b', trail))]);
     expect(await ran(kind)).toEqual(['a', 'b']);
     await app.plugins.reload('a');
     expect(await ran(kind)).toEqual(['a', 'b']);
@@ -81,14 +81,14 @@ describe.each(['hooks', 'events'] as const)('%s：跨插件按登记方的位次
 
   it('不看加进应用的先后：后登记的插件 id 在前，它的登记就在前', async () => {
     const { app, trail, ran } = await world();
-    await app.plugin(member('b', trail));
-    await app.plugin(member('a', trail));
+    await app.plugins.register(member('b', trail));
+    await app.plugins.register(member('a', trail));
     expect(await ran(kind)).toEqual(['a', 'b']);
   });
 
   it('宿主的根登记的排在所有插件之前，哪怕登记得更晚', async () => {
     const { app, host, trail, ran } = await world();
-    await app.plugin(member('a', trail));
+    await app.plugins.register(member('a', trail));
     mark(host[kind].use, trail, 'host');
     expect(await ran(kind)).toEqual(['host', 'a']);
   });
@@ -114,9 +114,9 @@ describe.each(['hooks', 'events'] as const)('%s：跨插件按登记方的位次
 
   it('同一个插件的几条按登记先后；后缀实例按完整的实例 id 排', async () => {
     const { app, trail, ran } = await world();
-    await app.plugin(member('p', trail, ['p2-x', 'p2-a']), {}, 'p:2');
-    await app.plugin(member('p', trail, ['main']));
-    await app.plugin(member('k', trail, ['k-z', 'k-b']));
+    await app.plugins.register(member('p', trail, ['p2-x', 'p2-a']), {}, 'p:2');
+    await app.plugins.register(member('p', trail, ['main']));
+    await app.plugins.register(member('k', trail, ['k-z', 'k-b']));
     expect(await ran(kind)).toEqual(['k-z', 'k-b', 'main', 'p2-x', 'p2-a']);
   });
 });
@@ -165,8 +165,8 @@ describe('绑定口的 seat', () => {
       uses: { seats },
       apply: ({ seats }) => void seen.push(seats.use.seat),
     });
-    await app.plugin(probe);
-    await app.plugin(probe, {}, 'zz-probe:2');
+    await app.plugins.register(probe);
+    await app.plugins.register(probe, {}, 'zz-probe:2');
     expect(seen).toEqual(['zz-probe', 'zz-probe:2']);
   });
 });

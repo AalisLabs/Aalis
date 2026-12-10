@@ -61,10 +61,10 @@ async function boot(source: { path: string } | { doc: Partial<ConfigDocument>; p
   apps.push(app);
   installHostConfig(app, store);
   const selections: Record<string, ServiceSelection<Who>> = {};
-  for (const definition of providers) await app.plugin(definition);
+  for (const definition of providers) await app.plugins.register(definition);
   for (const name of ['zz-picky', 'zz-plain']) {
     const uses = { svc };
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name,
         uses,

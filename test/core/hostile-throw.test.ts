@@ -13,7 +13,7 @@ describe('apply 抛出怪值（规则 7、17）', () => {
         throw new Error('trap');
       },
     });
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-hostile',
         apply() {

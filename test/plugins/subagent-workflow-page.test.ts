@@ -84,12 +84,12 @@ async function boot(config: Record<string, unknown> = {}) {
   pages = pageHost();
   app.bind({ provide }).provide.use(webuiServer, pages.service);
   provideHostPaths(app, base);
-  await app.plugin(storageLocalPlugin);
+  await app.plugins.register(storageLocalPlugin);
   // tools 的必需依赖：会话设置的替身，各会话没有自己的值
-  await app.plugin(sessionValuesPlugin({}));
-  await app.plugin(toolsPlugin, {});
-  await app.plugin(cronEnginePlugin, {});
-  await app.plugin(subagentPlugin, config);
+  await app.plugins.register(sessionValuesPlugin({}));
+  await app.plugins.register(toolsPlugin, {});
+  await app.plugins.register(cronEnginePlugin, {});
+  await app.plugins.register(subagentPlugin, config);
   const tools = app.bind({ tools: toolsService }).tools.use;
   tools.setExecutionGuard(async () => ({ ok: true }));
   const call = async (name: string, args: Record<string, unknown> = {}) =>

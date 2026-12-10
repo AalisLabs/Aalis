@@ -33,9 +33,9 @@ async function boot() {
   // plugin-commands 把 gateway 声明为 required；本测直接调 execute，给一份只满足「在场」的桩
   host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
   host.provide.use(storage, memoryStorage().service as never);
-  await app.plugin(commandsPlugin, {});
-  await app.plugin(authorityPlugin, {});
-  await app.plugin(doctorPlugin, {});
+  await app.plugins.register(commandsPlugin, {});
+  await app.plugins.register(authorityPlugin, {});
+  await app.plugins.register(doctorPlugin, {});
   await pluginsSettled(app);
   // 守卫是 authority 激活时挂上去的：它没激活，下面的「被拒」就成了无守卫时的 fail-closed，测不到声明
   for (const p of [commandsPlugin, authorityPlugin, doctorPlugin]) {

@@ -52,7 +52,7 @@ function slowCleanup(ms: number, reject?: string) {
 
 async function watch(app: App, attach: Parameters<ServiceSelection<{ id?: string }>['follow']>[0]) {
   let off!: () => void;
-  await app.plugin(
+  await app.plugins.register(
     definePlugin({
       name: 'watcher',
       uses: { x: optional(svc) },

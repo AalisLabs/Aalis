@@ -48,16 +48,16 @@ describe('排着的群聊与限速', () => {
     await registerHubs(app);
     app.bind({ provide }).provide.use(storage, memoryStorage(new Map()));
     const model = new StepModel((_request, n) => ({ content: `回${n}` }));
-    await app.plugin(stepModelPlugin(model));
-    await app.plugin(toolsPlugin, {});
-    await app.plugin(memoryInMemoryPlugin);
-    await app.plugin(sessionManagerPlugin);
-    await app.plugin(sessionSettingsPlugin);
-    await app.plugin(gatewayPlugin);
-    await app.plugin(flowControlPlugin, { cooldownSeconds: 0, rateLimitWindow: 60, rateLimitMaxReplies: 2 });
-    await app.plugin(triggerPolicyPlugin, { intervalMode: 'fixed', fixedInterval: 1 });
-    await app.plugin(messageArchivePlugin, { debugLogs: false });
-    await app.plugin(agentPlugin, { systemPrompt: 'test' });
+    await app.plugins.register(stepModelPlugin(model));
+    await app.plugins.register(toolsPlugin, {});
+    await app.plugins.register(memoryInMemoryPlugin);
+    await app.plugins.register(sessionManagerPlugin);
+    await app.plugins.register(sessionSettingsPlugin);
+    await app.plugins.register(gatewayPlugin);
+    await app.plugins.register(flowControlPlugin, { cooldownSeconds: 0, rateLimitWindow: 60, rateLimitMaxReplies: 2 });
+    await app.plugins.register(triggerPolicyPlugin, { intervalMode: 'fixed', fixedInterval: 1 });
+    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+    await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
     await pluginsSettled(app);
     for (const p of [gatewayPlugin, flowControlPlugin, triggerPolicyPlugin, agentPlugin]) {
       expect(app.plugins.getPlugin(p.name)?.state, `${p.name} 未激活`).toBe('active');

@@ -316,9 +316,15 @@ async function setup({ instance = OWNER } = {}) {
   // 用例里经域名访问的 Host 要在入站的主机白名单里
   await registerNetwork(app, { inbound: { allowedHosts: ['aalis.example', 'a.example'] } });
   await Promise.all([
-    app.plugin(storageLocalPlugin, {}),
-    app.plugin(webuiServerPlugin, { host: '127.0.0.1', port, autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN }),
-    app.plugin(owner, undefined, instance),
+    app.plugins.register(storageLocalPlugin, {}),
+    app.plugins.register(webuiServerPlugin, {
+      host: '127.0.0.1',
+      port,
+      autoOpen: false,
+      tokenMode: 'fixed',
+      fixedToken: TOKEN,
+    }),
+    app.plugins.register(owner, undefined, instance),
   ]);
   await pluginsSettled(app);
   await waitListening(port);

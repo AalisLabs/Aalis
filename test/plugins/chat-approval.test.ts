@@ -154,7 +154,7 @@ async function setup({
   const host = app.bind({ provide, events, tools, memory, authority, sessionManager, approvals });
   host.provide.use(storage, memoryStorage(new Map(), home));
   // 房间要在会话管理读表之前预置进记忆后端
-  await app.plugin(memoryInMemoryPlugin);
+  await app.plugins.register(memoryInMemoryPlugin);
   await seedRooms(host.memory.use, rooms);
   if (commitFails) {
     // 在内存版之上另提供一个优先的记忆后端：整批写入先问 commitFails，别的照转给内存版
@@ -231,7 +231,7 @@ async function setup({
     otherSurfacePlugin,
     chatApprovalPlugin,
   ];
-  await Promise.all(plugins.map(definition => app.plugin(definition, {})));
+  await Promise.all(plugins.map(definition => app.plugins.register(definition, {})));
   await pluginsSettled(app);
   for (const { name } of plugins) {
     const state = app.plugins.getPlugin(name)?.state;

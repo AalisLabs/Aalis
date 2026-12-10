@@ -83,9 +83,9 @@ describe('plugin-user-relation: memory 换胜者后读写跟随当前胜者', ()
     const registry = new CommandRegistry(silentLogger(), ref(), ref());
     registry.setExecutionGuard(async () => ({ ok: true }));
     app.bind({ provide }).provide.use(commands, registry);
-    await app.plugin(memoryProvider('mem-low', 0, low));
-    await app.plugin(memoryProvider('mem-high', 10, high));
-    await app.plugin(userRelationPlugin, { enabled: true, extractionEnabled: false });
+    await app.plugins.register(memoryProvider('mem-low', 0, low));
+    await app.plugins.register(memoryProvider('mem-high', 10, high));
+    await app.plugins.register(userRelationPlugin, { enabled: true, extractionEnabled: false });
     expect(app.plugins.getPlugin(userRelationPlugin.name)?.state).toBe('active');
 
     const cleanup = (userId: string) =>

@@ -80,12 +80,12 @@ async function start(hub = new LogHub()) {
   provideHostPaths(app, home);
   provideHostLogs(app, { hub: pageHub, file });
   const port = await freePort();
-  await app.plugin(storageLocal, {});
-  await app.plugin(probe);
-  await app.plugin(probe, {}, 'zz-log-a:2');
-  await app.plugin(other);
+  await app.plugins.register(storageLocal, {});
+  await app.plugins.register(probe);
+  await app.plugins.register(probe, {}, 'zz-log-a:2');
+  await app.plugins.register(other);
   await registerNetwork(app);
-  await app.plugin(webuiServerPlugin, {
+  await app.plugins.register(webuiServerPlugin, {
     host: '127.0.0.1',
     port,
     autoOpen: false,

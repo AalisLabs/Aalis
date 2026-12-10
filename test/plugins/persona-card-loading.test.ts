@@ -105,12 +105,12 @@ describe('persona 角色卡载入（真 storage-local）', () => {
     // 跟随人设服务：它一发布就同步挂上
     if (atPublish) app.bind({ persona }).persona.follow(svc => atPublish(svc));
     await Promise.all([
-      ...HUB_PLUGINS.map(definition => app.plugin(definition)),
-      app.plugin(sessionValuesPlugin(SESSIONS)),
-      ...(storageFirst ? [] : [app.plugin(personaEntry.definition, personaEntry.config)]),
-      app.plugin(storageLocal),
+      ...HUB_PLUGINS.map(definition => app.plugins.register(definition)),
+      app.plugins.register(sessionValuesPlugin(SESSIONS)),
+      ...(storageFirst ? [] : [app.plugins.register(personaEntry.definition, personaEntry.config)]),
+      app.plugins.register(storageLocal),
     ]);
-    if (storageFirst) await app.plugin(personaEntry.definition, personaEntry.config);
+    if (storageFirst) await app.plugins.register(personaEntry.definition, personaEntry.config);
     // 连着登记时 persona 等 storage-local 发布存储才开始初始化，登记返回时它可能还在初始化
     else await pluginsSettled(app);
     expect(app.plugins.getPlugin(personaPlugin.name)?.state, 'persona 未激活').toBe('active');

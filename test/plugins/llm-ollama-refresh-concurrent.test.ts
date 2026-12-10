@@ -48,7 +48,7 @@ describe('plugin-llm-ollama: 并发刷新不重复计入新增', () => {
     provideEvents(app);
     await registerNetwork(app);
     apps.push(app);
-    await app.plugin(llmOllama, { baseUrl: 'http://127.0.0.1:11434' });
+    await app.plugins.register(llmOllama, { baseUrl: 'http://127.0.0.1:11434' });
     const [entry] = app.bind({ services }).services.use.all(llm);
     if (!entry?.instance.refresh) throw new Error('ollama 未登记可刷新的条目');
 
@@ -90,7 +90,7 @@ describe('plugin-llm-ollama: 并发刷新不重复计入新增', () => {
     provideEvents(app);
     await registerNetwork(app);
     apps.push(app);
-    await app.plugin(llmOllama, { baseUrl: 'http://127.0.0.1:11434' });
+    await app.plugins.register(llmOllama, { baseUrl: 'http://127.0.0.1:11434' });
     const [entry] = app.bind({ services }).services.use.all(llm);
     if (!entry?.instance.refresh) throw new Error('ollama 未登记可刷新的条目');
 

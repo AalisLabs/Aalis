@@ -179,12 +179,12 @@ async function boot({
   host.provide.use(storage, store ?? memoryStorage(files));
   if (withCommands) {
     host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
-    await app.plugin(commandsPlugin, {});
+    await app.plugins.register(commandsPlugin, {});
   }
-  await app.plugin(memoryInMemory);
+  await app.plugins.register(memoryInMemory);
   await pluginsSettled(app);
   if (rooms) await seedRooms(host.memory.use, rooms);
-  await app.plugin(sessionManagerPlugin, config);
+  await app.plugins.register(sessionManagerPlugin, config);
   await pluginsSettled(app);
   async function clear(req: Omit<HookContextMap['memory:clear'], 'results'>) {
     const data: HookContextMap['memory:clear'] = { ...req, results: [] };
@@ -317,8 +317,8 @@ describe('写入（write）', () => {
     const app = new App({ logger: silentLogger() });
     cleanups.push(() => app.stop());
     await registerHubs(app);
-    await app.plugin(memoryInMemory);
-    await app.plugin(sessionManagerPlugin, {});
+    await app.plugins.register(memoryInMemory);
+    await app.plugins.register(sessionManagerPlugin, {});
     await pluginsSettled(app);
     const host = app.bind({ sessionAttachments, hooks });
     const service = host.sessionAttachments.use;

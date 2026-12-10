@@ -14,7 +14,7 @@ import { deferred } from '../helpers/deferred.js';
 /** 装上 plugin-commands（网关是替身），清消息历史由它的 /clear 发起 */
 export async function withCommands(app: App): Promise<void> {
   app.bind({ provide }).provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
-  await app.plugin(commandsPlugin, {});
+  await app.plugins.register(commandsPlugin, {});
 }
 
 /** owner 在这个 WebUI 会话里敲一条指令（指令守卫放行），交回回执 */
@@ -60,7 +60,7 @@ export function hanging(on: 'session:deleted' | 'memory:clear', sessionId?: stri
     },
   });
   const install = async (app: App): Promise<void> => {
-    await app.plugin(plugin);
+    await app.plugins.register(plugin);
   };
   return { install, entered: entered.promise, release: () => gate.resolve() };
 }

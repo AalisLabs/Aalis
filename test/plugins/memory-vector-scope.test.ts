@@ -93,8 +93,8 @@ async function setup(opts: SetupOptions = {}) {
   await registerHubs(app);
   const host = app.bind({ provide, services });
   const assembly = app.bind({ contributions, logger });
-  if (opts.window) await app.plugin(memoryInMemory);
-  await app.plugin(sessionValuesPlugin(opts.sessions ?? {}, opts.platforms ?? {}));
+  if (opts.window) await app.plugins.register(memoryInMemory);
+  await app.plugins.register(sessionValuesPlugin(opts.sessions ?? {}, opts.platforms ?? {}));
   host.provide.use(embedding, { embed: async () => [0.1, 0.2, 0.3] });
   const all = opts.hits ?? library();
   const filters: Array<Record<string, unknown> | undefined> = [];

@@ -36,11 +36,11 @@ describe('plugin-agent 拆卸时中止在飞回合', () => {
     const app = new App({ logger: silentLogger() });
     await registerHubs(app);
     // 每个 chunk 前等 300ms：给拆卸留出「回合在飞」的窗口
-    await app.plugin(createMockLLMPlugin({ latencyMs: 300, responses: [{ content: '回复内容' }] }));
-    await app.plugin(memoryInMemoryPlugin);
-    await app.plugin(sessionManagerPlugin);
-    await app.plugin(messageArchivePlugin, { debugLogs: false });
-    await app.plugin(agentPlugin, AGENT_CONFIG);
+    await app.plugins.register(createMockLLMPlugin({ latencyMs: 300, responses: [{ content: '回复内容' }] }));
+    await app.plugins.register(memoryInMemoryPlugin);
+    await app.plugins.register(sessionManagerPlugin);
+    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+    await app.plugins.register(agentPlugin, AGENT_CONFIG);
     expect(app.plugins.getPlugin(agentPlugin.name)?.state, 'agent 未激活则整条断言恒真').toBe('active');
 
     // agent:turn:after 是钩子而非事件，根激活用 on 收不到；鉴别信号取根激活能看到的
@@ -83,7 +83,7 @@ describe('plugin-agent 拆卸时中止在飞回合', () => {
     let contributionAborted = false;
     let hangContribution = true;
 
-    // 换个身份交贡献：最小探针插件经 app.plugin 装载，贡献自动归属它这次激活
+    // 换个身份交贡献：最小探针插件经 app.plugins.register 装载，贡献自动归属它这次激活
     const probePlugin = definePlugin({
       name: 'zz-prompt-cancel-probe',
       uses: { contributions },
@@ -109,12 +109,12 @@ describe('plugin-agent 拆卸时中止在飞回合', () => {
       },
     });
 
-    await app.plugin(createMockLLMPlugin({ responses: [{ content: '不应调用' }], recorder }));
-    await app.plugin(memoryInMemoryPlugin);
-    await app.plugin(sessionManagerPlugin);
-    await app.plugin(messageArchivePlugin, { debugLogs: false });
-    await app.plugin(agentPlugin, AGENT_CONFIG);
-    await app.plugin(probePlugin);
+    await app.plugins.register(createMockLLMPlugin({ responses: [{ content: '不应调用' }], recorder }));
+    await app.plugins.register(memoryInMemoryPlugin);
+    await app.plugins.register(sessionManagerPlugin);
+    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+    await app.plugins.register(agentPlugin, AGENT_CONFIG);
+    await app.plugins.register(probePlugin);
     for (const id of [agentPlugin.name, probePlugin.name]) {
       expect(app.plugins.getPlugin(id)?.state, id).toBe('active');
     }
@@ -173,13 +173,13 @@ describe('plugin-agent 拆卸时中止在飞回合', () => {
 
     const app = new App({ logger: silentLogger() });
     await registerHubs(app);
-    await app.plugin(createMockLLMPlugin({ latencyMs: 200, responses: [{ content: 'should-not-land' }] }));
-    await app.plugin(memoryInMemoryPlugin);
-    await app.plugin(sessionManagerPlugin);
-    await app.plugin(messageArchivePlugin, { debugLogs: false });
+    await app.plugins.register(createMockLLMPlugin({ latencyMs: 200, responses: [{ content: 'should-not-land' }] }));
+    await app.plugins.register(memoryInMemoryPlugin);
+    await app.plugins.register(sessionManagerPlugin);
+    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
     // 覆盖胜者以便观测「memory 提供者」自己的 onDispose；存储仍交给 inmemory 的实例本身（业务句柄会转到新胜者，即自己）
     const inner = app.bind({ services }).services.use.get(memory)!;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-memory-dispose-tap',
         uses: { provide, lifecycle },
@@ -192,7 +192,7 @@ describe('plugin-agent 拆卸时中止在飞回合', () => {
         },
       }),
     );
-    await app.plugin(agentPlugin, AGENT_CONFIG);
+    await app.plugins.register(agentPlugin, AGENT_CONFIG);
     expect(app.plugins.getPlugin(agentPlugin.name)?.state, 'agent 未激活则整条断言恒真').toBe('active');
     expect(app.plugins.getPlugin('zz-memory-dispose-tap')?.state).toBe('active');
 
@@ -279,12 +279,12 @@ describe('plugin-agent 提交点前被中止的回合不落库、不外发', () 
 
     const app = new App({ logger: silentLogger() });
     await registerHubs(app);
-    await app.plugin(createMockLLMPlugin({ responses }));
-    await app.plugin(memoryInMemoryPlugin);
-    await app.plugin(sessionManagerPlugin);
-    await app.plugin(messageArchivePlugin, { debugLogs: false });
-    await app.plugin(agentPlugin, AGENT_CONFIG);
-    await app.plugin(gatePlugin);
+    await app.plugins.register(createMockLLMPlugin({ responses }));
+    await app.plugins.register(memoryInMemoryPlugin);
+    await app.plugins.register(sessionManagerPlugin);
+    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+    await app.plugins.register(agentPlugin, AGENT_CONFIG);
+    await app.plugins.register(gatePlugin);
     for (const id of [agentPlugin.name, gatePlugin.name]) {
       expect(app.plugins.getPlugin(id)?.state, `${id} 未激活则断言恒真`).toBe('active');
     }
@@ -358,12 +358,12 @@ describe('plugin-agent 输入阶段的信号', () => {
 
     const app = new App({ logger: silentLogger() });
     await registerHubs(app);
-    await app.plugin(createMockLLMPlugin({ responses: [{ content: '回复内容' }] }));
-    await app.plugin(memoryInMemoryPlugin);
-    await app.plugin(sessionManagerPlugin);
-    await app.plugin(messageArchivePlugin, { debugLogs: false });
-    await app.plugin(agentPlugin, AGENT_CONFIG);
-    await app.plugin(gatePlugin);
+    await app.plugins.register(createMockLLMPlugin({ responses: [{ content: '回复内容' }] }));
+    await app.plugins.register(memoryInMemoryPlugin);
+    await app.plugins.register(sessionManagerPlugin);
+    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+    await app.plugins.register(agentPlugin, AGENT_CONFIG);
+    await app.plugins.register(gatePlugin);
     for (const id of [agentPlugin.name, gatePlugin.name]) {
       expect(app.plugins.getPlugin(id)?.state, `${id} 未激活则断言恒真`).toBe('active');
     }

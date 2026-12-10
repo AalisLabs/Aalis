@@ -23,7 +23,7 @@ export const MEMORY_BACKENDS: ReadonlyArray<readonly [string, OpenMemory]> = [
     'inmemory',
     async limits => {
       const app = new App({ logger: silentLogger() });
-      await app.plugin(memoryInMemory, limits);
+      await app.plugins.register(memoryInMemory, limits);
       const mem = app.bind({ services }).services.use.get(memory);
       if (!mem) throw new Error('memory 服务未就绪');
       return { mem, stop: () => app.stop() };

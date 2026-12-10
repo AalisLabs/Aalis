@@ -71,8 +71,8 @@ async function boot(
   apps.push(app);
   if (options.hubs) await registerHubs(app);
   else provideEvents(app);
-  if (options.sessions) await app.plugin(sessionValuesPlugin(options.sessions));
-  await app.plugin(i18nPlugin, options.language === undefined ? {} : { language: options.language });
+  if (options.sessions) await app.plugins.register(sessionValuesPlugin(options.sessions));
+  await app.plugins.register(i18nPlugin, options.language === undefined ? {} : { language: options.language });
   await pluginsSettled(app);
   expect(app.plugins.getPlugin(I18N)?.state, 'i18n 未激活').toBe('active');
   return { app, svc: app.bind({ i18n }).i18n.use };
@@ -205,7 +205,7 @@ describe('render', () => {
   it('语言包随贡献它的插件生效，插件停用后重建、不再生效', async () => {
     const { app, svc } = await boot({ hubs: true, language: ['ja'] });
     expect(svc.render(t('hi'), host)).toBe('Hello');
-    await app.plugin(packPlugin('ja', 'ja', 'こんにちは'));
+    await app.plugins.register(packPlugin('ja', 'ja', 'こんにちは'));
     await pluginsSettled(app);
     expect(svc.render(t('hi'), host)).toBe('こんにちは');
     await app.plugins.unload('test-pack-ja');
@@ -240,8 +240,8 @@ describe('render', () => {
       },
     });
     await Promise.all([
-      app.plugin(i18nPlugin, { language: ['ja'] }),
-      ...[pack, reader].map(definition => app.plugin(definition)),
+      app.plugins.register(i18nPlugin, { language: ['ja'] }),
+      ...[pack, reader].map(definition => app.plugins.register(definition)),
     ]);
     await pluginsSettled(app);
     expect(seen).toBe('こんにちは');
@@ -272,8 +272,8 @@ describe('render', () => {
       },
     });
     app.bind({ contributions }).contributions.use.contribute('i18n:pack', broken);
-    await app.plugin(packPlugin('ok', 'ja', 'こんにちは'));
-    await app.plugin(i18nPlugin, { language: ['ja'] });
+    await app.plugins.register(packPlugin('ok', 'ja', 'こんにちは'));
+    await app.plugins.register(i18nPlugin, { language: ['ja'] });
     await pluginsSettled(app);
     expect(app.plugins.getPlugin(i18nPlugin.name)?.state).toBe('active');
     expect(app.bind({ i18n }).i18n.use.render(t('hi'), host)).toBe('こんにちは');
@@ -283,8 +283,8 @@ describe('render', () => {
 describe('languages', () => {
   it('目录里字典的原文语言与译文语言、语言包的语言，去重、按 tag 排序，带自称（取不到用 tag）', async () => {
     const { app, svc } = await boot({ hubs: true });
-    await app.plugin(packPlugin('ja', 'ja', 'こんにちは'));
-    await app.plugin(packPlugin('greg', 'en-u-ca-gregory', 'Hello'));
+    await app.plugins.register(packPlugin('ja', 'ja', 'こんにちは'));
+    await app.plugins.register(packPlugin('greg', 'en-u-ca-gregory', 'Hello'));
     await pluginsSettled(app);
     expect(svc.languages()).toEqual([
       { tag: 'de', name: 'Deutsch' },

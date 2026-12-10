@@ -47,15 +47,15 @@ async function runTurn(vision: boolean) {
     content: null,
     toolCalls: [{ id, type: 'function', function: { name: 'probe_img', arguments: '{}' } }],
   });
-  await app.plugin(
+  await app.plugins.register(
     createMockLLMPlugin({ responses: [toolCall('call-1'), toolCall('call-2'), { content: 'done' }], recorder, vision }),
   );
-  await app.plugin(toolsPlugin, {});
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(sessionManagerPlugin);
-  await app.plugin(sessionSettingsPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(agentPlugin, {
+  await app.plugins.register(toolsPlugin, {});
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(sessionSettingsPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(agentPlugin, {
     systemPrompt: 'test',
     toolResultMaxRatio: 0.15,
     trimThresholdRatio: 1.0,

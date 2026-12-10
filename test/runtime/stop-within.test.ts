@@ -30,21 +30,21 @@ describe('stopWithin', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const { app, errors } = world();
     const cleanup = deferred();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'store',
         uses: { provide },
         apply: ({ provide }) => void provide.use(store, { save() {} }),
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'stuck',
         uses: { store, lifecycle },
         apply: ({ lifecycle }) => void lifecycle.use.onDispose(() => cleanup.promise),
       }),
     );
-    await app.plugin(definePlugin({ name: 'quick', apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'quick', apply() {} }));
 
     let stopped: boolean | undefined;
     const stopping = stopWithin(app, 30).then(done => {
@@ -68,7 +68,7 @@ describe('stopWithin', () => {
     const { app, errors } = world();
     const cleanup = deferred();
     app.bind({ lifecycle }).lifecycle.use.onDispose(() => cleanup.promise);
-    await app.plugin(definePlugin({ name: 'quick', apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'quick', apply() {} }));
 
     const stopping = stopWithin(app, 5);
     await vi.advanceTimersByTimeAsync(5000);
@@ -83,7 +83,7 @@ describe('stopWithin', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const { app, errors } = world();
     let cleaned = false;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'tidy',
         uses: { lifecycle },
@@ -103,7 +103,7 @@ describe('stopWithin', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const { app, errors } = world();
     const cleanup = deferred();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'stuck',
         uses: { lifecycle },

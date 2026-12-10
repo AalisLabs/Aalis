@@ -95,19 +95,19 @@ async function boot(summaryConfig: Record<string, unknown> = {}) {
     return sse({ tool_calls: [{ index: 0, id: `call-${turn}`, function: { name: PROBE, arguments: '{}' } }] });
   }) as typeof fetch;
 
-  await app.plugin(openaiPlugin, {
+  await app.plugins.register(openaiPlugin, {
     apiKey: 'zz-key',
     baseUrl: 'https://llm.invalid/v1',
     customModels: 'gpt-4o',
     discoverModels: false,
   });
-  await app.plugin(toolsPlugin, {});
-  await app.plugin(memoryInMemory);
-  await app.plugin(messageArchive, { debugLogs: false });
-  await app.plugin(sessionManagerPlugin);
-  await app.plugin(sessionSettingsPlugin);
-  await app.plugin(agentPlugin, { systemPrompt: 'zz cache bot' });
-  await app.plugin(memorySummary, summaryConfig);
+  await app.plugins.register(toolsPlugin, {});
+  await app.plugins.register(memoryInMemory);
+  await app.plugins.register(messageArchive, { debugLogs: false });
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(sessionSettingsPlugin);
+  await app.plugins.register(agentPlugin, { systemPrompt: 'zz cache bot' });
+  await app.plugins.register(memorySummary, summaryConfig);
   for (const plugin of [
     openaiPlugin,
     toolsPlugin,
@@ -280,7 +280,7 @@ it('历史按 token 超出裁剪预算、压缩一直没压成：按单位（预
     return sse({ content: `回答 ${turn} ${'y'.repeat(200)}` });
   }) as typeof fetch;
   // 窗口 4096、输出上限 1024：裁剪预算 2560，单位 640；每轮一问一答约 140，系统提示约 300，第 17 轮起超预算
-  await app.plugin(openaiPlugin, {
+  await app.plugins.register(openaiPlugin, {
     apiKey: 'zz-key',
     baseUrl: 'https://llm.invalid/v1',
     customModels: 'gpt-4o',
@@ -288,11 +288,11 @@ it('历史按 token 超出裁剪预算、压缩一直没压成：按单位（预
     contextLength: 4096,
     maxTokens: 1024,
   });
-  await app.plugin(memoryInMemory);
-  await app.plugin(sessionManagerPlugin);
-  await app.plugin(messageArchive, { debugLogs: false });
-  await app.plugin(agentPlugin, { systemPrompt: 'zz cache bot' });
-  await app.plugin(memorySummary, {});
+  await app.plugins.register(memoryInMemory);
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(messageArchive, { debugLogs: false });
+  await app.plugins.register(agentPlugin, { systemPrompt: 'zz cache bot' });
+  await app.plugins.register(memorySummary, {});
   for (const plugin of [openaiPlugin, agentPlugin, memorySummary]) {
     expect(app.plugins.getPlugin(plugin.name)?.state, `${plugin.name} 未激活`).toBe('active');
   }
@@ -356,17 +356,17 @@ it('插入与排队：同一轮插入之后，下一次请求以上一次请求�
     holds.set(n, { entered, release: new Promise<void>(resolve => (release = resolve)) });
     return { entered: reached, release };
   };
-  await app.plugin(openaiPlugin, {
+  await app.plugins.register(openaiPlugin, {
     apiKey: 'zz-key',
     baseUrl: 'https://llm.invalid/v1',
     customModels: 'gpt-4o',
     discoverModels: false,
   });
   for (const plugin of [toolsPlugin, memoryInMemory, sessionManagerPlugin, sessionSettingsPlugin]) {
-    await app.plugin(plugin, {});
+    await app.plugins.register(plugin, {});
   }
-  await app.plugin(messageArchive, { debugLogs: false });
-  await app.plugin(agentPlugin, { systemPrompt: 'zz cache bot' });
+  await app.plugins.register(messageArchive, { debugLogs: false });
+  await app.plugins.register(agentPlugin, { systemPrompt: 'zz cache bot' });
   expect(app.plugins.getPlugin(agentPlugin.name)?.state).toBe('active');
   const host = app.bind({ agent, tools });
   /** 探针每次执行先等 gates 里排着的那一个 */

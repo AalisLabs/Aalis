@@ -34,9 +34,9 @@ describe('system_time', () => {
     // tool-system 的必需依赖，只为让它激活
     host.provide.use(reach, {} as never);
     host.provide.use(sessionManager, {} as never);
-    await app.plugin(personaPlugin, { timeInjection: true });
+    await app.plugins.register(personaPlugin, { timeInjection: true });
     await registerNetwork(app);
-    await app.plugin(toolSystem);
+    await app.plugins.register(toolSystem);
     expect(app.plugins.getPlugin(personaPlugin.name)?.state).toBe('active');
     expect(app.plugins.getPlugin(toolSystem.name)?.state).toBe('active');
     expect(registry.getAll().map(tool => tool.name)).toContain('system_time');

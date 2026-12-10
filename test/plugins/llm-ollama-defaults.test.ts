@@ -32,7 +32,7 @@ describe('plugin-llm-ollama: 回复上限与上下文的缺省', () => {
     provideEvents(app);
     await registerNetwork(app);
     apps.push(app);
-    await app.plugin(ollamaPlugin, { baseUrl: 'http://127.0.0.1:11434' });
+    await app.plugins.register(ollamaPlugin, { baseUrl: 'http://127.0.0.1:11434' });
     const model = app.bind({ llm }).llm.list()[0]?.use;
     if (!model) throw new Error('未注册出 llm model entry');
 

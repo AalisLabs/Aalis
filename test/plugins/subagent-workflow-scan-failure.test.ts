@@ -41,8 +41,8 @@ async function bootOnce(listError: string): Promise<Record<string, number>> {
   await registerHubs(app);
   // 宿主侧提供桩 storage：只实现本用例走到的那几个方法
   app.bind({ provide }).provide.use(storage, store.service as never);
-  await app.plugin(cronEnginePlugin, {});
-  await app.plugin(subagentPlugin, {});
+  await app.plugins.register(cronEnginePlugin, {});
+  await app.plugins.register(subagentPlugin, {});
   // 插件停在 pending（required 依赖缺席）时，"没清掉记录" 会因为根本没启动而恒真
   for (const id of ['@aalis/plugin-cron-engine', '@aalis/plugin-subagent']) {
     const state = app.plugins.getPlugin(id)?.state;

@@ -89,10 +89,10 @@ export async function setupSummary(
   const app = new App({ logger });
   await registerHubs(app);
   const host = app.bind({ provide, services, hooks, events });
-  await app.plugin(memoryInMemory);
-  await app.plugin(messageArchive, { debugLogs: false });
+  await app.plugins.register(memoryInMemory);
+  await app.plugins.register(messageArchive, { debugLogs: false });
   host.provide.use(llm, model);
-  await app.plugin(memorySummary, config);
+  await app.plugins.register(memorySummary, config);
   // 激活闸：required 依赖（memory / llm）缺席时插件停在 pending 且不报错，
   // 后面的断言会红在无关的细节上、掩盖真实原因，故在此显式点名。
   if (app.plugins.getPlugin('@aalis/plugin-memory-summary')?.state !== 'active')

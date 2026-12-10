@@ -82,7 +82,7 @@ async function modelOf(plugin: PluginDefinition, config: Record<string, unknown>
   provideEvents(app);
   apps.push(app);
   await registerNetwork(app, NETWORK);
-  await app.plugin(plugin, config);
+  await app.plugins.register(plugin, config);
   const model = app.bind({ llm }).llm.list()[0]?.use;
   if (!model) throw new Error('没有登记出模型');
   return { model, warns };

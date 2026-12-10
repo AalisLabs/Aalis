@@ -94,7 +94,7 @@ describe('memory-history：按群判', () => {
     await registerHubs(app);
     const host = app.bind({ provide, services });
     const assembly = app.bind({ contributions, logger });
-    await app.plugin(memoryInMemory);
+    await app.plugins.register(memoryInMemory);
     const memory = host.services.use.get(memoryService);
     if (!memory) throw new Error('memory 服务未就绪');
     await memory.commitMetadata(
@@ -111,10 +111,10 @@ describe('memory-history：按群判', () => {
     }
     const { handlers, stub } = toolRecorder();
     host.provide.use(tools, stub);
-    await app.plugin(sessionManagerPlugin);
+    await app.plugins.register(sessionManagerPlugin);
     // 读范围经会话设置按会话读：它不在时别的会话一律在范围外
-    await app.plugin(sessionValuesPlugin({}, SAME_PLATFORM));
-    await app.plugin(memoryHistory, { maxAgeMinutes: 0, perSessionLimit: 0 });
+    await app.plugins.register(sessionValuesPlugin({}, SAME_PLATFORM));
+    await app.plugins.register(memoryHistory, { maxAgeMinutes: 0, perSessionLimit: 0 });
     requireActive(app, sessionManagerPlugin.name);
     requireActive(app, memoryHistory.name);
     const passive = async (sessionId: string, platform: string): Promise<string | undefined> => {
@@ -170,7 +170,7 @@ describe('memory-vector：按群判', () => {
     await registerHubs(app);
     const host = app.bind({ provide, services });
     const assembly = app.bind({ contributions, logger });
-    await app.plugin(memoryInMemory);
+    await app.plugins.register(memoryInMemory);
     const memory = host.services.use.get(memoryService);
     if (!memory) throw new Error('memory 服务未就绪');
     await memory.commitMetadata(
@@ -195,9 +195,9 @@ describe('memory-vector：按群判', () => {
     });
     const { handlers, stub } = toolRecorder();
     host.provide.use(tools, stub);
-    await app.plugin(sessionManagerPlugin);
+    await app.plugins.register(sessionManagerPlugin);
     // 读范围经会话设置按会话读，会话设置也是 memory-vector 的必需依赖：替身不给任何会话层
-    await app.plugin(sessionValuesPlugin({}, SAME_PLATFORM));
+    await app.plugins.register(sessionValuesPlugin({}, SAME_PLATFORM));
     await app.plugins.register(memoryVector, {
       search: { topK: 10, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },
       contextExpand: { window: 0, crossSession: true },
@@ -265,10 +265,10 @@ describe('session-history：按出生平台判', () => {
       registerGroup: () => () => {},
     } as never);
     host.provide.use(memoryService, fakeMemory(WITH_OWNER_FACES) as never);
-    await app.plugin(sessionManagerPlugin);
+    await app.plugins.register(sessionManagerPlugin);
     // 读范围经会话设置按会话读：它不在时别的会话一律在范围外
-    await app.plugin(sessionValuesPlugin({}, SAME_PLATFORM));
-    await app.plugin(sessionTools);
+    await app.plugins.register(sessionValuesPlugin({}, SAME_PLATFORM));
+    await app.plugins.register(sessionTools);
     requireActive(app, sessionManagerPlugin.name);
     requireActive(app, sessionTools.name);
     /** 读一次目标会话的历史：回结果与交给取用判定的判定 */

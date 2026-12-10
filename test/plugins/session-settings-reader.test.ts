@@ -63,7 +63,7 @@ describe('全局层', () => {
     const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
-    await app.plugin(A.definition, { iterations: 7 });
+    await app.plugins.register(A.definition, { iterations: 7 });
     expect(A.reader().get().iterations).toBe(7);
     expect(A.reader().get().persona).toBe('default');
   });
@@ -181,7 +181,7 @@ describe('fields() 校验声明', () => {
       x: { type: 'string', label: '<项>', session: { appliesTo: ALL, prominence: 'common' } },
     });
     const { app } = await setup({});
-    await app.plugin(bad.definition);
+    await app.plugins.register(bad.definition);
     await pluginsSettled(app);
     expect(app.plugins.getPlugin('zz-bad')?.state).toBe('error');
   });

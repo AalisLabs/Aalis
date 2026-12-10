@@ -68,9 +68,9 @@ async function boot(
   await registerHubs(app);
   app.bind({ provide }).provide.use(storage, memoryStorage(new Map()));
   const model = new StepModel(decide);
-  await app.plugin(stepModelPlugin(model));
-  await app.plugin(toolsPlugin, {});
-  await app.plugin(memoryInMemoryPlugin, {});
+  await app.plugins.register(stepModelPlugin(model));
+  await app.plugins.register(toolsPlugin, {});
+  await app.plugins.register(memoryInMemoryPlugin, {});
   // 房间是会话表里预置的记录：会话只由找或建登记，网关的收录不建
   await seedRooms(app.bind({ memory }).memory.use, { [ROOM]: undefined });
   for (const plugin of [
@@ -80,10 +80,10 @@ async function boot(
     flowControlPlugin,
     triggerPolicyPlugin,
   ]) {
-    await app.plugin(plugin, {});
+    await app.plugins.register(plugin, {});
   }
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(agentPlugin, { systemPrompt: 'test' });
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
   await pluginsSettled(app);
   for (const plugin of [gatewayPlugin, flowControlPlugin, triggerPolicyPlugin, agentPlugin]) {
     expect(app.plugins.getPlugin(plugin.name)?.state, plugin.name).toBe('active');

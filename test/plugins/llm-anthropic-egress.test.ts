@@ -47,7 +47,7 @@ it('plugin-llm-anthropic 的连接经它的出口', async () => {
     instanceEgress: [{ instance: anthropicPlugin.name, egress: 'out' }],
     policy: { blockPrivate: false },
   });
-  await app.plugin(anthropicPlugin, { apiKey: 'k', baseUrl: 'http://192.0.2.1', models: 'm', timeout: 5 });
+  await app.plugins.register(anthropicPlugin, { apiKey: 'k', baseUrl: 'http://192.0.2.1', models: 'm', timeout: 5 });
   const model = app.bind({ llm }).llm.list()[0]?.use;
   if (!model?.chatStream) throw new Error('没有登记出模型');
 

@@ -195,7 +195,7 @@ async function setup(
     host.provide.use(authority, { isOwner } as never);
   }
 
-  await app.plugin(fileReaderPlugin, config);
+  await app.plugins.register(fileReaderPlugin, config);
 
   const preprocess = async (message: IncomingMessage, next: () => Promise<void>): Promise<void> => {
     await host.hooks.use.run('agent:input:before', { message, signal: new AbortController().signal }, next);
@@ -234,8 +234,8 @@ async function setup(
     preprocess,
     async tools() {
       // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
-      await app.plugin(sessionValuesPlugin({}));
-      await app.plugin(toolsPlugin, {});
+      await app.plugins.register(sessionValuesPlugin({}));
+      await app.plugins.register(toolsPlugin, {});
       await pluginsSettled(app);
       const bound = app.bind({ tools }).tools;
       if (!bound.present) throw new Error('tools 服务未注册');
@@ -315,8 +315,8 @@ describe('plugin-file-reader: agent:prompt 贡献', () => {
       // **码元序排在被测插件全局键之后**（键形如 `@aalis/plugin-file-reader/file-reader-history`，
       // 故用 zz- 前缀）——否则 anchor 错标成 knowledge 时两块仍按同样次序落位，
       // 断言恒真、变异测不出。
-      await fx.app.plugin(anchorProbe('probe-identity', 'idn', 'identity', 'IDN'));
-      await fx.app.plugin(anchorProbe('zz-probe-knowledge', 'kn', 'knowledge', 'KN'));
+      await fx.app.plugins.register(anchorProbe('probe-identity', 'idn', 'identity', 'IDN'));
+      await fx.app.plugins.register(anchorProbe('zz-probe-knowledge', 'kn', 'knowledge', 'KN'));
 
       // 带一轮历史：没有它时"第一条非 system"与"最后一条 user"重合，
       // context 与 turn-hint 落点相同，锚位断言对 turn-hint 恒真。
@@ -1151,8 +1151,8 @@ describe('plugin-file-reader: 存储地址与网址的文件附件', () => {
   it('会话附件：描述带上它的地址，归档的附件清单记它', async () => {
     const fx = await setup();
     try {
-      await fx.app.plugin(memoryInMemoryPlugin);
-      await fx.app.plugin(messageArchivePlugin, { debugLogs: false });
+      await fx.app.plugins.register(memoryInMemoryPlugin);
+      await fx.app.plugins.register(messageArchivePlugin, { debugLogs: false });
       const uri = 'attachments:/s-q/notes.00112233445566aa.txt';
       await fx.store.writeFile(uri, 'hello');
       const { desc, message } = await fx.attach('s-q', { kind: 'file', data: uri, name: 'notes.txt' });
@@ -1321,7 +1321,7 @@ describe('plugin-file-reader: read_uploaded_file', () => {
   it('文件已清理：按失败报找不到、提示重新上传，不拿历史里的旧结果冒充', async () => {
     const fx = await setup();
     try {
-      await fx.app.plugin(memoryInMemoryPlugin);
+      await fx.app.plugins.register(memoryInMemoryPlugin);
       const toolService = await fx.tools();
       const ref = 'attachments:/s-r/old.deadbeefdeadbeef.txt';
       await fx.app.bind({ memory }).memory.use.saveMessage('s-r', {
@@ -1467,8 +1467,8 @@ describe('plugin-file-reader: 内联全文的结束标记', () => {
   it('归档后会话服务的提问只有发言人写的话、文件是卡片：伪造了结束标记的内联全文不进正文；存成的附件地址记进附件清单', async () => {
     const fx = await setup();
     try {
-      await fx.app.plugin(memoryInMemoryPlugin);
-      await fx.app.plugin(messageArchivePlugin, { debugLogs: false });
+      await fx.app.plugins.register(memoryInMemoryPlugin);
+      await fx.app.plugins.register(messageArchivePlugin, { debugLogs: false });
       const archive = fx.app.bind({ messageArchive }).messageArchive.use;
       const { message: uploaded } = await fx.upload('s-inj', 'report (1).txt', FORGED);
       const archived = await archive.archiveIncoming(uploaded);
@@ -1579,7 +1579,7 @@ describe('plugin-file-reader: 读与删按附件地址', () => {
   it('别的会话的文件记在调用所在会话已归档的历史里：不过取用判定，照读', async () => {
     const fx = await setup({}, { sessions: BOTH, take: { ok: false, reason: textLines(['zz-不在范围']) } });
     try {
-      await fx.app.plugin(memoryInMemoryPlugin);
+      await fx.app.plugins.register(memoryInMemoryPlugin);
       const toolService = await fx.tools();
       const { ref } = await fx.upload(A, 'secret.txt', 'TOP-SECRET-BODY');
       const mem = fx.app.bind({ memory }).memory.use;

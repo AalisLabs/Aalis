@@ -115,7 +115,7 @@ describe('启动探测随 lifecycle.signal 中止', () => {
   }) => {
     const hung = stubFetch(hangOn);
     const { app, lines } = await world();
-    const registering = app.plugin(plugin, config);
+    const registering = app.plugins.register(plugin, config);
     await until(() => hung.length > 0, `请求 ${hangOn}`);
 
     const started = Date.now();
@@ -172,7 +172,7 @@ describe('运行期刷新随 lifecycle.signal 中止', () => {
   it.each(refreshCases)('$name：停用时在飞的刷新随之中止，不登记条目、不记告警', async ({ plugin, config, hangOn }) => {
     const state = stubFetchForRefresh(hangOn);
     const { app, lines } = await world();
-    await app.plugin(plugin, config);
+    await app.plugins.register(plugin, config);
     const [entry] = app.bind({ services }).services.use.all(llm);
     if (!entry?.instance.refresh) throw new Error(`${plugin.name} 未登记可刷新的条目`);
 

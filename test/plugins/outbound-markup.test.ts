@@ -182,9 +182,9 @@ async function boot(protocol: 'v11' | 'v12' = 'v11', opts: { commands?: boolean;
   if (!opts.commands) provideGateway(app);
   provideRooms(app);
   const plugins = [memoryInMemoryPlugin, ...(opts.commands ? [gatewayPlugin, commandsPlugin] : [])];
-  for (const p of plugins) await app.plugin(p);
+  for (const p of plugins) await app.plugins.register(p);
   await registerNetwork(app, { policy: { blockPrivate } });
-  await app.plugin(onebotPlugin, {
+  await app.plugins.register(onebotPlugin, {
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol, selfId: SELF }],
     splitMessage: { enabled: true, delayPerChar: 0, maxDelay: 0, patterns: ['。'] },
   });
@@ -480,7 +480,7 @@ describe('发出方：只有 agent 的回复设 markup', () => {
       sessionManagerPlugin,
       agentPlugin,
     ];
-    for (const p of plugins) await app.plugin(p, p === agentPlugin ? { systemPrompt: 'test' } : undefined);
+    for (const p of plugins) await app.plugins.register(p, p === agentPlugin ? { systemPrompt: 'test' } : undefined);
     for (const p of plugins) expect(app.plugins.getPlugin(p.name)?.state, `${p.name} 未激活`).toBe('active');
     const host = app.bind({ agent, events });
     const sent: OutgoingMessage[] = [];

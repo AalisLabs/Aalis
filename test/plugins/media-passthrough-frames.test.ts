@@ -407,7 +407,7 @@ describe('agent:llm:before 中间件接线', () => {
     host.provide.use(llm, { id: 'm', capabilities } as never, { entryId: 'zz-p/m' });
     const media = (await import('../../packages/plugin-media/src/index.js')).default;
     await registerNetwork(app);
-    await app.plugin(media, { visionMode });
+    await app.plugins.register(media, { visionMode });
     if (app.plugins.getPlugin(media.name)?.state !== 'active') throw new Error('plugin-media 未激活');
     return { app, host };
   }

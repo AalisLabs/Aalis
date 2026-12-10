@@ -67,7 +67,7 @@ async function boot(
   const app = new App({ logger: silentLogger() });
   await registerHubs(app);
   const host = app.bind({ services, contributions, logger });
-  await app.plugin(memoryInMemory);
+  await app.plugins.register(memoryInMemory);
   const memory = host.services.use.get(memoryService);
   if (!memory) throw new Error('memory 服务未就绪');
   await fileGroups(memory, GROUPS);
@@ -79,10 +79,10 @@ async function boot(
       data: { id, children: [], status: 'waiting', createdAt: 0, updatedAt: 0, createdFrom: 'webui' },
     })),
   );
-  await app.plugin(sessionManagerPlugin, smConfig);
+  await app.plugins.register(sessionManagerPlugin, smConfig);
   if (app.plugins.getPlugin(sessionManagerPlugin.name)?.state !== 'active') throw new Error('会话管理未激活');
   // 读范围与自动带进来的会话经会话设置按会话读：它不在时别的会话一律在范围外
-  await app.plugin(sessionValuesPlugin(sessionValues, platforms));
+  await app.plugins.register(sessionValuesPlugin(sessionValues, platforms));
   return { app, host, memory };
 }
 
@@ -119,7 +119,7 @@ describe('plugin-memory-history', () => {
       { sessionId: 's-a', platform: 'onebot', content: 'A2', ts: baseTs + 3 },
     ]);
 
-    await app.plugin(memoryHistory, {
+    await app.plugins.register(memoryHistory, {
       maxAgeMinutes: 0,
       excludeCurrentSession: false,
       headerText: '[TEST-HEADER]',
@@ -166,7 +166,7 @@ describe('plugin-memory-history', () => {
       { sessionId: 's-b', platform: 'webui', content: 'WEB', ts: baseTs + 2 },
     ]);
 
-    await app.plugin(memoryHistory, {
+    await app.plugins.register(memoryHistory, {
       maxAgeMinutes: 0,
       excludeCurrentSession: false,
     });
@@ -194,7 +194,7 @@ describe('plugin-memory-history', () => {
       { onebot: { passiveScope: ['onebot:group'] }, webui: { passiveScope: ['webui:private'] } },
     );
     await saveAcross(memory, [{ sessionId: 'w2', platform: 'webui', content: 'OTHER-WEBUI', ts: Date.now() - 1000 }]);
-    await app.plugin(memoryHistory, { maxAgeMinutes: 0 });
+    await app.plugins.register(memoryHistory, { maxAgeMinutes: 0 });
     await pluginsSettled(app);
     const injectedIn = async (sessionId: string, platform: string) => {
       const messages: Message[] = [{ role: 'user', content: 'now' }];
@@ -214,7 +214,7 @@ describe('plugin-memory-history', () => {
       { sessionId: 'other', platform: 'onebot', content: 'OTHER', ts: baseTs + 2 },
     ]);
 
-    await app.plugin(memoryHistory, { maxAgeMinutes: 0 });
+    await app.plugins.register(memoryHistory, { maxAgeMinutes: 0 });
     const messages: Message[] = [{ role: 'user', content: 'now' }];
     await assemblePromptContributions(
       host,
@@ -233,7 +233,7 @@ describe('plugin-memory-history', () => {
   it('被动注入按会话开关：某个会话关掉时那里不注入，别的会话照注入', async () => {
     const { app, host, memory } = await boot({}, { current: { injectEnabled: false } });
     await saveAcross(memory, [{ sessionId: 's-a', platform: 'onebot', content: 'X', ts: Date.now() - 1000 }]);
-    await app.plugin(memoryHistory, { maxAgeMinutes: 0 });
+    await app.plugins.register(memoryHistory, { maxAgeMinutes: 0 });
     expect(await historyBlock(host, 'current')).toBeUndefined();
     expect(await historyBlock(host, 'other')).toContain('X');
   });
@@ -241,7 +241,7 @@ describe('plugin-memory-history', () => {
   it('被动注入的插件配置是全局层：插件配置关着时不注入，某个会话打开时只在那里注入', async () => {
     const { app, host, memory } = await boot({}, { other: { injectEnabled: true } });
     await saveAcross(memory, [{ sessionId: 's-a', platform: 'onebot', content: 'X', ts: Date.now() - 1000 }]);
-    await app.plugin(memoryHistory, { injectEnabled: false, maxAgeMinutes: 0 });
+    await app.plugins.register(memoryHistory, { injectEnabled: false, maxAgeMinutes: 0 });
     expect(await historyBlock(host, 'current')).toBeUndefined();
     expect(await historyBlock(host, 'other')).toContain('X');
   });
@@ -249,7 +249,7 @@ describe('plugin-memory-history', () => {
   it('被动注入的开关按这一轮的入口平台取平台档', async () => {
     const { app, host, memory } = await boot({}, {}, { webui: { injectEnabled: false } });
     await saveAcross(memory, [{ sessionId: 's-a', platform: 'onebot', content: 'X', ts: Date.now() - 1000 }]);
-    await app.plugin(memoryHistory, { maxAgeMinutes: 0 });
+    await app.plugins.register(memoryHistory, { maxAgeMinutes: 0 });
     expect(await historyBlock(host, 'current', 'webui')).toBeUndefined();
     expect(await historyBlock(host, 'current', 'onebot')).toContain('X');
   });
@@ -257,7 +257,7 @@ describe('plugin-memory-history', () => {
   it('被动注入的开关填错时按关着', async () => {
     const { app, host, memory } = await boot({}, { current: { injectEnabled: 'yes' } });
     await saveAcross(memory, [{ sessionId: 's-a', platform: 'onebot', content: 'X', ts: Date.now() - 1000 }]);
-    await app.plugin(memoryHistory, { maxAgeMinutes: 0 });
+    await app.plugins.register(memoryHistory, { maxAgeMinutes: 0 });
     expect(await historyBlock(host, 'current')).toBeUndefined();
   });
 
@@ -266,7 +266,7 @@ describe('plugin-memory-history', () => {
       const app = new App({ logger: silentLogger() });
       await registerHubs(app);
       const host = app.bind({ services, contributions, logger });
-      await app.plugin(memoryInMemory);
+      await app.plugins.register(memoryInMemory);
       const memory = host.services.use.get(memoryService);
       if (!memory) throw new Error('memory 服务未就绪');
       await fileGroups(memory, { current: 'onebot', other: 'onebot' });
@@ -285,12 +285,12 @@ describe('plugin-memory-history', () => {
           },
         },
       ]);
-      await app.plugin(sessionManagerPlugin);
+      await app.plugins.register(sessionManagerPlugin);
       await saveAcross(memory, [
         { sessionId: 'current-task', content: 'TASK', ts: Date.now() - 2000 },
         { sessionId: 'other', content: 'OTHER', ts: Date.now() - 1000 },
       ]);
-      await app.plugin(memoryHistory, { injectEnabled, maxAgeMinutes: 0 });
+      await app.plugins.register(memoryHistory, { injectEnabled, maxAgeMinutes: 0 });
       if (app.plugins.getPlugin(memoryHistory.name)?.state !== 'active') throw new Error('memory-history 未激活');
       const block = await historyBlock(host, 'current');
       if (injectEnabled) {
@@ -312,7 +312,7 @@ describe('plugin-memory-history', () => {
       const { app } = await boot();
       const registry = makeToolRegistry(app.logger);
       app.bind({ provide }).provide.use(tools, registry);
-      await app.plugin(memoryHistory, { [key]: false });
+      await app.plugins.register(memoryHistory, { [key]: false });
       const registered = registry.getAll().find(tool => tool.name === 'recent_messages');
       expect(registered?.groups, key).toEqual(['session-history']);
       await app.stop();
@@ -327,7 +327,7 @@ describe('plugin-memory-history', () => {
       { sessionId: 's-a', platform: 'onebot', content: 'NEW', ts: now - 60_000 },
     ]);
 
-    await app.plugin(memoryHistory, {
+    await app.plugins.register(memoryHistory, {
       maxAgeMinutes: 5,
       excludeCurrentSession: false,
     });
@@ -349,7 +349,7 @@ describe('plugin-memory-history', () => {
     const { app, host, memory } = await boot();
     await saveAcross(memory, [{ sessionId: 's-a', platform: 'onebot', content: 'X', ts: Date.now() - 1000 }]);
 
-    await app.plugin(memoryHistory, {
+    await app.plugins.register(memoryHistory, {
       maxAgeMinutes: 0,
       excludeCurrentSession: false,
     });
@@ -380,7 +380,7 @@ describe('plugin-memory-history', () => {
       metadata: { platform: 'onebot' },
     });
 
-    await app.plugin(memoryHistory, {
+    await app.plugins.register(memoryHistory, {
       maxAgeMinutes: 0,
       excludeCurrentSession: false,
       limit: 10,
@@ -425,12 +425,12 @@ async function bootGuarded(hostConfig: Record<string, unknown> = {}, users: Reco
     storage,
     memoryStorage({ 'data:/users.json': JSON.stringify({ version: 5, users }) }).service as never,
   );
-  await app.plugin(memoryInMemory);
+  await app.plugins.register(memoryInMemory);
   const memory = host.services.use.get(memoryService);
   if (!memory) throw new Error('memory 服务未就绪');
   await fileGroups(memory, { [GUARDED_GROUP]: 'onebot', [OTHER_GROUP]: 'onebot', [FOREIGN_GROUP]: 'other-im' });
-  await app.plugin(toolsPlugin, {});
-  await app.plugin(authorityPlugin, {});
+  await app.plugins.register(toolsPlugin, {});
+  await app.plugins.register(authorityPlugin, {});
   await registerFromDoc(app, store, sessionManagerPlugin);
   // 会话设置是工具插件的必需依赖
   await registerFromDoc(app, store, sessionSettingsPlugin);

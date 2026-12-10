@@ -52,12 +52,12 @@ async function boot(sessions: Record<string, Record<string, unknown>>) {
   app = new App({ logger: silentLogger() });
   provideHostPaths(app, base);
   await Promise.all([
-    ...HUB_PLUGINS.map(definition => app!.plugin(definition)),
-    app.plugin(sessionValuesPlugin(sessions)),
-    app.plugin(storageLocal),
+    ...HUB_PLUGINS.map(definition => app!.plugins.register(definition)),
+    app.plugins.register(sessionValuesPlugin(sessions)),
+    app.plugins.register(storageLocal),
   ]);
   // 存储已发布再登记 persona：它激活完各张卡都已载入
-  await app.plugin(personaPlugin, { timeInjection: false });
+  await app.plugins.register(personaPlugin, { timeInjection: false });
   expect(app.plugins.getPlugin(personaPlugin.name)?.state).toBe('active');
   const host = app.bind({ services, hooks });
   const svc = host.services.use.get(persona) as PersonaService;

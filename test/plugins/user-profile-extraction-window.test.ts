@@ -95,8 +95,8 @@ async function setup(config: Record<string, unknown> = {}, { model = true } = {}
     host.provide.use(llm, { id: 'stub-model', capabilities: ['chat'], chat: chatModel } as never);
   if (model) provideModel();
   else host.provide.use(llm, { id: 'embed', capabilities: ['embedding'] } as never, { entryId: 'zz-embed/embed' });
-  await app.plugin(memoryInMemory);
-  await app.plugin(userProfile, { extractEveryNMessages: 5, relationIncrementWitness: 0, ...config });
+  await app.plugins.register(memoryInMemory);
+  await app.plugins.register(userProfile, { extractEveryNMessages: 5, relationIncrementWitness: 0, ...config });
   const mem = host.memory.use;
   const save = async (messages: Message[], sessionId = SESSION) => {
     for (const message of messages) await mem.saveMessage(sessionId, message);

@@ -95,8 +95,8 @@ describe('persona 会话环境按出生平台', () => {
       } as never,
       { entryId: 'forum' },
     );
-    if (withSessionManager) await app.plugin(sessionManagerPlugin);
-    await app.plugin(personaPlugin, { timeInjection: false });
+    if (withSessionManager) await app.plugins.register(sessionManagerPlugin);
+    await app.plugins.register(personaPlugin, { timeInjection: false });
     expect(app.plugins.getPlugin(personaPlugin.name)?.state, 'persona 未激活').toBe('active');
     const found = host.services.use.get(persona);
     if (!found) throw new Error('persona 服务未就绪');

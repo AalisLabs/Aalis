@@ -84,10 +84,10 @@ async function setup(
   const host = app.bind({ provide, sessionManager });
   const mem = fakeMemory(stored, places);
   host.provide.use(memory, mem as never);
-  await app.plugin(adapterPlugin('onebot', ONEBOT_TYPES));
-  await app.plugin(adapterPlugin('forum', FORUM_TYPES));
-  await app.plugin(adapterPlugin('plain'));
-  await app.plugin(sessionManagerPlugin);
+  await app.plugins.register(adapterPlugin('onebot', ONEBOT_TYPES));
+  await app.plugins.register(adapterPlugin('forum', FORUM_TYPES));
+  await app.plugins.register(adapterPlugin('plain'));
+  await app.plugins.register(sessionManagerPlugin);
   const state = app.plugins.getPlugin(sessionManagerPlugin.name)?.state;
   if (state !== 'active') throw new Error(`session-manager 未激活（state=${state}）`);
   const sm = host.sessionManager.use;

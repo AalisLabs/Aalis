@@ -58,7 +58,9 @@ async function clientName(name?: string): Promise<string | undefined> {
   const registry = makeToolRegistry(silentLogger());
   app.bind({ provide }).provide.use(tools, registry);
   await registerNetwork(app);
-  await app.plugin(mcpClient, { servers: [{ id: 'double', command: process.execPath, args: ['-e', DOUBLE] }] });
+  await app.plugins.register(mcpClient, {
+    servers: [{ id: 'double', command: process.execPath, args: ['-e', DOUBLE] }],
+  });
   return registry.getAll().find(tool => tool.name === 'mcp_double_echo')?.description;
 }
 

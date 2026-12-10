@@ -110,13 +110,13 @@ export async function startReach(
   const mem = fakeMemory(opts.stored, opts.places);
   if (opts.rooms) await seedRooms(mem, opts.rooms);
   host.provide.use(memory, mem as never);
-  await app.plugin(storageLocalPlugin);
-  await app.plugin(processLocalPlugin);
+  await app.plugins.register(storageLocalPlugin);
+  await app.plugins.register(processLocalPlugin);
   // 找或建按平台的类型声明记下聊天窗口
-  await app.plugin(adapterPlugin('zz-onebot', { platform: 'onebot', sessionTypes: ONEBOT_TYPES }));
-  await app.plugin(sessionManagerPlugin);
+  await app.plugins.register(adapterPlugin('zz-onebot', { platform: 'onebot', sessionTypes: ONEBOT_TYPES }));
+  await app.plugins.register(sessionManagerPlugin);
   if (opts.authority !== false) await registerFromDoc(app, store, authorityPlugin);
-  await app.plugin(sessionSettingsPlugin);
-  await app.plugin(reachPlugin, opts.reach);
+  await app.plugins.register(sessionSettingsPlugin);
+  await app.plugins.register(reachPlugin, opts.reach);
   return { app, host, paths, store, memory: mem };
 }

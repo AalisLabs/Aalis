@@ -59,7 +59,7 @@ describe('plugin-mcp-client 连不上时发提示', () => {
     app.bind({ provide }).provide.use(webuiServer, host.service);
     await registerNetwork(app);
 
-    await app.plugin(mcpClient, { servers: [server('flaky', BROKEN), server('steady', DOUBLE)] });
+    await app.plugins.register(mcpClient, { servers: [server('flaky', BROKEN), server('steady', DOUBLE)] });
     expect(app.plugins.getPlugin(mcpClient.name)?.state).toBe('active');
     const [notice] = host.notices();
     expect(toSource(host.notices())).toEqual([

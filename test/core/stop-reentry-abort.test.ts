@@ -21,7 +21,7 @@ describe('取消信号的监听器里调 stop()（规则 16）', () => {
     const svc = defineService<Box>('zz-reentry-abort');
     const disposed: string[] = [];
     const count = (name: string) => () => void disposed.push(name);
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-provider',
         uses: { provide, lifecycle },
@@ -31,7 +31,7 @@ describe('取消信号的监听器里调 stop()（规则 16）', () => {
         },
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-outside',
         uses: { s: optional(svc), lifecycle },
@@ -40,7 +40,7 @@ describe('取消信号的监听器里调 stop()（规则 16）', () => {
         },
       }),
     );
-    void app.plugin(
+    void app.plugins.register(
       definePlugin({
         name: 'zz-starting',
         uses: { s: svc, lifecycle },

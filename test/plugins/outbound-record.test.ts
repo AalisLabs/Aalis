@@ -68,7 +68,7 @@ async function setup(opts: SetupOptions = {}) {
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks, memory, messageArchive });
   if (opts.memory) host.provide.use(memory, opts.memory);
-  else await app.plugin(memoryInMemoryPlugin);
+  else await app.plugins.register(memoryInMemoryPlugin);
   if (opts.sessions) {
     const table = new Map(opts.sessions.map(s => [s.id as string, s as unknown as SessionInfo]));
     host.provide.use(sessionManager, {
@@ -119,8 +119,8 @@ async function setup(opts: SetupOptions = {}) {
     const snapshot = { ...msg, delivery: undefined, attachments: msg.attachments?.map(att => ({ ...att })) };
     void host.events.use.emit('outbound:delivered', snapshot);
   });
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  if (opts.files) await app.plugin(imageSenderPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  if (opts.files) await app.plugins.register(imageSenderPlugin);
   if (app.plugins.getPlugin(messageArchivePlugin.name)?.state !== 'active') throw new Error('消息归档未激活');
   const archived: Message[] = [];
   host.events.use.on('assistant:message:archived', ({ message }) => {

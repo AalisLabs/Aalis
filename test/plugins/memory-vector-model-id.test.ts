@@ -165,9 +165,9 @@ async function setup(opts: {
     registerGroup: () => () => {},
   } as never);
   // 会话设置是 memory-vector 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
-  await app.plugin(sessionValuesPlugin({}));
+  await app.plugins.register(sessionValuesPlugin({}));
 
-  await app.plugin(memoryVector, {
+  await app.plugins.register(memoryVector, {
     search: { topK: 5, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },
     contextExpand: { window: 0, crossSession: true },
     indexing: { concurrency: 1, maxQueueSize: 10 },

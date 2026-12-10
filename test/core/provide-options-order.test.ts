@@ -39,7 +39,7 @@ async function world(onLine: (line: string) => void = () => {}) {
   apps.push(app);
   const host = app.bind({ services });
   let cap!: Provide;
-  await app.plugin(
+  await app.plugins.register(
     definePlugin({
       name: 'p',
       uses: { provide },

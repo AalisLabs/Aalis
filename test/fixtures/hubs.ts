@@ -12,7 +12,7 @@ export const HUB_PLUGINS = [eventsPlugin, hooksPlugin, contributionsPlugin];
 
 /** 登记三个默认提供者并等激活落定 */
 export async function registerHubs(app: App): Promise<void> {
-  await Promise.all(HUB_PLUGINS.map(definition => app.plugin(definition)));
+  await Promise.all(HUB_PLUGINS.map(definition => app.plugins.register(definition)));
 }
 
 /**

@@ -20,9 +20,9 @@ describe('stable tool dispatch', () => {
     const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
-    await app.plugin(sessionValuesPlugin({}));
-    await app.plugin(toolsPlugin);
-    await app.plugin(toolSearch, { maxDirectTools: 1 });
+    await app.plugins.register(sessionValuesPlugin({}));
+    await app.plugins.register(toolsPlugin);
+    await app.plugins.register(toolSearch, { maxDirectTools: 1 });
     const host = app.bind({ hooks, tools });
     const service = host.tools.use;
     let calls = 0;

@@ -81,7 +81,7 @@ async function start() {
     registerGroup: () => () => {},
   } as never);
   await registerNetwork(app);
-  await app.plugin(toolSystemPlugin, { file: { maxWriteSize: 64 } });
+  await app.plugins.register(toolSystemPlugin, { file: { maxWriteSize: 64 } });
   await pluginsSettled(app);
   const sm = host.sessionManager.use;
   const project = dir(join(dirs.base, 'proj'));

@@ -308,7 +308,7 @@ describe('PUT /api/plugins/:name/config 无改动时不重建插件', () => {
   it('运行态已是这份配置、文档却不同：照常写文档并落盘', async () => {
     const { app, store } = silentApp();
     // 运行态直接拿到 FULL，文档里没有这个插件的配置段
-    await app.plugin(definePlugin({ name: 'target', configSchema: SCHEMA, apply() {} }), { ...FULL });
+    await app.plugins.register(definePlugin({ name: 'target', configSchema: SCHEMA, apply() {} }), { ...FULL });
     const bound = app.bind({ plugins: pluginsService, hostConfig });
     const api = attachRoutes({
       plugins: bound.plugins.use,

@@ -149,7 +149,7 @@ describe('哪一层都没设：按会话从哪里建的算', () => {
     apps.push(app);
     await registerHubs(app);
     // 工具注册表必需会话设置；第一方的会话设置又必需会话管理，这里换成不需要它的替身
-    await app.plugin(sessionValuesPlugin({}));
+    await app.plugins.register(sessionValuesPlugin({}));
     await registerFromDoc(app, store, toolsPlugin);
     expect(app.bind({ tools }).tools.use.selectionOf('<任意会话>', 'webui').groups).toEqual([]);
   });

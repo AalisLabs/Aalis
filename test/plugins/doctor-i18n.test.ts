@@ -41,10 +41,16 @@ async function setup(servicePreferences: Record<string, string> = {}) {
   provideEvents(app);
   provideMemoryStorage(app);
   apps.push(app);
-  await app.plugin(i18nPlugin);
-  await app.plugin(doctorPlugin);
+  await app.plugins.register(i18nPlugin);
+  await app.plugins.register(doctorPlugin);
   await registerNetwork(app);
-  await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
+  await app.plugins.register(webuiServer, {
+    port,
+    host: '127.0.0.1',
+    autoOpen: false,
+    tokenMode: 'fixed',
+    fixedToken: TOKEN,
+  });
   await pluginsSettled(app);
   await waitListening(port);
   const host = app.bind({ provide, doctor });

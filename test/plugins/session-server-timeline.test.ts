@@ -128,8 +128,8 @@ async function setup({
   apps.push(app);
   const home = provideHome(app);
   await registerHubs(app);
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
   const host = app.bind({
     provide,
     events,
@@ -267,11 +267,13 @@ async function setup({
   }
   const gate = deferred();
 
-  await app.plugin(adapterPlugin('onebot-a', { platform: 'onebot', canHandle: id => id.startsWith('onebot:10000:') }));
+  await app.plugins.register(
+    adapterPlugin('onebot-a', { platform: 'onebot', canHandle: id => id.startsWith('onebot:10000:') }),
+  );
   // 群 ROOM 是会话表里预置的房间记录（旧写法 id，记齐了平台、账号与聊天窗口）
   await seedRooms(host.memory.use, { [ROOM]: '群' });
-  await app.plugin(sessionManagerPlugin, {});
-  await app.plugin(sessionServerPlugin, {});
+  await app.plugins.register(sessionManagerPlugin, {});
+  await app.plugins.register(sessionServerPlugin, {});
   if (app.plugins.getPlugin(sessionServerPlugin.name)?.state !== 'active') throw new Error('会话服务未激活');
   const sm = host.sessionManager.use;
   const archive = host.messageArchive.use;
@@ -1442,8 +1444,8 @@ describe('条目', () => {
 
   it('工具卡带按工具定义上声明的展示种类解析好的展示：命令与工作目录逐字取自参数、其余参数另列（工作目录不是字符串的不显示、留在其余参数里），改文件的是路径与两侧按行求出的差异（共有的行作上下文，调用没结束时没有行号）；没声明的不给，历史里同样解析', async () => {
     const { app, server, sm, archive, openTurn } = await setup();
-    await app.plugin(sessionSettingsPlugin, {});
-    await app.plugin(toolsPlugin, {});
+    await app.plugins.register(sessionSettingsPlugin, {});
+    await app.plugins.register(toolsPlugin, {});
     declareToolSystemDisplays(app.bind({ tools }).tools.use);
     const s = await sm.createSession({ name: 'S' });
     const c = client(server());
@@ -1505,8 +1507,8 @@ describe('条目', () => {
 
   it('改文件的差异：结束了的调用按声明从结果里取起始行（键可以是 a.b），两侧都从这一行编号；结果里取不到的、没声明的没有行号', async () => {
     const { app, server, sm, archive } = await setup();
-    await app.plugin(sessionSettingsPlugin, {});
-    await app.plugin(toolsPlugin, {});
+    await app.plugins.register(sessionSettingsPlugin, {});
+    await app.plugins.register(toolsPlugin, {});
     declareToolSystemDisplays(app.bind({ tools }).tools.use);
     const s = await sm.createSession({ name: 'S' });
     const c = client(server());
@@ -1543,8 +1545,8 @@ describe('条目', () => {
 
   it('改文件的差异：实时的工具卡在调用结束时换成按结果算的展示，带上起始行；行号不进结果的元数据', async () => {
     const { app, server, sm, openTurn } = await setup();
-    await app.plugin(sessionSettingsPlugin, {});
-    await app.plugin(toolsPlugin, {});
+    await app.plugins.register(sessionSettingsPlugin, {});
+    await app.plugins.register(toolsPlugin, {});
     declareToolSystemDisplays(app.bind({ tools }).tools.use);
     const s = await sm.createSession({ name: 'S' });
     const c = client(server());
@@ -1569,8 +1571,8 @@ describe('条目', () => {
 
   it('同名的两条登记：模型按 alias 调用用着原名的那条时，工具卡用那条的展示', async () => {
     const { app, server, sm, openTurn } = await setup();
-    await app.plugin(sessionSettingsPlugin, {});
-    await app.plugin(toolsPlugin, {});
+    await app.plugins.register(sessionSettingsPlugin, {});
+    await app.plugins.register(toolsPlugin, {});
     const edit = (name: string, display: ToolDisplay) =>
       definePlugin({
         name,
@@ -1586,8 +1588,8 @@ describe('条目', () => {
           });
         },
       });
-    await app.plugin(edit('zz-a', { kind: 'command', fields: { command: 'path' } }));
-    await app.plugin(edit('zz-b', { kind: 'file-change', fields: { path: 'path', added: 'text' } }));
+    await app.plugins.register(edit('zz-a', { kind: 'command', fields: { command: 'path' } }));
+    await app.plugins.register(edit('zz-b', { kind: 'file-change', fields: { path: 'path', added: 'text' } }));
     const s = await sm.createSession({ name: 'S' });
     const c = client(server());
     await c.init();
@@ -1604,8 +1606,8 @@ describe('条目', () => {
 
   it('调用途中工具撤了登记、结束时解析不出展示的，工具卡留着开始时的展示', async () => {
     const { app, server, sm, openTurn } = await setup();
-    await app.plugin(sessionSettingsPlugin, {});
-    await app.plugin(toolsPlugin, {});
+    await app.plugins.register(sessionSettingsPlugin, {});
+    await app.plugins.register(toolsPlugin, {});
     const unregister = app.bind({ tools }).tools.use.register({
       definition: {
         type: 'function',
@@ -1634,8 +1636,8 @@ describe('条目', () => {
 
   it('改文件的差异：增删的行数超过上限时不再求差异，整段删、整段加，仍与参数逐字一致', async () => {
     const { app, server, sm, openTurn } = await setup();
-    await app.plugin(sessionSettingsPlugin, {});
-    await app.plugin(toolsPlugin, {});
+    await app.plugins.register(sessionSettingsPlugin, {});
+    await app.plugins.register(toolsPlugin, {});
     declareToolSystemDisplays(app.bind({ tools }).tools.use);
     const s = await sm.createSession({ name: 'S' });
     const c = client(server());
@@ -1784,8 +1786,8 @@ describe('条目', () => {
 
   it('工具登记时声明了 lookup（只为找工具、本身不做事）：工具卡从生成参数起就带 lookup，历史里同样；没声明的没有', async () => {
     const { app, server, sm, archive, openTurn } = await setup();
-    await app.plugin(sessionSettingsPlugin, {});
-    await app.plugin(toolsPlugin, {});
+    await app.plugins.register(sessionSettingsPlugin, {});
+    await app.plugins.register(toolsPlugin, {});
     app.bind({ tools }).tools.use.register({
       definition: {
         type: 'function',
@@ -1830,8 +1832,8 @@ describe('条目', () => {
 
   it('命令的退出码按声明从结果里取：不为 0 的记为失败、展示带上退出码，为 0 的完成；结果不是 JSON、没声明取退出码的不看；历史里同样', async () => {
     const { app, server, sm, archive, openTurn } = await setup();
-    await app.plugin(sessionSettingsPlugin, {});
-    await app.plugin(toolsPlugin, {});
+    await app.plugins.register(sessionSettingsPlugin, {});
+    await app.plugins.register(toolsPlugin, {});
     const bound = app.bind({ tools }).tools.use;
     declareToolSystemDisplays(bound);
     bound.register({
@@ -1894,8 +1896,8 @@ describe('条目', () => {
 
   it('命令写在定义里的工具：卡上是定义里的命令原文、按退出码标失败，参数另列；历史按落库时记下的命令还原，定义改了、撤了都照旧', async () => {
     const { app, server, sm, openTurn } = await setup();
-    await app.plugin(sessionSettingsPlugin, {});
-    await app.plugin(toolsPlugin, {});
+    await app.plugins.register(sessionSettingsPlugin, {});
+    await app.plugins.register(toolsPlugin, {});
     const bound = app.bind({ tools }).tools.use;
     const declare = (command: string) =>
       bound.register({
@@ -1944,8 +1946,8 @@ describe('条目', () => {
 
   it('工具卡按会话看得见的登记取展示与 lookup：两个项目各有一个同名的，命令取自不同的参数、只有一个声明了 lookup，各自的会话里按各自的声明，生成参数、执行、返回与历史里都一样', async () => {
     const { app, server, sm, archive, openTurn } = await setup();
-    await app.plugin(sessionSettingsPlugin, {});
-    await app.plugin(toolsPlugin, {});
+    await app.plugins.register(sessionSettingsPlugin, {});
+    await app.plugins.register(toolsPlugin, {});
     const bound = app.bind({ tools }).tools.use;
     const c = client(server());
     await c.init();
@@ -1999,8 +2001,8 @@ describe('条目', () => {
 
   it('回合被停止：停止时还没结束的调用落成 aborted，不管之后返回了什么，并写进工具结果的元数据；生成了没执行的同样；停止之前结束的照旧', async () => {
     const { app, server, sm, openTurn } = await setup();
-    await app.plugin(sessionSettingsPlugin, {});
-    await app.plugin(toolsPlugin, {});
+    await app.plugins.register(sessionSettingsPlugin, {});
+    await app.plugins.register(toolsPlugin, {});
     declareToolSystemDisplays(app.bind({ tools }).tools.use);
     const s = await sm.createSession({ name: 'S' });
     const c = client(server());
@@ -2713,7 +2715,7 @@ describe('输入与回合', () => {
       return 'ok';
     });
     // 固定间隔 100 条：没点名的话不会被频率挑中
-    await app.plugin(triggerPolicyPlugin, { intervalMode: 'fixed', fixedInterval: 100 });
+    await app.plugins.register(triggerPolicyPlugin, { intervalMode: 'fixed', fixedInterval: 100 });
     const gw = app.bind({ gateway }).gateway.use;
     const group = { sessionId: ROOM, platform: 'onebot', selfId: '10000', sessionType: 'group', groupId: '1' };
     const say = (content: string, userId: string) => gw.ingressMessage({ ...group, content, userId });
@@ -2743,8 +2745,8 @@ describe('输入与回合', () => {
       return 'ok';
     });
     // 固定间隔 1 条：每句都被频率挑中；回过一句之后冷却，只有点名她的穿透
-    await app.plugin(triggerPolicyPlugin, { intervalMode: 'fixed', fixedInterval: 1 });
-    await app.plugin(flowControlPlugin, { cooldownSeconds: 600 });
+    await app.plugins.register(triggerPolicyPlugin, { intervalMode: 'fixed', fixedInterval: 1 });
+    await app.plugins.register(flowControlPlugin, { cooldownSeconds: 600 });
     const gw = app.bind({ gateway }).gateway.use;
     const group = { sessionId: ROOM, platform: 'onebot', selfId: '10000', sessionType: 'group', groupId: '1' };
     const say = (content: string, userId: string) => gw.ingressMessage({ ...group, content, userId });
@@ -4217,11 +4219,11 @@ describe('回合控制', () => {
     apps.push(app);
     const home = provideHome(app);
     await registerHubs(app);
-    await app.plugin(memoryInMemoryPlugin);
+    await app.plugins.register(memoryInMemoryPlugin);
     const host = app.bind({ provide, events, sessionManager, sessionProtocol });
     host.provide.use(storage, memoryStorage(new Map(), home));
-    await app.plugin(sessionManagerPlugin, {});
-    await app.plugin(sessionServerPlugin, {});
+    await app.plugins.register(sessionManagerPlugin, {});
+    await app.plugins.register(sessionServerPlugin, {});
     const s = await host.sessionManager.use.createSession({ name: 'S' });
     const inbound: IncomingMessage[] = [];
     host.events.use.on('inbound:message', msg => void inbound.push(msg));
@@ -4254,11 +4256,11 @@ describe('回合控制', () => {
     apps.push(app);
     const home = provideHome(app);
     await registerHubs(app);
-    await app.plugin(memoryInMemoryPlugin);
+    await app.plugins.register(memoryInMemoryPlugin);
     const host = app.bind({ provide, sessionProtocol });
     host.provide.use(storage, memoryStorage(new Map(), home));
-    await app.plugin(sessionManagerPlugin, {});
-    await app.plugin(sessionServerPlugin, {});
+    await app.plugins.register(sessionManagerPlugin, {});
+    await app.plugins.register(sessionServerPlugin, {});
     const c = client(host.sessionProtocol.use);
     const hello = await c.init();
     expect(hello.features).toEqual({
@@ -4596,12 +4598,12 @@ async function startAgent(
   apps.push(app);
   const home = provideHome(app);
   await registerHubs(app);
-  await app.plugin(createMockLLMPlugin({ responses }));
-  await app.plugin(toolsPlugin, {});
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(gatewayPlugin);
-  await app.plugin(agentPlugin, { systemPrompt: 'test' });
+  await app.plugins.register(createMockLLMPlugin({ responses }));
+  await app.plugins.register(toolsPlugin, {});
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(gatewayPlugin);
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
   const host = app.bind({ provide, tools, sessionManager, sessionProtocol, hooks, agent: agentService, memory });
   const stored: MemoryFiles = new Map();
   host.provide.use(storage, memoryStorage(stored, home));
@@ -4615,9 +4617,9 @@ async function startAgent(
     policy: { level: 0, confirm: false },
   });
   await seedRooms(host.memory.use, { [ROOM]: '群' });
-  await app.plugin(sessionManagerPlugin, {});
-  await app.plugin(sessionSettingsPlugin, {});
-  await app.plugin(sessionServerPlugin, {});
+  await app.plugins.register(sessionManagerPlugin, {});
+  await app.plugins.register(sessionSettingsPlugin, {});
+  await app.plugins.register(sessionServerPlugin, {});
   await pluginsSettled(app);
   for (const name of [agentPlugin.name, gatewayPlugin.name, sessionServerPlugin.name]) {
     expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
@@ -5224,7 +5226,7 @@ describe('接 agent 与网关', () => {
     });
     const { app, host, s, c, sub, turnItems } = started;
     const surfaces: Record<string, ApprovalSurface> = {};
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: '@zz/timeline-surface',
         uses: { approvals },

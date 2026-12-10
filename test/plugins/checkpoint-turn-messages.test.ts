@@ -76,21 +76,21 @@ describe('连对话回滚只删这一轮的消息', () => {
     apps.push(app);
     await registerHubs(app);
     provideHostPaths(app, base);
-    await app.plugin(storageLocalPlugin, {});
-    await app.plugin(checkpointPlugin, { rootDir: 'data:/checkpoints', coverage: 'all', keepSessions: 0 });
-    await app.plugin(
+    await app.plugins.register(storageLocalPlugin, {});
+    await app.plugins.register(checkpointPlugin, { rootDir: 'data:/checkpoints', coverage: 'all', keepSessions: 0 });
+    await app.plugins.register(
       createMockLLMPlugin({
         responses: request => (request.messages.some(m => m.role === 'tool') ? { content: '<A 的回复>' } : callProbe),
       }),
     );
-    await app.plugin(toolsPlugin, {});
-    await app.plugin(memoryInMemoryPlugin);
-    await app.plugin(messageArchivePlugin, { debugLogs: false });
-    await app.plugin(agentPlugin, { systemPrompt: 'test' });
+    await app.plugins.register(toolsPlugin, {});
+    await app.plugins.register(memoryInMemoryPlugin);
+    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+    await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
     // 群是会话表里预置的房间记录（旧写法 id）
     if (room) await seedRooms(app.bind({ memory }).memory.use, { [session]: undefined });
-    await app.plugin(sessionManagerPlugin, {});
-    await app.plugin(sessionSettingsPlugin, {});
+    await app.plugins.register(sessionManagerPlugin, {});
+    await app.plugins.register(sessionSettingsPlugin, {});
     await pluginsSettled(app);
     for (const name of [checkpointPlugin.name, agentPlugin.name, toolsPlugin.name]) {
       expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
@@ -173,13 +173,13 @@ describe('连对话回滚只删这一轮的消息', () => {
     apps.push(app);
     await registerHubs(app);
     provideHostPaths(app, base);
-    await app.plugin(storageLocalPlugin, {});
-    await app.plugin(checkpointPlugin, { rootDir: 'data:/checkpoints', coverage: 'all', keepSessions: 0 });
-    await app.plugin(createMockLLMPlugin({ responses: [{ content: '' }] }));
-    await app.plugin(memoryInMemoryPlugin);
-    await app.plugin(messageArchivePlugin, { debugLogs: false });
-    await app.plugin(agentPlugin, { systemPrompt: 'test' });
-    await app.plugin(sessionManagerPlugin, {});
+    await app.plugins.register(storageLocalPlugin, {});
+    await app.plugins.register(checkpointPlugin, { rootDir: 'data:/checkpoints', coverage: 'all', keepSessions: 0 });
+    await app.plugins.register(createMockLLMPlugin({ responses: [{ content: '' }] }));
+    await app.plugins.register(memoryInMemoryPlugin);
+    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+    await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
+    await app.plugins.register(sessionManagerPlugin, {});
     await pluginsSettled(app);
     const host = app.bind({ agent: agentService, hooks, memory, checkpoint, events });
     let turnId: string | undefined;
@@ -218,13 +218,13 @@ describe('会话的时钟跑在墙钟前面', () => {
     apps.push(app);
     await registerHubs(app);
     provideHostPaths(app, base);
-    await app.plugin(storageLocalPlugin, {});
-    await app.plugin(checkpointPlugin, { rootDir: 'data:/checkpoints', coverage: 'all', keepSessions: 0 });
-    await app.plugin(createMockLLMPlugin({ responses: [{ content: '<回复>' }] }));
-    await app.plugin(memoryInMemoryPlugin);
-    await app.plugin(messageArchivePlugin, { debugLogs: false });
-    await app.plugin(agentPlugin, { systemPrompt: 'test' });
-    await app.plugin(sessionManagerPlugin, {});
+    await app.plugins.register(storageLocalPlugin, {});
+    await app.plugins.register(checkpointPlugin, { rootDir: 'data:/checkpoints', coverage: 'all', keepSessions: 0 });
+    await app.plugins.register(createMockLLMPlugin({ responses: [{ content: '<回复>' }] }));
+    await app.plugins.register(memoryInMemoryPlugin);
+    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+    await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
+    await app.plugins.register(sessionManagerPlugin, {});
     await pluginsSettled(app);
     const host = app.bind({ agent: agentService, hooks, memory, checkpoint });
     let turnId: string | undefined;
@@ -255,10 +255,10 @@ describe('停机时还在跑的回合', () => {
     apps.push(app);
     await registerHubs(app);
     provideHostPaths(app, base);
-    await app.plugin(storageLocalPlugin, {});
-    await app.plugin(checkpointPlugin, { rootDir: 'data:/checkpoints', coverage: 'all', keepSessions: 0 });
+    await app.plugins.register(storageLocalPlugin, {});
+    await app.plugins.register(checkpointPlugin, { rootDir: 'data:/checkpoints', coverage: 'all', keepSessions: 0 });
     const at = Date.now();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-memory-cycle',
         uses: { provide, checkpoint: optional(checkpoint) },
@@ -297,10 +297,10 @@ describe('停机时还在跑的回合', () => {
     apps.push(app);
     await registerHubs(app);
     provideHostPaths(app, base);
-    await app.plugin(storageLocalPlugin, {});
-    await app.plugin(checkpointPlugin, { rootDir: 'data:/checkpoints', coverage: 'all', keepSessions: 0 });
+    await app.plugins.register(storageLocalPlugin, {});
+    await app.plugins.register(checkpointPlugin, { rootDir: 'data:/checkpoints', coverage: 'all', keepSessions: 0 });
     const at = Date.now();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-memory',
         uses: { provide },
@@ -316,7 +316,7 @@ describe('停机时还在跑的回合', () => {
     const host = app.bind({ hooks });
     const input = { message: { content: '<A>', sessionId: SESSION, platform: 'test' } };
     // 清理里开一轮，等这一轮进了 checkpoint 再返回；默认动作不落定，这一轮停机时还在跑
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-late-turn',
         uses: { lifecycle, checkpoint },
@@ -360,10 +360,10 @@ describe('记忆的提供者在一轮进行中停用', () => {
     apps.push(app);
     await registerHubs(app);
     provideHostPaths(app, base);
-    await app.plugin(storageLocalPlugin, {});
+    await app.plugins.register(storageLocalPlugin, {});
     // 消息存在提供者之外（如数据库）的记忆后端：提供者停用再启用，消息还在
     const stored: Array<Message & { timestamp: number }> = [];
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-memory',
         uses: { provide },
@@ -380,7 +380,7 @@ describe('记忆的提供者在一轮进行中停用', () => {
         },
       }),
     );
-    await app.plugin(checkpointPlugin, { rootDir: 'data:/checkpoints', coverage: 'all', keepSessions: 0 });
+    await app.plugins.register(checkpointPlugin, { rootDir: 'data:/checkpoints', coverage: 'all', keepSessions: 0 });
     const host = app.bind({ hooks, storage, checkpoint });
     const credential = fullCredential();
     const input = { message: { content: '<A>', sessionId: SESSION, platform: 'test' } };
@@ -430,10 +430,10 @@ describe('记忆的提供者自己撤回登记', () => {
     await registerHubs(app);
     provideHostPaths(app, base);
     const file = join(storageDirsIn(base).workspace, 'a.txt');
-    await app.plugin(storageLocalPlugin, {});
+    await app.plugins.register(storageLocalPlugin, {});
     const stored: Array<Message & { timestamp: number }> = [];
     let withdraw = (): void => {};
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-memory',
         uses: { provide },
@@ -446,7 +446,7 @@ describe('记忆的提供者自己撤回登记', () => {
         },
       }),
     );
-    await app.plugin(checkpointPlugin, { rootDir: 'data:/checkpoints', coverage: 'all', keepSessions: 0 });
+    await app.plugins.register(checkpointPlugin, { rootDir: 'data:/checkpoints', coverage: 'all', keepSessions: 0 });
     const host = app.bind({ hooks, storage, checkpoint });
     const credential = fullCredential();
     /** 跑一轮：写一个文件、记一条属于这一轮的消息，到 gate 落定才结束 */
@@ -530,13 +530,13 @@ describe('连对话回滚读要删的各条', () => {
     await registerHubs(app);
     provideHostPaths(app, base);
     const file = join(storageDirsIn(base).workspace, 'a.txt');
-    await app.plugin(storageLocalPlugin, {});
+    await app.plugins.register(storageLocalPlugin, {});
     const stored: Array<Message & { timestamp: number }> = [];
     const getMessagesBySessionRange = async (_sessionId: string, from: number, to: number) => {
       if (range.throws) throw new Error('抓取被拒');
       return stored.filter(m => m.timestamp >= from && m.timestamp <= to).slice(0, range.limit ?? Infinity);
     };
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-memory',
         uses: { provide },
@@ -552,7 +552,7 @@ describe('连对话回滚读要删的各条', () => {
         },
       }),
     );
-    await app.plugin(checkpointPlugin, { rootDir: 'data:/checkpoints', coverage: 'all', keepSessions: 0 });
+    await app.plugins.register(checkpointPlugin, { rootDir: 'data:/checkpoints', coverage: 'all', keepSessions: 0 });
     const host = app.bind({ hooks, storage, checkpoint });
     const credential = fullCredential();
     /** 跑一轮：输入是 inputs（带归档的那一条），轮里写一个文件，再做 during */

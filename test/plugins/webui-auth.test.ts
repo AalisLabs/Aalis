@@ -477,7 +477,13 @@ describe('固定 token 的长度', () => {
     apps.push(app);
     const port = await freePort();
     await registerNetwork(app);
-    await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken });
+    await app.plugins.register(webuiServer, {
+      port,
+      host: '127.0.0.1',
+      autoOpen: false,
+      tokenMode: 'fixed',
+      fixedToken,
+    });
     await pluginsSettled(app);
     return app.plugins.getPlugin(webuiServer.name);
   }

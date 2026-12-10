@@ -86,7 +86,7 @@ async function boot(seed: Record<string, string>, opts: StorageOpts = {}) {
   host.provide.use(sessionManager, sessionTableManager([]));
   host.provide.use(storage, store.service as never);
   await registerNetwork(app);
-  await app.plugin(
+  await app.plugins.register(
     definePlugin({
       name: 'eyes',
       uses: { provide },
@@ -95,7 +95,7 @@ async function boot(seed: Record<string, string>, opts: StorageOpts = {}) {
       },
     }),
   );
-  await app.plugin(media, { visionModel: { provider: 'eyes', model: 'seer' } });
+  await app.plugins.register(media, { visionModel: { provider: 'eyes', model: 'seer' } });
   if (app.plugins.getPlugin(media.name)?.state !== 'active') throw new Error('plugin-media 未激活');
   /** 描述缓存的结果行（文字按原文） */
   const clear = async (req: Omit<HookContextMap['memory:clear'], 'results'>) => {

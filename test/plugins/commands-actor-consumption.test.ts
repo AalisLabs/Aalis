@@ -33,8 +33,8 @@ interface Captured {
 async function runInbound(message: Record<string, unknown>): Promise<Captured> {
   const app = new App({ logger: silentLogger() });
   await registerHubs(app);
-  await app.plugin(gatewayPlugin);
-  await app.plugin(commandsPlugin);
+  await app.plugins.register(gatewayPlugin);
+  await app.plugins.register(commandsPlugin);
 
   const host = app.bind({ events, services });
   const captured: Captured = {};

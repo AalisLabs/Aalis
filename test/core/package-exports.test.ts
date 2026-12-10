@@ -216,7 +216,7 @@ declare const ref: ServiceSelection<number>;
 declare const app: App;
 export default definePlugin({ name: 'probe', uses: { dep: optional(dep) }, apply() {} });
 export const follow = ref.follow;
-export const plugin = app.plugin;
+export const register = app.plugins.register;
 `,
     );
     const res = spawnSync(TSC, ['-p', consumer, '--pretty', 'false'], { encoding: 'utf-8' });

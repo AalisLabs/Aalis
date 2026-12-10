@@ -114,7 +114,7 @@ async function boot(opts: {
         return embed(text, options?.signal);
       },
     };
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-embedding-host',
         uses: { provide },
@@ -140,8 +140,8 @@ async function boot(opts: {
   const registry = new CommandRegistry(silent as never, ref(), ref());
   registry.setExecutionGuard(async () => ({ ok: true }));
   root.provide.use(commands, registry);
-  await app.plugin(memoryInMemory);
-  await app.plugin(userRelationPlugin, {
+  await app.plugins.register(memoryInMemory);
+  await app.plugins.register(userRelationPlugin, {
     extractionEnabled: false,
     consolidationModel: { provider: 'zz', model: 'consolidate' },
     consolidationSkipLowScorePairs: false,

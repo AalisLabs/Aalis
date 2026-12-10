@@ -221,15 +221,15 @@ import myPlugin from './src/index.js';
 it('required 依赖到场后激活', async () => {
   const app = new App({ logger: new DefaultLogger('test', 'error', new LogHub()) });
   // 事件、钩子与贡献点由插件提供：插件用到它们时，测试里要一并登记三个默认提供者（部署里由宿主随其他插件整批发现登记）
-  await Promise.all([app.plugin(eventsPlugin), app.plugin(hooksPlugin), app.plugin(contributionsPlugin)]);
-  await app.plugin(fakeDepProvider);
-  await app.plugin(myPlugin, { /* config */ });
+  await Promise.all([app.plugins.register(eventsPlugin), app.plugins.register(hooksPlugin), app.plugins.register(contributionsPlugin)]);
+  await app.plugins.register(fakeDepProvider);
+  await app.plugins.register(myPlugin, { /* config */ });
   expect(app.plugins.getPlugin('my-plugin')?.state).toBe('active');
   await app.stop();
 });
 ```
 
-构造是同步的。配置经 `app.plugin(definition, config)` 传入，core 不合并 schema 默认值；插件的 parseConfig 负责解析与默认值。测试里登记的 `@aalis/plugin-events` / `@aalis/plugin-hooks` / `@aalis/plugin-contributions` 放进 devDependencies。`plugin()` 等这条登记这一次激活的结局定下才兑现；它的 required 服务此刻还没有提供者时当场兑现、留在 `pending`，所以被依赖的插件先登记并 await，兑现之后即可断言状态。不要用 `setTimeout` 等激活。
+构造是同步的。配置经 `app.plugins.register(definition, config)` 传入，core 不合并 schema 默认值；插件的 parseConfig 负责解析与默认值。测试里登记的 `@aalis/plugin-events` / `@aalis/plugin-hooks` / `@aalis/plugin-contributions` 放进 devDependencies。`register()` 等这条登记这一次激活的结局定下才兑现；它的 required 服务此刻还没有提供者时当场兑现、留在 `pending`，所以被依赖的插件先登记并 await，兑现之后即可断言状态。不要用 `setTimeout` 等激活。
 
 ---
 
@@ -237,9 +237,9 @@ it('required 依赖到场后激活', async () => {
 
 | 隔离需求 | 用法 |
 |---|---|
-| 一个独立插件实例（默认）| `app.plugin(definition, cfg)` |
+| 一个独立插件实例（默认）| `app.plugins.register(definition, cfg)` |
 | 按会话/租户差异化配置或服务 | **键控解析**：按 key 查表（参考会话设置的读取器 `fields.get(sessionId)`），不需要上下文隔离 |
-| 同一份定义跑多套独立配置 | `@aalis/runtime` 宿主下：定义声明 `reusable: true`，在配置文档里加 `name:suffix` 段，宿主按段登记，实例与它的配置都以文档为准。自己组装、不接配置同步的宿主：以另一个实例 id 再登记一次 `app.plugin(definition, cfg, '<实例 id>')`。每个实例是独立的一条登记，各有自己的激活。约束见第 4 节 |
+| 同一份定义跑多套独立配置 | `@aalis/runtime` 宿主下：定义声明 `reusable: true`，在配置文档里加 `name:suffix` 段，宿主按段登记，实例与它的配置都以文档为准。自己组装、不接配置同步的宿主：以另一个实例 id 再登记一次 `app.plugins.register(definition, cfg, '<实例 id>')`。每个实例是独立的一条登记，各有自己的激活。约束见第 4 节 |
 | 完全独立的事件总线 / 日志通道 / 服务容器 | `new App({ logger })` 新建 App；日志通道随各自注入的 logger |
 
 宿主取根激活绑定用 `app.bind(uses)`，与插件同一套描述符；登记归属根激活、随 App 停止撤回。插件拿的是自己激活的绑定，不复用这里的。

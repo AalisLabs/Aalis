@@ -8,7 +8,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 /** 每个用例一份干净的 App：装上 in-memory 后端，取出它提供的 memory 服务 */
 async function boot(): Promise<{ app: App; mem: MemoryService }> {
   const app = new App({ logger: silentLogger() });
-  await app.plugin(memoryInMemory);
+  await app.plugins.register(memoryInMemory);
   if (app.plugins.getPlugin(memoryInMemory.name)?.state !== 'active') {
     throw new Error('plugin-memory-inmemory 未激活');
   }

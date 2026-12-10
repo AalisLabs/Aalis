@@ -31,7 +31,7 @@ it('plugin-embedding-ollama 的连接经它的出口', async () => {
     egresses: [{ name: 'out', url: egress.url }],
     instanceEgress: [{ instance: embeddingOllama.name, egress: 'out' }],
   });
-  await app.plugin(embeddingOllama, { baseUrl: 'http://192.0.2.1', timeoutMs: 5000, retries: 0 });
+  await app.plugins.register(embeddingOllama, { baseUrl: 'http://192.0.2.1', timeoutMs: 5000, retries: 0 });
   const service = app.bind({ services }).services.use.get(embedding);
   if (!service) throw new Error('没有登记出向量化服务');
 

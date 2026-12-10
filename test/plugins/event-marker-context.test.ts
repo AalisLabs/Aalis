@@ -69,14 +69,16 @@ describe('agent：事件标记不进模型的上下文', () => {
     apps.push(app);
     await registerHubs(app);
     const recorder: ChatModelRequest[] = [];
-    await app.plugin(createMockLLMPlugin({ contextLength: 1_000_000, responses: [{ content: '好' }], recorder }));
-    await app.plugin(toolsPlugin, {});
-    await app.plugin(memoryInMemoryPlugin);
-    await app.plugin(messageArchivePlugin, { debugLogs: false });
-    await app.plugin(sessionManagerPlugin);
+    await app.plugins.register(
+      createMockLLMPlugin({ contextLength: 1_000_000, responses: [{ content: '好' }], recorder }),
+    );
+    await app.plugins.register(toolsPlugin, {});
+    await app.plugins.register(memoryInMemoryPlugin);
+    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+    await app.plugins.register(sessionManagerPlugin);
     // 会话设置是工具插件的必需依赖
-    await app.plugin(sessionSettingsPlugin);
-    await app.plugin(agentPlugin, { systemPrompt: 'test' });
+    await app.plugins.register(sessionSettingsPlugin);
+    await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
     expect(app.plugins.getPlugin(agentPlugin.name)?.state).toBe('active');
     const host = app.bind({ agent: agentService, events, hooks, memory });
     await seedRoom(host.memory.use);
@@ -117,7 +119,7 @@ describe('memory-vector：召回的扩窗不带出事件标记与只给模型看
     const { app } = hostedApp();
     apps.push(app);
     await registerHubs(app);
-    await app.plugin(memoryInMemoryPlugin);
+    await app.plugins.register(memoryInMemoryPlugin);
     const host = app.bind({ provide, memory });
     host.provide.use(embedding, { embed: async () => [0.1, 0.2, 0.3] });
     host.provide.use(vectorstore, {
@@ -138,8 +140,8 @@ describe('memory-vector：召回的扩窗不带出事件标记与只给模型看
       registerGroup: () => () => {},
     } as never);
     // 会话设置是 memory-vector 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
-    await app.plugin(sessionValuesPlugin({}));
-    await app.plugin(memoryVector, {
+    await app.plugins.register(sessionValuesPlugin({}));
+    await app.plugins.register(memoryVector, {
       search: { topK: 5, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },
       contextExpand: { window: 1, crossSession: true },
       indexing: { concurrency: 1, maxQueueSize: 10 },

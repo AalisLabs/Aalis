@@ -82,8 +82,8 @@ describe('draw 动画（真浏览器 + 真 ffmpeg）', () => {
     mkdirSync(join(base, 'tmp'), { recursive: true });
     app = new App({ logger: silentLogger() });
     provideHostPaths(app, base);
-    await app.plugin(storageLocal);
-    await app.plugin(processLocal);
+    await app.plugins.register(storageLocal);
+    await app.plugins.register(processLocal);
     await pluginsSettled(app);
     files = app.bind({ storage }).storage.use;
   });
@@ -137,14 +137,14 @@ describe('draw_animation 工具全流（真运行时：检查帧落盘）', () =
     const app2 = new App({ logger: silentLogger() });
     try {
       provideHostPaths(app2, base2);
-      await app2.plugin(storageLocal, {});
-      await app2.plugin(processLocal);
+      await app2.plugins.register(storageLocal, {});
+      await app2.plugins.register(processLocal);
       await registerHubs(app2);
-      await app2.plugin(memoryInMemory);
-      await app2.plugin(sessionManagerPlugin);
+      await app2.plugins.register(memoryInMemory);
+      await app2.plugins.register(sessionManagerPlugin);
       const storage2 = app2.bind({ storage }).storage.use;
       const captured = provideCapturingTools(app2);
-      await app2.plugin(drawPlugin, { idleShutdownSec: 0 });
+      await app2.plugins.register(drawPlugin, { idleShutdownSec: 0 });
       await pluginsSettled(app2);
 
       const spinAlongPath =
@@ -182,13 +182,13 @@ describe('draw_animation 工具全流（真运行时：检查帧落盘）', () =
     const app4 = new App({ logger: silentLogger() });
     try {
       provideHostPaths(app4, base4);
-      await app4.plugin(storageLocal, {});
-      await app4.plugin(processLocal);
+      await app4.plugins.register(storageLocal, {});
+      await app4.plugins.register(processLocal);
       await registerHubs(app4);
-      await app4.plugin(memoryInMemory);
-      await app4.plugin(sessionManagerPlugin);
+      await app4.plugins.register(memoryInMemory);
+      await app4.plugins.register(sessionManagerPlugin);
       const captured = provideCapturingTools(app4);
-      await app4.plugin(drawPlugin, { idleShutdownSec: 0 });
+      await app4.plugins.register(drawPlugin, { idleShutdownSec: 0 });
       await pluginsSettled(app4);
       const out = JSON.parse(
         await captured.draw_animation(
@@ -219,14 +219,14 @@ describe('draw_animation 工具全流（真运行时：检查帧落盘）', () =
     const app5 = new App({ logger: silentLogger() });
     try {
       provideHostPaths(app5, base5);
-      await app5.plugin(storageLocal, {});
-      await app5.plugin(processLocal);
+      await app5.plugins.register(storageLocal, {});
+      await app5.plugins.register(processLocal);
       await registerHubs(app5);
-      await app5.plugin(memoryInMemory);
-      await app5.plugin(sessionManagerPlugin);
+      await app5.plugins.register(memoryInMemory);
+      await app5.plugins.register(sessionManagerPlugin);
       const storage5 = app5.bind({ storage }).storage.use;
       const captured = provideCapturingTools(app5);
-      await app5.plugin(drawPlugin, { idleShutdownSec: 0, scale: 2 });
+      await app5.plugins.register(drawPlugin, { idleShutdownSec: 0, scale: 2 });
       await pluginsSettled(app5);
       const out = JSON.parse(
         await captured.draw_image(
@@ -250,10 +250,10 @@ describe('draw_animation 工具全流（真运行时：检查帧落盘）', () =
     const app3 = new App({ logger: silentLogger() });
     try {
       provideHostPaths(app3, base3);
-      await app3.plugin(storageLocal, {});
-      await app3.plugin(processLocal);
+      await app3.plugins.register(storageLocal, {});
+      await app3.plugins.register(processLocal);
       const captured = provideCapturingTools(app3);
-      await app3.plugin(drawPlugin, { maxSourceKB: 1, idleShutdownSec: 0 }); // 1KB 上限
+      await app3.plugins.register(drawPlugin, { maxSourceKB: 1, idleShutdownSec: 0 }); // 1KB 上限
       await pluginsSettled(app3);
       const big = `<svg viewBox="0 0 10 10">${'<rect/>'.repeat(500)}</svg>`; // 远超 1KB
       const out = JSON.parse(await captured.draw_image({ source: big }, { sessionId: 'onebot:t:group:1' }));

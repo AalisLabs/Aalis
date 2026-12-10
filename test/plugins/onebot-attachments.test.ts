@@ -130,11 +130,11 @@ async function boot({
   host.events.use.on('inbound:message', (msg: IncomingMessage) => void inbound.push(msg));
   await registerNetwork(app);
   await Promise.all([
-    app.plugin(storageLocalPlugin, {}),
-    app.plugin(memoryInMemory),
-    app.plugin(messageArchivePlugin, { debugLogs: false }),
-    app.plugin(sessionManagerPlugin),
-    app.plugin(onebotPlugin, {
+    app.plugins.register(storageLocalPlugin, {}),
+    app.plugins.register(memoryInMemory),
+    app.plugins.register(messageArchivePlugin, { debugLogs: false }),
+    app.plugins.register(sessionManagerPlugin),
+    app.plugins.register(onebotPlugin, {
       connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol: 'v11', selfId: SELF }],
     }),
   ]);

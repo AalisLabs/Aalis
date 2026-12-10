@@ -58,7 +58,7 @@ async function setup(opts: SetupOptions = {}) {
   await registerHubs(app);
   const host = app.bind({ provide, services, events, hooks, memory, messageArchive });
   if (opts.memory) host.provide.use(memory, opts.memory);
-  else await app.plugin(memoryInMemoryPlugin);
+  else await app.plugins.register(memoryInMemoryPlugin);
   const recognized: IncomingMessage[] = [];
   if (opts.recognize) {
     const recognize = opts.recognize;
@@ -80,7 +80,7 @@ async function setup(opts: SetupOptions = {}) {
       },
     } as never);
   }
-  await app.plugin(messageArchivePlugin);
+  await app.plugins.register(messageArchivePlugin);
   const archived: Message[] = [];
   const rewritten: Message[][] = [];
   host.events.use.on('inbound:message:archived', ({ archivedMessage }) => void archived.push(archivedMessage));

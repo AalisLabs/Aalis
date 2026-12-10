@@ -60,7 +60,7 @@ describe('tool-onebot 平台闸可重入', () => {
     const { app, host, onebotTools } = await setup();
     // 同一激活登记两家：各给一个条目 id，list() 才分得清
     host.provide.use(platform, adapter('cli'), { entryId: 'adapter-cli' });
-    await app.plugin(toolOnebot);
+    await app.plugins.register(toolOnebot);
     expect(onebotTools()).toEqual([]);
 
     host.provide.use(platform, adapter('onebot'), { entryId: 'adapter-onebot' });
@@ -71,7 +71,7 @@ describe('tool-onebot 平台闸可重入', () => {
   it('OneBot 平台再次注册时不重复注册工具', async () => {
     const { app, host, registerCalls } = await setup();
     host.provide.use(platform, adapter('onebot'));
-    await app.plugin(toolOnebot);
+    await app.plugins.register(toolOnebot);
     const count = registerCalls.length;
     expect(count).toBeGreaterThan(0);
 
@@ -92,7 +92,7 @@ describe('tool-onebot 在适配器缺非契约扩展时报错', () => {
         return {};
       },
     });
-    await app.plugin(toolOnebot);
+    await app.plugins.register(toolOnebot);
 
     const recallSelf = handlers.get('onebot_recall_self');
     const listSelfMutes = handlers.get('onebot_list_self_mutes');
@@ -119,7 +119,7 @@ describe('tool-onebot 专属历史工具开关', () => {
   it('sessionHistory.enabled=false：专属历史工具不注册，其它工具照常', async () => {
     const { app, host, onebotTools } = await setup();
     host.provide.use(platform, adapter('onebot'));
-    await app.plugin(toolOnebot, { sessionHistory: { enabled: false } });
+    await app.plugins.register(toolOnebot, { sessionHistory: { enabled: false } });
     expect(onebotTools()).toContain('onebot_group_ban');
     expect(onebotTools()).not.toContain('onebot_get_session_history');
     expect(onebotTools()).not.toContain('onebot_resolve_session_id');
@@ -138,7 +138,7 @@ describe('会话管理不在', () => {
         return {};
       },
     } as PlatformAdapter);
-    await app.plugin(toolOnebot);
+    await app.plugins.register(toolOnebot);
     const call = (name: string, args: Record<string, unknown>) => {
       const handler = handlers.get(name);
       if (!handler) throw new Error(`工具 ${name} 未注册`);

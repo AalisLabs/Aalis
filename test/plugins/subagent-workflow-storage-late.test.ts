@@ -35,7 +35,7 @@ describe('工作流：依赖晚于本插件上线或中途下线', () => {
   let base: string;
   let app: App;
 
-  const registerStorage = () => app.plugin(storageLocalPlugin);
+  const registerStorage = () => app.plugins.register(storageLocalPlugin);
   /** 经放行一切的执行守卫调一个工具，结果按 JSON 读 */
   const call = async (name: string, args: Record<string, unknown> = {}) => {
     const tools = app.bind({ tools: toolsService }).tools.use;
@@ -67,7 +67,7 @@ describe('工作流：依赖晚于本插件上线或中途下线', () => {
     // 写与删编排定义要交判定：放行一切的替身
     app.bind({ provide }).provide.use(reach, passingReach);
     // tools 的必需依赖：会话设置的替身，各会话没有自己的值
-    await app.plugin(sessionValuesPlugin({}));
+    await app.plugins.register(sessionValuesPlugin({}));
   });
 
   afterEach(async () => {
@@ -92,9 +92,9 @@ describe('工作流：依赖晚于本插件上线或中途下线', () => {
     };
     writeFileSync(runsFile(), JSON.stringify({ runs: [old], onceFired: { 'zz-saved': 1 } }));
 
-    await app.plugin(toolsPlugin, {});
-    await app.plugin(cronEnginePlugin, {});
-    await app.plugin(subagentPlugin, {});
+    await app.plugins.register(toolsPlugin, {});
+    await app.plugins.register(cronEnginePlugin, {});
+    await app.plugins.register(subagentPlugin, {});
     await registerStorage();
     await pluginsSettled(app);
     expect(await listed(), '定义目录里的定义没有载入').toContain('zz-saved');
@@ -116,9 +116,9 @@ describe('工作流：依赖晚于本插件上线或中途下线', () => {
     writeFileSync(runsFile(), broken);
 
     await registerStorage();
-    await app.plugin(toolsPlugin, {});
-    await app.plugin(cronEnginePlugin, {});
-    await app.plugin(subagentPlugin, {});
+    await app.plugins.register(toolsPlugin, {});
+    await app.plugins.register(cronEnginePlugin, {});
+    await app.plugins.register(subagentPlugin, {});
 
     await runOnce();
     await settle();
@@ -128,9 +128,9 @@ describe('工作流：依赖晚于本插件上线或中途下线', () => {
 
   it('storage 下线：本插件随之停下；重新上线后重新激活，存下的定义照常载入', async () => {
     await registerStorage();
-    await app.plugin(toolsPlugin, {});
-    await app.plugin(cronEnginePlugin, {});
-    await app.plugin(subagentPlugin, {});
+    await app.plugins.register(toolsPlugin, {});
+    await app.plugins.register(cronEnginePlugin, {});
+    await app.plugins.register(subagentPlugin, {});
     expect(await call('workflow_define', { yaml: MANUAL.replace('zz-manual', 'zz-kept') })).toMatchObject({ ok: true });
 
     await app.plugins.disable('@aalis/plugin-storage-local');
@@ -144,11 +144,11 @@ describe('工作流：依赖晚于本插件上线或中途下线', () => {
 
   it('tools 晚于本插件上线：AI 工具随后出现', async () => {
     await registerStorage();
-    await app.plugin(cronEnginePlugin, {});
-    await app.plugin(subagentPlugin, {});
+    await app.plugins.register(cronEnginePlugin, {});
+    await app.plugins.register(subagentPlugin, {});
     expect(app.plugins.getPlugin('@aalis/plugin-subagent')?.state).toBe('active');
 
-    await app.plugin(toolsPlugin, {});
+    await app.plugins.register(toolsPlugin, {});
     await pluginsSettled(app);
 
     const names = app

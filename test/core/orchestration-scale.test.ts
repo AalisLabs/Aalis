@@ -86,7 +86,7 @@ describe('依赖链变长时，启动里判「该不该起」的次数不按平�
       }),
     );
     const survives = vi.spyOn(ServiceContainer.prototype, 'survives');
-    await Promise.all(chain.reverse().map(definition => app.plugin(definition)));
+    await Promise.all(chain.reverse().map(definition => app.plugins.register(definition)));
     await pluginsSettled(app);
     const times = survives.mock.calls.length;
     survives.mockRestore();
@@ -120,12 +120,12 @@ describe('等着的登记变多时，判「该不该起」的次数不按平方�
       const absent = defineService<object>('scale:absent');
       await Promise.all(
         Array.from({ length: size }, (_, i) =>
-          app.plugin(definePlugin({ name: `c${i}`, uses: { arriving, absent }, apply() {} })),
+          app.plugins.register(definePlugin({ name: `c${i}`, uses: { arriving, absent }, apply() {} })),
         ),
       );
       const times = await asked(async () => {
         for (let i = 0; i < size; i++)
-          await app.plugin(
+          await app.plugins.register(
             definePlugin({ name: `p${i}`, uses: { provide }, apply: ({ provide }) => void provide.use(arriving, {}) }),
           );
       });
@@ -152,7 +152,7 @@ describe('等着的登记变多时，判「该不该起」的次数不按平方�
       const users = Array.from({ length: size }, (_, i) =>
         definePlugin({ name: `c${i}`, uses: { shared }, apply() {} }),
       );
-      await Promise.all([base, ...providers, ...users].map(definition => app.plugin(definition)));
+      await Promise.all([base, ...providers, ...users].map(definition => app.plugins.register(definition)));
       expect(count(app, 'active')).toBe(2 * size + 1);
       const times = await asked(() => app.plugins.disable('base'));
       expect(count(app, 'pending')).toBe(2 * size);
@@ -170,7 +170,7 @@ describe('等着的登记变多时，判「该不该起」的次数不按平方�
     const app = new App({ logger: log });
     const late = defineService<object>('scale:late');
     for (let i = 0; i < 50; i++) {
-      await app.plugin(definePlugin({ name: `gone${i}`, uses: { late }, apply() {} }));
+      await app.plugins.register(definePlugin({ name: `gone${i}`, uses: { late }, apply() {} }));
       await app.plugins.unload(`gone${i}`);
     }
     const recorded = vi.spyOn(Set.prototype, 'add');
@@ -188,7 +188,7 @@ describe('等着的登记变多时，判「该不该起」的次数不按平方�
     host.provide.use(kept, {});
     const off = host.provide.use(kept, {}, { entryId: 'second' });
     for (let i = 0; i < 50; i++) {
-      await app.plugin(definePlugin({ name: `gone${i}`, uses: { kept }, apply() {} }));
+      await app.plugins.register(definePlugin({ name: `gone${i}`, uses: { kept }, apply() {} }));
       await app.plugins.unload(`gone${i}`);
     }
     // 撤回引出的那次判定：留着的话多走 50 个
@@ -201,7 +201,7 @@ describe('等着的登记变多时，判「该不该起」的次数不按平方�
     const shared = defineService<object>('scale:withdrawn-then-disabled');
     app.bind({ provide }).provide.use(shared, {});
     let off!: () => void;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'w',
         uses: { provide },
@@ -212,7 +212,7 @@ describe('等着的登记变多时，判「该不该起」的次数不按平方�
     );
     await Promise.all(
       Array.from({ length: 50 }, (_, i) =>
-        app.plugin(definePlugin({ name: `needs${i}`, uses: { shared }, apply() {} })),
+        app.plugins.register(definePlugin({ name: `needs${i}`, uses: { shared }, apply() {} })),
       ),
     );
     off();
@@ -262,7 +262,7 @@ describe('插件变多时，评估把注册表整个看一遍的遍数不随插�
     const links = Array.from({ length: count }, (_, i) => defineService<object>(`scale:fall${i}`));
     await Promise.all(
       links.map((link, i) =>
-        app.plugin(
+        app.plugins.register(
           definePlugin({
             name: `fall${i}`,
             uses: i === 0 ? { provide } : { provide, prev: links[i - 1] },
@@ -288,7 +288,7 @@ describe('插件变多时，评估把注册表整个看一遍的遍数不随插�
       definePlugin({ name: `p${i}`, uses: { provide, floor }, apply: ({ provide }) => void provide.use(kept, {}) }),
     );
     const users = Array.from({ length: count }, (_, i) => definePlugin({ name: `c${i}`, uses: { kept }, apply() {} }));
-    await Promise.all([base, ...providers, ...users].map(definition => app.plugin(definition)));
+    await Promise.all([base, ...providers, ...users].map(definition => app.plugins.register(definition)));
     expect(states(app)).toEqual(['active']);
     const recorded = vi.spyOn(Set.prototype, 'add');
     expect(await passes(count, () => app.plugins.disable('base'))).toBeLessThan(8);
@@ -308,7 +308,7 @@ describe('插件变多时，评估把注册表整个看一遍的遍数不随插�
     const leavers = Array.from({ length: count }, (_, i) =>
       definePlugin({ name: `d${i}`, uses: { provide, floor }, apply: ({ provide }) => void provide.use(own, {}) }),
     );
-    await Promise.all([base, ...leavers].map(definition => app.plugin(definition)));
+    await Promise.all([base, ...leavers].map(definition => app.plugins.register(definition)));
     expect(states(app)).toEqual(['active']);
     expect(await passes(count, () => app.stop())).toBeLessThan(8);
   });
@@ -317,7 +317,7 @@ describe('插件变多时，评估把注册表整个看一遍的遍数不随插�
     const count = 400;
     const app = new App({ logger: log });
     await Promise.all(
-      Array.from({ length: count }, (_, i) => app.plugin(definePlugin({ name: `lone${i}`, apply() {} }))),
+      Array.from({ length: count }, (_, i) => app.plugins.register(definePlugin({ name: `lone${i}`, apply() {} }))),
     );
     expect(states(app)).toEqual(['active']);
     expect(await passes(count, () => app.plugins.disable('lone7'))).toBe(0);
@@ -343,7 +343,7 @@ describe('插件变多时，评估把注册表整个看一遍的遍数不随插�
         apply: ({ provide, inner }) => void inner.follow(() => provide.use(outer[i], {})),
       }),
     );
-    await Promise.all([base, ...providers, ...wrappers].map(definition => app.plugin(definition)));
+    await Promise.all([base, ...providers, ...wrappers].map(definition => app.plugins.register(definition)));
     expect(states(app)).toEqual(['active']);
     expect(await passes(count, () => app.plugins.disable('base'))).toBeLessThan(8);
     expect(app.plugins.getStatus().filter(entry => entry.state === 'pending')).toHaveLength(count);
@@ -359,7 +359,7 @@ describe('插件变多时，评估把注册表整个看一遍的遍数不随插�
     host.provide.use(shared, {});
     await Promise.all(
       Array.from({ length: count }, (_, i) =>
-        app.plugin(definePlugin({ name: `user${i}`, uses: { shared }, apply() {} })),
+        app.plugins.register(definePlugin({ name: `user${i}`, uses: { shared }, apply() {} })),
       ),
     );
     expect(states(app)).toEqual(['active']);
@@ -376,7 +376,7 @@ describe('跟随与 watch 的订阅变多时，一次服务变更调到的订阅
     await Promise.all(
       Array.from({ length: count }, (_, i) => {
         const mine = defineService<object>(`scale:${how}${count}:${i}`);
-        return app.plugin(
+        return app.plugins.register(
           definePlugin({
             name: `f${i}`,
             uses: { provide, mine: optional(mine) },
@@ -410,7 +410,7 @@ describe('沿 required 互相等的一组变大时，开始关的工作不按平
     for (const service of ring) root.use(service, {});
     await Promise.all(
       ring.map((mine, i) =>
-        app.plugin(
+        app.plugins.register(
           definePlugin({
             name: `r${i}`,
             uses: { provide, next: ring[(i + 1) % count] },
@@ -459,7 +459,7 @@ describe('服务名变多时，摘除一次激活的条目不把全部服务名�
     const links = Array.from({ length: count }, (_, i) => defineService<object>(`scale:own${i}`));
     await Promise.all(
       links.map((link, i) =>
-        app.plugin(
+        app.plugins.register(
           definePlugin({
             name: `own${i}`,
             uses: i === 0 ? { provide } : { provide, prev: links[i - 1] },
@@ -589,7 +589,7 @@ describe('插件与提供者变多时，判定谁随之被拿下时逐条看登�
     ];
     await Promise.all(
       definitions.map(definition =>
-        app.plugin(definition, undefined, undefined, { disabled: definition.name.startsWith('spare') }),
+        app.plugins.register(definition, undefined, undefined, { disabled: definition.name.startsWith('spare') }),
       ),
     );
     const states = (): string[] => app.plugins.getStatus().map(status => status.state);
@@ -630,7 +630,7 @@ describe('插件与提供者变多时，判定谁随之被拿下时逐条看登�
       });
       const providers = Array.from({ length: count }, (_, i) => plugin(`p${i}`, [shared], [floor]));
       const dependents = Array.from({ length: count }, (_, i) => plugin(`c${i}`, [], [shared]));
-      await Promise.all([base, ...providers, ...dependents].map(definition => app.plugin(definition)));
+      await Promise.all([base, ...providers, ...dependents].map(definition => app.plugins.register(definition)));
       // 判定与点名都在撤回引出的那一次评估里做完，量到它为止
       const seen = await reads(async () => {
         off();

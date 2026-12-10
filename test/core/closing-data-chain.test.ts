@@ -119,9 +119,9 @@ describe('关闭数据链：使用方先关完、下层后开始关', () => {
     const gate = deferred();
     w.gate = gate.promise;
     const app = makeApp(w);
-    await app.plugin(storagePlugin(w));
-    await app.plugin(memoryPlugin(w));
-    await app.plugin(agentPlugin(w));
+    await app.plugins.register(storagePlugin(w));
+    await app.plugins.register(memoryPlugin(w));
+    await app.plugins.register(agentPlugin(w));
     expect(app.plugins.getStatus().map(status => status.state)).toEqual(['active', 'active', 'active']);
     const host = app.bind({ services });
 
@@ -145,9 +145,9 @@ describe('关闭数据链：使用方先关完、下层后开始关', () => {
     const gate = deferred();
     w.gate = gate.promise;
     const app = makeApp(w);
-    await app.plugin(agentPlugin(w));
-    await app.plugin(memoryPlugin(w));
-    await app.plugin(storagePlugin(w));
+    await app.plugins.register(agentPlugin(w));
+    await app.plugins.register(memoryPlugin(w));
+    await app.plugins.register(storagePlugin(w));
     await pluginsSettled(app);
     const stopping = app.stop();
     await w.writing.promise;
@@ -164,11 +164,11 @@ describe('关闭数据链：使用方先关完、下层后开始关', () => {
   it('提供者换过人：同名服务的新旧两家提供者都等 required 它的消费者关完（规则 8、10、13）', async () => {
     const w = world();
     const app = makeApp(w);
-    await app.plugin(agentPlugin(w));
-    await app.plugin(storagePlugin(w));
-    await app.plugin(memoryPlugin(w, 'memory-old', { priority: 1 }));
+    await app.plugins.register(agentPlugin(w));
+    await app.plugins.register(storagePlugin(w));
+    await app.plugins.register(memoryPlugin(w, 'memory-old', { priority: 1 }));
     // 让 writer 在运行期真的用到旧提供者，再让新提供者上线、成为选中的那一家
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'writer',
         uses: { memory, lifecycle },
@@ -181,7 +181,7 @@ describe('关闭数据链：使用方先关完、下层后开始关', () => {
         },
       }),
     );
-    await app.plugin(memoryPlugin(w, 'memory-new', { priority: 9 }));
+    await app.plugins.register(memoryPlugin(w, 'memory-new', { priority: 9 }));
     await app.stop();
     const at = (x: string) => w.log.indexOf(x);
     expect(at('close:writer')).toBeGreaterThanOrEqual(0);
@@ -195,7 +195,7 @@ describe('关闭数据链：使用方先关完、下层后开始关', () => {
     const app = makeApp(w);
     const ping = defineService<{ hit(): void }>('zz-rping');
     const pong = defineService<{ hit(): void }>('zz-rpong');
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'seed',
         uses: { provide, lifecycle },
@@ -205,7 +205,7 @@ describe('关闭数据链：使用方先关完、下层后开始关', () => {
         },
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'a',
         uses: { ping, provide, lifecycle },
@@ -216,7 +216,7 @@ describe('关闭数据链：使用方先关完、下层后开始关', () => {
       }),
     );
     // b 要 a 的 pong，又以更高优先级顶替了 a 所依赖的 ping：a ↔ b 两边都是 required
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'b',
         uses: { pong, provide, lifecycle },
@@ -250,7 +250,7 @@ describe('清理时自己经 registrar 登记到下层的条目已撤回（规�
       return { onSaved: ack => acks.add(ack), save: data => port.provider.save(data) };
     });
     const saves: string[] = [];
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'lower',
         uses: { provide },
@@ -270,7 +270,7 @@ describe('清理时自己经 registrar 登记到下层的条目已撤回（规�
       }),
     );
     const acked: string[] = [];
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'upper',
         uses: { saver, lifecycle },

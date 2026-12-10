@@ -144,16 +144,19 @@ async function boot(
   } else {
     host.provide.use(sessionManager, sessionTableManager([]));
   }
-  await app.plugin(stepModelPlugin(model));
-  await app.plugin(sessionValuesPlugin(opts.values ?? {}));
-  await app.plugin(toolsPlugin, { enabledToolGroups: opts.toolGroups ?? [] });
+  await app.plugins.register(stepModelPlugin(model));
+  await app.plugins.register(sessionValuesPlugin(opts.values ?? {}));
+  await app.plugins.register(toolsPlugin, { enabledToolGroups: opts.toolGroups ?? [] });
   if (opts.levels) {
     host.provide.use(storage, memoryStorage(new Map()));
-    await app.plugin(authorityPlugin);
+    await app.plugins.register(authorityPlugin);
   }
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(agentPlugin, { systemPrompt: 'test', ...(opts.whileBusy && { whileBusy: opts.whileBusy }) });
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(agentPlugin, {
+    systemPrompt: 'test',
+    ...(opts.whileBusy && { whileBusy: opts.whileBusy }),
+  });
   await opts.after?.(app);
   await pluginsSettled(app);
   for (const name of [toolsPlugin.name, agentPlugin.name, ...(opts.levels ? [authorityPlugin.name] : [])]) {
@@ -383,8 +386,8 @@ describe.each([
         root.provide.use(processService, {} as never);
         root.provide.use(storage, {} as never);
         await registerNetwork(app);
-        await app.plugin(mediaPlugin, { vision: { delivery: 'describe', recognizeOnArrival: false } });
-        await app.plugin(
+        await app.plugins.register(mediaPlugin, { vision: { delivery: 'describe', recognizeOnArrival: false } });
+        await app.plugins.register(
           definePlugin({
             name: 'zz-slow-contribution',
             uses: { contributions },
@@ -1102,8 +1105,8 @@ describe('能停下一轮的', () => {
         const { provide: host } = app.bind({ provide });
         host.use(storage, memoryStorage(new Map()));
         host.use(gateway, { ingressMessage: () => held.promise, dispatchOutbound: async () => {} });
-        await app.plugin(cronEnginePlugin, {});
-        await app.plugin(subagentPlugin, {});
+        await app.plugins.register(cronEnginePlugin, {});
+        await app.plugins.register(subagentPlugin, {});
       },
       toolGroups: ['subagent'],
     });
@@ -1140,8 +1143,8 @@ describe('能停下一轮的', () => {
         const { provide: host } = app.bind({ provide });
         host.use(storage, { ...memoryStorage(new Map()), resolveLocalPath: async (uri: string) => `/zz/${uri}` });
         host.use(reach, { forCall: async () => ({ require: async () => ({ allowed: true }) }) } as never);
-        await app.plugin(cronEnginePlugin, {});
-        await app.plugin(subagentPlugin, {});
+        await app.plugins.register(cronEnginePlugin, {});
+        await app.plugins.register(subagentPlugin, {});
       },
       toolGroups: ['workflow'],
     });
@@ -1184,7 +1187,7 @@ describe('能停下一轮的', () => {
     const s = await boot({
       after: async app => {
         app.bind({ provide }).provide.use(storage, memoryStorage(new Map()));
-        await app.plugin(flowControlPlugin, {});
+        await app.plugins.register(flowControlPlugin, {});
       },
     });
     const flow = s.app.bind({ flowControl }).flowControl.use;
@@ -1548,9 +1551,9 @@ describe('能停下一轮的', () => {
     });
     const s = await boot({
       after: async app => {
-        await app.plugin(recorder);
+        await app.plugins.register(recorder);
         await withCommands(app);
-        await app.plugin(vectorType);
+        await app.plugins.register(vectorType);
       },
     });
     latest = () => s.turns.at(-1)?.outcome;

@@ -100,7 +100,7 @@ describe('网关等收录', () => {
     });
     apps.push(started.app);
     const probe = phaseProbe(id => tools.reader().get(id, { platform: 'onebot' }).groups);
-    await started.app.plugin(probe.plugin(id => started.sm.getSession(id)));
+    await started.app.plugins.register(probe.plugin(id => started.sm.getSession(id)));
 
     const done = new Promise<void>(resolve => started.host.events.use.on('gateway:phase:done', () => resolve()));
     const room = started.sm.openRoom(ADDRESS).id;

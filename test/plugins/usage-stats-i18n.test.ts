@@ -71,11 +71,17 @@ async function serve(home: string, language: string, before: (app: App) => Promi
   app.bind({ provide }).provide.use(storage, memoryStorage(new Map(), home));
   apps.push(app);
   provideHostPaths(app, home);
-  await app.plugin(i18nPlugin);
+  await app.plugins.register(i18nPlugin);
   await before(app);
-  await app.plugin(usageStats, { prices: { m: '1, 0.5, 2' }, currency: 'USD' });
+  await app.plugins.register(usageStats, { prices: { m: '1, 0.5, 2' }, currency: 'USD' });
   await registerNetwork(app);
-  await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
+  await app.plugins.register(webuiServer, {
+    port,
+    host: '127.0.0.1',
+    autoOpen: false,
+    tokenMode: 'fixed',
+    fixedToken: TOKEN,
+  });
   await pluginsSettled(app);
   await waitListening(port);
   const request = async (path: string) =>
@@ -92,8 +98,8 @@ function tempHome(): string {
 describe('用量统计页按全局层的语言', () => {
   it('en：服务商一列、余额标签与查不到的原因、说明、空表文字与列名', async () => {
     const { app, request } = await serve(tempHome(), 'en', async host => {
-      await host.plugin(providerPlugin, { instance: providerPlugin.name });
-      await host.plugin(
+      await host.plugins.register(providerPlugin, { instance: providerPlugin.name });
+      await host.plugins.register(
         providerPlugin,
         { instance: `${providerPlugin.name}:work`, broken: true },
         `${providerPlugin.name}:work`,

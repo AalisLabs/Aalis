@@ -49,7 +49,7 @@ async function setup(language: string, laya: Record<string, unknown> = {}) {
   apps.push(app);
   provideHostPaths(app, home);
   await registerHubs(app);
-  await app.plugin(memoryInMemory);
+  await app.plugins.register(memoryInMemory);
   await seedRooms(app.bind({ memory }).memory.use, { [ROOM]: ROOM });
   const plugins = [
     storageLocal,
@@ -63,7 +63,10 @@ async function setup(language: string, laya: Record<string, unknown> = {}) {
     i18nPlugin,
   ];
   await registerNetwork(app);
-  await Promise.all([...plugins.map(definition => app.plugin(definition, {})), app.plugin(layaPlugin, laya)]);
+  await Promise.all([
+    ...plugins.map(definition => app.plugins.register(definition, {})),
+    app.plugins.register(layaPlugin, laya),
+  ]);
   await pluginsSettled(app);
   for (const { name } of plugins) {
     const state = app.plugins.getPlugin(name)?.state;

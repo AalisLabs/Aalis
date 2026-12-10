@@ -166,7 +166,7 @@ async function start(config: Record<string, unknown> = {}) {
   // 192.0.2.2 是图片的地址，由替身应答：出口策略不判它
   await registerNetwork(app, { policy: { trustedHosts: ['192.0.2.2'] } });
   apps.push(app);
-  await app.plugin(anthropic, { apiKey: 'k', models: 'm', ...config });
+  await app.plugins.register(anthropic, { apiKey: 'k', models: 'm', ...config });
   const bound = app.bind({ services, events });
   const usages: LLMUsageEvent[] = [];
   bound.events.use.on('llm:usage', usage => void usages.push(usage));
@@ -991,7 +991,7 @@ describe('模型能力按 Models API 的报告', () => {
     await registerNetwork(app);
     apps.push(app);
 
-    const loading = app.plugin(anthropic, { apiKey: 'k', models: 'm', contextLength: 111 });
+    const loading = app.plugins.register(anthropic, { apiKey: 'k', models: 'm', contextLength: 111 });
     await vi.waitFor(() => expect(timeout).toHaveBeenCalledWith(10_000));
     deadline.abort(new DOMException('超时', 'TimeoutError'));
     await loading;
@@ -1028,7 +1028,7 @@ describe('模型能力按 Models API 的报告', () => {
     await registerNetwork(app);
     apps.push(app);
 
-    await app.plugin(anthropic, { apiKey: 'k', models: ' , ' });
+    await app.plugins.register(anthropic, { apiKey: 'k', models: ' , ' });
     await pluginsSettled(app);
 
     expect(app.plugins.getPlugin(anthropic.name)?.state).toBe('error');

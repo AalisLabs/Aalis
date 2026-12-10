@@ -106,7 +106,7 @@ async function setup(first: StubMemory, model: LLMModel) {
   const host = app.bind({ provide, events, hooks, compression });
   host.provide.use(memory, first as unknown as MemoryService);
   host.provide.use(llm, model);
-  await app.plugin(memorySummary);
+  await app.plugins.register(memorySummary);
   if (app.plugins.getPlugin(memorySummary.name)?.state !== 'active') throw new Error('plugin-memory-summary 未激活');
   return { app, host };
 }

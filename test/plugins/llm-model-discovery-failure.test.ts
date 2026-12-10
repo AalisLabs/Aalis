@@ -145,7 +145,7 @@ describe('启动时模型发现失败：记 warn 并带上原因，customModels 
   }) => {
     stubFetch(mode);
     const { app, warns, modelIds } = await world();
-    await app.plugin(plugin, config);
+    await app.plugins.register(plugin, config);
 
     expect(app.plugins.getPlugin(plugin.name)?.state).toBe('active');
     expect(warns, `应只有一条发现失败的 warn: ${JSON.stringify(warns)}`).toHaveLength(1);
@@ -174,7 +174,7 @@ describe('没有可注册的模型：实例转 error，错误信息写明原因'
   )('$name / $mode', async ({ plugin, config, mode, reason }) => {
     stubFetch(mode);
     const { app, warns, errors } = await world();
-    await app.plugin(plugin, config);
+    await app.plugins.register(plugin, config);
     await pluginsSettled(app);
 
     const instance = app.plugins.getPlugin(plugin.name);
@@ -203,7 +203,7 @@ describe('没有可注册的模型：实例转 error，错误信息写明原因'
   ])('llm-ollama / $name', async ({ config, model }) => {
     stubFetch('ok', ['embedding']);
     const { app, warns, errors } = await world();
-    await app.plugin(llmOllama, config);
+    await app.plugins.register(llmOllama, config);
     await pluginsSettled(app);
 
     const instance = app.plugins.getPlugin(llmOllama.name);
@@ -230,7 +230,7 @@ describe('刷新时模型发现失败：报错并带上原因，已注册条目�
   }) => {
     const state = stubFetch('ok');
     const { app, modelIds } = await world();
-    await app.plugin(plugin, config);
+    await app.plugins.register(plugin, config);
     const before = modelIds();
     expect(before, '前置：启动时发现了模型').toHaveLength(1);
     const [entry] = app.bind({ services }).services.use.all(llm);
@@ -251,7 +251,7 @@ describe('启动时模型发现失败：日志不说「已连接」', () => {
   )('$name / $mode / customModels=$custom', async ({ plugin, config, mode, custom }) => {
     stubFetch(mode);
     const { app, logs } = await world();
-    await app.plugin(plugin, config);
+    await app.plugins.register(plugin, config);
 
     const connected = logs.filter(m => m.includes('已连接'));
     if (mode === 'ok') {
@@ -277,7 +277,7 @@ describe('关闭 discoverModels：不发发现请求、不记 warn，只注册 c
     // 替身按不可达应答：真发了发现请求就会记 warn
     const state = stubFetch('refused');
     const { app, warns, logs, modelIds } = await world();
-    await app.plugin(plugin, { ...config, discoverModels: false });
+    await app.plugins.register(plugin, { ...config, discoverModels: false });
 
     expect(app.plugins.getPlugin(plugin.name)?.state).toBe('active');
     expect(state.discoveryCalls, '关闭后仍请求了模型列表').toBe(0);
@@ -295,7 +295,7 @@ describe('关闭 discoverModels：不发发现请求、不记 warn，只注册 c
   it.each(withoutCustom)('$name / 未配置 customModels：实例转 error，点名缺的配置', async ({ plugin, config }) => {
     const state = stubFetch('ok');
     const { app } = await world();
-    await app.plugin(plugin, { ...config, discoverModels: false });
+    await app.plugins.register(plugin, { ...config, discoverModels: false });
     await pluginsSettled(app);
 
     expect(app.plugins.getPlugin(plugin.name)?.state).toBe('error');
@@ -311,7 +311,7 @@ describe('customModels 写了重复的 id：只留第一次出现的那个，登
   ])('$name', async ({ plugin }) => {
     stubFetch('ok');
     const { app, logs, modelIds } = await world();
-    await app.plugin(plugin, { ...GATEWAY, discoverModels: false, customModels: 'mine, other\nmine' });
+    await app.plugins.register(plugin, { ...GATEWAY, discoverModels: false, customModels: 'mine, other\nmine' });
 
     expect(modelIds()).toEqual(['mine', 'other']);
     expect(logs.filter(l => l.includes('注册 customModels 里的 2 个 model entry'))).toHaveLength(1);
@@ -325,7 +325,7 @@ describe('模型列表里同一个 id 出现多次：只登记一个条目，日
   ])('$name', async ({ plugin }) => {
     stubFetch('duplicated');
     const { app, logs, modelIds } = await world();
-    await app.plugin(plugin, GATEWAY);
+    await app.plugins.register(plugin, GATEWAY);
 
     expect(modelIds()).toEqual(['gpt-4o', 'o3']);
     expect(logs.filter(l => l.includes('注册 2 个 model entry'))).toHaveLength(1);
@@ -341,7 +341,7 @@ describe('响应是 200 但不是模型列表：写明原因并带上响应摘�
   )('$name / $mode', async ({ plugin, config, mode, excerpt }) => {
     stubFetch(mode);
     const { app } = await world();
-    await app.plugin(plugin, config);
+    await app.plugins.register(plugin, config);
     await pluginsSettled(app);
 
     const instance = app.plugins.getPlugin(plugin.name);
@@ -353,7 +353,7 @@ describe('响应是 200 但不是模型列表：写明原因并带上响应摘�
   it.each(withoutCustom)('$name / 不是 JSON：写明并带上一行摘录', async ({ plugin, config }) => {
     stubFetch('html200');
     const { app, errors } = await world();
-    await app.plugin(plugin, config);
+    await app.plugins.register(plugin, config);
 
     const error = summarizeError(app.plugins.getPlugin(plugin.name)?.failure);
     expect(error).toContain('响应不是 JSON: <html> <head><title>portal</title></head> </html>');
@@ -365,7 +365,7 @@ describe('响应是 200 但不是模型列表：写明原因并带上响应摘�
   it.each(withoutCustom)('$name / 响应很长时摘录截断', async ({ plugin, config }) => {
     stubFetch('longNotList');
     const { app } = await world();
-    await app.plugin(plugin, config);
+    await app.plugins.register(plugin, config);
 
     const error = summarizeError(app.plugins.getPlugin(plugin.name)?.failure);
     expect(error).toContain('响应不是模型列表');
@@ -408,7 +408,7 @@ describe('baseUrl 不是 http 或 https 的完整地址、带用户名或密码�
     const state = stubFetch('ok');
     const { app, logs, errors, modelIds } = await world();
     // 配了 customModels：不校验 baseUrl 的话实例照常转 active，凭据随条目名称进 WebUI 的模型下拉
-    await app.plugin(plugin, { ...extra, baseUrl: url, customModels: 'mine' });
+    await app.plugins.register(plugin, { ...extra, baseUrl: url, customModels: 'mine' });
     await pluginsSettled(app);
 
     const instance = app.plugins.getPlugin(plugin.name);

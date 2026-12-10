@@ -59,8 +59,8 @@ async function boot({ withSessionManager = true } = {}) {
     );
   const isOwner = (platform: string, userId: string) => platform === 'onebot' && userId === OWNER;
   host.provide.use(authority, { isOwner } as never);
-  await app.plugin(memoryInMemory);
-  await app.plugin(userRelationPlugin, {
+  await app.plugins.register(memoryInMemory);
+  await app.plugins.register(userRelationPlugin, {
     triggerEveryNMessages: 2,
     agentInjection: false,
     toolsEnabled: false,

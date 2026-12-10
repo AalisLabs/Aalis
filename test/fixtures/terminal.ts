@@ -28,7 +28,7 @@ export const settle = (): Promise<void> => new Promise(resolve => setImmediate((
  */
 export async function webuiSurface(app: App): Promise<ApprovalSurface> {
   let surface = DETACHED_SURFACE;
-  await app.plugin(
+  await app.plugins.register(
     definePlugin({
       name: '@test/webui-surface',
       uses: { approvals: optional(approvals) },

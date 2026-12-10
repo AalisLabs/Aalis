@@ -84,7 +84,7 @@ describe('服务变更时 core 的跟随就地收敛', () => {
   it('自己提供又自己用的服务：激活落定时补登记已落定（规则 11）', async () => {
     const { app } = world();
     const table = hub();
-    await app.plugin(selfServing(table));
+    await app.plugins.register(selfServing(table));
     expect(app.plugins.getPlugin('zz-self-serving')?.state).toBe('active');
     expect(table.items).toEqual(['builtin']);
   });
@@ -94,7 +94,7 @@ describe('服务变更时 core 的跟随就地收敛', () => {
     const table = hub();
     const seen: string[][] = [];
     app.bind({ book: optional(registry) }).book.watch(() => void seen.push([...table.items]));
-    await app.plugin(selfServing(table));
+    await app.plugins.register(selfServing(table));
     expect(seen[0]).toEqual(['builtin']);
   });
 
@@ -106,7 +106,7 @@ describe('服务变更时 core 的跟随就地收敛', () => {
     const { app, host } = world();
     const table = hub();
     const off = host.provide.use(registry, table);
-    await app.plugin(
+    await app.plugins.register(
       kind === '可选'
         ? consumer('consumer')
         : definePlugin({
@@ -130,7 +130,7 @@ describe('服务变更时 core 的跟随就地收敛', () => {
     host.provide.use(registry, first, { entryId: 'root/first' });
     host.provide.use(registry, second, { entryId: 'root/second' });
     host.services.use.prefer(registry, 'root/first');
-    await app.plugin(consumer('x'));
+    await app.plugins.register(consumer('x'));
     expect([first.items, second.items]).toEqual([['x'], []]);
     host.services.use.prefer(registry, 'root/second');
     expect([first.items, second.items]).toEqual([[], ['x']]);
@@ -144,7 +144,7 @@ describe('服务变更时 core 的跟随就地收敛', () => {
     const both = hubService('zz-sync-both');
     let atOnce: string[] | undefined;
     let afterOuter: string[] | undefined;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-nested',
         uses: { book: optional(registry), pair: optional(both), provide },
@@ -182,7 +182,7 @@ describe('服务变更时 core 的跟随就地收敛', () => {
     const feature = defineService<object>('zz-sync-required');
     const off = host.provide.use(feature, {});
     const order: string[] = [];
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-dependent',
         uses: { f: feature, lifecycle },
@@ -194,7 +194,7 @@ describe('服务变更时 core 的跟随就地收敛', () => {
     );
     const gate = deferred();
     // 被停用时卡在清理里的插件：停用它的管理动作因此一直等着
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-held',
         uses: { lifecycle },
@@ -220,7 +220,7 @@ describe('服务变更时 core 的跟随就地收敛', () => {
     app.bind({ feature: optional(feature) }).feature.watch(() => void heard.push([...table.items]));
     const atCleanup: string[][] = [];
     await Promise.all([
-      app.plugin(
+      app.plugins.register(
         definePlugin({
           name: 'zz-provider',
           uses: { book: optional(registry), provide },
@@ -230,7 +230,7 @@ describe('服务变更时 core 的跟随就地收敛', () => {
           },
         }),
       ),
-      app.plugin(
+      app.plugins.register(
         definePlugin({
           name: 'zz-follower',
           uses: { f: optional(feature) },

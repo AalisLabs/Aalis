@@ -245,7 +245,7 @@ describe('绑定门面', () => {
       },
     });
     try {
-      await app.plugin(owner);
+      await app.plugins.register(owner);
       const handle = webui!.definePage({
         key: 'jobs',
         title: '任务',

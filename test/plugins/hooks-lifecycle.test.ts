@@ -49,7 +49,7 @@ function tracer(name: string) {
 describe('hooks 门面：插件登记随卸载清扫', () => {
   it('middleware 参与 run（可改 data、走到底返回 true），插件卸载后自动清扫', async () => {
     const app = await makeApp();
-    await app.plugin(tracer('plugin-a'));
+    await app.plugins.register(tracer('plugin-a'));
     expectActive(app, 'plugin-a');
 
     const host = app.bind({ hooks });
@@ -65,8 +65,8 @@ describe('hooks 门面：插件登记随卸载清扫', () => {
 
   it('卸载只清扫本插件的 middleware，不动兄弟插件的', async () => {
     const app = await makeApp();
-    await app.plugin(tracer('plugin-a'));
-    await app.plugin(tracer('plugin-b'));
+    await app.plugins.register(tracer('plugin-a'));
+    await app.plugins.register(tracer('plugin-b'));
     expectActive(app, 'plugin-a');
     expectActive(app, 'plugin-b');
 

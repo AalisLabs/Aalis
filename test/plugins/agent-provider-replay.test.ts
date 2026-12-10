@@ -21,7 +21,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 
 async function use(app: App, module: PluginDefinition, config?: Record<string, unknown>): Promise<void> {
-  await app.plugin(module, config);
+  await app.plugins.register(module, config);
   const state = app.plugins.getPlugin(module.name)?.state;
   if (state !== 'active') throw new Error(`插件 ${module.name} 未激活（state=${state}）`);
 }

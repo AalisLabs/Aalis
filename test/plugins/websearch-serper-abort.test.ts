@@ -66,7 +66,7 @@ async function boot(compress = false) {
     host.provide.use(llm, { id: 'chat', contextLength: 8192, capabilities: ['chat'], chat } as never);
   }
   await registerNetwork(app);
-  await app.plugin(serper, { apiKey: '<密钥>', enableCompression: compress });
+  await app.plugins.register(serper, { apiKey: '<密钥>', enableCompression: compress });
   if (!host.webSearch.present) throw new Error('搜索插件没有激活');
   return {
     sent,

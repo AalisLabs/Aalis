@@ -40,7 +40,7 @@ afterEach(async () => {
 async function start() {
   const { app, host, paths } = await startReach(dirs);
   apps.push(app);
-  await app.plugin(sessionServerPlugin, {});
+  await app.plugins.register(sessionServerPlugin, {});
   await pluginsSettled(app);
   const c = client(app.bind({ sessionProtocol }).sessionProtocol.use);
   await c.init();

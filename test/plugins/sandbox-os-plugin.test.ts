@@ -167,7 +167,7 @@ describe('sandbox-os 探测随这次激活中止', () => {
       const app = new App({ logger });
       apps.push(app);
       app.bind({ provide }).provide.use(processService, service);
-      const registering = app.plugin(sandboxOs);
+      const registering = app.plugins.register(sandboxOs);
       await vi.waitFor(() => expect(calls).toHaveLength(1));
       const started = Date.now();
       expect(await app.plugins.disable(sandboxOs.name)).toBe(true);

@@ -72,10 +72,10 @@ describe('记忆摘要', () => {
   async function setup() {
     const env = await recordingApp();
     const host = env.app.bind({ provide, services, memory, compression });
-    await env.app.plugin(memoryInMemory);
-    await env.app.plugin(messageArchive, { debugLogs: false });
+    await env.app.plugins.register(memoryInMemory);
+    await env.app.plugins.register(messageArchive, { debugLogs: false });
     host.provide.use(llm, embedOnly, { entryId: 'zz-embed/embed' });
-    await env.app.plugin(memorySummary);
+    await env.app.plugins.register(memorySummary);
     expect(env.app.plugins.getPlugin(memorySummary.name)?.state).toBe('active');
     /** 说一句再手动压缩一次 */
     const compress = async (sessionId: string) => {
@@ -113,7 +113,7 @@ describe('记忆摘要', () => {
     expect(warns.filter(w => w.includes('压缩没有压成'))).toEqual([]);
 
     const chat = fakeSummaryLLM();
-    await app.plugin(chatPlugin(chat.model));
+    await app.plugins.register(chatPlugin(chat.model));
     await compress('s3');
     expect(chat.requests).toHaveLength(1);
 
@@ -215,8 +215,8 @@ describe('用户画像的事实提取', () => {
     const { app, noModel } = await recordingApp();
     const host = app.bind({ provide, events, memory });
     host.provide.use(llm, embedOnly, { entryId: 'zz-embed/embed' });
-    await app.plugin(memoryInMemory);
-    await app.plugin(userProfile, { extractEveryNMessages: 1, relationIncrementWitness: 0 });
+    await app.plugins.register(memoryInMemory);
+    await app.plugins.register(userProfile, { extractEveryNMessages: 1, relationIncrementWitness: 0 });
     expect(app.plugins.getPlugin(userProfile.name)?.state).toBe('active');
     const say = async (userId: string) => {
       const said = {
@@ -240,7 +240,7 @@ describe('用户画像的事实提取', () => {
     expect(noModel()).toHaveLength(1);
 
     const chat = vi.fn(async () => ({ content: '{"add": [], "update": [], "remove": []}' }));
-    await app.plugin(chatPlugin({ id: 'chat', contextLength: 8192, capabilities: ['chat'], chat } as never));
+    await app.plugins.register(chatPlugin({ id: 'chat', contextLength: 8192, capabilities: ['chat'], chat } as never));
     await say('u3');
     await vi.waitFor(() => expect(chat).toHaveBeenCalled());
 
@@ -272,7 +272,7 @@ describe('网页搜索的结果压缩', () => {
       registerGroup: () => () => {},
     } as never);
     await registerNetwork(app);
-    await app.plugin(serper, { apiKey: '<密钥>', enableCompression: true });
+    await app.plugins.register(serper, { apiKey: '<密钥>', enableCompression: true });
     const search = () => handlers.get('web_search')!({ query: '<关键词>' }, toolContext({ sessionId: 's' }));
 
     expect(await search()).toContain('<标题>');
@@ -280,7 +280,7 @@ describe('网页搜索的结果压缩', () => {
     expect(noModel()).toEqual([expect.stringContaining(`${NO_MODEL}，搜索结果压缩跳过`)]);
 
     const chat = vi.fn(async () => ({ content: '<压缩后的结果>' }));
-    await app.plugin(chatPlugin({ id: 'chat', contextLength: 8192, capabilities: ['chat'], chat } as never));
+    await app.plugins.register(chatPlugin({ id: 'chat', contextLength: 8192, capabilities: ['chat'], chat } as never));
     expect(await search()).toBe(wrapUntrustedContent('<压缩后的结果>', '网络搜索结果'));
 
     await app.plugins.unload('zz-chat');

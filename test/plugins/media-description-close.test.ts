@@ -39,7 +39,7 @@ async function boot(readFile: (uri: string) => Promise<unknown>) {
     },
   } as never);
   await registerNetwork(app);
-  await app.plugin(media, {});
+  await app.plugins.register(media, {});
   if (app.plugins.getPlugin(media.name)?.state !== 'active') throw new Error('plugin-media 未激活');
   return { app, writes };
 }

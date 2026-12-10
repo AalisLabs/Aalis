@@ -90,7 +90,7 @@ async function setup({
       thinking,
     } as never);
   await registerNetwork(app);
-  await app.plugin(serper, { apiKey: '<密钥>', enableCompression: true });
+  await app.plugins.register(serper, { apiKey: '<密钥>', enableCompression: true });
   return { search: () => handlers.get('web_search')!({ query }, toolContext({ sessionId: 's' })), requests };
 }
 

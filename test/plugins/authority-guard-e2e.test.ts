@@ -40,8 +40,8 @@ async function makeApp() {
   // 不走出站管道，给一份只满足「在场」的桩即可让它过激活闸。
   host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
   host.provide.use(storage, memoryStorage().service as never);
-  await app.plugin(commandsPlugin, {});
-  await app.plugin(authorityPlugin, {});
+  await app.plugins.register(commandsPlugin, {});
+  await app.plugins.register(authorityPlugin, {});
   // 守卫是 authority 激活时挂上去的：它若停在 pending，下面几条会一起退化成「无守卫」下的恒真
   for (const p of [commandsPlugin, authorityPlugin]) {
     const state = app.plugins.getPlugin(p.name)?.state;

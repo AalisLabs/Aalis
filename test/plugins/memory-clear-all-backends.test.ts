@@ -49,7 +49,7 @@ describe('clearAll 只清消息与归档', () => {
 
   it('inmemory', async () => {
     const app = new App({ logger: silentLogger() });
-    await app.plugin(memoryInMemory);
+    await app.plugins.register(memoryInMemory);
     const mem = app.bind({ services }).services.use.get(memory);
     if (!mem) throw new Error('memory 服务未就绪');
     await seed(mem);

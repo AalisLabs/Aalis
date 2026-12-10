@@ -78,14 +78,14 @@ describe('模型调用的用途与会话', () => {
     apps.push(app);
     await registerHubs(app);
     app.bind({ provide }).provide.use(storage, memoryStorage(new Map(), home));
-    await app.plugin(memoryInMemoryPlugin);
-    await app.plugin(messageArchivePlugin, { debugLogs: false });
-    await app.plugin(sessionManagerPlugin);
-    await app.plugin(createMockLLMPlugin({ responses: () => ({ content: '好的', usage: USAGE }) }));
-    await app.plugin(visionProvider);
-    await app.plugin(agentPlugin, { systemPrompt: 'test' });
-    await app.plugin(memorySummaryPlugin);
-    await app.plugin(usageStatsPlugin);
+    await app.plugins.register(memoryInMemoryPlugin);
+    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+    await app.plugins.register(sessionManagerPlugin);
+    await app.plugins.register(createMockLLMPlugin({ responses: () => ({ content: '好的', usage: USAGE }) }));
+    await app.plugins.register(visionProvider);
+    await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
+    await app.plugins.register(memorySummaryPlugin);
+    await app.plugins.register(usageStatsPlugin);
     await pluginsSettled(app);
     for (const plugin of [agentPlugin, memorySummaryPlugin, usageStatsPlugin, sessionManagerPlugin]) {
       expect(app.plugins.getPlugin(plugin.name)?.state, `${plugin.name} 未激活`).toBe('active');

@@ -46,7 +46,7 @@ async function setup(extract?: unknown) {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
-  await app.plugin(memoryInMemory);
+  await app.plugins.register(memoryInMemory);
   const pages = pageHost();
   hosts.push(pages);
   const host = app.bind({ provide, services, hooks, events });
@@ -75,7 +75,7 @@ async function setup(extract?: unknown) {
   await mem.saveMetadata(NS, 'onebot:bob', { facts: [fact('f9', '会弹琴', 500)], updatedAt: 500 });
   // 只有关系分、没有事实的不算有档案
   await mem.saveMetadata(NS, 'onebot:carol', { facts: [], relationScore: 3, updatedAt: 950 });
-  await app.plugin(userProfile, extract === undefined ? {} : { extractEveryNMessages: 1 });
+  await app.plugins.register(userProfile, extract === undefined ? {} : { extractEveryNMessages: 1 });
   if (app.plugins.getPlugin(userProfile.name)?.state !== 'active') throw new Error('user-profile 未激活');
   const facts = async (key: string) =>
     ((await mem.getMetadata(NS, key))?.facts as Array<{ id: string }> | undefined)?.map(f => f.id);

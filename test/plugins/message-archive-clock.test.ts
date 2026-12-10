@@ -25,8 +25,8 @@ async function setup() {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(messageArchivePlugin);
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(messageArchivePlugin);
   const host = app.bind({ provide, events, hooks, memory, messageArchive, services });
   const history = () => host.memory.use.getHistory(ROOM, Infinity);
   return { app, host, archive: () => host.messageArchive.use, history };

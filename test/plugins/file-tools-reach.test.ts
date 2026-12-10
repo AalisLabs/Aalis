@@ -72,7 +72,7 @@ async function start() {
   } as never);
   // 下载的用例连本机的测试服务器
   await registerNetwork(app, { policy: { blockPrivate: false } });
-  await app.plugin(toolSystemPlugin, {});
+  await app.plugins.register(toolSystemPlugin, {});
   await pluginsSettled(app);
   const bound = app.bind({ provide, sessionSettings, contributions });
   const sm = host.sessionManager.use;

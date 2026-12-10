@@ -455,7 +455,7 @@ describe('接上的目录的句柄', () => {
     };
     const app = new App({ logger });
     apps.push(app);
-    for (const definition of held) await app.plugin(definition);
+    for (const definition of held) await app.plugins.register(definition);
     const calls: string[] = [];
     const rules: unknown[] = [];
     const directory = attachPluginDirectory(
@@ -506,8 +506,8 @@ describe('接上的目录的句柄', () => {
   it('登记着的这一份：构建产物变了重新导入，文件夹删了卸下它的各实例；别处来的同名插件不动', async () => {
     const definition = definePlugin({ name: 'zz-a', reusable: true, apply() {} });
     const { app, calls, directory } = await attached([definition]);
-    await app.plugin(definition, {}, 'zz-a:second');
-    await app.plugin(definePlugin({ name: 'zz-taken', apply() {} }));
+    await app.plugins.register(definition, {}, 'zz-a:second');
+    await app.plugins.register(definePlugin({ name: 'zz-taken', apply() {} }));
     expect(instances(app)).toEqual(['zz-a', 'zz-a:second', 'zz-taken']);
     built('taken', 'zz-taken');
     built('a', 'zz-a');
@@ -571,7 +571,7 @@ describe('接上的目录的句柄', () => {
       },
     });
     const { app, calls, directory } = await attached();
-    await app.plugin(slow);
+    await app.plugins.register(slow);
     built('a', 'zz-a');
     const stopped = app.stop();
     try {
@@ -597,8 +597,8 @@ describe('接上的目录的句柄', () => {
       },
     });
     const { app, calls, directory } = await attached([mine]);
-    await app.plugin(mine, {}, 'zz-a:second');
-    await app.plugin(definePlugin({ name: 'zz-other', apply() {} }));
+    await app.plugins.register(mine, {}, 'zz-a:second');
+    await app.plugins.register(definePlugin({ name: 'zz-other', apply() {} }));
     let removed = false;
     const removing = directory.remove().then(() => {
       removed = true;
@@ -630,7 +630,7 @@ describe('接上的目录的句柄', () => {
       app,
       {
         async rescan() {
-          await app.plugin(hung);
+          await app.plugins.register(hung);
           return [];
         },
         reload: async () => true,

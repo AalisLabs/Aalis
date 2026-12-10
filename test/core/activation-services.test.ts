@@ -34,7 +34,7 @@ describe('provide / services.get（接口约定「动态查询」）', () => {
   it('注册并取出服务', async () => {
     const app = makeApp();
     const impl = { greet: () => 'hello' };
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'greeter',
         uses: { provide },
@@ -47,7 +47,7 @@ describe('provide / services.get（接口约定「动态查询」）', () => {
 
   it('get 判定服务存在与否', async () => {
     const app = makeApp();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'has-svc',
         uses: { provide },
@@ -178,14 +178,14 @@ describe('services.get 即取即用语义（裸实例）', () => {
     const app = makeApp();
     const a: FooService = { hello: () => 'A', label: 'a' };
     const b: FooService = { hello: () => 'B', label: 'b' };
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'plugin-a',
         uses: { provide },
         apply: ({ provide }) => void provide.use(foo, a),
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'plugin-b',
         uses: { provide },
@@ -215,7 +215,7 @@ describe('services.get 即取即用语义（裸实例）', () => {
     const app = makeApp();
     const a: FooService = { hello: () => 'A', label: 'a' };
     let disp!: () => void;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'foo2',
         uses: { provide },
@@ -244,14 +244,14 @@ describe('services.get 即取即用语义（裸实例）', () => {
     }
     const c1 = new Counter();
     const c2 = new Counter();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'one',
         uses: { provide },
         apply: ({ provide }) => void provide.use(cnt, c1),
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'two',
         uses: { provide },

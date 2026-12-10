@@ -69,7 +69,7 @@ describe('authority：apply 等完等级表加载', () => {
     const host = app.bind({ provide, authority });
     host.provide.use(storage, fsStorage() as never);
     // 登记等它自己这一次激活落定才返回，下面这次装载返回即 apply 已执行完毕——被测的正是 apply 自己。
-    await app.plugin(authorityPlugin, {});
+    await app.plugins.register(authorityPlugin, {});
     // 激活若还没落定，下面读到的空表说明的是「还没轮到激活」，不是「加载没被等待」：
     // 把状态先钉死，免得这条回归换个失败原因继续「红得对不上」。
     expect(app.plugins.getPlugin(authorityPlugin.name)?.state, '装载返回时插件尚未激活').toBe('active');
@@ -128,7 +128,7 @@ describe('authority：apply 等完等级表加载', () => {
           : 'absent';
       },
     });
-    const registering = Promise.all([app.plugin(authorityPlugin, {}), app.plugin(reader)]);
+    const registering = Promise.all([app.plugins.register(authorityPlugin, {}), app.plugins.register(reader)]);
     await new Promise(resolve => setImmediate(resolve));
     // 先记下此刻的样子、放行读取，再断言：断言不过时初始化也收得了尾
     const early = { seen, guarded: guard !== undefined };
@@ -157,7 +157,7 @@ describe('authority：storage 的提供者后上线', () => {
     host.authority.watch(() => {
       if (host.authority.present) passed.push(host.authority.use.meetsLevel([banned], 0));
     });
-    await app.plugin(authorityPlugin, {});
+    await app.plugins.register(authorityPlugin, {});
     const disk = memoryStorage({
       'data:/users.json': JSON.stringify({ version: 5, users: { 'onebot:banned': { level: -5 } } }),
     });
@@ -182,7 +182,7 @@ describe('authority：初始化途中选中的 storage 换成另一家', () => {
     const one = heldStore(JSON.stringify({ version: 5, users: { 'onebot:other': { level: 1 } } }));
     const other = heldStore(JSON.stringify({ version: 5, users: { 'onebot:banned': { level: -5 } } }));
     host.provide.use(storage, one.service, { entryId: 'one' });
-    const registering = app.plugin(authorityPlugin, {});
+    const registering = app.plugins.register(authorityPlugin, {});
     await one.reading;
     host.provide.use(storage, other.service, { entryId: 'other', priority: 10 });
     await other.reading;
@@ -209,7 +209,7 @@ describe('authority：初始化途中选中的 storage 换成另一家', () => {
       one.release();
       const other = heldStore(JSON.stringify({ version: 5, users: { 'onebot:banned': { level: -5 } } }));
       host.provide.use(storage, one.service, { entryId: 'one' });
-      const registering = app.plugin(authorityPlugin, {});
+      const registering = app.plugins.register(authorityPlugin, {});
       for (let i = 0; i < steps; i++) await Promise.resolve();
       published = host.authority.present;
       host.provide.use(storage, other.service, { entryId: 'other', priority: 10 });
@@ -323,7 +323,7 @@ async function bootReading() {
   const pages = pageHost();
   hosts.push(pages);
   host.provide.use(webuiServer, pages.service);
-  await app.plugin(authorityPlugin, {});
+  await app.plugins.register(authorityPlugin, {});
 
   const disk = fsStorage();
   let release = () => {};
@@ -372,7 +372,7 @@ describe('authority：加载结果的上报自身抛错', () => {
       provideEvents(app);
       const host = app.bind({ provide, authority });
       host.provide.use(storage, fsStorage() as never);
-      await app.plugin(authorityPlugin, {});
+      await app.plugins.register(authorityPlugin, {});
       const state = app.plugins.getPlugin(authorityPlugin.name)?.state;
       await app.stop();
 
@@ -389,7 +389,7 @@ describe('authority：加载结果的上报自身抛错', () => {
     provideEvents(app);
     const host = app.bind({ provide, authority });
     host.provide.use(storage, fsStorage() as never);
-    await app.plugin(authorityPlugin, {});
+    await app.plugins.register(authorityPlugin, {});
     const state = app.plugins.getPlugin(authorityPlugin.name)?.state;
     await app.stop();
 
@@ -409,7 +409,7 @@ describe('authority：加载结果的上报自身抛错', () => {
       provideEvents(app);
       const host = app.bind({ provide, authority });
       host.provide.use(storage, fsStorage() as never);
-      await app.plugin(authorityPlugin, {});
+      await app.plugins.register(authorityPlugin, {});
       await app.stop();
     } finally {
       init.mockRestore();

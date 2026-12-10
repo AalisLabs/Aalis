@@ -179,15 +179,17 @@ async function setup({
   const onebot = { platform: 'onebot', sessionTypes: ONEBOT_TYPES };
   // 两个 onebot 实例按会话记下的账号认领：a 管 10000 与 10001，b 管 20000
   const accountOf = (id: string) => roomAddressOf(host.sessionManager.use.getSession(id))?.selfId ?? '';
-  await app.plugin(adapterPlugin('onebot-a', { ...onebot, canHandle: id => /^1000[01]$/.test(accountOf(id)) }));
-  await app.plugin(adapterPlugin('onebot-b', { ...onebot, canHandle: id => accountOf(id) === '20000' }));
-  await app.plugin(adapterPlugin('cli', { platform: 'cli', canHandle: id => id === 'cli-default' }));
-  await app.plugin(sessionManagerPlugin);
-  if (checkDir) await app.plugin(reachPlugin(checkDir));
+  await app.plugins.register(
+    adapterPlugin('onebot-a', { ...onebot, canHandle: id => /^1000[01]$/.test(accountOf(id)) }),
+  );
+  await app.plugins.register(adapterPlugin('onebot-b', { ...onebot, canHandle: id => accountOf(id) === '20000' }));
+  await app.plugins.register(adapterPlugin('cli', { platform: 'cli', canHandle: id => id === 'cli-default' }));
+  await app.plugins.register(sessionManagerPlugin);
+  if (checkDir) await app.plugins.register(reachPlugin(checkDir));
   const fields = [AGENT(), OTHER()];
   const plugins = [...(settings ? [sessionSettingsPlugin] : []), ...fields.map(field => field.definition)];
   for (const plugin of plugins) await registerFromDoc(app, store, plugin);
-  await app.plugin(sessionServerPlugin, {});
+  await app.plugins.register(sessionServerPlugin, {});
   await pluginsSettled(app);
   for (const name of [sessionManagerPlugin.name, sessionServerPlugin.name, ...plugins.map(p => p.name)]) {
     const state = app.plugins.getPlugin(name)?.state;
@@ -465,7 +467,7 @@ describe('会话列表', () => {
         } as never);
       },
     });
-    await app.plugin(adapter, {}, 'qq-adapter:work');
+    await app.plugins.register(adapter, {}, 'qq-adapter:work');
     for (const spec of [
       'onebot:10000:group:1',
       'onebot:10000:group:2',
@@ -1078,12 +1080,12 @@ describe('sessions/holdings', () => {
       seen.push([...ids].sort());
       return ids.length;
     };
-    await app.plugin(holder('zz-holder-a', { id: 'a', label: texts('kind'), count }));
-    await app.plugin(holder('zz-holder-b', { id: 'b', label: '<乙类>', count: () => 0 }));
+    await app.plugins.register(holder('zz-holder-a', { id: 'a', label: texts('kind'), count }));
+    await app.plugins.register(holder('zz-holder-b', { id: 'b', label: '<乙类>', count: () => 0 }));
     const broken = () => {
       throw new Error('<数不出>');
     };
-    await app.plugin(holder('zz-holder-c', { id: 'c', label: '<丙类>', count: broken }));
+    await app.plugins.register(holder('zz-holder-c', { id: 'c', label: '<丙类>', count: broken }));
     const c = client(server());
     await c.init();
 
@@ -1109,7 +1111,7 @@ describe('sessions/holdings', () => {
       seen.push([...ids].sort());
       return ids.length;
     };
-    await app.plugin(holder('zz-holder-a', { id: 'a', label: '<甲类>', count }));
+    await app.plugins.register(holder('zz-holder-a', { id: 'a', label: '<甲类>', count }));
     const c = client(server());
     await c.init();
 

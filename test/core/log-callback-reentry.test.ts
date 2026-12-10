@@ -58,7 +58,7 @@ describe('日志回调里停用插件：不被这次改动写回', () => {
     const dep = defineService<{ v: number }>('zz-log-dep');
     const host = app.bind({ provide });
     const off = host.provide.use(dep, { v: 1 });
-    for (const name of ['c-a', 'c-b']) await app.plugin(definePlugin({ name, uses: { dep }, apply() {} }));
+    for (const name of ['c-a', 'c-b']) await app.plugins.register(definePlugin({ name, uses: { dep }, apply() {} }));
     off();
     await pluginsSettled(app);
     expect(await disabling).toBe(true);
@@ -76,7 +76,7 @@ describe('日志回调里停用插件：不被这次改动写回', () => {
         disabling = accepted(app.plugins.disable('boom'));
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'boom',
         apply() {
@@ -100,7 +100,7 @@ describe('日志回调里停用插件：不被这次改动写回', () => {
     const svc = defineService<Box>('zz-log-retry');
     const host = app.bind({ provide });
     const off = host.provide.use(svc, { save() {} });
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-retry',
         uses: { s: svc },
@@ -125,7 +125,7 @@ describe('日志回调里停用插件：不被这次改动写回', () => {
       }),
     );
     const svc = defineService<Box>('zz-log-activated');
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-loose',
         uses: { provide },
@@ -147,7 +147,7 @@ describe('日志回调里调 stop()：停机照常结束（规则 7、16）', ()
     let stopping: Promise<void> | undefined;
     let disposed = 0;
     app = makeApp(hooked('error', '激活失败', () => (stopping = app.stop())));
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-fail',
         uses: { lifecycle },
@@ -169,12 +169,12 @@ describe('评估途中记的日志，回调里登记插件（规则 6、8、15�
     let late: Promise<boolean> | undefined;
     app = makeApp(
       hooked('info', '插件回到等待: zz-needs', () => {
-        late = accepted(app.plugin(definePlugin({ name: 'zz-late', apply() {} })));
+        late = accepted(app.plugins.register(definePlugin({ name: 'zz-late', apply() {} })));
       }),
     );
     const dep = defineService<Box>('zz-log-eval-dep');
     const off = app.bind({ provide }).provide.use(dep, { save() {} });
-    await app.plugin(definePlugin({ name: 'zz-needs', uses: { dep }, apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'zz-needs', uses: { dep }, apply() {} }));
     off();
     await pluginsSettled(app);
     expect(await late).toBe(true);

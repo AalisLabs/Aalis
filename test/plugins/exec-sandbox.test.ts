@@ -76,8 +76,8 @@ async function start(
     registerGroup: () => () => {},
   } as never);
   await registerNetwork(app, opts.network);
-  if (withSandbox) await app.plugin(sandboxOsPlugin);
-  await app.plugin(toolSystemPlugin, {});
+  if (withSandbox) await app.plugins.register(sandboxOsPlugin);
+  await app.plugins.register(toolSystemPlugin, {});
   await pluginsSettled(app);
   const project = dir(join(dirs.base, 'proj'));
   const outside = dir(join(dirs.base, 'outside'));
@@ -108,7 +108,7 @@ async function start(
   /** 起一个用触及的探针插件，交回它的绑定（登记归属这个探针） */
   const registrant = async (): Promise<ReachService> => {
     let bound: ReachService | undefined;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-registrant',
         uses: { reach },
@@ -434,7 +434,7 @@ describe.skipIf(!darwin)('命令联网只经网络服务的公网代理', () => 
     process.env.SHELL = loginShell(`http://127.0.0.1:${await loopbackProxy()}`);
     const { app, host } = await startReach(dirs);
     apps.push(app);
-    await app.plugin(sandboxOsPlugin);
+    await app.plugins.register(sandboxOsPlugin);
     await pluginsSettled(app);
     const project = dir(join(dirs.base, 'proj'));
     const credential = await host.reach.use.forCall(ownerTurn(await projectSession(host.sessionManager.use, project)));

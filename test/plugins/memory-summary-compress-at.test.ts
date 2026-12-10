@@ -35,10 +35,10 @@ async function setup(doc: Partial<ConfigDocument> = {}, { settings = true } = {}
   await registerHubs(app);
   const summaryLLM = fakeSummaryLLM();
   const host = app.bind({ provide, events, hooks, memory, compression, sessionManager, sessionSettings });
-  await app.plugin(memoryInMemory);
-  await app.plugin(messageArchive, { debugLogs: false });
-  await app.plugin(sessionManagerPlugin);
-  if (settings) await app.plugin(sessionSettingsPlugin);
+  await app.plugins.register(memoryInMemory);
+  await app.plugins.register(messageArchive, { debugLogs: false });
+  await app.plugins.register(sessionManagerPlugin);
+  if (settings) await app.plugins.register(sessionSettingsPlugin);
   host.provide.use(llm, summaryLLM.model);
   await registerFromDoc(app, store, memorySummary);
   if (app.plugins.getPlugin(ID)?.state !== 'active') throw new Error('plugin-memory-summary 未激活');

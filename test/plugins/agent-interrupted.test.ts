@@ -48,11 +48,11 @@ async function boot(
   const app = new App({ logger });
   apps.push(app);
   await registerHubs(app);
-  await app.plugin(llmPlugin);
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(sessionManagerPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(agentPlugin, { systemPrompt: 'test', preferredModel: '' });
+  await app.plugins.register(llmPlugin);
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test', preferredModel: '' });
   expect(app.plugins.getPlugin(agentPlugin.name)?.state).toBe('active');
   const host = app.bind({ events, hooks, agent: agentService, memory });
   const ended: TurnAfter[] = [];

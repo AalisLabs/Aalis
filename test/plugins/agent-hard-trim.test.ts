@@ -91,13 +91,13 @@ async function boot(
   apps.push(app);
   await registerHubs(app);
   const model = new StepModel(decide, 4096);
-  await app.plugin(stepModelPlugin(model));
-  await app.plugin(toolsPlugin, {});
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(sessionManagerPlugin);
-  await app.plugin(sessionSettingsPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(agentPlugin, { systemPrompt: 'test', memoryTokenBudget: 0.25 });
+  await app.plugins.register(stepModelPlugin(model));
+  await app.plugins.register(toolsPlugin, {});
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(sessionSettingsPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test', memoryTokenBudget: 0.25 });
   expect(app.plugins.getPlugin(agentPlugin.name)?.state).toBe('active');
   const host = app.bind({ agent: agentService, tools, memory, contributions, events, hooks });
   return {

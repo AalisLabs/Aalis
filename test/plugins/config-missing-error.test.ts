@@ -71,7 +71,7 @@ const cases: Array<{ name: string; plugin: PluginDefinition; config: Record<stri
 describe('缺必填配置：激活失败日志只有一行，不带堆栈', () => {
   it.each(cases)('$name', async ({ plugin, config, field }) => {
     const { app, errors } = await world();
-    await app.plugin(plugin, config);
+    await app.plugins.register(plugin, config);
     await pluginsSettled(app);
 
     expect(app.plugins.getPlugin(plugin.name)?.state).toBe('error');
@@ -94,7 +94,7 @@ describe('真正的程序错误仍带堆栈', () => {
         throw new TypeError('boom');
       },
     });
-    await app.plugin(buggy);
+    await app.plugins.register(buggy);
     await pluginsSettled(app);
 
     expect(app.plugins.getPlugin('buggy')?.state).toBe('error');

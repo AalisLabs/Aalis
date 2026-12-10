@@ -89,12 +89,18 @@ async function setup({ withI18n = true }: { withI18n?: boolean } = {}) {
   apps.push(app);
   const setLanguage = (language: string[]) => setHostLanguage(app, language);
   // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
-  await app.plugin(sessionValuesPlugin({}));
-  await app.plugin(toolsPlugin, {});
-  if (withI18n) await app.plugin(i18nPlugin);
-  await app.plugin(owner);
+  await app.plugins.register(sessionValuesPlugin({}));
+  await app.plugins.register(toolsPlugin, {});
+  if (withI18n) await app.plugins.register(i18nPlugin);
+  await app.plugins.register(owner);
   await registerNetwork(app);
-  await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
+  await app.plugins.register(webuiServer, {
+    port,
+    host: '127.0.0.1',
+    autoOpen: false,
+    tokenMode: 'fixed',
+    fixedToken: TOKEN,
+  });
   await waitListening(port);
   const get = async (path: string) => {
     const res = await fetch(`http://127.0.0.1:${port}${path}`, { headers: { cookie: webuiCookie(port, TOKEN) } });

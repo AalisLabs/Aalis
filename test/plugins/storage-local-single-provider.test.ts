@@ -32,7 +32,7 @@ describe('storage-local 整体登记一个提供者', () => {
 
   it('依赖方激活时就看得到每一个根；服务里只有这一家', async () => {
     const seen: string[] = [];
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-storage-dependant',
         uses: { storage },
@@ -43,7 +43,7 @@ describe('storage-local 整体登记一个提供者', () => {
         },
       }),
     );
-    await app.plugin(storageLocal);
+    await app.plugins.register(storageLocal);
     await pluginsSettled(app);
     expect(app.plugins.getPlugin('zz-storage-dependant')?.state).toBe('active');
     expect(seen).toEqual([...STORAGE_ROOTS]);
@@ -51,7 +51,7 @@ describe('storage-local 整体登记一个提供者', () => {
   });
 
   it('根名不认识：报「未知存储根」并列出存储根', async () => {
-    await app.plugin(storageLocal);
+    await app.plugins.register(storageLocal);
     const local = app.bind({ storage }).storage.use;
     expect(() => local.stat('nope:/a')).toThrow(`未知存储根：nope（已注册根：${STORAGE_ROOTS.join(', ')}）`);
   });

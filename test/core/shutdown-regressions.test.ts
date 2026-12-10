@@ -37,7 +37,7 @@ describe('停机回归', () => {
     const saved: string[] = [];
     const counts = { providerCleanup: 0, consumerCleanup: 0 };
 
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'provider',
         uses: { provide, lifecycle },
@@ -51,7 +51,7 @@ describe('停机回归', () => {
         },
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'consumer',
         uses: { store, lifecycle },
@@ -84,11 +84,11 @@ describe('停机回归', () => {
     const app = quietApp();
     const effects = { applies: 0, disposes: 0 };
     const missing = defineService<unknown>('shutdown-regressions:missing');
-    await app.plugin(definePlugin({ name: 'disabled', apply() {} }), { marker: 'disabled' }, undefined, {
+    await app.plugins.register(definePlugin({ name: 'disabled', apply() {} }), { marker: 'disabled' }, undefined, {
       disabled: true,
     });
-    await app.plugin(definePlugin({ name: 'pending', uses: { missing }, apply() {} }), { marker: 'pending' });
-    await app.plugin(
+    await app.plugins.register(definePlugin({ name: 'pending', uses: { missing }, apply() {} }), { marker: 'pending' });
+    await app.plugins.register(
       definePlugin({
         name: 'error',
         apply() {
@@ -97,7 +97,7 @@ describe('停机回归', () => {
       }),
       { marker: 'error' },
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'active',
         uses: { lifecycle },

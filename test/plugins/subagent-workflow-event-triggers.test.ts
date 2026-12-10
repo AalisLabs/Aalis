@@ -111,14 +111,14 @@ describe('订阅不可作触发源的事件的定义', () => {
     pages = pageHost();
     app.bind({ provide }).provide.use(webuiServer, pages.service);
     provideHostPaths(app, base);
-    await app.plugin(storageLocalPlugin);
+    await app.plugins.register(storageLocalPlugin);
     // tools 的必需依赖：会话设置的替身，各会话没有自己的值
-    await app.plugin(sessionValuesPlugin({}));
-    await app.plugin(toolsPlugin, {});
-    await app.plugin(cronEnginePlugin, {});
+    await app.plugins.register(sessionValuesPlugin({}));
+    await app.plugins.register(toolsPlugin, {});
+    await app.plugins.register(cronEnginePlugin, {});
     // 写与删编排定义要交判定：放行一切、照常经执行守卫的替身
     app.bind({ provide }).provide.use(reach, passingReach);
-    await app.plugin(subagentPlugin, {});
+    await app.plugins.register(subagentPlugin, {});
     const toolSvc = app.bind({ services }).services.use.get(toolsService);
     if (!toolSvc) throw new Error('tools 服务未注册');
     toolSvc.setExecutionGuard(async () => ({ ok: true })); // workflow_define 要 owner 审批，放行权限闸：这里只看定义口（回执）

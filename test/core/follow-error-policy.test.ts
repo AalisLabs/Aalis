@@ -37,7 +37,7 @@ describe('follow 统一错误政策', () => {
 
     let calls = 0;
     let off!: () => void;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'watcher',
         uses: { x: optional(svc) },
@@ -66,7 +66,7 @@ describe('follow 统一错误政策', () => {
   it('重挂抛错：与首挂同一条 warn 文案，订阅保持（规则 4）', async () => {
     const { app, host, lines } = makeWorld();
     let calls = 0;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'watcher',
         uses: { x: optional(svc) },
@@ -91,7 +91,7 @@ describe('follow 统一错误政策', () => {
     const { app, host } = makeWorld();
     host.provide.use(svc, { v: 1 });
     const seen: string[] = [];
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'watcher',
         uses: { x: optional(svc) },

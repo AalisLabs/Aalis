@@ -172,7 +172,8 @@ describe('/relation 长任务的立即反馈', () => {
     await registerHubs(app);
     const host = app.bind({ provide, events, gateway });
     host.provide.use(storage, memoryStorage().service as never);
-    for (const plugin of [memoryInMemory, gatewayPlugin, commandsPlugin, authorityPlugin]) await app.plugin(plugin);
+    for (const plugin of [memoryInMemory, gatewayPlugin, commandsPlugin, authorityPlugin])
+      await app.plugins.register(plugin);
     await registerFromDoc(app, store, userRelationPlugin);
     for (const plugin of [gatewayPlugin, commandsPlugin, authorityPlugin, userRelationPlugin]) {
       const state = app.plugins.getPlugin(plugin.name)?.state;

@@ -51,18 +51,18 @@ async function setup({ owner = isOwner }: { owner?: (platform: string, userId?: 
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);
-  await app.plugin(memoryInMemoryPlugin);
+  await app.plugins.register(memoryInMemoryPlugin);
   provideHostPaths(app, home);
   const state = join(home, 'state');
   const host = app.bind({ provide, events, approvals, tools, sessionManager });
   host.provide.use(storage, memoryStorage(new Map(), home));
   host.provide.use(authority, { isOwner: owner } as never);
   // 卡上的事实按工具声明的展示种类取
-  await app.plugin(toolsPlugin, {});
+  await app.plugins.register(toolsPlugin, {});
   declareToolSystemDisplays(host.tools.use);
-  await app.plugin(sessionManagerPlugin, {});
-  await app.plugin(sessionSettingsPlugin, {});
-  await app.plugin(sessionServerPlugin, {});
+  await app.plugins.register(sessionManagerPlugin, {});
+  await app.plugins.register(sessionSettingsPlugin, {});
+  await app.plugins.register(sessionServerPlugin, {});
   const term = await openTerminal(app, { rows: 30, columns: 100 });
   cleanups.push(() => void term.exit());
 

@@ -162,7 +162,7 @@ describe('「需要处理」', () => {
 
     await setGlobal(['ja', 'zh-CN']);
     expect(notices()).toHaveLength(1);
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-pack-ja',
         uses: { contributions },

@@ -58,12 +58,12 @@ describe('workflow once 触发器只触发一次（真 fs 持久化）', () => {
     // 写与删编排定义要交判定：放行一切的替身
     app.bind({ provide }).provide.use(reach, passingReach);
     // 运行历史落在私有目录（数据目录的 state/plugins/subagent/），定义目录在内容目录
-    await app.plugin(storageLocalPlugin);
+    await app.plugins.register(storageLocalPlugin);
     // tools 的必需依赖：会话设置的替身，各会话没有自己的值
-    await app.plugin(sessionValuesPlugin({}));
-    await app.plugin(toolsPlugin, {});
-    await app.plugin(cronEnginePlugin, {});
-    await app.plugin(subagentPlugin, {});
+    await app.plugins.register(sessionValuesPlugin({}));
+    await app.plugins.register(toolsPlugin, {});
+    await app.plugins.register(cronEnginePlugin, {});
+    await app.plugins.register(subagentPlugin, {});
     // 插件停在 pending（required 依赖缺席）时会让整条用例悄悄空转，装载后当场判死
     for (const id of [
       '@aalis/plugin-storage-local',

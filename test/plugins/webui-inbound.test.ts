@@ -37,7 +37,7 @@ async function start(host: string, port: number) {
   provideEvents(app);
   provideMemoryStorage(app);
   await registerNetwork(app);
-  await app.plugin(webuiServer, { host, port, autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
+  await app.plugins.register(webuiServer, { host, port, autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
   return { app, logs };
 }
 

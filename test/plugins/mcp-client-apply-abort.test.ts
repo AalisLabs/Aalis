@@ -88,7 +88,7 @@ describe('plugin-mcp-client 握手与列工具随 lifecycle.signal 中止', () =
     apps.push(app);
     app.bind({ provide }).provide.use(tools, makeToolRegistry(logger));
     await registerNetwork(app);
-    const registering = app.plugin(mcpClient, SERVERS);
+    const registering = app.plugins.register(mcpClient, SERVERS);
     await until(() => fake.requests.includes(method), `${method} 请求`);
 
     const started = Date.now();

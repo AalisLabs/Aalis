@@ -44,7 +44,7 @@ async function room(language: string) {
   await registerHubs(app);
   await registerNetwork(app);
   app.bind({ provide }).provide.use(reach, {} as never);
-  await app.plugin(memoryInMemory);
+  await app.plugins.register(memoryInMemory);
   const host = app.bind({ memory });
   await seedRooms(host.memory.use, { [ROOM]: ROOM });
   const plugins = [
@@ -57,7 +57,7 @@ async function room(language: string) {
     commandsPlugin,
     i18nPlugin,
   ];
-  await Promise.all(plugins.map(definition => app.plugin(definition, {})));
+  await Promise.all(plugins.map(definition => app.plugins.register(definition, {})));
   await pluginsSettled(app);
   for (const { name } of plugins) {
     const state = app.plugins.getPlugin(name)?.state;
@@ -111,7 +111,7 @@ describe('工具插件甲给人看的出口按读者的语言', () => {
     hosts.push(pages);
     app.bind({ provide }).provide.use(webuiServer, pages.service);
     await registerNetwork(app);
-    await app.plugin(browserPlugin, {});
+    await app.plugins.register(browserPlugin, {});
     const missing = await pages.act('browser', 'closePage', { rowKey: 'zz-page' });
     const all = await pages.act('browser', 'closeAllPages');
     expect([

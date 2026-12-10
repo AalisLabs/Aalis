@@ -79,7 +79,7 @@ describe('关闭的先后', () => {
     const host = w.app.bind({ provide, lifecycle });
     host.provide.use(store, { save: data => void w.saved.push(data) });
     host.lifecycle.use.onDispose(() => void w.log.push('close:root'));
-    await w.app.plugin(
+    await w.app.plugins.register(
       definePlugin({
         name: 'plugin',
         uses: { store, lifecycle },
@@ -130,8 +130,9 @@ describe('关闭的先后', () => {
           lifecycle.use.onDispose(() => mem.use.save('agent:last'));
         },
       });
-      await w.app.plugin(gatePlugin);
-      for (const plugin of consumerFirst ? [agent, memPlugin] : [memPlugin, agent]) await w.app.plugin(plugin);
+      await w.app.plugins.register(gatePlugin);
+      for (const plugin of consumerFirst ? [agent, memPlugin] : [memPlugin, agent])
+        await w.app.plugins.register(plugin);
       await pluginsSettled(w.app);
       await w.app.plugins.disable('gate');
       await pluginsSettled(w.app);
@@ -144,7 +145,7 @@ describe('关闭的先后', () => {
     const gate = defineService<object>('zz-aa-cascade-gate');
     const mem = defineService<Sink>('zz-aa-cascade-mem');
     const offGate = w.app.bind({ provide }).provide.use(gate, {});
-    await w.app.plugin(
+    await w.app.plugins.register(
       definePlugin({
         name: 'mem',
         uses: { gate, provide, lifecycle },
@@ -162,7 +163,7 @@ describe('关闭的先后', () => {
         },
       }),
     );
-    await w.app.plugin(
+    await w.app.plugins.register(
       definePlugin({
         name: 'agent',
         uses: { mem, lifecycle },
@@ -192,9 +193,9 @@ describe('关闭的先后', () => {
         },
       });
     await Promise.all([
-      w.app.plugin(memPlugin('backup', 0, 40)),
-      w.app.plugin(memPlugin('main', 10, 0)),
-      w.app.plugin(
+      w.app.plugins.register(memPlugin('backup', 0, 40)),
+      w.app.plugins.register(memPlugin('main', 10, 0)),
+      w.app.plugins.register(
         definePlugin({
           name: 'agent',
           uses: { mem, lifecycle },
@@ -215,8 +216,8 @@ describe('关闭的先后', () => {
     const w = world();
     const store = defineService<Sink>('zz-aa-store2');
     const gate = deferred();
-    await w.app.plugin(sinkPlugin(w, store, 'storage'));
-    await w.app.plugin(
+    await w.app.plugins.register(sinkPlugin(w, store, 'storage'));
+    await w.app.plugins.register(
       definePlugin({
         name: 'consumer',
         uses: { store, lifecycle },
@@ -289,7 +290,7 @@ describe('归属表（规则 3、11）', () => {
     const hubB = makeHub();
     host.use(hub, hubA, { priority: 1, entryId: 'root/a' });
     let n = 0;
-    await w.app.plugin(
+    await w.app.plugins.register(
       definePlugin({
         name: 'consumer',
         uses: { h: hub },
@@ -328,9 +329,13 @@ describe('调度与类型面（规则 15；接口约定「描述符」）', () =
     };
     const w = world({ logger });
     // 另一份 core 的 definePlugin 认得它自己造的描述符，能造出定义；交到宿主注册时被拒
-    expect(w.app.plugin(B.definePlugin({ name: 'mixed', uses: { logger: B.logger }, apply() {} }))).toBe(false);
+    expect(w.app.plugins.register(B.definePlugin({ name: 'mixed', uses: { logger: B.logger }, apply() {} }))).toBe(
+      false,
+    );
     expect(
-      w.app.plugin(B.definePlugin({ name: 'mixed-opt', uses: { x: B.optional(B.defineService('x')) }, apply() {} })),
+      w.app.plugins.register(
+        B.definePlugin({ name: 'mixed-opt', uses: { x: B.optional(B.defineService('x')) }, apply() {} }),
+      ),
     ).toBe(false);
     await tick(); // 管理器的日志推迟一个微任务交给宿主
     expect(errors.filter(l => l.includes('不是服务描述符') && l.includes('装了两份 @aalis/core'))).toHaveLength(2);

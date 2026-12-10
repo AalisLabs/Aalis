@@ -7,7 +7,7 @@ import networkPlugin from '../../packages/plugin-network/src/index.js';
  * 公网单播地址。联网插件的用例先登记它，再登记被测插件
  */
 export async function registerNetwork(app: App, config: Record<string, unknown> = {}): Promise<void> {
-  await app.plugin(networkPlugin, config);
+  await app.plugins.register(networkPlugin, config);
 }
 
 /**
@@ -16,7 +16,7 @@ export async function registerNetwork(app: App, config: Record<string, unknown> 
  */
 export async function networkFor(app: App, instanceId: string): Promise<Network> {
   let bound: Network | undefined;
-  await app.plugin(
+  await app.plugins.register(
     definePlugin({
       name: instanceId,
       uses: { network },

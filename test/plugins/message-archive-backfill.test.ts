@@ -26,13 +26,13 @@ async function setup() {
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, memory, messageArchive });
-  await app.plugin(memoryInMemoryPlugin);
+  await app.plugins.register(memoryInMemoryPlugin);
   const retired = new Set<string>();
   host.provide.use(sessionManager, {
     isRetired: (id: string) => retired.has(id),
     getSession: () => undefined,
   } as never);
-  await app.plugin(messageArchivePlugin);
+  await app.plugins.register(messageArchivePlugin);
   const notified: string[] = [];
   host.events.use.on('message-archive:written', () => void notified.push('written'));
   host.events.use.on('inbound:message:archived', () => void notified.push('archived'));

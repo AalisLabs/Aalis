@@ -54,10 +54,10 @@ describe('绘图产物 → OneBot WebSocket 前的出站编码链路', () => {
     app = new App({ logger: silentLogger() });
     await registerHubs(app);
     provideHostPaths(app, base);
-    await app.plugin(storageLocal, {});
-    await app.plugin(processLocal);
-    await app.plugin(memoryInMemory);
-    await app.plugin(sessionManagerPlugin);
+    await app.plugins.register(storageLocal, {});
+    await app.plugins.register(processLocal);
+    await app.plugins.register(memoryInMemory);
+    await app.plugins.register(sessionManagerPlugin);
     ({
       storage: { use: files },
       sessionAttachments: { use: attachments },
@@ -73,8 +73,8 @@ describe('绘图产物 → OneBot WebSocket 前的出站编码链路', () => {
       },
       registerGroup: () => () => {},
     } as never);
-    await app.plugin(drawPlugin, { idleShutdownSec: 0 });
-    await app.plugin(imageSender);
+    await app.plugins.register(drawPlugin, { idleShutdownSec: 0 });
+    await app.plugins.register(imageSender);
     await pluginsSettled(app);
   });
 

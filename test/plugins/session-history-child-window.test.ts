@@ -39,7 +39,11 @@ async function setup() {
   } as never);
   host.provide.use(memory, fakeMemory(Object.fromEntries([GROUP, PRIVATE].map(id => [id, storedRoom(id)]))) as never);
   // 读范围经会话设置按会话读：它不在时别的会话一律在范围外
-  await Promise.all([app.plugin(sessionManagerPlugin), app.plugin(sessionValuesPlugin({})), app.plugin(sessionTools)]);
+  await Promise.all([
+    app.plugins.register(sessionManagerPlugin),
+    app.plugins.register(sessionValuesPlugin({})),
+    app.plugins.register(sessionTools),
+  ]);
   const sm = host.sessionManager.use;
   return {
     /** 在 parent 下建一个子会话，返回从它里面读 target 的历史的结果 */

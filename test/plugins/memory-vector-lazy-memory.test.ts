@@ -85,8 +85,8 @@ async function setup(opts: { memory?: MemoryService } = {}) {
   // 命中出自别的会话：会话管理在场，取用规则一律在范围内
   host.provide.use(sessionManager, sessionTableManager([]));
   // 会话设置是 memory-vector 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
-  await app.plugin(sessionValuesPlugin({}));
-  await app.plugin(memoryVector, {
+  await app.plugins.register(sessionValuesPlugin({}));
+  await app.plugins.register(memoryVector, {
     search: { topK: 5, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },
     contextExpand: { window: 2, crossSession: true },
     indexing: { concurrency: 1, maxQueueSize: 10 },

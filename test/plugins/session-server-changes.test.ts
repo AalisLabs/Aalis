@@ -102,8 +102,8 @@ async function setup({ withReach = true } = {}) {
       },
     } as never);
   }
-  await app.plugin(sessionManagerPlugin);
-  await app.plugin(sessionServerPlugin, {});
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(sessionServerPlugin, {});
   await pluginsSettled(app);
   const sessionId = (await host.sessionManager.use.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
   const changes: CheckpointChange[] = [];

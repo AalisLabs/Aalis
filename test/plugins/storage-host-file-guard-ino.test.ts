@@ -54,7 +54,7 @@ describe('storage-local 宿主控制文件兜底：超过 2^53 的文件 ID', ()
     writeFileSync(join(ws, 'notes.txt'), 'hello');
     app = new App({ logger: silentLogger() });
     provideHostPaths(app, home);
-    await app.plugin(storageLocal);
+    await app.plugins.register(storageLocal);
     storage = app.bind({ storage: storageService }).storage.use;
   });
 

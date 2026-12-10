@@ -28,7 +28,7 @@ describe('webui-server：监听端口被占', () => {
     provideMemoryStorage(app);
     try {
       await registerNetwork(app);
-      await app.plugin(webuiServerPlugin, { port, host: '127.0.0.1', autoOpen: false });
+      await app.plugins.register(webuiServerPlugin, { port, host: '127.0.0.1', autoOpen: false });
       const hit = () => errors.some(m => m.includes('WebUI 监听') && m.includes('EADDRINUSE'));
       for (let i = 0; i < 150 && !hit(); i++) await new Promise(r => setTimeout(r, 20));
       expect(hit(), `错误日志：${JSON.stringify(errors)}`).toBe(true);

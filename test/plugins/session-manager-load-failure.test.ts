@@ -91,7 +91,7 @@ async function setup(stores: Array<[ReturnType<typeof fakeMemory>, number]>, adv
   await registerHubs(app);
   const host = app.bind({ provide, sessionManager });
   for (const [store, priority] of stores) host.provide.use(memory, store as never, { priority });
-  const registered = app.plugin(sessionManagerPlugin);
+  const registered = app.plugins.register(sessionManagerPlugin);
   await vi.advanceTimersByTimeAsync(advanceMs);
   await registered;
   return { app, host, logger, sm: () => host.sessionManager.use };
@@ -148,7 +148,7 @@ describe('session-manager 会话表加载失败', () => {
     const app = new App({ logger });
     await registerHubs(app);
     app.bind({ provide }).provide.use(memory, store as never);
-    const registered = app.plugin(sessionManagerPlugin, {});
+    const registered = app.plugins.register(sessionManagerPlugin, {});
     await vi.advanceTimersByTimeAsync(500);
     expect(store.state.calls).toBe(1);
 
@@ -180,7 +180,7 @@ describe('session-manager 会话表加载失败', () => {
     const app = new App({ logger });
     await registerHubs(app);
     app.bind({ provide }).provide.use(memory, store as never);
-    const registered = app.plugin(sessionManagerPlugin, {});
+    const registered = app.plugins.register(sessionManagerPlugin, {});
     await vi.advanceTimersByTimeAsync(0);
     expect(calls).toBe(1);
 
@@ -250,7 +250,7 @@ describe('session-manager 会话表加载失败', () => {
     const LEGACY = 'onebot:10000:group:20001';
     const store = failing(fakeMemory({ [LEGACY]: storedRoom(LEGACY) }), 4);
     const { app, logger, sm } = await setup([[store, 0]], ALL_RETRIES_MS);
-    await app.plugin(adapterPlugin('onebot-a', { platform: 'onebot', sessionTypes: ONEBOT_TYPES }));
+    await app.plugins.register(adapterPlugin('onebot-a', { platform: 'onebot', sessionTypes: ONEBOT_TYPES }));
     const legacy = { platform: 'onebot', selfId: '10000', type: 'group', targetId: '20001' };
     const fresh = { ...legacy, targetId: '20002' };
     expect(() => sm().openRoom(fresh)).toThrow('会话表没读出来');

@@ -53,7 +53,7 @@ async function world(shape: (app: App) => PluginDefinition[]): Promise<World> {
   let off!: () => void;
   let register!: () => void;
   let handle!: ServiceSelection<Callable>;
-  await app.plugin(
+  await app.plugins.register(
     definePlugin({
       name: 'base',
       uses: { provide },
@@ -66,8 +66,8 @@ async function world(shape: (app: App) => PluginDefinition[]): Promise<World> {
       },
     }),
   );
-  for (const definition of shape(app)) await app.plugin(definition);
-  await app.plugin(
+  for (const definition of shape(app)) await app.plugins.register(definition);
+  await app.plugins.register(
     definePlugin({
       name: 'consumer',
       uses: { s: S },
@@ -110,7 +110,7 @@ const plain = (name: string, offers: Array<typeof S>, needs: Array<typeof S>, pr
 async function started(definitions: PluginDefinition[]): Promise<App> {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
-  await Promise.all(definitions.map(definition => app.plugin(definition)));
+  await Promise.all(definitions.map(definition => app.plugins.register(definition)));
   return app;
 }
 
@@ -209,7 +209,7 @@ describe('判谁随之被拿下时只认站得住的提供者', () => {
     const app = await started([plain('q', [S], []), plain('c', [], [S])]);
     const registered = deferred();
     const release = deferred();
-    const adding = app.plugin(
+    const adding = app.plugins.register(
       definePlugin({
         name: 'p',
         uses: { provide },
@@ -263,7 +263,7 @@ describe('判谁随之被拿下时只认站得住的提供者', () => {
     const root = app.bind({ provide }).provide;
     root.use(S, { call: () => 'root' });
     const withdraw = root.use(T, { call: () => 'root' });
-    await app.plugin(plain('d', [], [S, T]));
+    await app.plugins.register(plain('d', [], [S, T]));
     withdraw();
     await pluginsSettled(app);
     expect(infos.filter(line => line.includes('回到等待: d'))).toEqual([`依赖 "${T.name}" 不可用，插件回到等待: d`]);

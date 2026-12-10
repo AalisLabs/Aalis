@@ -19,7 +19,7 @@ describe('返回值的形状（规则 15、16）', () => {
   it('受理了的返回 Promise，做完兑现 true；被拒的当场返回 false，不是 Promise', async () => {
     const app = silentApp();
     const acts = [
-      () => app.plugin(plugin('p')),
+      () => app.plugins.register(plugin('p')),
       () => app.plugins.disable('p'),
       () => app.plugins.reload('p'),
       () => app.plugins.enable('p'),
@@ -47,8 +47,8 @@ describe('register 的返回值', () => {
 
   it('App.plugin 透传 register 的结果（规则 15）', async () => {
     const app = silentApp();
-    expect(await app.plugin(plugin('p'))).toBe(true);
-    expect(app.plugin(plugin('p'))).toBe(false);
+    expect(await app.plugins.register(plugin('p'))).toBe(true);
+    expect(app.plugins.register(plugin('p'))).toBe(false);
     await app.stop();
   });
 

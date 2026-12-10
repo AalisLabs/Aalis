@@ -43,9 +43,9 @@ async function boot() {
   provideAgent(host.provide.use);
   await app.plugins.register(toolsPlugin, {});
   await app.plugins.register(cronEnginePlugin, {});
-  await app.plugin(sessionManagerPlugin);
-  await app.plugin(sessionSettingsPlugin);
-  await app.plugin(gatewayPlugin);
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(sessionSettingsPlugin);
+  await app.plugins.register(gatewayPlugin);
   await app.plugins.register(schedulerPlugin, { jobs: [] });
   const toolSvc = host.services.use.get(tools);
   if (!toolSvc) throw new Error('tools 服务未注册');

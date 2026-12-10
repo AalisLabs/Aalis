@@ -1789,7 +1789,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
 
   it('需要处理：待配置的插件与插件的提示在首页摘要（手机上在第一层顶部）里，标签页标题、运行状况的角标（手机上是第一层入口的数）带上数目；「去配置」进插件详情的配置区，改好配置后少一条；提示也在发出它的插件详情里，运行状况列出同样的几条', async () => {
     const stack = await startStack({}, [noticeProbe]);
-    await stack.app.plugin(needsConfig, {});
+    await stack.app.plugins.register(needsConfig, {});
     await pluginsSettled(stack.app);
     const { page, problems } = await openPage(stack, viewport);
     const summary = `${phone ? 'nav[aria-label="会话"]' : 'main'} ${aria('需要处理', 'region')}`;
@@ -1833,7 +1833,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
 
   it('缺必填配置无法启动的插件：树上标着待配置，详情写没填的键；照样能改配置（改了以后行尾出现撤销，正在填的输入框不挪位置、不变窄），保存即重新激活，转为运行中', async () => {
     const stack = await startStack();
-    await stack.app.plugin(needsConfig, {});
+    await stack.app.plugins.register(needsConfig, {});
     await pluginsSettled(stack.app);
     expect(stack.app.plugins.getPlugin(NEEDS_CONFIG)?.state).toBe('error');
     const { page, problems } = await openPage(stack, viewport, '/plugins');
@@ -3074,7 +3074,7 @@ describe('插件区', () => {
   it('手机上移除多开插件的其余实例：详情头部有「移除实例」，确认后回到主实例，实例卸掉', async () => {
     const stack = await startStack({}, [multi]);
     const backup = `${MULTI}:backup`;
-    await stack.app.plugin(multi, {}, backup);
+    await stack.app.plugins.register(multi, {}, backup);
     await pluginsSettled(stack.app);
     const { page, problems } = await openPage(stack, VIEWPORTS.phone, `/plugins/${encodeURIComponent(backup)}`);
     await page.locator(`main ${aria('移除实例', 'button')}`).click();
@@ -3689,7 +3689,7 @@ describe('控件与文字的比例', () => {
       },
     }).definition;
     const stack = await startStack({ 你好: '在的。' }, [align]);
-    await stack.app.plugin(needsConfig, {});
+    await stack.app.plugins.register(needsConfig, {});
     await pluginsSettled(stack.app);
     const { page, problems } = await openPage(stack, VIEWPORTS.phone);
     /** 两个元素看得见的框的竖直中线相差多少像素 */

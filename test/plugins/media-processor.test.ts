@@ -163,8 +163,8 @@ describe('MediaService LLM processor 缓存跟随 llm 偏好切换', () => {
   it('偏好切到 B 后，prefer 留空的自动选择跟着换到 B', async () => {
     const app = new App({ logger: silentLogger() });
     try {
-      await app.plugin(llmProvider('zz-llm-a'));
-      await app.plugin(llmProvider('zz-llm-b'));
+      await app.plugins.register(llmProvider('zz-llm-a'));
+      await app.plugins.register(llmProvider('zz-llm-b'));
       const host = app.bind({ llm, services });
       const s = new MediaServiceImpl(caps({ llm: host.llm }), cfg);
       // 同优先级按位次，A 在前；这一次调用同时建起缓存

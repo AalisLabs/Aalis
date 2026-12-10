@@ -516,7 +516,7 @@ describe('跨会话历史与召回过规则', () => {
     await registerHubs(app);
     const host = app.bind({ provide, services });
     const assembly = app.bind({ contributions, logger });
-    await app.plugin(memoryInMemory);
+    await app.plugins.register(memoryInMemory);
     const memory = host.services.use.get(memoryService);
     if (!memory) throw new Error('memory 服务未就绪');
     await seedRooms(memory, {
@@ -554,11 +554,11 @@ describe('跨会话历史与召回过规则', () => {
       save: async () => {},
     });
     const recorder = toolRecorder();
-    await app.plugin(recorder.plugin);
-    await app.plugin(sessionValuesPlugin(sessionValues, SAME_PLATFORM));
-    await app.plugin(sessionManagerPlugin);
-    await app.plugin(memoryHistory, { maxAgeMinutes: 0, ...config });
-    await app.plugin(memoryVector, {
+    await app.plugins.register(recorder.plugin);
+    await app.plugins.register(sessionValuesPlugin(sessionValues, SAME_PLATFORM));
+    await app.plugins.register(sessionManagerPlugin);
+    await app.plugins.register(memoryHistory, { maxAgeMinutes: 0, ...config });
+    await app.plugins.register(memoryVector, {
       search: { topK: 10, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },
       contextExpand: { window: 0, crossSession: false },
       recallRoles: 'all',

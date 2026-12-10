@@ -43,7 +43,7 @@ async function boot(): Promise<Harness> {
   return {
     caps: { contributions: fixedRef({ collect: point => host.contributions.use.collect(point) }), logger: host.logger },
     async contribute(pluginName, contribution) {
-      await app.plugin(
+      await app.plugins.register(
         definePlugin({
           name: pluginName,
           uses: { contributions },

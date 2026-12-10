@@ -172,7 +172,7 @@ describe('authority 落盘必须可被拆卸路径等待', () => {
     apps.push(app);
     const host = app.bind({ provide, authority });
     host.provide.use(storage, pluginSlowStorage(done));
-    await app.plugin(authorityPlugin, {});
+    await app.plugins.register(authorityPlugin, {});
     expect(app.plugins.getPlugin(authorityPlugin.name)?.state).toBe('active');
 
     if (!host.authority.present) throw new Error('authority 未发布');
@@ -209,8 +209,8 @@ describe('authority 落盘必须可被拆卸路径等待', () => {
     provideEvents(app);
     apps.push(app);
     const host = app.bind({ authority: optional(authority) });
-    await app.plugin(authorityPlugin, {});
-    await app.plugin(storagePlugin, {});
+    await app.plugins.register(authorityPlugin, {});
+    await app.plugins.register(storagePlugin, {});
     await pluginsSettled(app);
     host.authority.use.setUserLevel({ platform: 'onebot', userId: 'alice' }, -5);
 
@@ -226,8 +226,8 @@ describe('authority 落盘必须可被拆卸路径等待', () => {
     provideEvents(app);
     apps.push(app);
     app.bind({ provide }).provide.use(storage, pluginSlowStorage(done));
-    await app.plugin(authorityPlugin, {});
-    await app.plugin(
+    await app.plugins.register(authorityPlugin, {});
+    await app.plugins.register(
       definePlugin({
         name: 'zz-late-change',
         uses: { lifecycle, authority },
@@ -256,8 +256,8 @@ describe('authority 关完之前 storage 一直在', () => {
     provideEvents(app);
     apps.push(app);
     const host = app.bind({ authority: optional(authority) });
-    await app.plugin(authorityPlugin, {});
-    await app.plugin(
+    await app.plugins.register(authorityPlugin, {});
+    await app.plugins.register(
       definePlugin({
         name: 'zz-storage',
         uses: { provide },

@@ -30,7 +30,7 @@ async function setup() {
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, services, events, memory, messageArchive });
-  await app.plugin(memoryInMemoryPlugin);
+  await app.plugins.register(memoryInMemoryPlugin);
   /** 她发的网址图片补描述时识图的会话（按图片地址认） */
   const described: string[] = [];
   host.provide.use(media, {
@@ -44,7 +44,7 @@ async function setup() {
     isRetired: (id: string) => retired.has(id),
     getSession: () => undefined,
   } as never);
-  await app.plugin(messageArchivePlugin);
+  await app.plugins.register(messageArchivePlugin);
   const written: string[] = [];
   host.events.use.on('message-archive:written', ({ sessionId }) => void written.push(sessionId));
   const archived: string[] = [];

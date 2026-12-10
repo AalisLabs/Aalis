@@ -30,7 +30,7 @@ async function start(plugin: typeof toolSystem | typeof draw, config: Record<str
     host.provide.use(sessionManager, {} as never);
     await registerNetwork(app);
   }
-  await app.plugin(plugin, config);
+  await app.plugins.register(plugin, config);
   await pluginsSettled(app);
   return {
     state: app.plugins.getStatus().find(p => p.instanceId === plugin.name),

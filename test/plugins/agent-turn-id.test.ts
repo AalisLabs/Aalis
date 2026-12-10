@@ -66,13 +66,13 @@ async function startAgent(
   apps.push(app);
   await registerHubs(app);
   await before?.(app);
-  await app.plugin(createMockLLMPlugin({ responses }));
-  await app.plugin(toolsPlugin, {});
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(sessionManagerPlugin);
-  await app.plugin(sessionSettingsPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(agentPlugin, { systemPrompt: 'test' });
+  await app.plugins.register(createMockLLMPlugin({ responses }));
+  await app.plugins.register(toolsPlugin, {});
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(sessionSettingsPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
   for (const name of [toolsPlugin.name, agentPlugin.name]) {
     expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
   }
@@ -300,8 +300,12 @@ describe('checkpoint 用 agent 的回合 id', () => {
       },
       async app => {
         provideHostPaths(app, base);
-        await app.plugin(storageLocalPlugin);
-        await app.plugin(checkpointPlugin, { rootDir: 'data:/checkpoints', coverage: 'all', keepSessions: 0 });
+        await app.plugins.register(storageLocalPlugin);
+        await app.plugins.register(checkpointPlugin, {
+          rootDir: 'data:/checkpoints',
+          coverage: 'all',
+          keepSessions: 0,
+        });
       },
     );
     const app = apps.at(-1) as App;

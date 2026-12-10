@@ -82,14 +82,14 @@ async function setup() {
   const host = app.bind({ provide, events, hooks, memory, messageArchive, sessionManager, sessionProtocol });
   host.provide.use(storage, memoryStorage(new Map(), home));
   host.provide.use(authority, { isOwner: () => false } as never);
-  await app.plugin(adapterPlugin);
-  await app.plugin(memoryInMemory);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(adapterPlugin);
+  await app.plugins.register(memoryInMemory);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
   // 房间是会话表里预置的记录（旧写法 id）
   await seedRooms(host.memory.use, { [ROOM]: '群' });
-  await app.plugin(sessionManagerPlugin, {});
-  await app.plugin(sessionServerPlugin, {});
-  await app.plugin(i18nPlugin);
+  await app.plugins.register(sessionManagerPlugin, {});
+  await app.plugins.register(sessionServerPlugin, {});
+  await app.plugins.register(i18nPlugin);
   for (const plugin of [sessionServerPlugin, i18nPlugin]) {
     const state = app.plugins.getPlugin(plugin.name)?.state;
     if (state !== 'active') throw new Error(`${plugin.name} 未激活（state=${state}）`);

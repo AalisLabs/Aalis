@@ -83,7 +83,7 @@ async function start(home: string, config: Record<string, unknown> = {}) {
   const pages = pageHost();
   hosts.push(pages);
   app.bind({ provide }).provide.use(webuiServer, pages.service);
-  await app.plugin(usageStats, config);
+  await app.plugins.register(usageStats, config);
   const host = app.bind({ events });
   return {
     app,
@@ -261,7 +261,7 @@ describe('plugin-usage-stats', () => {
         provide.use(llm, metered(model, events.use), { entryId: 'loose-llm/loose' });
       },
     });
-    await first.app.plugin(loose, {});
+    await first.app.plugins.register(loose, {});
     const model = first.app.bind({ llm }).llm.use;
     for (let i = 0; i < 3; i++) await model.chat({ messages: [] });
     const expected = [{ day: '2026-10-04', input: 150, cached: 50, output: 15 }];
@@ -297,7 +297,7 @@ describe('plugin-usage-stats', () => {
     const stack = await start(tempHome());
     expect(stack.tabs().map(tab => tab.key)).not.toContain('balance');
 
-    await stack.app.plugin(providerPlugin('plain-llm'), {});
+    await stack.app.plugins.register(providerPlugin('plain-llm'), {});
     await pluginsSettled(stack.app);
     expect(stack.tabs().map(tab => tab.key)).not.toContain('balance');
 
@@ -308,8 +308,8 @@ describe('plugin-usage-stats', () => {
     const broken = providerPlugin('broken-llm', async () => {
       throw new Error('认证失败');
     });
-    await stack.app.plugin(rich, {});
-    await stack.app.plugin(broken, {});
+    await stack.app.plugins.register(rich, {});
+    await stack.app.plugins.register(broken, {});
     await pluginsSettled(stack.app);
     expect(toSource(stack.tabs().map(tab => tab.title))).toEqual(['按天', '按周', '按模型', '余额']);
     // 各服务商按插件 id 排，不看谁先登记

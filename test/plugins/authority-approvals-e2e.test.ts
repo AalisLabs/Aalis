@@ -107,7 +107,7 @@ async function setup({
   const { app } = hostedApp({ owners: [OWNER_QQ], ...appConfig });
   apps.push(app);
   await registerHubs(app);
-  await app.plugin(memoryInMemoryPlugin);
+  await app.plugins.register(memoryInMemoryPlugin);
   const home = mkdtempSync(join(tmpdir(), 'aalis-guard-approvals-'));
   homes.push(home);
   provideHostPaths(app, home);
@@ -115,20 +115,20 @@ async function setup({
   const host = app.bind({ provide, events, memory, tools, sessionManager, sessionProtocol, authority, reach });
   host.provide.use(storage, memoryStorage(new Map(), home));
   if (boundary) host.provide.use(reach, { boundaryOf: () => ({ ...boundary }) } as never);
-  await app.plugin(toolsPlugin, {});
-  await app.plugin(authorityPlugin, {});
+  await app.plugins.register(toolsPlugin, {});
+  await app.plugins.register(authorityPlugin, {});
   const out: { surface?: ApprovalSurface } = {};
   const expected = [toolsPlugin.name, authorityPlugin.name];
   if (withoutApprovals) {
     // 工具注册表必需会话设置：替身，各会话没有自己的值
-    await app.plugin(sessionValuesPlugin({}));
+    await app.plugins.register(sessionValuesPlugin({}));
   } else {
     // 会话设置（工具注册表必需它）与会话服务都必需会话管理；会话表里预置这几个房间（旧写法 id）
     await seedRooms(host.memory.use, { [ROOM]: undefined, [OWNER_DM]: undefined, [MEMBER_DM]: undefined });
-    await app.plugin(sessionManagerPlugin, {});
-    await app.plugin(sessionSettingsPlugin, {});
-    await app.plugin(sessionServerPlugin, {});
-    await app.plugin(surfacePlugin(out));
+    await app.plugins.register(sessionManagerPlugin, {});
+    await app.plugins.register(sessionSettingsPlugin, {});
+    await app.plugins.register(sessionServerPlugin, {});
+    await app.plugins.register(surfacePlugin(out));
     expected.push(sessionServerPlugin.name, '@test/webui-surface');
   }
   for (const name of expected) {
@@ -350,7 +350,7 @@ describe('要确认的出卡：人亲手发起的一轮，不论是谁、在哪�
 
   it('同名的两条：审批请求带要执行的那一条的 alias，卡上是它的命令', async () => {
     const s = await setup();
-    await s.app.plugin(
+    await s.app.plugins.register(
       definePlugin({
         name: 'zz-twin',
         uses: { tools },

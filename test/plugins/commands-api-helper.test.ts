@@ -121,7 +121,7 @@ function commandProbe(name: string, register: (commands: BoundCommands) => void)
 
 /** 装载探针并确认它真的激活了：停在 pending 的话下面的断言会变成对空记录的比对 */
 async function loadProbe(app: App, probe: PluginDefinition): Promise<void> {
-  await app.plugin(probe);
+  await app.plugins.register(probe);
   const state = app.plugins.getPlugin(probe.name)?.state;
   if (state !== 'active') throw new Error(`探针 "${probe.name}" 未激活（state=${state}）`);
 }
@@ -257,7 +257,7 @@ describe('commands 门面 — hot-forward + 换人重挂', () => {
     const { svc, cmds } = makeCommandService();
     host.provide.use(commands, svc);
     const owned = defineService<object>('__t:commands-owned');
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'owner',
         uses: { commands: optional(commands), provide },
@@ -268,7 +268,7 @@ describe('commands 门面 — hot-forward + 换人重挂', () => {
       }),
     );
     let releaseHandover!: () => void;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'downstream',
         uses: { owned: optional(owned) },

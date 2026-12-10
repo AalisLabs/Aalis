@@ -69,7 +69,7 @@ async function setup(opts: SetupOptions = {}) {
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks, contributions, memory });
-  await app.plugin(memoryInMemoryPlugin);
+  await app.plugins.register(memoryInMemoryPlugin);
   host.provide.use(embedding, opts.embedder ?? embedder);
   const entries: Array<Record<string, unknown>> = [];
   const matches = (entry: Record<string, unknown>, filter: Record<string, unknown>) =>
@@ -114,10 +114,10 @@ async function setup(opts: SetupOptions = {}) {
   const slow = opts.slowArchivedListener;
   if (slow !== undefined)
     host.events.use.on('assistant:message:archived', () => new Promise(resolve => setTimeout(resolve, slow)));
-  if (opts.archive) await app.plugin(messageArchivePlugin, { debugLogs: false });
+  if (opts.archive) await app.plugins.register(messageArchivePlugin, { debugLogs: false });
   // 会话设置是 memory-vector 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
-  await app.plugin(sessionValuesPlugin({}));
-  await app.plugin(memoryVector, { indexing: opts.indexing ?? { concurrency: 1, maxQueueSize: 10 } });
+  await app.plugins.register(sessionValuesPlugin({}));
+  await app.plugins.register(memoryVector, { indexing: opts.indexing ?? { concurrency: 1, maxQueueSize: 10 } });
   if (app.plugins.getPlugin(memoryVector.name)?.state !== 'active') throw new Error('向量记忆未激活');
   return { app, host, entries, deletes, warns };
 }

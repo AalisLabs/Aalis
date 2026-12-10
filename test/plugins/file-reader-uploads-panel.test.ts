@@ -64,7 +64,7 @@ async function boot({ refuse }: BootOptions = {}) {
   host.provide.use(webuiServer, pages.service);
   host.provide.use(sessionManager, sessionTableManager([]));
   await registerNetwork(app);
-  await app.plugin(fileReaderPlugin, {});
+  await app.plugins.register(fileReaderPlugin, {});
   const upload = async (sessionId: string, name: string, content: string | Buffer) => {
     const data = Buffer.from(content);
     const message: IncomingMessage = {

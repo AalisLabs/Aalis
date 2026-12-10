@@ -114,7 +114,7 @@ function world(config: Partial<ConfigDocument>, { provideDoc = true, rejectSave 
     async boot(...definitions: PluginDefinition[]) {
       await Promise.all(
         [panel, ...definitions].map(definition =>
-          app.plugin(definition, store.getPluginConfig(definition.name), undefined, {
+          app.plugins.register(definition, store.getPluginConfig(definition.name), undefined, {
             disabled: store.isPluginDisabled(definition.name),
           }),
         ),
@@ -346,7 +346,7 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
   ) {
     const entered = deferred();
     const gate = deferred();
-    const registering = app.plugin(
+    const registering = app.plugins.register(
       definePlugin({
         name: holder,
         async apply() {
@@ -574,7 +574,7 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     }
 
     // 文档里本来没有配置段的实例（宿主直接登记）：还原时不凭空补一个，免得它随下一次保存进了配置文件
-    expect(await w.app.plugin(multi, { v: 4 }, 'multi:y')).toBe(true);
+    expect(await w.app.plugins.register(multi, { v: 4 }, 'multi:y')).toBe(true);
     expect((await w.deleteInstance('multi:y')).status).toBe(500);
     expect(w.app.plugins.getPlugin('multi:y')).toBeDefined();
     expect(Object.hasOwn(w.store.getAll().plugins, 'multi:y')).toBe(false);

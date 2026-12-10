@@ -40,7 +40,7 @@ async function capabilitiesOf(
   provideEvents(app);
   await registerNetwork(app);
   const host = app.bind({ llm });
-  await app.plugin(plugin, config);
+  await app.plugins.register(plugin, config);
   const state = app.plugins.getPlugin(plugin.name)?.state;
   if (state !== 'active') throw new Error(`${plugin.name} 未激活（state=${state}）`);
   const out = Object.fromEntries(host.llm.list().map(e => [e.use.id, [...e.use.capabilities]]));

@@ -27,7 +27,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
  * LLM.chatStream。两路观测：**假 LLM 实际收到的 messages**（管线终点），以及
  * **agent:llm:before 进链时的布局**（探针中间件录制，断言"组装先于链"的时序）。
  *
- * 拓扑（全部经 app.plugin 装载，无网络 / 无真实 LLM / 无真实文件系统）：
+ * 拓扑（全部经 app.plugins.register 装载，无网络 / 无真实 LLM / 无真实文件系统）：
  * - 探针 LLM（本文件内定义）：录下每次 chatStream 收到的 messages 快照
  * - memory-inmemory：memory 服务
  * - message-archive：入站消息烘焙（与真实部署一致）
@@ -183,8 +183,8 @@ async function loadStack(replies: ProbeReply[]): Promise<Stack> {
   const hookLayouts: string[][] = [];
   const outbound: OutgoingMessage[] = [];
 
-  await app.plugin(createProbeLLMPlugin({ replies, recorder }));
-  await app.plugin(memoryInMemoryPlugin);
+  await app.plugins.register(createProbeLLMPlugin({ replies, recorder }));
+  await app.plugins.register(memoryInMemoryPlugin);
   // 种子要写进真实的 memory 提供者，先等到没有正在初始化的插件
   await pluginsSettled(app);
   if (!host.memory.present) throw new Error('memory 服务未就绪');
@@ -220,20 +220,20 @@ async function loadStack(replies: ProbeReply[]): Promise<Stack> {
     messageCount: 1,
   });
 
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(sessionManagerPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(sessionManagerPlugin);
   // 读范围经会话设置按会话读：它不在时别的会话一律在范围外
-  await app.plugin(sessionValuesPlugin({}));
-  await app.plugin(memoryHistoryPlugin, {
+  await app.plugins.register(sessionValuesPlugin({}));
+  await app.plugins.register(memoryHistoryPlugin, {
     injectEnabled: true,
     maxAgeMinutes: 0,
     excludeCurrentSession: true,
     headerText: '[HISTORY-HEADER]',
   });
   // 用量远不到默认压缩线（窗口 32000 的 0.8）：本测试内不触发任何后台摘要 LLM 调用
-  await app.plugin(memorySummaryPlugin);
-  await app.plugin(createProbeContributionPlugin(views, hookLayouts));
-  await app.plugin(agentPlugin, {
+  await app.plugins.register(memorySummaryPlugin);
+  await app.plugins.register(createProbeContributionPlugin(views, hookLayouts));
+  await app.plugins.register(agentPlugin, {
     systemPrompt: 'PERSONA-BASE-PROMPT',
     toolResultMaxRatio: 0.15,
     trimThresholdRatio: 1.0,

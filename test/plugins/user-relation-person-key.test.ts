@@ -23,7 +23,7 @@ afterEach(async () => {
 async function setup() {
   const app = new App({ logger: silent });
   apps.push(app);
-  await app.plugin(memoryInMemory);
+  await app.plugins.register(memoryInMemory);
   const service = new RelationService(new RelationStore(app.bind({ memory }).memory.use));
   const registry = new CommandRegistry(silent, ref(), ref());
   registry.setExecutionGuard(async () => ({ ok: true }));

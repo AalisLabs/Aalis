@@ -1834,7 +1834,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
         caps.provide.use(tag, { id: caps.lifecycle.use.id });
       },
     });
-    await app.plugin(def, { slot: 'main' });
+    await app.plugins.register(def, { slot: 'main' });
     await app.plugins.register(def, { slot: 'one' }, `${TARGET}:one`);
     await app.plugins.register(def, { slot: 'two' }, `${TARGET}:two`);
     await pluginsSettled(app);
@@ -1921,7 +1921,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     productionApps.push(app);
     const host = app.bind({ provide, services });
 
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: PROVIDER,
         uses: { provide },
@@ -1931,7 +1931,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       }),
       {},
     );
-    await app.plugin(definePlugin({ name: CONSUMER, uses: { dep }, apply() {} }), {});
+    await app.plugins.register(definePlugin({ name: CONSUMER, uses: { dep }, apply() {} }), {});
     await pluginsSettled(app);
     provideLoadedSource(app);
 
@@ -1971,7 +1971,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     const { app } = hostedApp();
     productionApps.push(app);
     const host = app.bind({ provide, services });
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: PROVIDER,
         uses: { provide, upstream, hostConfig },
@@ -1981,7 +1981,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       }),
       {},
     );
-    await app.plugin(definePlugin({ name: CONSUMER, uses: { dep }, apply() {} }), {});
+    await app.plugins.register(definePlugin({ name: CONSUMER, uses: { dep }, apply() {} }), {});
     provideLoadedSource(app, { [PROVIDER]: [dep.name], [UPSTREAM]: [upstream.name] });
     host.provide.use(
       defineService<object>('process'),
@@ -2001,7 +2001,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     if (!svc) throw new Error('package-manager 未就绪');
 
     // 上游的激活停在闸上，放行之后才提供服务
-    const registering = app.plugin(
+    const registering = app.plugins.register(
       definePlugin({
         name: UPSTREAM,
         uses: { provide },
@@ -2067,7 +2067,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
         makeTempDir: async () => ({ path: '/tmp/fake-pm', cleanup: async () => undefined }),
       });
       await discovery.rescan();
-      await app.plugin(definePlugin({ name: 'zz-pm-hosted', apply() {} }), {});
+      await app.plugins.register(definePlugin({ name: 'zz-pm-hosted', apply() {} }), {});
       provideHostPaths(app, proj);
       await registerNetwork(app);
       await app.plugins.register(packageManagerPlugin, {});
@@ -2119,7 +2119,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       const { app, store } = hostedApp({ plugins: { [pkg]: { token: 'keep-me' } } });
       productionApps.push(app);
       const host = app.bind({ provide, services });
-      await app.plugin(definePlugin({ name: pkg, apply() {} }), { token: 'keep-me' });
+      await app.plugins.register(definePlugin({ name: pkg, apply() {} }), { token: 'keep-me' });
       const discovery = createPluginDiscovery(app, createNodeModulesPluginLoader(proj), store);
       host.provide.use(pluginSource, {
         rescan: () => discovery.rescan(),
@@ -2208,7 +2208,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       // 留得宽是为了机器忙时安装本身的耗时不会先到
       const entered = deferred();
       const gate = deferred();
-      const holding = app.plugin(
+      const holding = app.plugins.register(
         definePlugin({
           name: 'zz-pm-holder',
           async apply() {

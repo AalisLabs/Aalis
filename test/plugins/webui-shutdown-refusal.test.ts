@@ -58,7 +58,7 @@ function world(config: Partial<ConfigDocument>) {
     async boot(...definitions: PluginDefinition[]) {
       await Promise.all(
         [panel, ...definitions].map(definition =>
-          app.plugin(definition, store.getPluginConfig(definition.name), undefined, {
+          app.plugins.register(definition, store.getPluginConfig(definition.name), undefined, {
             disabled: store.isPluginDisabled(definition.name),
           }),
         ),

@@ -159,7 +159,7 @@ describe('调用型服务的有状态消费者——follow 取代整插件重启
     let stored!: Sdk;
     let view!: ServiceSelection<Sdk>;
     const gate = deferred();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'stateful',
         uses: { sdk },

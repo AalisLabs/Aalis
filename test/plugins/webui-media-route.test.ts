@@ -49,8 +49,8 @@ describe('WebUI 媒体路由', () => {
     // 图片代理的上游是本机的桩：网络服务只放行公网地址这一条为此关掉
     await registerNetwork(app, { policy: { blockPrivate: false } });
     await Promise.all([
-      app.plugin(storageLocalPlugin, {}),
-      app.plugin(webuiServerPlugin, {
+      app.plugins.register(storageLocalPlugin, {}),
+      app.plugins.register(webuiServerPlugin, {
         port,
         host: '127.0.0.1',
         autoOpen: false,

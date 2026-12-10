@@ -57,7 +57,7 @@ describe('被定下要关、等 required 它的插件关完的那一段（规则
     const cleaning = deferred();
     const release = deferred();
     let providerSignal!: AbortSignal;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'provider',
         uses: { provide, lifecycle },
@@ -68,7 +68,7 @@ describe('被定下要关、等 required 它的插件关完的那一段（规则
         },
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'user',
         uses: { s: S, lifecycle },
@@ -115,7 +115,7 @@ describe('开始关的那一刻它的服务就不在（规则 6、10、12）', (
     const cleaning = deferred();
     const release = deferred();
     let rounds = 0;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'chosen',
         uses: { provide, lifecycle },
@@ -130,7 +130,7 @@ describe('开始关的那一刻它的服务就不在（规则 6、10、12）', (
         },
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'spare',
         uses: { provide },
@@ -141,7 +141,7 @@ describe('开始关的那一刻它的服务就不在（规则 6、10、12）', (
     await cleaning.promise;
     expect(stateOf(app, 'chosen')).toBe('deactivating');
     const seen: string[] = [];
-    const registered = await app.plugin(
+    const registered = await app.plugins.register(
       definePlugin({ name: 'needs', uses: { s: S }, apply: ({ s }) => void seen.push(s.use.who()) }),
     );
     expect(registered).toBe(true);
@@ -161,7 +161,7 @@ describe('还在初始化就被定下要关', () => {
     const release = deferred();
     const order: string[] = [];
     let signal!: AbortSignal;
-    const registering = app.plugin(
+    const registering = app.plugins.register(
       definePlugin({
         name: 'slow',
         uses: { provide, lifecycle },
@@ -198,7 +198,7 @@ describe('还在初始化就被定下要关', () => {
   it('在自己 apply 的同步段里被定下要关：信号当场断开（规则 2）', async () => {
     const app = makeApp();
     const seen: boolean[] = [];
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'self',
         uses: { lifecycle, plugins: pluginsService },
@@ -223,7 +223,7 @@ describe('关完的那一刻放开登记', () => {
     const offT = host.provide.use(T, { v: 1 });
     let present = true;
     let begun = 0;
-    await app.plugin(definePlugin({ name: 'x', uses: { t: T }, apply: () => void begun++ }));
+    await app.plugins.register(definePlugin({ name: 'x', uses: { t: T }, apply: () => void begun++ }));
     const misjudged: string[] = [];
     app.plugins.watch(() => {
       const status = app.plugins.getStatus();
@@ -262,7 +262,7 @@ describe('关完的那一刻放开登记', () => {
     const cleaning = deferred();
     const release = deferred();
     const offT = host.provide.use(T, { v: 1 });
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'x',
         uses: { t: T, lifecycle },
@@ -297,7 +297,7 @@ describe('关完的那一刻放开登记', () => {
 describe('互相等的几个（规则 13、17）', () => {
   it('互相等的一组同一刻开始关：其中一个的信号监听里再定下 required 它们的插件，两个都不再等它', async () => {
     const app = makeApp();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'base',
         uses: { provide },
@@ -307,7 +307,7 @@ describe('互相等的几个（规则 13、17）', () => {
     /** 头一个开始关的那一刻读到的两个的「在等谁」 */
     const seen: unknown[] = [];
     for (const name of ['left', 'right'])
-      await app.plugin(
+      await app.plugins.register(
         definePlugin({
           name,
           uses: { provide, lifecycle, s: S },
@@ -322,7 +322,7 @@ describe('互相等的几个（规则 13、17）', () => {
         }),
       );
     // base 也发布 S：left、right 被拿下之后 late 仍站得住，要另行定下
-    await app.plugin(definePlugin({ name: 'late', uses: { s: S }, apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'late', uses: { s: S }, apply() {} }));
 
     await Promise.all([app.plugins.disable('left'), app.plugins.disable('right')]);
     await pluginsSettled(app);
@@ -339,7 +339,7 @@ describe('很长的依赖链与跟随链', () => {
     const closed: number[] = [];
     let broken = 0;
     for (let i = 0; i < DEPTH; i++)
-      void app.plugin(
+      void app.plugins.register(
         definePlugin({
           name: `link${i}`,
           uses: i === 0 ? { provide, lifecycle } : { provide, lifecycle, up: links[i - 1] },
@@ -369,7 +369,7 @@ describe('很长的依赖链与跟随链', () => {
     let attached = 0;
     let cleaned = 0;
     for (let i = 0; i < DEPTH; i++)
-      await app.plugin(
+      await app.plugins.register(
         definePlugin({
           name: `follower${i}`,
           uses: { provide, up: optional(links[i]) },
@@ -400,7 +400,7 @@ describe('很长的依赖链与跟随链', () => {
     const entered = deferred();
     const release = deferred();
     let cleaning = 0;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'provider',
         uses: { provide },
@@ -410,7 +410,7 @@ describe('很长的依赖链与跟随链', () => {
         },
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'follower',
         uses: { t: optional(T), u: optional(U) },
@@ -436,7 +436,7 @@ describe('很长的依赖链与跟随链', () => {
     const app = makeApp();
     const entered = deferred();
     const release = deferred();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'own',
         uses: { provide, t: optional(T) },
@@ -461,7 +461,7 @@ describe('很长的依赖链与跟随链', () => {
     const host = app.bind({ lifecycle });
     const cleaning = deferred();
     const release = deferred();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'slow',
         uses: { lifecycle },
@@ -486,7 +486,7 @@ describe('正在关的插件在等的别的激活变了：订阅方得到通知�
     const app = makeApp();
     const holds = { a: deferred(), b: deferred() };
     const cleaning = deferred();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'provider',
         uses: { provide, lifecycle },
@@ -497,7 +497,7 @@ describe('正在关的插件在等的别的激活变了：订阅方得到通知�
       }),
     );
     for (const name of ['a', 'b'] as const)
-      await app.plugin(
+      await app.plugins.register(
         definePlugin({
           name,
           uses: { t: optional(T) },
@@ -525,7 +525,7 @@ describe('正在关的插件在等的别的激活变了：订阅方得到通知�
 
   it('提供者没在关时，挂在它服务上的跟随退订了：不通知，没有哪条登记的状态会变', async () => {
     const app = makeApp();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'provider',
         uses: { provide },
@@ -535,7 +535,7 @@ describe('正在关的插件在等的别的激活变了：订阅方得到通知�
       }),
     );
     let unfollow = () => {};
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'user',
         uses: { t: optional(T) },

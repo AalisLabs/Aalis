@@ -45,8 +45,8 @@ it('reload 与冷启动一样：扫描到的前端重新登记，主动覆盖仍
   apps.push(app);
   provideHostPaths(app, dir);
   await registerNetwork(app);
-  await app.plugin(webuiServer, { port: 0, host: '127.0.0.1', autoOpen: false, tokenMode: 'ephemeral' });
-  await app.plugin(
+  await app.plugins.register(webuiServer, { port: 0, host: '127.0.0.1', autoOpen: false, tokenMode: 'ephemeral' });
+  await app.plugins.register(
     definePlugin({
       name: 'zz-override',
       uses: { provide },
@@ -86,7 +86,7 @@ it('根依赖里的前端包按包名在 node_modules 里找：exports 没列 ./
   apps.push(app);
   provideHostPaths(app, dir);
   await registerNetwork(app);
-  await app.plugin(webuiServer, { port: 0, host: '127.0.0.1', autoOpen: false, tokenMode: 'ephemeral' });
+  await app.plugins.register(webuiServer, { port: 0, host: '127.0.0.1', autoOpen: false, tokenMode: 'ephemeral' });
   const lookup = app.bind({ services }).services.use;
   await until(() => lookup.all(webuiClient).some(view => view.contextId === 'zz-sealed-client'), '登记根依赖里的前端');
 });
@@ -107,7 +107,7 @@ it('包清单声明要提供的服务等于它登记的服务：代扫描到的�
   apps.push(app);
   provideHostPaths(app, dir);
   await registerNetwork(app);
-  await app.plugin(webuiServer, { port: 0, host: '127.0.0.1', autoOpen: false, tokenMode: 'ephemeral' });
+  await app.plugins.register(webuiServer, { port: 0, host: '127.0.0.1', autoOpen: false, tokenMode: 'ephemeral' });
   const lookup = app.bind({ services }).services.use;
   await until(() => lookup.all(webuiClient).length > 0, '登记扫描到的前端');
 

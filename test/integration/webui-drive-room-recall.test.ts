@@ -45,22 +45,22 @@ async function loadStack() {
   await registerHubs(app);
   app.bind({ provide }).provide.use(storage, memoryStorage(new Map()));
   const recorder: ChatModelRequest[] = [];
-  await app.plugin(createMockLLMPlugin({ responses: [{ content: '<回复占位>' }], recorder }));
-  await app.plugin(memoryInMemoryPlugin);
+  await app.plugins.register(createMockLLMPlugin({ responses: [{ content: '<回复占位>' }], recorder }));
+  await app.plugins.register(memoryInMemoryPlugin);
   await pluginsSettled(app);
   await seedRooms(app.bind({ memory: memoryService }).memory.use, {
     [GROUP]: '<群名占位>',
     [OTHER_GROUP]: '<别的群名占位>',
   });
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(gatewayPlugin, {});
-  await app.plugin(triggerPolicyPlugin, {});
-  await app.plugin(flowControlPlugin, {});
-  await app.plugin(sessionManagerPlugin, {});
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(gatewayPlugin, {});
+  await app.plugins.register(triggerPolicyPlugin, {});
+  await app.plugins.register(flowControlPlugin, {});
+  await app.plugins.register(sessionManagerPlugin, {});
   // 读范围经会话设置按会话读：它不在时别的会话一律在范围外
-  await app.plugin(sessionValuesPlugin({}));
-  await app.plugin(memoryHistoryPlugin, { maxAgeMinutes: 0, perSessionLimit: 0 });
-  await app.plugin(agentPlugin, { systemPrompt: 'test bot' });
+  await app.plugins.register(sessionValuesPlugin({}));
+  await app.plugins.register(memoryHistoryPlugin, { maxAgeMinutes: 0, perSessionLimit: 0 });
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test bot' });
   await pluginsSettled(app);
   // 装载过激活闸：依赖没凑齐的插件停在 pending 而不报错，会让「整条链根本没跑」伪装成绿
   for (const plugin of [

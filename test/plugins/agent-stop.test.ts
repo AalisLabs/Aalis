@@ -79,16 +79,16 @@ async function boot(
   const table = sessionTableManager((rooms ?? []).map(id => storedRoom(id)));
   app.bind({ provide }).provide.use(sessionManager, { ...table, recordInbound: async () => true });
   const model = new StepModel((_request, n) => decide(n));
-  await app.plugin(stepModelPlugin(model));
-  await app.plugin(sessionValuesPlugin({}));
-  await app.plugin(toolsPlugin, {});
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(gatewayPlugin);
-  await app.plugin(commandsPlugin);
+  await app.plugins.register(stepModelPlugin(model));
+  await app.plugins.register(sessionValuesPlugin({}));
+  await app.plugins.register(toolsPlugin, {});
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(gatewayPlugin);
+  await app.plugins.register(commandsPlugin);
   app.bind({ provide }).provide.use(storage, memoryStorage().service as never);
-  await app.plugin(authorityPlugin);
-  await app.plugin(agentPlugin, { systemPrompt: 'test' });
+  await app.plugins.register(authorityPlugin);
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
   for (const p of [gatewayPlugin, commandsPlugin, authorityPlugin, agentPlugin]) {
     expect(app.plugins.getPlugin(p.name)?.state, `${p.name} 未激活`).toBe('active');
   }

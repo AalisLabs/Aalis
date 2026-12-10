@@ -24,7 +24,7 @@ import { definePlugin, provide } from '../../packages/core/src/index.js';
  * 用法：
  *   const recorder: ChatModelRequest[] = [];
  *   const responses: ChatResponse[] = [{ content: 'hi' }];
- *   await app.plugin(createMockLLMPlugin({ responses, recorder }));
+ *   await app.plugins.register(createMockLLMPlugin({ responses, recorder }));
  */
 
 export interface MockLLMOptions {

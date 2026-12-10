@@ -92,19 +92,19 @@ async function world(backend?: { memory: MemoryService; logHub: LogHub }) {
 
   await registerNetwork(app);
   await Promise.all([
-    ...(backend ? [] : [app.plugin(memoryInMemory)]),
-    app.plugin(commandsPlugin, {}),
-    app.plugin(memorySummary, {}),
-    app.plugin(memoryVector, {
+    ...(backend ? [] : [app.plugins.register(memoryInMemory)]),
+    app.plugins.register(commandsPlugin, {}),
+    app.plugins.register(memorySummary, {}),
+    app.plugins.register(memoryVector, {
       search: { topK: 5, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },
       contextExpand: { window: 0, crossSession: true },
       indexing: { concurrency: 1, maxQueueSize: 10 },
       recallRoles: 'all',
     }),
-    app.plugin(todoList, {}),
-    app.plugin(onebot, { connections: [] }),
-    app.plugin(userProfile, {}),
-    app.plugin(userRelation, {}),
+    app.plugins.register(todoList, {}),
+    app.plugins.register(onebot, { connections: [] }),
+    app.plugins.register(userProfile, {}),
+    app.plugins.register(userRelation, {}),
   ]);
   await pluginsSettled(app);
   const inactive = app.plugins

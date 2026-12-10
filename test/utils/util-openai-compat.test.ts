@@ -119,7 +119,7 @@ async function start(dialect: Partial<Dialect> = {}, config: Partial<CompatConfi
     uses: { logger, lifecycle, provide, events, network },
     apply: caps => provideModels(caps, { ...CONFIG, ...config }, { ...DIALECT, ...dialect }),
   });
-  await app.plugin(plugin);
+  await app.plugins.register(plugin);
   await pluginsSettled(app);
   const entries = () => app.bind({ services }).services.use.all(llm);
   const model = (id: string): LLMModel => {

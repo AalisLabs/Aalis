@@ -64,7 +64,7 @@ async function setup() {
     recordInbound: async () => true,
     generationOf: () => generation,
   } as never);
-  await app.plugin(gatewayPlugin);
+  await app.plugins.register(gatewayPlugin);
   await pluginsSettled(app);
   /** 卡住正文是 content 的那条在 phase 相位，release 放它往下走 */
   const holdAt = (phase: 'inbound:command' | 'inbound:trigger', content: string) => {

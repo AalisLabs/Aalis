@@ -31,7 +31,7 @@ describe('storage-local 读路径的 debug 日志去重', () => {
     };
     app = new App({ logger });
     provideHostPaths(app, home);
-    await app.plugin(storageLocal);
+    await app.plugins.register(storageLocal);
     storage = app.bind({ storage: storageService }).storage.use;
     for (let i = 0; i < 600; i++) writeFileSync(join(home, 'tmp', `f${i}.txt`), 'x');
   });

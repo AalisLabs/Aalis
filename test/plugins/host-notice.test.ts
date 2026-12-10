@@ -116,8 +116,8 @@ describe('message-archive：宿主通知归档', () => {
   it('落成 notice/host-notice，不带 name，metadata 记子类与来源，不可信段不落库；照常发归档事件', async () => {
     const app = newApp();
     await registerHubs(app);
-    await app.plugin(memoryInMemory);
-    await app.plugin(messageArchivePlugin, { debugLogs: false });
+    await app.plugins.register(memoryInMemory);
+    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
     const host = app.bind({ messageArchive, memory, events });
     const seen: Array<{ archivedMessage: Message }> = [];
     (host.events.use.on as (e: string, h: (d: unknown) => void) => void)('inbound:message:archived', d => {
@@ -144,8 +144,8 @@ describe('message-archive：宿主通知归档', () => {
   it('空闲开话题的提示（triggerType 为 idle）不落档，不论来源叫什么；不发归档事件', async () => {
     const app = newApp();
     await registerHubs(app);
-    await app.plugin(memoryInMemory);
-    await app.plugin(messageArchivePlugin, { debugLogs: false });
+    await app.plugins.register(memoryInMemory);
+    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
     const host = app.bind({ messageArchive, memory, events });
     const seen: unknown[] = [];
     (host.events.use.on as (e: string, h: (d: unknown) => void) => void)('inbound:message:archived', d => {
@@ -168,8 +168,8 @@ describe('message-archive：宿主通知归档', () => {
   it('通知的 id 与带给界面的事实按登记的键记下；发起它的那一轮与回复引用不记', async () => {
     const app = newApp();
     await registerHubs(app);
-    await app.plugin(memoryInMemory);
-    await app.plugin(messageArchivePlugin, { debugLogs: false });
+    await app.plugins.register(memoryInMemory);
+    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
     const host = app.bind({ messageArchive });
     const facts = { tool: 'zz_tool', status: 'failed', exitCode: 2, durationMs: 1500 };
     const archived = await host.messageArchive.use.archiveIncoming(
@@ -195,8 +195,8 @@ describe('message-archive：宿主通知归档', () => {
   it('给人看的那句落盘前参数截到 200 字；截完退成字符串的不记，读历史的一方照旧显示正文', async () => {
     const app = newApp();
     await registerHubs(app);
-    await app.plugin(memoryInMemory);
-    await app.plugin(messageArchivePlugin, { debugLogs: false });
+    await app.plugins.register(memoryInMemory);
+    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
     const host = app.bind({ messageArchive });
     const request = await host.messageArchive.use.archiveIncoming({
       content: '[系统通知] 用户 30001 向我发出了好友申请',
@@ -227,8 +227,8 @@ describe('message-archive：宿主通知归档', () => {
   it('flow-control 禁言期吞掉宿主通知：影子归档写成 notice，不含不可信段', async () => {
     const app = newApp();
     await registerHubs(app);
-    await app.plugin(memoryInMemory);
-    await app.plugin(messageArchivePlugin, { debugLogs: false });
+    await app.plugins.register(memoryInMemory);
+    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
     const host = app.bind({ provide, gateway, flowControl, memory });
     host.provide.use(storage, memoryStorage(new Map()));
     const reached: IncomingMessage[] = [];
@@ -260,7 +260,7 @@ describe('message-archive：宿主通知归档', () => {
 async function setupVector(hits: VectorSearchResult[] = []) {
   const app = newApp();
   await registerHubs(app);
-  await app.plugin(memoryInMemory);
+  await app.plugins.register(memoryInMemory);
   const host = app.bind({ provide, memory, events });
   const added: Array<Record<string, unknown>> = [];
   host.provide.use(embedding, { embed: async () => [0.1, 0.2, 0.3] });
@@ -284,8 +284,8 @@ async function setupVector(hits: VectorSearchResult[] = []) {
     registerGroup: () => () => {},
   } as never);
   // 会话设置是 memory-vector 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
-  await app.plugin(sessionValuesPlugin({}));
-  await app.plugin(memoryVector, {
+  await app.plugins.register(sessionValuesPlugin({}));
+  await app.plugins.register(memoryVector, {
     search: { topK: 5, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },
     contextExpand: { window: 2, crossSession: true },
     indexing: { concurrency: 1, maxQueueSize: 10 },

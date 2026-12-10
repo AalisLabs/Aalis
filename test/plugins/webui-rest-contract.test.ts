@@ -442,7 +442,7 @@ describe('管理面 REST 的回应与契约', () => {
     app.bind({ provide }).provide.use(webuiClient, { getClientDir: () => join(home, 'client') });
     await Promise.all(
       [storageLocalPlugin, contributionsPlugin, i18nPlugin, doubles, model, failing, probe(home)].map(definition =>
-        app.plugin(definition, definition.name === PROBE ? { level: 1 } : {}),
+        app.plugins.register(definition, definition.name === PROBE ? { level: 1 } : {}),
       ),
     );
     registered = recordRegistrations();

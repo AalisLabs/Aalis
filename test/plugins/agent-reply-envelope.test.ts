@@ -102,14 +102,14 @@ describe('agent 定稿：空流重试与可见正文落库（outputFormat 人设
     app = new App({ logger: silentLogger() });
     await registerHubs(app);
     provideHostPaths(app, base);
-    await app.plugin(storageLocalPlugin, {});
+    await app.plugins.register(storageLocalPlugin, {});
     const recorder: ChatModelRequest[] = [];
-    await app.plugin(createMockLLMPlugin({ responses, recorder }));
-    await app.plugin(memoryInMemoryPlugin);
-    await app.plugin(sessionManagerPlugin);
-    await app.plugin(messageArchivePlugin, { debugLogs: false });
-    await app.plugin(personaPlugin, {});
-    await app.plugin(agentPlugin, AGENT_CONFIG);
+    await app.plugins.register(createMockLLMPlugin({ responses, recorder }));
+    await app.plugins.register(memoryInMemoryPlugin);
+    await app.plugins.register(sessionManagerPlugin);
+    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+    await app.plugins.register(personaPlugin, {});
+    await app.plugins.register(agentPlugin, AGENT_CONFIG);
     // 依赖没凑齐的插件停在 pending 而不报错，会让「钩子根本没跑」伪装成绿
     for (const id of [storageLocalPlugin.name, personaPlugin.name, agentPlugin.name, messageArchivePlugin.name]) {
       const state = app.plugins.getPlugin(id)?.state;
@@ -379,7 +379,7 @@ describe('agent 定稿：空流重试与可见正文落库（outputFormat 人设
   /** 四个锚位各挂一个探针贡献（正文是「ZZ-<锚位>」），存好历史后发一条空闲开话题的提示，交出发给模型的消息 */
   const idleTurn = async (history: Message[]): Promise<Message[]> => {
     const { host, recorder } = await boot('zz-plain', [{ content: '好' }]);
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-anchors',
         uses: { contributions },

@@ -61,7 +61,7 @@ async function start(config: Record<string, unknown>) {
   provideEvents(app);
   await registerNetwork(app);
   apps.push(app);
-  await app.plugin(llmOpenai, config);
+  await app.plugins.register(llmOpenai, config);
   await pluginsSettled(app);
   const model = (): LLMModel => {
     const found = app.bind({ services }).services.use.all(llm)[0]?.instance;

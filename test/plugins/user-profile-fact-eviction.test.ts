@@ -45,8 +45,8 @@ async function extract(facts: SeedFact[], reply: unknown) {
   const host = app.bind({ provide, events, memory });
   const chat = vi.fn(async () => ({ content: JSON.stringify(reply), finishReason: 'stop' as const }));
   host.provide.use(llm, { id: 'stub-model', capabilities: ['chat'], chat } as never);
-  await app.plugin(memoryInMemory);
-  await app.plugin(userProfile, {
+  await app.plugins.register(memoryInMemory);
+  await app.plugins.register(userProfile, {
     extractEveryNMessages: 1,
     relationIncrementWitness: 0,
     maxFactsPerUser: 5,

@@ -43,7 +43,7 @@ describe('storage-local watch', () => {
     writeFileSync(join(base, 'state', 'notes', 'a.txt'), 'v0');
     app = new App({ logger: silentLogger() });
     provideHostPaths(app, base);
-    await app.plugin(storageLocal, {});
+    await app.plugins.register(storageLocal, {});
     // 停在 pending 会让「没有事件」看起来像被测行为出错，先把激活闸的结果钉死
     expect(app.plugins.getPlugin(storageLocal.name)?.state, 'storage-local 未激活').toBe('active');
     // 本插件管多个根（workspace 与各内部根），按 URI 的根名分发到 data 根

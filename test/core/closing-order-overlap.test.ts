@@ -63,7 +63,7 @@ describe('先后被定下要关的激活', () => {
           trace.push('d 清理');
         }),
     });
-    await Promise.all([alt, p, c, d].map(definition => app.plugin(definition)));
+    await Promise.all([alt, p, c, d].map(definition => app.plugins.register(definition)));
     expect(app.plugins.getStatus().map(s => s.state)).toEqual(['active', 'active', 'active', 'active']);
 
     const first = app.plugins.unload('cpo-c');
@@ -108,7 +108,7 @@ describe('先后被定下要关的激活', () => {
           }),
       });
     const plugins = [providerDef('cpo-late-alt'), providerDef('cpo-late-p'), consumerDef('c1'), consumerDef('c2')];
-    await Promise.all(plugins.map(definition => app.plugin(definition)));
+    await Promise.all(plugins.map(definition => app.plugins.register(definition)));
     expect(app.plugins.getStatus().map(entry => entry.state)).toEqual(['active', 'active', 'active', 'active']);
 
     const unloads = [app.plugins.unload('cpo-late-c1')];
@@ -170,7 +170,7 @@ describe('先后被定下要关的激活', () => {
           }),
       });
     const plugins = [x, y, waiting('a', { lifecycle, sx, sy }), waiting('b', { lifecycle, sx })];
-    await Promise.all(plugins.map(definition => app.plugin(definition)));
+    await Promise.all(plugins.map(definition => app.plugins.register(definition)));
     const unloads = [app.plugins.unload('cpo-w-a'), app.plugins.unload('cpo-w-b')];
     await Promise.all([started.a.promise, started.b.promise]);
     unloads.push(app.plugins.unload('cpo-w-x'));
@@ -212,8 +212,8 @@ describe('先后被定下要关的激活', () => {
         });
       },
     });
-    await app.plugin(p);
-    await app.plugin(c);
+    await app.plugins.register(p);
+    await app.plugins.register(c);
     // 重启 p 时 c 随它被定下要关；重启 c 的那一次定下的是同一次激活，等的是同一次关闭
     const reloading = [app.plugins.reload('cpo-twice-p'), app.plugins.reload('cpo-twice-c')];
     app.bind({ provide }).provide.use(sv, { from: 'root' });

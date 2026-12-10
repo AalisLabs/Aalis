@@ -26,7 +26,7 @@ describe('会返回的 apply 被停机拿下（规则 3、6、16、17）', () =>
     let cleanups = 0;
     let stopCompleted = false;
     let nextApplies = 0;
-    const registering = app.plugin(
+    const registering = app.plugins.register(
       definePlugin({
         name: 'finite',
         uses: { provide, lifecycle },
@@ -44,7 +44,7 @@ describe('会返回的 apply 被停机拿下（规则 3、6、16、17）', () =>
       }),
     );
     await entered.promise;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'next',
         apply() {

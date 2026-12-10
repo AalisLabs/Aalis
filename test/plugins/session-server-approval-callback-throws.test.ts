@@ -53,18 +53,18 @@ async function setup() {
   const app = new App({ logger });
   apps.push(app);
   await registerHubs(app);
-  await app.plugin(memoryInMemoryPlugin);
+  await app.plugins.register(memoryInMemoryPlugin);
   const home = mkdtempSync(join(tmpdir(), 'aalis-approval-callback-'));
   homes.push(home);
   provideHostPaths(app, home);
   const host = app.bind({ provide, sessionManager, approvals });
   host.provide.use(storage, memoryStorage(new Map(), home));
   host.provide.use(authority, { isOwner } as never);
-  await app.plugin(toolsPlugin, {});
-  await app.plugin(sessionManagerPlugin, {});
-  await app.plugin(sessionServerPlugin, {});
+  await app.plugins.register(toolsPlugin, {});
+  await app.plugins.register(sessionManagerPlugin, {});
+  await app.plugins.register(sessionServerPlugin, {});
   const surfaces: Record<string, ApprovalSurface> = {};
-  await app.plugin(
+  await app.plugins.register(
     definePlugin({
       name: '@test/webui-surface',
       uses: { approvals: optional(approvals) },

@@ -82,16 +82,22 @@ async function boot() {
   apps.push(app);
   await registerHubs(app);
   provideHostPaths(app, base);
-  await app.plugin(storageLocalPlugin);
+  await app.plugins.register(storageLocalPlugin);
   // tools 的必需依赖：会话设置的替身，各会话没有自己的值
-  await app.plugin(sessionValuesPlugin({}));
-  await app.plugin(toolsPlugin, {});
-  await app.plugin(cronEnginePlugin, {});
+  await app.plugins.register(sessionValuesPlugin({}));
+  await app.plugins.register(toolsPlugin, {});
+  await app.plugins.register(cronEnginePlugin, {});
   const setLanguage = (language: string[]) => setHostLanguage(app, language);
-  await app.plugin(i18nPlugin);
-  await app.plugin(subagentPlugin, {});
+  await app.plugins.register(i18nPlugin);
+  await app.plugins.register(subagentPlugin, {});
   await registerNetwork(app);
-  await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
+  await app.plugins.register(webuiServer, {
+    port,
+    host: '127.0.0.1',
+    autoOpen: false,
+    tokenMode: 'fixed',
+    fixedToken: TOKEN,
+  });
   await pluginsSettled(app);
   await waitListening(port);
   const request = async (path: string, method = 'GET', body?: unknown) => {

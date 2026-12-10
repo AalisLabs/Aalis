@@ -142,7 +142,7 @@ describe('applyPluginConfig：只改带标记字段时不重载', () => {
     const needed = defineService<object>('hcs-needed');
     const cleaning = deferred();
     const release = deferred();
-    await w.app.plugin(
+    await w.app.plugins.register(
       definePlugin({ name: 'provider', uses: { provide }, apply: ({ provide }) => void provide.use(needed, {}) }),
     );
     await registerFromDoc(

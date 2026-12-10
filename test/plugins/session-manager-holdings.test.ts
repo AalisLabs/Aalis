@@ -59,13 +59,13 @@ async function setup({
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   for (const hub of withContributions ? [eventsPlugin, hooksPlugin, contributionsPlugin] : [eventsPlugin, hooksPlugin])
-    await app.plugin(hub);
+    await app.plugins.register(hub);
   const host = app.bind({ provide, events, hooks, sessionManager });
   const mem = fakeMemory();
   host.provide.use(memory, mem as never);
   if (clearing) host.provide.use(agent, { clearing } as never);
-  await app.plugin(sessionManagerPlugin);
-  for (const plugin of holders) await app.plugin(plugin);
+  await app.plugins.register(sessionManagerPlugin);
+  for (const plugin of holders) await app.plugins.register(plugin);
   /** 删除各步的先后：stop:<份>、deleted:<会话>、clear:<会话> */
   const steps: string[] = [];
   host.events.use.on('session:deleted', id => void steps.push(`deleted:${id}`));

@@ -24,7 +24,7 @@ async function boot(enabled: boolean) {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
-  await app.plugin(memoryInMemory, {});
+  await app.plugins.register(memoryInMemory, {});
   const host = app.bind({ provide, events, todoList });
   const handlers = new Map<string, ToolHandler>();
   host.provide.use(tools, {
@@ -34,7 +34,7 @@ async function boot(enabled: boolean) {
     },
     registerGroup: () => () => {},
   } as never);
-  await app.plugin(todoListPlugin, { enabled });
+  await app.plugins.register(todoListPlugin, { enabled });
   const updates: Array<[string, TodoItem[]]> = [];
   host.events.use.on('todo:updated', (sessionId, items) => void updates.push([sessionId, items]));
   return { app, service: host.todoList.use, handlers, updates };

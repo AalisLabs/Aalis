@@ -33,7 +33,7 @@ describe('内置能力', () => {
   it('config 是插件自己的配置视图：登记时交来的那一份（接口约定「基础服务」）', async () => {
     const app = makeApp();
     let own: unknown;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'reader',
         uses: { config },
@@ -50,7 +50,7 @@ describe('内置能力', () => {
     const kv = defineService<{ tag: string }>('__t:kv');
     const app = makeApp();
     for (const tag of ['a', 'b']) {
-      await app.plugin(
+      await app.plugins.register(
         definePlugin({
           name: `kv-${tag}`,
           uses: { provide },
@@ -84,7 +84,7 @@ describe('内置能力', () => {
     const face = defineService<{ dir: string }>('__t:face');
     const app = new App({ logger: silentLogger() });
     apps.push(app);
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'host-of-faces',
         uses: { provide },
@@ -103,7 +103,9 @@ describe('内置能力', () => {
 
   it('元数据随定义携带，宿主从插件条目上读得到（接口约定「管理面」）', async () => {
     const app = makeApp();
-    await app.plugin(definePlugin({ name: 'meta', displayName: '带元数据', __tMeta: { tag: 'x' }, apply() {} }));
+    await app.plugins.register(
+      definePlugin({ name: 'meta', displayName: '带元数据', __tMeta: { tag: 'x' }, apply() {} }),
+    );
     expect(app.plugins.getPlugin('meta')?.state).toBe('active');
     const definition = app.plugins.getPlugin('meta')?.definition;
     expect(definition?.displayName).toBe('带元数据');
@@ -115,7 +117,7 @@ describe('内置能力', () => {
     const root = app.bind({ services });
     const seen: unknown[] = [];
     for (const name of ['left', 'right'])
-      await app.plugin(
+      await app.plugins.register(
         definePlugin({ name, uses: { services }, apply: ({ services }) => void seen.push(services.use) }),
       );
     expect(seen[0]).toBe(root.services.use);
@@ -131,7 +133,7 @@ describe('内置能力', () => {
     });
     app.bind({ provide }).provide.use(probe, {});
     void app.bind({ probe }).probe.use;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({ name: 'seated', uses: { probe }, apply: ({ probe }) => void probe.use }),
       {},
       'seated:two',
@@ -162,9 +164,9 @@ describe('同名服务的描述符', () => {
           provide.use(descriptor, { from: name });
         },
       });
-    await app.plugin(provider('first', shared));
-    await app.plugin(provider('second', shared));
-    await app.plugin(provider('third', copy));
+    await app.plugins.register(provider('first', shared));
+    await app.plugins.register(provider('second', shared));
+    await app.plugins.register(provider('third', copy));
 
     expect(
       app

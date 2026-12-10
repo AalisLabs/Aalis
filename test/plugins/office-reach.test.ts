@@ -62,7 +62,7 @@ async function start() {
     registerGroup: () => () => {},
   } as never);
   await registerNetwork(app);
-  await app.plugin(officePlugin, {});
+  await app.plugins.register(officePlugin, {});
   await pluginsSettled(app);
   const settings = app.bind({ sessionSettings }).sessionSettings.use;
   const project = dir(join(dirs.base, 'proj'));

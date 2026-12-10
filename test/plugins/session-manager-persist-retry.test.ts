@@ -31,7 +31,7 @@ async function setup(store: ReturnType<typeof fakeMemory>, { logger = silentLogg
   await registerHubs(app);
   const host = app.bind({ provide, sessionManager });
   host.provide.use(memory, store as never);
-  await app.plugin(sessionManagerPlugin, {});
+  await app.plugins.register(sessionManagerPlugin, {});
   return { app, host, sm: host.sessionManager.use };
 }
 

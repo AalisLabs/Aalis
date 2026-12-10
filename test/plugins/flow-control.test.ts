@@ -47,8 +47,8 @@ describe('flow-control 按会话的参数', () => {
       const group = 'onebot:10001:group:20002';
       host.provide.use(memory, fakeMemory({ [group]: storedRoom(group) }) as never);
       host.provide.use(storage, memoryStorage(new Map()));
-      await app.plugin(sessionManagerPlugin);
-      await app.plugin(flowControlPlugin, { cooldownSeconds: 30 });
+      await app.plugins.register(sessionManagerPlugin);
+      await app.plugins.register(flowControlPlugin, { cooldownSeconds: 30 });
       const svc = host.services.use.get(flowControl);
       if (!svc) throw new Error('flow-control 服务未注册');
       for (const [sessionId, platform] of [

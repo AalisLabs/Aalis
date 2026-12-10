@@ -48,7 +48,7 @@ async function start(plugin: PluginDefinition, config: Record<string, unknown>):
   provideEvents(app);
   await registerNetwork(app);
   apps.push(app);
-  await app.plugin(plugin, config);
+  await app.plugins.register(plugin, config);
   await pluginsSettled(app);
   const entries = app.bind({ llm }).llm.list();
   return id => {

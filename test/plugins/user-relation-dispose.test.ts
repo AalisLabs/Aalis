@@ -103,8 +103,8 @@ async function boot(config: Record<string, unknown>) {
   const registry = new CommandRegistry(silent as never, ref(), ref());
   registry.setExecutionGuard(async () => ({ ok: true }));
   host.provide.use(commands, registry);
-  await app.plugin(memoryInMemory);
-  await app.plugin(userRelationPlugin, config);
+  await app.plugins.register(memoryInMemory);
+  await app.plugins.register(userRelationPlugin, config);
   if (app.plugins.getPlugin(userRelationPlugin.name)?.state !== 'active')
     throw new Error(`关系图插件没有激活：${summarizeError(app.plugins.getPlugin(userRelationPlugin.name)?.failure)}`);
   return { app, host, calls, registry, warns, store: new RelationStore(host.memory.use) };

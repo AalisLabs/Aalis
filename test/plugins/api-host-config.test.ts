@@ -25,7 +25,7 @@ afterEach(async () => {
 /** 读本实例那一段的插件：apply 时读一次，交出读到的值与业务句柄 */
 async function reader(app: App, name: string) {
   const out: { value?: Record<string, unknown>; handle?: Record<string, unknown> } = {};
-  await app.plugin(
+  await app.plugins.register(
     definePlugin({
       name,
       uses: { own: ownHostConfig },

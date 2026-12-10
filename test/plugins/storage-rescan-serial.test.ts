@@ -141,14 +141,14 @@ describe('persona 的目录重扫', () => {
     await registerHubs(app);
     app.bind({ provide }).provide.use(storage, fake.service as never);
     // persona 的必需依赖：会话设置的替身，各会话没有自己的值
-    await app.plugin(sessionValuesPlugin({}));
+    await app.plugins.register(sessionValuesPlugin({}));
   }
 
   it('persona：扫描进行中的多次目录变化只排一次尾随重扫，新卡不被进行中那次的旧清单剔掉', async () => {
     const DIR = 'self:/persona';
     const fake = gatedStorage({ [`${DIR}/default.yaml`]: cardYaml('Main'), [`${DIR}/a.yaml`]: cardYaml('A') });
     await bootWith(fake);
-    await app.plugin(personaPlugin, { timeInjection: false });
+    await app.plugins.register(personaPlugin, { timeInjection: false });
     const svc = app.bind({ services }).services.use.get(persona);
     if (!svc?.listModels) throw new Error('persona 服务未就绪');
     expect((await svc.listModels()).sort()).toEqual(['a', 'default']);
@@ -172,7 +172,7 @@ describe('persona 的目录重扫', () => {
     const DIR = 'self:/persona';
     const fake = gatedStorage({ [`${DIR}/default.yaml`]: cardYaml('Main'), [`${DIR}/a.yaml`]: cardYaml('A') });
     await bootWith(fake);
-    await app.plugin(personaPlugin, { timeInjection: false });
+    await app.plugins.register(personaPlugin, { timeInjection: false });
     const svc = app.bind({ services }).services.use.get(persona);
     if (!svc?.listModels) throw new Error('persona 服务未就绪');
     expect((await svc.listModels()).sort()).toEqual(['a', 'default']);

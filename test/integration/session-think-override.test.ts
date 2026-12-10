@@ -89,15 +89,15 @@ async function loadStack(sent: Sent[]) {
     authorize: () => null,
     meetsLevel: () => true,
   } as never);
-  await app.plugin(models(sent));
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(models(sent));
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
   // gateway 是 plugin-commands 的 required 依赖：生产里指令插件只在网关在场时才激活
-  await app.plugin(gatewayPlugin, {});
-  await app.plugin(commandsPlugin, {});
-  await app.plugin(sessionManagerPlugin);
-  await app.plugin(sessionSettingsPlugin);
-  await app.plugin(agentPlugin, { systemPrompt: 'test bot' });
+  await app.plugins.register(gatewayPlugin, {});
+  await app.plugins.register(commandsPlugin, {});
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(sessionSettingsPlugin);
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test bot' });
   await pluginsSettled(app);
   // 装载过激活闸：依赖没凑齐的插件停在 pending 而不报错，会让「整条链根本没跑」伪装成绿
   for (const id of [commandsPlugin.name, sessionManagerPlugin.name, sessionSettingsPlugin.name, agentPlugin.name]) {

@@ -67,7 +67,7 @@ async function start() {
   const bound = app.bind({ provide, commands, authority, sessionSettings });
   // 指令插件把网关声明为必需；这里直接调 execute，给一份只满足「在场」的桩
   bound.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} } as never);
-  await app.plugin(commandsPlugin, {});
+  await app.plugins.register(commandsPlugin, {});
   await pluginsSettled(app);
   const sm = host.sessionManager.use;
   const admin = () => bound.sessionSettings.use;

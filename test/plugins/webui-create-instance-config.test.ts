@@ -39,7 +39,7 @@ const grouped = definePlugin({
 });
 
 /** `register`：登记在册的插件，缺省只登记主实例 grouped */
-async function setup(register: (app: App) => false | Promise<unknown> = app => app.plugin(grouped)) {
+async function setup(register: (app: App) => false | Promise<unknown> = app => app.plugins.register(grouped)) {
   const warnings: string[] = [];
   const logger: Logger = {
     debug() {},
@@ -127,8 +127,8 @@ describe('POST /api/plugins/:name/instances 的配置与改配置同一套', () 
       apply() {},
     });
     const w = await setup(async app => {
-      await app.plugin(older, { timeoutMs: 10 }, 'grouped:early');
-      await app.plugin(grouped);
+      await app.plugins.register(older, { timeoutMs: 10 }, 'grouped:early');
+      await app.plugins.register(grouped);
     });
     const reply = await w.create({ suffix: 'x', config: {} });
     expect(reply.body).toEqual({ ok: true, instanceId: 'grouped:x', message: '已创建实例 grouped:x', ignored: [] });
@@ -144,7 +144,7 @@ describe('POST /api/plugins/:name/instances 的配置与改配置同一套', () 
       uses: { config },
       apply: ({ config: raw }) => (raw.use.timeoutMs === 60 ? gate.promise : undefined),
     });
-    const w = await setup(app => app.plugin(hanging));
+    const w = await setup(app => app.plugins.register(hanging));
     try {
       const reply = await within(w.create({ suffix: 'x', config: { timeoutMs: 60 } }), 1000);
       expect(reply.body).toEqual({
@@ -162,7 +162,7 @@ describe('POST /api/plugins/:name/instances 的配置与改配置同一套', () 
   });
 
   it('主实例不在册、只有后缀实例在：取在册实例的定义照常创建', async () => {
-    const w = await setup(app => app.plugin(grouped, {}, 'grouped:early'));
+    const w = await setup(app => app.plugins.register(grouped, {}, 'grouped:early'));
     expect(w.app.plugins.getPlugin('grouped')).toBeUndefined();
     const reply = await w.create({ suffix: 'x', config: {} });
     expect(reply.body).toEqual({ ok: true, instanceId: 'grouped:x', message: '已创建实例 grouped:x', ignored: [] });

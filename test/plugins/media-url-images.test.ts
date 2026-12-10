@@ -62,7 +62,7 @@ async function mediaWithVision() {
   host.provide.use(sessionManager, sessionTableManager([]));
   host.provide.use(storage, {} as never);
   await registerNetwork(app);
-  await app.plugin(mediaPlugin, { visionModel: { provider: 'fake', model: 'vision' } });
+  await app.plugins.register(mediaPlugin, { visionModel: { provider: 'fake', model: 'vision' } });
   const svc = host.services.use.get(media);
   if (!svc) throw new Error('没有登记出媒体服务');
   return { svc, requests, warns, fetched };

@@ -30,7 +30,7 @@ describe('session-manager 会话表跟随 memory 胜者', () => {
     await registerHubs(app);
     const host = app.bind({ provide, sessionManager });
     host.provide.use(memory, fallback as never, { priority: -100 });
-    await app.plugin(sessionManagerPlugin, {});
+    await app.plugins.register(sessionManagerPlugin, {});
     host.provide.use(memory, preferred as never, { priority: 10, entryId: 'memory-preferred' });
     await pluginsSettled(app);
     await expect.poll(() => host.sessionManager.use.getSession('old-1')?.name).toBe('上次运行的会话');
@@ -49,7 +49,7 @@ describe('session-manager 会话表跟随 memory 胜者', () => {
     await registerHubs(app);
     const host = app.bind({ provide, sessionManager });
     host.provide.use(memory, fallback as never, { priority: -100 });
-    await app.plugin(sessionManagerPlugin, {});
+    await app.plugins.register(sessionManagerPlugin, {});
     const sm = () => host.sessionManager.use;
     // 在后备上建一个会话，赶在 1 秒防抖落盘之前换后端
     await sm().ensureSession('draft', { name: '后备上的会话', status: 'waiting' });
@@ -84,7 +84,7 @@ describe('session-manager 会话表跟随 memory 胜者', () => {
     await registerHubs(app);
     const host = app.bind({ provide, sessionManager });
     host.provide.use(memory, fallback as never, { priority: -100 });
-    await app.plugin(sessionManagerPlugin, {});
+    await app.plugins.register(sessionManagerPlugin, {});
     const sm = () => host.sessionManager.use;
 
     host.provide.use(memory, preferred as never, { priority: 10, entryId: 'memory-preferred' });
@@ -130,7 +130,7 @@ describe('session-manager 会话表跟随 memory 胜者', () => {
     const host = app.bind({ provide, sessionManager });
     host.provide.use(memory, fallback as never, { priority: -100 });
     const withdraw = host.provide.use(memory, first as never, { priority: 10, entryId: 'memory-preferred' });
-    await app.plugin(sessionManagerPlugin, {});
+    await app.plugins.register(sessionManagerPlugin, {});
     const sm = () => host.sessionManager.use;
     expect(sm().getSession('old-1')?.name).toBe('上次运行的会话');
 
@@ -158,7 +158,7 @@ describe('session-manager 会话表跟随 memory 胜者', () => {
     await registerHubs(app);
     const host = app.bind({ provide, sessionManager });
     host.provide.use(memory, store as never);
-    await app.plugin(sessionManagerPlugin, {});
+    await app.plugins.register(sessionManagerPlugin, {});
 
     await host.sessionManager.use.deleteSession('drop');
     await app.stop();

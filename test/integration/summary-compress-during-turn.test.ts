@@ -33,7 +33,7 @@ it('压缩期间到达的一轮落定后仍是活跃的，下一轮的上下文�
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerHubs(app);
-  await app.plugin(
+  await app.plugins.register(
     createMockLLMPlugin({
       contextLength: 100_000,
       recorder,
@@ -41,11 +41,11 @@ it('压缩期间到达的一轮落定后仍是活跃的，下一轮的上下文�
       hold: request => (request.purpose === '摘要' ? gate : undefined),
     }),
   );
-  await app.plugin(memoryInMemory);
-  await app.plugin(sessionManagerPlugin);
-  await app.plugin(messageArchive, { debugLogs: false });
-  await app.plugin(agentPlugin, { systemPrompt: 'test bot' });
-  await app.plugin(memorySummary);
+  await app.plugins.register(memoryInMemory);
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(messageArchive, { debugLogs: false });
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test bot' });
+  await app.plugins.register(memorySummary);
   await pluginsSettled(app);
   for (const plugin of [agentPlugin, memorySummary]) expect(app.plugins.getPlugin(plugin.name)?.state).toBe('active');
   const host = app.bind({ agent, compression, memory });

@@ -81,7 +81,7 @@ describe('unload 撞上 activating 窗口', () => {
   it('还在初始化的激活被完整关掉：无服务残留、无残留的登记（规则 1、3、15）', async () => {
     const { app, host, trace } = makeWorld();
     const { definition, entered, release } = makeGatedPlugin(trace);
-    const registering = app.plugin(definition);
+    const registering = app.plugins.register(definition);
     await entered;
 
     expect(app.plugins.getPlugin('gated')?.state).toBe('activating');
@@ -99,7 +99,7 @@ describe('unload 撞上 activating 窗口', () => {
   it('apply 在窗口内抛错也不残留：已被拿下的不写 error（规则 3、7、15）', async () => {
     const { app, host, trace } = makeWorld();
     const { definition, entered, release } = makeGatedPlugin(trace, { failAfterGate: true });
-    const registering = app.plugin(definition);
+    const registering = app.plugins.register(definition);
     await entered;
 
     const unloading = app.plugins.unload('gated');
@@ -116,7 +116,7 @@ describe('disable 撞上 activating 窗口（规则 3、6、15、17）', () => {
   it('去向锁定 disabled，不被激活落定时覆写回 active；服务已撤', async () => {
     const { app, host, trace } = makeWorld();
     const { definition, entered, release } = makeGatedPlugin(trace);
-    const registering = app.plugin(definition);
+    const registering = app.plugins.register(definition);
     await entered;
 
     const disabling = app.plugins.disable('gated');
@@ -163,8 +163,8 @@ describe('disable 终态窗口内 provider 重载不得复活消费者（规则 
         }, 'cons:gated');
       },
     });
-    await app.plugin(provider, { v: 1 });
-    await app.plugin(consumer);
+    await app.plugins.register(provider, { v: 1 });
+    await app.plugins.register(consumer);
     expect(app.plugins.getPlugin('cons')?.state).toBe('active');
 
     const disabling = app.plugins.disable('cons');
@@ -211,8 +211,8 @@ describe('provider 重载时 activating 的 required 下游一并收敛（规则
         }
       },
     });
-    await app.plugin(provider, { v: 1 });
-    const registering = app.plugin(consumer);
+    await app.plugins.register(provider, { v: 1 });
+    const registering = app.plugins.register(consumer);
     await enteredP;
 
     const reloading = app.plugins.reload('prov', { config: { v: 2 } });
@@ -230,7 +230,7 @@ describe('error 终态的不变量：激活记录已清（规则 6、7、15、17
   it('apply 抛错进 error 后激活记录为空（enable 复活路径依赖此不变量）', async () => {
     const { app } = makeWorld();
     let attempts = 0;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'boom',
         apply() {
@@ -255,7 +255,7 @@ describe('disable 撞 activating 且 apply 抛错：catch 段不再写状态（�
   it('终态锁 disabled 而非 error（catch 让位被删则此处写入 error）', async () => {
     const { app, host, trace } = makeWorld();
     const { definition, entered, release } = makeGatedPlugin(trace, { failAfterGate: true });
-    const registering = app.plugin(definition);
+    const registering = app.plugins.register(definition);
     await entered;
 
     const disabling = app.plugins.disable('gated');
@@ -299,8 +299,8 @@ describe('连带关闭期间 disable：去向不被关完时覆写（规则 6、
         }, 'cons:gated');
       },
     });
-    await app.plugin(provider);
-    await app.plugin(consumer);
+    await app.plugins.register(provider);
+    await app.plugins.register(consumer);
     expect(app.plugins.getPlugin('cons')?.state).toBe('active');
 
     const unloading = app.plugins.unload('prov');
@@ -310,7 +310,7 @@ describe('连带关闭期间 disable：去向不被关完时覆写（规则 6、
     await Promise.all([unloading, disabling]);
 
     expect(app.plugins.getPlugin('cons')?.state).toBe('disabled');
-    await app.plugin(provider);
+    await app.plugins.register(provider);
     await pluginsSettled(app);
     expect(app.plugins.getPlugin('cons')?.state).toBe('disabled');
     expect(trace.filter(t => t === 'cons:apply')).toHaveLength(1);
@@ -342,12 +342,12 @@ describe('unload 拆卸未完成时同 id 重装（规则 6、15、17）', () =>
           }, 'gated:res');
         },
       });
-    await app.plugin(make());
+    await app.plugins.register(make());
     expect(app.plugins.getPlugin('gated')?.state).toBe('active');
     const unloading = app.plugins.unload('gated');
     await disposeEnteredP;
 
-    expect(app.plugin(make())).toBe(false);
+    expect(app.plugins.register(make())).toBe(false);
     expect(app.plugins.getPlugin('gated')?.state).toBe('deactivating');
     expect(trace.filter(t => t === 'apply')).toHaveLength(1);
 
@@ -355,7 +355,7 @@ describe('unload 拆卸未完成时同 id 重装（规则 6、15、17）', () =>
     await unloading;
     expect(app.plugins.getPlugin('gated')).toBeUndefined();
 
-    await app.plugin(make());
+    await app.plugins.register(make());
     expect(app.plugins.getPlugin('gated')?.state).toBe('active');
     expect(host.services.use.get(gatedSvc)).toEqual({ alive: true });
     expect(trace.filter(t => t === 'apply')).toHaveLength(2);
@@ -375,11 +375,11 @@ describe('并发双 unload（规则 15）', () => {
           if (++rounds === 1) lifecycle.use.onDispose(() => hold.promise);
         },
       });
-    await app.plugin(make());
+    await app.plugins.register(make());
     // restarter 的重启与 gated 的卸载一起关完：restarter 再起来时 apply 里重新登记 gated，与两次卸载的返回交错
     let restarts = 0;
     let registered: Promise<boolean> | undefined;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'restarter',
         uses: { lifecycle, plugins: pluginsService },
@@ -403,7 +403,7 @@ describe('reload 换配置撞上 activating 窗口（规则 6、15）', () => {
   it('旧实例先排空、新实例再以新配置激活（严格串行，不同期）', async () => {
     const { app, host, trace } = makeWorld();
     const { definition, entered, release } = makeGatedPlugin(trace);
-    const registering = app.plugin(definition, { n: 1 });
+    const registering = app.plugins.register(definition, { n: 1 });
     await entered;
 
     const updating = app.plugins.reload('gated', { config: { n: 2 } });
@@ -430,7 +430,7 @@ describe('管理动作把仍在初始化的激活定下要关时，当场断开�
     apps.push(app);
     const svc = defineService<{ v: number }>('zz-abort-order');
     const order: string[] = [];
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'prov',
         uses: { provide },
@@ -438,7 +438,7 @@ describe('管理动作把仍在初始化的激活定下要关时，当场断开�
       }),
     );
     let activeSignal!: AbortSignal;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'active-dep',
         uses: { s: svc, lifecycle },
@@ -449,7 +449,7 @@ describe('管理动作把仍在初始化的激活定下要关时，当场断开�
       }),
     );
     const entered = deferred();
-    void app.plugin(
+    void app.plugins.register(
       definePlugin({
         name: 'starting-dep',
         uses: { s: svc, lifecycle },

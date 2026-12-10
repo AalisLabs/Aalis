@@ -60,7 +60,7 @@ describe('follow cleanup 走撤回段', () => {
     const { app, host } = makeApp();
     host.provide.use(svcDesc, {});
     const order: string[] = [];
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'p',
         uses: { x: optional(svcDesc), lifecycle },
@@ -89,7 +89,7 @@ describe('follow cleanup 走撤回段', () => {
     const mine = defineService('__t:ws-mine');
     const snapshots: Array<{ hub: string[]; mine: boolean }> = [];
     const snapshot = () => void snapshots.push({ hub: hub.list(), mine: host.services.use.get(mine) !== undefined });
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'p',
         uses: { hub: optional(hubDesc), provide, lifecycle },
@@ -115,7 +115,7 @@ describe('follow cleanup 走撤回段', () => {
     const { app, host } = makeApp();
     host.provide.use(svcDesc, {});
     const order: string[] = [];
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'p',
         uses: { x: optional(svcDesc), lifecycle },
@@ -140,7 +140,7 @@ describe('follow cleanup 走撤回段', () => {
   it('提供者先关：挂在它上面的跟随在它清理之前就地收掉，跟随方已被定下要关、还没开始关也一样（规则 12）', async () => {
     const { app } = makeApp();
     let providerCleaned = false;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'provider',
         uses: { provide, lifecycle },
@@ -169,7 +169,7 @@ describe('follow cleanup 走撤回段', () => {
     const offDep = host.provide.use(depDesc, { id: 'old' });
     const held = defineService('__t:ws-held');
     const trace: string[] = [];
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'p',
         uses: { lifecycle, provide, dep: optional(depDesc) },
@@ -186,7 +186,7 @@ describe('follow cleanup 走撤回段', () => {
     // required p 所发布服务的插件卡在清理里：p 被定下要关之后一直等它关完，这段时间 p 还没开始关
     const entered = deferred();
     const gate = deferred();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'user',
         uses: { held, lifecycle },

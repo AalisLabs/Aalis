@@ -49,11 +49,11 @@ async function start() {
   provideEvents(app);
   provideMemoryStorage(app);
   apps.push(app);
-  for (const definition of providers) await app.plugin(definition);
+  for (const definition of providers) await app.plugins.register(definition);
   const selections: Record<string, ServiceSelection<Who>> = {};
   for (const name of ['zz-picky', 'zz-plain']) {
     const uses = { svc };
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name,
         uses,
@@ -65,7 +65,7 @@ async function start() {
   }
   const port = await freePort();
   await registerNetwork(app);
-  await app.plugin(webuiServerPlugin, {
+  await app.plugins.register(webuiServerPlugin, {
     host: '127.0.0.1',
     port,
     autoOpen: false,

@@ -64,7 +64,7 @@ describe('plugin-vectorstore-flat 落盘与损坏容错（真 fs）', () => {
   });
 
   async function loadFlat(): Promise<VectorStoreService> {
-    await app.plugin(vectorstoreFlat, { path: 'ws:/vectorstore' });
+    await app.plugins.register(vectorstoreFlat, { path: 'ws:/vectorstore' });
     const store = host.services.use.get(vectorstore);
     if (!store) throw new Error('vectorstore 服务未就绪');
     return store;

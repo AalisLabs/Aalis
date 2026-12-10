@@ -83,8 +83,8 @@ async function setup(reported: ChatResponse['usage'] | null = USAGE) {
   apps.push(app);
   const usages: LLMUsageEvent[] = [];
   app.bind({ events }).events.use.on('llm:usage', usage => void usages.push(usage));
-  await app.plugin(provider, {});
-  await app.plugin(consumer, {});
+  await app.plugins.register(provider, {});
+  await app.plugins.register(consumer, {});
   if (!bound) throw new Error('consumer 没有激活');
   return { bound, seen, usages };
 }
@@ -197,8 +197,8 @@ describe('第一方服务商登记的模型都记账', () => {
     apps.push(app);
     const usages: LLMUsageEvent[] = [];
     app.bind({ events }).events.use.on('llm:usage', usage => void usages.push(usage));
-    await app.plugin(plugin, config);
-    await app.plugin(consumer, {});
+    await app.plugins.register(plugin, config);
+    await app.plugins.register(consumer, {});
     await bound?.use.chat({ messages: [{ role: 'user', content: '在吗' }], purpose: '对话', sessionId: 's1' });
     expect(usages).toEqual([
       expect.objectContaining({

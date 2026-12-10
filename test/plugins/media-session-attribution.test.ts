@@ -120,9 +120,9 @@ async function boot(
   /** 识别的进度（session:step）：各次上报的状态与给人看的那句。进度由等这条消息的一轮要，见 WAITED */
   const steps: string[][] = [];
   bound.events.use.on('session:step', step => void steps.push([step.kind, step.status, (step.text as TextRef).source]));
-  await app.plugin(host, {});
+  await app.plugins.register(host, {});
   await registerNetwork(app);
-  await app.plugin(mediaPlugin, {
+  await app.plugins.register(mediaPlugin, {
     visionModel: { provider: 'fake-host', model: 'seer' },
     video: { mode: video },
     audio: { mode: 'enabled' },

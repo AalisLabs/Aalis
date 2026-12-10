@@ -71,8 +71,8 @@ async function host(opts: { sessions?: boolean } = {}) {
   const bound = app.bind({ provide, messageArchive, agent });
   if (opts.sessions !== false) bound.provide.use(sessionManager, sessionTableManager(SESSIONS));
   bound.provide.use(storage, memoryStorage().service as never);
-  await app.plugin(memoryInMemory);
-  await app.plugin(authorityPlugin, {});
+  await app.plugins.register(memoryInMemory);
+  await app.plugins.register(authorityPlugin, {});
   return { app, bound };
 }
 
@@ -86,7 +86,7 @@ function active(app: App, ...defs: { name: string }[]) {
 /** 真存档：回 archiveIncoming 落库的消息 */
 async function archivedBy(opts: { sessions?: boolean } = {}) {
   const { app, bound } = await host(opts);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
   active(app, memoryInMemory, authorityPlugin, messageArchivePlugin);
   return async (message: IncomingMessage) => (await bound.messageArchive.use.archiveIncoming(message))?.message;
 }
@@ -211,8 +211,8 @@ describe('归档失败时 agent 当轮的正文', () => {
       recordOutbound: async () => {},
     } as unknown as MessageArchiveService);
     const recorder: ChatModelRequest[] = [];
-    await app.plugin(createMockLLMPlugin({ responses: [{ content: '收到' }], recorder }));
-    await app.plugin(agentPlugin);
+    await app.plugins.register(createMockLLMPlugin({ responses: [{ content: '收到' }], recorder }));
+    await app.plugins.register(agentPlugin);
     active(app, memoryInMemory, authorityPlugin, agentPlugin);
     const current = () => {
       const users = (recorder.at(-1)?.messages ?? []).filter(m => m.role === 'user');

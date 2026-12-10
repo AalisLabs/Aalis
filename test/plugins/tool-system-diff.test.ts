@@ -59,9 +59,9 @@ async function start() {
   const bound = app.bind({ provide, commands, sessionSettings });
   bound.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} } as never);
   bound.provide.use(tools, makeToolRegistry(app.logger));
-  await app.plugin(commandsPlugin, {});
+  await app.plugins.register(commandsPlugin, {});
   await registerNetwork(app);
-  await app.plugin(toolSystem);
+  await app.plugins.register(toolSystem);
   await pluginsSettled(app);
   const proj = dir(join(dirs.base, 'proj'));
   const session = await projectSession(host.sessionManager.use, proj);

@@ -293,7 +293,7 @@ describe('经绑定门面登记', () => {
     apps.push(app);
     const registry = makeToolRegistry(silent, undefined, { placeOf });
     app.bind({ provide }).provide.use(tools, registry);
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-owner',
         uses: { tools },

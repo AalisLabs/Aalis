@@ -70,7 +70,7 @@ describe('选择层的 watch', () => {
   it('提供者上线、下线、偏好切换都通知；登记时不调，回调里读到变化后的名单（规则 11）', async () => {
     const { app } = await world();
     const seen: string[][] = [];
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'watcher',
         uses: { model: optional(model) },
@@ -80,11 +80,11 @@ describe('选择层的 watch', () => {
     await tick();
     expect(seen, '登记时不调').toEqual([]);
 
-    await app.plugin(provider('p1'));
+    await app.plugins.register(provider('p1'));
     await tick();
     expect(seen).toEqual([['p1']]);
 
-    await app.plugin(provider('p2'));
+    await app.plugins.register(provider('p2'));
     await tick();
     expect(seen.at(-1)).toEqual(['p1', 'p2']);
 
@@ -156,7 +156,7 @@ describe('选择层的 watch', () => {
     const { app } = await world();
     let calls = 0;
     const held = defineService<object>('watch-test:held');
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'watcher',
         uses: { provide, model: optional(model) },
@@ -169,7 +169,7 @@ describe('选择层的 watch', () => {
     // required watcher 所发布服务的插件卡在清理里：watcher 被定下要关之后一直等它关完，这段时间还没开始关
     const entered = deferred();
     const gate = deferred();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'user',
         uses: { held, lifecycle },
@@ -206,7 +206,7 @@ describe('选择层的 watch', () => {
     const { app, warns } = await world();
     let good = 0;
     await Promise.all([
-      app.plugin(
+      app.plugins.register(
         definePlugin({
           name: 'bad',
           uses: { model: optional(model) },
@@ -220,7 +220,7 @@ describe('选择层的 watch', () => {
           },
         }),
       ),
-      app.plugin(
+      app.plugins.register(
         definePlugin({
           name: 'good',
           uses: { model: optional(model) },
@@ -241,7 +241,7 @@ describe('选择层的 watch', () => {
     const { app, warns } = await world();
     let calls = 0;
     let selection!: { watch(fn: () => void): () => void };
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'p',
         uses: { model: optional(model) },
@@ -288,7 +288,7 @@ describe('plugins.watch', () => {
     await tick();
     expect(seen, '登记时不调').toEqual([]);
 
-    await app.plugin(definePlugin({ name: 'a', apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'a', apply() {} }));
     await tick();
     expect(latest()).toBe('a=active');
 
@@ -304,7 +304,7 @@ describe('plugins.watch', () => {
     await tick();
     expect(latest()).toBe('a=active');
 
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'broken',
         apply() {
@@ -337,11 +337,15 @@ describe('plugins.watch', () => {
             .join(','),
         ),
     );
-    expect(await app.plugin(definePlugin({ name: 'off', apply() {} }), {}, undefined, { disabled: true })).toBe(true);
+    expect(
+      await app.plugins.register(definePlugin({ name: 'off', apply() {} }), {}, undefined, { disabled: true }),
+    ).toBe(true);
     await tick();
     expect(seen).toEqual(['off=disabled']);
     // 登记被拒（重名）：名单没变，不通知
-    expect(app.plugin(definePlugin({ name: 'off', apply() {} }), {}, undefined, { disabled: true })).toBe(false);
+    expect(app.plugins.register(definePlugin({ name: 'off', apply() {} }), {}, undefined, { disabled: true })).toBe(
+      false,
+    );
     await tick();
     expect(seen).toEqual(['off=disabled']);
   });
@@ -349,7 +353,7 @@ describe('plugins.watch', () => {
   it('插件经 uses 声明的 plugins 服务登记：自己起来的那次评估里订阅已在，之后的变化照常通知，订阅方开始关闭后不调（规则 18）', async () => {
     const { app } = await world();
     const log: string[] = [];
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'observer',
         uses: { plugins: pluginsService },
@@ -369,7 +373,7 @@ describe('plugins.watch', () => {
     expect(log.length).toBeGreaterThan(0);
     expect(log.splice(0).at(-1)).toBe('observer=active');
 
-    await app.plugin(definePlugin({ name: 'x', apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'x', apply() {} }));
     await tick();
     expect(log.length).toBeGreaterThan(0);
     expect(log.splice(0).at(-1)).toBe('observer=active,x=active');
@@ -383,7 +387,7 @@ describe('plugins.watch', () => {
   it('停机开始之后不通知（规则 18）', async () => {
     const { app } = await world();
     let calls = 0;
-    await app.plugin(definePlugin({ name: 'a', apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'a', apply() {} }));
     app.plugins.watch(() => void calls++);
     await app.stop();
     await tick();
@@ -397,7 +401,7 @@ describe('plugins.watch', () => {
     app.plugins.watch(() => void seen.push(stopping ? '停机之后' : '停机之前'));
     let release!: () => void;
     const gate = new Promise<void>(resolve => (release = resolve));
-    void app.plugin(definePlugin({ name: 'slow', apply: () => gate }));
+    void app.plugins.register(definePlugin({ name: 'slow', apply: () => gate }));
     await tick();
     stopping = true;
     const stopped = app.stop();
@@ -412,7 +416,7 @@ describe('plugins.watch', () => {
     let calls = 0;
     const off = app.plugins.watch(() => void calls++);
     off();
-    await app.plugin(definePlugin({ name: 'a', apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'a', apply() {} }));
     await tick();
     expect(calls).toBe(0);
     off();
@@ -423,7 +427,7 @@ describe('plugins.watch', () => {
     app.plugins.watch(() => {
       throw new Error('宿主的回调');
     });
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'observer',
         uses: { plugins: pluginsService },
@@ -445,7 +449,7 @@ describe('plugins.watch', () => {
     const { app, warns } = await world();
     let calls = 0;
     let handle!: { watch(fn: () => void): () => void };
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'observer',
         uses: { plugins: pluginsService },
@@ -460,7 +464,7 @@ describe('plugins.watch', () => {
     // 宿主的订阅登记在后：它的回调被调时，排在它前面的那些已经轮过
     const heard = deferred();
     app.plugins.watch(() => heard.resolve());
-    await app.plugin(definePlugin({ name: 'x', apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'x', apply() {} }));
     await heard.promise;
     expect(calls).toBe(0);
     // 同一次激活被拒的登记只记头一条

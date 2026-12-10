@@ -43,7 +43,7 @@ it('file-reader 的连接经它的出口', async () => {
     instanceEgress: [{ instance: fileReaderPlugin.name, egress: 'fake' }],
     policy: { blockPrivate: false },
   });
-  await app.plugin(fileReaderPlugin, {});
+  await app.plugins.register(fileReaderPlugin, {});
 
   const message: IncomingMessage = {
     content: '看看这个',
@@ -78,7 +78,7 @@ it('下载中 agent 停下（输入阶段的信号断开）：下载随之中止
         init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
       }),
   } as never);
-  await app.plugin(fileReaderPlugin, {});
+  await app.plugins.register(fileReaderPlugin, {});
 
   const message: IncomingMessage = {
     content: '看看这个',

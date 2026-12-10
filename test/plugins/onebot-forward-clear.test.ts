@@ -56,7 +56,7 @@ async function inMemory(): Promise<{ app: App; mem: MemoryService }> {
   await registerHubs(app);
   provideGateway(app);
   provideRooms(app);
-  await app.plugin(memoryInMemory);
+  await app.plugins.register(memoryInMemory);
   const mem = app.bind({ services }).services.use.get(memory);
   if (!mem) throw new Error('memory 服务未就绪');
   return { app, mem };
@@ -182,8 +182,8 @@ describe('plugin-adapter-onebot: 参与 memory:clear', () => {
     host.provide.use(storage, {} as never);
     host.provide.use(processService, {} as never);
     await registerNetwork(app);
-    await app.plugin(onebot, { connections: [] });
-    await app.plugin(onebot, { connections: [] }, `${onebot.name}:b`);
+    await app.plugins.register(onebot, { connections: [] });
+    await app.plugins.register(onebot, { connections: [] }, `${onebot.name}:b`);
     for (const id of [onebot.name, `${onebot.name}:b`]) expect(app.plugins.getPlugin(id)?.state, id).toBe('active');
     /** 先存入 ids 这几条转发原文再清；回显按 language 渲染 */
     async function clear(scope: 'session' | 'all', types?: string[], { ids = ['F1', 'F2'], language = 'zh-CN' } = {}) {

@@ -43,9 +43,9 @@ async function world(wrapB: (mem: MemoryService) => MemoryService = mem => mem) 
   host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
   const a = (await openSqlite()).mem;
   const b = (await openSqlite()).mem;
-  await app.plugin(provider('mem-a', a));
-  await app.plugin(provider('mem-b', wrapB(b)));
-  await app.plugin(commandsPlugin, {});
+  await app.plugins.register(provider('mem-a', a));
+  await app.plugins.register(provider('mem-b', wrapB(b)));
+  await app.plugins.register(commandsPlugin, {});
 
   const find = (name: string) => host.commands.use.getAll().find(c => c.name === name);
   async function run(...args: unknown[]): Promise<string> {

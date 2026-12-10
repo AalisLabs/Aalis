@@ -66,7 +66,7 @@ async function start(plugin: PluginDefinition, config: Record<string, unknown>) 
   provideEvents(app);
   await registerNetwork(app);
   apps.push(app);
-  await app.plugin(plugin, config);
+  await app.plugins.register(plugin, config);
   restore.push(skipRetryWaits(app));
   const entries = app.bind({ services }).services.use.all(llm);
   return { app, warns, errors, model: (): LLMModel | undefined => entries[0]?.instance };

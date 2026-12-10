@@ -122,7 +122,7 @@ describe('冷启动：全部登记，等到没有正在初始化的插件才返�
   it('别处登记、还在初始化的插件也等它落定', async () => {
     const { app, discovery } = world();
     const g = gated('occupier');
-    const occupying = app.plugin(g.definition);
+    const occupying = app.plugins.register(g.definition);
     await g.entered;
     const booted = definePlugin({ name: 'booted', apply() {} });
     const loading = discovery(memoryLoader([booted])).loadAll();
@@ -238,7 +238,7 @@ describe('热扫描', () => {
     const w = world();
     const { app } = w;
     const g = gated('occupier');
-    const occupying = app.plugin(g.definition);
+    const occupying = app.plugins.register(g.definition);
     await g.entered;
     const discovery = w.discovery(memoryLoader([definePlugin({ name: 'scanned', apply() {} })]));
     // 等了别的插件的话，200ms 后放行它，下面读到的就不是 activating
@@ -270,7 +270,7 @@ describe('热扫描', () => {
     const { app } = w;
     const discovery = w.discovery(memoryLoader([definePlugin({ name: 'late', apply() {} })]));
     let scanned: string[] | undefined;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'scanner',
         async apply() {
@@ -321,7 +321,7 @@ describe('热重载登记配置里的后缀实例', () => {
     };
     const { app, store, discovery } = world({}, logger);
     // 模块不经加载器、直接登记：加载器什么也发现不到，定义只能从注册表取
-    await app.plugin(definePlugin({ name: 'rs-hot', reusable: true, apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'rs-hot', reusable: true, apply() {} }));
     const d = discovery(memoryLoader([]));
     store.setPluginConfig('rs-hot:a', { k: 1 });
     store.setPluginConfig('rs-hot:off', { k: 2 });
@@ -349,7 +349,7 @@ describe('热重载登记配置里的后缀实例', () => {
 
   it('主实例已卸载、后缀实例还在册：新出现的后缀段取在册实例的定义照常登记', async () => {
     const { app, store, discovery } = world();
-    await app.plugin(definePlugin({ name: 'rs-main', reusable: true, apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'rs-main', reusable: true, apply() {} }));
     const d = discovery(memoryLoader([]));
     store.setPluginConfig('rs-main:a', {});
     await d.registerConfiguredInstances();
@@ -366,7 +366,7 @@ describe('热重载登记配置里的后缀实例', () => {
     const { app, store, discovery } = world();
     const v1 = definePlugin({ name: 'rs-ver', reusable: true, apply() {} });
     const v2 = definePlugin({ name: 'rs-ver', reusable: true, apply() {} });
-    await app.plugin(v1);
+    await app.plugins.register(v1);
     const d = discovery(memoryLoader([]));
     store.setPluginConfig('rs-ver:a', {});
     await d.registerConfiguredInstances();
@@ -567,7 +567,7 @@ describe('插件名即包名', () => {
     const w = world({ plugins: { 'zz-host:2': {} } }, logger);
     const ran: string[] = [];
     const copy = (from: string) => definePlugin({ name: 'zz-host', reusable: true, apply: () => void ran.push(from) });
-    await w.app.plugin(copy('host'));
+    await w.app.plugins.register(copy('host'));
     const { loader, imports } = entries([['zz-host', 'mem', copy('pkg')]]);
     const discovery = w.discovery(loader);
     expect(await discovery.rescan()).toEqual([]);
@@ -769,7 +769,7 @@ describe('包清单声明要提供的服务', () => {
 
   it('经本来源登记、包清单没有声明或描述符不带包清单：为空；名字由宿主直接登记、来源里没有这个包：读不到包清单', async () => {
     const w = world();
-    await w.app.plugin(definePlugin({ name: 'zz-hosted', apply() {} }));
+    await w.app.plugins.register(definePlugin({ name: 'zz-hosted', apply() {} }));
     const discovery = w.discovery({
       async discover() {
         return [
@@ -884,7 +884,7 @@ describe('给已登记的包换代码', () => {
       prepare: definitions => (ready ? sync.prepare(definitions) : []),
     });
     await discovery.loadAll();
-    await app.plugin(definePlugin({ name: 'zz-hosted', apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'zz-hosted', apply() {} }));
     const unchanged = async (name: string) => {
       expect(await discovery.reload(name)).toBe(false);
       expect(app.plugins.getPlugin('zz-hot')?.definition).toBe(first);

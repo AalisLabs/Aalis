@@ -54,7 +54,7 @@ async function setup({ withI18n = true, language }: { withI18n?: boolean; langua
     sessionServerPlugin,
     ...(withI18n ? [i18nPlugin] : []),
   ];
-  await Promise.all(plugins.map(definition => app.plugin(definition, {})));
+  await Promise.all(plugins.map(definition => app.plugins.register(definition, {})));
   await pluginsSettled(app);
   for (const { name } of plugins) {
     const state = app.plugins.getPlugin(name)?.state;

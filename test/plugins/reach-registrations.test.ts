@@ -47,7 +47,7 @@ async function start() {
 /** 起一个用触及的插件，交回它的绑定 */
 async function registrant(app: App, name: string): Promise<ReachService> {
   let bound: ReachService | undefined;
-  await app.plugin(
+  await app.plugins.register(
     definePlugin({
       name,
       uses: { reach },

@@ -50,13 +50,13 @@ describe('回复记下的自身账号随窗口', () => {
     const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
-    await app.plugin(createMockLLMPlugin({ responses: [{ content: '<回复>' }] }));
-    await app.plugin(toolsPlugin, {});
-    await app.plugin(memoryInMemoryPlugin);
-    await app.plugin(messageArchivePlugin, { debugLogs: false });
-    await app.plugin(sessionManagerPlugin);
-    await app.plugin(twoAccounts);
-    await app.plugin(agentPlugin, { systemPrompt: 'test' });
+    await app.plugins.register(createMockLLMPlugin({ responses: [{ content: '<回复>' }] }));
+    await app.plugins.register(toolsPlugin, {});
+    await app.plugins.register(memoryInMemoryPlugin);
+    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+    await app.plugins.register(sessionManagerPlugin);
+    await app.plugins.register(twoAccounts);
+    await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
     for (const name of [sessionManagerPlugin.name, agentPlugin.name]) {
       expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
     }

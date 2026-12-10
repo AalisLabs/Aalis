@@ -70,7 +70,7 @@ describe('tools 绑定：同名替换与整体重挂', () => {
     const reg = makeToolRegistry(silentLogger());
     const offProvide = host.provide.use(tools, reg);
     let bound!: BoundTools;
-    await app.plugin(
+    await app.plugins.register(
       toolsProbe('p', b => {
         bound = b;
       }),
@@ -188,7 +188,7 @@ describe('tools 绑定：同名替换与整体重挂', () => {
   it('拆卸后枢纽清空；关完之后的登记不进枢纽、不抛，同一次激活只在头一条被拒时记 warn（与 core 登记面同口径）', async () => {
     const { app, reg, refusals } = warningWorld();
     let bound!: BoundTools;
-    await app.plugin(
+    await app.plugins.register(
       toolsProbe('p', b => {
         bound = b;
       }),
@@ -207,7 +207,7 @@ describe('tools 绑定：同名替换与整体重挂', () => {
   it('撤回按激活归属：卸载一个插件不动另一个插件的登记', async () => {
     const { app, reg, tools: bound } = await world();
     let other!: BoundTools;
-    await app.plugin(
+    await app.plugins.register(
       toolsProbe('q', b => {
         other = b;
       }),
@@ -239,7 +239,7 @@ describe('tools 绑定：同名替换与整体重挂', () => {
         lateOff = caps.tools.use.register({ definition: def('late'), handler: async () => '' });
       },
     });
-    const mounting = app.plugin(lateRegistrar);
+    const mounting = app.plugins.register(lateRegistrar);
     await until(() => names(reg).length > 0);
     expect(names(reg)).toEqual(['early']);
 

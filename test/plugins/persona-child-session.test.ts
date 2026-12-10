@@ -45,8 +45,8 @@ async function boot() {
   };
   host.provide.use(sessionManager, { getSession: (id: string) => sessions[id] } as never);
   const extra = { systemPromptExtra: '<额外提示>' };
-  await app.plugin(sessionValuesPlugin({ root: extra, child: extra }));
-  await app.plugin(personaPlugin, { statePersistence: true, timeInjection: true });
+  await app.plugins.register(sessionValuesPlugin({ root: extra, child: extra }));
+  await app.plugins.register(personaPlugin, { statePersistence: true, timeInjection: true });
   const svc = host.services.use.get(persona) as PersonaService;
   const reply = async (sessionId: string, content: string) => {
     const data: HookContextMap['agent:reply:before'] = { content, sessionId, platform: 'webui', attempt: 0 };

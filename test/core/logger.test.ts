@@ -13,7 +13,7 @@ describe('AppOptions.logger：core 的日志都写给宿主注入的 logger', ()
     });
 
     const app = new App({ logger: make('custom') });
-    await app.plugin({ name: 'p1', apply() {} });
+    await app.plugins.register({ name: 'p1', apply() {} });
     await app.stop();
 
     expect(lines).toContain('custom|info|已停止');
@@ -40,7 +40,7 @@ describe('AppOptions.logger：core 的日志都写给宿主注入的 logger', ()
     expect(app.logger).toBe(injected);
 
     const seen: Logger[] = [];
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'p1',
         uses: { logger: loggerService },

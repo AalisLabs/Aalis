@@ -30,13 +30,13 @@ describe('历史消息的时间标注', () => {
     apps.push(app);
     await registerHubs(app);
     const recorder: ChatModelRequest[] = [];
-    await app.plugin(createMockLLMPlugin({ responses: [{ content: '好的' }], recorder }));
-    await app.plugin(toolsPlugin, {});
-    await app.plugin(memoryInMemoryPlugin);
-    await app.plugin(sessionManagerPlugin);
-    await app.plugin(sessionSettingsPlugin);
-    await app.plugin(messageArchivePlugin, { debugLogs: false });
-    await app.plugin(agentPlugin, { systemPrompt: 'test' });
+    await app.plugins.register(createMockLLMPlugin({ responses: [{ content: '好的' }], recorder }));
+    await app.plugins.register(toolsPlugin, {});
+    await app.plugins.register(memoryInMemoryPlugin);
+    await app.plugins.register(sessionManagerPlugin);
+    await app.plugins.register(sessionSettingsPlugin);
+    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+    await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
     expect(app.plugins.getPlugin(agentPlugin.name)?.state).toBe('active');
     const host = app.bind({ agent, memory });
     const say = (content: string) =>

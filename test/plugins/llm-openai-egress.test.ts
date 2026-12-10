@@ -38,7 +38,7 @@ it('plugin-llm-openai 的连接经它的出口', async () => {
     instanceEgress: [{ instance: openaiPlugin.name, egress: 'out' }],
     policy: { blockPrivate: false },
   });
-  await app.plugin(openaiPlugin, { apiKey: 'k', baseUrl: 'http://192.0.2.1/v1', timeout: 5 });
+  await app.plugins.register(openaiPlugin, { apiKey: 'k', baseUrl: 'http://192.0.2.1/v1', timeout: 5 });
   const model = app.bind({ llm }).llm.list()[0]?.use;
   if (!model?.chatStream) throw new Error('没有登记出模型');
 

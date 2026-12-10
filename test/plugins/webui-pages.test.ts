@@ -198,9 +198,15 @@ async function setup() {
   });
   await registerNetwork(app);
   await Promise.all([
-    app.plugin(storageLocalPlugin, {}),
-    app.plugin(webuiServerPlugin, { host: '127.0.0.1', port, autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN }),
-    app.plugin(owner),
+    app.plugins.register(storageLocalPlugin, {}),
+    app.plugins.register(webuiServerPlugin, {
+      host: '127.0.0.1',
+      port,
+      autoOpen: false,
+      tokenMode: 'fixed',
+      fixedToken: TOKEN,
+    }),
+    app.plugins.register(owner),
   ]);
   await waitListening(port);
 

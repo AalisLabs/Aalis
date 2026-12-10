@@ -43,8 +43,8 @@ async function setup({ withAuthority = true, todos }: { withAuthority?: boolean;
   await registerHubs(app);
   const summaryLLM = fakeSummaryLLM();
   const host = app.bind({ provide, events, memory, compression, sessionManager });
-  await app.plugin(memoryInMemory);
-  await app.plugin(messageArchive, { debugLogs: false });
+  await app.plugins.register(memoryInMemory);
+  await app.plugins.register(messageArchive, { debugLogs: false });
   // 会话表里预置的房间（旧写法 id）
   await seedRooms(host.memory.use, {
     [GROUP]: undefined,
@@ -52,14 +52,14 @@ async function setup({ withAuthority = true, todos }: { withAuthority?: boolean;
     [MEMBER_DM]: undefined,
     [OWNER_DM]: undefined,
   });
-  await app.plugin(sessionManagerPlugin);
+  await app.plugins.register(sessionManagerPlugin);
   if (withAuthority)
     host.provide.use(authority, {
       isOwner: (platform: string, userId?: string) => platform === 'onebot' && userId === OWNER_QQ,
     } as never);
   host.provide.use(llm, summaryLLM.model);
   if (todos) host.provide.use(todoList, { get: async () => todos, clear: async () => {} });
-  await app.plugin(memorySummary);
+  await app.plugins.register(memorySummary);
   if (app.plugins.getPlugin(memorySummary.name)?.state !== 'active') throw new Error('plugin-memory-summary 未激活');
   const store = host.memory.use;
   const compressor = host.compression.use;

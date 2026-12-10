@@ -185,7 +185,7 @@ describe('作品站', () => {
         fetchFixed: (_caller: string, url: string, init?: RequestInit) => fetch(url, init),
       } as never);
       expect(
-        await app.plugin(
+        await app.plugins.register(
           sitePlugin,
           {
             accountId: personal.accountId,
@@ -198,7 +198,7 @@ describe('作品站', () => {
         ),
       ).toBe(true);
       expect(
-        await app.plugin(
+        await app.plugins.register(
           sitePlugin,
           {
             accountId: business.accountId,

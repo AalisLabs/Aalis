@@ -29,7 +29,7 @@ describe('agent dispatch replay', () => {
       content: null,
       toolCalls: [{ id, type: 'function' as const, function: { name, arguments: JSON.stringify(args) } }],
     });
-    await app.plugin(
+    await app.plugins.register(
       createMockLLMPlugin({
         responses: [
           response('search', 'search_tools', { query: 'probe' }),
@@ -38,13 +38,13 @@ describe('agent dispatch replay', () => {
         ],
       }),
     );
-    await app.plugin(toolsPlugin);
-    await app.plugin(memoryPlugin);
-    await app.plugin(sessionManagerPlugin);
-    await app.plugin(sessionSettingsPlugin);
-    await app.plugin(messageArchivePlugin, { debugLogs: false });
-    await app.plugin(toolSearch, { stableDispatch: true, maxDirectTools: 0 });
-    await app.plugin(agentPlugin, { systemPrompt: 'test' });
+    await app.plugins.register(toolsPlugin);
+    await app.plugins.register(memoryPlugin);
+    await app.plugins.register(sessionManagerPlugin);
+    await app.plugins.register(sessionSettingsPlugin);
+    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+    await app.plugins.register(toolSearch, { stableDispatch: true, maxDirectTools: 0 });
+    await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
     const host = app.bind({ tools, agent: agentService, memory });
     let calls = 0;
     host.tools.use.register({

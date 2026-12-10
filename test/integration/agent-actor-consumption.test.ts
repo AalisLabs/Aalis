@@ -40,15 +40,15 @@ async function runTurn(
     content: null,
     toolCalls: [{ id: 'call-1', type: 'function', function: { name: 'probe_ctx', arguments: '{}' } }],
   };
-  await app.plugin(
+  await app.plugins.register(
     createMockLLMPlugin({ responses: [toolCallResponse, { content: 'done' }], recorder: probe.recorder }),
   );
-  await app.plugin(toolsPlugin, probe.toolsConfig ?? {});
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(sessionManagerPlugin);
-  await app.plugin(sessionSettingsPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(agentPlugin, {
+  await app.plugins.register(toolsPlugin, probe.toolsConfig ?? {});
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(sessionSettingsPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(agentPlugin, {
     systemPrompt: 'test',
     toolResultMaxRatio: 0.15,
     trimThresholdRatio: 1.0,

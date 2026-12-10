@@ -51,7 +51,7 @@ async function boot(): Promise<PageHost> {
   await registerHubs(app);
   app.bind({ provide }).provide.use(webuiServer, host.service);
   await Promise.all([
-    app.plugin(
+    app.plugins.register(
       packPlugin('@zz/pack-1', {
         id: 'ja-1',
         language: 'ja',
@@ -61,7 +61,7 @@ async function boot(): Promise<PageHost> {
         },
       }),
     ),
-    app.plugin(
+    app.plugins.register(
       packPlugin('@zz/pack-2', {
         id: 'ja-2',
         language: 'ja',
@@ -71,7 +71,7 @@ async function boot(): Promise<PageHost> {
         },
       }),
     ),
-    app.plugin(i18nPlugin),
+    app.plugins.register(i18nPlugin),
   ]);
   return host;
 }

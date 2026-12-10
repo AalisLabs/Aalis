@@ -44,7 +44,7 @@ describe('内置服务与第三方同一种登记', () => {
     const app = world();
     let ownId: string | undefined;
     let unknown: unknown;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'lookup',
         uses: { services, me: optional(me) },
@@ -66,7 +66,7 @@ describe('内置服务与第三方同一种登记', () => {
   it('经动态查询以自己身份取到的 provide 登记的服务同样归自己、卸载即撤回（规则 1、3；接口约定「动态查询」、接口约定「资源口」）', async () => {
     const app = world();
     const S = defineService<{ v: number }>('t:uniform:dynamic');
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'p',
         uses: { services, me: optional(me) },
@@ -90,7 +90,7 @@ describe('原语登记按身份整体切断，不逐条记清理链', () => {
     const host = app.bind({ provide, services });
     host.provide.use(S, { v: 1 });
     const seen: string[] = [];
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'cut',
         uses: { provide, lifecycle, s: S },
@@ -114,7 +114,7 @@ describe('原语登记按身份整体切断，不逐条记清理链', () => {
     const host = app.bind({ services, s: optional(S) });
     host.s.watch(() => void gone.push(S.name));
     let off!: () => void;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'manual',
         uses: { provide },

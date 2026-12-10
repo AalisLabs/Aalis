@@ -83,7 +83,7 @@ beforeEach(async () => {
       mutations.push(toPath === undefined ? [path, op] : [path, op, toPath]);
     },
   } as never);
-  await app.plugin(storageLocal, {});
+  await app.plugins.register(storageLocal, {});
   storage = app.bind({ storage: storageService }).storage.use;
 });
 

@@ -176,7 +176,7 @@ describe('plugin-tools 的转后台接线', () => {
     let reached!: () => void;
     const disposing = new Promise<void>(resolve => (reached = resolve));
     // required 工具注册表的插件：停机时工具注册表等它关完才开始关，它卡在清理里的这段时间工具注册表还没开始关
-    await w.app.plugin(
+    await w.app.plugins.register(
       definePlugin({
         name: 'zz-tool-user',
         uses: { lifecycle, tools },

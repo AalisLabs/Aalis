@@ -47,7 +47,7 @@ async function setup() {
   await registerHubs(app);
   const host = app.bind({ provide, services });
   const assembly = app.bind({ contributions, logger });
-  await app.plugin(memoryInMemory);
+  await app.plugins.register(memoryInMemory);
   const memory = host.services.use.get(memoryService);
   if (!memory) throw new Error('memory 服务未就绪');
   await seedRooms(memory, { [OWNER_PRIVATE]: '<owner>', [PILOT]: '<试点群>' });
@@ -83,10 +83,10 @@ async function setup() {
     },
     registerGroup: () => () => {},
   } as never);
-  await app.plugin(sessionManagerPlugin);
+  await app.plugins.register(sessionManagerPlugin);
   // 读范围经会话设置按会话读：它不在时别的会话一律在范围外
-  await app.plugin(sessionValuesPlugin({}));
-  await app.plugin(memoryHistory, { maxAgeMinutes: 0, perSessionLimit: 0 });
+  await app.plugins.register(sessionValuesPlugin({}));
+  await app.plugins.register(memoryHistory, { maxAgeMinutes: 0, perSessionLimit: 0 });
   for (const name of [sessionManagerPlugin.name, memoryHistory.name]) {
     if (app.plugins.getPlugin(name)?.state !== 'active') throw new Error(`${name} 未激活`);
   }

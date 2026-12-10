@@ -48,7 +48,7 @@ async function world(opts: { probes?: ReturnType<typeof probe>[]; noContribution
   cleanups.push(() => app.stop());
   if (opts.noContributions) {
     provideEvents(app);
-    await app.plugin(hooksPlugin);
+    await app.plugins.register(hooksPlugin);
   } else {
     await registerHubs(app);
   }
@@ -58,8 +58,8 @@ async function world(opts: { probes?: ReturnType<typeof probe>[]; noContribution
   host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
   // /help 按权限服务列出调用者能用的指令；这里测的是类型说明，给一个放行的替身
   host.provide.use(authority, { authorize: () => null } as unknown as AuthorityService);
-  for (const definition of opts.probes ?? []) await app.plugin(definition);
-  await app.plugin(commandsPlugin, {});
+  for (const definition of opts.probes ?? []) await app.plugins.register(definition);
+  await app.plugins.register(commandsPlugin, {});
   const registry = host.commands.use as unknown as CommandRegistry;
   expect(registry.get('clear'), '内置指令随 plugin-commands 激活登记，登记返回时已在').toBeDefined();
   const guardCalls: string[] = [];

@@ -53,7 +53,7 @@ async function start(servers: unknown[]) {
   const registry = makeToolRegistry(logger);
   app.bind({ provide }).provide.use(tools, registry);
   await registerNetwork(app);
-  await app.plugin(mcpClient, { servers });
+  await app.plugins.register(mcpClient, { servers });
   return { warns, registry };
 }
 

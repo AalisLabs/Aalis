@@ -58,7 +58,7 @@ it('服务目录与偏好校验：核心服务可见，偏好只认已登记的�
     host.provide.use(storage, fakeStorage);
     for (const id of ['probe-a', 'probe-b']) host.provide.use(inspected, { id }, { entryId: id });
     await registerNetwork(app);
-    await app.plugin(webuiServer, {
+    await app.plugins.register(webuiServer, {
       port,
       host: '127.0.0.1',
       autoOpen: false,

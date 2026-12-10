@@ -31,7 +31,7 @@ it('plugin-embedding-openai 的连接经它的出口', async () => {
     egresses: [{ name: 'out', url: egress.url }],
     instanceEgress: [{ instance: embeddingOpenai.name, egress: 'out' }],
   });
-  await app.plugin(embeddingOpenai, { apiKey: 'k', baseUrl: 'http://192.0.2.1/v1', timeoutMs: 5000 });
+  await app.plugins.register(embeddingOpenai, { apiKey: 'k', baseUrl: 'http://192.0.2.1/v1', timeoutMs: 5000 });
   const service = app.bind({ services }).services.use.get(embedding);
   if (!service) throw new Error('没有登记出向量化服务');
 

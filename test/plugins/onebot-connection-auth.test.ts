@@ -128,9 +128,12 @@ async function world(
   cleanups.push(() => pages.dispose());
   if (webui) root.provide.use(webuiServer, pages.service);
   const url = `ws://127.0.0.1:${port}`;
-  await app.plugin(memoryInMemoryPlugin);
+  await app.plugins.register(memoryInMemoryPlugin);
   await registerNetwork(app);
-  await Promise.all([app.plugin(contributionsPlugin), app.plugin(onebot, { connections: connections(url) })]);
+  await Promise.all([
+    app.plugins.register(contributionsPlugin),
+    app.plugins.register(onebot, { connections: connections(url) }),
+  ]);
   expect(app.plugins.getPlugin(onebot.name)?.state).toBe('active');
   const adapter = () => app.bind({ services }).services.use.get(platform) as OneBotAdapter;
   return { lines, errors, url, pages, adapter };

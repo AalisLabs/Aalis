@@ -57,7 +57,7 @@ async function setup(crossSessionRecall: boolean, honorsFilter = true) {
   await registerHubs(app);
   const host = app.bind({ provide });
   const assembly = app.bind({ contributions, logger });
-  await app.plugin(sessionValuesPlugin({}));
+  await app.plugins.register(sessionValuesPlugin({}));
   host.provide.use(embedding, {
     async embed(): Promise<number[]> {
       return [0.1, 0.2, 0.3];

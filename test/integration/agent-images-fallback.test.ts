@@ -47,10 +47,12 @@ async function loadStack(
   const app = new App({ logger: silentLogger() });
   await registerHubs(app);
   const host = app.bind({ provide, agent: agentService });
-  await app.plugin(createMockLLMPlugin({ responses: [{ content: 'ok' }], recorder, vision: opts.vision ?? true }));
+  await app.plugins.register(
+    createMockLLMPlugin({ responses: [{ content: 'ok' }], recorder, vision: opts.vision ?? true }),
+  );
   if (opts.dataDir !== undefined) {
     provideHostPaths(app, opts.dataDir);
-    await app.plugin(storageLocalPlugin);
+    await app.plugins.register(storageLocalPlugin);
   } else if (opts.storage !== false) {
     const fakeStorage = {
       readFile: async (uri: string) => {
@@ -67,10 +69,10 @@ async function loadStack(
       turnImages: () => ({}),
     } as never);
   }
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(sessionManagerPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(agentPlugin, {
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(agentPlugin, {
     systemPrompt: 'test bot',
     preferredModel: '',
   });

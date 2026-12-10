@@ -42,8 +42,8 @@ describe('WebUI 的文档级安全', () => {
     app.bind({ provide }).provide.use(webuiClient, { getClientDir: () => dist });
     await registerNetwork(app);
     await Promise.all([
-      app.plugin(storageLocalPlugin, {}),
-      app.plugin(webuiServerPlugin, {
+      app.plugins.register(storageLocalPlugin, {}),
+      app.plugins.register(webuiServerPlugin, {
         port,
         host: '127.0.0.1',
         autoOpen: false,

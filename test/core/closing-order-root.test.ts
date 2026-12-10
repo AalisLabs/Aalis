@@ -40,7 +40,7 @@ describe('关闭先后：宿主的根与插件互用（规则 13、14）', () =>
     const w = world();
     const store = defineService<Store>('ck-req-store');
     const root = w.app.bind({ store, lifecycle });
-    await w.app.plugin(
+    await w.app.plugins.register(
       definePlugin({
         name: 'box',
         uses: { provide, lifecycle },
@@ -74,7 +74,7 @@ describe('关闭先后：宿主的根与插件互用（规则 13、14）', () =>
     });
     const root = w.app.bind({ store: optional(store), provide, lifecycle });
     root.provide.use(sink, { push: data => void w.saved.push(`sink:${data}`) });
-    await w.app.plugin(box);
+    await w.app.plugins.register(box);
     root.lifecycle.use.onDispose(() => void w.log.push(`root-close，store ${root.store.present ? '在' : '不在'}`));
     expect(w.app.plugins.getPlugin('box')?.state).toBe('active');
     await w.app.stop();
@@ -111,8 +111,8 @@ describe('关闭先后：插件之间只靠 optional 互用（规则 13、14）'
     });
     const root = w.app.bind({ l: optional(l), provide, lifecycle });
     root.provide.use(g, { save: data => void w.saved.push(`G:${data}`) });
-    await w.app.plugin(left);
-    await w.app.plugin(right);
+    await w.app.plugins.register(left);
+    await w.app.plugins.register(right);
     root.lifecycle.use.onDispose(() => void w.log.push(`root-close，l ${root.l.present ? '在' : '不在'}`));
     expect(w.app.plugins.getPlugin('left')?.state).toBe('active');
     expect(w.app.plugins.getPlugin('right')?.state).toBe('active');

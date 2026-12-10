@@ -45,7 +45,7 @@ async function world(memA: ReturnType<typeof makeBackend>) {
   await registerHubs(app);
   const host = app.bind({ provide, commands: commandsService });
   host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
-  await app.plugin(memoryProvider('mem-a', memA, 0));
+  await app.plugins.register(memoryProvider('mem-a', memA, 0));
 
   let reached!: () => void;
   const chainReached = new Promise<void>(resolve => {
@@ -55,7 +55,7 @@ async function world(memA: ReturnType<typeof makeBackend>) {
   const gate = new Promise<void>(resolve => {
     release = resolve;
   });
-  await app.plugin(
+  await app.plugins.register(
     definePlugin({
       name: 'clear-gate',
       uses: { hooks },
@@ -68,7 +68,7 @@ async function world(memA: ReturnType<typeof makeBackend>) {
       },
     }),
   );
-  await app.plugin(commandsPlugin, {});
+  await app.plugins.register(commandsPlugin, {});
 
   /** 执行 /clear 或 /clear all；链阻塞期间调 during 换记忆后端，再放行 */
   async function runSwitching(name: 'clear' | 'clear.all', during: () => false | Promise<unknown>): Promise<string> {
@@ -98,7 +98,7 @@ describe('/clear：中间件链运行期间记忆后端更换', () => {
     const memA = makeBackend();
     const memB = makeBackend();
     const { app, runSwitching } = await world(memA);
-    const out = await runSwitching('clear', () => app.plugin(memoryProvider('mem-b', memB, 10)));
+    const out = await runSwitching('clear', () => app.plugins.register(memoryProvider('mem-b', memB, 10)));
     expect(out).toBe('当前会话消息历史已清空');
     expect(memB.clearSession).toHaveBeenCalledWith('s-cur');
     expect(memA.clearSession).not.toHaveBeenCalled();
@@ -116,7 +116,7 @@ describe('/clear：中间件链运行期间记忆后端更换', () => {
     const memA = makeBackend();
     const memB = makeBackend();
     const { app, runSwitching } = await world(memA);
-    const out = await runSwitching('clear.all', () => app.plugin(memoryProvider('mem-b', memB, 10)));
+    const out = await runSwitching('clear.all', () => app.plugins.register(memoryProvider('mem-b', memB, 10)));
     expect(out).toBe('所有消息历史和归档已清空');
     expect(memB.clearAll).toHaveBeenCalledTimes(1);
     expect(memA.clearAll).not.toHaveBeenCalled();

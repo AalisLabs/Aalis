@@ -53,9 +53,9 @@ describe('prompt_budget_info 的 top3 与 advice', () => {
     const app = new App({ logger: silentLogger() });
     provideEvents(app);
     // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
-    await app.plugin(sessionValuesPlugin({}));
-    await app.plugin(toolsPlugin, {});
-    await app.plugin(promptBudget, {});
+    await app.plugins.register(sessionValuesPlugin({}));
+    await app.plugins.register(toolsPlugin, {});
+    await app.plugins.register(promptBudget, {});
     // 激活闸会把依赖不全的插件停在 pending 而不报错，那时工具不存在、事件也没人听——当场点名，
     // 免得后面的报错落在 registry.execute 上、指不出真正的原因
     for (const name of [toolsPlugin.name, promptBudget.name]) {

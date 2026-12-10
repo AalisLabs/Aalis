@@ -51,7 +51,7 @@ it('plugin-media 的连接经它的出口', async () => {
     instanceEgress: [{ instance: mediaPlugin.name, egress: 'out' }],
     policy: { blockPrivate: false },
   });
-  await app.plugin(mediaPlugin, { visionModel: { provider: 'fake', model: 'vision' } });
+  await app.plugins.register(mediaPlugin, { visionModel: { provider: 'fake', model: 'vision' } });
   const svc = host.services.use.get(media);
   if (!svc) throw new Error('没有登记出媒体服务');
 

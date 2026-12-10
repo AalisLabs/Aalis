@@ -64,8 +64,8 @@ async function setup({ withReach = true, withAuthority = true } = {}) {
     const isOwner = (platform: string, userId: string) => platform === 'webui' && userId === 'console';
     host.provide.use(authority, { isOwner } as never);
   }
-  await app.plugin(sessionManagerPlugin);
-  await app.plugin(sessionServerPlugin, {});
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(sessionServerPlugin, {});
   await pluginsSettled(app);
   const server = host.sessionProtocol.use;
   const sessionId = (await host.sessionManager.use.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;

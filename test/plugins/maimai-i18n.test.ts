@@ -32,13 +32,13 @@ async function room(language: string, defaultBindOnPrivateChat: boolean) {
   const { app } = hostedApp(i18nSection([language]));
   apps.push(app);
   await registerHubs(app);
-  await app.plugin(memoryInMemory);
+  await app.plugins.register(memoryInMemory);
   await seedRooms(app.bind({ memory }).memory.use, { [ROOM]: ROOM });
   const plugins = [sessionManagerPlugin, sessionSettingsPlugin, gatewayPlugin, commandsPlugin, i18nPlugin];
   await registerNetwork(app);
   await Promise.all([
-    ...plugins.map(definition => app.plugin(definition, {})),
-    app.plugin(maimaiPlugin, { developerToken: 'zz-token', enableTools: false, defaultBindOnPrivateChat }),
+    ...plugins.map(definition => app.plugins.register(definition, {})),
+    app.plugins.register(maimaiPlugin, { developerToken: 'zz-token', enableTools: false, defaultBindOnPrivateChat }),
   ]);
   await pluginsSettled(app);
   for (const { name } of [...plugins, maimaiPlugin]) {

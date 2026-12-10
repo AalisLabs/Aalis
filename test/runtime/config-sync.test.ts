@@ -278,7 +278,7 @@ describe('加载前配置同步', () => {
 describe('syncPluginDefaults 政策', () => {
   it('默认（trimUnknownFields=true）：按 schema 裁剪未知字段', async () => {
     const { app, store } = makeApp({ p1: { known: 1, unknown: 'x' } });
-    await app.plugin(p1Module);
+    await app.plugins.register(p1Module);
     syncPluginDefaults(app, store);
     expect(store.getPluginConfig('p1')).toEqual({ known: 1 });
     await app.stop();
@@ -286,7 +286,7 @@ describe('syncPluginDefaults 政策', () => {
 
   it('trimUnknownFields=false：保留 schema 外字段', async () => {
     const { app, store } = makeApp({ p1: { known: 1, unknown: 'x' } });
-    await app.plugin(p1Module);
+    await app.plugins.register(p1Module);
     syncPluginDefaults(app, store, { trimUnknownFields: false });
     expect(store.getPluginConfig('p1')).toEqual({ known: 1, unknown: 'x' });
     await app.stop();
@@ -304,7 +304,7 @@ describe('syncPluginDefaults 政策', () => {
       },
       apply() {},
     });
-    await app.plugin(mod);
+    await app.plugins.register(mod);
     syncPluginDefaults(app, store);
     expect(store.getPluginConfig('p2')).toEqual({ a: 1, b: 2 });
     await app.stop();
@@ -325,7 +325,7 @@ describe('syncPluginDefaults 政策', () => {
       apply() {},
     });
     const { app, store } = makeApp({ p5: { nested: { shown: 9, typo: 8 } } });
-    await app.plugin(mod);
+    await app.plugins.register(mod);
     syncPluginDefaults(app, store);
     // missing 从 schema 默认值深回填；typo 不在 schema 里被裁掉
     expect(store.getPluginConfig('p5')).toEqual({ nested: { shown: 9, missing: 7 } });
@@ -348,7 +348,7 @@ describe('syncPluginDefaults 政策', () => {
       warned.push(String(msg));
       origWarn(msg, ...rest);
     };
-    await app.plugin(mod);
+    await app.plugins.register(mod);
     syncPluginDefaults(app, store);
     const hit = warned.find(w => w.includes('裁掉 schema 外字段'));
     // 静默裁剪会让「字段被丢弃」与「用户没配」不可分辨——必须点名
@@ -367,7 +367,7 @@ describe('syncPluginDefaults 政策', () => {
       apply() {},
     });
     const { app, store } = makeApp({ p4: { startupView: 'last', lastView: 'logs' } });
-    await app.plugin(mod);
+    await app.plugins.register(mod);
     syncPluginDefaults(app, store);
     expect(store.getPluginConfig('p4').lastView).toBe('logs');
     await app.stop();
@@ -942,7 +942,7 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
     const held = new Promise<void>(resolve => (release = resolve));
     let reached!: () => void;
     const draining = new Promise<void>(resolve => (reached = resolve));
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-slow-drain',
         uses: { lifecycle },
@@ -1006,7 +1006,7 @@ describe('配置结构校验（validateConfig 接线：只告警不拒载）', (
   it('坏值 warn 点名（path + 期望），配置原样保留、插件不受影响', async () => {
     const { app, store } = makeApp({ pv: { port: 'abc' } });
     const warned = captureWarnsOf(app);
-    await app.plugin(badMod);
+    await app.plugins.register(badMod);
     syncPluginDefaults(app, store);
     const hit = warned.find(w => w.includes('配置校验'));
     const [issue] = validateConfig(badMod.configSchema, { port: 'abc', mode: 'a' });
@@ -1021,7 +1021,7 @@ describe('配置结构校验（validateConfig 接线：只告警不拒载）', (
   it('合法配置零告警（默认值合并后校验，缺省字段不误报）', async () => {
     const { app, store } = makeApp({ pv: {} });
     const warned = captureWarnsOf(app);
-    await app.plugin(badMod);
+    await app.plugins.register(badMod);
     syncPluginDefaults(app, store);
     expect(warned.find(w => w.includes('配置校验'))).toBeUndefined();
     await app.stop();
@@ -1048,7 +1048,7 @@ describe('配置结构校验（validateConfig 接线：只告警不拒载）', (
     });
     const { app, store } = makeApp({ pm: {} });
     const warned = captureWarnsOf(app);
-    await app.plugin(mod);
+    await app.plugins.register(mod);
     syncPluginDefaults(app, store);
     const [issue] = validateConfig(mod.configSchema, {});
     expect(issue?.kind).toBe('missing');
@@ -1088,8 +1088,8 @@ describe('配置结构校验（validateConfig 接线：只告警不拒载）', (
       const { app, store } = makeApp({});
       const warned = captureWarnsOf(app);
       // bare 的 schema 只有没有默认值的必填数字，同步不给它写配置段：前后两份文档里都没有它
-      await app.plugin(needsKey('bare', false));
-      for (const name of ['kept', 'edited', 'rewritten']) await app.plugin(needsKey(name));
+      await app.plugins.register(needsKey('bare', false));
+      for (const name of ['kept', 'edited', 'rewritten']) await app.plugins.register(needsKey(name));
       syncPluginDefaults(app, store);
       expect(checked(warned)).toHaveLength(4);
 

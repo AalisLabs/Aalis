@@ -140,8 +140,8 @@ describe('目标接口：声明描述符，拿按激活绑定的接口（规则 
     const { app } = world();
     const instance = makeHub();
     const mine = defineService<{ v: number }>('zz-proto-mine');
-    await app.plugin(hubProvider(instance));
-    await app.plugin(
+    await app.plugins.register(hubProvider(instance));
+    await app.plugins.register(
       definePlugin({
         name: 'consumer',
         uses: { hub, provide, logger, lifecycle, config },
@@ -183,13 +183,13 @@ describe('资源身份：同名不同激活互不清扫（规则 1）', () => {
   it('契约包装了两份（两个同名描述符对象）指向同一服务，各自的登记独立撤回', async () => {
     const { app } = world();
     const instance = makeHub();
-    await app.plugin(hubProvider(instance));
+    await app.plugins.register(hubProvider(instance));
     const copyA = makeHubDescriptor();
     const copyB = makeHubDescriptor();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({ name: 'a', uses: { hub: copyA }, apply: ({ hub }) => void hub.use.register({ name: 'a' }) }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({ name: 'b', uses: { hub: copyB }, apply: ({ hub }) => void hub.use.register({ name: 'b' }) }),
     );
     expect(instance.list()).toEqual(['a', 'b']);
@@ -204,7 +204,7 @@ describe('关闭：根与插件（规则 1、3）', () => {
     const instance = makeHub();
     host.provide.use(hub, instance);
     app.bind({ hub }).hub.use.register({ name: 'root-item' });
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({ name: 'mod', uses: { hub }, apply: ({ hub }) => void hub.use.register({ name: 'mod-item' }) }),
     );
     expect(instance.list()).toEqual(['mod-item', 'root-item']);
@@ -218,7 +218,7 @@ describe('动态依赖：提供者更换、偏好、required 丢失与恢复', (
     const { app, host } = world();
     const first = makeHub('first');
     const offFirst = host.provide.use(hub, first);
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'many',
         uses: { hub },
@@ -247,9 +247,9 @@ describe('动态依赖：提供者更换、偏好、required 丢失与恢复', (
   it('required 丢失 → 消费者转 pending 且登记撤回；恢复 → 自动重新激活并重新登记（规则 6、8）', async () => {
     const { app } = world();
     const instance = makeHub();
-    await app.plugin(hubProvider(instance));
+    await app.plugins.register(hubProvider(instance));
     let applied = 0;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'consumer',
         uses: { hub },
@@ -272,7 +272,7 @@ describe('动态依赖：提供者更换、偏好、required 丢失与恢复', (
 
   it('optional：提供者缺席时照常激活，登记排队到提供者上线（规则 5、6、11）', async () => {
     const { app, host } = world();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'early',
         uses: { hub: optional(hub) },
@@ -313,7 +313,7 @@ describe('失败回滚', () => {
     });
     host.provide.use(broken, {});
     let applied = false;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'half',
         uses: { eager, broken },
@@ -334,7 +334,7 @@ describe('失败回滚', () => {
     const first = makeHub('first');
     host.provide.use(hub, first);
     const flaky: HubItem = { name: 'flaky' };
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'batch',
         uses: { hub },
@@ -379,8 +379,8 @@ describe('关闭契约', () => {
   it('批量撤回：同步抛错、异步拒绝各自隔离，慢撤回被卸载等到；无未处理拒绝（规则 3、4）', async () => {
     const { app, warnings } = world();
     const instance = makeHub();
-    await app.plugin(hubProvider(instance));
-    await app.plugin(
+    await app.plugins.register(hubProvider(instance));
+    await app.plugins.register(
       definePlugin({
         name: 'mixed',
         uses: { hub },
@@ -427,11 +427,11 @@ describe('关闭契约', () => {
   it('关闭中迟到的登记（apply 跨 await）：被拒，同一次激活只记一条 warn、点出头一条，不进枢纽；迟到的 onDispose 仍被执行（规则 2）', async () => {
     const { app, warnings } = world();
     const instance = makeHub();
-    await app.plugin(hubProvider(instance));
+    await app.plugins.register(hubProvider(instance));
     const started = deferred();
     const gate = deferred();
     let lateCleanup = false;
-    const registering = app.plugin(
+    const registering = app.plugins.register(
       definePlugin({
         name: 'late',
         uses: { hub, lifecycle },
@@ -482,7 +482,7 @@ describe('宿主：最小内存宿主（规则 3、16）', () => {
     host.provide.use(hub, instance);
     const rootHub = app.bind({ hub }).hub;
     rootHub.use.register({ name: 'from-host' });
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({ name: 'p', uses: { hub }, apply: ({ hub }) => void hub.use.register({ name: 'from-plugin' }) }),
     );
     expect(instance.list()).toEqual(['from-host', 'from-plugin']);

@@ -148,7 +148,7 @@ async function boot(opts: BootOptions = {}) {
   if (settings) host.provide.use(sessionSettings, { getAll: () => settings, ...opts.layered } as never);
   const scopes = opts.scopes;
   if (scopes) {
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'zz-scope',
         uses: { contributions },

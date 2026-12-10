@@ -339,11 +339,11 @@ async function setup({
   }
   await registerNetwork(app);
   await Promise.all([
-    ...(withHubs ? [...HUB_PLUGINS, packs].map(definition => app.plugin(definition)) : []),
-    ...(withI18n && !i18nService ? [app.plugin(i18nPlugin)] : []),
+    ...(withHubs ? [...HUB_PLUGINS, packs].map(definition => app.plugins.register(definition)) : []),
+    ...(withI18n && !i18nService ? [app.plugins.register(i18nPlugin)] : []),
     ...(i18nService
       ? [
-          app.plugin(
+          app.plugins.register(
             definePlugin({
               name: '@zz/i18n-double',
               uses: { provide },
@@ -354,8 +354,8 @@ async function setup({
           ),
         ]
       : []),
-    app.plugin(definePlugin({ name: LACKING, uses: { absent }, apply() {} })),
-    app.plugin(
+    app.plugins.register(definePlugin({ name: LACKING, uses: { absent }, apply() {} })),
+    app.plugins.register(
       definePlugin({
         name: FAILING,
         apply() {
@@ -363,8 +363,14 @@ async function setup({
         },
       }),
     ),
-    app.plugin(webuiServerPlugin, { host: '127.0.0.1', port, autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN }),
-    app.plugin(owner, { blob: FORGED }),
+    app.plugins.register(webuiServerPlugin, {
+      host: '127.0.0.1',
+      port,
+      autoOpen: false,
+      tokenMode: 'fixed',
+      fixedToken: TOKEN,
+    }),
+    app.plugins.register(owner, { blob: FORGED }),
   ]);
   await pluginsSettled(app);
   await waitListening(port);

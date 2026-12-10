@@ -17,7 +17,7 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import { sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallRequest, tools } from '../../packages/api-tools/src/index.js';
-import { type App, definePlugin, optional, provide } from '../../packages/core/src/index.js';
+import { type App, definePlugin, optional, type PluginDefinition, provide } from '../../packages/core/src/index.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
@@ -38,7 +38,6 @@ import { client } from './session-client.js';
 // ════════════════════════════════════════════════════════════
 
 type Identity = { platform: string; userId: string };
-type PluginDefinition = Parameters<App['plugin']>[0];
 
 const apps: App[] = [];
 const homes: string[] = [];
@@ -90,7 +89,7 @@ export async function approvalApp({
   apps.push(app);
   await registerHubs(app);
   provideGateway(app);
-  await app.plugin(memoryInMemoryPlugin);
+  await app.plugins.register(memoryInMemoryPlugin);
   const home = mkdtempSync(join(tmpdir(), 'aalis-approvals-'));
   homes.push(home);
   provideHostPaths(app, home);
@@ -110,9 +109,11 @@ export async function approvalApp({
     sessionServerPlugin,
     ...after,
   ]) {
-    await app.plugin(plugin, {});
+    await app.plugins.register(plugin, {});
   }
-  await app.plugin(surfacesPlugin(out, { requested: approval => void requested.push(approval), settled() {} }));
+  await app.plugins.register(
+    surfacesPlugin(out, { requested: approval => void requested.push(approval), settled() {} }),
+  );
   const { chat, webui: webuiSurface } = out;
   if (!chat || !webuiSurface) throw new Error('审批面没登记上');
 

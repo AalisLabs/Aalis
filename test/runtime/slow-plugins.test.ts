@@ -37,14 +37,14 @@ describe('reportSlowPlugins：初始化', () => {
   it('初始化满 30 秒还没返回：记一条点出它，之后不再排定时器', async () => {
     const { app, warnings } = world();
     const gate = deferred();
-    const registering = app.plugin(waits('slow', gate.promise));
+    const registering = app.plugins.register(waits('slow', gate.promise));
     await vi.advanceTimersByTimeAsync(29_999);
     expect(warnings).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
     expect(warnings).toEqual([said('slow')]);
     expect(vi.getTimerCount()).toBe(0);
     // 它还没返回时别的插件引出的状态通知不让它重新计时
-    await app.plugin(definePlugin({ name: 'quick', apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'quick', apply() {} }));
     expect(vi.getTimerCount()).toBe(0);
     gate.resolve();
     await registering;
@@ -54,7 +54,7 @@ describe('reportSlowPlugins：初始化', () => {
   it('按时返回的不记，不留定时器', async () => {
     const { app, warnings } = world();
     const gate = deferred();
-    const registering = app.plugin(waits('brief', gate.promise));
+    const registering = app.plugins.register(waits('brief', gate.promise));
     await vi.advanceTimersByTimeAsync(29_999);
     expect(vi.getTimerCount()).toBe(1);
     gate.resolve();
@@ -68,9 +68,12 @@ describe('reportSlowPlugins：初始化', () => {
   it('几个插件各从自己开始初始化算起，各记一条', async () => {
     const { app, warnings } = world();
     const gates = { a: deferred(), b: deferred(), c: deferred() };
-    const first = [app.plugin(waits('a', gates.a.promise)), app.plugin(waits('b', gates.b.promise))];
+    const first = [
+      app.plugins.register(waits('a', gates.a.promise)),
+      app.plugins.register(waits('b', gates.b.promise)),
+    ];
     await vi.advanceTimersByTimeAsync(10_000);
-    const later = app.plugin(waits('c', gates.c.promise));
+    const later = app.plugins.register(waits('c', gates.c.promise));
     await vi.advanceTimersByTimeAsync(20_000);
     expect(warnings).toEqual([said('a'), said('b')]);
     // b 在 c 满 30 秒之前返回了：不影响 c 的计时
@@ -89,13 +92,13 @@ describe('reportSlowPlugins：初始化', () => {
   it('只点正在初始化的：等着服务的、停用着的、初始化失败的都不点', async () => {
     const { app, warnings } = world();
     const gate = deferred();
-    const registering = app.plugin(waits('slow', gate.promise));
-    void app.plugin(
+    const registering = app.plugins.register(waits('slow', gate.promise));
+    void app.plugins.register(
       definePlugin({ name: 'waiter', uses: { never: defineService<object>('slow-test:never') }, apply() {} }),
     );
-    await app.plugin(definePlugin({ name: 'off', apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'off', apply() {} }));
     await app.plugins.disable('off');
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'broken',
         apply() {
@@ -126,7 +129,7 @@ describe('reportSlowPlugins：初始化', () => {
           void gate.promise.then(resolve);
         }),
     });
-    const registering = app.plugin(restarted);
+    const registering = app.plugins.register(restarted);
     await vi.advanceTimersByTimeAsync(20_000);
     const reloading = app.plugins.reload('restarted');
     // 头一次的 30 秒到了，新的一次才 10 秒
@@ -143,7 +146,7 @@ describe('reportSlowPlugins：初始化', () => {
     const { app, warnings } = world();
     const gate = deferred();
     const multi = definePlugin({ name: 'multi', reusable: true, apply: () => gate.promise });
-    const registering = [app.plugin(multi, {}, 'multi:a'), app.plugin(multi, {}, 'multi:b')];
+    const registering = [app.plugins.register(multi, {}, 'multi:a'), app.plugins.register(multi, {}, 'multi:b')];
     await vi.advanceTimersByTimeAsync(30_000);
     expect(warnings).toEqual([said('multi:a'), said('multi:b')]);
     gate.resolve();
@@ -154,7 +157,7 @@ describe('reportSlowPlugins：初始化', () => {
   it('报过的那一次返回之后，同一个条目再起一次又满 30 秒：再报', async () => {
     const { app, warnings } = world();
     let gate = deferred();
-    const registering = app.plugin(definePlugin({ name: 'again', apply: () => gate.promise }));
+    const registering = app.plugins.register(definePlugin({ name: 'again', apply: () => gate.promise }));
     await vi.advanceTimersByTimeAsync(30_000);
     gate.resolve();
     await registering;
@@ -173,11 +176,11 @@ describe('reportSlowPlugins：初始化', () => {
   ])('系统时间%s：照样在初始化满 30 秒时记，不早不晚', async (_name, jump) => {
     const { app, warnings } = world();
     const gate = deferred();
-    const registering = app.plugin(waits('slow', gate.promise));
+    const registering = app.plugins.register(waits('slow', gate.promise));
     await vi.advanceTimersByTimeAsync(1_000);
     vi.setSystemTime(Date.now() + jump);
     // 调整之后来一次状态通知
-    await app.plugin(definePlugin({ name: 'quick', apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'quick', apply() {} }));
     await vi.advanceTimersByTimeAsync(28_999);
     expect(warnings).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
@@ -190,7 +193,7 @@ describe('reportSlowPlugins：初始化', () => {
   it('App 停完之后不留定时器', async () => {
     const { app } = world();
     const gate = deferred();
-    const registering = app.plugin(waits('slow', gate.promise));
+    const registering = app.plugins.register(waits('slow', gate.promise));
     await vi.advanceTimersByTimeAsync(10_000);
     const stopping = app.stop();
     gate.resolve();
@@ -213,7 +216,7 @@ describe('reportSlowPlugins：运行中的关闭', () => {
   it('卸载一个清理不返回的插件：正在关满 30 秒记一条点出它，之后不再记', async () => {
     const { app, warnings } = world();
     const gate = deferred();
-    await app.plugin(lingers('stuck', gate.promise));
+    await app.plugins.register(lingers('stuck', gate.promise));
     const unloading = app.plugins.unload('stuck');
     await vi.advanceTimersByTimeAsync(29_999);
     expect(warnings).toEqual([]);
@@ -230,7 +233,7 @@ describe('reportSlowPlugins：运行中的关闭', () => {
   it('按时关完的不记，不留定时器', async () => {
     const { app, warnings } = world();
     const gate = deferred();
-    await app.plugin(lingers('brief', gate.promise));
+    await app.plugins.register(lingers('brief', gate.promise));
     const unloading = app.plugins.unload('brief');
     await vi.advanceTimersByTimeAsync(29_999);
     expect(vi.getTimerCount()).toBe(1);
@@ -246,10 +249,10 @@ describe('reportSlowPlugins：运行中的关闭', () => {
     const { app, warnings } = world();
     const gate = deferred();
     const svc = defineService<object>('slow-test:svc');
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({ name: 'provider', uses: { provide }, apply: ({ provide }) => void provide.use(svc, {}) }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'user',
         uses: { svc, lifecycle },
@@ -267,7 +270,7 @@ describe('reportSlowPlugins：运行中的关闭', () => {
   it('初始化卡住时被卸载：初始化那一条不记，从被定下要关算起满 30 秒记关闭的那一条', async () => {
     const { app, warnings } = world();
     const gate = deferred();
-    void app.plugin(waits('hung', gate.promise));
+    void app.plugins.register(waits('hung', gate.promise));
     await vi.advanceTimersByTimeAsync(20_000);
     const unloading = app.plugins.unload('hung');
     await vi.advanceTimersByTimeAsync(29_999);
@@ -282,9 +285,9 @@ describe('reportSlowPlugins：运行中的关闭', () => {
   it('停机期间不记：停机时还在初始化的、停机时才开始关的、停机前就卡在正在关的都不记', async () => {
     const { app, warnings } = world();
     const gates = { init: deferred(), early: deferred(), late: deferred() };
-    const registering = app.plugin(waits('init', gates.init.promise));
-    await app.plugin(lingers('early', gates.early.promise));
-    await app.plugin(lingers('late', gates.late.promise));
+    const registering = app.plugins.register(waits('init', gates.init.promise));
+    await app.plugins.register(lingers('early', gates.early.promise));
+    await app.plugins.register(lingers('late', gates.late.promise));
     const unloading = app.plugins.unload('early');
     await vi.advanceTimersByTimeAsync(10_000);
     const stopping = app.stop();

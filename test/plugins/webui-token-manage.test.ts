@@ -74,7 +74,7 @@ async function start(config: Record<string, unknown>, doc?: { save?: () => void 
   });
   await registerNetwork(app);
   if (hosted.store) await registerFromDoc(app, hosted.store, webuiServer);
-  else await app.plugin(webuiServer, settings);
+  else await app.plugins.register(webuiServer, settings);
   const run = () =>
     JSON.parse(readFileSync(join(paths?.run ?? '', 'webui.json'), 'utf-8')) as { url: string; cookie: string };
   const access = (line: string) =>
@@ -340,7 +340,7 @@ describe('改成固定', () => {
   it('回执不等重载做完：旧实例关掉之前就换成新口令与固定模式，回执之后拿新 cookie 的请求照样通过', async () => {
     const { app, url, token } = await start({ tokenMode: 'persist' }, {});
     const cleanup = deferred();
-    await app.plugin(webuiUser(cleanup.promise));
+    await app.plugins.register(webuiUser(cleanup.promise));
     try {
       const { status, setCookie } = await call(url, 'api/auth/token/fixed', token, {
         method: 'POST',
@@ -359,7 +359,7 @@ describe('改成固定', () => {
   it('宿主不受理（停机中）：回 409，口令与模式不变，回应不设 cookie', async () => {
     const { app, url, token } = await start({ tokenMode: 'persist' }, {});
     const cleanup = deferred();
-    await app.plugin(webuiUser(cleanup.promise));
+    await app.plugins.register(webuiUser(cleanup.promise));
     const stopping = app.stop();
     try {
       const { status, setCookie } = await call(url, 'api/auth/token/fixed', token, {

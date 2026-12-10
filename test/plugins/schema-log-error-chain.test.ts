@@ -175,7 +175,7 @@ describe('summarizeError：抛出值的因果链摘要', () => {
     });
     const app = new App({ logger: new DefaultLogger('app', 'info', hub) });
     apps.push(app);
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'failing',
         apply() {

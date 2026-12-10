@@ -43,7 +43,7 @@ describe('宿主服务只交出契约方法', () => {
 
   it('宿主侧 app.plugins.getPlugin 也是调用时刻的浅快照：写它进不了注册表；config 每次是一份拷贝，definition 是登记时那个对象（接口约定「管理面」）', async () => {
     const app = world();
-    await app.plugin(definePlugin({ name: 'p', apply() {} }), { v: 1 });
+    await app.plugins.register(definePlugin({ name: 'p', apply() {} }), { v: 1 });
     const snap = app.plugins.getPlugin('p')!;
     expect(keysOf(snap)).toEqual(['config', 'definition', 'failure', 'instanceId', 'state']);
     snap.state = 'disabled';

@@ -119,12 +119,12 @@ describe('binding cleanup boundaries', () => {
       return Promise.reject(error);
     });
     try {
-      await app.plugin(definition);
+      await app.plugins.register(definition);
       const [oldActivation] = pluginActivations(app);
       fail = true;
       await expect(app.plugins.unload('worker')).resolves.toBe(true);
       expect(pluginActivations(app)).not.toContain(oldActivation);
-      await expect(app.plugin(definition)).resolves.toBe(true);
+      await expect(app.plugins.register(definition)).resolves.toBe(true);
       expect(pluginActivations(app).map(activation => activation.id)).toEqual(['worker']);
       expect(warnings.flat().map(String).join(' ')).toContain(`${failure} notification failure`);
     } finally {

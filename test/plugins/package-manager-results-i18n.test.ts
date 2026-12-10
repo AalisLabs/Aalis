@@ -53,9 +53,15 @@ async function setup(service: PackageManagerService = fake) {
   apps.push(app);
   app.bind({ provide }).provide.use(packageManager, service);
   const setLanguage = (language: string[]) => setHostLanguage(app, language);
-  await app.plugin(i18nPlugin);
+  await app.plugins.register(i18nPlugin);
   await registerNetwork(app);
-  await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
+  await app.plugins.register(webuiServer, {
+    port,
+    host: '127.0.0.1',
+    autoOpen: false,
+    tokenMode: 'fixed',
+    fixedToken: TOKEN,
+  });
   await pluginsSettled(app);
   await waitListening(port);
   const post = async (path: string, body: unknown) => {

@@ -36,9 +36,9 @@ describe('/tools', () => {
     // tool-system 的必需依赖，只为让它激活
     host.provide.use(reach, {} as never);
     host.provide.use(sessionManager, {} as never);
-    await app.plugin(commandsPlugin, {});
+    await app.plugins.register(commandsPlugin, {});
     await registerNetwork(app);
-    await app.plugin(toolSystem);
+    await app.plugins.register(toolSystem);
 
     const cmd = host.commands.use.getAll().find(c => c.name === 'tools');
     if (!cmd?.handler) throw new Error('/tools 未注册');

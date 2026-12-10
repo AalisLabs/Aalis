@@ -50,8 +50,8 @@ describe('persona 合成回合的会话类型取会话记下的聊天窗口', ()
       getConnections: () => [],
       sendMessage: async () => {},
     } as never);
-    await app.plugin(sessionManagerPlugin);
-    await app.plugin(personaPlugin, { timeInjection: false });
+    await app.plugins.register(sessionManagerPlugin);
+    await app.plugins.register(personaPlugin, { timeInjection: false });
     expect(app.plugins.getPlugin(personaPlugin.name)?.state, 'persona 未激活').toBe('active');
     const found = host.services.use.get(persona);
     if (!found) throw new Error('persona 服务未就绪');

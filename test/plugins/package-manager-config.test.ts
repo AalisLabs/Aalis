@@ -15,7 +15,7 @@ it('宿主不提供 host-paths 时不激活，不回落到工作目录操作包'
   caps.provide.use(defineService<object>('process'), { execFile, readExternalFile });
   try {
     await registerNetwork(app);
-    await app.plugin(plugin);
+    await app.plugins.register(plugin);
     await pluginsSettled(app);
     expect(app.plugins.getPlugin(plugin.name)?.state).toBe('pending');
     expect(caps.services.use.get(packageManager)).toBeUndefined();

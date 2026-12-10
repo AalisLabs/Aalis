@@ -36,9 +36,9 @@ describe('管理动作下依赖方先关完、提供者才开始关', () => {
   async function scenario(action: 'reload' | 'unload' | 'disable', target: string) {
     const app = world();
     const log: string[] = [];
-    await app.plugin(memPlugin(log, 'mem', 10));
+    await app.plugins.register(memPlugin(log, 'mem', 10));
     let applies = 0;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'consumer',
         uses: { m: M, lifecycle },
@@ -72,7 +72,7 @@ describe('管理动作下依赖方先关完、提供者才开始关', () => {
       const log: string[] = [];
       let applies = 0;
       let read = (): string => 'NONE';
-      await app.plugin(
+      await app.plugins.register(
         definePlugin({
           name: 'mem',
           uses: { provide, lifecycle },
@@ -82,8 +82,8 @@ describe('管理动作下依赖方先关完、提供者才开始关', () => {
           },
         }),
       );
-      await app.plugin(memPlugin(log, 'mem2'));
-      await app.plugin(
+      await app.plugins.register(memPlugin(log, 'mem2'));
+      await app.plugins.register(
         definePlugin({
           name: 'consumer',
           uses: { m: M, lifecycle },
@@ -111,15 +111,15 @@ describe('管理动作下依赖方先关完、提供者才开始关', () => {
 
   it('unload(选中的提供者)、还有站得住的别家：仍在初始化的依赖方不被拿下，apply 接着跑完（规则 8、10）', async () => {
     const app = world();
-    await app.plugin(memPlugin([], 'mem', 10));
-    await app.plugin(memPlugin([], 'mem2'));
+    await app.plugins.register(memPlugin([], 'mem', 10));
+    await app.plugins.register(memPlugin([], 'mem2'));
     let applies = 0;
     const seen: string[] = [];
     let enter!: () => void;
     const entered = new Promise<void>(resolve => (enter = resolve));
     let release!: () => void;
     const gate = new Promise<void>(resolve => (release = resolve));
-    const registering = app.plugin(
+    const registering = app.plugins.register(
       definePlugin({
         name: 'consumer',
         uses: { m: M, lifecycle },
@@ -176,7 +176,7 @@ describe('管理动作下依赖方先关完、提供者才开始关', () => {
         mk('session-manager', svc.memory),
         mk('storage', ROOT),
       ])
-        await app.plugin(d);
+        await app.plugins.register(d);
       await pluginsSettled(app);
       for (const n of names) applies[n] = 0;
       await app.plugins[action]('storage');
@@ -209,8 +209,10 @@ describe('两个管理动作先后定下要关', () => {
     // c 的清理停在还没放行的 Promise 上：c 关不完，b 也就还没开始关
     const cCleaning = deferred();
     const release = deferred();
-    await app.plugin(definePlugin({ name: 'a', uses: { provide }, apply: ({ provide }) => void provide.use(S, {}) }));
-    await app.plugin(
+    await app.plugins.register(
+      definePlugin({ name: 'a', uses: { provide }, apply: ({ provide }) => void provide.use(S, {}) }),
+    );
+    await app.plugins.register(
       definePlugin({
         name: 'b',
         uses: { s: S, provide, lifecycle },
@@ -220,7 +222,7 @@ describe('两个管理动作先后定下要关', () => {
         },
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'c',
         uses: { t: T, lifecycle },
@@ -260,10 +262,10 @@ describe('两个管理动作先后定下要关', () => {
           if (name === 'a') provide.use(A, {});
         },
       });
-    await app.plugin(provider('a', 0));
+    await app.plugins.register(provider('a', 0));
     // h required 只有 a 提供的 A：h 的清理卡住时，a 已被定下要关、还没开始关，它在 S 上的那一条还在
     let holds = 0;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'h',
         uses: { a: A, lifecycle },
@@ -276,9 +278,9 @@ describe('两个管理动作先后定下要关', () => {
         },
       }),
     );
-    await app.plugin(provider('b', 10));
+    await app.plugins.register(provider('b', 10));
     const seen: string[] = [];
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'c',
         uses: { s: S, lifecycle },
@@ -310,7 +312,7 @@ describe('提供者清理之前，跟随者交接落定', () => {
     const app = world();
     const S = defineService<{ alive: boolean }>('t:handover:s');
     const log: string[] = [];
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'p',
         uses: { provide, lifecycle },
@@ -324,7 +326,7 @@ describe('提供者清理之前，跟随者交接落定', () => {
         },
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'follower',
         uses: { s: optional(S) },
@@ -360,10 +362,10 @@ describe('提供者清理之前，跟随者交接落定', () => {
           });
         },
       });
-    await app.plugin(provider('p', 10));
-    await app.plugin(provider('q', 0));
+    await app.plugins.register(provider('p', 10));
+    await app.plugins.register(provider('q', 0));
     let applies = 0;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'follower',
         uses: { s: S },
@@ -436,10 +438,10 @@ describe('交接逐个驱动跟随者：慢跟随者不阻塞别人，变更通�
     const app = world();
     const log: string[] = [];
     const slow = deferred();
-    await app.plugin(provider(log, 'p'));
-    await app.plugin(follower(log, 'slow', () => slow.promise));
-    await app.plugin(follower(log, 'fast', () => {}));
-    await app.plugin(
+    await app.plugins.register(provider(log, 'p'));
+    await app.plugins.register(follower(log, 'slow', () => slow.promise));
+    await app.plugins.register(follower(log, 'fast', () => {}));
+    await app.plugins.register(
       definePlugin({
         name: 'listener',
         uses: { s: optional(S) },
@@ -463,10 +465,10 @@ describe('交接逐个驱动跟随者：慢跟随者不阻塞别人，变更通�
     const app = world();
     const log: string[] = [];
     const slow = deferred();
-    await app.plugin(provider(log, 'p1'));
-    await app.plugin(follower(log, 'slow', () => slow.promise));
-    await app.plugin(follower(log, 'fast', () => {}));
-    await app.plugin(provider(log, 'p2', 10));
+    await app.plugins.register(provider(log, 'p1'));
+    await app.plugins.register(follower(log, 'slow', () => slow.promise));
+    await app.plugins.register(follower(log, 'fast', () => {}));
+    await app.plugins.register(provider(log, 'p2', 10));
     expect(log).toContain('fast attach p2');
     expect(log).not.toContain('slow attach p2');
     slow.resolve();
@@ -476,11 +478,11 @@ describe('交接逐个驱动跟随者：慢跟随者不阻塞别人，变更通�
   it('跟随者已在切走途中（旧清理还没完成）时卸载旧提供者：提供者等这次清理落定才关（规则 11、12）', async () => {
     const app = world();
     const log: string[] = [];
-    await app.plugin(provider(log, 'p1'));
-    await app.plugin(
+    await app.plugins.register(provider(log, 'p1'));
+    await app.plugins.register(
       follower(log, 'f', () => new Promise<void>(r => setTimeout(r, 20)).then(() => void log.push('f cleanup end'))),
     );
-    await app.plugin(provider(log, 'p2', 10));
+    await app.plugins.register(provider(log, 'p2', 10));
     expect(log).toContain('f cleanup p1 alive=true');
     await app.plugins.unload('p1');
     expect(log.indexOf('f cleanup end')).toBeGreaterThan(-1);
@@ -491,8 +493,8 @@ describe('交接逐个驱动跟随者：慢跟随者不阻塞别人，变更通�
     const app = world();
     const log: string[] = [];
     let unloading: Promise<boolean> | undefined;
-    await app.plugin(provider(log, 'p'));
-    await app.plugin(
+    await app.plugins.register(provider(log, 'p'));
+    await app.plugins.register(
       definePlugin({
         name: 'waiter',
         uses: { s: optional(S) },
@@ -527,9 +529,9 @@ describe('包装型提供者（规则 5、6）', () => {
           provide.use(S, { name: `${name}(${s.use.name})` }, { priority: 10 });
         },
       });
-    await app.plugin(wrapper('w1'));
-    await app.plugin(wrapper('w2'));
-    await app.plugin(
+    await app.plugins.register(wrapper('w1'));
+    await app.plugins.register(wrapper('w2'));
+    await app.plugins.register(
       definePlugin({
         name: 'base',
         uses: { provide },
@@ -560,7 +562,7 @@ describe('归属表条目与原语在同一步里同步撤掉，不等下游交�
     const Q = defineService<object>('t:handover:q');
     const app = world();
     const names = new Set<string>();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'hub',
         uses: { provide },
@@ -574,7 +576,7 @@ describe('归属表条目与原语在同一步里同步撤掉，不等下游交�
         },
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'p',
         uses: { h: hub, provide },
@@ -585,7 +587,7 @@ describe('归属表条目与原语在同一步里同步撤掉，不等下游交�
       }),
     );
     let releaseFollower!: () => void;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'f',
         uses: { q: optional(Q) },

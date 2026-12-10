@@ -80,8 +80,8 @@ async function start() {
     registerGroup: () => () => {},
   } as never);
   await registerNetwork(app);
-  await app.plugin(cronEnginePlugin, {});
-  await app.plugin(subagentPlugin, {});
+  await app.plugins.register(cronEnginePlugin, {});
+  await app.plugins.register(subagentPlugin, {});
   store.setPluginConfig(MCP, { servers: [{ id: 'zz', command: 'aalis-test-missing-mcp-command', enabled: false }] });
   await registerFromDoc(app, store, mcpClientPlugin);
   await pluginsSettled(app);

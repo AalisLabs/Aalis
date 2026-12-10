@@ -28,7 +28,7 @@ describe('管理页不随事件总线下线', () => {
     await registerHubs(app);
     provideMemoryStorage(app);
     await registerNetwork(app);
-    await app.plugin(webuiServerPlugin, { port, host: '127.0.0.1', autoOpen: false });
+    await app.plugins.register(webuiServerPlugin, { port, host: '127.0.0.1', autoOpen: false });
     await waitListening(port);
 
     expect(await app.plugins.disable(eventsPlugin.name)).toBe(true);
@@ -41,7 +41,7 @@ describe('管理页不随事件总线下线', () => {
     cleanups.push(() => app.stop());
     await registerHubs(app);
     provideMemoryStorage(app);
-    await app.plugin(i18nPlugin);
+    await app.plugins.register(i18nPlugin);
 
     expect(await app.plugins.disable(eventsPlugin.name)).toBe(true);
     expect(app.plugins.getPlugin(i18nPlugin.name)?.state).toBe('active');

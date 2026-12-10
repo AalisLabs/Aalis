@@ -62,8 +62,8 @@ async function extract(history: Message[], reply: unknown, facts?: Array<{ id: s
     return { content: JSON.stringify(reply), finishReason: 'stop' as const };
   });
   host.provide.use(llm, { id: 'stub-model', capabilities: ['chat'], chat } as never);
-  await app.plugin(memoryInMemory);
-  await app.plugin(userProfile, { extractEveryNMessages: 1, relationIncrementWitness: 0 });
+  await app.plugins.register(memoryInMemory);
+  await app.plugins.register(userProfile, { extractEveryNMessages: 1, relationIncrementWitness: 0 });
   const stamped = history.map((message, i) => ({ ...message, timestamp: i + 1 }));
   for (const message of stamped) await host.memory.use.saveMessage(SESSION, message);
   if (facts) {

@@ -281,9 +281,9 @@ required 互相等（成环）的几个合成一组：一起等组外的使用�
 
 宿主不拿插件那份绑定。`App` 提供：
 
-- `app.plugin(definition, config?, instanceId?, options?)`：注册定义对象，配置与禁用标记由宿主传入；登记多个就连着调
+- `app.plugins`：插件管理面。`app.plugins.register(definition, config?, instanceId?, options?)` 注册定义对象，配置与禁用标记由宿主传入；登记多个就连着调
 - `app.bind(uses)`：按与插件同一套描述符为**根激活**装配各项选择层（如 `app.bind({ provide }).provide.use(...)`），登记归属根激活、随 App 停止撤回
-- `app.plugins` / `app.logger`
+- `app.logger`
 - `app.stopping`：应用是否已开始停机。插件读不到它，插件关闭时用 `lifecycle` 的 `signal`、`onDispose`
 
 插件拿的是自己激活的绑定，不复用 `app.bind` 的那一份。

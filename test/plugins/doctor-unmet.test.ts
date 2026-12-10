@@ -508,7 +508,7 @@ describe('真的 App：提供者先发布服务、后初始化失败', () => {
         slowUp.resolve();
       },
     });
-    await Promise.all([app.plugin(provider), app.plugin(fast), app.plugin(slow)]);
+    await Promise.all([app.plugins.register(provider), app.plugins.register(fast), app.plugins.register(slow)]);
     await vi.waitFor(() => expect(app.plugins.getPlugin(fast.name)?.state).toBe('pending'));
     const registry = app.bind({ services }).services.use;
     expect(app.plugins.getStatus().map(({ instanceId, state }) => [instanceId, state])).toEqual([

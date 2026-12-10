@@ -94,10 +94,16 @@ async function boot(): Promise<{ app: App; port: number }> {
   provideEvents(app);
   provideMemoryStorage(app);
   apps.push(app);
-  await app.plugin(provider('zz-dynamic', ['m1', 'm2'], true, { m1: DEEP, m2: SWITCH }), {});
-  await app.plugin(provider('zz-static', ['s1'], false), {});
+  await app.plugins.register(provider('zz-dynamic', ['m1', 'm2'], true, { m1: DEEP, m2: SWITCH }), {});
+  await app.plugins.register(provider('zz-static', ['s1'], false), {});
   await registerNetwork(app);
-  await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
+  await app.plugins.register(webuiServer, {
+    port,
+    host: '127.0.0.1',
+    autoOpen: false,
+    tokenMode: 'fixed',
+    fixedToken: TOKEN,
+  });
   await waitListening(port);
   return { app, port };
 }

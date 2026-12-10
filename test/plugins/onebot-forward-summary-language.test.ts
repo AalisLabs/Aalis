@@ -50,7 +50,7 @@ async function expandWith(model: unknown): Promise<string> {
   provideEvents(app);
   apps.push(app);
   provideHostLanguage(app, ['ja-JP']);
-  await app.plugin(i18nPlugin);
+  await app.plugins.register(i18nPlugin);
   const expander = createForwardExpander<null>({
     logger,
     memory: fixedRef<MemoryService>(undefined),

@@ -151,7 +151,7 @@ async function boot(
   host.provide.use(webuiServer, pages.service);
   await provideSchedulerDeps(app, { agent: false });
   await app.plugins.register(toolsPlugin, {});
-  if (withSessionManager) await app.plugin(sessionManagerPlugin);
+  if (withSessionManager) await app.plugins.register(sessionManagerPlugin);
   await app.plugins.register(schedulerPlugin, { jobs });
   const started: string[] = [];
   host.events.use.on('scheduler:job:start', name => void started.push(name));

@@ -81,8 +81,14 @@ async function setup(options: { hub?: boolean } = {}) {
   provideHostPaths(app, home);
   await registerNetwork(app);
   await Promise.all([
-    ...(options.hub === false ? [] : [app.plugin(contributionsPlugin), app.plugin(themePack)]),
-    app.plugin(webuiServerPlugin, { host: '127.0.0.1', port, autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN }),
+    ...(options.hub === false ? [] : [app.plugins.register(contributionsPlugin), app.plugins.register(themePack)]),
+    app.plugins.register(webuiServerPlugin, {
+      host: '127.0.0.1',
+      port,
+      autoOpen: false,
+      tokenMode: 'fixed',
+      fixedToken: TOKEN,
+    }),
   ]);
   await waitListening(port);
   const list = async () => {

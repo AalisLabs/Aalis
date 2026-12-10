@@ -89,9 +89,9 @@ async function start(seed: (at: { global: string; p: string; q: string }) => voi
     q: await project(q),
     plain: (await sm.createSession({}, { createdFrom: 'webui' })).id,
   };
-  await app.plugin(skillSource('zz-pack', { dirs: () => [{ dir: pack }] }));
-  await app.plugin(skillsPlugin, {});
-  await app.plugin(customSkillsPlugin, {});
+  await app.plugins.register(skillSource('zz-pack', { dirs: () => [{ dir: pack }] }));
+  await app.plugins.register(skillsPlugin, {});
+  await app.plugins.register(customSkillsPlugin, {});
   const bound = app.bind({ skills, hooks, sessionSettings, contributions });
   for (const id of Object.values(sessions)) await turn(bound.hooks, id);
   const cards: Judgment[][] = [];

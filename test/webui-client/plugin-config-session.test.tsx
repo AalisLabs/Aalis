@@ -160,7 +160,7 @@ async function boot({
 } = {}) {
   const { app, store } = hostedApp({ plugins: { [NAME]: structuredClone(STORED) } });
   apps.push(app);
-  await app.plugin(modelPlugin('zz-llm', ['m1', 'm2']));
+  await app.plugins.register(modelPlugin('zz-llm', ['m1', 'm2']));
   await registerFromDoc(
     app,
     store,

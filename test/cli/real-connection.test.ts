@@ -42,11 +42,12 @@ async function startInstance() {
   const paths = provideHostPaths(app, home);
   await registerHubs(app);
   provideGateway(app);
-  await app.plugin(memoryInMemoryPlugin);
+  await app.plugins.register(memoryInMemoryPlugin);
   app.bind({ provide }).provide.use(storage, memoryStorage(new Map(), home));
-  for (const definition of [i18nPlugin, sessionManagerPlugin, sessionServerPlugin]) await app.plugin(definition, {});
+  for (const definition of [i18nPlugin, sessionManagerPlugin, sessionServerPlugin])
+    await app.plugins.register(definition, {});
   await registerNetwork(app);
-  await app.plugin(webuiServer, WEBUI);
+  await app.plugins.register(webuiServer, WEBUI);
   const runFile = join(paths.run, 'webui.json');
   return vi.waitFor(
     async () => {

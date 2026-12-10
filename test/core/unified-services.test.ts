@@ -59,7 +59,7 @@ describe('统一服务：第一方和第三方经过相同的容器与消费者�
       { config: Readonly<Record<string, unknown>>; lifecycle: LifecycleCap; viaLookup: LifecycleCap }
     >();
     for (const name of ['left', 'right']) {
-      await app.plugin(
+      await app.plugins.register(
         definePlugin({
           name,
           uses: { config, lifecycle, services, me: optional(me) },
@@ -104,7 +104,7 @@ describe('统一服务：第一方和第三方经过相同的容器与消费者�
     const release = deferred();
     const attached: string[] = [];
     const cleaned: string[] = [];
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'follower',
         uses: { version: optional(version) },
@@ -144,7 +144,7 @@ describe('统一服务：第一方和第三方经过相同的容器与消费者�
     const host = app.bind({ provide, services });
     const unique = defineService<{ value: number }>('__t:exclusive');
     const ordinary = defineService<{ value: number }>('__t:ordinary');
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'exclusive-provider',
         uses: { provide },
@@ -175,7 +175,7 @@ describe('统一服务：第一方和第三方经过相同的容器与消费者�
     const atWithdrawal: string[][] = [];
     const probe = defineService<object>('__t:withdrawal-probe');
     host.provide.use(probe, {});
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'hub-consumer',
         uses: { hub, probe },

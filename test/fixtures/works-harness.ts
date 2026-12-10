@@ -207,12 +207,12 @@ export async function startHarness(): Promise<Harness> {
     }),
   } as never);
 
-  await app.plugin(sitePlugin, {
+  await app.plugins.register(sitePlugin, {
     accountId: fake.accountId,
     projectName: fake.projectName,
     apiToken: fake.token,
     apiBase: fake.url,
   });
-  await app.plugin(reviewPlugin, {});
+  await app.plugins.register(reviewPlugin, {});
   return h;
 }

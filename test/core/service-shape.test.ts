@@ -76,7 +76,7 @@ function world() {
 /** 一个只声明 kv 的插件，交出它的选择层 */
 async function consumer(app: App, name = 'consumer') {
   let selection!: ServiceSelection<Kv>;
-  await app.plugin(
+  await app.plugins.register(
     definePlugin({
       name,
       uses: { kv: optional(kv) },
@@ -112,7 +112,7 @@ describe('业务句柄是活的', () => {
     give('a');
     let kvs!: ServiceSelection<Kv>;
     let applied = 0;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'reader',
         uses: { kv },
@@ -232,7 +232,7 @@ describe('选择层', () => {
     });
     const off = host.provide.use(followed, impl('a'));
     let selection!: ServiceSelection<Kv>;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'lister',
         uses: { followed: optional(followed) },
@@ -301,7 +301,7 @@ describe('选择层', () => {
     give('a');
     give('b', 1);
     let caps!: { kv: ServiceSelection<Kv>; services: ServiceSelection<Services> };
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'mine',
         uses: { kv: optional(kv), services },
@@ -351,7 +351,7 @@ describe('选择层', () => {
     const [a, b] = [hub(), hub()];
     host.provide.use(registry, a, { entryId: 'a' });
     host.provide.use(registry, b, { entryId: 'b' });
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'registrant',
         uses: { registry },
@@ -380,7 +380,7 @@ describe('follow 的句柄钉在挂上的那一条登记', () => {
     const [v1, v2] = [make(), make()];
     const off = host.provide.use(marked, v1, { entryId: 'same' });
     let selection!: ServiceSelection<Marked>;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'follower',
         uses: { marked: optional(marked) },
@@ -415,7 +415,7 @@ describe('follow 的句柄钉在挂上的那一条登记', () => {
       },
     };
     const { app, warns } = world();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'hub',
         uses: { provide },
@@ -423,7 +423,7 @@ describe('follow 的句柄钉在挂上的那一条登记', () => {
       }),
     );
     let held!: Guarded;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'guard',
         uses: { guarded: optional(guarded) },
@@ -446,7 +446,7 @@ describe('follow 的句柄钉在挂上的那一条登记', () => {
     const { app, host, warns } = world();
     const off = host.provide.use(marked, make());
     let selection!: ServiceSelection<Marked>;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'follower',
         uses: { marked: optional(marked) },
@@ -473,7 +473,7 @@ describe('follow 的句柄钉在挂上的那一条登记', () => {
     const gc = runInNewContext('gc') as () => void;
     const { app, host } = world();
     let selection!: ServiceSelection<{ register(item: string): () => void }>;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'registrant',
         uses: { registry: optional(registry) },
@@ -511,7 +511,7 @@ describe('自定义绑定', () => {
     const [a, b] = [hub(), hub()];
     host.provide.use(registry, a, { entryId: 'a' });
     host.provide.use(registry, b, { entryId: 'b' });
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'registrant',
         uses: { registry },
@@ -551,7 +551,7 @@ describe('自定义绑定', () => {
     const model = (tag: string): Chat => ({ tag, chat: req => `${tag}:${req.text}@${req.caller}` });
     host.provide.use(llm, model('a'), { entryId: 'a' });
     let caps!: { llm: ServiceSelection<Chat> };
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'caller',
         uses: { llm },
@@ -573,7 +573,7 @@ describe('缺席与初始化重试', () => {
     const { app, give } = world();
     const offA = give('a', 1);
     give('b');
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'pinned',
         uses: { kv },
@@ -595,7 +595,7 @@ describe('缺席与初始化重试', () => {
     const { app, give } = world();
     give('a');
     let applied = 0;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'followed',
         uses: { kv },
@@ -620,7 +620,7 @@ describe('内置项同样两层', () => {
   it('logger 与 config 的业务句柄在本次激活拆卸后照常可用，不抛错', async () => {
     const { app } = world();
     let caps!: { logger: ServiceSelection<Logger>; config: ServiceSelection<Readonly<Record<string, unknown>>> };
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'late',
         uses: { logger, config, lifecycle },

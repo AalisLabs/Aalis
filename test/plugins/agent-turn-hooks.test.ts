@@ -39,11 +39,11 @@ async function start() {
   apps.push(app);
   await registerHubs(app);
   const recorder: ChatModelRequest[] = [];
-  await app.plugin(createMockLLMPlugin({ responses: [{ content: '好的' }], recorder }));
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(sessionManagerPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(agentPlugin, { systemPrompt: 'test' });
+  await app.plugins.register(createMockLLMPlugin({ responses: [{ content: '好的' }], recorder }));
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
   expect(app.plugins.getPlugin(agentPlugin.name)?.state).toBe('active');
   const host = app.bind({ agent: agentService, hooks, events, memory, contributions });
   const streams: StreamChunkMessage[] = [];
@@ -273,18 +273,18 @@ describe('这次调用的模型窗口', () => {
     const call: ChatModelRequest['messages'][number]['toolCalls'] = [
       { id: 'call-1', type: 'function', function: { name: 'zz_probe', arguments: '{}' } },
     ];
-    await app.plugin(
+    await app.plugins.register(
       createMockLLMPlugin({
         responses: [{ content: null, toolCalls: call }, { content: '好的' }],
         contextLength: 12_345,
       }),
     );
-    await app.plugin(toolsPlugin, {});
-    await app.plugin(memoryInMemoryPlugin);
-    await app.plugin(sessionManagerPlugin);
-    await app.plugin(sessionSettingsPlugin);
-    await app.plugin(messageArchivePlugin, { debugLogs: false });
-    await app.plugin(agentPlugin, { systemPrompt: 'test' });
+    await app.plugins.register(toolsPlugin, {});
+    await app.plugins.register(memoryInMemoryPlugin);
+    await app.plugins.register(sessionManagerPlugin);
+    await app.plugins.register(sessionSettingsPlugin);
+    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+    await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
     const host = app.bind({ agent: agentService, events, contributions, tools });
     const views: PromptContributionView[] = [];
     host.contributions.use.contribute('agent:prompt', {

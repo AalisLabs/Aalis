@@ -61,7 +61,7 @@ describe('拆卸一直等到交给内核的工作落定', () => {
   it('清理不返回：停用一直等，落定后才返回，期间不告警（规则 3、15）', async () => {
     const { app, warnings } = world();
     const gate = deferred();
-    await app.plugin(slowToStop('slow', gate.promise, []));
+    await app.plugins.register(slowToStop('slow', gate.promise, []));
     const disabling = app.plugins.disable('slow');
     expect(await settledAfterAMinute(disabling)).toBe(false);
     expect(warnings).toEqual([]);
@@ -74,7 +74,7 @@ describe('拆卸一直等到交给内核的工作落定', () => {
     const { app, warnings } = world();
     const gate = deferred();
     const events: string[] = [];
-    await app.plugin(slowToStop('slow', gate.promise, events));
+    await app.plugins.register(slowToStop('slow', gate.promise, events));
     const stopping = app.stop();
     expect(await settledAfterAMinute(stopping)).toBe(false);
     expect(warnings).toEqual([]);
@@ -89,7 +89,7 @@ describe('拆卸一直等到交给内核的工作落定', () => {
     const offered = defineService<{ ok: true }>('teardown-waits-offered');
     const host = app.bind({ services });
     const seen: unknown[] = [];
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'offering',
         uses: { lifecycle, provide },
@@ -116,7 +116,7 @@ describe('拆卸一直等到交给内核的工作落定', () => {
     const { app } = world();
     const first = deferred();
     const second = deferred();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'chained',
         uses: { lifecycle },
@@ -146,7 +146,7 @@ describe('同一个 id 的新实例在旧实例的拆卸返回之后才启动', 
     const { app } = world();
     const gate = deferred();
     const events: string[] = [];
-    await app.plugin(slowToStop('slow', gate.promise, events));
+    await app.plugins.register(slowToStop('slow', gate.promise, events));
     const reloading = app.plugins.reload('slow');
     expect(await settledAfterAMinute(reloading)).toBe(false);
     expect(events).toEqual(['apply#1', 'dispose#1:start']);
@@ -160,7 +160,7 @@ describe('同一个 id 的新实例在旧实例的拆卸返回之后才启动', 
     const { app } = world();
     const gate = deferred();
     const events: string[] = [];
-    await app.plugin(slowToStop('slow', gate.promise, events));
+    await app.plugins.register(slowToStop('slow', gate.promise, events));
     const disabling = app.plugins.disable('slow');
     expect(await settledAfterAMinute(disabling)).toBe(false);
     // 旧实例还没关完，起不了：启用不等，当场返回
@@ -179,14 +179,14 @@ describe('同一个 id 的新实例在旧实例的拆卸返回之后才启动', 
     const { app } = world();
     const gate = deferred();
     const events: string[] = [];
-    await app.plugin(slowToStop('slow', gate.promise, events));
+    await app.plugins.register(slowToStop('slow', gate.promise, events));
     const unloading = app.plugins.unload('slow');
     expect(await settledAfterAMinute(unloading)).toBe(false);
-    expect(app.plugin(slowToStop('slow', Promise.resolve(), events))).toBe(false);
+    expect(app.plugins.register(slowToStop('slow', Promise.resolve(), events))).toBe(false);
     expect(events).toEqual(['apply#1', 'dispose#1:start']);
     gate.resolve();
     expect(await unloading).toBe(true);
-    expect(await app.plugin(slowToStop('slow', Promise.resolve(), events))).toBe(true);
+    expect(await app.plugins.register(slowToStop('slow', Promise.resolve(), events))).toBe(true);
     expect(events).toEqual(['apply#1', 'dispose#1:start', 'dispose#1:end', 'apply#1']);
     expect(app.plugins.getPlugin('slow')?.state).toBe('active');
     await app.stop();

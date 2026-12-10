@@ -505,7 +505,7 @@ describe('plugin-hooks：登记表的两种上报经本插件的日志器告警'
     };
     const app = new App({ logger });
     try {
-      await app.plugin(hooksPlugin);
+      await app.plugins.register(hooksPlugin);
       const member = (name: string, handler: (next: () => Promise<void>) => Promise<void>) =>
         definePlugin({
           name,
@@ -517,14 +517,14 @@ describe('plugin-hooks：登记表的两种上报经本插件的日志器告警'
             );
           },
         });
-      await app.plugin(
+      await app.plugins.register(
         member('zz-a-twice', async next => {
           await next();
           void next();
         }),
       );
-      await app.plugin(member('zz-b-stalled', async () => {}));
-      await app.plugin(member('zz-c-after', next => next()));
+      await app.plugins.register(member('zz-b-stalled', async () => {}));
+      await app.plugins.register(member('zz-c-after', next => next()));
       const host = app.bind({ hooks });
       expect(await host.hooks.use.run('zz:warned' as never, {} as never, undefined, { warnOnStall: true })).toBe(false);
       expect(warns).toEqual([

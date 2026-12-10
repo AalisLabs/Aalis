@@ -114,18 +114,18 @@ async function boot({
       ? { content: String(request.messages.at(-1)?.content) }
       : (decide?.(request, n) ?? { content: `回${n}` }),
   );
-  await app.plugin(stepModelPlugin(model));
-  await app.plugin(sessionValuesPlugin({}));
-  await app.plugin(toolsPlugin, { enabledToolGroups: [] });
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(agentPlugin, {
+  await app.plugins.register(stepModelPlugin(model));
+  await app.plugins.register(sessionValuesPlugin({}));
+  await app.plugins.register(toolsPlugin, { enabledToolGroups: [] });
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(agentPlugin, {
     systemPrompt: 'test',
     ...(whileBusy && { whileBusy }),
     ...(historyLimit !== undefined && { historyLimit }),
   });
-  await app.plugin(gatewayPlugin);
-  if (summary) await app.plugin(memorySummaryPlugin);
+  await app.plugins.register(gatewayPlugin);
+  if (summary) await app.plugins.register(memorySummaryPlugin);
   /** 向量存储里的各条 */
   const vectors: Array<{ vector: number[]; metadata: Record<string, unknown> }> = [];
   if (vector) {
@@ -144,7 +144,7 @@ async function boot({
       clear: async () => void vectors.splice(0),
       save: async () => {},
     });
-    await app.plugin(memoryVectorPlugin, {
+    await app.plugins.register(memoryVectorPlugin, {
       search: { topK: vector.topK, timeWeight: 0 },
       contextExpand: { window: vector.window },
     });

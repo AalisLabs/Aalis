@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ConfigDocument } from '../../packages/api-host-config/src/index.js';
-import { App, type Logger } from '../../packages/core/src/index.js';
+import { App, type Logger, type PluginDefinition } from '../../packages/core/src/index.js';
 import {
   type ConfigProvider,
   type ConfigStore,
@@ -67,11 +67,11 @@ export function hostedApp(
 export function registerFromDoc(
   app: App,
   store: ConfigStore,
-  definition: Parameters<App['plugin']>[0],
+  definition: PluginDefinition,
   instanceId = definition.name,
 ): false | Promise<true> {
   const { config } = store.resolvePluginConfig(instanceId, definition.configSchema);
-  return app.plugin(definition, config, instanceId, {
+  return app.plugins.register(definition, config, instanceId, {
     disabled: store.isPluginDisabled(instanceId),
   });
 }

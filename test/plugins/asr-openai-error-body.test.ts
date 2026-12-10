@@ -31,7 +31,7 @@ it('应答不是 2xx：报错里的响应体截到 200 字', async () => {
   const app = new App({ logger: silentLogger() });
   apps.push(app);
   await registerNetwork(app);
-  await app.plugin(asrOpenai, { apiKey: 'k', baseUrl: 'https://gw.invalid/v1' });
+  await app.plugins.register(asrOpenai, { apiKey: 'k', baseUrl: 'https://gw.invalid/v1' });
   const service = app.bind({ asr }).asr.use;
 
   await expect(service.transcribe({ attachment: AUDIO })).rejects.toThrow(

@@ -134,7 +134,7 @@ async function start(extra: PluginDefinition[], { model = false } = {}) {
     webui: { marketplaceRegistry: await fakeRegistry() },
     declared: DECLARED,
   });
-  for (const definition of extra) await app.plugin(definition, {});
+  for (const definition of extra) await app.plugins.register(definition, {});
   await pluginsSettled(app);
   await waitListening(port);
   return { app, origin: `http://127.0.0.1:${port}` };
@@ -246,8 +246,8 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     );
     // 慢启动的 apply 停在闸上、放行之后才提供服务：这次登记要等它返回才落定，不 await；耐心在等它启动。
     const registering = Promise.all([
-      stack.app.plugin(slow, {}),
-      stack.app.plugin(probe('zz-onboard-patient', '耐心', [], ['zz-onboard-slow-svc']), {}),
+      stack.app.plugins.register(slow, {}),
+      stack.app.plugins.register(probe('zz-onboard-patient', '耐心', [], ['zz-onboard-slow-svc']), {}),
     ]);
     await entered.promise;
     const { page, problems } = await openWebui(e2e.browser, stack.origin, viewport, cleanups, '/health');
@@ -316,6 +316,6 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
 /** 换掉记忆后端：卸掉内存记忆，换上一个激活就失败的 */
 async function replaceMemory(app: App) {
   await app.plugins.unload('@aalis/plugin-memory-inmemory');
-  await app.plugin(broken('zz-onboard-memory', '坏的记忆', [memory.name], '打不开数据库'), {});
+  await app.plugins.register(broken('zz-onboard-memory', '坏的记忆', [memory.name], '打不开数据库'), {});
   await pluginsSettled(app);
 }

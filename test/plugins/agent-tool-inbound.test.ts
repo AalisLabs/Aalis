@@ -62,13 +62,13 @@ async function observedAgentTurn(incoming: IncomingMessage) {
     content: null,
     toolCalls: [{ id: 'call-1', type: 'function', function: { name: PROBE, arguments: '{}' } }],
   };
-  await app.plugin(createMockLLMPlugin({ responses: [callProbe, { content: 'done' }] }));
-  await app.plugin(toolsPlugin, {});
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(sessionManagerPlugin);
-  await app.plugin(sessionSettingsPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(agentPlugin, { systemPrompt: 'test' });
+  await app.plugins.register(createMockLLMPlugin({ responses: [callProbe, { content: 'done' }] }));
+  await app.plugins.register(toolsPlugin, {});
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(sessionSettingsPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
   for (const name of [toolsPlugin.name, agentPlugin.name]) {
     expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
   }
@@ -177,13 +177,13 @@ describe('ToolCallContext.inbound：其他调用方不填写', () => {
     const app = new App({ logger: silentLogger() });
     apps.push(app);
     await registerHubs(app);
-    await app.plugin(toolsPlugin, {});
+    await app.plugins.register(toolsPlugin, {});
     // 工具注册表必需会话设置：替身，各会话没有自己的值
-    await app.plugin(sessionValuesPlugin({}));
-    await app.plugin(cronEnginePlugin, {});
+    await app.plugins.register(sessionValuesPlugin({}));
+    await app.plugins.register(cronEnginePlugin, {});
     // tool 节点在编排的锚会话里调：要会话管理
-    await app.plugin(memoryInMemoryPlugin, {});
-    await app.plugin(sessionManagerPlugin, {});
+    await app.plugins.register(memoryInMemoryPlugin, {});
+    await app.plugins.register(sessionManagerPlugin, {});
     const host = app.bind({ tools, provide });
     host.provide.use(storage, { ...memoryStorage(new Map()), resolveLocalPath: async (uri: string) => `/zz/${uri}` });
     host.provide.use(reach, { forCall: async () => ({ require: async () => ({ allowed: true }) }) } as never);
@@ -196,7 +196,7 @@ describe('ToolCallContext.inbound：其他调用方不填写', () => {
       },
       policy: OPEN,
     });
-    await app.plugin(subagentPlugin, {});
+    await app.plugins.register(subagentPlugin, {});
     await pluginsSettled(app);
     for (const name of [toolsPlugin.name, cronEnginePlugin.name, sessionManagerPlugin.name, subagentPlugin.name]) {
       expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');

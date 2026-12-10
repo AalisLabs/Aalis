@@ -645,7 +645,7 @@ describe('与内存后端逐项对照', () => {
   ])('随机的写入（时间戳有重的、有晚到的）、归档、改与删之后，各种读法与内存后端相同；另开一个实例只从文件读也相同（种子 %i）', async seed => {
     const { mem, dir } = await open({ rangeQueryLimit: 5 });
     const ref = new App({ logger: silentLogger() });
-    await ref.plugin(memoryInMemory, { rangeQueryLimit: 5 });
+    await ref.plugins.register(memoryInMemory, { rangeQueryLimit: 5 });
     const expected = ref.bind({ services }).services.use.get(memory) as MemoryService;
     let state = seed;
     /** 0 到 n-1 的伪随机整数 */

@@ -37,7 +37,7 @@ async function namesAfterProviderDown(declaration: string): Promise<string[]> {
       caps.commands.use.command(declaration, 'x').action(async () => 'ok');
     },
   });
-  await app.plugin(probe);
+  await app.plugins.register(probe);
   const state = app.plugins.getPlugin(probe.name)?.state;
   if (state !== 'active') throw new Error(`探针 "${probe.name}" 未激活（state=${state}）`);
 

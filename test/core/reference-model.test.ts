@@ -321,12 +321,12 @@ function run(sc: Scenario): Promise<string[]> {
     const first = plugins.filter((_, i) => !held.includes(i)).map(([base]) => base);
     if (sc.load === 'serial') {
       for (const { definition, desc } of first) {
-        manage(() => app.plugin(definition));
+        manage(() => app.plugins.register(definition));
         model.register([desc]);
         await settled(`装载 ${desc.id} 之后`);
       }
     } else {
-      manage(() => Promise.all(first.map(({ definition }) => app.plugin(definition))));
+      manage(() => Promise.all(first.map(({ definition }) => app.plugins.register(definition))));
       model.register(first.map(({ desc }) => desc));
       if (sc.load === 'batch') await settled('装载之后');
     }
@@ -356,7 +356,7 @@ function run(sc: Scenario): Promise<string[]> {
         continue;
       }
       if (action === 'late') {
-        manage(() => app.plugin(plugins[target][0].definition));
+        manage(() => app.plugins.register(plugins[target][0].definition));
         model.register([descs[target]]);
       } else if (action === 'redefine') {
         const next = plugins[target][1 - current[target]];
@@ -403,7 +403,7 @@ function run(sc: Scenario): Promise<string[]> {
     // 停机一开始，各种管理动作就一律被拒：返回 false，不改状态（状态在下面与模型比），也不换定义
     const kept = app.plugins.getPlugin('p0')?.definition;
     const refused = await Promise.all([
-      app.plugin(latecomer),
+      app.plugins.register(latecomer),
       app.plugins.unload('p0'),
       app.plugins.enable('p0'),
       app.plugins.disable('p0'),

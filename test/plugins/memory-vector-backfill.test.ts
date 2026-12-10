@@ -232,8 +232,8 @@ async function start(f: Fakes, opts: { sessions?: string[]; indexing?: Record<st
   host.provide.use(memory, f.memory.service);
   const { sessions } = opts;
   if (sessions) host.provide.use(sessionManager, { listSessions: () => sessions.map(id => ({ id })) } as never);
-  await app.plugin(sessionValuesPlugin({}));
-  await app.plugin(memoryVector, { indexing: opts.indexing ?? { concurrency: 1, maxQueueSize: 10 } });
+  await app.plugins.register(sessionValuesPlugin({}));
+  await app.plugins.register(memoryVector, { indexing: opts.indexing ?? { concurrency: 1, maxQueueSize: 10 } });
   if (app.plugins.getPlugin(memoryVector.name)?.state !== 'active') throw new Error('向量记忆未激活');
   const bus = host.events.use;
   const archive = {

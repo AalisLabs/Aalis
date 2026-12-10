@@ -126,7 +126,7 @@ async function withStub(
     ...extra,
   };
   app.bind({ provide }).provide.use(platform, adapter);
-  await app.plugin(toolOnebot);
+  await app.plugins.register(toolOnebot);
   return { call, actions, targets };
 }
 
@@ -826,7 +826,7 @@ describe('会话管理不在', () => {
       callActionAs: async () => ({ message_type: 'group', group_id: 20002, message: '<群里的原文>' }),
     };
     app.bind({ provide }).provide.use(platform, adapter);
-    await app.plugin(toolOnebot);
+    await app.plugins.register(toolOnebot);
     const refused = await Promise.resolve(call('onebot_get_msg', { message_id: '1' })).then(
       () => undefined,
       (err: Error) => err.message,
@@ -987,12 +987,12 @@ async function withAdapter(
   host.events.use.on('inbound:message', msg => void inbound.push(msg));
   await registerNetwork(app);
   await Promise.all([
-    app.plugin(memoryInMemory),
-    app.plugin(onebotPlugin, {
+    app.plugins.register(memoryInMemory),
+    app.plugins.register(onebotPlugin, {
       connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol: 'v11', selfId: SELF }],
       ...opts.config,
     }),
-    app.plugin(toolOnebot),
+    app.plugins.register(toolOnebot),
   ]);
   await until(() => actions.some(a => a.action === 'get_login_info'));
   const push = (event: Record<string, unknown>) =>
@@ -1015,7 +1015,7 @@ describe('处理申请：按账号找所属实例，要的只是处理申请的�
       sendMessage: async () => {},
       ...methods,
     } as never);
-    await app.plugin(toolOnebot);
+    await app.plugins.register(toolOnebot);
     return call;
   }
 

@@ -375,9 +375,9 @@ describe('存放', () => {
     await registerHubs(app);
     const host = app.bind({ provide, sessionManager, sessionSettings });
     host.provide.use(memory, fakeMemory() as never);
-    await app.plugin(sessionManagerPlugin);
-    await app.plugin(sessionSettingsPlugin);
-    await app.plugin(a.definition, { persona: '<插件配置>' });
+    await app.plugins.register(sessionManagerPlugin);
+    await app.plugins.register(sessionSettingsPlugin);
+    await app.plugins.register(a.definition, { persona: '<插件配置>' });
     const admin = host.sessionSettings.use;
     const { id } = await host.sessionManager.use.createSession({}, { createdFrom: 'webui' });
     const item = { plugin: 'zz-a', key: 'persona', value: '<值>' };

@@ -83,17 +83,17 @@ async function boot({
   pages = pageHost();
   setup.provide.use(webuiServer, pages.service);
   const model = new StepModel((_request, n) => ({ content: `回${n}` }));
-  await app.plugin(stepModelPlugin(model));
-  await app.plugin(sessionValuesPlugin({ [where.sessionId]: { enabledToolGroups: ['skills'], ...policy } }));
-  await app.plugin(toolsPlugin, {});
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(gatewayPlugin);
-  await app.plugin(commandsPlugin);
-  if (policy) await app.plugin(triggerPolicyPlugin, {});
-  await app.plugin(skillSource('zz-pack', { dirs: () => [{ dir }] }));
-  await app.plugin(skillsPlugin, {});
-  await app.plugin(agentPlugin, { systemPrompt: 'test' });
+  await app.plugins.register(stepModelPlugin(model));
+  await app.plugins.register(sessionValuesPlugin({ [where.sessionId]: { enabledToolGroups: ['skills'], ...policy } }));
+  await app.plugins.register(toolsPlugin, {});
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(gatewayPlugin);
+  await app.plugins.register(commandsPlugin);
+  if (policy) await app.plugins.register(triggerPolicyPlugin, {});
+  await app.plugins.register(skillSource('zz-pack', { dirs: () => [{ dir }] }));
+  await app.plugins.register(skillsPlugin, {});
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
   for (const p of [gatewayPlugin, commandsPlugin, skillsPlugin, agentPlugin]) {
     expect(app.plugins.getPlugin(p.name)?.state, `${p.name} 未激活`).toBe('active');
   }

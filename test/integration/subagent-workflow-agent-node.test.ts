@@ -75,17 +75,17 @@ async function boot() {
     gatewayPlugin,
     agentPlugin,
   ]) {
-    await app.plugin(plugin, {});
+    await app.plugins.register(plugin, {});
   }
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
   const files: MemoryFiles = new Map();
   const root = app.bind({ provide }).provide;
   root.use(storage, { ...memoryStorage(files), resolveLocalPath: async (uri: string) => `/zz/${uri}` });
   root.use(authority, { authorize: () => null, meetsLevel: () => true } as never);
   root.use(reach, allowAll);
-  await app.plugin(flowControlPlugin, {});
-  await app.plugin(cronEnginePlugin, {});
-  await app.plugin(subagentPlugin, {});
+  await app.plugins.register(flowControlPlugin, {});
+  await app.plugins.register(cronEnginePlugin, {});
+  await app.plugins.register(subagentPlugin, {});
   await pluginsSettled(app);
   for (const plugin of [gatewayPlugin, agentPlugin, flowControlPlugin, subagentPlugin]) {
     expect(app.plugins.getPlugin(plugin.name)?.state, plugin.name).toBe('active');

@@ -54,7 +54,7 @@ describe('初始化期间 required 依赖消失', () => {
     const live = new Set<number>();
     const cleaned: number[] = [];
     let applies = 0;
-    const registering = app.plugin(
+    const registering = app.plugins.register(
       definePlugin({
         name: 'consumer',
         uses: { dependency, provide, lifecycle },
@@ -106,7 +106,7 @@ describe('初始化期间 required 依赖消失', () => {
     let off = host.provide.use(dependency, { value: 1 });
     const trace: string[] = [];
     let applies = 0;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'consumer',
         uses: { dependency, lifecycle },
@@ -141,7 +141,7 @@ describe('初始化期间 required 依赖消失', () => {
     const off = host.provide.use(dependency, { value: 1 });
     const trace: string[] = [];
     let applies = 0;
-    const registering = app.plugin(
+    const registering = app.plugins.register(
       definePlugin({
         name: 'consumer',
         uses: { dependency, lifecycle },
@@ -188,7 +188,7 @@ describe('初始化期间 required 依赖消失', () => {
     }
     const off = host.provide.use(dependency, { value: 1 });
     let applies = 0;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'consumer',
         uses: { dependency, maybe: optional(dependency) },
@@ -223,7 +223,7 @@ describe('初始化期间 required 依赖消失', () => {
     const off = host.provide.use(dependency, { value: 1 });
     let stale: unknown;
     let applies = 0;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'consumer',
         uses: { dependency },
@@ -250,7 +250,7 @@ describe('初始化期间 required 依赖消失', () => {
     const { app, host, errors, debugs } = world();
     let off = host.provide.use(dependency, { value: 1 });
     let attempts = 0;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'consumer',
         uses: { dependency },
@@ -286,7 +286,7 @@ describe('初始化期间 required 依赖消失', () => {
     const off = host.provide.use(dependency, { value: 1 });
     let applies = 0;
     let cleaned = 0;
-    const registering = app.plugin(
+    const registering = app.plugins.register(
       definePlugin({
         name: 'consumer',
         uses: { dependency, lifecycle },

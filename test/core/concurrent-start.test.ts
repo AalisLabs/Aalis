@@ -50,15 +50,15 @@ describe('插件各自启动', () => {
   it('互不相干的同时初始化：一个不返回，别的照常起来，登记只等自己这一件（规则 6、15）', async () => {
     const app = world();
     const hold = gate();
-    void app.plugin(definePlugin({ name: 'stuck', apply: () => hold.promise }));
-    expect(await app.plugin(definePlugin({ name: 'free', apply() {} }))).toBe(true);
+    void app.plugins.register(definePlugin({ name: 'stuck', apply: () => hold.promise }));
+    expect(await app.plugins.register(definePlugin({ name: 'free', apply() {} }))).toBe(true);
     expect(states(app, 'stuck', 'free')).toBe('stuck:activating free:active');
   });
 
   it('一个卡住只挡住必需它的；它起来之后必需方跟着起（规则 6、15）', async () => {
     const app = world();
     const hold = gate();
-    void app.plugin(
+    void app.plugins.register(
       definePlugin({
         name: 'provider',
         uses: { provide },
@@ -69,8 +69,8 @@ describe('插件各自启动', () => {
       }),
     );
     // 条件没成立的登记不等：当场返回
-    expect(await app.plugin(definePlugin({ name: 'needs', uses: { s: S }, apply() {} }))).toBe(true);
-    await app.plugin(definePlugin({ name: 'free', apply() {} }));
+    expect(await app.plugins.register(definePlugin({ name: 'needs', uses: { s: S }, apply() {} }))).toBe(true);
+    await app.plugins.register(definePlugin({ name: 'free', apply() {} }));
     expect(states(app, 'provider', 'needs', 'free')).toBe('provider:activating needs:pending free:active');
     hold.resolve();
     await pluginsSettled(app);
@@ -81,7 +81,7 @@ describe('插件各自启动', () => {
     const app = world();
     const host = app.bind({ provide });
     let applied = 0;
-    void app.plugin(definePlugin({ name: 'needs-both', uses: { s: S, t: T }, apply: () => void applied++ }));
+    void app.plugins.register(definePlugin({ name: 'needs-both', uses: { s: S, t: T }, apply: () => void applied++ }));
     // 后声明的先到：还缺先声明的那个
     let offT = host.provide.use(T, { call: () => 'host' });
     await turn();
@@ -108,7 +108,7 @@ describe('插件各自启动', () => {
     const app = world();
     const host = app.bind({ provide });
     let applied = 0;
-    void app.plugin(definePlugin({ name: 'waits', uses: { s: S }, apply: () => void applied++ }));
+    void app.plugins.register(definePlugin({ name: 'waits', uses: { s: S }, apply: () => void applied++ }));
     await turn();
     await app.plugins.disable('waits');
     let off = host.provide.use(S, { call: () => 'host' });
@@ -128,7 +128,7 @@ describe('插件各自启动', () => {
     const app = world();
     const hold = gate();
     let seen: string | undefined;
-    void app.plugin(
+    void app.plugins.register(
       definePlugin({
         name: 'provider',
         uses: { provide },
@@ -138,7 +138,7 @@ describe('插件各自启动', () => {
         },
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'needs',
         uses: { s: S },
@@ -157,7 +157,7 @@ describe('插件各自启动', () => {
     const rolledBack = gate();
     const needsClosing = gate();
     const order: string[] = [];
-    const providing = app.plugin(
+    const providing = app.plugins.register(
       definePlugin({
         name: 'provider',
         uses: { provide, lifecycle },
@@ -172,7 +172,7 @@ describe('插件各自启动', () => {
         },
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'needs',
         uses: { s: S, lifecycle },
@@ -214,7 +214,7 @@ describe('插件各自启动', () => {
       },
     });
     // waiter 必需 S，在 apply 里等 failing 的登记返回
-    const waiting = app.plugin(
+    const waiting = app.plugins.register(
       definePlugin({
         name: 'waiter',
         uses: { s: S, plugins: pluginsService },
@@ -222,7 +222,7 @@ describe('插件各自启动', () => {
       }),
     );
     // bridge 必需 failing 发布的 T、发布 S：宿主撤回 S 之后，waiter 只靠它站着
-    void app.plugin(
+    void app.plugins.register(
       definePlugin({
         name: 'bridge',
         uses: { t: T, provide },
@@ -248,7 +248,7 @@ describe('插件各自启动', () => {
     const signals: AbortSignal[] = [];
     const hold = gate();
     const entered = deferred();
-    void app.plugin(
+    void app.plugins.register(
       definePlugin({
         name: 'needs',
         uses: { t: T, lifecycle },
@@ -283,7 +283,7 @@ describe('插件各自启动', () => {
     const app = world();
     const hold = gate();
     let returned = false;
-    const registering = app.plugin(
+    const registering = app.plugins.register(
       definePlugin({
         name: 'held',
         uses: { lifecycle },
@@ -314,14 +314,14 @@ describe('插件各自启动', () => {
     const hold = gate();
     let quick = 0;
     // 彼此没有依赖的同时关：quick 关完就放开，slow-close 的清理卡着
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'slow-close',
         uses: { t: T, lifecycle },
         apply: ({ lifecycle }) => void lifecycle.use.onDispose(() => hold.promise),
       }),
     );
-    await app.plugin(definePlugin({ name: 'quick', uses: { t: T }, apply: () => void quick++ }));
+    await app.plugins.register(definePlugin({ name: 'quick', uses: { t: T }, apply: () => void quick++ }));
     off();
     await turn();
     expect(states(app, 'quick', 'slow-close')).toBe('quick:pending slow-close:deactivating');
@@ -344,7 +344,7 @@ describe('插件各自启动', () => {
     let armed = false;
     // first 与 again 彼此没有依赖，同时关。first 开始关、取消信号断开的那一刻服务回来（排上一次评估），again 又被要求重启：
     // 这时 again 的旧激活还在关。重启并进这一次关闭，旧激活关完才起新的，只起一次
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'first',
         uses: { t: T, lifecycle },
@@ -358,7 +358,7 @@ describe('插件各自启动', () => {
         },
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'again',
         uses: { t: T, lifecycle },
@@ -383,7 +383,7 @@ describe('插件各自启动', () => {
     const app = world();
     const host = app.bind({ provide });
     let off = host.provide.use(T, { call: () => 'host' });
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'middle',
         uses: { provide, t: T },
@@ -403,8 +403,8 @@ describe('插件各自启动', () => {
           withdrawn = true;
         },
       });
-    void app.plugin(user('one'));
-    void app.plugin(user('other'));
+    void app.plugins.register(user('one'));
+    void app.plugins.register(user('other'));
     await pluginsSettled(app);
     expect(states(app, 'middle', 'one', 'other')).toBe('middle:pending one:pending other:pending');
     expect(seen).toEqual(['middle(host)']);
@@ -421,12 +421,14 @@ describe('插件各自启动', () => {
     // 发布后当场撤回：每起一个，容器就多记一次撤回
     const flicker = (name: string) =>
       definePlugin({ name, uses: { provide }, apply: ({ provide }) => void provide.use(T, { call: () => name })() });
-    for (const name of ['first', 'second']) void app.plugin(flicker(name));
+    for (const name of ['first', 'second']) void app.plugins.register(flicker(name));
     let returned = false;
-    const registering = accepted(app.plugin(definePlugin({ name: 'last', apply: () => hold.promise }))).then(() => {
-      returned = true;
-    });
-    for (const name of ['third', 'fourth']) void app.plugin(flicker(name));
+    const registering = accepted(app.plugins.register(definePlugin({ name: 'last', apply: () => hold.promise }))).then(
+      () => {
+        returned = true;
+      },
+    );
+    for (const name of ['third', 'fourth']) void app.plugins.register(flicker(name));
     await turn();
     expect(state(app, 'last')).toBe('activating');
     expect(returned).toBe(false);
@@ -442,7 +444,7 @@ describe('插件各自启动', () => {
     const offT = host.provide.use(T, { call: () => 'host' });
     const offU = host.provide.use(U, { call: () => 'host' });
     // leaving 还在初始化；它必需的 T 一撤回就被拿下，监听里撤掉 bridge 必需的 U
-    void app.plugin(
+    void app.plugins.register(
       definePlugin({
         name: 'leaving',
         uses: { t: T, lifecycle },
@@ -452,7 +454,7 @@ describe('插件各自启动', () => {
         },
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'bridge',
         uses: { u: U, provide },
@@ -461,7 +463,7 @@ describe('插件各自启动', () => {
     );
     let applied = 0;
     // late 先记下待判，再撤回 T：评估拿下 leaving 之后紧接着判的就是 late
-    void app.plugin(definePlugin({ name: 'late', uses: { s: S }, apply: () => void applied++ }));
+    void app.plugins.register(definePlugin({ name: 'late', uses: { s: S }, apply: () => void applied++ }));
     offT();
     await pluginsSettled(app);
     expect(states(app, 'leaving', 'bridge', 'late')).toBe('leaving:pending bridge:pending late:pending');
@@ -471,7 +473,7 @@ describe('插件各自启动', () => {
   it('管理动作的拆卸进行期间，别的插件照常起（规则 6、15）', async () => {
     const app = world();
     const hold = gate();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'slow-close',
         uses: { lifecycle },
@@ -482,7 +484,7 @@ describe('插件各自启动', () => {
     const disabling = accepted(app.plugins.disable('slow-close')).then(() => {
       disabled = true;
     });
-    await app.plugin(definePlugin({ name: 'other', apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'other', apply() {} }));
     expect(state(app, 'other')).toBe('active');
     expect(disabled).toBe(false);
     hold.resolve();
@@ -493,7 +495,7 @@ describe('插件各自启动', () => {
   it('对正在关的插件再停用一次：等同一次关闭做完（规则 15）', async () => {
     const app = world();
     const hold = gate();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'slow-close',
         uses: { lifecycle },
@@ -516,8 +518,8 @@ describe('插件各自启动', () => {
     const app = world();
     const off = app.bind({ provide }).provide.use(T, { call: () => 'host' });
     const hold = gate();
-    await app.plugin(definePlugin({ name: 'a', apply() {} }));
-    await app.plugin(
+    await app.plugins.register(definePlugin({ name: 'a', apply() {} }));
+    await app.plugins.register(
       definePlugin({
         name: 'x',
         uses: { t: T, lifecycle },
@@ -537,7 +539,7 @@ describe('插件各自启动', () => {
   it('对正在初始化的插件再启用一次：等它这一次落定（规则 15）', async () => {
     const app = world();
     const hold = gate();
-    void app.plugin(definePlugin({ name: 'slow-start', apply: () => hold.promise }));
+    void app.plugins.register(definePlugin({ name: 'slow-start', apply: () => hold.promise }));
     await turn();
     let enabled = false;
     const enabling = accepted(app.plugins.enable('slow-start')).then(() => {
@@ -553,7 +555,7 @@ describe('插件各自启动', () => {
   it('刚登记、评估还没轮到时启用：等它这一次落定（规则 15）', async () => {
     const app = world();
     const hold = gate();
-    void app.plugin(definePlugin({ name: 'fresh', apply: () => hold.promise }));
+    void app.plugins.register(definePlugin({ name: 'fresh', apply: () => hold.promise }));
     let enabled = false;
     const enabling = accepted(app.plugins.enable('fresh')).then(() => {
       enabled = true;
@@ -569,7 +571,7 @@ describe('插件各自启动', () => {
     const app = world();
     const closing = gate();
     let applies = 0;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'p',
         uses: { lifecycle },
@@ -594,7 +596,7 @@ describe('插件各自启动', () => {
     const app = world();
     let off!: () => void;
     let restore!: () => void;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'root-provider',
         uses: { provide },
@@ -606,7 +608,7 @@ describe('插件各自启动', () => {
         },
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'middle',
         uses: { provide, t: T },
@@ -615,7 +617,9 @@ describe('插件各自启动', () => {
     );
     const seen: string[] = [];
     off();
-    void app.plugin(definePlugin({ name: 'late', uses: { s: S }, apply: ({ s }) => void seen.push(s.use.call()) }));
+    void app.plugins.register(
+      definePlugin({ name: 'late', uses: { s: S }, apply: ({ s }) => void seen.push(s.use.call()) }),
+    );
     await pluginsSettled(app);
     expect(states(app, 'middle', 'late')).toBe('middle:pending late:pending');
     expect(seen).toEqual([]);
@@ -628,7 +632,7 @@ describe('插件各自启动', () => {
   it('别的插件的初始化不返回时，站不住的插件照样被拿下（规则 5、8）', async () => {
     const app = world();
     let off!: () => void;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'base',
         uses: { provide },
@@ -638,16 +642,16 @@ describe('插件各自启动', () => {
       }),
     );
     app.bind({ services }).services.use.prefer(S, 'base', { for: 'wrapper' });
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'wrapper',
         uses: { provide, s: S },
         apply: ({ provide, s }) => void provide.use(S, { call: () => `wrapped(${s.use.call()})` }, { priority: 10 }),
       }),
     );
-    await app.plugin(definePlugin({ name: 'user', uses: { s: S }, apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'user', uses: { s: S }, apply() {} }));
     const hold = gate();
-    void app.plugin(definePlugin({ name: 'stuck', apply: () => hold.promise }));
+    void app.plugins.register(definePlugin({ name: 'stuck', apply: () => hold.promise }));
     await Promise.resolve();
     off();
     // stuck 一直在初始化，等不到「没有正在初始化的插件」：只让出一轮宏任务
@@ -661,14 +665,14 @@ describe('插件各自启动', () => {
     const app = world();
     const closing = gate();
     const entered = deferred();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'slow-close',
         uses: { lifecycle },
         apply: ({ lifecycle }) => void lifecycle.use.onDispose(() => closing.promise),
       }),
     );
-    void app.plugin(
+    void app.plugins.register(
       definePlugin({
         name: 'starting',
         uses: { lifecycle },
@@ -691,7 +695,7 @@ describe('插件各自启动', () => {
   it('停机时还在初始化的插件：取消信号断开的那一刻，它的状态已是正在关；关完是已关闭（规则 2、16、17）', async () => {
     const app = world();
     let seen: string | undefined;
-    void app.plugin(
+    void app.plugins.register(
       definePlugin({
         name: 'starting',
         uses: { lifecycle },
@@ -721,8 +725,8 @@ describe('插件各自启动', () => {
           void app.stop();
         },
       });
-    void app.plugin(stopper('one'));
-    void app.plugin(stopper('other'));
+    void app.plugins.register(stopper('one'));
+    void app.plugins.register(stopper('other'));
     // 先让那次评估跑到：停机是先起的那个的 apply 发起的
     await pluginsSettled(app);
     expect(app.stopping).toBe(true);
@@ -735,7 +739,7 @@ describe('插件各自启动', () => {
     const app = world();
     const starting = gate();
     const closing = gate();
-    void app.plugin(
+    void app.plugins.register(
       definePlugin({
         name: 'p',
         uses: { lifecycle },
@@ -772,8 +776,8 @@ describe('插件各自启动', () => {
       if (opened !== undefined || app.plugins.getStatus().some(entry => entry.state === 'activating')) return;
       opened = states(app, 'provider', 'needs', 'chained');
     });
-    void app.plugin(definePlugin({ name: 'chained', uses: { t: T }, apply: () => Promise.resolve() }));
-    void app.plugin(
+    void app.plugins.register(definePlugin({ name: 'chained', uses: { t: T }, apply: () => Promise.resolve() }));
+    void app.plugins.register(
       definePlugin({
         name: 'needs',
         uses: { s: S, provide },
@@ -783,7 +787,7 @@ describe('插件各自启动', () => {
         },
       }),
     );
-    void app.plugin(
+    void app.plugins.register(
       definePlugin({
         name: 'provider',
         uses: { provide },
@@ -801,7 +805,7 @@ describe('插件各自启动', () => {
   it('状态订阅：在跑的插件初始化返回后隔几个微任务才发布服务（1 至 8 个各试一遍），订阅方读到「没有正在初始化的插件」时，服务已发布的话必需它的已经起来（规则 18）', async () => {
     for (let hops = 1; hops <= 8; hops++) {
       const app = world();
-      void app.plugin(definePlugin({ name: 'needs', uses: { s: S }, apply() {} }));
+      void app.plugins.register(definePlugin({ name: 'needs', uses: { s: S }, apply() {} }));
       await turn();
       let published = false;
       const seen: string[] = [];
@@ -809,7 +813,7 @@ describe('插件各自启动', () => {
         if (app.plugins.getStatus().some(entry => entry.state === 'activating')) return;
         seen.push(`${published ? '已发布' : '未发布'} needs:${state(app, 'needs')}`);
       });
-      void app.plugin(
+      void app.plugins.register(
         definePlugin({
           name: 'late',
           uses: { provide },
@@ -833,7 +837,7 @@ describe('插件各自启动', () => {
   it('状态订阅：重启一个记着失败、回滚已关完的插件，订阅方读到「没有正在初始化的插件」时它已经起来（规则 15、18）', async () => {
     const app = world();
     let applied = 0;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'p',
         apply() {
@@ -856,8 +860,8 @@ describe('插件各自启动', () => {
 
   it('状态订阅的回调里启用已经启用的插件：不改状态，也不引出新的通知（规则 15、18）', async () => {
     const app = world();
-    await app.plugin(definePlugin({ name: 'active', apply() {} }));
-    void app.plugin(definePlugin({ name: 'waits', uses: { s: S }, apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'active', apply() {} }));
+    void app.plugins.register(definePlugin({ name: 'waits', uses: { s: S }, apply() {} }));
     await turn();
     let calls = 0;
     const off = app.plugins.watch(() => {
@@ -866,7 +870,7 @@ describe('插件各自启动', () => {
       void app.plugins.enable('active');
       void app.plugins.enable('waits');
     });
-    await app.plugin(definePlugin({ name: 'other', apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'other', apply() {} }));
     await turn();
     off();
     expect(calls).toBeLessThan(10);
@@ -875,8 +879,8 @@ describe('插件各自启动', () => {
 
   it('状态订阅：前一个订阅方在回调里启用了一个插件，后一个读到「没有正在初始化的插件」时它已经起来（规则 18）', async () => {
     const app = world();
-    await app.plugin(definePlugin({ name: 'x', apply() {} }), {}, undefined, { disabled: true });
-    await app.plugin(definePlugin({ name: 'other', apply: () => Promise.resolve() }), {}, undefined, {
+    await app.plugins.register(definePlugin({ name: 'x', apply() {} }), {}, undefined, { disabled: true });
+    await app.plugins.register(definePlugin({ name: 'other', apply: () => Promise.resolve() }), {}, undefined, {
       disabled: true,
     });
     const seen: string[] = [];

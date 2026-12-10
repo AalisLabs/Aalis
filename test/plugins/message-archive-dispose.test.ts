@@ -32,7 +32,7 @@ async function boot(gated: 'saveMessage' | 'replaceMessageAt') {
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks });
-  await app.plugin(memoryInMemoryPlugin);
+  await app.plugins.register(memoryInMemoryPlugin);
   /** 识图开始了 */
   const describing = deferred<void>();
   host.provide.use(media, {
@@ -44,7 +44,7 @@ async function boot(gated: 'saveMessage' | 'replaceMessageAt') {
         opts?.signal?.addEventListener('abort', () => resolve('一只橘猫'), { once: true });
       }),
   } as never);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
   // 记忆后端的这一种写入：第一次卡在闸上
   const order: string[] = [];
   const gate = deferred<void>();

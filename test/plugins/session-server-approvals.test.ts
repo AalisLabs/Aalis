@@ -133,7 +133,7 @@ async function setup({ chat = false }: { chat?: boolean } = {}) {
   const app = new App({ logger });
   apps.push(app);
   await registerHubs(app);
-  await app.plugin(memoryInMemoryPlugin);
+  await app.plugins.register(memoryInMemoryPlugin);
   const home = mkdtempSync(join(tmpdir(), 'aalis-approvals-'));
   homes.push(home);
   provideHostPaths(app, home);
@@ -148,21 +148,21 @@ async function setup({ chat = false }: { chat?: boolean } = {}) {
   );
   host.provide.use(authority, { isOwner } as never);
   // 卡上的事实按工具定义上声明的展示种类取：登记与系统工具同样声明的空工具
-  await app.plugin(toolsPlugin, {});
+  await app.plugins.register(toolsPlugin, {});
   declareToolSystemDisplays(host.tools.use);
-  await app.plugin(
+  await app.plugins.register(
     adapterPlugin('onebot-a', {
       platform: 'onebot',
       canHandle: id => id.startsWith(`onebot:${SELF}:`),
     }),
   );
-  await app.plugin(sessionManagerPlugin, {});
-  await app.plugin(sessionSettingsPlugin, {});
-  await app.plugin(sessionServerPlugin, {});
+  await app.plugins.register(sessionManagerPlugin, {});
+  await app.plugins.register(sessionSettingsPlugin, {});
+  await app.plugins.register(sessionServerPlugin, {});
   const surfaces: Record<string, ApprovalSurface> = {};
-  await app.plugin(surfacePlugin('@test/webui-surface', 'webui', surfaces));
+  await app.plugins.register(surfacePlugin('@test/webui-surface', 'webui', surfaces));
   const windows: Windows = { got: [], settled: [] };
-  if (chat) await app.plugin(chatSurfacePlugin(surfaces, windows));
+  if (chat) await app.plugins.register(chatSurfacePlugin(surfaces, windows));
   for (const name of [sessionServerPlugin.name, '@test/webui-surface', ...(chat ? ['@test/chat-surface'] : [])]) {
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);
@@ -1117,7 +1117,7 @@ describe('事实与内容哈希', () => {
         });
       },
     });
-    await app.plugin(twin);
+    await app.plugins.register(twin);
     const [system, user] = host.tools.use.getAll().filter(entry => entry.name === 'exec');
     expect(user.exposed).toBe(user.alias);
     const c = await connect();
@@ -1214,7 +1214,7 @@ describe('审计', () => {
     const { app, host, mine, request, audit } = await setup();
     const other: Record<string, ApprovalSurface> = {};
     vi.useRealTimers();
-    await app.plugin(surfacePlugin('@test/other-surface', 'webui', other));
+    await app.plugins.register(surfacePlugin('@test/other-surface', 'webui', other));
     const c = client(host.sessionProtocol.use, { identity: OWNER, surface: other.webui });
     await c.init();
     await c.call('presence/update', { active: true });

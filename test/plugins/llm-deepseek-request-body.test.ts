@@ -47,7 +47,7 @@ async function bodiesOf(config: Record<string, unknown>, request: Partial<ChatMo
   const app = new App({ logger: silentLogger() });
   provideEvents(app);
   await registerNetwork(app);
-  await app.plugin(deepseekPlugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid', ...config });
+  await app.plugins.register(deepseekPlugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid', ...config });
   const model = app.bind({ services }).services.use.get(llm);
   if (!model?.chatStream) throw new Error('llm entry 未注册');
   const full: ChatModelRequest = { messages: [{ role: 'user', content: '在吗' }], ...request };

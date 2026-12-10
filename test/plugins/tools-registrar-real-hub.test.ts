@@ -50,7 +50,7 @@ describe('registrar 接真实 tools 枢纽', () => {
       }
       return off;
     };
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'consumer',
         uses: { tools: optional(tools) },
@@ -105,7 +105,7 @@ describe('registrar 接真实 tools 枢纽', () => {
     };
     wrap(a);
     wrap(b);
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'consumer',
         uses: { tools: optional(tools) },
@@ -131,7 +131,7 @@ describe('registrar 接真实 tools 枢纽', () => {
     const provider = makeToolRegistry(silent);
     provide(tools, provider);
     let bound!: BoundTools;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'tool-consumer',
         uses: { tools },
@@ -168,7 +168,7 @@ describe('registrar 接真实 tools 枢纽', () => {
     const fakeProcess = { execFile: async () => ({ stdout: 'v1', stderr: '', code: 0 }) } as unknown as ProcessService;
     provide(processService, fakeProcess);
     let out = '';
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'runner',
         uses: { tools, process: processService },

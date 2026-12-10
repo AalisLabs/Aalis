@@ -48,7 +48,7 @@ async function storeAndWriter(
   const saved: string[] = [];
   const log: string[] = [];
   const store = defineService<Store>('psa-store');
-  await app.plugin(
+  await app.plugins.register(
     definePlugin({
       name: 'store',
       uses: { provide, lifecycle },
@@ -67,7 +67,7 @@ async function storeAndWriter(
       },
     }),
   );
-  await app.plugin(
+  await app.plugins.register(
     definePlugin({
       name: 'writer',
       uses: { store, lifecycle },
@@ -116,7 +116,7 @@ describe('停机已开始、插件还没开始关', () => {
     const log: string[] = [];
     const store = defineService<Store>('psa-stop-bnc');
     let gen = 0;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'store',
         uses: { provide, lifecycle },
@@ -136,7 +136,7 @@ describe('停机已开始、插件还没开始关', () => {
         },
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'writer',
         uses: { store, lifecycle },
@@ -170,11 +170,11 @@ describe('停机已开始、插件还没开始关', () => {
 
   it('register：返回 false，apply 不执行（规则 16）', async () => {
     const { app, warnings } = capturingApp();
-    await app.plugin(definePlugin({ name: 'p', apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'p', apply() {} }));
     let accepted: boolean | undefined;
     let apply = 0;
     const during = async () => {
-      accepted = await app.plugin(
+      accepted = await app.plugins.register(
         definePlugin({
           name: 'latecomer',
           apply() {

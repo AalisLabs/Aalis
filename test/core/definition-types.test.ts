@@ -108,7 +108,7 @@ describe('uses → apply 的类型推导', () => {
     });
     const app = new App({ logger: silentLogger() });
     apps.push(app);
-    await app.plugin(plugin);
+    await app.plugins.register(plugin);
     const status = app.plugins.getStatus().find(p => p.instanceId === 'typed');
     const kinds = (kind: 'required' | 'optional') => status?.uses.filter(u => u.kind === kind).map(u => u.service);
     // 登记时已写入依赖表；全部服务（含 provide / logger）都计入同一套激活条件。
@@ -132,7 +132,7 @@ describe('uses → apply 的类型推导', () => {
     const bare = definePlugin({ name: 'bare', apply() {} });
     const app = new App({ logger: silentLogger() });
     apps.push(app);
-    await app.plugin(bare);
+    await app.plugins.register(bare);
     expect(app.plugins.getPlugin('bare')?.state).toBe('active');
     expect(app.plugins.getStatus().find(p => p.instanceId === 'bare')?.uses).toEqual([]);
   });

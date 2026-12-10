@@ -79,7 +79,7 @@ async function start(
     },
     dispatchOutbound: async () => {},
   } as never);
-  await app.plugin(commandsPlugin, {});
+  await app.plugins.register(commandsPlugin, {});
   await pluginsSettled(app);
   const sm = host.sessionManager.use;
   const project = dir(join(dirs.user, 'proj'));

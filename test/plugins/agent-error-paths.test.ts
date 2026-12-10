@@ -46,7 +46,7 @@ const OPEN = { level: 0, confirm: false } as const;
  * 不核一下的话「插件根本没跑」会伪装成用例通过。
  */
 async function use(app: App, module: PluginDefinition, config?: Record<string, unknown>): Promise<void> {
-  await app.plugin(module, config);
+  await app.plugins.register(module, config);
   const state = app.plugins.getPlugin(module.name)?.state;
   if (state !== 'active') throw new Error(`插件 ${module.name} 未激活（state=${state}）`);
 }

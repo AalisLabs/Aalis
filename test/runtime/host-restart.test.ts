@@ -61,7 +61,7 @@ describe('createHostRestart', () => {
         handed();
       },
     });
-    await app.plugin(definePlugin({ name: 'p', apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'p', apply() {} }));
 
     const rollback: RestartRollback = { reason: '<来由>', restore: [] };
     restart.restart({ rollback });
@@ -130,7 +130,7 @@ describe('host-restart 服务', () => {
     const { app, restart } = world({ restart: () => void calls++ });
     const seen: boolean[] = [];
     let ask!: () => void;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'asker',
         uses: { restart: optional(hostRestart) },

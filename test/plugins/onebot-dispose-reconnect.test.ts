@@ -71,9 +71,12 @@ async function world(whileClosing: (h: { dropClient: () => void; lines: string[]
   };
   root.platform.follow(() => () => whileClosing({ dropClient, lines }));
   const url = `ws://127.0.0.1:${server.address().port}`;
-  await app.plugin(memoryInMemoryPlugin);
+  await app.plugins.register(memoryInMemoryPlugin);
   await registerNetwork(app);
-  await Promise.all([app.plugin(contributionsPlugin), app.plugin(onebot, { connections: [{ url }] })]);
+  await Promise.all([
+    app.plugins.register(contributionsPlugin),
+    app.plugins.register(onebot, { connections: [{ url }] }),
+  ]);
   expect(app.plugins.getPlugin(onebot.name)?.state).toBe('active');
   await until(() => sockets.length === 1, '适配器连上服务端');
   return { app, lines, dropClient, sockets, server };

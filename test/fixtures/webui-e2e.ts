@@ -224,13 +224,13 @@ export async function webuiStack(options: {
   const port = await freePort();
   // 房间只由平台适配器找或建，这里没有适配器：要房间时内存记忆先启动，在会话管理读表之前把记齐了来源字段的房间记录预置进去
   if (rooms) {
-    await app.plugin(memoryInMemoryPlugin, {});
+    await app.plugins.register(memoryInMemoryPlugin, {});
     await pluginsSettled(app);
     await seedRooms(app.bind({ memory }).memory.use, rooms);
   }
   await Promise.all(
     definitions.map(definition =>
-      app.plugin(
+      app.plugins.register(
         definition,
         definition === webuiServerPlugin
           ? { host: '127.0.0.1', port, autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN, ...webui }

@@ -66,7 +66,7 @@ describe('归属表登记的旧退订句柄（规则 3）', () => {
     const { app, warnings } = world();
     const registry = new HubRegistry();
     app.bind({ provide }).provide.use(hub, registry);
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'self-unsubscribe',
         uses: { hub, lifecycle },
@@ -134,7 +134,7 @@ describe('registrar 换提供者重挂（规则 11）', () => {
     host.provide.use(Registry, first, { entryId: 'prov-1' });
 
     let offB!: () => void;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'consumer',
         uses: { registry: Registry },

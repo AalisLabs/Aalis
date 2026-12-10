@@ -81,8 +81,8 @@ describe('webui-server：开门的时机', () => {
       },
     });
     const loaded = Promise.all([
-      app.plugin(webuiServerPlugin, { port, host: '127.0.0.1', autoOpen: false }),
-      app.plugin(slow),
+      app.plugins.register(webuiServerPlugin, { port, host: '127.0.0.1', autoOpen: false }),
+      app.plugins.register(slow),
     ]);
     await vi.waitFor(() => expect(app.plugins.getPlugin(id)?.state).toBe('active'), { interval: 5 });
     await waitListening(port);
@@ -90,7 +90,7 @@ describe('webui-server：开门的时机', () => {
 
     gate.resolve();
     await loaded;
-    await app.plugin(definePlugin({ name: 'later', apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'later', apply() {} }));
     await pluginsSettled(app);
     await sleep(50);
     expect(said.filter(m => m.startsWith('WebUI 已启动'))).toHaveLength(1);
@@ -116,7 +116,7 @@ describe('webui-server：开门的时机', () => {
     } as StorageService;
     const { app, said } = await instance('info', slowStorage);
     provideHostPaths(app, homeWithClient());
-    const serving = app.plugin(webuiServerPlugin, { port, host: '127.0.0.1', autoOpen: false });
+    const serving = app.plugins.register(webuiServerPlugin, { port, host: '127.0.0.1', autoOpen: false });
     await reading.promise;
     // 重载在调用的同步段里就触发这次激活的取消信号，之后才等在途的读令牌
     const reloading = app.plugins.reload(id);
@@ -146,7 +146,7 @@ describe('webui-server：开门的时机', () => {
     } as StorageService;
     const { app, said } = await instance('warn', slowStorage);
     provideHostPaths(app, homeWithClient());
-    const serving = app.plugin(webuiServerPlugin, { port, host: '127.0.0.1', autoOpen: false });
+    const serving = app.plugins.register(webuiServerPlugin, { port, host: '127.0.0.1', autoOpen: false });
     await reading.promise;
     // 停用在调用的同步段里就触发取消信号，之后才等在途的读令牌
     const disabling = app.plugins.disable(id);
@@ -174,7 +174,7 @@ describe('webui-server：开门的时机', () => {
     } as NetworkProvider;
     const { app, said } = await instance('info', undefined, slowNetwork);
     provideHostPaths(app, homeWithClient());
-    const serving = app.plugin(webuiServerPlugin, { port, host: '127.0.0.1', autoOpen: false });
+    const serving = app.plugins.register(webuiServerPlugin, { port, host: '127.0.0.1', autoOpen: false });
     await listening.promise;
     const disabling = app.plugins.disable(id);
     release.resolve();

@@ -36,12 +36,12 @@ async function setup(doc: Record<string, unknown> = {}) {
   const { app } = hostedApp(doc);
   apps.push(app);
   await registerHubs(app);
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(gatewayPlugin);
-  await app.plugin(commandsPlugin);
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(gatewayPlugin);
+  await app.plugins.register(commandsPlugin);
   const host = app.bind({ events, provide });
   host.provide.use(storage, memoryStorage().service as never);
-  await app.plugin(authorityPlugin);
+  await app.plugins.register(authorityPlugin);
   const replies: string[] = [];
   host.events.use.on('outbound:message', msg => {
     replies.push(msg.content);

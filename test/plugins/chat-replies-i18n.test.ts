@@ -86,7 +86,7 @@ async function setup({
     meetsLevel: () => true,
   } as never);
   // 房间要在会话管理读表之前预置进记忆后端
-  await app.plugin(memoryInMemory);
+  await app.plugins.register(memoryInMemory);
   await app.bind({ memory }).memory.use.commitMetadata([
     ...ROOMS.map(id => ({ op: 'put' as const, namespace: 'sessions', key: id, data: storedRoom(id) })),
     {
@@ -108,7 +108,7 @@ async function setup({
     ...(withI18n ? [{ definition: i18nPlugin }] : []),
   ];
   // 与 runtime 一样连着登记
-  await Promise.all(plugins.map(({ definition, config }) => app.plugin(definition, config ?? {})));
+  await Promise.all(plugins.map(({ definition, config }) => app.plugins.register(definition, config ?? {})));
   await pluginsSettled(app);
   for (const { definition } of [{ definition: memoryInMemory }, ...plugins]) {
     const state = app.plugins.getPlugin(definition.name)?.state;

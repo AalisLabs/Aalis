@@ -58,7 +58,7 @@ async function start() {
   provideEvents(app);
   await registerNetwork(app);
   apps.push(app);
-  await app.plugin(ollamaPlugin, { modelCapabilities: 'zz-forced:1: chat,tool_calling' });
+  await app.plugins.register(ollamaPlugin, { modelCapabilities: 'zz-forced:1: chat,tool_calling' });
   await pluginsSettled(app);
   const entries = app.bind({ llm }).llm.list();
   /** 带一个工具，对话与流式各发一遍，交出两次的请求体里有没有 tools */

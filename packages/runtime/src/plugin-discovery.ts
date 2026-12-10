@@ -9,7 +9,7 @@ import { t } from './texts.js';
 // ============================================================
 // plugin-discovery —— 插件发现与自动加载（宿主层）
 //
-// core 只接收定义好的插件（app.plugin）。「插件从哪里来」由加载器回答，
+// core 只接收定义好的插件（app.plugins.register）。「插件从哪里来」由加载器回答，
 // 「发现到的怎么交给 core」在这里：先把本轮发现的定义全部导入，再连同配置文档里各实例的配置与
 // 禁用标记在同一个同步段里逐个登记：它们各自起、同时初始化。
 // 本模块自身不碰 node:*，但 runtime 包入口会引入 node 模块；非 Node 宿主要自备这层驱动。
@@ -72,7 +72,7 @@ export interface PluginDiscovery extends PluginSourceService {
   reload(name: string): Promise<boolean>;
 }
 
-/** 交给 core 的一条登记：各字段即 `app.plugin` 的参数 */
+/** 交给 core 的一条登记：各字段即 `app.plugins.register` 的参数 */
 interface Registration {
   definition: PluginDefinition;
   instanceId: string;
@@ -136,7 +136,9 @@ export function createPluginDiscovery(
    */
   const register = (items: Registration[]): Promise<boolean[]> =>
     Promise.all(
-      items.map(item => app.plugin(item.definition, item.config, item.instanceId, { disabled: item.disabled })),
+      items.map(item =>
+        app.plugins.register(item.definition, item.config, item.instanceId, { disabled: item.disabled }),
+      ),
     );
 
   /**

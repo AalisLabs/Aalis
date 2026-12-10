@@ -74,7 +74,7 @@ describe('registrar：重入替换后续键不留孤儿', () => {
     const { app, host } = world();
     const a = uniqueHub();
     let bound!: { add(slot: Slot): () => void };
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'consumer',
         uses: { slots: optional(slots) },
@@ -213,7 +213,7 @@ describe('描述符与 optional 包装：造出即冻结，插件定义只收本
   it('没经 definePlugin 的定义带手写描述符：登记时拒绝并记 error（规则 15；接口约定「描述符」）', async () => {
     const { app, warnings } = world();
     const handwritten = { name: 'c', uses: { s: { ...d } }, apply() {} };
-    expect(app.plugin(handwritten as never)).toBe(false);
+    expect(app.plugins.register(handwritten as never)).toBe(false);
     expect(app.plugins.getStatus()).toEqual([]);
     await tick(); // 管理器的日志推迟一个微任务交给宿主
     expect(warnings.filter(m => m.includes('不是服务描述符（应为 defineService 的结果）'))).toHaveLength(1);
@@ -223,7 +223,7 @@ describe('描述符与 optional 包装：造出即冻结，插件定义只收本
     const { app } = world();
     const d = defineService<{ n: number }>('zz-bind-real-opt');
     let ran = false;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'c',
         uses: { s: optional(d) },
@@ -254,7 +254,7 @@ describe('provide：空实现与非有限 priority 拒绝', () => {
     const { app, host } = world();
     expect(() => host.use(ping, null as never)).toThrow('provide 的实现不能为空');
 
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'null-prov',
         uses: { provide },
@@ -264,7 +264,7 @@ describe('provide：空实现与非有限 priority 拒绝', () => {
       }),
     );
     let required: unknown = 'unset';
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'null-cons',
         uses: { ping },
@@ -284,7 +284,7 @@ describe('provide：空实现与非有限 priority 拒绝', () => {
     const { app, host } = world();
     expect(() => host.use(ping, undefined as never)).toThrow('provide 的实现不能为空');
 
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'undef-prov',
         uses: { provide },
@@ -293,7 +293,7 @@ describe('provide：空实现与非有限 priority 拒绝', () => {
         },
       }),
     );
-    await app.plugin(definePlugin({ name: 'undef-cons', uses: { ping }, apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'undef-cons', uses: { ping }, apply() {} }));
     expect(app.plugins.getPlugin('undef-prov')?.state).toBe('error');
     expect(String(app.plugins.getPlugin('undef-prov')?.failure)).toMatch(/provide 的实现不能为空/);
     expect(app.plugins.getPlugin('undef-cons')?.state).toBe('pending');

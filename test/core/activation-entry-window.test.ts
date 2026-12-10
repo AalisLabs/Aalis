@@ -99,7 +99,7 @@ describe('激活开头不夹外来代码', () => {
     const { leaf, arm } = armedLeaf(() => {
       unloading = accepted(app.plugins.unload('p'));
     });
-    await app.plugin(provider(), { v: 1, leaf }, undefined, { disabled: true });
+    await app.plugins.register(provider(), { v: 1, leaf }, undefined, { disabled: true });
     arm();
     await app.plugins.enable('p');
     expect(await unloading).toBe(true);
@@ -114,7 +114,7 @@ describe('激活开头不夹外来代码', () => {
     const { leaf, arm } = armedLeaf(() => {
       disabling = accepted(app.plugins.disable('p'));
     });
-    await app.plugin(provider(), { v: 1, leaf }, undefined, { disabled: true });
+    await app.plugins.register(provider(), { v: 1, leaf }, undefined, { disabled: true });
     arm();
     await app.plugins.enable('p');
     expect(await disabling).toBe(true);
@@ -129,7 +129,7 @@ describe('激活开头不夹外来代码', () => {
     const { leaf, arm } = armedLeaf(() => {
       updating = accepted(app.plugins.reload('p', { config: { v: 2 } }));
     });
-    await app.plugin(provider(), { v: 1, leaf }, undefined, { disabled: true });
+    await app.plugins.register(provider(), { v: 1, leaf }, undefined, { disabled: true });
     arm();
     await app.plugins.enable('p');
     expect(await updating).toBe(true);
@@ -145,7 +145,7 @@ describe('激活开头不夹外来代码', () => {
     const { leaf, arm } = armedLeaf(() => {
       stopping = app.stop();
     });
-    await app.plugin(provider(), { v: 1, leaf }, undefined, { disabled: true });
+    await app.plugins.register(provider(), { v: 1, leaf }, undefined, { disabled: true });
     arm();
     await app.plugins.enable('p');
     await stopping;
@@ -156,7 +156,7 @@ describe('激活开头不夹外来代码', () => {
   it('拷配置的陷阱里卸载它 required 依赖的提供者：依赖方回到 pending，apply 没有被调用（规则 8、15）', async () => {
     const app = makeApp();
     const dep = defineService<{ ping(): string }>('aew:dep');
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'u',
         uses: { provide },
@@ -177,7 +177,7 @@ describe('激活开头不夹外来代码', () => {
         applied++;
       },
     });
-    await app.plugin(consumer, { leaf }, undefined, { disabled: true });
+    await app.plugins.register(consumer, { leaf }, undefined, { disabled: true });
     arm();
     await app.plugins.enable('c');
     expect(await unloading).toBe(true);
@@ -195,7 +195,7 @@ describe('激活开头不夹外来代码', () => {
     });
     app.bind({ provide }).provide.use(hooked, {});
     let applied = 0;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'b',
         uses: { hooked },
@@ -223,7 +223,7 @@ describe('激活开头不夹外来代码', () => {
       unloading = accepted(app.plugins.unload('k'));
     });
     const quiet = definePlugin({ name: 'k', uses: { hooked }, apply() {} });
-    await app.plugin(quiet, { leaf }, undefined, { disabled: true });
+    await app.plugins.register(quiet, { leaf }, undefined, { disabled: true });
     arm();
     await app.plugins.enable('k');
     expect(await unloading).toBe(true);
@@ -234,7 +234,7 @@ describe('激活开头不夹外来代码', () => {
     const { logger, scopes } = countingLogger();
     const app = makeApp(logger);
     const derived = (): number => scopes.filter(scope => scope === 'p').length;
-    await app.plugin(provider(), { v: 1 }, undefined, { disabled: true });
+    await app.plugins.register(provider(), { v: 1 }, undefined, { disabled: true });
     expect(derived()).toBe(1);
     await app.plugins.enable('p');
     await app.plugins.reload('p');

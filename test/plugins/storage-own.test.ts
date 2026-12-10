@@ -24,7 +24,7 @@ describe('插件的私有目录 storage.own', () => {
     home = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-storage-own-')));
     app = new App({ logger: silent });
     provideHostPaths(app, home);
-    await app.plugin(storageLocal);
+    await app.plugins.register(storageLocal);
   });
 
   afterEach(async () => {

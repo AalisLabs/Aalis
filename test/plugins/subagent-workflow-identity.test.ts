@@ -109,15 +109,15 @@ async function boot({
   hosts.push(pages);
   app.bind({ provide }).provide.use(webuiServer, pages.service);
   provideHostPaths(app, base);
-  await app.plugin(storageLocalPlugin);
+  await app.plugins.register(storageLocalPlugin);
   // tools 的必需依赖：会话设置的替身，各会话没有自己的值
-  await app.plugin(sessionValuesPlugin({}));
-  await app.plugin(toolsPlugin, {});
-  await app.plugin(cronEnginePlugin, {});
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(sessionManagerPlugin);
-  if (requests) await app.plugin(approvalsDouble(requests), {});
-  await app.plugin(authorityPlugin, {});
+  await app.plugins.register(sessionValuesPlugin({}));
+  await app.plugins.register(toolsPlugin, {});
+  await app.plugins.register(cronEnginePlugin, {});
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(sessionManagerPlugin);
+  if (requests) await app.plugins.register(approvalsDouble(requests), {});
+  await app.plugins.register(authorityPlugin, {});
   const host = app.bind({ tools: toolsService, events });
   const probe = (name: string) => ({
     type: 'function' as const,
@@ -141,7 +141,7 @@ async function boot({
   });
   // 写与删编排定义要交判定：放行一切、照常经执行守卫的替身
   app.bind({ provide }).provide.use(reach, passingReach);
-  await app.plugin(subagentPlugin, {});
+  await app.plugins.register(subagentPlugin, {});
   for (const p of [
     storageLocalPlugin,
     toolsPlugin,

@@ -84,7 +84,17 @@ export interface PluginManagerService {
   disable(instanceId: string): false | Promise<true>;
   /** 彻底卸载插件：关掉激活，关完从注册表移除（用于市场卸载，区别于 disable 仅置禁用态）。调用约束同 reload */
   unload(instanceId: string): false | Promise<true>;
-  /** 注册并尝试激活一份插件定义：实例 id 是 instanceId，没给就是定义的 name；同一份定义可以用不同的 id 登记多次 */
+  /**
+   * 注册一份插件定义（definePlugin 的产物）：实例 id 是 instanceId，没给就是定义的 name；同一份定义可以用不同的 id 登记多次。
+   * config 是实例配置（纯对象，不传即 {}），原样生效：core 不合并默认值，也不读配置文档（那是宿主的事）。
+   * options.disabled 以禁用态登记、不激活（宿主按配置文档的禁用名单传入），之后经 enable 启用。
+   * 登记当场生效；随后的那次评估里它的 required 服务都有没在关的提供者的，起一次激活，返回的 Promise 等这次激活落定（成功；
+   * 失败、已开始回滚，不等回滚关完；或 apply 还没返回就被拿下）才兑现，不等别的插件。那次评估里条件没成立的留在 pending、
+   * 不等，之后条件成立时自己起。连着登记多个时它们各自起、同时初始化。apply 不返回的激活没有时限：返回的 Promise 一直
+   * 不兑现，直到它被拿下。
+   * 被拒（实例 id 已被占用、定义校验失败、配置无效、停机中）时当场返回 false，拒因已记一笔；受理了返回上面那个 Promise，
+   * 兑现为 true。
+   */
   register(
     definition: PluginDefinition,
     config?: Record<string, unknown>,

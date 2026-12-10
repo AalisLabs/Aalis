@@ -39,7 +39,7 @@ async function npmEnvUnder(networkConfig: Record<string, unknown>) {
   });
   provideHostPaths(app, '/zz-pm-egress');
   await registerNetwork(app, networkConfig);
-  await app.plugin(packageManagerPlugin);
+  await app.plugins.register(packageManagerPlugin);
   await pluginsSettled(app);
   const service = host.services.use.get(packageManager);
   if (!service) throw new Error('package-manager 没有激活');

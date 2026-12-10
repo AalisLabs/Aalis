@@ -352,7 +352,7 @@ async function start(plugin: PluginDefinition, config: Record<string, unknown>) 
   provideEvents(app);
   await registerNetwork(app);
   apps.push(app);
-  await app.plugin(plugin, config);
+  await app.plugins.register(plugin, config);
   const bound = app.bind({ services, events });
   const steps: SessionStepMessage[] = [];
   const usages: LLMUsageEvent[] = [];

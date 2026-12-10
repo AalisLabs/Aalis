@@ -61,7 +61,7 @@ async function opensOverStartAndBounce(
   host.provide.use(processService, fakeProcess);
   host.provide.use(storage, fakeStorage);
   await registerNetwork(app);
-  await app.plugin(webuiServer, {
+  await app.plugins.register(webuiServer, {
     port: 0,
     host: '127.0.0.1',
     autoOpen,

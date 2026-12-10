@@ -637,6 +637,7 @@ const REMOVED: Array<[string, string]> = [
   ['control-plane', '要问的原因「写宿主控制面」：并进 guard-write（改要批的位置）'],
   ['controlDeny', '沙箱策略里宿主控制面的拒写：改为按具体位置的拒写 locatedDeny'],
   ['deriveMcpToolPolicy', 'MCP 工具的 auto 档（按工具自报的注解定门槛）：改为只看服务器配的档位，缺省只有 owner'],
+  ['app.plugin(', 'App 上的登记入口：与 app.plugins.register 是同一件事，只留后者'],
 ];
 
 /** [事件名, 删掉的是什么]：不论引号、反引号都不能再出现 */

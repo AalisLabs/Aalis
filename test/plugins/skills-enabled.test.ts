@@ -55,7 +55,7 @@ async function setup(enabledSkills?: string[]) {
     switches: groups.switches,
   }));
   host.provide.use(tools, registry);
-  await app.plugin(skillSource('zz-pack', { dirs: () => [{ dir: base }] }));
+  await app.plugins.register(skillSource('zz-pack', { dirs: () => [{ dir: base }] }));
   await registerFromDoc(app, store, skillsPlugin);
   if (!host.services.use.get(skills)) throw new Error('plugin-skills 未激活');
   const call = async (name: string, args: Record<string, unknown>, sessionId: string, platform: string) =>

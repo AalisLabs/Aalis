@@ -59,7 +59,7 @@ async function setup(
   mem.clearSession = async () => void order.push('clear');
   const host = app.bind({ provide, events, hooks, sessionManager });
   host.provide.use(memory, mem as never);
-  await app.plugin(sessionManagerPlugin);
+  await app.plugins.register(sessionManagerPlugin);
   const sm = host.sessionManager.use;
   /** 像 /clear 那样跑一次 memory:clear：默认动作写下消息历史那一行（type 为 context），成败由 ok 定 */
   const clear = async (data: Omit<Clear, 'results'>, ok = true) => {
@@ -426,7 +426,7 @@ describe('读表时理顺父子关系', () => {
 // 删除会话时别的插件在 session:deleted 里收拾：定义一个只听事件的插件，核它跑在清数据之前（同一套顺序对插件也成立）
 it('插件在 session:deleted 里看得到会话的数据还没清', async () => {
   const { app, sm, order } = await setup();
-  await app.plugin(
+  await app.plugins.register(
     definePlugin({
       name: 'zz-listener',
       uses: { events },

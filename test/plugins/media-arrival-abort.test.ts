@@ -129,9 +129,9 @@ async function boot(hang: Hang, frames = 2) {
   apps.push(app);
   await registerHubs(app);
   const bound = app.bind({ media, hooks });
-  await app.plugin(host, {});
+  await app.plugins.register(host, {});
   await registerNetwork(app, { policy: { blockPrivate: false } }); // 网络服务的出口策略不只放行公网地址：只为连本机的上游桩
-  await app.plugin(mediaPlugin, {
+  await app.plugins.register(mediaPlugin, {
     visionModel: { provider: 'fake-host', model: 'seer' },
     video: { mode: 'frames+asr' },
     audio: { mode: 'enabled' },

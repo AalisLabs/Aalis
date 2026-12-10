@@ -58,7 +58,7 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
     const flushGate = deferred();
     let flushes = 0;
     let closes = 0;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'p',
         uses: { lifecycle },
@@ -88,7 +88,7 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
     apps.push(app);
     const log: string[] = [];
     let nested: Promise<void> | undefined;
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'p',
         uses: { lifecycle },
@@ -122,7 +122,7 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
     const cleanupEntered = deferred();
     const cleanupGate = deferred();
     const saved: string[] = [];
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'writer',
         uses: { lifecycle },
@@ -194,7 +194,7 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
     const { app, lines } = capturingApp();
     apps.push(app);
     let nested: Promise<void> | undefined;
-    void app.plugin(
+    void app.plugins.register(
       definePlugin({
         name: 'starting',
         uses: { lifecycle },
@@ -239,11 +239,11 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
       apply: () => void applied.push('c'),
     });
     await Promise.all([
-      app.plugin(plain('b')),
-      app.plugin(configurable, { n: 0 }),
-      app.plugin(plain('off'), undefined, undefined, { disabled: true }),
-      app.plugin(plain('d')),
-      app.plugin(plain('u')),
+      app.plugins.register(plain('b')),
+      app.plugins.register(configurable, { n: 0 }),
+      app.plugins.register(plain('off'), undefined, undefined, { disabled: true }),
+      app.plugins.register(plain('d')),
+      app.plugins.register(plain('u')),
     ]);
 
     await app.stop();
@@ -280,7 +280,7 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
   it('stop 完成后再次 stop()：立即落定（规则 16）', async () => {
     const { app } = capturingApp();
     apps.push(app);
-    await app.plugin(definePlugin({ name: 'p', apply() {} }));
+    await app.plugins.register(definePlugin({ name: 'p', apply() {} }));
     expect(await stopWithin(app)).toBe('ok');
     expect(await stopWithin(app, 500)).toBe('ok');
   });
@@ -288,7 +288,7 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
   it('没有正在初始化的插件时 Promise.resolve().then(reload) 与 stop() 并行：reload=false 且停机后 disposed（规则 16、17）', async () => {
     const app = new App({ logger: silentLogger() });
     apps.push(app);
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'store',
         uses: { config, lifecycle },
@@ -317,7 +317,7 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
     const saved: string[] = [];
     const entered = deferred();
     const hold = deferred();
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'store',
         uses: { provide, lifecycle },
@@ -335,7 +335,7 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
         },
       }),
     );
-    await app.plugin(
+    await app.plugins.register(
       definePlugin({
         name: 'writer',
         uses: { store, lifecycle },

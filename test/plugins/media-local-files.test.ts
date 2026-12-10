@@ -80,7 +80,7 @@ async function start() {
     },
     registerGroup: () => () => {},
   } as never);
-  await app.plugin(imageSenderPlugin);
+  await app.plugins.register(imageSenderPlugin);
   const bound = app.bind({ tools, memory, events, sessionManager, reach, storage, hooks });
   setMediaRuntime({ proc: {} as never, storage: bound.storage.use, network: {} as never });
   registerMediaTools(bound, new MediaServiceImpl(emptyMediaCaps(silentLogger()), CONFIG));

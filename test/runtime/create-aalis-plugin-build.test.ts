@@ -140,13 +140,13 @@ for (const desc of await loader.discover(silent)) {
     invalidate: quiet,
     addNotice: () => quiet,
   });
-  for (const plugin of hostPlugins) await app.plugin(plugin);
-  if (i18nPlugin) await app.plugin(i18nPlugin, { language: ['en'] });
+  for (const plugin of hostPlugins) await app.plugins.register(plugin);
+  if (i18nPlugin) await app.plugins.register(i18nPlugin, { language: ['en'] });
   await settled(app);
   // 会话设置自己的指令不算：只记生成的插件登记的
   commandList.length = 0;
   descriptions.length = 0;
-  await app.plugin(await loader.load(desc, silent));
+  await app.plugins.register(await loader.load(desc, silent));
   await settled(app);
   const admin = host.sessionSettings.use;
   const toolService = host.tools.use;

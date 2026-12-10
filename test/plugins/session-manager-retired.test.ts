@@ -46,8 +46,8 @@ async function setup(mem = fakeMemory(), logHub?: LogHub) {
   await registerHubs(app);
   const host = app.bind({ provide, events, sessionManager });
   host.provide.use(memory, mem as never);
-  await app.plugin(onebotAdapter);
-  await app.plugin(sessionManagerPlugin);
+  await app.plugins.register(onebotAdapter);
+  await app.plugins.register(sessionManagerPlugin);
   return { app, host, mem, sm: () => host.sessionManager.use };
 }
 
@@ -266,8 +266,8 @@ describe('isRetired：删过、不会再回来的会话 id', () => {
     await registerHubs(app);
     const host = app.bind({ provide, sessionManager });
     host.provide.use(memory, fallback as never, { priority: -100 });
-    await app.plugin(onebotAdapter);
-    await app.plugin(sessionManagerPlugin, {});
+    await app.plugins.register(onebotAdapter);
+    await app.plugins.register(sessionManagerPlugin, {});
     const sm = () => host.sessionManager.use;
     const { id: retiredHere } = sm().openRoom(GROUP);
     await sm().roomSettled(retiredHere);
@@ -399,7 +399,7 @@ describe('generationOf：删过几次，跟会话表一起存', () => {
     await registerHubs(app);
     const host = app.bind({ provide, sessionManager });
     host.provide.use(memory, fallback as never, { priority: -100 });
-    await app.plugin(sessionManagerPlugin, {});
+    await app.plugins.register(sessionManagerPlugin, {});
     const sm = () => host.sessionManager.use;
     await sm().ensureSession('zz-here');
     await sm().deleteSession('zz-here');
@@ -429,7 +429,7 @@ describe('generationOf：删过几次，跟会话表一起存', () => {
     await registerHubs(app);
     const host = app.bind({ provide, sessionManager });
     host.provide.use(memory, fallback as never, { priority: -100 });
-    await app.plugin(sessionManagerPlugin, {});
+    await app.plugins.register(sessionManagerPlugin, {});
     const sm = () => host.sessionManager.use;
     await sm().ensureSession('zz-here');
     broken = true;

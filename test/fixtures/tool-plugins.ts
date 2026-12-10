@@ -56,7 +56,7 @@ export const memoryAndModel: Around = {
     app
       .bind({ provide })
       .provide.use(llm, { id: 'zz-model', capabilities: ['chat'], chat: async () => ({ content: '' }) } as never);
-    await app.plugin(memoryInMemory);
+    await app.plugins.register(memoryInMemory);
   },
 };
 
@@ -75,7 +75,7 @@ export const withLocalContent: Around = {
 export const withSkills: Around = {
   async before(app) {
     await withLocalContent.before?.(app);
-    await app.plugin(skillsPlugin, {});
+    await app.plugins.register(skillsPlugin, {});
   },
 };
 
@@ -112,11 +112,11 @@ export function toolPlugins() {
       host.provide.use(sessionManager, sessionTableManager([]));
       provideGateway(app);
       provideAgent(host.provide.use);
-      await app.plugin(sessionValuesPlugin({}));
-      await app.plugin(cronEnginePlugin, {});
+      await app.plugins.register(sessionValuesPlugin({}));
+      await app.plugins.register(cronEnginePlugin, {});
       await registerNetwork(app);
       await around.before?.(app);
-      await app.plugin(definition, config);
+      await app.plugins.register(definition, config);
       const state = app.plugins.getPlugin(definition.name)?.state;
       if (state !== 'active') throw new Error(`${definition.name} 没激活（state=${state}）`);
       await around.after?.(app);

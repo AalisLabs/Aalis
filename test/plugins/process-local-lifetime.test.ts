@@ -128,7 +128,7 @@ describe('process-local 子进程生命周期', () => {
   it.skipIf(!posix)('宿主停机：登记在册的存活子进程被杀', async () => {
     const marker = mark('dispose');
     const app = new App({ logger: silentLogger() });
-    await app.plugin(processLocal);
+    await app.plugins.register(processLocal);
     const host = app.bind({ services });
     const service = host.services.use.get(processService);
     if (!service) throw new Error('process 服务未注册');
@@ -142,7 +142,7 @@ describe('process-local 子进程生命周期', () => {
   it.skipIf(!posix)('停机先整组 SIGTERM 让子进程收尾，忽略的宽限后整组 SIGKILL，停机等到收完', async () => {
     const marker = mark('graceful');
     const app = new App({ logger: silentLogger() });
-    await app.plugin(processLocal);
+    await app.plugins.register(processLocal);
     const service = app.bind({ services }).services.use.get(processService);
     if (!service) throw new Error('process 服务未注册');
     const politeRun = service.spawn('bash', ['-c', "trap 'echo bye; exit 0' TERM; echo ready; sleep 30 & wait"], {});
@@ -181,8 +181,8 @@ describe('process-local 子进程生命周期', () => {
           ended = exited;
         },
       });
-      await app.plugin(processLocal);
-      await app.plugin(consumer);
+      await app.plugins.register(processLocal);
+      await app.plugins.register(consumer);
       await app.stop();
       expect(await ended).toMatchObject({ code: 0, signal: null });
     },
@@ -206,8 +206,8 @@ describe('process-local 子进程生命周期', () => {
           });
         },
       });
-      await app.plugin(processLocal);
-      await app.plugin(consumer);
+      await app.plugins.register(processLocal);
+      await app.plugins.register(consumer);
       if (!run?.pid) throw new Error('子进程未能启动');
       const pid = run.pid;
       const ended = run.wait();

@@ -42,7 +42,7 @@ async function boot(config: Record<string, unknown>, gateWhen: (doc: Record<stri
     );
   };
   host.provide.use(llm, { id: 'stub-model', capabilities: ['chat'], chat } as never);
-  await app.plugin(memoryInMemory);
+  await app.plugins.register(memoryInMemory);
   // 记忆后端的写入：第一条合条件的卡在闸上
   const order: string[] = [];
   const gate = deferred<void>();
@@ -58,7 +58,7 @@ async function boot(config: Record<string, unknown>, gateWhen: (doc: Record<stri
     await save(namespace, key, doc);
     order.push('写完');
   });
-  await app.plugin(userProfile, config);
+  await app.plugins.register(userProfile, config);
   const said = {
     role: 'user',
     content: '我喜欢猫',

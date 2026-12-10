@@ -64,7 +64,7 @@ async function world(...accessTokens: Array<string | undefined>) {
   const root = app.bind({ provide });
   root.provide.use(storage, {} as never);
   root.provide.use(processService, {} as never);
-  await app.plugin(memoryInMemoryPlugin);
+  await app.plugins.register(memoryInMemoryPlugin);
   const gate = deferred();
   cleanups.push(() => gate.resolve());
   const slow = definePlugin({
@@ -75,8 +75,8 @@ async function world(...accessTokens: Array<string | undefined>) {
   });
   await registerNetwork(app);
   const loaded = Promise.all([
-    app.plugin(contributionsPlugin),
-    app.plugin(onebot, {
+    app.plugins.register(contributionsPlugin),
+    app.plugins.register(onebot, {
       // 写明协议：连上就算在线，不等探测（服务端不回任何动作，协议设成自动时探不出、一直不算在线）
       connections: (accessTokens.length > 0 ? accessTokens : [undefined]).map(accessToken => ({
         url: `ws://127.0.0.1:${wss.address().port}`,
@@ -84,7 +84,7 @@ async function world(...accessTokens: Array<string | undefined>) {
         protocol: 'v11',
       })),
     }),
-    app.plugin(slow),
+    app.plugins.register(slow),
   ]);
   await vi.waitFor(() => expect(app.plugins.getPlugin(slow.name)?.state).toBe('activating'));
   expect(app.plugins.getPlugin(onebot.name)?.state).toBe('active');
@@ -105,7 +105,7 @@ describe('onebot 连接时机', () => {
 
     w.release();
     await w.loaded;
-    await w.app.plugin(definePlugin({ name: 'zz-later', apply() {} }));
+    await w.app.plugins.register(definePlugin({ name: 'zz-later', apply() {} }));
     await pluginsSettled(w.app);
     await sleep(100);
     expect(w.connected()).toBe(1);

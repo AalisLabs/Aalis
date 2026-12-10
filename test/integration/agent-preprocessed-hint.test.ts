@@ -31,11 +31,11 @@ async function send(message: IncomingMessage): Promise<ChatModelRequest> {
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ agent: agentService });
-  await app.plugin(createMockLLMPlugin({ responses: [{ content: 'ok' }], recorder }));
-  await app.plugin(memoryInMemoryPlugin);
-  await app.plugin(sessionManagerPlugin);
-  await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(agentPlugin, { systemPrompt: 'test bot' });
+  await app.plugins.register(createMockLLMPlugin({ responses: [{ content: 'ok' }], recorder }));
+  await app.plugins.register(memoryInMemoryPlugin);
+  await app.plugins.register(sessionManagerPlugin);
+  await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test bot' });
   await pluginsSettled(app);
   await host.agent.use.handleMessage(message);
   const request = recorder.at(-1);
