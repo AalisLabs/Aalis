@@ -1,6 +1,6 @@
 // ----- 服务系统数据契约（与容器实现同文件） -----
 
-import { coreFailure } from '../types/failure.js';
+import type { CoreFailureCode } from '../types/failure.js';
 
 /** ServiceContainer.getAll 的元素：ServiceEntry 的投影，不含清理归属 owner。 */
 export interface ServiceView<T = unknown> {
@@ -102,7 +102,8 @@ export class ServiceContainer {
     }
     let list = this.#entries.get(name);
     if (list?.length && (options.exclusive || list.some(entry => entry.exclusive))) {
-      throw coreFailure(`服务 "${name}" 为独占登记，不能添加另一个提供者`, 'exclusive-conflict', { service: name });
+      const code: CoreFailureCode = 'exclusive-conflict';
+      throw Object.assign(new Error(`服务 "${name}" 为独占登记，不能添加另一个提供者`), { code, service: name });
     }
     if (!list) {
       list = [];

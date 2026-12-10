@@ -1,5 +1,5 @@
 // ============================================================
-// failure.ts — core 自己的失败的 code 与构造（基础词汇，各层都可引用）
+// failure.ts — core 自己的失败的 code（基础词汇，各层都可引用）
 // ============================================================
 
 /**
@@ -9,8 +9,3 @@
  * - `service-unavailable`：业务句柄选不到提供者（name 为 `ServiceUnavailableError`）；`service`，钉住的那一家另给 `provider`
  */
 export type CoreFailureCode = 'exclusive-conflict' | 'service-unavailable';
-
-/** core 自己的失败：普通 Error 挂上 code 与数据属性 */
-export function coreFailure(message: string, code: CoreFailureCode, data: Record<string, unknown>): Error {
-  return Object.assign(new Error(message), { code }, data);
-}
