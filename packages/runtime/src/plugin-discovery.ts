@@ -82,11 +82,12 @@ interface Registration {
 
 /**
  * 模块在注册表里的定义：主实例在册取主实例的，否则取同模块任一在册实例的（主实例已卸载、后缀实例还在时）。
- * 由配置段定义、还没登记的后缀实例按它登记或新建：热重载登记、配置同步与 host-config 新建实例同一判据
+ * 由配置段定义、还没登记的后缀实例按它登记或新建：热重载登记、配置同步与 host-config 新建实例同一判据。
+ * 模块名即定义名：以 `moduleName` 为 id 的实例跑的若是别的模块的定义（给的是某个后缀实例的 id），不算这个模块的
  */
 export function moduleDefinitionOf(app: App, moduleName: string): PluginDefinition | undefined {
   const main = app.plugins.getPlugin(moduleName)?.definition;
-  if (main) return main;
+  if (main?.name === moduleName) return main;
   for (const status of app.plugins.getStatus()) {
     if (status.name !== moduleName) continue;
     const definition = app.plugins.getPlugin(status.instanceId)?.definition;

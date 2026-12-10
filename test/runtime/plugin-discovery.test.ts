@@ -859,6 +859,32 @@ describe('给已登记的包换代码', () => {
     expect(discovery.declaredProvides('zz-hot')).toEqual(['zz-new']);
   });
 
+  it('给的名字是某个后缀实例的 id、盘上又有一个包叫这个名字：它不是已加载的包，不导入、交回 false', async () => {
+    const { logger, warnings } = recording();
+    const { app, store } = world({ plugins: { 'zz-hot:2': {} } }, logger);
+    const hot = definePlugin({ name: 'zz-hot', reusable: true, apply() {} });
+    const imported: string[] = [];
+    const loader: PluginLoader = {
+      async discover() {
+        return [
+          { name: 'zz-hot', source: 'hot' },
+          { name: 'zz-hot:2', source: 'same-name-as-instance' },
+        ];
+      },
+      async load(desc) {
+        imported.push(desc.source);
+        return desc.source === 'hot' ? hot : definePlugin({ name: 'zz-hot:2', apply() {} });
+      },
+    };
+    const discovery = createPluginDiscovery(app, loader, store, withPluginConfigSync(app, store));
+    await discovery.loadAll();
+    expect(app.plugins.getPlugin('zz-hot:2')?.definition).toBe(hot);
+
+    expect(await discovery.reload('zz-hot:2')).toBe(false);
+    expect(imported).toEqual(['hot']);
+    expect(warnings.filter(w => w.includes('"zz-hot:2"') && w.includes('不是经插件来源加载的'))).toHaveLength(1);
+  });
+
   it('停用着的实例只换定义、保持停用，启用时按新定义起', async () => {
     const ran: string[] = [];
     const { app, store } = world({ plugins: { 'zz-hot': { a: 1 } }, disabledPlugins: ['zz-hot'] });
