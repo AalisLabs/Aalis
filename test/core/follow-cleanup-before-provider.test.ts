@@ -244,3 +244,72 @@ describe('提供者开始关时只驱动还挂在它上面的登记（规则 11�
     expect([...live]).toEqual([]);
   });
 });
+
+const own = defineService<object>('follow-order-own');
+
+describe('跟随自己发布的条目：这条跟随是它自己的，清理在撤回链里（规则 12）', () => {
+  it('初始化途中被停用：apply 落定之后才清理这条跟随，之后才是 onDispose', async () => {
+    const app = world();
+    const trace: string[] = [];
+    const applying = deferred();
+    void app.plugin(
+      definePlugin({
+        name: 'self',
+        uses: { provide, lifecycle, mine: optional(own) },
+        async apply({ provide, lifecycle, mine }) {
+          provide.use(own, {});
+          mine.follow(() => {
+            trace.push('挂上');
+            return () => void trace.push('跟随的清理');
+          });
+          lifecycle.use.onDispose(() => void trace.push('onDispose'));
+          await applying.promise;
+          trace.push('apply 落定');
+        },
+      }),
+    );
+    await tick();
+    const stopping = app.plugins.disable('self');
+    await tick();
+    trace.push('放行 apply');
+    applying.resolve();
+    await stopping;
+    expect(trace).toEqual(['挂上', '放行 apply', 'apply 落定', '跟随的清理', 'onDispose']);
+  });
+
+  it('别的激活也跟随着这一条：它们的交接落定之后，才清理自己的这一条', async () => {
+    const app = world();
+    const trace: string[] = [];
+    const handover = deferred();
+    await app.plugin(
+      definePlugin({
+        name: 'self',
+        uses: { provide, lifecycle, mine: optional(own) },
+        apply({ provide, lifecycle, mine }) {
+          provide.use(own, {});
+          mine.follow(() => () => void trace.push('自己的跟随清理'));
+          lifecycle.use.onDispose(() => void trace.push('onDispose'));
+        },
+      }),
+    );
+    await app.plugin(
+      definePlugin({
+        name: 'u',
+        uses: { theirs: optional(own) },
+        apply({ theirs }) {
+          theirs.follow(() => async () => {
+            trace.push('别家的交接开始');
+            await handover.promise;
+            trace.push('别家的交接落定');
+          });
+        },
+      }),
+    );
+    const stopping = app.plugins.disable('self');
+    await tick();
+    trace.push('放行交接');
+    handover.resolve();
+    await stopping;
+    expect(trace).toEqual(['别家的交接开始', '放行交接', '别家的交接落定', '自己的跟随清理', 'onDispose']);
+  });
+});
