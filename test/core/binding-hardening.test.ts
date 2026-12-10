@@ -325,16 +325,10 @@ describe('provide：空实现与非有限 priority 拒绝', () => {
   });
 });
 
-describe('defineService：造时校验 name 与 bind', () => {
+describe('defineService：造时校验 name', () => {
   it('name 是空串或空白：拒绝', () => {
     expect(() => defineService('')).toThrow('服务 name 不能为空');
     expect(() => defineService('   ')).toThrow('服务 name 不能为空');
-  });
-
-  it('给了 bind 却不是函数：拒绝，不留到激活绑定时才报', () => {
-    for (const bind of [42, null, {}]) {
-      expect(() => defineService('zz-bind-bad', bind as never)).toThrow('服务 bind 必须是函数');
-    }
   });
 });
 

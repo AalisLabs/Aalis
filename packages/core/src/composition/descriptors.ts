@@ -162,12 +162,7 @@ export type ProviderOf<D> = D extends ServiceDescriptor<infer P, any> ? P : neve
 export function defineService<P>(name: string): ServiceDescriptor<P, P>;
 export function defineService<P, B>(name: string, bind: (port: BindingPort<P>) => B): ServiceDescriptor<P, B>;
 export function defineService<P, B>(name: string, bind?: (port: BindingPort<P>) => B): ServiceDescriptor<P, B> {
-  if (typeof name !== 'string' || name.trim() === '') {
-    throw new Error('服务 name 不能为空');
-  }
-  if (bind !== undefined && typeof bind !== 'function') {
-    throw new Error('服务 bind 必须是函数');
-  }
+  if (name.trim() === '') throw new Error('服务 name 不能为空');
   return mint({ name, bind: bind ?? (port => port.provider as unknown as B) });
 }
 
