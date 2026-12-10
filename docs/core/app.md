@@ -45,7 +45,7 @@ Node 宿主 `@aalis/runtime` 的做法见文末与 [运行态与配置文档](co
 
 ### `app.bind(uses)`
 
-按与插件同一套描述符为根激活装配各项选择层，与插件拿到的同样分选择层与业务层。登记归属根激活、随 App 停止撤回。插件拿的是自己激活的绑定，不复用这里的。
+按与插件同一套描述符为根激活装配各项选择层，与插件拿到的同样分选择层与业务层。登记归属根激活、随 App 停止撤回。插件拿的是自己激活的绑定，不复用这里的。根开始关之后（根自己的 `onDispose` 里、停机做完之后）再对基础服务与 `pluginsService` 调 `app.bind` 会抛 `ServiceUnavailableError`：要用的在这之前取好。
 
 ```typescript
 import { lifecycle, logger } from '@aalis/core';

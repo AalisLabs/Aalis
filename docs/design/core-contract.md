@@ -32,7 +32,7 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 归属与清理
 
 1. **归属。** 插件经这次激活的能力（`provide`、`onDispose`、`follow`、`registrar`、`watch`）做的每一项登记都归这次激活。发布服务只有 `provide.use` 一个入口。经 `registrar` 登记到别的服务上的各项，同一张归属表（一次 `registrar()` 调用交回的）里同一个键以后一次为准（含在前一次登记的回调里重入的）：被取代的那一项随之撤回，它的旧退订不再起作用。
-2. **取消信号与拒收。** `lifecycle.use.signal` 是这次激活的取消信号，断开时的 reason 是 `AbortError` 的 `DOMException`。`apply` 还没成功返回就被定下要关的，在定下的那一刻断开，在它自己 `apply` 的同步段里被定下的也一样；其余的在开始关的那一刻断开，从被定下到开始关之间信号未断、它照常工作。从被定下要关起，经它的 `provide`、`follow`、`registrar`、`watch` 的新登记被拒收、不抛（同一次激活只记一条日志；`provide` 校验第一个参数（见第二节「描述符」）、读选项时出的错照常抛）；`onDispose` 照收。
+2. **取消信号与拒收。** `lifecycle.use.signal` 是这次激活的取消信号，断开时的 reason 是 `AbortError` 的 `DOMException`。`apply` 还没成功返回就被定下要关的，在定下的那一刻断开，在它自己 `apply` 的同步段里被定下的也一样；其余的在开始关的那一刻断开，从被定下到开始关之间信号未断、它照常工作。从被定下要关起，经它的 `provide`、`follow`、`registrar`、`watch` 的新登记被拒收、不抛（同一次激活只记一条日志；`provide` 校验第一个参数（见第二节「描述符」）、读选项时出的错，`registrar` 算键时出的错，照常抛）；`onDispose` 照收。
 3. **关完。** 一次激活关完，是指归它的登记全部撤回，它交给内核的工作、挂在它条目上的跟随的交接（规则 12）全部落定。交给内核的工作是：`apply`、`onDispose` 返回的 Promise，`follow` 的清理与 `registrar` 的撤回的返回值。内核不计时，没落定就一直等。
 4. **隔离。** `follow` 的挂载抛错，`onDispose`、`follow` 的清理、`registrar` 的撤回、`watch` 的回调抛错或拒绝：记一条日志，别的回调照常执行，内核照常做完这次交接与关闭，别的激活不受影响。初始化失败见规则 7。
 
@@ -94,7 +94,7 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 - 插件清理时，根登记的服务都还在（宿主自己撤回的除外）。（14）
 - 只靠自己发布的条目、或只靠互相提供撑着的插件站不住：撑着它的别家被定下要关或撤回了条目，它就回到等待。（5、8）
 - 提供者换人（自行撤回、偏好切换、更高优先级上线、管理动作拿掉选中的那一家）之后仍站得住的插件不重启，换人经 `watch` 看得到。（8、11）
-- 提供者被定下要关时，去掉它就站不住的插件与它一起被定下，它们先关完，它才开始关（与它互相等的除外，见规则 13）；提供者是初始化失败的、是自己站不住才被定下的也一样。（5、7、8、13）
+- 提供者被定下要关时，去掉它就站不住的插件与它一起被定下。其中必需它所发布的服务的先关完，它才开始关；隔着别的插件靠它站着的，照各自的必需关系逐级在前，互相等的几个之间不排（规则 13）。提供者是初始化失败的、是自己站不住才被定下的也一样。（5、7、8、13）
 - 提供者不经关闭、自己撤回一个条目时当场生效；必需它、又没有别家可用的插件随后被拿下，它们清理时这个服务已经不在。从撤回到被拿下之间，这些插件访问这个服务可能抛不可用错误。（「在场」的定义、8、10）
 - 条目从发布起就算数，发布它的插件还在初始化也算：必需它的插件随即可以起。（「在场」的定义、5、6）
 - 一个 `apply` 不返回时，插件登记停在 `activating`，只有必需它还没发布的服务的插件等着，别的照常起；等它的 `register` / `enable` / `reload` 一直等。（「定下要关」的定义、3、6、15、17）
@@ -127,7 +127,7 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 
 | 层 | 成员 | 承诺 |
 |---|---|---|
-| stable | `definePlugin` / `defineService` / `optional`、选择层 `ServiceSelection` 的 `list()` / `use` / `present` / `follow()` / `watch()` 与条目 `ProviderEntry`、业务句柄的转发语义、基础服务描述符（`logger` / `config` / `lifecycle` / `provide` / `services`）、宿主描述符（`pluginsService`）、`App.plugin` / `App.bind` / `App.plugins` 与 `AppOptions` 的全部成员：宿主注入件 `logger`（接口即清单）、`PluginManagerService` 接口的全部成员（接口即清单，不在此另抄一份）、core 自己的失败所带 `code` 的取值与各自的数据属性（`CoreFailureCode`：`exclusive-conflict` 带 `service`，`service-unavailable` 带 `service` 与 `provider`） | 1.x 内不破坏 |
+| stable | `definePlugin` / `defineService` / `optional`、选择层 `ServiceSelection` 的 `list()` / `use` / `present` / `follow()` / `watch()` 与条目 `ProviderEntry`、业务句柄的转发语义、基础服务描述符（`logger` / `config` / `lifecycle` / `provide` / `services`）、宿主描述符（`pluginsService`）、`App.plugin` / `App.bind` / `App.plugins` / `App.stop` / `App.stopping` / `App.logger` 与 `AppOptions` 的全部成员：宿主注入件 `logger`（接口即清单）、`PluginManagerService` 接口的全部成员（接口即清单，不在此另抄一份）、core 自己的失败所带 `code` 的取值与各自的数据属性（`CoreFailureCode`：`exclusive-conflict` 带 `service`，`service-unavailable` 带 `service` 与 `provider`） | 1.x 内不破坏 |
 | internal | `@internal` 标注成员、私有方法、激活记录类、注册表类 `ServiceContainer` 与 `PluginManager` 类、`DisposableChain` 等未从包根导出者 | 无承诺 |
 
 ## 七、版本号语义
@@ -140,8 +140,8 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 core 源码按职责分目录；各条里的「依赖」「引用」写的是允许的方向，由 `test/core/architecture.test.ts` 检查。目录边界与公开包边界无关：
 
 - **资源内核** `kernel/`（`disposable-chain.ts`）：清理链、逆序排空、错误隔离与上报；链取走后才登记的异步清理交给使用方记着。只引用本层，不认识服务、配置或激活记录。
-- **协作原语** `primitives/`（services）：服务注册表及登记元数据。依赖 kernel 与基础词汇，不认识激活记录、Logger 或 Config；诊断经回调送出。
-- **基础设施** `infrastructure/`（resources、config-values、logger）：一次激活的资源记录与关闭过程（撤回、清理两条链，初始化等待，完成信号，进行中工作的记录）、配置值的安全处理（跳过危险键与拷贝）、日志接口 `Logger` 与推迟转交的包装。依赖 kernel、primitives 与基础词汇，不负责服务装配和插件调度。
+- **协作原语** `primitives/`（services）：服务注册表及登记元数据。依赖 kernel 与基础词汇，不认识激活记录、Logger 或 Config。
+- **基础设施** `infrastructure/`（resources、config-values、logger）：一次激活的资源记录与关闭过程（撤回、清理两条链，初始化等待，取消信号，进行中工作的记录）、配置值的安全处理（跳过危险键与拷贝）、日志接口 `Logger` 与推迟转交的包装。依赖 kernel、primitives 与基础词汇，不负责服务装配和插件调度。
 - **服务装配** `composition/`：`descriptors` 保存服务描述符、类型推导与依赖提取；`binding` 保存选择层、活句柄、资源口、不可用错误与 `follow` / `watch` / `registrar`；`core-services` 定义内置五项的描述符与提供者；其余包含 runtime 接线与 plugin-definition。依赖基础设施、原语、kernel 与基础词汇，不 import 编排层。
 - **插件编排** `orchestration/`（app、activation、activation-host、closing、plugin、plugin-activation、host-services）：创建激活、经根激活登记内置服务、启动、调度、关闭的先后，以及管理服务描述符。最上层，其下各层与 `types/` 的文件都可引用。
 
