@@ -1,22 +1,16 @@
 import { type ChildProcess, spawn } from 'node:child_process';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { ConfigDocument } from '@aalis/api-host-config';
 import type { HostRestart, RestartRollback } from '@aalis/api-host-restart';
-import { declaresPlugin } from '@aalis/api-plugin-source';
 import type { App, Logger } from '@aalis/core';
 import { CORE_CONFIG_SCHEMA, defaultsFrom } from '@aalis/schema-config';
 import { stringify as stringifyYaml } from 'yaml';
 import type { ConfigProvider, SecretProvider } from './config-store.js';
 import { renderConfigText } from './config-text.js';
 import { assertAbsolute } from './data-dir.js';
-import {
-  HOST_CORE_DIR,
-  importPluginDefinition,
-  pluginEntry,
-  warnLikelyPluginMissingKeyword,
-} from './node-modules-loader.js';
+import { HOST_CORE_DIR, importPluginDefinition, pluginPackage } from './node-modules-loader.js';
 import type { PluginDescriptor, PluginLoader } from './plugin-discovery.js';
 import { t } from './texts.js';
 import { openYamlFile } from './yaml-file.js';
@@ -107,7 +101,7 @@ export function createFsSecretsProvider(absPath: string, logger: Logger): FsSecr
 // ============================================================
 
 /**
- * `rootDir` 下的插件包：读每个子目录的 package.json，按 aalis-plugin 关键词收录，入口与 node_modules 加载器同一份解析。
+ * `rootDir` 下的插件包：每个子目录是插件包的收（{@link pluginPackage}，与 node_modules 加载器同一份认法）。
  * `links` 为 false 时只收真实的子目录，符号链接的不收。扫 packages 目录的加载器与接上的插件目录（plugin-directories.ts）共用
  */
 export async function discoverPluginPackages(
@@ -125,27 +119,16 @@ export async function discoverPluginPackages(
 
   const discovered: PluginDescriptor[] = [];
   for (const entry of entries) {
-    const pkgJsonPath = resolve(rootDir, entry, 'package.json');
-    let pkgJson: Record<string, unknown>;
-    try {
-      pkgJson = JSON.parse(readFileSync(pkgJsonPath, 'utf-8'));
-    } catch {
-      continue;
-    }
-    // 与 node_modules 加载器同一标准：纯 aalis-plugin 关键词正向门，入口按 import() 的规则解析；
-    // 死门信号也是同一套（本仓自托管入口走的正是本加载器，只在一边出声等于对自己的部署失聪）
-    if (!declaresPlugin(pkgJson)) {
-      warnLikelyPluginMissingKeyword(logger, entry, pkgJson);
-      continue;
-    }
+    const dir = resolve(rootDir, entry);
+    const pkg = pluginPackage(logger, entry, dir);
+    if (!pkg) continue;
     // 包名是插件的身份，包清单是从盘上读进来的：没写 name 或 name 不是字符串的在这里拒掉
-    if (typeof pkgJson.name !== 'string') {
+    const { name } = pkg.manifest;
+    if (typeof name !== 'string') {
       logger.error(`插件包目录 "${entry}" 的 package.json 没有写 name（或 name 不是字符串），已拒绝加载`);
       continue;
     }
-    const dir = resolve(rootDir, entry);
-    const source = pluginEntry(logger, entry, dir, pkgJson);
-    if (source) discovered.push({ name: pkgJson.name, source, manifest: pkgJson, metadata: { dir } });
+    discovered.push({ name, source: pkg.entry, manifest: pkg.manifest, metadata: { dir } });
   }
   return discovered;
 }
@@ -154,8 +137,7 @@ export async function discoverPluginPackages(
  * 创建一个基于 packages 目录扫描的 PluginLoader。`rootDir` 是 packages 目录的绝对路径（源码形态的入口传 `<仓库>/packages`）。
  *
  * - `discover()`：`rootDir` 下的插件包（{@link discoverPluginPackages}），符号链接的子目录也收
- * - `load()`：先经 assertSameCore 核对 core 是宿主那份，再用 `pathToFileURL(entry).href` 动态 import
- * - `reload()`：包目录里的 ES 模块整份重新导入，与 node_modules 加载器同一份实现
+ * - `load()` / `reload()`：见 {@link importPluginDefinition}，与 node_modules 加载器同一份
  */
 export function createFsPluginLoader(rootDir: string): PluginLoader {
   assertAbsolute('Packages directory', rootDir);

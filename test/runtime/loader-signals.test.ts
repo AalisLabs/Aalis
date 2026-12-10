@@ -374,6 +374,52 @@ describe('扫 packages 目录：包清单没写 name', () => {
   });
 });
 
+// 包清单与包目录是从盘上读进来的：一个包查到一半出错只跳过它，同一次发现里别的包照常交出
+describe('一个读坏的包不连累同一次发现', () => {
+  let proj: string;
+
+  beforeEach(() => {
+    proj = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-loader-broken-')));
+    const nm = join(proj, 'node_modules');
+    writePkg(
+      nm,
+      'zz-good',
+      { main: 'index.mjs', keywords: ['aalis-plugin'] },
+      'export default { name: "zz-good", apply() {} };\n',
+    );
+    // 包清单的内容不是对象
+    mkdirSync(join(nm, 'zz-null'));
+    writeFileSync(join(nm, 'zz-null', 'package.json'), 'null');
+    // 不是插件、依赖 core，关键词里有不是字符串的：照常判成疑似漏写关键词
+    writePkg(nm, 'zz-keywords', { peerDependencies: { '@aalis/core': '*' }, keywords: ['x', 2] });
+    // 入口是指向自己的符号链接：看它是不是文件时文件系统报错
+    writePkg(nm, 'zz-loop', { main: 'entry.mjs', keywords: ['aalis-plugin'] });
+    symlinkSync('entry.mjs', join(nm, 'zz-loop', 'entry.mjs'));
+    const names = ['zz-good', 'zz-null', 'zz-keywords', 'zz-loop'];
+    writeFileSync(
+      join(proj, 'package.json'),
+      JSON.stringify({ name: 'proj', dependencies: Object.fromEntries(names.map(name => [name, '1.0.0'])) }),
+    );
+  });
+
+  afterEach(() => {
+    rmSync(proj, { recursive: true, force: true });
+  });
+
+  it.each([
+    ['node_modules 加载器', () => createNodeModulesPluginLoader(proj)],
+    ['扫 packages 目录的加载器', () => createFsPluginLoader(join(proj, 'node_modules'))],
+  ])('%s：出错的记一条 error 点名并跳过，包清单不是对象的不算包，好的照常交出', async (_label, loader) => {
+    const { logger, warns, errors } = capturingLogger();
+    expect((await loader().discover(logger)).map(d => d.name)).toEqual(['zz-good']);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('"zz-loop"');
+    expect(warns).toHaveLength(1);
+    expect(warns[0]).toContain('"zz-keywords"');
+    expect(warns[0]).toContain('缺 "aalis-plugin"');
+  });
+});
+
 // 两个加载器都把读到的包清单随条目交出：发现驱动据它回答包声明要提供的服务，没在跑的插件也认得出
 describe('加载器交出包清单', () => {
   let proj: string;

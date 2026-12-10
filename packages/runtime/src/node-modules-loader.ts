@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { createRequire, registerHooks } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { declaresPlugin, pluginDefinitionOf } from '@aalis/api-plugin-source';
 import type { Logger, PluginDefinition } from '@aalis/core';
@@ -11,18 +11,14 @@ import type { PluginDescriptor, PluginLoader } from './plugin-discovery.js';
 // NodeModulesPluginLoader —— 从 node_modules 解析并加载插件
 // ============================================================
 //
-// 独立部署（纯 npm 装 Aalis）用的加载器：不扫描 packages/ 目录，而是读项目
-// package.json 的 dependencies，逐个按 Node 的 ESM 解析规则（node_modules 上溯定位包目录、
-// 入口取 import 条件）找到已装的插件并 dynamic import。与 monorepo 的 createFsPluginLoader 是
-// 「两种部署模型的两个加载器」，非重复：前者扫目录，后者走 node 解析。
-//
-// 插件识别（纯正向关键词门）：@aalis/api-plugin-source 的 declaresPlugin，keywords 含 'aalis-plugin' 才收。
-// @aalis/core、各 *-api、webui-client、@aalis/runtime、各 util-* 与 express/yaml 等普通依赖都因不带 aalis-plugin
-// 而自然不被加载——无需 marker 特判或名前缀/service 回退。
+// 独立部署（纯 npm 装 Aalis）用的加载器：读安装集 package.json 的 dependencies 与 optionalDependencies，逐个按 Node 的
+// ESM 解析规则（node_modules 上溯定位包目录、入口取 import 条件）找到已装的插件并 dynamic import。
+// 包是不是插件只认 aalis-plugin 关键词（@aalis/api-plugin-source 的 declaresPlugin）。
 
-function readJson(path: string): Record<string, unknown> | null {
+/** 包目录 `dir` 的包清单（package.json）；没有、读不了或解析不出时为 null */
+export function readManifest(dir: string): Record<string, unknown> | null {
   try {
-    return JSON.parse(readFileSync(path, 'utf-8')) as Record<string, unknown>;
+    return JSON.parse(readFileSync(join(dir, 'package.json'), 'utf-8')) as Record<string, unknown> | null;
   } catch {
     return null;
   }
@@ -109,20 +105,41 @@ export function packageEntry(dir: string, meta: Record<string, unknown>): string
   return [...guesses, 'index.js'].map(file => join(dir, file)).find(isFile);
 }
 
-/** 插件包的入口（{@link packageEntry}），解不出时 warn 点名、返回 undefined。两加载器共用，入口规则与告警只有这一份 */
-export function pluginEntry(
+/**
+ * 包目录 `dir` 是装得上的插件包时交回它的包清单与入口，否则 undefined。两加载器共用，认法与出声只有这一份：
+ *
+ * - 没有包清单的不算包；不带 aalis-plugin 关键词的不收。其中依赖 core 却不带任何 aalis-* 类型词的疑似漏写了关键词
+ *   （契约、前端、工具库各有其词，带了就不是漏写），warn：「装了没反应」最常见的来路
+ * - 入口（{@link packageEntry}）解不出的 warn、不收
+ * - 包清单与包目录是从盘上读进来的：查这一个包时出错（如入口所在的目录读不了）记 error、不收，同一次发现里别的包照常
+ *
+ * @param label 出声时怎么称呼这个包：扫目录的给子目录名，node_modules 加载器给依赖名
+ */
+export function pluginPackage(
   logger: Logger,
-  name: string,
+  label: string,
   dir: string,
-  meta: Record<string, unknown>,
-): string | undefined {
-  const entry = packageEntry(dir, meta);
-  if (!entry) {
+): { manifest: Record<string, unknown>; entry: string } | undefined {
+  try {
+    const manifest = readManifest(dir);
+    if (!manifest) return undefined;
+    if (!declaresPlugin(manifest)) {
+      const peers = { ...(manifest.peerDependencies as object), ...(manifest.dependencies as object) };
+      const keywords: unknown[] = Array.isArray(manifest.keywords) ? manifest.keywords : [];
+      if ('@aalis/core' in peers && !keywords.some(k => typeof k === 'string' && k.startsWith('aalis-'))) {
+        logger.warn(`依赖 "${label}" 疑似 Aalis 插件但 keywords 缺 "aalis-plugin"，不会被加载——若确为插件请补关键词`);
+      }
+      return undefined;
+    }
+    const entry = packageEntry(dir, manifest);
+    if (entry) return { manifest, entry };
     logger.warn(
-      `插件 "${name}" 入口无法解析（exports 的 "." 没有 import 条件可用的目标，或入口文件不存在：main 写错、没有构建、产物未打进 files），跳过`,
+      `插件 "${label}" 入口无法解析（exports 的 "." 没有 import 条件可用的目标，或入口文件不存在：main 写错、没有构建、产物未打进 files），跳过`,
     );
+  } catch (err) {
+    logger.error(`包 "${label}"（${dir}）查到一半出错，已跳过:`, err);
   }
-  return entry;
+  return undefined;
 }
 
 /**
@@ -152,7 +169,7 @@ function assertSameCore(hostCoreDir: string | undefined, pluginDir: unknown, plu
   if (!hostCoreDir || typeof pluginDir !== 'string') return;
   const theirs = packageDirFrom(pluginDir, '@aalis/core');
   if (!theirs || theirs === hostCoreDir) return;
-  const version = (dir: string) => String(readJson(join(dir, 'package.json'))?.version ?? '版本未知');
+  const version = (dir: string) => String(readManifest(dir)?.version ?? '版本未知');
   throw new Error(
     `插件 "${pluginName}" 解析到另一份 @aalis/core（${version(theirs)}：${theirs}），` +
       `宿主用的是 ${version(hostCoreDir)}：${hostCoreDir}。@aalis/core 只能装一份：` +
@@ -214,38 +231,24 @@ export async function importPluginDefinition(
 }
 
 /**
- * 疑似插件缺关键词是「装了没反应」死门族之首：peer 依赖 core 却不带任何
- * aalis-* 类型词（契约/前端/工具库各有其词，带了即非误漏）。两加载器共用。
- */
-export function warnLikelyPluginMissingKeyword(logger: Logger, name: string, meta: Record<string, unknown>): void {
-  const peers = { ...(meta.peerDependencies as object), ...(meta.dependencies as object) };
-  const keywords = Array.isArray(meta.keywords) ? (meta.keywords as string[]) : [];
-  if ('@aalis/core' in peers && !keywords.some(k => k.startsWith('aalis-'))) {
-    logger.warn(`依赖 "${name}" 疑似 Aalis 插件但 keywords 缺 "aalis-plugin"，不会被加载——若确为插件请补关键词`);
-  }
-}
-
-/**
  * 创建一个从项目 node_modules 解析插件的 PluginLoader。
  *
  * @param projectDir 安装集目录（含 package.json 与 node_modules）的绝对路径
  * @param opts.hostCoreDir 宿主那份 @aalis/core 的包目录，默认 {@link HOST_CORE_DIR}；插件解析到的 core 与它不同即拒绝加载
  *
  * - `discover()`：读 projectDir/package.json 的 dependencies + optionalDependencies，
- *   按 node_modules 上溯定位每个依赖的包目录并读其 package.json，按 declaresPlugin 过滤出插件；入口见 {@link pluginEntry}。
- * - `load()`：先经 {@link assertSameCore} 核对 core 是宿主那份，再用 `pathToFileURL(entry).href` 动态 import。
- * - `reload()`：包目录里的 ES 模块整份重新导入（见 {@link importPluginDefinition}）。
+ *   按 node_modules 上溯定位每个依赖的包目录，是插件包的收（{@link pluginPackage}）
+ * - `load()` / `reload()`：见 {@link importPluginDefinition}
  */
 export function createNodeModulesPluginLoader(projectDir: string, opts: { hostCoreDir?: string } = {}): PluginLoader {
   assertAbsolute('Install directory', projectDir);
-  const root = projectDir;
   const hostCoreDir = opts.hostCoreDir === undefined ? HOST_CORE_DIR : realpathSync(opts.hostCoreDir);
 
   return {
     async discover(logger): Promise<PluginDescriptor[]> {
-      const rootPkg = readJson(resolve(root, 'package.json'));
+      const rootPkg = readManifest(projectDir);
       if (!rootPkg) {
-        logger.warn(`安装集 ${root} 里没有可读的 package.json，没有可加载的插件`);
+        logger.warn(`安装集 ${projectDir} 里没有可读的 package.json，没有可加载的插件`);
         return [];
       }
       const deps = {
@@ -256,18 +259,11 @@ export function createNodeModulesPluginLoader(projectDir: string, opts: { hostCo
       const discovered: PluginDescriptor[] = [];
       for (const dep of Object.keys(deps)) {
         // 未安装保持安静
-        const dir = packageDirFrom(root, dep);
-        if (!dir) continue;
-        const meta = readJson(join(dir, 'package.json'));
-        if (!meta) continue;
-        if (!declaresPlugin(meta)) {
-          warnLikelyPluginMissingKeyword(logger, dep, meta);
-          continue;
-        }
-        const entry = pluginEntry(logger, dep, dir, meta);
-        if (!entry) continue;
-        const name = typeof meta.name === 'string' ? meta.name : dep;
-        discovered.push({ name, source: entry, manifest: meta, metadata: { dir } });
+        const dir = packageDirFrom(projectDir, dep);
+        const pkg = dir && pluginPackage(logger, dep, dir);
+        if (!pkg) continue;
+        const name = typeof pkg.manifest.name === 'string' ? pkg.manifest.name : dep;
+        discovered.push({ name, source: pkg.entry, manifest: pkg.manifest, metadata: { dir } });
       }
       return discovered;
     },

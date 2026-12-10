@@ -1,11 +1,11 @@
-import { type Dirent, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { type Dirent, readdirSync, realpathSync, statSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { declaresPlugin, type PluginDirectory } from '@aalis/api-plugin-source';
 import type { App, Logger, PluginDefinition } from '@aalis/core';
 import { assertAbsolute } from './data-dir.js';
-import { importPluginDefinition, packageEntry } from './node-modules-loader.js';
+import { importPluginDefinition, packageEntry, readManifest } from './node-modules-loader.js';
 import {
   moduleDefinitionOf,
   type PluginDescriptor,
@@ -198,14 +198,9 @@ function scan(root: string): Prints {
   for (const dirent of dirents) {
     if (!dirent.isDirectory()) continue;
     const dir = join(root, dirent.name);
-    let manifest: Record<string, unknown>;
-    try {
-      manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf-8'));
-    } catch {
-      // 包清单读不出：不算在
-      continue;
-    }
-    if (declaresPlugin(manifest) && typeof manifest.name === 'string') {
+    // 包清单读不出：不算在
+    const manifest = readManifest(dir);
+    if (manifest && declaresPlugin(manifest) && typeof manifest.name === 'string') {
       seen.set(manifest.name, fingerprint(dir, manifest));
     }
   }
