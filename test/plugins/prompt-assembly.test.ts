@@ -203,19 +203,45 @@ describe('assemblePromptContributions', () => {
   it('幂等：重复组装不重复物化；中途新增贡献增量落位', async () => {
     const h = await boot();
     await h.contribute('p-a', spec('cx', 'context', 'CX'));
+    await h.contribute('p-a2', spec('cx', 'context', 'CX2'));
     const messages = baseMessages();
     await assemblePromptContributions(h.caps, { messages, sessionId: 's' }, []);
     await assemblePromptContributions(h.caps, { messages, sessionId: 's' }, []);
     expect(messages.filter(m => String(m.content) === 'CX')).toHaveLength(1);
 
-    // 回合中途注册新贡献（如 load_skill 激活新技能）→ 下一轮增量物化
+    // 回合中途注册新贡献（如 load_skill 激活新技能）→ 下一次调用前增量物化，排在已落位的 context 之前
     await h.contribute('p-b', spec('kn', 'knowledge', 'KN'));
     await assemblePromptContributions(h.caps, { messages, sessionId: 's' }, []);
-    expect(messages.filter(m => String(m.content) === 'KN')).toHaveLength(1);
-    const knIdx = messages.findIndex(m => String(m.content) === 'KN');
-    const firstUserIdx = messages.findIndex(m => m.role === 'user');
-    expect(knIdx).toBeGreaterThan(0);
-    expect(knIdx).toBeLessThan(firstUserIdx); // 仍落在头部 system 区
+    expect(messages.map(m => String(m.content))).toEqual(['persona', 'KN', 'CX', 'CX2', 'u1', 'a1', 'u2']);
+  });
+
+  it('中途补进来的块落在一次组装就会放的位置：下一轮重新组装时不挪动，缓存只断一次', async () => {
+    const early: Array<[string, string, string]> = [
+      ['p-i2', 'identity', 'I2'],
+      ['p-k1', 'knowledge', 'K1'],
+      ['p-k3', 'knowledge', 'K3'],
+      ['p-c', 'context', 'C'],
+      ['p-t1', 'turn-context', 'T1'],
+      ['p-t3', 'turn-context', 'T3'],
+    ];
+    const late: Array<[string, string, string]> = [
+      ['p-i1', 'identity', 'I1'],
+      ['p-k2', 'knowledge', 'K2'],
+      ['p-k4', 'knowledge', 'K4'],
+      ['p-t2', 'turn-context', 'T2'],
+    ];
+    const h = await boot();
+    for (const [name, anchor, out] of early) await h.contribute(name, spec('x', anchor, out));
+    const midTurn = baseMessages();
+    await assemblePromptContributions(h.caps, { messages: midTurn, sessionId: 's' }, []);
+    for (const [name, anchor, out] of late) await h.contribute(name, spec('x', anchor, out));
+    await assemblePromptContributions(h.caps, { messages: midTurn, sessionId: 's' }, []);
+
+    const nextTurn = baseMessages();
+    await assemblePromptContributions(h.caps, { messages: nextTurn, sessionId: 's' }, []);
+    const layout = ['persona', 'I1', 'I2', 'K1', 'K2', 'K3', 'K4', 'C', 'u1', 'a1', 'T1', 'T2', 'T3', 'u2'];
+    expect(nextTurn.map(m => String(m.content))).toEqual(layout);
+    expect(midTurn.map(m => String(m.content))).toEqual(layout);
   });
 
   it('错误隔离：单个 build 抛错仅自身缺席', async () => {

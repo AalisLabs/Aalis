@@ -7,8 +7,8 @@
 // 每次 LLM 调用前运行（含工具循环各轮）。幂等靠全局键：messages 中已带
 // `metadata.injector === 全局键` 的贡献不再 build（向量检索等昂贵构建
 // 物化一次后不再重跑）；返回 null 的贡献因键未物化，下一轮会再试——与旧
-// middleware 的逐轮重查行为一致。回合中途新注册的贡献（如 load_skill
-// 激活新技能）在下一轮被增量物化。
+// middleware 的逐轮重查行为一致。回合中途才交料的贡献（如 load_skill
+// 激活新技能）在下一次调用前增量物化，落在一次组装就会放的位置（placeOf）。
 // ============================================================
 
 import type { PromptAnchor, PromptContribution, PromptContributionView } from '@aalis/api-agent';
@@ -115,10 +115,6 @@ function anchorInsertAt(anchor: PromptAnchor, messages: readonly Message[]): num
       //    当前 user 消息，历史里却有旧 user 消息；若按「最后一条 user」定位会把
       //    材料 splice 进历史**内部**，既割裂转录又在 append-only 区制造新的缓存断点。
       // 3. 兜底：最后一条 user 之前；全列表无 user（空历史特殊形状）落尾。
-      //
-      // 注意 ANCHOR_ORDER 的「turn-context 先于 turn-hint」只在**同一次组装
-      // 内**成立：工具循环第二轮才物化的迟到材料按当轮规则重新定位，与首轮
-      // 已物化块的相对次序不保证。
       const volatileIdx = messages.findIndex(m => m.metadata?.injector === VOLATILE_INJECTOR);
       if (volatileIdx >= 0) return volatileIdx;
       const directive = messages.findIndex(isDirective);
@@ -141,12 +137,39 @@ function anchorInsertAt(anchor: PromptAnchor, messages: readonly Message[]): num
   }
 }
 
+/** 已登记贡献的排位：锚位在 ANCHOR_ORDER 里的次序，与它在 collect 结果（全局键序）里的次序 */
+type Rank = { readonly anchor: number; readonly order: number };
+
+/**
+ * 一份贡献（全局键 key，已在 ranks 里）的落点，与 messages 里已落位的块对齐：同一锚位已有块时排在第一个排位比它大的之前，没有更大的就在这一锚位最后一块
+ * 之后；这一锚位还没有块时取 anchorInsertAt，已落位的后面几个锚位的块在那之前时排在它们之前。一次组装里各块依次放下，
+ * 与整槽一起放的结果相同；回合中途补进来的块落在下一轮重新组装时它会在的位置，头部的缓存只在补进来的那一次断。
+ * 返回 -1 = 本轮弃置
+ */
+function placeOf(key: string, messages: readonly Message[], ranks: ReadonlyMap<string, Rank>): number {
+  const rank = ranks.get(key)!;
+  let afterSame = -1;
+  let laterAnchor = -1;
+  for (let i = 0; i < messages.length; i++) {
+    const injector = messages[i].role === 'system' ? messages[i].metadata?.injector : undefined;
+    const placed = typeof injector === 'string' ? ranks.get(injector) : undefined;
+    if (placed === undefined) continue;
+    if (placed.anchor === rank.anchor) {
+      if (placed.order > rank.order) return i;
+      afterSame = i + 1;
+    } else if (placed.anchor > rank.anchor && laterAnchor < 0) laterAnchor = i;
+  }
+  if (afterSame >= 0) return afterSame;
+  const at = anchorInsertAt(ANCHOR_ORDER[rank.anchor]!, messages);
+  return at >= 0 && laterAnchor >= 0 && laterAnchor < at ? laterAnchor : at;
+}
+
 /**
  * 收集 agent:prompt 贡献并物化进 messages（原地 splice）。
  *
  * - 并行 build，单个贡献抛错仅自身缺席（warn 日志），不连坐、不中断；
  * - 返回 null / 空数组 = 本轮不交料；返回多块保序、共用同一全局键；
- * - 排布：锚位按 ANCHOR_ORDER，槽内按全局键码元序（collect 已排好）；
+ * - 排布：锚位按 ANCHOR_ORDER，槽内按全局键码元序（collect 已排好），与已落位的块对齐（placeOf）；
  * - 物化形态与旧手搓注入一致：`{role:'system', content, metadata:{injector: 全局键}}`，
  *   trim / token 统计 / WebUI 零改动。
  */
@@ -221,22 +244,25 @@ export async function assemblePromptContributions(
 
   opts?.signal?.throwIfAborted();
 
+  const ranks = new Map<string, Rank>();
+  entries.forEach(({ key, spec }, order) => {
+    const anchor = ANCHOR_ORDER.indexOf(spec.anchor);
+    if (anchor >= 0) ranks.set(key, { anchor, order });
+  });
   for (const anchor of ANCHOR_ORDER) {
     // pending 继承 collect 的键序 → 槽内自然按全局键码元序
-    const group = built.filter(r => r.anchor === anchor);
-    if (group.length === 0) continue;
-    const insertAt = anchorInsertAt(anchor, messages);
-    if (insertAt < 0) {
-      caps.logger.use.debug(`agent:prompt 锚位 "${anchor}" 本轮无落点，弃置 ${group.length} 份贡献`);
-      continue;
+    for (const { key, blocks } of built.filter(r => r.anchor === anchor)) {
+      const insertAt = placeOf(key, messages, ranks);
+      if (insertAt < 0) {
+        caps.logger.use.debug(`agent:prompt 锚位 "${anchor}" 本轮无落点，弃置贡献 "${key}"`);
+        continue;
+      }
+      messages.splice(
+        insertAt,
+        0,
+        ...blocks.map((content): Message => ({ role: 'system', content, metadata: { injector: key } })),
+      );
     }
-    messages.splice(
-      insertAt,
-      0,
-      ...group.flatMap(({ key, blocks }) =>
-        blocks.map((content): Message => ({ role: 'system', content, metadata: { injector: key } })),
-      ),
-    );
   }
 
   // 锚位拼错（PromptAnchor 是编译期联合，JS 侧第三方可传任意串）会让产物无声

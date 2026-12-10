@@ -394,16 +394,16 @@ describe('提示词管线端到端（真实 agent.handleMessage + 探针 LLM）'
       expect(midturn).toHaveLength(1);
       expect(String(midturn[0].content)).toBe('MIDTURN');
 
-      // 第二轮逐位布局：第一轮头部原样保留 + 中场块增量落于头部 system 区末尾 +
-      // 工具回合追加的 assistant/tool
+      // 第二轮逐位布局：第一轮的块原样保留 + 中场块（knowledge）落在已有的 knowledge 块之后、context 之前，
+      // 即下一轮重新组装时它会在的位置 + 工具回合追加的 assistant/tool
       expect(layoutOf(second)).toEqual([
         'persona',
         'identity-probe',
         'knowledge-probe',
+        'midturn-probe',
         'memory-summary',
         'memory-history',
         'turn-hint-probe',
-        'midturn-probe',
         'user',
         'assistant',
         'tool',
