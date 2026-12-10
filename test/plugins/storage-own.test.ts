@@ -36,7 +36,6 @@ describe('插件的私有目录 storage.own', () => {
     let own: PluginDirStorage | undefined;
     const plugin = definePlugin({
       name,
-      reusable: true,
       uses: { storage },
       apply(caps) {
         own = caps.storage.use[view];

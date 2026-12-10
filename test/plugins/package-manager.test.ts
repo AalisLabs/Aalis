@@ -1829,7 +1829,6 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
 
     const def = definePlugin({
       name: TARGET,
-      reusable: true,
       uses: { provide, lifecycle },
       apply(caps) {
         caps.provide.use(tag, { id: caps.lifecycle.use.id });

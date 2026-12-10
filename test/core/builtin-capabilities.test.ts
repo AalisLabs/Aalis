@@ -24,8 +24,7 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 function makeApp() {
-  const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };
-  const app = new App({ logger });
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   return app;
 }

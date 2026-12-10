@@ -8,7 +8,7 @@ import { LLMCapabilities, type LLMModel, llm, metered } from '../../packages/api
 import { compression, memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { App, definePlugin, type Logger, provide } from '../../packages/core/src/index.js';
+import { App, definePlugin, provide } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
@@ -32,7 +32,6 @@ import { silentLogger } from '../helpers/silent-logger.js';
 const PNG_1PX =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 const USAGE = { promptTokens: 50, completionTokens: 5, totalTokens: 55 };
-const quiet: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => quiet };
 
 const apps: App[] = [];
 const homes: string[] = [];
@@ -111,7 +110,7 @@ describe('模型调用的用途与会话', () => {
     await host.compression.use.compress(owner.id, { reason: 'manual' });
     const media = new MediaServiceImpl(
       {
-        ...emptyMediaCaps(quiet),
+        ...emptyMediaCaps(silentLogger()),
         llm: host.llm,
         visionSettings: () => ({ visionMode: 'auto', visionModel: { provider: 'vision-llm', model: 'eyes' } }),
       },

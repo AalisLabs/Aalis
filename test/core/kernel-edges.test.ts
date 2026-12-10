@@ -10,7 +10,6 @@ import {
   services,
 } from '../../packages/core/src/index.js';
 import { Resources } from '../../packages/core/src/infrastructure/resources.js';
-import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { HubRegistry, hub } from '../helpers/hub.js';
 import { createInspectableApp } from '../helpers/inspectable-app.js';
 
@@ -105,58 +104,6 @@ describe('ServiceContainer 偏好与独占登记（规则 9、11；接口约定�
     host.provide.use(Solo, { v: 2 }, { entryId: 'someone-else' });
     host.provide.use(Solo, { v: 3 }, { entryId: 'third', priority: 10 });
     expect(host.services.use.get(Solo)?.v).toBe(2);
-  });
-});
-
-describe('DefaultLogger 附加参数与时间戳渲染', () => {
-  function collect(now?: () => Date) {
-    const hub = new LogHub();
-    const entries: { message: string; timestamp: string }[] = [];
-    hub.onEntry(e => void entries.push({ message: e.message, timestamp: e.timestamp }));
-    return { log: new DefaultLogger('t', 'debug', hub, now), entries };
-  }
-
-  it('普通对象与数组按 JSON 渲染，循环引用退化为 String 而不抛', () => {
-    const { log, entries } = collect();
-    const circular: Record<string, unknown> = { name: 'loop' };
-    circular.self = circular;
-    log.info('ctx', { a: 1, b: [2, 'x'] }, [1, 'y']);
-    log.info('loop', circular);
-    expect(entries.map(e => e.message)).toEqual(['ctx {"a":1,"b":[2,"x"]} [1,"y"]', 'loop [object Object]']);
-  });
-
-  it('字符串原样、null/undefined 与数字、布尔、bigint、symbol 走 String', () => {
-    const { log, entries } = collect();
-    log.info('vals', 'plain', null, undefined, 42, true, 10n, Symbol('s'));
-    expect(entries[0].message).toBe('vals plain null undefined 42 true 10 Symbol(s)');
-  });
-
-  it('没有 stack 的 Error 退化为 name: message', () => {
-    const { log, entries } = collect();
-    const err = new Error('no stack here');
-    err.name = 'CustomError';
-    err.stack = undefined;
-    log.error('failed:', err);
-    expect(entries[0].message).toBe('failed: CustomError: no stack here');
-  });
-
-  it('时间戳偏移：UTC 输出 Z，西区为负号，东区为正号且保留非整点分钟', () => {
-    const at = (timezoneOffset: number) => {
-      // 本地字段固定为 2026-01-02 03:04:05.006，只替换偏移，结果与运行机器的时区无关
-      const d = new Date(2026, 0, 2, 3, 4, 5, 6);
-      d.getTimezoneOffset = () => timezoneOffset;
-      return d;
-    };
-    const stamps = [0, 210, -345].map(offset => {
-      const { log, entries } = collect(() => at(offset));
-      log.info('x');
-      return entries[0].timestamp;
-    });
-    expect(stamps).toEqual([
-      '2026-01-02T03:04:05.006Z',
-      '2026-01-02T03:04:05.006-03:30',
-      '2026-01-02T03:04:05.006+05:45',
-    ]);
   });
 });
 

@@ -131,7 +131,6 @@ describe('webui-server 前端偏好切换：重挂不依赖落盘成功', () => 
     const { app } = hostedApp(
       {},
       {
-        logger: silentLogger(),
         provider: {
           save: async () => {
             throw new Error('disk full');

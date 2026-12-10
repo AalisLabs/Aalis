@@ -27,7 +27,6 @@ const HOOK = 'zz:seat';
 function member(name: string, trail: string[], tags: string[] = [name]) {
   return definePlugin({
     name,
-    reusable: true,
     uses: { hooks, events },
     apply({ hooks, events }) {
       for (const tag of tags) {
@@ -163,7 +162,6 @@ describe('绑定口的 seat', () => {
     const seen: string[] = [];
     const probe = definePlugin({
       name: 'zz-probe',
-      reusable: true,
       uses: { seats },
       apply: ({ seats }) => void seen.push(seats.use.seat),
     });

@@ -158,13 +158,12 @@ describe('plugin-contributions 登记表 / contributions 门面', () => {
     expect((entry.spec as Spec).id).toBe('cls'); // 局部 id 未被改写为全局键
   });
 
-  it('reusable 同一定义多实例：贡献按实例 id 分命名空间，互不顶替、卸载其一不误清另一个', async () => {
+  it('同一定义多实例：贡献按实例 id 分命名空间，互不顶替、卸载其一不误清另一个', async () => {
     const app = new App({ logger: silentLogger() });
     await registerHubs(app);
     const root = app.bind({ contributions });
     const definition = definePlugin({
       name: 'dyn',
-      reusable: true,
       uses: { contributions },
       apply({ contributions }) {
         contributions.use.contribute(POINT, { id: 'blk' } as never);

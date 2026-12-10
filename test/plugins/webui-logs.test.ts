@@ -39,7 +39,7 @@ afterEach(async () => {
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
 });
 
-const probe = definePlugin({ name: 'zz-log-a', reusable: true, apply() {} });
+const probe = definePlugin({ name: 'zz-log-a', apply() {} });
 /** host-logs 接的中枢：推给页面的日志从这里来 */
 const pageHub = new LogHub();
 const other = definePlugin({ name: 'zz-log-b', apply() {} });

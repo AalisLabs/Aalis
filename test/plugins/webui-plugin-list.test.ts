@@ -323,6 +323,19 @@ describe('WebUI 插件列表按 instanceId 归属工具与指令', () => {
     expect(section('bare-probe')).toBe(false);
   });
 
+  it('reusable 取自插件定义：声明了的为 true，没声明的为 false', async () => {
+    const app = silentApp();
+    await app.plugin(reusableDef());
+    await app.plugin(definePlugin({ name: 'single-probe', apply() {} }));
+    const { invoke } = mountPluginRoutes(app);
+    const body = (await invoke('GET /api/plugins')).body as {
+      plugins: Array<{ instanceId: string; reusable: boolean }>;
+    };
+    const reusable = (id: string) => body.plugins.find(p => p.instanceId === id)?.reusable;
+    expect(reusable('probe-pkg')).toBe(true);
+    expect(reusable('single-probe')).toBe(false);
+  });
+
   it('宿主不提供配置文档：给运行态配置，去掉密钥字段（运行态里是原值）', async () => {
     const app = new App({ logger: silentLogger() });
     apps.push(app);

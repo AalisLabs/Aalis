@@ -38,7 +38,6 @@ const t = defineTexts({
 const providerPlugin = definePlugin({
   name: '@zz/usage-provider',
   displayName: t('provider'),
-  reusable: true,
   uses: { provide, config },
   apply({ provide, config }) {
     const { instance, broken } = config.use as { instance: string; broken?: boolean };

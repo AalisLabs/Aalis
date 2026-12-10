@@ -172,7 +172,7 @@ export const hostConfig = defineService<HostConfig>('host-config');
 
 /**
  * 只读窄面：本实例在配置文档里的那一段，与文档变了的通知。与 {@link hostConfig} 同一个服务名、描述符对象不同，只供消费（写在插件的 uses 里），
- * 不能拿去 provide：那会在同一个服务名下造出第二家提供者，也会触发同名服务来自两个描述符的告警。
+ * 不能拿去 provide：那会在同一个服务名下造出第二家提供者。
  */
 export interface OwnHostConfig {
   /** 本实例在配置文档里的那一段（复制品，文档形态）；没有这一段时为空对象 */

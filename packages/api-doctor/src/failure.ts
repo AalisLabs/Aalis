@@ -2,7 +2,7 @@
 // failure.ts — 插件失败给人看的说明
 //
 // core 只存失败的原值（PluginStatusEntry.failure），不碰字典、不出文字。说明在这里按原值现取：挂了文字对象的错误
-// 取它，core 自己的失败按 code 给本包字典的说明，其余给原值的一行摘要。出口只交出这里给的说明，不下发原值。
+// 取它，core 自己的失败按 code 给本包字典的说明，其余给原值的摘要。出口只交出这里给的说明，不下发原值。
 // ============================================================
 
 import type { CoreFailureCode, PluginStatusEntry } from '@aalis/core';
@@ -35,7 +35,7 @@ function describeFailure({ failure }: Pick<PluginStatusEntry, 'failure'>): TextR
 
 /**
  * 插件失败给人看的说明：挂了文字对象的错误（TextError、configError 等）取它，core 自己的失败按 code 给本包字典的说明，
- * 其余给原值的一行摘要（错误消息后接 cause 链各层的首行）。没有失败时 undefined
+ * 其余给原值的摘要（错误消息原样保留，多行消息照样多行，后接 cause 链各层消息的首行）。没有失败时 undefined
  */
 export function failureText(entry: Pick<PluginStatusEntry, 'failure'>): string | TextRef | undefined {
   const { failure } = entry;

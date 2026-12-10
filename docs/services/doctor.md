@@ -122,7 +122,7 @@ function liveSeats(status: readonly Pick<PluginStatusEntry, 'instanceId' | 'stat
  * declared 按插件名给包清单声明的服务
  */
 function unmetDependencies(
-  status: readonly Pick<PluginStatusEntry, 'name' | 'instanceId' | 'state' | 'uses' | 'error' | 'failure'>[],
+  status: readonly Pick<PluginStatusEntry, 'name' | 'instanceId' | 'state' | 'uses' | 'failure'>[],
   bySeat: ServicesBySeat,
   declared: (pluginName: string) => readonly string[] | undefined,
 ): Map<string, UnmetDependencies>;

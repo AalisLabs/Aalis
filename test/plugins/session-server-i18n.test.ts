@@ -137,11 +137,10 @@ afterEach(async () => {
 });
 
 /** 显示名是文字对象的 OneBot 适配器，接管会话记下的账号是 account 的房间 */
-const adapterPlugin = (name: string, account: string, reusable = false) =>
+const adapterPlugin = (name: string, account: string) =>
   definePlugin({
     name,
     displayName: t('adapter'),
-    reusable,
     uses: { provide, sessionManager: optional(sessionManager) },
     apply: ({ provide, sessionManager }) => {
       provide.use(platform, {
@@ -230,7 +229,7 @@ async function setup({
     },
   } satisfies Pick<CheckpointService, 'turns' | 'rollback'> as never);
   await app.plugin(adapterPlugin('qq', '10000'));
-  await app.plugin(adapterPlugin('qq-pool', '40000', true), {}, 'qq-pool:work');
+  await app.plugin(adapterPlugin('qq-pool', '40000'), {}, 'qq-pool:work');
   await app.plugin(sessionManagerPlugin, {});
   await registerFromDoc(app, store, sessionSettingsPlugin);
   await app.plugin(sessionServerPlugin, {});

@@ -65,7 +65,7 @@ interface AgentService {
 - `historyMessages`：会话历史的条数，即这一轮开头会话的活跃历史条数（含这一轮开轮的输入，也含条数线之外、没发给模型的部分），加本回合到这次调用为止追加的工具调用与结果（插进来的输入与它们一样按追加计，这一轮开头已在历史里的不重复计：群里一到就记的话读上文时可能已经记下）。只数对话消息，事件标记（schema-message 的 `CONTROL_KINDS`）不算，与 api-memory 的 `countHistory` 同一口径。与硬裁剪无关；快照只有活跃历史条数。
 - `historyLimit`：这一轮的历史条数上限（会话设置「历史条数上限」，0 为不按条数），由 agent 填：摘要插件按它判定按条数压缩，第三方 agent 不填时摘要的条数线静默失效。
 
-`breakdown` 与 `parts` 是同一份输入按来源估算的拆分，各项之和不必等于 `used`。`breakdown` 是按固定桶的数，供 AI 自检（plugin-prompt-budget）判断，这些桶是 `TokenUsageBreakdown` 的契约字段，不作为兼容残留删除（改成通用的按注入者统计属于改契约的接口，须另行立项）；`parts` 是同一份数按显示的次序排好、带显示名的拆分表，不含为回复预留的 `maxTokens`，供界面照画：
+`breakdown` 与 `parts` 是同一份输入按来源估算的拆分，各项之和不必等于 `used`。`breakdown` 是按固定桶的数，供 AI 自检（plugin-prompt-budget）判断，这些桶是 `TokenUsageBreakdown` 的契约字段；`parts` 是同一份数按显示的次序排好、带显示名的拆分表，不含为回复预留的 `maxTokens`，供界面照画：
 
 ```ts
 interface TokenUsagePart {

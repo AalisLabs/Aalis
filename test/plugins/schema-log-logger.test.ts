@@ -103,16 +103,6 @@ describe('LogHub', () => {
     expect(seen).toEqual(['a']);
   });
 
-  it('派发一条日志的途中被退订的监听器，这一条不再收到', () => {
-    const hub = new LogHub();
-    const seen: string[] = [];
-    let offLater = () => {};
-    hub.onEntry(() => offLater());
-    offLater = hub.onEntry(e => seen.push(e.message));
-    new DefaultLogger('t', 'debug', hub).info('a');
-    expect(seen).toEqual([]);
-  });
-
   it('timestamp 是带本地时区偏移的 ISO-8601（非裸 Z），且可被 Date 解析回相同瞬间', () => {
     const hub = new LogHub();
     const captured: string[] = [];
@@ -126,6 +116,56 @@ describe('LogHub', () => {
     const parsed = Date.parse(ts);
     expect(Number.isFinite(parsed)).toBe(true);
     expect(Math.abs(parsed - Date.now())).toBeLessThan(1000);
+  });
+});
+
+// 一次分发只送达它开始时已订阅的：分发途中新订阅的不收这一条，分发途中退订的不再收到。
+// 每次订阅一条，同一函数订阅两次各算各的、各自退订。
+
+const CAP = 1000; // 违例时会无限送达；数到上限停手，免得阻塞测试进程
+
+describe('日志分发', () => {
+  it('订阅者处理一条时退订再重订：同一条日志只送达一次', () => {
+    const hub = new LogHub();
+    const logger = new DefaultLogger('t', 'info', hub);
+    let got = 0;
+    hub.onEntry(() => {});
+    const subscribe = () => {
+      const off = hub.onEntry(() => {
+        off();
+        if (++got < CAP) subscribe();
+      });
+    };
+    subscribe();
+    logger.info('one');
+    expect(got).toBe(1);
+  });
+
+  it('处理一条时退订了后一个订阅者：后一个这一条不再收到', () => {
+    const hub = new LogHub();
+    const logger = new DefaultLogger('t', 'info', hub);
+    const got: string[] = [];
+    let offLater = () => {};
+    hub.onEntry(() => {
+      got.push('first');
+      offLater();
+    });
+    offLater = hub.onEntry(() => void got.push('later'));
+    logger.info('one');
+    expect(got).toEqual(['first']);
+  });
+
+  it('同一函数订阅两次各收一份，各自退订', () => {
+    const hub = new LogHub();
+    const logger = new DefaultLogger('t', 'info', hub);
+    const got: string[] = [];
+    const listener = (entry: { message: string }) => void got.push(entry.message);
+    const offFirst = hub.onEntry(listener);
+    hub.onEntry(listener);
+    logger.info('a');
+    offFirst();
+    logger.info('b');
+    expect(got).toEqual(['a', 'a', 'b']);
   });
 });
 
@@ -253,6 +293,58 @@ describe('附加参数渲染（core 记错误一律把错误对象作附加参�
       'null 原型: [无法渲染的参数]',
       '二次读取: [无法渲染的参数]',
       'toJSON: undefined',
+    ]);
+  });
+});
+
+describe('DefaultLogger 附加参数与时间戳渲染', () => {
+  function collect(now?: () => Date) {
+    const hub = new LogHub();
+    const entries: { message: string; timestamp: string }[] = [];
+    hub.onEntry(e => void entries.push({ message: e.message, timestamp: e.timestamp }));
+    return { log: new DefaultLogger('t', 'debug', hub, now), entries };
+  }
+
+  it('普通对象与数组按 JSON 渲染，循环引用退化为 String 而不抛', () => {
+    const { log, entries } = collect();
+    const circular: Record<string, unknown> = { name: 'loop' };
+    circular.self = circular;
+    log.info('ctx', { a: 1, b: [2, 'x'] }, [1, 'y']);
+    log.info('loop', circular);
+    expect(entries.map(e => e.message)).toEqual(['ctx {"a":1,"b":[2,"x"]} [1,"y"]', 'loop [object Object]']);
+  });
+
+  it('字符串原样、null/undefined 与数字、布尔、bigint、symbol 走 String', () => {
+    const { log, entries } = collect();
+    log.info('vals', 'plain', null, undefined, 42, true, 10n, Symbol('s'));
+    expect(entries[0].message).toBe('vals plain null undefined 42 true 10 Symbol(s)');
+  });
+
+  it('没有 stack 的 Error 退化为 name: message', () => {
+    const { log, entries } = collect();
+    const err = new Error('no stack here');
+    err.name = 'CustomError';
+    err.stack = undefined;
+    log.error('failed:', err);
+    expect(entries[0].message).toBe('failed: CustomError: no stack here');
+  });
+
+  it('时间戳偏移：UTC 输出 Z，西区为负号，东区为正号且保留非整点分钟', () => {
+    const at = (timezoneOffset: number) => {
+      // 本地字段固定为 2026-01-02 03:04:05.006，只替换偏移，结果与运行机器的时区无关
+      const d = new Date(2026, 0, 2, 3, 4, 5, 6);
+      d.getTimezoneOffset = () => timezoneOffset;
+      return d;
+    };
+    const stamps = [0, 210, -345].map(offset => {
+      const { log, entries } = collect(() => at(offset));
+      log.info('x');
+      return entries[0].timestamp;
+    });
+    expect(stamps).toEqual([
+      '2026-01-02T03:04:05.006Z',
+      '2026-01-02T03:04:05.006-03:30',
+      '2026-01-02T03:04:05.006+05:45',
     ]);
   });
 });

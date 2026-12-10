@@ -80,8 +80,7 @@ describe('plugin-user-relation: memory 换胜者后读写跟随当前胜者', ()
     const low = new StubMemory();
     const high = new StubMemory();
     for (const m of [low, high]) for (const userId of ['u1', 'u2']) seedPerson(m, userId);
-    const silent = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
-    const registry = new CommandRegistry(silent as never, ref(), ref());
+    const registry = new CommandRegistry(silentLogger(), ref(), ref());
     registry.setExecutionGuard(async () => ({ ok: true }));
     app.bind({ provide }).provide.use(commands, registry);
     await app.plugin(memoryProvider('mem-low', 0, low));

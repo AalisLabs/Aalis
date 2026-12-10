@@ -11,6 +11,7 @@ import { captureRoutes } from '../fixtures/webui-routes.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask } from '../helpers/plugins-settled.js';
 import { within } from '../helpers/settling.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // PUT /api/plugins/:name/config 必须与 YAML watch 同一政策：按 configSchema 裁未知键。
 // :name 非法时 core 抛 Error，路由映射为 400 并透出 message（不把管理面输入变成 500）。
@@ -24,22 +25,11 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 
-function silentLogger(): Logger {
-  const l: Logger = {
-    debug() {},
-    info() {},
-    warn() {},
-    error() {},
-    child: () => l,
-  };
-  return l;
-}
-
 /** 落盘像写文件一样隔一个宏任务才落定：插件按新配置重建得比落盘快的，回执时已经落定 */
 const fileLike = { save: macrotask };
 
 function silentApp(opts?: { config?: Partial<ConfigDocument>; logger?: Logger }): { app: App; store: ConfigStore } {
-  const hosted = hostedApp(opts?.config, { logger: opts?.logger ?? silentLogger(), provider: fileLike });
+  const hosted = hostedApp(opts?.config, { logger: opts?.logger, provider: fileLike });
   apps.push(hosted.app);
   return hosted;
 }

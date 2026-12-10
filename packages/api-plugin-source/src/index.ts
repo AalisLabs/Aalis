@@ -43,18 +43,18 @@ export interface PluginSourceService {
    */
   declaredProvides(name: string): string[] | undefined;
   /**
-   * 名为 name 的包上一次导入没成的原因，一句给人看的话：导入时抛出的错误信息、入口没有默认导出插件定义、定义的 name 与
-   * 包名不同，或备它的登记项时出的错。宿主自己的话是文字对象，按读者的语言渲染；接住的报错带文字对象的给它，否则给 message。
-   * 上一次导入成了、或没有导入过它时为 undefined。包发现了却没加载上（`loaded(name)` 为 false）、`reload(name)` 交回 false
-   * 时问它
+   * 名为 name 的包上一次导入没成的原因，一句给人看的话：包名不能作插件名（带 `:`、是 `root` 或空串）、导入时抛出的错误
+   * 信息、入口没有默认导出插件定义、定义的 name 与包名不同，或备它的登记项时出的错。宿主自己的话是文字对象，按读者的语言
+   * 渲染；接住的报错带文字对象的给它，否则给 message。上一次导入成了、或没有导入过它时为 undefined。包发现了却没加载上
+   * （`loaded(name)` 为 false）、`reload(name)` 交回 false 时问它
    */
   loadFailure(name: string): string | TextRef | undefined;
   /**
    * 重新导入名为 name 的包的代码，让它在册的各实例（主实例与 `name:suffix` 实例）换上新定义重载：配置先按新定义的 schema
    * 同步，再各自关掉这一次激活、按新定义再起，与 plugins 服务的 reload 换定义同一语义（停用着的只换不起）。只换经本来源
    * 加载的包。resolve 时各实例这一次重载已落定，全部实例都换上了新定义为 true。false 是没换成或没全换成，原因已记日志：
-   * 包不是经本来源加载的、发现不到了、新代码导入失败或交不出同名的插件定义，或 core 拒收了新定义；调用方要一个确定的结果
-   * 就重启。宿主不能重新导入代码时不提供本方法。
+   * 包不是经本来源加载的、发现不到了、新代码导入失败或交不出同名的插件定义、新定义没有声明 reusable（在册的 `name:suffix`
+   * 实例不换上它），或 core 拒收了新定义；调用方要一个确定的结果就重启。宿主不能重新导入代码时不提供本方法。
    */
   reload?(name: string): Promise<boolean>;
   /**

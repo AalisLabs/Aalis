@@ -452,10 +452,9 @@ describe('会话列表', () => {
 
   it('一组房间：instance 只列这个实例接管的，platform 只列这个平台还没记下实例的；已归档的房间不进分组；组名是实例的显示名', async () => {
     const { app, server, sm } = await setup();
-    const reusable = definePlugin({
+    const adapter = definePlugin({
       name: 'qq-adapter',
       displayName: 'QQ 机器人',
-      reusable: true,
       uses: { provide },
       apply: ({ provide }) => {
         provide.use(platform, {
@@ -466,7 +465,7 @@ describe('会话列表', () => {
         } as never);
       },
     });
-    await app.plugin(reusable, {}, 'qq-adapter:work');
+    await app.plugin(adapter, {}, 'qq-adapter:work');
     for (const spec of [
       'onebot:10000:group:1',
       'onebot:10000:group:2',

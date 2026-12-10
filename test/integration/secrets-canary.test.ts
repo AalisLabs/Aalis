@@ -4,14 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parse, stringify } from 'yaml';
 import { hostConfig } from '../../packages/api-host-config/src/index.js';
-import {
-  App,
-  config,
-  definePlugin,
-  type Logger,
-  pluginsService,
-  type ServiceSelection,
-} from '../../packages/core/src/index.js';
+import { App, config, definePlugin, pluginsService, type ServiceSelection } from '../../packages/core/src/index.js';
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
 import { createConfigStore, installHostConfig } from '../../packages/runtime/src/config-store.js';
 import { installConfigHotReload, withPluginConfigSync } from '../../packages/runtime/src/config-sync.js';
@@ -40,8 +33,6 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
-
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 function refStub<T>(instance: T): ServiceSelection<T> {
   return fixedRef(instance);
@@ -84,7 +75,7 @@ describe('金丝雀密钥不进主配置文件', () => {
     const { config: doc, provider } = createFsYamlConfigProvider(configPath, silentLogger());
     const secrets = createFsSecretsProvider(secretsPath, silentLogger());
     const store = createConfigStore(doc, provider, secrets);
-    const app = new App({ logger: silent });
+    const app = new App({ logger: silentLogger() });
     apps.push(app);
     installHostConfig(app, store);
     const discovery = createPluginDiscovery(app, loader, store, withPluginConfigSync(app, store));

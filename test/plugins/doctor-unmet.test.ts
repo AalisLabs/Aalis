@@ -604,7 +604,7 @@ describe('failureText：插件失败给人看的说明', () => {
     expect(typeof text === 'object' && [text.source, resolveText(text, ['en'])]).toEqual([source, english]);
   });
 
-  it('不认识的 code、没有 code 时是原值的一行摘要（消息后接 cause 链各层的首行），没有失败时 undefined', () => {
+  it('不认识的 code、没有 code 时是原值的摘要（消息后接 cause 链各层消息的首行），没有失败时 undefined', () => {
     expect(failureText(failed({ code: 'ENOENT' }))).toBe('core 的诊断句');
     expect(failureText(failed({}))).toBe('core 的诊断句');
     const chained = new Error('打不开数据库', { cause: new Error('文件被占用\n第二行') });

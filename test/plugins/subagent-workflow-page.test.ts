@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { PluginDirStorage } from '../../packages/api-storage/src/index.js';
 import { tools as toolsService } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
-import { App, type Logger, provide } from '../../packages/core/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
 import subagentPlugin from '../../packages/plugin-subagent/src/index.js';
@@ -307,12 +307,11 @@ describe('工作流页', () => {
       ],
     });
     // 收口在读回运行历史时做：直接读一遍看收成什么样
-    const silent = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent } as unknown as Logger;
     const file = join(base, 'state', 'plugins', 'subagent', 'workflow-runs.json');
     const store = new RunStore(
       { readFile: async () => readFileSync(file, 'utf-8') } as unknown as PluginDirStorage,
       200,
-      silent,
+      silentLogger(),
     );
     await store.init();
     expect(store.get('zz-crashed')).toMatchObject({ status: 'cancelled' });
