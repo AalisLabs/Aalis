@@ -20,7 +20,7 @@ export function isPlainConfigObject(value: unknown): value is Record<string, unk
   return proto === Object.prototype || proto === null;
 }
 
-/** 原型就是 Array.prototype 的数组：子类的 map 会经 species 重新构造实例，按类实例透传 */
+/** 原型就是 Array.prototype 的数组；数组子类按类实例透传 */
 function isPlainConfigArray(value: unknown): value is unknown[] {
   return Array.isArray(value) && Object.getPrototypeOf(value) === Array.prototype;
 }
@@ -40,7 +40,10 @@ function cloneConfigValue(value: unknown, path: Set<object>): unknown {
   if (!array && !isPlainConfigObject(value)) return value;
   if (path.has(value)) throw new Error('配置里有环状引用');
   path.add(value);
-  const out = array ? value.map(item => cloneConfigValue(item, path)) : cloneEntries(value, path);
+  // 数组按下标逐项拷进新数组：map 会经数组自己带的 constructor（species）造出别的类的实例
+  const out = array
+    ? Array.from({ length: value.length }, (_, i) => cloneConfigValue(value[i], path))
+    : cloneEntries(value, path);
   path.delete(value);
   return out;
 }

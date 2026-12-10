@@ -114,4 +114,14 @@ describe('core / schema-config 配置拷贝规则对齐', () => {
       expect(Object.hasOwn(cell, '__proto__')).toBe(false);
     }
   });
+
+  it('数组自己带 constructor（指向数组子类）：两边都拷成普通数组', () => {
+    class Weird extends Array<number> {}
+    const fixture = { list: Object.assign([1, 2], { constructor: Weird }) };
+    for (const clone of [cloneFromCore, cloneFromSchema]) {
+      const list = clone(fixture).list;
+      expect(Object.getPrototypeOf(list)).toBe(Array.prototype);
+      expect(list).toEqual([1, 2]);
+    }
+  });
 });

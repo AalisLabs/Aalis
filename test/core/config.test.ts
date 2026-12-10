@@ -235,6 +235,29 @@ describe('每次激活一份配置', () => {
     expect((got[0] as Tagged).tag).toBe('t');
   });
 
+  it('数组自己带 constructor（指向数组子类）：照普通数组逐项拷，每次激活各一份，插件改它进不了注册表（接口约定「管理面」）', async () => {
+    const app = makeApp();
+    class Weird extends Array<number> {}
+    const list = Object.assign([1, 2], { constructor: Weird });
+    const got: number[][] = [];
+    await app.plugins.register(
+      definePlugin({
+        name: 'arr-own-constructor',
+        uses: { config },
+        apply: ({ config }) => {
+          const mine = config.use.list as number[];
+          got.push(mine);
+          mine.push(99);
+        },
+      }),
+      { list },
+    );
+    await app.plugins.reload('arr-own-constructor');
+    expect(got.map(mine => Object.getPrototypeOf(mine) === Array.prototype)).toEqual([true, true]);
+    expect(got[0]).not.toBe(got[1]);
+    expect(app.plugins.getPlugin('arr-own-constructor')?.config).toEqual({ list: [1, 2] });
+  });
+
   it('按引用透传的叶子在激活时读不了（登记后被撤销的 Proxy）：这次激活转 error 并记下原因，管理动作照常回布尔（规则 7、15、17）', async () => {
     const app = makeApp();
     class Handle {}
