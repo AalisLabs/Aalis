@@ -346,23 +346,25 @@ function createTarget<P, B>(
             previous.off = undefined;
             withdraw(off, `${name} "${key}"`);
           }
-          // 提供者在场即登记；register 抛错原样抛给调用方，归属表里不留半条——同键替换失败时
-          // 旧登记已撤，旧条目一并移出归属表，不会在下次换提供者时复活
-          if (provider !== undefined) {
-            try {
-              attachOne(provider, entry, key);
-            } catch (err) {
-              if (entries.get(key) === entry) entries.delete(key);
-              throw err;
-            }
-          }
-          return () => {
+          const remove = (): void => {
             if (entries.get(key) !== entry) return;
             entries.delete(key);
             const off = entry.off;
             entry.off = undefined;
             if (off) withdraw(off, `${name} "${key}"`);
           };
+          // 提供者在场即登记；register 抛错原样抛给调用方，归属表里不留半条——同键替换失败时
+          // 旧登记已撤，旧条目一并移出归属表，不会在下次换提供者时复活。register 里换了人再抛错的，
+          // 这一条已补登到新提供者上，调用方拿不到退订，照退订撤掉
+          if (provider !== undefined) {
+            try {
+              attachOne(provider, entry, key);
+            } catch (err) {
+              remove();
+              throw err;
+            }
+          }
+          return remove;
         },
       };
     },

@@ -112,6 +112,32 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     expect(provider.values()).toEqual([]);
   });
 
+  it('a registration that fails after its register switched providers leaves nothing on the new provider（规则 1、3）', async () => {
+    const { app, publish } = world();
+    const second = hub();
+    let offFirst = () => {};
+    // The selected provider takes itself offline while registering, then reports the failure.
+    const first: ReturnType<typeof hub> = {
+      values: () => [],
+      register() {
+        offFirst();
+        throw new Error('registration failed');
+      },
+    };
+    offFirst = publish.use(registry, first, { priority: 1 });
+    publish.use(registry, second);
+    const host = activationHost(app);
+    const activation = spawnActivation(host, 'consumer');
+    const bound = host.bind(activation, { registry }).registry;
+    expect(() => bound.use.add({ key: 'same', value: 'failed' })).toThrow('registration failed');
+    expect(
+      second.values(),
+      'the caller got no handle, so the re-registration on the new provider is withdrawn',
+    ).toEqual([]);
+    await closeActivations(host, activation);
+    expect(second.values()).toEqual([]);
+  });
+
   it('replacement from the old cleanup wins; its in-flight cleanup is awaited（规则 1、3）', async () => {
     const { app, publish } = world();
     const provider = hub();
