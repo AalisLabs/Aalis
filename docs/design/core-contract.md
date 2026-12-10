@@ -34,7 +34,7 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 1. **归属。** 插件经这次激活的能力（`provide`、`onDispose`、`follow`、`registrar`、`watch`）做的每一项登记都归这次激活。发布服务只有 `provide.use` 一个入口。经 `registrar` 登记到别的服务上的各项，同一张归属表（一次 `registrar()` 调用交回的）里同一个键以后一次为准（含在前一次登记的回调里重入的）：被取代的那一项随之撤回，它的旧退订不再起作用。
 2. **取消信号与拒收。** `lifecycle.use.signal` 是这次激活的取消信号，断开时的 reason 是 `AbortError` 的 `DOMException`。`apply` 还没成功返回就被定下要关的，在定下的那一刻断开，在它自己 `apply` 的同步段里被定下的也一样；其余的在开始关的那一刻断开，从被定下到开始关之间信号未断、它照常工作。从被定下要关起，经它的 `provide`、`follow`、`registrar`、`watch` 的新登记被拒收、不抛（同一次激活只记一条日志；`provide` 校验第一个参数（见第二节「描述符」）、读选项时出的错，`registrar` 算键时出的错，照常抛）；`onDispose` 照收。
 3. **关完。** 一次激活关完，是指归它的登记全部撤回，它交给内核的工作、挂在它条目上的跟随的交接（规则 12）全部落定。交给内核的工作是：`apply`、`onDispose` 返回的 Promise，`follow` 的清理与 `registrar` 的撤回的返回值。内核不计时，没落定就一直等。
-4. **隔离。** `follow` 的挂载抛错，`onDispose`、`follow` 的清理、`registrar` 的撤回、`watch` 的回调抛错或拒绝：记一条日志，别的回调照常执行，内核照常做完这次交接与关闭，别的激活不受影响。初始化失败见规则 7。
+4. **隔离。** `follow` 的挂载抛错，`onDispose`、`follow` 的清理、`registrar` 的撤回、`watch` 的回调抛错或拒绝：记一条日志，别的回调照常执行，内核照常做完这次交接与关闭，别的激活不受影响。描述符的 `bind` 抛错的，它已经经 `registrar` 登记的各项当场撤掉，错误交给装配或取用的一方（`follow` 挂载时抛的算挂载抛错）。初始化失败见规则 7。
 
 谁该活着
 

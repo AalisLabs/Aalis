@@ -156,10 +156,15 @@
 - @aalis/core：以业务句柄或 `port.provider` 为原型的对象上，给 `name`、`length`、`caller`、`arguments`、`Symbol.hasInstance` 赋值不再抛 TypeError，值落在那个对象自己身上，与别的成员名相同。直接给句柄的 `name`、`length` 赋值也不再抛 TypeError，与别的成员名一样写不到提供者上。
 - @aalis/core：经 `follow` 交给回调的句柄登记到提供者上的各项（契约的 `bind` 给的登记方法），提供者等它们撤完才清理、才算关完；原先这次跟随的清理是异步时，这些登记要到清理落定才撤，提供者不等它们撤回的异步部分就开始清理，重载时新的一次激活可能在旧的撤回做完之前起来。
 - @aalis/core：登记表的 `add` 在提供者的登记回调里换了提供者、回调随后抛错时，已补登到新提供者上的那一条随即撤掉；原先它留在新提供者上，登记方关完之后也不撤。
+- @aalis/core：本插件偏好与全局偏好都设、指向在场的两家时，`list()` 与 `inspect(key, { for })` 里全局偏好的那一家排第二；原先只把选中的那一条提到最前，全局偏好的那一家排在优先级更高的条目之后。
+- @aalis/core：插件 `follow` 自己发布的服务时，这条跟随的清理在它自己的撤回链里执行，在它的 `apply` 落定、别的激活的交接落定之后；原先在它开始关的那一刻就执行。
+- @aalis/core：描述符的 `bind` 抛错时，它已经经 `registrar` 登记的各项当场撤掉，错误照旧抛给装配或取用的一方；原先这些登记留到使用方关闭。
+- @aalis/core：`apply` 交回的 Promise 实例上另挂了 `then` 的，初始化什么时候落定按这个 `then` 算，关闭等它落定才清理；原先关闭可能不等 `apply` 落定。
+- @aalis/core（破坏性）：`defineService` 不再检查 `name` 是不是字符串、`bind` 是不是函数（这两种入参违反它的声明类型）；空串与纯空白的 `name` 照旧抛错。
 - @aalis/core：清理开始之后才登记的 `onDispose` 当场执行时记的 warn 换了说法：「DisposableChain: 已过了这一段，迟到登记的清理 … 就地执行」改为「激活 "<id>" 已过了这一段，迟到登记的清理 … 就地执行」，它抛错、拒绝时的两条改为「迟到登记的清理 … 撤回抛错（已忽略）」「迟到登记的清理 … 撤回拒绝（已忽略）」。执行与等待不变。
 - @aalis/core：同一服务名以不同的描述符对象登记时不再记 warn，照常登记。
-- @aalis/core（破坏性）：名字与实例 id 的写法不再由 core 管。删导出 `parseInstanceId`（改从 `@aalis/schema-config` 引）；`PluginDefinition.reusable` 的声明挪到 `@aalis/schema-config`（引了它的插件写法不变），`PluginStatusEntry` 去掉 `reusable`（从 `getPlugin(id).definition.reusable` 读）。`definePlugin` 与 `register` 不再校验 `name`、`instanceId` 的写法（空白、`__proto__` 这类键、带 `:` 的名字），不再要求多实例声明 `reusable`、实例 id 写成 `name:后缀`。实例 id 只要求没被占用：已登记过的、与宿主根的 id `root` 或位次空串相同的，记 warn「实例 id … 已被占用，跳过」并返回 false（原先重名记「插件 … 已注册，跳过」，名字是 `root` 时 `definePlugin` 抛错）。这些约定由宿主查：`@aalis/runtime` 发现插件时核对名字与包名，包名带 `:`，是 `root`、空白，或 `__proto__` / `constructor` / `prototype` 的在导入之前拒载（记 error，原因经插件来源的 `loadFailure` 读得到），配置文档拒收危险键，后缀实例只按声明了 `reusable` 的定义登记与换定义。这些只在发现与读写配置文档时查：绕过它们直接登记（`app.plugin`、`plugins.register`）的实例，id 要照 `定义名` 或 `定义名:后缀` 写，配置以配置文档为准（见 runtime 文档「直接登记的实例」）。
-- @aalis/runtime：配置里给没声明 `reusable` 的插件写了 `name:后缀` 段，由 runtime 记 error「插件 … 未声明 reusable，配置里的实例 … 不登记」（原先交给 core 拒收并由它记）；重新导入一个包时新定义不再声明 `reusable` 的，后缀实例不换上它、照旧在跑，记 warn，`reload(name)` 交回 false。
+- @aalis/core（破坏性）：名字与实例 id 的写法不再由 core 管。删导出 `parseInstanceId`（改从 `@aalis/schema-config` 引）；`PluginDefinition.reusable` 的声明挪到 `@aalis/schema-config`（引了它的插件写法不变），`PluginStatusEntry` 去掉 `reusable`（从 `getPlugin(id).definition.reusable` 读）。`definePlugin` 与 `register` 不再校验 `name`、`instanceId` 的写法（空白、`__proto__` 这类键、带 `:` 的名字），不再要求多实例声明 `reusable`、实例 id 写成 `name:后缀`。实例 id 只要求没被占用：已登记过的、与宿主根的 id `root` 或位次空串相同的，记 warn「实例 id … 已被占用，跳过」并返回 false（原先重名记「插件 … 已注册，跳过」，名字是 `root` 时 `definePlugin` 抛错）。这些约定由宿主查，见下一条。
+- @aalis/runtime：名字与实例 id 的写法由它在发现与读写配置文档时查。发现插件时核对名字与包名，包名带 `:`，是 `root`、空白，或 `__proto__` / `constructor` / `prototype` 的在导入之前拒载（记 error，原因经插件来源的 `loadFailure` 读得到）；配置文档拒收危险键；配置里给没声明 `reusable` 的插件写了 `name:后缀` 段，记 error「插件 … 未声明 reusable，配置里的实例 … 不登记」（原先交给 core 拒收并由它记）；重新导入一个包时新定义不再声明 `reusable` 的，后缀实例不换上它、照旧在跑，记 warn，`reload(name)` 交回 false。绕过这两处直接登记（`app.plugin`、`plugins.register`）的实例不查：id 要照 `定义名` 或 `定义名:后缀` 写，配置以配置文档为准（见 runtime 文档「直接登记的实例」）。
 - @aalis/schema-config：新增导出 `parseInstanceId`，并在 `PluginMeta` 上声明 `reusable`。
 - @aalis/core：定义校验处遇到另一份 `@aalis/core` 造的描述符、`optional` 包装，照旧拒绝，报错由「来自另一份 @aalis/core」改为与手写对象相同的「不是服务描述符（应为 defineService 的结果）」，句末附装了两份 core 的排查地址。
 - @aalis/core（破坏性）：删宿主服务 `appService` 与类型 `AppService`。插件请求关机改用 `host-shutdown`。
