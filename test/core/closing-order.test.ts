@@ -226,6 +226,45 @@ describe('follow 的串行交接', () => {
     await stopping;
   });
 
+  it('旧清理里又发布了新的提供者：旧清理落定之后才挂新的（规则 11）', async () => {
+    const w = world();
+    const d = defineService<{ tag: string }>('zz-cp-publish-in-cleanup');
+    const settled = deferred();
+    await w.app.plugins.register(
+      definePlugin({
+        name: 'zz-pic-provider',
+        uses: { provide },
+        apply: ({ provide }) => void provide.use(d, { tag: 'P' }, { priority: 1 }),
+      }),
+    );
+    await w.app.plugins.register(
+      definePlugin({
+        name: 'zz-pic-follower',
+        uses: { followed: optional(d) },
+        apply({ followed }) {
+          followed.follow(target => {
+            const { tag } = target;
+            w.log.push(`attach ${tag}`);
+            return () => {
+              w.log.push(`cleanup ${tag}`);
+              if (tag !== 'P') return;
+              // 这次清理由提供者关闭时的交接驱动，不在服务变更的送达里：清理的同步段里发布的新提供者不抢在它落定之前挂上
+              w.host.use(d, { tag: 'Q' });
+              return settled.promise;
+            };
+          });
+        },
+      }),
+    );
+    const unloading = w.app.plugins.unload('zz-pic-provider');
+    await tick();
+    expect(w.log).toEqual(['attach P', 'cleanup P']);
+    settled.resolve();
+    await unloading;
+    await tick();
+    expect(w.log).toEqual(['attach P', 'cleanup P', 'attach Q']);
+  });
+
   it('主动订阅：旧退订未落定时新实例不挂，同一事件不会触发新旧两个回调（规则 11）', async () => {
     const w = world();
     const d = defineService<{ subscribe(): () => unknown }>('zz-cp-subscriber');

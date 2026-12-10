@@ -367,6 +367,19 @@ describe('bind 抛错：建到一半的目标当场作废，它经资源口登�
     expect([...provider.items]).toEqual(['bind#0']);
   });
 
+  it('follow 的挂载回调抛错：为这次挂载钉住的目标当场作废，它装配时登记的那一条不留在那一家上（规则 3、4）', () => {
+    const { app, host, warnings } = world();
+    const table = tableService('zz-attach-throws-follow', () => false);
+    const provider: Table = { items: new Set() };
+    host.use(table, provider);
+    const bound = app.bind({ table }).table;
+    bound.follow(() => {
+      throw new Error('attach boom');
+    });
+    expect(warnings.some(line => line.includes('attach boom'))).toBe(true);
+    expect([...provider.items]).toEqual(['bind#0']);
+  });
+
   it('装配时 bind 在登记之后抛错：错误抛给装配的一方，这一条不留', () => {
     const { app, host } = world();
     const table = tableService('zz-bind-throws-assembly', () => true);
