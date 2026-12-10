@@ -30,6 +30,7 @@
   },
   "dependencies": {
     "@aalis/schema-config": "workspace:>=0.16.0 <1.0.0",
+    "@aalis/api-authority": "workspace:>=0.12.2 <1.0.0",
     "@aalis/api-contributions": "workspace:>=0.2.1 <1.0.0",
     "@aalis/api-cron-engine": "workspace:>=0.9.0 <1.0.0",
     "@aalis/api-session-manager": "workspace:>=0.12.0 <1.0.0",
@@ -67,6 +68,7 @@
         "tools"
       ],
       "optional": [
+        "authority",
         "contributions",
         "session-manager",
         "webui-server"

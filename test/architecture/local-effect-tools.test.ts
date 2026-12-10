@@ -82,6 +82,10 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
     kinds: ['reach', 'fs'],
     why: 'site_publish 要发的文件夹经 localCall 按读交判定，文件夹在范围内时再按每个要发的文件交判定，过了经本机文件视图列目录、读文件',
   },
+  'plugin-scheduler/src/index.ts': {
+    kinds: ['reach'],
+    why: '建任务对目标会话交操作的判定；删、停、恢复任务交任务的判定（建它的恰好是一个人时他是主人），不碰本机',
+  },
   'plugin-subagent/src/subagents.ts': {
     kinds: ['reach'],
     why: 'session_send 与 session_notify_idle 对目标会话按读别的会话交判定，不碰本机',

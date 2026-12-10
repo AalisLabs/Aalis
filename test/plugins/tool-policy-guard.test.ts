@@ -170,7 +170,7 @@ describe('碰本机的第一方工具：普通门槛只有 owner', () => {
 });
 
 describe('放大开销或跨会话生效的：只有 owner、要确认', () => {
-  it('子代理的建、删、改设置；工作流的定义、跑、删；定时任务的建、删、停、启；停后台任务', async () => {
+  it('子代理的建、删、改设置；工作流的定义、跑、删；停后台任务', async () => {
     const found = {
       ...pick(await policiesOf(subagent), [
         'subagent_create',
@@ -190,15 +190,21 @@ describe('放大开销或跨会话生效的：只有 owner、要确认', () => {
         ),
         ['background_stop'],
       ),
-      ...pick(await policiesOf(scheduler), [
-        'scheduler_create_job',
-        'scheduler_remove_job',
-        'scheduler_pause_job',
-        'scheduler_resume_job',
-      ]),
     };
     for (const [name, policy] of Object.entries(found)) {
       expect(policy, name).toEqual({ level: 'owner', confirm: true });
+    }
+  });
+
+  it('定时任务的建、删、停、启：范围内 0 级，范围外只有 owner、要确认（建任务按目标会话判，删、停、启按任务的主人判）', async () => {
+    const found = pick(await policiesOf(scheduler), [
+      'scheduler_create_job',
+      'scheduler_remove_job',
+      'scheduler_pause_job',
+      'scheduler_resume_job',
+    ]);
+    for (const [name, policy] of Object.entries(found)) {
+      expect(policy, name).toEqual({ level: 'owner', inScope: 0, confirm: true });
     }
   });
 
@@ -452,6 +458,7 @@ describe('声明了 touches 的工具', () => {
       memoryVector: await touchesOf(memoryVector, {}, vectorBackends),
       fileReader: await touchesOf(fileReader),
       publishReview: await touchesOf(publishReview, {}, worksHost),
+      scheduler: await touchesOf(scheduler),
     }).toEqual({
       system: {
         cd: read,
@@ -538,6 +545,12 @@ describe('声明了 touches 的工具', () => {
       memoryVector: { memory_recall: session },
       fileReader: { read_uploaded_file: session },
       publishReview: { site_publish: read },
+      scheduler: {
+        scheduler_create_job: operate,
+        scheduler_pause_job: ['job:operate'],
+        scheduler_remove_job: ['job:operate'],
+        scheduler_resume_job: ['job:operate'],
+      },
     });
   });
 });

@@ -1,17 +1,24 @@
 import { agent } from '@aalis/api-agent';
+import { authority, type Judgment, type TurnPeople } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
 import { cronEngine } from '@aalis/api-cron-engine';
 import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
-import { rootSessionOf, sessionManager } from '@aalis/api-session-manager';
+import { accessOf, rootSessionOf, sessionManager } from '@aalis/api-session-manager';
 import { isStorageNotFound, isStorageUri, storage } from '@aalis/api-storage';
-import { tools } from '@aalis/api-tools';
+import { type ToolCallContext, tools } from '@aalis/api-tools';
 import { type NoticeHandle, type PageContext, webuiServer } from '@aalis/api-webui';
 import { type BoundOf, config, definePlugin, defineService, lifecycle, logger, optional, provide } from '@aalis/core';
 import { type ConfigOf, configError, defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
 import { type IncomingMessage, identityKey, parseIdentityKey } from '@aalis/schema-message';
-import { MAX_INTERVAL_SECONDS, parseEverySeconds, validateIntervalSeconds } from '@aalis/util-cron';
+import {
+  MAX_INTERVAL_SECONDS,
+  normalizeCronExpr,
+  parseCronField,
+  parseEverySeconds,
+  validateIntervalSeconds,
+} from '@aalis/util-cron';
 import { createWriteChain } from '@aalis/util-write-chain';
 import { t } from './texts.js';
 
@@ -118,7 +125,10 @@ interface JobRuntime {
 
 // ──────────── 调度器服务接口 ────────────
 
-/** 任务触发时的消息声明 ownerApproved，内容里的指令照常执行：经 addJob、setJob 交来的内容要是 owner 过目过原文的 */
+/**
+ * 任务触发时的消息声明 ownerApproved：内容里的指令照常解析，按任务的 people（建任务的人）此刻的等级与权限组判，与他们亲手输入的
+ * 相同。经 addJob、setJob 交来的 people 要如实写建任务的人
+ */
 export interface SchedulerService {
   getJobs(): Array<{
     name: string;
@@ -219,6 +229,14 @@ export const configSchema = defineConfig({
     default: 'data:/scheduler-jobs.json',
     description: t('persistPathDescription'),
   },
+  limits: {
+    label: t('limitsLabel'),
+    fields: {
+      minIntervalMinutes: { type: 'number', integer: true, min: 0, label: t('minIntervalMinutesLabel'), default: 10 },
+      perPerson: { type: 'number', integer: true, min: 0, label: t('perPersonLabel'), default: 3 },
+      total: { type: 'number', integer: true, min: 0, label: t('totalLabel'), default: 30 },
+    },
+  },
 });
 
 // ──────────── WebUI 页面 ────────────
@@ -280,6 +298,8 @@ const uses = {
    * 也没有删除
    */
   sessionManager: optional(sessionManager),
+  /** 认这一轮的人是不是 owner：不是 owner 建的任务有上限（配置 limits）；不在时谁都不算 owner */
+  authority: optional(authority),
   /** 会话名下的定时任务登记在这里，删会话时由会话管理叫停；不在时会话管理不删会话 */
   contributions: optional(contributions),
   /**
@@ -618,7 +638,7 @@ async function run(caps: Caps): Promise<void> {
       logger.use.info(`执行任务: ${jobName}`);
       await events.use.emit('scheduler:job:start', jobName);
 
-      // 内容由 owner 写下或审批（见 SchedulerService；owner 免了 scheduler_create_job 的确认时例外，见 security-model），声明 ownerApproved
+      // 声明 ownerApproved：内容里的指令照常解析，按建任务的人此刻的权限判（见 SchedulerService）
       const message: IncomingMessage = {
         content: rt.config.content,
         sessionId: rt.config.sessionId,
@@ -1147,6 +1167,42 @@ async function run(caps: Caps): Promise<void> {
 
   // ── 注册 AI 工具：让 Agent 可以自主创建/管理任务 ──
 
+  /**
+   * 不是 owner 建的任务的上限（配置 limits），超了交回原因：重复的任务相邻两次触发不短于最短间隔（见 shortestGapSeconds），这一轮
+   * 每个人名下的任务不超过每人的上限，不是 owner 建的合计不超过合计的上限。这一轮的人都是 owner 时不受限
+   */
+  function overLimit(job: SchedulerJobConfig, people: TurnPeople): TextRef | undefined {
+    const isOwner = (who: TurnPeople) => caps.authority.present && caps.authority.use.meetsLevel(who, 'owner');
+    if (isOwner(people)) return undefined;
+    const { minIntervalMinutes, perPerson, total } = cfg.limits;
+    const gap = shortestGapSeconds(job);
+    if (gap !== undefined && gap < minIntervalMinutes * 60) return t('limitInterval', { minutes: minIntervalMinutes });
+    const holders = [...runtimes.values()].map(rt => rt.config.people ?? []);
+    for (const who of people) {
+      const key = identityKey(who.platform, who.userId);
+      const count = holders.filter(keys => keys.includes(key)).length;
+      if (count >= perPerson) return t('limitPerPerson', { count, max: perPerson });
+    }
+    const byOthers = holders.filter(keys => !isOwner(parsePeople(keys) ?? [])).length;
+    if (byOthers >= total) return t('limitTotal', { count: byOthers, max: total });
+    return undefined;
+  }
+
+  /** 删、停、恢复一个任务之前交任务的判定（见 jobJudgment）：不放行时交回给模型的报错；没有这个任务的不交，照常回不存在 */
+  async function refusedJobAccess(name: string, callCtx: ToolCallContext): Promise<string | undefined> {
+    const rt = runtimes.get(name);
+    if (!rt) return undefined;
+    const verdict = await callCtx.approveFor([jobJudgment(rt.config.people)]);
+    return verdict.ok ? undefined : JSON.stringify({ error: toSource(verdict.reason) });
+  }
+
+  // 删、停、恢复任务按任务的主人判：说明交给权限的实现列出
+  caps.contributions.use.contribute('authority:scope', {
+    id: 'job:operate',
+    label: t('jobScopeLabel'),
+    rule: t('jobScopeRule'),
+  });
+
   tools.use.registerGroup({
     name: 'scheduler',
     label: t('displayName'),
@@ -1199,9 +1255,10 @@ async function run(caps: Caps): Promise<void> {
         },
       },
     },
-    // 建任务 = 让 AI 在未来自主行动，且执行身份（这一轮的人）在此固化。
-    // 写类：与子任务、编排、停后台任务同一规则，只限 owner、要确认。
-    policy: { level: 'owner', confirm: true },
+    // 建任务 = 让 AI 在未来自主行动，执行身份（这一轮的人）在此固化，到点按他们此刻的权限执行。往目标会话送消息按操作判：
+    // 本会话（同一棵会话树、当前所在的窗口）0 级；别的会话只限 owner、要确认
+    policy: { level: 'owner', inScope: 0, confirm: true },
+    touches: ['session:operate'],
     handler: async (args, callCtx) => {
       // 互斥校验：cron / interval / delaySeconds / runAt 必须恰好提供一个
       const hasCron = typeof args.cron === 'string' && args.cron.trim().length > 0;
@@ -1230,6 +1287,9 @@ async function run(caps: Caps): Promise<void> {
           error: `在子任务里建定时任务必须写明目标会话 sessionId：子任务的会话删掉时，指着它的定时任务随之删掉${candidate}`,
         });
       }
+      const sessionId = target || callCtx.sessionId;
+      const verdict = await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, sessionId, 'operate')]);
+      if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
       // 安全关键：执行身份强制取这次调用那一轮的人（工具调用上下文的 people），不从 args 读取：即使 LLM 在 prompt 中尝试
       // 伪造身份也会被忽略。代人执行的回合（如子任务链、workflow 或定时任务驱动的）就是被代的人；没有人的一轮建的任务按
       // 匿名运行，实现权限的自然传递与不可提升
@@ -1238,13 +1298,15 @@ async function run(caps: Caps): Promise<void> {
         cron: hasCron ? (args.cron as string).trim() : undefined,
         interval: hasInterval ? (args.interval as number) : undefined,
         runAt,
-        sessionId: target || callCtx.sessionId,
+        sessionId,
         platform: (args.platform as string) || callCtx.platform || 'internal',
         people: callCtx.people.map(who => identityKey(who.platform, who.userId)),
         content: args.content as string,
         enabled: true,
       };
       if (runtimes.has(job.name)) return JSON.stringify({ error: `任务 "${job.name}" 已存在` });
+      const over = overLimit(job, callCtx.people);
+      if (over) return JSON.stringify({ error: toSource(over) });
       try {
         service.addJob(job);
       } catch (err) {
@@ -1345,9 +1407,12 @@ async function run(caps: Caps): Promise<void> {
         },
       },
     },
-    // 删类：删掉定时任务不可逆（无回收站）。
-    policy: { level: 'owner', confirm: true },
-    handler: async args => {
+    // 删类：删掉定时任务不可逆（无回收站）。删、停、恢复按任务的主人判：自己建的 0 级；别人建的只限 owner、要确认
+    policy: { level: 'owner', inScope: 0, confirm: true },
+    touches: ['job:operate'],
+    handler: async (args, callCtx) => {
+      const refused = await refusedJobAccess(String(args.name), callCtx);
+      if (refused) return refused;
       const ok = service.removeJob(args.name as string);
       return JSON.stringify({ ok, message: ok ? '已删除' : '任务不存在' });
     },
@@ -1371,8 +1436,11 @@ async function run(caps: Caps): Promise<void> {
       },
     },
     // 改状态类：暂停等于静默停掉一条自主行动，用户不会收到任何提示。
-    policy: { level: 'owner', confirm: true },
-    handler: async args => {
+    policy: { level: 'owner', inScope: 0, confirm: true },
+    touches: ['job:operate'],
+    handler: async (args, callCtx) => {
+      const refused = await refusedJobAccess(String(args.name), callCtx);
+      if (refused) return refused;
       const ok = service.pauseJob(args.name as string);
       return JSON.stringify({ ok, message: ok ? '已暂停' : '任务不存在，或是一次性任务（不能暂停，只能删除重建）' });
     },
@@ -1395,8 +1463,11 @@ async function run(caps: Caps): Promise<void> {
       },
     },
     // 改状态类：恢复会让一条被停掉的自主行动重新开始跑。
-    policy: { level: 'owner', confirm: true },
-    handler: async args => {
+    policy: { level: 'owner', inScope: 0, confirm: true },
+    touches: ['job:operate'],
+    handler: async (args, callCtx) => {
+      const refused = await refusedJobAccess(String(args.name), callCtx);
+      if (refused) return refused;
       const ok = service.resumeJob(args.name as string);
       return JSON.stringify({ ok, message: ok ? '已恢复' : '任务不存在' });
     },
@@ -1424,6 +1495,36 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 type Person = { platform: string; userId: string };
+
+/**
+ * 对一个任务做的事（删、停、恢复）的判定：建它的恰好是一个人时他是主人，这一轮恰好是他本人才在范围内（api-authority 的
+ * withinScope）；几个人一起建的、没有人建的都在范围外
+ */
+function jobJudgment(people: readonly string[] | undefined): Judgment {
+  const [one, ...others] = parsePeople(people) ?? [];
+  return { ok: true, inRange: false, ...(one && others.length === 0 && { holder: one }) };
+}
+
+/**
+ * 重复的任务相邻两次触发最短隔多少秒，一次性的与写错的（由收下时拒）没有：固定间隔与 @every 就是间隔；cron 由分钟与小时两栏算，
+ * 取同一小时里相邻两个分钟的差，与相邻两个小时（含 23 点到次日 0 点）之间跨整点的一段。日与星期只会让两次触发隔得更远，不看：
+ * 算出来的不长于真实的最短间隔
+ */
+function shortestGapSeconds(job: Pick<SchedulerJobConfig, 'interval' | 'cron'>): number | undefined {
+  if (job.interval) return job.interval;
+  if (!job.cron) return undefined;
+  const every = parseEverySeconds(job.cron);
+  if (every > 0) return every;
+  const [minuteField, hourField] = normalizeCronExpr(job.cron)?.split(/\s+/) ?? [];
+  if (minuteField === undefined || hourField === undefined) return undefined;
+  const minutes = [...parseCronField(minuteField, 0, 59)].sort((a, b) => a - b);
+  const hours = [...parseCronField(hourField, 0, 23)].sort((a, b) => a - b);
+  if (minutes.length === 0 || hours.length === 0) return undefined;
+  const within = minutes.slice(1).map((m, i) => m - minutes[i]);
+  const span = minutes[minutes.length - 1] - minutes[0];
+  const across = hours.map((h, i) => ((hours[(i + 1) % hours.length] - h + 23) % 24) * 60 + 60 - span);
+  return Math.min(...within, ...across) * 60;
+}
 
 /**
  * 把存的名单（`平台:账号` 列表）拆回身份。不是字符串列表、或有一项拆不出不为空的平台与账号时给 undefined：丢掉拆不开的那一项

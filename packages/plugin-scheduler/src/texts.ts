@@ -33,6 +33,16 @@ const SOURCE = {
   timeZoneDescription: 'cron 任务按这个时区计算，填 IANA 时区名，如 Asia/Shanghai。留空用进程所在的时区。',
   persistPathLabel: '动态任务存储路径',
   persistPathDescription: 'AI 或 WebUI 创建的任务与配置里一次性任务的执行记录存在这里（storage URI），重启后自动加载。',
+  limitsLabel: '不是 owner 建的任务的上限',
+  minIntervalMinutesLabel: '最短间隔（分钟）',
+  perPersonLabel: '每人最多几个',
+  totalLabel: '合计最多几个',
+  limitInterval: '不是 owner 建的重复任务，相邻两次触发至少隔 {minutes, number} 分钟',
+  limitPerPerson: '名下已有 {count, number} 个任务，不是 owner 的每人最多 {max, number} 个',
+  limitTotal: '不是 owner 建的任务已有 {count, number} 个，合计最多 {max, number} 个',
+  // 权限页「范围」里的一行
+  jobScopeLabel: '操作定时任务',
+  jobScopeRule: '自己建的任务算范围内（这一轮恰好是建它的那一个人）；别人建的、几个人一起建的与没有人建的算范围外',
   badPersistPath:
     'persistPath="{value}" 不是 storage URI，请写成 <根名>:/<路径>（如 data:/scheduler-jobs.json），或删掉该键使用默认值',
   fieldCronDescription: '5 段 cron 表达式或别名：@hourly、@daily、@weekly、@every 30s；四种调度方式只填一种',

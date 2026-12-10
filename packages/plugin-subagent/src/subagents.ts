@@ -551,7 +551,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
   function createTool(): Omit<RegisteredTool, 'pluginName'> {
     return {
       groups: ['subagent'],
-      // 子代理替发起的人在后台接着做（每个是一条独立的模型会话链）：与编排、定时任务、停后台任务同一规则，只限 owner、要确认
+      // 子代理替发起的人在后台接着做（每个是一条独立的模型会话链）：与编排、停后台任务同一规则，只限 owner、要确认
       policy: { level: 'owner', confirm: true },
       definition: {
         type: 'function',

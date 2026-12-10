@@ -130,7 +130,7 @@ function registerCommands({
   // plugin-gateway 的 INBOUND_PHASE_ORDER 把本相位放在 trigger / flow 之前。
   //
   // 只有人亲手写的文字才执行指令。真人入站（平台适配器、WebUI、终端）不带 source，照常解析；带 source 的注入不论
-  // source 叫什么，都不过指令解析、当普通消息往下走，只有声明了 ownerApproved 的照常解析：文字在建立时经 owner 过目过原文。
+  // source 叫什么，都不过指令解析、当普通消息往下走，只有声明了 ownerApproved 的照常解析：文字算作建立它的人亲手写的。
   // 带声明的注入：
   // - 这一轮的人取创建时固化的 message.people，守卫按名单里各人此刻的等级与权限组评估，与普通用户走同一闸门。**空名单即
   //   匿名**：创建者匿名时不得回填 owner（在触发路径把空名单补成 `webui:console` 之类，等于开了一条 owner 快速通道）；

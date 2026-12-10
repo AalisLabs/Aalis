@@ -4,6 +4,7 @@ import { webuiServer } from '@aalis/api-webui';
 import { App, type BoundOf, LogHub, provide, services } from '@aalis/core';
 import type { LogEntry } from '@aalis/schema-log';
 import { describe, expect, it, vi } from 'vitest';
+import { authority } from '../../packages/api-authority/src/index.js';
 import { type CronEngine, cronEngine } from '../../packages/api-cron-engine/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
@@ -30,6 +31,8 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 /** 调度表里的一行（scheduler 服务自己的投影类型） */
 type JobView = ReturnType<SchedulerService['getJobs']>[number];
 const uses = { provide, services, events };
+/** 权限替身认作 owner 的人 */
+const OWNER_ID = 'owner';
 
 interface Harness {
   app: App;
@@ -37,7 +40,7 @@ interface Harness {
   pages: PageHost;
   /** 新建任务（经闸门，输入按声明的字段校验） */
   create(input: Record<string, unknown>): ReturnType<PageHost['act']>;
-  /** 调 scheduler_create_job（确认放行），回解析后的回执 */
+  /** owner 调 scheduler_create_job（确认放行；上限只管不是 owner 建的，见 scheduler-scope），回解析后的回执 */
   createByTool(args: Record<string, unknown>): Promise<Record<string, unknown>>;
   jobs(): JobView[];
   svc(): SchedulerService | undefined;
@@ -71,6 +74,10 @@ async function withScheduler(
   host.provide.use(storage, store.service as never);
   const pages = pageHost();
   host.provide.use(webuiServer, pages.service);
+  host.provide.use(authority, {
+    meetsLevel: (people: Array<{ userId: string }>, level: unknown) =>
+      level === 'owner' && people.length > 0 && people.every(p => p.userId === OWNER_ID),
+  } as never);
   await provideSchedulerDeps(app);
   await app.plugins.register(toolsPlugin, {});
   if (options.cronEngine) host.provide.use(cronEngine, options.cronEngine);
@@ -97,6 +104,7 @@ async function withScheduler(
           toolRequest({
             sessionId: 'internal',
             platform: 'internal',
+            userId: OWNER_ID,
           }),
         );
         return JSON.parse(res.content) as Record<string, unknown>;

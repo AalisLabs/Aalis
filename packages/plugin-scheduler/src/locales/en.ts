@@ -33,6 +33,19 @@ export default defineLocale<Source>()({
   persistPathLabel: 'Dynamic task storage path',
   persistPathDescription:
     'Tasks created by the AI or in the WebUI, and the run records of one-off tasks in the config, are stored here (a storage URI) and loaded again after a restart.',
+  limitsLabel: 'Limits on tasks not created by the owner',
+  minIntervalMinutesLabel: 'Shortest interval (minutes)',
+  perPersonLabel: 'At most per person',
+  totalLabel: 'At most in total',
+  limitInterval:
+    'A recurring task not created by the owner must leave at least {minutes, plural, one {# minute} other {# minutes}} between two runs',
+  limitPerPerson:
+    '{count, plural, one {# task is} other {# tasks are}} already under this person; someone who is not the owner can have at most {max, number}',
+  limitTotal:
+    '{count, plural, one {# task} other {# tasks}} not created by the owner already exist; at most {max, number} in total',
+  jobScopeLabel: 'Act on scheduled tasks',
+  jobScopeRule:
+    'A task you created yourself is within scope (the turn is exactly the one person who created it); tasks created by someone else, by several people together or by nobody are outside scope',
   badPersistPath:
     'persistPath="{value}" is not a storage URI: write it as <root>:/<path> (such as data:/scheduler-jobs.json), or delete the key to use the default',
   fieldCronDescription:

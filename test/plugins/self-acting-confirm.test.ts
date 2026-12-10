@@ -24,8 +24,9 @@ import { passingReach } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
 // 替 owner 在后台继续做、存下来以后自己生效、或替人去别的会话做事的工具统一「只有 owner、要确认」：子代理的建、改设置、删，
-// 编排的定义、跑、删，定时任务的建、停、启、删，停后台任务（会话之间传话按读别的会话判，见 subagent-sessions.test.ts）。只看不改的（等子代理、列会话、列编排、看运行记录、看
-// 定时任务）定 2 级、不确认。别人的一轮门槛不够，拒绝，owner 关掉确认也一样；owner 的一轮里，owner 在覆盖（authorityOverrides）里把这一项的
+// 编排的定义、跑、删，停后台任务（会话之间传话按读别的会话判，见 subagent-sessions.test.ts）。只看不改的（等子代理、列会话、
+// 列编排、看运行记录、看定时任务）定 2 级、不确认。定时任务的建、停、启、删按目标会话与任务的主人判（见 scheduler-scope.test.ts），
+// 这里经真守卫核任务的主人那一层：动自己建的范围内 0 级，动别人建的范围外只有 owner、要确认。别人的一轮门槛不够，拒绝，owner 关掉确认也一样；owner 的一轮里，owner 在覆盖（authorityOverrides）里把这一项的
 // 确认关掉就免，不关的出卡给 owner 批，没有审批服务时拒绝。
 // 真工具注册表、权限插件、子代理（含编排）与定时任务插件；会话管理、会话设置与网关用替身，记下子代理插件经它们做的事；编排
 // 定义的写与删另交判定，触及用放行一切、照常经执行守卫的替身。缺省不装
@@ -61,10 +62,6 @@ const OWNER_CONFIRM: Array<[string, Record<string, unknown>]> = [
   ['subagent_create', { task: '<任务>' }],
   ['subagent_set_setting', { id: CHILD, key: 'persona', value: '<人设>' }],
   ['subagent_delete', { id: CHILD }],
-  ['scheduler_create_job', { name: 'zz-job', content: '提醒', interval: 3600 }],
-  ['scheduler_pause_job', { name: 'zz-job' }],
-  ['scheduler_resume_job', { name: 'zz-job' }],
-  ['scheduler_remove_job', { name: 'zz-job' }],
   ['workflow_define', { yaml: YAML }],
   ['workflow_run', { id: WF }],
   ['workflow_remove', { id: WF }],
@@ -266,15 +263,6 @@ describe('owner 的一轮', () => {
       `delete ${CHILD}`,
     ]);
 
-    await s.call('scheduler_create_job', { name: 'zz-job', content: '提醒', interval: 3600 }, OWNER);
-    expect(s.jobs().map(j => ({ name: j.name, paused: j.paused }))).toEqual([{ name: 'zz-job', paused: false }]);
-    await s.call('scheduler_pause_job', { name: 'zz-job' }, OWNER);
-    expect(s.jobs()[0].paused).toBe(true);
-    await s.call('scheduler_resume_job', { name: 'zz-job' }, OWNER);
-    expect(s.jobs()[0].paused).toBe(false);
-    await s.call('scheduler_remove_job', { name: 'zz-job' }, OWNER);
-    expect(s.jobs()).toEqual([]);
-
     await s.call('workflow_define', { yaml: YAML }, OWNER);
     expect((await s.workflows()).map(w => w.nodeCount)).toEqual([1]);
     expect((await s.call('workflow_run', { id: WF }, OWNER)).status, '编排里的步骤按定义者（owner）跑').toBe('success');
@@ -317,6 +305,50 @@ describe('别人的一轮', () => {
     const taskId = await s.startTask(MEMBER);
     expect(String((await s.call('background_stop', { taskId }, MEMBER)).error)).toContain(NEEDS_CONFIRM);
     expect(s.running(taskId)).toBe(true);
+  });
+});
+
+describe('定时任务：动自己建的范围内 0 级，动别人建的范围外只有 owner、要确认', () => {
+  const job = (who: UserIdentity) => ({ name: `zz-${who.userId}`, content: '提醒', interval: 3600 });
+  const states = (s: Booted) => s.jobs().map(j => ({ name: j.name, paused: j.paused }));
+
+  it.each([
+    ['0 级群友', MEMBER],
+    ['owner', OWNER],
+  ])('%s在本会话建、停、启、删自己建的：不出卡，照常生效', async (_label, who) => {
+    const s = await boot();
+    const { name } = job(who);
+    await s.call('scheduler_create_job', job(who), who);
+    expect(states(s)).toEqual([{ name, paused: false }]);
+    await s.call('scheduler_pause_job', { name }, who);
+    expect(states(s)).toEqual([{ name, paused: true }]);
+    await s.call('scheduler_resume_job', { name }, who);
+    expect(states(s)).toEqual([{ name, paused: false }]);
+    await s.call('scheduler_remove_job', { name }, who);
+    expect(states(s)).toEqual([]);
+  });
+
+  it.each([
+    'scheduler_pause_job',
+    'scheduler_resume_job',
+    'scheduler_remove_job',
+  ])('%s 动别人建的：确认没关时谁调都要确认、没有审批服务时被拒；关掉确认后 0 级群友只有 owner、被拒，owner 照常过', async tool => {
+    const s = await boot();
+    await s.call('scheduler_create_job', job(OWNER), OWNER);
+    await s.call('scheduler_create_job', job(MEMBER), MEMBER);
+    const before = states(s);
+    expect(String((await s.call(tool, { name: job(OWNER).name }, MEMBER)).error)).toContain(NEEDS_APPROVAL);
+    expect(String((await s.call(tool, { name: job(MEMBER).name }, OWNER)).error)).toContain(NEEDS_APPROVAL);
+    expect(states(s)).toEqual(before);
+
+    const off = await boot({ [`tool:${tool}`]: { confirm: false } });
+    await off.call('scheduler_create_job', job(OWNER), OWNER);
+    await off.call('scheduler_create_job', job(MEMBER), MEMBER);
+    expect(String((await off.call(tool, { name: job(OWNER).name }, MEMBER)).error)).toContain(
+      `"tool:${tool}" ${OWNER_ONLY}`,
+    );
+    expect(states(off)).toEqual(before);
+    expect((await off.call(tool, { name: job(MEMBER).name }, OWNER)).error).toBeUndefined();
   });
 });
 

@@ -3133,6 +3133,9 @@ importers:
       '@aalis/api-agent':
         specifier: workspace:>=0.13.1 <1.0.0
         version: link:../api-agent
+      '@aalis/api-authority':
+        specifier: workspace:>=0.12.2 <1.0.0
+        version: link:../api-authority
       '@aalis/api-contributions':
         specifier: workspace:>=0.2.1 <1.0.0
         version: link:../api-contributions

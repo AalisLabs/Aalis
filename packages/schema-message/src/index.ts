@@ -249,8 +249,8 @@ export interface IncomingMessage {
    */
   handedOver?: number;
   /**
-   * 注入方的声明：这段文字在建立时经 owner 过目过原文（owner 自己写下，或每次由 owner 审批），算作 owner 亲手写的。
-   * 注入方必须同时设 source；只给经 owner 过目原文的文字设，第一方的设置方在仓内守卫里登记
+   * 注入方的声明：这段文字算作 people（建立它的人）亲手写的，里面的指令照常解析，按他们此刻的等级与权限组判。
+   * 注入方必须同时设 source，people 如实写建立它的人；第一方的设置方在仓内守卫里登记
    */
   ownerApproved?: boolean;
   /** 群名称（仅群聊时可用） */

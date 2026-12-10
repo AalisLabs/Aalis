@@ -2,19 +2,24 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
+import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
+import schedulerPlugin from '../../packages/plugin-scheduler/src/index.js';
 import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-storage.js';
 import { pageHost } from '../fixtures/page-host.js';
 import { type ReachDirs, reachDirs, removeDirs, startReach } from '../fixtures/reach-host.js';
+import { provideSchedulerDeps } from '../fixtures/scheduler.js';
 
 // ════════════════════════════════════════════════════════════
 // 判范围的插件把范围的说明按「对象:动作」交给贡献点 authority:scope：触及交本机的读、写、跑命令与联网（前三项随档位变），会话管理交
-// 读别的会话（随「能读到的会话」变）与操作别的会话（固定）。随设置变的，field 是这个实例登记过的会话设置字段。OneBot 工具不另交：
-// 发群公告按操作别的会话判。
+// 读别的会话（随「能读到的会话」变）与操作别的会话（固定），定时任务交操作定时任务（固定）。随设置变的，field 是这个实例登记过的
+// 会话设置字段。OneBot 工具不另交：发群公告按操作别的会话判。
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
@@ -92,6 +97,25 @@ describe('范围的说明', () => {
       ['操作别的会话', '', false],
       ['读别的会话', '全局（插件配置）：*', true],
     ]);
+  });
+
+  it('定时任务交操作定时任务，固定、不随设置变：删、停、恢复按任务的主人判', async () => {
+    const app = new App({ logLevel: 'error' });
+    apps.push(app);
+    await registerHubs(app);
+    const host = app.bind({ provide });
+    host.provide.use(storage, memoryStorage().service as never);
+    host.provide.use(tools, { register: () => () => {}, registerGroup: () => () => {} } as never);
+    await provideSchedulerDeps(app);
+    await app.plugins.register(cronEnginePlugin, {});
+    await app.plugins.register(schedulerPlugin, {});
+    expect(scopesOf(app)).toEqual({
+      '@aalis/plugin-scheduler/job:operate': {
+        id: 'job:operate',
+        label: '操作定时任务',
+        rule: '自己建的任务算范围内（这一轮恰好是建它的那一个人）；别人建的、几个人一起建的与没有人建的算范围外',
+      },
+    });
   });
 
   it('OneBot 工具不交范围说明：发群公告按操作别的会话判', async () => {
