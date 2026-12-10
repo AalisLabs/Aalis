@@ -332,17 +332,19 @@ export async function start(opts: StartOptions): Promise<App> {
   const { config, provider } = loadOrExit(() => createFsYamlConfigProvider(paths.config, configLogger));
   const secrets = loadOrExit(() => createFsSecretsProvider(paths.secrets, early.child('secrets')));
   const store = loadOrExit(() => createConfigStore(config, provider, secrets));
-  /** 读一个核心键，按 CORE_CONFIG_SCHEMA 判定，与 WebUI 设置页同一套规则；文档里没写的与不合法的（告警）都是 undefined */
+  /** 读一个核心键，按 CORE_CONFIG_SCHEMA 判定，与 WebUI 设置页同一套规则；文档里没写的与不合法的（告警）交回 schema 的默认值 */
   const coreValue = (key: string): unknown => {
     const value = store.get(key);
     const read = readFieldValue(CORE_CONFIG_SCHEMA[key] as SchemaField, value);
-    if ('value' in read) return read.value;
+    const fallback = defaultsFrom(CORE_CONFIG_SCHEMA)[key];
+    if ('value' in read) return read.value ?? fallback;
     // 数字照原样显示：JSON.stringify 会把 Infinity / NaN 显示成 null
     const received = typeof value === 'number' ? String(value) : JSON.stringify(value);
     configLogger.warn(`配置项 ${key} 的值 ${received} 不可用：${read.invalid.source}，按默认值处理`);
+    return fallback;
   };
-  // 只在启动时读、改了要重启的核心键（schema-config 的 CORE_RESTART_KEYS）在这里读一次：缺省的配置文档已补成默认值，
-  // 不合法的是 undefined，用它的地方按默认值。改成热生效或新加启动时才读的键，同步改那一份
+  // 只在启动时读、改了要重启的核心键（schema-config 的 CORE_RESTART_KEYS）在这里读一次。
+  // 改成热生效或新加启动时才读的键，同步改那一份
   const startup = Object.fromEntries(CORE_RESTART_KEYS.map(key => [key, coreValue(key)]));
   /**
    * 停机之后、退出之前：给停机尾声的日志一个 tick 入队，再等文件日志写完，latest.log 才含完整的关闭日志。只写完、不退订：
@@ -354,16 +356,9 @@ export async function start(opts: StartOptions): Promise<App> {
   };
   /** 终止信号、输出断开或插件请求的关机（host-shutdown）发起停机时 abort。交给重启策略：重启途中收到的就此停下，不启动新进程，也不改退出码 */
   const terminating = new AbortController();
-  const app = new App({
-    logger: new DefaultLogger(
-      name,
-      (startup.logLevel ?? defaultsFrom(CORE_CONFIG_SCHEMA).logLevel) as LogLevel,
-      logHub,
-    ),
-  });
+  const app = new App({ logger: new DefaultLogger(name, startup.logLevel as LogLevel, logHub) });
   /** 停掉 App，至多等配置的 stopTimeoutSeconds：每次停机时现读，改了不用重启 */
-  const stop = (): Promise<boolean> =>
-    stopWithin(app, (coreValue('stopTimeoutSeconds') ?? defaultsFrom(CORE_CONFIG_SCHEMA).stopTimeoutSeconds) as number);
+  const stop = (): Promise<boolean> => stopWithin(app, coreValue('stopTimeoutSeconds') as number);
   // 版本两行由宿主记，先本包后内核：core 环境无关，不自读 package.json
   app.logger.info(versionLine('Aalis Runtime', '@aalis/runtime', '../package.json'));
   app.logger.info(versionLine('Aalis Core', '@aalis/core', '@aalis/core/package.json'));
