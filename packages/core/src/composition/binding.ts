@@ -287,9 +287,9 @@ function createTarget<P, B>(
       const entries = new Map<string, Entry>();
       let provider: P | undefined;
 
+      // 进门时 target 就是 provider：add 传的是 provider 本身；跟随回调刚写过它，回调执行期间 pump 不重入，没有别处改它
       const attachOne = (target: P, entry: Entry, key: string): void => {
-        if (entries.get(key) !== entry || entry.off !== undefined || provider !== target || scope.resources.disposed)
-          return;
+        if (entries.get(key) !== entry || entry.off !== undefined || scope.resources.disposed) return;
         const off = options.register(target, entry.item);
         // register 也能替换当前键、切换提供者或关闭激活。回调返回时重新核验所有权，
         // 失效登记就地撤回；不得覆盖重入调用已接住的句柄。

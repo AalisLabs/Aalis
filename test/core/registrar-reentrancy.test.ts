@@ -34,9 +34,13 @@ interface Item {
 
 function hub() {
   const live = new Map<symbol, string>();
+  /** Every value offered through register, in call order: including the ones withdrawn right away. */
+  const offered: string[] = [];
   return {
+    offered,
     values: () => [...live.values()],
     register(item: Item): () => unknown {
+      offered.push(item.value);
       // A throwing register has not acquired a resource; its reentrant registration still owns its own handle.
       if (item.fail) {
         item.during?.();
@@ -118,6 +122,7 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     let offFirst = () => {};
     // The selected provider takes itself offline while registering, then reports the failure.
     const first: ReturnType<typeof hub> = {
+      offered: [],
       values: () => [],
       register() {
         offFirst();
@@ -159,6 +164,7 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     });
     bound.use.add({ key: 'same', value: 'outer' });
     expect(provider.values()).toEqual(['inner']);
+    expect(provider.offered, 'the superseded outer entry is never offered').toEqual(['old', 'inner']);
     let closed = false;
     const closing = closeActivations(host, activation).then(() => {
       closed = true;
@@ -250,5 +256,48 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     expect(closed).toBe(false);
     finish();
     await observed;
+  });
+
+  it('re-registration on a new provider skips an entry a reentrant add already registered there（规则 1、3）', async () => {
+    const { app, publish } = world();
+    const provider = hub();
+    const host = activationHost(app);
+    const activation = spawnActivation(host, 'consumer');
+    const bound = host.bind(activation, { registry: optional(registry) }).registry;
+    // No provider yet: both entries wait. Registering "first" replaces "second" from inside register.
+    bound.use.add({
+      key: 'first',
+      value: 'first',
+      during: () => bound.use.add({ key: 'second', value: 'replacement' }),
+    });
+    bound.use.add({ key: 'second', value: 'original' });
+    publish.use(registry, provider);
+    await tick();
+    expect(provider.offered, 'the replacement is offered once').toEqual(['first', 'replacement']);
+    expect(provider.values()).toEqual(['first', 'replacement']);
+    await closeActivations(host, activation);
+    expect(provider.values()).toEqual([]);
+  });
+
+  it('re-registration on a new provider stops once a register callback closed the consumer（规则 3）', async () => {
+    const { app, publish } = world();
+    const provider = hub();
+    const host = activationHost(app);
+    const activation = spawnActivation(host, 'consumer');
+    const bound = host.bind(activation, { registry: optional(registry) }).registry;
+    let closing!: Promise<void>;
+    bound.use.add({
+      key: 'first',
+      value: 'first',
+      during() {
+        closing = closeActivations(host, activation);
+      },
+    });
+    bound.use.add({ key: 'second', value: 'second' });
+    publish.use(registry, provider);
+    await tick();
+    await closing;
+    expect(provider.offered, 'the entry after the one that closed the consumer is never offered').toEqual(['first']);
+    expect(provider.values()).toEqual([]);
   });
 });
