@@ -138,21 +138,21 @@ export class ServiceContainer {
 
   /**
    * 按该消费者的解析次序排列的条目。唯一的挑选规则：本插件偏好 > 全局偏好 > 优先级 > 位次（register 已按优先级与位次排好）。
-   * 偏好指向的那家在场就排到前面，本插件的先于全局的，不在场的不占位；排第一的是选中的，basis 是它的选中依据。
+   * 偏好指向的那家在场就排到前面，本插件的先于全局的，不在场的不占位；排第一的是选中的，basis 是它的选中依据（没有条目时没有人读）。
    * 不给 consumer 即全局口径。这个服务名没设过偏好时原样交回登记表里的数组：业务句柄的每次调用都经这里
    * @internal
    */
-  ranked(name: string, consumer?: string): { entries: readonly ServiceEntry[]; basis?: SelectionBasis } {
+  ranked(name: string, consumer?: string): { entries: readonly ServiceEntry[]; basis: SelectionBasis } {
     const list = this.#entries.get(name) ?? NO_ENTRIES;
     const preferences = this.#preferences.get(name);
-    if (!preferences?.size) return { entries: list, basis: list.length > 0 ? 'rank' : undefined };
+    if (!preferences?.size) return { entries: list, basis: 'rank' };
     const preferred = (who: string | undefined): ServiceEntry | undefined => {
       const id = preferences.get(who);
       return id === undefined ? undefined : list.find(entry => entry.contextId === id);
     };
     const own = consumer === undefined ? undefined : preferred(consumer);
     const global = preferred(undefined);
-    const basis = own ? 'plugin' : global ? 'global' : list.length > 0 ? 'rank' : undefined;
+    const basis = own ? 'plugin' : global ? 'global' : 'rank';
     const front = [...new Set([own, global])].filter(entry => entry !== undefined);
     if (front.every((entry, i) => entry === list[i])) return { entries: list, basis };
     return { entries: [...front, ...list.filter(entry => !front.includes(entry))], basis };

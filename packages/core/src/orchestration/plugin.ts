@@ -183,15 +183,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     await entry.landing;
   }
 
-  /**
-   * 注册一个插件
-   *
-   * @param definition 插件定义（definePlugin 的产物）
-   * @param config    实例配置，原样生效（入参会被拷贝，调用方之后改它不影响实例）
-   * @param instanceId 实例 id，留空则使用 definition.name
-   * @param options.disabled 以禁用态登记，不激活；之后经 enable 启用
-   * @returns 见 {@link PluginManagerService}
-   */
+  /** 注册一个插件，口径见 {@link PluginManagerService.register} */
   register(
     definition: PluginDefinition,
     config?: Record<string, unknown>,
@@ -418,12 +410,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     return finish(this.#takeDown(entry));
   }
 
-  /**
-   * 获取所有已注册插件的状态
-   *
-   * 返回类型即 PluginManagerService 接口的 PluginStatusEntry（types/app.ts），
-   * 编译期保证两边不漂移。
-   */
+  /** 所有已注册插件的状态，口径见 {@link PluginManagerService.getStatus} */
   getStatus(): PluginStatusEntry[] {
     // 定义的各项取自取定的那份（登记时，或 `reload` 换定义时）；每次交出新的数组与对象，调用方改它们碰不到注册表
     return [...this.#plugins.values()].map(entry => {
