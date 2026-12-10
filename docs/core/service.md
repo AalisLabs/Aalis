@@ -94,7 +94,7 @@ interface ServiceView<T = unknown> {
 
 `services.use.all(key)` 返回该投影的数组快照，顺序遵循「全局偏好 > 优先级 > 位次」。选择层的 `list()` 给的是 `ProviderEntry`（`id` / `label` / `priority` / `selected` / `basis` / `use`），按本插件的口径排序，不含原始实例。
 
-`instance` 是登记进容器的对象本身，直接序列化会连同提供者的内部状态一起带出去。展示与对外输出用 `services.inspect(key, { for? })`（`get` / `all` 的用途见 [动态查询](context.md#动态查询-services)）：返回 `contextId` / `seat` / `priority` / `label` / `exclusive` / `selected`，选中的那一条另带 `basis`，不含实例（`seat` 是登记方的位次：宿主的根是空串，插件是它的实例 id）；给 `for`（插件实例 id）按那个插件的解析顺序排列，不给按全局口径。WebUI 的服务列表与插件详情里各插件此刻的选择都用这一元数据入口。
+`instance` 是登记进容器的对象本身，直接序列化会连同提供者的内部状态一起带出去。展示与对外输出用 `services.inspect(key, { for? })`（`get` / `all` 的用途见 [动态查询](context.md#动态查询-services)）：返回不含实例的登记元数据（[`ServiceInfo`](types.md#描述符与绑定)）；给 `for`（插件实例 id）按那个插件的解析顺序排列，不给按全局口径。WebUI 的服务列表与插件详情里各插件此刻的选择都用这一元数据入口。
 
 ## 行为边界
 
@@ -124,7 +124,7 @@ interface Services {
 
 `names` 列出此刻有提供者的服务名。
 
-动态查内置服务拿到的是提供者函数，不是门面：以调用方自己的 `identity` 调用才得到门面，认不出的身份即抛错。要用内置服务，在 `uses` 里声明它。
+动态查内置服务拿到的是提供者函数，不是门面（见 [内置服务的登记](#内置服务的登记)）。要用内置服务，在 `uses` 里声明它。
 
 `prefer(key, contextId, scope?)` 设偏好，无视 priority：给 `scope.for`（插件实例 id）是那个插件的本插件偏好，不给是全局偏好。一律记下：指向的那家不在场照样记下，在场后生效；它不在时按下一级挑。独占服务同样如此，独占条目存续期间没有别家可选，指向别家的偏好在那期间不生效。切换偏好触发服务变更：业务句柄随之打到新选中的那一家，`follow` 订阅者按选中的变化重挂，选择层的 `watch` 随之调用。偏好只由用户经管理面写，普通插件不调 `prefer` / `unprefer`：WebUI 设置「系统」的服务偏好与配置项 `servicePreferences` 设的是全局偏好，插件详情的服务偏好与配置项 `pluginServicePreferences` 设的是本插件偏好（见 [运行态与配置文档](config.md#服务偏好)）。
 
