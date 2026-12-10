@@ -266,7 +266,8 @@ export function createNodeModulesPluginLoader(projectDir: string, opts: { hostCo
         }
         const entry = pluginEntry(logger, dep, dir, meta);
         if (!entry) continue;
-        discovered.push({ name: (meta.name as string) ?? dep, source: entry, manifest: meta, metadata: { dir } });
+        const name = typeof meta.name === 'string' ? meta.name : dep;
+        discovered.push({ name, source: entry, manifest: meta, metadata: { dir } });
       }
       return discovered;
     },

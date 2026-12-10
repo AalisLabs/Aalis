@@ -138,9 +138,14 @@ export async function discoverPluginPackages(
       warnLikelyPluginMissingKeyword(logger, entry, pkgJson);
       continue;
     }
+    // 包名是插件的身份，包清单是从盘上读进来的：没写 name 或 name 不是字符串的在这里拒掉
+    if (typeof pkgJson.name !== 'string') {
+      logger.error(`插件包目录 "${entry}" 的 package.json 没有写 name（或 name 不是字符串），已拒绝加载`);
+      continue;
+    }
     const dir = resolve(rootDir, entry);
     const source = pluginEntry(logger, entry, dir, pkgJson);
-    if (source) discovered.push({ name: pkgJson.name as string, source, manifest: pkgJson, metadata: { dir } });
+    if (source) discovered.push({ name: pkgJson.name, source, manifest: pkgJson, metadata: { dir } });
   }
   return discovered;
 }

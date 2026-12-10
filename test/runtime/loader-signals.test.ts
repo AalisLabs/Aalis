@@ -33,18 +33,21 @@ function writePkg(nm: string, name: string, pkg: Record<string, unknown>, entryS
 
 function capturingLogger() {
   const warns: string[] = [];
+  const errors: string[] = [];
   const logger: Logger = {
     debug() {},
     info() {},
     warn(message: string) {
       warns.push(message);
     },
-    error() {},
+    error(message: string) {
+      errors.push(message);
+    },
     child() {
       return logger;
     },
   };
-  return { logger, warns };
+  return { logger, warns, errors };
 }
 
 describe('加载链信号', () => {
@@ -105,6 +108,36 @@ describe('加载链信号', () => {
     expect(found.map(d => d.name).sort()).toEqual(['plugin-default', 'plugin-mismatch', 'plugin-named']);
     expect(warns.some(w => w.includes('broken') && w.includes('入口无法解析'))).toBe(true);
     expect(warns.some(w => w.includes('libish') && w.includes('缺 "aalis-plugin"'))).toBe(true);
+  });
+
+  it('discover：依赖名与包清单的 name 不同（按别名安装）时，取包清单的 name', async () => {
+    writeFileSync(
+      join(proj, 'package.json'),
+      JSON.stringify({ name: 'proj', dependencies: { 'plugin-alias': 'npm:plugin-real@1.0.0' } }),
+    );
+    writePkg(
+      join(proj, 'node_modules'),
+      'plugin-alias',
+      { name: 'plugin-real', main: 'index.mjs', keywords: ['aalis-plugin'] },
+      '',
+    );
+    const found = await createNodeModulesPluginLoader(proj).discover(loaderLogger);
+    expect(found.map(d => d.name)).toEqual(['plugin-real']);
+  });
+
+  it('discover：包清单里 name 不是字符串的，与没写 name 一样按依赖名收录', async () => {
+    writeFileSync(
+      join(proj, 'package.json'),
+      JSON.stringify({ name: 'proj', dependencies: { 'plugin-numeric': '1.0.0' } }),
+    );
+    writePkg(
+      join(proj, 'node_modules'),
+      'plugin-numeric',
+      { name: 7, main: 'index.mjs', keywords: ['aalis-plugin'] },
+      '',
+    );
+    const found = await createNodeModulesPluginLoader(proj).discover(loaderLogger);
+    expect(found.map(d => d.name)).toEqual(['plugin-numeric']);
   });
 
   it('load：default definePlugin 可加载，无形状告警', async () => {
@@ -275,6 +308,68 @@ describe('插件入口按 import 条件解析', () => {
     expect(entries(await createFsPluginLoader(join(proj, 'node_modules')).discover(loaderLogger))).toEqual(fromModules);
     for (const [name] of unresolvable) {
       expect(warns.filter(w => w.includes(`"${name}"`) && w.includes('入口无法解析'))).toHaveLength(1);
+    }
+  });
+});
+
+// 包名是插件的身份，包清单是从盘上读进来的：没写 name（或不是字符串）的包在扫目录时就拒掉，不交给发现驱动
+describe('扫 packages 目录：包清单没写 name', () => {
+  let root: string;
+
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-loader-nameless-')));
+    writePkg(
+      root,
+      'zz-named',
+      { main: 'index.mjs', keywords: ['aalis-plugin'] },
+      'export default { name: "zz-named", apply() {} };\n',
+    );
+    for (const [dir, name] of [
+      ['zz-nameless', undefined],
+      ['zz-numeric', 7],
+    ] as const) {
+      mkdirSync(join(root, dir));
+      writeFileSync(
+        join(root, dir, 'package.json'),
+        JSON.stringify({ name, main: 'index.mjs', keywords: ['aalis-plugin'] }),
+      );
+      writeFileSync(join(root, dir, 'index.mjs'), `export default { name: "${dir}", apply() {} };\n`);
+    }
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('记 error 点名目录并跳过，同一批里其余插件照常加载', async () => {
+    const { logger, errors } = capturingLogger();
+    const app = new App({ logger });
+    try {
+      await createPluginDiscovery(app, createFsPluginLoader(root), createConfigStore({})).loadAll();
+      expect(app.plugins.getStatus().map(p => p.instanceId)).toEqual(['zz-named']);
+      for (const dir of ['zz-nameless', 'zz-numeric']) {
+        expect(errors.filter(e => e.includes(`"${dir}"`) && e.includes('name'))).toHaveLength(1);
+      }
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it('name 是空串的照常交给发现驱动，由包名的规则拒载、原因按包名问得到', async () => {
+    mkdirSync(join(root, 'zz-empty'));
+    writeFileSync(
+      join(root, 'zz-empty', 'package.json'),
+      JSON.stringify({ name: '', main: 'index.mjs', keywords: ['aalis-plugin'] }),
+    );
+    writeFileSync(join(root, 'zz-empty', 'index.mjs'), 'export default { name: "", apply() {} };\n');
+    const app = new App({ logger: silentLogger() });
+    try {
+      const discovery = createPluginDiscovery(app, createFsPluginLoader(root), createConfigStore({}));
+      await discovery.loadAll();
+      expect(app.plugins.getStatus().map(p => p.instanceId)).toEqual(['zz-named']);
+      expect(discovery.loadFailure('')).toBeDefined();
+    } finally {
+      await app.stop();
     }
   });
 });
