@@ -42,7 +42,7 @@ interface PluginEntry {
 | `active` | 已激活，正常运行 |
 | `deactivating` | 正在关：从被定下要关到关完都显示它，关完才按去向显示（`pending`、`disabled`、`error`、`disposed`，卸载的离开注册表）。`getStatus()` 条目的 `waitingFor` 给出它还在等的别的激活的 id（插件的实例 id，宿主的根是 `root`），空数组就是在等它自己这一边：初始化返回、它登记在别处的条目撤回完、清理返回 |
 | `disabled` | 手动禁用 |
-| `disposed` | 停机时被关掉，关完之后显示；终态，不再变 |
+| `disposed` | 停机时被关掉，关完之后显示；终态，不再变。被卸载的登记没有激活时，离开注册表之前的那个同步段里也显示它 |
 | `error` | 激活失败（原值在 `failure`，见上文）。之后的评估不会自动重试，需 `enable` / `reload` |
 
 ## 生命周期流程

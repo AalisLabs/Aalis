@@ -9,7 +9,7 @@ import type { PluginDefinition } from '../composition/plugin-definition.js';
 
 /**
  * 一条登记此刻显示的状态，由登记上记的目标、失败与它的激活现算：有一次激活时，被定下要关的是 deactivating（到它关完为止），
- * 初始化还没成功返回的是 activating，返回了的是 active；没有激活时，被停机关掉的是 disposed（被卸载的关完就离开注册表），目标是停用的是
+ * 初始化还没成功返回的是 activating，返回了的是 active；没有激活时，被停机关掉的、被卸载还没离开注册表的是 disposed，目标是停用的是
  * disabled，记着失败的是 error，其余是 pending（想跑、此刻没有在跑）。
  */
 export type PluginState = 'pending' | 'activating' | 'active' | 'deactivating' | 'disabled' | 'disposed' | 'error';

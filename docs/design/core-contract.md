@@ -62,7 +62,7 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 
 看得见的状态
 
-17. **状态。** 每条插件登记的状态由目标、记着的失败与它的激活现算：有激活时，被定下要关的是 `deactivating`（到关完为止），`apply` 还没成功返回的是 `activating`，返回了的是 `active`；没有激活时，被停机关掉的是 `disposed`，目标是停用的是 `disabled`，记着失败的是 `error`，其余是 `pending`（即等待）。`deactivating` 的另给出它还在等的别的激活（`waitingFor`），这一项为空就是在等它自己的 `apply`、撤回或清理。
+17. **状态。** 每条插件登记的状态由目标、记着的失败与它的激活现算：有激活时，被定下要关的是 `deactivating`（到关完为止），`apply` 还没成功返回的是 `activating`，返回了的是 `active`；没有激活时，被停机关掉的、被卸载而还没离开注册表的是 `disposed`，目标是停用的是 `disabled`，记着失败的是 `error`，其余是 `pending`（即等待）。`deactivating` 的另给出它还在等的别的激活（`waitingFor`），这一项为空就是在等它自己的 `apply`、撤回或清理。
 18. **状态订阅。** 插件登记的状态可能变了时，`plugins.watch` 的回调随后被调一次，含义是「请重读」；期间的多次合并成一次，已退订的、订阅方已被定下要关的不调。回调被调的那一刻，激活条件成立的插件登记都已起了激活。
 
 ## 二、接口上的约定

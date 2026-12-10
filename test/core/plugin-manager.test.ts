@@ -269,6 +269,42 @@ describe('App plugin lifecycle', () => {
     expect(log.filter(e => e === 'c-svc.dispose')).toHaveLength(1);
     expect(log.filter(e => e === 'p-svc.dispose')).toHaveLength(1);
   });
+
+  it('卸载没有激活的登记：同一个同步段里顺带被拿下的插件读它，显示 disposed；动作返回时已离开注册表（规则 17）', async () => {
+    const app = new App({ logger: silentLogger() });
+    apps.push(app);
+    const needed = defineService<object>('zz-needed');
+    let withdraw!: () => void;
+    await app.plugin(
+      definePlugin({
+        name: 'provider',
+        uses: { provide },
+        apply: ({ provide }) => {
+          withdraw = provide.use(needed, {});
+        },
+      }),
+    );
+    const seen: unknown[] = [];
+    const initializing = deferred();
+    void app.plugin(
+      definePlugin({
+        name: 'consumer',
+        uses: { needed, lifecycle },
+        apply: ({ lifecycle }) => {
+          lifecycle.use.signal.addEventListener('abort', () => seen.push(app.plugins.getPlugin('idle')?.state));
+          return initializing.promise;
+        },
+      }),
+    );
+    await app.plugins.register(definePlugin({ name: 'idle', apply() {} }), {}, undefined, { disabled: true });
+    expect(app.plugins.getPlugin('consumer')?.state).toBe('activating');
+    // 提供者自行撤回，随即卸载 idle：这次卸载顺带拿下站不住、还在初始化的 consumer，它的取消信号在 idle 离开注册表之前断开
+    withdraw();
+    const unloading = app.plugins.unload('idle');
+    expect([seen, app.plugins.getPlugin('idle')]).toEqual([['disposed'], undefined]);
+    expect(await unloading).toBe(true);
+    initializing.resolve();
+  });
 });
 
 describe('激活归因与级联', () => {
