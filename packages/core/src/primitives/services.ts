@@ -137,30 +137,25 @@ export class ServiceContainer {
   }
 
   /**
-   * 唯一的挑选规则：本插件偏好 > 全局偏好 > 优先级 > 位次（register 已按优先级与位次排好）。
-   * 偏好指向的那家不在场就按下一级挑。不给 consumer 即全局口径
-   */
-  #select(list: readonly ServiceEntry[], name: string, consumer?: string): [ServiceEntry, SelectionBasis] | undefined {
-    const preferred = (who: string | undefined): ServiceEntry | undefined => {
-      const id = this.#preferences.get(name)?.get(who);
-      return id === undefined ? undefined : list.find(entry => entry.contextId === id);
-    };
-    const own = consumer === undefined ? undefined : preferred(consumer);
-    if (own) return [own, 'plugin'];
-    const global = preferred(undefined);
-    if (global) return [global, 'global'];
-    return list.length > 0 ? [list[0], 'rank'] : undefined;
-  }
-
-  /**
-   * 按该消费者的解析顺序排列的条目：选中的那一条在前（basis 是它的选中依据），其余保持优先级与位次
+   * 按该消费者的解析次序排列的条目。唯一的挑选规则：本插件偏好 > 全局偏好 > 优先级 > 位次（register 已按优先级与位次排好）。
+   * 偏好指向的那家在场就排到前面，本插件的先于全局的，不在场的不占位；排第一的是选中的，basis 是它的选中依据。
+   * 不给 consumer 即全局口径。这个服务名没设过偏好时原样交回登记表里的数组：业务句柄的每次调用都经这里
    * @internal
    */
   ranked(name: string, consumer?: string): { entries: readonly ServiceEntry[]; basis?: SelectionBasis } {
     const list = this.#entries.get(name) ?? NO_ENTRIES;
-    const [selected, basis] = this.#select(list, name, consumer) ?? [];
-    if (selected === undefined || selected === list[0]) return { entries: list, basis };
-    return { entries: [selected, ...list.filter(entry => entry !== selected)], basis };
+    const preferences = this.#preferences.get(name);
+    if (!preferences?.size) return { entries: list, basis: list.length > 0 ? 'rank' : undefined };
+    const preferred = (who: string | undefined): ServiceEntry | undefined => {
+      const id = preferences.get(who);
+      return id === undefined ? undefined : list.find(entry => entry.contextId === id);
+    };
+    const own = consumer === undefined ? undefined : preferred(consumer);
+    const global = preferred(undefined);
+    const basis = own ? 'plugin' : global ? 'global' : list.length > 0 ? 'rank' : undefined;
+    const front = [...new Set([own, global])].filter(entry => entry !== undefined);
+    if (front.every((entry, i) => entry === list[i])) return { entries: list, basis };
+    return { entries: [...front, ...list.filter(entry => !front.includes(entry))], basis };
   }
 
   /** 获取全局口径下选中的那一家的实例（全局偏好 > 优先级 > 位次） */

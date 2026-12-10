@@ -267,6 +267,8 @@ describe('选择层', () => {
     expect(host.services.use.preferred(kv, { for: 'mine' })).toBe('c');
     expect([mine.use.tag, mine.list()[0].basis]).toEqual(['c', 'plugin']);
     expect([other.use.tag, other.list()[0].basis]).toEqual(['b', 'global']);
+    // 排在本插件偏好之后的是全局偏好的那一家：去掉前面的，选中的就是下一条
+    expect(mine.list().map(entry => entry.use.tag)).toEqual(['c', 'b', 'a']);
     host.services.use.unprefer(kv, { for: 'mine' });
     expect(mine.use.tag).toBe('b');
   });
@@ -283,8 +285,8 @@ describe('选择层', () => {
       host.services.use.inspect(kv, scope).map(info => [info.contextId, info.selected, info.basis]);
     expect(rows({ for: 'mine' })).toEqual([
       ['c', true, 'plugin'],
-      ['b', false, undefined],
       ['a', false, undefined],
+      ['b', false, undefined],
     ]);
     expect(rows({ for: 'other' })).toEqual([
       ['a', true, 'global'],
