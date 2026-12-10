@@ -332,6 +332,64 @@ describe('defineService：造时校验 name', () => {
   });
 });
 
+describe('bind 抛错：建到一半的目标当场作废，它经资源口登记的一并撤掉（规则 3）', () => {
+  interface Table {
+    items: Set<string>;
+  }
+  /** bind 里经归属表登记一条（bind#0、bind#1……），failing() 为真时登记之后抛错 */
+  function tableService(name: string, failing: () => boolean) {
+    let count = 0;
+    return defineService<Table, { touch(): void }>(name, port => {
+      const table = port.registrar<string>({
+        key: item => item,
+        register: (provider, item) => {
+          provider.items.add(item);
+          return () => void provider.items.delete(item);
+        },
+      });
+      table.add(`bind#${count++}`);
+      if (failing()) throw new Error('bind boom');
+      return { touch() {} };
+    });
+  }
+
+  it('follow 挂上时 bind 在登记之后抛错：这一条不留在那一家上', async () => {
+    const { app, host, warnings } = world();
+    let fail = false;
+    const table = tableService('zz-bind-throws-follow', () => fail);
+    const provider: Table = { items: new Set() };
+    host.use(table, provider);
+    const bound = app.bind({ table }).table;
+    expect([...provider.items]).toEqual(['bind#0']);
+    fail = true;
+    bound.follow(() => undefined);
+    expect(warnings.some(line => line.includes('bind boom'))).toBe(true);
+    expect([...provider.items]).toEqual(['bind#0']);
+  });
+
+  it('装配时 bind 在登记之后抛错：错误抛给装配的一方，这一条不留', () => {
+    const { app, host } = world();
+    const table = tableService('zz-bind-throws-assembly', () => true);
+    const provider: Table = { items: new Set() };
+    host.use(table, provider);
+    expect(() => app.bind({ table })).toThrow('bind boom');
+    expect([...provider.items]).toEqual([]);
+  });
+
+  it('list() 条目的 use 取用时 bind 在登记之后抛错：每次取用都不留', async () => {
+    const { app, host } = world();
+    let fail = false;
+    const table = tableService('zz-bind-throws-list', () => fail);
+    const provider: Table = { items: new Set() };
+    host.use(table, provider);
+    const bound = app.bind({ table }).table;
+    const [entry] = bound.list();
+    fail = true;
+    for (let i = 0; i < 3; i++) expect(() => entry.use).toThrow('bind boom');
+    expect([...provider.items]).toEqual(['bind#0']);
+  });
+});
+
 describe('uses 里同一服务既 required 又 optional：关闭先后按 required 算（规则 13）', () => {
   it('同一份 uses 里 required 与 optional 不论谁在前，提供者都等它关完；只 optional 的不等', async () => {
     const { host } = createActivationFixture();

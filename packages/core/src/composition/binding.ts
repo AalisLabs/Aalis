@@ -186,7 +186,7 @@ function createTarget<P, B>(
   const owned = new Set<() => unknown>();
 
   const desired = (follower: Follower): ServiceEntry | undefined =>
-    !followers.has(follower) || scope.resources.disposed ? undefined : current();
+    !followers.has(follower) || retired || scope.resources.disposed ? undefined : current();
 
   /** 让一个跟随者向「当前应挂的那一条」收敛；任何状态变化后都调它 */
   const pump = (follower: Follower): void => {
@@ -365,5 +365,13 @@ function createTarget<P, B>(
     unwatch?.();
     for (const remove of owned) remove();
   };
-  return { current, follow, business: descriptor.bind(port), retire };
+  // bind 是外来代码：它抛错时这个目标只建到一半，没有人拿得到它，bind 已经经资源口建的跟随与登记当场撤掉
+  let business: B;
+  try {
+    business = descriptor.bind(port);
+  } catch (err) {
+    retire();
+    throw err;
+  }
+  return { current, follow, business, retire };
 }
