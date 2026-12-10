@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { defineService, type Logger, provide } from '../../packages/core/src/index.js';
+import { App, definePlugin, defineService, type Logger, lifecycle, provide } from '../../packages/core/src/index.js';
 import { closeActivations, createActivationFixture, spawnActivation } from '../helpers/activation.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // 回调返回 then 会抛错的怪值：判定是不是 thenable 本身不能抛，按普通返回值处理；then 读得到、一调就抛的，抛错不落在内核的
 // 调用栈上，当作撤回被拒记一条告警；then 头一次读到的不是函数的，按普通返回值处理，不管之后读到什么。follow 交给 attach 的句柄照常在换人、
@@ -153,5 +154,40 @@ describe('怪值返回下 follow 钉住的句柄照常作废', () => {
     const rejected = warnings.filter(args => args.includes(boom));
     expect(rejected).toHaveLength(1);
     expect(String(rejected[0][0])).toContain('撤回拒绝');
+  });
+});
+
+describe('apply 交回的 thenable 接成内核自己的 Promise', () => {
+  it('交回原生 Promise、它自己另挂了一个 then：初始化什么时候落定按这个 then 算，落定之前不清理（规则 3、12）', async () => {
+    const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+    const app = new App({ logger: silentLogger() });
+    const order: string[] = [];
+    let settle = () => {};
+    void app.plugin(
+      definePlugin({
+        name: 'p',
+        uses: { lifecycle },
+        apply({ lifecycle }) {
+          lifecycle.use.onDispose(() => void order.push('清理'));
+          const returned = Promise.resolve();
+          // 另挂的 then 只把落定的回调交出来：调它才算落定
+          Object.defineProperty(returned, 'then', {
+            value: (onFulfilled: () => void) => {
+              settle = onFulfilled;
+            },
+          });
+          return returned;
+        },
+      }),
+    );
+    await tick();
+    expect(app.plugins.getStatus()[0].state).toBe('activating');
+    const stopping = app.plugins.disable('p');
+    await tick();
+    expect(order).toEqual([]);
+    settle();
+    await stopping;
+    expect(order).toEqual(['清理']);
+    await app.stop();
   });
 });
