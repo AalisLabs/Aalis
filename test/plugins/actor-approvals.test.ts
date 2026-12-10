@@ -36,6 +36,9 @@ const TAKE_ONE = 'zz_take_one_probe';
 const TAKE_CONFIRM = 'zz_take_confirm_probe';
 /** 声明了 scoped、可转后台的：普通门槛只有 owner，范围内门槛 0 */
 const TAKE_BG = 'zz_take_bg_probe';
+/** 声明了 scoped、两行确认不同的：范围内 0 级不确认、范围外 2 级要确认的，与范围内 0 级要确认、范围外只有 owner 不确认的 */
+const TAKE_ROWS = 'zz_take_rows_probe';
+const TAKE_IN_CONFIRM = 'zz_take_in_confirm_probe';
 /** 声明了确认的两个探针的权限声明：0 级、要确认 */
 const CONFIRMED = { level: 0, confirm: true } as const;
 
@@ -43,9 +46,9 @@ type Identity = { platform: string; userId: string };
 
 afterEach(closeApprovalApps);
 
-async function setup() {
+async function setup(config: Record<string, unknown> = {}) {
   const s = await approvalApp({
-    config: { owners: [OWNER_QQ] },
+    config: { owners: [OWNER_QQ], ...config },
     rooms: [ROOM],
   });
   const { host } = s;
@@ -84,6 +87,12 @@ async function setup() {
   probe(TAKE_ONE, { policy: { level: 'owner', inScope: 1, confirm: false }, scoped: true }, take);
   probe(TAKE_CONFIRM, { policy: CONFIRMED, scoped: true }, take);
   probe(TAKE_BG, { policy: { level: 'owner', inScope: 0, confirm: false }, scoped: true, background: {} }, take);
+  probe(TAKE_ROWS, { policy: { level: 2, inScope: 0, confirm: true }, scoped: true }, take);
+  probe(
+    TAKE_IN_CONFIRM,
+    { policy: { level: 'owner', inScope: 0, inScopeConfirm: true, confirm: false }, scoped: true },
+    take,
+  );
 
   // 结束通知：转到后台的调用结束时注入的宿主通知
   const notices: IncomingMessage[] = [];
@@ -244,6 +253,58 @@ describe('取别的会话的东西：声明了 scoped 的工具经 approveFor �
     // 审计的请求行写的是所用的门槛
     const request = () => JSON.parse(readFileSync(join(s.state, 'audit', 'approvals.jsonl'), 'utf8').split('\n')[0]);
     await vi.waitFor(() => expect(request()).toMatchObject({ type: 'request', rule: `tool:${TAKE_ONE} 的门槛是 1` }));
+  });
+
+  it('范围内那一行的确认按 inScopeConfirm（缺省不要）：范围内 0 级、范围外 2 级要确认的工具，0 级群友在范围内直接取到，不出卡', async () => {
+    const s = await setup();
+    s.setJudgments([IN_RANGE]);
+    expect(await s.call(L0, TAKE_ROWS)).toBe('taken');
+    expect(s.webuiCards()).toEqual([]);
+    expect(s.window.requested).toEqual([]);
+  });
+
+  it('范围外那一行的确认按 confirm：同一个工具在范围外，2 级的人调也出确认卡，按范围外门槛（2）批', async () => {
+    const s = await setup();
+    const L2 = { platform: 'onebot', userId: '30003' };
+    s.host.authority.use.setUserLevel(L2, 2);
+    s.setJudgments([OUT_OF_RANGE]);
+    const result = s.call(L2, TAKE_ROWS);
+    const card = await cardOf(s.window);
+    expect(card).toMatchObject({ approver: 2, origin: { actor: L2 } });
+    expect(s.window.answer(L1, card, 'approve')).toMatchObject({ ok: false, refusal: 'forbidden' });
+    expect(s.window.answer(L2, card, 'approve')).toEqual({ ok: true });
+    expect(await result).toBe('taken');
+  });
+
+  it('声明了范围内要确认的：在范围内也出卡，按范围内门槛（0）谁都能批；审计写明是范围内那一行要确认', async () => {
+    const s = await setup();
+    s.setJudgments([IN_RANGE]);
+    const result = s.call(L0, TAKE_IN_CONFIRM);
+    const card = await cardOf(s.window);
+    expect(card).toMatchObject({ approver: 0, origin: { actor: L0 } });
+    expect(s.window.answer(L0, card, 'approve')).toEqual({ ok: true });
+    expect(await result).toBe('taken');
+    const request = () => JSON.parse(readFileSync(join(s.state, 'audit', 'approvals.jsonl'), 'utf8').split('\n')[0]);
+    await vi.waitFor(() =>
+      expect(request()).toMatchObject({ type: 'request', rule: `tool:${TAKE_IN_CONFIRM} 声明范围内要确认` }),
+    );
+  });
+
+  it('owner 的覆盖能单改范围内那一行的确认：authorityOverrides 写 inScopeConfirm 后，范围内也出卡，审计写明是覆盖', async () => {
+    const s = await setup({ authorityOverrides: { [`tool:${TAKE_ROWS}`]: { inScopeConfirm: true } } });
+    s.setJudgments([IN_RANGE]);
+    const result = s.call(L0, TAKE_ROWS);
+    const card = await cardOf(s.window);
+    expect(card).toMatchObject({ approver: 0 });
+    expect(s.window.answer(L0, card, 'approve')).toEqual({ ok: true });
+    expect(await result).toBe('taken');
+    const request = () => JSON.parse(readFileSync(join(s.state, 'audit', 'approvals.jsonl'), 'utf8').split('\n')[0]);
+    await vi.waitFor(() =>
+      expect(request()).toMatchObject({
+        type: 'request',
+        rule: `authorityOverrides 把 tool:${TAKE_ROWS} 的范围内那一行设为要确认`,
+      }),
+    );
   });
 
   it('没有人的一轮（空名单）不是任何人的主人：对端账号记成空的私聊照样在范围外', () => {

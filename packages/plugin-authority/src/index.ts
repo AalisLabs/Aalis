@@ -140,9 +140,12 @@ async function run(caps: Caps): Promise<void> {
     const capability = `${g.type}:${g.name}`;
     const alias = `${g.type}:${g.alias}`;
     // 生效声明：插件的声明叠上 owner 的覆盖（带 hash 的压过不带的）。门槛与确认都取它；系统源也评估，防绕过提权，不看物理发言者。
-    // 要取的全部在范围内、声明了范围内门槛的按它
+    // 要取的全部在范围内、声明了范围内门槛的按范围内那一行（范围内门槛与它的确认），否则按普通那一行
     const policy = manager.policyOf(capability, g.policy, alias);
-    const level = g.judgments && outside.length === 0 && policy.inScope !== undefined ? policy.inScope : policy.level;
+    const inScope = g.judgments !== undefined && outside.length === 0 ? policy.inScope : undefined;
+    const inScopeRow = inScope !== undefined;
+    const level = inScope ?? policy.level;
+    const rowConfirm = inScopeRow ? policy.inScopeConfirm === true : policy.confirm;
     const access = manager.access(g.people, capability, level, g.toolGroups, alias);
     if (access && 'refused' in access) return { ok: false, reason: access.refused };
     // 要确认：判定要问的一律要（越界或碰受保护的路径是这个会话的档位定的，受信来源也不免）；声明了确认、档位不是全权的
@@ -150,7 +153,7 @@ async function run(caps: Caps): Promise<void> {
     const boundary = boundaryOf(g);
     const confirm =
       asks.length > 0 ||
-      (policy.confirm &&
+      (rowConfirm &&
         (boundary === undefined || confirmsIn(boundary.tier)) &&
         !(g.skipConfirm && manager.meetsLevel(g.people, 'owner')));
     if (!access && !confirm) return { ok: true };
@@ -206,9 +209,13 @@ async function run(caps: Caps): Promise<void> {
               ? `判定要问：${asks.join('；')}`
               : !confirm
                 ? `${capability} 的门槛是 ${level}`
-                : g.policy.confirm
-                  ? `${capability} 声明要确认`
-                  : `authorityOverrides 把 ${capability} 设为要确认`,
+                : inScopeRow
+                  ? g.policy.inScopeConfirm
+                    ? `${capability} 声明范围内要确认`
+                    : `authorityOverrides 把 ${capability} 的范围内那一行设为要确认`
+                  : g.policy.confirm
+                    ? `${capability} 声明要确认`
+                    : `authorityOverrides 把 ${capability} 设为要确认`,
           approver,
           ...(holderToo && { holder: holderToo }),
           ...(asks.length > 0 && { asks }),
@@ -404,14 +411,16 @@ function identityOf(key: string): UserIdentity {
 /** 门槛的显示：只有 owner 的不写 Infinity */
 const thresholdText = (level: Threshold) => (level === 'owner' ? t('ownerOnlyLevel') : level);
 
-/** 一份权限声明的显示：门槛，有范围内门槛的带上它，要确认的写明 */
+/** 一份权限声明的显示：门槛与要不要确认；有范围内门槛的分范围内、范围外两行写 */
 const policyText = (policy: OperationPolicy) =>
-  t('policySummary', {
-    level: thresholdText(policy.level),
-    scoped: policy.inScope === undefined ? 'no' : 'yes',
-    inScope: policy.inScope === undefined ? '' : thresholdText(policy.inScope),
-    confirm: policy.confirm ? 'yes' : 'no',
-  });
+  policy.inScope === undefined
+    ? t('policySummary', { level: thresholdText(policy.level), confirm: policy.confirm ? 'yes' : 'no' })
+    : t('policyRows', {
+        inScope: thresholdText(policy.inScope),
+        inScopeConfirm: policy.inScopeConfirm ? 'yes' : 'no',
+        level: thresholdText(policy.level),
+        confirm: policy.confirm ? 'yes' : 'no',
+      });
 
 /** 表单里填的门槛：留空即这一项按插件的声明，否则是 owner 或整数（字段的 pattern 已校验） */
 const thresholdInput = (text: string | undefined): Threshold | undefined =>
@@ -607,6 +616,7 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
       ...THRESHOLD,
       inScope: { ...THRESHOLD_FIELD, label: t('inScopeLevel'), description: t('inScopeHint') },
       confirm: CONFIRM_FIELD,
+      inScopeConfirm: { ...CONFIRM_FIELD, label: t('inScopeConfirm'), description: t('inScopeConfirmHint') },
     },
     command: { ...THRESHOLD, confirm: CONFIRM_FIELD },
     setting: THRESHOLD,
@@ -623,19 +633,27 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
   /** 改一项操作的声明：只认这一种操作的行；留空的项按插件的声明，全留空即删掉这一条 */
   const setPolicy =
     (type: Operation['type']) =>
-    ({ rowKey, input }: { rowKey: string; input: { level?: string; inScope?: string; confirm?: string } }) => {
+    ({
+      rowKey,
+      input,
+    }: {
+      rowKey: string;
+      input: { level?: string; inScope?: string; confirm?: string; inScopeConfirm?: string };
+    }) => {
       const op = operations().find(entry => entry.capability === rowKey && entry.type === type);
       if (!op) throw new TextError(t('noOperation', { capability: rowKey }));
       const values = {
         level: thresholdInput(input.level),
         inScope: thresholdInput(input.inScope),
         confirm: input.confirm ? input.confirm === 'yes' : undefined,
+        inScopeConfirm: input.inScopeConfirm ? input.inScopeConfirm === 'yes' : undefined,
       };
       const reset = Object.values(values).every(value => value === undefined);
       const after: OperationPolicy = {
         level: values.level ?? op.policy.level,
         inScope: values.inScope ?? op.policy.inScope,
         confirm: values.confirm ?? op.policy.confirm,
+        inScopeConfirm: values.inScopeConfirm ?? op.policy.inScopeConfirm,
       };
       return setOverrides(
         [rowKey],
@@ -1020,6 +1038,8 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
                           level: entry?.level === undefined ? undefined : String(entry.level),
                           inScope: entry?.inScope === undefined ? undefined : String(entry.inScope),
                           confirm: entry?.confirm === undefined ? undefined : entry.confirm ? 'yes' : 'no',
+                          inScopeConfirm:
+                            entry?.inScopeConfirm === undefined ? undefined : entry.inScopeConfirm ? 'yes' : 'no',
                         };
                       });
                   },

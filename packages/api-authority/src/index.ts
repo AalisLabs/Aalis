@@ -28,14 +28,16 @@ export type Threshold = number | 'owner';
  * - inScope：范围内门槛，只有动作可能落在某个范围（围栏、取用范围）里的工具有。这次动作在范围内（由判定得出）时改用它，判定
  *   不在时按普通门槛；
  * - confirm：要不要确认。确认是操作的属性，不分人：工具由模型调用，确认是一张够这次门槛的人能批的审批；指令由人亲手输入，
- *   确认是向发出者本人核对意图（{@link ExecutionGuardContext.confirmIntent}）。
+ *   确认是向发出者本人核对意图（{@link ExecutionGuardContext.confirmIntent}）。按普通门槛判的那一次看它；
+ * - inScopeConfirm：按范围内门槛判的那一次要不要确认，缺省不要。没有范围内门槛的操作只有 confirm。
  *
- * 三项 owner 都能在 config.authorityOverrides 里逐个改。
+ * 各项 owner 都能在 config.authorityOverrides 里逐个改。
  */
 export interface OperationPolicy {
   level: Threshold;
   inScope?: Threshold;
   confirm: boolean;
+  inScopeConfirm?: boolean;
 }
 
 /** 没写权限声明的操作（今后新登记的、第三方的）按它：只有 owner、要确认 */
@@ -126,8 +128,8 @@ export interface ExecutionGuardContext {
   request?: Readonly<Record<string, unknown>>;
   /**
    * 声明了 scoped 的工具这次调用要碰的全部目标各自的判定（经工具调用上下文的 approveFor 交来）：取别的会话的东西，或碰本机。
-   * 没给的不是这种调用。有拒的按第一个拒的原因拒、不出卡；全部在范围内（{@link withinScope}）且声明了范围内门槛时按范围内门槛判，
-   * 否则按普通门槛；有带 ask 的要 owner 批（全权档与受信来源也不免），卡上写各项的 ask；出卡时范围外的目标都属于同一个主人
+   * 没给的不是这种调用。有拒的按第一个拒的原因拒、不出卡；全部在范围内（{@link withinScope}）且声明了范围内门槛时按范围内门槛与
+   * inScopeConfirm 判，否则按普通门槛与 confirm；有带 ask 的要 owner 批（全权档与受信来源也不免），卡上写各项的 ask；出卡时范围外的目标都属于同一个主人
    * （不是 owner）、又不要确认的，他本人也能批
    */
   judgments?: readonly Judgment[];

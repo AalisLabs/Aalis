@@ -11,7 +11,7 @@ export default defineLocale<Source>()({
     'A list of capability keys, * matches any characters (for example tool:<tool name>); a match is refused, owners included',
   configAuthorityOverridesLabel: 'Overrides of operation permission declarations',
   configAuthorityOverridesDescription:
-    "Keys are operation capability keys (for example tool:<tool name>); the level, inScope and confirm written in a value replace the plugin's declaration, in every session",
+    "Keys are operation capability keys (for example tool:<tool name>); the level, inScope, confirm and inScopeConfirm written in a value replace the plugin's declaration, in every session",
   configAuthorityGroupsLabel: 'Permission groups',
   configAuthorityGroupsDescription:
     'Group names to grant entries (tool: or command: followed by a name or wildcard, tool-group: followed by a tool group name); groups only add grants, global denials and bans still refuse first',
@@ -55,8 +55,12 @@ export default defineLocale<Source>()({
   confirmNo: 'Not required',
   confirmHint:
     "When required, a tool call needs approval from someone who meets its threshold and a command asks the sender in person; it applies to everyone in every session. Leave it empty to follow the plugin's declaration",
-  policySummary:
-    '{level}{scoped, select, yes {; in scope {inScope}} other {}}{confirm, select, yes {; confirmation required} other {}}',
+  inScopeConfirm: 'In-scope confirmation',
+  inScopeConfirmHint:
+    "Only for tools that have an in-scope threshold: whether the call judged by the in-scope threshold needs confirmation; Confirmation above covers the out-of-scope call. Leave it empty to follow the plugin's declaration",
+  policySummary: '{level}{confirm, select, yes {; confirmation required} other {}}',
+  policyRows:
+    'In scope {inScope}{inScopeConfirm, select, yes {, confirmation required} other {}}; out of scope {level}{confirm, select, yes {, confirmation required} other {}}',
   declared: "Plugin's declaration",
   effective: 'Effective',
   setOperationPolicy: 'Change threshold and confirmation',

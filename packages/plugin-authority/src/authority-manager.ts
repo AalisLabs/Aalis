@@ -177,11 +177,12 @@ export class AuthorityManager implements AuthorityService {
   private overrideOf(capability: string): Partial<OperationPolicy> {
     const entry: unknown = this.config.get('authorityOverrides')?.[capability];
     if (typeof entry !== 'object' || entry === null) return {};
-    const { level, inScope, confirm } = entry as Record<string, unknown>;
+    const { level, inScope, confirm, inScopeConfirm } = entry as Record<string, unknown>;
     return {
       ...(isThreshold(level) && { level }),
       ...(isThreshold(inScope) && { inScope }),
       ...(typeof confirm === 'boolean' && { confirm }),
+      ...(typeof inScopeConfirm === 'boolean' && { inScopeConfirm }),
     };
   }
 

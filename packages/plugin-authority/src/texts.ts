@@ -13,7 +13,7 @@ const SOURCE = {
   configDeniedCapabilitiesDescription: '能力键的列表，* 通配任意字符（如 tool:<工具名>）；命中即拒，对 owner 也生效',
   configAuthorityOverridesLabel: '操作的权限声明覆盖',
   configAuthorityOverridesDescription:
-    '键是操作的能力键（如 tool:<工具名>），值里写了的 level、inScope、confirm 代替插件的声明，对所有会话生效',
+    '键是操作的能力键（如 tool:<工具名>），值里写了的 level、inScope、confirm、inScopeConfirm 代替插件的声明，对所有会话生效',
   configAuthorityGroupsLabel: '权限组',
   configAuthorityGroupsDescription:
     '组名对放行条目（tool:、command: 后接名字或通配，tool-group: 后接工具分组名）；只加放行，全局禁用与封禁照旧先拒',
@@ -54,7 +54,12 @@ const SOURCE = {
   confirmYes: '要',
   confirmNo: '不要',
   confirmHint: '要确认时，工具的调用由够门槛的人批，指令要问发出者本人；不分人，对所有会话生效。留空即按插件的声明',
-  policySummary: '{level}{scoped, select, yes {；范围内 {inScope}} other {}}{confirm, select, yes {；要确认} other {}}',
+  inScopeConfirm: '范围内要确认',
+  inScopeConfirmHint:
+    '只对有范围内门槛的工具有用：按范围内门槛判的那一次要不要确认；上面的「确认」管范围外的那一次。留空即按插件的声明',
+  policySummary: '{level}{confirm, select, yes {；要确认} other {}}',
+  policyRows:
+    '范围内 {inScope}{inScopeConfirm, select, yes {，要确认} other {}}；范围外 {level}{confirm, select, yes {，要确认} other {}}',
   declared: '插件的声明',
   effective: '生效',
   setOperationPolicy: '改门槛与确认',
