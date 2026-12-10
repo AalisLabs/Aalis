@@ -68,7 +68,7 @@ import { stopWithin } from './stop.js';
 //
 // 数据目录没初始化就拒绝启动，只提示怎样初始化：绝不在找不到数据目录时静默创建一个空的家。
 //
-// 宿主的「I/O 那一层」（日志 sink）全在本包，core 只产生 LogEntry。
+// 宿主的「I/O 那一层」（日志 sink）全在本包，日志器只产生 LogEntry。
 
 const START_EXAMPLE = "start({ name: 'MyApp', appDir: dirname(fileURLToPath(import.meta.url)) })";
 
@@ -355,7 +355,11 @@ export async function start(opts: StartOptions): Promise<App> {
   /** 终止信号、输出断开或插件请求的关机（host-shutdown）发起停机时 abort。交给重启策略：重启途中收到的就此停下，不启动新进程，也不改退出码 */
   const terminating = new AbortController();
   const app = new App({
-    logger: new DefaultLogger(name, (startup.logLevel as LogLevel | undefined) ?? 'info', logHub),
+    logger: new DefaultLogger(
+      name,
+      (startup.logLevel ?? defaultsFrom(CORE_CONFIG_SCHEMA).logLevel) as LogLevel,
+      logHub,
+    ),
   });
   /** 停掉 App，至多等配置的 stopTimeoutSeconds：每次停机时现读，改了不用重启 */
   const stop = (): Promise<boolean> =>
