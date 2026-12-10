@@ -480,3 +480,75 @@ describe('很长的依赖链与跟随链', () => {
     expect(host.lifecycle.use.signal.aborted).toBe(true);
   });
 });
+
+describe('正在关的插件在等的别的激活变了：订阅方得到通知（规则 17、18）', () => {
+  it('挂在它服务上的两个跟随者先后摘完：每摘完一个通知一次，重读到的在等谁少一个', async () => {
+    const app = makeApp();
+    const holds = { a: deferred(), b: deferred() };
+    const cleaning = deferred();
+    await app.plugin(
+      definePlugin({
+        name: 'provider',
+        uses: { provide, lifecycle },
+        apply({ provide, lifecycle }) {
+          provide.use(T, { v: 1 });
+          lifecycle.use.onDispose(() => cleaning.promise);
+        },
+      }),
+    );
+    for (const name of ['a', 'b'] as const)
+      await app.plugin(
+        definePlugin({
+          name,
+          uses: { t: optional(T) },
+          apply({ t }) {
+            t.follow(() => () => holds[name].promise);
+          },
+        }),
+      );
+    const seen: unknown[] = [];
+    app.plugins.watch(() => void seen.push(statusOf(app, 'provider')?.waitingFor));
+    const disabling = app.plugins.disable('provider');
+    await macrotask();
+    expect(statusOf(app, 'provider')).toMatchObject({ state: 'deactivating', waitingFor: ['a', 'b'] });
+    seen.length = 0;
+    holds.a.resolve();
+    await macrotask();
+    expect(seen).toEqual([['b']]);
+    holds.b.resolve();
+    await macrotask();
+    // 两个都摘完了，它卡在自己的清理里：在等谁是空的
+    expect(seen).toEqual([['b'], []]);
+    cleaning.resolve();
+    await disabling;
+  });
+
+  it('提供者没在关时，挂在它服务上的跟随退订了：不通知，没有哪条登记的状态会变', async () => {
+    const app = makeApp();
+    await app.plugin(
+      definePlugin({
+        name: 'provider',
+        uses: { provide },
+        apply({ provide }) {
+          provide.use(T, { v: 1 });
+        },
+      }),
+    );
+    let unfollow = () => {};
+    await app.plugin(
+      definePlugin({
+        name: 'user',
+        uses: { t: optional(T) },
+        apply({ t }) {
+          unfollow = t.follow(() => () => {});
+        },
+      }),
+    );
+    await macrotask();
+    let calls = 0;
+    app.plugins.watch(() => void calls++);
+    unfollow();
+    await macrotask();
+    expect(calls).toBe(0);
+  });
+});

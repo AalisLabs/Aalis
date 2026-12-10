@@ -44,6 +44,8 @@ export class Activation {
   });
   /** 挂在本激活所提供服务上的边：开始关时据此让它们交接 */
   readonly #inbound = new Set<Edge>();
+  /** 被定下要关之后边少了一条时调用：开始关之后在等的就是这些边（见 {@link waitingFor}）。插件激活的由插件管理器接上，根激活不接 */
+  progressed?: () => void;
 
   constructor(id: string, owner: symbol, logger: Logger, resources: Resources, seat: string) {
     this.id = id;
@@ -57,7 +59,10 @@ export class Activation {
   retain(follower: Activation, pump: () => void): (settling?: Promise<void>) => void {
     const edge: Edge = { follower, pump };
     this.#inbound.add(edge);
-    const drop = (): void => void this.#inbound.delete(edge);
+    const drop = (): void => {
+      this.#inbound.delete(edge);
+      if (this.resources.disposed) this.progressed?.();
+    };
     // 每次挂载只释放一次（binding 取出 releaseEdge 即清空）
     return settling => {
       if (!settling) return drop();

@@ -232,6 +232,7 @@ function activationViolations(source: string): string[] {
     'closed',
     'settle',
     '#inbound',
+    'progressed',
   ]);
   const violations: string[] = [];
   const file = ts.createSourceFile('activation.ts', source, ts.ScriptTarget.Latest, true);

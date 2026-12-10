@@ -65,6 +65,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
       logger: this.#logger,
       fall: entry => void this.#takeDown(entry),
       released: entry => this.#released(entry),
+      progressed: () => this.#request(),
     };
     host.runtime.watchServices((name, change) => {
       // 谁该起只随新登记变：缺这个服务的登记交回待判。谁站不住只随自行撤回变（见 #retire）
@@ -78,7 +79,8 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
 
   /**
    * 请求一次评估（见 {@link #evaluate}）。登记、管理动作、服务变更、一次初始化落定、一次激活关完，凡是可能改变
-   * 「谁该活着」的都只做这一件事。评估在下一个微任务里做，期间的请求并进同一次：它只看注册表与容器那一刻的样子，合并不丢信息。
+   * 「谁该活着」的都只做这一件事；正在关的激活在等的别的激活少了一个也走这里，为的是评估之后的那次通知。评估在下一个
+   * 微任务里做，期间的请求并进同一次：它只看注册表与容器那一刻的样子，合并不丢信息。
    *
    * 不在请求方的同步段里做，于是：跟随（follow、registrar）总是先于评估收敛（最外层那次服务变更返回之前），提供者自行撤回 required 服务时
    * 依赖方挂在它上面的跟随先清理、之后才被定下要关；插件的 apply 也不在登记它的调用方的栈上执行。

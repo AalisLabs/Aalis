@@ -54,6 +54,8 @@ export interface ActivationDeps {
   fall(entry: PluginRecord): void;
   /** entry 的激活关完了：同一个 id 可以再起。在它关完的那个同步段里调用 */
   released(entry: PluginRecord): void;
+  /** 一次正在关的激活在等的别的激活少了一个：状态订阅方要重读（见 Activation.progressed） */
+  progressed(): void;
 }
 
 /**
@@ -75,6 +77,7 @@ export async function activatePlugin(entry: PluginRecord, deps: ActivationDeps):
   // 建激活记录与挂记录在同一个同步段里做完，中间不执行外来代码：之后的外来代码（拷配置时的陷阱、装配函数、apply）
   // 里发起的管理动作，拿下的都是挂好的这次激活，下方照常让位
   const activation = host.create(entry.instanceId, entry.logger, () => deps.released(entry));
+  activation.progressed = deps.progressed;
   entry.activation = activation;
   try {
     // 配置每次激活一份：插件改它只影响本次激活，碰不到注册表与下一次激活。按引用透传的叶子此刻可能

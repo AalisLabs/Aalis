@@ -173,6 +173,7 @@ describe('关闭与还没完成的初始化之间的竞态', () => {
       logger: silentLogger(),
       fall() {},
       released() {},
+      progressed() {},
     });
 
     // activatePlugin 在 apply 之前就把这次激活挂上记录，此刻 apply 正停在 `acquire` 上
