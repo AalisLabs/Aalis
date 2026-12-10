@@ -1,5 +1,14 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -283,6 +292,21 @@ describe('目录变了之后对一遍', () => {
     // zz-renamed 是新名字、没人登记：热扫描
     expect(await sync()).toEqual(['rescan', 'unload zz-a', 'unload zz-b', 'unload zz-c', 'unload zz-d']);
     expect(await sync()).toEqual([]);
+  });
+
+  it('两个文件夹的包同名：算数的是排在前面的那一份（发现交出的第一份），后一份变了不动；前一份没了轮到后一份', async () => {
+    built('a', 'zz-dup');
+    built('b', 'zz-dup');
+    const [first, second] = readdirSync(root) as [string, string];
+    const sync = baseline({ 'zz-dup': true });
+    write(`${second}/dist/index.js`, 'v2 longer');
+    expect(await sync()).toEqual([]);
+    write(`${first}/dist/index.js`, 'v2 longer');
+    expect(await sync()).toEqual(['reload zz-dup']);
+    rmSync(join(root, first), { recursive: true });
+    expect(await sync()).toEqual(['reload zz-dup']);
+    rmSync(join(root, second), { recursive: true });
+    expect(await sync()).toEqual(['unload zz-dup']);
   });
 
   it('包清单里没有名字的不算', async () => {

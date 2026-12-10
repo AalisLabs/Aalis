@@ -185,7 +185,10 @@ function fingerprint(dir: string, manifest: Record<string, unknown>): string | u
   }
 }
 
-/** `root` 下现在认得出的插件包（真实子目录、包清单读得出、带 aalis-plugin 关键词与名字）：名字 → 指纹 */
+/**
+ * `root` 下现在认得出的插件包（真实子目录、包清单读得出、带 aalis-plugin 关键词与名字）：名字 → 指纹。
+ * 两个文件夹的包同名时算排在前面的那一份：发现按同一次序交出，同名的只装前一份
+ */
 function scan(root: string): Prints {
   const seen: Prints = new Map();
   let dirents: Dirent[];
@@ -200,7 +203,7 @@ function scan(root: string): Prints {
     const dir = join(root, dirent.name);
     // 包清单读不出：不算在
     const manifest = readManifest(dir);
-    if (manifest && declaresPlugin(manifest) && typeof manifest.name === 'string') {
+    if (manifest && declaresPlugin(manifest) && typeof manifest.name === 'string' && !seen.has(manifest.name)) {
       seen.set(manifest.name, fingerprint(dir, manifest));
     }
   }
