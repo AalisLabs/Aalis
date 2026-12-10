@@ -263,6 +263,34 @@ describe('reload：停用着的登记只换不起', () => {
     expect(seen).toEqual(['新定义 n=2']);
   });
 
+  it('停用着、上一次激活还在关：当即兑现，不等它关完；换上的配置到启用时才用（规则 15）', async () => {
+    const { app } = makeApp();
+    const cleanup = deferred<void>();
+    const seen: unknown[] = [];
+    await app.plugins.register(
+      definePlugin({
+        name: 'p',
+        uses: { config, lifecycle },
+        apply({ config, lifecycle }) {
+          seen.push(config.use.n);
+          lifecycle.use.onDispose(() => cleanup.promise);
+        },
+      }),
+      { n: 1 },
+    );
+    const closed = accepted(app.plugins.disable('p'));
+    expect(stateOf(app, 'p')).toBe('deactivating');
+
+    expect(await app.plugins.reload('p', { config: { n: 2 } })).toBe(true);
+    expect([stateOf(app, 'p'), seen]).toEqual(['deactivating', [1]]);
+
+    cleanup.resolve();
+    await closed;
+    expect(stateOf(app, 'p')).toBe('disabled');
+    expect(await app.plugins.enable('p')).toBe(true);
+    expect(seen).toEqual([1, 2]);
+  });
+
   it('换了定义：状态条目里取自定义的几项变了，订阅方收到一次通知（规则 15、18；接口约定「管理面」）', async () => {
     const { app } = makeApp();
     await app.plugins.register(definePlugin({ name: 'p', apply() {} }), undefined, undefined, { disabled: true });
