@@ -34,7 +34,7 @@ export default definePlugin({
 
 ## 注册工具
 
-「技能编写」组（分组名 `skill-authoring`），六个工具都是 owner 门槛、没有范围内门槛、不声明确认，声明 `scoped`：
+「技能编写」组（分组名 `skill-authoring`），六个工具都是 owner 门槛、没有范围内门槛、不声明确认，声明 `touches: ['local:write']`：
 
 | 工具 | 说明 |
 |---|---|

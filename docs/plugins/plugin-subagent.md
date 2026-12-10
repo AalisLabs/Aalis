@@ -69,8 +69,8 @@ model: <提供者实例 id>/<模型 id>  # 可选
 | `subagent_set_setting` | `id`、`key`、`value` | owner / 要 | 改一个直接子代理这个会话自己那一层的一项设置 |
 | `subagent_delete` | `id` | owner / 要 | 删一个直接子代理，连同它下面各级与对话记录；会一起停下它在跑的一轮与后台任务、撤掉指着它的定时任务 |
 | `session_list` | 无 | 2 / 不要 | 列能传话的会话与它们在跑一轮还是空闲 |
-| `session_send` | `to`（会话 id 或名字）、`message`、`wait`（默认 false） | owner / 要，按范围判 | 给另一个会话传话 |
-| `session_notify_idle` | `to` | 范围内 2、范围外只限 owner / 不要，按范围判 | 另一个会话空闲时通知本会话一次 |
+| `session_send` | `to`（会话 id 或名字）、`message`、`wait`（默认 false） | 范围内 1 / 不要；范围外只限 owner / 要 | 给另一个会话传话 |
+| `session_notify_idle` | `to` | 范围内 2、范围外只限 owner / 不要 | 另一个会话空闲时通知本会话一次 |
 
 | 工具 | 参数 | 门槛 / 确认 | 说明 |
 |---|---|---|---|
@@ -82,7 +82,7 @@ model: <提供者实例 id>/<模型 id>  # 可选
 
 `subagent_wait`、`subagent_set_setting`、`subagent_delete` 只认调用所在会话的直接子代理（会话记录的 `parentId` 是调用所在会话）：孙代理、别的会话的子代理、根会话与不存在的 id 一律回「子代理不存在」，不交出状态、任务与结果，也不执行。
 
-`workflow_define`、`workflow_run`、`workflow_remove` 只有 owner、要确认：编排存下来以后按定义者的身份自己运行，节点能建子代理、往别的会话传话，与 `subagent_create`、定时任务、停后台任务同一规则。`workflow_list` 与 `workflow_get_runs` 只看不改，2 级、不确认（运行的原因带会话 id，私聊会话的 id 带对方账号，与 `scheduler_list_jobs` 同一档）。批了 `workflow_run` 只让这次运行启动，运行里的步骤照「定义者与运行身份」按运行身份判。
+`workflow_define`、`workflow_run`、`workflow_remove` 只有 owner、要确认：编排存下来以后按定义者的身份自己运行，节点能建子代理、往别的会话传话，与 `subagent_create`、停后台任务同一规则。`workflow_list` 与 `workflow_get_runs` 只看不改，2 级、不确认（运行的原因带会话 id，私聊会话的 id 带对方账号，与 `scheduler_list_jobs` 同一档）。批了 `workflow_run` 只让这次运行启动，运行里的步骤照「定义者与运行身份」按运行身份判。
 
 `workflow_define` 与 `workflow_remove` 另在写、删之前按定义文件的真实路径交[触及](./plugin-reach.md)的判定：定义在本插件的内容目录里，整个内容目录在只有写要批的路径里，全权档放行，其余档要问，关闭档拒；不存在的定义删不了，不交判定。判定不许的不定义、不删，回 `error`。触及不在时这两个工具不可用。
 
@@ -132,7 +132,7 @@ model: <提供者实例 id>/<模型 id>  # 可选
 
 `session_send` 能寻址的：调用所在会话树里除自己以外的会话（父会话、各级子代理、兄弟），与别的根会话；别的树里的子代理不能直接寻址。`to` 写会话 id，或名字（会话的 `name`，没有时 `title`，再没有时默认名的原文）：按名字只在 `session_list` 列得出的会话里找，恰好一个对上才是它；对上几个回错误（只说有几个，让她用 `session_list` 看了写 id）；一个都没有回错误；发给自己回错误。
 
-解析出目标后交一次取用判定（`approveFor([takeFrom(调用所在会话, 目标)])`，见 [api-session-manager](../api/api-session-manager.md)）：判不出来历的拒；同一棵会话树在范围内；别的根会话按取用范围与主人给范围内外。门槛范围内外都只限 owner、要确认。之后再看网关、传话链与目标是子代理时的预算与并发。
+解析出目标后交一次读的判定（`approveFor([accessOf(sessionManager, 调用所在会话, 目标, 'read')])`，见 [api-session-manager](../api/api-session-manager.md#对别的会话做事)；对方那一轮的回复交回本会话，等于读对方，工具声明 `touches: ['session:read']`）：判不出来历的拒；同一棵会话树在范围内；别的根会话按调用所在会话的「能读到的会话」与主人给范围内外（一对一窗口只对对端本人算范围内，owner 的面对谁都不算）。范围内 1 级、不确认，与读别的会话的记录相同；范围外只限 owner、要确认。之后再看网关、传话链与目标是子代理时的预算与并发。
 
 `wait` 为 true 时等对方那一轮的结果作为工具结果回 `{ to, outcome, reply }`（出错与被打断另带 `reason`），等满 `maxWaitMs` 还没结束回 `{ to, timedOut: true, state }`，之后的结果按没人等以通知交回；不带 `wait` 时立即回 `{ sent: true, to }`。发进聊天窗口里的会话时，她在那里的回复照常发进那个窗口，同时交回发件方。
 
@@ -142,11 +142,11 @@ model: <提供者实例 id>/<模型 id>  # 可选
 
 ## 列会话（`session_list`）
 
-列调用所在会话树里的全部会话，加取用判定判得出、在范围内的别的根会话；范围外与判不出来历的不列（要发给它就写 id，过取用判定）。每项带 `id`、`name`、`kind`（`subagent` 或 `session`）、`state`（`busy` 或 `idle`：有没有回合在飞）、`doing`（`busy` 且有工具在跑时是最近开始、还没结束的那个工具名）、`self`（调用所在的会话）；子代理另带 `parent`、`type` 与 `depth`。不带内容。
+列调用所在会话树里的全部会话，加读的判定判得出来历、对这一轮的人在范围内（api-authority 的 `withinScope`）的别的根会话；这一轮的人都是 owner 的账号时判得出来历的都列（权限服务不在时没有人是 owner）。范围外与判不出来历的不列（要发给它就写 id，过读的判定）。每项带 `id`、`name`、`kind`（`subagent` 或 `session`）、`state`（`busy` 或 `idle`：有没有回合在飞）、`doing`（`busy` 且有工具在跑时是最近开始、还没结束的那个工具名）、`self`（调用所在的会话）；子代理另带 `parent`、`type` 与 `depth`。不带内容。
 
 ## 空闲通知（`session_notify_idle`）
 
-目标按 `session_send` 的写法寻址，过同样的取用判定。目标此刻没有回合在飞时回 `{ idle: true }`，不订阅；否则订阅、回 `{ subscribed: true }`，目标空闲时（agent 的 `idle` 落定）向订阅的会话注入一条宿主通知：`source` 为 `subagent:idle`，种类 `session-idle`，只写「<名字>（<id>）现在空闲。」，不带内容，身份是订阅那次调用所在那一轮。一次性，发完即撤；订阅的会话或目标删了时撤；只在内存里，重启丢掉。编排的锚会话不跑回合，在里面调回错误。
+目标按 `session_send` 的写法寻址，过同样的读的判定（工具同样声明 `touches: ['session:read']`）。目标此刻没有回合在飞时回 `{ idle: true }`，不订阅；否则订阅、回 `{ subscribed: true }`，目标空闲时（agent 的 `idle` 落定）向订阅的会话注入一条宿主通知：`source` 为 `subagent:idle`，种类 `session-idle`，只写「<名字>（<id>）现在空闲。」，不带内容，身份是订阅那次调用所在那一轮。一次性，发完即撤；订阅的会话或目标删了时撤；只在内存里，重启丢掉。编排的锚会话不跑回合，在里面调回错误。
 
 ## 子会话不带人设
 
@@ -229,7 +229,7 @@ nodes:
 
 送出的指令与正文同子代理的任务、会话之间的传话同形（见上文「送达与结果」）：来源 `subagent:task`（节点子代理的任务）或 `subagent:message`（送进已有会话的），正文以「来自 <锚会话名>（<锚会话 id>）：」开头，名单 `people` 是运行身份（匿名写空名单），不在入站回合里。
 
-送进已有会话（写了 `sessionId` 的 `agent` 节点与 `send-message`）之前，运行身份要够 `session_send` 的门槛（owner 在覆盖里改过的按改过的）：节点不在任何会话的一轮里，按范围外的门槛判，不问确认。不够的节点失败、写明原因；权限服务不在时判不了，节点失败。
+送进已有会话（写了 `sessionId` 的 `agent` 节点与 `send-message`）之前，运行身份要够 `session_send` 的普通门槛（owner 在覆盖里改过的按改过的）：节点不在任何会话的一轮里，按范围外的门槛判，不问确认。不够的节点失败、写明原因；权限服务不在时判不了，节点失败。
 
 `agent` 节点的结局：那一轮回复了，回复是输出；静默（`silent`）也算成功，输出空串；出错、被停下或被打断的节点失败（续做的结果不再回到已经收尾的那次运行）；没开轮（在网关相位被挡下、被放掉）的立即失败；`timeoutSeconds`（默认 120，不超过 2147483）内没结束的失败，并停下它开的那一轮。
 

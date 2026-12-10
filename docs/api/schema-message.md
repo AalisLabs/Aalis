@@ -28,7 +28,7 @@ interface IncomingMessage {
   arrival?: number;                    // 到达序号：网关在入站相位之前打的，这次运行内递增，只用于日志关联，不落库、不进模型
   recordedAt?: number;                 // 一到就记下的那一条的时间戳：存档的 recordArrival 写，读聊天记录当上下文的一方按它截到这一条之前，认出一轮的输入在历史里是哪一条的一方按它认，也是这条输入的位置（placeOf）；不落库、不进模型
   handedOver?: number;                 // 交接完的时刻：进了 agent 的通道（agent 写），或网关处理完没进通道（网关写）；之前还在路上，存了附件的写入方清理时不删；没一到就记的输入以它为位置（placeOf）；不落库、不进模型
-  ownerApproved?: boolean;             // 注入方声明：文字建立时经 owner 过目过原文，带 source 的注入只有它过指令解析，见下文
+  ownerApproved?: boolean;             // 注入方声明：文字算作 people（建立它的人）亲手写的，带 source 的注入只有它过指令解析，见下文
   groupName?: string;
   groupId?: string;                    // 多方聊天窗口的 id（如 OneBot 的群号，频道为 `<guild>:<channel>`）
   senderRole?: 'owner' | 'admin' | 'member'; // 群聊中发送者在群内的角色
@@ -105,9 +105,9 @@ interface FromTurn {
 
 权限服务按那一轮判这一轮的类别（续做与子任务都与发起它的那一轮同一类别）；带它的消息不设 `people`，这条输入的人取它的 `people`，agent 经 api-authority 的 `originTurnOf` 把发言者与这一轮的人填进工具调用上下文。等级不随名单带过去，到判时按名单现查。只由登记的注入方填（`test/architecture/host-notice-identity.test.ts`，现在是后台任务的结束通知与子代理插件送出的消息），只在那次调用在入站回合里时填，不由模型给；不是发言者，归档、用户档案、关系与提示词钩子都不看它。
 
-### 经 owner 过目的注入（ownerApproved）
+### 算作建立者亲手写的注入（ownerApproved）
 
-`ownerApproved` 是注入方的声明：这段文字在建立时经 owner 过目过原文（owner 自己写下，或每次由 owner 审批）。注入方必须同时设 `source`，只给经 owner 过目原文的文字设。带 `source` 的注入里只有带这个声明的才当指令解析，判据与插件作者的写法见 [security-model](../concepts/security-model.md#注入的文字不执行指令)。
+`ownerApproved` 是注入方的声明：这段文字算作 `people`（建立它的人）亲手写的，里面的指令照常解析，按他们此刻的等级与权限组判。注入方必须同时设 `source`，`people` 如实写建立它的人。带 `source` 的注入里只有带这个声明的才当指令解析，判据与插件作者的写法见 [security-model](../concepts/security-model.md#注入的文字不执行指令)。
 
 ### 宿主通知（hostNotice）
 

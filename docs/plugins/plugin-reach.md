@@ -90,7 +90,7 @@ definePlugin({
 
 三项都经 [api-session-settings](../api/api-session-settings.md) 登记成可按会话覆盖的项，适用全部会话种类，只有 owner 能改。
 
-本机文件与命令在不在范围内随档位变：读写的路径在会话的目录里时，写限在围栏内的两档（隔离、工作区）算范围内，命令只在隔离档算（规则见 [api-reach](../api/api-reach.md) 的 `require`）。这条规则连同 `tier` 一起经贡献点 `authority:scope`（[api-authority](../api/api-authority.md)）交给权限的实现，权限页的「范围」表照它列出现在各层的档位。
+本机文件与命令在不在范围内随档位变：读写的路径在会话的目录里时，写限在围栏内的两档（隔离、工作区）算范围内，命令只在隔离档算（规则见 [api-reach](../api/api-reach.md) 的 `require`）。这些规则经贡献点 `authority:scope`（[api-authority](../api/api-authority.md)）交给权限的实现，按「对象:动作」分四条：读本机文件 `local:read`、写本机文件 `local:write`、跑本机命令 `local:exec` 连同 `tier` 一起交，权限页的「范围」表照它列出现在各层的档位；联网 `local:network` 一律算范围外，按普通门槛，命令要联网、工具按网址下载都是。
 
 | 项 | 可选值 | 没设时 | 位置 |
 |---|---|---|---|

@@ -26,7 +26,7 @@ interface ToolService {
   getDefinitions(filter?: { selection?: ToolSelection; sessionId?: string }): ToolDefinition[];
   getSummaries(filter?: { selection?: ToolSelection; sessionId?: string }): ToolSummary[];
   // 每条登记（含露出 alias 的），按工具表的次序；policy 已按 UNDECLARED_POLICY 补上，不含 owner 的覆盖
-  getAll(): Array<{ name; alias; exposed; place?; description; pluginName; policy; groups?; display?; lookup? }>;
+  getAll(): Array<{ name; alias; exposed; place?; description; pluginName; policy; groups?; display?; lookup?; touches? }>;
   execute(toolName: string, args: Record<string, unknown>, callCtx: ToolCallRequest): Promise<ToolExecutionResult>;
   selectionOf(sessionId: string, platform?: string): ToolSelection;
   setExecutionGuard(guard: ExecutionGuard | undefined): void;
@@ -60,7 +60,7 @@ interface RegisteredTool {
   groups?: string[];                      // 工具分组，未设置时始终可用
   display?: ToolDisplay;                  // 工具卡与审批卡上的展示种类
   background?: { yieldSeconds?: number }; // 可以转后台，见下文
-  scoped?: true;                          // 取别的会话的东西：守卫在处理函数调 approveFor 时判，见下文
+  touches?: readonly [string, ...string[]]; // 碰哪些范围（「对象:动作」）：守卫在处理函数调 approveFor 时判，见下文
   sandboxed?: true;                       // 起命令的工具：调用可以申请出沙箱，见下文「申请参数」
   direct?: true;                          // 总是直接给模型，见下文
   lookup?: true;                          // 只为找工具、本身不做事，见下文
@@ -72,9 +72,9 @@ interface RegisteredTool {
 
 `folder`：登记来自本机的一个文件夹（工具的定义与脚本在里面）时由登记方给出。`dir` 是文件夹的真实路径，工具注册表的工具页上写出它；`remove` 删掉整个文件夹，限场所的另可给 `promote`，把它挪成处处可见的。这两样由 owner 在工具页上点，不经触及判定；做完时登记已按新的样子换好（删掉的撤回，挪走的换成处处可见的一条），做不成时抛错，原因显示给 owner。`getAll()` 不交出它。挪成处处可见的之后 alias 随之变了（alias 由登记方与场所算出），各层按旧 alias 写的开关不再指它。
 
-`OperationPolicy` 与 `UNDECLARED_POLICY` 从 `@aalis/api-authority` 导入，三项的含义见 [api-authority 的「权限声明」](./api-authority.md#权限声明)。参数表里不能有 `_approval`：执行器把它留作申请参数（见下文）。
+`OperationPolicy` 与 `UNDECLARED_POLICY` 从 `@aalis/api-authority` 导入，各项的含义见 [api-authority 的「权限声明」](./api-authority.md#权限声明)。参数表里不能有 `_approval`：执行器把它留作申请参数（见下文）。
 
-`scoped` 声明这个工具取别的会话的东西：要不要人批看取的是什么，处理函数里才知道。执行器不在调处理函数之前过守卫，处理函数在取之前调一次 `approveFor`，守卫这时判（见下文 [ToolCallContext](#toolcallcontext)）。
+`touches` 声明这个工具碰哪些范围，按「对象:动作」写，与贡献点 `authority:scope` 登记的范围说明的 id 对应（第一方有 `local:read`、`local:write`、`local:exec`、`local:network`、`session:read`、`session:operate` 与 `job:operate`，见 [api-authority](./api-authority.md)），不为空。权限页照它列出这个工具碰的范围（按登记的称呼写，没登记的写原样）；`getAll` 的结果带着这一项。碰别的会话或本机的工具声明它：要不要人批看碰的是什么，处理函数里才知道。执行器不在调处理函数之前过守卫，处理函数在做之前调一次 `approveFor`，守卫这时判（见下文 [ToolCallContext](#toolcallcontext)）。
 
 `direct` 声明这个工具总是直接给模型：工具多、只把一部分直接给模型的一层（参考实现是 [plugin-tool-search](../plugins/plugin-tool-search.md)）也带着完整定义直接给它；分组没开的照旧不给。提示词里叫模型直接调的工具声明它。`getSummaries` 的结果 `ToolSummary` 带着这一项。
 
@@ -85,7 +85,7 @@ interface RegisteredTool {
 `background` 声明这个工具可以转到后台：它响应中止信号（`ToolCallContext.signal`），晚些拿到结果仍有意义。执行器（[plugin-tools](../plugins/plugin-tools.md)）对声明了的工具统一处理：
 
 - 发给模型的参数表多两项：`runInBackground`（布尔，立即转后台）与 `waitSeconds`（前台最多等多少秒）。执行时这两项先取出，再做参数校验、过守卫、交给工具；审批事实与工具拿到的参数里都没有它们。参数表里已有同名项的工具当作没声明，执行器记一条警告，工具照常登记。`takenBackgroundParams(parameters)` 回参数表里已有的这两项的名字，执行器按它判断；桥接远端工具的插件据此不声明，等多久照远端调用自己的超时。
-- 过了守卫之后先在前台等让出时限：`waitSeconds`，缺省取 `yieldSeconds`，再缺省是 30 秒；上限取执行器的配置。在前台时回合被停下（停止键、禁言、停机等）一并中止它。声明了 `scoped` 的，处理函数交判定、守卫回来之前不转后台（带 `runInBackground` 的也一样），让出时限从判定过了算起；没交判定就结束的与判定没过的，在前台回处理函数的结果。
+- 过了守卫之后先在前台等让出时限：`waitSeconds`，缺省取 `yieldSeconds`，再缺省是 30 秒；上限取执行器的配置。在前台时回合被停下（停止键、禁言、停机等）一并中止它。声明了 `touches` 的，处理函数交判定、守卫回来之前不转后台（带 `runInBackground` 的也一样），让出时限从判定过了算起；没交判定就结束的与判定没过的，在前台回处理函数的结果。
 - 到时没结束、或带了 `runInBackground`，对话回合里的调用登记成后台任务（见下文「后台任务登记」），先回给模型任务 id、已有输出的末尾与一句「已转到后台，结束时会通知你；不必等它，可以先回复」；此后回合怎样都不动它，结束时通知发起它的会话。不在对话回合里的调用（不在入站回合里，或没有 `turnId`、`callId`，如 workflow 的工具节点、mcp-server）没有可以通知的对话：带 `runInBackground` 直接回错，到让出时限还没结束就中止并回报已有输出。
 - 同一会话里对话回合中在跑的可转后台调用有上限（前台与后台一起数），满了时新的调用在过守卫之前就被拒绝。不在对话回合里的调用不会转后台，不占名额。
 
@@ -139,7 +139,7 @@ interface ToolCallContext {
   turnId?: string;                                  // 调用所在回合的 id，只由 agent 工具循环填写
   callId?: string;                                  // 这次调用的 id，只由 agent 工具循环填写
   output?: (text: string) => void;                  // 执行中的输出口，执行器给每次调用一份
-  approveFor(judgments: readonly Judgment[]): Promise<Verdict>; // 取用判定，执行器给每次调用一份，声明了 scoped 的工具用
+  approveFor(judgments: readonly Judgment[]): Promise<Verdict>; // 取用判定，执行器给每次调用一份，声明了 touches 的工具用
   escape?: SandboxEscape;                           // 这次调用写的出沙箱申请，执行器核对写法后给，只给声明了 sandboxed 的工具
 }
 
@@ -149,7 +149,7 @@ type ToolCallRequest = Omit<ToolCallContext, 'approveFor' | 'escape'>;
 
 `people` 是这一轮的人，与 `platform`、`userId` 解耦，不带等级。agent 按 api-authority 的 `originTurnOf` 在每批工具调用开始时拼；叠进来的人从下一批起带上，已执行的不追溯。执行守卫每次判时按名单里各人此刻的等级与权限组裁决（见 [api-authority](./api-authority.md#守卫流程-门槛、确认与出卡)）。不在入站回合里的调用方填它代谁执行的名单：编排填运行身份的名单，mcp-server 填 `[{ platform: 'mcp', userId: 'mcp-client' }]`，没有人的填空列表。`userId` 只在这一轮各条输入的发言者相同时有；续做的一轮没有发言者时取发起它的那一轮的，工具眼里是发起它的人在调。
 
-`approveFor(judgments)` 给声明了 `scoped` 的工具用：处理函数在取之前调一次，交这次要取的全部目标各自的判定（api-authority 的 `Judgment`，第一方由会话管理的 `takeFrom` 给；不取别的会话的东西的交空列表）。执行器连同这次调用交给执行守卫判门槛、确认与出卡（见 [api-authority](./api-authority.md#守卫流程-门槛、确认与出卡)），过了回 `{ ok: true }`，过不了回它的原因。调用不在回合里的（编排、mcp-server）同样经守卫。守卫不在时判定里有拒的照样回第一个拒的原因，其余按声明判，同其余工具在处理函数之前的那一道：门槛高于默认等级或要确认的拒绝，范围内门槛不看。执行器在处理函数之前不过守卫，声明了的处理函数要在取之前调它。第一方声明了的有：`session_get_history` 与 `onebot_get_session_history`（都经会话历史服务的 `getHistory`，它交目标会话的判定）、`onebot_get_msg`、`onebot_get_forward_msg`、`onebot_recall_self`、`send_attachment`、`analyze_image`，以及按条过滤的 `recent_messages`、`memory_recall` 与关系图读图的工具（交空列表，按范围内门槛过守卫，范围外的记录另按普通门槛经权限服务的 `authorize` 判）。直接调处理函数的调用方要给一份。
+`approveFor(judgments)` 给声明了 `touches` 的工具用：处理函数在做之前调一次，交这次要碰的全部目标各自的判定（api-authority 的 `Judgment`：别的会话的由会话管理的 `accessOf` 给，本机的由触及凭据给；没有要判的目标的交空列表）。执行器连同这次调用交给执行守卫判门槛、确认与出卡（见 [api-authority](./api-authority.md#守卫流程-门槛、确认与出卡)），过了回 `{ ok: true }`，过不了回它的原因。调用不在回合里的（编排、mcp-server）同样经守卫。守卫不在时判定里有拒的照样回第一个拒的原因，其余按声明判，同其余工具在处理函数之前的那一道：门槛高于默认等级或要确认的拒绝，范围内门槛不看。执行器在处理函数之前不过守卫，声明了的处理函数要在做之前调它。第一方声明了的有：碰本机的文件、命令、下载、办公、技能与用户工具编写、编排定义与 MCP 开关的工具（交触及的判定）；读别的会话的工具，如 `session_get_history` 与 `onebot_get_session_history`（都经会话历史服务的 `getHistory`，它交目标会话的判定）、`onebot_get_msg`、`onebot_get_forward_msg`、`send_attachment`、`analyze_image`、`read_uploaded_file`，以及按条过滤的 `recent_messages`、`memory_recall` 与关系图读图的工具（交空列表，按范围内门槛过守卫，范围外的记录另按普通门槛经权限服务的 `authorize` 判）；操作别的会话的工具，如 OneBot 按群号或 QQ 号对窗口做事的工具与 `scheduler_create_job`；删、停、恢复定时任务（交任务的判定）。各工具碰哪些范围见它所在插件的文档。直接调处理函数的调用方要给一份。
 
 `signal` 由调用方传回合的中止信号。处理函数拿到的不只随回合中止：普通工具拿到的另随这条登记撤回（所属插件停用、重启）中止，中止原因是「工具 X 已撤回登记」；可转后台的工具拿到的是执行器给这次调用的信号：在前台时随回合一并中止，转到后台之后只随停止、工具撤回登记与执行器停用中止。所属插件关闭时，它的清理等它在跑的处理函数落定之后才开始：处理函数要随这个信号停下，不要等要所属插件关完才落定的事（如改所属插件自己的配置并等它重载完），否则关闭一直等它。
 

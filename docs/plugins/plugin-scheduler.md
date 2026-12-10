@@ -7,7 +7,7 @@
 
 AI 可主动创建的定时任务系统，支持三种调度方式：cron 表达式（周期）、固定间隔秒数（周期），以及 `runAt` 指定时刻执行一次（一次性）。AI 工具与计划任务页的新建、编辑还接受 `delaySeconds`，会换算为 `runAt`。
 
-触发的消息带 `source='scheduler'`：在 plugin-agent 里单独成一轮，排在同会话在跑的一轮之后，不打断用户对话。消息同时声明 `ownerApproved`（schema-message）：任务内容来自 owner 写的配置与计划任务页，或经 owner 审批的 `scheduler_create_job`，算作 owner 亲手写的，plugin-commands 照常解析其中的指令，结果写入日志（`/shutdown` 与 `/restart` 例外：它们先在会话里说一句再请宿主，见 [plugin-commands](./plugin-commands.md)）；执行身份都是 owner 的账号的任务免交互确认，别的任务里需要确认的指令直接拒绝（见 [plugin-authority](./plugin-authority.md) 的「确认（轴 B）」）。例外：owner 在 `authorityOverrides` 里关掉 `tool:scheduler_create_job` 的确认时，建任务不经审批，任务内容（模型写出的）没经 owner 过目原文，触发时照样声明 `ownerApproved`，其中的指令照样以创建者的身份执行，与审批过的任务不作区分（见 [安全模型](../concepts/security-model.md#注入的文字不执行指令)）。别的插件经 `scheduler` 服务的 `addJob`、`setJob` 建的任务同样声明，交来的内容要是 owner 过目过原文的。带 `source` 的内部注入不经 trigger-policy 的计数判定（与它的生效范围无关），也不受 flow-control 的回复后冷却约束；目标会话禁言期内一律不说话；会话在 flow-control 的生效范围内时限速照常生效，限速窗口已满时这次触发被吞掉（做影子归档），不重试。内部注入没有网关算的聊天窗口，flow-control 判生效范围时先取会话管理记下的聊天窗口，没有再用流控状态里记下的：默认的多方房间下，发往已收录的群的任务在生效范围内（平台为默认 `internal` 的也一样，按群记下的出生平台算）；发往会话表里没有记录的会话时没有聊天窗口，在生效范围外。
+触发的消息带 `source='scheduler'`：在 plugin-agent 里单独成一轮，排在同会话在跑的一轮之后，不打断用户对话。消息同时声明 `ownerApproved`（schema-message）：任务内容算作建任务的人（任务的执行身份 `people`：配置文件里写的，计划任务页是调用它的 owner，`scheduler_create_job` 是那次调用那一轮的人）亲手写的，plugin-commands 照常解析其中的指令，按他们触发那一刻的等级与权限组判，结果写入日志（`/shutdown` 与 `/restart` 例外：它们先在会话里说一句再请宿主，见 [plugin-commands](./plugin-commands.md)）；执行身份都是 owner 的账号的任务免交互确认，别的任务里需要确认的指令直接拒绝（见 [plugin-authority](./plugin-authority.md) 的「确认（轴 B）」）。经工具建在本会话的任务不经审批（见下文「注册工具」），任务内容由模型写出，触发时照样声明 `ownerApproved`，其中的指令以建任务的人的身份执行（见 [安全模型](../concepts/security-model.md#注入的文字不执行指令)）。别的插件经 `scheduler` 服务的 `addJob`、`setJob` 建的任务同样声明，交来的 `people` 要如实写建任务的人。带 `source` 的内部注入不经 trigger-policy 的计数判定（与它的生效范围无关），也不受 flow-control 的回复后冷却约束；目标会话禁言期内一律不说话；会话在 flow-control 的生效范围内时限速照常生效，限速窗口已满时这次触发被吞掉（做影子归档），不重试。内部注入没有网关算的聊天窗口，flow-control 判生效范围时先取会话管理记下的聊天窗口，没有再用流控状态里记下的：默认的多方房间下，发往已收录的群的任务在生效范围内（平台为默认 `internal` 的也一样，按群记下的出生平台算）；发往会话表里没有记录的会话时没有聊天窗口，在生效范围外。
 
 ## 插件声明
 
@@ -20,6 +20,7 @@ export default definePlugin({
     storage,
     webui: optional(webuiServer),
     sessionManager: optional(sessionManager),
+    authority: optional(authority),
     contributions: optional(contributions),
     gateway,
     agent,
@@ -39,6 +40,9 @@ export default definePlugin({
 |---|---|---|---|
 | `jobs` | array | `[]` | 计划任务列表：配置定时/周期性任务，让 AI 主动执行计划。 |
 | `persistPath` | string | `'data:/scheduler-jobs.json'` | 动态任务存储路径：AI 或 WebUI 创建的任务与配置里一次性任务的执行记录存在这里（storage URI），重启后自动加载。 |
+| `limits.minIntervalMinutes` | number | `10` | 不是 owner 经工具建的重复任务，相邻两次触发至少隔这么多分钟（整数，不小于 0） |
+| `limits.perPerson` | number | `3` | 不是 owner 经工具建任务时，这一轮每个人名下最多几个任务（整数，不小于 0） |
+| `limits.total` | number | `30` | 不是 owner 建的任务合计最多几个，到了之后不是 owner 的经工具建不了（整数，不小于 0） |
 
 静态 `jobs` 支持 `runAt` 指定一次性执行时间。省略 `name`、`sessionId` 或 `content` 时，分别使用 `unnamed`、`scheduler::<任务名>` 和空内容；省略执行身份（`people`）时按静态配置任务的规则使用 `['webui:console']`，写 `[]` 即匿名。执行身份与目标平台无关：`people` 每项写 `平台:账号`（按第一个冒号拆，平台与账号都不能空），触发时拆回这一轮的人，权限服务按名单里每个人触发那一刻的等级与权限组裁决，人人都过才放行。有一项写错是配置错误，这条任务不载入（丢掉写错的那一项可能把名单变成别人），日志记一条错误、WebUI 出一条「需要处理」提示；配置文件里写了的名字归配置文件，持久化里同名的动态任务不顶替它，经服务的 `addJob`、`setJob`（计划任务页、`scheduler_create_job` 与别的插件）新建同名的任务时报「来自配置文件」。显式非法的启用状态、目标平台、执行身份（`people` 不是列表，或有一项写成布尔、数组、对象；数字按字符串处理）或持久化路径会阻止插件激活。
 
@@ -52,7 +56,11 @@ export default definePlugin({
 | `scheduler_pause_job` | 暂停任务 |
 | `scheduler_resume_job` | 恢复已暂停的任务 |
 
-以上工具均属 `scheduler` 工具组。创建、删除、暂停、恢复只有 owner、要确认，与子任务、编排、停后台任务同一规则：别人的一轮被门槛挡下；owner 的一轮出审批卡给她批。列表只看不改，2 级、不确认。
+以上工具均属 `scheduler` 工具组。创建、删除、暂停、恢复的权限声明都是范围内 0 级、不确认，范围外只有 owner、要确认；列表只看不改，2 级、不确认。
+
+- **建任务**（`touches: ['session:operate']`）：往目标会话送消息按操作别的会话判（会话管理的 `accessOf`，[session-manager 服务](../services/session-manager.md) §2.8），目标不写时是本会话。在范围内的：目标在本会话所在的那棵会话树里，或目标是一对一窗口、这一轮恰好是窗口另一端那个人；别的会话（别的群、别人的私聊、owner 在网页与终端上的会话）在范围外。判定在收下之前，不放行时回它的原因、不建。所以群友在本会话建任务不用 owner：任务内容由模型写出，到点按建任务的人此刻的权限执行。
+- **删、停、恢复**（`touches: ['job:operate']`）：交任务的判定。建它的恰好是一个人时他是任务的主人，这一轮恰好是他本人才在范围内；别人建的、几个人一起建的与没有人建的在范围外。没有这个任务的不交判定，照常回不存在。这种范围的说明按 `job:operate` 交给贡献点 `authority:scope`，权限页的「范围」表列出它。
+- **不是 owner 建的上限**：经 `scheduler_create_job` 建任务、这一轮的人不都是 owner 的账号时，按配置 `limits` 三项当场核：重复的任务相邻两次触发不短于 `minIntervalMinutes` 分钟（固定间隔与 `@every` 看间隔；cron 由分与时两栏算最短的一段，取同一小时里相邻两个分钟之差与相邻两个小时之间跨整点的一段，含 23 点到次日 0 点，日与星期只会让两次触发隔得更远、不看；一次性任务不看）；这一轮每个人名下已有的任务（执行身份里有他的，不论哪个来源建的）不到 `perPerson` 个；不是 owner 建的任务（执行身份不都是 owner 的账号，含匿名的，不论哪个来源建的）合计不到 `total` 个。超了当场拒，写明是哪一条。认 owner 经可选的权限服务，它不在时谁都不算 owner。计划任务页、配置文件与别的插件经服务建的任务不受这三项限制。
 
 在子会话里调 `scheduler_create_job` 不传 `sessionId` 时报错，要写明目标：子会话没有窗口，删掉时指着它的任务随之删掉（见下文「工作方式」第 6 条）。报错里给出根会话的 id 作候选，照传即发回根会话。子会话按会话记录的 `parentId` 认，编排的节点子代理也在内。
 

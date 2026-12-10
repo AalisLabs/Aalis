@@ -26,7 +26,7 @@
 - @aalis/plugin-webui-client：审批卡有这一项时多一个「这一轮都批」按钮，工具行的结算句写「已批准 · 这一轮都批」。
 - @aalis/api-session-protocol、@aalis/plugin-session-server：经结构化输出的回复（存档记了可见正文的）在 `agent-message` 条目上另带 `raw`，是模型交出的信封原样；实时与历史是同一份。
 - @aalis/plugin-webui-client：回复带 `raw` 时正文下面有「原始 JSON」，点开是排好缩进的信封；设置「外观」里加「默认展开原始 JSON」，存在本浏览器。
-- @aalis/plugin-tool-onebot：`onebot_send_group_notice` 改成普通门槛 1、范围内门槛 0，声明 `scoped`：目标是这个会话所在的群（同一账号的同一个群）时 0 级，发到别的群要 1 级，原先一律 0 级。
+- @aalis/plugin-tool-onebot：`onebot_send_group_notice`、`onebot_delete_group_notice` 改成普通门槛 1、范围内门槛 0、不确认，声明 `touches: ['session:operate']`，按目标群交操作别的会话的判定：目标是这个会话所在的群（同一账号的同一个群）时 0 级，别的群（含在私聊、网页会话里写明群号的；子任务按它的根会话算）要 1 级，原先一律 0 级。
 - @aalis/plugin-webui-client：走着的用时（思考、后台任务）每 0.1 秒更新，原先每秒一跳、小数位看着不动；思考的标题后面写 token，服务商还没报或没报的写按收到的字数估的「约 N token」，报了的写实数。
 - @aalis/plugin-reach：给模型的环境说明里「当前目录」一行拆成单独一块，放在历史之后（锚点 `turn-context`）：原先在历史之前，一 cd 历史之前的部分就对不上服务商的前缀缓存。
 - @aalis/api-session-protocol、@aalis/plugin-session-server、@aalis/plugin-webui-client：订阅的快照加 `streaming`，列出在途条目里还在流式的思考与她说的话。原先订阅晚于流式开始时（刷新页面、新会话发出第一条之后才打开），WebUI 把在想的思考当成已经想完，不写「正在思考」、不计时，回复也没有「正在输出」，直到这一条收尾。
@@ -36,9 +36,18 @@
 - 工具搜索默认把新发现的参数说明追加到对话末尾。插件市场支持分页、全目录搜索、刷新与按正式版或预发布版本安装。媒体等配置项有明确默认值时，插件设置直接显示该值。
 - @aalis/plugin-reach、@aalis/api-reach：工作区档里读写的路径在会话的范围里（围栏、仓库的 git 目录、本会话临时区、插件登记的只读目录）也算在范围内，按工具的范围内门槛（读写文件、发文件、看图、Office 读图这些是 0 级），原先只有隔离档算；跑命令在工作区档照旧算范围外（沙箱读得到全机、默认联网）。`readRoots` 在写限在围栏内的档位都有，原先只有读限在围栏内的档位有。
 - @aalis/plugin-llm-deepseek（破坏性）：历史之后的 system 消息原样按 system 发，不再改写成带「[系统提示]」标记的 user 消息；导出的 `normalizeSystemPlacement` 删掉。现在的 DeepSeek 模型按数组位置渲染这些消息，不把它们挪到历史之前，改写已没有缓存上的收益。
-- @aalis/api-authority：新贡献点 `authority:scope`（`ScopeContribution`：范围管的是什么、怎么算在范围内、随它变的会话设置字段、去哪改），判范围的插件经它把范围的说明交给权限的实现。
-- @aalis/plugin-authority：权限页「操作门槛」最前面加「范围」表，照 `authority:scope` 每种一行：规则、现在的设置（随设置变的写全局与各平台档、平台类型档的值，场所与会话另设过的写处数）与去哪改。会话设置改用管理面 `sessionSettings`。
-- @aalis/plugin-reach、@aalis/plugin-session-manager、@aalis/plugin-tool-onebot：把本机文件与命令（随档位）、别的会话的东西（随取别的会话的范围）、发群公告的群（固定）的范围说明交给 `authority:scope`。
+- @aalis/api-authority：新贡献点 `authority:scope`（`ScopeContribution`：范围管的是什么、怎么算在范围内、随它变的会话设置字段、去哪改），判范围的插件经它把范围的说明交给权限的实现。贡献的 id 按「对象:动作」写（如 `local:read`、`session:operate`），与工具登记的 `touches` 对应。
+- @aalis/plugin-authority：权限页「操作门槛」最前面加「范围」表，照 `authority:scope` 每种一行：规则、现在的设置（随设置变的写全局与各平台档、平台类型档的值，场所与会话另设过的写处数；值按可选项的称呼写，多选逐项写名字，勾着「全部」时只写它，一项不勾的写明，不在可选项里的原样写）与去哪改。会话设置改用管理面 `sessionSettings`。
+- @aalis/plugin-reach、@aalis/plugin-session-manager、@aalis/plugin-scheduler：把范围的说明交给 `authority:scope`：触及交读本机文件 `local:read`、写本机文件 `local:write`、跑本机命令 `local:exec`（随档位）与联网 `local:network`（一律在范围外：命令要联网、工具按网址下载都是）；会话管理交读别的会话 `session:read`（随「能读到的会话」）与操作别的会话 `session:operate`（固定）；定时任务交 `job:operate`（任务的主人）。
+- @aalis/api-authority、@aalis/api-commands、@aalis/plugin-authority（破坏性）：权限声明加 `inScopeConfirm`（范围内那一行要不要确认，缺省不要）。要碰的全部在范围内、声明了范围内门槛时按范围内那一行（`inScope` 与 `inScopeConfirm`），否则按普通那一行（`level` 与 `confirm`）；原先范围内外共用 `confirm`，要确认就两边都确认。`authorityOverrides` 认 `inScopeConfirm`，审批的审计按行写明是声明还是覆盖要确认；指令的权限声明不含它。权限页：工具多一项「范围内要确认」，有范围内门槛的声明分范围内、范围外两行显示，各带门槛与确认；操作表多一列「碰的范围」，按 `authority:scope` 登记的称呼列出工具的 `touches`，没登记的写 id。
+- @aalis/api-session-manager（破坏性）：对别的会话做事分读与操作。`canTake(currentId, targetId)` 改名 `canAccess(currentId, target, action)`，`takeFrom` 改名 `accessOf(sessionManager, currentId, target, action)`，判定 `TakeVerdict` 改名 `AccessVerdict`，判不出的原因 `TAKE_UNKNOWN` 改名 `ACCESS_UNKNOWN`。动作 `AccessAction` 是 `'read'` 或 `'operate'`；目标 `AccessTarget` 是会话 id，或聊天窗口的地址 `ChatAddress`（会话表里没有这个窗口也判得出），加 `holderOfAddress`（一对一地址的主人是对端）。同一会话、同一棵会话树、目标地址就是当前会话的根会话所在的窗口在范围内；目标是会话 id 而判不出来历的照旧拒，目标是地址而当前会话判不出时按范围外。读按当前会话的「能读到的会话」判 `inRange`、按「自动带进来的会话」判 `passive`，两项各管各的；操作在上面几种之外一律在范围外，`passive` 恒为否。会话管理不在时 `accessOf` 对聊天地址回范围外。
+- @aalis/plugin-session-manager（破坏性）：删按会话字段 `takeScope`（取别的会话的范围：本会话、同平台、全部），原有的值不再生效；加「能读到的会话」`readScope` 与「自动带进来的会话」`passiveScope`，都在会话设置的常用区。两项各是一组「平台:类型」：IM 房间取出生平台与聊天窗口的类型，owner 的 WebUI、终端与项目会话取创建来源与 `private`（终端客户端经 WebUI 连进来，它建的会话也是 `webui:private`）；`*` 是全部，缺省都是全部，原先缺省同平台；值写坏了与会话设置不在时按一项不勾。缺省下群里的一轮能读到别的平台的群，自动带进来的内容（跨会话历史的注入、向量记忆的被动召回、关系图的注入）含别人的私聊与 owner 在网页、终端上的会话：QQ 群里的一轮会带进 owner 在网页上聊的内容，要收窄在会话设置里改这两项。一对一窗口与 owner 的面按主人判，勾不勾进读范围不改工具的结果。两项经 `webui:options` 交可选项（`session-types` 与只列多方类型的 `session-types-multi-party`）：「全部」在最前，平台按名字排，适配器声明了类型的按声明的先后列各类型、归在适配器名下，没声明的与会话表里只有创建来源的整个平台一项；同一平台几个适配器时按先登记的。
+- @aalis/api-webui：可选项 `OptionDetail` 加分组 `group`（`id` 与名字），同组的排在一起；插件经 `webui:options` 交的可选项 `OptionItem` 也能带 `all` 与 `group`。@aalis/plugin-webui-client：多选里带分组的项缩进列在组名下，组名一格三态（全勾、部分勾、全没勾），点它把组里现有的各项全勾，全勾着时全去掉；勾着代表全部的那一项时点组名，存其余各项。存的仍是各项，全去掉存空列表；行上写取值时带分组的写「组名·项名」。
+- @aalis/plugin-subagent、@aalis/plugin-image-sender：不出卡的几处按这一轮的人判，与权限守卫同一条人的规则（api-authority 的 `withinScope`：有主人的只算主人本人）：`session_list` 列出的别的根会话（`session_send` 与 `session_notify_idle` 按名字找目标也只在这些里找）、她回复里存储地址的媒体标记，只认判得出来历、对这一轮的人在范围内的，或这一轮的人都是 owner 的；认不出所在那一轮的回复没有人，有主人的标记不转。原先只看判定的 `inRange`：一对一私聊的东西对谁都按读范围算，owner 取不到读范围外的。
+- @aalis/plugin-tool-onebot（破坏性）：按群号或 QQ 号对窗口做事、查资料的工具按目标窗口的聊天地址交判定（会话表里没有这个窗口也判得出，当前会话判不出时按范围外），在查机器人的群角色与发出之前，不放行时回原因、不做。群管九个（`onebot_group_ban`、`onebot_group_whole_ban`、`onebot_group_kick`、`onebot_leave_group`、`onebot_set_group_card`、`onebot_set_group_name`、`onebot_set_group_special_title`、`onebot_set_group_admin`、`onebot_approve_join_request`）声明 `touches: ['session:operate']`：这个会话所在的群 0 级、不确认，别的群 2 级、要确认，原先一律 0 级、不确认；从私聊或网页会话里按群号做群管也算别的群（子任务按它的根会话算）。群打卡、戳一戳、发合并转发按操作判，按群号或 QQ 号查资料的九个（群资料、群成员资料与列表、自己的禁言状态、群荣誉、禁言名单、待处理的加群申请、陌生人资料、`onebot_resolve_session_id`）按读判，两行都是 0 级，结果不变，范围外那一行 owner 可以在权限页单独调高。`onebot_recall_self` 交目标会话的读与操作两项判定，两行都是 0 级，原先范围外只限 owner。
+- @aalis/plugin-office（破坏性）：`doc_add_image`、`ppt_add_image` 来源是网址时，下载之前交一项范围外的判定，按普通门槛（只有 owner）判，没放行不下载；原先网址来源不交判定、不过守卫。
+- @aalis/plugin-scheduler（破坏性）：建、删、停、恢复定时任务的权限声明改成范围内 0 级、不确认，范围外只有 owner、要确认，原先一律只有 owner、要确认。`scheduler_create_job` 声明 `touches: ['session:operate']`，收下之前对目标会话（不写时是本会话）交操作别的会话的判定：目标在本会话所在的会话树里，或目标是一对一窗口、这一轮恰好是窗口另一端那个人时在范围内；不放行时回原因、不建。`scheduler_remove_job`、`scheduler_pause_job`、`scheduler_resume_job` 声明 `touches: ['job:operate']`，交任务的判定：建它的恰好是一个人时他是任务的主人，这一轮恰好是他本人才在范围内，别人建的、几个人一起建的与没有人建的在范围外；没有这个任务的不交判定，照常回不存在。经 `scheduler_create_job` 建任务、这一轮的人不都是 owner 的账号时，按新配置 `limits` 当场核三项，超了拒并写明是哪一条：重复的任务相邻两次触发至少隔 `minIntervalMinutes` 分钟（缺省 10；固定间隔与 `@every` 看间隔，cron 由分与时两栏算最短的一段，日与星期不看，一次性任务不看）；这一轮每个人名下的任务（执行身份里有他的，不论哪个来源建的）不到 `perPerson` 个（缺省 3）；不是 owner 建的任务（执行身份不都是 owner 的账号，含匿名的）合计不到 `total` 个（缺省 30）。认 owner 经新增的可选依赖 `authority`，它不在时谁都不算 owner。所以群友能在本会话建定时任务、删停恢复自己建的任务；任务内容由模型写出，到点按建任务的人此刻的权限执行，内容里的指令同样（owner 建的连要确认的指令也免确认）。
+- @aalis/plugin-publish-review：`site_destinations`、`site_list`、`site_get` 的权限声明写成 0 级、不确认，`site_unpublish` 写成只有 owner、不确认（下线仍要 owner 在审批卡上批），生效的门槛不变；`site_publish` 声明 `touches: ['local:read']`。
 
 ### 插件各自启动，去掉「启动完毕」
 
@@ -313,15 +322,15 @@
 
 - @aalis/api-storage：存储根表加 `attachments`（会话附件），这个根里的文件能签发界面下载句柄（`canIssueFileHandle`）。
 - @aalis/plugin-storage-local：`attachments` 根定在数据目录下的 `attachments/`。
-- @aalis/api-media（破坏性）：删 `MEDIA_KIND_DIRS`、`sessionMediaUri`、`MediaPlace`、`writeSessionMedia`、`inboundMedia`（连同 `InboundMedia`）与 `clearSessionMedia`。加会话附件的契约：服务描述符 `sessionAttachments`（`write` 写一份交回地址，同一会话里名字与内容都相同的是同一份；`receive` 收一条消息的附件，交回的 `AttachmentReceipt` 有 `store`、`handOver`、`dropped`，与原先 `inboundMedia` 的在路上与按会话代号放掉同一套规则；`list`、`get`、`remove`）、`SessionAttachmentMeta` 等类型，与 `ATTACHMENTS_ROOT`、`sessionAttachmentsUri`、`isAttachmentName`、`contentHashOf`。媒体判据改名附件判据，只认 `attachments` 根里会话目录下的：`mediaRef`、`historyMediaRefs`、`mediaInScope`、`mediaScopeOf`、`MediaScopeCall`、`MediaScopeDeps` 改名 `attachmentRef`、`historyAttachmentRefs`、`attachmentInScope`、`attachmentScopeOf`、`AttachmentScopeCall`、`AttachmentScopeDeps`。加 `attachmentInRange`：同步判一个会话能不能取一份附件（本会话树的，与取用范围内别的会话的），不读历史，给签发下载句柄用。
+- @aalis/api-media（破坏性）：删 `MEDIA_KIND_DIRS`、`sessionMediaUri`、`MediaPlace`、`writeSessionMedia`、`inboundMedia`（连同 `InboundMedia`）与 `clearSessionMedia`。加会话附件的契约：服务描述符 `sessionAttachments`（`write` 写一份交回地址，同一会话里名字与内容都相同的是同一份；`receive` 收一条消息的附件，交回的 `AttachmentReceipt` 有 `store`、`handOver`、`dropped`，与原先 `inboundMedia` 的在路上与按会话代号放掉同一套规则；`list`、`get`、`remove`）、`SessionAttachmentMeta` 等类型，与 `ATTACHMENTS_ROOT`、`sessionAttachmentsUri`、`isAttachmentName`、`contentHashOf`。媒体判据改名附件判据，只认 `attachments` 根里会话目录下的：`mediaRef`、`historyMediaRefs`、`mediaInScope`、`mediaScopeOf`、`MediaScopeCall`、`MediaScopeDeps` 改名 `attachmentRef`、`historyAttachmentRefs`、`attachmentInScope`、`attachmentScopeOf`、`AttachmentScopeCall`、`AttachmentScopeDeps`。加 `attachmentForOwner`：同步判 owner 在一个会话里能不能取一份附件（本会话树的，与会话管理判得出来历的别的会话的，不看在不在范围内），不读历史，给签发下载句柄用。
 - @aalis/plugin-session-manager：提供 `session-attachments`。新可选依赖 `storage`（不在时写附件抛错，清理、保留期与说明什么都不做）、`contributions` 与 `commands`。登记 `image`、`audio`、`video`、`file` 四种清理类型，`/clear` 与删会话按元信息里记的种类清，还在路上的不删。同一个会话目录上的写、删、清与写说明一个接一个做。说明在目录建出、会话建档、会话或场所改名时改写。新配置 `attachments.retentionDays` 与 `attachments.maxTotalMB`（缺省都是 0，全部留着）、`attachments.intervalHours`（小时，缺省 1，1 到 168：定时器的毫秒数超过 2^31−1 时会被当成 1 毫秒）：激活时清一次，之后每隔这么多小时一次，收到超过天数的删掉，总量超过上限时从最早收到的删起，还在路上的与没有合规元信息的不删。新指令 `/attachments clean <起始日期> <结束日期>`（父指令 `/attachments`，指令服务不在时没有，上线时补上）：日期写 `YYYY-MM-DD`，按本机时区、两头那天都算，清全部会话里收到时间在这一段的附件，与保留期同一口径；只有 owner，要确认（同 `/clear all`）；参数缺、写法不对或起始晚于结束时不清，回执写正确写法，清完回执写清了多少份、合计多大。
 - @aalis/plugin-adapter-onebot（破坏性）：收发的附件存成会话附件（元信息记 `onebot` 与发来的账号，收到的带原文件名）；发的已是本会话的会话附件时直接用它发、不再存一份，语音只有元信息记着 WAV 的才这样，新声明必需服务 `session-attachments`，去掉 `services`；不再登记清理类型、不再自己清附件。
-- @aalis/plugin-session-server（破坏性）：客户端发来的附件存成会话附件（带客户端给的文件名），新声明必需服务 `session-attachments`，去掉 `services` 与可选依赖 `contributions`；不再登记清理类型、不再自己清附件。签发文件句柄时会话附件另按会话判：本会话树的签发，别的会话的在取用范围内才签发，不读历史。
+- @aalis/plugin-session-server（破坏性）：客户端发来的附件存成会话附件（带客户端给的文件名），新声明必需服务 `session-attachments`，去掉 `services` 与可选依赖 `contributions`；不再登记清理类型、不再自己清附件。签发文件句柄时会话附件另按会话判：本会话树的签发，别的会话的判得出来历才签发（读者是 owner），不读历史。
 - @aalis/plugin-media：内联交来的图存成会话附件（元信息记这条消息的平台与发来的人），新可选依赖 `session-attachments`，不在时这些图存不下。`/clear` 不再清它上传的图（归会话附件），只清描述缓存。无上下文的描述取会话附件文件名里的内容哈希做键（`contentHashOf`），别名按落盘地址的扩展名归 image 或 video。
 - @aalis/plugin-draw：图片与动图（连同检查帧）存成调用所在会话的附件，文件名是 `draw.<内容哈希>.png` 等（检查帧 `draw-frame.…`），新可选依赖 `session-attachments`，去掉可选依赖 `hooks` 与 `contributions`；不再登记清理类型。
 - @aalis/plugin-image-sender：`send_attachment` 的 `path` 拷成调用所在会话的附件、回复里本机路径的标记拷成目标会话的附件（都带原文件名），新可选依赖 `session-attachments`，不在时本机文件发不出；去掉可选依赖 `contributions`，不再登记清理类型、不再自己清拷贝。
 - @aalis/plugin-tool-browser（破坏性）：截图存成调用所在会话的附件，原先在 `tmp:/browser/<会话目录>/` 下。可选依赖 `storage` 换成 `session-attachments`，不在时截图只随结果交给接得住图的调用方。
-- @aalis/plugin-file-reader（破坏性）：收到的文件是会话附件，不再另存一份到插件数据里：data URL、网址与别的根里的存储地址来的经会话附件服务存（带原文件名，元信息记这条消息的平台与发来的人），附件的 `data` 换成附件地址，不再另写 `ref`；已经是会话附件的不另存。删掉自己的文件 ID（`aalis-file://` 引用）、内存索引、提取结果的缓存、删会话时的清理与配置 `retentionDays`、`lruMaxTotalMB`：保留期归会话附件服务。三个工具的参数 `fileId` 换成 `ref`（附件地址），附件描述与文件清单里的 `(ID: …)` 换成附件地址；`read_uploaded_file` 过附件判据，别的会话的交取用判定（声明 `scoped`，普通门槛 `owner`、范围内 0 级），`list_uploaded_files` 与会话面板列这个会话的会话附件里种类是文件的，`delete_uploaded_file` 与面板的删除只删这个会话自己的。新声明必需服务 `session-attachments`，去掉 `events`，新可选依赖 `memory`。
+- @aalis/plugin-file-reader（破坏性）：收到的文件是会话附件，不再另存一份到插件数据里：data URL、网址与别的根里的存储地址来的经会话附件服务存（带原文件名，元信息记这条消息的平台与发来的人），附件的 `data` 换成附件地址，不再另写 `ref`；已经是会话附件的不另存。删掉自己的文件 ID（`aalis-file://` 引用）、内存索引、提取结果的缓存、删会话时的清理与配置 `retentionDays`、`lruMaxTotalMB`：保留期归会话附件服务。三个工具的参数 `fileId` 换成 `ref`（附件地址），附件描述与文件清单里的 `(ID: …)` 换成附件地址；`read_uploaded_file` 过附件判据，别的会话的交读别的会话的判定（声明 `touches: ['session:read']`，普通门槛 `owner`、范围内 0 级），`list_uploaded_files` 与会话面板列这个会话的会话附件里种类是文件的，`delete_uploaded_file` 与面板的删除只删这个会话自己的。新声明必需服务 `session-attachments`，去掉 `events`，新可选依赖 `memory`。
 - @aalis/plugin-webui-server：页面单元格的下载句柄照旧只按根判，`attachments` 根里的签发。
 - @aalis/api-reach、@aalis/plugin-reach（破坏性）：`ReachPaths` 加 `attachments`，宿主控制面与拒读清单里各单列一条：会话附件的目录链接到数据目录外时，那里同样写要问、读要问，不能当附加目录。触及向存储要它的位置。
 
@@ -681,15 +690,15 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-session-manager（破坏性）：`canTake` 与 `takeFrom` 对判得出来历的回 `{ ok: true, inRange, holder? }`：`inRange` 是在不在取用范围内，`holder` 是东西的主人（声明为一对一的 IM 窗口为对端，没有聊天窗口的 owner 的面为 `'owner'`，群、内部会话与同一棵会话树里的没有）；判不出来历的照旧回 `{ ok: false, reason }`，范围外的不再是拒。自己实现会话管理的照此实现。
 - @aalis/plugin-session-manager：照上一条实现，字典去掉范围外的两句拒绝；会话设置里取用范围那一项的说明改成按新的意思写。
 - @aalis/api-authority（破坏性）：加 `Judgment` 与 `withinScope(actor, judgment)`；`ExecutionGuardContext` 的 `check` 换成 `judgments`（这次调用要取的全部目标的判定）。
-- @aalis/api-tools（破坏性）：`approveFor` 改收判定的列表，原先收按身份判的函数。新增 `RegisteredTool.scoped`：声明了的工具执行器不在处理函数之前过守卫，处理函数在取之前调一次 `approveFor`，交这次要取的全部目标的判定，不取别的会话的东西的交空列表。
-- @aalis/plugin-tools（破坏性）：`approveFor` 一律经守卫，原先调用不在回合里或已转后台时直接按函数判；守卫不在时判定里有拒的照样拒，其余按声明判，同处理函数之前的那一道。声明了 `scoped` 的可转后台工具，判定交完、守卫回来之前不转后台（要求立即转后台的也一样），让出时限从判定过了算起；没交判定就结束的与判定没过的在前台回。
+- @aalis/api-tools（破坏性）：`approveFor` 改收判定的列表，原先收按身份判的函数。新增 `RegisteredTool.touches`（这个工具碰哪些范围，按「对象:动作」写的非空列表，`getAll()` 带上它）：声明了的工具执行器不在处理函数之前过守卫，处理函数在取之前调一次 `approveFor`，交这次要取的全部目标的判定，不取别的会话的东西的交空列表。
+- @aalis/plugin-tools（破坏性）：`approveFor` 一律经守卫，原先调用不在回合里或已转后台时直接按函数判；守卫不在时判定里有拒的照样拒，其余按声明判，同处理函数之前的那一道。声明了 `touches` 的可转后台工具，判定交完、守卫回来之前不转后台（要求立即转后台的也一样），让出时限从判定过了算起；没交判定就结束的与判定没过的在前台回。
 - @aalis/plugin-authority（破坏性）：守卫收到取用判定时，有判不出来历的按它的原因拒、不出卡；全部在范围内且声明了范围内门槛的按范围内门槛，否则按普通门槛；出卡时范围外的都属于同一个主人、又不是 owner 的，卡上带着他，他本人也能批。原先取用判定代替等级裁决、不出卡。
 - @aalis/api-approval、@aalis/api-session-protocol：审批请求与审批对象加可选的 `holder`（东西的主人，也能批）；@aalis/plugin-session-server 照带，审计的请求行照记。
 - @aalis/plugin-webui-client、@aalis/plugin-chat-approval、@aalis/cli：卡上「要什么人批」后面写「或来源私聊的对方 平台:账号」。
-- @aalis/plugin-tool-session、@aalis/plugin-tool-onebot、@aalis/api-session-history：`session_get_history`、`onebot_get_session_history`、`onebot_get_msg`、`onebot_get_forward_msg`、`onebot_recall_self` 声明 `scoped`，把取用判定交给 `approveFor`；`onebot_get_forward_msg` 在收到这条转发的几处里挑一处交，对这一轮的人在范围内的优先，其次判得出来历的第一处。@aalis/plugin-tool-onebot 新增依赖 @aalis/api-authority。
+- @aalis/plugin-tool-session、@aalis/plugin-tool-onebot、@aalis/api-session-history：`session_get_history`、`onebot_get_session_history`、`onebot_get_msg`、`onebot_get_forward_msg`、`onebot_recall_self` 声明 `touches`（读别的会话 `session:read`；`onebot_recall_self` 另有操作 `session:operate`），把判定交给 `approveFor`；`onebot_get_forward_msg` 在收到这条转发的几处里挑一处交，对这一轮的人在范围内的优先，其次判得出来历的第一处。@aalis/plugin-tool-onebot 新增依赖 @aalis/api-authority。
 - @aalis/api-media（破坏性）：`mediaInScope` 改回能取时还要过取用判定的会话（没有的是空列表）、不能取时没有；`MediaScopeDeps` 去掉 `take`，`local` 改成同步。`mediaScopeOf` 不再收 `approveFor`，回这次要过的取用判定，本机文件按这次调用的授权身份当场判。
-- @aalis/plugin-image-sender、@aalis/plugin-media：`send_attachment`、`analyze_image` 声明 `scoped`，把取用判定交给 `approveFor`（网址与 data URI 交空列表），过了才读；`approveFor` 拒绝时回它给的原因。过不了媒体判据时回的那句去掉「别的会话的媒体按这个会话的取用范围」，写明会话媒体目录里认不出是哪个会话的也不能。她回复里的媒体标记只转在取用范围内的，行为不变。
-- @aalis/plugin-memory-history、@aalis/plugin-memory-vector：`recent_messages` 与 `memory_recall` 声明 `scoped`：交空列表，按范围内门槛过守卫（1 级起调得了，原先只有 owner）；查到的记录逐条按所在的会话取判定，判不出来历的不给，对这一轮的人在范围内的照给，范围外的只在这个人够工具的普通门槛时给（经权限服务的 `authorize`，它不在时不给）。`memory_recall` 原先不经取用规则，现在先按 `crossSessionMode` 收窄、再逐条过它，会话管理不在时只给本会话的命中。跨会话历史的被动注入只取在取用范围内的，行为不变。两个插件新增依赖 @aalis/api-authority。
+- @aalis/plugin-image-sender、@aalis/plugin-media：`send_attachment`、`analyze_image` 声明 `touches`（`session:read` 与 `local:read`），把判定交给 `approveFor`（网址与 data URI 交空列表），过了才读；`approveFor` 拒绝时回它给的原因。过不了媒体判据时回的那句去掉「别的会话的媒体按这个会话的取用范围」，写明会话媒体目录里认不出是哪个会话的也不能。她回复里的媒体标记只转在取用范围内的，行为不变。
+- @aalis/plugin-memory-history、@aalis/plugin-memory-vector：`recent_messages` 与 `memory_recall` 声明 `touches: ['session:read']`：交空列表，按范围内门槛过守卫（1 级起调得了，原先只有 owner）；查到的记录逐条按所在的会话取判定，判不出来历的不给，对这一轮的人在范围内的照给，范围外的只在这个人够工具的普通门槛时给（经权限服务的 `authorize`，它不在时不给）。`memory_recall` 原先不经取用规则，现在先按 `crossSessionMode` 收窄、再逐条过它，会话管理不在时只给本会话的命中。跨会话历史的被动注入只取在取用范围内的，行为不变。两个插件新增依赖 @aalis/api-authority。
 
 ### 碰本机的判定交给权限守卫
 
@@ -713,7 +722,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-checkpoint（破坏性）：按真实路径记，数据目录的 `tmp` 下不记（移动要两端都在它下面）、其余都记，不再按存储根的种类判（原先 data、pluginData、tmp、cache、logs、self 这几种根下的不记）。回滚经交来的凭据开的本机文件视图写回，写不了的（如会话改成关闭本机读写的档位之后）报进 `errors`；没给凭据、或存储没有本机文件视图时，每一条都报进 `errors`，文件不动。清单的字段改成 `path`、`toPath`，改动之前记下的回合回滚不了。
 - @aalis/api-session-protocol（破坏性）：`turn/rewind` 结果的 `errors`、`alsoChangedBy` 里的 `uri` 改名 `path`。
 - @aalis/plugin-session-server：`turn/rewind` 按发起回滚的那条连接（入口平台与身份）经触及服务签发凭据交给检查点，触及不在时不给。@aalis/plugin-webui-client 照新字段名显示回滚结果。
-- @aalis/plugin-tool-system（破坏性）：必需触及服务与会话管理。文件工具（`file_read`、`file_write`、`file_move`、`file_mkdir`、`file_edit`、`file_append`、`file_delete`、`file_list`、`file_info`、`file_search`、`file_tree`）收绝对路径或相对当前目录的路径，不再收存储地址；当前目录是会话字段 `currentDir`，没有时是场所的主目录。各工具声明 `scoped`，要碰的全部目标一起交判定（移动的两端一张卡），写删类不再声明确认（问不问只看档位与判定）；结果里的 `uri` 改成 `path`（真实路径），`file_list` 不再有 `root`。列目录、目录树与搜索不带出读不得的（拒读清单里的 `.env` 等）。`cd` 按读那个目录判、写会话的当前目录；`cwd` 回当前目录与主目录，不再列存储根；`exec` 在当前目录里执行，参数 `cwd` 收本机路径；`system_info` 不再带 `cwd`。删配置项 `workingDirectory` 与 `file.allowedRoots`。
+- @aalis/plugin-tool-system（破坏性）：必需触及服务与会话管理。文件工具（`file_read`、`file_write`、`file_move`、`file_mkdir`、`file_edit`、`file_append`、`file_delete`、`file_list`、`file_info`、`file_search`、`file_tree`）收绝对路径或相对当前目录的路径，不再收存储地址；当前目录是会话字段 `currentDir`，没有时是场所的主目录。各工具声明 `touches`（读的 `local:read`，写的 `local:write`），要碰的全部目标一起交判定（移动的两端一张卡），写删类不再声明确认（问不问只看档位与判定）；结果里的 `uri` 改成 `path`（真实路径），`file_list` 不再有 `root`。列目录、目录树与搜索不带出读不得的（拒读清单里的 `.env` 等）。`cd` 按读那个目录判、写会话的当前目录；`cwd` 回当前目录与主目录，不再列存储根；`exec` 在当前目录里执行，参数 `cwd` 收本机路径；`system_info` 不再带 `cwd`。删配置项 `workingDirectory` 与 `file.allowedRoots`。
 - @aalis/plugin-reach：聊天窗口的文件夹在有本地效果的调用第一次签发凭据时建（一段转义后超过文件名上限时签发抛错）；经 `agent:prompt` 给模型档位、主目录、附加目录与当前目录几行。
 
 ### 其余碰本机的工具改用真实路径并经判定
@@ -722,8 +731,8 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/api-reach（破坏性）：`ReachCredential` 加 `cwd`（当前目录：会话的 `currentDir`，没有时是 `home`；没有本地效果的不带）与 `at`（模型给的路径取规整后的绝对路径，相对的接在 `cwd` 后）；`forCall` 收的入口平台可以缺省，按 `'unknown'` 读，与执行器交给守卫的写法相同。自己实现触及服务的照此实现。@aalis/plugin-reach 照实现。
 - @aalis/api-storage：业务层上的 `local` 恒定义，选中的那一家不支持时调用本身抛错；加 `localCall`：碰本机的工具按一次调用签发凭据，要碰的全部目标一起交判定，过了开本机文件视图。
-- @aalis/plugin-tool-system（破坏性）：`http_download` 的 `savePath` 收绝对路径或相对当前目录的路径，不再收存储地址；下载之前按写交判定（声明 `scoped`），经本机文件视图写（进检查点），回写入的真实路径；去掉「只许写 workspace、tmp」。存储不在时报服务不可用。
-- @aalis/plugin-office（破坏性）：必需触及服务；删配置项 `outputDir`。保存时文件名接在当前目录后（也可以是绝对路径），按写交判定、经本机文件视图写，结果里的 `path` 是真实路径；`doc_add_image`、`ppt_add_image` 的本机来源按读交判定，不再收存储地址；`pdf_convert` 的 `inputPath`、`outputDir` 收本机路径，读输入与写输出目录一起交判定。这几个工具声明 `scoped`，原有的在围栏内 0 级门槛随之生效。
+- @aalis/plugin-tool-system（破坏性）：`http_download` 的 `savePath` 收绝对路径或相对当前目录的路径，不再收存储地址；下载之前按写交判定（声明 `touches: ['local:write', 'local:network']`），经本机文件视图写（进检查点），回写入的真实路径；去掉「只许写 workspace、tmp」。存储不在时报服务不可用。
+- @aalis/plugin-office（破坏性）：必需触及服务；删配置项 `outputDir`。保存时文件名接在当前目录后（也可以是绝对路径），按写交判定、经本机文件视图写，结果里的 `path` 是真实路径；`doc_add_image`、`ppt_add_image` 的本机来源按读交判定，不再收存储地址；`pdf_convert` 的 `inputPath`、`outputDir` 收本机路径，读输入与写输出目录一起交判定。这几个工具声明 `touches`（保存 `local:write`；插图 `local:read` 与 `local:network`；`pdf_convert` 是命令、读写与联网），原有的在围栏内 0 级门槛随之生效。
 
 ### 发文件、看图与回复里的媒体标记改用真实路径
 
@@ -742,16 +751,16 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/api-reach（破坏性）：`ReachRequest` 加 `{ effect: 'read'; env: true }`（读本进程的环境变量），`judgeReach` 判它与读拒读清单里的同样问（`deny-read`）。自己实现触及服务的照此实现。
 - @aalis/plugin-reach：照上一条实现；读环境变量不算在围栏内，审批卡上写「读环境变量」。
-- @aalis/plugin-tool-system：`env_get` 声明 `scoped`，读之前交判定：全权档放行，其余档要问，关闭档拒。
-- @aalis/plugin-skills（破坏性）：写入与删除的五个工具声明 `scoped`，写之前按技能目录的真实路径交判定（删除整个技能按整个换掉判；技能目录在内容目录里，是落点：全权档放行，其余档要问，关闭档拒）；`skill_delete` 与 `skill_remove_file` 不再另要确认。`SkillDefinition` 加 `path`（技能目录的真实路径），设置页的「位置」、注入的附属资源清单与目录删不掉时的报错写它，不再写存储地址；资源清单里 `scripts/` 的提示改成可用 `exec` 执行。新建时目录已存在的报错改成「技能目录 <目录名> 已存在」。可选依赖加触及服务。
-- @aalis/plugin-workflow：`workflow_define`、`workflow_remove` 声明 `scoped`，写、删之前按编排定义的 id 交判定（编排定义不在围栏里：全权档与工作区档放行，只读档与隔离档按范围外写判，关闭档拒），照旧只有 owner、要确认。可选依赖加触及服务。
-- @aalis/plugin-mcp-client：`mcp_set_server_enabled` 声明 `scoped`，改之前按写主配置文件交判定（宿主控制面：全权档放行，其余档要问，关闭档拒），没有变化的不交。可选依赖加触及服务。
+- @aalis/plugin-tool-system：`env_get` 声明 `touches: ['local:read']`，读之前交判定：全权档放行，其余档要问，关闭档拒。
+- @aalis/plugin-skills（破坏性）：写入与删除的五个工具声明 `touches: ['local:write']`，写之前按技能目录的真实路径交判定（删除整个技能按整个换掉判；技能目录在内容目录里，是落点：全权档放行，其余档要问，关闭档拒）；`skill_delete` 与 `skill_remove_file` 不再另要确认。`SkillDefinition` 加 `path`（技能目录的真实路径），设置页的「位置」、注入的附属资源清单与目录删不掉时的报错写它，不再写存储地址；资源清单里 `scripts/` 的提示改成可用 `exec` 执行。新建时目录已存在的报错改成「技能目录 <目录名> 已存在」。可选依赖加触及服务。
+- @aalis/plugin-workflow：`workflow_define`、`workflow_remove` 声明 `touches: ['local:write']`，写、删之前按编排定义的 id 交判定（编排定义不在围栏里：全权档与工作区档放行，只读档与隔离档按范围外写判，关闭档拒），照旧只有 owner、要确认。可选依赖加触及服务。
+- @aalis/plugin-mcp-client：`mcp_set_server_enabled` 声明 `touches: ['local:write']`，改之前按写主配置文件交判定（宿主控制面：全权档放行，其余档要问，关闭档拒），没有变化的不交。可选依赖加触及服务。
 
 ### 取文件
 
 收到的文件留在原处，要用时由新工具取进本机。
 
-- @aalis/plugin-tool-system：加 `file_take`（文件工具，`system` 组），把会话里收到的文件（`ref` 写会话里的文件引用）写到 `path`（必填，绝对或相对当前目录），目标已存在时拒绝、不覆盖，不超过 `file.maxWriteSize`。声明 `scoped`，普通门槛只有 owner、范围内 0 级、不确认，按一次写交判定（判写进去的位置）。文件先过媒体判据：本会话树的与调用所在会话历史里记下的照取；别的会话的只在取用范围内才取，取时按普通门槛，不在的直接拒、不出卡。可选依赖加记忆服务（判据认历史里记下的引用）。
+- @aalis/plugin-tool-system：加 `file_take`（文件工具，`system` 组），把会话里收到的文件（`ref` 写会话里的文件引用）写到 `path`（必填，绝对或相对当前目录），目标已存在时拒绝、不覆盖，不超过 `file.maxWriteSize`。声明 `touches`（`session:read` 与 `local:write`），普通门槛只有 owner、范围内 0 级、不确认，按一次写交判定（判写进去的位置）。文件先过媒体判据：本会话树的与调用所在会话历史里记下的照取；别的会话的只在读的判定对这一轮的人在范围内（api-authority 的 `withinScope`），或这一轮的人都是 owner 时才取，取时按普通门槛，别的直接拒、不出卡。可选依赖加记忆服务（判据认历史里记下的引用）。
 - @aalis/api-storage：本机文件视图的 `writeFile` 加 `options.exclusive`：目标已存在就抛错、不覆盖。@aalis/plugin-storage-local 照此实现。
 
 ### 去掉跑代码的插件
@@ -790,7 +799,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 ### 命令按档位进沙箱，环境按这一轮是谁给
 
 - @aalis/api-sandbox：新增 `prepareCommand`，起命令的工具共用：先交判定，准了回 `start` 再起。凭据此刻在沙箱里执行、沙箱在且能用时交「在沙箱里执行」的判定，`start` 经沙箱起；全权档，或沙箱不在、不能用时交「在沙箱外执行」的判定（沙箱档里要问），`start` 经进程服务在本机起，环境取凭据的宿主环境。判定不准时抛出它回的话。
-- @aalis/plugin-tool-system（破坏性）：`exec` 经 `prepareCommand` 起命令，只读、隔离、工作区档在沙箱里，全权档在本机；沙箱不在或不能用时每条命令都要问在沙箱外执行，批了在本机跑。删掉确认声明（原先每条命令都要 owner 确认），改为声明 `scoped`、经判定，隔离档里在沙箱里跑的按范围内门槛。环境取触及凭据给的，原先继承守护进程的环境。可选依赖加 `sandbox`。
+- @aalis/plugin-tool-system（破坏性）：`exec` 经 `prepareCommand` 起命令，只读、隔离、工作区档在沙箱里，全权档在本机；沙箱不在或不能用时每条命令都要问在沙箱外执行，批了在本机跑。删掉确认声明（原先每条命令都要 owner 确认），改为声明 `touches`（`local:exec`、`local:read`、`local:write`、`local:network`）、经判定，隔离档里在沙箱里跑的按范围内门槛。环境取触及凭据给的，原先继承守护进程的环境。可选依赖加 `sandbox`。
 - @aalis/plugin-reach（破坏性）：凭据的 `processEnv` 按这一轮是谁与档位给：owner 自己的一轮带登录环境；别人的一轮，以及隔离档在沙箱里，只留 `PATH`、`HOME`、`USER`、`LOGNAME`、`SHELL`、`TMPDIR`、`LANG` 与 `LC_` 开头的几项，原先一律是 owner 的登录环境。沙箱里 `TMPDIR` 指向本会话临时区，隔离档的 `HOME` 同样指向它。判是不是 owner 经权限服务（新增可选依赖 `authority`），不在时按不是。
 - @aalis/api-reach：`ReachService` 新增 `reportEnv`，收客户端报的环境快照。@aalis/plugin-reach：快照按根会话存在内存，新的替换旧的，根会话删除时清掉；报过快照的会话树里子进程以它为基础环境，代替 owner 的 login shell 环境，其余规则不变。
 
@@ -969,7 +978,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### QQ 工具：表情回应、合并转发、精华、群公告、禁言名单与待处理的加群申请
 
-- @aalis/plugin-tool-onebot：新增 9 个工具。列精华与列公告读的是那个群里的内容，同取消息等取别的会话的工具：声明 `scoped`，目标群（没写 `group_id` 时是当前群）的会话的取用判定经 `approveFor` 交给权限守卫，过了才向实现端取，范围内 0 级、普通门槛只有 owner，那个群还没有会话时报错；其余 7 个 0 级、不确认，同本插件已有的群管与查询工具。`onebot-daily` 组：`onebot_set_msg_emoji_like`（给群消息贴表情或取消，`set` 没写时为 `true`，照样写明）、`onebot_send_forward_msg`（发合并转发，`group_id` 发到群、`user_id` 发到私聊，都不写时发到当前会话；每条写纯文字的 `content` 或嵌套的 `messages`，文字作文字段发出、不当 CQ 码解析，每一条的发送人都是机器人账号与实例记下的它的昵称，不能指定成别人）、`onebot_get_essence_msg_list`、`onebot_get_group_notice`、`onebot_get_group_shut_list`（QQ 的成员对象与 `{ user_id, nickname, shut_up_time }` 两种回包都认，只列禁言没到期的）、`onebot_get_group_join_requests`（`{ join_requests, invited_requests }` 与平铺的数组两种回包都认，只列这个群里没处理的）。`onebot-group` 组：`onebot_set_essence_msg`（设、取消精华）、`onebot_send_group_notice`（纯文字公告；`pinned`、`confirm_required` 没写时为 0，另写明普通公告、不弹窗、不引导改群名片）、`onebot_delete_group_notice`，发、删公告之前与禁言等工具一样预检机器人在群里的角色。两个组的概述加上这些。
+- @aalis/plugin-tool-onebot：新增 9 个工具。列精华与列公告读的是那个群里的内容，同取消息等取别的会话的工具：声明 `touches: ['session:read']`，目标群（没写 `group_id` 时是当前群）的会话的取用判定经 `approveFor` 交给权限守卫，过了才向实现端取，范围内 0 级、普通门槛只有 owner，那个群还没有会话时报错；其余 7 个 0 级、不确认，同本插件已有的群管与查询工具。`onebot-daily` 组：`onebot_set_msg_emoji_like`（给群消息贴表情或取消，`set` 没写时为 `true`，照样写明）、`onebot_send_forward_msg`（发合并转发，`group_id` 发到群、`user_id` 发到私聊，都不写时发到当前会话；每条写纯文字的 `content` 或嵌套的 `messages`，文字作文字段发出、不当 CQ 码解析，每一条的发送人都是机器人账号与实例记下的它的昵称，不能指定成别人）、`onebot_get_essence_msg_list`、`onebot_get_group_notice`、`onebot_get_group_shut_list`（QQ 的成员对象与 `{ user_id, nickname, shut_up_time }` 两种回包都认，只列禁言没到期的）、`onebot_get_group_join_requests`（`{ join_requests, invited_requests }` 与平铺的数组两种回包都认，只列这个群里没处理的）。`onebot-group` 组：`onebot_set_essence_msg`（设、取消精华）、`onebot_send_group_notice`（纯文字公告；`pinned`、`confirm_required` 没写时为 0，另写明普通公告、不弹窗、不引导改群名片）、`onebot_delete_group_notice`，发、删公告之前与禁言等工具一样预检机器人在群里的角色。两个组的概述加上这些。
 - @aalis/plugin-adapter-onebot：表情回应通知（`group_msg_emoji_like`）在别人给她发过的消息贴上表情时转为入站消息，进那个群的会话，带 `noticeType: 'group_msg_emoji_like'` 与给人看的那句，不带 `source`；那条是不是她发的按 `get_msg` 给的发送者认，取不到的不算；她自己贴的与取消贴的（`is_add: false`，或 `sub_type: 'remove'`）不进会话。这样的入站进了这一轮时，平台提示另说明它是表情回应通知。原先这个通知不处理。
 
 ### `/doctor` 的报告是纯文本
@@ -1221,11 +1230,11 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-user-relation（破坏性）：`agentInjection` 从整个插件一份的开关改成按会话字段（会话设置的高级区，可按平台档、平台类型档、场所与本会话设），键名不变，插件配置里的值是全局层：每次注入按这一轮所在会话的生效值现读，关着的会话不注入，某一层填错按关着。原先关着时注入整个不登记，现在全局关着、某个会话开着时那个会话照注入。工具与 `/relation` 指令不受它影响，照旧各由 `toolsEnabled`、`commandsEnabled` 开关。`session-settings` 由必需改为可选：不在时只读插件配置里的值。
 - @aalis/plugin-session-manager：「取别的会话的范围」的说明写进关系图注入。
 
-### 被动的取法取不取私聊窗口，按会话开关
+### 被动的取法另按会话设置判
 
 - @aalis/api-session-manager（破坏性）：取用判定 `TakeVerdict` 的 `ok: true` 一支加 `passive: boolean`，答被动的取法（自动发生、不是有人要的）能不能取；实现 `canTake` 的要补上它：同一会话、同一棵会话树为 `true`，别的在范围内、并且目标没有主人或当前会话许被动的取私聊时为 `true`，其余为 `false`。`takeFrom` 在会话管理不在时，同一会话 id 也答 `passive: true`。
-- @aalis/plugin-session-manager：加按会话字段 `passiveTakePrivate`（被动取用含私聊，布尔，默认开，与 `takeScope` 同在会话设置的高级区）。关掉后 `canTake` 对范围内的一对一窗口与 owner 的面（WebUI、终端与项目会话）答 `passive: false`，群与同一棵会话树里的照答 `true`；值写坏了按关。
-- @aalis/plugin-memory-history、@aalis/plugin-memory-vector、@aalis/plugin-user-relation：跨会话历史的被动注入、向量的被动召回与关系图的注入改看判定的 `passive`，原先看 `inRange`；开关开着（默认）时取到的与原先相同。工具（`recent_messages`、`memory_recall`、文件与媒体）不看它，照旧。
+- @aalis/plugin-session-manager：被动的取法能不能取按当前会话的「自动带进来的会话」`passiveScope` 判（见「未发布」开头 @aalis/plugin-session-manager 删 `takeScope` 的那一条），同一会话、同一棵会话树照答 `true`。
+- @aalis/plugin-memory-history、@aalis/plugin-memory-vector、@aalis/plugin-user-relation：跨会话历史的被动注入、向量的被动召回与关系图的注入改看判定的 `passive`，原先看 `inRange`。工具（`recent_messages`、`memory_recall`、文件与媒体）不看它，照旧。
 
 ### 子会话不带人设
 
@@ -1241,7 +1250,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
   | `create_subtask` | `subagent_create`：参数 `task`、`type`（子代理类型，不填为 `general`）、`name`；`model` 参数去掉 |
   | `check_subtask` | `subagent_wait`，`timeout_seconds` 为 0 |
   | `wait_subtasks` | `subagent_wait`：参数 `ids`，结果的列表键为 `subagents` |
-  | `send_to_subtask` | `session_send`：参数 `to`（会话 id 或名字）、`message`、`wait`；也给父会话、兄弟与别的根会话传话，按取用范围判 |
+  | `send_to_subtask` | `session_send`：参数 `to`（会话 id 或名字）、`message`、`wait`；也给父会话、兄弟与别的根会话传话，按读别的会话判（对方那一轮的回复交回本会话）：范围内 1 级、不确认，范围外只限 owner、要确认 |
   | `set_subtask_setting` | `subagent_set_setting`：参数 `id`、`key`、`value` |
   | `delete_subtask` | `subagent_delete`：参数 `id` |
 
@@ -1259,7 +1268,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-workflow、@aalis/api-workflow（破坏性）：删掉，工作流并进 @aalis/plugin-subagent（显示名改为「子代理与工作流」）。编排服务 `workflow`（`WorkflowService`）不再有，别的插件不能经服务定义、运行编排；工具 `workflow_define`、`workflow_run`、`workflow_list`、`workflow_get_runs`、`workflow_remove` 与工具分组 `workflow` 照旧，由 plugin-subagent 登记；「工作流」页挪到 plugin-subagent 名下（页面 key 照旧是 `workflows`）。插件实例 id 随之换成 `@aalis/plugin-subagent`，原 `@aalis/plugin-workflow` 名下的配置不再读。
 - @aalis/plugin-subagent（破坏性）：配置 `defsDir`、`runsFile`、`enableTools` 去掉，`maxRuns`（运行历史保留的条数，默认 200）挪过来。定义的位置固定在内容目录 `self:/subagent/workflows/`（本机 `<数据目录>/self/subagent/workflows/`），运行历史、once 记录与定义者记录固定在 `pluginData:/subagent/workflow-runs.json`（本机 `<数据目录>/state/plugins/subagent/workflow-runs.json`）。plugin-subagent 改为必需 cron-engine。
 - @aalis/plugin-subagent（破坏性）：`agent` 与 `send-message` 节点的 `platform` 去掉；`agent` 节点新增 `subagent`（节点子代理的类型，不填为 `general`）。每个编排一个锚会话（根会话，`name` 为编排 id，记录上 `metadata.subagent.workflow` 记编排 id）：`tool` 节点在锚会话里调工具；`agent` 节点没写 `sessionId` 时在锚会话下建节点子代理，取代一次性的根会话 `workflow::<运行>::<节点>`，走子代理的同一流程与上限（层数、同一棵树的并发按先后排队、到期销毁），一次运行的节点子代理合用一份 token 预算，用完时运行按取消收尾。节点送出的指令与正文同子代理的任务与传话：来源是 `subagent:task`、`subagent:message`（原先是 `workflow:<编排>:<节点>`），正文前写明从哪个锚会话来。锚会话不跑回合：交给它的结果通知不注入，在里面订阅空闲通知回错误。删掉编排时连同它的锚会话与节点子代理删掉，激活时删掉指向已不存在的编排的锚会话。
-- @aalis/plugin-subagent（破坏性）：写了 `sessionId` 的 `agent` 节点与 `send-message` 节点送进已有会话之前，运行身份要够 `session_send` 的门槛，不够的节点失败；权限服务不在时这两种节点失败。运行被取消、`agent` 节点超时时，停下节点开的、还没结束的那一轮（原先照常跑完）。
+- @aalis/plugin-subagent（破坏性）：写了 `sessionId` 的 `agent` 节点与 `send-message` 节点送进已有会话之前，运行身份要够 `session_send` 的普通门槛，不够的节点失败；权限服务不在时这两种节点失败。运行被取消、`agent` 节点超时时，停下节点开的、还没结束的那一轮（原先照常跑完）。
 - @aalis/plugin-subagent（破坏性）：`workflow_define` 与 `workflow_remove` 改按定义文件的真实路径交触及的判定：定义在内容目录里，整个内容目录是落点，全权档放行，其余档要问（工作区档原先放行），关闭档拒；不存在的定义删不了，不交判定。
 - 事件（破坏性）：`trigger:fired`、`workflow:run:start`、`workflow:run:done`、`workflow:run:error`、`workflow:node:done` 去掉，运行的起止看运行历史与工作流页。@aalis/plugin-scheduler 执行任务时不再广播 `trigger:fired`。
 - @aalis/api-reach（破坏性）：`ReachRequest` 去掉写编排定义的 `{ effect: 'write'; workflow }`。@aalis/plugin-reach 随之去掉这种判定。
@@ -1296,7 +1305,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 用户写的文件工具
 
-- 新包 @aalis/plugin-custom-tools：用户工具。全局 `self:/custom-tools/`（激活时建出，登记成给命令只读的根）与各项目工作区的 `<root>/.aalis/tools`（写工具时随之建出）下每个带 `tool.yaml` 的文件夹是一个工具：`tool.yaml` 写 `name`、`description`、`parameters`（可选，JSON Schema）与 `command`，命令要用的脚本放同一文件夹。合法的经工具注册表登记：分组 `custom-tools`，声明让位，项目的限场所，owner 门槛、范围内门槛 0、不声明确认，声明 `scoped`、`sandboxed` 与可转后台。跑起来与 `exec` 同一条规则：经 `prepareCommand` 按档位在沙箱里或本机起 `/bin/sh -c <command>`（Windows 为 `cmd /c`），没有沙箱时按在沙箱外执行交判定，工作目录是会话的当前目录；参数不拼进命令行，经环境变量 `ARG_<参数名>`（字符串原样，其余为 JSON）交给命令，`TOOL_DIR` 是工具文件夹；结果经 `commandResult` 整理。不合法的（名字、说明、命令、参数表的写法，保留参数 `_approval`，超过 `maxFileBytes`，同一级重名的后一个）不登记，发「需要处理」写明文件与原因，改对后清掉并登记。每一级跟着目录读，挂不上监听的每回合开始时比对；回合开始时另对一遍项目工作区，取消登记的项目撤回它的工具；`tool.yaml` 原文没变的不重登。「工具编写」组（`tool-authoring`）五个工具，owner 门槛、不声明确认：`custom_tool_create`、`custom_tool_update`、`custom_tool_delete`、`custom_tool_promote`（把项目里的挪到全局）、`custom_tool_show`（看 `tool.yaml` 原文、文件列表与路径）；新建落会话所在的项目，别的落全局，撞名规则与只改自己的同用户技能；写之前每个要写或删的文件各交一项触及判定（删除与提升按整个文件夹，查看按 `tool.yaml` 交一项读）。配置 `maxFileBytes`（默认 200000）与 `maxOutputSize`（默认 65536）。
+- 新包 @aalis/plugin-custom-tools：用户工具。全局 `self:/custom-tools/`（激活时建出，登记成给命令只读的根）与各项目工作区的 `<root>/.aalis/tools`（写工具时随之建出）下每个带 `tool.yaml` 的文件夹是一个工具：`tool.yaml` 写 `name`、`description`、`parameters`（可选，JSON Schema）与 `command`，命令要用的脚本放同一文件夹。合法的经工具注册表登记：分组 `custom-tools`，声明让位，项目的限场所，owner 门槛、范围内门槛 0、不声明确认，声明 `touches`（`local:exec`、`local:read`、`local:write`、`local:network`）、`sandboxed` 与可转后台。跑起来与 `exec` 同一条规则：经 `prepareCommand` 按档位在沙箱里或本机起 `/bin/sh -c <command>`（Windows 为 `cmd /c`），没有沙箱时按在沙箱外执行交判定，工作目录是会话的当前目录；参数不拼进命令行，经环境变量 `ARG_<参数名>`（字符串原样，其余为 JSON）交给命令，`TOOL_DIR` 是工具文件夹；结果经 `commandResult` 整理。不合法的（名字、说明、命令、参数表的写法，保留参数 `_approval`，超过 `maxFileBytes`，同一级重名的后一个）不登记，发「需要处理」写明文件与原因，改对后清掉并登记。每一级跟着目录读，挂不上监听的每回合开始时比对；回合开始时另对一遍项目工作区，取消登记的项目撤回它的工具；`tool.yaml` 原文没变的不重登。「工具编写」组（`tool-authoring`）五个工具，owner 门槛、不声明确认：`custom_tool_create`、`custom_tool_update`、`custom_tool_delete`、`custom_tool_promote`（把项目里的挪到全局）、`custom_tool_show`（看 `tool.yaml` 原文、文件列表与路径）；新建落会话所在的项目，别的落全局，撞名规则与只改自己的同用户技能；写之前每个要写或删的文件各交一项触及判定（删除与提升按整个文件夹，查看按 `tool.yaml` 交一项读）。配置 `maxFileBytes`（默认 200000）与 `maxOutputSize`（默认 65536）。
 - create-aalis：standard 档加装 @aalis/plugin-custom-tools。
 
 ### 数据目录里的插件改名 plugin-custom-plugins
@@ -1489,7 +1498,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 ### 关系图的工具与查看指令也走取别的会话的规则
 
 - @aalis/plugin-user-relation（破坏性）：读图的 17 个工具（检索、分析与社群，改图的 7 个除外）与 `/relation show`、`/relation orphans` 按这一轮的人过会话管理的取用判定，与 `recent_messages`、`memory_recall` 同一判法：事件、实体与边各按证据里记的来源会话逐条判，至少一条证据的来源会话对这一轮的人在取用范围内（一对一窗口与 owner 的面只算这一轮恰好是主人一个人的）才取，没有证据的不取；人物只取有取得到的边连着的，连着不取的事件、实体的边一并不取。查、找路径、算分与分社群都在这部分图上做，节点 id 不在其中的回「节点不存在」。这一轮的人人人都够工具的普通门槛（权限服务按 owner 的覆盖与权限组判）时取全图，指令只给 owner；权限服务不在时只取范围内的，会话管理不在时只取本会话的。带 `session_scope` 的工具在取得到的部分上再按它收窄。`/relation orphans` 在这部分图上判孤立，只有取不到的边连着的事件、实体也算孤立，孤立的人只有 owner 看得到。原先工具与这两条指令取全图。
-- @aalis/plugin-user-relation（破坏性）：读图的工具的权限声明由 0 级、不确认改为普通门槛只有 owner、范围内门槛 0、不确认，并声明 `scoped`（取之前交空列表过守卫）：0 级起照常调得了，拿到范围内的；`authorityOverrides` 里对这些工具写的 `level` 改管范围外的门槛，要改谁调得了写 `inScope`。改图的工具与指令的声明不变。
+- @aalis/plugin-user-relation（破坏性）：读图的工具的权限声明由 0 级、不确认改为普通门槛只有 owner、范围内门槛 0、不确认，并声明 `touches: ['session:read']`（取之前交空列表过守卫）：0 级起照常调得了，拿到范围内的；`authorityOverrides` 里对这些工具写的 `level` 改管范围外的门槛，要改谁调得了写 `inScope`。改图的工具与指令的声明不变。
 - @aalis/plugin-user-relation：`RelationService` 的 `searchPersons`、`searchEntities`、`searchEvents`、`listEdges`、`getTimeline`、`getCommunityOverview` 与 `computeDirectionalDegree` 的选项多收 `_snapshot`，`findPath`、`computeNodeScore`、`getCommunityBridge`、`getNeighborhood` 多收末一个参数 `_snapshot`：在给的图上算，不给时读全图，与 `traverseSubgraph`、`scoreBetween`、`getCommunityPeers` 已有的同名参数一样。
 - @aalis/plugin-session-manager：「取别的会话的范围」的说明里，取东西的几种由「关系图注入」改为「关系图」。
 

@@ -56,9 +56,9 @@ export default definePlugin({
 
 `/relation` 的长任务（consolidate、rewrite-weights、event-duplicates、compress、maintain）开始执行时先往指令所在的会话推一句「正在……，请稍候」的回执，与指令的回复同一条路：经网关出站（`source: 'command'`），发到这个会话与会话的平台，定时任务注入的也一样；这一句由网关按会话的语言渲染，有没有人收到看平台适配器认不认领这个会话。网关不在时不推。
 
-注入只用这一轮取得到的那部分图，取不取得到看会话管理的取用判定（`takeFrom`，见 [api-session-manager](../api/api-session-manager.md#取别的会话的东西)）：事件、实体与边（参与、人际关系、关注，事件之间、事件与实体之间、实体之间的关系）各按证据里记的来源会话逐条判，至少一条证据的来源会话被动的取法取得到（判定的 `passive`：在这一轮所在会话的取用范围内，私聊窗口里的另看「被动取用含私聊」）才用，与跨会话历史、向量记忆的被动注入同一判法；没有证据的（抽取时证据没核对上的、整理时推断出的）判不出来历，不用。连着不用的事件、实体的边一并不用；人物只用有用得上的边连着的，「同社群活跃成员」也只从这些人里列。子图在这部分图上展开，「所属跨会话话题」的话题、挂到话题下的边与兄弟事件同样要取得到；「最近热点（全局）」只从取得到的事件与实体里取，按取得到的证据里最晚的提取时间排。范围与开关按这一轮所在的会话现读（会话管理的「取别的会话的范围」`takeScope` 与「被动取用含私聊」`passiveTakePrivate`，都可按会话设），会话管理不在时只取本会话的，不在会话里的一轮不注入。
+注入只用这一轮取得到的那部分图，取不取得到看会话管理读的判定（`accessOf`，见 [api-session-manager](../api/api-session-manager.md#对别的会话做事)）：事件、实体与边（参与、人际关系、关注，事件之间、事件与实体之间、实体之间的关系）各按证据里记的来源会话逐条判，至少一条证据的来源会话被动的取法取得到（判定的 `passive`：同一棵会话树里的，与这一轮所在会话的「自动带进来的会话」勾了它的「平台:类型」的）才用，与跨会话历史、向量记忆的被动注入同一判法；没有证据的（抽取时证据没核对上的、整理时推断出的）判不出来历，不用。连着不用的事件、实体的边一并不用；人物只用有用得上的边连着的，「同社群活跃成员」也只从这些人里列。子图在这部分图上展开，「所属跨会话话题」的话题、挂到话题下的边与兄弟事件同样要取得到；「最近热点（全局）」只从取得到的事件与实体里取，按取得到的证据里最晚的提取时间排。范围与开关按这一轮所在的会话现读（会话管理的「自动带进来的会话」`passiveScope`，缺省是全部，含别人的私聊与 owner 在网页、终端上的会话，可按会话设），会话管理不在时只取本会话的，不在会话里的一轮不注入。
 
-读图的工具（检索、分析与社群那 17 个，改图的 7 个除外）与 `/relation show`、`/relation orphans` 是有人要的取法，按这一轮的人过同一条规则，与 `recent_messages`、`memory_recall` 同一判法：事件、实体与边各按证据里记的来源会话逐条判，至少一条证据的来源会话对这一轮的人在取用范围内（api-authority 的 `withinScope`：一对一窗口与 owner 的面有主人，只算这一轮恰好是主人一个人的；没有主人的看取用范围，不看「被动取用含私聊」）才取，没有证据的不取；人物只取有取得到的边连着的，连着不取的事件、实体的边一并不取。查、找路径、算分、分社群都在这部分图上做，节点 id 不在其中的与不存在的回得一样。这一轮的人人人都够工具的普通门槛（只有 owner，权限服务按 owner 的覆盖与权限组判）时取全图，判不出来历的、没有证据的与不挂边的人也在内；指令没有范围内门槛，全图只给 owner。权限服务不在时只取范围内的，会话管理不在时只取本会话的。带会话作用域参数 `session_scope` 的工具（`user_relation_expand_node`、`user_relation_search_events`、`user_relation_timeline`、`user_relation_recommend_persons`、`user_relation_gossip`、`user_relation_community_overview`）在取得到的部分上再按模型传的作用域收窄，不传不收窄。`/relation orphans` 在这部分图上判孤立：只有取不到的边连着的事件、实体也算孤立；这部分图里的人都有边连着，孤立的人只有 owner 看得到。
+读图的工具（检索、分析与社群那 17 个，改图的 7 个除外）与 `/relation show`、`/relation orphans` 是有人要的取法，按这一轮的人过同一条规则，与 `recent_messages`、`memory_recall` 同一判法：事件、实体与边各按证据里记的来源会话逐条判，至少一条证据的来源会话对这一轮的人在范围内（api-authority 的 `withinScope`：一对一窗口与 owner 的面有主人，只算这一轮恰好是主人一个人的，owner 的面对谁都不算；没有主人的看「能读到的会话」，不看「自动带进来的会话」）才取，没有证据的不取；人物只取有取得到的边连着的，连着不取的事件、实体的边一并不取。查、找路径、算分、分社群都在这部分图上做，节点 id 不在其中的与不存在的回得一样。这一轮的人人人都够工具的普通门槛（只有 owner，权限服务按 owner 的覆盖与权限组判）时取全图，判不出来历的、没有证据的与不挂边的人也在内；指令没有范围内门槛，全图只给 owner。权限服务不在时只取范围内的，会话管理不在时只取本会话的。带会话作用域参数 `session_scope` 的工具（`user_relation_expand_node`、`user_relation_search_events`、`user_relation_timeline`、`user_relation_recommend_persons`、`user_relation_gossip`、`user_relation_community_overview`）在取得到的部分上再按模型传的作用域收窄，不传不收窄。`/relation orphans` 在这部分图上判孤立：只有取不到的边连着的事件、实体也算孤立；这部分图里的人都有边连着，孤立的人只有 owner 看得到。
 
 节点与边上的其余内容不按来处过滤：摘要是跨会话合成的，取得到的事件与实体的摘要里仍可能带着别的会话里得知的事；整理时按全图算出的社群标签与 PageRank（注入的「同社群活跃成员」一节与「核心」「活跃」标记，工具读的社群标签与 PageRank）同样照全图。与用户档案的事实不按来处过滤是同一类。
 
@@ -276,7 +276,7 @@ $$
 | `evictTargetPct` | number | `0.8` | 淘汰回落目标 (0~1)：开始淘汰后删到上限的这个比例为止。如上限 500、滞回 0.2、该值 0.8 时，到 600 开始淘汰，一次删到 400。 |
 | `weightDecayHalfLifeDays` | number | `180` | 权重时间衰减半衰期（天）：淘汰与排序时，权重随多久没被强化而衰减，每过这么多天减半。0 = 不衰减。 |
 | `weightDecayFloor` | number | `0.3` | 权重衰减下限因子 (0~1)：衰减后的权重不低于原权重的这个比例。默认 0.3。 |
-| `agentInjection` | boolean | `true` | 向 agent 注入关系上下文：把当前发言者的关系图速览注入提示词，放在历史之后、当前消息之前；关系图工具与 `/relation` 指令不归它管。按会话设（见上）。能取哪些会话里记下的事件与关系，看会话管理的「取别的会话的范围」与「被动取用含私聊」 |
+| `agentInjection` | boolean | `true` | 向 agent 注入关系上下文：把当前发言者的关系图速览注入提示词，放在历史之后、当前消息之前；关系图工具与 `/relation` 指令不归它管。按会话设（见上）。能取哪些会话里记下的事件与关系，看会话管理的「自动带进来的会话」 |
 | `injectionMaxDepth` | number | `2` | 注入：BFS 最大深度：0=仅起点；1=直接邻居；2=同事件其他参与者 / 朋友的朋友。token 敏感，默认 2 |
 | `injectionMaxBreadth` | number | `10` | 注入：单节点展开邻居上限：按 weight 降序展开。默认 10 |
 | `maxInjectedEvents` | number | `5` | 注入：事件条数上限 |
@@ -312,7 +312,7 @@ $$
 - `evictTargetPct`：触发后裁到 `floor(上限 × 该值)`，取值限在 0.1 到 1。
 - `weightDecayHalfLifeDays` 与 `weightDecayFloor`：衰减后的权重 `effW = raw × max(0.5^(天数/halfLife), floor)`。长期不被强化的高权重节点因此逐渐让出保护名额；下限保留"老朋友"的底色，不至于完全忘掉。
 - `maxGlobalHotEvents` 与 `maxGlobalHotEntities` 只取这一轮取得到的事件与实体，按取得到的证据里最晚的提取时间排序（不按记着任何会话里最近一次提及的 `lastMentionedAt`）。
-- `toolsEnabled`：工具名为 `user_relation_*`。读图的工具声明 `scoped`，普通门槛只有 owner、范围内门槛 0、不确认：取之前交空列表过守卫，0 级起调得了，拿到取得到的那部分（见上文）。写工具带保护门，1 级起能用，不逐次确认：改的是她自己的记忆，不碰本机文件也不对外。
+- `toolsEnabled`：工具名为 `user_relation_*`。读图的工具声明 `touches: ['session:read']`，普通门槛只有 owner、范围内门槛 0、不确认：取之前交空列表过守卫，0 级起调得了，拿到取得到的那部分（见上文）。写工具带保护门，1 级起能用，不逐次确认：改的是她自己的记忆，不碰本机文件也不对外。
 - `commandsEnabled`：`show`、`orphans`、`forget-me` 与 `consolidation-status` 公开；`cleanup`、`consolidate`、`rewrite-weights`、`event-duplicates`、`compress` 与 `maintain` 只给 owner：关系图是各会话共用的，删节点、整体清理、整理与改写都作用到别的会话，`event-duplicates` 列出全图的事件标题，配了整理模型时还把判否的记进共用的否决缓存。
 - `strictSelfAssertion` 只约束人物之间的边：证据里至少一条消息（`evidence.messageId`）的发言者是 from 方本人。无论开关，人物之间的边的 to 方都须已有人物节点，免得留下孤儿边。
 

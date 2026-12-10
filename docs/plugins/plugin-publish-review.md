@@ -15,7 +15,7 @@
 
 ## 会话工具
 
-归入 `works-publish` 工具分组，在会话里开启这一组后可用。门槛都是普通门槛 owner、范围内门槛 0，声明了 `scoped`。
+归入 `works-publish` 工具分组，在会话里开启这一组后可用。`site_destinations`、`site_list`、`site_get` 只查询、不碰任何范围，0 级、不确认；`site_unpublish` 只有 owner、不声明确认（另由 owner 在审批卡上批）；`site_publish` 普通门槛 owner、范围内门槛 0、不声明确认，声明 `touches: ['local:read']`。
 
 | 工具 | 用途 |
 |---|---|

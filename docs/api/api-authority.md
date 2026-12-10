@@ -13,7 +13,7 @@
 1. **`AuthorityService.authorize`** —— capability 统一闸。tools / commands 的执行守卫在操作边界过这道裁决：
    裁决 `deniedCapabilities(全局硬禁) > owner(∞) > 封禁(level < 0) > 用户 level >= 操作门槛 > 所属权限组覆盖`。
    模型详见 [docs/plugins/plugin-authority.md](../plugins/plugin-authority.md)。
-2. **`ExecutionGuard`** —— tools/commands surface 的适配器。`plugin-commands` 与 `plugin-tools` 在执行前调用（声明了 `scoped` 的工具在处理函数交取用判定时）；裁决委托 authorize，已授权但声明了确认的操作在守卫里确认（见下文「守卫流程」）。
+2. **`ExecutionGuard`** —— tools/commands surface 的适配器。`plugin-commands` 与 `plugin-tools` 在执行前调用（声明了 `touches` 的工具在处理函数交判定时）；裁决委托 authorize，已授权但声明了确认的操作在守卫里确认（见下文「守卫流程」）。
 3. **身份** —— `UserIdentity`（全 surface 统一身份类型，一个人）与这一轮的人 `TurnPeople`（人的列表）。
 
 ## 两条正交轴
@@ -32,7 +32,8 @@ type Threshold = number | 'owner';                   // 门槛：等级（整数
 interface OperationPolicy {
   level: Threshold;                  // 普通门槛（轴 A）
   inScope?: Threshold;               // 范围内门槛（轴 A）：只给动作可能落在某个范围里的工具，见下文「权限声明」
-  confirm: boolean;                  // 要不要确认（轴 B）
+  confirm: boolean;                  // 要不要确认（轴 B）：按普通门槛判的那一次看它
+  inScopeConfirm?: boolean;          // 按范围内门槛判的那一次要不要确认，缺省不要
 }
 
 const UNDECLARED_POLICY: OperationPolicy;           // { level: 'owner', confirm: true }：没写权限声明的操作按它
@@ -58,12 +59,13 @@ interface ExecutionGuardContext {
   signal?: AbortSignal;              // 调用方的中止信号（回合中止、工具撤回登记等）：等审批期间断开，审批即撤销
   reason?: string;                   // 调用里写的原因（工具参数 `_approval` 的 reason，执行器取出、不交给处理函数）：出审批卡要它，写在卡上
   request?: Readonly<Record<string, unknown>>; // 调用里写的出沙箱申请（`_approval` 的 request，原样）：没写原因、出不了卡时，回的写法照它填
-  judgments?: readonly Judgment[];    // 声明了 scoped 的工具这次要碰的全部目标各自的判定（经 approveFor 交来）：取别的会话的东西，或碰本机；没给的不是这种调用
+  judgments?: readonly Judgment[];    // 声明了 touches 的工具这次要碰的全部目标各自的判定（经 approveFor 交来）：对别的会话做的事，或碰本机；没给的不是这种调用
 }
 
-// 一个目标的判定：取别的会话的一样东西（会话管理的取用规则给，见 api-session-manager 的 TakeVerdict），或碰本机的一个目标（触及
-// 凭据给，见 api-reach）。放行的带在不在范围内（取用范围；碰本机的是围栏）与东西的主人（一对一窗口是对端，owner 的面是 owner，
-// 群与同一棵会话树里的没有）；要 owner 批的带 ask，写这一项与原因；判不出或不可申请的拒绝，带一句原因
+// 一个目标的判定：对别的会话做的一件事（会话管理的规则给，见 api-session-manager 的 AccessVerdict），或碰本机的一个目标（触及
+// 凭据给，见 api-reach）。放行的带在不在范围内（别的会话的按读范围，操作只有本会话树与当前所在的窗口；碰本机的是围栏）与东西的
+// 主人（一对一窗口是对端，owner 的面是 owner，群与同一棵会话树里的没有）；要 owner 批的带 ask，写这一项与原因；判不出或不可申请的
+// 拒绝，带一句原因
 type Judgment =
   | { ok: true; inRange: boolean; holder?: { platform: string; userId: string } | 'owner'; ask?: string | TextRef }
   | { ok: false; reason: string | TextRef };
@@ -72,8 +74,9 @@ type Judgment =
 // 任何一个人。没主人的看 inRange。主人是 owner、或这一轮的人是 owner 的另一个账号时按范围外算：owner 够任何门槛，结局一样
 function withinScope(people: TurnPeople, judgment: Extract<Judgment, { ok: true }>): boolean;
 
-// 一种范围的说明：判这种范围、给判定写 inRange 的插件交给贡献点 `authority:scope`（经 api-contributions），权限的实现照登记列给
-// owner 看。field 是交它的插件实例自己的一个会话设置字段，范围随它变的给：列出它现在在各层的值
+// 一种范围的说明：判这种范围、给判定写 inRange 的插件交给贡献点 `authority:scope`（经 api-contributions），贡献的 id 写成
+// 「对象:动作」（如 local:read、session:read），工具登记的 touches 引用它；权限的实现照登记列给 owner 看。field 是交它的插件实例
+// 自己的一个会话设置字段，范围随它变的给：列出它现在在各层的值
 interface ScopeContribution {
   label: string | TextRef;            // 这种范围管的是什么，如本机文件、别的会话的东西
   rule: string | TextRef;             // 怎么算在范围内
@@ -109,11 +112,11 @@ type ExecutionGuard = (ctx: ExecutionGuardContext) => Promise<Verdict>;
 | 项 | 含义 | 例 |
 | --- | --- | --- |
 | `level` | 普通门槛：几级以上能用，`'owner'` 即只有 owner | 查天气 `0`；读写本机文件 `'owner'` |
-| `inScope` | 范围内门槛：只有动作可能落在某个范围（围栏、取用范围）里的工具有。这次动作在范围内（由判定得出）时改用它，判定不在时按普通门槛 | 读写文件的工具 `0` |
-| `confirm` | 要不要确认。确认是操作的属性，不分人：工具是一张够这次门槛的人能批的审批，指令是向发出者本人核对意图 | 跑命令、删文件 `true` |
+| `inScope` | 范围内门槛：只有动作可能落在某个范围（围栏、别的会话的范围）里的工具有。这次动作在范围内（由判定得出）时改用它，判定不在时按普通门槛 | 读写文件的工具 `0` |
+| `confirm` | 要不要确认。确认是操作的属性，不分人：工具是一张够这次门槛的人能批的审批，指令是向发出者本人核对意图。按普通门槛判的那一次看它 | 跑命令、删文件 `true` |
+| `inScopeConfirm` | 按范围内门槛判的那一次要不要确认，缺省不要；没有范围内门槛的操作只有 `confirm` | 群管对别的群要确认、对本群不要：`confirm: true`，不写 `inScopeConfirm` |
 
-没写声明的按 `UNDECLARED_POLICY`（只有 owner、要确认）。指令没有范围内门槛（`CommandPolicy`）。三项 owner 都能在
-`config.authorityOverrides` 里逐个改。
+有范围内门槛的声明是两行：范围内 `inScope` 加 `inScopeConfirm`，范围外 `level` 加 `confirm`；落在哪一行由判定定（见下文「守卫流程」）。没写声明的按 `UNDECLARED_POLICY`（只有 owner、要确认）。指令没有范围内门槛（`CommandPolicy` 不含 `inScope` 与 `inScopeConfirm`）。各项 owner 都能在 `config.authorityOverrides` 里逐个改。
 
 ## 服务接口
 
@@ -176,10 +179,10 @@ agent 与回复里媒体标记的出站转换用 `originTurnOf(这一轮的输�
 
 执行前 `ExecutionGuard` 对这一轮的人（`people`）判一次，名单里每个人此刻的等级与组都现查，不看物理发言者。按的是生效声明：操作的声明叠上 owner 在 `authorityOverrides` 里改的。
 
-1. **判定**：上下文带 `judgments`（取别的会话的东西、碰本机）时，判定里有拒的（判不出来历、不可申请）按第一个拒的原因拒，不出卡。
+1. **判定**：上下文带 `judgments`（对别的会话做事、碰本机）时，判定里有拒的（判不出来历、不可申请）按第一个拒的原因拒，不出卡。
 2. **硬禁与封禁**：拒，不出卡，用 `authorize` 的拒绝语。
-3. **门槛**：名单里每个人都是等级够或所属组覆盖才过（`authorize` 的轴 A，空名单按 0 级）。交给它的是声明的普通门槛；带 `judgments`、要取的全部对这一轮的人在范围内（`withinScope`）且声明了范围内门槛时，交范围内门槛。
-4. **要不要确认**：判定里有带 `ask` 的一律要（碰本机越界或碰受保护的路径，是这个会话的档位定的，受信来源也不免）；此外生效声明要确认、这个会话此刻的档位不是全权（触及服务的 `boundaryOf` 与 api-reach 的 `confirmsIn`；触及不在时按不是全权），且不是可免的确认。可免的确认：只有 `skipConfirm` 的受信来源（带 `ownerApproved` 的注入即定时任务触发的指令），且只在这一轮的人都是 owner 的账号时。确认的覆盖不分人，关掉了就对所有会话、所有人的一轮都不问。
+3. **门槛**：名单里每个人都是等级够或所属组覆盖才过（`authorize` 的轴 A，空名单按 0 级）。带 `judgments`、要碰的全部对这一轮的人在范围内（`withinScope`）且声明了范围内门槛时按范围内那一行（`inScope` 与 `inScopeConfirm`），否则按普通那一行（`level` 与 `confirm`）；交给它的是那一行的门槛。
+4. **要不要确认**：判定里有带 `ask` 的一律要（碰本机越界或碰受保护的路径，是这个会话的档位定的，受信来源也不免）；此外生效声明里那一行要确认、这个会话此刻的档位不是全权（触及服务的 `boundaryOf` 与 api-reach 的 `confirmsIn`；触及不在时按不是全权），且不是可免的确认。可免的确认：只有 `skipConfirm` 的受信来源（带 `ownerApproved` 的注入即定时任务触发的指令），且只在这一轮的人都是 owner 的账号时。确认的覆盖不分人，关掉了就对所有会话、所有人的一轮都不问。
 5. 门槛过了、不用确认：放行。
 
 没放行的，指令与工具分开：
@@ -187,7 +190,7 @@ agent 与回复里媒体标记的出站转换用 `originTurnOf(这一轮的输�
 - **指令**：由人亲手输入，不出卡。门槛不够拒，用 `authorize` 的拒绝语；要确认的是发出者本人的意图：调用方给了 `confirmIntent` 就调它，发出者确认才执行，没给（例如适配器没给发出者的消息）就无从确认，直接拒。指令一路的这一轮的人是发出者。
 - **工具**：由模型调用，要人批。几个人的一轮也照样出卡。判定里有带 `ask` 的只有 owner 能批（卡上的 `approver` 为 `'owner'`），门槛不够的与要确认的由够这次门槛的人批（`approver` 是门槛，批的那一刻按等级算）；不用确认、带 `judgments` 的，范围外的目标都属于同一个主人、又不是 owner 时，他本人也能批（请求带 `holder`，卡上写在要什么人批后面），几个不同主人或夹着没主人的不加。判定里有带 `ask` 的，请求带 `asks`（各项的 `ask`，卡上写成「申请的项」），审计的规则写「判定要问：」接各项。依次要：这一轮是人亲手发起的（`originOf` 为 `hand`，含它的续做与子任务，不论在哪个会话）；这个会话的越界策略不是直接拒绝（触及不在时按问）；审批服务在；调用里写了原因（`reason`）。缺一条拒，回的话先写要什么（门槛的拒绝语，或「要确认」），再写出不了卡的原因，没写原因的附上照这次调用填好的写法。都满足就调 `approvals.request`，请求的 `people` 是这一轮的人。批了回 `{ ok: true }`，这次调用照这一轮的人执行，不换成批的人；拒绝、过期时把审批服务给的话回给模型，只拒这一个调用。卡在等时这个会话的档位或越界策略变了，守卫撤掉这张（请求的 `stale` 断开，审批按撤销结算、来源 `settings-changed`）：它在 `session-settings:changed` 之后与配置文档变了（host-config 的 `watch`）之后重读，与卡发出时的值比。
 
-声明了 `scoped` 的工具（取别的会话的东西、碰本机）在调处理函数之前不过守卫：处理函数在取之前经工具调用上下文的 `approveFor`（见 [api-tools](./api-tools.md#toolcallcontext)）交这次要碰的全部目标的判定，执行器把它作为 `judgments` 连同这次调用交给守卫，按上面的流程判一次，门槛、确认与出卡都在这时。范围外的不是拒：owner 取范围外的直接取到，别人取范围外的按普通门槛，门槛不够照上面出卡。
+声明了 `touches` 的工具（碰别的会话、碰本机）在调处理函数之前不过守卫：处理函数在做之前经工具调用上下文的 `approveFor`（见 [api-tools](./api-tools.md#toolcallcontext)）交这次要碰的全部目标的判定，执行器把它作为 `judgments` 连同这次调用交给守卫，按上面的流程判一次，门槛、确认与出卡都在这时。范围外的不是拒：owner 取范围外的直接取到，别人取范围外的按普通门槛，门槛不够照上面出卡。
 
 ## 关键类型（请求）
 
@@ -225,14 +228,14 @@ interface AuthorizeRequest {
 
 - `owners?: UserIdentity[]` —— owner 列表（owner = ∞，拥有一切）
 - `deniedCapabilities?: string[]` —— 全局硬禁用（glob；命中即拒，连 owner 都压过）。工具与指令写名字的管所有同名的，写 alias 的只管那一条（见「两种写法」）
-- `authorityOverrides?: Record<string, Partial<OperationPolicy>>` —— owner 对单条操作的权限声明的覆盖（能力键 `type:name`，如 `tool:weather`、`setting:<实例 id>/<键>`）：写了的项（`level`、`inScope`、`confirm`）代替插件的声明，门槛可以写成只有 owner，也可以把只有 owner 调低；没写的项照声明，写坏的项不算。不分人，对所有会话生效。工具与指令的键写 alias 的那条压过写名字的
+- `authorityOverrides?: Record<string, Partial<OperationPolicy>>` —— owner 对单条操作的权限声明的覆盖（能力键 `type:name`，如 `tool:weather`、`setting:<实例 id>/<键>`）：写了的项（`level`、`inScope`、`confirm`、`inScopeConfirm`）代替插件的声明，门槛可以写成只有 owner，也可以把只有 owner 调低；没写的项照声明，写坏的项不算。不分人，对所有会话生效。工具与指令的键写 alias 的那条压过写名字的
 - `authorityGroups?: Record<string, string[]>` —— 权限组：组名 → 放行条目。条目写成 `tool:<名或通配>`、`command:<名或通配>`（写 alias 的只放那一条，通配同 `deniedCapabilities`）或 `tool-group:<工具分组名>`；裸 `*` 与别的前缀不命中任何操作。只加放行，硬禁与封禁照旧先拒，确认照旧。成员关系不在契约里，参考实现记在 users.json
 
 ## 管理入口
 
 owner 仅管理权限（无自授）：
 
-- **WebUI authority 页**（owner-only）—— 设等级、管权限组与成员、管覆盖；「操作门槛」先列贡献点 `authority:scope` 交来的各种范围
+- **WebUI authority 页**（owner-only）—— 设等级、管权限组与成员、管覆盖；「操作门槛」先列贡献点 `authority:scope` 交来的各种范围，工具另列它碰的范围（`touches`，按登记的称呼写）
 - **`/level`** 指令 —— 设某用户的等级
 - **`/perm`** 指令 —— 设某用户所属的权限组
 

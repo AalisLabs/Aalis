@@ -395,7 +395,7 @@ owner        → ∞（靠 owners 列表归属，不在等级轴上，永不能�
 
 门槛（先命中的算）:
   1. authorityOverrides[capability].level  ← owner 逐条改成整数或 'owner'
-  2. 插件声明的普通门槛                     ← 声明了 scoped 的工具交来的取用判定全部在范围内、又有范围内门槛（inScope）时，两步都改取它
+  2. 插件声明的普通门槛                     ← 声明了 touches 的工具交来的判定全部在范围内、又有范围内门槛（inScope）时，两步都改取它
 
 裁决 resolveAccess（首个命中赢）:
   1. deniedCapabilities glob 全局硬禁 → 拒（压过一切，含 owner；配置总闸，非 per-user）
@@ -413,10 +413,11 @@ WebUI authority 页（仅 owner）+ 指令 `/level`（设某用户等级）与 `
 ### 轴 B · 确认（HITL 意图核对）
 
 确认轴与等级轴正交，在 plugin-authority 的执行守卫里完成。门槛与要不要确认写在操作的同一份权限声明里
-（`{ level, inScope?, confirm }`），owner 在 `authorityOverrides` 里逐项改；确认不分人，改了对所有会话生效。
+（`{ level, inScope?, confirm, inScopeConfirm? }`，按范围内门槛判时看 `inScopeConfirm`），owner 在 `authorityOverrides` 里逐项改；
+确认不分人，改了对所有会话生效。
 
 ```
-授权已过、要确认的操作（声明的 confirm，owner 改过的按改过的）
+授权已过、要确认的操作（落到的那一行的 confirm 或 inScopeConfirm，owner 改过的按改过的）
   │
   ▼
 可免确认?

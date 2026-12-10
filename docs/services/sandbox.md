@@ -59,7 +59,7 @@ function commandResult(
 
 ## 2. 消费方
 
-在 `uses` 里声明 `sandbox: optional(sandbox)` 与 `process: optional(processService)`，经 `prepareCommand` 起命令，不自己判在哪跑：沙箱不能用时不要退回在本机直接跑，在本机执行是要人批准的申请，由触及判（见 [api-reach](../api/api-reach.md) 的「解析与判定」）。工具声明 `scoped` 与 `sandboxed`（模型可以在调用里申请出沙箱，见 [api-tools](../api/api-tools.md#申请参数)），把调用上下文的 `approveFor` 与 `escape` 交过去。
+在 `uses` 里声明 `sandbox: optional(sandbox)` 与 `process: optional(processService)`，经 `prepareCommand` 起命令，不自己判在哪跑：沙箱不能用时不要退回在本机直接跑，在本机执行是要人批准的申请，由触及判（见 [api-reach](../api/api-reach.md) 的「解析与判定」）。工具声明 `touches`（第一方起命令的工具写 `local:exec`、`local:read`、`local:write` 与 `local:network`）与 `sandboxed`（模型可以在调用里申请出沙箱，见 [api-tools](../api/api-tools.md#申请参数)），把调用上下文的 `approveFor` 与 `escape` 交过去。
 
 ```ts
 const credential = await caps.reach.use.forCall(callCtx); // 这次调用的凭据
