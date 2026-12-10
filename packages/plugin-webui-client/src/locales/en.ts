@@ -767,6 +767,7 @@ export default defineLocale<Source>()({
   optionVision: '{label} (sees images)',
   optionMembers: '{count, plural, one {Includes # item} other {Includes # items}}',
   optionMembersOf: '{option}: {count, plural, one {includes # item} other {includes # items}}',
+  optionInGroup: '{group} · {option}',
   switchOn: 'On',
   switchOff: 'Off',
   optionsMalformed: 'The options response is not in the expected shape',

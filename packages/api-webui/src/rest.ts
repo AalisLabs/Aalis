@@ -253,6 +253,11 @@ export interface OptionDetail {
    * 取消它即全不选
    */
   all?: true;
+  /**
+   * 多选里这一项所属的一组（如平台之下的各类型），同组的项排在一起：界面把它们缩进列在组名下，组名那一格三态（全选、部分选、
+   * 全不选），点它把组里现有的各项全选或全不选。组只是界面上的快捷，存的仍是各项；写取值时这一项写「组名·项名」
+   */
+  group?: { id: string; label: string | TextRef };
 }
 
 /**
@@ -265,7 +270,7 @@ export interface OptionsContribution {
 }
 
 /** 可选项来源给的一项：value 是存进配置的值 */
-export type OptionItem = Pick<OptionDetail, 'value' | 'label' | 'description' | 'members'>;
+export type OptionItem = Pick<OptionDetail, 'value' | 'label' | 'description' | 'members' | 'all' | 'group'>;
 
 declare module '@aalis/api-contributions' {
   interface ContributionPointMap {

@@ -13,6 +13,7 @@ export default defineLocale<Source>()({
     'The “Readable sessions” session setting: global, platform, platform type, place and this session can each set it; only the owner can change it',
   readScopeLabel: 'Readable sessions',
   passiveScopeLabel: 'Sessions brought in automatically',
+  allScopesLabel: 'All',
   childrenDeleted: '{count, plural, one {Deleted # child session} other {Deleted # child sessions}}',
   deleteFailed: '{count, plural, one {# error} other {# errors}} while deleting sessions',
   noHoldings:

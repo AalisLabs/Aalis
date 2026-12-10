@@ -13,6 +13,7 @@ import { sessionAttachments } from '@aalis/api-media';
 import { historyCleared, type MemoryService, type MetadataOp, memory } from '@aalis/api-memory';
 import {
   getPlatformAdapters,
+  type PlatformAdapter,
   platform,
   resolvePlatformBySession,
   resolveSessionType,
@@ -43,6 +44,7 @@ import {
 } from '@aalis/api-session-manager';
 import { type SessionFieldReader, sessionFields } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
+import type { OptionItem } from '@aalis/api-webui';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { asText, TextError, type TextRef, textOf, toSource, truncateParams, withText } from '@aalis/schema-i18n';
@@ -1547,6 +1549,33 @@ function ticked(scopes: unknown, key: string): boolean {
 }
 
 /**
+ * 两项范围的可选项：「全部」在最前；平台按名字排，适配器声明了类型的按声明的先后列各类型、归在适配器名下，没声明的与会话表里带
+ * 创建来源而没有适配器的（别的接入面建的 owner 的会话）整个平台一项，类型按 private（与 canAccess 给 owner 的面的键一致）。同一平台有几个
+ * 适配器时按先登记的。multiPartyOnly 只列多方的类型
+ */
+function scopeOptions(
+  adapters: readonly PlatformAdapter[],
+  surfaces: readonly string[],
+  multiPartyOnly: boolean,
+): OptionItem[] {
+  const adapterOf = new Map<string, PlatformAdapter>();
+  for (const adapter of adapters) if (!adapterOf.has(adapter.platform)) adapterOf.set(adapter.platform, adapter);
+  const platforms = [...new Set([...adapterOf.keys(), ...surfaces])].sort();
+  return [
+    { value: ALL_SCOPES, label: t('allScopesLabel'), all: true },
+    ...platforms.flatMap((platform): OptionItem[] => {
+      const adapter = adapterOf.get(platform);
+      const label = adapter?.adapterName ?? platform;
+      if (!adapter?.sessionTypes?.length) return multiPartyOnly ? [] : [{ value: `${platform}:private`, label }];
+      const group = { id: platform, label };
+      return adapter.sessionTypes
+        .filter(type => type.multiParty || !multiPartyOnly)
+        .map(type => ({ value: `${platform}:${type.name}`, label: type.label ?? type.name, group }));
+    }),
+  ];
+}
+
+/**
  * 判得出的根会话的平台：IM 房间（出生平台加聊天窗口）取出生平台，owner 的面（有创建来源）取创建来源。不在会话表里的、按 id
  * 兜底建档的空记录与只记了出生平台、没有聊天窗口的旧房间记录判不出
  */
@@ -1831,6 +1860,21 @@ async function run(caps: Caps): Promise<void> {
     label: t('scopeOperateLabel'),
     rule: t('scopeOperateRule'),
   });
+  // 两项范围的可选项（见 scopeOptions）：读范围只列多方的类型，自动带进来的列全部类型
+  for (const [id, multiPartyOnly] of [
+    [SESSION_TYPES_SOURCE, false],
+    [MULTI_PARTY_TYPES_SOURCE, true],
+  ] as const) {
+    caps.contributions.use.contribute('webui:options', {
+      id,
+      list: () =>
+        scopeOptions(
+          getPlatformAdapters(caps.platform),
+          manager.listSessions().flatMap(session => session.createdFrom ?? []),
+          multiPartyOnly,
+        ),
+    });
+  }
 
   // ===== 会话附件 =====
   // 会话收发与产生的附件存在 attachments:/<会话目录>/ 下，写入方经这个服务写；清理、保留期与说明都在这里（见 attachments.ts）

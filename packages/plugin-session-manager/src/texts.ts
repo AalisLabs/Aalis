@@ -16,6 +16,7 @@ const SOURCE = {
   scopeWhere: '会话设置里的「能读到的会话」：全局、平台档、平台类型档、场所与本会话都能设，只有 owner 能改',
   readScopeLabel: '能读到的会话',
   passiveScopeLabel: '自动带进来的会话',
+  allScopesLabel: '全部',
   childrenDeleted: '已删除 {count, number} 个子会话',
   deleteFailed: '删除会话时 {count, number} 处出错',
   noHoldings: '没有贡献点服务，停不了会话名下在跑的事，这时不删会话',

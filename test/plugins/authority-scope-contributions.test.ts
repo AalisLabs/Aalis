@@ -95,8 +95,33 @@ describe('范围的说明', () => {
       ['读本机文件', '全局（插件配置）：工作区', true],
       ['写本机文件', '全局（插件配置）：工作区', true],
       ['操作别的会话', '', false],
-      ['读别的会话', '全局（插件配置）：*', true],
+      ['读别的会话', '全局（插件配置）：全部', true],
     ]);
+  });
+
+  it('多选的值按可选项来源的称呼写：带分组的写「组名·项名」，不在可选项里的原样写，勾着代表全部的那一项时只写它，一项不勾的写明', async () => {
+    dirs = reachDirs();
+    const { app } = await startReach(dirs);
+    apps.push(app);
+    const settings = app.bind({ sessionSettings }).sessionSettings.use;
+    const item = (value: string[]) => ({ plugin: '@aalis/plugin-session-manager', key: 'readScope', value });
+    await settings.update(
+      { layer: { scope: 'platform', platform: 'onebot' } },
+      item(['onebot:group', 'onebot:channel', 'zz:gone']),
+    );
+    await settings.update({ layer: { scope: 'platformType', platform: 'onebot', type: 'group' } }, item([]));
+    await settings.update(
+      { layer: { scope: 'platformType', platform: 'onebot', type: 'channel' } },
+      item(['*', 'onebot:group']),
+    );
+    const pages = pageHost();
+    app.bind({ provide }).provide.use(webuiServer, pages.service);
+    const rows = toSource(await pages.data<Array<Record<string, unknown>>>('authority', 'scopes'));
+    pages.dispose();
+    expect(rows.find(row => row.label === '读别的会话')?.current).toBe(
+      '全局（插件配置）：全部；平台档「onebot」：zz-onebot·群、zz-onebot·频道、zz:gone；' +
+        '平台类型档「onebot · 群」：一项不勾；平台类型档「onebot · 频道」：全部',
+    );
   });
 
   it('定时任务交操作定时任务，固定、不随设置变：删、停、恢复按任务的主人判', async () => {

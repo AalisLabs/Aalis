@@ -677,7 +677,7 @@ const REMOVED_IN_PACKAGE: Array<[string, string, string]> = [
   ['plugin-webui-server', 'doctor:updated', '旧 /ws 上诊断页的刷新特判'],
   ['plugin-webui-server', 'api-todo-list', '旧 /ws 推送待办'],
   ['plugin-webui-server', 'relationGraphDefaultSpacing', '关系图的布局疏密不归 WebUI 管：由提供关系图的插件配置'],
-  ['plugin-session-manager', 'api-webui', '会话页与它的页面动作，由会话协议取代'],
+  ['plugin-session-manager', 'webuiServer', '会话页与它的页面动作，由会话协议取代'],
   // git 自己的 worktree（git 目录里的 worktrees 管理目录）是正当用法：会话记下的 worktree 只在会话管理与触及插件里查，
   // 触及契约里 git 目录要批的那几项有 git 的那个目录，只查字段的写法
   ...['api-session-manager', 'plugin-session-manager', 'plugin-reach'].map((pkg): [string, string, string] => [

@@ -746,6 +746,7 @@ const SOURCE = {
   optionVision: '{label}（能看图）',
   optionMembers: '包含 {count, number} 项',
   optionMembersOf: '{option}：包含 {count, number} 项',
+  optionInGroup: '{group}·{option}',
   switchOn: '开',
   switchOff: '关',
   optionsMalformed: '可选项的回应不是预期的形状',

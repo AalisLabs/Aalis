@@ -1021,6 +1021,72 @@ describe('右侧面板与会话头', () => {
     );
   });
 
+  it('可选项带分组的多选：组名一格三态，点它把组里现有的各项全勾或全去掉（勾着全部时去掉存其余各项），组只是快捷、存的是各项；全去掉存空列表；行上写「组名·项名」', async () => {
+    const group = { id: 'onebot', label: 'OneBot' };
+    const options = {
+      details: [
+        { value: '*', label: '全部', all: true },
+        { value: 'onebot:group', label: '群', group },
+        { value: 'onebot:private', label: '私聊', group },
+        { value: 'onebot:channel', label: '频道', group },
+        { value: 'webui:private', label: 'WebUI' },
+      ],
+    };
+    const scopeRow = (value: string[]) =>
+      row('readScope', {
+        field: { type: 'multiselect', label: '能读到的会话', dynamicOptions: 'session-types' },
+        value,
+        effective: value,
+        source: 'session',
+      });
+    let rows = [scopeRow(['onebot:group', 'webui:private'])];
+    app = await renderApp(
+      '/s/s1/settings',
+      {
+        ...subscribe(),
+        'session/config/get': () => ({ items: rows }),
+        'session/config/update': ({ value }) => {
+          rows = [scopeRow(value as string[])];
+          return { items: rows };
+        },
+      },
+      { '/api/models/session-types': options },
+    );
+    expect(await settingRow('能读到的会话').findByText('OneBot·群、WebUI')).toBeTruthy();
+    fireEvent.click(settingRow('能读到的会话').getByRole('button', { name: /能读到的会话/ }));
+    const box = (name: string) => panel().getByRole('checkbox', { name }) as HTMLInputElement;
+    /** 各格的状态：半勾写 mixed */
+    const states = () =>
+      ['全部', 'OneBot', '群', '私聊', '频道', 'WebUI'].map(name =>
+        box(name).indeterminate ? 'mixed' : box(name).checked,
+      );
+    await vi.waitFor(() => expect(states()).toEqual([false, 'mixed', true, false, false, true]));
+    expect(
+      within(panel().getByRole('group', { name: 'OneBot' }))
+        .getAllByRole('checkbox')
+        .map(checkbox => checkbox.closest('label')?.textContent),
+      '组里的各项列在组名下',
+    ).toEqual(['OneBot', '群', '私聊', '频道']);
+
+    fireEvent.click(box('OneBot'));
+    await vi.waitFor(() => expect(states()).toEqual([false, true, true, true, true, true]));
+    fireEvent.click(box('OneBot'));
+    await vi.waitFor(() => expect(states()).toEqual([false, false, false, false, false, true]));
+    fireEvent.click(box('全部'));
+    await vi.waitFor(() => expect(states()).toEqual([true, true, true, true, true, true]));
+    fireEvent.click(box('OneBot'));
+    await vi.waitFor(() => expect(states()).toEqual([false, false, false, false, false, true]));
+    fireEvent.click(box('WebUI'));
+    await vi.waitFor(() => expect(states()).toEqual([false, false, false, false, false, false]));
+    expect(requests('session/config/update').map(params => (params as { value: unknown }).value)).toEqual([
+      ['onebot:group', 'webui:private', 'onebot:private', 'onebot:channel'],
+      ['webui:private'],
+      ['*'],
+      ['webui:private'],
+      [],
+    ]);
+  });
+
   it('哪一层都没设时，勾选框从此刻实际在用的值开始；选择框（模型）仍停在「跟随默认」上', async () => {
     const rows = [
       row('groups', {

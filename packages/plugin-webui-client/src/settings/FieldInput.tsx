@@ -199,11 +199,14 @@ function MultiInput({ field, value, onChange, common, options }: ChoiceProps) {
   const picked = ordered ? [...keys].map(key => all.find(option => option.key === key) as Option) : [];
   const listed = ordered ? [...picked, ...all.filter(option => !keys.has(option.key))] : all;
   const checked = (option: Option) => everything || keys.has(option.key);
-  /** 勾或取消一项之后的取值 */
-  const toggled = (option: Option, on: boolean) => {
-    if (option === whole) return on ? [whole.value] : [];
-    if (everything) return all.filter(other => other !== whole && other !== option).map(other => other.value);
-    return on ? [...chosen, option.value] : chosen.filter(item => valueKey(field, item) !== option.key);
+  /** 勾或取消几项（一项，或组名那一格下的一组）之后的取值 */
+  const toggled = (picked: readonly Option[], on: boolean) => {
+    if (picked[0] === whole) return on ? [whole.value] : [];
+    const hit = new Set(picked.map(option => option.key));
+    if (everything) return all.filter(other => other !== whole && !hit.has(other.key)).map(other => other.value);
+    return on
+      ? [...chosen, ...picked.filter(option => !keys.has(option.key)).map(option => option.value)]
+      : chosen.filter(item => !hit.has(valueKey(field, item)));
   };
 
   // 移动的同一方向到头了用另一个按钮。存的时候整组不可用，等可用了再放；控件自己不可用（到了两头）或不在了（那一项不选了）
@@ -242,58 +245,102 @@ function MultiInput({ field, value, onChange, common, options }: ChoiceProps) {
     />
   );
 
+  const item = (option: Option, index: number) => {
+    // 带说明的项：名字另起一个 id 作读屏名，说明作描述
+    const described = option.description === undefined ? undefined : `${common.id}-${index}`;
+    const check = (
+      <label className="field-check">
+        <input
+          ref={keep(0, option.key)}
+          type="checkbox"
+          aria-labelledby={described && `${described}-name`}
+          aria-describedby={described}
+          checked={checked(option)}
+          onChange={e => {
+            touched.current = { key: option.key };
+            onChange(toggled([option], e.target.checked));
+          }}
+        />
+        {described ? (
+          <span className="field-check-text">
+            <span id={`${described}-name`}>{option.label}</span>
+            <span id={described} className="field-note">
+              {option.description}
+            </span>
+          </span>
+        ) : (
+          option.label
+        )}
+      </label>
+    );
+    // 每项包一层，勾选与取消时外层不变，复选框不重挂
+    return (
+      <div key={option.key} className="field-option">
+        {ordered ? (
+          <div className="field-ordered">
+            {check}
+            {keys.has(option.key) && moveButton(option, index, -1)}
+            {keys.has(option.key) && moveButton(option, index, 1)}
+          </div>
+        ) : (
+          check
+        )}
+        {option.members && (
+          <Members
+            text={tr('optionMembers', { count: option.members.length })}
+            label={tr('optionMembersOf', { option: option.label, count: option.members.length })}
+            members={option.members}
+          />
+        )}
+      </div>
+    );
+  };
+  /**
+   * 一组：组名一格三态（组里的项全勾、部分勾、全没勾），点它把组里的项全勾，全勾着时全去掉；组里的项缩进列在下面。
+   * 组名那一格的焦点记在「换行加组名」上，与选项的键分开
+   */
+  const block = (id: string, label: string, members: Array<[Option, number]>) => {
+    const on = members.filter(([option]) => checked(option)).length;
+    const full = on === members.length;
+    const name = `${common.id}-group-${id}`;
+    return (
+      <fieldset key={`\n${id}`} className="field-option-group" aria-labelledby={name}>
+        <label className="field-check">
+          <input
+            ref={control => {
+              keep(0, `\n${id}`)(control);
+              if (control) control.indeterminate = on > 0 && !full;
+            }}
+            type="checkbox"
+            checked={full}
+            onChange={() => {
+              touched.current = { key: `\n${id}` };
+              onChange(
+                toggled(
+                  members.map(([option]) => option),
+                  !full,
+                ),
+              );
+            }}
+          />
+          <span id={name}>{label}</span>
+        </label>
+        <div className="field-option-members">{members.map(([option, index]) => item(option, index))}</div>
+      </fieldset>
+    );
+  };
+  /** 按先后列出：不带组的一项一格，带组的在组里第一项的位置列出整组 */
+  const entries = listed.flatMap((option, index) => {
+    if (!option.group) return [item(option, index)];
+    const { id, label } = option.group;
+    if (listed.findIndex(other => other.group?.id === id) !== index) return [];
+    const members = listed.flatMap((other, at) => (other.group?.id === id ? [[other, at] as [Option, number]] : []));
+    return [block(id, label, members)];
+  });
+
   return (
     <fieldset {...common} ref={group} className="field-choices" tabIndex={-1}>
-      {listed.map((option, index) => {
-        // 带说明的项：名字另起一个 id 作读屏名，说明作描述
-        const described = option.description === undefined ? undefined : `${common.id}-${index}`;
-        const check = (
-          <label className="field-check">
-            <input
-              ref={keep(0, option.key)}
-              type="checkbox"
-              aria-labelledby={described && `${described}-name`}
-              aria-describedby={described}
-              checked={checked(option)}
-              onChange={e => {
-                touched.current = { key: option.key };
-                onChange(toggled(option, e.target.checked));
-              }}
-            />
-            {described ? (
-              <span className="field-check-text">
-                <span id={`${described}-name`}>{option.label}</span>
-                <span id={described} className="field-note">
-                  {option.description}
-                </span>
-              </span>
-            ) : (
-              option.label
-            )}
-          </label>
-        );
-        // 每项包一层，勾选与取消时外层不变，复选框不重挂
-        return (
-          <div key={option.key} className="field-option">
-            {ordered ? (
-              <div className="field-ordered">
-                {check}
-                {keys.has(option.key) && moveButton(option, index, -1)}
-                {keys.has(option.key) && moveButton(option, index, 1)}
-              </div>
-            ) : (
-              check
-            )}
-            {option.members && (
-              <Members
-                text={tr('optionMembers', { count: option.members.length })}
-                label={tr('optionMembersOf', { option: option.label, count: option.members.length })}
-                members={option.members}
-              />
-            )}
-          </div>
-        );
-      })}
+      {entries}
       {options.others && (
         <div className="field-others">
           <Members text={options.others.label} members={options.others.members} />

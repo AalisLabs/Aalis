@@ -49,8 +49,17 @@
  * 那一段能点；带成员的，「包含 N 项」的展开与成员的名字另起一行在下面
  */
 .field-option,
+.field-option-group,
 .field-others {
   display: contents;
+}
+
+/* 组里的各项缩进到组名的文字下 */
+.field-option-members {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding-left: calc(var(--icon-sm) + var(--space-2));
 }
 
 /* 有序的多选的一行：选中的上移、下移在行尾对齐 */

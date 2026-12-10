@@ -11,7 +11,7 @@ import { storage as storageService } from '@aalis/api-storage';
 import { tools as toolsService } from '@aalis/api-tools';
 import { type NoticeHandle, webuiServer } from '@aalis/api-webui';
 import { type BoundOf, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
-import { isUnsafeConfigKey } from '@aalis/schema-config';
+import { isUnsafeConfigKey, type WireSchemaField } from '@aalis/schema-config';
 import { isTextError, TextError, type TextRef, textClauses, textLines, textOf, toSource } from '@aalis/schema-i18n';
 import { onePerson } from '@aalis/schema-message';
 import { AuthorityManager } from './authority-manager.js';
@@ -471,18 +471,43 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
   };
   type Operation = ReturnType<typeof operations>[number];
   /**
-   * 设置项现在怎么设：全局的生效值、各平台档与平台类型档另设的值（平台类型有显示名的写显示名），场所与会话另设过的只写处数。
-   * 值按可选项的称呼写，可选项里没有的原样写，没设又没有缺省值的写字段声明的含义
+   * 设置项的可选项：静态选项，加动态来源（贡献点 webui:options 里同名的、全局键最前的那家，与界面取的同一份）交的；带分组的
+   * 写「组名·项名」
    */
-  const currentOf = (instance: string, key: string): string | TextRef => {
+  const choicesOf = async (field: WireSchemaField) => {
+    const source =
+      field.dynamicOptions === undefined || !contributions.present
+        ? undefined
+        : contributions.use.collect('webui:options').find(({ spec }) => spec.id === field.dynamicOptions);
+    const listed = source ? await source.spec.list() : [];
+    return [
+      ...(field.options ?? []).map(({ value, label }) => ({ value: value as unknown, label, all: false })),
+      ...listed.map(({ value, label, group, all }) => ({
+        value: value as unknown,
+        label: group ? t('optionInGroup', { group: group.label, option: label }) : label,
+        all: all === true,
+      })),
+    ];
+  };
+  /**
+   * 设置项现在怎么设：全局的生效值、各平台档与平台类型档另设的值（平台类型有显示名的写显示名），场所与会话另设过的只写处数。
+   * 值按可选项的称呼写（多选逐项写，勾着代表全部的那一项时只写它，一项不勾的写明），可选项里没有的原样写，没设又没有缺省值的
+   * 写字段声明的含义
+   */
+  const currentOf = async (instance: string, key: string): Promise<string | TextRef> => {
     if (!sessionSettings.present) return SETTINGS_ABSENT;
     const settings = sessionSettings.use;
     const row = settings.rows({ layer: { scope: 'global' } }).find(r => r.plugin === instance && r.key === key);
     if (!row) return '';
-    const show = (value: unknown) =>
-      value === undefined
-        ? (row.field.session.unset ?? '')
-        : (row.field.options?.find(option => option.value === value)?.label ?? String(value));
+    const choices = await choicesOf(row.field);
+    const nameOf = (item: unknown) => choices.find(choice => choice.value === item)?.label ?? String(item);
+    const show = (value: unknown) => {
+      if (value === undefined) return row.field.session.unset ?? '';
+      if (!Array.isArray(value)) return nameOf(value);
+      const whole = choices.find(choice => choice.all && value.includes(choice.value));
+      if (whole) return whole.label;
+      return value.length === 0 ? t('noneTicked') : t('list', { items: value.map(nameOf) });
+    };
     const types = settings.layers();
     const parts: Array<string | TextRef> = [
       t('scopeValue', { layer: layerLabel('global'), value: show(row.effective) }),
@@ -515,13 +540,15 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
   };
   /** 判范围的插件交来的说明，每种一行；交它的实例是全局键去掉局部 id 的那一段 */
   const scopes = () =>
-    (contributions.present ? contributions.use.collect('authority:scope') : []).map(({ key, spec }) => ({
-      key,
-      label: spec.label,
-      rule: spec.rule,
-      current: spec.field === undefined ? '' : currentOf(key.slice(0, -(spec.id.length + 1)), spec.field),
-      where: spec.where ?? '',
-    }));
+    Promise.all(
+      (contributions.present ? contributions.use.collect('authority:scope') : []).map(async ({ key, spec }) => ({
+        key,
+        label: spec.label,
+        rule: spec.rule,
+        current: spec.field === undefined ? '' : await currentOf(key.slice(0, -(spec.id.length + 1)), spec.field),
+        where: spec.where ?? '',
+      })),
+    );
   const KIND_TEXT = { command: t('commandKind'), tool: t('toolKind'), setting: t('settingKind') };
   const overrides = () => ({ ...config.get('authorityOverrides') });
   const denied = (): string[] => config.get('deniedCapabilities') ?? [];
@@ -1033,7 +1060,7 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
                           kind: KIND_TEXT[op.type],
                           touches:
                             op.type === 'tool' && op.touches
-                              ? t('touchedScopes', { scopes: op.touches.map(id => labels.get(id) ?? id) })
+                              ? t('list', { items: op.touches.map(id => labels.get(id) ?? id) })
                               : '',
                           declared: policyText(op.policy),
                           // 不带 hash 的覆盖也管着这一条时写明：改这一行改不动它
