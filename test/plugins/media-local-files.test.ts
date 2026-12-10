@@ -170,7 +170,7 @@ describe('发文件的 path', () => {
       ok: true,
       sent: { kind: 'image', via: 'path', ref: expect.stringMatching(copied(webui)) },
     });
-    expect(cards).toEqual([[{ ok: true, inRange: false }]]);
+    expect(cards).toEqual([[{ ok: true, inRange: true }]]);
     expect(
       sent.map(message => message.attachments),
       '发出的附件带原文件名',
@@ -285,7 +285,7 @@ describe('看图的 path', () => {
     const viewed = await call('analyze_image', { path: 'img/a.png' }, ownerTurn(webui));
     expect(viewed).toMatchObject({ images: [expect.stringMatching(/^data:image\/png;base64,/)] });
     expect(JSON.parse(viewed.content), '结果里记下原来的来源').toMatchObject({ ok: true, path: 'img/a.png' });
-    expect(cards).toEqual([[{ ok: true, inRange: false }]]);
+    expect(cards).toEqual([[{ ok: true, inRange: true }]]);
     expect(await call('analyze_image', { path: ssh }, ownerTurn(webui))).toEqual({ error: '没批' });
   });
 });
@@ -301,24 +301,28 @@ describe('回复里本机路径的标记', () => {
     expect((await replyIn([ownerSaid(webui)], tag('img/a.png'))).data).toEqual([]);
   });
 
-  it('群成员那一轮：隔离档里围栏内的转，围栏外的（要问）不转；工作区档里不在围栏内，门槛只有 owner，不转', async () => {
+  it('群成员那一轮：隔离档与工作区档里围栏内的转；围栏外的不转（隔离档要问，工作区档不在范围内、门槛只有 owner）', async () => {
     const { paths, replyIn, tier } = await start();
+    const elsewhere = tag(join(paths.workspace, 'img', 'a.png'));
     await tier(GROUP, 'isolated');
     expect((await replyIn([memberSaid], tag('a.png'))).data).toEqual([expect.stringMatching(copied(GROUP))]);
-    expect((await replyIn([memberSaid], tag(join(paths.workspace, 'img', 'a.png')))).data).toEqual([]);
+    expect((await replyIn([memberSaid], elsewhere)).data).toEqual([]);
     await tier(GROUP, 'workspace');
-    expect((await replyIn([memberSaid], tag('a.png'))).data).toEqual([]);
+    expect((await replyIn([memberSaid], tag('a.png'))).data).toEqual([expect.stringMatching(copied(GROUP))]);
+    expect((await replyIn([memberSaid], elsewhere)).data).toEqual([]);
   });
 
   it('按回合记下的是输入的引用：owner 那一轮插进群成员的输入之后不转；认不出这一轮的（不带回合 id）按没有人的一轮判，不转', async () => {
-    const { webui, bound, replyIn, tier } = await start();
+    const { paths, webui, bound, replyIn, tier } = await start();
     await tier(webui, 'workspace');
-    expect((await replyIn([ownerSaid(webui)], tag('img/a.png'))).data, '插进之前照转').toHaveLength(1);
-    const inserted = await replyIn([ownerSaid(webui)], tag('img/a.png'), inputs => {
+    // 群的文件夹在这个会话的围栏外：读放行、不算在范围内，门槛只有 owner
+    const elsewhere = tag(join(paths.places, 'onebot', 'group', '20001', 'a.png'));
+    expect((await replyIn([ownerSaid(webui)], elsewhere)).data, '插进之前照转').toHaveLength(1);
+    const inserted = await replyIn([ownerSaid(webui)], elsewhere, inputs => {
       inputs.push({ message: { ...memberSaid, sessionId: webui } });
     });
     expect(inserted.data).toEqual([]);
-    const message: OutgoingMessage = { sessionId: webui, source: 'agent', markup: true, content: tag('img/a.png') };
+    const message: OutgoingMessage = { sessionId: webui, source: 'agent', markup: true, content: elsewhere };
     await bound.hooks.use.run('outbound:dispatch', { message, metadata: {} }, async () => {});
     expect(message.attachments ?? []).toEqual([]);
     const late: OutgoingMessage = { ...message, attachments: undefined, turnId: 't1' };

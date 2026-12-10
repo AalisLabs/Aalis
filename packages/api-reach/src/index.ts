@@ -230,7 +230,7 @@ export interface ReachInput {
   readonly sessionTmp: string;
   /** 沙箱里的命令联网经的公网代理 */
   readonly proxy: CommandProxy;
-  /** 插件登记的只读根：读限在围栏内的档位可读，不可写 */
+  /** 插件登记的只读根：在范围内（写限在围栏内的档位），读限在围栏内的档位可读，不可写 */
   readonly sharedReadRoots: readonly string[];
   /** 命令的上限：属性 limited 的档位用它 */
   readonly limits: CommandLimits;
@@ -274,7 +274,10 @@ interface LocalReachBase {
    * 其余为空
    */
   readonly writable: readonly string[];
-  /** 读限在围栏内的档位可读的根（围栏、仓库的 git 目录、本会话临时区、插件登记的只读根）；其余档位没有这一项 */
+  /**
+   * 范围内可读的根（围栏、仓库的 git 目录、本会话临时区、插件登记的只读根）：写限在围栏内的档位有，其余档位没有这一项。读限在
+   * 围栏内的档位读只放这些根
+   */
   readonly readRoots?: readonly string[];
   /** 不另申请时命令联不联网：属性里有 network 时按设置（设置取「按档位」时照属性），没有时为假 */
   readonly commandNetwork: boolean;
@@ -327,7 +330,7 @@ export function resolveReach(input: ReachInput): Reach {
     sessionTmp: input.sessionTmp,
     workRoots,
     writable,
-    ...(traits.read === 'fence' && { readRoots: [...new Set([...fenced, ...input.sharedReadRoots])] }),
+    ...(traits.write === 'fence' && { readRoots: [...new Set([...fenced, ...input.sharedReadRoots])] }),
     commandNetwork:
       network !== undefined && (input.commandNetwork === 'tier' ? network : input.commandNetwork) === 'on',
     proxy: input.proxy,
@@ -553,9 +556,10 @@ export interface ReachCredential {
   at(input: string | undefined): string;
   /**
    * 一起判这次调用要碰的全部目标，路径先取规整后的真实路径（不存在的按它之后会落在的地方取）。有拒的回第一个拒的话。给了
-   * approve（工具传调用上下文的 approveFor）的，各项换成判定一起交给它，都是放行：inRange 为在围栏内（档位读写都限在围栏内，
-   * 读的在可读的根里、写的在不问就能写的根里；命令在这种沙箱里跑、不出沙箱；联网不算），要问的带 ask（这一项与原因）；
-   * 它准了就放行，要问的路径记作这次调用批过的一次性目标，它不准回它的原因。没给的，有要问的回要 owner 批准、这里没有可用的审批
+   * approve（工具传调用上下文的 approveFor）的，各项换成判定一起交给它，都是放行：inRange 为在范围内（档位写限在围栏内，读的
+   * 路径在范围内可读的根里、写的在不问就能写的根里；命令只在读也限在围栏内的档位里、在沙箱里跑时算；联网与环境变量不算），要问
+   * 的带 ask（这一项与原因）；它准了就放行，要问的路径记作这次调用批过的一次性目标，它不准回它的原因。没给的，有要问的回要 owner
+   * 批准、这里没有可用的审批
    */
   require(
     requests: readonly ReachRequest[],
@@ -638,8 +642,8 @@ export interface ReachService {
    */
   removeDir(place: Place, given: string): Promise<string | undefined>;
   /**
-   * 登记一个给命令只读的根：读限在围栏内的档位里判定与沙箱都可读、不可写，用于插件交给命令用的文件（如技能自带的脚本）。
-   * 给绝对路径，按它的真实路径算；同一个根登记几次就要撤回几次才去掉。返回撤回
+   * 登记一个给命令只读的根：读限在围栏内的档位里判定与沙箱都可读、不可写，写限在围栏内的档位里读它算在范围内；用于插件交给
+   * 命令用的文件（如技能自带的脚本）。给绝对路径，按它的真实路径算；同一个根登记几次就要撤回几次才去掉。返回撤回
    */
   shareReadRoot(path: string): () => void;
 }

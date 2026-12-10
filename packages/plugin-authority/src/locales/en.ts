@@ -50,7 +50,7 @@ export default defineLocale<Source>()({
   normalLevel: 'Normal threshold',
   inScopeLevel: 'In-scope threshold',
   inScopeHint:
-    "Only for tools that have an in-scope threshold: used when the action is within scope (such as a file inside the session's folder in the isolated tier). An integer, or owner; leave it empty to follow the plugin's declaration",
+    "Only for tools that have an in-scope threshold: used when the action is within scope (such as a file inside the session's folder in the isolated or workspace tier). An integer, or owner; leave it empty to follow the plugin's declaration",
   confirmYes: 'Required',
   confirmNo: 'Not required',
   confirmHint:

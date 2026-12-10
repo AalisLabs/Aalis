@@ -168,8 +168,8 @@ describe('office 用本机的真实路径', () => {
     writeFileSync(join(ssh, 'a.png'), PNG);
     const { docId } = await call('doc_create', { filename: 'r.docx' });
     expect(await call('doc_add_image', { docId, source: 'img/a.png' })).toMatchObject({ success: true });
-    // 工作区档的读不限在围栏内：放行、不问
-    expect(cards.at(-1)).toEqual([{ ok: true, inRange: false }]);
+    // 工作区档的读不限在围栏内：都放行、不问；围栏里的算在范围内，围栏外的不算
+    expect(cards.at(-1)).toEqual([{ ok: true, inRange: true }]);
 
     expect(await call('doc_add_image', { docId, source: join(outside, 'b.png') })).toMatchObject({ success: true });
     expect(cards.at(-1)).toEqual([{ ok: true, inRange: false }]);

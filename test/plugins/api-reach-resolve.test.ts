@@ -143,11 +143,21 @@ describe('上限：这一档有没有本地效果', () => {
     expect(exec).toEqual(['none', 'sandbox', 'sandbox', 'sandbox', 'host']);
     expect(reachOf(PROJECT)).toMatchObject({ home: '/u/code/proj', traits: TIER_TRAITS.workspace });
     expect(reachOf()).toMatchObject({ home: PATHS.workspace });
-    const keys = ['exec', 'traits', 'onBoundary', 'home', 'sessionTmp', 'workRoots', 'writable', 'commandNetwork'];
+    const keys = [
+      'exec',
+      'traits',
+      'onBoundary',
+      'home',
+      'sessionTmp',
+      'workRoots',
+      'writable',
+      'readRoots',
+      'commandNetwork',
+    ];
     expect(Object.keys(reachOf(PROJECT)).sort()).toEqual([...keys, 'proxy', 'lists'].sort());
   });
 
-  it('围栏、不问就能写的根与可读的根按属性给：围栏只在写限在围栏内的两档有，可读的根只有隔离档有', () => {
+  it('围栏、不问就能写的根与范围内可读的根按属性给：围栏与范围内可读的根只在写限在围栏内的两档有', () => {
     const fence = ['/u/code/proj', '/u/extra'];
     const roots = (tier: AccessTier) => {
       const reach = reachOf({ ...PROJECT, tier });
@@ -158,7 +168,7 @@ describe('上限：这一档有没有本地效果', () => {
       undefined,
       [[], [SESSION_TMP], undefined],
       [fence, fenced, fenced],
-      [fence, fenced, undefined],
+      [fence, fenced, fenced],
       [[], [], undefined],
     ]);
   });
@@ -240,10 +250,20 @@ describe('读：按档位的属性', () => {
     expect(sandboxPolicyOf(reach).write).not.toContain(shared);
   });
 
-  it('读不限在围栏内的档位：登记的只读根不改变触及', () => {
+  it('读不限在围栏内的档位：登记的只读根只进范围内可读的根（工作区档），判定与沙箱策略不变', () => {
+    const SHARED = '/u/opt/skills';
     for (const tier of ACCESS_TIERS) {
       if (tier === 'isolated') continue;
-      expect(reachOf({ tier, ...PROJECT, sharedReadRoots: ['/u/opt/skills'] })).toEqual(reachOf({ tier, ...PROJECT }));
+      const shared = reachOf({ tier, ...PROJECT, sharedReadRoots: [SHARED] });
+      const plain = reachOf({ tier, ...PROJECT });
+      if (tier !== 'workspace') {
+        expect(shared).toEqual(plain);
+        continue;
+      }
+      const fenced = ['/u/code/proj', '/u/extra', '/u/code/proj/.git', SESSION_TMP];
+      expect(shared).toEqual({ ...plain, readRoots: [...fenced, SHARED] });
+      expect(codeOf(judgeReach(shared, { effect: 'read', path: `${SHARED}/s/SKILL.md` }))).toBe('allow');
+      expect(sandboxPolicyOf(shared)).toEqual(sandboxPolicyOf(plain));
     }
   });
 });

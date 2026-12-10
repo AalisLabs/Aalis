@@ -123,7 +123,7 @@ describe('取文件', () => {
     expect(tool?.definition.function.parameters.required).toEqual(['ref', 'path']);
   });
 
-  it('本会话收到的：写到相对当前目录的路径，回真实路径；按一次写判，读的那一头不交', async () => {
+  it('本会话收到的：写到相对当前目录的路径，回真实路径；按一次写判，读的那一头不交；工作区档写进围栏算在范围内', async () => {
     const { project, session, cards, take } = await start();
     expect(await take({ ref: `ref:${received(session)}`, path: 'docs/报告.pdf' })).toEqual({
       ok: true,
@@ -131,7 +131,7 @@ describe('取文件', () => {
       size: PDF.length,
     });
     expect(readFileSync(join(project, 'docs', '报告.pdf'))).toEqual(PDF);
-    expect(cards).toEqual([[{ ok: true, inRange: false }]]);
+    expect(cards).toEqual([[{ ok: true, inRange: true }]]);
   });
 
   it('目标已存在时不覆盖，回错误，原文件不动', async () => {
@@ -163,7 +163,7 @@ describe('取文件', () => {
     expect(cards).toEqual([
       [
         { ok: true, inRange: false },
-        { ok: true, inRange: false },
+        { ok: true, inRange: true },
       ],
     ]);
     expect(await take({ ref: received(GROUP), path: 'g.pdf' })).toEqual({ error: NOT_IN_RANGE });
@@ -180,7 +180,7 @@ describe('取文件', () => {
     };
     memory.getFullHistory = async (id: string) => (id === session ? [recorded] : []);
     expect(await take({ ref: received(GROUP), path: 'g.pdf' })).toMatchObject({ ok: true });
-    expect(cards).toEqual([[{ ok: true, inRange: false }]]);
+    expect(cards).toEqual([[{ ok: true, inRange: true }]]);
     // 按 id 兜底建档的空记录判不出来历
     await sm.ensureSession('zz:orphan');
     await store.writeFile(received('zz:orphan'), PDF);

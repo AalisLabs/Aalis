@@ -226,15 +226,25 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
   }
   const OUT = '/u/elsewhere/x';
 
-  it('放行的与要问的都交：在不在围栏内（只有读写都限在围栏内的档位里、目标又在围栏里才算，环境变量不算），要问的带原因；守卫过了就放行', async () => {
+  it('放行的与要问的都交：在不在范围内（写限在围栏内的档位里，读写的路径在范围里才算；命令只在读也限在围栏内的档位里算；联网与环境变量不算），要问的带原因；守卫过了就放行', async () => {
     const g = guard();
     const isolated = issue('isolated').credential;
     expect(await isolated.require([READ, { effect: 'read', path: OUT }], g.approve)).toEqual({ allowed: true });
+    // 工作区档：读写的路径在范围里（围栏、git 目录、本会话临时区，读还有插件登记的只读根）算；沙箱读得到全机，命令不算
+    const workspace = issue('workspace', { sharedReadRoots: ['/u/shared'] }).credential;
     expect(
-      await issue('workspace').credential.require([{ effect: 'write', path: '/u/code/proj/a.ts' }], g.approve),
-    ).toEqual({
-      allowed: true,
-    });
+      await workspace.require(
+        [
+          { effect: 'write', path: '/u/code/proj/a.ts' },
+          READ,
+          { effect: 'read', path: '/u/shared/s.md' },
+          { effect: 'read', path: OUT },
+          { effect: 'exec', host: false },
+          { effect: 'write', path: '/u/shared/s.md' },
+        ],
+        g.approve,
+      ),
+    ).toEqual({ allowed: true });
     expect(await isolated.require([{ effect: 'exec', host: false }, { effect: 'network' }], g.approve)).toEqual({
       allowed: true,
     });
@@ -260,7 +270,14 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
         { ok: true, inRange: true },
         { ok: true, inRange: false, ask: `读 ${OUT}：不在这个会话可读的范围里` },
       ],
-      [{ ok: true, inRange: false }],
+      [
+        { ok: true, inRange: true },
+        { ok: true, inRange: true },
+        { ok: true, inRange: true },
+        { ok: true, inRange: false },
+        { ok: true, inRange: false },
+        { ok: true, inRange: false, ask: '写 /u/shared/s.md：超出了可写范围' },
+      ],
       [
         { ok: true, inRange: true },
         { ok: true, inRange: false, ask: '执行要联网的命令：这个会话默认不联网' },
