@@ -11,6 +11,7 @@ import { defineService } from '@aalis/core';
 // 任何需要「执行前权限校验」的服务（工具、指令的提供者等）从本包导入
 // ExecutionGuard / ExecutionGuardContext；消费权限服务的插件导入 AuthorityService。
 
+import type {} from '@aalis/api-contributions'; // declaration merging 锚点（下方贡献点 authority:scope）
 import type {} from '@aalis/api-host-config'; // declaration merging 锚点（下方 ConfigDocument 增强）
 import { fingerprint, type TextRef } from '@aalis/schema-i18n';
 import { type FromTurn, type IncomingMessage, onePerson, oneSpeaker } from '@aalis/schema-message';
@@ -151,6 +152,26 @@ export function withinScope(people: TurnPeople, judgment: Extract<Judgment, { ok
   if (holder === undefined) return judgment.inRange;
   const one = onePerson(people);
   return holder !== 'owner' && one?.platform === holder.platform && one.userId === holder.userId;
+}
+
+/**
+ * 一种范围的说明：判这种范围、给判定写 inRange 的插件交给贡献点 `authority:scope`，权限的实现照登记列给 owner 看。field 是交它的
+ * 插件实例自己的一个会话设置字段，范围随它变的给：列出它现在在各层的值
+ */
+export interface ScopeContribution {
+  /** 这种范围管的是什么，如本机文件、别的会话的东西 */
+  label: string | TextRef;
+  /** 怎么算在范围内 */
+  rule: string | TextRef;
+  field?: string;
+  /** 去哪改 */
+  where?: string | TextRef;
+}
+
+declare module '@aalis/api-contributions' {
+  interface ContributionPointMap {
+    'authority:scope': ScopeContribution;
+  }
 }
 
 /**

@@ -1778,6 +1778,14 @@ async function run(caps: Caps): Promise<void> {
 
   // 注册服务
   provide.use(sessionManager, manager, { label: t('displayName') });
+  // 取别的会话的东西的范围随取用范围变：说明交给权限的实现列出
+  caps.contributions.use.contribute('authority:scope', {
+    id: 'scope',
+    label: t('scopeLabel'),
+    rule: t('scopeRule'),
+    field: 'takeScope' satisfies keyof typeof configSchema,
+    where: t('scopeWhere'),
+  });
 
   // ===== 会话附件 =====
   // 会话收发与产生的附件存在 attachments:/<会话目录>/ 下，写入方经这个服务写；清理、保留期与说明都在这里（见 attachments.ts）

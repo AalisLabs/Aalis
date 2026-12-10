@@ -473,6 +473,15 @@ async function run(caps: Caps): Promise<void> {
     },
   };
 
+  // 本机的范围随档位变：说明交给权限的实现列出
+  caps.contributions.use.contribute('authority:scope', {
+    id: 'scope',
+    label: t('scopeLabel'),
+    rule: t('scopeRule'),
+    field: 'tier' satisfies keyof typeof configSchema,
+    where: t('scopeWhere'),
+  });
+
   // 给模型的环境说明：档位一行；命令在沙箱里跑的档位另一行按类写出受保护的路径与碰到时怎么申请（不写的话她事先不知道哪些要
   // 申请，先被拦一次才补），此刻没有可用的沙箱时再一行写明；有本地效果的档位另有主目录与附加目录（有才写）。会话级、偶尔才变，
   // 放在历史之前

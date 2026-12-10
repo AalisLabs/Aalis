@@ -4,6 +4,10 @@ import en from './locales/en.js';
 
 const SOURCE = {
   displayName: 'OneBot 工具',
+  // 权限页「范围」里的一行
+  noticeScopeLabel: '发群公告的群',
+  noticeScopeRule: '目标是这个会话所在的群（同一个 QQ 账号的同一个群）时算范围内，发到别的群算范围外',
+  noticeScopeWhere: '固定的，没有设置项',
   groupManagementLabel: '群管理工具',
   groupManagementEnabledLabel: '启用群管理工具',
   groupManagementEnabledDescription: '禁言、踢人、设置群名片、撤回消息等',

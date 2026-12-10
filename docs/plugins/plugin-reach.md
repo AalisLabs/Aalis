@@ -47,7 +47,7 @@ definePlugin({
 - `process` 缺席时取不到 login shell 的环境，子进程用守护进程的环境。
 - `network` 给沙箱里联网的命令一个本机的公网代理（`publicProxy`，按本实例的出口取，见 [network 服务](../services/network.md)第 2.5 节）：联网的命令只连得上它。缺席或取代理失败时，该联网的命令按断网跑，回给模型的结果写明原因（没有插件提供网络服务，或网络服务报的原话），不退回直连。
 - `commands` 缺席时 `/dir` 一组、`/mode` 与 `/init` 的登记留着，它上线后生效。
-- `contributions` 缺席时给模型的环境说明与项目指令（见下文）同样登记留着。
+- `contributions` 缺席时给模型的环境说明、项目指令（见下文）与交给权限页的范围说明同样登记留着。
 - `gateway` 是 `/init` 起那一轮用的，缺席时 `/init` 报错。
 - `sandbox` 不在或报不能用时，命令在沙箱里跑的几档（只读、隔离、工作区）每条命令都按在本机执行来批（[api-sandbox](../services/sandbox.md) 的 `prepareCommand` 交在沙箱外执行的判定）。本插件每次现看它：审批卡、`/mode`、给模型的环境说明与「系统沙箱」诊断写明没有可用的沙箱与原因（没有插件提供沙箱，或提供的那一家报的原因）。
 - `doctor` 缺席时「系统沙箱」诊断的登记留着，它上线后生效。
@@ -89,6 +89,8 @@ definePlugin({
 ## 设置
 
 三项都经 [api-session-settings](../api/api-session-settings.md) 登记成可按会话覆盖的项，适用全部会话种类，只有 owner 能改。
+
+本机文件与命令在不在范围内随档位变：读写的路径在会话的目录里时，写限在围栏内的两档（隔离、工作区）算范围内，命令只在隔离档算（规则见 [api-reach](../api/api-reach.md) 的 `require`）。这条规则连同 `tier` 一起经贡献点 `authority:scope`（[api-authority](../api/api-authority.md)）交给权限的实现，权限页的「范围」表照它列出现在各层的档位。
 
 | 项 | 可选值 | 没设时 | 位置 |
 |---|---|---|---|

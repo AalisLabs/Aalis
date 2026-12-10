@@ -183,6 +183,9 @@ importers:
 
   packages/api-authority:
     dependencies:
+      '@aalis/api-contributions':
+        specifier: workspace:>=0.2.1 <1.0.0
+        version: link:../api-contributions
       '@aalis/api-host-config':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-host-config
@@ -3680,6 +3683,9 @@ importers:
       '@aalis/api-authority':
         specifier: workspace:>=0.12.2 <1.0.0
         version: link:../api-authority
+      '@aalis/api-contributions':
+        specifier: workspace:>=0.2.1 <1.0.0
+        version: link:../api-contributions
       '@aalis/api-media':
         specifier: workspace:>=0.13.0 <1.0.0
         version: link:../api-media

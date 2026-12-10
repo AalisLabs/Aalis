@@ -1,4 +1,5 @@
 import { withinScope } from '@aalis/api-authority';
+import { contributions } from '@aalis/api-contributions';
 import { media } from '@aalis/api-media';
 import {
   getPlatformAdapters,
@@ -104,6 +105,8 @@ const uses = {
    * 会话，一律按判不出来历拒绝
    */
   sessionManager: optional(sessionManager),
+  /** 发群公告按群判范围，说明经它交给权限的实现；缺席时登记留着，它上线后生效 */
+  contributions: optional(contributions),
   logger,
   config,
 };
@@ -693,7 +696,15 @@ export default definePlugin({
         description: '影响 bot 账号本身的人际关系：退群、删好友、处理好友申请、接受/拒绝入群邀请',
       });
 
-      if (cfg.groupManagement.enabled) registerGroupManagementTools(caps, bundle);
+      if (cfg.groupManagement.enabled) {
+        registerGroupManagementTools(caps, bundle);
+        caps.contributions.use.contribute('authority:scope', {
+          id: 'group-notice',
+          label: t('noticeScopeLabel'),
+          rule: t('noticeScopeRule'),
+          where: t('noticeScopeWhere'),
+        });
+      }
       if (cfg.groupInfo.enabled) registerGroupInfoTools(caps, bundle);
       if (cfg.account.enabled) registerAccountTools(caps, bundle);
       if (cfg.interaction.enabled) registerInteractionTools(caps, bundle);

@@ -72,6 +72,15 @@ type Judgment =
 // 任何一个人。没主人的看 inRange。主人是 owner、或这一轮的人是 owner 的另一个账号时按范围外算：owner 够任何门槛，结局一样
 function withinScope(people: TurnPeople, judgment: Extract<Judgment, { ok: true }>): boolean;
 
+// 一种范围的说明：判这种范围、给判定写 inRange 的插件交给贡献点 `authority:scope`（经 api-contributions），权限的实现照登记列给
+// owner 看。field 是交它的插件实例自己的一个会话设置字段，范围随它变的给：列出它现在在各层的值
+interface ScopeContribution {
+  label: string | TextRef;            // 这种范围管的是什么，如本机文件、别的会话的东西
+  rule: string | TextRef;             // 怎么算在范围内
+  field?: string;
+  where?: string | TextRef;           // 去哪改
+}
+
 interface InboundTurn {
   source?: string;                   // 同 IncomingMessage.source：真人消息为 undefined
   fromTurn?: FromTurn;               // 同 IncomingMessage.fromTurn：续做与子任务都带着发起它的那一轮，与它同一类别（类型见 schema-message）
@@ -223,7 +232,7 @@ interface AuthorizeRequest {
 
 owner 仅管理权限（无自授）：
 
-- **WebUI authority 页**（owner-only）—— 设等级、管权限组与成员、管覆盖
+- **WebUI authority 页**（owner-only）—— 设等级、管权限组与成员、管覆盖；「操作门槛」先列贡献点 `authority:scope` 交来的各种范围
 - **`/level`** 指令 —— 设某用户的等级
 - **`/perm`** 指令 —— 设某用户所属的权限组
 

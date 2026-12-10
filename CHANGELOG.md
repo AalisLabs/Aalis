@@ -36,6 +36,9 @@
 - 工具搜索默认把新发现的参数说明追加到对话末尾。插件市场支持分页、全目录搜索、刷新与按正式版或预发布版本安装。媒体等配置项有明确默认值时，插件设置直接显示该值。
 - @aalis/plugin-reach、@aalis/api-reach：工作区档里读写的路径在会话的范围里（围栏、仓库的 git 目录、本会话临时区、插件登记的只读目录）也算在范围内，按工具的范围内门槛（读写文件、发文件、看图、Office 读图这些是 0 级），原先只有隔离档算；跑命令在工作区档照旧算范围外（沙箱读得到全机、默认联网）。`readRoots` 在写限在围栏内的档位都有，原先只有读限在围栏内的档位有。
 - @aalis/plugin-llm-deepseek（破坏性）：历史之后的 system 消息原样按 system 发，不再改写成带「[系统提示]」标记的 user 消息；导出的 `normalizeSystemPlacement` 删掉。现在的 DeepSeek 模型按数组位置渲染这些消息，不把它们挪到历史之前，改写已没有缓存上的收益。
+- @aalis/api-authority：新贡献点 `authority:scope`（`ScopeContribution`：范围管的是什么、怎么算在范围内、随它变的会话设置字段、去哪改），判范围的插件经它把范围的说明交给权限的实现。
+- @aalis/plugin-authority：权限页「操作门槛」最前面加「范围」表，照 `authority:scope` 每种一行：规则、现在的设置（随设置变的写全局与各平台档、平台类型档的值，场所与会话另设过的写处数）与去哪改。会话设置改用管理面 `sessionSettings`。
+- @aalis/plugin-reach、@aalis/plugin-session-manager、@aalis/plugin-tool-onebot：把本机文件与命令（随档位）、别的会话的东西（随取别的会话的范围）、发群公告的群（固定）的范围说明交给 `authority:scope`。
 
 ### 插件各自启动，去掉「启动完毕」
 

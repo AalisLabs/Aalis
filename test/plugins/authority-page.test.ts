@@ -4,6 +4,7 @@ import {
   authority,
   hashedName,
   type OperationPolicy,
+  type ScopeContribution,
 } from '../../packages/api-authority/src/index.js';
 import {
   type CommandBuilder,
@@ -14,11 +15,15 @@ import {
 } from '../../packages/api-commands/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { hostConfig } from '../../packages/api-host-config/src/index.js';
-import { type SessionFieldEntry, sessionSettings } from '../../packages/api-session-settings/src/index.js';
+import {
+  type SessionFieldEntry,
+  type SessionSettingsService,
+  sessionSettings,
+} from '../../packages/api-session-settings/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type ToolService, tools } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
-import { type App, provide, services } from '../../packages/core/src/index.js';
+import { type App, definePlugin, provide, services } from '../../packages/core/src/index.js';
 import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import { type TextRef, toSource } from '../../packages/schema-i18n/src/index.js';
@@ -109,6 +114,10 @@ interface BootOptions {
   readFile?: () => Promise<string>;
   /** 给出即提供会话设置的桩，getAll 返回这份已登记的设置项 */
   settings?: SessionFieldEntry[];
+  /** 会话设置的桩另给的几项：设置项在各层的值 */
+  layered?: Pick<SessionSettingsService, 'rows' | 'placements' | 'layers'>;
+  /** 给出即装一个实例 zz-scope，把这几份交给贡献点 authority:scope */
+  scopes?: Array<ScopeContribution & { id: string }>;
 }
 
 async function boot(opts: BootOptions = {}) {
@@ -134,7 +143,19 @@ async function boot(opts: BootOptions = {}) {
   host.provide.use(commands, fakeCommandService(opts.operations ?? [], handlers, metas) as never);
   host.provide.use(tools, fakeToolService(opts.operations ?? [], opts.toolGroups ?? []) as never);
   const settings = opts.settings;
-  if (settings) host.provide.use(sessionSettings, { getAll: () => settings } as never);
+  if (settings) host.provide.use(sessionSettings, { getAll: () => settings, ...opts.layered } as never);
+  const scopes = opts.scopes;
+  if (scopes) {
+    await app.plugin(
+      definePlugin({
+        name: 'zz-scope',
+        uses: { contributions },
+        apply(caps) {
+          for (const scope of scopes) caps.contributions.use.contribute('authority:scope', scope);
+        },
+      }),
+    );
+  }
 
   await app.plugins.register(authorityPlugin, {});
 
@@ -508,7 +529,7 @@ describe('操作门槛', () => {
     });
     const view = pages.view('authority');
     const tab = 'tabs' in view.content ? view.content.tabs.find(item => item.key === 'operations') : undefined;
-    const groups = tab?.content[0];
+    const groups = tab?.content.find(item => item.type === 'table' && item.id === 'groups');
     const detail = groups?.type === 'table' ? groups.detail?.[0] : undefined;
     const rowActions = detail?.type === 'table' ? (detail.rowActions ?? []) : [];
     const rows = await rowsOf(pages, 'zz-a');
@@ -614,6 +635,87 @@ describe('操作门槛里的设置项', () => {
     expect((await options('authority-operations')).map(o => o.value)).not.toContain('setting:zz-agent/groups');
     const { pages } = await boot();
     expect(await pages.data('authority', 'groups')).toEqual([]);
+  });
+});
+
+describe('操作门槛里的范围', () => {
+  const MODE = {
+    type: 'select',
+    label: '模式',
+    options: [
+      { label: '宽', value: 'wide' },
+      { label: '窄', value: 'narrow' },
+    ],
+    default: 'wide',
+    session: { prominence: 'common' },
+  };
+  /** zz-scope 的 mode 在全局是缺省的「宽」，onebot 平台档、它的群另设成「窄」，另有一处场所与一个会话（值写坏了）自己设了；别的项不算 */
+  const layered: BootOptions['layered'] = {
+    rows: target =>
+      'layer' in target && target.layer.scope === 'global'
+        ? [{ plugin: 'zz-scope', key: 'mode', field: MODE, prominence: 'common', effective: 'wide' } as never]
+        : [],
+    placements: plugin =>
+      plugin === 'zz-scope'
+        ? [
+            { key: 'mode', value: 'narrow', at: { layer: { scope: 'platform', platform: 'onebot' } } },
+            {
+              key: 'mode',
+              value: 'narrow',
+              at: { layer: { scope: 'platformType', platform: 'onebot', type: 'group' } },
+            },
+            { key: 'mode', value: 'wide', at: { layer: { scope: 'place', key: 'window:onebot:group:1' } } },
+            { key: 'mode', value: 'zz-坏值', at: { sessionId: 's2' } },
+            { key: 'other', value: 'x', at: { sessionId: 's3' } },
+          ]
+        : [],
+    layers: () => [{ layer: { scope: 'platformType', platform: 'onebot', type: 'group' }, label: '群' }],
+  };
+  const SCOPES = [
+    { id: 'local', label: '本机', rule: '读写的路径在会话的目录里', field: 'mode', where: '会话设置里的「模式」' },
+    { id: 'notice', label: '群公告', rule: '目标是这个会话所在的群' },
+  ];
+
+  it('判范围的插件交来的每种一行：规则、去哪改；带设置项的写现在全局与各平台的值，另设过的场所与会话写处数', async () => {
+    const { pages } = await boot({ settings: [], layered, scopes: SCOPES });
+    expect(toSource(await pages.data('authority', 'scopes'))).toEqual([
+      {
+        key: 'zz-scope/local',
+        label: '本机',
+        rule: '读写的路径在会话的目录里',
+        current:
+          '全局（插件配置）：宽；平台档「onebot」：窄；平台类型档「onebot · 群」：窄；1 处场所另设；1 个会话另设',
+        where: '会话设置里的「模式」',
+      },
+      { key: 'zz-scope/notice', label: '群公告', rule: '目标是这个会话所在的群', current: '', where: '' },
+    ]);
+  });
+
+  it('设置项哪一层都没设、又没有缺省值时写字段声明的含义；可选项里没有的值原样写', async () => {
+    const MODEL = { type: 'string', label: '模型', session: { prominence: 'common', unset: '跟随服务偏好' } };
+    const { pages } = await boot({
+      settings: [],
+      layered: {
+        rows: () => [{ plugin: 'zz-scope', key: 'model', field: MODEL, prominence: 'common' } as never],
+        placements: () => [{ key: 'model', value: 'zz-m1', at: { layer: { scope: 'platform', platform: 'onebot' } } }],
+        layers: () => [],
+      },
+      scopes: [{ id: 'model', label: '模型', rule: '跟模型走', field: 'model' }],
+    });
+    const [row] = toSource(await pages.data<Array<Record<string, unknown>>>('authority', 'scopes'));
+    expect(row.current).toBe('全局（插件配置）：跟随服务偏好；平台档「onebot」：zz-m1');
+  });
+
+  it('会话设置不在时带设置项的那一行写明读不出', async () => {
+    const { pages } = await boot({ scopes: SCOPES });
+    const [local, notice] = toSource(await pages.data<Array<Record<string, unknown>>>('authority', 'scopes'));
+    expect(local.current).toBe('会话设置不在（@aalis/plugin-session-settings 没装、没启用，或会话管理未启动）');
+    expect(notice.current).toBe('');
+  });
+
+  it('没有插件交来范围时表格为空', async () => {
+    const { pages } = await boot();
+    expect(await pages.data('authority', 'scopes')).toEqual([]);
   });
 });
 

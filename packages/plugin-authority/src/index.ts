@@ -6,7 +6,7 @@ import { contributions as contributionsService } from '@aalis/api-contributions'
 import { events } from '@aalis/api-events';
 import { type HostConfig, hostConfig } from '@aalis/api-host-config';
 import { confirmsIn, reach } from '@aalis/api-reach';
-import { sessionFields } from '@aalis/api-session-settings';
+import { layerLabel, SETTINGS_ABSENT, sessionSettings } from '@aalis/api-session-settings';
 import { storage as storageService } from '@aalis/api-storage';
 import { tools as toolsService } from '@aalis/api-tools';
 import { type NoticeHandle, webuiServer } from '@aalis/api-webui';
@@ -26,7 +26,7 @@ import { t } from './texts.js';
 // storage 必需的缘由见下面读等级表与落盘两处。
 // 被守卫、被管理的那几项（commands / tools / webui）缺席时只是少一条接线，不该拦住权限服务本身上线。
 // approvals 缺席时要人批的工具调用一律拒绝；触及缺席时档位按不是全权（确认照问）、越界策略按问。权限页的两个可选项来源经贡献点交付，缺席时页上的多选没有选项。
-// 「操作门槛」里的设置项来自会话设置的只读列举，会话设置缺席时这一类为空。
+// 「操作门槛」里的设置项来自会话设置的列举，范围随设置项变的写它在各层的值；会话设置缺席时设置项这一类为空，范围那一列写明读不出。
 const uses = {
   provide,
   hostConfig: optional(hostConfig),
@@ -39,7 +39,7 @@ const uses = {
   storage: storageService,
   approvals: optional(approvals),
   reach: optional(reach),
-  sessionFields: optional(sessionFields),
+  sessionSettings: optional(sessionSettings),
   contributions: optional(contributionsService),
 };
 type Caps = BoundOf<typeof uses>;
@@ -74,7 +74,7 @@ async function run(caps: Caps): Promise<void> {
     webui,
     commands,
     tools,
-    sessionFields: caps.sessionFields,
+    sessionSettings: caps.sessionSettings,
     contributions,
     config,
     manager,
@@ -378,7 +378,7 @@ async function applyUserChange(manager: AuthorityManager, change: () => void, me
 // ===== 权限的设置页（用户等级、权限组、owner、操作门槛、禁用）=====
 
 /** 页面用到的能力：几个服务引用 + 这次激活自己的 manager 与宿主配置 */
-type PageDeps = Pick<Caps, 'webui' | 'commands' | 'tools' | 'sessionFields' | 'contributions'> & {
+type PageDeps = Pick<Caps, 'webui' | 'commands' | 'tools' | 'sessionSettings' | 'contributions'> & {
   config: HostConfig;
   manager: AuthorityManager;
 };
@@ -421,7 +421,7 @@ const thresholdInput = (text: string | undefined): Threshold | undefined =>
  * 权限页放在设置里。改宿主配置的动作先改运行态（即刻生效）再等落盘：save 拒绝时从处理函数抛出，写明改动已在本次运行
  * 生效、没写进配置文件及原因。等级改动走 applyUserChange，回执注明没落盘的情形。每次改动后页面重取，落盘失败也一样
  */
-function defineAuthorityPage({ webui, commands, tools, sessionFields, contributions, config, manager }: PageDeps) {
+function defineAuthorityPage({ webui, commands, tools, sessionSettings, contributions, config, manager }: PageDeps) {
   /**
    * 指令、工具与设置项统一成「操作」：能力键、所属插件（设置项是实例）、声明（指令与工具按各自的权限声明，设置项按字段声明的
    * 门槛，没写的只有 owner、不确认；不含 owner 的覆盖）。工具与指令每条登记（指令的每一层）一个操作，能力键是只指它的带
@@ -449,7 +449,7 @@ function defineAuthorityPage({ webui, commands, tools, sessionFields, contributi
         pluginName: tool.pluginName,
         policy: tool.policy,
       })),
-      ...(sessionFields.present ? sessionFields.use.getAll() : []).map(entry => ({
+      ...(sessionSettings.present ? sessionSettings.use.getAll() : []).map(entry => ({
         type: 'setting' as const,
         name: `${entry.plugin}/${entry.key}`,
         byName: undefined,
@@ -460,6 +460,58 @@ function defineAuthorityPage({ webui, commands, tools, sessionFields, contributi
     ].map(op => ({ ...op, capability: `${op.type}:${op.name}` }));
   };
   type Operation = ReturnType<typeof operations>[number];
+  /**
+   * 设置项现在怎么设：全局的生效值、各平台档与平台类型档另设的值（平台类型有显示名的写显示名），场所与会话另设过的只写处数。
+   * 值按可选项的称呼写，可选项里没有的原样写，没设又没有缺省值的写字段声明的含义
+   */
+  const currentOf = (instance: string, key: string): string | TextRef => {
+    if (!sessionSettings.present) return SETTINGS_ABSENT;
+    const settings = sessionSettings.use;
+    const row = settings.rows({ layer: { scope: 'global' } }).find(r => r.plugin === instance && r.key === key);
+    if (!row) return '';
+    const show = (value: unknown) =>
+      value === undefined
+        ? (row.field.session.unset ?? '')
+        : (row.field.options?.find(option => option.value === value)?.label ?? String(value));
+    const types = settings.layers();
+    const parts: Array<string | TextRef> = [
+      t('scopeValue', { layer: layerLabel('global'), value: show(row.effective) }),
+    ];
+    let places = 0;
+    let sessions = 0;
+    for (const { key: placed, value, at } of settings.placements(instance)) {
+      if (placed !== key) continue;
+      if ('sessionId' in at) sessions++;
+      else if (at.layer.scope === 'place') places++;
+      else if (at.layer.scope === 'platform') {
+        const layer = t('platformLayer', { layer: layerLabel('platform'), platform: at.layer.platform });
+        parts.push(t('scopeValue', { layer, value: show(value) }));
+      } else if (at.layer.scope === 'platformType') {
+        const { platform, type } = at.layer;
+        const named = types.find(
+          ({ layer }) => layer.scope === 'platformType' && layer.platform === platform && layer.type === type,
+        );
+        const layer = t('platformTypeLayer', {
+          layer: layerLabel('platformType'),
+          platform,
+          type: named?.label ?? type,
+        });
+        parts.push(t('scopeValue', { layer, value: show(value) }));
+      }
+    }
+    if (places > 0) parts.push(t('scopePlaces', { count: places }));
+    if (sessions > 0) parts.push(t('scopeSessions', { count: sessions }));
+    return textClauses(parts);
+  };
+  /** 判范围的插件交来的说明，每种一行；交它的实例是全局键去掉局部 id 的那一段 */
+  const scopes = () =>
+    (contributions.present ? contributions.use.collect('authority:scope') : []).map(({ key, spec }) => ({
+      key,
+      label: spec.label,
+      rule: spec.rule,
+      current: spec.field === undefined ? '' : currentOf(key.slice(0, -(spec.id.length + 1)), spec.field),
+      where: spec.where ?? '',
+    }));
   const KIND_TEXT = { command: t('commandKind'), tool: t('toolKind'), setting: t('settingKind') };
   const overrides = () => ({ ...config.get('authorityOverrides') });
   const denied = (): string[] => config.get('deniedCapabilities') ?? [];
@@ -886,6 +938,21 @@ function defineAuthorityPage({ webui, commands, tools, sessionFields, contributi
           key: 'operations',
           title: t('operationsTab'),
           content: [
+            {
+              type: 'table',
+              id: 'scopes',
+              rowKey: 'key',
+              label: t('scopesLabel'),
+              description: t('scopesDescription'),
+              empty: t('scopesEmpty'),
+              columns: [
+                { key: 'label', label: t('scope'), primary: true },
+                { key: 'rule', label: t('scopeRule'), kind: 'long-text', primary: true },
+                { key: 'current', label: t('scopeCurrent') },
+                { key: 'where', label: t('scopeWhere') },
+              ],
+              data: () => scopes(),
+            },
             {
               type: 'table',
               id: 'groups',
