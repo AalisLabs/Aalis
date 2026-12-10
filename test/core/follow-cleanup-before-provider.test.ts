@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   App,
+  type BindingPort,
   definePlugin,
   defineService,
   type Logger,
@@ -8,6 +9,7 @@ import {
   optional,
   provide,
 } from '../../packages/core/src/index.js';
+import { deferred } from '../helpers/deferred.js';
 
 /** 提供者的实现：清理之后 alive 为 false，跟随方的清理据此看自己打到的是不是还活着的提供者 */
 interface Impl {
@@ -107,5 +109,138 @@ describe('跟随的清理先于提供者自己的清理（规则 12；接口约�
     await app.plugin(mutual('b', peer, upstream));
     await app.stop();
     expect([...trace].sort()).toEqual(['a 的跟随清理（对方还在）', 'b 的跟随清理（对方还在）']);
+  });
+});
+
+/** 登记型的服务：描述符的 bind 用登记表接住使用方的登记，提供者交回的撤回跨一圈事件循环才做完 */
+interface Hub {
+  add(key: string): () => Promise<void>;
+}
+const hub = defineService('follow-order-hub', (port: BindingPort<Hub>) => {
+  const table = port.registrar<string>({ key: key => key, register: (impl, key) => impl.add(key) });
+  return { reg: (key: string) => table.add(key) };
+});
+
+function hubProvider(trace: string[]) {
+  return definePlugin({
+    name: 'p',
+    uses: { provide, lifecycle },
+    apply({ provide, lifecycle }) {
+      trace.push('p 初始化');
+      provide.use(hub, {
+        add: key => async () => {
+          await tick();
+          trace.push(`p 撤掉 ${key}`);
+        },
+      });
+      lifecycle.use.onDispose(() => void trace.push('p 清理'));
+    },
+  });
+}
+
+/** 跟随 hub 的下游：经 follow 交出的句柄登记一条，跟随的清理跨一圈事件循环；late 时清理途中再经句柄登记一条 */
+function hubFollower(late = false) {
+  return definePlugin({
+    name: 'c',
+    uses: { hub: optional(hub) },
+    apply({ hub }) {
+      hub.follow(handle => {
+        handle.reg('k');
+        return async () => {
+          await tick();
+          if (late) handle.reg('late');
+        };
+      });
+    },
+  });
+}
+
+describe('经 follow 交出的句柄挂上的登记：提供者等它们撤完才清理（规则 3、12）', () => {
+  it('跟随的清理与登记的撤回都跨事件循环：撤回落定之后提供者才清理', async () => {
+    const trace: string[] = [];
+    const app = world();
+    await app.plugin(hubProvider(trace));
+    await app.plugin(hubFollower());
+    await app.plugins.disable('p');
+    expect(trace).toEqual(['p 初始化', 'p 撤掉 k', 'p 清理']);
+  });
+
+  it('重载提供者：旧的一次连同这条撤回关完之后才起新的', async () => {
+    const trace: string[] = [];
+    const app = world();
+    await app.plugin(hubProvider(trace));
+    await app.plugin(hubFollower());
+    await app.plugins.reload('p');
+    expect(trace).toEqual(['p 初始化', 'p 撤掉 k', 'p 清理', 'p 初始化']);
+  });
+
+  it('跟随的清理途中经句柄新登记的一条，同样等它撤完', async () => {
+    const trace: string[] = [];
+    const app = world();
+    await app.plugin(hubProvider(trace));
+    await app.plugin(hubFollower(true));
+    await app.plugins.disable('p');
+    expect(trace).toEqual(['p 初始化', 'p 撤掉 k', 'p 撤掉 late', 'p 清理']);
+  });
+});
+
+const gate = defineService<object>('follow-order-gate');
+
+describe('提供者开始关时只驱动还挂在它上面的登记（规则 11、12）', () => {
+  it('使用方的登记已换到别家、旧的撤回还没落定，它又被定下要关、还没开始关：别家的那一条留到它自己关的时候撤', async () => {
+    const app = world();
+    const oldWithdrawal = deferred();
+    const userCleanup = deferred();
+    await app.plugin(
+      definePlugin({
+        name: 'p',
+        uses: { provide },
+        apply({ provide }) {
+          provide.use(hub, { add: () => () => oldWithdrawal.promise });
+        },
+      }),
+    );
+    await app.plugin(
+      definePlugin({
+        name: 'c',
+        uses: { hub: optional(hub), provide },
+        apply({ hub, provide }) {
+          hub.use.reg('k');
+          provide.use(gate, {});
+        },
+      }),
+    );
+    await app.plugin(
+      definePlugin({
+        name: 'u',
+        uses: { gate, lifecycle },
+        apply({ lifecycle }) {
+          lifecycle.use.onDispose(() => userCleanup.promise);
+        },
+      }),
+    );
+    // 根发布优先级更高的第二家：c 的登记当场换过去，p 上那一条的撤回还没落定
+    const live = new Set<string>();
+    app.bind({ provide }).provide.use(
+      hub,
+      {
+        add: key => {
+          live.add(key);
+          return async () => void live.delete(key);
+        },
+      },
+      { priority: 1 },
+    );
+    await tick();
+    expect([...live]).toEqual(['k']);
+    // c 连同必需它的 u 被定下要关：u 的清理没落定，c 还没开始关。这时 p 开始关
+    const stoppingC = app.plugins.disable('c');
+    const stoppingP = app.plugins.disable('p');
+    await tick();
+    expect([...live], 'p 开始关时不动 c 在第二家的登记').toEqual(['k']);
+    oldWithdrawal.resolve();
+    userCleanup.resolve();
+    await Promise.all([stoppingC, stoppingP]);
+    expect([...live]).toEqual([]);
   });
 });

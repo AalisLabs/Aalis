@@ -70,14 +70,15 @@ export class Activation {
    * 本激活的服务已下线，就地驱动仍挂在上面的跟随者交接，返回交接落定。逐个驱动、一并等，慢跟随者不阻塞别人。
    * 已被定下要关的跟随者照样驱动：它此刻应挂的是「没有」，驱动只清掉挂在本激活上的这一条，不会挂到别家。
    * 它自己什么时候开始关与本激活无关（可选依赖、互相等的几个），等它来收就晚了。
+   *
+   * 全部驱动完再收在落定的边，落定之后再来一遍，到没有在落定的边为止：follow 交出的句柄钉在本激活的条目上，经它挂的
+   * 登记要到那次跟随的清理落定才撤，这时才带上落定；先驱动哪一条不影响收到哪些。没有在落定的边时与只走一遍相同。
    */
   handover(): Promise<unknown> | undefined {
+    for (const edge of [...this.#inbound]) if (!edge.settling) edge.pump();
     const pending: Promise<void>[] = [];
-    for (const edge of [...this.#inbound]) {
-      if (!edge.settling) edge.pump();
-      if (edge.settling) pending.push(edge.settling);
-    }
-    return pending.length === 0 ? undefined : Promise.all(pending);
+    for (const edge of this.#inbound) if (edge.settling) pending.push(edge.settling);
+    return pending.length === 0 ? undefined : Promise.all(pending).then(() => this.handover());
   }
 
   /**
