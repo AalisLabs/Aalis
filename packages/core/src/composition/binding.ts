@@ -95,7 +95,7 @@ export function createSelection<P, B>(
   // list() 条目的句柄钉在那一条登记：撤回之前访问转发给它，撤回之后抛错；已撤回的在下次 list() 时作废
   const listed = new Map<ServiceEntry, ReturnType<typeof createTarget<P, B>>>();
   // follow 交给 attach 的句柄钉在挂上的这一条登记：同 id 换了新实例也打不到新的；这次挂载的清理落定之前一直可用
-  const pin = (entry: ServiceEntry, attach: (handle: B) => FollowCleanup): FollowCleanup => {
+  const pin = (entry: ServiceEntry, attach: (handle: B) => FollowCleanup): (() => unknown) => {
     const pinned = createTarget(scope, descriptor, false, entry);
     let ret: FollowCleanup;
     try {
@@ -170,18 +170,15 @@ function createTarget<P, B>(
 
   // 一个目标一条提供者订阅；每个跟随者自己一台小状态机
   interface Follower {
-    attach(entry: ServiceEntry): FollowCleanup;
+    attach(entry: ServiceEntry): () => unknown;
     /** 归属表走的内部路径：换人不等旧撤回落定，立即挂新的；它的清理逐条自行记录 */
     overlap: boolean;
     attached?: ServiceEntry;
     cleanup?: () => unknown;
     /** 跟随边：挂上时登记，该次挂载的撤回落定后释放 */
     releaseEdge?: (settling?: Promise<void>) => void;
-    /** 串行交接：旧清理的 Promise 尚未落定 */
+    /** 正在执行旧清理的同步段、等它的 Promise 落定，或 attach 回调正在执行：期间重入的 pump 让步，由这一次收敛 */
     busy: boolean;
-    /** attach 回调正在执行：期间的退订 / 换人只记状态，等回调返回（拿到它的清理器）后再收敛 */
-    attaching: boolean;
-    cancelled: boolean;
   }
   const followers = new Set<Follower>();
   let unwatch: (() => void) | undefined;
@@ -189,11 +186,11 @@ function createTarget<P, B>(
   const owned = new Set<() => unknown>();
 
   const desired = (follower: Follower): ServiceEntry | undefined =>
-    follower.cancelled || scope.resources.disposed ? undefined : current();
+    !followers.has(follower) || scope.resources.disposed ? undefined : current();
 
   /** 让一个跟随者向「当前应挂的那一条」收敛；任何状态变化后都调它 */
   const pump = (follower: Follower): void => {
-    if (follower.busy || follower.attaching) return;
+    if (follower.busy) return;
     let next = desired(follower);
     if (follower.attached !== undefined && follower.attached !== next) {
       const cleanup = follower.cleanup;
@@ -221,14 +218,13 @@ function createTarget<P, B>(
     if (follower.attached === undefined && next !== undefined) {
       follower.attached = next;
       follower.releaseEdge = scope.retainBinding(next.owner, () => pump(follower));
-      follower.attaching = true;
+      follower.busy = true;
       try {
-        const ret = follower.attach(next);
-        if (typeof ret === 'function') follower.cleanup = ret;
+        follower.cleanup = follower.attach(next);
       } catch (err) {
         scope.logger.warn(`${name} 跟随回调抛错（订阅保持，等下次提供者变更）:`, err);
       } finally {
-        follower.attaching = false;
+        follower.busy = false;
       }
       // 回调里取消了自己、本激活被定下要关、或挂载途中又换了人（前两种 desired 交回 undefined）：刚拿到的清理器不能丢，
       // 立刻按新目标收敛
@@ -240,30 +236,25 @@ function createTarget<P, B>(
     for (const follower of [...followers]) pump(follower);
   };
 
-  // 选择可能变化时让全部跟随者收敛（pump 自己去重）。本激活被定下要关之后的服务变更不触发清理，由撤回段统一清理
-  const subscribe = (): void => {
-    const off = scope.watchServices(() => {
-      if (!scope.resources.disposed) pumpAll();
-    }, name);
-    unwatch = scope.resources.trackWithdrawal(() => {
-      off();
-      pumpAll();
-    }, `watch:${name}`);
-  };
-
   const follow = (attach: Follower['attach'], overlap: boolean): (() => void) => {
     if (scope.resources.refuses(`${name} 的跟随`)) return () => {};
-    const follower: Follower = { attach, overlap, busy: false, attaching: false, cancelled: false };
+    const follower: Follower = { attach, overlap, busy: false };
     followers.add(follower);
     // 归属表的条目是本激活对外可见的能力，关闭时与原语在同一步里同步撤掉，不等下游交接
     if (overlap) owned.add(scope.resources.onCut(() => pump(follower)));
-    if (!unwatch) subscribe();
+    // 选择可能变化时让全部跟随者收敛（pump 自己去重）。本激活被定下要关之后的服务变更不触发清理，由撤回段统一清理
+    if (!unwatch) {
+      const off = scope.watchServices(() => {
+        if (!scope.resources.disposed) pumpAll();
+      }, name);
+      unwatch = scope.resources.trackWithdrawal(() => {
+        off();
+        pumpAll();
+      }, `watch:${name}`);
+    }
     pump(follower);
     return () => {
-      if (follower.cancelled) return;
-      follower.cancelled = true;
-      followers.delete(follower);
-      pump(follower);
+      if (followers.delete(follower)) pump(follower);
     };
   };
 
