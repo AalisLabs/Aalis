@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   type AttachmentScopeDeps,
-  attachmentInRange,
+  attachmentForOwner,
   attachmentInScope,
   attachmentRef,
   attachmentScopeOf,
@@ -33,8 +33,8 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 附件判据（api-media 的 attachmentInScope）只认会话附件目录（`attachments:/<会话目录>/`）里的：按目录名反查会话（按大小写折叠比，
 // 候选取并集），都在本会话树里的与调用所在会话历史里系统记下的能取、没有要判的会话，本会话树以外的候选（含与本会话树撞名的）
 // 交还给调用方判（第一方的 attachmentScopeOf 换成会话管理的取用判定，交给工具调用上下文的 approveFor）；不在会话附件目录下的
-// 一律不能取，历史里记过的也一样（本机文件用真实路径，经触及判，见 media-local-files）。签发下载句柄的 attachmentInRange 不读
-// 历史，本会话树以外的都要在取用范围内。取用规则本身由会话管理的参数化表钉住（session-access-rule），这里只看分流。会话表与
+// 一律不能取，历史里记过的也一样（本机文件用真实路径，经触及判，见 media-local-files）。签发下载句柄的 attachmentForOwner 不读
+// 历史，界面的读者是 owner：本会话树以外的判得出来历就签，不看在不在范围内。取用规则本身由会话管理的参数化表钉住（session-access-rule），这里只看分流。会话表与
 // 历史都是内存替身；写入一节用真的会话附件服务（会话管理提供，存储是内存替身）写，断言判据接受它交回的地址，是会话目录名的
 // 唯一守卫；另核绘图与媒体识别经它写、记下各自的来历。
 // ════════════════════════════════════════════════════════════
@@ -317,7 +317,7 @@ describe('调用所在会话历史里系统记下的引用', () => {
   });
 });
 
-describe('签发下载句柄的判据（attachmentInRange）', () => {
+describe('签发下载句柄的判据（attachmentForOwner）', () => {
   /** 会话管理的选择：取用判定按 verdicts 给（没列的会话判不出），记下问过的 */
   function manager(verdicts: Record<string, AccessVerdict> = {}) {
     const asked: string[][] = [];
@@ -336,27 +336,29 @@ describe('签发下载句柄的判据（attachmentInRange）', () => {
   it('本会话树的签发，不问取用判定', () => {
     const { asked, selection } = manager();
     for (const dir of [GROUP_DIR, sessionDirName(CHILD), sessionDirName(GRANDCHILD)])
-      expect(attachmentInRange(`attachments:/${dir}/${FILE}`, GROUP, selection), dir).toBe(true);
-    expect(attachmentInRange(`attachments:/${GROUP_DIR}/${FILE}`, GRANDCHILD, selection)).toBe(true);
+      expect(attachmentForOwner(`attachments:/${dir}/${FILE}`, GROUP, selection), dir).toBe(true);
+    expect(attachmentForOwner(`attachments:/${GROUP_DIR}/${FILE}`, GRANDCHILD, selection)).toBe(true);
     expect(asked).toEqual([]);
   });
 
-  it('别的会话的：取用判定在范围内才签发，范围外与判不出的不签', () => {
+  it('别的会话的：判得出来历的签发，范围内外一样；判不出的不签', () => {
     const target = `attachments:/${OTHER_DIR}/${FILE}`;
-    expect(attachmentInRange(target, GROUP, manager({ [OTHER_GROUP]: inRange }).selection)).toBe(true);
-    expect(attachmentInRange(target, GROUP, manager({ [OTHER_GROUP]: outOfRange }).selection)).toBe(false);
+    expect(attachmentForOwner(target, GROUP, manager({ [OTHER_GROUP]: inRange }).selection)).toBe(true);
+    expect(attachmentForOwner(target, GROUP, manager({ [OTHER_GROUP]: outOfRange }).selection)).toBe(true);
     const { asked, selection } = manager();
-    expect(attachmentInRange(target, GROUP, selection)).toBe(false);
+    expect(attachmentForOwner(target, GROUP, selection)).toBe(false);
     expect(asked).toEqual([[GROUP, OTHER_GROUP]]);
   });
 
-  it('目录名撞车：本会话树以外撞上的每个会话都要在范围内', () => {
+  it('目录名撞车：本会话树以外撞上的每个会话都要判得出来历', () => {
     const [passing, refused] = SAME_DIR;
     const target = `attachments:/${sessionDirName(passing)}/${FILE}`;
-    expect(attachmentInRange(target, GROUP, manager({ [passing]: inRange }).selection)).toBe(false);
-    expect(attachmentInRange(target, GROUP, manager({ [passing]: inRange, [refused]: inRange }).selection)).toBe(true);
-    expect(attachmentInRange(target, passing, manager({ [refused]: outOfRange }).selection)).toBe(false);
-    expect(attachmentInRange(target, passing, manager({ [refused]: inRange }).selection)).toBe(true);
+    expect(attachmentForOwner(target, GROUP, manager({ [passing]: inRange }).selection)).toBe(false);
+    expect(attachmentForOwner(target, GROUP, manager({ [passing]: inRange, [refused]: outOfRange }).selection)).toBe(
+      true,
+    );
+    expect(attachmentForOwner(target, passing, manager().selection)).toBe(false);
+    expect(attachmentForOwner(target, passing, manager({ [refused]: outOfRange }).selection)).toBe(true);
   });
 
   it.each([
@@ -365,14 +367,14 @@ describe('签发下载句柄的判据（attachmentInRange）', () => {
     ['目录名反查不到会话', `attachments:/onebot_10000_group_29999/${FILE}`],
     ['网址', 'https://example.invalid/a.png'],
   ])('%s：不签', (_label, target) => {
-    expect(attachmentInRange(target, GROUP, manager({ [OTHER_GROUP]: inRange }).selection)).toBe(false);
+    expect(attachmentForOwner(target, GROUP, manager({ [OTHER_GROUP]: inRange }).selection)).toBe(false);
   });
 
   it('会话管理不在：只签调用所在会话自己的目录', () => {
     const absent = { present: false, use: undefined as never };
-    expect(attachmentInRange(`attachments:/${GROUP_DIR}/${FILE}`, GROUP, absent)).toBe(true);
-    expect(attachmentInRange(`attachments:/${GROUP_DIR}/${FILE}`, CHILD, absent)).toBe(false);
-    expect(attachmentInRange(`attachments:/${OTHER_DIR}/${FILE}`, GROUP, absent)).toBe(false);
+    expect(attachmentForOwner(`attachments:/${GROUP_DIR}/${FILE}`, GROUP, absent)).toBe(true);
+    expect(attachmentForOwner(`attachments:/${GROUP_DIR}/${FILE}`, CHILD, absent)).toBe(false);
+    expect(attachmentForOwner(`attachments:/${OTHER_DIR}/${FILE}`, GROUP, absent)).toBe(false);
   });
 });
 

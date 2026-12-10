@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { authority, type Judgment } from '../../packages/api-authority/src/index.js';
+import { authority, type Judgment, type Threshold, type TurnPeople } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { sessionDirName } from '../../packages/api-media/src/index.js';
@@ -105,7 +105,12 @@ async function setup(sessionScoped: string[] = []) {
       definePlugin({
         name: 'zz-authority',
         uses: { provide },
-        apply: ({ provide }) => void provide.use(authority, { isOwner } as never),
+        apply: ({ provide }) =>
+          void provide.use(authority, {
+            isOwner,
+            meetsLevel: (people: TurnPeople, threshold: Threshold) =>
+              threshold === 'owner' && people.length > 0 && people.every(p => isOwner(p.platform, p.userId)),
+          } as never),
       }),
     ],
     plugins: [imageSenderPlugin],
@@ -257,15 +262,14 @@ describe('send_attachment 与 analyze_image 按会话管理的取用规则', () 
 describe('她回复里存储地址的标记', () => {
   const markup = `一<image url="${imageOf(G2)}"/>二<image url="${imageOf(PB)}"/>三<image url="${imageOf(X1)}"/>四<image url="${LOCAL}"/>`;
 
-  it('群里：同平台别的群与私聊（在会话表里）的转成附件；别的平台的与不在会话附件目录下的不转，留在正文里', async () => {
+  it('群里没有人的一轮：同平台别的群的转成附件；私聊里的（主人是对端）、别的平台的与不在会话附件目录下的不转，留在正文里', async () => {
     const { dispatch } = await setup();
     const message: OutgoingMessage = { sessionId: G1, source: 'agent', markup: true, content: markup };
     await dispatch(message);
-    expect(message.attachments).toEqual([
-      { kind: 'image', data: imageOf(G2) },
-      { kind: 'image', data: imageOf(PB) },
-    ]);
-    expect(message.content).toBe(`一二三<image url="${imageOf(X1)}"/>四<image url="${LOCAL}"/>`);
+    expect(message.attachments).toEqual([{ kind: 'image', data: imageOf(G2) }]);
+    expect(message.content).toBe(
+      `一二<image url="${imageOf(PB)}"/>三<image url="${imageOf(X1)}"/>四<image url="${LOCAL}"/>`,
+    );
   });
 
   it('受众只有 owner 的会话里空闲开话题那一轮（没有人的一轮）：同平台别的群的照转', async () => {
@@ -284,6 +288,15 @@ describe('她回复里存储地址的标记：别的会话的按出站的目标�
     userId: who.userId,
   });
   const tag = (uri: string) => `<image url="${uri}"/>`;
+
+  it('按这一轮的人判：私聊里的只对私聊的对端本人转；owner 的一轮范围外的也转', async () => {
+    const { replyIn } = await setup();
+    const B = { platform: 'onebot', userId: '30002' };
+    expect(await replyIn([said(G1, A)], tag(imageOf(PB)))).toEqual([]);
+    expect(await replyIn([said(G1, B)], tag(imageOf(PB)))).toEqual([imageOf(PB)]);
+    expect(await replyIn([said(G1, A)], tag(imageOf(X1)))).toEqual([]);
+    expect(await replyIn([said(G1, OWNER)], tag(imageOf(X1)))).toEqual([imageOf(X1)]);
+  });
 
   it('范围按出站的目标会话判：带着这一轮的回合 id 发往别的会话的，那个会话自己的媒体照转', async () => {
     const { replyIn } = await setup();

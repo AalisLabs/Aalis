@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { Judgment } from '../../packages/api-authority/src/index.js';
+import type { Judgment, OriginTurn } from '../../packages/api-authority/src/index.js';
 import { sessionDirName } from '../../packages/api-media/src/index.js';
 import { ACCESS_UNKNOWN } from '../../packages/api-session-manager/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
@@ -27,8 +27,8 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 取文件（file_take）：把会话里收到的文件（会话附件）取进本机，写到给的路径（绝对，或相对当前目录），目标已存在时不覆盖。
-// 按一次本地写入判（判写进去的位置，读出来的那一头不算）。文件先过附件判据：本会话树的照取；别的会话的在这一轮的取用范围内
-// 才取、按普通门槛（不算在范围内），不在的直接拒、不出卡；不在会话附件目录下的谁都取不了。
+// 按一次本地写入判（判写进去的位置，读出来的那一头不算）。文件先过附件判据：本会话树的照取；别的会话的对这一轮的人在范围内
+// 或这一轮是 owner 才取、按普通门槛（不算在范围内），别的直接拒、不出卡；不在会话附件目录下的谁都取不了。
 // 起真的触及、本地存储、会话管理与权限；工具表是记下登记的替身，处理函数直接调，取用判定由用例给（记下每次交来的判定）。
 // ════════════════════════════════════════════════════════════
 
@@ -36,7 +36,7 @@ const GROUP = 'onebot:10000:group:20001';
 const PDF = Buffer.from('%PDF-1.4\n<占位>\n');
 const OUT_OF_SCOPE =
   '这个引用不在这一轮能取的范围里：只认会话里收到的文件（工具结果或历史里的 ref），认不出是哪个会话的也不能取';
-const NOT_IN_RANGE = '这个文件是别的会话收到的，不在这个会话的取用范围里，不能取进本机';
+const NOT_IN_RANGE = '这个文件是别的会话收到的，对这一轮的人不在这个会话能读到的范围里，不能取进本机';
 
 let dirs: ReachDirs;
 let savedHome: string | undefined;
@@ -55,6 +55,15 @@ afterEach(async () => {
 });
 
 type Spec = Omit<RegisteredTool, 'pluginName'>;
+
+/** 一个群成员（不是 owner）在会话里发来的一轮 */
+const memberTurn = (sessionId: string): OriginTurn => ({
+  sessionId,
+  platform: 'onebot',
+  userId: '30001',
+  people: [{ platform: 'onebot', userId: '30001' }],
+  inbound: {},
+});
 
 /** 会话收到的文件：它的会话附件目录里的一份的存储地址 */
 const received = (sessionId: string, name = 'r.pdf') => `attachments:/${sessionDirName(sessionId)}/${name}`;
@@ -84,11 +93,12 @@ async function start() {
   const settings = app.bind({ sessionSettings }).sessionSettings.use;
   const cards: Judgment[][] = [];
   let grant = false;
-  const take = async (args: Record<string, unknown>) => {
+  /** turn 缺省是 owner 在会话里亲手发来的一轮 */
+  const take = async (args: Record<string, unknown>, turn: OriginTurn = ownerTurn(session)) => {
     const tool = registered.get('file_take');
     if (!tool) throw new Error('没有登记 file_take');
     const out = await tool.handler(args, {
-      ...ownerTurn(session),
+      ...turn,
       approveFor: async judgments => {
         cards.push([...judgments]);
         const asked = judgments.find(each => each.ok && each.ask !== undefined);
@@ -160,9 +170,11 @@ describe('取文件', () => {
     expect(existsSync(join(project, 'off.pdf'))).toBe(false);
   });
 
-  it('别的会话收到的：在取用范围内的按普通门槛（不算在范围内），与写的判定在一张卡上；不在范围内的直接拒，不出卡', async () => {
-    const { project, other, cards, take, readScope } = await start();
-    await readScope(['webui:private']);
+  it('别的会话收到的：对这一轮的人在范围内的或 owner 才取，按普通门槛（不算在范围内），与写的判定在一张卡上；别的直接拒，不出卡', async () => {
+    const { project, session, other, cards, take, readScope } = await start();
+    await readScope([]);
+    const member = memberTurn(session);
+    // owner 取得到判得出来历的任何会话的：owner 的 WebUI 会话、读范围外的群
     expect(await take({ ref: received(other), path: 'w.pdf' })).toMatchObject({ ok: true });
     expect(cards).toEqual([
       [
@@ -170,9 +182,21 @@ describe('取文件', () => {
         { ok: true, inRange: true },
       ],
     ]);
-    expect(await take({ ref: received(GROUP), path: 'g.pdf' })).toEqual({ error: NOT_IN_RANGE });
-    expect(cards).toHaveLength(1);
-    expect(existsSync(join(project, 'g.pdf'))).toBe(false);
+    expect(await take({ ref: received(GROUP), path: 'g.pdf' })).toMatchObject({ ok: true });
+    expect(cards).toHaveLength(2);
+    // 别人：owner 的会话（主人是 owner）与读范围外的群直接拒
+    expect(await take({ ref: received(other), path: 'w2.pdf' }, member)).toEqual({ error: NOT_IN_RANGE });
+    expect(await take({ ref: received(GROUP), path: 'g2.pdf' }, member)).toEqual({ error: NOT_IN_RANGE });
+    expect(cards).toHaveLength(2);
+    expect(existsSync(join(project, 'g2.pdf'))).toBe(false);
+    // 读范围勾上 QQ 的群：群对他在范围内
+    await readScope(['onebot:group']);
+    expect(await take({ ref: received(GROUP), path: 'g2.pdf' }, member)).toMatchObject({ ok: true });
+    expect(cards).toHaveLength(3);
+    // 读范围是全部也一样：有主人的只算主人本人，owner 的会话对他不在范围内
+    await readScope(['*']);
+    expect(await take({ ref: received(other), path: 'w3.pdf' }, member)).toEqual({ error: NOT_IN_RANGE });
+    expect(cards).toHaveLength(3);
   });
 
   it('调用所在会话历史里系统记下的引用照取，别的会话的也一样；判不出来历的会话的拒，回原因', async () => {

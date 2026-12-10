@@ -140,7 +140,7 @@ describe('寻址', () => {
     expect(notice?.content).toBe(`general-2（${second}）这一轮回复了：\n<兄弟的回复>`);
   });
 
-  it('别的根会话：按名字找取用范围内的；重名回错误只说有几个；找不到、发给自己回错误', async () => {
+  it('别的根会话：按名字找列得出的；重名回错误只说有几个；找不到、发给自己回错误', async () => {
     const { hub, send, sent } = await setup({ rooms: { [ROOM]: '群', [ROOM_B]: '群二', [ROOM_C]: '群二' } });
     expect((await send({ to: '群二' })).error).toBe('叫 群二 的会话有 2 个，请用 id：先用 session_list 看');
     expect(await send({ to: ROOM_B })).toEqual({ sent: true, to: ROOM_B });
@@ -148,6 +148,14 @@ describe('寻址', () => {
     expect((await send({ to: ROOM })).error).toBe('不能发给自己');
     expect(sent().map(message => message.sessionId)).toEqual([ROOM_B]);
     expect(hub.sm.getSession(ROOM_B)?.name).toBe('群二');
+  });
+
+  it('按名字找按这一轮的人：一对一私聊只有对端本人找得到', async () => {
+    const PB = 'onebot:10000:private:30002';
+    const { send } = await setup({ rooms: { [ROOM]: '群', [PB]: '<B 的私聊>' } });
+    expect((await send({ to: '<B 的私聊>' })).error).toContain('找不到会话');
+    const B = { platform: 'onebot', userId: '30002' };
+    expect(await send({ to: '<B 的私聊>' }, { ...IN_TURN, ...B })).toEqual({ sent: true, to: PB });
   });
 
   it('别的树里的子代理不能直接寻址：按 id、按名字都找不到', async () => {

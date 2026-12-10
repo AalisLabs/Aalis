@@ -102,6 +102,8 @@ beforeEach(() => {
     storage: { ...deps.storage, stat: async () => ({ size: 3 }), readFile: async () => Buffer.from('PDF') } as never,
     received: { sessionManager: { present: false } as never, history: async () => [] },
     maxWriteSize: 10485760,
+    // 只取调用所在会话的，用不到这一轮是不是 owner
+    isOwner: () => false,
   });
   call = async (name, args) => JSON.parse((await tools[name].handler(args, { sessionId: 's1' } as never)) as string);
 });

@@ -1,4 +1,4 @@
-import { authority } from '@aalis/api-authority';
+import { authority, type TurnPeople } from '@aalis/api-authority';
 import { commands } from '@aalis/api-commands';
 import { memory } from '@aalis/api-memory';
 import { network } from '@aalis/api-network';
@@ -96,6 +96,8 @@ function registerSystemToolset(caps: Caps): void {
   const cfg = parseConfig(configSchema, caps.config.use, logger.use);
   // 碰本机的工具（文件工具、cd、cwd、exec 与下载）共用：触及、写当前目录的会话管理与本机文件视图
   const local = { reach: caps.reach.use, sessions: caps.sessionManager.use, storage: caps.storage.use };
+  /** 这一轮的人是不是都是 owner；权限服务不在时不是 */
+  const isOwner = (people: TurnPeople) => caps.authority.present && caps.authority.use.meetsLevel(people, 'owner');
 
   const systemTools = withToolGroups(tools.use, ['system']);
 
@@ -129,6 +131,7 @@ function registerSystemToolset(caps: Caps): void {
     registerFileTools(systemTools, { ...cfg.file, ...local });
     registerFileTake(systemTools, {
       ...local,
+      isOwner,
       received: { sessionManager: caps.sessionManager, history: recentHistory },
       maxWriteSize: cfg.file.maxWriteSize,
     });
@@ -157,7 +160,7 @@ function registerSystemToolset(caps: Caps): void {
     reach: caps.reach.use,
     proc: caps.process.use,
     sandbox: caps.sandbox,
-    isOwner: people => caps.authority.present && caps.authority.use.meetsLevel(people, 'owner'),
+    isOwner,
   });
 
   logger.use.info('机器交互工具插件已启动');

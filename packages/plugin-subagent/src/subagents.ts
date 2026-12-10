@@ -3,7 +3,7 @@
 // ============================================================
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { type OriginTurn, originTurnOf } from '@aalis/api-authority';
+import { type OriginTurn, originTurnOf, type TurnPeople, withinScope } from '@aalis/api-authority';
 import type { ModelRef } from '@aalis/api-llm';
 import {
   accessOf,
@@ -199,7 +199,7 @@ function directChild(sm: SessionManagerService, id: string, sessionId: string): 
  */
 export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, onRunSpent: (runId: string) => void) {
   const { tools, events, hooks, logger, sessionManager, agent, sessionSettings, gateway, backgroundTasks } = caps;
-  const { lifecycle, contributions } = caps;
+  const { lifecycle, contributions, authority } = caps;
 
   /** 各会话在飞的回合数（所有会话，按 agent:turn:before 记） */
   const inflight = new Map<string, number>();
@@ -864,13 +864,17 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     return root ? [root, ...descendantsOf(sm, root.id)] : [];
   }
 
-  /** 列得出的会话：调用所在会话树里的全部会话，加取用判定判得出、在范围内的别的根会话 */
-  function listable(sm: SessionManagerService, sessionId: string): SessionInfo[] {
+  /**
+   * 列得出的会话：调用所在会话树里的全部会话，加取用判定判得出来历、对这一轮的人在范围内（api-authority 的 withinScope）的别的根
+   * 会话；这一轮是 owner 时判得出来历的都列。权限服务不在时没有人是 owner
+   */
+  function listable(sm: SessionManagerService, sessionId: string, people: TurnPeople): SessionInfo[] {
     const tree = treeOf(sm, sessionId);
+    const owner = authority.present && authority.use.meetsLevel(people, 'owner');
     const others = sm.listSessions({ parentId: null }).filter(root => {
       if (root.id === tree[0]?.id) return false;
       const verdict = accessOf(sessionManager, sessionId, root.id, 'read');
-      return verdict.ok && verdict.inRange;
+      return verdict.ok && (owner || withinScope(people, verdict));
     });
     return [...tree, ...others];
   }
@@ -880,13 +884,13 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
    * 才是它。找不到、重名、是自己时回给模型的话。这时还没交取用判定、没过门槛：重名时只说有几个，不列它们，列表由 session_list 按
    * 它的门槛给
    */
-  function resolve(sm: SessionManagerService, to: string, sessionId: string): SessionInfo | string {
+  function resolve(sm: SessionManagerService, to: string, sessionId: string, people: TurnPeople): SessionInfo | string {
     const tree = treeOf(sm, sessionId);
     const byId = sm.getSession(to);
     const matches =
       byId && (byId.parentId === undefined || tree.some(s => s.id === byId.id))
         ? [byId]
-        : listable(sm, sessionId).filter(s => nameOf(s) === to);
+        : listable(sm, sessionId, people).filter(s => nameOf(s) === to);
     if (matches.length > 1) return failed(`叫 ${to} 的会话有 ${matches.length} 个，请用 id：先用 session_list 看`);
     const [target] = matches;
     if (!target) return failed(`找不到会话 ${to}：用 session_list 看能发给哪些会话`);
@@ -896,14 +900,14 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
 
   tools.use.register({
     groups: ['subagent'],
-    // 只列取用范围内的、不带内容：2 级、不确认
+    // 只列对这一轮的人在范围内的（owner 列判得出来历的全部）、不带内容：2 级、不确认
     policy: { level: 2, confirm: false },
     definition: {
       type: 'function',
       function: {
         name: 'session_list',
         description: [
-          '列出能传话的会话：本会话树里的全部会话（父会话、子代理与它们再派出的），加取用范围内的别的根会话。',
+          '列出能传话的会话：本会话树里的全部会话（父会话、子代理与它们再派出的），加对这一轮的人在这个会话能读到的范围内的别的根会话。',
           '每项带 id、名字、种类（subagent 或 session）、在跑一轮还是空闲（busy、idle）与正在跑的工具；子代理另带父会话、类型与层数；self 是本会话。',
         ].join('\n'),
         parameters: { type: 'object', properties: {}, additionalProperties: false },
@@ -912,7 +916,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     handler: async (_args, callCtx) => {
       if (!sessionManager.present) return failed('session-manager 服务不可用');
       const sm = sessionManager.use;
-      const sessions = listable(sm, callCtx.sessionId).map(s => {
+      const sessions = listable(sm, callCtx.sessionId, callCtx.people).map(s => {
         const calls = running.get(s.id);
         const state = (inflight.get(s.id) ?? 0) > 0 ? 'busy' : 'idle';
         return {
@@ -961,7 +965,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       const sm = sessionManager.use;
       const text = String(args.message ?? '');
       if (!text.trim()) return failed('缺少要传的话');
-      const target = resolve(sm, String(args.to ?? '').trim(), callCtx.sessionId);
+      const target = resolve(sm, String(args.to ?? '').trim(), callCtx.sessionId, callCtx.people);
       if (typeof target === 'string') return target;
       const verdict = await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, target.id, 'read')]);
       if (!verdict.ok) return failed(toSource(verdict.reason));
@@ -1019,7 +1023,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       // 锚会话不跑回合：通知注入进去没人接（编排的 tool 节点在锚会话里调）
       const own = sm.getSession(callCtx.sessionId);
       if (own && recordOf(own).workflow !== undefined) return failed('编排的锚会话不收空闲通知');
-      const target = resolve(sm, String(args.to ?? '').trim(), callCtx.sessionId);
+      const target = resolve(sm, String(args.to ?? '').trim(), callCtx.sessionId, callCtx.people);
       if (typeof target === 'string') return target;
       const verdict = await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, target.id, 'read')]);
       if (!verdict.ok) return failed(toSource(verdict.reason));

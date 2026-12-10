@@ -9,12 +9,13 @@ import subagent from '../../packages/plugin-subagent/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import type { FromTurn } from '../../packages/schema-message/src/index.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
-import { SAME_PLATFORM_CONFIG, startSettings } from '../fixtures/session-settings.js';
+import { startSettings } from '../fixtures/session-settings.js';
 import { type SubagentHubOptions, startSubagentHub } from '../fixtures/subagent.js';
 import { type RequestDraft, toolRequest } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
-// session_list 列本会话树里的全部会话，加取用范围内的别的根会话（范围外与判不出来历的不列），带在跑一轮还是空闲、正在跑的工具，
+// session_list 列本会话树里的全部会话，加对这一轮的人在范围内的别的根会话（owner 列判得出来历的全部；判不出来历的谁都不列），
+// 带在跑一轮还是空闲、正在跑的工具，
 // 子代理另带父会话、类型与层数，不带内容。session_notify_idle：对方此刻空闲回 idle，否则订阅，对方空闲时向订阅的会话注入一条只说
 // 空闲了的通知（身份是订阅那一轮），一次性；订阅的或目标会话删了时撤。经真的工具注册表与权限守卫：两个按范围的工具交取用判定，
 // 范围外只限 owner。
@@ -40,8 +41,8 @@ async function setup(opts: SubagentHubOptions = {}) {
 }
 
 describe('session_list', () => {
-  it('列本会话树与取用范围内的根会话；范围外的、判不出来历的、别的树里的子代理不列', async () => {
-    const { hub, create } = await setup({ doc: { sessionConfig: SAME_PLATFORM_CONFIG } });
+  it('列本会话树与对这一轮的人在范围内的根会话；owner 的会话、判不出来历的、别的树里的子代理不列', async () => {
+    const { hub, create } = await setup();
     const child = await create();
     const grandchild = await create({ sessionId: child, platform: 'onebot', inbound: {}, turnId: 'tc' });
     await hub.sm.createSession({ name: '<网页会话>' }, { createdFrom: 'webui' });
@@ -205,6 +206,16 @@ describe('经工具注册表与权限守卫', () => {
       ).content;
     return { web, run };
   }
+
+  it('列会话按这一轮的人：2 级的人列不出 owner 的会话与读范围外的群，owner 都列得出', async () => {
+    const { web, run } = await guarded({
+      sessionConfig: { platforms: { onebot: { '@aalis/plugin-session-manager': { readScope: [] } } } },
+    });
+    const ids = async (who: { platform: string; userId: string }) =>
+      JSON.parse(await run('session_list', {}, who)).sessions.map((s: { id: string }) => s.id);
+    expect(await ids(L2)).toEqual([ROOM]);
+    expect(await ids(OWNER)).toEqual(expect.arrayContaining([ROOM, ROOM_B, web.id]));
+  });
 
   it('空闲通知：范围内 2 级能用，范围外只限 owner', async () => {
     const { web, run } = await guarded();

@@ -231,30 +231,36 @@ describe('会话条目里的文件句柄', () => {
     expect(fresh.snapshot.items, '历史里一样').toEqual(live.items());
   });
 
-  it('会话附件按会话判：本会话树（含子会话）的签发，别的会话的不在取用范围内不签发', async () => {
+  it('会话附件按会话判：本会话树（含子会话）的签发；别的会话的判得出来历就签（界面的读者是 owner），判不出的不签', async () => {
     const { sm, put, send, download, watch } = await setup();
-    const a = await sm.createSession({ name: 'A' });
+    const a = await sm.createSession({ name: 'A' }, { createdFrom: 'webui' });
     const child = await sm.createSession({ name: 'A-1', parentId: a.id });
-    const b = await sm.createSession({ name: 'B' });
+    const b = await sm.createSession({ name: 'B' }, { createdFrom: 'webui' });
+    // 按 id 兜底建档的空记录判不出来历
+    const c = await sm.createSession({ name: 'C' });
     const own = `${sessionAttachmentsUri(a.id)}/own.0123456789abcdef.txt`;
     const childs = `${sessionAttachmentsUri(child.id)}/child.0123456789abcdef.txt`;
     const others = `${sessionAttachmentsUri(b.id)}/other.0123456789abcdef.txt`;
+    const unknown = `${sessionAttachmentsUri(c.id)}/unknown.0123456789abcdef.txt`;
     put(own, 'zz-own');
     put(childs, 'zz-child');
     put(others, 'zz-other');
+    put(unknown, 'zz-unknown');
     const live = await watch(a.id);
 
     await send(a.id, [
       { kind: 'file', data: own, name: 'own.txt' },
       { kind: 'file', data: childs, name: 'child.txt' },
       { kind: 'file', data: others, name: 'other.txt' },
+      { kind: 'file', data: unknown, name: 'unknown.txt' },
     ]);
-    await vi.waitFor(() => expect(live.items()).toHaveLength(3));
-    const [mine, fromChild, foreign] = live.items();
+    await vi.waitFor(() => expect(live.items()).toHaveLength(4));
+    const [mine, fromChild, foreign, unfiled] = live.items();
     expect(await (await download(a.id, handleOf(mine))).text()).toBe('zz-own');
     expect(await (await download(a.id, handleOf(fromChild))).text()).toBe('zz-child');
-    expect(foreign).toMatchObject({ attachments: [{ kind: 'file', name: 'other.txt' }] });
-    expect(foreign?.kind === 'agent-message' && foreign.attachments[0]).not.toHaveProperty('src');
+    expect(await (await download(a.id, handleOf(foreign))).text()).toBe('zz-other');
+    expect(unfiled).toMatchObject({ attachments: [{ kind: 'file', name: 'unknown.txt' }] });
+    expect(unfiled?.kind === 'agent-message' && unfiled.attachments[0]).not.toHaveProperty('src');
   });
 
   it('data URL 的文件：存档只记名字，历史里是「[文件] 名称」的通知，没有它的内容；网址的文件不签句柄，直接给网址', async () => {
