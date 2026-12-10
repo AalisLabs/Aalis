@@ -1,4 +1,4 @@
-import type { PluginManagerService, PluginStatusEntry } from '../types/index.js';
+import type { PluginManagerService, PluginStatusEntry } from '../types/app.js';
 import type { PluginEntry } from '../types/plugin.js';
 
 import { cloneConfigObject, ownConfigObject } from '../infrastructure/config-values.js';

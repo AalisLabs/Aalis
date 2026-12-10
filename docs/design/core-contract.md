@@ -145,7 +145,7 @@ core 源码按职责分目录；各条里的「依赖」「引用」写的是允
 - **服务装配** `composition/`：`descriptors` 保存服务描述符、类型推导与依赖提取；`binding` 保存选择层、活句柄、资源口、不可用错误与 `follow` / `watch` / `registrar`；`core-services` 定义内置五项的描述符与提供者；其余包含 runtime 接线与 plugin-definition。依赖基础设施、原语、kernel 与基础词汇，不 import 编排层。
 - **插件编排** `orchestration/`（app、activation、activation-host、closing、plugin、plugin-activation、host-services）：创建激活、经根激活登记内置服务、启动、调度、关闭的先后，以及管理服务描述符。最上层，其下各层与 `types/` 的文件都可引用。
 
-src 根只留 `index.ts`。`types/` 按种类存放词汇；`types/app.ts`、`types/plugin.ts` 是编排层的词汇，类型 barrel 会带出它们：下层不得引用这两份与 barrel。基础词汇文件只相互引用。
+src 根只留 `index.ts`。`types/` 按种类存放词汇；`types/app.ts`、`types/plugin.ts` 是编排层的词汇：下层不得引用这两份。基础词汇文件只相互引用。
 
 文件内 import 与包根导出按分层组织，Biome 的 organizeImports 分组与目录保持一致。同一模块既导值又导类型时使用内联 `type`；全部为类型时使用 `export type {}`。
 

@@ -23,9 +23,8 @@ import { runTscProbe } from '../helpers/tsc-probe.js';
 // 检查的是源文件**直接** import 说明符，由 TypeScript 语法树取出（import / export-from / 副作用 import /
 // `import x = require()` / 内联 `import('...')` 类型 / 字面量动态 import），按**解析后的真实路径**判层——
 // 只比文件名的话，目录移动后这条会什么都查不出却照样通过；用正则取说明符会被注释、字符串和转义骗过。
-// types/ 按种类存放类型词汇：app.ts、plugin.ts 是编排层词汇，index.ts barrel 会把它们一并带出，
-// 下层三者都不得引用；其余为基础词汇文件，只许互相引用。下层与基础词汇文件守同一条规则，
-// 故只查直接 import 即可，不必另算传递闭包。
+// types/ 按种类存放类型词汇：app.ts、plugin.ts 是编排层词汇，下层不得引用；其余为基础词汇文件，只许互相引用。
+// 下层与基础词汇文件守同一条规则，故只查直接 import 即可，不必另算传递闭包。
 // ════════════════════════════════════════════════════════════
 
 const SRC_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../packages/core/src');
@@ -37,8 +36,8 @@ type Layer = (typeof LAYERS)[number];
 /** src 根目录只许 barrel */
 const ROOT_FILES = ['index.ts'];
 
-/** types/ 里下层不得引用的文件：编排层词汇，以及会把它们一并带出的 barrel；其余为基础词汇 */
-const UPPER_TYPES = new Set(['types/app.ts', 'types/plugin.ts', 'types/index.ts']);
+/** types/ 里下层不得引用的文件：编排层词汇；其余为基础词汇 */
+const UPPER_TYPES = new Set(['types/app.ts', 'types/plugin.ts']);
 
 interface Parsed {
   /** 字面量的模块说明符，逐条记录，类型导入与值导入都算 */
@@ -169,7 +168,9 @@ describe('core 内部分层（目录即层，依赖只许向下）', () => {
 
   it('包根只从这几个模块再导出：别的模块都是内部实现，类型也不经包根带出', () => {
     expect(parse(join(SRC_DIR, 'index.ts')).specifiers).toEqual([
-      './types/index.js',
+      './types/app.js',
+      './types/failure.js',
+      './types/plugin.js',
       './primitives/services.js',
       './infrastructure/logger.js',
       './composition/core-services.js',
