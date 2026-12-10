@@ -318,10 +318,13 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
 
   /**
    * 去掉 leaving（不给就是没有谁要走）与已定下要关的提供者之后，该服务是否已无人提供。已定下要关的不算在：只剩它时使用方
-   * 不一起定下的话，提供者不会等它，它清理时服务已全部撤下；也不靠它起新的激活
+   * 不一起定下的话，提供者不会等它，它清理时服务已全部撤下；也不靠它起新的激活。容器里的条目都出自仍在册的激活（撤回先于除名）
    */
   #lost(name: string, leaving?: { has(owner: symbol): boolean }): boolean {
-    return !this.#host.runtime.services.survives(name, owner => leaving?.has(owner) || this.#host.closing(owner));
+    return !this.#host.runtime.services.survives(
+      name,
+      owner => leaving?.has(owner) || this.#host.owners.get(owner)!.resources.disposed,
+    );
   }
 
   /**

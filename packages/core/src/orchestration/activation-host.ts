@@ -119,9 +119,4 @@ export class ActivationHost {
     for (const { key, descriptor, required } of deps) caps[key] = createSelection(binding, descriptor, required);
     return caps as BoundOf<U>;
   }
-
-  /** 该归属的激活已被定下要关（容器里的条目都出自仍在册的激活：撤回先于除名） */
-  closing(owner: symbol): boolean {
-    return this.owners.get(owner)!.resources.disposed;
-  }
 }
