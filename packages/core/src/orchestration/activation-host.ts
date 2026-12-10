@@ -68,13 +68,13 @@ export class ActivationHost {
 
   /**
    * 插件激活：位次是它的 id。日志器由调用方备好，这里不执行外来代码。closed 在它关完的那一刻同步调用：
-   * 这时它已除名，等它的激活已得知
+   * 这时它已除名，等它的激活已得知；progressed 见 Activation.progressed
    */
-  create(id: string, logger: Logger, closed: () => void): Activation {
-    return this.#make(id, logger, id, closed);
+  create(id: string, logger: Logger, closed: () => void, progressed: () => void): Activation {
+    return this.#make(id, logger, id, closed, progressed);
   }
 
-  #make(id: string, logger: Logger, seat: string, closed?: () => void): Activation {
+  #make(id: string, logger: Logger, seat: string, closed?: () => void, progressed?: () => void): Activation {
     const owner = Symbol(id);
     const runtime = this.runtime;
     let removed: string[] = [];
@@ -96,7 +96,7 @@ export class ActivationHost {
     resources.onCut(() => {
       removed = runtime.services.unregisterByOwner(owner);
     });
-    const activation = new Activation(id, owner, logger, resources, seat);
+    const activation = new Activation(id, owner, logger, resources, seat, progressed);
     this.owners.set(owner, activation);
     return activation;
   }

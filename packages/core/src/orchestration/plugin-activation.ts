@@ -76,8 +76,7 @@ export async function activatePlugin(entry: PluginRecord, deps: ActivationDeps):
 
   // 建激活记录与挂记录在同一个同步段里做完，中间不执行外来代码：之后的外来代码（拷配置时的陷阱、装配函数、apply）
   // 里发起的管理动作，拿下的都是挂好的这次激活，下方照常让位
-  const activation = host.create(entry.instanceId, entry.logger, () => deps.released(entry));
-  activation.progressed = deps.progressed;
+  const activation = host.create(entry.instanceId, entry.logger, () => deps.released(entry), deps.progressed);
   entry.activation = activation;
   try {
     // 配置每次激活一份：插件改它只影响本次激活，碰不到注册表与下一次激活。按引用透传的叶子此刻可能

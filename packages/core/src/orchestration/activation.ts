@@ -44,15 +44,16 @@ export class Activation {
   });
   /** 挂在本激活所提供服务上的边：开始关时据此让它们交接 */
   readonly #inbound = new Set<Edge>();
-  /** 被定下要关之后边少了一条时调用：开始关之后在等的就是这些边（见 {@link waitingFor}）。插件激活的由插件管理器接上，根激活不接 */
-  progressed?: () => void;
+  /** 被定下要关之后边少了一条时调用：开始关之后在等的就是这些边（见 {@link waitingFor}）。插件激活的由插件管理器给，根激活没有 */
+  readonly progressed?: () => void;
 
-  constructor(id: string, owner: symbol, logger: Logger, resources: Resources, seat: string) {
+  constructor(id: string, owner: symbol, logger: Logger, resources: Resources, seat: string, progressed?: () => void) {
     this.id = id;
     this.owner = owner;
     this.seat = seat;
     this.logger = logger;
     this.resources = resources;
+    this.progressed = progressed;
   }
 
   /** 登记一条挂在本激活服务上的跟随边；释放时带上撤回的落定，边留到落定为止 */

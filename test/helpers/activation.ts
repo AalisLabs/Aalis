@@ -25,7 +25,12 @@ export async function closeActivations(host: ActivationHost, ...batch: Activatio
 
 /** 建一个插件激活：日志器按 id 从根派生，关完时不另做什么 */
 export function spawnActivation(host: ActivationHost, id: string): Activation {
-  return host.create(id, host.root.logger.child(id), () => {});
+  return host.create(
+    id,
+    host.root.logger.child(id),
+    () => {},
+    () => {},
+  );
 }
 
 export function createActivationFixture(options: { id?: string; logger?: Logger } = {}) {
