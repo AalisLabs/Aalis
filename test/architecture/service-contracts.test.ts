@@ -27,9 +27,12 @@ const PACKAGES = join(ROOT, 'packages');
 
 /**
  * 服务名不是字面量的 defineService 只允许出现在这里：文件 → 包装函数名。
- * core 的五项内置服务经同文件的 `builtin('<名>')` 定义，包装函数的字面量实参视同 defineService。
+ * core 的五项内置服务与插件管理服务经 `builtin('<名>')` 定义，包装函数的字面量实参视同 defineService。
  */
-const NAME_WRAPPERS = new Map([['packages/core/src/composition/core-services.ts', 'builtin']]);
+const NAME_WRAPPERS = new Map([
+  ['packages/core/src/composition/core-services.ts', 'builtin'],
+  ['packages/core/src/orchestration/host-services.ts', 'builtin'],
+]);
 
 /** 发布依赖里允许出现的插件实现包：`<依赖方目录> → <被依赖包名>` → 理由。新增必须写理由。 */
 const ALLOWED_PLUGIN_DEPS = new Map<string, string>();

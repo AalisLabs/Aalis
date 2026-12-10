@@ -43,7 +43,7 @@ interface CoreCaller {
 }
 
 /** 内置服务的描述符：提供者是「身份 → 门面」，bind 以本资源口的身份取门面 */
-function builtin<B>(name: string): ServiceDescriptor<(identity: symbol) => B, B> {
+export function builtin<B>(name: string): ServiceDescriptor<(identity: symbol) => B, B> {
   return defineService<(identity: symbol) => B, B>(name, port => port.provider(port.identity));
 }
 
