@@ -110,6 +110,15 @@ describe('加载链信号', () => {
     expect(warns.some(w => w.includes('libish') && w.includes('缺 "aalis-plugin"'))).toBe(true);
   });
 
+  it('discover：optionalDependencies 里的插件也收', async () => {
+    writeFileSync(
+      join(proj, 'package.json'),
+      JSON.stringify({ name: 'proj', optionalDependencies: { 'plugin-default': '1.0.0' } }),
+    );
+    const found = await createNodeModulesPluginLoader(proj).discover(loaderLogger);
+    expect(found.map(d => d.name)).toEqual(['plugin-default']);
+  });
+
   it('discover：依赖名与包清单的 name 不同（按别名安装）时，取包清单的 name', async () => {
     writeFileSync(
       join(proj, 'package.json'),

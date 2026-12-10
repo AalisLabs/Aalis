@@ -265,6 +265,14 @@ describe('热扫描', () => {
     expect(app.plugins.getPlugin('rs-scan:late')?.state).toBe('active');
   });
 
+  it('core 拒收的（定义校验不过）不报进返回的名单，同一批里别的照常', async () => {
+    const w = world();
+    const refused = { name: 'zz-refused', uses: { x: {} }, apply() {} } as unknown as PluginDefinition;
+    const discovery = w.discovery(memoryLoader([refused, definePlugin({ name: 'zz-accepted', apply() {} })]));
+    expect(await discovery.rescan()).toEqual(['zz-accepted']);
+    expect(w.app.plugins.getPlugin('zz-refused')).toBeUndefined();
+  });
+
   it('插件在 apply 里触发热扫描不自锁', async () => {
     const w = world();
     const { app } = w;
@@ -642,6 +650,25 @@ describe('插件名即包名', () => {
     expect(discovery.loaded('zz-unloaded')).toBe(false);
     expect(await discovery.rescan()).toEqual(['zz-unloaded']);
     expect(discovery.loaded('zz-unloaded')).toBe(true);
+  });
+
+  it('热扫描：主实例卸载后重新导入的这一批里，新出现的后缀段用这一批新登记的定义，不取在册后缀实例的旧定义', async () => {
+    const old = definePlugin({ name: 'zz-fresh', reusable: true, apply() {} });
+    const fresh = definePlugin({ name: 'zz-fresh', reusable: true, apply() {} });
+    const w = world({ plugins: { 'zz-fresh:a': {} } });
+    let current = old;
+    const discovery = w.discovery({
+      discover: async () => [{ name: 'zz-fresh', source: 'mem' }],
+      load: async () => current,
+    });
+    await discovery.loadAll();
+    await w.app.plugins.unload('zz-fresh');
+    current = fresh;
+    w.store.setPluginConfig('zz-fresh:b', {});
+    expect(await discovery.rescan()).toEqual(['zz-fresh']);
+    expect(w.app.plugins.getPlugin('zz-fresh:a')?.definition).toBe(old);
+    expect(w.app.plugins.getPlugin('zz-fresh')?.definition).toBe(fresh);
+    expect(w.app.plugins.getPlugin('zz-fresh:b')?.definition).toBe(fresh);
   });
 });
 
