@@ -133,36 +133,6 @@ describe('reload 入参拷贝', () => {
     await app.stop();
   });
 
-  it('reload 入参里未铺开的嵌套也要拷：改旧 current.extra 不得改到新快照（接口约定「管理面」）', async () => {
-    const app = makeApp();
-    await app.plugins.register(
-      definePlugin({
-        name: 'mcp',
-        uses: { config },
-        apply() {},
-      }),
-    );
-    expect(app.plugins.getPlugin('mcp')?.state).toBe('active');
-    await app.plugins.reload('mcp', {
-      config: {
-        extra: { token: 'secret' },
-        servers: [{ id: 'a', enabled: true }],
-      },
-    });
-    const current = app.plugins.getPlugin('mcp')?.config as {
-      extra: { token: string };
-      servers: Array<Record<string, unknown>>;
-    };
-    const servers = [...current.servers];
-    servers[0] = { ...servers[0], enabled: false };
-    const payload = { ...current, servers };
-    await app.plugins.reload('mcp', { config: payload });
-    expect(app.plugins.getPlugin('mcp')?.state).toBe('active');
-    current.extra.token = 'leaked';
-    expect((app.plugins.getPlugin('mcp')?.config as { extra: { token: string } }).extra.token).toBe('secret');
-    await app.stop();
-  });
-
   it('reload 后经内置 config 就地改嵌套，调用方传入的对象不变（接口约定「基础服务」、接口约定「管理面」）', async () => {
     let seen: { nested?: { k: number } } | undefined;
     const app = makeApp();

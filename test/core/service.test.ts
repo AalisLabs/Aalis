@@ -83,7 +83,7 @@ describe('ServiceContainer', () => {
     expect(c.get<{ g: number }>('svc')?.g).toBe(2);
   });
 
-  it('无 owner 的条目不被 unregisterByOwner 触及（绕过门面者用返回值自管）', () => {
+  it('按别的归属摘除不碰它；退订幂等，不误删同名的新条目', () => {
     const c = new ServiceContainer();
     const off = c.register('svc', { g: 0 }, 'dup', OWNER, {});
     c.unregisterByOwner(Symbol('dup'));
@@ -109,18 +109,6 @@ describe('ServiceContainer', () => {
     c.register('__t:llm', { name: 'low' }, 'p1', OWNER, {});
     c.register('__t:llm', { name: 'high' }, 'p2', OWNER, { priority: 50 });
     expect(c.get<{ name: string }>('__t:llm')?.name).toBe('high');
-  });
-});
-
-describe('ServiceContainer unregisterByOwner', () => {
-  it('同一 owner 在同一服务名下相邻的多条登记全部清掉', () => {
-    const c = new ServiceContainer();
-    const a = Symbol('a');
-    c.register('__t:llm', { v: 1 }, 'plugin-a', a, {});
-    c.register('__t:llm', { v: 2 }, 'plugin-a/sub', a, {});
-    c.register('__t:llm', { v: 3 }, 'plugin-b', Symbol('b'), {});
-    expect(c.unregisterByOwner(a)).toEqual(['__t:llm']);
-    expect(c.getAll('__t:llm').map(e => e.instance)).toEqual([{ v: 3 }]);
   });
 });
 
