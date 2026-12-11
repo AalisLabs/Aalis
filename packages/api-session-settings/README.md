@@ -21,7 +21,7 @@ pnpm add @aalis/api-session-settings
 ```ts
 import { ownHostConfig } from '@aalis/api-host-config';
 import { sessionFields } from '@aalis/api-session-settings';
-import { config, definePlugin, optional } from '@aalis/core';
+import { config, definePlugin, logger, optional } from '@aalis/core';
 import { defineConfig } from '@aalis/schema-config';
 
 const configSchema = defineConfig({
@@ -36,7 +36,7 @@ const configSchema = defineConfig({
 export default definePlugin({
   name: 'aalis-plugin-example',
   configSchema,
-  uses: { sessionFields: optional(sessionFields), document: optional(ownHostConfig), config },
+  uses: { sessionFields: optional(sessionFields), document: optional(ownHostConfig), config, logger },
   apply(caps) {
     const fields = caps.sessionFields.use.fields(configSchema, caps);
     // 回合里：fields.get(message.sessionId, { platform: message.platform }).greeting

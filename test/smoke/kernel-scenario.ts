@@ -4,7 +4,7 @@ import type * as KernelPackage from '@aalis/kernel';
 // 内核多运行时冒烟的场景（由 kernel-multi-runtime.test.ts 转译后分别交给 Node、Chromium 主线程与 Worker）
 //
 // 只用参数交来的内核包根导出；本模块没有运行期 import（上面的类型导入转译时擦除），也不碰 process、
-// Buffer、console 等宿主专有件，日志由场景里注入的 logger 收集。
+// Buffer、console 等宿主专有件，内核报出来的由场景里给的出口收集。
 // 异步只走微任务，结果因此不随机器负载变化。
 // ════════════════════════════════════════════════════════════
 
@@ -29,15 +29,12 @@ export async function smoke(kernelPackage: typeof KernelPackage): Promise<SmokeR
   const { Kernel, definePlugin, defineService, lifecycle, provide } = kernelPackage;
 
   const warnings: string[] = [];
-  /** 只收 warn 与 error 的 logger：一行是级别、scope 与各参数 */
-  const scoped = (scope: string): KernelPackage.Logger => ({
-    debug() {},
-    info() {},
-    warn: (...args) => void warnings.push(['warn', scope, ...args].join(' ')),
-    error: (...args) => void warnings.push(['error', scope, ...args].join(' ')),
-    child: name => scoped(`${scope}:${name}`),
+  /** 只收 warn 与 error：一行是级别、scope 与各参数 */
+  const app = new Kernel({
+    report: (level, ...line) => {
+      if (level === 'warn' || level === 'error') warnings.push([level, ...line].join(' '));
+    },
   });
-  const app = new Kernel({ logger: scoped('app') });
 
   /** apply 走完的先后（各插件在 apply 末尾记一笔） */
   const loaded: string[] = [];

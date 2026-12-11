@@ -3,18 +3,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
-import {
-  definePlugin,
-  defineService,
-  type Kernel,
-  type Logger,
-  lifecycle,
-  provide,
-} from '../../packages/kernel/src/index.js';
+import { definePlugin, defineService, type Kernel, lifecycle, provide } from '../../packages/kernel/src/index.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
 import { closeActivations, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableKernel } from '../helpers/inspectable-kernel.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { reportTo } from '../helpers/report-to.js';
 
 // ════════════════════════════════════════════════════════════
 // 关闭的先后、等待 Promise、归属表与调度中复现过的契约违例，逐条转成回归测试。
@@ -43,7 +38,7 @@ function world(options?: { logger?: Logger }) {
     error: (...a: unknown[]) => void warnings.push(a.map(String).join(' ')),
     child: () => logger,
   };
-  const app = createInspectableKernel({ logger });
+  const app = createInspectableKernel({ report: reportTo(logger) });
   apps.push(app);
   return { app, log, saved, warnings };
 }
@@ -329,9 +324,9 @@ describe('调度与类型面（规则 15；接口约定「描述符」）', () =
     };
     const w = world({ logger });
     // 另一份内核的 definePlugin 认得它自己造的描述符，能造出定义；交到宿主注册时被拒
-    expect(w.app.plugins.register(B.definePlugin({ name: 'mixed', uses: { logger: B.logger }, apply() {} }))).toBe(
-      false,
-    );
+    expect(
+      w.app.plugins.register(B.definePlugin({ name: 'mixed', uses: { lifecycle: B.lifecycle }, apply() {} })),
+    ).toBe(false);
     expect(
       w.app.plugins.register(
         B.definePlugin({ name: 'mixed-opt', uses: { x: B.optional(B.defineService('x')) }, apply() {} }),
@@ -342,7 +337,7 @@ describe('调度与类型面（规则 15；接口约定「描述符」）', () =
     expect(warns).toEqual([]);
     expect(w.app.plugins.getStatus()).toEqual([]);
     // 本份内核的 definePlugin 在定义时就拒绝另一份的描述符；排查指引给文档站地址：npm 装的项目里没有仓库的 docs/ 目录
-    expect(() => definePlugin({ name: 'ours', uses: { logger: B.logger }, apply() {} })).toThrow(
+    expect(() => definePlugin({ name: 'ours', uses: { lifecycle: B.lifecycle }, apply() {} })).toThrow(
       'https://aalis.acenyan.com/guide/third-party-plugin#two-cores',
     );
     // 外来描述符经 provide 发布：按服务名登记，本份的消费者照常用到

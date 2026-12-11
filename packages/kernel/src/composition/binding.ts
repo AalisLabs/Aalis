@@ -2,7 +2,6 @@ import type { KernelFailureCode } from '../types/failure.js';
 
 import type { ServiceContainer, ServiceEntry } from '../primitives/services.js';
 
-import type { Logger } from '../infrastructure/logger.js';
 import type { Resources } from '../infrastructure/resources.js';
 
 import type { BindingPort, FollowCleanup, Registrar, ServiceDescriptor, ServiceSelection } from './descriptors.js';
@@ -50,7 +49,6 @@ interface BindingScope {
   /** 清理归属：经它登记的条目记在这个身份名下，不是逻辑 id */
   readonly owner: symbol;
   readonly seat: string;
-  readonly logger: Logger;
   readonly resources: Resources;
   readonly services: Pick<ServiceContainer, 'ranked'>;
   readonly watchServices: ServiceRuntime['watchServices'];
@@ -221,7 +219,7 @@ function createTarget<P, B>(
       try {
         follower.cleanup = follower.attach(next);
       } catch (err) {
-        scope.logger.warn(`${name} 跟随回调抛错（订阅保持，等下次提供者变更）:`, err);
+        scope.resources.reporter.warn(`${name} 跟随回调抛错（订阅保持，等下次提供者变更）:`, err);
       } finally {
         follower.busy = false;
       }
@@ -261,7 +259,6 @@ function createTarget<P, B>(
     id: scope.id,
     identity: scope.owner,
     seat: scope.seat,
-    logger: scope.logger,
     get present() {
       return current() !== undefined;
     },
@@ -304,7 +301,7 @@ function createTarget<P, B>(
             attachOne(target, item, key);
           } catch (err) {
             // 单条失败不拖垮同批：当前条目留在归属表里，下次提供者变更时重试
-            scope.logger.warn(`${name} 登记 "${key}" 失败（保留待重试）:`, err);
+            scope.resources.reporter.warn(`${name} 登记 "${key}" 失败（保留待重试）:`, err);
           }
         }
         return () => {

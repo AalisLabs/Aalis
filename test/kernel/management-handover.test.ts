@@ -3,6 +3,7 @@ import { definePlugin, defineService, Kernel, lifecycle, optional, provide } fro
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
+import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // 关闭先后覆盖管理动作：unload / disable / reload 提供者时，去掉它之后站不住的依赖方先关完，提供者才开始关；
@@ -14,7 +15,7 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 function world() {
-  const app = new Kernel({ logger: silentLogger() });
+  const app = new Kernel({ report: reportTo(silentLogger()) });
   apps.push(app);
   return app;
 }

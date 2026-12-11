@@ -3,15 +3,16 @@ import {
   definePlugin,
   defineService,
   Kernel,
-  type Logger,
   lifecycle,
   optional,
   pluginsService,
   provide,
   services,
 } from '../../packages/kernel/src/index.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
+import { reportTo } from '../helpers/report-to.js';
 
 // ════════════════════════════════════════════════════════════
 // 一次激活从被定下要关到关完的这一段（状态 deactivating）：
@@ -42,7 +43,7 @@ function makeApp(warns?: string[]): Kernel {
     error() {},
     child: () => logger,
   };
-  const app = new Kernel({ logger });
+  const app = new Kernel({ report: reportTo(logger) });
   apps.push(app);
   return app;
 }

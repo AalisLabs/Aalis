@@ -1,13 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  definePlugin,
-  defineService,
-  Kernel,
-  type Logger,
-  lifecycle,
-  provide,
-} from '../../packages/kernel/src/index.js';
+import { definePlugin, defineService, Kernel, lifecycle, provide } from '../../packages/kernel/src/index.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
+import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // stop() 只停一次：重入汇入同一 Promise，清理回调里再调不另起一次停机。
@@ -31,7 +26,7 @@ function capturingLogger(): { logger: Logger; lines: string[] } {
 function capturingApp(): { app: Kernel; lines: string[] } {
   const { logger, lines } = capturingLogger();
   return {
-    app: new Kernel({ logger }),
+    app: new Kernel({ report: reportTo(logger) }),
     lines,
   };
 }
@@ -181,7 +176,7 @@ describe('Kernel.stop() 只停一次，与刚开始停机的那段时间', () =>
       // 错误实现再次发起停机时只记录，不再次递归，以免 worker 的调用栈溢出。
       if (calls === 1) nested = app.stop();
     };
-    app = new Kernel({ logger });
+    app = new Kernel({ report: reportTo(logger) });
     apps.push(app);
     const stopping = app.stop();
     await stopping;
@@ -230,7 +225,7 @@ describe('Kernel.stop() 只停一次，与刚开始停机的那段时间', () =>
       asked.unload = app.plugins.unload('u');
       asked.register = app.plugins.register(plain('late'));
     };
-    app = new Kernel({ logger });
+    app = new Kernel({ report: reportTo(logger) });
     apps.push(app);
     const original = plain('c');
     await Promise.all([
@@ -281,7 +276,7 @@ describe('Kernel.stop() 只停一次，与刚开始停机的那段时间', () =>
   });
 
   it('没有正在初始化的插件时 Promise.resolve().then(reload) 与 stop() 并行：reload=false 且停机后 disposed（规则 16、17）', async () => {
-    const app = new Kernel({ logger: silentLogger() });
+    const app = new Kernel({ report: reportTo(silentLogger()) });
     apps.push(app);
     await app.plugins.register(
       definePlugin({

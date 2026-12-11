@@ -10,7 +10,7 @@
 
 import type { ServiceContainer } from '../primitives/services.js';
 
-import type { LogWriter } from '../infrastructure/logger.js';
+import type { Reporter } from '../infrastructure/report.js';
 
 import type { Activation, ClosingGroup } from './activation.js';
 
@@ -28,9 +28,9 @@ export class ClosingOrder {
   /**
    * 把一批激活定下要关，已经定下的跳过。同步段里设关闭标记、记下谁等谁、断开其中初始化还没成功返回的取消信号；
    * 没有要等的在下一个微任务开始关。要关根激活时，其余在册的激活须已定下或同在这一批里。
-   * logger 记互相等的那几个：记账途中调用，须是推迟交出的那一种（不当场执行宿主的代码）。
+   * reporter 报互相等的那几个：记账途中调用，须是推迟交出的那一种（不当场执行宿主的代码）。
    */
-  decide(batch: readonly Activation[], logger: LogWriter): void {
+  decide(batch: readonly Activation[], reporter: Reporter): void {
     const fresh = batch.filter(activation => !activation.resources.disposed);
     for (const activation of fresh) {
       activation.resources.markClosing();
@@ -58,7 +58,7 @@ export class ClosingOrder {
           on.awaited.delete(group);
           wait(merged, on);
         }
-      logger.warn(
+      reporter.warn(
         `关闭先后：required 依赖互相等 [${merged.members.map(member => member.id).join(', ')}]，这几个一起开始关，各自清理时对方的服务已不在`,
       );
     }

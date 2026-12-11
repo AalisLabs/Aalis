@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { defineService, type Kernel, type Logger, optional, provide } from '../../packages/kernel/src/index.js';
+import { defineService, type Kernel, optional, provide } from '../../packages/kernel/src/index.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
 import { closeActivations, spawnActivation } from '../helpers/activation.js';
 import { activationHost, createInspectableKernel } from '../helpers/inspectable-kernel.js';
+import { reportTo } from '../helpers/report-to.js';
 
 /** 让手头排着的微任务都跑完：之后还没发生的，是在等别的事落定 */
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -19,7 +21,7 @@ function world() {
     error: (...args) => void warnings.push(args),
     child: () => logger,
   };
-  const app = createInspectableKernel({ logger });
+  const app = createInspectableKernel({ report: reportTo(logger) });
   apps.push(app);
   return { app, warnings, publish: app.bind({ provide }).provide };
 }

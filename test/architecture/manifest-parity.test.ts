@@ -1,8 +1,8 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { config, type PluginDefinition } from '../../packages/core/src/index.js';
-import { lifecycle, logger, provide, services } from '../../packages/kernel/src/composition/builtins.js';
+import { config, logger, type PluginDefinition } from '../../packages/core/src/index.js';
+import { lifecycle, provide, services } from '../../packages/kernel/src/composition/builtins.js';
 import { dependencies, type Uses } from '../../packages/kernel/src/composition/descriptors.js';
 import { asText, toSource } from '../../packages/schema-i18n/src/index.js';
 
@@ -33,7 +33,7 @@ const depNames = (uses: Uses, required: boolean): string[] =>
     .map(dep => dep.descriptor.name);
 
 /**
- * 内核内置的四项与 core 提供的 config 的描述符集合，和第三方共同参与依赖声明。增删必须同步更新本清单。
+ * 内核内置的三项与 core 提供的 config、logger 的描述符集合，和第三方共同参与依赖声明。增删必须同步更新本清单。
  * plugins 是宿主管理面的普通服务；events / hooks / contributions / host-config / plugin-source
  * 由插件或宿主提供，都不在此列。
  */

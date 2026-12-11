@@ -3,15 +3,16 @@ import {
   definePlugin,
   defineService,
   type Kernel,
-  type Logger,
   lifecycle,
   optional,
   provide,
   services,
 } from '../../packages/kernel/src/index.js';
 import { Resources } from '../../packages/kernel/src/infrastructure/resources.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
 import { HubRegistry, hub } from '../helpers/hub.js';
 import { createInspectableKernel } from '../helpers/inspectable-kernel.js';
+import { reporterTo, reportTo } from '../helpers/report-to.js';
 
 // ════════════════════════════════════════════════════════════
 // 内核与原语的边角路径：重入退订、已被整体清走后的旧句柄等。
@@ -40,7 +41,7 @@ afterEach(async () => {
 
 function world() {
   const { logger, warnings } = capture();
-  const app = createInspectableKernel({ logger });
+  const app = createInspectableKernel({ report: reportTo(logger) });
   apps.push(app);
   return { app, warnings };
 }
@@ -48,7 +49,7 @@ function world() {
 describe('Resources 每段结束前的等待', () => {
   it('清理链取走后迟到登记的异步清理同样在这一段结束前被等到', async () => {
     const { logger, warnings } = capture();
-    const life = new Resources('t', logger, { afterCut: () => undefined, afterCleanup: () => {} });
+    const life = new Resources('t', reporterTo(logger), { afterCut: () => undefined, afterCleanup: () => {} });
     const order: string[] = [];
     life.disposables.push(() => {
       life.disposables.push(() => sleep(5).then(() => void order.push('late')), 'late');

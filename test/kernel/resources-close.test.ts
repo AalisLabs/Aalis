@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { Logger } from '../../packages/kernel/src/index.js';
 import { Resources } from '../../packages/kernel/src/infrastructure/resources.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
+import { reporterTo } from '../helpers/report-to.js';
 
 function gate() {
   let open!: () => void;
@@ -40,7 +41,7 @@ describe('Resources 的关闭过程', () => {
     const initialization = gate();
     const handover = gate();
     const trace: string[] = [];
-    const life = new Resources('t', stubLogger(), {
+    const life = new Resources('t', reporterTo(stubLogger()), {
       afterCut: () => {
         trace.push('handover');
         return handover.promise.then(() => void trace.push('handed-over'));
@@ -82,7 +83,7 @@ describe('Resources 的关闭过程', () => {
     const started = gate();
     const released = gate();
     const trace: string[] = [];
-    const life = new Resources('t', stubLogger(), {
+    const life = new Resources('t', reporterTo(stubLogger()), {
       afterCut: () => undefined,
       afterCleanup: () => void trace.push('finished'),
     });

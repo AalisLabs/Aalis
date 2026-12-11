@@ -18,6 +18,7 @@ import {
   definePlugin,
   type Logger,
   lifecycle,
+  logger,
   optional,
   type PluginDefinition,
   provide,
@@ -163,7 +164,7 @@ export function fieldsPlugin<const S extends ConfigSchema>(
     name,
     configSchema: schema,
     reusable: true,
-    uses: { sessionFields: optional(sessionFields), document: optional(ownHostConfig), config, lifecycle },
+    uses: { sessionFields: optional(sessionFields), document: optional(ownHostConfig), config, logger, lifecycle },
     apply(caps) {
       readers.set(caps.lifecycle.use.id, caps.sessionFields.use.fields(schema, caps, actual as never));
     },

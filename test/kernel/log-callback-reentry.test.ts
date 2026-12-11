@@ -1,15 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  definePlugin,
-  defineService,
-  Kernel,
-  type Logger,
-  lifecycle,
-  provide,
-  services,
-} from '../../packages/kernel/src/index.js';
+import { definePlugin, defineService, Kernel, lifecycle, provide, services } from '../../packages/kernel/src/index.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
 import { accepted } from '../helpers/accepted.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { reportTo } from '../helpers/report-to.js';
 
 // 宿主日志器的回调是外部代码。插件管理器在状态改到一半时记日志，回调若当场执行，里面发起的管理动作或 stop() 看到的是
 // 半截状态，写下的状态随后又被这次改动剩下的步骤覆盖。管理器的日志推迟一个微任务再交给宿主，回调看到的是改完之后的状态。
@@ -33,7 +27,7 @@ function hooked(level: 'debug' | 'info' | 'warn' | 'error', needle: string, acti
 }
 
 function makeApp(logger: Logger): Kernel {
-  const app = new Kernel({ logger });
+  const app = new Kernel({ report: reportTo(logger) });
   apps.push(app);
   return app;
 }

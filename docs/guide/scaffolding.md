@@ -375,7 +375,7 @@ export default defineLocale<Source>()({
 「声明可按会话设的配置项？」选了「是」时，`src/index.ts` 多三样：
 
 - 一份 `configSchema`（`defineConfig`），里面一个问候语字段 `greeting`，写了 `session: { prominence: 'advanced' }`：它可按会话设，收进会话设置的「高级」；不写 `appliesTo` 即适用全部会话种类。宿主不把它交给 `config`，`parseConfig` 也不产出它；
-- `uses` 加 `config`、`sessionFields: optional(sessionFields)` 与 `document: optional(ownHostConfig)`，`apply` 里调一次 `sessionFields.use.fields(configSchema, { config, document })` 拿读取器。登记随这次激活撤回，会话设置晚上线时自动补上；
+- `uses` 加 `config`、`sessionFields: optional(sessionFields)` 与 `document: optional(ownHostConfig)`（`logger` 模板本来就声明了），`apply` 里调一次 `sessionFields.use.fields(configSchema, { config, document, logger })` 拿读取器。登记随这次激活撤回，会话设置晚上线时自动补上；
 - 同时选了工具时，示例工具按这次调用所在的会话读这一项的生效值：`fields.get(ctx.sessionId, { platform: ctx.platform }).greeting`，本会话、群、平台档等逐层叠出，哪一层都没设时是插件配置里的值；会话设置插件不在时只取插件配置里的值。
 
 这一项出现在插件详情的配置里（标「可按会话设置」），也出现在 WebUI 的会话设置与设置里「会话默认」的各层里。契约见 [api-session-settings](../api/api-session-settings.md)。

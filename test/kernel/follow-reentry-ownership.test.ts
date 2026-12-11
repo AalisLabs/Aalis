@@ -3,14 +3,15 @@ import {
   definePlugin,
   defineService,
   type Kernel,
-  type Logger,
   optional,
   provide,
   type ServiceSelection,
   services,
 } from '../../packages/kernel/src/index.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
 import { closeActivations, spawnActivation } from '../helpers/activation.js';
 import { activationHost, createInspectableKernel } from '../helpers/inspectable-kernel.js';
+import { reportTo } from '../helpers/report-to.js';
 
 interface Provider {
   id: string;
@@ -32,7 +33,7 @@ function makeWorld() {
     error: () => {},
     child: () => logger,
   };
-  const app = createInspectableKernel({ logger });
+  const app = createInspectableKernel({ report: reportTo(logger) });
   apps.push(app);
   const host = app.bind({ provide, services });
   for (const id of ['a', 'b', 'c']) host.provide.use(svc, { id }, { entryId: `root/${id}` });

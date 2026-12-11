@@ -4,18 +4,18 @@ import {
   definePlugin,
   defineService,
   type Kernel,
-  type Logger,
   lifecycle,
-  logger,
   optional,
   provide,
   services,
 } from '../../packages/kernel/src/index.js';
 import type { Activation } from '../../packages/kernel/src/orchestration/activation.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
 import { closeActivations, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableKernel } from '../helpers/inspectable-kernel.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { reportTo } from '../helpers/report-to.js';
 
 // ════════════════════════════════════════════════════════════
 // 从契约到使用方纵向走一遍：插件声明描述符，拿按激活绑定的接口。
@@ -110,7 +110,7 @@ function world() {
     error: () => {},
     child: () => logger,
   };
-  const app = createInspectableKernel({ logger });
+  const app = createInspectableKernel({ report: reportTo(logger) });
   const created: Activation[] = [];
   worlds.push({ app, created });
   /** 白盒建一个插件激活（不经插件管理） */
@@ -143,11 +143,10 @@ describe('目标接口：声明描述符，拿按激活绑定的接口（规则 
     await app.plugins.register(
       definePlugin({
         name: 'consumer',
-        uses: { hub, provide, logger, lifecycle },
-        apply({ hub, provide, logger, lifecycle }) {
+        uses: { hub, provide, lifecycle },
+        apply({ hub, provide, lifecycle }) {
           hub.use.register({ name: 'echo' });
           provide.use(mine, { v: 1 });
-          logger.use.info('consumer 起来了');
           lifecycle.use.onDispose(() => {});
         },
       }),

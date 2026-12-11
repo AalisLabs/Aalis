@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { validateDefinition } from '../../packages/kernel/src/composition/plugin-definition.js';
-import { definePlugin, type Logger, lifecycle } from '../../packages/kernel/src/index.js';
+import { definePlugin, lifecycle } from '../../packages/kernel/src/index.js';
 import type { Activation } from '../../packages/kernel/src/orchestration/activation.js';
 import {
   activatePlugin,
   type PluginRecord,
   stateOf,
 } from '../../packages/kernel/src/orchestration/plugin-activation.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
 import { closeActivations, createActivationFixture, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
+import { reporterTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ============================================================
@@ -167,13 +169,12 @@ describe('关闭与还没完成的初始化之间的竞态', () => {
       definition,
       spec: validateDefinition(definition),
       instanceId: 'race-mod',
-      logger: host.root.logger.child('race-mod'),
       enabled: true,
     };
 
     const activating = activatePlugin(entry, {
       host,
-      logger: silentLogger(),
+      reporter: reporterTo(silentLogger()),
       fall() {},
       released() {},
       progressed() {},

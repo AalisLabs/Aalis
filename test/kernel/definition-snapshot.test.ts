@@ -3,14 +3,15 @@ import {
   definePlugin,
   defineService,
   Kernel,
-  type Logger,
   lifecycle,
   optional,
   type PluginDefinition,
   provide,
 } from '../../packages/kernel/src/index.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
 import { accepted } from '../helpers/accepted.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // 定义在登记时取定：内核用到的字段（name、apply、uses）当场读一次，之后各处读这一份；内核不用的字段（如 displayName）它不读。
@@ -21,7 +22,7 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 function makeApp(): Kernel {
-  const app = new Kernel({ logger: silentLogger() });
+  const app = new Kernel({ report: reportTo(silentLogger()) });
   apps.push(app);
   return app;
 }
@@ -96,7 +97,7 @@ describe('定义登记时取定', () => {
       error() {},
       child: () => logger,
     };
-    const app = new Kernel({ logger });
+    const app = new Kernel({ report: reportTo(logger) });
     apps.push(app);
     const real = defineService<{ v: number }>('snapshot-real');
     const withdraw = app.bind({ provide }).provide.use(real, { v: 1 });
@@ -205,59 +206,17 @@ describe('定义登记时取定', () => {
     expect(app.plugins.getStatus()).toEqual([]);
   });
 
-  it('宿主日志器的 child 在派生子日志器时重入登记同一 id：只登记、只启动一份（规则 6、15）', async () => {
-    const svc = defineService<{ gen: number }>('snapshot-dup-child');
-    let gen = 0;
-    const definition = () =>
-      definePlugin({
-        name: 'dup-child',
-        uses: { provide },
-        apply({ provide }) {
-          provide.use(svc, { gen: ++gen });
-        },
-      });
-    const [inside, outside] = [definition(), definition()];
-    // 只在第一次派生时重入：里面那次登记自己也会派生一次
-    let fired = false;
-    let inner: Promise<boolean> | undefined;
-    const noop = (): void => {};
-    const logger: Logger = {
-      debug: noop,
-      info: noop,
-      warn: noop,
-      error: noop,
-      child(scope) {
-        if (scope === 'dup-child' && !fired) {
-          fired = true;
-          inner = accepted(app.plugins.register(inside));
-        }
-        return logger;
-      },
-    };
-    const app = new Kernel({ logger });
-    apps.push(app);
-    const outer = await app.plugins.register(outside);
-    expect([outer, await inner]).toEqual([false, true]);
-    expect(gen).toBe(1);
-    expect(app.plugins.getPlugin('dup-child')?.definition).toBe(inside);
-  });
-
-  it('宿主日志器的 child 在派生子日志器时停机：这次登记被挡下，不入注册表（规则 15、16）', async () => {
+  it('登记选项的 getter 在读取时停机：这次登记被挡下，不入注册表（规则 15、16）', async () => {
     let stopping: Promise<void> | undefined;
-    const noop = (): void => {};
-    const logger: Logger = {
-      debug: noop,
-      info: noop,
-      warn: noop,
-      error: noop,
-      child(scope) {
-        if (scope === 'late') stopping ??= app.stop();
-        return logger;
+    const app = new Kernel({ report: reportTo(silentLogger()) });
+    apps.push(app);
+    const options = {
+      get disabled() {
+        stopping ??= app.stop();
+        return false;
       },
     };
-    const app = new Kernel({ logger });
-    apps.push(app);
-    expect(app.plugins.register(definePlugin({ name: 'late', apply() {} }))).toBe(false);
+    expect(app.plugins.register(definePlugin({ name: 'late', apply() {} }), undefined, options)).toBe(false);
     await stopping;
     expect(app.plugins.getStatus()).toEqual([]);
   });

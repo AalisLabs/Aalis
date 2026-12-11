@@ -9,7 +9,14 @@ import { type SessionFieldReader, sessionFields } from '../../packages/api-sessi
 import { storage } from '../../packages/api-storage/src/index.js';
 import type { RegisteredTool, ToolCallRequest, ToolService, ToolSwitches } from '../../packages/api-tools/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
-import { config, definePlugin, optional, type PluginDefinition, provide } from '../../packages/core/src/index.js';
+import {
+  config,
+  definePlugin,
+  logger,
+  optional,
+  type PluginDefinition,
+  provide,
+} from '../../packages/core/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import subagent from '../../packages/plugin-subagent/src/index.js';
 import { defineConfig } from '../../packages/schema-config/src/index.js';
@@ -89,7 +96,7 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
   const toolsPlugin = definePlugin({
     name: 'zz-tools',
     configSchema: TOOLS_SCHEMA,
-    uses: { provide, sessionFields: optional(sessionFields), document: optional(ownHostConfig), config },
+    uses: { provide, sessionFields: optional(sessionFields), document: optional(ownHostConfig), config, logger },
     apply: caps => {
       const reader = caps.sessionFields.use.fields(TOOLS_SCHEMA, caps);
       toolsReader = reader;
@@ -155,7 +162,7 @@ export async function startSubagentHub(opts: SubagentHubOptions = {}) {
   const agentPlugin = definePlugin({
     name: 'zz-agent',
     configSchema: SCHEMA,
-    uses: { provide, sessionFields: optional(sessionFields), document: optional(ownHostConfig), config },
+    uses: { provide, sessionFields: optional(sessionFields), document: optional(ownHostConfig), config, logger },
     apply: caps => {
       const reader = caps.sessionFields.use.fields(SCHEMA, caps);
       agentReader = reader;

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { definePlugin, defineService, type Logger, optional, provide } from '../../packages/kernel/src/index.js';
+import { definePlugin, defineService, optional, provide } from '../../packages/kernel/src/index.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
 import { closeActivations, createActivationFixture, spawnActivation } from '../helpers/activation.js';
 import { createInspectableKernel, pluginActivations } from '../helpers/inspectable-kernel.js';
+import { reportTo } from '../helpers/report-to.js';
 
 /** 让手头排着的微任务都跑完：之后还没发生的，是在等别的事落定 */
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -102,7 +104,7 @@ describe('binding cleanup boundaries', () => {
       error: (...args) => void warnings.push(args),
       child: () => logger,
     };
-    const app = createInspectableKernel({ logger });
+    const app = createInspectableKernel({ report: reportTo(logger) });
     const service = defineService('notification-cleanup');
     const definition = definePlugin({
       name: 'worker',

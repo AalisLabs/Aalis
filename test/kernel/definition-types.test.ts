@@ -3,18 +3,18 @@ import {
   definePlugin,
   defineService,
   Kernel,
-  logger,
   optional,
   type PluginDefinition,
   provide,
   type ServiceSelection,
 } from '../../packages/kernel/src/index.js';
+import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 类型推导：uses 声明 → apply 参数。负向用例用 @ts-expect-error 标出——该行若不再报错，
 // tsc（test/architecture/test-types.test.ts）会把多余的 expect-error 当错误报出来。
-// 没有默认注入：没写进 uses 的能力（含 logger / services）在类型上就不存在。
+// 没有默认注入：没写进 uses 的能力（含 lifecycle / services）在类型上就不存在。
 // ════════════════════════════════════════════════════════════
 
 interface KvService {
@@ -51,10 +51,10 @@ describe('uses → apply 的类型推导', () => {
   it('声明了就拿得到；没声明的看不见；required 与 optional 同一选择层；业务层按描述符推导（规则 6；接口约定「基础服务」、接口约定「描述符」）', async () => {
     const plugin = definePlugin({
       name: 'typed',
-      uses: { kv, maybe: optional(kv), registry, provide, logger, hybrid: optional(hybrid) },
+      uses: { kv, maybe: optional(kv), registry, provide, hybrid: optional(hybrid) },
       apply(caps) {
         const n: number | undefined = caps.kv.use.get('a');
-        caps.logger.use.info(String(n));
+        void n;
         caps.registry.use.register('x');
         // @ts-expect-error 业务层的登记方法不接受归属参数：拿不到原始枢纽
         caps.registry.use.register('x', 'someone-else');
@@ -106,14 +106,14 @@ describe('uses → apply 的类型推导', () => {
         caps.provide.use(kv, { fetch: () => 1 });
       },
     });
-    const app = new Kernel({ logger: silentLogger() });
+    const app = new Kernel({ report: reportTo(silentLogger()) });
     apps.push(app);
     await app.plugins.register(plugin);
     const status = app.plugins.getStatus().find(p => p.instanceId === 'typed');
     const kinds = (kind: 'required' | 'optional') => status?.uses.filter(u => u.kind === kind).map(u => u.service);
-    // 登记时已写入依赖表；全部服务（含 provide / logger）都计入同一套激活条件。
+    // 登记时已写入依赖表；全部服务（含 provide）都计入同一套激活条件。
     // 本用例不提供 zz-kv / zz-registry，插件保持 pending——测的是状态里的依赖声明，不是 apply 是否跑过。
-    expect(kinds('required'), '所有服务都计入激活条件').toEqual(['zz-kv', 'zz-registry', 'provide', 'logger']);
+    expect(kinds('required'), '所有服务都计入激活条件').toEqual(['zz-kv', 'zz-registry', 'provide']);
     expect(kinds('optional')).toEqual(['zz-kv', 'zz-hybrid']);
     expect(status?.state).toBe('pending');
 
@@ -130,7 +130,7 @@ describe('uses → apply 的类型推导', () => {
 
   it('不声明任何能力的插件照样合法（归属与关闭由框架管理，不取决于声明了什么）（规则 6）', async () => {
     const bare = definePlugin({ name: 'bare', apply() {} });
-    const app = new Kernel({ logger: silentLogger() });
+    const app = new Kernel({ report: reportTo(silentLogger()) });
     apps.push(app);
     await app.plugins.register(bare);
     expect(app.plugins.getPlugin('bare')?.state).toBe('active');
@@ -164,13 +164,13 @@ describe('定义对象的 uses / apply', () => {
     expect(() => definePlugin(asDef({ name: 'u-class', uses: new (class {})(), apply() {} }))).toThrow(
       '插件 "u-class" 的 uses 必须是纯对象（不能是数组或原始值）',
     );
-    const bare = Object.assign(Object.create(null), { logger });
+    const bare = Object.assign(Object.create(null), { provide });
     expect(() => definePlugin(asDef({ name: 'u-bare', uses: bare, apply() {} }))).not.toThrow();
   });
 
   it('apply 非函数：definePlugin 抛；手写 register 返回 false 且不登记（规则 15）', async () => {
     expect(() => definePlugin(asDef({ name: 'no-apply' }))).toThrow('插件 "no-apply" 的 apply 必须是函数');
-    const app = new Kernel({ logger: silentLogger() });
+    const app = new Kernel({ report: reportTo(silentLogger()) });
     apps.push(app);
     expect(app.plugins.register(asDef({ name: 'no-apply' }))).toBe(false);
     expect(app.plugins.getPlugin('no-apply')).toBeUndefined();

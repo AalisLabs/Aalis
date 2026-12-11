@@ -1,8 +1,10 @@
 // 句柄转发的调用一经发出就落在那一刻选中的提供者上：之后选中的换了人，这次调用照样在原来那一家上完成，下一次调用才到新的
 // 那一家；换人不关原来那一家，也不重启使用方。
+
 import { afterEach, describe, expect, it } from 'vitest';
 import { definePlugin, defineService, Kernel, lifecycle, provide, services } from '../../packages/kernel/src/index.js';
 import { deferred } from '../helpers/deferred.js';
+import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 interface Store {
@@ -19,7 +21,7 @@ afterEach(async () => {
 const CONSUMER = 'zz-inflight-consumer';
 
 async function world() {
-  const app = new Kernel({ logger: silentLogger() });
+  const app = new Kernel({ report: reportTo(silentLogger()) });
   apps.push(app);
   const host = app.bind({ services });
   const calls: string[] = [];

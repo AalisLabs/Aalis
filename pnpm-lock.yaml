@@ -1024,6 +1024,9 @@ importers:
       '@aalis/schema-config':
         specifier: workspace:>=0.17.1 <1.0.0
         version: link:../schema-config
+      '@aalis/schema-log':
+        specifier: workspace:>=0.2.0 <1.0.0
+        version: link:../schema-log
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
@@ -4598,9 +4601,6 @@ importers:
 
   packages/schema-log:
     devDependencies:
-      '@aalis/kernel':
-        specifier: workspace:*
-        version: link:../kernel
       typescript:
         specifier: ^5.7.0
         version: 5.9.3

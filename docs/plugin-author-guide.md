@@ -43,7 +43,7 @@ await plugins.use.reload(lifecycle.use.id);
 | 没有站得住的提供者时停下（插件转 pending） | 服务消失时可以保留主功能 |
 | 选择层与业务层与 optional **相同**（业务层是提供者形状的活句柄或契约自定义的绑定） | 只差算不算激活条件，不差 API；用前先看 `present` |
 
-没有默认注入：`apply` 只收到 `uses` 里声明的各项，内置能力（`logger` / `config` / `lifecycle` / `provide` / `services`）也一样；不声明 `lifecycle` / `logger` 不影响框架对这次激活的管理。`logger` 是登记时派生的那一个，各次激活共用：不要就地改它，要加作用域用 `child`；日志方法经它调用，不要拆下来单独传（缺省的日志器拆下来调用会抛 `TypeError`）。`uses` 说明插件依赖什么，不是授权边界：插件是同进程的可信代码（见 [安全模型](concepts/security-model.md)）。
+没有默认注入：`apply` 只收到 `uses` 里声明的各项，内置能力（`logger` / `config` / `lifecycle` / `provide` / `services`）也一样；不声明 `lifecycle` / `logger` 不影响框架对这次激活的管理。`logger` 是宿主日志器按实例 id 取的子日志器，每次激活装配时取一个：要加作用域用 `child`；日志方法经它调用，不要拆下来单独传（缺省的日志器拆下来调用会抛 `TypeError`）。`uses` 说明插件依赖什么，不是授权边界：插件是同进程的可信代码（见 [安全模型](concepts/security-model.md)）。
 
 以下是普通服务，同样须显式 uses：
 
@@ -425,7 +425,7 @@ cell.innerHTML = member.nickname;
 | 插件详情的页面（`placement: 'plugin'`，默认） | 声明式页面或插件前端 | 插件详情里的页面入口，地址 `/p/:instance/:pageKey`；用户可以把它固定到图标栏 |
 | 设置的一节（`placement: 'settings'`） | 只收声明式页面 | 设置的分节目录 |
 | 会话右侧面板（`placement: 'session'`） | 声明式页面或插件前端，可用 `applies` 只对部分会话适用 | 面板标签栏的「+」，用户打开后记住 |
-| 会话设置项 | configSchema 的顶层字段写 `session`（显眼程度，可选适用的会话种类与门槛），apply 里调 `sessionFields.use.fields(configSchema, caps)` 拿读取器、按会话读；字段没有默认值时用 `unset` 写一句没设时怎样（见 [api-session-settings](api/api-session-settings.md)）。可选项要现取的，字段的 `dynamicOptions` 写来源名，插件经贡献点 `webui:options` 交这个来源（见 [api-webui 的「可选项与模型」](api/api-webui.md#可选项与模型)） | 会话的「设置」标签、设置的「会话默认」、输入框旁的快捷切换（`prominence: 'composer'`） |
+| 会话设置项 | configSchema 的顶层字段写 `session`（显眼程度，可选适用的会话种类与门槛），apply 里调 `sessionFields.use.fields(configSchema, caps)` 拿读取器、按会话读（`uses` 里要有 `config` 与 `logger`）；字段没有默认值时用 `unset` 写一句没设时怎样（见 [api-session-settings](api/api-session-settings.md)）。可选项要现取的，字段的 `dynamicOptions` 写来源名，插件经贡献点 `webui:options` 交这个来源（见 [api-webui 的「可选项与模型」](api/api-webui.md#可选项与模型)） | 会话的「设置」标签、设置的「会话默认」、输入框旁的快捷切换（`prominence: 'composer'`） |
 | 提示 | `webui.use.notify`：一条待处理事项或故障，带级别，可附跳转；事情处理好了就撤回 | 「需要处理」（运行状况页、首页摘要、运行状况的角标与标签页标题的数，每条计 1）与发出它的插件详情 |
 | 主题 | 经贡献点 `webui:theme` 交一份主题文件（`contributions.use.contribute('webui:theme', { id, theme })`，见 [api-webui 的「插件提供的主题」](api/api-webui.md#插件提供的主题)），只收颜色令牌，与导入的主题走同一套校验 | 设置「外观」的主题选择；插件停用后消失，正在用的回到同深浅的偏中性 |
 | 工具卡的展示 | 工具定义上的 `display`（命令、文件改动） | 时间线的工具卡与审批卡上的事实 |

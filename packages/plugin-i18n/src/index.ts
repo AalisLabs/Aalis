@@ -24,7 +24,7 @@ import {
   sessionFields,
 } from '@aalis/api-session-settings';
 import { type NoticeHandle, webuiServer } from '@aalis/api-webui';
-import { type BoundOf, config, definePlugin, optional, pluginsService, provide } from '@aalis/core';
+import { type BoundOf, config, definePlugin, logger, optional, pluginsService, provide } from '@aalis/core';
 import { defineConfig } from '@aalis/schema-config';
 import {
   catalogEntries,
@@ -76,6 +76,8 @@ const uses = {
   plugins: optional(pluginsService),
   /** 没有宿主配置文档时 language 的全局层取这里 */
   config,
+  /** 按会话字段的声明或取值写错时，会话设置的读取器经它告警 */
+  logger,
   /** 语言包的来源，交可选项来源；缺席时没有语言包 */
   contributions: optional(contributions),
   /** 子会话的读者按根会话；诊断写场所的显示名 */

@@ -55,7 +55,8 @@
       ],
       "required": [
         "provide",
-        "config"
+        "config",
+        "logger"
       ],
       "optional": [
         "contributions",

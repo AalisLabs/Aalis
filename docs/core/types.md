@@ -106,7 +106,7 @@ interface ServiceView<T = unknown> {
   label?: unknown;
 }
 
-interface BindingPort<P> { /* id, identity, seat, logger, present, provider, registrar */ }
+interface BindingPort<P> { /* id, identity, seat, present, provider, registrar */ }
 interface Registrar<Item> {
   add(item: Item): () => void;
 }
@@ -177,7 +177,7 @@ core 不持配置文档，也不导出配置类型；插件自己的配置视图
 
 表单词汇（`ConfigSchema` / `SchemaField` / …）在 `@aalis/schema-config`。权限词汇（`OperationPolicy`、`Threshold` 等）在 `@aalis/api-authority`。
 
-日志：core 只定接口 `Logger`（四个日志方法与 `child`），实现由宿主经 `AppOptions.logger` 注入。现成的实现与记录类型在 `@aalis/schema-log`：`DefaultLogger` / `LogHub`、`LogEntry` / `LogLevel`、行编解码 `formatLogLine` / `parseLogLine` 与抛出值的摘要 `summarizeError`，各自的行为见该包的 README。
+日志：接口 `Logger`（四个日志方法与 `child`）定义在 `@aalis/schema-log`，core 带出它的类型；实现由宿主经 `AppOptions.logger` 注入。现成的实现与记录类型也在 `@aalis/schema-log`：`DefaultLogger` / `LogHub`、`LogEntry` / `LogLevel`、行编解码 `formatLogLine` / `parseLogLine` 与抛出值的摘要 `summarizeError`，各自的行为见该包的 README。
 
 ---
 

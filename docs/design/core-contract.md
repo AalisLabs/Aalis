@@ -9,7 +9,7 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 ## 一、名词与规则
 
 从上到下读：名词、规则、接口上的约定（第二节）、推论（第三节）。推论由规则与约定推得出，不是另外的承诺。
-规则里说「记一条日志」的地方，承诺的只是留下一条记录。
+规则里说「记一条日志」的地方，承诺的只是经内核的出口（`KernelOptions.report`）往外报一条；`App` 把它转到宿主的日志器上。
 「谁该活着」「关闭」「管理动作与停机」「看得见的状态」四组的主体另有一份照规则写的参照模型（`test/helpers/reference-model.ts`，它不管的情形列在文件头），
 `test/core/reference-model.test.ts` 拿它与真内核跑同一批穷举与随机的场景，逐个比对状态与先后。
 
@@ -70,7 +70,7 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 这些是各个接口自己的形状，不是生命周期规则。
 
 - **声明与装配**：插件在 `definePlugin({ uses })` 里声明描述符，`apply` 拿到按这次激活装配的各项选择层，没有默认注入。`uses` 说明插件依赖什么，激活条件与关闭的先后据此安排；它不是授权边界：插件是同进程的可信代码，经 `services` 能动态查到任何服务。访问控制按会话与主体做（见 [安全模型](../concepts/security-model.md)），不在插件之间。
-- **基础服务**：内核的原语只有服务一种。内核默认登记的四项基础服务（`lifecycle`、`logger`、`provide`、`services`）与别的服务走同一套容器、描述符与必需、可选规则，由根激活独占登记；它们按调用方的身份认出是哪次激活：`lifecycle`、`provide` 交出只属于那次激活的一份，`logger` 交出那条插件登记的日志器（登记时派生，各次激活共用同一个；根拿到的是 `app.logger`），`services` 各方共用一份。内核不认识配置：各实例的配置由内核之上的 `App` 记着，以同样由根激活独占登记的服务 `config` 发给插件。
+- **基础服务**：内核的原语只有服务一种。内核默认登记的三项基础服务（`lifecycle`、`provide`、`services`）与别的服务走同一套容器、描述符与必需、可选规则，由根激活独占登记；它们按调用方的身份认出是哪次激活：`lifecycle`、`provide` 交出只属于那次激活的一份，`services` 各方共用一份。内核不认识配置与日志器：各实例的配置由内核之上的 `App` 记着，宿主的日志器由 `App` 收着，以同样由根激活独占登记的服务 `config`、`logger` 发给插件；`logger` 交出宿主日志器的 `child(实例 id)`（每次装配取一个；根拿到的是 `app.logger`）。内核自己要往外报的经 `KernelOptions.report` 这一个出口交出，带着级别与出处（报的那次激活的实例 id；根与内核自己的是空串，插件管理器的是 `plugins`），`App` 把它转到对应的日志器上。
 - **句柄转发什么**：业务句柄（`use` 与 `list()` 条目的 `use`）是描述符 `bind` 的返回值，`bind` 定义的成员按它的契约行事。描述符不给 `bind` 时它是转发句柄：只转发属性读取与调用；`then`、symbol 键、`toJSON` 不转发，在句柄上写属性落不到服务实现上（其余边界见 [句柄的边界](../core/context.md#句柄的边界)）。已经开始的一次调用在原来那一家上完成。
 - **`follow` 交出的句柄**：钉在挂上的那一个条目上，直到这次挂载的清理落定：这期间那个条目撤回了，句柄也照常转发，清理里还能经句柄把东西交还给原来那一家；清理落定之后的访问抛不可用错误。
 - **退订**：`provide.use` 交回的退订函数同步、幂等，只撤回自己那一条。
@@ -127,7 +127,7 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 
 | 层 | 成员 | 承诺 |
 |---|---|---|
-| stable | `definePlugin` / `defineService` / `optional`、选择层 `ServiceSelection` 的 `list()` / `use` / `present` / `follow()` / `watch()` 与条目 `ProviderEntry`、业务句柄的转发语义、基础服务描述符（`logger` / `lifecycle` / `provide` / `services`）、`App` 登记的配置描述符 `config`、宿主描述符（`pluginsService`）、`App.bind` / `App.plugins` / `App.stop` / `App.stopping` / `App.logger` 与 `AppOptions` 的全部成员：宿主注入件 `logger`（接口即清单）、`PluginManagerService` 接口的全部成员（接口即清单，不在此另抄一份）、core 自己的失败所带 `code` 的取值与各自的数据属性（`CoreFailureCode`：`exclusive-conflict` 带 `service`，`service-unavailable` 带 `service` 与 `provider`） | 1.x 内不破坏 |
+| stable | `definePlugin` / `defineService` / `optional`、选择层 `ServiceSelection` 的 `list()` / `use` / `present` / `follow()` / `watch()` 与条目 `ProviderEntry`、业务句柄的转发语义、基础服务描述符（`lifecycle` / `provide` / `services`）、`App` 登记的描述符 `config` / `logger`、宿主描述符（`pluginsService`）、`App.bind` / `App.plugins` / `App.stop` / `App.stopping` / `App.logger` 与 `AppOptions` 的全部成员：宿主注入件 `logger`（接口即清单）、`PluginManagerService` 接口的全部成员（接口即清单，不在此另抄一份）、core 自己的失败所带 `code` 的取值与各自的数据属性（`CoreFailureCode`：`exclusive-conflict` 带 `service`，`service-unavailable` 带 `service` 与 `provider`） | 1.x 内不破坏 |
 | internal | `@internal` 标注成员、私有方法、激活记录类、注册表类 `ServiceContainer` 与 `PluginManager` 类、`DisposableChain` 等未从包根导出者 | 无承诺 |
 
 ## 七、版本号语义
@@ -140,9 +140,9 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 core 源码按职责分目录；各条里的「依赖」「引用」写的是允许的方向，由 `test/core/architecture.test.ts` 检查。目录边界与公开包边界无关：
 
 - **资源内核** `kernel/`（`disposable-chain.ts`）：清理链、逆序排空、错误隔离与上报；链取走后才登记的清理交给使用方。只引用本层，不认识服务、配置或激活记录。
-- **协作原语** `primitives/`（services）：服务注册表及登记元数据。依赖 kernel 与基础词汇，不认识激活记录、Logger 或 Config。
-- **基础设施** `infrastructure/`（resources、logger）：一次激活的资源记录与关闭过程（撤回、清理两条链，初始化等待，取消信号，进行中工作的记录）、日志接口 `Logger` 与推迟转交的包装。依赖 kernel、primitives 与基础词汇，不负责服务装配和插件调度。
-- **服务装配** `composition/`：`descriptors` 保存服务描述符、类型推导与依赖提取；`binding` 保存选择层、活句柄、资源口、不可用错误与 `follow` / `watch` / `registrar`；`core-services` 定义内置四项的描述符与提供者；其余包含 runtime 接线与 plugin-definition。依赖基础设施、原语、kernel 与基础词汇，不 import 编排层。
+- **协作原语** `primitives/`（services）：服务注册表及登记元数据。依赖 kernel 与基础词汇，不认识激活记录。
+- **基础设施** `infrastructure/`（resources、report）：一次激活的资源记录与关闭过程（撤回、清理两条链，初始化等待，取消信号，进行中工作的记录）、往外报的出口 `Report`、带着出处的 `Reporter` 与推迟转交的包装。依赖 kernel、primitives 与基础词汇，不负责服务装配和插件调度。
+- **服务装配** `composition/`：`descriptors` 保存服务描述符、类型推导与依赖提取；`binding` 保存选择层、活句柄、资源口、不可用错误与 `follow` / `watch` / `registrar`；`core-services` 定义内置三项的描述符与提供者；其余包含 runtime 接线与 plugin-definition。依赖基础设施、原语、kernel 与基础词汇，不 import 编排层。
 - **插件编排** `orchestration/`（app、activation、activation-host、closing、plugin、plugin-activation、host-services）：创建激活、经根激活登记内置服务、启动、调度、关闭的先后，以及管理服务描述符。最上层，其下各层与 `types/` 的文件都可引用。
 
 src 根只留 `index.ts`。`types/` 按种类存放词汇；`types/app.ts`、`types/plugin.ts` 是编排层的词汇：下层不得引用这两份。基础词汇文件只相互引用。
@@ -153,11 +153,11 @@ src 根只留 `index.ts`。`types/` 按种类存放词汇；`types/app.ts`、`ty
 
 插件能力与公开管理条目类型不包含内部激活记录；宿主的插件管理服务在容器里只放契约列出的方法。插件拿到的是窄能力对象，第三方 binder 拿到的是 BindingPort。私有成员一律写成 `#` 私有字段（不带 `_` 前缀），不用 TypeScript 的 `private` / `protected` / `public` 修饰符与构造函数参数属性：前者由 Biome 的 useConsistentMemberAccessibility 拦，后者由 core 编译选项 `erasableSyntaxOnly` 拦。公开面与分层分别由 purity / architecture 测试约束。
 
-诊断与错误的写法（文字规矩，没有自动检查——用正则检查的话，变异测试证明它会被折行的调用与含引号的英文绕过）：错误对象一律作 logger 的附加参数
-（`logger.error('xxx 失败:', err)`），不内插进消息——内插只剩 message，丢掉 stack 与 cause 链；日志行编码与转义由宿主负责。
+诊断与错误的写法（文字规矩，没有自动检查——用正则检查的话，变异测试证明它会被折行的调用与含引号的英文绕过）：错误对象一律作附加参数
+（`reporter.error('xxx 失败:', err)`），不内插进消息——内插只剩 message，丢掉 stack 与 cause 链；日志行编码与转义由宿主负责。
 
-外来代码（插件定义里的 getter、Proxy 陷阱，宿主日志器，监听器与回调）不在判定与写入之间执行：要么在判定之前
-执行完（登记时取定定义字段、派生好子日志器，再查重与写入；换定义时先取定新定义的字段，再判定与写入；`provide` 先读完选项，再判定与写入）；要么在状态写完之后才执行（插件管理器的日志晚一个微任务交给宿主、`provide` 的日志在写入并通知之后才记、
+外来代码（插件定义里的 getter、Proxy 陷阱，往外报的出口，监听器与回调）不在判定与写入之间执行：要么在判定之前
+执行完（登记时取定定义字段，再查重与写入；换定义时先取定新定义的字段，再判定与写入；`provide` 先读完选项，再判定与写入）；要么在状态写完之后才执行（插件管理器的日志晚一个微任务交给宿主、`provide` 的日志在写入并通知之后才记、
 定下要关时记完谁等谁之后才发取消信号、停机时根激活先被定下要关再记「正在停止...」）。
 
 不拆 kernel 包：包是发布单位不是模块化单位；维持可拆的依赖方向，出现不依赖 core 的真实使用者时再议。资源内核不从包根导出。一次激活自己的关闭顺序是断开取消信号 → 切断对外登记 → 等初始化落定、等切断之后的交接（afterCut）→ 撤回链 → 清理链 → afterCleanup，撤回、清理两段结束前各等本激活还没落定的工作；它什么时候开始由编排层定（`orchestration/closing.ts`），资源内核不解释依赖。清理链取走之后才登记的清理就地执行（它握着资源，不能忽略）；每个 Resources 至多跟踪一次初始化、至多关一次（调用方保证）。

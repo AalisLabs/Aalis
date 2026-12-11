@@ -3,14 +3,15 @@ import {
   definePlugin,
   defineService,
   Kernel,
-  type Logger,
   type PluginDefinition,
   provide,
   type ServiceSelection,
   services,
 } from '../../packages/kernel/src/index.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // required 服务只认站得住的提供者：依赖方自己的登记、只靠依赖方撑着的那一家都不算。
@@ -48,7 +49,7 @@ interface World {
 }
 
 async function world(shape: (app: Kernel) => PluginDefinition[]): Promise<World> {
-  const app = new Kernel({ logger: silentLogger() });
+  const app = new Kernel({ report: reportTo(silentLogger()) });
   apps.push(app);
   let off!: () => void;
   let register!: () => void;
@@ -108,7 +109,7 @@ const plain = (name: string, offers: Array<typeof S>, needs: Array<typeof S>, pr
 
 /** 建一个 Kernel，一次登记这些插件，各等自己这一次激活落定 */
 async function started(definitions: PluginDefinition[]): Promise<Kernel> {
-  const app = new Kernel({ logger: silentLogger() });
+  const app = new Kernel({ report: reportTo(silentLogger()) });
   apps.push(app);
   await Promise.all(definitions.map(definition => app.plugins.register(definition)));
   return app;
@@ -258,7 +259,7 @@ describe('判谁随之被拿下时只认站得住的提供者', () => {
       error() {},
       child: () => logger,
     };
-    const app = new Kernel({ logger });
+    const app = new Kernel({ report: reportTo(logger) });
     apps.push(app);
     const root = app.bind({ provide }).provide;
     root.use(S, { call: () => 'root' });

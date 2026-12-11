@@ -1,16 +1,15 @@
 // ============================================================
-// app.ts — App：内核加上各实例的配置
+// app.ts — App：内核加上各实例的配置与日志器
 //
-// 内核不认识配置。App 包着一个内核，记着每个实例已生效的那一份配置，并以宿主根的身份提供 `config` 服务；
-// 它的插件管理面就是内核的那一个，只在登记、重载、读条目三处多带配置。
+// 内核不认识配置，也不认识日志器。App 包着一个内核：记着每个实例已生效的那一份配置，把内核往外报的交给宿主注入的
+// 日志器，并以宿主根的身份提供 `config`、`logger` 两个服务；它的插件管理面就是内核的那一个，只在登记、重载、读条目三处
+// 多带配置。
 // ============================================================
 
 import {
   type BoundOf,
   defineService,
   Kernel,
-  type KernelOptions,
-  type Logger,
   type PluginDefinition,
   type PluginEntry,
   type PluginManagerService,
@@ -18,6 +17,7 @@ import {
   type Uses,
 } from '@aalis/kernel';
 import { cloneConfigObject, ownConfigObject } from '@aalis/schema-config';
+import type { Logger } from '@aalis/schema-log';
 
 type Config = Record<string, unknown>;
 
@@ -30,8 +30,22 @@ export const config = defineService<(instanceId: string) => Config, Readonly<Con
   port.provider(port.id),
 );
 
-/** App 构造选项：同内核的（见 KernelOptions） */
-export type AppOptions = KernelOptions;
+/**
+ * 本次激活的日志器：装配时向提供者按本激活的登记位次取一次。插件激活拿到的是注入的日志器按它的实例 id 派生的子日志器，
+ * 宿主根拿到的就是注入的那一个。提供者按作用域交出日志器：空串是注入的那一个，`plugins` 是建 App 时派生的那一个，其余的每次调用
+ * 派生一个。
+ */
+export const logger = defineService<(scope: string) => Logger, Logger>('logger', port => port.provider(port.seat));
+
+/** App 构造选项 */
+export interface AppOptions {
+  /**
+   * 日志器：`app.logger` 就是这个对象，须满足 Logger 写明的要求。内核往外报的（它吞掉的错误、插件管理的经过）按记在谁名下
+   * 交给它：记在宿主根名下的与内核自己起停的交给它自己，其余的交给它按那个名字派生的子日志器（插件名下的是实例 id，
+   * 插件管理器的是 `plugins`）。什么时候交、哪些推迟一个微任务，见内核的 KernelOptions.report。
+   */
+  logger: Logger;
+}
 
 /** App 的插件管理面：内核的管理面（见 PluginManagerService），登记、重载、读条目三处多带配置 */
 interface AppPlugins extends Omit<PluginManagerService, 'register' | 'reload' | 'getPlugin'> {
@@ -56,7 +70,7 @@ interface AppPlugins extends Omit<PluginManagerService, 'register' | 'reload' | 
 }
 
 /**
- * 应用：内核（见 Kernel）加上各实例的配置。插件发现、配置文档与 Node 专有的实现由宿主（@aalis/runtime）提供。
+ * 应用：内核（见 Kernel）加上各实例的配置与日志器。插件发现、配置文档与 Node 专有的实现由宿主（@aalis/runtime）提供。
  *
  * @example
  * const app = new App({ logger });
@@ -68,17 +82,23 @@ export class App {
   readonly logger: Logger;
 
   constructor(options: AppOptions) {
-    const kernel = new Kernel(options);
+    const root = options.logger;
+    this.logger = root;
+    // 插件管理的日志器：内核的插件管理器报的登记、重载与下面配置被拒的日志排在一处
+    const log = root.child('plugins');
+    // 作用域 → 日志器：与内核往外报时的 scope、服务登记的位次是同一套名字。宿主根（空串）与插件管理（plugins）这两个与 App
+    // 一样久，各用留着的那一个；实例名下的每次现要（子日志器不带状态，Logger 的要求），不另存一张要清的表
+    const scoped = (scope: string): Logger => (scope === '' ? root : scope === 'plugins' ? log : root.child(scope));
+    const kernel = new Kernel({ report: (level, scope, message, ...args) => scoped(scope)[level](message, ...args) });
     this.#kernel = kernel;
-    this.logger = kernel.logger;
     const manage = kernel.plugins;
-    // 与内核的插件管理器同一个作用域：配置被拒的日志与它记的登记、重载日志排在一处
-    const log = this.logger.child('plugins');
 
     // 各实例已生效的配置：实例 id → App 自己的一份拷贝。只在下面三处写：登记受理、换配置受理、清掉离开注册表的。
     const configs = new Map<string, Config>();
     const effective = (instanceId: string): Config => cloneConfigObject(configs.get(instanceId) ?? {});
-    kernel.bind({ provide }).provide.use(config, effective, { exclusive: true });
+    const publish = kernel.bind({ provide }).provide.use;
+    publish(logger, scoped, { exclusive: true });
+    publish(config, effective, { exclusive: true });
 
     // 实例离开注册表（卸载做完）之后清掉它的配置。内核的状态通知不带是谁变了，要知道谁走了得拿整张表对一遍注册表；
     // 每次通知都对，一个管理动作的花费就随在册的实例数涨。所以攒够与表里条数一样多次通知才对一遍：摊到每次通知是一条，

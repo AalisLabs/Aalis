@@ -681,7 +681,7 @@ const PAGE_SYNTAX_EXEMPT = [
 const REMOVED_IN_PACKAGE: Array<[string, string, string]> = [
   ['core', 'onReady', '应用启动完毕才跑的回调'],
   ['core', 'onDrain', '收尾回调'],
-  ['core', 'DefaultLogger', '日志的实现：在 @aalis/schema-log，core 只留 Logger 接口，实现由宿主注入'],
+  ['core', 'DefaultLogger', '日志的实现：在 @aalis/schema-log，core 只带出 Logger 的类型，实现由宿主注入'],
   ['core', 'LogHub', '日志中枢：在 @aalis/schema-log，由宿主建'],
   ['core', 'summarizeError', '抛出值的摘要：在 @aalis/schema-log，core 的状态只带失败的原值 failure'],
   ['plugin-webui-server', 'doctor:updated', '旧 /ws 上诊断页的刷新特判'],

@@ -4,16 +4,17 @@ import {
   definePlugin,
   defineService,
   type Kernel,
-  type Logger,
   lifecycle,
   optional,
   provide,
   services,
 } from '../../packages/kernel/src/index.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
 import { closeActivations, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableKernel } from '../helpers/inspectable-kernel.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { reportTo } from '../helpers/report-to.js';
 
 // ════════════════════════════════════════════════════════════
 // 关闭先后与重入清理的契约测试：复现过的反例。
@@ -43,7 +44,7 @@ function world() {
     error: (...a: unknown[]) => void warnings.push(a.map(String).join(' ')),
     child: () => logger,
   };
-  const app = createInspectableKernel({ logger });
+  const app = createInspectableKernel({ report: reportTo(logger) });
   apps.push(app);
   return { app, log, saved, warnings, host: app.bind({ provide }).provide };
 }

@@ -8,6 +8,7 @@ import {
   provide,
 } from '../../packages/kernel/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
+import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // 宿主与插件用得到的接口里几处平时测不到的返回：选择层的 list()、provide 的登记日志、插件管理服务查不到插件时的返回。
@@ -24,7 +25,7 @@ function track(app: Kernel): Kernel {
 describe('选择层的 list()（规则 9、10）', () => {
   it('required 与 optional 的选择层都按挑选次序列出全部提供者的登记视图', async () => {
     const svc = defineService<{ id: string }>('__t:surface-all');
-    const app = track(new Kernel({ logger: silentLogger() }));
+    const app = track(new Kernel({ report: reportTo(silentLogger()) }));
     const host = app.bind({ provide });
     host.provide.use(svc, { id: 'low' }, { entryId: 'root/low' });
     host.provide.use(svc, { id: 'high' }, { priority: 5, entryId: 'root/high' });
@@ -52,7 +53,7 @@ describe('provide 的登记日志', () => {
     hub.onEntry(entry => {
       if (entry.level === 'debug' && entry.message.startsWith('服务已注册')) registered.push(entry.message);
     });
-    const app = track(new Kernel({ logger: new DefaultLogger('app', 'debug', hub) }));
+    const app = track(new Kernel({ report: reportTo(new DefaultLogger('app', 'debug', hub)) }));
     const svc = defineService<{ id: string }>('__t:surface-log');
     await app.plugins.register(
       definePlugin({
@@ -81,7 +82,7 @@ describe('provide 的登记日志', () => {
 
 describe('插件管理服务的快照', () => {
   it('getPlugin 查不到的实例返回 undefined，不抛', () => {
-    const app = track(new Kernel({ logger: silentLogger() }));
+    const app = track(new Kernel({ report: reportTo(silentLogger()) }));
     const { plugins } = app.bind({ plugins: pluginsService });
     expect(plugins.use.getPlugin('nope')).toBeUndefined();
   });

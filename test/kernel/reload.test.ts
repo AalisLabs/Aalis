@@ -3,16 +3,17 @@ import {
   definePlugin,
   defineService,
   Kernel,
-  type Logger,
   lifecycle,
   optional,
   type PluginDefinition,
   provide,
 } from '../../packages/kernel/src/index.js';
 import { ServiceContainer } from '../../packages/kernel/src/primitives/services.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { reportTo } from '../helpers/report-to.js';
 
 // ════════════════════════════════════════════════════════════
 // reload：重启、换定义是同一个动作。把当前这次激活关掉，关完回到 pending，再按登记上的定义起一次。
@@ -38,7 +39,7 @@ function makeApp() {
     error() {},
     child: () => logger,
   };
-  const app = new Kernel({ logger });
+  const app = new Kernel({ report: reportTo(logger) });
   apps.push(app);
   return { app, warns };
 }

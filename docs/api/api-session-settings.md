@@ -104,9 +104,9 @@ sessionConfig:
 ```ts
 import { ownHostConfig } from '@aalis/api-host-config';
 import { sessionFields } from '@aalis/api-session-settings';
-import { config, optional } from '@aalis/core';
+import { config, logger, optional } from '@aalis/core';
 
-const uses = { config, sessionFields: optional(sessionFields), document: optional(ownHostConfig) };
+const uses = { config, logger, sessionFields: optional(sessionFields), document: optional(ownHostConfig) };
 // apply 里调一次
 const fields = caps.sessionFields.use.fields(configSchema, caps);
 // 回合里
@@ -118,7 +118,7 @@ interface SessionFields {
   /** 校验声明、把 schema 与读全局原样值的闭包登记给会话设置（随激活撤回），返回读取器 */
   fields<const S extends ConfigSchema>(
     schema: S,
-    from: { config; document },                       // 插件的 caps：config 与 optional(ownHostConfig)
+    from: { config; document; logger },               // 插件的 caps：config、logger 与 optional(ownHostConfig)
     actual?: { [K in keyof SessionFieldsOf<S>]?: ActualValue },
   ): SessionFieldReader<S>;
   /** 已登记的各项（只读，不含值）；提供者缺席时访问抛错，先看 present */

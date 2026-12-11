@@ -1,4 +1,3 @@
-import type { Logger } from '../infrastructure/logger.js';
 import type { Resources } from '../infrastructure/resources.js';
 
 /** 一条跟随边：别的激活的一次托管绑定挂在本激活提供的服务上 */
@@ -24,7 +23,6 @@ export class Activation {
   readonly owner: symbol;
   /** 登记的位次：根激活是空串，插件激活是它的 id（见 ServiceEntry.seat） */
   readonly seat: string;
-  readonly logger: Logger;
   readonly resources: Resources;
   /** 声明为 required 的服务名，插件激活建好时记下（见 activatePlugin）。根的不记：它等全部插件激活关完才开始关，不让插件等它 */
   readonly required = new Set<string>();
@@ -45,11 +43,10 @@ export class Activation {
   /** 被定下要关之后边少了一条时调用：开始关之后在等的就是这些边（见 {@link waitingFor}）。插件激活的由插件管理器给，根激活没有 */
   readonly progressed?: () => void;
 
-  constructor(id: string, owner: symbol, logger: Logger, resources: Resources, seat: string, progressed?: () => void) {
+  constructor(id: string, owner: symbol, resources: Resources, seat: string, progressed?: () => void) {
     this.id = id;
     this.owner = owner;
     this.seat = seat;
-    this.logger = logger;
     this.resources = resources;
     this.progressed = progressed;
   }

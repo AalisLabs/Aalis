@@ -1,6 +1,6 @@
 # @aalis/core
 
-Aalis 的通用运行层：插件与宿主从这里引入。它把内核 `@aalis/kernel` 的接口原样带出（`definePlugin`、`defineService`、四项内置服务等），`App` 在内核之上记各实例的配置、以服务 `config` 发给插件。环境无关，不包含业务服务或文件系统实现。
+Aalis 的通用运行层：插件与宿主从这里引入。它把内核 `@aalis/kernel` 的接口原样带出（`definePlugin`、`defineService`、三项内置服务等），`App` 在内核之上记各实例的配置、收着宿主的日志器，以服务 `config`、`logger` 发给插件，并把内核往外报的转到日志器上。环境无关，不包含业务服务或文件系统实现。
 
 ## 安装
 

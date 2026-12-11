@@ -3,12 +3,13 @@ import {
   definePlugin,
   defineService,
   Kernel,
-  type Logger,
   optional,
   type Provide,
   provide,
   services,
 } from '../../packages/kernel/src/index.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
+import { reportTo } from '../helpers/report-to.js';
 
 // provide 先把选项读完，再判定这次激活是否已被定下要关，随后写入容器：选项上的 getter 在读的时候执行，「服务已注册」
 // 这条日志（宿主的日志器）在写入并通知之后才记。判定与写入之间不执行外来代码。
@@ -35,7 +36,7 @@ async function world(onLine: (line: string) => void = () => {}) {
     error: tag('error'),
     child: () => logger,
   };
-  const app = new Kernel({ logger });
+  const app = new Kernel({ report: reportTo(logger) });
   apps.push(app);
   const host = app.bind({ services });
   let cap!: Provide;

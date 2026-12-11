@@ -26,7 +26,7 @@ const CORE_PEER_021 = '>=0.21.0 <1.0.0';
  * 其中六个之后移出主仓、改做仓外的扩展插件，56 个在 2026-11-13 一节抬到 0.22，仓里剩 45 个；schema-config 改成依赖内核包之后是 43 个
  */
 const CORE_PEER_021_COUNT = 43;
-/** 留在更早下限的：用不到之后各版 core 的新东西（api-plugin-source 与 schema-log 改成依赖内核包，不在此列） */
+/** 留在更早下限的：用不到之后各版 core 的新东西（api-plugin-source 改成依赖内核包、schema-log 不依赖别的包，不在此列） */
 const EARLIER = [
   'api-asr = >=0.20.0 <1.0.0',
   'api-contributions = >=0.20.0 <1.0.0',

@@ -9,8 +9,6 @@
 // 也不需要 import 时的进程全局副作用；服务身份是描述符的 name，契约包装了两份也指向同一服务。
 // ============================================================
 
-import type { Logger } from '../infrastructure/logger.js';
-
 /**
  * 跟随回调的返回：不需要清理就什么都不返回，需要就返回清理函数。用 void 而非 undefined，
  * 块体回调不必写 `return undefined`；联合里的 void 不吞 Promise，async 回调照样被类型拒掉。
@@ -86,7 +84,6 @@ export interface BindingPort<P> {
    * 同一位次再按登记先后，与同优先级的服务提供者同一条规则：次序不看登记发生的时刻，插件重启不改变它
    */
   readonly seat: string;
-  readonly logger: Logger;
   /** 目标那一家此刻在不在，与选择层的 `present` 同口径 */
   readonly present: boolean;
   /** 目标那一家的活句柄，规则同选择层的业务句柄（缺席时访问成员抛错）；提供者是函数时可直接调用 */

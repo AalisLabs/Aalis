@@ -1,12 +1,14 @@
 import { setImmediate } from 'node:timers';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ServiceSelection } from '../../packages/kernel/src/index.js';
-import { definePlugin, defineService, type Kernel, type Logger, provide } from '../../packages/kernel/src/index.js';
+import { definePlugin, defineService, type Kernel, provide } from '../../packages/kernel/src/index.js';
 import type { Activation } from '../../packages/kernel/src/orchestration/activation.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
 import { accepted } from '../helpers/accepted.js';
 import { closeActivations, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableKernel } from '../helpers/inspectable-kernel.js';
+import { reportTo } from '../helpers/report-to.js';
 
 // ════════════════════════════════════════════════════════════
 // 服务交接与清理中复现过的反例，逐条写成用例，检查修正后的契约。
@@ -50,7 +52,7 @@ afterEach(async () => {
 });
 function world() {
   const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };
-  const app = createInspectableKernel({ logger });
+  const app = createInspectableKernel({ report: reportTo(logger) });
   const created: Activation[] = [];
   worlds.push({ app, created });
   /** 白盒建一个插件激活（不经插件管理） */

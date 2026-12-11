@@ -116,7 +116,7 @@ core 不给 `apply` 设时限。一个 `apply` 不返回时，条目停在 `acti
 
 注册并尝试激活。`config` 原样生效（core 不合并默认值、不读配置文档）；`options.disabled` 为 `true` 时以禁用态登记、不激活。手写的定义对象（没经 `definePlugin`）在这里补上同一道校验。读 `options` 时抛错、`apply` 不是函数、`uses` 不是纯对象或里面有不是 `defineService` / `optional()` 造出来的对象（手写的同形对象也算），以及定义里有另一份 `@aalis/core` 造的描述符或 `optional` 包装，各记一笔 error 并返回 false。不传 `config` 即 `{}`；配置无效（不是纯对象：`null`、数组、原始值、类实例；或无法拷贝：环状引用、读取抛错的 getter 或 Proxy）时同样记 error 并返回 false，不登记。停机中当场返回 false，不登记。
 
-定义在登记时取定：core 用到的字段（`name`、`uses`、`apply`）当场各读一次，之后的激活与状态都读这一份；登记后再改定义对象不生效，要换定义走 `reload(instanceId, { definition })`。读选项、读字段、拷配置与派生子日志器都在判停机与查重之前完成，其中的 getter、Proxy 或宿主日志器的 `child` 重入登记同一 id 时，重入的那次先登记，外层这次按重名被拒。
+定义在登记时取定：core 用到的字段（`name`、`uses`、`apply`）当场各读一次，之后的激活与状态都读这一份；登记后再改定义对象不生效，要换定义走 `reload(instanceId, { definition })`。读选项、读字段与拷配置都在判停机与查重之前完成，其中的 getter 或 Proxy 重入登记同一 id 时，重入的那次先登记，外层这次按重名被拒。
 
 ### `unload(instanceId)`
 

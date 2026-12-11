@@ -3,15 +3,16 @@ import {
   definePlugin,
   defineService,
   type Kernel,
-  type Logger,
   lifecycle,
   optional,
   provide,
   services,
 } from '../../packages/kernel/src/index.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationOf, createInspectableKernel } from '../helpers/inspectable-kernel.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { reportTo } from '../helpers/report-to.js';
 
 const dependency = defineService<{ value: number }>('activation-required-loss');
 // apply 解构的绑定会遮住描述符；恢复提供者仍使用契约描述符。
@@ -31,7 +32,7 @@ function world() {
     error: (...args) => void errors.push(...args),
     child: () => logger,
   };
-  const app = createInspectableKernel({ logger });
+  const app = createInspectableKernel({ report: reportTo(logger) });
   apps.push(app);
   const host = app.bind({ provide, services });
   return { app, host, errors, debugs };

@@ -11,7 +11,7 @@
 import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）
 import type { OwnHostConfig } from '@aalis/api-host-config';
 import type { SessionKind } from '@aalis/api-session-manager';
-import { type BindingPort, defineService, type ServiceSelection } from '@aalis/core';
+import { type BindingPort, defineService, type Logger, type ServiceSelection } from '@aalis/core';
 import {
   type ConfigSchema,
   isBuiltinFieldType,
@@ -282,14 +282,15 @@ export type ActualValue = (
 export interface SessionFields {
   /**
    * 在 apply 里调一次：校验声明（不合格抛错，激活失败），把 schema、读全局原样值的闭包与 actual 登记给会话设置（随激活撤回），
-   * 返回读取器。from 就是插件的 caps：uses 里声明了 config（core 内置）与 `document: optional(ownHostConfig)`；宿主不提供
-   * 文档时全局值取 config 里的同名键
+   * 返回读取器。from 就是插件的 caps：uses 里声明了 config、logger（都由 core 提供）与 `document: optional(ownHostConfig)`；
+   * 宿主不提供文档时全局值取 config 里的同名键，声明里写错的地方经 logger 告警
    */
   fields<const S extends ConfigSchema>(
     schema: S,
     from: {
       config: ServiceSelection<Readonly<Record<string, unknown>>>;
       document: ServiceSelection<OwnHostConfig>;
+      logger: ServiceSelection<Logger>;
     },
     actual?: { readonly [K in keyof SessionFieldsOf<S>]?: ActualValue },
   ): SessionFieldReader<S>;
@@ -440,7 +441,7 @@ function fieldsFor(port: BindingPort<SessionSettingsService>): SessionFields['fi
     const warn = (message: string) => {
       if (warned.has(message)) return;
       warned.add(message);
-      port.logger.warn(message);
+      from.logger.use.warn(message);
     };
     /** 全局层的原样值（复制品）：写了 preference 的键不在这里，手写在配置段里的告警一次 */
     const readGlobal = (): Record<string, unknown> => {

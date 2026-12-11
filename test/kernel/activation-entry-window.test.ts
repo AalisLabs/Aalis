@@ -1,15 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  definePlugin,
-  defineService,
-  Kernel,
-  type Logger,
-  lifecycle,
-  provide,
-  services,
-} from '../../packages/kernel/src/index.js';
+import { definePlugin, defineService, Kernel, lifecycle, provide, services } from '../../packages/kernel/src/index.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
 import { accepted } from '../helpers/accepted.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // 激活开头：建激活记录、把条目写成 activating、挂上记录、记下它必需的服务在同一个同步段里做完，中间不执行外来代码。
@@ -26,7 +20,7 @@ afterEach(async () => {
 });
 
 function makeApp(logger?: Logger): Kernel {
-  const app = new Kernel({ logger: logger ?? silentLogger() });
+  const app = new Kernel({ report: reportTo(logger ?? silentLogger()) });
   apps.push(app);
   return app;
 }
@@ -67,23 +61,6 @@ const providersOf = (app: Kernel): string[] =>
     .bind({ services })
     .services.use.inspect(svc)
     .map(item => item.contextId);
-
-/** 记下每次 child 调用的作用域 */
-function countingLogger(): { logger: Logger; scopes: string[] } {
-  const scopes: string[] = [];
-  const noop = (): void => {};
-  const logger: Logger = {
-    debug: noop,
-    info: noop,
-    warn: noop,
-    error: noop,
-    child(scope) {
-      scopes.push(scope);
-      return logger;
-    },
-  };
-  return { logger, scopes };
-}
 
 describe('激活开头不夹外来代码', () => {
   it('装配函数里卸载本插件：返回 true，注册表里没有它，它的服务不在线，apply 没有被调用（规则 15）', async () => {
@@ -181,20 +158,6 @@ describe('激活开头不夹外来代码', () => {
     await pluginsSettled(app);
     expect(app.plugins.getStatus().map(item => [item.instanceId, item.state])).toEqual([['c', 'pending']]);
     expect(applied).toBe(0);
-  });
-
-  it('子日志器在登记时派生一次：启用、重启、换定义都不调用宿主日志器的 child（接口约定「基础服务」）', async () => {
-    const { logger, scopes } = countingLogger();
-    const app = makeApp(logger);
-    const { hooked } = armedBind(app, () => {});
-    const derived = (): number => scopes.filter(scope => scope === 'p').length;
-    await app.plugins.register(provider(hooked, '1', []), undefined, { disabled: true });
-    expect(derived()).toBe(1);
-    await app.plugins.enable('p');
-    await app.plugins.reload('p');
-    await app.plugins.reload('p', { definition: provider(hooked, '2', []) });
-    expect(app.plugins.getStatus().map(item => item.state)).toEqual(['active']);
-    expect(derived()).toBe(1);
   });
 });
 

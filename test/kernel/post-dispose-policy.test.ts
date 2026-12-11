@@ -7,6 +7,7 @@ import {
   spawnActivation,
 } from '../helpers/activation.js';
 import { HubRegistry, hub } from '../helpers/hub.js';
+import { reporterTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -190,7 +191,7 @@ describe('清理类迟到登记一律告警并就地执行', () => {
     const { ref } = dead.host.bind(dead.activation, { ref: defineService('__t:pd-late-follow') });
     let followed = 0;
     // 定下要关的同一个同步段里：还没开始关，登记已一律拒收
-    dead.host.order.decide([dead.activation], silentLogger());
+    dead.host.order.decide([dead.activation], reporterTo(silentLogger()));
     dead.caps.provide.use(defineService('__t:pd-late-svc'), { v: 1 });
     dead.hub.use.add('late', 'v');
     ref.follow(() => void followed++);

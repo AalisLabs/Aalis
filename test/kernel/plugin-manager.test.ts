@@ -3,7 +3,6 @@ import {
   definePlugin,
   defineService,
   Kernel,
-  type Logger,
   lifecycle,
   optional,
   type PluginDefinition,
@@ -11,8 +10,10 @@ import {
   provide,
   type ServiceSelection,
 } from '../../packages/kernel/src/index.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // activating 窗口里的管理动作（unload / disable / reload 撞上还没返回的 apply）
@@ -29,7 +30,7 @@ afterEach(async () => {
 });
 
 function makeApp(): { app: Kernel; state: ScratchState } {
-  const app = new Kernel({ logger: silentLogger() });
+  const app = new Kernel({ report: reportTo(silentLogger()) });
   apps.push(app);
   return { app, state: { applied: [], disposed: [] } };
 }
@@ -270,7 +271,7 @@ describe('Kernel plugin lifecycle', () => {
   });
 
   it('卸载没有激活的登记：同一个同步段里顺带被拿下的插件读它，显示 disposed；动作返回时已离开注册表（规则 17）', async () => {
-    const app = new Kernel({ logger: silentLogger() });
+    const app = new Kernel({ report: reportTo(silentLogger()) });
     apps.push(app);
     const needed = defineService<object>('zz-needed');
     let withdraw!: () => void;
@@ -370,7 +371,7 @@ describe('停机等根激活的清理（规则 16）', () => {
   const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
   it('stop：根激活的异步清理在 stop() 返回前完成', async () => {
-    const app = new Kernel({ logger: silentLogger() });
+    const app = new Kernel({ report: reportTo(silentLogger()) });
     apps.push(app);
     let rootCleaned = false;
     app.bind({ lifecycle }).lifecycle.use.onDispose(async () => {
@@ -392,7 +393,7 @@ describe('管理动作的 info 日志记在目标写下的那一刻（规则 15�
       error() {},
       child: () => logger,
     };
-    const app = new Kernel({ logger });
+    const app = new Kernel({ report: reportTo(logger) });
     apps.push(app);
     const hold = deferred();
     await app.plugins.register(
@@ -429,7 +430,7 @@ describe('初始化途中被定下要关（规则 15、17）', () => {
       error() {},
       child: () => logger,
     };
-    const app = new Kernel({ logger });
+    const app = new Kernel({ report: reportTo(logger) });
     apps.push(app);
     const entered = deferred();
     const gate = deferred();

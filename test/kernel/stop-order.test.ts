@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { definePlugin, defineService, Kernel, lifecycle, provide } from '../../packages/kernel/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // 关闭的先后只看 required：提供者等 required 它所发布服务的、也被定下要关的使用方关完才开始关。没有 required 关系的插件
@@ -13,7 +14,7 @@ const waitingFor = (app: Kernel, id: string) =>
 
 describe('停机：没有依赖关系的同时关', () => {
   it('A、B 互不依赖：两者的清理各等对方的清理开始，同时关才都关得完（规则 13）', async () => {
-    const app = new Kernel({ logger: silentLogger() });
+    const app = new Kernel({ report: reportTo(silentLogger()) });
     const entered = { A: deferred(), B: deferred() };
     const plugin = (name: 'A' | 'B', other: 'A' | 'B') =>
       definePlugin({
@@ -32,7 +33,7 @@ describe('停机：没有依赖关系的同时关', () => {
   });
 
   it('Q required P 的服务：Q 关完 P 才开始关，Q 卡住时不相干的 A、B 照样关完（规则 13、17）', async () => {
-    const app = new Kernel({ logger: silentLogger() });
+    const app = new Kernel({ report: reportTo(silentLogger()) });
     const sp = defineService<object>('so-p');
     const trail: string[] = [];
     const done = { A: deferred(), B: deferred() };
@@ -93,7 +94,7 @@ describe('随提供者一起被定下要关的使用方：彼此不排先后（�
   const s = defineService<object>('so-batch-s');
 
   async function world() {
-    const app = new Kernel({ logger: silentLogger() });
+    const app = new Kernel({ report: reportTo(silentLogger()) });
     const trail: string[] = [];
     const aEntered = deferred();
     const aGate = deferred();

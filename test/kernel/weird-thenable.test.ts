@@ -1,13 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import {
-  definePlugin,
-  defineService,
-  Kernel,
-  type Logger,
-  lifecycle,
-  provide,
-} from '../../packages/kernel/src/index.js';
+import { definePlugin, defineService, Kernel, lifecycle, provide } from '../../packages/kernel/src/index.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
 import { closeActivations, createActivationFixture, spawnActivation } from '../helpers/activation.js';
+import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // 回调返回 then 会抛错的怪值：判定是不是 thenable 本身不能抛，按普通返回值处理；then 读得到、一调就抛的，抛错不落在内核的
@@ -167,7 +162,7 @@ describe('怪值返回下 follow 钉住的句柄照常作废', () => {
 describe('apply 交回的 thenable 接成内核自己的 Promise', () => {
   it('交回原生 Promise、它自己另挂了一个 then：初始化什么时候落定按这个 then 算，落定之前不清理（规则 3、12）', async () => {
     const tick = () => new Promise<void>(resolve => setImmediate(resolve));
-    const app = new Kernel({ logger: silentLogger() });
+    const app = new Kernel({ report: reportTo(silentLogger()) });
     const order: string[] = [];
     let settle = () => {};
     void app.plugins.register(

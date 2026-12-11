@@ -7,7 +7,7 @@ import {
   sessionFields,
   sessionSettings,
 } from '../../packages/api-session-settings/src/index.js';
-import { App, config, definePlugin, optional, provide } from '../../packages/core/src/index.js';
+import { App, config, definePlugin, logger, optional, provide } from '../../packages/core/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -58,7 +58,7 @@ describe('全局层', () => {
     const plugin = definePlugin({
       name: 'zz-a',
       configSchema: SCHEMA,
-      uses: { sessionFields: optional(sessionFields), document: optional(ownHostConfig), config },
+      uses: { sessionFields: optional(sessionFields), document: optional(ownHostConfig), config, logger },
       apply(caps) {
         applies++;
         caps.sessionFields.use.fields(SCHEMA, caps);
@@ -92,7 +92,7 @@ describe('全局层', () => {
     const plugin = definePlugin({
       name: 'zz-a',
       configSchema: SCHEMA,
-      uses: { sessionFields: optional(sessionFields), document: optional(ownHostConfig), config },
+      uses: { sessionFields: optional(sessionFields), document: optional(ownHostConfig), config, logger },
       async apply(caps) {
         caps.sessionFields.use.fields(SCHEMA, caps);
         if (!hold) return;

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { Logger } from '../../packages/kernel/src/infrastructure/logger.js';
 import { Resources } from '../../packages/kernel/src/infrastructure/resources.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
+import { reporterTo } from '../helpers/report-to.js';
 
 /** 让手头排着的微任务都跑完：之后还没发生的，是在等别的事落定 */
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -16,7 +17,11 @@ function world(options: { afterCleanup?: () => void } = {}) {
     child: () => logger,
   };
   return {
-    resources: new Resources('test', logger, { afterCut: () => undefined, afterCleanup: () => {}, ...options }),
+    resources: new Resources('test', reporterTo(logger), {
+      afterCut: () => undefined,
+      afterCleanup: () => {},
+      ...options,
+    }),
     warnings,
   };
 }

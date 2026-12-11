@@ -70,11 +70,16 @@
 - @aalis/schema-config、@aalis/schema-log、@aalis/api-host-config、@aalis/api-plugin-source（破坏性）：对内核的 peer 依赖由 @aalis/core 改成 @aalis/kernel。给插件定义加字段的声明（`configSchema`、`reusable`、`hostConfigKeys`）挂在 @aalis/kernel 上，经 @aalis/core 引入时照常可见。
 - @aalis/api-doctor：改用 `KernelFailureCode`。
 - 内核报「不是服务描述符」时，排查提示里的包名改成 @aalis/kernel。
-- @aalis/kernel（破坏性）：配置移出内核。`register(definition, instanceId?, options?)` 不再收配置，`reload(id, { definition? })` 不再收 `config`，`getPlugin` 的条目没有 `config`；服务 `config` 不再由内核登记与导出，内核登记的基础服务是四项（`lifecycle`、`logger`、`provide`、`services`）。
+- @aalis/kernel（破坏性）：配置移出内核。`register(definition, instanceId?, options?)` 不再收配置，`reload(id, { definition? })` 不再收 `config`，`getPlugin` 的条目没有 `config`；服务 `config` 不再由内核登记与导出。
 - @aalis/core：`App` 记各实例生效的配置，以服务 `config` 发给插件。宿主的写法不变：`app.plugins.register(definition, config?, instanceId?, options?)`、`app.plugins.reload(id, { config?, definition? })`、`app.plugins.getPlugin(id).config`；插件读自己的配置照旧是 `config.use`。`config` 的提供者是按实例 id 读配置的函数：`services.use.get(config)?.(instanceId)` 交出那个实例生效的配置的一份拷贝。运行时依赖加 @aalis/schema-config。
 - @aalis/core（破坏性）：插件经 `pluginsService` 拿到的管理面不经手配置：`register` 与 `reload` 不收配置，`getPlugin` 的条目没有 `config`，这样登记的实例读到空配置。读别的实例的配置改经 `config` 的提供者，改配置经 host-config 的 `applyPluginConfig`。
 - @aalis/core：配置里名为 `__proto__`、`constructor`、`prototype` 的键在登记与换配置时丢掉，原先原样留着。
 - @aalis/schema-config：新导出 `ownConfigObject`（校验是纯对象并拷一份，不是的抛错）。
+- @aalis/kernel（破坏性）：日志器移出内核。`KernelOptions` 的 `logger` 换成 `report`：`(level, scope, message, ...args) => void`，内核要往外报的都经它交出；`scope` 是报的那次激活的实例 id，根与内核自己的是空串，插件管理器的是 `plugins`（照旧晚一个微任务交出）。删 `Logger` 接口、服务 `logger`、`kernel.logger` 与 `BindingPort.logger`；内核登记的基础服务是三项（`lifecycle`、`provide`、`services`）。登记插件时内核不再调宿主的代码（原先当场调一次日志器的 `child`）。
+- @aalis/core：`App` 以服务 `logger` 把宿主的日志器发给插件，并把内核报的转到对应的日志器上。插件与宿主的写法不变（`logger.use`、`app.logger`、`AppOptions.logger`）。插件拿到的是 `child(实例 id)`，每次激活装配时取一个，原先登记时取一次、各次激活共用；内核记在实例名下的报告每条也取一次：注入的日志器的 `child` 要不记状态、调多少次都行。运行时依赖加 @aalis/schema-log。
+- @aalis/schema-log（破坏性）：`Logger` 接口改在本包定义并导出（@aalis/core 带出它的类型），不再对内核有 peer 依赖。
+- @aalis/api-session-settings（破坏性）：`fields(schema, from, actual?)` 的 `from` 要带 `logger`：读取器的告警经调用方的日志器记，原先经描述符资源口上的日志器。把整个 `caps` 交进去的插件在 `uses` 里声明 `logger`。
+- @aalis/plugin-i18n：`uses` 加 `logger`。create-aalis-plugin 生成的按会话设置示例把 `logger` 交给 `fields()`。
 - @aalis/plugin-webui-server：宿主不提供配置文档时，插件列表给出与校验的运行态配置改经 `config` 的提供者读。
 
 ### 插件各自启动，去掉「启动完毕」

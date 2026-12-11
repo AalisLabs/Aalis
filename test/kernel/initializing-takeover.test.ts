@@ -5,15 +5,16 @@ import {
   defineService,
   Kernel,
   type LifecycleCap,
-  type Logger,
   lifecycle,
   type PluginStatusEntry,
   provide,
   services,
 } from '../../packages/kernel/src/index.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
+import { reportTo } from '../helpers/report-to.js';
 
 // ════════════════════════════════════════════════════════════
 // 激活没有时限，但可以被拿下：
@@ -77,7 +78,7 @@ function world() {
     error: record('error'),
     child: () => logger,
   };
-  const app = new Kernel({ logger });
+  const app = new Kernel({ report: reportTo(logger) });
   apps.push(app);
   const host = app.bind({ lifecycle, services });
   const at = (level: string) => lines.filter(line => line.level === level).map(line => line.text);

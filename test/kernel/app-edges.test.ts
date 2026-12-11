@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { Kernel, type Logger } from '../../packages/kernel/src/index.js';
+import { Kernel } from '../../packages/kernel/src/index.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
+import { reportTo } from '../helpers/report-to.js';
 
 // Kernel 外壳的可观测行为：构造选项。
 
@@ -33,7 +35,7 @@ function track<T extends Kernel>(app: T): T {
 describe('构造选项', () => {
   it('构造不记版本行：只有服务登记的调试行，过后也不补记', async () => {
     const log = recordingLogger();
-    track(new Kernel({ logger: log }));
+    track(new Kernel({ report: reportTo(log) }));
     await new Promise<void>(resolve => setImmediate(resolve));
     expect((['info', 'warn', 'error'] as const).flatMap(level => log.messages(level))).toEqual([]);
     expect(log.messages('debug').filter(message => !message.startsWith('服务已注册: '))).toEqual([]);

@@ -1,6 +1,6 @@
 import type { ServiceContainer } from '../primitives/services.js';
 
-import type { Logger } from '../infrastructure/logger.js';
+import { type Report, Reporter } from '../infrastructure/report.js';
 import { Resources } from '../infrastructure/resources.js';
 
 import { createSelection } from '../composition/binding.js';
@@ -19,8 +19,10 @@ export class ActivationHost {
   readonly order: ClosingOrder;
   /** 在册的激活（含根），按清理归属的身份；关完的那一刻除名 */
   readonly owners = new Map<symbol, Activation>();
+  readonly #report: Report;
 
-  constructor(services: ServiceContainer, logger: Logger) {
+  constructor(services: ServiceContainer, report: Report) {
+    this.#report = report;
     // 订阅按只看哪个服务分开放，不分服务的（只有插件管理器）在 undefined 名下。一次变更只调不分服务的与看这个服务的：
     // 订阅很多、各看各的服务时不把全部订阅调一遍。不分服务的在变更发生时当场调：插件管理器只记账、不执行外来代码，
     // 跟随回调里再发起的管理动作看到的总是记过之后的，送的途中引出的变更也一样。看这个服务的排队送。
@@ -51,10 +53,10 @@ export class ActivationHost {
       },
     };
     this.order = new ClosingOrder(services, this.owners);
-    this.root = this.#make('root', logger, '');
+    this.root = this.#make('root', '');
     this.root.ready = true;
     const providers = builtinProviders(this.runtime, (identity, name) => this.caller(identity, name));
-    // 自举：provide 的提供者须先在容器里，根才能经 uses 取到 provide；其余三项与第三方服务同走 provide
+    // 自举：provide 的提供者须先在容器里，根才能经 uses 取到 provide；其余两项与第三方服务同走 provide
     this.runtime.services.register(provide.name, providers.provide, 'root', this.root.owner, { exclusive: true });
     const root = this.bind(this.root, { provide });
     for (const [descriptor, provider] of providers.rest) root.provide.use(descriptor, provider, { exclusive: true });
@@ -68,18 +70,18 @@ export class ActivationHost {
   }
 
   /**
-   * 插件激活：位次是它的 id。日志器由调用方备好，这里不执行外来代码。closed 在它关完的那一刻同步调用：
+   * 插件激活：位次是它的 id。这里不执行外来代码。closed 在它关完的那一刻同步调用：
    * 这时它已除名，等它的激活已得知；progressed 见 Activation.progressed
    */
-  create(id: string, logger: Logger, closed: () => void, progressed: () => void): Activation {
-    return this.#make(id, logger, id, closed, progressed);
+  create(id: string, closed: () => void, progressed: () => void): Activation {
+    return this.#make(id, id, closed, progressed);
   }
 
-  #make(id: string, logger: Logger, seat: string, closed?: () => void, progressed?: () => void): Activation {
+  #make(id: string, seat: string, closed?: () => void, progressed?: () => void): Activation {
     const owner = Symbol(id);
     const runtime = this.runtime;
     let removed: string[] = [];
-    const resources = new Resources(id, logger, {
+    const resources = new Resources(id, new Reporter(this.#report, seat), {
       // 提供者自己的清理之前：挂在它上面的跟随者就地交接（已被定下要关的也驱动），落定后提供者才清理。服务变更等全部切断项
       // 执行完毕才通知：本激活的原语与归属表条目一并撤掉之后，下游才收敛
       afterCut: (): Promise<unknown> | undefined => {
@@ -97,7 +99,7 @@ export class ActivationHost {
     resources.onCut(() => {
       removed = runtime.services.unregisterByOwner(owner);
     });
-    const activation = new Activation(id, owner, logger, resources, seat, progressed);
+    const activation = new Activation(id, owner, resources, seat, progressed);
     this.owners.set(owner, activation);
     return activation;
   }
@@ -108,7 +110,6 @@ export class ActivationHost {
       id: activation.id,
       owner: activation.owner,
       seat: activation.seat,
-      logger: activation.logger,
       resources: activation.resources,
       services: this.runtime.services,
       watchServices: this.runtime.watchServices,

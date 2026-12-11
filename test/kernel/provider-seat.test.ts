@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { definePlugin, defineService, Kernel, provide, services } from '../../packages/kernel/src/index.js';
+import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -21,7 +22,7 @@ function provider(name: string, entries: string[] = [name], priority?: number) {
 }
 
 async function world(...definitions: Array<ReturnType<typeof provider>>) {
-  const app = new Kernel({ logger: silentLogger() });
+  const app = new Kernel({ report: reportTo(silentLogger()) });
   const host = app.bind({ provide, services, svc });
   await Promise.all(definitions.map(definition => app.plugins.register(definition)));
   return { app, host, order: () => host.services.use.all(svc).map(view => view.contextId) };

@@ -130,20 +130,22 @@ describe('配置无法拷贝时管理动作返回 false', () => {
 });
 
 describe('拒收日志的错误', () => {
-  it('配置无法拷贝、新配置无法拷贝：抛出的错误作日志的附加参数，不拼进消息；登记被拒记 error，重载被拒记 warn', async () => {
-    const calls: Array<{ level: string; message: string; args: unknown[] }> = [];
-    const record =
-      (level: string) =>
-      (message: string, ...args: unknown[]) =>
-        void calls.push({ level, message, args });
-    const logger: Logger = {
-      debug: record('debug'),
-      info: record('info'),
-      warn: record('warn'),
-      error: record('error'),
-      child: () => logger,
+  it('配置无法拷贝、新配置无法拷贝：抛出的错误作日志的附加参数，不拼进消息；登记被拒记 error，重载被拒记 warn，都记在 plugins 名下', async () => {
+    const calls: Array<{ scope: string; level: string; message: string; args: unknown[] }> = [];
+    const scoped = (scope: string): Logger => {
+      const record =
+        (level: string) =>
+        (message: string, ...args: unknown[]) =>
+          void calls.push({ scope, level, message, args });
+      return {
+        debug: record('debug'),
+        info: record('info'),
+        warn: record('warn'),
+        error: record('error'),
+        child: scoped,
+      };
     };
-    const app = new App({ logger });
+    const app = new App({ logger: scoped('') });
     apps.push(app);
     const throwing = (error: Error) => ({
       get bad(): never {
@@ -160,7 +162,7 @@ describe('拒收日志的错误', () => {
       [updateError, 'warn'],
     ] as const) {
       const call = calls.find(c => c.args.includes(error));
-      expect(call?.level, error.message).toBe(level);
+      expect([call?.scope, call?.level], error.message).toEqual(['plugins', level]);
       expect(call?.message).not.toContain(error.message);
     }
   });

@@ -48,11 +48,11 @@ export class DisposableChain {
   #items: Entry[] = [];
   /** 链是否已被取走（见 disposeAsync） */
   #disposed = false;
-  readonly #logger: CleanupReporter;
+  readonly #reporter: CleanupReporter;
   readonly #late: Late;
 
-  constructor(logger: CleanupReporter, late: Late) {
-    this.#logger = logger;
+  constructor(reporter: CleanupReporter, late: Late) {
+    this.#reporter = reporter;
     this.#late = late;
   }
 
@@ -91,7 +91,7 @@ export class DisposableChain {
         if (isThenable(ret)) await ret;
       } catch (err) {
         // 点名是哪一项：有 label 用 label，否则用链内序号
-        this.#logger.warn(`DisposableChain: dispose 抛出，已忽略 [${items[i].label || `#${i}`}]:`, err);
+        this.#reporter.warn(`DisposableChain: dispose 抛出，已忽略 [${items[i].label || `#${i}`}]:`, err);
       }
     }
   }

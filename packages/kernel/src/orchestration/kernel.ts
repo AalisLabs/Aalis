@@ -2,7 +2,7 @@ import type { PluginManagerService } from '../types/management.js';
 
 import { ServiceContainer } from '../primitives/services.js';
 
-import type { Logger } from '../infrastructure/logger.js';
+import type { Report } from '../infrastructure/report.js';
 
 import { provide } from '../composition/builtins.js';
 import type { BoundOf, Uses } from '../composition/descriptors.js';
@@ -18,14 +18,15 @@ import { PluginManager } from './plugin.js';
  * Kernel 构造选项
  *
  * 内核不感知"文件系统 / 进程 / 终端"等任何 I/O 概念，也不认识配置：插件从哪里来、各自的配置是什么、
- * 怎么重启、日志写到哪里都是宿主的事，内核只接收注册时交来的插件定义、实例 id 与禁用标记。
+ * 怎么重启、日志器是什么都是宿主的事，内核只接收注册时交来的插件定义、实例 id 与禁用标记，往外只有一个报的出口。
  */
 export interface KernelOptions {
   /**
-   * 日志器：内核的日志都交给它，`kernel.logger` 就是这个对象；须满足 {@link Logger} 写明的要求。
-   * 插件管理器（作用域 `plugins`）的日志推迟一个微任务交给它，彼此先后不变：日志回调里发起的管理动作或 `stop()` 看到的是改完之后的状态；插件自己的日志不推迟。
+   * 往外报的唯一出口：内核吞掉的错误与经过叙述都交给它，各参数与对实现的要求见 {@link Report}。
+   * 插件管理器（scope 为 `plugins`）的报告推迟一个微任务交给它，彼此先后不变：出口里发起的管理动作或 `stop()` 看到的是
+   * 改完之后的状态；记在插件名下与宿主根名下的不推迟。
    */
-  logger: Logger;
+  report: Report;
 }
 
 /**
@@ -35,7 +36,7 @@ export interface KernelOptions {
  * 给插件发配置、读配置文档、发现插件由上面的 @aalis/core 与宿主做。
  *
  * @example
- * const kernel = new Kernel({ logger });
+ * const kernel = new Kernel({ report: (level, scope, message, ...args) => console[level](scope, message, ...args) });
  * await Promise.all([kernel.plugins.register(memoryPlugin), kernel.plugins.register(agentPlugin, 'agent:second')]);
  */
 export class Kernel {
@@ -44,22 +45,21 @@ export class Kernel {
   /** 插件管理面：只有契约列出的方法，经它登记的 watch 算在根激活名下。编排用的内部方法经 #plugins */
   readonly plugins: PluginManagerService;
   readonly #plugins: PluginManager;
-  readonly logger: Logger;
 
   /** 停机做完时落定（根激活关完、记下「已停止」之后）：每次 stop() 交回的都是它 */
   readonly #stopped: Promise<void>;
 
   constructor(options: KernelOptions) {
-    this.logger = options.logger;
     // 1. 根激活。原语注册表不外露，插件与宿主都经描述符取用
-    this.#host = new ActivationHost(new ServiceContainer(), this.logger);
-    this.#stopped = this.#host.root.closed.then(() => this.logger.info('已停止'));
+    this.#host = new ActivationHost(new ServiceContainer(), options.report);
+    const { root } = this.#host;
+    this.#stopped = root.closed.then(() => root.resources.reporter.info('已停止'));
     const caps = this.#host.bind(this.#host.root, { provide });
 
     // 2. 插件管理器
-    this.#plugins = new PluginManager(this.#host, this.logger);
+    this.#plugins = new PluginManager(this.#host, options.report);
 
-    // 3. 插件管理服务：与内置四项同一登记规则（根激活、独占），只交出契约列出的方法
+    // 3. 插件管理服务：与内置三项同一登记规则（根激活、独占），只交出契约列出的方法
     const plugins = this.#plugins;
     const managing: Omit<PluginManagerService, 'watch'> = {
       getStatus: plugins.getStatus.bind(plugins),
@@ -97,12 +97,12 @@ export class Kernel {
    * 清理回调不得 await 或返回该 Promise，否则会等待自身。仍在初始化的插件在同一个同步段里 abort。
    */
   stop(): Promise<void> {
-    // 只停一次：停机的同步段里，根激活先于外来代码（abort 监听器、宿主日志器）被定下要关，那里重入读到已在停机，拿到的是
+    // 只停一次：停机的同步段里，根激活先于外来代码（abort 监听器、宿主的出口）被定下要关，那里重入读到已在停机，拿到的是
     // 同一个完成对象。同步发起：不能延后一轮微任务，否则管理动作可能抢在进入停机态之前通过前置检查。
-    // 先定下、再记日志：日志器是宿主的代码，它在回调里发起的管理动作此时已一律被拒
+    // 先定下、再往外报：出口是宿主的代码，在出口里发起的管理动作此时已一律被拒
     if (!this.stopping) {
       this.#plugins.stop();
-      this.logger.info('正在停止...');
+      this.#host.root.resources.reporter.info('正在停止...');
     }
     return this.#stopped;
   }

@@ -1,9 +1,24 @@
-// 日志记录的词汇、日志中枢与写进中枢的 Logger 实现。环境无关：只用 ES 标准库，不执行 I/O。
+// 日志器的接口、日志记录的词汇、日志中枢与写进中枢的 Logger 实现。环境无关：只用 ES 标准库，不执行 I/O。
 
-import type { Logger } from '@aalis/kernel';
 import { stringifyArg } from './render.js';
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
+
+/**
+ * 日志器：宿主注入给 App（`AppOptions.logger`）、插件经 `logger` 服务拿到的最小日志面。
+ *
+ * 实现须保证：四个日志方法与 `child` 不抛错，日志方法不返回 thenable（日志调用常被写成箭头函数的返回值，交回要等的地方）；
+ * `child` 不带状态、可以随时被调用任意多次（App 每转交一条记在实例名下的内核报告、每装配一次声明了 `logger` 的激活，都向它要一次），
+ * 交回的也是满足这些要求的 Logger。
+ */
+export interface Logger {
+  debug(message: string, ...args: unknown[]): void;
+  info(message: string, ...args: unknown[]): void;
+  warn(message: string, ...args: unknown[]): void;
+  error(message: string, ...args: unknown[]): void;
+  /** 派生带子作用域的 Logger */
+  child(scope: string): Logger;
+}
 
 export interface LogEntry {
   /** 进程内单调递增的稳定序号（每个 LogHub 实例独立计数）。用作下游 React/UI key 与分页 cursor。 */

@@ -1,5 +1,5 @@
 import { adopt, DisposableChain, isThenable } from './disposable-chain.js';
-import type { Logger } from './logger.js';
+import type { Reporter } from './report.js';
 
 /**
  * afterCut：切断之后、撤回链之前等下游对已切断资源的交接落定（返回待等的 Promise，没有则 undefined）；
@@ -39,22 +39,23 @@ export class Resources {
     this.#onAbort = resolve;
   });
   readonly #id: string;
-  readonly #logger: Logger;
+  /** 记在这次激活名下往外报的那一面 */
+  readonly reporter: Reporter;
   readonly #hooks: ResourceHooks;
 
-  constructor(id: string, logger: Logger, hooks: ResourceHooks) {
+  constructor(id: string, reporter: Reporter, hooks: ResourceHooks) {
     this.#id = id;
-    this.#logger = logger;
+    this.reporter = reporter;
     this.#hooks = hooks;
     // 链取走之后才登记的：记一条 warn（多半是登记方的时序问题）并当场执行，与撤回走同一条路。登记方拿不到它的返回值，
     // 拒绝在那里接住，异步的部分在这一段结束前等
     const late = (fn: () => unknown, label?: string): void => {
       const what = `迟到登记的清理${label ? ` [${label}]` : ''}`;
-      this.#logger.warn(`激活 "${this.#id}" 已过了这一段，${what} 就地执行`);
+      this.reporter.warn(`激活 "${this.#id}" 已过了这一段，${what} 就地执行`);
       this.withdraw(fn, what);
     };
-    this.withdrawals = new DisposableChain(logger, late);
-    this.disposables = new DisposableChain(logger, late);
+    this.withdrawals = new DisposableChain(reporter, late);
+    this.disposables = new DisposableChain(reporter, late);
   }
 
   /** 关闭标记已设 */
@@ -69,7 +70,7 @@ export class Resources {
   refuses(what: string): boolean {
     if (this.#closing && !this.#refused) {
       this.#refused = true;
-      this.#logger.warn(`激活 "${this.#id}" 正在关，不再收新的登记（头一条被拒的是 ${what}）`);
+      this.reporter.warn(`激活 "${this.#id}" 正在关，不再收新的登记（头一条被拒的是 ${what}）`);
     }
     return this.#closing;
   }
@@ -90,7 +91,7 @@ export class Resources {
           queued = false;
           return live && !this.#closing ? fn() : undefined;
         })
-        .catch(error => this.#logger.warn(`Resources "${this.#id}": ${what} 的 watch 回调抛错，已忽略:`, error));
+        .catch(error => this.reporter.warn(`Resources "${this.#id}": ${what} 的 watch 回调抛错，已忽略:`, error));
     });
     return this.trackWithdrawal(() => {
       live = false;
@@ -159,13 +160,13 @@ export class Resources {
     try {
       result = off();
     } catch (error) {
-      this.#logger.warn(`${label} 撤回抛错（已忽略）:`, error);
+      this.reporter.warn(`${label} 撤回抛错（已忽略）:`, error);
       return undefined;
     }
     if (!isThenable(result)) return undefined;
     const settled = adopt(result).then(
       () => undefined,
-      error => this.#logger.warn(`${label} 撤回拒绝（已忽略）:`, error),
+      error => this.reporter.warn(`${label} 撤回拒绝（已忽略）:`, error),
     );
     // 记进进行中的工作，落定自删。关闭的各段不在调用方的栈上结束：同步段途中发起了关闭，拿到的句柄也来得及补登
     const held: Promise<void> = settled.then(() => void this.#inflight.delete(held));

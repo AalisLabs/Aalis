@@ -3,18 +3,19 @@ import {
   definePlugin,
   defineService,
   type Kernel,
-  type Logger,
   lifecycle,
   optional,
   type PluginDefinition,
   provide,
 } from '../../packages/kernel/src/index.js';
 import { Resources } from '../../packages/kernel/src/infrastructure/resources.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { createInspectableKernel } from '../helpers/inspectable-kernel.js';
 import { knotIds } from '../helpers/knot-ids.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
+import { reportTo } from '../helpers/report-to.js';
 
 // ════════════════════════════════════════════════════════════
 // 编排层的边缘路径：required 真环、关闭先后里 required 与 optional 混成的环、
@@ -41,7 +42,7 @@ function world() {
     error: record('error'),
     child: () => logger,
   };
-  const app = createInspectableKernel({ logger });
+  const app = createInspectableKernel({ report: reportTo(logger) });
   apps.push(app);
   const at = (level?: Level) => lines.filter(line => !level || line.level === level).map(line => line.text);
   return { app, at, host: app.bind({ provide }).provide };

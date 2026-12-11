@@ -5,9 +5,7 @@ import {
   definePlugin,
   defineService,
   Kernel,
-  type Logger,
   lifecycle,
-  logger,
   optional,
   pluginsService,
   provide,
@@ -15,8 +13,10 @@ import {
   type Services,
   services,
 } from '../../packages/kernel/src/index.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
 import { activationOf, createInspectableKernel } from '../helpers/inspectable-kernel.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -65,7 +65,7 @@ function world() {
     error() {},
     child: () => logger,
   };
-  const app = new Kernel({ logger });
+  const app = new Kernel({ report: reportTo(logger) });
   apps.push(app);
   const host = app.bind({ provide, services });
   const give = (tag: string, priority = 0) => host.provide.use(kv, impl(tag), { priority, entryId: tag });
@@ -92,7 +92,6 @@ describe('两层形状（接口约定「声明与装配」、接口约定「基�
     const custom = defineService<object, { register(): void }>('zz-shape-custom', () => ({ register() {} }));
     const caps = world().app.bind({
       lifecycle,
-      logger,
       provide,
       services,
       pluginsService,
@@ -220,7 +219,7 @@ describe('选择层', () => {
   });
 
   it('已撤回的条目在下一次 list() 时作废：它的 bind 经资源口建的归属表随即退订，不留到本激活关闭', async () => {
-    const app = createInspectableKernel({ logger: silentLogger() });
+    const app = createInspectableKernel({ report: reportTo(silentLogger()) });
     apps.push(app);
     const host = app.bind({ provide });
     let bound = 0;
@@ -619,24 +618,5 @@ describe('缺席与初始化重试', () => {
     expect(String(app.plugins.getPlugin('followed')?.failure)).toContain('钉住的 "a" 那条登记已失效');
     await pluginsSettled(app);
     expect([app.plugins.getPlugin('followed')?.state, applied]).toEqual(['error', 1]);
-  });
-});
-
-describe('内置项同样两层', () => {
-  it('logger 的业务句柄在本次激活拆卸后照常可用，不抛错', async () => {
-    const { app } = world();
-    let caps!: { logger: ServiceSelection<Logger> };
-    await app.plugins.register(
-      definePlugin({
-        name: 'late',
-        uses: { logger, lifecycle },
-        apply: c => {
-          caps = c;
-        },
-      }),
-    );
-    await app.plugins.unload('late');
-    expect(() => caps.logger.use.info('拆卸之后')).not.toThrow();
-    expect(caps.logger.list().map(p => [p.id, p.selected])).toEqual([['root', true]]);
   });
 });

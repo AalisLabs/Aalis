@@ -6,14 +6,9 @@ declare module '@aalis/kernel' {
 }
 
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  definePlugin,
-  defineService,
-  Kernel,
-  type Logger,
-  provide,
-  services,
-} from '../../packages/kernel/src/index.js';
+import { definePlugin, defineService, Kernel, provide, services } from '../../packages/kernel/src/index.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
+import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // 内置能力（services / provide）、插件元数据随定义携带。
@@ -23,7 +18,7 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 function makeApp() {
-  const app = new Kernel({ logger: silentLogger() });
+  const app = new Kernel({ report: reportTo(silentLogger()) });
   apps.push(app);
   return app;
 }
@@ -65,7 +60,7 @@ describe('内置能力', () => {
 
   it('provide 的 entryId：条目取给定的逻辑身份（如托管的前端包名，内核不检查格式），清理仍归登记它的激活（规则 1、3；接口约定「发布的选项」）', async () => {
     const face = defineService<{ dir: string }>('__t:face');
-    const app = new Kernel({ logger: silentLogger() });
+    const app = new Kernel({ report: reportTo(silentLogger()) });
     apps.push(app);
     await app.plugins.register(
       definePlugin({
@@ -134,7 +129,7 @@ describe('同名服务的描述符', () => {
       error() {},
       child: () => logger,
     };
-    const app = new Kernel({ logger });
+    const app = new Kernel({ report: reportTo(logger) });
     apps.push(app);
     const shared = defineService<{ from: string }>('__t:same-name');
     const copy = defineService<{ from: string }>('__t:same-name');

@@ -1,17 +1,16 @@
 // ============================================================
-// builtins.ts — 内置四项服务的描述符与提供者
+// builtins.ts — 内置三项服务的描述符与提供者
 //
 // 与契约包的服务同一种做法：提供者由根激活经 provide 登记（独占），描述符的 bind 只用公开的资源口，选择层同样两层。
-// 四项的提供者形状相同：以调用方的 port.identity 为参，交回给这次激活用的门面（lifecycle、provide 每次激活一份，
-// logger 是它那条登记的、各次激活共用，services 各方共用）；认不出的身份抛错。业务句柄就是这份门面，
-// 装配时取一次：根是唯一的提供者、活得比插件长，本次激活拆卸之后门面照常可用（logger 照常记）。
+// 三项的提供者形状相同：以调用方的 port.identity 为参，交回给这次激活用的门面（lifecycle、provide 每次激活一份，
+// services 各方共用）；认不出的身份抛错。业务句柄就是这份门面，
+// 装配时取一次：根是唯一的提供者、活得比插件长，本次激活拆卸之后门面照常可用。
 // 动态查询拿到提供者，也只能以自己的身份取到自己的门面。
 // 原语登记按身份归属，由拆卸时那一步同步切断、统一撤回；手动退订直接撤原语登记，不另记清理链。
 // ============================================================
 
 import type { ServiceInfo, ServiceView } from '../primitives/services.js';
 
-import type { Logger } from '../infrastructure/logger.js';
 import type { Resources } from '../infrastructure/resources.js';
 
 import { defineService, type ProviderOf, type ServiceDescriptor } from './descriptors.js';
@@ -37,7 +36,6 @@ interface BuiltinCaller {
   readonly id: string;
   readonly owner: symbol;
   readonly seat: string;
-  readonly logger: Logger;
   readonly resources: Resources;
 }
 
@@ -71,10 +69,6 @@ export interface LifecycleCap {
   onDispose(fn: () => void | Promise<void>, label?: string): () => void;
 }
 export const lifecycle = builtin<LifecycleCap>('lifecycle');
-
-// ----- logger -----
-
-export const logger = builtin<Logger>('logger');
 
 // ----- provide / services（发布与动态查找）-----
 
@@ -131,7 +125,7 @@ export const services = builtin<Services>('services');
 // ----- 提供者 -----
 
 /**
- * 四项内置服务的提供者：`provide` 单列（宿主须先直接登记它来自举），其余三项由根激活经 provide 登记。
+ * 三项内置服务的提供者：`provide` 单列（宿主须先直接登记它来自举），其余两项由根激活经 provide 登记。
  * `caller` 按身份认出调用方激活（认不出就抛错）。
  */
 export function builtinProviders(
@@ -160,7 +154,7 @@ export function builtinProviders(
     if (typeof name !== 'string' || name.trim() === '') {
       throw new Error('provide 的第一个参数不是服务描述符（应为 defineService 的结果）');
     }
-    // 先读完选项再判定：选项上的 getter 在这里执行完，日志（宿主的日志器）在写入并通知之后才记，判定与写入之间没有外来代码。
+    // 先读完选项再判定：选项上的 getter 在这里执行完，往外报（宿主的出口）排在写入并通知之后，判定与写入之间没有外来代码。
     // entryId 是普通读取（原型链上的照样读到），其余项只拷自有的可枚举属性；每项只读一次
     const { entryId: given, ...rest } = options ?? {};
     if (c.resources.refuses(`provide("${name}")`)) return () => {};
@@ -168,7 +162,7 @@ export function builtinProviders(
     const off = container.register(name, implementation, entryId, c.owner, { ...rest, seat: c.seat });
     runtime.serviceChanged(name, 'registered');
     // 一个激活登记多个条目（每个模型、每个存储根各一条）时带上条目 id，否则同名的登记行无从区分
-    c.logger.debug(entryId === c.id ? `服务已注册: ${name}` : `服务已注册: ${name}（${entryId}）`);
+    c.resources.reporter.debug(entryId === c.id ? `服务已注册: ${name}` : `服务已注册: ${name}（${entryId}）`);
     // 重复退订、激活关闭后再退订都是空操作，不通知。已被定下要关的激活撤回条目不算自行撤回：靠它站着的在它被定下时已一起定下
     return () => {
       if (off()) runtime.serviceChanged(name, c.resources.disposed ? undefined : 'withdrawn');
@@ -182,7 +176,6 @@ export function builtinProviders(
         signal: c.resources.signal,
         onDispose: (fn, label) => c.resources.onDispose(fn, label),
       })),
-      entry<Logger>(logger, c => c.logger),
       entry<Services>(services, () => shared),
     ],
   };

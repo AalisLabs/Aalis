@@ -1,4 +1,5 @@
 // 服务变更时内核自己的跟随（follow、registrar）在变更那次调用里收敛；选择层的 watch 回调在那之后的下一个微任务才到。
+
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   definePlugin,
@@ -14,6 +15,7 @@ import {
 } from '../../packages/kernel/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 interface Hub {
@@ -51,7 +53,7 @@ function world(): {
   app: Kernel;
   host: { provide: ServiceSelection<Provide>; services: ServiceSelection<Services> };
 } {
-  const app = new Kernel({ logger: silentLogger() });
+  const app = new Kernel({ report: reportTo(silentLogger()) });
   apps.push(app);
   const host = app.bind({ provide, services });
   return { app, host };

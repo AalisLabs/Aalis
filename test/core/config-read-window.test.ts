@@ -74,23 +74,6 @@ const providersOf = (app: App): string[] =>
     .services.use.inspect(svc)
     .map(item => item.contextId);
 
-/** 记下每次 child 调用的作用域 */
-function countingLogger(): { logger: Logger; scopes: string[] } {
-  const scopes: string[] = [];
-  const noop = (): void => {};
-  const logger: Logger = {
-    debug: noop,
-    info: noop,
-    warn: noop,
-    error: noop,
-    child(scope) {
-      scopes.push(scope);
-      return logger;
-    },
-  };
-  return { logger, scopes };
-}
-
 describe('读配置的陷阱里发起管理动作', () => {
   it('读配置的陷阱里卸载本插件：返回 true，注册表里没有它，它的服务不在线', async () => {
     const app = makeApp();
@@ -183,19 +166,6 @@ describe('读配置的陷阱里发起管理动作', () => {
     await pluginsSettled(app);
     expect(app.plugins.getStatus().map(item => [item.instanceId, item.state])).toEqual([['c', 'pending']]);
     expect(applied).toBe(0);
-  });
-
-  it('子日志器在登记时派生一次：启用、重启、改配置都不调用宿主日志器的 child', async () => {
-    const { logger, scopes } = countingLogger();
-    const app = makeApp(logger);
-    const derived = (): number => scopes.filter(scope => scope === 'p').length;
-    await app.plugins.register(provider(), { v: 1 }, undefined, { disabled: true });
-    expect(derived()).toBe(1);
-    await app.plugins.enable('p');
-    await app.plugins.reload('p');
-    await app.plugins.reload('p', { config: { v: 2 } });
-    expect(app.plugins.getStatus().map(item => item.state)).toEqual(['active']);
-    expect(derived()).toBe(1);
   });
 });
 

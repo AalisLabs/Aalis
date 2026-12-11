@@ -4,15 +4,16 @@ import {
   defineService,
   Kernel,
   type KernelFailureCode,
-  type Logger,
   lifecycle,
   optional,
   provide,
   services,
 } from '../../packages/kernel/src/index.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { reportTo } from '../helpers/report-to.js';
 
 // ════════════════════════════════════════════════════════════
 // 插件失败只存一份：记录上是抛出的原值 failure；内核自己的失败是挂 code 与数据的普通 Error。
@@ -27,7 +28,7 @@ afterEach(async () => {
 
 function world() {
   const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };
-  const app = new Kernel({ logger });
+  const app = new Kernel({ report: reportTo(logger) });
   apps.push(app);
   return app;
 }

@@ -1,12 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  definePlugin,
-  defineService,
-  Kernel,
-  type Logger,
-  optional,
-  provide,
-} from '../../packages/kernel/src/index.js';
+import { definePlugin, defineService, Kernel, optional, provide } from '../../packages/kernel/src/index.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
+import { reportTo } from '../helpers/report-to.js';
 
 // ════════════════════════════════════════════════════════════
 // follow 统一错误政策：attach 抛错 = warn + 订阅保持，首挂与重挂同一策略。
@@ -32,7 +27,7 @@ function makeWorld() {
     error: () => {},
     child: () => logger,
   };
-  const app = new Kernel({ logger });
+  const app = new Kernel({ report: reportTo(logger) });
   apps.push(app);
   return { app, host: app.bind({ provide }), lines };
 }

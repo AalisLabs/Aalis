@@ -3,7 +3,6 @@ import {
   definePlugin,
   defineService,
   Kernel,
-  type Logger,
   lifecycle,
   optional,
   pluginsService,
@@ -14,7 +13,9 @@ import { Resources } from '../../packages/kernel/src/infrastructure/resources.js
 import { ActivationHost } from '../../packages/kernel/src/orchestration/activation-host.js';
 import { PluginManager } from '../../packages/kernel/src/orchestration/plugin.js';
 import { ServiceContainer } from '../../packages/kernel/src/primitives/services.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
+import { reporterTo, reportTo } from '../helpers/report-to.js';
 
 // ════════════════════════════════════════════════════════════
 // watch：「可能变了，请重读」的订阅。选择层的 caps.xxx.watch 看一个服务的提供者与选择，plugins.watch 看插件状态，
@@ -48,7 +49,7 @@ async function world() {
     error() {},
     child: name => scoped(`${scope}:${name}`),
   });
-  const app = new Kernel({ logger: scoped('aalis') });
+  const app = new Kernel({ report: reportTo(scoped('aalis')) });
   apps.push(app);
   return { app, warns };
 }
@@ -485,7 +486,7 @@ describe('订阅的摘除', () => {
   }
 
   it('退订把订阅从来源上摘掉，重复退订无害', () => {
-    const resources = new Resources('r', quiet, { afterCut: () => undefined, afterCleanup: () => {} });
+    const resources = new Resources('r', reporterTo(quiet), { afterCut: () => undefined, afterCleanup: () => {} });
     const { hooked, hook } = source();
     const off = resources.watch('x', hook, () => {});
     expect(hooked.size).toBe(1);
@@ -496,7 +497,7 @@ describe('订阅的摘除', () => {
   });
 
   it('没退订的订阅在关闭的撤回段摘掉', async () => {
-    const resources = new Resources('r', quiet, { afterCut: () => undefined, afterCleanup: () => {} });
+    const resources = new Resources('r', reporterTo(quiet), { afterCut: () => undefined, afterCleanup: () => {} });
     const { hooked, hook } = source();
     resources.watch('x', hook, () => {});
     await resources.close();
@@ -504,7 +505,7 @@ describe('订阅的摘除', () => {
   });
 
   it('plugins.watch 交出的来源：摘掉之后评估做完不再通知它', async () => {
-    const manager = new PluginManager(new ActivationHost(new ServiceContainer(), quiet), quiet);
+    const manager = new PluginManager(new ActivationHost(new ServiceContainer(), reportTo(quiet)), reportTo(quiet));
     let pokes = 0;
     let unhook = (): unknown => undefined;
     // 订阅方的替身：只接下来源，自己挂一个计数的通知

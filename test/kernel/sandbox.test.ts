@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defineService, Kernel, provide, services } from '../../packages/kernel/src/index.js';
+import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 /**
@@ -10,8 +11,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 describe('独立 Kernel 隔离', () => {
   it('两个独立 Kernel 各自的服务互不影响', async () => {
-    const app1 = new Kernel({ logger: silentLogger() });
-    const app2 = new Kernel({ logger: silentLogger() });
+    const app1 = new Kernel({ report: reportTo(silentLogger()) });
+    const app2 = new Kernel({ report: reportTo(silentLogger()) });
     const only = defineService<{ v: number }>('only-in-1');
 
     app1.bind({ provide }).provide.use(only, { v: 1 });

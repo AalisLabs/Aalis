@@ -23,15 +23,11 @@
     "dev": "tsc --watch"
   },
   "devDependencies": {
-    "typescript": "^5.7.0",
-    "@aalis/kernel": "workspace:*"
-  },
-  "peerDependencies": {
-    "@aalis/kernel": ">=0.23.3 <1.0.0"
+    "typescript": "^5.7.0"
   },
   "keywords": [
     "aalis",
     "aalis-schema"
   ],
-  "description": "日志的实现（DefaultLogger、LogHub）、记录类型、错误摘要与日志行编解码"
+  "description": "日志器的接口与实现（Logger、DefaultLogger、LogHub）、记录类型、错误摘要与日志行编解码"
 }

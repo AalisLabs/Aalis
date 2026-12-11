@@ -1,16 +1,12 @@
 // 先后被定下要关的激活：后定下的提供者等先定下、还没关完的 required 使用方；先定下、还没开始关的提供者也等后定下的
 // required 使用方；后定下的与先定下的互相 required 时合成一组。
+
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  definePlugin,
-  defineService,
-  Kernel,
-  type Logger,
-  lifecycle,
-  provide,
-} from '../../packages/kernel/src/index.js';
+import { definePlugin, defineService, Kernel, lifecycle, provide } from '../../packages/kernel/src/index.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { knotIds } from '../helpers/knot-ids.js';
+import { reportTo } from '../helpers/report-to.js';
 
 const apps: Kernel[] = [];
 afterEach(async () => {
@@ -22,7 +18,7 @@ function world() {
   const knots: string[] = [];
   const record = (...a: unknown[]) => void (String(a[0]).includes('互相等') && knots.push(String(a[0])));
   const logger: Logger = { debug: record, info() {}, warn: record, error: record, child: () => logger };
-  const app = new Kernel({ logger });
+  const app = new Kernel({ report: reportTo(logger) });
   apps.push(app);
   const status = (id: string) => app.plugins.getStatus().find(entry => entry.instanceId === id);
   return { app, trace, knots, status };

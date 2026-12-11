@@ -14,6 +14,7 @@ import {
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 const svcA = defineService<unknown>('qsc-a');
@@ -35,7 +36,7 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
 
   beforeEach(() => {
     releases = [];
-    app = new Kernel({ logger: silentLogger() });
+    app = new Kernel({ report: reportTo(silentLogger()) });
     host = app.bind({ provide, services });
   });
 
@@ -371,7 +372,7 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
 
 describe('一次服务变更送达途中的自行撤回', () => {
   it('跟随的挂载回调里先自行撤回一个条目、再卸载另一家提供者：靠这两家站着的使用方与被卸载的那一家同一刻被定下（规则 8）', async () => {
-    const app = new Kernel({ logger: silentLogger() });
+    const app = new Kernel({ report: reportTo(silentLogger()) });
     const host = app.bind({ provide });
     const s = defineService<unknown>('qsc-nested-s');
     const t = defineService<unknown>('qsc-nested-t');

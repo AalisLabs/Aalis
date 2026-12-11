@@ -1,17 +1,12 @@
 // 拆卸没有时限：停用、卸载、重启与停机一直等到这次激活交给内核的工作（apply、onDispose 返回的 Promise）全部落定。
 // 内核不计时：拆卸没返回就是旧实例还在，同一个 id 的新实例在它返回之后才启动。
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  definePlugin,
-  defineService,
-  Kernel,
-  type Logger,
-  lifecycle,
-  provide,
-  services,
-} from '../../packages/kernel/src/index.js';
+import { definePlugin, defineService, Kernel, lifecycle, provide, services } from '../../packages/kernel/src/index.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { reportTo } from '../helpers/report-to.js';
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
@@ -25,7 +20,7 @@ function world() {
     error() {},
     child: () => logger,
   };
-  return { app: new Kernel({ logger }), warnings };
+  return { app: new Kernel({ report: reportTo(logger) }), warnings };
 }
 
 /** 过一分钟之后这件事落定了没有 */

@@ -11,6 +11,7 @@ import {
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { reportTo } from '../helpers/report-to.js';
 
 // ════════════════════════════════════════════════════════════
 // 插件各自启动：一条登记只看自己的条件，条件成立就起，互不相干的同时初始化；每个管理动作只等自己这一件。
@@ -25,7 +26,7 @@ const T = defineService<Callable>('concurrent-start:t');
 const apps: Kernel[] = [];
 const gates: Array<{ resolve(): void }> = [];
 function world() {
-  const app = new Kernel({ logger: quiet });
+  const app = new Kernel({ report: reportTo(quiet) });
   apps.push(app);
   return app;
 }

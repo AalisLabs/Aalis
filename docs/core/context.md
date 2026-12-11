@@ -74,7 +74,7 @@ export default definePlugin({
 | 描述符 | 业务层（`caps.x.use`） | 作用 |
 |---|---|---|
 | `lifecycle` | `LifecycleCap` | `id`、`signal`、`onDispose` |
-| `logger` | `Logger` | 这个插件的日志器：登记时派生，各次激活共用同一个。不要就地改它，要加作用域用 `child` |
+| `logger` | `Logger` | 这个插件的日志器：宿主日志器的 `child(实例 id)`，每次激活装配时取一个。要加作用域用 `child` |
 | `config` | 只读对象 | 这次激活的插件配置视图。配置文档是宿主提供的另一项服务，见下方 `host-config` |
 | `provide` | `Provide` | 唯一的服务发布入口 |
 | `services` | `Services` | 动态查询与偏好。查到的不是声明依赖 |

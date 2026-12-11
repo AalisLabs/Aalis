@@ -3,6 +3,7 @@ import { definePlugin, Kernel, lifecycle, type PluginDefinition } from '../../pa
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
+import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // 管理动作返回值的统一口径（PluginManagerService 的 JSDoc）：
@@ -10,7 +11,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // 本文件测五个动作的返回值与 register 被拒时的日志级别。
 
 function silentApp(): Kernel {
-  return new Kernel({ logger: silentLogger() });
+  return new Kernel({ report: reportTo(silentLogger()) });
 }
 
 const plugin = (name: string): PluginDefinition => definePlugin({ name, apply() {} });
@@ -39,7 +40,7 @@ describe('返回值的形状（规则 15、16）', () => {
 
 describe('register 的返回值', () => {
   it('注册为 disabled 态也是登记（true）（规则 15、17）', async () => {
-    const app = new Kernel({ logger: silentLogger() });
+    const app = new Kernel({ report: reportTo(silentLogger()) });
     expect(await app.plugins.register(plugin('p'), undefined, { disabled: true })).toBe(true);
     expect(app.plugins.getPlugin('p')?.state).toBe('disabled');
     await app.stop();
@@ -49,7 +50,7 @@ describe('register 的返回值', () => {
     const hub = new LogHub();
     const lines: string[] = [];
     hub.onEntry(e => lines.push(`${e.level}:${e.message}`));
-    const app = new Kernel({ logger: new DefaultLogger('app', 'warn', hub) });
+    const app = new Kernel({ report: reportTo(new DefaultLogger('app', 'warn', hub)) });
 
     expect(app.plugins.register(plugin('root'))).toBe(false);
     expect(app.plugins.register(plugin(''))).toBe(false);
@@ -85,7 +86,7 @@ describe('register 的返回值', () => {
     const hub = new LogHub();
     const lines: string[] = [];
     hub.onEntry(e => lines.push(`${e.level}:${e.message}`));
-    const app = new Kernel({ logger: new DefaultLogger('app', 'warn', hub) });
+    const app = new Kernel({ report: reportTo(new DefaultLogger('app', 'warn', hub)) });
 
     expect(
       app.plugins.register({
@@ -108,7 +109,7 @@ describe('register 被拒时的日志级别', () => {
     const hub = new LogHub();
     const lines: string[] = [];
     hub.onEntry(e => lines.push(`${e.level}:${e.message}`));
-    const app = new Kernel({ logger: new DefaultLogger('app', 'debug', hub) });
+    const app = new Kernel({ report: reportTo(new DefaultLogger('app', 'debug', hub)) });
     expect(await app.plugins.register(plugin('p'))).toBe(true);
 
     expect(app.plugins.register({ name: 'no-apply' } as PluginDefinition), '定义校验失败').toBe(false);
@@ -160,7 +161,7 @@ describe('enable / disable / reload 的 false 分支与停用着的登记', () =
     const hub = new LogHub();
     const lines: string[] = [];
     hub.onEntry(e => lines.push(`${e.level}:${e.message}`));
-    const app = new Kernel({ logger: new DefaultLogger('app', 'debug', hub) });
+    const app = new Kernel({ report: reportTo(new DefaultLogger('app', 'debug', hub)) });
     expect(app.plugins.enable('nobody')).toBe(false);
     expect(app.plugins.disable('nobody')).toBe(false);
     expect(app.plugins.reload('nobody')).toBe(false);
@@ -232,7 +233,7 @@ describe('拒收日志的错误', () => {
     const calls: Array<{ message: string; args: unknown[] }> = [];
     const record = (message: string, ...args: unknown[]) => void calls.push({ message, args });
     const logger = { debug: record, info: record, warn: record, error: record, child: () => logger };
-    const app = new Kernel({ logger });
+    const app = new Kernel({ report: reportTo(logger) });
     const definitionError = new Error('uses 读取失败');
     const updateError = new Error('新定义的 uses 读取失败');
     const odd = (error: Error) =>

@@ -8,5 +8,5 @@ import type { PluginManagerService } from '../types/management.js';
 
 import { builtin } from '../composition/builtins.js';
 
-/** 提供者形状同内置四项（身份 → 门面，bind 以本资源口的身份取）：watch 的订阅要归到调用方的激活 */
+/** 提供者形状同内置三项（身份 → 门面，bind 以本资源口的身份取）：watch 的订阅要归到调用方的激活 */
 export const pluginsService = builtin<PluginManagerService>('plugins');

@@ -4,11 +4,11 @@ import {
   defineService,
   Kernel,
   lifecycle,
-  logger,
   optional,
   provide,
   services,
 } from '../../packages/kernel/src/index.js';
+import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // 内置四项与第三方服务同一种登记：根激活经 provide 独占登记，提供者是「身份 → 门面」，
@@ -19,17 +19,17 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 function world() {
-  const app = new Kernel({ logger: silentLogger() });
+  const app = new Kernel({ report: reportTo(silentLogger()) });
   apps.push(app);
   return app;
 }
 /** 只为测试造的描述符：把资源口的身份交给 apply，供以调用方自己的身份调用内置提供者 */
 const me = defineService<unknown, symbol>('t:uniform:me', port => port.identity);
 
-const BUILTINS = ['lifecycle', 'logger', 'provide', 'services'];
+const BUILTINS = ['lifecycle', 'provide', 'services'];
 
 describe('内置服务与第三方同一种登记', () => {
-  it('四项都由根激活独占登记，第三方不能顶替，服务页看到的元数据与宿主服务同形（规则 9；接口约定「基础服务」）', () => {
+  it('三项都由根激活独占登记，第三方不能顶替，服务页看到的元数据与宿主服务同形（规则 9；接口约定「基础服务」）', () => {
     const app = world();
     const host = app.bind({ provide, services });
     for (const name of [...BUILTINS, 'plugins']) {
@@ -37,7 +37,7 @@ describe('内置服务与第三方同一种登记', () => {
         expect.objectContaining({ contextId: 'root', exclusive: true }),
       ]);
     }
-    expect(() => host.provide.use(logger, () => ({}) as never)).toThrow('独占');
+    expect(() => host.provide.use(lifecycle, () => ({}) as never)).toThrow('独占');
   });
 
   it('只声明 services：动态查到的内置提供者凭自己的身份交出自己的门面，认不出的身份一律拒绝（接口约定「基础服务」、接口约定「动态查询」、接口约定「资源口」）', async () => {
@@ -51,7 +51,7 @@ describe('内置服务与第三方同一种登记', () => {
         apply({ services, me }) {
           ownId = services.use.get(lifecycle)!(me.use).id;
           try {
-            services.use.get(logger)!(Symbol('x'));
+            services.use.get(lifecycle)!(Symbol('x'));
           } catch (error) {
             unknown = error;
           }
@@ -60,7 +60,7 @@ describe('内置服务与第三方同一种登记', () => {
     );
     expect(app.plugins.getPlugin('lookup')?.state).toBe('active');
     expect(ownId).toBe('lookup');
-    expect(String(unknown)).toContain('内置服务 "logger" 收到的身份不属于任何在册的激活');
+    expect(String(unknown)).toContain('内置服务 "lifecycle" 收到的身份不属于任何在册的激活');
   });
 
   it('经动态查询以自己身份取到的 provide 登记的服务同样归自己、卸载即撤回（规则 1、3；接口约定「动态查询」、接口约定「资源口」）', async () => {

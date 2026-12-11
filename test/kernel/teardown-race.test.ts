@@ -3,6 +3,7 @@ import { definePlugin, defineService, lifecycle, provide } from '../../packages/
 import { closeActivations, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableKernel, rootActivation } from '../helpers/inspectable-kernel.js';
+import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -19,7 +20,7 @@ const store = defineService<{ write: () => void }>('__t:tr-store');
 
 describe('激活的并发关闭', () => {
   it('关闭途中再定下一次：等的是同一次关闭，返回时清理已真正完成（规则 3）', async () => {
-    const app = createInspectableKernel({ logger: silentLogger() });
+    const app = createInspectableKernel({ report: reportTo(silentLogger()) });
     const host = activationHost(app);
     const log: string[] = [];
     const started = deferred();
@@ -48,7 +49,7 @@ describe('激活的并发关闭', () => {
   });
 
   it('插件激活已经开始关，再定下根：根等到它的清理落定才关完（规则 14）', async () => {
-    const app = createInspectableKernel({ logger: silentLogger() });
+    const app = createInspectableKernel({ report: reportTo(silentLogger()) });
     const host = activationHost(app);
     const log: string[] = [];
     const started = deferred();
@@ -77,7 +78,7 @@ describe('激活的并发关闭', () => {
   });
 
   it('关完之后再定下要关：立即返回，不重跑清理', async () => {
-    const app = createInspectableKernel({ logger: silentLogger() });
+    const app = createInspectableKernel({ report: reportTo(silentLogger()) });
     const host = activationHost(app);
     let runs = 0;
     const activation = spawnActivation(host, 'idempotent');
@@ -94,7 +95,7 @@ describe('激活的并发关闭', () => {
 
 describe('Kernel.stop 撞上进行中的 reload（规则 13）', () => {
   it('reload 进行中时停机，使用方照样先关：它落盘先于提供者的清理', async () => {
-    const app = createInspectableKernel({ logger: silentLogger() });
+    const app = createInspectableKernel({ report: reportTo(silentLogger()) });
     const order: string[] = [];
     const flushing = deferred();
     const flushed = deferred();

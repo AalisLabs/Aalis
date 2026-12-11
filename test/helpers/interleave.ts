@@ -3,7 +3,6 @@ import {
   definePlugin,
   defineService,
   Kernel,
-  type Logger,
   lifecycle,
   optional,
   type PluginManagerService,
@@ -14,6 +13,8 @@ import {
   services,
   type Uses,
 } from '../../packages/kernel/src/index.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
+import { reportTo } from './report-to.js';
 
 /** 带种子的伪随机数（mulberry32）：同一种子同一序列 */
 export function mulberry32(seed: number): () => number {
@@ -133,7 +134,7 @@ export function createWorld(seed: number, profile: Profile) {
     };
     return { debug() {}, info() {}, warn, error: warn, child: capture };
   };
-  const app = new Kernel({ logger: capture('app') });
+  const app = new Kernel({ report: reportTo(capture('app')) });
   const host = app.bind({ provide, services });
   const states = () => new Map(app.plugins.getStatus().map(s => [s.instanceId, s.state]));
 

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { definePlugin, defineService, Kernel, lifecycle, optional, provide } from '../../packages/kernel/src/index.js';
+import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // 仍在初始化的激活被定下要关时当场断开取消信号；监听器是插件代码，可能当场调 stop()。停机与正在关的激活不能互等。
@@ -16,7 +17,7 @@ const stopWithin = (app: Kernel, ms: number): Promise<'ok' | 'timeout'> =>
 
 describe('取消信号的监听器里调 stop()（规则 16）', () => {
   it('停用提供者时同批仍在初始化的依赖方被 abort，它的监听器里调 stop()：停机照常结束，各插件都清理一次', async () => {
-    const app = new Kernel({ logger: silentLogger() });
+    const app = new Kernel({ report: reportTo(silentLogger()) });
     apps.push(app);
     const svc = defineService<Box>('zz-reentry-abort');
     const disposed: string[] = [];

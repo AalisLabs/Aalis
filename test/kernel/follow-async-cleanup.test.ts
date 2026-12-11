@@ -3,11 +3,12 @@ import {
   definePlugin,
   defineService,
   Kernel,
-  type Logger,
   optional,
   provide,
   type ServiceSelection,
 } from '../../packages/kernel/src/index.js';
+import type { Logger } from '../../packages/schema-log/src/index.js';
+import { reportTo } from '../helpers/report-to.js';
 
 // ════════════════════════════════════════════════════════════
 // follow 的 cleanup 可以是异步的。三项承诺分开测：
@@ -34,7 +35,7 @@ function makeApp() {
     error: () => {},
     child: () => logger,
   };
-  const app = new Kernel({ logger });
+  const app = new Kernel({ report: reportTo(logger) });
   apps.push(app);
   return { app, warnings, host: app.bind({ provide }) };
 }

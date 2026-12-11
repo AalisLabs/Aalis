@@ -602,9 +602,9 @@ ${copy.prominence}
     body.push(
       a.features.tool
         ? `${copy.fieldsWithTool}
-    const fields = sessionFields.use.fields(configSchema, { config, document });`
+    const fields = sessionFields.use.fields(configSchema, { config, document, logger });`
         : `${copy.fieldsAlone}
-    sessionFields.use.fields(configSchema, { config, document });`,
+    sessionFields.use.fields(configSchema, { config, document, logger });`,
     );
   }
   if (a.features.tool) {
@@ -915,7 +915,7 @@ ${
   a.features.sessionSetting
     ? `
 写了 \`session\` 的字段可按会话设（本模板的问候语）：宿主不把它交给 \`config\`，\`parseConfig\` 也不产出它；
-在 apply 里调一次 \`sessionFields.use.fields(configSchema, { config, document })\` 拿读取器，按会话读
+在 apply 里调一次 \`sessionFields.use.fields(configSchema, { config, document, logger })\` 拿读取器，按会话读
 \`fields.get(会话 id, { platform: 入口平台 })\`。会话设置插件不在时读取器只取插件配置里的值。
 `
     : ''
@@ -1060,7 +1060,7 @@ ${
   a.features.sessionSetting
     ? `
 Fields with \`session\` can be set per session (the greeting in this template): the host does not pass them to \`config\`, and
-\`parseConfig\` does not produce them; call \`sessionFields.use.fields(configSchema, { config, document })\` once in apply for a
+\`parseConfig\` does not produce them; call \`sessionFields.use.fields(configSchema, { config, document, logger })\` once in apply for a
 reader and read per session with \`fields.get(session id, { platform: entry platform })\`. Without the session settings plugin
 the reader only takes the values in the plugin configuration.
 `

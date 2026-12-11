@@ -3,6 +3,7 @@ import { defineService, type Kernel } from '../../packages/kernel/src/index.js';
 import { bindActivationFixture, closeActivations, spawnActivation } from '../helpers/activation.js';
 import { HubRegistry, hub } from '../helpers/hub.js';
 import { activationHost, createInspectableKernel, pluginActivations } from '../helpers/inspectable-kernel.js';
+import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -22,7 +23,7 @@ afterEach(async () => {
   }
 });
 const mkApp = () => {
-  const app = createInspectableKernel({ logger: silentLogger() });
+  const app = createInspectableKernel({ report: reportTo(silentLogger()) });
   apps.push(app);
   return app;
 };
