@@ -687,6 +687,7 @@ export class ToolRegistry implements ToolService {
   /**
    * 跑工具：字符串结果归一为统一形态，带图结果只保留非空 images（空数组等于没图）；抛错转成 { error }，不冒泡。结局按 toolFailed
    * 记日志（命令类的退出码按展示种类取），与后台任务的结局、会话服务的工具卡同一个判据：返回带 error 的结果与抛错一样记失败。
+   * 失败记 warn：失败的结果交回模型处理，被拒的审批、退出码不为 0 的命令、写错的参数都走这里。
    * 调用的信号已中止的（停掉的后台命令、回合中止、会话删除）记中止，与后台任务把停掉的落成 stopped 同一口径：被杀的命令退出码
    * 不为 0，不是执行失败
    */
@@ -708,7 +709,7 @@ export class ToolRegistry implements ToolService {
     if (ctx.signal?.aborted) {
       this.logger.debug(`工具 ${toolName} 执行中止`);
     } else if (toolFailed(result.content, exitCode)) {
-      this.logger.error(`工具 ${toolName} 执行失败: ${errorIn(result.content) ?? `退出码 ${exitCode}`}`);
+      this.logger.warn(`工具 ${toolName} 执行失败: ${errorIn(result.content) ?? `退出码 ${exitCode}`}`);
     } else {
       this.logger.debug(`工具 ${toolName} 执行成功`);
     }

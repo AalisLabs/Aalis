@@ -85,7 +85,7 @@ describe('ToolService.execute 结果归一', () => {
 });
 
 describe('执行层的结局日志按 toolFailed 记', () => {
-  it('工具返回带 error 的 JSON 或命令退出码不为 0：记一条执行失败，不记执行成功；抛错同一句；中止的记执行中止；成功才记执行成功', async () => {
+  it('工具返回带 error 的 JSON 或命令退出码不为 0：记一条 warn 的执行失败（失败交回模型处理，被拒的审批、退出码不为 0 的命令都走这里），不记执行成功；抛错同一句；中止的记执行中止；成功才记执行成功', async () => {
     const lines: string[] = [];
     const logger: Logger = {
       debug: (...args: unknown[]) => void lines.push(`debug ${args.map(String).join(' ')}`),
@@ -135,9 +135,9 @@ describe('执行层的结局日志按 toolFailed 记', () => {
       await tools.use.execute('t_ok', {}, callCtx);
       const outcomes = lines.filter(line => /工具 t_\w+ 执行/.test(line));
       expect(outcomes).toEqual([
-        'error 工具 t_err 执行失败: x',
-        'error 工具 t_throw 执行失败: boom',
-        'error 工具 t_cmd 执行失败: 退出码 1',
+        'warn 工具 t_err 执行失败: x',
+        'warn 工具 t_throw 执行失败: boom',
+        'warn 工具 t_cmd 执行失败: 退出码 1',
         'debug 工具 t_stopped 执行中止',
         'debug 工具 t_ok 执行成功',
       ]);
