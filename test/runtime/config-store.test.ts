@@ -17,7 +17,6 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 // 宿主配置文档（runtime/config-store）：内存态、危险键闸、落盘委托、外部变更监听，
 // 以及 installHostConfig 交给插件的 host-config（save 契约、启动偏好）。
-// core 只持运行态；这些从 core 的 ConfigManager 原样迁来，语义不变。
 // ════════════════════════════════════════════════════════════
 
 const UNSAFE_IDS = ['__proto__', 'constructor', 'prototype'] as const;
@@ -196,14 +195,14 @@ describe('FsYamlConfigProvider（集成）', () => {
 });
 
 describe('插件 id 走危险键闸', () => {
-  it('D2 setPluginConfig("__proto__") 抛错且不得改 plugins 原型', () => {
+  it('setPluginConfig("__proto__") 抛错且不得改 plugins 原型', () => {
     const store = emptyStore();
     expectIllegalPluginId(() => store.setPluginConfig('__proto__', { injected: 1 }), '__proto__');
     expect(Object.getPrototypeOf(store.getAll().plugins)).toBe(Object.prototype);
     expect((store.getAll().plugins as { injected?: number }).injected).toBeUndefined();
   });
 
-  it('D13 三危险键在按插件 id 取放的全部方法上都抛同一文案', () => {
+  it('三危险键在按插件 id 取放的全部方法上都抛同一文案', () => {
     const store = emptyStore();
     for (const id of UNSAFE_IDS) {
       expectIllegalPluginId(() => store.getPluginConfig(id), id);
@@ -216,7 +215,7 @@ describe('插件 id 走危险键闸', () => {
 });
 
 describe('plugins 子树套闸并拷贝', () => {
-  it('D4 plugins 子树 JSON __proto__ 不得作为自有键留下，Object.assign 不得改目标原型', () => {
+  it('plugins 子树 JSON __proto__ 不得作为自有键留下，Object.assign 不得改目标原型', () => {
     const poisoned = JSON.parse(
       '{"name":"T","logLevel":"error","plugins":{"p":{"ok":1,"__proto__":{"pollutedS5p":"yes"}}}}',
     );
@@ -663,28 +662,23 @@ describe('启动偏好与文档的边界', () => {
     expect(saves).toBe(0);
   });
 
-  it('按文档登记时文档与实例配置互不别名：apply 就地改、事后改 entry.config 都不写进文档', async () => {
+  it('按文档登记时文档与实例配置互不别名：apply 就地改嵌套值、事后改 entry.config 的嵌套值都不写进文档', async () => {
+    type Nested = { nested: { k: number } };
     const { app, store } = track(hostedApp({ plugins: { 'probe-pkg:work': { tag: 'work', nested: { k: 1 } } } }));
     const def = definePlugin({
       name: 'probe-pkg',
       reusable: true,
       uses: { config },
       apply({ config: pluginConfig }) {
-        (pluginConfig.use as Record<string, unknown>).mutatedByApply = true;
+        (pluginConfig.use as Nested).nested.k = 2;
       },
     });
     expect(await registerFromDoc(app, store, def, 'probe-pkg:work')).toBe(true);
     expect(app.plugins.getPlugin('probe-pkg:work')?.state).toBe('active');
-    expect(
-      (store.getPluginConfig('probe-pkg:work') as { mutatedByApply?: boolean }).mutatedByApply,
-      'apply 就地改不得写进文档',
-    ).toBeUndefined();
-    const live = app.plugins.getPlugin('probe-pkg:work')?.config as Record<string, unknown>;
-    live.nested = { k: 999 };
-    expect(
-      (store.getPluginConfig('probe-pkg:work') as { nested?: { k: number } }).nested?.k,
-      '返回后改 entry.config 不得改文档',
-    ).toBe(1);
+    const inDoc = () => store.getPluginConfig<Nested>('probe-pkg:work').nested.k;
+    expect(inDoc(), 'apply 就地改不得写进文档').toBe(1);
+    (app.plugins.getPlugin('probe-pkg:work')?.config as Nested).nested.k = 999;
+    expect(inDoc(), '返回后改 entry.config 不得改文档').toBe(1);
   });
 });
 
