@@ -19,7 +19,8 @@ export default defineLocale<Source>()({
     'The “Access tier” session setting: global, platform, platform type, place and this session can each set it; /mode changes this session',
   tierLabel: 'Access tier',
   tierDescription:
-    "How far this session reaches on this machine: what it can read, where it can write without asking, and where commands run. The session's folders are its home folder and extra folders; /mode explains the five tiers",
+    "How far this session reaches on this machine: what it can read, where it can write without asking, and where commands run. The session's folders are its home folder and extra folders. When unset it goes by audience: sessions whose audience includes others (groups, other people’s private chats) are isolated, the rest workspace; /mode explains the five tiers",
+  tierUnset: 'By audience',
   tierOff: 'Off',
   tierOffSummary: 'No reading or writing local files, no commands',
   tierReadonly: 'Read-only',

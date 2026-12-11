@@ -29,7 +29,13 @@ import {
   withRealRoots,
 } from '@aalis/api-reach';
 import { sandbox } from '@aalis/api-sandbox';
-import { rootSessionOf, type SessionInfo, type SessionPlace, sessionManager } from '@aalis/api-session-manager';
+import {
+  roomClass,
+  rootSessionOf,
+  type SessionInfo,
+  type SessionPlace,
+  sessionManager,
+} from '@aalis/api-session-manager';
 import { sessionSettings } from '@aalis/api-session-settings';
 import { isStorageNotFound, storage } from '@aalis/api-storage';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
@@ -76,15 +82,15 @@ const TIER_TEXTS: Record<AccessTier, { label: TextRef; summary: TextRef }> = {
   full: { label: t('tierFull'), summary: t('tierFullSummary') },
 };
 
-// 四项都可按会话覆盖：适用全部会话种类，子会话建立时照抄父会话此刻的值、之后固定；只有 owner 能改
+// 四项都可按会话覆盖：适用全部会话种类，子会话建立时照抄父会话此刻的值、之后固定；只有 owner 能改。档位哪一层都没设时见
+// unsetTier
 const configSchema = defineConfig({
   tier: {
     type: 'select',
     label: t('tierLabel'),
     description: t('tierDescription'),
     options: ACCESS_TIERS.map(tier => ({ label: TIER_TEXTS[tier].label, value: tier })),
-    default: 'workspace',
-    session: { prominence: 'composer', fixedInChild: true },
+    session: { prominence: 'composer', fixedInChild: true, unset: t('tierUnset') },
   },
   noConfirm: {
     type: 'boolean',
@@ -210,7 +216,28 @@ async function run(caps: Caps): Promise<void> {
   const { events, lifecycle, logger } = caps;
   const sm = caps.sessionManager.use;
   const lookup = (id: string) => sm.getSession(id);
-  const fields = caps.sessionSettings.use.fields(configSchema, caps);
+  /**
+   * 档位哪一层都没设时按受众（子会话取根会话的）：受众里有别人的（群、别人的私聊）是隔离档，别的（owner 的会话与私聊、内部
+   * 会话）是工作区档。权限服务不在时认不出 owner，私聊都按受众里有别人
+   */
+  const unsetTier = (sessionId: string): AccessTier =>
+    roomClass(lookup(sessionId), lookup, (p, u) => caps.authority.present && caps.authority.use.isOwner(p, u)) ===
+    'room'
+      ? 'isolated'
+      : 'workspace';
+  // 同一个值作为档位的 actual 交给会话设置：会话的行上写出来，编辑从它开始，建子会话时写下
+  const fields = caps.sessionSettings.use.fields(configSchema, caps, {
+    tier: sessionId => {
+      if (sessionId === undefined) return undefined;
+      const value = unsetTier(sessionId);
+      return { value, label: TIER_TEXTS[value].label };
+    },
+  });
+  /** 会话此刻生效的各项，档位没设时按受众 */
+  const valuesOf = (sessionId: string, at: Parameters<typeof fields.get>[1]) => {
+    const values = fields.get(sessionId, at);
+    return { ...values, tier: values.tier ?? unsetTier(sessionId) };
+  };
   const cfg = parseConfig(configSchema, caps.config.use, logger.use);
   /** 此刻没有可用的沙箱的原因：没有插件提供，或提供的那一家报不能用；能用时没有 */
   const noSandbox = (): TextRef | undefined => {
@@ -379,7 +406,7 @@ async function run(caps: Caps): Promise<void> {
     };
     return () =>
       resolveReach({
-        ...fields.get(sessionId, { platform }),
+        ...valuesOf(sessionId, { platform }),
         place: { home },
         extraRoots,
         gitDirs,
@@ -428,7 +455,7 @@ async function run(caps: Caps): Promise<void> {
       if (root) snapshots.set(root.id, env);
     },
     boundaryOf(sessionId, platform) {
-      const { tier, onBoundary, noConfirm } = fields.get(sessionId, { platform });
+      const { tier, onBoundary, noConfirm } = valuesOf(sessionId, { platform });
       return { tier, onBoundary, noConfirm };
     },
     // 窗口是 `<places>/<平台段>/<类型段>/<目标段>`，默认工作区是默认工作区目录，项目工作区是登记的目录，按会话管理此刻登记的
@@ -528,7 +555,7 @@ async function run(caps: Caps): Promise<void> {
     anchor: 'context',
     build(view) {
       if (!view.sessionId) return null;
-      const { tier } = fields.get(view.sessionId, view);
+      const { tier } = valuesOf(view.sessionId, view);
       const { label, summary } = TIER_TEXTS[tier];
       const head = `档位：${toSource(label)}——${toSource(summary)}`;
       if (TIER_TRAITS[tier].exec === 'none') return head;
@@ -552,7 +579,7 @@ async function run(caps: Caps): Promise<void> {
     anchor: 'turn-context',
     build(view) {
       if (!view.sessionId) return null;
-      const { tier } = fields.get(view.sessionId, view);
+      const { tier } = valuesOf(view.sessionId, view);
       if (TIER_TRAITS[tier].exec === 'none') return null;
       return `当前目录：${sm.getSession(view.sessionId)?.currentDir ?? dirsOf(view.sessionId).home}`;
     },
@@ -657,7 +684,7 @@ async function run(caps: Caps): Promise<void> {
     .action(async (argv, given) => {
       const { sessionId, platform, people } = argv.session;
       if (given === undefined) {
-        const now = fields.get(sessionId, { platform }).tier;
+        const now = valuesOf(sessionId, { platform }).tier;
         const missing = noSandbox();
         return textLines([
           t('modeCurrent', { tier: TIER_TEXTS[now].label }),

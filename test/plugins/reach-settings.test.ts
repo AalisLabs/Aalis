@@ -1,7 +1,9 @@
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { PromptContribution } from '../../packages/api-agent/src/index.js';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { commands } from '../../packages/api-commands/src/index.js';
+import { contributions } from '../../packages/api-contributions/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { ACCESS_TIERS, type ReachCredential, type ReachRequest } from '../../packages/api-reach/src/index.js';
 import { type SessionSettingsLayer, sessionSettings } from '../../packages/api-session-settings/src/index.js';
@@ -24,7 +26,8 @@ import {
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 档位、免确认、要人批时与命令联网是触及插件的四项按会话设置：哪一层都没设时是工作区档、不免确认、要人批时问、联网按档位；凭据每次按会话此刻
+// 档位、免确认、要人批时与命令联网是触及插件的四项按会话设置：哪一层都没设时档位按受众（受众里有别人的会话是隔离档，别的是
+// 工作区档）、不免确认、要人批时问、联网按档位；凭据每次按会话此刻
 // 生效的值判，改了立即生效。子会话建立时照抄父会话此刻的值，之后固定：父会话改了不变，子会话里也改不了。/mode 列出档位，
 // 带档位时改敲它的那个会话自己这一层，门槛与值的认法由会话设置判。
 // ════════════════════════════════════════════════════════════
@@ -33,6 +36,10 @@ const REACH = reachPlugin.name;
 const MEMBER = { platform: 'onebot', userId: '30001' };
 const OWNER_IM = { platform: 'onebot', userId: OWNER_QQ };
 const GROUP = 'onebot:10000:group:20001';
+/** 群成员与她的私聊 */
+const MEMBER_PRIVATE = 'onebot:10000:private:30001';
+/** owner 与她的私聊 */
+const OWNER_PRIVATE = `onebot:10000:private:${OWNER_QQ}`;
 
 let dirs: ReachDirs;
 let savedHome: string | undefined;
@@ -50,9 +57,11 @@ afterEach(async () => {
   removeDirs(dirs);
 });
 
-/** 起触及（连同会话设置与一个群），再起指令插件；登记一个项目工作区并在里面建一个 owner 的会话 */
+/** 起触及（连同会话设置、一个群与两个私聊），再起指令插件；登记一个项目工作区并在里面建一个 owner 的会话 */
 async function start() {
-  const started = await startReach(dirs, { rooms: { [GROUP]: undefined } });
+  const started = await startReach(dirs, {
+    rooms: { [GROUP]: undefined, [MEMBER_PRIVATE]: undefined, [OWNER_PRIVATE]: undefined },
+  });
   const { app, host } = started;
   apps.push(app);
   const bound = app.bind({ provide, commands, authority, sessionSettings });
@@ -116,17 +125,63 @@ async function verdict(cred: ReachCredential, request: ReachRequest): Promise<st
 }
 
 describe('四项设置', () => {
-  it('登记成可按会话覆盖的项：档位在输入框旁，免确认在常用，另两项在高级；哪一层都没设时是工作区档、不免确认、要人批时问、联网按档位', async () => {
+  it('登记成可按会话覆盖的项：档位在输入框旁，免确认在常用，另两项在高级；哪一层都没设时档位没有值（按受众，见下一条）、不免确认、要人批时问、联网按档位', async () => {
     const { rowsOf, session } = await start();
     const rows = rowsOf({ sessionId: session });
     expect(
       Object.fromEntries(Object.entries(rows).map(([key, row]) => [key, [row.prominence, row.effective, row.source]])),
     ).toEqual({
-      tier: ['composer', 'workspace', 'default'],
+      tier: ['composer', undefined, undefined],
       noConfirm: ['common', false, 'default'],
       onBoundary: ['advanced', 'ask', 'default'],
       commandNetwork: ['advanced', 'tier', 'default'],
     });
+  });
+
+  it('档位哪一层都没设时按受众：群与别人的私聊是隔离档，owner 的会话、owner 的私聊与内部会话是工作区档；会话的行、给模型的档位说明与 /mode 写出此刻在用的档位，全局那一行不写；任一层设了照它', async () => {
+    const { app, svc, sm, rowsOf, run, session, set } = await start();
+    const internal = (await sm.createSession({ name: '<内部>' })).id;
+    const tierOf = (sessionId: string) => svc.boundaryOf(sessionId, 'onebot').tier;
+    expect([GROUP, MEMBER_PRIVATE, OWNER_PRIVATE, session, internal].map(tierOf)).toEqual([
+      'isolated',
+      'isolated',
+      'workspace',
+      'workspace',
+      'workspace',
+    ]);
+    const actual = (sessionId: string) => {
+      const row = rowsOf({ sessionId }).tier;
+      return row?.actual && [row.actual.value, resolveText(row.actual.label as TextRef, ['zh-CN'])];
+    };
+    expect(actual(GROUP)).toEqual(['isolated', '隔离']);
+    expect(actual(session)).toEqual(['workspace', '工作区']);
+    expect(rowsOf({ layer: { scope: 'global' } }).tier?.actual, '全局那一行没有受众').toBeUndefined();
+    /** 给模型的环境说明的第一行 */
+    const head = async (sessionId: string) => {
+      const entry = app
+        .bind({ contributions })
+        .contributions.use.collect('agent:prompt')
+        .find(each => each.key.startsWith(REACH) && each.key.endsWith('/environment'));
+      const spec = entry?.spec as PromptContribution;
+      const text = await spec.build({ sessionId, platform: 'onebot', inputs: [], dryRun: false, messages: [] });
+      return String(text).split('\n')[0];
+    };
+    expect(await head(GROUP)).toMatch(/^档位：隔离——/);
+    expect(await head(session)).toMatch(/^档位：工作区——/);
+    expect(await run(OWNER_IM, GROUP, 'mode')).toContain('这个会话的档位：隔离');
+    await set('tier', 'workspace', { layer: { scope: 'global' } });
+    expect([GROUP, MEMBER_PRIVATE].map(tierOf)).toEqual(['workspace', 'workspace']);
+    expect(rowsOf({ sessionId: GROUP }).tier?.actual).toBeUndefined();
+  });
+
+  it('档位没设的群建子会话：子会话照抄此刻在用的隔离档，之后固定', async () => {
+    const { svc, sm, admin, set } = await start();
+    const child = (
+      await sm.createChildSession(GROUP, { metadata: admin().childMetadata(GROUP, { platform: 'onebot' }) })
+    ).id;
+    await set('tier', 'full', { layer: { scope: 'global' } });
+    expect(svc.boundaryOf(GROUP, 'onebot').tier).toBe('full');
+    expect(svc.boundaryOf(child, 'onebot').tier).toBe('isolated');
   });
 
   it('档位的可选项就是契约里的五档，先后相同', async () => {

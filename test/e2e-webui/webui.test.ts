@@ -3885,6 +3885,13 @@ describe('控件与文字的比例', () => {
     const session = await stack.app
       .bind({ sessionManager })
       .sessionManager.use.createSession({ name: '<甲>' }, { createdFrom: 'webui' });
+    // 档位设在这个会话上，值短（没设时写「按受众（此刻：工作区）」），桌面上模型名放不下时看得到它的封顶
+    await stack.app
+      .bind({ sessionSettings })
+      .sessionSettings.use.update(
+        { sessionId: session.id },
+        { plugin: reachPlugin.name, key: 'tier', value: 'workspace' },
+      );
     const path = `/s/${encodeURIComponent(session.id)}`;
     const bar = 'main .composer-bar';
     /** 输入框下面这一栏：栏、附件与发送键的上下左右边；各个快捷切换的读屏名、上下左右边，与值写全了没有 */

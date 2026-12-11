@@ -1067,13 +1067,12 @@ describe('命令的上限', () => {
       .bind({ sessionSettings })
       .sessionSettings.use.update({ sessionId }, { plugin: '@aalis/plugin-reach', key: 'tier', value: 'isolated' });
 
-  it('隔离档的凭据带配置里的上限：聊天窗口量窗口的文件夹与本会话临时区，默认工作区的会话只量本会话临时区；工作区档不带', async () => {
+  it('隔离档的凭据带配置里的上限：聊天窗口（档位没设，按受众是隔离档）量窗口的文件夹与本会话临时区，默认工作区的会话只量本会话临时区；工作区档不带', async () => {
     const { app, svc, webui } = await start({
       reach: { limitSeconds: 60, limitCpuSeconds: 30, limitFolderMegabytes: 2 },
     });
     const limits = { seconds: 60, cpuSeconds: 30, bytes: 2 * 1024 * 1024 };
-    expect((await svc.forCall(ownerTurn(GROUP))).limits, '工作区档').toBeUndefined();
-    await isolate(app, GROUP);
+    expect((await svc.forCall(ownerTurn(webui))).limits, '工作区档').toBeUndefined();
     await isolate(app, webui);
     const group = await svc.forCall(ownerTurn(GROUP));
     expect(group.limits).toEqual({ ...limits, folders: [group.home, group.sessionTmp] });
