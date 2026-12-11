@@ -91,7 +91,7 @@ Aalis 的内核 `@aalis/kernel` 很小，只管插件的登记、启动与停下
 
 - [第三方插件开发者指南](docs/guide/third-party-plugin.md)：从零写到发布进插件市场
 - [插件作者隐式契约指南](docs/plugin-author-guide.md)：API 文档不会提醒、插件要遵守的几条约定
-- [架构总览](docs/architecture.md)、[内核 API](docs/core/README.md) 与 [core 语义契约](docs/design/core-contract.md)
+- [架构总览](docs/architecture.md)、[内核 API](docs/core/README.md) 与 [内核语义契约](docs/design/kernel-contract.md)
 - [官方插件清单](docs/plugins/README.md)
 
 1.0 之前，`@aalis/core` 的次版本（`0.x.0`）可能含破坏性变更，`@aalis/api-*` 契约包的接口也还会改，这些都记在 [CHANGELOG](CHANGELOG.md)。插件把 core 写成 `peerDependencies: { "@aalis/core": ">=x.y.z <1.0.0" }`，下限写到用到的那一版，不用 `^`：0.x 下它跨一个次版本就不匹配了。

@@ -11,7 +11,7 @@ import {
 import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
-// 内置四项与第三方服务同一种登记：根激活经 provide 独占登记，提供者是「身份 → 门面」，
+// 内置三项与第三方服务同一种登记：根激活经 provide 独占登记，提供者是「身份 → 门面」，
 // 认得出调用方的激活就交出它的门面。原语登记按身份归属，拆卸时一次同步全部切断。
 
 const apps: Kernel[] = [];

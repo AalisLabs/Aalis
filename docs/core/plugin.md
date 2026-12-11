@@ -2,7 +2,7 @@
 
 管理插件的注册、激活、停用和热更新。
 
-**源码**: `packages/core/src/orchestration/plugin.ts`、`packages/core/src/types/plugin.ts`
+**源码**: `packages/kernel/src/orchestration/plugin.ts`、`packages/kernel/src/types/plugin.ts`；`app.plugins` 多带的配置在 `packages/core/src/app.ts`
 
 ## 插件定义
 
@@ -80,7 +80,7 @@ core 不给 `apply` 设时限。一个 `apply` 不返回时，条目停在 `acti
 
 每次评估：
 
-1. 把站不住的插件成批定下要关，关完回到 `pending`（站得住的定义见 [core 语义契约](../design/core-contract.md) 的规则 5）。关闭的先后见本节末尾。
+1. 把站不住的插件成批定下要关，关完回到 `pending`（站得住的定义见 [内核语义契约](../design/kernel-contract.md) 的规则 5）。关闭的先后见本节末尾。
 2. 逐条看其余登记：目标是启用（`pending`）、上一次激活已经关完、每个 required 服务都有一家没在关的提供者的，起一次激活，不等它。没有激活次序，互不相干的同时初始化；optional 不在条件里。
 3. 通知 `watch` 的订阅：这时条件成立的登记都已在初始化中。
 

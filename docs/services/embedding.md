@@ -152,7 +152,7 @@ export default definePlugin({
 
 ### priority / entryId / label
 
-`provide.use(descriptor, instance, { priority?, label?, entryId? })`（`packages/core/src/composition/core-services.ts`）：
+`provide.use(descriptor, instance, { priority?, label?, entryId? })`（`packages/kernel/src/composition/builtins.ts`）：
 
 - `priority`：默认 `0`。同名服务竞争时，消费方选中哪一家按 **本插件偏好 > 全局偏好 > priority > 位次**；要默认压过普通后端取更高值（如 `50`）。普通第三方提供者保持 `0` 即可，让用户在 WebUI 里用 preference 选。
 - `entryId`：默认本次激活 id，是条目的逻辑身份（偏好与展示认它）；core 不检查格式，卸载清理按激活身份归属。一个插件想登记多个 embedding 实例（如多端点）时用 `${lifecycle.use.id}/${sub}`。

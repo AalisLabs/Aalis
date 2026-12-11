@@ -50,7 +50,7 @@ provider 重载时，去掉它之后站不住的插件随之重启：与它一�
    安全重载；标注 "进程池 / 浏览器会话" 的服务重载会断开外部资源，
    建议先停止依赖工作流再重载。
 
-3. **配置变更走 host-config 的 `applyPluginConfig`**：宿主换上新配置后重启，同时写文档、拆出密钥并落盘（宿主自己只改运行态时用 `app.plugins.reload(id, { config })`）；换代码走 `reload(id, { definition })`（宿主热加载见 `@aalis/runtime` 的 `PluginLoader.reload` 与 `plugin-source` 的 `rescan()`）。
+3. **配置变更走 host-config 的 `applyPluginConfig`**：宿主换上新配置后重启，同时写文档、拆出密钥并落盘（宿主自己只改运行态时用 `app.plugins.reload(id, { config })`）；换代码走 `reload(id, { definition })`（宿主热加载见加载器的 `PluginLoader.reload`（类型在 `@aalis/core`，Node 的实现在 `@aalis/runtime`）与 `plugin-source` 的 `rescan()`）。
 
 4. **多实例插件 (`name:suffix`) 仅作用于指定 instanceId**：同 module 的其
    他实例不受影响，需各自调用 `reload(instanceId)`。
@@ -72,7 +72,7 @@ provider 重载时，去掉它之后站不住的插件随之重启：与它一�
 ## 增量重载的 API 速查
 
 ```ts
-// dispose + 重新 apply（不重新 import：从磁盘重载代码是宿主的事，见 @aalis/runtime 的 PluginLoader.reload）
+// dispose + 重新 apply（不重新 import：从磁盘重载代码是宿主的事，见宿主加载器的 PluginLoader.reload）
 await plugins.use.reload('@aalis/plugin-foo');
 
 // 配置变化后的标准入口：宿主换上新配置再重启，并写进配置文档

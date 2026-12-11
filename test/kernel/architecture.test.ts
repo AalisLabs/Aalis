@@ -11,8 +11,8 @@ import { runTscProbe } from '../helpers/tsc-probe.js';
 // 内部维持单向的依赖方向，由本测试检查。
 //
 // 分层即目录，自下而上，每层只许 import 本层与更低层；最底下两层互不引用：
-// - primitives/：原语注册表（服务容器），只认基础词汇，不认识 Logger、Config
-// - infrastructure/：清理链、资源记录、配置值拷贝与日志，只认自己，不引用类型词汇、原语或上层
+// - primitives/：原语注册表（服务容器），只认基础词汇
+// - infrastructure/：清理链、资源记录与往外报的出口，只认自己，不引用类型词汇、原语或上层
 // - composition/：服务描述符、绑定与工厂、内置服务和插件定义，不依赖编排层
 // - orchestration/：把下层机制编排成插件生命周期与内核主类
 // src 根只留 barrel（index）。
@@ -284,7 +284,7 @@ describe('内核扩展点：增广只能用裸包名说明符', () => {
       import { type LogLevel } from '@aalis/schema-log';
       type Entry = import('@aalis/schema-log').LogEntry;`;
     for (const path of [
-      'infrastructure/logger.ts',
+      'infrastructure/report.ts',
       'orchestration/kernel.ts',
       'infrastructure/disposable-chain.ts',
       'primitives/services.ts',
@@ -297,7 +297,7 @@ describe('内核扩展点：增广只能用裸包名说明符', () => {
   });
 
   it('混合值导入、动态加载、转导出与其他外部包一律拒绝', () => {
-    const file = join(SRC_DIR, 'infrastructure/logger.ts');
+    const file = join(SRC_DIR, 'infrastructure/report.ts');
     for (const source of [
       "import { formatLogLine } from '@aalis/schema-log';",
       "import { type LogEntry, parseLogLine } from '@aalis/schema-log';",

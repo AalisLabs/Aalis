@@ -21,7 +21,13 @@ Aalis 核心遵循**忒修斯之船**原则：Core 只提供最小化基础设�
 
 ## 宿主层 vs 核心层（Bootstrap 边界）
 
-`@aalis/core` 在物理上是**环境无关**的内存运行时：运行时代码不加载外部包，`package.json` 没有 `dependencies`，源码不 import 任何 `node:fs` / `node:path` / `node:os` / `node:child_process`，不调用 `process.cwd()` / `process.argv` / `console.*`，也不读 `process.env`。这意味着同一份 core 理论上可跑在浏览器、Worker、Deno 等任何 JS 运行时。多运行时冒烟（`test/smoke/core-multi-runtime.test.ts`）把同一段场景分别放进 Node（按包名解析到构建产物）与无头 Chromium 的主线程、module Worker 里实跑，核对注册激活、重载、清理与停机的结果。
+底座分三层，自下而上：
+
+- **内核 `@aalis/kernel`**：服务容器、按激活绑定与插件生命周期的编排。`package.json` 没有 `dependencies`，运行时代码不加载任何外部包；不认识配置与日志器，往外只有一个报的出口（`KernelOptions.report`）。行为承诺见 [内核语义契约](design/kernel-contract.md)。
+- **`@aalis/core`**：把内核的导出原样带出，加上 `App`（包着一个内核，记各实例的配置、收宿主的日志器，以 `config` / `logger` 两项服务发给插件）与不依赖平台的宿主件（配置文档与 `host-config` 服务、配置同步、插件发现驱动、带上限的停机）。运行时只依赖内核与几个同样不依赖平台的仓内包（`@aalis/schema-config`、`@aalis/schema-log`、`@aalis/schema-i18n`、`@aalis/api-host-config`、`@aalis/api-plugin-source`）。插件只从这一层引入。
+- **Node 宿主 `@aalis/runtime`**：文件、进程、终端这些 Node 专有的实现，与把三层装起来的 `start`。
+
+内核与 `@aalis/core` 都是**环境无关**的：源码不 import 任何 `node:` 模块，不调用 `process.cwd()` / `process.argv` / `console.*`，也不读 `process.env`，用到的宿主全局各有一张白名单（`test/kernel/architecture.test.ts`、`test/architecture/core-layer.test.ts` 守）。同一份内核可跑在浏览器、Worker、Deno 等 JS 运行时：多运行时冒烟（`test/smoke/kernel-multi-runtime.test.ts`）把同一段场景分别放进 Node（按包名解析到构建产物）与无头 Chromium 的主线程、module Worker 里实跑，核对注册激活、重载、清理与停机的结果。
 
 > 业务插件同样受约束：直接 import `node:fs` / `node:child_process` / `node:os` / `node:http(s)` 被 biome 拦截，必须改走 `@aalis/api-storage` / `@aalis/api-process`。完整白名单与豁免理由见 [node-usage-policy](architecture/node-usage-policy.md)。
 
@@ -31,8 +37,8 @@ Aalis 核心遵循**忒修斯之船**原则：Core 只提供最小化基础设�
 |---|---|---|---|
 | 宿主路径 | `host-paths` 服务（`@aalis/api-host-paths`） | `start` 解析数据目录与安装集（`parseHostArgs` / `resolveDataDir` / `derivePaths`） | 数据目录、安装集与宿主自己用的各处的绝对路径 |
 | 读日志 | `host-logs` 服务（`@aalis/api-host-logs`） | `createHostLogs()`：历史读 `logs/latest.log`，实时接日志中枢 | 读日志流：最近的历史与此后的实时日志（core 只给写日志的 logger） |
-| 配置文档 | `host-config` 服务（`@aalis/api-host-config`） | `createFsYamlConfigProvider()` + `createFsSecretsProvider()` + `createConfigStore()` / `installHostConfig()` | 配置与密钥文件读 / 写 / `fs.watch` 热重载 |
-| 插件发现 | `app.plugins.register`；热扫描为 `plugin-source` 服务（`@aalis/api-plugin-source`） | `createFsPluginLoader()` / `createNodeModulesPluginLoader()` + `createPluginDiscovery()` | 扫描 `packages/` 或项目依赖 + dynamic import，整批登记 |
+| 配置文档 | `host-config` 服务（`@aalis/api-host-config`） | `createFsYamlConfigProvider()` + `createFsSecretsProvider()`，接上 `@aalis/core` 的 `createConfigStore()` / `installHostConfig()` | 配置与密钥文件读 / 写 / `fs.watch` 热重载 |
+| 插件发现 | `app.plugins.register`；热扫描为 `plugin-source` 服务（`@aalis/api-plugin-source`） | `createFsPluginLoader()` / `createNodeModulesPluginLoader()`，接上 `@aalis/core` 的 `createPluginDiscovery()` | 扫描 `packages/` 或项目依赖 + dynamic import，整批登记 |
 | 关机 | `host-shutdown` 服务（`@aalis/api-host-shutdown`） | `start` 里的停机（与终止信号同一条） | 受理关机请求；停完 `process.exit(0)` |
 | 重启 | `host-restart` 服务（`@aalis/api-host-restart`） | `createHostRestart()` + `createProcessRespawnStrategy()` / `createServiceRestartStrategy()` | 受理重启请求；`child_process.spawn` 重启进程，或交给服务管理器 |
 
@@ -67,10 +73,10 @@ Aalis 核心遵循**忒修斯之船**原则：Core 只提供最小化基础设�
 │        接口由 api-* 提供，实现可多提供者并存                  │
 ├──────────────────────────────────────────────────────────────┤
 │                    核心框架层 (Core Layer)                     │
-│   App · definePlugin / defineService · PluginManager          │
-│   ServiceContainer                                             │
-│   Logger · 内置能力描述符                                      │
-│   DisposableChain（资源内核，不导出）                         │
+│   @aalis/core：App · config / logger · 不依赖平台的宿主件      │
+│   @aalis/kernel：definePlugin / defineService · PluginManager  │
+│   ServiceContainer · 内置能力描述符                            │
+│   DisposableChain（清理链，不导出）                            │
 │   扩展点：PluginMeta                                           │
 │   （业务接口均在 api-*，类型随描述符走）                       │
 └──────────────────────────────────────────────────────────────┘
@@ -278,7 +284,7 @@ optional 上下线与选中的那一家换人不改变目标态，不级联重�
 
 每次评估：
 
-1. **成批拿下**：站不住的插件（站得住的定义见 [core 语义契约](design/core-contract.md) 的规则 5）关完回到 pending。关闭的先后只看 required：提供者等 required 它的插件关完才开始关，没有依赖关系的同时关。
+1. **成批拿下**：站不住的插件（站得住的定义见 [内核语义契约](design/kernel-contract.md) 的规则 5）关完回到 pending。关闭的先后只看 required：提供者等 required 它的插件关完才开始关，没有依赖关系的同时关。
 2. **各自起**：目标是启用、上一次激活已经关完、每个 required 服务都有一家没在关的提供者的登记，起一次激活，不等它。激活没有先后，互不相干的同时初始化；服务从发布起就算有人提供，发布它的插件还在初始化也算。一个 `apply` 不返回时没有时限，只挡住 required 它还没发布的服务的插件。
 
 关闭与初始化都不在评估里等，落定时各自再请求一次评估；每个管理动作只等自己这一件（见 [插件管理](core/plugin.md) 的管理动作口径）。

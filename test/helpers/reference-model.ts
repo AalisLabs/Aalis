@@ -2,7 +2,7 @@
 // reference-model.ts — 插件生命周期的参照模型
 //
 // 不管性能、只照规则算两件事：登记了哪些插件、发起过哪些管理动作之后，各个插件此刻可能显示成哪几种样子（ReferenceModel）；
-// 一串生命周期事件是不是规则允许的一种执行（checkOrder）。test/core/reference-model.test.ts 让真内核与它跑同一批场景，
+// 一串生命周期事件是不是规则允许的一种执行（checkOrder）。test/kernel/reference-model.test.ts 让真内核与它跑同一批场景，
 // 两边对不上，就是内核与这里写的规则有一边不对。
 //
 // ReferenceModel 照的规则：

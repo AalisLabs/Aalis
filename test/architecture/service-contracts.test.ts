@@ -26,7 +26,7 @@ const PACKAGES = join(ROOT, 'packages');
 
 /**
  * 服务名不是字面量的 defineService 只允许出现在这里：文件 → 包装函数名。
- * core 的五项内置服务与插件管理服务经 `builtin('<名>')` 定义，包装函数的字面量实参视同 defineService。
+ * 内核的三项内置服务与插件管理服务经 `builtin('<名>')` 定义，包装函数的字面量实参视同 defineService。
  */
 const NAME_WRAPPERS = new Map([
   ['packages/kernel/src/composition/builtins.ts', 'builtin'],

@@ -117,7 +117,7 @@ caps.provide.use(llm, handle, {
 
 ## 5. 生命周期：激活条件、reload、关停
 
-required 的服务没有站得住的提供者时插件停在 pending（站得住的定义见 [core 语义契约](../design/core-contract.md) 的规则 5），有了之后重新激活；optional 缺席不拦激活，到场后自动接上；选中的那一家换人不重启消费者。
+required 的服务没有站得住的提供者时插件停在 pending（站得住的定义见 [内核语义契约](../design/kernel-contract.md) 的规则 5），有了之后重新激活；optional 缺席不拦激活，到场后自动接上；选中的那一家换人不重启消费者。
 
 `reload(instanceId, change?)`：把当前激活关掉 → 关完回到 pending → 按登记上的定义与配置重新激活。不给 `change` 就是按现有配置重启；给 `definition` 先换上新定义；宿主的 `app.plugins.reload` 另收 `config`，先换上新配置。插件处于禁用态时只换上新的、保持禁用，启用时按新的激活。它等这个插件关完、再等它这一次激活的结局定下（关完之后条件没成立的不等、留在 pending）。
 

@@ -66,7 +66,7 @@ export default definePlugin({
 
 ### `uses`：激活条件与关闭的先后
 
-未包 `optional()` 的服务计入激活条件：每个都有站得住的提供者才会激活（[core 语义契约](../design/core-contract.md)规则 5、6）；它与提供者都要关时，提供者等它关完才开始关（required 互相等的除外，见规则 13）。包了 `optional()` 的不计入激活条件，缺席不拦激活，到场后自动接上（缺席时 `present` 为 false，访问 `use` 的成员抛错）。内置能力与 `plugins` 由根激活提供、始终在场，插件不会因它们而等，关闭的先后也不因它们而变；`events` / `hooks` / `contributions` / `hostConfig` 由插件或宿主提供，与其他外部服务一样计入激活条件。
+未包 `optional()` 的服务计入激活条件：每个都有站得住的提供者才会激活（[内核语义契约](../design/kernel-contract.md)规则 5、6）；它与提供者都要关时，提供者等它关完才开始关（required 互相等的除外，见规则 13）。包了 `optional()` 的不计入激活条件，缺席不拦激活，到场后自动接上（缺席时 `present` 为 false，访问 `use` 的成员抛错）。内置能力与 `plugins` 由根激活提供、始终在场，插件不会因它们而等，关闭的先后也不因它们而变；`events` / `hooks` / `contributions` / `hostConfig` 由插件或宿主提供，与其他外部服务一样计入激活条件。
 
 ### 提供的服务：以实际发布为准
 

@@ -4,7 +4,7 @@
 
 版本号语义：core 在 1.0 之前，次版本（`0.x.0`）可含破坏性变更并在此列出；
 补丁版本（`0.x.y`）只做修复与加法。1.0 之后按标准 semver，稳定性条款见
-[`docs/design/core-contract.md`](docs/design/core-contract.md)。
+[`docs/design/kernel-contract.md`](docs/design/kernel-contract.md)。
 
 ---
 

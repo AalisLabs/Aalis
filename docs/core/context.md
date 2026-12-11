@@ -2,7 +2,7 @@
 
 插件与框架的交界面是一份**定义对象**和一次激活上**按声明装配的能力**，不是一份公开的执行上下文。
 
-**源码**: `packages/core/src/composition/plugin-definition.ts`、`packages/core/src/composition/descriptors.ts`、`packages/core/src/composition/binding.ts`、`packages/core/src/composition/core-services.ts`
+**源码**: `packages/kernel/src/composition/plugin-definition.ts`、`packages/kernel/src/composition/descriptors.ts`、`packages/kernel/src/composition/binding.ts`、`packages/kernel/src/composition/builtins.ts`；`config`、`logger` 在 `packages/core/src/app.ts`
 
 ## 定义对象
 
@@ -64,7 +64,7 @@ export default definePlugin({
 
 - **required**（未包 `optional` 的服务）：计入激活条件。没有站得住的提供者时插件停在 `pending`，有了之后重新激活。
 - **optional**：不计入激活条件；选择层与业务层与 required 完全相同，只差在是否计入激活条件。
-- **Core 基础服务**（`logger` / `config` / `lifecycle` / `provide` / `services`）：构造 `App` 时由根激活经 `provide` 独占登记（`provide` 自身直接登记一次），与第三方服务同一条路径；提供者按调用方身份交出给它的接口（`lifecycle`、`config`、`provide` 每次激活一份，`logger` 每条插件登记一份，`services` 各方共用），声明同样计入 required / optional。它们在加载插件前已经可用；不声明也不影响框架管理资源，只是 `apply` 拿不到对应接口。见 [内置服务的登记](service.md#内置服务的登记)。
+- **Core 基础服务**（`logger` / `config` / `lifecycle` / `provide` / `services`）：构造 `App` 时由根激活经 `provide` 独占登记（`provide` 自身直接登记一次），与第三方服务同一条路径：`lifecycle`、`provide`、`services` 三项是内核登记的，提供者按调用方这次激活的身份交出给它的接口（`lifecycle`、`provide` 每次激活一份，`services` 各方共用）；`config`、`logger` 两项是 `App` 登记的，提供者按实例 id 交出（`config` 每次装配一份拷贝，`logger` 每次装配取一个子日志器）。声明同样计入 required / optional。它们在加载插件前已经可用；不声明也不影响框架管理资源，只是 `apply` 拿不到对应接口。见 [内置服务的登记](service.md#内置服务的登记)。
 - required 计入关闭的先后（访问与否无关）：提供者等 required 它的插件关完才开始关；optional 不参与。
 
 `optional()` 的包装标记只有造出它的那一份 core 认得；描述符自有 `optional` 字段不算。
@@ -269,7 +269,7 @@ lifecycle.use.onDispose(async () => {
 2. 插件使用根激活登记的服务（基础服务、宿主服务，以及宿主经 `app.bind({ provide })` 发布的服务）：根等全部插件激活关完才开始关，插件清理时这些服务都还在。
 3. 根激活使用插件的服务（宿主经 `app.bind` 取用）：不让插件等根。根的清理执行时插件都已关完，用不到插件的服务。
 
-required 互相等（成环）的几个合成一组：一起等组外的使用方，同一个同步段里一起开始关，彼此不排先后，并告警；这几个清理时对方的服务已不在。只靠 optional 连成的环不算环。一个激活迟迟关不完，只拖住等它的提供者与宿主的根（required 这些提供者的登记要等提供者回来才再起），不拖住别的激活。单独 unload / disable / reload 提供者时，去掉它之后站不住的插件（站得住见 [core 语义契约](../design/core-contract.md) 的规则 5）与它一起被定下要关，上述先后同样成立；提供者因 required 依赖丢失被拿下、或发布服务之后初始化失败回滚时同此；这覆盖动作发起时处于 active 或仍在初始化的插件。提供者开始关的那一刻，挂在它所提供服务上的 `follow` 就地被驱动交接，旧清理落定之后提供者才清理：跟随方已被定下要关、还没开始关的也一样，这一条 `follow` 的清理因此可能早于跟随方自己开始关。这里保证的是框架的调用顺序与等待：插件若在清理中自行撤回服务或关闭连接，框架无法维持该实现可用；业务交接仍须返回可等待的 Promise，并处理失败。
+required 互相等（成环）的几个合成一组：一起等组外的使用方，同一个同步段里一起开始关，彼此不排先后，并告警；这几个清理时对方的服务已不在。只靠 optional 连成的环不算环。一个激活迟迟关不完，只拖住等它的提供者与宿主的根（required 这些提供者的登记要等提供者回来才再起），不拖住别的激活。单独 unload / disable / reload 提供者时，去掉它之后站不住的插件（站得住见 [内核语义契约](../design/kernel-contract.md) 的规则 5）与它一起被定下要关，上述先后同样成立；提供者因 required 依赖丢失被拿下、或发布服务之后初始化失败回滚时同此；这覆盖动作发起时处于 active 或仍在初始化的插件。提供者开始关的那一刻，挂在它所提供服务上的 `follow` 就地被驱动交接，旧清理落定之后提供者才清理：跟随方已被定下要关、还没开始关的也一样，这一条 `follow` 的清理因此可能早于跟随方自己开始关。这里保证的是框架的调用顺序与等待：插件若在清理中自行撤回服务或关闭连接，框架无法维持该实现可用；业务交接仍须返回可等待的 Promise，并处理失败。
 
 关闭回调不能等待要等本激活关完才落定的事，否则两边互等：宿主登记在根激活上的 `onDispose` 里等 `app.stop()` 是一种，见 [App](app.md) 的 `app.stop()`；在 `onDispose`、跟随（`follow`）的清理里等管理动作是另一种，见 [插件管理](plugin.md) 的管理动作口径。跟随的清理里也不要等本激活的 `signal`：被跟随的提供者开始关时先等这次清理落定，那时本激活可能还没开始关、`signal` 还没断，它若正 required 着本激活发布的服务，两边互等。
 
@@ -290,6 +290,6 @@ required 互相等（成环）的几个合成一组：一起等组外的使用�
 
 ## 内部职责
 
-内核内部的分层与各层的职责见 [core 语义契约](../design/core-contract.md) 第八节「内部分层」。
+内核内部的分层与各层的职责见 [内核语义契约](../design/kernel-contract.md) 第八节「内部分层」。
 
 插件只使用 `apply` 收到的能力，宿主通过 `app.bind` 装配根激活的能力。内部类不属于公开 API，包的 `exports` 也不开放它们所在的深路径。

@@ -1,4 +1,4 @@
-// 内核契约的每一条都有用例守：docs/design/core-contract.md 第一节的每条规则、第二节的每项接口约定，都至少在 test/kernel 的
+// 内核契约的每一条都有用例守：docs/design/kernel-contract.md 第一节的每条规则、第二节的每项接口约定，都至少在 test/kernel 的
 // 一个 describe 或 it 标题里写着（「规则 N」，几条连写成「规则 8、11」；「接口约定「<第二节的粗体名>」」，名字去掉反引号）。
 // 标题里写了文档里没有的规则号或约定名也算错：规则改了号、约定改了名时，标签跟着改。
 import { readdirSync, readFileSync } from 'node:fs';
@@ -8,7 +8,7 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const contract = readFileSync(join(here, '../../docs/design/core-contract.md'), 'utf-8');
+const contract = readFileSync(join(here, '../../docs/design/kernel-contract.md'), 'utf-8');
 
 /** 两个二级标题之间的正文 */
 function section(heading: string): string {

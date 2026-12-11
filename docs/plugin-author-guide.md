@@ -88,7 +88,7 @@ sessionManager.follow(sm => {
 
 往 hub 登记（工具 / 命令 / 页面）走业务层的登记方法：`tools.use.register`、`commands.use.command`、`webui.use.definePage`。它们用 registrar：同键替换、换人整体重挂、被定下要关之后拒收。它与 `follow` 的串行交接不同，不能声称新旧资源绝无重叠。
 
-关闭的先后只看 required，按服务名算：整机停机时，你 required 的服务的每一家提供者，含你经 `list()` 条目用到的、不是此刻选中的那一家，都等你关完才开始关；optional 的不等。单独卸载、停用或重载某个提供者时，与它一起被定下要关、先关完的是去掉它之后站不住的插件（站得住的定义见 [core 语义契约](design/core-contract.md) 的规则 5）；你以 optional 声明它、它之外还有站得住的别家，或经 `list()` 条目用到它，它照样先走：之后经 `list()` 条目的访问抛 `ServiceUnavailableError`，`use` 换到下一家、选不到时同样抛错，调用处要能处理。
+关闭的先后只看 required，按服务名算：整机停机时，你 required 的服务的每一家提供者，含你经 `list()` 条目用到的、不是此刻选中的那一家，都等你关完才开始关；optional 的不等。单独卸载、停用或重载某个提供者时，与它一起被定下要关、先关完的是去掉它之后站不住的插件（站得住的定义见 [内核语义契约](design/kernel-contract.md) 的规则 5）；你以 optional 声明它、它之外还有站得住的别家，或经 `list()` 条目用到它，它照样先走：之后经 `list()` 条目的访问抛 `ServiceUnavailableError`，`use` 换到下一家、选不到时同样抛错，调用处要能处理。
 
 长期缓存 `services.use.get` / `services.use.all(desc)[i].instance` 拿到的原始实例：关闭的先后不保护这份引用。提供者有失效逻辑则抛，没有则可能静默成功。
 
@@ -475,7 +475,7 @@ Aalis 市场走**纯 npm 路线**，无自建服务器、无静态索引——�
    `required` / `optional` 与 `definePlugin` 的 `uses` 一致，`provides` 与 `apply` 里 `provide.use` 实际发布的服务一致（都写描述符 `.name`；内置能力同样写）。装上并加载之后，市场的依赖图按运行中插件的 `uses` 取它必需的服务，它提供的服务仍读 `provides`。
    **`provides` 要写**：市场按服务搜靠它，卡片写「提供：…」；用户缺某个服务时，界面提示的正是「在插件市场按服务搜」。诊断也靠它认出停用、出错或在等依赖的插件会提供什么。
 4. **breaking change 记 changelog**：**1.0 之前 core 的公开面可能在次版本被删**。宽 peerDep 区间是为了让不用新 API 的插件不必随次版本频繁重发，不是兼容性承诺。
-   稳定性承诺自 **1.0** 起生效，条款见 `docs/design/core-contract.md`。
+   稳定性承诺自 **1.0** 起生效，条款见 `docs/design/kernel-contract.md`。
 5. **发布**：在插件包目录执行 `npm publish`。不发布的插件用 `npm install --install-links <插件目录>` 或 `npm pack` 出的 tarball 装进 Aalis 项目，见 [第三方插件开发者指南](guide/third-party-plugin.md#two-cores) 里拷贝安装的写法。
 
 > 安全模型：市场是**透明披露 + 用户知情同意**，不是技术隔离。安装第三方插件

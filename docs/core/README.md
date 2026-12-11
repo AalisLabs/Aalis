@@ -1,6 +1,6 @@
 # 核心（@aalis/core）
 
-`@aalis/core` 是环境无关的插件底座，提供资源寿命、服务这一种协作原语与服务装配；运行时 JavaScript 不加载依赖包。插件从哪里来、配置文档存在哪里由宿主负责；事件、钩子与贡献点由普通插件提供。领域功能一律由 `-api` 契约包 + 插件实现。插件拿到的是按激活绑定的能力，不是一份公开的执行上下文。
+`@aalis/core` 是环境无关的插件底座，插件只从它引入。它把内核 `@aalis/kernel`（资源寿命、服务这一种协作原语、服务装配与插件生命周期；零依赖）的导出原样带出，加上 `App`（包着一个内核，记各实例的配置、收宿主的日志器，发 `config`、`logger` 两项服务）与不依赖平台的宿主件；运行时不加载第三方包。插件从哪里来、配置文档存在哪里由宿主负责；事件、钩子与贡献点由普通插件提供。领域功能一律由 `-api` 契约包 + 插件实现。插件拿到的是按激活绑定的能力，不是一份公开的执行上下文。
 
 ## 按顺序读
 
@@ -10,8 +10,10 @@
 | [插件定义与能力](./context.md) | `definePlugin`、`uses` / `provide`、基础服务、选择层与业务层、`follow` |
 | [Plugin — 插件管理](./plugin.md) | `PluginEntry`、状态机、评估、管理动作 `false \| Promise<true>` 口径 |
 | [Service — 服务](./service.md) | 描述符、按名仲裁、`services.prefer` |
-| [运行态与配置文档](./config.md) | core 持有的运行态；配置文档在宿主（`@aalis/runtime`、`@aalis/api-host-config`） |
+| [运行态与配置文档](./config.md) | `App` 持有的运行态；配置文档由宿主件管（契约 `@aalis/api-host-config`，Node 的文件实现在 `@aalis/runtime`） |
 | [Types — 类型](./types.md) | core 导出的类型；领域类型从 `@aalis/api-*` 取 |
+
+「插件定义与能力」「插件管理」「服务」「类型」讲的主要是内核的行为，承诺见 [内核语义契约](../design/kernel-contract.md)；「App」「运行态与配置文档」讲 `@aalis/core` 在内核之上加的。
 
 ## 相关
 

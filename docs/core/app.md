@@ -1,8 +1,8 @@
 # App — 应用容器
 
-`App` 是 Aalis 的顶层容器，负责初始化核心子系统与管理插件生命周期。消息路由、指令、权限、工具等能力由插件提供。
+`App` 是 Aalis 的顶层容器：包着一个内核（`@aalis/kernel` 的 `Kernel`），加上各实例的配置与宿主的日志器。插件生命周期由内核管；消息路由、指令、权限、工具等能力由插件提供。
 
-**源码**: `packages/core/src/orchestration/app.ts`
+**源码**: `packages/core/src/app.ts`（内核主类在 `packages/kernel/src/orchestration/kernel.ts`）
 
 ## 构造函数
 
@@ -25,9 +25,9 @@ Node 宿主 `@aalis/runtime` 的做法见文末与 [运行态与配置文档](co
 
 构造时：
 
-- 初始化服务容器与根激活，`app.logger` 就是传入的那一个
-- 创建 `ActivationHost`：直接登记 `provide` 的提供者来自举，再由根激活经 `provide` 独占登记其余四项基础服务
-- 创建 `PluginManager`，由根激活经 `provide` 独占登记 `pluginsService`：它在容器里是按调用方的激活交出门面的函数，门面上只有契约列出的方法；PluginManager 本体不外露；`getPlugin` 交出调用时刻的浅快照，不含内部激活记录
+- 建一个内核。内核初始化服务容器与根激活；创建 `ActivationHost`：直接登记 `provide` 的提供者来自举，再由根激活经 `provide` 独占登记 `lifecycle`、`services`
+- 内核创建 `PluginManager`，由根激活经 `provide` 独占登记 `pluginsService`：它在容器里是按调用方的激活交出门面的函数，门面上只有契约列出的方法；PluginManager 本体不外露；`getPlugin` 交出调用时刻的浅快照，不含内部激活记录
+- `App` 经根激活的 `provide` 独占登记 `config`、`logger` 两项服务；`app.logger` 就是传入的那一个，内核往外报的（`KernelOptions.report`）转到它与它的子日志器上
 
 配置文档与其中的服务偏好由宿主接入，不在构造时处理：`installHostConfig` 在登记任何插件之前应用偏好。
 

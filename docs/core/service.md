@@ -2,7 +2,7 @@
 
 插件通过**服务描述符**声明与发布服务；容器按名保存多个提供者，每个消费方按「本插件偏好 > 全局偏好 > 优先级 > 位次」选中其中一家。
 
-**源码**: `packages/core/src/composition/descriptors.ts`、`packages/core/src/composition/binding.ts`、`packages/core/src/primitives/services.ts`、`packages/core/src/composition/core-services.ts`
+**源码**: `packages/kernel/src/composition/descriptors.ts`、`packages/kernel/src/composition/binding.ts`、`packages/kernel/src/primitives/services.ts`、`packages/kernel/src/composition/builtins.ts`
 
 消费与发布的插件侧入口见 [插件定义与能力](context.md)。本页补描述符、容器投影、以及动态查询 / 偏好（`services`）。
 
@@ -59,11 +59,11 @@ export const inbox = defineService<Inbox, BoundInbox>('inbox', port => {
 
 ## 内置服务的登记
 
-五项内置服务（`lifecycle` / `logger` / `config` / `provide` / `services`）与第三方服务走同一条登记路径：加载插件前，根激活经 `provide` 以 `exclusive` 登记它们，同样经过 `provide` 的校验、触发服务变更、归属根激活。唯一的例外是 `provide` 自身：根激活要先取得 `provide` 才能登记其余四项，因此 `provide` 的提供者由 `ActivationHost` 直接写入容器一次来自举。插件管理面 `plugins` 同样由根激活经 `provide` 独占登记。宿主路径 `host-paths`、读日志 `host-logs`、配置文档 `host-config`、重启 `host-restart`、关机 `host-shutdown` 与插件来源 `plugin-source` 不在 core，由宿主在根上提供（Node 宿主 `@aalis/runtime` 同样独占登记）。
+五项内置服务（`lifecycle` / `logger` / `config` / `provide` / `services`）与第三方服务走同一条登记路径：加载插件前，根激活经 `provide` 以 `exclusive` 登记它们，同样经过 `provide` 的校验、触发服务变更、归属根激活。唯一的例外是 `provide` 自身：根激活要先取得 `provide` 才能登记其余四项，因此 `provide` 的提供者由 `ActivationHost` 直接写入容器一次来自举。`lifecycle`、`provide`、`services` 三项由内核登记，`config`、`logger` 两项由 `App` 在建好内核之后登记。插件管理面 `plugins` 同样由根激活经 `provide` 独占登记。宿主路径 `host-paths`、读日志 `host-logs`、配置文档 `host-config`、重启 `host-restart`、关机 `host-shutdown` 与插件来源 `plugin-source` 不在 core，由宿主在根上提供（Node 宿主 `@aalis/runtime` 同样独占登记）。
 
 事件、钩子与贡献点不是内置服务：`events` / `hooks` / `contributions` 的契约在 `@aalis/api-events` / `@aalis/api-hooks` / `@aalis/api-contributions`，由插件 `@aalis/plugin-events` / `@aalis/plugin-hooks` / `@aalis/plugin-contributions` 以普通（非独占）登记提供，见 [api-events](../api/api-events.md)、[api-hooks](../api/api-hooks.md)、[api-contributions](../api/api-contributions.md)。
 
-内置服务在容器中的提供者是函数 `(identity: symbol) => 门面`：传入一次激活的身份，返回给这次激活用的接口（`lifecycle`、`config`、`provide` 每次激活一份，`logger` 是它那条登记的、各次激活共用，`services` 各方共用），经这个接口登记的回调与服务都归这次激活。内置描述符的 `bind` 是 `port => port.provider(port.identity)`，只用公开的资源口；业务句柄在装配时就取好这次激活的门面，本次激活拆卸之后门面照常可用。提供者按身份认出调用方的激活，认不出就抛错。与第三方服务一样，提供者不核对 `uses` 里的声明：经 `services.use.get(logger)` 动态查到的是提供者函数，以调用方自己的 `identity` 调用，得到的是它自己的门面。
+内核的三项在容器中的提供者是函数 `(identity: symbol) => 门面`：传入一次激活的身份，返回给这次激活用的接口（`lifecycle`、`provide` 每次激活一份，`services` 各方共用），经这个接口登记的回调与服务都归这次激活。它们的描述符的 `bind` 是 `port => port.provider(port.identity)`，只用公开的资源口；提供者按身份认出调用方的激活，认不出就抛错。`App` 的两项按名字取，不认身份：`config` 的提供者是 `(instanceId: string) => 配置`，交出那个实例已生效的配置的一份拷贝（没登记过的 id 是空对象），`bind` 是 `port => port.provider(port.id)`；`logger` 的提供者是 `(scope: string) => Logger`，空串交出宿主注入的那一个，其余交出它按这个名字派生的子日志器，`bind` 是 `port => port.provider(port.seat)`。五项的业务句柄都在装配时取好，本次激活拆卸之后照常可用。与第三方服务一样，提供者不核对 `uses` 里的声明：经 `services.use.get(lifecycle)` 动态查到的是提供者函数，以调用方自己的 `identity` 调用，得到的是它自己的门面；`services.use.get(config)?.(instanceId)` 读到的是那个实例的配置。
 
 ## 资源身份
 

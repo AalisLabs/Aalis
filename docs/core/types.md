@@ -2,9 +2,9 @@
 
 `@aalis/core` 导出的是运行时基础设施。业务服务接口、消息、工具、命令等一律在 `@aalis/api-*` / `@aalis/schema-*`，类型随服务描述符走，core 不持有领域词汇。
 
-**源码**: `packages/core/src/index.ts`（值导出的固定清单见 `test/core/purity.test.ts`）；类型按分层散在 `types/`、`primitives/`、`composition/`、`infrastructure/`、`orchestration/`。
+**源码**: `packages/core/src/index.ts` 把内核的包根 `packages/kernel/src/index.ts` 原样带出（内核值导出的固定清单见 `test/kernel/purity.test.ts`），另加 `App` 与宿主件；内核的类型按分层散在 `packages/kernel/src` 的 `types/`、`primitives/`、`composition/`、`infrastructure/`、`orchestration/`。
 
-一律从包根 `@aalis/core` 导入。`package.json` 的 `exports` 只开放包根与 `@aalis/core/package.json`（读版本号用），`@aalis/core/dist/…` 等深路径报 `ERR_PACKAGE_PATH_NOT_EXPORTED`（由 `test/core/package-exports.test.ts` 核对）。
+一律从包根 `@aalis/core` 导入。`package.json` 的 `exports` 只开放包根与 `@aalis/core/package.json`（读版本号用），`@aalis/core/dist/…` 等深路径报 `ERR_PACKAGE_PATH_NOT_EXPORTED`；`@aalis/kernel` 的 `exports` 同形，由 `test/kernel/package-exports.test.ts` 核对。
 
 领域接口请到对应契约包查阅，文档入口：[api 包](../api/README.md) 与 [服务](../services/README.md)。
 
@@ -67,7 +67,7 @@ interface PluginEntry {
   failure?: unknown; // 激活失败时抛出的原值
 }
 
-type CoreFailureCode = 'exclusive-conflict' | 'service-unavailable';
+type KernelFailureCode = 'exclusive-conflict' | 'service-unavailable';
 
 ```
 
@@ -130,7 +130,7 @@ function optional<P, B>(descriptor: ServiceDescriptor<P, B>): OptionalUse<P, B>;
 
 值导出（插件放进 `uses`）：`lifecycle`、`logger`、`config`、`provide`、`services`。`events` / `hooks` / `contributions` 不在 core，从 `@aalis/api-events` / `@aalis/api-hooks` / `@aalis/api-contributions` 导入。
 
-宿主服务：`pluginsService`。两类都由根激活经 `provide` 独占登记，共用同一套服务协议，都须显式 `uses`；上面五项的提供者按调用方激活交出接口，见 [内置服务的登记](service.md#内置服务的登记)。配置文档的 `hostConfig` 在 `@aalis/api-host-config`，由宿主提供。
+宿主服务：`pluginsService`。两类都由根激活经 `provide` 独占登记，共用同一套服务协议，都须显式 `uses`；上面五项里 `lifecycle`、`provide`、`services` 由内核登记、提供者按调用方的激活交出接口，`config`、`logger` 由 `App` 登记、提供者按实例 id 交出，见 [内置服务的登记](service.md#内置服务的登记)。配置文档的 `hostConfig` 在 `@aalis/api-host-config`，由宿主提供。
 
 ```typescript
 interface LifecycleCap {
@@ -173,7 +173,7 @@ core 的扩展点只有 `PluginMeta`（见上文）。服务没有类型表—�
 
 ## 配置与日志
 
-core 不持配置文档，也不导出配置类型；插件自己的配置视图是内置服务 `config`（`Readonly<Record<string, unknown>>`）。配置文档类型 `ConfigDocument` 与读写面 `HostConfig` 在 `@aalis/api-host-config`，runtime 的 `ConfigStore` / `ConfigProvider` 见 [运行态与配置文档](config.md)。
+core 不持配置文档，也不导出配置类型；插件自己的配置视图是内置服务 `config`（`Readonly<Record<string, unknown>>`）。配置文档类型 `ConfigDocument` 与读写面 `HostConfig` 在 `@aalis/api-host-config`，宿主件的 `ConfigStore` / `ConfigProvider`（本包导出）见 [运行态与配置文档](config.md)。
 
 表单词汇（`ConfigSchema` / `SchemaField` / …）在 `@aalis/schema-config`。权限词汇（`OperationPolicy`、`Threshold` 等）在 `@aalis/api-authority`。
 
@@ -183,6 +183,6 @@ core 不持配置文档，也不导出配置类型；插件自己的配置视图
 
 ## 编排
 
-`App` / `AppOptions`；`PluginEntry` / `PluginState`。插件加载器 `PluginLoader` / `PluginDescriptor` 在 `@aalis/runtime`，插件包入口判定 `pluginDefinitionOf` 在 `@aalis/api-plugin-source`。
+`App` / `AppOptions`；内核的 `Kernel` / `KernelOptions` 与出口的类型 `Report` / `ReportLevel`（直接用内核的宿主用）；`PluginEntry` / `PluginState`。插件加载器的类型 `PluginLoader` / `PluginDescriptor` 随发现驱动在本包（Node 的加载器实现在 `@aalis/runtime`），插件包入口判定 `pluginDefinitionOf` 在 `@aalis/api-plugin-source`。
 
 事件的 `Events` / `EventHandler` / `EventBus`、钩子的 `Hooks` / `MiddlewareFn` / `MiddlewareNext` 与贡献点的 `Contributions` / `ContributionSpec` / `ContributionHandle` 见 [api-events](../api/api-events.md)、[api-hooks](../api/api-hooks.md)、[api-contributions](../api/api-contributions.md)。

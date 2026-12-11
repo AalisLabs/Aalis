@@ -13,7 +13,7 @@
 - **入站**：监听 `inbound:message` 事件，按 `INBOUND_PHASE_ORDER` 顺序串行运行 `inbound:command → inbound:trigger → inbound:flow → inbound:dispatch` 四个命名相位；过了 `inbound:command` 先交给 `agent.arrive`、等它返回（群里不带来源的话在这里一到就记进聊天记录，记下的时间戳写在消息的 `recordedAt` 上，见 §2.2），终相 `dispatch` 的默认动作是调用 `agent.handleMessage`。前三相位任一被 swallow（handler 未调用 `next()`）即停止后续调度，消息不交给 `agent.handleMessage`；房间类别为 `owner-only` 的会话（owner 自己的会话）跳过 trigger 与 flow 两个相位，见插件页「结构性放行」（`packages/plugin-gateway/src/index.ts`）。
 - **出站**：提供 `dispatchOutbound()`，运行 `outbound:dispatch` 钩子链，默认动作是向 `outbound:message` 事件总线广播，由平台适配器接收并发送（`packages/plugin-gateway/src/index.ts`）。
 
-> core 自身不再绑定任何路由实现。`packages/core/src/orchestration/app.ts` 的注释明确：「消息路由由网关插件承担，不在 core。」最小应用若不加载 gateway，则**没有人**监听 `inbound:message`，消息不会被处理 —— gateway 是路由的必要部件，不存在 core 兜底。
+> core 自身不再绑定任何路由实现：消息路由由网关插件承担，不在 core。最小应用若不加载 gateway，则**没有人**监听 `inbound:message`，消息不会被处理 —— gateway 是路由的必要部件，不存在 core 兜底。
 
 ## 2. 契约
 

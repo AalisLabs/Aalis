@@ -1,23 +1,26 @@
-# core 语义契约（1.0 承诺书）
+# 内核语义契约（1.0 承诺书）
 
-本文是 `@aalis/core`（下文也叫内核）对插件生态的**行为承诺**。1.0 起，下列规则与约定在任何 1.x 版本中不变；
+本文是内核 `@aalis/kernel` 对插件生态的**行为承诺**。插件与宿主一般经 `@aalis/core` 用它：`@aalis/core` 把内核的导出原样带出，
+另加包着内核的 `App`（见第一节开头与第二节「基础服务」）。1.0 起，下列规则与约定在任何 1.x 版本中不变；
 未列入承诺的一切（内部实现、算法、数据结构、日志文案）随时可换。负责检查的测试：
-`test/core/purity.test.ts`（词汇禁令 + 公开面快照）、`test/core/architecture.test.ts`（内部分层、宿主全局白名单）；
-`pnpm run coverage:core`（只跑 `test/core`、只统计 `packages/core/src`，行、语句、函数、分支四项阈值均为 100%，
-preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 architecture 测试守）。
+`test/kernel/purity.test.ts`（词汇禁令 + 公开面快照）、`test/kernel/architecture.test.ts`（内部分层、宿主全局白名单）；
+`pnpm run coverage:kernel`（只跑 `test/kernel`、只统计 `packages/kernel/src`，行、语句、函数、分支四项阈值均为 100%，
+preflight 执行；内核源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 architecture 测试守）。
 
 ## 一、名词与规则
 
 从上到下读：名词、规则、接口上的约定（第二节）、推论（第三节）。推论由规则与约定推得出，不是另外的承诺。
+规则里的 `Kernel` 是内核的主类。`@aalis/core` 的 `App` 包着一个 `Kernel`：`bind`、`stop()`、`stopping` 原样转给它，`plugins` 是内核的管理面，
+只在登记、重载、读条目三处多带配置；经 `App` 用内核的宿主把下文的 `Kernel` 读成 `App`，规则照样成立。
 规则里说「记一条日志」的地方，承诺的只是经内核的出口（`KernelOptions.report`）往外报一条；`App` 把它转到宿主的日志器上。
 「谁该活着」「关闭」「管理动作与停机」「看得见的状态」四组的主体另有一份照规则写的参照模型（`test/helpers/reference-model.ts`，它不管的情形列在文件头），
-`test/core/reference-model.test.ts` 拿它与真内核跑同一批穷举与随机的场景，逐个比对状态与先后。
+`test/kernel/reference-model.test.ts` 拿它与真内核跑同一批穷举与随机的场景，逐个比对状态与先后。
 
 ### 名词
 
 - **插件登记**：交给内核的一个插件实例，带定义、实例 id，外加一个目标：启用或停用。同一个实例 id 至多一条；宿主根占着 `root`（它的 id）与空串（它的位次），与它们相同的不收。实例 id 没另给时取定义的 `name`，同一份定义可以用不同的实例 id 登记多次。
 - **激活**：一条插件登记的一次运行，从内核为它装配、调 `apply` 起，到关完为止，这段时间它活着。每次激活的身份各不相同，同一个 id 的前后两次也不同。
-- **根激活**：宿主自己的那一次。App 建好就有。宿主经 `app.bind` 取到的能力归它。
+- **根激活**：宿主自己的那一次。Kernel 建好就有。宿主经 `kernel.bind` 取到的能力归它。
 - **条目**：某次激活发布的一个服务实现，带服务名、条目 id、优先级。发布它的那一方是它的提供者。
 - **声明**：插件定义的 `uses` 里写的它用哪些服务，分必需（required）与可选（optional）。
 - **在场**：一个条目从发布起，到发布它的那次激活开始关、或提供者自己把它撤回为止。
@@ -53,12 +56,12 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 
 12. **一次激活自己的关闭次序。** 开始关的那一刻，撤回它对外的全部登记（发布的条目、经 `registrar` 登记到别的服务上的各项），挂在它条目上的跟随（别的激活的 `follow`，以及别的激活经 `registrar` 登记在这些条目上的各项）当场被驱动交接 → 等它的 `apply` 落定、等这些交接落定 → 撤回链（它自己的 `follow` 的清理），到这里为止各项撤回的异步部分（含 `registrar` 的）都等到落定 → 清理链（`onDispose`，按登记的逆序逐个等；清理链开始之后才登记的当场执行，不排进这个次序）。交接不经 `watch` 的通知；一个跟随的清理没落定，不耽误别的跟随被驱动。已被定下要关、还没开始关的跟随方同样被驱动：只清掉挂在这个提供者上的那一条、不再挂新的，它其余的跟随仍在它自己关的时候清理。
 13. **激活之间的先后。** 一次激活开始关之前，必需它所发布的服务、并且自己也被定下要关的别的激活都已经关完，含它被定下之后、开始关之前才被定下的。按服务名算，同名的几家都排在使用方之后。只看必需依赖，可选依赖与没有依赖关系的不排先后。没有要等的，在定下之后的下一个微任务开始关。必需依赖互相等的几个合成一组：一起等组外的使用方，在同一个同步段里一起开始关，彼此不排先后，并记一条日志。一次激活或一组开始关的那个同步段里（取消信号的监听里、被驱动的交接里）才被定下的使用方，不排在这次激活、这一组之前。
-14. **根最后关。** 根激活在全部插件激活关完之后才开始关。根经 `app.bind` 用插件的服务，不排进规则 13 的先后：插件开始关不等根；根挂在插件条目上的跟随照规则 12 交接。
+14. **根最后关。** 根激活在全部插件激活关完之后才开始关。根经 `kernel.bind` 用插件的服务，不排进规则 13 的先后：插件开始关不等根；根挂在插件条目上的跟随照规则 12 交接。
 
 管理动作与停机
 
 15. **管理动作。** `register`、`unload`、`enable`、`disable`、`reload`。每个动作当场改掉目标并把要拿下的激活定下要关。`reload(id, { definition? })` 是重启与换定义的同一个动作：不给就是原样重启，两种都把记着的失败清掉再试；新定义过与 `register` 相同的校验，不过就什么都不动；过了当场换到这条插件登记上，活着的这一次到关完为止照它起来时的算；停用着的只换不起。每个动作只等自己这一件：`register`、`enable` 等这一次激活的结局定下（成功；初始化失败，不等回滚关完；或 `apply` 还没返回就被拿下），条件没成立的不等；`unload`、`disable` 等它关完，卸载的随即离开注册表；`reload` 等它关完，再与 `register` 一样等新的这一次，停用着的插件登记上当即兑现（旧激活还在关的也不等：换上的到启用时才用）；对正在卸载的插件登记再调 `unload`、对已经停用的插件登记再调 `disable`，等还在关的那一次关完。受理与否在调用当场判定，被拒时当场返回 false，不是 Promise：`register` 的实例 id 已被占用（见「插件登记」），其余四个的主体不在注册表；主体正在卸载而动作不是 `unload`；已经开始停机（规则 16）；入参校验不过。其余受理，返回一个 Promise，等完上面各自那一件之后兑现 true。
-16. **停机。** `App.stop()` 只做一次，每次调用拿到同一个 Promise；`App.stopping` 从这一刻起为 true。从它开始：新发起的管理动作一律当场返回 false，什么都不改；还活着、还没被定下要关的激活与根激活一起被定下要关，这些激活的插件登记从此算被停机关掉。全部激活关完时它落定。App 只有这一轮：要再跑一轮就新建 App。
+16. **停机。** `Kernel.stop()` 只做一次，每次调用拿到同一个 Promise；`Kernel.stopping` 从这一刻起为 true。从它开始：新发起的管理动作一律当场返回 false，什么都不改；还活着、还没被定下要关的激活与根激活一起被定下要关，这些激活的插件登记从此算被停机关掉。全部激活关完时它落定。Kernel 只有这一轮：要再跑一轮就新建 Kernel。
 
 看得见的状态
 
@@ -106,7 +109,7 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 
 ## 四、原语准入规则
 
-新增 core 原语必须同时满足三条，缺一不议：
+新增内核原语必须同时满足三条，缺一不议：
 1. **真实形状反复出现**——至少两个互不相关的领域在手工模拟同一交互形状；
 2. **现有原语只能不安全地表达**——用现有原语实现必然放弃某类保障（幂等/定序/隔离/……），
    而非仅仅"写起来啰嗦"；
@@ -114,20 +117,20 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 
 原语增补永远是**纯加法**（新门面动词 + 新注册表），不改变既有原语的任何规则与约定。
 
-## 五、内核负面清单（永不进入 core）
+## 五、内核负面清单（永不进入内核）
 
 消息 / 会话 / 命令 / 用户 / 人设 / 调度 / 鉴权 / 存储 / LLM / 表单与渲染词汇 /
 插件发现与加载 / 配置文档与持久化 / 配置同步政策 / 多实例的配置文件编排 / 日志的实现（级别、渲染、去处）/ 时钟与定时器 /
 任何 `node:` API 与运行时依赖。
 领域词汇一律经扩展点（契约包 `@aalis/api-events` 的 `EventMap`、`@aalis/api-hooks` 的 `HookContextMap`、
 `@aalis/api-contributions` 的 `ContributionPointMap`）与服务描述符由 `-api` 包注入。服务类型随描述符走，不经一张全局类型表。
-插件元数据（`PluginMeta`）由 schema-config / api-webui 等经 declaration merging 挂字段，core 对那些字段零感知。
+插件元数据（`PluginMeta`）由 schema-config / api-webui 等经 declaration merging 挂字段，内核对那些字段零感知。
 
 ## 六、公开面稳定性
 
 | 层 | 成员 | 承诺 |
 |---|---|---|
-| stable | `definePlugin` / `defineService` / `optional`、选择层 `ServiceSelection` 的 `list()` / `use` / `present` / `follow()` / `watch()` 与条目 `ProviderEntry`、业务句柄的转发语义、基础服务描述符（`lifecycle` / `provide` / `services`）、`App` 登记的描述符 `config` / `logger`、宿主描述符（`pluginsService`）、`App.bind` / `App.plugins` / `App.stop` / `App.stopping` / `App.logger` 与 `AppOptions` 的全部成员：宿主注入件 `logger`（接口即清单）、`PluginManagerService` 接口的全部成员（接口即清单，不在此另抄一份）、core 自己的失败所带 `code` 的取值与各自的数据属性（`CoreFailureCode`：`exclusive-conflict` 带 `service`，`service-unavailable` 带 `service` 与 `provider`） | 1.x 内不破坏 |
+| stable | `definePlugin` / `defineService` / `optional`、选择层 `ServiceSelection` 的 `list()` / `use` / `present` / `follow()` / `watch()` 与条目 `ProviderEntry`、业务句柄的转发语义、基础服务描述符（`lifecycle` / `provide` / `services`）、宿主描述符（`pluginsService`）、`Kernel.bind` / `Kernel.plugins` / `Kernel.stop` / `Kernel.stopping` 与 `KernelOptions` 的全部成员：往外报的出口 `report`（类型 `Report` 即清单）、`PluginManagerService` 接口的全部成员（接口即清单，不在此另抄一份）、内核自己的失败所带 `code` 的取值与各自的数据属性（`KernelFailureCode`：`exclusive-conflict` 带 `service`，`service-unavailable` 带 `service` 与 `provider`）；`@aalis/core` 在内核之上的 `App.bind` / `App.plugins` / `App.stop` / `App.stopping` / `App.logger`、`AppOptions` 的全部成员：宿主注入件 `logger`（接口即清单），与 `App` 登记的描述符 `config` / `logger` | 1.x 内不破坏 |
 | internal | `@internal` 标注成员、私有方法、激活记录类、注册表类 `ServiceContainer` 与 `PluginManager` 类、`DisposableChain` 等未从包根导出者 | 无承诺 |
 
 ## 七、版本号语义
@@ -137,21 +140,20 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 
 ## 八、内部分层（非承诺面，改动须守）
 
-core 源码按职责分目录；各条里的「依赖」「引用」写的是允许的方向，由 `test/core/architecture.test.ts` 检查。目录边界与公开包边界无关：
+内核源码（`packages/kernel/src`）按职责分目录，自下而上四层；各条里的「依赖」「引用」写的是允许的方向，由 `test/kernel/architecture.test.ts` 检查。目录边界与公开包边界无关：
 
-- **资源内核** `kernel/`（`disposable-chain.ts`）：清理链、逆序排空、错误隔离与上报；链取走后才登记的清理交给使用方。只引用本层，不认识服务、配置或激活记录。
-- **协作原语** `primitives/`（services）：服务注册表及登记元数据。依赖 kernel 与基础词汇，不认识激活记录。
-- **基础设施** `infrastructure/`（resources、report）：一次激活的资源记录与关闭过程（撤回、清理两条链，初始化等待，取消信号，进行中工作的记录）、往外报的出口 `Report`、带着出处的 `Reporter` 与推迟转交的包装。依赖 kernel、primitives 与基础词汇，不负责服务装配和插件调度。
-- **服务装配** `composition/`：`descriptors` 保存服务描述符、类型推导与依赖提取；`binding` 保存选择层、活句柄、资源口、不可用错误与 `follow` / `watch` / `registrar`；`core-services` 定义内置三项的描述符与提供者；其余包含 runtime 接线与 plugin-definition。依赖基础设施、原语、kernel 与基础词汇，不 import 编排层。
-- **插件编排** `orchestration/`（app、activation、activation-host、closing、plugin、plugin-activation、host-services）：创建激活、经根激活登记内置服务、启动、调度、关闭的先后，以及管理服务描述符。最上层，其下各层与 `types/` 的文件都可引用。
+- **协作原语** `primitives/`（services）：服务注册表及登记元数据。只引用基础词汇，不认识激活记录。
+- **基础设施** `infrastructure/`（disposable-chain、resources、report）：清理链（逆序排空、错误隔离与上报；链取走后才登记的清理交给使用方）、一次激活的资源记录与关闭过程（撤回、清理两条链，初始化等待，取消信号，进行中工作的记录）、往外报的出口 `Report`、带着出处的 `Reporter` 与推迟转交的包装。只引用本层：不引用原语与类型词汇，不负责服务装配和插件调度。
+- **服务装配** `composition/`：`descriptors` 保存服务描述符、类型推导与依赖提取；`binding` 保存选择层、活句柄、资源口、不可用错误与 `follow` / `watch` / `registrar`；`builtins` 定义内置三项的描述符与提供者；其余包含 runtime 接线与 plugin-definition。依赖基础设施、原语与基础词汇，不 import 编排层。
+- **插件编排** `orchestration/`（kernel、activation、activation-host、closing、plugin、plugin-activation、host-services）：创建激活、经根激活登记内置服务、启动、调度、关闭的先后，以及管理服务描述符。最上层，其下各层与 `types/` 的文件都可引用。
 
-src 根只留 `index.ts`。`types/` 按种类存放词汇；`types/app.ts`、`types/plugin.ts` 是编排层的词汇：下层不得引用这两份。基础词汇文件只相互引用。
+src 根只留 `index.ts`。`types/` 按种类存放词汇；`types/management.ts`、`types/plugin.ts` 是编排层的词汇：下层不得引用这两份。基础词汇文件只相互引用。
 
 文件内 import 与包根导出按分层组织，Biome 的 organizeImports 分组与目录保持一致。同一模块既导值又导类型时使用内联 `type`；全部为类型时使用 `export type {}`。
 
 文件前言与分节：带前言的文件用 60 个 `=` 的 `//` 横幅夹住前言（首行「文件名 — 一句话」），无前言的文件不补；文件内分节一律一行 `// ----- 节名 -----`。JSDoc 描述在前、`@internal` 等标签收尾（单行式也展开成多行）；不用警示符号，告诫写成陈述句。
 
-插件能力与公开管理条目类型不包含内部激活记录；宿主的插件管理服务在容器里只放契约列出的方法。插件拿到的是窄能力对象，第三方 binder 拿到的是 BindingPort。私有成员一律写成 `#` 私有字段（不带 `_` 前缀），不用 TypeScript 的 `private` / `protected` / `public` 修饰符与构造函数参数属性：前者由 Biome 的 useConsistentMemberAccessibility 拦，后者由 core 编译选项 `erasableSyntaxOnly` 拦。公开面与分层分别由 purity / architecture 测试约束。
+插件能力与公开管理条目类型不包含内部激活记录；宿主的插件管理服务在容器里只放契约列出的方法。插件拿到的是窄能力对象，第三方 binder 拿到的是 BindingPort。私有成员一律写成 `#` 私有字段（不带 `_` 前缀），不用 TypeScript 的 `private` / `protected` / `public` 修饰符与构造函数参数属性：前者由 Biome 的 useConsistentMemberAccessibility 拦，后者由内核的编译选项 `erasableSyntaxOnly` 拦。公开面与分层分别由 purity / architecture 测试约束。
 
 诊断与错误的写法（文字规矩，没有自动检查——用正则检查的话，变异测试证明它会被折行的调用与含引号的英文绕过）：错误对象一律作附加参数
 （`reporter.error('xxx 失败:', err)`），不内插进消息——内插只剩 message，丢掉 stack 与 cause 链；日志行编码与转义由宿主负责。
@@ -160,15 +162,15 @@ src 根只留 `index.ts`。`types/` 按种类存放词汇；`types/app.ts`、`ty
 执行完（登记时取定定义字段，再查重与写入；换定义时先取定新定义的字段，再判定与写入；`provide` 先读完选项，再判定与写入）；要么在状态写完之后才执行（插件管理器的日志晚一个微任务交给宿主、`provide` 的日志在写入并通知之后才记、
 定下要关时记完谁等谁之后才发取消信号、停机时根激活先被定下要关再记「正在停止...」）。
 
-不拆 kernel 包：包是发布单位不是模块化单位；维持可拆的依赖方向，出现不依赖 core 的真实使用者时再议。资源内核不从包根导出。一次激活自己的关闭顺序是断开取消信号 → 切断对外登记 → 等初始化落定、等切断之后的交接（afterCut）→ 撤回链 → 清理链 → afterCleanup，撤回、清理两段结束前各等本激活还没落定的工作；它什么时候开始由编排层定（`orchestration/closing.ts`），资源内核不解释依赖。清理链取走之后才登记的清理就地执行（它握着资源，不能忽略）；每个 Resources 至多跟踪一次初始化、至多关一次（调用方保证）。
+清理链与资源记录不从包根导出。一次激活自己的关闭顺序是断开取消信号 → 切断对外登记 → 等初始化落定、等切断之后的交接（afterCut）→ 撤回链 → 清理链 → afterCleanup，撤回、清理两段结束前各等本激活还没落定的工作；它什么时候开始由编排层定（`orchestration/closing.ts`），资源记录不解释依赖。清理链取走之后才登记的清理就地执行（它握着资源，不能忽略）；每个 Resources 至多跟踪一次初始化、至多关一次（调用方保证）。
 
 不把编排改成按条目的判别联合状态机（per-entry lane）：它要的收益——关闭只有一个形状、状态不会写错——已由「显示的状态不存、
-由登记上的目标与它的激活现算」拿到，`test/architecture/state-write-sites.test.ts` 核对 core 里没有写状态的地方、
+由登记上的目标与它的激活现算」拿到，`test/architecture/state-write-sites.test.ts` 核对内核里没有写状态的地方、
 激活引用只有挂上与清掉两处写。
 
 ## 九、刻意不提供：按插件子树划分的服务视图
 
-core 不提供 isolate 式的服务视图（同一服务名在一组插件里另成一个池，组内外互不可见）。它能做、现有机制做不到的只有一件事：可见性分区。一组插件私有的提供者不出现在别的插件的 `list()` 与 `services.all` 里，别的插件选中的那一家缺席时也不会落到它，服务变更的通知只在组内传播。
+内核不提供 isolate 式的服务视图（同一服务名在一组插件里另成一个池，组内外互不可见）。它能做、现有机制做不到的只有一件事：可见性分区。一组插件私有的提供者不出现在别的插件的 `list()` 与 `services.all` 里，别的插件选中的那一家缺席时也不会落到它，服务变更的通知只在组内传播。
 
 不需要它的原因：
 
@@ -182,5 +184,5 @@ core 不提供 isolate 式的服务视图（同一服务名在一组插件里另
 
 重开条件：
 
-- 可见性分区，两条同时满足：出现真实的任务出错，原因是私有提供者出现在别的插件的 `list()` / `services.all` 里或在回退时被别的插件选中，且唯一服务名与本插件偏好都解决不了；core 先有了插件嵌套。
+- 可见性分区，两条同时满足：出现真实的任务出错，原因是私有提供者出现在别的插件的 `list()` / `services.all` 里或在回退时被别的插件选中，且唯一服务名与本插件偏好都解决不了；内核先有了插件嵌套。
 - 一个进程里跑多个 App，满足任一条：profile 多到多进程的内存或启动成本成为实测问题，并给出数字；有嵌入宿主提出这个需求。
