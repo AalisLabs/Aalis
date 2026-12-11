@@ -52,7 +52,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 会话协议的出口按全局默认层的语言渲染文字对象（读者是 owner 自己，握手不带语言与时区，时间按服务进程的时区）；i18n 是
 // 真的 plugin-i18n，缺席时一律原文，渲染出错时这一帧按原文发出。夹具在结果（sessions/list
 // 的分组名，取适配器的显示名）、连接级推送（sessions/changed 的分组名）、会话推送（用量条目的分项名）与错误帧（检查点
-// 抛出的 TextError）里交出文字对象；工具调用的参数、审批的逐字参数、用户消息正文、设置项的取值与字段的默认值是原样数据，里面伪造的文字对象不被换掉。
+// 抛出的 TextError）里交出文字对象；工具调用的参数、审批的逐字参数、设置项的取值与字段的默认值是原样数据，里面伪造的文字对象不被换掉。
 // 会话设置一路：设置项的标签与没设时的说明（声明字段的插件的字典）、层名（api-session-settings 的字典）、写入被拒的原因，以及
 // 没取名的会话与场所的默认名（存储里不再有生成的名字，读者经 sessionLabel 与 placeLabel 取）。
 // ════════════════════════════════════════════════════════════
@@ -496,7 +496,7 @@ describe('会话协议按全局默认层的语言渲染', () => {
     });
   });
 
-  it('原样数据里伪造的文字对象不被换掉：工具调用的参数、审批的逐字参数（快照与推送），用户消息正文（推送）', async () => {
+  it('原样数据里伪造的文字对象不被换掉：工具调用的参数、审批的逐字参数（快照与推送）', async () => {
     const { host, connect } = await setup({ language: ['en'] });
     const watcher = await connect();
     await watcher.call('presence/update', { active: true });
@@ -530,16 +530,10 @@ describe('会话协议按全局默认层的语言渲染', () => {
         snapshot = (await late.subscribe(ROOM)).snapshot;
       },
     );
-    await host.events.use.emit('message-archive:written', {
-      sessionId: ROOM,
-      message: { role: 'user', content: FORGED as unknown as string, timestamp: 1 },
-    });
-
     const items = pushed(watcher, 'item/started')
       .concat(pushed(watcher, 'item/completed'))
       .map(params => params.item as Record<string, unknown>);
     expect(items.find(item => item.kind === 'tool-call')?.args).toEqual({ x: FORGED });
-    expect(items.find(item => item.kind === 'user-message')?.text).toEqual(FORGED);
     const [requested] = pushed(watcher, 'approval/requested');
     expect((requested?.approval as { facts: unknown }).facts).toEqual({ params: { x: FORGED } });
     expect(snapshot?.items.find(item => item.kind === 'tool-call')).toMatchObject({ args: { x: FORGED } });

@@ -37,6 +37,7 @@ import {
   type MessageAttachment,
   type OutgoingMessage,
   parseAttachmentRefs,
+  readableMentions,
   type TurnRecord,
   WellKnownKinds,
   WellKnownMetadataKeys,
@@ -218,21 +219,23 @@ function forwardFacts(value: unknown): ForwardFacts | undefined {
 }
 
 /**
- * 发言人的话给人看的写法：随消息转发来的聊天记录另成一栏，附件另行显示的（shown：种类与地址；画成图与卡片，或只报个数），文字里
- * 去掉它们的占位（附件占位带不带描述都算），连同占位留下的首尾空白；两样都没有的原样
+ * 发言人的话给人看的写法：@ 标记写成「@名字」（{@link readableMentions}）；随消息转发来的聊天记录另成一栏，附件另行显示的（shown：
+ * 种类与地址；画成图与卡片，或只报个数），文字里去掉它们的占位（附件占位带不带描述都算），连同占位留下的首尾空白，两样都没有的
+ * 不裁空白
  */
 export function spokenText(
   spoken: string,
   forwards: readonly { id: string }[] | undefined,
   shown: readonly { kind: MessageAttachment['kind']; ref: string }[],
 ): string {
-  if (!forwards?.length && shown.length === 0) return spoken;
+  const said = readableMentions(spoken);
+  if (!forwards?.length && shown.length === 0) return said;
   let out = forwards?.length
     ? withForwards(
-        spoken,
+        said,
         forwards.map(({ id }) => ({ id, content: '' })),
       )
-    : spoken;
+    : said;
   for (const { kind, ref } of shown) out = out.replace(buildAttachmentRefMatcher(ATTACHMENT_REF_KINDS[kind], ref), '');
   return out.trim();
 }

@@ -183,7 +183,7 @@ parseAttachmentRefs(text): AttachmentRef[]
 
 ## 5. `<at id="X">` @提及 token 文法
 
-`<at>` token 是一套由适配器产出、跨插件复用的纯文本约定，文法与解析在 `schema-message`：读的一方用它导出的 `extractMentions`（取 @ 了哪些账号）与 `AT_SELF_PATTERN`（对她的 @），不各写一份正则。
+`<at>` token 是一套由适配器产出、跨插件复用的纯文本约定，文法与解析在 `schema-message`：读的一方用它导出的 `extractMentions`（取 @ 了哪些账号）、`AT_SELF_PATTERN`（对她的 @）与 `readableMentions`（给人看的写法，写成「@名字」），不各写一份正则。
 
 ### 5.1 产出方（adapter，以 OneBot 为例）
 

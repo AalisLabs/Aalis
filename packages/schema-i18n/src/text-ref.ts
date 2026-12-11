@@ -81,7 +81,7 @@ function isPlainObject(value: object): value is Record<string, unknown> {
 /**
  * 把值里的文字对象换成 `render(text)`。只进普通对象与数组（类实例原样），没有文字对象的子树原样返回、不复制，
  * 有改动时只复制通往文字对象的那一路。`skip(key, parent)` 为真的属性不进：出口用它避开原样数据
- * （工具参数与结果、审批的逐字参数、用户消息正文），那里形如文字对象的值可能是伪造的。
+ * （工具参数与结果、审批的逐字参数），那里形如文字对象的值可能是伪造的。
  */
 export function localize<T>(value: T, render: (text: TextRef) => string, skip?: LocalizeSkip): Localized<T> {
   const walk = (v: unknown): unknown => {

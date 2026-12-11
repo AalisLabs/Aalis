@@ -51,7 +51,7 @@ type TextParam = string | number | TextRef | readonly (string | number | TextRef
 | `isTextRef(v)` | 按形状判：`i18n`、`key`、`source` 是字符串，`params` 缺省或为普通对象，没有别的键。从 JSON 读回的、另一份本包产出的都认 |
 | `sameText(a, b)` | 两段文字是不是同一句：有一方是字符串时按原文（`toSource`）比；文字对象之间按所属包、键与参数比，原文的措辞变了也还是同一句。参数按结构比：参数键的先后不算，参数里的文字对象同样按包、键与参数比，数组逐个按位置比，别的值按 `===` 比 |
 | `toSource(v)` / `toSourceReplacer` | 把值里的文字对象换成 source；后者给 `JSON.stringify` 用。写日志、交给模型时用（取生成时的整句） |
-| `localize(v, render, skip?)` | 遍历普通对象与数组，把文字对象换成 `render(text)`；没有文字对象的子树原样返回、不复制。`skip(key, parent)` 为真的属性不进：出口用它避开原样数据（工具参数与结果、审批的逐字参数、用户消息正文），那里形如文字对象的值可能是伪造的 |
+| `localize(v, render, skip?)` | 遍历普通对象与数组，把文字对象换成 `render(text)`；没有文字对象的子树原样返回、不复制。`skip(key, parent)` 为真的属性不进：出口用它避开原样数据（工具参数与结果、审批的逐字参数），那里形如文字对象的值可能是伪造的 |
 | `textLines(parts)` | 把若干段（字符串或文字对象）按行连成一个文字对象，多行报告、列表类回复用它 |
 | `linesOf(text)` | `textLines` 的逆：是 `textLines` 生成的文字对象（落盘读回的同样认）就给出各段，否则 `undefined`。要逐行加工（缩进、加前缀）又不能先渲染时用它；段本身可能是多行的字符串或别的文字对象 |
 | `truncateParams(text, max)` | 把字符串参数（含参数里的文字对象与列表元素）逐个截到 max 个码点，不从代理对中间切开，source 按截后的参数重新按原文渲染（所属字典不在目录里时 source 也截到 max，没有参数的也截；在目录里且没有参数的原样返回）。截完参数里字符串的总字数仍超过 max 的 16 倍时（几十条以上带长参数的分句、上百行的 `textLines`）退为截到 max 的原文字符串，所以返回 `string \| TextRef`。落盘方用它给参数里可能带着上游整段报错的文字对象封顶，照常存返回值；第一方截到 200 |

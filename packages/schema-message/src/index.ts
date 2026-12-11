@@ -465,6 +465,14 @@ export function extractMentions(text: string): string[] {
   return [...new Set(ids.filter(id => id !== 'all'))];
 }
 
+/**
+ * @ 标记给人看的写法：适配器写下的 `<at …>名字</at>` 写成「@名字」，@全体（`<at>all</at>`）写成「@all」。文法见
+ * {@link AT_SELF_PATTERN}；手打的标记起始字符已被适配器换掉，不在此列
+ */
+export function readableMentions(text: string): string {
+  return text.replace(/<at(?:\s+self)?(?:\s+id="[^"]+")?>([\s\S]*?)<\/at>/g, '@$1');
+}
+
 // ----- 出站消息 -----
 
 /**

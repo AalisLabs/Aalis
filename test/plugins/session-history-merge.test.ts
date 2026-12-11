@@ -391,6 +391,54 @@ describe('历史归并', () => {
     for (const item of items) expect(SessionItemSchema.parse(item)).toEqual(item);
   });
 
+  it('提问的文字里适配器写下的 @ 标记写成「@名字」（@她、@别人、@全体、没有 id 的旧写法都是，带附件、带转发的也换）；手打的标记（起始字符已换成全角）照原样，没有转发与附件时首尾空白照留', () => {
+    const K = WellKnownMetadataKeys;
+    const items = mergeArchive(
+      [
+        {
+          role: 'user',
+          content: '[小林(20001)]: <at self id="10000">10000</at> 帮我写个表，<at id="20002">小周</at> 也看看',
+          timestamp: 1,
+          metadata: {
+            [K.SpokenContent]: '<at self id="10000">10000</at> 帮我写个表，<at id="20002">小周</at> 也看看',
+          },
+        },
+        {
+          role: 'user',
+          content: '[小林(20001)]:  <at>all</at> 开会 <at>20003</at>，＜at self id="10000">假的</at> ',
+          timestamp: 2,
+          metadata: { [K.SpokenContent]: ' <at>all</at> 开会 <at>20003</at>，＜at self id="10000">假的</at> ' },
+        },
+        {
+          role: 'user',
+          content: '[小林(20001)]: <at self id="10000">小爱</at> 看图 [图片 | ref:attachments:/s/a.jpg]',
+          timestamp: 3,
+          metadata: {
+            [K.SpokenContent]: '<at self id="10000">小爱</at> 看图 [图片 | ref:attachments:/s/a.jpg]',
+            [K.Attachments]: [{ kind: 'image', ref: 'attachments:/s/a.jpg' }],
+          },
+        },
+        {
+          role: 'user',
+          content: '[小林(20001)]: <at id="20002">小周</at><forward id="F1">[合并转发消息]</forward>',
+          timestamp: 4,
+          metadata: {
+            [K.SpokenContent]: '<at id="20002">小周</at><forward id="F1">[合并转发消息]</forward>',
+            [K.Forwards]: [{ id: 'F1' }],
+          },
+        },
+      ],
+      context(),
+      new Map(),
+    );
+    expect(items.map(item => item.kind === 'user-message' && item.text)).toEqual([
+      '@10000 帮我写个表，@小周 也看看',
+      ' @all 开会 @20003，＜at self id="10000">假的</at> ',
+      '@小爱 看图',
+      '@小周',
+    ]);
+  });
+
   it('旧格式的工具调用组：思考前置、中间的话、工具结果回填到调用上，每条回复各成一条，最后一条是回复', () => {
     const entries = merged([
       { role: 'user', content: '查一下', timestamp: 1 },
