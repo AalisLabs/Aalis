@@ -27,7 +27,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 取文件（file_take）：把会话里收到的文件（会话附件）取进本机，写到给的路径（绝对，或相对当前目录），目标已存在时不覆盖。
-// 按一次本地写入判（判写进去的位置，读出来的那一头不算）。文件先过附件判据：本会话树的照取；别的会话的对这一轮的人在范围内
+// 按一次本地写入判（判写进去的位置，读出来的那一头不算）。文件先过附件判据：本会话树的照取；别的会话的在范围内
 // 或这一轮是 owner 才取、按普通门槛（不算在范围内），别的直接拒、不出卡；不在会话附件目录下的谁都取不了。
 // 起真的触及、本地存储、会话管理与权限；工具表是记下登记的替身，处理函数直接调，取用判定由用例给（记下每次交来的判定）。
 // ════════════════════════════════════════════════════════════
@@ -36,7 +36,7 @@ const GROUP = 'onebot:10000:group:20001';
 const PDF = Buffer.from('%PDF-1.4\n<占位>\n');
 const OUT_OF_SCOPE =
   '这个引用不在这一轮能取的范围里：只认会话里收到的文件（工具结果或历史里的 ref），认不出是哪个会话的也不能取';
-const NOT_IN_RANGE = '这个文件是别的会话收到的，对这一轮的人不在这个会话能读到的范围里，不能取进本机';
+const NOT_IN_RANGE = '这个文件是别的会话收到的，不在这个会话能读到的范围里，不能取进本机';
 
 let dirs: ReachDirs;
 let savedHome: string | undefined;
@@ -170,7 +170,7 @@ describe('取文件', () => {
     expect(existsSync(join(project, 'off.pdf'))).toBe(false);
   });
 
-  it('别的会话收到的：对这一轮的人在范围内的或 owner 才取，按普通门槛（不算在范围内），与写的判定在一张卡上；别的直接拒，不出卡', async () => {
+  it('别的会话收到的：在范围内的或 owner 才取，按普通门槛（不算在范围内），与写的判定在一张卡上；别的直接拒，不出卡', async () => {
     const { project, session, other, cards, take, readScope } = await start();
     await readScope([]);
     const member = memberTurn(session);
@@ -184,16 +184,16 @@ describe('取文件', () => {
     ]);
     expect(await take({ ref: received(GROUP), path: 'g.pdf' })).toMatchObject({ ok: true });
     expect(cards).toHaveLength(2);
-    // 别人：owner 的会话（主人是 owner）与读范围外的群直接拒
+    // 别人：owner 在别的场所的会话与读范围外的群直接拒
     expect(await take({ ref: received(other), path: 'w2.pdf' }, member)).toEqual({ error: NOT_IN_RANGE });
     expect(await take({ ref: received(GROUP), path: 'g2.pdf' }, member)).toEqual({ error: NOT_IN_RANGE });
     expect(cards).toHaveLength(2);
     expect(existsSync(join(project, 'g2.pdf'))).toBe(false);
-    // 读范围勾上 QQ 的群：群对他在范围内
+    // 读范围勾上 QQ 的群：群在范围内
     await readScope(['onebot:group']);
     expect(await take({ ref: received(GROUP), path: 'g2.pdf' }, member)).toMatchObject({ ok: true });
     expect(cards).toHaveLength(3);
-    // 读范围是全部也一样：有主人的只算主人本人，owner 的会话对他不在范围内
+    // 读范围是全部也一样：读范围只管群，owner 在别的场所的会话不在范围内
     await readScope(['*']);
     expect(await take({ ref: received(other), path: 'w3.pdf' }, member)).toEqual({ error: NOT_IN_RANGE });
     expect(cards).toHaveLength(3);

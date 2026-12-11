@@ -1,4 +1,3 @@
-import { withinScope } from '@aalis/api-authority';
 import { media } from '@aalis/api-media';
 import {
   getPlatformAdapters,
@@ -160,7 +159,7 @@ function findRoomId(sessionManager: SessionRef, selfId: string, type: 'group' | 
 
 /**
  * 对账号 selfId 上的一个群或一个人的私聊做的事交判定：按聊天地址经会话管理判（accessOf：会话表里没有这个窗口也判得出，当前会话
- * 判不出时按范围外），在查权限、发出动作之前；不放行时抛它的原因（交给模型的取原文）。群是多方的，私聊的主人是对端
+ * 判不出时按范围外），在查权限、发出动作之前；不放行时抛它的原因（交给模型的取原文）
  */
 async function approveWindow(
   sessionManager: SessionRef,
@@ -1333,13 +1332,13 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       }
 
       // 适配器交回收到这条转发的会话：展开过的连同 ForwardEntry 形状（fullText / summary / 元信息与截断标志），没展开过的连同
-      // 按 id 当场获取的办法。几处收到的是同一份，挑一处的取用判定交给 approveFor（同 onebot_get_msg）：对这一轮的人在范围内的
+      // 按 id 当场获取的办法。几处收到的是同一份，挑一处的取用判定交给 approveFor（同 onebot_get_msg）：在范围内的
       // 优先，其次判得出来历的第一处；过了才获取。几处都判不出的与没记会话的（从没收到过的、别的适配器交回的原始数据）按判不出拒绝
       const reply = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
       const recorded = reply.__aalisForwardEntry === true || reply.__aalisForwardReceipt === true;
       const sessionIds = recorded && Array.isArray(reply.sessionIds) ? reply.sessionIds.map(String) : [];
       const verdicts = sessionIds.map(id => accessOf(sessionManager, callCtx.sessionId, id, 'read'));
-      const picked = verdicts.find(v => v.ok && withinScope(callCtx.people, v)) ?? verdicts.find(v => v.ok);
+      const picked = verdicts.find(v => v.ok && v.inRange) ?? verdicts.find(v => v.ok);
       const verdict = picked ? await callCtx.approveFor([picked]) : { ok: false as const, reason: ACCESS_UNKNOWN };
       if (!verdict.ok) throw new Error(toSource(verdict.reason));
 

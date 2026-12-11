@@ -14,7 +14,7 @@ import { type SubagentHubOptions, startSubagentHub } from '../fixtures/subagent.
 import { type RequestDraft, toolRequest } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
-// session_list 列本会话树里的全部会话，加对这一轮的人在范围内的别的根会话（owner 列判得出来历的全部；判不出来历的谁都不列），
+// session_list 列本会话树里的全部会话，加在范围内的别的根会话（owner 列判得出来历的全部；判不出来历的谁都不列），
 // 带在跑一轮还是空闲、正在跑的工具，
 // 子代理另带父会话、类型与层数，不带内容。session_notify_idle：对方此刻空闲回 idle，否则订阅，对方空闲时向订阅的会话注入一条只说
 // 空闲了的通知（身份是订阅那一轮），一次性；订阅的或目标会话删了时撤。经真的工具注册表与权限守卫：两个按范围的工具交取用判定，
@@ -41,7 +41,7 @@ async function setup(opts: SubagentHubOptions = {}) {
 }
 
 describe('session_list', () => {
-  it('列本会话树与对这一轮的人在范围内的根会话；owner 的会话、判不出来历的、别的树里的子代理不列', async () => {
+  it('列本会话树与在范围内的根会话；owner 的会话、判不出来历的、别的树里的子代理不列', async () => {
     const { hub, create } = await setup();
     const child = await create();
     const grandchild = await create({ sessionId: child, platform: 'onebot', inbound: {}, turnId: 'tc' });

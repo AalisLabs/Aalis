@@ -6,7 +6,7 @@
  */
 
 import { basename, relative, sep } from 'node:path';
-import { type TurnPeople, withinScope } from '@aalis/api-authority';
+import type { TurnPeople } from '@aalis/api-authority';
 import { attachmentRef, attachmentScopeOf } from '@aalis/api-media';
 import type { BoundStorage, LocalFiles } from '@aalis/api-storage';
 import { isStorageNotFound, localCall } from '@aalis/api-storage';
@@ -566,7 +566,7 @@ const PATH_HINT = '绝对路径，或相对当前目录的路径';
 const TAKE_OUT_OF_SCOPE =
   '这个引用不在这一轮能取的范围里：只认会话里收到的文件（工具结果或历史里的 ref），认不出是哪个会话的也不能取';
 /** 别的会话收到的文件对这一轮的人不在范围内、这一轮也不是 owner：取文件不为它出卡 */
-const TAKE_NOT_IN_RANGE = '这个文件是别的会话收到的，对这一轮的人不在这个会话能读到的范围里，不能取进本机';
+const TAKE_NOT_IN_RANGE = '这个文件是别的会话收到的，不在这个会话能读到的范围里，不能取进本机';
 
 export function registerFileTools(tools: BoundTools, config: FileConfig): void {
   // ==================== file_read ====================
@@ -1417,7 +1417,7 @@ export function matchGlob(name: string, pattern: string): boolean {
 
 /**
  * 取文件（file_take）：把会话里收到的文件取进本机，目标已存在时不覆盖。按一次写判（判写进去的位置，读的那一头不算）；文件先过
- * 附件判据，本会话树的与调用所在会话历史里记下的照取，别的会话的对这一轮的人在范围内（api-authority 的 withinScope）或这一轮
+ * 附件判据，本会话树的与调用所在会话历史里记下的照取，别的会话的在范围内或这一轮
  * 是 owner 才取、按普通门槛，别的直接拒、不出卡
  */
 export function registerFileTake(tools: BoundTools, deps: TakeDeps): void {
@@ -1428,7 +1428,7 @@ export function registerFileTake(tools: BoundTools, deps: TakeDeps): void {
         name: 'file_take',
         description:
           '把会话里收到的文件取进本机，自动建上级目录；目标已存在则拒绝（不覆盖）。ref 写会话里的文件引用（工具结果或历史里的 ref），' +
-          `path 写放到哪（含文件名，一般用原文件名）：${PATH_HINT}。别的会话收到的文件要对这一轮的人在这个会话能读到的范围内才能取（owner 不限）。`,
+          `path 写放到哪（含文件名，一般用原文件名）：${PATH_HINT}。别的会话收到的文件要在这个会话能读到的范围内才能取（owner 不限）。`,
         parameters: {
           type: 'object',
           properties: {
@@ -1444,7 +1444,7 @@ export function registerFileTake(tools: BoundTools, deps: TakeDeps): void {
     touches: ['session:read', 'local:write'],
     handler: async (args, callCtx) => {
       try {
-        // 先过附件判据：只认会话附件目录里的。别的会话的对这一轮的人在范围内或这一轮是 owner 才取，取时按普通门槛（不算在范围内），
+        // 先过附件判据：只认会话附件目录里的。别的会话的在范围内或这一轮是 owner 才取，取时按普通门槛（不算在范围内），
         // 别的直接拒、不出卡
         const uri = attachmentRef(
           String(args.ref ?? '')
@@ -1456,8 +1456,7 @@ export function registerFileTake(tools: BoundTools, deps: TakeDeps): void {
         if (!sources) return JSON.stringify({ error: TAKE_OUT_OF_SCOPE });
         for (const verdict of sources) {
           if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
-          if (!withinScope(callCtx.people, verdict) && !deps.isOwner(callCtx.people))
-            return JSON.stringify({ error: TAKE_NOT_IN_RANGE });
+          if (!verdict.inRange && !deps.isOwner(callCtx.people)) return JSON.stringify({ error: TAKE_NOT_IN_RANGE });
         }
         const { size } = await deps.storage.stat(uri);
         if (size > deps.maxWriteSize) {

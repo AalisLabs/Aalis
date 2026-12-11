@@ -8,7 +8,7 @@
 //                          让"AI 之前发过的图/视频"能被 memory_recall 召回
 //
 // 出站中间件：带 markup 的正文（她的回复）里的媒体标记（<image|video|record url>）转成附件：会话附件的存储地址与 send_attachment
-// 的 ref 同一份判据，只认对这一轮的人在范围内的或这一轮是 owner 的；本机路径按回复所在那一轮签发的触及凭据判，出不了卡，判定
+// 的 ref 同一份判据，只认在范围内的或这一轮是 owner 的；本机路径按回复所在那一轮签发的触及凭据判，出不了卡，判定
 // 放行、门槛够的才转。转之前同样核文件头；只摘掉转成了附件的标记，别的留在正文里交给适配器。
 //
 // send_attachment 来源三选一：url（网址）/ ref（会话里的附件引用）/ path（本机文件）。
@@ -22,14 +22,7 @@
 
 import { basename } from 'node:path';
 import type { TurnInput } from '@aalis/api-agent';
-import {
-  authority,
-  type Judgment,
-  originTurnOf,
-  type TurnPeople,
-  type Verdict,
-  withinScope,
-} from '@aalis/api-authority';
+import { authority, type Judgment, originTurnOf, type TurnPeople, type Verdict } from '@aalis/api-authority';
 import { events } from '@aalis/api-events';
 import type {} from '@aalis/api-gateway'; // declaration merging 锚点（outbound:dispatch 钩子）
 import { hooks } from '@aalis/api-hooks';
@@ -364,7 +357,7 @@ function registerImageSender(caps: Caps): void {
   // ── 带 markup 的正文里的媒体标记：会话附件与本机路径的转成附件 ─────────────────────────────────────────
   // 适配器只解析带 markup 的正文（她的回复）；onebot 只把网址的标记经受保护下载与文件头核对后内联，其余地址的去掉并报投递失败，
   // 会话附件与本机文件要靠这里转成附件才发得出。没有可挂审批的工具调用，出不了卡：会话附件的存储地址过与 send_attachment 同一份
-  // 判据，只认对这一轮的人在范围内的（范围按出站的目标会话，api-authority 的 withinScope）或这一轮是 owner 的；本机路径（绝对，
+  // 判据，只认在范围内的（范围按出站的目标会话）或这一轮是 owner 的；本机路径（绝对，
   // 或相对当前目录）按回复所在那一轮签发凭据、按读交判定，判定放行（没有要问的）且门槛够（见 markupApprove）才读，拷成目标会话的
   // 附件。这一轮按回合 id 取回它的输入拼出
   //（originTurnOf）；认不出的（不是回合里的回复）是目标会话里没有人的一轮。转之前与 send_attachment 一样核文件头。
@@ -402,7 +395,7 @@ function registerImageSender(caps: Caps): void {
   }
 
   /**
-   * 回复里一个标记转成的附件的地址，转不成的没有：会话附件的存储地址要全部对这一轮的人在范围内（或这一轮是 owner）、文件头是
+   * 回复里一个标记转成的附件的地址，转不成的没有：会话附件的存储地址要全部在范围内（或这一轮是 owner）、文件头是
    * kind 的；本机路径（不是网址、
    * 存储地址，也不带别的协议名，盘符路径算）按这一轮判、拷成 sessionId 的会话附件。判不出、读不出（如读历史出错、根不存在）的
    * 按转不成
@@ -418,7 +411,7 @@ function registerImageSender(caps: Caps): void {
       const ref = attachmentRef(url);
       if (ref) {
         const reachable = (verdict: AccessVerdict) =>
-          verdict.ok && (withinScope(turn.people, verdict) || authority.use.meetsLevel(turn.people, 'owner'));
+          verdict.ok && (verdict.inRange || authority.use.meetsLevel(turn.people, 'owner'));
         if (!isStorageUri(ref) || !(await judge(ref))?.every(reachable)) return undefined;
         return (await storageMediaRejection(ref, kind)) ? undefined : ref;
       }

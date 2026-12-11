@@ -150,12 +150,13 @@ describe('寻址', () => {
     expect(hub.sm.getSession(ROOM_B)?.name).toBe('群二');
   });
 
-  it('按名字找按这一轮的人：一对一私聊只有对端本人找得到', async () => {
+  it('按名字找：别的场所的一对一私聊不在范围内，对端本人在群里也找不到', async () => {
     const PB = 'onebot:10000:private:30002';
     const { send } = await setup({ rooms: { [ROOM]: '群', [PB]: '<B 的私聊>' } });
-    expect((await send({ to: '<B 的私聊>' })).error).toContain('找不到会话');
     const B = { platform: 'onebot', userId: '30002' };
-    expect(await send({ to: '<B 的私聊>' }, { ...IN_TURN, ...B })).toEqual({ sent: true, to: PB });
+    for (const turn of [IN_TURN, { ...IN_TURN, ...B }]) {
+      expect((await send({ to: '<B 的私聊>' }, turn)).error).toContain('找不到会话');
+    }
   });
 
   it('别的树里的子代理不能直接寻址：按 id、按名字都找不到', async () => {
@@ -180,7 +181,7 @@ describe('寻址', () => {
         },
       },
     );
-    expect(seen).toEqual([{ ok: true, inRange: true, passive: true, holder: 'owner' }]);
+    expect(seen).toEqual([{ ok: true, inRange: false, passive: true }]);
     expect(JSON.parse(String(out))).toEqual({ error: '<拒>' });
 
     const blank = await hub.sm.createSession({ name: '<空记录>' });

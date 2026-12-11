@@ -17,7 +17,7 @@
  * - `relation maintain [--no-llm] [--no-auto-link]`：先整理后压缩（只有 owner）
  */
 
-import type { AuthorityService, TurnPeople } from '@aalis/api-authority';
+import type { AuthorityService } from '@aalis/api-authority';
 import type { BoundCommands, CommandArgv } from '@aalis/api-commands';
 import type { GatewayService } from '@aalis/api-gateway';
 import type { LLMModel } from '@aalis/api-llm';
@@ -47,8 +47,8 @@ interface CommandsCaps {
   logger: Logger;
   /** 查看指令判这一轮的人是不是 owner：是的取全图；缺席时只取范围内的 */
   authority: ServiceSelection<AuthorityService>;
-  /** 图里这一轮的人在会话 sessionId 里取得到的那部分（wide 为他们够取范围外的门槛） */
-  takenFor(graph: RelationGraphSnapshot, sessionId: string, people: TurnPeople, wide: boolean): RelationGraphSnapshot;
+  /** 图里在会话 sessionId 里取得到的那部分（wide 为这一轮的人够取范围外的门槛，取全图） */
+  takenFor(graph: RelationGraphSnapshot, sessionId: string, wide: boolean): RelationGraphSnapshot;
 }
 
 /** consolidation 的触发来源的显示名 */
@@ -128,16 +128,11 @@ export function registerRelationCommands(
   cmds.command('relation.cleanup', t('cleanupDescription'));
 
   /**
-   * 查看指令那一轮的人取得到的那部分图：这一轮的人都是 owner 的账号时是全图，否则只有对他们在范围内的（指令没有范围内门槛，
+   * 查看指令那一轮的人取得到的那部分图：这一轮的人都是 owner 的账号时是全图，否则只有在范围内的（指令没有范围内门槛，
    * 范围外的只给 owner）
    */
   const takenBy = (session: CommandArgv['session'], graph: RelationGraphSnapshot) =>
-    takenFor(
-      graph,
-      session.sessionId,
-      session.people,
-      authority.present && authority.use.meetsLevel(session.people, 'owner'),
-    );
+    takenFor(graph, session.sessionId, authority.present && authority.use.meetsLevel(session.people, 'owner'));
 
   // ---- show ----
   cmds

@@ -10,7 +10,7 @@
  * 注入策略：
  *   - 向 `agent:prompt` 贡献点交一块（turn-context 锚位：随其它会话滚动、准每轮变，落历史后护前缀缓存）。
  *   - 能取哪些会话的消息按会话管理给的判定逐条判（accessOf）：被动注入只取被动的取法能取的（在会话管理的「自动带进来的
- *     会话」里）；recent_messages 取对这一轮的人在范围内的（api-authority 的 withinScope），够工具普通门槛的人范围外的也取。
+ *     会话」里）；recent_messages 取在范围内的，够工具普通门槛的人范围外的也取。
  *   - 注入不注入按会话设（injectEnabled），能取哪些会话看会话管理的取用判定。
  *   - 排重由组装器统一按全局键做，贡献方无需自查。
  *   - 同步注册 `recent_messages` 工具供 agent 主动查询，用不用由「会话历史读取」工具分组按会话开关。
@@ -22,7 +22,7 @@
  */
 
 import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging 激活点（agent:* 钩子与 agent:prompt 贡献点）——删掉会丢键类型，不可删
-import { authority, type OperationPolicy, withinScope } from '@aalis/api-authority';
+import { authority, type OperationPolicy } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
 import { ownHostConfig } from '@aalis/api-host-config';
 import { memory, type RecentMessageRecord } from '@aalis/api-memory';
@@ -296,7 +296,7 @@ export default definePlugin({
       policy: TOOL_POLICY,
       touches: ['session:read'],
       handler: async (args, callCtx) => {
-        // 按条过滤的搜索没有单独一样要批的东西：交空列表，按范围内门槛过守卫。对这一轮的人在范围内的记录照交；范围外的，
+        // 按条过滤的搜索没有单独一样要批的东西：交空列表，按范围内门槛过守卫。在范围内的记录照交；范围外的，
         // 这一轮的人人人都够工具的普通门槛（权限服务按 owner 的覆盖与权限组判）才交，权限服务不在时不交
         const verdict = await callCtx.approveFor([]);
         if (!verdict.ok) return toSource(verdict.reason);
@@ -308,7 +308,7 @@ export default definePlugin({
             level: TOOL_POLICY.level,
             toolGroups: TOOL_GROUPS,
           }) === null;
-        const keep = (take: AccessVerdict) => take.ok && (wide || withinScope(people, take));
+        const keep = (take: AccessVerdict) => take.ok && (wide || take.inRange);
         const records = await queryRecent(callCtx.sessionId, keep, {
           limit: typeof args.limit === 'number' ? args.limit : undefined,
           maxAgeMinutes: typeof args.maxAgeMinutes === 'number' ? args.maxAgeMinutes : undefined,

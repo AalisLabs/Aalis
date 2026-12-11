@@ -9,13 +9,13 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 对别的会话做事的一条规则（会话管理的 canAccess），只看两边，不看是谁要做：
-// - 同一会话、同一棵会话树，或目标地址就是当前会话所在的聊天窗口：在范围内；
+// - 同一会话、同一棵会话树、同一个场所（同一个聊天窗口，或同一个本机工作区；目标是聊天地址时按它的窗口键比，不含机器人账号）：
+//   读与操作都在范围内；
 // - 目标是会话记录、任一边的根会话判不出：拒绝；目标是聊天地址、当前会话判不出：在范围外，不拒；
-// - 读：目标所在的「平台:类型」在当前会话的读范围（readScope）里才在范围内，`*` 是全部；
-// - 操作：只有上面第一条在范围内，别处一律在范围外；
-// - 被动的取法（passive）只对读：目标所在的「平台:类型」在当前会话的「自动带进来的会话」（passiveScope）里才取，与读范围各管各的；
-//   操作恒为否；
-// - 主人：一对一窗口是对端，owner 的面是 owner，群与同一棵会话树里的没有。owner 的面（没有聊天窗口）的类型按 private。
+// - 别的场所：读时多方的会话（群）所在的「平台:类型」在当前会话的读范围（readScope）里才在范围内，`*` 是全部；一对一窗口与 owner
+//   的面（没有聊天窗口，类型按 private）勾不勾都在范围外；操作一律在范围外；
+// - 被动的取法（passive）只对读：同一会话、同一棵会话树与当前会话所在窗口的地址恒取；别的按目标所在的「平台:类型」在不在当前
+//   会话的「自动带进来的会话」（passiveScope）里，与读范围各管各的；操作恒为否。
 // 两项都是会话管理的按会话字段，按当前会话取生效值，缺省都是全部；写坏了的按一项不勾。
 // ════════════════════════════════════════════════════════════
 
@@ -31,6 +31,12 @@ const G3 = 'onebot:10001:group:20003';
 /** 另一个平台的群 */
 const X1 = 'chat2:group:40001';
 const W1 = 'session-web00001';
+/** 默认工作区里 owner 的另一个 WebUI 会话 */
+const W2 = 'session-web00002';
+/** 项目工作区 proj1 里 owner 的 WebUI 会话 */
+const W3 = 'session-web00003';
+/** G1 所在窗口里的另一段会话（不同一棵树） */
+const G1B = 'session-g1second';
 /** G1 里派出的子任务 */
 const CHILD = 'session-child001';
 /** 升级前只记了出生平台、没有聊天窗口的私聊记录 */
@@ -66,13 +72,31 @@ const STORED: Record<string, Record<string, unknown>> = {
     originChat: { type: 'group', multiParty: true, selfId: '777', targetId: '40001' },
   },
   [W1]: { ...base, id: W1, createdFrom: 'webui' },
+  [W2]: { ...base, id: W2, createdFrom: 'webui' },
+  [W3]: { ...base, id: W3, createdFrom: 'webui', workspace: 'proj1' },
+  [G1B]: {
+    ...base,
+    id: G1B,
+    originPlatform: 'onebot',
+    originChat: { type: 'group', multiParty: true, selfId: '10000', targetId: '20001' },
+  },
   [CHILD]: { ...base, id: CHILD, parentId: G1 },
   [OLD]: { ...base, id: OLD, originPlatform: 'onebot' },
   [UNFILED]: { ...base, id: UNFILED },
 };
 /** G1 所在窗口的场所记录：场所层的值写在这里 */
 const G1_PLACE = 'onebot:group:20001';
-const PLACES = { [G1_PLACE]: { key: G1_PLACE, kind: 'window', name: '<群名>', createdAt: 0, updatedAt: 0 } };
+const PLACES = {
+  [G1_PLACE]: { key: G1_PLACE, kind: 'window', name: '<群名>', createdAt: 0, updatedAt: 0 },
+  'workspace:proj1': {
+    key: 'workspace:proj1',
+    kind: 'workspace',
+    name: 'proj1',
+    root: '/u/proj1',
+    createdAt: 0,
+    updatedAt: 0,
+  },
+};
 
 type Write = [target: { sessionId: string } | { layer: SessionSettingsLayer }, key: string, value: unknown];
 
@@ -85,12 +109,11 @@ interface Row {
   platforms?: Record<string, Record<string, unknown>>;
   /** 经会话设置的管理面写的场所层与本会话层 */
   writes?: Write[];
-  /** 判不出时只写 'unknown'；否则在不在范围内、被动的取不取、主人 */
-  expected: 'unknown' | { inRange: boolean; passive: boolean; holder?: { platform: string; userId: string } | 'owner' };
+  /** 判不出时只写 'unknown'；否则在不在范围内、被动的取不取 */
+  expected: 'unknown' | { inRange: boolean; passive: boolean };
 }
 
 const atG1 = (key: string, value: unknown): Write => [{ layer: { scope: 'place', key: G1_PLACE } }, key, value];
-const HELD_B = { platform: 'onebot', userId: '30002' };
 const IN = { inRange: true, passive: true };
 const OUT = { inRange: false, passive: false };
 
@@ -101,12 +124,28 @@ const ROWS: Record<string, Row> = {
   '缺省：读同平台的群在范围内': { current: G1, target: G2, expected: IN },
   '缺省：读另一个账号的群在范围内': { current: G1, target: G3, expected: IN },
   '缺省：读另一个平台的群在范围内': { current: G1, target: X1, expected: IN },
-  '缺省：读别人的私聊在范围内、被动的取，主人是对端': {
+  '缺省：读别人的私聊（别的场所的一对一窗口）在范围外，被动的照取': {
     current: G1,
     target: PB,
-    expected: { ...IN, holder: HELD_B },
+    expected: { inRange: false, passive: true },
   },
-  '缺省：读 owner 的 WebUI 会话，主人是 owner': { current: G1, target: W1, expected: { ...IN, holder: 'owner' } },
+  '缺省：读 owner 的 WebUI 会话（别的场所，没有聊天窗口）在范围外，被动的照取': {
+    current: G1,
+    target: W1,
+    expected: { inRange: false, passive: true },
+  },
+  '同一个聊天窗口里的另一段会话：读在范围内，被动的照取': { current: G1, target: G1B, expected: IN },
+  '同一个工作区：默认工作区里 owner 的两个 WebUI 会话，读在范围内': { current: W1, target: W2, expected: IN },
+  '别的工作区：项目工作区里的 WebUI 会话读在范围外，被动的照取': {
+    current: W1,
+    target: W3,
+    expected: { inRange: false, passive: true },
+  },
+  'owner 在 QQ 私聊里读 WebUI 会话：别的场所，在范围外': {
+    current: PO,
+    target: W1,
+    expected: { inRange: false, passive: true },
+  },
   '判不出：读会话表里没有的会话拒绝': { current: G1, target: MISSING, expected: 'unknown' },
   '判不出：读按 id 兜底建档的空记录拒绝': { current: G1, target: UNFILED, expected: 'unknown' },
   '判不出：读只有出生平台、没有聊天窗口的旧记录拒绝': { current: G1, target: OLD, expected: 'unknown' },
@@ -165,6 +204,12 @@ const ROWS: Record<string, Row> = {
     platforms: { onebot: { readScope: ['onebot:group'] } },
     expected: { inRange: false, passive: true },
   },
+  '读范围只管多方的会话：只勾 onebot 的私聊，读别人的私聊照样在范围外': {
+    current: G1,
+    target: PB,
+    global: { readScope: ['onebot:private'] },
+    expected: { inRange: false, passive: true },
+  },
   读范围写坏了按一项不勾: {
     current: G1,
     target: G2,
@@ -173,23 +218,29 @@ const ROWS: Record<string, Row> = {
   },
 
   // ── 自动带进来的会话 ──
-  '自动带进来的只勾 onebot 的群：群照取，别人的私聊在读范围内也不取': {
+  '自动带进来的只勾 onebot 的群：别人的私聊不取': {
     current: G1,
     target: PB,
     global: { passiveScope: ['onebot:group'] },
-    expected: { inRange: true, passive: false, holder: HELD_B },
+    expected: OUT,
   },
   '自动带进来的只勾 onebot 的群：WebUI 会话不取': {
     current: G1,
     target: W1,
     global: { passiveScope: ['onebot:group'] },
-    expected: { inRange: true, passive: false, holder: 'owner' },
+    expected: OUT,
   },
   '自动带进来的勾 WebUI：owner 的 WebUI 会话按 private 类型取，onebot 的私聊不取': {
     current: G1,
     target: W1,
     writes: [atG1('passiveScope', ['webui:private'])],
-    expected: { inRange: true, passive: true, holder: 'owner' },
+    expected: { inRange: false, passive: true },
+  },
+  '自动带进来的只勾 onebot 的群：同一个工作区的会话在范围内，被动的照它不取': {
+    current: W1,
+    target: W2,
+    global: { passiveScope: ['onebot:group'] },
+    expected: { inRange: true, passive: false },
   },
   '自动带进来的一项不勾：同平台的群在读范围内也不取': {
     current: G1,
@@ -207,7 +258,7 @@ const ROWS: Record<string, Row> = {
     current: CHILD,
     target: PB,
     writes: [atG1('passiveScope', [])],
-    expected: { inRange: true, passive: false, holder: HELD_B },
+    expected: OUT,
   },
   自动带进来的写坏了按一项不勾: {
     current: G1,
@@ -230,11 +281,25 @@ const ROWS: Record<string, Row> = {
     expected: { inRange: true, passive: false },
   },
   '操作同平台的群在范围外，读范围是全部也一样': { current: G1, target: G2, action: 'operate', expected: OUT },
-  '操作别人的私聊在范围外，主人是对端': {
+  操作别人的私聊在范围外: { current: G1, target: PB, action: 'operate', expected: OUT },
+  操作同一个聊天窗口里的另一段会话在范围内: {
     current: G1,
-    target: PB,
+    target: G1B,
     action: 'operate',
-    expected: { ...OUT, holder: HELD_B },
+    expected: { inRange: true, passive: false },
+  },
+  操作同一个工作区的会话在范围内: {
+    current: W1,
+    target: W2,
+    action: 'operate',
+    expected: { inRange: true, passive: false },
+  },
+  操作别的工作区的会话在范围外: { current: W1, target: W3, action: 'operate', expected: OUT },
+  'owner 在 QQ 私聊里操作 WebUI 会话：别的场所，在范围外': {
+    current: PO,
+    target: W1,
+    action: 'operate',
+    expected: OUT,
   },
   '判不出：操作会话表里没有的会话拒绝': { current: G1, target: MISSING, action: 'operate', expected: 'unknown' },
 
@@ -259,17 +324,17 @@ const ROWS: Record<string, Row> = {
     expected: OUT,
   },
   '会话表里没有的群：操作在范围外': { current: G1, target: NEW_GROUP, action: 'operate', expected: OUT },
-  '同一群号在另一个机器人账号下不是同一个窗口：操作在范围外': {
+  '同一群号在另一个机器人账号下是同一个窗口（窗口键不含机器人账号）：操作在范围内': {
     current: G1,
     target: G1_OTHER_ACCOUNT,
     action: 'operate',
-    expected: OUT,
+    expected: { inRange: true, passive: false },
   },
-  '与这个群同号的私聊不是它的窗口：操作在范围外，主人是对端': {
+  '与这个群同号的私聊不是它的窗口：操作在范围外': {
     current: G1,
     target: at('10000', 'private', '20001'),
     action: 'operate',
-    expected: { ...OUT, holder: { platform: 'onebot', userId: '20001' } },
+    expected: OUT,
   },
   '另一个平台上账号与群号都相同的群不是这个窗口：操作在范围外': {
     current: G1,
@@ -277,23 +342,19 @@ const ROWS: Record<string, Row> = {
     action: 'operate',
     expected: OUT,
   },
-  '一对一的地址：主人是对端': {
+  '一对一的地址：读在范围外，被动的照「自动带进来的会话」取': {
     current: G1,
     target: PB_WINDOW,
-    action: 'operate',
-    expected: { ...OUT, holder: HELD_B },
+    expected: { inRange: false, passive: true },
   },
+  '一对一的地址：操作在范围外': { current: G1, target: PB_WINDOW, action: 'operate', expected: OUT },
   '当前会话判不出、目标是地址：在范围外，不拒': {
     current: WORKFLOW,
     target: NEW_GROUP,
     action: 'operate',
     expected: OUT,
   },
-  '当前会话是兜底建档的空记录、目标是一对一的地址：读在范围外，主人是对端': {
-    current: UNFILED,
-    target: PB_WINDOW,
-    expected: { ...OUT, holder: HELD_B },
-  },
+  '当前会话是兜底建档的空记录、目标是一对一的地址：读在范围外': { current: UNFILED, target: PB_WINDOW, expected: OUT },
 };
 
 const apps: App[] = [];
@@ -331,8 +392,7 @@ describe('对别的会话做事：会话管理的 canAccess', () => {
       if (!verdict.ok) expect(toSource(verdict.reason)).not.toMatch(/onebot|webui|chat2|cli/i);
       return;
     }
-    const { holder, ...rest } = row.expected;
-    expect(verdict).toEqual({ ok: true, ...rest, ...(holder && { holder }) });
+    expect(verdict).toEqual({ ok: true, ...row.expected });
   });
 });
 
@@ -354,17 +414,12 @@ describe('会话设置不在', () => {
 });
 
 describe('契约的包装函数', () => {
-  it('会话管理不在：同一会话 id 在范围内；别的会话 id 判不出；聊天地址在范围外，一对一的带主人', () => {
+  it('会话管理不在：同一会话 id 在范围内；别的会话 id 判不出；聊天地址在范围外', () => {
     const absent = { present: false, use: undefined as never };
     expect(accessOf(absent, G1, G1, 'read')).toEqual({ ok: true, inRange: true, passive: true });
     expect(accessOf(absent, G1, G1, 'operate')).toEqual({ ok: true, inRange: true, passive: false });
     expect(accessOf(absent, G1, G2, 'read')).toMatchObject({ ok: false, reason: { key: 'accessUnknown' } });
     expect(accessOf(absent, G1, NEW_GROUP, 'operate')).toEqual({ ok: true, inRange: false, passive: false });
-    expect(accessOf(absent, G1, PB_WINDOW, 'read')).toEqual({
-      ok: true,
-      inRange: false,
-      passive: false,
-      holder: HELD_B,
-    });
+    expect(accessOf(absent, G1, PB_WINDOW, 'read')).toEqual({ ok: true, inRange: false, passive: false });
   });
 });

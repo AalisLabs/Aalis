@@ -1,5 +1,5 @@
 import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging 激活点（agent:* 钩子与 agent:prompt 贡献点）——删掉会丢键类型，不可删
-import { authority, type OperationPolicy, withinScope } from '@aalis/api-authority';
+import { authority, type OperationPolicy } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
 import { embedding } from '@aalis/api-embedding';
 import { events } from '@aalis/api-events';
@@ -976,7 +976,7 @@ async function run(caps: Caps): Promise<void> {
         const { modelId } = provider;
         const queryVec = await provider.embed(query, { signal: data.signal });
         data.signal?.throwIfAborted();
-        // 自动发生的取法不带这一轮的人：别的会话的只留被动的取法能取的（在会话管理的「自动带进来的会话」里），不看主人
+        // 自动发生的取法不带这一轮的人：别的会话的只留被动的取法能取的（在会话管理的「自动带进来的会话」里）
         const ranked = await rankCandidates(queryVec, modelId, candidateCount, {
           curSessionId,
           keep: crossRecall ? take => take.ok && take.passive : undefined,
@@ -1203,7 +1203,7 @@ async function run(caps: Caps): Promise<void> {
           Math.min(requestedTopK * candidateOversample, storeSize),
           {
             curSessionId,
-            keep: crossRecall ? take => take.ok && (wide || withinScope(people, take)) : undefined,
+            keep: crossRecall ? take => take.ok && (wide || take.inRange) : undefined,
             boostUserIds: callCtx.userId ? [callCtx.userId] : [],
           },
         );

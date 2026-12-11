@@ -228,7 +228,7 @@ describe('几个人同在的一轮：名单里每个人各自过，人人都过�
 describe('取别的会话的东西：声明了 touches 的工具经 approveFor 交判定，守卫在那里判门槛与出卡', () => {
   const IN_RANGE: Judgment = { ok: true, inRange: true };
   const OUT_OF_RANGE: Judgment = { ok: true, inRange: false };
-  const heldBy = (holder: Identity | 'owner', inRange = true): Judgment => ({ ok: true, inRange, holder });
+  const heldBy = (holder: Identity, inRange = true): Judgment => ({ ok: true, inRange, holder });
   const PEER = { platform: 'onebot', userId: '30002' };
 
   it('全部在范围内按范围内门槛：没主人且在能读到的会话里的、主人就是这一轮的人的（不看能读到的会话），0 级群友直接取到，不出卡', async () => {
@@ -317,7 +317,7 @@ describe('取别的会话的东西：声明了 touches 的工具经 approveFor �
     );
   });
 
-  it('没有人的一轮（空名单）不是任何人的主人：对端账号记成空的私聊照样在范围外', () => {
+  it('没有人的一轮（空名单）不是任何人的主人：主人账号记成空的照样在范围外', () => {
     const held: Judgment = { ok: true, inRange: true, holder: { platform: 'onebot', userId: '' } };
     expect(withinScope([], held)).toBe(false);
   });

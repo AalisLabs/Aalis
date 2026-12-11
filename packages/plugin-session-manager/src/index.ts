@@ -24,7 +24,6 @@ import {
   type AccessAction,
   type AccessTarget,
   type AccessVerdict,
-  holderOfAddress,
   type NewSessionFields,
   type OriginChat,
   type PlaceInfo,
@@ -57,7 +56,7 @@ import { t } from './texts.js';
 
 /** 读范围与自动带进来的会话里代表全部「平台:类型」的那一项（含以后才接上的平台与类型） */
 const ALL_SCOPES = '*';
-/** 两项的可选项来源：读范围只列多方的类型（一对一窗口的读按主人判，勾不勾不改结果），自动带进来的列全部类型 */
+/** 两项的可选项来源：读范围只列多方的类型（一对一窗口与 owner 的面只有同一个场所的在范围内，勾不勾不改结果），自动带进来的列全部类型 */
 const MULTI_PARTY_TYPES_SOURCE = 'session-types-multi-party';
 const SESSION_TYPES_SOURCE = 'session-types';
 
@@ -891,24 +890,18 @@ class SessionManager implements SessionManagerService {
   // ---- 对别的会话做事 ----
 
   canAccess(currentId: string, target: AccessTarget, action: AccessAction): AccessVerdict {
-    // 同一会话、同一棵会话树、当前会话所在的窗口：在范围内，被动的取法读时能取，不带主人
+    // 同一会话、同一棵会话树、当前会话所在窗口的地址：在范围内，被动的取法读时能取
     const here: AccessVerdict = { ok: true, inRange: true, passive: action === 'read' };
     const current = rootSessionOf(this.sessions.get(currentId), this.lookup);
     const from = platformOf(current);
     if (typeof target !== 'string') {
-      const chat = current?.originChat;
-      const same =
-        chat !== undefined &&
-        from === target.platform &&
-        chat.selfId === target.selfId &&
-        chat.type === target.type &&
-        chat.targetId === target.targetId;
-      if (same) return here;
-      const holder = holderOfAddress(target);
-      // 当前会话判不出：不知道它在哪个窗口，按范围外
-      if (!current || from === undefined)
-        return { ok: true, inRange: false, passive: false, ...(holder && { holder }) };
-      return this.judge(currentId, from, `${target.platform}:${target.type}`, action, holder);
+      // 当前会话判不出：不知道它在哪个场所，按范围外
+      if (!current || from === undefined) return { ok: true, inRange: false, passive: false };
+      if (this.placeOf(current.id).key === windowKey(target)) return here;
+      return this.judge(currentId, from, `${target.platform}:${target.type}`, action, {
+        samePlace: false,
+        multiParty: target.multiParty,
+      });
     }
     if (currentId === target) return here;
     const root = rootSessionOf(this.sessions.get(target), this.lookup);
@@ -916,30 +909,32 @@ class SessionManager implements SessionManagerService {
     if (current && current === root) return here;
     const to = platformOf(root);
     if (!current || !root || from === undefined || to === undefined) return { ok: false, reason: ACCESS_UNKNOWN };
-    // 主人：一对一窗口是对端；没有聊天窗口的（判得出平台，就是带创建来源的 owner 的面）是 owner，类型按 private
+    // 没有聊天窗口的（判得出平台，就是带创建来源的 owner 的面）类型按 private
     const chat = root.originChat;
-    const holder = chat ? (chat.multiParty ? undefined : { platform: to, userId: chat.targetId }) : 'owner';
-    return this.judge(currentId, from, `${to}:${chat?.type ?? 'private'}`, action, holder);
+    return this.judge(currentId, from, `${to}:${chat?.type ?? 'private'}`, action, {
+      samePlace: this.placeOf(current.id).key === this.placeOf(root.id).key,
+      multiParty: chat?.multiParty === true,
+    });
   }
 
   /**
-   * 别处的目标（不在当前会话那棵树、也不是它所在的窗口）：读按当前会话的读范围与自动带进来的会话判「平台:类型」key；操作在范围外。
-   * 经会话设置按会话读：它不在时读到的只有全局层，某个会话收窄过的范围就放宽了，读不出就算范围外、被动的不取
+   * 别的会话树或别的窗口的目标：同一个场所的在范围内；别的场所的，读时多方的会话按当前会话的读范围判「平台:类型」key，一对一窗口
+   * 与 owner 的面在范围外，操作在范围外。被动的取法按自动带进来的会话判。两项经会话设置按会话读；会话设置不在时不读（读得到的
+   * 只有全局层，会放宽某个会话收窄过的范围），按一项不勾
    */
   private judge(
     currentId: string,
     from: string,
     key: string,
     action: AccessAction,
-    holder: { platform: string; userId: string } | 'owner' | undefined,
+    { samePlace, multiParty }: { samePlace: boolean; multiParty: boolean },
   ): AccessVerdict {
     const values =
       action === 'read' && this.caps.sessionFields.present ? this.scopes.get(currentId, { platform: from }) : undefined;
     return {
       ok: true,
-      inRange: ticked(values?.readScope, key),
+      inRange: samePlace || (multiParty && ticked(values?.readScope, key)),
       passive: ticked(values?.passiveScope, key),
-      ...(holder && { holder }),
     };
   }
 

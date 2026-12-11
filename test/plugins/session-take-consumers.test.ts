@@ -59,6 +59,7 @@ import { turnInput } from '../fixtures/turn-input.js';
 const SELF = '10000';
 const G1 = `onebot:${SELF}:group:20001`;
 const G2 = `onebot:${SELF}:group:20002`;
+const G3 = `onebot:${SELF}:group:20003`;
 const PB = `onebot:${SELF}:private:30002`;
 /** owner 在 onebot 上与她的私聊 */
 const PO = `onebot:${SELF}:private:39999`;
@@ -70,15 +71,11 @@ const A = { platform: 'onebot', userId: '30001' };
 /** 平台替身认得的账号：工具的平台动作按账号找实例（OneBot 适配器的扩展 callActionAs） */
 const ACCOUNT = [{ id: `onebot:${SELF}`, platform: 'onebot', selfId: SELF, status: 'online' as const }];
 const OWNER = { platform: 'onebot', userId: '39999' };
-/** 交来的取用判定：在范围内或范围外（被动的取法能不能取与之相同），私聊带着对端（主人） */
+/** 交来的取用判定：在范围内或范围外（被动的取法能不能取与之相同） */
 const IN: AccessVerdict = { ok: true, inRange: true, passive: true };
 const OUT: AccessVerdict = { ok: true, inRange: false, passive: false };
-const heldBy = (userId: string, inRange: boolean): AccessVerdict => ({
-  ok: true,
-  inRange,
-  passive: inRange,
-  holder: { platform: 'onebot', userId },
-});
+/** 别的场所的私聊：在范围外，被动的取法照「自动带进来的会话」（同平台）取 */
+const PRIVATE_OUT: AccessVerdict = { ok: true, inRange: false, passive: true };
 
 /** 工具调用上下文：approveFor 记下交来的判定，给了 approveFor 的照它判，否则照 toolContext 的 */
 function judgedContext(speaker: string, approveFor?: ToolCallContext['approveFor']) {
@@ -138,6 +135,7 @@ describe('读历史的工具与 onebot_get_msg 过规则', () => {
   const MESSAGES: Record<string, Record<string, unknown>> = {
     101: { message_type: 'group', group_id: 20001, sender: { user_id: 30002 }, message: '<群里的>' },
     102: { message_type: 'private', sender: { user_id: 30002 }, message: '<B 的私聊里的>' },
+    103: { message_type: 'group', group_id: 20002, sender: { user_id: 30002 }, message: '<群二里的>' },
     104: { message_type: 'private', sender: { user_id: Number(SELF) }, message: '<她发的私聊消息>' },
     105: { message_type: 'private', sender: { user_id: 30009 }, message: '<会话表里没有的私聊里的>' },
   };
@@ -159,7 +157,7 @@ describe('读历史的工具与 onebot_get_msg 过规则', () => {
         } as Partial<PlatformAdapter>,
       ],
       owners: [OWNER],
-      stored: Object.fromEntries([G1, PB, X1].map(id => [id, storedRoom(id)])),
+      stored: Object.fromEntries([G1, G2, PB, X1].map(id => [id, storedRoom(id)])),
       first: [recorder.plugin],
       plugins: [sessionTools, toolOnebot],
     });
@@ -169,7 +167,7 @@ describe('读历史的工具与 onebot_get_msg 过规则', () => {
     return { judged, call: (name: string, args: Record<string, unknown>) => recorder.call(name, args, callCtx) };
   }
 
-  it('session_get_history 与 onebot_get_session_history：交目标会话的判定（同平台别人的私聊在范围内、主人是对端，别的平台的在范围外），还没有会话的报错', async () => {
+  it('session_get_history 与 onebot_get_session_history：交目标会话的判定（别人的私聊与别的平台的在范围外），还没有会话的报错', async () => {
     const { call, judged } = await setup();
     expect(JSON.parse(await call('session_get_history', { session_id: PB }))).toMatchObject({ ok: true });
     expect(JSON.parse(await call('session_get_history', { session_id: X1 }))).toMatchObject({ ok: true });
@@ -177,7 +175,7 @@ describe('读历史的工具与 onebot_get_msg 过规则', () => {
       call('onebot_get_session_history', { target_type: 'private', target_id: targetId });
     expect(JSON.parse(await onebot('30002'))).toMatchObject({ ok: true, sessionId: PB });
     await expect(onebot('30009')).rejects.toThrow('还没有会话');
-    expect(judged).toEqual([[heldBy('30002', true)], [OUT], [heldBy('30002', true)]]);
+    expect(judged).toEqual([[PRIVATE_OUT], [OUT], [PRIVATE_OUT]]);
   });
 
   it('onebot_get_msg：交消息所在会话的判定；她自己发的私聊消息、没有会话的私聊里的判不出，报错不带原文与号码', async () => {
@@ -197,18 +195,18 @@ describe('读历史的工具与 onebot_get_msg 过规则', () => {
     const own = await refused(104);
     expect(own).toContain('判不出');
     expect(own).not.toContain('<她发的私聊消息>');
-    expect(judged).toEqual([[IN], [heldBy('30002', true)]]);
+    expect(judged).toEqual([[IN], [PRIVATE_OUT]]);
   });
 
-  it('范围按取的一方判：群的本会话层设成本会话时同平台私聊交范围外的判定；只把私聊设成本会话时在范围内', async () => {
+  it('范围按取的一方判：群的本会话层设成本会话时同平台别的群交范围外的判定；只把别的群设成本会话时在范围内', async () => {
     const scoped = await setup([G1]);
-    await scoped.call('session_get_history', { session_id: PB });
-    await scoped.call('onebot_get_msg', { message_id: '102' });
-    expect(scoped.judged).toEqual([[heldBy('30002', false)], [heldBy('30002', false)]]);
-    const target = await setup([PB]);
-    await target.call('session_get_history', { session_id: PB });
-    await target.call('onebot_get_msg', { message_id: '102' });
-    expect(target.judged).toEqual([[heldBy('30002', true)], [heldBy('30002', true)]]);
+    await scoped.call('session_get_history', { session_id: G2 });
+    await scoped.call('onebot_get_msg', { message_id: '103' });
+    expect(scoped.judged).toEqual([[OUT], [OUT]]);
+    const target = await setup([G2]);
+    await target.call('session_get_history', { session_id: G2 });
+    await target.call('onebot_get_msg', { message_id: '103' });
+    expect(target.judged).toEqual([[IN], [IN]]);
   });
 
   it('取用判定拒绝时照它拒绝，回它给的原因，不交原文', async () => {
@@ -291,6 +289,7 @@ describe('onebot_recall_self 过规则', () => {
   /** 她在各会话里近期发出的消息 */
   const SENT: Record<string, Array<{ messageId: string; ts: number; preview: string }>> = {
     [G1]: [{ messageId: '201', ts: 0, preview: '<群里她说的>' }],
+    [G2]: [{ messageId: '202', ts: 0, preview: '<群二里她说的>' }],
     [PB]: [{ messageId: '203', ts: 0, preview: '<B 私聊里她说的>' }],
     [P9]: [{ messageId: '209', ts: 0, preview: '<会话表里没有的私聊里她说的>' }],
   };
@@ -322,7 +321,7 @@ describe('onebot_recall_self 过规则', () => {
       doc: { sessionConfig: SAME_PLATFORM_CONFIG },
       adapters: [adapter],
       owners: [OWNER],
-      stored: Object.fromEntries([G1, PB].map(id => [id, storedRoom(id)])),
+      stored: Object.fromEntries([G1, G2, PB].map(id => [id, storedRoom(id)])),
       first: [recorder.plugin],
       plugins: [toolOnebot],
     });
@@ -356,17 +355,17 @@ describe('onebot_recall_self 过规则', () => {
     expect(asked).not.toContain(P9);
     expect(judged).toEqual([
       [IN, HERE_OPERATE],
-      [heldBy('30002', true), heldBy('30002', false)],
+      [PRIVATE_OUT, OUT],
     ]);
   });
 
-  it('读的范围按取的一方判：群的本会话层设成本会话时同平台私聊的读在范围外；只把私聊设成本会话时在范围内；操作都在范围外', async () => {
+  it('读的范围按取的一方判：群的本会话层设成本会话时同平台别的群的读在范围外；只把那个群设成本会话时在范围内；操作都在范围外', async () => {
     const scoped = await setup([G1]);
-    await scoped.call({ user_id: '30002' });
-    expect(scoped.judged).toEqual([[heldBy('30002', false), heldBy('30002', false)]]);
-    const target = await setup([PB]);
-    await target.call({ user_id: '30002' });
-    expect(target.judged).toEqual([[heldBy('30002', true), heldBy('30002', false)]]);
+    await scoped.call({ group_id: '20002' });
+    expect(scoped.judged).toEqual([[OUT, OUT]]);
+    const target = await setup([G2]);
+    await target.call({ group_id: '20002' });
+    expect(target.judged).toEqual([[IN, OUT]]);
   });
 
   it('取用判定拒绝时照它拒绝：回它给的原因，不读发出记录、不撤回', async () => {
@@ -411,8 +410,8 @@ describe('onebot_get_forward_msg 过规则', () => {
     raw: { messages: [{ type: 'node', data: { nickname: '甲', content: '<原始数据>' } }] },
   };
 
-  /** sessionScoped 里的会话本会话层的读范围与自动带进来的会话设成一项不勾；approveFor 给了时代替工具调用上下文的取用判定；speaker 是这一轮的人 */
-  async function setup(sessionScoped: string[] = [], approveFor?: ToolCallContext['approveFor'], speaker = A.userId) {
+  /** sessionScoped 里的会话本会话层的读范围与自动带进来的会话设成一项不勾；approveFor 给了时代替工具调用上下文的取用判定 */
+  async function setup(sessionScoped: string[] = [], approveFor?: ToolCallContext['approveFor']) {
     const recorder = toolRecorder();
     const started = await startSettings({
       doc: { sessionConfig: SAME_PLATFORM_CONFIG },
@@ -434,11 +433,11 @@ describe('onebot_get_forward_msg 过规则', () => {
     });
     apps.push(started.app);
     await scopeToSession(started.admin, sessionScoped);
-    const { callCtx, judged } = judgedContext(speaker, approveFor);
+    const { callCtx, judged } = judgedContext(A.userId, approveFor);
     return { judged, get: (id: string) => recorder.call('onebot_get_forward_msg', { id }, callCtx) };
   }
 
-  it('几处里挑一处交：在范围内的优先（没主人的看能读到的会话，有主人的看是不是这一轮的人），没有就交第一处；没记会话的判不出，报错不带原文', async () => {
+  it('几处里挑一处交：在范围内的优先，没有就交第一处；没记会话的判不出，报错不带原文', async () => {
     const { get, judged } = await setup();
     expect(await get('F-g2')).toContain('<别的群收到的>');
     expect(await get('F-b')).toContain('<B 私聊里收到的>');
@@ -452,10 +451,7 @@ describe('onebot_get_forward_msg 过规则', () => {
     );
     expect(none).toContain('判不出');
     expect(none).not.toContain('<没记会话的>');
-    expect(judged).toEqual([[IN], [heldBy('30002', true)], [OUT], [IN], [OUT], [OUT]]);
-    const b = await setup([], undefined, '30002');
-    await b.get('F-held');
-    expect(b.judged, '这一轮的人是 B：B 私聊里的在范围内').toEqual([[heldBy('30002', true)]]);
+    expect(judged).toEqual([[IN], [PRIVATE_OUT], [OUT], [IN], [OUT], [OUT]]);
   });
 
   it('没展开过、要按 id 当场获取的：交了判定、过了才获取；没收到过的与原始数据判不出，不拉', async () => {
@@ -463,7 +459,7 @@ describe('onebot_get_forward_msg 过规则', () => {
     pulled.length = 0;
     expect(await get('R-b')).toContain('<B 私聊里现拉的>');
     expect(await get('R-x')).toContain('<别的平台现拉的>');
-    expect(judged).toEqual([[heldBy('30002', true)], [OUT]]);
+    expect(judged).toEqual([[PRIVATE_OUT], [OUT]]);
     const refused = (id: string) =>
       get(id).then(
         () => '',
@@ -495,13 +491,14 @@ describe('onebot_get_forward_msg 过规则', () => {
 });
 
 describe('跨会话历史与召回过规则', () => {
-  /** 召回的向量库里存着的五条：同平台别的群、B 与 owner 各自的私聊、别的平台的群、不在会话表里的私聊 */
+  /** 召回的向量库里存着的六条：同平台别的群、B 与 owner 各自的私聊、别的平台的群、不在会话表里的私聊、同平台第三个群 */
   const VECTORS: VectorSearchResult[] = [
     [G2, '<群二记忆>'],
     [PB, '<B 私聊记忆>'],
     [PO, '<owner 私聊记忆>'],
     [X1, '<别的平台记忆>'],
     [P9, '<没记会话记忆>'],
+    [G3, '<群三记忆>'],
   ].map(([sessionId, content], i) => ({ score: 0.9 - i * 0.01, metadata: { sessionId, timestamp: i + 1, content } }));
 
   /**
@@ -521,7 +518,14 @@ describe('跨会话历史与召回过规则', () => {
     await app.plugin(memoryInMemory);
     const memory = host.services.use.get(memoryService);
     if (!memory) throw new Error('memory 服务未就绪');
-    await seedRooms(memory, { [G1]: '<群一>', [G2]: '<群二>', [PB]: '<B>', [PO]: '<owner>', [X1]: '<别的平台的群>' });
+    await seedRooms(memory, {
+      [G1]: '<群一>',
+      [G2]: '<群二>',
+      [G3]: '<群三>',
+      [PB]: '<B>',
+      [PO]: '<owner>',
+      [X1]: '<别的平台的群>',
+    });
     host.provide.use(platform, {
       adapterName: 'onebot',
       platform: 'onebot',
@@ -613,13 +617,13 @@ describe('跨会话历史与召回过规则', () => {
     expect(out).not.toContain('<没记会话记忆>');
   });
 
-  it('recent_messages 与 memory_recall 按条过滤：交空列表；对这一轮的人在范围内的照交（群看能读到的会话，私聊只对对端本人），范围外的够普通门槛才交，权限服务不在时不交；判不出来历的谁都不交', async () => {
+  it('recent_messages 与 memory_recall 按条过滤：交空列表；在范围内的照交（群看能读到的会话，别的场所的私聊不在范围内，对端本人来取也一样），范围外的够普通门槛才交，权限服务不在时不交；判不出来历的谁都不交', async () => {
     const all = ['群二', 'B 私聊', 'owner 私聊', '别的平台'];
     const expected: Array<[string, string, readonly string[], boolean]> = [
       ['群成员 A', A.userId, ['群二'], true],
-      ['私聊的对方 B', '30002', ['群二', 'B 私聊'], true],
+      ['私聊的对方 B', '30002', ['群二'], true],
       ['owner', OWNER.userId, all, true],
-      ['权限服务不在时的 owner', OWNER.userId, ['群二', 'owner 私聊'], false],
+      ['权限服务不在时的 owner', OWNER.userId, ['群二'], false],
     ];
     for (const [label, userId, kept, withAuthority] of expected) {
       const { save, search, asked } = await setup({}, {}, withAuthority);
@@ -653,8 +657,8 @@ describe('跨会话历史与召回过规则', () => {
     const { search } = await setup({}, {}, false);
     const { out } = await search('memory_recall', OWNER.userId, undefined, { topK: 2 });
     expect(out).toContain('<群二记忆>');
-    expect(out).not.toContain('<B 私聊记忆>');
-    expect(out).toContain('<owner 私聊记忆>');
+    for (const dropped of ['<B 私聊记忆>', '<owner 私聊记忆>', '<别的平台记忆>']) expect(out).not.toContain(dropped);
+    expect(out).toContain('<群三记忆>');
   });
 
   it('recent_messages 与 memory_recall 的取用判定拒绝时照它拒绝：回它给的原因，不交原文', async () => {

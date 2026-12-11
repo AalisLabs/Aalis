@@ -31,7 +31,10 @@ export function placeKind(place: Pick<SessionPlace, 'kind'>): SessionKind {
   return place.kind === 'window' ? 'room' : 'owner';
 }
 
-/** 场所：会话长期所在的地方，每个会话恰好一个，子会话取根会话的。场所只管归属与插件按场所存的数据（如设置），不管权限 */
+/**
+ * 场所：会话长期所在的地方，每个会话恰好一个，子会话取根会话的。场所管归属与插件按场所存的数据（如设置），也划出取别的会话的
+ * 范围：同一个场所的会话互相在范围内（见 {@link SessionManagerService.canAccess}）
+ */
 export interface SessionPlace {
   /** window：IM 的群与私聊（含 owner 自己的）；workspace：本机的工作区（默认工作区、项目工作区） */
   kind: 'window' | 'workspace';
@@ -318,21 +321,13 @@ export type ChatAddress = RoomAddress & Pick<OriginChat, 'multiParty'>;
 export type AccessTarget = string | ChatAddress;
 
 /**
- * 对别的会话做一件事的判定（{@link SessionManagerService.canAccess}）：判得出来历的，答在不在范围内、被动的取法（自动发生、
- * 不是有人要的，只对读）能不能取（passive）与东西的主人（一对一窗口是对端，owner 的面是 owner，群与同一棵会话树里的没有）；
- * 判不出的拒绝，带一句原因，交给模型的取它的 source。范围外的不是拒，谁能做由门槛管
+ * 对别的会话做一件事的判定（{@link SessionManagerService.canAccess}）：判得出来历的，答在不在范围内与被动的取法（自动发生、
+ * 不是有人要的，只对读）能不能取（passive）；判不出的拒绝，带一句原因，交给模型的取它的 source。范围外的不是拒，谁能做由门槛管
  */
-export type AccessVerdict =
-  | { ok: true; inRange: boolean; passive: boolean; holder?: { platform: string; userId: string } | 'owner' }
-  | { ok: false; reason: TextRef };
+export type AccessVerdict = { ok: true; inRange: boolean; passive: boolean } | { ok: false; reason: TextRef };
 
 /** 判不出会话的来历时的原因：会话管理不在、会话不在会话表里或判不出窗口。包装函数与会话管理的实现共用 */
 export const ACCESS_UNKNOWN = t('accessUnknown');
-
-/** 聊天地址的主人：一对一的是对端，多方的没有 */
-export function holderOfAddress(address: ChatAddress): { platform: string; userId: string } | undefined {
-  return address.multiParty ? undefined : { platform: address.platform, userId: address.targetId };
-}
 
 /**
  * 对别的会话做一件事：消费方一律调它，不直接调方法、不各写退路。会话管理在时转调 {@link SessionManagerService.canAccess}；
@@ -345,10 +340,7 @@ export function accessOf(
   action: AccessAction,
 ): AccessVerdict {
   if (sessionManager.present) return sessionManager.use.canAccess(currentId, target, action);
-  if (typeof target !== 'string') {
-    const holder = holderOfAddress(target);
-    return { ok: true, inRange: false, passive: false, ...(holder && { holder }) };
-  }
+  if (typeof target !== 'string') return { ok: true, inRange: false, passive: false };
   return currentId === target
     ? { ok: true, inRange: true, passive: action === 'read' }
     : { ok: false, reason: ACCESS_UNKNOWN };
@@ -483,15 +475,16 @@ export interface SessionManagerService {
 
   /**
    * 当前会话 current 对目标 target（会话 id 或聊天地址）做一件事（读或操作）：只看两边，不看是谁要做。依次：
-   * 1. 同一会话 id、两边的根会话都判得出且是同一个（同一棵会话树），或目标地址就是当前会话的根会话所在的聊天窗口（平台、机器人
-   *    账号、类型、目标都相同）：在范围内，不带主人；被动的取法读时能取
+   * 1. 同一会话 id、两边的根会话都判得出且是同一个（同一棵会话树），或目标地址就是当前会话所在的聊天窗口（窗口键相同：平台、
+   *    类型、目标，不比机器人账号）：在范围内；被动的取法读时能取
    * 2. 目标是会话 id、任一边的根会话判不出（不在会话表里、父会话链断了、按 id 兜底建档的空记录、有出生平台却没有聊天窗口）：拒绝。
    *    目标是聊天地址、当前会话判不出：在范围外，不拒
-   * 3. 目标的「平台:类型」：IM 房间取出生平台与聊天窗口的类型，owner 的面（WebUI、终端与项目会话）取创建来源与 private，聊天地址
-   *    取它自己的。主人：一对一窗口（聊天窗口不是多方）是对端，owner 的面是 owner，群没有
-   * 4. 读：目标的「平台:类型」在当前会话的读范围里才在范围内；被动的取法看它在不在当前会话的「自动带进来的会话」里，与读范围
-   *    各管各的。两项都是提供者的按会话字段，`*` 是全部，读不到或写坏了的按一项不勾
-   * 5. 操作：上面第 1 条之外都在范围外；被动的取法恒为否
+   * 3. 目标是会话 id、与当前会话在同一个场所（{@link SessionManagerService.placeOf}）：读与操作都在范围内
+   * 4. 别的场所：读时目标是多方的会话（群）、它的「平台:类型」在当前会话的读范围里才在范围内，一对一窗口与 owner 的面在范围外；
+   *    操作一律在范围外
+   * 5. 被动的取法（第 1 条之外）：读时看目标的「平台:类型」在不在当前会话的「自动带进来的会话」里，与读范围各管各的；操作恒为否。
+   *    「平台:类型」：IM 房间取出生平台与聊天窗口的类型，owner 的面（WebUI、终端与项目会话）取创建来源与 private，聊天地址取它
+   *    自己的。两项都是提供者的按会话字段，`*` 是全部，读不到或写坏了的按一项不勾
    * 同步给出，不抛错
    */
   canAccess(currentId: string, target: AccessTarget, action: AccessAction): AccessVerdict;

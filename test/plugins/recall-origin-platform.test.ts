@@ -286,15 +286,13 @@ describe('session-history：按出生平台判', () => {
 
   const IN_RANGE: AccessVerdict = { ok: true, inRange: true, passive: true };
 
-  it('安全：WebUI 入口往群房间发消息，同平台别的群在能读到的会话里，WebUI 的会话在范围外、主人是 owner', async () => {
+  it('安全：WebUI 入口往群房间发消息，同平台别的群在能读到的会话里，WebUI 的会话在范围外', async () => {
     const read = await setup();
     expect(await read(WEBUI_INTO_GROUP, OTHER_GROUP)).toMatchObject({
       result: { ok: true, sessionId: OTHER_GROUP },
       judged: [[IN_RANGE]],
     });
-    expect((await read(WEBUI_INTO_GROUP, OWNER)).judged).toEqual([
-      [{ ok: true, inRange: false, passive: false, holder: 'owner' }],
-    ]);
+    expect((await read(WEBUI_INTO_GROUP, OWNER)).judged).toEqual([[{ ok: true, inRange: false, passive: false }]]);
   });
 
   it('WebUI 会话按创建来源：onebot 群在范围外', async () => {

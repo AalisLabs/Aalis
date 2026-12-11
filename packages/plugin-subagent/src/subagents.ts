@@ -3,7 +3,7 @@
 // ============================================================
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { type OriginTurn, originTurnOf, type TurnPeople, withinScope } from '@aalis/api-authority';
+import { type OriginTurn, originTurnOf, type TurnPeople } from '@aalis/api-authority';
 import type { ModelRef } from '@aalis/api-llm';
 import {
   accessOf,
@@ -865,7 +865,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
   }
 
   /**
-   * 列得出的会话：调用所在会话树里的全部会话，加取用判定判得出来历、对这一轮的人在范围内（api-authority 的 withinScope）的别的根
+   * 列得出的会话：调用所在会话树里的全部会话，加取用判定判得出来历、在范围内的别的根
    * 会话；这一轮是 owner 时判得出来历的都列。权限服务不在时没有人是 owner
    */
   function listable(sm: SessionManagerService, sessionId: string, people: TurnPeople): SessionInfo[] {
@@ -874,7 +874,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
     const others = sm.listSessions({ parentId: null }).filter(root => {
       if (root.id === tree[0]?.id) return false;
       const verdict = accessOf(sessionManager, sessionId, root.id, 'read');
-      return verdict.ok && (owner || withinScope(people, verdict));
+      return verdict.ok && (owner || verdict.inRange);
     });
     return [...tree, ...others];
   }
@@ -900,14 +900,14 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
 
   tools.use.register({
     groups: ['subagent'],
-    // 只列对这一轮的人在范围内的（owner 列判得出来历的全部）、不带内容：2 级、不确认
+    // 只列在范围内的（owner 列判得出来历的全部）、不带内容：2 级、不确认
     policy: { level: 2, confirm: false },
     definition: {
       type: 'function',
       function: {
         name: 'session_list',
         description: [
-          '列出能传话的会话：本会话树里的全部会话（父会话、子代理与它们再派出的），加对这一轮的人在这个会话能读到的范围内的别的根会话。',
+          '列出能传话的会话：本会话树里的全部会话（父会话、子代理与它们再派出的），加在这个会话能读到的范围内的别的根会话。',
           '每项带 id、名字、种类（subagent 或 session）、在跑一轮还是空闲（busy、idle）与正在跑的工具；子代理另带父会话、类型与层数；self 是本会话。',
         ].join('\n'),
         parameters: { type: 'object', properties: {}, additionalProperties: false },

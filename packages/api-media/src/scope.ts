@@ -4,7 +4,7 @@
 // 只认会话附件目录（`attachments:/<会话目录>/`）里的：按目录名反查会话，本会话树的与调用所在会话历史里系统记下的能取，别的会话
 // （含与本会话树撞名的）交还给调用方判；不在会话附件目录下的存储地址一律不能取（本机文件用真实路径，经触及判）。第一方的判据是
 // attachmentScopeOf：别的会话的换成会话管理的取用判定（api-session-manager 的 accessOf）；发附件、看图的工具把交还的判定交给
-// 工具调用上下文的 approveFor；回复里的媒体标记与取文件不出卡，只认对这一轮的人在范围内的（api-authority 的 withinScope）或这一轮
+// 工具调用上下文的 approveFor；回复里的媒体标记与取文件不出卡，只认在范围内的或这一轮
 // 是 owner 的，取文件另按普通门槛。界面下载句柄不读历史，读者是 owner，按 attachmentForOwner 判。
 //
 // 判据按目录约定判归属，不是隔离：同一个根里的符号链接，或能往本会话目录写文件的工具，都能把别处的附件伪装成本会话的。会话
@@ -118,7 +118,7 @@ export async function attachmentInScope(
 /**
  * 第一方的判据：交出这次调用判 target 的函数（{@link attachmentInScope}）。能取时交还要过的取用判定：别的会话的附件每个候选换成
  * 会话管理的取用判定（accessOf，当前会话是调用所在会话），不看身份；不能取时没有。工具把交还的判定交给工具调用上下文的
- * approveFor；回复里的标记只认全部对这一轮的人在范围内的，或这一轮是 owner 的
+ * approveFor；回复里的标记只认全部在范围内的，或这一轮是 owner 的
  */
 export function attachmentScopeOf(
   call: AttachmentScopeCall,

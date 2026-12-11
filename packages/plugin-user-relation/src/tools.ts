@@ -30,7 +30,7 @@
  * 所有 depth/breadth/limit 参数会被 hardMax 截断，防止 Agent 一次拉满爆 token。
  */
 
-import type { AuthorityService, OperationPolicy, TurnPeople } from '@aalis/api-authority';
+import type { AuthorityService, OperationPolicy } from '@aalis/api-authority';
 import type { BoundTools, ToolDefinition } from '@aalis/api-tools';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { toSource } from '@aalis/schema-i18n';
@@ -74,14 +74,14 @@ interface ToolsConfig {
 }
 
 /**
- * 工具注册用到的能力：takenFor 交回图里这一轮的人在会话 sessionId 里取得到的那部分（wide 为他们够取范围外的门槛）；权限服务
+ * 工具注册用到的能力：takenFor 交回图里在会话 sessionId 里取得到的那部分（wide 为这一轮的人够取范围外的门槛，取全图）；权限服务
  * 判 wide，不在时只取范围内的
  */
 interface ToolsCaps {
   tools: BoundTools;
   logger: Logger;
   authority: ServiceSelection<AuthorityService>;
-  takenFor(graph: RelationGraphSnapshot, sessionId: string, people: TurnPeople, wide: boolean): RelationGraphSnapshot;
+  takenFor(graph: RelationGraphSnapshot, sessionId: string, wide: boolean): RelationGraphSnapshot;
 }
 
 export function registerRelationTools(
@@ -118,7 +118,7 @@ export function registerRelationTools(
             level: READ_POLICY.level,
             toolGroups: [groupName],
           }) === null;
-        return handler(args, takenFor(await service.loadAll(), callCtx.sessionId, people, wide));
+        return handler(args, takenFor(await service.loadAll(), callCtx.sessionId, wide));
       },
     });
 

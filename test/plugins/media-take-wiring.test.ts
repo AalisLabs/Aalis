@@ -191,12 +191,7 @@ const ROWS: Array<
   ['群成员取同平台别的群的', A, imageOf(G2), [IN]],
   ['群的本会话层设成本会话时，群成员取同平台别的群的', A, imageOf(G2), [OUT], [G1]],
   ['只把别的群设成本会话时，群成员取它的', A, imageOf(G2), [IN], [G2]],
-  [
-    '群成员取同平台别人与她的私聊里的',
-    A,
-    imageOf(PB),
-    [{ ok: true, inRange: true, passive: true, holder: { platform: 'onebot', userId: '30002' } }],
-  ],
+  ['群成员取同平台别人与她的私聊里的：别的场所的一对一窗口在范围外', A, imageOf(PB), [{ ...OUT, passive: true }]],
   ['群成员取别的平台的会话里的', A, imageOf(X1), [OUT]],
   ['群成员取不在会话附件目录下的存储地址', A, LOCAL, undefined],
   ['owner 在群里亲手取不在会话附件目录下的存储地址', OWNER, LOCAL, undefined],
@@ -262,7 +257,7 @@ describe('send_attachment 与 analyze_image 按会话管理的取用规则', () 
 describe('她回复里存储地址的标记', () => {
   const markup = `一<image url="${imageOf(G2)}"/>二<image url="${imageOf(PB)}"/>三<image url="${imageOf(X1)}"/>四<image url="${LOCAL}"/>`;
 
-  it('群里没有人的一轮：同平台别的群的转成附件；私聊里的（主人是对端）、别的平台的与不在会话附件目录下的不转，留在正文里', async () => {
+  it('群里没有人的一轮：同平台别的群的转成附件；私聊里的（别的场所的一对一窗口）、别的平台的与不在会话附件目录下的不转，留在正文里', async () => {
     const { dispatch } = await setup();
     const message: OutgoingMessage = { sessionId: G1, source: 'agent', markup: true, content: markup };
     await dispatch(message);
@@ -289,11 +284,10 @@ describe('她回复里存储地址的标记：别的会话的按出站的目标�
   });
   const tag = (uri: string) => `<image url="${uri}"/>`;
 
-  it('按这一轮的人判：私聊里的只对私聊的对端本人转；owner 的一轮范围外的也转', async () => {
+  it('按这一轮的人判：别的场所的私聊里的，对端本人说的一轮也不转；owner 的一轮范围外的也转', async () => {
     const { replyIn } = await setup();
     const B = { platform: 'onebot', userId: '30002' };
-    expect(await replyIn([said(G1, A)], tag(imageOf(PB)))).toEqual([]);
-    expect(await replyIn([said(G1, B)], tag(imageOf(PB)))).toEqual([imageOf(PB)]);
+    expect(await replyIn([said(G1, B)], tag(imageOf(PB)))).toEqual([]);
     expect(await replyIn([said(G1, A)], tag(imageOf(X1)))).toEqual([]);
     expect(await replyIn([said(G1, OWNER)], tag(imageOf(X1)))).toEqual([imageOf(X1)]);
   });

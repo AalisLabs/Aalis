@@ -19,10 +19,9 @@ import { turnInput } from '../fixtures/turn-input.js';
 
 // ════════════════════════════════════════════════════════════
 // 跨会话召回（crossSessionRecall，可按会话设）：开着时被动召回与 memory_recall 里别的会话的命中逐条按取别的会话的规则判
-// （被动召回只留被动的取法能取的，不看主人），关着只召回本会话树（本会话、它的父会话与派出的子任务）。哪一层填错时按关着。
+// （被动召回只留被动的取法能取的，不看在不在范围内；memory_recall 只留在范围内的），关着只召回本会话树（本会话、它的父会话与派出的子任务）。哪一层填错时按关着。
 // 同用户加权只管排序：这一轮发言者说的或 @ 到他的命中分数乘系数，不放宽能取的会话。
-// 会话管理的替身按下面的表给判定：本会话树里的在范围内，别的照 VERDICTS，没列的判不出；被动的取法能不能取与在不在范围内
-// 相同。
+// 会话管理的替身按下面的表给判定：本会话树里的在范围内、被动的取法能取，别的照 VERDICTS，没列的判不出。
 // ════════════════════════════════════════════════════════════
 
 const BASE_TS = Date.UTC(2026, 0, 1, 12, 0, 0);
@@ -39,8 +38,8 @@ const TREE = new Set([CUR, TASK]);
 const IN_RANGE: AccessVerdict = { ok: true, inRange: true, passive: true };
 const VERDICTS: Record<string, AccessVerdict> = {
   [OTHER]: IN_RANGE,
-  [PRIV]: { ok: true, inRange: true, passive: true, holder: { platform: 'onebot', userId: '30001' } },
-  [WEB]: { ok: true, inRange: false, passive: false, holder: 'owner' },
+  [PRIV]: { ok: true, inRange: false, passive: true },
+  [WEB]: { ok: true, inRange: false, passive: false },
 };
 
 const SESSIONS = [
@@ -167,7 +166,7 @@ async function setup(opts: SetupOptions = {}) {
 }
 
 describe('plugin-memory-vector：跨会话召回', () => {
-  it('开着（默认）：被动召回逐条按取别的会话的规则判，只留被动的取法能取的（不看主人），范围外的与判不出的不留', async () => {
+  it('开着（默认）：被动召回逐条按取别的会话的规则判，只留被动的取法能取的（范围外的私聊照留），被动的取法不取的与判不出的不留', async () => {
     const { passive } = await setup();
     const text = await passive();
     for (const kept of ['<本群记忆>', '<子任务记忆>', '<别的群记忆>', '<私聊记忆>']) expect(text).toContain(kept);
@@ -175,7 +174,7 @@ describe('plugin-memory-vector：跨会话召回', () => {
     expect(text).not.toContain('<判不出记忆>');
   });
 
-  it('开着：memory_recall 按这一轮的人判，在范围内的私聊只给对端本人', async () => {
+  it('开着：memory_recall 只给在范围内的，范围外的私聊对端本人来取也不给', async () => {
     const { recall } = await setup();
     const member = await recall({}, CUR, '30002');
     expect(member.scope).toBe('all');
@@ -183,7 +182,7 @@ describe('plugin-memory-vector：跨会话召回', () => {
     for (const dropped of ['<私聊记忆>', '<owner 会话记忆>', '<判不出记忆>']) {
       expect(member.texts).not.toContain(dropped);
     }
-    expect((await recall({}, CUR, '30001')).texts).toContain('<私聊记忆>');
+    expect((await recall({}, CUR, '30001')).texts).not.toContain('<私聊记忆>');
   });
 
   it('关掉只召回本会话树：本会话、父会话与子任务的留，取用规则放行的别的会话也不留；memory_recall 传 all 也放不宽', async () => {

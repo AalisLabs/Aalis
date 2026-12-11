@@ -13,8 +13,7 @@ import { toolContext } from '../fixtures/tool-call.js';
 // ════════════════════════════════════════════════════════════
 // 按群号或 QQ 号对一个聊天窗口做事、查资料的 OneBot 工具，把目标窗口的聊天地址交给会话管理判（会话表里没有这个窗口也判得出），
 // 判定经 approveFor 交出，在查权限与发出平台动作之前：
-// - 群管九个、日常互动三个（群打卡、戳一戳、发合并转发）与发删群公告按操作判：本会话所在的窗口在范围内，别的群与私聊在范围外，
-//   私聊的主人是对端；
+// - 群管九个、日常互动三个（群打卡、戳一戳、发合并转发）与发删群公告按操作判：本会话所在的窗口在范围内，别的群与私聊在范围外；
 // - 查资料的九个按读判，范围随取的一方的「能读到的会话」；
 // - 撤回自己的消息交目标会话的读与操作两项（撤回的回执里带着她在那里说的话）；
 // - 当前会话不在会话表里（编排的运行）时，聊天地址按范围外判，不拒；
@@ -32,8 +31,6 @@ const SPEAKER = '30001';
 /** 本会话所在的窗口：在范围内，只有读的被动取法能取 */
 const here = (action: AccessAction): AccessVerdict => ({ ok: true, inRange: true, passive: action === 'read' });
 const OUT: AccessVerdict = { ok: true, inRange: false, passive: false };
-/** 对端 30002 的私聊：主人是他 */
-const PRIVATE_OUT: AccessVerdict = { ...OUT, holder: { platform: 'onebot', userId: '30002' } };
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -154,14 +151,14 @@ describe('按操作判', () => {
     expect(judged).toEqual([...GROUP_ADMIN, ...GROUP_OPERATE].flatMap(() => [[here('operate')], [OUT]]));
   });
 
-  it('戳私聊、发合并转发到私聊：目标是对端的私聊，在范围外、主人是对端', async () => {
+  it('戳私聊、发合并转发到私聊：在私聊里在范围内，从群里发到别人的私聊在范围外', async () => {
     const { call, judged } = await setup({ sessionId: PB });
     await call('onebot_poke', { user_id: '30002' });
     await call('onebot_send_forward_msg', { messages: [{ content: '<一段>' }] });
     expect(judged).toEqual([[here('operate')], [here('operate')]]);
     const fromGroup = await setup();
     await fromGroup.call('onebot_send_forward_msg', { user_id: '30002', messages: [{ content: '<一段>' }] });
-    expect(fromGroup.judged).toEqual([[PRIVATE_OUT]]);
+    expect(fromGroup.judged).toEqual([[OUT]]);
   });
 
   it('撤回自己的消息：交目标会话的读与操作两项', async () => {
@@ -186,12 +183,12 @@ describe('按读判', () => {
     expect(judged).toEqual(GROUP_READ.flatMap(() => [[here('read')], [OUT]]));
   });
 
-  it('查陌生人资料、解析会话 id：目标是群或人的窗口；人的主人是对端', async () => {
+  it('查陌生人资料、解析会话 id：目标是群或人的窗口；别人的私聊在范围外', async () => {
     const { call, judged } = await setup();
     await call('onebot_get_stranger_info', { user_id: '30002' });
     await call('onebot_resolve_session_id', { target_type: 'private', target_id: '30002' });
     await call('onebot_resolve_session_id', { target_type: 'group', target_id: '20001' });
-    expect(judged).toEqual([[PRIVATE_OUT], [PRIVATE_OUT], [here('read')]]);
+    expect(judged).toEqual([[OUT], [OUT], [here('read')]]);
   });
 
   it('不放行时报判定的原因，不发出动作', async () => {

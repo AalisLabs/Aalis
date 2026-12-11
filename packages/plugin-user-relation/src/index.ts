@@ -15,7 +15,7 @@
  * - digTool.*：Agent 工具调用用，允许更深；hardMax 防 Agent 一次拉满。
  */
 
-import { authority, type TurnPeople, withinScope } from '@aalis/api-authority';
+import { authority } from '@aalis/api-authority';
 import { commands } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
 import { embedding } from '@aalis/api-embedding';
@@ -443,26 +443,21 @@ function start(caps: Caps): void {
   // 仅群聊按会话记下的多方标记判（子会话取根会话的）；会话管理不在、会话不在表里或没有聊天窗口时判不出，按否
   const multiParty = (sessionId: string | undefined) =>
     sessionId !== undefined && originChatOf(sessionId, caps.sessionManager)?.multiParty === true;
-  // 注入是自动发生的取法：一个会话里记下的东西只取被动的取法能取的（在会话管理的「自动带进来的会话」里），不看主人，与
+  // 注入是自动发生的取法：一个会话里记下的东西只取被动的取法能取的（在会话管理的「自动带进来的会话」里），与
   // 跨会话历史、向量记忆的被动注入同一判法；会话管理不在时只取得到本会话的
   const takesFrom = (sessionId: string, sourceSessionId: string) => {
     const take = accessOf(caps.sessionManager, sessionId, sourceSessionId, 'read');
     return take.ok && take.passive;
   };
-  // 工具与 /relation 查看指令是有人要的取法，按这一轮的人取，与 recent_messages、memory_recall 同一判法：wide（这一轮的人够取
-  // 范围外的门槛）时是全图；否则事件、实体与边只留证据里至少一条对他们在范围内的（api-authority 的 withinScope：有主人的私聊
-  // 只算主人本人一个人的一轮），人物只留有留下的边连着的（同注入，见 takenGraph）；会话管理不在时只取得到本会话的
-  const takenFor = (
-    graph: RelationGraphSnapshot,
-    sessionId: string,
-    people: TurnPeople,
-    wide: boolean,
-  ): RelationGraphSnapshot =>
+  // 工具与 /relation 查看指令是有人要的取法，与 recent_messages、memory_recall 同一判法：wide（这一轮的人够取范围外的门槛）
+  // 时是全图；否则事件、实体与边只留证据里至少一条在范围内的，人物只留有留下的边连着的（同注入，见 takenGraph）；会话管理不在
+  // 时只取得到本会话的
+  const takenFor = (graph: RelationGraphSnapshot, sessionId: string, wide: boolean): RelationGraphSnapshot =>
     wide
       ? graph
       : takenGraph(graph, sourceSessionId => {
           const take = accessOf(caps.sessionManager, sessionId, sourceSessionId, 'read');
-          return take.ok && withinScope(people, take);
+          return take.ok && take.inRange;
         }).graph;
   registerRelationContribution({ contributions: caps.contributions, injects, takesFrom, multiParty }, service, {
     maxDepth: cfg.injectionMaxDepth,
