@@ -167,7 +167,7 @@ describe('权限声明', () => {
       session_list: { groups: ['subagent'], policy: { level: 2, confirm: false }, touches: undefined },
       session_send: {
         groups: ['subagent'],
-        policy: { level: 'owner', inScope: 1, confirm: true },
+        policy: { level: 'owner', inScope: 1, confirm: false },
         touches: ['session:read'],
       },
       session_notify_idle: {
@@ -224,20 +224,20 @@ describe('经工具注册表与权限守卫', () => {
     expect(await ids(OWNER)).toEqual(expect.arrayContaining([ROOM, ROOM_B, web.id]));
   });
 
-  it('空闲通知：范围内 2 级能用，范围外只限 owner', async () => {
+  it('空闲通知：范围内 2 级能用；范围外只限 owner、一律要确认（没有审批服务时 owner 也拒）', async () => {
     const { web, run } = await guarded();
     expect(await run('session_notify_idle', { to: ROOM_B }, L2)).toBe(JSON.stringify({ idle: true }));
-    expect(await run('session_notify_idle', { to: web.id }, L2)).toContain('只限 owner');
-    expect(await run('session_notify_idle', { to: web.id }, OWNER)).toBe(JSON.stringify({ idle: true }));
+    for (const who of [L2, OWNER]) {
+      expect(await run('session_notify_idle', { to: web.id }, who)).toContain('要确认；审批服务不在');
+    }
   });
 
-  it('传话：读范围内的会话 1 级、不确认，0 级的不够；范围外只限 owner、要确认（没有审批服务时 owner 也拒）', async () => {
+  it('传话：读范围内的会话 1 级、不确认，0 级的不够；范围外只限 owner、一律要确认（没有审批服务时 owner 也拒，覆盖里关掉确认也一样）', async () => {
     const asked = await guarded();
     expect(await asked.run('session_send', { to: ROOM_B, message: '<话>' }, L1)).toContain('消息网关不可用');
     expect(await asked.run('session_send', { to: ROOM_B, message: '<话>' }, L0)).toContain('需等级 1');
     expect(await asked.run('session_send', { to: asked.web.id, message: '<话>' }, OWNER)).toContain('审批服务不在');
     const { web, run } = await guarded({ authorityOverrides: { 'tool:session_send': { confirm: false } } });
-    expect(await run('session_send', { to: web.id, message: '<话>' }, L2)).toContain('只限 owner');
-    expect(await run('session_send', { to: web.id, message: '<话>' }, OWNER)).toContain('消息网关不可用');
+    expect(await run('session_send', { to: web.id, message: '<话>' }, OWNER)).toContain('审批服务不在');
   });
 });

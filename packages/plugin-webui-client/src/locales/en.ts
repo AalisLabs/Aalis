@@ -560,7 +560,7 @@ export default defineLocale<Source>()({
   commandReply: 'Command reply',
   settledByAbsent: 'Nobody present',
   settledByTimeout: 'Timed out',
-  settledBySettingsChanged: 'The session’s access tier or boundary policy changed',
+  settledBySettingsChanged: 'The session’s access tier or approval settings changed',
   settledByTurnEnded: 'Turn ended',
   settledByShutdown: 'Approval service stopped',
   settledApproved: 'Approved{turn, select, yes { · for this turn} other {}} · {time}',
@@ -584,9 +584,6 @@ export default defineLocale<Source>()({
   approvalSeveral: 'several people in this turn',
   approverOwner: 'only the owner can approve',
   approverLevel: 'level {level, number} or above can approve',
-  approverOwnerOrHolder: 'the owner or {holder} (the other party of the private chat it comes from) can approve',
-  approverLevelOrHolder:
-    'level {level, number} or above or {holder} (the other party of the private chat it comes from) can approve',
   approvalReason: 'Reason: {reason}',
   approvalAsks: 'Requested access: {asks}',
   otherParams: 'Other parameters',

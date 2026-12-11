@@ -308,7 +308,7 @@ describe('别人的一轮', () => {
   });
 });
 
-describe('定时任务：动自己建的范围内 0 级，动别人建的范围外只有 owner、要确认', () => {
+describe('定时任务：动自己建的范围内 0 级，动别人建的范围外只有 owner（范围外一律要确认）', () => {
   const job = (who: UserIdentity) => ({ name: `zz-${who.userId}`, content: '提醒', interval: 3600 });
   const states = (s: Booted) => s.jobs().map(j => ({ name: j.name, paused: j.paused }));
 
@@ -332,23 +332,16 @@ describe('定时任务：动自己建的范围内 0 级，动别人建的范围�
     'scheduler_pause_job',
     'scheduler_resume_job',
     'scheduler_remove_job',
-  ])('%s 动别人建的：确认没关时谁调都要确认、没有审批服务时被拒；关掉确认后 0 级群友只有 owner、被拒，owner 照常过', async tool => {
-    const s = await boot();
-    await s.call('scheduler_create_job', job(OWNER), OWNER);
-    await s.call('scheduler_create_job', job(MEMBER), MEMBER);
-    const before = states(s);
-    expect(String((await s.call(tool, { name: job(OWNER).name }, MEMBER)).error)).toContain(NEEDS_APPROVAL);
-    expect(String((await s.call(tool, { name: job(MEMBER).name }, OWNER)).error)).toContain(NEEDS_APPROVAL);
-    expect(states(s)).toEqual(before);
-
-    const off = await boot({ [`tool:${tool}`]: { confirm: false } });
-    await off.call('scheduler_create_job', job(OWNER), OWNER);
-    await off.call('scheduler_create_job', job(MEMBER), MEMBER);
-    expect(String((await off.call(tool, { name: job(OWNER).name }, MEMBER)).error)).toContain(
-      `"tool:${tool}" ${OWNER_ONLY}`,
-    );
-    expect(states(off)).toEqual(before);
-    expect((await off.call(tool, { name: job(MEMBER).name }, OWNER)).error).toBeUndefined();
+  ])('%s 动别人建的：在范围外，谁调都要确认、没有审批服务时被拒；覆盖里关掉确认也一样（只管范围内）', async tool => {
+    for (const overrides of [{}, { [`tool:${tool}`]: { confirm: false } }]) {
+      const s = await boot(overrides);
+      await s.call('scheduler_create_job', job(OWNER), OWNER);
+      await s.call('scheduler_create_job', job(MEMBER), MEMBER);
+      const before = states(s);
+      expect(String((await s.call(tool, { name: job(OWNER).name }, MEMBER)).error)).toContain(NEEDS_APPROVAL);
+      expect(String((await s.call(tool, { name: job(MEMBER).name }, OWNER)).error)).toContain(NEEDS_APPROVAL);
+      expect(states(s)).toEqual(before);
+    }
   });
 });
 

@@ -5,7 +5,7 @@ import { commands as commandsService } from '@aalis/api-commands';
 import { contributions as contributionsService } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { type HostConfig, hostConfig } from '@aalis/api-host-config';
-import { confirmsIn, reach } from '@aalis/api-reach';
+import { reach } from '@aalis/api-reach';
 import { layerLabel, SETTINGS_ABSENT, sessionSettings } from '@aalis/api-session-settings';
 import { storage as storageService } from '@aalis/api-storage';
 import { tools as toolsService } from '@aalis/api-tools';
@@ -25,7 +25,7 @@ import { t } from './texts.js';
 // 只会让依赖图上挂一条永远解析不到提供者的告警。等级表（users.json）经 storage 读写，
 // storage 必需的缘由见下面读等级表与落盘两处。
 // 被守卫、被管理的那几项（commands / tools / webui）缺席时只是少一条接线，不该拦住权限服务本身上线。
-// approvals 缺席时要人批的工具调用一律拒绝；触及缺席时档位按不是全权（确认照问）、越界策略按问。权限页的两个可选项来源经贡献点交付，缺席时页上的多选没有选项。
+// approvals 缺席时要人批的工具调用一律拒绝；触及缺席时没有免确认、要人批时按问。权限页的两个可选项来源经贡献点交付，缺席时页上的多选没有选项。
 // 「操作门槛」里的设置项来自会话设置的列举，范围随设置项变的写它在各层的值；会话设置缺席时设置项这一类为空，范围那一列写明读不出。
 const uses = {
   provide,
@@ -123,9 +123,8 @@ async function run(caps: Caps): Promise<void> {
 
   // ===== 执行守卫：判定里有拒的 → 硬禁与封禁 → 门槛 → 要不要确认 → 直接做，或要人批 =====
   // 判这一轮的人（守卫上下文的 people）：名单里每个人此刻的等级与组都现查，人人都过才算。声明了 touches 的工具经 approveFor 交来
-  // 判定（取别的会话的东西、碰本机），按在不在范围内取门槛，判定要问的要 owner 批
-  const isOwner = (who: UserIdentity) => manager.isOwner(who.platform, who.userId);
-  /** 会话此刻的档位与越界策略；触及不在时没有，按不是全权（确认照问）、越界要问 */
+  // 判定（取别的会话的东西、碰本机），按在不在范围内取门槛与确认，判定要问的要 owner 批
+  /** 会话此刻的档位与审批设置；触及不在时没有，按没开免确认、要人批时问 */
   const boundaryOf = ({ sessionId, platform }: ExecutionGuardContext) =>
     caps.reach.present ? caps.reach.use.boundaryOf(sessionId, platform) : undefined;
   const guard = async (g: ExecutionGuardContext): Promise<Verdict> => {
@@ -135,28 +134,32 @@ async function run(caps: Caps): Promise<void> {
     const asks = judgments.flatMap(judgment =>
       judgment.ok && judgment.ask !== undefined ? [toSource(judgment.ask)] : [],
     );
-    const outside = judgments.flatMap(judgment => (judgment.ok && !withinScope(g.people, judgment) ? [judgment] : []));
+    const out = judgments.some(judgment => judgment.ok && !withinScope(g.people, judgment));
     // 两种写法：不带 hash 的管所有叫这个名字的，带 hash 的只管这一条
     const capability = `${g.type}:${g.name}`;
     const alias = `${g.type}:${g.alias}`;
     // 生效声明：插件的声明叠上 owner 的覆盖（带 hash 的压过不带的）。门槛与确认都取它；系统源也评估，防绕过提权，不看物理发言者。
-    // 要取的全部在范围内、声明了范围内门槛的按范围内那一行（范围内门槛与它的确认），否则按普通那一行
+    // 交了判定、全部在范围内的按范围内门槛（没写的按普通门槛），有在范围外的按普通门槛。会话开了免确认（要人批时不是直接拒绝）
+    // 的不出卡：判定要问的本该只有 owner 批，门槛就按 owner
     const policy = manager.policyOf(capability, g.policy, alias);
-    const inScope = g.judgments !== undefined && outside.length === 0 ? policy.inScope : undefined;
-    const inScopeRow = inScope !== undefined;
-    const level = inScope ?? policy.level;
-    const rowConfirm = inScopeRow ? policy.inScopeConfirm === true : policy.confirm;
+    const boundary = boundaryOf(g);
+    const noConfirm = boundary?.noConfirm === true && boundary.onBoundary !== 'deny';
+    const level: Threshold =
+      noConfirm && asks.length > 0
+        ? 'owner'
+        : g.judgments !== undefined && !out
+          ? (policy.inScope ?? policy.level)
+          : policy.level;
     const access = manager.access(g.people, capability, level, g.toolGroups, alias);
     if (access && 'refused' in access) return { ok: false, reason: access.refused };
-    // 要确认：判定要问的一律要（越界或碰受保护的路径是这个会话的档位定的，受信来源也不免）；声明了确认、档位不是全权的
-    // 也要（owner 也受它约束，防注入借权），没人可问的受信来源（skipConfirm）只在这一轮的人都是 owner 的账号时免
-    const boundary = boundaryOf(g);
+    // 要确认：判定要问的（越界或碰受保护的路径）与有在范围外的一律要；全部在范围内的按声明（owner 也受它约束，防注入借权），没人
+    // 可问的受信来源（skipConfirm）只在这一轮的人都是 owner 的账号时免。开了免确认的全都免
     const confirm =
-      asks.length > 0 ||
-      (rowConfirm &&
-        (boundary === undefined || confirmsIn(boundary.tier)) &&
-        !(g.skipConfirm && manager.meetsLevel(g.people, 'owner')));
+      !noConfirm &&
+      (asks.length > 0 || out || (policy.confirm && !(g.skipConfirm && manager.meetsLevel(g.people, 'owner'))));
     if (!access && !confirm) return { ok: true };
+    // 免确认时不出卡：门槛不够的直接拒
+    if (noConfirm && access) return { ok: false, reason: access.below };
 
     // 指令由人亲手输入，不出卡：门槛不够拒；确认的是发出者本人的意图，由指令服务当面问，问不到（注入的指令）就拒
     if (g.type === 'command') {
@@ -165,19 +168,9 @@ async function run(caps: Caps): Promise<void> {
       return (await g.confirmIntent()) ? { ok: true } : { ok: false, reason: t('intentDeclined', { capability }) };
     }
 
-    // 工具由模型调用：要人批，几个人的一轮也一样。判定要问的（越界、碰受保护的路径）只有 owner 能批；门槛不够的与声明了确认的由
-    // 够这次门槛的人批（批的那一刻按等级算，名单里的人也算）；不要确认、范围外的都属于同一个主人、又不是 owner（owner 本来就能批）
-    // 时，他本人也能批
+    // 工具由模型调用：要人批，几个人的一轮也一样。判定要问的（越界、碰受保护的路径）只有 owner 能批；别的由够这次门槛的人批
+    //（批的那一刻按等级算，名单里的人也算）
     const approver: Threshold = asks.length > 0 ? 'owner' : level;
-    const [holder, ...others] = outside.map(judgment => judgment.holder);
-    const holderToo =
-      !confirm &&
-      holder !== undefined &&
-      holder !== 'owner' &&
-      !isOwner(holder) &&
-      others.every(other => other !== undefined && other !== 'owner' && sameIdentity(other, holder))
-        ? holder
-        : undefined;
     const need = access && !confirm ? access.below : t('needsConfirm', { capability });
     const refuse = (key: 'noCardAutonomous' | 'noCardBoundary' | 'approvalsAbsent'): Verdict => ({
       ok: false,
@@ -209,19 +202,15 @@ async function run(caps: Caps): Promise<void> {
               ? `判定要问：${asks.join('；')}`
               : !confirm
                 ? `${capability} 的门槛是 ${level}`
-                : inScopeRow
-                  ? g.policy.inScopeConfirm
-                    ? `${capability} 声明范围内要确认`
-                    : `authorityOverrides 把 ${capability} 的范围内那一行设为要确认`
+                : out
+                  ? `${capability} 这次在范围外，范围外一律要确认`
                   : g.policy.confirm
                     ? `${capability} 声明要确认`
                     : `authorityOverrides 把 ${capability} 设为要确认`,
           approver,
-          ...(holderToo && { holder: holderToo }),
           ...(asks.length > 0 && { asks }),
           reason: g.reason,
-          canAnswer: who =>
-            manager.meetsLevel([who], approver) || (holderToo !== undefined && sameIdentity(who, holderToo)),
+          canAnswer: who => manager.meetsLevel([who], approver),
           stale: stale.signal,
         },
         g.signal,
@@ -233,14 +222,15 @@ async function run(caps: Caps): Promise<void> {
   };
 
   /**
-   * 卡没结时盯着这个会话的档位与越界策略：会话与场所层的设置（session-settings:changed）或宿主文档（host-config 的 watch）变了
+   * 卡没结时盯着这个会话的档位与审批设置：会话与场所层的设置（session-settings:changed）或宿主文档（host-config 的 watch）变了
    * 之后重读，与出卡时的不同就断开 signal，审批服务按撤销结算这张卡
    */
   const staleWatch = (g: ExecutionGuardContext, at: ReturnType<typeof boundaryOf>) => {
     const controller = new AbortController();
     const recheck = () => {
       const now = boundaryOf(g);
-      if (now?.tier !== at?.tier || now?.onBoundary !== at?.onBoundary) controller.abort();
+      if (now?.tier !== at?.tier || now?.onBoundary !== at?.onBoundary || now?.noConfirm !== at?.noConfirm)
+        controller.abort();
     };
     const offs = [
       events.use.on('session-settings:changed', recheck),
@@ -411,16 +401,18 @@ function identityOf(key: string): UserIdentity {
 /** 门槛的显示：只有 owner 的不写 Infinity */
 const thresholdText = (level: Threshold) => (level === 'owner' ? t('ownerOnlyLevel') : level);
 
-/** 一份权限声明的显示：门槛与要不要确认；有范围内门槛的分范围内、范围外两行写 */
-const policyText = (policy: OperationPolicy) =>
-  policy.inScope === undefined
-    ? t('policySummary', { level: thresholdText(policy.level), confirm: policy.confirm ? 'yes' : 'no' })
-    : t('policyRows', {
-        inScope: thresholdText(policy.inScope),
-        inScopeConfirm: policy.inScopeConfirm ? 'yes' : 'no',
-        level: thresholdText(policy.level),
+/**
+ * 一份权限声明的显示：门槛与要不要确认。rows 为真（碰范围或有范围内门槛的工具）时分范围内、范围外两行写：范围内按范围内门槛（没写
+ * 的按普通门槛）与声明的确认，范围外按普通门槛、一律要确认
+ */
+const policyText = (policy: OperationPolicy, rows: boolean) =>
+  rows
+    ? t('policyRows', {
+        inScope: thresholdText(policy.inScope ?? policy.level),
         confirm: policy.confirm ? 'yes' : 'no',
-      });
+        level: thresholdText(policy.level),
+      })
+    : t('policySummary', { level: thresholdText(policy.level), confirm: policy.confirm ? 'yes' : 'no' });
 
 /** 表单里填的门槛：留空即这一项按插件的声明，否则是 owner 或整数（字段的 pattern 已校验） */
 const thresholdInput = (text: string | undefined): Threshold | undefined =>
@@ -470,6 +462,9 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
     ].map(op => ({ ...op, capability: `${op.type}:${op.name}` }));
   };
   type Operation = ReturnType<typeof operations>[number];
+  /** 分范围内、范围外两行显示的：碰范围或有范围内门槛的工具 */
+  const rowsOf = (op: Operation, policy: OperationPolicy) =>
+    op.type === 'tool' && (op.touches !== undefined || policy.inScope !== undefined);
   /**
    * 设置项的可选项：静态选项，加动态来源（贡献点 webui:options 里同名的、全局键最前的那家，与界面取的同一份）交的；带分组的
    * 写「组名·项名」
@@ -644,7 +639,6 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
       ...THRESHOLD,
       inScope: { ...THRESHOLD_FIELD, label: t('inScopeLevel'), description: t('inScopeHint') },
       confirm: CONFIRM_FIELD,
-      inScopeConfirm: { ...CONFIRM_FIELD, label: t('inScopeConfirm'), description: t('inScopeConfirmHint') },
     },
     command: { ...THRESHOLD, confirm: CONFIRM_FIELD },
     setting: THRESHOLD,
@@ -661,34 +655,26 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
   /** 改一项操作的声明：只认这一种操作的行；留空的项按插件的声明，全留空即删掉这一条 */
   const setPolicy =
     (type: Operation['type']) =>
-    ({
-      rowKey,
-      input,
-    }: {
-      rowKey: string;
-      input: { level?: string; inScope?: string; confirm?: string; inScopeConfirm?: string };
-    }) => {
+    ({ rowKey, input }: { rowKey: string; input: { level?: string; inScope?: string; confirm?: string } }) => {
       const op = operations().find(entry => entry.capability === rowKey && entry.type === type);
       if (!op) throw new TextError(t('noOperation', { capability: rowKey }));
       const values = {
         level: thresholdInput(input.level),
         inScope: thresholdInput(input.inScope),
         confirm: input.confirm ? input.confirm === 'yes' : undefined,
-        inScopeConfirm: input.inScopeConfirm ? input.inScopeConfirm === 'yes' : undefined,
       };
       const reset = Object.values(values).every(value => value === undefined);
       const after: OperationPolicy = {
         level: values.level ?? op.policy.level,
         inScope: values.inScope ?? op.policy.inScope,
         confirm: values.confirm ?? op.policy.confirm,
-        inScopeConfirm: values.inScopeConfirm ?? op.policy.inScopeConfirm,
       };
       return setOverrides(
         [rowKey],
         values,
         reset
           ? t('operationReset', { capability: rowKey })
-          : t('operationPolicySet', { capability: rowKey, policy: policyText(after) }),
+          : t('operationPolicySet', { capability: rowKey, policy: policyText(after, rowsOf(op, after)) }),
       );
     };
   const IDENTITY_INPUT = {
@@ -1062,15 +1048,15 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
                             op.type === 'tool' && op.touches
                               ? t('list', { items: op.touches.map(id => labels.get(id) ?? id) })
                               : '',
-                          declared: policyText(op.policy),
+                          declared: policyText(op.policy, rowsOf(op, op.policy)),
                           // 不带 hash 的覆盖也管着这一条时写明：改这一行改不动它
                           effective:
                             op.byName !== undefined && Object.hasOwn(set, op.byName)
                               ? textClauses([
-                                  policyText(effectiveOf(op)),
+                                  policyText(effectiveOf(op), rowsOf(op, effectiveOf(op))),
                                   t('sharedOverride', { capability: op.byName }),
                                 ])
-                              : policyText(effectiveOf(op)),
+                              : policyText(effectiveOf(op), rowsOf(op, effectiveOf(op))),
                           tool: op.type === 'tool',
                           command: op.type === 'command',
                           setting: op.type === 'setting',
@@ -1078,8 +1064,6 @@ function defineAuthorityPage({ webui, commands, tools, sessionSettings, contribu
                           level: entry?.level === undefined ? undefined : String(entry.level),
                           inScope: entry?.inScope === undefined ? undefined : String(entry.inScope),
                           confirm: entry?.confirm === undefined ? undefined : entry.confirm ? 'yes' : 'no',
-                          inScopeConfirm:
-                            entry?.inScopeConfirm === undefined ? undefined : entry.inScopeConfirm ? 'yes' : 'no',
                         };
                       });
                   },

@@ -1028,19 +1028,6 @@ describe('1 级以上的人能批的审批（群里）', () => {
     expect(s.posts(OWNER_DM), '她的私聊不收').toEqual([]);
   });
 
-  it('带着来源私聊的对方的：「要什么人批」一行写够门槛的人或这个人', async () => {
-    const holder = { platform: 'onebot', userId: '30002' };
-    for (const [approver, line] of [
-      [1, '要什么人批：1 级以上，或来源私聊的对方 onebot:30002'],
-      ['owner', '要什么人批：owner，或来源私聊的对方 onebot:30002'],
-    ] as const) {
-      const s = await setup();
-      await s.say('帮我看看', inGroup(OWNER_QQ));
-      s.ask(GROUP, undefined, [OWNER_QQ], { holder, approver });
-      expect((await s.posted()).message.content.split('\n')[2]).toBe(line);
-    }
-  });
-
   it('判定里有要问的：原因之后一行写申请的项', async () => {
     const s = await setup();
     await s.say('帮我看看', inGroup(OWNER_QQ));

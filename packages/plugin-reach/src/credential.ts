@@ -220,7 +220,7 @@ function explain(
     case 'by-id-path':
       return `${subject}：这种写法按编号够到文件，判不出是哪个路径，换成真实路径`;
     case 'boundary-policy':
-      return `${subject}：${why(decision.reason, unsandboxed)}，越界策略是直接拒绝`;
+      return `${subject}：${why(decision.reason, unsandboxed)}，这个会话要人批时直接拒绝`;
   }
 }
 

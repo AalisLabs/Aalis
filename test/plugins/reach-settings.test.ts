@@ -24,7 +24,7 @@ import {
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 档位、越界策略与命令联网是触及插件的三项按会话设置：哪一层都没设时是工作区档、越界要问、联网按档位；凭据每次按会话此刻
+// 档位、免确认、要人批时与命令联网是触及插件的四项按会话设置：哪一层都没设时是工作区档、不免确认、要人批时问、联网按档位；凭据每次按会话此刻
 // 生效的值判，改了立即生效。子会话建立时照抄父会话此刻的值，之后固定：父会话改了不变，子会话里也改不了。/mode 列出档位，
 // 带档位时改敲它的那个会话自己这一层，门槛与值的认法由会话设置判。
 // ════════════════════════════════════════════════════════════
@@ -115,14 +115,15 @@ async function verdict(cred: ReachCredential, request: ReachRequest): Promise<st
   return v.allowed ? 'allow' : v.message;
 }
 
-describe('三项设置', () => {
-  it('登记成可按会话覆盖的项：档位在输入框旁，另两项在高级；哪一层都没设时是工作区档、越界要问、联网按档位', async () => {
+describe('四项设置', () => {
+  it('登记成可按会话覆盖的项：档位在输入框旁，免确认在常用，另两项在高级；哪一层都没设时是工作区档、不免确认、要人批时问、联网按档位', async () => {
     const { rowsOf, session } = await start();
     const rows = rowsOf({ sessionId: session });
     expect(
       Object.fromEntries(Object.entries(rows).map(([key, row]) => [key, [row.prominence, row.effective, row.source]])),
     ).toEqual({
       tier: ['composer', 'workspace', 'default'],
+      noConfirm: ['common', false, 'default'],
       onBoundary: ['advanced', 'ask', 'default'],
       commandNetwork: ['advanced', 'tier', 'default'],
     });
@@ -133,10 +134,15 @@ describe('三项设置', () => {
     expect(rowsOf({ sessionId: session }).tier?.field.options?.map(option => option.value)).toEqual([...ACCESS_TIERS]);
   });
 
-  it('群同样有这三项；子会话里不列（建立时照抄，之后固定）', async () => {
+  it('群同样有这四项；子会话里不列（建立时照抄，之后固定）', async () => {
     const { sm, rowsOf, session } = await start();
     const child = (await sm.createChildSession(session, {})).id;
-    expect(Object.keys(rowsOf({ sessionId: GROUP })).sort()).toEqual(['commandNetwork', 'onBoundary', 'tier']);
+    expect(Object.keys(rowsOf({ sessionId: GROUP })).sort()).toEqual([
+      'commandNetwork',
+      'noConfirm',
+      'onBoundary',
+      'tier',
+    ]);
     expect(rowsOf({ sessionId: child })).toEqual({});
   });
 
@@ -156,13 +162,22 @@ describe('三项设置', () => {
     expect(cred.exec).toBe('host');
   });
 
-  it('boundaryOf 回这个会话此刻生效的档位与越界策略：改了下一次读就是新的；会话没有出生平台时平台档按给的平台取', async () => {
+  it('boundaryOf 回这个会话此刻生效的档位与审批设置：改了下一次读就是新的；会话没有出生平台时平台档按给的平台取', async () => {
     const { svc, session, set } = await start();
-    expect(svc.boundaryOf(session, OWNER_TURN.platform)).toEqual({ tier: 'workspace', onBoundary: 'ask' });
+    expect(svc.boundaryOf(session, OWNER_TURN.platform)).toEqual({
+      tier: 'workspace',
+      onBoundary: 'ask',
+      noConfirm: false,
+    });
     await set('onBoundary', 'deny');
+    await set('noConfirm', true);
     await set('tier', 'readonly', { layer: { scope: 'platform', platform: 'zz-other' } });
-    expect(svc.boundaryOf(session, OWNER_TURN.platform)).toEqual({ tier: 'workspace', onBoundary: 'deny' });
-    expect(svc.boundaryOf(session, 'zz-other')).toEqual({ tier: 'readonly', onBoundary: 'deny' });
+    expect(svc.boundaryOf(session, OWNER_TURN.platform)).toEqual({
+      tier: 'workspace',
+      onBoundary: 'deny',
+      noConfirm: true,
+    });
+    expect(svc.boundaryOf(session, 'zz-other')).toEqual({ tier: 'readonly', onBoundary: 'deny', noConfirm: true });
   });
 
   it('会话没有出生平台时按这次调用的入口平台取平台档：凭据与 /mode 列出的都按它', async () => {
@@ -173,13 +188,13 @@ describe('三项设置', () => {
     expect(await run(OWNER_TURN, session, 'mode')).toContain('这个会话的档位：只读');
   });
 
-  it('越界策略：要问时回「要 owner 批准」，设成直接拒绝后回「越界策略是直接拒绝」', async () => {
+  it('要人批时：问时回「要 owner 批准」，设成直接拒绝后回「要人批时直接拒绝」', async () => {
     const { svc, session, set } = await start();
     const cred = await svc.forCall(ownerTurn(session));
     const outside = write(join(dirs.base, 'elsewhere', 'a.txt'));
     expect(await verdict(cred, outside)).toContain('要 owner 批准');
     await set('onBoundary', 'deny');
-    expect(await verdict(cred, outside)).toContain('越界策略是直接拒绝');
+    expect(await verdict(cred, outside)).toContain('要人批时直接拒绝');
   });
 
   it('命令联网：按档位时工作区档联网；设成关就不联网，只读档与隔离档设成开就联网', async () => {
@@ -234,7 +249,7 @@ describe('三项设置', () => {
     }
     const cred = await svc.forCall(ownerTurn(child));
     expect(await cred.allows('write', join(project, 'a.txt'))).toBe(false);
-    expect(await verdict(cred, write(join(dirs.base, 'elsewhere', 'a.txt')))).toContain('越界策略是直接拒绝');
+    expect(await verdict(cred, write(join(dirs.base, 'elsewhere', 'a.txt')))).toContain('要人批时直接拒绝');
     expect(await online(cred)).toBe(true);
   });
 });

@@ -203,11 +203,9 @@ const hunksOf = (patch: string): DiffHunk[] =>
     ? []
     : [{ lines: patch.split('\n').map(row => ({ op: OPS[row[0] as keyof typeof OPS], text: row.slice(1) })) }];
 
-/** 卡上「要什么人批」：几级以上或只有 owner；带着来源私聊的对方的，写他也能批 */
-function whoCanApprove({ approver, holder }: Approval): string {
-  const who = holder && sanitizeForCard(`${holder.platform}:${holder.userId}`);
-  if (approver === 'owner') return who ? tr('approverOwnerOrHolder', { holder: who }) : tr('approverOwner');
-  return who ? tr('approverLevelOrHolder', { level: approver, holder: who }) : tr('approverLevel', { level: approver });
+/** 卡上「要什么人批」：几级以上或只有 owner */
+function whoCanApprove({ approver }: Approval): string {
+  return approver === 'owner' ? tr('approverOwner') : tr('approverLevel', { level: approver });
 }
 
 function ApprovalCard({ approval }: { approval: Approval }) {

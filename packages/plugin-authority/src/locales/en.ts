@@ -11,7 +11,7 @@ export default defineLocale<Source>()({
     'A list of capability keys, * matches any characters (for example tool:<tool name>); a match is refused, owners included',
   configAuthorityOverridesLabel: 'Overrides of operation permission declarations',
   configAuthorityOverridesDescription:
-    "Keys are operation capability keys (for example tool:<tool name>); the level, inScope, confirm and inScopeConfirm written in a value replace the plugin's declaration, in every session",
+    "Keys are operation capability keys (for example tool:<tool name>); the level, inScope and confirm written in a value replace the plugin's declaration, in every session",
   configAuthorityGroupsLabel: 'Permission groups',
   configAuthorityGroupsDescription:
     'Group names to grant entries (tool: or command: followed by a name or wildcard, tool-group: followed by a tool group name); groups only add grants, global denials and bans still refuse first',
@@ -50,17 +50,14 @@ export default defineLocale<Source>()({
   normalLevel: 'Normal threshold',
   inScopeLevel: 'In-scope threshold',
   inScopeHint:
-    "Only for tools that have an in-scope threshold: used when the action is within scope (such as a file inside the session's folder in the isolated or workspace tier). An integer, or owner; leave it empty to follow the plugin's declaration",
+    "Only for tools that touch a scope: used when everything this call touches is within scope; without it the normal threshold applies. An integer, or owner; leave it empty to follow the plugin's declaration",
   confirmYes: 'Required',
   confirmNo: 'Not required',
   confirmHint:
-    "When required, a tool call needs approval from someone who meets its threshold and a command asks the sender in person; it applies to everyone in every session. Leave it empty to follow the plugin's declaration",
-  inScopeConfirm: 'In-scope confirmation',
-  inScopeConfirmHint:
-    "Only for tools that have an in-scope threshold: whether the call judged by the in-scope threshold needs confirmation; Confirmation above covers the out-of-scope call. Leave it empty to follow the plugin's declaration",
+    "Covers calls within scope and calls that touch no scope; out of scope always needs confirmation. When required, a tool call needs approval from someone who meets its threshold and a command asks the sender in person; it applies to everyone in every session. Leave it empty to follow the plugin's declaration",
   policySummary: '{level}{confirm, select, yes {; confirmation required} other {}}',
   policyRows:
-    'In scope {inScope}{inScopeConfirm, select, yes {, confirmation required} other {}}; out of scope {level}{confirm, select, yes {, confirmation required} other {}}',
+    'In scope {inScope}{confirm, select, yes {, confirmation required} other {}}; out of scope {level}, confirmation required',
   declared: "Plugin's declaration",
   effective: 'Effective',
   setOperationPolicy: 'Change threshold and confirmation',
@@ -142,7 +139,7 @@ export default defineLocale<Source>()({
   noCardReason:
     '{need}; the call must state a reason before an approval card can be raised. Call again like this (reason says why): {example}',
   operationsDescription:
-    "The threshold of each command, tool and setting, and whether it needs confirmation. Defaults follow the plugin's declaration (undeclared ones are owner only and need confirmation), and settings follow the threshold their field declares. Only a few kinds of tools that touch this computer or take from other sessions have an in-scope threshold, used when the action is within scope; otherwise the normal threshold applies. Lowering the normal threshold of a tool that touches this computer lets anyone at that level have her read and write files and run commands outside the scope; a session in the full access tier no longer asks for confirmation, so when others are in it only the thresholds stop them. Confirmation applies to everyone in every session. Which layer a setting is written to has its own fixed threshold, not adjusted here.",
+    "The threshold of each command, tool and setting, and whether it needs confirmation. Defaults follow the plugin's declaration (undeclared ones are owner only and need confirmation), and settings follow the threshold their field declares. Only a few kinds of tools that touch this computer or take from other sessions have an in-scope threshold: when every target is within scope it applies, and confirmation is asked only if declared; when any target is out of scope the normal threshold applies and confirmation is always asked, and going beyond the session's access tier on this computer or touching a protected location can only be approved by the owner. The scope follows the session's access tier and settings: the wider the tier, the more can be done in scope without asking, so when others are in the session only the in-scope thresholds stop them. Confirmation applies to everyone; a session with no confirmation turned on shows no cards, so those who meet the threshold go ahead and the rest are refused. Which layer a setting is written to has its own fixed threshold, not adjusted here.",
   operationsEmpty: 'No commands, tools or settings are registered',
   settingKind: 'Setting',
   ownerOnlyLevel: 'Owner only',

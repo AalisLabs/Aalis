@@ -11,7 +11,7 @@ import { answerOf, approvalApp, cardOf, closeApprovalApps } from '../fixtures/ap
 // - 执行守卫判这一轮的人（名单里每个人各自现查）：做得了照常执行；门槛不够的、声明了确认的都出一张够这次门槛的人能批的审批，判定要问的
 //   （碰本机）只有 owner 能批；批过的调用不换身份，它派生的（转后台的结束通知）也是；
 // - 取别的会话的东西（声明了 touches 的工具，处理函数经 approveFor 交这次要取的目标的判定）：处理函数之前不过守卫，守卫在
-//   approveFor 里判；全部在范围内按范围内门槛，否则按普通门槛，不够就出卡，范围外的都属于同一个主人时他本人也能批。
+//   approveFor 里判；全部在范围内按范围内门槛与声明的确认，否则按普通门槛、一律出卡。
 // 房间里发起的审批推到测试审批面的聊天窗口推送，窗口里的应答带上回复的人（`window.answer(who, …)`）；owner 的 WebUI 是一条在场的
 // 会话协议连接。
 // ════════════════════════════════════════════════════════════
@@ -31,12 +31,11 @@ const CONFIRM = 'zz_confirm_probe';
 const BG_CONFIRM = 'zz_bg_confirm_probe';
 const TAKE = 'zz_take_probe';
 const TAKE_PLAIN = 'zz_take_plain_probe';
-/** 声明了 touches 的：范围内门槛 1、普通门槛只有 owner 的，与 0 级、要确认的 */
+/** 声明了 touches 的：范围内门槛 1、普通门槛只有 owner */
 const TAKE_ONE = 'zz_take_one_probe';
-const TAKE_CONFIRM = 'zz_take_confirm_probe';
 /** 声明了 touches、可转后台的：普通门槛只有 owner，范围内门槛 0 */
 const TAKE_BG = 'zz_take_bg_probe';
-/** 声明了 touches、两行确认不同的：范围内 0 级不确认、范围外 2 级要确认的，与范围内 0 级要确认、范围外只有 owner 不确认的 */
+/** 声明了 touches 的：范围内 0 级不确认、范围外 2 级的，与范围内 0 级要确认、范围外只有 owner 的 */
 const TAKE_ROWS = 'zz_take_rows_probe';
 const TAKE_IN_CONFIRM = 'zz_take_in_confirm_probe';
 /** 声明了确认的两个探针的权限声明：0 级、要确认 */
@@ -87,14 +86,9 @@ async function setup(config: Record<string, unknown> = {}) {
   probe(TAKE, { policy: { level: 'owner', inScope: 0, confirm: false }, touches: READ }, take);
   probe(TAKE_PLAIN, { policy: { level: 1, confirm: false }, touches: READ }, take);
   probe(TAKE_ONE, { policy: { level: 'owner', inScope: 1, confirm: false }, touches: READ }, take);
-  probe(TAKE_CONFIRM, { policy: CONFIRMED, touches: READ }, take);
   probe(TAKE_BG, { policy: { level: 'owner', inScope: 0, confirm: false }, touches: READ, background: {} }, take);
-  probe(TAKE_ROWS, { policy: { level: 2, inScope: 0, confirm: true }, touches: READ }, take);
-  probe(
-    TAKE_IN_CONFIRM,
-    { policy: { level: 'owner', inScope: 0, inScopeConfirm: true, confirm: false }, touches: READ },
-    take,
-  );
+  probe(TAKE_ROWS, { policy: { level: 2, inScope: 0, confirm: false }, touches: READ }, take);
+  probe(TAKE_IN_CONFIRM, { policy: { level: 'owner', inScope: 0, confirm: true }, touches: READ }, take);
 
   // 结束通知：转到后台的调用结束时注入的宿主通知
   const notices: IncomingMessage[] = [];
@@ -217,14 +211,16 @@ describe('几个人同在的一轮：名单里每个人各自过，人人都过�
     expect(await result).toBe('taken');
   });
 
-  it('认主：几个人同轮取 0 级群友私聊里的东西按范围外门槛，不够就出卡、卡上带着他，他本人能批；只有他一人的一轮按范围内门槛直接取到', async () => {
+  it('认主：只有主人一人的一轮按范围内门槛直接取到；几个人同轮取在范围外，出卡要够普通门槛的人批，主人批不了', async () => {
     const s = await setup();
     s.setJudgments([{ ok: true, inRange: true, holder: L0 }]);
     expect(await s.call(L0, TAKE)).toBe('taken');
     const result = together(s, [L0, L1], TAKE);
     const card = await cardOf(s.window);
-    expect(card).toMatchObject({ approver: 'owner', holder: L0, origin: SEVERAL });
-    expect(s.window.answer(L0, card, 'approve')).toEqual({ ok: true });
+    expect(card).toMatchObject({ approver: 'owner', origin: SEVERAL });
+    expect(card).not.toHaveProperty('holder');
+    expect(s.window.answer(L0, card, 'approve')).toMatchObject({ ok: false, refusal: 'forbidden' });
+    await s.answerOnWebui(card, 'approve');
     expect(await result).toBe('taken');
   });
 });
@@ -257,7 +253,7 @@ describe('取别的会话的东西：声明了 touches 的工具经 approveFor �
     await vi.waitFor(() => expect(request()).toMatchObject({ type: 'request', rule: `tool:${TAKE_ONE} 的门槛是 1` }));
   });
 
-  it('范围内那一行的确认按 inScopeConfirm（缺省不要）：范围内 0 级、范围外 2 级要确认的工具，0 级群友在范围内直接取到，不出卡', async () => {
+  it('范围内没声明确认的不出卡：范围内 0 级、范围外 2 级的工具，0 级群友在范围内直接取到', async () => {
     const s = await setup();
     s.setJudgments([IN_RANGE]);
     expect(await s.call(L0, TAKE_ROWS)).toBe('taken');
@@ -265,20 +261,35 @@ describe('取别的会话的东西：声明了 touches 的工具经 approveFor �
     expect(s.window.requested).toEqual([]);
   });
 
-  it('范围外那一行的确认按 confirm：同一个工具在范围外，2 级的人调也出确认卡，按范围外门槛（2）批', async () => {
+  it('范围外一律要确认：同一个工具在范围外，够 2 级的人调也出卡，按范围外门槛（2）批；审计写明在范围外', async () => {
     const s = await setup();
     const L2 = { platform: 'onebot', userId: '30003' };
     s.host.authority.use.setUserLevel(L2, 2);
-    s.setJudgments([OUT_OF_RANGE]);
+    s.setJudgments([IN_RANGE, OUT_OF_RANGE]);
     const result = s.call(L2, TAKE_ROWS);
     const card = await cardOf(s.window);
     expect(card).toMatchObject({ approver: 2, origin: { actor: L2 } });
     expect(s.window.answer(L1, card, 'approve')).toMatchObject({ ok: false, refusal: 'forbidden' });
     expect(s.window.answer(L2, card, 'approve')).toEqual({ ok: true });
     expect(await result).toBe('taken');
+    const request = () => JSON.parse(readFileSync(join(s.state, 'audit', 'approvals.jsonl'), 'utf8').split('\n')[0]);
+    await vi.waitFor(() =>
+      expect(request()).toMatchObject({ type: 'request', rule: `tool:${TAKE_ROWS} 这次在范围外，范围外一律要确认` }),
+    );
   });
 
-  it('声明了范围内要确认的：在范围内也出卡，按范围内门槛（0）谁都能批；审计写明是范围内那一行要确认', async () => {
+  it('owner 取范围外的也出卡：只有 owner 能批，批了才取', async () => {
+    const s = await setup();
+    s.setJudgments([OUT_OF_RANGE]);
+    const result = s.call(OWNER_QQ, TAKE);
+    await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(1));
+    expect(s.webuiCards()[0]).toMatchObject({ approver: 'owner', origin: { actor: OWNER_QQ } });
+    expect(s.seen.map(ctx => ctx.people)).toEqual([[OWNER_QQ]]);
+    await s.answerOnWebui(s.webuiCards()[0], 'approve');
+    expect(await result).toBe('taken');
+  });
+
+  it('声明了确认的管范围内：在范围内也出卡，按范围内门槛（0）谁都能批；审计写明声明要确认', async () => {
     const s = await setup();
     s.setJudgments([IN_RANGE]);
     const result = s.call(L0, TAKE_IN_CONFIRM);
@@ -288,12 +299,12 @@ describe('取别的会话的东西：声明了 touches 的工具经 approveFor �
     expect(await result).toBe('taken');
     const request = () => JSON.parse(readFileSync(join(s.state, 'audit', 'approvals.jsonl'), 'utf8').split('\n')[0]);
     await vi.waitFor(() =>
-      expect(request()).toMatchObject({ type: 'request', rule: `tool:${TAKE_IN_CONFIRM} 声明范围内要确认` }),
+      expect(request()).toMatchObject({ type: 'request', rule: `tool:${TAKE_IN_CONFIRM} 声明要确认` }),
     );
   });
 
-  it('owner 的覆盖能单改范围内那一行的确认：authorityOverrides 写 inScopeConfirm 后，范围内也出卡，审计写明是覆盖', async () => {
-    const s = await setup({ authorityOverrides: { [`tool:${TAKE_ROWS}`]: { inScopeConfirm: true } } });
+  it('owner 的覆盖改 confirm 管的也是范围内：authorityOverrides 写 confirm 后，范围内也出卡，审计写明是覆盖', async () => {
+    const s = await setup({ authorityOverrides: { [`tool:${TAKE_ROWS}`]: { confirm: true } } });
     s.setJudgments([IN_RANGE]);
     const result = s.call(L0, TAKE_ROWS);
     const card = await cardOf(s.window);
@@ -302,10 +313,7 @@ describe('取别的会话的东西：声明了 touches 的工具经 approveFor �
     expect(await result).toBe('taken');
     const request = () => JSON.parse(readFileSync(join(s.state, 'audit', 'approvals.jsonl'), 'utf8').split('\n')[0]);
     await vi.waitFor(() =>
-      expect(request()).toMatchObject({
-        type: 'request',
-        rule: `authorityOverrides 把 tool:${TAKE_ROWS} 的范围内那一行设为要确认`,
-      }),
+      expect(request()).toMatchObject({ type: 'request', rule: `authorityOverrides 把 tool:${TAKE_ROWS} 设为要确认` }),
     );
   });
 
@@ -314,22 +322,13 @@ describe('取别的会话的东西：声明了 touches 的工具经 approveFor �
     expect(withinScope([], held)).toBe(false);
   });
 
-  it('主人按平台与账号认：账号相同、平台不同的不是主人', async () => {
+  it('主人按平台与账号认：账号相同、平台不同的不是主人，按范围外出卡，卡上不带主人', async () => {
     const s = await setup();
     s.setJudgments([heldBy({ platform: 'zz-other', userId: L0.userId })]);
     const result = s.call(L0, TAKE);
     await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(1));
-    expect(s.webuiCards()[0]).toMatchObject({ approver: 'owner', holder: { platform: 'zz-other', userId: L0.userId } });
-    await s.answerOnWebui(s.webuiCards()[0], 'deny');
-    await result;
-  });
-
-  it('能批的主人也按平台与账号认：别的平台上同账号的人批不了', async () => {
-    const s = await setup();
-    s.setJudgments([heldBy({ platform: 'zz-other', userId: PEER.userId })]);
-    const result = s.call(L0, TAKE);
-    await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(1));
-    expect(s.window.answer(PEER, s.webuiCards()[0], 'approve')).toMatchObject({ ok: false, refusal: 'forbidden' });
+    expect(s.webuiCards()[0]).toMatchObject({ approver: 'owner' });
+    expect(s.webuiCards()[0]).not.toHaveProperty('holder');
     await s.answerOnWebui(s.webuiCards()[0], 'deny');
     await result;
   });
@@ -341,17 +340,6 @@ describe('取别的会话的东西：声明了 touches 的工具经 approveFor �
     await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(1));
     expect(s.webuiCards()[0]).toMatchObject({ approver: 'owner', reason: '<原因>' });
     await s.answerOnWebui(s.webuiCards()[0], 'approve');
-    expect(await result).toBe('taken');
-  });
-
-  it('声明了确认的：范围外的都属于同一个主人也不带他，按这次的门槛（0 级）谁都能批', async () => {
-    const s = await setup();
-    s.setJudgments([heldBy(PEER)]);
-    const result = s.call(L0, TAKE_CONFIRM);
-    const card = await cardOf(s.window);
-    expect(card).toMatchObject({ approver: 0 });
-    expect(card).not.toHaveProperty('holder');
-    expect(s.window.answer(L0, card, 'approve')).toEqual({ ok: true });
     expect(await result).toBe('taken');
   });
 
@@ -367,7 +355,7 @@ describe('取别的会话的东西：声明了 touches 的工具经 approveFor �
     expect(await result).toBe('taken');
   });
 
-  it('owner 自己的一轮里判定要问的也出卡；没有要问的、门槛够的不出卡', async () => {
+  it('owner 自己的一轮里判定要问的也出卡；全部在范围内、门槛够的不出卡', async () => {
     const s = await setup();
     s.setJudgments([{ ok: true, inRange: false, ask: '<写落点>' }]);
     const asked = s.call(OWNER_QQ, TAKE);
@@ -375,7 +363,7 @@ describe('取别的会话的东西：声明了 touches 的工具经 approveFor �
     expect(s.webuiCards()[0]).toMatchObject({ approver: 'owner', asks: ['<写落点>'] });
     await s.answerOnWebui(s.webuiCards()[0], 'deny');
     expect(await asked).toMatch(/^refused: /);
-    s.setJudgments([{ ok: true, inRange: false }]);
+    s.setJudgments([IN_RANGE]);
     expect(await s.call(OWNER_QQ, TAKE)).toBe('taken');
   });
 
@@ -389,7 +377,7 @@ describe('取别的会话的东西：声明了 touches 的工具经 approveFor �
     expect(await result).toBe('taken');
   });
 
-  it('有范围外的按普通门槛出卡（处理函数之前不过守卫）；范围外的都属于同一个主人时卡上带着他，他本人能批', async () => {
+  it('有范围外的按普通门槛出卡（处理函数之前不过守卫）；卡上不带主人，主人批不了', async () => {
     const s = await setup();
     s.setJudgments([IN_RANGE, heldBy(PEER), heldBy(PEER, false)]);
     const result = s.call(L0, TAKE);
@@ -398,43 +386,11 @@ describe('取别的会话的东西：声明了 touches 的工具经 approveFor �
       s.seen.map(ctx => ctx.people),
       '处理函数已经开始',
     ).toEqual([[L0]]);
-    expect(card).toMatchObject({ approver: 'owner', holder: PEER, origin: { actor: L0 } });
-    expect(s.window.answer(PEER, card, 'approve')).toEqual({ ok: true });
+    expect(card).toMatchObject({ approver: 'owner', origin: { actor: L0 } });
+    expect(card).not.toHaveProperty('holder');
+    expect(s.window.answer(PEER, card, 'approve')).toMatchObject({ ok: false, refusal: 'forbidden' });
+    await s.answerOnWebui(card, 'approve');
     expect(await result).toBe('taken');
-  });
-
-  it('范围外的属于几个不同的主人、或夹着没主人的：卡上不带主人，主人批不了', async () => {
-    const s = await setup();
-    for (const [n, judgments] of [
-      [1, [heldBy(PEER), heldBy(L1)]],
-      [2, [heldBy(PEER), OUT_OF_RANGE]],
-    ] as const) {
-      s.setJudgments(judgments);
-      const result = s.call(L0, TAKE);
-      await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(n));
-      const card = s.webuiCards()[n - 1];
-      expect(card).not.toHaveProperty('holder');
-      expect(s.window.answer(PEER, card, 'approve')).toMatchObject({ ok: false, refusal: 'forbidden' });
-      await s.answerOnWebui(card, 'deny');
-      expect(await result).toMatch(/^refused: /);
-    }
-  });
-
-  it('主人是 owner 的不另带（owner 本来就能批）；owner 取范围外的直接取到', async () => {
-    const s = await setup();
-    for (const [n, holder] of [
-      [1, 'owner'],
-      [2, OWNER_QQ],
-    ] as const) {
-      s.setJudgments([heldBy(holder)]);
-      const result = s.call(L0, TAKE);
-      await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(n));
-      expect(s.webuiCards()[n - 1]).not.toHaveProperty('holder');
-      await s.answerOnWebui(s.webuiCards()[n - 1], 'deny');
-      await result;
-    }
-    s.setJudgments([OUT_OF_RANGE, heldBy(PEER)]);
-    expect(await s.call(OWNER_QQ, TAKE)).toBe('taken');
   });
 
   it('有拒的（判不出来历）按第一个拒的原因拒，不出卡，群窗口与 WebUI 都收不到', async () => {

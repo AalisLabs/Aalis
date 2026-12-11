@@ -116,7 +116,7 @@ export function reachOf(overrides: Partial<ReachInput> = {}): Reach {
   });
 }
 
-/** 判定写成一个短码，表驱动的用例按它比对：allow、ask:<原因>、refuse:<原因>（越界策略为拒）、deny:<规则> */
+/** 判定写成一个短码，表驱动的用例按它比对：allow、ask:<原因>、refuse:<原因>（要人批时直接拒绝）、deny:<规则> */
 export function codeOf(decision: ReachDecision): string {
   if (decision.verdict === 'allow') return 'allow';
   if (decision.verdict === 'ask') return `ask:${reasonCode(decision.reason)}`;
@@ -151,18 +151,18 @@ export function fullCredential(): ReachCredential {
 }
 
 /**
- * 放行一切的触及服务替身：凭据照真的一样把每个目标交给 approveFor，判定都是不在范围内、不用问（执行守卫照常按普通门槛与确认
- * 判）；档位报工作区档、越界要问。只关心工具自身行为、不关心判定的用例拿它
+ * 放行一切的触及服务替身：凭据照真的一样把每个目标交给 approveFor，判定都在范围内、不用问（执行守卫照常按范围内门槛与确认
+ * 判）；档位报工作区档、要人批时问、不免确认。只关心工具自身行为、不关心判定的用例拿它
  */
 export const passingReach = {
   forCall: async () =>
     ({
       require: async (requests, approve) => {
         if (!approve) return { allowed: true };
-        const verdict = await approve(requests.map(() => ({ ok: true, inRange: false })));
+        const verdict = await approve(requests.map(() => ({ ok: true, inRange: true })));
         return verdict.ok ? { allowed: true } : { allowed: false, message: toSource(verdict.reason) };
       },
     }) as Pick<ReachCredential, 'require'> as ReachCredential,
-  boundaryOf: () => ({ tier: 'workspace', onBoundary: 'ask' }),
+  boundaryOf: () => ({ tier: 'workspace', onBoundary: 'ask', noConfirm: false }),
   shareReadRoot: () => () => {},
 } as Pick<ReachService, 'forCall' | 'boundaryOf' | 'shareReadRoot'> as ReachService;

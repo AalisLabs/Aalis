@@ -13,7 +13,7 @@ const SOURCE = {
   configDeniedCapabilitiesDescription: '能力键的列表，* 通配任意字符（如 tool:<工具名>）；命中即拒，对 owner 也生效',
   configAuthorityOverridesLabel: '操作的权限声明覆盖',
   configAuthorityOverridesDescription:
-    '键是操作的能力键（如 tool:<工具名>），值里写了的 level、inScope、confirm、inScopeConfirm 代替插件的声明，对所有会话生效',
+    '键是操作的能力键（如 tool:<工具名>），值里写了的 level、inScope、confirm 代替插件的声明，对所有会话生效',
   configAuthorityGroupsLabel: '权限组',
   configAuthorityGroupsDescription:
     '组名对放行条目（tool:、command: 后接名字或通配，tool-group: 后接工具分组名）；只加放行，全局禁用与封禁照旧先拒',
@@ -49,17 +49,13 @@ const SOURCE = {
   thresholdHint: '整数，或 owner（只有 owner）；留空即按插件的声明',
   normalLevel: '普通门槛',
   inScopeLevel: '范围内门槛',
-  inScopeHint:
-    '只对有范围内门槛的工具有用：动作在范围内（如隔离档与工作区档的会话里文件在会话的文件夹内）时用它。整数，或 owner；留空即按插件的声明',
+  inScopeHint: '只对碰范围的工具有用：这次碰的全部在范围内时用它，没写的按普通门槛。整数，或 owner；留空即按插件的声明',
   confirmYes: '要',
   confirmNo: '不要',
-  confirmHint: '要确认时，工具的调用由够门槛的人批，指令要问发出者本人；不分人，对所有会话生效。留空即按插件的声明',
-  inScopeConfirm: '范围内要确认',
-  inScopeConfirmHint:
-    '只对有范围内门槛的工具有用：按范围内门槛判的那一次要不要确认；上面的「确认」管范围外的那一次。留空即按插件的声明',
+  confirmHint:
+    '管范围内与不碰范围的那一次，范围外一律要确认。要确认时，工具的调用由够门槛的人批，指令要问发出者本人；不分人，对所有会话生效。留空即按插件的声明',
   policySummary: '{level}{confirm, select, yes {；要确认} other {}}',
-  policyRows:
-    '范围内 {inScope}{inScopeConfirm, select, yes {，要确认} other {}}；范围外 {level}{confirm, select, yes {，要确认} other {}}',
+  policyRows: '范围内 {inScope}{confirm, select, yes {，要确认} other {}}；范围外 {level}，要确认',
   declared: '插件的声明',
   effective: '生效',
   setOperationPolicy: '改门槛与确认',
@@ -133,10 +129,10 @@ const SOURCE = {
   approvalsAbsent: '{need}；审批服务不在（由 @aalis/plugin-session-server 提供），出不了审批卡',
   needsConfirm: '{capability} 要确认',
   noCardAutonomous: '{need}；这一轮不是人亲手发起的，出不了审批卡',
-  noCardBoundary: '{need}；这个会话的越界策略是直接拒绝',
+  noCardBoundary: '{need}；这个会话要人批时直接拒绝',
   noCardReason: '{need}；调用里要写原因才能出审批卡，照这个写法再调一次（reason 写为什么要这样做）：{example}',
   operationsDescription:
-    '每个指令、工具与设置项的门槛与要不要确认。默认按插件的声明（没写声明的只有 owner、要确认），设置项按字段声明的门槛。范围内门槛只有几类碰本机或取别的会话的工具有，动作在范围内时用它，其余时候按普通门槛。把碰本机的工具的普通门槛调低，够这个等级的人就能让她在范围外读写文件、跑命令；会话设成全权档时不再问确认，会话里有别人的话，挡他们的只剩门槛。确认不分人，对所有会话生效。设置写到哪一层另有固定门槛，不在这里调。',
+    '每个指令、工具与设置项的门槛与要不要确认。默认按插件的声明（没写声明的只有 owner、要确认），设置项按字段声明的门槛。范围内门槛只有几类碰本机或取别的会话的工具有：动作都在范围内时按它，声明了要确认的才问；有在范围外的按普通门槛，一律要确认，碰本机越出档位与碰受保护的位置只有 owner 能批。范围随会话的档位与设置走：档位越宽，范围内不问就能做的越多，会话里有别人的话，挡他们的只有范围内门槛。确认不分人；会话开了免确认时不出卡，够门槛的直接做，不够的直接拒。设置写到哪一层另有固定门槛，不在这里调。',
   operationsEmpty: '没有登记的指令、工具或设置项',
   settingKind: '设置项',
   ownerOnlyLevel: '只有 owner',

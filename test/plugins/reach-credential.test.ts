@@ -137,7 +137,7 @@ describe('回给模型的话按原因写，不带档位名', () => {
     return verdict.allowed ? 'allowed' : verdict.message;
   };
 
-  it('范围外读、范围外写、沙箱外执行、默认不联网、只有写要批的、读写都要批的、环境变量、越界策略为拒', async () => {
+  it('范围外读、范围外写、沙箱外执行、默认不联网、只有写要批的、读写都要批的、环境变量、要人批时直接拒绝', async () => {
     expect([
       await message('isolated', { effect: 'read', path: '/u/elsewhere/x' }),
       await message('workspace', { effect: 'write', path: '/u/elsewhere/x' }),
@@ -157,7 +157,7 @@ describe('回给模型的话按原因写，不带档位名', () => {
       '写 /u/.aalis/aalis.config.yaml：改要批的位置（会被自动执行或生效的，或你列进来的），要 owner 批准，这里没有可用的审批',
       '读 /u/.ssh/id_ed25519：读写都要批的位置（密钥、凭据、私人数据，或你列进来的），要 owner 批准，这里没有可用的审批',
       '读环境变量：读写都要批的位置（密钥、凭据、私人数据，或你列进来的），要 owner 批准，这里没有可用的审批',
-      '读 /u/elsewhere/x：不在这个会话可读的范围里，越界策略是直接拒绝',
+      '读 /u/elsewhere/x：不在这个会话可读的范围里，这个会话要人批时直接拒绝',
     ]);
   });
 
@@ -184,7 +184,7 @@ describe('没有可用的沙箱', () => {
     issueCredential(() => reachOf({ ...PROJECT, onBoundary }), { ...deps, noSandbox: () => REASON });
   const HOST: ReachRequest = { effect: 'exec', host: true };
 
-  it('在沙箱外执行：卡上、没有审批时与越界策略为拒时的回话写明没有可用的沙箱与原因，要在本机直接执行', async () => {
+  it('在沙箱外执行：卡上、没有审批时与要人批时直接拒绝时的回话写明没有可用的沙箱与原因，要在本机直接执行', async () => {
     const judged: Judgment[][] = [];
     const approve = async (judgments: readonly Judgment[]) => {
       judged.push([...judgments]);
@@ -200,7 +200,7 @@ describe('没有可用的沙箱', () => {
     });
     expect(await unsandboxed('deny').require([HOST])).toEqual({
       allowed: false,
-      message: '在沙箱外执行命令：没有可用的沙箱（zz-没有沙箱），要在本机直接执行，越界策略是直接拒绝',
+      message: '在沙箱外执行命令：没有可用的沙箱（zz-没有沙箱），要在本机直接执行，这个会话要人批时直接拒绝',
     });
   });
 
@@ -297,7 +297,7 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
     const denied = issue('isolated', { onBoundary: 'deny' }).credential;
     expect(await denied.require([READ, { effect: 'read', path: OUT }], g.approve)).toEqual({
       allowed: false,
-      message: `读 ${OUT}：不在这个会话可读的范围里，越界策略是直接拒绝`,
+      message: `读 ${OUT}：不在这个会话可读的范围里，这个会话要人批时直接拒绝`,
     });
     expect(g.judged).toEqual([]);
     const refusing = guard({ ok: false, reason: '<守卫的原因>' });

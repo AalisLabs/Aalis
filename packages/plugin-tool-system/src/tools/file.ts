@@ -557,7 +557,7 @@ async function collectFiles(
   return out;
 }
 
-/** 读写本机：范围内 0 级起可用，范围外只限 owner；在不在范围内由判定给，要问的由守卫出卡。不声明确认：问不问只看档位与判定 */
+/** 读写本机：范围内 0 级起可用、不问，范围外只限 owner、一律要确认；在不在范围内由判定给，要问的由守卫出卡 */
 const LOCAL_POLICY = { level: 'owner', inScope: 0, confirm: false } as const;
 
 const PATH_HINT = '绝对路径，或相对当前目录的路径';

@@ -196,7 +196,7 @@ describe('放大开销或跨会话生效的：只有 owner、要确认', () => {
     }
   });
 
-  it('定时任务的建、删、停、启：范围内 0 级，范围外只有 owner、要确认（建任务按目标会话判，删、停、启按任务的主人判）', async () => {
+  it('定时任务的建、删、停、启：范围内 0 级、不确认，范围外只有 owner（建任务按目标会话判，删、停、启按任务的主人判）', async () => {
     const found = pick(await policiesOf(scheduler), [
       'scheduler_create_job',
       'scheduler_remove_job',
@@ -204,7 +204,7 @@ describe('放大开销或跨会话生效的：只有 owner、要确认', () => {
       'scheduler_resume_job',
     ]);
     for (const [name, policy] of Object.entries(found)) {
-      expect(policy, name).toEqual({ level: 'owner', inScope: 0, confirm: true });
+      expect(policy, name).toEqual({ level: 'owner', inScope: 0, confirm: false });
     }
   });
 
@@ -227,9 +227,9 @@ describe('放大开销或跨会话生效的：只有 owner、要确认', () => {
 });
 
 describe('取别的会话的工具：普通门槛只有 owner，范围内门槛照原先的门槛', () => {
-  it('会话之间传话：读范围内的 1 级、不确认，范围外只有 owner、要确认（对方那一轮的回复交回本会话，等于读）', async () => {
+  it('会话之间传话：读范围内的 1 级、不确认，范围外只有 owner（对方那一轮的回复交回本会话，等于读）', async () => {
     expect(pick(await policiesOf(subagent), ['session_send'])).toEqual({
-      session_send: { level: 'owner', inScope: 1, confirm: true },
+      session_send: { level: 'owner', inScope: 1, confirm: false },
     });
   });
 
@@ -388,11 +388,11 @@ describe('onebot 按群号或 QQ 号对一个窗口做事、查资料的：本�
     'onebot_download_group_file',
   ];
 
-  it('群管范围内 0 级、范围外 2 级要确认；发删群公告范围内 0、范围外 1；群打卡、戳一戳、发合并转发、撤回自己与查资料的两行都是 0 级', async () => {
+  it('群管范围内 0 级、范围外 2 级；发删群公告范围内 0、范围外 1；群打卡、戳一戳、发合并转发、撤回自己与查资料的两行都是 0 级；都不声明确认', async () => {
     const onebot = await policiesOf(toolOnebot, {}, onebotOnline);
     const expected = (names: string[], policy: object) => names.map(name => [name, policy]);
     expect([...ADMIN, ...NOTICE, ...OPERATE, ...READ].map(name => [name, onebot.get(name)])).toEqual([
-      ...expected(ADMIN, { level: 2, inScope: 0, confirm: true }),
+      ...expected(ADMIN, { level: 2, inScope: 0, confirm: false }),
       ...expected(NOTICE, { level: 1, inScope: 0, confirm: false }),
       ...expected([...OPERATE, ...READ], { level: 0, inScope: 0, confirm: false }),
     ]);

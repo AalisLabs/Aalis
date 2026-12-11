@@ -175,9 +175,9 @@ async function approveWindow(
   if (!verdict.ok) throw new Error(toSource(verdict.reason));
 }
 
-/** 群管：对这个会话所在的群 0 级；对别的群 2 级、要确认 */
+/** 群管：对这个会话所在的群 0 级；对别的群 2 级（范围外一律要确认） */
 const GROUP_ADMIN = {
-  policy: { level: 2, inScope: 0, confirm: true },
+  policy: { level: 2, inScope: 0, confirm: false },
   touches: ['session:operate'],
 } satisfies Pick<RegisteredTool, 'policy' | 'touches'>;
 

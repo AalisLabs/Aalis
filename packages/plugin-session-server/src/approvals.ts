@@ -159,7 +159,7 @@ function hashOf(req: ApprovalRequest): string {
 const REASONS: Record<Exclude<ApprovalSource, 'answer'>, [reason: string, again: string]> = {
   absent: ['没人在场，没有人能批准', '有能批的人在场时可以再申请；不要换别的办法绕过，先说明需要批准什么'],
   timeout: [`等了 ${APPROVAL_WAIT_MS / 1000} 秒没有人应答`, '可以再申请；不要换别的办法绕过'],
-  'settings-changed': ['这个会话的档位或越界策略变了，这张卡已撤掉', '可以按新的设置再申请'],
+  'settings-changed': ['这个会话的档位或审批设置变了，这张卡已撤掉', '可以按新的设置再申请'],
   'turn-ended': ['发起它的回合已结束', '可以在新的一轮里再申请'],
   shutdown: ['审批服务已停止', '服务恢复后可以再申请'],
 };
@@ -419,7 +419,6 @@ export function createApprovals(deps: ApprovalDeps) {
       tool: req.tool,
       facts: pending.facts,
       approver: req.approver,
-      ...(req.holder && { holder: req.holder }),
       reason: req.reason,
       ...(req.asks && { asks: req.asks }),
       options: turnable(req) ? ['approve', 'approve-turn', 'deny'] : ['approve', 'deny'],
@@ -468,7 +467,7 @@ export function createApprovals(deps: ApprovalDeps) {
         resolve,
         delivered: new Set(),
       };
-      const { sessionId, turnId, callId, people, tool, rule, approver, holder, reason, stale } = req;
+      const { sessionId, turnId, callId, people, tool, rule, approver, reason, stale } = req;
       audit({
         type: 'request',
         id: pending.id,
@@ -483,7 +482,6 @@ export function createApprovals(deps: ApprovalDeps) {
         contentHash: pending.contentHash,
         rule,
         approver,
-        ...(holder && { holder }),
         reason,
       });
       const settled = arrival(pending);

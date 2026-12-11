@@ -3,11 +3,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type Approval, type ApprovalSurface, approvals } from '../../packages/api-approval/src/index.js';
-import { authority, originTurnOf } from '../../packages/api-authority/src/index.js';
+import { authority, type Judgment, originTurnOf } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { hostConfig } from '../../packages/api-host-config/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { type AccessTier, type BoundaryPolicy, reach } from '../../packages/api-reach/src/index.js';
+import {
+  type AccessTier,
+  type BoundaryPolicy,
+  reach,
+  type SessionBoundary,
+} from '../../packages/api-reach/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
@@ -31,9 +36,9 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 
 // ════════════════════════════════════════════════════════════
 // 要人批的工具调用 → 执行守卫 → 审批，整条接线：真实的工具注册表、权限插件与会话服务，一个 WebUI 审批面上有一条在场的
-// owner 连接。守卫按次序判：硬禁与封禁拒；门槛不够或要确认（全权档不问确认）的出卡；出卡要这一轮是人亲手发起的、
-// 越界策略是问、调用里写了原因、审批服务在。能批的人：判定要问的只有 owner，否则够这次门槛的人。
-// 上下文按 agent 工具循环的填法构造；房间是会话表里预置的记录；档位与越界策略由触及的替身给。
+// owner 连接。守卫按次序判：硬禁与封禁拒；门槛不够或要确认的出卡（会话开了免确认时够门槛的直接做、不够的直接拒）；出卡要
+// 这一轮是人亲手发起的、要人批时是问、调用里写了原因、审批服务在。能批的人：判定要问的只有 owner，否则够这次门槛的人。
+// 上下文按 agent 工具循环的填法构造；房间是会话表里预置的记录；档位与审批设置由触及的替身给。
 // ════════════════════════════════════════════════════════════
 
 const OWNER = { platform: 'webui', userId: 'console' };
@@ -55,7 +60,7 @@ const ARGS = { command: 'rm -rf build', _approval: { reason: REASON } };
 
 /** 守卫回给模型的话（见 plugin-authority 的 texts.ts） */
 const NOT_HAND = '这一轮不是人亲手发起的，出不了审批卡';
-const BOUNDARY_DENY = '这个会话的越界策略是直接拒绝';
+const BOUNDARY_DENY = '这个会话要人批时直接拒绝';
 const NO_REASON = '调用里要写原因才能出审批卡';
 
 const apps: App[] = [];
@@ -82,10 +87,12 @@ interface Setup {
   level?: number;
   /** 探针声明的确认，缺省要确认 */
   confirm?: boolean;
-  /** 触及的替身给的档位与越界策略；不给时没有触及服务 */
-  boundary?: { tier: AccessTier; onBoundary: BoundaryPolicy };
+  /** 触及的替身给的档位与审批设置；不给时没有触及服务 */
+  boundary?: SessionBoundary;
   /** 探针声明为起命令的工具（收出沙箱的申请） */
   sandboxed?: true;
+  /** 给了时探针声明碰本机的写，处理函数先经 approveFor 交这些判定，没放行回 refused */
+  judgments?: readonly Judgment[];
 }
 
 async function setup({
@@ -95,6 +102,7 @@ async function setup({
   confirm = true,
   boundary,
   sandboxed,
+  judgments,
 }: Setup = {}) {
   const { app } = hostedApp({ owners: [OWNER_QQ], ...appConfig });
   apps.push(app);
@@ -133,6 +141,7 @@ async function setup({
   host.tools.use.register({
     policy: { level, confirm },
     ...(sandboxed && { sandboxed }),
+    ...(judgments && { touches: ['local:write'] }),
     // 卡上的事实按声明的展示种类取：探针把 command 声明成命令
     display: { kind: 'command', fields: { command: 'command' } },
     definition: {
@@ -143,7 +152,11 @@ async function setup({
         parameters: { type: 'object', properties: { command: { type: 'string' } } },
       },
     },
-    handler: async args => {
+    handler: async (args, ctx) => {
+      if (judgments) {
+        const verdict = await ctx.approveFor(judgments);
+        if (!verdict.ok) return `refused: ${String(verdict.reason)}`;
+      }
       received.push(args);
       return 'ran';
     },
@@ -510,11 +523,15 @@ describe('出不了卡：直接拒，不推给任何面，不进审批服务', (
     expect(s.runs()).toBe(0);
   });
 
-  it('越界策略是直接拒绝：要确认的与门槛不够的都拒，不出卡；几个人同在的一轮也一样', async () => {
-    const confirmCase = await setup({ boundary: { tier: 'workspace', onBoundary: 'deny' } });
+  it('要人批时直接拒绝：要确认的与门槛不够的都拒，不出卡；几个人同在的一轮也一样', async () => {
+    const confirmCase = await setup({ boundary: { tier: 'workspace', onBoundary: 'deny', noConfirm: false } });
     expect((await confirmCase.call(hand(MINE, OWNER)).result).content).toContain(BOUNDARY_DENY);
     expect((await confirmCase.call(several(ROOM, [OWNER_QQ, MEMBER_QQ])).result).content).toContain(BOUNDARY_DENY);
-    const levelCase = await setup({ level: 1, confirm: false, boundary: { tier: 'workspace', onBoundary: 'deny' } });
+    const levelCase = await setup({
+      level: 1,
+      confirm: false,
+      boundary: { tier: 'workspace', onBoundary: 'deny', noConfirm: false },
+    });
     expect((await levelCase.call(hand(ROOM, MEMBER_QQ)).result).content).toContain(BOUNDARY_DENY);
     expect((await levelCase.call(several(ROOM, [OWNER_QQ, MEMBER_QQ])).result).content).toContain(BOUNDARY_DENY);
     expect([...confirmCase.pushed(), ...levelCase.pushed()]).toEqual([]);
@@ -543,35 +560,68 @@ describe('出不了卡：直接拒，不推给任何面，不进审批服务', (
   });
 });
 
-describe('全权档不问确认，门槛照旧', () => {
-  it('要确认的工具在全权档直接执行，不写原因也行', async () => {
-    const s = await setup({ boundary: { tier: 'full', onBoundary: 'ask' } });
+describe('免确认：够门槛的直接做，不够门槛的直接拒、不出卡；全机档不免确认', () => {
+  it('开了免确认：要确认的工具直接执行，不写原因也行', async () => {
+    const s = await setup({ boundary: { tier: 'workspace', onBoundary: 'ask', noConfirm: true } });
     expect((await s.call(hand(ROOM, MEMBER_QQ), undefined, { command: 'ls' }).result).content).toBe('ran');
     expect(s.pushed()).toEqual([]);
   });
 
-  it('门槛不够的在全权档照样出卡，够门槛的人能批（要确认的也不再只限 owner）', async () => {
-    const s = await setup({ level: 1, boundary: { tier: 'full', onBoundary: 'ask' } });
-    const { result } = s.call(hand(ROOM, MEMBER_QQ));
-    expect(await s.card()).toMatchObject({ approver: 1 });
-    await s.answer(s.pushed()[0], 'approve');
-    expect((await result).content).toBe('ran');
+  it('开了免确认：门槛不够的直接拒，不出卡，回话写明要几级', async () => {
+    const s = await setup({
+      level: 1,
+      confirm: false,
+      boundary: { tier: 'workspace', onBoundary: 'ask', noConfirm: true },
+    });
+    const out = (await s.call(hand(ROOM, MEMBER_QQ)).result).content;
+    expect(out).toContain('1');
+    expect(out).not.toBe('ran');
+    expect(s.pushed()).toEqual([]);
+    expect(s.runs()).toBe(0);
   });
 
-  it('没有触及服务时按不是全权：确认照问', async () => {
+  it('要人批时是直接拒绝的，免确认不放行：要确认的照样拒', async () => {
+    const s = await setup({ boundary: { tier: 'workspace', onBoundary: 'deny', noConfirm: true } });
+    expect((await s.call(hand(MINE, OWNER)).result).content).toContain(BOUNDARY_DENY);
+    expect(s.runs()).toBe(0);
+  });
+
+  it('开了免确认：判定要问的（越出档位、碰受保护的路径）本该 owner 批，门槛按 owner：够普通门槛的群友直接拒、不出卡，owner 直接做', async () => {
+    const s = await setup({
+      level: 1,
+      confirm: false,
+      judgments: [{ ok: true, inRange: false, ask: '<写受保护的路径>' }],
+      boundary: { tier: 'workspace', onBoundary: 'ask', noConfirm: true },
+    });
+    s.host.authority.use.setUserLevel(L1_QQ, 1);
+    const out = (await s.call(hand(ROOM, L1_QQ)).result).content;
+    expect(out).toContain('refused');
+    expect(s.pushed()).toEqual([]);
+    expect(s.runs()).toBe(0);
+    expect((await s.call(hand(MINE, OWNER)).result).content).toBe('ran');
+    expect(s.pushed()).toEqual([]);
+  });
+
+  it('全机档没开免确认：确认照问', async () => {
+    const s = await setup({ boundary: { tier: 'full', onBoundary: 'ask', noConfirm: false } });
+    s.call(hand(MINE, OWNER));
+    expect(await s.card()).toMatchObject({ approver: 0 });
+  });
+
+  it('没有触及服务时没有免确认：确认照问', async () => {
     const s = await setup();
     s.call(hand(MINE, OWNER));
     expect(await s.card()).toMatchObject({ approver: 0 });
   });
 });
 
-describe('卡没结时会话的档位或越界策略变了：撤卡', () => {
+describe('卡没结时会话的档位或审批设置变了：撤卡', () => {
   it('改了档位：没结的卡按撤销结算，模型收到原因；没变的设置变动不撤', async () => {
-    const boundary: { tier: AccessTier; onBoundary: BoundaryPolicy } = { tier: 'workspace', onBoundary: 'ask' };
+    const boundary: SessionBoundary = { tier: 'workspace', onBoundary: 'ask', noConfirm: false };
     const s = await setup({ boundary });
     const { result } = s.call(hand(MINE, OWNER));
     await s.card();
-    // 别的设置变了，档位与越界策略没变：卡照旧等
+    // 别的设置变了，档位与审批设置没变：卡照旧等
     await s.host.events.use.emit('session-settings:changed');
     await new Promise(resolve => setTimeout(resolve, 10));
     let settled = false;
@@ -583,21 +633,32 @@ describe('卡没结时会话的档位或越界策略变了：撤卡', () => {
     boundary.tier = 'readonly';
     await s.host.events.use.emit('session-settings:changed');
     const out = (await result).content;
-    expect(out).toContain('这个会话的档位或越界策略变了');
+    expect(out).toContain('这个会话的档位或审批设置变了');
     expect(s.runs()).toBe(0);
   });
 
-  it('宿主文档变了（平台层与全局层）之后越界策略改成直接拒绝：撤卡', async () => {
-    const boundary: { tier: AccessTier; onBoundary: BoundaryPolicy } = { tier: 'workspace', onBoundary: 'ask' };
+  it('宿主文档变了（平台层与全局层）之后要人批时改成直接拒绝：撤卡', async () => {
+    const boundary: SessionBoundary = { tier: 'workspace', onBoundary: 'ask', noConfirm: false };
     const s = await setup({ boundary });
     const { result } = s.call(hand(MINE, OWNER));
     await s.card();
     boundary.onBoundary = 'deny';
     s.app.bind({ hostConfig }).hostConfig.use.set('zz-probe', { v: 1 });
-    expect((await result).content).toContain('这个会话的档位或越界策略变了');
+    expect((await result).content).toContain('这个会话的档位或审批设置变了');
   });
 
-  it('卡结了就不再盯着：之后的设置变动不再去读档位与越界策略', async () => {
+  it('开了免确认：没结的卡撤掉', async () => {
+    const boundary: SessionBoundary = { tier: 'workspace', onBoundary: 'ask', noConfirm: false };
+    const s = await setup({ boundary });
+    const { result } = s.call(hand(MINE, OWNER));
+    await s.card();
+    boundary.noConfirm = true;
+    await s.host.events.use.emit('session-settings:changed');
+    expect((await result).content).toContain('这个会话的档位或审批设置变了');
+    expect(s.runs()).toBe(0);
+  });
+
+  it('卡结了就不再盯着：之后的设置变动不再去读档位与审批设置', async () => {
     let reads = 0;
     const boundary = {
       get tier(): AccessTier {
@@ -605,6 +666,7 @@ describe('卡没结时会话的档位或越界策略变了：撤卡', () => {
         return 'workspace';
       },
       onBoundary: 'ask' as BoundaryPolicy,
+      noConfirm: false,
     };
     const s = await setup({ boundary });
     const { result } = s.call(hand(MINE, OWNER));

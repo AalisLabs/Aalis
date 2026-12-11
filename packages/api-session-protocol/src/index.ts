@@ -544,7 +544,7 @@ const ApprovalStateSchema = z.enum(['pending', 'approved', 'denied', 'expired', 
 const SettledStateSchema = ApprovalStateSchema.exclude(['pending']);
 
 /**
- * 审批的结算，与 @aalis/api-approval 的 ApprovalSettlement 对应：结局、从哪里来（有人应答、没人在场、超时、会话的档位或越界策略
+ * 审批的结算，与 @aalis/api-approval 的 ApprovalSettlement 对应：结局、从哪里来（有人应答、没人在场、超时、会话的档位或审批设置
  * 变了而撤卡、回合结束、服务停止）、结算的时刻，有人应答的带上应答人（说话人的写法，客户端据 owner 判是不是 owner 批的）；
  * 按「这一轮都批」批准的（点的那一张，与之后因它免卡的调用，来源都是有人应答、应答人是点的人）带 forTurn
  */
@@ -832,8 +832,6 @@ export const ApprovalSchema = z.object({
   }),
   /** 要什么人批：几级以上，或只有 owner */
   approver: z.union([z.number().int(), z.literal('owner')]),
-  /** 要取的东西的主人，他本人也能批 */
-  holder: z.object({ platform: z.string(), userId: z.string() }).optional(),
   /** 调用里写的原因 */
   reason: z.string(),
   /** 申请的项：判定要问的各项与原因 */

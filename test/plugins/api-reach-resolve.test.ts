@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   ACCESS_TIERS,
   type AccessTier,
-  confirmsIn,
   isReachCredential,
   judgeReach,
   REACH_CREDENTIAL,
@@ -117,13 +116,6 @@ describe('档位的先后与宽窄', () => {
       expect(within(wide).every(tier => ACCESS_TIERS.indexOf(tier) <= index)).toBe(true);
     }
   });
-
-  it('声明了确认的操作在哪几档照问：命令在宿主上跑的那一档（全权）不问，其余照问', () => {
-    expect(ACCESS_TIERS.filter(tier => !confirmsIn(tier))).toEqual(['full']);
-    expect(ACCESS_TIERS.filter(tier => !confirmsIn(tier))).toEqual(
-      ACCESS_TIERS.filter(tier => TIER_TRAITS[tier].exec === 'host'),
-    );
-  });
 });
 
 describe('上限：这一档有没有本地效果', () => {
@@ -213,13 +205,13 @@ describe('读：按档位的属性', () => {
     expect(codes('full', [...allowed, ...denied]).filter(code => code !== A)).toEqual([]);
   });
 
-  it('越界策略为拒时读写都要批的直接拒', () => {
+  it('要人批时直接拒绝时读写都要批的直接拒', () => {
     expect(
       codes('workspace', denied, { onBoundary: 'deny' }).filter(code => code !== 'refuse:guard-read-write'),
     ).toEqual([]);
   });
 
-  it('隔离档：只有围栏、仓库的 git 目录与本会话临时区；别处要问，读写都要批的要问，越界策略为拒时别处直接拒', () => {
+  it('隔离档：只有围栏、仓库的 git 目录与本会话临时区；别处要问，读写都要批的要问，要人批时直接拒绝时别处直接拒', () => {
     const inside = [
       '/u/code/proj/src/a.ts',
       '/u/code/proj/.env.example',
@@ -441,7 +433,7 @@ describe('执行、联网与环境变量', () => {
   });
 });
 
-describe('越界策略为拒：要问的一律直接拒', () => {
+describe('要人批时直接拒绝：要问的一律直接拒', () => {
   it('项目工作区', () => {
     const [RW, RG, RH, RN] = ['refuse:write-path', 'refuse:guard-write', 'refuse:host-exec', 'refuse:network'];
     const RR = 'refuse:guard-read-write';

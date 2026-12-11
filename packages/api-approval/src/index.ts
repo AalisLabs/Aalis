@@ -50,15 +50,13 @@ export interface ApprovalRequest {
   rule: string;
   /** 要什么人批，写在卡上：几级以上，或只有 owner */
   approver: number | 'owner';
-  /** 要取的东西的主人，他本人也能批（canAnswer 里已算上），写在卡上「要什么人批」后面，记进审计 */
-  holder?: { platform: string; userId: string };
   /** 调用里写的原因，写在卡上 */
   reason: string;
   /** 申请的项：判定要问的各项与原因（如读围栏外的某个路径），写在卡上 */
   asks?: string[];
   /** 这个人能不能批这一张，由发起方给，按应答的那一刻判 */
   canAnswer: (who: ApprovalIdentity) => boolean;
-  /** 发起方撤卡：断开时没结的这一张按撤销结算（来源 settings-changed），如这个会话的档位或越界策略变了 */
+  /** 发起方撤卡：断开时没结的这一张按撤销结算（来源 settings-changed），如这个会话的档位或审批设置变了 */
   stale?: AbortSignal;
 }
 
@@ -101,8 +99,6 @@ export interface Approval {
   facts: ApprovalFacts;
   /** 要什么人批：几级以上，或只有 owner */
   approver: number | 'owner';
-  /** 要取的东西的主人，他本人也能批 */
-  holder?: { platform: string; userId: string };
   /** 调用里写的原因 */
   reason: string;
   /** 申请的项：判定要问的各项与原因 */
@@ -131,7 +127,7 @@ export interface Approval {
  * - `absent`：没人在场：发起时没有覆盖它的在场接入，或等待中它们都没了（客户端断开、变为不在场，审批面的登记撤回），且宽限内
  *   没有恢复。根会话是聊天窗口的审批在有审批面接着聊天窗口时一直有覆盖，不会这样结算；
  * - `timeout`：等满时限；
- * - `settings-changed`：发起方撤卡（请求的 stale 断开），如这个会话的档位或越界策略变了；
+ * - `settings-changed`：发起方撤卡（请求的 stale 断开），如这个会话的档位或审批设置变了；
  * - `turn-ended`：发起它的回合结束或中止，或发起方的中止信号断开（如工具撤回登记）；
  * - `shutdown`：审批服务停止。
  */

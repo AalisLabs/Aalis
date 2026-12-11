@@ -954,11 +954,9 @@ const FACT_LABELS = {
   params: t('factParams'),
 };
 
-/** 卡上「要什么人批」：几级以上或只有 owner；带着来源私聊的对方的，写他也能批 */
-function whoCanApprove({ approver, holder }: Approval): TextRef {
-  const who = holder && `${holder.platform}:${holder.userId}`;
-  if (approver === 'owner') return who ? t('approverOwnerOrHolder', { holder: who }) : t('approverOwner');
-  return who ? t('approverLevelOrHolder', { level: approver, holder: who }) : t('approverLevel', { level: approver });
+/** 卡上「要什么人批」：几级以上或只有 owner */
+function whoCanApprove({ approver }: Approval): TextRef {
+  return approver === 'owner' ? t('approverOwner') : t('approverLevel', { level: approver });
 }
 
 /**

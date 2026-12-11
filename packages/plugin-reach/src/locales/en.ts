@@ -32,11 +32,13 @@ export default defineLocale<Source>()({
   tierWorkspaceSummary:
     "Commands run in the sandbox, online by default; reads the whole machine (protected paths excepted); writes without asking inside the session's folders, anything else needs asking",
   tierFull: 'Full access',
-  tierFullSummary:
-    'Commands run on this machine; reads and writes the whole machine without asking, protected paths included',
-  onBoundaryLabel: 'Out-of-bounds policy',
+  tierFullSummary: 'Commands run on this machine; reads and writes the whole machine, protected paths included',
+  noConfirmLabel: 'No confirmation',
+  noConfirmDescription:
+    'Whoever meets the threshold goes ahead without asking; whoever does not is refused, with no approval card',
+  onBoundaryLabel: 'When approval is needed',
   onBoundaryDescription:
-    'When an action goes beyond what the tier allows without asking: ask the owner, or refuse outright. When set to refuse, everything that would ask is refused',
+    'Ask with an approval card, or refuse outright; when set to refuse, no confirmation has no effect',
   onBoundaryAsk: 'Ask',
   onBoundaryDeny: 'Refuse',
   commandNetworkLabel: 'Command network',
@@ -144,7 +146,7 @@ export default defineLocale<Source>()({
   initNotProject: 'Only available in sessions of a project workspace',
   initNeedsPerson: 'Must be typed by hand: the turn starts as the person who typed it',
   initOff: 'This session is in the off tier and cannot read or write local files',
-  initDenied: "This session's out-of-bounds policy is to refuse, so the protected AALIS.md cannot be written",
+  initDenied: 'This session refuses whatever would need approval, so the protected AALIS.md cannot be written',
   sandboxMissing: 'No plugin provides a sandbox: install and enable one that does',
   checkSandbox: 'Sandbox available',
   checkNoSandbox: 'No sandbox available: {reason}',

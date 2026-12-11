@@ -111,7 +111,7 @@ export interface OptionSpec {
 // ===== 命令元数据 =====
 
 /** 指令的权限声明：门槛与要不要确认（指令没有范围内门槛） */
-export type CommandPolicy = Omit<OperationPolicy, 'inScope' | 'inScopeConfirm'>;
+export type CommandPolicy = Omit<OperationPolicy, 'inScope'>;
 
 /** 注册时的元数据 */
 export interface CommandMeta {

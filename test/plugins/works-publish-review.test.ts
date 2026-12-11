@@ -257,7 +257,7 @@ describe('发布审核', () => {
     expect(h.fake.deployments).toHaveLength(1);
   });
 
-  it('越界策略为拒时触及判定直接拒，不读、不出卡', async () => {
+  it('要人批时直接拒绝时触及判定直接拒，不读、不出卡', async () => {
     h.write('outside/index.html', '<h1>x</h1>');
     h.boundary = 'deny';
     const result = await publish({ path: join(h.root, 'outside') });

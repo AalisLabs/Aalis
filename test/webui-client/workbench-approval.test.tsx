@@ -128,23 +128,6 @@ describe('审批卡', () => {
     expect(several.getByText('原因：<原因>')).toBeTruthy();
   });
 
-  it('带着来源私聊的对方的：写够门槛的人或这个人能批', async () => {
-    const holder = { platform: 'onebot', userId: '30002' };
-    app = await renderApp('/s/s1', {
-      'session/subscribe': () =>
-        snapshot([turn('t1'), exec, toolCall('c3', 'web_fetch', { status: 'running', approvalId: 'ap3' })], {
-          approvals: [
-            approval('ap1', { holder }),
-            approval('ap3', { tool: 'web_fetch', callId: 'c3', approver: 1, holder }),
-          ],
-        }),
-    });
-    await timeline();
-    const [owner, level] = screen.getAllByRole('region', { name: '审批' }).map(node => within(node));
-    expect(owner.getByText(/owner 或来源私聊的对方 onebot:30002 能批/)).toBeTruthy();
-    expect(level.getByText(/1 级以上或来源私聊的对方 onebot:30002 能批/)).toBeTruthy();
-  });
-
   it('判定里有要问的：卡上写申请的项；没有的不写这一行', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
@@ -557,7 +540,7 @@ describe('审批卡', () => {
     const log = within(await main().findByRole('region', { name: 'Conversation' }));
     const status = log.getByRole('button', { name: /Run make/ }).querySelector('.tool-line-status') as HTMLElement;
     expect(status.getAttribute('title')).toBe(
-      'Cancelled · The session’s access tier or boundary policy changed · 09:05',
+      'Cancelled · The session’s access tier or approval settings changed · 09:05',
     );
     expect(getComputedStyle(status).maxWidth).toBe('50%');
   });

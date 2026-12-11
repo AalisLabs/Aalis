@@ -89,10 +89,9 @@ function fact(value: string): string | TextRef {
  */
 const oneLine = (name: string) => fact(name.replace(/[\n\t]/g, ' '));
 
-/** 「要什么人批」一行：几级以上或只有 owner；带着来源私聊的对方的，写他也能批 */
-function whoCanApprove(approver: Approval['approver'], holder: string | TextRef | undefined): TextRef {
-  if (approver === 'owner') return holder ? t('approverOwnerOrHolder', { holder }) : t('approverOwner');
-  return holder ? t('approverLevelOrHolder', { level: approver, holder }) : t('approverLevel', { level: approver });
+/** 「要什么人批」一行：几级以上或只有 owner */
+function whoCanApprove(approver: Approval['approver']): TextRef {
+  return approver === 'owner' ? t('approverOwner') : t('approverLevel', { level: approver });
 }
 
 /**
@@ -103,7 +102,7 @@ function whoCanApprove(approver: Approval['approver'], holder: string | TextRef 
  * 墙钟已过到期时刻、等待的计时器还没到时也写一分钟）
  */
 function requestText(
-  { tool, origin, approver, holder, reason, asks, facts, options, expiresAt, chain }: Approval,
+  { tool, origin, approver, reason, asks, facts, options, expiresAt, chain }: Approval,
   now: number,
 ): TextRef {
   const { command, cwd, diff, params } = facts;
@@ -114,7 +113,7 @@ function requestText(
   return textLines([
     t('request', { tool: sanitizeForCard(tool) }),
     userId === '' ? t('askerSeveral') : t('asker', { who: oneLine(userId) }),
-    whoCanApprove(approver, holder && oneLine(`${holder.platform}:${holder.userId}`)),
+    whoCanApprove(approver),
     t('reason', { value: oneLine(reason) }),
     ...(asks ? [t('asks', { value: oneLine(asks.join('；')) })] : []),
     ...(titles.length === 0

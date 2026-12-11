@@ -48,7 +48,7 @@ import { checkWorkDir, expandDir, overlapRefusal, sameDir } from './work-dir.js'
 // plugin-reach —— 触及服务（契约见 @aalis/api-reach）
 //
 // 按一次工具调用签发凭据，不看这一轮是谁（谁能做交给门槛），不挂在会话树上的子会话没有本地效果；主目录是会话管理给的场所的
-// 文件夹（现算，不建），附加目录取会话所在场所的记录，档位、越界策略与命令联网是本插件的三项按会话
+// 文件夹（现算，不建），附加目录取会话所在场所的记录，档位、免确认、要人批时与命令联网是本插件的四项按会话
 // 设置（每次判的时候按这次调用的入口平台现读），仓库的 git 目录按磁盘找，两张受保护的清单在激活时按插件配置的两项、数据目录
 // 布局与真实路径算好；交给
 // api-reach 的 resolveReach 定上限。主目录、附加目录、git 目录与命令联网经的公网代理在签发时取好。场所的主目录另经 homeOf 给出。另管本会话临时区
@@ -76,7 +76,7 @@ const TIER_TEXTS: Record<AccessTier, { label: TextRef; summary: TextRef }> = {
   full: { label: t('tierFull'), summary: t('tierFullSummary') },
 };
 
-// 三项都可按会话覆盖：适用全部会话种类，子会话建立时照抄父会话此刻的值、之后固定；只有 owner 能改
+// 四项都可按会话覆盖：适用全部会话种类，子会话建立时照抄父会话此刻的值、之后固定；只有 owner 能改
 const configSchema = defineConfig({
   tier: {
     type: 'select',
@@ -85,6 +85,13 @@ const configSchema = defineConfig({
     options: ACCESS_TIERS.map(tier => ({ label: TIER_TEXTS[tier].label, value: tier })),
     default: 'workspace',
     session: { prominence: 'composer', fixedInChild: true },
+  },
+  noConfirm: {
+    type: 'boolean',
+    label: t('noConfirmLabel'),
+    description: t('noConfirmDescription'),
+    default: false,
+    session: { prominence: 'common', fixedInChild: true },
   },
   onBoundary: {
     type: 'select',
@@ -412,8 +419,8 @@ async function run(caps: Caps): Promise<void> {
       if (root) snapshots.set(root.id, env);
     },
     boundaryOf(sessionId, platform) {
-      const { tier, onBoundary } = fields.get(sessionId, { platform });
-      return { tier, onBoundary };
+      const { tier, onBoundary, noConfirm } = fields.get(sessionId, { platform });
+      return { tier, onBoundary, noConfirm };
     },
     // 窗口是 `<places>/<平台段>/<类型段>/<目标段>`，默认工作区是默认工作区目录，项目工作区是登记的目录，按会话管理此刻登记的
     // 工作区现算；对不上任何工作区的不落回默认工作区目录
@@ -655,7 +662,7 @@ async function run(caps: Caps): Promise<void> {
     });
 
   // 让她在项目根写 AALIS.md：以敲它的人的身份在这个会话里起一轮带说明的输入（不带来源，与人亲手发的一样，写它要申请时出卡），
-  // 写不写、怎么写照判定。注入的指令起不了：那一轮没有敲它的人。判定写它直接拒的（关闭档、越界策略是直接拒绝）不起
+  // 写不写、怎么写照判定。注入的指令起不了：那一轮没有敲它的人。判定写它直接拒的（关闭档、要人批时直接拒绝）不起
   cmds.command('init', t('initDescription'), { policy: { level: 'owner', confirm: false } }).action(async argv => {
     const { sessionId, platform, userId, sessionType } = argv.session;
     const root = projectRootOf(sessionId);

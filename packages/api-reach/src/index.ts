@@ -3,7 +3,7 @@
  *
  * 一次工具调用最多能触及本机的什么：只按会话的档位，不看这一轮是谁（谁能做交给门槛；不挂在会话树上的子会话没有本地效果，
  * 见 ReachService.forCall）。本包只有类型与纯函数：
- * - 档位、每一档的属性（`TIER_TRAITS`）、比两档宽窄的 `tierWithin` 与越界策略；
+ * - 档位、每一档的属性（`TIER_TRAITS`）、比两档宽窄的 `tierWithin` 与会话的审批设置（`SessionBoundary`）；
  * - `resolveReach` 解析出一份触及，`judgeReach` 判一个目标放行、问或拒；
  * - 两张受保护的清单：读写都要批的、只有写要批的。条目由触及服务的提供者给，`withRealRoots` 按真实路径补上链接出去的根，
  *   工具边界与沙箱用同一份；
@@ -87,15 +87,18 @@ export function tierWithin(narrow: AccessTier, wide: AccessTier): boolean {
   return widths(TIER_TRAITS[narrow]).every((width, index) => width <= limits[index]);
 }
 
-/**
- * 这一档里声明了要确认的操作还问不问 owner：命令在宿主上跑的档位（全权）不问，其余问。门槛照旧，判定要问的照旧问
- */
-export function confirmsIn(tier: AccessTier): boolean {
-  return TIER_TRAITS[tier].exec !== 'host';
-}
-
-/** 越界策略：要人批的时候出卡问（ask），或一律直接拒绝（deny）。管这个会话的所有卡，不只判定要问的 */
+/** 要人批时：出卡问（ask），或一律直接拒绝（deny）。管这个会话的所有卡，不只判定要问的 */
 export type BoundaryPolicy = 'ask' | 'deny';
+
+/**
+ * 会话此刻的档位与两项审批设置：要人批时问还是直接拒绝；免确认（noConfirm）时够门槛的不问直接做、不够门槛的直接拒，不出卡，
+ * 要人批时是直接拒绝的以直接拒绝为准
+ */
+export interface SessionBoundary {
+  tier: AccessTier;
+  onBoundary: BoundaryPolicy;
+  noConfirm: boolean;
+}
 
 /** 命令联网的设置：按档位、开、关 */
 export type CommandNetwork = 'tier' | 'on' | 'off';
@@ -216,7 +219,7 @@ export function withRealRoots(lists: ProtectedLists, realOf: (path: string) => s
 // ════════════════════════════════════════════════════════════
 
 export interface ReachInput {
-  /** 这个会话生效的档位、越界策略与命令联网的设置 */
+  /** 这个会话生效的档位、要人批时与命令联网的设置 */
   readonly tier: AccessTier;
   readonly onBoundary: BoundaryPolicy;
   readonly commandNetwork: CommandNetwork;
@@ -358,7 +361,7 @@ export type ReachAskReason =
   | { readonly kind: 'guard-read-write' | 'guard-write' };
 
 /**
- * 判定：放行；问；拒——没有本地效果，按编号够到文件的写法（判不出是哪个路径，不可申请），或越界策略为拒（带着本来要问的原因）
+ * 判定：放行；问；拒——没有本地效果，按编号够到文件的写法（判不出是哪个路径，不可申请），或要人批时直接拒绝（带着本来要问的原因）
  */
 export type ReachDecision =
   | { readonly verdict: 'allow' }
@@ -385,7 +388,7 @@ export function judgeReach(reach: Reach, request: ReachRequest): ReachDecision {
   if (reach.exec === 'none') return { verdict: 'deny', rule: 'no-local-effect' };
   if (reach.exec === 'host') return ALLOW;
   const { traits, lists } = reach;
-  // 越界策略为拒时要问的直接拒
+  // 要人批时直接拒绝的，要问的直接拒
   const ask = (reason: ReachAskReason): ReachDecision =>
     reach.onBoundary === 'deny' ? { verdict: 'deny', rule: 'boundary-policy', reason } : { verdict: 'ask', reason };
   const within = (root: string, path: string) => matchesRule({ path: root }, path, lists.platform);
@@ -618,10 +621,9 @@ export interface ReachService {
    */
   reportEnv(sessionId: string, env: Readonly<Record<string, string>>): void;
   /**
-   * 这个会话此刻生效的档位与越界策略，按会话与入口平台读：执行守卫据它判确认问不问（{@link confirmsIn}）、要人批的出不出卡，
-   * 并在卡没结时比较它有没有变
+   * 这个会话此刻生效的档位与审批设置，按会话与入口平台读：执行守卫据它判免不免确认、要人批的出不出卡，并在卡没结时比较它有没有变
    */
-  boundaryOf(sessionId: string, platform: string): { tier: AccessTier; onBoundary: BoundaryPolicy };
+  boundaryOf(sessionId: string, platform: string): SessionBoundary;
   /**
    * 场所的主目录：窗口是按窗口键的三段算出的文件夹，默认工作区是默认工作区目录，项目工作区是登记的目录。按此刻登记的工作区
    * 现算；窗口键拆不成三段、工作区对不上任何登记着的工作区时抛错。文件夹不保证已经建出

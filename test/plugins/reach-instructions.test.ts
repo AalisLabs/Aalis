@@ -114,7 +114,7 @@ async function start(
   };
   /** 全局的 AALIS.md：存储的 self 根下触及的内容目录 */
   const global = join(dirs.data, 'self', 'reach', 'AALIS.md');
-  /** 改这个会话的一项触及设置（档位或越界策略） */
+  /** 改这个会话的一项触及设置（档位或要人批时） */
   const setReach = (key: 'tier' | 'onBoundary', value: string) =>
     bound.sessionSettings.use.update({ sessionId: session }, { plugin: REACH, key, value });
   const setTier = (tier: string) => setReach('tier', tier);
@@ -332,17 +332,17 @@ describe('/init', () => {
     expect(injected).toHaveLength(0);
   });
 
-  it('越界策略是直接拒绝的会话不起（写 AALIS.md 要问），全权档照起', async () => {
+  it('要人批时直接拒绝的会话不起（写 AALIS.md 要问），全权档照起', async () => {
     const { session, run, injected, setTier, setReach } = await start();
     await setReach('onBoundary', 'deny');
-    expect(await run(OWNER_TURN, session, 'init')).toBe('这个会话的越界策略是直接拒绝，写不了受保护的 AALIS.md');
+    expect(await run(OWNER_TURN, session, 'init')).toBe('这个会话要人批时直接拒绝，写不了受保护的 AALIS.md');
     expect(injected).toHaveLength(0);
     await setTier('full');
     expect(await run(OWNER_TURN, session, 'init')).toContain('已请她读项目');
     expect(injected).toHaveLength(1);
   });
 
-  it('判的是 AALIS.md 的真实路径：它链接到不受保护的文件时，越界策略是直接拒绝也照起', async () => {
+  it('判的是 AALIS.md 的真实路径：它链接到不受保护的文件时，要人批时直接拒绝也照起', async () => {
     const { project, session, run, injected, setReach } = await start();
     symlinkSync(put(join(project, 'notes.md'), ''), join(project, 'AALIS.md'));
     await setReach('onBoundary', 'deny');

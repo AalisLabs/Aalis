@@ -289,21 +289,6 @@ describe('卡上写的', () => {
     await flush();
     expect(pushed(c)[0]).toMatchObject({ origin: { actor: MEMBER }, approver: 2, reason: '整理群文件' });
   });
-
-  it('请求带了东西的主人（也能批）：审批对象与审计的请求行照带；没带的都没有', async () => {
-    const { connect, request, flush, audit } = await setup();
-    const c = await connect();
-    const holder = { platform: 'onebot', userId: '<主人>' };
-    request(ROOM, { people: [MEMBER], holder });
-    await flush();
-    request(ROOM, { people: [MEMBER] });
-    expect(pushed(c)[0].holder).toEqual(holder);
-    await approve(c, pushed(c)[0]);
-    await flush();
-    expect(pushed(c)[1]).not.toHaveProperty('holder');
-    const lines = (await audit(3)).filter(line => line.type === 'request');
-    expect(lines.map(line => line.holder)).toEqual([holder, undefined]);
-  });
 });
 
 describe('这一轮的人：审计记名单，推给审批面的「谁要的」由名单得出', () => {
@@ -1041,7 +1026,7 @@ describe('回给模型的话', () => {
     );
     expect(message(roomAbsent)).toBe(message(absent));
     expect(message(changed)).toBe(
-      '需要批准的操作没有执行。原因：这个会话的档位或越界策略变了，这张卡已撤掉。能否再申请：可以按新的设置再申请。',
+      '需要批准的操作没有执行。原因：这个会话的档位或审批设置变了，这张卡已撤掉。能否再申请：可以按新的设置再申请。',
     );
     expect(message(roomEnded)).toMatch(/原因：发起它的回合已结束.*能否再申请：/);
     for (const r of [absent, roomAbsent, changed, roomEnded]) expect(message(r)).not.toContain('owner');
@@ -1253,7 +1238,7 @@ describe('日志', () => {
     await flush();
     await vi.advanceTimersByTimeAsync(WAIT_MS);
     expect(infos.filter(message => message.startsWith('审批'))).toEqual([
-      `审批结算：会话 ${mine}，工具 file_write，撤销（这个会话的档位或越界策略变了，这张卡已撤掉）`,
+      `审批结算：会话 ${mine}，工具 file_write，撤销（这个会话的档位或审批设置变了，这张卡已撤掉）`,
       `审批结算：会话 ${mine}，工具 exec，批准（有人应答）`,
       `审批结算：会话 ${mine}，工具 exec，过期（等了 60 秒没有人应答）`,
     ]);

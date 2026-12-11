@@ -936,8 +936,8 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
   tools.use.register({
     groups: ['subagent'],
     // 追问子代理、给别的会话传话：对方那一轮的回复交回本会话，等于读对方会话，按读别的会话判。目标解析出来以后交判定：范围内
-    // 1 级、不确认，与读别的会话的记录相同；范围外只限 owner、要确认
-    policy: { level: 'owner', inScope: 1, confirm: true },
+    // 1 级、不确认，与读别的会话的记录相同；范围外只限 owner（范围外一律要确认）
+    policy: { level: 'owner', inScope: 1, confirm: false },
     touches: ['session:read'],
     definition: {
       type: 'function',
@@ -1000,7 +1000,7 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
 
   tools.use.register({
     groups: ['subagent'],
-    // 只交出「空闲了」：范围内 2 级，范围外只限 owner，不确认
+    // 只交出「空闲了」：范围内 2 级、不确认；范围外只限 owner，一律要确认
     policy: { level: 'owner', inScope: 2, confirm: false },
     touches: ['session:read'],
     definition: {

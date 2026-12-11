@@ -490,7 +490,7 @@ describe('操作门槛', () => {
     ]);
   });
 
-  it('按插件分组；详情里每项带插件的声明与生效的声明（有范围内门槛的分范围内、范围外两行，各带门槛与确认），指令与工具两半都有', async () => {
+  it('按插件分组；详情里每项带插件的声明与生效的声明（有范围内门槛的分范围内、范围外两行，范围外一律要确认），指令与工具两半都有', async () => {
     const { pages } = await boot({
       operations: OPS,
       config: { authorityOverrides: { [PUB]: { level: 4, confirm: false }, [RES]: { inScope: 2 } } },
@@ -514,8 +514,8 @@ describe('操作门槛', () => {
       confirm: 'no',
     });
     expect(zzA.find(row => row.capability === RES)).toMatchObject({
-      declared: '范围内 0；范围外 只有 owner',
-      effective: '范围内 2；范围外 只有 owner',
+      declared: '范围内 0；范围外 只有 owner，要确认',
+      effective: '范围内 2；范围外 只有 owner，要确认',
       inScope: '2',
     });
     expect(zzA.find(row => row.capability === CPUB)).toMatchObject({ display: '/pub（zz-a）', level: undefined });
@@ -532,7 +532,7 @@ describe('操作门槛', () => {
     expect(await set({ level: '', inScope: '' })).toBe(`${PUB} 已恢复插件的声明`);
     expect(config.get('authorityOverrides')).toEqual({});
     expect(await act('setToolPolicy', { rowKey: RES, input: { inScope: '2' } })).toBe(
-      `${RES} 现在是：范围内 2；范围外 只有 owner`,
+      `${RES} 现在是：范围内 2；范围外 只有 owner，要确认`,
     );
     expect(config.get('authorityOverrides')).toEqual({ [RES]: { inScope: 2 } });
     await expect(set({ level: 'abc' })).rejects.toThrow();
@@ -542,25 +542,31 @@ describe('操作门槛', () => {
     );
   });
 
-  it('范围内那一行的确认单独改：写进 authorityOverrides 的 inScopeConfirm，表单按它预填，显示在范围内那一行', async () => {
+  it('确认管的是范围内那一行：写进 authorityOverrides 的 confirm，表单按它预填，显示在范围内那一行；范围外那一行一律要确认', async () => {
     const { pages, act, config } = await boot({ operations: OPS });
-    expect(await act('setToolPolicy', { rowKey: RES, input: { inScopeConfirm: 'yes' } })).toBe(
-      `${RES} 现在是：范围内 0，要确认；范围外 只有 owner`,
-    );
-    expect(config.get('authorityOverrides')).toEqual({ [RES]: { inScopeConfirm: true } });
-    expect((await rowsOf(pages, 'zz-a')).find(row => row.capability === RES)).toMatchObject({
-      declared: '范围内 0；范围外 只有 owner',
-      effective: '范围内 0，要确认；范围外 只有 owner',
-      inScopeConfirm: 'yes',
-    });
-    // 表单整条交上来：没选的项不交，按插件的声明
     expect(await act('setToolPolicy', { rowKey: RES, input: { confirm: 'yes' } })).toBe(
-      `${RES} 现在是：范围内 0；范围外 只有 owner，要确认`,
+      `${RES} 现在是：范围内 0，要确认；范围外 只有 owner，要确认`,
     );
     expect(config.get('authorityOverrides')).toEqual({ [RES]: { confirm: true } });
+    expect((await rowsOf(pages, 'zz-a')).find(row => row.capability === RES)).toMatchObject({
+      declared: '范围内 0；范围外 只有 owner，要确认',
+      effective: '范围内 0，要确认；范围外 只有 owner，要确认',
+      confirm: 'yes',
+    });
   });
 
-  it('每种操作只改得了生效的项：工具四项，指令没有范围内那一行，设置项只有门槛；行上只出对应的动作，手写在别处的覆盖项不显示', async () => {
+  it('碰范围、没声明范围内门槛的工具也分两行：范围内按普通门槛', async () => {
+    const { pages } = await boot({
+      operations: [
+        { name: 'tk', pluginName: 'zz-a', policy: { level: 'owner', confirm: false }, touches: ['local:write'] },
+      ],
+    });
+    expect((await rowsOf(pages, 'zz-a')).find(row => row.capability === toolKey('tk', 'zz-a'))).toMatchObject({
+      declared: '范围内 只有 owner；范围外 只有 owner，要确认',
+    });
+  });
+
+  it('每种操作只改得了生效的项：工具三项，指令没有范围内那一行，设置项只有门槛；行上只出对应的动作，手写在别处的覆盖项不显示', async () => {
     const { pages, act, config } = await boot({
       operations: OPS,
       settings: [{ plugin: 'zz-a', key: 'llm', label: '模型', minLevel: 1 }],
@@ -589,7 +595,6 @@ describe('操作门槛', () => {
     expect(rows.find(row => row.capability === 'setting:zz-a/llm')?.effective).toBe('1');
 
     await expect(act('setCommandPolicy', { rowKey: CPUB, input: { inScope: '1' } })).rejects.toThrow(/^400 /);
-    await expect(act('setCommandPolicy', { rowKey: CPUB, input: { inScopeConfirm: 'yes' } })).rejects.toThrow(/^400 /);
     await expect(act('setSettingLevel', { rowKey: 'setting:zz-a/llm', input: { confirm: 'yes' } })).rejects.toThrow(
       /^400 /,
     );

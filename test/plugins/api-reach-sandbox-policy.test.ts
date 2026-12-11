@@ -261,7 +261,7 @@ describe('这条命令批过的目标', () => {
     );
   });
 
-  it('此刻不再要问的不放：越界策略改成拒之后批过的都不算', () => {
+  it('此刻不再要问的不放：要人批时改成直接拒绝之后批过的都不算', () => {
     const policy = sandboxPolicyOf(reachOf({ ...PROJECT, onBoundary: 'deny', commandNetwork: 'off' }), [
       write('/u/elsewhere/repo'),
       write(PATHS.config),

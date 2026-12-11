@@ -1256,8 +1256,8 @@ async function run(caps: Caps): Promise<void> {
       },
     },
     // 建任务 = 让 AI 在未来自主行动，执行身份（这一轮的人）在此固化，到点按他们此刻的权限执行。往目标会话送消息按操作判：
-    // 本会话（同一棵会话树、当前所在的窗口）0 级；别的会话只限 owner、要确认
-    policy: { level: 'owner', inScope: 0, confirm: true },
+    // 本会话（同一棵会话树、当前所在的窗口）0 级；别的会话只限 owner（范围外一律要确认）
+    policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['session:operate'],
     handler: async (args, callCtx) => {
       // 互斥校验：cron / interval / delaySeconds / runAt 必须恰好提供一个
@@ -1407,8 +1407,8 @@ async function run(caps: Caps): Promise<void> {
         },
       },
     },
-    // 删类：删掉定时任务不可逆（无回收站）。删、停、恢复按任务的主人判：自己建的 0 级；别人建的只限 owner、要确认
-    policy: { level: 'owner', inScope: 0, confirm: true },
+    // 删类：删掉定时任务不可逆（无回收站）。删、停、恢复按任务的主人判：自己建的 0 级；别人建的只限 owner（范围外一律要确认）
+    policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['job:operate'],
     handler: async (args, callCtx) => {
       const refused = await refusedJobAccess(String(args.name), callCtx);
@@ -1436,7 +1436,7 @@ async function run(caps: Caps): Promise<void> {
       },
     },
     // 改状态类：暂停等于静默停掉一条自主行动，用户不会收到任何提示。
-    policy: { level: 'owner', inScope: 0, confirm: true },
+    policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['job:operate'],
     handler: async (args, callCtx) => {
       const refused = await refusedJobAccess(String(args.name), callCtx);
@@ -1463,7 +1463,7 @@ async function run(caps: Caps): Promise<void> {
       },
     },
     // 改状态类：恢复会让一条被停掉的自主行动重新开始跑。
-    policy: { level: 'owner', inScope: 0, confirm: true },
+    policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['job:operate'],
     handler: async (args, callCtx) => {
       const refused = await refusedJobAccess(String(args.name), callCtx);
