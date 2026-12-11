@@ -109,15 +109,15 @@ const result = await history.getHistory({ sessionId, limit }, callCtx);
 
 ## 6. 能力 / 风险
 
-- **判定由会话管理读别的会话的规则给**（[会话管理服务](./session-manager.md#_2-8-对别的会话做事) 的 `canAccess`）：判不出来历的拒；判得出的答在不在范围内与会话的主人。「能读到的会话」（一组「平台:类型」，缺省全部）是会话管理的按会话字段，对所有人一样，不看是谁要读。
-- **谁能读由门槛管**（[鉴权系统](../plugins/plugin-authority.md)）：`session_get_history` 声明了 `touches`（`session:read`），权限守卫拿判定定门槛：目标对这一轮的人在范围内（有主人的，这一轮恰好是主人一个人；没主人的，判定的 `inRange`）时按范围内门槛 1 级，否则按普通门槛（只有 owner），门槛不够的出卡；目标是一对一窗口、对端不是 owner 时，对端也能批。
+- **判定由会话管理读别的会话的规则给**（[会话管理服务](./session-manager.md#_2-8-对别的会话做事) 的 `canAccess`）：判不出来历的拒；判得出的答在不在范围内（同一棵会话树与同一个场所的在范围内，别的场所的群按「能读到的会话」）。「能读到的会话」（一组「平台:类型」，缺省全部）是会话管理的按会话字段，对所有人一样，不看是谁要读。
+- **谁能读由门槛管**（[鉴权系统](../plugins/plugin-authority.md)）：`session_get_history` 声明了 `touches`（`session:read`），权限守卫拿判定定门槛：目标在范围内（判定的 `inRange`）时按范围内门槛 1 级、不确认，否则按普通门槛（只有 owner）、要确认，门槛不够与要确认的出卡。
 - 本服务**不做** SSRF / 沙箱：它只读已落库的会话消息，无外部 egress。
 
 ## 7. 注意事项与边界情形
 
 - **时间区间模式**：给 `sinceTs`/`untilTs` 任一即进入区间检索（`memory.getMessagesBySessionRange`）；此模式恒含归档记录，结果 `includeArchived` 回显 `true`（`plugin-tool-session/src/index.ts`）。窗口内超 `limit` 时置 `truncated: true` 而非静默丢弃。
 - `getHistory` 强依赖 `memory` 服务：缺失直接返回 `{ error: 'memory 服务不可用' }`（`index.ts`）。所以参考实现把 `memory` 列为 `optional`（运行期检测）而非 `required`。
-- 会话管理不在、目标不在会话表里或判不出窗口时，只读得到当前会话（规则回「判不出」）；会话设置不在时读不出范围，当前会话所在会话树以外的都按范围外判（按普通门槛）。
+- 会话管理不在、目标不在会话表里或判不出窗口时，只读得到当前会话（规则回「判不出」）；会话设置不在时读不出范围，当前会话所在会话树与场所以外的都按范围外判（按普通门槛、要确认）。
 
 ---
 

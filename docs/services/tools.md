@@ -71,7 +71,7 @@ type ToolCallRequest = Omit<ToolCallContext, 'approveFor'>; // 调用方交给�
 
 `background` 声明工具可以转后台（响应 `signal`、晚些拿到结果仍有意义）：执行器给它的参数表补 `runInBackground` 与 `waitSeconds`，在前台等满让出时限还没结束就登记成后台任务、先回给模型，结束时通知发起它的会话（见 [api-tools](../api/api-tools.md#可转后台)、[plugin-tools](../plugins/plugin-tools.md#转后台与后台任务)）。
 
-`handler` 返回字符串即纯文本结果；需要把图片交给主模型亲眼看时返回 `ToolExecutionResult`（`{ content, images? }`）。`policy` 是权限声明（`{ level, inScope?, confirm, inScopeConfirm? }`，见 [api-authority](../api/api-authority.md#权限声明)），没写的按 `UNDECLARED_POLICY`（只有 owner、要确认）。
+`handler` 返回字符串即纯文本结果；需要把图片交给主模型亲眼看时返回 `ToolExecutionResult`（`{ content, images? }`）。`policy` 是权限声明（`{ level, inScope?, confirm }`，见 [api-authority](../api/api-authority.md#权限声明)），没写的按 `UNDECLARED_POLICY`（只有 owner、要确认）。
 
 ### 2.3 服务接口 `ToolService`
 
@@ -185,7 +185,7 @@ const result = tools.present
 
 **提供者必须遵守**：每个工具写对权限声明：碰本机的普通门槛写 `'owner'`；还没接触及判定的写/删/执行类要确认，接上的（文件工具、`cd`、`http_download`、office 的读写）不声明确认，问不问只看档位与判定（见 [security-model](../concepts/security-model.md#插件作者怎么写权限声明)）。取模型、用户或外来消息给的网址走网络服务的 `fetchUntrusted`。插件自己的数据走 storage URI；按模型给的本机路径读写的，先经触及服务签发的凭据交判定，再经存储的本机文件视图读写（见 [plugin-tool-system](../plugins/plugin-tool-system.md#路径与当前目录)）。
 
-**执行守卫链路**：`execute` 先取出调用里的申请参数 `_approval`（见 [api-tools](../api/api-tools.md#申请参数)），再取工具的权限声明（没写的按 `UNDECLARED_POLICY`），若已注入 guard 则把权限声明连同调用上下文（这一轮的人、回合与调用 id、`inbound`、中止信号、调用写的原因）交给守卫：调处理函数之前交，声明了 `touches` 的在处理函数调 `approveFor` 时连同判定交。门槛不够或要确认的调用由守卫出审批卡：只在人亲手发起的一轮（含它的续做与子任务，不论在哪个会话、是谁）、调用写了原因时出，门槛不够的与要确认的请够这次门槛的人批，判定要问的只有 owner 能批，对别的会话做事时范围外的都属于同一个主人（不是 owner）的，他本人也能批（规则见 [plugin-authority](../plugins/plugin-authority.md)）；批过的调用照这一轮的人执行，不换成批的人。owner 视为等级 ∞。
+**执行守卫链路**：`execute` 先取出调用里的申请参数 `_approval`（见 [api-tools](../api/api-tools.md#申请参数)），再取工具的权限声明（没写的按 `UNDECLARED_POLICY`），若已注入 guard 则把权限声明连同调用上下文（这一轮的人、回合与调用 id、`inbound`、中止信号、调用写的原因）交给守卫：调处理函数之前交，声明了 `touches` 的在处理函数调 `approveFor` 时连同判定交。门槛不够或要确认的调用由守卫出审批卡：只在人亲手发起的一轮（含它的续做与子任务，不论在哪个会话、是谁）、调用写了原因时出，门槛不够的与要确认的请够这次门槛的人批，判定要问的只有 owner 能批（规则见 [plugin-authority](../plugins/plugin-authority.md)）；批过的调用照这一轮的人执行，不换成批的人。owner 视为等级 ∞。
 
 ## 7. 注意事项
 

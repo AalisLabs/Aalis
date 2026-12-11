@@ -17,16 +17,15 @@
 export type Threshold = number | 'owner';  // 门槛：等级（整数），或只有 owner
 export interface OperationPolicy {
   level: Threshold;     // 普通门槛
-  inScope?: Threshold;  // 范围内门槛：只给动作可能落在某个范围（围栏、别的会话的范围）里的工具，判定这次动作在范围内时改用它
-  confirm: boolean;     // 要不要确认：按普通门槛判的那一次看它
-  inScopeConfirm?: boolean; // 按范围内门槛判的那一次要不要确认，缺省不要
+  inScope?: Threshold;  // 范围内门槛：只给动作可能落在某个范围（档位给的本机范围、别的会话的范围）里的工具，这次碰的全部在范围内时改用它
+  confirm: boolean;     // 要不要确认：不在范围外的那一次看它，范围外一律要确认
 }
 export const UNDECLARED_POLICY: OperationPolicy; // { level: 'owner', confirm: true }：没写声明的操作按它
 export function thresholdRank(threshold: Threshold): number; // 比高低用：只有 owner 为正无穷
 ```
 
 - 轴 A（授权 / 等级）：门槛决定谁能用。范围内门槛在判定这次动作在范围内时改用，判定不在时按普通门槛。有范围内门槛的声明是两行：
-  范围内 `inScope` 加 `inScopeConfirm`，范围外 `level` 加 `confirm`。
+  范围内 `inScope` 加 `confirm`，范围外 `level` 加一律要确认。
 - 轴 B（确认 / HITL）：`confirm` 是否需要「人确认这一步」，与等级正交，**owner 也生效**（防会话内提示注入借权静默调用高危）；
   确认是操作的属性，不分人。
 
@@ -45,7 +44,7 @@ export interface AuthorityService {
   // owner 在这个平台登记的账号：配置 owners 里这个平台的第一个，没有时为 undefined；本机控制台身份不算
   ownerOn(platform: string): UserIdentity | undefined;
 
-  // 这一轮从哪里来（api-approval 的 OriginKind）：只看消息事实，不看会话类型与受众，不判是不是 owner，不按这一轮是谁判
+  // 这一轮从哪里来（api-authority 的 OriginKind）：只看消息事实，不看会话类型与受众，不判是不是 owner，不按这一轮是谁判
   originOf(turn: OriginTurn): OriginKind;
 
   // 统一权限闸（轴 A）。返回 null 放行；否则为拒绝原因，可以是文字对象：给人看的经出口渲染，给模型的取 toSource。
@@ -102,14 +101,14 @@ interface ExecutionGuardContext {
 }
 // 放行 { ok: true }；拦截 { ok: false, reason }
 type ExecutionGuard = (ctx: ExecutionGuardContext) => Promise<Verdict>;
-// 一个目标的判定（对别的会话做的一件事，或碰本机的一个目标）：放行的带在不在范围内与东西的主人，要 owner 批的带 ask；
-// 判不出或不可申请的拒绝。withinScope(people, 判定) 答对这一轮的人在不在范围内（有主人的，要这一轮恰好是主人一个人）
+// 一个目标的判定（对别的会话做的一件事，或碰本机的一个目标）：放行的带在不在范围内，归某一个人的东西（如他建的定时任务）带主人，
+// 要 owner 批的带 ask；判不出或不可申请的拒绝。withinScope(people, 判定) 答对这一轮的人在不在范围内（有主人的，要这一轮恰好是主人一个人）
 type Judgment =
-  | { ok: true; inRange: boolean; holder?: { platform: string; userId: string } | 'owner'; ask?: string | TextRef }
+  | { ok: true; inRange: boolean; holder?: { platform: string; userId: string }; ask?: string | TextRef }
   | { ok: false; reason: string | TextRef };
 ```
 
-`judgments` 只在声明了 `touches` 的工具的处理函数调 `approveFor` 时给：执行器在处理函数之前不过守卫，处理函数做之前交判定，守卫这时判一次（门槛、确认与出卡）。判法见 [api-authority 的守卫流程](../api/api-authority.md#守卫流程-门槛、确认与出卡)：判定里有拒的拒、不出卡；要碰的全部对这一轮的人在范围内（`withinScope`）且声明了范围内门槛时按范围内那一行（`inScope` 与 `inScopeConfirm`），否则按普通那一行（`level` 与 `confirm`）；有带 `ask` 的只有 owner 能批，卡上写申请的项；出卡时范围外的都属于同一个主人（不是 owner）的，他本人也能批。
+`judgments` 只在声明了 `touches` 的工具的处理函数调 `approveFor` 时给：执行器在处理函数之前不过守卫，处理函数做之前交判定，守卫这时判一次（门槛、确认与出卡）。判法见 [api-authority 的守卫流程](../api/api-authority.md#守卫流程-门槛、确认与出卡)：判定里有拒的拒、不出卡；要碰的全部对这一轮的人在范围内（`withinScope`）时按范围内门槛（没写的按普通门槛）与 `confirm`，否则按普通门槛、一律要确认；有带 `ask` 的只有 owner 能批，卡上写申请的项。
 
 没有注入守卫时，参考实现 plugin-tools / plugin-commands 按 fail-closed 处理：等同所有人都是默认等级（`DEFAULT_AUTHORITY`）、没人能确认。普通门槛高于默认等级或要确认的操作一律拒绝，其余照常执行。
 
@@ -121,7 +120,7 @@ type Judgment =
 |---|---|
 | `owners?: UserIdentity[]` | owner 列表，owner = `*`，拥有一切 |
 | `deniedCapabilities?: string[]` | 全局能力硬禁（glob），命中即拒，**连 owner 都压过** |
-| `authorityOverrides?: Record<string, Partial<OperationPolicy>>` | owner 逐条改操作的权限声明（键 `type:name`，含 `setting:<实例 id>/<键>`）：写了的项（`level`、`inScope`、`confirm`、`inScopeConfirm`）代替插件的声明，没写的项照声明，写坏的项不算；不分人，对所有会话生效 |
+| `authorityOverrides?: Record<string, Partial<OperationPolicy>>` | owner 逐条改操作的权限声明（键 `type:name`，含 `setting:<实例 id>/<键>`）：写了的项（`level`、`inScope`、`confirm`）代替插件的声明，没写的项照声明，写坏的项不算；不分人，对所有会话生效 |
 | `authorityGroups?: Record<string, string[]>` | 权限组：组名 → 放行条目（`tool:…`、`command:…` 可带通配，`tool-group:<分组名>`）；只加放行，硬禁与封禁照旧先拒。成员记在参考实现的 users.json 里 |
 
 ## 3. 谁提供 / 谁消费
@@ -154,7 +153,7 @@ type Judgment =
 
 - **必须**：`isOwner`、`ownerOn`、`originOf`、`authorize`（轴 A）、`meetsLevel`、`save`、`listUsers`，以及注入 commands / tools 的执行守卫（轴 B 在守卫里完成）。
 - **管理面用**：`setUserLevel`、`removeUser`（权限页的等级动作与 `/level` 调）。权限组的成员（`setUserGroups`）只在参考实现上，替换实现要自己提供管理入口。
-- **裁决不变量（必须保留）**：`deniedCapabilities` 硬禁 **压过 owner**；封禁先于等级与组，所属组只加放行；等级不够、所属组也不覆盖即不放行，**绝不让发起者本人批**（杜绝自我提权）：指令拒，工具只能出卡请够门槛的人批（对别的会话做事时，范围外的都属于同一个主人的，主人本人也能批）；要确认的操作只在 `skipConfirm` 且这一轮的人都是 owner 的账号时免；只对这一轮的人裁决，名单里每个人各自过、人人都过才放行，等级与组每次判时现查，空名单按 0 级、不是 owner；工具的确认由够这次门槛的人批，判定要问的只经 owner 批；出不出卡按这一轮从哪里来判、不按这一轮是谁判，只有人亲手发起的一轮（含它的续做与子任务，不论在哪个会话、是谁）出卡；批过的调用照这一轮的人执行，不换成批的人。
+- **裁决不变量（必须保留）**：`deniedCapabilities` 硬禁 **压过 owner**；封禁先于等级与组，所属组只加放行；等级不够、所属组也不覆盖即不放行，**绝不让发起者本人批**（杜绝自我提权）：指令拒，工具只能出卡请够门槛的人批；范围外一律要确认；要确认的操作只在 `skipConfirm` 且这一轮的人都是 owner 的账号时免，或会话开了「免确认」时不出卡、门槛不够即拒；只对这一轮的人裁决，名单里每个人各自过、人人都过才放行，等级与组每次判时现查，空名单按 0 级、不是 owner；工具的确认由够这次门槛的人批，判定要问的只经 owner 批；出不出卡按这一轮从哪里来判、不按这一轮是谁判，只有人亲手发起的一轮（含它的续做与子任务，不论在哪个会话、是谁）出卡；批过的调用照这一轮的人执行，不换成批的人。
 
 ### 4.2 注册（provide）
 
@@ -183,8 +182,7 @@ uses: { commands: optional(commands), tools: optional(tools) }; // 反向注入�
 ### 4.4 可编译最小骨架
 
 ```ts
-import type { OriginKind } from '@aalis/api-approval';
-import { authority, withinScope } from '@aalis/api-authority';
+import { authority, type OriginKind, withinScope } from '@aalis/api-authority';
 import type {
   AuthorityService,
   AuthorityUserEntry,
@@ -231,16 +229,13 @@ export default definePlugin({
     provide.use(authority, impl);
     const guard = async (g: ExecutionGuardContext): Promise<Verdict> => {
       const capability = `${g.type}:${g.name}`;
-      // 声明了 touches 的工具经 approveFor 交来判定（对别的会话做事、碰本机）：有拒的拒；要碰的全部在范围内、声明了范围内门槛的
-      // 按范围内那一行（范围内门槛与它的确认），否则按普通那一行
+      // 声明了 touches 的工具经 approveFor 交来判定（对别的会话做事、碰本机）：有拒的拒；要碰的全部在范围内的按范围内门槛
+      //（没写的按普通门槛）与 confirm，有在范围外的按普通门槛、一律要确认
       const judgments = g.judgments ?? [];
       for (const judgment of judgments) if (!judgment.ok) return judgment;
-      const inScope =
-        g.judgments !== undefined && judgments.every(judgment => judgment.ok && withinScope(g.people, judgment))
-          ? g.policy.inScope
-          : undefined;
-      const level = inScope ?? g.policy.level;
-      const confirm = inScope !== undefined ? g.policy.inScopeConfirm === true : g.policy.confirm;
+      const out = judgments.some(judgment => judgment.ok && !withinScope(g.people, judgment));
+      const level = g.judgments !== undefined && !out ? (g.policy.inScope ?? g.policy.level) : g.policy.level;
+      const confirm = out || g.policy.confirm;
       // 按等级裁决这一轮的人
       const denied = impl.authorize(g.people, { capability, level, toolGroups: g.toolGroups });
       if (denied) return { ok: false, reason: denied };
@@ -314,17 +309,17 @@ auth.save();
 4. `level >= 门槛` → 放行。
 5. 所属权限组的放行条目覆盖这个操作 → 放行；否则拒。`tool-group:` 条目按请求的 `toolGroups` 比，其余按能力串匹配（通配同 `deniedCapabilities`），写法不对的条目不命中；成员指向没定义的组不放行。
 
-门槛（`authority-manager.ts` 的 `authorize`）：`authorityOverrides[cap].level` 写了且写对时取它，否则取请求的 `level`（工具与指令是权限声明的普通门槛，会话设置项是字段声明的门槛，没写的只有 owner），按 `thresholdRank` 比高低（只有 owner 为正无穷）。参考实现的守卫按生效声明取门槛：普通门槛；带判定（`judgments`）、要碰的全部对这一轮的人在范围内（api-authority 的 `withinScope`）且声明了范围内门槛时取范围内门槛。名单里每个人各自按上面五步判，人人都过才放行，拒绝语里的当前等级是没过的人里最低的；空名单按一个查不到记录的人判。另有 `meetsLevel(people, threshold)`：只看名单里每个人的等级够不够（owner 恒过、封禁恒不过），不看能力、权限组与硬禁，给会话设置按层固定的门槛用。owner 等级 `OWNER_RANK = +Infinity`，未登记身份的等级 `DEFAULT_AUTHORITY = 0`。
+门槛（`authority-manager.ts` 的 `authorize`）：`authorityOverrides[cap].level` 写了且写对时取它，否则取请求的 `level`（工具与指令是权限声明的普通门槛，会话设置项是字段声明的门槛，没写的只有 owner），按 `thresholdRank` 比高低（只有 owner 为正无穷）。参考实现的守卫按生效声明取门槛：普通门槛；带判定（`judgments`）、要碰的全部对这一轮的人在范围内（api-authority 的 `withinScope`）时取范围内门槛（没写的取普通门槛）；会话开了「免确认」、判定里有要问的，取只有 owner。名单里每个人各自按上面五步判，人人都过才放行，拒绝语里的当前等级是没过的人里最低的；空名单按一个查不到记录的人判。另有 `meetsLevel(people, threshold)`：只看名单里每个人的等级够不够（owner 恒过、封禁恒不过），不看能力、权限组与硬禁，给会话设置按层固定的门槛用。owner 等级 `OWNER_RANK = +Infinity`，未登记身份的等级 `DEFAULT_AUTHORITY = 0`。
 
 ### 6.2 确认轴（轴 B，对 owner 同样生效）
 
 confirm 与等级**正交**，对 owner 同样生效。守卫顺序见 [api-authority 的守卫流程](../api/api-authority.md#守卫流程-门槛、确认与出卡)：取用判定里有拒的拒；硬禁与封禁拒；门槛（`authorize`，轴 A）过了、不用确认（轴 B）的放行；其余指令拒或问发出者，工具出卡或拒（`packages/plugin-authority/src/index.ts`）。
 
 确认怎么做（`packages/plugin-authority/src/index.ts` 的守卫）：
-- 要不要确认取生效的声明里那一行：按范围内门槛判的看 `inScopeConfirm`（缺省不要），否则看 `confirm`；owner 在 `authorityOverrides` 里写了的按写的（`policyOf`，`authority-manager.ts`）。覆盖不分人，对所有会话、所有人的一轮生效。审计写明这一行要确认是声明的还是覆盖的。
-- 免确认只有 `skipConfirm`（scheduler 触发的指令），且只在**这一轮的人都是 owner 的账号**时（守卫上下文的 `people`，不看物理发言者）；它**不绕 `authorize`**（仍评估等级，防提权）。
+- 要不要确认：有在范围外的与判定里有要问的一律要；其余看生效声明的 `confirm`，owner 在 `authorityOverrides` 里写了的按写的（`policyOf`，`authority-manager.ts`）。覆盖不分人，对所有会话、所有人的一轮生效。审计写明要确认是因为范围外、声明的还是覆盖的。
+- 免确认有两处。`skipConfirm`（scheduler 触发的指令）只免声明的确认，且只在**这一轮的人都是 owner 的账号**时（守卫上下文的 `people`，不看物理发言者）；它**不绕 `authorize`**（仍评估等级，防提权）。会话设置「免确认」（触及服务 `boundaryOf` 交的 `noConfirm`，「要人批时」是直接拒绝的不算）：一律不出卡，够门槛的直接做，不够的直接拒，判定要问的门槛按 owner 判。
 - 指令：调 `confirmIntent` 向发出者本人核对意图（plugin-commands 只给人亲手输入的指令带上）；没有就拒。
-- 工具：出一张审批卡（几个人的一轮也一样），门槛不够的与要确认的由够这次门槛的人批，判定要问的只有 owner 能批；对别的会话做事时，范围外的目标都属于同一个主人、又不是 owner 的，他本人也能批（请求带 `holder`）。只在人亲手发起的一轮出（`authority-model.ts` 的 `originKind` 为 `hand`，含它的续做与派出的子任务，不论在哪个会话、是谁），出卡前的其余条件见 [plugin-authority](../plugins/plugin-authority.md)；发起它的那一轮不是人亲手的（定时任务、编排与它们派的子任务等）直接拒、不出卡。批过的调用照这一轮的人执行，不换成批的人。审批服务不在时立即拒。
+- 工具：出一张审批卡（几个人的一轮也一样），门槛不够的与要确认的由够这次门槛的人批，判定要问的只有 owner 能批。只在人亲手发起的一轮出（`authority-model.ts` 的 `originKind` 为 `hand`，含它的续做与派出的子任务，不论在哪个会话、是谁），出卡前的其余条件见 [plugin-authority](../plugins/plugin-authority.md)；发起它的那一轮不是人亲手的（定时任务、编排与它们派的子任务等）直接拒、不出卡。批过的调用照这一轮的人执行，不换成批的人。审批服务不在时立即拒。
 
 ## 7. 边界与注意事项
 

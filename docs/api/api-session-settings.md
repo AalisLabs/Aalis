@@ -181,7 +181,7 @@ interface SessionFieldReader<S> {
 | [plugin-memory-vector](../plugins/plugin-memory-vector.md) | 跨会话召回 `crossSessionRecall` | 全部 | owner | 开 |
 | [plugin-user-relation](../plugins/user-relation.md) | 注入 `agentInjection` | 全部 | owner | 开 |
 | [plugin-subagent](../plugins/plugin-subagent.md) | `model`（子代理模型） | owner 会话与房间 | 1 级 | 不另指定（与本会话相同） |
-| [plugin-reach](../plugins/plugin-reach.md) | `tier`（档位，输入框旁）、`onBoundary`、`commandNetwork`，子会话里固定 | 全部 | owner | 工作区档；越界要问；联网按档位 |
+| [plugin-reach](../plugins/plugin-reach.md) | `tier`（档位，输入框旁）、`noConfirm`、`onBoundary`、`commandNetwork`，子会话里固定 | 全部 | owner | 按受众（群与对端不是 owner 的私聊隔离档，别的工作区档）；免确认关；要人批时问；联网按档位 |
 | [plugin-i18n](../plugins/plugin-i18n.md) | `language` | 房间 | 1 级 | `['en']` |
 | [plugin-trigger-policy](../plugins/plugin-trigger-policy.md)、plugin-trigger-laya、[plugin-flow-control](../plugins/plugin-flow-control.md) | 生效范围（`audience`）与各自的参数 | 房间 | owner | 生效范围默认多方房间 |
 

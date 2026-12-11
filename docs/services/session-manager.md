@@ -11,7 +11,7 @@ session-manager 维护对话会话的生命周期（创建 / 查询 / 状态 / �
 
 - **生命周期与会话树**：CRUD + 父子树 + `active/waiting/completed/error/archived` 状态机；会话状态由本插件**自治维护**（回合开始的 `agent:turn:before` 中间件翻 `active`，同一会话的最后一轮结束时由它收口，见 §7.1），并通过 `session:*` 事件广播（`plugin-session-manager/src/index.ts`）。IM 房间由平台适配器经 `openRoom` 按地址找或建（§6.6）；入站经可等待的 `recordInbound` 收录，网关在入站相位之前等它。
 - **场所与工作区**：每个会话恰好一个场所（聊天窗口或工作区），子会话取根会话的；工作区由 owner 登记（§2.7）。
-- **对别的会话做事**：一个会话读另一个会话的东西（历史、媒体、资料）或对它做操作（往里送消息、对那个聊天窗口做群管、发公告等）只有一条规则，就是 `canAccess`：给出在不在范围内、被动的取法能不能取与东西的主人，读的范围是本插件的按会话字段；谁能做由门槛管（§2.8）。
+- **对别的会话做事**：一个会话读另一个会话的东西（历史、媒体、资料）或对它做操作（往里送消息、对那个聊天窗口做群管、发公告等）只有一条规则，就是 `canAccess`：给出在不在范围内与被动的取法能不能取，同一个场所的会话在范围内，别的场所读的范围是本插件的按会话字段；谁能做由门槛管（§2.8）。
 - **插件按会话、按场所存的数据**：会话记录与场所记录各有一份 `metadata`，插件自己读写（§2.4）。session-manager 不认识设置：会话设置的场所层与本会话层由 [plugin-session-settings](../plugins/plugin-session-settings.md) 存在这里。
 
 它**不是**消息存储——历史消息存在 `memory` 服务里；本服务只把会话元数据、场所记录、删过的会话 id 与各会话删过的次数持久化到 `memory` 的 metadata 命名空间 `sessions`、`places`、`sessions-retired` 与 `sessions-deletions`（`plugin-session-manager/src/index.ts`）。
@@ -175,7 +175,7 @@ interface SessionInfo {
 
 ### 2.7 场所与工作区
 
-每个会话恰好一个场所（`SessionPlace`：`kind` 为 `window` 或 `workspace`，`key` 是场所键），子会话取根会话的；场所只管归属与插件按场所存的数据（如会话设置的场所层），不管权限。`placeOf(sessionId)` 按根会话取第一条：
+每个会话恰好一个场所（`SessionPlace`：`kind` 为 `window` 或 `workspace`，`key` 是场所键），子会话取根会话的；场所管归属与插件按场所存的数据（如会话设置的场所层），也划出对别的会话做事的范围（§2.8）。`placeOf(sessionId)` 按根会话取第一条：
 
 1. 有出生平台的为窗口，owner 自己的 IM 私聊也一样：键是 api-gateway 的 `windowKey` 拼出的 `平台:类型:目标`，不含机器人账号，同一个群里两个账号的会话是同一个窗口。聊天窗口缺失（读表时类型不对被去掉）或目标为空的坏数据同样为窗口，键里缺的段按空串拼，日志点名一次，不落进默认工作区，免得 owner 给工作区设的值套到房间上。这样的几条记录同在一个窗口里，主目录、场所层的设置与附加目录都共用。
 2. 没有出生平台的按根会话记下的工作区：有值的为 `workspace:<id>`；没有的为默认工作区（默认工作区里建的 WebUI 与终端会话、`mcp-server`、编排与定时任务的会话、按 id 建档的会话、会话表里没有的 id）。记下的工作区没有记录（坏数据）时按默认工作区，日志点名。
@@ -192,24 +192,24 @@ interface SessionInfo {
 
 ### 2.8 对别的会话做事
 
-`canAccess(currentId, target, action)` 是对别的会话做事的唯一规则。目标 `target` 是会话 id，或聊天窗口的地址（`ChatAddress`：平台、机器人账号、类型名、目标与多方标记；会话表里没有这个窗口也判得出，如按群号操作一个从没聊过的群）；动作 `action` 是读（`'read'`：历史、媒体、记忆、关系图、群资料）或操作（`'operate'`：往里送消息、对那个聊天窗口做群管、发公告等）。回判定：判得出来历的回 `{ ok: true, inRange, passive, holder? }`（在不在范围内，被动的取法能不能取，东西的主人），判不出的回 `{ ok: false, reason }`（`reason` 是文字对象，交给模型的取它的 `source`）。只看两边，不看是谁要做。依次：
+`canAccess(currentId, target, action)` 是对别的会话做事的唯一规则。目标 `target` 是会话 id，或聊天窗口的地址（`ChatAddress`：平台、机器人账号、类型名、目标与多方标记；会话表里没有这个窗口也判得出，如按群号操作一个从没聊过的群）；动作 `action` 是读（`'read'`：历史、媒体、记忆、关系图、群资料）或操作（`'operate'`：往里送消息、对那个聊天窗口做群管、发公告等）。回判定：判得出来历的回 `{ ok: true, inRange, passive }`（在不在范围内，被动的取法能不能取），判不出的回 `{ ok: false, reason }`（`reason` 是文字对象，交给模型的取它的 `source`）。只看两边，不看是谁要做。依次：
 
-1. 同一会话 id、两边的根会话都判得出且是同一个（同一棵会话树），或目标地址就是当前会话的根会话所在的聊天窗口（平台、机器人账号、类型名、目标都相同）：在范围内，不带主人；被动的取法读时能取。两个判不出的根会话不算相同。
+1. 同一会话 id、两边的根会话都判得出且是同一个（同一棵会话树），或目标地址就是当前会话所在的聊天窗口（窗口键相同：平台、类型名、目标，不比机器人账号）：在范围内；被动的取法读时能取。两个判不出的根会话不算相同。
 2. 目标是会话 id、任一边的根会话判不出：拒绝，原因是契约导出的 `ACCESS_UNKNOWN`。判不出的有：不在会话表里、父会话链断了、按 id 兜底建档的空记录（§2.5）、有出生平台却没有聊天窗口（读表时聊天窗口类型不对被去掉的坏数据、只记了出生平台的旧记录）。过了这一步，根会话只有两种：IM 房间（出生平台加聊天窗口）与 owner 的面（有创建来源：WebUI、终端与项目会话）。目标是聊天地址而当前会话判不出：不知道它在哪个窗口，在范围外，不拒。
-3. 目标的「平台:类型」：IM 房间取出生平台与聊天窗口的类型名，owner 的面取创建来源与 `private`（第一方的登记名 `webui` 与平台名相同，终端客户端经 WebUI 连进来，它建的会话也是 `webui:private`），聊天地址取它自己的平台与类型名。主人：一对一窗口（聊天窗口或地址不是多方）是对端（平台与目标账号），owner 的面是 `'owner'`，群没有。
-4. 读：目标的「平台:类型」在当前会话的「能读到的会话」（`readScope`）里才在范围内；被动的取法（`passive`）看它在不在当前会话的「自动带进来的会话」（`passiveScope`）里，与读范围各管各的。两项经会话设置按会话读，会话设置不在时读不出某个会话收窄过的值，都按一项不勾（不退回全局层的值）；值写坏了的同样按一项不勾。
-5. 操作：第 1 条之外判得出来历的都在范围外，不读这两项；被动的取法恒为否。
+3. 目标是会话 id、与当前会话在同一个场所（`placeOf`：同一个聊天窗口，或网页、终端里同一个工作区）：读与操作都在范围内。
+4. 别的场所：读时目标是多方的会话（群）、它的「平台:类型」在当前会话的「能读到的会话」（`readScope`）里才在范围内，一对一窗口与 owner 的面在范围外；操作一律在范围外，不读「能读到的会话」。「平台:类型」：IM 房间取出生平台与聊天窗口的类型名，owner 的面取创建来源与 `private`（第一方的登记名 `webui` 与平台名相同，终端客户端经 WebUI 连进来，它建的会话也是 `webui:private`），聊天地址取它自己的平台与类型名。
+5. 被动的取法（`passive`，第 1 条之外）：读时看目标的「平台:类型」在不在当前会话的「自动带进来的会话」（`passiveScope`）里，与读范围各管各的；操作恒为否。两项经会话设置按会话读，会话设置不在时读不出某个会话收窄过的值，都按一项不勾（不退回全局层的值）；值写坏了的同样按一项不勾。
 
 「能读到的会话」与「自动带进来的会话」是参考实现 configSchema 里的按会话字段（[plugin-session-manager](../plugins/plugin-session-manager.md#配置)），各是一组「平台:类型」（如 `onebot:group`），`*` 是全部（含以后才接上的平台与类型），缺省都是全部；按当前会话取生效值，对所有人一样。只看发起的那个会话的，是单向的：一个会话收窄了只挡它去读别的会话，别的会话能不能读它看它们自己的这两项。范围外的不是拒：谁能让她去做由各工具的门槛管。
 
-碰别的会话的工具声明 `touches`（读的写 `session:read`，操作的写 `session:operate`），把判定经工具调用上下文的 `approveFor` 交给权限守卫：要做的全部对这一轮的人在范围内（api-authority 的 `withinScope`：有主人的，这一轮恰好是主人一个人，不看 `inRange`，owner 的面对谁都不算；没主人的，看 `inRange`）时按范围内门槛，否则按普通门槛，门槛不够的出卡（见 [plugin-authority](../plugins/plugin-authority.md)）。所以一对一窗口与 owner 的面勾不勾进「能读到的会话」不改工具的结果，读范围管的是群这类多方窗口。`recent_messages` 与 `memory_recall` 是按条过滤的搜索，同样声明 `touches`：交空列表，按范围内门槛过守卫；查到的记录逐条判，对这一轮的人在范围内的照给，范围外的只给够工具普通门槛的人。关系图读图的工具同样（范围内门槛 0），与 `/relation show`、`/relation orphans` 一样按证据逐条判：事件、实体与边至少一条证据对这一轮的人在范围内才取，人物只取有取得到的边连着的；够普通门槛的人（指令是 owner）取全图。跨会话历史与向量记忆的被动注入、关系图的注入只取被动的取法能取的（`passive`），不看是谁在这一轮、不看主人：「自动带进来的会话」缺省是全部，含 owner 在网页与终端上的会话与一对一私聊，群里的一轮会自动带进这些会话里的内容，要收窄在会话设置里改。不出卡的几处按这一轮的人判，与守卫同一条人的规则：列会话（`session_list` 与传话、空闲通知按名字找目标）、她回复里存储地址的媒体标记与取文件进本机（`file_take`）只认判得出来历、并且对这一轮的人在范围内（`withinScope`）的，或这一轮的人都是 owner 的；界面下载句柄的读者是 owner，判得出来历的就签（api-media 的 `attachmentForOwner`）。
+碰别的会话的工具声明 `touches`（读的写 `session:read`，操作的写 `session:operate`），把判定经工具调用上下文的 `approveFor` 交给权限守卫：要做的全部在范围内（判定的 `inRange`）时按范围内门槛与声明的确认，否则按普通门槛、一律要确认，门槛不够与要确认的出卡（见 [plugin-authority](../plugins/plugin-authority.md)）。所以一对一窗口与 owner 的面勾不勾进「能读到的会话」不改工具的结果（别的场所的这些一律在范围外），读范围管的是群这类多方窗口。`recent_messages` 与 `memory_recall` 是按条过滤的搜索，同样声明 `touches`：交空列表，按范围内门槛过守卫；查到的记录逐条判，在范围内的照给，范围外的只给够工具普通门槛的人。关系图读图的工具同样（范围内门槛 0），与 `/relation show`、`/relation orphans` 一样按证据逐条判：事件、实体与边至少一条证据在范围内才取，人物只取有取得到的边连着的；够普通门槛的人（指令是 owner）取全图。跨会话历史与向量记忆的被动注入、关系图的注入只取被动的取法能取的（`passive`），不看是谁在这一轮：「自动带进来的会话」缺省是全部，含 owner 在网页与终端上的会话与一对一私聊，群里的一轮会自动带进这些会话里的内容，要收窄在会话设置里改。不出卡的几处：列会话（`session_list` 与传话、空闲通知按名字找目标）、她回复里存储地址的媒体标记与取文件进本机（`file_take`）只认判得出来历、并且在范围内（`inRange`）的，或这一轮的人都是 owner 的；界面下载句柄的读者是 owner，判得出来历的就签（api-media 的 `attachmentForOwner`）。
 
 消费方一律调契约的包装函数 `accessOf(sessionManager, currentId, target, action)`，不直接调方法、不各写退路：会话管理在时转调 `canAccess`；不在时同一会话 id 在范围内（被动的取法读时能取），别的会话 id 回 `ACCESS_UNKNOWN`，聊天地址在范围外（判不出当前会话在哪个窗口）。第一方消费方，读：session-history 服务的 `getHistory`（`session_get_history`、`onebot_get_session_history` 都经它）、plugin-tool-onebot 的 `onebot_get_msg`、`onebot_get_essence_msg_list`、`onebot_get_group_notice`、`onebot_get_group_files` 与 `onebot_download_group_file`（目标群的会话）、`onebot_get_forward_msg`（取的转发按收到它的会话）与按群号或 QQ 号查资料的工具（按聊天地址）、plugin-memory-history 的被动注入与 `recent_messages`、plugin-memory-vector 的被动召回与 `memory_recall`（命中按所在的会话判）、plugin-user-relation 的注入、读图的工具与 `/relation show`、`/relation orphans`（事件、实体与关系按证据记的来源会话判）、plugin-subagent 的 `session_list`、`session_send` 与 `session_notify_idle`，以及 plugin-image-sender、plugin-media、plugin-file-reader 与 plugin-tool-system 取别的会话的附件（`send_attachment`、`analyze_image`、`read_uploaded_file`、`file_take` 与她回复里存储地址的媒体标记，经 api-media 的 `attachmentScopeOf` 按附件所在的会话目录反查会话，见 [media 服务](./media.md#附件判据)）；操作：plugin-tool-onebot 按群号或 QQ 号对窗口做事的工具（群管、发与删群公告、群打卡、戳一戳、发合并转发，按聊天地址）、`onebot_recall_self`（目标会话的读与操作两项）与 plugin-scheduler 的 `scheduler_create_job`（目标会话）。用户档案给的是整理出的事实，不经这条规则（[安全模型](../concepts/security-model.md)）。
 
 消费方约定（新的跨会话取法照此接入）：
 
 - **逐条按目标判**：每一样东西按它所在的会话（或要操作的窗口）调 `accessOf`，不按一批整体判，也不另设自己的范围；判不出来历的不取。
-- **有人要的带这一轮的人，自动发生的不带**：有人要的取法（工具）把判定交给权限守卫，按条过滤的搜索对这一轮的人在范围内（`withinScope`）的照给、范围外的只给够普通门槛的人；自动发生的取法（被动注入）不带人，只看判定里的 `passive`（不看 `inRange` 与主人）；哪些「平台:类型」自动带进来已算在 `passive` 里（当前会话的「自动带进来的会话」），取法不另设管私聊的开关。
+- **有人要的带这一轮的人，自动发生的不带**：有人要的取法（工具）把判定交给权限守卫，按条过滤的搜索在范围内（`inRange`）的照给、范围外的只给够普通门槛的人；自动发生的取法（被动注入）不带人，只看判定里的 `passive`（不看 `inRange`）；哪些「平台:类型」自动带进来已算在 `passive` 里（当前会话的「自动带进来的会话」），取法不另设管私聊的开关。
 - **取法自己给「用不用」的开关**：有人要的用工具分组开关；自动发生的在提供它的插件里有按会话的开关（跨会话历史的被动注入、向量记忆的跨会话召回、关系图的注入）；文件与媒体靠工具显式给地址，同一个工具既取本会话也取别的会话，不另设开关。开关只管用不用，能取哪些会话只看这里的判定。
 
 ## 3. 谁提供 / 谁消费
@@ -268,7 +268,6 @@ import {
   type AccessAction,
   type AccessTarget,
   type AccessVerdict,
-  holderOfAddress,
   type NewSessionFields,
   type PlaceInfo,
   type RoomAddress,
@@ -442,10 +441,7 @@ class MySessionManager implements SessionManagerService {
    * 也按范围外的门槛）
    */
   canAccess(currentId: string, target: AccessTarget, action: AccessAction): AccessVerdict {
-    if (typeof target !== 'string') {
-      const holder = holderOfAddress(target);
-      return { ok: true, inRange: false, passive: false, ...(holder && { holder }) };
-    }
+    if (typeof target !== 'string') return { ok: true, inRange: false, passive: false };
     const lookup = (id: string) => this.sessions.get(id);
     const current = rootSessionOf(lookup(currentId), lookup);
     const same = currentId === target || (current !== undefined && current === rootSessionOf(lookup(target), lookup));

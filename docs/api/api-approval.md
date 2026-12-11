@@ -6,7 +6,7 @@
 
 ## 概述
 
-模型发起、需要批准的操作以审批对象的形式出现：发起方发起并等结算，审批推给审批面，能批的人应答，结局回给发起方。审批只有一种，发起方给出这一张谁能批（`canAnswer`）、卡上写的要什么人批（`approver`，取别的会话的东西时另有也能批的东西的主人 `holder`）与调用里写的原因（`reason`）。本包定义服务描述符 `approvals`（服务名 `approvals`）、审批对象与请求的类型、审批面的登记接口，以及各审批面共用的卡片清洗与截断函数 `sanitizeForCard`、`clipForCard` 与参数的写法 `paramsForCard`，不含实现。
+模型发起、需要批准的操作以审批对象的形式出现：发起方发起并等结算，审批推给审批面，能批的人应答，结局回给发起方。审批只有一种，发起方给出这一张谁能批（`canAnswer`）、卡上写的要什么人批（`approver`）与调用里写的原因（`reason`）。本包定义服务描述符 `approvals`（服务名 `approvals`）、审批对象与请求的类型、审批面的登记接口，以及各审批面共用的卡片清洗与截断函数 `sanitizeForCard`、`clipForCard` 与参数的写法 `paramsForCard`，不含实现。
 
 三类使用方：
 
@@ -18,11 +18,11 @@
 
 ## 出不出卡由发起方判
 
-审批服务不判这一轮能不能出卡：发起了就排队、推出。第一方的发起方是 plugin-authority 的执行守卫，它按这一轮从哪里来、会话的档位与越界策略、调用里写没写原因判过才发起，判据见 [plugin-authority](../plugins/plugin-authority.md)。请求带这一轮的人（`people`，见 [api-authority](./api-authority.md) 的 `originTurnOf`），记进审计；卡上的「谁要的」（审批对象的 `origin.actor`）由审批服务从它得出：恰好一个人时是他，几个人或没有人时平台与账号都是空串。
+审批服务不判这一轮能不能出卡：发起了就排队、推出。第一方的发起方是 plugin-authority 的执行守卫，它按这一轮从哪里来、会话的审批设置、调用里写没写原因判过才发起，判据见 [plugin-authority](../plugins/plugin-authority.md)。请求带这一轮的人（`people`，见 [api-authority](./api-authority.md) 的 `originTurnOf`），记进审计；卡上的「谁要的」（审批对象的 `origin.actor`）由审批服务从它得出：恰好一个人时是他，几个人或没有人时平台与账号都是空串。
 
 ## 流程
 
-1. **发起**：`request(req, signal)`。`signal` 是发起方的中止信号（回合中止、工具撤回登记等）；请求上的 `stale` 是发起方撤卡的信号（如这个会话的档位或越界策略变了）。
+1. **发起**：`request(req, signal)`。`signal` 是发起方的中止信号（回合中止、工具撤回登记等）；请求上的 `stale` 是发起方撤卡的信号（如这个会话的档位或审批设置变了）。
 2. **推给谁**：接入有两种。客户端覆盖全部审批，身份能批这一张（`canAnswer`；不能批的，推给它只会让审批空等）、在场的才推、才算：客户端上报活动，最近一次活动在时限内的算在场，推给它、还没结的审批也让它一直算在场。聊天窗口覆盖根会话是聊天窗口的审批（所在会话的根会话记了聊天窗口，IM 的群与私聊，连同它下面的子会话），推给登记时给了 `windows` 的审批面，不看那里有谁、能不能批，一直算在场。发起时没有覆盖它的在场接入，直接按拒绝结算，发起方立即拿到原因。
 3. **排队**：同一会话的审批串行，一次只推出一张卡，不同会话之间并行（子会话与它的父会话各排各的）；等待从卡推出那一刻算起，到期时刻是这张审批自己的事实，记在审批对象的 `expiresAt` 上。
 4. **推送**：推出时推给覆盖它的在场接入：在场、能批的客户端，与聊天窗口。不在场的客户端变为在场时补推它能批的、还没结的；客户端上报离开时，推给它、还没结的对它算没收到，之后变为在场时同一张再推一次（按 id 收即不重复）。不能批的客户端收不到推送。给了 `windows` 的审批面接上（登记，或提供者换人之后重挂）时补推还没结的聊天窗口里的审批。
@@ -51,10 +51,9 @@ interface ApprovalRequest {
   args: Record<string, unknown>;
   rule: string;               // 命中的规则，记进审计
   approver: number | 'owner'; // 要什么人批：几级以上，或只有 owner
-  holder?: { platform: string; userId: string }; // 要取的东西的主人，他本人也能批（canAnswer 里已算上）；写在卡上要什么人批后面，记进审计
   reason: string;             // 调用里写的原因
   asks?: string[];            // 申请的项：判定要问的各项与原因（如读围栏外的某个路径），写在卡上
-  canAnswer: (who: ApprovalIdentity) => boolean; // 这个人能不能批，由发起方按 approver 与 holder 给
+  canAnswer: (who: ApprovalIdentity) => boolean; // 这个人能不能批，由发起方给，按应答的那一刻判
   stale?: AbortSignal;        // 发起方撤卡：断开时没结的这张按 cancelled 结算
 }
 
@@ -68,7 +67,6 @@ interface Approval {
   tool: string;
   facts: ApprovalFacts;
   approver: number | 'owner';
-  holder?: { platform: string; userId: string }; // 要取的东西的主人，他本人也能批
   reason: string;
   asks?: string[];            // 申请的项
   options: Array<'approve' | 'approve-turn' | 'deny'>; // approve-turn 是「这一轮都批」，请求带回合、没有 asks 时才有
@@ -94,13 +92,13 @@ type ApprovalOutcome =
   | { approvalId: string; approved: false; source: ApprovalSource; message: string };
 ```
 
-`canAnswer` 与 `stale` 只在进程内交给提供者，不进推给审批面的审批对象：审批面不判谁能批，卡上照 `approver` 写要什么人批，带 `holder` 的后面写他也能批；带 `asks` 的在原因之后写申请的项。
+`canAnswer` 与 `stale` 只在进程内交给提供者，不进推给审批面的审批对象：审批面不判谁能批，卡上照 `approver` 写要什么人批；带 `asks` 的在原因之后写申请的项。
 
 `chain` 是来源链：审批所在会话不是根会话时（子任务的子会话、WebUI 里建的子会话），从根会话往下到它的各级子会话，按层级先后，不含根会话，每级是会话 id 与标题（没有标题时是会话名，子任务没取名的是默认名「子任务 <建档时间>」，是文字对象）。所在会话就是根会话时没有。审批服务推出时按会话树填，审批面据它写是哪个子任务；根会话不在里面，各面另有写它的地方（聊天窗口的卡就发在根会话所在的窗口里，WebUI 的页头，终端卡头的会话 id）。
 
 `state` 的结局：批准为 `approved`；拒绝（含这一轮的那个人撤掉自己这张）为 `denied`；没人应答（没人在场、等满时限）为 `expired`；发起方撤卡、回合结束或中止、服务停止为 `cancelled`。
 
-`ApprovalSource` 是结算从哪里来：`answer`（有人应答；因「这一轮都批」免卡批准的也是它，`by` 是点的人，带 `forTurn`）、`absent`（发起时没有覆盖它的在场接入，或等待中它们都没了、宽限内没有回来；聊天窗口里的审批在给了 `windows` 的审批面登记着时不会这样结算）、`timeout`、`settings-changed`（发起方撤卡，如这个会话的档位或越界策略变了）、`turn-ended`、`shutdown`。
+`ApprovalSource` 是结算从哪里来：`answer`（有人应答；因「这一轮都批」免卡批准的也是它，`by` 是点的人，带 `forTurn`）、`absent`（发起时没有覆盖它的在场接入，或等待中它们都没了、宽限内没有回来；聊天窗口里的审批在给了 `windows` 的审批面登记着时不会这样结算）、`timeout`、`settings-changed`（发起方撤卡，如这个会话的档位或审批设置变了）、`turn-ended`、`shutdown`。
 
 ### 事实
 

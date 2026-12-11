@@ -46,13 +46,13 @@ export default definePlugin({
 
 按会话判的工具把判定经 `approveFor` 交给权限守卫（会话管理的 `accessOf`，见 [session-manager 服务](../services/session-manager.md#_2-8-对别的会话做事)），对窗口做事的判定在查机器人的群角色与发出动作之前，不放行时回它的原因、不做；读的工具什么时候向实现端取见下面各工具的说明。按群号或 QQ 号给目标的，交的是目标窗口的聊天地址：会话表里没有这个窗口也判得出，当前会话判不出时按范围外。
 
-- **读别的会话的东西**（`touches: ['session:read']`）：`onebot_get_session_history`、`onebot_get_msg`、`onebot_get_forward_msg`、`onebot_get_essence_msg_list`、`onebot_get_group_notice`、`onebot_get_group_files`、`onebot_download_group_file` 交目标会话的读的判定。目标对这一轮的人在范围内时按范围内门槛（`onebot_get_session_history` 1 级，其余 0 级），否则按普通门槛（只有 owner），都不确认，门槛不够的出卡（见[安全模型](../concepts/security-model.md)的「对别的会话做事」）。
-- **撤回自己的消息**（`onebot_recall_self`，`touches: ['session:read', 'session:operate']`）：交目标会话的读与操作两项判定（回执里带着她在那里说的话），两行都是 0 级、不确认。
-- **按群号或 QQ 号查资料**（`touches: ['session:read']`）：`onebot_get_group_info`、`onebot_get_group_member_info`、`onebot_get_group_member_list`、`onebot_get_self_mute_status`、`onebot_get_group_honor_info`、`onebot_get_group_shut_list`、`onebot_get_group_join_requests`、`onebot_get_stranger_info` 与 `onebot_resolve_session_id` 按目标窗口交读的判定，两行都是 0 级、不确认，结果不变；范围外那一行 owner 可以在权限页单独调高。
-- **按群号或 QQ 号对窗口做事**（`touches: ['session:operate']`）：按目标窗口交操作的判定。这个会话的根会话所在的窗口（同一账号的同一个群或私聊；子任务按它的根会话算）在范围内，一对一窗口另对窗口另一端那个人自己的一轮算范围内；别处在范围外，从私聊、网页会话里写明群号的也算别处。
+- **读别的会话的东西**（`touches: ['session:read']`）：`onebot_get_session_history`、`onebot_get_msg`、`onebot_get_forward_msg`、`onebot_get_essence_msg_list`、`onebot_get_group_notice`、`onebot_get_group_files`、`onebot_download_group_file` 交目标会话的读的判定。目标在范围内时按范围内门槛（`onebot_get_session_history` 1 级，其余 0 级）、不确认，否则按普通门槛（只有 owner）、要确认，门槛不够与要确认的出卡（见[安全模型](../concepts/security-model.md)的「对别的会话做事」）。
+- **撤回自己的消息**（`onebot_recall_self`，`touches: ['session:read', 'session:operate']`）：交目标会话的读与操作两项判定（回执里带着她在那里说的话），两行都是 0 级，范围内不确认，范围外要确认。
+- **按群号或 QQ 号查资料**（`touches: ['session:read']`）：`onebot_get_group_info`、`onebot_get_group_member_info`、`onebot_get_group_member_list`、`onebot_get_self_mute_status`、`onebot_get_group_honor_info`、`onebot_get_group_shut_list`、`onebot_get_group_join_requests`、`onebot_get_stranger_info` 与 `onebot_resolve_session_id` 按目标窗口交读的判定，两行都是 0 级，范围内不确认，范围外要确认；范围外那一行 owner 可以在权限页单独调高。
+- **按群号或 QQ 号对窗口做事**（`touches: ['session:operate']`）：按目标窗口交操作的判定。这个会话所在的窗口（同一个群或私聊，不比机器人账号；子任务按它的根会话算）在范围内；别处在范围外，从私聊、网页会话里写明群号的也算别处。
   - 群管九个（`onebot_group_ban`、`onebot_group_whole_ban`、`onebot_group_kick`、`onebot_leave_group`、`onebot_set_group_card`、`onebot_set_group_name`、`onebot_set_group_special_title`、`onebot_set_group_admin`、`onebot_approve_join_request`）：这个会话所在的群 0 级、不确认；别的群 2 级、要确认。
-  - 发、删群公告（`onebot_send_group_notice`、`onebot_delete_group_notice`）：范围内 0 级，范围外 1 级，都不确认。
-  - 群打卡、戳一戳、发合并转发（`onebot_send_group_sign`、`onebot_poke`、`onebot_send_forward_msg`）：两行都是 0 级、不确认；范围外那一行 owner 可以在权限页单独调高。
+  - 发、删群公告（`onebot_send_group_notice`、`onebot_delete_group_notice`）：范围内 0 级、不确认，范围外 1 级、要确认。
+  - 群打卡、戳一戳、发合并转发（`onebot_send_group_sign`、`onebot_poke`、`onebot_send_forward_msg`）：两行都是 0 级，范围内不确认，范围外要确认；范围外那一行 owner 可以在权限页单独调高。
 - 其余不交判定，0 级、不确认：只给消息 id 的（`onebot_delete_msg`、`onebot_set_essence_msg`、`onebot_set_msg_emoji_like`）、列全部的（`onebot_get_group_list`、`onebot_get_friend_list`、`onebot_list_self_mutes`、`onebot_get_login_info`）、`onebot_send_like` 与机器人账号自己的人际关系（`onebot_delete_friend`、`onebot_handle_friend_request`、`onebot_handle_group_invite`）。
 
 ## 注册工具
@@ -83,7 +83,7 @@ export default definePlugin({
 | `onebot_get_group_member_info` | 单个成员信息 |
 | `onebot_get_group_member_list` | 群成员列表，支持关键词、角色筛选与分页 |
 | `onebot_get_group_honor_info` | 群荣誉（龙王、群聊之火等） |
-| `onebot_get_forward_msg` | 解析合并转发消息，可调用 `media` 服务识别其中的图片；取的转发按收到它的会话判：几处收到的是同一份，挑一处的读的判定经 `approveFor` 交给权限守卫（对这一轮的人在范围内的优先，其次判得出来历的第一处）：命中适配器缓存的与没展开过、按 id 当场获取的一样，当场获取的过了才获取；没记会话的（从没收到过的、别的适配器交回的原始数据）按判不出拒绝 |
+| `onebot_get_forward_msg` | 解析合并转发消息，可调用 `media` 服务识别其中的图片；取的转发按收到它的会话判：几处收到的是同一份，挑一处的读的判定经 `approveFor` 交给权限守卫（在范围内的优先，其次判得出来历的第一处）：命中适配器缓存的与没展开过、按 id 当场获取的一样，当场获取的过了才获取；没记会话的（从没收到过的、别的适配器交回的原始数据）按判不出拒绝 |
 | `onebot_get_msg` | 按 message_id 取原始消息；取到的消息所在的会话的读的判定经工具调用上下文的 `approveFor` 交给权限守卫，过不了时回原因，判不出对端的（她自己发的私聊消息、实现端不给群号或发送者）与那里没有会话的拒绝，报错不带号码 |
 | `onebot_get_self_mute_status` | 查询机器人在某群被禁言剩余时长 |
 | `onebot_list_self_mutes` | 列出所有"我在被禁言"的群 |
@@ -123,7 +123,7 @@ export default definePlugin({
 | `onebot_resolve_session_id` | 查（self_id, target_type, target_id）这个群或私聊的会话 ID；还没有会话时报错 |
 | `onebot_get_session_history` | 按 QQ 群/私聊号读取最近若干条历史 |
 
-这两个工具可从任意会话调用。`onebot_resolve_session_id` 只查会话 id、不读历史；`onebot_get_session_history` 读别的会话按会话管理的跨会话规则（[plugin-session-manager](./plugin-session-manager.md)），与通用的 `session_get_history` 同一条。门槛：`onebot_resolve_session_id` 按目标窗口交读的判定，两行都是 0 级；`onebot_get_session_history` 与 `session_get_history` 相同，普通门槛只有 owner、范围内门槛 1 级，都不确认，目标对这一轮的人在范围内时按范围内门槛。「能读到的会话」缺省是全部：别的群在范围内；私聊有主人，只有对端本人读自己的私聊算在范围内，别人读要 owner 或对端在卡上批。要挡就在会话设置里收窄这个群的「能读到的会话」，一项不勾时本会话树以外的都在范围外。
+这两个工具可从任意会话调用。`onebot_resolve_session_id` 只查会话 id、不读历史；`onebot_get_session_history` 读别的会话按会话管理的跨会话规则（[plugin-session-manager](./plugin-session-manager.md)），与通用的 `session_get_history` 同一条。门槛：`onebot_resolve_session_id` 按目标窗口交读的判定，两行都是 0 级；`onebot_get_session_history` 与 `session_get_history` 相同，普通门槛只有 owner、范围内门槛 1 级，范围内不确认，范围外要确认，目标在范围内时按范围内门槛。「能读到的会话」缺省是全部：别的群在范围内；别的场所的私聊在范围外，读要 owner 在卡上批。要挡就在会话设置里收窄这个群的「能读到的会话」，一项不勾时本会话树与同一个场所以外的都在范围外。
 
 ### 请求处理（无配置开关）
 

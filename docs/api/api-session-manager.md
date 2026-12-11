@@ -125,7 +125,7 @@ function roomKey(address: RoomAddress): string;
 
 ## 对别的会话做事
 
-一个会话对另一个会话做事只有一条规则，就是服务上的必填方法 `canAccess`；消费方一律调包装函数 `accessOf`。事分两种动作：读（`'read'`：历史、媒体、记忆、关系图、群资料）与操作（`'operate'`：往里送消息、对那个聊天窗口做群管、发公告等）。目标是会话 id，或聊天窗口的地址（`ChatAddress`，会话表里没有这个窗口也判得出，如按群号操作一个从没聊过的群）。它给的是判定：判得出来历的，答在不在范围内、被动的取法（自动发生、不是有人要的，如被动注入）能不能取与东西的主人；判不出的拒绝。范围外的不是拒，谁能做由门槛管（工具把判定交给权限守卫，见 [api-authority](./api-authority.md) 的 `withinScope` 与[守卫流程](./api-authority.md#守卫流程-门槛、确认与出卡)）。
+一个会话对另一个会话做事只有一条规则，就是服务上的必填方法 `canAccess`；消费方一律调包装函数 `accessOf`。事分两种动作：读（`'read'`：历史、媒体、记忆、关系图、群资料）与操作（`'operate'`：往里送消息、对那个聊天窗口做群管、发公告等）。目标是会话 id，或聊天窗口的地址（`ChatAddress`，会话表里没有这个窗口也判得出，如按群号操作一个从没聊过的群）。它给的是判定：判得出来历的，答在不在范围内与被动的取法（自动发生、不是有人要的，如被动注入）能不能取；判不出的拒绝。范围外的不是拒，谁能做由门槛管（工具把判定交给权限守卫，见 [api-authority](./api-authority.md) 的[守卫流程](./api-authority.md#守卫流程-门槛、确认与出卡)）。
 
 ```ts
 /** 读它的东西，或对它做操作 */
@@ -134,13 +134,9 @@ type AccessAction = 'read' | 'operate';
 type ChatAddress = RoomAddress & Pick<OriginChat, 'multiParty'>;
 /** 要判的目标：会话 id，或聊天窗口的地址 */
 type AccessTarget = string | ChatAddress;
-type AccessVerdict =
-  | { ok: true; inRange: boolean; passive: boolean; holder?: { platform: string; userId: string } | 'owner' }
-  | { ok: false; reason: TextRef };
+type AccessVerdict = { ok: true; inRange: boolean; passive: boolean } | { ok: false; reason: TextRef };
 /** 判不出会话的来历时的原因：包装函数与实现共用 */
 const ACCESS_UNKNOWN: TextRef;
-/** 聊天地址的主人：一对一的是对端，多方的没有 */
-function holderOfAddress(address: ChatAddress): { platform: string; userId: string } | undefined;
 /**
  * 会话管理在时转调 canAccess；不在时同一会话 id 在范围内（被动的取法读时能取），别的会话 id 回 ACCESS_UNKNOWN，
  * 聊天地址在范围外（判不出当前会话在哪个窗口）
@@ -155,19 +151,19 @@ function accessOf(
 
 `canAccess(currentId, target, action)` 同步给出、不抛错，只看两边，不看是谁要做。依次：
 
-1. 同一会话 id、两边的根会话都判得出且是同一个（同一棵会话树），或目标地址就是当前会话的根会话所在的聊天窗口（平台、机器人账号、类型名、目标都相同）：在范围内，不带主人；被动的取法读时能取。
+1. 同一会话 id、两边的根会话都判得出且是同一个（同一棵会话树），或目标地址就是当前会话所在的聊天窗口（窗口键相同：平台、类型名、目标，不比机器人账号）：在范围内；被动的取法读时能取。
 2. 目标是会话 id、任一边的根会话判不出（不在会话表里、父会话链断了、`isUnfiled` 的空记录、有出生平台却没有聊天窗口）：拒绝，原因 `ACCESS_UNKNOWN`。目标是聊天地址而当前会话判不出：在范围外，不拒。
-3. 目标的「平台:类型」：IM 房间取出生平台与聊天窗口的类型名，WebUI、终端与项目会话取创建来源与 `private`，聊天地址取它自己的。主人：一对一窗口（聊天窗口或地址不是多方）是对端（平台与目标账号），WebUI、终端与项目会话是 `'owner'`，群没有。
-4. 读：目标的「平台:类型」在当前会话的读范围里才在范围内；被动的取法（`passive`）看它在不在当前会话的「自动带进来的会话」里，与读范围各管各的。只取当前会话的生效值，目标会话的不参与，是单向的。
-5. 操作：第 1 条之外判得出来历的都在范围外；被动的取法恒为否。
+3. 目标是会话 id、与当前会话在同一个场所（`placeOf`：同一个聊天窗口，或网页、终端里同一个工作区）：读与操作都在范围内。
+4. 别的场所：读时目标是多方的会话（群）、它的「平台:类型」在当前会话的读范围里才在范围内，一对一窗口与 WebUI、终端、项目会话在范围外；操作一律在范围外。只取当前会话的生效值，目标会话的不参与，是单向的。
+5. 被动的取法（`passive`，第 1 条之外）：读时看目标的「平台:类型」在不在当前会话的「自动带进来的会话」里，与读范围各管各的；操作恒为否。「平台:类型」：IM 房间取出生平台与聊天窗口的类型名，WebUI、终端与项目会话取创建来源与 `private`，聊天地址取它自己的。
 
-被动的取法（被动注入）只看 `passive`；有人要的取法（工具）不看它，照 `inRange` 与主人判。读范围与「自动带进来的会话」是参考实现的两个按会话字段（[plugin-session-manager](../plugins/plugin-session-manager.md#配置)），各是一组「平台:类型」，`*` 是全部，缺省都是全部，对所有人一样；参考实现经会话设置读它们，会话设置不在时与值写坏了时按一项不勾。拒绝的原因是文字对象，交给模型的取它的 `source`，不写平台名。
+被动的取法（被动注入）只看 `passive`；有人要的取法（工具）不看它，照 `inRange` 判。读范围与「自动带进来的会话」是参考实现的两个按会话字段（[plugin-session-manager](../plugins/plugin-session-manager.md#配置)），各是一组「平台:类型」，`*` 是全部，缺省都是全部，对所有人一样；参考实现经会话设置读它们，会话设置不在时与值写坏了时按一项不勾。拒绝的原因是文字对象，交给模型的取它的 `source`，不写平台名。
 
 `canAccess` 是 `SessionManagerService` 的必填成员：自己实现会话管理的要实现它，没有可选写法。
 
 ## 场所与工作区
 
-每个会话恰好一个场所，子会话取根会话的。场所只管归属与插件按场所存的数据（如会话设置的场所层），不管权限（碰本机按会话的档位，见 [api-reach](./api-reach.md)）。
+每个会话恰好一个场所，子会话取根会话的。场所管归属与插件按场所存的数据（如会话设置的场所层），也划出对别的会话做事的范围：同一个场所的会话互相在范围内（见上文「对别的会话做事」）；碰本机按会话的档位（见 [api-reach](./api-reach.md)）。
 
 ```ts
 interface SessionPlace {

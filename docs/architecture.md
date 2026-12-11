@@ -413,14 +413,15 @@ WebUI authority 页（仅 owner）+ 指令 `/level`（设某用户等级）与 `
 ### 轴 B · 确认（HITL 意图核对）
 
 确认轴与等级轴正交，在 plugin-authority 的执行守卫里完成。门槛与要不要确认写在操作的同一份权限声明里
-（`{ level, inScope?, confirm, inScopeConfirm? }`，按范围内门槛判时看 `inScopeConfirm`），owner 在 `authorityOverrides` 里逐项改；
+（`{ level, inScope?, confirm }`，`confirm` 管范围内与不碰范围的那一次，有在范围外的一律要确认），owner 在 `authorityOverrides` 里逐项改；
 确认不分人，改了对所有会话生效。
 
 ```
-授权已过、要确认的操作（落到的那一行的 confirm 或 inScopeConfirm，owner 改过的按改过的）
+授权已过、要确认的操作（有在范围外的、判定要问的，或声明了 confirm，owner 改过的按改过的）
   │
   ▼
 可免确认?
+  ├─ 会话开了「免确认」（「要人批时」不是直接拒绝）→ 免
   ├─ skipConfirm（受信来源：scheduler 触发的指令）且这一轮的人都是 owner 的账号 → 免
   └─ 否则
        ├─ 指令：在同一会话里问发出者本人，只认他的下一条消息（y 确认，其余取消，超时取消）

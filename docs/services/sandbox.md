@@ -51,7 +51,7 @@ function commandResult(
 - `spawn`：策略取凭据此刻的 `sandboxPolicy()`（含这次调用批过的目标），环境取 `processEnv('sandbox')` 再叠上命令的 `env`，在沙箱里起 `cmd`，回 [process 服务](./process.md) 的进程句柄：输出、等待与中止（停掉整个进程组）都同它的 `spawn`。三种情形抛错、不起进程：沙箱不能用；凭据不是触及插件签发的（`isReachCredential` 认不出）；此刻这次调用的命令不在沙箱里执行（档位改了，或没有本地效果，`sandboxPolicy()` 抛错）。
 - `prepareCommand`：起命令的工具共用的一步，先交判定，准了回 `start` 再起。在哪起按凭据此刻在哪执行、沙箱在不在且能用、申请了 `host` 没有：
   - 凭据的 `exec` 是 `sandbox`、沙箱在且能用、没申请 `host`：交「在沙箱里执行」（`{ effect: 'exec', host: false }`）与申请的读写（路径经凭据的 `at` 取绝对路径）、联网；`start` 经沙箱起，批过的读写与联网由凭据并进这条命令的沙箱策略；该联网却没有公网代理可连（凭据的 `networkUnavailable`）时照起、按断网跑，等待的结果在错误输出末尾写明「这条命令没联网」与原因，不退回直连；
-  - `exec` 是 `host`（全权档），沙箱不在、不能用，或申请了 `host`：交「在沙箱外执行」（`host: true`，沙箱档里要问），申请的读写与联网不交（本机执行不受沙箱限制）；`start` 经进程服务在本机起，环境取凭据的 `processEnv('host')` 再叠上命令的 `env`。宿主环境在判定之前取：取的期间档位变了的，判定按变了之后的；
+  - `exec` 是 `host`（全机档），沙箱不在、不能用，或申请了 `host`：交「在沙箱外执行」（`host: true`，沙箱档里要问），申请的读写与联网不交（本机执行不受沙箱限制）；`start` 经进程服务在本机起，环境取凭据的 `processEnv('host')` 再叠上命令的 `env`。宿主环境在判定之前取：取的期间档位变了的，判定按变了之后的；
   - 上面的与工具自己的 `requests` 一起交一次，不准时抛出它回的话（`require` 的 `message`），什么都不起。判定连同 `approve` 一起交：别人的一轮、范围外与要问的由权限守卫按门槛与档位判（见 [plugin-authority](../plugins/plugin-authority.md)）。准了之后工具可以先经存储做别的（存储认这次批过的目标，如建输出目录），再调 `start`。
   - 凭据此刻带命令的上限（api-reach 的 `limits`，现在只有隔离档）时，`start` 起的命令到了 `seconds` 按中止停下（进程组整组停），等待的结果在错误输出末尾写明超过了时长上限；Windows 之外经 `/bin/sh` 先设 `ulimit` 再换成命令：每个进程的 CPU 秒数（`cpuSeconds`），单个文件的大小（`bytes` 按 1024 字节一块取整：macOS 的 sh 这样算；按 POSIX 的 512 字节一块算的 sh 上，单个文件的上限是一半）。内存与进程数 macOS 上限不住，不设。文件夹合计在判定里量（见 api-reach 的 `require`）。
 
