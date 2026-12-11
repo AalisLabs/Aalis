@@ -30,8 +30,8 @@ interface WorksSite {
 
 可以有多个提供者，每个是一个目的地，按登记 ID 认。
 
-- `selectDestination(entries, id?)`：给了 ID 时取那一个；没给时只有一个就取它，有几个时取插件或全局服务偏好明确选定的那一个，只有优先级排序时报错、要求指定。ID 不存在或重复时报错。
-- `listDestinations(entries)`：每个目的地的 ID、显示名称（登记时的 `label`，没有时用 ID）、是不是当前偏好、能不能管理，能管理的带站点身份。
+- `selectDestination(entries, preferred, id?)`：给了 ID 时取那一个；没给时只有一个就取它，有几个时取插件或全局服务偏好明确选定的那一个，只有优先级排序时报错、要求指定。ID 不存在或重复时报错。`preferred` 是调用方读到的两格偏好（`services.preferred(worksSite, { for })` 与 `services.preferred(worksSite)`，没设的那一格是 `undefined`）：选中的那一家是其中之一才算明确选定。
+- `listDestinations(entries, preferred)`：每个目的地的 ID、显示名称（登记时的 `label`，没有时用 ID）、是不是当前偏好、能不能管理，能管理的带站点身份。
 
 ## 文件与名字
 

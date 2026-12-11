@@ -17,7 +17,7 @@ interface PluginMeta {} // core 内字面为空；额外字段由契约包 decla
 
 interface PluginDefinition<U = {}> extends PluginMeta {
   name: string;
-  displayName?: unknown; // 展示值，core 原样转交
+  displayName?: unknown; // 展示值，core 不读；展示方从登记上的定义读
   subsystem?: string;
   uses?: U;
   apply(caps: BoundOf<U>): void | Promise<void>;
@@ -96,7 +96,6 @@ interface ProviderEntry<B> {
   readonly label?: unknown;
   readonly priority: number;
   readonly selected: boolean;
-  readonly basis?: SelectionBasis; // 'plugin' | 'global' | 'rank'
   readonly use: B;                 // 钉在这一条登记上
 }
 
@@ -119,11 +118,11 @@ function optional<P, B>(descriptor: ServiceDescriptor<P, B>): OptionalUse<P, B>;
 
 `P` 是提供者形状，`B` 是业务层：不给 `bind` 时 `B` 就是 `P`，业务层是按 `P` 转发的活句柄。自定义 `bind` 要在转发之上加或改成员，写 `Object.assign(Object.create(port.provider), { ... })`。不要对象展开——展开看不到提供者的成员。`ServiceView` 是 `services.all` 返回的原始实例投影；选择层的 `list()` 给 `ProviderEntry`。
 
-`ProviderOf<D>` / `BoundOf<U>`（每项声明一个 `ServiceSelection`）/ `CheckedUses<U>` / `Uses` 是推导载体。`OptionalUse<P, B>` 是 `optional()` 的返回类型，`FollowCleanup`（`void | (() => unknown)`）是 `follow` 回调的返回类型，`SelectionBasis` 是选中依据，三者都从包根导出。详见 [service.md](service.md)、[hub-services.md](../design/hub-services.md)。
+`ProviderOf<D>` / `BoundOf<U>`（每项声明一个 `ServiceSelection`）/ `CheckedUses<U>` / `Uses` 是推导载体。`OptionalUse<P, B>` 是 `optional()` 的返回类型，`FollowCleanup`（`void | (() => unknown)`）是 `follow` 回调的返回类型，两者都从包根导出。详见 [service.md](service.md)、[hub-services.md](../design/hub-services.md)。
 
 `BindingPort.identity` 是这次激活的不透明资源身份（`symbol`），即调用方身份，见 [资源身份](service.md#资源身份)。
 
-`ServiceInfo` 是无实例的登记元数据：`contextId`、`seat`（登记方的位次：宿主的根是空串，插件是它的实例 id）、`priority`、可选 `label`、`exclusive: boolean`、`selected: boolean`，选中的那一条另带 `basis`。由 `services.inspect(key, { for? })` 返回，顺序与选中按所查口径（给 `for` 为那个插件，不给为全局）。
+`ServiceInfo` 是无实例的登记元数据：`contextId`、`seat`（登记方的位次：宿主的根是空串，插件是它的实例 id）、`priority`、可选 `label`、`exclusive: boolean`、`selected: boolean`。由 `services.inspect(key, { for? })` 返回，顺序与选中按所查口径（给 `for` 为那个插件，不给为全局）。
 
 ---
 

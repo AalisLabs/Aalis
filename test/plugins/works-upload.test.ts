@@ -39,7 +39,11 @@ function fixture() {
       return { invalidate: vi.fn() };
     },
   } as unknown as BoundWebui;
-  createUploadPage(webui, () => [entry]);
+  createUploadPage(
+    webui,
+    () => [entry],
+    () => [],
+  );
   if (!page) throw new Error('上传页没有登记');
   const actions = page.actions;
   const ctx = { caller: { platform: 'webui', userId: 'console' } };

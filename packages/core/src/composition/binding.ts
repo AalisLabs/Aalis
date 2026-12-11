@@ -114,7 +114,7 @@ export function createSelection<P, B>(
   };
   return {
     list: () => {
-      const { entries, basis } = scope.services.ranked(descriptor.name, scope.id);
+      const entries = scope.services.ranked(descriptor.name, scope.id);
       for (const [entry, gone] of listed) {
         if (entries.includes(entry)) continue;
         listed.delete(entry);
@@ -125,7 +125,6 @@ export function createSelection<P, B>(
         label: entry.label,
         priority: entry.priority,
         selected: i === 0,
-        basis: i === 0 ? basis : undefined,
         get use() {
           if (!listed.has(entry)) listed.set(entry, createTarget(scope, descriptor, false, entry, true));
           return listed.get(entry)!.business;
@@ -158,7 +157,7 @@ function createTarget<P, B>(
   const withdraw = (off: () => unknown, what: string) => scope.resources.withdraw(off, what);
 
   let retired = false;
-  const ranked = (): readonly ServiceEntry[] => scope.services.ranked(name, scope.id).entries;
+  const ranked = (): readonly ServiceEntry[] => scope.services.ranked(name, scope.id);
   // 两种目标各一个函数，不写成一个函数里先判 at：业务句柄的每次调用都经这里，后一种写法实测每次调用慢约 7%
   const current: () => ServiceEntry | undefined =
     at === undefined ? () => ranked()[0] : () => (retired || (listed && !ranked().includes(at)) ? undefined : at);

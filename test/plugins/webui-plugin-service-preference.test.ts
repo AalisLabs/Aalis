@@ -115,6 +115,10 @@ describe('本插件偏好的 REST', () => {
     await call('POST', '/api/plugins/zz-picky/services/zz-svc/prefer', { contextId: 'zz-b' });
     expect(await listed('zz-picky', 'serviceSelections')).toEqual({ 'zz-svc': { contextId: 'zz-b', basis: 'plugin' } });
     expect(await listed('zz-plain', 'serviceSelections')).toEqual({ 'zz-svc': { contextId: 'zz-a', basis: 'rank' } });
+    // 再设全局偏好指向同一家：没有本插件偏好的那个改按全局的选；有本插件偏好的，依据仍是它自己的
+    await call('POST', '/api/services/zz-svc/prefer', { contextId: 'zz-b' });
+    expect(await listed('zz-plain', 'serviceSelections')).toEqual({ 'zz-svc': { contextId: 'zz-b', basis: 'global' } });
+    expect(await listed('zz-picky', 'serviceSelections')).toEqual({ 'zz-svc': { contextId: 'zz-b', basis: 'plugin' } });
   });
 
   it('没给 contextId 回 400；插件或提供者不在回 404，运行态与文档都不动', async () => {

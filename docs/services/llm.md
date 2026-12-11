@@ -76,7 +76,7 @@ interface ChatModelRequest {
 
 - `resolveLLMModel(source, ref?, requiredCaps?): ProviderEntry<LLMModel> | undefined`——`source` 是 `Pick<ServiceSelection<LLMModel>, 'list'>`（传 `caps.llm` 即可），在 `list()` 上把 `{ provider?, model? }` 解析为最匹配的条目。解析顺序：① provider+model 都有 → 拼条目 id `${provider}/${model}` 精确查；② 仅 provider → 该 provider 下首个；③ 仅 model → 按模型自己的 `use.id` 严格匹配；④ 都空 → 取首个满足能力者（本插件选中的那一家在前，其余按挑选规则排）。
 - `listLLMModels(source, { caps? }): ProviderEntry<LLMModel>[]`——列举（可按能力过滤），供 `/model` 列表与前端下拉。
-- 条目是 core 的 `ProviderEntry<LLMModel>`：`{ id, label?, priority, selected, basis?, use }`，`use` 是这个模型的业务句柄，钉在这一条登记上（见 [选择层与业务层](../core/context.md#选择层与业务层)）。按模型选用 `resolveLLMModel(caps.llm, { provider, model })`；按能力筛遍历 `caps.llm.list()`，读 `p.use.capabilities`。
+- 条目是 core 的 `ProviderEntry<LLMModel>`：`{ id, label?, priority, selected, use }`，`use` 是这个模型的业务句柄，钉在这一条登记上（见 [选择层与业务层](../core/context.md#选择层与业务层)）。按模型选用 `resolveLLMModel(caps.llm, { provider, model })`；按能力筛遍历 `caps.llm.list()`，读 `p.use.capabilities`。
 - `ModelRef`：`{ provider?, model? }`，由 ConfigSchema `type: 'llm-ref'` 字段编辑，YAML 存为嵌套对象。
 - `requestedThinking(model, request)`：提供者用，这次请求的档位：带了按带的，没带按模型的默认档；带的档位不是这个模型声明的（含模型不能调时带了）就抛错。
 - `thinkingLevelsOf(spec)`：提供者用，把实例配置里的档位列表、默认档位与后台调用档位读成模型声明的档位，配错时抛配置错误。

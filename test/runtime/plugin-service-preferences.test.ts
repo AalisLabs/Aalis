@@ -10,6 +10,7 @@ import {
   defineService,
   provide,
   type ServiceSelection,
+  services,
 } from '../../packages/core/src/index.js';
 import { type ConfigProvider, createConfigStore, installHostConfig } from '../../packages/runtime/src/config-store.js';
 import { installConfigHotReload } from '../../packages/runtime/src/config-sync.js';
@@ -74,10 +75,14 @@ async function boot(source: { path: string } | { doc: Partial<ConfigDocument>; p
       }),
     );
   }
-  /** 消费者此刻选中的那一家与依据 */
+  const query = app.bind({ services }).services.use;
+  /** 消费者此刻选中的那一家，与它是按哪一级选中的：它的本插件偏好、全局偏好，或都不是 */
   const chosen = (name: string) => {
-    const entry = selections[name].list().find(p => p.selected);
-    return [entry?.id, entry?.basis];
+    const id = selections[name].list().find(p => p.selected)?.id;
+    return [
+      id,
+      id === query.preferred(svc, { for: name }) ? 'plugin' : id === query.preferred(svc) ? 'global' : 'rank',
+    ];
   };
   return { app, store, doc: app.bind({ hostConfig }).hostConfig.use, chosen };
 }

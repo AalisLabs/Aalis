@@ -51,8 +51,10 @@
   "aalis": {
     "service": {
       "required": [
+        "lifecycle",
         "logger",
         "reach",
+        "services",
         "storage",
         "works-site"
       ],

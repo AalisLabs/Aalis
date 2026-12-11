@@ -18,7 +18,7 @@
 
 容器内部每个服务名对应一个 entry 列表。`llm`、`storage`、`memory` 可以同时被多个插件 `provide`——OpenAI 与 DeepSeek 并存在同一列表里。
 
-动态查询（`services.all`）的公开投影是 `ServiceView`（不含清理归属）；选择层的 `list()` 给的是 `ProviderEntry`（`id` / `label` / `priority` / `selected` / `basis` / `use`），不含原始实例：
+动态查询（`services.all`）的公开投影是 `ServiceView`（不含清理归属）；选择层的 `list()` 给的是 `ProviderEntry`（`id` / `label` / `priority` / `selected` / `use`），不含原始实例：
 
 ```ts
 interface ServiceView<T = unknown> {

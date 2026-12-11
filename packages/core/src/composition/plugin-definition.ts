@@ -19,7 +19,7 @@ export interface PluginMeta {}
 export interface PluginDefinition<U = {}> extends PluginMeta {
   /** 插件名：登记时没另给实例 id 的，以它为实例 id。core 不看它的写法 */
   name: string;
-  /** 展示值（字符串或文字对象）：core 不读、不校验，原样转交给展示方 */
+  /** 展示值（字符串或文字对象）：core 不读、不校验，展示方从登记上的定义读（`getPlugin` 的 `definition`） */
   displayName?: unknown;
   /**
    * 归类标签，与 displayName 同为展示元数据：core 不读、不校验取值，管理界面据它分组。
@@ -43,7 +43,6 @@ type Dep = { readonly key: string; readonly service: string; readonly kind: 'req
  */
 export interface DefinitionSpec {
   readonly name: string;
-  readonly displayName: unknown;
   readonly apply: PluginDefinition['apply'];
   /** uses 的拷贝：表是新的，各项就是定义里的那个对象（描述符与 optional 包装造出即冻结） */
   readonly uses: Uses;
@@ -58,7 +57,7 @@ export interface DefinitionSpec {
  * 每个字段只读一次（getter 只执行一次），校验的与取定的是同一次读到的值
  */
 export function validateDefinition(definition: PluginDefinition): DefinitionSpec {
-  const { name, displayName, apply, uses = {} } = definition;
+  const { name, apply, uses = {} } = definition;
   if (!isPlainConfigObject(uses)) {
     throw new Error(`插件 "${name}" 的 uses 必须是纯对象（不能是数组或原始值）`);
   }
@@ -81,7 +80,7 @@ export function validateDefinition(definition: PluginDefinition): DefinitionSpec
     throw new Error(`插件 "${name}" 的 apply 必须是函数`);
   }
   const required = deps.filter(dep => dep.kind === 'required').map(dep => dep.service);
-  return { name, displayName, apply, uses: copy, deps, required };
+  return { name, apply, uses: copy, deps, required };
 }
 
 /**

@@ -8,8 +8,6 @@ import type { PluginEntry, PluginState } from './plugin.js';
 export interface PluginStatusEntry {
   name: string;
   instanceId: string;
-  /** 展示值（见 {@link PluginDefinition.displayName}） */
-  displayName?: unknown;
   state: PluginState;
   /**
    * 完整 uses 声明的快照，依赖信息只在这里：所有服务统一参与依赖解析，key 保留 apply 参数名；required 计入激活条件，

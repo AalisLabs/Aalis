@@ -11,7 +11,7 @@ export type { CoreFailureCode } from './types/failure.js';
 export type { PluginEntry, PluginState } from './types/plugin.js';
 
 // ----- 原语的数据契约（注册表本身不外露，登记一律经描述符与资源口） -----
-export type { SelectionBasis, ServiceInfo, ServiceView } from './primitives/services.js';
+export type { ServiceInfo, ServiceView } from './primitives/services.js';
 
 // ----- 日志 -----
 export type { Logger } from './infrastructure/logger.js';

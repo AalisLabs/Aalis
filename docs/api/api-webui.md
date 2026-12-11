@@ -679,7 +679,7 @@ interface PluginListItem {
   requiredServices: string[];
   optionalServices: string[];
   servicePreferences: Record<string, string>; // 本插件偏好：它声明的服务里设了的，服务名 → 偏好的提供者
-  serviceSelections: Record<string, { contextId: string; basis?: SelectionBasis }>; // 它声明的服务此刻各落到哪一家、依据是什么，只列选得到的
+  serviceSelections: Record<string, { contextId: string; basis: 'plugin' | 'global' | 'rank' }>; // 它声明的服务此刻各落到哪一家、依据是什么（本插件偏好、全局偏好，或都不是），只列选得到的
   lacking: UnmetService[]; // 缺与在等、待配置与不合法的值四项见上文「需要处理」的 PluginBlockers
   waiting: UnmetService[];
   unconfigured: string[];

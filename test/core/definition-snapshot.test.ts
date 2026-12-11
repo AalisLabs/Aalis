@@ -13,7 +13,7 @@ import { accepted } from '../helpers/accepted.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
-// 定义在登记时取定：core 用到的字段（name、displayName、apply、uses）当场读一次，之后各处读这一份。
+// 定义在登记时取定：core 用到的字段（name、apply、uses）当场读一次，之后各处读这一份；core 不用的字段（如 displayName）它不读。
 // 登记后再改定义对象不生效；读选项、读字段、拷配置、派生子日志器这些会执行外部代码的步骤都在查重之前，查重与写入之间不再执行外部代码。
 
 const apps: App[] = [];
@@ -27,7 +27,7 @@ function makeApp(): App {
 }
 
 describe('定义登记时取定', () => {
-  it('每个字段只读一次：登记、激活、查状态之后 getter 各只执行过一次（接口约定「管理面」）', async () => {
+  it('用到的字段只读一次、不用的不读：登记、激活、查状态之后 getter 各只执行过一次，displayName 的没执行过（接口约定「管理面」）', async () => {
     const app = makeApp();
     const reads: Record<string, number> = {};
     const counted = <T>(key: string, value: T) => ({
@@ -48,7 +48,7 @@ describe('定义登记时取定', () => {
     await app.plugins.reload('counted');
     app.plugins.getStatus();
     expect(app.plugins.getPlugin('counted')?.state).toBe('active');
-    expect(reads).toEqual({ name: 1, displayName: 1, uses: 1, apply: 1 });
+    expect(reads).toEqual({ name: 1, uses: 1, apply: 1 });
   });
 
   it('定义校验不过（uses 里有不是描述符的项）：各字段同样只读一次（规则 15；接口约定「描述符」、接口约定「管理面」）', async () => {

@@ -4,6 +4,7 @@ import type { ProviderEntry } from '@aalis/core';
 import { t } from './texts.js';
 
 type Entries = () => readonly ProviderEntry<WorksSite>[];
+type Preferred = () => readonly (string | undefined)[];
 type WorkKey = { destination: string; identity: string; name: string; version: string };
 
 function workKey(destination: string, identity: string, work: PublishedWork): string {
@@ -38,7 +39,7 @@ function destinationOf(entries: Entries, key: WorkKey) {
 }
 
 /** 作品管理入口。传入实时的服务提供者列表，不缓存目的地或其业务句柄。 */
-export function registerWorksPage(webui: BoundWebui, entries: Entries): void {
+export function registerWorksPage(webui: BoundWebui, entries: Entries, preferred: Preferred): void {
   const page = webui.definePage({
     key: 'works',
     title: t('worksTitle'),
@@ -81,7 +82,7 @@ export function registerWorksPage(webui: BoundWebui, entries: Entries): void {
           { key: 'selected', label: t('selectedColumn') },
         ],
         data: () =>
-          listDestinations(entries()).map(item => ({
+          listDestinations(entries(), preferred()).map(item => ({
             id: item.id,
             label: item.label,
             managed: t(item.managed ? 'manageable' : 'publishOnly'),

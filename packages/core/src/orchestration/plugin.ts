@@ -421,7 +421,6 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
       return {
         name: entry.spec.name,
         instanceId: entry.instanceId,
-        displayName: entry.spec.displayName,
         state,
         uses: entry.spec.deps.map(dep => ({ ...dep })),
         waitingFor: state === 'deactivating' ? entry.activation!.waitingFor : undefined,

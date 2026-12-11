@@ -21,12 +21,7 @@ export interface ServiceInfo {
   exclusive: boolean;
   /** 是否为所查口径（全局或 `{ for }` 那个插件）选中的那一条 */
   selected: boolean;
-  /** 选中依据，只在选中的那一条上有 */
-  basis?: SelectionBasis;
 }
-
-/** 选中依据：本插件偏好、全局偏好，或优先级与位次（排名） */
-export type SelectionBasis = 'plugin' | 'global' | 'rank';
 
 /**
  * 一条登记
@@ -138,29 +133,28 @@ export class ServiceContainer {
 
   /**
    * 按该消费者的解析次序排列的条目。唯一的挑选规则：本插件偏好 > 全局偏好 > 优先级 > 位次（register 已按优先级与位次排好）。
-   * 偏好指向的那家在场就排到前面，本插件的先于全局的，不在场的不占位；排第一的是选中的，basis 是它的选中依据（没有条目时没有人读）。
+   * 偏好指向的那家在场就排到前面，本插件的先于全局的，不在场的不占位；排第一的是选中的。
    * 不给 consumer 即全局口径。这个服务名没设过偏好时原样交回登记表里的数组：业务句柄的每次调用都经这里
    * @internal
    */
-  ranked(name: string, consumer?: string): { entries: readonly ServiceEntry[]; basis: SelectionBasis } {
+  ranked(name: string, consumer?: string): readonly ServiceEntry[] {
     const list = this.#entries.get(name) ?? NO_ENTRIES;
     const preferences = this.#preferences.get(name);
-    if (!preferences?.size) return { entries: list, basis: 'rank' };
+    if (!preferences?.size) return list;
     const preferred = (who: string | undefined): ServiceEntry | undefined => {
       const id = preferences.get(who);
       return id === undefined ? undefined : list.find(entry => entry.contextId === id);
     };
     const own = consumer === undefined ? undefined : preferred(consumer);
     const global = preferred(undefined);
-    const basis = own ? 'plugin' : global ? 'global' : 'rank';
     const front = [...new Set([own, global])].filter(entry => entry !== undefined);
-    if (front.every((entry, i) => entry === list[i])) return { entries: list, basis };
-    return { entries: [...front, ...list.filter(entry => !front.includes(entry))], basis };
+    if (front.every((entry, i) => entry === list[i])) return list;
+    return [...front, ...list.filter(entry => !front.includes(entry))];
   }
 
   /** 获取全局口径下选中的那一家的实例（全局偏好 > 优先级 > 位次） */
   get<T = unknown>(name: string): T | undefined {
-    return this.ranked(name).entries[0]?.instance as T | undefined;
+    return this.ranked(name)[0]?.instance as T | undefined;
   }
 
   /**
@@ -212,15 +206,13 @@ export class ServiceContainer {
 
   /** 只读登记元数据（不含实例），按该消费者的解析顺序（不给即全局口径）：展示与诊断用 */
   inspect(name: string, consumer?: string): ServiceInfo[] {
-    const { entries, basis } = this.ranked(name, consumer);
-    return entries.map((entry, i) => ({
+    return this.ranked(name, consumer).map((entry, i) => ({
       contextId: entry.contextId,
       seat: entry.seat,
       priority: entry.priority,
       label: entry.label,
       exclusive: entry.exclusive ?? false,
       selected: i === 0,
-      basis: i === 0 ? basis : undefined,
     }));
   }
 
@@ -230,7 +222,7 @@ export class ServiceContainer {
    * 返回顺序遵循「全局偏好 > 优先级 > 位次」。
    */
   getAll<T = unknown>(name: string): ServiceView<T>[] {
-    return this.ranked(name).entries.map(entry => ({
+    return this.ranked(name).map(entry => ({
       instance: entry.instance as T,
       contextId: entry.contextId,
       priority: entry.priority,

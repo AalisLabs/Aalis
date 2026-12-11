@@ -261,7 +261,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       return {
         name: p.name,
         instanceId: p.instanceId,
-        displayName: asText(p.displayName),
+        displayName: asText(entry?.definition.displayName),
         // 展示元数据：子系统按插件声明原样给，归哪组、组名与顺序由界面定；版本取已装的包
         subsystem: entry?.definition?.subsystem,
         version: versionOf(p.name),
@@ -282,7 +282,15 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
         serviceSelections: Object.fromEntries(
           declared.flatMap(name => {
             const [selected] = caps.services.inspect(name, { for: p.instanceId });
-            return selected ? [[name, { contextId: selected.contextId, basis: selected.basis }]] : [];
+            if (!selected) return [];
+            const { contextId } = selected;
+            const basis =
+              contextId === caps.services.preferred(name, { for: p.instanceId })
+                ? 'plugin'
+                : contextId === caps.services.preferred(name)
+                  ? 'global'
+                  : 'rank';
+            return [[name, { contextId, basis }] as const];
           }),
         ),
         lacking: p.lacking,

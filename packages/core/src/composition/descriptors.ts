@@ -9,8 +9,6 @@
 // 也不需要 import 时的进程全局副作用；服务身份是描述符的 name，契约包装了两份也指向同一服务。
 // ============================================================
 
-import type { SelectionBasis } from '../primitives/services.js';
-
 import type { Logger } from '../infrastructure/logger.js';
 
 /**
@@ -29,8 +27,6 @@ export interface ProviderEntry<B> {
   readonly priority: number;
   /** 是否为本插件当前选中的那一家，即 `use` 此刻打到的那一家 */
   readonly selected: boolean;
-  /** 选中依据，只在选中的那一条上有 */
-  readonly basis?: SelectionBasis;
   /** 钉在这一条登记上的业务句柄：撤回之前访问转发给它，撤回之后访问抛错，同一个 id 换了新实例也不跟过去 */
   readonly use: B;
 }

@@ -145,7 +145,6 @@ interface ProviderEntry<B> {
   readonly label?: unknown;    // 展示值，core 原样转交
   readonly priority: number;
   readonly selected: boolean;  // 是否为本插件当前选中的那一家
-  readonly basis?: 'plugin' | 'global' | 'rank'; // 选中依据，只在选中的那一条上有
   readonly use: B;             // 钉在这一条登记上的业务句柄，见下文
 }
 ```

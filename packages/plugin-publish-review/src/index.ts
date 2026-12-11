@@ -27,7 +27,7 @@ import { reach } from '@aalis/api-reach';
 import { isStorageNotFound, type LocalFiles, localCall, storage } from '@aalis/api-storage';
 import { type ToolCallContext, tools } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
-import { definePlugin, logger, optional, type ProviderEntry } from '@aalis/core';
+import { definePlugin, lifecycle, logger, optional, type ProviderEntry, services } from '@aalis/core';
 import { toSource } from '@aalis/schema-i18n';
 import { identityKey, parseIdentityKey } from '@aalis/schema-message';
 import { t } from './texts.js';
@@ -38,8 +38,12 @@ const GROUP = 'works-publish';
 function managed(entry: ProviderEntry<WorksSite>) {
   return entry.use.management;
 }
-function destination(site: { list(): ProviderEntry<WorksSite>[] }, target?: unknown) {
-  return selectDestination(site.list(), target === undefined ? undefined : String(target));
+function destination(
+  site: { list(): ProviderEntry<WorksSite>[] },
+  preferred: readonly (string | undefined)[],
+  target?: unknown,
+) {
+  return selectDestination(site.list(), preferred, target === undefined ? undefined : String(target));
 }
 
 type Holders = readonly [UserIdentity, ...UserIdentity[]];
@@ -113,14 +117,21 @@ export default definePlugin({
     webui: optional(webuiServer),
     tools: optional(tools),
     site: worksSite,
+    services,
+    lifecycle,
     reach,
     storage,
     logger,
     contributions: optional(contributions),
   },
-  apply({ webui, tools, site, reach, storage, logger, contributions }) {
-    registerWorksPage(webui.use, () => site.list());
-    createUploadPage(webui.use, () => site.list());
+  apply({ webui, tools, site, services, lifecycle, reach, storage, logger, contributions }) {
+    // 本插件与全局给作品站设的偏好：选中的那一家是其中之一才算明确选定
+    const preferred = () => [
+      services.use.preferred(worksSite, { for: lifecycle.use.id }),
+      services.use.preferred(worksSite),
+    ];
+    registerWorksPage(webui.use, () => site.list(), preferred);
+    createUploadPage(webui.use, () => site.list(), preferred);
     // 更新与下线按作品的主人判：说明交给权限的实现列出
     if (contributions.present)
       contributions.use.contribute('authority:scope', {
@@ -192,7 +203,7 @@ export default definePlugin({
       {},
       [],
       { level: 0, confirm: false },
-      async () => JSON.stringify(listDestinations(site.list())),
+      async () => JSON.stringify(listDestinations(site.list(), preferred())),
     );
     register(
       'site_list',
@@ -201,7 +212,7 @@ export default definePlugin({
       [],
       { level: 0, confirm: false },
       async (args, ctx) => {
-        const entry = destination(site, args.destination);
+        const entry = destination(site, preferred(), args.destination);
         const m = managed(entry);
         if (!m) throw new Error('这个目的地不支持列出作品');
         const result = await m.list(ctx.signal);
@@ -215,7 +226,7 @@ export default definePlugin({
       ['name'],
       { level: 0, confirm: false },
       async (args, ctx) => {
-        const entry = destination(site, args.destination);
+        const entry = destination(site, preferred(), args.destination);
         const m = managed(entry);
         if (!m) throw new Error('这个目的地不支持查询作品');
         return JSON.stringify((await m.get(String(args.name), ctx.signal)) ?? null);
@@ -231,7 +242,7 @@ export default definePlugin({
       async (args, ctx) => {
         const name = String(args.name);
         if (!WORK_NAME.test(name)) throw new Error('作品名不合写法');
-        const entry = destination(site, args.destination),
+        const entry = destination(site, preferred(), args.destination),
           m = managed(entry);
         if (!m) throw new Error('这个目的地不支持下线');
         const identity = m.identity;
@@ -249,7 +260,7 @@ export default definePlugin({
 
     /** 新建与更新共用：读文件夹、交判定、核文件、发出去；更新另交作品的判定，发出去之后记录跟上新版本 */
     async function publishFolder(args: Record<string, unknown>, ctx: ToolCallContext, mode: 'create' | 'update') {
-      const entry = destination(site, args.destination);
+      const entry = destination(site, preferred(), args.destination);
       const initial = managed(entry);
       const initialIdentity = initial?.identity;
       const name = String(args.name);

@@ -195,10 +195,11 @@ describe('选择层', () => {
     give('b', 1);
     const kvs = await consumer(app);
     const entries = kvs.list();
-    expect(entries.map(p => [p.id, p.selected, p.basis])).toEqual([
-      ['b', true, 'rank'],
-      ['a', false, undefined],
+    expect(entries.map(p => [p.id, p.selected])).toEqual([
+      ['b', true],
+      ['a', false],
     ]);
+    expect(Object.keys(entries[0]).sort()).toEqual(['id', 'label', 'priority', 'selected', 'use']);
     expect(entries.find(p => p.selected)?.use.tag).toBe(kvs.use.tag);
     expect(kvs.list()[1].use).toBe(entries[1].use);
   });
@@ -265,15 +266,14 @@ describe('选择层', () => {
     host.services.use.prefer(kv, 'b');
     host.services.use.prefer(kv, 'c', { for: 'mine' });
     expect(host.services.use.preferred(kv, { for: 'mine' })).toBe('c');
-    expect([mine.use.tag, mine.list()[0].basis]).toEqual(['c', 'plugin']);
-    expect([other.use.tag, other.list()[0].basis]).toEqual(['b', 'global']);
+    expect([mine.use.tag, other.use.tag]).toEqual(['c', 'b']);
     // 排在本插件偏好之后的是全局偏好的那一家：去掉前面的，选中的就是下一条
     expect(mine.list().map(entry => entry.use.tag)).toEqual(['c', 'b', 'a']);
     host.services.use.unprefer(kv, { for: 'mine' });
     expect(mine.use.tag).toBe('b');
   });
 
-  it('管理面的 inspect 给 { for } 按那个插件的解析顺序排列，选中的那一条标出依据（规则 9；接口约定「动态查询」、接口约定「口径」）', async () => {
+  it('管理面的 inspect 给 { for } 按那个插件的解析顺序排列，标出选中的那一条（规则 9；接口约定「动态查询」、接口约定「口径」）', async () => {
     const { app, host, give } = world();
     give('a');
     give('b', 1);
@@ -282,18 +282,26 @@ describe('选择层', () => {
     host.services.use.prefer(kv, 'c', { for: 'mine' });
     host.services.use.prefer(kv, 'a');
     const rows = (scope?: { for: string }) =>
-      host.services.use.inspect(kv, scope).map(info => [info.contextId, info.selected, info.basis]);
+      host.services.use.inspect(kv, scope).map(info => [info.contextId, info.selected]);
     expect(rows({ for: 'mine' })).toEqual([
-      ['c', true, 'plugin'],
-      ['a', false, undefined],
-      ['b', false, undefined],
+      ['c', true],
+      ['a', false],
+      ['b', false],
     ]);
     expect(rows({ for: 'other' })).toEqual([
-      ['a', true, 'global'],
-      ['b', false, undefined],
-      ['c', false, undefined],
+      ['a', true],
+      ['b', false],
+      ['c', false],
     ]);
     expect(rows()).toEqual(rows({ for: 'other' }));
+    expect(Object.keys(host.services.use.inspect(kv)[0]).sort()).toEqual([
+      'contextId',
+      'exclusive',
+      'label',
+      'priority',
+      'seat',
+      'selected',
+    ]);
   });
 
   it('插件经 services 查：get、all 与不给 for 的 inspect 按全局口径，不看它自己的本插件偏好（接口约定「口径」）', async () => {
@@ -325,7 +333,7 @@ describe('选择层', () => {
     const kvs = await consumer(app);
     host.services.use.prefer(kv, 'b', { for: 'consumer' });
     off();
-    expect([kvs.use.tag, kvs.list()[0].basis]).toEqual(['a', 'rank']);
+    expect(kvs.use.tag).toBe('a');
     give('b');
     expect(kvs.use.tag).toBe('b');
   });

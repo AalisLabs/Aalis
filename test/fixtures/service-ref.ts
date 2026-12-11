@@ -37,7 +37,6 @@ export function ref<P>(
         label: e.label,
         priority: e.priority ?? 0,
         selected: i === 0,
-        basis: i === 0 ? 'rank' : undefined,
         use: e.instance,
       })),
     use: entries[0]?.instance ?? absent<P>(),

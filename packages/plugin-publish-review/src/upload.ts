@@ -11,6 +11,7 @@ import type { ProviderEntry } from '@aalis/core';
 import { t } from './texts.js';
 
 type Entries = () => readonly ProviderEntry<WorksSite>[];
+type Preferred = () => readonly (string | undefined)[];
 type Owner = { platform: string; userId: string };
 type Batch = {
   owner: string;
@@ -44,7 +45,7 @@ function decode(base64: string): Buffer {
 }
 
 /** 浏览器目录选择页；暂存仅在进程内，按 owner 与随机上传 ID 隔离，十分钟过期。 */
-export function createUploadPage(webui: BoundWebui, entries: Entries): void {
+export function createUploadPage(webui: BoundWebui, entries: Entries, preferred: Preferred): void {
   const batches = new Map<string, Batch>();
   const timers = new Map<string, NodeJS.Timeout>();
   const discard = (id: string) => {
@@ -84,7 +85,7 @@ export function createUploadPage(webui: BoundWebui, entries: Entries): void {
     placement: 'plugin',
     frame: { module: import.meta.url },
     sources: {
-      destinations: { data: () => listDestinations(entries()).filter(item => item.managed) },
+      destinations: { data: () => listDestinations(entries(), preferred()).filter(item => item.managed) },
       current: {
         input: {
           destination: { type: 'string', label: t('destinationId'), required: true },

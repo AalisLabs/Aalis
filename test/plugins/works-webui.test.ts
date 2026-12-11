@@ -46,7 +46,11 @@ function fixture() {
       return { invalidate: vi.fn() };
     },
   } as unknown as BoundWebui;
-  registerWorksPage(webui, () => [entry]);
+  registerWorksPage(
+    webui,
+    () => [entry],
+    () => [],
+  );
   if (!page) throw new Error('page not registered');
   return {
     page,

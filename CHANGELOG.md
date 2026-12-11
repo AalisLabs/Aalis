@@ -186,6 +186,9 @@
 - @aalis/core：`stop()` 先进入停机态、把在跑的插件与根一起定下要关，再记「正在停止...」：日志器回调里发起的管理动作一律返回 false，原先仍被接受。
 - @aalis/core：同一次激活以同一个条目 id 重复 `provide` 不再告警。
 - @aalis/core（破坏性，类型）：`ServiceInfo`（`services.inspect` 的条目）加必填的 `seat`：登记方的位次，宿主的根是空串，插件是它的实例 id。手写这个接口的对象（如测试里的替身）要补上才能通过类型检查。
+- @aalis/core（破坏性）：`PluginStatusEntry` 去掉 `displayName`，显示名从 `getPlugin(id).definition.displayName` 读。core 不再读定义的 `displayName`：登记后改了定义对象上的这个字段，读到的就是改后的值。
+- @aalis/core（破坏性）：删选中依据。`ServiceInfo`（`services.inspect` 的条目）与 `ProviderEntry`（`list()` 的条目）去掉 `basis`，删类型导出 `SelectionBasis`。要知道选中的那一家是按哪一级选中的，拿它的 id 与偏好比：等于 `services.preferred(key, { for })` 是本插件偏好，等于 `services.preferred(key)` 是全局偏好，都不是就是按优先级与位次。
+- @aalis/api-webui（破坏性，类型）：插件列表里 `serviceSelections` 条目的 `basis` 改成必填，取值写在原处（`'plugin' | 'global' | 'rank'`），不再引 core 的 `SelectionBasis`。@aalis/plugin-webui-server：插件的显示名从定义读，选中依据按上面的比法得出，给界面的内容不变。
 - @aalis/core（破坏性）：`plugins.watch` 的通知时机变了：一条登记被接受、一个管理动作改了登记的状态、服务变更、一次初始化落定、一次激活关完、正在关的插件在等的别的激活（`waitingFor`）少了一个之后都通知，通知到时可能还有 `activating`、`deactivating` 的条目；原先每轮重算收敛后通知一次。停机开始之后不通知。
 
 ### 去掉命令行子命令

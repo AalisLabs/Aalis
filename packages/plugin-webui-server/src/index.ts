@@ -732,7 +732,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     const pluginStatus = pluginMgr ? pluginMgr.getStatus() : [];
     const displayNameMap = new Map<string, string | TextRef>();
     for (const p of pluginStatus) {
-      const name = asText(p.displayName);
+      const name = asText(pluginMgr?.getPlugin(p.instanceId)?.definition.displayName);
       if (name) {
         displayNameMap.set(p.name, name);
         displayNameMap.set(p.instanceId, name);

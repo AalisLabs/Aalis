@@ -55,15 +55,25 @@ export interface WorksSite {
 
 export const worksSite = defineService<WorksSite>('works-site');
 
-/** 插件或全局显式选定的提供者才代表发布偏好；有多个站点时不能把排序当作默认授权。 */
-function preferredDestination(entries: readonly ProviderEntry<WorksSite>[]): ProviderEntry<WorksSite> | undefined {
+/**
+ * 插件或全局显式选定的提供者才代表发布偏好；有多个站点时不能把排序当作默认授权。
+ * preferred 是调用方读到的两格偏好（`services.preferred` 带 `for` 与不带的结果）：选中的那一家是其中之一才算显式选定
+ */
+function preferredDestination(
+  entries: readonly ProviderEntry<WorksSite>[],
+  preferred: readonly (string | undefined)[],
+): ProviderEntry<WorksSite> | undefined {
   if (entries.length === 1) return entries[0];
-  return entries.find(entry => entry.selected && (entry.basis === 'global' || entry.basis === 'plugin'));
+  return entries.find(entry => entry.selected && preferred.includes(entry.id));
 }
 
-export function selectDestination(entries: readonly ProviderEntry<WorksSite>[], id?: string): ProviderEntry<WorksSite> {
+export function selectDestination(
+  entries: readonly ProviderEntry<WorksSite>[],
+  preferred: readonly (string | undefined)[],
+  id?: string,
+): ProviderEntry<WorksSite> {
   if (entries.length === 0) throw new Error('没有可用的部署目的地');
-  const selected = id ?? preferredDestination(entries)?.id;
+  const selected = id ?? preferredDestination(entries, preferred)?.id;
   if (selected === undefined) throw new Error('有多个部署目的地，请指定目的地 ID');
   const matches = entries.filter(entry => entry.id === selected);
   if (matches.length !== 1)
@@ -71,8 +81,11 @@ export function selectDestination(entries: readonly ProviderEntry<WorksSite>[], 
   return matches[0];
 }
 
-export function listDestinations(entries: readonly ProviderEntry<WorksSite>[]) {
-  const preferred = preferredDestination(entries);
+export function listDestinations(
+  entries: readonly ProviderEntry<WorksSite>[],
+  preferred: readonly (string | undefined)[],
+) {
+  const chosen = preferredDestination(entries, preferred);
   return entries.map(entry => {
     const { id, label, use } = entry;
     const name = isTextRef(label) ? toSource(label) : label;
@@ -80,7 +93,7 @@ export function listDestinations(entries: readonly ProviderEntry<WorksSite>[]) {
     return {
       id,
       label: typeof name === 'string' && name ? name : id,
-      selected: entry === preferred,
+      selected: entry === chosen,
       managed: management !== undefined,
       ...(management && { identity: management.identity }),
     };

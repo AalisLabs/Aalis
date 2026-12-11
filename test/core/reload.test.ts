@@ -304,11 +304,8 @@ describe('reload：停用着的登记只换不起', () => {
     expect(await app.plugins.reload('p', { definition: next })).toBe(true);
     await pluginsSettled(app);
     const entry = app.plugins.getStatus().find(status => status.instanceId === 'p');
-    expect([entry?.state, entry?.displayName, entry?.uses.map(use => use.service)]).toEqual([
-      'disabled',
-      '换过的',
-      [A.name],
-    ]);
+    expect([entry?.state, entry?.uses.map(use => use.service)]).toEqual(['disabled', [A.name]]);
+    expect(app.plugins.getPlugin('p')?.definition).toBe(next);
     expect(pokes - before).toBe(1);
   });
 });

@@ -119,7 +119,7 @@ export interface Services {
   /** 当前有提供者的全部服务名 */
   names(): string[];
   /**
-   * 只读登记元数据（不含实例）。给 `for`（插件实例 id）即按那个插件的解析顺序排列，每条带 selected，选中的那一条另带 basis，
+   * 只读登记元数据（不含实例）。给 `for`（插件实例 id）即按那个插件的解析顺序排列，每条带 selected，
    * 与它的 `caps.xxx.list()` 同一条规则；不给即全局口径
    */
   inspect(key: ServiceKey, scope?: PreferenceScope): ServiceInfo[];

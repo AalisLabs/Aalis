@@ -216,10 +216,12 @@ describe('core 自己的失败带 code', () => {
 describe('展示值原样转交', () => {
   const display = { i18n: '@t/display', key: 'name', source: '显示名' };
 
-  it('插件显示名：getStatus 原样给出', async () => {
+  it('插件显示名：状态列表不带，展示方从登记上的定义读', async () => {
     const app = world();
     await app.plugins.register(definePlugin({ name: 'shown', displayName: display, apply() {} }));
-    expect(app.plugins.getStatus().find(s => s.instanceId === 'shown')!.displayName).toBe(display);
+    const status = app.plugins.getStatus().find(s => s.instanceId === 'shown')!;
+    expect(Object.keys(status).sort()).toEqual(['failure', 'instanceId', 'name', 'state', 'uses', 'waitingFor']);
+    expect(app.plugins.getPlugin('shown')?.definition.displayName).toBe(display);
   });
 
   it('服务提供者的 label：inspect、all 与选择层的条目原样给出（接口约定「动态查询」）', async () => {

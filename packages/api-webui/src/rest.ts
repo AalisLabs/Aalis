@@ -17,7 +17,7 @@ import type { UserIdentity } from '@aalis/api-authority';
 import type {} from '@aalis/api-contributions'; // declaration merging 锚点（下方 ContributionPointMap 增强）
 import type { InstallResult, UninstallOptions, UpdateResult, UpdateTarget } from '@aalis/api-package-manager';
 import type { PlatformConnection } from '@aalis/api-platform';
-import type { PluginState, SelectionBasis } from '@aalis/core';
+import type { PluginState } from '@aalis/core';
 import type { ConfigSchema, WireConfigSchema } from '@aalis/schema-config';
 import type { Localized, TextRef } from '@aalis/schema-i18n';
 import type { LogEntry } from '@aalis/schema-log';
@@ -110,8 +110,11 @@ export interface PluginListItem extends PluginBlockers {
   optionalServices: string[];
   /** 本插件偏好（用户设的、只对这个实例生效）：服务名 → 偏好的提供者（contextId），只列它声明了的、设了的服务 */
   servicePreferences: Record<string, string>;
-  /** 它声明的服务此刻各落到哪一家、依据是什么（本插件偏好、全局偏好或排名），只列选得到的 */
-  serviceSelections: Record<string, { contextId: string; basis?: SelectionBasis }>;
+  /**
+   * 它声明的服务此刻各落到哪一家、依据是什么，只列选得到的。依据由服务端拿选中的那一家与偏好比出来：
+   * 是它的本插件偏好指向的（plugin）、全局偏好指向的（global），或都不是、按优先级与位次（rank）
+   */
+  serviceSelections: Record<string, { contextId: string; basis: 'plugin' | 'global' | 'rank' }>;
   tools: string[];
   commands: string[];
   reusable: boolean;
