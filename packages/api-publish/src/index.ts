@@ -21,15 +21,6 @@ export interface PublishedWork {
   url: string;
   version: string;
   updatedAt?: string;
-  /** 稳定入口已下线但旧链接尚待清理时，仍须能按此版本重试下线。未标注的作品按在线显示。 */
-  state?: 'online' | 'cleanup-pending';
-}
-
-export interface UnpublishResult {
-  /** 入口已移除、已换成下线页、或仍在提供原作品。 */
-  entry: 'removed' | 'replaced' | 'still-online';
-  /** 还可能访问到原内容的部署链接。未能核实状态时，提供方应报告错误。 */
-  remainingUrls: readonly string[];
 }
 
 /** 管理已部署的作品。查询以远端为准；写入前核对调用方看到的版本，null 表示只允许新建。 */
@@ -45,7 +36,8 @@ export interface WorksManagement {
     expectedVersion: string | null,
     signal?: AbortSignal,
   ): Promise<string>;
-  unpublish(name: string, expectedVersion: string, signal?: AbortSignal): Promise<UnpublishResult>;
+  /** 删掉作品在目的地上的全部内容，网址随之打不开；作品已不在时直接返回。没删完时抛错，可以再调一次接着删。 */
+  unpublish(name: string, expectedVersion: string, signal?: AbortSignal): Promise<void>;
 }
 
 /** 作品站：把一件作品发到它自己的网址 */

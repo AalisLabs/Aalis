@@ -8,7 +8,7 @@ import { type Harness, startHarness } from '../fixtures/works-harness.js';
 
 // ════════════════════════════════════════════════════════════
 // 作品站：每件作品发到 Pages 项目里与作品同名的分支上，网址是这个分支的别名。文件按类型传上去，建部署之后等它到完成；
-// Cloudflare 回的错与部署的失败照原因报出，令牌不进报错。
+// 下线删掉这个分支上的全部部署。Cloudflare 回的错与部署的失败照原因报出，令牌不进报错。
 // ════════════════════════════════════════════════════════════
 
 let h: Harness;
@@ -21,20 +21,29 @@ const text = (s: string) => new TextEncoder().encode(s);
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 1, 2]);
 
 describe('作品站', () => {
-  it('分页列出合法作品预览，忽略生产、非法分支和停用页', async () => {
+  it('分页列出合法作品预览，忽略生产、非法分支与没有成功部署的分支', async () => {
     const m = h.site.management;
     if (!m) throw new Error('缺少作品管理服务');
     await h.site.deploy('first', [{ path: 'index.html', bytes: text('one') }]);
     await h.site.deploy('second', [{ path: 'index.html', bytes: text('two') }]);
     h.fake.addDeployment('main');
     h.fake.addDeployment('Bad_Name');
+    h.fake.addDeployment('broken').outcome = 'failure';
     h.fake.pageSize = 1;
     expect((await m.list()).map(w => w.name)).toEqual(['second', 'first']);
     expect(h.fake.requests.some(r => r.path.includes('page=2'))).toBe(true);
     expect(await m.get('second')).toMatchObject({ name: 'second', version: h.fake.deployments[1].id });
   });
 
-  it('按远端版本创建、更新与下线，不清理其他作品', async () => {
+  it('列部署每页最多要 25 条：再多 Cloudflare 回 8000024', async () => {
+    const m = h.site.management;
+    if (!m) throw new Error('缺少作品管理服务');
+    for (let i = 0; i < 26; i++) h.fake.addDeployment(`w${i}`);
+    expect(await m.list()).toHaveLength(26);
+    expect(h.fake.requests.filter(r => r.path.includes('/deployments?'))).toHaveLength(2);
+  });
+
+  it('按远端版本创建、更新与下线：更新过的作品旧部署没有别名，照样能再更新；下线删光这个分支的部署，不碰其他作品', async () => {
     const m = h.site.management;
     if (!m) throw new Error('缺少作品管理服务');
     const files = [{ path: 'index.html', bytes: text('one') }];
@@ -46,13 +55,21 @@ describe('作品站', () => {
     await m.publish('first', [{ path: 'index.html', bytes: text('two') }], first);
     const second = (await m.get('first'))?.version;
     if (!second) throw new Error('缺少更新版本');
+    await m.publish('first', [{ path: 'index.html', bytes: text('three') }], second);
+    const third = (await m.get('first'))?.version;
+    if (!third) throw new Error('缺少再次更新的版本');
+    h.fake.nextOutcome = 'failure';
+    await expect(m.publish('first', files, third)).rejects.toThrow(/部署没成功/);
+    expect(h.fake.deployments.filter(d => d.branch === 'first')).toHaveLength(4);
     await m.publish('other', files, null);
-    const result = await m.unpublish('first', second);
-    expect(result).toEqual({ entry: 'replaced', remainingUrls: [] });
+    await expect(m.unpublish('first', second)).rejects.toThrow(/版本/);
+    expect(h.fake.requests.filter(r => r.method === 'DELETE')).toEqual([]);
+    await expect(m.unpublish('first', third)).resolves.toBeUndefined();
     expect(await m.get('first')).toBeUndefined();
     expect((await m.list()).map(w => w.name)).toEqual(['other']);
-    expect(h.fake.deployments.filter(d => d.branch === 'first')).toHaveLength(1);
-    expect(await m.unpublish('first', second)).toEqual({ entry: 'replaced', remainingUrls: [] });
+    expect(h.fake.deployments.filter(d => d.branch === 'first')).toEqual([]);
+    expect(h.fake.requests.filter(r => r.method === 'POST' && r.path.endsWith('/deployments'))).toHaveLength(5);
+    await expect(m.unpublish('first', third)).resolves.toBeUndefined();
   });
 
   it('拒绝清理生产分支和别名指向其他分支的部署', async () => {
@@ -65,22 +82,21 @@ describe('作品站', () => {
     expect(h.fake.deployments).toContain(d);
   });
 
-  it('旧部署清理失败后可重试，停用页不列作作品', async () => {
+  it('删到一半失败时作品仍按原版本在线，再下线一次删完', async () => {
     const m = h.site.management;
     if (!m) throw new Error('缺少作品管理服务');
     await m.publish('retry', [{ path: 'index.html', bytes: text('x') }], null);
+    const old = (await m.get('retry'))?.version;
+    if (!old) throw new Error('缺少首次版本');
+    await m.publish('retry', [{ path: 'index.html', bytes: text('y') }], old);
     const version = (await m.get('retry'))?.version;
     if (!version) throw new Error('缺少作品版本');
-    h.fake.fail(`/deployments/${version}?force=true`, 500, 'temporary');
-    await expect(m.unpublish('retry', version)).rejects.toThrow(/删除旧部署.*temporary/);
-    expect(await m.get('retry')).toMatchObject({ version, state: 'cleanup-pending' });
-    await expect(m.publish('retry', [{ path: 'index.html', bytes: text('new') }], version)).rejects.toThrow(/清理/);
+    h.fake.fail(`/deployments/${old}?force=true`, 500, 'temporary');
+    await expect(m.unpublish('retry', version)).rejects.toThrow(/删除部署.*temporary/);
+    expect(await m.get('retry')).toEqual(expect.objectContaining({ version }));
     expect(h.fake.deployments.filter(d => d.branch === 'retry')).toHaveLength(2);
-    await expect(m.unpublish('retry', (await m.get('retry'))?.version ?? '')).resolves.toEqual({
-      entry: 'replaced',
-      remainingUrls: [],
-    });
-    expect(h.fake.deployments.filter(d => d.branch === 'retry')).toHaveLength(1);
+    await expect(m.unpublish('retry', version)).resolves.toBeUndefined();
+    expect(h.fake.deployments.filter(d => d.branch === 'retry')).toEqual([]);
     expect(await m.get('retry')).toBeUndefined();
   });
 
@@ -99,22 +115,23 @@ describe('作品站', () => {
     await expect(m.unpublish('pending', old.id)).rejects.toThrow(/进行中/);
   });
 
-  it('清理过程中他人发布新版本时保留旧部署并报告冲突', async () => {
+  it('删的过程中别处发了新版本：停下报冲突，在线的版本不删', async () => {
     const m = h.site.management;
     if (!m) throw new Error('缺少作品管理服务');
     await m.publish('race', [{ path: 'index.html', bytes: text('old') }], null);
+    const old = (await m.get('race'))?.version;
+    if (!old) throw new Error('缺少首次版本');
+    await m.publish('race', [{ path: 'index.html', bytes: text('new') }], old);
     const version = (await m.get('race'))?.version;
     if (!version) throw new Error('缺少作品版本');
-    h.fake.fail(`/deployments/${version}?force=true`, 500, 'temporary');
-    await expect(m.unpublish('race', version)).rejects.toThrow(/temporary/);
-    const retryVersion = (await m.get('race'))?.version;
-    if (!retryVersion) throw new Error('缺少清理版本');
-    h.fake.onList = () => {
+    h.fake.onDelete = () => {
       const external = h.fake.addDeployment('race');
       external.createdOn = new Date(Date.now() + 60_000).toISOString();
     };
-    await expect(m.unpublish('race', retryVersion)).rejects.toThrow(/版本/);
+    await expect(m.unpublish('race', version)).rejects.toThrow(/版本/);
+    expect(h.fake.deployments.some(d => d.id === old)).toBe(false);
     expect(h.fake.deployments.some(d => d.id === version)).toBe(true);
+    expect(h.fake.deployments.filter(d => d.branch === 'race')).toHaveLength(2);
   });
 
   it('分页提前截断时不报告作品不存在，也不发布或下线', async () => {

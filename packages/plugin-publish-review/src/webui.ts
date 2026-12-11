@@ -37,8 +37,6 @@ function destinationOf(entries: Entries, key: WorkKey) {
   return matches[0].use.management;
 }
 
-const stateOf = (work: PublishedWork) => t(work.state === 'cleanup-pending' ? 'cleanupPending' : 'online');
-
 /** 作品管理入口。传入实时的服务提供者列表，不缓存目的地或其业务句柄。 */
 export function registerWorksPage(webui: BoundWebui, entries: Entries): void {
   const page = webui.definePage({
@@ -57,18 +55,9 @@ export function registerWorksPage(webui: BoundWebui, entries: Entries): void {
           const management = destinationOf(entries, key);
           const current = await management.get(key.name);
           if (!current || current.version !== key.version) throw new Error('作品版本已变化，请刷新页面后重新选择');
-          const result = await management.unpublish(key.name, key.version);
+          await management.unpublish(key.name, key.version);
           page.invalidate('works');
-          const entry = t(
-            result.entry === 'removed'
-              ? 'entryRemoved'
-              : result.entry === 'replaced'
-                ? 'entryReplaced'
-                : 'entryStillOnline',
-          );
-          return result.remainingUrls.length
-            ? t('unpublishedWithUrls', { name: key.name, entry, urls: result.remainingUrls })
-            : t('unpublished', { name: key.name, entry });
+          return t('unpublished', { name: key.name, url: current.url });
         },
       },
     },
@@ -109,7 +98,6 @@ export function registerWorksPage(webui: BoundWebui, entries: Entries): void {
           { key: 'name', label: t('work'), primary: true },
           { key: 'destination', label: t('destination'), primary: true },
           { key: 'version', label: t('version'), kind: 'code' },
-          { key: 'state', label: t('state') },
           { key: 'updatedAt', label: t('updatedAt'), kind: 'time' },
           { key: 'url', label: t('url'), kind: 'link' },
         ],
@@ -128,7 +116,6 @@ export function registerWorksPage(webui: BoundWebui, entries: Entries): void {
                 { label: t('destinationId'), value: key.destination, kind: 'code' },
                 { label: t('destinationIdentity'), value: key.identity, kind: 'code' },
                 { label: t('currentVersion'), value: work.version, kind: 'code' },
-                { label: t('state'), value: stateOf(work) },
                 {
                   label: t('updatedAt'),
                   value: work.updatedAt ?? t('unknown'),
@@ -151,10 +138,11 @@ export function registerWorksPage(webui: BoundWebui, entries: Entries): void {
               return [
                 {
                   id: `error:${entry.id}`,
-                  name: t('readFailedRetry'),
+                  name: t('readFailed', {
+                    reason: result.reason instanceof Error ? result.reason.message : String(result.reason),
+                  }),
                   destination: entry.id,
                   version: '',
-                  state: t('readFailed'),
                   updatedAt: '',
                   url: '',
                   canUnpublish: false,
@@ -165,7 +153,6 @@ export function registerWorksPage(webui: BoundWebui, entries: Entries): void {
               name: work.name,
               destination: entry.id,
               version: work.version,
-              state: stateOf(work),
               updatedAt: work.updatedAt ?? '',
               url: work.url,
               canUnpublish: true,

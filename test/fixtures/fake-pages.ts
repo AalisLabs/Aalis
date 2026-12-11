@@ -8,6 +8,8 @@ import type { AddressInfo } from 'node:net';
 // - 项目端点与建部署认 API 令牌，资产端点只认上传凭据（JWT），拿错一律 401；
 // - 资产存储不核对键与内容；建部署的 manifest 引了存储里没有的键回 400；
 // - 新建的部署 latest_stage 是 queued，查过 queuedPolls 次之后变成 deploy 阶段的 success（或 failure）；
+// - 列部署的 per_page 超过 25 回 400（8000024）：实测 100 被拒、25 通过；
+// - 分支别名只挂在这个分支最新一次成功的部署上，同一分支上更早的部署 aliases 是 null。
 // ════════════════════════════════════════════════════════════
 
 export interface FakeDeployment {
@@ -16,6 +18,7 @@ export interface FakeDeployment {
   manifest: Record<string, string>;
   polls: number;
   outcome: 'success' | 'failure';
+  /** 不设时按分支别名的规则给 */
   aliases?: string[];
   commitMessage?: string;
   modifiedOn?: string;
@@ -37,11 +40,13 @@ export interface FakePages {
   queuedPolls: number;
   /** 下一次建的部署的结局 */
   nextOutcome: 'success' | 'failure';
+  /** 列部署每页最多给几条，再受请求的 per_page 限制；缺省 25 */
   pageSize: number;
   listLimit?: number;
   omitTotals?: boolean;
   onUpload?: () => void;
   onList?: () => void;
+  onDelete?: () => void;
   addDeployment(branch: string): FakeDeployment;
   /** 下一次路径含 fragment 的请求回这个错误 */
   fail(fragment: string, status: number, message: string): void;
@@ -61,13 +66,13 @@ export async function startFakePages(projectName = 'works'): Promise<FakePages> 
   const base = `/client/v4`;
   const projectPath = `${base}/accounts/${accountId}/pages/projects/${projectName}`;
 
-  const send = (res: ServerResponse, status: number, result: unknown, resultInfo?: object) => {
+  const send = (res: ServerResponse, status: number, result: unknown, resultInfo?: object, code = 8000000 + status) => {
     res.writeHead(status, { 'content-type': 'application/json' });
     const ok = status < 400;
     res.end(
       JSON.stringify({
         success: ok,
-        errors: ok ? [] : [{ code: 8000000 + status, message: result }],
+        errors: ok ? [] : [{ code, message: result }],
         messages: [],
         result: ok ? result : null,
         ...(resultInfo && { result_info: resultInfo }),
@@ -75,16 +80,19 @@ export async function startFakePages(projectName = 'works'): Promise<FakePages> 
     );
   };
 
+  const done = (d: FakeDeployment) => d.polls >= fake.queuedPolls;
   const deploymentJson = (d: FakeDeployment) => {
-    const done = d.polls >= fake.queuedPolls;
+    const current = fake.deployments
+      .filter(each => each.branch === d.branch && done(each) && each.outcome === 'success')
+      .at(-1);
     return {
       id: d.id,
       environment: d.branch === fake.project.production_branch ? 'production' : 'preview',
-      aliases: d.aliases ?? [`https://${d.branch}.${fake.project.subdomain}`],
+      aliases: d.aliases ?? (current === d ? [`https://${d.branch}.${fake.project.subdomain}`] : null),
       modified_on: d.modifiedOn ?? new Date().toISOString(),
       created_on: d.createdOn ?? d.modifiedOn ?? new Date().toISOString(),
       deployment_trigger: { metadata: { branch: d.branch, commit_message: d.commitMessage } },
-      latest_stage: done ? { name: 'deploy', status: d.outcome } : { name: 'queued', status: 'active' },
+      latest_stage: done(d) ? { name: 'deploy', status: d.outcome } : { name: 'queued', status: 'active' },
     };
   };
 
@@ -142,7 +150,16 @@ export async function startFakePages(projectName = 'works'): Promise<FakePages> 
     if (req.method === 'GET' && rest.startsWith('/deployments?')) {
       const query = new URL(`http://fake${rest}`).searchParams;
       const page = Number(query.get('page') ?? '1');
-      const size = fake.pageSize;
+      const perPage = Number(query.get('per_page') ?? '25');
+      if (!Number.isInteger(perPage) || perPage < 1 || perPage > 25)
+        return send(
+          res,
+          400,
+          'Invalid list options provided. Review the `page` or `per_page` parameter.',
+          undefined,
+          8000024,
+        );
+      const size = Math.min(perPage, fake.pageSize);
       const all = [...fake.deployments]
         .reverse()
         .filter(d => query.get('env') !== 'preview' || d.branch !== fake.project.production_branch);
@@ -190,6 +207,8 @@ export async function startFakePages(projectName = 'works'): Promise<FakePages> 
     if (deleted) {
       const i = fake.deployments.indexOf(deleted);
       fake.deployments.splice(i, 1);
+      fake.onDelete?.();
+      fake.onDelete = undefined;
       return send(res, 200, null);
     }
     return send(res, 404, 'Not found');
@@ -216,7 +235,7 @@ export async function startFakePages(projectName = 'works'): Promise<FakePages> 
     requests: [],
     queuedPolls: 0,
     nextOutcome: 'success',
-    pageSize: 100,
+    pageSize: 25,
     addDeployment(branch) {
       const d: FakeDeployment = { id: randomUUID(), branch, manifest: {}, polls: 0, outcome: 'success' };
       fake.deployments.push(d);

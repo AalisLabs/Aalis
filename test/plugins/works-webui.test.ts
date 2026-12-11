@@ -24,10 +24,11 @@ function fixture() {
     version: 'v1',
     updatedAt: '2026-12-07T10:00:00Z',
   };
-  const unpublish = vi.fn(async () => ({ entry: 'replaced' as const, remainingUrls: ['https://example.test/old'] }));
+  const unpublish = vi.fn(async () => {});
+  const list = vi.fn(async () => [current]);
   const management = {
     identity: 'account/site',
-    list: async () => [current],
+    list,
     get: async () => current,
     unpublish,
     publish: async () => 'https://example.test/demo',
@@ -52,6 +53,7 @@ function fixture() {
     entry,
     management,
     unpublish,
+    list,
     setCurrent: (value: PublishedWork) => {
       current = value;
     },
@@ -70,11 +72,11 @@ describe('作品管理页', () => {
     expect(works.detail).toBeDefined();
   });
 
-  it('下线前重新核对目的地身份和版本，结果展示剩余网址', async () => {
+  it('下线前重新核对目的地身份和版本，结果写明网址不再提供', async () => {
     const { page, unpublish, setCurrent, management } = fixture();
     const row = (await component(page, 'works').data({}))[0];
     const answer = await page.actions.unpublish.handler({ rowKey: row.id });
-    expect(toSource(answer)).toContain('https://example.test/old');
+    expect(toSource(answer)).toBe('demo 已下线，https://example.test/demo 不再提供');
     expect(unpublish).toHaveBeenCalledWith('demo', 'v1');
     setCurrent({ name: 'demo', url: 'https://example.test/demo', version: 'v2', updatedAt: '2026-12-07T11:00:00Z' });
     await expect(page.actions.unpublish.handler({ rowKey: row.id })).rejects.toThrow(/版本/);
@@ -82,12 +84,16 @@ describe('作品管理页', () => {
     await expect(page.actions.unpublish.handler({ rowKey: row.id })).rejects.toThrow(/目的地/);
   });
 
-  it('待清理作品在管理表可见，且可再次下线清理', async () => {
-    const { page, setCurrent, unpublish } = fixture();
-    setCurrent({ name: 'demo', url: 'https://example.test/demo', version: 'v1', state: 'cleanup-pending' });
+  it('目的地读取失败时那一行写出原因', async () => {
+    const { page, list } = fixture();
+    list.mockRejectedValueOnce(new Error('Cloudflare 列部署失败（HTTP 400）：8000024 Invalid list options'));
     const rows = await component(page, 'works').data({});
-    expect(toSource(rows[0])).toMatchObject({ state: '待清理', canUnpublish: true });
-    await page.actions.unpublish.handler({ rowKey: rows[0].id });
-    expect(unpublish).toHaveBeenCalledWith('demo', 'v1');
+    expect(toSource(rows)).toEqual([
+      expect.objectContaining({
+        destination: 'pages:one',
+        name: '读取失败：Cloudflare 列部署失败（HTTP 400）：8000024 Invalid list options',
+        canUnpublish: false,
+      }),
+    ]);
   });
 });

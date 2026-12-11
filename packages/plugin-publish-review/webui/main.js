@@ -55,13 +55,9 @@ async function inspect() {
     const result = await frame.data('current', { destination: target.id, name: workName });
     if (request !== inspection || target.id !== $('destination').value || workName !== name()) return;
     current = result;
-    $('mode').textContent =
-      result.work?.state === 'cleanup-pending'
-        ? frame.t('modeCleanupPending')
-        : result.work
-          ? frame.t('modeUpdate', { version: result.work.version, url: result.work.url })
-          : frame.t('modeCreate');
-    if (result.work?.state === 'cleanup-pending') current = null;
+    $('mode').textContent = result.work
+      ? frame.t('modeUpdate', { version: result.work.version, url: result.work.url })
+      : frame.t('modeCreate');
   } else $('mode').textContent = frame.t('modeIncomplete');
   disable(busy);
 }
@@ -128,7 +124,6 @@ async function publish() {
   try {
     const fresh = await frame.data('current', { destination: target.id, name: workName });
     if (cancelled) throw new Error(frame.t('cancelled'));
-    if (fresh.work?.state === 'cleanup-pending') throw new Error(frame.t('cleanupFirst'));
     if (fresh.identity !== seen.identity || (fresh.work?.version ?? null) !== (seen.work?.version ?? null))
       throw new Error(frame.t('targetChanged'));
     uploadId = await frame.action('begin', {

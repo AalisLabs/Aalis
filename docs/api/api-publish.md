@@ -22,9 +22,9 @@ interface WorksSite {
 - `deploy`：把文件作为作品发出去，换掉这个名字原有的内容，交回网址。只实现这两项的目的地无法核对远端是否已有同名作品。
 - `management`：管理已部署的作品。查询以远端为准，写入前核对调用方看到的版本：
   - `identity`：远端站点的非密钥标识。改指到别的站点时变，只改显示名称时不变。
-  - `list`、`get`：在线的作品（`PublishedWork`：`name`、`url`、`version`、可选的 `updatedAt` 与 `state`）。`state` 为 `cleanup-pending` 表示稳定入口已下线、旧链接还在清理，仍须能按这个版本重试下线。
+  - `list`、`get`：在线的作品（`PublishedWork`：`name`、`url`、`version` 与可选的 `updatedAt`）。
   - `publish(name, files, expectedVersion)`：`expectedVersion` 为 `null` 时只许新建；成功时交回作品的稳定入口，更新后网址不变。
-  - `unpublish(name, expectedVersion)`：交回入口的去向（`removed` 移除、`replaced` 换成下线页、`still-online` 仍在提供原作品）与还可能访问到原内容的网址。
+  - `unpublish(name, expectedVersion)`：删掉作品在目的地上的全部内容，网址随之打不开；作品已不在时直接返回。没删完时抛错，可以再调一次接着删。
 
 ## 目的地
 

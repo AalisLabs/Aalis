@@ -113,7 +113,6 @@ export function createUploadPage(webui: BoundWebui, entries: Entries): void {
           if (!WORK_NAME.test(input.name)) throw new Error('作品名不合写法');
           const management = destination(input.destination, input.identity);
           const current = await management.get(input.name);
-          if (current?.state === 'cleanup-pending') throw new Error('历史部署待清理，请先完成下线');
           const expectedVersion = input.version || null;
           if ((current?.version ?? null) !== expectedVersion) throw new Error('作品版本已变化，请刷新后重试');
           const id = crypto.randomUUID();
@@ -212,7 +211,6 @@ export function createUploadPage(webui: BoundWebui, entries: Entries): void {
           try {
             const management = destination(batch.destination, batch.identity);
             const current = await management.get(batch.name);
-            if (current?.state === 'cleanup-pending') throw new Error('历史部署待清理，请先完成下线');
             if ((current?.version ?? null) !== batch.expectedVersion) throw new Error('作品版本已变化，请重新上传');
             if (!batch.files.has('index.html')) throw new Error('根目录缺少 index.html');
             const files: SiteFile[] = [...batch.files].map(([path, chunks]) => ({

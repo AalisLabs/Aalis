@@ -116,40 +116,21 @@ describe('发布审核', () => {
     expect(h.fake.deployments).toHaveLength(0);
   });
 
-  it('真实站点链路：删除旧部署失败后可查询待清理并重试下线', async () => {
+  it('真实站点链路：下线删光部署；删到一半失败时作品仍按原版本在线，再下线一次删完', async () => {
     site();
     expect(await publish()).toMatchObject({ files: 4 });
     const old = h.fake.deployments[0];
+    expect(await publish({ mode: 'update', expectedVersion: old.id })).toMatchObject({ files: 4 });
+    const { version } = await h.call('site_get', { name: 'my-game' });
     h.fake.fail(`/deployments/${old.id}?force=true`, 503, 'temporary delete failure');
     const first = await h.call('site_unpublish', { name: 'my-game', reason: '下线作品' });
     expect(first.error).toMatch(/temporary delete failure/);
-    const listed = await h.call('site_list', {});
-    expect(JSON.stringify(listed)).toContain('cleanup-pending');
-    const current = await h.call('site_get', { name: 'my-game' });
-    expect(current).toMatchObject({ state: 'cleanup-pending', version: old.id });
-    expect((await publish({ mode: 'update', expectedVersion: old.id })).error).toMatch(/重试下线/);
-    const retried = await h.call('site_unpublish', { name: 'my-game', reason: '重试清理' });
-    expect(retried).toMatchObject({ entry: 'replaced', remainingUrls: [] });
+    expect(await h.call('site_get', { name: 'my-game' })).toMatchObject({ version });
+    const retried = await h.call('site_unpublish', { name: 'my-game', reason: '再下线一次' });
+    expect(retried).toEqual({ removed: 'https://my-game.works.pages.dev' });
+    expect(h.fake.deployments).toEqual([]);
     expect(await h.call('site_get', { name: 'my-game' })).toBeNull();
     expect(await h.call('site_list', {})).toEqual([]);
-  });
-
-  it('待清理作品不能绕过清理发布，但可凭当前版本重试下线', async () => {
-    site();
-    await publish();
-    const management = h.site.management;
-    if (!management) throw new Error('测试站点未提供管理能力');
-    const originalGet = management.get.bind(management);
-    management.get = async (name, signal) => {
-      const work = await originalGet(name, signal);
-      return work ? { ...work, state: 'cleanup-pending' as const } : undefined;
-    };
-    expect(
-      (await publish({ mode: 'update', expectedVersion: (await management.get('my-game'))?.version })).error,
-    ).toMatch(/重试下线/);
-    const result = await h.call('site_unpublish', { name: 'my-game', reason: '清理旧链接' });
-    expect(result).toHaveProperty('entry');
-    expect(h.cards.at(-1)?.tool).toBe('site_unpublish');
   });
 
   it('明确授权可以单独允许更新，仍须匹配当前版本', async () => {

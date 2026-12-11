@@ -3,7 +3,7 @@
 //
 // 一个 Direct Upload 的 Pages 项目装全部作品：每件作品发到与作品同名的分支，网址是这个分支的别名
 // https://<作品名>.<项目的子域>，一件作品一个源（浏览器按源隔开脚本与本地存储）。同名的再发是在同一个分支上建新部署，别名
-// 随之指过去。
+// 随之指过去。下线删掉这个分支上的全部部署，网址随之打不开。
 // 生产分支不发作品：发到它上面会换掉项目的主站，网址也不是分支别名。
 //
 // 发一次：读项目 → 取上传凭据 → 传文件 → 建部署 → 等部署完成。文件在资产存储里的键每次都随机取：服务端不核对键与内容、
@@ -75,21 +75,17 @@ interface Deployment {
   id: string;
   url?: string;
   environment?: string;
-  aliases?: string[];
+  /** 只有分支上最新一次成功的部署带分支别名，更早的是 null */
+  aliases?: string[] | null;
   created_on?: string;
   modified_on?: string;
   deployment_trigger?: { metadata?: { branch?: string; commit_message?: string } };
   latest_stage?: { name?: string; status?: string };
 }
 
-const DOWN_MESSAGE = 'aalis-work-unpublished';
 const successful = (d: Deployment) => d.latest_stage?.name === 'deploy' && d.latest_stage.status === 'success';
 const pending = (d: Deployment) =>
   !successful(d) && !['failure', 'canceled', 'skipped'].includes(d.latest_stage?.status ?? '');
-const tombstone = (d: Deployment) => d.deployment_trigger?.metadata?.commit_message === DOWN_MESSAGE;
-const downPage = new TextEncoder().encode(
-  '<!doctype html><html lang="zh"><meta charset="utf-8"><title>作品已下线</title><body>作品已下线</body></html>',
-);
 
 function pagesSite(cfg: ConfigOf<typeof configSchema>, net: Pick<Network, 'fetchFixed'>): WorksSite {
   const project = `${cfg.apiBase}/accounts/${cfg.accountId}/pages/projects/${cfg.projectName}`;
@@ -163,7 +159,8 @@ function pagesSite(cfg: ConfigOf<typeof configSchema>, net: Pick<Network, 'fetch
       const info: { totalPages?: number; totalCount?: number; page?: number; count?: number; perPage?: number } = {};
       const batch = await call<Deployment[]>(
         '列部署',
-        `${project}/deployments?env=preview&page=${page}&per_page=100`,
+        // 每页超过 25 条 Cloudflare 回 8000024
+        `${project}/deployments?env=preview&page=${page}&per_page=25`,
         cfg.apiToken,
         signal,
         {},
@@ -223,7 +220,7 @@ function pagesSite(cfg: ConfigOf<typeof configSchema>, net: Pick<Network, 'fetch
       if (!name || !WORK_NAME.test(name) || name === production_branch || d.environment !== 'preview') continue;
       const expected = `https://${name}.${subdomain}`;
       // 自定义域名或其他分支的别名也指向该部署，不能替它们删除。
-      if (!Array.isArray(d.aliases) || d.aliases.some(alias => alias !== expected)) {
+      if ((d.aliases ?? []).some(alias => alias !== expected)) {
         unsafe.add(name);
         continue;
       }
@@ -251,7 +248,6 @@ function pagesSite(cfg: ConfigOf<typeof configSchema>, net: Pick<Network, 'fetch
     name: string,
     files: readonly SiteFile[],
     signal?: AbortSignal,
-    message?: string,
     beforeCreate?: () => Promise<void>,
   ): Promise<Deployment> {
     await urlOf(name, signal);
@@ -275,7 +271,6 @@ function pagesSite(cfg: ConfigOf<typeof configSchema>, net: Pick<Network, 'fetch
     const form = new FormData();
     form.set('manifest', JSON.stringify(Object.fromEntries(keyed.map(({ file, key }) => [`/${file.path}`, key]))));
     form.set('branch', name);
-    if (message) form.set('commit_message', message);
     await beforeCreate?.();
     let deployment = await call<Deployment>('建部署', `${project}/deployments`, cfg.apiToken, signal, {
       method: 'POST',
@@ -306,25 +301,13 @@ function pagesSite(cfg: ConfigOf<typeof configSchema>, net: Pick<Network, 'fetch
         const works: PublishedWork[] = [];
         for (const [name, group] of byName) {
           const latest = group.find(successful);
-          if (!latest) continue;
-          if (tombstone(latest)) {
-            const old = group.find(d => successful(d) && !tombstone(d));
-            if (old)
-              works.push({
-                name,
-                url: `https://${name}.${subdomain}`,
-                version: old.id,
-                updatedAt: old.modified_on,
-                state: 'cleanup-pending',
-              });
-          } else {
+          if (latest)
             works.push({
               name,
               url: `https://${name}.${subdomain}`,
               version: latest.id,
               updatedAt: latest.modified_on,
             });
-          }
         }
         return works;
       },
@@ -340,11 +323,8 @@ function pagesSite(cfg: ConfigOf<typeof configSchema>, net: Pick<Network, 'fetch
           const group = byName.get(name) ?? [];
           if (group.some(pending)) throw new Error('作品部署进行中，暂不能发布');
           const latest = group.find(successful);
-          if (latest && tombstone(latest) && group.some(d => successful(d) && !tombstone(d)))
-            throw new Error('作品旧部署仍在清理，暂不能发布');
-          const version = latest && !tombstone(latest) ? latest.id : null;
-          if (version !== expectedVersion) throw new Error('作品版本已变化或已存在');
-          await upload(name, files, signal, undefined, async () => {
+          if ((latest?.id ?? null) !== expectedVersion) throw new Error('作品版本已变化或已存在');
+          await upload(name, files, signal, async () => {
             const current = await state(signal);
             const currentGroup = current.byName.get(name) ?? [];
             if (
@@ -366,38 +346,21 @@ function pagesSite(cfg: ConfigOf<typeof configSchema>, net: Pick<Network, 'fetch
           const group = byName.get(name) ?? [];
           if (group.some(pending)) throw new Error('作品部署进行中，暂不能下线');
           const latest = group.find(successful);
-          if (!latest) return { entry: 'removed' as const, remainingUrls: [] };
-          let marker = latest;
-          if (!tombstone(latest)) {
-            if (latest.id !== expectedVersion) throw new Error('作品版本已变化');
-            marker = await upload(name, [{ path: 'index.html', bytes: downPage }], signal, DOWN_MESSAGE, async () => {
-              const current = await state(signal);
-              const currentGroup = current.byName.get(name) ?? [];
-              if (
-                current.unsafe.has(name) ||
-                currentGroup.some(pending) ||
-                currentGroup.find(successful)?.id !== latest.id
-              )
-                throw new Error('上传期间作品版本或别名已变化');
-            });
-          } else {
-            const old = group.find(d => successful(d) && !tombstone(d));
-            if (old && old.id !== expectedVersion) throw new Error('作品版本已变化');
-          }
-          for (const old of group) {
-            if (old.id === marker.id) continue;
+          if (latest && latest.id !== expectedVersion) throw new Error('作品版本已变化');
+          // 在线的那次最后删：删到一半失败时作品仍按原版本在线，再下线一次接着删
+          for (const d of [...group.filter(each => each !== latest).reverse(), ...(latest ? [latest] : [])]) {
             const current = await state(signal);
+            const currentGroup = current.byName.get(name) ?? [];
             if (
               current.unsafe.has(name) ||
-              current.byName.get(name)?.some(pending) ||
-              current.byName.get(name)?.find(successful)?.id !== marker.id
+              currentGroup.some(pending) ||
+              currentGroup.find(successful)?.id !== latest?.id
             )
-              throw new Error('清理期间作品版本或别名已变化');
-            await call('删除旧部署', `${project}/deployments/${old.id}?force=true`, cfg.apiToken, signal, {
+              throw new Error('下线期间作品版本或别名已变化');
+            await call('删除部署', `${project}/deployments/${d.id}?force=true`, cfg.apiToken, signal, {
               method: 'DELETE',
             });
           }
-          return { entry: 'replaced' as const, remainingUrls: [] };
         });
       },
     },

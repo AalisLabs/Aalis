@@ -232,7 +232,8 @@ export default definePlugin({
         if (!outcome.approved) throw new Error(outcome.message);
         const current = managed(entry);
         if (!current || current.identity !== identity) throw new Error('目的地已变化，请重新操作');
-        return JSON.stringify(await current.unpublish(name, before.version, ctx.signal));
+        await current.unpublish(name, before.version, ctx.signal);
+        return JSON.stringify({ removed: before.url });
       },
     );
     tools.use.register({
@@ -281,8 +282,6 @@ export default definePlugin({
         }
         const url = await entry.use.urlOf(name, ctx.signal);
         const before = initial ? await initial.get(name, ctx.signal) : undefined;
-        if (before?.state === 'cleanup-pending')
-          throw new Error('作品正在等待下线清理；请重试下线，清理完成前不能新建或更新');
         if (initial && mode === 'create' && before) throw new Error('作品已存在；更新须指定 mode=update 和当前版本');
         if (mode === 'update' && (!initial || !before || before.version !== args.expectedVersion))
           throw new Error('作品版本不匹配；请重新查询后更新');
@@ -366,8 +365,6 @@ export default definePlugin({
         if (initial) {
           if (!current || current.identity !== initialIdentity) throw new Error('目的地已变化，请重新操作');
           const latest = await current.get(name, ctx.signal);
-          if (latest?.state === 'cleanup-pending')
-            throw new Error('作品正在等待下线清理；请重试下线，清理完成前不能新建或更新');
           if (mode === 'create' && latest) throw new Error('作品已存在，请重新操作');
           if (mode === 'update' && latest?.version !== before?.version) throw new Error('作品版本已变化，请重新操作');
           if (mode === 'update' && !before) throw new Error('作品不存在');
