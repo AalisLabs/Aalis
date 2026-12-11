@@ -7,7 +7,6 @@ declare module '@aalis/kernel' {
 
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  config,
   definePlugin,
   defineService,
   Kernel,
@@ -17,7 +16,7 @@ import {
 } from '../../packages/kernel/src/index.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
-// 内置能力（config / services / provide）、插件元数据随定义携带、插件自己的配置视图。
+// 内置能力（services / provide）、插件元数据随定义携带。
 
 const apps: Kernel[] = [];
 afterEach(async () => {
@@ -30,22 +29,6 @@ function makeApp() {
 }
 
 describe('内置能力', () => {
-  it('config 是插件自己的配置视图：登记时交来的那一份（接口约定「基础服务」）', async () => {
-    const app = makeApp();
-    let own: unknown;
-    await app.plugins.register(
-      definePlugin({
-        name: 'reader',
-        uses: { config },
-        apply({ config }) {
-          own = config.use;
-        },
-      }),
-      { greeting: 'hi' },
-    );
-    expect(own).toEqual({ greeting: 'hi' });
-  });
-
   it('services：描述符与名字是同一把键——查询、枚举、偏好都认两种写法（规则 9；接口约定「动态查询」、接口约定「偏好」）', async () => {
     const kv = defineService<{ tag: string }>('__t:kv');
     const app = makeApp();
@@ -135,7 +118,6 @@ describe('内置能力', () => {
     void app.bind({ probe }).probe.use;
     await app.plugins.register(
       definePlugin({ name: 'seated', uses: { probe }, apply: ({ probe }) => void probe.use }),
-      {},
       'seated:two',
     );
     expect(seats).toEqual(['', 'seated:two']);

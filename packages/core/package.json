@@ -31,7 +31,8 @@
     "dev": "tsc --watch"
   },
   "dependencies": {
-    "@aalis/kernel": "workspace:>=0.23.3 <1.0.0"
+    "@aalis/kernel": "workspace:>=0.23.3 <1.0.0",
+    "@aalis/schema-config": "workspace:>=0.17.1 <1.0.0"
   },
   "devDependencies": {
     "typescript": "^5.7.0",

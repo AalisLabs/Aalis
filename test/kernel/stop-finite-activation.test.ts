@@ -8,7 +8,7 @@ import {
   services,
 } from '../../packages/kernel/src/index.js';
 import { deferred } from '../helpers/deferred.js';
-import { activationOf, createInspectableApp } from '../helpers/inspectable-app.js';
+import { activationOf, createInspectableKernel } from '../helpers/inspectable-kernel.js';
 
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 
@@ -18,7 +18,7 @@ describe('会返回的 apply 被停机拿下（规则 3、6、16、17）', () =>
     'reject',
   ] as const)('apply %s 后停机接着把它关完，资源清理完成；不相干的插件不等它、照常激活，随停机关闭', async result => {
     const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };
-    const app = createInspectableApp({ logger });
+    const app = createInspectableKernel({ logger });
     const gate = deferred();
     const entered = deferred();
     const owned = defineService<{ live: Set<string> }>('finite-activation-owned');

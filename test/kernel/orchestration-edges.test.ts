@@ -12,7 +12,7 @@ import {
 import { Resources } from '../../packages/kernel/src/infrastructure/resources.js';
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
-import { createInspectableApp } from '../helpers/inspectable-app.js';
+import { createInspectableKernel } from '../helpers/inspectable-kernel.js';
 import { knotIds } from '../helpers/knot-ids.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -41,7 +41,7 @@ function world() {
     error: record('error'),
     child: () => logger,
   };
-  const app = createInspectableApp({ logger });
+  const app = createInspectableKernel({ logger });
   apps.push(app);
   const at = (level?: Level) => lines.filter(line => !level || line.level === level).map(line => line.text);
   return { app, at, host: app.bind({ provide }).provide };
@@ -235,7 +235,7 @@ describe('卸载在途时再 unload（规则 15）', () => {
     const w = world();
     const service = defineService<object>('zz-oe-join-s');
     const withdraw = w.host.use(service, {});
-    await w.app.plugins.register(definePlugin({ name: 'idle', apply() {} }), undefined, undefined, { disabled: true });
+    await w.app.plugins.register(definePlugin({ name: 'idle', apply() {} }), undefined, { disabled: true });
     let again: Promise<boolean> | undefined;
     let left: unknown = 'not yet';
     void w.app.plugins.register(

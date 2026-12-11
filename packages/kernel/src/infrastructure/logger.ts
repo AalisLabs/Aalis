@@ -11,8 +11,8 @@ export interface Logger {
   warn(message: string, ...args: unknown[]): void;
   error(message: string, ...args: unknown[]): void;
   /**
-   * 派生带子作用域的 Logger。内核调用它的时机：建 Kernel 时一次（插件管理器的 `plugins` 作用域）；登记插件时，每条通过定义与
-   * 配置校验的登记一次（之后才被拒的登记也已调过），这条登记的各次激活共用派生出的那一个
+   * 派生带子作用域的 Logger。内核调用它的时机：建 Kernel 时一次（插件管理器的 `plugins` 作用域）；登记插件时，每条通过定义校验的
+   * 登记一次（之后才被拒的登记也已调过），这条登记的各次激活共用派生出的那一个
    */
   child(scope: string): Logger;
 }

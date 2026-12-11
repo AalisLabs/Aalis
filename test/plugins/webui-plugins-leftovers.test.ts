@@ -86,7 +86,7 @@ async function world() {
       hostConfig: fixedRef<HostConfig>(doc),
       tools: ref(),
       commands: ref(),
-      services: { names: () => [], preferred: () => undefined, inspect: () => [] },
+      services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },
       self: 'zz-webui',
       versions: () => () => undefined,
     },

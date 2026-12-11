@@ -11,7 +11,7 @@ import {
 } from '../../packages/kernel/src/index.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
-// 内置五项与第三方服务同一种登记：根激活经 provide 独占登记，提供者是「身份 → 门面」，
+// 内置四项与第三方服务同一种登记：根激活经 provide 独占登记，提供者是「身份 → 门面」，
 // 认得出调用方的激活就交出它的门面。原语登记按身份归属，拆卸时一次同步全部切断。
 
 const apps: Kernel[] = [];
@@ -26,10 +26,10 @@ function world() {
 /** 只为测试造的描述符：把资源口的身份交给 apply，供以调用方自己的身份调用内置提供者 */
 const me = defineService<unknown, symbol>('t:uniform:me', port => port.identity);
 
-const BUILTINS = ['lifecycle', 'logger', 'config', 'provide', 'services'];
+const BUILTINS = ['lifecycle', 'logger', 'provide', 'services'];
 
 describe('内置服务与第三方同一种登记', () => {
-  it('五项都由根激活独占登记，第三方不能顶替，服务页看到的元数据与宿主服务同形（规则 9；接口约定「基础服务」）', () => {
+  it('四项都由根激活独占登记，第三方不能顶替，服务页看到的元数据与宿主服务同形（规则 9；接口约定「基础服务」）', () => {
     const app = world();
     const host = app.bind({ provide, services });
     for (const name of [...BUILTINS, 'plugins']) {

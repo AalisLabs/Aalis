@@ -1,22 +1,22 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { config, definePlugin, Kernel } from '../../packages/kernel/src/index.js';
+import { App, config, definePlugin } from '../../packages/core/src/index.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
-// 内核只持各实例的运行配置：登记与 reload 时把入参拷进注册表，每次激活与 getPlugin 再各交一份拷贝，键名不挑。
-// 配置文档（默认值合并、危险键检查、落盘、外部变更）在 runtime，
+// App 持各实例已生效的配置：登记与 reload 时把入参拷成自己的一份，每次激活与 getPlugin 再各交一份拷贝。
+// 配置文档（默认值合并、落盘、外部变更）在 runtime，
 // 见 test/runtime/config-store.test.ts 与 test/runtime/config-sync.test.ts。
 
-const apps: Kernel[] = [];
+const apps: App[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
-function makeApp(): Kernel {
-  const app = new Kernel({ logger: silentLogger() });
+function makeApp(): App {
+  const app = new App({ logger: silentLogger() });
   apps.push(app);
   return app;
 }
 
-describe('登记入参：拷贝，键名不挑', () => {
+describe('登记入参：拷贝', () => {
   const nestedPlugin = (seen: { config?: Record<string, unknown> }) =>
     definePlugin({
       name: 'np',
@@ -26,7 +26,7 @@ describe('登记入参：拷贝，键名不挑', () => {
       },
     });
 
-  it('插件就地改嵌套对象、数组与数组里的纯对象，都改不到调用方传入的对象（接口约定「基础服务」、接口约定「管理面」）', async () => {
+  it('插件就地改嵌套对象、数组与数组里的纯对象，都改不到调用方传入的对象', async () => {
     const payload = { server: { host: 'h', port: 9000 }, hosts: ['file'], jobs: [{ name: 'once', enabled: true }] };
     const app = makeApp();
     await app.plugins.register(
@@ -59,27 +59,27 @@ describe('登记入参：拷贝，键名不挑', () => {
     expect(seen.config?.stamp).toBeInstanceOf(Date);
   });
 
-  it('名叫 __proto__ / constructor / prototype 的自有键照样逐层拷成自有键，不动原型', async () => {
+  it('名叫 __proto__ / constructor / prototype 的自有键不收（各层都不收），其余键照拷，不动原型', async () => {
     const seen: { config?: Record<string, unknown> } = {};
     const app = makeApp();
     // 对象字面量里的 __proto__ 是原型语法糖，只有 JSON.parse（配置文件）这类路径产出自有键
-    const input = JSON.parse('{"__proto__":{"polluted":"yes"},"constructor":{"c":1},"prototype":{"x":1},"ok":true}');
+    const input = JSON.parse(
+      '{"__proto__":{"polluted":"yes"},"constructor":{"c":1},"prototype":{"x":1},"ok":true,"deep":{"__proto__":{"p":1},"kept":1}}',
+    );
     await app.plugins.register(nestedPlugin(seen), input);
     expect(app.plugins.getPlugin('np')?.state).toBe('active');
     const mine = seen.config as Record<string, unknown>;
-    expect(Object.keys(mine).sort()).toEqual(['__proto__', 'constructor', 'ok', 'prototype']);
+    expect(Object.keys(mine).sort()).toEqual(['deep', 'ok']);
+    expect(Object.keys(mine.deep as object)).toEqual(['kept']);
     expect(Object.getPrototypeOf(mine)).toBe(Object.prototype);
     expect(mine.polluted).toBeUndefined();
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
-    // 这个键底下同样各拷各的：入参、这次激活、getPlugin 三份互不相同
-    const own = (from: object) => Object.getOwnPropertyDescriptor(from, '__proto__')?.value as object;
-    expect(own(mine)).toEqual({ polluted: 'yes' });
-    expect(new Set([own(input), own(mine), own(app.plugins.getPlugin('np')?.config as object)]).size).toBe(3);
+    expect(app.plugins.getPlugin('np')?.config).toEqual({ ok: true, deep: { kept: 1 } });
   });
 });
 
 describe('reload 入参拷贝', () => {
-  it('await reload 之后改 payload，entry.config 不得跟着变（接口约定「管理面」）', async () => {
+  it('await reload 之后改 payload，entry.config 不得跟着变', async () => {
     const app = makeApp();
     await app.plugins.register(
       definePlugin({
@@ -99,7 +99,7 @@ describe('reload 入参拷贝', () => {
 });
 
 describe('每次激活一份配置', () => {
-  it('插件就地改 config.use：只影响这一次激活，下次激活与管理面看到的仍是当前配置（接口约定「基础服务」、接口约定「管理面」）', async () => {
+  it('插件就地改 config.use：只影响这一次激活，下次激活与管理面看到的仍是当前配置', async () => {
     const app = makeApp();
     const seen: unknown[] = [];
     await app.plugins.register(
@@ -120,7 +120,7 @@ describe('每次激活一份配置', () => {
     expect(seen).toEqual([{ keywords: ['x', 'y'] }, { keywords: ['x', 'y'] }]);
   });
 
-  it('管理面改 getPlugin().config 的顶层键、嵌套对象与数组：进不了注册表，下次激活照旧（接口约定「管理面」）', async () => {
+  it('管理面改 getPlugin().config 的顶层键、嵌套对象与数组：进不了 App 记着的那一份，下次激活照旧', async () => {
     const app = makeApp();
     const seen: unknown[] = [];
     const registered = { mode: 'a', nested: { k: 1 }, list: ['x'] };
@@ -155,7 +155,7 @@ describe('每次激活一份配置', () => {
     expect((got[0] as Tagged).tag).toBe('t');
   });
 
-  it('数组自己带 constructor（指向数组子类）：照普通数组逐项拷，每次激活各一份，插件改它进不了注册表（接口约定「管理面」）', async () => {
+  it('数组自己带 constructor（指向数组子类）：照普通数组逐项拷，每次激活各一份，插件改它进不了 App 记着的那一份', async () => {
     const app = makeApp();
     class Weird extends Array<number> {}
     const list = Object.assign([1, 2], { constructor: Weird });
@@ -178,11 +178,11 @@ describe('每次激活一份配置', () => {
     expect(app.plugins.getPlugin('arr-own-constructor')?.config).toEqual({ list: [1, 2] });
   });
 
-  it('按引用透传的叶子在激活时读不了（登记后被撤销的 Proxy）：这次激活转 error 并记下原因，管理动作照常回布尔（规则 7、15、17）', async () => {
+  it('按引用透传的叶子在激活时读不了（登记后被撤销的 Proxy）：声明了 config 的这次激活转 error 并记下原因，管理动作照常回布尔', async () => {
     const app = makeApp();
     class Handle {}
     const { proxy, revoke } = Proxy.revocable(new Handle(), {});
-    await app.plugins.register(definePlugin({ name: 'zz-revoked', apply() {} }), { handle: proxy });
+    await app.plugins.register(definePlugin({ name: 'zz-revoked', uses: { config }, apply() {} }), { handle: proxy });
     revoke();
     await expect(app.plugins.reload('zz-revoked')).resolves.toBe(true);
     const [status] = app.plugins.getStatus();

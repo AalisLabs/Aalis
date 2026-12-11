@@ -6,7 +6,7 @@ import type { Activation } from '../../packages/kernel/src/orchestration/activat
 import { accepted } from '../helpers/accepted.js';
 import { closeActivations, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
-import { activationHost, createInspectableApp } from '../helpers/inspectable-app.js';
+import { activationHost, createInspectableKernel } from '../helpers/inspectable-kernel.js';
 
 // ════════════════════════════════════════════════════════════
 // 服务交接与清理中复现过的反例，逐条写成用例，检查修正后的契约。
@@ -50,7 +50,7 @@ afterEach(async () => {
 });
 function world() {
   const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };
-  const app = createInspectableApp({ logger });
+  const app = createInspectableKernel({ logger });
   const created: Activation[] = [];
   worlds.push({ app, created });
   /** 白盒建一个插件激活（不经插件管理） */

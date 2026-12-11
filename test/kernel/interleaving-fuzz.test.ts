@@ -37,16 +37,14 @@ async function runWorld(seed: number, profile: Profile): Promise<Violation[]> {
   };
   watch(
     'plugin',
-    Promise.all(
-      w.defs.map(definition => w.app.plugins.register(definition, undefined, undefined, { disabled: r.chance(0.1) })),
-    ),
+    Promise.all(w.defs.map(definition => w.app.plugins.register(definition, undefined, { disabled: r.chance(0.1) }))),
   );
   for (let step = 0; step < steps; step++) {
     if (step === stopAt) watch('stop', w.stop());
     const op = r.pick(ops);
     const i = r.int(w.n);
     if (op === 'prefer' || op === 'withdraw' || op === 'reprovide') w[op](i);
-    else w.manage(w.app.plugins, op, i, r.int(9));
+    else w.manage(w.app.plugins, op, i);
     await vi.advanceTimersByTimeAsync(r.int(31));
   }
   for (let t = 0; t < BOUND && (w.inflight() > 0 || waits.some(x => x.done === undefined)); t += 20)

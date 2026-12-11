@@ -18,7 +18,6 @@ export type { Logger } from './infrastructure/logger.js';
 
 // ----- 内置能力 -----
 export {
-  config,
   type LifecycleCap,
   lifecycle,
   logger,

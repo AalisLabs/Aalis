@@ -1,0 +1,245 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  App,
+  config,
+  definePlugin,
+  defineService,
+  type PluginManagerService,
+  pluginsService,
+  provide,
+  services,
+} from '../../packages/core/src/index.js';
+import { accepted } from '../helpers/accepted.js';
+import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
+
+// 各实例已生效的配置记在 App 上，内核不经手：登记、换配置被内核受理的那个同步段里记下，实例离开注册表之后清掉。
+// 入参怎么拷、什么样的拒收见 config.test.ts 与 config-copy-refusal.test.ts。
+
+const apps: App[] = [];
+afterEach(async () => {
+  for (const app of apps.splice(0)) await app.stop().catch(() => {});
+});
+function makeApp(): App {
+  const app = new App({ logger: silentLogger() });
+  apps.push(app);
+  return app;
+}
+
+/** 记下每次激活读到的配置 */
+const reader = (name: string, seen: unknown[]) =>
+  definePlugin({ name, uses: { config }, apply: ({ config }) => void seen.push(structuredClone(config.use)) });
+/** 按实例 id 向 config 的提供者读已生效的那一份 */
+const effective = (app: App, id: string) => app.bind({ services }).services.use.get(config)?.(id);
+
+describe('登记与换配置：内核受理的那个同步段里记下', () => {
+  it('登记：返回之前 getPlugin 已读得到，这一次激活读到的就是它', async () => {
+    const app = makeApp();
+    const seen: unknown[] = [];
+    const landing = app.plugins.register(reader('p', seen), { v: 1 });
+    expect(app.plugins.getPlugin('p')?.config).toEqual({ v: 1 });
+    expect(await landing).toBe(true);
+    expect(seen).toEqual([{ v: 1 }]);
+  });
+
+  it('同一份定义以两个实例 id 登记：各记各的配置，激活读到的与条目上的都按实例 id 分', async () => {
+    const app = makeApp();
+    const seen: unknown[] = [];
+    const definition = reader('multi', seen);
+    await app.plugins.register(definition, { v: 1 });
+    await app.plugins.register(definition, { v: 2 }, 'multi:b');
+    expect(seen).toEqual([{ v: 1 }, { v: 2 }]);
+    expect([app.plugins.getPlugin('multi')?.config, app.plugins.getPlugin('multi:b')?.config]).toEqual([
+      { v: 1 },
+      { v: 2 },
+    ]);
+  });
+
+  it('换配置：返回之前 getPlugin 已是新的；在跑的这一次手里的那份不变，新的一次读到新的', async () => {
+    const app = makeApp();
+    const held: Array<Readonly<Record<string, unknown>>> = [];
+    await app.plugins.register(
+      definePlugin({ name: 'p', uses: { config }, apply: ({ config }) => void held.push(config.use) }),
+      { v: 1 },
+    );
+    const reloading = app.plugins.reload('p', { config: { v: 2 } });
+    expect(app.plugins.getPlugin('p')?.config).toEqual({ v: 2 });
+    expect(held).toEqual([{ v: 1 }]);
+    expect(await reloading).toBe(true);
+    expect(held).toEqual([{ v: 1 }, { v: 2 }]);
+  });
+
+  it('停用着登记的：配置留着，启用时读到；停用着换配置只换不起', async () => {
+    const app = makeApp();
+    const seen: unknown[] = [];
+    await app.plugins.register(reader('p', seen), { v: 1 }, undefined, { disabled: true });
+    expect(await app.plugins.reload('p', { config: { v: 2 } })).toBe(true);
+    expect([app.plugins.getPlugin('p')?.state, seen]).toEqual(['disabled', []]);
+    await app.plugins.enable('p');
+    expect(seen).toEqual([{ v: 2 }]);
+  });
+
+  it('内核自己重启它（所靠的提供者重载）时，读到的仍是记着的那一份', async () => {
+    const app = makeApp();
+    const thing = defineService<{ n: number }>('t:app-config:thing');
+    const seen: unknown[] = [];
+    await app.plugins.register(
+      definePlugin({ name: 'provider', uses: { provide }, apply: ({ provide }) => void provide.use(thing, { n: 1 }) }),
+    );
+    await app.plugins.register(
+      definePlugin({
+        name: 'user',
+        uses: { config, thing },
+        apply: ({ config }) => void seen.push(structuredClone(config.use)),
+      }),
+      { v: 1 },
+    );
+    await app.plugins.reload('provider');
+    await pluginsSettled(app);
+    expect(seen).toEqual([{ v: 1 }, { v: 1 }]);
+  });
+});
+
+describe('内核没受理的不记、不换', () => {
+  it('实例 id 已被占用的登记：原来那个实例的配置不变', async () => {
+    const app = makeApp();
+    const seen: unknown[] = [];
+    await app.plugins.register(reader('p', seen), { v: 1 });
+    expect(app.plugins.register(reader('p', seen), { v: 2 })).toBe(false);
+    expect(app.plugins.getPlugin('p')?.config).toEqual({ v: 1 });
+    await app.plugins.reload('p');
+    expect(seen).toEqual([{ v: 1 }, { v: 1 }]);
+  });
+
+  it('配置的 getter 在拷贝时重入登记同一 id：里面那次登记上，外面这次被拒，记着的是里面那次的配置', async () => {
+    const app = makeApp();
+    const seen: unknown[] = [];
+    let inner: Promise<boolean> | undefined;
+    const outerConfig = {
+      get mode() {
+        inner ??= accepted(app.plugins.register(reader('dup', seen), { mode: 'inner' }));
+        return 'outer';
+      },
+    };
+    const outer = await app.plugins.register(reader('dup', seen), outerConfig);
+    expect([outer, await inner]).toEqual([false, true]);
+    expect(seen).toEqual([{ mode: 'inner' }]);
+    expect(app.plugins.getPlugin('dup')?.config).toEqual({ mode: 'inner' });
+  });
+
+  it('新配置不是纯对象的重载：新定义也不换', async () => {
+    const app = makeApp();
+    const ran: string[] = [];
+    await app.plugins.register(definePlugin({ name: 'p', apply: () => void ran.push('旧') }), { v: 1 });
+    const next = definePlugin({ name: 'p', apply: () => void ran.push('新') });
+    expect(app.plugins.reload('p', { definition: next, config: new Map() as never })).toBe(false);
+    await app.plugins.reload('p');
+    expect(ran).toEqual(['旧', '旧']);
+    expect(app.plugins.getPlugin('p')?.config).toEqual({ v: 1 });
+  });
+
+  it('不在注册表的 id 换配置：被拒，也不留下它的配置', () => {
+    const app = makeApp();
+    expect(app.plugins.reload('ghost', { config: { v: 9 } })).toBe(false);
+    expect(effective(app, 'ghost')).toEqual({});
+  });
+
+  it('新定义校验不过的重载：新配置也不换', async () => {
+    const app = makeApp();
+    await app.plugins.register(reader('p', []), { v: 1 });
+    const broken = { name: 'p', apply: 'not a function' } as never;
+    expect(app.plugins.reload('p', { config: { v: 2 }, definition: broken })).toBe(false);
+    expect(app.plugins.getPlugin('p')?.config).toEqual({ v: 1 });
+  });
+
+  it('停机之后的登记与换配置：被拒，记着的不变', async () => {
+    const app = makeApp();
+    await app.plugins.register(reader('p', []), { v: 1 });
+    const read = app.bind({ services }).services.use.get(config);
+    await app.stop();
+    expect(app.plugins.reload('p', { config: { v: 2 } })).toBe(false);
+    expect(app.plugins.register(reader('q', []), { v: 3 })).toBe(false);
+    expect([read?.('p'), read?.('q')]).toEqual([{ v: 1 }, {}]);
+  });
+});
+
+/** 让内核再发 times 次以上的状态通知：每重启一次 id 至少通知一次 */
+async function notices(app: App, id: string, times: number): Promise<void> {
+  for (let i = 0; i < times; i++) await app.plugins.reload(id);
+  await macrotask();
+}
+
+describe('实例离开注册表之后清掉', () => {
+  it('卸载做完之后，再收到与记着的条数一样多次状态通知，不再留着它的配置', async () => {
+    const app = makeApp();
+    const ids = ['p', 'q', 'r', 's'];
+    for (const id of ids) await app.plugins.register(reader(id, []), { id });
+    expect(effective(app, 'p')).toEqual({ id: 'p' });
+    await app.plugins.unload('p');
+    await notices(app, 'q', ids.length);
+    expect(effective(app, 'p')).toEqual({});
+  });
+
+  it('卸载一做完就用同一个 id 重新登记：新配置不被随后送到的那次通知清掉', async () => {
+    const app = makeApp();
+    const seen: unknown[] = [];
+    await app.plugins.register(reader('p', seen), { v: 1 });
+    // 挂在卸载结果上的回调是公开接口上最早能重新登记的时刻
+    const again = accepted(app.plugins.unload('p')).then(() =>
+      accepted(app.plugins.register(reader('p', seen), { v: 2 })),
+    );
+    await again;
+    await notices(app, 'p', 2);
+    expect(app.plugins.getPlugin('p')?.config).toEqual({ v: 2 });
+    expect(seen).toEqual([{ v: 1 }, { v: 2 }, { v: 2 }, { v: 2 }]);
+  });
+
+  it('别的实例的配置不受影响', async () => {
+    const app = makeApp();
+    await app.plugins.register(reader('p', []), { v: 1 });
+    await app.plugins.register(reader('q', []), { v: 2 });
+    await app.plugins.unload('p');
+    await notices(app, 'q', 2);
+    expect([effective(app, 'p'), effective(app, 'q'), app.plugins.getPlugin('q')?.config]).toEqual([
+      {},
+      { v: 2 },
+      { v: 2 },
+    ]);
+  });
+});
+
+describe('config 服务与交给插件的管理面', () => {
+  it('config 由宿主根独占提供；按实例 id 交出一份拷贝，没登记的 id 是空对象', async () => {
+    const app = makeApp();
+    await app.plugins.register(reader('p', []), { nested: { k: 1 } });
+    const host = app.bind({ provide, services });
+    expect(host.services.use.inspect(config)).toEqual([
+      expect.objectContaining({ contextId: 'root', exclusive: true }),
+    ]);
+    expect(() => host.provide.use(config, () => ({}))).toThrow('独占');
+    const read = host.services.use.get(config)!;
+    expect(read('p')).toEqual({ nested: { k: 1 } });
+    expect(read('p')).not.toBe(read('p'));
+    expect(read('p').nested).not.toBe(read('p').nested);
+    expect(read('nobody')).toEqual({});
+  });
+
+  it('交给插件的管理面是内核那一份：登记不收配置、条目不带配置；这样登记的实例读到空配置', async () => {
+    const app = makeApp();
+    const seen: unknown[] = [];
+    let manage: PluginManagerService | undefined;
+    await app.plugins.register(
+      definePlugin({
+        name: 'admin',
+        uses: { plugins: pluginsService },
+        apply: ({ plugins }) => {
+          manage = plugins.use;
+        },
+      }),
+    );
+    expect(await manage!.register(reader('q', seen), 'q2')).toBe(true);
+    expect(seen).toEqual([{}]);
+    expect(Object.keys(manage!.getPlugin('q2') ?? {}).sort()).toEqual(['definition', 'failure', 'instanceId', 'state']);
+    expect(app.plugins.getPlugin('q2')?.config).toEqual({});
+  });
+});

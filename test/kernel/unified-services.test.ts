@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  config,
   definePlugin,
   defineService,
   Kernel,
@@ -16,13 +15,14 @@ import { deferred } from '../helpers/deferred.js';
 import { HubRegistry, hub } from '../helpers/hub.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
+/** 不出声的日志器；每次派生都是新对象，两次激活的日志器才分得开 */
+const silent = (): Logger => ({ debug() {}, info() {}, warn() {}, error() {}, child: silent });
 const apps: Kernel[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 function makeApp() {
-  const app = new Kernel({ logger: silent });
+  const app = new Kernel({ logger: silent() });
   apps.push(app);
   return app;
 }
@@ -34,9 +34,7 @@ describe('统一服务：第一方和第三方经过相同的容器与消费者�
   it('启动即枚举全部基础服务（接口约定「基础服务」）', () => {
     const app = makeApp();
     const host = app.bind({ services });
-    expect(host.services.use.names().sort()).toEqual(
-      ['lifecycle', 'logger', 'config', 'provide', 'services', 'plugins'].sort(),
-    );
+    expect(host.services.use.names().sort()).toEqual(['lifecycle', 'logger', 'provide', 'services', 'plugins'].sort());
   });
 
   it('资源口的成员与固定清单一致：不带服务名，binder 写在 defineService(name, …) 的闭包里（接口约定「资源口」）', () => {
@@ -52,37 +50,32 @@ describe('统一服务：第一方和第三方经过相同的容器与消费者�
     ]);
   });
 
-  it('动态查询 config 和 lifecycle 得到提供者，凭调用者自身身份解析出与显式声明一致的视图（规则 2；接口约定「基础服务」、接口约定「动态查询」、接口约定「资源口」）', async () => {
+  it('动态查询 logger 和 lifecycle 得到提供者，凭调用者自身身份解析出与显式声明一致的视图（规则 2；接口约定「基础服务」、接口约定「动态查询」、接口约定「资源口」）', async () => {
     const app = makeApp();
-    const seen = new Map<
-      string,
-      { config: Readonly<Record<string, unknown>>; lifecycle: LifecycleCap; viaLookup: LifecycleCap }
-    >();
+    const seen = new Map<string, { logger: Logger; lifecycle: LifecycleCap; viaLookup: LifecycleCap }>();
     for (const name of ['left', 'right']) {
       await app.plugins.register(
         definePlugin({
           name,
-          uses: { config, lifecycle, services, me: optional(me) },
-          apply({ config: ownConfig, lifecycle: ownLifecycle, services: lookup, me }) {
-            const configProvider = lookup.use.get(config);
-            if (!configProvider) throw new Error('config 提供者缺席');
-            expect(lookup.use.get('config')).toBe(configProvider);
-            expect(configProvider(me.use)).toBe(ownConfig.use);
-            expect(() => configProvider(Symbol(name))).toThrow('不属于任何在册的激活');
+          uses: { logger, lifecycle, services, me: optional(me) },
+          apply({ logger: ownLogger, lifecycle: ownLifecycle, services: lookup, me }) {
+            const loggerProvider = lookup.use.get(logger);
+            if (!loggerProvider) throw new Error('logger 提供者缺席');
+            expect(lookup.use.get('logger')).toBe(loggerProvider);
+            expect(loggerProvider(me.use)).toBe(ownLogger.use);
+            expect(() => loggerProvider(Symbol(name))).toThrow('不属于任何在册的激活');
             const lifecycleProvider = lookup.use.all(lifecycle)[0]?.instance;
             if (!lifecycleProvider) throw new Error('lifecycle 提供者缺席');
             const viaLookup = lifecycleProvider(me.use);
             expect(viaLookup.id).toBe(ownLifecycle.use.id);
             expect(viaLookup.signal.aborted).toBe(false);
-            seen.set(name, { config: ownConfig.use, lifecycle: ownLifecycle.use, viaLookup });
+            seen.set(name, { logger: ownLogger.use, lifecycle: ownLifecycle.use, viaLookup });
           },
         }),
-        { name },
       );
     }
     expect([...seen.keys()]).toEqual(['left', 'right']);
-    expect(seen.get('left')?.config).toEqual({ name: 'left' });
-    expect(seen.get('right')?.config).toEqual({ name: 'right' });
+    expect(seen.get('left')?.logger).not.toBe(seen.get('right')?.logger);
     expect(seen.get('left')?.lifecycle.id).toBe('left');
     expect(seen.get('right')?.lifecycle.id).toBe('right');
     expect(seen.get('left')?.lifecycle).not.toBe(seen.get('right')?.lifecycle);
@@ -156,7 +149,7 @@ describe('统一服务：第一方和第三方经过相同的容器与消费者�
     expect(() => host.provide.use(unique, { value: 2 })).toThrow(/独占/);
     const off = host.provide.use(ordinary, { value: 1 });
     expect(() => host.provide.use(ordinary, { value: 2 }, { exclusive: true })).toThrow(/独占/);
-    expect(() => host.provide.use(logger, () => silent)).toThrow(/独占/);
+    expect(() => host.provide.use(logger, silent)).toThrow(/独占/);
     expect(host.services.use.all(unique)).toHaveLength(1);
     await app.plugins.unload('exclusive-provider');
     host.provide.use(unique, { value: 3 }, { exclusive: true });

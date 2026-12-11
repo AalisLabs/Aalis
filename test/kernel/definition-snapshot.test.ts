@@ -14,7 +14,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // 定义在登记时取定：内核用到的字段（name、apply、uses）当场读一次，之后各处读这一份；内核不用的字段（如 displayName）它不读。
-// 登记后再改定义对象不生效；读选项、读字段、拷配置、派生子日志器这些会执行外部代码的步骤都在查重之前，查重与写入之间不再执行外部代码。
+// 登记后再改定义对象不生效；读选项、读字段、派生子日志器这些会执行外部代码的步骤都在查重之前，查重与写入之间不再执行外部代码。
 
 const apps: Kernel[] = [];
 afterEach(async () => {
@@ -80,7 +80,7 @@ describe('定义登记时取定', () => {
         seen.push(Object.keys(caps), caps.dep.use.who());
       },
     } as unknown as PluginDefinition;
-    await app.plugins.register(definition, {}, undefined, { disabled: true });
+    await app.plugins.register(definition, undefined, { disabled: true });
     uses.extra = b;
     uses.dep = optional(b);
     await app.plugins.enable('inplace');
@@ -143,7 +143,7 @@ describe('定义登记时取定', () => {
 
   it('登记选项 disabled 只认 true：1 这类真值不算，照常激活', async () => {
     const app = makeApp();
-    const result = await app.plugins.register(definePlugin({ name: 'truthy', apply() {} }), undefined, undefined, {
+    const result = await app.plugins.register(definePlugin({ name: 'truthy', apply() {} }), undefined, {
       disabled: 1 as unknown as boolean,
     });
     expect(result).toBe(true);
@@ -168,52 +168,30 @@ describe('定义登记时取定', () => {
     expect(app.plugins.getPlugin('stat')?.state).toBe('active');
   });
 
-  it('配置的 getter 在拷贝时重入登记同一 id：只登记、只启动一份（规则 6、15）', async () => {
-    const app = makeApp();
-    const svc = defineService<{ gen: number }>('snapshot-dup');
-    let gen = 0;
-    const definition = definePlugin({
-      name: 'dup',
-      uses: { provide },
-      apply({ provide }) {
-        provide.use(svc, { gen: ++gen });
-      },
-    });
-    let inner: Promise<boolean> | undefined;
-    const config = {
-      get mode() {
-        inner ??= accepted(app.plugins.register(definition, { mode: 'inner' }));
-        return 'outer';
-      },
-    };
-    const outer = await app.plugins.register(definition, config);
-    expect([outer, await inner]).toEqual([false, true]);
-    expect(gen).toBe(1);
-    expect(app.plugins.getPlugin('dup')?.config).toEqual({ mode: 'inner' });
-  });
-
   it('登记选项的 getter 在读取时重入登记同一 id：只登记、只启动一份（规则 6、15）', async () => {
     const app = makeApp();
     const svc = defineService<{ gen: number }>('snapshot-dup-options');
     let gen = 0;
-    const definition = definePlugin({
-      name: 'dup-options',
-      uses: { provide },
-      apply({ provide }) {
-        provide.use(svc, { gen: ++gen });
-      },
-    });
+    const definition = () =>
+      definePlugin({
+        name: 'dup-options',
+        uses: { provide },
+        apply({ provide }) {
+          provide.use(svc, { gen: ++gen });
+        },
+      });
+    const [inside, outside] = [definition(), definition()];
     let inner: Promise<boolean> | undefined;
     const options = {
       get disabled() {
-        inner ??= accepted(app.plugins.register(definition, { mode: 'inner' }));
+        inner ??= accepted(app.plugins.register(inside));
         return false;
       },
     };
-    const outer = await app.plugins.register(definition, { mode: 'outer' }, undefined, options);
+    const outer = await app.plugins.register(outside, undefined, options);
     expect([outer, await inner]).toEqual([false, true]);
     expect(gen).toBe(1);
-    expect(app.plugins.getPlugin('dup-options')?.config).toEqual({ mode: 'inner' });
+    expect(app.plugins.getPlugin('dup-options')?.definition).toBe(inside);
   });
 
   it('登记选项的 getter 抛错：登记返回 false、不抛，不进注册表（规则 15）', async () => {
@@ -223,20 +201,22 @@ describe('定义登记时取定', () => {
         throw new Error('选项读取失败');
       },
     };
-    expect(app.plugins.register(definePlugin({ name: 'odd-options', apply() {} }), {}, undefined, options)).toBe(false);
+    expect(app.plugins.register(definePlugin({ name: 'odd-options', apply() {} }), undefined, options)).toBe(false);
     expect(app.plugins.getStatus()).toEqual([]);
   });
 
   it('宿主日志器的 child 在派生子日志器时重入登记同一 id：只登记、只启动一份（规则 6、15）', async () => {
     const svc = defineService<{ gen: number }>('snapshot-dup-child');
     let gen = 0;
-    const definition = definePlugin({
-      name: 'dup-child',
-      uses: { provide },
-      apply({ provide }) {
-        provide.use(svc, { gen: ++gen });
-      },
-    });
+    const definition = () =>
+      definePlugin({
+        name: 'dup-child',
+        uses: { provide },
+        apply({ provide }) {
+          provide.use(svc, { gen: ++gen });
+        },
+      });
+    const [inside, outside] = [definition(), definition()];
     // 只在第一次派生时重入：里面那次登记自己也会派生一次
     let fired = false;
     let inner: Promise<boolean> | undefined;
@@ -249,17 +229,17 @@ describe('定义登记时取定', () => {
       child(scope) {
         if (scope === 'dup-child' && !fired) {
           fired = true;
-          inner = accepted(app.plugins.register(definition, { mode: 'inner' }));
+          inner = accepted(app.plugins.register(inside));
         }
         return logger;
       },
     };
     const app = new Kernel({ logger });
     apps.push(app);
-    const outer = await app.plugins.register(definition, { mode: 'outer' });
+    const outer = await app.plugins.register(outside);
     expect([outer, await inner]).toEqual([false, true]);
     expect(gen).toBe(1);
-    expect(app.plugins.getPlugin('dup-child')?.config).toEqual({ mode: 'inner' });
+    expect(app.plugins.getPlugin('dup-child')?.definition).toBe(inside);
   });
 
   it('宿主日志器的 child 在派生子日志器时停机：这次登记被挡下，不入注册表（规则 15、16）', async () => {

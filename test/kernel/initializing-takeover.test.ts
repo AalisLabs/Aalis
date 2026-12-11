@@ -1,7 +1,6 @@
 import { getEventListeners } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  config,
   definePlugin,
   defineService,
   Kernel,
@@ -489,17 +488,17 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
     const svc = defineService<{ v: number }>('zz-inflight-provider');
     const order: string[] = [];
     const seen: number[] = [];
+    let runs = 0;
     await w.app.plugins.register(
       definePlugin({
         name: 'prov',
-        uses: { provide, config, lifecycle },
-        apply({ provide, config, lifecycle }) {
-          const v = Number(config.use.v ?? 1);
+        uses: { provide, lifecycle },
+        apply({ provide, lifecycle }) {
+          const v = ++runs;
           provide.use(svc, { v });
           lifecycle.use.onDispose(() => void order.push(`prov#${v} 清理`));
         },
       }),
-      { v: 1 },
     );
     const entered = deferred();
     const registering = w.app.plugins.register(
@@ -520,7 +519,7 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
       }),
     );
     await entered.promise;
-    await w.app.plugins.reload('prov', { config: { v: 2 } });
+    await w.app.plugins.reload('prov');
     await registering;
     await pluginsSettled(w.app);
     expect(order, '下游还在用旧实例初始化，提供者不能先走').toEqual(['cons 初始化收场', 'prov#1 清理']);

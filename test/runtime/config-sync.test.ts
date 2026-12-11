@@ -12,7 +12,8 @@ import { createPluginDiscovery, type PluginLoader } from '../../packages/runtime
 import { validateConfig } from '../../packages/schema-config/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { deferred } from '../helpers/deferred.js';
-import { createInspectableApp, rootActivation } from '../helpers/inspectable-app.js';
+import { createInspectableApp } from '../helpers/inspectable-app.js';
+import { rootActivation } from '../helpers/inspectable-kernel.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 

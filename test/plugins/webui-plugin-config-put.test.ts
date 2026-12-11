@@ -47,7 +47,7 @@ function attachRoutes(opts: { plugins: PluginManagerService; hostConfig: HostCon
       hostConfig: refStub(opts.hostConfig),
       tools: ref(),
       commands: ref(),
-      services: { names: () => [], preferred: () => undefined, inspect: () => [] },
+      services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },
       self: 'zz-webui',
       versions: () => () => undefined,
       logger: opts.logger,

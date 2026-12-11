@@ -2,10 +2,8 @@
 // plugin-definition.ts — 插件定义与挂载
 //
 // 插件是一份定义：名字、用到的能力（uses）、元数据，以及拿到各服务选择层后的 apply。
-// 每次激活：写入这次激活的配置 → 按 uses 装配选择层 → 调 apply。
+// 每次激活：按 uses 装配选择层 → 调 apply。
 // ============================================================
-
-import { isPlainConfigObject } from '../infrastructure/config-values.js';
 
 import { type BoundOf, type CheckedUses, dependencies, isOptional, isOwnDescriptor, type Uses } from './descriptors.js';
 
@@ -52,13 +50,19 @@ export interface DefinitionSpec {
   readonly required: readonly string[];
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
 /**
  * 校验一份定义并返回取定的那份：uses 为纯对象且每一项都是本份内核造的描述符（手写的对象不收），apply 是函数。
  * 每个字段只读一次（getter 只执行一次），校验的与取定的是同一次读到的值
  */
 export function validateDefinition(definition: PluginDefinition): DefinitionSpec {
   const { name, apply, uses = {} } = definition;
-  if (!isPlainConfigObject(uses)) {
+  if (!isPlainObject(uses)) {
     throw new Error(`插件 "${name}" 的 uses 必须是纯对象（不能是数组或原始值）`);
   }
   const copy: Uses = {};

@@ -1021,6 +1021,9 @@ importers:
       '@aalis/kernel':
         specifier: workspace:>=0.23.3 <1.0.0
         version: link:../kernel
+      '@aalis/schema-config':
+        specifier: workspace:>=0.17.1 <1.0.0
+        version: link:../schema-config
     devDependencies:
       '@types/node':
         specifier: ^22.0.0

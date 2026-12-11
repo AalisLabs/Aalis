@@ -42,7 +42,7 @@ describe('inspect 的每一条带登记方的位次 seat', () => {
       apply: ({ provide }) => void provide.use(service, {}),
     });
     await app.plugins.register(giver);
-    await app.plugins.register(giver, {}, 'giver:2');
+    await app.plugins.register(giver, 'giver:2');
     expect(seats(service)).toEqual([
       ['giver', 'giver'],
       ['giver:2', 'giver:2'],

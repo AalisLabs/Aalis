@@ -1,10 +1,10 @@
 // ============================================================
-// builtins.ts — 内置五项服务的描述符与提供者
+// builtins.ts — 内置四项服务的描述符与提供者
 //
 // 与契约包的服务同一种做法：提供者由根激活经 provide 登记（独占），描述符的 bind 只用公开的资源口，选择层同样两层。
-// 五项的提供者形状相同：以调用方的 port.identity 为参，交回给这次激活用的门面（lifecycle、config、provide 每次激活一份，
+// 四项的提供者形状相同：以调用方的 port.identity 为参，交回给这次激活用的门面（lifecycle、provide 每次激活一份，
 // logger 是它那条登记的、各次激活共用，services 各方共用）；认不出的身份抛错。业务句柄就是这份门面，
-// 装配时取一次：根是唯一的提供者、活得比插件长，本次激活拆卸之后门面照常可用（logger 照常记、config 照常可读）。
+// 装配时取一次：根是唯一的提供者、活得比插件长，本次激活拆卸之后门面照常可用（logger 照常记）。
 // 动态查询拿到提供者，也只能以自己的身份取到自己的门面。
 // 原语登记按身份归属，由拆卸时那一步同步切断、统一撤回；手动退订直接撤原语登记，不另记清理链。
 // ============================================================
@@ -38,7 +38,6 @@ interface BuiltinCaller {
   readonly owner: symbol;
   readonly seat: string;
   readonly logger: Logger;
-  readonly config: Readonly<Record<string, unknown>>;
   readonly resources: Resources;
 }
 
@@ -73,12 +72,9 @@ export interface LifecycleCap {
 }
 export const lifecycle = builtin<LifecycleCap>('lifecycle');
 
-// ----- logger / config -----
+// ----- logger -----
 
 export const logger = builtin<Logger>('logger');
-
-/** 本次激活的配置：激活时从当前配置拷的一份，改它只影响本次激活。宿主级的配置管理是另一项能力，不默认发给插件。 */
-export const config = builtin<Readonly<Record<string, unknown>>>('config');
 
 // ----- provide / services（发布与动态查找）-----
 
@@ -135,7 +131,7 @@ export const services = builtin<Services>('services');
 // ----- 提供者 -----
 
 /**
- * 五项内置服务的提供者：`provide` 单列（宿主须先直接登记它来自举），其余四项由根激活经 provide 登记。
+ * 四项内置服务的提供者：`provide` 单列（宿主须先直接登记它来自举），其余三项由根激活经 provide 登记。
  * `caller` 按身份认出调用方激活（认不出就抛错）。
  */
 export function builtinProviders(
@@ -187,7 +183,6 @@ export function builtinProviders(
         onDispose: (fn, label) => c.resources.onDispose(fn, label),
       })),
       entry<Logger>(logger, c => c.logger),
-      entry<Readonly<Record<string, unknown>>>(config, c => c.config),
       entry<Services>(services, () => shared),
     ],
   };

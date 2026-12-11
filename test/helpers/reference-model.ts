@@ -85,7 +85,7 @@ export class ReferenceModel {
     this.#batch.push({ op: 'disable', id });
   }
 
-  /** 原样重启、换配置、换定义都是它；plugin 是要换上的新定义（id 与登记的相同） */
+  /** 原样重启与换定义都是它；plugin 是要换上的新定义（id 与登记的相同） */
   reload(id: string, plugin?: ModelPlugin): void {
     this.#batch.push({ op: 'reload', id, plugin });
   }

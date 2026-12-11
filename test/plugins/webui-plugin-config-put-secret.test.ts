@@ -53,7 +53,7 @@ function setup() {
       hostConfig: stub<HostConfig>(hostConfig),
       tools: ref(),
       commands: ref(),
-      services: { names: () => [], preferred: () => undefined, inspect: () => [] },
+      services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },
       self: 'zz-webui',
       versions: () => () => undefined,
     },

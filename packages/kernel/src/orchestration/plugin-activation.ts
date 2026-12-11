@@ -9,7 +9,6 @@
 
 import type { PluginEntry, PluginState } from '../types/plugin.js';
 
-import { cloneConfigObject } from '../infrastructure/config-values.js';
 import { adopt } from '../infrastructure/disposable-chain.js';
 import type { Logger, LogWriter } from '../infrastructure/logger.js';
 
@@ -20,7 +19,7 @@ import type { Activation } from './activation.js';
 import type { ActivationHost } from './activation-host.js';
 
 /**
- * 注册表里的记录：公开的 {@link PluginEntry} 里的定义、id、配置与失败，加上取定的定义、子日志器、目标与这次激活
+ * 注册表里的记录：公开的 {@link PluginEntry} 里的定义、id 与失败，加上取定的定义、子日志器、目标与这次激活
  * （不进公开类型）。显示的状态不存，由 {@link stateOf} 现算；失败只存抛出的原值 failure。
  * failure 只在激活失败的那个同步段里写入，enable、disable、reload 都先清掉它
  */
@@ -60,7 +59,7 @@ export interface ActivationDeps {
 }
 
 /**
- * 激活一个 pending 插件：建激活 → 拷配置、装配、调 apply。
+ * 激活一个 pending 插件：建激活 → 装配、调 apply。
  *
  * 返回的 Promise 在 apply 落定、这次激活的结局写完时落定：记为已成功返回；或初始化失败、已发起回滚（不等回滚关完：等它的
  * 调用方若正在同一批里等着关，会与这一批互等）；或发现这次激活已被定下要关。
@@ -75,17 +74,14 @@ export async function activatePlugin(entry: PluginRecord, deps: ActivationDeps):
   const { host, logger } = deps;
   const { definition, spec } = entry;
 
-  // 建激活记录、挂记录、记下它必需的服务在同一个同步段里做完，中间不执行外来代码：之后的外来代码（拷配置时的陷阱、
-  // 装配函数、apply）里发起的管理动作，拿下的都是挂好的这次激活，关闭的先后已经把它算作这些服务的使用方，下方照常让位
+  // 建激活记录、挂记录、记下它必需的服务在同一个同步段里做完，中间不执行外来代码：之后的外来代码（装配函数、apply）
+  // 里发起的管理动作，拿下的都是挂好的这次激活，关闭的先后已经把它算作这些服务的使用方，下方照常让位
   const activation = host.create(entry.instanceId, entry.logger, () => deps.released(entry), deps.progressed);
   entry.activation = activation;
   for (const name of spec.required) activation.required.add(name);
   try {
-    // 配置每次激活一份：插件改它只影响本次激活，碰不到注册表与下一次激活。按引用透传的叶子此刻可能
-    // 读不了（如登记后被撤销的 Proxy），照激活失败处理
-    activation.config = cloneConfigObject(entry.config);
-    // 按取定的 uses 装配。拷配置的陷阱里已被定下要关的不装配，装配函数里已被定下要关的不调 apply，都由下方让位
-    const caps = activation.resources.disposed ? undefined : host.bind(activation, spec.uses);
+    // 按取定的 uses 装配。装配函数里已被定下要关的不调 apply，由下方让位
+    const caps = host.bind(activation, spec.uses);
     if (!activation.resources.disposed) {
       // this 仍是定义对象。交回的值接成内核自己的 Promise（见 adopt），交给资源记录再 await：关闭要等 apply 落定才清理
       // （见 Resources.trackInitialization）

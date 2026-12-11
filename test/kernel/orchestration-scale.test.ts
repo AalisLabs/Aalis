@@ -589,7 +589,7 @@ describe('插件与提供者变多时，判定谁随之被拿下时逐条看登�
     ];
     await Promise.all(
       definitions.map(definition =>
-        app.plugins.register(definition, undefined, undefined, { disabled: definition.name.startsWith('spare') }),
+        app.plugins.register(definition, undefined, { disabled: definition.name.startsWith('spare') }),
       ),
     );
     const states = (): string[] => app.plugins.getStatus().map(status => status.state);

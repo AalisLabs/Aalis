@@ -61,7 +61,7 @@ describe('同优先级的提供者按登记方的位次排', () => {
 
   it('后缀实例按完整的实例 id 排在主实例之后（规则 9）', async () => {
     const { app, order } = await world();
-    await app.plugins.register(provider('p', ['one']), {}, 'p:2');
+    await app.plugins.register(provider('p', ['one']), 'p:2');
     await app.plugins.register(provider('p', ['main']));
     expect(order()).toEqual(['main', 'one']);
     await app.stop();

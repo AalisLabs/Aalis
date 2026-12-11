@@ -337,15 +337,13 @@ describe('plugins.watch', () => {
             .join(','),
         ),
     );
-    expect(
-      await app.plugins.register(definePlugin({ name: 'off', apply() {} }), {}, undefined, { disabled: true }),
-    ).toBe(true);
+    expect(await app.plugins.register(definePlugin({ name: 'off', apply() {} }), undefined, { disabled: true })).toBe(
+      true,
+    );
     await tick();
     expect(seen).toEqual(['off=disabled']);
     // 登记被拒（重名）：名单没变，不通知
-    expect(app.plugins.register(definePlugin({ name: 'off', apply() {} }), {}, undefined, { disabled: true })).toBe(
-      false,
-    );
+    expect(app.plugins.register(definePlugin({ name: 'off', apply() {} }), undefined, { disabled: true })).toBe(false);
     await tick();
     expect(seen).toEqual(['off=disabled']);
   });

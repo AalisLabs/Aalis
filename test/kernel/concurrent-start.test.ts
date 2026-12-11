@@ -879,8 +879,8 @@ describe('插件各自启动', () => {
 
   it('状态订阅：前一个订阅方在回调里启用了一个插件，后一个读到「没有正在初始化的插件」时它已经起来（规则 18）', async () => {
     const app = world();
-    await app.plugins.register(definePlugin({ name: 'x', apply() {} }), {}, undefined, { disabled: true });
-    await app.plugins.register(definePlugin({ name: 'other', apply: () => Promise.resolve() }), {}, undefined, {
+    await app.plugins.register(definePlugin({ name: 'x', apply() {} }), undefined, { disabled: true });
+    await app.plugins.register(definePlugin({ name: 'other', apply: () => Promise.resolve() }), undefined, {
       disabled: true,
     });
     const seen: string[] = [];

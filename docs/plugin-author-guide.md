@@ -21,7 +21,7 @@
 |---|---|
 | 插件 dispose 时不主动 dispose 自己 provided 的服务实例 | **什么都不用做**，激活撤回会从容器注销 |
 | 插件 active 期间临时换一个服务实例（同名 provide 二次） | **不要这么做**。同激活同名不带 `entryId` 的二次登记照样登记上，下游按条目 id（在 `list()` 上找、偏好）只命中其中一条。要换实现：`reload` 自己 |
-| 插件配置变更触发热重载 | **调用 `reload(id, { config })`**（换上新配置再重启；不带 `change` 只按现有配置重启）。PluginManager 负责关掉激活、关完之后重新激活。下游**不会**一律级联重启 |
+| 插件配置变更触发热重载 | **经 host-config 的 `applyPluginConfig(id, config)`**（宿主换上新配置再重启，并写进配置文档；只按现有配置重启用 `reload(id)`）。PluginManager 负责关掉激活、关完之后重新激活。下游**不会**一律级联重启 |
 
 选中的那一家换人不重启消费者。下游的业务句柄 `use` 每次访问都重新解析；有状态资源用 `follow`，登记用登记型业务层。
 
@@ -31,7 +31,7 @@
 await plugins.use.reload(lifecycle.use.id);
 ```
 
-`plugins` 与 `lifecycle` 都须写进 `uses`（`plugins` 是普通宿主服务，`pluginsService` 描述符）。几乎从不需要在 apply 内部替换实例：配置变了 → `reload(id, { config })`；运行时事件让服务能力变了 → 改服务内部状态而非重新 provide。
+`plugins` 与 `lifecycle` 都须写进 `uses`（`plugins` 是普通宿主服务，`pluginsService` 描述符）。几乎从不需要在 apply 内部替换实例：配置变了 → host-config 的 `applyPluginConfig`；运行时事件让服务能力变了 → 改服务内部状态而非重新 provide。
 
 ---
 

@@ -17,8 +17,8 @@ import { PluginManager } from './plugin.js';
 /**
  * Kernel 构造选项
  *
- * 内核不感知"文件系统 / 进程 / 终端"等任何 I/O 概念，也不持有配置文档：插件从哪里来、
- * 配置存在哪里、怎么重启、日志写到哪里都是宿主的事，内核只接收注册时交来的插件定义、配置与禁用标记。
+ * 内核不感知"文件系统 / 进程 / 终端"等任何 I/O 概念，也不认识配置：插件从哪里来、各自的配置是什么、
+ * 怎么重启、日志写到哪里都是宿主的事，内核只接收注册时交来的插件定义、实例 id 与禁用标记。
  */
 export interface KernelOptions {
   /**
@@ -31,15 +31,12 @@ export interface KernelOptions {
 /**
  * 内核的主类
  *
- * 只持有内存中的抽象（services / plugins 与各实例的运行配置），
- * 不接触任何外部 I/O。宿主需要的环境能力经 `KernelOptions` 注入。
+ * 只持有内存中的抽象（services / plugins），不接触任何外部 I/O。宿主需要的环境能力经 `KernelOptions` 注入。
+ * 给插件发配置、读配置文档、发现插件由上面的 @aalis/core 与宿主做。
  *
  * @example
- * // 浏览器/嵌入式：日志器、插件与各自的配置由宿主直接交给内核
  * const kernel = new Kernel({ logger });
- * await Promise.all([kernel.plugins.register(memoryPlugin, { maxItems: 100 }), kernel.plugins.register(agentPlugin)]);
- *
- * // Node 宿主由 @aalis/runtime 提供插件发现、配置文档与 fs/yaml/spawn 实现
+ * await Promise.all([kernel.plugins.register(memoryPlugin), kernel.plugins.register(agentPlugin, 'agent:second')]);
  */
 export class Kernel {
   /** 激活装配。根激活（host.root）是宿主绑定（{@link bind}）与内置服务的归属，不对外：宿主经 bind 取能力 */
@@ -62,7 +59,7 @@ export class Kernel {
     // 2. 插件管理器
     this.#plugins = new PluginManager(this.#host, this.logger);
 
-    // 3. 插件管理服务：与内置五项同一登记规则（根激活、独占），只交出契约列出的方法
+    // 3. 插件管理服务：与内置四项同一登记规则（根激活、独占），只交出契约列出的方法
     const plugins = this.#plugins;
     const managing: Omit<PluginManagerService, 'watch'> = {
       getStatus: plugins.getStatus.bind(plugins),

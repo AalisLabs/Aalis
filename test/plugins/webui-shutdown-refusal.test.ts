@@ -41,7 +41,7 @@ function world(config: Partial<ConfigDocument>) {
           source: ref(),
           tools: ref(),
           commands: ref(),
-          services: { names: () => [], preferred: () => undefined, inspect: () => [] },
+          services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },
           self: 'console',
           versions: () => () => undefined,
         },

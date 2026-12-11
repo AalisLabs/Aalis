@@ -14,7 +14,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 // 类型推导：uses 声明 → apply 参数。负向用例用 @ts-expect-error 标出——该行若不再报错，
 // tsc（test/architecture/test-types.test.ts）会把多余的 expect-error 当错误报出来。
-// 没有默认注入：没写进 uses 的能力（含 logger / config）在类型上就不存在。
+// 没有默认注入：没写进 uses 的能力（含 logger / services）在类型上就不存在。
 // ════════════════════════════════════════════════════════════
 
 interface KvService {
@@ -95,8 +95,8 @@ describe('uses → apply 的类型推导', () => {
         caps.kv.unprefer();
 
         // 未声明的能力不可见——包括内置的
-        // @ts-expect-error config 未写进 uses
-        caps.config;
+        // @ts-expect-error services 未写进 uses
+        caps.services;
         // @ts-expect-error lifecycle 未写进 uses
         caps.lifecycle;
 
@@ -155,6 +155,17 @@ describe('定义对象的 uses / apply', () => {
     expect(() => definePlugin(asDef({ name: 'u-arr', uses: [], apply() {} }))).toThrow(
       '插件 "u-arr" 的 uses 必须是纯对象（不能是数组或原始值）',
     );
+  });
+
+  it('uses 为 null 或类实例同样拒绝；原型为 null 的对象照收', () => {
+    expect(() => definePlugin(asDef({ name: 'u-null', uses: null, apply() {} }))).toThrow(
+      '插件 "u-null" 的 uses 必须是纯对象（不能是数组或原始值）',
+    );
+    expect(() => definePlugin(asDef({ name: 'u-class', uses: new (class {})(), apply() {} }))).toThrow(
+      '插件 "u-class" 的 uses 必须是纯对象（不能是数组或原始值）',
+    );
+    const bare = Object.assign(Object.create(null), { logger });
+    expect(() => definePlugin(asDef({ name: 'u-bare', uses: bare, apply() {} }))).not.toThrow();
   });
 
   it('apply 非函数：definePlugin 抛；手写 register 返回 false 且不登记（规则 15）', async () => {

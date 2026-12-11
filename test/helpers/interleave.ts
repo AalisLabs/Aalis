@@ -1,8 +1,8 @@
 import {
-  App,
   type BindingPort,
   definePlugin,
   defineService,
+  Kernel,
   type Logger,
   lifecycle,
   optional,
@@ -13,7 +13,7 @@ import {
   type ServiceSelection,
   services,
   type Uses,
-} from '../../packages/core/src/index.js';
+} from '../../packages/kernel/src/index.js';
 
 /** 带种子的伪随机数（mulberry32）：同一种子同一序列 */
 export function mulberry32(seed: number): () => number {
@@ -52,9 +52,9 @@ export interface Violation {
   inv: string;
   detail: string;
 }
-export const ACTIONS = ['register', 'unload', 'enable', 'disable', 'reload', 'reconfigure'] as const;
+export const ACTIONS = ['register', 'unload', 'enable', 'disable', 'reload', 'redefine'] as const;
 /** 被点到的插件在跑时，当场把它定下要关的管理动作 */
-const TAKES: readonly string[] = ['unload', 'disable', 'reload', 'reconfigure'];
+const TAKES: readonly string[] = ['unload', 'disable', 'reload', 'redefine'];
 /** 快慢两档的分界（毫秒）：短的不到它的一半，慢的超过它 */
 export const SLOW_MS = 40;
 type Timing = 'sync' | 'short' | 'slow';
@@ -133,7 +133,7 @@ export function createWorld(seed: number, profile: Profile) {
     };
     return { debug() {}, info() {}, warn, error: warn, child: capture };
   };
-  const app = new App({ logger: capture('app') });
+  const app = new Kernel({ logger: capture('app') });
   const host = app.bind({ provide, services });
   const states = () => new Map(app.plugins.getStatus().map(s => [s.instanceId, s.state]));
 
@@ -180,7 +180,7 @@ export function createWorld(seed: number, profile: Profile) {
     }
   };
 
-  const manage = (pm: PluginManagerService, action: (typeof ACTIONS)[number], i: number, v: number): void => {
+  const manage = (pm: PluginManagerService, action: (typeof ACTIONS)[number], i: number): void => {
     const id = ids[i];
     const after = stopped;
     inflight++;
@@ -188,9 +188,9 @@ export function createWorld(seed: number, profile: Profile) {
     const before = states();
     const call =
       action === 'register'
-        ? pm.register(defs[i], { v })
-        : action === 'reconfigure'
-          ? pm.reload(id, { config: { v } })
+        ? pm.register(defs[i])
+        : action === 'redefine'
+          ? pm.reload(id, { definition: defs[i] })
           : pm[action](id);
     expectTaken(`${action}(${id})`, before, !after && TAKES.includes(action) ? [id] : []);
     void Promise.resolve(call).then(ok => {
@@ -235,7 +235,7 @@ export function createWorld(seed: number, profile: Profile) {
       return work;
     };
     const reenter = (pm: PluginManagerService | undefined) => {
-      if (pm && pr.chance(0.08)) manage(pm, pr.pick(ACTIONS), pr.int(n), pr.int(9));
+      if (pm && pr.chance(0.08)) manage(pm, pr.pick(ACTIONS), pr.int(n));
     };
     return definePlugin({
       name: id,

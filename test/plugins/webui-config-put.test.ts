@@ -60,7 +60,7 @@ function setup(opts: { save?: () => Promise<void>; restart?: () => void } = {}) 
       hostConfig: stub<HostConfig>(hostConfig),
       tools: ref(),
       commands: ref(),
-      services: { names: () => [], preferred: () => undefined, inspect: () => [] },
+      services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },
       self: 'zz-webui',
       dataDir: '/srv/zz-bot/data',
       versions: () => () => undefined,

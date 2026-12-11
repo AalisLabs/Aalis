@@ -4,7 +4,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // 插件管理服务由提供方控制暴露面：只交出契约列出的方法，PluginManager 本体不进容器（提供者是「身份 → 门面」，
 // 看它交出的门面）。
-// 配置文档（host-config）不在内核：由宿主登记，见 test/runtime/config-store.test.ts。
+// 配置与配置文档（host-config）不在内核：由上面的 core 与宿主提供，见 test/core/ 与 test/runtime/config-store.test.ts。
 
 const apps: Kernel[] = [];
 afterEach(async () => {
@@ -41,21 +41,21 @@ describe('宿主服务只交出契约方法', () => {
     expect((app.plugins as unknown as Record<string, unknown>).stop).toBeUndefined();
   });
 
-  it('宿主侧 app.plugins.getPlugin 也是调用时刻的浅快照：写它进不了注册表；config 每次是一份拷贝，definition 是登记时那个对象（接口约定「管理面」）', async () => {
+  it('宿主侧 app.plugins.getPlugin 也是调用时刻的浅快照：写它进不了注册表；definition 是登记时那个对象，条目不带配置（接口约定「管理面」）', async () => {
     const app = world();
-    await app.plugins.register(definePlugin({ name: 'p', apply() {} }), { v: 1 });
+    await app.plugins.register(definePlugin({ name: 'p', apply() {} }));
     const snap = app.plugins.getPlugin('p')!;
-    expect(keysOf(snap)).toEqual(['config', 'definition', 'failure', 'instanceId', 'state']);
+    expect(keysOf(snap)).toEqual(['definition', 'failure', 'instanceId', 'state']);
     snap.state = 'disabled';
     const now = app.plugins.getPlugin('p')!;
     expect(now.state).toBe('active');
-    expect(now.config).toEqual(snap.config);
-    expect(now.config).not.toBe(snap.config);
+    expect(now).not.toBe(snap);
     expect(now.definition).toBe(snap.definition);
   });
 
-  it('内核不登记 host-config：没有宿主时服务表里没有配置文档', () => {
+  it('内核不登记 config 与 host-config：没有 core 与宿主时服务表里没有配置、也没有配置文档', () => {
     const app = world();
     expect(app.bind({ services }).services.use.get('host-config')).toBeUndefined();
+    expect(app.bind({ services }).services.use.get('config')).toBeUndefined();
   });
 });

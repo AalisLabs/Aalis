@@ -167,7 +167,6 @@ describe('关闭与还没完成的初始化之间的竞态', () => {
       definition,
       spec: validateDefinition(definition),
       instanceId: 'race-mod',
-      config: {},
       logger: host.root.logger.child('race-mod'),
       enabled: true,
     };

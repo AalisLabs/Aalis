@@ -482,6 +482,13 @@ describe('配置里已有的不合法值', () => {
     expect(await row(lenient.name)).toMatchObject({ state: 'active', ...clear, invalid: [notOption] });
   });
 
+  it('宿主不提供配置文档：不合法的值按实例在运行态生效的配置校验，插件列表给同一份', async () => {
+    const { app, attention, row } = await start();
+    await app.plugins.register(lenient, { mode: 'zzz' });
+    expect(await attention()).toEqual([lenientItem]);
+    expect(await row(lenient.name)).toMatchObject({ state: 'active', ...clear, invalid: [notOption] });
+  });
+
   it('停用之后这一项消失、启用回来，把值改对之后消失：每次都推 attention.changed', async () => {
     const { app, pushes, attention } = await start([lenient], { plugins: { [lenient.name]: { mode: 'zzz' } } });
     /** 推送数在动作之前记下：推送可能在动作返回之前就到了 */

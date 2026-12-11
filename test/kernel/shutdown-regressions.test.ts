@@ -91,10 +91,8 @@ describe('停机回归', () => {
     const app = quietApp();
     const effects = { applies: 0, disposes: 0 };
     const missing = defineService<unknown>('shutdown-regressions:missing');
-    await app.plugins.register(definePlugin({ name: 'disabled', apply() {} }), { marker: 'disabled' }, undefined, {
-      disabled: true,
-    });
-    await app.plugins.register(definePlugin({ name: 'pending', uses: { missing }, apply() {} }), { marker: 'pending' });
+    await app.plugins.register(definePlugin({ name: 'disabled', apply() {} }), undefined, { disabled: true });
+    await app.plugins.register(definePlugin({ name: 'pending', uses: { missing }, apply() {} }));
     await app.plugins.register(
       definePlugin({
         name: 'error',
@@ -102,7 +100,6 @@ describe('停机回归', () => {
           throw new Error('intentional activation error');
         },
       }),
-      { marker: 'error' },
     );
     await app.plugins.register(
       definePlugin({
@@ -115,7 +112,6 @@ describe('停机回归', () => {
           });
         },
       }),
-      { marker: 'active' },
     );
     expect(Object.fromEntries(app.plugins.getStatus().map(s => [s.instanceId, s.state]))).toEqual({
       disabled: 'disabled',
@@ -131,7 +127,7 @@ describe('停机回归', () => {
     const before = Object.fromEntries(
       ids.map(id => {
         const entry = app.plugins.getPlugin(id)!;
-        return [id, { state: entry.state, config: structuredClone(entry.config) }];
+        return [id, { state: entry.state, definition: entry.definition }];
       }),
     );
     const beforeEffects = { ...effects };
@@ -142,7 +138,7 @@ describe('停机回归', () => {
         unload: () => app.plugins.unload(id),
         disable: () => app.plugins.disable(id),
         reload: () => app.plugins.reload(id),
-        reconfigure: () => app.plugins.reload(id, { config: { changed: true } }),
+        redefine: () => app.plugins.reload(id, { definition: definePlugin({ name: id, apply() {} }) }),
       };
       for (const [action, run] of Object.entries(actions)) {
         results[`${id}.${action}`] = await within(run());
@@ -161,11 +157,11 @@ describe('停机回归', () => {
     const after = Object.fromEntries(
       ids.map(id => {
         const entry = app.plugins.getPlugin(id);
-        return [id, entry && { state: entry.state, config: structuredClone(entry.config) }];
+        return [id, entry && { state: entry.state, definition: entry.definition }];
       }),
     );
     expect.soft(results, phase).toEqual(Object.fromEntries(Object.keys(results).map(key => [key, false])));
-    expect.soft(after, `${phase}: 状态与配置不应改变`).toEqual(before);
+    expect.soft(after, `${phase}: 状态与定义不应改变`).toEqual(before);
     expect.soft(effects, `${phase}: 不应出现激活或清理副作用`).toEqual(beforeEffects);
     expect.soft(app.plugins.getPlugin(`new-${phase}`)).toBeUndefined();
   }

@@ -18,7 +18,6 @@ export interface PluginEntry {
   definition: PluginDefinition;
   /** 实例 id：登记时给的；没给的是 definition.name */
   instanceId: string;
-  config: Record<string, unknown>;
   state: PluginState;
   /**
    * 激活失败时抛出的原值（抛出 undefined 时是说明它的 Error；内核抛出的失败里带 `code` 的见 `KernelFailureCode`）；enable、disable、reload 时清掉。

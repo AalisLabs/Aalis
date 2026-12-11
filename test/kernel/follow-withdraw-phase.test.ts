@@ -11,7 +11,7 @@ import {
 } from '../../packages/kernel/src/index.js';
 import { closeActivations, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
-import { activationHost, createInspectableApp } from '../helpers/inspectable-app.js';
+import { activationHost, createInspectableKernel } from '../helpers/inspectable-kernel.js';
 
 // ════════════════════════════════════════════════════════════
 // follow 的 cleanup 是对外绑定的撤回：拆卸时先于全部 onDispose 执行，
@@ -50,7 +50,7 @@ afterEach(async () => {
 
 function makeApp() {
   const logger: Logger = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {}, child: () => logger };
-  const app = createInspectableApp({ logger });
+  const app = createInspectableKernel({ logger });
   apps.push(app);
   return { app, host: app.bind({ provide, services }) };
 }

@@ -404,6 +404,16 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     });
   });
 
+  it('另有别的插件也缺依赖：回执写的是被启用的这一个缺什么', async () => {
+    const other = definePlugin({ name: 'needy-b', uses: { s: defineService<object>('zz-absent-b') }, apply() {} });
+    const w = world({ logLevel: 'error', plugins: {}, disabledPlugins: ['needy-b'] });
+    await w.boot(needy, other);
+    expect(await w.enable('needy-b')).toEqual({
+      status: 200,
+      body: { ok: true, message: '插件 needy-b 正在启用；尚未激活：缺少服务 zz-absent-b（没有已装的插件提供）' },
+    });
+  });
+
   it('已在目标态的启停：回执说已启用、已禁用，照样记进文档并落盘', async () => {
     const w = world({ logLevel: 'error', plugins: { target: { v: 1 }, needy: {} }, disabledPlugins: ['needy'] });
     await w.boot(target, needy);

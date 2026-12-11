@@ -22,8 +22,7 @@ export interface PluginStatusEntry {
   waitingFor?: string[];
   /** 同 {@link PluginEntry.failure} */
   failure?: unknown;
-  // 配置详情（config / configSchema）不属状态摘要——
-  // 消费者经 getPlugin(instanceId) 从 entry.config / entry.definition 读取。
+  // 定义里的各项（configSchema 等）不属状态摘要：经 getPlugin(instanceId) 从 entry.definition 读。
 }
 
 /**
@@ -35,44 +34,40 @@ export interface PluginStatusEntry {
  * **被拒时当场返回 false**（不是 Promise）：主体不在注册表、本次动作被状态 / 政策规则挡下，或入参校验不过；
  * **其余都受理**（含主体已在目标态的幂等情形），返回一个 Promise，做完时兑现 true。两种都可以直接 await，得到 false 或 true。
  * 每个 false 分支都已记一笔日志，调用方不必重复，按级别分：
- * - error：注册被拒、该插件或实例因此不会运行——登记选项读不了、定义校验失败（含定义里有另一份内核造的对象）、
- *   注册时配置无效（不是纯对象或无法拷贝）；
- * - warn：实例 id 已被占用（已登记过，重复请求被忽略；宿主根占着 `root` 与空串）、reload 的新定义或新配置无效（在跑的那一次不动）；
+ * - error：注册被拒、该插件或实例因此不会运行——登记选项读不了、定义校验失败（含定义里有另一份内核造的对象）；
+ * - warn：实例 id 已被占用（已登记过，重复请求被忽略；宿主根占着 `root` 与空串）、reload 的新定义无效（在跑的那一次不动）；
  * - debug：主体不在注册表、卸载在途、停机中。
  * 受理后返回的 Promise 只等自己这一件：register、enable 等这条登记这一次激活落定（条件没成立的不等：它的某个 required 服务没有没在关
  * 的提供者时留在 pending，它上一次激活还没关完时仍显示 deactivating）；unload、disable 等它关完；reload 等它关完，再与
  * register 一样等它这一次激活。
  * 别的插件的初始化不等。「落定」是结局定下：激活成功；或初始化失败、已开始回滚（不等回滚关完）；或 apply 还没返回
  * 就被停用、卸载、重载、停机、依赖丢失或它所靠的提供者初始化失败拿下。
- * 停机开始后（含停机完成后）新发起的五个管理动作一律当场返回 false，不修改状态或配置。
+ * 停机开始后（含停机完成后）新发起的五个管理动作一律当场返回 false，不修改状态。
  * 停机那一刻在跑的插件由那次停机关掉；要等停机做完，在外部 await Kernel.stop()，不要在清理回调里等它。
  *
- * 管理动作只改运行态，不写配置文档。要跨重启保留（启停、新配置），调用方在动作受理后（返回的不是 false）经 host-config
- * 写文档并落盘，不必等它做完：受理的那一刻目标已经改了。
+ * 管理动作只改运行态。要跨重启保留（启停）的由宿主另存，调用方在动作受理后（返回的不是 false）去存，不必等它做完：
+ * 受理的那一刻目标已经改了。
  */
 export interface PluginManagerService {
   /** 获取所有已注册插件的状态 */
   getStatus(): PluginStatusEntry[];
   /**
    * 获取单个插件条目：调用时刻的浅快照，之后的状态变化不改它（要最新的就再调一次，或看 getStatus），写它也进不了注册表。
-   * `config` 是当前配置的一份拷贝；`definition` 是登记上的定义对象，内核已取定它的字段，改它不生效。换配置、换定义走 reload
+   * `definition` 是登记上的定义对象，内核已取定它的字段，改它不生效。换定义走 reload
    */
   getPlugin(instanceId: string): PluginEntry | undefined;
   /**
-   * 重载单个插件：把当前这次激活关掉 → 关完回到 pending → 再起一次。`change.config` 给了就换上新的运行配置，
-   * `change.definition` 给了就换上新定义（换代码），都不给就是原样重启：插件要重启自己就调它。
-   * 新定义过与登记相同的校验，名字不必与原来的相同（实例 id 不变）；新配置须为纯对象并被拷贝。
-   * 有一样不过就什么都不动（warn，返回 false）。在跑的这一次带着它起来时的定义与配置关，新的一次按新的起。
+   * 重载单个插件：把当前这次激活关掉 → 关完回到 pending → 再起一次。`change.definition` 给了就换上新定义（换代码），
+   * 不给就是原样重启：插件要重启自己就调它。
+   * 新定义过与登记相同的校验，名字不必与原来的相同（实例 id 不变）；不过就什么都不动（warn，返回 false）。
+   * 在跑的这一次带着它起来时的定义关，新的一次按新的起。
    * 停用着的登记只换不起、保持停用，返回的 Promise 当即兑现 true，启用时按新的起。
    * 不得在本激活关完要等的回调里（apply、onDispose、跟随的清理、registrar 的撤回）await 要等本激活关完才做得完的
    * 本动作：对象是自身，或是本插件 required 的提供者（直接 required，或隔着别的插件）。提供者等 required 它的插件关完才
    * 开始关，而本激活关完要等这个回调返回，两边互等。onDispose 里要发起就不要等它；apply 里等它要与本激活的 `signal` 赛跑。跟随的清理里同样不要等对被跟随的
    * 提供者的本动作：它要等这个清理落定。
    */
-  reload(
-    instanceId: string,
-    change?: { config?: Record<string, unknown>; definition?: PluginDefinition },
-  ): false | Promise<true>;
+  reload(instanceId: string, change?: { definition?: PluginDefinition }): false | Promise<true>;
   /**
    * 启用插件：停用着或记着失败的转回 pending，已经启用的不改状态；都等这条登记这一次激活落定。
    * 不得在插件自己的 apply 内 await 对自身的本动作：它等的正是这一次 apply 落定。
@@ -84,21 +79,15 @@ export interface PluginManagerService {
   unload(instanceId: string): false | Promise<true>;
   /**
    * 注册一份插件定义（definePlugin 的产物）：实例 id 是 instanceId，没给就是定义的 name；同一份定义可以用不同的 id 登记多次。
-   * config 是实例配置（纯对象，不传即 {}），原样生效：内核不合并默认值，也不读配置文档（那是宿主的事）。
-   * options.disabled 以禁用态登记、不激活（宿主按配置文档的禁用名单传入），之后经 enable 启用。
+   * options.disabled 以禁用态登记、不激活，之后经 enable 启用。
    * 登记当场生效；随后的那次评估里它的 required 服务都有没在关的提供者的，起一次激活，返回的 Promise 等这次激活落定（成功；
    * 失败、已开始回滚，不等回滚关完；或 apply 还没返回就被拿下）才兑现，不等别的插件。那次评估里条件没成立的留在 pending、
    * 不等，之后条件成立时自己起。连着登记多个时它们各自起、同时初始化。apply 不返回的激活没有时限：返回的 Promise 一直
    * 不兑现，直到它被拿下。
-   * 被拒（实例 id 已被占用、定义校验失败、配置无效、停机中）时当场返回 false，拒因已记一笔；受理了返回上面那个 Promise，
+   * 被拒（实例 id 已被占用、定义校验失败、停机中）时当场返回 false，拒因已记一笔；受理了返回上面那个 Promise，
    * 兑现为 true。
    */
-  register(
-    definition: PluginDefinition,
-    config?: Record<string, unknown>,
-    instanceId?: string,
-    options?: { disabled?: boolean },
-  ): false | Promise<true>;
+  register(definition: PluginDefinition, instanceId?: string, options?: { disabled?: boolean }): false | Promise<true>;
   /**
    * 插件状态可能变了时调用 fn，含义是「请重读 getStatus」，至少调一次：一条登记被接受、一个管理动作改了登记的状态、
    * 服务变更、一次初始化落定、一次激活关完、正在关的插件在等的别的激活少了一个之后都通知；停机开始之后不通知。回调里

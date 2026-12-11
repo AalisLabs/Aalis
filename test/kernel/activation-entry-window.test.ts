@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  config,
   definePlugin,
   defineService,
   Kernel,
@@ -13,62 +12,55 @@ import { accepted } from '../helpers/accepted.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
-// 激活开头：建激活记录、把条目写成 activating、挂上记录在同一个同步段里做完，中间不执行外来代码。
-// 这一段附近的外来代码有两处：每次激活拷一份配置时，按引用透传的叶子上的 Proxy 陷阱；宿主日志器的 child。
-// 前者排在挂上记录之后：陷阱里发起的管理动作拿下的是本次激活，动作返回 true 时结果与返回值一致，
-// 不留下注册表之外的活实例，也不拿着旧配置上线。后者在登记时派生：每次登记一次，激活时不调用。
-// 调 apply 之前已被拿下的（拷配置的陷阱里、装配函数里），不再调 apply；拷配置的陷阱里被拿下的连装配也不做。
+// 激活开头：建激活记录、把条目写成 activating、挂上记录、记下它必需的服务在同一个同步段里做完，中间不执行外来代码。
+// 之后头一处外来代码是装配函数（描述符的 bind）：里面发起的管理动作拿下的是本次激活，动作返回 true 时结果与返回值一致，
+// 不留下注册表之外的活实例；调 apply 之前已被拿下的不再调 apply。宿主日志器的 child 在登记时派生：每次登记一次，激活时不调用。
 //
-// 陷阱只在打开开关之后第一次被触发时执行：先以禁用态登记，再打开开关、启用，动手的那一次就是激活时的那一次拷贝。
+// 装配函数只在打开开关之后第一次被调用时动手：先以禁用态登记，再打开开关、启用，动手的那一次就是这次激活的装配。
 
 const svc = defineService<{ tag: string }>('aew:svc');
 
 const apps: Kernel[] = [];
-/** provider 的 apply 被调用的次数 */
-let applies = 0;
 afterEach(async () => {
-  applies = 0;
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 
 function makeApp(logger?: Logger): Kernel {
-  const app = logger ? new Kernel({ logger }) : new Kernel({ logger: silentLogger() });
+  const app = new Kernel({ logger: logger ?? silentLogger() });
   apps.push(app);
   return app;
 }
 
-/** 按引用透传的叶子（原型不是 Object.prototype）：拷配置时读它的原型，打开开关后的第一次读取执行 act */
-function armedLeaf(act: () => void): { leaf: object; arm: () => void } {
+/** 宿主根提供的一个服务，它的装配函数在打开开关后的第一次调用里执行 act */
+function armedBind(app: Kernel, act: () => void) {
   let armed = false;
-  const leaf = new Proxy(
-    {},
-    {
-      getPrototypeOf() {
-        if (armed) {
-          armed = false;
-          act();
-        }
-        return Date.prototype;
-      },
-    },
-  );
+  const hooked = defineService<object, object>('aew:hooked', port => {
+    if (armed) {
+      armed = false;
+      act();
+    }
+    return port.provider;
+  });
+  app.bind({ provide }).provide.use(hooked, {});
   return {
-    leaf,
+    hooked,
     arm: () => {
       armed = true;
     },
   };
 }
 
-const provider = () =>
-  definePlugin({
+/** 发布 svc 的插件 p：tag 写在定义里，applies 数它的 apply 被调用的次数 */
+function provider(hooked: ReturnType<typeof armedBind>['hooked'], tag: string, applies: string[]) {
+  return definePlugin({
     name: 'p',
-    uses: { provide, config },
-    apply({ provide, config }) {
-      applies++;
-      provide.use(svc, { tag: String(config.use.v) });
+    uses: { hooked, provide },
+    apply({ provide }) {
+      applies.push(tag);
+      provide.use(svc, { tag });
     },
   });
+}
 
 const providersOf = (app: Kernel): string[] =>
   app
@@ -94,67 +86,71 @@ function countingLogger(): { logger: Logger; scopes: string[] } {
 }
 
 describe('激活开头不夹外来代码', () => {
-  it('拷配置的陷阱里卸载本插件：返回 true，注册表里没有它，它的服务不在线（规则 15）', async () => {
+  it('装配函数里卸载本插件：返回 true，注册表里没有它，它的服务不在线，apply 没有被调用（规则 15）', async () => {
     const app = makeApp();
+    const applies: string[] = [];
     let unloading: Promise<boolean> | undefined;
-    const { leaf, arm } = armedLeaf(() => {
+    const { hooked, arm } = armedBind(app, () => {
       unloading = accepted(app.plugins.unload('p'));
     });
-    await app.plugins.register(provider(), { v: 1, leaf }, undefined, { disabled: true });
+    await app.plugins.register(provider(hooked, '1', applies), undefined, { disabled: true });
     arm();
     await app.plugins.enable('p');
     expect(await unloading).toBe(true);
     expect(app.plugins.getStatus().map(item => item.instanceId)).toEqual([]);
     expect(providersOf(app)).toEqual([]);
-    expect(applies).toBe(0);
+    expect(applies).toEqual([]);
   });
 
-  it('拷配置的陷阱里停用本插件：返回 true，状态是 disabled，它的服务不在线（规则 15、17）', async () => {
+  it('装配函数里停用本插件：返回 true，状态是 disabled，它的服务不在线（规则 15、17）', async () => {
     const app = makeApp();
+    const applies: string[] = [];
     let disabling: Promise<boolean> | undefined;
-    const { leaf, arm } = armedLeaf(() => {
+    const { hooked, arm } = armedBind(app, () => {
       disabling = accepted(app.plugins.disable('p'));
     });
-    await app.plugins.register(provider(), { v: 1, leaf }, undefined, { disabled: true });
+    await app.plugins.register(provider(hooked, '1', applies), undefined, { disabled: true });
     arm();
     await app.plugins.enable('p');
     expect(await disabling).toBe(true);
     expect(app.plugins.getStatus().map(item => item.state)).toEqual(['disabled']);
     expect(providersOf(app)).toEqual([]);
-    expect(applies).toBe(0);
+    expect(applies).toEqual([]);
   });
 
-  it('拷配置的陷阱里改本插件的配置：返回 true，在线的那一个实例拿的是新配置（规则 15）', async () => {
+  it('装配函数里给本插件换定义：返回 true，在线的那一个实例跑的是新定义（规则 15）', async () => {
     const app = makeApp();
-    let updating: Promise<boolean> | undefined;
-    const { leaf, arm } = armedLeaf(() => {
-      updating = accepted(app.plugins.reload('p', { config: { v: 2 } }));
+    const applies: string[] = [];
+    let reloading: Promise<boolean> | undefined;
+    const { hooked, arm } = armedBind(app, () => {
+      reloading = accepted(app.plugins.reload('p', { definition: provider(hooked, '2', applies) }));
     });
-    await app.plugins.register(provider(), { v: 1, leaf }, undefined, { disabled: true });
+    await app.plugins.register(provider(hooked, '1', applies), undefined, { disabled: true });
     arm();
     await app.plugins.enable('p');
-    expect(await updating).toBe(true);
+    expect(await reloading).toBe(true);
     expect(app.plugins.getStatus().map(item => item.state)).toEqual(['active']);
     expect(providersOf(app)).toEqual(['p']);
     expect(app.bind({ svc }).svc.use.tag).toBe('2');
-    expect(applies).toBe(1);
+    expect(applies).toEqual(['2']);
   });
 
-  it('拷配置的陷阱里停机：stop 落定，这条登记由停机拿下（disposed），不是激活失败（规则 16、17）', async () => {
+  it('装配函数里停机：stop 落定，这条登记由停机拿下（disposed），不是激活失败（规则 16、17）', async () => {
     const app = makeApp();
+    const applies: string[] = [];
     let stopping: Promise<void> | undefined;
-    const { leaf, arm } = armedLeaf(() => {
+    const { hooked, arm } = armedBind(app, () => {
       stopping = app.stop();
     });
-    await app.plugins.register(provider(), { v: 1, leaf }, undefined, { disabled: true });
+    await app.plugins.register(provider(hooked, '1', applies), undefined, { disabled: true });
     arm();
     await app.plugins.enable('p');
     await stopping;
     expect(app.plugins.getStatus().map(item => [item.state, item.failure])).toEqual([['disposed', undefined]]);
-    expect(applies).toBe(0);
+    expect(applies).toEqual([]);
   });
 
-  it('拷配置的陷阱里卸载它 required 依赖的提供者：依赖方回到 pending，apply 没有被调用（规则 8、15）', async () => {
+  it('装配函数里卸载它 required 依赖的提供者：依赖方回到 pending，apply 没有被调用（规则 8、15）', async () => {
     const app = makeApp();
     const dep = defineService<{ ping(): string }>('aew:dep');
     await app.plugins.register(
@@ -167,18 +163,18 @@ describe('激活开头不夹外来代码', () => {
       }),
     );
     let unloading: Promise<boolean> | undefined;
-    const { leaf, arm } = armedLeaf(() => {
+    const { hooked, arm } = armedBind(app, () => {
       unloading = accepted(app.plugins.unload('u'));
     });
     let applied = 0;
     const consumer = definePlugin({
       name: 'c',
-      uses: { dep },
+      uses: { hooked, dep },
       apply() {
         applied++;
       },
     });
-    await app.plugins.register(consumer, { leaf }, undefined, { disabled: true });
+    await app.plugins.register(consumer, undefined, { disabled: true });
     arm();
     await app.plugins.enable('c');
     expect(await unloading).toBe(true);
@@ -187,66 +183,23 @@ describe('激活开头不夹外来代码', () => {
     expect(applied).toBe(0);
   });
 
-  it('装配函数里卸载本插件：返回 true，注册表里没有它，apply 没有被调用（规则 15）', async () => {
-    const app = makeApp();
-    let unloading: Promise<boolean> | undefined;
-    const hooked = defineService<object, object>('aew:hooked', port => {
-      unloading ??= accepted(app.plugins.unload('b'));
-      return port.provider;
-    });
-    app.bind({ provide }).provide.use(hooked, {});
-    let applied = 0;
-    await app.plugins.register(
-      definePlugin({
-        name: 'b',
-        uses: { hooked },
-        apply() {
-          applied++;
-        },
-      }),
-    );
-    expect(await unloading).toBe(true);
-    expect(app.plugins.getStatus().map(item => item.instanceId)).toEqual([]);
-    expect(applied).toBe(0);
-  });
-
-  it('拷配置的陷阱里卸载本插件：它声明的服务的装配函数没有被调用', async () => {
-    const app = makeApp();
-    let binds = 0;
-    const hooked = defineService<object, object>('aew:counted', port => {
-      binds++;
-      return port.provider;
-    });
-    app.bind({ provide }).provide.use(hooked, {});
-    expect(binds).toBe(0);
-    let unloading: Promise<boolean> | undefined;
-    const { leaf, arm } = armedLeaf(() => {
-      unloading = accepted(app.plugins.unload('k'));
-    });
-    const quiet = definePlugin({ name: 'k', uses: { hooked }, apply() {} });
-    await app.plugins.register(quiet, { leaf }, undefined, { disabled: true });
-    arm();
-    await app.plugins.enable('k');
-    expect(await unloading).toBe(true);
-    expect(binds).toBe(0);
-  });
-
-  it('子日志器在登记时派生一次：启用、重启、改配置都不调用宿主日志器的 child（接口约定「基础服务」）', async () => {
+  it('子日志器在登记时派生一次：启用、重启、换定义都不调用宿主日志器的 child（接口约定「基础服务」）', async () => {
     const { logger, scopes } = countingLogger();
     const app = makeApp(logger);
+    const { hooked } = armedBind(app, () => {});
     const derived = (): number => scopes.filter(scope => scope === 'p').length;
-    await app.plugins.register(provider(), { v: 1 }, undefined, { disabled: true });
+    await app.plugins.register(provider(hooked, '1', []), undefined, { disabled: true });
     expect(derived()).toBe(1);
     await app.plugins.enable('p');
     await app.plugins.reload('p');
-    await app.plugins.reload('p', { config: { v: 2 } });
+    await app.plugins.reload('p', { definition: provider(hooked, '2', []) });
     expect(app.plugins.getStatus().map(item => item.state)).toEqual(['active']);
     expect(derived()).toBe(1);
   });
 });
 
-describe('装配之前被拿下的激活照样算它必需服务的使用方', () => {
-  it('拷配置的陷阱里停用它必需的那家提供者：提供者开始关的时候它已经关完（规则 13）', async () => {
+describe('装配途中被拿下的激活照样算它必需服务的使用方', () => {
+  it('装配函数里停用它必需的那家提供者：提供者开始关的时候它已经关完（规则 13）', async () => {
     const app = makeApp();
     let seen: string | undefined;
     await app.plugins.register(
@@ -261,8 +214,8 @@ describe('装配之前被拿下的激活照样算它必需服务的使用方', (
         },
       }),
     );
-    const { leaf, arm } = armedLeaf(() => void app.plugins.disable('b'));
-    await app.plugins.register(definePlugin({ name: 'a', uses: { s: svc }, apply() {} }), { leaf }, undefined, {
+    const { hooked, arm } = armedBind(app, () => void app.plugins.disable('b'));
+    await app.plugins.register(definePlugin({ name: 'a', uses: { hooked, s: svc }, apply() {} }), undefined, {
       disabled: true,
     });
     arm();

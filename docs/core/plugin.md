@@ -8,7 +8,7 @@
 
 插件是 `definePlugin` 的产物（`PluginDefinition`），由宿主的加载器以 default 导出接入（入口判定 `pluginDefinitionOf` 在 `@aalis/api-plugin-source`）。形状与能力见 [插件定义与能力](context.md)。
 
-注册表里的一条实例（管理面经 `plugins.getPlugin` 读到的形状）是 `PluginEntry`：
+注册表里的一条实例（宿主经 `app.plugins.getPlugin` 读到的形状）是 `PluginEntry`：
 
 ```typescript
 interface PluginEntry {
@@ -21,6 +21,8 @@ interface PluginEntry {
 ```
 
 公开条目不含内部激活记录与依赖表；依赖信息只在 `getStatus()` 条目的 `uses` 里（包含 Core 基础服务）。`getStatus()` 条目同样带 `failure`。
+
+本页各方法按宿主的 `app.plugins` 写。插件经 `pluginsService` 拿到的管理面不经手配置：`register(definition, instanceId?, options?)`、`reload(instanceId, { definition? })`，`getPlugin` 的条目没有 `config`，这样登记的实例读到空配置。别的实例生效的配置向 `config` 服务的提供者按实例 id 读（`services.use.get(config)?.(instanceId)`，拿到的是拷贝）；要改配置，经 host-config 的 `applyPluginConfig`。
 
 `failure` 可能不可序列化、可能含敏感数据，`enable`、`disable`、`reload` 清掉之前一直留在内存里：展示方只取其中挂的文字对象与 `code`，不整体序列化或下发；要一句说明时用 `@aalis/schema-log` 的 `summarizeError(failure)`（错误消息后接 cause 链各层的首行），`@aalis/api-doctor` 的 `failureText` 按文字对象、`code`、这句摘要的先后取。core 抛出的失败里，下面两种是挂 `code` 与数据属性的普通 Error（`code` 的取值见包根类型 `CoreFailureCode`）：
 

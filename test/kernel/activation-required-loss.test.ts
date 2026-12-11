@@ -10,7 +10,7 @@ import {
   services,
 } from '../../packages/kernel/src/index.js';
 import { deferred } from '../helpers/deferred.js';
-import { activationOf, createInspectableApp } from '../helpers/inspectable-app.js';
+import { activationOf, createInspectableKernel } from '../helpers/inspectable-kernel.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 const dependency = defineService<{ value: number }>('activation-required-loss');
@@ -31,7 +31,7 @@ function world() {
     error: (...args) => void errors.push(...args),
     child: () => logger,
   };
-  const app = createInspectableApp({ logger });
+  const app = createInspectableKernel({ logger });
   apps.push(app);
   const host = app.bind({ provide, services });
   return { app, host, errors, debugs };

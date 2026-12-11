@@ -18,15 +18,13 @@ export interface ClosingGroup {
   readonly awaiting: Set<Activation>;
 }
 
-/** 内部激活记录：身份、资源寿命、required 的服务与关闭的进度。不提供服务、配置管理等能力门面。 */
+/** 内部激活记录：身份、资源寿命、required 的服务与关闭的进度。不提供服务等能力门面。 */
 export class Activation {
   readonly id: string;
   readonly owner: symbol;
   /** 登记的位次：根激活是空串，插件激活是它的 id（见 ServiceEntry.seat） */
   readonly seat: string;
   readonly logger: Logger;
-  /** 本次激活的那份配置：插件激活建好之后填一次（见 activatePlugin），根激活恒为空 */
-  config: Readonly<Record<string, unknown>> = {};
   readonly resources: Resources;
   /** 声明为 required 的服务名，插件激活建好时记下（见 activatePlugin）。根的不记：它等全部插件激活关完才开始关，不让插件等它 */
   readonly required = new Set<string>();

@@ -1,4 +1,4 @@
-import { config, type Logger, lifecycle, logger, provide, services } from '../../packages/core/src/index.js';
+import { type Logger, lifecycle, logger, provide, services } from '../../packages/kernel/src/index.js';
 import type { Activation } from '../../packages/kernel/src/orchestration/activation.js';
 import { ActivationHost } from '../../packages/kernel/src/orchestration/activation-host.js';
 import { ServiceContainer } from '../../packages/kernel/src/primitives/services.js';
@@ -9,7 +9,7 @@ export function bindActivationFixture(host: ActivationHost, activation: Activati
   return {
     host,
     activation,
-    caps: host.bind(activation, { provide, services, lifecycle, logger, config }),
+    caps: host.bind(activation, { provide, services, lifecycle, logger }),
     ...host.runtime,
   };
 }

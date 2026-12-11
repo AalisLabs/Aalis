@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { defineService, type Kernel } from '../../packages/kernel/src/index.js';
 import { bindActivationFixture, closeActivations, spawnActivation } from '../helpers/activation.js';
 import { HubRegistry, hub } from '../helpers/hub.js';
-import { activationHost, createInspectableApp, pluginActivations } from '../helpers/inspectable-app.js';
+import { activationHost, createInspectableKernel, pluginActivations } from '../helpers/inspectable-kernel.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
@@ -22,7 +22,7 @@ afterEach(async () => {
   }
 });
 const mkApp = () => {
-  const app = createInspectableApp({ logger: silentLogger() });
+  const app = createInspectableKernel({ logger: silentLogger() });
   apps.push(app);
   return app;
 };

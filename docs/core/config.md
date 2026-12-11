@@ -16,7 +16,7 @@ core 只持运行态，不持配置文档。运行态有三样：各实例的配
 
 | 运行态 | 写入口 | 读入口 |
 |---|---|---|
-| 实例配置 | 登记时传入（`plugins.register`）；`plugins.reload(id, { config })` 替换（禁用态同样替换、保持禁用，启用时按新配置激活） | 插件经内置服务 `config`（`config.use`，每次激活从当前配置拷一份，改它只影响本次激活）；管理面经 `plugins.getPlugin(id).config`（同样是拷贝） |
+| 实例配置 | 宿主登记时传入（`app.plugins.register`）；`app.plugins.reload(id, { config })` 替换（禁用态同样替换、保持禁用，启用时按新配置激活） | 插件经内置服务 `config`（`config.use`，每次激活从当前配置拷一份，改它只影响本次激活）；宿主经 `app.plugins.getPlugin(id).config`，插件读别的实例的经 `config` 服务的提供者（`services.use.get(config)?.(id)`），都是拷贝 |
 | 禁用态 | 登记时的 `{ disabled }`；`plugins.enable` / `disable` | `plugins.getStatus()`、`plugins.getPlugin(id).state` |
 | 服务偏好 | `services.use.prefer` / `unprefer`（全局，或给 `{ for }` 按插件实例） | `services.use.preferred` |
 

@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  config,
   definePlugin,
   defineService,
   Kernel,
@@ -16,9 +15,9 @@ import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// reload：重启、换配置、换定义是同一个动作。把当前这次激活关掉，关完回到 pending，再按登记上的定义与配置起一次。
-//   - 新定义、新配置先校验，不过的什么都不动；
-//   - 校验过了当场换到登记上：旧的一次带着它自己的依赖声明与配置关，新的一次按新的起；
+// reload：重启、换定义是同一个动作。把当前这次激活关掉，关完回到 pending，再按登记上的定义起一次。
+//   - 新定义先校验，不过的什么都不动；
+//   - 校验过了当场换到登记上：旧的一次带着它自己的依赖声明关，新的一次按新的起；
 //   - 停用着的登记只换不起。
 // ════════════════════════════════════════════════════════════
 
@@ -51,27 +50,25 @@ const offering = (name: string, service: typeof A) =>
   definePlugin({ name, uses: { provide }, apply: ({ provide }) => void provide.use(service, { v: 1 }) });
 
 describe('reload：关掉当前这次激活，关完再起一次', () => {
-  it('给 config：新的一次拿到新配置，旧的一次清理时读到的仍是自己那份；入参被拷贝（规则 6、15；接口约定「基础服务」、接口约定「管理面」）', async () => {
+  it('不给 definition：原样重启，旧的一次关完、新的一次才起（规则 6、15）', async () => {
     const { app } = makeApp();
     const seen: string[] = [];
+    let runs = 0;
     await app.plugins.register(
       definePlugin({
         name: 'p',
-        uses: { config, lifecycle },
-        apply({ config, lifecycle }) {
-          seen.push(`起 n=${config.use.n}`);
-          lifecycle.use.onDispose(() => void seen.push(`关 n=${config.use.n}`));
+        uses: { lifecycle },
+        apply({ lifecycle }) {
+          const mine = ++runs;
+          seen.push(`起 ${mine}`);
+          lifecycle.use.onDispose(() => void seen.push(`关 ${mine}`));
         },
       }),
-      { n: 1 },
     );
 
-    const next = { n: 2 };
-    expect(await app.plugins.reload('p', { config: next })).toBe(true);
-    next.n = 99;
     expect(await app.plugins.reload('p')).toBe(true);
-    expect(seen).toEqual(['起 n=1', '关 n=1', '起 n=2', '关 n=2', '起 n=2']);
-    expect(app.plugins.getPlugin('p')?.config).toEqual({ n: 2 });
+    expect(await app.plugins.reload('p')).toBe(true);
+    expect(seen).toEqual(['起 1', '关 1', '起 2', '关 2', '起 3']);
   });
 
   it('给 definition：新的一次跑新定义；旧的一次按它自己的依赖声明关，之后谁站得住按新定义算（规则 8、13、15、17；接口约定「管理面」）', async () => {
@@ -200,20 +197,19 @@ describe('reload：关掉当前这次激活，关完再起一次', () => {
     const { app } = makeApp();
     const release = deferred();
     const seen: unknown[] = [];
-    await app.plugins.register(
+    const version = (n: number) =>
       definePlugin({
         name: 'p',
-        uses: { config, lifecycle },
-        apply({ config, lifecycle }) {
-          seen.push(config.use.n);
+        uses: { lifecycle },
+        apply({ lifecycle }) {
+          seen.push(n);
           lifecycle.use.onDispose(() => release.promise);
         },
-      }),
-      { n: 1 },
-    );
+      });
+    await app.plugins.register(version(1));
 
-    const first = app.plugins.reload('p', { config: { n: 2 } });
-    const second = app.plugins.reload('p', { config: { n: 3 } });
+    const first = app.plugins.reload('p', { definition: version(2) });
+    const second = app.plugins.reload('p', { definition: version(3) });
     release.resolve();
     expect(await Promise.all([first, second])).toEqual([true, true]);
     expect(seen).toEqual([1, 3]);
@@ -240,48 +236,38 @@ describe('reload：关掉当前这次激活，关完再起一次', () => {
 });
 
 describe('reload：停用着的登记只换不起', () => {
-  it('返回 true，状态仍是 disabled；启用时按新的定义与配置起（规则 15、17）', async () => {
+  it('返回 true，状态仍是 disabled；启用时按新的定义起（规则 15、17）', async () => {
     const { app, warns } = makeApp();
     const seen: string[] = [];
-    await app.plugins.register(
-      definePlugin({ name: 'p', apply: () => void seen.push('旧定义') }),
-      { n: 1 },
-      undefined,
-      {
-        disabled: true,
-      },
-    );
-
-    const next = definePlugin({
-      name: 'p',
-      uses: { config },
-      apply: ({ config }) => void seen.push(`新定义 n=${config.use.n}`),
+    await app.plugins.register(definePlugin({ name: 'p', apply: () => void seen.push('旧定义') }), undefined, {
+      disabled: true,
     });
-    expect(await app.plugins.reload('p', { definition: next, config: { n: 2 } })).toBe(true);
+
+    const next = definePlugin({ name: 'p', apply: () => void seen.push('新定义') });
+    expect(await app.plugins.reload('p', { definition: next })).toBe(true);
     expect([stateOf(app, 'p'), seen, warns]).toEqual(['disabled', [], []]);
     expect(await app.plugins.enable('p')).toBe(true);
-    expect(seen).toEqual(['新定义 n=2']);
+    expect(seen).toEqual(['新定义']);
   });
 
-  it('停用着、上一次激活还在关：当即兑现，不等它关完；换上的配置到启用时才用（规则 15）', async () => {
+  it('停用着、上一次激活还在关：当即兑现，不等它关完；换上的定义到启用时才用（规则 15）', async () => {
     const { app } = makeApp();
     const cleanup = deferred<void>();
     const seen: unknown[] = [];
-    await app.plugins.register(
+    const version = (n: number) =>
       definePlugin({
         name: 'p',
-        uses: { config, lifecycle },
-        apply({ config, lifecycle }) {
-          seen.push(config.use.n);
+        uses: { lifecycle },
+        apply({ lifecycle }) {
+          seen.push(n);
           lifecycle.use.onDispose(() => cleanup.promise);
         },
-      }),
-      { n: 1 },
-    );
+      });
+    await app.plugins.register(version(1));
     const closed = accepted(app.plugins.disable('p'));
     expect(stateOf(app, 'p')).toBe('deactivating');
 
-    expect(await app.plugins.reload('p', { config: { n: 2 } })).toBe(true);
+    expect(await app.plugins.reload('p', { definition: version(2) })).toBe(true);
     expect([stateOf(app, 'p'), seen]).toEqual(['deactivating', [1]]);
 
     cleanup.resolve();
@@ -293,7 +279,7 @@ describe('reload：停用着的登记只换不起', () => {
 
   it('换了定义：状态条目里取自定义的几项变了，订阅方收到一次通知（规则 15、18；接口约定「管理面」）', async () => {
     const { app } = makeApp();
-    await app.plugins.register(definePlugin({ name: 'p', apply() {} }), undefined, undefined, { disabled: true });
+    await app.plugins.register(definePlugin({ name: 'p', apply() {} }), undefined, { disabled: true });
     await pluginsSettled(app);
     let pokes = 0;
     app.plugins.watch(() => void pokes++);
@@ -310,24 +296,18 @@ describe('reload：停用着的登记只换不起', () => {
   });
 });
 
-describe('reload：新定义、新配置先校验，不过的什么都不动（规则 15）', () => {
-  const valid = definePlugin({ name: 'p', apply() {} });
-  it.each<[string, string, { config?: unknown; definition?: unknown }]>([
-    ['新定义校验不过（没有 apply）', 'p', { definition: { name: 'p' } }],
-    ['新配置不是纯对象', 'p', { config: [1, 2] }],
-    ['新定义合法、新配置不是纯对象', 'p', { definition: valid, config: new Map() }],
-  ])('%s：返回 false、记一条 warn，在跑的那一次不动', async (_label, id, change) => {
+describe('reload：新定义先校验，不过的什么都不动（规则 15）', () => {
+  it('新定义校验不过（没有 apply）：返回 false、记一条 warn，在跑的那一次不动', async () => {
     const { app, warns } = makeApp();
     let runs = 0;
     const original = definePlugin({ name: 'p', apply: () => void runs++ });
-    await app.plugins.register(original, { n: 1 });
+    await app.plugins.register(original);
     expect(runs).toBe(1);
 
-    const changed = change as { config?: Record<string, unknown>; definition?: PluginDefinition };
-    expect(app.plugins.reload(id, changed)).toBe(false);
+    expect(app.plugins.reload('p', { definition: { name: 'p' } as PluginDefinition })).toBe(false);
     await pluginsSettled(app);
-    expect([warns.length, runs, stateOf(app, id)]).toEqual([1, 1, 'active']);
-    expect(app.plugins.getPlugin(id)).toMatchObject({ definition: original, config: { n: 1 } });
+    expect([warns.length, runs, stateOf(app, 'p')]).toEqual([1, 1, 'active']);
+    expect(app.plugins.getPlugin('p')?.definition).toBe(original);
   });
 
   it('换上名字不同的定义：照换，实例 id 不变，状态里的 name 跟着新定义', async () => {

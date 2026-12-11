@@ -1,7 +1,6 @@
 import type { PluginManagerService, PluginStatusEntry } from '../types/management.js';
 import type { PluginEntry } from '../types/plugin.js';
 
-import { cloneConfigObject, ownConfigObject } from '../infrastructure/config-values.js';
 import { deferredLogger, type Logger, type LogWriter } from '../infrastructure/logger.js';
 
 import { type DefinitionSpec, type PluginDefinition, validateDefinition } from '../composition/plugin-definition.js';
@@ -184,15 +183,10 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   }
 
   /** 注册一个插件，口径见 {@link PluginManagerService.register} */
-  register(
-    definition: PluginDefinition,
-    config?: Record<string, unknown>,
-    instanceId?: string,
-    options?: { disabled?: boolean },
-  ): false | Promise<true> {
-    // 先完成会执行外部代码的四步（读选项、读定义的字段、拷配置、派生子日志器：getter、Proxy 陷阱与宿主日志器的 child
-    // 都在这里），之后的检查与写入之间不再有：外部代码重入登记同一 id 时，查重看得到它。选项读不了、定义校验不过、配置
-    // 拷不了的记 error、返回 false。手写的定义对象（没经 definePlugin）在这里补上同一道校验
+  register(definition: PluginDefinition, instanceId?: string, options?: { disabled?: boolean }): false | Promise<true> {
+    // 先完成会执行外部代码的三步（读选项、读定义的字段、派生子日志器：getter、Proxy 陷阱与宿主日志器的 child
+    // 都在这里），之后的检查与写入之间不再有：外部代码重入登记同一 id 时，查重看得到它。选项读不了、定义校验不过的
+    // 记 error、返回 false。手写的定义对象（没经 definePlugin）在这里补上同一道校验
     let disabled: boolean;
     let spec: DefinitionSpec;
     try {
@@ -203,15 +197,6 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
       return false;
     }
     const id = instanceId ?? spec.name;
-    // 不传即 {}；不是纯对象的、环状引用、读取抛错的 getter 或 Proxy 都拒收
-    let copy: Record<string, unknown>;
-    try {
-      copy = config === undefined ? {} : ownConfigObject(config);
-    } catch (err) {
-      this.#logger.error(`插件 "${id}" 的配置无效，拒绝注册:`, err);
-      return false;
-    }
-
     const logger = this.#host.root.logger.child(id);
 
     if (this.#host.root.resources.disposed) return this.#refuse('register', id, '处于停机态');
@@ -221,7 +206,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
       this.#logger.warn(`实例 id "${id}" 已被占用，跳过`);
       return false;
     }
-    const entry: PluginRecord = { definition, spec, instanceId: id, config: copy, logger, enabled: !disabled };
+    const entry: PluginRecord = { definition, spec, instanceId: id, logger, enabled: !disabled };
     this.#plugins.set(id, entry);
     for (const name of spec.required) this.#requirers.set(name, (this.#requirers.get(name) ?? new Set()).add(entry));
     this.#logger.info(disabled ? `插件已注册(禁用): ${id}` : `插件已注册: ${id}`);
@@ -433,9 +418,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   getPlugin(instanceId: string): PluginEntry | undefined {
     const entry = this.#plugins.get(instanceId);
     if (!entry) return undefined;
-    const { definition, config, failure } = entry;
-    const state = stateOf(entry);
-    return { definition, instanceId, config: cloneConfigObject(config), state, failure };
+    return { definition: entry.definition, instanceId, state: stateOf(entry), failure: entry.failure };
   }
 
   /**
@@ -446,21 +429,15 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
    * 去掉本插件之后站不住的活插件（见 {@link #closure}）随之重启：先于本插件关完，本插件重新发布服务之后各自再起；
    * 仍站得住的不重启，空档里的调用打到剩下的那一家，本插件回来后按挑选规则再定。
    */
-  reload(
-    instanceId: string,
-    change?: { config?: Record<string, unknown>; definition?: PluginDefinition },
-  ): false | Promise<true> {
-    // 先做完会执行外来代码的几步（读 change 与新定义的字段、拷新配置：getter 与 Proxy 陷阱都在这里），之后的判定与写入
-    // 之间不再有（与登记同一做法）。入参可能是调用方还要继续用的活对象，注册表持有自己的拷贝
+  reload(instanceId: string, change?: { definition?: PluginDefinition }): false | Promise<true> {
+    // 先做完会执行外来代码的几步（读 change 与新定义的字段：getter 与 Proxy 陷阱都在这里），之后的判定与写入
+    // 之间不再有（与登记同一做法）
     let swap: Pick<PluginRecord, 'definition' | 'spec'> | undefined;
-    let config: Record<string, unknown> | undefined;
     try {
       const definition = change?.definition;
       if (definition !== undefined) swap = { definition, spec: validateDefinition(definition) };
-      const next = change?.config;
-      if (next !== undefined) config = ownConfigObject(next);
     } catch (err) {
-      this.#logger.warn(`reload: 插件 "${instanceId}" 的新定义或新配置无效，不重载:`, err);
+      this.#logger.warn(`reload: 插件 "${instanceId}" 的新定义无效，不重载:`, err);
       return false;
     }
     const entry = this.#target('reload', instanceId);
@@ -471,7 +448,6 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
       for (const name of swap.spec.required)
         this.#requirers.set(name, (this.#requirers.get(name) ?? new Set()).add(entry));
     }
-    if (config) entry.config = config;
     entry.failure = undefined;
     // 停用着的只换不起：状态条目里取自定义的几项可能变了，评估之后订阅方收到通知
     this.#request();

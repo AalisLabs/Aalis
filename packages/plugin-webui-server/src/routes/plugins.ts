@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { CommandService } from '@aalis/api-commands';
-import { describeUnmet, failureText, liveSeats, servicesBySeat } from '@aalis/api-doctor';
+import { describeUnmet, failureText, liveSeats, servicesBySeat, unmetDependencies } from '@aalis/api-doctor';
 import {
   type ApplyPluginConfigResult,
   type HostConfig,
@@ -31,7 +31,7 @@ import {
 } from '@aalis/schema-config';
 import { asText, type TextRef, textClauses, textOf } from '@aalis/schema-i18n';
 import type express from 'express';
-import { blockedStatus, declaredProvides } from '../attention.js';
+import { blockedStatus, declaredProvides, runtimeConfigOf } from '../attention.js';
 import type { RouteGate } from '../gate.js';
 import { renderWith, skipSchemaDefaults } from '../localize.js';
 import { issueViews, route } from '../route.js';
@@ -134,8 +134,8 @@ function unmetCause(
   { services, source }: Pick<PluginRoutesCaps, 'services' | 'source'>,
   instanceId: string,
 ): TextRef | undefined {
-  const unmet = blockedStatus({ plugins: pm, bySeat: servicesBySeat(services), source }).find(
-    entry => entry.instanceId === instanceId,
+  const unmet = unmetDependencies(pm.getStatus(), servicesBySeat(services), name => declaredProvides(source, name)).get(
+    instanceId,
   );
   return unmet && unmet.lacking.length + unmet.waiting.length > 0
     ? t('notYetActiveBecause', { why: describeUnmet(unmet) })
@@ -198,7 +198,7 @@ interface PluginRoutesCaps {
   tools: Pick<ServiceSelection<ToolService>, 'present' | 'use'>;
   commands: Pick<ServiceSelection<CommandService>, 'present' | 'use'>;
   /** 服务的登记：列表与回执据它判缺与在等，列表另据它数各实例此刻在提供的服务、读各插件的本插件偏好与此刻的选择 */
-  services: Pick<Services, 'names' | 'preferred' | 'inspect'>;
+  services: Pick<Services, 'names' | 'preferred' | 'inspect' | 'get'>;
   /** 提供这个界面的插件实例：经这些路由停用不了它，列表给它标 self */
   self: string;
   /** 数据目录（宿主路径的 data）：宿主配置一并给出；宿主不提供路径时没有 */
@@ -249,7 +249,8 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     // 服务登记按登记方聚起来，读一遍：未启动的原因据它判缺，各实例此刻在提供的服务与条数取登记方是它的，
     // 与判缺同样只认 liveSeats 给的登记方：已被拿下、条目还没撤回的不算在提供
     const bySeat = servicesBySeat(caps.services);
-    const status = blockedStatus({ plugins: pm, bySeat, source: caps.source, doc });
+    const runtimeConfig = runtimeConfigOf(caps.services);
+    const status = blockedStatus({ plugins: pm, bySeat, source: caps.source, doc, runtimeConfig });
     const live = liveSeats(status);
     const plugins = status.map(p => {
       const entry = pm.getPlugin(p.instanceId);
@@ -306,7 +307,9 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
         reusable: entry?.definition?.reusable ?? false,
         extends: entry?.definition?.extends,
         configSection: Object.hasOwn(sections, p.instanceId),
-        config: doc ? doc.getPluginConfig(p.instanceId) : mapSecretFields(schema, entry?.config ?? {}, () => undefined),
+        config: doc
+          ? doc.getPluginConfig(p.instanceId)
+          : mapSecretFields(schema, runtimeConfig(p.instanceId), () => undefined),
         configSchema: schema,
         defaultConfig: defaultsFrom(schema),
         error: failureText(p),

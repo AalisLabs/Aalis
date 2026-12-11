@@ -11,7 +11,7 @@ import {
 } from '../../packages/kernel/src/index.js';
 import { Resources } from '../../packages/kernel/src/infrastructure/resources.js';
 import { HubRegistry, hub } from '../helpers/hub.js';
-import { createInspectableApp } from '../helpers/inspectable-app.js';
+import { createInspectableKernel } from '../helpers/inspectable-kernel.js';
 
 // ════════════════════════════════════════════════════════════
 // 内核与原语的边角路径：重入退订、已被整体清走后的旧句柄等。
@@ -40,7 +40,7 @@ afterEach(async () => {
 
 function world() {
   const { logger, warnings } = capture();
-  const app = createInspectableApp({ logger });
+  const app = createInspectableKernel({ logger });
   apps.push(app);
   return { app, warnings };
 }

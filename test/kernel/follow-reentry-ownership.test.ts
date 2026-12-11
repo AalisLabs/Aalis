@@ -10,7 +10,7 @@ import {
   services,
 } from '../../packages/kernel/src/index.js';
 import { closeActivations, spawnActivation } from '../helpers/activation.js';
-import { activationHost, createInspectableApp } from '../helpers/inspectable-app.js';
+import { activationHost, createInspectableKernel } from '../helpers/inspectable-kernel.js';
 
 interface Provider {
   id: string;
@@ -32,7 +32,7 @@ function makeWorld() {
     error: () => {},
     child: () => logger,
   };
-  const app = createInspectableApp({ logger });
+  const app = createInspectableKernel({ logger });
   apps.push(app);
   const host = app.bind({ provide, services });
   for (const id of ['a', 'b', 'c']) host.provide.use(svc, { id }, { entryId: `root/${id}` });

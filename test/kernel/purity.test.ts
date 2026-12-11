@@ -36,7 +36,6 @@ const BANNED_TOKENS = [
 /** 包根运行时导出的固定清单：与 packages/kernel/src/index.ts 的值导出对齐，不从 index 自动派生 */
 const RUNTIME_EXPORTS = [
   'Kernel',
-  'config',
   'definePlugin',
   'defineService',
   'lifecycle',
@@ -223,7 +222,6 @@ function activationViolations(source: string): string[] {
     'owner',
     'seat',
     'logger',
-    'config',
     'resources',
     'required',
     'ready',

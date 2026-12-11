@@ -71,7 +71,6 @@ type Action =
   | 'reload'
   | 'disable'
   | 'enable'
-  | 'reconfigure'
   | 'redefine'
   | 'late'
   | 'tick'
@@ -374,12 +373,8 @@ function run(sc: Scenario): Promise<string[]> {
           true,
         );
         model.reload(id, next.desc);
-      } else if (action === 'reload' || action === 'reconfigure') {
-        manage(
-          () => (action === 'reload' ? app.plugins.reload(id) : app.plugins.reload(id, { config: { v: 1 } })),
-          id,
-          true,
-        );
+      } else if (action === 'reload') {
+        manage(() => app.plugins.reload(id), id, true);
         model.reload(id);
       } else {
         manage(() => app.plugins[action](id), id, action !== 'enable');
@@ -408,7 +403,6 @@ function run(sc: Scenario): Promise<string[]> {
       app.plugins.enable('p0'),
       app.plugins.disable('p0'),
       app.plugins.reload('p0'),
-      app.plugins.reload('p0', { config: { v: 1 } }),
       app.plugins.reload('p0', { definition: plugins[0][1 - current[0]].definition }),
     ]);
     if (app.plugins.getPlugin('p0')?.definition !== kept) problems.push('停机开始之后的重载换掉了 p0 的定义');
@@ -608,7 +602,7 @@ function random(seed: number): Scenario {
     closeTicks: r.pick([0, 1, 2, LONG]),
   }));
   const steps: Step[] = Array.from({ length: r.int(6) }, () => {
-    const action = r.pick(['unload', 'reload', 'disable', 'enable', 'reconfigure', 'redefine', 'tick'] as const);
+    const action = r.pick(['unload', 'reload', 'disable', 'enable', 'redefine', 'tick'] as const);
     return action === 'tick' ? ['tick', 0, false] : [action, r.int(n), r.chance(0.5)];
   });
   if (r.chance(0.2)) steps.splice(r.int(steps.length + 1), 0, ['late', n - 1, r.chance(0.5)]);

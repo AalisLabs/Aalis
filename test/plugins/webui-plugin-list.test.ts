@@ -1,6 +1,5 @@
 import type { CommandService } from '@aalis/api-commands';
 import type { ToolService } from '@aalis/api-tools';
-import type { PluginManagerService, ServiceSelection } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
@@ -15,11 +14,13 @@ import {
   lifecycle,
   logger,
   optional,
+  pluginsService,
   provide,
   services,
 } from '../../packages/core/src/index.js';
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
 import { createPluginDiscovery } from '../../packages/runtime/src/plugin-discovery.js';
+import type { ConfigSchema } from '../../packages/schema-config/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fixedRef } from '../fixtures/service-ref.js';
@@ -31,10 +32,6 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // GET /api/plugins 必须按 instanceId 归属工具 / 指令 / displayName。
 // 生产里 tools.register 的 pluginName 就是 contextId（= instanceId）；按 definition.name
 // 索引会让 name:suffix 误挂主实例的工具。
-
-function stub<T>(instance: unknown): ServiceSelection<T> {
-  return fixedRef(instance as T);
-}
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -76,7 +73,7 @@ function mountPluginRoutes(
     {
       restart: { use: { restart() {} } },
       source: fixedRef(extras.source),
-      plugins: stub<PluginManagerService>(app.plugins),
+      plugins: app.bind({ pluginsService }).pluginsService,
       hostConfig: app.bind({ hostConfig }).hostConfig,
       tools: fixedRef(extras.tools as ToolService | undefined),
       commands: fixedRef(extras.commands as CommandService | undefined),
@@ -336,9 +333,22 @@ describe('WebUI 插件列表按 instanceId 归属工具与指令', () => {
     expect(reusable('single-probe')).toBe(false);
   });
 
-  it('宿主不提供配置文档：给运行态配置，去掉密钥字段（运行态里是原值）', async () => {
+  it('宿主不提供配置文档：给运行态配置，去掉密钥字段（运行态里是原值）；不合法的值也按运行态配置校验', async () => {
     const app = new App({ logger: silentLogger() });
     apps.push(app);
+    const MODE_SCHEMA: ConfigSchema = {
+      mode: {
+        type: 'select',
+        label: '模式',
+        options: [
+          { label: 'A', value: 'a' },
+          { label: 'B', value: 'b' },
+        ],
+      },
+    };
+    await app.plugins.register(definePlugin({ name: 'mode-probe', configSchema: MODE_SCHEMA, apply() {} }), {
+      mode: 'zzz',
+    });
     await app.plugins.register(definePlugin({ name: 'secret-probe', configSchema: SECRET_SCHEMA, apply() {} }), {
       apiKey: 'sk-PLACEHOLDER-TOP',
       auth: { user: 'placeholder-user', credential: 'cred-PLACEHOLDER-GROUP' },
@@ -348,9 +358,17 @@ describe('WebUI 插件列表按 instanceId 归属工具与指令', () => {
     await pluginsSettled(app);
     const { invoke } = mountPluginRoutes(app);
     const body = (await invoke('GET /api/plugins')).body as {
-      plugins: Array<{ instanceId: string; configSection: boolean; config: Record<string, unknown> }>;
+      plugins: Array<{
+        instanceId: string;
+        configSection: boolean;
+        config: Record<string, unknown>;
+        invalid: unknown[];
+      }>;
       secretRefCounts: Record<string, number>;
     };
+    expect(body.plugins.find(p => p.instanceId === 'mode-probe')?.invalid).toEqual([
+      expect.objectContaining({ path: 'mode', code: 'not-option' }),
+    ]);
     const probe = body.plugins.find(p => p.instanceId === 'secret-probe');
     expect(probe?.config).toEqual({
       auth: { user: 'placeholder-user' },

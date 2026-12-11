@@ -17,7 +17,13 @@ import type { HostConfig } from '@aalis/api-host-config';
 import type { PluginSourceService } from '@aalis/api-plugin-source';
 import { type SessionManagerService, sessionLabel } from '@aalis/api-session-manager';
 import type { AttentionItem, Notice, PluginBlockers, WebuiAdminEvent } from '@aalis/api-webui';
-import type { PluginManagerService, PluginStatusEntry, ServiceSelection } from '@aalis/core';
+import {
+  config,
+  type PluginManagerService,
+  type PluginStatusEntry,
+  type ServiceSelection,
+  type Services,
+} from '@aalis/core';
 import { validateConfig } from '@aalis/schema-config';
 import { issueViews } from './route.js';
 
@@ -32,15 +38,22 @@ export function declaredProvides(source: PluginSource, name: string): string[] |
   return source.present ? source.use.declaredProvides(name) : undefined;
 }
 
+/** 实例在运行态生效的配置：按实例 id 问 config 服务的提供者；宿主不提供配置文档时拿它当配置读 */
+export const runtimeConfigOf =
+  (services: Pick<Services, 'get'>) =>
+  (instanceId: string): Record<string, unknown> =>
+    services.get(config)?.(instanceId) ?? {};
+
 /**
  * 算插件未启动的原因要读的：插件状态与定义、按登记方聚起来的服务登记（api-doctor 的 servicesBySeat）、插件来源（读包清单）、
- * 配置文档（宿主不提供时读运行态配置）
+ * 配置文档（宿主不提供时读各实例在运行态生效的配置）
  */
 interface BlockerSources {
   plugins: Pick<PluginManagerService, 'getStatus' | 'getPlugin'>;
   bySeat: ServicesBySeat;
   source: PluginSource;
   doc?: Pick<HostConfig, 'getPluginConfig'>;
+  runtimeConfig(instanceId: string): Record<string, unknown>;
 }
 
 /** 插件状态快照，每个实例带上未启动的原因与配置里不合法的值 */
@@ -49,14 +62,14 @@ export function blockedStatus({
   bySeat,
   source,
   doc,
+  runtimeConfig,
 }: BlockerSources): Array<PluginStatusEntry & PluginBlockers> {
   const status = plugins.getStatus();
   const unmet = unmetDependencies(status, bySeat, name => declaredProvides(source, name));
   /** 配置按 schema 校验出的问题：`''` 算没填，密钥引用算填了、算合法 */
   const issuesOf = (instanceId: string) => {
-    const entry = plugins.getPlugin(instanceId);
-    const config = doc ? doc.getPluginConfig(instanceId) : (entry?.config ?? {});
-    return validateConfig(entry?.definition.configSchema, config);
+    const config = doc ? doc.getPluginConfig(instanceId) : runtimeConfig(instanceId);
+    return validateConfig(plugins.getPlugin(instanceId)?.definition.configSchema, config);
   };
   return status.map(entry => {
     const issues = entry.state === 'disabled' ? [] : issuesOf(entry.instanceId);

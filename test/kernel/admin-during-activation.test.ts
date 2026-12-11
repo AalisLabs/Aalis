@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  config,
   definePlugin,
   defineService,
   Kernel,
@@ -59,11 +58,12 @@ function makeGatedPlugin(
   const gate = new Promise<void>(r => {
     release = r;
   });
+  let runs = 0;
   const definition = definePlugin({
     name: 'gated',
-    uses: { provide, hub, lifecycle, config },
-    async apply({ provide, hub, lifecycle, config }) {
-      trace.push(`apply:${JSON.stringify(config.use)}`);
+    uses: { provide, hub, lifecycle },
+    async apply({ provide, hub, lifecycle }) {
+      trace.push(`apply#${++runs}`);
       provide.use(gatedSvc, { alive: true });
       hub.use.add('mw', 'live');
       lifecycle.use.onDispose(() => {
@@ -137,11 +137,12 @@ describe('disable 撞上 activating 窗口（规则 3、6、15、17）', () => {
 describe('disable 终态窗口内 provider 重载不得复活消费者（规则 6、15、17）', () => {
   it('disable 还没完成时 provider 被 reload：消费者终态锁 disabled，不被评估复活', async () => {
     const { app, host, trace } = makeWorld();
+    let runs = 0;
     const provider = definePlugin({
       name: 'prov',
-      uses: { provide, config },
-      apply({ provide, config }) {
-        provide.use(pSvc, { v: typeof config.use.v === 'number' ? config.use.v : 1 });
+      uses: { provide },
+      apply({ provide }) {
+        provide.use(pSvc, { v: ++runs });
       },
     });
     let releaseDispose!: () => void;
@@ -163,13 +164,13 @@ describe('disable 终态窗口内 provider 重载不得复活消费者（规则 
         }, 'cons:gated');
       },
     });
-    await app.plugins.register(provider, { v: 1 });
+    await app.plugins.register(provider);
     await app.plugins.register(consumer);
     expect(app.plugins.getPlugin('cons')?.state).toBe('active');
 
     const disabling = app.plugins.disable('cons');
     await disposeEnteredP;
-    const reloading = app.plugins.reload('prov', { config: { v: 2 } });
+    const reloading = app.plugins.reload('prov');
     releaseDispose();
     await Promise.all([disabling, reloading]);
     await pluginsSettled(app);
@@ -183,11 +184,12 @@ describe('disable 终态窗口内 provider 重载不得复活消费者（规则 
 describe('provider 重载时 activating 的 required 下游一并收敛（规则 6、8、15）', () => {
   it('provider 重载时还在初始化的下游同样被拆并以新 provider 重激活', async () => {
     const { app, host, trace } = makeWorld();
+    let runs = 0;
     const provider = definePlugin({
       name: 'prov',
-      uses: { provide, config },
-      apply({ provide, config }) {
-        provide.use(pSvc, { v: typeof config.use.v === 'number' ? config.use.v : 1 });
+      uses: { provide },
+      apply({ provide }) {
+        provide.use(pSvc, { v: ++runs });
       },
     });
     let release!: () => void;
@@ -211,11 +213,11 @@ describe('provider 重载时 activating 的 required 下游一并收敛（规则
         }
       },
     });
-    await app.plugins.register(provider, { v: 1 });
+    await app.plugins.register(provider);
     const registering = app.plugins.register(consumer);
     await enteredP;
 
-    const reloading = app.plugins.reload('prov', { config: { v: 2 } });
+    const reloading = app.plugins.reload('prov');
     release();
     await Promise.all([registering, reloading]);
     await pluginsSettled(app);
@@ -399,28 +401,27 @@ describe('并发双 unload（规则 15）', () => {
   });
 });
 
-describe('reload 换配置撞上 activating 窗口（规则 6、15）', () => {
-  it('旧实例先排空、新实例再以新配置激活（严格串行，不同期）', async () => {
+describe('reload 撞上 activating 窗口（规则 6、15）', () => {
+  it('旧实例先排空、新实例再激活（严格串行，不同期）', async () => {
     const { app, host, trace } = makeWorld();
     const { definition, entered, release } = makeGatedPlugin(trace);
-    const registering = app.plugins.register(definition, { n: 1 });
+    const registering = app.plugins.register(definition);
     await entered;
 
-    const updating = app.plugins.reload('gated', { config: { n: 2 } });
+    const updating = app.plugins.reload('gated');
     release();
     expect(await updating).toBe(true);
     await registering;
 
     expect(app.plugins.getPlugin('gated')?.state).toBe('active');
-    expect(app.plugins.getPlugin('gated')?.config).toEqual({ n: 2 });
     expect(host.services.use.get(gatedSvc)).toEqual({ alive: true });
 
     const disposedAt = trace.indexOf('disposed');
-    const reapplyAt = trace.indexOf('apply:{"n":2}');
+    const reapplyAt = trace.indexOf('apply#2');
     expect(disposedAt).toBeGreaterThanOrEqual(0);
     expect(reapplyAt).toBeGreaterThanOrEqual(0);
     expect(disposedAt).toBeLessThan(reapplyAt);
-    expect(trace.filter(t => t.startsWith('apply:')).sort()).toEqual(['apply:{"n":1}', 'apply:{"n":2}']);
+    expect(trace.filter(t => t.startsWith('apply#'))).toEqual(['apply#1', 'apply#2']);
   });
 });
 

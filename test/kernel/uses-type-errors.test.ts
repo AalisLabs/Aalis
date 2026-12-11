@@ -10,48 +10,48 @@ import { runTscProbe } from '../helpers/tsc-probe.js';
 // 负向探针先确认「去掉错误就能编过」，免得断言无论如何都成立。
 // ════════════════════════════════════════════════════════════
 
-const GOOD = `import { type BoundOf, config, definePlugin, lifecycle, logger } from '@aalis/kernel';
+const GOOD = `import { type BoundOf, definePlugin, lifecycle, logger, services } from '@aalis/kernel';
 
 type IsAny<T> = 0 extends 1 & T ? true : false;
 
 definePlugin({
   name: 'probe-inline',
-  uses: { logger, config, lifecycle },
+  uses: { logger, services, lifecycle },
   apply(b) {
     b.logger.use.info('x');
-    void b.config.use;
+    void b.services.use;
     void b.lifecycle.use.onDispose;
     const notAny: IsAny<typeof b.logger.use> = false;
     void notAny;
   },
 });
 
-const uses = { logger, config };
+const uses = { logger, services };
 type Caps = BoundOf<typeof uses>;
 function run(caps: Caps): void {
   caps.logger.use.info('x');
-  void caps.config.use;
+  void caps.services.use;
 }
 definePlugin({ name: 'probe-outer', uses, apply: run });
 `;
 
-const BAD = `import { type BoundOf, config, definePlugin, lifecycle, logger } from '@aalis/kernel';
+const BAD = `import { type BoundOf, definePlugin, lifecycle, logger, services } from '@aalis/kernel';
 
 definePlugin({
   name: 'probe-inline',
-  uses: { logger, oops: 42, config, lifecycle }, // BAD-INLINE
+  uses: { logger, oops: 42, services, lifecycle }, // BAD-INLINE
   apply(b) {
     b.logger.use.info('x');
-    void b.config.use;
+    void b.services.use;
     void b.lifecycle.use.onDispose;
   },
 });
 
-const uses = { logger, config, bad: 'x' };
+const uses = { logger, services, bad: 'x' };
 type Caps = BoundOf<typeof uses>;
 function run(caps: Caps): void {
   caps.logger.use.info('x');
-  void caps.config.use;
+  void caps.services.use;
 }
 definePlugin({ name: 'probe-outer', uses, apply: run }); // BAD-OUTER
 `;

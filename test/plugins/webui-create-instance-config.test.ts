@@ -66,7 +66,7 @@ async function setup(register: (app: App) => false | Promise<unknown> = app => a
       hostConfig: refStub(bound.hostConfig.use),
       tools: ref(),
       commands: ref(),
-      services: { names: () => [], preferred: () => undefined, inspect: () => [] },
+      services: { names: () => [], preferred: () => undefined, inspect: () => [], get: () => undefined },
       self: 'zz-webui',
       versions: () => () => undefined,
       logger,

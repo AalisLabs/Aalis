@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  config,
   definePlugin,
   defineService,
   Kernel,
@@ -136,8 +135,8 @@ describe('Kernel plugin lifecycle', () => {
       },
     });
     await app.plugins.register(multi);
-    await app.plugins.register(multi, {}, 'multi:one');
-    await app.plugins.register(multi, {}, 'multi:two');
+    await app.plugins.register(multi, 'multi:one');
+    await app.plugins.register(multi, 'multi:two');
     expect(state.applied).toContain('multi');
     expect(state.applied).toContain('multi:one');
     expect(state.applied).toContain('multi:two');
@@ -154,8 +153,8 @@ describe('Kernel plugin lifecycle', () => {
   it('实例 id 的写法不限：不是「插件名:后缀」的也收，各是独立的一条（规则 15）', async () => {
     const { app, state } = makeApp();
     const multi = makePlugin('multi', state);
-    expect(await app.plugins.register(multi, {}, 'other:x')).toBe(true);
-    expect(await app.plugins.register(multi, {}, 'plain')).toBe(true);
+    expect(await app.plugins.register(multi, 'other:x')).toBe(true);
+    expect(await app.plugins.register(multi, 'plain')).toBe(true);
     expect(app.plugins.getStatus().map(s => [s.instanceId, s.name, s.state])).toEqual([
       ['other:x', 'multi', 'active'],
       ['plain', 'multi', 'active'],
@@ -167,17 +166,17 @@ describe('Kernel plugin lifecycle', () => {
     const eventsLog: string[] = [];
     let svc!: ServiceSelection<{ ok: boolean; tag?: string }>;
 
+    let runs = 0;
     await app.plugins.register(
       definePlugin({
         name: 'svc-provider',
-        uses: { provide, config },
-        apply({ provide, config }) {
-          const tag = typeof config.use.tag === 'string' ? config.use.tag : 'v1';
+        uses: { provide },
+        apply({ provide }) {
+          const tag = `v${++runs}`;
           provide.use(mysvc, { ok: true, tag });
           eventsLog.push(`provider:apply:${tag}`);
         },
       }),
-      { tag: 'v1' },
     );
     await app.plugins.register(
       definePlugin({
@@ -195,7 +194,7 @@ describe('Kernel plugin lifecycle', () => {
     expect(app.plugins.getPlugin('svc-consumer')?.state).toBe('active');
     expect(svc.use.tag).toBe('v1');
 
-    await app.plugins.reload('svc-provider', { config: { tag: 'v2' } });
+    await app.plugins.reload('svc-provider');
     await pluginsSettled(app);
 
     expect(eventsLog).not.toContain('consumer:dispose');
@@ -296,7 +295,7 @@ describe('Kernel plugin lifecycle', () => {
         },
       }),
     );
-    await app.plugins.register(definePlugin({ name: 'idle', apply() {} }), {}, undefined, { disabled: true });
+    await app.plugins.register(definePlugin({ name: 'idle', apply() {} }), undefined, { disabled: true });
     expect(app.plugins.getPlugin('consumer')?.state).toBe('activating');
     // 提供者自行撤回，随即卸载 idle：这次卸载顺带拿下站不住、还在初始化的 consumer，它的取消信号在 idle 离开注册表之前断开
     withdraw();
@@ -365,7 +364,7 @@ describe('激活归因与级联', () => {
   });
 });
 
-// 配置热重载编排（watch → diff → reload）属宿主层，测试在 test/runtime/config-sync.test.ts。
+// 配置与配置热重载编排（watch → diff → reload）不在内核，测试在 test/core/ 与 test/runtime/config-sync.test.ts。
 
 describe('停机等根激活的清理（规则 16）', () => {
   const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));

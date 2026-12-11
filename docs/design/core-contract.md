@@ -15,8 +15,8 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 
 ### 名词
 
-- **插件登记**：交给内核的一个插件实例，带定义、实例 id、配置，外加一个目标：启用或停用。同一个实例 id 至多一条；宿主根占着 `root`（它的 id）与空串（它的位次），与它们相同的不收。实例 id 没另给时取定义的 `name`，同一份定义可以用不同的实例 id 登记多次。
-- **激活**：一条插件登记的一次运行，从内核为它拷配置、装配、调 `apply` 起，到关完为止，这段时间它活着。每次激活的身份各不相同，同一个 id 的前后两次也不同。
+- **插件登记**：交给内核的一个插件实例，带定义、实例 id，外加一个目标：启用或停用。同一个实例 id 至多一条；宿主根占着 `root`（它的 id）与空串（它的位次），与它们相同的不收。实例 id 没另给时取定义的 `name`，同一份定义可以用不同的实例 id 登记多次。
+- **激活**：一条插件登记的一次运行，从内核为它装配、调 `apply` 起，到关完为止，这段时间它活着。每次激活的身份各不相同，同一个 id 的前后两次也不同。
 - **根激活**：宿主自己的那一次。App 建好就有。宿主经 `app.bind` 取到的能力归它。
 - **条目**：某次激活发布的一个服务实现，带服务名、条目 id、优先级。发布它的那一方是它的提供者。
 - **声明**：插件定义的 `uses` 里写的它用哪些服务，分必需（required）与可选（optional）。
@@ -40,7 +40,7 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 
 5. **站得住。** 一次激活站得住，当且仅当它必需的每个服务都有一个在场的条目，并且发布那个条目的激活自己也站得住。根激活恒站得住。只靠自己发布的条目、或只靠互相提供撑着的不算。被定下要关的激活不算。
 6. **激活条件。** 一条插件登记起一次激活，当且仅当：目标是启用，没有记着失败，同一个 id 没有活着的激活，没有在停机，并且它现在起来就站得住。条件成立的各自起、同时初始化，互不等待。条件成立到开始初始化之间可以隔一小段，没赶上、条件又不成立了的不起。
-7. **失败。** 还没被定下要关的激活初始化失败（拷配置、装配或 `apply` 抛错或拒绝）的，被定下要关，它的插件登记记下失败；已被定下要关之后才失败的不记，去向照定下它的那一处。记着失败的不会自己再起，直到有人对它做管理动作。例外：这次激活必需依赖的 `use` 句柄抛出的不可用错误原样传了出来，这时不记失败，关完之后回到等待，不计次数。只认这一种：可选依赖、`list()` 条目与 `follow` 交出的句柄抛的，自己另造或包过的错误，别的激活留下的错误，都照失败算。
+7. **失败。** 还没被定下要关的激活初始化失败（装配或 `apply` 抛错或拒绝）的，被定下要关，它的插件登记记下失败；已被定下要关之后才失败的不记，去向照定下它的那一处。记着失败的不会自己再起，直到有人对它做管理动作。例外：这次激活必需依赖的 `use` 句柄抛出的不可用错误原样传了出来，这时不记失败，关完之后回到等待，不计次数。只认这一种：可选依赖、`list()` 条目与 `follow` 交出的句柄抛的，自己另造或包过的错误，别的激活留下的错误，都照失败算。
 8. **站不住的拿下。** 活着、还没被定下要关的激活不再站得住时被定下要关，它的插件登记回到等待，条件再成立时再起。因为别的激活被定下要关而站不住的，与那次激活在同一刻被定下，不论那次激活为什么被定下；因为提供者不经关闭、自己撤回了条目而站不住的，在撤回之后隔一小段被定下。仍然站得住的不动：它用的那一家换了人，它不重启。
 
 用哪一家
@@ -57,7 +57,7 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 
 管理动作与停机
 
-15. **管理动作。** `register`、`unload`、`enable`、`disable`、`reload`。每个动作当场改掉目标并把要拿下的激活定下要关。`reload(id, { config?, definition? })` 是重启、换配置、换定义的同一个动作：都不给就是原样重启，三种都把记着的失败清掉再试；新定义过与 `register` 相同的校验，新配置须为纯对象，有一样不过就什么都不动；过了当场换到这条插件登记上，活着的这一次到关完为止照它起来时的算；停用着的只换不起。每个动作只等自己这一件：`register`、`enable` 等这一次激活的结局定下（成功；初始化失败，不等回滚关完；或 `apply` 还没返回就被拿下），条件没成立的不等；`unload`、`disable` 等它关完，卸载的随即离开注册表；`reload` 等它关完，再与 `register` 一样等新的这一次，停用着的插件登记上当即兑现（旧激活还在关的也不等：换上的到启用时才用）；对正在卸载的插件登记再调 `unload`、对已经停用的插件登记再调 `disable`，等还在关的那一次关完。受理与否在调用当场判定，被拒时当场返回 false，不是 Promise：`register` 的实例 id 已被占用（见「插件登记」），其余四个的主体不在注册表；主体正在卸载而动作不是 `unload`；已经开始停机（规则 16）；入参校验不过。其余受理，返回一个 Promise，等完上面各自那一件之后兑现 true。
+15. **管理动作。** `register`、`unload`、`enable`、`disable`、`reload`。每个动作当场改掉目标并把要拿下的激活定下要关。`reload(id, { definition? })` 是重启与换定义的同一个动作：不给就是原样重启，两种都把记着的失败清掉再试；新定义过与 `register` 相同的校验，不过就什么都不动；过了当场换到这条插件登记上，活着的这一次到关完为止照它起来时的算；停用着的只换不起。每个动作只等自己这一件：`register`、`enable` 等这一次激活的结局定下（成功；初始化失败，不等回滚关完；或 `apply` 还没返回就被拿下），条件没成立的不等；`unload`、`disable` 等它关完，卸载的随即离开注册表；`reload` 等它关完，再与 `register` 一样等新的这一次，停用着的插件登记上当即兑现（旧激活还在关的也不等：换上的到启用时才用）；对正在卸载的插件登记再调 `unload`、对已经停用的插件登记再调 `disable`，等还在关的那一次关完。受理与否在调用当场判定，被拒时当场返回 false，不是 Promise：`register` 的实例 id 已被占用（见「插件登记」），其余四个的主体不在注册表；主体正在卸载而动作不是 `unload`；已经开始停机（规则 16）；入参校验不过。其余受理，返回一个 Promise，等完上面各自那一件之后兑现 true。
 16. **停机。** `App.stop()` 只做一次，每次调用拿到同一个 Promise；`App.stopping` 从这一刻起为 true。从它开始：新发起的管理动作一律当场返回 false，什么都不改；还活着、还没被定下要关的激活与根激活一起被定下要关，这些激活的插件登记从此算被停机关掉。全部激活关完时它落定。App 只有这一轮：要再跑一轮就新建 App。
 
 看得见的状态
@@ -70,7 +70,7 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 这些是各个接口自己的形状，不是生命周期规则。
 
 - **声明与装配**：插件在 `definePlugin({ uses })` 里声明描述符，`apply` 拿到按这次激活装配的各项选择层，没有默认注入。`uses` 说明插件依赖什么，激活条件与关闭的先后据此安排；它不是授权边界：插件是同进程的可信代码，经 `services` 能动态查到任何服务。访问控制按会话与主体做（见 [安全模型](../concepts/security-model.md)），不在插件之间。
-- **基础服务**：内核的原语只有服务一种。内核默认登记的五项基础服务（`lifecycle`、`logger`、`config`、`provide`、`services`）与别的服务走同一套容器、描述符与必需、可选规则，由根激活独占登记；它们按调用方的身份认出是哪次激活：`lifecycle`、`config`、`provide` 交出只属于那次激活的一份，`logger` 交出那条插件登记的日志器（登记时派生，各次激活共用同一个；根拿到的是 `app.logger`），`services` 各方共用一份。
+- **基础服务**：内核的原语只有服务一种。内核默认登记的四项基础服务（`lifecycle`、`logger`、`provide`、`services`）与别的服务走同一套容器、描述符与必需、可选规则，由根激活独占登记；它们按调用方的身份认出是哪次激活：`lifecycle`、`provide` 交出只属于那次激活的一份，`logger` 交出那条插件登记的日志器（登记时派生，各次激活共用同一个；根拿到的是 `app.logger`），`services` 各方共用一份。内核不认识配置：各实例的配置由内核之上的 `App` 记着，以同样由根激活独占登记的服务 `config` 发给插件。
 - **句柄转发什么**：业务句柄（`use` 与 `list()` 条目的 `use`）是描述符 `bind` 的返回值，`bind` 定义的成员按它的契约行事。描述符不给 `bind` 时它是转发句柄：只转发属性读取与调用；`then`、symbol 键、`toJSON` 不转发，在句柄上写属性落不到服务实现上（其余边界见 [句柄的边界](../core/context.md#句柄的边界)）。已经开始的一次调用在原来那一家上完成。
 - **`follow` 交出的句柄**：钉在挂上的那一个条目上，直到这次挂载的清理落定：这期间那个条目撤回了，句柄也照常转发，清理里还能经句柄把东西交还给原来那一家；清理落定之后的访问抛不可用错误。
 - **退订**：`provide.use` 交回的退订函数同步、幂等，只撤回自己那一条。
@@ -80,7 +80,7 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 - **发布的选项**：`entryId` 给条目指定逻辑身份（偏好与 `list()` 条目的 `id` 认它）；`exclusive` 是独占；`priority` 是优先级。
 - **资源口**：`identity` 是这次激活的身份，提供者据它认出调用方、把登记归到这次激活；`seat` 是这次激活的登记位次（根是空串，插件是它的实例 id）。
 - **描述符**：`defineService` 与 `optional()` 造出即冻结。插件定义的 `uses` 只收它们造出来的对象：手写的同形对象、展开出来的副本、另一份内核副本造的，在定义校验处（`definePlugin` 与登记）都不收。`provide.use` 的第一个参数没有服务名时抛错。
-- **管理面**：`getStatus` / `getPlugin` 交出的是那一刻的浅快照：`getPlugin` 的 `config` 是当前配置的一份拷贝，`definition` 是这条插件登记的定义对象（登记时交的，`reload` 换过就是换上的那一个；字段在交来时已取定）。`register` 与 `reload` 的配置入参被拷贝。
+- **管理面**：`getStatus` / `getPlugin` 交出的是那一刻的浅快照：`definition` 是这条插件登记的定义对象（登记时交的，`reload` 换过就是换上的那一个；字段在交来时已取定）。
 
 **事件、钩子与贡献点不是内核原语**：它们是普通服务，契约在 `@aalis/api-events` / `@aalis/api-hooks` / `@aalis/api-contributions`，默认提供者是 `@aalis/plugin-events` / `@aalis/plugin-hooks` / `@aalis/plugin-contributions`（非独占）。登记经描述符的 `registrar`，归属与撤回遵守规则 1、3、12；各自的行为约定随契约包，见 [api-events](../api/api-events.md)、[api-hooks](../api/api-hooks.md)、[api-contributions](../api/api-contributions.md)。
 
@@ -127,7 +127,7 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 
 | 层 | 成员 | 承诺 |
 |---|---|---|
-| stable | `definePlugin` / `defineService` / `optional`、选择层 `ServiceSelection` 的 `list()` / `use` / `present` / `follow()` / `watch()` 与条目 `ProviderEntry`、业务句柄的转发语义、基础服务描述符（`logger` / `config` / `lifecycle` / `provide` / `services`）、宿主描述符（`pluginsService`）、`App.bind` / `App.plugins` / `App.stop` / `App.stopping` / `App.logger` 与 `AppOptions` 的全部成员：宿主注入件 `logger`（接口即清单）、`PluginManagerService` 接口的全部成员（接口即清单，不在此另抄一份）、core 自己的失败所带 `code` 的取值与各自的数据属性（`CoreFailureCode`：`exclusive-conflict` 带 `service`，`service-unavailable` 带 `service` 与 `provider`） | 1.x 内不破坏 |
+| stable | `definePlugin` / `defineService` / `optional`、选择层 `ServiceSelection` 的 `list()` / `use` / `present` / `follow()` / `watch()` 与条目 `ProviderEntry`、业务句柄的转发语义、基础服务描述符（`logger` / `lifecycle` / `provide` / `services`）、`App` 登记的配置描述符 `config`、宿主描述符（`pluginsService`）、`App.bind` / `App.plugins` / `App.stop` / `App.stopping` / `App.logger` 与 `AppOptions` 的全部成员：宿主注入件 `logger`（接口即清单）、`PluginManagerService` 接口的全部成员（接口即清单，不在此另抄一份）、core 自己的失败所带 `code` 的取值与各自的数据属性（`CoreFailureCode`：`exclusive-conflict` 带 `service`，`service-unavailable` 带 `service` 与 `provider`） | 1.x 内不破坏 |
 | internal | `@internal` 标注成员、私有方法、激活记录类、注册表类 `ServiceContainer` 与 `PluginManager` 类、`DisposableChain` 等未从包根导出者 | 无承诺 |
 
 ## 七、版本号语义
@@ -141,8 +141,8 @@ core 源码按职责分目录；各条里的「依赖」「引用」写的是允
 
 - **资源内核** `kernel/`（`disposable-chain.ts`）：清理链、逆序排空、错误隔离与上报；链取走后才登记的清理交给使用方。只引用本层，不认识服务、配置或激活记录。
 - **协作原语** `primitives/`（services）：服务注册表及登记元数据。依赖 kernel 与基础词汇，不认识激活记录、Logger 或 Config。
-- **基础设施** `infrastructure/`（resources、config-values、logger）：一次激活的资源记录与关闭过程（撤回、清理两条链，初始化等待，取消信号，进行中工作的记录）、配置值的拷贝、日志接口 `Logger` 与推迟转交的包装。依赖 kernel、primitives 与基础词汇，不负责服务装配和插件调度。
-- **服务装配** `composition/`：`descriptors` 保存服务描述符、类型推导与依赖提取；`binding` 保存选择层、活句柄、资源口、不可用错误与 `follow` / `watch` / `registrar`；`core-services` 定义内置五项的描述符与提供者；其余包含 runtime 接线与 plugin-definition。依赖基础设施、原语、kernel 与基础词汇，不 import 编排层。
+- **基础设施** `infrastructure/`（resources、logger）：一次激活的资源记录与关闭过程（撤回、清理两条链，初始化等待，取消信号，进行中工作的记录）、日志接口 `Logger` 与推迟转交的包装。依赖 kernel、primitives 与基础词汇，不负责服务装配和插件调度。
+- **服务装配** `composition/`：`descriptors` 保存服务描述符、类型推导与依赖提取；`binding` 保存选择层、活句柄、资源口、不可用错误与 `follow` / `watch` / `registrar`；`core-services` 定义内置四项的描述符与提供者；其余包含 runtime 接线与 plugin-definition。依赖基础设施、原语、kernel 与基础词汇，不 import 编排层。
 - **插件编排** `orchestration/`（app、activation、activation-host、closing、plugin、plugin-activation、host-services）：创建激活、经根激活登记内置服务、启动、调度、关闭的先后，以及管理服务描述符。最上层，其下各层与 `types/` 的文件都可引用。
 
 src 根只留 `index.ts`。`types/` 按种类存放词汇；`types/app.ts`、`types/plugin.ts` 是编排层的词汇：下层不得引用这两份。基础词汇文件只相互引用。
@@ -156,9 +156,9 @@ src 根只留 `index.ts`。`types/` 按种类存放词汇；`types/app.ts`、`ty
 诊断与错误的写法（文字规矩，没有自动检查——用正则检查的话，变异测试证明它会被折行的调用与含引号的英文绕过）：错误对象一律作 logger 的附加参数
 （`logger.error('xxx 失败:', err)`），不内插进消息——内插只剩 message，丢掉 stack 与 cause 链；日志行编码与转义由宿主负责。
 
-外来代码（插件定义与配置里的 getter、Proxy 陷阱，宿主日志器，监听器与回调）不在判定与写入之间执行：要么在判定之前
-执行完（登记时取定定义字段、拷好配置、派生好子日志器，再查重与写入；改配置时先拷好新配置，再判定与写入；`provide` 先读完选项，再判定与写入）；要么在状态写完之后才执行（插件管理器的日志晚一个微任务交给宿主、`provide` 的日志在写入并通知之后才记、
-每次激活的配置在挂上激活记录之后才拷、定下要关时记完谁等谁之后才发取消信号、停机时根激活先被定下要关再记「正在停止...」）。
+外来代码（插件定义里的 getter、Proxy 陷阱，宿主日志器，监听器与回调）不在判定与写入之间执行：要么在判定之前
+执行完（登记时取定定义字段、派生好子日志器，再查重与写入；换定义时先取定新定义的字段，再判定与写入；`provide` 先读完选项，再判定与写入）；要么在状态写完之后才执行（插件管理器的日志晚一个微任务交给宿主、`provide` 的日志在写入并通知之后才记、
+定下要关时记完谁等谁之后才发取消信号、停机时根激活先被定下要关再记「正在停止...」）。
 
 不拆 kernel 包：包是发布单位不是模块化单位；维持可拆的依赖方向，出现不依赖 core 的真实使用者时再议。资源内核不从包根导出。一次激活自己的关闭顺序是断开取消信号 → 切断对外登记 → 等初始化落定、等切断之后的交接（afterCut）→ 撤回链 → 清理链 → afterCleanup，撤回、清理两段结束前各等本激活还没落定的工作；它什么时候开始由编排层定（`orchestration/closing.ts`），资源内核不解释依赖。清理链取走之后才登记的清理就地执行（它握着资源，不能忽略）；每个 Resources 至多跟踪一次初始化、至多关一次（调用方保证）。
 

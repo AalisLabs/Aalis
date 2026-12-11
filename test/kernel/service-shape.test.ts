@@ -2,7 +2,6 @@ import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  config,
   definePlugin,
   defineService,
   Kernel,
@@ -16,7 +15,7 @@ import {
   type Services,
   services,
 } from '../../packages/kernel/src/index.js';
-import { activationOf, createInspectableApp } from '../helpers/inspectable-app.js';
+import { activationOf, createInspectableKernel } from '../helpers/inspectable-kernel.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
@@ -94,7 +93,6 @@ describe('两层形状（接口约定「声明与装配」、接口约定「基�
     const caps = world().app.bind({
       lifecycle,
       logger,
-      config,
       provide,
       services,
       pluginsService,
@@ -222,7 +220,7 @@ describe('选择层', () => {
   });
 
   it('已撤回的条目在下一次 list() 时作废：它的 bind 经资源口建的归属表随即退订，不留到本激活关闭', async () => {
-    const app = createInspectableApp({ logger: silentLogger() });
+    const app = createInspectableKernel({ logger: silentLogger() });
     apps.push(app);
     const host = app.bind({ provide });
     let bound = 0;
@@ -625,24 +623,20 @@ describe('缺席与初始化重试', () => {
 });
 
 describe('内置项同样两层', () => {
-  it('logger 与 config 的业务句柄在本次激活拆卸后照常可用，不抛错', async () => {
+  it('logger 的业务句柄在本次激活拆卸后照常可用，不抛错', async () => {
     const { app } = world();
-    let caps!: { logger: ServiceSelection<Logger>; config: ServiceSelection<Readonly<Record<string, unknown>>> };
+    let caps!: { logger: ServiceSelection<Logger> };
     await app.plugins.register(
       definePlugin({
         name: 'late',
-        uses: { logger, config, lifecycle },
+        uses: { logger, lifecycle },
         apply: c => {
           caps = c;
         },
       }),
-      {
-        k: 1,
-      },
     );
     await app.plugins.unload('late');
     expect(() => caps.logger.use.info('拆卸之后')).not.toThrow();
-    expect(caps.config.use).toEqual({ k: 1 });
     expect(caps.logger.list().map(p => [p.id, p.selected])).toEqual([['root', true]]);
   });
 });

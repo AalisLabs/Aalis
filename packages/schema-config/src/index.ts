@@ -1149,8 +1149,6 @@ export function parseInstanceId(instanceId: string): { moduleName: string; suffi
   };
 }
 
-// 下面几个拷贝函数逐层拷的规则与 packages/kernel/src/infrastructure/config-values.ts 一致，只多滤危险键这一道
-// （本包不能 import core 的运行时）。防漂移：test/architecture/config-copy-parity.test.ts
 function isPlainConfigObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const proto = Object.getPrototypeOf(value);
@@ -1187,6 +1185,14 @@ function cloneConfigValue(value: unknown, path: Set<object> = new Set()): unknow
 /** 总是新建纯对象：入参是类实例时取它的自有可枚举键；null、undefined 抛错 */
 export function cloneConfigObject(obj: Record<string, unknown>): Record<string, unknown> {
   return cloneEntries(obj, new Set([obj]));
+}
+
+/** 收下一份配置：只收纯对象，null、数组、原始值与类实例抛错（不转换成别的形状、也不当空配置），再拷成自己的一份 */
+export function ownConfigObject(value: unknown): Record<string, unknown> {
+  if (!isPlainConfigObject(value)) {
+    throw new Error('A config must be a plain object: not null, an array, a primitive or a class instance');
+  }
+  return cloneConfigObject(value);
 }
 
 // PluginMeta.configSchema 由本包经 declaration merging 挂上。

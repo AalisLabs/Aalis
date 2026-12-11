@@ -40,7 +40,7 @@ describe('返回值的形状（规则 15、16）', () => {
 describe('register 的返回值', () => {
   it('注册为 disabled 态也是登记（true）（规则 15、17）', async () => {
     const app = new Kernel({ logger: silentLogger() });
-    expect(await app.plugins.register(plugin('p'), undefined, undefined, { disabled: true })).toBe(true);
+    expect(await app.plugins.register(plugin('p'), undefined, { disabled: true })).toBe(true);
     expect(app.plugins.getPlugin('p')?.state).toBe('disabled');
     await app.stop();
   });
@@ -53,8 +53,8 @@ describe('register 的返回值', () => {
 
     expect(app.plugins.register(plugin('root'))).toBe(false);
     expect(app.plugins.register(plugin(''))).toBe(false);
-    expect(app.plugins.register(plugin('p'), {}, 'root')).toBe(false);
-    expect(app.plugins.register(plugin('p'), {}, '')).toBe(false);
+    expect(app.plugins.register(plugin('p'), 'root')).toBe(false);
+    expect(app.plugins.register(plugin('p'), '')).toBe(false);
     expect(app.plugins.getStatus()).toEqual([]);
 
     await macrotask(); // 管理器的日志推迟一个微任务交给宿主
@@ -71,7 +71,7 @@ describe('register 的返回值', () => {
     const app = silentApp();
     expect(await app.plugins.register(plugin('a:b'))).toBe(true);
     expect(await app.plugins.register(plugin('constructor'))).toBe(true);
-    expect(await app.plugins.register(plugin('p'), {}, '__proto__')).toBe(true);
+    expect(await app.plugins.register(plugin('p'), '__proto__')).toBe(true);
     expect(app.plugins.getStatus().map(s => [s.instanceId, s.name, s.state])).toEqual([
       ['a:b', 'a:b', 'active'],
       ['constructor', 'constructor', 'active'],
@@ -109,19 +109,16 @@ describe('register 被拒时的日志级别', () => {
     const lines: string[] = [];
     hub.onEntry(e => lines.push(`${e.level}:${e.message}`));
     const app = new Kernel({ logger: new DefaultLogger('app', 'debug', hub) });
-    const cyclic: Record<string, unknown> = {};
-    cyclic.self = cyclic;
     expect(await app.plugins.register(plugin('p'))).toBe(true);
 
     expect(app.plugins.register({ name: 'no-apply' } as PluginDefinition), '定义校验失败').toBe(false);
-    expect(app.plugins.register(plugin('c'), cyclic), '配置无法拷贝').toBe(false);
     expect(app.plugins.register(plugin('p')), '重名').toBe(false);
     const stopping = app.stop();
     expect(app.plugins.register(plugin('late')), '停机中').toBe(false);
     await stopping;
 
     const refusals = lines.filter(l => /拒绝注册|已被占用|停机态/.test(l)).map(l => l.split(':')[0]);
-    expect(refusals).toEqual(['error', 'error', 'warn', 'debug']);
+    expect(refusals).toEqual(['error', 'warn', 'debug']);
   });
 });
 
@@ -172,14 +169,15 @@ describe('enable / disable / reload 的 false 分支与停用着的登记', () =
     await app.stop();
   });
 
-  it('停机进行中：disabled 态的 reload 同样为 false，不换配置（规则 16、17）', async () => {
+  it('停机进行中：disabled 态的 reload 同样为 false，不换定义（规则 16、17）', async () => {
     const app = silentApp();
-    await app.plugins.register(plugin('p'), { v: 1 }, undefined, { disabled: true });
+    const original = plugin('p');
+    await app.plugins.register(original, undefined, { disabled: true });
     const stopping = app.stop();
-    const reloaded = await app.plugins.reload('p', { config: { v: 2 } });
+    const reloaded = await app.plugins.reload('p', { definition: plugin('p') });
     await stopping;
     expect(reloaded).toBe(false);
-    expect(app.plugins.getPlugin('p')).toMatchObject({ state: 'disabled', config: { v: 1 } });
+    expect(app.plugins.getPlugin('p')).toMatchObject({ state: 'disabled', definition: original });
   });
 
   it('disable 清掉上一次激活失败的 failure（规则 17）', async () => {
@@ -230,32 +228,26 @@ describe('enable / disable / reload 的 false 分支与停用着的登记', () =
 });
 
 describe('拒收日志的错误', () => {
-  it('定义校验失败、配置无法拷贝、新配置无法拷贝：抛出的错误作日志的附加参数，不拼进消息', async () => {
+  it('定义校验失败、新定义校验失败：抛出的错误作日志的附加参数，不拼进消息', async () => {
     const calls: Array<{ message: string; args: unknown[] }> = [];
     const record = (message: string, ...args: unknown[]) => void calls.push({ message, args });
     const logger = { debug: record, info: record, warn: record, error: record, child: () => logger };
     const app = new Kernel({ logger });
     const definitionError = new Error('uses 读取失败');
-    const configError = new Error('配置读取失败');
-    const throwing = (error: Error) => ({
-      get bad(): never {
-        throw error;
-      },
-    });
-    const odd = {
-      name: 'odd',
-      get uses(): never {
-        throw definitionError;
-      },
-      apply() {},
-    } as unknown as PluginDefinition;
-    expect(app.plugins.register(odd)).toBe(false);
-    expect(app.plugins.register(plugin('cfg'), throwing(configError))).toBe(false);
+    const updateError = new Error('新定义的 uses 读取失败');
+    const odd = (error: Error) =>
+      ({
+        name: 'odd',
+        get uses(): never {
+          throw error;
+        },
+        apply() {},
+      }) as unknown as PluginDefinition;
+    expect(app.plugins.register(odd(definitionError))).toBe(false);
     expect(await app.plugins.register(plugin('live'))).toBe(true);
-    const updateError = new Error('新配置读取失败');
-    expect(app.plugins.reload('live', { config: throwing(updateError) })).toBe(false);
+    expect(app.plugins.reload('live', { definition: odd(updateError) })).toBe(false);
     await macrotask(); // 管理器的日志推迟一个微任务交给宿主
-    for (const error of [definitionError, configError, updateError]) {
+    for (const error of [definitionError, updateError]) {
       const call = calls.find(c => c.args.includes(error));
       expect(call, error.message).toBeDefined();
       expect(call?.message).not.toContain(error.message);

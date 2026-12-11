@@ -12,7 +12,7 @@ import {
 import { ServiceContainer } from '../../packages/kernel/src/primitives/services.js';
 import { closeActivations, createActivationFixture, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
-import { activationHost, createInspectableApp } from '../helpers/inspectable-app.js';
+import { activationHost, createInspectableKernel } from '../helpers/inspectable-kernel.js';
 
 const OWNER = Symbol('owner');
 
@@ -33,7 +33,7 @@ function world() {
     error: (...a: unknown[]) => void warnings.push(a.map(String).join(' ')),
     child: () => logger,
   };
-  const app = createInspectableApp({ logger });
+  const app = createInspectableKernel({ logger });
   apps.push(app);
   return { app, warnings, host: app.bind({ provide }).provide };
 }

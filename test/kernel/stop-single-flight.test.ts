@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  config,
   definePlugin,
   defineService,
   Kernel,
@@ -216,7 +215,7 @@ describe('Kernel.stop() 只停一次，与刚开始停机的那段时间', () =>
     expect(lines.filter(line => line === 'info:正在停止...')).toHaveLength(1);
   });
 
-  it('「正在停止...」的日志回调里发起的五个管理动作（reload 带与不带配置各一次）都被拒，条目照常随停机关闭（规则 16、17）', async () => {
+  it('「正在停止...」的日志回调里发起的五个管理动作（reload 带与不带新定义各一次）都被拒，条目照常随停机关闭（规则 16、17）', async () => {
     const { logger } = capturingLogger();
     let app: Kernel;
     const applied: string[] = [];
@@ -225,7 +224,7 @@ describe('Kernel.stop() 只停一次，与刚开始停机的那段时间', () =>
     logger.info = message => {
       if (message !== '正在停止...') return;
       asked.reload = app.plugins.reload('b');
-      asked.reconfigure = app.plugins.reload('c', { config: { n: 1 } });
+      asked.redefine = app.plugins.reload('c', { definition: plain('c') });
       asked.enable = app.plugins.enable('off');
       asked.disable = app.plugins.disable('d');
       asked.unload = app.plugins.unload('u');
@@ -233,15 +232,11 @@ describe('Kernel.stop() 只停一次，与刚开始停机的那段时间', () =>
     };
     app = new Kernel({ logger });
     apps.push(app);
-    const configurable = definePlugin({
-      name: 'c',
-      uses: { config },
-      apply: () => void applied.push('c'),
-    });
+    const original = plain('c');
     await Promise.all([
       app.plugins.register(plain('b')),
-      app.plugins.register(configurable, { n: 0 }),
-      app.plugins.register(plain('off'), undefined, undefined, { disabled: true }),
+      app.plugins.register(original),
+      app.plugins.register(plain('off'), undefined, { disabled: true }),
       app.plugins.register(plain('d')),
       app.plugins.register(plain('u')),
     ]);
@@ -251,7 +246,7 @@ describe('Kernel.stop() 只停一次，与刚开始停机的那段时间', () =>
     for (const [action, result] of Object.entries(asked)) answered[action] = await result;
     expect(answered).toEqual({
       reload: false,
-      reconfigure: false,
+      redefine: false,
       enable: false,
       disable: false,
       unload: false,
@@ -273,7 +268,7 @@ describe('Kernel.stop() 只停一次，与刚开始停机的那段时间', () =>
       u: 'disposed',
       late: undefined,
     });
-    expect(app.plugins.getPlugin('c')?.config).toEqual({ n: 0 });
+    expect(app.plugins.getPlugin('c')?.definition).toBe(original);
     expect([...applied].sort()).toEqual(['b', 'c', 'd', 'u']);
   });
 
@@ -291,7 +286,7 @@ describe('Kernel.stop() 只停一次，与刚开始停机的那段时间', () =>
     await app.plugins.register(
       definePlugin({
         name: 'store',
-        uses: { config, lifecycle },
+        uses: { lifecycle },
         apply({ lifecycle: lc }) {
           lc.use.onDispose(() => {});
         },
@@ -299,7 +294,7 @@ describe('Kernel.stop() 只停一次，与刚开始停机的那段时间', () =>
     );
     expect(app.plugins.getPlugin('store')?.state).toBe('active');
 
-    const reloadP = Promise.resolve().then(() => app.plugins.reload('store', { config: { n: 1 } }));
+    const reloadP = Promise.resolve().then(() => app.plugins.reload('store'));
     const stopP = app.stop();
     const reloaded = await reloadP;
     await stopP;

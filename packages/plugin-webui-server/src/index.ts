@@ -68,7 +68,7 @@ import type { OutgoingMessage } from '@aalis/schema-message';
 import express from 'express';
 import { type WebSocket, WebSocketServer } from 'ws';
 import { ADMIN_PATH, createAdminChannel } from './admin-channel.js';
-import { blockedStatus, createAttention } from './attention.js';
+import { blockedStatus, createAttention, runtimeConfigOf } from './attention.js';
 import { createAuthSystem, openBrowser } from './auth.js';
 import { collectLocalPackageDeps, type DiscoveryEnv, discoverClients, pickFreshClients } from './client-discovery.js';
 import { CLIENT_SWITCH_SCRIPT, clientSwitchTexts, renderClientSwitchPage } from './client-switch-page.js';
@@ -686,6 +686,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
             bySeat: servicesBySeat(services.use),
             source: caps.source,
             doc: caps.hostConfig.present ? caps.hostConfig.use : undefined,
+            runtimeConfig: runtimeConfigOf(services.use),
           })
         : [];
     },
