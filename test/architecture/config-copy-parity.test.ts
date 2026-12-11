@@ -127,6 +127,17 @@ describe('core / schema-config 配置拷贝规则对齐', () => {
     }
   });
 
+  it('值为 undefined 的键两边都照拷；改过原型的数组不算纯对象，两边都按引用透传', () => {
+    const odd: unknown = Object.setPrototypeOf([1], Object.prototype);
+    for (const clone of [cloneFromCore, cloneFromSchema]) {
+      const out = clone({ gap: undefined, nested: { gap: undefined }, list: [undefined], odd });
+      expect(Object.keys(out)).toEqual(['gap', 'nested', 'list', 'odd']);
+      expect(Object.keys(out.nested as object)).toEqual(['gap']);
+      expect(out.list).toEqual([undefined]);
+      expect(out.odd).toBe(odd);
+    }
+  });
+
   it('原型为 null 的对象两边都按纯对象逐层拷，拷出来的是普通对象', () => {
     const inner = Object.assign(Object.create(null), { b: 2 });
     const bare = Object.assign(Object.create(null), { a: 1, inner });

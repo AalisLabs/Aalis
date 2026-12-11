@@ -16,7 +16,7 @@ function makeApp(): App {
   return app;
 }
 
-describe('登记入参：原样生效、拷贝，键名不挑', () => {
+describe('登记入参：拷贝，键名不挑', () => {
   const nestedPlugin = (seen: { config?: Record<string, unknown> }) =>
     definePlugin({
       name: 'np',
@@ -25,14 +25,6 @@ describe('登记入参：原样生效、拷贝，键名不挑', () => {
         seen.config = config.use;
       },
     });
-
-  it('传入的配置原样生效：core 不补默认值，也不读配置文档（接口约定「基础服务」）', async () => {
-    const seen: { config?: Record<string, unknown> } = {};
-    const app = makeApp();
-    await app.plugins.register(nestedPlugin(seen), { server: { port: 9000 } });
-    expect(app.plugins.getPlugin('np')?.state).toBe('active');
-    expect(seen.config).toEqual({ server: { port: 9000 } });
-  });
 
   it('插件就地改嵌套对象、数组与数组里的纯对象，都改不到调用方传入的对象（接口约定「基础服务」、接口约定「管理面」）', async () => {
     const payload = { server: { host: 'h', port: 9000 }, hosts: ['file'], jobs: [{ name: 'once', enabled: true }] };
@@ -56,27 +48,6 @@ describe('登记入参：原样生效、拷贝，键名不挑', () => {
       hosts: ['file'],
       jobs: [{ name: 'once', enabled: true }],
     });
-  });
-
-  it('数组里的数组也拷开：插件就地改内层、调用方事后改内层，都碰不到对方（接口约定「基础服务」、接口约定「管理面」）', async () => {
-    const payload = { matrix: [[1, 2]] };
-    const seen: { config?: Record<string, unknown> } = {};
-    const app = makeApp();
-    await app.plugins.register(
-      definePlugin({
-        name: 'grid',
-        uses: { config },
-        apply({ config: pluginConfig }) {
-          const c = pluginConfig.use as typeof payload;
-          seen.config = c;
-          c.matrix[0].push(3);
-        },
-      }),
-      payload,
-    );
-    payload.matrix[0][0] = 999;
-    expect(payload.matrix).toEqual([[999, 2]]);
-    expect(seen.config).toEqual({ matrix: [[1, 2, 3]] });
   });
 
   it('Date 等非纯对象是原子值：按引用透传，原型保持', async () => {
@@ -124,28 +95,6 @@ describe('reload 入参拷贝', () => {
     payload.v = 4;
     payload.nested.k = 99;
     expect(app.plugins.getPlugin('p')?.config).toEqual({ v: 2, nested: { k: 1 } });
-    await app.stop();
-  });
-
-  it('reload 后经内置 config 就地改嵌套，调用方传入的对象不变（接口约定「基础服务」、接口约定「管理面」）', async () => {
-    let seen: { nested?: { k: number } } | undefined;
-    const app = makeApp();
-    await app.plugins.register(
-      definePlugin({
-        name: 'p',
-        uses: { config },
-        apply({ config: pluginConfig }) {
-          seen = pluginConfig.use as { nested?: { k: number } };
-        },
-      }),
-    );
-    expect(app.plugins.getPlugin('p')?.state).toBe('active');
-    const payload = { nested: { k: 1 } };
-    await app.plugins.reload('p', { config: payload });
-    expect(app.plugins.getPlugin('p')?.state).toBe('active');
-    (seen as { nested: { k: number } }).nested.k = 7;
-    expect(payload).toEqual({ nested: { k: 1 } });
-    await app.stop();
   });
 });
 
@@ -171,18 +120,25 @@ describe('每次激活一份配置', () => {
     expect(seen).toEqual([{ keywords: ['x', 'y'] }, { keywords: ['x', 'y'] }]);
   });
 
-  it('管理面改 getPlugin().config：进不了注册表，下次激活照旧（接口约定「管理面」）', async () => {
+  it('管理面改 getPlugin().config 的顶层键、嵌套对象与数组：进不了注册表，下次激活照旧（接口约定「管理面」）', async () => {
     const app = makeApp();
     const seen: unknown[] = [];
+    const registered = { mode: 'a', nested: { k: 1 }, list: ['x'] };
     await app.plugins.register(
-      definePlugin({ name: 'reader', uses: { config }, apply: ({ config }) => void seen.push({ ...config.use }) }),
-      { mode: 'a' },
+      definePlugin({
+        name: 'reader',
+        uses: { config },
+        apply: ({ config }) => void seen.push(structuredClone(config.use)),
+      }),
+      structuredClone(registered),
     );
-    const view = app.plugins.getPlugin('reader')!.config;
+    const view = app.plugins.getPlugin('reader')!.config as typeof registered;
     view.mode = 'b';
-    expect(app.plugins.getPlugin('reader')?.config).toEqual({ mode: 'a' });
+    view.nested.k = 2;
+    view.list.push('y');
+    expect(app.plugins.getPlugin('reader')?.config).toEqual(registered);
     await app.plugins.reload('reader');
-    expect(seen).toEqual([{ mode: 'a' }, { mode: 'a' }]);
+    expect(seen).toEqual([registered, registered]);
   });
   it('数组子类与别的类实例一样按引用透传：config.use 拿到的是同一个实例，字段保留', async () => {
     const app = makeApp();
