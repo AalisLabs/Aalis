@@ -219,6 +219,35 @@ describe('右侧面板与会话头', () => {
     expect(within(panel().getByRole('region', { name: '跨会话历史 · two' })).getByText('<第二个实例>')).toBeTruthy();
   });
 
+  it('设置：常用的几行里名字相同的，名字旁写声明它的插件实例；名字不撞的不写', async () => {
+    const audience = (plugin: string, effective: string) =>
+      row('audience', {
+        field: {
+          type: 'select',
+          label: '生效范围',
+          options: [
+            { label: '多方房间', value: 'multiParty' },
+            { label: '全部房间', value: 'all' },
+          ],
+        },
+        plugin,
+        prominence: 'common',
+        effective,
+        source: 'global',
+      });
+    const rows = [...ROWS, audience('@aalis/plugin-a', 'multiParty'), audience('@aalis/plugin-c:two', 'all')];
+    app = await renderApp('/s/s1/settings', { ...subscribe(), 'session/config/get': () => ({ items: rows }) }, PLUGINS);
+    await panel().findByRole('group', { name: '人设' });
+    await vi.waitFor(() =>
+      expect(
+        panel()
+          .getAllByRole('group', { name: '生效范围' })
+          .map(group => group.querySelector('.setting-row-plugin')?.textContent),
+      ).toEqual(['对话代理', '跨会话历史 · two']),
+    );
+    expect(settingRow('人设').queryByText('对话代理')).toBeNull();
+  });
+
   it('设置没取到：写明原因，可以重试，「查看日志」链到提供会话协议的实例的日志', async () => {
     let fail = true;
     app = await renderApp(

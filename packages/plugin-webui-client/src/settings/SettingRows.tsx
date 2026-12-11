@@ -7,7 +7,8 @@ import { authorDefault, dependencyOf, type Row, unsetOf } from './field';
 import { SettingRow } from './SettingRow';
 
 // 会话设置的一组行，会话的「设置」标签、设置的「会话默认」与房间的「场所设置」共用：composer 与 common 在前，advanced 收进默认
-// 折叠的「高级」，按声明它的插件实例分组；会话之上一层的行（会话默认、场所设置）在 composer 与 common 的每行名字旁也写插件实例。
+// 折叠的「高级」，按声明它的插件实例分组；会话之上一层的行（会话默认、场所设置）在 composer 与 common 的每行名字旁也写插件实例，
+// 会话的行只在 composer 与 common 里名字相同的几行旁写。
 // 插件实例都写插件显示名（后缀实例写「显示名 · 实例名」）。每行写生效值；生效值出自写入的
 // 这一层的行有恢复按钮（全局层叫「恢复默认」，值已等于作者默认的不出；其余层「恢复继承」），其余写来源（称呼由调用方按层表
 // 给）。全局层自己的各行（设置的「会话默认」选了全局）写作者默认：等于默认标「默认」，不等写「默认：<值>」与「恢复默认」；
@@ -73,6 +74,9 @@ export function SettingRows({ rows, layer, own = false, labelPlugins, originOf, 
     );
   };
   const advanced = rows.filter(row => row.prominence === 'advanced');
+  const shown = rows.filter(row => row.prominence !== 'advanced');
+  /** 不止一行用的名字：几个插件各自声明了同名的字段，名字旁不写插件实例就分不出 */
+  const shared = new Set(shown.map(row => row.field.label).filter((label, i, labels) => labels.indexOf(label) !== i));
   const groups = new Map<string, Row[]>();
   for (const row of advanced) groups.set(row.plugin, [...(groups.get(row.plugin) ?? []), row]);
   const pluginLabel = (plugin: string) => {
@@ -81,9 +85,7 @@ export function SettingRows({ rows, layer, own = false, labelPlugins, originOf, 
   };
   return (
     <>
-      {rows
-        .filter(row => row.prominence !== 'advanced')
-        .map(row => line(row, labelPlugins ? pluginLabel(row.plugin) : undefined))}
+      {shown.map(row => line(row, labelPlugins || shared.has(row.field.label) ? pluginLabel(row.plugin) : undefined))}
       {advanced.length > 0 && (
         <div className="settings-advanced">
           <Disclosure expanded={advancedOpen} onToggle={() => setAdvancedOpen(!advancedOpen)}>
