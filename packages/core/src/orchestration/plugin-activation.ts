@@ -87,7 +87,7 @@ export async function activatePlugin(entry: PluginRecord, deps: ActivationDeps):
     activation.config = cloneConfigObject(entry.config);
     // 按取定的 uses 装配。拷配置的陷阱里已被定下要关的不装配，装配函数里已被定下要关的不调 apply，都由下方让位
     const caps = activation.resources.disposed ? undefined : host.bind(activation, spec.uses);
-    if (caps && !activation.resources.disposed) {
+    if (!activation.resources.disposed) {
       // this 仍是定义对象。交回的值接成内核自己的 Promise（见 adopt），交给资源记录再 await：关闭要等 apply 落定才清理
       // （见 Resources.trackInitialization）
       const applying = adopt(Reflect.apply(spec.apply, definition, [caps]));
