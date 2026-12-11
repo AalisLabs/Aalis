@@ -139,8 +139,9 @@ export interface SecretStoreInit {
 }
 
 /**
- * 写进文档的值（set 与 setPluginConfig 共用）：整份深复制，调用方之后改入参写不穿文档，函数这类复制不了的值在这里就抛给
- * 写入方；再按配置拷贝规则滤掉落到原型链的键，外来对象（WebUI 请求体、工具参数）里 JSON 解出的 __proto__ 等不进文档
+ * 外来的值进文档与运行态之前过的一道（set、setPluginConfig 与 applyPluginConfig 收下的提交共用）：整份深复制，调用方之后改
+ * 入参写不穿，函数这类复制不了的值在这里就抛给写入方；再按配置拷贝规则滤掉落到原型链的键，外来对象（WebUI 请求体、
+ * 工具参数）里 JSON 解出的 __proto__ 等不进文档，也不进交给 core 的配置
  */
 function intoDocument<T>(value: T): T {
   return cloneConfigObject({ value: structuredClone(value) }).value as T;
@@ -351,6 +352,7 @@ export function createConfigStore(
       if (configWatch) unwatchFns.push(configWatch);
       const secretsWatch = secrets?.provider?.watch?.(next => {
         const previous = config;
+        // 同主配置先算完再换：拷贝拒收时在这里抛出，这之前什么都没动，文件层据此搁置这次变更
         values = secretMap(next);
         if (secretsRefused) {
           // 拒写之后的这次变更按文件核对，同主配置拒写：没写成的密钥作废，与它们一起改的文档退回配置文件上那一份。
@@ -430,11 +432,13 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
     const definition = entry?.definition ?? definitionOf(app, instanceId);
     if (!definition) throw new TextError(t('noDefinition', { instance: instanceId }));
     const schema = definition.configSchema;
+    // 提交的配置先照写文档的口径过一遍（intoDocument）：运行态与文档由同一份得出，__proto__ 这类键两边都没有，
+    // 复制不了的值在动运行态之前抛给调用方。
     // 顶层为 null 的键是清空：有默认值的原地换成默认值，没有的删掉，键序不变（与 parseConfig 把 null 当缺失一致）。
-    // 之后按宿主政策补默认、裁剪，与配置同步同一份（normalizePluginConfig）。fromEntries 建自有键，__proto__ 这类键不碰原型
+    // 之后按宿主政策补默认、裁剪，与配置同步同一份（normalizePluginConfig）
     const defaults = defaultsFrom(schema);
     const cleared = Object.fromEntries(
-      Object.entries(submitted).flatMap(([key, value]): Array<[string, unknown]> => {
+      Object.entries(intoDocument(submitted)).flatMap(([key, value]): Array<[string, unknown]> => {
         if (value !== null) return [[key, value]];
         return Object.hasOwn(defaults, key) ? [[key, defaults[key]]] : [];
       }),
@@ -650,9 +654,9 @@ function preferencesIn(doc: Readonly<ConfigDocument>, scope?: PreferenceScope): 
   return byPlugin && Object.hasOwn(byPlugin, scope.for) ? byPlugin[scope.for] : undefined;
 }
 
-/** 密钥文件的键值：危险键不收 */
+/** 密钥文件的键值，与读配置文档同一个口径：键名与值里各层的危险键都不收，成环的值抛错 */
 function secretMap(input: Record<string, unknown>): Map<string, unknown> {
-  return new Map(Object.entries(input).filter(([key]) => !isUnsafeConfigKey(key)));
+  return new Map(Object.entries(cloneConfigObject(input)));
 }
 
 /** 本插件偏好：插件实例 id → 服务偏好，危险键不收，空段不留 */

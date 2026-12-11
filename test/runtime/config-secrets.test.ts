@@ -962,6 +962,21 @@ describe('登记、同步与热重载', () => {
     expect(() => createConfigStore({}, undefined, { values: {} })).not.toThrow();
   });
 
+  it('成环的密钥值同成环的配置文档：组装时拒收；外部变更读入时抛给文件层，存着的值不动', () => {
+    const looped = () => {
+      const rows: unknown[] = [1];
+      rows.push(rows);
+      return { k: { rows } };
+    };
+    expect(() => createConfigStore({}, undefined, { values: looped() })).toThrow('circular reference');
+
+    const schema = { env: { type: 'map', label: 'E', secret: true } } satisfies ConfigSchema;
+    const w = world({ plugins: { p: { env: { $secret: 'k' } } } }, { k: { A: '1' } });
+    w.store.watch(() => {});
+    expect(() => w.emit.secrets?.(looped())).toThrow('circular reference');
+    expect(w.store.resolvePluginConfig('p', schema).config).toEqual({ env: { A: '1' } });
+  });
+
   it('secrets.yaml 外部变更：只重载解析结果变了的实例', async () => {
     const w = world(
       // 文档里已有默认值：热重载的同步不回填，只看密钥的变化
@@ -978,5 +993,35 @@ describe('登记、同步与热重载', () => {
     await pluginsSettled(w.app);
     expect(a.seen.map(c => c.apiKey)).toEqual(['a1', 'a2']);
     expect(b.seen.map(c => c.apiKey)).toEqual(['b1']);
+  });
+
+  it('密钥存储里的值与配置文档同一个口径：组装时给的与外部变更读入的，值里各层的 __proto__ 等键都进不了交给插件的配置', async () => {
+    const schema = { env: { type: 'map', label: 'E', secret: true } } satisfies ConfigSchema;
+    const stored = (a: string) =>
+      JSON.parse(`{"k":{"__proto__":{"x":1},"constructor":"c","A":"${a}","deep":[{"prototype":2,"B":"2"}]}}`);
+    const w = world({ plugins: { p: { env: { $secret: 'k' } } } }, stored('1'));
+    const seen: unknown[] = [];
+    const p = definePlugin({
+      name: 'p',
+      configSchema: schema,
+      uses: { config },
+      apply: ({ config: own }) => void seen.push(own.use),
+    });
+    const discovery = createPluginDiscovery(w.app, loaderOf([p]), w.store);
+    await discovery.loadAll();
+    installConfigHotReload(w.app, w.store, discovery);
+    expect(seen.map(c => JSON.stringify(c))).toEqual(['{"env":{"A":"1","deep":[{"B":"2"}]}}']);
+
+    w.emit.secrets?.(stored('2'));
+    await new Promise(resolve => setTimeout(resolve, 10));
+    await pluginsSettled(w.app);
+    expect(JSON.stringify(seen.at(-1))).toBe('{"env":{"A":"2","deep":[{"B":"2"}]}}');
+    expect(JSON.stringify(w.app.plugins.getPlugin('p')?.config)).toBe('{"env":{"A":"2","deep":[{"B":"2"}]}}');
+  });
+
+  it('密钥存储里名字是 __proto__ 的那一条不收：引用它的字段算悬空', () => {
+    const schema = { env: { type: 'map', label: 'E', secret: true } } satisfies ConfigSchema;
+    const w = world({ plugins: { p: { env: { $secret: '__proto__' } } } }, JSON.parse('{"__proto__":{"A":"1"}}'));
+    expect(w.store.resolvePluginConfig('p', schema).dangling).toEqual([{ path: 'env', key: '__proto__' }]);
   });
 });

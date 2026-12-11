@@ -1128,8 +1128,6 @@ function describeDefault(value: unknown): string {
   }
 }
 
-// 与 packages/core/src/infrastructure/config-values.ts 同一规则（本包不能 import core 的运行时）。
-// 防漂移：test/architecture/config-copy-parity.test.ts
 const UNSAFE_CONFIG_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 /** 配置层无合法含义、落到原型链的键（`__proto__` / `constructor` / `prototype`）；宿主的配置文档按它拦 */
@@ -1151,6 +1149,8 @@ export function parseInstanceId(instanceId: string): { moduleName: string; suffi
   };
 }
 
+// 下面几个拷贝函数逐层拷的规则与 packages/core/src/infrastructure/config-values.ts 一致，只多滤危险键这一道
+// （本包不能 import core 的运行时）。防漂移：test/architecture/config-copy-parity.test.ts
 function isPlainConfigObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const proto = Object.getPrototypeOf(value);

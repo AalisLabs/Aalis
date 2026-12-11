@@ -1,18 +1,15 @@
 /**
- * 配置值的危险键过滤与纯对象/数组拷贝。
- *
- * 外来 JSON / YAML 都会把 `__proto__` 解成自有键：留在配置里，之后谁把它逐键赋值到别的对象上（合并默认值、按 schema 改写）
- * 就换掉那个对象的原型，所以拷贝时滤掉。`constructor` / `prototype` 同属配置层无合法含义的键，一并跳过。
+ * 配置值的纯对象/数组拷贝。
  *
  * 拷贝只服务「调用方与插件不得经共享的引用改到实例配置」：登记与重载时把入参拷进注册表，每次激活与 getPlugin 再各交一份拷贝。
  * 纯对象与普通数组逐层拷，同一条路径上再遇到自己即环，抛错；共享而无环的引用照常拷成两份。
  * Date / Map / 类实例（含数组子类）等原子值按引用透传，调用方不得依赖其不可变。
  *
- * 规则与 `@aalis/schema-config` 的 `cloneConfigObject` 对齐（core 不依赖任何包；该包不依赖 core 的运行时，
- * WebUI 前端也引它）。防漂移：`test/architecture/config-copy-parity.test.ts`。
+ * 不挑键名：配置里不该有哪些键由宿主在配置进来的各个入口查（读配置文档与密钥文件、写配置文档、收下要保存的配置，都用
+ * `@aalis/schema-config` 的 `cloneConfigObject` 滤掉 `__proto__` / `constructor` / `prototype`），宿主交来的配置里没有这三个键。
+ * 逐层拷的规则与那个函数对齐（core 不依赖任何包；该包不依赖 core 的运行时，WebUI 前端也引它），两边只差这道过滤。
+ * 防漂移：`test/architecture/config-copy-parity.test.ts`。
  */
-
-const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 export function isPlainConfigObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
@@ -25,13 +22,12 @@ function isPlainConfigArray(value: unknown): value is unknown[] {
   return Array.isArray(value) && Object.getPrototypeOf(value) === Array.prototype;
 }
 
-/** 自有可枚举键逐个拷进新的纯对象，危险键跳过 */
+/**
+ * 自有可枚举键逐个拷进新的纯对象。fromEntries 建的是数据属性：外来 JSON / YAML 解出的名叫 `__proto__` 的自有键
+ * 也只是拷成一个自有键，拷出来的对象原型不变，下一次拷贝照样认它是纯对象
+ */
 function cloneEntries(obj: object, path: Set<object>): Record<string, unknown> {
-  return Object.fromEntries(
-    Object.entries(obj)
-      .filter(([key]) => !UNSAFE_KEYS.has(key))
-      .map(([key, item]) => [key, cloneConfigValue(item, path)]),
-  );
+  return Object.fromEntries(Object.entries(obj).map(([key, item]) => [key, cloneConfigValue(item, path)]));
 }
 
 /** path：当前这条路径上的纯对象与数组。抛错时整次拷贝作废，path 不必复原 */

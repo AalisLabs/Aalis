@@ -4,6 +4,7 @@ import { type ConfigDocument, hostConfig } from '../../packages/api-host-config/
 import { type App, config, definePlugin, defineService, lifecycle, provide } from '../../packages/core/src/index.js';
 import type { ConfigProvider } from '../../packages/runtime/src/config-store.js';
 import {
+  configToReload,
   handleConfigChanged,
   installConfigHotReload,
   withPluginConfigSync,
@@ -339,6 +340,25 @@ describe('host-config 的 watch', () => {
       expect(JSON.stringify(doc)).toBe('{"a":{"b":[{"c":3}]}}');
     }
     expect(() => w.host.setPluginConfig('p', { fn: () => {} })).toThrow();
+    expect(w.store.getPluginConfig('p')).toEqual({ a: { b: [{ c: 3 }] } });
+  });
+
+  it('applyPluginConfig 提交的配置与写文档同一个口径：JSON 解出的 __proto__ 等键进不了运行态，运行态与文档一致；函数当场抛，两边都不动', async () => {
+    const w = world({ plugins: { p: {} } });
+    const seen: unknown[] = [];
+    const plain = definePlugin({ name: 'p', uses: { config }, apply: ({ config: own }) => void seen.push(own.use) });
+    await registerFromDoc(w.app, w.store, plain);
+    const submitted = JSON.parse('{"__proto__":{"x":1},"a":{"b":[{"constructor":2,"c":3}]}}');
+    expect((await w.host.applyPluginConfig('p', submitted)).status).toBe('applied');
+    await pluginsSettled(w.app);
+    for (const got of [seen.at(-1), w.app.plugins.getPlugin('p')?.config, w.store.getPluginConfig('p')]) {
+      expect(JSON.stringify(got)).toBe('{"a":{"b":[{"c":3}]}}');
+    }
+    expect(configToReload(w.app, w.store, 'p', 'zz-sync')).toBeUndefined();
+
+    await expect(w.host.applyPluginConfig('p', { fn: () => {} })).rejects.toThrow();
+    await pluginsSettled(w.app);
+    expect(w.app.plugins.getPlugin('p')?.config).toEqual({ a: { b: [{ c: 3 }] } });
     expect(w.store.getPluginConfig('p')).toEqual({ a: { b: [{ c: 3 }] } });
   });
 

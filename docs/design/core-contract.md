@@ -141,7 +141,7 @@ core 源码按职责分目录；各条里的「依赖」「引用」写的是允
 
 - **资源内核** `kernel/`（`disposable-chain.ts`）：清理链、逆序排空、错误隔离与上报；链取走后才登记的清理交给使用方。只引用本层，不认识服务、配置或激活记录。
 - **协作原语** `primitives/`（services）：服务注册表及登记元数据。依赖 kernel 与基础词汇，不认识激活记录、Logger 或 Config。
-- **基础设施** `infrastructure/`（resources、config-values、logger）：一次激活的资源记录与关闭过程（撤回、清理两条链，初始化等待，取消信号，进行中工作的记录）、配置值的安全处理（跳过危险键与拷贝）、日志接口 `Logger` 与推迟转交的包装。依赖 kernel、primitives 与基础词汇，不负责服务装配和插件调度。
+- **基础设施** `infrastructure/`（resources、config-values、logger）：一次激活的资源记录与关闭过程（撤回、清理两条链，初始化等待，取消信号，进行中工作的记录）、配置值的拷贝、日志接口 `Logger` 与推迟转交的包装。依赖 kernel、primitives 与基础词汇，不负责服务装配和插件调度。
 - **服务装配** `composition/`：`descriptors` 保存服务描述符、类型推导与依赖提取；`binding` 保存选择层、活句柄、资源口、不可用错误与 `follow` / `watch` / `registrar`；`core-services` 定义内置五项的描述符与提供者；其余包含 runtime 接线与 plugin-definition。依赖基础设施、原语、kernel 与基础词汇，不 import 编排层。
 - **插件编排** `orchestration/`（app、activation、activation-host、closing、plugin、plugin-activation、host-services）：创建激活、经根激活登记内置服务、启动、调度、关闭的先后，以及管理服务描述符。最上层，其下各层与 `types/` 的文件都可引用。
 

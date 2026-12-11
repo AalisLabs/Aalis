@@ -165,6 +165,7 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
 
 - 定义名照发现时对包名的要求写：不带 `:`，不是 `root`、空白，或 `__proto__` / `constructor` / `prototype`。实例 id 写成定义名（主实例），或 `定义名:后缀`（定义声明了 `reusable`）。runtime 不查直接登记的定义名与 id。
 - 配置以文档为准：下一次同步时它的配置换成文档里那一段，文档里没有段的按 schema 的默认值建段、写回文件。
+- 交给 `plugins.register`、`plugins.reload` 的配置里不带 `__proto__` / `constructor` / `prototype` 键：配置文档在读入与写入时滤掉这三个键，密钥文件读入的值与 `applyPluginConfig` 收下的提交同样滤掉；直接交给 core 的配置 core 照原样拷。
 - 后缀实例由文档里的段定义：文档里没有段的后缀实例，下一次热重载时被卸载。
 
 要多跑一个实例，在配置文档里加 `name:suffix` 段，由宿主登记。

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { App, config, definePlugin } from '../../packages/core/src/index.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
-// core 只持各实例的运行配置：登记与 reload 时把入参拷进注册表，每次激活与 getPlugin 再各交一份拷贝；危险键不进实例配置。
+// core 只持各实例的运行配置：登记与 reload 时把入参拷进注册表，每次激活与 getPlugin 再各交一份拷贝，键名不挑。
 // 配置文档（默认值合并、危险键检查、落盘、外部变更）在 runtime，
 // 见 test/runtime/config-store.test.ts 与 test/runtime/config-sync.test.ts。
 
@@ -16,7 +16,7 @@ function makeApp(): App {
   return app;
 }
 
-describe('登记入参：原样生效、拷贝、危险键不进实例配置', () => {
+describe('登记入参：原样生效、拷贝，键名不挑', () => {
   const nestedPlugin = (seen: { config?: Record<string, unknown> }) =>
     definePlugin({
       name: 'np',
@@ -88,28 +88,22 @@ describe('登记入参：原样生效、拷贝、危险键不进实例配置', (
     expect(seen.config?.stamp).toBeInstanceOf(Date);
   });
 
-  it('__proto__ 键不进原型链（配置层不承载原型语义）', async () => {
+  it('名叫 __proto__ / constructor / prototype 的自有键照样逐层拷成自有键，不动原型', async () => {
     const seen: { config?: Record<string, unknown> } = {};
     const app = makeApp();
     // 对象字面量里的 __proto__ 是原型语法糖，只有 JSON.parse（配置文件）这类路径产出自有键
-    await app.plugins.register(nestedPlugin(seen), JSON.parse('{"__proto__":{"polluted":"yes"}}'));
+    const input = JSON.parse('{"__proto__":{"polluted":"yes"},"constructor":{"c":1},"prototype":{"x":1},"ok":true}');
+    await app.plugins.register(nestedPlugin(seen), input);
     expect(app.plugins.getPlugin('np')?.state).toBe('active');
-    expect(Object.getPrototypeOf(seen.config as object)).toBe(Object.prototype);
-    expect((seen.config as Record<string, unknown>).polluted).toBeUndefined();
+    const mine = seen.config as Record<string, unknown>;
+    expect(Object.keys(mine).sort()).toEqual(['__proto__', 'constructor', 'ok', 'prototype']);
+    expect(Object.getPrototypeOf(mine)).toBe(Object.prototype);
+    expect(mine.polluted).toBeUndefined();
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
-  });
-
-  it('constructor / prototype 键不进插件配置（与 __proto__ 同一条规则）', async () => {
-    const seen: { config?: Record<string, unknown> } = {};
-    const app = makeApp();
-    await app.plugins.register(
-      nestedPlugin(seen),
-      JSON.parse('{"constructor":{"polluted":1},"prototype":{"x":1},"ok":true}'),
-    );
-    expect(app.plugins.getPlugin('np')?.state).toBe('active');
-    expect(seen.config?.ok).toBe(true);
-    expect(Object.hasOwn(seen.config as object, 'constructor')).toBe(false);
-    expect(Object.hasOwn(seen.config as object, 'prototype')).toBe(false);
+    // 这个键底下同样各拷各的：入参、这次激活、getPlugin 三份互不相同
+    const own = (from: object) => Object.getOwnPropertyDescriptor(from, '__proto__')?.value as object;
+    expect(own(mine)).toEqual({ polluted: 'yes' });
+    expect(new Set([own(input), own(mine), own(app.plugins.getPlugin('np')?.config as object)]).size).toBe(3);
   });
 });
 

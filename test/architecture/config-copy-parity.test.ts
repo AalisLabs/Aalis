@@ -5,17 +5,16 @@ import { cloneConfigObject as cloneFromSchema } from '../../packages/schema-conf
 /**
  * core 与 schema-config 都不能依赖对方，拷贝规则只能各写一份。
  * 同一组夹具喂两边：值相等、引用行为一致，改一处漏改另一处会红。
+ * 两边只差一处：schema-config 另外滤掉 __proto__ / constructor / prototype 键（宿主读写配置文档时用它），core 不挑键名。
  */
 describe('core / schema-config 配置拷贝规则对齐', () => {
-  it('同一夹具：toEqual，纯对象不同引用，Date / class 同引用，危险键跳过', () => {
+  it('同一夹具：toEqual，纯对象不同引用，Date / class 同引用', () => {
     class Token {
       constructor(readonly id: string) {}
     }
     const stamp = new Date('2020-01-01');
     const token = new Token('x');
-    const fixture = JSON.parse(
-      '{"plain":{"a":1},"nested":{"inner":{"b":2}},"list":[{"k":"v"}],"__proto__":{"polluted":"yes"}}',
-    ) as Record<string, unknown>;
+    const fixture: Record<string, unknown> = { plain: { a: 1 }, nested: { inner: { b: 2 } }, list: [{ k: 'v' }] };
     fixture.stamp = stamp;
     fixture.token = token;
 
@@ -55,13 +54,30 @@ describe('core / schema-config 配置拷贝规则对齐', () => {
     expect(schemaOut.stamp).toBe(stamp);
     expect(coreOut.token).toBe(token);
     expect(schemaOut.token).toBe(token);
+  });
 
-    expect(Object.hasOwn(coreOut, '__proto__')).toBe(false);
-    expect(Object.hasOwn(schemaOut, '__proto__')).toBe(false);
-    expect(Object.getPrototypeOf(coreOut)).toBe(Object.prototype);
-    expect(Object.getPrototypeOf(schemaOut)).toBe(Object.prototype);
-    expect((coreOut as { polluted?: unknown }).polluted).toBeUndefined();
-    expect((schemaOut as { polluted?: unknown }).polluted).toBeUndefined();
+  it('只差一处：schema-config 滤掉 __proto__ / constructor / prototype 键，core 当普通键照拷；两边都不动原型', () => {
+    // JSON / YAML 把 __proto__ 解成自有键，对象字面量做不到
+    const fixture = JSON.parse(
+      '{"ok":1,"__proto__":{"polluted":"yes"},"constructor":{"c":1},"rows":[[{"prototype":{"x":1},"__proto__":{"polluted":"yes"},"ok":2}]]}',
+    ) as Record<string, unknown>;
+    const cellOf = (out: Record<string, unknown>) => (out.rows as Array<Array<Record<string, unknown>>>)[0][0];
+    const own = (from: object) => Object.getOwnPropertyDescriptor(from, '__proto__')?.value as object;
+
+    const schemaOut = cloneFromSchema(fixture);
+    expect(Object.keys(schemaOut).sort()).toEqual(['ok', 'rows']);
+    expect(Object.keys(cellOf(schemaOut))).toEqual(['ok']);
+
+    const coreOut = cloneFromCore(fixture);
+    expect(Object.keys(coreOut).sort()).toEqual(['__proto__', 'constructor', 'ok', 'rows']);
+    expect(Object.keys(cellOf(coreOut)).sort()).toEqual(['__proto__', 'ok', 'prototype']);
+    expect(own(coreOut)).toEqual({ polluted: 'yes' });
+    expect(own(coreOut)).not.toBe(own(fixture));
+
+    for (const out of [schemaOut, coreOut, cellOf(schemaOut), cellOf(coreOut)]) {
+      expect(Object.getPrototypeOf(out)).toBe(Object.prototype);
+      expect((out as { polluted?: unknown }).polluted).toBeUndefined();
+    }
   });
 
   it('数组里的数组两边都拷开，共享无环的两边都拷成两份，环两边都拒收', () => {
@@ -85,7 +101,7 @@ describe('core / schema-config 配置拷贝规则对齐', () => {
     }
   });
 
-  it('最外层总是新建纯对象（null 抛错），数组子类按引用透传，危险键在数组的数组里也滤掉', () => {
+  it('最外层总是新建纯对象（null 抛错），数组子类按引用透传', () => {
     class Cfg {
       nested = { a: 1 };
     }
@@ -98,7 +114,6 @@ describe('core / schema-config 配置拷贝规则对齐', () => {
       }
     }
     const tagged = new Tagged('t', 1, 2);
-    const unsafe = JSON.parse('{"rows":[[{"__proto__":{"polluted":"yes"},"ok":1}]]}') as Record<string, unknown>;
     for (const clone of [cloneFromCore, cloneFromSchema]) {
       const instance = new Cfg();
       const out = clone(instance as unknown as Record<string, unknown>);
@@ -109,9 +124,6 @@ describe('core / schema-config 配置拷贝规则对齐', () => {
       const kept = (clone({ tagged }) as { tagged: Tagged }).tagged;
       expect(kept).toBe(tagged);
       expect(kept.tag).toBe('t');
-      const cell = (clone(unsafe) as { rows: Array<Array<Record<string, unknown>>> }).rows[0][0];
-      expect(cell).toEqual({ ok: 1 });
-      expect(Object.hasOwn(cell, '__proto__')).toBe(false);
     }
   });
 
