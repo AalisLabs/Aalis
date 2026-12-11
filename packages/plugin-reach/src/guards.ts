@@ -124,7 +124,8 @@ const CATEGORIES: readonly Category[] = [
     list: 'guardReadWrite',
     label: t('guardHostData'),
     description: t('guardHostDataNote'),
-    // 数据目录下只放行默认工作区、聊天窗口的文件夹、self 三个目录整个、本实例的日志与主配置；本会话临时区由触及按会话放回。
+    // 数据目录下只放行默认工作区、聊天窗口的文件夹、self 三个目录整个、本实例的日志与主配置；本会话临时区由触及按会话放回，
+    // 别的场所的文件夹由触及按会话补上（插件入口的 reachOf）。
     // secrets.yaml 与布局里的目录常链接到别处（dotfiles 仓库、别的磁盘），另以它们为根各列一条，才能按真实路径补上
     rules: ({ paths }) => [
       {

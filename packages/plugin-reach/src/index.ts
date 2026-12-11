@@ -293,6 +293,11 @@ async function run(caps: Caps): Promise<void> {
   const [placesDir, workspaceDir, tmpDir] = await Promise.all(
     [paths.places, paths.workspace, paths.tmp].map(dir => realOf(dir, lists.platform)),
   );
+  /**
+   * 别的场所的文件夹归「Aalis 的数据与密钥」：那一类的数据目录规则放过了放窗口文件夹的目录，勾着它时按会话补上，本会话的
+   * 主目录除外（见 reachOf）
+   */
+  const guardsPlaces = cfg.guardReadWrite.includes('@aalis-data');
   const instancePrefix = envPrefix(given.name);
   const loginEnv = loginEnvs({ process: caps.process, userHome, logger: logger.use, signal: lifecycle.use.signal });
 
@@ -361,6 +366,10 @@ async function run(caps: Caps): Promise<void> {
     const proxy = await proxyOf();
     const sharedReadRoots = await Promise.all([...sharedRoots.keys()].map(root => realOf(root, lists.platform)));
     const sessionTmp = sessionTmpOf(tmpDir, sessionId);
+    // 放窗口文件夹的目录整个读写都要批，本会话的主目录除外：只有窗口的会话的主目录在它下面
+    const sessionLists = guardsPlaces
+      ? { ...lists, guardReadWrite: [...lists.guardReadWrite, { path: placesDir, except: [{ path: home }] }] }
+      : lists;
     // 上限只量宿主给这个会话建的可写处：聊天窗口的文件夹（工作区的主目录是 owner 的）与本会话临时区
     const limits = {
       seconds: cfg.limitSeconds,
@@ -378,7 +387,7 @@ async function run(caps: Caps): Promise<void> {
         proxy,
         sharedReadRoots,
         limits,
-        lists,
+        lists: sessionLists,
       });
   }
 

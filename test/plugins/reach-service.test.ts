@@ -5,6 +5,7 @@ import { type OriginTurn, originTurnOf } from '../../packages/api-authority/src/
 import {
   isReachCredential,
   matchesRule,
+  type PathRule,
   type ReachCredential,
   type ReachRequest,
 } from '../../packages/api-reach/src/index.js';
@@ -998,6 +999,54 @@ describe('窗口文件夹', () => {
     expect(existsSync(folder)).toBe(false);
     expect((await svc.forCall(ownerTurn(child))).exec).toBe('sandbox');
     expect(existsSync(folder)).toBe(true);
+  });
+});
+
+describe('别的场所的文件夹', () => {
+  /** places 下这个 onebot 窗口文件夹里的一个文件 */
+  const inWindow = (places: string, type: string, target: string) => join(places, 'onebot', type, target, 'a.md');
+
+  it('读写都要批，本会话所在窗口的除外：同一个群经另一个机器人账号是同一个窗口；网页会话读窗口的文件夹同样要问', async () => {
+    const { paths, svc, webui } = await start();
+    const group = inWindow(paths.places, 'group', '20001');
+    const dm = inWindow(paths.places, 'private', MEMBER);
+    for (const id of [GROUP, GROUP_B]) {
+      const cred = await svc.forCall(ownerTurn(id));
+      expect(await verdict(cred, read(group)), id).toBe('allow');
+      expect(await verdict(cred, write(group)), id).toBe('allow');
+      expect(await verdict(cred, read(dm)), id).toContain(GUARD_READ_WRITE);
+      expect(await verdict(cred, write(dm)), id).toContain(GUARD_READ_WRITE);
+    }
+    expect(await verdict(await svc.forCall(ownerTurn(webui)), read(group))).toContain(GUARD_READ_WRITE);
+  });
+
+  it('沙箱里读写不了别的窗口的文件夹，本窗口的照常', async () => {
+    const { paths, svc } = await start();
+    const policy = (await svc.forCall(ownerTurn(GROUP))).sandboxPolicy();
+    const hits = (rules: readonly PathRule[], path: string) =>
+      rules.some(rule => matchesRule(rule, path, process.platform));
+    const dm = inWindow(paths.places, 'private', MEMBER);
+    const group = inWindow(paths.places, 'group', '20001');
+    expect(hits(policy.readDeny, dm)).toBe(true);
+    expect(hits(policy.locatedDeny, dm)).toBe(true);
+    expect(hits(policy.readDeny, group)).toBe(false);
+    expect(hits(policy.locatedDeny, group)).toBe(false);
+  });
+
+  it('放窗口文件夹的目录链接到别处：按真实路径照样要问', async () => {
+    const elsewhere = join(dirs.base, 'elsewhere', 'places');
+    mkdirSync(elsewhere, { recursive: true });
+    symlinkSync(elsewhere, join(dirs.data, 'places'));
+    const { svc } = await start();
+    const cred = await svc.forCall(ownerTurn(GROUP));
+    expect(await verdict(cred, read(inWindow(elsewhere, 'private', MEMBER)))).toContain(GUARD_READ_WRITE);
+    expect(await verdict(cred, read(inWindow(elsewhere, 'group', '20001')))).toBe('allow');
+  });
+
+  it('配置里去掉「Aalis 的数据与密钥」的勾，窗口的文件夹不问就能读', async () => {
+    const { paths, svc, webui } = await start({ reach: { guardReadWrite: ['@credentials'] } });
+    const group = inWindow(paths.places, 'group', '20001');
+    expect(await verdict(await svc.forCall(ownerTurn(webui)), read(group))).toBe('allow');
   });
 });
 

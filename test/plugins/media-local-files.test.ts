@@ -314,11 +314,13 @@ describe('回复里本机路径的标记', () => {
   });
 
   it('按回合记下的是输入的引用：owner 那一轮插进封禁的人的输入之后不转；认不出这一轮的（不带回合 id、这一轮结束之后带它的回合 id）按没有人的一轮判', async () => {
-    const { app, paths, webui, bound, replyIn, tier } = await start();
+    const { app, webui, bound, replyIn, tier } = await start();
     await tier(webui, 'workspace');
     app.bind({ authority }).authority.use.setUserLevel(MEMBER, -1);
-    // 群的文件夹：工作区档读整台机器，在档位许可里，门槛 0；封禁的人不够 0 级，没有人的一轮够
-    const elsewhere = tag(join(paths.places, 'onebot', 'group', '20001', 'a.png'));
+    // 用户主目录下不受保护的一处：工作区档读整台机器，在档位许可里，门槛 0；封禁的人不够 0 级，没有人的一轮够
+    const pic = join(dir(join(dirs.user, 'pics')), 'a.png');
+    writeFileSync(pic, PNG);
+    const elsewhere = tag(pic);
     expect((await replyIn([ownerSaid(webui)], elsewhere)).data, '插进之前照转').toHaveLength(1);
     const inserted = await replyIn([ownerSaid(webui)], elsewhere, inputs => {
       inputs.push({ message: { ...memberSaid, sessionId: webui } });
