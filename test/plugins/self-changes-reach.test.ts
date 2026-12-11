@@ -123,7 +123,7 @@ async function start() {
 }
 
 describe('编排定义的写与删', () => {
-  it('声明碰本机的写，照旧只限 owner、要确认；按写定义文件的真实路径交判定：工作区档改要批、要问，没批不定义、不删，批了照做；全权档不问；关闭档拒', async () => {
+  it('声明碰本机的写，照旧只限 owner、要确认；按写定义文件的真实路径交判定：工作区档改要批、要问，没批不定义、不删，批了照做；全机档不问；关闭档拒', async () => {
     const { paths, registered, call, cards, lastAsks, tier, grantAll } = await start();
     for (const name of ['workflow_define', 'workflow_remove']) {
       expect(registered.get(name)?.touches, name).toEqual(['local:write']);

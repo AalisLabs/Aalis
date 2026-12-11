@@ -88,7 +88,7 @@ describe('内置类别', () => {
     expect(validateConfig(reachPlugin.configSchema, { guardWrite: ['@git'] })).toEqual([]);
   });
 
-  it('别的应用的数据（macOS）：两个 Containers 目录在只读、工作区档下读要批，全权档不拦', async () => {
+  it('别的应用的数据（macOS）：两个 Containers 目录在只读、工作区档下读要批，全机档不拦', async () => {
     const lists = await listsOf(MAC);
     const read = (path: string): ReachRequest => ({ effect: 'read', path });
     for (const path of [

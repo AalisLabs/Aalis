@@ -29,7 +29,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // exec 按档位在哪跑：沙箱档且沙箱能用时在沙箱里（写只进可写的范围，临时目录是本会话临时区），交的判定不问，隔离档里在围栏内；
-// 全权档在本机，不问；沙箱不在时沙箱档的每条命令要问「在沙箱外执行」，批了在本机执行。调用里申请出沙箱的（读、写、在本机
+// 全机档在本机，不问；沙箱不在时沙箱档的每条命令要问「在沙箱外执行」，批了在本机执行。调用里申请出沙箱的（读、写、在本机
 // 执行）随命令一起问，批了只管这一条命令。起真的触及、系统工具插件与（要沙箱时）系统沙箱插件；工具的处理函数直接调，出沙箱的
 // 申请与取用判定由用例给（记下每次交来的判定）。插件登记的只读根经一个探针插件登记。命令联网只经网络服务的公网代理：假出口
 // 应答公网目标，本进程只连本机回环。在沙箱里跑的只在 macOS 上测
@@ -137,7 +137,7 @@ async function start(
   };
 }
 
-describe('沙箱不在、全权档：命令在本机执行', () => {
+describe('沙箱不在、全机档：命令在本机执行', () => {
   it('沙箱不在：沙箱档的命令要问在沙箱外执行；没批不执行，批了在本机执行', async () => {
     const { outside, cards, exec, grantAll } = await start(false);
     const marker = join(outside, 'host.txt');
@@ -157,18 +157,18 @@ describe('沙箱不在、全权档：命令在本机执行', () => {
     expect(existsSync(marker)).toBe(true);
   });
 
-  it('全权档：在本机执行，交的判定不问、不在围栏内', async () => {
+  it('全机档：在本机执行，交的判定不问、在范围内', async () => {
     const { outside, tier, cards, exec } = await start(true);
     await tier('full');
     const marker = join(outside, 'full.txt');
     expect(await exec(`touch '${marker}'`)).toMatchObject({ exitCode: 0 });
     expect(existsSync(marker)).toBe(true);
-    expect(cards).toEqual([[{ ok: true, inRange: false }]]);
+    expect(cards).toEqual([[{ ok: true, inRange: true }]]);
   });
 });
 
 describe.skipIf(!darwin)('沙箱档、沙箱能用：命令在沙箱里执行', () => {
-  it('工作区档：不问；写项目内照写，写项目外被沙箱拒；临时目录是本会话临时区', async () => {
+  it('工作区档：不问、在范围内；写项目内照写，写项目外被沙箱拒；临时目录是本会话临时区', async () => {
     const { project, outside, session, cards, exec } = await start(true);
     const inside = join(project, 'in.txt');
     expect(await exec(`touch '${inside}' && printf %s "$TMPDIR"`)).toMatchObject({
@@ -179,10 +179,10 @@ describe.skipIf(!darwin)('沙箱档、沙箱能用：命令在沙箱里执行', 
     const marker = join(outside, 'out.txt');
     expect((await exec(`touch '${marker}'`)).exitCode).not.toBe(0);
     expect(existsSync(marker)).toBe(false);
-    expect(cards).toEqual([[{ ok: true, inRange: false }], [{ ok: true, inRange: false }]]);
+    expect(cards).toEqual([[{ ok: true, inRange: true }], [{ ok: true, inRange: true }]]);
   });
 
-  it('隔离档：交的判定在围栏内（别人的一轮按范围内门槛），HOME 是本会话临时区', async () => {
+  it('隔离档：交的判定在范围内（别人的一轮按范围内门槛），HOME 是本会话临时区', async () => {
     const { session, tier, cards, exec } = await start(true);
     await tier('isolated');
     expect(await exec('printf %s "$HOME"')).toMatchObject({ exitCode: 0, stdout: sessionTmpIn(dirs.data, session) });
@@ -196,7 +196,7 @@ describe.skipIf(!darwin)('沙箱档、沙箱能用：命令在沙箱里执行', 
     expect(await exec(`touch '${marker}'`, { write: [outside] })).toMatchObject({ exitCode: 0 });
     expect(existsSync(marker)).toBe(true);
     expect(cards[0]).toEqual([
-      { ok: true, inRange: false },
+      { ok: true, inRange: true },
       { ok: true, inRange: false, ask: `写 ${realpathSync(outside)}：超出了可写范围` },
     ]);
     const again = join(outside, 'again.txt');

@@ -480,7 +480,7 @@ async function run(caps: Caps): Promise<void> {
     },
   };
 
-  // 本机的范围：读、写与跑命令随档位变，联网一律在范围外。说明交给权限的实现列出
+  // 本机的范围随档位变：档位许可的读、写、跑命令与命令联网在范围内。说明交给权限的实现列出
   const tier = 'tier' satisfies keyof typeof configSchema;
   const where = t('scopeWhere');
   const scopes = caps.contributions.use;

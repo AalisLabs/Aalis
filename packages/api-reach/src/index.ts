@@ -25,7 +25,7 @@ import type { TextRef } from '@aalis/schema-i18n';
 // ════════════════════════════════════════════════════════════
 
 /**
- * 权限五档，按从低到高列出：关闭、只读、隔离、工作区、全权。先后只是列出的次序：一档比另一档窄不窄看属性
+ * 权限五档，按从低到高列出：关闭、只读、隔离、工作区、全机。先后只是列出的次序：一档比另一档窄不窄看属性
  * （tierWithin），排在前面的不一定更窄
  */
 export const ACCESS_TIERS = ['off', 'readonly', 'isolated', 'workspace', 'full'] as const;
@@ -233,7 +233,7 @@ export interface ReachInput {
   readonly sessionTmp: string;
   /** 沙箱里的命令联网经的公网代理 */
   readonly proxy: CommandProxy;
-  /** 插件登记的只读根：在范围内（写限在围栏内的档位），读限在围栏内的档位可读，不可写 */
+  /** 插件登记的只读根：读限在围栏内的档位可读，不可写 */
   readonly sharedReadRoots: readonly string[];
   /** 命令的上限：属性 limited 的档位用它 */
   readonly limits: CommandLimits;
@@ -277,10 +277,7 @@ interface LocalReachBase {
    * 其余为空
    */
   readonly writable: readonly string[];
-  /**
-   * 范围内可读的根（围栏、仓库的 git 目录、本会话临时区、插件登记的只读根）：写限在围栏内的档位有，其余档位没有这一项。读限在
-   * 围栏内的档位读只放这些根
-   */
+  /** 读限在围栏内的档位读只放的根：围栏、仓库的 git 目录、本会话临时区与插件登记的只读根。其余档位没有这一项 */
   readonly readRoots?: readonly string[];
   /** 不另申请时命令联不联网：属性里有 network 时按设置（设置取「按档位」时照属性），没有时为假 */
   readonly commandNetwork: boolean;
@@ -333,7 +330,7 @@ export function resolveReach(input: ReachInput): Reach {
     sessionTmp: input.sessionTmp,
     workRoots,
     writable,
-    ...(traits.write === 'fence' && { readRoots: [...new Set([...fenced, ...input.sharedReadRoots])] }),
+    ...(traits.read === 'fence' && { readRoots: [...new Set([...fenced, ...input.sharedReadRoots])] }),
     commandNetwork:
       network !== undefined && (input.commandNetwork === 'tier' ? network : input.commandNetwork) === 'on',
     proxy: input.proxy,
@@ -377,7 +374,7 @@ const GUARD_READ_WRITE: ReachAskReason = { kind: 'guard-read-write' };
 const BY_ID_ROOTS = ['/.vol', '/.resolve'];
 
 /**
- * 判一个目标放行、问或拒。没有本地效果的一律拒；命令在宿主上跑的档位（全权）一律放行，两张清单也不拦；其余按属性：
+ * 判一个目标放行、问或拒。没有本地效果的一律拒；命令在宿主上跑的档位（全机）一律放行，两张清单也不拦；其余按属性：
  * - macOS 上按编号够到文件的写法（BY_ID_ROOTS 下的路径）读写一律拒；
  * - 两张清单不论在不在围栏内都要问：读写都要批的（本会话临时区除外）读与写都问，排在只有写要批的与可写的根之前；只有写要批的
  *   写要问；读环境变量与读「读写都要批」里的同样问（里面有密钥）；
@@ -559,9 +556,8 @@ export interface ReachCredential {
   at(input: string | undefined): string;
   /**
    * 一起判这次调用要碰的全部目标，路径先取规整后的真实路径（不存在的按它之后会落在的地方取）。有拒的回第一个拒的话。给了
-   * approve（工具传调用上下文的 approveFor）的，各项换成判定一起交给它，都是放行：inRange 为在范围内（档位写限在围栏内，读的
-   * 路径在范围内可读的根里、写的在不问就能写的根里；命令只在读也限在围栏内的档位里、在沙箱里跑时算；联网与环境变量不算），要问
-   * 的带 ask（这一项与原因）；它准了就放行，要问的路径记作这次调用批过的一次性目标，它不准回它的原因。没给的，有要问的回要 owner
+   * approve（工具传调用上下文的 approveFor）的，各项换成判定一起交给它，都是放行：inRange 为档位许可这一项（判定放行），要问
+   * 的不在范围内、带 ask（这一项与原因）；它准了就放行，要问的路径记作这次调用批过的一次性目标，它不准回它的原因。没给的，有要问的回要 owner
    * 批准、这里没有可用的审批
    */
   require(
@@ -644,7 +640,7 @@ export interface ReachService {
    */
   removeDir(place: Place, given: string): Promise<string | undefined>;
   /**
-   * 登记一个给命令只读的根：读限在围栏内的档位里判定与沙箱都可读、不可写，写限在围栏内的档位里读它算在范围内；用于插件交给
+   * 登记一个给命令只读的根：读限在围栏内的档位里判定与沙箱都可读、不可写；用于插件交给
    * 命令用的文件（如技能自带的脚本）。给绝对路径，按它的真实路径算；同一个根登记几次就要撤回几次才去掉。返回撤回
    */
   shareReadRoot(path: string): () => void;

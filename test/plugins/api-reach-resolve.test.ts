@@ -16,9 +16,9 @@ import {
 import { codeOf, DEFAULT_PLACE, LIMITS, LISTS, PATHS, PROJECT, reachOf, SESSION_TMP } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
-// 触及：按档位判，不看这一轮是谁（谁能做交给门槛）。关闭档没有本地效果；全权档一律放行；其余各档读、写、执行、联网都按档位的
+// 触及：按档位判，不看这一轮是谁（谁能做交给门槛）。关闭档没有本地效果；全机档一律放行；其余各档读、写、执行、联网都按档位的
 // 属性判，不比较档位名，两张清单（读写都要批的、只有写要批的）要问。
-// 判定的短码见 fixtures/reach.ts 的 codeOf。五列依次是关闭、只读、隔离、工作区、全权。
+// 判定的短码见 fixtures/reach.ts 的 codeOf。五列依次是关闭、只读、隔离、工作区、全机。
 // ════════════════════════════════════════════════════════════
 
 const A = 'allow';
@@ -130,26 +130,16 @@ describe('上限：这一档有没有本地效果', () => {
     expect(ACCESS_TIERS.filter(tier => reachOf({ tier }).exec === 'none')).toEqual(['off']);
   });
 
-  it('命令在哪执行：只读、隔离与工作区在沙箱里，全权在宿主上，关闭档没有；带出场所的主目录与这一档的属性', () => {
+  it('命令在哪执行：只读、隔离与工作区在沙箱里，全机在宿主上，关闭档没有；带出场所的主目录与这一档的属性', () => {
     const exec = ACCESS_TIERS.map(tier => reachOf({ tier, ...PROJECT }).exec);
     expect(exec).toEqual(['none', 'sandbox', 'sandbox', 'sandbox', 'host']);
     expect(reachOf(PROJECT)).toMatchObject({ home: '/u/code/proj', traits: TIER_TRAITS.workspace });
     expect(reachOf()).toMatchObject({ home: PATHS.workspace });
-    const keys = [
-      'exec',
-      'traits',
-      'onBoundary',
-      'home',
-      'sessionTmp',
-      'workRoots',
-      'writable',
-      'readRoots',
-      'commandNetwork',
-    ];
+    const keys = ['exec', 'traits', 'onBoundary', 'home', 'sessionTmp', 'workRoots', 'writable', 'commandNetwork'];
     expect(Object.keys(reachOf(PROJECT)).sort()).toEqual([...keys, 'proxy', 'lists'].sort());
   });
 
-  it('围栏、不问就能写的根与范围内可读的根按属性给：围栏与范围内可读的根只在写限在围栏内的两档有', () => {
+  it('围栏、不问就能写的根与读只放的根按属性给：围栏只在写限在围栏内的两档有，读只放的根只在读限在围栏内的隔离档有', () => {
     const fence = ['/u/code/proj', '/u/extra'];
     const roots = (tier: AccessTier) => {
       const reach = reachOf({ ...PROJECT, tier });
@@ -160,7 +150,7 @@ describe('上限：这一档有没有本地效果', () => {
       undefined,
       [[], [SESSION_TMP], undefined],
       [fence, fenced, fenced],
-      [fence, fenced, fenced],
+      [fence, fenced, undefined],
       [[], [], undefined],
     ]);
   });
@@ -201,7 +191,7 @@ describe('读：按档位的属性', () => {
     expect(codes(tier, denied).filter(code => code !== R)).toEqual([]);
   });
 
-  it('全权：一律放行，读写都要批的也是', () => {
+  it('全机：一律放行，读写都要批的也是', () => {
     expect(codes('full', [...allowed, ...denied]).filter(code => code !== A)).toEqual([]);
   });
 
@@ -242,21 +232,14 @@ describe('读：按档位的属性', () => {
     expect(sandboxPolicyOf(reach).write).not.toContain(shared);
   });
 
-  it('读不限在围栏内的档位：登记的只读根只进范围内可读的根（工作区档），判定与沙箱策略不变', () => {
+  it('读不限在围栏内的档位：登记的只读根不改触及，读它照常放行', () => {
     const SHARED = '/u/opt/skills';
     for (const tier of ACCESS_TIERS) {
       if (tier === 'isolated') continue;
-      const shared = reachOf({ tier, ...PROJECT, sharedReadRoots: [SHARED] });
-      const plain = reachOf({ tier, ...PROJECT });
-      if (tier !== 'workspace') {
-        expect(shared).toEqual(plain);
-        continue;
-      }
-      const fenced = ['/u/code/proj', '/u/extra', '/u/code/proj/.git', SESSION_TMP];
-      expect(shared).toEqual({ ...plain, readRoots: [...fenced, SHARED] });
-      expect(codeOf(judgeReach(shared, { effect: 'read', path: `${SHARED}/s/SKILL.md` }))).toBe('allow');
-      expect(sandboxPolicyOf(shared)).toEqual(sandboxPolicyOf(plain));
+      expect(reachOf({ tier, ...PROJECT, sharedReadRoots: [SHARED] })).toEqual(reachOf({ tier, ...PROJECT }));
     }
+    const workspace = reachOf({ ...PROJECT, sharedReadRoots: [SHARED] });
+    expect(codeOf(judgeReach(workspace, { effect: 'read', path: `${SHARED}/s/SKILL.md` }))).toBe('allow');
   });
 });
 
@@ -309,7 +292,7 @@ describe('写：按档位', () => {
     );
   });
 
-  it('macOS 上按编号够到文件的两种写法（/.vol、/.resolve）判不出是哪个路径：读写直接拒，不可申请；全权照常放行，别的系统上照常判', () => {
+  it('macOS 上按编号够到文件的两种写法（/.vol、/.resolve）判不出是哪个路径：读写直接拒，不可申请；全机照常放行，别的系统上照常判', () => {
     const darwin = (tier: AccessTier) => reachOf({ tier, lists: { ...LISTS, platform: 'darwin' } });
     for (const path of ['/.vol/16777220/2', '/.VOL/16777220/2/a', '/.resolve/1/u/a.ts'])
       for (const effect of ['read', 'write'] as const)

@@ -245,7 +245,7 @@ describe('本机文件视图', () => {
     expect(mutations).toEqual([]);
   });
 
-  it('密钥文件按身份照旧拦：全权档读它的真实路径也拒；它的位置上是个空目录时也删不得', async () => {
+  it('密钥文件按身份照旧拦：全机档读它的真实路径也拒；它的位置上是个空目录时也删不得', async () => {
     const files = storage.local!(credentialOf('full'));
     await expect(files.readFile(join(data, 'secrets.yaml'))).rejects.toThrow();
     rmSync(join(data, 'secrets.yaml'));

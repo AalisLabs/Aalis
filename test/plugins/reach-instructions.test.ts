@@ -27,7 +27,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 项目指令文件：项目会话里从项目根往下到当前目录，每层目录取插件配置 instructionFiles 里第一个存在的文件，按层次拼进提示词，
 // 全局的 AALIS.md（存储里触及的内容目录）放在最前、只在项目会话里读；这个会话自己读不到的（关闭档、指向读写都要批的路径）不带。
 // 全局的与项目根那一层放在历史之前；项目根往下随当前目录变的那几层另一块，放在历史之后，cd 不改历史之前的部分。
-// /init 让她在项目根写 AALIS.md：以敲它的人的身份起一轮带说明的输入，写这个文件照判定，非全权档要申请。
+// /init 让她在项目根写 AALIS.md：以敲它的人的身份起一轮带说明的输入，写这个文件照判定，全机档之外要申请。
 // ════════════════════════════════════════════════════════════
 
 const REACH = reachPlugin.name;
@@ -332,7 +332,7 @@ describe('/init', () => {
     expect(injected).toHaveLength(0);
   });
 
-  it('要人批时直接拒绝的会话不起（写 AALIS.md 要问），全权档照起', async () => {
+  it('要人批时直接拒绝的会话不起（写 AALIS.md 要问），全机档照起', async () => {
     const { session, run, injected, setTier, setReach } = await start();
     await setReach('onBoundary', 'deny');
     expect(await run(OWNER_TURN, session, 'init')).toBe('这个会话要人批时直接拒绝，写不了受保护的 AALIS.md');
@@ -365,7 +365,7 @@ describe('/init', () => {
     expect(injected).toHaveLength(1);
   });
 
-  it('她在这一轮写 AALIS.md：非全权档要申请，全权档不问', async () => {
+  it('她在这一轮写 AALIS.md：全机档之外要申请，全机档不问', async () => {
     const { host, project, session, setTier } = await start();
     const writeIt = async () => {
       const credential = await host.reach.use.forCall(ownerTurn(session));

@@ -66,7 +66,7 @@ export function registerShellTools(tools: BoundTools, config: ShellConfig): void
         },
       },
     },
-    // 命令在哪跑、要不要问由判定定：沙箱档里在围栏内不问，出沙箱要问；没有沙箱时每条都按在沙箱外执行问
+    // 命令在哪跑、要不要问由判定定：沙箱档里在沙箱里跑不问，出沙箱要问；没有沙箱时每条都按在沙箱外执行问
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['local:exec', 'local:read', 'local:write', 'local:network'],
     sandboxed: true,

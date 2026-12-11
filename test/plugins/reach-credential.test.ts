@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Judgment } from '../../packages/api-authority/src/index.js';
-import type { AccessTier, Reach, ReachRequest } from '../../packages/api-reach/src/index.js';
+import type { AccessTier, ReachRequest } from '../../packages/api-reach/src/index.js';
 import { issueCredential } from '../../packages/plugin-reach/src/credential.js';
 import { LIMITS, LISTS, PROJECT, PROXY, reachOf, SESSION_TMP } from '../fixtures/reach.js';
 
@@ -226,11 +226,11 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
   }
   const OUT = '/u/elsewhere/x';
 
-  it('放行的与要问的都交：在不在范围内（写限在围栏内的档位里，读写的路径在范围里才算；命令只在读也限在围栏内的档位里算；联网与环境变量不算），要问的带原因；守卫过了就放行', async () => {
+  it('放行的与要问的都交：档位许可的（判定放行）在范围内，要问的在范围外、带原因；守卫过了就放行', async () => {
     const g = guard();
     const isolated = issue('isolated').credential;
     expect(await isolated.require([READ, { effect: 'read', path: OUT }], g.approve)).toEqual({ allowed: true });
-    // 工作区档：读写的路径在范围里（围栏、git 目录、本会话临时区，读还有插件登记的只读根）算；沙箱读得到全机，命令不算
+    // 工作区档：读整台机器、写会话的目录、命令在沙箱里跑，都在许可里
     const workspace = issue('workspace', { sharedReadRoots: ['/u/shared'] }).credential;
     expect(
       await workspace.require(
@@ -258,13 +258,30 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
         g.approve,
       ),
     ).toEqual({ allowed: true });
-    // 读限在围栏内、写不限在围栏内的档位（现行档位表里没有，按属性判）：围栏里的读也不算在围栏内
-    const readFenced: Reach = {
-      ...(reachOf({ ...PROJECT, tier: 'isolated' }) as Extract<Reach, { exec: 'sandbox' }>),
-      traits: { exec: 'sandbox', read: 'fence', write: 'tmp', network: 'off', limited: false },
-    };
-    expect(await issueCredential(() => readFenced, deps).require([READ], g.approve)).toEqual({ allowed: true });
     expect(await isolated.require([{ effect: 'read', env: true }], g.approve)).toEqual({ allowed: true });
+    // 全机档：整台机器都在许可里，受保护的也不拦
+    const full = issue('full').credential;
+    expect(
+      await full.require(
+        [
+          { effect: 'write', path: OUT },
+          { effect: 'exec', host: true },
+          { effect: 'read', env: true },
+        ],
+        g.approve,
+      ),
+    ).toEqual({ allowed: true });
+    // 只读档：读整台机器在许可里，写只许本会话临时区
+    const readonly = issue('readonly').credential;
+    expect(
+      await readonly.require(
+        [
+          { effect: 'read', path: OUT },
+          { effect: 'write', path: OUT },
+        ],
+        g.approve,
+      ),
+    ).toEqual({ allowed: true });
     expect(g.judged).toEqual([
       [
         { ok: true, inRange: true },
@@ -274,8 +291,8 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
         { ok: true, inRange: true },
         { ok: true, inRange: true },
         { ok: true, inRange: true },
-        { ok: true, inRange: false },
-        { ok: true, inRange: false },
+        { ok: true, inRange: true },
+        { ok: true, inRange: true },
         { ok: true, inRange: false, ask: '写 /u/shared/s.md：超出了可写范围' },
       ],
       [
@@ -287,8 +304,16 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
         { ok: true, inRange: false, ask: `写 ${OUT}：超出了可写范围` },
         { ok: true, inRange: false, ask: '在沙箱外执行命令：要在沙箱外执行' },
       ],
-      [{ ok: true, inRange: false }],
       [{ ok: true, inRange: false, ask: '读环境变量：读写都要批的位置（密钥、凭据、私人数据，或你列进来的）' }],
+      [
+        { ok: true, inRange: true },
+        { ok: true, inRange: true },
+        { ok: true, inRange: true },
+      ],
+      [
+        { ok: true, inRange: true },
+        { ok: true, inRange: false, ask: `写 ${OUT}：超出了可写范围` },
+      ],
     ]);
   });
 

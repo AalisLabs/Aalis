@@ -176,7 +176,7 @@ describe('新建落在哪', () => {
 });
 
 describe('写之前交判定', () => {
-  it('SKILL.md 与每个附属文件各交一项写（改要批）：没批不写，批了才写；全权档不问；关闭档拒', async () => {
+  it('SKILL.md 与每个附属文件各交一项写（改要批）：没批不写，批了才写；全机档不问；关闭档拒', async () => {
     const { call, sessions, roots, cards, asksOf, deny, tier } = await start();
     const at = join(realpathSync(roots.p), '.aalis', 'skills', 'zz-new');
     deny();

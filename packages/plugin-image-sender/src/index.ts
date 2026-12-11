@@ -434,15 +434,13 @@ function registerImageSender(caps: Caps): void {
   }
 
   /**
-   * 回复里本机路径的标记的取用判定：出不了卡，要问的一律不许；门槛按发文件遇到本机文件的默认值，都在围栏内时 0 级、否则只有
-   * owner，看这一轮的人（每个人都要够）。权限服务不在时取它抛错，这次判定失败、不转（markupMedia 记下原因）
+   * 回复里本机路径的标记的取用判定：出不了卡，要问的（档位不许可的）一律不许；门槛按发文件遇到本机文件的范围内门槛 0 级，看这一轮的人
+   * （每个人都要够，封禁的不够）。权限服务不在时取它抛错，这次判定失败、不转（markupMedia 记下原因）
    */
   function markupApprove(people: TurnPeople) {
     return async (judgments: readonly Judgment[]): Promise<Verdict> => {
-      const inRange = judgments.every(judgment => judgment.ok && judgment.inRange);
       const allowed =
-        judgments.every(judgment => judgment.ok && judgment.ask === undefined) &&
-        authority.use.meetsLevel(people, inRange ? 0 : 'owner');
+        judgments.every(judgment => judgment.ok && judgment.ask === undefined) && authority.use.meetsLevel(people, 0);
       return allowed ? { ok: true } : { ok: false, reason: t('markupRefused') };
     };
   }

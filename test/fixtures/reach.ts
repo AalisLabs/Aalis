@@ -137,7 +137,7 @@ export function inList(
 }
 
 /**
- * 全权档的一张真凭据：命令在宿主上跑，读写一律放行，路径原样当真实路径。只关心存储与检查点、不关心判定的用例拿它开本机文件视图
+ * 全机档的一张真凭据：命令在宿主上跑，读写一律放行，路径原样当真实路径。只关心存储与检查点、不关心判定的用例拿它开本机文件视图
  */
 export function fullCredential(): ReachCredential {
   return issueCredential(() => reachOf({ tier: 'full' }), {

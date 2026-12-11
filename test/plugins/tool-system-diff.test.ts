@@ -105,7 +105,7 @@ const section = (label: string, output: string) => [
 ];
 
 describe('/diff', () => {
-  it('全权档：头一行写目录，三段依次是状态、暂存区与工作区的差异；用户配置里写了总是着色也不着色', async () => {
+  it('全机档：头一行写目录，三段依次是状态、暂存区与工作区的差异；用户配置里写了总是着色也不着色', async () => {
     const s = await start();
     await s.tier('full');
     writeFileSync(join(dirs.user, '.gitconfig'), '[color]\n\tui = always\n');

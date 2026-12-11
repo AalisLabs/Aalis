@@ -93,7 +93,7 @@ export function issueCredential(
       const verdict = await approve(
         judged.map(({ request, decision }) => ({
           ok: true,
-          inRange: inFence(reach, request),
+          inRange: decision.verdict === 'allow',
           ...(decision.verdict === 'ask' && { ask: `${subjectOf(request)}：${why(decision.reason, unsandboxed)}` }),
         })),
       );
@@ -182,26 +182,6 @@ async function bytesUnder(dir: string): Promise<number> {
     }),
   );
   return sizes.reduce((sum, size) => sum + size, 0);
-}
-
-/**
- * 在范围内：档位写限在围栏内（隔离、工作区），读的路径在范围内可读的根里、写的在不问就能写的根里。命令事先判不出会读写什么，
- * 只在读也限在围栏内的档位（隔离）里、在沙箱里跑时算：工作区档的沙箱读得到全机。联网与环境变量不算
- */
-function inFence(reach: Reach, request: ReachRequest): boolean {
-  if (reach.exec !== 'sandbox' || reach.traits.write !== 'fence') return false;
-  const within = (roots: readonly string[], path: string) =>
-    roots.some(root => matchesRule({ path: root }, path, reach.lists.platform));
-  switch (request.effect) {
-    case 'read':
-      return 'path' in request && within(reach.readRoots ?? [], request.path);
-    case 'write':
-      return within(reach.writable, request.path);
-    case 'exec':
-      return !request.host && reach.traits.read === 'fence';
-    case 'network':
-      return false;
-  }
 }
 
 /** 回给模型的话：要做什么、为什么不行 */

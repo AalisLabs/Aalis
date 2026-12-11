@@ -126,7 +126,7 @@ describe('prepareCommand：先交判定，准了再起', () => {
       { exec: 'sandbox' as const, sandbox: { available: false, reason: textLines(['zz']) } as SandboxStatus },
       {},
     ],
-    ['全权档（沙箱能用也一样）', { exec: 'host' as const, sandbox: { available: true } as SandboxStatus }, {}],
+    ['全机档（沙箱能用也一样）', { exec: 'host' as const, sandbox: { available: true } as SandboxStatus }, {}],
     [
       '申请了 host（沙箱能用）',
       { exec: 'sandbox' as const, sandbox: { available: true } as SandboxStatus },

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { Judgment, OriginTurn } from '../../packages/api-authority/src/index.js';
+import { authority, type Judgment, type OriginTurn } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { isAttachmentName, sessionDirName } from '../../packages/api-media/src/index.js';
@@ -301,21 +301,23 @@ describe('回复里本机路径的标记', () => {
     expect((await replyIn([ownerSaid(webui)], tag('img/a.png'))).data).toEqual([]);
   });
 
-  it('群成员那一轮：隔离档与工作区档里围栏内的转；围栏外的不转（隔离档要问，工作区档不在范围内、门槛只有 owner）', async () => {
-    const { paths, replyIn, tier } = await start();
+  it('群成员那一轮：档位许可的读都转（隔离档只有会话的目录，工作区档整台机器）；要问的不转', async () => {
+    const { paths, ssh, replyIn, tier } = await start();
     const elsewhere = tag(join(paths.workspace, 'img', 'a.png'));
     await tier(GROUP, 'isolated');
     expect((await replyIn([memberSaid], tag('a.png'))).data).toEqual([expect.stringMatching(copied(GROUP))]);
     expect((await replyIn([memberSaid], elsewhere)).data).toEqual([]);
     await tier(GROUP, 'workspace');
     expect((await replyIn([memberSaid], tag('a.png'))).data).toEqual([expect.stringMatching(copied(GROUP))]);
-    expect((await replyIn([memberSaid], elsewhere)).data).toEqual([]);
+    expect((await replyIn([memberSaid], elsewhere)).data).toEqual([expect.stringMatching(copied(GROUP))]);
+    expect((await replyIn([memberSaid], tag(ssh))).data).toEqual([]);
   });
 
-  it('按回合记下的是输入的引用：owner 那一轮插进群成员的输入之后不转；认不出这一轮的（不带回合 id）按没有人的一轮判，不转', async () => {
-    const { paths, webui, bound, replyIn, tier } = await start();
+  it('按回合记下的是输入的引用：owner 那一轮插进封禁的人的输入之后不转；认不出这一轮的（不带回合 id、这一轮结束之后带它的回合 id）按没有人的一轮判', async () => {
+    const { app, paths, webui, bound, replyIn, tier } = await start();
     await tier(webui, 'workspace');
-    // 群的文件夹在这个会话的围栏外：读放行、不算在范围内，门槛只有 owner
+    app.bind({ authority }).authority.use.setUserLevel(MEMBER, -1);
+    // 群的文件夹：工作区档读整台机器，在档位许可里，门槛 0；封禁的人不够 0 级，没有人的一轮够
     const elsewhere = tag(join(paths.places, 'onebot', 'group', '20001', 'a.png'));
     expect((await replyIn([ownerSaid(webui)], elsewhere)).data, '插进之前照转').toHaveLength(1);
     const inserted = await replyIn([ownerSaid(webui)], elsewhere, inputs => {
@@ -324,10 +326,11 @@ describe('回复里本机路径的标记', () => {
     expect(inserted.data).toEqual([]);
     const message: OutgoingMessage = { sessionId: webui, source: 'agent', markup: true, content: elsewhere };
     await bound.hooks.use.run('outbound:dispatch', { message, metadata: {} }, async () => {});
-    expect(message.attachments ?? []).toEqual([]);
-    const late: OutgoingMessage = { ...message, attachments: undefined, turnId: 't1' };
+    expect(message.attachments ?? []).toHaveLength(1);
+    // 标记转成附件之后从正文里去掉了，另写一条
+    const late: OutgoingMessage = { sessionId: webui, source: 'agent', markup: true, content: elsewhere, turnId: 't2' };
     await bound.hooks.use.run('outbound:dispatch', { message: late, metadata: {} }, async () => {});
-    expect(late.attachments ?? [], '这一轮结束之后带它的回合 id 的也认不出').toEqual([]);
+    expect(late.attachments ?? [], '这一轮结束之后带它的回合 id 的也认不出').toHaveLength(1);
   });
 
   it('带协议名的写法不当本机路径；盘符写法照本机路径判（这里按相对当前目录解析）', async () => {

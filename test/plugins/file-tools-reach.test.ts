@@ -409,7 +409,7 @@ describe('下载', () => {
 });
 
 describe('读环境变量', () => {
-  it('env_get 声明碰本机的读、只限 owner、不确认；读之前交判定：工作区档要问，没批不读，批了照读；全权档不问；关闭档拒', async () => {
+  it('env_get 声明碰本机的读、只限 owner、不确认；读之前交判定：工作区档要问，没批不读，批了照读；全机档不问；关闭档拒', async () => {
     const { registered, call, asks, tier, grantAll } = await start();
     const tool = registered.get('env_get');
     expect(tool?.touches).toEqual(['local:read']);
@@ -512,7 +512,7 @@ describe('给模型的环境说明', () => {
     expect(await currentDir(started, session)).toBeNull();
   });
 
-  it('命令在沙箱里跑的三档在档位之后一行写出受保护的几类与碰到时怎么申请；关闭档与全权档不写', async () => {
+  it('命令在沙箱里跑的三档在档位之后一行写出受保护的几类与碰到时怎么申请；关闭档与全机档不写', async () => {
     const started = await start();
     for (const value of ['readonly', 'isolated', 'workspace']) {
       await started.tier(value);

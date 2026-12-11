@@ -42,7 +42,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 检查点与本地存储给人看的原因按读者的语言：回滚结果里没回滚成的原因（turn/rewind 的 errors[].reason，会话协议按全局层的
 // 语言）、/clear 清检查点的结果行（网关按房间的语言）。存储的报错两用：经回滚给人看是文字对象，经文件工具给模型的结果是原文。
 // 真的 plugin-storage-local（根在临时目录里）、plugin-checkpoint（每个会话都记、单文件上限 1024 字节）与 plugin-i18n；一轮里
-// 经本机文件视图改文件。回滚那组的记忆是替身，删消息时报错；触及也是替身，回滚时一律签全权档的凭据。
+// 经本机文件视图改文件。回滚那组的记忆是替身，删消息时报错；触及也是替身，回滚时一律签全机档的凭据。
 // ════════════════════════════════════════════════════════════
 
 const CHAT = 'zz-chat';
@@ -186,7 +186,7 @@ describe('回滚结果里的原因按全局层的语言', () => {
         maxReadSize: 1048576,
         maxSearchBytes: 1048576,
         maxWriteSize: 10485760,
-        // 会话取替身的；凭据是全权档的真凭据，存储是真的本地存储：报错来自它的本机文件视图
+        // 会话取替身的；凭据是全机档的真凭据，存储是真的本地存储：报错来自它的本机文件视图
         ...localDeps(paths.workspace),
         reach: { forCall: async () => fullCredential() } as never,
         storage: store,

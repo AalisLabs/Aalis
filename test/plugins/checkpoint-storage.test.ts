@@ -40,7 +40,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 const parseServiceConfig = (raw: unknown) => normalizeConfig(parseConfig(configSchema, raw), '/d/tmp');
 
 // ════════════════════════════════════════════════════════════
-// checkpoint × storage-local 真 fs 集成：回滚承诺必须与磁盘实况一致。用户文件经本机文件视图（全权档的凭据）按真实路径改，
+// checkpoint × storage-local 真 fs 集成：回滚承诺必须与磁盘实况一致。用户文件经本机文件视图（全机档的凭据）按真实路径改，
 // 回滚带同一张凭据。
 // 回归两处「报回滚完成、磁盘却没回去」：
 //   1) 目录递归删除完全不进 manifest（清单里没有改动，却照样渲染回滚按钮）

@@ -165,7 +165,7 @@ describe('office 用本机的真实路径', () => {
     expect(existsSync(join(project, 'b.docx'))).toBe(false);
   });
 
-  it('读图：本机图片按读判，相对路径接在当前目录后；围栏外的照读、不问；读写都要批的要问，没批不读；关闭档拒', async () => {
+  it('读图：本机图片按读判，相对路径接在当前目录后；工作区档读整台机器，围栏外的照读、在范围内；读写都要批的要问，没批不读；关闭档拒', async () => {
     const { project, outside, call, cards, tier } = await start();
     mkdirSync(join(project, 'img'));
     writeFileSync(join(project, 'img', 'a.png'), PNG);
@@ -174,11 +174,10 @@ describe('office 用本机的真实路径', () => {
     writeFileSync(join(ssh, 'a.png'), PNG);
     const { docId } = await call('doc_create', { filename: 'r.docx' });
     expect(await call('doc_add_image', { docId, source: 'img/a.png' })).toMatchObject({ success: true });
-    // 工作区档的读不限在围栏内：都放行、不问；围栏里的算在范围内，围栏外的不算
     expect(cards.at(-1)).toEqual([{ ok: true, inRange: true }]);
 
     expect(await call('doc_add_image', { docId, source: join(outside, 'b.png') })).toMatchObject({ success: true });
-    expect(cards.at(-1)).toEqual([{ ok: true, inRange: false }]);
+    expect(cards.at(-1)).toEqual([{ ok: true, inRange: true }]);
     await expect(call('doc_add_image', { docId, source: join(ssh, 'a.png') })).rejects.toThrow('没批');
     expect(cards.at(-1)).toEqual([expect.objectContaining({ ok: true, ask: expect.any(String) })]);
 

@@ -5,16 +5,16 @@ export default defineLocale<Source>()({
   displayName: 'Reach',
   scopeReadLabel: 'Read local files',
   scopeReadRule:
-    "In the isolated and workspace tiers, a call is within scope when every path it reads is in the session's directories: the chat window's folder or the workspace, the extra directories, the git directories of the repositories they are in, the session temp area and directories that plugins share read-only. The read-only and full tiers have no such line and always use the normal threshold. Protected locations still need the owner's approval within scope",
+    "Reads the tier allows are within scope: the read-only, workspace and whole-machine tiers read the whole machine, the isolated tier reads the session's directories (the chat window's folder or the workspace, the extra directories, the git directories of the repositories they are in, the session temp area and directories that plugins share read-only). Protected locations are outside scope except in the whole-machine tier",
   scopeWriteLabel: 'Write local files',
   scopeWriteRule:
-    "In the isolated and workspace tiers, a call is within scope when every path it writes is in the session's directories: the chat window's folder or the workspace, the extra directories, the git directories of the repositories they are in and the session temp area. The read-only and full tiers have no such line and always use the normal threshold. Protected locations still need the owner's approval within scope",
+    "Writes the tier allows are within scope: only the session temp area in the read-only tier, the session's directories in the isolated and workspace tiers (the chat window's folder or the workspace, the extra directories, the git directories of the repositories they are in and the session temp area), the whole machine in the whole-machine tier. Protected locations are outside scope except in the whole-machine tier",
   scopeExecLabel: 'Run local commands',
   scopeExecRule:
-    "Within scope only in the isolated tier; the workspace tier's sandbox can read the whole machine and is online by default, so it is outside scope. The read-only and full tiers have no such line and always use the normal threshold",
+    'Commands the tier allows are within scope: in the sandbox for the read-only, isolated and workspace tiers, on this machine for the whole-machine tier; leaving the sandbox is outside scope',
   scopeNetworkLabel: 'Network access',
   scopeNetworkRule:
-    'Going online is always outside scope and uses the normal threshold, whether a command goes online or a tool downloads from a URL',
+    'A command going online is within scope when the tier allows it: the workspace and whole-machine tiers are online, the read-only and isolated tiers are not, and the “Command network” setting can change that; going online when not allowed is outside scope. Inserting an image from a URL into a document is always outside scope; downloading from a URL is judged only by where it is saved',
   scopeWhere:
     'The “Access tier” session setting: global, platform, platform type, place and this session can each set it; /mode changes this session',
   tierLabel: 'Access tier',
@@ -31,7 +31,7 @@ export default defineLocale<Source>()({
   tierWorkspace: 'Workspace',
   tierWorkspaceSummary:
     "Commands run in the sandbox, online by default; reads the whole machine (protected paths excepted); writes without asking inside the session's folders, anything else needs asking",
-  tierFull: 'Full access',
+  tierFull: 'Whole machine',
   tierFullSummary: 'Commands run on this machine; reads and writes the whole machine, protected paths included',
   noConfirmLabel: 'No confirmation',
   noConfirmDescription:
@@ -62,10 +62,10 @@ export default defineLocale<Source>()({
   instructionFileBadName: 'Project instruction file names: write a file name only, without folders: {entry}',
   guardReadWriteLabel: 'Paths needing approval to read or write',
   guardReadWriteDescription:
-    "Outside full access, reading or writing these places needs a request the owner approves, and sandboxed commands can neither read nor write them. The checked items are built-in kinds whose paths are worked out for this deployment; uncheck one and that kind can be read and written without asking outside full access: unchecking “Aalis data and secrets” lets her read the secrets and change her own permission state in the sandbox. Add your own at the end: entries starting with ~/ are paths under the user's home folder, entries starting with / are absolute paths, entries like self:/ are storage addresses, anything else is a regular expression matched right after a slash in the path, such as \\.secret$. For entries naming a concrete place, renaming or deleting any folder holding it needs approval too",
+    "Outside the whole-machine tier, reading or writing these places needs a request the owner approves, and sandboxed commands can neither read nor write them. The checked items are built-in kinds whose paths are worked out for this deployment; uncheck one and that kind can be read and written without asking outside the whole-machine tier too: unchecking “Aalis data and secrets” lets her read the secrets and change her own permission state in the sandbox. Add your own at the end: entries starting with ~/ are paths under the user's home folder, entries starting with / are absolute paths, entries like self:/ are storage addresses, anything else is a regular expression matched right after a slash in the path, such as \\.secret$. For entries naming a concrete place, renaming or deleting any folder holding it needs approval too",
   guardWriteLabel: 'Paths needing approval to write',
   guardWriteDescription:
-    "Places where whatever is saved gets executed or takes effect automatically. Outside full access, writing them needs a request the owner approves, and sandboxed commands cannot write them. The checked items are built-in kinds whose paths are worked out for this deployment; uncheck one and that kind can be changed without asking outside full access: unchecking “Aalis config and logs” lets her edit the config file in the sandbox, these two lists included; unchecking “Aalis program” lets her change the code she runs, effective at the next start. The git folders of the repositories holding the session's folders are protected per repository on top of this, even with “Git hooks and config” unchecked. Add your own at the end: entries starting with ~/ are paths under the user's home folder, entries starting with / are absolute paths, entries like self:/ are storage addresses, anything else is a regular expression matched right after a slash in the path, such as Makefile$. For entries naming a concrete place, renaming or deleting any folder holding it needs approval too",
+    "Places where whatever is saved gets executed or takes effect automatically. Outside the whole-machine tier, writing them needs a request the owner approves, and sandboxed commands cannot write them. The checked items are built-in kinds whose paths are worked out for this deployment; uncheck one and that kind can be changed without asking outside the whole-machine tier too: unchecking “Aalis config and logs” lets her edit the config file in the sandbox, these two lists included; unchecking “Aalis program” lets her change the code she runs, effective at the next start. The git folders of the repositories holding the session's folders are protected per repository on top of this, even with “Git hooks and config” unchecked. Add your own at the end: entries starting with ~/ are paths under the user's home folder, entries starting with / are absolute paths, entries like self:/ are storage addresses, anything else is a regular expression matched right after a slash in the path, such as Makefile$. For entries naming a concrete place, renaming or deleting any folder holding it needs approval too",
   guardHostData: 'Aalis data and secrets',
   guardHostDataNote:
     'Everything in the data folder except the default workspace, the chat window folders, self, the logs and the main config: secrets.yaml, plugin state, caches, runtime files, the temp area and session attachments; the data folders of other instances in the same deployment',
@@ -141,7 +141,7 @@ export default defineLocale<Source>()({
   modeNoSandbox:
     'No sandbox is available on this machine ({reason}): in {tiers, list}, every command needs approval and, once approved, runs directly on this machine',
   initDescription:
-    'Have her write AALIS.md at the project root. She reads the project and writes what it is and its conventions, rewriting an existing file to match the project as it is now; outside full access, writing it needs a request',
+    'Have her write AALIS.md at the project root. She reads the project and writes what it is and its conventions, rewriting an existing file to match the project as it is now; outside the whole-machine tier, writing it needs a request',
   initStarted: 'Asked her to read the project and write AALIS.md in {root}',
   initNotProject: 'Only available in sessions of a project workspace',
   initNeedsPerson: 'Must be typed by hand: the turn starts as the person who typed it',
