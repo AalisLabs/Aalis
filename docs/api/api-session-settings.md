@@ -35,6 +35,7 @@ const configSchema = defineConfig({
 | `fixedInChild` | 只能是 `true`：子会话里固定。建立时与别的项一样照抄父会话此刻的值，之后子会话那一层不收写入与清除，子会话的一组行不列它（有父会话的会话都算子会话） |
 | `order` | 同一显眼程度里的先后，小的在前；不写排在写了的后面 |
 | `dependsOn` | 可选项依赖同一 schema 里另一个带标记字段的生效值（那一项没设时带它的 actual）；本字段要有 `dynamicOptions` |
+| `popoverOf` | 放进同一 schema 里另一项（字段名）在输入框旁点开的弹层，写成开关：那一项是 `composer` 的 `select`，本字段是 `boolean`。那一项退到 `common` 时只在设置里出现 |
 | `unset` | 哪一层都没有值时的含义（如「跟随服务偏好」）：字段没有 `default` 时必须写一句非空的，有 `default` 的不写 |
 | `minLevel` | 改本会话这一层的门槛：1 或 2；不写即只有 owner 能改。往上各层另有固定的门槛（见 [plugin-session-settings](../plugins/plugin-session-settings.md)） |
 | `preference` | 全局层不在插件配置里，由声明它的插件实例对这个服务的本插件偏好承担：值经字段的 `toText`、`fromText` 与偏好的 contextId 互换。不能有 `default` 与 `narrowest`；插件配置段里手写了这个键不生效，读取器告警一次 |

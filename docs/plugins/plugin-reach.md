@@ -95,7 +95,7 @@ definePlugin({
 | 项 | 可选值 | 没设时 | 位置 |
 |---|---|---|---|
 | `tier` 档位 | `off`、`readonly`、`isolated`、`workspace`、`full`（规则见 [api-reach](../api/api-reach.md)） | 按受众（见下） | 输入框旁 |
-| `noConfirm` 免确认 | 开、关：开了不出审批卡，够门槛的直接做，不够门槛的直接拒，判定要问的门槛按 owner 判 | 关 | 设置里排在前面 |
+| `noConfirm` 免确认 | 开、关：开了不出审批卡，够门槛的直接做，不够门槛的直接拒，判定要问的门槛按 owner 判 | 关 | 设置里排在前面，另在输入框旁档位点开的弹层里 |
 | `onBoundary` 要人批时 | `ask`（出卡问）、`deny`（直接拒绝，免确认这时不生效） | `ask` | 高级 |
 | `commandNetwork` 命令联网 | `tier`（按档位）、`on`、`off` | `tier` | 高级 |
 

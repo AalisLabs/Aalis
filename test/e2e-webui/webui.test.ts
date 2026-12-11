@@ -1165,22 +1165,28 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     expect(problems).toEqual([]);
   }, 60_000);
 
-  it('装了触及时输入框旁有档位：选成只读后本会话这一层是它；与模型并排时档位的值不被挤掉字', async () => {
+  it('装了触及时输入框旁有档位：没设时只写此刻的档位；选成只读后本会话这一层是它；点开的弹层里有免确认，勾了存进本会话；与模型并排时档位的值不被挤掉字', async () => {
     const stack = await startStack({}, [reachPlugin]);
     const session = await stack.app
       .bind({ sessionManager })
       .sessionManager.use.createSession({ name: '<甲>' }, { createdFrom: 'webui' });
     const { page, problems } = await openPage(stack, viewport, `/s/${encodeURIComponent(session.id)}`);
     const tier = `main ${aria('档位', 'combobox')}`;
-    await (await page.waitForSelector(tier))?.click();
+    await page.waitForSelector(tier);
+    await vi.waitFor(async () => expect(await page.$eval(tier, element => element.textContent)).toBe('工作区'));
+    await (await page.$(tier))?.click();
     await page.locator(aria('只读', 'option')).click();
-    const own = () =>
+    const own = (key: string) =>
       stack.app
         .bind({ sessionSettings })
         .sessionSettings.use.rows({ sessionId: session.id })
-        .find(each => each.plugin === reachPlugin.name && each.key === 'tier')?.value;
-    await vi.waitFor(() => expect(own()).toBe('readonly'), { timeout: 10_000 });
+        .find(each => each.plugin === reachPlugin.name && each.key === key)?.value;
+    await vi.waitFor(() => expect(own('tier')).toBe('readonly'), { timeout: 10_000 });
     await vi.waitFor(async () => expect(await page.$eval(tier, element => element.textContent)).toBe('只读'));
+    await (await page.$(tier))?.click();
+    await page.locator(aria('免确认', 'checkbox')).click();
+    await vi.waitFor(() => expect(own('noConfirm')).toBe(true), { timeout: 10_000 });
+    await page.keyboard.press('Escape');
     const value = await page.$eval(`${tier} .select-value`, element => ({
       cut: element.scrollWidth > element.clientWidth,
       text: element.textContent,
@@ -1353,8 +1359,9 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     expect(atPlace('workspace:default')).toBe(9);
     const other = await sm.createSession({ name: '<乙>' }, { createdFrom: 'webui' });
     expect(await iterationsOf(other.id)).toBe('最大工具迭代9来自：默认工作区（场所）');
-    const now = '跟随服务偏好（此刻：mock-model）';
-    expect(await page.$eval('.setting-row[aria-label="模型"]', row => row.textContent)).toBe(`模型${now}`);
+    expect(await page.$eval('.setting-row[aria-label="模型"]', row => row.textContent)).toBe(
+      '模型跟随服务偏好（此刻：mock-model）',
+    );
 
     await (await page.waitForSelector(aria('改到', 'combobox')))?.click();
     await page.locator(aria('全局（插件配置）', 'option')).click();
@@ -1363,7 +1370,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     expect(doc.use.getPluginConfig(AGENT).maxToolIterations).toBe(11);
     await page.goto(`${stack.origin}/s/${encodeURIComponent(other.id)}`);
     const model = await page.waitForSelector(`main ${aria('模型', 'combobox')}`);
-    expect(await model?.evaluate(select => select.textContent)).toBe(now);
+    expect(await model?.evaluate(select => select.textContent)).toBe('mock-model');
     expect(problems).toEqual([]);
   }, 60_000);
 
@@ -3885,13 +3892,15 @@ describe('控件与文字的比例', () => {
     const session = await stack.app
       .bind({ sessionManager })
       .sessionManager.use.createSession({ name: '<甲>' }, { createdFrom: 'webui' });
-    // 档位设在这个会话上，值短（没设时写「按受众（此刻：工作区）」），桌面上模型名放不下时看得到它的封顶
-    await stack.app
-      .bind({ sessionSettings })
-      .sessionSettings.use.update(
-        { sessionId: session.id },
-        { plugin: reachPlugin.name, key: 'tier', value: 'workspace' },
-      );
+    // 模型名长（设在这个会话上）：手机上三项合起来放不下，桌面上看得到模型选择框的封顶
+    await stack.app.bind({ sessionSettings }).sessionSettings.use.update(
+      { sessionId: session.id },
+      {
+        plugin: '@aalis/plugin-agent',
+        key: 'llm',
+        value: { provider: '@aalis/test-fixture-mock-llm', model: 'mock-model-with-a-rather-long-name-for-layout' },
+      },
+    );
     const path = `/s/${encodeURIComponent(session.id)}`;
     const bar = 'main .composer-bar';
     /** 输入框下面这一栏：栏、附件与发送键的上下左右边；各个快捷切换的读屏名、上下左右边，与值写全了没有 */

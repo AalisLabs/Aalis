@@ -591,6 +591,8 @@ const SOURCE = {
   send: '发送',
   noChatService: '没有对话服务，暂时不能发消息',
   settingValue: '{label}：{value}',
+  composerNow: '此刻 {now} · 没设，{unset}',
+  composerUnset: '没设，{unset}',
   settingNotChanged: '{label}没改成：{error}',
   settingNotApplied: '{label}没写进新会话，消息没发出：{error}',
   fileStatus: '取不到（{status}）',

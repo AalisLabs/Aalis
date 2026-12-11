@@ -6,6 +6,7 @@ import {
   type ReactNode,
   type Ref,
   useEffect,
+  useId,
   useImperativeHandle,
   useRef,
   useState,
@@ -20,17 +21,19 @@ import { speakerName } from '../format';
 import { composing } from '../keys';
 import { tr } from '../language';
 import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
+import type { SessionSummary } from '../protocol/session-client';
 import {
+  actualOf,
   dependencyOf,
   formatValue,
   hasChoices,
   type Option,
   optionLabel,
   type Row,
-  unsetOf,
   valueKey,
   withCurrent,
 } from '../settings/field';
+import { useSourceTitle } from '../settings/layers';
 import { useFieldOptions } from '../settings/options';
 import { useCommandMenu } from './CommandMenu';
 import { NEW_SESSION, useDraft } from './drafts';
@@ -306,6 +309,8 @@ export function Queued({ queue }: { queue?: QueueItem }) {
 interface ComposerSettingsProps {
   rows: readonly Row[];
   update(row: Row, value: unknown): Promise<unknown>;
+  /** 这些行取的是哪一份（见 contextOf）：点开时写设了的项来自哪一层 */
+  at: { summary?: SessionSummary; platform?: string; place?: string };
   /**
    * 不能在这里选的设置项点了去会话的「设置」标签：链接写它的地址，点按交给 openSettings（标签关着时先打开）；没有地址时
    * （新会话页）是按钮，点了交给 openSettings
@@ -314,34 +319,64 @@ interface ComposerSettingsProps {
   openSettings(): void;
 }
 
-/** 输入框旁的快捷切换：composer 档的设置项只写值，名字在读屏标签与悬停提示里；能从选项里选的就地选，改了即存 */
-export function ComposerSettings({ rows, update, settingsPath, openSettings }: ComposerSettingsProps) {
+/**
+ * 输入框旁的快捷切换：composer 档的设置项只写此刻的值，名字在读屏标签与悬停提示里；能就地选的点开时顶上写值从哪来，改了即存。
+ * 同一实例里声明 popoverOf 指向这一项的开关放在它弹层的列表下面
+ */
+export function ComposerSettings({ rows, update, at, settingsPath, openSettings }: ComposerSettingsProps) {
+  const toast = useToast();
+  const sessions = useProvider(SESSION_PROTOCOL);
+  const save = (row: Row, value: unknown) =>
+    void update(row, value).catch((err: Error) =>
+      toast({
+        kind: 'danger',
+        text: tr('settingNotChanged', { label: row.field.label, error: err.message }),
+        source: sessions,
+      }),
+    );
   return rows
     .filter(row => row.prominence === 'composer')
-    .map(row =>
-      hasChoices(row.field) ? (
-        <SettingSelect
-          key={`${row.plugin}/${row.key}`}
-          row={row}
-          dependency={dependencyOf(rows, row)?.value}
-          update={update}
-        />
-      ) : (
-        <SettingLink
-          key={`${row.plugin}/${row.key}`}
-          row={row}
-          dependency={dependencyOf(rows, row)?.value}
-          settingsPath={settingsPath}
-          openSettings={openSettings}
-        />
-      ),
-    );
+    .map(row => {
+      const dependency = dependencyOf(rows, row)?.value;
+      if (!hasChoices(row.field)) {
+        return (
+          <SettingLink
+            key={`${row.plugin}/${row.key}`}
+            row={row}
+            dependency={dependency}
+            settingsPath={settingsPath}
+            openSettings={openSettings}
+          />
+        );
+      }
+      const toggles = rows.filter(each => each.plugin === row.plugin && each.field.session.popoverOf === row.key);
+      return (
+        <SettingSelect key={`${row.plugin}/${row.key}`} row={row} dependency={dependency} at={at} save={save}>
+          {toggles.length > 0 ? toggles.map(toggle => <Toggle key={toggle.key} row={toggle} save={save} />) : undefined}
+        </SettingSelect>
+      );
+    });
 }
 
-/**
- * 不能就地选的项写生效值（按可选项的标签），没有值时写声明给的「没设时」（另写此刻实际在用的值），都没有才写名字；点了打开
- * 「设置」。样子与就地选的选择器一样，只是不带箭头
- */
+/** 没设的项此刻实际在用的值：声明它的插件交来的，没交时取可选项接口标的默认那一项 */
+const nowOf = (row: Row, options: readonly Option[]) =>
+  actualOf(row, options) ?? options.find(option => option.isDefault)?.label;
+
+/** 一项写出来的值：设了的写生效值（按可选项的标签），没设的写此刻实际在用的值，都没有时写声明给的「没设时」 */
+const shownOf = (row: Row, options: readonly Option[]) =>
+  row.effective === undefined
+    ? (nowOf(row, options) ?? row.field.session.unset)
+    : formatValue(row.field, row.effective, options);
+
+/** 弹层顶上的一句：值从哪来。设了的写「来自：<来源>」，没设的写此刻的值与声明给的「没设时」 */
+function SourceNote({ row, now, at }: { row: Row; now?: string; at: ComposerSettingsProps['at'] }) {
+  const sourceTitle = useSourceTitle(at.summary, at.platform, at.place);
+  if (row.effective !== undefined) return tr('originFrom', { layer: sourceTitle(row.source ?? 'default') });
+  const unset = row.field.session.unset ?? '';
+  return now === undefined ? tr('composerUnset', { unset }) : tr('composerNow', { now, unset });
+}
+
+/** 不能就地选的项：样子与就地选的选择器一样，只是不带箭头；点了打开「设置」。没有值时写名字 */
 function SettingLink({
   row,
   dependency,
@@ -349,8 +384,7 @@ function SettingLink({
   openSettings,
 }: { row: Row; dependency?: string } & Pick<ComposerSettingsProps, 'settingsPath' | 'openSettings'>) {
   const { options, names } = useFieldOptions(row.field, 0, dependency);
-  const shown =
-    row.effective === undefined ? unsetOf(row) : formatValue(row.field, row.effective, [...options, ...names]);
+  const shown = shownOf(row, [...options, ...names]);
   const name = shown === undefined ? row.field.label : tr('settingValue', { label: row.field.label, value: shown });
   const value = <span className="select-value">{shown ?? row.field.label}</span>;
   if (settingsPath === undefined) {
@@ -392,41 +426,64 @@ const FAILED = '\u0000failed';
 function SettingSelect({
   row,
   dependency,
-  update,
+  at,
+  save,
+  children,
 }: {
   row: Row;
   dependency?: string;
-  update: ComposerSettingsProps['update'];
+  at: ComposerSettingsProps['at'];
+  save(row: Row, value: unknown): void;
+  children?: ReactNode;
 }) {
   const { field } = row;
-  const toast = useToast();
-  const sessions = useProvider(SESSION_PROTOCOL);
   const { options, names, error } = useFieldOptions(field, 0, dependency);
   const current = row.effective;
   const choices = withCurrent(field, options, current, names);
-  const fallback = options.find(option => option.isDefault);
+  const known = [...options, ...names];
   const failed = error && tr('optionsFailed', { error: error.message });
   return (
     <Select
       variant="bare"
       aria-label={field.label}
       title={failed || field.label}
+      note={<SourceNote row={row} now={current === undefined ? nowOf(row, known) : undefined} at={at} />}
       value={current === undefined ? '' : valueKey(field, current)}
-      placeholder={fallback ? optionLabel(fallback) : (unsetOf(row) ?? field.label)}
+      placeholder={shownOf(row, known) ?? field.label}
       options={[
         ...choices.map(option => ({ value: option.key, label: optionLabel(option) })),
         ...(failed ? [{ value: FAILED, label: failed, disabled: true }] : []),
       ]}
-      onChange={key => {
-        const chosen = choices.find(option => option.key === key) as Option;
-        update(row, chosen.value).catch((err: Error) =>
-          toast({
-            kind: 'danger',
-            text: tr('settingNotChanged', { label: field.label, error: err.message }),
-            source: sessions,
-          }),
-        );
-      }}
-    />
+      onChange={key => save(row, (choices.find(option => option.key === key) as Option).value)}
+    >
+      {children}
+    </Select>
+  );
+}
+
+/** 放进别的项弹层里的开关：勾的是生效值（没设时是此刻实际在用的值），名字下面一行写字段的说明；改了即存 */
+function Toggle({ row, save }: { row: Row; save(row: Row, value: unknown): void }) {
+  const id = useId();
+  const { label, description } = row.field;
+  return (
+    <label className="field-check">
+      <input
+        type="checkbox"
+        aria-labelledby={description === undefined ? undefined : `${id}-name`}
+        aria-describedby={description === undefined ? undefined : id}
+        checked={(row.effective ?? row.actual?.value) === true}
+        onChange={event => save(row, event.target.checked)}
+      />
+      {description === undefined ? (
+        label
+      ) : (
+        <span className="field-check-text">
+          <span id={`${id}-name`}>{label}</span>
+          <span id={id} className="field-note">
+            {description}
+          </span>
+        </span>
+      )}
+    </label>
   );
 }

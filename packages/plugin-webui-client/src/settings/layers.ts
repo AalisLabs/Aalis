@@ -3,7 +3,7 @@ import type { Localized } from '@aalis/schema-i18n';
 import { useCallback, useMemo } from 'react';
 import { useConnection, useFeatures } from '../connection';
 import { tr } from '../language';
-import type { SessionClient, WorkspaceGroup } from '../protocol/session-client';
+import type { SessionClient, SessionSummary, WorkspaceGroup } from '../protocol/session-client';
 import { paths } from '../routes';
 import { useMine } from '../sessions/mine';
 import { workspaceHints, workspaceLabel } from '../sessions/workspaces';
@@ -88,6 +88,32 @@ export interface SourceContext {
 /** 层的列表给这一层的称呼（平台类型档是类型的显示名，场所是场所的称呼）；列表里没有或没给时为 undefined */
 export const labelIn = (layers: readonly LayerInfo[], layer: SettingLayer): string | undefined =>
   layers.find(info => layerParam(info.layer) === layerParam(layer))?.label;
+
+/** 这个会话取的是哪一份：平台档按会话服务给的平台，聊天窗口的类型写显示名，场所写层的列表里的称呼 */
+export const contextOf = (
+  summary: SessionSummary | undefined,
+  layers: readonly LayerInfo[],
+  platform: string | undefined,
+  place = summary?.place?.key,
+): SourceContext => ({
+  platform,
+  chatType: typeText(layers, platform, summary?.chat?.type),
+  place: place === undefined ? undefined : labelIn(layers, { scope: 'place', key: place }),
+});
+
+/**
+ * 来源的称呼，按这个会话取的是哪一份写（同设置里的「来自」，见 {@link contextOf}）：给输入框旁的快捷切换点开的弹层用，
+ * 弹层打开着才取层表。层表没取到时按层名写
+ */
+export function useSourceTitle(
+  summary: SessionSummary | undefined,
+  platform: string | undefined,
+  place?: string,
+): (source: string) => string {
+  const { value } = useLayers();
+  const at = contextOf(summary, value?.layers ?? [], platform, place);
+  return source => sourceTitle(value?.order ?? [], source, at);
+}
 
 /** 平台类型在称呼里的写法：层的列表里这个平台类型档带的显示名，没有时写类型名；不知道类型时为 undefined */
 export function typeText(layers: readonly LayerInfo[], platform?: string, type?: string): string | undefined {

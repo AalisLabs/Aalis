@@ -1,5 +1,5 @@
 import { ChevronDown } from 'lucide-react';
-import { type KeyboardEvent, useEffect, useId, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { lower } from '../format';
 import { tr } from '../language';
@@ -7,7 +7,8 @@ import { usePopover } from './popover';
 import './Select.css';
 
 // 选择器：按钮写选中的那一项，点开是一列选项，手机上从底部弹出。选项多时顶上有过滤框，按名字过滤（模型列表可以有几百项）。
-// 焦点留在过滤框或列表上，方向键移动当前项（aria-activedescendant），回车选中，Esc 关闭并把焦点还给按钮，Tab 离开时关闭
+// 焦点留在过滤框或列表上，方向键移动当前项（aria-activedescendant），回车选中，Esc 关闭并把焦点还给按钮，Tab 离开时关闭。
+// 弹层可以带顶上的一句说明与列表下面的控件（children）：带控件时 Tab 从列表走到控件，焦点离开弹层时关闭
 
 interface SelectOption {
   value: string;
@@ -26,6 +27,10 @@ interface SelectProps {
   placeholder?: string;
   /** 悬停提示 */
   title?: string;
+  /** 弹层顶上的一句说明：打开着才渲染 */
+  note?: ReactNode;
+  /** 列表下面的控件 */
+  children?: ReactNode;
   /** 按钮的样子：缺省是与输入框一样带边框的，`bare` 不带边框（输入框旁的快捷切换） */
   variant?: 'bare';
   id?: string;
@@ -36,7 +41,7 @@ interface SelectProps {
   'data-autofocus'?: boolean;
 }
 
-export function Select({ value, options, onChange, placeholder, variant, ...rest }: SelectProps) {
+export function Select({ value, options, onChange, placeholder, variant, note, children, ...rest }: SelectProps) {
   const { open, show, close, trigger, popup, layer, host } = usePopover<HTMLButtonElement>();
   const listId = useId();
   const [filter, setFilter] = useState('');
@@ -87,7 +92,7 @@ export function Select({ value, options, onChange, placeholder, variant, ...rest
       close(true);
       return;
     } else {
-      if (event.key === 'Tab') close(true);
+      if (event.key === 'Tab' && (children === undefined || event.shiftKey)) close(true);
       return;
     }
     event.preventDefault();
@@ -122,7 +127,23 @@ export function Select({ value, options, onChange, placeholder, variant, ...rest
       </button>
       {layer &&
         createPortal(
-          <div ref={popup} className="popover select-popup" {...layer}>
+          // biome-ignore lint/a11y/noStaticElementInteractions: 弹层不接点按，只接住列表下面的控件冒上来的 Esc 与焦点离开
+          <div
+            ref={popup}
+            className="popover select-popup"
+            {...layer}
+            onKeyDown={event => {
+              // 过滤框与列表自己处理 Esc
+              if (event.key !== 'Escape' || event.defaultPrevented) return;
+              event.preventDefault();
+              close(true);
+            }}
+            onBlur={event => {
+              const next = event.relatedTarget as Node | null;
+              if (next && !popup.current?.contains(next) && next !== trigger.current) close(false);
+            }}
+          >
+            {note && <p className="select-note">{note}</p>}
             {filtering && (
               <input
                 type="search"
@@ -163,6 +184,7 @@ export function Select({ value, options, onChange, placeholder, variant, ...rest
               ))}
             </div>
             {shown.length === 0 && <p className="select-empty">{tr('selectNoMatch')}</p>}
+            {children !== undefined && <div className="select-extra">{children}</div>}
           </div>,
           host(),
         )}

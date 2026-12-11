@@ -102,11 +102,24 @@
   cursor: default;
 }
 
-.select-empty {
+.select-empty,
+.select-note {
   padding: var(--space-2);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   color: var(--color-text-3);
+}
+
+/* 弹层顶上的说明不随列表滚走 */
+.select-note {
+  flex-shrink: 0;
+}
+
+/* 列表下面的控件，与列表隔一条线 */
+.select-extra {
+  flex-shrink: 0;
+  padding: 0 var(--space-2);
+  border-top: 1px solid var(--color-border);
 }
 
 /* 手机上贴底占满宽 */

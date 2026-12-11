@@ -319,7 +319,7 @@ describe('输入框', () => {
     );
     const think = () => main().getByRole('combobox', { name: '深度思考' });
     await vi.waitFor(() => expect(optionsOf(think())).toEqual(['深（默认）']));
-    expect(think().textContent).toBe('深（默认）');
+    expect(think().textContent, '没设时按钮上只写此刻的值').toBe('深');
     rows = rowsFor('beta');
     act(() => server().notify('session/config/changed', {}));
     await vi.waitFor(() => expect(optionsOf(think())).toEqual(['浅']));

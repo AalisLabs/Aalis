@@ -141,7 +141,12 @@ const NewSessionPage = memo(function NewSessionPage({
               send={send}
               switches={
                 settings.rows && (
-                  <ComposerSettings rows={settings.rows} update={settings.update} openSettings={openSettings} />
+                  <ComposerSettings
+                    rows={settings.rows}
+                    update={settings.update}
+                    at={{ platform: settings.platform, place }}
+                    openSettings={openSettings}
+                  />
                 )
               }
             />
@@ -416,6 +421,7 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
                     <ComposerSettings
                       rows={settings.rows}
                       update={settings.update}
+                      at={{ summary, platform: settings.platform }}
                       settingsPath={paths.session(sessionId, 'settings')}
                       openSettings={() => {
                         tabs.show({ host: 'settings' });

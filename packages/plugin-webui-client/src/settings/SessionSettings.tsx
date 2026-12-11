@@ -6,16 +6,7 @@ import { tr } from '../language';
 import type { SessionSummary } from '../protocol/session-client';
 import { SessionsFetchError } from '../shell/SessionGate';
 import type { Row } from './field';
-import {
-  type LayerInfo,
-  type LayerOrder,
-  labelIn,
-  labelOf,
-  type SourceContext,
-  sourceTitle,
-  typeText,
-  useLayers,
-} from './layers';
+import { contextOf, type LayerOrder, labelOf, sourceTitle, useLayers } from './layers';
 import { SettingRows } from './SettingRows';
 import type { useSettingRows } from './setting-rows';
 
@@ -30,18 +21,6 @@ function placeScope(summary: SessionSummary): string {
   if (summary.place?.kind === 'workspace') return tr('scopeWorkspace');
   return summary.chat?.multiParty ? tr('scopeGroup') : tr('scopePrivate');
 }
-
-/** 这个会话取的是哪一份：平台档按会话服务给的平台，聊天窗口的类型写显示名，场所写层的列表里的称呼 */
-const contextOf = (
-  summary: SessionSummary | undefined,
-  layers: readonly LayerInfo[],
-  platform: string | undefined,
-  place = summary?.place?.key,
-): SourceContext => ({
-  platform,
-  chatType: typeText(layers, platform, summary?.chat?.type),
-  place: place === undefined ? undefined : labelIn(layers, { scope: 'place', key: place }),
-});
 
 /** 层在层表里的先后：后面的压过前面的 */
 const rankOf = (order: LayerOrder, name: string) => order.findIndex(entry => entry.name === name);

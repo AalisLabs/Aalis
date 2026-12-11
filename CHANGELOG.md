@@ -51,6 +51,7 @@
 - @aalis/api-publish、@aalis/plugin-works-site、@aalis/plugin-publish-review：下线删掉作品在目的地上的全部部署，网址随之打不开（Pages 回 404），原先换成「作品已下线」页再删旧部署；`unpublish` 不再交回结果，`PublishedWork` 去掉 `state`，「作品管理」页与「从浏览器发布」页随之去掉「待清理」。「作品管理」页目的地读取失败的那一行写出原因。
 - @aalis/plugin-session-manager（破坏性）：会话附件保留天数 `attachments.retentionDays` 的缺省从 `0`（不按天数清）改成 `90`：没写这一项的部署，激活时起删掉收到超过 90 天的附件。要全部留着的写 `0`。
 - @aalis/plugin-reach（破坏性）：档位 `tier` 去掉缺省值 `workspace`，哪一层都没设时按会话的受众：受众里有别人的会话（群、对端不是 owner 的私聊）是隔离档，别的（owner 的会话与私聊、内部会话）照旧是工作区档。这个值作为档位的实际值交给会话设置，设置行上写出来，子会话照抄。要群里照旧是工作区档的，在全局或平台那一层设 `workspace`。
+- @aalis/api-session-settings、@aalis/plugin-webui-client、@aalis/plugin-reach：输入框旁的快捷切换只写此刻的值，没设的项原先写「跟随服务偏好（此刻：<模型名>）」「按受众（此刻：<档位>）」，现在只写模型名、档位名；值从哪来写在点开的弹层顶上（「来自：<来源>」或「此刻 <值> · 没设，<没设时>」）。会话设置项加 `popoverOf`：开关放进同一插件另一个输入框旁选择项的弹层；「免确认」用它放进档位的弹层。
 
 ### 插件各自启动，去掉「启动完毕」
 

@@ -75,6 +75,8 @@ const TOOL_GROUPS = {
   ],
 };
 const settingRow = (label: string) => within(panel().getByRole('group', { name: label }));
+/** 打开着的选择器弹层顶上的一句 */
+const popupNote = () => document.querySelector('.select-popup .select-note')?.textContent;
 /** 工具分组的可选项：「*」代表其余全部（all），另有三组 */
 const ALL_GROUPS = {
   details: [
@@ -576,7 +578,7 @@ describe('右侧面板与会话头', () => {
     expect(panel().getByText(/层表没取到/).textContent).toContain('<层表坏了>');
   });
 
-  it('模型哪一层都没设时，设置与输入框旁写「跟随服务偏好（此刻：<此刻在用的模型>）」；子任务模型没设时写它的「没设时」', async () => {
+  it('模型哪一层都没设时，设置写「跟随服务偏好（此刻：<此刻在用的模型>）」，输入框旁只写此刻的值、点开顶上写值从哪来；子任务模型没设时写它的「没设时」', async () => {
     const model = row('llm', {
       field: { type: 'llm-ref', label: '模型', session: { preference: 'llm', unset: '跟随服务偏好' } },
       prominence: 'composer',
@@ -591,8 +593,96 @@ describe('右侧面板与会话头', () => {
       'session/config/get': () => ({ items: [model, subtask] }),
     });
     expect(await settingRow('模型').findByText('跟随服务偏好（此刻：zz-chat）')).toBeTruthy();
-    expect(main().getByRole('combobox', { name: '模型' }).textContent).toContain('跟随服务偏好（此刻：zz-chat）');
+    const box = main().getByRole('combobox', { name: '模型' });
+    expect(box.textContent).toBe('zz-chat');
+    fireEvent.click(box);
+    expect(popupNote()).toBe('此刻 zz-chat · 没设，跟随服务偏好');
     expect(settingRow('子任务模型').getByText('不另指定（与本会话相同）')).toBeTruthy();
+  });
+
+  it('输入框旁设了的项点开顶上写来自哪一层；没设、只有可选项标的默认那一项时写那一项', async () => {
+    const tier = row('tier', {
+      field: {
+        type: 'select',
+        label: '档位',
+        options: [
+          { label: '隔离', value: 'isolated' },
+          { label: '工作区', value: 'workspace' },
+        ],
+      },
+      prominence: 'composer',
+      effective: 'isolated',
+      source: 'platform',
+    });
+    const think = row('think', {
+      field: {
+        type: 'select',
+        label: '深度思考',
+        dynamicOptions: 'llm-thinking',
+        session: { unset: '按模型的默认档' },
+      },
+      prominence: 'composer',
+    });
+    app = await renderApp(
+      '/s/s1',
+      {
+        'session/subscribe': () => snapshot([], { session: { platform: 'onebot' } }),
+        'session/config/get': () => ({ items: [tier, think], platform: 'onebot' }),
+      },
+      {
+        ...PLUGINS,
+        '/api/models/llm-thinking': {
+          details: [
+            { value: 'off', label: '关' },
+            { value: 'high', label: '高', default: true },
+          ],
+        },
+      },
+    );
+    const box = await main().findByRole('combobox', { name: '档位' });
+    fireEvent.click(box);
+    await vi.waitFor(() => expect(popupNote()).toBe('来自：平台档「onebot」'));
+    fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
+    const level = main().getByRole('combobox', { name: '深度思考' });
+    await vi.waitFor(() => expect(level.textContent).toBe('高'));
+    fireEvent.click(level);
+    expect(popupNote()).toBe('此刻 高 · 没设，按模型的默认档');
+  });
+
+  it('声明了 popoverOf 的开关放进那一项点开的弹层：勾了即存，Tab 从列表走到开关，Esc 关上弹层', async () => {
+    const tier = row('tier', {
+      field: { type: 'select', label: '档位', options: [{ label: '工作区', value: 'workspace' }] },
+      prominence: 'composer',
+      effective: 'workspace',
+      source: 'global',
+    });
+    const noConfirm = row('noConfirm', {
+      field: { type: 'boolean', label: '免确认', default: false, session: { popoverOf: 'tier' } },
+      effective: false,
+      source: 'default',
+    });
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () => snapshot([]),
+      'session/config/get': () => ({ items: [tier, noConfirm] }),
+    });
+    const box = await main().findByRole('combobox', { name: '档位' });
+    expect(main().queryByRole('checkbox', { name: '免确认' })).toBeNull();
+    fireEvent.click(box);
+    const toggle = screen.getByRole<HTMLInputElement>('checkbox', { name: '免确认' });
+    expect(toggle.checked).toBe(false);
+    fireEvent.click(toggle);
+    await vi.waitFor(() =>
+      expect(requests('session/config/update')).toEqual([
+        { sessionId: 's1', plugin: '@aalis/demo', key: 'noConfirm', value: true },
+      ]),
+    );
+    const list = screen.getByRole('listbox');
+    list.focus();
+    fireEvent.keyDown(list, { key: 'Tab' });
+    expect(screen.queryByRole('listbox'), 'Tab 不关上带开关的弹层').toBeTruthy();
+    fireEvent.keyDown(toggle, { key: 'Escape' });
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(document.activeElement).toBe(box);
   });
 
   it('功能位 settings 为假：没有「设置」标签与输入框旁的快捷切换，也不取设置', async () => {

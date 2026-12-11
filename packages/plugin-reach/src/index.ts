@@ -97,7 +97,7 @@ const configSchema = defineConfig({
     label: t('noConfirmLabel'),
     description: t('noConfirmDescription'),
     default: false,
-    session: { prominence: 'common', fixedInChild: true },
+    session: { prominence: 'common', fixedInChild: true, popoverOf: 'tier' },
   },
   onBoundary: {
     type: 'select',

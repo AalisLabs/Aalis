@@ -48,6 +48,11 @@ declare module '@aalis/schema-config' {
      * 本字段要有 dynamicOptions
      */
     dependsOn?: string;
+    /**
+     * 放进同一 schema 里另一项（字段名）在输入框旁点开的弹层，写成开关：那一项是输入框旁的选择项，本字段是开关。那一项退到
+     * common 时只在设置里出现
+     */
+    popoverOf?: string;
     /** 哪一层都没有值时的含义（如「跟随服务偏好」）：字段没有 default 时必须写，有 default 的不写 */
     unset?: string | TextRef;
     /** 改本会话这一层的门槛：1 级或 2 级；不写即只有 owner 能改。往上各层另有固定的门槛 */
@@ -111,8 +116,9 @@ export interface SessionChain {
 
 /**
  * 校验声明，不合格抛 TypeError 点名字段（fields() 调它，插件因此激活失败）：session 只写在顶层字段上；不同时写 secret 或
- * required；appliesTo（写了的）、prominence、narrowest、minLevel 的取值；dependsOn 指向另一个带标记字段且本字段有 dynamicOptions；外来
- * 字段类型带 validate；没有 default 的写非空的 unset；写了 preference 的值非空、带 toText 与 fromText、没有 default 与 narrowest
+ * required；appliesTo（写了的）、prominence、narrowest、minLevel 的取值；dependsOn 指向另一个带标记字段且本字段有 dynamicOptions；
+ * popoverOf 指向另一个输入框旁的选择项且本字段是开关；外来字段类型带 validate；没有 default 的写非空的 unset；写了 preference 的
+ * 值非空、带 toText 与 fromText、没有 default 与 narrowest
  */
 export function assertSessionFields(schema: ConfigSchema): void {
   for (const [key, entry] of Object.entries(schema)) {
@@ -138,6 +144,13 @@ export function assertSessionFields(schema: ConfigSchema): void {
         fail('dependsOn 要是同一 schema 里另一个可按会话覆盖的字段');
       }
       if (entry.dynamicOptions === undefined) fail('声明了 dependsOn，字段要有 dynamicOptions');
+    }
+    if (spec.popoverOf !== undefined) {
+      const host = schema[spec.popoverOf];
+      if (!isSessionField(host) || host.session.prominence !== 'composer' || host.type !== 'select') {
+        fail('popoverOf 要是同一 schema 里另一个输入框旁的选择项');
+      }
+      if (entry.type !== 'boolean') fail('声明了 popoverOf，字段要是开关');
     }
     if (!isBuiltinFieldType(entry.type) && typeof entry.validate !== 'function') {
       fail(`字段类型 ${entry.type} 不由 schema-config 校验取值，要给出 validate`);

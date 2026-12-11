@@ -56,9 +56,13 @@ export const optionLabel = (option: Option) => {
 export function unsetOf(row: Row, global = false): string | undefined {
   const unset =
     global && row.field.session.preference !== undefined ? tr('followGlobalPreference') : row.field.session.unset;
-  const now = row.actual && (row.actual.label ?? formatValue(row.field, row.actual.value));
+  const now = actualOf(row);
   return now === undefined ? unset : tr('unsetNow', { unset: unset ?? '', now });
 }
+
+/** 声明字段的插件交来的此刻实际在用的值写成的一句；没交时为 undefined */
+export const actualOf = (row: Row, options?: readonly Option[]) =>
+  row.actual && (row.actual.label ?? formatValue(row.field, row.actual.value, options));
 
 /** 可选项依赖的另一项：它的名字，与它的取值写成的可选项接口的 dependency（没有取值时没有） */
 export interface Dependency {

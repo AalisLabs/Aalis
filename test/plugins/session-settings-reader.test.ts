@@ -100,6 +100,10 @@ describe('全局层', () => {
 describe('fields() 校验声明', () => {
   const field = { type: 'string', label: '<项>', default: '' } as const;
   const spec = { appliesTo: ALL, prominence: 'common' } as const;
+  const composer = { ...spec, prominence: 'composer' } as const;
+  const toggle = { type: 'boolean', label: '<开关>', default: false } as const;
+  const choice = { type: 'select' as const, label: '<选择>', default: 'a', options: [{ label: 'A', value: 'a' }] };
+  const popover = (host: string) => ({ ...toggle, session: { ...spec, popoverOf: host } });
   it.each<[string, ConfigSchema]>([
     ['分组里的字段', { g: { fields: { x: { ...field, session: spec } } } }],
     ['数组元素里的字段', { a: { type: 'array', label: '<数组>', items: { x: { ...field, session: spec } } } }],
@@ -130,8 +134,19 @@ describe('fields() 校验声明', () => {
       'preference 字段没有 toText 与 fromText',
       { x: { type: 'string', label: '<项>', session: { ...spec, preference: 'llm', unset: '<没设>' } } },
     ],
+    ['popoverOf 指向自己', { x: { ...toggle, session: { ...spec, popoverOf: 'x' } } }],
+    ['popoverOf 指向不在输入框旁的选择项', { y: { ...choice, session: spec }, x: popover('y') }],
+    ['popoverOf 指向输入框旁不是选择的项', { y: { ...field, session: composer }, x: popover('y') }],
+    [
+      'popoverOf 的字段不是开关',
+      { y: { ...choice, session: composer }, x: { ...field, session: popover('y').session } },
+    ],
   ])('%s：抛错点名字段', (_name, schema) => {
     expect(() => assertSessionFields(schema)).toThrow(TypeError);
+  });
+
+  it('popoverOf 指向同一 schema 里输入框旁的选择项、字段是开关：合格', () => {
+    expect(() => assertSessionFields({ y: { ...choice, session: composer }, x: popover('y') })).not.toThrow();
   });
 
   it('appliesTo 不写即适用全部会话种类：房间、owner 的会话与子会话都取到各层的值，各层照收', async () => {

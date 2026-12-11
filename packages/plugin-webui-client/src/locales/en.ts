@@ -606,6 +606,8 @@ export default defineLocale<Source>()({
   send: 'Send',
   noChatService: 'There is no chat service, so messages can’t be sent for now',
   settingValue: '{label}: {value}',
+  composerNow: 'Now {now} · not set, {unset}',
+  composerUnset: 'Not set, {unset}',
   settingNotChanged: '{label} wasn’t changed: {error}',
   settingNotApplied: '{label} wasn’t applied to the new session, so the message wasn’t sent: {error}',
   fileStatus: 'Unavailable ({status})',
