@@ -2,12 +2,12 @@
  * @aalis/api-host-config — 宿主配置文档契约
  *
  * 配置文档记的是「下次启动用什么」：插件配置、禁用名单、服务偏好与各域业务字段（owners 等）。
- * 运行态（实例配置、禁用态、服务偏好）在 core；文档与落盘在宿主。Node 宿主 @aalis/runtime 把文档
+ * 运行态（实例配置、禁用态、服务偏好）在内核；文档与落盘在宿主。Node 宿主 @aalis/runtime 把文档
  * 作为 host-config 服务独占登记在根上；别的宿主要给插件读写文档，自己 provide 本描述符。
  * 管理类插件在 uses 里声明它；没有宿主提供时，声明 optional 的插件要自行降级。
  */
 
-import { defineService, type PreferenceScope } from '@aalis/core';
+import { defineService, type PreferenceScope } from '@aalis/kernel';
 import { type Localized, type TextRef, textOf } from '@aalis/schema-i18n';
 import { t } from './texts.js';
 
@@ -47,7 +47,7 @@ export interface HostConfigKeyNote {
   fields?: Record<string, HostConfigKeyNote>;
 }
 
-declare module '@aalis/core' {
+declare module '@aalis/kernel' {
   interface PluginMeta {
     /** 本插件写进配置文档顶层的键的说明，键名到说明。宿主拿它向人说明这些键，例如写配置文件时写在键的上方 */
     hostConfigKeys?: Record<string, HostConfigKeyNote>;

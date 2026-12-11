@@ -33,7 +33,7 @@ export default defineConfig({
       // 那不是门槛，是装饰：覆盖率崩一半也照样过。
       //
       // **注意本配置的全局门槛不在门禁里跑**：`test` 脚本是 `vitest run`（无 --coverage），
-      // preflight 只跑 core 专属的 coverage:core，所以本门槛只在手动
+      // preflight 只跑内核专属的 coverage:kernel，所以本门槛只在手动
       // `vitest run --coverage` 时生效。要让它真正拦住退化，得把带 --coverage 的一遍
       // 加进 preflight——那会拖慢 pre-push。
       include: ['packages/*/src/**/*.ts', 'src/**/*.ts'],

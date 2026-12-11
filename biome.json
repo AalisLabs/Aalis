@@ -140,7 +140,7 @@
       }
     },
     {
-      "includes": ["packages/core/src/**"],
+      "includes": ["packages/kernel/src/**"],
       "assist": {
         "actions": {
           "source": {
@@ -149,8 +149,6 @@
               "options": {
                 "groups": [
                   ["../types/**", "./types/**"],
-                  ":BLANK_LINE:",
-                  ["../kernel/**", "./kernel/**"],
                   ":BLANK_LINE:",
                   ["../primitives/**", "./primitives/**"],
                   ":BLANK_LINE:",

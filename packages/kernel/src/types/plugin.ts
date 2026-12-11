@@ -1,0 +1,30 @@
+// ----- 插件系统类型 -----
+//
+// 类型在 types/、实现在 ../orchestration/plugin.ts：分层见契约第八节。
+
+import type { PluginDefinition } from '../composition/plugin-definition.js';
+
+// ----- 插件状态 -----
+
+/**
+ * 一条登记此刻显示的状态，由登记上记的目标、失败与它的激活现算：有一次激活时，被定下要关的是 deactivating（到它关完为止），
+ * 初始化还没成功返回的是 activating，返回了的是 active；没有激活时，被停机关掉的、被卸载还没离开注册表的是 disposed，目标是停用的是
+ * disabled，记着失败的是 error，其余是 pending（想跑、此刻没有在跑）。
+ */
+export type PluginState = 'pending' | 'activating' | 'active' | 'deactivating' | 'disabled' | 'disposed' | 'error';
+
+/** 注册表里的一条插件实例（管理面经 `plugins.getPlugin` 读到的形状） */
+export interface PluginEntry {
+  definition: PluginDefinition;
+  /** 实例 id：登记时给的；没给的是 definition.name */
+  instanceId: string;
+  config: Record<string, unknown>;
+  state: PluginState;
+  /**
+   * 激活失败时抛出的原值（抛出 undefined 时是说明它的 Error；内核抛出的失败里带 `code` 的见 `KernelFailureCode`）；enable、disable、reload 时清掉。
+   * 有它就是记着失败；给人看的说明由展示方从它现算。
+   * 可能不可序列化、可能含敏感数据，清掉之前一直留在内存里：出口只取其中挂的文字对象与 `code`，不得整体序列化或下发。
+   * 只有声明了 pluginsService 的插件读得到（管理面）
+   */
+  failure?: unknown;
+}

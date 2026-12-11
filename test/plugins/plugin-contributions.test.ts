@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { App, definePlugin } from '../../packages/core/src/index.js';
-import type { Activation } from '../../packages/core/src/orchestration/activation.js';
+import type { Activation } from '../../packages/kernel/src/orchestration/activation.js';
 import { Registry } from '../../packages/plugin-contributions/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { closeActivations, createActivationFixture, spawnActivation } from '../helpers/activation.js';

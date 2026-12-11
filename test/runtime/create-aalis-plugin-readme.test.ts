@@ -8,7 +8,6 @@ import { ownHostConfig } from '../../packages/api-host-config/src/index.js';
 import { sessionFields } from '../../packages/api-session-settings/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { type FramePageDefinition, type PageHandle, webuiServer } from '../../packages/api-webui/src/index.js';
-import { dependencies } from '../../packages/core/src/composition/descriptors.js';
 import * as core from '../../packages/core/src/index.js';
 import {
   generate,
@@ -16,6 +15,7 @@ import {
   renderPackageJson,
   renderReadme,
 } from '../../packages/create-aalis-plugin/src/cli.js';
+import { dependencies } from '../../packages/kernel/src/composition/descriptors.js';
 import { checkPage } from '../../packages/plugin-webui-server/src/page-check.js';
 import { createPageRegistry } from '../../packages/plugin-webui-server/src/pages.js';
 import { defineConfig } from '../../packages/schema-config/src/index.js';

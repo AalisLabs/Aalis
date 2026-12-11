@@ -1,13 +1,13 @@
 /**
  * @aalis/api-plugin-source — 插件来源契约
  *
- * 插件从哪里来是宿主的事（core 只接收定义好的插件）。本包另有两份共用判定：包是不是插件（declaresPlugin）与插件包的入口
+ * 插件从哪里来是宿主的事（内核只接收定义好的插件）。本包另有两份共用判定：包是不是插件（declaresPlugin）与插件包的入口
  * 约定（pluginDefinitionOf）。宿主若能在运行中重新发现插件
  * （Node 宿主扫 node_modules 或 packages/），就在根上提供本服务；打包进来的静态插件表没有
  * 可重扫的来源，不提供即可，消费方以 optional 声明。
  */
 
-import { defineService, type PluginDefinition } from '@aalis/core';
+import { defineService, type PluginDefinition } from '@aalis/kernel';
 import type { TextRef } from '@aalis/schema-i18n';
 
 /** {@link PluginSourceService.addDirectory} 交回的句柄 */

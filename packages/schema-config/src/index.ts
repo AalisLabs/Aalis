@@ -6,7 +6,7 @@
 // 函数部分是对这套词汇的**中立解释**：默认值派生（defaultsFrom）与深合并（deepMergeDefaults）、
 // 只读结构校验（validateConfig）、按 schema 键集裁未知字段（removeExtraFields）、
 // 按 schema 解析插件拿到的配置（parseConfig）与单个取值的判定（readFieldValue）。
-// 它们都不属于 @aalis/core——core 只把 `PluginMeta.configSchema` 当作
+// 它们都不属于 @aalis/kernel——内核只把 `PluginMeta.configSchema` 当作
 // opaque 数据透传，不解释任何字段。另有插件因配置问题无法激活时抛的错误（configError / missingConfigError）。
 //
 // 消费方：
@@ -15,7 +15,7 @@
 // - 宿主政策（@aalis/runtime 的 config-sync）：按 schema 裁剪未知字段、校验告警
 //
 // 给人看的文字（表单的 label 与说明、校验原因、配置错误）是 @aalis/schema-i18n 的文字对象，由出口按读者语言渲染。
-// 运行时只依赖同样零依赖的 @aalis/schema-i18n；对 @aalis/core 仅有 type-only 锚点 import（编译后擦除）。
+// 运行时只依赖同样零依赖的 @aalis/schema-i18n；对 @aalis/kernel 仅有 type-only 锚点 import（编译后擦除）。
 // ============================================================
 
 import { isTextRef, type TextRef, withText } from '@aalis/schema-i18n';
@@ -1149,7 +1149,7 @@ export function parseInstanceId(instanceId: string): { moduleName: string; suffi
   };
 }
 
-// 下面几个拷贝函数逐层拷的规则与 packages/core/src/infrastructure/config-values.ts 一致，只多滤危险键这一道
+// 下面几个拷贝函数逐层拷的规则与 packages/kernel/src/infrastructure/config-values.ts 一致，只多滤危险键这一道
 // （本包不能 import core 的运行时）。防漂移：test/architecture/config-copy-parity.test.ts
 function isPlainConfigObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
@@ -1190,21 +1190,21 @@ export function cloneConfigObject(obj: Record<string, unknown>): Record<string, 
 }
 
 // PluginMeta.configSchema 由本包经 declaration merging 挂上。
-// type-only import 仅作模块增强的解析锚点，编译后擦除——本包不依赖 core 的运行时。
-import type {} from '@aalis/core';
+// type-only import 仅作模块增强的解析锚点，编译后擦除——本包不依赖内核的运行时。
+import type {} from '@aalis/kernel';
 
 // ============================================================
 // PluginMeta.configSchema 与 reusable 由本包经 declaration merging 挂上——
-// core 对表单词汇与配置段的写法零感知（词汇出核），插件拿到的却是强类型（写错
-// type / 漏 label 在编译期即报），而非以前 core 声明的 opaque Record。
+// 内核对表单词汇与配置段的写法零感知（词汇出核），插件拿到的却是强类型（写错
+// type / 漏 label 在编译期即报），而非以前内核声明的 opaque Record。
 // ============================================================
-declare module '@aalis/core' {
+declare module '@aalis/kernel' {
   interface PluginMeta {
     /** 配置表单 Schema：插件配置的唯一声明来源（默认值经 defaultsFrom 派生）。 */
     configSchema?: ConfigSchema;
     /**
      * 允许同一份定义按配置文档里的多个段（`name:suffix`，见 {@link parseInstanceId}）登记多个实例，每个实例有独立的
-     * 激活、配置与 id。默认 false：只按主实例那一段登记一次。core 不读它，按它放行的是宿主。适合多实例的有
+     * 激活、配置与 id。默认 false：只按主实例那一段登记一次。内核不读它，按它放行的是宿主。适合多实例的有
      * LLM / embedding / 平台适配器、存储后端等。
      */
     reusable?: boolean;

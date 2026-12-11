@@ -119,8 +119,8 @@ const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hang
 const CLIENT_SRC = /^packages\/plugin-webui-client\/src\/(?!texts\.ts$|locales\/)/;
 /** core 的展示值（`文件 接口.属性`）：core 不依赖 schema-i18n，类型是 unknown，按声明认 */
 const CORE_DISPLAY_FIELDS = new Set([
-  'packages/core/src/composition/plugin-definition.ts PluginDefinition.displayName',
-  'packages/core/src/composition/core-services.ts ProvideOptions.label',
+  'packages/kernel/src/composition/plugin-definition.ts PluginDefinition.displayName',
+  'packages/kernel/src/composition/builtins.ts ProvideOptions.label',
 ]);
 
 /** 程序里写死中文的给人看的位置，只看 `files` 里的源文件 */

@@ -27,13 +27,13 @@
   },
   "devDependencies": {
     "typescript": "^5.7.0",
-    "@aalis/core": "workspace:*"
+    "@aalis/kernel": "workspace:*"
   },
   "keywords": [
     "aalis",
     "aalis-schema"
   ],
   "peerDependencies": {
-    "@aalis/core": ">=0.21.0 <1.0.0"
+    "@aalis/kernel": ">=0.23.3 <1.0.0"
   }
 }

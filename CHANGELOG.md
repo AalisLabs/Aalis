@@ -63,6 +63,14 @@
 - @aalis/plugin-webui-client：会话的「设置」里常用的几行名字相同时（触发判定、流控各自的「生效范围」），名字旁写声明它的插件实例，原先是分不出的两行。
 - @aalis/plugin-webui-client：图标栏各区最近一次的地址存本标签页（`aalis.lastAddress`），整页重载（刷新页面、换前端时服务端让页面重载）之后点回「会话」仍回到刚才的会话，原先落在新会话。
 
+### 内核拆成单独的包 `@aalis/kernel`
+
+- 新包 @aalis/kernel：原来的 @aalis/core 整个搬到这里，是零依赖、环境无关的内核。主类改名 `Kernel`，选项类型改名 `KernelOptions`，`CoreFailureCode` 改名 `KernelFailureCode`。
+- @aalis/core（破坏性）：改成通用运行层，把 @aalis/kernel 的导出原样带出，另以 `App`、`AppOptions` 带出 `Kernel`、`KernelOptions`，运行时依赖 @aalis/kernel。从它引入的写法不变，只有 `CoreFailureCode` 要改成 `KernelFailureCode`。
+- @aalis/schema-config、@aalis/schema-log、@aalis/api-host-config、@aalis/api-plugin-source（破坏性）：对内核的 peer 依赖由 @aalis/core 改成 @aalis/kernel。给插件定义加字段的声明（`configSchema`、`reusable`、`hostConfigKeys`）挂在 @aalis/kernel 上，经 @aalis/core 引入时照常可见。
+- @aalis/api-doctor：改用 `KernelFailureCode`。
+- 内核报「不是服务描述符」时，排查提示里的包名改成 @aalis/kernel。
+
 ### 插件各自启动，去掉「启动完毕」
 
 - @aalis/core（破坏性）：激活不再按依赖排成一队逐个起。一条登记在目标是启用、没有记着失败、同一个 id 没有活着的激活、没在停机，并且每个 required 服务都有站得住的提供者时就起；条件成立的各自起、同时初始化，谁先起不作保证。服务从 `provide` 起就算有人提供，发布它的插件还在初始化也算，required 它的插件随即可以起：没准备好的服务先不发布。发布之后初始化失败的被定下要关：靠它的服务起来的插件先关完，它才开始关。`apply` 不在登记调用的同步段里执行，原先内核没在等别的激活或关闭时当场执行。原先排激活次序时遇到 required 依赖成环记的 warn「topoSortByDeps: 检测到 required 依赖环…」不再有。

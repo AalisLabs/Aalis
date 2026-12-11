@@ -261,7 +261,7 @@ runtime 的插件加载器在 import 插件之前，按 node_modules 逐级上�
 加载器只核对插件包目录解析到的那一份。其余情形（插件依赖的契约包解析到另一份 core，或插件经自定义加载器载入、在代码中直接注册）由 core 自身拦截：每份 core 只认自己创建的描述符与 `optional` 包装，`definePlugin` 与插件注册遇到另一份 core 创建的对象，与遇到手写的对象一样报错：
 
 ```text
-插件 "@your-scope/plugin-hello" 的 uses.logger 不是服务描述符（应为 defineService 的结果）。进程里装了两份 @aalis/core 时另一份造的也不收，排查见 ……
+插件 "@your-scope/plugin-hello" 的 uses.logger 不是服务描述符（应为 defineService 的结果）。进程里装了两份 @aalis/kernel 时另一份造的也不收，排查见 ……
 ```
 
 ### 确认装了几份

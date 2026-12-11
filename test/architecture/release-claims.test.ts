@@ -17,26 +17,24 @@ const CORE_PEER_022 = '>=0.22.0 <1.0.0';
  * api-skills 与 plugin-custom-skills 同样取这个下限，共 63 个；再之后新加的 plugin-custom-tools 同样取这个下限，共 64 个；
  * 再之后新加的 plugin-llm-anthropic 同样取这个下限，共 65 个；再之后新加的 util-openai-compat 同样取这个下限，共 66 个；之后公开的
  * plugin-trigger-laya 同样取这个下限（它用到事件契约，从私有时的 0.18 抬上来），共 67 个；再之后公开的 cli 同样取这个下限，共 68 个；
- * 再之后并回主仓的 api-publish、plugin-publish-review、plugin-works-site 同样取这个下限，共 71 个
+ * 再之后并回主仓的 api-publish、plugin-publish-review、plugin-works-site 同样取这个下限，共 71 个；api-host-config 改成依赖内核包 @aalis/kernel 之后剩 70 个
  */
-const CORE_PEER_022_COUNT = 71;
+const CORE_PEER_022_COUNT = 70;
 const CORE_PEER_021 = '>=0.21.0 <1.0.0';
 /**
  * 2026-10-31 一节发布的包里带 core peer 的 107 个一律抬到 0.21（新版插件的显示名与页面标题是文字对象，core 0.21 起才收）；
- * 其中六个之后移出主仓、改做仓外的扩展插件，56 个在 2026-11-13 一节抬到 0.22，仓里剩 45 个
+ * 其中六个之后移出主仓、改做仓外的扩展插件，56 个在 2026-11-13 一节抬到 0.22，仓里剩 45 个；schema-config 改成依赖内核包之后是 43 个
  */
-const CORE_PEER_021_COUNT = 44;
-/** 留在更早下限的：用不到之后各版 core 的新东西 */
+const CORE_PEER_021_COUNT = 43;
+/** 留在更早下限的：用不到之后各版 core 的新东西（api-plugin-source 与 schema-log 改成依赖内核包，不在此列） */
 const EARLIER = [
   'api-asr = >=0.20.0 <1.0.0',
   'api-contributions = >=0.20.0 <1.0.0',
   'api-flow-control = >=0.20.0 <1.0.0',
   'api-host-logs = >=0.20.0 <1.0.0',
   'api-host-paths = >=0.20.0 <1.0.0',
-  'api-plugin-source = >=0.20.0 <1.0.0',
   'api-sandbox = >=0.20.0 <1.0.0',
   'api-vectorstore = >=0.20.0 <1.0.0',
-  'schema-log = >=0.18.0 <1.0.0',
 ];
 
 interface Manifest {
@@ -74,7 +72,7 @@ function gte(a: [number, number, number], b: [number, number, number]): boolean 
 }
 
 describe('发布声明（2026-11-14 一节）', () => {
-  it('带 @aalis/core peer 的包：api-doctor 为 >=0.23.0 <1.0.0，71 个为 >=0.22.0 <1.0.0，44 个为 >=0.21.0 <1.0.0，其余 10 个留在更早的下限', () => {
+  it('带 @aalis/core peer 的包：api-doctor 为 >=0.23.0 <1.0.0，70 个为 >=0.22.0 <1.0.0，43 个为 >=0.21.0 <1.0.0，其余 7 个留在更早的下限', () => {
     const hits: Array<{ dir: string; spec: string }> = [];
     for (const dir of dirs()) {
       const manifest = readManifest(dir);

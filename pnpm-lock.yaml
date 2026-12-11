@@ -36,6 +36,9 @@ importers:
       '@aalis/api-webui':
         specifier: workspace:*
         version: link:packages/api-webui
+      '@aalis/kernel':
+        specifier: workspace:*
+        version: link:packages/kernel
       '@aalis/schema-config':
         specifier: workspace:*
         version: link:packages/schema-config
@@ -391,9 +394,9 @@ importers:
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
     devDependencies:
-      '@aalis/core':
+      '@aalis/kernel':
         specifier: workspace:*
-        version: link:../core
+        version: link:../kernel
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -637,9 +640,9 @@ importers:
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
     devDependencies:
-      '@aalis/core':
+      '@aalis/kernel':
         specifier: workspace:*
-        version: link:../core
+        version: link:../kernel
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -1014,6 +1017,10 @@ importers:
         version: 5.9.3
 
   packages/core:
+    dependencies:
+      '@aalis/kernel':
+        specifier: workspace:>=0.23.3 <1.0.0
+        version: link:../kernel
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
@@ -1040,6 +1047,15 @@ importers:
       '@aalis/schema-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
+    devDependencies:
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.19.15
+      typescript:
+        specifier: ^5.7.0
+        version: 5.9.3
+
+  packages/kernel:
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
@@ -4564,9 +4580,9 @@ importers:
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
     devDependencies:
-      '@aalis/core':
+      '@aalis/kernel':
         specifier: workspace:*
-        version: link:../core
+        version: link:../kernel
       typescript:
         specifier: ^5.7.0
         version: 5.9.3
@@ -4579,9 +4595,9 @@ importers:
 
   packages/schema-log:
     devDependencies:
-      '@aalis/core':
+      '@aalis/kernel':
         specifier: workspace:*
-        version: link:../core
+        version: link:../kernel
       typescript:
         specifier: ^5.7.0
         version: 5.9.3

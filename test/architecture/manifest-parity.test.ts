@@ -1,9 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { config, lifecycle, logger, provide, services } from '../../packages/core/src/composition/core-services.js';
-import { dependencies, type Uses } from '../../packages/core/src/composition/descriptors.js';
 import type { PluginDefinition } from '../../packages/core/src/index.js';
+import { config, lifecycle, logger, provide, services } from '../../packages/kernel/src/composition/builtins.js';
+import { dependencies, type Uses } from '../../packages/kernel/src/composition/descriptors.js';
 import { asText, toSource } from '../../packages/schema-i18n/src/index.js';
 
 // ════════════════════════════════════════════════════════════

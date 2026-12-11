@@ -1,7 +1,7 @@
 import { config, type Logger, lifecycle, logger, provide, services } from '../../packages/core/src/index.js';
-import type { Activation } from '../../packages/core/src/orchestration/activation.js';
-import { ActivationHost } from '../../packages/core/src/orchestration/activation-host.js';
-import { ServiceContainer } from '../../packages/core/src/primitives/services.js';
+import type { Activation } from '../../packages/kernel/src/orchestration/activation.js';
+import { ActivationHost } from '../../packages/kernel/src/orchestration/activation-host.js';
+import { ServiceContainer } from '../../packages/kernel/src/primitives/services.js';
 import { silentLogger } from './silent-logger.js';
 
 /** 真实内置能力装配；激活记录与插件能调用的能力保持分开。 */

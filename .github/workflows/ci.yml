@@ -100,9 +100,9 @@ jobs:
       - name: Run integration tests
         run: pnpm exec vitest run test/integration
 
-  # 与 preflight 同一道门：只跑 test/core，只统计 packages/core/src，四项阈值都是 100（见 vitest.core-coverage.config.ts）
+  # 与 preflight 同一道门：只跑 test/kernel，只统计 packages/kernel/src，四项阈值都是 100（见 vitest.kernel-coverage.config.ts）
   coverage:
-    name: core coverage (100% thresholds)
+    name: kernel coverage (100% thresholds)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -119,8 +119,8 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      - name: Core coverage
-        run: pnpm run coverage:core
+      - name: Kernel coverage
+        run: pnpm run coverage:kernel
 
   knip:
     name: knip (dead code / unused deps)

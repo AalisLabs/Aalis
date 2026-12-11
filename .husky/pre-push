@@ -1,5 +1,5 @@
 # Pre-push 守门：构建、Biome、Knip，加上推送前的快测试。快测试不跑重测试（启动浏览器、执行构建、启动真实子进程或
-# 联网的，名单见 test/heavy-tests.ts），只跑架构守卫与相对远端改动相关的测试；改到 packages/core 时另跑 core 覆盖率。
+# 联网的，名单见 test/heavy-tests.ts），只跑架构守卫与相对远端改动相关的测试；改到 packages/kernel 时另跑内核覆盖率。
 # 全量测试不在这里跑：合进 dev 之前与发布之前手动跑 `pnpm run preflight`，见 CONTRIBUTING.md 第 2 节。
 #
 # 改动的基准取远端上这次要推的分支现在的提交。远端还没有这个分支、本地没有那个提交，或改到了依赖图判不准的公共件
@@ -30,13 +30,13 @@ if [ -n "$base" ]; then
   echo "[pre-push] 4/4 快测试：架构守卫与相对 $base 改动相关的测试 ..."
   AALIS_TEST_SCOPE=quick pnpm exec vitest run test/architecture || exit 1
   AALIS_TEST_SCOPE=quick pnpm exec vitest run --changed "$base" --passWithNoTests || exit 1
-  if git diff --name-only "$base" -- packages/core | grep -q .; then
-    pnpm run coverage:core || exit 1
+  if git diff --name-only "$base" -- packages/kernel | grep -q .; then
+    pnpm run coverage:kernel || exit 1
   fi
 else
   echo "[pre-push] 4/4 快测试：全部（没有可比的远端提交，或改到了公共件）..."
   AALIS_TEST_SCOPE=quick pnpm exec vitest run || exit 1
-  pnpm run coverage:core || exit 1
+  pnpm run coverage:kernel || exit 1
 fi
 
 echo "[pre-push] OK"

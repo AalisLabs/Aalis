@@ -47,8 +47,8 @@ pnpm aalis                      # 另开一个终端：终端客户端连上正�
 | 时机 | 跑什么 | 怎么跑 |
 |---|---|---|
 | 每次 `git push` | 构建、Biome、Knip、快测试 | pre-push hook 自动跑 |
-| 合进 dev 之前、发布之前 | 全量（clean、构建、全部测试、core 覆盖率、Biome、Knip） | **手动** `pnpm preflight` |
-| 推到 dev、main 之后 | 构建、全部测试、core 覆盖率、Biome、Knip | 远端 CI 自动跑，也可在 Actions 页面手动运行 |
+| 合进 dev 之前、发布之前 | 全量（clean、构建、全部测试、内核覆盖率、Biome、Knip） | **手动** `pnpm preflight` |
+| 推到 dev、main 之后 | 构建、全部测试、内核覆盖率、Biome、Knip | 远端 CI 自动跑，也可在 Actions 页面手动运行 |
 
 远端 CI（`.github/workflows/ci.yml`）在推送之后才跑，推送前的 hook 只跑快测试，所以**合进 dev 与发布之前必须自己跑通 `pnpm preflight`**，不能拿「能推上去」或「远端会跑」代替。
 
@@ -64,8 +64,8 @@ git push   →   build → biome → knip → 快测试   全过才放行
 
 - 架构守卫 `test/architecture`，每次都跑；
 - 与这次改动相关的测试：基准是远端上要推的那个分支现在的提交，由 `vitest --changed` 按依赖图找出受影响的测试；
-- 改到 `packages/core` 时另跑 core 覆盖率（四项 100%）；
-- 远端还没有这个分支，或改到了依赖图判不准的公共件（`package.json`、锁文件、`vitest*.ts`、`tsconfig*.json`、`test/setup`、`test/helpers`、`test/fixtures`）时，改为跑全部快测试与 core 覆盖率。
+- 改到 `packages/kernel` 时另跑内核覆盖率（四项 100%）；
+- 远端还没有这个分支，或改到了依赖图判不准的公共件（`package.json`、锁文件、`vitest*.ts`、`tsconfig*.json`、`test/setup`、`test/helpers`、`test/fixtures`）时，改为跑全部快测试与内核覆盖率。
 
 依赖图找不到所有关联：靠读文件、启动子进程或文件名约定关联的测试会被漏掉，这些问题要等手动跑全量才暴露，所以全量那一步不能省。手动跑全部快测试：
 
@@ -92,7 +92,8 @@ AALIS_TEST_SCOPE=quick pnpm exec vitest run
 
 ```
 packages/
-  core/                         # IoC + 生命周期，不依赖任何插件
+  kernel/                       # 内核：IoC + 生命周期，不依赖任何包
+  core/                         # 通用运行层：带出内核的接口，插件从这里引入
   api-<name>/                   # 契约：服务描述符（defineService）+ 类型，不含实现
   plugin-<name>/                # 实现：export default definePlugin({...})，依赖所需的 api-*
 ```
@@ -125,14 +126,14 @@ packages/
 | `style` | 仅样式 |
 | `revert` | 回退 |
 
-`scope` 一般是包名去前缀：`core`、`agent`、`webui-server`、`tool-system` 等。
+`scope` 一般是包名去前缀：`kernel`、`agent`、`webui-server`、`tool-system` 等。
 
 **示例**：
 
 ```
 fix(webui-server): 插件列表按实例归属工具与指令
 refactor(agent): 拆出 prompt-assembly（提示词贡献组装）
-test(core): follow 换人时先清理再重挂
+test(kernel): follow 换人时先清理再重挂
 ```
 
 破坏性变更在 footer 加：
@@ -171,7 +172,7 @@ export default definePlugin({
 });
 ```
 
-- 没有默认注入：`uses` 写了什么，`apply` 就只能碰到什么。core 的五项内置能力（`provide` / `logger` / `config` / `lifecycle` / `services`）同样须声明；事件、钩子、贡献点与配置文档分别来自 `@aalis/api-events`、`@aalis/api-hooks`、`@aalis/api-contributions` 与 `@aalis/api-host-config`，也经 `uses` 声明。
+- 没有默认注入：`uses` 写了什么，`apply` 就只能碰到什么。内核的五项内置能力（`provide` / `logger` / `config` / `lifecycle` / `services`）同样须声明；事件、钩子、贡献点与配置文档分别来自 `@aalis/api-events`、`@aalis/api-hooks`、`@aalis/api-contributions` 与 `@aalis/api-host-config`，也经 `uses` 声明。
 - 经这次激活登记的副作用（事件、服务、钩子、`follow` 返回的 cleanup、`onDispose`）在该激活关闭后撤回，不必另维护清理列表。
 - 不要把状态挂在 `globalThis`、模块级单例或不可清理的 `setInterval`。
 

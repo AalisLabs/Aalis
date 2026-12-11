@@ -1,7 +1,7 @@
 import { vi } from 'vitest';
 import { App, type AppOptions } from '../../packages/core/src/index.js';
-import type { Activation } from '../../packages/core/src/orchestration/activation.js';
-import { ActivationHost } from '../../packages/core/src/orchestration/activation-host.js';
+import type { Activation } from '../../packages/kernel/src/orchestration/activation.js';
+import { ActivationHost } from '../../packages/kernel/src/orchestration/activation-host.js';
 
 const hosts = new WeakMap<App, ActivationHost>();
 

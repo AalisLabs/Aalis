@@ -1,6 +1,6 @@
 // 日志记录的词汇、日志中枢与写进中枢的 Logger 实现。环境无关：只用 ES 标准库，不执行 I/O。
 
-import type { Logger } from '@aalis/core';
+import type { Logger } from '@aalis/kernel';
 import { stringifyArg } from './render.js';
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';

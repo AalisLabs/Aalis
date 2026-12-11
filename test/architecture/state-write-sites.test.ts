@@ -3,13 +3,13 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 // ════════════════════════════════════════════════════════════
-// 登记显示的状态不存，由登记上的目标、失败与它的激活现算（plugin-activation.ts 的 stateOf）：core 里没有任何一处写
+// 登记显示的状态不存，由登记上的目标、失败与它的激活现算（plugin-activation.ts 的 stateOf）：内核里没有任何一处写
 // entry.state。entry.activation 只有两处写：起一次激活时挂上（activatePlugin），它关完的那个同步段里清掉
 // （PluginManager 的 #released）。「同一个 id 上一次关完才起新的」「离开 deactivating 与放开登记是同一刻」都靠这两处：
-// 多一处写就多一个可能对不上的地方。新增写入点先单独评估这项 core 改动，再更新这里写死的处数。
+// 多一处写就多一个可能对不上的地方。新增写入点先单独评估这项内核改动，再更新这里写死的处数。
 // ════════════════════════════════════════════════════════════
 
-const SRC = join(__dirname, '../../packages/core/src');
+const SRC = join(__dirname, '../../packages/kernel/src');
 
 /** 赋值写入点（排除 ==/=== 比较）。 */
 const WRITE_RE = /\bentry\.(state|activation)\s*=(?!=)/g;
@@ -40,7 +40,7 @@ describe('登记的状态不存、激活引用只有挂上与清掉两处写', (
     });
   }
 
-  it('FROZEN 名单外的 core 源文件零写入点', () => {
+  it('FROZEN 名单外的内核源文件零写入点', () => {
     const offenders: string[] = [];
     for (const name of readdirSync(SRC, { recursive: true }) as string[]) {
       if (!/\.ts$/.test(name) || name.endsWith('.d.ts') || name.replace(/\\/g, '/') in FROZEN) continue;
