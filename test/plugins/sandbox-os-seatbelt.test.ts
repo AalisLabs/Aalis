@@ -204,6 +204,29 @@ describe.skipIf(!darwin)('Seatbelt 沙箱的读', () => {
     expect(reads(p, join(O, 'one'))).toBe(true);
   });
 
+  it('拒读的目录里放回的子目录（规则自带的例外、拒读之后放回的、读限的根）：进得去，按相对路径往下走、列出 .. 都行；拒读的目录本身照旧列不出、读不到', () => {
+    // 默认工作区与聊天窗口的文件夹在数据目录下：数据目录拒读，工作区或窗口文件夹放回
+    const data = join(O, 'data');
+    const ws = join(data, 'workspace');
+    mkdirSync(join(ws, 'sub'), { recursive: true });
+    writeFileSync(join(data, 's'), 'secret');
+    for (const p of [
+      policy({ readDeny: [{ path: data, except: [{ path: ws }] }] }),
+      policy({ readDeny: [{ path: data }], readAllow: [{ path: ws }] }),
+      policy({ readWithin: [ws], readDeny: [{ path: data, except: [{ path: ws }] }] }),
+    ]) {
+      expect(run(p, `cd '${ws}' && cd sub && pwd -P`).stdout.trim()).toBe(join(ws, 'sub'));
+      expect(run(p, `cd '${ws}' && ls -la > /dev/null`).status).toBe(0);
+      expect(run(p, `ls '${data}'`).status).not.toBe(0);
+      expect(reads(p, join(data, 's'))).toBe(false);
+    }
+    // 目录加余下一截放回的：目录与余下一截开头的固定目录不在规则里，也进得去
+    mkdirSync(join(data, 'keep', 'a'), { recursive: true });
+    writeFileSync(join(data, 'keep', 'a', 'x'), 'ok');
+    const keep = policy({ readDeny: [{ path: data }], readAllow: [{ under: join(data, 'keep'), rest: '^/a/x$' }] });
+    expect(run(keep, `cd '${join(data, 'keep')}' && cd a && cat x`).stdout).toBe('ok');
+  });
+
   it('读限在根里：根外读不到、列不出；系统命令照常，工具链目录给了才跑得起来', () => {
     writeFileSync(join(O, 's'), 'secret');
     writeFileSync(join(W, 'a'), 'ok');

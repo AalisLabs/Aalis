@@ -2,8 +2,8 @@
 // seatbelt.ts — 把触及给的沙箱策略翻成 macOS 沙箱（Seatbelt）的规则（纯逻辑）
 //
 // 规则默认拒，后写的压过先写的；各段照 SandboxPolicy 写明的先后翻：
-//   读：默认可读（有 readWithin 时默认拒，只放它列的根、系统目录与工具链目录，根目录下的链接只放查属性）→ readDeny 拒
-//   → readAllow 放回；
+//   读：默认可读（有 readWithin 时默认拒，只放它列的根、系统目录与工具链目录）→ readDeny 拒 → readAllow 放回 → 读得到的
+//   地方（读的根、拒读规则自带的例外、放回的）的各级上级只放查属性，读限在根里时另放根目录下的链接；
 //   写：只放 write → writeDeny 拒 → writeExceptions 放回 → locatedDeny 拒 → writeAllow 放回；
 //   联网：unix socket 只放给的目录里的，开关都一样；关时 IP 一律不通；开时出网只放本机公网代理的那个端口，命令起的服务照样
 //   能监听、应答。
@@ -115,24 +115,35 @@ const clause = (action: 'allow' | 'deny', operation: string, filters: readonly s
 const literals = (paths: readonly string[]) => paths.map(path => `(literal ${quote(path)})`);
 const subpaths = (paths: readonly string[]) => paths.map(path => `(subpath ${quote(path)})`);
 
+/** 规则能算出的那个目录（同 pinned）：目录写法是它本身，目录加余下一截是目录接上余下一截开头的固定目录；整条正则算不出 */
+function baseOf(matcher: PathMatcher): string | undefined {
+  if ('pattern' in matcher) return undefined;
+  return 'path' in matcher ? matcher.path : `${matcher.under}${fixedHead(matcher.rest)}`;
+}
+
 /**
- * 读的各段：读限在根里时根的各级上级与根目录下的链接只放查属性（解析路径、取当前目录要用），列不出、读不到；根目录本身例外，
- * 进程启动时的动态链接要读它
+ * 读的各段。读得到的地方（读的根、拒读规则自带的例外、放回的）连同各级上级只放查属性：解析路径、取当前目录要逐级查上级（sh 的
+ * cd 查不了就报不是目录），上级在拒读的目录里时也要查得了；只查属性，列不出、读不到。读限在根里时根目录下的链接也只放查属性；
+ * 根目录本身例外，进程启动时的动态链接要读它
  */
 function readClauses(policy: SandboxPolicy, toolchain: readonly string[]): string[] {
-  const lines: string[] = [];
-  if (policy.readWithin) {
-    const roots = [...policy.readWithin, ...SYSTEM_READ, ...toolchain];
-    lines.push(`(allow file-read* ${subpaths(roots).join(' ')} (literal "/"))`);
-    lines.push(
-      ...clause('allow', 'file-read-metadata', literals([...new Set([...roots.flatMap(ancestorsOf), ...ROOT_LINKS])])),
-    );
-  } else {
-    lines.push('(allow file-read*)');
+  const roots = policy.readWithin && [...policy.readWithin, ...SYSTEM_READ, ...toolchain];
+  const readable = [
+    ...(roots ?? []).map(path => ({ path })),
+    ...policy.readDeny.flatMap(rule => rule.except ?? []),
+    ...policy.readAllow,
+  ];
+  const dirs = new Set(roots ? ROOT_LINKS : []);
+  for (const matcher of readable) {
+    const base = baseOf(matcher);
+    if (base !== undefined) for (const dir of [base, ...ancestorsOf(base)]) dirs.add(dir);
   }
-  lines.push(...clause('deny', 'file-read*', policy.readDeny.map(ruleFilter)));
-  lines.push(...clause('allow', 'file-read*', policy.readAllow.map(ruleFilter)));
-  return lines;
+  return [
+    roots ? `(allow file-read* ${subpaths(roots).join(' ')} (literal "/"))` : '(allow file-read*)',
+    ...clause('deny', 'file-read*', policy.readDeny.map(ruleFilter)),
+    ...clause('allow', 'file-read*', policy.readAllow.map(ruleFilter)),
+    ...clause('allow', 'file-read-metadata', literals([...dirs])),
+  ];
 }
 
 function writeClauses(policy: SandboxPolicy): string[] {
