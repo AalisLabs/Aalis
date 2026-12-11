@@ -1157,11 +1157,6 @@ function isPlainConfigObject(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
-/** 原型就是 Array.prototype 的数组；数组子类按类实例透传 */
-function isPlainConfigArray(value: unknown): value is unknown[] {
-  return Array.isArray(value) && Object.getPrototypeOf(value) === Array.prototype;
-}
-
 /** 自有可枚举键逐个拷进新的纯对象，危险键跳过 */
 function cloneEntries(obj: object, path: Set<object>): Record<string, unknown> {
   return Object.fromEntries(
@@ -1176,7 +1171,8 @@ function cloneEntries(obj: object, path: Set<object>): Record<string, unknown> {
  * 子类）按引用透传。抛错时整次拷贝作废，path 不必复原
  */
 function cloneConfigValue(value: unknown, path: Set<object> = new Set()): unknown {
-  const array = isPlainConfigArray(value);
+  // 原型就是 Array.prototype 的数组才逐项拷；数组子类按类实例透传
+  const array = Array.isArray(value) && Object.getPrototypeOf(value) === Array.prototype;
   if (!array && !isPlainConfigObject(value)) return value;
   if (path.has(value)) throw new Error('The config contains a circular reference');
   path.add(value);
