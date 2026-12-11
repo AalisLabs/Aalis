@@ -142,10 +142,17 @@ function seed(files: MemoryFiles, sessionId: string, bytes: Uint8Array, meta: Pa
  * 会话管理（记忆在内存里）加内存存储；rooms 预置进会话表的房间（旧写法 id → 群名），withCommands 另装指令服务（网关是只满足
  * 在场的桩）。clear 直接跑 memory:clear（与 /clear、删会话同一条路），回结果行；command 取登记的指令
  */
+/** 保留期关掉：天数与总量都不清 */
+const NO_RETENTION = { attachments: { retentionDays: 0, maxTotalMB: 0 } };
+
+/**
+ * 起会话管理。config 缺省关掉保留期：激活时那一遍清理要列目录、删旧附件，测别的的用例不受它干扰；测保留期的自己给，给 `{}` 即
+ * 插件的缺省
+ */
 async function boot({
   files = new Map(),
   store,
-  config = {},
+  config = NO_RETENTION,
   rooms,
   withCommands = false,
 }: {
@@ -590,12 +597,24 @@ describe('保留期', () => {
     for (const uri of [newer, newest]) expect(files.has(uri), uri).toBe(true);
   });
 
-  it('天数与总量缺省都是 0：不按它们清，很旧、很大的附件都留着', async () => {
+  it('天数缺省 90：收到超过 90 天的删掉；总量缺省 0，不按总量清，很大的附件留着', async () => {
+    const files: MemoryFiles = new Map();
+    const now = Date.now();
+    const old = seed(files, 'zz-a', Buffer.from('<很旧>'), { receivedAt: now - 91 * DAY });
+    const kept = seed(files, 'zz-a', Buffer.from('<没到期>'), { receivedAt: now - 89 * DAY });
+    const large = seed(files, 'zz-b', Buffer.from('<很大>'), { size: 4096 * 1024 * 1024 });
+    const { app } = await boot({ files, config: {} });
+    // 关闭等激活时的那一遍清完
+    await app.stop();
+    expect(files.has(old)).toBe(false);
+    for (const uri of [kept, large]) expect(files.has(uri), uri).toBe(true);
+  });
+
+  it('两项都设成 0：不按它们清，很旧、很大的附件都留着', async () => {
     const files: MemoryFiles = new Map();
     const old = seed(files, 'zz-a', Buffer.from('<很旧>'), { receivedAt: Date.now() - 365 * DAY });
     const large = seed(files, 'zz-b', Buffer.from('<很大>'), { size: 4096 * 1024 * 1024 });
-    const { app } = await boot({ files });
-    // 关闭等激活时的那一遍清完
+    const { app } = await boot({ files, config: NO_RETENTION });
     await app.stop();
     for (const uri of [old, large]) expect(files.has(uri), uri).toBe(true);
   });
@@ -827,13 +846,12 @@ describe('列出、取元信息、删一份', () => {
   });
 
   // 下面几条不按保留期清：激活时的那一遍也会读元信息，读的次数与先后只算用例里做的
-  const NO_RETENTION = { attachments: { retentionDays: 0, maxTotalMB: 0 } };
 
   it('目录里已有很多份：元信息同时读，同时在读的有上限；只读附件的元信息', async () => {
     const files: MemoryFiles = new Map();
     for (let i = 0; i < 100; i++) seed(files, GROUP, Buffer.from(`<${i}>`), {});
     const { storage: store, stats } = metaReads(files, () => new Promise(r => setTimeout(r, 1)));
-    const { attachments } = await boot({ files, store, config: NO_RETENTION });
+    const { attachments } = await boot({ files, store });
     expect(await attachments.list(GROUP)).toHaveLength(100);
     expect(stats.peak).toBeGreaterThan(1);
     expect(stats.peak).toBeLessThan(100);
@@ -848,7 +866,7 @@ describe('列出、取元信息、删一份', () => {
       files,
       uri => new Promise(r => setTimeout(r, 5 * (uris.length - uris.indexOf(uri.slice(0, -'.json'.length))))),
     );
-    const { attachments } = await boot({ files, store, config: NO_RETENTION });
+    const { attachments } = await boot({ files, store });
     expect((await attachments.list(GROUP)).map(a => a.uri)).toEqual(uris);
   });
 
@@ -859,7 +877,7 @@ describe('列出、取元信息、删一份', () => {
       if (uri === `${uris[0]}.json`) throw new Error('<读不了>');
       await new Promise(r => setTimeout(r, 5));
     });
-    const { attachments } = await boot({ files, store, config: NO_RETENTION });
+    const { attachments } = await boot({ files, store });
     await expect(attachments.list(GROUP)).rejects.toThrow('<读不了>');
     await until(() => stats.inFlight === 0);
     expect(stats.reads).toBeLessThan(uris.length);
@@ -869,7 +887,7 @@ describe('列出、取元信息、删一份', () => {
     const files: MemoryFiles = new Map();
     for (let i = 0; i < 3; i++) seed(files, GROUP, Buffer.from(`<${i}>`), {});
     const { storage: store, stats } = metaReads(files, async () => {});
-    const { attachments, clear } = await boot({ files, store, config: NO_RETENTION });
+    const { attachments, clear } = await boot({ files, store });
     expect(await attachments.list(GROUP)).toHaveLength(3);
     const late = seed(files, GROUP, Buffer.from('<后放进来的>'), {});
     await clear({ scope: 'session', sessionId: GROUP, types: ['video'] });
@@ -883,7 +901,7 @@ describe('列出、取元信息、删一份', () => {
     const dir = seed(files, GROUP, Buffer.from('<目录>'), {});
     files.delete(dir);
     files.set(`${dir}/inner.txt`, '<目录里的文件>');
-    const { attachments } = await boot({ files, config: NO_RETENTION });
+    const { attachments } = await boot({ files });
     expect((await attachments.list(GROUP)).map(a => a.uri)).toEqual([real]);
   });
 });

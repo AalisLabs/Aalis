@@ -86,7 +86,7 @@ const configSchema = defineConfig({
         type: 'number',
         label: t('retentionDaysLabel'),
         description: t('retentionDaysDescription'),
-        default: 0,
+        default: 90,
         min: 0,
         onInvalid: 'error',
       },
