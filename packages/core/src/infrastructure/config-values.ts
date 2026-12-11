@@ -17,11 +17,6 @@ export function isPlainConfigObject(value: unknown): value is Record<string, unk
   return proto === Object.prototype || proto === null;
 }
 
-/** 原型就是 Array.prototype 的数组；数组子类按类实例透传 */
-function isPlainConfigArray(value: unknown): value is unknown[] {
-  return Array.isArray(value) && Object.getPrototypeOf(value) === Array.prototype;
-}
-
 /**
  * 自有可枚举键逐个拷进新的纯对象。fromEntries 建的是数据属性：外来 JSON / YAML 解出的名叫 `__proto__` 的自有键
  * 也只是拷成一个自有键，拷出来的对象原型不变，下一次拷贝照样认它是纯对象
@@ -32,7 +27,8 @@ function cloneEntries(obj: object, path: Set<object>): Record<string, unknown> {
 
 /** path：当前这条路径上的纯对象与数组。抛错时整次拷贝作废，path 不必复原 */
 function cloneConfigValue(value: unknown, path: Set<object>): unknown {
-  const array = isPlainConfigArray(value);
+  // 原型就是 Array.prototype 的数组才逐项拷；数组子类按类实例透传
+  const array = Array.isArray(value) && Object.getPrototypeOf(value) === Array.prototype;
   if (!array && !isPlainConfigObject(value)) return value;
   if (path.has(value)) throw new Error('配置里有环状引用');
   path.add(value);
