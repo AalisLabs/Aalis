@@ -353,6 +353,8 @@ export async function renderApp(
       cleanup();
       session.close();
       admin.close();
+      // 卸下应用当作关掉标签页：本标签页的存储清掉，不漏给同一文件里后面的用例
+      sessionStorage.clear();
       // 界面的语言是模块里的状态：复原成原文，免得漏给同一文件里后面单独渲染组件的用例
       setLanguage({ chain: [], timeZone: 'UTC', packs: new Map() });
       document.documentElement.lang = '';

@@ -56,6 +56,7 @@
 - @aalis/plugin-tools：工具执行失败（被拒的审批、退出码不为 0 的命令、写错的参数）改记 warn，原先记 error。
 - @aalis/schema-message、@aalis/plugin-session-server：会话协议里提问的文字（时间线与排着的输入）把适配器写下的 @ 标记写成「@名字」，原先原样显示 `<at self id="…">…</at>`；schema-message 加 `readableMentions`。提问的文字一律是会话服务给出的字符串，不再列为出帧时跳过渲染的原样数据。
 - @aalis/plugin-webui-client：会话的「设置」里常用的几行名字相同时（触发判定、流控各自的「生效范围」），名字旁写声明它的插件实例，原先是分不出的两行。
+- @aalis/plugin-webui-client：图标栏各区最近一次的地址存本标签页（`aalis.lastAddress`），整页重载（刷新页面、换前端时服务端让页面重载）之后点回「会话」仍回到刚才的会话，原先落在新会话。
 
 ### 插件各自启动，去掉「启动完毕」
 

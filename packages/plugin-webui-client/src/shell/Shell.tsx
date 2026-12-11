@@ -33,7 +33,8 @@ import './Shell.css';
 // 外壳：图标栏、左栏、主区、右侧面板。左栏 64em 起、右侧面板 80em 起常驻，可收起，两侧之间的分隔条可以拖动调宽；
 // 更窄时它们是按记住的栏宽盖进来的抽屉；48em 以下是手机，没有图标栏，按地址逐层进入，每层占满一屏。
 // 收起状态与栏宽按设备存本浏览器。图标栏上方是「会话」，下面是 owner 固定的页面，底部是运行状况、插件与设置；
-// 不在某一区时点它回到刚才在这一区的地址，已在这一区时点它收起或展开左栏（运行状况没有左栏）。角标只有运行状况一个
+// 不在某一区时点它回到刚才在这一区的地址（存本标签页，整页重载之后还在），已在这一区时点它收起或展开左栏（运行状况没有左栏）。
+// 角标只有运行状况一个
 
 type Side = 'left' | 'right';
 
@@ -59,6 +60,13 @@ interface SideLayout {
 type Layout = Record<Side, SideLayout>;
 
 const clampWidth = (side: Side, width: number) => Math.min(Math.max(width, WIDTHS[side].min), WIDTHS[side].max);
+
+/** 本标签页存着的各区最近一次的地址：只取是字符串的 */
+function storedAddresses(): Partial<Record<Area, string>> {
+  const stored = readStored('lastAddress', 'tab') as Partial<Record<Area, unknown>> | undefined;
+  const areas: Area[] = ['sessions', ...HOST_ENTRIES.map(entry => entry.area)];
+  return Object.fromEntries(areas.flatMap(area => (typeof stored?.[area] === 'string' ? [[area, stored[area]]] : [])));
+}
 
 function storedLayout(): Layout {
   const stored = readStored('panels') as Partial<Record<Side, Partial<SideLayout>>> | undefined;
@@ -185,11 +193,13 @@ export function Shell() {
   }, [navigate, toggle]);
 
   const area = areaOf(location.pathname);
-  // 每一区最近一次的地址：从别处点回这一区时回到它
-  const lastAddress = useRef<Partial<Record<Area, string>>>({});
+  // 每一区最近一次的地址：从别处点回这一区时回到它。只当记录用，改它不重画
+  const [lastAddress] = useState(storedAddresses);
   useEffect(() => {
-    if (area) lastAddress.current[area] = location.pathname + location.search;
-  }, [area, location]);
+    if (!area) return;
+    lastAddress[area] = location.pathname + location.search;
+    writeStored('lastAddress', lastAddress, 'tab');
+  }, [area, location, lastAddress]);
   const railItem = (to: Area, label: string, Icon: LucideIcon, home: string, count?: number) => (
     <RailItem
       key={to}
@@ -197,7 +207,7 @@ export function Shell() {
       icon={Icon}
       count={count}
       current={area === to}
-      to={lastAddress.current[to] ?? home}
+      to={lastAddress[to] ?? home}
       toggleLeft={to === 'health' ? undefined : () => toggle('left')}
     />
   );

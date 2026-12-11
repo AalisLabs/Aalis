@@ -224,6 +224,30 @@ describe('布局与层级', () => {
     expect(rail.getByRole('link', { name: '设置' }).getAttribute('href')).toBe('/settings');
   });
 
+  it('整页重载（换前端、刷新页面）之后从别处点回来，仍回到这一区刚才的地址：各区最近的地址存在本标签页；存坏了的按没存过', async () => {
+    stubViewport(1440);
+    const rail = () => within(screen.getByRole('navigation', { name: '图标栏' }));
+    app = await renderApp('/s/a', handlers);
+    fireEvent.click(rail().getByRole('link', { name: '插件' }));
+    expect(app.where()).toBe('/plugins');
+
+    // 整页重载：界面卸下重来，本标签页的存储留着
+    const kept = Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i) ?? '').map(
+      key => [key, sessionStorage.getItem(key) ?? ''] as const,
+    );
+    app.close();
+    for (const [key, value] of kept) sessionStorage.setItem(key, value);
+    app = await renderApp('/plugins', handlers);
+    fireEvent.click(rail().getByRole('link', { name: '会话' }));
+    expect(app.where()).toBe('/s/a');
+    app.close();
+
+    sessionStorage.setItem('aalis.lastAddress', JSON.stringify({ sessions: 3, settings: '/settings/appearance' }));
+    app = await renderApp('/plugins', handlers);
+    expect(rail().getByRole('link', { name: '会话' }).getAttribute('href')).toBe('/');
+    expect(rail().getByRole('link', { name: '设置' }).getAttribute('href')).toBe('/settings/appearance');
+  });
+
   it('已在会话区时点「会话」收起或展开左栏，收起状态存本浏览器；插件区里点「插件」同样', async () => {
     stubViewport(1440);
     app = await renderApp('/', handlers);

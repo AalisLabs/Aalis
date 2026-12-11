@@ -7,6 +7,7 @@ import { readStored, writeStored } from '../../packages/plugin-webui-client/src/
 afterEach(() => {
   vi.restoreAllMocks();
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 describe('浏览器存储', () => {
@@ -14,6 +15,14 @@ describe('浏览器存储', () => {
     writeStored('panels', { left: false });
     expect(localStorage.getItem('aalis.panels')).toBe('{"left":false}');
     expect(readStored('panels')).toEqual({ left: false });
+  });
+
+  it('存在本标签页的（tab）进 sessionStorage，同一个键与本浏览器的互不相干', () => {
+    writeStored('lastAddress', { sessions: '/s/a' }, 'tab');
+    expect(sessionStorage.getItem('aalis.lastAddress')).toBe('{"sessions":"/s/a"}');
+    expect(localStorage.getItem('aalis.lastAddress')).toBeNull();
+    expect(readStored('lastAddress', 'tab')).toEqual({ sessions: '/s/a' });
+    expect(readStored('lastAddress')).toBeUndefined();
   });
 
   it('没存过、存坏了的都读成 undefined', () => {
