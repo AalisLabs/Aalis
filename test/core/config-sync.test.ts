@@ -1,14 +1,14 @@
 import { type App, config, definePlugin, type Logger, lifecycle, type PluginDefinition } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
 import { ConfigSaveRefusedError } from '../../packages/api-host-config/src/index.js';
-import { createConfigStore } from '../../packages/runtime/src/config-store.js';
+import { createConfigStore } from '../../packages/core/src/config-store.js';
 import {
   handleConfigChanged,
   installConfigHotReload,
   syncPluginDefaults,
   withPluginConfigSync,
-} from '../../packages/runtime/src/config-sync.js';
-import { createPluginDiscovery, type PluginLoader } from '../../packages/runtime/src/plugin-discovery.js';
+} from '../../packages/core/src/config-sync.js';
+import { createPluginDiscovery, type PluginLoader } from '../../packages/core/src/plugin-discovery.js';
 import { validateConfig } from '../../packages/schema-config/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { deferred } from '../helpers/deferred.js';
@@ -20,7 +20,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // ════════════════════════════════════════════════════════════
 // 配置同步政策 + 热重载编排（宿主层）
 // defaultConfig 回填、按 configSchema 裁剪未知字段、watch → diff → reload。
-// core 只持有配置快照机制,政策与编排全在 runtime 的 config-sync。
+// App 只持有各实例已生效的配置，政策与编排全在 config-sync。
 // ════════════════════════════════════════════════════════════
 
 /** 带配置文档的 App：store 就是宿主持有的那份文档（插件经 host-config 看到的也是它） */
@@ -421,6 +421,50 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
     expect(seen).toEqual({ known: 2 });
     expect(app.plugins.getPlugin('p1')?.config).toEqual({ known: 2 });
     expect(app.plugins.getPlugin('p1')?.state).toBe('active');
+    await app.stop();
+  });
+
+  it('配置相同不重载：纯数据按内容比；类的实例只认同一个，重新读入的文档里它是新造的，按变了重载', async () => {
+    let pushSnapshot: ((next: Record<string, unknown>) => void) | undefined;
+    let pushSecrets: ((next: Record<string, unknown>) => void) | undefined;
+    const doc = () => ({
+      logLevel: 'error',
+      plugins: { plain: { list: [1, { a: Number.NaN }], group: { b: 'x' } }, dated: { since: new Date(0) } },
+    });
+    const { app, store } = hostedApp(doc(), {
+      provider: {
+        save: () => {},
+        watch: cb => {
+          pushSnapshot = cb as (next: Record<string, unknown>) => void;
+          return () => {};
+        },
+      },
+      secrets: {
+        values: {},
+        provider: {
+          save: () => {},
+          watch: cb => {
+            pushSecrets = cb;
+            return () => {};
+          },
+        },
+      },
+    });
+    const applies = { plain: 0, dated: 0 };
+    for (const name of ['plain', 'dated'] as const) {
+      await registerFromDoc(app, store, definePlugin({ name, apply: () => void applies[name]++ }));
+    }
+    installConfigHotReload(app, store, createPluginDiscovery(app, NO_PLUGINS, store));
+
+    // 只换了密钥文件：文档还是那一份，里面的 Date 是同一个
+    pushSecrets?.({ unused: 1 });
+    await pluginsSettled(app);
+    expect(applies).toEqual({ plain: 1, dated: 1 });
+
+    // 配置文件重新读入，内容没变：纯数据的不重载；Date 是新造的，那个插件重载
+    pushSnapshot?.(doc());
+    await pluginsSettled(app);
+    expect(applies).toEqual({ plain: 1, dated: 2 });
     await app.stop();
   });
 

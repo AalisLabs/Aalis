@@ -1,4 +1,4 @@
-import type { App } from '@aalis/core';
+import type { App } from './app.js';
 import { closingBlocker } from './slow-plugins.js';
 
 /**
@@ -8,7 +8,7 @@ import { closingBlocker } from './slow-plugins.js';
 export async function stopWithin(app: Pick<App, 'stop' | 'plugins' | 'logger'>, seconds: number): Promise<boolean> {
   const stopped = app.stop().then(() => true);
   if (seconds === 0) return stopped;
-  let timer: NodeJS.Timeout | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<false>(resolve => {
     timer = setTimeout(() => resolve(false), seconds * 1000);
   });

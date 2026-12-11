@@ -81,6 +81,10 @@
 - @aalis/api-session-settings（破坏性）：`fields(schema, from, actual?)` 的 `from` 要带 `logger`：读取器的告警经调用方的日志器记，原先经描述符资源口上的日志器。把整个 `caps` 交进去的插件在 `uses` 里声明 `logger`。
 - @aalis/plugin-i18n：`uses` 加 `logger`。create-aalis-plugin 生成的按会话设置示例把 `logger` 交给 `fields()`。
 - @aalis/plugin-webui-server：宿主不提供配置文档时，插件列表给出与校验的运行态配置改经 `config` 的提供者读。
+- @aalis/core、@aalis/runtime（破坏性）：不依赖平台的宿主件从 @aalis/runtime 搬到 @aalis/core，@aalis/runtime 不再导出它们。从 @aalis/core 引入的有：`createConfigStore`、`installHostConfig`、`ConfigStore`、`ConfigProvider`、`SecretProvider`、`SecretStoreInit`；`withPluginConfigSync`、`syncPluginDefaults`、`handleConfigChanged`、`installConfigHotReload`、`alignConfigFile`、`ConfigSyncOptions`；`describeConfig`、`ConfigNotes`、`KeyNote`；`createPluginDiscovery`、`PluginDiscovery`、`PluginDiscoveryOptions`、`PluginLoader`、`PluginDescriptor`。@aalis/core 另新导出 `moduleDefinitionOf`、`reportSlowPlugins`、`stopWithin`、`describeNonMapping`。`start`、两种加载器、YAML 文件的两个 provider、重启策略、数据目录、日志中枢 `logHub` 与各日志 sink 仍在 @aalis/runtime。
+- @aalis/core、@aalis/runtime：上面搬走的宿主件用到的 28 条文字（配置文档的报错、插件包没加载上的原因、密钥引用的说明、写进配置文件的说明）改在 @aalis/core 的字典里，文字对象的名字空间由 `@aalis/runtime` 变为 `@aalis/core`；@aalis/runtime 的字典留 5 条（两个文件的称呼、YAML 报错位置、拒写说明）。
+- @aalis/schema-config：新导出 `sameConfigValue(a, b)`：两个配置值是否相同，纯对象与普通数组逐层比，其余的值只看是不是同一个。
+- @aalis/core：判断配置变没变改用 `sameConfigValue`，原先用 Node 的 `isDeepStrictEqual`。配置里只有纯对象、数组与原始值时结果相同。差别在类的实例上（配置文件里用 `!!timestamp`、`!!binary`、`!!set`、`!!omap` 标签，或 `%YAML 1.1` 下不加引号的日期解析出的 Date、Buffer、Set、Map）：内容没变、重新解析出来的也算变了，配置段里有这种值的插件在配置文件每次被外部改动时重载一次，经 host-config 把同样的内容再写一遍时照样通知与重载。
 
 ### 插件各自启动，去掉「启动完毕」
 

@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type ConfigDocument, hostConfig } from '../../packages/api-host-config/src/index.js';
+import { type ConfigProvider, createConfigStore, installHostConfig } from '../../packages/core/src/config-store.js';
+import { installConfigHotReload } from '../../packages/core/src/config-sync.js';
 import {
   App,
   type BoundOf,
@@ -12,8 +14,6 @@ import {
   type ServiceSelection,
   services,
 } from '../../packages/core/src/index.js';
-import { type ConfigProvider, createConfigStore, installHostConfig } from '../../packages/runtime/src/config-store.js';
-import { installConfigHotReload } from '../../packages/runtime/src/config-sync.js';
 import { createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 

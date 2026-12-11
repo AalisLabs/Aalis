@@ -10,7 +10,7 @@ import { runTscProbe } from '../helpers/tsc-probe.js';
 // 内核纯度检查
 //
 // 1) 词汇禁令：呈现层/政策词汇不得出现在内核源码——表单词汇归
-//    @aalis/schema-config，配置同步政策归 @aalis/runtime。
+//    @aalis/schema-config，配置同步政策归 @aalis/core 的宿主件。
 // 2) 公开面快照：内核包根的运行时导出是版本承诺面，任何增删必须是
 //    有意识的决定（同步更新本清单 = 留下决策记录）。激活记录类
 //    Activation 与 ActivationHost 不从包根导出，其表面不是公开契约。

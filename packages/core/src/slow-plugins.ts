@@ -1,4 +1,5 @@
-import { type App, lifecycle, type PluginStatusEntry } from '@aalis/core';
+import { lifecycle, type PluginStatusEntry } from '@aalis/kernel';
+import type { App } from './app.js';
 
 /** 停在初始化或关闭里满这么多秒就点出来 */
 const SLOW_SECONDS = 30;
@@ -18,7 +19,7 @@ export function closingBlocker({ waitingFor }: Pick<PluginStatusEntry, 'waitingF
  */
 export function reportSlowPlugins(app: Pick<App, 'bind' | 'plugins' | 'logger' | 'stopping'>): void {
   /** 宿主看到的停在这两种状态里的实例 → 那个状态与它的定时器。到点之后这一项留着，所以同一次只计一次时 */
-  const timers = new Map<string, { state: PluginStatusEntry['state']; timer: NodeJS.Timeout }>();
+  const timers = new Map<string, { state: PluginStatusEntry['state']; timer: ReturnType<typeof setTimeout> }>();
   const slow = (): Map<string, PluginStatusEntry> =>
     new Map(
       app.plugins

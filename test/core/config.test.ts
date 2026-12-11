@@ -3,8 +3,8 @@ import { App, config, definePlugin } from '../../packages/core/src/index.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // App 持各实例已生效的配置：登记与 reload 时把入参拷成自己的一份，每次激活与 getPlugin 再各交一份拷贝。
-// 配置文档（默认值合并、落盘、外部变更）在 runtime，
-// 见 test/runtime/config-store.test.ts 与 test/runtime/config-sync.test.ts。
+// 配置文档（默认值合并、落盘委托、外部变更）在 config-store 与 config-sync，
+// 见 config-store.test.ts 与 config-sync.test.ts。
 
 const apps: App[] = [];
 afterEach(async () => {

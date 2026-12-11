@@ -5,24 +5,24 @@
 //   - handleConfigChanged / installConfigHotReload：配置外部变更的 diff 与重载编排（后缀实例随文件增删登记或卸载，
 //     停用名单里进出的实例随之停用或启用）
 //
-// 这些是**政策**（要不要裁剪、怎么合并、何时重载）。配置文档在 config-store，core 只持有
+// 这些是**政策**（要不要裁剪、怎么合并、何时重载）。配置文档在 config-store，App 只持有
 // 运行态与 reload 机制。不接本模块的嵌入式宿主将没有自动配置同步与热重载——需要时用
 // 公开 API 自行编排。
 // ============================================================
 
-import { isDeepStrictEqual } from 'node:util';
 import { type ConfigDocument, isConfigSaveRefused } from '@aalis/api-host-config';
-import { type App, lifecycle, type PluginDefinition, services } from '@aalis/core';
+import { lifecycle, type PluginDefinition, services } from '@aalis/kernel';
 import {
   deepMergeDefaults,
   defaultsFrom,
   parseInstanceId,
   removeExtraFields,
+  sameConfigValue,
   validateConfig,
 } from '@aalis/schema-config';
-import { describeConfig } from './config-notes.js';
+import type { App } from './app.js';
+import { type ConfigNotes, describeConfig } from './config-notes.js';
 import { applyServicePreferences, type ConfigStore } from './config-store.js';
-import type { ConfigNotes } from './config-text.js';
 import { moduleDefinitionOf, type PluginDiscovery, type PluginDiscoveryOptions } from './plugin-discovery.js';
 import { describeDangling } from './secrets.js';
 
@@ -72,7 +72,7 @@ export interface ConfigSyncOptions {
  * 副作用：对每个变化条目 setPluginConfig；有变化、或各键的说明与上一次写盘用的不同（换了语言等）时落盘，只改了注释的
  * 手改不回写；移进密钥存储的字段写成之后才记日志。
  * 插件的 configSchema 经 `getPlugin(instanceId).definition` 读取
- * （core 的状态摘要不携带配置详情）。
+ * （状态摘要不携带定义）。
  */
 export function syncPluginDefaults(
   app: App,
@@ -89,7 +89,7 @@ export function syncPluginDefaults(
     if (syncPluginConfig(app, store, definition, id, moved, opts, base)) changed.push(id);
     const same =
       previous !== undefined &&
-      isDeepStrictEqual(base, sectionIn(store.getAll(), id)) &&
+      sameConfigValue(base, sectionIn(store.getAll(), id)) &&
       (previous.disabledPlugins ?? []).includes(id) === store.isPluginDisabled(id);
     if (!same) warnConfigProblems(app, store, definition, id);
   };
@@ -110,11 +110,11 @@ export function syncPluginDefaults(
 }
 
 /**
- * 宿主加载政策，交给 createPluginDiscovery 的 options：发现驱动每批定下要登记的定义后、交给 Core 注册前，规范化各定义的主实例
+ * 宿主加载政策，交给 createPluginDiscovery 的 options：发现驱动每批定下要登记的定义后、交给 App 登记前，规范化各定义的主实例
  * 与已配置的复用实例，这一批有改动、或带上这一批的定义之后各键的说明与上一次写盘用的不同（装进了新插件）就落盘一次
  *（冷启动整批至多一次，之后每次热扫描至多一次；写出的说明含这一批的定义）。
  * 不在导入时做：导入了不等于要登记，被跳过、拒载的定义按它的 schema 同步，会裁掉同名配置段的字段。
- * 发现驱动随后按文档取每个实例的配置交给 core，首次 apply 拿到的就是规范化后的这一份。
+ * 发现驱动随后按文档取每个实例的配置交给 App，首次 apply 拿到的就是规范化后的这一份。
  * 有实例的配置段被改了就通知 host-config 的 watch。某个定义同步时抛错只记该条、不登记它，其余照常
  */
 export function withPluginConfigSync(app: App, store: ConfigStore, opts?: ConfigSyncOptions): PluginDiscoveryOptions {
@@ -223,7 +223,7 @@ export async function handleConfigChanged(
   } catch (e) {
     app.logger.error('配置热重载失败:', e);
   } finally {
-    if (!isDeepStrictEqual(previous, store.getAll())) store.changed();
+    if (!sameConfigValue(previous, store.getAll())) store.changed();
   }
 }
 
@@ -237,7 +237,7 @@ export function alignConfigFile(app: App, store: ConfigStore): void {
 
 /**
  * 接管配置外部变更监听（provider 不支持 watch 时为 no-op）。应用开始停机之后到来的变更不再重载；监听在宿主根清理时
- * 摘掉（那时插件都已关完）。start 默认调用；嵌入式宿主可自行选择是否接。
+ * 摘掉（那时插件都已关完）。Node 宿主的 start 默认调用；自己装配的宿主可自行选择是否接。
  */
 export function installConfigHotReload(
   app: App,
@@ -267,7 +267,7 @@ export function configToReload(
   // 拿解析后的配置与运行态比：文档里是引用、运行态是原值，直接比永远不等
   const { config, dangling } = store.resolvePluginConfig(instanceId, entry.definition.configSchema);
   if (dangling.length > 0) app.logger.error(describeDangling(instanceId, dangling).source);
-  if (isDeepStrictEqual(config, entry.config)) return undefined;
+  if (sameConfigValue(config, entry.config)) return undefined;
   app.logger.info(
     entry.state === 'disabled'
       ? `插件 ${instanceId} ${change}；插件已禁用，启用时按新配置激活`

@@ -70,7 +70,7 @@ interface AppPlugins extends Omit<PluginManagerService, 'register' | 'reload' | 
 }
 
 /**
- * 应用：内核（见 Kernel）加上各实例的配置与日志器。插件发现、配置文档与 Node 专有的实现由宿主（@aalis/runtime）提供。
+ * 应用：内核（见 Kernel）加上各实例的配置与日志器。插件发现与配置文档是本包另外的宿主件，由宿主接上；Node 专有的实现在 @aalis/runtime。
  *
  * @example
  * const app = new App({ logger });

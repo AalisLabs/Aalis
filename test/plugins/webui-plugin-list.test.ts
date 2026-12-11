@@ -18,8 +18,8 @@ import {
   provide,
   services,
 } from '../../packages/core/src/index.js';
+import { createPluginDiscovery } from '../../packages/core/src/plugin-discovery.js';
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
-import { createPluginDiscovery } from '../../packages/runtime/src/plugin-discovery.js';
 import type { ConfigSchema } from '../../packages/schema-config/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';

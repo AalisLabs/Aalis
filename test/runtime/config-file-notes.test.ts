@@ -4,15 +4,11 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parse, stringify } from 'yaml';
 import { type ConfigDocument, hostConfig, hostConfigNotes } from '../../packages/api-host-config/src/index.js';
+import type { ConfigNotes } from '../../packages/core/src/config-notes.js';
+import { describeConfig } from '../../packages/core/src/config-notes.js';
+import { createConfigStore, installHostConfig } from '../../packages/core/src/config-store.js';
+import { alignConfigFile, installConfigHotReload, withPluginConfigSync } from '../../packages/core/src/config-sync.js';
 import { App, definePlugin, type Logger, provide } from '../../packages/core/src/index.js';
-import { describeConfig } from '../../packages/runtime/src/config-notes.js';
-import { createConfigStore, installHostConfig } from '../../packages/runtime/src/config-store.js';
-import {
-  alignConfigFile,
-  installConfigHotReload,
-  withPluginConfigSync,
-} from '../../packages/runtime/src/config-sync.js';
-import type { ConfigNotes } from '../../packages/runtime/src/config-text.js';
 import { createFsSecretsProvider, createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
 import { localize, resolveText } from '../../packages/schema-i18n/src/index.js';
 import { NO_NOTES } from '../fixtures/app.js';

@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ConfigSaveRefusedError, hostConfig, isConfigSaveRefused } from '../../packages/api-host-config/src/index.js';
+import { createConfigStore } from '../../packages/core/src/config-store.js';
 import type { App } from '../../packages/core/src/index.js';
-import { createConfigStore } from '../../packages/runtime/src/config-store.js';
 import { createFsSecretsProvider, createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
 import {
   catalogEntries,

@@ -2,7 +2,7 @@
 
 **包名**: `@aalis/api-plugin-source`  
 **源码**: `packages/api-plugin-source/src/index.ts`  
-**实现**: 宿主提供（Node 宿主为 `@aalis/runtime` 的 `createPluginDiscovery`）
+**实现**: 宿主提供（`@aalis/core` 的 `createPluginDiscovery`，Node 宿主 `@aalis/runtime` 的 `start` 接上）
 
 ## 概述
 

@@ -4,6 +4,7 @@ import type { Socket } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type ConfigDocument, hostConfig } from '../../packages/api-host-config/src/index.js';
 import { hostRestart } from '../../packages/api-host-restart/src/index.js';
+import type { ConfigProvider } from '../../packages/core/src/config-store.js';
 import {
   type App,
   config,
@@ -17,7 +18,6 @@ import {
 } from '../../packages/core/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
-import type { ConfigProvider } from '../../packages/runtime/src/config-store.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type ConfigDocument, ConfigSaveRefusedError, hostConfig } from '../../packages/api-host-config/src/index.js';
+import { createConfigStore, installHostConfig } from '../../packages/core/src/config-store.js';
 import {
   App,
   config,
@@ -10,12 +11,11 @@ import {
   provide,
   services,
 } from '../../packages/core/src/index.js';
-import { createConfigStore, installHostConfig } from '../../packages/runtime/src/config-store.js';
 import { hostedApp, NO_NOTES, registerFromDoc, type TempConfigHandle, tempConfig } from '../fixtures/app.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 宿主配置文档（runtime/config-store）：内存态、危险键闸、落盘委托、外部变更监听，
+// 宿主配置文档（core 的 config-store）：内存态、危险键闸、落盘委托、外部变更监听，
 // 以及 installHostConfig 交给插件的 host-config（save 契约、启动偏好）。
 // ════════════════════════════════════════════════════════════
 

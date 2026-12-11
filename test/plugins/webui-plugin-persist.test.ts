@@ -2,6 +2,8 @@ import type { Logger } from '@aalis/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type ConfigDocument, ConfigSaveRefusedError, hostConfig } from '../../packages/api-host-config/src/index.js';
 import { hostRestart } from '../../packages/api-host-restart/src/index.js';
+import { type ConfigProvider, createConfigStore } from '../../packages/core/src/config-store.js';
+import { installConfigHotReload } from '../../packages/core/src/config-sync.js';
 import {
   App,
   config,
@@ -13,10 +15,8 @@ import {
   pluginsService,
   services,
 } from '../../packages/core/src/index.js';
+import { createPluginDiscovery } from '../../packages/core/src/plugin-discovery.js';
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
-import { type ConfigProvider, createConfigStore } from '../../packages/runtime/src/config-store.js';
-import { installConfigHotReload } from '../../packages/runtime/src/config-sync.js';
-import { createPluginDiscovery } from '../../packages/runtime/src/plugin-discovery.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
@@ -26,7 +26,7 @@ import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 // 管理动作只改运行态；WebUI 的启停与改配置路由在动作成功后自己写配置文档并落盘。
 // 这里用真实 App 与真实路由：按落盘的文档重建 App，状态要与重启前一致。
 // 路由挂在一个插件的激活上（与 webui-server 同样经 uses 取服务）；它经自己的路由停用不了自己，见 webui-plugin-area。
-// 登记一律按文档取配置与禁用标记（与 runtime 发现驱动的登记同一口径），core 不读文档。
+// 登记一律按文档取配置与禁用标记（与发现驱动的登记同一口径），core 不读文档。
 
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 const apps: App[] = [];

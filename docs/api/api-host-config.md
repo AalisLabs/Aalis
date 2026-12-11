@@ -2,7 +2,7 @@
 
 **包名**: `@aalis/api-host-config`  
 **源码**: `packages/api-host-config/src/index.ts`  
-**实现**: 宿主提供（Node 宿主为 `@aalis/runtime` 的 `installHostConfig`）
+**实现**: 宿主提供（`@aalis/core` 的 `installHostConfig`，Node 宿主 `@aalis/runtime` 的 `start` 接上）
 
 ## 概述
 

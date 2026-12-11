@@ -12,7 +12,7 @@ import {
 } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { ConfigSaveRefusedError } from '@aalis/api-host-config';
-import type { Logger } from '@aalis/core';
+import { describeNonMapping, type Logger } from '@aalis/core';
 import { resolveText, type TextRef, toSource, withText } from '@aalis/schema-i18n';
 import { parseDocument } from 'yaml';
 import { t } from './texts.js';
@@ -83,14 +83,6 @@ function parseYamlText(text: string, label: string, logger: Logger): unknown {
   if (doc.errors.length > 0) throw doc.errors[0];
   for (const warning of doc.warnings) logger.warn(`${label}有可疑写法：${toSource(describeYamlError(warning))}`);
   return doc.toJS();
-}
-
-/** 值必须是纯映射：裸标量、数组会被下游按 Object.entries 摊开写回垃圾 */
-export function describeNonMapping(v: unknown): string | null {
-  if (v === null) return 'empty';
-  if (Array.isArray(v)) return 'array';
-  if (typeof v !== 'object') return typeof v;
-  return null;
 }
 
 export function openYamlFile<T extends object>(absPath: string, opts: YamlFileOptions<T>): YamlFile<T> {

@@ -6,11 +6,11 @@ import {
   referencedKeys,
   resolveSecrets,
   splitSecrets,
-} from '../../packages/runtime/src/secrets.js';
+} from '../../packages/core/src/secrets.js';
 import type { ConfigSchema } from '../../packages/schema-config/src/index.js';
 
 // ════════════════════════════════════════════════════════════
-// @aalis/runtime — 配置文档与运行态之间的密钥换算
+// @aalis/core — 配置文档与运行态之间的密钥换算
 //
 // 拆：密钥字段上的非空明文换成引用，值暂存。顶层与分组里的字段写进基线同一位置引用的键（共用者跟着变），
 // 数组元素里的一律新建键（重排后按下标找到的可能是别的元素的键）。新键 `<实例>.<路径>`，被占用时加 -2、-3。

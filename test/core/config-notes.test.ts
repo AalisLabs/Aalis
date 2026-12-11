@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { hostConfigNotes } from '../../packages/api-host-config/src/index.js';
+import { type ConfigNotes, describeConfig, type KeyNote } from '../../packages/core/src/config-notes.js';
 import { type App, definePlugin, type Logger, provide } from '../../packages/core/src/index.js';
-import { describeConfig } from '../../packages/runtime/src/config-notes.js';
-import type { ConfigNotes, KeyNote } from '../../packages/runtime/src/config-text.js';
 import { defineTexts, localize, resolveText } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 

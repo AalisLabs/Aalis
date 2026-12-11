@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App, definePlugin, defineService, type Logger, lifecycle, provide } from '../../packages/core/src/index.js';
-import { stopWithin } from '../../packages/runtime/src/stop.js';
+import { stopWithin } from '../../packages/core/src/stop.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════

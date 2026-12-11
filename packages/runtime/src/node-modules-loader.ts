@@ -3,9 +3,8 @@ import { createRequire, registerHooks } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { declaresPlugin, pluginDefinitionOf } from '@aalis/api-plugin-source';
-import type { Logger, PluginDefinition } from '@aalis/core';
+import type { Logger, PluginDefinition, PluginDescriptor, PluginLoader } from '@aalis/core';
 import { assertAbsolute } from './data-dir.js';
-import type { PluginDescriptor, PluginLoader } from './plugin-discovery.js';
 
 // ============================================================
 // NodeModulesPluginLoader —— 从 node_modules 解析并加载插件

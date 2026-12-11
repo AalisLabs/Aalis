@@ -5,7 +5,7 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 // 插件管理服务由提供方控制暴露面：只交出契约列出的方法，PluginManager 本体不进容器（提供者是「身份 → 门面」，
 // 看它交出的门面）。
-// 配置与配置文档（host-config）不在内核：由上面的 core 与宿主提供，见 test/core/ 与 test/runtime/config-store.test.ts。
+// 配置与配置文档（host-config）不在内核：由上面的 core 提供，见 test/core/。
 
 const apps: Kernel[] = [];
 afterEach(async () => {

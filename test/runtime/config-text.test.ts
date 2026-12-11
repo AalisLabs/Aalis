@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parse, stringify } from 'yaml';
-import { type ConfigNotes, type KeyNote, renderConfigText } from '../../packages/runtime/src/config-text.js';
+import type { ConfigNotes, KeyNote } from '../../packages/core/src/config-notes.js';
+import { renderConfigText } from '../../packages/runtime/src/config-text.js';
 import { mulberry32 } from '../helpers/interleave.js';
 
 // ════════════════════════════════════════════════════════════

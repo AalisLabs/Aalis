@@ -13,7 +13,7 @@ import { DefaultLogger, LogHub } from '@aalis/schema-log';
 const app = new App({ logger: new DefaultLogger('myapp', 'info', new LogHub()) });
 ```
 
-core 不感知"文件系统 / 进程 / 终端"等任何 I/O 概念，也不持有配置文档。插件从哪里来、配置存在哪里由宿主负责：
+`App` 不感知"文件系统 / 进程 / 终端"等任何 I/O 概念，也不持有配置文档。插件从哪里来、配置存在哪里由宿主负责：
 宿主把插件定义连同各实例的配置与禁用标记经 `app.plugins.register` 交进来。重启与关机也是宿主的事：core 没有重启的概念，`stop()` 只把插件关完、不结束进程；宿主以 `host-restart`、`host-shutdown` 服务提供（见 [api-host-restart](../api/api-host-restart.md)、[api-host-shutdown](../api/api-host-shutdown.md)）。
 Node 宿主 `@aalis/runtime` 的做法见文末与 [运行态与配置文档](config.md)。
 
@@ -29,7 +29,7 @@ Node 宿主 `@aalis/runtime` 的做法见文末与 [运行态与配置文档](co
 - 创建 `ActivationHost`：直接登记 `provide` 的提供者来自举，再由根激活经 `provide` 独占登记其余四项基础服务
 - 创建 `PluginManager`，由根激活经 `provide` 独占登记 `pluginsService`：它在容器里是按调用方的激活交出门面的函数，门面上只有契约列出的方法；PluginManager 本体不外露；`getPlugin` 交出调用时刻的浅快照，不含内部激活记录
 
-配置文档与其中的服务偏好由宿主接入，不在构造时处理：runtime 的 `installHostConfig` 在登记任何插件之前应用偏好。
+配置文档与其中的服务偏好由宿主接入，不在构造时处理：`installHostConfig` 在登记任何插件之前应用偏好。
 
 ## 关键属性
 
@@ -71,12 +71,12 @@ life.use.onDispose(() => log.use.info('已停止'));
 
 App 本身不注册指令。基础指令由插件提供，例如 `@aalis/plugin-commands` 提供 `/help`、`/status`、`/clear`、`/shutdown`、`/restart`，`@aalis/plugin-authority` 提供 `/authority`、`/level`、`/perm`。各条的门槛与用法见 [plugin-commands](../plugins/plugin-commands.md#内置指令) 与 [plugin-authority](../plugins/plugin-authority.md#指令)。
 
-## 插件发现与配置文档（宿主，不在 core）
+## 插件发现与配置文档（宿主件，不在 App 里）
 
-插件发现、配置文档与配置同步都属**宿主政策**。Node 宿主 `@aalis/runtime` 提供：
+插件发现、配置文档与配置同步都属**宿主政策**，`App` 不做。本包另外导出这几样不依赖平台的宿主件，Node 宿主 `@aalis/runtime` 的 `start` 把它们与 Node 的实现（YAML 文件、node_modules 加载器）装在一起：
 
 - `createPluginDiscovery(app, loader, store, options?)`：发现驱动。冷启动时发现并登记全部插件，运行中热扫描、给已登记的包换代码；`start` 把其中几项作为 `plugin-source` 服务独占提供在根上（契约 `@aalis/api-plugin-source`）。各入口见 [Node 宿主](../architecture/runtime.md)。
 - `createConfigStore` / `installHostConfig`：配置文档与 `host-config` 服务，见 [运行态与配置文档](config.md)。
 - config-sync：默认值回填、按 configSchema 裁剪未知字段、配置外部变更的热重载编排（`withPluginConfigSync` / `syncPluginDefaults` / `installConfigHotReload`，`start` 默认接线；`configSync.trimUnknownFields=false` 可保留未知字段）。
 
-core 只持有机制：各实例的运行配置与禁用态、`plugins.register`、`plugins.reload`。不经 runtime 的嵌入式宿主需要时用这些公开 API 自行编排。
+`App` 只持有机制：各实例的运行配置与禁用态、`plugins.register`、`plugins.reload`。不用这几样宿主件的嵌入式宿主需要时用这些公开 API 自行编排。

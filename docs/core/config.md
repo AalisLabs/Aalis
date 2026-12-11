@@ -1,8 +1,8 @@
 # 运行态与配置文档
 
-core 只持运行态，不持配置文档。运行态有三样：各实例的配置、禁用态、服务偏好，决定「现在怎么跑」。配置文档记的是「下次启动用什么」，由宿主持有并落盘：Node 宿主 `@aalis/runtime` 读写数据目录里的 `aalis.config.yaml`，并把文档作为 `host-config` 服务（契约 `@aalis/api-host-config`）提供给在 `uses` 里声明了它的插件。core 也不解释任何 schema：默认值回填与按 `configSchema` 裁剪未知字段属宿主政策。
+`App` 只持运行态，不持配置文档。运行态有三样：各实例的配置、禁用态、服务偏好，决定「现在怎么跑」。配置文档记的是「下次启动用什么」，由宿主持有并落盘：Node 宿主 `@aalis/runtime` 读写数据目录里的 `aalis.config.yaml`，并把文档作为 `host-config` 服务（契约 `@aalis/api-host-config`）提供给在 `uses` 里声明了它的插件。`App` 也不解释任何 schema：默认值回填与按 `configSchema` 裁剪未知字段属宿主政策。
 
-**源码**: `packages/core/src/orchestration/plugin.ts`（运行态）、`packages/api-host-config/src/index.ts`（文档契约）、`packages/runtime/src/config-store.ts`、`packages/runtime/src/config-sync.ts`
+**源码**: `packages/core/src/app.ts`（各实例的配置）、`packages/kernel/src/orchestration/plugin.ts`（禁用态与重载）、`packages/api-host-config/src/index.ts`（文档契约）、`packages/core/src/config-store.ts`、`packages/core/src/config-sync.ts`
 
 ## 插件配置解析
 
@@ -108,7 +108,9 @@ if (plugins.use.disable(id) !== false) {
 
 WebUI 的启停路由按这种方式持久化；WebUI 的改配置与新建实例、mcp-client 的自服务开关用 `applyPluginConfig`。
 
-## Node 宿主的做法（@aalis/runtime）
+## 宿主的做法（`@aalis/core` 的宿主件与 Node 宿主 `@aalis/runtime`）
+
+文档、配置同步与发现驱动不依赖平台，从 `@aalis/core` 引；读写 YAML 文件的两个 provider 与 `start` 是 Node 的，从 `@aalis/runtime` 引。
 
 - `createConfigStore(initial, provider?, secrets?)`：文档的内存态、危险键检查与落盘委托。`ConfigProvider` 负责持久化（`save`）与外部变更监听（`watch`），`createFsYamlConfigProvider` 是读写 YAML 的实现。第三个参数是密钥存储 `{ values, provider? }`，`createFsSecretsProvider` 是读写 `secrets.yaml` 的实现；不给时没有密钥存储，密钥字段照旧以明文留在文档里。给了密钥存储却没给它的 `provider.save`、配置又会落盘（给了 `provider.save`）时直接抛错：否则密钥只在内存里，重启后引用落空。`plugins` 与其中每个实例的配置段都须是映射：留空（YAML 空键，解析成 `null`）读入即 `{}`，与不写、写 `{}` 同义；写成数组、字符串或数字时读入报错并点名那一段，启动时拒启，热重载时这次变更不生效，不转换形状、不换成默认值写回文件。顶层 `disabledPlugins` 须是实例 id 的列表：留空读入即 `[]`；写成字符串、映射，或列表里有不是字符串的项时，同样读入报错并点名（启动时拒启，热重载时这次变更不生效）。
 - `createFsYamlConfigProvider` 保存前比对盘上内容：文件里有尚未生效的外部修改（手改尚未热重载、改坏未能解析、另一个进程写过）时拒绝本次保存、不覆盖（拒绝原因为 `@aalis/api-host-config` 的 `ConfigSaveRefusedError`，用同包的 `isConfigSaveRefused` 判定；错误只带文件路径），宿主记一条告警。保存的文本里，键上方的整行注释按宿主交来的说明生成（见下面「配置文件里的注释」），盘上那一份里各键的次序与写在行尾的注释留着；生成的文本与盘上相同时不重写文件。写入先写临时文件再改名替换，临时文件创建时即沿用原文件的权限位，没有原文件时为 0600；写临时文件或改名失败时删掉临时文件再传出原错误。拒绝之后调用方的文档已领先于文件，下一次文件变更即使内容与上次生效的那份相同也照常热重载，按文件重新核对；监听开始生效后立即核对一次，生效之前的手改随之生效；平台不支持文件监听时记一条告警，此后手改需重启才生效。
@@ -126,15 +128,8 @@ WebUI 的启停路由按这种方式持久化；WebUI 的改配置与新建实�
 
 ```typescript
 import { hostPaths } from '@aalis/api-host-paths';
-import { App, provide } from '@aalis/core';
-import {
-  createConfigStore,
-  createFsSecretsProvider,
-  createFsYamlConfigProvider,
-  derivePaths,
-  installHostConfig,
-  logHub,
-} from '@aalis/runtime';
+import { App, createConfigStore, installHostConfig, provide } from '@aalis/core';
+import { createFsSecretsProvider, createFsYamlConfigProvider, derivePaths, logHub } from '@aalis/runtime';
 import { DefaultLogger, type LogLevel } from '@aalis/schema-log';
 
 // 数据目录与安装集，均为绝对路径；第三个参数里的 name 是应用名，displayName 是给人看的写法（不给时就是应用名）

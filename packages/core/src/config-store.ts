@@ -1,7 +1,7 @@
 // ============================================================
 // config-store —— 宿主配置文档（内存态 + 危险键闸 + 落盘委托）、密钥存储与 host-config 服务
 //
-// 运行态（实例配置、禁用态、服务偏好）在 core；本模块持「下次启动用什么」的文档：
+// 运行态（实例配置、禁用态、服务偏好）在 App 与内核；本模块持「下次启动用什么」的文档：
 //   - 启动：宿主从文档取每个实例的配置（解析密钥引用后）与禁用标记交给 app.plugins.register，偏好（全局与本插件）经根绑定
 //     services.prefer 应用，热重载时按改动前后的文档核对；
 //   - 运行：改插件配置经 host-config 的 applyPluginConfig 一步完成；启停、偏好等管理动作只改运行态，
@@ -10,7 +10,6 @@
 // 本模块不碰文件：持久化与外部变更监听由注入的 provider 完成。
 // ============================================================
 
-import { isDeepStrictEqual } from 'node:util';
 import {
   type ApplyPluginConfigResult,
   type ConfigDocument,
@@ -18,7 +17,7 @@ import {
   hostConfig,
   isConfigSaveRefused,
 } from '@aalis/api-host-config';
-import { type App, type PreferenceScope, provide, type Services, services } from '@aalis/core';
+import { type PreferenceScope, provide, type Services, services } from '@aalis/kernel';
 import {
   CORE_CONFIG_SCHEMA,
   type ConfigSchema,
@@ -26,9 +25,11 @@ import {
   defaultsFrom,
   isSessionField,
   isUnsafeConfigKey,
+  sameConfigValue,
 } from '@aalis/schema-config';
 import { TextError } from '@aalis/schema-i18n';
-import { describeConfig } from './config-notes.js';
+import type { App } from './app.js';
+import { type ConfigNotes, describeConfig } from './config-notes.js';
 import {
   awaitsUnload,
   type ConfigSyncOptions,
@@ -36,7 +37,6 @@ import {
   normalizePluginConfig,
   warnTrimmed,
 } from './config-sync.js';
-import type { ConfigNotes } from './config-text.js';
 import { definitionOf } from './plugin-discovery.js';
 import {
   describeDangling,
@@ -49,7 +49,6 @@ import {
   splitSecrets,
 } from './secrets.js';
 import { t } from './texts.js';
-import { describeNonMapping } from './yaml-file.js';
 
 /**
  * 配置提供者：负责持久化层。文档由宿主在构造前自己加载好传入，provider 不必提供 load()。
@@ -141,7 +140,7 @@ export interface SecretStoreInit {
 /**
  * 外来的值进文档与运行态之前过的一道（set、setPluginConfig 与 applyPluginConfig 收下的提交共用）：整份深复制，调用方之后改
  * 入参写不穿，函数这类复制不了的值在这里就抛给写入方；再按配置拷贝规则滤掉落到原型链的键，外来对象（WebUI 请求体、
- * 工具参数）里 JSON 解出的 __proto__ 等不进文档，也不进交给 core 的配置
+ * 工具参数）里 JSON 解出的 __proto__ 等不进文档，也不进交给 App 的配置
  */
 function intoDocument<T>(value: T): T {
   return cloneConfigObject({ value: structuredClone(value) }).value as T;
@@ -402,7 +401,7 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
   const notifyIfChanged = (read: () => unknown, write: () => void): boolean => {
     const before = read();
     write();
-    const changed = !isDeepStrictEqual(before, read());
+    const changed = !sameConfigValue(before, read());
     if (changed) store.changed();
     return changed;
   };
@@ -463,7 +462,7 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
       // 解析出的配置与运行态相同（只改了带标记的字段时也是）：不重建（reload 会连带重启去掉它之后
       // 站不住的插件），只写文档与落盘，pending、activating 与正在关的实例同样不碰。error 态的实例靠原样保存重试激活，
       // 照旧走 reload；已被停机关掉的（disposed）也交给 reload，由它拒收
-      if (entry.state !== 'error' && entry.state !== 'disposed' && isDeepStrictEqual(resolved, entry.config))
+      if (entry.state !== 'error' && entry.state !== 'disposed' && sameConfigValue(resolved, entry.config))
         reloaded = false;
       else if (app.plugins.reload(instanceId, { config: resolved }) === false) return { status: 'refused' };
     } else if (
@@ -613,6 +612,14 @@ function pluginSections(input: unknown): ConfigDocument['plugins'] {
   const plugins = cloneConfigObject(mappingAt(input, 'plugins'));
   for (const [id, section] of Object.entries(plugins)) plugins[id] = mappingAt(section, `plugins.${id}`);
   return plugins as ConfigDocument['plugins'];
+}
+
+/** 值必须是纯映射：裸标量、数组会被下游按 Object.entries 摊开写回垃圾。是映射时为 null，不是时说出它是什么 */
+export function describeNonMapping(v: unknown): string | null {
+  if (v === null) return 'empty';
+  if (Array.isArray(v)) return 'array';
+  if (typeof v !== 'object') return typeof v;
+  return null;
 }
 
 function mappingAt(value: unknown, at: string): Record<string, unknown> {

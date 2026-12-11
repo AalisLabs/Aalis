@@ -4,14 +4,12 @@ import { readdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { ConfigDocument } from '@aalis/api-host-config';
 import type { HostRestart, RestartRollback } from '@aalis/api-host-restart';
-import type { App, Logger } from '@aalis/core';
+import type { App, ConfigProvider, Logger, PluginDescriptor, PluginLoader, SecretProvider } from '@aalis/core';
 import { CORE_CONFIG_SCHEMA, defaultsFrom } from '@aalis/schema-config';
 import { stringify as stringifyYaml } from 'yaml';
-import type { ConfigProvider, SecretProvider } from './config-store.js';
 import { renderConfigText } from './config-text.js';
 import { assertAbsolute } from './data-dir.js';
 import { HOST_CORE_DIR, importPluginDefinition, pluginPackage } from './node-modules-loader.js';
-import type { PluginDescriptor, PluginLoader } from './plugin-discovery.js';
 import { t } from './texts.js';
 import { openYamlFile } from './yaml-file.js';
 

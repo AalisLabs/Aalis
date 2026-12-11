@@ -2,9 +2,9 @@ import type { Logger, PluginManagerService, ServiceSelection } from '@aalis/core
 import type { ConfigSchema } from '@aalis/schema-config';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type ConfigDocument, type HostConfig, hostConfig } from '../../packages/api-host-config/src/index.js';
+import { type ConfigStore, createConfigStore, installHostConfig } from '../../packages/core/src/config-store.js';
 import { App, config, definePlugin, lifecycle, pluginsService } from '../../packages/core/src/index.js';
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
-import { type ConfigStore, createConfigStore, installHostConfig } from '../../packages/runtime/src/config-store.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';

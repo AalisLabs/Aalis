@@ -3,15 +3,17 @@ import { registerHooks } from 'node:module';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { declaresPlugin, type PluginDirectory } from '@aalis/api-plugin-source';
-import type { App, Logger, PluginDefinition } from '@aalis/core';
-import { assertAbsolute } from './data-dir.js';
-import { importPluginDefinition, packageEntry, readManifest } from './node-modules-loader.js';
 import {
+  type App,
+  type Logger,
   moduleDefinitionOf,
+  type PluginDefinition,
   type PluginDescriptor,
   type PluginDiscovery,
   type PluginLoader,
-} from './plugin-discovery.js';
+} from '@aalis/core';
+import { assertAbsolute } from './data-dir.js';
+import { importPluginDefinition, packageEntry, readManifest } from './node-modules-loader.js';
 import { discoverPluginPackages } from './providers.js';
 
 // ============================================================

@@ -13,12 +13,12 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { App, definePlugin, type Logger, lifecycle, type PluginDefinition } from '../../packages/core/src/index.js';
+import type { PluginDescriptor, PluginLoader } from '../../packages/core/src/plugin-discovery.js';
 import {
   attachPluginDirectory,
   directorySync,
   withPluginDirectories,
 } from '../../packages/runtime/src/plugin-directories.js';
-import type { PluginDescriptor, PluginLoader } from '../../packages/runtime/src/plugin-discovery.js';
 import { macrotask } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 

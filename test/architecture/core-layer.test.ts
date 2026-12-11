@@ -3,8 +3,9 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import { runTscProbe } from '../helpers/tsc-probe.js';
 
-// @aalis/core 是通用运行层：不依赖平台，也不带第三方依赖。它能引的只有内核与仓内别的包；
+// @aalis/core 是通用运行层：不依赖平台，也不带第三方依赖。它能引的只有内核与仓内别的包，用到的宿主全局只有登记过的几个；
 // Node 专有的东西在 @aalis/runtime。
 const PKG = join(dirname(fileURLToPath(import.meta.url)), '../../packages/core');
 
@@ -51,5 +52,40 @@ describe('@aalis/core 不依赖平台、不带第三方依赖', () => {
         .map(spec => `${relative(PKG, file)} → ${spec}`),
     );
     expect(offenders).toEqual([]);
+  });
+});
+
+/**
+ * 宿主全局白名单：core 的源码用到的、浏览器 / Node / Deno / Bun / Workers 都提供的全局，签名只列用到的形状。
+ * core 要用新的宿主全局，先确认各目标运行时都提供，再在这里登记。
+ */
+const HOST_GLOBALS = `
+declare function queueMicrotask(callback: () => void): void;
+declare function structuredClone<T>(value: T): T;
+declare function setTimeout(handler: () => void, timeout?: number): number;
+declare function clearTimeout(id: number | undefined): void;
+`;
+
+/** 探针自检：编译配置漏进 Node 或 DOM 类型时，这些名字会变得可见 */
+const HOST_ONLY = ['process', 'Buffer', 'require', '__dirname', 'console', 'window'];
+
+describe('@aalis/core 的源码只用 ES 标准库与登记的宿主全局', () => {
+  // 不加载 @types/node，lib 只留 ES 标准库：process、Buffer 这类宿主专有的全局因此报「找不到名称」并给出位置。
+  // core 引的仓内包按源码一同编译，它们自己缺的名字不算在 core 头上，只看落在 core 源码里的错误
+  const probeConfig = { compilerOptions: { types: [], lib: ['ES2022'] }, include: [join(PKG, 'src')] };
+  const inCore = (errs: string[]) => errs.filter(e => e.startsWith('packages/core/src/'));
+  const missingNames = (errs: string[]) => errs.map(e => /Cannot find name '(\w+)'/.exec(e)?.[1] ?? e).sort();
+
+  it('不加载 Node 与 DOM 类型编译 core 的源码，落在 core 里的错误为零', () => {
+    const errs = runTscProbe(`${HOST_GLOBALS}${HOST_ONLY.map(name => `void ${name};\n`).join('')}`, probeConfig);
+    expect(inCore(errs)).toEqual([]);
+    const probe = missingNames(errs.filter(e => e.includes('.aalis-type-probe-')));
+    expect(probe, '探针只应在自检名单上报错，编译配置不得漏进 Node 或 DOM 类型').toEqual([...HOST_ONLY].sort());
+  });
+
+  it('去掉白名单时 core 缺的恰好是白名单登记的名字', () => {
+    // 证明 core 的源码确实在编译范围内（否则上一条无论如何都通过），且白名单没有 core 用不到的多余项
+    const registered = [...HOST_GLOBALS.matchAll(/function (\w+)/g)].map(m => m[1]);
+    expect([...new Set(missingNames(inCore(runTscProbe('', probeConfig))))]).toEqual(registered.sort());
   });
 });

@@ -6,17 +6,26 @@ import { envPrefix, hostPaths } from '@aalis/api-host-paths';
 import { hostRestart } from '@aalis/api-host-restart';
 import { hostShutdown } from '@aalis/api-host-shutdown';
 import { pluginSource } from '@aalis/api-plugin-source';
-import { App, type PluginStatusEntry, provide, type ServiceInfo, services } from '@aalis/core';
+import {
+  App,
+  alignConfigFile,
+  type ConfigSyncOptions,
+  createConfigStore,
+  createPluginDiscovery,
+  installConfigHotReload,
+  installHostConfig,
+  type PluginLoader,
+  type PluginStatusEntry,
+  provide,
+  reportSlowPlugins,
+  type ServiceInfo,
+  services,
+  stopWithin,
+  withPluginConfigSync,
+} from '@aalis/core';
 import { CORE_CONFIG_SCHEMA, defaultsFrom, readFieldValue, type SchemaField } from '@aalis/schema-config';
 import { isTextError, resolveText } from '@aalis/schema-i18n';
 import { DefaultLogger, type LogLevel } from '@aalis/schema-log';
-import { createConfigStore, installHostConfig } from './config-store.js';
-import {
-  alignConfigFile,
-  type ConfigSyncOptions,
-  installConfigHotReload,
-  withPluginConfigSync,
-} from './config-sync.js';
 import { installConsoleSink } from './console-sink.js';
 import {
   derivePaths,
@@ -33,7 +42,6 @@ import { acquireInstanceLock } from './instance-lock.js';
 import { logHub } from './log-hub.js';
 import { createNodeModulesPluginLoader } from './node-modules-loader.js';
 import { attachPluginDirectory, withPluginDirectories } from './plugin-directories.js';
-import { createPluginDiscovery, type PluginLoader } from './plugin-discovery.js';
 import {
   createFsSecretsProvider,
   createFsYamlConfigProvider,
@@ -43,8 +51,6 @@ import {
   READY_MESSAGE,
   SERVICE_RESTART_EXIT_CODE,
 } from './providers.js';
-import { reportSlowPlugins } from './slow-plugins.js';
-import { stopWithin } from './stop.js';
 
 // ============================================================
 // start —— Node 宿主一行启动（独立部署与 monorepo 自托管共用）
@@ -388,7 +394,7 @@ export async function start(opts: StartOptions): Promise<App> {
   installHostConfig(app, store, opts.configSync);
   // 安装集之外的插件目录经 plugin-source 的 addDirectory 接在宿主的加载器之后
   const loader = withPluginDirectories(opts.pluginLoader ?? createNodeModulesPluginLoader(paths.app), paths.app);
-  // 默认值从 configSchema 派生（唯一声明来源），发现驱动每批定下要登记的定义后、登记前深合并进文档；登记时原样交给 core
+  // 默认值从 configSchema 派生（唯一声明来源），发现驱动每批定下要登记的定义后、登记前深合并进文档；登记时原样交给 App
   const discovery = createPluginDiscovery(app, loader, store, withPluginConfigSync(app, store, opts.configSync));
   host.provide.use(
     pluginSource,

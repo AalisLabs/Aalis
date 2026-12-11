@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App, definePlugin, defineService, type Logger, lifecycle, provide } from '../../packages/core/src/index.js';
-import { reportSlowPlugins } from '../../packages/runtime/src/slow-plugins.js';
+import { reportSlowPlugins } from '../../packages/core/src/slow-plugins.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask } from '../helpers/plugins-settled.js';
 

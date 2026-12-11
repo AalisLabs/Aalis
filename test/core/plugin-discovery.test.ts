@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ConfigDocument } from '../../packages/api-host-config/src/index.js';
+import { createConfigStore } from '../../packages/core/src/config-store.js';
+import { withPluginConfigSync } from '../../packages/core/src/config-sync.js';
 import {
   App,
   config,
@@ -10,14 +12,12 @@ import {
   type PluginDefinition,
   provide,
 } from '../../packages/core/src/index.js';
-import { createConfigStore } from '../../packages/runtime/src/config-store.js';
-import { withPluginConfigSync } from '../../packages/runtime/src/config-sync.js';
 import {
   createPluginDiscovery,
   type PluginDescriptor,
   type PluginLoader,
-} from '../../packages/runtime/src/plugin-discovery.js';
-import { t as runtimeText } from '../../packages/runtime/src/texts.js';
+} from '../../packages/core/src/plugin-discovery.js';
+import { t as coreText } from '../../packages/core/src/texts.js';
 import { resolveText, TextError, type TextRef } from '../../packages/schema-i18n/src/index.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -1017,7 +1017,7 @@ describe('没加载上的原因', () => {
       scripted({
         'zz-throws': { throws: new Error('Cannot find module ./missing.js') },
         'zz-throws-text': { throws: '不是 Error 的东西' },
-        'zz-throws-localized': { throws: new TextError(runtimeText('unsafePluginId', { id: 'zz-x' })) },
+        'zz-throws-localized': { throws: new TextError(coreText('unsafePluginId', { id: 'zz-x' })) },
         'zz-no-default': null,
         'zz-misnamed': fine('zz-other'),
         // 手写定义：configSchema 读不了，备登记项时出错

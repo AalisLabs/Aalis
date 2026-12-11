@@ -365,7 +365,7 @@ describe('激活归因与级联', () => {
   });
 });
 
-// 配置与配置热重载编排（watch → diff → reload）不在内核，测试在 test/core/ 与 test/runtime/config-sync.test.ts。
+// 配置与配置热重载编排（watch → diff → reload）不在内核，测试在 test/core/。
 
 describe('停机等根激活的清理（规则 16）', () => {
   const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));

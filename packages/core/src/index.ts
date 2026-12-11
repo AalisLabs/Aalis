@@ -1,10 +1,39 @@
 // ============================================================
 // index.ts — @aalis/core 包根导出
 //
-// 通用运行层：把内核（@aalis/kernel）的导出原样带出，加上 App、给插件的 `config` 与 `logger`、日志器的接口。
-// 插件与宿主都从这里引入。
+// 通用运行层：把内核（@aalis/kernel）的导出原样带出，加上 App、给插件的 `config` 与 `logger`、日志器的接口，
+// 以及不依赖平台的宿主件：配置文档与 host-config 服务、配置同步与热重载、插件发现、点出慢插件、带上限的停机。
+// 插件与宿主都从这里引入；Node 专有的宿主件在 @aalis/runtime。
 // ============================================================
 
 export * from '@aalis/kernel';
 export type { Logger } from '@aalis/schema-log';
 export { App, type AppOptions, config, logger } from './app.js';
+export { type ConfigNotes, describeConfig, type KeyNote } from './config-notes.js';
+export {
+  type ConfigProvider,
+  type ConfigStore,
+  createConfigStore,
+  describeNonMapping,
+  installHostConfig,
+  type SecretProvider,
+  type SecretStoreInit,
+} from './config-store.js';
+export {
+  alignConfigFile,
+  type ConfigSyncOptions,
+  handleConfigChanged,
+  installConfigHotReload,
+  syncPluginDefaults,
+  withPluginConfigSync,
+} from './config-sync.js';
+export {
+  createPluginDiscovery,
+  moduleDefinitionOf,
+  type PluginDescriptor,
+  type PluginDiscovery,
+  type PluginDiscoveryOptions,
+  type PluginLoader,
+} from './plugin-discovery.js';
+export { reportSlowPlugins } from './slow-plugins.js';
+export { stopWithin } from './stop.js';

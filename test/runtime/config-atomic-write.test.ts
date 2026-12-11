@@ -11,7 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ConfigProvider } from '../../packages/runtime/src/config-store.js';
+import type { ConfigProvider } from '../../packages/core/src/config-store.js';
 import { createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
 import { NO_NOTES } from '../fixtures/app.js';
 import { silentLogger } from '../helpers/silent-logger.js';

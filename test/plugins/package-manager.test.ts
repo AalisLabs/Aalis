@@ -16,6 +16,7 @@ import {
   provide,
   services,
 } from '../../packages/core/src/index.js';
+import { createPluginDiscovery } from '../../packages/core/src/plugin-discovery.js';
 import packageManagerPlugin, {
   buildUpdateSpecs,
   createPackageManager,
@@ -30,7 +31,6 @@ import packageManagerPlugin, {
   validatePackageSpec,
 } from '../../packages/plugin-package-manager/src/index.js';
 import { createNodeModulesPluginLoader } from '../../packages/runtime/src/node-modules-loader.js';
-import { createPluginDiscovery } from '../../packages/runtime/src/plugin-discovery.js';
 import { isTextRef, resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';

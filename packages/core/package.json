@@ -31,8 +31,11 @@
     "dev": "tsc --watch"
   },
   "dependencies": {
+    "@aalis/api-host-config": "workspace:>=0.5.0 <1.0.0",
+    "@aalis/api-plugin-source": "workspace:>=0.3.0 <1.0.0",
     "@aalis/kernel": "workspace:>=0.23.3 <1.0.0",
     "@aalis/schema-config": "workspace:>=0.17.1 <1.0.0",
+    "@aalis/schema-i18n": "workspace:>=0.1.2 <1.0.0",
     "@aalis/schema-log": "workspace:>=0.2.0 <1.0.0"
   },
   "devDependencies": {

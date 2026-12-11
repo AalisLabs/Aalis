@@ -1,3 +1,4 @@
+import type { ConfigNotes, KeyNote } from '@aalis/core';
 import {
   type CST,
   Document,
@@ -27,30 +28,6 @@ import {
 // （这时每个键都在文件里，不再有要插的键），取回的行尾注释就是第一遍写上去的那些（整行注释不取回），所以两遍相同。
 // 两条都由用例的随机比对守着。
 // ============================================================
-
-/** 一个键的说明 */
-export interface KeyNote {
-  key: string;
-  /** 键上方的整行注释：已渲染成一种语言，每项一行、不含换行、不带 `#` */
-  lines: readonly string[];
-  /** 文档里没有这个键时写成注释掉的键：说明之后再加一行 `# <键>:`，去掉 `#` 填上值即生效 */
-  commentWhenAbsent?: boolean;
-  /**
-   * 值这个映射是分段的（各插件的段）：段与段之间空一行；空的一段有注释掉的子键要写时，写成空值、子键缩进写在它下面，
-   * 去掉 `#` 就成了映射。读入时空值与空映射同义的映射才能标
-   */
-  sections?: boolean;
-  /** 值是映射时里面各键的说明；先后就是文档里新出现的键参照的次序 */
-  children?: readonly KeyNote[];
-}
-
-/** 整份文件的说明 */
-export interface ConfigNotes {
-  /** 文件开头的整行注释，写法同 {@link KeyNote.lines} */
-  header: readonly string[];
-  /** 顶层各键的说明 */
-  keys: readonly KeyNote[];
-}
 
 /**
  * 上一份文本里归用户的东西。路径从根起，一段是 `/` 加映射的键（JSON 写法），或 `/` 加序列元素的值（键排过序的 JSON）

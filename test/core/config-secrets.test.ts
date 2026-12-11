@@ -6,6 +6,8 @@ import {
   hostConfig,
   isConfigSaveRefused,
 } from '../../packages/api-host-config/src/index.js';
+import { createConfigStore } from '../../packages/core/src/config-store.js';
+import { installConfigHotReload, withPluginConfigSync } from '../../packages/core/src/config-sync.js';
 import {
   type App,
   config,
@@ -14,9 +16,7 @@ import {
   lifecycle,
   type PluginDefinition,
 } from '../../packages/core/src/index.js';
-import { createConfigStore } from '../../packages/runtime/src/config-store.js';
-import { installConfigHotReload, withPluginConfigSync } from '../../packages/runtime/src/config-sync.js';
-import { createPluginDiscovery, type PluginLoader } from '../../packages/runtime/src/plugin-discovery.js';
+import { createPluginDiscovery, type PluginLoader } from '../../packages/core/src/plugin-discovery.js';
 import { type ConfigSchema, parseConfig } from '../../packages/schema-config/src/index.js';
 import { summarizeError } from '../../packages/schema-log/src/index.js';
 import { hostedApp, NO_NOTES, registerFromDoc } from '../fixtures/app.js';
@@ -25,7 +25,7 @@ import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 import { within } from '../helpers/settling.js';
 
 // ════════════════════════════════════════════════════════════
-// @aalis/runtime — 密钥存储与配置文档
+// @aalis/core — 密钥存储与配置文档
 //
 // 文档里密钥字段只放引用，值在密钥存储（secrets.yaml）。插件拿到的 host-config：applyPluginConfig 一步完成
 // 拆密钥、运行态、文档与落盘（先密钥后文档）；setPluginConfig 不收密钥字段上的明文。登记与热重载解析引用；

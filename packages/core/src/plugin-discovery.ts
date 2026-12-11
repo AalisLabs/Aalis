@@ -1,7 +1,9 @@
 import { declaredProvidesOf, type PluginSourceService } from '@aalis/api-plugin-source';
-import { type App, type Logger, lifecycle, type PluginDefinition } from '@aalis/core';
+import { lifecycle, type PluginDefinition } from '@aalis/kernel';
 import { isUnsafeConfigKey, parseInstanceId } from '@aalis/schema-config';
 import { type TextRef, textOf } from '@aalis/schema-i18n';
+import type { Logger } from '@aalis/schema-log';
+import type { App } from './app.js';
 import type { ConfigStore } from './config-store.js';
 import { describeDangling } from './secrets.js';
 import { t } from './texts.js';
@@ -9,10 +11,10 @@ import { t } from './texts.js';
 // ============================================================
 // plugin-discovery —— 插件发现与自动加载（宿主层）
 //
-// core 只接收定义好的插件（app.plugins.register）。「插件从哪里来」由加载器回答，
-// 「发现到的怎么交给 core」在这里：先把本轮发现的定义全部导入，再连同配置文档里各实例的配置与
+// App 只接收定义好的插件（app.plugins.register）。「插件从哪里来」由加载器回答，
+// 「发现到的怎么交给 App」在这里：先把本轮发现的定义全部导入，再连同配置文档里各实例的配置与
 // 禁用标记在同一个同步段里逐个登记：它们各自起、同时初始化。
-// 本模块自身不碰 node:*，但 runtime 包入口会引入 node 模块；非 Node 宿主要自备这层驱动。
+// 本模块不依赖平台：到哪里找、怎么导入由宿主交来的加载器（PluginLoader）回答，Node 宿主的加载器在 @aalis/runtime。
 // ============================================================
 
 /**
@@ -51,7 +53,7 @@ export interface PluginLoader {
 
 export interface PluginDiscoveryOptions {
   /**
-   * 每一批（冷启动一批、每次热扫描一批）定下要登记的定义后、交给 core 之前调用一次（宿主的配置同步政策 withPluginConfigSync
+   * 每一批（冷启动一批、每次热扫描一批）定下要登记的定义后、交给 App 之前调用一次（宿主的配置同步政策 withPluginConfigSync
    * 挂在这里），返回其中准备好的；没准备好的由它记下，不登记。被拒载、去重或已登记而跳过的不经过它
    */
   prepare(definitions: PluginDefinition[]): PluginDefinition[];
@@ -72,7 +74,7 @@ export interface PluginDiscovery extends PluginSourceService {
   reload(name: string): Promise<boolean>;
 }
 
-/** 交给 core 的一条登记：各字段即 `app.plugins.register` 的参数 */
+/** 交给 App 的一条登记：各字段即 `app.plugins.register` 的参数 */
 interface Registration {
   definition: PluginDefinition;
   instanceId: string;
@@ -113,7 +115,7 @@ export function definitionOf(
 }
 
 /**
- * @param doc 配置文档：登记时按实例 id 取配置（解析密钥引用后交给 core）与禁用标记，并从中枚举 `name:suffix` 实例。
+ * @param doc 配置文档：登记时按实例 id 取配置（解析密钥引用后交给 App）与禁用标记，并从中枚举 `name:suffix` 实例。
  *   默认值回填与密钥拆出由 `options.prepare`（宿主的配置同步政策）先写进文档。
  */
 export function createPluginDiscovery(
@@ -143,7 +145,7 @@ export function createPluginDiscovery(
     );
 
   /**
-   * 经本驱动交给 core 的定义，与它所在包的包清单声明要提供的服务（登记时从加载器交来的包清单取定）。插件来源据此回答注册表里
+   * 经本驱动交给 App 的定义，与它所在包的包清单声明要提供的服务（登记时从加载器交来的包清单取定）。插件来源据此回答注册表里
    * 以某个名字登记的是不是经它登记的、那个包声明要提供什么：跟着注册表走，回答不读盘；卸掉的不再答，重扫登记的新定义带着新包清单
    */
   const ours = new WeakMap<PluginDefinition, string[]>();
@@ -230,7 +232,7 @@ export function createPluginDiscovery(
 
   /**
    * 备好一批导入出来的定义的登记项，与登记在同一个同步段里调：导入之后来源撤掉了的在这里丢掉，之后到登记没有间隙。
-   * 单个失败（如定义的 configSchema 读不了）只记该条。跳过、拒载与丢掉都在 prepare 之前：留给 core 去拒收为时已晚，
+   * 单个失败（如定义的 configSchema 读不了）只记该条。跳过、拒载与丢掉都在 prepare 之前：留给 App 去拒收为时已晚，
    * 它们的 schema 已同步进同名的配置段。prepare 整批调用一次
    */
   function registrations(imported: Map<PluginDefinition, PluginDescriptor>): Registration[] {
@@ -300,7 +302,7 @@ export function createPluginDiscovery(
       const loaded = registrations(await importAll(await loader.discover(loaderLog), true));
       const known = new Map(loaded.map(item => [item.definition.name, item.definition]));
       const results = await register([...loaded, ...configuredInstances(known)]);
-      // core 拒收的（定义校验不过、已在停机等）不算热加载，不报进名单
+      // App 拒收的（定义校验不过、已在停机等）不算热加载，不报进名单
       const names = loaded.filter((_, i) => results[i]).map(item => item.definition.name);
       for (const name of names) log.info(`热加载插件: ${name}`);
       return names;

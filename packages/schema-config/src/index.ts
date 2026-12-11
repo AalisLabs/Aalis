@@ -12,7 +12,7 @@
 // 消费方：
 // - 插件：用 defineConfig 声明 schema、放进 `definePlugin({ configSchema })`，apply 里用 parseConfig 读配置
 // - 渲染宿主（webui-server/client 等）：读取并渲染表单
-// - 宿主政策（@aalis/runtime 的 config-sync）：按 schema 裁剪未知字段、校验告警
+// - 宿主政策（@aalis/core 的 config-sync）：按 schema 裁剪未知字段、校验告警
 //
 // 给人看的文字（表单的 label 与说明、校验原因、配置错误）是 @aalis/schema-i18n 的文字对象，由出口按读者语言渲染。
 // 运行时只依赖同样零依赖的 @aalis/schema-i18n；对 @aalis/kernel 仅有 type-only 锚点 import（编译后擦除）。
@@ -1155,6 +1155,11 @@ function isPlainConfigObject(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
+/** 原型就是 Array.prototype 的数组；数组子类按类实例对待 */
+function isPlainArray(value: unknown): value is unknown[] {
+  return Array.isArray(value) && Object.getPrototypeOf(value) === Array.prototype;
+}
+
 /** 自有可枚举键逐个拷进新的纯对象，危险键跳过 */
 function cloneEntries(obj: object, path: Set<object>): Record<string, unknown> {
   return Object.fromEntries(
@@ -1169,13 +1174,11 @@ function cloneEntries(obj: object, path: Set<object>): Record<string, unknown> {
  * 子类）按引用透传。抛错时整次拷贝作废，path 不必复原
  */
 function cloneConfigValue(value: unknown, path: Set<object> = new Set()): unknown {
-  // 原型就是 Array.prototype 的数组才逐项拷；数组子类按类实例透传
-  const array = Array.isArray(value) && Object.getPrototypeOf(value) === Array.prototype;
-  if (!array && !isPlainConfigObject(value)) return value;
+  if (!isPlainArray(value) && !isPlainConfigObject(value)) return value;
   if (path.has(value)) throw new Error('The config contains a circular reference');
   path.add(value);
   // 数组按下标逐项拷进新数组：map 会经数组自己带的 constructor（species）造出别的类的实例
-  const out = array
+  const out = isPlainArray(value)
     ? Array.from({ length: value.length }, (_, i) => cloneConfigValue(value[i], path))
     : cloneEntries(value, path);
   path.delete(value);
@@ -1193,6 +1196,27 @@ export function ownConfigObject(value: unknown): Record<string, unknown> {
     throw new Error('A config must be a plain object: not null, an array, a primitive or a class instance');
   }
   return cloneConfigObject(value);
+}
+
+/**
+ * 两个配置值是否相同，与上面的拷贝同一口径：纯对象与普通数组逐层比（键的次序不论；值是 undefined 的键与没有这个键不同；
+ * 数组的空位按 undefined），其余的值（原始值、类实例）按 Object.is：NaN 与自己相同，+0 与 -0 不同。入参不成环：收下配置时的
+ * 拷贝已把成环的拒掉。
+ * 在纯对象、普通数组与原始值组成的值上，结果与 Node 的 util.isDeepStrictEqual 相同。类实例上它按内容比，这里只认同一个：
+ * 拷贝把类实例原样带过去，没动过的仍是同一个；重新造出来的（重新解析文件、深复制）一律算不同，只会多报改动，不会漏报
+ */
+export function sameConfigValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (isPlainArray(a) && isPlainArray(b)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) if (!sameConfigValue(a[i], b[i])) return false;
+    return true;
+  }
+  if (!isPlainConfigObject(a) || !isPlainConfigObject(b)) return false;
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && sameConfigValue(a[key], b[key]))
+  );
 }
 
 // PluginMeta.configSchema 由本包经 declaration merging 挂上。

@@ -2,15 +2,15 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ConfigDocument } from '../../packages/api-host-config/src/index.js';
-import { App, type Logger, type PluginDefinition } from '../../packages/core/src/index.js';
+import type { ConfigNotes } from '../../packages/core/src/config-notes.js';
 import {
   type ConfigProvider,
   type ConfigStore,
   createConfigStore,
   installHostConfig,
   type SecretStoreInit,
-} from '../../packages/runtime/src/config-store.js';
-import type { ConfigNotes } from '../../packages/runtime/src/config-text.js';
+} from '../../packages/core/src/config-store.js';
+import { App, type Logger, type PluginDefinition } from '../../packages/core/src/index.js';
 import { createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
 import { DefaultLogger, type LogHub, type LogLevel } from '../../packages/schema-log/src/index.js';
 import { silentLogger } from '../helpers/silent-logger.js';
@@ -63,7 +63,7 @@ export function hostedApp(
   return { app, store };
 }
 
-/** 按文档登记：配置（解析密钥引用后）与禁用标记取自文档，与 runtime 发现驱动的登记口径相同 */
+/** 按文档登记：配置（解析密钥引用后）与禁用标记取自文档，与发现驱动的登记口径相同 */
 export function registerFromDoc(
   app: App,
   store: ConfigStore,

@@ -4,8 +4,8 @@
 // 符号链接），各走一遍「导入、改盘上的文件、重新导入」，把每一步读到的内容以一行 JSON 写到 stdout。
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { PluginLoader } from '../../packages/core/src/plugin-discovery.js';
 import { createNodeModulesPluginLoader } from '../../packages/runtime/src/node-modules-loader.js';
-import type { PluginLoader } from '../../packages/runtime/src/plugin-discovery.js';
 import { createFsPluginLoader } from '../../packages/runtime/src/providers.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 

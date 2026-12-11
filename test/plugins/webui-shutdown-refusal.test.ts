@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { type ConfigDocument, hostConfig } from '../../packages/api-host-config/src/index.js';
 import { hostRestart } from '../../packages/api-host-restart/src/index.js';
+import type { ConfigProvider } from '../../packages/core/src/config-store.js';
 import {
   type App,
   definePlugin,
@@ -10,7 +11,6 @@ import {
   pluginsService,
 } from '../../packages/core/src/index.js';
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
-import type { ConfigProvider } from '../../packages/runtime/src/config-store.js';
 import { hostedApp } from '../fixtures/app.js';
 import { ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';

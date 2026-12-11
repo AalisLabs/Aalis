@@ -2,7 +2,7 @@
 // secrets —— 配置文档与运行态之间的密钥换算（纯函数，不碰文件）
 //
 // schema 里 `secret: true` 的字段在文档里是引用 `{ $secret: '<键>' }`，值在宿主的密钥存储（数据目录的 secrets.yaml）；
-// 交给 core（也就是插件）之前解析回原值。字段的位置只认 schema-config 的 mapSecretFields。
+// 交给 App（也就是插件）之前解析回原值。字段的位置只认 schema-config 的 mapSecretFields。
 // ============================================================
 
 import { type ConfigSchema, isSecretRef, mapSecretFields } from '@aalis/schema-config';

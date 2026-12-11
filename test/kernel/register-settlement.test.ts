@@ -4,7 +4,7 @@ import { reportTo } from '../helpers/report-to.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // register 的 resolve 语义：登记完成，再等这条登记自己这一次激活落定，不等别的插件的初始化。
-// 宿主冷启动「等到没有正在初始化的插件才返回」与热扫描「别的插件不等」的用例在 test/runtime/plugin-discovery.test.ts。
+// 宿主冷启动「等到没有正在初始化的插件才返回」与热扫描「别的插件不等」的用例在 test/core/plugin-discovery.test.ts。
 
 function gatedModule(
   name: string,
