@@ -4,7 +4,7 @@
 
 **源码**: `packages/core/src/index.ts` 把内核的包根 `packages/kernel/src/index.ts` 原样带出（内核值导出的固定清单见 `test/kernel/purity.test.ts`），另加 `App` 与宿主件；内核的类型按分层散在 `packages/kernel/src` 的 `types/`、`primitives/`、`composition/`、`infrastructure/`、`orchestration/`。
 
-一律从包根 `@aalis/core` 导入。`package.json` 的 `exports` 只开放包根与 `@aalis/core/package.json`（读版本号用），`@aalis/core/dist/…` 等深路径报 `ERR_PACKAGE_PATH_NOT_EXPORTED`；`@aalis/kernel` 的 `exports` 同形，由 `test/kernel/package-exports.test.ts` 核对。
+一律从包根 `@aalis/core` 导入。`package.json` 的 `exports` 只开放包根与 `@aalis/core/package.json`（读版本号用），`@aalis/core/dist/…` 等深路径报 `ERR_PACKAGE_PATH_NOT_EXPORTED`（清单由 `test/architecture/core-layer.test.ts` 核对）；`@aalis/kernel` 的 `exports` 同形，由 `test/kernel/package-exports.test.ts` 连同 Node 实测核对。
 
 领域接口请到对应契约包查阅，文档入口：[api 包](../api/README.md) 与 [服务](../services/README.md)。
 

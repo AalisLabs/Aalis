@@ -43,6 +43,16 @@ describe('@aalis/core 不依赖平台、不带第三方依赖', () => {
     expect(names.filter(name => !name.startsWith('@aalis/'))).toEqual([]);
   });
 
+  it('exports 只有包根与 package.json 两项，与内核的同形：深路径不开放', () => {
+    const pkg = JSON.parse(readFileSync(join(PKG, 'package.json'), 'utf-8')) as { exports?: Record<string, object> };
+    expect(pkg.exports).toEqual({
+      '.': { types: './dist/index.d.ts', default: './dist/index.js' },
+      './package.json': './package.json',
+    });
+    // types 须排在 default 前：条件按书写顺序匹配，default 在前时 TypeScript 走不到 types
+    expect(Object.keys(pkg.exports?.['.'] ?? {})).toEqual(['types', 'default']);
+  });
+
   it('源码只引相对路径与仓内的包', () => {
     const files = sources(join(PKG, 'src'));
     expect(files.length).toBeGreaterThan(0);
