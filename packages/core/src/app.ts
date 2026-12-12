@@ -111,8 +111,8 @@ export class App {
       for (const instanceId of configs.keys()) if (!manage.getPlugin(instanceId)) configs.delete(instanceId);
     });
 
-    // 写表都排在内核受理之后、同一个同步段里：内核受理登记或重载之后，新的一次激活最早在下一个微任务才装配（内核的
-    // 评估排在微任务里），那时来取的已是这里写下的一份。被拒的不写：表里只有内核收下的
+    // 写表都排在内核受理之后、返回给调用方之前：内核不在发起方的栈上起激活（契约规则 15），新的一次激活装配时来取的
+    // 已是这里写下的一份。被拒的不写：表里只有内核收下的
     this.plugins = {
       ...manage,
       register: (definition, given, instanceId, options) => {

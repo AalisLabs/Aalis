@@ -902,3 +902,72 @@ describe('插件各自启动', () => {
     expect(seen[0]).toBe('x:active other:active');
   });
 });
+
+describe('管理动作不在发起方的栈上起激活（规则 15）', () => {
+  /** 数自己初始化了几次的插件；`fail` 时第一次初始化抛错 */
+  const counting = (name: string, runs: { n: number }, fail = false) =>
+    definePlugin({
+      name,
+      apply() {
+        runs.n += 1;
+        if (fail && runs.n === 1) throw new Error('第一次初始化失败');
+      },
+    });
+
+  it('register 返回时，这一次的 apply 还没开始', async () => {
+    const app = world();
+    const runs = { n: 0 };
+    const registering = app.plugins.register(counting('p', runs));
+    expect(runs.n).toBe(0);
+    await registering;
+    expect(runs.n).toBe(1);
+  });
+
+  it('enable 返回时，这一次的 apply 还没开始', async () => {
+    const app = world();
+    const runs = { n: 0 };
+    await app.plugins.register(counting('p', runs), undefined, { disabled: true });
+    const enabling = app.plugins.enable('p');
+    expect(runs.n).toBe(0);
+    await enabling;
+    expect(runs.n).toBe(1);
+  });
+
+  it('reload 一个记着失败、回滚已关完的插件（新的一次这一刻就该起）：返回时它的 apply 还没开始', async () => {
+    const app = world();
+    const runs = { n: 0 };
+    await app.plugins.register(counting('p', runs, true));
+    await turn();
+    expect(state(app, 'p')).toBe('error');
+    const reloading = app.plugins.reload('p');
+    expect(runs.n).toBe(1);
+    await reloading;
+    expect(runs.n).toBe(2);
+  });
+
+  it('在别的插件 apply 的同步段里登记：返回时新登记的 apply 还没开始，同一次评估接着判到它才起', async () => {
+    const app = world();
+    let inner = 0;
+    let atReturn: number | undefined;
+    await app.plugins.register(
+      definePlugin({
+        name: 'outer',
+        uses: { plugins: pluginsService },
+        apply({ plugins }) {
+          void plugins.use.register(
+            definePlugin({
+              name: 'inner',
+              apply() {
+                inner += 1;
+              },
+            }),
+          );
+          atReturn = inner;
+        },
+      }),
+    );
+    expect(atReturn).toBe(0);
+    await pluginsSettled(app);
+    expect(inner).toBe(1);
+  });
+});
