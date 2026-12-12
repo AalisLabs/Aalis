@@ -296,6 +296,64 @@ describe('onebot 连上之后补存档', () => {
     await until(() => t.changed.includes(OTHER_GROUP));
     expect((await t.backfilled(OTHER_GROUP)).map(([id]) => id)).toEqual(['202']);
   });
+
+  it('补存档没在跑时同账号下线再上线：离线期间的消息按上线的边沿补进来，补一次', async () => {
+    const history = [raw(101, 1, '30001', '已存', 20001)];
+    const t = await boot({ rooms: [GROUP], histories: { 'group:20001': history }, anchors: { [GROUP]: [['101', 1]] } });
+    await until(() => t.requests.length === 1);
+    const heartbeat = (online: boolean) =>
+      t.sendEvent({
+        post_type: 'meta_event',
+        meta_event_type: 'heartbeat',
+        self_id: Number(SELF),
+        status: { online, good: online },
+      });
+    heartbeat(true);
+    await new Promise(r => setTimeout(r, 20));
+    expect(t.requests).toHaveLength(1);
+    heartbeat(false);
+    history.push(raw(102, 2, '30001', '离线时发的', 20001));
+    heartbeat(true);
+    await until(() => t.changed.includes(GROUP));
+    expect((await t.backfilled(GROUP)).map(([id]) => id)).toEqual(['102']);
+    heartbeat(true);
+    await new Promise(r => setTimeout(r, 20));
+    expect(t.requests).toHaveLength(2);
+  });
+
+  it('补存档在跑时同账号下线再上线：重补等在跑的那遍落定再开始，同一条不补两遍', async () => {
+    const history = [raw(101, 1, '30001', '已存', 20001), raw(102, 2, '30001', '漏了', 20001)];
+    let late: ((body: Raw) => void) | undefined;
+    const t = await boot({
+      rooms: [GROUP],
+      histories: { 'group:20001': history },
+      anchors: { [GROUP]: [['101', 1]] },
+      // 第一个取历史的请求先不回，留到下线再上线之后
+      onHistory: ({ nth, reply }) => {
+        if (nth !== 1) return undefined;
+        late = reply;
+        return false;
+      },
+    });
+    await until(() => late !== undefined);
+    const heartbeat = (online: boolean) =>
+      t.sendEvent({
+        post_type: 'meta_event',
+        meta_event_type: 'heartbeat',
+        self_id: Number(SELF),
+        status: { online, good: online },
+      });
+    heartbeat(false);
+    heartbeat(true);
+    // 别的群的一条消息排在两次心跳后面：它交给网关了，上线的边沿就已处理过，再回那一页
+    t.sendEvent(raw(901, 9, '30009', '别处的', 20009));
+    await until(() => t.inbound.length === 1);
+    late?.({ status: 'ok', retcode: 0, data: { messages: history } });
+    await until(() => t.requests.length === 2);
+    await new Promise(r => setTimeout(r, 20));
+    expect((await t.backfilled(GROUP)).map(([id]) => id)).toEqual(['102']);
+  });
+
   it('连上时账号未登录取不到自己的昵称，同一条连接上心跳转为在线后补取；账号与昵称都有了不再取', async () => {
     const opts = { rooms: [], histories: {}, anchors: {}, loginFailure: true };
     const t = await boot(opts);
@@ -665,7 +723,7 @@ describe('onebot 连上之后补存档', () => {
     expect(t.requests).toEqual([]);
   });
 
-  it('读存档期间连接断了又连上：之前那条连接的补存档不往新连接上发', async () => {
+  it('读存档期间连接断了又连上：之前那条连接的补存档不往新连接上发，新连接上的等它落定再补', async () => {
     const gate = deferred();
     let reads = 0;
     const t = await boot({
@@ -686,11 +744,14 @@ describe('onebot 连上之后补存档', () => {
     t.drop();
     await until(() => t.lines.some(line => line.includes('OneBot 连接断开')));
     vi.advanceTimersByTime(5000);
-    await until(() => reads === 2);
+    await until(() => t.lines.filter(line => line.includes('OneBot 已连接')).length === 2);
     vi.useRealTimers();
+    await new Promise(r => setTimeout(r, 50));
+    expect(reads).toBe(1);
     gate.resolve();
     await until(() => t.changed.includes(GROUP));
     await new Promise(r => setTimeout(r, 50));
+    expect(reads).toBe(2);
     expect(t.requests).toHaveLength(1);
     expect((await t.backfilled(GROUP)).map(([id]) => id)).toEqual(['105']);
   });

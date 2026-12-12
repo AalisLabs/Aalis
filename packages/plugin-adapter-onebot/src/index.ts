@@ -304,10 +304,12 @@ interface ConnectionState {
    * 那条路交给网关，没进存档的（指令、还在准备交出的）也不补（见 backfillRoom）
    */
   received: Set<string>;
-  /** 实现端明确报当前账号未登录时暂停本连接补存档，直到同账号的入站消息证明已恢复。 */
+  /** 实现端明确报当前账号未登录（取历史回未登录，或同账号的心跳报离线）时暂停本连接补存档，直到同账号的入站消息或在线心跳证明已恢复 */
   backfillLoginPaused?: boolean;
   /** 同一连接已经看过 online=true，持续在线心跳不反复触发补存档。 */
   backfillOnlineSeen?: boolean;
+  /** 这条连接上最近起的一遍补存档（见 startBackfill）：再起的一遍等它落定才开始 */
+  backfilling?: Promise<void>;
 }
 
 /**
@@ -1907,7 +1909,8 @@ function runAdapter(caps: Caps): void {
 
   /**
    * 连上之后在后台补存档，不挡收发：这个账号在会话管理里的群与私聊逐个经 {@link backfillRoom} 补。账号不明、存档不在或不能补记
-   * （没有 backfillIncoming）时不补；连接断了、换了号、本插件停用时停下
+   * （没有 backfillIncoming）时不补；连接断了、换了号、本插件停用时停下。同一条连接一次只跑一遍：再起的一遍等上一遍落定才开始，
+   * 两遍不会各按自己读到的已存消息把同一段写两次
    */
   function startBackfill(state: ConnectionState): void {
     const { ws, selfId, protocol, accountEpoch } = state;
@@ -1915,7 +1918,9 @@ function runAdapter(caps: Caps): void {
     const write = archive?.backfillIncoming?.bind(archive);
     // 按换号的次数认：换走又换回同一个号也算换过，换走期间发出、回来之后才到的应答不写
     const going = () => state.ws === ws && state.accountEpoch === accountEpoch && !lifecycle.use.signal.aborted;
+    const previous = state.backfilling;
     const done: Promise<void> = (async () => {
+      await previous;
       if (!ws || !selfId || !protocol || !write) return;
       for (const session of rooms.listSessions({ parentId: null })) {
         const room = roomAddressOf(session);
@@ -1929,6 +1934,7 @@ function runAdapter(caps: Caps): void {
       .catch(err => logger.use.warn('OneBot 补存档出错，这条连接不再补:', err))
       .finally(() => backfills.delete(done));
     backfills.add(done);
+    state.backfilling = done;
   }
 
   /**
@@ -2854,7 +2860,12 @@ function runAdapter(caps: Caps): void {
       const status = raw.status as { online?: unknown; good?: unknown } | undefined;
       // 换号时已按新号重取、重补：这次心跳算它的在线边沿，下面不再重做
       if (status?.online === true && takeAccount(state, meta.selfId)) state.backfillOnlineSeen = status.good === true;
-      if (meta.selfId === state.selfId && status?.online === false) state.backfillOnlineSeen = false;
+      // 同账号报离线：离线期间的消息实现端上线后不推，补存档按未登录暂停，转为在线的边沿上补
+      if (meta.selfId === state.selfId && status?.online === false) {
+        state.backfillOnlineSeen = false;
+        if (!state.backfillLoginPaused) logger.use.info('OneBot 账号离线，暂停这条连接补存档，转为在线后再补');
+        state.backfillLoginPaused = true;
+      }
       if (
         meta.selfId === state.selfId &&
         status?.online === true &&
