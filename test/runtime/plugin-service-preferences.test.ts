@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type ConfigDocument, hostConfig } from '../../packages/api-host-config/src/index.js';
-import { type ConfigProvider, createConfigStore, installHostConfig } from '../../packages/core/src/config-store.js';
+import { type ConfigProvider, createConfigStore } from '../../packages/core/src/config-store.js';
 import { installConfigHotReload } from '../../packages/core/src/config-sync.js';
+import { installHostConfig } from '../../packages/core/src/host-config.js';
 import {
   App,
   type BoundOf,

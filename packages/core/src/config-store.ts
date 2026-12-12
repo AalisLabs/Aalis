@@ -1,5 +1,5 @@
 // ============================================================
-// config-store —— 宿主配置文档（内存态 + 危险键闸 + 落盘委托）、密钥存储与 host-config 服务
+// config-store —— 宿主配置文档（内存态 + 危险键闸 + 落盘委托）与密钥存储
 //
 // 运行态（实例配置、禁用态、服务偏好）在 App 与内核；本模块持「下次启动用什么」的文档：
 //   - 启动：宿主从文档取每个实例的配置（解析密钥引用后）与禁用标记交给 app.plugins.register，偏好（全局与本插件）经根绑定
@@ -7,17 +7,11 @@
 //   - 运行：改插件配置经 host-config 的 applyPluginConfig 一步完成；启停、偏好等管理动作只改运行态，
 //     要跨重启保留的调用方经 host-config 自己写文档并 save()。
 // 文档是文档形态：schema 里 `secret: true` 的字段只放引用 `{ $secret: '<键>' }`，值在密钥存储里（见 secrets.ts）。
-// 本模块不碰文件：持久化与外部变更监听由注入的 provider 完成。
+// 本模块不碰文件：持久化与外部变更监听由注入的 provider 完成。文档接到 App、作为 host-config 服务交给插件在 host-config.ts。
 // ============================================================
 
-import {
-  type ApplyPluginConfigResult,
-  type ConfigDocument,
-  type HostConfig,
-  hostConfig,
-  isConfigSaveRefused,
-} from '@aalis/api-host-config';
-import { type PreferenceScope, provide, type Services, services } from '@aalis/kernel';
+import { type ConfigDocument, type HostConfig, isConfigSaveRefused } from '@aalis/api-host-config';
+import type { PreferenceScope, Services } from '@aalis/kernel';
 import {
   CORE_CONFIG_SCHEMA,
   type ConfigSchema,
@@ -25,30 +19,34 @@ import {
   defaultsFrom,
   isSessionField,
   isUnsafeConfigKey,
-  sameConfigValue,
 } from '@aalis/schema-config';
 import { TextError } from '@aalis/schema-i18n';
-import type { App } from './app.js';
-import { type ConfigNotes, describeConfig } from './config-notes.js';
-import {
-  awaitsUnload,
-  type ConfigSyncOptions,
-  configToReload,
-  normalizePluginConfig,
-  warnTrimmed,
-} from './config-sync.js';
-import { definitionOf } from './plugin-discovery.js';
-import {
-  describeDangling,
-  plainSecretPaths,
-  type ResolvedSecrets,
-  referencedKeys,
-  resolveSecrets,
-  type SplitSecrets,
-  secretPlaces,
-  splitSecrets,
-} from './secrets.js';
+import { type ResolvedSecrets, referencedKeys, resolveSecrets, type SplitSecrets, splitSecrets } from './secrets.js';
 import { t } from './texts.js';
+
+/** 一个键的说明 */
+export interface KeyNote {
+  key: string;
+  /** 键上方的整行注释：已渲染成一种语言，每项一行、不含换行、不带 `#` */
+  lines: readonly string[];
+  /** 文档里没有这个键时写成注释掉的键：说明之后再加一行 `# <键>:`，去掉 `#` 填上值即生效 */
+  commentWhenAbsent?: boolean;
+  /**
+   * 值这个映射是分段的（各插件的段）：段与段之间空一行；空的一段有注释掉的子键要写时，写成空值、子键缩进写在它下面，
+   * 去掉 `#` 就成了映射。读入时空值与空映射同义的映射才能标
+   */
+  sections?: boolean;
+  /** 值是映射时里面各键的说明；先后就是文档里新出现的键参照的次序 */
+  children?: readonly KeyNote[];
+}
+
+/** 整份文件的说明 */
+export interface ConfigNotes {
+  /** 文件开头的整行注释，写法同 {@link KeyNote.lines} */
+  header: readonly string[];
+  /** 顶层各键的说明 */
+  keys: readonly KeyNote[];
+}
 
 /**
  * 配置提供者：负责持久化层。文档由宿主在构造前自己加载好传入，provider 不必提供 load()。
@@ -76,7 +74,7 @@ export interface SecretProvider {
  * 不检查形态（宿主自己的同步先拆后写）、不拦 plugins 整块替换、不通知订阅方（要通知另调 `changed`）；落盘、外部变更监听与密钥的换算只给宿主：
  * `persist(notes)` 是裸落盘，不记日志，先写密钥再写文档（连同这时各键的说明，见 config-notes.ts 的 describeConfig），兑现值
  * 表示文档是否交给了 provider 落盘（provider 不提供 save 时为 false），失败原样以拒绝传出。插件拿到的 `save()` 由
- * {@link installHostConfig} 包上说明、日志与「拒绝已处理」，
+ * host-config.ts 的 installHostConfig 包上说明、日志与「拒绝已处理」，
  * 两者名字不同，本对象因此不能被误当成 HostConfig 直接交出去。
  * `applyPluginConfig` 与 `danglingSecrets` 要各实例的定义，也在那里给。
  */
@@ -128,7 +126,7 @@ export interface ConfigStore extends Omit<HostConfig, 'save' | 'applyPluginConfi
  * 插件 id 不得当 `plugins` / 禁用名单的对象键——那三条会落到原型链。
  * 按 id 取放的入口共用这一抛错，文案给 WebUI 映射 400。
  */
-function assertSafePluginId(id: string): void {
+export function assertSafePluginId(id: string): void {
   if (isUnsafeConfigKey(id)) throw new TextError(t('unsafePluginId', { id }));
 }
 
@@ -142,7 +140,7 @@ export interface SecretStoreInit {
  * 入参写不穿，函数这类复制不了的值在这里就抛给写入方；再按配置拷贝规则滤掉落到原型链的键，外来对象（WebUI 请求体、
  * 工具参数）里 JSON 解出的 __proto__ 等不进文档，也不进交给 App 的配置
  */
-function intoDocument<T>(value: T): T {
+export function intoDocument<T>(value: T): T {
   return cloneConfigObject({ value: structuredClone(value) }).value as T;
 }
 
@@ -376,192 +374,6 @@ export function createConfigStore(
 }
 
 /**
- * 文档里引用了 `keys` 中任一键的已登记实例，按解析后的新值重载（解析结果与运行态相同的不动）。
- * 改了被共用的密钥之后，共用它的实例跟着换上新值。只发出重载，不等它们做完
- */
-function reloadSecretSharers(app: App, store: ConfigStore, keys: ReadonlySet<string>, except?: string): void {
-  if (keys.size === 0) return;
-  for (const status of app.plugins.getStatus()) {
-    if (status.instanceId === except) continue;
-    const refs = referencedKeys(store.getPluginConfig(status.instanceId));
-    if (![...keys].some(key => refs.has(key))) continue;
-    const next = configToReload(app, store, status.instanceId, '共用的密钥已更改');
-    if (next) app.plugins.reload(status.instanceId, { config: next });
-  }
-}
-
-/**
- * 把文档接到 App：以 host-config 服务独占登记在根激活上，应用文档里的服务偏好。
- * 须在注册任何插件之前调用，偏好才先于全部提供者生效。
- * `opts` 传交给配置同步（withPluginConfigSync / installConfigHotReload）的同一份：applyPluginConfig 按它的政策补默认、裁剪。
- */
-export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyncOptions): void {
-  const host = app.bind({ provide, services });
-  // 文档在内存里确实变了才通知：read 取写入所及的那一段，写前写后各取一次比较（写入相同的值不通知）。返回变没变
-  const notifyIfChanged = (read: () => unknown, write: () => void): boolean => {
-    const before = read();
-    write();
-    const changed = !sameConfigValue(before, read());
-    if (changed) store.changed();
-    return changed;
-  };
-  const sectionOf = (instanceId: string): Record<string, unknown> | undefined =>
-    Object.hasOwn(store.getAll().plugins, instanceId) ? store.getPluginConfig(instanceId) : undefined;
-  // 失败在这里记一笔并标记已处理：不 await 的调用方不会因一次落盘失败变成未处理拒绝、被宿主当致命错误退出
-  const save = (): Promise<void> => {
-    const done = (async () => {
-      // 宿主不持久化时没有写盘，不记「已保存」
-      if (await store.persist(describeConfig(app, store))) app.logger.info('配置已保存');
-    })();
-    done.catch(err => {
-      // 拒写是保护盘上外部修改的预期结果，调用方已收到拒绝：一行告警即可，不带栈
-      if (isConfigSaveRefused(err)) app.logger.warn(`配置未保存：${err.message}`);
-      else app.logger.error('配置保存失败:', err);
-    });
-    return done;
-  };
-
-  const applyPluginConfig = async (
-    instanceId: string,
-    submitted: Record<string, unknown>,
-  ): Promise<ApplyPluginConfigResult> => {
-    assertSafePluginId(instanceId);
-    assertPluginSection(instanceId, submitted);
-    const entry = app.plugins.getPlugin(instanceId);
-    const definition = entry?.definition ?? definitionOf(app, instanceId);
-    if (!definition) throw new TextError(t('noDefinition', { instance: instanceId }));
-    const schema = definition.configSchema;
-    // 提交的配置先照写文档的口径过一遍（intoDocument）：运行态与文档由同一份得出，__proto__ 这类键两边都没有，
-    // 复制不了的值在动运行态之前抛给调用方。
-    // 顶层为 null 的键是清空：有默认值的原地换成默认值，没有的删掉，键序不变（与 parseConfig 把 null 当缺失一致）。
-    // 之后按宿主政策补默认、裁剪，与配置同步同一份（normalizePluginConfig）
-    const defaults = defaultsFrom(schema);
-    const cleared = Object.fromEntries(
-      Object.entries(intoDocument(submitted)).flatMap(([key, value]): Array<[string, unknown]> => {
-        if (value !== null) return [[key, value]];
-        return Object.hasOwn(defaults, key) ? [[key, defaults[key]]] : [];
-      }),
-    );
-    const { config: normalized, trimmed } = normalizePluginConfig(schema, cleared, opts);
-    const { doc, writes, placed } = store.splitPluginSecrets(instanceId, schema, normalized);
-    const { config: resolved, dangling } = store.resolvePluginConfig(instanceId, schema, doc, writes);
-    if (dangling.length > 0) {
-      // 本次提交新引入的悬空引用（键既不在密钥存储里、也不是这次写入的）拒收，运行态与文档都不动；
-      // 提交前就悬空、原样带回的照常放行（插件仍会激活失败，并记 error）
-      const known = new Set(store.resolvePluginConfig(instanceId, schema).dangling.map(d => d.key));
-      const introduced = dangling.filter(d => !known.has(d.key));
-      if (introduced.length > 0) {
-        throw new TextError(t('danglingRejected', { instance: instanceId, items: secretPlaces(introduced) }));
-      }
-      app.logger.error(describeDangling(instanceId, dangling).source);
-    }
-    let reloaded = true;
-    if (entry) {
-      // 等着卸载的后缀实例（配置段已不在，见 awaitsUnload）拒收：把段写回去，下一次热重载会按它重新登记这个实例
-      if (awaitsUnload(store, instanceId)) return { status: 'refused' };
-      // 解析出的配置与运行态相同（只改了带标记的字段时也是）：不重建（reload 会连带重启去掉它之后
-      // 站不住的插件），只写文档与落盘，pending、activating 与正在关的实例同样不碰。error 态的实例靠原样保存重试激活，
-      // 照旧走 reload；已被停机关掉的（disposed）也交给 reload，由它拒收
-      if (entry.state !== 'error' && entry.state !== 'disposed' && sameConfigValue(resolved, entry.config))
-        reloaded = false;
-      else if (app.plugins.reload(instanceId, { config: resolved }) === false) return { status: 'refused' };
-    } else if (
-      // 没登记的后缀实例按同模块的定义登记，文档里的禁用标记照旧生效
-      app.plugins.register(definition, resolved, instanceId, { disabled: store.isPluginDisabled(instanceId) }) === false
-    )
-      return { status: 'refused' };
-    // 受理了就写文档、落盘，不等重载或登记做完：受理的那一刻运行态的目标已经是这份配置，被拒的什么都没写（也不记裁剪）。
-    // 登记与写文档在同一个同步段里，登记之后的热重载看到的文档已有这一段，不会按没有这一段的文件把它卸掉
-    warnTrimmed(app, instanceId, trimmed);
-    store.commitSecrets(writes);
-    const changed = notifyIfChanged(
-      () => sectionOf(instanceId),
-      () => store.setPluginConfig(instanceId, doc),
-    );
-    // 写进的若是被别处共用的已有键，共用它的实例跟着换上新值（新建的键没有别人引用）
-    reloadSecretSharers(app, store, new Set(writes.keys()), instanceId);
-    const failed = await save().then(
-      () => undefined,
-      (saveError: unknown) => ({ saveError }),
-    );
-    if (failed) return { status: 'applied', reloaded, changed, trimmed, ...failed };
-    // 写成之后才记：落盘失败时值只在内存里
-    for (const { path, key } of placed) app.logger.info(`已把 ${instanceId} 的 ${path} 写进 secrets.yaml（键 ${key}）`);
-    return { status: 'applied', reloaded, changed, trimmed };
-  };
-
-  // 读法交出复制品（与写方法存入参的复制品对称）：插件就地改读到的值改不到文档，改了再写回照常算改动、照常通知
-  host.provide.use(
-    hostConfig,
-    {
-      // 订阅方是插件的代码：抛错与被拒的 Promise 在这里接住记一条，不打断别的订阅方，也不变成未处理的拒绝
-      watch: fn =>
-        store.subscribe(() => {
-          new Promise<void>(resolve => resolve(fn())).catch(err =>
-            app.logger.error('host-config 的 watch 回调出错:', err),
-          );
-        }),
-      get: key => structuredClone(store.get(key)),
-      getAll: () => structuredClone(store.getAll()),
-      // plugins 整块替换会绕过下面 setPluginConfig 的形态检查与孤儿键记录
-      set: (key, value) => {
-        if (key === 'plugins')
-          throw new Error('plugins 不能整块替换：改插件配置用 applyPluginConfig 或 setPluginConfig');
-        notifyIfChanged(
-          () => store.get(key),
-          () => store.set(key, value),
-        );
-      },
-      getPluginConfig: <T extends Record<string, unknown>>(instanceId: string) =>
-        structuredClone(store.getPluginConfig<T>(instanceId)),
-      // 只收文档形态：查得到 schema 时，密钥字段上的明文（例如把 caps.config 原样写回）拒绝，不让原值进文档
-      setPluginConfig: (instanceId, next) => {
-        assertSafePluginId(instanceId);
-        assertPluginSection(instanceId, next);
-        const schema = store.hasSecretStore ? definitionOf(app, instanceId)?.configSchema : undefined;
-        const plain = plainSecretPaths(schema, next);
-        if (plain.length > 0) throw new TextError(t('plainSecret', { instance: instanceId, paths: plain }));
-        notifyIfChanged(
-          () => sectionOf(instanceId),
-          () => store.setPluginConfig(instanceId, next),
-        );
-      },
-      applyPluginConfig,
-      removePluginConfig: instanceId =>
-        notifyIfChanged(
-          () => sectionOf(instanceId),
-          () => store.removePluginConfig(instanceId),
-        ),
-      unreferencedSecrets: store.unreferencedSecrets,
-      removeSecret: store.removeSecret,
-      danglingSecrets: () =>
-        app.plugins.getStatus().flatMap(({ instanceId }) => {
-          const schema = app.plugins.getPlugin(instanceId)?.definition.configSchema;
-          const refs = store.resolvePluginConfig(instanceId, schema).dangling;
-          return refs.length > 0 ? [{ instanceId, refs }] : [];
-        }),
-      isPluginDisabled: store.isPluginDisabled,
-      // 启停不通知：由插件管理面的 watch 通知
-      setPluginEnabled: store.setPluginEnabled,
-      getServicePreferences: scope => structuredClone(store.getServicePreferences(scope)),
-      setServicePreference: (name, contextId, scope) =>
-        notifyIfChanged(
-          () => store.getServicePreferences(scope)[name],
-          () => store.setServicePreference(name, contextId, scope),
-        ),
-      removeServicePreference: (name, scope) =>
-        notifyIfChanged(
-          () => store.getServicePreferences(scope)[name],
-          () => store.removeServicePreference(name, scope),
-        ),
-      save,
-    },
-    { exclusive: true },
-  );
-  applyServicePreferences(host.services.use, store.getAll());
-}
-
-/**
  * 文档里的服务偏好（全局与本插件）对到运行态：`previous` 是改动前的文档（热重载时给），这一份没有、它有的撤回，
  * 没变的不动；不给时（启动）全部应用
  */
@@ -646,11 +458,6 @@ function disabledIds(input: unknown): string[] {
     }
   }
   return input;
-}
-
-/** host-config 写插件配置的入口与读入同一规则；写进文档的数组、标量、null 会让下次读入失败 */
-function assertPluginSection(instanceId: string, value: unknown): void {
-  if (describeNonMapping(value)) throw new TextError(t('notMapping', { instance: instanceId }));
 }
 
 /** 一个范围里的偏好：不给 `for` 是全局偏好，给了是那个插件实例的本插件偏好；还没有时为 undefined */

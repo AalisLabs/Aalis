@@ -2,7 +2,8 @@ import type { Logger, PluginManagerService, ServiceSelection } from '@aalis/core
 import type { ConfigSchema } from '@aalis/schema-config';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type ConfigDocument, type HostConfig, hostConfig } from '../../packages/api-host-config/src/index.js';
-import { type ConfigStore, createConfigStore, installHostConfig } from '../../packages/core/src/config-store.js';
+import { type ConfigStore, createConfigStore } from '../../packages/core/src/config-store.js';
+import { installHostConfig } from '../../packages/core/src/host-config.js';
 import { App, config, definePlugin, lifecycle, pluginsService } from '../../packages/core/src/index.js';
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';

@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type ConfigDocument, ConfigSaveRefusedError, hostConfig } from '../../packages/api-host-config/src/index.js';
-import { createConfigStore, installHostConfig } from '../../packages/core/src/config-store.js';
+import { createConfigStore } from '../../packages/core/src/config-store.js';
+import { installHostConfig } from '../../packages/core/src/host-config.js';
 import {
   App,
   config,

@@ -18,7 +18,7 @@ import { settle, waitFor } from '../helpers/fs-watch.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 宿主配置与可按会话覆盖的字段（config-store、config-sync）
+// 宿主配置与可按会话覆盖的字段（config-store、host-config、config-sync）
 //
 // 顶层带 session 的字段不进运行态：resolvePluginConfig 剥掉它们，登记、热重载与 applyPluginConfig 拿到的都是剥掉之后的配置，
 // 只改这类字段时实例不重载。宿主文档在内存里确实变了时通知 host-config 的 watch：下一个微任务里调，期间的多次合并成一次。

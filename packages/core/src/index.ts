@@ -9,13 +9,14 @@
 export * from '@aalis/kernel';
 export type { Logger } from '@aalis/schema-log';
 export { App, type AppOptions, config, logger } from './app.js';
-export { type ConfigNotes, describeConfig, type KeyNote } from './config-notes.js';
+export { describeConfig } from './config-notes.js';
 export {
+  type ConfigNotes,
   type ConfigProvider,
   type ConfigStore,
   createConfigStore,
   describeNonMapping,
-  installHostConfig,
+  type KeyNote,
   type SecretProvider,
   type SecretStoreInit,
 } from './config-store.js';
@@ -27,6 +28,7 @@ export {
   syncPluginDefaults,
   withPluginConfigSync,
 } from './config-sync.js';
+export { installHostConfig } from './host-config.js';
 export {
   createPluginDiscovery,
   moduleDefinitionOf,

@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
@@ -78,6 +78,29 @@ declare function clearTimeout(id: number | undefined): void;
 
 /** 探针自检：编译配置漏进 Node 或 DOM 类型时，这些名字会变得可见 */
 const HOST_ONLY = ['process', 'Buffer', 'require', '__dirname', 'console', 'window'];
+
+describe('@aalis/core 包内的文件之间没有引用环', () => {
+  // 文件平铺、不分目录，守的是方向：谁引谁排得成一条线。只引类型的也算，成环就排不出先后。
+  // 语言包引回字典的类型（locales/en.ts → texts.ts）是各包文字字典共用的写法，语言包按不引别人算
+  it('从任何一个文件出发，沿引用走不回它自己', () => {
+    const src = join(PKG, 'src');
+    const graph = new Map(
+      sources(src).map(file => [
+        file,
+        file.includes(`${sep}locales${sep}`)
+          ? []
+          : specifiers(readFileSync(file, 'utf-8'))
+              .filter(spec => spec.startsWith('.'))
+              .map(spec => resolve(dirname(file), spec.replace(/\.js$/, '.ts'))),
+      ]),
+    );
+    expect(graph.size).toBeGreaterThan(0);
+    const reaches = (from: string, to: string, seen: Set<string>): boolean =>
+      (graph.get(from) ?? []).some(next => next === to || (!seen.has(next) && reaches(next, to, seen.add(next))));
+    const onCycle = [...graph.keys()].filter(file => reaches(file, file, new Set()));
+    expect(onCycle.map(file => relative(src, file))).toEqual([]);
+  });
+});
 
 describe('@aalis/core 的源码只用 ES 标准库与登记的宿主全局', () => {
   // 不加载 @types/node，lib 只留 ES 标准库：process、Buffer 这类宿主专有的全局因此报「找不到名称」并给出位置。

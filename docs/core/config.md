@@ -2,7 +2,7 @@
 
 `App` 只持运行态，不持配置文档。运行态有三样：各实例的配置、禁用态、服务偏好，决定「现在怎么跑」。配置文档记的是「下次启动用什么」，由宿主持有并落盘：Node 宿主 `@aalis/runtime` 读写数据目录里的 `aalis.config.yaml`，并把文档作为 `host-config` 服务（契约 `@aalis/api-host-config`）提供给在 `uses` 里声明了它的插件。`App` 也不解释任何 schema：默认值回填与按 `configSchema` 裁剪未知字段属宿主政策。
 
-**源码**: `packages/core/src/app.ts`（各实例的配置）、`packages/kernel/src/orchestration/plugin.ts`（禁用态与重载）、`packages/api-host-config/src/index.ts`（文档契约）、`packages/core/src/config-store.ts`、`packages/core/src/config-sync.ts`
+**源码**: `packages/core/src/app.ts`（各实例的配置）、`packages/kernel/src/orchestration/plugin.ts`（禁用态与重载）、`packages/api-host-config/src/index.ts`（文档契约）、`packages/core/src/config-store.ts`、`packages/core/src/host-config.ts`、`packages/core/src/config-sync.ts`
 
 ## 插件配置解析
 

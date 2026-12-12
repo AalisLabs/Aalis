@@ -21,8 +21,8 @@ import {
   validateConfig,
 } from '@aalis/schema-config';
 import type { App } from './app.js';
-import { type ConfigNotes, describeConfig } from './config-notes.js';
-import { applyServicePreferences, type ConfigStore } from './config-store.js';
+import { describeConfig } from './config-notes.js';
+import { applyServicePreferences, type ConfigNotes, type ConfigStore } from './config-store.js';
 import { moduleDefinitionOf, type PluginDiscovery, type PluginDiscoveryOptions } from './plugin-discovery.js';
 import { describeDangling } from './secrets.js';
 

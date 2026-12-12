@@ -9,7 +9,7 @@ import {
 } from '@aalis/schema-config';
 import { type Localized, localize, resolveSource, type TextRef } from '@aalis/schema-i18n';
 import type { App } from './app.js';
-import type { ConfigStore } from './config-store.js';
+import type { ConfigNotes, ConfigStore, KeyNote } from './config-store.js';
 import { definitionOf } from './plugin-discovery.js';
 import { t } from './texts.js';
 
@@ -19,30 +19,6 @@ import { t } from './texts.js';
 // 宿主设置取 CORE_CONFIG_SCHEMA，宿主自己记的四个键取本包字典，插件写进顶层的键取定义上的 hostConfigKeys，各插件段取定义的
 // configSchema。说明的来源只有这几样：没有定义的段（卸载留下的）与没有声明的顶层键没有说明，文本里只留它们的值。
 // ============================================================
-
-/** 一个键的说明 */
-export interface KeyNote {
-  key: string;
-  /** 键上方的整行注释：已渲染成一种语言，每项一行、不含换行、不带 `#` */
-  lines: readonly string[];
-  /** 文档里没有这个键时写成注释掉的键：说明之后再加一行 `# <键>:`，去掉 `#` 填上值即生效 */
-  commentWhenAbsent?: boolean;
-  /**
-   * 值这个映射是分段的（各插件的段）：段与段之间空一行；空的一段有注释掉的子键要写时，写成空值、子键缩进写在它下面，
-   * 去掉 `#` 就成了映射。读入时空值与空映射同义的映射才能标
-   */
-  sections?: boolean;
-  /** 值是映射时里面各键的说明；先后就是文档里新出现的键参照的次序 */
-  children?: readonly KeyNote[];
-}
-
-/** 整份文件的说明 */
-export interface ConfigNotes {
-  /** 文件开头的整行注释，写法同 {@link KeyNote.lines} */
-  header: readonly string[];
-  /** 顶层各键的说明 */
-  keys: readonly KeyNote[];
-}
 
 type Text = string | TextRef;
 
