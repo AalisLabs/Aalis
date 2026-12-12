@@ -17,8 +17,8 @@ import { type ReachRequest, reach } from '../../packages/api-reach/src/index.js'
 import { type LocalFiles, storage } from '../../packages/api-storage/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
+import sitePlugin from '../../packages/plugin-publish-cloudflare/src/index.js';
 import reviewPlugin from '../../packages/plugin-publish-review/src/index.js';
-import sitePlugin from '../../packages/plugin-works-site/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { type FakePages, startFakePages } from './fake-pages.js';
 

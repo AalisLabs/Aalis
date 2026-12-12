@@ -3037,6 +3037,31 @@ importers:
         specifier: ^5.7.0
         version: 5.9.3
 
+  packages/plugin-publish-cloudflare:
+    dependencies:
+      '@aalis/api-network':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../api-network
+      '@aalis/api-publish':
+        specifier: workspace:>=0.2.0 <1.0.0
+        version: link:../api-publish
+      '@aalis/schema-config':
+        specifier: workspace:>=0.17.1 <1.0.0
+        version: link:../schema-config
+      '@aalis/schema-i18n':
+        specifier: workspace:>=0.1.2 <1.0.0
+        version: link:../schema-i18n
+    devDependencies:
+      '@aalis/core':
+        specifier: workspace:*
+        version: link:../core
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.19.15
+      typescript:
+        specifier: ^5.7.0
+        version: 5.9.3
+
   packages/plugin-publish-review:
     dependencies:
       '@aalis/api-authority':
@@ -4514,31 +4539,6 @@ importers:
       '@types/ws':
         specifier: ^8.5.0
         version: 8.18.1
-      typescript:
-        specifier: ^5.7.0
-        version: 5.9.3
-
-  packages/plugin-works-site:
-    dependencies:
-      '@aalis/api-network':
-        specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../api-network
-      '@aalis/api-publish':
-        specifier: workspace:>=0.2.0 <1.0.0
-        version: link:../api-publish
-      '@aalis/schema-config':
-        specifier: workspace:>=0.17.1 <1.0.0
-        version: link:../schema-config
-      '@aalis/schema-i18n':
-        specifier: workspace:>=0.1.2 <1.0.0
-        version: link:../schema-i18n
-    devDependencies:
-      '@aalis/core':
-        specifier: workspace:*
-        version: link:../core
-      '@types/node':
-        specifier: ^22.0.0
-        version: 22.19.15
       typescript:
         specifier: ^5.7.0
         version: 5.9.3

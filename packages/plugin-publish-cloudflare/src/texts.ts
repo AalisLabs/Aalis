@@ -3,7 +3,7 @@ import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
 const SOURCE = {
-  displayName: '作品站',
+  displayName: 'Cloudflare Pages 发布',
   accountIdLabel: 'Cloudflare 账号 ID',
   accountIdDescription: 'Pages 项目所在的账号',
   projectNameLabel: 'Pages 项目名',
@@ -17,4 +17,9 @@ const SOURCE = {
 } as const;
 export type Source = typeof SOURCE;
 
-export const t = defineTexts({ ns: '@aalis/plugin-works-site', language: 'zh-CN', source: SOURCE, locales: { en } });
+export const t = defineTexts({
+  ns: '@aalis/plugin-publish-cloudflare',
+  language: 'zh-CN',
+  source: SOURCE,
+  locales: { en },
+});

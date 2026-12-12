@@ -2,13 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { network } from '../../packages/api-network/src/index.js';
 import { worksSite } from '../../packages/api-publish/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
-import sitePlugin from '../../packages/plugin-works-site/src/index.js';
+import sitePlugin from '../../packages/plugin-publish-cloudflare/src/index.js';
+import { asText, toSource } from '../../packages/schema-i18n/src/index.js';
 import { startFakePages } from '../fixtures/fake-pages.js';
 import { type Harness, startHarness } from '../fixtures/works-harness.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// 作品站：每件作品发到 Pages 项目里与作品同名的分支上，网址是这个分支的别名。文件按类型传上去，建部署之后等它到完成；
+// Cloudflare Pages 发布：每件作品发到 Pages 项目里与作品同名的分支上，网址是这个分支的别名。文件按类型传上去，建部署之后等它到完成；
 // 下线删掉这个分支上的全部部署。Cloudflare 回的错与部署的失败照原因报出，令牌不进报错。
 // ════════════════════════════════════════════════════════════
 
@@ -21,7 +22,13 @@ afterEach(() => h.stop());
 const text = (s: string) => new TextEncoder().encode(s);
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 1, 2]);
 
-describe('作品站', () => {
+describe('Cloudflare Pages 发布', () => {
+  it('插件名是包名，显示名写明目的地', () => {
+    expect(sitePlugin.name).toBe('@aalis/plugin-publish-cloudflare');
+    const shown = asText(sitePlugin.displayName);
+    expect(shown && toSource(shown)).toBe('Cloudflare Pages 发布');
+  });
+
   it('分页列出合法作品预览，忽略生产、非法分支与没有成功部署的分支', async () => {
     const m = h.site.management;
     if (!m) throw new Error('缺少作品管理服务');
@@ -194,7 +201,7 @@ describe('作品站', () => {
             apiBase: personal.url,
             label: '个人作品',
           },
-          '@aalis/plugin-works-site:personal',
+          '@aalis/plugin-publish-cloudflare:personal',
         ),
       ).toBe(true);
       expect(
@@ -207,12 +214,12 @@ describe('作品站', () => {
             apiBase: business.url,
             label: '商业作品',
           },
-          '@aalis/plugin-works-site:business',
+          '@aalis/plugin-publish-cloudflare:business',
         ),
       ).toBe(true);
       expect(host.site.list().map(entry => ({ id: entry.id, label: entry.label }))).toEqual([
-        { id: '@aalis/plugin-works-site:business', label: '商业作品' },
-        { id: '@aalis/plugin-works-site:personal', label: '个人作品' },
+        { id: '@aalis/plugin-publish-cloudflare:business', label: '商业作品' },
+        { id: '@aalis/plugin-publish-cloudflare:personal', label: '个人作品' },
       ]);
     } finally {
       await app.stop();

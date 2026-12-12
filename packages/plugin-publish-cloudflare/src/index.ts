@@ -1,5 +1,5 @@
 // ============================================================
-// @aalis/plugin-works-site —— 作品站：把作品发到 Cloudflare Pages
+// @aalis/plugin-publish-cloudflare —— Cloudflare Pages 发布：把作品发到 Cloudflare Pages
 //
 // 一个 Direct Upload 的 Pages 项目装全部作品：每件作品发到与作品同名的分支，网址是这个分支的别名
 // https://<作品名>.<项目的子域>，一件作品一个源（浏览器按源隔开脚本与本地存储）。同名的再发是在同一个分支上建新部署，别名
@@ -370,7 +370,7 @@ function pagesSite(cfg: ConfigOf<typeof configSchema>, net: Pick<Network, 'fetch
 }
 
 export default definePlugin({
-  name: '@aalis/plugin-works-site',
+  name: '@aalis/plugin-publish-cloudflare',
   displayName: t('displayName'),
   subsystem: 'tools',
   reusable: true,

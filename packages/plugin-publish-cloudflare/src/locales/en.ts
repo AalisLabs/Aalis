@@ -2,7 +2,7 @@ import { defineLocale } from '@aalis/schema-i18n';
 import type { Source } from '../texts.js';
 
 export default defineLocale<Source>()({
-  displayName: 'Works site',
+  displayName: 'Cloudflare Pages publishing',
   accountIdLabel: 'Cloudflare account ID',
   accountIdDescription: 'The account that owns the Pages project',
   projectNameLabel: 'Pages project name',

@@ -1,11 +1,11 @@
 {
-  "name": "@aalis/plugin-works-site",
+  "name": "@aalis/plugin-publish-cloudflare",
   "version": "0.2.0",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/AalisLabs/Aalis.git",
-    "directory": "packages/plugin-works-site"
+    "directory": "packages/plugin-publish-cloudflare"
   },
   "author": "Ace Nyan <ace@acenyan.com>",
   "bugs": {
@@ -13,7 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "把作品发到 Cloudflare Pages：每件作品一个分支，各有自己的网址",
-  "displayName": "作品站",
+  "displayName": "Cloudflare Pages 发布",
   "keywords": [
     "aalis",
     "aalis-plugin"

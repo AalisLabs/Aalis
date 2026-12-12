@@ -409,6 +409,7 @@ const STATIC_OTHERS = [
   'mcp-server',
   'office',
   'okx-trading',
+  'publish-cloudflare',
   'publish-review',
   'tool-browser',
   'tool-math',
@@ -416,7 +417,6 @@ const STATIC_OTHERS = [
   'trigger-laya',
   'usage-stats',
   'websearch-serper',
-  'works-site',
 ].map(s => `@aalis/plugin-${s}`);
 
 interface CatalogEntry {
