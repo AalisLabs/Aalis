@@ -12,6 +12,7 @@ import {
   webuiServer,
 } from '../../packages/api-webui/src/index.js';
 import { App, type AppOptions, definePlugin, type Logger, provide, services } from '../../packages/core/src/index.js';
+import { createAdminChannel } from '../../packages/plugin-webui-server/src/admin-channel.js';
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
@@ -261,7 +262,7 @@ describe('/admin 管理面推送', () => {
     const a = await openAdmin(port);
     const mark = async () =>
       (await fetch(`http://127.0.0.1:${port}/mark.txt`, { headers: { cookie: webuiCookie(port, TOKEN) } })).text();
-    /** 做一次插件变化并等它推到页面；交回这时托管的是哪个目录。plugins.changed 先于同一轮的 client.reload 发出，取目录又是一个来回 */
+    /** 做一次插件变化并等它推到页面；交回这时托管的是哪个目录。plugins.changed 合并后才推，到时同一轮的重挂已做完 */
     const change = async (act: () => false | Promise<unknown>) => {
       const before = a.count('plugins.changed');
       await act();
@@ -325,6 +326,64 @@ describe('/admin 管理面推送', () => {
       expect((await upgrade(port, '/admin', { cookie: webuiCookie(port, TOKEN) }, rawSockets)).status).toBe(101);
       expect((await upgrade(port, '/session', { cookie: webuiCookie(port, TOKEN) }, rawSockets)).status).toBe(101);
     }
+  });
+});
+
+describe('plugins.changed 合并推', () => {
+  /** 一条开着的连接的替身：记下推来的帧 */
+  function channel() {
+    const admin = createAdminChannel(silent, () => () => true);
+    const frames: string[] = [];
+    admin.accept({ readyState: 1, send: (json: string) => frames.push(json), on() {} } as never);
+    const changes = () => frames.filter(json => json === '{"type":"plugins.changed"}').length;
+    return { admin, frames, changes };
+  }
+  afterEach(() => vi.useRealTimers());
+
+  it('连着来的只推一次：最后一次之后静 50 毫秒才推，推过之后再来的另起一段；别的事件照常当场推', () => {
+    vi.useFakeTimers();
+    const { admin, frames, changes } = channel();
+    admin.send({ type: 'plugins.changed' });
+    vi.advanceTimersByTime(30);
+    admin.send({ type: 'plugins.changed' });
+    admin.send({ type: 'client.reload' });
+    expect(frames).toEqual(['{"type":"client.reload"}']);
+    vi.advanceTimersByTime(49);
+    expect(changes()).toBe(0);
+    vi.advanceTimersByTime(1);
+    expect(changes()).toBe(1);
+    vi.advanceTimersByTime(1000);
+    expect(changes()).toBe(1);
+    // 推过之后再来的另起一段，照样静 50 毫秒才推
+    admin.send({ type: 'plugins.changed' });
+    vi.advanceTimersByTime(49);
+    expect(changes()).toBe(1);
+    vi.advanceTimersByTime(1);
+    expect(changes()).toBe(2);
+  });
+
+  it('一直有变动、静不到 50 毫秒时，从压着的第一次起 500 毫秒推一次', () => {
+    vi.useFakeTimers();
+    const { admin, changes } = channel();
+    // 第 0 到 480 毫秒每 40 毫秒一次，停在第 499 毫秒
+    for (let t = 0; t <= 480; t += 40) {
+      admin.send({ type: 'plugins.changed' });
+      vi.advanceTimersByTime(t === 480 ? 19 : 40);
+    }
+    expect(changes()).toBe(0);
+    vi.advanceTimersByTime(1);
+    expect(changes()).toBe(1);
+    vi.advanceTimersByTime(1000);
+    expect(changes()).toBe(1);
+  });
+
+  it('关掉之后压着的不再推', () => {
+    vi.useFakeTimers();
+    const { admin, changes } = channel();
+    admin.send({ type: 'plugins.changed' });
+    admin.dispose();
+    vi.advanceTimersByTime(1000);
+    expect(changes()).toBe(0);
   });
 });
 

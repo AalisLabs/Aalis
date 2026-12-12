@@ -1203,6 +1203,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   lifecycle.use.onDispose(() => {
     // 连接还开着时先告诉管理页服务端要关了，它据此在重连上以后整页重新加载；连接一关就发不出去了
     admin.send({ type: 'server.closing' });
+    admin.dispose();
     heartbeat.dispose();
     pages.dispose();
     // 先把已建立的连接收口再关服务端：ws 的 close() 对 this.clients 一个都不动，

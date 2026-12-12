@@ -296,8 +296,9 @@ describe('「需要处理」的读口与 attention.changed', () => {
     const before = changes();
     await app.plugins.disable(bystander.name);
     await app.plugins.enable(bystander.name);
-    await vi.waitFor(() => expect(changes()).toBeGreaterThanOrEqual(before + 2));
-    // 推送与读口的回应走两条连接：读口回来时，同一拍里要推的 attention.changed 早已到了
+    await vi.waitFor(() => expect(changes()).toBeGreaterThan(before));
+    // plugins.changed 合并后才推，attention.changed 当场推：前者到了，后者要推的话早已到了。推送与读口的回应走两条连接：
+    // 读口回来时，同一拍里要推的 attention.changed 也早已到了
     await attention();
     expect(pushes()).toBe(0);
 

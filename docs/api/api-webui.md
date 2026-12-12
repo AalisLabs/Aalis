@@ -570,7 +570,7 @@ type WebuiAdminEvent =
 | 事件 | 字段 | 推给谁 | 前端怎么办 |
 |---|---|---|---|
 | `log` | `entry`：`{ seq, timestamp, level, scope, message }`，与 `GET /api/logs/tail` 返回的条目同形 | 订阅了日志、符合它订阅时的筛选的连接 | 追加到日志列表 |
-| `plugins.changed` | 无 | 全部连接 | 插件状态可能变了（启停、装卸、激活成败之后），或页面登记表变了（插件登记或撤回页面）：重取 `GET /api/plugins` 与 `GET /api/pages`。一次启停可能连着推几条，服务端不合并，前端合并成一次重取。打开着的页面所属插件停用时，主区显示占位；页面重新登记后回到原页 |
+| `plugins.changed` | 无 | 全部连接 | 插件状态可能变了（启停、装卸、激活成败之后），或页面登记表变了（插件登记或撤回页面）：重取 `GET /api/plugins` 与 `GET /api/pages`。服务端合并推：最后一次变动之后静 50 毫秒推一条，一直静不下来时从压着的第一次起最多 500 毫秒推一条。打开着的页面所属插件停用时，主区显示占位；页面重新登记后回到原页 |
 | `page.invalidate` | `instance`、`pageKey`，可选 `componentId`、`sessionId` | 全部连接 | 插件说这一页的数据变了：打开着这一页的界面重取，带 `componentId` 时只重取这个组件，带 `sessionId` 时只有打开着这个会话的面板重取。页面登记时宿主也推一次整页的（插件重载时撤回与重新登记几乎同时，界面不一定看得到页面不在的那一刻）。服务端按这四项合并：同一组一秒内最多推一次 |
 | `layout.changed` | 无 | 全部连接 | 布局记录变了：重取 `GET /api/layout` |
 | `attention.changed` | 无 | 全部连接 | 「需要处理」变了（审批推出或结算、插件的故障有变、提示登记或撤回）：重取 `GET /api/attention` |

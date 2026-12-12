@@ -296,7 +296,7 @@ describe('页面表', () => {
     await app.plugins.enable(OWNER);
     await pluginsSettled(app);
     expect(await keys()).toEqual(['prefs', 'jobs', 'everywhere', 'panel']);
-    expect(events.filter(e => e.type === 'plugins.changed').length).toBeGreaterThanOrEqual(8);
+    await vi.waitFor(() => expect(events.some(e => e.type === 'plugins.changed')).toBe(true));
   });
 });
 
