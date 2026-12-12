@@ -1,4 +1,4 @@
-import type { Resources } from '../infrastructure/resources.js';
+import type { Resources } from '../resources/resources.js';
 
 /** 一条跟随边：别的激活的一次托管绑定挂在本激活提供的服务上 */
 interface Edge {

@@ -1,7 +1,7 @@
 import type { ServiceContainer } from '../primitives/services.js';
 
-import { type Report, Reporter } from '../infrastructure/report.js';
-import { Resources } from '../infrastructure/resources.js';
+import { type Report, Reporter } from '../resources/report.js';
+import { Resources } from '../resources/resources.js';
 
 import { createSelection } from '../composition/binding.js';
 import { builtinProviders, provide } from '../composition/builtins.js';

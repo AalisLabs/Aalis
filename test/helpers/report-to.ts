@@ -1,5 +1,5 @@
 import type { Report } from '../../packages/kernel/src/index.js';
-import { Reporter } from '../../packages/kernel/src/infrastructure/report.js';
+import { Reporter } from '../../packages/kernel/src/resources/report.js';
 import type { Logger } from '../../packages/schema-log/src/index.js';
 
 /**

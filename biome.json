@@ -152,7 +152,7 @@
                   ":BLANK_LINE:",
                   ["../primitives/**", "./primitives/**"],
                   ":BLANK_LINE:",
-                  ["../infrastructure/**", "./infrastructure/**"],
+                  ["../resources/**", "./resources/**"],
                   ":BLANK_LINE:",
                   ["../composition/**", "./composition/**"],
                   ":BLANK_LINE:",

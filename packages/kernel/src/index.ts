@@ -14,7 +14,7 @@ export type { PluginEntry, PluginState } from './types/plugin.js';
 export type { ServiceInfo, ServiceView } from './primitives/services.js';
 
 // ----- 往外报的出口 -----
-export type { Report, ReportLevel } from './infrastructure/report.js';
+export type { Report, ReportLevel } from './resources/report.js';
 
 // ----- 内置能力 -----
 export {

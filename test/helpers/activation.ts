@@ -1,8 +1,8 @@
 import { lifecycle, provide, services } from '../../packages/kernel/src/index.js';
-import { Reporter } from '../../packages/kernel/src/infrastructure/report.js';
 import type { Activation } from '../../packages/kernel/src/orchestration/activation.js';
 import { ActivationHost } from '../../packages/kernel/src/orchestration/activation-host.js';
 import { ServiceContainer } from '../../packages/kernel/src/primitives/services.js';
+import { Reporter } from '../../packages/kernel/src/resources/report.js';
 import type { Logger } from '../../packages/schema-log/src/index.js';
 import { reportTo } from './report-to.js';
 import { silentLogger } from './silent-logger.js';

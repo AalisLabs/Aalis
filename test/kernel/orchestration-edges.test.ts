@@ -8,7 +8,7 @@ import {
   type PluginDefinition,
   provide,
 } from '../../packages/kernel/src/index.js';
-import { Resources } from '../../packages/kernel/src/infrastructure/resources.js';
+import { Resources } from '../../packages/kernel/src/resources/resources.js';
 import type { Logger } from '../../packages/schema-log/src/index.js';
 import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';

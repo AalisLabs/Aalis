@@ -8,7 +8,7 @@ import {
   provide,
   services,
 } from '../../packages/kernel/src/index.js';
-import { Resources } from '../../packages/kernel/src/infrastructure/resources.js';
+import { Resources } from '../../packages/kernel/src/resources/resources.js';
 import type { Logger } from '../../packages/schema-log/src/index.js';
 import { HubRegistry, hub } from '../helpers/hub.js';
 import { createInspectableKernel } from '../helpers/inspectable-kernel.js';

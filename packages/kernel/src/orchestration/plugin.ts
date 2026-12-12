@@ -1,7 +1,7 @@
 import type { PluginManagerService, PluginStatusEntry } from '../types/management.js';
 import type { PluginEntry } from '../types/plugin.js';
 
-import { deferred, type Report, Reporter } from '../infrastructure/report.js';
+import { deferred, type Report, Reporter } from '../resources/report.js';
 
 import { type DefinitionSpec, type PluginDefinition, validateDefinition } from '../composition/plugin-definition.js';
 

@@ -7,7 +7,7 @@ import {
   provide,
   type Report,
 } from '../../packages/kernel/src/index.js';
-import { Reporter } from '../../packages/kernel/src/infrastructure/report.js';
+import { Reporter } from '../../packages/kernel/src/resources/report.js';
 import { deferred } from '../helpers/deferred.js';
 
 // 内核不认识日志器：它吞掉的错误与经过叙述都从宿主给的一个出口出去，记在谁名下由 scope 给出。

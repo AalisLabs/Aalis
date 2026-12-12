@@ -140,11 +140,11 @@ preflight 执行；内核源码禁用 v8 / c8 / istanbul 的 ignore 注释，由
 
 ## 八、内部分层（非承诺面，改动须守）
 
-内核源码（`packages/kernel/src`）按职责分目录，自下而上四层；各条里的「依赖」「引用」写的是允许的方向，由 `test/kernel/architecture.test.ts` 检查。目录边界与公开包边界无关：
+内核源码（`packages/kernel/src`）按职责分目录，自下而上三级：最底下一级是两个并排的目录（`primitives/` 与 `resources/`），互不引用；往上是 `composition/`、`orchestration/`。各条里的「依赖」「引用」写的是允许的方向，由 `test/kernel/architecture.test.ts` 检查。目录边界与公开包边界无关：
 
 - **协作原语** `primitives/`（services）：服务注册表及登记元数据。只引用基础词汇，不认识激活记录。
-- **基础设施** `infrastructure/`（disposable-chain、resources、report）：清理链（逆序排空、错误隔离与上报；链取走后才登记的清理交给使用方）、一次激活的资源记录与关闭过程（撤回、清理两条链，初始化等待，取消信号，进行中工作的记录）、往外报的出口 `Report`、带着出处的 `Reporter` 与推迟转交的包装。只引用本层：不引用原语与类型词汇，不负责服务装配和插件调度。
-- **服务装配** `composition/`：`descriptors` 保存服务描述符、类型推导与依赖提取；`binding` 保存选择层、活句柄、资源口、不可用错误与 `follow` / `watch` / `registrar`；`builtins` 定义内置三项的描述符与提供者；其余包含 runtime 接线与 plugin-definition。依赖基础设施、原语与基础词汇，不 import 编排层。
+- **资源** `resources/`（disposable-chain、resources、report）：清理链（逆序排空、错误隔离与上报；链取走后才登记的清理交给使用方）、一次激活的资源记录与关闭过程（撤回、清理两条链，初始化等待，取消信号，进行中工作的记录）、往外报的出口 `Report`、带着出处的 `Reporter` 与推迟转交的包装。只引用本目录：不引用原语与类型词汇，不负责服务装配和插件调度。
+- **服务装配** `composition/`：`descriptors` 保存服务描述符、类型推导与依赖提取；`binding` 保存选择层、活句柄、资源口、不可用错误与 `follow` / `watch` / `registrar`；`builtins` 定义内置三项的描述符与提供者；其余包含 runtime 接线与 plugin-definition。依赖资源、原语与基础词汇，不 import 编排层。
 - **插件编排** `orchestration/`（kernel、activation、activation-host、closing、plugin、plugin-activation、host-services）：创建激活、经根激活登记内置服务、启动、调度、关闭的先后，以及管理服务描述符。最上层，其下各层与 `types/` 的文件都可引用。
 
 src 根只留 `index.ts`。`types/` 按种类存放词汇；`types/management.ts`、`types/plugin.ts` 是编排层的词汇：下层不得引用这两份。基础词汇文件只相互引用。

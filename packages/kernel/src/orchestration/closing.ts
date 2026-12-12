@@ -10,7 +10,7 @@
 
 import type { ServiceContainer } from '../primitives/services.js';
 
-import type { Reporter } from '../infrastructure/report.js';
+import type { Reporter } from '../resources/report.js';
 
 import type { Activation, ClosingGroup } from './activation.js';
 

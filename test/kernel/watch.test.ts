@@ -9,10 +9,10 @@ import {
   provide,
   services,
 } from '../../packages/kernel/src/index.js';
-import { Resources } from '../../packages/kernel/src/infrastructure/resources.js';
 import { ActivationHost } from '../../packages/kernel/src/orchestration/activation-host.js';
 import { PluginManager } from '../../packages/kernel/src/orchestration/plugin.js';
 import { ServiceContainer } from '../../packages/kernel/src/primitives/services.js';
+import { Resources } from '../../packages/kernel/src/resources/resources.js';
 import type { Logger } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { reporterTo, reportTo } from '../helpers/report-to.js';

@@ -11,7 +11,7 @@
 
 import type { ServiceInfo, ServiceView } from '../primitives/services.js';
 
-import type { Resources } from '../infrastructure/resources.js';
+import type { Resources } from '../resources/resources.js';
 
 import { defineService, type ProviderOf, type ServiceDescriptor } from './descriptors.js';
 import type { ServiceRuntime } from './runtime.js';

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 // DisposableChain 不从包根导出（内部实现细节）；直接从源文件导入测试。
-import { type CleanupReporter, DisposableChain } from '../../packages/kernel/src/infrastructure/disposable-chain.js';
+import { type CleanupReporter, DisposableChain } from '../../packages/kernel/src/resources/disposable-chain.js';
 
 const silent: CleanupReporter = { warn() {} };
 /** 链取走之后才登记、交给使用方的清理 */

@@ -2,7 +2,7 @@ import type { PluginManagerService } from '../types/management.js';
 
 import { ServiceContainer } from '../primitives/services.js';
 
-import type { Report } from '../infrastructure/report.js';
+import type { Report } from '../resources/report.js';
 
 import { provide } from '../composition/builtins.js';
 import type { BoundOf, Uses } from '../composition/descriptors.js';

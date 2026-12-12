@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { definePlugin, defineService, Kernel, optional, provide } from '../../packages/kernel/src/index.js';
-import { Resources } from '../../packages/kernel/src/infrastructure/resources.js';
 import { ActivationHost } from '../../packages/kernel/src/orchestration/activation-host.js';
 import { ServiceContainer } from '../../packages/kernel/src/primitives/services.js';
+import { Resources } from '../../packages/kernel/src/resources/resources.js';
 import { spawnActivation } from '../helpers/activation.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { reporterTo, reportTo } from '../helpers/report-to.js';

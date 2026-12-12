@@ -2,7 +2,7 @@ import type { KernelFailureCode } from '../types/failure.js';
 
 import type { ServiceContainer, ServiceEntry } from '../primitives/services.js';
 
-import type { Resources } from '../infrastructure/resources.js';
+import type { Resources } from '../resources/resources.js';
 
 import type { BindingPort, FollowCleanup, Registrar, ServiceDescriptor, ServiceSelection } from './descriptors.js';
 import type { ServiceRuntime } from './runtime.js';

@@ -10,9 +10,9 @@ import { runTscProbe } from '../helpers/tsc-probe.js';
 //
 // 内部维持单向的依赖方向，由本测试检查。
 //
-// 分层即目录，自下而上，每层只许 import 本层与更低层；最底下两层互不引用：
+// 分层即目录，自下而上三级，每级只许 import 本级与更低的；最底下一级是两个并排的目录，互不引用：
 // - primitives/：原语注册表（服务容器），只认基础词汇
-// - infrastructure/：清理链、资源记录与往外报的出口，只认自己，不引用类型词汇、原语或上层
+// - resources/：清理链、资源记录与往外报的出口，只认自己，不引用类型词汇、原语或上层
 // - composition/：服务描述符、绑定与工厂、内置服务和插件定义，不依赖编排层
 // - orchestration/：把下层机制编排成插件生命周期与内核主类
 // src 根只留 barrel（index）。
@@ -27,7 +27,7 @@ import { runTscProbe } from '../helpers/tsc-probe.js';
 const SRC_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../packages/kernel/src');
 
 /** 分层目录，自下而上 */
-const LAYERS = ['primitives', 'infrastructure', 'composition', 'orchestration'] as const;
+const LAYERS = ['primitives', 'resources', 'composition', 'orchestration'] as const;
 type Layer = (typeof LAYERS)[number];
 
 /** src 根目录只许 barrel */
@@ -134,7 +134,7 @@ function isSourceFile(target: string): boolean {
 function violation(layer: Layer, target: string): string | null {
   if (!isSourceFile(target)) return '解析不到 kernel/src 内的文件（相对说明符须写到文件，不认目录形式）';
   const top = target.split('/')[0];
-  if (layer === 'infrastructure') return top === layer ? null : 'infrastructure/ 只能引用 infrastructure/ 内部';
+  if (layer === 'resources') return top === layer ? null : 'resources/ 只能引用 resources/ 内部';
   const targetLayer = LAYERS.indexOf(top as Layer);
   if (targetLayer >= 0) return targetLayer > LAYERS.indexOf(layer) ? `${layer}/ 不得依赖上层 ${top}/` : null;
   if (layer === 'orchestration') return null;
@@ -169,7 +169,7 @@ describe('内核内部分层（目录即层，依赖只许向下）', () => {
       './types/management.js',
       './types/plugin.js',
       './primitives/services.js',
-      './infrastructure/report.js',
+      './resources/report.js',
       './composition/builtins.js',
       './composition/descriptors.js',
       './composition/plugin-definition.js',
@@ -284,9 +284,9 @@ describe('内核扩展点：增广只能用裸包名说明符', () => {
       import { type LogLevel } from '@aalis/schema-log';
       type Entry = import('@aalis/schema-log').LogEntry;`;
     for (const path of [
-      'infrastructure/report.ts',
+      'resources/report.ts',
       'orchestration/kernel.ts',
-      'infrastructure/disposable-chain.ts',
+      'resources/disposable-chain.ts',
       'primitives/services.ts',
       'types/management.ts',
       'index.ts',
@@ -297,7 +297,7 @@ describe('内核扩展点：增广只能用裸包名说明符', () => {
   });
 
   it('混合值导入、动态加载、转导出与其他外部包一律拒绝', () => {
-    const file = join(SRC_DIR, 'infrastructure/report.ts');
+    const file = join(SRC_DIR, 'resources/report.ts');
     for (const source of [
       "import { formatLogLine } from '@aalis/schema-log';",
       "import { type LogEntry, parseLogLine } from '@aalis/schema-log';",

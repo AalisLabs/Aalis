@@ -9,8 +9,8 @@
 
 import type { PluginEntry, PluginState } from '../types/plugin.js';
 
-import { adopt } from '../infrastructure/disposable-chain.js';
-import type { Reporter } from '../infrastructure/report.js';
+import { adopt } from '../resources/disposable-chain.js';
+import type { Reporter } from '../resources/report.js';
 
 import { missingRequiredService } from '../composition/binding.js';
 import type { DefinitionSpec } from '../composition/plugin-definition.js';

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Resources } from '../../packages/kernel/src/infrastructure/resources.js';
+import { Resources } from '../../packages/kernel/src/resources/resources.js';
 import type { Logger } from '../../packages/schema-log/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { reporterTo } from '../helpers/report-to.js';
