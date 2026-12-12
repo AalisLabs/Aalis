@@ -307,6 +307,19 @@ export function createPageRegistry(deps: PageRegistryDeps) {
     }
   }
 
+  /**
+   * 调插件的数据源或动作的处理函数：抛错时宿主记一行告警再抛出（what 写哪个实例、页面与数据源或动作），插件的失败在宿主的日志里
+   * 查得到，动作出错提示的「查看日志」链到宿主
+   */
+  async function logged<T>(what: string, call: () => T | Promise<T>): Promise<T> {
+    try {
+      return await call();
+    } catch (err) {
+      logger.warn(`${what}：${toSource(textOf(err))}`);
+      throw err;
+    }
+  }
+
   /** 执行一次调用：闸门拒的回它的状态码；插件抛的回 500 与原因，挂着文字对象且 status 在 400–599 的（TextError）用它的 status */
   async function guarded<T>(run: () => Promise<Reply<T>>): Promise<Reply<T>> {
     try {
@@ -497,7 +510,13 @@ export function createPageRegistry(deps: PageRegistryDeps) {
           ]);
           const input = source.input ? inputOf(source.input, queryInput(query.input)) : undefined;
           const ctx = contextOf(entry, query.sessionId, base);
-          const data = jsonData(entry, componentId, await source.data({ input, ctx }));
+          const data = jsonData(
+            entry,
+            componentId,
+            await logged(`页面 ${pageKey}（${instance}）的数据源 ${componentId} 没取到`, () =>
+              source.data({ input, ctx }),
+            ),
+          );
           return { status: 200, body: { data }, render: RAW };
         }
         const source = checked.sources.get(componentId);
@@ -510,7 +529,10 @@ export function createPageRegistry(deps: PageRegistryDeps) {
         const ctx = contextOf(entry, query.sessionId, base);
         // 详情里的数据源另收 rowKey
         const args = rowKey === undefined ? { ctx } : { ctx, rowKey };
-        const body = { data: shaped(entry, source, await source.component.data(args)) };
+        const fetched = await logged(`页面 ${pageKey}（${instance}）的数据源 ${componentId} 没取到`, () =>
+          source.component.data(args),
+        );
+        const body = { data: shaped(entry, source, fetched) };
         return source.component.type === 'markdown' ? { status: 200, body, render: MARKDOWN } : { status: 200, body };
       }),
 
@@ -539,14 +561,9 @@ export function createPageRegistry(deps: PageRegistryDeps) {
         if (action.effect !== 'read') {
           logger.info(`页面动作 ${name}（${action.effect}）：${instance} 的页面 ${pageKey}，来自 ${from}`);
         }
-        // 处理函数抛错由这里记一行告警：界面上出错提示的「查看日志」链到本实例
-        let result: unknown;
-        try {
-          result = await action.handler(rowKey === undefined ? { input, ctx } : { rowKey, input, ctx });
-        } catch (err) {
-          logger.warn(`页面 ${pageKey}（${instance}）的动作 ${name} 没做成：${toSource(textOf(err))}`);
-          throw err;
-        }
+        const result: unknown = await logged(`页面 ${pageKey}（${instance}）的动作 ${name} 没做成`, () =>
+          action.handler(rowKey === undefined ? { input, ctx } : { rowKey, input, ctx }),
+        );
         if (result !== undefined && !isText(result)) {
           logger.warn(`页面 ${pageKey}（${instance}）的动作 ${name} 返回的不是一句话，按失败处理`);
           throw new Refusal(500, t('notASentence', { action: name }));

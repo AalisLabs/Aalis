@@ -324,14 +324,17 @@ describe('数据源的闸门', () => {
     expect(await data('panel', 'who', { sessionId: 'alias' })).toEqual({ status: 200, body: { data: 'webui:real' } });
   });
 
-  it('数据源抛错回 500 与原因；返回的形状不对回 500 并记告警', async () => {
+  it('数据源抛错回 500 与原因、返回的形状不对回 500，都记告警（哪个实例、页面、数据源与原因）', async () => {
     const { data, logs } = await setup();
     expect(await data('jobs', 'broken')).toEqual({ status: 500, body: { error: '记录读不出来' } });
     expect(await data('jobs', 'wrong')).toEqual({
       status: 500,
       body: { error: '数据源 wrong 返回的数据不对：要返回字符串或文字对象' },
     });
-    expect(logs).toContain(`warn 页面 jobs（${OWNER}）的数据源 wrong 返回的数据不对：要返回字符串或文字对象`);
+    expect(logs.filter(line => line.startsWith('warn 页面'))).toEqual([
+      `warn 页面 jobs（${OWNER}）的数据源 broken 没取到：记录读不出来`,
+      `warn 页面 jobs（${OWNER}）的数据源 wrong 返回的数据不对：要返回字符串或文字对象`,
+    ]);
   });
 
   it('表格的行：rowKey 要是不重复的非空字符串，visibleWhen 指名的字段要是布尔值，字符串数组原样下发', async () => {

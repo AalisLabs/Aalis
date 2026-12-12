@@ -263,6 +263,11 @@ function definePages(webui: BoundWebui, module: string, received: unknown[]) {
       big: { data: () => 1n },
       cyclic: { data: () => cyclic },
       nothing: { data: () => undefined },
+      broken: {
+        data: () => {
+          throw new Error('卡片读不出来');
+        },
+      },
     },
     actions: {
       archive: {
@@ -641,6 +646,12 @@ describe('插件前端的数据源与动作走同一道闸门', () => {
         ),
       ).toBe(true);
     }
+  });
+
+  it('数据源抛错回 500 与原因并记告警（哪个实例、页面、数据源与原因）', async () => {
+    const { data, logs } = await setup();
+    expect(await data('board', 'broken')).toEqual({ status: 500, body: { error: '卡片读不出来' } });
+    expect(logs).toContain(`warn 页面 board（${OWNER}）的数据源 broken 没取到：卡片读不出来`);
   });
 
   it('会话面板：缺 sessionId 回 400，会话不存在回 404，插件收到规范化后的 id', async () => {
