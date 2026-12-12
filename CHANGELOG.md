@@ -10,6 +10,7 @@
 
 ## 未发布
 
+- aalis（新包）：不带前缀的包名，装上就有 `aalis` 命令，与 @aalis/cli 带的是同一个（`npm i -g aalis`、`npx aalis`）。
 - @aalis/api-session-protocol（破坏性）、@aalis/plugin-session-server、@aalis/plugin-webui-client、@aalis/cli：会话列表不再标有审批在等的会话：WebUI 不写「等你批准」、不把它排到最前，房间与工作区的组头不再有需要处理的数，房间组不再因此自动展开、组里也不因此露出，房间表的状态筛选去掉「需要处理」，终端 `/resume` 不写「需要处理」；`RoomGroup` 去掉 `attention`，「我的」区的排序不再看它。审批由各自的会话处理；会话摘要的 `attention` 留着，后台面板里子会话那一行照旧写「等你批准」。
 - @aalis/plugin-chat-approval、@aalis/plugin-webui-client、@aalis/cli：审批卡不再写「谁要的」，只写要什么人批与原因；是谁的请求看会话里的上下文。提请求的人回「拒绝」撤回卡的规则不变。
 - @aalis/plugin-adapter-onebot：号在同一条连接上下线再上线（不断开重连）时补一次存档：账号匹配的心跳报离线就暂停补存档，转为在线的心跳到来时补；同一条连接一次只跑一遍补存档，再起的一遍等上一遍落定才开始，同一条消息不会补进两次。原先只有补存档中途撞上「未登录」才暂停、上线后补；下线时没在补的，上线后不补，号离线期间别人发的消息实现端也不推，这些消息就收不到了。
