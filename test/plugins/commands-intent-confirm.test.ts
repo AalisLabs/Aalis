@@ -28,7 +28,7 @@ const MEMBER = { platform: 'onebot', userId: '30001' };
 const OTHER = { platform: 'onebot', userId: '30002' };
 const DM = `onebot:10000:private:${MEMBER.userId}`;
 const GROUP = 'onebot:10000:group:20001';
-const TIMEOUT_MS = 60_000;
+const TIMEOUT_MS = 30_000;
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -228,7 +228,7 @@ describe('处理函数当面问发出者（session.confirm）', () => {
     const s = await setup();
     await s.say({ content: '/ask' });
     await vi.waitFor(() => expect(s.to(DM)).toHaveLength(1));
-    expect(s.to(DM)[0]).toBe('<问题>？回复 y 确认，回复其他内容取消；60 秒内不回复也取消。');
+    expect(s.to(DM)[0]).toBe('<问题>？回复 y 确认，回复其他内容取消；30 秒内不回复也取消。');
     await s.say({ content: 'y' });
     await vi.waitFor(() => expect(s.to(DM)).toHaveLength(2));
     await s.say({ content: '/ask' });

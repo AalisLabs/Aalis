@@ -376,7 +376,7 @@ describe('内置指令的说明与回复按会话的语言', () => {
     s.host.commands.use.command('zz-probe', '探针', { policy: { level: 0, confirm: true } }).action(() => 'ran');
     const sessionId = await s.session(['en']);
     expect((await s.ask(sessionId, '/zz-probe')).content).toBe(
-      'Run /zz-probe? Reply y to confirm, anything else to cancel; no reply within 60 seconds also cancels.',
+      'Run /zz-probe? Reply y to confirm, anything else to cancel; no reply within 30 seconds also cancels.',
     );
     expect((await s.ask(sessionId, 'n')).content).toBe('cancelled');
   });

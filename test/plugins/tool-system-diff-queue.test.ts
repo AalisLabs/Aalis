@@ -33,7 +33,7 @@ import { macrotask } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // /diff 判定要问时当面问发指令的 owner（指令服务的 session.confirm）：/diff 排在会话的队里，前面的处理完才执行、才问；
-// 本人回 y 才跑 git，回别的、60 秒不回都不跑；问的回复被指令插件截走，不交给 agent。每种结局之后到的话照常开轮，谁都不等住谁。
+// 本人回 y 才跑 git，回别的、30 秒不回都不跑；问的回复被指令插件截走，不交给 agent。每种结局之后到的话照常开轮，谁都不等住谁。
 // 不是 owner 的（owner 把门槛调低了）不问，直接拒。经真实的网关、指令、权限插件与 agent；触及是替身：命令在本机执行，
 // 交来的判定都要问（像没有可用的沙箱时那样），没给 approve 的拒；git 是真的，在一个不是仓库的临时目录里跑。
 // ════════════════════════════════════════════════════════════
@@ -41,7 +41,7 @@ import { macrotask } from '../helpers/plugins-settled.js';
 const WEBUI = { sessionId: 'zz-diff-webui', platform: 'webui', userId: 'console' };
 const MEMBER = { sessionId: 'onebot:10000:private:30001', platform: 'onebot', userId: '30001' };
 const ASK = '<在本机执行>';
-const QUESTION = `${ASK}。确认执行 /diff 吗？回复 y 确认，回复其他内容取消；60 秒内不回复也取消。`;
+const QUESTION = `${ASK}。确认执行 /diff 吗？回复 y 确认，回复其他内容取消；30 秒内不回复也取消。`;
 const REFUSED = '<要 owner 批准>';
 
 let cwd: string;
@@ -171,14 +171,14 @@ describe('/diff 要问时当面问发指令的 owner', () => {
     expect(s.order).toEqual(['开 <乙>', '结 <乙>']);
   });
 
-  it('60 秒不回：取消，git 不跑；之后的话照常开轮', async () => {
+  it('30 秒不回：取消，git 不跑；之后的话照常开轮', async () => {
     const s = await boot();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const diff = s.say('/diff');
     // 等问出来：不用 vi.waitFor，它在假定时器下每轮都把钟拨快
     while (s.replies().length === 0) await macrotask();
     expect(s.replies()).toEqual([QUESTION]);
-    await vi.advanceTimersByTimeAsync(60_000 - 1);
+    await vi.advanceTimersByTimeAsync(30_000 - 1);
     expect(s.replies(), '时限之内还在等').toEqual([QUESTION]);
     await vi.advanceTimersByTimeAsync(1);
     await diff;

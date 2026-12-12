@@ -163,7 +163,7 @@ function registerCommands({
   // 声明了 confirm 的指令执行前问（守卫的 confirmIntent），处理函数执行到一半也能问（argv.session.confirm），同一个入口。
   // 只认这个人在这个会话里的下一条消息（带 source 的注入不认）：y 为确认，其余取消，这条回复吞掉、不往下走；
   // 时限内不回也取消。问的是「确定要这么做吗」，不是 owner 审批：非 owner 的发出者本人确认即可。
-  const INTENT_TIMEOUT_MS = 60_000;
+  const INTENT_TIMEOUT_MS = 30_000;
   const YES = /^\s*(?:y|yes)\s*$/i;
   /** 等回复的意图确认：键是会话与发出者；settle 结算，done 在问它的那次调用把回复发出之后兑现 */
   const intents = new Map<string, { settle: (confirmed: boolean) => void; done: Promise<void> }>();
