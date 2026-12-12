@@ -17,6 +17,7 @@ import { Dialog } from '../components/Dialog';
 import { useToast } from '../components/Toast';
 import { useConnection } from '../connection';
 import { tr } from '../language';
+import { useHost } from '../plugins/list';
 import { isRecord, postJson, useJson } from '../rest';
 import { t } from '../texts';
 import { ActionForm } from './ActionForm';
@@ -126,6 +127,7 @@ export function PageScope({ page, sessionId, version, children }: Scope & { chil
   const [reconnects, reconnected] = useReducer((n: number) => n + 1, 0);
   useEffect(() => admin.onReconnect(reconnected), [admin]);
   const toast = useToast();
+  const host = useHost();
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const [pending, setPending] = useState<Pending>();
   /** 正在显示的对话框：调用回来时据此判断发起它的那个还开着没有 */
@@ -160,14 +162,15 @@ export function PageScope({ page, sessionId, version, children }: Scope & { chil
     [page, sessionId, toast],
   );
 
+  /** 动作没做成时宿主记一行告警，「查看日志」去看宿主 */
   const failed = useCallback(
     (action: Localized<ActionView>, err: unknown) =>
       toast({
         kind: 'danger',
         text: tr('actionFailed', { action: action.label, error: (err as Error).message }),
-        source: page.instance,
+        source: host,
       }),
-    [toast, page.instance],
+    [toast, host],
   );
 
   const running = useMemo<Running>(

@@ -17,7 +17,7 @@ import { useToast } from '../components/Toast';
 import { useConnection } from '../connection';
 import { text, tr } from '../language';
 import { packedTexts } from '../language-provider';
-import { usePluginNames } from '../plugins/list';
+import { useHost, usePluginNames } from '../plugins/list';
 import { isRecord, useJson } from '../rest';
 import { paths } from '../routes';
 import { formatValue } from '../settings/field';
@@ -119,6 +119,9 @@ function Frame({ page, sessionId, texts, reload }: Omit<FramePageProps, 'reloads
   const { session, admin } = useConnection();
   const navigate = useNavigate();
   const toast = useToast();
+  /** 动作没做成时宿主记一行告警，「查看日志」去看宿主；挂载只做一次，报的时候取此刻的值 */
+  const host = useRef<string>(undefined);
+  host.current = useHost();
   const iframe = useRef<HTMLIFrameElement>(null);
   const [nonce] = useState(randomNonce);
   const [state, setState] = useState<'loading' | 'ready' | FrameStop>('loading');
@@ -142,7 +145,7 @@ function Frame({ page, sessionId, texts, reload }: Omit<FramePageProps, 'reloads
         },
         ask: question => new Promise(answer => setAsking({ question, answer })),
         openSession: id => navigate(paths.session(id)),
-        report: (kind, text) => toast({ kind, text, source: page.instance }),
+        report: (kind, text) => toast({ kind, text, source: host.current }),
       }),
     [],
   );

@@ -419,14 +419,17 @@ describe('动作的闸门', () => {
     expect(received).toEqual([{ name: '早报', times: 3, mode: 'once' }]);
   });
 
-  it('处理函数抛错回 500 与原因；返回的不是一句话按失败处理并记告警', async () => {
+  it('处理函数抛错回 500 与原因并记告警（哪个实例、页面、动作与原因）；返回的不是一句话按失败处理并记告警', async () => {
     const { act, logs } = await setup();
     expect(await act('jobs', 'remove', { rowKey: 'a' })).toEqual({
       status: 500,
       body: { error: '任务 a 正在运行，不能删除' },
     });
     expect(await act('jobs', 'peek')).toEqual({ status: 500, body: { error: '动作 peek 返回的不是一句话' } });
-    expect(logs).toContain(`warn 页面 jobs（${OWNER}）的动作 peek 返回的不是一句话，按失败处理`);
+    expect(logs.filter(line => line.startsWith('warn 页面'))).toEqual([
+      `warn 页面 jobs（${OWNER}）的动作 remove 没做成：任务 a 正在运行，不能删除`,
+      `warn 页面 jobs（${OWNER}）的动作 peek 返回的不是一句话，按失败处理`,
+    ]);
   });
 
   it('write 与 destructive 记一行 info 日志（动作、实例、来源地址），read 不记', async () => {

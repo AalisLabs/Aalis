@@ -759,11 +759,19 @@ describe('转发', () => {
     expect(screen.getByRole('dialog', { name: '清空？' })).toBeTruthy();
   });
 
-  it('destructive 失败：框架收到 failed，Toast 写原因', async () => {
+  it('destructive 失败：框架收到 failed，Toast 写原因，「查看日志」链到宿主（动作没做成由宿主记告警）', async () => {
     app = await renderApp(
       pagePath(BOARD),
       {},
-      boardRest({ [actionPath(BOARD, 'purge')]: () => Response.json({ error: '列表锁住了' }, { status: 500 }) }),
+      boardRest({
+        [actionPath(BOARD, 'purge')]: () => Response.json({ error: '列表锁住了' }, { status: 500 }),
+        '/api/plugins': {
+          plugins: [
+            { name: 'zz-board', instanceId: 'zz-board', displayName: '看板插件', state: 'active' },
+            { name: 'zz-ui', instanceId: 'zz-ui', displayName: '界面服务', state: 'active', self: true },
+          ],
+        },
+      }),
     );
     const peer = await connect();
     const time = clock();
@@ -772,7 +780,11 @@ describe('转发', () => {
     time.advance(DIALOG_ARM_MS);
     fireEvent.click(dialog('清空？').getByRole('button', { name: '清空' }));
     expect(await act(() => result)).toMatchObject({ ok: false, error: { code: 'failed', message: '列表锁住了' } });
-    expect(await screen.findByText('清空失败：列表锁住了')).toBeTruthy();
+    const failed = await screen.findByRole('alert');
+    expect(failed.textContent).toContain('清空失败：列表锁住了');
+    expect(within(failed).getByRole('link', { name: '查看日志' }).getAttribute('href')).toBe(
+      '/health/logs?plugin=zz-ui',
+    );
   });
 
   it('open 外链：宿主对话框按纯文本写出完整地址，「打开」是在新标签打开的真实链接；500 毫秒内点它无效；点了回空，不调 window.open；取消回 cancelled', async () => {

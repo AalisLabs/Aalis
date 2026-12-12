@@ -11,6 +11,7 @@ import {
   installDialog,
   language,
   optionsOf,
+  pluginRow,
   renderApp,
   restCalls,
 } from './harness.js';
@@ -584,7 +585,7 @@ describe('动作', () => {
     expect(await screen.findByText('已保存任务 晨报')).toBeTruthy();
   });
 
-  it('对话框发出后关掉：这一行显示「进行中」、不能再点；回来时不关之后打开的对话框，失败改用 Toast 报', async () => {
+  it('对话框发出后关掉：这一行显示「进行中」、不能再点；回来时不关之后打开的对话框，失败改用 Toast 报、链到宿主的日志', async () => {
     const held: Record<string, () => void> = {};
     const hold = (name: string, reply: unknown) => () =>
       new Promise(resolve => {
@@ -596,6 +597,7 @@ describe('动作', () => {
       jobsRest({
         [actionPath(JOBS, 'remove')]: hold('remove', { message: '已删除 周报' }),
         [actionPath(JOBS, 'edit')]: hold('edit', Response.json({ error: '任务 备份 不存在' }, { status: 500 })),
+        '/api/plugins': { plugins: [pluginRow('zz-jobs:night'), pluginRow('zz-ui', { self: true })] },
       }),
     );
     await table().findByText('周报');
@@ -628,8 +630,8 @@ describe('动作', () => {
     expect(failed.textContent).toContain('编辑失败：任务 备份 不存在');
     expect(
       within(failed).getByRole('link', { name: '查看日志' }).getAttribute('href'),
-      '出错 Toast 链到页面所属实例的日志',
-    ).toBe('/health/logs?plugin=zz-jobs%3Anight');
+      '动作没做成由宿主记告警，出错 Toast 链到宿主的日志',
+    ).toBe('/health/logs?plugin=zz-ui');
   });
 
   it('带输入的 destructive 动作：表单里同样写警示，插件没写确认文案时是宿主的默认警示', async () => {

@@ -539,7 +539,14 @@ export function createPageRegistry(deps: PageRegistryDeps) {
         if (action.effect !== 'read') {
           logger.info(`页面动作 ${name}（${action.effect}）：${instance} 的页面 ${pageKey}，来自 ${from}`);
         }
-        const result = await action.handler(rowKey === undefined ? { input, ctx } : { rowKey, input, ctx });
+        // 处理函数抛错由这里记一行告警：界面上出错提示的「查看日志」链到本实例
+        let result: unknown;
+        try {
+          result = await action.handler(rowKey === undefined ? { input, ctx } : { rowKey, input, ctx });
+        } catch (err) {
+          logger.warn(`页面 ${pageKey}（${instance}）的动作 ${name} 没做成：${toSource(textOf(err))}`);
+          throw err;
+        }
         if (result !== undefined && !isText(result)) {
           logger.warn(`页面 ${pageKey}（${instance}）的动作 ${name} 返回的不是一句话，按失败处理`);
           throw new Refusal(500, t('notASentence', { action: name }));
