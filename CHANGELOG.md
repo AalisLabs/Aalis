@@ -10,10 +10,12 @@
 
 ## 未发布
 
+- @aalis/api-approval（破坏性）、@aalis/plugin-session-server、@aalis/api-session-protocol（破坏性）、@aalis/plugin-webui-client：审批卡等 30 秒，原先 60 秒。推出之后不再看在场，去掉 30 秒的重连宽限：覆盖它的客户端都离开也等满 30 秒、按超时结算，原先过了宽限按没人在场结算；排着的轮到时没人在场的按没人在场结算，原先在宽限里照常推出。卡在等时这个会话里来了真人发的、要她回的别的消息（过了指令、触发判定与流控），这个会话里推出的与排着的当场按拒绝结算，新的结算来源 `next-message`，回给模型的话写明先看那条消息说了什么；那条消息照常交给这一轮，原先卡照旧等。WebUI 与终端的输入框里发「同意」「这一轮都同意」时，这个会话里有卡在等就是对它的应答、不发出，原先当成普通消息发出。api-approval 加 `answerWordOf`，让人打字应答的审批面共用。WebUI 工具行的结算句加一种原因「卡在等时来了别的消息」。
+- @aalis/plugin-chat-approval（破坏性）：回「同意」不必引用审批消息：私聊里直接回，群里 @ 她回，批的是这个窗口里在等的那张；引用审批消息的照旧批那一张，对她的 @ 在正文哪里都不算正文。去掉回「拒绝」这种应答，提请求的人也不再能回「拒绝」撤卡：卡在等时叫到她的别的话按拒绝结算（见上一条）。卡上的回法改成「30 秒后本审批卡过期。」加怎么回（群里写引用本卡或 @ 我回复「同意」、其他叫到我的内容都视为拒绝，私聊写回复「同意」、发其他内容视为拒绝），有「这一轮都批」的另起一行写它的回法；过期那一行改成「<工具> 的审批卡已过期，这次没有执行。」。平台不给消息 id 时不再补一句这里无法应答。
 - @aalis/api-approval（破坏性）、@aalis/plugin-session-server、@aalis/api-session-protocol（破坏性）、@aalis/plugin-chat-approval、@aalis/plugin-webui-client、@aalis/cli：子任务里不出审批卡：所在会话是子会话的审批请求当场按拒绝结算（新的结算来源 `subtask`），回给模型的话写明把需要批准的事交回主会话，由主会话申请；会话开了免确认的照样免。审批对象去掉 `chain`，聊天窗口与终端的卡不再有「子任务」一行；会话摘要去掉 `attention`，后台面板里子会话那一行不再写「等你批准」，审批推出与结算不再推 `sessions/changed`。原先子任务里的卡推到根会话所在的窗口与 WebUI，由能批的人批。
 - aalis（新包）：不带前缀的包名，装上就有 `aalis` 命令，与 @aalis/cli 带的是同一个（`npm i -g aalis`、`npx aalis`）。
 - @aalis/api-session-protocol（破坏性）、@aalis/plugin-session-server、@aalis/plugin-webui-client、@aalis/cli：会话列表不再标有审批在等的会话：WebUI 不写「等你批准」、不把它排到最前，房间与工作区的组头不再有需要处理的数，房间组不再因此自动展开、组里也不因此露出，房间表的状态筛选去掉「需要处理」，终端 `/resume` 不写「需要处理」；`RoomGroup` 去掉 `attention`，「我的」区的排序不再看它。审批由各自的会话处理。
-- @aalis/plugin-chat-approval、@aalis/plugin-webui-client、@aalis/cli：审批卡不再写「谁要的」，只写要什么人批与原因；是谁的请求看会话里的上下文。提请求的人回「拒绝」撤回卡的规则不变。
+- @aalis/plugin-chat-approval、@aalis/plugin-webui-client、@aalis/cli：审批卡不再写「谁要的」，只写要什么人批与原因；是谁的请求看会话里的上下文。
 - @aalis/plugin-adapter-onebot：号在同一条连接上下线再上线（不断开重连）时补一次存档：账号匹配的心跳报离线就暂停补存档，转为在线的心跳到来时补；同一条连接一次只跑一遍补存档，再起的一遍等上一遍落定才开始，同一条消息不会补进两次。原先只有补存档中途撞上「未登录」才暂停、上线后补；下线时没在补的，上线后不补，号离线期间别人发的消息实现端也不推，这些消息就收不到了。
 - @aalis/plugin-adapter-onebot：v11 实现端在同一条连接上换号（不断开重连）时按换号处理：消息、在线心跳、连接事件或取账号信息报的账号与记下的不同，就记下新账号，旧号的昵称与频道成员 id 作废、按新号重取，并按新号重补存档；换号之前发出、之后才回来的结果不写（换走又换回原来的号也算换过），旧号在跑的补存档停下，分条发送途中换了号的剩下几条不再发。原先一直记着第一次见到的账号：换号之后收得到新号的消息却回不出去，昵称与频道里的提及也还按旧号认。
 - @aalis/api-webui（破坏性）、@aalis/plugin-webui-server、@aalis/plugin-webui-client：「需要处理」不再列等批的审批，只列插件故障与插件的提示：`AttentionItem` 去掉 `approval` 一类，审批推出与结算不再推 `attention.changed`。等批的审批在会话列表里标成需要我处理，在各自的会话里批；首页摘要、运行状况、图标栏角标与标签页标题里的数随之不含审批。
@@ -37,7 +39,7 @@
 - @aalis/plugin-session-server：房间里没过定稿校验的那一版标「没有发出：<原因>」，原先一律标「没有发出：格式校验没通过，已重试」；那一版什么也没说的另出一条通知（`topic` 为 `rejected`）「有一版回复是空的，没有发出：<原因>」。没落库回复的一轮刷新后从回合记录带的时间线还原她说过的话与工具卡，标法同实时推送，原先刷新后这些话就没了。不再按一轮说了几版推断重试：旧存档里没有 `rejected` 段的几版不再标「已重试」。
 - @aalis/api-approval、@aalis/api-session-protocol（破坏性）：审批卡加一项「这一轮都批」（`options` 与应答的 `decision` 多 `approve-turn`，请求带回合、没有申请的项时才有；自己做审批面的要认这一项），结算加 `forTurn`。点了它，这一张批准，同一会话同一回合里同一条登记之后的调用不出卡、直接批准（结算的应答人是点的人，带 `forTurn`），只要点的人此刻能批它、它的名单里此刻不能批的人都在点的那张卡上；回合结束即失效。卡上没有这一项时选它回 `forbidden`。
 - @aalis/plugin-session-server：按上一条实现；审计里免卡批准的决定带 `grant`（点的那一张的 id），点它的那一张的决定带 `forTurn`。
-- @aalis/plugin-chat-approval：引用审批消息回「这一轮都同意」（或 approve turn）是这一轮都批，卡上有这一项时末行写明这种回法。
+- @aalis/plugin-chat-approval：回「这一轮都同意」（或 approve turn）是这一轮都批，卡上有这一项时写明这种回法。
 - @aalis/cli：终端的审批卡有这一项时排在批准与拒绝之间，←、→ 在几项间移；结算那一行写「已批准（这一轮都批）」。
 - @aalis/plugin-webui-client：审批卡有这一项时多一个「这一轮都批」按钮，工具行的结算句写「已批准 · 这一轮都批」。
 - @aalis/api-session-protocol、@aalis/plugin-session-server：经结构化输出的回复（存档记了可见正文的）在 `agent-message` 条目上另带 `raw`，是模型交出的信封原样；实时与历史是同一份。

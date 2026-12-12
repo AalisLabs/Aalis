@@ -3,7 +3,7 @@
  *
  * 模型发起、需要批准的操作以审批对象的形式出现：发起方发起并等结算，审批对象推给审批面，能批的人应答，结果回给
  * 发起方。审批只有一种，发起方给出这一张谁能批（canAnswer）与卡上写的「要什么人批」（approver）。本包只有类型、服务描述符
- * `approvals` 与卡片清洗函数 `sanitizeForCard`、`clipForCard`。
+ * `approvals`、卡片清洗函数 `sanitizeForCard`、`clipForCard` 与打字应答的识别 `answerWordOf`。
  *
  * 三类使用方：
  * - 发起方（执行守卫）：`request(req, signal)` 发起一个审批并等它结算，拒绝时结果里带着回给模型的话。能不能出卡（这一轮是不是
@@ -120,10 +120,12 @@ export interface Approval {
  * - `answer`：能批的人应答（批准或拒绝），或这一轮的那个人拒绝（撤掉自己这张卡）；有人点了「这一轮都批」而免卡批准的也是
  *   它（结算带 forTurn，应答人是点的人）；
  * - `unqualified`：这一轮的那个人回批准（含这一轮都批），可他不能批这一张：当场按拒绝结算，应答人是他；
- * - `absent`：没人在场：发起时没有覆盖它的在场接入，或等待中它们都没了（客户端断开、变为不在场，审批面的登记撤回），且宽限内
- *   没有恢复。聊天窗口的会话里的审批在有审批面接着聊天窗口时一直有覆盖，不会这样结算；
+ * - `absent`：没人在场：发起时没有覆盖它的在场接入，或排在同一会话后面的、轮到它推出时没有了。推出之后不再看在场，覆盖它的
+ *   接入都离开也等满时限。聊天窗口的会话里的审批在有审批面接着聊天窗口时一直有覆盖，不会这样结算；
  * - `subtask`：所在会话是子会话（子任务）：子任务里不出卡，发起时当场按拒绝结算；
  * - `timeout`：等满时限；
+ * - `next-message`：卡还在等的时候，这个会话里来了一条真人发的、要她回的别的消息：当场按拒绝结算（这个会话里排着的一并结算），
+ *   那条消息照常交给这一轮；
  * - `settings-changed`：发起方撤卡（请求的 stale 断开），如这个会话的档位或审批设置变了；
  * - `turn-ended`：发起它的回合结束或中止，或发起方的中止信号断开（如工具撤回登记）；
  * - `shutdown`：审批服务停止。
@@ -134,6 +136,7 @@ export type ApprovalSource =
   | 'absent'
   | 'subtask'
   | 'timeout'
+  | 'next-message'
   | 'settings-changed'
   | 'turn-ended'
   | 'shutdown';
@@ -327,6 +330,31 @@ declare module '@aalis/api-events' {
     /** 一个推给过审批面的审批结算了，state 是结局 */
     'approval:settled': [approval: Approval];
   }
+}
+
+// ════════════════════════════════════════════════════════════
+// 打字的应答
+// ════════════════════════════════════════════════════════════
+
+/** 应答首尾不论的一个字：空白（含全角空格）与标点 */
+const EDGE = /[\s。！!.~，,？?：:]/;
+const APPROVE = /^(?:同意|approve)$/i;
+const APPROVE_TURN = /^(?:这一轮都同意|approve turn)$/i;
+
+/**
+ * 打字回的应答词，让人打字应答的审批面共用：去掉首尾的空白与标点之后，整条恰为「同意」「approve」是批准，恰为「这一轮都同意」
+ * 「approve turn」是这一轮都批，英文不分大小写；别的（「同意吗」「同意不了」）都不是，交出 undefined。首尾逐字扫描，很长的一串
+ * 空白也是线性的
+ */
+export function answerWordOf(text: string): 'approve' | 'approve-turn' | undefined {
+  let start = 0;
+  let end = text.length;
+  while (start < end && EDGE.test(text[start])) start++;
+  while (end > start && EDGE.test(text[end - 1])) end--;
+  const whole = text.slice(start, end);
+  if (APPROVE.test(whole)) return 'approve';
+  if (APPROVE_TURN.test(whole)) return 'approve-turn';
+  return undefined;
 }
 
 // ════════════════════════════════════════════════════════════

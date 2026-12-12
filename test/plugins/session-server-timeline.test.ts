@@ -5359,7 +5359,7 @@ describe('接 agent 与网关', () => {
             : [],
     );
 
-  it('等审批时 owner 又发的一句并入这一轮、这一轮以带时间线的回复收尾：刷新后的历史与实时逐条一致，前半段不重出，工具卡只一张、带着审批结算', async () => {
+  it('等审批时 owner 又发的一句按拒绝结了那张卡、并入这一轮，这一轮以带时间线的回复收尾：刷新后的历史与实时逐条一致，前半段不重出，工具卡只一张、带着审批结算', async () => {
     const started = await startAgent([callProbe, { content: '<收到>' }], async ctx => {
       const outcome = await started.app.bind({ approvals }).approvals.use.request(
         {
@@ -5401,13 +5401,10 @@ describe('接 agent 与网关', () => {
     await vi.waitFor(() => expect(owner.notifications('approval/requested')).toHaveLength(1));
     const { approval } = owner.notifications('approval/requested')[0]!;
     await c.call('turn/send', { sessionId: s.id, content: '<补一句>' });
-    await vi.waitFor(() => expect(queued(c.timeline(s.id, sub))?.entries).toHaveLength(1));
-    await owner.call('approval/respond', {
-      approvalId: approval.id,
-      decision: 'approve',
-      contentHash: approval.contentHash,
-    });
     await vi.waitFor(() => expect(turnItems().at(-1)).toMatchObject({ outcome: 'replied' }));
+    expect(owner.notifications('approval/settled')).toMatchObject([
+      { approvalId: approval.id, state: 'denied', source: 'next-message' },
+    ]);
 
     const timeline = c.timeline(s.id, sub);
     expect(timeline.flatMap(i => (i.kind === 'user-message' ? [i.entry] : []))).toEqual(['opened', 'joined']);
@@ -5415,7 +5412,7 @@ describe('接 agent 与网关', () => {
     expect(live).toEqual([
       { kind: 'user-message', text: '<先跑一下>', attachments: [] },
       { kind: 'agent-message', text: '先查一下', attachments: [] },
-      { kind: 'tool-call', itemId: approval.callId, status: 'completed', result: '{"ok":true}', settled: 'approved' },
+      { kind: 'tool-call', itemId: approval.callId, status: 'denied', result: 'denied', settled: 'denied' },
       { kind: 'user-message', text: '<补一句>', attachments: [] },
       { kind: 'agent-message', text: '<收到>', attachments: [] },
     ]);

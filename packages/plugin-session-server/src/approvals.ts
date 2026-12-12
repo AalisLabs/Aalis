@@ -6,7 +6,8 @@
 // 卡还没结的算在场，上报离开时推给它、还没结的卡对它算没收到，变为在场时补推。聊天窗口那一份（登记审批面时给了 windows 的）
 // 覆盖聊天窗口的会话里的审批，不看谁、不判在场：一推出就推，接上时补推，这些审批因此一直有覆盖。子会话（子任务）里不出卡，
 // 发起时当场按拒绝结算；发起时没有覆盖它的在场接入直接拒绝。同一会话的审批排队，一次只推出一张卡，等待从推出那一刻算起；不设
-// 频率上限。等满 60 秒、覆盖它的在场接入都离开且 30 秒内没有回来、发起方撤卡、回合结束或中止、服务停止时结算。
+// 频率上限。轮到时没有覆盖它的在场接入的直接拒绝；推出之后不再看在场。等满 30 秒、卡在等时这个会话里来了要她回的别的消息、
+// 发起方撤卡、回合结束或中止、服务停止时结算。
 // 应答先答先得：已结算的一律回已结算；还在等的，id 由本服务签发、归这个接入覆盖（否则不认识），应答人（客户端的身份，聊天窗口里
 // 是回复的人）能批这一张（这一轮恰好一个人时他拒绝自己这张除外，算撤卡），内容哈希一致。
 // 「这一轮都批」按回合记下点的那一张，同一会话同一回合同一条登记之后的请求合条件的不出卡、按批准结算（排着的当场结算），回合结束即删。
@@ -46,14 +47,9 @@ import { otherArgs, resolveDisplay } from './display.js';
 import { t } from './texts.js';
 
 /** 推出之后等应答的时限 */
-const APPROVAL_WAIT_MS = 60_000;
+const APPROVAL_WAIT_MS = 30_000;
 /** 客户端最近一次活动在这段时间内算在场 */
 const PRESENCE_WINDOW_MS = 10 * 60_000;
-/**
- * 等待中覆盖它的在场接入全部离开（客户端断开或转为不在场）之后，再等这么久才按没人在场结算：手机切到别的应用、锁屏，
- * 桌面上切一下标签页，都会让连接挂起或页面转为不可见，回来时重连、重报在场，卡片照常等着。不延长总的等待时限
- */
-const ABSENCE_GRACE_MS = 30_000;
 /** 记住最近结算的这么多个 id：后到的应答回 approval-settled，更早的按不认识的 id 处理 */
 const SETTLED_MEMORY = 1000;
 
@@ -160,6 +156,10 @@ const REASONS: Record<Exclude<ApprovalSource, 'answer' | 'unqualified'>, [reason
     '不能在子任务里申请；不要换别的办法绕过，把需要批准的事交回主会话，由主会话申请',
   ],
   timeout: [`等了 ${APPROVAL_WAIT_MS / 1000} 秒没有人应答`, '可以再申请；不要换别的办法绕过'],
+  'next-message': [
+    '卡还在等的时候，这个会话里来了别的消息，按拒绝算',
+    '先看那条消息说了什么；要做的话可以再申请，不要换别的办法绕过',
+  ],
   'settings-changed': ['这个会话的档位或审批设置变了，这张卡已撤掉', '可以按新的设置再申请'],
   'turn-ended': ['发起它的回合已结束', '可以在新的一轮里再申请'],
   shutdown: ['审批服务已停止', '服务恢复后可以再申请'],
@@ -207,10 +207,6 @@ export function createApprovals(deps: ApprovalDeps) {
   const settledIds = createBoundedMap<string, true>({ max: SETTLED_MEMORY });
   /** 按回合记下点了「这一轮都批」的各张 */
   const grants = new Map<string, Grant[]>();
-  /** 每个会话从什么时候起推出的审批没有覆盖它的在场接入：这个会话的重连宽限从这一刻算 */
-  const uncoveredSince = new Map<string, number>();
-  /** 定在最早到期的那个会话的宽限上：有没了覆盖的会话时才有 */
-  let grace: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
 
   // 写入排队：请求总在它的决定之前落盘
@@ -287,11 +283,6 @@ export function createApprovals(deps: ApprovalDeps) {
     );
   /** 已推出、还没结的 */
   const shown = () => [...queues.values()].flatMap(queue => (queue[0]?.approval ? [queue[0]] : []));
-  /** 这个会话此刻在它的重连宽限里 */
-  const inGrace = (sessionId: string, now: number) => {
-    const since = uncoveredSince.get(sessionId);
-    return since !== undefined && now - since < ABSENCE_GRACE_MS;
-  };
 
   /** 推给它：它此刻拿着这张，结算时通知它；已经拿着的不重推 */
   function deliver(pending: Pending, attendee: Attendee): void {
@@ -300,37 +291,6 @@ export function createApprovals(deps: ApprovalDeps) {
     attendee.held.add(pending);
     pending.delivered.add(attendee);
     tell('推出', () => attendee.sink.requested(approval));
-  }
-
-  /**
-   * 在场或推出的审批有变：按会话记下推出的审批从什么时候起没有覆盖它的在场接入，有了覆盖或队列空了即撤（队首刚结、下一张
-   * 还没推出的那一拍照旧记着）；宽限的计时器定在最早到期的会话上。覆盖推出的审批的在场客户端都拿着它，不会到时失效，
-   * 只在离开、断开与登记撤回时变
-   */
-  function recheck(): void {
-    const now = Date.now();
-    for (const sessionId of uncoveredSince.keys()) if (!queues.has(sessionId)) uncoveredSince.delete(sessionId);
-    for (const pending of shown()) {
-      const { sessionId } = pending.req;
-      if (present(now, pending).length > 0) uncoveredSince.delete(sessionId);
-      else if (!uncoveredSince.has(sessionId)) uncoveredSince.set(sessionId, now);
-    }
-    clearTimeout(grace);
-    grace =
-      uncoveredSince.size === 0
-        ? undefined
-        : setTimeout(lapseGrace, Math.min(...uncoveredSince.values()) + ABSENCE_GRACE_MS - now);
-  }
-
-  /** 宽限到期：宽限已过的会话里推出的审批按没人在场结算 */
-  function lapseGrace(): void {
-    grace = undefined;
-    const now = Date.now();
-    for (const pending of shown()) {
-      const { sessionId } = pending.req;
-      if (uncoveredSince.has(sessionId) && !inGrace(sessionId, now)) settle(pending, 'expired', 'absent');
-    }
-    recheck();
   }
 
   function settle(pending: Pending, state: SettledState, source: ApprovalSource, by?: Answered): void {
@@ -395,10 +355,9 @@ export function createApprovals(deps: ApprovalDeps) {
           },
     );
     if (index === 0 && queue.length > 0) show(queue[0]);
-    recheck();
   }
 
-  /** 队首推给覆盖它的在场接入；排队期间发起方不要了的、已经没有这样的接入又不在这个会话的宽限内的，直接结算 */
+  /** 队首推给覆盖它的在场接入；排队期间发起方不要了的、已经没有这样的接入的，直接结算 */
   function show(pending: Pending): void {
     const withdrawn = withdrawnBy(pending);
     if (withdrawn) {
@@ -412,7 +371,7 @@ export function createApprovals(deps: ApprovalDeps) {
     }
     const now = Date.now();
     const audience = present(now, pending);
-    if (audience.length === 0 && !inGrace(pending.req.sessionId, now)) {
+    if (audience.length === 0) {
       settle(pending, 'expired', 'absent');
       return;
     }
@@ -440,7 +399,6 @@ export function createApprovals(deps: ApprovalDeps) {
     void deps.events.emit('approval:created', approval);
     tell('推出', () => deps.changed(approval));
     for (const attendee of audience) deliver(pending, attendee);
-    recheck();
   }
 
   /** 发起方不要这张了：回合已中止，或已撤卡 */
@@ -566,12 +524,10 @@ export function createApprovals(deps: ApprovalDeps) {
         // 变为在场：补推它覆盖的、还没结、它没拿着的审批；离开：推给它、还没结的对它算没收到
         if (active) for (const pending of shown()) deliver(pending, attendee);
         else attendee.held.clear();
-        recheck();
       },
       respond: answer => respond(attendee, who, answer),
       leave() {
         attendee.surface.attendees.delete(attendee);
-        recheck();
       },
     };
   }
@@ -586,25 +542,21 @@ export function createApprovals(deps: ApprovalDeps) {
     };
     // 聊天窗口那一份：接上时补推还没结的、根会话是聊天窗口的审批
     const window = windows && join(windows);
-    if (window) {
-      for (const pending of shown()) deliver(pending, window);
-      recheck();
-    }
+    if (window) for (const pending of shown()) deliver(pending, window);
     return {
       attend: (who, sink) => attendance(join(sink, who), who),
       respond: (who, answer) => respond(window, who, answer),
       detach() {
         surfaces.delete(surface);
         surface.attendees.clear();
-        recheck();
       },
     };
   }
 
   /** 结算一批：从队尾往前，队首最后结，免得排在后面的同批审批先被推出来 */
-  function settleAll(match: (pending: Pending) => boolean, source: 'turn-ended' | 'shutdown'): void {
+  function settleAll(match: (pending: Pending) => boolean, state: SettledState, source: ApprovalSource): void {
     for (const queue of [...queues.values()]) {
-      for (const pending of queue.filter(match).reverse()) settle(pending, 'cancelled', source);
+      for (const pending of queue.filter(match).reverse()) settle(pending, state, source);
     }
   }
 
@@ -622,17 +574,27 @@ export function createApprovals(deps: ApprovalDeps) {
     /** 回合结束：这一回合点的「这一轮都批」不再算，它发起的、还没结的审批按 cancelled 结算 */
     turnEnded: (turnId: string) => {
       grants.delete(turnId);
-      settleAll(pending => pending.req.turnId === turnId, 'turn-ended');
+      settleAll(pending => pending.req.turnId === turnId, 'cancelled', 'turn-ended');
     },
+    /** 这个会话里来了要她回的别的消息：在等的（推出的与排着的）按拒绝结算 */
+    supersede: (sessionId: string) =>
+      settleAll(pending => pending.req.sessionId === sessionId, 'denied', 'next-message'),
     /** 服务停止：没结的全部按 cancelled 结算，之后的请求直接拒绝 */
     close() {
       closed = true;
-      settleAll(() => true, 'shutdown');
-      clearTimeout(grace);
+      settleAll(() => true, 'cancelled', 'shutdown');
     },
     /** 已排进写入队列的审计都写完（写失败的已告警） */
     flushed: () => writing,
   };
+}
+
+/** 经这条连接的接入应答：被拒的按协议错误抛出（审批服务不在回 unsupported） */
+export function respondOn(attendance: ApprovalAttendance, answer: ApprovalAnswer): void {
+  const response = attendance.respond(answer);
+  if (!response.ok) {
+    throw failure(response.refusal === 'unavailable' ? 'unsupported' : response.refusal, response.message);
+  }
 }
 
 /** 连接上的在场上报与应答：都经这条连接所在审批面的句柄，记在它的登记身份名下 */
@@ -642,10 +604,7 @@ export const approvalHandlers: Pick<MethodHandlers, 'presence/update' | 'approva
     return {};
   },
   'approval/respond': (answer, conn) => {
-    const response = conn.attendance.respond(answer);
-    if (!response.ok) {
-      throw failure(response.refusal === 'unavailable' ? 'unsupported' : response.refusal, response.message);
-    }
+    respondOn(conn.attendance, answer);
     return {};
   },
 };

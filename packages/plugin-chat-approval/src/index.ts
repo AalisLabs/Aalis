@@ -1,15 +1,17 @@
 // ════════════════════════════════════════════════════════════
 // 聊天审批：IM 里的审批面（登记名 chat），接着聊天窗口，群与私聊同一条规则：这个窗口的会话里发起的审批一推出就发在这个窗口里，
 // 不看那里有谁、谁最近说过话，不论要什么人批；同一张只发一条，不转发到别的窗口。
-// 卡上写工具、要什么人批、原因，再列事实。
-// 在这个窗口里亲手引用那条审批消息回复「同意」「这一轮都同意」（卡上有这一项时）或「拒绝 原因」即结，应答带上回复的人，由审批服务核他能不能批；这一轮的那个人
-// 回复「拒绝」撤掉自己这张；回复不交给 agent。发消息与认引用都按聊天窗口（平台、机器人账号、窗口），不按会话 id：那里的会话
+// 卡上写工具、要什么人批、原因，再列事实，末行写还剩几秒与怎么回。
+// 在这个窗口里亲手回「同意」「这一轮都同意」（卡上有这一项时）即批：引用那条审批消息的批那一张；不引用（或引用的认不出）的批这个
+// 窗口里在等的那张，私聊里直接回就算，群里要 @ 她。应答带上回复的人，由审批服务核他能不能批；回复不交给 agent。别的话不截下、照常
+// 往下，卡在等时叫到她的由审批服务按拒绝结算。发消息与认引用都按聊天窗口（平台、机器人账号、窗口），不按会话 id：那里的会话
 // 删掉之后，经会话管理按地址找或建的会话接着用。只经契约组合，不认平台：窗口取会话表记下的聊天窗口，引用取投递结果里的平台消息 id。
 // ════════════════════════════════════════════════════════════
 
 import {
   type Approval,
   type ApprovalIdentity,
+  answerWordOf,
   approvals,
   clipForCard,
   paramsForCard,
@@ -17,7 +19,7 @@ import {
 } from '@aalis/api-approval';
 import { gateway, INBOUND_PHASE } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
-import { type RoomAddress, roomAddressOf, roomKey, sessionManager } from '@aalis/api-session-manager';
+import { type ChatAddress, type RoomAddress, roomAddressOf, roomKey, sessionManager } from '@aalis/api-session-manager';
 import { type BoundOf, definePlugin, lifecycle, logger, optional } from '@aalis/core';
 import { type TextRef, textLines, toSource } from '@aalis/schema-i18n';
 import {
@@ -46,44 +48,11 @@ const FACT_LIMIT = 500;
 /** 记住最近这么多条审批消息（引用回复据它认出回的是哪一张）与应答过的入站消息 */
 const MEMORY = 1000;
 
-/** 应答首尾不论的一个字：空白（含全角空格）与标点 */
-const EDGE = /[\s。！!.~，,？?：:]/;
-/**
- * 应答词，英文不分大小写：整条恰为「同意」「approve」为批准（「同意吗」「同意不了」不算），恰为「这一轮都同意」「approve turn」为
- * 这一轮都批；「拒绝」「deny」开头为拒绝，后面可带原因（「denylist」不算）
- */
-const APPROVE = /^(?:同意|approve)$/i;
-const APPROVE_TURN = /^(?:这一轮都同意|approve turn)$/i;
-const DENY = /^(?:拒绝|deny\b)/i;
-
-type Answer = { decision: 'approve' | 'approve-turn' } | { decision: 'deny'; note?: string };
 /** 写回执时各应答的说法 */
-const WORDS = { approve: 'wordApprove', 'approve-turn': 'wordApproveTurn', deny: 'wordDeny' } as const;
+const WORDS = { approve: 'wordApprove', 'approve-turn': 'wordApproveTurn' } as const;
 
-/** 去掉开头的空白与标点（逐字扫描） */
-function trimStartEdges(text: string): string {
-  let start = 0;
-  while (start < text.length && EDGE.test(text[start])) start++;
-  return text.slice(start);
-}
-
-/**
- * 应答词交出应答，不是的交出 undefined。开头对她的 @（AT_SELF_PATTERN，只认开头：在群里引用她的消息回复时，QQ 客户端会自动在
- * 开头插一个）不算正文；拒绝的原因照原样转交，只去掉它与「拒绝」之间的空白、标点与末尾的空白
- */
-function answerOf(content: string): Answer | undefined {
-  const at = AT_SELF_PATTERN.exec(content);
-  const text = trimStartEdges(at?.index === 0 ? content.slice(at[0].length) : content);
-  let end = text.length;
-  while (end > 0 && EDGE.test(text[end - 1])) end--;
-  const whole = text.slice(0, end);
-  if (APPROVE.test(whole)) return { decision: 'approve' };
-  if (APPROVE_TURN.test(whole)) return { decision: 'approve-turn' };
-  const match = DENY.exec(text);
-  if (!match) return undefined;
-  const note = trimStartEdges(text.slice(match[0].length)).trimEnd();
-  return note ? { decision: 'deny', note } : { decision: 'deny' };
-}
+/** 正文里对她的各个 @（AT_SELF_PATTERN）：在哪个位置都不算应答的正文 */
+const AT_SELF = new RegExp(AT_SELF_PATTERN.source, 'g');
 
 /** 一项事实：清洗并截断，截掉的写明省略了多少字 */
 function fact(value: string): string | TextRef {
@@ -103,19 +72,17 @@ function whoCanApprove(approver: Approval['approver']): TextRef {
 }
 
 /**
- * 审批消息：工具，要什么人批，原因，申请的项，命令、目录、文件、改动、参数各起一行（多行的按原文换行，参数一项一行），末行是
- * 怎么回复（卡上有「这一轮都批」的另写它的回法；几个人的一轮没有能撤掉它的人（origin.actor 的账号为空），不写撤回）。原因与申请
- * 的项由模型写，压成一行再清洗截断。末行写还剩几分钟（按审批的到期时刻算，不足一分钟按一分钟，墙钟已过到期时刻、等待的计时器还没
- * 到时也写一分钟）
+ * 审批消息：工具，要什么人批，原因，申请的项，命令、目录、文件、改动、参数各起一行（多行的按原文换行，参数一项一行），再写还剩
+ * 几秒与怎么回：群里引用本卡或 @ 她，私聊里直接回，别的话按拒绝；卡上有「这一轮都批」的另起一行写它的回法。原因与申请的项由模型
+ * 写，压成一行再清洗截断。剩几秒按审批的到期时刻算，不足一秒按一秒，墙钟已过到期时刻、等待的计时器还没到时也写一秒
  */
 function requestText(
-  { tool, origin, approver, reason, asks, facts, options, expiresAt }: Approval,
+  { tool, approver, reason, asks, facts, options, expiresAt }: Approval,
+  multiParty: boolean,
   now: number,
 ): TextRef {
   const { command, cwd, diff, params } = facts;
-  const { userId } = origin.actor;
-  const minutes = Math.max(1, Math.ceil((expiresAt - now) / 60_000));
-  const turn = options.includes('approve-turn') ? 'yes' : 'no';
+  const seconds = Math.max(1, Math.ceil((expiresAt - now) / 1000));
   return textLines([
     t('request', { tool: sanitizeForCard(tool) }),
     whoCanApprove(approver),
@@ -125,7 +92,8 @@ function requestText(
     ...(cwd === undefined ? [] : [t('factCwd', { value: fact(cwd) })]),
     ...(diff ? [t('factFile', { value: fact(diff.path) }), t('factPatch', { value: fact(diff.patch) })] : []),
     ...(Object.keys(params).length > 0 ? [t('factParams', { value: fact(paramsForCard(params)) })] : []),
-    userId === '' ? t('howToAnswerSeveral', { minutes, turn }) : t('howToAnswer', { minutes, turn }),
+    t(multiParty ? 'howToAnswerGroup' : 'howToAnswer', { seconds }),
+    ...(options.includes('approve-turn') ? [t('approveTurn')] : []),
   ]);
 }
 
@@ -141,7 +109,7 @@ export default definePlugin({
 interface Shown {
   approval: Approval;
   /** 发起它的会话记下的聊天窗口：审批消息与之后的话都发到这里 */
-  address: RoomAddress;
+  address: ChatAddress;
   /** 平台确认收下了审批消息 */
   delivered?: true;
 }
@@ -165,18 +133,25 @@ function runChatApproval({ approvals, gateway, hooks, lifecycle, logger, session
   }
 
   /**
-   * 这条消息所在的聊天窗口：会话是 IM 房间的根会话（只有它们记聊天窗口，群与私聊一样），消息从它的出生平台来（从 WebUI
-   * 往群里插话的不是在窗口里说的）。不是在聊天窗口里说的没有
+   * 会话记下的聊天窗口与它是不是多方（群）：只有 IM 房间的根会话记聊天窗口，群与私聊一样。会话管理不在、会话不在表里时没有
    */
-  function windowOf({ sessionId, platform: from }: IncomingMessage): RoomAddress | undefined {
+  function chatOf(sessionId: string): ChatAddress | undefined {
     const room = sessionManager.present ? sessionManager.use.getSession(sessionId) : undefined;
     const address = roomAddressOf(room);
+    return address && room?.originChat ? { ...address, multiParty: room.originChat.multiParty } : undefined;
+  }
+
+  /** 这条消息所在的聊天窗口：消息从它的出生平台来（从 WebUI 往群里插话的不是在窗口里说的）。不是在聊天窗口里说的没有 */
+  function windowOf({ sessionId, platform: from }: IncomingMessage): ChatAddress | undefined {
+    const address = chatOf(sessionId);
     return address?.platform === from ? address : undefined;
   }
 
-  /** 审批所在会话记下的聊天窗口；会话管理不在、会话不在表里时没有 */
-  function addressOf({ sessionId }: Approval): RoomAddress | undefined {
-    return sessionManager.present ? roomAddressOf(sessionManager.use.getSession(sessionId)) : undefined;
+  /** 这个聊天窗口里推出、还没结的那张审批 */
+  function waitingIn(address: RoomAddress): string | undefined {
+    const key = roomKey(address);
+    for (const entry of shown.values()) if (roomKey(entry.address) === key) return entry.approval.id;
+    return undefined;
   }
 
   /** 发一句到这个聊天窗口，本插件开始关之后不发、不再等回执（关闭时那一句直接用 post）；关于一张审批的话带上它的 id */
@@ -218,23 +193,21 @@ function runChatApproval({ approvals, gateway, hooks, lifecycle, logger, session
 
   /**
    * 推一张审批：发到它的聊天窗口（发起它的会话所在的窗口）。没送达、结果未知的不重发：那里的人可能看不到它，在 WebUI 或终端
-   * 处理，否则等满时限过期。送达且平台给了消息 id 才认得出引用它的回复；不给时补一句这里无法应答。送达之前已经结了的只记下消息
-   * id（引用它的回复回「已经处理过」）
+   * 处理，否则等满时限过期。送达且平台给了消息 id 才认得出引用它的回复，不给的照样能按这个窗口里在等的那张回。送达之前已经结了
+   * 的只记下消息 id（引用它的回复回「已经处理过」）
    */
   async function push(entry: Shown): Promise<void> {
     const { approval, address } = entry;
-    const messageIds = await send(address, requestText(approval, Date.now()), approval.id);
+    const messageIds = await send(address, requestText(approval, address.multiParty, Date.now()), approval.id);
     if (!messageIds) return;
     entry.delivered = true;
     for (const id of messageIds) quoted.set(keyOf(address, id), approval.id);
-    if (shown.get(approval.id) === entry && messageIds.length === 0)
-      await send(address, t('answerElsewhere'), approval.id);
   }
 
   // 聊天窗口的会话里的审批一推出就推到这里
   const surface = approvals.use.registerSurface('chat', {
     requested: approval => {
-      const address = addressOf(approval);
+      const address = chatOf(approval.sessionId);
       if (!address) return;
       const entry: Shown = { approval, address };
       shown.set(approval.id, entry);
@@ -269,16 +242,20 @@ function runChatApproval({ approvals, gateway, hooks, lifecycle, logger, session
     await Promise.all(notices);
   });
 
-  // 应答：在聊天窗口里亲手发的、引用了那里的审批消息、正文是应答词的，在指令相位截下，不进指令解析、不交给 agent；别的
-  // （没引用审批消息的、引用了但不是应答词的）照常往下，是交给这一轮的普通消息。应答带上回复的人，能不能批由审批服务核
+  // 应答：在聊天窗口里亲手发的、正文（对她的 @ 不算）是应答词的，引用了那里的审批消息就回那一张，否则回这个窗口里在等的那张
+  // （群里要 @ 她），在指令相位截下，不进指令解析、不交给 agent；别的（不是应答词的、群里没引用审批消息也没 @ 她的、没有卡在等
+  // 的）照常往下，是交给这一轮的普通消息。应答带上回复的人，能不能批由审批服务核
   hooks.use.middleware(INBOUND_PHASE.COMMAND, async (data, next) => {
     const { message } = data;
-    const { replyTo } = message;
-    const who = replyTo && handOf(message);
+    const who = handOf(message);
     const address = who && windowOf(message);
-    const approvalId = replyTo && address && quoted.get(keyOf(address, replyTo.messageId));
-    const answer = approvalId && answerOf(message.content);
-    if (!who || !address || !approvalId || !answer) return next();
+    const decision = address && answerWordOf(message.content.replace(AT_SELF, ' '));
+    if (!who || !address || !decision) return next();
+    const { replyTo } = message;
+    const approvalId =
+      (replyTo && quoted.get(keyOf(address, replyTo.messageId))) ??
+      (address.multiParty && !AT_SELF_PATTERN.test(message.content) ? undefined : waitingIn(address));
+    if (!approvalId) return next();
     if (message.messageId !== undefined) {
       const key = keyOf(address, message.messageId);
       if (answered.get(key)) return;
@@ -289,12 +266,12 @@ function runChatApproval({ approvals, gateway, hooks, lifecycle, logger, session
       await send(address, t('alreadySettled'));
       return;
     }
-    const response = surface.respond(who, { approvalId, contentHash: entry.approval.contentHash, ...answer });
+    const response = surface.respond(who, { approvalId, contentHash: entry.approval.contentHash, decision });
     if (response.ok) return;
     // 审批服务不认得的 id（服务重启过）同样是已经不在等的；其余（应答人不能批这一张、这张没有这一项等）写明谁回的什么没有生效，
     // 原因照审批服务给的
     const settled = response.refusal === 'approval-settled' || response.refusal === 'not-found';
-    const word = t(WORDS[answer.decision]);
+    const word = t(WORDS[decision]);
     const speaker = getSenderLabel(message.nickname, who.userId) ?? who.userId;
     await send(
       address,

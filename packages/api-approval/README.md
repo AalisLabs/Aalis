@@ -8,6 +8,7 @@
 - `Approval`、`ApprovalRequest`、`ApprovalOutcome` 等：审批对象、请求与结局的类型。
 - `approval:created`、`approval:settled`：审批推给审批面、结算时发出的事件。
 - `sanitizeForCard(text)`：审批卡显示事实之前的清洗，各审批面共用；`clipForCard(text, limit)` 清洗并截断，交出开头、结尾与中间省略的字数，「省略 N 字」由审批面按读者语言写。
+- `answerWordOf(text)`：打字回的应答词（「同意」「这一轮都同意」，英文 approve、approve turn），让人打字应答的审批面共用。
 - 应答被拒（`ApprovalResponse` 的 `ok: false`）时 `message` 是给应答人看的原因，可以是文字对象（`@aalis/schema-i18n`），审批面按读者语言渲染。
 
 ## 安装

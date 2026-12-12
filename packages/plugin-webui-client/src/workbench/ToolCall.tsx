@@ -38,6 +38,7 @@ const SETTLED_BY: Record<Exclude<Settlement['source'], 'answer'>, TextRef> = {
   absent: t('settledByAbsent'),
   subtask: t('settledInSubtask'),
   timeout: t('settledByTimeout'),
+  'next-message': t('settledByNextMessage'),
   'settings-changed': t('settledBySettingsChanged'),
   'turn-ended': t('settledByTurnEnded'),
   shutdown: t('settledByShutdown'),

@@ -561,6 +561,7 @@ export default defineLocale<Source>()({
   settledByAbsent: 'Nobody present',
   settledInSubtask: 'No approval cards inside subtasks',
   settledByTimeout: 'Timed out',
+  settledByNextMessage: 'Another message came in while the card was waiting',
   settledBySettingsChanged: 'The session’s access tier or approval settings changed',
   settledByTurnEnded: 'Turn ended',
   settledByShutdown: 'Approval service stopped',

@@ -21,16 +21,14 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 
 // ════════════════════════════════════════════════════════════
-// 会话服务的审批：发起方给的 canAnswer 在重算在场时抛错。重算在场也发生在取消信号的 abort 监听（会话服务开始关时结算
-// 没结的审批）与宽限的定时器回调里，抛错穿出去就是未捕获异常。抛错的按这个客户端不能批算，记一条告警，结算照常进行。
+// 会话服务的审批：发起方给的 canAnswer 在判在场时抛错。队首结算之后轮到下一张推出时要判在场，这一步也发生在发起方中止
+// 信号的 abort 监听与等待时限的定时器回调里，抛错穿出去就是未捕获异常。抛错的按这个客户端不能批算，记一条告警，结算照常进行。
 // ════════════════════════════════════════════════════════════
 
 const OWNER = { platform: 'webui', userId: 'console' };
-/** 另一个能批某些卡的人 */
-const OTHER = { platform: 'onebot', userId: '30001' };
 const isOwner = (p: string, u?: string) => p === OWNER.platform && u === OWNER.userId;
-/** 在场的面全部消失之后的重连宽限 */
-const GRACE_MS = 30_000;
+/** 推出之后等应答的时限 */
+const WAIT_MS = 30_000;
 
 const apps: App[] = [];
 const homes: string[] = [];
@@ -77,33 +75,36 @@ async function setup() {
   for (const name of ['甲', '乙']) {
     sessions.push((await host.sessionManager.use.createSession({ name }, { createdFrom: 'webui' })).id);
   }
-  /** owner 亲手发起、只有 owner 能批的一张，谁能批由用例给 */
-  const request = (sessionId: string, canAnswer: ApprovalRequest['canAnswer']) => {
+  /** owner 亲手发起、只有 owner 能批的一张，谁能批由用例给；signal 是发起方的中止信号 */
+  const request = (sessionId: string, canAnswer: ApprovalRequest['canAnswer'], signal?: AbortSignal) => {
     const box: { outcome?: ApprovalOutcome } = {};
     void host.approvals.use
-      .request({
-        sessionId,
-        people: [OWNER],
-        tool: 'exec',
-        alias: 'exec',
-        args: { command: 'ls' },
-        rule: 'tool:exec 声明需确认',
-        canAnswer,
-        approver: 'owner',
-        reason: '<原因>',
-      })
+      .request(
+        {
+          sessionId,
+          people: [OWNER],
+          tool: 'exec',
+          alias: 'exec',
+          args: { command: 'ls' },
+          rule: 'tool:exec 声明需确认',
+          canAnswer,
+          approver: 'owner',
+          reason: '<原因>',
+        },
+        signal,
+      )
       .then(outcome => {
         box.outcome = outcome;
       });
     return box;
   };
-  /** 推出之后改成抛错的 canAnswer：没抛错时只认 allowed（缺省是 owner） */
-  const breakable = (allowed = OWNER) => {
+  /** 发起之后改成抛错的 canAnswer：没抛错时只认 owner */
+  const breakable = () => {
     const error = new Error('canAnswer 出错');
     let broken = false;
     const canAnswer = (who: { platform: string; userId: string }) => {
       if (broken) throw error;
-      return who.platform === allowed.platform && who.userId === allowed.userId;
+      return isOwner(who.platform, who.userId);
     };
     return {
       error,
@@ -116,19 +117,20 @@ async function setup() {
   return { app, surfaces, sessions, request, breakable, warns };
 }
 
-it('会话服务开始关时结算同一会话的两张审批，重算在场时队首那张的 canAnswer 抛错：没有未捕获异常，两张都按服务停止撤销，记一条告警', async () => {
-  const { app, surfaces, sessions, request, breakable, warns } = await setup();
+it('发起方的中止信号断开时结算队首那张，轮到推出的下一张的 canAnswer 抛错：没有未捕获异常，下一张按没人在场结算，记一条告警', async () => {
+  const { surfaces, sessions, request, breakable, warns } = await setup();
   surfaces.webui.attend(OWNER, { requested() {}, settled() {} }).presence(true);
-  const head = breakable();
-  const first = request(sessions[0], head.canAnswer);
-  const second = request(sessions[0], who => isOwner(who.platform, who.userId));
-  head.breakNow();
+  const turn = new AbortController();
+  const first = request(sessions[0], who => isOwner(who.platform, who.userId), turn.signal);
+  const next = breakable();
+  const second = request(sessions[0], next.canAnswer);
+  next.breakNow();
 
   const uncaught: unknown[] = [];
   const onUncaught = (err: unknown) => void uncaught.push(err);
   process.on('uncaughtException', onUncaught);
   try {
-    await app.plugins.disable(sessionServerPlugin.name);
+    turn.abort();
     // abort 监听里抛出的错在下一拍才作为未捕获异常报出
     await new Promise(resolve => setImmediate(resolve));
   } finally {
@@ -136,29 +138,24 @@ it('会话服务开始关时结算同一会话的两张审批，重算在场时�
   }
 
   expect(uncaught).toEqual([]);
-  expect(first.outcome).toMatchObject({ approved: false, source: 'shutdown' });
-  expect(second.outcome).toMatchObject({ approved: false, source: 'shutdown' });
-  expect(warns).toContainEqual([expect.stringContaining('canAnswer'), head.error]);
+  expect(first.outcome).toMatchObject({ approved: false, source: 'turn-ended' });
+  expect(second.outcome).toMatchObject({ approved: false, source: 'absent' });
+  expect(warns).toContainEqual([expect.stringContaining('canAnswer'), next.error]);
 });
 
-it('宽限到期后重算在场，推出着的另一张的 canAnswer 抛错：推进时钟不抛错，到期的那张照常按没人在场结算，记一条告警', async () => {
+it('等满时限结算队首那张，轮到推出的下一张的 canAnswer 抛错：推进时钟不抛错，下一张按没人在场结算，记一条告警', async () => {
   const { surfaces, sessions, request, breakable, warns } = await setup();
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
-  const sink = { requested() {}, settled() {} };
-  const owner = surfaces.webui.attend(OWNER, sink);
-  owner.presence(true);
-  surfaces.webui.attend(OTHER, sink).presence(true);
-  const lapsing = request(sessions[0], who => isOwner(who.platform, who.userId));
-  const other = breakable(OTHER);
-  const staying = request(sessions[1], other.canAnswer);
-  // 只能批第一张的 owner 离开：第一张所在的会话没了覆盖，开始等宽限；第二张仍由在场、能批它的另一个客户端拿着
-  owner.presence(false);
-  other.breakNow();
+  surfaces.webui.attend(OWNER, { requested() {}, settled() {} }).presence(true);
+  const first = request(sessions[0], who => isOwner(who.platform, who.userId));
+  const next = breakable();
+  const second = request(sessions[0], next.canAnswer);
+  next.breakNow();
 
   // 假时钟下定时器回调里抛出的错由推进时钟的这一步抛回（真时钟下是未捕获异常）
-  await vi.advanceTimersByTimeAsync(GRACE_MS);
+  await vi.advanceTimersByTimeAsync(WAIT_MS);
 
-  expect(lapsing.outcome).toMatchObject({ approved: false, source: 'absent' });
-  expect(staying.outcome).toBeUndefined();
-  expect(warns).toContainEqual([expect.stringContaining('canAnswer'), other.error]);
+  expect(first.outcome).toMatchObject({ approved: false, source: 'timeout' });
+  expect(second.outcome).toMatchObject({ approved: false, source: 'absent' });
+  expect(warns).toContainEqual([expect.stringContaining('canAnswer'), next.error]);
 });

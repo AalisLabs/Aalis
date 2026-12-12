@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   type Approval,
-  type ApprovalAttendance,
   type ApprovalOutcome,
   type ApprovalRequest,
   type ApprovalResponse,
@@ -14,20 +13,24 @@ import {
 } from '../../packages/api-approval/src/index.js';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
+import { INBOUND_PHASE } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
+import { type SessionAttachmentsService, sessionAttachments } from '../../packages/api-media/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type SessionItem, sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
-import { App, definePlugin, type Logger, optional, provide } from '../../packages/core/src/index.js';
+import { App, definePlugin, type Logger, optional, provide, services } from '../../packages/core/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
+import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
+import { provideGateway } from '../fixtures/gateway.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
@@ -39,7 +42,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话服务提供的审批（approvals）：卡上写的、客户端在场才问、聊天窗口里的直接推、同会话排队、先答先得与两项核验、这一轮的
-// 那个人撤自己的卡、这一轮都批、各种结算（没人在场、等满时限、在场的面消失、发起方撤卡、回合结束或中止、拆卸）、回给模型的话、成对的审计，
+// 那个人撤自己的卡、这一轮都批、各种结算（没人在场、等满时限、发起方撤卡、回合结束或中止、拆卸）、回给模型的话、成对的审计，
 // 以及审批在会话协议上的样子（推送、快照、工具卡、会话列表）。能不能出卡由发起方（执行守卫）判，不在这里测。
 // 审批面由测试插件登记；WebUI 的连接经会话协议上报在场与应答，聊天窗口的推送与应答经带聊天窗口推送的审批面。时钟用假的，不真等。
 // ════════════════════════════════════════════════════════════
@@ -60,10 +63,8 @@ const ROOM = `onebot:${SELF}:group:20001`;
 /** owner 与机器人的 QQ 私聊：会话列表里归在房间 */
 const OWNER_DM = `onebot:${SELF}:private:99999`;
 
-const WAIT_MS = 60_000;
+const WAIT_MS = 30_000;
 const PRESENCE_MS = 10 * 60_000;
-/** 在场的面全部消失之后的重连宽限 */
-const GRACE_MS = 30_000;
 
 const isOwner = (p: string, u?: string) =>
   ((p === 'webui' || p === 'cli') && u === 'console') || (p === OWNER_QQ.platform && u === OWNER_QQ.userId);
@@ -365,7 +366,7 @@ describe('在场才问', () => {
     expect(idle.frames.filter(f => f.method?.startsWith('approval/'))).toEqual([]);
   });
 
-  it('身份不是 owner 的连接：上报活动也不算在场，收不到推送，也撑不住等待中的审批', async () => {
+  it('身份不是 owner 的连接：上报活动也不算在场，收不到推送与结算', async () => {
     const { mine, connect, request, flush } = await setup();
     const stranger = await connect({ identity: MEMBER });
     const alone = request(mine);
@@ -378,13 +379,13 @@ describe('在场才问', () => {
     await stranger.call('presence/update', { active: true });
     expect(pushed(owner)).toHaveLength(1);
     expect(pushed(stranger)).toEqual([]);
-    await owner.call('presence/update', { active: false });
-    await vi.advanceTimersByTimeAsync(GRACE_MS);
-    expect(r.outcome).toMatchObject({ approved: false, source: 'absent' });
+    await approve(owner, pushed(owner)[0]);
+    await flush();
+    expect(r.outcome).toMatchObject({ approved: true });
     expect(stranger.notifications('approval/settled')).toEqual([]);
   });
 
-  it('等满 60 秒没人应答：按超时结算，状态 expired，推给拿到过它的连接', async () => {
+  it('等满 30 秒没人应答：按超时结算，状态 expired，推给拿到过它的连接', async () => {
     const { mine, connect, request } = await setup();
     const c = await connect();
     const r = request(mine);
@@ -392,37 +393,20 @@ describe('在场才问', () => {
     expect(r.outcome).toBeUndefined();
     await vi.advanceTimersByTimeAsync(1);
     expect(r.outcome).toMatchObject({ approved: false, source: 'timeout' });
-    expect(r.outcome?.approved === false && r.outcome.message).toContain('60 秒');
+    expect(r.outcome?.approved === false && r.outcome.message).toContain('30 秒');
     expect(r.outcome?.approved === false && r.outcome.message, '不指名应答人').not.toContain('owner');
     expect(c.notifications('approval/settled')).toEqual([
       { approvalId: pushed(c)[0].id, state: 'expired', source: 'timeout', at: Date.now() },
     ]);
   });
 
-  it('推给它、还没结的卡让它一直算在场：推出之后不再上报活动（如终端不按键），最近一次活动满 10 分钟之后在场重算也不进宽限，卡等满 60 秒', async () => {
-    const { mine, connect, request } = await setup();
-    await connect();
-    await vi.advanceTimersByTimeAsync(PRESENCE_MS - 10_000);
-    const r = request(mine);
-    await vi.advanceTimersByTimeAsync(11_000);
-    // 别的连接接入又断开：在场按此刻重算一次，此刻已过了最近一次活动起的 10 分钟（不压在边界上）
-    const other = await connect();
-    other.conn.close();
-    await vi.advanceTimersByTimeAsync(GRACE_MS);
-    expect(r.outcome).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(WAIT_MS - 11_000 - GRACE_MS - 1);
-    expect(r.outcome).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(1);
-    expect(r.outcome).toMatchObject({ approved: false, source: 'timeout' });
-  });
-
-  it('推着的卡让它在场时，别的会话发起的同样推给它；都结了回到最近一次活动起 10 分钟', async () => {
+  it('推着的卡让它在场：推出之后不再上报活动（如终端不按键），过了最近一次活动起 10 分钟，别的会话发起的同样推给它；都结了回到最近一次活动起 10 分钟', async () => {
     const { mine, connect, request, flush } = await setup();
     const c = await connect();
-    await vi.advanceTimersByTimeAsync(PRESENCE_MS - 30_000);
+    await vi.advanceTimersByTimeAsync(PRESENCE_MS - 10_000);
     request(mine);
     await flush();
-    await vi.advanceTimersByTimeAsync(45_000);
+    await vi.advanceTimersByTimeAsync(15_000);
     const later = request(ROOM, { people: [OWNER_QQ] });
     await flush();
     expect(later.outcome).toBeUndefined();
@@ -440,7 +424,7 @@ describe('在场才问', () => {
     const r = request(mine);
     await flush();
     await c.call('presence/update', { active: false });
-    await vi.advanceTimersByTimeAsync(GRACE_MS - 1);
+    await vi.advanceTimersByTimeAsync(WAIT_MS - 1);
     expect(r.outcome).toBeUndefined();
     await c.call('presence/update', { active: true });
     const [first, again] = pushed(c);
@@ -454,23 +438,25 @@ describe('在场才问', () => {
     ]);
   });
 
-  it('审批面的登记撤回（登记它的插件停用）：它的连接都不算在场，等待中的等完宽限后结算', async () => {
+  it('审批面的登记撤回（登记它的插件停用）：它的连接都不算在场，推出的那张照旧等满 30 秒，排着的轮到时按没人在场结算', async () => {
     const { app, mine, connect, request, flush } = await setup();
     await connect();
-    const r = request(mine);
+    const first = request(mine, { callId: 'call-1' });
+    const second = request(mine, { callId: 'call-2' });
     await flush();
     const disabled = app.plugins.disable('@test/webui-surface');
     await vi.advanceTimersByTimeAsync(0);
     await disabled;
-    await vi.advanceTimersByTimeAsync(GRACE_MS - 1);
-    expect(r.outcome).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(WAIT_MS - 1);
+    expect(first.outcome).toBeUndefined();
     await vi.advanceTimersByTimeAsync(1);
-    expect(r.outcome).toMatchObject({ approved: false, source: 'absent' });
+    expect(first.outcome).toMatchObject({ approved: false, source: 'timeout' });
+    expect(second.outcome).toMatchObject({ approved: false, source: 'absent' });
   });
 });
 
-describe('重连宽限：在场的面全部消失之后再等 30 秒', () => {
-  it('在场的连接全部断开后 30 秒内重连并重报在场：卡片仍在等并推给新连接，应答照常结算；只断开一条时照常等', async () => {
+describe('推出之后等满 30 秒：在场只在发起与轮到它推出时看', () => {
+  it('在场的连接全部断开后重连并重报在场：卡片仍在等并推给新连接，应答照常结算', async () => {
     const { mine, connect, request, flush } = await setup();
     const a = await connect();
     const b = await connect();
@@ -478,21 +464,16 @@ describe('重连宽限：在场的面全部消失之后再等 30 秒', () => {
     await flush();
     a.conn.close();
     b.conn.close();
-    await vi.advanceTimersByTimeAsync(GRACE_MS - 1);
+    await vi.advanceTimersByTimeAsync(WAIT_MS - 1);
     expect(r.outcome).toBeUndefined();
     const back = await connect();
     expect(pushed(back)).toEqual(pushed(a));
-    const other = await connect();
-    other.conn.close();
-    // 合起来不到 60 秒的等待时限
-    await vi.advanceTimersByTimeAsync(GRACE_MS);
-    expect(r.outcome, '恢复在场之后宽限作废，不会到点结算；还有在场的连接时断开一条不开始宽限').toBeUndefined();
     await approve(back, pushed(back)[0]);
     await flush();
     expect(r.outcome).toMatchObject({ approved: true });
   });
 
-  it('在场的连接全部断开满 30 秒没有恢复：按没人在场结算，推给拿到过它、还连着的连接', async () => {
+  it('在场的连接全部离开或断开、没有回来：到 30 秒按超时结算，不按没人在场；推给拿到过它、还连着的连接', async () => {
     const { mine, connect, request, flush } = await setup();
     const c = await connect();
     const gone = await connect();
@@ -500,30 +481,16 @@ describe('重连宽限：在场的面全部消失之后再等 30 秒', () => {
     await flush();
     await c.call('presence/update', { active: false });
     gone.conn.close();
-    await vi.advanceTimersByTimeAsync(GRACE_MS - 1);
-    expect(r.outcome).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(1);
-    expect(r.outcome).toMatchObject({ approved: false, source: 'absent' });
-    expect(r.outcome?.approved === false && r.outcome.message).toContain('没人在场');
-    expect(c.notifications('approval/settled')).toEqual([
-      { approvalId: pushed(c)[0].id, state: 'expired', source: 'absent', at: Date.now() },
-    ]);
-  });
-
-  it('宽限不延长 60 秒总等待：快到时限时全部离开，到 60 秒照常按超时结算', async () => {
-    const { mine, connect, request, flush } = await setup();
-    const c = await connect();
-    const r = request(mine);
-    await flush();
-    await vi.advanceTimersByTimeAsync(WAIT_MS - 10_000);
-    await c.call('presence/update', { active: false });
-    await vi.advanceTimersByTimeAsync(10_000 - 1);
+    await vi.advanceTimersByTimeAsync(WAIT_MS - 1);
     expect(r.outcome).toBeUndefined();
     await vi.advanceTimersByTimeAsync(1);
     expect(r.outcome).toMatchObject({ approved: false, source: 'timeout' });
+    expect(c.notifications('approval/settled')).toEqual([
+      { approvalId: pushed(c)[0].id, state: 'expired', source: 'timeout', at: Date.now() },
+    ]);
   });
 
-  it('宽限期内发起的新请求：发起时没人在场，仍立即拒绝；等着的那张照旧等', async () => {
+  it('有卡在等时发起的新请求：发起时没人在场，仍立即拒绝；等着的那张照旧等', async () => {
     const { mine, connect, request, flush } = await setup();
     const c = await connect();
     const waiting = request(mine, { callId: 'call-1' });
@@ -535,7 +502,7 @@ describe('重连宽限：在场的面全部消失之后再等 30 秒', () => {
     expect(waiting.outcome).toBeUndefined();
   });
 
-  it('宽限期内轮到的下一张卡：照常推出、一起等宽限；有面恢复在场就推给它', async () => {
+  it('轮到的下一张卡：轮到时没有覆盖它的在场接入，当场按没人在场结算，不推出', async () => {
     const { mine, connect, request, flush } = await setup();
     const c = await connect();
     const first = request(mine, { callId: 'call-1' });
@@ -545,62 +512,9 @@ describe('重连宽限：在场的面全部消失之后再等 30 秒', () => {
     await c.call('presence/update', { active: false });
     await vi.advanceTimersByTimeAsync(1_000);
     expect(first.outcome).toMatchObject({ approved: false, source: 'timeout' });
-    expect(second.outcome, '轮到它时没人在场，但还在宽限内').toBeUndefined();
-    await c.call('presence/update', { active: true });
-    expect(pushed(c).map(a => a.callId)).toEqual(['call-1', 'call-2']);
-    await approve(c, pushed(c)[1]);
-    await flush();
-    expect(second.outcome).toMatchObject({ approved: true });
-  });
-
-  /** 只有这个群友能批的审批：owner 的连接不覆盖它 */
-  const onlyMember = (who: { platform: string; userId: string }) =>
-    who.platform === MEMBER.platform && who.userId === MEMBER.userId;
-
-  it('宽限按会话算：别的会话在宽限里，不让本会话没有覆盖的下一张推出，它当场按不在场结算', async () => {
-    const { mine, surfaces, service, connect, request, flush } = await setup();
-    const c = await connect();
-    const waiting = request(mine);
-    await flush();
-    await c.call('presence/update', { active: false });
-    // 只覆盖私聊里那两张的客户端在结算回调里上报离开
-    const member: { attendance?: ApprovalAttendance } = {};
-    member.attendance = surfaces.webui.attend(MEMBER, {
-      requested() {},
-      settled: () => member.attendance?.presence(false),
-    });
-    member.attendance.presence(true);
-    const people = [OWNER_QQ];
-    const first = request(OWNER_DM, { people, callId: 'call-1', canAnswer: onlyMember });
-    const second = request(OWNER_DM, { people, callId: 'call-2', canAnswer: onlyMember });
-    await flush();
-    const [approval] = service().list({ sessionId: OWNER_DM });
-    member.attendance.respond(answerOf(approval, 'approve'));
-    await flush();
-    expect(first.outcome).toMatchObject({ approved: true });
     expect(second.outcome).toMatchObject({ approved: false, source: 'absent' });
-    expect(service().list({ sessionId: OWNER_DM })).toEqual([]);
-    expect(waiting.outcome, 'mine 的宽限照旧').toBeUndefined();
-  });
-
-  it('宽限按会话起算：两个会话先后没了覆盖，各自从没了覆盖那一刻等满 30 秒', async () => {
-    const { mine, surfaces, request, flush } = await setup();
-    const sink = { requested() {}, settled() {} };
-    const web = surfaces.webui.attend(OWNER, sink);
-    web.presence(true);
-    const member = surfaces.webui.attend(MEMBER, sink);
-    member.presence(true);
-    const early = request(mine);
-    const late = request(OWNER_DM, { people: [OWNER_QQ], canAnswer: onlyMember });
-    await flush();
-    web.presence(false);
-    await vi.advanceTimersByTimeAsync(10_000);
-    member.presence(false);
-    await vi.advanceTimersByTimeAsync(GRACE_MS - 10_000);
-    expect(early.outcome).toMatchObject({ approved: false, source: 'absent' });
-    expect(late.outcome, '私聊那张晚 10 秒没了覆盖，还在它自己的宽限里').toBeUndefined();
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(late.outcome).toMatchObject({ approved: false, source: 'absent' });
+    await c.call('presence/update', { active: true });
+    expect(pushed(c).map(a => a.callId)).toEqual(['call-1']);
   });
 });
 
@@ -619,7 +533,7 @@ describe('聊天窗口：根会话是聊天窗口的审批直接推给登记了�
     expect(fromWebui.outcome).toMatchObject({ approved: false, source: 'absent' });
   });
 
-  it('客户端都离开也不进重连宽限：等满 60 秒按超时结算，结算推给它', async () => {
+  it('客户端都离开也照旧等满 30 秒，按超时结算，结算推给它', async () => {
     const { windows, connect, request, flush } = await setup({ chat: true });
     const c = await connect();
     const r = request(ROOM, { people: [MEMBER] });
@@ -675,7 +589,7 @@ describe('聊天窗口：根会话是聊天窗口的审批直接推给登记了�
     });
   });
 
-  it('带聊天窗口推送的审批面接上时补推还没结的窗口里的审批；登记撤回之后它不再覆盖，没有在场客户端时宽限过后按没人在场结算', async () => {
+  it('带聊天窗口推送的审批面接上时补推还没结的窗口里的审批；登记撤回之后它不再覆盖，没有在场客户端时窗口里新发起的按没人在场结算', async () => {
     const { windows, connect, request, flush, toggle } = await setup({ chat: true });
     const c = await connect();
     await toggle('@test/chat-surface', false);
@@ -686,23 +600,23 @@ describe('聊天窗口：根会话是聊天窗口的审批直接推给登记了�
     expect(windows.got.map(a => a.sessionId)).toEqual([ROOM]);
     await toggle('@test/chat-surface', false);
     await c.call('presence/update', { active: false });
-    await vi.advanceTimersByTimeAsync(GRACE_MS - 1);
+    const fresh = request(OWNER_DM, { people: [OWNER_QQ] });
+    await flush();
+    expect(fresh.outcome).toMatchObject({ approved: false, source: 'absent' });
     expect(r.outcome).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(1);
-    expect(r.outcome).toMatchObject({ approved: false, source: 'absent' });
   });
 
-  it('登记撤回之后宽限内重新登记：补推还没结的，宽限到点不按没人在场结算，等满时限按超时结算', async () => {
+  it('登记撤回之后重新登记：补推还没结的，等满时限按超时结算', async () => {
     const { windows, request, flush, toggle } = await setup({ chat: true });
     const r = request(ROOM, { people: [OWNER_QQ] });
     await flush();
     await toggle('@test/chat-surface', false);
-    await vi.advanceTimersByTimeAsync(GRACE_MS - 1);
+    await vi.advanceTimersByTimeAsync(10_000);
     await toggle('@test/chat-surface', true);
     expect(windows.got.map(a => a.sessionId)).toEqual([ROOM, ROOM]);
-    await vi.advanceTimersByTimeAsync(1);
+    await vi.advanceTimersByTimeAsync(WAIT_MS - 10_000 - 1);
     expect(r.outcome).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(WAIT_MS - GRACE_MS);
+    await vi.advanceTimersByTimeAsync(1);
     expect(r.outcome).toMatchObject({ approved: false, source: 'timeout' });
   });
 });
@@ -896,7 +810,7 @@ describe('排队', () => {
     await flush();
     expect(first.outcome).toMatchObject({ approved: true });
     expect(pushed(c)[1]).toMatchObject({ callId: 'call-2', expiresAt: Date.now() + WAIT_MS });
-    // 从第一次请求算已过了 60 秒，第二张仍在等；从它推出算满 60 秒才结算
+    // 从第一次请求算已过了 30 秒，第二张仍在等；从它推出算满 30 秒才结算
     await vi.advanceTimersByTimeAsync(WAIT_MS - 1);
     expect(second.outcome).toBeUndefined();
     await vi.advanceTimersByTimeAsync(1);
@@ -1067,6 +981,141 @@ describe('结算', () => {
     expect(r.outcome?.approved === false && r.outcome.message).toContain('审批服务已停止');
     const lines = readFileSync(auditFile, 'utf8').split('\n').filter(Boolean);
     expect(lines.map(line => JSON.parse(line).type)).toEqual(['request', 'decision']);
+  });
+});
+
+describe('WebUI、终端里打字回「同意」', () => {
+  /** 网关的替身在场，turn/send 才发出：发出的入站记在 inbound */
+  async function sending() {
+    const env = await setup();
+    provideGateway(env.app);
+    const inbound: IncomingMessage[] = [];
+    env.host.events.use.on('inbound:message', message => void inbound.push(message));
+    return { ...env, inbound };
+  }
+
+  it('这个会话里有卡在等：经这条连接批那一张，这条不发出；首尾的空白与标点不论；没有卡在等的「同意」照常发出', async () => {
+    const { mine, connect, request, flush, inbound } = await sending();
+    const c = await connect();
+    const r = request(mine);
+    await flush();
+    await c.call('turn/send', { sessionId: mine, content: ' 同意。' });
+    await flush();
+    expect(r.outcome).toMatchObject({ approved: true });
+    expect(c.notifications('approval/settled')).toEqual([
+      { approvalId: pushed(c)[0].id, state: 'approved', source: 'answer', at: Date.now(), by: OWNER_SPEAKER },
+    ]);
+    expect(inbound).toEqual([]);
+    await c.call('turn/send', { sessionId: mine, content: '同意' });
+    await flush();
+    expect(inbound.map(message => message.content)).toEqual(['同意']);
+  });
+
+  it('应答了、不发出的那一条：给它开的附件收据当场放掉，不留在路上', async () => {
+    const { app, mine, connect, request, flush } = await sending();
+    const attachments = app.bind({ services }).services.use.get(sessionAttachments) as SessionAttachmentsService;
+    const receive = attachments.receive.bind(attachments);
+    const ends: string[] = [];
+    vi.spyOn(attachments, 'receive').mockImplementation((sessionId, origin) => {
+      const receipt = receive(sessionId, origin);
+      return {
+        store: receipt.store,
+        handOver: message => {
+          ends.push('handOver');
+          return receipt.handOver(message);
+        },
+        dropped: () => {
+          ends.push('dropped');
+          receipt.dropped();
+        },
+      };
+    });
+    const c = await connect();
+    request(mine);
+    await flush();
+    await c.call('turn/send', { sessionId: mine, content: '同意' });
+    expect(ends).toEqual(['dropped']);
+  });
+
+  it('回「这一轮都同意」：批这一张并记下这一轮都批，同一轮再要这个工具不再出卡', async () => {
+    const { mine, connect, request, flush, openTurn, inbound } = await sending();
+    const c = await connect();
+    const turn = openTurn(mine);
+    const first = request(mine, { turnId: turn.turnId });
+    await flush();
+    await c.call('turn/send', { sessionId: mine, content: '这一轮都同意' });
+    await flush();
+    expect(first.outcome).toMatchObject({ approved: true });
+    expect(c.notifications('approval/settled')[0]).toMatchObject({ state: 'approved', forTurn: true });
+    const again = request(mine, { turnId: turn.turnId });
+    await flush();
+    expect(again.outcome).toMatchObject({ approved: true });
+    expect(pushed(c)).toHaveLength(1);
+    expect(inbound).toEqual([]);
+    await turn.end();
+  });
+
+  it('带附件的「同意」与不是应答词的话照常发出，卡照旧等', async () => {
+    const { mine, connect, request, flush, inbound } = await sending();
+    const c = await connect();
+    const r = request(mine);
+    await flush();
+    const file = { data: `data:text/plain;base64,${Buffer.from('x').toString('base64')}`, name: 'a.txt' };
+    await c.call('turn/send', { sessionId: mine, content: '同意', attachments: [file] });
+    await c.call('turn/send', { sessionId: mine, content: '同意吗' });
+    await vi.waitFor(() => expect(inbound.map(message => message.content)).toEqual(['同意', '同意吗']));
+    expect(r.outcome).toBeUndefined();
+  });
+
+  it('批不了这一张的连接回「同意」：请求回 forbidden，这条不发出，卡照旧等，能批的人照样能批', async () => {
+    const { mine, connect, request, flush, inbound } = await sending();
+    const owner = await connect();
+    const member = await connect({ identity: MEMBER });
+    const r = request(mine);
+    await flush();
+    expect((await member.fail('turn/send', { sessionId: mine, content: '同意' })).data?.code).toBe('forbidden');
+    expect(inbound).toEqual([]);
+    expect(r.outcome).toBeUndefined();
+    await approve(owner, pushed(owner)[0]);
+    await flush();
+    expect(r.outcome).toMatchObject({ approved: true });
+  });
+});
+
+describe('卡在等时这个会话里来了要她回的别的消息', () => {
+  /** 一条入站走到网关的派发相位：交回它有没有往下交到默认动作 */
+  const dispatched = (host: Awaited<ReturnType<typeof setup>>['host'], message: IncomingMessage) =>
+    host.hooks.use.run(INBOUND_PHASE.DISPATCH, { message, metadata: {} } as never, async () => {});
+
+  it('真人发的：这个会话里推出的与排着的都按拒绝结算，那条照常往下交；别的会话里的照旧等', async () => {
+    const { host, mine, connect, request, flush } = await setup();
+    const c = await connect();
+    const shownCard = request(mine, { callId: 'call-1' });
+    const queued = request(mine, { callId: 'call-2' });
+    const other = request(OWNER_DM, { people: [OWNER_QQ] });
+    await flush();
+    expect(await dispatched(host, { content: '先等等', sessionId: mine, ...OWNER })).toBe(true);
+    await flush();
+    for (const r of [shownCard, queued]) expect(r.outcome).toMatchObject({ approved: false, source: 'next-message' });
+    expect(shownCard.outcome?.approved === false && shownCard.outcome.message).toBe(
+      '需要批准的操作没有执行。原因：卡还在等的时候，这个会话里来了别的消息，按拒绝算。能否再申请：先看那条消息说了什么；要做的话可以再申请，不要换别的办法绕过。',
+    );
+    expect(pushed(c).map(a => a.sessionId)).toEqual([mine, OWNER_DM]);
+    expect(c.notifications('approval/settled')).toEqual([
+      { approvalId: pushed(c)[0].id, state: 'denied', source: 'next-message', at: Date.now() },
+    ]);
+    expect(other.outcome).toBeUndefined();
+  });
+
+  it('带 source 的注入、没有账号的消息不算：卡照旧等', async () => {
+    const { host, mine, connect, request, flush } = await setup();
+    await connect();
+    const r = request(mine);
+    await flush();
+    expect(await dispatched(host, { content: '提醒', sessionId: mine, ...OWNER, source: 'system' })).toBe(true);
+    expect(await dispatched(host, { content: '通知', sessionId: mine, platform: 'webui' })).toBe(true);
+    await flush();
+    expect(r.outcome).toBeUndefined();
   });
 });
 
@@ -1301,7 +1350,7 @@ describe('日志', () => {
     expect(infos.filter(message => message.startsWith('审批'))).toEqual([
       `审批结算：会话 ${mine}，工具 file_write，撤销（这个会话的档位或审批设置变了，这张卡已撤掉）`,
       `审批结算：会话 ${mine}，工具 exec，批准（有人应答）`,
-      `审批结算：会话 ${mine}，工具 exec，过期（等了 60 秒没有人应答）`,
+      `审批结算：会话 ${mine}，工具 exec，过期（等了 30 秒没有人应答）`,
     ]);
   });
 });

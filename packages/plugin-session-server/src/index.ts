@@ -5,7 +5,7 @@ import { checkpoint } from '@aalis/api-checkpoint';
 import { commands } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
-import { gateway } from '@aalis/api-gateway';
+import { gateway, INBOUND_PHASE } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
 import { ownHostConfig } from '@aalis/api-host-config';
 import { i18n } from '@aalis/api-i18n';
@@ -221,6 +221,7 @@ async function run(caps: Caps): Promise<void> {
     runningBackground: id => background.runningBySession().get(id) ?? 0,
     requestUsage,
     ownerPrompt: timeline.ownerPrompt,
+    approvalsOf: sessionId => approval.service.list({ sessionId }),
   });
   const background = createBackground({
     tasks: caps.backgroundTasks,
@@ -358,6 +359,11 @@ async function run(caps: Caps): Promise<void> {
         await timeline.toolMetadata(turnId, callId, signal?.aborted === true, data.result, taskId),
       );
     }
+    await next();
+  });
+  // 卡在等时这个会话里来了真人发的、要她回的别的消息（过了指令、触发与流控，就要交给 agent）：在等的卡按拒绝结算，消息照常交出
+  hooks.use.middleware(INBOUND_PHASE.DISPATCH, async ({ message }, next) => {
+    if (message.source === undefined && message.userId) approval.supersede(message.sessionId);
     await next();
   });
   hooks.use.middleware('agent:llm:after', async (_data, next) => {

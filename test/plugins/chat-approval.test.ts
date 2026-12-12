@@ -12,6 +12,8 @@ import {
 } from '../../packages/api-approval/src/index.js';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
+import { INBOUND_PHASE } from '../../packages/api-gateway/src/index.js';
+import { hooks } from '../../packages/api-hooks/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { platform } from '../../packages/api-platform/src/index.js';
 import { roomAddressOf, sessionManager } from '../../packages/api-session-manager/src/index.js';
@@ -27,10 +29,11 @@ import sessionManagerPlugin from '../../packages/plugin-session-manager/src/inde
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
-import type {
-  IncomingMessage,
-  OutboundDeliveryResult,
-  OutgoingMessage,
+import {
+  AT_SELF_PATTERN,
+  type IncomingMessage,
+  type OutboundDeliveryResult,
+  type OutgoingMessage,
 } from '../../packages/schema-message/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
@@ -42,13 +45,13 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 聊天审批：IM 的聊天窗口作审批面，群与私聊同一条规则：这个窗口发起的审批直接发在这个窗口里，不看那里有谁、
-// 谁最近说过话，不转到别的窗口；子任务里不出卡。引用那条审批消息回复「同意」或「拒绝 原因」即结，能不能批按回复的人核，这一轮的那个人
-// 回「拒绝」撤掉自己这张；回复不交给 agent。真实的网关、会话管理、权限与会话服务，一个记录
+// 谁最近说过话，不转到别的窗口；子任务里不出卡。回复「同意」（或「这一轮都同意」）即批：引用审批消息的批那一张；不引用的批这个
+// 窗口里在等的那张，私聊里直接回就算，群里要 @ 她；能不能批按回复的人核，回复不交给 agent。别的话不截下，照常交给这一轮；卡在等时
+// 交给她的别的话由审批服务按拒绝结算。真实的网关、会话管理、权限与会话服务，一个记录
 // 出站的假平台适配器（每条出站回一个平台消息 id，可选改写投递结果），agent 是记录收到什么的假件，另有一个覆盖全部会话的审批面
 // 代表 WebUI 与终端。房间预置进会话表（来源字段与 OneBot 的声明相同）。工具调用按 agent 工具循环的填法构造：确认探针人人可用、
 // 声明需要确认，执行守卫发只有 owner 能批的审批；能批的人是 1 级以上的那种直接向审批服务发起，这一轮的人是 owner。
-// 假 agent 只记下收到什么：「交给 agent，审批照旧等」只说明本插件不截下、不结算它；真的 agent 把这样的消息叠进在等审批的那一轮
-// （这批工具之后插进去）或排在它之后，在等的审批不撤销（见插件文档「应答」一节）。
+// 假 agent 只记下收到什么；这里没有触发判定，群里的话都交给她（要她回），要测「没叫到她」的另登记一个只放行点名她的触发替身。
 // ════════════════════════════════════════════════════════════
 
 /** 机器人账号甲与乙 */
@@ -67,9 +70,7 @@ const L1 = { platform: 'onebot', userId: '30002' };
 const PROBE = 'zz_confirm_probe';
 /** 调用里写的原因（`_approval.reason`） */
 const REASON = '<原因>';
-const WAIT_MS = 60_000;
-/** 审批服务给客户端的重连宽限：聊天窗口里的审批不按它结 */
-const GRACE_MS = 30_000;
+const WAIT_MS = 30_000;
 const MINUTE = 60_000;
 
 /** 子任务那一轮的入站回合：派它的那一轮的人是 owner */
@@ -94,7 +95,7 @@ const quotingWithAt = (text: string) =>
     { type: 'at', data: { qq: SELF } },
     { type: 'text', data: { text: ` ${text}` } },
   ]);
-/** 正文中间有一个对机器人的 @：before、对机器人账号的 @、after 解析出的正文 */
+/** 正文里有一个对机器人的 @：before、对机器人账号的 @、after 解析出的正文 */
 const atInside = (before: string, after: string) =>
   parsed([
     { type: 'text', data: { text: before } },
@@ -102,13 +103,26 @@ const atInside = (before: string, after: string) =>
     { type: 'text', data: { text: after } },
   ]);
 
+/** 触发判定的替身：群里只放行点名她的话（@ 她，或引用了一条消息），别的话吞掉、不交给她 */
+const addressedOnly = definePlugin({
+  name: '@test/addressed-only',
+  uses: { hooks },
+  apply: ({ hooks }) => {
+    hooks.use.middleware(INBOUND_PHASE.TRIGGER, async ({ message, chat }, next) => {
+      if (chat?.multiParty && !message.replyTo && !AT_SELF_PATTERN.test(message.content)) return;
+      return next();
+    });
+  },
+});
+
 /** 审批服务回给模型的话（见 plugin-session-server 的 approvals.ts） */
 const ABSENT = '没人在场';
+/** 卡在等时交给她的别的话：审批服务按拒绝结算时回给模型的原因 */
+const NEXT_MESSAGE = '卡还在等的时候，这个会话里来了别的消息';
 /** 本插件的实例名与它的话（字典原文） */
 const CHAT_APPROVAL = '@aalis/plugin-chat-approval';
 const REQUEST = '需要批准：';
 const ALREADY_SETTLED = '这张已经处理过';
-const ANSWER_ELSEWHERE = '这条审批无法在这里应答';
 
 const apps: App[] = [];
 const homes: string[] = [];
@@ -440,7 +454,8 @@ describe('推送：发在发起它的窗口里', () => {
       '要什么人批：只有 owner',
       `原因：${REASON}`,
       `命令：${command}`,
-      '能批的人引用这条消息回复「同意」或「这一轮都同意」（这一轮里再要这个工具不再问），或「拒绝」加原因；要的人回复「拒绝」可以撤掉它；1 分钟内不回按过期。',
+      '30 秒后本审批卡过期。请回复「同意」审批本操作，发其他内容视为拒绝。',
+      '回复「这一轮都同意」，这一轮里再用这个工具就不再问。',
     ]);
   });
 
@@ -466,6 +481,17 @@ describe('推送：发在发起它的窗口里', () => {
     expect(message.sessionId).toBe(GROUP);
     await settle();
     expect(s.posts(OWNER_DM)).toEqual([]);
+  });
+
+  it('群里的卡：末行写 30 秒后过期、引用本卡或 @ 她回复「同意」、别的叫到她的话都按拒绝；有「这一轮都批」的另起一行写它的回法', async () => {
+    const s = await setup();
+    await s.say('帮我清一下', group());
+    s.call(undefined, OWNER_QQ, GROUP);
+    const { message } = await s.requested();
+    expect(message.content.split('\n').slice(-2)).toEqual([
+      '30 秒后本审批卡过期。请引用本卡或 @ 我回复「同意」审批本操作，其他叫到我的内容都视为拒绝。',
+      '回复「这一轮都同意」，这一轮里再用这个工具就不再问。',
+    ]);
   });
 
   it('原因由模型写：换行不另起一行，卡上以「原因：」开头、以「要什么人批：」开头的各只有一行', async () => {
@@ -495,7 +521,7 @@ describe('推送：发在发起它的窗口里', () => {
     await s.say('帮我清一下');
     s.call({ command: 'ls', note: '第一行\n第二行', depth: 2 });
     const lines = (await s.requested()).message.content.split('\n');
-    expect(lines.slice(lines.indexOf('命令：ls') + 1, -1)).toEqual(['参数：note: 第一行', '  第二行', 'depth: 2']);
+    expect(lines.slice(lines.indexOf('命令：ls') + 1, -2)).toEqual(['参数：note: 第一行', '  第二行', 'depth: 2']);
 
     const long = await setup();
     await long.say('帮我清一下');
@@ -508,7 +534,7 @@ describe('推送：发在发起它的窗口里', () => {
   });
 });
 
-describe('应答：引用那条审批消息回复', () => {
+describe('应答：回复「同意」', () => {
   it('回「同意」：工具执行，这条回复不交给 agent', async () => {
     const s = await setup();
     await s.say('帮我清一下');
@@ -546,27 +572,18 @@ describe('应答：引用那条审批消息回复', () => {
     expect(await r.result).toBe('ran');
   });
 
-  it('回「拒绝 太危险」：不执行，模型收到拒绝与说明', async () => {
+  it('回「拒绝 太危险」：不是应答词，照常交给这一轮、不回提示；卡按拒绝结算，模型收到卡在等时来了别的消息', async () => {
     const s = await setup();
     await s.say('帮我清一下');
     const r = s.call();
     const { id } = await s.requested();
-    await s.reply('拒绝 太危险', id);
-    const out = await r.result;
+    const before = s.outbound.length;
+    const said = await s.reply('拒绝 太危险', id);
+    expect(s.received.map(m => m.messageId)).toContain(said.messageId);
+    expect(await r.result).toContain(NEXT_MESSAGE);
     expect(s.runs()).toBe(0);
-    expect(out).toContain('被拒绝了，说明：「太危险');
-  });
-
-  it('这一轮的那个人回「拒绝」：撤掉他自己这张，不执行，模型收到拒绝与说明', async () => {
-    const s = await setup();
-    const member = { ...group(), userId: L0.userId };
-    await s.say('帮我看看', group());
-    await s.say('清一下吧', member);
-    const r = s.call(undefined, L0, GROUP);
-    const { id } = await s.requested();
-    await s.reply('拒绝 不用了', id, member);
-    expect(await r.result).toContain('被拒绝了，说明：「不用了」');
-    expect(s.runs()).toBe(0);
+    await settle();
+    expect(s.outbound, '不回提示').toHaveLength(before);
   });
 
   it('这一轮的那个人回「同意」而他批不了：这次调用当场拒掉、不执行；群里回一句要谁批（带这张审批的 id），模型收到要谁批', async () => {
@@ -588,39 +605,6 @@ describe('应答：引用那条审批消息回复', () => {
     );
     const line = s.outbound.find(({ message }) => message.content.includes('这次已拒绝'));
     expect(line?.message.approvalId).toBe(card.approvalId);
-  });
-
-  it('回「拒绝，为什么要删这些？」：算拒绝，原因原样转给模型，结尾的问号也在', async () => {
-    const s = await setup();
-    await s.say('帮我清一下');
-    const r = s.call();
-    const { id } = await s.requested();
-    await s.reply('拒绝，为什么要删这些？', id);
-    await vi.waitFor(() => expect(r.content).toContain('被拒绝了，说明：「为什么要删这些？」。'));
-    expect(s.runs()).toBe(0);
-  });
-
-  it('回 300 字的拒绝原因：照样算拒绝，原因整段转给模型', async () => {
-    const s = await setup();
-    await s.say('帮我清一下');
-    const r = s.call();
-    const { id } = await s.requested();
-    const reason = '先别删'.repeat(100);
-    await s.reply(`拒绝 ${reason}`, id);
-    await vi.waitFor(() => expect(r.content).toContain(`被拒绝了，说明：「${reason}」。`));
-    expect(s.runs()).toBe(0);
-  });
-
-  it('拒绝的说明中间带对她的 @：只有开头的 @ 不算正文，说明里的照原样转给模型', async () => {
-    const s = await setup();
-    await s.say('帮我清一下');
-    const r = s.call();
-    const { id } = await s.requested();
-    const text = atInside('拒绝 先问', '再删');
-    await s.reply(text, id);
-    const { error } = JSON.parse(await r.result) as { error: string };
-    expect(error).toContain(`被拒绝了，说明：「${text.slice('拒绝 '.length)}」。`);
-    expect(s.runs()).toBe(0);
   });
 
   it.each([
@@ -667,12 +651,21 @@ describe('应答：引用那条审批消息回复', () => {
     expect(s.received.map(m => m.messageId)).not.toContain('in-dup');
   });
 
+  it('私聊里不引用、直接回「同意」：批这张，这条不交给 agent', async () => {
+    const s = await setup();
+    await s.say('帮我清一下');
+    const r = s.call();
+    await s.requested();
+    const answer = await s.say('同意');
+    expect(await r.result).toBe('ran');
+    expect(s.received.map(m => m.messageId)).not.toContain(answer.messageId);
+  });
+
   it.each([
-    '同意',
     '拒绝 太危险',
     '拒绝了他的邀请',
     '等一下，我先看看',
-  ])('有审批在等时没引用审批消息的「%s」：不截下、不回提示，照常交给这一轮，审批照旧等', async text => {
+  ])('私聊里卡在等时发别的话「%s」：照常交给这一轮、不回提示；卡按拒绝结算', async text => {
     const s = await setup();
     await s.say('帮我清一下');
     const r = s.call();
@@ -680,9 +673,16 @@ describe('应答：引用那条审批消息回复', () => {
     const before = s.outbound.length;
     const said = await s.say(text);
     expect(s.received.map(m => m.messageId)).toContain(said.messageId);
-    expect(s.outbound, '不回提示').toHaveLength(before);
-    expect(r.content).toBeUndefined();
+    expect(await r.result).toContain(NEXT_MESSAGE);
     expect(s.runs()).toBe(0);
+    await settle();
+    expect(s.outbound, '不回提示').toHaveLength(before);
+  });
+
+  it('私聊里没有卡在等时回「同意」：不是应答，照常交给这一轮', async () => {
+    const s = await setup();
+    const said = await s.say('同意');
+    expect(s.received.map(m => m.messageId)).toContain(said.messageId);
   });
 
   it('引用审批消息、很长的一串空白后跟一个字：不是应答，不卡住入站', async () => {
@@ -702,9 +702,8 @@ describe('应答：引用那条审批消息回复', () => {
     '同意不了',
     '同意之前先说明一下',
     '先别批',
-    // 对她的 @ 不在开头：照样是正文
-    atInside('同意', ''),
-  ])('引用审批消息、但不是应答词的「%s」：不批，照常交给这一轮，审批照旧等', async text => {
+    atInside('同意', '吗'),
+  ])('引用审批消息、但不是应答词的「%s」：不批，照常交给这一轮、不回提示；卡按拒绝结算', async text => {
     const s = await setup();
     await s.say('帮我清一下');
     const r = s.call();
@@ -712,24 +711,30 @@ describe('应答：引用那条审批消息回复', () => {
     const before = s.outbound.length;
     const said = await s.reply(text, id);
     expect(s.received.map(m => m.messageId)).toContain(said.messageId);
-    expect(s.outbound, '不回提示').toHaveLength(before);
-    expect(r.content).toBeUndefined();
+    expect(await r.result).toContain(NEXT_MESSAGE);
     expect(s.runs()).toBe(0);
+    await settle();
+    expect(s.outbound, '不回提示').toHaveLength(before);
   });
 
-  it('送达了但平台没给消息 id：私聊里补一句这里无法应答（带这张审批的 id）；之后引用它回「同意」认不出引用，照常交给这一轮、不回提示，审批照旧等', async () => {
+  it('对她的 @ 在「同意」后面也算：私聊里引用审批消息回「同意 @她」即批', async () => {
+    const s = await setup();
+    await s.say('帮我清一下');
+    const r = s.call();
+    const { id } = await s.requested();
+    await s.reply(atInside('同意 ', ''), id);
+    expect(await r.result).toBe('ran');
+  });
+
+  it('送达了但平台没给消息 id：不另说什么；私聊里回「同意」照样批', async () => {
     const s = await setup({ deliver: () => ({ ok: true }) });
     await s.say('帮我清一下');
     const r = s.call();
-    const { id, message: card } = await s.requested();
-    await vi.waitFor(() => expect(s.lines(ANSWER_ELSEWHERE)).toHaveLength(1));
-    const line = s.outbound.find(({ message }) => message.content.includes(ANSWER_ELSEWHERE));
-    expect(line?.message.approvalId).toBe(card.approvalId);
-    const before = s.outbound.length;
-    const answer = await s.reply('同意', id);
-    expect(s.outbound, '不回提示').toHaveLength(before);
-    expect(r.content).toBeUndefined();
-    expect(s.received.map(m => m.messageId)).toContain(answer.messageId);
+    const { id } = await s.requested();
+    await settle();
+    expect(s.outbound, '只有那张卡').toHaveLength(1);
+    await s.reply('同意', id);
+    expect(await r.result).toBe('ran');
   });
 
   it('带 source 的注入引用审批消息回「同意」：不是 owner 亲手发的，不批', async () => {
@@ -808,9 +813,9 @@ describe('聊天窗口与时限', () => {
     const r = s.call();
     await s.requested();
     await vi.advanceTimersByTimeAsync(WAIT_MS);
-    expect(await r.result).toContain('60 秒');
+    expect(await r.result).toContain('30 秒');
     await vi.waitFor(() => expect(s.lines('已过期')).toHaveLength(1));
-    expect(s.lines('已过期')[0]).toContain(PROBE);
+    expect(s.lines('已过期')[0]).toBe(`${PROBE} 的审批卡已过期，这次没有执行。`);
   });
 
   it('卡与它的结局带上这张审批的 id（会话服务据此不在房间里另画）；回别人应答的话不带', async () => {
@@ -844,7 +849,7 @@ describe('聊天窗口与时限', () => {
     expect(s.lines('审批已撤销')[0]).toContain(PROBE);
   });
 
-  it('末行的剩余分钟数按审批的到期时刻算，不足一分钟按一分钟：推出半分钟之后聊天审批才接上、补推到私聊的写 1 分钟', async () => {
+  it('末行的剩余秒数按审批的到期时刻算：推出 10 秒之后聊天审批才接上，补推到私聊的写 20 秒', async () => {
     const s = await setup();
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     const other = s.elsewhere();
@@ -852,13 +857,13 @@ describe('聊天窗口与时限', () => {
     await s.toggle(CHAT_APPROVAL, false);
     s.call();
     await vi.waitFor(() => expect(other.got).toHaveLength(1));
-    await vi.advanceTimersByTimeAsync(MINUTE / 2);
+    await vi.advanceTimersByTimeAsync(10_000);
     await s.toggle(CHAT_APPROVAL, true);
     const { message } = await s.requested();
-    expect(message.content).toContain('；1 分钟内不回按过期');
+    expect(message.content).toContain('20 秒后本审批卡过期。');
   });
 
-  it('墙钟往回拨了半分钟、到期时刻还剩一分半：接上时补推的末行写 2 分钟，不足一分钟的部分也按一分钟', async () => {
+  it('墙钟往回拨了 10.5 秒、到期时刻还剩 40.5 秒：接上时补推的末行写 41 秒，不足一秒的部分按一秒', async () => {
     const s = await setup();
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     const other = s.elsewhere();
@@ -866,13 +871,13 @@ describe('聊天窗口与时限', () => {
     await s.toggle(CHAT_APPROVAL, false);
     s.call();
     await vi.waitFor(() => expect(other.got).toHaveLength(1));
-    vi.setSystemTime(Date.now() - MINUTE / 2);
+    vi.setSystemTime(Date.now() - 10_500);
     await s.toggle(CHAT_APPROVAL, true);
     const { message } = await s.requested();
-    expect(message.content).toContain('；2 分钟内不回按过期');
+    expect(message.content).toContain('41 秒后本审批卡过期。');
   });
 
-  it('墙钟已过到期时刻、等待的计时器还没到：接上时补推的末行写 1 分钟，不写负数', async () => {
+  it('墙钟已过到期时刻、等待的计时器还没到：接上时补推的末行写 1 秒，不写负数', async () => {
     const s = await setup();
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     const other = s.elsewhere();
@@ -883,7 +888,7 @@ describe('聊天窗口与时限', () => {
     vi.setSystemTime(Date.now() + 2 * MINUTE);
     await s.toggle(CHAT_APPROVAL, true);
     const { message } = await s.requested();
-    expect(message.content).toContain('；1 分钟内不回按过期');
+    expect(message.content).toContain('1 秒后本审批卡过期。');
   });
 });
 
@@ -893,16 +898,19 @@ describe('没送达', () => {
     ['适配器报结果未知', () => ({ ok: false, error: '回执超时', unconfirmed: true })],
     ['回执还没到', () => new Promise(() => {})],
   ];
-  it.each(undelivered)('%s：不重发，卡照旧等，等满时限按超时结，这里不发过期那一行', async (_, deliver) => {
+  it.each(
+    undelivered,
+  )('%s：不重发，卡照旧等，等满时限按超时结（不按没人在场），这里不发过期那一行', async (_, deliver) => {
     const s = await setup({ deliver });
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     await s.say('帮我清一下');
     const r = s.call();
     await s.requested();
-    await vi.advanceTimersByTimeAsync(GRACE_MS);
+    // 等审批消息发出时假时钟已走了一点：差一秒到时限时还在等
+    await vi.advanceTimersByTimeAsync(WAIT_MS - 1_000);
     expect(r.content).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(WAIT_MS - GRACE_MS);
-    expect(await r.result).toContain('60 秒');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await r.result).toContain('30 秒');
     await settle();
     expect(s.requests()).toHaveLength(1);
     expect(s.lines('已过期')).toEqual([]);
@@ -910,7 +918,7 @@ describe('没送达', () => {
 });
 
 describe('发不出去与停用', () => {
-  /** 审批消息的回执先扣着：放行时回送达、不带消息 id（插件随后会补一句这里无法应答） */
+  /** 审批消息的回执先扣着：放行时回送达、不带消息 id */
   async function held() {
     const release: Array<() => void> = [];
     const s = await setup({ deliver: () => new Promise(resolve => release.push(() => resolve({ ok: true }))) });
@@ -947,18 +955,6 @@ describe('发不出去与停用', () => {
     expect(s.outbound).toHaveLength(before);
   });
 
-  it('回执还没到时在 WebUI 先批了：之后回执报送达、没给消息 id，不补那句这里无法应答', async () => {
-    const { s, release } = await held();
-    const other = s.elsewhere();
-    other.presence(true);
-    await vi.waitFor(() => expect(other.got).toHaveLength(1));
-    const [approval] = other.got;
-    other.respond({ approvalId: approval.id, decision: 'approve', contentHash: approval.contentHash });
-    release();
-    await settle();
-    expect(s.lines(ANSWER_ELSEWHERE)).toEqual([]);
-  });
-
   it('适配器的回执 reject：没有未处理的拒绝，按没送达处理，卡照旧等到时限', async () => {
     const s = await setup({ deliver: () => Promise.reject(new Error('适配器出错')) });
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
@@ -969,7 +965,7 @@ describe('发不出去与停用', () => {
     });
     expect(escaped).toEqual([]);
     await vi.advanceTimersByTimeAsync(WAIT_MS);
-    expect(await r.result).toContain('60 秒');
+    expect(await r.result).toContain('30 秒');
   });
 
   it('会话删掉之后撤销的卡、按地址另建的会话记录写不进后端：不另建，撤销那一行不发', async () => {
@@ -1055,16 +1051,6 @@ describe('1 级以上的人能批的审批（群里）', () => {
     expect(message.content.split('\n')[1]).toBe('要什么人批：1 级以上');
   });
 
-  it('几个人的话同在的一轮发起的：末行不写要的人能撤掉它，这一轮没有能撤的人', async () => {
-    const s = await setup();
-    await s.say('我在', inGroup(L1));
-    s.ask(GROUP, undefined, [L0, L1]);
-    const { message } = await s.posted();
-    expect(message.content.split('\n').at(-1)).toBe(
-      '能批的人引用这条消息回复「同意」，或「拒绝」加原因；1 分钟内不回按过期。',
-    );
-  });
-
   it('群里谁都没说过话也照样发进群：1 级群友引用它回「同意」，审批批准，批的人是他；这条回复不交给 agent', async () => {
     const s = await setup();
     const r = s.ask();
@@ -1077,14 +1063,56 @@ describe('1 级以上的人能批的审批（群里）', () => {
     expect(s.received.map(m => m.messageId)).not.toContain(answer.messageId);
   });
 
-  it('1 级群友引用它回复、开头带 QQ 客户端自动插的对她的 @：照样算他的「同意」；开头 @ 的是别人的不算应答，交给这一轮', async () => {
+  it('1 级群友不引用、开头 @ 她回「同意」：批这张，批的人是他；这条不交给 agent', async () => {
+    const s = await setup();
+    const r = s.ask();
+    await s.posted();
+    const answer = await s.say(atInside('', ' 同意'), inGroup(L1));
+    const outcome = await r.result;
+    expect(outcome.approved).toBe(true);
+    expect(await s.responder(outcome.approvalId)).toEqual(L1);
+    expect(s.received.map(m => m.messageId)).not.toContain(answer.messageId);
+  });
+
+  it('不引用、@ 她在后面的「同意 @她」也算', async () => {
+    const s = await setup();
+    const r = s.ask();
+    await s.posted();
+    await s.say(atInside('同意 ', ''), inGroup(L1));
+    expect((await r.result).approved).toBe(true);
+  });
+
+  it('引用它回复、开头是 QQ 客户端自动插的 @、末尾又 @ 她一次的「同意」也算', async () => {
+    const s = await setup();
+    const r = s.ask();
+    const { id } = await s.posted();
+    const text = parsed([
+      { type: 'reply', data: { id: 'm1' } },
+      { type: 'at', data: { qq: SELF } },
+      { type: 'text', data: { text: ' 同意 ' } },
+      { type: 'at', data: { qq: SELF } },
+    ]);
+    await s.reply(text, id, inGroup(L1));
+    expect((await r.result).approved).toBe(true);
+  });
+
+  it('不引用的「同意」只批这个窗口里在等的那张：私聊里在等的不动', async () => {
+    const s = await setup();
+    const inDm = s.ask(OWNER_DM);
+    await s.posted(1, OWNER_DM);
+    const inGroupCard = s.ask();
+    await s.posted();
+    await s.say(atInside('', ' 同意'), inGroup(L1));
+    expect((await inGroupCard.result).approved).toBe(true);
+    await settle();
+    expect(inDm.outcome).toBeUndefined();
+  });
+
+  it('1 级群友引用它回复、开头带 QQ 客户端自动插的对她的 @：照样算他的「同意」', async () => {
     const s = await setup();
     await s.say('我在', inGroup(L1));
     const r = s.ask();
     const { id } = await s.posted();
-    const atOther = await s.reply(`<at id="${L0.userId}">${L0.userId}</at> 同意`, id, inGroup(L1));
-    expect(s.received.map(m => m.messageId)).toContain(atOther.messageId);
-    expect(r.outcome).toBeUndefined();
     const answer = await s.reply(quotingWithAt('同意'), id, inGroup(L1));
     expect(s.received.map(m => m.messageId)).not.toContain(answer.messageId);
     const outcome = await r.result;
@@ -1092,7 +1120,7 @@ describe('1 级以上的人能批的审批（群里）', () => {
     expect(await s.responder(outcome.approvalId)).toEqual(L1);
   });
 
-  it('从 WebUI 往群里插话的不是在窗口里说的：引用审批消息回「同意」不认，不回提示，照常交给这一轮，审批照旧等', async () => {
+  it('从 WebUI 往群里插话的不是在窗口里说的：引用审批消息回「同意」聊天审批不认、不回提示，照常交给这一轮', async () => {
     const s = await setup();
     const r = s.ask();
     const { id } = await s.posted();
@@ -1106,20 +1134,7 @@ describe('1 级以上的人能批的审批（群里）', () => {
     });
     expect(s.received.map(m => m.messageId)).toContain(fromWebui.messageId);
     expect(s.outbound, '不回提示').toHaveLength(before);
-    expect(r.outcome).toBeUndefined();
-  });
-
-  it('1 级群友引用它回「拒绝」加说明：审批被拒，说明原样写进回给模型的话', async () => {
-    const s = await setup();
-    await s.say('我在', inGroup(L1));
-    const r = s.ask();
-    const { id } = await s.posted();
-    await s.reply('拒绝 先别动', id, inGroup(L1));
-    expect(await r.result).toMatchObject({
-      approved: false,
-      source: 'answer',
-      message: expect.stringContaining('被拒绝了，说明：「先别动」'),
-    });
+    expect(r.outcome?.approved).not.toBe(true);
   });
 
   it('owner 在群里引用它回「同意」同样算，批的人是 owner', async () => {
@@ -1133,16 +1148,14 @@ describe('1 级以上的人能批的审批（群里）', () => {
     expect(await s.responder(outcome.approvalId)).toEqual(OWNER_QQ);
   });
 
-  it('0 级群友引用它回「同意」「拒绝」：群里各回一句谁回的什么没有生效、要谁批，审批照旧等，能批的人之后照样能批', async () => {
+  it('0 级群友引用它回「同意」：群里回一句他回的「同意」没有生效、要谁批，卡照旧等，能批的人之后照样能批', async () => {
     const s = await setup();
     const r = s.ask();
     const { id } = await s.posted();
     const refused = await s.reply('同意', id, { ...inGroup(L0), nickname: '小王' });
-    await s.reply('拒绝 不行', id, { ...inGroup(L0), nickname: '小王' });
     await vi.waitFor(() =>
       expect(s.lines('没有生效', GROUP)).toEqual([
         `小王(${L0.userId}) 回的「同意」没有生效：要 1 级以上的人才能批这一张`,
-        `小王(${L0.userId}) 回的「拒绝」没有生效：要 1 级以上的人才能批这一张`,
       ]),
     );
     expect(s.received.map(m => m.messageId)).not.toContain(refused.messageId);
@@ -1152,11 +1165,10 @@ describe('1 级以上的人能批的审批（群里）', () => {
   });
 
   it.each<[string, (s: Setup, id: string) => Promise<IncomingMessage>]>([
-    ['引用的不是审批消息', s => s.reply('同意', 'in-1', inGroup(L1))],
+    ['引用的不是审批消息、也没 @ 她', s => s.reply('同意', 'in-1', inGroup(L1))],
     ['引用了审批消息、但不是应答词', (s, id) => s.reply('同意吗？', id, inGroup(L1))],
-    ['带 source', (s, id) => s.reply('同意', id, { ...inGroup(L1), source: 'system' })],
-    ['不引用的「同意」', s => s.say('同意', inGroup(L1))],
-  ])('%s：不截下、不回提示，作为普通消息交给这一轮，审批照旧等', async (_name, send) => {
+    ['@ 她说别的', s => s.say(atInside('', ' 等等，我看看'), inGroup(L1))],
+  ])('%s：不截下、不回提示，作为普通消息交给这一轮；她要回这条，卡按拒绝结算', async (_name, send) => {
     const s = await setup();
     await s.say('我在', inGroup(L1));
     const r = s.ask();
@@ -1164,7 +1176,29 @@ describe('1 级以上的人能批的审批（群里）', () => {
     const before = s.outbound.length;
     const said = await send(s, id);
     expect(s.received.map(m => m.messageId)).toContain(said.messageId);
+    expect(await r.result).toMatchObject({ approved: false, source: 'next-message' });
+    await settle();
     expect(s.outbound, '不回提示').toHaveLength(before);
+  });
+
+  it('不引用也没 @ 她的「同意」，触发判定没让她回：不是应答也不按拒绝，卡照旧等', async () => {
+    const s = await setup();
+    await s.app.plugins.register(addressedOnly);
+    const r = s.ask();
+    await s.posted();
+    const said = await s.say('同意', inGroup(L1));
+    expect(s.received.map(m => m.messageId)).not.toContain(said.messageId);
+    await settle();
+    expect(r.outcome).toBeUndefined();
+  });
+
+  it('带 source 的注入引用审批消息回「同意」：不截下，也不按拒绝，卡照旧等', async () => {
+    const s = await setup();
+    const r = s.ask();
+    const { id } = await s.posted();
+    const said = await s.reply('同意', id, { ...inGroup(L1), source: 'system' });
+    expect(s.received.map(m => m.messageId)).toContain(said.messageId);
+    await settle();
     expect(r.outcome).toBeUndefined();
   });
 
@@ -1183,14 +1217,15 @@ describe('1 级以上的人能批的审批（群里）', () => {
     expect(s.lines(ALREADY_SETTLED, GROUP)).toHaveLength(1);
   });
 
-  it('群里谁都没说过话、owner 的各面也不在场：照样发进群；没人批，等满 60 秒按超时结算，群里发一行过期', async () => {
+  it('群里谁都没说过话、owner 的各面也不在场：照样发进群；没人批，等满 30 秒按超时结算（不按没人在场），群里发一行过期', async () => {
     const s = await setup();
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     const r = s.ask();
     await s.posted();
-    await vi.advanceTimersByTimeAsync(GRACE_MS);
-    expect(r.outcome, '不按没人在场结').toBeUndefined();
-    await vi.advanceTimersByTimeAsync(WAIT_MS - GRACE_MS);
+    // 等审批消息发出时假时钟已走了一点：差一秒到时限时还在等
+    await vi.advanceTimersByTimeAsync(WAIT_MS - 1_000);
+    expect(r.outcome).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(await r.result).toMatchObject({ approved: false, source: 'timeout' });
     await vi.waitFor(() => expect(s.lines('已过期', GROUP)).toHaveLength(1));
   });
@@ -1207,13 +1242,20 @@ describe('1 级以上的人能批的审批（群里）', () => {
     expect((await r.result).approved).toBe(true);
   });
 
-  it('有回合、没有要问的项的卡：末行另写「这一轮都同意」；1 级群友回它，这张批准、批的人是他，同一轮再要这个工具不再发审批消息、直接批准；别的回合照常发', async () => {
+  it('没有回合的卡没有「这一轮都批」：末行就是过期与回法那一行，不写「这一轮都同意」', async () => {
+    const s = await setup();
+    s.ask();
+    const { message } = await s.posted();
+    expect(message.content.split('\n').at(-1)).toMatch(
+      /^\d+ 秒后本审批卡过期。请引用本卡或 @ 我回复「同意」审批本操作，其他叫到我的内容都视为拒绝。$/,
+    );
+  });
+
+  it('有回合、没有要问的项的卡：另起一行写「这一轮都同意」；1 级群友回它，这张批准、批的人是他，同一轮再要这个工具不再发审批消息、直接批准；别的回合照常发', async () => {
     const s = await setup();
     const first = s.ask(GROUP, undefined, [OWNER_QQ], { turnId: 'turn-g' });
     const { id, message } = await s.posted();
-    expect(message.content.split('\n').at(-1)).toBe(
-      '能批的人引用这条消息回复「同意」或「这一轮都同意」（这一轮里再要这个工具不再问），或「拒绝」加原因；要的人回复「拒绝」可以撤掉它；1 分钟内不回按过期。',
-    );
+    expect(message.content.split('\n').at(-1)).toBe('回复「这一轮都同意」，这一轮里再用这个工具就不再问。');
     const answer = await s.reply('这一轮都同意', id, inGroup(L1));
     const outcome = await first.result;
     expect(outcome.approved).toBe(true);

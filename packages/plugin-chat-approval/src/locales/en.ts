@@ -15,20 +15,19 @@ export default defineLocale<Source>()({
   factParams: 'Parameters: {value}',
   clipped: '{head}…({count, plural, one {# character} other {# characters}} omitted)…{tail}',
   howToAnswer:
-    'Anyone who can approve may quote this message and reply “approve”{turn, select, yes { or “approve turn” (no more asking for this tool in this turn)} other {}}, or “deny” followed by a reason; the person who asked can reply “deny” to withdraw it. It expires if there is no answer within {minutes, plural, one {# minute} other {# minutes}}.',
-  howToAnswerSeveral:
-    'Anyone who can approve may quote this message and reply “approve”{turn, select, yes { or “approve turn” (no more asking for this tool in this turn)} other {}}, or “deny” followed by a reason. It expires if there is no answer within {minutes, plural, one {# minute} other {# minutes}}.',
-  answerElsewhere: 'This approval cannot be answered here; handle it in the WebUI or the terminal.',
+    'This approval card expires in {seconds, plural, one {# second} other {# seconds}}. Reply “approve” to approve it; anything else counts as a denial.',
+  howToAnswerGroup:
+    'This approval card expires in {seconds, plural, one {# second} other {# seconds}}. Quote this card or @ me and reply “approve” to approve it; anything else that calls on me counts as a denial.',
+  approveTurn: 'Reply “approve turn” and I will not ask again for this tool in this turn.',
   alreadySettled: 'This approval has already been handled.',
   answerRefused: '"{word}" from {who} did not take effect: {reason}',
   wordApprove: 'approve',
   wordApproveTurn: 'approve turn',
-  wordDeny: 'deny',
   unqualifiedOwner:
     'The requester cannot approve this, so it has been denied. It needs the owner: the owner can approve it in the web UI, or reply "approve" to the card here.',
   unqualifiedLevel:
     'The requester cannot approve this, so it has been denied. It needs someone at level {level, number} or above to reply "approve" to the card.',
-  expired: 'The approval for {tool} has expired.',
+  expired: 'The approval card for {tool} has expired, so it was not run.',
   cancelled: 'The approval for {tool} has been cancelled.',
   closed: 'The approval for {tool} can no longer be answered here.',
 });

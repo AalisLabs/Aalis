@@ -15,20 +15,18 @@ const SOURCE = {
   factPatch: '改动：{value}',
   factParams: '参数：{value}',
   clipped: '{head}…（省略 {count, number} 字）…{tail}',
-  howToAnswer:
-    '能批的人引用这条消息回复「同意」{turn, select, yes {或「这一轮都同意」（这一轮里再要这个工具不再问）} other {}}，或「拒绝」加原因；要的人回复「拒绝」可以撤掉它；{minutes, number} 分钟内不回按过期。',
-  howToAnswerSeveral:
-    '能批的人引用这条消息回复「同意」{turn, select, yes {或「这一轮都同意」（这一轮里再要这个工具不再问）} other {}}，或「拒绝」加原因；{minutes, number} 分钟内不回按过期。',
-  answerElsewhere: '这条审批无法在这里应答，请到 WebUI 或终端处理。',
+  howToAnswer: '{seconds, number} 秒后本审批卡过期。请回复「同意」审批本操作，发其他内容视为拒绝。',
+  howToAnswerGroup:
+    '{seconds, number} 秒后本审批卡过期。请引用本卡或 @ 我回复「同意」审批本操作，其他叫到我的内容都视为拒绝。',
+  approveTurn: '回复「这一轮都同意」，这一轮里再用这个工具就不再问。',
   alreadySettled: '这张已经处理过。',
   answerRefused: '{who} 回的「{word}」没有生效：{reason}',
   wordApprove: '同意',
   wordApproveTurn: '这一轮都同意',
-  wordDeny: '拒绝',
   unqualifiedOwner:
     '要的人自己批不了这一张，这次已拒绝。要做这件事需要 owner 批准：owner 可以在网页上批，或在这里引用卡回复「同意」。',
   unqualifiedLevel: '要的人自己批不了这一张，这次已拒绝。要做这件事需要 {level, number} 级以上的人引用卡回复「同意」。',
-  expired: '{tool} 的审批已过期。',
+  expired: '{tool} 的审批卡已过期，这次没有执行。',
   cancelled: '{tool} 的审批已撤销。',
   closed: '{tool} 的审批在这里不再受理。',
 } as const;
