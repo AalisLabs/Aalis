@@ -228,7 +228,7 @@ describe('owner 的两个账号同轮与私聊窗口推送', () => {
   it.each([
     ['WebUI 开轮、她从 QQ 私聊说的一句叠进来', OWNER_WEBUI, OWNER_QQ],
     ['QQ 私聊开轮、WebUI 的一句叠进来', OWNER_QQ, OWNER_WEBUI],
-  ] as const)('%s：两个账号都是 owner，要 owner 确认的审批推到 WebUI 与这个私聊窗口，卡上谁要的写有几个人', async (_name, first, second) => {
+  ] as const)('%s：两个账号都是 owner，要 owner 确认的审批推到 WebUI 与这个私聊窗口，卡上提请求的人账号为空', async (_name, first, second) => {
     const s = await setup(n =>
       n === 1 ? callTool(LEVEL_1) : n === 2 ? callTool(CONFIRM, APPROVAL) : { content: '好了' },
     );

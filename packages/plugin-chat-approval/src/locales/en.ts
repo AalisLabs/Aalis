@@ -4,8 +4,6 @@ import type { Source } from '../texts.js';
 export default defineLocale<Source>()({
   displayName: 'Chat approval',
   request: 'Needs approval: {tool}',
-  asker: 'Asked by: {who}',
-  askerSeveral: 'Asked by: several people in this turn',
   approverOwner: 'Who can approve: only the owner',
   approverLevel: 'Who can approve: level {level, number} or above',
   reason: 'Reason: {value}',

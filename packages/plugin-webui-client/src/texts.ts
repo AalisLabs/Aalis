@@ -566,8 +566,6 @@ const SOURCE = {
   approvalCommand: '要执行一条命令 · {tool}',
   approvalFileChange: '要改动文件 · {tool}',
   approvalCall: '要调用 {tool}',
-  approvalAsker: '谁要的',
-  approvalSeveral: '这一轮有几个人说话',
   approverOwner: '只有 owner 能批',
   approverLevel: '{level, number} 级以上能批',
   approvalReason: '原因：{reason}',

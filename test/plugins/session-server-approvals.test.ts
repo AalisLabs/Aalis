@@ -284,7 +284,7 @@ const approve = (c: ReturnType<typeof client>, approval: Approval, note?: string
   c.call('approval/respond', { approvalId: approval.id, decision: 'approve', contentHash: approval.contentHash, note });
 
 describe('卡上写的', () => {
-  it('审批对象带谁要的、要什么人批与原因，照请求原样', async () => {
+  it('审批对象带提请求的人、要什么人批与原因，照请求原样', async () => {
     const { connect, request, flush } = await setup();
     const c = await connect();
     request(ROOM, { people: [MEMBER], approver: 2, reason: '整理群文件' });
@@ -293,8 +293,8 @@ describe('卡上写的', () => {
   });
 });
 
-describe('这一轮的人：审计记名单，推给审批面的「谁要的」由名单得出', () => {
-  it('名单恰好一个人时谁要的是他，几个人时账号为空串；审计的请求行记名单，不记谁要的', async () => {
+describe('这一轮的人：审计记名单，推给审批面的提请求的人由名单得出', () => {
+  it('名单恰好一个人时提请求的人是他，几个人时账号为空串；审计的请求行记名单，不记提请求的人', async () => {
     const { connect, request, flush, audit } = await setup();
     const c = await connect();
     request(ROOM, { people: [MEMBER, OWNER_QQ] });

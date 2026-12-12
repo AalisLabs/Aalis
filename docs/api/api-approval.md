@@ -18,7 +18,7 @@
 
 ## 出不出卡由发起方判
 
-审批服务不判这一轮能不能出卡：发起了就排队、推出。第一方的发起方是 plugin-authority 的执行守卫，它按这一轮从哪里来、会话的审批设置、调用里写没写原因判过才发起，判据见 [plugin-authority](../plugins/plugin-authority.md)。请求带这一轮的人（`people`，见 [api-authority](./api-authority.md) 的 `originTurnOf`），记进审计；卡上的「谁要的」（审批对象的 `origin.actor`）由审批服务从它得出：恰好一个人时是他，几个人或没有人时平台与账号都是空串。
+审批服务不判这一轮能不能出卡：发起了就排队、推出。第一方的发起方是 plugin-authority 的执行守卫，它按这一轮从哪里来、会话的审批设置、调用里写没写原因判过才发起，判据见 [plugin-authority](../plugins/plugin-authority.md)。请求带这一轮的人（`people`，见 [api-authority](./api-authority.md) 的 `originTurnOf`），记进审计；审批对象的 `origin.actor`（提请求的人，也是可以撤掉这张卡的人）由审批服务从它得出：恰好一个人时是他，几个人或没有人时平台与账号都是空串。
 
 ## 流程
 
@@ -38,7 +38,7 @@
 
 ```ts
 interface ApprovalOrigin {
-  actor: { platform: string; userId: string }; // 卡上的「谁要的」，也是可以撤掉这张卡的人：请求的 people 恰好一个人时是他，几个人或没有人时平台与账号都是空串
+  actor: { platform: string; userId: string }; // 提请求的人，也是可以撤掉这张卡的人：请求的 people 恰好一个人时是他，几个人或没有人时平台与账号都是空串
 }
 
 interface ApprovalRequest {

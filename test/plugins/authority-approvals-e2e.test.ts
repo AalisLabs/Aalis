@@ -47,7 +47,7 @@ const MEMBER_QQ = { platform: 'onebot', userId: '30001' };
 /** 2 级、1 级的群友（各用例里按需登记等级） */
 const L2_QQ = { platform: 'onebot', userId: '30002' };
 const L1_QQ = { platform: 'onebot', userId: '30003' };
-/** 名单不是恰好一个人时，推给审批面的「谁要的」 */
+/** 名单不是恰好一个人时，推给审批面的提请求的人 */
 const SEVERAL_ORIGIN = { actor: { platform: '', userId: '' } };
 const MINE = 'session-mine';
 const ROOM = 'onebot:10000:group:20001';
@@ -273,7 +273,7 @@ describe('要确认的出卡：人亲手发起的一轮，不论是谁、在哪�
 
   it.each(
     rows,
-  )('%s：卡上写谁要的、要什么人批（这次的门槛 0 级）与原因，批准后执行，卡上带着回合与调用 id', async (_l, ctx, who) => {
+  )('%s：卡上带提请求的人、要什么人批（这次的门槛 0 级）与原因，批准后执行，卡上带着回合与调用 id', async (_l, ctx, who) => {
     const s = await setup();
     const { ctx: full, result } = s.call(ctx);
     const approval = await s.card();
@@ -328,7 +328,7 @@ describe('要确认的出卡：人亲手发起的一轮，不论是谁、在哪�
     expect(s.runs()).toBe(1);
   });
 
-  it('几个人同在的一轮也出卡：够这次门槛的人能批，谁要的写有几个人；owner 批了就执行', async () => {
+  it('几个人同在的一轮也出卡：够这次门槛的人能批，提请求的人账号为空；owner 批了就执行', async () => {
     const s = await setup();
     const { result } = s.call(several(ROOM, [OWNER_QQ, MEMBER_QQ]));
     const approval = await s.card();
@@ -419,7 +419,7 @@ describe('门槛不够的出卡：够门槛的人能批', () => {
     expect((await result).content).toBe('ran');
   });
 
-  it('几个人同在的一轮取最低：2 级的甲与 0 级的乙同轮调门槛 1 的，出卡、卡上写够 1 级的人能批、谁要的写有几个人；2 级的甲与 1 级的乙同轮直接做', async () => {
+  it('几个人同在的一轮取最低：2 级的甲与 0 级的乙同轮调门槛 1 的，出卡、卡上写够 1 级的人能批、提请求的人账号为空；2 级的甲与 1 级的乙同轮直接做', async () => {
     const s = await setup({ level: 1, confirm: false });
     s.host.authority.use.setUserLevel(L2_QQ, 2);
     s.host.authority.use.setUserLevel(L1_QQ, 1);

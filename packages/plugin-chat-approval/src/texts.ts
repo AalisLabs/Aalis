@@ -5,8 +5,6 @@ import en from './locales/en.js';
 const SOURCE = {
   displayName: '聊天审批',
   request: '需要批准：{tool}',
-  asker: '谁要的：{who}',
-  askerSeveral: '谁要的：这一轮有几个人说话',
   approverOwner: '要什么人批：只有 owner',
   approverLevel: '要什么人批：{level, number} 级以上',
   reason: '原因：{value}',

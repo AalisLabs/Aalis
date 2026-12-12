@@ -102,7 +102,7 @@ describe('审批卡', () => {
     expect(card().queryByText(/秒后/)).toBeNull();
   });
 
-  it('卡上写谁要的、要什么人批与原因：别人的一轮写他的平台与账号、几级以上能批；几个人的一轮写有几个人说话；原因显示前经过清洗', async () => {
+  it('卡上写要什么人批与原因，不写谁要的：几级以上能批或只有 owner 能批；原因显示前经过清洗', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
         snapshot([turn('t1'), exec, toolCall('c3', 'web_fetch', { status: 'running', approvalId: 'ap3' })], {
@@ -118,12 +118,12 @@ describe('审批卡', () => {
     });
     await timeline();
     const [member, several] = screen.getAllByRole('region', { name: '审批' }).map(node => within(node));
-    expect(member.getByText('onebot:30001')).toBeTruthy();
+    expect(member.queryByText(/谁要的|onebot:30001/)).toBeNull();
     expect(member.getByText(/1 级以上能批/)).toBeTruthy();
     const reason = member.getByText(/^原因：/).textContent ?? '';
     expect(reason).toContain('⟨U+202E⟩');
     expect(reason).not.toContain('‮');
-    expect(several.getByText('这一轮有几个人说话')).toBeTruthy();
+    expect(several.queryByText(/谁要的|这一轮有几个人说话/)).toBeNull();
     expect(several.getByText(/只有 owner 能批/)).toBeTruthy();
     expect(several.getByText('原因：<原因>')).toBeTruthy();
   });

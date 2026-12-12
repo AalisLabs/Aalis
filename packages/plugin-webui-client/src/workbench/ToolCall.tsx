@@ -21,7 +21,7 @@ import './ToolCall.css';
 // 按会话服务解析好的展示种类（display）渲染，没声明的与认不出的种类走通用卡、逐字列出参数（与审批卡同一种写法：一项一行，
 // 字符串按原文换行）；命令卡的细节写工具名、命令、目录与其他参数（同一种写法），几个工具都按命令画时据此分得清。前端不认识
 // 任何工具名。
-// 要人批准的调用，审批卡挂在这一行下面：谁要的、要什么人批、原因，事实完整列出、不限高（服务端已截断并写明省略多少）；结算后
+// 要人批准的调用，审批卡挂在这一行下面：要什么人批、原因，事实完整列出、不限高（服务端已截断并写明省略多少）；结算后
 // 收成行上的一句。
 // 转到后台的调用（带 taskId）保持活的：状态与耗时取后台任务，行下面是最后一行与「输出」「停止」；登记表里找不到的
 // （超出保留被清掉的）只画这次调用本身。
@@ -215,7 +215,7 @@ function ApprovalCard({ approval }: { approval: Approval }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const { facts, origin } = approval;
+  const { facts } = approval;
   const tool = sanitizeForCard(approval.tool);
   const title =
     facts.command !== undefined
@@ -251,16 +251,7 @@ function ApprovalCard({ approval }: { approval: Approval }) {
   return (
     <section className="approval" aria-label={tr('approval')}>
       <p className="approval-title">{title}</p>
-      <p className="approval-meta">
-        {tr('approvalAsker')}{' '}
-        <span>
-          {origin.actor.userId === ''
-            ? tr('approvalSeveral')
-            : sanitizeForCard(`${origin.actor.platform}:${origin.actor.userId}`)}
-        </span>
-        {' · '}
-        {whoCanApprove(approval)}
-      </p>
+      <p className="approval-meta">{whoCanApprove(approval)}</p>
       <p>{tr('approvalReason', { reason: sanitizeForCard(approval.reason) })}</p>
       {approval.asks && <p>{tr('approvalAsks', { asks: sanitizeForCard(approval.asks.join('；')) })}</p>}
       {command !== undefined && <pre className="approval-command">{command}</pre>}

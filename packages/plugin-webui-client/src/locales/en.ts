@@ -581,8 +581,6 @@ export default defineLocale<Source>()({
   approvalCommand: 'Wants to run a command · {tool}',
   approvalFileChange: 'Wants to change files · {tool}',
   approvalCall: 'Wants to call {tool}',
-  approvalAsker: 'Asked by',
-  approvalSeveral: 'several people in this turn',
   approverOwner: 'only the owner can approve',
   approverLevel: 'level {level, number} or above can approve',
   approvalReason: 'Reason: {reason}',

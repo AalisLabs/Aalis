@@ -410,7 +410,7 @@ interface Approval {
   sessionId: string;
   turnId?: string;
   callId?: string;            // 工具卡的 itemId
-  origin: { actor: { platform: string; userId: string } };  // 谁要的：这一轮恰好一个人时是他；几个人（或没有人）时平台与账号都是空串
+  origin: { actor: { platform: string; userId: string } };  // 提请求的人，也是可以撤掉这张卡的人：这一轮恰好一个人时是他；几个人（或没有人）时平台与账号都是空串
   target: 'tool';
   tool: string;
   facts: { command?: string; cwd?: string; diff?: { path: string; patch: string }; params: Record<string, unknown> };

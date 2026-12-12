@@ -171,7 +171,7 @@ describe('一个人的一轮：执行守卫判这个人', () => {
 });
 
 describe('几个人同在的一轮：名单里每个人各自过，人人都过才直接做，不够或要确认的出卡', () => {
-  /** 名单不是恰好一个人时，推给审批面的「谁要的」 */
+  /** 名单不是恰好一个人时，推给审批面的提请求的人 */
   const SEVERAL = { actor: { platform: '', userId: '' } };
   /** 按 agent 工具循环的填法在 ROOM 里替这几个人的一轮调一次（没有共同的发言者），调用里写了原因 */
   const together = (
@@ -181,7 +181,7 @@ describe('几个人同在的一轮：名单里每个人各自过，人人都过�
     args: Record<string, unknown> = {},
   ) => s.execute(name, { _approval: { reason: '<原因>' }, ...args }, { sessionId: ROOM, platform: 'onebot', people });
 
-  it('0 级与 1 级的群友同轮调门槛 1 的：出一张卡，谁要的写有几个人、够 1 级的人能批；名单里的 1 级群友在群里批了就执行，执行时这一轮的人照旧是这两人', async () => {
+  it('0 级与 1 级的群友同轮调门槛 1 的：出一张卡，提请求的人账号为空（这一轮有几个人）、够 1 级的人能批；名单里的 1 级群友在群里批了就执行，执行时这一轮的人照旧是这两人', async () => {
     const s = await setup();
     const result = together(s, [L0, L1]);
     const card = await cardOf(s.window);

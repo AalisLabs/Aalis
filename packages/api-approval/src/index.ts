@@ -23,7 +23,7 @@ import { t } from './texts.js';
 // 发起
 // ════════════════════════════════════════════════════════════
 
-/** 卡上的「谁要的」，也是可以撤掉这张卡的人：审批服务由请求的 people 得出 */
+/** 提请求的人，也是可以撤掉这张卡的人：审批服务由请求的 people 得出 */
 export interface ApprovalOrigin {
   /** 这一轮的人恰好一个时是他；几个人（或没有人）时平台与账号都是空串 */
   actor: { platform: string; userId: string };
@@ -39,7 +39,7 @@ export interface ApprovalRequest {
   turnId?: string;
   /** 这次工具调用的 id，客户端据它把审批卡挂到工具卡上 */
   callId?: string;
-  /** 这一轮的人（平台与账号），记进审计；推给审批面的「谁要的」由它得出（{@link ApprovalOrigin}） */
+  /** 这一轮的人（平台与账号），记进审计；推给审批面的提请求的人由它得出（{@link ApprovalOrigin}） */
   people: readonly ApprovalIdentity[];
   /** 名字（原名），写在卡上 */
   tool: string;

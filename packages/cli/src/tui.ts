@@ -764,7 +764,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
   }
 
   /**
-   * 审批卡：标题行、谁要的、要什么人批、原因、事实、应答项，上下边框。子会话里的审批在事实之前多一行「子任务」，写根会话以下的各级标题。卡片最多高到
+   * 审批卡：标题行、要什么人批、原因、事实、应答项，上下边框。子会话里的审批在事实之前多一行「子任务」，写根会话以下的各级标题。卡片最多高到
    * 正文只剩 3 行：事实放不下时保留首尾几行，写明省略了多少行。事实显示前经 clipForCard 清洗，太长的保留首尾、写明省略了多少字
    */
   private renderCard(width: number, height: number): string[] {
@@ -779,15 +779,12 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
           ? t('cardSubjectWaiting', { tool, session, count: this.cards.length - 1 })
           : t('cardSubject', { tool, session }),
       labels: FACT_LABELS,
-      several: t('askerSeveral'),
       approver: whoCanApprove(card),
       options: { approve: t('approve'), 'approve-turn': t('approveTurn'), deny: t('deny') },
       keys: t('cardKeys'),
     });
     const title = `${chalk.bold.yellow(text.heading)} ${text.subject}`;
-    const { platform, userId } = card.origin.actor;
     const rows: Array<[string, string]> = [
-      [text.labels.asker, userId === '' ? text.several : `${platform}:${userId}`],
       [text.labels.approver, text.approver],
       [text.labels.reason, card.reason],
       ...(card.asks ? [[text.labels.asks, card.asks.join('；')] satisfies [string, string]] : []),
@@ -942,7 +939,6 @@ const CARD_FACT_LIMIT = 1000;
 
 /** 卡上事实的标签 */
 const FACT_LABELS = {
-  asker: t('factAsker'),
   approver: t('factApprover'),
   reason: t('factReason'),
   asks: t('factAsks'),

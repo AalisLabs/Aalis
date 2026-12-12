@@ -224,7 +224,7 @@ describe('卡片显示', () => {
     expect(s.rawFrame()).not.toContain('\x1b[?25h');
   });
 
-  it('事实之前依次写谁要的、要什么人批与原因；原因经清洗', async () => {
+  it('事实之前依次写要什么人批与原因，不写谁要的；原因经清洗', async () => {
     const s = await setup();
     await s.type('a');
     s.request({ people: [{ platform: 'onebot', userId: '30001' }], approver: 1, reason: '清掉\u202E缓存' });
@@ -235,16 +235,16 @@ describe('卡片显示', () => {
       .split('\n')
       .filter(line => line.startsWith('│'));
     const at = (label: string) => card.findIndex(line => line.includes(label));
-    const first = at('谁要的');
-    expect(card[first]).toContain('onebot:30001');
-    expect(card[first + 1]).toContain('要什么人批');
-    expect(card[first + 1]).toContain('1 级以上');
-    expect(card[first + 2]).toContain('原因');
-    expect(card[first + 2]).toContain('清掉⟨U+202E⟩缓存');
-    expect(card[first + 3]).toContain('命令');
+    expect(at('谁要的')).toBe(-1);
+    expect(at('onebot:30001')).toBe(-1);
+    const first = at('要什么人批');
+    expect(card[first]).toContain('1 级以上');
+    expect(card[first + 1]).toContain('原因');
+    expect(card[first + 1]).toContain('清掉⟨U+202E⟩缓存');
+    expect(card[first + 2]).toContain('命令');
   });
 
-  it('几个人的话同在的一轮发起的：谁要的写这一轮有几个人说话；只有 owner 能批的写只有 owner', async () => {
+  it('几个人的话同在的一轮发起的：同样不写谁要的；只有 owner 能批的写只有 owner', async () => {
     const s = await setup();
     await s.type('a');
     s.request({
@@ -255,7 +255,7 @@ describe('卡片显示', () => {
     });
     await settle();
     const lines = s.frame().split('\n');
-    expect(lines.find(line => line.includes('谁要的'))).toContain('这一轮有几个人说话');
+    expect(lines.filter(line => line.includes('谁要的') || line.includes('这一轮有几个人说话'))).toEqual([]);
     expect(lines.find(line => line.includes('要什么人批'))).toContain('只有 owner');
   });
 

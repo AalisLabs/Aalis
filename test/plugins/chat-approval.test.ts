@@ -427,7 +427,7 @@ async function escapedDuring(run: () => Promise<void>): Promise<string[]> {
 }
 
 describe('推送：发在发起它的窗口里', () => {
-  it('私聊里发起需要 owner 确认的工具：私聊收到一条审批消息，依次写工具、谁要的、要什么人批、原因、事实与怎么回复；参数里的标记逐字按纯文字发', async () => {
+  it('私聊里发起需要 owner 确认的工具：私聊收到一条审批消息，依次写工具、要什么人批、原因、事实与怎么回复，不写谁要的；参数里的标记逐字按纯文字发', async () => {
     const s = await setup();
     await s.say('帮我清一下');
     const command = 'echo <at id="1">x</at> <image url="http://127.0.0.1:9/x.png"/>';
@@ -437,7 +437,6 @@ describe('推送：发在发起它的窗口里', () => {
     expect(message.markup, '不设 markup：适配器不解析正文里的标记').toBeUndefined();
     expect(message.content.split('\n')).toEqual([
       `${REQUEST}${PROBE}`,
-      `谁要的：${OWNER_QQ.userId}`,
       '要什么人批：只有 owner',
       `原因：${REASON}`,
       `命令：${command}`,
@@ -485,7 +484,7 @@ describe('推送：发在发起它的窗口里', () => {
     const r = s.run({ command: 'rm -rf build' }, OWNER_QQ, child, DISPATCHED);
     const { message, id } = await s.requested();
     expect(message.sessionId).toBe(GROUP);
-    expect(message.content.split('\n').slice(3, 5)).toEqual([`原因：${REASON}`, '子任务：整理资料']);
+    expect(message.content.split('\n').slice(2, 4)).toEqual([`原因：${REASON}`, '子任务：整理资料']);
     expect(s.outbound.filter(({ message }) => message.sessionId === child)).toEqual([]);
     await s.reply('同意', id, group());
     expect(await r.result).toBe('ran');
@@ -1053,9 +1052,8 @@ describe('1 级以上的人能批的审批（群里）', () => {
     const { message } = await s.posted();
     expect(message).toMatchObject({ sessionId: GROUP, source: 'system' });
     expect(message.markup).toBeUndefined();
-    expect(message.content.split('\n').slice(0, 5)).toEqual([
+    expect(message.content.split('\n').slice(0, 4)).toEqual([
       `${REQUEST}${PROBE}`,
-      `谁要的：${OWNER_QQ.userId}`,
       '要什么人批：1 级以上',
       `原因：${REASON}`,
       '命令：ls build',
@@ -1071,15 +1069,15 @@ describe('1 级以上的人能批的审批（群里）', () => {
     await s.say('帮我看看', inGroup(OWNER_QQ));
     s.ask(GROUP, undefined, [OWNER_QQ], { asks: ['读 /u/x：不在这个会话可读的范围里', '写 /u/y：超出了可写范围'] });
     const lines = (await s.posted()).message.content.split('\n');
-    expect(lines[4]).toBe('申请的项：读 /u/x：不在这个会话可读的范围里；写 /u/y：超出了可写范围');
+    expect(lines[3]).toBe('申请的项：读 /u/x：不在这个会话可读的范围里；写 /u/y：超出了可写范围');
   });
 
-  it('几个人的话同在的一轮发起的：「谁要的」一行写这一轮有几个人说话', async () => {
+  it('几个人的话同在的一轮发起的：同样不写谁要的，工具之后就是要什么人批', async () => {
     const s = await setup();
     await s.say('我在', inGroup(L1));
     s.ask(GROUP, undefined, [L0, L1]);
     const { message } = await s.posted();
-    expect(message.content.split('\n')[1]).toBe('谁要的：这一轮有几个人说话');
+    expect(message.content.split('\n')[1]).toBe('要什么人批：1 级以上');
   });
 
   it('几个人的话同在的一轮发起的：末行不写要的人能撤掉它，这一轮没有能撤的人', async () => {
@@ -1230,7 +1228,7 @@ describe('1 级以上的人能批的审批（群里）', () => {
     const first = s.ask(one);
     const second = s.ask(two, { command: 'ls dist' });
     await s.posted(2);
-    expect(s.posts().map(({ message }) => message.content.split('\n').slice(3, 5))).toEqual([
+    expect(s.posts().map(({ message }) => message.content.split('\n').slice(2, 4))).toEqual([
       [`原因：${REASON}`, '子任务：甲'],
       [`原因：${REASON}`, '子任务：乙'],
     ]);
