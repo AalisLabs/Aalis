@@ -1,7 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { approvals } from '../../packages/api-approval/src/index.js';
 import {
-  authority,
   type ExecutionGuardContext,
   type OperationPolicy,
   UNDECLARED_POLICY,
@@ -69,8 +67,6 @@ const worksHost: Around = {
   async before(app) {
     const host = app.bind({ provide }).provide;
     host.use(worksSite, { urlOf: async () => '', deploy: async () => '' });
-    host.use(approvals, {} as never);
-    host.use(authority, {} as never);
   },
 };
 
@@ -264,14 +260,15 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
     });
   });
 
-  it('发布审核：列目的地、列作品、看作品 0 级，撤下只有 owner，都不碰范围；发布读本机，普通门槛只有 owner、范围内门槛 0；都不确认', async () => {
+  it('发布审核：列目的地、列作品、看作品 0 级、不碰范围；新建与更新读本机，两行门槛都只有 owner；下线按作品的主人，范围内 0 级；都不确认', async () => {
     const { registered } = await plugins.boot(publishReview, {}, worksHost);
     expect(registered.map(tool => [tool.definition.function.name, tool.policy, tool.touches])).toEqual([
       ['site_destinations', { level: 0, confirm: false }, undefined],
       ['site_list', { level: 0, confirm: false }, undefined],
       ['site_get', { level: 0, confirm: false }, undefined],
-      ['site_unpublish', { level: 'owner', confirm: false }, undefined],
-      ['site_publish', { level: 'owner', inScope: 0, confirm: false }, ['local:read']],
+      ['site_unpublish', { level: 'owner', inScope: 0, confirm: false }, ['work:operate']],
+      ['site_publish', { level: 'owner', confirm: false }, ['local:read']],
+      ['site_update', { level: 'owner', confirm: false }, ['local:read', 'work:operate']],
     ]);
   });
 
@@ -544,7 +541,11 @@ describe('声明了 touches 的工具', () => {
       memoryHistory: { recent_messages: session },
       memoryVector: { memory_recall: session },
       fileReader: { read_uploaded_file: session },
-      publishReview: { site_publish: read },
+      publishReview: {
+        site_publish: read,
+        site_unpublish: ['work:operate'],
+        site_update: ['local:read', 'work:operate'],
+      },
       scheduler: {
         scheduler_create_job: operate,
         scheduler_pause_job: ['job:operate'],

@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
+import { worksSite } from '../../packages/api-publish/src/index.js';
+import { reach } from '../../packages/api-reach/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
+import publishReview from '../../packages/plugin-publish-review/src/index.js';
 import schedulerPlugin from '../../packages/plugin-scheduler/src/index.js';
 import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
@@ -18,7 +21,7 @@ import { provideSchedulerDeps } from '../fixtures/scheduler.js';
 
 // ════════════════════════════════════════════════════════════
 // 判范围的插件把范围的说明按「对象:动作」交给贡献点 authority:scope：触及交本机的读、写、跑命令与联网（前三项随档位变），会话管理交
-// 读别的会话（随「能读到的会话」变）与操作别的会话（固定），定时任务交操作定时任务（固定）。随设置变的，field 是这个实例登记过的
+// 读别的会话（随「能读到的会话」变）与操作别的会话（固定），定时任务交操作定时任务、发布审核交操作作品（都固定）。随设置变的，field 是这个实例登记过的
 // 会话设置字段。OneBot 工具不另交：发群公告按操作别的会话判。
 // ════════════════════════════════════════════════════════════
 
@@ -139,6 +142,25 @@ describe('范围的说明', () => {
         id: 'job:operate',
         label: '操作定时任务',
         rule: '自己建的任务算范围内：建它的那一轮的人都是主人，这一轮的人都在其中才算；夹着别人的、没有人建的算范围外',
+      },
+    });
+  });
+
+  it('发布审核交操作作品，固定、不随设置变：更新与下线按作品的主人判', async () => {
+    const app = new App({ logLevel: 'error' });
+    apps.push(app);
+    await registerHubs(app);
+    const host = app.bind({ provide });
+    host.provide.use(worksSite, { urlOf: async () => '', deploy: async () => '' });
+    host.provide.use(reach, {} as never);
+    host.provide.use(storage, {} as never);
+    host.provide.use(tools, { register: () => () => {}, registerGroup: () => () => {} } as never);
+    await app.plugins.register(publishReview, {});
+    expect(scopesOf(app)).toEqual({
+      '@aalis/plugin-publish-review/work:operate': {
+        id: 'work:operate',
+        label: '操作作品',
+        rule: '新建作品的那一轮的人都是它的主人，这一轮的人都在其中才算范围内；夹着别人的、没有人新建的、新建之后在别处改过的算范围外',
       },
     });
   });

@@ -10,9 +10,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
-import type { ApprovalOutcome, ApprovalRequest } from '../../packages/api-approval/src/index.js';
-import { approvals } from '../../packages/api-approval/src/index.js';
-import { authority, type Judgment, type Verdict } from '../../packages/api-authority/src/index.js';
+import type { Judgment, UserIdentity, Verdict } from '../../packages/api-authority/src/index.js';
 import { network } from '../../packages/api-network/src/index.js';
 import { type WorksSite, worksSite } from '../../packages/api-publish/src/index.js';
 import { type ReachRequest, reach } from '../../packages/api-reach/src/index.js';
@@ -24,9 +22,10 @@ import sitePlugin from '../../packages/plugin-works-site/src/index.js';
 import { type FakePages, startFakePages } from './fake-pages.js';
 
 // ════════════════════════════════════════════════════════════
-// 起作品站与发布审核两个插件：作品站连本机的 Pages 替身，网络服务直接用 fetch；工具表记下登记，处理函数直接调；触及、本机
-// 文件视图、审批与权限是替身。会话的当前目录与触及的范围都是临时目录下的 project（越界的读要问，boundary 为 deny 时直接拒）；
-// 本机文件视图读真实的文件。owner 是 webui 的 console。
+// 起作品站与发布审核两个插件：作品站连本机的 Pages 替身，网络服务直接用 fetch；工具表记下登记，处理函数直接调，approveFor
+// 是替身（记下判定，按 approveFor 给结局）；触及、本机文件视图与存储是替身。会话的当前目录与触及的范围都是临时目录下的
+// project（越界的读要问，boundary 为 deny 时直接拒；asked 里的路径在范围内也要问；不给批准函数时有要问的就拒）；本机文件视图读真实的文件；存储只有插件私有
+// 目录要用的读与写，内容在 stored 里。owner 是 webui 的 console。
 // ════════════════════════════════════════════════════════════
 
 export const OWNER = { platform: 'webui', userId: 'console' } as const;
@@ -63,9 +62,6 @@ export interface Harness {
   /** 临时目录；其下的 project 是会话的当前目录与触及的范围 */
   readonly root: string;
   readonly project: string;
-  /** 审批服务收到的请求与随请求交来的中止信号 */
-  readonly cards: ApprovalRequest[];
-  readonly cardSignals: Array<AbortSignal | undefined>;
   /** 调用所在回合的中止信号 */
   readonly turn: AbortController;
   /** 交给 approveFor 的判定 */
@@ -74,28 +70,27 @@ export interface Harness {
   readonly logs: string[];
   /** 本机文件视图列过的目录 */
   readonly listed: string[];
-  /** 审批的结局；缺省批准 */
-  answer: (req: ApprovalRequest) => ApprovalOutcome;
+  /** 每次交触及的路径（交之前调 onRequire） */
+  readonly required: string[][];
+  onRequire: (paths: readonly string[]) => void;
+  /** 存储里的文件：地址 → 内容 */
+  readonly stored: Map<string, string>;
   /** approveFor 的结局；缺省都准 */
   approveFor: (judgments: readonly Judgment[]) => Verdict;
   /** 越界的读：问，还是直接拒 */
   boundary: 'ask' | 'deny';
+  /** 在范围内也要问的路径（如受保护的文件） */
+  readonly asked: Set<string>;
   /** 在临时目录下写一个文件（连同上级） */
   write(path: string, content: string | Uint8Array): string;
   /** 调发布工具，交回解析过的结果 */
   publish(args: Record<string, unknown>): Promise<Record<string, unknown>>;
-  call(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>>;
+  /** 调一个工具；people 是这一轮的人，缺省是 owner */
+  call(name: string, args: Record<string, unknown>, people?: readonly UserIdentity[]): Promise<Record<string, unknown>>;
   stop(): Promise<void>;
 }
 
-export async function startHarness(
-  options: {
-    grants?:
-      | readonly Record<string, string | boolean>[]
-      | ((root: string, identity: string) => readonly Record<string, string | boolean>[]);
-    people?: readonly { platform: string; userId: string }[];
-  } = {},
-): Promise<Harness> {
+export async function startHarness(): Promise<Harness> {
   const fake = await startFakePages();
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'works-publish-')));
   const project = join(root, 'project');
@@ -118,9 +113,17 @@ export async function startHarness(
     fetchFixed: (_caller: string, url: string, init?: RequestInit) => fetch(url, init),
   } as never);
   const listed: string[] = [];
-  host.provide.use(storage, { local: () => fsView(listed) } as never);
-  host.provide.use(authority, {
-    isOwner: (platform: string, userId?: string) => platform === OWNER.platform && userId === OWNER.userId,
+  const stored = new Map<string, string>();
+  host.provide.use(storage, {
+    local: () => fsView(listed),
+    async readFile(uri: string) {
+      const content = stored.get(uri);
+      if (content === undefined) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
+      return content;
+    },
+    async writeFile(uri: string, data: string | Buffer) {
+      stored.set(uri, String(data));
+    },
   } as never);
 
   const h: Harness = {
@@ -128,15 +131,16 @@ export async function startHarness(
     site: host.site.use,
     root,
     project,
-    cards: [],
-    cardSignals: [],
     turn: new AbortController(),
     judged: [],
     logs,
     listed,
-    answer: req => ({ approvalId: String(h.cards.indexOf(req)), approved: true }),
+    required: [],
+    onRequire: () => {},
+    stored,
     approveFor: () => ({ ok: true }),
     boundary: 'ask',
+    asked: new Set(),
     write(path, content) {
       const file = join(root, path);
       mkdirSync(dirname(file), { recursive: true });
@@ -146,7 +150,7 @@ export async function startHarness(
     publish(args) {
       return h.call('site_publish', args);
     },
-    async call(name, args) {
+    async call(name, args, people = [OWNER]) {
       const tool = registered.get(name);
       if (!tool) throw new Error(`${name} 没有登记`);
       // 同执行器：处理函数抛错转成 { error }
@@ -154,7 +158,7 @@ export async function startHarness(
         .handler(args, {
           sessionId: 'webui:s1',
           platform: 'webui',
-          people: options.people ?? [OWNER],
+          people,
           turnId: 't1',
           callId: 'c1',
           signal: h.turn.signal,
@@ -173,28 +177,28 @@ export async function startHarness(
     },
   };
 
-  host.provide.use(approvals, {
-    request: async (req: ApprovalRequest, signal?: AbortSignal) => {
-      h.cards.push(req);
-      h.cardSignals.push(signal);
-      return h.answer(req);
-    },
-    list: () => [],
-  } as never);
   const within = (path: string) => path === project || path.startsWith(project + sep);
   host.provide.use(reach, {
     forCall: async () => ({
       at: (input: string | undefined) => resolve(project, input || '.'),
       async require(requests: readonly ReachRequest[], approve?: (j: readonly Judgment[]) => Promise<Verdict>) {
+        const paths = requests.flatMap(r => ('path' in r ? [r.path] : []));
+        h.onRequire(paths);
+        h.required.push(paths);
         const outside = requests.filter(r => 'path' in r && !within(r.path));
         if (outside.length > 0 && h.boundary === 'deny') {
           return { allowed: false, message: '越界的读直接拒绝' };
         }
+        // 同触及：不给批准函数时有要问的就拒，写明第一个
+        const held = paths.find(path => !within(path) || h.asked.has(path));
+        if (!approve && held) return { allowed: false, message: `读 ${held}：要 owner 批准，这里没有可用的审批` };
         const verdict = await approve?.(
           requests.map(r =>
             'path' in r && !within(r.path)
               ? { ok: true, inRange: false, ask: `读 ${r.path}：不在这个会话可读的范围里` }
-              : { ok: true, inRange: true },
+              : 'path' in r && h.asked.has(r.path)
+                ? { ok: true, inRange: true, ask: `读 ${r.path}：受保护的路径` }
+                : { ok: true, inRange: true },
           ),
         );
         return verdict?.ok === false ? { allowed: false, message: String(verdict.reason) } : { allowed: true };
@@ -208,12 +212,6 @@ export async function startHarness(
     apiToken: fake.token,
     apiBase: fake.url,
   });
-  await app.plugin(reviewPlugin, {
-    scopedGrants: JSON.stringify(
-      typeof options.grants === 'function'
-        ? options.grants(root, host.site.use.management?.identity ?? '')
-        : (options.grants ?? []),
-    ),
-  });
+  await app.plugin(reviewPlugin, {});
   return h;
 }

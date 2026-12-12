@@ -1,15 +1,16 @@
 // ============================================================
-// @aalis/plugin-publish-review —— 发布审核：把本机文件夹里的静态网页交给作品站发出去，默认先要 owner 批准
+// @aalis/plugin-publish-review —— 发布审核：把本机文件夹里的静态网页交给作品站发出去，管理已发的作品
 //
-// 工具 site_publish 收一个文件夹与作品名。读之前交触及判定，门槛与文件工具相同：判定为在范围内的谁都能读，其余的只限 owner，
-// 要问的由权限守卫出卡。读出要发的文件：以点开头的不发；其余的都要是静态网页的类型、不是符号链接（它可以指到文件夹之外），合计不超过
-// 上限，根上要有 index.html，有不合的整个不发并写明是哪些。限定授权内可直发，其余发出一张只有 owner 能批的审批卡，卡上写网址、每个文件与大小；
-// 批了才把读出的字节交给作品站，发出去的就是卡上那些。令牌在作品站的配置里，本插件与模型都碰不到。
+// 改动的工具三个：site_publish 新建、site_update 按版本更新、site_unpublish 下线。要不要人批由权限守卫按门槛判，工具只交一次
+// 判定：读文件夹的那一项（与文件工具同一种判定），更新与下线另加这件作品的判定。作品的主人是新建它的那一轮的人，记在本插件的
+// 私有目录（不发到作品站），连同记下时的版本：版本对不上（在别处改过）的不算。文件夹在范围内、不用问时，每个要发的文件也要这样，
+// 否则整个不发、不再交判定（受保护的文件不借文件夹的判定发出去）。读出要发的文件：以点开头的不发；其余的都要是静态网页的类型、
+// 不是符号链接（它可以指到文件夹之外），合计不超过上限，根上要有 index.html，有不合的整个不发并写明是哪些。令牌在作品站的配置里，
+// 本插件与模型都碰不到。
 // ============================================================
 
-import { isAbsolute } from 'node:path';
-import { approvals } from '@aalis/api-approval';
-import { authority, type Judgment, type OperationPolicy } from '@aalis/api-authority';
+import type { Judgment, OperationPolicy, UserIdentity } from '@aalis/api-authority';
+import { contributions } from '@aalis/api-contributions';
 import {
   LIMITS,
   listDestinations,
@@ -18,65 +19,55 @@ import {
   selectDestination,
   sitePathProblem,
   WORK_NAME,
+  type WorksManagement,
   type WorksSite,
   worksSite,
 } from '@aalis/api-publish';
 import { reach } from '@aalis/api-reach';
-import { type LocalFiles, localCall, storage } from '@aalis/api-storage';
+import { isStorageNotFound, type LocalFiles, localCall, storage } from '@aalis/api-storage';
 import { type ToolCallContext, tools } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
-import { config, definePlugin, optional, type ProviderEntry } from '@aalis/core';
-import { defineConfig, parseConfig } from '@aalis/schema-config';
+import { definePlugin, logger, optional, type ProviderEntry } from '@aalis/core';
+import { toSource } from '@aalis/schema-i18n';
+import { identityKey, parseIdentityKey } from '@aalis/schema-message';
 import { t } from './texts.js';
 import { createUploadPage } from './upload.js';
 import { registerWorksPage } from './webui.js';
 
-const TOOL = 'site_publish';
 const GROUP = 'works-publish';
-const configSchema = defineConfig({
-  scopedGrants: {
-    type: 'textarea',
-    label: t('scopedGrantsLabel'),
-    default: '[]',
-    onInvalid: 'error',
-    description: t('scopedGrantsDescription'),
-  },
-});
-interface Grant {
-  sessionId: string;
-  platform: string;
-  userId: string;
-  path: string;
-  destinationId: string;
-  identity: string;
-  name: string;
-  allowUpdate?: boolean;
-}
-function grantsOf(raw: string): Grant[] {
-  const parsed: unknown = JSON.parse(raw);
-  if (
-    !Array.isArray(parsed) ||
-    !parsed.every(
-      g =>
-        g &&
-        typeof g === 'object' &&
-        ['sessionId', 'platform', 'userId', 'path', 'destinationId', 'identity', 'name'].every(
-          k => typeof g[k] === 'string',
-        ) &&
-        isAbsolute(g.path) &&
-        (g.allowUpdate === undefined || typeof g.allowUpdate === 'boolean'),
-    )
-  ) {
-    throw new Error('限定发布授权须为包含准确会话、真实绝对目录、目的地、远端身份和作品名的 JSON 数组');
-  }
-  return parsed as Grant[];
-}
 function managed(entry: ProviderEntry<WorksSite>) {
   return entry.use.management;
 }
 function destination(site: { list(): ProviderEntry<WorksSite>[] }, target?: unknown) {
   return selectDestination(site.list(), target === undefined ? undefined : String(target));
 }
+
+type Holders = readonly [UserIdentity, ...UserIdentity[]];
+/** 一件作品的主人记录在私有目录里的位置：按远端身份（十六进制，身份里可能有斜杠）与作品名各一份 */
+const holdingPath = (identity: string, name: string) =>
+  `uploaders/${Buffer.from(identity).toString('hex')}/${name}.json`;
+/** 读出的主人记录：people 是「平台:账号」、至少一个，version 是记下时的版本（由调用方与现在的版本比）；形状不对的当作没有 */
+function parseHolding(raw: string): { holders: Holders; version: unknown } | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { people, version } = value as Record<string, unknown>;
+  if (!Array.isArray(people)) return undefined;
+  const parsed = people.map(key => (typeof key === 'string' ? parseIdentityKey(key) : undefined));
+  const [first, ...rest] = parsed;
+  if (!first || rest.some(who => who === undefined)) return undefined;
+  return { holders: [first, ...(rest as UserIdentity[])], version };
+}
+/** 对一件作品做的事（更新、下线）的判定：有主人的带主人（这一轮的人都在其中才算范围内），没有的在范围外 */
+const workJudgment = (holders: Holders | undefined): Judgment => ({
+  ok: true,
+  inRange: false,
+  ...(holders && { holders }),
+});
 
 /** 字节数写成给人看的大小 */
 function sizeOf(bytes: number): string {
@@ -118,22 +109,53 @@ export default definePlugin({
   name: '@aalis/plugin-publish-review',
   displayName: t('displayName'),
   subsystem: 'tools',
-  configSchema,
   uses: {
-    config: config,
     webui: optional(webuiServer),
     tools: optional(tools),
     site: worksSite,
     reach,
     storage,
-    approvals,
-    authority,
+    logger,
+    contributions: optional(contributions),
   },
-  apply({ config, webui, tools, site, reach, storage, approvals, authority }) {
+  apply({ webui, tools, site, reach, storage, logger, contributions }) {
     registerWorksPage(webui.use, () => site.list());
     createUploadPage(webui.use, () => site.list());
-    // 宿主配置的更高门槛由 approveFor 判定；此处只在触及判定已放行、且精确授权命中时省去第二张站点发布卡。
-    const grants = grantsOf(parseConfig(configSchema, config.use).scopedGrants);
+    // 更新与下线按作品的主人判：说明交给权限的实现列出
+    if (contributions.present)
+      contributions.use.contribute('authority:scope', {
+        id: 'work:operate',
+        label: t('workScopeLabel'),
+        rule: t('workScopeRule'),
+      });
+
+    /** 这件作品现在的主人：记录的版本是 version 时才算 */
+    async function holdersOf(identity: string, name: string, version: string): Promise<Holders | undefined> {
+      let raw: string;
+      try {
+        raw = String(await storage.use.own.readFile(holdingPath(identity, name), 'utf8'));
+      } catch (err) {
+        if (isStorageNotFound(err)) return undefined;
+        throw err;
+      }
+      const holding = parseHolding(raw);
+      return holding?.version === version ? holding.holders : undefined;
+    }
+    /** 发出去之后记下主人与新的版本；记不下只记 warn：作品已经发出去了，之后这件作品只是没有主人 */
+    async function recordHolders(management: WorksManagement, name: string, holders: Holders, signal?: AbortSignal) {
+      try {
+        const work = await management.get(name, signal);
+        if (!work) return;
+        const people = holders.map(who => identityKey(who.platform, who.userId));
+        await storage.use.own.writeFile(
+          holdingPath(management.identity, name),
+          JSON.stringify({ people, version: work.version }),
+        );
+      } catch (err) {
+        logger.use.warn(`作品 ${name} 已发出，主人没有记下：${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
     tools.use.registerGroup({
       name: GROUP,
       label: t('groupLabel'),
@@ -147,6 +169,7 @@ export default definePlugin({
       required: string[],
       policy: OperationPolicy,
       handler: (args: Record<string, unknown>, ctx: ToolCallContext) => Promise<string>,
+      scope: { touches?: readonly [string, ...string[]] } = {},
     ) {
       tools.use.register({
         definition: {
@@ -158,6 +181,7 @@ export default definePlugin({
           },
         },
         policy,
+        ...scope,
         groups: [GROUP],
         handler,
       });
@@ -197,189 +221,130 @@ export default definePlugin({
         return JSON.stringify((await m.get(String(args.name), ctx.signal)) ?? null);
       },
     );
+    // 下线：新建它的那一轮的人动自己的作品在范围内，0 级；别人的作品在范围外，只限 owner（范围外一律要确认）
     register(
       'site_unpublish',
-      '下线一件作品，须由 owner 审批',
-      { destination: { type: 'string' }, name: { type: 'string' }, reason: { type: 'string' } },
-      ['name', 'reason'],
-      { level: 'owner', confirm: false },
+      '下线一件作品：删掉它在目的地上的全部内容，网址随之打不开',
+      { destination: { type: 'string' }, name: { type: 'string' } },
+      ['name'],
+      { level: 'owner', inScope: 0, confirm: false },
       async (args, ctx) => {
         const name = String(args.name);
         if (!WORK_NAME.test(name)) throw new Error('作品名不合写法');
         const entry = destination(site, args.destination),
           m = managed(entry);
-        const identity = m?.identity;
         if (!m) throw new Error('这个目的地不支持下线');
+        const identity = m.identity;
         const before = await m.get(name, ctx.signal);
         if (!before) throw new Error('作品不存在');
-        const outcome = await approvals.use.request(
-          {
-            sessionId: ctx.sessionId,
-            turnId: ctx.turnId,
-            callId: ctx.callId,
-            people: ctx.people,
-            tool: 'site_unpublish',
-            alias: 'site_unpublish',
-            args: { name, destination: entry.id },
-            rule: '下线作品要 owner 批准',
-            approver: 'owner',
-            reason: String(args.reason),
-            asks: [`目的地 ${entry.id}`, `下线 ${before.url}`, `当前版本 ${before.version}`],
-            canAnswer: who => authority.use.isOwner(who.platform, who.userId),
-          },
-          ctx.signal,
-        );
-        if (!outcome.approved) throw new Error(outcome.message);
+        const verdict = await ctx.approveFor([workJudgment(await holdersOf(identity, name, before.version))]);
+        if (!verdict.ok) throw new Error(toSource(verdict.reason));
         const current = managed(entry);
         if (!current || current.identity !== identity) throw new Error('目的地已变化，请重新操作');
         await current.unpublish(name, before.version, ctx.signal);
         return JSON.stringify({ removed: before.url });
       },
+      { touches: ['work:operate'] },
     );
-    tools.use.register({
-      definition: {
-        type: 'function',
-        function: {
-          name: TOOL,
-          description:
-            '把本机一个文件夹里的静态网页发到网上，交回网址。只发网页、样式、脚本与图片' +
-            `（${STATIC_EXTENSIONS.join('、')}），文件夹根上要有 index.html；以点开头的文件与文件夹不发；` +
-            `有别的类型、符号链接，或多于 ${LIMITS.files} 个文件、合计超过 ${sizeOf(LIMITS.bytes)} 时整个不发并写明原因。` +
-            '默认由 owner 审批；新建不能覆盖同名作品，更新须提供当前版本。',
-          parameters: {
-            type: 'object',
-            properties: {
-              path: { type: 'string', description: '要发的文件夹：绝对路径，或相对当前目录的路径' },
-              name: {
-                type: 'string',
-                description: '作品名，也是网址的一段：小写字母、数字与连字符，1 到 28 个字符，首尾不是连字符',
-              },
-              destination: { type: 'string', description: '目的地登记 ID；多目的地时须明确指定' },
-              mode: { type: 'string', enum: ['create', 'update'], description: '新建或更新；旧调用视为新建' },
-              expectedVersion: { type: 'string', description: '更新时所见的准确版本' },
-              reason: { type: 'string', description: '为什么发、谁要发的，写在给 owner 的审批卡上' },
-            },
-            required: ['path', 'name', 'reason'],
-            additionalProperties: false,
-          },
-        },
-      },
-      // 读本机：与文件工具同一个门槛；发出去另由下面的审批卡把关
-      policy: { level: 'owner', inScope: 0, confirm: false },
-      touches: ['local:read'],
-      groups: [GROUP],
-      async handler(args, ctx) {
-        const { reason, ...shown } = args;
-        const entry = destination(site, args.destination);
-        const initial = managed(entry);
-        const initialIdentity = initial?.identity;
-        if (args.mode !== undefined && args.mode !== 'create' && args.mode !== 'update')
-          throw new Error('mode 只能是 create 或 update');
-        const mode = args.mode === 'update' ? 'update' : 'create';
-        const name = String(args.name);
-        if (!WORK_NAME.test(name)) {
-          throw new Error(`作品名 ${name} 不合写法：只能用小写字母、数字与连字符，1 到 28 个字符，首尾不是连字符`);
-        }
-        const url = await entry.use.urlOf(name, ctx.signal);
-        const before = initial ? await initial.get(name, ctx.signal) : undefined;
-        if (initial && mode === 'create' && before) throw new Error('作品已存在；更新须指定 mode=update 和当前版本');
-        if (mode === 'update' && (!initial || !before || before.version !== args.expectedVersion))
-          throw new Error('作品版本不匹配；请重新查询后更新');
 
-        const local = await localCall({ reach: reach.use, storage: storage.use }, ctx);
-        const dir = local.credential.at(String(args.path));
-        let judgments: readonly Judgment[] = [];
-        const view = await local.credential.require([{ effect: 'read', path: dir }], async j => {
-          judgments = j;
-          return ctx.approveFor(j);
-        });
-        if (!view.allowed) throw new Error(view.message);
-        const fs = storage.use.local(local.credential);
-        const realDir = (await fs.stat(dir)).path;
-        const { files, problems } = await listFiles(fs, realDir);
-        if (files.length + problems.length > LIMITS.files) throw new Error(`文件多于 ${LIMITS.files} 个，没有发`);
-        if (problems.length > 0) throw new Error(`这些文件发不了，整个文件夹没有发：\n${problems.join('\n')}`);
-        if (!files.some(file => file.rel === 'index.html')) throw new Error('文件夹根上没有 index.html，没有发');
-        if (files.reduce((sum, file) => sum + file.size, 0) > LIMITS.bytes) {
-          throw new Error(`文件合计超过 ${sizeOf(LIMITS.bytes)}，没有发`);
-        }
+    /** 新建与更新共用：读文件夹、交判定、核文件、发出去；更新另交作品的判定，发出去之后记录跟上新版本 */
+    async function publishFolder(args: Record<string, unknown>, ctx: ToolCallContext, mode: 'create' | 'update') {
+      const entry = destination(site, args.destination);
+      const initial = managed(entry);
+      const initialIdentity = initial?.identity;
+      const name = String(args.name);
+      if (!WORK_NAME.test(name)) {
+        throw new Error(`作品名 ${name} 不合写法：只能用小写字母、数字与连字符，1 到 28 个字符，首尾不是连字符`);
+      }
+      if (mode === 'update' && !initial) throw new Error('这个目的地不支持更新');
+      const url = await entry.use.urlOf(name, ctx.signal);
+      const before = initial ? await initial.get(name, ctx.signal) : undefined;
+      if (mode === 'create' && before) throw new Error('作品已存在；更新用 site_update 并给当前版本');
+      if (mode === 'update' && (!before || before.version !== args.expectedVersion))
+        throw new Error('作品版本不匹配；请重新查询后更新');
+      const holders =
+        mode === 'update' && initialIdentity !== undefined && before
+          ? await holdersOf(initialIdentity, name, before.version)
+          : undefined;
 
-        // 每个将公开的真实文件再判一次，防止目录内受保护文件借根目录授权越过边界。
-        if (judgments.every(j => j.ok && j.inRange && !j.ask)) {
-          const fileVerdict = await local.credential.require(
-            files.map(file => ({ effect: 'read' as const, path: file.path })),
-            async j => {
-              judgments = [...judgments, ...j];
-              return ctx.approveFor(j);
-            },
-          );
-          if (!fileVerdict.allowed) throw new Error(fileVerdict.message);
-        }
-        const read: SiteFile[] = [];
-        for (const file of files) read.push({ path: file.rel, bytes: (await fs.readFile(file.path)) as Buffer });
-        const total = read.reduce((sum, file) => sum + file.bytes.byteLength, 0);
-        if (total > LIMITS.bytes) throw new Error(`文件实际合计超过 ${sizeOf(LIMITS.bytes)}，没有发`);
-        const scopeGrant =
-          initial &&
-          (mode === 'create' ? !before : !!before) &&
-          judgments.length === files.length + 1 &&
-          judgments.every(j => j.ok === true && j.inRange === true && !j.ask) &&
-          ctx.people.length === 1 &&
-          grants.some(
-            g =>
-              g.sessionId === ctx.sessionId &&
-              g.platform === ctx.people[0]?.platform &&
-              g.userId === ctx.people[0]?.userId &&
-              g.path === realDir &&
-              g.destinationId === entry.id &&
-              g.identity === initialIdentity &&
-              g.name === name &&
-              (mode === 'create' || g.allowUpdate === true),
-          );
-        const outcome = scopeGrant
-          ? { approved: true, message: '' }
-          : await approvals.use.request(
-              {
-                sessionId: ctx.sessionId,
-                turnId: ctx.turnId,
-                callId: ctx.callId,
-                people: ctx.people,
-                tool: TOOL,
-                alias: TOOL,
-                args: shown,
-                rule: initial ? '发布网页要 owner 批准' : '旧作品站无法检查同名覆盖，发布要 owner 批准',
-                approver: 'owner',
-                reason: String(reason),
-                asks: [
-                  `目的地 ${entry.id}`,
-                  `${mode === 'update' ? `更新版本 ${before?.version}` : '新建作品'}：${url}`,
-                  ...read.map(file => `${file.path}（${sizeOf(file.bytes.byteLength)}）`),
-                  `共 ${read.length} 个文件，${sizeOf(total)}`,
-                ],
-                canAnswer: who => authority.use.isOwner(who.platform, who.userId),
-              },
-              ctx.signal,
-            );
-        if (!outcome.approved) throw new Error(outcome.message);
-        const current = managed(entry);
-        if (initial) {
-          if (!current || current.identity !== initialIdentity) throw new Error('目的地已变化，请重新操作');
-          const latest = await current.get(name, ctx.signal);
-          if (mode === 'create' && latest) throw new Error('作品已存在，请重新操作');
-          if (mode === 'update' && latest?.version !== before?.version) throw new Error('作品版本已变化，请重新操作');
-          if (mode === 'update' && !before) throw new Error('作品不存在');
-          const published = await current.publish(
-            name,
-            read,
-            mode === 'create' ? null : (before?.version ?? null),
-            ctx.signal,
-          );
-          return JSON.stringify({ url: published, files: read.length });
-        }
-        if (current) throw new Error('目的地能力已变化，请重新操作');
-        if ((await entry.use.urlOf(name, ctx.signal)) !== url) throw new Error('目的地网址已变化，请重新操作');
-        return JSON.stringify({ url: await entry.use.deploy(name, read, ctx.signal), files: read.length });
+      const local = await localCall({ reach: reach.use, storage: storage.use }, ctx);
+      const dir = local.credential.at(String(args.path));
+      let judgments: readonly Judgment[] = [];
+      const view = await local.credential.require([{ effect: 'read', path: dir }], async j => {
+        judgments = j;
+        return ctx.approveFor(mode === 'update' ? [...j, workJudgment(holders)] : j);
+      });
+      if (!view.allowed) throw new Error(view.message);
+      const fs = storage.use.local(local.credential);
+      const realDir = (await fs.stat(dir)).path;
+      const { files, problems } = await listFiles(fs, realDir);
+      if (files.length + problems.length > LIMITS.files) throw new Error(`文件多于 ${LIMITS.files} 个，没有发`);
+      if (problems.length > 0) throw new Error(`这些文件发不了，整个文件夹没有发：\n${problems.join('\n')}`);
+      if (!files.some(file => file.rel === 'index.html')) throw new Error('文件夹根上没有 index.html，没有发');
+      if (files.reduce((sum, file) => sum + file.size, 0) > LIMITS.bytes) {
+        throw new Error(`文件合计超过 ${sizeOf(LIMITS.bytes)}，没有发`);
+      }
+
+      // 文件夹在范围内、不用问时，每个要发的真实文件也要这样：受保护的文件不借文件夹的判定发出去。不给批准函数，有一个要问的
+      // 就整个不发，不另出卡
+      if (judgments.every(j => j.ok && j.inRange && !j.ask)) {
+        const fileVerdict = await local.credential.require(
+          files.map(file => ({ effect: 'read' as const, path: file.path })),
+        );
+        if (!fileVerdict.allowed) throw new Error(`整个文件夹没有发：${fileVerdict.message}`);
+      }
+      const read: SiteFile[] = [];
+      for (const file of files) read.push({ path: file.rel, bytes: (await fs.readFile(file.path)) as Buffer });
+      const total = read.reduce((sum, file) => sum + file.bytes.byteLength, 0);
+      if (total > LIMITS.bytes) throw new Error(`文件实际合计超过 ${sizeOf(LIMITS.bytes)}，没有发`);
+
+      const current = managed(entry);
+      if (initial) {
+        if (!current || current.identity !== initialIdentity) throw new Error('目的地已变化，请重新操作');
+        const latest = await current.get(name, ctx.signal);
+        if (mode === 'create' && latest) throw new Error('作品已存在，请重新操作');
+        if (mode === 'update' && latest?.version !== before?.version) throw new Error('作品版本已变化，请重新操作');
+        const published = await current.publish(name, read, before?.version ?? null, ctx.signal);
+        const [first, ...rest] = ctx.people;
+        const owners = mode === 'create' ? first && ([first, ...rest] as Holders) : holders;
+        if (owners) await recordHolders(current, name, owners, ctx.signal);
+        return JSON.stringify({ url: published, files: read.length });
+      }
+      // 只能发布的旧目的地查不了同名作品，发出去就换掉这个名字原有的内容
+      if (current) throw new Error('目的地能力已变化，请重新操作');
+      if ((await entry.use.urlOf(name, ctx.signal)) !== url) throw new Error('目的地网址已变化，请重新操作');
+      return JSON.stringify({ url: await entry.use.deploy(name, read, ctx.signal), files: read.length });
+    }
+
+    const fileRule =
+      `只发网页、样式、脚本与图片（${STATIC_EXTENSIONS.join('、')}），文件夹根上要有 index.html；以点开头的文件与文件夹不发；` +
+      `有别的类型、符号链接，或多于 ${LIMITS.files} 个文件、合计超过 ${sizeOf(LIMITS.bytes)} 时整个不发并写明原因。`;
+    const folder = {
+      path: { type: 'string', description: '要发的文件夹：绝对路径，或相对当前目录的路径' },
+      name: {
+        type: 'string',
+        description: '作品名，也是网址的一段：小写字母、数字与连字符，1 到 28 个字符，首尾不是连字符',
       },
-    });
+      destination: { type: 'string', description: '目的地登记 ID；多目的地时须明确指定' },
+    };
+    // 新建与更新读本机：两行门槛都只有 owner（owner 可在权限页调低范围内的一行）；更新另按作品的主人判
+    register(
+      'site_publish',
+      `把本机一个文件夹里的静态网页发到网上，作为一件新作品，交回网址。${fileRule}已有同名作品时不发，更新用 site_update。`,
+      folder,
+      ['path', 'name'],
+      { level: 'owner', confirm: false },
+      (args, ctx) => publishFolder(args, ctx, 'create'),
+      { touches: ['local:read'] },
+    );
+    register(
+      'site_update',
+      `用本机一个文件夹里的静态网页换掉一件已发的作品，网址不变。${fileRule}要给 site_get 查到的当前版本。`,
+      { ...folder, expectedVersion: { type: 'string', description: 'site_get 查到的当前版本' } },
+      ['path', 'name', 'expectedVersion'],
+      { level: 'owner', confirm: false },
+      (args, ctx) => publishFolder(args, ctx, 'update'),
+      { touches: ['local:read', 'work:operate'] },
+    );
   },
 });

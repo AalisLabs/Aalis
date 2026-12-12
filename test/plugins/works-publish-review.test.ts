@@ -1,11 +1,13 @@
 import { symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type Harness, OWNER, startHarness } from '../fixtures/works-harness.js';
+import { type Harness, startHarness } from '../fixtures/works-harness.js';
 
 // ════════════════════════════════════════════════════════════
-// 发布审核的工具 site_publish：读她给的文件夹之前交触及判定；只收静态网页的文件；精确授权范围外的发布要 owner 批准，
-// 卡上写要发的文件、大小与网址；批了才把读出的字节交给作品站，拒了、过期了不发；令牌不进结果、审批卡与日志。
+// 发布审核的三个改动工具：site_publish 新建、site_update 按版本更新、site_unpublish 下线。要不要人批由权限守卫按门槛判，
+// 工具只交一次判定（approveFor）：读文件夹的那一项，更新与下线另加这件作品的判定（主人是新建它的那一轮的人，记在本机、
+// 版本对得上才算）。文件夹在范围内时每个要发的文件也要在范围内、不用问，否则整个不发、不再交判定；只收静态网页的文件；
+// 判定放行才把读出的字节交给作品站；令牌不进结果与日志。
 // ════════════════════════════════════════════════════════════
 
 let h: Harness;
@@ -23,228 +25,88 @@ const SITE = {
 const site = (files: Record<string, string> = SITE) => {
   for (const [path, content] of Object.entries(files)) h.write(path, content);
 };
-const publish = (args: Record<string, unknown> = {}) =>
-  h.publish({ path: 'game', name: 'my-game', reason: '群友要把小游戏发到网上', ...args });
+const publish = (args: Record<string, unknown> = {}) => h.publish({ path: 'game', name: 'my-game', ...args });
 const posts = () => h.fake.requests.filter(r => r.method === 'POST');
+const A = { platform: 'onebot', userId: '30001' };
+const B = { platform: 'onebot', userId: '30002' };
+const IN_RANGE = { ok: true, inRange: true };
+const versionOf = async () => (await h.site.management?.get('my-game'))?.version;
+const update = async (people?: readonly { platform: string; userId: string }[]) =>
+  h.call('site_update', { path: 'game', name: 'my-game', expectedVersion: await versionOf() }, people);
 
-describe('发布审核', () => {
-  it('明确授权只放行准确会话、目录、目的地、远端身份和作品名的新建', async () => {
-    await h.stop();
-    h = await startHarness({
-      grants: (root, identity) => [
-        {
-          sessionId: 'webui:s1',
-          platform: OWNER.platform,
-          userId: OWNER.userId,
-          path: join(root, 'project/game'),
-          destinationId: '@aalis/plugin-works-site',
-          identity,
-          name: 'my-game',
-        },
-      ],
-    });
+describe('新建', () => {
+  it('交一次读文件夹的判定，放行了才读；发出去的是读到的字节', async () => {
     site();
     const result = await publish();
-    expect(result).toMatchObject({ url: 'https://my-game.works.pages.dev', files: 4 });
-    expect(h.cards).toHaveLength(0);
-    site({ 'project/other/index.html': 'x' });
-    await publish({ path: 'other', name: 'other' });
-    expect(h.cards).toHaveLength(1);
-  });
-
-  it.each([
-    'sessionId',
-    'platform',
-    'userId',
-    'path',
-    'destinationId',
-    'identity',
-    'name',
-  ] as const)('限定授权的 %s 不匹配时仍须审批', async field => {
-    await h.stop();
-    h = await startHarness({
-      grants: (root, identity) => [
-        {
-          sessionId: 'webui:s1',
-          platform: OWNER.platform,
-          userId: OWNER.userId,
-          path: join(root, 'project/game'),
-          destinationId: '@aalis/plugin-works-site',
-          identity,
-          name: 'my-game',
-          [field]: field === 'path' ? join(root, 'project/other') : 'mismatch',
-        },
-      ],
-    });
-    site();
-    expect(await publish()).toMatchObject({ files: 4 });
-    expect(h.cards).toHaveLength(1);
-  });
-
-  it('授权未显式允许更新时，准确版本仍需 owner 审批', async () => {
-    await h.stop();
-    h = await startHarness({
-      grants: (root, identity) => [
-        {
-          sessionId: 'webui:s1',
-          platform: OWNER.platform,
-          userId: OWNER.userId,
-          path: join(root, 'project/game'),
-          destinationId: '@aalis/plugin-works-site',
-          identity,
-          name: 'my-game',
-        },
-      ],
-    });
-    site();
-    await publish();
-    expect(h.cards).toHaveLength(0);
-    const version = (await h.site.management?.get('my-game'))?.version;
-    expect(await publish({ mode: 'update', expectedVersion: version })).toMatchObject({ files: 4 });
-    expect(h.cards).toHaveLength(1);
-  });
-
-  it('审批期间同一提供方的远端身份改变即停止发布', async () => {
-    site();
-    const management = h.site.management;
-    if (!management) throw new Error('测试站点未提供管理能力');
-    h.answer = () => {
-      Object.assign(management, { identity: 'different-remote' });
-      return { approvalId: 'a', approved: true };
-    };
-    expect((await publish()).error).toMatch(/目的地已变化/);
-    expect(h.fake.deployments).toHaveLength(0);
-  });
-
-  it('真实站点链路：下线删光部署；删到一半失败时作品仍按原版本在线，再下线一次删完', async () => {
-    site();
-    expect(await publish()).toMatchObject({ files: 4 });
-    const old = h.fake.deployments[0];
-    expect(await publish({ mode: 'update', expectedVersion: old.id })).toMatchObject({ files: 4 });
-    const { version } = await h.call('site_get', { name: 'my-game' });
-    h.fake.fail(`/deployments/${old.id}?force=true`, 503, 'temporary delete failure');
-    const first = await h.call('site_unpublish', { name: 'my-game', reason: '下线作品' });
-    expect(first.error).toMatch(/temporary delete failure/);
-    expect(await h.call('site_get', { name: 'my-game' })).toMatchObject({ version });
-    const retried = await h.call('site_unpublish', { name: 'my-game', reason: '再下线一次' });
-    expect(retried).toEqual({ removed: 'https://my-game.works.pages.dev' });
-    expect(h.fake.deployments).toEqual([]);
-    expect(await h.call('site_get', { name: 'my-game' })).toBeNull();
-    expect(await h.call('site_list', {})).toEqual([]);
-  });
-
-  it('明确授权可以单独允许更新，仍须匹配当前版本', async () => {
-    await h.stop();
-    h = await startHarness({
-      grants: (root, identity) => [
-        {
-          sessionId: 'webui:s1',
-          platform: OWNER.platform,
-          userId: OWNER.userId,
-          path: join(root, 'project/game'),
-          destinationId: '@aalis/plugin-works-site',
-          identity,
-          name: 'my-game',
-          allowUpdate: true,
-        },
-      ],
-    });
-    site();
-    expect(await publish()).toMatchObject({ files: 4 });
-    const version = (await h.site.management?.get('my-game'))?.version;
-    expect((await publish({ mode: 'update', expectedVersion: 'wrong' })).error).toMatch(/版本/);
-    expect(await publish({ mode: 'update', expectedVersion: version })).toMatchObject({ files: 4 });
-    expect(h.cards).toHaveLength(0);
-  });
-
-  it('文件在列出后变大时按实读字节拒绝', async () => {
-    site({ 'project/game/index.html': 'x' });
-    let changed = false;
-    h.approveFor = judgments => {
-      if (!changed && h.judged.length === 2 && judgments.length === 1) {
-        changed = true;
-        h.write('project/game/index.html', new Uint8Array(26 * 1024 * 1024));
-      }
-      return { ok: true };
-    };
-    expect((await publish()).error).toMatch(/实际合计超过/);
-    expect(h.cards).toHaveLength(0);
-  });
-
-  it('非法发布模式在触及文件前拒绝', async () => {
-    site();
-    expect((await publish({ mode: 'overwrite' })).error).toMatch(/mode/);
-    expect(h.judged).toEqual([]);
-  });
-
-  it('新建同名作品拒绝静默覆盖；更新必须提交准确版本', async () => {
-    site();
-    const first = await publish();
-    expect(first).toMatchObject({ files: 4 });
-    expect((await publish()).error).toMatch(/已存在/);
-    expect((await publish({ mode: 'update', expectedVersion: 'wrong' })).error).toMatch(/版本/);
-    const version = (await h.site.management?.get('my-game'))?.version;
-    expect(version).toBeTruthy();
-    const updated = await publish({ mode: 'update', expectedVersion: version });
-    expect(updated).toMatchObject({ files: 4 });
-  });
-
-  it('批了才发：卡上写网址、每个文件与大小，只有 owner 能批；发出去的是读到的字节', async () => {
-    site();
-    const result = await publish();
-    expect(result).toMatchObject({ url: 'https://my-game.works.pages.dev', files: 4 });
-
-    expect(h.cards).toHaveLength(1);
-    const [card] = h.cards;
-    expect(card.args).toEqual({ path: 'game', name: 'my-game' });
-    expect(card).toMatchObject({
-      sessionId: 'webui:s1',
-      turnId: 't1',
-      callId: 'c1',
-      people: [OWNER],
-      tool: 'site_publish',
-      approver: 'owner',
-      reason: '群友要把小游戏发到网上',
-    });
-    expect(card.asks).toEqual([
-      '目的地 @aalis/plugin-works-site',
-      '新建作品：https://my-game.works.pages.dev',
-      'css/style.css（6 B）',
-      'img/logo.png（3 B）',
-      'app.js（14 B）',
-      'index.html（45 B）',
-      '共 4 个文件，68 B',
-    ]);
-    expect(h.cardSignals).toEqual([h.turn.signal]);
-    expect(card.canAnswer(OWNER)).toBe(true);
-    expect(card.canAnswer({ platform: 'onebot', userId: '12345' })).toBe(false);
-
+    expect(result).toEqual({ url: 'https://my-game.works.pages.dev', files: 4 });
+    expect(h.judged).toEqual([[IN_RANGE]]);
     const files = h.fake.filesOf(h.fake.deployments[0]);
     expect(files.get('/app.js')?.bytes.toString()).toBe('console.log(1)');
     expect(files.get('/css/style.css')?.contentType).toBe('text/css; charset=utf-8');
   });
 
-  it('读之前交触及判定：范围内的照常读，越界的要问，问不准不读、不出发布的卡', async () => {
+  it('判定不放行时不读、不发，把原因交给模型', async () => {
     site();
-    await publish();
-    expect(h.judged[0]).toEqual([{ ok: true, inRange: true }]);
-
-    h.write('outside/index.html', '<h1>x</h1>');
-    h.approveFor = judgments =>
-      judgments.some(j => j.ok && j.ask) ? { ok: false, reason: 'owner 没批这次读' } : { ok: true };
-    const result = await publish({ path: join(h.root, 'outside'), name: 'outside' });
-    expect(result).toEqual({ error: 'owner 没批这次读' });
-    expect(h.cards).toHaveLength(1);
-    expect(h.fake.deployments).toHaveLength(1);
+    h.approveFor = () => ({ ok: false, reason: '<owner 拒绝了这次发布>' });
+    expect(await publish()).toEqual({ error: '<owner 拒绝了这次发布>' });
+    expect(h.listed).toEqual([]);
+    expect(posts()).toEqual([]);
   });
 
-  it('要人批时直接拒绝时触及判定直接拒，不读、不出卡', async () => {
+  it('文件夹在范围内、里面有要问的文件时整个不发，写明是哪个，不再交判定', async () => {
+    site();
+    h.asked.add(join(h.project, 'game', 'app.js'));
+    const { error } = await publish();
+    expect(error).toContain('app.js');
+    expect(h.judged).toHaveLength(1);
+    expect(posts()).toEqual([]);
+  });
+
+  it('文件夹在范围外：判定带要问的项，放行了就整个读，不另核每个文件', async () => {
+    h.write('outside/index.html', '<h1>x</h1>');
+    const result = await publish({ path: join(h.root, 'outside'), name: 'outside' });
+    expect(result).toMatchObject({ files: 1 });
+    expect(h.judged).toEqual([[{ ok: true, inRange: false, ask: expect.stringContaining('outside') }]]);
+    expect(h.required).toHaveLength(1);
+  });
+
+  it('要人批时直接拒绝时触及判定直接拒，不读', async () => {
     h.write('outside/index.html', '<h1>x</h1>');
     h.boundary = 'deny';
-    const result = await publish({ path: join(h.root, 'outside') });
-    expect(result).toEqual({ error: '越界的读直接拒绝' });
-    expect(h.cards).toEqual([]);
+    expect(await publish({ path: join(h.root, 'outside') })).toEqual({ error: '越界的读直接拒绝' });
     expect(posts()).toEqual([]);
+  });
+
+  it('判定期间同一提供方的远端身份改变即停止发布', async () => {
+    site();
+    const management = h.site.management;
+    if (!management) throw new Error('测试站点未提供管理能力');
+    h.approveFor = () => {
+      Object.assign(management, { identity: 'different-remote' });
+      return { ok: true };
+    };
+    expect((await publish()).error).toMatch(/目的地已变化/);
+    expect(h.fake.deployments).toHaveLength(0);
+  });
+
+  it('同名作品已在时不新建，交判定之前就拒；更新另走 site_update，要准确的版本', async () => {
+    site();
+    expect(await publish()).toMatchObject({ files: 4 });
+    expect((await publish()).error).toMatch(/已存在/);
+    expect(h.judged).toHaveLength(1);
+    const wrong = await h.call('site_update', { path: 'game', name: 'my-game', expectedVersion: 'wrong' });
+    expect(wrong.error).toMatch(/版本/);
+    expect(h.judged).toHaveLength(1);
+    expect(await update()).toMatchObject({ files: 4 });
+  });
+
+  it('文件在列出后变大时按实读字节拒绝', async () => {
+    site({ 'project/game/index.html': 'x' });
+    h.onRequire = paths => {
+      if (paths.length === 1 && paths[0].endsWith('index.html'))
+        h.write('project/game/index.html', new Uint8Array(26 * 1024 * 1024));
+    };
+    expect((await publish()).error).toMatch(/实际合计超过/);
   });
 
   it('回合中止时停下：查网址时与发的时候都是', async () => {
@@ -256,7 +118,7 @@ describe('发布审核', () => {
     expect((await asking).error).toMatch(/abort/i);
   });
 
-  it('批了之后回合中止，发到一半停下', async () => {
+  it('放行之后回合中止，发到一半停下', async () => {
     site();
     h.fake.stall('/upload-token');
     const sending = publish();
@@ -265,27 +127,101 @@ describe('发布审核', () => {
     expect((await sending).error).toMatch(/abort/i);
     expect(h.fake.deployments).toEqual([]);
   });
+});
 
-  it('拒了不发，把拒绝的原因交给模型', async () => {
+describe('作品的主人', () => {
+  it('新建它的那一轮的人都是主人，记在本机、不发到作品站；更新与下线交读的判定之外另交作品的判定', async () => {
     site();
-    h.answer = () => ({ approvalId: 'a', approved: false, source: 'answer', message: 'owner 拒绝了这次发布' });
-    expect(await publish()).toEqual({ error: 'owner 拒绝了这次发布' });
-    expect(posts()).toEqual([]);
+    await h.call('site_publish', { path: 'game', name: 'my-game' }, [A, B]);
+    const stored = [...h.stored.entries()];
+    expect(stored).toHaveLength(1);
+    expect(stored[0][0]).toMatch(/^pluginData:\/publish-review\//);
+    expect(JSON.stringify(h.fake.requests)).not.toContain(A.userId);
+    await update([A]);
+    expect(h.judged.at(-1)).toEqual([IN_RANGE, { ok: true, inRange: false, holders: [A, B] }]);
+    await h.call('site_unpublish', { name: 'my-game' }, [B]);
+    expect(h.judged.at(-1)).toEqual([{ ok: true, inRange: false, holders: [A, B] }]);
   });
 
-  it('过期了不发', async () => {
+  it('经 site_update 更新之后记录跟上新版本，主人不变', async () => {
     site();
-    h.answer = () => ({ approvalId: 'a', approved: false, source: 'timeout', message: '等审批超时' });
-    expect(await publish()).toEqual({ error: '等审批超时' });
-    expect(posts()).toEqual([]);
+    await h.call('site_publish', { path: 'game', name: 'my-game' }, [A]);
+    await update([A]);
+    await update();
+    expect(h.judged.at(-1)).toEqual([IN_RANGE, { ok: true, inRange: false, holders: [A] }]);
   });
 
+  it('作品在别处被改过（版本对不上记录）时没有主人：只认记录写下时的那一版', async () => {
+    site();
+    await h.call('site_publish', { path: 'game', name: 'my-game' }, [A]);
+    const management = h.site.management;
+    if (!management) throw new Error('测试站点未提供管理能力');
+    await management.publish('my-game', [{ path: 'index.html', bytes: Buffer.from('y') }], (await versionOf()) ?? null);
+    await update([A]);
+    expect(h.judged.at(-1)).toEqual([IN_RANGE, { ok: true, inRange: false }]);
+  });
+
+  it('本机的记录写坏了当作没有主人：读不出 JSON、人不是「平台:账号」、没有人、版本不是字符串都算', async () => {
+    site();
+    await h.call('site_publish', { path: 'game', name: 'my-game' }, [A]);
+    const [key] = h.stored.keys();
+    const valid = (version?: string) => JSON.stringify({ people: ['onebot:30001'], version });
+    for (const broken of [
+      () => '{',
+      (version?: string) => JSON.stringify({ people: ['onebot:30001', 'zz-no-colon'], version }),
+      (version?: string) => JSON.stringify({ people: [], version }),
+      () => JSON.stringify({ people: ['onebot:30001'], version: 1 }),
+    ]) {
+      // 每次按当前版本写：写对的记录这时算数（先核一遍），写坏的不算
+      h.stored.set(key, valid(await versionOf()));
+      await update([A]);
+      expect(h.judged.at(-1)).toEqual([IN_RANGE, { ok: true, inRange: false, holders: [A] }]);
+      h.stored.set(key, broken(await versionOf()));
+      await update([A]);
+      expect(h.judged.at(-1), broken.toString()).toEqual([IN_RANGE, { ok: true, inRange: false }]);
+    }
+  });
+
+  it('没有人的一轮新建的没有主人', async () => {
+    site();
+    await h.call('site_publish', { path: 'game', name: 'my-game' }, []);
+    expect(h.stored.size).toBe(0);
+    expect(h.logs.filter(line => line.includes('主人没有记下'))).toEqual([]);
+    await update();
+    expect(h.judged.at(-1)).toEqual([IN_RANGE, { ok: true, inRange: false }]);
+  });
+
+  it('下线的判定不放行时不下线，把原因交给模型', async () => {
+    site();
+    await publish();
+    h.approveFor = () => ({ ok: false, reason: '<不许>' });
+    expect(await h.call('site_unpublish', { name: 'my-game' })).toEqual({ error: '<不许>' });
+    expect(await h.call('site_get', { name: 'my-game' })).toMatchObject({ name: 'my-game' });
+  });
+
+  it('真实站点链路：下线删光部署；删到一半失败时作品仍按原版本在线，再下线一次删完', async () => {
+    site();
+    expect(await publish()).toMatchObject({ files: 4 });
+    const old = h.fake.deployments[0];
+    expect(await update()).toMatchObject({ files: 4 });
+    const { version } = await h.call('site_get', { name: 'my-game' });
+    h.fake.fail(`/deployments/${old.id}?force=true`, 503, 'temporary delete failure');
+    const first = await h.call('site_unpublish', { name: 'my-game' });
+    expect(first.error).toMatch(/temporary delete failure/);
+    expect(await h.call('site_get', { name: 'my-game' })).toMatchObject({ version });
+    expect(await h.call('site_unpublish', { name: 'my-game' })).toEqual({ removed: 'https://my-game.works.pages.dev' });
+    expect(h.fake.deployments).toEqual([]);
+    expect(await h.call('site_get', { name: 'my-game' })).toBeNull();
+    expect(await h.call('site_list', {})).toEqual([]);
+  });
+});
+
+describe('只发静态网页', () => {
   it('只收静态网页的文件：别的类型整个拒掉，写明是哪些、只收哪些', async () => {
     site({ ...SITE, 'project/game/notes.md': '# x', 'project/game/server/main.py': 'print(1)' });
     const { error } = await publish();
     expect(error).toContain('notes.md：不是能发的类型（只收 html、htm、css、js、mjs、png');
     expect(error).toContain('server/main.py：不是能发的类型');
-    expect(h.cards).toEqual([]);
     expect(posts()).toEqual([]);
   });
 
@@ -303,10 +239,10 @@ describe('发布审核', () => {
     expect(h.fake.filesOf(h.fake.deployments[0]).get('/LOGO.PNG')?.contentType).toBe('image/png');
   });
 
-  it('以点开头的文件与文件夹不发，也不上卡', async () => {
+  it('以点开头的文件与文件夹不发，也不读', async () => {
     site({ ...SITE, 'project/game/.env': 'TOKEN=x', 'project/game/.git/config': '[core]' });
     expect(await publish()).toMatchObject({ files: 4 });
-    expect(h.cards[0].asks?.some(ask => ask.includes('.env') || ask.includes('.git'))).toBe(false);
+    expect(h.required.flat().some(path => path.includes('/.'))).toBe(false);
     expect([...h.fake.filesOf(h.fake.deployments[0]).keys()].some(path => path.includes('/.'))).toBe(false);
   });
 
@@ -315,13 +251,11 @@ describe('发布审核', () => {
     symlinkSync(h.write('private/notes.js', 'secret'), join(h.project, 'game', 'leak.js'));
     const { error } = await publish();
     expect(error).toContain('leak.js：是符号链接');
-    expect(h.cards).toEqual([]);
   });
 
   it('根上没有 index.html 的不发', async () => {
     site({ 'project/game/page.html': '<h1>x</h1>' });
     expect((await publish()).error).toContain('index.html');
-    expect(h.cards).toEqual([]);
   });
 
   it('文件多过上限的不发，数过上限就不再往下列', async () => {
@@ -330,29 +264,26 @@ describe('发布审核', () => {
     site(many);
     expect((await publish()).error).toContain('多于 200 个');
     expect(h.listed.some(dir => dir.endsWith('/game/q'))).toBe(false);
-    expect(h.cards).toEqual([]);
   });
 
   it('合计超过上限的不发', async () => {
     site({ 'project/game/index.html': 'x' });
     h.write('project/game/big.png', new Uint8Array(25 * 1024 * 1024));
     expect((await publish()).error).toContain('超过 25.0 MB');
-    expect(h.cards).toEqual([]);
   });
 
-  it('作品名不合写法的不读、不出卡', async () => {
+  it('作品名不合写法的不交判定、不读', async () => {
     site();
     expect((await publish({ name: 'My Game' })).error).toContain('作品名');
     expect(h.judged).toEqual([]);
-    expect(h.cards).toEqual([]);
   });
 
-  it('Cloudflare 回错时把原因交给模型，令牌不进结果、审批卡与日志', async () => {
+  it('Cloudflare 回错时把原因交给模型，令牌不进结果与日志', async () => {
     site();
     h.fake.fail('/deployments', 400, `project over quota (token ${h.fake.token})`);
     const result = await publish();
     expect(result.error).toMatch(/400.*project over quota/);
-    const seen = JSON.stringify([result, h.cards.map(({ canAnswer, ...card }) => card), h.logs]);
+    const seen = JSON.stringify([result, h.logs]);
     expect(seen).not.toContain(h.fake.token);
   });
 });

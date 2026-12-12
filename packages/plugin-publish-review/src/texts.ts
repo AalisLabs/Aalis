@@ -1,15 +1,15 @@
-// 本插件自己的原文字典：显示名与配置项、工具分组，「作品管理」页，「从浏览器发布」页（含它的前端 webui/ 经 frame.t 取的字）。
-// 工具说明、审批卡与报错不进字典
+// 本插件自己的原文字典：显示名、工具分组、范围的说明，「作品管理」页，「从浏览器发布」页（含它的前端 webui/ 经 frame.t 取的字）。
+// 工具说明与报错不进字典
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
 const SOURCE = {
   displayName: '发布审核',
-  scopedGrantsLabel: '限定发布授权',
-  scopedGrantsDescription:
-    '由 owner 配置的 JSON 数组：sessionId、platform、userId、path、destinationId、identity、name、可选 allowUpdate；path 必须是真实绝对目录。',
   groupLabel: '作品发布',
-  groupSummary: '查看、发布或下线作品；发布默认由 owner 审批',
+  groupSummary: '查看、发布、更新或下线作品',
+  workScopeLabel: '操作作品',
+  workScopeRule:
+    '新建作品的那一轮的人都是它的主人，这一轮的人都在其中才算范围内；夹着别人的、没有人新建的、新建之后在别处改过的算范围外',
   // 作品管理页
   worksTitle: '作品管理',
   unpublishLabel: '下线',

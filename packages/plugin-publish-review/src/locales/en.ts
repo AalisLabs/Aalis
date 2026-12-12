@@ -3,11 +3,11 @@ import type { Source } from '../texts.js';
 
 export default defineLocale<Source>()({
   displayName: 'Publish review',
-  scopedGrantsLabel: 'Scoped publish grants',
-  scopedGrantsDescription:
-    'A JSON array configured by the owner: sessionId, platform, userId, path, destinationId, identity, name and optional allowUpdate; path must be a real absolute directory.',
   groupLabel: 'Works publishing',
-  groupSummary: 'View, publish or take down works; publishing needs owner approval by default',
+  groupSummary: 'View, publish, update or take down works',
+  workScopeLabel: 'Operate on works',
+  workScopeRule:
+    'Everyone in the turn that created a work holds it, and a turn is within scope when all its people are among them; turns with anyone else, works created by nobody, and works changed elsewhere since are outside scope',
   worksTitle: 'Works',
   unpublishLabel: 'Take down',
   unpublishConfirm:

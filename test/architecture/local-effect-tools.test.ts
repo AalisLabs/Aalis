@@ -80,7 +80,7 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
   },
   'plugin-publish-review/src/index.ts': {
     kinds: ['reach', 'fs'],
-    why: 'site_publish 要发的文件夹经 localCall 按读交判定，文件夹在范围内时再按每个要发的文件交判定，过了经本机文件视图列目录、读文件',
+    why: 'site_publish、site_update 要发的文件夹经 localCall 按读交判定（更新另加作品的判定），过了经本机文件视图列目录、读文件；文件夹在范围内时每个要发的文件也要在范围内、不用问',
   },
   'plugin-scheduler/src/index.ts': {
     kinds: ['reach'],
