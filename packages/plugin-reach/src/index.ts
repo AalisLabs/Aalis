@@ -110,14 +110,14 @@ const configSchema = defineConfig({
     default: 'ask',
     session: { prominence: 'advanced', fixedInChild: true },
   },
-  commandNetwork: {
+  network: {
     type: 'select',
-    label: t('commandNetworkLabel'),
-    description: t('commandNetworkDescription'),
+    label: t('networkLabel'),
+    description: t('networkDescription'),
     options: [
-      { label: t('commandNetworkTier'), value: 'tier' },
-      { label: t('commandNetworkOn'), value: 'on' },
-      { label: t('commandNetworkOff'), value: 'off' },
+      { label: t('networkTier'), value: 'tier' },
+      { label: t('networkOn'), value: 'on' },
+      { label: t('networkOff'), value: 'off' },
     ],
     default: 'tier',
     session: { prominence: 'advanced', fixedInChild: true },

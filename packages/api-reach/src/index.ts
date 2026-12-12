@@ -101,7 +101,7 @@ export interface SessionBoundary {
 }
 
 /** 联网的设置：按档位、开、关 */
-export type CommandNetwork = 'tier' | 'on' | 'off';
+export type NetworkSetting = 'tier' | 'on' | 'off';
 
 // ════════════════════════════════════════════════════════════
 // 路径规则与两张清单
@@ -222,7 +222,7 @@ export interface ReachInput {
   /** 这个会话生效的档位、要人批时与联网的设置 */
   readonly tier: AccessTier;
   readonly onBoundary: BoundaryPolicy;
-  readonly commandNetwork: CommandNetwork;
+  readonly network: NetworkSetting;
   /** 场所的主目录，即场所的文件夹：窗口是它在场所目录下的文件夹，默认工作区是默认工作区目录，项目工作区是登记的目录 */
   readonly place: { readonly home: string };
   /** 会话所在场所的附加可写目录 */
@@ -280,7 +280,7 @@ interface LocalReachBase {
   /** 读限在围栏内的档位读只放的根：围栏、仓库的 git 目录、本会话临时区与插件登记的只读根。其余档位没有这一项 */
   readonly readRoots?: readonly string[];
   /** 不另申请时联不联网（命令与交联网判定的工具）：属性里有 network 时按设置（设置取「按档位」时照属性），没有时为假 */
-  readonly commandNetwork: boolean;
+  readonly network: boolean;
   /** 沙箱里的命令联网经的公网代理 */
   readonly proxy: CommandProxy;
   /** 命令的上限：属性 limited 的档位才有 */
@@ -313,7 +313,7 @@ export const NO_LOCAL_EFFECT: Reach = Object.freeze({ exec: 'none' });
 export function resolveReach(input: ReachInput): Reach {
   const traits = TIER_TRAITS[input.tier];
   if (traits.exec === 'none') return NO_LOCAL_EFFECT;
-  const network = traits.exec === 'sandbox' ? traits.network : undefined;
+  const byTier = traits.exec === 'sandbox' ? traits.network : undefined;
   const { home } = input.place;
   const fence = [...new Set([home, ...input.extraRoots])];
   const fenced = [...new Set([...fence, ...input.gitDirs, input.sessionTmp])];
@@ -331,8 +331,7 @@ export function resolveReach(input: ReachInput): Reach {
     workRoots,
     writable,
     ...(traits.read === 'fence' && { readRoots: [...new Set([...fenced, ...input.sharedReadRoots])] }),
-    commandNetwork:
-      network !== undefined && (input.commandNetwork === 'tier' ? network : input.commandNetwork) === 'on',
+    network: byTier !== undefined && (input.network === 'tier' ? byTier : input.network) === 'on',
     proxy: input.proxy,
     ...(traits.exec === 'sandbox' && traits.limited && { limits: input.limits }),
     lists: { ...input.lists, guardWrite },
@@ -410,7 +409,7 @@ export function judgeReach(reach: Reach, request: ReachRequest): ReachDecision {
     case 'exec':
       return request.host ? ask({ kind: 'boundary', target: 'host-exec' }) : ALLOW;
     case 'network':
-      return reach.commandNetwork ? ALLOW : ask({ kind: 'boundary', target: 'network' });
+      return reach.network ? ALLOW : ask({ kind: 'boundary', target: 'network' });
     case 'write': {
       const { path } = request;
       if (guarded(path) || (request.whole && replaces(lists.guardReadWrite, path))) return ask(GUARD_READ_WRITE);
@@ -474,7 +473,7 @@ function grantedOf(reach: Reach, approved: readonly ReachRequest[]) {
  */
 export function commandOnline(reach: Reach, approved: readonly ReachRequest[]): boolean {
   if (reach.exec !== 'sandbox') return false;
-  return reach.commandNetwork || grantedOf(reach, approved).some(({ request }) => request.effect === 'network');
+  return reach.network || grantedOf(reach, approved).some(({ request }) => request.effect === 'network');
 }
 
 /**

@@ -98,12 +98,12 @@ export const PROJECT = {
   gitDirs: ['/u/code/proj/.git'],
 } satisfies Partial<ReachInput>;
 
-/** 默认工作区、工作区档、越界要问、命令联网按档位；overrides 改其中几项 */
+/** 默认工作区、工作区档、越界要问、联网按档位；overrides 改其中几项 */
 export function reachOf(overrides: Partial<ReachInput> = {}): Reach {
   return resolveReach({
     tier: 'workspace',
     onBoundary: 'ask',
-    commandNetwork: 'tier',
+    network: 'tier',
     place: DEFAULT_PLACE,
     extraRoots: [],
     gitDirs: [],

@@ -42,12 +42,12 @@ export default defineLocale<Source>()({
     'Ask with an approval card, or refuse outright; when set to refuse, no confirmation has no effect',
   onBoundaryAsk: 'Ask',
   onBoundaryDeny: 'Refuse',
-  commandNetworkLabel: 'Network access',
-  commandNetworkDescription:
+  networkLabel: 'Network access',
+  networkDescription:
     "In tiers that run commands in the sandbox, whether sandboxed commands, inserting an image from a URL into a document and downloading from a URL go online without a separate request; 'By tier' takes the tier's default (on for workspace, off for read-only and isolated). Online commands go out only through the local public proxy: they reach just the public internet, not services on this machine or the local network, and programs that do not use an HTTP proxy (ssh, database clients and the like) cannot connect. Other tools opening URLs and online services such as models do not follow it. Tiers that run commands on this machine are not affected; when offline a single command can request it, and inserting images and downloading need approval",
-  commandNetworkTier: 'By tier',
-  commandNetworkOn: 'On',
-  commandNetworkOff: 'Off',
+  networkTier: 'By tier',
+  networkOn: 'On',
+  networkOff: 'Off',
   limitSecondsLabel: 'Isolated tier: time limit per command (seconds)',
   limitSecondsDescription:
     'How long one command may run in the isolated tier, counting on after it moves to the background; it is stopped when the time is up',

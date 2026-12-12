@@ -479,16 +479,13 @@ describe('沙箱内的代理变量', () => {
     }
   });
 
-  /** 起触及与网络服务，WebUI 会话的命令联网设成 commandNetwork；交回凭据与网络服务给的公网代理 */
-  async function networked(commandNetwork: 'on' | 'off') {
+  /** 起触及与网络服务，WebUI 会话的联网设成 network；交回凭据与网络服务给的公网代理 */
+  async function networked(network: 'on' | 'off') {
     const { app, svc, webui } = await start();
     await registerNetwork(app);
     await app
       .bind({ sessionSettings })
-      .sessionSettings.use.update(
-        { sessionId: webui },
-        { plugin: reachPlugin.name, key: 'commandNetwork', value: commandNetwork },
-      );
+      .sessionSettings.use.update({ sessionId: webui }, { plugin: reachPlugin.name, key: 'network', value: network });
     const proxy = await (await networkFor(app, 'zz-proxy-probe')).publicProxy();
     return { cred: await svc.forCall(ownerTurn(webui)), proxy };
   }

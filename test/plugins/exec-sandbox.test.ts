@@ -127,7 +127,7 @@ async function start(
     outside,
     session,
     tier: setting('tier'),
-    commandNetwork: setting('commandNetwork'),
+    network: setting('network'),
     cards,
     exec,
     registrant,
@@ -393,8 +393,8 @@ describe.skipIf(!darwin)('命令联网只经网络服务的公网代理', () => 
   });
 
   it('断网时照旧全拒：直连、经另一个本机代理与经公网代理都连不上，代理变量一个都不带', async () => {
-    const { exec, commandNetwork, local, other, egress, proxy } = await netStart();
-    await commandNetwork('off');
+    const { exec, network, local, other, egress, proxy } = await netStart();
+    await network('off');
     expect(await exec(proxyVarsCheck())).toMatchObject({ exitCode: 0, stdout: '' });
     expect((await exec(`nc -z -w 2 127.0.0.1 ${local.port}`)).exitCode).not.toBe(0);
     for (const via of [`http://127.0.0.1:${other}`, proxy]) {
@@ -405,12 +405,12 @@ describe.skipIf(!darwin)('命令联网只经网络服务的公网代理', () => 
     expect(egress.hits).toEqual([]);
   });
 
-  it('隔离档：缺省不联网；命令联网设成开时经公网代理出网', async () => {
-    const { exec, tier, commandNetwork, egress, proxy } = await netStart();
+  it('隔离档：缺省不联网；联网设成开时经公网代理出网', async () => {
+    const { exec, tier, network, egress, proxy } = await netStart();
     await tier('isolated');
     expect((await exec(`curl -sS --max-time 5 -x ${proxy} http://1.1.1.1/`)).exitCode).not.toBe(0);
     expect(egress.hits).toEqual([]);
-    await commandNetwork('on');
+    await network('on');
     expect(await exec(proxyVarsCheck(proxy))).toMatchObject({ exitCode: 0, stdout: '' });
     expect(await exec('curl -sS --max-time 5 http://1.1.1.1/')).toMatchObject({ exitCode: 0, stdout: 'fake-egress' });
   });

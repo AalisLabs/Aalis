@@ -96,15 +96,15 @@ describe('档位的先后与宽窄', () => {
       HOST_EXEC,
       COMMAND_NET,
     ];
-    const allowed = (tier: AccessTier, commandNetwork: ReachInput['commandNetwork']) =>
-      requests.map(request => judgeReach(reachOf({ ...PROJECT, tier, commandNetwork }), request).verdict === 'allow');
+    const allowed = (tier: AccessTier, network: ReachInput['network']) =>
+      requests.map(request => judgeReach(reachOf({ ...PROJECT, tier, network }), request).verdict === 'allow');
     const wider: string[] = [];
-    for (const commandNetwork of ['tier', 'on', 'off'] as const) {
+    for (const network of ['tier', 'on', 'off'] as const) {
       for (const wide of ACCESS_TIERS) {
-        const base = allowed(wide, commandNetwork);
+        const base = allowed(wide, network);
         for (const narrow of within(wide)) {
-          const more = allowed(narrow, commandNetwork).some((ok, index) => ok && !base[index]);
-          if (more) wider.push(`${narrow} 在 ${wide} 之内，却多放行了（命令联网 ${commandNetwork}）`);
+          const more = allowed(narrow, network).some((ok, index) => ok && !base[index]);
+          if (more) wider.push(`${narrow} 在 ${wide} 之内，却多放行了（联网 ${network}）`);
         }
       }
     }
@@ -135,7 +135,7 @@ describe('上限：这一档有没有本地效果', () => {
     expect(exec).toEqual(['none', 'sandbox', 'sandbox', 'sandbox', 'host']);
     expect(reachOf(PROJECT)).toMatchObject({ home: '/u/code/proj', traits: TIER_TRAITS.workspace });
     expect(reachOf()).toMatchObject({ home: PATHS.workspace });
-    const keys = ['exec', 'traits', 'onBoundary', 'home', 'sessionTmp', 'workRoots', 'writable', 'commandNetwork'];
+    const keys = ['exec', 'traits', 'onBoundary', 'home', 'sessionTmp', 'workRoots', 'writable', 'network'];
     expect(Object.keys(reachOf(PROJECT)).sort()).toEqual([...keys, 'proxy', 'lists'].sort());
   });
 
@@ -360,7 +360,7 @@ describe('写：按档位', () => {
 });
 
 describe('执行、联网与环境变量', () => {
-  it('项目工作区（命令联网的设置取按档位）', () => {
+  it('项目工作区（联网的设置取按档位）', () => {
     expectRows(
       [
         ['沙箱内执行', SANDBOX_EXEC, NONE, A, A, A, A],
@@ -402,17 +402,17 @@ describe('执行、联网与环境变量', () => {
     expect(written).toHaveLength(5);
   });
 
-  it('命令联网的设置：开时只读档与隔离档不问，关时工作区档要问；命令不进沙箱的档位没有这一项', () => {
-    expectRows([['设置为开', COMMAND_NET, NONE, A, A, A, A]], { ...PROJECT, commandNetwork: 'on' });
-    expectRows([['设置为关', COMMAND_NET, NONE, N, N, N, A]], { ...PROJECT, commandNetwork: 'off' });
-    const network = (commandNetwork: ReachInput['commandNetwork']) =>
+  it('联网的设置：开时只读档与隔离档不问，关时工作区档要问；命令不进沙箱的档位没有这一项', () => {
+    expectRows([['设置为开', COMMAND_NET, NONE, A, A, A, A]], { ...PROJECT, network: 'on' });
+    expectRows([['设置为关', COMMAND_NET, NONE, N, N, N, A]], { ...PROJECT, network: 'off' });
+    const online = (network: ReachInput['network']) =>
       ACCESS_TIERS.map(tier => {
-        const reach = reachOf({ ...PROJECT, tier, commandNetwork });
-        return reach.exec === 'none' ? undefined : reach.commandNetwork;
+        const reach = reachOf({ ...PROJECT, tier, network });
+        return reach.exec === 'none' ? undefined : reach.network;
       });
-    expect(network('tier')).toEqual([undefined, false, false, true, false]);
-    expect(network('on')).toEqual([undefined, true, true, true, false]);
-    expect(network('off')).toEqual([undefined, false, false, false, false]);
+    expect(online('tier')).toEqual([undefined, false, false, true, false]);
+    expect(online('on')).toEqual([undefined, true, true, true, false]);
+    expect(online('off')).toEqual([undefined, false, false, false, false]);
   });
 });
 

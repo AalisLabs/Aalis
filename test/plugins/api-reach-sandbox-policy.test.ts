@@ -52,16 +52,16 @@ describe('命令联网与读的范围按触及的属性', () => {
   const policyOf = (input: Parameters<typeof reachOf>[0], approved?: readonly ReachRequest[]) =>
     sandboxPolicyOf(reachOf({ ...PROJECT, ...input }), approved);
 
-  it('联网：这条命令批过就开，不然照触及的命令联网（隔离档同样认设置）；开时只连得上公网代理的端口，没有公网代理时关', () => {
+  it('联网：这条命令批过就开，不然照触及的联网（隔离档同样认设置）；开时只连得上公网代理的端口，没有公网代理时关', () => {
     const network = (input: Parameters<typeof reachOf>[0], approved?: readonly ReachRequest[]) =>
       policyOf(input, approved).network;
     const on = { proxyPort: PROXY.port };
     expect(network({ tier: 'isolated' })).toBe('off');
-    expect(network({ tier: 'isolated', commandNetwork: 'on' })).toEqual(on);
+    expect(network({ tier: 'isolated', network: 'on' })).toEqual(on);
     expect(network({ tier: 'isolated' }, [{ effect: 'network' }])).toEqual(on);
-    expect(network({ tier: 'workspace', commandNetwork: 'off' }, [{ effect: 'network' }])).toEqual(on);
-    expect(network({ tier: 'readonly', commandNetwork: 'on' })).toEqual(on);
-    expect(network({ tier: 'workspace', commandNetwork: 'off' })).toBe('off');
+    expect(network({ tier: 'workspace', network: 'off' }, [{ effect: 'network' }])).toEqual(on);
+    expect(network({ tier: 'readonly', network: 'on' })).toEqual(on);
+    expect(network({ tier: 'workspace', network: 'off' })).toBe('off');
     const missing = { proxy: { unavailable: '<没有代理的原因>' } };
     expect(network({ tier: 'workspace', ...missing })).toBe('off');
     expect(network({ tier: 'readonly', ...missing }, [{ effect: 'network' }])).toBe('off');
@@ -72,10 +72,10 @@ describe('命令联网与读的范围按触及的属性', () => {
       commandOnline(reachOf({ ...PROJECT, proxy: { unavailable: '<没有代理的原因>' }, ...input }), approved);
     expect(online({})).toBe(true);
     expect(online({ tier: 'isolated' })).toBe(false);
-    expect(online({ tier: 'isolated', commandNetwork: 'on' })).toBe(true);
-    expect(online({ commandNetwork: 'off' }, [{ effect: 'network' }])).toBe(true);
-    expect(online({ commandNetwork: 'off', onBoundary: 'deny' }, [{ effect: 'network' }])).toBe(false);
-    expect(online({ commandNetwork: 'off' }, [{ effect: 'write', path: '/u/elsewhere/x' }])).toBe(false);
+    expect(online({ tier: 'isolated', network: 'on' })).toBe(true);
+    expect(online({ network: 'off' }, [{ effect: 'network' }])).toBe(true);
+    expect(online({ network: 'off', onBoundary: 'deny' }, [{ effect: 'network' }])).toBe(false);
+    expect(online({ network: 'off' }, [{ effect: 'write', path: '/u/elsewhere/x' }])).toBe(false);
     // 命令不在沙箱里跑的触及没有沙箱里的联网
     expect(online({ tier: 'full' }, [{ effect: 'network' }])).toBe(false);
     expect(online({ tier: 'off' }, [{ effect: 'network' }])).toBe(false);
@@ -262,7 +262,7 @@ describe('这条命令批过的目标', () => {
   });
 
   it('此刻不再要问的不放：要人批时改成直接拒绝之后批过的都不算', () => {
-    const policy = sandboxPolicyOf(reachOf({ ...PROJECT, onBoundary: 'deny', commandNetwork: 'off' }), [
+    const policy = sandboxPolicyOf(reachOf({ ...PROJECT, onBoundary: 'deny', network: 'off' }), [
       write('/u/elsewhere/repo'),
       write(PATHS.config),
       read('/u/.ssh/config'),
@@ -275,7 +275,7 @@ describe('这条命令批过的目标', () => {
   });
 
   it('命令本身与环境变量的判定不改策略', () => {
-    const reach = reachOf({ ...PROJECT, commandNetwork: 'off' });
+    const reach = reachOf({ ...PROJECT, network: 'off' });
     expect(
       sandboxPolicyOf(reach, [
         { effect: 'exec', host: true },

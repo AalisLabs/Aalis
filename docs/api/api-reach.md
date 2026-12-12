@@ -45,7 +45,7 @@ interface SessionBoundary {                  // 会话此刻的档位与两项�
   onBoundary: BoundaryPolicy;
   noConfirm: boolean;                        // 免确认：够门槛的不问直接做，不够门槛的直接拒，不出卡
 }
-type CommandNetwork = 'tier' | 'on' | 'off'; // 联网的设置：按档位、开、关
+type NetworkSetting = 'tier' | 'on' | 'off'; // 联网的设置：按档位、开、关
 ```
 
 五档的先后只是列出的次序，排在前面的不一定更窄。一档比另一档窄不窄看属性，`tierWithin(narrow, wide)` 逐项比：命令在哪跑（没有、沙箱、宿主）、可读（围栏、全机）、不问就能写（临时区、围栏、全机）、联网（默认关、默认开；命令在宿主上跑的档位联网不归触及管，比这两种都宽）；没有本地效果的一档什么都不许，四项都最窄。每一项都不比 `wide` 宽才算，这时它不问就放行的，`wide` 在同样的设置下也不问就放行。照现在的属性表：全机之内五档都在；工作区之内是工作区、隔离、只读、关闭；隔离之内是隔离与关闭，只读之内是只读与关闭（只读档读得到全机而隔离档读不到，隔离档不问就能写围栏而只读档不能）；关闭之内只有自己。属性表与它的每一项都冻结，表没有原型（按不是档位名的字符串取不到东西，解析时抛错）。判定、沙箱策略与凭据只读档位的属性，不比较档位名。参考实现里档位、「要人批时」「免确认」与联网是按会话的设置：档位没设时按受众（受众里有别人的会话是隔离档，别的是工作区档），「要人批时」问，「免确认」关，联网按档位（见 [plugin-reach](../plugins/plugin-reach.md)）。
@@ -71,7 +71,7 @@ type CommandNetwork = 'tier' | 'on' | 'off'; // 联网的设置：按档位、�
 interface ReachInput {
   tier: AccessTier;                     // 这个会话生效的档位、要人批时与联网的设置
   onBoundary: BoundaryPolicy;
-  commandNetwork: CommandNetwork;
+  network: NetworkSetting;
   place: { home: string };              // 主目录：场所的文件夹
   extraRoots: readonly string[];        // 会话所在场所的附加可写目录
   gitDirs: readonly string[];           // 主目录与附加目录所在仓库的 git 目录（common dir）
@@ -98,7 +98,7 @@ function judgeReach(reach: Reach, request: ReachRequest): ReachDecision;
 
 **上限**：档位有本地效果（属性的 `exec` 不是 `none`）时有本地效果，`exec` 照属性为 `sandbox` 或 `host`。没有本地效果的一档解析成冻结的 `NO_LOCAL_EFFECT`（`{ exec: 'none' }`），读写执行联网一律拒（`no-local-effect`），不可申请。
 
-**有本地效果的触及**（`LocalReach`）带这一档的属性 `traits`；围栏 `workRoots`（写不限在围栏内的档位为空）；不问就能写的根 `writable`；读只放的根 `readRoots`（围栏、仓库的 git 目录、本会话临时区与 `sharedReadRoots`：只有读限在围栏内的档位有，读只放这些根）；不另申请时联不联网 `commandNetwork`（命令与交联网判定的工具）（属性里有 `network` 时按设置，设置取 `tier` 时照属性；没有时为假）；输入的公网代理 `proxy`（原样）；属性 `limited` 的档位带命令的上限 `limits`（输入的原样）。判定与沙箱策略的分支只看属性，各根的列表与联网那一项是 `resolveReach` 解析好的数据。
+**有本地效果的触及**（`LocalReach`）带这一档的属性 `traits`；围栏 `workRoots`（写不限在围栏内的档位为空）；不问就能写的根 `writable`；读只放的根 `readRoots`（围栏、仓库的 git 目录、本会话临时区与 `sharedReadRoots`：只有读限在围栏内的档位有，读只放这些根）；不另申请时联不联网 `network`（命令与交联网判定的工具）（`traits` 里有 `network` 时按设置，设置取 `tier` 时照 `traits`；没有时为假）；输入的公网代理 `proxy`（原样）；属性 `limited` 的档位带命令的上限 `limits`（输入的原样）。判定与沙箱策略的分支只看属性，各根的列表与联网那一项是 `resolveReach` 解析好的数据。
 
 **这份触及的受保护清单**：`LocalReach.lists` 是输入的两张清单，只有写要批的另按 `gitDirs` 补上两类：git 目录不一定叫 `.git`（裸仓库加 worktree、`--separate-git-dir`），每个 git 目录本身与它里面写了就会被执行或读作配置的地方（`GIT_DIR_LANDING`，见下文「两张清单」）照样拦；把目录伪装成裸仓库少不了的 `HEAD` 也算（按名字写的），`.git` 与这些 git 目录里的除外。
 
@@ -132,7 +132,7 @@ type ReachDecision =
 - 写一个路径依次看：读写都要批的，本会话临时区除外（问，`guard-read-write`，与读同样）→ 只有写要批的（问，`guard-write`）→ 在不问就能写的根里放行 → 其余为范围外写（`write-path`）。整个换掉一个路径时，它是哪张清单里某条以具体路径为根的规则（`{ path }`）的根本身或上级，就按那张清单同样问：换掉上级就换掉了里面受保护的那一条，不用写它本身；按正则写的规则不这样算。
 - 读：本会话临时区总读得到；读写都要批的要问（`guard-read-write`）；属性写着读限在围栏内（`read: 'fence'`）的，路径不在 `readRoots` 里要问（`read-path`；没有 `readRoots` 按一个根都没有算）；其余放行。
 - 执行：申请在宿主上执行的要问（`host-exec`）；其余放行。
-- 联网：`commandNetwork` 为假时要问（`network`），其余放行。
+- 联网：触及的 `network` 为假时要问（`network`），其余放行。
 - 读环境变量（里面有密钥）：与读那些读写都要批的同样问（`guard-read-write`）。
 
 ## 两张清单
@@ -188,7 +188,7 @@ function commandOnline(reach: Reach, approved: readonly ReachRequest[]): boolean
 - 读：默认可读（有 `readWithin` 时默认拒，只放它列的根与命令运行少不了的系统目录、工具链目录，后者由生成器另放、不在策略里列）→ `readDeny` 拒 → `readAllow` 放回；
 - 写：默认拒 → `write` 放 → `writeDeny` 拒 → `writeExceptions` 放回 → `locatedDeny` 拒 → `writeAllow` 放回。
 
-只有命令在沙箱里执行的触及有沙箱策略，其余调用 `sandboxPolicyOf` 抛错。`commandOnline` 判这条命令该不该联网：命令在沙箱里跑，且触及的 `commandNetwork` 为真或这条命令批过联网；只看许不许。该联网且触及的 `proxy` 给得出端口时 `network` 是 `{ proxyPort }`：出网只连得上本机这个端口上的公网代理，直连远端、连本机别的端口都拒，代理再按网络服务的规则只放行公网（见 [network 服务](../services/network.md)第 2.5 节）；不该联网或给不出代理时是 `off`。两种都不管命令自己起的服务：联网时能监听、应答，不联网时监听不了。`readWithin` 取触及的 `readRoots`，只有读限在围栏内的档位有。
+只有命令在沙箱里执行的触及有沙箱策略，其余调用 `sandboxPolicyOf` 抛错。`commandOnline` 判这条命令该不该联网：命令在沙箱里跑，且触及的 `network` 为真或这条命令批过联网；只看许不许。该联网且触及的 `proxy` 给得出端口时 `network` 是 `{ proxyPort }`：出网只连得上本机这个端口上的公网代理，直连远端、连本机别的端口都拒，代理再按网络服务的规则只放行公网（见 [network 服务](../services/network.md)第 2.5 节）；不该联网或给不出代理时是 `off`。两种都不管命令自己起的服务：联网时能监听、应答，不联网时监听不了。`readWithin` 取触及的 `readRoots`，只有读限在围栏内的档位有。
 
 `approved` 是这条命令批过的目标（凭据记下的，见下一节的 `require`）。逐项按此刻的触及再判，此刻仍要问的才放（与凭据认批过的一次性目标同一条：不越过此刻的拒，「要人批时」改成直接拒绝之后批过的都不算），按要问的原因放：
 

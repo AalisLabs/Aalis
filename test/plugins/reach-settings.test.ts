@@ -26,7 +26,7 @@ import {
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 档位、免确认、要人批时与命令联网是触及插件的四项按会话设置：哪一层都没设时档位按受众（受众里有别人的会话是隔离档，别的是
+// 档位、免确认、要人批时与联网是触及插件的四项按会话设置：哪一层都没设时档位按受众（受众里有别人的会话是隔离档，别的是
 // 工作区档）、不免确认、要人批时问、联网按档位；凭据每次按会话此刻
 // 生效的值判，改了立即生效。子会话建立时照抄父会话此刻的值，之后固定：父会话改了不变，子会话里也改不了。/mode 列出档位，
 // 带档位时改敲它的那个会话自己这一层，门槛与值的认法由会话设置判。
@@ -134,7 +134,7 @@ describe('四项设置', () => {
       tier: ['composer', undefined, undefined],
       noConfirm: ['common', false, 'default'],
       onBoundary: ['advanced', 'ask', 'default'],
-      commandNetwork: ['advanced', 'tier', 'default'],
+      network: ['advanced', 'tier', 'default'],
     });
   });
 
@@ -195,12 +195,7 @@ describe('四项设置', () => {
   it('群同样有这四项；子会话里不列（建立时照抄，之后固定）', async () => {
     const { sm, rowsOf, session } = await start();
     const child = (await sm.createChildSession(session, {})).id;
-    expect(Object.keys(rowsOf({ sessionId: GROUP })).sort()).toEqual([
-      'commandNetwork',
-      'noConfirm',
-      'onBoundary',
-      'tier',
-    ]);
+    expect(Object.keys(rowsOf({ sessionId: GROUP })).sort()).toEqual(['network', 'noConfirm', 'onBoundary', 'tier']);
     expect(rowsOf({ sessionId: child })).toEqual({});
   });
 
@@ -255,13 +250,13 @@ describe('四项设置', () => {
     expect(await verdict(cred, outside)).toContain('要人批时直接拒绝');
   });
 
-  it('命令联网：按档位时工作区档联网；设成关就不联网，只读档与隔离档设成开就联网', async () => {
+  it('联网：按档位时工作区档联网；设成关就不联网，只读档与隔离档设成开就联网', async () => {
     const { svc, session, set } = await start();
     const cred = await svc.forCall(ownerTurn(session));
     expect(await online(cred)).toBe(true);
-    await set('commandNetwork', 'off');
+    await set('network', 'off');
     expect(await online(cred)).toBe(false);
-    await set('commandNetwork', 'on');
+    await set('network', 'on');
     for (const tier of ['readonly', 'isolated']) {
       await set('tier', tier);
       expect(await online(cred), tier).toBe(true);
@@ -270,7 +265,7 @@ describe('四项设置', () => {
 
   it('联网的说明与 /mode 列出的隔离档写的是现在的做法：隔离档默认不联网、可以设成开，管命令、插网址图片与按网址下载，命令联网只经本机的公网代理；英文的同样写', async () => {
     const { rowsOf, run, session } = await start();
-    const description = rowsOf({ sessionId: session }).commandNetwork?.field.description as TextRef;
+    const description = rowsOf({ sessionId: session }).network?.field.description as TextRef;
     const isolated = (await run(OWNER_TURN, session, 'mode')).split('\n').find(line => line.startsWith('isolated（'));
     expect(isolated).toContain('命令在沙箱里跑，默认不联网；');
     expect(resolveText(description, ['zh-CN'])).toContain(
@@ -295,18 +290,18 @@ describe('四项设置', () => {
     const { svc, sm, admin, run, project, session, set } = await start();
     await set('tier', 'readonly');
     await set('onBoundary', 'deny');
-    await set('commandNetwork', 'on');
+    await set('network', 'on');
     const child = (
       await sm.createChildSession(session, { metadata: admin().childMetadata(session, { platform: 'webui' }) })
     ).id;
     await set('tier', 'workspace');
     await set('onBoundary', 'ask');
-    await set('commandNetwork', 'off');
+    await set('network', 'off');
     expect(await run(OWNER_TURN, child, 'mode full')).toContain('档位（tier）在子会话里固定');
     for (const [key, value] of [
       ['tier', 'full'],
       ['onBoundary', 'ask'],
-      ['commandNetwork', 'off'],
+      ['network', 'off'],
     ]) {
       const receipt = await admin().setAs([OWNER_TURN], child, `${REACH}/${key}`, value as string);
       expect(receipt.ok, key).toBe(false);

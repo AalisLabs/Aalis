@@ -106,7 +106,7 @@ function credentialOf(tier: AccessTier, input: Partial<ReachInput> = {}): ReachC
       resolveReach({
         tier,
         onBoundary: 'ask',
-        commandNetwork: 'tier',
+        network: 'tier',
         place: { home: project },
         extraRoots: [],
         gitDirs: [],

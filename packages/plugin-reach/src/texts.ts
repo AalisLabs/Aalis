@@ -38,12 +38,12 @@ const SOURCE = {
   onBoundaryDescription: '要人批的时候出卡问，或直接拒绝；直接拒绝时免确认不生效',
   onBoundaryAsk: '问',
   onBoundaryDeny: '直接拒绝',
-  commandNetworkLabel: '联网',
-  commandNetworkDescription:
+  networkLabel: '联网',
+  networkDescription:
     '命令在沙箱里跑的档位里，沙箱里的命令、往文档里插网址图片与按网址下载不另申请时联不联网；按档位即取这一档的默认（工作区档开，只读与隔离档关）。联网时命令只经本机的公网代理出网：只通公网，连不上本机的服务与内网，不走 HTTP 代理的程序（ssh、数据库客户端等）连不上。别的访问网址的工具与模型等联网的服务不看它。命令在本机跑的档位不受它管；不联网时单条命令可以申请，插图与下载要人批',
-  commandNetworkTier: '按档位',
-  commandNetworkOn: '开',
-  commandNetworkOff: '关',
+  networkTier: '按档位',
+  networkOn: '开',
+  networkOff: '关',
   limitSecondsLabel: '隔离档：单条命令的时长上限（秒）',
   limitSecondsDescription: '隔离档里一条命令从起到停最多多少秒，转到后台的接着算；到时停下',
   limitCpuLabel: '隔离档：每个进程的 CPU 上限（秒）',

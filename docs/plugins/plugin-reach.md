@@ -17,7 +17,7 @@ definePlugin({
   name: '@aalis/plugin-reach',
   displayName: '触及',
   subsystem: 'authority',
-  configSchema, // tier、noConfirm、onBoundary、commandNetwork、隔离档的上限、项目指令文件名与两项受保护的路径，见下文「设置」
+  configSchema, // tier、noConfirm、onBoundary、network、隔离档的上限、项目指令文件名与两项受保护的路径，见下文「设置」
   uses: {
     provide,
     events,
@@ -97,7 +97,7 @@ definePlugin({
 | `tier` 档位 | `off`、`readonly`、`isolated`、`workspace`、`full`（规则见 [api-reach](../api/api-reach.md)） | 按受众（见下） | 输入框旁 |
 | `noConfirm` 免确认 | 开、关：开了不出审批卡，够门槛的直接做，不够门槛的直接拒，判定要问的门槛按 owner 判 | 关 | 设置里排在前面，另在输入框旁档位点开的弹层里 |
 | `onBoundary` 要人批时 | `ask`（出卡问）、`deny`（直接拒绝，免确认这时不生效） | `ask` | 高级 |
-| `commandNetwork` 联网 | `tier`（按档位）、`on`、`off` | `tier` | 高级 |
+| `network` 联网 | `tier`（按档位）、`on`、`off` | `tier` | 高级 |
 
 档位哪一层都没设时按会话的受众（会话管理的房间类别，子会话取根会话的）：受众里有别人的会话（群、对端不是 owner 的私聊）是隔离档，别的（owner 的会话与私聊、内部会话）是工作区档。权限服务不在时认不出 owner，私聊都按受众里有别人。这个值也交给会话设置当档位的实际值：会话的设置行上写出此刻在用的档位，建子会话时子会话照抄它、之后固定。在场所里新建的根会话（新会话页，会话还没建）由会话协议的客户端建、只有 owner 在，行上写工作区档。
 
