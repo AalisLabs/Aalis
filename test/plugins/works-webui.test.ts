@@ -65,13 +65,19 @@ function fixture() {
 }
 
 describe('作品管理页', () => {
-  it('列出目的地和作品，并展示版本、时间、网址', async () => {
+  it('列出目的地和作品，作品写目的地的名称，并展示版本、时间、网址', async () => {
     const { page } = fixture();
     const destinations = component(page, 'destinations');
     const works = component(page, 'works');
     expect(toSource(await destinations.data({}))).toMatchObject([{ id: 'pages:one', managed: '可管理' }]);
     expect(await works.data({})).toMatchObject([
-      { name: 'demo', version: 'v1', url: 'https://example.test/demo', updatedAt: '2026-12-07T10:00:00Z' },
+      {
+        name: 'demo',
+        destination: 'Pages',
+        version: 'v1',
+        url: 'https://example.test/demo',
+        updatedAt: '2026-12-07T10:00:00Z',
+      },
     ]);
     expect(works.detail).toBeDefined();
   });
@@ -94,7 +100,7 @@ describe('作品管理页', () => {
     const rows = await component(page, 'works').data({});
     expect(toSource(rows)).toEqual([
       expect.objectContaining({
-        destination: 'pages:one',
+        destination: 'Pages',
         name: '读取失败：Cloudflare 列部署失败（HTTP 400）：8000024 Invalid list options',
         canUnpublish: false,
       }),

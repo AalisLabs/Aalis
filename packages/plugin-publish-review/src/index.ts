@@ -87,8 +87,8 @@ interface Listed {
   problems: string[];
 }
 
-/** 列出文件夹 root（真实路径）里要发的文件；数过上限就不再往下列 */
-async function listFiles(view: LocalFiles, root: string): Promise<Listed> {
+/** 列出文件夹 root（真实路径）里要发到目的地 site 的文件；数过上限就不再往下列 */
+async function listFiles(view: LocalFiles, root: string, site: WorksSite): Promise<Listed> {
   const listed: Listed = { files: [], problems: [] };
   const walk = async (dir: string, prefix: string): Promise<void> => {
     for (const entry of await view.list(dir)) {
@@ -99,7 +99,7 @@ async function listFiles(view: LocalFiles, root: string): Promise<Listed> {
       if ((await view.stat(entry.path)).path !== entry.path) listed.problems.push(`${rel}：是符号链接`);
       else if (entry.isDirectory) await walk(entry.path, `${rel}/`);
       else {
-        const problem = sitePathProblem(rel);
+        const problem = sitePathProblem(rel, site);
         if (problem) listed.problems.push(`${rel}：${problem}`);
         else listed.files.push({ rel, path: entry.path, size: entry.size });
       }
@@ -288,7 +288,7 @@ export default definePlugin({
       if (!view.allowed) throw new Error(view.message);
       const fs = storage.use.local(local.credential);
       const realDir = (await fs.stat(dir)).path;
-      const { files, problems } = await listFiles(fs, realDir);
+      const { files, problems } = await listFiles(fs, realDir, entry.use);
       if (files.length + problems.length > LIMITS.files) throw new Error(`文件多于 ${LIMITS.files} 个，没有发`);
       if (problems.length > 0) throw new Error(`这些文件发不了，整个文件夹没有发：\n${problems.join('\n')}`);
       if (!files.some(file => file.rel === 'index.html')) throw new Error('文件夹根上没有 index.html，没有发');

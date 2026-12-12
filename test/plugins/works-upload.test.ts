@@ -31,7 +31,12 @@ function fixture() {
     label: 'Pages',
     priority: 0,
     selected: true,
-    use: { management, urlOf: async () => '', deploy: async () => '' },
+    use: {
+      management,
+      urlOf: async () => '',
+      deploy: async () => '',
+      pathProblem: (path: string) => (path === 'reserved.js' ? '<目的地不收>' : undefined),
+    },
   } satisfies ProviderEntry<WorksSite>;
   const webui = {
     definePage: (value: unknown) => {
@@ -121,6 +126,18 @@ describe('浏览器上传页', () => {
     expect(() => call('append', { uploadId, path: 'style.css', offset: 1, data })).toThrow(/不连续/);
     await call('append', { uploadId, path: 'style.css', offset: 0, data });
     await expect(call('publish', { uploadId, ...base })).rejects.toThrow(/index.html/);
+  });
+
+  it('目的地另外不收的路径传的时候就拒，分片与空文件都按这一批的目的地判；共用规则不拒的照收', async () => {
+    const { call } = fixture();
+    const base = { name: 'demo', destination: 'pages:one', identity: 'account/site', version: '' };
+    const uploadId = (await call('begin', base)) as string;
+    const data = Buffer.from('x').toString('base64');
+    expect(() => call('append', { uploadId, path: 'reserved.js', offset: 0, data })).toThrow(
+      'reserved.js：<目的地不收>',
+    );
+    expect(() => call('empty', { uploadId, path: 'reserved.js' })).toThrow('reserved.js：<目的地不收>');
+    await call('append', { uploadId, path: '_worker.js', offset: 0, data });
   });
 
   it('慢速发布期间拒绝重复提交与修改，同批次只能完成一次', async () => {

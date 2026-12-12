@@ -13,6 +13,7 @@
 ```typescript
 interface WorksSite {
   readonly management?: WorksManagement;
+  pathProblem?(path: string): string | undefined;
   urlOf(name: string, signal?: AbortSignal): Promise<string>;
   deploy(name: string, files: readonly SiteFile[], signal?: AbortSignal): Promise<string>;
 }
@@ -20,6 +21,7 @@ interface WorksSite {
 
 - `urlOf`：作品发出去之后的网址；这个名字发不了时抛错，消息交给模型。
 - `deploy`：把文件作为作品发出去，换掉这个名字原有的内容，交回网址。只实现这两项的目的地无法核对远端是否已有同名作品。
+- `pathProblem`：这个目的地在共用规则之外另不收的路径，不收时交回原因；没有另外限制的不写。发布方经 `sitePathProblem(path, site)` 与共用规则一起判，交给 `deploy` 与 `publish` 的文件都过了这一关。
 - `management`：管理已部署的作品。查询以远端为准，写入前核对调用方看到的版本：
   - `identity`：远端站点的非密钥标识。改指到别的站点时变，只改显示名称时不变。
   - `list`、`get`：在线的作品（`PublishedWork`：`name`、`url`、`version` 与可选的 `updatedAt`）。
@@ -32,10 +34,11 @@ interface WorksSite {
 
 - `selectDestination(entries, preferred, id?)`：给了 ID 时取那一个；没给时只有一个就取它，有几个时取插件或全局服务偏好明确选定的那一个，只有优先级排序时报错、要求指定。ID 不存在或重复时报错。`preferred` 是调用方读到的两格偏好（`services.preferred(worksSite, { for })` 与 `services.preferred(worksSite)`，没设的那一格是 `undefined`）：选中的那一家是其中之一才算明确选定。
 - `listDestinations(entries, preferred)`：每个目的地的 ID、显示名称（登记时的 `label`，没有时用 ID）、是不是当前偏好、能不能管理，能管理的带站点身份。
+- `destinationLabel(entry)`：目的地给人看的名称，登记时的 `label`（文字对象取原文），没有时用 ID；`listDestinations` 的名称也是它。
 
 ## 文件与名字
 
 - `WORK_NAME`：作品名，小写字母、数字与连字符，1 到 28 个字符，首尾不是连字符。作品站拿它当网址的一段。
 - `LIMITS`：一件作品最多 200 个文件、合计 25 MiB。
 - `contentTypeOf(path)`：能发的类型（html、htm、css、js、mjs、png、jpg、jpeg、gif、webp、avif、svg、ico）的内容类型，别的为 `undefined`。`STATIC_EXTENSIONS` 是这些扩展名。
-- `sitePathProblem(path)`：路径不能发的原因。路径段只能有字母、数字、点、下划线与连字符，不能是 `.` 或 `..`；类型要能发；根上的 `_worker.js` 是 Cloudflare Pages 留给服务端脚本的名字，不发。
+- `sitePathProblem(path, site?)`：路径不能发的原因。路径段只能有字母、数字、点、下划线与连字符，不能是 `.` 或 `..`；类型要能发；给了目的地时再按它的 `pathProblem` 判。

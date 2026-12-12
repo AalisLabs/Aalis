@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { listDestinations, selectDestination, type WorksSite } from '../../packages/api-publish/src/index.js';
+import {
+  destinationLabel,
+  listDestinations,
+  selectDestination,
+  sitePathProblem,
+  type WorksSite,
+} from '../../packages/api-publish/src/index.js';
 import type { ProviderEntry } from '../../packages/core/src/index.js';
 
 function entry(id: string, selected = false): ProviderEntry<WorksSite> {
@@ -41,5 +47,20 @@ describe('部署目的地', () => {
   it('无可用目标或登记 ID 冲突时停止，避免写入意外站点', () => {
     expect(() => selectDestination([], [])).toThrow(/没有可用/);
     expect(() => selectDestination([entry('a'), entry('a')], [], 'a')).toThrow(/重复/);
+  });
+
+  it('路径的共用规则不认哪家目的地：根上的 _worker.js 照收；给了目的地时再按它另外不收的判', () => {
+    expect(sitePathProblem('_worker.js')).toBeUndefined();
+    const site = { pathProblem: (path: string) => (path === 'reserved.js' ? '<目的地不收>' : undefined) };
+    expect(sitePathProblem('reserved.js', site)).toBe('<目的地不收>');
+    expect(sitePathProblem('a/reserved.js', site)).toBeUndefined();
+    expect(sitePathProblem('my page.html', site)).toBe('路径里只能有字母、数字、点、下划线与连字符');
+    expect(sitePathProblem('reserved.js', {})).toBeUndefined();
+  });
+
+  it('目的地的名称取登记时的 label，没有或是空串时用登记 ID', () => {
+    expect(destinationLabel(entry('a'))).toBe('作品站');
+    expect(destinationLabel({ ...entry('a'), label: '' })).toBe('a');
+    expect(destinationLabel({ ...entry('a'), label: undefined })).toBe('a');
   });
 });

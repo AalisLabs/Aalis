@@ -44,11 +44,13 @@ export interface WorksManagement {
 export interface WorksSite {
   /** 早期只支持发布的目的地没有这组接口。 */
   readonly management?: WorksManagement;
+  /** 这个目的地在共用规则之外另不收的路径：不收时交回原因，收时为 undefined；没有另外限制的不写。发布方经 {@link sitePathProblem} 一起判 */
+  pathProblem?(path: string): string | undefined;
   /** 作品 name（合 {@link WORK_NAME}）发出去之后的网址；这个名字发不了时抛错，消息交给模型 */
   urlOf(name: string, signal?: AbortSignal): Promise<string>;
   /**
    * 把 files 作为作品 name 发出去，换掉这个名字原有的内容，交回网址；失败时抛错，消息交给模型。files 是审核过的一件作品：
-   * 路径与类型都合规、不超过 {@link LIMITS}
+   * 路径与类型按 {@link sitePathProblem}（带上这个目的地）都合规、不超过 {@link LIMITS}
    */
   deploy(name: string, files: readonly SiteFile[], signal?: AbortSignal): Promise<string>;
 }
@@ -81,18 +83,23 @@ export function selectDestination(
   return matches[0];
 }
 
+/** 目的地给人看的名称：登记时的 label（文字对象取原文），没有时用登记 ID */
+export function destinationLabel({ id, label }: ProviderEntry<WorksSite>): string {
+  const name = isTextRef(label) ? toSource(label) : label;
+  return typeof name === 'string' && name ? name : id;
+}
+
 export function listDestinations(
   entries: readonly ProviderEntry<WorksSite>[],
   preferred: readonly (string | undefined)[],
 ) {
   const chosen = preferredDestination(entries, preferred);
   return entries.map(entry => {
-    const { id, label, use } = entry;
-    const name = isTextRef(label) ? toSource(label) : label;
+    const { id, use } = entry;
     const management = use.management;
     return {
       id,
-      label: typeof name === 'string' && name ? name : id,
+      label: destinationLabel(entry),
       selected: entry === chosen,
       managed: management !== undefined,
       ...(management && { identity: management.identity }),
@@ -135,13 +142,11 @@ export function contentTypeOf(path: string): string | undefined {
 
 const SEGMENT = /^[A-Za-z0-9._-]+$/;
 
-/** 作品里的这个路径不能发的原因；能发时为 undefined */
-export function sitePathProblem(path: string): string | undefined {
+/** 作品里的这个路径不能发的原因：先按共用规则，给了目的地时再按它另外不收的（{@link WorksSite.pathProblem}）；能发时为 undefined */
+export function sitePathProblem(path: string, site?: Pick<WorksSite, 'pathProblem'>): string | undefined {
   if (path.split('/').some(segment => !SEGMENT.test(segment) || segment === '.' || segment === '..')) {
     return '路径里只能有字母、数字、点、下划线与连字符';
   }
   if (contentTypeOf(path) === undefined) return `不是能发的类型（只收 ${STATIC_EXTENSIONS.join('、')}）`;
-  // 根上的 _worker.js 是 Cloudflare Pages 留给服务端脚本的名字
-  if (path === '_worker.js') return '是 Cloudflare Pages 的特殊文件名';
-  return undefined;
+  return site?.pathProblem?.(path);
 }

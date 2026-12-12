@@ -1,4 +1,4 @@
-import { listDestinations, type PublishedWork, type WorksSite } from '@aalis/api-publish';
+import { destinationLabel, listDestinations, type PublishedWork, type WorksSite } from '@aalis/api-publish';
 import type { BoundWebui, TableRow } from '@aalis/api-webui';
 import type { ProviderEntry } from '@aalis/core';
 import { t } from './texts.js';
@@ -142,7 +142,7 @@ export function registerWorksPage(webui: BoundWebui, entries: Entries, preferred
                   name: t('readFailed', {
                     reason: result.reason instanceof Error ? result.reason.message : String(result.reason),
                   }),
-                  destination: entry.id,
+                  destination: destinationLabel(entry),
                   version: '',
                   updatedAt: '',
                   url: '',
@@ -152,7 +152,7 @@ export function registerWorksPage(webui: BoundWebui, entries: Entries, preferred
             return result.value.map(work => ({
               id: workKey(entry.id, management.identity, work),
               name: work.name,
-              destination: entry.id,
+              destination: destinationLabel(entry),
               version: work.version,
               updatedAt: work.updatedAt ?? '',
               url: work.url,

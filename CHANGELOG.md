@@ -10,6 +10,8 @@
 
 ## 未发布
 
+- @aalis/plugin-publish-review、@aalis/api-publish：「作品管理」的作品表与读取失败那一行，「目的地」一栏写目的地的名称，原先写登记 ID（详情里照旧有 ID）；名称的取法抽成 `destinationLabel`，目的地表同用它。
+- @aalis/api-publish（破坏性）、@aalis/plugin-works-site、@aalis/plugin-publish-review：根上不收 `_worker.js` 是 Cloudflare Pages 自己的限制，从共用的 `sitePathProblem` 挪到 Cloudflare 那个目的地：作品站服务加可选的 `pathProblem(path)`，写明这个目的地另外不收的路径；`sitePathProblem` 加第二个参数（目的地），先按共用规则、再按它判。发布审核列文件与浏览器上传页传文件时都带上目的地，照旧在发之前拦下。别家目的地不再被这一条拦住。
 - @aalis/plugin-commands：停用、重载与停机时，等这几次被取消的意图确认把回复经网关发完才算关完；原先结算完就返回，处理函数交回得晚的回复在网关撤掉之后才发，不过出站链。
 - @aalis/plugin-adapter-onebot：连上时账号未登录、取不到自己的昵称的，实现端在同一条连接上登录后（不断开重连），账号匹配的心跳转为在线时补取一次；原先要等重连，这期间人设里她只有账号、没有昵称。
 - @aalis/plugin-publish-review（破坏性）：发布与下线改由权限守卫按门槛判，去掉写死的「只有 owner 能批」的卡与配置 `scopedGrants`。`site_publish` 只新建（去掉 `mode`、`expectedVersion`），更新拆成 `site_update`（`expectedVersion` 必填）；三个改动工具去掉自己的 `reason` 参数，要人批时原因照别的工具写在 `_approval` 里。缺省时 owner 自己发、改不再出卡，别人要发、要改出卡给 owner 批，权限页把范围内那一行调到 0 级即谁都能直接发；卡上列调用的参数，不再列每个文件与大小。新建作品的那一轮的人记为作品的主人（存在本机、带版本），主人更新与下线自己的作品在范围内：下线缺省不出卡，别人的作品在范围外、一律出卡。文件夹在范围内时，里面有要问的文件就整个不发，不另出卡。

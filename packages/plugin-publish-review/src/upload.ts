@@ -72,6 +72,8 @@ export function createUploadPage(webui: BoundWebui, entries: Entries, preferred:
     if (!batch || batch.owner !== ownerKey(owner)) throw new Error('上传已过期或不属于当前用户，请重新选择目录');
     return batch;
   };
+  /** 这一批的目的地（按登记 ID）：已不在时没有，只按共用规则判，发布时再核目的地 */
+  const siteOf = (batch: Batch) => entries().find(entry => entry.id === batch.destination)?.use;
   const destination = (id: string, identity: string) => {
     const found = entries().filter(entry => entry.id === id);
     const management = found.length === 1 ? found[0].use.management : undefined;
@@ -146,7 +148,7 @@ export function createUploadPage(webui: BoundWebui, entries: Entries, preferred:
         handler({ input, ctx }) {
           const batch = own(input.uploadId, ctx.caller);
           if (batch.busy) throw new Error('上传正在完成');
-          const problem = sitePathProblem(input.path);
+          const problem = sitePathProblem(input.path, siteOf(batch));
           if (problem) throw new Error(`${input.path}：${problem}`);
           const size = batch.sizes.get(input.path) ?? 0;
           if (size !== input.offset) throw new Error('分片位置不连续，请重新上传');
@@ -169,7 +171,7 @@ export function createUploadPage(webui: BoundWebui, entries: Entries, preferred:
         handler({ input, ctx }) {
           const batch = own(input.uploadId, ctx.caller);
           if (batch.busy) throw new Error('上传正在完成');
-          const problem = sitePathProblem(input.path);
+          const problem = sitePathProblem(input.path, siteOf(batch));
           if (problem) throw new Error(`${input.path}：${problem}`);
           if (batch.files.has(input.path)) throw new Error('文件已上传，请重新开始');
           if (batch.files.size >= LIMITS.files) throw new Error('文件数超过上限');

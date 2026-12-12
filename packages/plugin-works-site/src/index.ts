@@ -289,6 +289,8 @@ function pagesSite(cfg: ConfigOf<typeof configSchema>, net: Pick<Network, 'fetch
 
   return {
     urlOf,
+    // 根上的 _worker.js 是 Cloudflare Pages 留给服务端脚本的名字
+    pathProblem: path => (path === '_worker.js' ? '是 Cloudflare Pages 的特殊文件名' : undefined),
     async deploy(name, files, signal) {
       const url = await urlOf(name, signal);
       await upload(name, files, signal);
