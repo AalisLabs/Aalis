@@ -21,6 +21,7 @@ import {
   type ReachDirs,
   reachDirs,
   removeDirs,
+  sessionTmpIn,
   startReach,
 } from '../fixtures/reach-host.js';
 import { openRoom } from '../fixtures/rooms.js';
@@ -500,7 +501,7 @@ describe('给模型的环境说明', () => {
     expect((await contributed(started, 'current-dir', started.session)).anchor).toBe('turn-context');
   });
 
-  it('档位、受保护的路径、没有可用的沙箱（没起沙箱插件）、主目录与附加目录各一行，当前目录另一块；关闭档只有档位、没有当前目录', async () => {
+  it('档位、受保护的路径、没有可用的沙箱（没起沙箱插件）、主目录、附加目录与本会话临时区各一行，当前目录另一块；关闭档只有档位、没有当前目录', async () => {
     const started = await start();
     const { project, sm, session, call, tier } = started;
     const notes = dir(join(dirs.base, 'notes'));
@@ -514,6 +515,7 @@ describe('给模型的环境说明', () => {
         '没有可用的沙箱（没有插件提供沙箱：装上并启用提供沙箱的插件）：每条命令都要批准，批了在本机直接执行',
         `主目录：${project}`,
         `附加目录：${notes}`,
+        `临时区：${sessionTmpIn(dirs.data, session)}（一次性的文件放这里，会话删了随之删）`,
       ].join('\n'),
     );
     expect(await currentDir(started, session)).toBe(`当前目录：${sub}`);
@@ -550,6 +552,7 @@ describe('给模型的环境说明', () => {
         PROTECTED,
         '没有可用的沙箱（没有插件提供沙箱：装上并启用提供沙箱的插件）：每条命令都要批准，批了在本机直接执行',
         `主目录：${project}`,
+        `临时区：${sessionTmpIn(dirs.data, session)}（一次性的文件放这里，会话删了随之删）`,
       ].join('\n'),
     );
     expect(await currentDir(started, session)).toBe(`当前目录：${project}`);
