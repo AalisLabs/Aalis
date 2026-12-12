@@ -544,6 +544,7 @@ const SOURCE = {
   commandReply: '指令的回复',
   settledByUnqualified: '要的人自己批不了',
   settledByAbsent: '没人在场',
+  settledInSubtask: '子任务里不出审批卡',
   settledByTimeout: '等待超时',
   settledBySettingsChanged: '会话的档位或审批设置变了',
   settledByTurnEnded: '回合已结束',

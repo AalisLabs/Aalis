@@ -199,8 +199,6 @@ export const SessionSummarySchema = z.object({
   interrupted: z.boolean(),
   /** 只用于「我的」区：她最近一次开口晚于 owner 上次看过（session/markSeen）；房间恒为 false */
   unread: z.boolean(),
-  /** 本会话或各级子会话有推出、还没结的审批（与 background、tokens 一样按子树算） */
-  attention: z.boolean(),
   archived: z.boolean(),
   /**
    * 在跑的后台工作数：本会话在跑的后台任务，加各级子会话里有回合在跑或有后台任务在跑的会话数。本会话自己的回合不算，
@@ -542,13 +540,22 @@ const ApprovalStateSchema = z.enum(['pending', 'approved', 'denied', 'expired', 
 const SettledStateSchema = ApprovalStateSchema.exclude(['pending']);
 
 /**
- * 审批的结算，与 @aalis/api-approval 的 ApprovalSettlement 对应：结局、从哪里来（有人应答、没人在场、超时、会话的档位或审批设置
- * 变了而撤卡、回合结束、服务停止）、结算的时刻，有人应答的带上应答人（说话人的写法，客户端据 owner 判是不是 owner 批的）；
+ * 审批的结算，与 @aalis/api-approval 的 ApprovalSettlement 对应：结局、从哪里来（有人应答、没人在场、子任务里不出卡、超时、
+ * 会话的档位或审批设置变了而撤卡、回合结束、服务停止）、结算的时刻，有人应答的带上应答人（说话人的写法，客户端据 owner 判是不是 owner 批的）；
  * 按「这一轮都批」批准的（点的那一张，与之后因它免卡的调用，来源都是有人应答、应答人是点的人）带 forTurn
  */
 export const ApprovalSettlementSchema = z.object({
   state: SettledStateSchema,
-  source: z.enum(['answer', 'unqualified', 'absent', 'timeout', 'settings-changed', 'turn-ended', 'shutdown']),
+  source: z.enum([
+    'answer',
+    'unqualified',
+    'absent',
+    'subtask',
+    'timeout',
+    'settings-changed',
+    'turn-ended',
+    'shutdown',
+  ]),
   at: z.number(),
   by: SpeakerSchema.optional(),
   forTurn: z.literal(true).optional(),

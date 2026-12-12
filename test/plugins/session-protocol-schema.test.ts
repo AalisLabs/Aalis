@@ -55,7 +55,6 @@ const summary: SessionSummary = {
   error: false,
   interrupted: false,
   unread: false,
-  attention: true,
   archived: false,
   background: 1,
 };
@@ -69,7 +68,6 @@ const child: SessionSummary = {
   childCount: 0,
   kind: 'task',
   error: true,
-  attention: false,
   background: 0,
   tokens: { input: 1200, output: 80 },
   lastTurn: { outcome: 'error', endedAt: 3 },

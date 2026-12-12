@@ -112,7 +112,6 @@ interface SessionSummary {
   error: boolean;             // 最近一轮出错
   interrupted: boolean;       // 最近一轮被打断、现在没在跑：可以 turn/resume 接着做
   unread: boolean;            // 只用于「我的」区，房间恒为 false
-  attention: boolean;         // 本会话或各级子会话有推出、还没结的审批
   archived: boolean;
   background: number;         // 在跑的后台工作数，见下文
   tokens?: { input: number; output: number };  // 本会话与各级子会话的模型调用累计的 token
@@ -167,7 +166,6 @@ interface WorkspaceGroup {
 
 ### 按会话树算的字段
 
-- **`attention`**：本会话或各级子会话有推出、还没结的审批，子任务在等审批时父会话同样为真；不影响排序，房间的分组也不计它。
 - **`background`**：本会话在跑的后台任务数（见下文「后台任务」），加各级子会话里有回合在跑、或有后台任务在跑的会话数（一个子会话算一个）。本会话自己的回合不算，那是 `running`。界面的「后台 N」取它。
 - **`tokens`**：本会话与各级子会话的模型调用累计的输入与输出 token（api-session-manager 的 `SessionInfo.tokens` 按子树相加），对话、摘要、识图、转写的调用都在里面；都还没有记账时没有。
 - **`lastTurn`、`reason`**：最近结束的一轮的结局与结束时间（被拦下、没有结局的一轮记为 silent）；`error` 或 `interrupted` 为真时 `reason` 是那一轮的一句原因（agent 给的），没给原因的没有。子会话与根会话一样收口：出错为 error，其余为 completed，被停下的从 `lastTurn.outcome` 为 aborted、被打断的从它为 interrupted 看出。
@@ -175,7 +173,7 @@ interface WorkspaceGroup {
 
 ### 增量
 
-`sessions/watch` 之后，会话建档、改动、完成、删除，回合开始与结束，已读变化，审批推出与结算，后台任务的开始、结束与删除，以及 token 记账，都推一条 `sessions/changed`：变了的会话连同它的各级父会话给完整摘要（父会话的 `attention`、`background`、`tokens` 按子树算），删掉的给 id，另附最新的房间分组与工作区的各组。工作区登记与取消登记同样推一条，触及服务上线或下线时也推一条（见下文「工作区的目录」）。建、删子会话时父会话的子会话数变了，父会话也在 `upserts` 里。推送不去重，客户端按 id 用最新一条覆盖。连接关闭即停止推送。
+`sessions/watch` 之后，会话建档、改动、完成、删除，回合开始与结束，已读变化，后台任务的开始、结束与删除，以及 token 记账，都推一条 `sessions/changed`：变了的会话连同它的各级父会话给完整摘要（父会话的 `background`、`tokens` 按子树算），删掉的给 id，另附最新的房间分组与工作区的各组。工作区登记与取消登记同样推一条，触及服务上线或下线时也推一条（见下文「工作区的目录」）。建、删子会话时父会话的子会话数变了，父会话也在 `upserts` 里。推送不去重，客户端按 id 用最新一条覆盖。连接关闭即停止推送。
 
 ### 工作区
 
@@ -305,7 +303,7 @@ interface DiffHunk {
 ```ts
 interface ApprovalSettlement {
   state: 'approved' | 'denied' | 'expired' | 'cancelled';
-  source: 'answer' | 'unqualified' | 'absent' | 'timeout' | 'settings-changed' | 'turn-ended' | 'shutdown'; // unqualified：这一轮的那个人批不了却批准，按拒绝结算；settings-changed：会话的档位或审批设置变了，发起方撤卡
+  source: 'answer' | 'unqualified' | 'absent' | 'subtask' | 'timeout' | 'settings-changed' | 'turn-ended' | 'shutdown'; // unqualified：这一轮的那个人批不了却批准，按拒绝结算；subtask：子任务里不出卡；settings-changed：会话的档位或审批设置变了，发起方撤卡
   at: number;   // 结算的时刻
   by?: { platform: string; userId?: string; nickname?: string; owner: boolean }; // 应答人（source 为 answer 时有），同 user-message 的说话人：客户端据 owner 判是不是 owner 批的
 }
@@ -317,7 +315,7 @@ interface ApprovalSettlement {
 - **投递失败**：回复平台没收下时，适配器在存档里记一条投递失败（schema-message 的 `OutboundDeliveryFailed`，带这一轮的 `turnId`），历史据此给那一轮的回复标 `undelivered`。
 - **没过校验与工具调用之前**：没过定稿校验的几版（时间线里的 `rejected` 段）与工具调用之前说的话由存档的时间线推出，历史里同样标 `undelivered`。没回复就收尾的一轮，agent 把这一轮的时间线记在回合记录上，历史从它还原。
 - **不落库的**：中途断掉、没收完的那次模型调用说的话不落库，只在实时推送里。不是她发的外发消息（指令的回复、宿主提示、插件发的附件等）送达之后由 message-archive 记进存档、记下时才推出：送达之前与平台没收下的不出现，没装存档插件时也不出现。
-- **发起时就结算的审批**：发起时没人在场，或回合已经结束、发起方已经撤卡，审批没推给审批面，工具卡照样带 `approvalId` 与 `settlement`、状态是 denied，结算同样写进工具结果的元数据；不推 `approval/requested`，摘要的 `attention` 不因它为真。
+- **发起时就结算的审批**：发起时没人在场、所在会话是子会话，或回合已经结束、发起方已经撤卡，审批没推给审批面，工具卡照样带 `approvalId` 与 `settlement`、状态是 denied，结算同样写进工具结果的元数据；不推 `approval/requested`。
 
 ## 回合控制
 
@@ -399,7 +397,7 @@ interface BackgroundTask {
 
 - **在场**：`active` 为真表示页面可见且刚有键盘或指针活动，为假表示页面转到后台，即刻不在场。最近一次为真的上报在 10 分钟内即算在场，推给这条连接、还没结的审批也让它一直算在场，所以客户端在有活动时按需重报（例如节流到每分钟一次），页面转到后台、或最近一次活动满 10 分钟时报一次假。从没上报过的连接不算在场。
 - **推送**：审批推出时，`approval/requested` 推给在场、身份能批这一张的连接（WebUI 的连接只有 owner 的控制台身份），不要求这条连接订阅了那个会话；不在场的连接变为在场时补推还没结的。报过假之后再报真，推给过它、还没结的同一张会再推一次，客户端按 `approval.id` 收即不重复。结算时 `approval/settled` 推给拿到过这条请求的连接。订阅了会话的连接另从快照的 `approvals` 与工具卡的 `approvalId`、`settlement` 看到它。
-- **重连宽限**：等待中在场的连接全部断开或转为不在场时，审批不立即结算：30 秒内有连接恢复在场（重连后重报在场），卡片照常等着并推给它；满 30 秒没有恢复，按没人在场（`absent`）结算。宽限不延长 60 秒的总等待。发起时就没人在场的仍立即拒绝。根会话是聊天窗口的审批在有审批面接着聊天窗口时不按没人在场结算（见 [api-approval](./api-approval.md)）。
+- **重连宽限**：等待中在场的连接全部断开或转为不在场时，审批不立即结算：30 秒内有连接恢复在场（重连后重报在场），卡片照常等着并推给它；满 30 秒没有恢复，按没人在场（`absent`）结算。宽限不延长 60 秒的总等待。发起时就没人在场的仍立即拒绝。聊天窗口的会话里的审批在有审批面接着聊天窗口时不按没人在场结算（见 [api-approval](./api-approval.md)）。
 - **应答**：先答先得。已结算的一律回 `approval-settled`；还在等的，`approvalId` 要是本服务签发的（不认识回 `not-found`），应答人（这条连接的身份）要能批这一张（否则 `forbidden`；这一轮的那个人拒绝自己这张除外，算撤卡），`contentHash` 要与审批对象的一致（否则 `hash-mismatch`）。审批服务不在时回 `unsupported`。`note` 是说明，拒绝时回给模型。
 - **显示**：`facts` 是逐字的参数，可能带控制符、双向控制符与零宽字符。卡片显示之前一律经 api-approval 的 `sanitizeForCard` 清洗。
 

@@ -10,7 +10,7 @@
  *   人亲手发起的、写没写原因等）由发起方判，审批服务只管推送、在场、排队、等待、应答与结算；
  * - 审批面（WebUI、聊天窗口）：经绑定门面 `registerSurface(name, windows?)` 登记，随激活撤回，审计里的审批面取登记身份，
  *   不取调用方自报。WebUI 的每个客户端 `attend` 一次，在场上报与应答都经它，推给能批这一张的在场客户端；聊天窗口不判在场：
- *   根会话是聊天窗口的审批一推出就推给登记时给了 `windows` 的审批面，窗口里的应答经 `respond(who, answer)` 带上应答人；
+ *   聊天窗口的会话里的审批一推出就推给登记时给了 `windows` 的审批面，窗口里的应答经 `respond(who, answer)` 带上应答人；
  * - 展示方：`list()` 与 `approval:created`、`approval:settled` 事件。
  */
 
@@ -113,11 +113,6 @@ export interface Approval {
   /** 到期的时刻（毫秒时间戳），是这张审批自己的事实：审批服务推出时按它的等待时限填，到时没人应答即按过期结算 */
   expiresAt: number;
   state: ApprovalState;
-  /**
-   * 来源链：所在会话不是根会话时，从根会话往下到它的各级子会话（不含根会话，按层级先后）的 id 与标题（没有标题时是会话名，
-   * 子任务没取名的是默认名），审批面据它写是哪个子任务；所在会话就是根会话时没有。审批服务推出时按会话树填
-   */
-  chain?: { id: string; title: string | TextRef }[];
 }
 
 /**
@@ -126,7 +121,8 @@ export interface Approval {
  *   它（结算带 forTurn，应答人是点的人）；
  * - `unqualified`：这一轮的那个人回批准（含这一轮都批），可他不能批这一张：当场按拒绝结算，应答人是他；
  * - `absent`：没人在场：发起时没有覆盖它的在场接入，或等待中它们都没了（客户端断开、变为不在场，审批面的登记撤回），且宽限内
- *   没有恢复。根会话是聊天窗口的审批在有审批面接着聊天窗口时一直有覆盖，不会这样结算；
+ *   没有恢复。聊天窗口的会话里的审批在有审批面接着聊天窗口时一直有覆盖，不会这样结算；
+ * - `subtask`：所在会话是子会话（子任务）：子任务里不出卡，发起时当场按拒绝结算；
  * - `timeout`：等满时限；
  * - `settings-changed`：发起方撤卡（请求的 stale 断开），如这个会话的档位或审批设置变了；
  * - `turn-ended`：发起它的回合结束或中止，或发起方的中止信号断开（如工具撤回登记）；
@@ -136,6 +132,7 @@ export type ApprovalSource =
   | 'answer'
   | 'unqualified'
   | 'absent'
+  | 'subtask'
   | 'timeout'
   | 'settings-changed'
   | 'turn-ended'
@@ -222,7 +219,7 @@ export interface ApprovalSurface {
    */
   attend(who: ApprovalIdentity, sink: ApprovalSink): ApprovalAttendance;
   /**
-   * 聊天窗口里的应答，应答人是回复的人 who：只认还在等、根会话是聊天窗口的审批，登记时没给 windows 的审批面一律不认（回
+   * 聊天窗口里的应答，应答人是回复的人 who：只认还在等、在聊天窗口的会话里的审批，登记时没给 windows 的审批面一律不认（回
    * not-found）；要他能批这一张，这一轮的那个人拒绝自己这张除外，他不能批却回批准的当场按拒绝结算（来源 unqualified）
    */
   respond(who: ApprovalIdentity, answer: ApprovalAnswer): ApprovalResponse;
@@ -242,7 +239,8 @@ export interface SurfaceBinding {
 /** 提供者契约。审批面不直接在这里登记：经 {@link approvals} 的绑定门面登记，随激活撤回 */
 export interface ApprovalService {
   /**
-   * 发起一个审批并等它结算。signal 是发起方的中止信号（回合中止、工具撤回登记等），中止即按 cancelled 结算。
+   * 发起一个审批并等它结算。signal 是发起方的中止信号（回合中止、工具撤回登记等），中止即按 cancelled 结算。所在会话是子会话的
+   * 不出卡，当场按拒绝结算（来源 subtask）。
    * 同一会话同一回合里已有人对同一条登记（alias）点了「这一轮都批」时，这一张不出卡、按批准结算（在排着的也当场结算），条件是：
    * 它没有判定要问的项，点的人此刻能批它（canAnswer），它的 people 里此刻不能批的人都在点的那一张的 people 里。回合结束之后
    * 这一回合点的不再算
@@ -258,8 +256,8 @@ export interface ApprovalService {
 export interface BoundApprovals extends ApprovalService {
   /**
    * 登记审批面：同一激活同名再登记替换旧的；提供者换人自动重挂，随激活撤回。
-   * 给了 windows 的，这个审批面另接着聊天窗口：根会话是聊天窗口（会话管理记了聊天窗口的根会话，群与私聊一样）的审批（连同
-   * 它的子会话里的）一推出就推给 windows，不看那里有谁、能不能批，接上时补推还没结的；这样的审批因此一直有覆盖，不按没人在场结算。
+   * 给了 windows 的，这个审批面另接着聊天窗口：聊天窗口的会话（会话管理记了聊天窗口的根会话，群与私聊一样）里的审批一推出就推给
+   * windows，不看那里有谁、能不能批，接上时补推还没结的；这样的审批因此一直有覆盖，不按没人在场结算。
    * 提供者不在场时接入的客户端照样拿到句柄：在场上报不生效，应答回 `unavailable`（窗口里的应答也是）；提供者上线后客户端在下一次
    * 上报时接上，windows 随登记重挂即接上
    */

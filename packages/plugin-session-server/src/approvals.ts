@@ -4,9 +4,9 @@
 // 审批只有一种，发起方给出这一张谁能批（canAnswer）与卡上写的要什么人批；能不能出卡由发起方判，这里只管推送与之后的事。
 // 推给谁、算谁在场看接入：客户端（WebUI、终端）覆盖全部，身份能批这一张、在场的才推、才算；最近一次活动在 10 分钟内、或推给它的
 // 卡还没结的算在场，上报离开时推给它、还没结的卡对它算没收到，变为在场时补推。聊天窗口那一份（登记审批面时给了 windows 的）
-// 覆盖根会话是聊天窗口的审批（连同它的子会话），不看谁、不判在场：一推出就推，接上时补推，这些审批因此一直有覆盖。发起时没有
-// 覆盖它的在场接入直接拒绝。同一会话的审批排队，一次只推出一张卡，等待从推出那一刻算起；不设频率上限。子会话里的审批对象带
-// 来源链（根会话以下的各级子会话）。等满 60 秒、覆盖它的在场接入都离开且 30 秒内没有回来、发起方撤卡、回合结束或中止、服务停止时结算。
+// 覆盖聊天窗口的会话里的审批，不看谁、不判在场：一推出就推，接上时补推，这些审批因此一直有覆盖。子会话（子任务）里不出卡，
+// 发起时当场按拒绝结算；发起时没有覆盖它的在场接入直接拒绝。同一会话的审批排队，一次只推出一张卡，等待从推出那一刻算起；不设
+// 频率上限。等满 60 秒、覆盖它的在场接入都离开且 30 秒内没有回来、发起方撤卡、回合结束或中止、服务停止时结算。
 // 应答先答先得：已结算的一律回已结算；还在等的，id 由本服务签发、归这个接入覆盖（否则不认识），应答人（客户端的身份，聊天窗口里
 // 是回复的人）能批这一张（这一轮恰好一个人时他拒绝自己这张除外，算撤卡），内容哈希一致。
 // 「这一轮都批」按回合记下点的那一张，同一会话同一回合同一条登记之后的请求合条件的不出卡、按批准结算（排着的当场结算），回合结束即删。
@@ -78,8 +78,8 @@ interface Attendee {
 interface Pending {
   id: string;
   req: ApprovalRequest;
-  /** 所在会话的根会话：是不是聊天窗口，来源链 */
-  root?: SessionRoot;
+  /** 所在会话是聊天窗口还是子会话；都不是（WebUI 里建的根会话、不在会话表里的）时没有 */
+  kind?: SessionKind;
   signal?: AbortSignal;
   /** 发起的时刻，等待时长从这里算 */
   at: number;
@@ -107,11 +107,8 @@ type Answered = { who: ApprovalIdentity; surface: SurfaceRecord; note?: string; 
 /** 工具卡认审批用的几项：推出的审批对象，或发起时就结算、没有对象的请求 */
 type ApprovalRef = Pick<Approval, 'id' | 'sessionId' | 'turnId' | 'callId'>;
 
-/** 会话的根会话：是不是聊天窗口（记了聊天窗口的根会话）；会话在它以下时另带来源链（审批对象的 chain） */
-interface SessionRoot {
-  window: boolean;
-  chain?: Approval['chain'];
-}
+/** 审批所在的会话：聊天窗口（记了聊天窗口的根会话），或子会话 */
+type SessionKind = 'window' | 'subtask';
 
 interface ApprovalDeps {
   events: Events;
@@ -120,8 +117,8 @@ interface ApprovalDeps {
   auditFile: string;
   /** 这个会话里这一条登记（alias 或露出的名字）在工具定义上声明的展示种类：卡片上的事实按它取 */
   displaySpec(sessionId: string, tool: string): ToolDisplay | undefined;
-  /** 会话的根会话；会话或某一级父会话不在会话表里时为 undefined */
-  rootOf(sessionId: string): SessionRoot | undefined;
+  /** 会话是聊天窗口还是子会话；都不是、不在会话表里时为 undefined */
+  kindOf(sessionId: string): SessionKind | undefined;
   /** 一个审批推出或结算了（结算时带上怎样结算的，发起时就结算的也算）：会话列表与工具卡跟着变 */
   changed(approval: ApprovalRef, settlement?: ApprovalSettlement): void;
 }
@@ -158,6 +155,10 @@ function hashOf(req: ApprovalRequest): string {
 /** 各结算来源：被什么拦下、能不能再申请（拒绝另附说明，要的人自己批不了的另写要谁批）。不指名应答人 */
 const REASONS: Record<Exclude<ApprovalSource, 'answer' | 'unqualified'>, [reason: string, again: string]> = {
   absent: ['没人在场，没有人能批准', '有能批的人在场时可以再申请；不要换别的办法绕过，先说明需要批准什么'],
+  subtask: [
+    '子任务里不出审批卡，没有人能在这里批准',
+    '不能在子任务里申请；不要换别的办法绕过，把需要批准的事交回主会话，由主会话申请',
+  ],
   timeout: [`等了 ${APPROVAL_WAIT_MS / 1000} 秒没有人应答`, '可以再申请；不要换别的办法绕过'],
   'settings-changed': ['这个会话的档位或审批设置变了，这张卡已撤掉', '可以按新的设置再申请'],
   'turn-ended': ['发起它的回合已结束', '可以在新的一轮里再申请'],
@@ -233,8 +234,8 @@ export function createApprovals(deps: ApprovalDeps) {
     }
   }
 
-  /** 接入覆盖这张：客户端覆盖全部；聊天窗口那一份覆盖根会话是聊天窗口的 */
-  const covers = ({ who }: Attendee, { root }: Pending) => who !== undefined || root?.window === true;
+  /** 接入覆盖这张：客户端覆盖全部；聊天窗口那一份覆盖聊天窗口的会话里的 */
+  const covers = ({ who }: Attendee, { kind }: Pending) => who !== undefined || kind === 'window';
   /** 这一轮恰好一个人时是他：可以拒绝自己这张，算撤卡；几个人或没有人的一轮没有这样的人 */
   const initiates = (who: ApprovalIdentity, { req }: Pending) => {
     const one = onePerson(req.people);
@@ -433,7 +434,6 @@ export function createApprovals(deps: ApprovalDeps) {
       contentHash: pending.contentHash,
       expiresAt: now + APPROVAL_WAIT_MS,
       state: 'pending',
-      ...(pending.root?.chain && { chain: pending.root.chain }),
     };
     pending.approval = approval;
     pending.timer = setTimeout(() => settle(pending, 'expired', 'timeout'), APPROVAL_WAIT_MS);
@@ -450,11 +450,12 @@ export function createApprovals(deps: ApprovalDeps) {
     return undefined;
   }
 
-  /** 发起时就结算的：服务已停、发起方不要了、有「这一轮都批」罩着、没人在场 */
+  /** 发起时就结算的：服务已停、发起方不要了、在子会话里、有「这一轮都批」罩着、没人在场 */
   function arrival(pending: Pending): [SettledState, ApprovalSource, Answered?] | undefined {
     if (closed) return ['cancelled', 'shutdown'];
     const withdrawn = withdrawnBy(pending);
     if (withdrawn) return ['cancelled', withdrawn];
+    if (pending.kind === 'subtask') return ['denied', 'subtask'];
     const grant = grantFor(pending);
     if (grant) return ['approved', 'answer', { grant }];
     if (present(pending.at, pending).length === 0) return ['expired', 'absent'];
@@ -467,7 +468,7 @@ export function createApprovals(deps: ApprovalDeps) {
       const pending: Pending = {
         id: crypto.randomUUID(),
         req,
-        root: deps.rootOf(req.sessionId),
+        kind: deps.kindOf(req.sessionId),
         signal,
         at,
         facts: factsOf(deps.displaySpec(req.sessionId, req.alias), req.args),
@@ -484,7 +485,6 @@ export function createApprovals(deps: ApprovalDeps) {
         turnId,
         callId,
         people,
-        ...(pending.root?.chain && { chain: pending.root.chain }),
         tool,
         facts: pending.facts,
         contentHash: pending.contentHash,
@@ -619,8 +619,6 @@ export function createApprovals(deps: ApprovalDeps) {
 
   return {
     service,
-    /** 这个会话有推出、还没结的审批 */
-    pendingIn: (sessionId: string) => queues.get(sessionId)?.[0]?.approval !== undefined,
     /** 回合结束：这一回合点的「这一轮都批」不再算，它发起的、还没结的审批按 cancelled 结算 */
     turnEnded: (turnId: string) => {
       grants.delete(turnId);

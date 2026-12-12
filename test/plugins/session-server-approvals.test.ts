@@ -605,21 +605,18 @@ describe('重连宽限：在场的面全部消失之后再等 30 秒', () => {
 });
 
 describe('聊天窗口：根会话是聊天窗口的审批直接推给登记了聊天窗口推送的审批面，不判在场', () => {
-  it('群与私聊（连同子会话）里的审批一推出就推给它，不看有没有客户端在场、谁能批；WebUI 里建的会话与它的子会话不推给它，照旧按没人在场结算', async () => {
-    const { sm, mine, windows, request, flush } = await setup({ chat: true });
+  it('群与私聊里的审批一推出就推给它，不看有没有客户端在场、谁能批；WebUI 里建的会话不推给它，照旧按没人在场结算', async () => {
+    const { mine, windows, request, flush } = await setup({ chat: true });
     const nobody = () => false;
-    const roomChild = (await sm.createChildSession(ROOM)).id;
-    const webChild = (await sm.createChildSession(mine)).id;
     const waiting = [
       request(ROOM, { people: [MEMBER], approver: 1, canAnswer: nobody }),
       request(OWNER_DM, { people: [OWNER_QQ] }),
-      request(roomChild, { people: [MEMBER], canAnswer: nobody }),
     ];
-    const fromWebui = [request(mine), request(webChild)];
+    const fromWebui = request(mine);
     await flush();
-    expect(windows.got.map(a => a.sessionId)).toEqual([ROOM, OWNER_DM, roomChild]);
+    expect(windows.got.map(a => a.sessionId)).toEqual([ROOM, OWNER_DM]);
     for (const r of waiting) expect(r.outcome).toBeUndefined();
-    for (const r of fromWebui) expect(r.outcome).toMatchObject({ approved: false, source: 'absent' });
+    expect(fromWebui.outcome).toMatchObject({ approved: false, source: 'absent' });
   });
 
   it('客户端都离开也不进重连宽限：等满 60 秒按超时结算，结算推给它', async () => {
@@ -928,43 +925,33 @@ describe('排队', () => {
   });
 });
 
-describe('子会话里的审批：按会话树', () => {
-  it('推出的审批对象带来源链：根会话以下到所在会话的各级子会话的 id 与标题（没取名的是默认名，WebUI 收到渲染好的文字）；根会话的没有；审计的请求行带同一份', async () => {
-    const { sm, connect, request, flush, audit } = await setup();
+describe('子会话里不出卡', () => {
+  it('群的子会话、WebUI 会话的子会话与子会话的子会话里的请求：当场按拒绝结算，来源 subtask，不推给客户端也不推给聊天窗口；回给模型的话写明子任务里不出卡；审计成对', async () => {
+    const { sm, mine, windows, connect, request, flush, audit } = await setup({ chat: true });
     const c = await connect();
-    const named = await sm.createChildSession(ROOM, { name: '整理资料' });
-    const grand = await sm.createChildSession(named.id, { name: '细分' });
-    const unnamed = await sm.createChildSession(ROOM);
-    const people = [OWNER_QQ];
-    for (const sessionId of [ROOM, named.id, grand.id, unnamed.id]) request(sessionId, { people });
+    const roomChild = (await sm.createChildSession(ROOM, { name: '整理资料' })).id;
+    const grand = (await sm.createChildSession(roomChild)).id;
+    const webChild = (await sm.createChildSession(mine)).id;
+    const asked = [
+      request(roomChild, { people: [OWNER_QQ] }),
+      request(grand, { people: [OWNER_QQ] }),
+      request(webChild),
+    ];
     await flush();
-    const bySession = new Map(pushed(c).map(approval => [approval.sessionId, approval]));
-    expect(bySession.get(ROOM)).not.toHaveProperty('chain');
-    expect(bySession.get(named.id)?.chain).toEqual([{ id: named.id, title: '整理资料' }]);
-    expect(bySession.get(grand.id)?.chain).toEqual([
-      { id: named.id, title: '整理资料' },
-      { id: grand.id, title: '细分' },
+    for (const r of asked) {
+      expect(r.outcome).toMatchObject({ approved: false, source: 'subtask' });
+      expect(r.outcome?.approved === false && r.outcome.message).toBe(
+        '需要批准的操作没有执行。原因：子任务里不出审批卡，没有人能在这里批准。能否再申请：不能在子任务里申请；不要换别的办法绕过，把需要批准的事交回主会话，由主会话申请。',
+      );
+    }
+    expect(pushed(c)).toEqual([]);
+    expect(windows.got).toEqual([]);
+    const lines = await audit(6);
+    expect(lines.filter(line => line.type === 'decision').map(line => [line.state, line.source])).toEqual([
+      ['denied', 'subtask'],
+      ['denied', 'subtask'],
+      ['denied', 'subtask'],
     ]);
-    const [fallback] = bySession.get(unnamed.id)?.chain ?? [];
-    expect(fallback.id).toBe(unnamed.id);
-    expect(fallback.title).toMatch(/^子任务 \S/);
-
-    const lines = await audit(4);
-    const requested = (sessionId: string) =>
-      lines.find(line => line.type === 'request' && line.sessionId === sessionId);
-    expect(requested(named.id)?.chain).toEqual([{ id: named.id, title: '整理资料' }]);
-    expect(requested(ROOM)).not.toHaveProperty('chain');
-  });
-
-  it('队列按会话：根会话与它的子会话同时各请求一张，两张都推出，不互相排队', async () => {
-    const { sm, connect, request, flush } = await setup();
-    const c = await connect();
-    const child = (await sm.createChildSession(ROOM)).id;
-    const people = [OWNER_QQ];
-    request(ROOM, { people });
-    request(child, { people });
-    await flush();
-    expect(pushed(c).map(a => a.sessionId)).toEqual([ROOM, child]);
   });
 });
 
@@ -1374,78 +1361,6 @@ describe('会话协议上的审批', () => {
     expect(c.frames.find(f => f.id === 1)?.result).toMatchObject({ surface: 'webui' });
   });
 
-  it('会话摘要：有未结审批的会话 attention 为真，批掉后回落；「我的」区不因此靠前，房间的组不记数', async () => {
-    const { sm, mine, connect, request, flush } = await setup();
-    const c = await connect();
-    await vi.advanceTimersByTimeAsync(1);
-    const newer = (await sm.createSession({ name: '更新的' }, { createdFrom: 'webui' })).id;
-    await c.call('sessions/watch', {});
-    request(mine);
-    request(OWNER_DM, { people: [OWNER_QQ] });
-    await flush();
-    const page = await c.list();
-    // 有未结审批的照最后活动排：更新的在前
-    expect(page.sessions.map(s => s.id).slice(0, 2)).toEqual([newer, mine]);
-    expect(Object.fromEntries(page.sessions.map(s => [s.id, s.attention]))).toEqual({
-      [mine]: true,
-      [newer]: false,
-      [OWNER_DM]: true,
-      [ROOM]: false,
-    });
-    expect(page.groups).toEqual([
-      { platform: 'onebot', instance: 'onebot-a', label: 'onebot-a', rooms: 2, accounts: 1 },
-    ]);
-    const changed = c.notifications('sessions/changed').flatMap(n => n.upserts);
-    expect(changed.filter(s => s.id === mine).at(-1)?.attention).toBe(true);
-
-    for (const approval of pushed(c)) await approve(c, approval);
-    await flush();
-    expect((await c.summary(mine)).attention).toBe(false);
-    expect(
-      c
-        .notifications('sessions/changed')
-        .flatMap(n => n.upserts)
-        .filter(s => s.id === mine)
-        .at(-1)?.attention,
-    ).toBe(false);
-  });
-
-  it('子会话里有未结的审批：各级父会话的 attention 同样为真，不因此靠前；都批掉之后回落', async () => {
-    const { sm, mine, connect, request, flush } = await setup();
-    const c = await connect();
-    const mineChild = (await sm.createChildSession(mine, { name: '子任务' })).id;
-    const roomChild = (await sm.createChildSession(ROOM, { name: '房间的子任务' })).id;
-    await vi.advanceTimersByTimeAsync(1);
-    const newer = (await sm.createSession({ name: '更新的' }, { createdFrom: 'webui' })).id;
-    await c.call('sessions/watch', {});
-    request(mineChild);
-    request(roomChild, { people: [OWNER_QQ] });
-    await flush();
-    const page = await c.list();
-    expect(page.sessions.map(s => s.id).slice(0, 2)).toEqual([newer, mine]);
-    expect(Object.fromEntries(page.sessions.map(s => [s.id, s.attention]))).toEqual({
-      [mine]: true,
-      [newer]: false,
-      [OWNER_DM]: false,
-      [ROOM]: true,
-    });
-    /** 最近一次推送的 mine 的摘要的 attention */
-    const pushedAttention = () =>
-      c
-        .notifications('sessions/changed')
-        .flatMap(n => n.upserts)
-        .findLast(s => s.id === mine)?.attention;
-    expect(pushedAttention()).toBe(true);
-    const children = await c.list({ parentId: mine });
-    expect(children.sessions.map(s => [s.id, s.attention])).toEqual([[mineChild, true]]);
-
-    for (const approval of pushed(c)) await approve(c, approval);
-    await flush();
-    expect((await c.summary(mine)).attention).toBe(false);
-    expect((await c.summary(ROOM)).attention).toBe(false);
-    expect(pushedAttention()).toBe(false);
-  });
-
   it('同一工具再申请审批时，新卡清除上一张的结算', async () => {
     const { mine, connect, request, flush, openTurn } = await setup();
     const c = await connect();
@@ -1512,7 +1427,7 @@ describe('会话协议上的审批', () => {
   it.each([
     ['没人在场', 'expired', 'absent'],
     ['发起方已撤卡', 'cancelled', 'settings-changed'],
-  ] as const)('发起时就结算（%s）：工具卡同样是 denied 并带结算，结算写进工具结果的元数据；不推卡、摘要的 attention 不因它为真', async (_case, state, source) => {
+  ] as const)('发起时就结算（%s）：工具卡同样是 denied 并带结算，结算写进工具结果的元数据；不推卡', async (_case, state, source) => {
     const { host, mine, connect, request, flush, openTurn } = await setup();
     const c = await connect({ active: source !== 'absent' });
     const sub = await c.subscribe(mine);
@@ -1542,7 +1457,6 @@ describe('会话协议上的审批', () => {
     await turn.tool('end', 'call-1', { command: 'ls' }, denial);
     expect(card()).toMatchObject({ status: 'denied', approvalId, settlement });
     expect(pushed(c)).toEqual([]);
-    expect((await c.summary(mine)).attention).toBe(false);
     await turn.end();
   });
 

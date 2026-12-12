@@ -18,13 +18,13 @@
 
 ## 出不出卡由发起方判
 
-审批服务不判这一轮能不能出卡：发起了就排队、推出。第一方的发起方是 plugin-authority 的执行守卫，它按这一轮从哪里来、会话的审批设置、调用里写没写原因判过才发起，判据见 [plugin-authority](../plugins/plugin-authority.md)。请求带这一轮的人（`people`，见 [api-authority](./api-authority.md) 的 `originTurnOf`），记进审计；审批对象的 `origin.actor`（提请求的人，也是可以撤掉这张卡的人）由审批服务从它得出：恰好一个人时是他，几个人或没有人时平台与账号都是空串。
+审批服务不判这一轮能不能出卡：发起了就排队、推出，只有一种例外：所在会话是子会话（子任务）的，子任务里没有人在场批，不出卡，当场按拒绝结算（来源 `subtask`）。第一方的发起方是 plugin-authority 的执行守卫，它按这一轮从哪里来、会话的审批设置、调用里写没写原因判过才发起，判据见 [plugin-authority](../plugins/plugin-authority.md)。请求带这一轮的人（`people`，见 [api-authority](./api-authority.md) 的 `originTurnOf`），记进审计；审批对象的 `origin.actor`（提请求的人，也是可以撤掉这张卡的人）由审批服务从它得出：恰好一个人时是他，几个人或没有人时平台与账号都是空串。
 
 ## 流程
 
 1. **发起**：`request(req, signal)`。`signal` 是发起方的中止信号（回合中止、工具撤回登记等）；请求上的 `stale` 是发起方撤卡的信号（如这个会话的档位或审批设置变了）。
-2. **推给谁**：接入有两种。客户端覆盖全部审批，身份能批这一张（`canAnswer`；不能批的，推给它只会让审批空等）、在场的才推、才算：客户端上报活动，最近一次活动在时限内的算在场，推给它、还没结的审批也让它一直算在场。聊天窗口覆盖根会话是聊天窗口的审批（所在会话的根会话记了聊天窗口，IM 的群与私聊，连同它下面的子会话），推给登记时给了 `windows` 的审批面，不看那里有谁、能不能批，一直算在场。发起时没有覆盖它的在场接入，直接按拒绝结算，发起方立即拿到原因。
-3. **排队**：同一会话的审批串行，一次只推出一张卡，不同会话之间并行（子会话与它的父会话各排各的）；等待从卡推出那一刻算起，到期时刻是这张审批自己的事实，记在审批对象的 `expiresAt` 上。
+2. **推给谁**：接入有两种。客户端覆盖全部审批，身份能批这一张（`canAnswer`；不能批的，推给它只会让审批空等）、在场的才推、才算：客户端上报活动，最近一次活动在时限内的算在场，推给它、还没结的审批也让它一直算在场。聊天窗口覆盖聊天窗口的会话里的审批（所在会话是记了聊天窗口的根会话，IM 的群与私聊），推给登记时给了 `windows` 的审批面，不看那里有谁、能不能批，一直算在场。发起时没有覆盖它的在场接入，直接按拒绝结算，发起方立即拿到原因。
+3. **排队**：同一会话的审批串行，一次只推出一张卡，不同会话之间并行；等待从卡推出那一刻算起，到期时刻是这张审批自己的事实，记在审批对象的 `expiresAt` 上。
 4. **推送**：推出时推给覆盖它的在场接入：在场、能批的客户端，与聊天窗口。不在场的客户端变为在场时补推它能批的、还没结的；客户端上报离开时，推给它、还没结的对它算没收到，之后变为在场时同一张再推一次（按 id 收即不重复）。不能批的客户端收不到推送。给了 `windows` 的审批面接上（登记，或提供者换人之后重挂）时补推还没结的聊天窗口里的审批。
 5. **应答**：先答先得。已经结算的一律回 `approval-settled`，不论接入覆盖不覆盖它；还在等的，`approvalId` 要是本服务签发的、归这个接入覆盖（否则回 `not-found`），应答人（客户端的身份；聊天窗口里是 `respond` 带上的回复的人）要能批这一张（否则回 `forbidden`），`contentHash` 要一致。这一轮恰好一个人时，他（审批对象的 `origin.actor`）应答拒绝是撤掉自己这张，不要求他能批；他不能批却批准（含这一轮都批）的，`contentHash` 一致就当场按拒绝结算（来源 `unqualified`），回 `{ ok: true }`。应答要是审批对象 `options` 里有的一项（否则回 `forbidden`）。
 6. **这一轮都批**：请求带回合（`turnId`）、没有申请的项（`asks`）的卡多一项 `approve-turn`。有人点了它，这张批准；之后同一会话同一回合里同一条登记（`alias`）的请求不出卡、按批准结算（已经排着的当场结算），条件是三条都成立：它没有申请的项；点的人此刻能批它（`canAnswer`）；它的 `people` 里此刻不能批的人，都在点的那一张的 `people` 里。所以后来进到这一轮的人能批的照样免卡，不能批的照常出卡；子任务是别的会话、别的回合，不算在内。回合结束之后，这一回合点的不再算。
@@ -73,7 +73,6 @@ interface Approval {
   contentHash: string;        // 会话、回合、调用、工具与参数的哈希，应答时原样带回
   expiresAt: number;          // 到期的时刻（毫秒时间戳），审批服务推出时按它的等待时限填
   state: ApprovalState;
-  chain?: { id: string; title: string | TextRef }[]; // 来源链：所在会话在根会话以下时才有
 }
 
 type ApprovalState = 'pending' | 'approved' | 'denied' | 'expired' | 'cancelled';
@@ -94,11 +93,9 @@ type ApprovalOutcome =
 
 `canAnswer` 与 `stale` 只在进程内交给提供者，不进推给审批面的审批对象：审批面不判谁能批，卡上照 `approver` 写要什么人批；带 `asks` 的在原因之后写申请的项。
 
-`chain` 是来源链：审批所在会话不是根会话时（子任务的子会话、WebUI 里建的子会话），从根会话往下到它的各级子会话，按层级先后，不含根会话，每级是会话 id 与标题（没有标题时是会话名，子任务没取名的是默认名「子任务 <建档时间>」，是文字对象）。所在会话就是根会话时没有。审批服务推出时按会话树填，审批面据它写是哪个子任务；根会话不在里面，各面另有写它的地方（聊天窗口的卡就发在根会话所在的窗口里，WebUI 的页头，终端卡头的会话 id）。
+`state` 的结局：批准为 `approved`；拒绝（含这一轮的那个人撤掉自己这张、批不了却批准，子任务里不出卡）为 `denied`；没人应答（没人在场、等满时限）为 `expired`；发起方撤卡、回合结束或中止、服务停止为 `cancelled`。
 
-`state` 的结局：批准为 `approved`；拒绝（含这一轮的那个人撤掉自己这张、批不了却批准）为 `denied`；没人应答（没人在场、等满时限）为 `expired`；发起方撤卡、回合结束或中止、服务停止为 `cancelled`。
-
-`ApprovalSource` 是结算从哪里来：`answer`（有人应答；因「这一轮都批」免卡批准的也是它，`by` 是点的人，带 `forTurn`）、`unqualified`（这一轮的那个人不能批却批准，按拒绝结算，`by` 是他）、`absent`（发起时没有覆盖它的在场接入，或等待中它们都没了、宽限内没有回来；聊天窗口里的审批在给了 `windows` 的审批面登记着时不会这样结算）、`timeout`、`settings-changed`（发起方撤卡，如这个会话的档位或审批设置变了）、`turn-ended`、`shutdown`。
+`ApprovalSource` 是结算从哪里来：`answer`（有人应答；因「这一轮都批」免卡批准的也是它，`by` 是点的人，带 `forTurn`）、`unqualified`（这一轮的那个人不能批却批准，按拒绝结算，`by` 是他）、`absent`（发起时没有覆盖它的在场接入，或等待中它们都没了、宽限内没有回来；聊天窗口里的审批在给了 `windows` 的审批面登记着时不会这样结算）、`subtask`（所在会话是子会话，子任务里不出卡，发起时当场结算）、`timeout`、`settings-changed`（发起方撤卡，如这个会话的档位或审批设置变了）、`turn-ended`、`shutdown`。
 
 ### 事实
 
@@ -137,8 +134,8 @@ interface ApprovalAttendance {
 ```
 
 - `registerSurface(name, windows?)` 经绑定门面登记：同一激活同名再登记替换旧的，提供者换人自动重挂，随激活撤回。审计记的审批面是登记名加登记它的插件实例。
-- 给了 `windows` 的审批面接着聊天窗口：根会话是聊天窗口的审批一推出就经 `windows.requested` 推来，不看那里有谁、谁最近说过话、能不能批，接上时补推还没结的，结算经 `windows.settled` 推来。这些审批因此一直有覆盖，没人批时等满时限按超时结算。别的会话（WebUI 与终端里建的）发起的不推给它。卡发到哪个窗口、怎么认窗口里的回复由审批面定。
-- `respond(who, answer)`：聊天窗口里的应答，`who` 是回复的人，应答人就是他；只认还在等、根会话是聊天窗口的审批，登记时没给 `windows` 的审批面一律不认（回 `not-found`，已经结算的回 `approval-settled`）。其余同下面的 `respond(answer)`。
+- 给了 `windows` 的审批面接着聊天窗口：聊天窗口的会话里的审批一推出就经 `windows.requested` 推来，不看那里有谁、谁最近说过话、能不能批，接上时补推还没结的，结算经 `windows.settled` 推来。这些审批因此一直有覆盖，没人批时等满时限按超时结算。别的会话（WebUI 与终端里建的）发起的不推给它。卡发到哪个窗口、怎么认窗口里的回复由审批面定。
+- `respond(who, answer)`：聊天窗口里的应答，`who` 是回复的人，应答人就是他；只认还在等、在聊天窗口的会话里的审批，登记时没给 `windows` 的审批面一律不认（回 `not-found`，已经结算的回 `approval-settled`）。其余同下面的 `respond(answer)`。
 - `attend(who, sink)`：接入一个客户端，`who` 是它经认证得出的身份，应答人就是它；覆盖全部审批，只给 owner 的面（WebUI 的连接，含终端客户端的）：别的身份接入会收到各会话里它能批的审批、看到别的会话的工具与参数。审批推送与结算推送经 `sink` 到达。一张审批只推给能批它的客户端，只因这样的审批算在场；不能批的应答回 `forbidden`。
 - `presence(true)` 表示刚有活动（WebUI 另要页面可见），`presence(false)` 表示离开、即刻不在场，推给它、还没结的审批对它算没收到，变为在场时补推。推给它、还没结的审批让它一直算在场，不随最近一次活动满时限失效。从没上报过的客户端不算在场。撤掉（`leave()`）的接入收不到推给过它、还没结的审批的结算。
 - `respond(answer)` 回 `{ ok: true }` 或 `{ ok: false, refusal, message }`，`refusal` 取 `forbidden`（应答人不能批这一张，也不是这一轮的那个人；或这张没有所选的一项）、`not-found`（不是本服务签发的 id，或还在等的审批不归这个接入覆盖）、`approval-settled`（已经结算，不论接入覆盖不覆盖它）、`hash-mismatch`、`unavailable`（审批服务不在）。被拒时的 `message` 是给应答人看的原因，可以是文字对象（`string | TextRef`）。
@@ -232,7 +229,7 @@ const attendance = surface.attend({ platform: '<平台>', userId: '<账号>' }, 
 attendance.presence(true);   // 有输入时
 const reply = attendance.respond({ approvalId, decision: 'approve', contentHash });
 
-// 接着聊天窗口：根会话是聊天窗口的审批一推出就推来，窗口里的应答带上回复的人
+// 接着聊天窗口：聊天窗口的会话里的审批一推出就推来，窗口里的应答带上回复的人
 const chat = caps.approvals.use.registerSurface('<审批面名>', {
   requested: approval => postToWindow(approval),
   settled: (approvalId, { state }) => closeCard(approvalId, state),

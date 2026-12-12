@@ -559,6 +559,7 @@ export default defineLocale<Source>()({
   commandReply: 'Command reply',
   settledByUnqualified: 'The requester cannot approve it',
   settledByAbsent: 'Nobody present',
+  settledInSubtask: 'No approval cards inside subtasks',
   settledByTimeout: 'Timed out',
   settledBySettingsChanged: 'The session’s access tier or approval settings changed',
   settledByTurnEnded: 'Turn ended',

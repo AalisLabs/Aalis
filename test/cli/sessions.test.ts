@@ -38,7 +38,6 @@ const summary = (id: string, title: string, flags: Record<string, boolean> = {})
   error: false,
   interrupted: false,
   unread: false,
-  attention: false,
   archived: false,
   background: 0,
   ...flags,
@@ -53,7 +52,7 @@ async function setup() {
       sessions: [
         summary('new1', '<刚建的>'),
         summary('s2', '<早先的>', { running: true, unread: true }),
-        summary('s3', '<出过错的>', { error: true, attention: true }),
+        summary('s3', '<出过错的>', { error: true }),
         summary('s4', '<断了的>', { interrupted: true }),
       ],
       groups: [],

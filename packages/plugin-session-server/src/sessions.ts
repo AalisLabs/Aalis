@@ -56,8 +56,6 @@ interface SessionDeps {
   seen: SeenStore;
   /** 这个会话有没有回合在跑 */
   isRunning(sessionId: string): boolean;
-  /** 这个会话有没有推出、还没结的审批 */
-  hasApproval(sessionId: string): boolean;
   /** 各会话在跑的后台任务数：要遍历登记表，一批摘要取一次 */
   runningTasks(): ReadonlyMap<string, number>;
   /** 摘要因会话表之外的原因变了（已读），推给 watch 的连接 */
@@ -210,7 +208,6 @@ export function createSessions(deps: SessionDeps) {
       error: info.status === 'error',
       interrupted,
       unread: !room && info.lastReplyAt !== undefined && (seenAt === undefined || info.lastReplyAt > seenAt),
-      attention: [info, ...below].some(each => deps.hasApproval(each.id)),
       archived: info.status === 'archived',
       background:
         (tasks.get(info.id) ?? 0) + below.filter(child => deps.isRunning(child.id) || tasks.has(child.id)).length,
@@ -670,5 +667,5 @@ export function createSessions(deps: SessionDeps) {
     },
   };
 
-  return { handlers, summarize, groups, workspaces, requireSession, sectionOf, ancestorsOf, descendantsOf, labelOf };
+  return { handlers, summarize, groups, workspaces, requireSession, sectionOf, ancestorsOf, descendantsOf };
 }

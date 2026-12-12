@@ -61,7 +61,6 @@ export default defineLocale<Source>()({
   factAsks: 'Requested access',
   approverOwner: 'only the owner',
   approverLevel: 'level {level, number} or above',
-  factSubtask: 'Subtask',
   factCommand: 'Command',
   factCwd: 'Directory',
   factFile: 'File',

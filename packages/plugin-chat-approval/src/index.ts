@@ -1,7 +1,7 @@
 // ════════════════════════════════════════════════════════════
-// 聊天审批：IM 里的审批面（登记名 chat），接着聊天窗口，群与私聊同一条规则：这个窗口发起的审批（连同它的子会话里的）一推出
-// 就发在这个窗口里，不看那里有谁、谁最近说过话，不论要什么人批；同一张只发一条，不转发到别的窗口。
-// 卡上写工具、要什么人批、原因，子会话里的另写一行是哪个子任务（审批对象的来源链），再列事实。
+// 聊天审批：IM 里的审批面（登记名 chat），接着聊天窗口，群与私聊同一条规则：这个窗口的会话里发起的审批一推出就发在这个窗口里，
+// 不看那里有谁、谁最近说过话，不论要什么人批；同一张只发一条，不转发到别的窗口。
+// 卡上写工具、要什么人批、原因，再列事实。
 // 在这个窗口里亲手引用那条审批消息回复「同意」「这一轮都同意」（卡上有这一项时）或「拒绝 原因」即结，应答带上回复的人，由审批服务核他能不能批；这一轮的那个人
 // 回复「拒绝」撤掉自己这张；回复不交给 agent。发消息与认引用都按聊天窗口（平台、机器人账号、窗口），不按会话 id：那里的会话
 // 删掉之后，经会话管理按地址找或建的会话接着用。只经契约组合，不认平台：窗口取会话表记下的聊天窗口，引用取投递结果里的平台消息 id。
@@ -17,7 +17,7 @@ import {
 } from '@aalis/api-approval';
 import { gateway, INBOUND_PHASE } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
-import { type RoomAddress, roomAddressOf, roomKey, rootSessionOf, sessionManager } from '@aalis/api-session-manager';
+import { type RoomAddress, roomAddressOf, roomKey, sessionManager } from '@aalis/api-session-manager';
 import { type BoundOf, definePlugin, lifecycle, logger, optional } from '@aalis/core';
 import { type TextRef, textLines, toSource } from '@aalis/schema-i18n';
 import {
@@ -92,10 +92,10 @@ function fact(value: string): string | TextRef {
 }
 
 /**
- * 会话名放进卡上的一行：换行与制表符换成空格，再与事实一样清洗并截断（群名、子任务名由别人或模型起，不能另起一行冒充来源或
- * 事实，也不能把消息撑长）
+ * 放进卡上一行的文字（原因、申请的项）：换行与制表符换成空格，再与事实一样清洗并截断（由模型写，不能另起一行冒充别的项，也不能
+ * 把消息撑长）
  */
-const oneLine = (name: string) => fact(name.replace(/[\n\t]/g, ' '));
+const oneLine = (text: string) => fact(text.replace(/[\n\t]/g, ' '));
 
 /** 「要什么人批」一行：几级以上或只有 owner */
 function whoCanApprove(approver: Approval['approver']): TextRef {
@@ -103,17 +103,16 @@ function whoCanApprove(approver: Approval['approver']): TextRef {
 }
 
 /**
- * 审批消息：工具，要什么人批，原因，申请的项，子任务，命令、目录、文件、改动、参数各起一行（多行的按原文换行，参数一项一行），末行是
- * 怎么回复（卡上有「这一轮都批」的另写它的回法；几个人的一轮没有能撤掉它的人（origin.actor 的账号为空），不写撤回）。子任务一行只
- * 在子会话里的审批有，写来源链的各级标题（默认名是文字对象，原样作参数）。原因由模型写，与会话名一样压成一行再清洗截断。末行写还剩
- * 几分钟（按审批的到期时刻算，不足一分钟按一分钟，墙钟已过到期时刻、等待的计时器还没到时也写一分钟）
+ * 审批消息：工具，要什么人批，原因，申请的项，命令、目录、文件、改动、参数各起一行（多行的按原文换行，参数一项一行），末行是
+ * 怎么回复（卡上有「这一轮都批」的另写它的回法；几个人的一轮没有能撤掉它的人（origin.actor 的账号为空），不写撤回）。原因与申请
+ * 的项由模型写，压成一行再清洗截断。末行写还剩几分钟（按审批的到期时刻算，不足一分钟按一分钟，墙钟已过到期时刻、等待的计时器还没
+ * 到时也写一分钟）
  */
 function requestText(
-  { tool, origin, approver, reason, asks, facts, options, expiresAt, chain }: Approval,
+  { tool, origin, approver, reason, asks, facts, options, expiresAt }: Approval,
   now: number,
 ): TextRef {
   const { command, cwd, diff, params } = facts;
-  const titles = (chain ?? []).map(({ title }) => (typeof title === 'string' ? oneLine(title) : title));
   const { userId } = origin.actor;
   const minutes = Math.max(1, Math.ceil((expiresAt - now) / 60_000));
   const turn = options.includes('approve-turn') ? 'yes' : 'no';
@@ -122,9 +121,6 @@ function requestText(
     whoCanApprove(approver),
     t('reason', { value: oneLine(reason) }),
     ...(asks ? [t('asks', { value: oneLine(asks.join('；')) })] : []),
-    ...(titles.length === 0
-      ? []
-      : [t('subtask', { chain: titles.reduce((head, tail) => t('chainStep', { head, tail })) })]),
     ...(command === undefined ? [] : [t('factCommand', { value: fact(command) })]),
     ...(cwd === undefined ? [] : [t('factCwd', { value: fact(cwd) })]),
     ...(diff ? [t('factFile', { value: fact(diff.path) }), t('factPatch', { value: fact(diff.patch) })] : []),
@@ -144,7 +140,7 @@ export default definePlugin({
 /** 推到聊天窗口、还没结的一张审批 */
 interface Shown {
   approval: Approval;
-  /** 发起它的根会话记下的聊天窗口：审批消息与之后的话都发到这里 */
+  /** 发起它的会话记下的聊天窗口：审批消息与之后的话都发到这里 */
   address: RoomAddress;
   /** 平台确认收下了审批消息 */
   delivered?: true;
@@ -178,11 +174,9 @@ function runChatApproval({ approvals, gateway, hooks, lifecycle, logger, session
     return address?.platform === from ? address : undefined;
   }
 
-  /** 审批所在会话的根会话记下的聊天窗口；会话管理不在、会话不在表里时没有 */
+  /** 审批所在会话记下的聊天窗口；会话管理不在、会话不在表里时没有 */
   function addressOf({ sessionId }: Approval): RoomAddress | undefined {
-    if (!sessionManager.present) return undefined;
-    const sm = sessionManager.use;
-    return roomAddressOf(rootSessionOf(sm.getSession(sessionId), id => sm.getSession(id)));
+    return sessionManager.present ? roomAddressOf(sessionManager.use.getSession(sessionId)) : undefined;
   }
 
   /** 发一句到这个聊天窗口，本插件开始关之后不发、不再等回执（关闭时那一句直接用 post）；关于一张审批的话带上它的 id */
@@ -223,7 +217,7 @@ function runChatApproval({ approvals, gateway, hooks, lifecycle, logger, session
   }
 
   /**
-   * 推一张审批：发到它的聊天窗口（发起它的根会话所在的窗口）。没送达、结果未知的不重发：那里的人可能看不到它，在 WebUI 或终端
+   * 推一张审批：发到它的聊天窗口（发起它的会话所在的窗口）。没送达、结果未知的不重发：那里的人可能看不到它，在 WebUI 或终端
    * 处理，否则等满时限过期。送达且平台给了消息 id 才认得出引用它的回复；不给时补一句这里无法应答。送达之前已经结了的只记下消息
    * id（引用它的回复回「已经处理过」）
    */
@@ -237,7 +231,7 @@ function runChatApproval({ approvals, gateway, hooks, lifecycle, logger, session
       await send(address, t('answerElsewhere'), approval.id);
   }
 
-  // 根会话是聊天窗口的审批一推出就推到这里
+  // 聊天窗口的会话里的审批一推出就推到这里
   const surface = approvals.use.registerSurface('chat', {
     requested: approval => {
       const address = addressOf(approval);

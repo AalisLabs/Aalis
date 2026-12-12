@@ -62,7 +62,6 @@ export function summary(id: string, fields: Partial<SessionSummary> = {}): Sessi
     error: false,
     interrupted: false,
     unread: false,
-    attention: false,
     archived: false,
     background: 0,
     ...fields,

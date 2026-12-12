@@ -8,8 +8,6 @@ export default defineLocale<Source>()({
   approverLevel: 'Who can approve: level {level, number} or above',
   reason: 'Reason: {value}',
   asks: 'Requested access: {value}',
-  subtask: 'Subtask: {chain}',
-  chainStep: '{head} › {tail}',
   factCommand: 'Command: {value}',
   factCwd: 'Directory: {value}',
   factFile: 'File: {value}',

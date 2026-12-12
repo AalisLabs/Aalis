@@ -48,7 +48,6 @@ function snapshot(sessionId: string, epoch: string, seq: number): Snapshot {
       error: false,
       interrupted: false,
       unread: false,
-      attention: false,
       archived: false,
       background: 0,
     },

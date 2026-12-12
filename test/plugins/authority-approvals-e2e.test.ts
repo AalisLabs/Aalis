@@ -62,6 +62,7 @@ const ARGS = { command: 'rm -rf build', _approval: { reason: REASON } };
 const NOT_HAND = '这一轮不是人亲手发起的，出不了审批卡';
 const BOUNDARY_DENY = '这个会话要人批时直接拒绝';
 const NO_REASON = '调用里要写原因才能出审批卡';
+const SUBTASK = '子任务里不出审批卡';
 
 const apps: App[] = [];
 const homes: string[] = [];
@@ -266,7 +267,6 @@ describe('要确认的出卡：人亲手发起的一轮，不论是谁、在哪�
     ['owner 从 WebUI 往群里插话发起', hand(ROOM, OWNER), OWNER],
     ['群成员在群里发起', hand(ROOM, MEMBER_QQ), MEMBER_QQ],
     ['对端不是 owner 的私聊里对方发起的', hand(MEMBER_DM, MEMBER_QQ), MEMBER_QQ],
-    ['群成员那一轮派的子任务的会话', subtask(`${ROOM}::abcd1234`, handTurn(MEMBER_QQ)), MEMBER_QQ],
     ['owner 会话里后台任务结束后的续做', resumed(MINE, handTurn(OWNER)), OWNER],
     ['owner 在群里转到后台的调用，结束后的续做', resumed(ROOM, handTurn(OWNER_QQ)), OWNER_QQ],
   ];
@@ -311,21 +311,18 @@ describe('要确认的出卡：人亲手发起的一轮，不论是谁、在哪�
     expect(out).not.toContain('owner');
   });
 
-  it('owner 派的子任务：推给 WebUI，挂在子会话上，带来源链；批准即执行，拒绝附说明时模型拿到说明', async () => {
+  it('owner 与群成员派的子任务：不出卡，当场拒，模型收到子任务里不出卡、交回主会话；不推给任何面，不执行', async () => {
     const s = await setup();
-    const child = (await s.host.sessionManager.use.createChildSession(MINE, { name: '整理资料' })).id;
-    const ctx = subtask(child, handTurn(OWNER));
-    const first = s.call(ctx);
-    const approval = await s.card();
-    expect(approval).toMatchObject({ sessionId: child, chain: [{ id: child, title: '整理资料' }] });
-    expect(approval.origin).toEqual({ actor: OWNER });
-    await s.answer(approval, 'approve');
-    expect((await first.result).content).toBe('ran');
-
-    const second = s.call(ctx);
-    await s.answer(await s.card(2), 'deny', '先别删');
-    expect((await second.result).content).toContain('被拒绝了，说明：「先别删」');
-    expect(s.runs()).toBe(1);
+    const sm = s.host.sessionManager.use;
+    const mineChild = (await sm.createChildSession(MINE, { name: '整理资料' })).id;
+    const roomChild = (await sm.createChildSession(ROOM, { name: '查资料' })).id;
+    for (const ctx of [subtask(mineChild, handTurn(OWNER)), subtask(roomChild, handTurn(MEMBER_QQ))]) {
+      const out = (await s.call(ctx).result).content;
+      expect(out).toContain(SUBTASK);
+      expect(out).toContain('交回主会话');
+    }
+    expect(s.pushed(), '不得推给任何审批面').toEqual([]);
+    expect(s.runs()).toBe(0);
   });
 
   it('几个人同在的一轮也出卡：够这次门槛的人能批，提请求的人账号为空；owner 批了就执行', async () => {
@@ -564,6 +561,13 @@ describe('免确认：够门槛的直接做，不够门槛的直接拒、不出�
   it('开了免确认：要确认的工具直接执行，不写原因也行', async () => {
     const s = await setup({ boundary: { tier: 'workspace', onBoundary: 'ask', noConfirm: true } });
     expect((await s.call(hand(ROOM, MEMBER_QQ), undefined, { command: 'ls' }).result).content).toBe('ran');
+    expect(s.pushed()).toEqual([]);
+  });
+
+  it('子任务里开了免确认：要确认的工具照样直接执行，不出卡', async () => {
+    const s = await setup({ boundary: { tier: 'workspace', onBoundary: 'ask', noConfirm: true } });
+    const child = (await s.host.sessionManager.use.createChildSession(MINE, { name: '整理资料' })).id;
+    expect((await s.call(subtask(child, handTurn(OWNER)), undefined, { command: 'ls' }).result).content).toBe('ran');
     expect(s.pushed()).toEqual([]);
   });
 

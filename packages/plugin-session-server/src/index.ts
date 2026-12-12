@@ -14,7 +14,7 @@ import { compression, memory } from '@aalis/api-memory';
 import { persona } from '@aalis/api-persona';
 import { platform } from '@aalis/api-platform';
 import { reach } from '@aalis/api-reach';
-import { roomAddressOf, rootSessionOf, type SessionInfo, sessionManager } from '@aalis/api-session-manager';
+import { roomAddressOf, type SessionInfo, sessionManager } from '@aalis/api-session-manager';
 import { type Features, sessionProtocol } from '@aalis/api-session-protocol';
 import { sessionSettings } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
@@ -156,7 +156,6 @@ async function run(caps: Caps): Promise<void> {
     sm,
     seen,
     isRunning: id => timeline.isRunning(id),
-    hasApproval: id => approval.pendingIn(id),
     runningTasks: () => background.runningBySession(),
     changed: id => push([id], []),
     workspacesChanged: () => {
@@ -196,21 +195,13 @@ async function run(caps: Caps): Promise<void> {
     logger: logger.use,
     auditFile: await store.resolveLocalPath('data:/audit/approvals.jsonl', 'write'),
     displaySpec,
-    // 记了聊天窗口的根会话（IM 的群与私聊）是聊天窗口。来源链是根会话以下的各级父会话与它自己。找得到根会话时父会话链完整、
-    // 不成环，ancestorsOf 的第一级就是它
-    rootOf: sessionId => {
+    // 有父会话的是子会话；记了聊天窗口的根会话（IM 的群与私聊）是聊天窗口
+    kindOf: sessionId => {
       const info = sm.getSession(sessionId);
-      const root = rootSessionOf(info, id => sm.getSession(id));
-      if (!info || !root) return undefined;
-      return {
-        window: roomAddressOf(root) !== undefined,
-        ...(root !== info && { chain: [...sessions.ancestorsOf(info).slice(1), info].map(sessions.labelOf) }),
-      };
+      if (info?.parentId) return 'subtask';
+      return roomAddressOf(info) ? 'window' : undefined;
     },
-    changed: (card, settlement) => {
-      timeline.approval(card, settlement);
-      push([card.sessionId], []);
-    },
+    changed: (card, settlement) => timeline.approval(card, settlement),
   });
   const control = createTurnControl({
     events: events.use,

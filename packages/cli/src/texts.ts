@@ -63,7 +63,6 @@ const SOURCE = {
   factAsks: '申请的项',
   approverOwner: '只有 owner',
   approverLevel: '{level, number} 级以上',
-  factSubtask: '子任务',
   factCommand: '命令',
   factCwd: '目录',
   factFile: '文件',

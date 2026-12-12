@@ -1,4 +1,4 @@
-// 本插件自己的原文字典：显示名，发在聊天窗口的审批消息（子会话里的另有子任务一行）、提示与过期行
+// 本插件自己的原文字典：显示名，发在聊天窗口的审批消息、提示与过期行
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -9,8 +9,6 @@ const SOURCE = {
   approverLevel: '要什么人批：{level, number} 级以上',
   reason: '原因：{value}',
   asks: '申请的项：{value}',
-  subtask: '子任务：{chain}',
-  chainStep: '{head} › {tail}',
   factCommand: '命令：{value}',
   factCwd: '目录：{value}',
   factFile: '文件：{value}',

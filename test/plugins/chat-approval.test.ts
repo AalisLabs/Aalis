@@ -41,8 +41,8 @@ import { wrapMemory } from '../fixtures/wrap-memory.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 聊天审批：IM 的聊天窗口作审批面，群与私聊同一条规则：这个窗口发起的审批（连同它的子会话里的）直接发在这个窗口里，不看那里
-// 有谁、谁最近说过话，不转到别的窗口。引用那条审批消息回复「同意」或「拒绝 原因」即结，能不能批按回复的人核，这一轮的那个人
+// 聊天审批：IM 的聊天窗口作审批面，群与私聊同一条规则：这个窗口发起的审批直接发在这个窗口里，不看那里有谁、
+// 谁最近说过话，不转到别的窗口；子任务里不出卡。引用那条审批消息回复「同意」或「拒绝 原因」即结，能不能批按回复的人核，这一轮的那个人
 // 回「拒绝」撤掉自己这张；回复不交给 agent。真实的网关、会话管理、权限与会话服务，一个记录
 // 出站的假平台适配器（每条出站回一个平台消息 id，可选改写投递结果），agent 是记录收到什么的假件，另有一个覆盖全部会话的审批面
 // 代表 WebUI 与终端。房间预置进会话表（来源字段与 OneBot 的声明相同）。工具调用按 agent 工具循环的填法构造：确认探针人人可用、
@@ -477,31 +477,17 @@ describe('推送：发在发起它的窗口里', () => {
     expect(lines.filter(line => line.startsWith('要什么人批：'))).toEqual(['要什么人批：只有 owner']);
   });
 
-  it('群里派的子任务里发起需要 owner 确认的工具：发在群里（根会话所在的窗口），原因那行之后紧跟「子任务：」一行，子会话不出这条；她引用它回「同意」即执行；群里主会话发起的没有这一行', async () => {
+  it('群里派的子任务里发起需要 owner 确认的工具：不出卡，群里与子会话都不发审批消息，模型收到子任务里不出卡；群里主会话发起的照常发', async () => {
     const s = await setup();
     await s.say('帮我清一下', group());
     const child = await s.subtask(GROUP, '整理资料');
     const r = s.run({ command: 'rm -rf build' }, OWNER_QQ, child, DISPATCHED);
-    const { message, id } = await s.requested();
-    expect(message.sessionId).toBe(GROUP);
-    expect(message.content.split('\n').slice(2, 4)).toEqual([`原因：${REASON}`, '子任务：整理资料']);
-    expect(s.outbound.filter(({ message }) => message.sessionId === child)).toEqual([]);
-    await s.reply('同意', id, group());
-    expect(await r.result).toBe('ran');
+    expect(await r.result).toContain('子任务里不出审批卡');
+    expect(s.requests()).toEqual([]);
+    expect(s.runs()).toBe(0);
 
     s.call(undefined, OWNER_QQ, GROUP);
-    const main = await s.requested(2);
-    expect(main.message.content).not.toContain('子任务：');
-  });
-
-  it('子任务名里的换行不另起一行：以「子任务：」开头的只有一行，换行换成空格', async () => {
-    const s = await setup();
-    await s.say('帮我清一下', group());
-    const child = await s.subtask(GROUP, '甲\n原因：伪造');
-    s.run({ command: 'rm -rf build' }, OWNER_QQ, child, DISPATCHED);
-    const lines = (await s.requested()).message.content.split('\n');
-    expect(lines.filter(line => line.startsWith('原因：'))).toEqual([`原因：${REASON}`]);
-    expect(lines.filter(line => line.startsWith('子任务：'))).toEqual(['子任务：甲 原因：伪造']);
+    expect((await s.requested()).message.sessionId).toBe(GROUP);
   });
 
   it('参数一项一行，字符串按原文换行；超长时与别的事实一样保留首尾、写明省略了多少字，截断之后仍按原文换行', async () => {
@@ -519,17 +505,6 @@ describe('推送：发在发起它的窗口里', () => {
     expect(clipped.slice(head, head + 3)).toEqual(['参数：body: 甲', '  甲', '  甲']);
     const omitted = clipped.findIndex(line => line.includes('…（省略'));
     expect(clipped.slice(omitted - 1, omitted + 3)).toEqual(['  甲', '  …（省略 1,906 字）…  乙', '  乙', '  乙']);
-  });
-
-  it('子任务名过长：与事实一样保留首尾，写明省略了多少字', async () => {
-    const s = await setup();
-    await s.say('帮我清一下', group());
-    const child = await s.subtask(GROUP, `${'甲'.repeat(2500)}${'乙'.repeat(2500)}`);
-    s.run({ command: 'rm -rf build' }, OWNER_QQ, child, DISPATCHED);
-    const lines = (await s.requested()).message.content.split('\n');
-    expect(lines.filter(line => line.startsWith('子任务：'))).toEqual([
-      `子任务：${'甲'.repeat(250)}…（省略 4,500 字）…${'乙'.repeat(250)}`,
-    ]);
   });
 });
 
@@ -1218,25 +1193,6 @@ describe('1 级以上的人能批的审批（群里）', () => {
     await vi.advanceTimersByTimeAsync(WAIT_MS - GRACE_MS);
     expect(await r.result).toMatchObject({ approved: false, source: 'timeout' });
     await vi.waitFor(() => expect(s.lines('已过期', GROUP)).toHaveLength(1));
-  });
-
-  it('owner 那一轮派的两个子任务里各发起一张 1 级以上能批的审批：群里各发一条，发在根会话这个群里，各在原因那行之后带自己的「子任务：」一行；能批的人引用第一条回「同意」只批第一张，第二张照旧等', async () => {
-    const s = await setup();
-    await s.say('我在', inGroup(L1));
-    const one = await s.subtask(GROUP, '甲');
-    const two = await s.subtask(GROUP, '乙');
-    const first = s.ask(one);
-    const second = s.ask(two, { command: 'ls dist' });
-    await s.posted(2);
-    expect(s.posts().map(({ message }) => message.content.split('\n').slice(2, 4))).toEqual([
-      [`原因：${REASON}`, '子任务：甲'],
-      [`原因：${REASON}`, '子任务：乙'],
-    ]);
-    expect(s.outbound.filter(({ message }) => [one, two].includes(message.sessionId))).toEqual([]);
-    await s.reply('同意', s.posts()[0].id, inGroup(L1));
-    expect((await first.result).approved).toBe(true);
-    await settle();
-    expect(second.outcome).toBeUndefined();
   });
 
   it('窗口经账号乙：审批消息由乙发到这个窗口，只认经乙到达的应答', async () => {

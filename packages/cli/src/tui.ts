@@ -764,8 +764,8 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
   }
 
   /**
-   * 审批卡：标题行、要什么人批、原因、事实、应答项，上下边框。子会话里的审批在事实之前多一行「子任务」，写根会话以下的各级标题。卡片最多高到
-   * 正文只剩 3 行：事实放不下时保留首尾几行，写明省略了多少行。事实显示前经 clipForCard 清洗，太长的保留首尾、写明省略了多少字
+   * 审批卡：标题行、要什么人批、原因、事实、应答项，上下边框。卡片最多高到正文只剩 3 行：事实放不下时保留首尾几行，写明省略了
+   * 多少行。事实显示前经 clipForCard 清洗，太长的保留首尾、写明省略了多少字
    */
   private renderCard(width: number, height: number): string[] {
     const card = this.cards[0];
@@ -788,11 +788,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
       [text.labels.approver, text.approver],
       [text.labels.reason, card.reason],
       ...(card.asks ? [[text.labels.asks, card.asks.join('；')] satisfies [string, string]] : []),
-      ...cardFacts(
-        card.facts,
-        card.chain?.map(level => level.title),
-        text.labels,
-      ),
+      ...cardFacts(card.facts, text.labels),
     ];
     const labelWidth = Math.max(0, ...rows.map(([label]) => stringWidth(label)));
     const clipped = (value: string) => {
@@ -942,7 +938,6 @@ const FACT_LABELS = {
   approver: t('factApprover'),
   reason: t('factReason'),
   asks: t('factAsks'),
-  subtask: t('factSubtask'),
   command: t('factCommand'),
   cwd: t('factCwd'),
   file: t('factFile'),
@@ -955,17 +950,12 @@ function whoCanApprove({ approver }: Approval): TextRef {
   return approver === 'owner' ? t('approverOwner') : t('approverLevel', { level: approver });
 }
 
-/**
- * 卡上的事实：标签（已按读者渲染）与原文。子会话里的审批先写来源链的各级标题（已渲染），以「 › 」相接；标题里的换行与
- * 别的多行事实一样成续行，缩进到值的那一列，冒充不了带标签的一行
- */
+/** 卡上的事实：标签（已按读者渲染）与原文 */
 function cardFacts(
   facts: Approval['facts'],
-  chain: string[] | undefined,
   labels: Localized<typeof FACT_LABELS>,
 ): Array<[label: string, text: string]> {
   const rows: Array<[string, string]> = [];
-  if (chain?.length) rows.push([labels.subtask, chain.join(' › ')]);
   if (facts.command !== undefined) rows.push([labels.command, facts.command]);
   if (facts.cwd !== undefined) rows.push([labels.cwd, facts.cwd]);
   if (facts.diff) rows.push([labels.file, facts.diff.path], [labels.patch, facts.diff.patch]);
