@@ -96,7 +96,7 @@ export interface MessageArchiveService {
    *    outboundMediaMessage 记（她发的 role assistant，插件发的 role notice），元数据带 SentRef，文件的描述位写文件名、另带
    *    SentName；没有地址的（data URL、file:// 与本机路径）记成事件标记，正文与元数据的文字对象是 {@link unaddressedText}，
    *    不把内容写进正文。
-   * 3. 每条记录的元数据带出站的 Source、TurnId 与 CallId，都是有才记。
+   * 3. 每条记录的元数据带出站的 Source、TurnId、CallId 与 ApprovalId，都是有才记。
    * 4. 图、音、视频的描述取附件带的，发出即记、不等识图。她发的网址图片与视频没带描述时，参考实现记完之后在后台识图，补到后经
    *    记忆的 replaceMessageAt 按时间戳改写这一条、发 memory:messages-rewritten。
    *

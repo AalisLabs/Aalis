@@ -16,7 +16,7 @@ import { App, provide } from '../../packages/core/src/index.js';
 import imageSenderPlugin from '../../packages/plugin-image-sender/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
-import { type MergeContext, mergeArchive } from '../../packages/plugin-session-server/src/history.js';
+import { archivedItem, type MergeContext, mergeArchive } from '../../packages/plugin-session-server/src/history.js';
 import { isTextRef, resolveText } from '../../packages/schema-i18n/src/index.js';
 import { DefaultLogger, LogHub } from '../../packages/schema-log/src/index.js';
 import type { Message, OutgoingMessage } from '../../packages/schema-message/src/index.js';
@@ -174,6 +174,34 @@ describe('IM 房间的出站在送达之后记进历史', () => {
     await new Promise(resolve => setTimeout(resolve, 10));
     expect(described).toEqual([]);
     expect(archived).toEqual([]);
+  });
+
+  it('聊天窗口里发的审批卡与它的结局记下审批 id；会话服务回看与实时推送都不另画这一条，别的宿主提示照画', async () => {
+    const { host, history } = await setup();
+    await host.events.use.emit('outbound:message', {
+      sessionId: ROOM,
+      platform: 'onebot',
+      content: '需要批准：<工具>',
+      source: 'system',
+      approvalId: 'ap-1',
+    } satisfies OutgoingMessage);
+    await host.events.use.emit('outbound:message', {
+      sessionId: ROOM,
+      platform: 'onebot',
+      content: '这张已经处理过。',
+      source: 'system',
+    } satisfies OutgoingMessage);
+    await vi.waitFor(async () => expect(await history(ROOM)).toHaveLength(2));
+    const [card, other] = await history(ROOM);
+    expect(recordOf(card)).toEqual({
+      role: 'system',
+      kind: 'event-marker',
+      content: '需要批准：<工具>',
+      metadata: { source: 'system', approvalId: 'ap-1' },
+    });
+    expect(archivedItem(card, mergeContext)).toBeUndefined();
+    expect(archivedItem(other, mergeContext)).toMatchObject({ kind: 'notice', text: '这张已经处理过。' });
+    expect(mergeArchive([card, other], mergeContext, new Map()).map(item => item.kind)).toEqual(['notice']);
   });
 
   it('她发的存储地址的文件记成 OutboundFile，带原样的地址与文件名；会话服务回看时还原成带句柄的文件', async () => {

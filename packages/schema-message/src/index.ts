@@ -573,6 +573,11 @@ export interface OutgoingMessage {
   /** 由工具调用发出的消息：那次调用的 id（ToolCallContext.callId），会话的客户端据此把消息挂到对应的工具卡上 */
   callId?: string;
   /**
+   * 聊天窗口里的审批面发的、关于一张审批的话（审批卡本身与它的结局）：那张审批的 id。会话的客户端已把这张卡画在工具卡上，
+   * 据此不再另画这一条；出站记进会话历史的各条同样记下
+   */
+  approvalId?: string;
+  /**
    * 这一轮发出的消息（她的回复、[错误] 等提示与经工具发出的）：这一轮的 id。适配器记回复的投递失败时带上它，回看历史时据此标出
    * 这一轮的回复没发出；出站记进会话历史的各条同样记下（api-message-archive 的 recordOutbound）
    */
@@ -861,6 +866,8 @@ export type ArchivedForward = Omit<ForwardedChat, 'content'>;
  *   逐条发出停在中途时写；会话服务据此写出回复只发出了前几条。
  * - `Unconfirmed`：投递失败记录里已经发出、没等到平台确认的各项（字符串数组，如「消息（第 2 条）」「文件 a.html」），平台适配器写；
  *   会话服务据此写出回复可能已经发出。
+ * - `ApprovalId`：出站记进历史的各条里 {@link OutgoingMessage}.approvalId 的原样（字符串），记出站的一方写（api-message-archive 的
+ *   recordOutbound）；会话服务据此不在房间里另画这一条。
  * - `Text`：通知与事件标记给人看的文字（@aalis/schema-i18n 的文字对象），`content` 是写给模型的话或它按原文渲染的整句。
  *   宿主通知的 `hostNotice.text`、平台通知的文字、平台事件合成的入站的 {@link IncomingMessage}.text、不是她回复的出站按
  *   {@link outboundMarkerMessage} 记成事件标记时的 {@link OutgoingMessage}.text 由写方记下，没有地址的出站附件记成的事件标记、
@@ -891,6 +898,7 @@ export const WellKnownMetadataKeys = {
   TriggerType: 'triggerType',
   TurnRecord: 'turnRecord',
   CallId: 'callId',
+  ApprovalId: 'approvalId',
   ActualToolName: 'actualToolName',
   ActualToolArguments: 'actualToolArguments',
   ModelInfo: 'modelInfo',

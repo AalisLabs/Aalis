@@ -44,7 +44,7 @@ export interface MessageArchiveService {
   - 带 `recordedAt` 的（经 `recordArrival` 记过）按那一条的时间戳把它补成现在的样子（记忆的 `replaceMessageAt`）：换正文与元数据，不再带 `Arrived`、不记回合（`turn` 不起作用），时间戳仍是到的时刻，不发 `memory:messages-rewritten`。那一条已被删掉时（清了消息历史、删了会话，按时间戳改不到）在它到的位置另记一条：时间戳就是那一条的，聊天记录照到的先后，同样不带 `Arrived`、不记回合。删了会话时钟不归零，之后的一代各条的时间戳都在删除之前的一代之后，另记的一条不会撞上新一代的哪一条。交回的都是补完的那一条：时间戳是那一条的，正文与元数据是调用时的样子（agent 据此把补完的正文交给这一轮的模型；识别还没落定的不带描述）。
 
   返回补过或新记的那一条与它的正文（`packages/plugin-message-archive/src/index.ts`）。空闲开话题的提示（`triggerType: 'idle'`）不落档：它是写给模型的话，不是谁的发言，也不是要留档的事件；回 `undefined`、不发事件，agent、流控与触发插件不必各自挡。
-- **`recordOutbound`**（必需）：出站消息记进会话历史的唯一实现，所有平台一条规则。不是她回复的文字记成事件标记（`outboundMarkerMessage`）；附件逐个记、不分来源与种类，按有没有地址分（`outboundAddress`：`ref`，没有时 `data` 是存储地址或网址的取 `data`），有地址的按 `outboundMediaMessage` 记（她发的 role `assistant`，插件发的 role `notice`），元数据带 `SentRef`（文件另带 `SentName`），没有地址的（data URL、`file://` 与本机路径）记成事件标记「[种类] 名字」（`unaddressedText`）并带同一句的文字对象。每条记录带出站的 `Source`、`TurnId`、`CallId`（有才记）。图、音、视频的描述取附件带的，发出即记、不等识图；参考实现给她发的、没带描述的网址图片与视频在后台补描述，补到后经 `memory.replaceMessageAt` 按时间戳改写那一条并发 `memory:messages-rewritten`。全部记录写完才兑现（不等后台的识图），写失败时以原因拒绝，已写成的几条不撤回。要记的内容在调用时同步取走：调用之后对消息的改写不算，调用方不必另做快照。
+- **`recordOutbound`**（必需）：出站消息记进会话历史的唯一实现，所有平台一条规则。不是她回复的文字记成事件标记（`outboundMarkerMessage`）；附件逐个记、不分来源与种类，按有没有地址分（`outboundAddress`：`ref`，没有时 `data` 是存储地址或网址的取 `data`），有地址的按 `outboundMediaMessage` 记（她发的 role `assistant`，插件发的 role `notice`），元数据带 `SentRef`（文件另带 `SentName`），没有地址的（data URL、`file://` 与本机路径）记成事件标记「[种类] 名字」（`unaddressedText`）并带同一句的文字对象。每条记录带出站的 `Source`、`TurnId`、`CallId`、`ApprovalId`（有才记）。图、音、视频的描述取附件带的，发出即记、不等识图；参考实现给她发的、没带描述的网址图片与视频在后台补描述，补到后经 `memory.replaceMessageAt` 按时间戳改写那一条并发 `memory:messages-rewritten`。全部记录写完才兑现（不等后台的识图），写失败时以原因拒绝，已写成的几条不撤回。要记的内容在调用时同步取走：调用之后对消息的改写不算，调用方不必另做快照。
 - **`archiveNotice?`**（可选）：把平台 notice/事件（禁言、撤回、入群等）作为 `role:'notice'` 系统条目入档，`kind` 取 `noticeType`。返回 `null` 表示内容为空被跳过。
 - **`findByMessageId?`**（可选）：按平台侧 `messageId` 在最近 `scanLimit`（夹取 1..500，缺省 100）条历史里从新往旧反查归档原文，命中我方已烘焙的富文本（含图片描述）。未命中返回 `null`。
 - **`backfillIncoming?`**（可选）：补记一个会话里漏掉的入站消息（平台适配器连上之后从平台取回的、断开期间的消息）。各条按它的发送时间 `at`（毫秒）插进会话历史里它该在的位置，正文与元数据同 `archiveIncoming` 记的新一条（不记回合），另带 `Backfilled`（schema-message）。只进历史：不识别附件，不发 `message-archive:written` 与 `inbound:message:archived`（它们的监听方把收到的当成刚到的消息：向量记忆等它落定才收录、用户档案当成一次互动），写进了至少一条时发一次 `history:changed`，会话服务据此让客户端重新取快照。时间戳照用 `at`，与这个会话已存着的一条同一毫秒时往后错开 1 毫秒、直到不撞，同一毫秒的几条按交来的先后排；补进的晚于这个会话的时钟时把时钟抬到最晚的那一条，之后写的排在它后面。排在这个会话的写入里，删过的会话不写（同别的入口）。不去重：历史里已有的由调用方挡掉。
@@ -212,7 +212,7 @@ export default definePlugin({
         const records: Message[] = marker ? [marker] : [];
         for (const att of msg.attachments ?? []) {
           const address = outboundAddress(att);
-          // 没有地址的：参考实现记成事件标记，正文是 unaddressedText(att)；另有 Source、TurnId、CallId，见契约说明
+          // 没有地址的：参考实现记成事件标记，正文是 unaddressedText(att)；另有 Source、TurnId、CallId、ApprovalId，见契约说明
           if (address === undefined) continue;
           const desc = att.kind === 'file' ? att.name : att.description;
           const sent = outboundMediaMessage(att.kind, address, { desc, source: msg.source });

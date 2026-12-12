@@ -140,11 +140,12 @@ function outboundRecords(msg: OutgoingMessage): OutboundRecord[] {
     const later = msg.source === 'agent' && (kind === 'image' || kind === 'video') && !att.description;
     records.push(later && isWebUrl(address) ? { message, pending: { kind, url: address } } : { message });
   }
-  // 每条记录的元数据带出站的来源、回合 id 与调用 id，都是有才记
+  // 每条记录的元数据带出站的来源、回合 id、调用 id 与审批 id，都是有才记
   const facts = {
     ...(msg.source ? { [WellKnownMetadataKeys.Source]: msg.source } : {}),
     ...(msg.turnId ? { [WellKnownMetadataKeys.TurnId]: msg.turnId } : {}),
     ...(msg.callId ? { [WellKnownMetadataKeys.CallId]: msg.callId } : {}),
+    ...(msg.approvalId ? { [WellKnownMetadataKeys.ApprovalId]: msg.approvalId } : {}),
   };
   return records.map(({ message, pending }) => {
     const metadata = { ...facts, ...message.metadata };

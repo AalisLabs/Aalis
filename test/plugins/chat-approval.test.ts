@@ -595,13 +595,13 @@ describe('应答：引用那条审批消息回复', () => {
     expect(s.runs()).toBe(0);
   });
 
-  it('这一轮的那个人回「同意」而他批不了：这次调用当场拒掉、不执行；群里回一句要谁批，模型收到要谁批', async () => {
+  it('这一轮的那个人回「同意」而他批不了：这次调用当场拒掉、不执行；群里回一句要谁批（带这张审批的 id），模型收到要谁批', async () => {
     const s = await setup();
     const member = { ...group(), userId: L0.userId };
     await s.say('帮我看看', group());
     await s.say('清一下吧', member);
     const r = s.call(undefined, L0, GROUP);
-    const { id } = await s.requested();
+    const { id, message: card } = await s.requested();
     await s.reply('同意', id, member);
     expect(await r.result).toContain(
       '原因：要的人自己批不了这一张，回的批准按拒绝算。能否再申请：要 owner 批准；有能批的人在场时可以再申请。',
@@ -612,6 +612,8 @@ describe('应答：引用那条审批消息回复', () => {
         '要的人自己批不了这一张，这次已拒绝。要做这件事需要 owner 批准：owner 可以在网页上批，或在这里引用卡回复「同意」。',
       ]),
     );
+    const line = s.outbound.find(({ message }) => message.content.includes('这次已拒绝'));
+    expect(line?.message.approvalId).toBe(card.approvalId);
   });
 
   it('回「拒绝，为什么要删这些？」：算拒绝，原因原样转给模型，结尾的问号也在', async () => {
@@ -741,12 +743,14 @@ describe('应答：引用那条审批消息回复', () => {
     expect(s.runs()).toBe(0);
   });
 
-  it('送达了但平台没给消息 id：私聊里补一句这里无法应答；之后引用它回「同意」认不出引用，照常交给这一轮、不回提示，审批照旧等', async () => {
+  it('送达了但平台没给消息 id：私聊里补一句这里无法应答（带这张审批的 id）；之后引用它回「同意」认不出引用，照常交给这一轮、不回提示，审批照旧等', async () => {
     const s = await setup({ deliver: () => ({ ok: true }) });
     await s.say('帮我清一下');
     const r = s.call();
-    const { id } = await s.requested();
+    const { id, message: card } = await s.requested();
     await vi.waitFor(() => expect(s.lines(ANSWER_ELSEWHERE)).toHaveLength(1));
+    const line = s.outbound.find(({ message }) => message.content.includes(ANSWER_ELSEWHERE));
+    expect(line?.message.approvalId).toBe(card.approvalId);
     const before = s.outbound.length;
     const answer = await s.reply('同意', id);
     expect(s.outbound, '不回提示').toHaveLength(before);
@@ -833,6 +837,25 @@ describe('聊天窗口与时限', () => {
     expect(await r.result).toContain('60 秒');
     await vi.waitFor(() => expect(s.lines('已过期')).toHaveLength(1));
     expect(s.lines('已过期')[0]).toContain(PROBE);
+  });
+
+  it('卡与它的结局带上这张审批的 id（会话服务据此不在房间里另画）；回别人应答的话不带', async () => {
+    const s = await setup();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    await s.say('帮我清一下');
+    const r = s.call();
+    const card = await s.requested();
+    const approvalId = s.host.approvals.use.list()[0]?.id;
+    expect(approvalId).toBeDefined();
+    expect(card.message.approvalId).toBe(approvalId);
+    await vi.advanceTimersByTimeAsync(WAIT_MS);
+    await r.result;
+    await vi.waitFor(() => expect(s.lines('已过期')).toHaveLength(1));
+    await s.reply('同意', card.id);
+    await vi.waitFor(() => expect(s.lines(ALREADY_SETTLED)).toHaveLength(1));
+    const sent = (text: string) => s.outbound.find(({ message }) => message.content.includes(text))?.message;
+    expect(sent('已过期')?.approvalId).toBe(approvalId);
+    expect(sent(ALREADY_SETTLED)?.approvalId).toBeUndefined();
   });
 
   it('发起的回合被停下而撤销：送达过的私聊收到一行撤销', async () => {
@@ -1275,17 +1298,19 @@ describe('1 级以上的人能批的审批（群里）', () => {
 describe('关闭：送达过、还没结的卡在那里说一句不再受理', () => {
   const GONE = `${PROBE} 的审批在这里不再受理。`;
 
-  it('停用聊天审批：私聊里送达过、还没结的那张收到一句不再受理，已经批了的那张不发；之后引用它回「同意」交给 agent', async () => {
+  it('停用聊天审批：私聊里送达过、还没结的那张收到一句不再受理（带这张审批的 id），已经批了的那张不发；之后引用它回「同意」交给 agent', async () => {
     const s = await setup();
     await s.say('帮我清一下');
     const first = s.call();
     await s.reply('同意', (await s.requested()).id);
     expect(await first.result).toBe('ran');
     s.call();
-    const { id } = await s.requested(2);
+    const { id, message: card } = await s.requested(2);
     await s.app.plugins.disable('@aalis/plugin-chat-approval');
     await vi.waitFor(() => expect(s.lines('不再受理')).toHaveLength(1));
     expect(s.lines('不再受理', OWNER_DM)).toEqual([GONE]);
+    const line = s.outbound.find(({ message }) => message.content.includes('不再受理'));
+    expect(line?.message.approvalId).toBe(card.approvalId);
     const answer = await s.reply('同意', id);
     expect(s.received.map(m => m.messageId)).toContain(answer.messageId);
   });
