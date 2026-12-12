@@ -142,6 +142,7 @@ const SOURCE = {
   noConnection: '未找到对应连接',
   connectionStatus: '状态={status}',
   wsEmpty: 'ws 为空',
+  accountSwitched: '这条连接已换成别的账号',
   v12NoFile: 'OneBot v12 连接不支持文件附件',
   typeNoFile: '会话类型 {type} 不支持文件附件',
   // 换不出群文件、私聊文件的下载地址与取不回群文件的原因：收到的文件记 debug，取群文件的工具交给模型

@@ -278,6 +278,8 @@ interface ConnectionState {
   selfNickname?: string;
   /** 自己的频道成员 id（v11 的频道扩展，经 get_guild_service_profile 取）：频道消息里的提及按它认 */
   selfTinyId?: string;
+  /** 这条连接上换过几次号（见 takeAccount）：换号之前发出的请求回来时按它认出过时 */
+  accountEpoch: number;
   protocol?: OneBotProtocol;
   /** 协议设成自动、探测没得出结果时发的提示，探出之后撤回 */
   protocolNotice?: NoticeHandle;
@@ -1242,7 +1244,8 @@ function runAdapter(caps: Caps): void {
 
   /**
    * 逐条发出，一条没发成就停，后面的不发：交回实现端给出的各条消息 id（按发送顺序，没给的不算）、已发出的条数与停下那一条的
-   * 错误。不重试：没等到回执的那条实现端可能已经发出，重发会在群里出现两遍。连接不可用时在发第一条之前抛错。replyTo：引用
+   * 错误。不重试：没等到回执的那条实现端可能已经发出，重发会在群里出现两遍。连接不可用时在发第一条之前抛错；之后这条连接换了号
+   * 的，停在没发的那一条。replyTo：引用
    * 回复的平台消息 id，只加在第一条前。还在准备的条（她回复里要下载内联的媒体）逐条等到了再发，等到 undefined 的那条不发、
    * 不计条数
    */
@@ -1279,6 +1282,13 @@ function runAdapter(caps: Caps): void {
         if (delay > 0) {
           await new Promise(r => setTimeout(r, delay));
         }
+      }
+      // 等这一条（下载、分条延迟）期间这条连接换了号的，剩下的不经它发：实现端会按新号发出去
+      if (state.selfId !== address.selfId) {
+        const failure = new TextError(
+          t('connectionDownBecause', { selfId: address.selfId ?? '?', reason: t('accountSwitched') }),
+        );
+        return { messageIds, sent, failure };
       }
       const { action, params } = state.protocol.buildSendMessage({
         detailType: address.type,
@@ -1585,6 +1595,7 @@ function runAdapter(caps: Caps): void {
       config: connConfig,
       status: 'offline',
       selfId: connConfig.selfId != null ? String(connConfig.selfId) : undefined,
+      accountEpoch: 0,
       lastPong: 0,
       pendingActions: new Map(),
       unsupported: new Set(),
@@ -1812,31 +1823,66 @@ function runAdapter(caps: Caps): void {
       logger.use.info(`OneBot 协议版本: ${state.protocol.version} (${state.config.url})`);
     }
 
-    // 2. 获取 self info（即使配置已给 selfId，也尝试补齐昵称）
-    await fetchSelfInfo(state);
+    await setUpAccount(state);
+  }
 
-    // 3. 重置该 selfId 下各群的「自禁言恢复检查」标记（按账号与群号记），
-    //    确保重连后下一条消息会重新通过 shut_up_timestamp 校验当前禁言状态
+  /**
+   * 连上时与同一条连接上换了号之后为账号做的事：取自己的账号信息（配置已给账号时也取，补齐昵称）；重置这个账号各群的「自禁言
+   * 恢复检查」标记（按账号与群号记），之后的第一条消息重新经 shut_up_timestamp 核对禁言；补存档（断开期间、停机期间与换号之前
+   * 漏掉的消息）。取账号信息期间又换了号的，后两样交给换号那一次做
+   */
+  async function setUpAccount(state: ConnectionState): Promise<void> {
+    const epoch = state.accountEpoch;
+    await fetchSelfInfo(state);
+    if (state.accountEpoch !== epoch) return;
     if (state.selfId) {
       for (const [key, selfId] of muteRecoveryChecked) {
         if (selfId === state.selfId) muteRecoveryChecked.delete(key);
       }
     }
-
-    // 4. 补存档：断开期间（含停机期间）漏掉的消息
     startBackfill(state);
   }
 
   /**
-   * v11 的频道成员 id 还缺着时向实现端取它（实现端回过不支持的，这条连接上不再取），账号或昵称还缺着时取自己的账号信息：连上时取
-   * 一次；账号未登录时取不到，同一条连接上登录之后（实现端不断开重连）心跳转为在线时再取。取不到只记 debug
+   * 实现端报的当前账号：消息、在线心跳与连接事件上的 self_id，取账号信息的应答（0 与空是没登录，不算）。还没记下账号的记下它。
+   * v11 一条连接只对一个账号，报的与记下的不同就是同一条连接上换了号（实现端换号不断开重连）：记下新账号，旧号的昵称、频道成员
+   * id 与补存档的暂停作废，按新号重做 {@link setUpAccount}；换号之前发出的取账号信息回来时不写（fetchSelfInfo），旧号在跑的补存档
+   * 停下、取到的不写（startBackfill）。v12 一条连接可以带几个账号，事件上报的不据此认换号，只认取账号信息的应答（authoritative）。
+   * 交回是不是换了号
+   */
+  function takeAccount(state: ConnectionState, reported: unknown, authoritative = false): boolean {
+    const id = reported == null ? '' : String(reported);
+    if (id === '' || id === '0' || id === state.selfId) return false;
+    const previous = state.selfId;
+    if (previous !== undefined && !authoritative && state.protocol?.version !== 'v11') return false;
+    state.selfId = id;
+    if (previous === undefined) {
+      logger.use.info(`OneBot self_id: ${id}`);
+      return false;
+    }
+    state.accountEpoch++;
+    state.selfNickname = undefined;
+    state.selfTinyId = undefined;
+    state.backfillLoginPaused = false;
+    state.backfillOnlineSeen = false;
+    logger.use.info(`OneBot 同一条连接换了账号: ${previous} → ${id}`);
+    void setUpAccount(state);
+    return true;
+  }
+
+  /**
+   * v11 的频道成员 id 还缺着时向实现端取它（实现端回过不支持的，这条连接上不再取），账号或昵称还缺着时取自己的账号信息：连上时与
+   * 换号之后取一次；账号未登录时取不到，同一条连接上登录之后（实现端不断开重连）心跳转为在线时再取。应答里的账号经 takeAccount
+   * 认；发出之后换了号的应答不写。取不到只记 debug
    */
   async function fetchSelfInfo(state: ConnectionState): Promise<void> {
     if (!state.protocol) return;
+    const epoch = state.accountEpoch;
+    const current = () => state.accountEpoch === epoch;
     if (state.protocol.version === 'v11' && !state.selfTinyId && !state.unsupported.has(CHANNEL_PROFILE)) {
       try {
         const data = (await sendOptional(state, CHANNEL_PROFILE, {})) as { tiny_id?: unknown } | null;
-        if (data?.tiny_id != null) state.selfTinyId = String(data.tiny_id);
+        if (current() && data?.tiny_id != null) state.selfTinyId = String(data.tiny_id);
       } catch (err) {
         logger.use.debug(`获取频道成员 id 失败: ${err}`);
       }
@@ -1844,14 +1890,13 @@ function runAdapter(caps: Caps): void {
     if (state.selfId && state.selfNickname) return;
     try {
       const action = state.protocol.getSelfInfoAction();
-      const data = await sendAction(state, action, {});
-      const selfInfo = state.protocol.parseSelfInfo(data);
-      if (selfInfo.userId) state.selfId = selfInfo.userId;
-      if (selfInfo.nickname) state.selfNickname = selfInfo.nickname;
-      if (selfInfo.userId || selfInfo.nickname) {
-        const namePart = state.selfNickname ? `, nickname=${state.selfNickname}` : '';
-        logger.use.info(`OneBot self_id: ${state.selfId ?? '?'}${namePart} (via ${action})`);
-      }
+      const selfInfo = state.protocol.parseSelfInfo(await sendAction(state, action, {}));
+      if (!current()) return;
+      // 应答里的昵称是应答里那个账号的：它报的是别的账号时，经 takeAccount 换过号之后照样记下
+      takeAccount(state, selfInfo.userId, true);
+      if (!selfInfo.nickname) return;
+      state.selfNickname = selfInfo.nickname;
+      logger.use.info(`OneBot self_id: ${state.selfId ?? '?'}, nickname=${state.selfNickname} (via ${action})`);
     } catch (err) {
       logger.use.debug(`获取 self info 失败: ${err}`);
     }
@@ -1862,13 +1907,14 @@ function runAdapter(caps: Caps): void {
 
   /**
    * 连上之后在后台补存档，不挡收发：这个账号在会话管理里的群与私聊逐个经 {@link backfillRoom} 补。账号不明、存档不在或不能补记
-   * （没有 backfillIncoming）时不补；连接断了、本插件停用时停下
+   * （没有 backfillIncoming）时不补；连接断了、换了号、本插件停用时停下
    */
   function startBackfill(state: ConnectionState): void {
-    const { ws, selfId, protocol } = state;
+    const { ws, selfId, protocol, accountEpoch } = state;
     const archive = messageArchive.present ? messageArchive.use : undefined;
     const write = archive?.backfillIncoming?.bind(archive);
-    const going = () => state.ws === ws && !lifecycle.use.signal.aborted;
+    // 按换号的次数认：换走又换回同一个号也算换过，换走期间发出、回来之后才到的应答不写
+    const going = () => state.ws === ws && state.accountEpoch === accountEpoch && !lifecycle.use.signal.aborted;
     const done: Promise<void> = (async () => {
       if (!ws || !selfId || !protocol || !write) return;
       for (const session of rooms.listSessions({ parentId: null })) {
@@ -1981,7 +2027,8 @@ function runAdapter(caps: Caps): void {
     }
     // 经这条连接收到过的（含取历史期间才收到的）经入站那条路交给网关，不补；按从早到晚交给存档：同一秒里的几条按交来的先后排
     const entries = missed.filter(({ message }) => !state.received.has(message.messageId as string)).reverse();
-    if (entries.length === 0) return;
+    // 最后一页回来之前停下的（多半是换了号：之后回的不一定是这个账号看到的）同样不写
+    if (entries.length === 0 || !going()) return;
     await write(sessionId, entries);
     logger.use.debug(`OneBot 补存档：会话 ${sessionId} 补进 ${entries.length} 条`);
   }
@@ -2135,6 +2182,7 @@ function runAdapter(caps: Caps): void {
       return;
     }
     const reportedSelfId = raw.self_id ?? raw.self?.user_id;
+    takeAccount(state, reportedSelfId);
     if (state.backfillLoginPaused && reportedSelfId != null && String(reportedSelfId) === state.selfId) {
       state.backfillLoginPaused = false;
       startBackfill(state);
@@ -2144,11 +2192,6 @@ function runAdapter(caps: Caps): void {
       if (state.received.size >= RECEIVED_IDS_MAX)
         state.received.delete(state.received.values().next().value as string);
       state.received.add(event.messageId);
-    }
-
-    // 更新 selfId
-    if (event.selfId !== 'unknown' && !state.selfId) {
-      state.selfId = event.selfId;
     }
 
     if (event.detailType === 'private' && isGroupInviteCard(event.message)) {
@@ -2801,10 +2844,7 @@ function runAdapter(caps: Caps): void {
 
     if (meta.subType === 'connect' || meta.subType === 'lifecycle') {
       logger.use.debug(`OneBot[${state.protocol.version}] meta 事件: ${meta.subType}`);
-      if (meta.selfId && !state.selfId) {
-        state.selfId = meta.selfId;
-        logger.use.info(`OneBot self_id (via meta): ${state.selfId}`);
-      }
+      takeAccount(state, meta.selfId);
       if (meta.version) {
         logger.use.info(
           `OneBot 实现: ${meta.version.impl ?? 'unknown'} v${meta.version.version ?? '?'} (onebot ${meta.version.onebot_version ?? '?'})`,
@@ -2812,6 +2852,8 @@ function runAdapter(caps: Caps): void {
       }
     } else if (meta.subType === 'heartbeat') {
       const status = raw.status as { online?: unknown; good?: unknown } | undefined;
+      // 换号时已按新号重取、重补：这次心跳算它的在线边沿，下面不再重做
+      if (status?.online === true && takeAccount(state, meta.selfId)) state.backfillOnlineSeen = status.good === true;
       if (meta.selfId === state.selfId && status?.online === false) state.backfillOnlineSeen = false;
       if (
         meta.selfId === state.selfId &&

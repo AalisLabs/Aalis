@@ -144,6 +144,7 @@ export default defineLocale<Source>()({
   noConnection: 'no matching connection',
   connectionStatus: 'status={status}',
   wsEmpty: 'ws is empty',
+  accountSwitched: 'this connection has switched to another account',
   v12NoFile: 'OneBot v12 connections do not support file attachments',
   typeNoFile: 'Session type {type} does not support file attachments',
   unsupportedAction: 'The OneBot implementation does not support {action}',

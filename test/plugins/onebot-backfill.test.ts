@@ -91,9 +91,9 @@ async function until(cond: () => boolean, ms = 8000): Promise<void> {
 /**
  * 假实现端 + 存档 + onebot 适配器。histories 按 `group:<群号>`、`friend:<QQ 号>` 给实现端的历史（从早到晚）；anchors 是装适配器
  * 之前已在会话历史里的记录（会话 → [消息 id, 发送时间的秒序号, 角色（缺省是入站的 user）]）；archive 为 false 时不装存档；fail 里的动作回失败、带给定的返回码；
- * onHistory 在回第 nth 个取历史的请求之前调，交回 false 时不回，交回数字时回失败、带这个返回码；memory 给了时在记下 anchors
+ * onHistory 在回第 nth 个取历史的请求之前调（reply 按这个请求回一条应答），交回 false 时不回，交回数字时回失败、带这个返回码；memory 给了时在记下 anchors
  * 之后、装适配器之前把记忆换成一层代理（换掉它交回的那几个方法，inner 是原来的记忆）。loginFailure 为 true 时要登录的动作（取历史、
- * 取自己的账号信息）回返回码 100 与 loginFailureText。rooms 是会话表里的房间。requests 是收到的
+ * 取自己的账号信息）回返回码 100 与 loginFailureText。account 是实现端那边登录着的账号（缺省 SELF），取账号信息按它回，可以中途改。rooms 是会话表里的房间。requests 是收到的
  * 取历史请求，inbound 是交给网关的入站，changed 是发过 history:changed 的会话，lines 是 debug、info 与 warn 日志，drop 让实现端
  * 断开现有的连接，self 是适配器报的自身身份，selfInfos 是收到的取自己账号信息的请求数
  */
@@ -104,9 +104,10 @@ async function boot(opts: {
   fail?: Record<string, number>;
   loginFailure?: boolean;
   loginFailureText?: string;
-  onHistory?: (h: { socket: WsSocket; nth: number }) => false | number | undefined;
+  onHistory?: (h: { socket: WsSocket; nth: number; reply: (body: Raw) => void }) => false | number | undefined;
   memory?: (inner: MemoryService) => Partial<Record<keyof MemoryService, unknown>>;
   archive?: false;
+  account?: string;
 }) {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   await new Promise<void>(r => server.once('listening', r));
@@ -130,8 +131,9 @@ async function boot(opts: {
       if (opts.loginFailure && (history || req.action === 'get_login_info'))
         return reply({ status: 'failed', retcode: 100, message: opts.loginFailureText ?? 'QQ未登录', data: null });
       if (retcode !== undefined) return reply({ status: 'failed', retcode, data: null });
-      if (!history) return reply({ status: 'ok', retcode: 0, data: { user_id: Number(SELF), nickname: '她' } });
-      const hooked = opts.onHistory?.({ socket: ws, nth: requests.length });
+      if (!history)
+        return reply({ status: 'ok', retcode: 0, data: { user_id: Number(opts.account ?? SELF), nickname: '她' } });
+      const hooked = opts.onHistory?.({ socket: ws, nth: requests.length, reply });
       if (hooked === false) return;
       if (hooked !== undefined) return reply({ status: 'failed', retcode: hooked, data: null });
       const key =
@@ -265,7 +267,7 @@ describe('onebot 连上之后补存档', () => {
     expect(unrelated.requests).toHaveLength(2);
   });
 
-  it('同账号明确在线心跳按边沿恢复，持续在线和其他账号不反复补', async () => {
+  it('同账号明确在线心跳按边沿恢复，持续在线不反复补', async () => {
     const opts = {
       rooms: [GROUP, OTHER_GROUP],
       histories: { 'group:20002': [raw(201, 1, '30001', '已存', 20002), raw(202, 2, '30001', '漏了', 20002)] },
@@ -279,7 +281,6 @@ describe('onebot 连上之后补存档', () => {
     await until(() => t.requests.length === 1);
     const heartbeat = (selfId: number, online?: boolean, good = online) =>
       t.sendEvent({ post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: selfId, status: { online, good } });
-    heartbeat(19999, true);
     heartbeat(Number(SELF));
     heartbeat(Number(SELF), true, false);
     await new Promise(r => setTimeout(r, 20));
@@ -315,6 +316,107 @@ describe('onebot 连上之后补存档', () => {
     heartbeat(true);
     await new Promise(r => setTimeout(r, 20));
     expect(t.selfInfos()).toBe(asked);
+  });
+
+  it('同一条连接换了账号：旧号在跑的补存档停下，取到的不写；按新号补它的房间', async () => {
+    const NEW = '19999';
+    const NEW_GROUP = `onebot:${NEW}:group:20009`;
+    const opts: Parameters<typeof boot>[0] = {
+      rooms: [GROUP, OTHER_GROUP],
+      histories: {
+        'group:20001': [raw(101, 1, '30001', '已存', 20001), raw(102, 2, '30001', '旧号漏了', 20001)],
+        'group:20002': [raw(201, 1, '30001', '已存', 20002), raw(202, 2, '30001', '旧号漏了', 20002)],
+        'group:20009': [raw(901, 1, '30001', '已存', 20009), raw(902, 2, '30001', '新号漏了', 20009)],
+      },
+      anchors: { [GROUP]: [['101', 1]], [OTHER_GROUP]: [['201', 1]], [NEW_GROUP]: [['901', 1]] },
+      // 旧号取第一个群的历史时，实现端换成新号登录、先推一条新号的在线心跳，再回这一页
+      onHistory: ({ socket, nth }) => {
+        if (nth !== 1) return undefined;
+        opts.account = NEW;
+        const beat = { post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: Number(NEW) };
+        socket.send(JSON.stringify({ ...beat, status: { online: true, good: true } }));
+        return undefined;
+      },
+    };
+    const t = await boot(opts);
+    await until(() => t.changed.includes(NEW_GROUP));
+    expect((await t.backfilled(NEW_GROUP)).map(([id]) => id)).toEqual(['902']);
+    expect(await t.backfilled(GROUP)).toEqual([]);
+    expect(t.requests.map(r => r.params.group_id)).toEqual([20001, 20009]);
+    expect(t.self()?.selfId).toBe(NEW);
+  });
+
+  it('同一条连接上换了号又马上换回来：换走之前发出、换回来之后才到的那页不写，按换回来的号重补', async () => {
+    const NEW = '19999';
+    let late: ((body: Raw) => void) | undefined;
+    const t = await boot({
+      rooms: [GROUP],
+      histories: { 'group:20001': [raw(101, 1, '30001', '已存', 20001), raw(102, 2, '30001', '漏了', 20001)] },
+      anchors: { [GROUP]: [['101', 1]] },
+      // 第一个取历史的请求先不回，留到换号之后
+      onHistory: ({ nth, reply }) => {
+        if (nth !== 1) return undefined;
+        late = reply;
+        return false;
+      },
+    });
+    await until(() => late !== undefined);
+    const online = (selfId: string) =>
+      t.sendEvent({
+        post_type: 'meta_event',
+        meta_event_type: 'heartbeat',
+        self_id: Number(selfId),
+        status: { online: true, good: true },
+      });
+    // 换成新号又换回来，紧接着才回那一页：它是换走期间回的，里面那条 103 不是这个号看到的
+    online(NEW);
+    online(SELF);
+    late?.({
+      status: 'ok',
+      retcode: 0,
+      data: { messages: [raw(101, 1, '30001', '已存', 20001), raw(103, 3, '30001', '换走期间回的', 20001)] },
+    });
+    await until(() => t.requests.length === 2 && t.changed.includes(GROUP));
+    await new Promise(r => setTimeout(r, 20));
+    expect((await t.backfilled(GROUP)).map(([id]) => id)).toEqual(['102']);
+  });
+
+  it('旧号未登录、补存档暂停着时换了号：按新号补', async () => {
+    const NEW = '19999';
+    const NEW_GROUP = `onebot:${NEW}:group:20009`;
+    const opts: Parameters<typeof boot>[0] = {
+      rooms: [GROUP],
+      histories: { 'group:20009': [raw(901, 1, '30001', '已存', 20009), raw(902, 2, '30001', '新号漏了', 20009)] },
+      anchors: { [GROUP]: [['101', 1]], [NEW_GROUP]: [['901', 1]] },
+      loginFailure: true,
+    };
+    const t = await boot(opts);
+    await until(() => t.lines.some(line => line.includes('暂停这条连接补存档')));
+    opts.loginFailure = false;
+    opts.account = NEW;
+    t.sendEvent({
+      post_type: 'meta_event',
+      meta_event_type: 'heartbeat',
+      self_id: Number(NEW),
+      status: { online: true },
+    });
+    await until(() => t.changed.includes(NEW_GROUP));
+    expect((await t.backfilled(NEW_GROUP)).map(([id]) => id)).toEqual(['902']);
+  });
+
+  it('配置里写的账号与实现端登录的不同：按登录的那个补，只补一遍', async () => {
+    const NEW = '19999';
+    const NEW_GROUP = `onebot:${NEW}:group:20009`;
+    const t = await boot({
+      rooms: [GROUP],
+      histories: { 'group:20009': [raw(901, 1, '30001', '已存', 20009), raw(902, 2, '30001', '漏了', 20009)] },
+      anchors: { [GROUP]: [['101', 1]], [NEW_GROUP]: [['901', 1]] },
+      account: NEW,
+    });
+    await until(() => t.changed.includes(NEW_GROUP));
+    await new Promise(r => setTimeout(r, 50));
+    expect(t.requests.map(r => r.params.group_id)).toEqual([20009]);
+    expect((await t.backfilled(NEW_GROUP)).map(([id]) => id)).toEqual(['902']);
   });
 
   it('从最新往旧取到存档里已有的那条为止，漏掉的按发送时间补进存档、标明补进来的；她自己发的不补；不交给网关', async () => {
