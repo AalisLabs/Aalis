@@ -128,7 +128,8 @@ describe('plugin-memory-summary: 单位与编号', () => {
       result('y'),
       calling('d'),
       huge,
-      assistant('回答'),
+      // 最后一轮写下了回合记录：之前不齐的组是执行当中进程退出留下的，照常进摘要输入
+      { ...assistant('回答'), metadata: { turnRecord: { outcome: 'replied' } } },
     ];
     await seed(memory, messages);
 

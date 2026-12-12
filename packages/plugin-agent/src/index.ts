@@ -1129,6 +1129,9 @@ class DefaultAgent implements AgentService {
           metadata: assistantMetadata,
         };
         const toolMessages: Message[] = [];
+        // 发出调用时先写下带调用的这条回复：工具执行当中写进存档的条目（经工具发出的文件、别人这时说的话）排在它之后，
+        // 会话里的工具卡留在调用处。各次的结果在这一批都返回之后写下
+        await this.saveToMemory(sessionId, { ...assistantToolMessage, timestamp: Date.now() });
 
         // 并行执行所有工具调用（互不依赖的工具无需串行等待）
         const toolResultMaxTokens = Math.floor(contextLength * this.toolResultMaxRatio);
@@ -1186,7 +1189,7 @@ class DefaultAgent implements AgentService {
             // Hook: agent:tool:before — 插件可以拦截或修改工具调用
             const toolBeforeData = { name: toolCall.function.name, args: parsed.args, toolCallContext: callCtx };
             // 单个工具的链路异常（钩子 / 守卫 / 结果处理抛错）只算该工具失败，转成它自己的错误结果：
-            // 整批照常落定、整组落库，兄弟工具已发生的副作用不会因连坐而从历史里消失。
+            // 整批照常落定、结果都落库，兄弟工具已发生的副作用不会因连坐而从历史里消失。
             // executeDone 区分失败发生在执行前还是执行后——后者须明说「已执行」，免得模型重做有副作用的操作。
             let executeDone = false;
             let toolT0: number | undefined;
@@ -1206,7 +1209,7 @@ class DefaultAgent implements AgentService {
               let result = executed.content;
               // 工具交给主模型看的图：主模型能看图时才随本回合的 tool 消息走（出口由 prepareLLMMessages 编码），
               // 不能看时工具硬塞的也不交，模型只读文字结果；不进钩子/事件/时间线（那些面都是文本），
-              // 也不落库（见 saveToolCallGroup）。
+              // 也不落库（见下文写下结果处）。
               const resultImages = acceptsImages ? executed.images : undefined;
 
               // Hook: agent:tool:after — 插件可以处理工具执行结果，写进 metadata 的随结果落库
@@ -1330,7 +1333,13 @@ class DefaultAgent implements AgentService {
         }
         historyMessages += 1 + toolMessages.length;
 
-        await this.saveToolCallGroup(sessionId, assistantToolMessage, toolMessages);
+        // 同一个时间戳交给存档：它的时钟把这几条按写入先后往后错开
+        const resultsAt = Date.now();
+        for (const toolMessage of toolMessages) {
+          // 工具交出的图只服务本回合的主模型（data URI 体积大、历史回看也不再需要它），不落库
+          const { images: _transient, ...persisted } = toolMessage;
+          await this.saveToMemory(sessionId, { ...persisted, timestamp: resultsAt });
+        }
         savedGroups = true;
 
         // 继续请求 LLM (再次经过 hooks)，使用原始完整工具列表而非被上一轮 hooks 修改过的列表
@@ -1553,10 +1562,10 @@ class DefaultAgent implements AgentService {
     } catch (err) {
       // 中止错误 — 静默退出，前端通过 outbound:stream done 清理 buffer。
       //
-      // 被停下的一轮里已完成的工具调用组留在历史里，不回滚：saveToolCallGroup 只在并行工具全部落定后整组写入（单个工具的
-      // 异常已在闭包内转成它自己的错误结果），不存在写了一半的组，留下的只可能是「已落定、副作用已发生」的工具调用对；删掉
-      // 它们等于让 agent 忘记自己刚做过的有副作用的事（戳一戳、发送消息、调度任务等），下一轮会重复调用。不完整的组
-      // （assistant tool_calls 缺 tool result）由 sanitizeToolCallHistory 在装载历史时兜底过滤。
+      // 被停下的一轮里已完成的工具调用组留在历史里，不回滚：调用在发出时写下，结果在并行工具全部落定后写下（单个工具的
+      // 异常已在闭包内转成它自己的错误结果），停下时这一批照样等到都返回、写下结果才抛出，留下的只可能是「已落定、副作用已
+      // 发生」的工具调用对；删掉它们等于让 agent 忘记自己刚做过的有副作用的事（戳一戳、发送消息、调度任务等），下一轮会重复
+      // 调用。执行当中进程退出留下的不完整的组（assistant tool_calls 缺 tool result）由 sanitizeToolCallHistory 在装载历史时跳过。
       if (err instanceof DOMException && err.name === 'AbortError') {
         await this.caps.events.use.emit('outbound:stream', { sessionId, turnId, platform, done: true });
 
@@ -2181,21 +2190,6 @@ class DefaultAgent implements AgentService {
     if (incoming.groupName) metadata[WellKnownMetadataKeys.GroupName] = incoming.groupName;
     if (incoming.sessionType) metadata[WellKnownMetadataKeys.SessionType] = incoming.sessionType;
     return Object.keys(metadata).length > 0 ? metadata : undefined;
-  }
-
-  private async saveToolCallGroup(
-    sessionId: string,
-    assistantMessage: Message,
-    toolMessages: Message[],
-  ): Promise<void> {
-    // 同一个时间戳交给存档：它的时钟把这一组的各条按写入先后往后错开
-    const timestamp = Date.now();
-    await this.saveToMemory(sessionId, { ...assistantMessage, timestamp });
-    for (const toolMessage of toolMessages) {
-      // 工具交出的图只服务本回合的主模型（data URI 体积大、历史回看也不再需要它），不落库
-      const { images: _transient, ...persisted } = toolMessage;
-      await this.saveToMemory(sessionId, { ...persisted, timestamp });
-    }
   }
 
   /**

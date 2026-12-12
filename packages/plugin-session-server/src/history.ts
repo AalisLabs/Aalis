@@ -3,7 +3,9 @@
 //
 // 读回的存档先按 schema-message 的 groupToolCalls 归组（夹在工具调用与结果之间的别的消息挪到这组之后）。她一轮的输出在存档里
 // 有两种格式：新格式是最后一条带时间线（segments）的回复，覆盖这一轮之前按旧格式落库的工具调用组；旧格式是分条的 assistant
-// （带 toolCalls）与 tool 结果。同一轮里相邻的 assistant、tool 消息与带时间线的回合记录（没落库回复的一轮）成一组，两种格式都归并成按时间顺序的思考、正文与工具调用
+// （带 toolCalls）与 tool 结果。工具执行当中写进存档的条目把一轮隔成几组时，没带时间线的各组按这一轮的时间线画出到自己最后一次
+// 调用为止的那一段，执行当中的条目排在这一组之后。
+// 同一轮里相邻的 assistant、tool 消息与带时间线的回合记录（没落库回复的一轮）成一组，两种格式都归并成按时间顺序的思考、正文与工具调用
 // 条目；每次模型调用说的话各成一条（重试的各版不连在一起）。提问、通知与发出的附件各自单独成条（她发的附件是只有附件的她的
 // 消息，插件发的是带附件的通知）；提问的正文、附件与随附的转发取存档另记的发言人写的话（去掉转发的占位）、附件清单与转发，
 // 宿主通知另带它的 id 与给界面的事实，通知与事件标记的文字先取存档另记的文字对象（没记的旧记录取正文）。进了一轮的输入（提问
@@ -520,6 +522,7 @@ function groupTimeline(group: Message[]) {
   const replied = last?.role === 'assistant' && !last.toolCalls?.length;
   return {
     ordered,
+    timeline,
     lastAt,
     model,
     results,
@@ -527,6 +530,14 @@ function groupTimeline(group: Message[]) {
     replied,
     visible: text(last?.metadata?.[WellKnownMetadataKeys.VisibleContent]),
   };
+}
+
+/** 这一轮的时间线里属于没带时间线的一组的那一段：到这一组有结果的调用里最后一次为止；一次都对不上时没有 */
+function stepsOf(timeline: readonly ContentSegment[], results: ReadonlyMap<string, unknown>) {
+  const last = timeline
+    .map(s => s.type === 'tool_call' && s.callId !== undefined && results.has(s.callId))
+    .lastIndexOf(true);
+  return last < 0 ? undefined : timeline.slice(0, last + 1);
 }
 
 /** 工具结果元数据里记下的审批结算；没有或形状不对的不认 */
@@ -539,8 +550,9 @@ function recordedApproval(metadata: Record<string, unknown> | undefined) {
 
 /**
  * 一组归并成条目。工具卡以 callId 为 id（与实时推送相同），旧存档没有 callId 时按这一组第一条消息的 id（base）加序号；
- * 参数不是对象的（旧存档里模型给出的 null、数组等）按空参数显示。带时间线的回复记着整轮：这一轮被并入的输入或先落库的
- * 附件把它隔成了几组时，前几组已出过的工具卡在 shownCalls 里，从最后一张出过的之后接着出。以回复收尾的一组，最后一次工具
+ * 参数不是对象的（旧存档里模型给出的 null、数组等）按空参数显示。带时间线的回复记着整轮（turnTimeline 是这一轮的那一份）：
+ * 这一轮被工具执行当中写进存档的条目、并入的输入隔成了几组时，没带时间线的一组按它画出到自己最后一次调用为止的那一段
+ * （思考与工具带着用时），前几组已出过的工具卡在 shownCalls 里，从最后一张出过的之后接着出。以回复收尾的一组，最后一次工具
  * 调用之后的最后一条是回复，记下了可见正文的显示它，信封原样放在 raw；房间里 failures 里有这一轮的就标平台
  * 没收下，其余她说的话标未发出：没过定稿校验的那一版写校验的原因（什么也没说的另出一条通知），工具调用之前的写调用工具之前，
  * 以回合记录收尾的一组最后说的写这一轮的结局
@@ -551,8 +563,10 @@ function mergeGroup(
   failures: ReadonlyMap<string, TextRef>,
   shownCalls: ReadonlySet<string>,
   base: string,
+  turnTimeline: readonly ContentSegment[] | undefined,
 ): SessionItem[] {
-  const { ordered, lastAt, model, results, batches, replied, visible } = groupTimeline(group);
+  const { timeline, lastAt, model, results, batches, replied, visible, ...own } = groupTimeline(group);
+  const ordered = (!timeline && turnTimeline && stepsOf(turnTimeline, results)) || own.ordered;
   const turnId = group.map(turnOf).find(id => id !== undefined);
   const items: SessionItem[] = [];
   /** 这一版说的话：上一个 rejected 或工具调用之后的 */
@@ -718,12 +732,18 @@ export function mergeArchive(
     stamps.push(from.timestamp ?? 0);
   };
   const shownCalls = new Set<string>();
+  const timelines = new Map<string, readonly ContentSegment[]>();
+  for (const m of raw) {
+    const turn = turnOf(m);
+    if (turn !== undefined && m.segments?.length) timelines.set(turn, m.segments);
+  }
   for (let i = 0; i < raw.length; ) {
     const message = raw[i] as Message;
     let end = i + 1;
     if (message.role !== 'tool' && inGroup(message)) {
       while (end < raw.length && sameGroup(raw[end - 1] as Message, raw[end] as Message)) end++;
-      for (const item of mergeGroup(raw.slice(i, end), context, failures, shownCalls, idOf(message))) {
+      const turnTimeline = timelines.get(turnOf(message) ?? '');
+      for (const item of mergeGroup(raw.slice(i, end), context, failures, shownCalls, idOf(message), turnTimeline)) {
         if (item.kind === 'tool-call') shownCalls.add(item.itemId);
         push(item, message);
       }

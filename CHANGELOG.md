@@ -39,6 +39,9 @@
 - @aalis/plugin-webui-client：工具行的结算句加「已按拒绝 · 要的人自己批不了」。
 - @aalis/api-session-settings、@aalis/plugin-session-settings：`ActualValue` 加第三个参数 `newSession: { place }`，在一个场所新建的根会话的行（新会话页）由提供方带上；原先这种行与一层的行一样什么都不给，插件推不出值。@aalis/plugin-reach 据它在新会话页上写出档位「工作区」，原先只写「按受众」。
 - @aalis/plugin-webui-server：页面的数据源抛错时宿主同样记一行告警「页面 <key>（<实例>）的数据源 <名> 没取到：<原因>」，声明式页面的组件与插件前端的数据源一样；原先只回 500，日志里查不到。
+- @aalis/plugin-agent：发出工具调用时先把带调用的那条回复写进存档，这一批工具都返回之后再写下各次的结果；原先整组在工具都返回之后一起写。工具执行当中写进存档的条目（经工具发出的文件、别人这时说的话）因此排在调用之后、结果之前，交给模型的历史里同样挪到这一组之后；执行当中进程退出留下的没有结果的调用照旧不交给模型。
+- @aalis/plugin-session-server：会话里的工具卡在发出调用处落定，工具执行当中出现的条目排在它之后，结果到了在卡上原地补上；原先这些条目排在这一步之前。历史里被这类条目隔成几组的一轮，前几组按这一轮的时间线画出，思考与工具带用时与 token，原先按分条的存档画、没有用时。
+- @aalis/plugin-memory-summary：压缩的切分点在最后一条回合记录之后有没写全的工具调用组时退到它之前，不论它后面还有没有别的消息（agent 先写调用、工具都返回之后才写结果，执行当中写进存档的消息排在两者之间）；原先只在快照的最后一条属于这样一组时才退。回合记录之前的没写全的组是执行当中进程退出留下的，照常压。
 - @aalis/api-session-protocol、@aalis/plugin-session-server、@aalis/plugin-webui-client：订阅的快照加 `streaming`，列出在途条目里还在流式的思考与她说的话。原先订阅晚于流式开始时（刷新页面、新会话发出第一条之后才打开），WebUI 把在想的思考当成已经想完，不写「正在思考」、不计时，回复也没有「正在输出」，直到这一条收尾。
 - @aalis/api-publish、@aalis/plugin-publish-review、@aalis/plugin-works-site：作品发布的三个包回到主仓维护。现在的形状：契约是 `works-site` 服务（目的地按登记 ID 认，能管理的提供 `management`：列出、查询、按版本新建与更新、下线）；Cloudflare Pages 目的地每件作品一个分支、一个网址，可以登记多个实例；发布审核提供 `works-publish` 工具组的五个工具（`site_destinations`、`site_list`、`site_get`、`site_publish`、`site_unpublish`）与 WebUI 的「作品管理」「从浏览器发布」两页，默认每次发布与下线都要 owner 批准，可配限定发布授权。与 0.2.0 的写法不兼容：`publish` 服务、提名与审核流水线都已不在。插件名即包名，目的地 ID 随之是 `@aalis/plugin-works-site` 起头的登记 ID。
 - 同一次工具调用先获准读取文件、再请求对外发布时，WebUI 会显示第二张审批卡，owner 可以继续批准或拒绝。

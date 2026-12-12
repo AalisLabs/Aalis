@@ -247,6 +247,56 @@ describe('plugin-memory-summary: 切分点', () => {
     ]);
     expect(llm.text()).not.toContain('<夹进来>');
   });
+
+  it('调用写下、结果还没写时又写进了别的消息（工具执行当中发出的文件、别人这时说的话）：切分点照样退到组首之前，它们与随后写入的结果都留在活跃历史里', async () => {
+    const llm = gatedLLM();
+    const { memory, compression } = await setup({}, llm.model);
+    await seed(memory, 's', 3);
+    await memory.saveMessage('s', { role: 'assistant', content: '', toolCalls: [call('a')] });
+    await memory.saveMessage('s', { role: 'user', content: '<执行当中>' });
+
+    const done = compression.compress('s', { reason: 'manual' });
+    await expect.poll(() => llm.requests.length).toBe(1);
+    await memory.saveMessage('s', { role: 'tool', toolCallId: 'a', content: '结果 a' });
+    llm.release();
+    await done;
+
+    expect(
+      (await active(memory, 's')).map(m => [m.role, m.toolCallId ?? m.toolCalls?.map(c => c.id).join() ?? m.content]),
+    ).toEqual([
+      ['assistant', 'a'],
+      ['user', '<执行当中>'],
+      ['tool', 'a'],
+      ['system', '对话已压缩'],
+    ]);
+    expect(llm.text()).not.toContain('<执行当中>');
+  });
+
+  it('执行当中进程退出留下的没写全的组，之后又有一轮写下了回合记录：不再等它的结果，照常压进摘要', async () => {
+    const llm = gatedLLM();
+    const { memory, compression } = await setup({}, llm.model);
+    await seed(memory, 's', 3);
+    await memory.saveMessage('s', {
+      role: 'assistant',
+      content: '<更早一轮的答>',
+      metadata: { turnRecord: { outcome: 'replied' } },
+    });
+    await memory.saveMessage('s', { role: 'assistant', content: '', toolCalls: [call('a')] });
+    await memory.saveMessage('s', { role: 'user', content: '<之后一轮的问>' });
+    await memory.saveMessage('s', {
+      role: 'assistant',
+      content: '<之后一轮的答>',
+      metadata: { turnRecord: { outcome: 'replied' } },
+    });
+
+    const done = compression.compress('s', { reason: 'manual' });
+    await expect.poll(() => llm.requests.length).toBe(1);
+    llm.release();
+    await done;
+
+    expect((await active(memory, 's')).map(shape)).toEqual([MARKER]);
+    expect(llm.text()).toContain('<之后一轮的答>');
+  });
 });
 
 describe('plugin-memory-summary: 落笔前核对', () => {

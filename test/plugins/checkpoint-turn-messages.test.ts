@@ -146,12 +146,13 @@ describe('连对话回滚只删这一轮的消息', () => {
     if (room) await host.agent.use.arrive(opening);
     await host.agent.use.handleMessage(opening);
     const contents = async () => (await host.memory.use.getHistory(session, 50)).map(m => m.content);
+    // 调用在发出时写下，工具执行当中写进存档的几条排在它之后、结果之前
     expect(await contents()).toEqual([
       expect.stringContaining('<A>'),
+      '',
       '<投递失败>',
       expect.stringContaining('<B>'),
       '<发出的图>',
-      '',
       'ok',
       '<A 的回复>',
     ]);

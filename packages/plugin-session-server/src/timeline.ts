@@ -19,10 +19,11 @@
 // 先后只按存档的时钟定。存档同一会话的各条按时间戳的先后写、先后通知，按收到写入通知的先后推出的条目就是历史的次序；唯一的例外是
 // 一到就记下的那一条被清掉之后在它到的位置另记的一条，它早于已推出的条目，这时订着的连接重新取快照。她一轮里一步的
 // 输出（思考、正文、工具卡、工具调用上限的通知）推出时还没写进聊天记录：排在最下面、按出现先后，这期间新出现的别的条目推送时带
-// insertBefore 排到这一步之前；存档写下她这一轮的产出（这一步的工具调用组、回复或回合记录）时这一步以那一条的时间戳落定，之后的接在
-// 它后面。回合条目排在这一轮的回合记录处，与历史从回合记录还原它的位置相同：写下回合记录之前它在这一轮的最下面，她的输出推出时带
-// insertBefore 排在它之前，她没有还没落定的输出时新出现的别的条目同样排在它之前；写下回合记录时它以那一条的时间戳落定。在做的步骤
-// 不进聊天记录，排在出现时这个会话里写下的最后一条之后。快照里各条按这些位置并进历史，与实时、收尾之后的历史同序。
+// insertBefore 排到这一步之前；存档写下她这一轮的产出（这一步带调用的那条回复、回复或回合记录）时这一步以那一条的时间戳落定，之后的接在
+// 它后面。agent 在发出调用时就写下带调用的那条回复，工具执行当中写进存档的条目因此排在这一步之后；这之后才出的工具卡（没报生成
+// 进度的调用开始执行时）落在那一条处，结果到了在卡上原地补上。回合条目排在这一轮的回合记录处，与历史从回合记录还原它的位置相同：
+// 写下回合记录之前它在这一轮的最下面，她的输出推出时带 insertBefore 排在它之前，她没有还没落定的输出时新出现的别的条目同样排在
+// 它之前；写下回合记录时它以那一条的时间戳落定。在做的步骤不进聊天记录，排在出现时这个会话里写下的最后一条之后。快照里各条按这些位置并进历史，与实时、收尾之后的历史同序。
 //
 // 回合结束之后还在等平台送达结果的，也算没收尾：迟到的结果按实时条目的 itemId 推出，这段时间里订阅的快照
 // 照样给出实时条目，两边对得上。存档里另有记录：回复没收下的由适配器记投递失败，经工具发出、收下了的、审批的结算、
@@ -140,6 +141,8 @@ interface Turn {
   unlanded: string[];
   /** 她已写进聊天记录的各步输出落定时的时间戳：快照按它与历史并 */
   landed: Map<string, number>;
+  /** 这一步带调用的那条回复写下的时间戳，到下一条产出写下为止：这时才出的工具卡落定在这里 */
+  issued?: number;
   next: number;
   /** 这一轮模型回过几次（agent:llm:after）：之后开始的工具调用是这次回复发出的一批 */
   replied: number;
@@ -613,6 +616,8 @@ export function createTimeline(deps: TimelineDeps) {
         batch: `${turn.turnId}/${turn.replied}`,
         ...(deps.lookup(turn.sessionId, info.toolName) ? { lookup: true } : {}),
       });
+      // 调用写下之后才出的卡（没报生成进度的调用）落在调用那一条处，执行当中写进存档的条目排在它之后
+      if (turn.issued !== undefined) land(turn, turn.issued);
       push(turn, 'item/started', item);
       return;
     }
@@ -737,7 +742,7 @@ export function createTimeline(deps: TimelineDeps) {
   }
 
   /**
-   * 存档写下了一条（message-archive:written）。她这一轮的产出（这一步的工具调用组、回复与回合记录，schema-message 的 TurnRecord）：
+   * 存档写下了一条（message-archive:written）。她这一轮的产出（这一步带调用的回复与各次的结果、回复与回合记录，schema-message 的 TurnRecord）：
    * 这一轮还没写进聊天记录的输出落定在它的时间戳；提问、通知、她与插件发出的附件、不是她回复的外发推成条目，带这个会话的回合 id、
    * 这一轮还没收尾的并进这一轮
    */
@@ -769,6 +774,7 @@ export function createTimeline(deps: TimelineDeps) {
         if (last && typeof visible === 'string') last.raw = stored.content ?? '';
       }
       land(turn, at);
+      turn.issued = stored.role === 'assistant' && stored.toolCalls?.length ? at : undefined;
       if (stored.metadata?.[WellKnownMetadataKeys.TurnRecord] !== undefined) turn.recorded = at;
       return;
     }

@@ -271,8 +271,8 @@ await messageArchive.use.archiveIncoming(message);
 - 群里（有聊天窗口的会话）不带来源的话由 agent 的 `arrive` 经 `recordArrival` 一到就记：网关过了指令相位就交来，记完才往下判，聊天记录按过指令相位的先后排，与触发判定等了多久、什么时候进一轮无关。之后它进了一轮、被吞掉或被放掉时只补那一条，位置不变；排着、还没进一轮的已在历史里。
 - IM 房间以外的会话（WebUI 与终端客户端的会话、子会话等）里的话与带来源的注入由 `plugin-agent` 的通道层在进入一轮时归档（`packages/plugin-agent/src/index.ts`）：每个会话同一时刻最多一轮，开轮的在 `agent:turn:before` 的默认动作里等这一批逐条处理完之后按入队先后逐条归档，插进来的在插入点逐条归档，禁言、停机与全部停止放掉的在这个会话在跑的一轮收尾时按先后归档，归档完这一轮才落定（会话删除与清消息历史放掉的不归档）。agent 在一个会话里的写入（这些输入、工具调用组、回复）都在这一轮的流程里依次发生，不交错；这些输入的存档次序因此与当时发给模型的次序一致，排着、还没进一轮的不在历史里。
 
-> ⚠️ **注意：不在 agent 这一轮流程里的写入可能夹进她的工具调用组。**
-> 群里一到就记的话，以及旁路的 shadow 归档另记的一条（`plugin-flow-control` 与触发插件都交给 message-archive 的 `archiveIncoming(message)`，见 `plugin-flow-control/src/index.ts`、`api-trigger/src/index.ts` 的 `archiveSwallowed`；一到就记过的只补那一条，不另记），与 agent 写一组的几次调用之间没有先后约束，取到的时间戳可能夹在组里的调用与结果之间、落进组中间。
+> ⚠️ **注意：工具执行当中的写入落在她的工具调用组中间。**
+> agent 发出调用时先写下带调用的那条回复，这一批工具都返回之后才写下结果。这期间写进存档的，即经工具发出的文件、群里一到就记的话，以及旁路的 shadow 归档另记的一条（`plugin-flow-control` 与触发插件都交给 message-archive 的 `archiveIncoming(message)`，见 `plugin-flow-control/src/index.ts`、`api-trigger/src/index.ts` 的 `archiveSwallowed`；一到就记过的只补那一条，不另记），时间戳落在调用与结果之间。
 >
 > 读历史的各方（agent 装载历史、会话服务的时间线、记忆摘要）按 schema-message 的 `groupToolCalls` 归组，夹在工具调用组中间的消息挪到组后。
 

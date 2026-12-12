@@ -2876,31 +2876,33 @@ describe('输入与回合', () => {
     await said('<乙>', '30002');
     expect(live()).toEqual(['<甲>', '<乙>', '想', '我先查一下', 'turn:']);
     expect(await fresh()).toEqual(live());
-    await t.toolStart('call-1', 'probe');
-    await later();
-    // 工具在跑：这一步（思考、正文与调用）等它返回才落库
-    await said('<丙>', '30003');
-    expect(live()).toEqual(['<甲>', '<乙>', '<丙>', '想', '我先查一下', 'call-1', 'turn:']);
-    expect(await fresh()).toEqual(live());
-    await t.toolEnd('call-1', 'probe', 'ok');
+    await t.generating('call-1', 'probe');
+    // 发出调用：带调用的那条回复写下，这一步（思考、正文与调用）落定
     await t.save({
       role: 'assistant',
       content: '我先查一下',
       reasoningContent: '想',
       toolCalls: [{ id: 'm1', type: 'function', function: { name: 'probe', arguments: '{}' } }],
     });
+    await t.toolStart('call-1', 'probe');
+    await later();
+    // 工具在跑：之后说的话接在这一步后面
+    await said('<丙>', '30003');
+    expect(live()).toEqual(['<甲>', '<乙>', '想', '我先查一下', 'call-1', '<丙>', 'turn:']);
+    expect(await fresh()).toEqual(live());
+    await t.toolEnd('call-1', 'probe', 'ok');
     await t.save({ role: 'tool', content: 'ok', toolCallId: 'm1', metadata: { callId: 'call-1' } });
     await later();
-    // 这一步落库了：之后说的话接在它后面
+    // 结果写下之后说的话同样接在后面
     await said('<丁>', '30004');
     await later();
-    expect(live()).toEqual(['<甲>', '<乙>', '<丙>', '想', '我先查一下', 'call-1', '<丁>', 'turn:']);
+    expect(live()).toEqual(['<甲>', '<乙>', '想', '我先查一下', 'call-1', '<丙>', '<丁>', 'turn:']);
     expect(await fresh()).toEqual(live());
     await t.text('查好了');
     await later();
     // 回复还在流
     await said('<戊>', '30005');
-    expect(live()).toEqual(['<甲>', '<乙>', '<丙>', '想', '我先查一下', 'call-1', '<丁>', '<戊>', '查好了', 'turn:']);
+    expect(live()).toEqual(['<甲>', '<乙>', '想', '我先查一下', 'call-1', '<丙>', '<丁>', '<戊>', '查好了', 'turn:']);
     expect(await fresh()).toEqual(live());
     // agent 的收尾：定稿校验、结束流、落库回复，再经出站的中间件发出
     await t.replyCheck();
@@ -2913,10 +2915,10 @@ describe('输入与回合', () => {
     expect(live()).toEqual([
       '<甲>',
       '<乙>',
-      '<丙>',
       '想',
       '我先查一下',
       'call-1',
+      '<丙>',
       '<丁>',
       '<戊>',
       '查好了',
@@ -2928,7 +2930,7 @@ describe('输入与回合', () => {
     await later();
     // 回复发出之后，这一轮收尾之前
     await said('<庚>', '30007');
-    const settled = ['<甲>', '<乙>', '<丙>', '想', '我先查一下', 'call-1', '<丁>', '<戊>', '查好了'];
+    const settled = ['<甲>', '<乙>', '想', '我先查一下', 'call-1', '<丙>', '<丁>', '<戊>', '查好了'];
     expect(live()).toEqual([...settled, 'turn:', '<己>', '<庚>']);
     expect(await fresh()).toEqual(live());
     await t.finish('replied');
@@ -2950,29 +2952,34 @@ describe('输入与回合', () => {
   }
   const userTextsAndCalls = (items: SessionItem[]) =>
     items.flatMap(i => (i.kind === 'user-message' ? [i.text] : i.kind === 'tool-call' ? [i.itemId] : []));
-  const toolGroup = (t: ReturnType<Awaited<ReturnType<typeof setup>>['openTurn']>) =>
-    t
-      .save({
-        role: 'assistant',
-        content: null,
-        toolCalls: [{ id: 'm1', type: 'function', function: { name: 'probe', arguments: '{}' } }],
-      })
-      .then(() => t.save({ role: 'tool', content: 'ok', toolCallId: 'm1', metadata: { callId: 'call-1' } }));
+  type OpenTurn = ReturnType<Awaited<ReturnType<typeof setup>>['openTurn']>;
+  /** agent 发出调用：写下带调用的那条回复 */
+  const issue = (t: OpenTurn) =>
+    t.save({
+      role: 'assistant',
+      content: null,
+      toolCalls: [{ id: 'm1', type: 'function', function: { name: 'probe', arguments: '{}' } }],
+    });
+  /** 这次调用返回之后写下它的结果 */
+  const result = (t: OpenTurn) =>
+    t.save({ role: 'tool', content: 'ok', toolCallId: 'm1', metadata: { callId: 'call-1' } });
 
   it('群里一句话的时间戳取在她这一步写库之前、存储写得慢：她这一步等存档真写下才落定，实时、在跑时的快照与收尾之后的历史同序', async () => {
     const { app, openTurn, live, fresh, said } = await watchRoom(userTextsAndCalls);
     const slow = holdSave(app, '<慢>');
     const t = openTurn(ROOM, { content: '<开轮>' });
-    await t.toolStart('call-1', 'probe');
+    await t.generating('call-1', 'probe');
     const saying = said('<慢>', '30002');
     await later();
-    await t.toolEnd('call-1', 'probe', 'ok');
-    // agent 写这一组：时间戳取在慢的那一条之后
-    const group = toolGroup(t);
+    // agent 发出调用：带调用的那条回复的时间戳取在慢的那一条之后
+    const issuing = issue(t);
     await later();
     slow.release();
     await saying;
-    await group;
+    await issuing;
+    await t.toolStart('call-1', 'probe');
+    await t.toolEnd('call-1', 'probe', 'ok');
+    await result(t);
     expect(live()).toEqual(['<慢>', 'call-1']);
     expect(await fresh()).toEqual(live());
     await t.finish('silent');
@@ -2980,18 +2987,68 @@ describe('输入与回合', () => {
     expect(await fresh()).toEqual(live());
   });
 
-  it('她这一步的工具都返回了、agent 还没写这一组时别人说的话：仍排在这一步之前，三处同序', async () => {
+  it('她这一步的工具都返回了、agent 还没写下结果时别人说的话：调用已写下，排在这一步之后，三处同序', async () => {
     const { openTurn, live, fresh, said } = await watchRoom(userTextsAndCalls);
     const t = openTurn(ROOM, { content: '<开轮>' });
+    await t.generating('call-1', 'probe');
+    await issue(t);
     await t.toolStart('call-1', 'probe');
     await t.toolEnd('call-1', 'probe', 'ok');
     await later();
     await said('<返回之后>', '30002');
     await later();
-    await toolGroup(t);
-    expect(live()).toEqual(['<返回之后>', 'call-1']);
+    await result(t);
+    expect(live()).toEqual(['call-1', '<返回之后>']);
     expect(await fresh()).toEqual(live());
     await t.finish('silent');
+    expect(await fresh()).toEqual(live());
+  });
+
+  it('调用写进存档之后才出的卡（没报生成进度的调用）落在调用那一条处：执行当中写进存档的条目排在它之后，实时、在跑时的快照与收尾之后的历史同序', async () => {
+    const { openTurn, live, fresh, said } = await watchRoom(userTextsAndCalls);
+    const t = openTurn(ROOM, { content: '<开轮>' });
+    await t.save({
+      role: 'assistant',
+      content: null,
+      toolCalls: [{ id: 'm1', type: 'function', function: { name: 'probe', arguments: '{}' } }],
+    });
+    await later();
+    await t.toolStart('call-1', 'probe');
+    await later();
+    await said('<执行当中>', '30002');
+    await later();
+    expect(live()).toEqual(['call-1', '<执行当中>']);
+    expect(await fresh()).toEqual(live());
+    await t.toolEnd('call-1', 'probe', 'ok');
+    await t.save({ role: 'tool', content: 'ok', toolCallId: 'm1', metadata: { callId: 'call-1' } });
+    await t.finish('silent');
+    expect(live()).toEqual(['call-1', '<执行当中>']);
+    expect(await fresh()).toEqual(live());
+  });
+
+  it('调用与结果在工具都返回之后才一起写下的写法（别的 agent 实现可以这样写）：下一步开始执行时出的卡不落在上一步的结果处，执行当中别人说的话排在它之前，三处同序', async () => {
+    const { openTurn, live, fresh, said } = await watchRoom(userTextsAndCalls);
+    const t = openTurn(ROOM, { content: '<开轮>' });
+    await t.toolStart('call-1', 'probe');
+    await t.toolEnd('call-1', 'probe', 'ok');
+    await issue(t);
+    await result(t);
+    await later();
+    await t.toolStart('call-2', 'probe');
+    await later();
+    await said('<第二步当中>', '30002');
+    await later();
+    expect(live()).toEqual(['call-1', '<第二步当中>', 'call-2']);
+    expect(await fresh()).toEqual(live());
+    await t.toolEnd('call-2', 'probe', 'ok');
+    await t.save({
+      role: 'assistant',
+      content: null,
+      toolCalls: [{ id: 'm2', type: 'function', function: { name: 'probe', arguments: '{}' } }],
+    });
+    await t.save({ role: 'tool', content: 'ok', toolCallId: 'm2', metadata: { callId: 'call-2' } });
+    await t.finish('silent');
+    expect(live()).toEqual(['call-1', '<第二步当中>', 'call-2']);
     expect(await fresh()).toEqual(live());
   });
 
@@ -3054,7 +3111,7 @@ describe('输入与回合', () => {
     expect(await fresh()).toEqual(live());
   });
 
-  it('她这一步还没落库时出现的别的条目（这次调用发出的图、宿主提示与指令的回复、会话里的一步）同样排在这一步之前：实时与这一轮在跑时取的快照同序，收尾之后的历史里落了库的几条同序', async () => {
+  it('她这一步还没落库时出现的别的条目（宿主提示与指令的回复、会话里的一步）同样排在这一步之前，调用写下之后这次调用发出的图排在它之后：实时与这一轮在跑时取的快照同序，收尾之后的历史里落了库的几条同序', async () => {
     const { host, archive, openTurn, live, fresh } = await watchRoom(items =>
       items.flatMap(i =>
         i.kind === 'tool-call'
@@ -3073,9 +3130,30 @@ describe('输入与回合', () => {
     };
     const t = openTurn(ROOM, { content: '<开轮>' });
     await t.text('我发张图');
-    await t.toolStart('call-1', 'send_image');
+    await t.generating('call-1', 'send_image');
     await later();
     const base = { sessionId: ROOM, platform: 'onebot', turnId: t.turnId };
+    await t.inside(() => send({ ...base, content: '<宿主提示>', source: 'system' }));
+    await later();
+    await send({ sessionId: ROOM, platform: 'onebot', content: '<指令的回复>', source: 'command' });
+    await later();
+    const step = (status: 'start' | 'done', text: string) =>
+      host.events.use.emit('session:step', { sessionId: ROOM, stepId: 'see', kind: 'media', status, text });
+    await step('start', '正在识图');
+    await later();
+    await archive.archiveIncoming({ content: '<别人的话>', sessionId: ROOM, platform: 'onebot', userId: '30001' });
+    const during = ['<宿主提示>', '<指令的回复>', '正在识图', '<别人的话>', '我发张图', 'call-1'];
+    expect(live()).toEqual(during);
+    expect(await fresh()).toEqual(during);
+
+    // 发出调用：这一步落定，这次调用发出的图排在它之后
+    await t.save({
+      role: 'assistant',
+      content: '我发张图',
+      toolCalls: [{ id: 'm1', type: 'function', function: { name: 'send_image', arguments: '{}' } }],
+    });
+    await t.toolStart('call-1', 'send_image');
+    await later();
     await t.inside(() =>
       send({
         ...base,
@@ -3086,44 +3164,40 @@ describe('输入与回合', () => {
       }),
     );
     await later();
-    await t.inside(() => send({ ...base, content: '<宿主提示>', source: 'system' }));
-    await later();
-    await send({ sessionId: ROOM, platform: 'onebot', content: '<指令的回复>', source: 'command' });
-    await later();
-    const step = (status: 'start' | 'done', text: string) =>
-      host.events.use.emit('session:step', { sessionId: ROOM, stepId: 'see', kind: 'media', status, text });
-    await step('start', '正在识图');
-    await later();
-    await archive.archiveIncoming({ content: '<别人的话>', sessionId: ROOM, platform: 'onebot', userId: '30001' });
-    const during = ['<图>', '<宿主提示>', '<指令的回复>', '正在识图', '<别人的话>', '我发张图', 'call-1'];
-    expect(live()).toEqual(during);
-    expect(await fresh()).toEqual(during);
+    expect(live()).toEqual([...during, '<图>']);
+    expect(await fresh()).toEqual(live());
 
     await step('done', '识图完成');
     await t.toolEnd('call-1', 'send_image', '{"ok":true}');
-    await t.save({
-      role: 'assistant',
-      content: '我发张图',
-      toolCalls: [{ id: 'm1', type: 'function', function: { name: 'send_image', arguments: '{}' } }],
-    });
     await t.save({ role: 'tool', content: '{"ok":true}', toolCallId: 'm1', metadata: { callId: 'call-1' } });
     await t.finish('silent');
     // 会话里的一步做完了不留
     expect(await fresh()).toEqual(live().filter(text => text !== '识图完成'));
   });
 
-  it('一步里并行的几次调用：先返回一次之后、另一次还在跑或已被停下还没返回时，别人说的话仍排在这一步之前；存档写下这一组之后的接在它后面', async () => {
+  it('一步里并行的几次调用：调用写下之后，先返回一次、另一次还在跑或已被停下还没返回时别人说的话排在这一步之后；结果写下之后的同样接在后面', async () => {
     const { host, openTurn, live, fresh, said } = await watchRoom(items =>
       items.flatMap(i => (i.kind === 'user-message' ? [i.text] : i.kind === 'tool-call' ? [i.itemId] : [])),
     );
     const t = openTurn(ROOM, { content: '<开轮>' });
+    await t.generating('call-a', 'probe', 0);
+    await t.generating('call-b', 'probe', 1);
+    await t.save({
+      role: 'assistant',
+      content: null,
+      toolCalls: ['a', 'b'].map(x => ({
+        id: `m${x}`,
+        type: 'function' as const,
+        function: { name: 'probe', arguments: '{}' },
+      })),
+    });
     await t.toolStart('call-a', 'probe');
     await t.toolStart('call-b', 'probe');
     await later();
     await t.toolEnd('call-b', 'probe', 'b');
     await said('<乙>', '30002');
     await later();
-    expect(live()).toEqual(['<乙>', 'call-a', 'call-b']);
+    expect(live()).toEqual(['call-a', 'call-b', '<乙>']);
     // 这一轮被停下：a 的结果过了 agent:tool:after（卡片落成 aborted），还没返回
     const stop = new AbortController();
     stop.abort();
@@ -3143,23 +3217,14 @@ describe('输入与回合', () => {
     );
     await said('<丙>', '30003');
     await later();
-    expect(live()).toEqual(['<乙>', '<丙>', 'call-a', 'call-b']);
+    expect(live()).toEqual(['call-a', 'call-b', '<乙>', '<丙>']);
     expect(await fresh()).toEqual(live());
     await t.toolEnd('call-a', 'probe', 'a');
-    await t.save({
-      role: 'assistant',
-      content: null,
-      toolCalls: ['a', 'b'].map(x => ({
-        id: `m${x}`,
-        type: 'function' as const,
-        function: { name: 'probe', arguments: '{}' },
-      })),
-    });
     for (const x of ['a', 'b'])
       await t.save({ role: 'tool', content: x, toolCallId: `m${x}`, metadata: { callId: `call-${x}` } });
     await later();
     await said('<丁>', '30004');
-    expect(live()).toEqual(['<乙>', '<丙>', 'call-a', 'call-b', '<丁>']);
+    expect(live()).toEqual(['call-a', 'call-b', '<乙>', '<丙>', '<丁>']);
     expect(await fresh()).toEqual(live());
   });
 
@@ -3412,6 +3477,96 @@ describe('历史', () => {
       } while (before !== undefined);
       expect(pages.flat(), `页长 ${limit}`).toEqual(whole);
     }
+  });
+
+  it('一轮里工具执行当中写进存档的条目把她的输出隔成几组：每组按这一轮的时间线画出自己那一段（思考与工具带用时），执行当中的条目排在调用之后', async () => {
+    const { server, sm, archive } = await setup();
+    const s = await sm.createSession({ name: 'S' });
+    const save = (m: Message) => archive.saveMessage(s.id, m);
+    const issue = (timestamp: number, content: string, reasoningContent: string, ...ids: string[]): Message => ({
+      role: 'assistant',
+      content,
+      reasoningContent,
+      timestamp,
+      metadata: { turnId: 't1' },
+      toolCalls: ids.map(id => ({ id, type: 'function', function: { name: 'probe', arguments: '{}' } })),
+    });
+    const result = (timestamp: number, toolCallId: string, callId: string): Message => ({
+      role: 'tool',
+      content: 'ok',
+      toolCallId,
+      timestamp,
+      metadata: { turnId: 't1', callId },
+    });
+    const meanwhile = (timestamp: number, content: string): Message => ({
+      role: 'user',
+      content,
+      timestamp,
+      metadata: { platform: 'webui', userId: 'console' },
+    });
+    const call = (callId: string, startTime: number) =>
+      ({
+        type: 'tool_call',
+        name: 'probe',
+        args: {},
+        result: 'ok',
+        startTime,
+        endTime: startTime + 600,
+        callId,
+      }) as const;
+    await save({ role: 'user', content: '<问>', timestamp: 1, metadata: { turnId: 't1', turnEntry: 'opened' } });
+    // 第一步并行两次调用，第二步一次；两步执行当中各有一条写进存档
+    await save(issue(2, '先查两处', '想', 'm1', 'm2'));
+    await save(meanwhile(3, '<第一步当中>'));
+    await save(result(4, 'm1', 'c1'));
+    await save(result(5, 'm2', 'c2'));
+    await save(issue(6, '再查一处', '再想', 'm3'));
+    await save(meanwhile(7, '<第二步当中>'));
+    await save(result(8, 'm3', 'c3'));
+    await save({
+      role: 'assistant',
+      content: '<答>',
+      timestamp: 9,
+      metadata: { turnId: 't1', turnRecord: { outcome: 'replied' } },
+      segments: [
+        { type: 'reasoning_text', content: '想', startTime: 1000, endTime: 1500, tokens: 7 },
+        { type: 'text', content: '先查两处' },
+        call('c1', 2000),
+        call('c2', 2000),
+        { type: 'reasoning_text', content: '再想', startTime: 3000, endTime: 3200 },
+        { type: 'text', content: '再查一处' },
+        call('c3', 4000),
+        { type: 'reasoning_text', content: '想好了', startTime: 5000, endTime: 5100 },
+        { type: 'text', content: '<答>' },
+      ],
+    });
+    const c = client(server());
+    await c.init();
+    const { items } = await c.call('session/history', { sessionId: s.id });
+    expect(
+      items.flatMap(i =>
+        i.kind === 'reasoning'
+          ? [['reasoning', i.text, i.durationMs, i.tokens]]
+          : i.kind === 'tool-call'
+            ? [['tool-call', i.itemId, i.durationMs]]
+            : i.kind === 'user-message' || i.kind === 'agent-message'
+              ? [[i.kind, i.text]]
+              : [],
+      ),
+    ).toEqual([
+      ['user-message', '<问>'],
+      ['reasoning', '想', 500, 7],
+      ['agent-message', '先查两处'],
+      ['tool-call', 'c1', 600],
+      ['tool-call', 'c2', 600],
+      ['user-message', '<第一步当中>'],
+      ['reasoning', '再想', 200, undefined],
+      ['agent-message', '再查一处'],
+      ['tool-call', 'c3', 600],
+      ['user-message', '<第二步当中>'],
+      ['reasoning', '想好了', 100, undefined],
+      ['agent-message', '<答>'],
+    ]);
   });
 
   it('历史里的工具卡同样分批：发出它的那条带工具调用的回复相同的一批（模型在后一步重用了调用 id 也按发出它的那一步认），别的组里同一位次的一步另成一批，新旧两种存档格式一样；没记调用 id 的没有', async () => {
@@ -5269,7 +5424,7 @@ describe('接 agent 与网关', () => {
     expect(sequence((await fresh.subscribe(s.id)).snapshot.items)).toEqual(live);
   });
 
-  it('第二次工具调用发出的附件先于这一组记进存档、夹在两组工具调用之间：刷新后前半段不重出，工具卡各一张，与实时逐条一致', async () => {
+  it('第二次工具调用发出的附件在这次调用写下之后、结果写下之前记进存档：排在第二张工具卡之后，刷新后前半段不重出，工具卡各一张，与实时逐条一致', async () => {
     const calls: ToolCallContext[] = [];
     const picture = { kind: 'image' as const, data: 'https://example.invalid/cat.png' };
     const started = await startAgent(
@@ -5309,14 +5464,14 @@ describe('接 agent 与网关', () => {
     const fresh = client(host.sessionProtocol.use);
     await fresh.init();
     const history = sequence((await fresh.subscribe(s.id)).snapshot.items);
-    // 发出的图在第二组落库之前落库：实时与刷新后都排在第二组之前
+    // 发出的图在第二次调用写下之后、结果写下之前落库：实时与刷新后都排在第二张工具卡之后
     expect(live).toEqual([
       { kind: 'user-message', text: '<找张图发来>', attachments: [] },
       { kind: 'agent-message', text: '先查一下', attachments: [] },
       { kind: 'tool-call', itemId: calls[0]?.callId, status: 'completed', result: '{"call":1}', settled: undefined },
-      { kind: 'agent-message', text: '', attachments: [{ kind: 'image', src: picture.data }] },
       { kind: 'agent-message', text: '再发图', attachments: [] },
       { kind: 'tool-call', itemId: calls[1]?.callId, status: 'completed', result: '{"call":2}', settled: undefined },
+      { kind: 'agent-message', text: '', attachments: [{ kind: 'image', src: picture.data }] },
       { kind: 'agent-message', text: '好了', attachments: [] },
     ]);
     expect(history).toEqual(live);
