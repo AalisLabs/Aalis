@@ -105,7 +105,6 @@ it('渠道按 create-aalis 自己 package.json 里的版本号定', async () => 
     const { dependencies } = JSON.parse(await readFile(join(dir, 'package.json'), 'utf-8'));
     const range = /^\d+\.\d+\.\d+-/.test(version) ? '^0.24.0-beta.2' : '^0.23.3';
     expect(dependencies).toEqual({ '@aalis/core': range, '@aalis/runtime': range });
-    expect(existsSync(join(dir, 'cli.mjs')), '没有 WebUI 服务的项目不生成终端入口').toBe(false);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -1,7 +1,7 @@
 # 终端客户端
 
 **包名**: `@aalis/cli`  
-**源码**: `packages/cli/src/`，部署自带的入口：仓库里是仓库根的 `src/cli.ts`，create-aalis 建的项目里是 `cli.mjs`
+**源码**: `packages/cli/src/`，命令 `aalis`（`bin.ts`）；仓库里的部署另有入口：仓库根的 `src/cli.ts`
 
 ## 概述
 
@@ -19,6 +19,8 @@ npm run aalis                      # 另一个终端：连上它
 npm run aalis -- --profile dev     # 连 data-dev/ 上的实例（npm 要在 -- 之后才把参数传给脚本）
 npm run aalis -- --help            # 用法
 ```
+
+`npm run aalis` 调 `@aalis/cli` 带的 `aalis` 命令。在项目目录或它的任何子目录里，也可以直接运行 `npx aalis`（参数直接跟在后面，如 `npx aalis --profile dev`）；全局装了 `@aalis/cli` 的，直接运行 `aalis`。命令从当前目录往上找第一个在 `dependencies` 里依赖了 `@aalis/runtime` 的 `package.json`，它所在的目录就是部署目录；没依赖它的、读不出的 `package.json` 跳过，到根也没有时用当前目录。
 
 仓库里的部署：
 
