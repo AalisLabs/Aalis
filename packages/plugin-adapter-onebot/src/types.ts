@@ -43,6 +43,8 @@ export interface NormalizedMessageEvent {
   groupId?: string;
   guildId?: string;
   channelId?: string;
+  /** 正文里按它标 `<at self>` 的 id：频道消息是自己的频道成员 id（没取到时为空、不标），别的消息是 selfId */
+  mentionSelfId?: string;
   message: OneBotMessageSegment[];
   /** 统一附件列表（image/record/video/file 等） */
   attachments?: Array<{
@@ -152,11 +154,12 @@ export interface OneBotProtocol {
   /** 解析原始事件类型 */
   parseEventType(raw: OneBotRawEvent): 'message' | 'meta' | 'notice' | 'request' | 'other';
 
-  /** 解析消息事件为标准化格式 */
+  /** 解析消息事件为标准化格式；channelSelfId 是自己的频道成员 id，v11 频道消息里的提及按它认 */
   parseMessageEvent(
     raw: OneBotRawEvent,
     fallbackSelfId: string,
     nicknameMap?: Map<string, string>,
+    channelSelfId?: string,
   ): NormalizedMessageEvent | null;
 
   /** 解析元事件为标准化格式 */
@@ -456,9 +459,9 @@ export function parseContentToSegments(content: string): ParsedSegment[] {
       if (text) segments.push({ type: 'text', data: { text } });
     }
     if (match[1] !== undefined || match[2] !== undefined) {
-      // at 标签：优先用 id 属性（新格式），回退到标签内容（旧格式/纯ID）
+      // at 标签：优先用 id 属性（新格式，标签内容是名字），回退到标签内容（旧格式/纯ID）
       const id = (match[1] ?? match[2]).trim();
-      segments.push({ type: 'at', data: { id } });
+      segments.push({ type: 'at', data: match[1] !== undefined && match[2] ? { id, name: match[2] } : { id } });
     } else if (match[3] !== undefined) {
       // face 标签：忽略，不转为消息段（防止 LLM 误发 QQ 表情，也兼容v12版本）
     } else if (match[4] !== undefined) {

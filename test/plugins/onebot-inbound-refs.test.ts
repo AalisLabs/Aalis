@@ -290,6 +290,49 @@ describe('onebot 入站：引用写在消息段的位置', () => {
     expect(t.actions).not.toContain('get_record');
   });
 
+  it('v11 频道消息带图：落盘后重写的正文照旧按她的频道成员 id 标出提及她的 at', async () => {
+    const tiny = '144115218677563300';
+    const t = await boot('v11', { get_guild_service_profile: { tiny_id: tiny } });
+    const before = t.inbound.length;
+    t.post({
+      post_type: 'message',
+      message_type: 'guild',
+      sub_type: 'channel',
+      self_id: Number(SELF),
+      guild_id: '40001',
+      channel_id: '50001',
+      user_id: '700',
+      message_id: '40001:50001:1',
+      message: [
+        { type: 'at', data: { qq: tiny } },
+        { type: 'image', data: { file: 'a.png', url: PNG_URI } },
+      ],
+    });
+    await until(() => t.inbound.length > before);
+    expect(t.inbound[before].content.replace(IMAGE_REF, '<ref>')).toBe(`<at self id="${tiny}">${tiny}</at><ref>`);
+  });
+
+  it('v12 消息带图：落盘后重写的正文照旧按账号标出提及她的 at', async () => {
+    const t = await boot('v12');
+    const before = t.inbound.length;
+    t.post({
+      type: 'message',
+      detail_type: 'group',
+      self: { platform: 'qq', user_id: SELF },
+      group_id: '20001',
+      user_id: '30001',
+      message_id: 'm1',
+      message: [
+        { type: 'mention', data: { user_id: SELF } },
+        { type: 'image', data: { file_id: 'i1', url: PNG_URI } },
+      ],
+    });
+    await until(() => t.inbound.length > before);
+    expect(t.inbound[before].content.replace(/\[图片 \| ref:attachments:\/[^\]]+\]/, '<ref>')).toBe(
+      `<at self id="${SELF}">${SELF}</at><ref>`,
+    );
+  });
+
   it('引用消息里的图片按段、按这个会话查描述缓存：手打的「[图片]」不被填成那张图的描述', async () => {
     const t = await boot('v11', {
       get_msg: {

@@ -6,6 +6,7 @@ import type {
   NormalizedRequestEvent,
   OneBotProtocol,
   OneBotRawEvent,
+  ParsedSegment,
   SendMessageParams,
 } from './types.js';
 import { normalizeOneBotMessage, segmentSource, segmentsToText, toV11Segments } from './types.js';
@@ -19,6 +20,8 @@ import { normalizeOneBotMessage, segmentSource, segmentsToText, toV11Segments } 
  * - 发送消息: send_msg / send_private_msg / send_group_msg
  * - 获取自身信息: get_login_info
  * - 获取版本: get_version_info
+ * - QQ 频道（实现端的扩展）：消息事件 message_type guild、sub_type channel，发送 send_guild_channel_msg；频道、子频道与成员
+ *   的 id 都是字符串，可能超出安全整数，照原样传
  */
 export class OneBotV11 implements OneBotProtocol {
   readonly version = 'v11' as const;
@@ -26,6 +29,13 @@ export class OneBotV11 implements OneBotProtocol {
   readonly unsupportedRetcode = 1404;
 
   buildSendMessage(params: SendMessageParams): { action: string; params: Record<string, unknown> } {
+    if (params.detailType === 'channel') {
+      const [guild_id, channel_id] = params.targetId.split(':');
+      return {
+        action: 'send_guild_channel_msg',
+        params: { guild_id, channel_id, message: toV11Segments(channelSegments(params.segments)) },
+      };
+    }
     const actionParams: Record<string, unknown> = {
       message: toV11Segments(params.segments),
     };
@@ -83,14 +93,18 @@ export class OneBotV11 implements OneBotProtocol {
     raw: OneBotRawEvent,
     fallbackSelfId: string,
     nicknameMap?: Map<string, string>,
+    channelSelfId?: string,
   ): NormalizedMessageEvent | null {
     const selfId = raw.self_id != null ? String(raw.self_id) : fallbackSelfId;
-    const detailType = (raw.message_type ?? 'private') as string;
+    const channel = raw.message_type === 'guild' && raw.sub_type === 'channel';
+    const detailType = channel ? 'channel' : ((raw.message_type ?? 'private') as string);
+    // 频道里的提及写的是频道成员 id，不是登录的 QQ 号
+    const mentionSelfId = channel ? channelSelfId : selfId;
     // 段数组 / CQ 字符串 / 仅 raw_message 原文三种载荷在此归一（见 normalizeOneBotMessage）：
     // 之后附件/回复/富文本只有段数组一条路径——CQ 码不流进文本，<at self> 标记与 selfId
     // 判定只有一处，raw_message 回退路径上同样成立。
     const message = normalizeOneBotMessage(raw.message, raw.raw_message);
-    const text = segmentsToText(message, selfId, nicknameMap);
+    const text = segmentsToText(message, mentionSelfId, nicknameMap);
 
     if (!text.trim()) return null;
 
@@ -148,6 +162,9 @@ export class OneBotV11 implements OneBotProtocol {
       userId: raw.user_id != null ? String(raw.user_id) : undefined,
       nickname,
       groupId: raw.group_id != null ? String(raw.group_id) : undefined,
+      guildId: raw.guild_id != null ? String(raw.guild_id) : undefined,
+      channelId: raw.channel_id != null ? String(raw.channel_id) : undefined,
+      mentionSelfId,
       message,
       attachments: attachments.length > 0 ? attachments : undefined,
       replyToMessageId,
@@ -304,4 +321,13 @@ export class OneBotV11 implements OneBotProtocol {
 
     return null;
   }
+}
+
+/** 频道发送只收文字（实现端的约定）：提及写成「@名字」（没有名字写 id），引用段不发，别的段照常交给实现端 */
+function channelSegments(segments: ParsedSegment[]): ParsedSegment[] {
+  return segments.flatMap((seg): ParsedSegment[] => {
+    if (seg.type === 'reply') return [];
+    if (seg.type === 'at') return [{ type: 'text', data: { text: `@${String(seg.data.name ?? seg.data.id)}` } }];
+    return [seg];
+  });
 }

@@ -17,7 +17,7 @@ import { fakeMemory } from '../fixtures/session-memory.js';
 
 // ════════════════════════════════════════════════════════════
 // OneBot 入站带的平台类型名与聊天窗口：适配器把实现端给的消息类型原样带成类型名，会话管理按它的声明记下聊天窗口。
-// 声明里没有的类型（如部分 v11 实现扩展的 guild）按多方记下并告警，不当成一对一：否则第一个发言的若是 owner，
+// 声明里没有的类型（如 v11 的 guild 里 channel 之外的子类型）按多方记下并告警，不当成一对一：否则第一个发言的若是 owner，
 // 这个多人窗口就成了 owner 的一对一。频道的窗口 id 是 `<guild>:<channel>`，消息上的 groupId 与聊天窗口记下的目标一致。
 // 本地启动一个假的 OneBot 实现端推送消息事件。
 // ════════════════════════════════════════════════════════════
@@ -118,7 +118,7 @@ async function boot(protocol: 'v11' | 'v12') {
 }
 
 describe('OneBot 入站的平台类型名', () => {
-  it('v11 的 guild 消息（声明里没有的类型）：原样带出类型名，记成多方并告警一次；owner 先发言也是 room', async () => {
+  it('v11 的 guild 消息、子类型不是 channel（声明里没有的类型）：原样带出类型名，记成多方并告警一次；owner 先发言也是 room', async () => {
     const t = await boot('v11');
     const guild = (userId: string) => ({
       time: 0,

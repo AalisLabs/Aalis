@@ -10,6 +10,7 @@
 
 ## 未发布
 
+- @aalis/plugin-adapter-onebot：v11 接上 QQ 频道（实现端的扩展）。`message_type` 为 `guild`、`sub_type` 为 `channel` 的消息原先按未声明的 `guild` 类型记、窗口 id 缺子频道，现在记成 `channel`，窗口 id 是 `{guild_id}:{channel_id}`；连上时取自己的频道成员 id（`get_guild_service_profile`），按它认出提及她的；往频道发走 `send_guild_channel_msg`，提及写成「@名字」、引用段不发（实现端只收文字），id 都照字符串传。
 - @aalis/schema-message、@aalis/plugin-message-archive、@aalis/plugin-chat-approval、@aalis/plugin-session-server：聊天窗口里发的审批卡与它的结局，原先在 WebUI 的房间里另画成一条通知，与工具卡上的同一张卡重复。出站消息加 `approvalId`（元数据键 `ApprovalId`），聊天审批发卡与结局时带上，存档照记，会话服务的房间见到它不另画；回别人应答的话不带，照常显示。
 - @aalis/plugin-publish-review、@aalis/api-publish：「作品管理」的作品表与读取失败那一行，「目的地」一栏写目的地的名称，原先写登记 ID（详情里照旧有 ID）；名称的取法抽成 `destinationLabel`，目的地表同用它。
 - @aalis/api-publish（破坏性）、@aalis/plugin-works-site、@aalis/plugin-publish-review：根上不收 `_worker.js` 是 Cloudflare Pages 自己的限制，从共用的 `sitePathProblem` 挪到 Cloudflare 那个目的地：作品站服务加可选的 `pathProblem(path)`，写明这个目的地另外不收的路径；`sitePathProblem` 加第二个参数（目的地），先按共用规则、再按它判。发布审核列文件与浏览器上传页传文件时都带上目的地，照旧在发之前拦下。别家目的地不再被这一条拦住。

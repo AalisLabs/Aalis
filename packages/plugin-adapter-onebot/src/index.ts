@@ -276,6 +276,8 @@ interface ConnectionState {
   status: 'online' | 'offline' | 'connecting';
   selfId?: string;
   selfNickname?: string;
+  /** 自己的频道成员 id（v11 的频道扩展，经 get_guild_service_profile 取）：频道消息里的提及按它认 */
+  selfTinyId?: string;
   protocol?: OneBotProtocol;
   /** 协议设成自动、探测没得出结果时发的提示，探出之后撤回 */
   protocolNotice?: NoticeHandle;
@@ -433,6 +435,9 @@ const PLATFORM = 'onebot';
 // ===== 协议版本实例 =====
 const protocolV11 = new OneBotV11();
 const protocolV12 = new OneBotV12();
+
+/** v11 的频道扩展里取自己频道成员 id 的动作 */
+const CHANNEL_PROFILE = 'get_guild_service_profile';
 
 // ===== 重连配置 =====
 const RECONNECT_INTERVAL = 5000;
@@ -1823,11 +1828,20 @@ function runAdapter(caps: Caps): void {
   }
 
   /**
-   * 账号或昵称还缺着时向实现端取自己的账号信息：连上时取一次；账号未登录时取不到，同一条连接上登录之后（实现端不断开重连）
-   * 心跳转为在线时再取。取不到只记 debug
+   * v11 的频道成员 id 还缺着时向实现端取它（实现端回过不支持的，这条连接上不再取），账号或昵称还缺着时取自己的账号信息：连上时取
+   * 一次；账号未登录时取不到，同一条连接上登录之后（实现端不断开重连）心跳转为在线时再取。取不到只记 debug
    */
   async function fetchSelfInfo(state: ConnectionState): Promise<void> {
-    if (!state.protocol || (state.selfId && state.selfNickname)) return;
+    if (!state.protocol) return;
+    if (state.protocol.version === 'v11' && !state.selfTinyId && !state.unsupported.has(CHANNEL_PROFILE)) {
+      try {
+        const data = (await sendOptional(state, CHANNEL_PROFILE, {})) as { tiny_id?: unknown } | null;
+        if (data?.tiny_id != null) state.selfTinyId = String(data.tiny_id);
+      } catch (err) {
+        logger.use.debug(`获取频道成员 id 失败: ${err}`);
+      }
+    }
+    if (state.selfId && state.selfNickname) return;
     try {
       const action = state.protocol.getSelfInfoAction();
       const data = await sendAction(state, action, {});
@@ -2108,7 +2122,7 @@ function runAdapter(caps: Caps): void {
     }
 
     const fallbackSelfId = state.selfId ?? 'unknown';
-    const event = state.protocol.parseMessageEvent(raw, fallbackSelfId, nicknameCache);
+    const event = state.protocol.parseMessageEvent(raw, fallbackSelfId, nicknameCache, state.selfTinyId);
     if (!event) {
       // 解析器把消息丢弃（通常是文本为空），打日志暴露原始段类型以便诊断
       const segs = Array.isArray(raw.message)
@@ -2144,7 +2158,7 @@ function runAdapter(caps: Caps): void {
       return;
     }
 
-    // 类型名原样带出实现端给的消息类型：声明里没有的（如部分 v11 实现扩展的 guild）由会话管理按多方记下并告警
+    // 类型名原样带出实现端给的消息类型：声明里没有的（如 v11 的 guild 里 channel 之外的子类型）由会话管理按多方记下并告警
     const sessionType = event.detailType;
     // 多方窗口的 id：群为群号，频道为 `<guild>:<channel>`（入站消息的 groupId 与聊天窗口的目标都用它）
     const groupId =
@@ -2217,7 +2231,7 @@ function runAdapter(caps: Caps): void {
           if (local) refs.set(att.segment, formatAttachmentRef({ kind: ATTACHMENT_REF_KINDS[att.kind], ref: local }));
         });
         if (refs.size > 0)
-          event.text = segmentsToText(event.message, event.selfId, nicknameCache, seg => refs.get(seg));
+          event.text = segmentsToText(event.message, event.mentionSelfId, nicknameCache, seg => refs.get(seg));
 
         // 主动展开合并转发，LLM 不必再调用工具。展开另放 forwards，正文里留占位：转发里别人的话不算发言人写的，存档拼回原位。
         // 转发里的媒体与直接收到的附件同样经 upload 存：交接完之前清理不删

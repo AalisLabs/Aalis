@@ -146,6 +146,7 @@ export class OneBotV12 implements OneBotProtocol {
       groupId: raw.group_id != null ? String(raw.group_id) : undefined,
       guildId: raw.guild_id != null ? String(raw.guild_id) : undefined,
       channelId: raw.channel_id != null ? String(raw.channel_id) : undefined,
+      mentionSelfId: selfId,
       message,
       attachments: attachments.length > 0 ? attachments : undefined,
       replyToMessageId,
