@@ -165,32 +165,38 @@ function registerCommands({
   // 时限内不回也取消。问的是「确定要这么做吗」，不是 owner 审批：非 owner 的发出者本人确认即可。
   const INTENT_TIMEOUT_MS = 60_000;
   const YES = /^\s*(?:y|yes)\s*$/i;
-  /** 等回复的意图确认：键是会话与发出者，值是结算函数 */
-  const intents = new Map<string, (confirmed: boolean) => void>();
+  /** 等回复的意图确认：键是会话与发出者；settle 结算，done 在问它的那次调用把回复发出之后兑现 */
+  const intents = new Map<string, { settle: (confirmed: boolean) => void; done: Promise<void> }>();
   const intentKey = (m: IncomingMessage) => `${m.sessionId}\n${m.platform}\n${m.userId}`;
 
-  /** 向这条消息的发出者问 question，之后接上怎么回与时限 */
-  function askIntent(message: IncomingMessage): (question: string | TextRef) => Promise<boolean> {
+  /** 向这条消息的发出者问 question，之后接上怎么回与时限；done 是问它的那次调用发完回复 */
+  function askIntent(message: IncomingMessage, done: Promise<void>): (question: string | TextRef) => Promise<boolean> {
     return question =>
       new Promise<boolean>(resolve => {
         const key = intentKey(message);
-        const settle = (confirmed: boolean) => {
-          clearTimeout(timer);
-          if (intents.get(key) === settle) intents.delete(key);
-          resolve(confirmed);
+        const entry = {
+          settle: (confirmed: boolean) => {
+            clearTimeout(timer);
+            if (intents.get(key) === entry) intents.delete(key);
+            resolve(confirmed);
+          },
+          done,
         };
-        const timer = setTimeout(() => settle(false), INTENT_TIMEOUT_MS);
+        const timer = setTimeout(() => entry.settle(false), INTENT_TIMEOUT_MS);
         timer.unref?.();
-        intents.set(key, settle);
+        intents.set(key, entry);
         void reply(message, t('confirmIntent', { question, seconds: INTENT_TIMEOUT_MS / 1000 }));
       });
   }
 
   // 停用（含重载）、停机时等待中的确认按取消结算：新实例不认得它们，留到时限只会在关完之后才回「已取消」。结算时本插件登记的
-  // 中间件已撤，正在等确认的那几次调用照常往下走，取消的回复经网关发出
-  lifecycle.use.onDispose(() => {
-    for (const settle of [...intents.values()]) settle(false);
-  }, '取消等待中的意图确认');
+  // 中间件已撤，正在等确认的那几次调用照常往下走；等它们把回复发完才算关完，网关（必需，等本插件关完才关）这时还在，回复照样
+  // 过出站链。只等这几次：别的在跑的指令（如触发这次停机的 /shutdown）不等
+  lifecycle.use.onDispose(async () => {
+    const waiting = [...intents.values()];
+    for (const { settle } of waiting) settle(false);
+    await Promise.all(waiting.map(({ done }) => done));
+  }, '取消等待中的意图确认，等这几次调用发完回复');
 
   hooks.use.middleware(INBOUND_PHASE.COMMAND, async (data, next) => {
     const { message } = data;
@@ -200,9 +206,9 @@ function registerCommands({
     const content = message.content ?? '';
     const at = AT_SELF_PATTERN.exec(content);
     const text = at?.index === 0 ? content.slice(at[0].length) : content;
-    const settle = injected ? undefined : intents.get(intentKey(message));
-    if (settle) {
-      settle(YES.test(text));
+    const pending = injected ? undefined : intents.get(intentKey(message));
+    if (pending) {
+      pending.settle(YES.test(text));
       return;
     }
     // 带 source 又没声明 ownerApproved 的注入不是人亲手写的，与没有文字的消息一样不参与命令解析
@@ -217,8 +223,12 @@ function registerCommands({
     // 排队的指令等这个会话里排在前面的都处理完再执行（执行完之前后到的不交给 agent）；等的期间会话删了的不执行、不回话
     const queued = !registry.immediate(parsed.name, parsed.args);
     if (queued && !(await data.preceding())) return;
-    // 人亲手输入的消息才问得到发出者
-    const confirm = !injected && message.userId !== undefined ? askIntent(message) : undefined;
+    // 人亲手输入的消息才问得到发出者；这次调用发完回复（或出错）时兑现 done
+    let finish = () => {};
+    const done = new Promise<void>(resolve => {
+      finish = resolve;
+    });
+    const confirm = !injected && message.userId !== undefined ? askIntent(message, done) : undefined;
 
     let result: Awaited<ReturnType<CommandRegistry['run']>>;
     try {
@@ -252,6 +262,8 @@ function registerCommands({
     } catch (err) {
       logger.use.warn(`指令执行失败: ${err}`);
       return;
+    } finally {
+      finish();
     }
     // 命令命中：不调用 next() —— 整个入站管道立即停止（不再进入 trigger/flow/dispatch）
     if (!continues(result)) return;

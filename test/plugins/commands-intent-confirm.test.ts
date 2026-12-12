@@ -178,6 +178,28 @@ describe('人亲手输入的指令：向发出者本人确认意图', () => {
     expect(s.runs()).toBe(0);
   });
 
+  it('停机：处理函数自己问的确认按取消结算后，它过一会儿才交回的回复照样过网关的出站链发出，停机等它发完', async () => {
+    const s = await setup();
+    s.host.commands.use
+      .command('later', '探针', { policy: { level: 0, confirm: false } })
+      .action(async ({ session }) => {
+        const answer = await session.confirm?.('<问题>？');
+        await new Promise(r => setTimeout(r, 30));
+        return `答 ${answer}`;
+      });
+    const dispatched: string[] = [];
+    s.host.hooks.use.middleware('outbound:dispatch', async (data, next) => {
+      dispatched.push(data.message.content);
+      await next();
+    });
+    await s.say({ content: '/later' });
+    await vi.waitFor(() => expect(s.to(DM)).toHaveLength(1));
+    apps.splice(apps.indexOf(s.app), 1);
+    await s.app.stop();
+    expect(s.to(DM)[1]).toBe('答 false');
+    expect(dispatched.at(-1)).toBe('答 false');
+  });
+
   it('不知道发出者是谁（适配器没给 userId）：问不到本人，直接拒，不发提示', async () => {
     const s = await setup();
     await s.say({ content: '/probe', userId: undefined });
