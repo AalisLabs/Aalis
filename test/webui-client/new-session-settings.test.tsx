@@ -5,7 +5,6 @@ import type { SessionMethodParams, SettingRow } from '../../packages/api-session
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
-  choose,
   type Harness,
   HOME_WORKSPACE,
   INIT,
@@ -59,6 +58,8 @@ const MODELS = {
   ],
 };
 const BETA = { provider: '@aalis/llm-a', model: 'beta' };
+/** 模型列表比设置各行晚到（负载高时的先后）：面板每次挂载都重取，没到时下拉里只有当前值 */
+const lateModels = () => new Promise(resolve => setTimeout(() => resolve(MODELS), 50));
 
 /** 新建的会话会继承的各行：模型出自平台档，人设出自工作区场所，纯文字落在作者默认 */
 const rowsIn = (persona: string): SettingRow[] => [
@@ -106,6 +107,11 @@ function handlers(overrides: Record<string, (params: never) => unknown> = {}) {
 const input = () => main().getByRole('textbox', { name: '消息' }) as HTMLTextAreaElement;
 const model = () => main().getByRole('combobox', { name: '模型' });
 const panel = () => within(screen.getByRole('complementary', { name: '会话面板' }));
+/** 选一个模型：点开后等那一项出现再点（面板每次挂载都重取模型列表，没到时只有当前值一项） */
+async function chooseModel(label: string) {
+  fireEvent.click(model());
+  fireEvent.click(await screen.findByRole('option', { name: label }));
+}
 const sendText = (text: string) => {
   fireEvent.change(input(), { target: { value: text } });
   fireEvent.keyDown(input(), { key: 'Enter', keyCode: 13 });
@@ -148,7 +154,7 @@ describe('新会话页的设置', () => {
   it('改动只记在页面上，不写设置，按改过的显示、可以恢复继承；发第一条消息时先建会话，把改过的几项写进新会话这一层，再发消息', async () => {
     app = await renderApp('/', handlers(), { '/api/models/llm': MODELS });
     await vi.waitFor(() => expect(model().textContent).toBe('alpha'));
-    choose(model(), 'beta');
+    await chooseModel('beta');
     fireEvent.click(panel().getByRole('button', { name: '高级' }));
     const group = panel().getByRole('group', { name: '纯文字' });
     const plain = within(group);
@@ -174,14 +180,14 @@ describe('新会话页的设置', () => {
 
   it('改过的按工作区分开：同一页里换了要建的工作区（换查询串）就清掉，换回来也不在', async () => {
     const at = (key: string) => `/?${new URLSearchParams({ workspace: key })}`;
-    app = await renderApp([at(HOME_WORKSPACE.key), at(PROJECT.key)], handlers(), { '/api/models/llm': MODELS });
+    app = await renderApp([at(HOME_WORKSPACE.key), at(PROJECT.key)], handlers(), { '/api/models/llm': lateModels });
     await panel().findByText('<项目人设>');
     await vi.waitFor(() => expect(model().textContent).toBe('alpha'));
-    choose(model(), 'beta');
+    await chooseModel('beta');
     app.back();
     await panel().findByText('<工作区人设>');
     expect(model().textContent).toBe('alpha');
-    choose(model(), 'beta');
+    await chooseModel('beta');
     app.forward();
     await panel().findByText('<项目人设>');
     expect(model().textContent).toBe('alpha');
@@ -201,7 +207,7 @@ describe('新会话页的设置', () => {
       { '/api/models/llm': MODELS },
     );
     await vi.waitFor(() => expect(model().textContent).toBe('alpha'));
-    choose(model(), 'beta');
+    await chooseModel('beta');
     sendText('开始吧');
     const alert = await main().findByRole('alert');
     expect(alert.textContent).toBe('模型没写进新会话，消息没发出：不认识的模型');
@@ -224,7 +230,7 @@ describe('新会话页的设置', () => {
       { '/api/models/llm': MODELS },
     );
     await vi.waitFor(() => expect(model().textContent).toBe('alpha'));
-    choose(model(), 'beta');
+    await chooseModel('beta');
     fireEvent.click(panel().getByRole('button', { name: '高级' }));
     const plain = within(panel().getByRole('group', { name: '纯文字' }));
     fireEvent.click(plain.getByRole('switch', { name: '纯文字' }));
