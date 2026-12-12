@@ -3,14 +3,13 @@ import { text, tr } from '../language';
 import type { SessionSummary } from '../protocol/session-client';
 import { t } from '../texts';
 
-/** 会话的状态，要紧的在前：需要我处理、出错、被打断、完成未读、运行中。列表与房间表都按这个先后排 */
-export const STATUS_ORDER = ['attention', 'error', 'interrupted', 'unread', 'running'] as const;
+/** 会话的状态，要紧的在前：出错、被打断、完成未读、运行中。列表与房间表都按这个先后排 */
+export const STATUS_ORDER = ['error', 'interrupted', 'unread', 'running'] as const;
 
 /** 会话此刻最要紧的一种状态，一种状态一种表达 */
 export const statusOf = (s: SessionSummary) => STATUS_ORDER.find(status => s[status]);
 
 const TEXT = {
-  attention: t('waitingApproval'),
   error: t('error'),
   interrupted: t('turnInterrupted'),
   running: t('running'),

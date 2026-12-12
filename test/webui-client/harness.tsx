@@ -109,7 +109,7 @@ export function room(id: string, instance: string | undefined, fields: Partial<S
 }
 
 export function group(instance: string | undefined, fields: Partial<RoomGroup> = {}): RoomGroup {
-  return { platform: 'onebot', instance, label: instance ?? 'onebot', rooms: 0, accounts: 1, attention: 0, ...fields };
+  return { platform: 'onebot', instance, label: instance ?? 'onebot', rooms: 0, accounts: 1, ...fields };
 }
 
 /** 项目工作区的一组：键是 workspace:<id>，目录是 /zz/<id> */

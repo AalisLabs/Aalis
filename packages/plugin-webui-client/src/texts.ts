@@ -477,7 +477,6 @@ const SOURCE = {
   removeExtraDirOf: '移除附加目录「{path}」',
   addExtraDirOf: '添加附加目录「{path}」',
   roomCount: '{count, number} 个房间',
-  groupAttention: '{count, number} 个需要处理',
   roomTable: '用表格查看「{group}」的全部房间',
   showLess: '收起',
   restCount: '其余 {count, number} 个',

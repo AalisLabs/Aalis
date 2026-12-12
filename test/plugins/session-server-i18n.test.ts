@@ -381,7 +381,7 @@ describe('会话协议按全局默认层的语言渲染', () => {
     );
     const archive = (c: Client) => c.fail('session/archive', { sessionId: 's1' });
     const failed = await Promise.all(conns.map(async c => (await archive(c)).message));
-    const group = { platform: 'onebot', label: t('adapter'), rooms: 0, accounts: 0, attention: 0 };
+    const group = { platform: 'onebot', label: t('adapter'), rooms: 0, accounts: 0 };
     server.notify(
       'sessions/changed',
       () => ({ upserts: [], removes: [], groups: [group], workspaces: [] }),

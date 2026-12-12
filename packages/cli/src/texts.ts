@@ -27,7 +27,6 @@ const SOURCE = {
   listFailed: '没能列出会话：{reason}',
   sessionCurrent: '当前',
   sessionRunning: '运行中',
-  sessionAttention: '需要处理',
   sessionError: '出错',
   sessionInterrupted: '被打断',
   turnInterrupted: '这一轮被打断',

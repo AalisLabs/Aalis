@@ -27,8 +27,8 @@ import {
 import { snapshot, userMessage } from './items.js';
 
 // ════════════════════════════════════════════════════════════
-// 会话列表：「工作区」在上，一个工作区一组，组里是场所是它的会话；房间按适配器实例分组；状态与排序、行首标记；房间组
-// 默认折叠、有需要处理的自动展开，组内只露出需要处理、出错、被打断、运行中、有后台工作与近 7 天她开过口的房间；归档区；只列根会话，
+// 会话列表：「工作区」在上，一个工作区一组，组里是场所是它的会话；房间按适配器实例分组；状态与排序、行首标记，有未结审批的
+// 不标、不靠前；房间组默认折叠，组内只露出出错、被打断、运行中、有后台工作与近 7 天她开过口的房间；归档区；只列根会话，
 // 行上写「后台 N」与出错原因；行的「更多」，删除与取消登记的确认框列出会一起停掉的；推送即时更新；断线重连后重取；翻页取全；
 // 新建工作区（逐层选本机文件夹）与取消登记，在工作区里新建会话
 // ════════════════════════════════════════════════════════════
@@ -102,7 +102,7 @@ const headers = (area: HTMLElement) =>
   [...area.querySelectorAll('.disclosure')].slice(1).map(button => button.textContent);
 
 describe('会话列表', () => {
-  it('工作区的组里按需要处理、出错、被打断、完成未读、运行中排前，其余按最后活动；行首标记与状态句', async () => {
+  it('工作区的组里按出错、被打断、完成未读、运行中排前，其余按最后活动；有未结审批的不靠前、不标；行首标记与状态句', async () => {
     const mine = [
       summary('idle-old', { title: '旧会话', updatedAt: NOW - 3 * DAY }),
       summary('running', { title: '在跑', running: true, updatedAt: NOW - DAY }),
@@ -114,10 +114,10 @@ describe('会话列表', () => {
     ];
     app = await renderApp('/s/idle-new', { 'sessions/list': lists(p => (p.section === 'owner' ? mine : [])) });
     const list = await within(section('工作区')).findByRole('list', { name: '默认工作区' });
-    expect(titles(list)).toEqual(['要批准', '出了错', '断了', '有回复', '在跑', '新会话一', '旧会话']);
+    expect(titles(list)).toEqual(['出了错', '断了', '有回复', '在跑', '新会话一', '旧会话', '要批准']);
     const row = (title: string) => within(list).getByRole('link', { name: new RegExp(title) });
-    expect(row('要批准').textContent).toContain('需要处理');
-    expect(row('要批准').textContent).toContain('等你批准');
+    expect(row('要批准').textContent).not.toContain('需要处理');
+    expect(row('要批准').textContent).not.toContain('等你批准');
     expect(row('出了错').textContent).toContain('出错');
     expect(row('断了').textContent).toContain('被打断');
     expect(row('有回复').textContent).toContain('未读');
@@ -128,19 +128,18 @@ describe('会话列表', () => {
     expect(listRequests()[0]).toEqual({ section: 'owner', limit: 200 });
   });
 
-  it('房间按适配器实例分组：组头写通用图标、组名、房间数与需要处理的数；组默认折叠，有需要处理的组自动展开', async () => {
-    const groups = [
-      group('im-a', { label: 'QQ 主号', rooms: 3, attention: 1 }),
-      group('im-b', { label: 'QQ 小号', rooms: 4 }),
+  it('房间按适配器实例分组：组头写通用图标、组名与房间数，不写有未结审批的数；组默认折叠，点开才取组里的房间', async () => {
+    const groups = [group('im-a', { label: 'QQ 主号', rooms: 3 }), group('im-b', { label: 'QQ 小号', rooms: 4 })];
+    const rooms = [
+      room('r1', 'im-a', { title: '示例群 A', attention: true, lastReplyAt: NOW - DAY, updatedAt: NOW - DAY }),
     ];
-    const rooms = [room('r1', 'im-a', { title: '示例群 A', attention: true, updatedAt: NOW - DAY })];
     app = await renderApp('/', {
       'sessions/list': lists(p => (p.instance === 'im-a' ? rooms : []), groups),
     });
     const rooms_ = await within(left()).findByRole('region', { name: '房间' });
     const main = within(rooms_).getByRole('button', { name: /^QQ 主号/ });
     const alt = within(rooms_).getByRole('button', { name: /^QQ 小号/ });
-    expect(main.getAttribute('aria-expanded')).toBe('true');
+    expect(main.getAttribute('aria-expanded')).toBe('false');
     expect(main.textContent).toContain('3 个房间');
     expect(alt.getAttribute('aria-expanded')).toBe('false');
     // 不按平台分图标：每组同一个，读屏不念
@@ -150,7 +149,9 @@ describe('会话列表', () => {
       expect.stringContaining('lucide-messages-square'),
     ]);
     expect(icons.every(icon => icon?.getAttribute('aria-hidden') === 'true')).toBe(true);
-    expect(within(rooms_).getByText('1').getAttribute('data-tone')).toBe('attention');
+    expect(rooms_.querySelector('.badge')).toBeNull();
+    expect(listRequests().filter(p => p.instance !== undefined)).toEqual([]);
+    fireEvent.click(main);
     await within(rooms_).findByRole('link', { name: /示例群 A/ });
     expect(listRequests().filter(p => p.instance !== undefined)).toEqual([{ instance: 'im-a', limit: 200 }]);
 
@@ -160,8 +161,8 @@ describe('会话列表', () => {
     await vi.waitFor(() => expect(listRequests().some(p => p.instance === 'im-b')).toBe(true));
   });
 
-  it('组内只露出需要处理、出错、被打断、运行中与近 7 天她开过口的房间，其余收在「其余 N 个」里；多账号时标出账号', async () => {
-    const groups = [group('im-a', { label: 'QQ 主号', rooms: 7, attention: 1, accounts: 2 })];
+  it('组内只露出出错、被打断、运行中与近 7 天她开过口的房间（有未结审批的不算），其余收在「其余 N 个」里；多账号时标出账号', async () => {
+    const groups = [group('im-a', { label: 'QQ 主号', rooms: 7, accounts: 2 })];
     const rooms = [
       room('r-attention', 'im-a', { title: '要批准的群', attention: true, updatedAt: NOW - 1000 }),
       room('r-recent', 'im-a', { title: '昨天说过话', lastReplyAt: NOW - DAY, updatedAt: NOW - 2000 }),
@@ -172,12 +173,13 @@ describe('会话列表', () => {
       room('r-never', 'im-a', { title: '没开过口', updatedAt: NOW - 6000 }),
     ];
     app = await renderApp('/', { 'sessions/list': lists(p => (p.instance === 'im-a' ? rooms : []), groups) });
+    fireEvent.click(await within(left()).findByRole('button', { name: /^QQ 主号/ }));
     const list = await within(left()).findByRole('list', { name: 'QQ 主号' });
-    expect(titles(list)).toEqual(['要批准的群', '昨天说过话', '出错的群', '正在回复', '被打断的群']);
+    expect(titles(list)).toEqual(['昨天说过话', '出错的群', '正在回复', '被打断的群']);
     expect(within(list).getByRole('link', { name: /正在回复/ }).textContent).toContain('运行中');
     expect(within(list).getByRole('link', { name: /被打断的群/ }).textContent).toContain('被打断');
-    expect(within(list).getByRole('link', { name: /要批准的群/ }).textContent).toContain('10001');
-    fireEvent.click(within(list).getByRole('button', { name: '其余 2 个' }));
+    expect(within(list).getByRole('link', { name: /昨天说过话/ }).textContent).toContain('10001');
+    fireEvent.click(within(list).getByRole('button', { name: '其余 3 个' }));
     expect(titles(list)).toEqual([
       '要批准的群',
       '昨天说过话',
@@ -189,11 +191,11 @@ describe('会话列表', () => {
     ]);
     expect(within(list).getByRole('link', { name: /八天前/ }).textContent).toContain('10002');
     fireEvent.click(within(list).getByRole('button', { name: '收起' }));
-    expect(titles(list)).toHaveLength(5);
+    expect(titles(list)).toHaveLength(4);
   });
 
   it('正在看的房间即使不在露出之列也在组里', async () => {
-    const groups = [group('im-a', { label: 'QQ 主号', rooms: 1, attention: 0 })];
+    const groups = [group('im-a', { label: 'QQ 主号', rooms: 1 })];
     const rooms = [room('r-quiet', 'im-a', { title: '安静的群' })];
     app = await renderApp('/s/r-quiet', { 'sessions/list': lists(p => (p.instance === 'im-a' ? rooms : []), groups) });
     fireEvent.click(await within(left()).findByRole('button', { name: /^QQ 主号/ }));
@@ -419,9 +421,9 @@ describe('会话列表', () => {
 });
 
 describe('英文界面', () => {
-  it('分组的标题、房间组的房间数与需要处理的读屏说法、归档的 Toast', async () => {
-    const groups = [group('im-a', { label: 'QQ 主号', rooms: 3, attention: 1 })];
-    const rooms = [room('r1', 'im-a', { title: '示例群 A', attention: true, updatedAt: NOW - DAY })];
+  it('分组的标题、房间组的房间数、归档的 Toast', async () => {
+    const groups = [group('im-a', { label: 'QQ 主号', rooms: 3 })];
+    const rooms = [room('r1', 'im-a', { title: '示例群 A', updatedAt: NOW - DAY })];
     app = await renderApp(
       '/',
       {
@@ -436,7 +438,6 @@ describe('英文界面', () => {
     const nav = within(screen.getByRole('navigation', { name: 'Sessions' }));
     const rooms_ = await nav.findByRole('region', { name: 'Rooms' });
     expect(within(rooms_).getByRole('button', { name: /^QQ 主号/ }).textContent).toContain('3 rooms');
-    expect(within(rooms_).getByText('1 needs attention')).toBeTruthy();
     const row = await within(nav.getByRole('region', { name: 'Workspaces' })).findByRole('listitem');
     fireEvent.click(within(row).getByRole('button', { name: 'More' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Archive' }));
@@ -927,7 +928,7 @@ describe('工作区', () => {
     ).toEqual(['在「默认工作区」里新建会话', '在「app · /」里新建会话', '在「app · zz」里新建会话']);
   });
 
-  it('组里有需要处理的会话：组头写出个数（与房间组同一个写法，出错与完成未读的不数），折叠后行藏起来了也看得到；没有的组不写', async () => {
+  it('组里有未结审批的会话：组头不写个数，折叠后也不写', async () => {
     const proj = workspace('w1', { name: '项目甲' });
     app = await renderApp('/', {
       'sessions/list': lists(
@@ -949,12 +950,12 @@ describe('工作区', () => {
     });
     const toggle = await within(region()).findByRole('button', { name: /^项目甲/ });
     const header = () => toggle.closest('.session-group-header') as HTMLElement;
-    expect(within(header()).getByText('2 个需要处理')).toBeTruthy();
+    await within(region()).findByText('等批准的');
+    expect(header().textContent).not.toContain('需要处理');
+    expect(header().querySelector('.badge')).toBeNull();
     fireEvent.click(toggle);
     expect(within(region()).queryByText('等批准的'), '折叠后行不列').toBeNull();
-    expect(within(header()).getByText('2 个需要处理')).toBeTruthy();
-    const home = within(region()).getByRole('button', { name: /^默认工作区/ });
-    expect((home.closest('.session-group-header') as HTMLElement).textContent).not.toContain('需要处理');
+    expect(header().querySelector('.badge')).toBeNull();
   });
 
   it('只有默认工作区时照样是一组；组默认展开，折叠后不列、再点又列出', async () => {

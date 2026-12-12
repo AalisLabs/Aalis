@@ -25,7 +25,6 @@ export default defineLocale<Source>()({
   listFailed: 'Could not list the sessions: {reason}',
   sessionCurrent: 'current',
   sessionRunning: 'running',
-  sessionAttention: 'needs you',
   sessionError: 'error',
   sessionInterrupted: 'interrupted',
   turnInterrupted: 'This turn was interrupted',

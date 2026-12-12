@@ -112,7 +112,7 @@ interface SessionSummary {
   error: boolean;             // 最近一轮出错
   interrupted: boolean;       // 最近一轮被打断、现在没在跑：可以 turn/resume 接着做
   unread: boolean;            // 只用于「我的」区，房间恒为 false
-  attention: boolean;         // 需要我处理：本会话或各级子会话有推出、还没结的审批
+  attention: boolean;         // 本会话或各级子会话有推出、还没结的审批
   archived: boolean;
   background: number;         // 在跑的后台工作数，见下文
   tokens?: { input: number; output: number };  // 本会话与各级子会话的模型调用累计的 token
@@ -127,7 +127,6 @@ interface RoomGroup {
   label: string;              // 组名：实例的显示名（插件显示名，非默认实例另带实例名）；没有实例的组是平台名
   rooms: number;
   accounts: number;           // 组里房间涉及的机器人账号数，多于 1 时界面在行内标出账号
-  attention: number;          // 组里需要我处理的房间数（房间或它的子会话有推出、还没结的审批）
 }
 
 type DateGroup =                // 已归档的会话按最后一次对话的日子分的一组，见下文「已归档」
@@ -150,7 +149,7 @@ interface WorkspaceGroup {
 ### 列表的规则
 
 - **分区**：「我的」（`owner`）是 owner 自己的会话，房间（`rooms`）是 IM 群与私聊（根会话的种类为 `room`）。不给 `section` 时两区都列，「我的」在前。
-- **排序**：「我的」区按需要我处理、出错、被打断、完成未读、运行中依次靠前，其余按最后活动从新到旧；房间按最后活动从新到旧，靠分组里的状态露出，不显示未读。已归档的列表另按最后一次对话排，见下文「已归档」。
+- **排序**：「我的」区按出错、被打断、完成未读、运行中依次靠前（有未结审批的不因此靠前），其余按最后活动从新到旧；房间按最后活动从新到旧，靠分组里的状态露出，不显示未读。已归档的列表另按最后一次对话排，见下文「已归档」。
 - **子会话**：不给 `parentId` 时只列根会话；给了就列它的直接子会话，按最后活动从新到旧，`section` 不起作用。父会话不存在回 `not-found`。
 - **归档**：缺省不含已归档的会话；`archived: true` 只列已归档的（界面的「已归档」区），归档的子会话同样按它取。她在已归档的会话里跑一轮不会让它回到列表，只有 `session/unarchive` 才回来。
 - **一组房间**：`instance` 只列这个适配器实例接管的房间，`platform` 只列这个平台还没记下实例的房间（`groups` 里没有 `instance` 的那一组），两者不同时给（同时给回 `invalidParams`）。房间表据此翻页取全一组，筛选与排序在客户端做。
@@ -168,7 +167,7 @@ interface WorkspaceGroup {
 
 ### 按会话树算的字段
 
-- **`attention`**：本会话或各级子会话有推出、还没结的审批。子任务在等审批时，父会话同样标需要我处理，「我的」区排在最前，房间的组把它计进 `attention`。
+- **`attention`**：本会话或各级子会话有推出、还没结的审批，子任务在等审批时父会话同样为真；不影响排序，房间的分组也不计它。
 - **`background`**：本会话在跑的后台任务数（见下文「后台任务」），加各级子会话里有回合在跑、或有后台任务在跑的会话数（一个子会话算一个）。本会话自己的回合不算，那是 `running`。界面的「后台 N」取它。
 - **`tokens`**：本会话与各级子会话的模型调用累计的输入与输出 token（api-session-manager 的 `SessionInfo.tokens` 按子树相加），对话、摘要、识图、转写的调用都在里面；都还没有记账时没有。
 - **`lastTurn`、`reason`**：最近结束的一轮的结局与结束时间（被拦下、没有结局的一轮记为 silent）；`error` 或 `interrupted` 为真时 `reason` 是那一轮的一句原因（agent 给的），没给原因的没有。子会话与根会话一样收口：出错为 error，其余为 completed，被停下的从 `lastTurn.outcome` 为 aborted、被打断的从它为 interrupted 看出。
@@ -318,7 +317,7 @@ interface ApprovalSettlement {
 - **投递失败**：回复平台没收下时，适配器在存档里记一条投递失败（schema-message 的 `OutboundDeliveryFailed`，带这一轮的 `turnId`），历史据此给那一轮的回复标 `undelivered`。
 - **没过校验与工具调用之前**：没过定稿校验的几版（时间线里的 `rejected` 段）与工具调用之前说的话由存档的时间线推出，历史里同样标 `undelivered`。没回复就收尾的一轮，agent 把这一轮的时间线记在回合记录上，历史从它还原。
 - **不落库的**：中途断掉、没收完的那次模型调用说的话不落库，只在实时推送里。不是她发的外发消息（指令的回复、宿主提示、插件发的附件等）送达之后由 message-archive 记进存档、记下时才推出：送达之前与平台没收下的不出现，没装存档插件时也不出现。
-- **发起时就结算的审批**：发起时没人在场，或回合已经结束、发起方已经撤卡，审批没推给审批面，工具卡照样带 `approvalId` 与 `settlement`、状态是 denied，结算同样写进工具结果的元数据；不推 `approval/requested`，不算「需要我处理」。
+- **发起时就结算的审批**：发起时没人在场，或回合已经结束、发起方已经撤卡，审批没推给审批面，工具卡照样带 `approvalId` 与 `settlement`、状态是 denied，结算同样写进工具结果的元数据；不推 `approval/requested`，摘要的 `attention` 不因它为真。
 
 ## 回合控制
 

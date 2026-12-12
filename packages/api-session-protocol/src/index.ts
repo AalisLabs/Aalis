@@ -199,7 +199,7 @@ export const SessionSummarySchema = z.object({
   interrupted: z.boolean(),
   /** 只用于「我的」区：她最近一次开口晚于 owner 上次看过（session/markSeen）；房间恒为 false */
   unread: z.boolean(),
-  /** 需要我处理：本会话或各级子会话有推出、还没结的审批（与 background、tokens 一样按子树算） */
+  /** 本会话或各级子会话有推出、还没结的审批（与 background、tokens 一样按子树算） */
   attention: z.boolean(),
   archived: z.boolean(),
   /**
@@ -228,8 +228,6 @@ export const RoomGroupSchema = z.object({
   rooms: z.number().int().nonnegative(),
   /** 组里房间涉及的机器人账号数 */
   accounts: z.number().int().nonnegative(),
-  /** 组里需要我处理的房间数（房间或它的子会话有推出、还没结的审批） */
-  attention: z.number().int().nonnegative(),
 });
 export type RoomGroup = z.infer<typeof RoomGroupSchema>;
 
@@ -248,7 +246,7 @@ export const WorkspaceGroupSchema = z.object({
 export type WorkspaceGroup = z.infer<typeof WorkspaceGroupSchema>;
 
 /**
- * 不给 parentId 时列根会话：「我的」区在前，按需要处理的程度（需要我处理、出错、被打断、完成未读、运行中）排在前面，其余按最后活动从新到旧；
+ * 不给 parentId 时列根会话：「我的」区在前，按状态（出错、被打断、完成未读、运行中）排在前面，其余按最后活动从新到旧；
  * 房间在后，按最后活动从新到旧。给 parentId 时列它的直接子会话，按最后活动从新到旧，不看 section。
  * - instance 只列这个适配器实例接管的房间，platform 只列这个平台还没记下实例的房间（groups 里没有 instance 的那一组），
  *   两者不同时给；房间表据此一次取全一组；

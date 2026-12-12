@@ -24,7 +24,7 @@ export function parseLocal(line: string): LocalCommand | undefined {
   return undefined;
 }
 
-/** /resume 列出的一行：编号、标题、最后活动，再写状态（当前的、运行中、需要处理、出错、被打断、有新回复） */
+/** /resume 列出的一行：编号、标题、最后活动，再写状态（当前的、运行中、出错、被打断、有新回复） */
 export function sessionRow(
   session: Localized<SessionSummary>,
   index: number,
@@ -34,7 +34,6 @@ export function sessionRow(
   const marks = [
     current && t('sessionCurrent'),
     session.running && t('sessionRunning'),
-    session.attention && t('sessionAttention'),
     session.error && t('sessionError'),
     session.interrupted && t('sessionInterrupted'),
     session.unread && t('sessionUnread'),

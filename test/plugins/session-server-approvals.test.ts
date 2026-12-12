@@ -1374,7 +1374,7 @@ describe('会话协议上的审批', () => {
     expect(c.frames.find(f => f.id === 1)?.result).toMatchObject({ surface: 'webui' });
   });
 
-  it('会话列表：有未结审批的会话标「需要我处理」并排在「我的」区最前；房间的组记需要处理的数', async () => {
+  it('会话摘要：有未结审批的会话 attention 为真，批掉后回落；「我的」区不因此靠前，房间的组不记数', async () => {
     const { sm, mine, connect, request, flush } = await setup();
     const c = await connect();
     await vi.advanceTimersByTimeAsync(1);
@@ -1384,8 +1384,8 @@ describe('会话协议上的审批', () => {
     request(OWNER_DM, { people: [OWNER_QQ] });
     await flush();
     const page = await c.list();
-    // 需要我处理的排在「我的」区最前，哪怕别的会话更新
-    expect(page.sessions.map(s => s.id).slice(0, 2)).toEqual([mine, newer]);
+    // 有未结审批的照最后活动排：更新的在前
+    expect(page.sessions.map(s => s.id).slice(0, 2)).toEqual([newer, mine]);
     expect(Object.fromEntries(page.sessions.map(s => [s.id, s.attention]))).toEqual({
       [mine]: true,
       [newer]: false,
@@ -1393,7 +1393,7 @@ describe('会话协议上的审批', () => {
       [ROOM]: false,
     });
     expect(page.groups).toEqual([
-      { platform: 'onebot', instance: 'onebot-a', label: 'onebot-a', rooms: 2, accounts: 1, attention: 1 },
+      { platform: 'onebot', instance: 'onebot-a', label: 'onebot-a', rooms: 2, accounts: 1 },
     ]);
     const changed = c.notifications('sessions/changed').flatMap(n => n.upserts);
     expect(changed.filter(s => s.id === mine).at(-1)?.attention).toBe(true);
@@ -1410,7 +1410,7 @@ describe('会话协议上的审批', () => {
     ).toBe(false);
   });
 
-  it('子会话里有未结的审批：各级父会话同样标「需要我处理」，排在「我的」区最前；房间的组按房间连同它的子会话计；都批掉之后两处都回落', async () => {
+  it('子会话里有未结的审批：各级父会话的 attention 同样为真，不因此靠前；都批掉之后回落', async () => {
     const { sm, mine, connect, request, flush } = await setup();
     const c = await connect();
     const mineChild = (await sm.createChildSession(mine, { name: '子任务' })).id;
@@ -1422,15 +1422,14 @@ describe('会话协议上的审批', () => {
     request(roomChild, { people: [OWNER_QQ] });
     await flush();
     const page = await c.list();
-    expect(page.sessions.map(s => s.id).slice(0, 2)).toEqual([mine, newer]);
+    expect(page.sessions.map(s => s.id).slice(0, 2)).toEqual([newer, mine]);
     expect(Object.fromEntries(page.sessions.map(s => [s.id, s.attention]))).toEqual({
       [mine]: true,
       [newer]: false,
       [OWNER_DM]: false,
       [ROOM]: true,
     });
-    expect(page.groups.map(group => group.attention)).toEqual([1]);
-    /** 最近一次推送的 mine 的摘要标没标需要我处理 */
+    /** 最近一次推送的 mine 的摘要的 attention */
     const pushedAttention = () =>
       c
         .notifications('sessions/changed')
@@ -1444,7 +1443,6 @@ describe('会话协议上的审批', () => {
     await flush();
     expect((await c.summary(mine)).attention).toBe(false);
     expect((await c.summary(ROOM)).attention).toBe(false);
-    expect((await c.list()).groups.map(group => group.attention)).toEqual([0]);
     expect(pushedAttention()).toBe(false);
   });
 
@@ -1514,7 +1512,7 @@ describe('会话协议上的审批', () => {
   it.each([
     ['没人在场', 'expired', 'absent'],
     ['发起方已撤卡', 'cancelled', 'settings-changed'],
-  ] as const)('发起时就结算（%s）：工具卡同样是 denied 并带结算，结算写进工具结果的元数据；不推卡、不算需要我处理', async (_case, state, source) => {
+  ] as const)('发起时就结算（%s）：工具卡同样是 denied 并带结算，结算写进工具结果的元数据；不推卡、摘要的 attention 不因它为真', async (_case, state, source) => {
     const { host, mine, connect, request, flush, openTurn } = await setup();
     const c = await connect({ active: source !== 'absent' });
     const sub = await c.subscribe(mine);

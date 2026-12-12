@@ -31,11 +31,10 @@ const statusField = () => ({
   key: 'status',
   label: tr('status'),
   options: [
-    { value: 'attention', label: tr('needsAttention') },
     { value: 'error', label: tr('error') },
     { value: 'running', label: tr('running') },
   ],
-  matches: (s: SessionSummary, value: string) => s[value as 'attention' | 'error' | 'running'],
+  matches: (s: SessionSummary, value: string) => s[value as 'error' | 'running'],
 });
 
 /** 类型的筛选：本组出现过的类型名，原样写 */

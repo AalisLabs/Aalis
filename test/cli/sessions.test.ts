@@ -116,7 +116,8 @@ describe('/resume', () => {
     expect(lines.some(line => /◆ System\s+│ 「我的」区的会话/.test(line))).toBe(true);
     expect(row('<刚建的>')).toMatch(/│ 1\. <刚建的> · .*\d.* · 当前$/);
     expect(row('<早先的>')).toMatch(/│ 2\. <早先的> · .*\d.* · 运行中 · 有新回复$/);
-    expect(row('<出过错的>')).toMatch(/│ 3\. <出过错的> · .*\d.* · 需要处理 · 出错$/);
+    expect(row('<出过错的>')).toMatch(/│ 3\. <出过错的> · .*\d.* · 出错$/);
+    expect(row('<出过错的>'), '有未结审批的不写需要处理').not.toContain('需要处理');
     expect(row('<断了的>')).toMatch(/│ 4\. <断了的> · .*\d.* · 被打断$/);
     expect(s.instance.called('turn/send')).toHaveLength(1);
   });

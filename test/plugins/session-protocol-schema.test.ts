@@ -221,9 +221,8 @@ const methodSamples: MethodSamples = {
             label: 'OneBot 适配器（a）',
             rooms: 1,
             accounts: 1,
-            attention: 1,
           },
-          { platform: 'telegram', label: 'telegram', rooms: 2, accounts: 1, attention: 0 },
+          { platform: 'telegram', label: 'telegram', rooms: 2, accounts: 1 },
         ],
         workspaces,
         dates: [
@@ -1048,7 +1047,7 @@ describe('会话协议 schema 往返', () => {
         {
           upserts: [titled],
           removes: [],
-          groups: [{ platform: 'onebot', label: text, rooms: 1, accounts: 1, attention: 0 }],
+          groups: [{ platform: 'onebot', label: text, rooms: 1, accounts: 1 }],
           workspaces: [{ key: 'workspace:default', name: text, sessions: 0 }],
         },
       ],

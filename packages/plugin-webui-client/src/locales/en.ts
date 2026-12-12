@@ -489,7 +489,6 @@ export default defineLocale<Source>()({
   removeExtraDirOf: 'Remove extra directory “{path}”',
   addExtraDirOf: 'Add extra directory “{path}”',
   roomCount: '{count, plural, one {# room} other {# rooms}}',
-  groupAttention: '{count, plural, one {# needs attention} other {# need attention}}',
   roomTable: 'View all rooms in “{group}” as a table',
   showLess: 'Show less',
   restCount: '{count, number} more',

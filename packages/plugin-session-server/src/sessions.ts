@@ -4,8 +4,8 @@
 // 各组、登记与取消登记（目录经触及服务判）；工作区的目录（各组里的主目录与附加目录，附加目录的增删都经触及服务）；会话设置
 // （行、层、写入与写过的各处，转给会话设置的管理面，层表取自 api-session-settings）；已读。会话与工作区本身都在
 // session-manager 里，这里只做投影与转发。
-// 「需要我处理」由未结的审批驱动；房间按接管的适配器实例分组，组名取实例的显示名。
-// 摘要里有几项按会话树算：需要我处理、在跑的后台工作数与 token 合计含各级子会话，子会话另带各级父会话；聊天窗口与场所取
+// 房间按接管的适配器实例分组，组名取实例的显示名。
+// 摘要里有几项按会话树算：有没有未结的审批、在跑的后台工作数与 token 合计含各级子会话，子会话另带各级父会话；聊天窗口与场所取
 // 根会话的。
 // ════════════════════════════════════════════════════════════
 
@@ -49,7 +49,7 @@ import { t } from './texts.js';
 const PAGE_SIZE = 50;
 
 /** 「我的」区靠前的状态，要紧的在前；一个会话按它最要紧的那一种排 */
-const OWNER_RANK = ['attention', 'error', 'interrupted', 'unread', 'running'] as const;
+const OWNER_RANK = ['error', 'interrupted', 'unread', 'running'] as const;
 
 interface SessionDeps {
   sm: SessionManagerService;
@@ -245,11 +245,9 @@ export function createSessions(deps: SessionDeps) {
         label: info.originInstance === undefined ? platform : instanceLabel(info.originInstance),
         rooms: 0,
         accounts: new Set(),
-        attention: 0,
       };
       group.rooms++;
       if (info.originChat?.selfId !== undefined) group.accounts.add(info.originChat.selfId);
-      if ([info, ...descendantsOf(info)].some(each => deps.hasApproval(each.id))) group.attention++;
       byKey.set(key, group);
     }
     return [...byKey.values()]
@@ -386,7 +384,7 @@ export function createSessions(deps: SessionDeps) {
   }
 
   /**
-   * 根会话：「我的」区在前，需要我处理、出错、被打断、完成未读、运行中依次靠前，其余按最后活动；房间在后，按最后活动。
+   * 根会话：「我的」区在前，出错、被打断、完成未读、运行中依次靠前，其余按最后活动；房间在后，按最后活动。
    * 子会话按最后活动。缺省不含已归档的，archived 为真时只列已归档的，按最后一次对话排，不给 parentId 时另带日期组；
    * background 只列有后台工作的，归档与否都列；instance、platform 只列一组房间；from、to 按最后一次对话的时刻筛。
    */

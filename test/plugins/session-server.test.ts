@@ -442,9 +442,9 @@ describe('会话列表', () => {
       [roomOf(sm, 'onebot:10000:group:1'), 'onebot-a'],
     ]);
     const groups = [
-      { platform: 'onebot', instance: 'onebot-a', label: 'onebot-a', rooms: 3, accounts: 2, attention: 0 },
-      { platform: 'onebot', instance: 'onebot-b', label: 'onebot-b', rooms: 1, accounts: 1, attention: 0 },
-      { platform: 'onebot', label: 'onebot', rooms: 1, accounts: 1, attention: 0 },
+      { platform: 'onebot', instance: 'onebot-a', label: 'onebot-a', rooms: 3, accounts: 2 },
+      { platform: 'onebot', instance: 'onebot-b', label: 'onebot-b', rooms: 1, accounts: 1 },
+      { platform: 'onebot', label: 'onebot', rooms: 1, accounts: 1 },
     ];
     expect(rooms.groups).toEqual(groups);
     const searched = await c.list({ query: 'group:2' });
@@ -489,16 +489,15 @@ describe('会话列表', () => {
       RPC_ERROR_CODES.invalidParams,
     );
     expect((await c.list()).groups).toEqual([
-      { platform: 'onebot', instance: 'onebot-a', label: 'onebot-a', rooms: 1, accounts: 1, attention: 0 },
+      { platform: 'onebot', instance: 'onebot-a', label: 'onebot-a', rooms: 1, accounts: 1 },
       {
         platform: 'onebot',
         instance: 'qq-adapter:work',
         label: 'QQ 机器人（work）',
         rooms: 1,
         accounts: 1,
-        attention: 0,
       },
-      { platform: 'onebot', label: 'onebot', rooms: 1, accounts: 1, attention: 0 },
+      { platform: 'onebot', label: 'onebot', rooms: 1, accounts: 1 },
     ]);
   });
 
@@ -772,7 +771,7 @@ describe('watch 增量', () => {
 
     await openRoom(sm, 'onebot:10000:group:1', '群');
     expect(changes().at(-1)?.groups).toEqual([
-      { platform: 'onebot', instance: 'onebot-a', label: 'onebot-a', rooms: 1, accounts: 1, attention: 0 },
+      { platform: 'onebot', instance: 'onebot-a', label: 'onebot-a', rooms: 1, accounts: 1 },
     ]);
 
     await watcher.call('session/delete', { sessionId: session.id });
