@@ -63,13 +63,13 @@ interface ExecutionGuardContext {
 
 // 一个目标的判定：对别的会话做的一件事（会话管理的规则给，见 api-session-manager 的 AccessVerdict），或碰本机的一个目标（触及
 // 凭据给，见 api-reach）。放行的带在不在范围内（别的会话的按场所与能读到的会话；碰本机的看档位许不许可这一项），归某一个人的
-// 东西（如他建的定时任务）带主人；要 owner 批的带 ask，写这一项与原因；判不出或不可申请的拒绝，带一句原因
+// 东西（如定时任务，建它的那一轮的人都是主人）带主人；要 owner 批的带 ask，写这一项与原因；判不出或不可申请的拒绝，带一句原因
 type Judgment =
-  | { ok: true; inRange: boolean; holder?: { platform: string; userId: string }; ask?: string | TextRef }
+  | { ok: true; inRange: boolean; holders?: readonly [UserIdentity, ...UserIdentity[]]; ask?: string | TextRef }
   | { ok: false; reason: string | TextRef };
 
-// 对这一轮的人在不在范围内：有主人的，这一轮恰好是主人一个人（平台与账号相同）才算，不看 inRange；几个人与没有人的一轮不算其中
-// 任何一个人。没主人的看 inRange
+// 对这一轮的人在不在范围内：有主人的，这一轮的人都在主人里（平台与账号相同）才算，不看 inRange；夹着主人以外的人的不算，没有人
+// 的一轮也不算。没主人的看 inRange
 function withinScope(people: TurnPeople, judgment: Extract<Judgment, { ok: true }>): boolean;
 
 // 一种范围的说明：判这种范围、给判定写 inRange 的插件交给贡献点 `authority:scope`（经 api-contributions），贡献的 id 写成

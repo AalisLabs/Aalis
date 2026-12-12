@@ -180,13 +180,14 @@ async function boot(
       new Promise(resolve => ctx.signal?.addEventListener('abort', () => resolve('stopped'), { once: true })),
   });
   let seq = 0;
-  /** 某人在 PARENT 里调一个工具，结果按 JSON 读；回的是一句话（改子代理设置的回执）时放在 text 里 */
-  const call = async (name: string, args: Record<string, unknown>, who: UserIdentity) => {
+  /** 某人（或几个人的一轮）在 PARENT 里调一个工具，结果按 JSON 读；回的是一句话（改子代理设置的回执）时放在 text 里 */
+  const call = async (name: string, args: Record<string, unknown>, who: UserIdentity | readonly UserIdentity[]) => {
     seq++;
+    const people = 'userId' in who ? [who] : who;
     const { content } = await host.tools.use.execute(name, args, {
       sessionId: PARENT,
-      ...who,
-      people: [who],
+      ...people[0],
+      people,
       inbound: {},
       turnId: `zz-turn-${seq}`,
       callId: `zz-call-${seq}`,
@@ -342,6 +343,23 @@ describe('定时任务：动自己建的范围内 0 级，动别人建的范围�
       expect(String((await s.call(tool, { name: job(MEMBER).name }, OWNER)).error)).toContain(NEEDS_APPROVAL);
       expect(states(s)).toEqual(before);
     }
+  });
+
+  it('几个人一起建的归他们共有：其中一人、几人一起动都不出卡；夹着建它的人以外的人在范围外，要确认', async () => {
+    const s = await boot();
+    const PEER = { platform: 'onebot', userId: '30002' };
+    const OUTSIDER = { platform: 'onebot', userId: '30003' };
+    const name = 'zz-shared';
+    await s.call('scheduler_create_job', { name, content: '提醒', interval: 3600 }, [MEMBER, PEER]);
+    await s.call('scheduler_pause_job', { name }, MEMBER);
+    expect(states(s)).toEqual([{ name, paused: true }]);
+    await s.call('scheduler_resume_job', { name }, PEER);
+    expect(states(s)).toEqual([{ name, paused: false }]);
+    for (const who of [OUTSIDER, [MEMBER, OUTSIDER]])
+      expect(String((await s.call('scheduler_pause_job', { name }, who)).error)).toContain(NEEDS_APPROVAL);
+    expect(states(s)).toEqual([{ name, paused: false }]);
+    await s.call('scheduler_remove_job', { name }, [PEER, MEMBER]);
+    expect(states(s)).toEqual([]);
   });
 });
 

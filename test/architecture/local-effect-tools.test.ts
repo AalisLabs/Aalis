@@ -84,7 +84,7 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
   },
   'plugin-scheduler/src/index.ts': {
     kinds: ['reach'],
-    why: '建任务对目标会话交操作的判定；删、停、恢复任务交任务的判定（建它的恰好是一个人时他是主人），不碰本机',
+    why: '建任务对目标会话交操作的判定；删、停、恢复任务交任务的判定（建它的那一轮的人都是主人），不碰本机',
   },
   'plugin-subagent/src/subagents.ts': {
     kinds: ['reach'],

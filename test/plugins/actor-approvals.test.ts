@@ -213,12 +213,12 @@ describe('几个人同在的一轮：名单里每个人各自过，人人都过�
 
   it('认主：只有主人一人的一轮按范围内门槛直接取到；几个人同轮取在范围外，出卡要够普通门槛的人批，主人批不了', async () => {
     const s = await setup();
-    s.setJudgments([{ ok: true, inRange: true, holder: L0 }]);
+    s.setJudgments([{ ok: true, inRange: true, holders: [L0] }]);
     expect(await s.call(L0, TAKE)).toBe('taken');
     const result = together(s, [L0, L1], TAKE);
     const card = await cardOf(s.window);
     expect(card).toMatchObject({ approver: 'owner', origin: SEVERAL });
-    expect(card).not.toHaveProperty('holder');
+    expect(card).not.toHaveProperty('holders');
     expect(s.window.answer(L0, card, 'approve')).toMatchObject({ ok: false, refusal: 'forbidden' });
     await s.answerOnWebui(card, 'approve');
     expect(await result).toBe('taken');
@@ -228,7 +228,7 @@ describe('几个人同在的一轮：名单里每个人各自过，人人都过�
 describe('取别的会话的东西：声明了 touches 的工具经 approveFor 交判定，守卫在那里判门槛与出卡', () => {
   const IN_RANGE: Judgment = { ok: true, inRange: true };
   const OUT_OF_RANGE: Judgment = { ok: true, inRange: false };
-  const heldBy = (holder: Identity, inRange = true): Judgment => ({ ok: true, inRange, holder });
+  const heldBy = (holder: Identity, inRange = true): Judgment => ({ ok: true, inRange, holders: [holder] });
   const PEER = { platform: 'onebot', userId: '30002' };
 
   it('全部在范围内按范围内门槛：没主人且在能读到的会话里的、主人就是这一轮的人的（不看能读到的会话），0 级群友直接取到，不出卡', async () => {
@@ -318,8 +318,17 @@ describe('取别的会话的东西：声明了 touches 的工具经 approveFor �
   });
 
   it('没有人的一轮（空名单）不是任何人的主人：主人账号记成空的照样在范围外', () => {
-    const held: Judgment = { ok: true, inRange: true, holder: { platform: 'onebot', userId: '' } };
+    const held: Judgment = { ok: true, inRange: true, holders: [{ platform: 'onebot', userId: '' }] };
     expect(withinScope([], held)).toBe(false);
+  });
+
+  it('几个人共有的：这一轮的人都在主人里才在范围内，其中一个、几个或全部都算；夹着主人以外的人不算，不看 inRange', () => {
+    const L2 = { platform: 'onebot', userId: '30002' };
+    const shared: Judgment = { ok: true, inRange: false, holders: [L0, L1] };
+    for (const people of [[L0], [L1], [L1, L0]]) expect(withinScope(people, shared), JSON.stringify(people)).toBe(true);
+    const open: Judgment = { ok: true, inRange: true, holders: [L0, L1] };
+    for (const people of [[L2], [L0, L2], [{ platform: 'zz-other', userId: L0.userId }]])
+      expect(withinScope(people, open), JSON.stringify(people)).toBe(false);
   });
 
   it('主人按平台与账号认：账号相同、平台不同的不是主人，按范围外出卡，卡上不带主人', async () => {
@@ -328,7 +337,7 @@ describe('取别的会话的东西：声明了 touches 的工具经 approveFor �
     const result = s.call(L0, TAKE);
     await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(1));
     expect(s.webuiCards()[0]).toMatchObject({ approver: 'owner' });
-    expect(s.webuiCards()[0]).not.toHaveProperty('holder');
+    expect(s.webuiCards()[0]).not.toHaveProperty('holders');
     await s.answerOnWebui(s.webuiCards()[0], 'deny');
     await result;
   });
@@ -387,7 +396,7 @@ describe('取别的会话的东西：声明了 touches 的工具经 approveFor �
       '处理函数已经开始',
     ).toEqual([[L0]]);
     expect(card).toMatchObject({ approver: 'owner', origin: { actor: L0 } });
-    expect(card).not.toHaveProperty('holder');
+    expect(card).not.toHaveProperty('holders');
     expect(s.window.answer(PEER, card, 'approve')).toMatchObject({ ok: false, refusal: 'forbidden' });
     await s.answerOnWebui(card, 'approve');
     expect(await result).toBe('taken');

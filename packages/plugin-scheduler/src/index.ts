@@ -1407,7 +1407,7 @@ async function run(caps: Caps): Promise<void> {
         },
       },
     },
-    // 删类：删掉定时任务不可逆（无回收站）。删、停、恢复按任务的主人判：自己建的 0 级；别人建的只限 owner（范围外一律要确认）
+    // 删类：删掉定时任务不可逆（无回收站）。删、停、恢复按任务的主人判：自己（一起）建的 0 级；别人建的只限 owner（范围外一律要确认）
     policy: { level: 'owner', inScope: 0, confirm: false },
     touches: ['job:operate'],
     handler: async (args, callCtx) => {
@@ -1497,12 +1497,12 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 type Person = { platform: string; userId: string };
 
 /**
- * 对一个任务做的事（删、停、恢复）的判定：建它的恰好是一个人时他是主人，这一轮恰好是他本人才在范围内（api-authority 的
- * withinScope）；几个人一起建的、没有人建的都在范围外
+ * 对一个任务做的事（删、停、恢复）的判定：建它的那一轮的人都是主人，这一轮的人都在主人里才在范围内（api-authority 的
+ * withinScope）；没有人建的没有主人，在范围外
  */
 function jobJudgment(people: readonly string[] | undefined): Judgment {
-  const [one, ...others] = parsePeople(people) ?? [];
-  return { ok: true, inRange: false, ...(one && others.length === 0 && { holder: one }) };
+  const [first, ...rest] = parsePeople(people) ?? [];
+  return { ok: true, inRange: false, ...(first && { holders: [first, ...rest] }) };
 }
 
 /**

@@ -42,7 +42,8 @@ const SOURCE = {
   limitTotal: '不是 owner 建的任务已有 {count, number} 个，合计最多 {max, number} 个',
   // 权限页「范围」里的一行
   jobScopeLabel: '操作定时任务',
-  jobScopeRule: '自己建的任务算范围内（这一轮恰好是建它的那一个人）；别人建的、几个人一起建的与没有人建的算范围外',
+  jobScopeRule:
+    '自己建的任务算范围内：建它的那一轮的人都是主人，这一轮的人都在其中才算；夹着别人的、没有人建的算范围外',
   badPersistPath:
     'persistPath="{value}" 不是 storage URI，请写成 <根名>:/<路径>（如 data:/scheduler-jobs.json），或删掉该键使用默认值',
   fieldCronDescription: '5 段 cron 表达式或别名：@hourly、@daily、@weekly、@every 30s；四种调度方式只填一种',

@@ -14,7 +14,7 @@ import { defineService } from '@aalis/core';
 import type {} from '@aalis/api-contributions'; // declaration merging 锚点（下方贡献点 authority:scope）
 import type {} from '@aalis/api-host-config'; // declaration merging 锚点（下方 ConfigDocument 增强）
 import { fingerprint, type TextRef } from '@aalis/schema-i18n';
-import { type FromTurn, type IncomingMessage, onePerson, oneSpeaker } from '@aalis/schema-message';
+import { type FromTurn, type IncomingMessage, oneSpeaker } from '@aalis/schema-message';
 
 /** 细粒度能力标识，如 tool:file.write、command:shutdown */
 export type CapabilityId = string;
@@ -135,22 +135,24 @@ export interface ExecutionGuardContext {
 
 /**
  * 一个目标的判定：取别的会话的一样东西（会话管理的取用规则给），或碰本机的一个目标（触及凭据给）。放行的带在不在范围内（取用
- * 范围；碰本机的看档位许不许可这一项），归某一个人的东西（如他建的定时任务）带主人；要 owner 批的带 ask，写这一项与原因；判不出
+ * 范围；碰本机的看档位许不许可这一项），归人所有的东西（如定时任务，建它的那一轮的人都是主人）带主人；要 owner 批的带 ask，写这一项与原因；判不出
  * 或不可申请的拒绝，带一句原因
  */
 export type Judgment =
-  | { ok: true; inRange: boolean; holder?: { platform: string; userId: string }; ask?: string | TextRef }
+  | { ok: true; inRange: boolean; holders?: readonly [UserIdentity, ...UserIdentity[]]; ask?: string | TextRef }
   | { ok: false; reason: string | TextRef };
 
 /**
- * 对一个目标做的事对这一轮的人在不在范围内：有主人的，这一轮恰好是主人一个人（平台与账号相同）才算，不看判定的 inRange；几个人与
- * 没有人的一轮不算其中任何一个人。没主人的，按判定的 inRange
+ * 对一个目标做的事对这一轮的人在不在范围内：有主人的，这一轮的人都在主人里（平台与账号相同）才算，不看判定的 inRange；夹着主人
+ * 以外的人的不算，没有人的一轮也不算。没主人的，按判定的 inRange
  */
 export function withinScope(people: TurnPeople, judgment: Extract<Judgment, { ok: true }>): boolean {
-  const { holder } = judgment;
-  if (holder === undefined) return judgment.inRange;
-  const one = onePerson(people);
-  return one?.platform === holder.platform && one.userId === holder.userId;
+  const { holders } = judgment;
+  if (holders === undefined) return judgment.inRange;
+  return (
+    people.length > 0 &&
+    people.every(who => holders.some(holder => holder.platform === who.platform && holder.userId === who.userId))
+  );
 }
 
 /**

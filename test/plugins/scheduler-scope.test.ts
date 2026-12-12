@@ -15,8 +15,8 @@ import { toolContext } from '../fixtures/tool-call.js';
 // ════════════════════════════════════════════════════════════
 // 定时任务的范围：
 // - 建任务交目标会话的操作判定（不写目标时是本会话），判定在收下之前；
-// - 删、停、恢复交任务的判定：建它的恰好是一个人时他是主人（这一轮恰好是他本人才在范围内），几个人一起建的与没有人建的
-//   在范围外；没有这个任务的不交判定；
+// - 删、停、恢复交任务的判定：建它的人都是主人（这一轮的人都在主人里才在范围内），没有人建的没有主人、在范围外；没有这个
+//   任务的不交判定；
 // - 不是 owner 建的任务有上限（插件配置 limits）：重复的任务相邻两次触发不短于最短间隔（固定间隔、@every 与 cron 都看），
 //   每人名下的任务数与不是 owner 建的合计数；超了当场拒、写明原因；owner 建的不受限，也不计入合计。
 // 工具表是只记处理函数的桩，会话管理的替身只认同一会话在范围内，权限的替身认 OWNER 是 owner；approveFor 记下交来的判定。
@@ -130,7 +130,7 @@ describe('删、停、恢复', () => {
     ['scheduler_remove_job', '已删除'],
   ] as const;
 
-  it('交任务的判定：建它的恰好是一个人时主人是他；几个人一起建的与没有人建的没有主人；都在范围外', async () => {
+  it('交任务的判定：建它的人都是主人，几个人一起建的就是几个主人；没有人建的没有主人；都不看 inRange', async () => {
     const { service, call, judged } = await setup();
     const jobs: Array<[string, string[]]> = [
       ['zz-a', ['onebot:30001']],
@@ -143,9 +143,10 @@ describe('删、停、恢复', () => {
       for (const [tool, done] of OPS)
         expect(await call(tool, { name }), `${tool} ${name}`).toMatchObject({ message: done });
     }
-    const byA: Judgment = { ok: true, inRange: false, holder: A };
+    const byA: Judgment = { ok: true, inRange: false, holders: [A] };
+    const byAB: Judgment = { ok: true, inRange: false, holders: [A, B] };
     const none: Judgment = { ok: true, inRange: false };
-    expect(judged).toEqual([...Array(3).fill([byA]), ...Array(6).fill([none])]);
+    expect(judged).toEqual([...Array(3).fill([byA]), ...Array(3).fill([byAB]), ...Array(3).fill([none])]);
   });
 
   it('不放行时报原因、不动任务；没有这个任务的回不存在、不交判定', async () => {

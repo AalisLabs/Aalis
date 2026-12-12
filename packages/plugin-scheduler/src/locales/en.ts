@@ -45,7 +45,7 @@ export default defineLocale<Source>()({
     '{count, plural, one {# task} other {# tasks}} not created by the owner already exist; at most {max, number} in total',
   jobScopeLabel: 'Act on scheduled tasks',
   jobScopeRule:
-    'A task you created yourself is within scope (the turn is exactly the one person who created it); tasks created by someone else, by several people together or by nobody are outside scope',
+    'A task is within scope for the people who created it: a turn counts when everyone in it was in the turn that created the task; turns with anyone else, and tasks created by nobody, are outside scope',
   badPersistPath:
     'persistPath="{value}" is not a storage URI: write it as <root>:/<path> (such as data:/scheduler-jobs.json), or delete the key to use the default',
   fieldCronDescription:

@@ -101,10 +101,10 @@ interface ExecutionGuardContext {
 }
 // 放行 { ok: true }；拦截 { ok: false, reason }
 type ExecutionGuard = (ctx: ExecutionGuardContext) => Promise<Verdict>;
-// 一个目标的判定（对别的会话做的一件事，或碰本机的一个目标）：放行的带在不在范围内，归某一个人的东西（如他建的定时任务）带主人，
-// 要 owner 批的带 ask；判不出或不可申请的拒绝。withinScope(people, 判定) 答对这一轮的人在不在范围内（有主人的，要这一轮恰好是主人一个人）
+// 一个目标的判定（对别的会话做的一件事，或碰本机的一个目标）：放行的带在不在范围内，归人所有的东西（如定时任务）带主人（一个或几个人），
+// 要 owner 批的带 ask；判不出或不可申请的拒绝。withinScope(people, 判定) 答对这一轮的人在不在范围内（有主人的，要这一轮的人都在主人里）
 type Judgment =
-  | { ok: true; inRange: boolean; holder?: { platform: string; userId: string }; ask?: string | TextRef }
+  | { ok: true; inRange: boolean; holders?: readonly [UserIdentity, ...UserIdentity[]]; ask?: string | TextRef }
   | { ok: false; reason: string | TextRef };
 ```
 

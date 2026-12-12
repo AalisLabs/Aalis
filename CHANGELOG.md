@@ -10,6 +10,7 @@
 
 ## 未发布
 
+- @aalis/api-authority（破坏性）、@aalis/plugin-scheduler：判定的主人从一个人（`holder`）改成一组人（`holders`），`withinScope` 改成这一轮的人都在主人里才在范围内。定时任务建它的那一轮的人都是主人：几个人一起建的，原先只有 owner 能删、停、恢复（在范围外），现在他们之中一人单独动、几人一起动都在范围内；夹着别人的照旧在范围外。
 - @aalis/plugin-authority：声明了确认的工具改由够这次门槛的人批，卡上「要什么人批」写门槛（门槛 1 的工具要确认时，1 级的人自己调也能自己批），原先一律只有 owner 能批；判定要问的（越界、碰受保护的路径）照旧只有 owner 能批。拒绝语「X 要 owner 确认」改为「X 要确认」；MCP 客户端的工具档位说明跟着改。
 - @aalis/api-authority（破坏性）：`UNDECLARED_POLICY` 改成只有 owner、要确认，原先 2 级、要确认：没写权限声明的工具与指令只有 owner 能用。权限页的说明与 create-aalis-plugin 生成的注释跟着改。
 - @aalis/plugin-mcp-client（破坏性）：工具档位去掉 `auto`（按工具自报的注解定门槛），加 `owner` 档并作缺省：没配档位的服务器全部工具只有 owner、要确认；写了 `auto` 的条目按无效跳过。删掉导出的 `deriveMcpToolPolicy`。
