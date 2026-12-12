@@ -33,6 +33,10 @@
 - @aalis/plugin-reach：给模型的环境说明里「当前目录」一行拆成单独一块，放在历史之后（锚点 `turn-context`）：原先在历史之前，一 cd 历史之前的部分就对不上服务商的前缀缓存。
 - @aalis/plugin-reach：有本地效果的档位，给模型的环境说明在主目录与附加目录之后多一行「临时区：<本会话临时区的路径>（一次性的文件放这里，会话删了随之删）」。
 - @aalis/plugin-webui-server：管理连接上的 `plugins.changed` 合并推：最后一次变动之后静 50 毫秒推一条，一直静不下来时从压着的第一次起最多 500 毫秒推一条；原先每次变动各推一条，插件成片启停时界面跟着重取多遍。
+- @aalis/api-approval、@aalis/api-session-protocol（破坏性）：结算来源加 `unqualified`：这一轮恰好一个人、他不能批这一张却批准（含这一轮都批）时，当场按拒绝结算，应答人是他；自己做审批面、按来源分别显示的要认这一项。
+- @aalis/plugin-session-server：按上一条实现，原先回 `forbidden`、卡照旧等；回给模型的话写「要的人自己批不了这一张，回的批准按拒绝算」，能否再申请写要 owner 或几级以上的人批准。别的不能批的人应答，原因按卡上要什么人批写「只有 owner 能批这一张」或「要 2 级以上的人才能批这一张」，原先一律是「应答人不能批这一张」。
+- @aalis/plugin-chat-approval：应答没有生效时写明谁回的什么，「<谁> 回的「同意」没有生效：<原因>」，原先是「应答没有生效：<原因>」；要的人自己批不了却回「同意」的，窗口里回一句这次已拒绝、要谁批。
+- @aalis/plugin-webui-client：工具行的结算句加「已按拒绝 · 要的人自己批不了」。
 - @aalis/api-session-protocol、@aalis/plugin-session-server、@aalis/plugin-webui-client：订阅的快照加 `streaming`，列出在途条目里还在流式的思考与她说的话。原先订阅晚于流式开始时（刷新页面、新会话发出第一条之后才打开），WebUI 把在想的思考当成已经想完，不写「正在思考」、不计时，回复也没有「正在输出」，直到这一条收尾。
 - @aalis/api-publish、@aalis/plugin-publish-review、@aalis/plugin-works-site：作品发布的三个包回到主仓维护。现在的形状：契约是 `works-site` 服务（目的地按登记 ID 认，能管理的提供 `management`：列出、查询、按版本新建与更新、下线）；Cloudflare Pages 目的地每件作品一个分支、一个网址，可以登记多个实例；发布审核提供 `works-publish` 工具组的五个工具（`site_destinations`、`site_list`、`site_get`、`site_publish`、`site_unpublish`）与 WebUI 的「作品管理」「从浏览器发布」两页，默认每次发布与下线都要 owner 批准，可配限定发布授权。与 0.2.0 的写法不兼容：`publish` 服务、提名与审核流水线都已不在。插件名即包名，目的地 ID 随之是 `@aalis/plugin-works-site` 起头的登记 ID。
 - 同一次工具调用先获准读取文件、再请求对外发布时，WebUI 会显示第二张审批卡，owner 可以继续批准或拒绝。

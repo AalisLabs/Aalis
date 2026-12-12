@@ -306,7 +306,7 @@ interface DiffHunk {
 ```ts
 interface ApprovalSettlement {
   state: 'approved' | 'denied' | 'expired' | 'cancelled';
-  source: 'answer' | 'absent' | 'timeout' | 'settings-changed' | 'turn-ended' | 'shutdown'; // settings-changed：会话的档位或审批设置变了，发起方撤卡
+  source: 'answer' | 'unqualified' | 'absent' | 'timeout' | 'settings-changed' | 'turn-ended' | 'shutdown'; // unqualified：这一轮的那个人批不了却批准，按拒绝结算；settings-changed：会话的档位或审批设置变了，发起方撤卡
   at: number;   // 结算的时刻
   by?: { platform: string; userId?: string; nickname?: string; owner: boolean }; // 应答人（source 为 answer 时有），同 user-message 的说话人：客户端据 owner 判是不是 owner 批的
 }

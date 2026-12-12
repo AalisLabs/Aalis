@@ -20,7 +20,13 @@ import { hooks } from '@aalis/api-hooks';
 import { type RoomAddress, roomAddressOf, roomKey, rootSessionOf, sessionManager } from '@aalis/api-session-manager';
 import { type BoundOf, definePlugin, lifecycle, logger, optional } from '@aalis/core';
 import { type TextRef, textLines, toSource } from '@aalis/schema-i18n';
-import { AT_SELF_PATTERN, awaitDelivery, type IncomingMessage, type OutgoingMessage } from '@aalis/schema-message';
+import {
+  AT_SELF_PATTERN,
+  awaitDelivery,
+  getSenderLabel,
+  type IncomingMessage,
+  type OutgoingMessage,
+} from '@aalis/schema-message';
 import { createBoundedMap } from '@aalis/util-bounded-map';
 import { t } from './texts.js';
 
@@ -51,6 +57,8 @@ const APPROVE_TURN = /^(?:这一轮都同意|approve turn)$/i;
 const DENY = /^(?:拒绝|deny\b)/i;
 
 type Answer = { decision: 'approve' | 'approve-turn' } | { decision: 'deny'; note?: string };
+/** 写回执时各应答的说法 */
+const WORDS = { approve: 'wordApprove', 'approve-turn': 'wordApproveTurn', deny: 'wordDeny' } as const;
 
 /** 去掉开头的空白与标点（逐字扫描） */
 function trimStartEdges(text: string): string {
@@ -232,13 +240,20 @@ function runChatApproval({ approvals, gateway, hooks, lifecycle, logger, session
       shown.set(approval.id, entry);
       push(entry).catch(err => logger.use.warn('聊天审批推送审批出错:', err));
     },
-    settled: (approvalId, { state }) => {
+    settled: (approvalId, { state, source }) => {
       const entry = shown.get(approvalId);
       shown.delete(approvalId);
       // 只给送达过的、只在过期与撤销时说一句：在这里回的与在别处处理的，回合自己的回复会说明结果；撤销的（回合被停下、会话
-      // 被删、/clear）那一轮不一定有回复
-      if (entry?.delivered && (state === 'expired' || state === 'cancelled'))
-        void send(entry.address, t(state, { tool: sanitizeForCard(entry.approval.tool) }));
+      // 被删、/clear）那一轮不一定有回复。要的人自己批不了却回了同意的，另说一句这次已拒绝、要谁批
+      if (!entry?.delivered) return;
+      const { approval, address } = entry;
+      if (source === 'unqualified')
+        void send(
+          address,
+          approval.approver === 'owner' ? t('unqualifiedOwner') : t('unqualifiedLevel', { level: approval.approver }),
+        );
+      else if (state === 'expired' || state === 'cancelled')
+        void send(address, t(state, { tool: sanitizeForCard(approval.tool) }));
     },
   });
 
@@ -273,8 +288,14 @@ function runChatApproval({ approvals, gateway, hooks, lifecycle, logger, session
     }
     const response = surface.respond(who, { approvalId, contentHash: entry.approval.contentHash, ...answer });
     if (response.ok) return;
-    // 审批服务不认得的 id（服务重启过）同样是已经不在等的；其余（应答人不能批这一张、又不是撤自己这张等）照审批服务给的原因回
+    // 审批服务不认得的 id（服务重启过）同样是已经不在等的；其余（应答人不能批这一张、这张没有这一项等）写明谁回的什么没有生效，
+    // 原因照审批服务给的
     const settled = response.refusal === 'approval-settled' || response.refusal === 'not-found';
-    await send(address, settled ? t('alreadySettled') : t('answerRefused', { reason: response.message }));
+    const word = t(WORDS[answer.decision]);
+    const speaker = getSenderLabel(message.nickname, who.userId) ?? who.userId;
+    await send(
+      address,
+      settled ? t('alreadySettled') : t('answerRefused', { who: speaker, word, reason: response.message }),
+    );
   });
 }

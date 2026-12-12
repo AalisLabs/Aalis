@@ -124,6 +124,7 @@ export interface Approval {
  * 结算从哪里来：
  * - `answer`：能批的人应答（批准或拒绝），或这一轮的那个人拒绝（撤掉自己这张卡）；有人点了「这一轮都批」而免卡批准的也是
  *   它（结算带 forTurn，应答人是点的人）；
+ * - `unqualified`：这一轮的那个人回批准（含这一轮都批），可他不能批这一张：当场按拒绝结算，应答人是他；
  * - `absent`：没人在场：发起时没有覆盖它的在场接入，或等待中它们都没了（客户端断开、变为不在场，审批面的登记撤回），且宽限内
  *   没有恢复。根会话是聊天窗口的审批在有审批面接着聊天窗口时一直有覆盖，不会这样结算；
  * - `timeout`：等满时限；
@@ -131,7 +132,14 @@ export interface Approval {
  * - `turn-ended`：发起它的回合结束或中止，或发起方的中止信号断开（如工具撤回登记）；
  * - `shutdown`：审批服务停止。
  */
-export type ApprovalSource = 'answer' | 'absent' | 'timeout' | 'settings-changed' | 'turn-ended' | 'shutdown';
+export type ApprovalSource =
+  | 'answer'
+  | 'unqualified'
+  | 'absent'
+  | 'timeout'
+  | 'settings-changed'
+  | 'turn-ended'
+  | 'shutdown';
 
 /** 一个审批怎样结算的：结局、从哪里来、结算的时刻（毫秒时间戳），有人应答的带上应答人 */
 export interface ApprovalSettlement {
@@ -170,7 +178,7 @@ export interface ApprovalAnswer {
 }
 
 /**
- * 应答被拒的原因：`forbidden` 应答人不能批这一张（这一轮的那个人拒绝自己这张不算），或这张没有所选的一项；`not-found` 不是本服务签发的 id，或还在等的审批不归这个接入覆盖；
+ * 应答被拒的原因：`forbidden` 应答人不能批这一张（这一轮的那个人拒绝自己这张、回批准的不算），或这张没有所选的一项；`not-found` 不是本服务签发的 id，或还在等的审批不归这个接入覆盖；
  * `approval-settled` 已经结算（先答先得，后到的都是它，不论接入覆盖不覆盖它）；`hash-mismatch` 内容哈希对不上；
  * `unavailable` 审批服务不在
  */
@@ -188,7 +196,10 @@ export interface ApprovalAttendance {
    * 算在场。false 表示离开（页面转到后台），即刻不在场：推给它、还没结的审批对它算没收到，它变为在场时补推
    */
   presence(active: boolean): void;
-  /** 应答：能批的人批准或拒绝；这一轮恰好一个人时，他（审批对象的 origin.actor）拒绝即撤掉自己这张卡，按拒绝结算 */
+  /**
+   * 应答：能批的人批准或拒绝；这一轮恰好一个人时，他（审批对象的 origin.actor）拒绝即撤掉自己这张卡，按拒绝结算，他不能批却回
+   * 批准的当场按拒绝结算（来源 unqualified）
+   */
   respond(answer: ApprovalAnswer): ApprovalResponse;
   /** 客户端断开 */
   leave(): void;
@@ -206,12 +217,13 @@ export interface ApprovalSurface {
   readonly name: string;
   /**
    * 接入一个客户端，覆盖全部审批：只给 owner 的面（WebUI 的连接，含终端客户端的），别的身份接入会收到各会话里它能批的审批。
-   * 推给它、算它在场另要它的身份能批这一张；应答另要能批，这一轮的那个人拒绝自己这张除外
+   * 推给它、算它在场另要它的身份能批这一张；应答另要能批，这一轮的那个人拒绝自己这张除外，他不能批却回批准的当场按拒绝结算
+   *（来源 unqualified）
    */
   attend(who: ApprovalIdentity, sink: ApprovalSink): ApprovalAttendance;
   /**
    * 聊天窗口里的应答，应答人是回复的人 who：只认还在等、根会话是聊天窗口的审批，登记时没给 windows 的审批面一律不认（回
-   * not-found）；要他能批这一张，这一轮的那个人拒绝自己这张除外
+   * not-found）；要他能批这一张，这一轮的那个人拒绝自己这张除外，他不能批却回批准的当场按拒绝结算（来源 unqualified）
    */
   respond(who: ApprovalIdentity, answer: ApprovalAnswer): ApprovalResponse;
 }

@@ -558,6 +558,7 @@ export default defineLocale<Source>()({
   backgroundTaskNamed: 'Background task {tool}',
   continueTurn: 'Continue',
   commandReply: 'Command reply',
+  settledByUnqualified: 'The requester cannot approve it',
   settledByAbsent: 'Nobody present',
   settledByTimeout: 'Timed out',
   settledBySettingsChanged: 'The session’s access tier or approval settings changed',

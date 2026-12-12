@@ -7,6 +7,7 @@ import {
   type ApprovalAttendance,
   type ApprovalOutcome,
   type ApprovalRequest,
+  type ApprovalResponse,
   type ApprovalSettlement,
   type ApprovalSurface,
   approvals,
@@ -26,6 +27,7 @@ import sessionManagerPlugin from '../../packages/plugin-session-manager/src/inde
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
@@ -782,14 +784,13 @@ describe('应答', () => {
 });
 
 describe('这一轮的那个人撤自己的卡', () => {
-  it('他拒绝即按拒绝结算（来源有人应答），他批准不认；别的不能批的人拒绝也不认，账号相同、平台不同的也是别人', async () => {
+  it('他拒绝即按拒绝结算（来源有人应答）；别的不能批的人拒绝不认，账号相同、平台不同的也是别人', async () => {
     const { surfaces, windows, request, flush } = await setup({ chat: true });
     const r = request(ROOM, { people: [MEMBER] });
     await flush();
     const respond = (who: typeof MEMBER, decision: 'approve' | 'deny') =>
       surfaces.chat.respond(who, answerOf(windows.got[0], decision));
     const forbidden = { ok: false, refusal: 'forbidden' };
-    expect(respond(MEMBER, 'approve')).toMatchObject(forbidden);
     expect(respond(STRANGER, 'deny')).toMatchObject(forbidden);
     expect(respond({ platform: 'zz-other', userId: MEMBER.userId }, 'deny')).toMatchObject(forbidden);
     expect(respond(MEMBER, 'deny')).toEqual({ ok: true });
@@ -806,6 +807,79 @@ describe('这一轮的那个人撤自己的卡', () => {
     expect(surfaces.chat.respond(OWNER_QQ, deny)).toEqual({ ok: true });
     await flush();
     expect(r.outcome).toMatchObject({ approved: false, source: 'answer' });
+  });
+});
+
+describe('这一轮的那个人自己批不了却回批准', () => {
+  const again = (approver: string) =>
+    `需要批准的操作没有执行。原因：要的人自己批不了这一张，回的批准按拒绝算。能否再申请：要${approver}批准；有能批的人在场时可以再申请。`;
+
+  it('当场按拒绝结算（来源 unqualified），回给模型的话写明要谁批；结算推给审批面，审计记下应答人', async () => {
+    const { surfaces, windows, request, flush, audit } = await setup({ chat: true });
+    const r = request(ROOM, { people: [MEMBER] });
+    await flush();
+    const [approval] = windows.got;
+    expect(surfaces.chat.respond(MEMBER, answerOf(approval, 'approve'))).toEqual({ ok: true });
+    await flush();
+    expect(r.outcome).toEqual({
+      approvalId: approval.id,
+      approved: false,
+      source: 'unqualified',
+      message: again(' owner '),
+    });
+    expect(windows.settled).toEqual([
+      [approval.id, { state: 'denied', source: 'unqualified', at: Date.now(), by: MEMBER }],
+    ]);
+    const [, decision] = await audit(2);
+    expect(decision).toMatchObject({ state: 'denied', source: 'unqualified', responder: MEMBER });
+  });
+
+  it('门槛是等级的写「要 2 级以上的人批准」；点「这一轮都批」同样按拒绝结算，不罩这一轮之后的调用', async () => {
+    const { surfaces, windows, request, flush } = await setup({ chat: true });
+    const first = request(ROOM, { people: [MEMBER], approver: 2, turnId: 'turn-1', callId: 'call-1' });
+    await flush();
+    const [approval] = windows.got;
+    expect(approval.options).toContain('approve-turn');
+    const answer = { ...answerOf(approval, 'approve'), decision: 'approve-turn' as const };
+    expect(surfaces.chat.respond(MEMBER, answer)).toEqual({ ok: true });
+    await flush();
+    expect(first.outcome).toMatchObject({ approved: false, source: 'unqualified', message: again(' 2 级以上的人') });
+    const second = request(ROOM, { people: [MEMBER], approver: 2, turnId: 'turn-1', callId: 'call-2' });
+    await flush();
+    expect(windows.got.map(a => a.callId)).toEqual(['call-1', 'call-2']);
+    expect(second.outcome).toBeUndefined();
+  });
+
+  it('内容哈希对不上的不结算：回 hash-mismatch，卡照旧等', async () => {
+    const { surfaces, windows, request, flush } = await setup({ chat: true });
+    const r = request(ROOM, { people: [MEMBER] });
+    await flush();
+    const answer = { ...answerOf(windows.got[0], 'approve'), contentHash: '0'.repeat(64) };
+    expect(surfaces.chat.respond(MEMBER, answer)).toMatchObject({ ok: false, refusal: 'hash-mismatch' });
+    await flush();
+    expect(r.outcome).toBeUndefined();
+  });
+
+  it('几个人的一轮里其中一人回批准不认；不在这一轮里的不能批的人回批准不认：原因写要谁批，卡照旧等', async () => {
+    const { surfaces, windows, request, flush } = await setup({ chat: true });
+    const shared = request(ROOM, { people: [MEMBER, STRANGER] });
+    const leveled = request(OWNER_DM, { people: [OWNER_QQ], approver: 2, canAnswer: () => false });
+    await flush();
+    const [both, two] = windows.got;
+    /** 被拒的原因，按中文渲染 */
+    const refused = (response: ApprovalResponse) =>
+      response.ok ? undefined : [response.refusal, toSource(response.message)];
+    expect(refused(surfaces.chat.respond(MEMBER, answerOf(both, 'approve')))).toEqual([
+      'forbidden',
+      '只有 owner 能批这一张',
+    ]);
+    expect(refused(surfaces.chat.respond(STRANGER, answerOf(two, 'approve')))).toEqual([
+      'forbidden',
+      '要 2 级以上的人才能批这一张',
+    ]);
+    await flush();
+    expect(shared.outcome).toBeUndefined();
+    expect(leveled.outcome).toBeUndefined();
   });
 });
 

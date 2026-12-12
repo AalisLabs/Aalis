@@ -465,7 +465,7 @@ describe('模态应答', () => {
     terminalIsOwner = false;
     await s.press('y', { ctrl: true });
     expect(s.frame()).not.toContain('需要批准');
-    expect(s.frame()).toContain('审批 exec：应答没有生效：应答人不能批这一张');
+    expect(s.frame()).toContain('审批 exec：应答没有生效：只有 owner 能批这一张');
     expect(r.outcome).toBeUndefined();
     expect(s.pending()).toHaveLength(1);
   });

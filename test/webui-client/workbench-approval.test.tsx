@@ -351,6 +351,20 @@ describe('审批卡', () => {
     );
   });
 
+  it('要的人自己批不了却回批准：写「已按拒绝 · 要的人自己批不了」', async () => {
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () => snapshot([turn('t1'), exec], { approvals: [execApproval] }),
+    });
+    await timeline();
+    const at = new Date(2026, 9, 3, 10, 41).getTime();
+    act(() =>
+      push('started', { ...exec, status: 'denied', settlement: { state: 'denied', source: 'unqualified', at } }),
+    );
+    expect(main().getByRole('button', { name: /执行 npm run lint/ }).textContent).toContain(
+      '已按拒绝 · 要的人自己批不了 · 10:41',
+    );
+  });
+
   it('刷新后从条目恢复结算：批准、owner 拒绝与撤销各写成一句', async () => {
     const at = new Date(2026, 9, 3, 9, 5).getTime();
     app = await renderApp('/s/s1', {

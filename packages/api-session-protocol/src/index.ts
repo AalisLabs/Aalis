@@ -550,7 +550,7 @@ const SettledStateSchema = ApprovalStateSchema.exclude(['pending']);
  */
 export const ApprovalSettlementSchema = z.object({
   state: SettledStateSchema,
-  source: z.enum(['answer', 'absent', 'timeout', 'settings-changed', 'turn-ended', 'shutdown']),
+  source: z.enum(['answer', 'unqualified', 'absent', 'timeout', 'settings-changed', 'turn-ended', 'shutdown']),
   at: z.number(),
   by: SpeakerSchema.optional(),
   forTurn: z.literal(true).optional(),

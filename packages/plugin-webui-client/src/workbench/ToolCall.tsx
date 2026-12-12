@@ -34,6 +34,7 @@ type Settlement = NonNullable<ToolCallItem['settlement']>;
 const SUMMARY_LIMIT = 60;
 
 const SETTLED_BY: Record<Exclude<Settlement['source'], 'answer'>, TextRef> = {
+  unqualified: t('settledByUnqualified'),
   absent: t('settledByAbsent'),
   timeout: t('settledByTimeout'),
   'settings-changed': t('settledBySettingsChanged'),

@@ -218,12 +218,13 @@ describe('终端界面按全局层的语言', () => {
   it('应答被拒的原因按读者语言：卡片推出之后终端身份不再能批这一张', async () => {
     const s = await setup({ language: ['en'] });
     await s.touch();
-    await s.request();
+    // 这一轮的人是别人：终端身份批不了时是应答被拒（是这一轮的那个人的话按拒绝结算）
+    await s.request({ people: [{ platform: 'webui', userId: 'browser' }] });
     expect(s.frame()).toContain(EN.heading);
     s.demote();
     await s.ctrl('y');
     expect(s.frame()).toContain(
-      'Approval for exec: the answer did not take effect: The responder cannot answer this approval',
+      'Approval for exec: the answer did not take effect: Only the owner can answer this approval',
     );
   });
 

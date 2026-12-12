@@ -102,9 +102,8 @@ const atInside = (before: string, after: string) =>
     { type: 'text', data: { text: after } },
   ]);
 
-/** 审批服务回给模型的话（见 plugin-session-server 的 approvals.ts）与应答人不能批时给的原因（见它的字典） */
+/** 审批服务回给模型的话（见 plugin-session-server 的 approvals.ts） */
 const ABSENT = '没人在场';
-const CANNOT = '应答人不能批这一张';
 /** 本插件的实例名与它的话（字典原文） */
 const CHAT_APPROVAL = '@aalis/plugin-chat-approval';
 const REQUEST = '需要批准：';
@@ -584,7 +583,19 @@ describe('应答：引用那条审批消息回复', () => {
     expect(out).toContain('被拒绝了，说明：「太危险');
   });
 
-  it('这一轮的那个人回「拒绝」：撤掉他自己这张，不执行，模型收到拒绝与说明；他回「同意」不认，回一句不能批', async () => {
+  it('这一轮的那个人回「拒绝」：撤掉他自己这张，不执行，模型收到拒绝与说明', async () => {
+    const s = await setup();
+    const member = { ...group(), userId: L0.userId };
+    await s.say('帮我看看', group());
+    await s.say('清一下吧', member);
+    const r = s.call(undefined, L0, GROUP);
+    const { id } = await s.requested();
+    await s.reply('拒绝 不用了', id, member);
+    expect(await r.result).toContain('被拒绝了，说明：「不用了」');
+    expect(s.runs()).toBe(0);
+  });
+
+  it('这一轮的那个人回「同意」而他批不了：这次调用当场拒掉、不执行；群里回一句要谁批，模型收到要谁批', async () => {
     const s = await setup();
     const member = { ...group(), userId: L0.userId };
     await s.say('帮我看看', group());
@@ -592,11 +603,15 @@ describe('应答：引用那条审批消息回复', () => {
     const r = s.call(undefined, L0, GROUP);
     const { id } = await s.requested();
     await s.reply('同意', id, member);
-    expect(s.lines(CANNOT, GROUP)).toHaveLength(1);
-    expect(r.content).toBeUndefined();
-    await s.reply('拒绝 不用了', id, member);
-    expect(await r.result).toContain('被拒绝了，说明：「不用了」');
+    expect(await r.result).toContain(
+      '原因：要的人自己批不了这一张，回的批准按拒绝算。能否再申请：要 owner 批准；有能批的人在场时可以再申请。',
+    );
     expect(s.runs()).toBe(0);
+    await vi.waitFor(() =>
+      expect(s.lines('这次已拒绝', GROUP)).toEqual([
+        '要的人自己批不了这一张，这次已拒绝。要做这件事需要 owner 批准：owner 可以在网页上批，或在这里引用卡回复「同意」。',
+      ]),
+    );
   });
 
   it('回「拒绝，为什么要删这些？」：算拒绝，原因原样转给模型，结尾的问号也在', async () => {
@@ -1122,12 +1137,18 @@ describe('1 级以上的人能批的审批（群里）', () => {
     expect(await s.responder(outcome.approvalId)).toEqual(OWNER_QQ);
   });
 
-  it('0 级群友引用它回「同意」：群里回一句不能批，审批照旧等，能批的人之后照样能批', async () => {
+  it('0 级群友引用它回「同意」「拒绝」：群里各回一句谁回的什么没有生效、要谁批，审批照旧等，能批的人之后照样能批', async () => {
     const s = await setup();
     const r = s.ask();
     const { id } = await s.posted();
-    const refused = await s.reply('同意', id, inGroup(L0));
-    expect(s.lines(CANNOT, GROUP)).toHaveLength(1);
+    const refused = await s.reply('同意', id, { ...inGroup(L0), nickname: '小王' });
+    await s.reply('拒绝 不行', id, { ...inGroup(L0), nickname: '小王' });
+    await vi.waitFor(() =>
+      expect(s.lines('没有生效', GROUP)).toEqual([
+        `小王(${L0.userId}) 回的「同意」没有生效：要 1 级以上的人才能批这一张`,
+        `小王(${L0.userId}) 回的「拒绝」没有生效：要 1 级以上的人才能批这一张`,
+      ]),
+    );
     expect(s.received.map(m => m.messageId)).not.toContain(refused.messageId);
     expect(r.outcome).toBeUndefined();
     await s.reply('同意', id, inGroup(L1));
@@ -1244,7 +1265,9 @@ describe('1 级以上的人能批的审批（群里）', () => {
     const r = s.ask();
     const { id } = await s.posted();
     await s.reply('这一轮都同意', id, inGroup(L1));
-    await vi.waitFor(() => expect(s.lines('应答没有生效', GROUP)).toEqual(['应答没有生效：这张审批没有这一项']));
+    await vi.waitFor(() =>
+      expect(s.lines('没有生效', GROUP)).toEqual([`${L1.userId} 回的「这一轮都同意」没有生效：这张审批没有这一项`]),
+    );
     expect(r.outcome).toBeUndefined();
   });
 });

@@ -155,8 +155,8 @@ function hashOf(req: ApprovalRequest): string {
 
 // ───────── 回给模型的话 ─────────
 
-/** 各结算来源：被什么拦下、能不能再申请（拒绝另附说明）。不指名应答人 */
-const REASONS: Record<Exclude<ApprovalSource, 'answer'>, [reason: string, again: string]> = {
+/** 各结算来源：被什么拦下、能不能再申请（拒绝另附说明，要的人自己批不了的另写要谁批）。不指名应答人 */
+const REASONS: Record<Exclude<ApprovalSource, 'answer' | 'unqualified'>, [reason: string, again: string]> = {
   absent: ['没人在场，没有人能批准', '有能批的人在场时可以再申请；不要换别的办法绕过，先说明需要批准什么'],
   timeout: [`等了 ${APPROVAL_WAIT_MS / 1000} 秒没有人应答`, '可以再申请；不要换别的办法绕过'],
   'settings-changed': ['这个会话的档位或审批设置变了，这张卡已撤掉', '可以按新的设置再申请'],
@@ -167,16 +167,24 @@ const REASONS: Record<Exclude<ApprovalSource, 'answer'>, [reason: string, again:
 /** 日志里的结局 */
 const OUTCOMES: Record<SettledState, string> = { approved: '批准', denied: '拒绝', expired: '过期', cancelled: '撤销' };
 
-function denialFor(source: ApprovalSource, note: string | undefined): string {
+const UNQUALIFIED = '要的人自己批不了这一张，回的批准按拒绝算';
+
+function denialFor(source: ApprovalSource, note: string | undefined, approver: number | 'owner'): string {
   const [reason, again] =
     source === 'answer'
       ? [`被拒绝了${note ? `，说明：「${note}」` : ''}`, '不要原样再申请，按拒绝的意思调整']
-      : REASONS[source];
+      : source === 'unqualified'
+        ? [
+            UNQUALIFIED,
+            `要${approver === 'owner' ? ' owner ' : ` ${approver} 级以上的人`}批准；有能批的人在场时可以再申请`,
+          ]
+        : REASONS[source];
   return `需要批准的操作没有执行。原因：${reason}。能否再申请：${again}。`;
 }
 
 /** 日志里的结算原因 */
 function reasonOf(source: ApprovalSource, by: Answered | undefined): string {
+  if (source === 'unqualified') return UNQUALIFIED;
   if (source !== 'answer') return REASONS[source][0];
   if (by && 'grant' in by) return '这一轮已有人点了这一轮都批';
   return by?.forTurn ? '有人应答，这一轮都批' : '有人应答';
@@ -382,7 +390,7 @@ export function createApprovals(deps: ApprovalDeps) {
             approvalId: pending.id,
             approved: false,
             source,
-            message: denialFor(source, by && !('grant' in by) ? by.note : undefined),
+            message: denialFor(source, by && !('grant' in by) ? by.note : undefined, pending.req.approver),
           },
     );
     if (index === 0 && queue.length > 0) show(queue[0]);
@@ -516,9 +524,21 @@ export function createApprovals(deps: ApprovalDeps) {
     }
     const { decision } = answer;
     if (!pending.approval.options.includes(decision)) return refuse('forbidden', t('optionUnavailable'));
-    const withdraws = decision === 'deny' && initiates(who, pending);
-    if (!withdraws && !pending.req.canAnswer(who)) return refuse('forbidden', t('responderCannotAnswer'));
+    // 这一轮的那个人拒绝是撤掉自己这张；他批不了却回批准的当场按拒绝结算：他在等，拒掉之后这一轮马上不挡，回给模型的话写明要谁批
+    const own = initiates(who, pending);
+    const qualified = (decision === 'deny' && own) || pending.req.canAnswer(who);
+    if (!qualified && !own) {
+      const { approver } = pending.req;
+      return refuse(
+        'forbidden',
+        approver === 'owner' ? t('responderNotOwner') : t('responderBelowLevel', { level: approver }),
+      );
+    }
     if (answer.contentHash !== pending.approval.contentHash) return refuse('hash-mismatch', t('contentHashMismatch'));
+    if (!qualified) {
+      settle(pending, 'denied', 'unqualified', { who, surface: attendee.surface });
+      return { ok: true };
+    }
     const forTurn = decision === 'approve-turn';
     const { sessionId, turnId } = pending.req;
     // 先记下再结算：结算时轮到的下一张若被罩着，推出前就按批准结算（推出的因此都不被罩着）；排在后面、被罩着的随后一并结算
