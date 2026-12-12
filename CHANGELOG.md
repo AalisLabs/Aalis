@@ -10,6 +10,7 @@
 
 ## 未发布
 
+- @aalis/api-webui（破坏性）、@aalis/plugin-webui-server、@aalis/plugin-webui-client：「需要处理」不再列等批的审批，只列插件故障与插件的提示：`AttentionItem` 去掉 `approval` 一类，审批推出与结算不再推 `attention.changed`。等批的审批在会话列表里标成需要我处理，在各自的会话里批；首页摘要、运行状况、图标栏角标与标签页标题里的数随之不含审批。
 - @aalis/cli、create-aalis：终端客户端带上 `aalis` 命令（`bin`），从当前目录往上找第一个在 `dependencies` 里依赖了 `@aalis/runtime` 的 `package.json` 当部署目录，在项目的任何子目录里都能 `npx aalis`。create-aalis 建的项目里 `npm run aalis` 改成调这个命令，不再生成 `cli.mjs`。
 - @aalis/plugin-adapter-onebot：v11 接上 QQ 频道（实现端的扩展）。`message_type` 为 `guild`、`sub_type` 为 `channel` 的消息原先按未声明的 `guild` 类型记、窗口 id 缺子频道，现在记成 `channel`，窗口 id 是 `{guild_id}:{channel_id}`；连上时取自己的频道成员 id（`get_guild_service_profile`），按它认出提及她的；往频道发走 `send_guild_channel_msg`，提及写成「@名字」、引用段不发（实现端只收文字），id 都照字符串传。
 - @aalis/schema-message、@aalis/plugin-message-archive、@aalis/plugin-chat-approval、@aalis/plugin-session-server：聊天窗口里发的审批卡与它的结局，原先在 WebUI 的房间里另画成一条通知，与工具卡上的同一张卡重复。出站消息加 `approvalId`（元数据键 `ApprovalId`），聊天审批发卡与结局时带上，存档照记，会话服务的房间见到它不另画；回别人应答的话不带，照常显示。

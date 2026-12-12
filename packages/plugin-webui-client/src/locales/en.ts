@@ -664,7 +664,6 @@ export default defineLocale<Source>()({
   usageCompressAt: 'Compacts automatically at {at}',
   usageTotal: 'Total input {input}, output {output}',
   usageTotalWithChildren: 'Total input {input}, output {output} (including child sessions)',
-  awaitingApprovalOf: 'Awaiting your approval: {tool}',
   goResolve: 'Resolve',
   goConfigure: 'Configure',
   openPage: 'Open {title}',

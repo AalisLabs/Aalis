@@ -645,7 +645,6 @@ const SOURCE = {
   usageCompressAt: '到 {at} 自动压缩',
   usageTotal: '累计输入 {input}，输出 {output}',
   usageTotalWithChildren: '累计输入 {input}，输出 {output}（含子会话）',
-  awaitingApprovalOf: '等你批准：{tool}',
   goResolve: '去处理',
   goConfigure: '去配置',
   openPage: '打开{title}',

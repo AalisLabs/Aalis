@@ -210,7 +210,7 @@ export interface PreferRequest {
 
 // ----- 运行状况、日志与主题 -----
 
-/** 「需要处理」：审批在前，其后是插件故障与提示，各按先后 */
+/** 「需要处理」：插件故障在前，其后是提示，各按先后 */
 export interface AttentionResponse {
   items: AttentionItem[];
 }

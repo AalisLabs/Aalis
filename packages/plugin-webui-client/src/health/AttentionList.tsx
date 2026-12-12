@@ -46,22 +46,13 @@ export function Rows({ rows }: { rows: readonly Row[] }) {
 const link = (to: string, label: string) => <ButtonLink to={to}>{label}</ButtonLink>;
 
 /**
- * 每项一行：审批进它的会话；插件故障写状态与原因，缺服务的去第一条链的根插件（没有根插件可去时进这个插件的详情），
+ * 每项一行：插件故障写状态与原因，缺服务的去第一条链的根插件（没有根插件可去时进这个插件的详情），
  * 待配置的去配置区；提示的跳转由宿主推出（去配置、打开它指向的页面）
  */
 function useRows(items: readonly Localized<AttentionItem>[], named: boolean): Row[] {
   const find = useFindPlugin();
   const { pages } = usePages();
   return items.map((item): Row => {
-    if (item.kind === 'approval') {
-      return {
-        key: `approval:${item.id}`,
-        tone: 'attention',
-        title: item.session ?? item.sessionId,
-        detail: tr('awaitingApprovalOf', { tool: item.tool }),
-        action: link(paths.session(item.sessionId), tr('goResolve')),
-      };
-    }
     if (item.kind === 'plugin') {
       const fix = fixLink(item.instance, item, find);
       return {

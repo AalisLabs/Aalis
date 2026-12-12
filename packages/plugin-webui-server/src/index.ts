@@ -674,10 +674,8 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     () => discoverAndProvideClients(),
   );
 
-  // 「需要处理」：推出未结的审批、插件故障与提示，界面的首页摘要、插件详情与标签页标题都读这一个列表
+  // 「需要处理」：插件故障与提示，界面的首页摘要、插件详情与标签页标题都读这一个列表
   const attention = createAttention({
-    approvals: () => (caps.approvals.present ? caps.approvals.use.list() : []),
-    sessions: caps.sessions,
     plugins: () => {
       const pm = caps.plugins.present ? caps.plugins.use : undefined;
       return pm
@@ -1039,8 +1037,6 @@ async function startWebuiServer(caps: Caps): Promise<void> {
       attention.pluginsChanged();
     }),
   );
-  events.use.on('approval:created', () => attention.changed());
-  events.use.on('approval:settled', () => attention.changed());
 
   // 发往 WebUI 自己会话的出站消息：会话历史就是 WebUI 的收件箱，页面只是查看器，打开着的页面由会话服务推送。
   // 回执表示这条消息已经由存档记进会话历史（recordOutbound），不看有没有页面在线；送达就是写进历史，不另发 outbound:delivered。

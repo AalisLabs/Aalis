@@ -3,7 +3,6 @@ import { type Approval, type ApprovalService, approvals } from '../../packages/a
 import { events } from '../../packages/api-events/src/index.js';
 import { type ConfigDocument, hostConfig } from '../../packages/api-host-config/src/index.js';
 import { pluginSource } from '../../packages/api-plugin-source/src/index.js';
-import { type SessionInfo, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import {
   type AttentionItem,
   type AttentionResponse,
@@ -32,11 +31,11 @@ import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 「需要处理」：webui-server 把推出未结的审批、插件故障与插件的提示汇总成一个列表，经 GET /api/attention 给出，
+// 「需要处理」：webui-server 把插件故障与插件的提示汇总成一个列表，经 GET /api/attention 给出，
 // 变化时经 /admin 推 attention.changed。插件故障是失败、缺服务与配置里有不合法的值：缺的服务沿依赖链追到根（api-doctor 的
-// 共享判据），只在等别的插件启动的不算；失败的另列必填却没填的配置项。启动真的 webui-server，审批服务、会话管理与插件来源用
-// 契约层面的替身：审批推出与结算由用例发 approval:created、approval:settled，列表照 list() 给出；插件来源按插件名给包清单
-// 声明的服务。要配置文档的用例用带 host-config 的 App，插件按文档登记
+// 共享判据），只在等别的插件启动的不算；失败的另列必填却没填的配置项。审批不在这里，在各自的会话里处理。启动真的
+// webui-server，审批服务与插件来源用契约层面的替身：审批推出与结算由用例发 approval:created、approval:settled，列表照
+// list() 给出；插件来源按插件名给包清单声明的服务。要配置文档的用例用带 host-config 的 App，插件按文档登记
 // ════════════════════════════════════════════════════════════
 
 /** Node 自带的 WebSocket（undici）接受 headers，DOM 类型里没有这个重载 */
@@ -74,21 +73,6 @@ const approvalsDouble = definePlugin({
       }),
     };
     provide.use(approvals, service);
-  },
-});
-
-/** 会话管理的替身：只答 getSession。s-1 有标题，s-unnamed 没取名也没有标题 */
-const SESSIONS: Record<string, Partial<SessionInfo>> = {
-  's-1': { name: 's-1', title: '整理周报' },
-  's-unnamed': { createdAt: 0 },
-};
-const sessionsDouble = definePlugin({
-  name: 'zz-attention-sessions',
-  uses: { provide },
-  apply({ provide }) {
-    provide.use(sessionManager, {
-      getSession: (id: string) => (SESSIONS[id] ? ({ id, ...SESSIONS[id] } as SessionInfo) : undefined),
-    } as never);
   },
 });
 
@@ -237,45 +221,26 @@ async function start(extra: PluginDefinition[] = [], doc?: Partial<ConfigDocumen
 }
 
 describe('「需要处理」的读口与 attention.changed', () => {
-  it('审批推出与结算各推一次；读口与推送后重取的结果一致，带会话标题，会话管理不认识的会话没有标题', async () => {
-    const { pushes, attention, next, emit } = await start([approvalsDouble, sessionsDouble]);
+  it('审批不进「需要处理」：推出与结算都不推 attention.changed，读口里没有它', async () => {
+    const { app, pushes, attention, next, emit } = await start([approvalsDouble]);
+    const pending = approval('ap-1', 's-1');
+    shown.push(pending);
+    await emit('approval:created', pending);
+    shown.shift();
+    await emit('approval:settled', { ...pending, state: 'approved' });
+    shown.push(approval('ap-2', 's-1'));
+    await emit('approval:created', approval('ap-2', 's-1'));
     expect(await attention()).toEqual([]);
 
-    const first = approval('ap-1', 's-1');
-    shown.push(first);
-    void emit('approval:created', first);
+    // 之后登记一条提示：推送只有它这一次，列表里只有它
+    app
+      .bind({ services })
+      .services.use.get(webuiServer)!
+      .addNotice({ id: 'n', level: 'action', title: '一条提示' }, 'zz-owner');
     expect(await next(0)).toEqual([
-      { kind: 'approval', id: 'ap-1', sessionId: 's-1', session: '整理周报', tool: 'exec' },
+      { kind: 'notice', instance: 'zz-owner', id: 'n', level: 'action', title: '一条提示' },
     ]);
-
-    const second = approval('ap-2', 's-unknown');
-    shown.push(second);
-    void emit('approval:created', second);
-    expect(await next(1)).toEqual([
-      { kind: 'approval', id: 'ap-1', sessionId: 's-1', session: '整理周报', tool: 'exec' },
-      { kind: 'approval', id: 'ap-2', sessionId: 's-unknown', tool: 'exec' },
-    ]);
-
-    shown.shift();
-    void emit('approval:settled', { ...first, state: 'approved' });
-    expect(await next(2)).toEqual([{ kind: 'approval', id: 'ap-2', sessionId: 's-unknown', tool: 'exec' }]);
-    expect(pushes()).toBe(3);
-  });
-
-  it('审批所在的会话没取名也没有标题：带会话的默认名', async () => {
-    const { next, emit } = await start([approvalsDouble, sessionsDouble]);
-    const pending = approval('ap-1', 's-unnamed');
-    shown.push(pending);
-    void emit('approval:created', pending);
-    expect(await next(0)).toEqual([
-      {
-        kind: 'approval',
-        id: 'ap-1',
-        sessionId: 's-unnamed',
-        session: expect.stringMatching(/^会话 \d/),
-        tool: 'exec',
-      },
-    ]);
+    expect(pushes()).toBe(1);
   });
 
   it('插件失败与恢复、缺服务与补上都推；故障没变时（别的插件启停）只推 plugins.changed，不推 attention.changed', async () => {
@@ -420,8 +385,8 @@ describe('「需要处理」的读口与 attention.changed', () => {
     ]);
   });
 
-  it('提示登记、替换与撤回各推一次，带所属实例；审批在前，其后是插件故障与提示', async () => {
-    const { app, pushes, next, emit } = await start([approvalsDouble, failing]);
+  it('提示登记、替换与撤回各推一次，带所属实例；插件故障在前，其后是提示', async () => {
+    const { app, pushes, next } = await start([failing]);
     const service = app.bind({ services }).services.use.get(webuiServer)!;
 
     const off = service.addNotice(
@@ -435,16 +400,11 @@ describe('「需要处理」的读口与 attention.changed', () => {
 
     const replace = service.addNotice({ id: 'pending', level: 'action', title: '2 张工单待处理' }, 'zz-owner');
     expect((await next(1)).at(-1)).toMatchObject({ kind: 'notice', title: '2 张工单待处理' });
-    const pending = approval('ap-1', 's-1');
-    shown.push(pending);
-    void emit('approval:created', pending);
-    expect((await next(2)).map(item => item.kind)).toEqual(['approval', 'plugin', 'notice']);
-
     // 撤回已被替换的那次登记不算变化：之后只有 replace() 的一次
     off();
     replace();
-    expect((await next(3)).map(item => item.kind)).toEqual(['approval', 'plugin']);
-    expect(pushes()).toBe(4);
+    expect((await next(2)).map(item => item.kind)).toEqual(['plugin']);
+    expect(pushes()).toBe(3);
   });
 });
 

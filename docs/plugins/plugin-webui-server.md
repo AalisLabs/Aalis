@@ -202,7 +202,7 @@ default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 | `/api/pages/:instance/:pageKey/data/:componentId` · `/api/pages/:instance/:pageKey/actions/:action` | GET · POST | 页面组件或插件前端数据源的数据 / 页面动作，经服务端闸门调用，见下文「声明式页面」「插件前端」 |
 | `/api/page-file` | GET | 页面单元格里的文件按句柄下载（`?handle=<文件单元格的 handle>`），句柄由本插件签发；下发方式与错误同 `/api/session-file` |
 | `/api/layout` | GET · POST | owner 的布局记录（图标栏上固定的页面、会话面板的标签）/ 按一个操作改它，见下文「布局记录」 |
-| `/api/attention` | GET | 「需要处理」：`{ items: AttentionItem[] }`，推出未结的审批在前（审批服务不在时没有这一类），其后是插件故障（失败、缺服务与配置里有不合法的值的实例，只在等别的插件启动的不算）与插件的提示，每项计 1。见下文「需要处理」 |
+| `/api/attention` | GET | 「需要处理」：`{ items: AttentionItem[] }`，插件故障（失败、缺服务与配置里有不合法的值的实例，只在等别的插件启动的不算）在前，其后是插件的提示，每项计 1。见下文「需要处理」 |
 | `/api/config` | GET / PUT | 宿主配置：GET 回 `{ config, schema, restartKeys, dataDir? }`：`config` 是配置文档里写了的核心键（`CORE_CONFIG_SCHEMA` 的键，不带插件配置等其余部分），`schema` 是 `CORE_CONFIG_SCHEMA`，`restartKeys` 是要重启才生效的键（取自 `@aalis/schema-config` 的 `CORE_RESTART_KEYS`，现在是 `logLevel`），`dataDir` 是宿主路径的数据目录（宿主不提供路径时没有）。PUT 只收核心键，请求体里有别的顶层键（插件配置、禁用名单等各有自己的路由）时回 400 并点名，什么都不写；文档里没写的核心键按 schema 默认值比较（回传的默认值不算改动、不写进文件）；提交 `null` 回到默认值并从文档删掉这个键。PUT 只保存、不重启，回执 `restartNeeded` 写明改了的键里有没有要重启的（界面据此出「重启以生效」）；落盘被拒回 409、写入失败回 500，两种都撤回文档里的改动 |
 | `/api/restart` | POST | 重启应用（经 `host-restart` 服务）：发起之后回复，停机是异步的；宿主不提供重启或应用已开始停机时回 500，写明改动在下次启动时生效，并记一条错误日志 |
 | `/api/services` · `/api/services/:name/prefer` | GET · POST / DELETE | 服务列表 / 设置或清除全局偏好的提供者（持久化到 `servicePreferences`） |
@@ -292,7 +292,7 @@ socket.onmessage = event => {
 | `plugins.changed` | 插件状态可能变了时（`plugins.watch`）；宿主配置文档变了时（`hostConfig.watch`）；页面登记表的每次登记与撤回。合并推：最后一次之后静 50 毫秒推一条，一直静不下来时从压着的第一次起最多 500 毫秒推一条；关闭时压着的不推 | 全部 `/admin` 连接 |
 | `page.invalidate` | 插件调页面的 `invalidate`，以及页面登记时（插件重载后打开着的页面换成新一次激活的数据）；按实例、页面、组件与会话合并：同一组第一次立即推，一秒内再来的并成窗口结束时的一次 | 全部 `/admin` 连接 |
 | `layout.changed` | `POST /api/layout` 改动了记录（没有变化的操作不推） | 全部 `/admin` 连接 |
-| `attention.changed` | 审批推出或结算（`approval:created`、`approval:settled`）；提示的登记、替换与撤回（撤回已被替换的那次登记不算）；插件状态可能变了时（`plugins.watch`）与配置文档改了时（host-config 的 `watch`），插件故障与上一次推送时不同（别的插件启停这类与故障无关的变化不推） | 全部 `/admin` 连接 |
+| `attention.changed` | 提示的登记、替换与撤回（撤回已被替换的那次登记不算）；插件状态可能变了时（`plugins.watch`）与配置文档改了时（host-config 的 `watch`），插件故障与上一次推送时不同（别的插件启停这类与故障无关的变化不推） | 全部 `/admin` 连接 |
 | `server.closing` | 本插件关闭时、关掉连接之前（应用停机、重启，或本插件单独停用、重启） | 全部 `/admin` 连接 |
 | `client.reload` | 改或清除 `webui-client` 的服务偏好之后；装卸包后重新发现前端、摘掉了已不在的前端包之后；主动提供前端的插件上线或下线、活跃前端换了目录之后 | 全部 `/admin` 连接 |
 
@@ -335,9 +335,8 @@ socket.onmessage = event => {
 
 ## 需要处理
 
-`GET /api/attention` 把三样汇总成一个列表，每项计 1，界面的首页摘要、插件详情、运行状况与标签页标题都读它（`src/attention.ts`）：
+`GET /api/attention` 把两样汇总成一个列表，每项计 1，界面的首页摘要、插件详情、运行状况与标签页标题都读它（`src/attention.ts`）：
 
-- **审批**：审批服务（`approvals`，本插件可选使用）的 `list()`，即推给了审批面、还没结算的审批；带会话管理给出的会话标题（会话管理不在或不认识这个会话时没有）。审批服务不在时没有这一类。
 - **插件故障**：状态为失败（`error`，带原因与必填却没填的配置项 `unconfigured`）、缺服务（`pending` 且 `lacking` 不空）或配置里有不合法的值（`invalid` 不空，插件可以照常在运行）的插件实例，每个实例计 1，几样都有时写在同一项里。缺与在等按 api-doctor 的共享判据 `unmetDependencies` 算（与 plugin-doctor 同一份，见 [缺与在等的共享判据](../services/doctor.md#缺与在等的共享判据-unmetdependencies)）。只在等的插件不进这个列表、不计数，插件列表里照样带着 `waiting`。没停用的插件按 `validateConfig` 校验配置文档（宿主不提供时校验运行态配置）：`unconfigured` 是报的 `missing` 路径，只对失败的插件算；`invalid` 是报的 `invalid`（路径、种类、代码与说明，同保存被拒时的 `issues`），密钥引用算合法。插件列表与这里共用同一份计算（`blockedStatus`）。
 - **提示**：登记着的提示，带发出它的插件实例。
 

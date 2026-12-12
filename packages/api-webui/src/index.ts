@@ -216,14 +216,12 @@ export interface PluginBlockers {
 
 /**
  * 「需要处理」的一项，每项计 1：
- * - `approval`：推给了审批面、还没结算的审批（同一会话同一时刻最多一张）；`session` 是会话的标题，会话管理不在时没有；
  * - `plugin`：插件实例的故障：失败（`error`，带原因，即 api-doctor 的 failureText），缺服务（`pending` 且 `lacking` 不空），
  *   或配置里有不合法的值（`invalid` 不空，插件可以照常在运行）。一个插件只算一项，几样都有时都写在这一项里。只在等别的插件
  *   启动的不在这里；
  * - `notice`：插件的提示，`instance` 是发出它的插件实例。
  */
 export type AttentionItem =
-  | { kind: 'approval'; id: string; sessionId: string; session?: string | TextRef; tool: string }
   | ({ kind: 'plugin'; instance: string; state: PluginState; error?: string | TextRef } & PluginBlockers)
   | ({ kind: 'notice'; instance: string } & Notice);
 
@@ -260,7 +258,7 @@ export type WebuiAdminClientMessage = { type: 'log.subscribe'; filter?: LogFilte
  * - `page.invalidate`：插件说这一页的数据变了。带 componentId 时只重取这个组件；带 sessionId 时只有打开着这个会话的面板重取。
  *   服务端按这四项合并短时间内的连发；
  * - `layout.changed`：owner 的布局记录（固定的页面、会话面板的标签）变了，前端重取 `GET /api/layout`；
- * - `attention.changed`：「需要处理」变了（审批推出或结算、插件的故障有变、提示登记或撤回），前端重取 `GET /api/attention`；
+ * - `attention.changed`：「需要处理」变了（插件的故障有变、提示登记或撤回），前端重取 `GET /api/attention`；
  * - `server.closing`：提供管理面的插件正在关闭（应用停机、重启，或它单独停用、重启），连接随后断开；重连上以后前端整页重新加载；
  * - `client.reload`：前端偏好改了、有前端包被卸载，或提供前端的插件上线、下线，活跃前端可能换了，前端整页重新加载。
  */

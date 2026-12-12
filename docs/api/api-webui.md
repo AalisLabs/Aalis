@@ -459,11 +459,10 @@ interface Notice {
 
 ## 需要处理
 
-「需要处理」是宿主汇总的一个列表，每项计 1：推给了审批面、还没结算的审批，插件故障（失败、缺服务与配置里有不合法的值的实例），插件的提示。经 `GET /api/attention`（要登录）给出，变了经 `/admin` 推 `attention.changed`，前端重取；首页摘要、插件详情、运行状况与标签页标题都读这一个列表，数目一致。
+「需要处理」是宿主汇总的一个列表，每项计 1：插件故障（失败、缺服务与配置里有不合法的值的实例），插件的提示。经 `GET /api/attention`（要登录）给出，变了经 `/admin` 推 `attention.changed`，前端重取；首页摘要、插件详情、运行状况与标签页标题都读这一个列表，数目一致。
 
 ```ts
 type AttentionItem =
-  | { kind: 'approval'; id: string; sessionId: string; session?: string | TextRef; tool: string } // session 是会话的标题
   | ({ kind: 'plugin'; instance: string; state: PluginState; error?: string | TextRef } & PluginBlockers)
   | ({ kind: 'notice'; instance: string } & Notice);
 interface AttentionResponse { items: AttentionItem[] }
@@ -573,7 +572,7 @@ type WebuiAdminEvent =
 | `plugins.changed` | 无 | 全部连接 | 插件状态可能变了（启停、装卸、激活成败之后），或页面登记表变了（插件登记或撤回页面）：重取 `GET /api/plugins` 与 `GET /api/pages`。服务端合并推：最后一次变动之后静 50 毫秒推一条，一直静不下来时从压着的第一次起最多 500 毫秒推一条。打开着的页面所属插件停用时，主区显示占位；页面重新登记后回到原页 |
 | `page.invalidate` | `instance`、`pageKey`，可选 `componentId`、`sessionId` | 全部连接 | 插件说这一页的数据变了：打开着这一页的界面重取，带 `componentId` 时只重取这个组件，带 `sessionId` 时只有打开着这个会话的面板重取。页面登记时宿主也推一次整页的（插件重载时撤回与重新登记几乎同时，界面不一定看得到页面不在的那一刻）。服务端按这四项合并：同一组一秒内最多推一次 |
 | `layout.changed` | 无 | 全部连接 | 布局记录变了：重取 `GET /api/layout` |
-| `attention.changed` | 无 | 全部连接 | 「需要处理」变了（审批推出或结算、插件的故障有变、提示登记或撤回）：重取 `GET /api/attention` |
+| `attention.changed` | 无 | 全部连接 | 「需要处理」变了（插件的故障有变、提示登记或撤回）：重取 `GET /api/attention` |
 | `server.closing` | 无 | 全部连接 | 提供管理面的插件正在关闭（应用停机、重启，或它单独停用、重启），连接随后断开：重连上以后整页重新加载 |
 | `client.reload` | 无 | 全部连接 | 前端偏好改了、有前端包被卸载，或提供前端的插件上线、下线，活跃前端可能换了：整页重新加载 |
 

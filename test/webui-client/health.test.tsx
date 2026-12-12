@@ -72,7 +72,7 @@ const PLUGINS = [
 ];
 
 const ITEMS: AttentionItem[] = [
-  { kind: 'approval', id: 'ap-1', sessionId: 's1', session: '整理周报', tool: 'exec' },
+  { kind: 'notice', instance: 'zz-im', id: 'login', level: 'action', title: '账号要重新登录' },
   {
     kind: 'plugin',
     instance: 'zz-model',

@@ -19,7 +19,7 @@ import {
 import { JOBS, SETTINGS_PAGE } from './pages.js';
 
 // ════════════════════════════════════════════════════════════
-// 「需要处理」：GET /api/attention 一个列表（推出未结的审批、插件故障、插件的提示），收到 attention.changed 或管理连接重连后
+// 「需要处理」：GET /api/attention 一个列表（插件故障、插件的提示），收到 attention.changed 或管理连接重连后
 // 重取。首页（手机上是第一层顶部）的摘要最多五条，标题写总数，「全部」链到运行状况，空了整条不出现；插件详情头部之后
 // 是这个插件的提示；标签页标题是这个数加工作区里完成未读的会话数，都为 0 时只有 Aalis。跳转按钮由宿主推出
 // ════════════════════════════════════════════════════════════
@@ -70,7 +70,7 @@ const PLUGINS = [
 ];
 
 const ITEMS: AttentionItem[] = [
-  { kind: 'approval', id: 'ap-1', sessionId: 's1', session: '整理周报', tool: 'exec' },
+  { kind: 'notice', instance: 'zz-auth', id: 'review', level: 'action', title: '2 条规则待复核' },
   { kind: 'plugin', instance: 'zz-model', state: 'error', error: '缺少 API 密钥', ...clear },
   { kind: 'plugin', instance: 'zz-agent', state: 'pending', ...clear, lacking: [MODEL_FAILED] },
   {
@@ -122,14 +122,14 @@ function rows(region: HTMLElement) {
 const summaryRegion = () => screen.queryByRole('region', { name: '需要处理' });
 
 describe('首页摘要', () => {
-  it('最多五条，标题写总数，「全部」链到运行状况；审批进会话，插件故障进详情，提示的跳转由宿主推出', async () => {
+  it('最多五条，标题写总数，「全部」链到运行状况；插件故障进详情，提示的跳转由宿主推出，没推的没有按钮', async () => {
     app = await renderApp('/', noSessions, rest());
     const region = await screen.findByRole('region', { name: '需要处理' });
     expect(within(region).getByRole('heading').textContent).toBe('需要处理 · 7');
     expect(within(region).getByRole('link', { name: '全部' }).getAttribute('href')).toBe('/health');
     await vi.waitFor(() => expect(rows(region)[3].action).not.toBeNull());
     expect(rows(region)).toEqual([
-      { text: '整理周报等你批准：exec', tone: '需要处理', action: ['去处理', '/s/s1'] },
+      { text: '2 条规则待复核权限', tone: '需要处理', action: null },
       { text: '模型服务失败：缺少 API 密钥', tone: '出错', action: ['去处理', '/plugins/zz-model'] },
       {
         text: '对话代理缺服务：模型服务（失败：缺少 API 密钥）',
@@ -152,7 +152,7 @@ describe('首页摘要', () => {
     expect(within(region).getByRole('link', { name: 'All' })).toBeTruthy();
     await vi.waitFor(() => expect(rows(region)[3].action).not.toBeNull());
     expect(rows(region)).toEqual([
-      { text: '整理周报Awaiting your approval: exec', tone: 'Needs attention', action: ['Resolve', '/s/s1'] },
+      { text: '2 条规则待复核权限', tone: 'Needs attention', action: null },
       { text: '模型服务Failed: 缺少 API 密钥', tone: 'Error', action: ['Resolve', '/plugins/zz-model'] },
       {
         text: '对话代理Missing services: 模型服务 (Failed: 缺少 API 密钥)',
