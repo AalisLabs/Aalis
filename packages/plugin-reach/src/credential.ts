@@ -213,7 +213,7 @@ function subjectOf(request: ReachRequest): string {
     case 'exec':
       return request.host ? '在沙箱外执行命令' : '执行命令';
     case 'network':
-      return '执行要联网的命令';
+      return '联网';
   }
 }
 

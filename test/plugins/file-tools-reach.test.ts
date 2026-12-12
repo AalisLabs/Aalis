@@ -406,6 +406,16 @@ describe('下载', () => {
     expect(await call('http_download', { url: `${base}/f`, savePath: 'dl/c.bin' })).toHaveProperty('error');
     expect(existsSync(join(project, 'dl', 'c.bin'))).toBe(false);
   });
+
+  it('另按联网判：档位不许可联网的（隔离档）要问，没批不下；存在围栏里的那一项照常在范围内', async () => {
+    const { call, asks, tier } = await start();
+    requested = 0;
+    await tier('isolated');
+    const result = await call('http_download', { url: `${base}/f`, savePath: 'dl/d.bin' });
+    expect(result).toMatchObject({ error: expect.stringContaining('没批') });
+    expect(asks().at(-1)).toEqual(['联网：这个会话默认不联网']);
+    expect(requested, '判定没过就不下').toBe(0);
+  });
 });
 
 describe('读环境变量', () => {

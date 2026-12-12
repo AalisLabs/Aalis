@@ -36,7 +36,7 @@ export type AccessTier = (typeof ACCESS_TIERS)[number];
  * - exec：命令在哪跑；none 即这一档没有本地效果，别的属性都没有；
  * - read：可读的范围：全机，或只有围栏、仓库的 git 目录与本会话临时区；两种都减读写都要批的；
  * - write：不问就能写的范围：本会话临时区、围栏（连同仓库的 git 目录与本会话临时区）、全机；
- * - network：命令联网，只有命令在沙箱里跑的档位有，是设置取「按档位」时的值；
+ * - network：联网，只有命令在沙箱里跑的档位有，是设置取「按档位」时的值；
  * - limited：命令受上限（{@link CommandLimits}），只有命令在沙箱里跑的档位有这一项。
  * 命令在宿主上跑的档位约束不到命令，读与不问就能写的范围只能是全机。命令在沙箱里跑的档位没有不问就能写全机的
  */
@@ -100,7 +100,7 @@ export interface SessionBoundary {
   noConfirm: boolean;
 }
 
-/** 命令联网的设置：按档位、开、关 */
+/** 联网的设置：按档位、开、关 */
 export type CommandNetwork = 'tier' | 'on' | 'off';
 
 // ════════════════════════════════════════════════════════════
@@ -219,7 +219,7 @@ export function withRealRoots(lists: ProtectedLists, realOf: (path: string) => s
 // ════════════════════════════════════════════════════════════
 
 export interface ReachInput {
-  /** 这个会话生效的档位、要人批时与命令联网的设置 */
+  /** 这个会话生效的档位、要人批时与联网的设置 */
   readonly tier: AccessTier;
   readonly onBoundary: BoundaryPolicy;
   readonly commandNetwork: CommandNetwork;
@@ -279,7 +279,7 @@ interface LocalReachBase {
   readonly writable: readonly string[];
   /** 读限在围栏内的档位读只放的根：围栏、仓库的 git 目录、本会话临时区与插件登记的只读根。其余档位没有这一项 */
   readonly readRoots?: readonly string[];
-  /** 不另申请时命令联不联网：属性里有 network 时按设置（设置取「按档位」时照属性），没有时为假 */
+  /** 不另申请时联不联网（命令与交联网判定的工具）：属性里有 network 时按设置（设置取「按档位」时照属性），没有时为假 */
   readonly commandNetwork: boolean;
   /** 沙箱里的命令联网经的公网代理 */
   readonly proxy: CommandProxy;
@@ -342,7 +342,7 @@ export function resolveReach(input: ReachInput): Reach {
 
 /**
  * 要判的一个目标：读写的真实路径（whole 为整个换掉这个路径：改名、删除、移走的两端，只对写有意义）；读本进程的环境变量；执行
- * 一条命令（host 为要在沙箱外执行）；要联网的命令
+ * 一条命令（host 为要在沙箱外执行）；联网（要联网的命令，或要联网取东西存进本机的工具）
  */
 export type ReachRequest =
   | { readonly effect: 'read' | 'write'; readonly path: string; readonly whole?: true }
@@ -351,7 +351,7 @@ export type ReachRequest =
   | { readonly effect: 'network' };
 
 /**
- * 要问的原因：越界（范围外读、范围外写、宿主执行、命令默认不联网时联网），与两张清单（读或写「读写都要批」里的，写「只有写要批」里的）
+ * 要问的原因：越界（范围外读、范围外写、宿主执行、默认不联网时联网），与两张清单（读或写「读写都要批」里的，写「只有写要批」里的）
  */
 export type ReachAskReason =
   | { readonly kind: 'boundary'; readonly target: 'read-path' | 'write-path' | 'host-exec' | 'network' }

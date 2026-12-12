@@ -2,7 +2,6 @@ import type { Network } from '@aalis/api-network';
 import type { ReachService } from '@aalis/api-reach';
 import { type BoundStorage, isWebUrl, localCall } from '@aalis/api-storage';
 import type { ToolCallContext } from '@aalis/api-tools';
-import { toSource } from '@aalis/schema-i18n';
 import { detectMediaFormat, FILE_HEAD_BYTES, type MediaFormat } from '@aalis/util-file-signature';
 
 /** 碰本机的读写：按这次调用经触及判定，经存储的本机文件视图 */
@@ -45,23 +44,29 @@ export async function loadImage(
   source: string,
   ctx: ToolCallContext,
 ): Promise<{ buffer: Buffer; format: MediaFormat }> {
-  const buffer = isWebUrl(source) ? await downloadImage(network, source, ctx) : await readLocal(local, ctx, source);
+  const buffer = isWebUrl(source)
+    ? await downloadImage(local, network, source, ctx)
+    : await readLocal(local, ctx, source);
   const format = detectMediaFormat(buffer.subarray(0, FILE_HEAD_BYTES));
   if (format?.kind !== 'image') throw new Error(`不是图片: ${source}`);
   return { buffer, format };
 }
 
 /**
- * 取不可信网址只判目标与跟随跳转，不带超时也不限体积：源地址来自模型或用户，慢速对端会让整轮工具调用一直阻塞，超大响应整块
- * 读进内存。体积按流式累计判定——无 Content-Length 的响应要全部读完才看得到大小。
+ * 下载之前按联网交触及的判定（档位许可联网的在范围内，不许可的要问）。取不可信网址只判目标与跟随跳转，不带超时也不限体积：
+ * 源地址来自模型或用户，慢速对端会让整轮工具调用一直阻塞，超大响应整块读进内存。体积按流式累计判定——无 Content-Length 的
+ * 响应要全部读完才看得到大小。
  */
 async function downloadImage(
+  local: OfficeLocal,
   network: Pick<Network, 'fetchUntrusted'>,
   source: string,
-  { signal, approveFor }: ToolCallContext,
+  ctx: ToolCallContext,
 ): Promise<Buffer> {
-  const verdict = await approveFor([{ ok: true, inRange: false }]);
-  if (!verdict.ok) throw new Error(toSource(verdict.reason));
+  const { signal } = ctx;
+  const { credential } = await localCall(local, ctx);
+  const verdict = await credential.require([{ effect: 'network' }], judgments => ctx.approveFor(judgments));
+  if (!verdict.allowed) throw new Error(verdict.message);
   const timeout = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS);
   const resp = await network.fetchUntrusted(source, { signal: signal ? AbortSignal.any([timeout, signal]) : timeout });
   if (!resp.ok) {

@@ -265,7 +265,7 @@ describe('四项设置', () => {
     }
   });
 
-  it('命令联网的说明与 /mode 列出的隔离档写的是现在的做法：隔离档默认不联网、可以设成开，联网只经本机的公网代理；英文的同样写', async () => {
+  it('联网的说明与 /mode 列出的隔离档写的是现在的做法：隔离档默认不联网、可以设成开，管命令、插网址图片与按网址下载，命令联网只经本机的公网代理；英文的同样写', async () => {
     const { rowsOf, run, session } = await start();
     const description = rowsOf({ sessionId: session }).commandNetwork?.field.description as TextRef;
     const isolated = (await run(OWNER_TURN, session, 'mode')).split('\n').find(line => line.startsWith('isolated（'));
@@ -277,8 +277,14 @@ describe('四项设置', () => {
     expect(resolveText(description, ['en'])).toContain(
       '(on for workspace, off for read-only and isolated). Online commands go out only through the local public proxy',
     );
+    expect(resolveText(description, ['zh-CN'])).toContain(
+      '沙箱里的命令、往文档里插网址图片与按网址下载不另申请时联不联网',
+    );
+    expect(resolveText(description, ['en'])).toContain(
+      'whether sandboxed commands, inserting an image from a URL into a document and downloading from a URL go online without a separate request',
+    );
     for (const text of [resolveText(description, ['zh-CN']), isolated, resolveText(description, ['en'])]) {
-      expect(text).not.toMatch(/要等|until commands/);
+      expect(text).not.toMatch(/要等|until commands|只管命令|Commands only/);
     }
   });
 

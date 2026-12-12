@@ -226,10 +226,10 @@ export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
     handler: async (args, callCtx) => {
       const url = args.url as string;
       try {
-        // 先判存到哪，过了才下
+        // 先判存到哪与联网，过了才下
         const local = await localCall(config, callCtx);
         const path = local.credential.at(args.savePath as string);
-        const files = await local.open([{ effect: 'write', path }]);
+        const files = await local.open([{ effect: 'write', path }, { effect: 'network' }]);
         const response = await config.network.fetchUntrusted(url, { signal: callCtx.signal });
 
         // 不下的响应体一律取消，不占着连接

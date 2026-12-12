@@ -54,7 +54,7 @@ import { checkWorkDir, expandDir, overlapRefusal, sameDir } from './work-dir.js'
 // plugin-reach —— 触及服务（契约见 @aalis/api-reach）
 //
 // 按一次工具调用签发凭据，不看这一轮是谁（谁能做交给门槛），不挂在会话树上的子会话没有本地效果；主目录是会话管理给的场所的
-// 文件夹（现算，不建），附加目录取会话所在场所的记录，档位、免确认、要人批时与命令联网是本插件的四项按会话
+// 文件夹（现算，不建），附加目录取会话所在场所的记录，档位、免确认、要人批时与联网是本插件的四项按会话
 // 设置（每次判的时候按这次调用的入口平台现读），仓库的 git 目录按磁盘找，两张受保护的清单在激活时按插件配置的两项、数据目录
 // 布局与真实路径算好；交给
 // api-reach 的 resolveReach 定上限。主目录、附加目录、git 目录与命令联网经的公网代理在签发时取好。场所的主目录另经 homeOf 给出。另管本会话临时区
@@ -516,7 +516,7 @@ async function run(caps: Caps): Promise<void> {
     },
   };
 
-  // 本机的范围随档位变：档位许可的读、写、跑命令与命令联网在范围内。说明交给权限的实现列出
+  // 本机的范围随档位变：档位许可的读、写、跑命令与联网在范围内。说明交给权限的实现列出
   const tier = 'tier' satisfies keyof typeof configSchema;
   const where = t('scopeWhere');
   const scopes = caps.contributions.use;

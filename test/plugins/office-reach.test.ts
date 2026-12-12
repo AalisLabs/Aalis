@@ -185,16 +185,25 @@ describe('office 用本机的真实路径', () => {
     await expect(call('doc_add_image', { docId, source: 'img/a.png' })).rejects.toThrow();
   });
 
-  it('读图：来源是网址时按范围外交判定（外部网址没有范围管），没放行不下载', async () => {
-    const { call, cards, refuse } = await start();
+  it('读图：来源是网址时按联网交判定，档位许可联网的在范围内、不许可的要问；没放行不下载', async () => {
+    const { call, cards, refuse, tier } = await start();
     const { docId } = await call('doc_create', { filename: 'u.docx' });
     // 本机回环地址：网络服务当不可信网址拒，不连出去；放行时报的是它的错
     const source = 'http://127.0.0.1:9/zz.png';
     refuse('<不许>');
     await expect(call('doc_add_image', { docId, source })).rejects.toThrow('<不许>');
-    expect(cards.at(-1)).toEqual([{ ok: true, inRange: false }]);
+    expect(cards.at(-1)).toEqual([{ ok: true, inRange: true }]);
     refuse(undefined);
     await expect(call('doc_add_image', { docId, source })).rejects.not.toThrow('<不许>');
     expect(cards).toHaveLength(2);
+
+    for (const value of ['readonly', 'isolated']) {
+      await tier(value);
+      await expect(call('doc_add_image', { docId, source }), value).rejects.toThrow('没批');
+      expect(cards.at(-1), value).toEqual([{ ok: true, inRange: false, ask: '联网：这个会话默认不联网' }]);
+    }
+    await tier('full');
+    await expect(call('doc_add_image', { docId, source })).rejects.not.toThrow('没批');
+    expect(cards.at(-1)).toEqual([{ ok: true, inRange: true }]);
   });
 });

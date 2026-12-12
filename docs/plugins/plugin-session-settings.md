@@ -82,7 +82,7 @@ sessionConfig:
 
 父会话改直接子会话的设置走 `setAs`，与在那个子会话里用 `/session.set` 是同一份实现（[plugin-subagent](./plugin-subagent.md) 的 `subagent_set_setting`）。
 
-声明了 `fixedInChild` 的项（第一方是触及的档位、免确认、要人批时与命令联网）在子会话里固定：建立时同样照抄，之后子会话那一层不收写入与清除，`setAs`、`/session.set`、`/session.reset` 与界面都改不了它，回「<项>在子会话里固定：建立时照抄父会话的值，之后不能改」；子会话的设置与输入框旁的快捷切换不列它。
+声明了 `fixedInChild` 的项（第一方是触及的档位、免确认、要人批时与联网）在子会话里固定：建立时同样照抄，之后子会话那一层不收写入与清除，`setAs`、`/session.set`、`/session.reset` 与界面都改不了它，回「<项>在子会话里固定：建立时照抄父会话的值，之后不能改」；子会话的设置与输入框旁的快捷切换不列它。
 
 ## 指令
 

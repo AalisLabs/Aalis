@@ -90,14 +90,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const noLocal = {} as never;
+/** 网址来源只经触及判联网：替身一律放行 */
+const netOnly = localDeps('/w');
 const CTX = toolContext({ sessionId: 's' });
 
 describe('office loadImage：远程图片下载', () => {
   it('超过 20 MiB 的响应在读完之前被拒（无 Content-Length 按流式累计，有则按声明值）', async () => {
     // 只取错误文案断言：若误放行，把 21 MiB 的 Buffer 交给断言库会在格式化失败信息时耗尽内存
     const failure = (path: string) =>
-      loadImage(noLocal, network, `${base}${path}`, CTX).then(
+      loadImage(netOnly, network, `${base}${path}`, CTX).then(
         () => '未拒绝',
         (err: unknown) => (err instanceof Error ? err.message : String(err)),
       );
@@ -114,7 +115,7 @@ describe('office loadImage：远程图片下载', () => {
       },
     };
     const timeoutSpy = vi.spyOn(AbortSignal, 'timeout');
-    const r = await loadImage(noLocal, watched, `${base}/ok.png`, CTX);
+    const r = await loadImage(netOnly, watched, `${base}/ok.png`, CTX);
     expect(r.buffer.equals(PNG)).toBe(true);
     expect(r.format.format).toBe('PNG');
     expect(signal, '下载未带 AbortSignal，慢速对端会让整轮工具调用一直阻塞').toBeInstanceOf(AbortSignal);
@@ -124,7 +125,7 @@ describe('office loadImage：远程图片下载', () => {
   });
 
   it('协议名大写的网址同样按网址下载（协议名不分大小写），不当成相对路径去读存储', async () => {
-    const r = await loadImage(noLocal, network, `${base.replace('http://', 'HTTP://')}/ok.png`, CTX);
+    const r = await loadImage(netOnly, network, `${base.replace('http://', 'HTTP://')}/ok.png`, CTX);
     expect(r.buffer.equals(PNG)).toBe(true);
   });
 
@@ -137,7 +138,7 @@ describe('office loadImage：远程图片下载', () => {
       },
     });
     const notFound = { fetchUntrusted: async () => new Response(body, { status: 404 }) };
-    await expect(loadImage(noLocal, notFound, `${base}/missing.png`, CTX)).rejects.toThrow('图片下载失败: 404');
+    await expect(loadImage(netOnly, notFound, `${base}/missing.png`, CTX)).rejects.toThrow('图片下载失败: 404');
     expect(cancelled, '没读的响应体没有取消').toBe(true);
   });
 });
@@ -160,11 +161,11 @@ describe('office loadImage：格式按文件头认', () => {
   it('扩展名写成 .png 的 JPEG：本机与网址来源都按 JPEG 收下', async () => {
     const { local } = localWith({ '/w/pic.png': JPEG });
     expect((await loadImage(local, network, '/w/pic.png', CTX)).format.format).toBe('JPEG');
-    expect((await loadImage(noLocal, network, `${base}/mislabeled.png`, CTX)).format.format).toBe('JPEG');
+    expect((await loadImage(netOnly, network, `${base}/mislabeled.png`, CTX)).format.format).toBe('JPEG');
   });
 
   it('类型头写着 image/png、内容是文本：报不是图片', async () => {
-    await expect(loadImage(noLocal, network, `${base}/text.png`, CTX)).rejects.toThrow('不是图片');
+    await expect(loadImage(netOnly, network, `${base}/text.png`, CTX)).rejects.toThrow('不是图片');
   });
 
   it('相对路径接在当前目录后，绝对路径原样，都经本机文件视图读', async () => {
@@ -229,7 +230,7 @@ describe('doc_add_image / ppt_add_image：下载随这次调用中止', () => {
     const onRegister = (t: Omit<RegisteredTool, 'pluginName'>) => {
       out[t.definition.function.name] = t;
     };
-    register(stubBoundTools({ onRegister }), sessions, noLocal, network, 'Aalis');
+    register(stubBoundTools({ onRegister }), sessions, netOnly, network, 'Aalis');
     const ctx = toolContext({ sessionId: 's' });
     const { docId } = JSON.parse((await out[create].handler({ filename }, ctx)) as string);
     if (name === 'ppt_add_image') await out.ppt_add_slide.handler({ docId }, ctx);

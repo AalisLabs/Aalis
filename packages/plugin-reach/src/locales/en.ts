@@ -14,7 +14,7 @@ export default defineLocale<Source>()({
     'Commands the tier allows are within scope: in the sandbox for the read-only, isolated and workspace tiers, on this machine for the whole-machine tier; leaving the sandbox is outside scope',
   scopeNetworkLabel: 'Network access',
   scopeNetworkRule:
-    'A command going online is within scope when the tier allows it: the workspace and whole-machine tiers are online, the read-only and isolated tiers are not, and the “Command network” setting can change that; going online when not allowed is outside scope. Inserting an image from a URL into a document is always outside scope; downloading from a URL is judged only by where it is saved',
+    'Going online is within scope when the tier allows it: the workspace and whole-machine tiers are online, the read-only and isolated tiers are not, and the “Network access” setting can change that; going online when not allowed is outside scope. Commands, inserting an image from a URL into a document and downloading from a URL are all judged by it',
   scopeWhere:
     'The “Access tier” session setting: global, platform, platform type, place and this session can each set it; /mode changes this session',
   tierLabel: 'Access tier',
@@ -42,9 +42,9 @@ export default defineLocale<Source>()({
     'Ask with an approval card, or refuse outright; when set to refuse, no confirmation has no effect',
   onBoundaryAsk: 'Ask',
   onBoundaryDeny: 'Refuse',
-  commandNetworkLabel: 'Command network',
+  commandNetworkLabel: 'Network access',
   commandNetworkDescription:
-    "In tiers that run commands in the sandbox, whether sandboxed commands go online without a separate request; 'By tier' takes the tier's default (on for workspace, off for read-only and isolated). Online commands go out only through the local public proxy: they reach just the public internet, not services on this machine or the local network, and programs that do not use an HTTP proxy (ssh, database clients and the like) cannot connect. Commands only: tools opening URLs and online services such as models do not follow it. Tiers that run commands on this machine are not affected; a single command can request it",
+    "In tiers that run commands in the sandbox, whether sandboxed commands, inserting an image from a URL into a document and downloading from a URL go online without a separate request; 'By tier' takes the tier's default (on for workspace, off for read-only and isolated). Online commands go out only through the local public proxy: they reach just the public internet, not services on this machine or the local network, and programs that do not use an HTTP proxy (ssh, database clients and the like) cannot connect. Other tools opening URLs and online services such as models do not follow it. Tiers that run commands on this machine are not affected; when offline a single command can request it, and inserting images and downloading need approval",
   commandNetworkTier: 'By tier',
   commandNetworkOn: 'On',
   commandNetworkOff: 'Off',
