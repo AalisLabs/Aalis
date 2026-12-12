@@ -1808,21 +1808,7 @@ function runAdapter(caps: Caps): void {
     }
 
     // 2. 获取 self info（即使配置已给 selfId，也尝试补齐昵称）
-    if (!state.selfId || !state.selfNickname) {
-      try {
-        const action = state.protocol.getSelfInfoAction();
-        const data = await sendAction(state, action, {});
-        const selfInfo = state.protocol.parseSelfInfo(data);
-        if (selfInfo.userId) state.selfId = selfInfo.userId;
-        if (selfInfo.nickname) state.selfNickname = selfInfo.nickname;
-        if (selfInfo.userId || selfInfo.nickname) {
-          const namePart = state.selfNickname ? `, nickname=${state.selfNickname}` : '';
-          logger.use.info(`OneBot self_id: ${state.selfId ?? '?'}${namePart} (via ${action})`);
-        }
-      } catch (err) {
-        logger.use.debug(`获取 self info 失败: ${err}`);
-      }
-    }
+    await fetchSelfInfo(state);
 
     // 3. 重置该 selfId 下各群的「自禁言恢复检查」标记（按账号与群号记），
     //    确保重连后下一条消息会重新通过 shut_up_timestamp 校验当前禁言状态
@@ -1834,6 +1820,27 @@ function runAdapter(caps: Caps): void {
 
     // 4. 补存档：断开期间（含停机期间）漏掉的消息
     startBackfill(state);
+  }
+
+  /**
+   * 账号或昵称还缺着时向实现端取自己的账号信息：连上时取一次；账号未登录时取不到，同一条连接上登录之后（实现端不断开重连）
+   * 心跳转为在线时再取。取不到只记 debug
+   */
+  async function fetchSelfInfo(state: ConnectionState): Promise<void> {
+    if (!state.protocol || (state.selfId && state.selfNickname)) return;
+    try {
+      const action = state.protocol.getSelfInfoAction();
+      const data = await sendAction(state, action, {});
+      const selfInfo = state.protocol.parseSelfInfo(data);
+      if (selfInfo.userId) state.selfId = selfInfo.userId;
+      if (selfInfo.nickname) state.selfNickname = selfInfo.nickname;
+      if (selfInfo.userId || selfInfo.nickname) {
+        const namePart = state.selfNickname ? `, nickname=${state.selfNickname}` : '';
+        logger.use.info(`OneBot self_id: ${state.selfId ?? '?'}${namePart} (via ${action})`);
+      }
+    } catch (err) {
+      logger.use.debug(`获取 self info 失败: ${err}`);
+    }
   }
 
   /** 在跑的补存档：停用时等它们落定 */
@@ -2799,6 +2806,7 @@ function runAdapter(caps: Caps): void {
         !state.backfillOnlineSeen
       ) {
         state.backfillOnlineSeen = true;
+        void fetchSelfInfo(state);
         if (state.backfillLoginPaused) {
           state.backfillLoginPaused = false;
           startBackfill(state);

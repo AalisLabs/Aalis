@@ -7,6 +7,7 @@ import { hooks } from '../../packages/api-hooks/src/index.js';
 import { sessionAttachments } from '../../packages/api-media/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
+import { getPlatformSelfIdentity, platform } from '../../packages/api-platform/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
@@ -27,7 +28,8 @@ import { deferred } from '../helpers/deferred.js';
 // onebot 连上之后补存档：对这个账号已有的群与私聊，从最新往旧向实现端取历史（get_group_msg_history、get_friend_msg_history），
 // 取到存档里已有的消息（按消息 id 认）为止，每个房间有上限；漏掉的经存档的 backfillIncoming 按发送时间插进历史、标明是补进来的，
 // 不交给网关。她自己发的、这条连接上收到的不补；存档里这个房间一条入站都没有的认不出从哪接，不补。实现端不认取历史的动作时这条
-// 连接不再取那一种；回别的失败、取到一半连接断开的这个房间不补；停用时不等回执。
+// 连接不再取那一种；回别的失败、取到一半连接断开的这个房间不补；停用时不等回执。账号未登录时补存档暂停，取不到自己的账号信息；
+// 同一条连接上登录之后（实现端不断开重连），心跳转为在线时接着补、补取自己的账号信息。
 // 本地启动一个假的 OneBot 实现端（WebSocket 服务），历史按 message_id 往前翻页、从早到晚排。
 // ════════════════════════════════════════════════════════════
 
@@ -90,9 +92,10 @@ async function until(cond: () => boolean, ms = 8000): Promise<void> {
  * 假实现端 + 存档 + onebot 适配器。histories 按 `group:<群号>`、`friend:<QQ 号>` 给实现端的历史（从早到晚）；anchors 是装适配器
  * 之前已在会话历史里的记录（会话 → [消息 id, 发送时间的秒序号, 角色（缺省是入站的 user）]）；archive 为 false 时不装存档；fail 里的动作回失败、带给定的返回码；
  * onHistory 在回第 nth 个取历史的请求之前调，交回 false 时不回，交回数字时回失败、带这个返回码；memory 给了时在记下 anchors
- * 之后、装适配器之前把记忆换成一层代理（换掉它交回的那几个方法，inner 是原来的记忆）。rooms 是会话表里的房间。requests 是收到的
+ * 之后、装适配器之前把记忆换成一层代理（换掉它交回的那几个方法，inner 是原来的记忆）。loginFailure 为 true 时要登录的动作（取历史、
+ * 取自己的账号信息）回返回码 100 与 loginFailureText。rooms 是会话表里的房间。requests 是收到的
  * 取历史请求，inbound 是交给网关的入站，changed 是发过 history:changed 的会话，lines 是 debug、info 与 warn 日志，drop 让实现端
- * 断开现有的连接
+ * 断开现有的连接，self 是适配器报的自身身份，selfInfos 是收到的取自己账号信息的请求数
  */
 async function boot(opts: {
   rooms: string[];
@@ -115,6 +118,7 @@ async function boot(opts: {
       }),
   );
   const requests: Array<{ action: string; params: Raw }> = [];
+  let selfInfos = 0;
   server.on('connection', ws => {
     ws.on('message', buf => {
       const req = JSON.parse(buf.toString()) as { action: string; params: Raw; echo?: string };
@@ -122,7 +126,8 @@ async function boot(opts: {
       const retcode = opts.fail?.[req.action];
       const history = req.action === 'get_group_msg_history' || req.action === 'get_friend_msg_history';
       if (history) requests.push({ action: req.action, params: req.params });
-      if (opts.loginFailure && history)
+      if (req.action === 'get_login_info') selfInfos++;
+      if (opts.loginFailure && (history || req.action === 'get_login_info'))
         return reply({ status: 'failed', retcode: 100, message: opts.loginFailureText ?? 'QQ未登录', data: null });
       if (retcode !== undefined) return reply({ status: 'failed', retcode, data: null });
       if (!history) return reply({ status: 'ok', retcode: 0, data: { user_id: Number(SELF), nickname: '她' } });
@@ -149,7 +154,7 @@ async function boot(opts: {
   await registerHubs(app);
   await registerNetwork(app);
   provideGateway(app);
-  const host = app.bind({ provide, events, hooks, memory, messageArchive, services });
+  const host = app.bind({ provide, events, hooks, memory, messageArchive, services, platform });
   const store = {} as StorageService;
   host.provide.use(storage, store);
   host.provide.use(sessionAttachments, sessionAttachmentsOver(store));
@@ -193,7 +198,8 @@ async function boot(opts: {
   const sendEvent = (event: Raw) => {
     for (const c of server.clients) c.send(JSON.stringify(event));
   };
-  return { app, requests, inbound, changed, lines, backfilled, drop, sendEvent };
+  const self = () => getPlatformSelfIdentity(host.platform, 'onebot');
+  return { app, requests, inbound, changed, lines, backfilled, drop, sendEvent, self, selfInfos: () => selfInfos };
 }
 
 describe('onebot 连上之后补存档', () => {
@@ -289,6 +295,28 @@ describe('onebot 连上之后补存档', () => {
     await until(() => t.changed.includes(OTHER_GROUP));
     expect((await t.backfilled(OTHER_GROUP)).map(([id]) => id)).toEqual(['202']);
   });
+  it('连上时账号未登录取不到自己的昵称，同一条连接上心跳转为在线后补取；账号与昵称都有了不再取', async () => {
+    const opts = { rooms: [], histories: {}, anchors: {}, loginFailure: true };
+    const t = await boot(opts);
+    await until(() => t.lines.some(line => line.includes('获取 self info 失败')));
+    expect(t.self()).toEqual({ platform: 'onebot', selfId: SELF, nickname: undefined });
+    const heartbeat = (online: boolean) =>
+      t.sendEvent({
+        post_type: 'meta_event',
+        meta_event_type: 'heartbeat',
+        self_id: Number(SELF),
+        status: { online, good: online },
+      });
+    opts.loginFailure = false;
+    heartbeat(true);
+    await until(() => t.self()?.nickname === '她');
+    const asked = t.selfInfos();
+    heartbeat(false);
+    heartbeat(true);
+    await new Promise(r => setTimeout(r, 20));
+    expect(t.selfInfos()).toBe(asked);
+  });
+
   it('从最新往旧取到存档里已有的那条为止，漏掉的按发送时间补进存档、标明补进来的；她自己发的不补；不交给网关', async () => {
     const t = await boot({
       rooms: [GROUP],
