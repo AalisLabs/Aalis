@@ -80,7 +80,7 @@ async function start() {
     target: { sessionId: string } | { layer: SessionSettingsLayer } = { sessionId: session },
   ) => admin().update(target, { plugin: REACH, key, value });
   /** 触及的各项在一处的行：键 → 行 */
-  const rowsOf = (target: { sessionId: string } | { layer: SessionSettingsLayer }) =>
+  const rowsOf = (target: Parameters<ReturnType<typeof admin>['rows']>[0]) =>
     Object.fromEntries(
       admin()
         .rows(target)
@@ -138,7 +138,7 @@ describe('四项设置', () => {
     });
   });
 
-  it('档位哪一层都没设时按受众：群与别人的私聊是隔离档，owner 的会话、owner 的私聊与内部会话是工作区档；会话的行、给模型的档位说明与 /mode 写出此刻在用的档位，全局那一行不写；任一层设了照它', async () => {
+  it('档位哪一层都没设时按受众：群与别人的私聊是隔离档，owner 的会话、owner 的私聊、内部会话与在场所里新建的会话是工作区档；会话的行、新会话页的行、给模型的档位说明与 /mode 写出此刻在用的档位，全局那一行不写；任一层设了照它', async () => {
     const { app, svc, sm, rowsOf, run, session, set } = await start();
     const internal = (await sm.createSession({ name: '<内部>' })).id;
     const tierOf = (sessionId: string) => svc.boundaryOf(sessionId, 'onebot').tier;
@@ -155,6 +155,9 @@ describe('四项设置', () => {
     };
     expect(actual(GROUP)).toEqual(['isolated', '隔离']);
     expect(actual(session)).toEqual(['workspace', '工作区']);
+    // 新会话页：在场所里新建的根会话由会话协议的客户端建，只有 owner 在
+    const fresh = rowsOf({ newSession: { place: 'workspace:default' }, at: { platform: 'webui' } }).tier?.actual;
+    expect(fresh && [fresh.value, resolveText(fresh.label as TextRef, ['zh-CN'])]).toEqual(['workspace', '工作区']);
     expect(rowsOf({ layer: { scope: 'global' } }).tier?.actual, '全局那一行没有受众').toBeUndefined();
     /** 给模型的环境说明的第一行 */
     const head = async (sessionId: string) => {

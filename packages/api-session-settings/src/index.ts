@@ -271,11 +271,14 @@ export interface SessionFieldReader<S extends ConfigSchema> {
 }
 
 /**
- * 字段没设时此刻实际在用的值，由声明字段的插件给出：用于显示，也用于建子会话时写下没设的项。label 是显示用的称呼
+ * 字段没设时此刻实际在用的值，由声明字段的插件给出：用于显示，也用于建子会话时写下没设的项。label 是显示用的称呼。
+ * 会话的行给 sessionId；在一个场所新建的根会话的行（会话还没建，由会话协议的客户端建）不给 sessionId、给 newSession；
+ * 一层的行两样都不给
  */
 export type ActualValue = (
   sessionId: string | undefined,
   at: SessionAt,
+  newSession?: { place: string },
 ) => { value: unknown; label?: string | TextRef } | undefined;
 
 /** 读取门面：按会话读、写自己字段的插件与列「操作门槛」的权限插件声明它 */

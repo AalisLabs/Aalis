@@ -225,12 +225,12 @@ async function run(caps: Caps): Promise<void> {
     'room'
       ? 'isolated'
       : 'workspace';
-  // 同一个值作为档位的 actual 交给会话设置：会话的行上写出来，编辑从它开始，建子会话时写下
+  // 同一个值作为档位的 actual 交给会话设置：会话的行上写出来，编辑从它开始，建子会话时写下。在场所里新建的根会话由会话协议的
+  // 客户端建（WebUI、终端），只有 owner 在，是工作区档：新会话页上照样写出来
   const fields = caps.sessionSettings.use.fields(configSchema, caps, {
-    tier: sessionId => {
-      if (sessionId === undefined) return undefined;
-      const value = unsetTier(sessionId);
-      return { value, label: TIER_TEXTS[value].label };
+    tier: (sessionId, _at, newSession) => {
+      const value = sessionId !== undefined ? unsetTier(sessionId) : newSession && 'workspace';
+      return value && { value, label: TIER_TEXTS[value].label };
     },
   });
   /** 会话此刻生效的各项，档位没设时按受众 */

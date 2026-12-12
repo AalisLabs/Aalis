@@ -417,6 +417,7 @@ export class SessionSettingsProvider implements SessionSettingsService {
     name: SessionLayerName;
     ctx: SessionContext;
     sessionId?: string;
+    newSession?: { place: string };
     at: SessionAt;
   } {
     if ('sessionId' in target) {
@@ -437,7 +438,7 @@ export class SessionSettingsProvider implements SessionSettingsService {
       kind: placed.place && placeKind(placed.place),
       platform: placed.platform ?? target.at?.platform,
     };
-    return { name: 'session', ctx, at: target.at ?? {} };
+    return { name: 'session', ctx, newSession: target.newSession, at: target.at ?? {} };
   }
 
   /**
@@ -446,7 +447,7 @@ export class SessionSettingsProvider implements SessionSettingsService {
    * 平台档之上，平台档只在全局之上
    */
   rows(target: Parameters<SessionSettingsAdmin['rows']>[0]): SessionFieldRow[] {
-    const { name, ctx, sessionId, at } = this.rowsAt(target);
+    const { name, ctx, sessionId, newSession, at } = this.rowsAt(target);
     const lists = this.acceptsAt(name, ctx);
     const doc = this.readDoc();
     const rows: Array<SessionFieldRow & { order?: number }> = [];
@@ -470,7 +471,7 @@ export class SessionSettingsProvider implements SessionSettingsService {
         };
         const actual =
           values[key] === undefined
-            ? this.guarded(entry, key, 'actual', () => entry.actual[key]?.(sessionId, at))
+            ? this.guarded(entry, key, 'actual', () => entry.actual[key]?.(sessionId, at, newSession))
             : undefined;
         if (actual) row.actual = actual;
         rows.push(row);

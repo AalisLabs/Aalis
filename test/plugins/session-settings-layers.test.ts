@@ -357,11 +357,11 @@ describe('一个实例写过的各处', () => {
     expect(a.reader().get(id).persona).toBe('<会话人设>');
   });
 
-  it('行的 actual 取声明字段的插件交来的闭包：会话的行按这个会话，新建会话的行不给会话、按调用方给的入口平台，层的行不给会话', async () => {
+  it('行的 actual 取声明字段的插件交来的闭包：会话的行按这个会话，新建会话的行不给会话、给要建在哪个场所、按调用方给的入口平台，层的行都不给', async () => {
     const a = fieldsPlugin('zz-a', SCHEMA, {
-      llm: (sessionId, where) => ({
+      llm: (sessionId, where, newSession) => ({
         value: { provider: 'zz-llm', model: 'm1' },
-        label: `<${sessionId ?? '-'}|${where.platform ?? '-'}>`,
+        label: `<${sessionId ?? '-'}|${where.platform ?? '-'}|${newSession?.place ?? '-'}>`,
       }),
     });
     const { admin, sm } = await setup({ fields: [a.definition] });
@@ -369,12 +369,12 @@ describe('一个实例写过的各处', () => {
     const llmRow = (rows: ReturnType<typeof admin.rows>) => rows.find(r => r.plugin === 'zz-a' && r.key === 'llm');
     expect(llmRow(admin.rows({ sessionId: id, at: { platform: 'webui' } }))?.actual).toEqual({
       value: { provider: 'zz-llm', model: 'm1' },
-      label: `<${id}|webui>`,
+      label: `<${id}|webui|->`,
     });
     expect(llmRow(admin.rows({ newSession: { place: DEFAULT_PLACE }, at: { platform: 'webui' } }))?.actual?.label).toBe(
-      '<-|webui>',
+      `<-|webui|${DEFAULT_PLACE}>`,
     );
-    expect(llmRow(admin.rows({ layer: { scope: 'global' } }))?.actual?.label).toBe('<-|->');
+    expect(llmRow(admin.rows({ layer: { scope: 'global' } }))?.actual?.label).toBe('<-|-|->');
   });
 
   it('声明字段的插件交的 actual 与偏好的 fromText 抛错：只这一项受影响（行不带 actual、全局层按没有偏好，建子会话不写它），其余照常，同一个错只告警一次', async () => {
