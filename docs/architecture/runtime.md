@@ -82,7 +82,7 @@ WebUI 的历史分页依赖这一点。运行中写不进去（磁盘满、目�
 
 插件经 `host-paths` 服务的 `displayName` 与 `name` 读到这两种写法。
 
-本文其余各处以名字 `Aalis` 为例（`aalis.config.yaml`、`AALIS_DATA`）。启动日志里 `Aalis Runtime <版本>`、`Aalis Core <版本>` 两行报的是这两个包的版本，不随应用名变。
+本文其余各处以名字 `Aalis` 为例（`aalis.config.yaml`、`AALIS_DATA`）。启动日志里 `Aalis Runtime <版本>`、`Aalis Core <版本>`、`Aalis Kernel <版本>` 三行报的是这三个包的版本（内核那一行是 `@aalis/core` 带出的那一份），不随应用名变。
 
 ## 数据目录
 
@@ -159,7 +159,7 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
 0. **数据目录与安装集**：解析数据目录（见「数据目录」），处理 `--init`，没初始化就退出；没传插件加载器而安装集里没有 `package.json` 时也退出。
 1. **实例锁**：取实例锁（见「实例锁」），被占用就退出。之后才装日志 sink、写日志：第二个实例不会把正在用的 `latest.log` 轮转走。
 2. **文档与密钥**：`createFsYamlConfigProvider(<数据目录>/aalis.config.yaml)` 读 YAML，`createFsSecretsProvider(<数据目录>/secrets.yaml)` 读密钥，`createConfigStore(config, provider, secrets)` 建配置文档。任一文件写坏或读不了时一行报错退出（exit 1），报错不含文件内容。
-3. **App**：`new App({ logger })`：logger 是接在 runtime 的日志中枢 `logHub` 上的 `DefaultLogger`（`@aalis/schema-log`），根 scope 是应用名，级别取自文档的 `logLevel`，按 `CORE_CONFIG_SCHEMA` 判定，没写的与不合法的（告警）用 `info`。随后记两行版本（先本包，后 core；core 不记版本）。接着接上对初始化或关闭迟迟不结束的插件的点名（见上文停机等待上限之后的一段），先于任何插件登记。
+3. **App**：`new App({ logger })`：logger 是接在 runtime 的日志中枢 `logHub` 上的 `DefaultLogger`（`@aalis/schema-log`），根 scope 是应用名，级别取自文档的 `logLevel`，按 `CORE_CONFIG_SCHEMA` 判定，没写的与不合法的（告警）用 `info`。随后记三行版本（自上而下：本包、core、内核；core 与内核自己不记版本，内核的版本从 core 的位置去找）。接着接上对初始化或关闭迟迟不结束的插件的点名（见上文停机等待上限之后的一段），先于任何插件登记。
 4. **host-paths、host-logs、host-restart 与 host-config**：在根上独占提供 `host-paths`、`host-logs`（`createHostLogs`：历史读本轮的 `logs/latest.log`，实时接 runtime 的日志中枢 `logHub`）与 `host-restart`（`createHostRestart`，带 `--service` 时用服务形态的策略，否则用进程重生的策略）；然后 `installHostConfig(app, store, opts.configSync)`。文档里的服务偏好在全部提供者上线之前生效。
 5. **加载政策**：`withPluginConfigSync(app, store, opts.configSync)` 建配置同步。
 6. **发现**：`createPluginDiscovery(app, loader, store, <配置同步>)` 建发现驱动（加载器缺省 `createNodeModulesPluginLoader(<安装集>)`，外面包一层 `withPluginDirectories`，安装集之外的目录经它接上，见下面一节；配置同步经 `prepare` 挂上），`start` 以它的 `rescan`、`loaded`、`declaredProvides`、`loadFailure`、`reload` 与 `addDirectory` 在根上独占提供 `plugin-source`；在 `loadAll()` 之前挂上终止信号与输出断开的处理器，并在根上独占提供走同一条停机的 `host-shutdown`，此后收到的都走完停机；`loadAll()` 整批登记全部插件，首批规范化结果在登记前落盘一次，返回时该起的插件都起来过了；加载期间已开始停机的，不再往下走（不向父进程回报、不接热重载）；否则 `alignConfigFile(app, store)` 把配置文件对齐到这时的说明。

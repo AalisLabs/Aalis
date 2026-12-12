@@ -218,13 +218,14 @@ describe('start 启动与停机（真实子进程）', () => {
     expect(readFileSync(join(dir, 'logs', 'latest.1.log'), 'utf-8')).toBe(SENTINEL);
     expect(log).toContain('插件已激活: e2e-probe');
     expect(log).toContain('已停止');
-    // 文件日志开头两行是宿主记的版本：先宿主，后内核
+    // 文件日志开头三行是宿主记的版本，自上而下：宿主、core、内核
     const versionOf = (pkg: string) =>
       (JSON.parse(readFileSync(join(repoRoot, 'packages', pkg, 'package.json'), 'utf8')) as { version: string })
         .version;
-    expect(log.split('\n', 2).map(line => parseLogLine(line)?.message)).toEqual([
+    expect(log.split('\n', 3).map(line => parseLogLine(line)?.message)).toEqual([
       `Aalis Runtime ${versionOf('runtime')}`,
       `Aalis Core ${versionOf('core')}`,
+      `Aalis Kernel ${versionOf('kernel')}`,
     ]);
     // 宿主在根上提供了 plugin-source：重扫可调，插件都已注册，新登记名单为空；经它登记的插件答得出是经它加载的
     expect(JSON.parse(readFileSync(join(dir, 'rescan.json'), 'utf8'))).toEqual([]);

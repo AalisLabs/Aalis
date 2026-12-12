@@ -118,11 +118,13 @@ const PREDECESSOR_EXIT_WAIT_MS = 10_000;
 /**
  * 启动日志里的一行版本：`<label> <版本>`。版本读自 manifest 指的那份 package.json，只在它确是 pkg 这个包、version
  * 是字符串时采用；读不到、或解析到了别的包（如本包被打包进宿主项目，相对路径指到了项目自己的那一份）时只记 label，
- * 不影响启动
+ * 不影响启动。给了 via（另一个包的 package.json）时从那个包的位置去找 manifest：取到的是它实际用的那一份
  */
-export function versionLine(label: string, pkg: string, manifest: string): string {
+export function versionLine(label: string, pkg: string, manifest: string, via?: string): string {
   try {
-    const { name, version } = createRequire(import.meta.url)(manifest) as { name?: unknown; version?: unknown };
+    const here = createRequire(import.meta.url);
+    const from = via === undefined ? here : createRequire(here.resolve(via));
+    const { name, version } = from(manifest) as { name?: unknown; version?: unknown };
     return name === pkg && typeof version === 'string' ? `${label} ${version}` : label;
   } catch {
     return label;
@@ -357,9 +359,12 @@ export async function start(opts: StartOptions): Promise<App> {
   const app = new App({ logger: new DefaultLogger(name, coreValue('logLevel') as LogLevel, logHub) });
   /** 停掉 App，至多等配置的 stopTimeoutSeconds：每次停机时现读，改了不用重启 */
   const stop = (): Promise<boolean> => stopWithin(app, coreValue('stopTimeoutSeconds') as number);
-  // 版本两行由宿主记，先本包后内核：core 环境无关，不自读 package.json
+  // 版本三行由宿主记，自上而下：本包、core、内核。core 与内核环境无关，不自读 package.json；本包不直接依赖内核，
+  // 内核的版本从 core 的位置去找，报的是 core 带出的那一份
+  const coreManifest = '@aalis/core/package.json';
   app.logger.info(versionLine('Aalis Runtime', '@aalis/runtime', '../package.json'));
-  app.logger.info(versionLine('Aalis Core', '@aalis/core', '@aalis/core/package.json'));
+  app.logger.info(versionLine('Aalis Core', '@aalis/core', coreManifest));
+  app.logger.info(versionLine('Aalis Kernel', '@aalis/kernel', '@aalis/kernel/package.json', coreManifest));
 
   // 宿主的根绑定：事件订阅、服务查询与宿主服务登记都经它，随 App 停止撤回
   const host = app.bind({ provide, services });

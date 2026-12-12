@@ -199,7 +199,7 @@
 - @aalis/runtime：发现插件时，一个包查到一半出错不再让整次发现失败。包清单（package.json）的内容不是对象的（如字面 `null`）不算包；不是插件的包 `keywords` 里有不是字符串的项时，照常判它是不是漏写了关键词；入口所在的目录读不了、入口是指向自己的符号链接这类文件系统报错，记 error「包 "<名字>"（<目录>）查到一半出错，已跳过」，同一次发现里别的包照常。原先这几种让冷启动失败，接上的插件目录里有一个时之后的热扫描与换代码也都失败。
 - @aalis/core：定义校验处遇到另一份 `@aalis/core` 造的描述符、`optional` 包装，照旧拒绝，报错由「来自另一份 @aalis/core」改为与手写对象相同的「不是服务描述符（应为 defineService 的结果）」，句末附装了两份 core 的排查地址。
 - @aalis/core（破坏性）：删宿主服务 `appService` 与类型 `AppService`。插件请求关机改用 `host-shutdown`。
-- @aalis/core（破坏性）：删 `AppOptions.version` 与构造时记的 `Aalis Core <版本>` 一行。@aalis/runtime：构造 App 之后记两行版本，先 `Aalis Runtime <版本>`，后 `Aalis Core <版本>`。
+- @aalis/core（破坏性）：删 `AppOptions.version` 与构造时记的 `Aalis Core <版本>` 一行。@aalis/runtime：构造 App 之后记三行版本，依次是 `Aalis Runtime <版本>`、`Aalis Core <版本>`、`Aalis Kernel <版本>`；内核那一行读的是 @aalis/core 带出的那一份 @aalis/kernel。
 - @aalis/core（破坏性）：日志的实现搬到 `@aalis/schema-log`，core 只留 `Logger` 接口。删导出 `DefaultLogger`、`LogHub`、`LogEntry`、`LogLevel`（都改从 `@aalis/schema-log` 引）；`AppOptions` 只剩必给的 `logger`，删 `logLevel` 与 `logHub`：宿主造好 logger 交进来，如 `new App({ logger: new DefaultLogger('myapp', 'info', new LogHub()) })`。core 不再读时钟。
 - @aalis/core（破坏性）：`PluginEntry` 与 `PluginStatusEntry` 去掉 `error`（由 `failure` 现算的那句说明），只留抛出的原值 `failure`。要一句说明用 `@aalis/schema-log` 的 `summarizeError(failure)`，给人看的用 `@aalis/api-doctor` 的 `failureText(entry)`。
 - @aalis/schema-log：新增导出 `DefaultLogger`、`LogHub` 与 `summarizeError`，`LogEntry`、`LogLevel` 改在本包定义。`LogHub` 不再有进程级的 `LogHub.default`；`DefaultLogger` 的级别与中枢两个参数必给（原先缺省 `'info'` 与 `LogHub.default`）。
