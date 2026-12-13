@@ -452,6 +452,52 @@ describe('写了 sessionId 的节点驱动已有会话', () => {
     '\n',
   );
 
+  it('发消息的节点在建立锚会话期间取消时不送达', async () => {
+    const { hub, define, run } = await withAuthority();
+    const gate = deferred();
+    const created = deferred();
+    hub.host.events.use.on('session:created', async session => {
+      if (session.name !== 'zz-flow') return;
+      created.resolve();
+      await gate.promise;
+    });
+    await define(flow(sendRoom));
+    const running = run();
+    await created.promise;
+    let removed = false;
+    const removing = hub.call('workflow_remove', { id: 'zz-flow' }, turnOf(OWNER)).then(() => {
+      removed = true;
+    });
+    await hub.tick();
+    const premature = removed;
+    gate.resolve();
+    await removing;
+    expect(premature).toBe(false);
+    expect((await running).status).toBe('cancelled');
+    expect(hub.delivered).toHaveLength(0);
+  });
+
+  it.each([true, false])('超时发生在建会话期间不再派发，也不保留刚建的子代理（指名会话 %s）', async targeted => {
+    const { hub, define, run, anchorOf } = await withAuthority();
+    hub.host.events.use.on('session:created', async session => {
+      if ((session.name === 'zz-flow') === targeted) await new Promise(resolve => setTimeout(resolve, 35));
+    });
+    const extra = ['timeoutSeconds: 0.01'];
+    if (targeted) extra.push(`sessionId: '${ROOM}'`);
+    await define(flow(agentNode('a', extra)));
+    expect((await run()).status).toBe('failed');
+    expect(hub.delivered).toEqual([]);
+    expect(hub.sm.getChildren(anchorOf()!.id)).toEqual([]);
+  });
+
+  it('编排不能指名把消息送进锚会话', async () => {
+    const { hub, define, run } = await withAuthority();
+    const anchor = await hub.sm.createSession({ name: '另一项', metadata: { subagent: { workflow: 'other' } } });
+    await define(flow(sendRoom.replace(ROOM, anchor.id)));
+    expect((await run()).status).toBe('failed');
+    expect(hub.delivered).toHaveLength(0);
+  });
+
   it('owner 定义、owner 启动：照常送进去；send-message 不等，agent 节点等那一轮的回复', async () => {
     const { hub, define, run } = await withAuthority();
     await define(flow(sendRoom));

@@ -25,7 +25,7 @@ import type { IncomingMessage, Message, MessageAttachment } from '../../packages
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { storedRoom } from '../fixtures/rooms.js';
-import { ref, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
+import { PNG_BYTES, ref, visionLLM, visionMediaCaps } from '../fixtures/service-ref.js';
 import { recordingLogger, sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { callTool, StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
@@ -47,14 +47,11 @@ import { silentLogger } from '../helpers/silent-logger.js';
 
 const LOCAL = 'webui:local-1';
 const ROOM = 'onebot:10000:group:20001';
-const silent = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {} } as unknown as Logger;
-/** 图片的存储地址读到的都是这张 PNG（签名与 IHDR 块头） */
-const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
 
 /** 记下 error 的日志 */
 function errorLogger(errors: string[]): Logger {
   return {
-    ...silent,
+    ...silentLogger(),
     error: (...args: unknown[]) => void errors.push(args.map(String).join(' ')),
     child: () => errorLogger(errors),
   };
@@ -117,8 +114,8 @@ async function boot({
   /** 主模型怎么答：不给即第 n 次答「回n」 */
   decide?: ConstructorParameters<typeof StepModel>[0];
 } = {}) {
-  const log = warns ? recordingLogger(warns) : errors ? errorLogger(errors) : silent;
-  const app = new App({ logger: warns || errors ? log : silentLogger() });
+  const log = warns ? recordingLogger(warns) : errors ? errorLogger(errors) : silentLogger();
+  const app = new App({ logger: log });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks, memory, messageArchive, agent });
@@ -133,7 +130,7 @@ async function boot({
   // 识图与听语音的替身：各一个闸门，放行前不返回
   const recognition = { images: 0, voices: 0, vision: deferred(), hearing: deferred() };
   gates.push(recognition.vision.resolve, recognition.hearing.resolve);
-  setMediaRuntime({ proc: {} as never, storage: { readFile: async () => PNG } as never, network: {} as never });
+  setMediaRuntime({ proc: {} as never, storage: { readFile: async () => PNG_BYTES } as never, network: {} as never });
   const cfg = {
     recognitionTimeoutMs: 60_000,
     vision: { recognizeOnArrival: true, background: true, maxTokens: 300, prompt: '' },

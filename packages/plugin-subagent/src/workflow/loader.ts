@@ -23,7 +23,7 @@ export function normalizeDef(raw: unknown, fallbackId: string): WorkflowDef | nu
   const trigger = r.trigger as WorkflowDef['trigger'] | undefined;
   const nodes = Array.isArray(r.nodes) ? (r.nodes as WorkflowDef['nodes']) : [];
   if (!trigger?.type || nodes.length === 0) return null;
-  const def: WorkflowDef = {
+  return {
     id,
     name: typeof r.name === 'string' ? r.name : id,
     description: typeof r.description === 'string' ? r.description : undefined,
@@ -32,7 +32,6 @@ export function normalizeDef(raw: unknown, fallbackId: string): WorkflowDef | nu
     nodes,
     enabled: r.enabled !== false,
   };
-  return def;
 }
 
 /**
@@ -63,6 +62,7 @@ async function sha256(text: string): Promise<string> {
 export class WorkflowLoader {
   private storage: PluginDirStorage;
   private logger: Logger;
+  private conflicts = new Set<string>();
   private loaded = new Map<string, WorkflowDef>();
   /** 定义者（定义的那一轮的人）：不写进定义文件，记在运行历史文件的记录里（见 RunStore），空名单即匿名 */
   private definers = new Map<string, TurnPeople>();
@@ -90,18 +90,22 @@ export class WorkflowLoader {
     return this.definers.get(id) ?? [];
   }
 
-  /** 写这个 id 的定义要写的文件（相对内容目录）：已有文件的写回它，新定义写 `<id>.yaml` */
+  assertUnique(id: string) {
+    if (this.conflicts.has(id)) throw new TextError(t('duplicateWorkflow', { id }));
+  }
+
+  /** 已有定义写回原文件，新定义写入相对内容目录的 `<id>.yaml`。 */
   pathOf(id: string): string {
     return this.files.get(id) ?? `${DIR}/${id}.yaml`;
   }
 
   /**
-   * 扫描存储 → 内存。失败的文件记 warn 跳过。返回扫描是否成功：目录不存在算成功（零定义），列目录失败算失败。
+   * 扫描存储 → 内存。失败的文件记 warn 跳过。返回扫描是否成功：目录不存在算成功（零定义），列目录失败或文件未能载入时无法认定其余定义已删除。
    * id 不按新定义的字符集拒（它不拼路径），只拒空的与带 `/`、`\`、NUL 的。
    * definerOf 按 id 与文件文本的哈希给出定义者，给不出的（手写的、被改过的）是空名单
    */
   async loadAll(definerOf: (id: string, sha256: string) => TurnPeople): Promise<boolean> {
-    let entries: Array<{ name: string; isDirectory: boolean }> = [];
+    let entries: Array<{ name: string; isDirectory: boolean }>;
     try {
       const listed = await this.storage.list(DIR);
       entries = listed.entries.filter(e => !e.isDirectory && /\.(ya?ml)$/i.test(e.name));
@@ -110,6 +114,7 @@ export class WorkflowLoader {
       this.logger.warn(`扫描目录失败: ${err}`);
       return false;
     }
+    let complete = true;
     for (const e of entries) {
       try {
         const path = `${DIR}/${e.name}`;
@@ -119,25 +124,36 @@ export class WorkflowLoader {
         const def = normalizeDef(raw, fallbackId);
         if (!def) {
           this.logger.warn(`workflow 文件格式不合法: ${e.name}`);
+          complete = false;
           continue;
         }
         if (!def.id || /[/\\\0]/.test(def.id)) {
           this.logger.warn(`workflow 文件 ${e.name} 的 id 为空或带 /、\\、NUL，不载入: ${JSON.stringify(def.id)}`);
+          complete = false;
+          continue;
+        }
+        if (this.files.has(def.id) || this.conflicts.has(def.id)) {
+          this.conflicts.add(def.id);
+          this.removeMemory(def.id);
+          this.logger.warn(`多个文件声明同一编排，不载入：${def.id}`);
+          complete = false;
           continue;
         }
         const err = validateGraph(def);
         if (err) {
           this.logger.warn(`workflow "${def.id}" 校验失败: ${toSource(err)}`);
+          complete = false;
           continue;
         }
         this.putMemory(def, definerOf(def.id, await sha256(text)));
         this.files.set(def.id, path);
         this.logger.info(`已加载 workflow: ${def.id} (${def.nodes.length} 节点, trigger=${def.trigger.type})`);
       } catch (err) {
+        complete = false;
         this.logger.warn(`加载 workflow 文件 ${e.name} 失败: ${err}`);
       }
     }
-    return true;
+    return complete;
   }
 
   /**
@@ -186,6 +202,10 @@ export class WorkflowLoader {
         }
       }
     }
+    this.removeMemory(id);
+  }
+
+  private removeMemory(id: string): void {
     this.files.delete(id);
     this.definers.delete(id);
     this.loaded.delete(id);

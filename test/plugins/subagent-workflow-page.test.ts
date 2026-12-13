@@ -314,9 +314,10 @@ describe('工作流页', () => {
       silentLogger(),
     );
     await store.init();
-    expect(store.get('zz-crashed')).toMatchObject({ status: 'cancelled' });
-    expect(resolveText(store.get('zz-crashed')?.error as TextRef, ['en'])).toBe('Interrupted when the process exited');
-    const nodes = store.get('zz-crashed')?.nodes ?? [];
+    const crashed = store.list().find(r => r.runId === 'zz-crashed');
+    expect(crashed).toMatchObject({ status: 'cancelled' });
+    expect(resolveText(crashed?.error as TextRef, ['en'])).toBe('Interrupted when the process exited');
+    const nodes = crashed?.nodes ?? [];
     expect(nodes.map(({ id, status }) => [id, status])).toEqual([
       ['zz-done', 'success'],
       ['zz-busy', 'failed'],

@@ -5,7 +5,7 @@
 // 幂等重跑、锚位排布、物化形态）全在这里——这是贡献点 owner 的策略层。
 //
 // 每次 LLM 调用前运行（含工具循环各轮）。幂等靠全局键：messages 中已带
-// `metadata.injector === 全局键` 的贡献不再 build（向量检索等昂贵构建
+// 同一全局键的贡献默认不再 build（向量检索等昂贵构建
 // 物化一次后不再重跑）；返回 null 的贡献因键未物化，下一轮会再试——与旧
 // middleware 的逐轮重查行为一致。回合中途才交料的贡献（如 load_skill
 // 激活新技能）在下一次调用前增量物化，落在一次组装就会放的位置（placeOf）。
@@ -100,39 +100,28 @@ function anchorInsertAt(anchor: PromptAnchor, messages: readonly Message[]): num
       // 也落在本轮诸块之前。顺序靠 ANCHOR_ORDER 串行插入保证：knowledge 先落位，context 再
       // 定位时自然排在其后。
       const idx = messages.findIndex(
-        m => m.role !== 'system' || m.metadata?.injector === VOLATILE_INJECTOR || isDirective(m),
+        m =>
+          m.role !== 'system' ||
+          m.metadata?.injector === VOLATILE_INJECTOR ||
+          m.metadata?.injector === 'system-other' ||
+          m.metadata?.injector === 'focus-guidance' ||
+          isDirective(m),
       );
       return idx === -1 ? messages.length : idx;
     }
-    case 'turn-context': {
-      // 每轮取材的背景材料：落在历史结束处（缓存断点之后）、当前轮诸块之前。
-      // 三级定位，取首个命中：
-      // 1. 易变块（persona-volatile）之前——普通轮与空闲开话题那一轮的历史/当前轮分界线。
-      //    材料在此刻事实（时间/状态）之前、focus 与 turn-hint 之前：焦点
-      //    指引与平台提示（「本轮上下文中的群聊历史记录」）保持先行语邻接，
-      //    不被整批材料隔断。
-      // 2. 指令块（proactive 任务块、宿主通知块）之前——这类回合没有易变块与
-      //    当前 user 消息，历史里却有旧 user 消息；若按「最后一条 user」定位会把
-      //    材料 splice 进历史**内部**，既割裂转录又在 append-only 区制造新的缓存断点。
-      // 3. 兜底：最后一条 user 之前；全列表无 user（空历史特殊形状）落尾。
-      const volatileIdx = messages.findIndex(m => m.metadata?.injector === VOLATILE_INJECTOR);
-      if (volatileIdx >= 0) return volatileIdx;
-      const directive = messages.findIndex(isDirective);
-      if (directive >= 0) return directive;
-      for (let i = messages.length - 1; i >= 0; i--) {
-        if (messages[i].role === 'user') return i;
-      }
-      return messages.length;
-    }
+    case 'turn-context':
     case 'turn-hint': {
-      // 指令块之前（理由同 turn-context 第 2 级；同一次组装内 turn-context 已先落在它之前，
-      // hint 因此紧贴指令块）；没有指令块时落在最后一条 user 之前
+      // 本轮材料在易变块前，提示紧贴输入。没有当前 user 的指令轮要贴指令，不能插进历史。
+      if (anchor === 'turn-context') {
+        const volatileIdx = messages.findIndex(m => m.metadata?.injector === VOLATILE_INJECTOR);
+        if (volatileIdx >= 0) return volatileIdx;
+      }
       const directive = messages.findIndex(isDirective);
       if (directive >= 0) return directive;
       for (let i = messages.length - 1; i >= 0; i--) {
         if (messages[i].role === 'user') return i;
       }
-      return -1; // 无 user 消息，弃置
+      return anchor === 'turn-context' ? messages.length : -1;
     }
   }
 }
@@ -161,7 +150,7 @@ function placeOf(key: string, messages: readonly Message[], ranks: ReadonlyMap<s
   }
   if (afterSame >= 0) return afterSame;
   const at = anchorInsertAt(ANCHOR_ORDER[rank.anchor]!, messages);
-  return at >= 0 && laterAnchor >= 0 && laterAnchor < at ? laterAnchor : at;
+  return laterAnchor >= 0 && laterAnchor < at ? laterAnchor : at;
 }
 
 /**
@@ -170,8 +159,7 @@ function placeOf(key: string, messages: readonly Message[], ranks: ReadonlyMap<s
  * - 并行 build，单个贡献抛错仅自身缺席（warn 日志），不连坐、不中断；
  * - 返回 null / 空数组 = 本轮不交料；返回多块保序、共用同一全局键；
  * - 排布：锚位按 ANCHOR_ORDER，槽内按全局键码元序（collect 已排好），与已落位的块对齐（placeOf）；
- * - 物化形态与旧手搓注入一致：`{role:'system', content, metadata:{injector: 全局键}}`，
- *   trim / token 统计 / WebUI 零改动。
+ * - 每块用 system 消息承载，metadata.injector 记全局键。需要逐次重建的块另标 refreshPrompt。
  */
 export async function assemblePromptContributions(
   caps: PromptAssemblyCaps,
@@ -199,9 +187,11 @@ export async function assemblePromptContributions(
 ): Promise<void> {
   opts?.signal?.throwIfAborted();
   const entries = caps.contributions.use.collect('agent:prompt');
-  if (entries.length === 0) return;
-
   const { messages } = data;
+  // 标记随块保留，来源已撤回、这一次 collect 里没有它时也能移走。
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === 'system' && messages[i].metadata?.refreshPrompt === true) messages.splice(i, 1);
+  }
   const pending = entries.filter(e => !messages.some(m => m.role === 'system' && m.metadata?.injector === e.key));
   if (pending.length === 0) return;
 
@@ -217,7 +207,7 @@ export async function assemblePromptContributions(
     messages: [...messages],
   };
 
-  type Built = { key: string; anchor: PromptAnchor; blocks: string[] };
+  type Built = { rebuildEachCall?: true; key: string; anchor: PromptAnchor; blocks: string[] };
   const timeoutMs = opts?.buildTimeoutMs;
   const built = (
     await Promise.all(
@@ -232,7 +222,7 @@ export async function assemblePromptContributions(
           );
           if (out == null) return null;
           const blocks = (typeof out === 'string' ? [out] : out).filter(b => b.length > 0);
-          return blocks.length > 0 ? { key, anchor: spec.anchor, blocks } : null;
+          return blocks.length > 0 ? { key, anchor: spec.anchor, blocks, rebuildEachCall: spec.rebuildEachCall } : null;
         } catch (err) {
           opts?.signal?.throwIfAborted();
           caps.logger.use.warn(`agent:prompt 贡献 "${key}" 构建失败（本轮缺席）:`, err);
@@ -251,7 +241,7 @@ export async function assemblePromptContributions(
   });
   for (const anchor of ANCHOR_ORDER) {
     // pending 继承 collect 的键序 → 槽内自然按全局键码元序
-    for (const { key, blocks } of built.filter(r => r.anchor === anchor)) {
+    for (const { key, blocks, rebuildEachCall } of built.filter(r => r.anchor === anchor)) {
       const insertAt = placeOf(key, messages, ranks);
       if (insertAt < 0) {
         caps.logger.use.debug(`agent:prompt 锚位 "${anchor}" 本轮无落点，弃置贡献 "${key}"`);
@@ -260,7 +250,13 @@ export async function assemblePromptContributions(
       messages.splice(
         insertAt,
         0,
-        ...blocks.map((content): Message => ({ role: 'system', content, metadata: { injector: key } })),
+        ...blocks.map(
+          (content): Message => ({
+            role: 'system',
+            content,
+            metadata: { injector: key, ...(rebuildEachCall && { refreshPrompt: true }) },
+          }),
+        ),
       );
     }
   }

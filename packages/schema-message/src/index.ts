@@ -5,7 +5,7 @@
 //
 // 1. LLM 协议层（OpenAI/DeepSeek format）：
 //   - Message：LLM 对话上下文消息（role / content / toolCalls / segments ...）
-//   - ContentSegment：助手输出的有序时间线分段（text / reasoning_text / tool_call）
+//   - ContentSegment：助手输出的有序时间线分段（text / reasoning_text / tool_call / rejected）
 //   - ToolCall：助手消息的 tool_calls 载荷（同为 OpenAI chat 协议字段）
 //
 // 2. 平台适配层（Aalis 边界消息形态）：
@@ -19,6 +19,8 @@
 //   - 'assistant:message:archived'
 //   - 'outbound:message'
 //   - 'outbound:stream'
+//   - 'outbound:delivered'
+//   - 'session:step'
 //
 // 依赖：@aalis/api-events（类型锚点）+ @aalis/util-text-normalize（prepareLLMMessages 的 UTF-16 规整）+ @aalis/schema-i18n
 // （给人看的文字对象，只用类型）。
@@ -51,7 +53,7 @@ export interface ToolCall {
  *   增量到的时刻（用于显示想了多久），服务商不给思考文字的是空串，时刻取它报的开始与结束；tokens 是这次模型调用里思考用的
  *   token（服务商报了、这次调用只有这一段思考时才有）
  * - tool_call：工具调用片段（startTime/endTime 用于时长展示；callId 同这次调用的 ToolCallContext.callId，
- *   历史里的工具卡据它与实时推送对上，参数没解析成、没有执行的调用没有）
+ *   历史里的工具卡据它与实时推送对上，参数解析失败的调用也有 callId）
  * - rejected：上一版回复没过定稿校验（如结构化输出解不开），记在那一版之后；reason 是给人看的一句原因。上一个 rejected 或
  *   工具调用之后说的话就是这一版，什么也没说的是空的一版
  *
@@ -114,7 +116,7 @@ export interface Message {
   timestamp?: number;
   reasoningContent?: string | null;
   /**
-   * 助手输出的有序时间线（含 text / reasoning_text / tool_call）。
+   * 助手输出的有序时间线（含 text / reasoning_text / tool_call / rejected）。
    * 仅 assistant 消息可能携带；存在时为 UI 渲染的权威来源，
    * content 与 reasoningContent 应与之保持一致（由生产方在累积时同步写）。
    */
@@ -158,12 +160,6 @@ export interface MessageAttachment {
   mimeType?: string;
   /** 文件名（如有） */
   name?: string;
-  /** 来源标识（platform 内部 ID 等，用于幂等与去重） */
-  sourceId?: string;
-  /** 字节大小（如已知，便于上限/计费判断） */
-  byteSize?: number;
-  /** 时长秒（仅音视频，如已知） */
-  durationSec?: number;
   /**
    * 文本描述（识图、转写的结果）。出站：生产者已有时填上，记进会话历史时写进占位符的描述位（`[类型: desc | ref:xxx]`，见
    * api-message-archive 的 recordOutbound），memory_recall 据此命中。入站：预处理识别出的描述本身（不含引用），存档的附件清单
@@ -973,8 +969,6 @@ export const WellKnownNoticeTypes = {
   Poke: 'poke',
 } as const;
 
-export type WellKnownNoticeType = (typeof WellKnownNoticeTypes)[keyof typeof WellKnownNoticeTypes];
-
 /**
  * 控制类 kind 集合：这些消息不携带可供模型理解或抽取的语义内容，
  * 仅用于 UI / 内部状态。LLM 出口、信息抽取等流程默认应排除。
@@ -1085,18 +1079,14 @@ export function prepareLLMMessages<
     pendingCallIds = [];
   };
   for (const m of messages) {
-    if (m.role === 'tool') {
-      if (m.images && m.images.length > 0) {
-        const { images, ...textOnly } = m;
-        pendingImages.push(...images);
-        pendingCallIds.push(m.toolCallId ?? '?');
-        out.push(normalizeForLLM(textOnly as T));
-      } else {
-        out.push(normalizeForLLM(m));
-      }
+    if (m.role !== 'tool') flushCarrier();
+    else if (m.images?.length) {
+      const { images, ...textOnly } = m;
+      pendingImages.push(...images);
+      pendingCallIds.push(m.toolCallId ?? '?');
+      out.push(normalizeForLLM(textOnly as T));
       continue;
     }
-    flushCarrier();
     out.push(normalizeForLLM(m));
   }
   flushCarrier();

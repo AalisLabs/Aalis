@@ -22,6 +22,7 @@ interface SkillDir {
 interface SkillSource {
   id: string;
   dirs(): readonly SkillDir[];
+  readonly revision?: number;
   yields?: true;
   remove?(skillDir: string): Promise<void>;
   promote?(skillDir: string): Promise<void>;
@@ -30,6 +31,7 @@ interface SkillSource {
 
 - 技能目录下每个带 `SKILL.md` 的真实子目录（不是符号链接、不以 `.` 开头）是一个技能，只看直接子目录。
 - `dirs()`：此刻的技能目录。注册表在收到这份贡献时与每回合开始时各取一次，多出来的接上、少了的撤下；项目工作区随时登记、取消时，来源在这里现算即可，不用自己改贡献。
+- `revision` 可由来源在写入完成后递增。回合开始时，注册表重读版本变化的可见目录。
 - `place`：会话的场所键（子会话取根会话的场所），见 [api-session-manager](api-session-manager.md) 的 `placeOf`。
 - `yields`：与没声明它的来源里的技能同名时让位。
 - `remove`：给了的来源里的技能可以在设置页删，注册表交技能文件夹的真实路径；删不掉时抛错。没给的只读。
@@ -53,6 +55,8 @@ export default definePlugin({
   },
 });
 ```
+
+`parseSkillMd(text)` 解析技能文件，返回 `{ fm, body }`。没有有效的前置对象时 `fm` 为 `null`。`validSkillFields(fm)` 要求 `name` 与 `description` 都是含非空白字符的字符串。
 
 ## 服务接口
 
@@ -81,6 +85,8 @@ interface SkillsService {
 服务描述符 `skills`（服务名 `skills`）。
 
 ## 同名规则
+
+每个 alias 只指一项登记。原名与某项 alias 相同的技能跳过，alias 重复时按下面的次序只收第一项。
 
 1. 次序：先比场所（处处可见的在前），再比让位（没声明让位的在前），再比位次（贡献的全局键的码元序）；同一来源里按 `dirs()` 的次序与文件夹名的次序。
 2. 范围：处处可见的在全部处处可见的里算，限场所的在「处处可见的加同一场所的」里算。

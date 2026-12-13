@@ -19,10 +19,10 @@ import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
-// agent 两条错误路径的出口纪律：
+// agent 错误路径与工具进度：
 //   1. 普通异常（非 AbortError）同样要发 outbound:stream done——否则会话里流式输出的条目不结束、
 //      WebUI 的工具进度不复位；且 done 必须排在 [错误] 消息之前，与正常收尾同序；
-//   2. 工具参数不是合法 JSON 时跳过执行（旧行为空参真跑），把错误当 tool 结果回给模型，
+//   2. 工具参数不是合法 JSON 时跳过执行，把错误当 tool 结果回给模型，
 //      并带对 tool_call_id（否则下一轮 tool_calls 与 tool 消息不配对，provider 直接 400）；
 //   3. 并行工具批次里单个工具的链路异常（钩子 / 守卫抛错）只算该工具失败，不连坐整组：
 //      兄弟工具已发生的副作用照常落库，回合继续；
@@ -35,11 +35,27 @@ const AGENT_CONFIG = {
   systemPrompt: 'test',
   toolResultMaxRatio: 0.15,
   trimThresholdRatio: 1.0,
-  preferredModel: '',
 };
 
 /** 测试工具的权限声明：人人可调、不要确认 */
 const OPEN = { level: 0, confirm: false } as const;
+
+function observeCalls(app: App) {
+  const host = app.bind({ tools });
+  const ctxIds: string[] = [];
+  host.tools.use.register({
+    definition: {
+      type: 'function',
+      function: { name: 'probe', description: '探针', parameters: { type: 'object', properties: {} } },
+    },
+    handler: async (args, ctx) => {
+      ctxIds[args.n === undefined ? ctxIds.length : Number(args.n) - 1] = ctx.callId as string;
+      return { content: '{"ok":true}' };
+    },
+    policy: OPEN,
+  });
+  return ctxIds;
+}
 
 /**
  * 装一个插件并确认它真的激活了。激活闸会把缺 required 依赖的插件静静留在 pending 且不报错，
@@ -102,20 +118,9 @@ describe('agent 错误路径：流结束标记与坏工具参数', () => {
       toolCalls: [{ id: 'call-bad', type: 'function', function: { name: 'probe', arguments: '{"a": ' } }],
     };
     await bootAgentStack(app, createMockLLMPlugin({ responses: [badCall, { content: '已收到' }], recorder }), true);
-    const host = app.bind({ agent, memory, tools });
+    const host = app.bind({ agent, memory });
 
-    let executed = 0;
-    host.tools.use.register({
-      definition: {
-        type: 'function',
-        function: { name: 'probe', description: '探针', parameters: { type: 'object', properties: {} } },
-      },
-      handler: async () => {
-        executed++;
-        return { content: '{"ok":true}' };
-      },
-      policy: OPEN,
-    });
+    const calls = observeCalls(app);
 
     const sessionId = 'test:bad-tool-args';
     await host.agent.use.handleMessage({
@@ -128,7 +133,7 @@ describe('agent 错误路径：流结束标记与坏工具参数', () => {
     const history = await host.memory.use.getHistory(sessionId, 50);
     await app.stop();
 
-    expect(executed, '参数不合法时工具不应真的执行').toBe(0);
+    expect(calls.length, '参数不合法时工具不应真的执行').toBe(0);
 
     // 模型下一轮请求里：assistant 的 tool_calls 与 tool 结果必须配对，且结果讲清错在哪
     expect(recorder.length).toBeGreaterThanOrEqual(2);
@@ -205,19 +210,8 @@ describe('agent 错误路径：流结束标记与坏工具参数', () => {
       toolCalls: [{ id: 'call-shape', type: 'function', function: { name: 'probe', arguments: raw } }],
     };
     await bootAgentStack(app, createMockLLMPlugin({ responses: [call, { content: '已收到' }], recorder }), true);
-    const host = app.bind({ agent, tools, events });
-    let executed = 0;
-    host.tools.use.register({
-      definition: {
-        type: 'function',
-        function: { name: 'probe', description: '探针', parameters: { type: 'object', properties: {} } },
-      },
-      handler: async () => {
-        executed++;
-        return { content: '{"ok":true}' };
-      },
-      policy: OPEN,
-    });
+    const host = app.bind({ agent, events });
+    const calls = observeCalls(app);
     const announced: Array<[string, string | undefined]> = [];
     host.events.use.on('tool:execute', info => void announced.push([info.phase, info.result]));
 
@@ -230,7 +224,7 @@ describe('agent 错误路径：流结束标记与坏工具参数', () => {
     });
     await app.stop();
 
-    expect(executed).toBe(0);
+    expect(calls.length).toBe(0);
     const toolMsg = recorder[1]?.messages.find(m => m.role === 'tool');
     expect(toolMsg?.toolCallId).toBe('call-shape');
     expect(toolMsg?.content).toContain('不是合法 JSON 对象');
@@ -252,19 +246,8 @@ describe('agent 错误路径：流结束标记与坏工具参数', () => {
       ],
     };
     await bootAgentStack(app, createMockLLMPlugin({ responses: [calls, { content: '好' }] }), true);
-    const host = app.bind({ agent, tools, events });
-    const ctxIds: string[] = [];
-    host.tools.use.register({
-      definition: {
-        type: 'function',
-        function: { name: 'probe', description: '探针', parameters: { type: 'object', properties: {} } },
-      },
-      handler: async (args, ctx) => {
-        ctxIds[Number(args.n) - 1] = ctx.callId as string;
-        return { content: '{"ok":true}' };
-      },
-      policy: OPEN,
-    });
+    const host = app.bind({ agent, events });
+    const ctxIds = observeCalls(app);
     const progress: Array<[number, string, string]> = [];
     host.events.use.on('outbound:stream', (chunk: StreamChunkMessage) => {
       const p = chunk.toolCallProgress;
@@ -302,19 +285,8 @@ describe('agent 错误路径：流结束标记与坏工具参数', () => {
     // 两个调用并在一帧里时只报了后一个的进度
     const llmPlugin = createMockLLMPlugin({ responses: [calls, { content: '好' }], progress: index => index === 1 });
     await bootAgentStack(app, llmPlugin, true);
-    const host = app.bind({ agent, tools, events });
-    const ctxIds: string[] = [];
-    host.tools.use.register({
-      definition: {
-        type: 'function',
-        function: { name: 'probe', description: '探针', parameters: { type: 'object', properties: {} } },
-      },
-      handler: async (args, ctx) => {
-        ctxIds[Number(args.n) - 1] = ctx.callId as string;
-        return { content: '{"ok":true}' };
-      },
-      policy: OPEN,
-    });
+    const host = app.bind({ agent, events });
+    const ctxIds = observeCalls(app);
     const progressIds: string[] = [];
     host.events.use.on('outbound:stream', (chunk: StreamChunkMessage) => {
       if (chunk.toolCallProgress) progressIds.push(chunk.toolCallProgress.callId);
@@ -394,20 +366,9 @@ describe('agent 错误路径：流结束标记与坏工具参数', () => {
       toolCalls: [{ id: 'call-empty', type: 'function', function: { name: 'probe', arguments: '' } }],
     };
     await bootAgentStack(app, createMockLLMPlugin({ responses: [emptyCall, { content: '已收到' }] }), true);
-    const host = app.bind({ agent, tools });
+    const host = app.bind({ agent });
 
-    let executed = 0;
-    host.tools.use.register({
-      definition: {
-        type: 'function',
-        function: { name: 'probe', description: '探针', parameters: { type: 'object', properties: {} } },
-      },
-      handler: async () => {
-        executed++;
-        return { content: '{"ok":true}' };
-      },
-      policy: OPEN,
-    });
+    const calls = observeCalls(app);
 
     await host.agent.use.handleMessage({
       content: '调工具',
@@ -418,7 +379,7 @@ describe('agent 错误路径：流结束标记与坏工具参数', () => {
     });
     await app.stop();
 
-    expect(executed, '空串 arguments 是无参工具的合法产物，必须执行').toBe(1);
+    expect(calls.length, '空串 arguments 是无参工具的合法产物，必须执行').toBe(1);
   });
 
   it('工具调用上下文带回合中止信号：agent.abort 后工具看到 signal.aborted', async () => {
@@ -488,7 +449,17 @@ describe('agent 错误路径：回合结束带出错原因', () => {
     return { ends, sent, turns, send };
   }
 
-  it('模型调用抛错：结局 error，原因是发到会话的 [错误] 那句，它带这一轮的 turnId；正常回复的一轮不带原因', async () => {
+  it('模型自己以 AbortError 中止时按停止结算，不外发错误', async () => {
+    const app = new App({ logger: silentLogger() });
+    await bootAgentStack(app, createMockLLMPlugin({ throwOnce: new DOMException('请求已取消', 'AbortError') }), false);
+    const { ends, sent, send } = observe(app);
+    await send('test:aborted');
+    await app.stop();
+    expect(ends).toEqual([{ outcome: 'aborted' }]);
+    expect(sent).toEqual([]);
+  });
+
+  it('模型调用抛错：结局 error，外发时给原因加 [错误] 前缀并带这一轮的 turnId；正常回复的一轮不带原因', async () => {
     const app = new App({ logger: silentLogger() });
     await bootAgentStack(app, createMockLLMPlugin({ throwOnce: new Error('<模型炸了>') }), false);
     const { ends, sent, turns, send } = observe(app);
@@ -502,7 +473,7 @@ describe('agent 错误路径：回合结束带出错原因', () => {
     expect(ends).toEqual([{ outcome: 'error', error: '<模型炸了>' }, { outcome: 'replied' }]);
   });
 
-  it('解析不出模型：结局 error，原因是发到会话的 [系统] 那句，交出的是文字对象，它带这一轮的 turnId', async () => {
+  it('解析不出模型：结局 error，原因是文字对象，外发时加 [系统] 前缀并带这一轮的 turnId', async () => {
     const app = new App({ logger: silentLogger() });
     await registerHubs(app);
     // 模型服务在，模型却不带对话能力

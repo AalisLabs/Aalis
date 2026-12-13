@@ -242,7 +242,7 @@ export const adapterPlugin = (name: string, adapter: Partial<PlatformAdapter>) =
  * 会话管理两项范围（读范围、自动带进来的会话）的「同平台」：这个平台的群、私聊、频道都勾上（平台没有的类型勾了也碰不到什么）。
  * 用例要把别的平台的会话排在范围外时，按平台档交给会话设置或它的替身
  */
-export function samePlatform(platform: string): Record<string, unknown> {
+function samePlatform(platform: string): Record<string, unknown> {
   const scopes = ['group', 'private', 'channel'].map(type => `${platform}:${type}`);
   return { readScope: scopes, passiveScope: scopes };
 }

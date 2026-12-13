@@ -53,7 +53,7 @@ export const contextOf = (deployment: Deployment): GuardContext => ({
 });
 
 /** 一项配置的默认（这个系统上的内置类别全勾）换成的规则 */
-export const defaultRules = (list: GuardList, deployment: Deployment) =>
+const defaultRules = (list: GuardList, deployment: Deployment) =>
   guardRules(list, guardField(list, deployment.platform).default, contextOf(deployment));
 
 /** 两张清单：触及插件两项配置的默认 */

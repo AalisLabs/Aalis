@@ -177,16 +177,21 @@ async function bootGateway({ after }: { after?: After } = {}) {
 /** 让排着的微任务与 I/O 回调执行完毕 */
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
+function captureInfo() {
+  const lines: string[] = [];
+  const capture: Logger = {
+    debug() {},
+    info: message => void lines.push(message),
+    warn() {},
+    error() {},
+    child: () => capture,
+  };
+  return { capture, lines };
+}
+
 describe('对话登记会话名下在跑的回合（session:holdings）', () => {
   it('count 报给的会话里有一轮在跑的个数；stop 停下这些会话在跑的一轮、等它收尾，停止原因写「会话删除」', async () => {
-    const lines: string[] = [];
-    const capture: Logger = {
-      debug() {},
-      info: message => void lines.push(message),
-      warn() {},
-      error() {},
-      child: () => capture,
-    };
+    const { lines, capture } = captureInfo();
     const { model, host, doomed, say, outcomes } = await bootDirect({ logger: capture });
     const other = await host.sessionManager.use.createSession({ name: '别的' });
     const found = host.contributions.use
@@ -317,14 +322,7 @@ describe('删除会话时停掉它在跑的回合', () => {
   });
 
   it('删正在跑的会话：回合结束那一行日志的停止原因写「会话删除」，不写成清消息历史', async () => {
-    const lines: string[] = [];
-    const capture: Logger = {
-      debug() {},
-      info: message => void lines.push(message),
-      warn() {},
-      error() {},
-      child: () => capture,
-    };
+    const { lines, capture } = captureInfo();
     const { model, host, doomed, say } = await bootDirect({ logger: capture });
     const held = model.hold(1);
     const first = say('<甲>');

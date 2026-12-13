@@ -2,10 +2,6 @@
 
 消息契约：消息载体类型、事件签名增强，以及 WellKnownKinds、prepareLLMMessages、附件占位符等纯函数与常量（无服务）
 
-## 角色
-
-消息契约：消息载体类型、事件签名增强，以及 WellKnownKinds、prepareLLMMessages、附件占位符等纯函数与常量（无服务）
-
 ## 安装
 
 ```bash

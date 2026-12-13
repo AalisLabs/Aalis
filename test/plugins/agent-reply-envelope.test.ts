@@ -51,7 +51,6 @@ const AGENT_CONFIG = {
   systemPrompt: 'test',
   toolResultMaxRatio: 0.15,
   trimThresholdRatio: 1.0,
-  preferredModel: '',
 };
 
 const RAW_JSON = '{\n  "mood": "平静",\n  "message": "你好呀"\n}';

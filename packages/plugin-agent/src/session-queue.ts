@@ -121,14 +121,15 @@ export class SessionQueues {
     this.#holds.add(hold);
     return () => {
       this.#holds.delete(hold);
-      release();
+      // 先让 clearing 的调用方完成这次交接，紧接着发起的清理也能在入口复查前按住会话。
+      queueMicrotask(release);
     };
   }
 
-  /** 这个会话被按住时交出放开（几处同时按住的等到都放开）时落定的 Promise；没被按住时没有 */
+  /** 交出一次放开的 Promise，调用方恢复执行时同步复查是否仍被按住。 */
   held(sessionId: string): Promise<void> | undefined {
     const hold = [...this.#holds].find(({ sessions }) => !sessions || sessions.has(sessionId));
-    return hold?.released.then(() => this.held(sessionId));
+    return hold?.released;
   }
 
   /**
@@ -197,7 +198,7 @@ export class SessionQueues {
    * 取这一轮待插入、处理完、ready 认了的输入（按入队先后，取到第一条还没处理完或 ready 不认的为止：后面的也等它），它们随之进了
    * 这一轮；不收输入时为空
    */
-  take(turn: Turn, ready: (message: IncomingMessage) => boolean = () => true): IncomingMessage[] {
+  take(turn: Turn, ready: (message: IncomingMessage) => boolean): IncomingMessage[] {
     const channel = this.#channels.get(turn.sessionId);
     const running = channel?.running;
     if (!channel || running?.turn !== turn || !running.accepting) return [];
@@ -230,11 +231,19 @@ export class SessionQueues {
 
   /** 这一轮不再收输入：还没插进去的转为排队，排在队首 */
   close(turn: Turn): void {
+    this.#close(turn, false);
+  }
+
+  #close(turn: Turn, finish: boolean): Channel | undefined {
     const channel = this.#channels.get(turn.sessionId);
     const running = channel?.running;
-    if (!channel || running?.turn !== turn || !running.accepting) return;
-    running.accepting = false;
-    channel.queue.unshift(...channel.joining.splice(0));
+    if (!channel || running?.turn !== turn) return;
+    if (running.accepting) {
+      running.accepting = false;
+      channel.queue.unshift(...channel.joining.splice(0));
+    }
+    if (finish) running.ended = true;
+    return channel;
   }
 
   /**
@@ -286,6 +295,11 @@ export class SessionQueues {
     return this.#stoppable(sessionId)?.members.map(entry => entry.message);
   }
 
+  /** 终态开始提交，不再接受停止。通道仍等写入、外发与收尾结束才放行。 */
+  finish(turn: Turn): void {
+    this.#close(turn, true);
+  }
+
   /**
    * 这一轮收尾：不再收输入、不再停得下。返回这期间放掉的（按先后），各带 prepared：agent 轮到这一条时调它，它的逐条处理有了结局时
    * 交出处理后的那一条（被丢掉、出错或作废的交出 undefined，不归档）。agent 归档完调它的 settle；这之前它还算放掉的，不归档的停止
@@ -294,11 +308,8 @@ export class SessionQueues {
   drain(
     turn: Turn,
   ): Array<{ message: IncomingMessage; prepared: () => Promise<IncomingMessage | undefined>; settle: () => void }> {
-    const channel = this.#channels.get(turn.sessionId);
-    const running = channel?.running;
-    if (!channel || running?.turn !== turn) return [];
-    this.close(turn);
-    running.ended = true;
+    const channel = this.#close(turn, true);
+    if (!channel) return [];
     return channel.dropped.map(entry => ({
       message: entry.message,
       prepared: () => entry.prepared.then(() => (entry.kept ? entry.message : undefined)),

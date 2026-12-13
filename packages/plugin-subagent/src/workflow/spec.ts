@@ -12,12 +12,9 @@ export type TriggerSpec =
   | { type: 'event'; event: string; filter?: Record<string, unknown> }
   | { type: 'manual' };
 
-export type NodeType = 'tool' | 'send-message' | 'wait' | 'agent';
-
 interface BaseNodeSpec {
   /** 节点 id（在这个编排里唯一） */
   id: string;
-  type: NodeType;
   /** 上游节点的 id；不写即根节点 */
   deps?: string[];
   /** 结果存进 outputs 的键 */
@@ -32,7 +29,7 @@ export interface ToolNodeSpec extends BaseNodeSpec {
 }
 
 /** 给一个已有会话传一句话，不等它的回复；会话 id 与正文插值 */
-export interface SendMessageNodeSpec extends BaseNodeSpec {
+interface SendMessageNodeSpec extends BaseNodeSpec {
   type: 'send-message';
   sessionId: string;
   content: string;
@@ -54,7 +51,7 @@ export interface AgentNodeSpec extends BaseNodeSpec {
   /** 节点子代理的类型，不写为 general（不插值）；写了 sessionId 时不用 */
   subagent?: string;
   sessionId?: string;
-  /** 等回复的秒数，默认 120 */
+  /** 节点时限，含排队等名额、建会话与等待回复，默认 120 秒 */
   timeoutSeconds?: number;
 }
 
@@ -72,14 +69,10 @@ export interface WorkflowDef {
   enabled?: boolean;
 }
 
-export type RunStatus = 'pending' | 'running' | 'success' | 'failed' | 'cancelled';
-
-export type NodeStatus = 'pending' | 'running' | 'success' | 'failed' | 'skipped';
-
 export interface NodeRunInfo {
   id: string;
-  type: NodeType;
-  status: NodeStatus;
+  type: NodeSpec['type'];
+  status: 'pending' | 'running' | 'success' | 'failed' | 'skipped';
   startedAt?: number;
   finishedAt?: number;
   /** agent 节点送达的会话：节点子代理或写明的会话 */
@@ -93,7 +86,7 @@ export interface NodeRunInfo {
 export interface WorkflowRun {
   runId: string;
   workflowId: string;
-  status: RunStatus;
+  status: 'pending' | 'running' | 'success' | 'failed' | 'cancelled';
   /** 触发来源（cron、interval、event、manual 等） */
   triggerSource: string;
   startedAt: number;

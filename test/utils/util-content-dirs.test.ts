@@ -11,7 +11,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { watchDir } from '../../packages/util-content-dirs/src/files.js';
+import { snapshot, watchDir } from '../../packages/util-content-dirs/src/files.js';
 import {
   checkRelPath,
   moveWithin,
@@ -84,6 +84,16 @@ describe('removeWithin', () => {
     await removeWithin(root, join(root, 'a'));
     expect(existsSync(join(root, 'a'))).toBe(false);
   });
+});
+
+it('目录快照默认只跟踪入口文件，附属文件变化不触发工具重读', async () => {
+  const root = temp();
+  const dir = join(root, 'a');
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'tool.yaml'), '工具');
+  const before = await snapshot(root, 'tool.yaml');
+  writeFileSync(join(dir, '说明.txt'), '说明');
+  expect(await snapshot(root, 'tool.yaml')).toBe(before);
 });
 
 describe('moveWithin', () => {

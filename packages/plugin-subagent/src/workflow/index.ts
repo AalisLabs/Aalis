@@ -12,7 +12,7 @@ import { identityKey } from '@aalis/schema-message';
 import { validateIntervalSeconds } from '@aalis/util-cron';
 import { parse, stringify } from 'yaml';
 import type { Caps } from '../index.js';
-import type { Nodes } from '../subagents.js';
+import { CANCELLED, type Nodes } from '../subagents.js';
 import { t } from '../texts.js';
 import { GENERAL } from '../types.js';
 import { errorReason, type NodeRunner, runDag, validateGraph } from './engine.js';
@@ -129,7 +129,6 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
   await runStore.init();
   const loader = new WorkflowLoader(storage.content, logger);
   const scanned = await loader.loadAll((id, sha256) => runStore.definerOf(id, sha256));
-  const known = (id: string) => loader.get(id) !== undefined;
 
   /** 在飞 run 的取消开关，按 runId */
   const aborts = new Map<string, AbortController>();
@@ -151,8 +150,9 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
   // 定义已从磁盘删除的，once 记录、定义者与锚会话不留孤儿（手删 yaml 不经 workflow_remove）；注册前清。列目录失败那次启动看到的是
   // 空集，不能据此清掉——否则下次启动所有过期 once 全部重放
   if (scanned) {
-    runStore.prune(new Set(loader.list().map(d => d.id)));
-    await nodes.dropAnchors(known);
+    const known = new Set(loader.list().map(d => d.id));
+    runStore.prune(known);
+    await nodes.dropAnchors(id => known.has(id));
   }
   for (const def of loader.list()) triggers.register(def);
 
@@ -183,8 +183,18 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
    * 节点的执行：发件方一律是编排的锚会话，名单是运行身份，不在入站回合里。callerSession 是发起这次运行的会话（经 workflow_run 调用
    * 时有），它所在的一轮在等这次运行，指向它的 agent 节点立即失败
    */
-  function runnerOf(def: WorkflowDef, runId: string, people: TurnPeople, callerSession?: string): NodeRunner {
-    const from = async () => ({ sessionId: await nodes.anchor(def.id, def.name ?? def.id), people });
+  function runnerOf(
+    def: WorkflowDef,
+    runId: string,
+    people: TurnPeople,
+    signal: AbortSignal,
+    callerSession?: string,
+  ): NodeRunner {
+    const from = async () => {
+      const sessionId = await nodes.anchor(def.id, def.name ?? def.id);
+      if (signal.aborted) throw new TextError(t('cancelled'));
+      return { sessionId, people };
+    };
     /**
      * 送进已有会话之前：运行身份要够 session_send 的门槛（owner 改过的按改过的）。不问确认：节点是自主的一轮，出不了卡，编排的定义
      * 与这次启动已经过 owner 确认；运行不在任何会话里，别的会话按范围外算，门槛就是它的普通门槛
@@ -199,47 +209,61 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
       if (refused) throw new TextError(t('driveRefused', { session: sessionId, reason: refused }));
     };
     return {
-      async tool(node, args, signal) {
+      async tool(node, args) {
         if (!caps.tools.present) throw new TextError(t('noTools'));
         const { sessionId } = await from();
         // 节点产出是文本：工具交给主模型看的图（images）没有消费者，只取 content
         return (await caps.tools.use.execute(node.tool, args, { sessionId, people, signal })).content;
       },
-      async send(_node, sessionId, content) {
+      async send(sessionId, content) {
         mayDrive(sessionId);
         const delivery = nodes.send(await from(), sessionId, content, false);
         if (typeof delivery === 'string') throw new Error(delivery);
         return `sent to ${sessionId} (${content.length} chars)`;
       },
-      async agent(node, { instruction, sessionId, timeoutMs, signal, delivered }) {
+      async agent(node, { instruction, sessionId, timeoutMs, delivered }) {
         if (sessionId !== undefined) {
           if (sessionId === callerSession) throw new TextError(t('agentCallerSession', { session: sessionId }));
           mayDrive(sessionId);
         }
-        const caller = await from();
-        const delivery =
-          sessionId === undefined
-            ? await nodes.createSubagent(
-                caller,
-                { task: instruction, typeName: node.subagent ?? GENERAL, prefix: node.id, run: runId, waiting: true },
-                signal,
-              )
-            : nodes.send(caller, sessionId, instruction, true);
-        if (typeof delivery === 'string') throw signal.aborted ? new TextError(t('cancelled')) : new Error(delivery);
-        delivered(delivery.to);
-        const result = await nodes.settle(delivery, timeoutMs, signal);
-        const session = delivery.to;
-        if (!result) {
-          throw new TextError(
-            signal.aborted ? t('cancelled') : t('agentTimeout', { seconds: timeoutMs / 1000, session }),
-          );
+        const timeout = new AbortController();
+        const timer = setTimeout(() => timeout.abort(), timeoutMs);
+        const deadline = AbortSignal.any([signal, timeout.signal]);
+        try {
+          const caller = await from();
+          const delivery =
+            sessionId === undefined
+              ? await nodes.createSubagent(
+                  caller,
+                  { task: instruction, typeName: node.subagent ?? GENERAL, prefix: node.id, run: runId, waiting: true },
+                  deadline,
+                )
+              : deadline.aborted
+                ? CANCELLED
+                : nodes.send(caller, sessionId, instruction, true);
+          if (typeof delivery === 'string') {
+            if (signal.aborted) throw new TextError(t('cancelled'));
+            if (timeout.signal.aborted)
+              throw new TextError(t('queueTimeout', { id: node.id, seconds: timeoutMs / 1000 }));
+            throw new Error(delivery);
+          }
+          delivered(delivery.to);
+          const result = await nodes.settle(delivery, deadline);
+          const session = delivery.to;
+          if (!result) {
+            throw new TextError(
+              signal.aborted ? t('cancelled') : t('agentTimeout', { seconds: timeoutMs / 1000, session }),
+            );
+          }
+          if (result.outcome === 'none') throw new TextError(t('agentNoTurn', { session }));
+          // 做完了的只有回复了与没回复的两种：别的结局（出错、被停下、被打断）都是没做完
+          if (result.outcome !== 'replied' && result.outcome !== 'silent') {
+            throw new TextError(t('agentNotCompleted', { outcome: result.outcome, session }));
+          }
+          return result.reply ?? '';
+        } finally {
+          clearTimeout(timer);
         }
-        if (result.outcome === 'none') throw new TextError(t('agentNoTurn', { session }));
-        // 做完了的只有回复了与没回复的两种：别的结局（出错、被停下、被打断）都是没做完
-        if (result.outcome !== 'replied' && result.outcome !== 'silent') {
-          throw new TextError(t('agentNotCompleted', { outcome: result.outcome, session }));
-        }
-        return result.reply ?? '';
       },
     };
   }
@@ -279,12 +303,16 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
         def,
         runId,
         vars,
-        runner: runnerOf(def, runId, people, caller.sessionId),
+        runner: runnerOf(def, runId, people, abort.signal, caller.sessionId),
         logger,
         signal: abort.signal,
-        onNodeDone: (info: NodeRunInfo) => {
-          const idx = run.nodes.findIndex(n => n.id === info.id);
-          if (idx >= 0) run.nodes[idx] = info;
+        onProgress: (info: NodeRunInfo) => {
+          // 引擎在同一对象上记录送达和结束，只在开始或直接跳过时接入。
+          if (info.status === 'skipped' || (info.status === 'running' && info.sessionId === undefined)) {
+            const idx = run.nodes.findIndex(n => n.id === info.id);
+            run.nodes[idx] = info;
+          }
+          runStore.update(run);
         },
       }).finally(() => aborts.delete(runId));
       run.status = result.status;
@@ -301,6 +329,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
       runStore.update(run);
       logger.error(`run=${runId} 异常: ${toSource(run.error)}`);
     } finally {
+      nodes.finishRun(runId);
       page.invalidate();
     }
     return run;
@@ -339,6 +368,7 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
      * 不校验它（定义目录里载入的、触发器写错的要能停用），启用时再校验
      */
     async define(def, persist, definer) {
+      loader.assertUnique(def.id);
       const err =
         (loader.get(def.id) ? null : validateId(def.id)) ??
         validateGraph(def) ??
@@ -358,8 +388,9 @@ export async function registerWorkflows(caps: Caps, maxRuns: number, nodes: Node
       // 先删文件，删不掉就抛错、触发器与 once 记录原样保留：先清掉记录的话，重启后定义被重新载入，过期 once 会重放
       await loader.removeDef(id);
       triggers.unregister(id);
+      for (const run of runStore.list(undefined, id)) aborts.get(run.runId)?.abort();
       runStore.forget(id); // 定义没了，once 记录与定义者不留孤儿：同 id 重建算新工作流
-      await nodes.dropAnchors(known);
+      await nodes.dropAnchors(workflowId => workflowId !== id);
       page.invalidate();
       return true;
     },

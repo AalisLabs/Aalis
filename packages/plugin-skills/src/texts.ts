@@ -70,6 +70,7 @@ const SOURCE = {
     '这个会话没有能用的技能：技能要在这个会话启用，模型还要看得见 load_skill 工具（在「使用技能」工具分组里）',
   usableSkillsHeader: '这个会话能用的技能（{count, number} 个），点名要用哪个时她会加载：',
   usableSkillLine: '{name}：{description}',
+  activationOff: '技能正文注入已关闭，无法加载。',
   skillLoaded: '已加载技能 {name}，她之后的回复用得上。',
   unknownSkill: '认不出技能 {name}：这个会话能用的技能里没有它。用 {prefix}skills 看能用的技能。',
 } as const;

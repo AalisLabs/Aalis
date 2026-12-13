@@ -11,6 +11,31 @@
 
 import type {} from '@aalis/api-contributions'; // declaration merging 锚点（下方 ContributionPointMap 增强）
 import { defineService } from '@aalis/core';
+import { splitFrontmatter } from '@aalis/util-content-dirs';
+import { parse as parseYaml } from 'yaml';
+
+/** 读 SKILL.md 的 frontmatter（YAML 对象）与正文；没有或解析不出 frontmatter 的 fm 为 null */
+export function parseSkillMd(text: string): { fm: Record<string, unknown> | null; body: string } {
+  const split = splitFrontmatter(text);
+  if (!split) return { fm: null, body: text };
+  try {
+    const parsed = parseYaml(split.head) as unknown;
+    return {
+      fm: parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null,
+      body: split.body,
+    };
+  } catch {
+    return { fm: null, body: split.body };
+  }
+}
+
+export function validSkillFields(
+  fm: Record<string, unknown> | null,
+): fm is Record<string, unknown> & { name: string; description: string } {
+  return (
+    typeof fm?.name === 'string' && !!fm.name.trim() && typeof fm.description === 'string' && !!fm.description.trim()
+  );
+}
 
 /** 一个技能目录：下面每个带 SKILL.md 的真实子目录（不是符号链接）是一个技能 */
 export interface SkillDir {
@@ -25,6 +50,8 @@ export interface SkillSource {
   id: string;
   /** 此刻的技能目录；注册表在收到这份贡献时与每回合开始时各取一次，多出来的接上、少了的撤下 */
   dirs(): readonly SkillDir[];
+  /** 写入成功后递增，下一回合等待该来源的可见目录读到这次写入。 */
+  readonly revision?: number;
   /** 与没声明它的来源里的技能同名时让位 */
   yields?: true;
   /** 给了的来源里的技能可以删，交技能文件夹的真实路径；删不掉时抛错。没给的只读 */

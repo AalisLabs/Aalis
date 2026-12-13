@@ -42,7 +42,7 @@ export default definePlugin({
 | `maxSkills` | number | `200` | 每个技能目录的技能数量上限：每个技能目录最多读这么多个技能。 |
 | `loadedMaxRatio` | number | `0.1` | 已加载技能的总量上限（占模型窗口的比例）：每个会话已加载的技能正文合计（按 token 估）最多占这次所用模型窗口的多少，0.01 到 0.5，见「已加载技能的总量上限」 |
 | `enabledSkills` | multiselect | `['*']` | 启用的技能：`*` 即全部技能，空列表一个都不启用；写名字的管所有同名的，写 alias（名字加短 hash）的只管那一个。可选项是现有的每条登记，值是 alias。可按会话设（平台档、平台类型档、群与会话），只有 owner 能改 |
-| `discoveryEnabled` | boolean | `true` | 在提示词里列出技能：在系统提示里列出这个会话能用的技能，每个一行名称与描述，只在模型看得见 load_skill 时列；关闭时已加载技能的正文也不再注入。 |
+| `discoveryEnabled` | boolean | `true` | 在提示词里列出技能：在系统提示里列出这个会话能用的技能，每个一行名称与描述，只在模型看得见 load_skill 时列；关闭时不注入已加载技能的正文，加载工具说明注入已关闭，带名字的指令说明原因并停止，不转交附言。 |
 
 ## 读目录与跟随变动
 
@@ -64,8 +64,8 @@ export default definePlugin({
 |---|---|
 | `list_skills` | 列出这个会话启用的技能（露出的名字、描述、来源与附属文件数），可按关键词模糊匹配名字与描述，支持 offset 翻页 |
 | `load_skill` | 按露出的名字或 alias 激活技能（这个会话没启用的拒绝）；登记时声明 `direct`，工具多时也不被折进工具搜索：从下一次模型调用起，向该会话注入其 SKILL.md 正文（不含 frontmatter）与附属资源清单（需 `discoveryEnabled` 开启）；超过已加载技能的总量上限时卸下最久没用的、在返回里写明（`unloaded`），单个就超了的拒绝 |
-| `skill_list_files` | 列出技能文件夹里所有附属文件（不含 SKILL.md）的相对路径，当场读 |
-| `skill_read_file` | 读取技能下某附属文件的文本内容，真实路径落在技能文件夹外的拒；读的是这个会话已加载的技能时，算用过它 |
+| `skill_list_files` | 列出会话已启用技能的附属文件（不含 SKILL.md）的相对路径，当场读 |
+| `skill_read_file` | 只读取会话已启用技能的附属文件清单内的文本，拒绝正文和符号链接；读的是这个会话已加载的技能时，算用过它 |
 
 写技能的工具在 [plugin-custom-skills](plugin-custom-skills.md) 的「技能编写」组里。
 
@@ -75,7 +75,7 @@ export default definePlugin({
 2. Activation：模型调用 `load_skill(name)`
 3. Execution：`discoveryEnabled` 开启时，已激活技能的 SKILL.md 正文与附属资源清单（写技能文件夹的真实路径，`scripts/` 下的提示可用 `exec` 执行）经 `agent:prompt` 贡献注入该会话后续的模型调用，agent 按指令使用 scripts/references；关闭时不注入激活正文。只注入这个会话能用的技能（与清单同一判据）：加载之后在这个会话停用了它、或关了技能的工具分组、单独关了 `load_skill` 的不注入，再启用时照常
 
-各会话已激活的技能按 alias 记在这次激活里：本插件重启（改它的配置）后，会话要重新激活技能。
+各会话已激活的技能按 alias 记在这次激活里：本插件重启（改它的配置）后，会话要重新激活技能。每次组装提示词时，插件都会重新构建清单和正文。同一轮里卸下的技能从下一次组装起不再出现。没有会话使用的激活贡献随之撤回。
 
 ## `/skills` 指令
 

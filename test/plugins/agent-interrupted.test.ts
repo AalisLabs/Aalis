@@ -52,7 +52,7 @@ async function boot(
   await app.plugins.register(memoryInMemoryPlugin);
   await app.plugins.register(sessionManagerPlugin);
   await app.plugins.register(messageArchivePlugin, { debugLogs: false });
-  await app.plugins.register(agentPlugin, { systemPrompt: 'test', preferredModel: '' });
+  await app.plugins.register(agentPlugin, { systemPrompt: 'test' });
   expect(app.plugins.getPlugin(agentPlugin.name)?.state).toBe('active');
   const host = app.bind({ events, hooks, agent: agentService, memory });
   const ended: TurnAfter[] = [];

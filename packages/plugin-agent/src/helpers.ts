@@ -93,21 +93,19 @@ export function queuedNote(quiet: boolean): Message {
  */
 export function stoppedNote(who: string | undefined, turnId: string): Message {
   const stopped = who ? `你还没答完，就被 ${who} 叫停了` : '你还没答完就被停下了';
-  return {
-    role: 'system',
-    kind: WellKnownKinds.TurnStopped,
-    content: `[已停下] 上面这一轮${stopped}：没说完的话没有留下，已经执行的工具调用以上面的记录为准。要不要接着做，看之后的消息再定。`,
-    timestamp: Date.now(),
-    metadata: { [WellKnownMetadataKeys.TurnId]: turnId },
-  };
+  return stopMarker(`[已停下] 上面这一轮${stopped}`, turnId);
 }
 
 /** 被打断标记：同停下标记，写的是这一轮被打断了与原因（reason，原文）。末句同样不叫她接着做 */
 export function interruptedNote(reason: string, turnId: string): Message {
+  return stopMarker(`[被打断] 上面这一轮你还没答完就断了（${reason}）`, turnId);
+}
+
+function stopMarker(prefix: string, turnId: string): Message {
   return {
     role: 'system',
     kind: WellKnownKinds.TurnStopped,
-    content: `[被打断] 上面这一轮你还没答完就断了（${reason}）：没说完的话没有留下，已经执行的工具调用以上面的记录为准。要不要接着做，看之后的消息再定。`,
+    content: `${prefix}：没说完的话没有留下，已经执行的工具调用以上面的记录为准。要不要接着做，看之后的消息再定。`,
     timestamp: Date.now(),
     metadata: { [WellKnownMetadataKeys.TurnId]: turnId },
   };
@@ -226,9 +224,7 @@ export function describeLLMFailure(
       more: available.length > LIST_MAX ? t('llmMore', { count: available.length }) : '',
     });
   }
-  // ref 不全时 resolveLLM 传的是 undefined，resolveLLMModel 此时取 all[0]——只要有 entry
-  // 就必命中。所以走到这里意味着取数与解析看到的不是同一份快照（例如两次调用之间服务被
-  // 注销），**不是**「没有可用 entry」。文案要说这个，别谎称都不可用。
+  // 部分引用按给出的字段筛选，完全没有引用才取首项。解析与生成说明之间的可用列表也可能变化。
   return t('llmUnresolved', { count: available.length });
 }
 
@@ -255,9 +251,9 @@ const RAW_ARGUMENTS_MAX = 200;
 export function parseToolArguments(
   toolCall: ToolCall,
 ): { toolCall: ToolCall; args: Record<string, unknown> } | { toolCall: ToolCall; error: string } {
-  const raw = toolCall.function.arguments?.trim() ?? '';
+  const raw = toolCall.function.arguments;
   try {
-    const parsed: unknown = raw ? JSON.parse(raw) : {};
+    const parsed: unknown = raw === '' ? {} : JSON.parse(raw);
     // 工具按参数名取值：顶层是 null、数组或原始值的同坏 JSON 一样处理
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
       throw new TypeError(`顶层是 ${parsed === null ? 'null' : Array.isArray(parsed) ? '数组' : typeof parsed}`);

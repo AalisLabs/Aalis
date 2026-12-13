@@ -325,14 +325,16 @@ export interface PromptContributionView {
  * - `id`：局部幂等键（如 'context'、`activation:${skillName}`），登记时由贡献点绑定层
  *   冠以本激活 id 前缀成全局键 `${激活 id}/${id}`；全局键即物化块的 `metadata.injector`
  *   （token 统计 / 裁剪 / 幂等识别的归属标识）。
- * - `build`：每次 LLM 调用前被组装器调用（含工具循环各轮；已物化过的贡献
- *   按全局键跳过，不会重复 build）。返回 null = 本轮不交料；返回数组 =
+ * - `build`：每次组装提示词时由组装器调用（含工具循环各轮，已物化且未声明 rebuildEachCall 的贡献
+ *   按全局键跳过）。返回 null = 本轮不交料；返回数组 =
  *   多块，块间保序、共用同一全局键。**抛错只导致本贡献缺席，不影响他人、
  *   不中断流程**（与 hooks 的上溯中断相反，这是设计意图）。
  */
 export interface PromptContribution {
   id: string;
   anchor: PromptAnchor;
+  /** 每次组装先撤下该贡献的块，再按当前登记与会话状态构建。用于回合中会失效的内容。 */
+  rebuildEachCall?: true;
   build(view: PromptContributionView): string | readonly string[] | null | Promise<string | readonly string[] | null>;
 }
 

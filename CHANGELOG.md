@@ -486,6 +486,13 @@
 - @aalis/plugin-webui-client：按住回车补全指令不会发送，重连时重新确认指令前缀。输入法组字期间回车和 Esc 不操作选择器、设置、审批理由或抽屉。切换审批时清空拒绝理由。新会话首条消息使用刚编辑的设置，迟到的回执不会带走当前页面或关闭新开的对话框。切回会话时，发送完成只清除发出的草稿。
 - @aalis/plugin-webui-client：恢复默认时只提交重置，切换设置层后各层的回执独立生效，插件配置保存期间禁止编辑。管理连接重连时重取语言。切换日志筛选后丢弃不匹配的推送，翻历史最多保留两千条，关闭任务日志时取消排队的读取。
 - @aalis/plugin-webui-client：快速搜索只打开当前查询的会话，列表连续翻页遇到删除时补齐跨页的会话。重新订阅时按快照更新已读状态和撤回消息查找，已删除会话清除运行状态。手机没有适用标签时隐藏会话面板入口，工作台只停止已知编号的回合。文件回滚后刷新展开的差异，文本预览按实际字节限制在 512 KB 内，原始 JSON 的缩进保留数字原文。
+- @aalis/plugin-agent：同一批重号的工具调用分别归档，只有空串按无参处理。保护本轮输入和最后一组调用后，回复上限取窗口余量与模型上限的较小值，按估算放不下时提示原因并停止请求。终态开始提交后，停止操作返回 `false`。
+- @aalis/plugin-agent：连续清理全部结束后才接收等待中的输入，在途请求不能恢复清掉的记忆。大段历史按序读入，开轮前已经记下的插话只计一次。用户正文的时间标注与历史重发一致，知识块排在附件说明和焦点指引之前。回复的输入量与缓存命中量只取定稿调用。
+- @aalis/api-agent、@aalis/plugin-skills：提示贡献可用 `rebuildEachCall: true` 在每次组装时重建。技能清单与正文跟随激活、卸下和来源撤回，注销最后一个使用者的会话时释放登记。关闭正文注入时，加载工具与指令说明原因。文件工具只认会话已启用的技能和清单里的附属文件。
+- @aalis/api-skills、@aalis/plugin-skills、@aalis/plugin-custom-skills：名称与描述必须含非空白文字，登记时保留别名的唯一含义。写入前校验合并后的技能、附属文件内容与路径冲突，删除单个文件时拒绝目录。写入后的下一回合更新资源清单。
+- @aalis/plugin-subagent：等待只取最近一轮的结果，保留其他回合的通知。长等待按截止时刻分段计时。后代忙时保留祖先，销毁后代不退还预算，耗尽预算的送达不能开轮。工具拒绝类型不符的派发参数，编排锚会话不接收传话。
+- @aalis/plugin-subagent：编排节点必须有标识，模板支持中文和连字符。节点超时计入排队，运行历史记录节点开始和送达，结束后按上限裁剪。删除编排取消在途运行。重名定义不加载，扫描不完整时保留一次性触发记录，账本时间无效时暂停一次性触发，无法表示时间的单条运行不影响其余记录。
+- @aalis/schema-message（破坏性）：`MessageAttachment` 不声明 `sourceId`、`byteSize`、`durationSec`，不导出 `WellKnownNoticeType`。
 - @aalis/plugin-adapter-onebot、@aalis/api-message-archive（破坏性）、@aalis/plugin-message-archive：QQ 连上之后补存档补回的消息照实时收到的样子处理附件：图、语音、视频与文件落盘成会话附件，正文里写成带引用的占位、附件指向存储地址，地址已过期取不到的写占位、附件留原地址；原先补回的一律只写占位、不下载。存档的 `backfillIncoming` 改成带附件的写进之后在后台交给 media 识别，补记的各条不论在哪个会话一条识别落定了才开始下一条，落定之后那一条补上描述、发 `memory:messages-rewritten`；原先补记的不识别。一个房间只补最近 100 条，还有更早的没补上时在补进的最早一条之前记一条通知，她读历史时与 WebUI 上都看得到；原先更早的不补也不提。`backfillIncoming` 为此加第三个参数 `notice`，记法同 `archiveNotice`。
 - @aalis/plugin-trigger-laya：本插件被选中后，第一次需要模型判定消息时才启动托管的侧车。应用启动时，插件逐个登记，短暂选中本插件不再导致侧车启动后随即停掉。没有要判定的消息时，本插件不加载模型。代价是从首条需要判定的消息到达起，模型约需 11 秒才能就绪。本插件对这条和启动期间到达的后续消息都按后备判定，只回点名。等待首次判定时，诊断报 ok，不探 `/health`。
 - @aalis/schema-message、@aalis/plugin-agent、@aalis/plugin-memory-summary：模型历史与摘要文字稿共用用户消息的时间标注，补回的消息注明「离线时漏收」，让模型分清消息的先后、漏收与已读未回。摘要文字稿保留助手回复和工具调用前言的原文，包括完整的 JSON 信封。摘要模型先写各小节，最后一行写【保留原文】和编号。
@@ -1275,7 +1282,7 @@
 - @aalis/plugin-adapter-onebot、@aalis/plugin-cli、@aalis/plugin-webui-server：连接实现端、启动终端界面、开门（登记扫描到的前端、监听端口）改在 `plugins.watch` 通知到、读到没有 `activating` 的插件之后做，随即退订；停机开始之后不通知，也就不做。plugin-adapter-onebot 为此新增 required `plugins`，plugin-cli 把它由可选改成 required（core 恒提供，不影响能不能跑）。有插件的 `apply` 一直不返回时这几件事一直不做（管理页因此打不开），直到它被停用、卸载、重载或拿下；原先激活超过阈值（缺省 60 秒）的转入后台，之后照常做。
 - @aalis/plugin-cli：不是交互终端时，「stdin/stdout 非 TTY，CLI 界面未启动」在激活时记，原先在就绪回调里记。
 - @aalis/plugin-scheduler、@aalis/plugin-workflow：到点执行在 `plugins.watch` 读到没有 `activating` 的插件之后才开始，两者为此新增 required `plugins`。plugin-scheduler：此前到点的固定间隔与 cron 不执行，过期的一次性任务这时才执行、才记为执行过；下次执行时间在挂上定时器时才估，此前计划任务页不显示倒计时，固定间隔从挂上的那一刻起算；手动的立即执行不等。plugin-workflow：cron、interval、once 触发器同样等到这时才挂上。有插件的 `apply` 一直不返回时两者一直不开始；原先挂定时器与触发器不看别的插件。
-- @aalis/plugin-persona、@aalis/plugin-skills：跟随 storage 扫完人设卡、技能目录的第一遍才登记服务、贡献与钩子，技能插件的工具也是（storage 换人时等最新的那一遍），原先先登记、在就绪回调里扫；技能插件的 `apply` 改为异步。两者不再声明 `lifecycle`。
+- @aalis/plugin-persona：跟随 storage 扫完人设卡的第一遍才登记服务、贡献与钩子，storage 换人时等最新的那一遍。不声明 `lifecycle`。
 - @aalis/plugin-tool-onebot、@aalis/plugin-trigger-policy、@aalis/plugin-trigger-laya：原先放在就绪回调里的事改在激活时做：tool-onebot 激活时就按平台在不在登记工具（不再声明 `lifecycle`），平台比它晚发布时先记一条 info「未检测到 OneBot 平台，暂不注册 OneBot 工具（平台上线后自动补注册）」、平台上线后补登记，原先在就绪时判、适配器起得来时不记这一条；trigger-policy 的平台级空闲计时从激活起算；trigger-laya 从激活起跟随触发插件的选择，启动托管侧车不再要求「应用已就绪」。
 - @aalis/plugin-authority：等级表 users.json 第一次载入之后才发布权限服务；原先先发布，storage 还没有提供者时改等级的回执带「未写入 users.json（等级表尚未载入），载入后写入」，这句去掉。storage 换成另一家时前一次读取还没读完的，只有最后发起的那次读取算数；原先先发起的那次后读完时，会按换之前那一家的文件重建等级表。网络策略在激活开头注入。
 
@@ -1400,7 +1407,7 @@
 
 - @aalis/plugin-agent（破坏性）：`message-archive` 改为必需，原先缺席时记一条 warn、新消息不写入记忆，这条 warn 去掉。
 - @aalis/plugin-adapter-onebot（破坏性）、@aalis/plugin-checkpoint（破坏性）：`memory` 改为必需。
-- @aalis/plugin-authority（破坏性）、@aalis/plugin-persona（破坏性）、@aalis/plugin-skills（破坏性）：`storage` 改为必需。plugin-authority 没在运行时（storage 没有提供者，或唯一的一家正在重载）指令与工具按没有守卫处理：需要更高等级或确认的一律拒绝；它从没激活过时宿主配置的 `network` 也没注入，只拦内网地址。原先没有 storage 照常激活，等级表为空，守卫与网络策略照常生效。
+- @aalis/plugin-authority（破坏性）、@aalis/plugin-persona（破坏性）：`storage` 改为必需。plugin-authority 没在运行时（storage 没有提供者，或唯一的一家正在重载）指令与工具按没有守卫处理：需要更高等级或确认的一律拒绝；它从没激活过时宿主配置的 `network` 也没注入，只拦内网地址。原先没有 storage 照常激活，等级表为空，守卫与网络策略照常生效。
 - @aalis/plugin-trigger-laya（破坏性）：`message-archive` 改为必需。
 
 ### 应用名由宿主应用指定
@@ -1546,7 +1553,7 @@
 
 ### 技能不再按触发词自动加载
 
-- @aalis/plugin-skills（破坏性）：删掉技能的触发词。用户消息里出现 SKILL.md frontmatter 的 `triggers` 里的词不再自动加载技能，技能只由模型调 `load_skill` 或插件调 `loadSkillForSession` 加载；frontmatter 里留着的 `triggers` 当作普通的额外键，改技能时照原样保留。删配置项 `triggersEnabled`；`skill_create`、`skill_update` 去掉参数 `triggers`，`SkillsService` 的 `createSkill`、`updateSkill` 去掉 `triggers`，`SkillDefinition` 去掉 `triggers`；`list_skills` 的结果去掉 `hasTriggers`；技能页的表格与详情去掉「自动触发」。
+- @aalis/plugin-skills（破坏性）：技能由模型调用 `load_skill` 或用户使用 `/skills 名字` 加载。`triggers` 是普通的额外键，不触发自动加载。注册表没有 `triggersEnabled` 配置，`list_skills` 不返回 `hasTriggers`，技能页不显示自动触发。@aalis/plugin-custom-skills 的 `skill_create`、`skill_update` 没有单独的 `triggers` 参数。
 
 ### 只去掉 `provides` 声明的包
 
@@ -1635,8 +1642,8 @@ WebUI 时间线里提问与通知下面的那一行（「开了这一轮 · 被�
 - @aalis/plugin-media（破坏性）：session-manager 改成必需。原先它不在时看图工具 `analyze_image` 同样认不出别的会话，目录名与本会话相同的别的会话的图直接放行。
 - @aalis/plugin-skills（破坏性）：session-settings 改成必需。原先它不在时只取插件配置里的值，会话里收窄掉的技能照样能用。
 - @aalis/plugin-todo-list（破坏性）：memory 改成必需。原先没有 memory 时清单只存在本次激活的内存里，照样回成功，重载之后就没了；这份内存存储去掉。
-- @aalis/plugin-agent（破坏性）：session-manager 改成必需。原先两者都不排关闭的先后，停机时被打断的那一轮记不下结局，记成「没开口」，子任务重启后报「已完成」；现在 agent 先关完、停下的那一轮记成被停下，子任务报「已停止」。会话管理一重载，所有会话里在跑的回合都被停下。
-- @aalis/plugin-agent（破坏性）：llm 改成必需。原先两者不排关闭的先后，停机或重启时模型插件可能先关，等模型输出的那一轮被掐断、记成出错，会话里多一句「[错误] …插件已停用或重载，这次请求中途停下」；现在 agent 先关完，那一轮记成被停下。一个模型都没有（模型插件都没启用或都激活失败）时 agent 停在等待，经网关发来的消息只得到网关的一句 Agent 服务不可用，不再回「未找到任何具备 chat 能力的模型」并点名激活失败的模型插件；不再声明 plugins 与 plugin-source。有模型但都不带对话能力时照旧回「未找到任何具备 chat 能力的模型」，说明改成「启用着的模型提供者都没有能对话的模型」。
+- @aalis/plugin-agent（破坏性）：必需 session-manager。agent 在会话管理之前关闭，停机或重载打断的回合记为 `interrupted`，子任务报告被打断。会话管理重载时所有会话里在跑的回合都被打断。
+- @aalis/plugin-agent（破坏性）：必需 llm。agent 在模型服务之前关闭，关闭时仍在等待模型的回合记为 `interrupted`。没有模型时 agent 等待服务，网关回复 Agent 服务不可用。有模型但都不能对话时，agent 说明未找到具备对话能力的模型。不依赖 plugins 与 plugin-source。
 - @aalis/plugin-tools（破坏性）：session-settings 改成必需。原先它不在时各会话取插件配置里的工具分组，比某个会话设的宽，破坏性工具就够得着了。会话设置（或它依赖的会话管理）一重载，工具与必需工具的插件（定时任务、MCP 客户端与服务端、办公等）都跟着停下再起。
 - @aalis/plugin-memory-vector（破坏性）：session-settings 改成必需。原先它不在时按全局的范围检索与召回，某个会话设的只看本会话被绕过。
 - @aalis/plugin-subtask：网关不在时 `create_subtask` 回错误、不建子会话（原先照常建，派发的消息没人收，子任务一直报进行中），`send_to_subtask` 照旧回错误。gateway 与 message-archive 仍是可选：在飞的回合与没落定的追问只记在这一次激活里，网关或存档单独重载时子任务跟着重启的话这些就丢了，会按旧一轮的回复提前完成；存档不在时只是子会话历史里补不上报告给父会话的那一组（合成的调用与结果），子任务照样完成。
@@ -2000,7 +2007,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-reach（破坏性）：`ReachRequest` 加 `{ effect: 'read'; env: true }`（读本进程的环境变量），`judgeReach` 判它与读拒读清单里的同样问（`deny-read`）。自己实现触及服务的照此实现。
 - @aalis/plugin-reach：照上一条实现；读环境变量不算在围栏内，审批卡上写「读环境变量」。
 - @aalis/plugin-tool-system：`env_get` 声明 `touches: ['local:read']`，读之前交判定：全权档放行，其余档要问，关闭档拒。
-- @aalis/plugin-skills（破坏性）：写入与删除的五个工具声明 `touches: ['local:write']`，写之前按技能目录的真实路径交判定（删除整个技能按整个换掉判；技能目录在内容目录里，是落点：全权档放行，其余档要问，关闭档拒）；`skill_delete` 与 `skill_remove_file` 不再另要确认。`SkillDefinition` 加 `path`（技能目录的真实路径），设置页的「位置」、注入的附属资源清单与目录删不掉时的报错写它，不再写存储地址；资源清单里 `scripts/` 的提示改成可用 `exec` 执行。新建时目录已存在的报错改成「技能目录 <目录名> 已存在」。可选依赖加触及服务。
+- @aalis/plugin-custom-skills（破坏性）：编写工具声明 `touches: ['local:write']`，写入前按技能目录的真实路径交判定，删除整个技能按整个目录判。`skill_delete` 与 `skill_remove_file` 不另要确认。@aalis/plugin-skills 的设置页与附属资源清单用 `SkillInfo.dir` 显示真实路径，清单提示可用 `exec` 执行脚本。
 - @aalis/plugin-workflow：`workflow_define`、`workflow_remove` 声明 `touches: ['local:write']`，写、删之前按编排定义的 id 交判定（编排定义不在围栏里：全权档与工作区档放行，只读档与隔离档按范围外写判，关闭档拒），照旧只有 owner、要确认。可选依赖加触及服务。
 - @aalis/plugin-mcp-client：`mcp_set_server_enabled` 声明 `touches: ['local:write']`，改之前按写主配置文件交判定（宿主控制面：全权档放行，其余档要问，关闭档拒），没有变化的不交。可选依赖加触及服务。
 
@@ -2958,7 +2965,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/api-session-manager（破坏性）：新增贡献点 `session:holdings`（`SessionHoldings { id, label, count(sessionIds), stop(sessionIds) }`，经 @aalis/api-contributions 的扩展点，为此新增依赖它）：会话名下在跑或排好要跑的一类事（在跑的一轮、后台任务、定时任务等）由手里有它的插件登记，删会话的确认按 `count` 列出，删除按 `stop` 停下。`deleteSession` 的约定改成摘下、删各级子会话之后调各份的 `stop`，全部落定才发 `session:deleted`、清数据；一份抛错只记成出错，删完之后交给调用方；有要删的会话而贡献点服务不在时抛错，什么都不动，`removeWorkspace` 同。`session:deleted` 发出时登记了的各方已停下这个会话名下的事，监听方在这里忘掉按会话记的状态。`generationOf` 改为这个会话开始删除的次数，所有会话都记，跟会话表存在同一个后端里，会话管理重新激活、宿主重启之后照样；按会话 id 记着往后要做的事的一方记下时连同它一起记，之后不相等即删过。`isRetired` 的说明去掉「记着往后要做的事的一方据它认出」。
 - @aalis/plugin-session-manager（破坏性）：删会话按上面的约定叫停会话名下的事。没有贡献点服务时，有要删的会话的删会话与取消登记工作区抛错「没有贡献点服务，停不了会话名下在跑的事，这时不删会话」，什么都不动；删除开始之后它才停用的，记成出错「没有贡献点服务，会话名下在跑的事没能停下」，删除照常做完。各会话删过的次数存进记忆后端元数据的新命名空间 `sessions-deletions`（键是会话 id，内容 `{ times }`，`times` 是正整数，不是的不载入、记一条 warn），跟会话表一起读、换后端、落盘；原先只记在内存里，会话管理重新激活之后从 0 起。
-- @aalis/plugin-agent：登记「在跑的回合」：删会话时经它停下这个会话在跑的一轮、放掉排着的（不归档）并等它收尾；`session:deleted` 时只丢掉这个会话的 token 日志节流状态。
+- @aalis/plugin-agent：登记「在跑的回合」：删会话时经它停下这个会话在跑的一轮、放掉排着的（不归档）并等它收尾；`session:deleted` 时丢掉这个会话的 token 日志节流状态和最近一次模型请求。
 - @aalis/plugin-tools：新增可选依赖 `contributions`（与依赖 @aalis/api-contributions），登记「后台任务」：删会话时中止这个会话占着的可转后台调用（前台与后台，等审批的也算），后台的落成 `stopped`、不通知，等它们全部落定才往下，不设宽限；原先在 `session:deleted` 里中止、不等落定就删掉登记。`session:deleted` 时只删登记。`background_stop` 的 3 秒宽限不变。
 - @aalis/plugin-scheduler：新增可选依赖 `contributions`（与依赖 @aalis/api-contributions），登记「定时任务」：删会话时经它删掉指着这个会话的动态任务、给配置文件里指着它的任务发提示；不再听 `session:deleted`。动态任务新建与修改时另记目标会话此刻删过的次数，写进持久化文件的 `targetGeneration`（没有这一项的按 0）；激活、到点与立即执行时与会话管理此刻记的不相等即删掉。删除那一刻本插件不在、目标是按固定 id 建档又按同一 id 建回来的会话的，原先认不出、照常执行，现在删掉；建回来之后新建的照常。配置文件里的任务照旧按删过、不会再回来认。
 - @aalis/plugin-subagent：`subagent_delete` 的说明写明会一起停下子代理在跑的一轮与后台任务、撤掉指着它的定时任务。

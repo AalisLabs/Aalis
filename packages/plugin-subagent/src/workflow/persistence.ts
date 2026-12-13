@@ -17,13 +17,15 @@ const FILE = 'workflow-runs.json';
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const filled = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
+const timestamp = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(new Date(v).getTime());
 /** 运行历史里的一条读得懂：列出、按开始时刻排序与收口要用到的字段都在 */
 const isRun = (v: unknown): v is WorkflowRun =>
   isObject(v) &&
   filled(v.runId) &&
   typeof v.workflowId === 'string' &&
   typeof v.status === 'string' &&
-  Number.isFinite(v.startedAt) &&
+  timestamp(v.startedAt) &&
+  (v.finishedAt === undefined || timestamp(v.finishedAt)) &&
   Array.isArray(v.nodes) &&
   v.nodes.every(isObject);
 
@@ -33,12 +35,12 @@ export class RunStore {
   private logger: Logger;
   private runs: WorkflowRun[] = [];
   /** once 触发记录：workflowId → 首次触发时刻（ms）。与运行历史同文件，重启后读回即不再触发 */
-  private onceFired: Record<string, number> = {};
+  private onceFired: Record<string, number> = Object.create(null);
   /**
    * 定义者记录：workflowId → 定义的那一轮的人与写进定义文件的那份文本的哈希。不放进定义文件：内容目录能被文件工具写，写在
    * 文件里的定义者伪造得出来。与运行历史同文件，读不出时没有定义者
    */
-  private definers: Record<string, { people: TurnPeople; sha256: string }> = {};
+  private definers: Record<string, { people: TurnPeople; sha256: string }> = Object.create(null);
   /**
    * 整份写入，名单写成「平台:账号」。init 读失败且不是「文件不存在」（读错误、解析失败、结构不对）时拒写，否则第一次运行
    * 就用空的 once 记录覆盖文件，下次启动过期 once 全部重放
@@ -85,7 +87,7 @@ export class RunStore {
       if (!isObject(onceFired)) throw new Error('onceFired 不是对象');
       if (!isObject(definers)) throw new Error('definers 不是对象');
       if (data.runs) {
-        // 各条彼此独立：读不懂的（null、缺字段、开始时刻不是数）略过、记一条告警，别的照常，once 记录也照常可信
+        // 各条彼此独立：读不懂的（null、缺字段、起止时刻无效）略过、记一条告警，别的照常，once 记录也照常可信
         this.runs = data.runs.filter(isRun);
         const skipped = data.runs.length - this.runs.length;
         if (skipped > 0) this.logger.warn(`运行历史里有 ${skipped} 条读不懂，已略过`);
@@ -104,7 +106,8 @@ export class RunStore {
         }
       }
       for (const [id, at] of Object.entries(onceFired)) {
-        if (typeof at === 'number') this.onceFired[id] = at;
+        if (!timestamp(at)) throw new Error('onceFired 中的触发时刻无效');
+        this.onceFired[id] = at;
       }
       // 名单有一项拆不开的整条不认：丢掉那一项会把定义者变成别人
       for (const [id, entry] of Object.entries(definers)) {
@@ -122,7 +125,7 @@ export class RunStore {
     }
   }
 
-  /** once 记录是否可信：init 读失败时记录为空，据它安排 once 会重放已触发过的一次性工作流 */
+  /** once 记录是否可信：读失败时可能只读到部分记录，据它安排 once 会重放已触发过的一次性工作流 */
   onceLedgerReadable(): boolean {
     return !this.writes.refused;
   }
@@ -135,16 +138,20 @@ export class RunStore {
   /** 加入一条新 run（push）；超过 maxRuns 则裁剪最旧的已结束的：在跑的留着，收尾时照常更新，工作流页上也还取消得了 */
   add(run: WorkflowRun): void {
     this.runs.push(run);
+    this.persist();
+  }
+
+  private persist(): void {
     let excess = this.runs.length - this.maxRuns;
     if (excess > 0) this.runs = this.runs.filter(r => r.status === 'running' || excess-- <= 0);
     this.writes.request();
   }
 
-  /** 替换已存在的 run（按 runId），运行结束时整体更新状态：在跑的不会被裁，收尾时总找得到 */
+  /** 替换已存在的 run（按 runId），节点进度与运行结束时都更新状态：在跑的不会被裁，收尾时总找得到 */
   update(run: WorkflowRun): void {
     const i = this.runs.findIndex(r => r.runId === run.runId);
     if (i >= 0) this.runs[i] = run;
-    this.writes.request();
+    this.persist();
   }
 
   /** once 触发器的首次触发时刻；undefined = 从未触发过 */
@@ -197,10 +204,6 @@ export class RunStore {
       }
     }
     if (changed) this.writes.request();
-  }
-
-  get(runId: string): WorkflowRun | undefined {
-    return this.runs.find(r => r.runId === runId);
   }
 
   list(limit?: number, workflowId?: string): WorkflowRun[] {

@@ -9,7 +9,14 @@ import type {} from '@aalis/api-memory'; // declaration merging 激活点（memo
 import { reach } from '@aalis/api-reach';
 import { isUnfiled, sessionManager } from '@aalis/api-session-manager';
 import { layerLabel, type SessionSettingsLayer, sessionSettings } from '@aalis/api-session-settings';
-import { type SkillInfo, type SkillSource, type SkillsService, skills } from '@aalis/api-skills';
+import {
+  parseSkillMd,
+  type SkillInfo,
+  type SkillSource,
+  type SkillsService,
+  skills,
+  validSkillFields,
+} from '@aalis/api-skills';
 import { tools } from '@aalis/api-tools';
 import { type SessionPageContext, type StatusValue, type TableRow, webuiServer } from '@aalis/api-webui';
 import {
@@ -25,16 +32,7 @@ import {
 } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textLines, textOf } from '@aalis/schema-i18n';
-import {
-  type DirFollower,
-  followDir,
-  isNotFound,
-  listFiles,
-  listFolders,
-  readWithin,
-  splitFrontmatter,
-} from '@aalis/util-content-dirs';
-import { parse as parseYaml } from 'yaml';
+import { type DirFollower, followDir, isNotFound, listFiles, listFolders, readWithin } from '@aalis/util-content-dirs';
 import { t } from './texts.js';
 
 // ════════════════════════════════════════════════════════════
@@ -74,7 +72,7 @@ interface Skill {
 
 /** 一个来源的一个技能目录：上一版读成的技能与跟着它的读 */
 interface DirState {
-  readonly dir: string;
+  revision?: number;
   readonly place?: string;
   /** 上一次读成的技能；读目录失败时不换 */
   skills: Skill[];
@@ -137,20 +135,6 @@ const configSchema = defineConfig({
   },
 });
 type SkillsConfig = ConfigOf<typeof configSchema>;
-
-// ──────────── frontmatter 解析 ────────────
-
-/** 解析 SKILL.md 的 frontmatter（YAML 对象）与正文；没有或解析不出 frontmatter 的 fm 为 null */
-function parseSkillMd(text: string): { fm: Record<string, unknown> | null; body: string } {
-  const split = splitFrontmatter(text);
-  if (!split) return { fm: null, body: text };
-  try {
-    const parsed = parseYaml(split.head) as unknown;
-    return { fm: parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null, body: split.body };
-  } catch {
-    return { fm: null, body: text };
-  }
-}
 
 /** 报错写进日志与交给模型的原文 */
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -224,13 +208,13 @@ async function run(caps: Caps): Promise<void> {
       return undefined;
     }
     const { fm, body } = parseSkillMd(raw);
-    if (!fm || typeof fm.name !== 'string' || typeof fm.description !== 'string') {
+    if (!validSkillFields(fm)) {
       logger.warn(`SKILL.md frontmatter 缺少 name/description，跳过 ${dir}`);
       return undefined;
     }
     const files = await listFiles(dir);
     return {
-      name: fm.name,
+      name: fm.name.trim(),
       description: fm.description,
       body,
       ...(typeof fm.license === 'string' && { license: fm.license }),
@@ -256,12 +240,12 @@ async function run(caps: Caps): Promise<void> {
   function attachDir(dir: string, place: string | undefined): DirState {
     const unshare = caps.reach.use.shareReadRoot(dir);
     const state: DirState = {
-      dir,
       ...(place !== undefined && { place }),
       skills: [],
       unshare,
       follower: followDir(dir, {
         file: 'SKILL.md',
+        includeFiles: true,
         read: () => readDir(dir),
         apply: skills => {
           state.skills = skills;
@@ -359,28 +343,33 @@ async function run(caps: Caps): Promise<void> {
       (a, b) =>
         Number(a.info.place !== undefined) - Number(b.info.place !== undefined) || Number(a.yields) - Number(b.yields),
     );
-    const global = new Map<string, Row>();
-    const scoped = new Map<string, Map<string, Row>>();
-    rowsCache = listed.map(({ info, skill }) => {
-      const scope = info.place === undefined ? global : (scoped.get(info.place) ?? new Map<string, Row>());
-      if (info.place !== undefined) scoped.set(info.place, scope);
-      const winner = global.get(info.name) ?? scope.get(info.name);
-      const row: Row = { skill, info: { ...info, exposed: winner ? info.alias : info.name } };
-      if (!winner) scope.set(info.name, row);
-      return row;
-    });
+    // alias 保留给对应登记，原名与它重合的技能不能占用同一写法。
+    const aliases = new Set(listed.map(row => row.info.alias));
+    const global = new Set<string>();
+    const scoped = new Map<string, Set<string>>();
     const byAlias = new Map<string, Row>();
-    for (const row of rowsCache) {
-      const twin = byAlias.get(row.info.alias);
-      if (
-        twin &&
-        (twin.info.place === undefined || row.info.place === undefined || twin.info.place === row.info.place)
-      ) {
-        logger.warn(
-          `技能 ${twin.info.dir} 与 ${row.info.dir} 的 alias 都是 ${row.info.alias}：按 alias 找时取露出它的那一个`,
-        );
-      } else byAlias.set(row.info.alias, row);
+    rowsCache = [];
+    for (const { info, skill } of listed) {
+      const twin = byAlias.get(info.alias);
+      if (aliases.has(info.name) || twin) {
+        logger.warn(`技能 ${info.dir} 与 ${twin?.info.dir ?? info.name} 的 alias 冲突，跳过`);
+        continue;
+      }
+      const local = info.place === undefined ? undefined : scoped.get(info.place);
+      const winner = global.has(info.name) || local?.has(info.name);
+      if (!winner) {
+        if (info.place === undefined) global.add(info.name);
+        else if (local) local.add(info.name);
+        else scoped.set(info.place, new Set([info.name]));
+      }
+      const row: Row = { skill, info: { ...info, exposed: winner ? info.alias : info.name } };
+      rowsCache.push(row);
+      byAlias.set(info.alias, row);
     }
+    for (const loaded of sessionLoaded.values()) {
+      for (const alias of loaded) if (!byAlias.has(alias)) loaded.delete(alias);
+    }
+    releaseUnused();
     rowsAt = version;
     return rowsCache;
   }
@@ -488,9 +477,9 @@ async function run(caps: Caps): Promise<void> {
             id: 'skill',
             data({ rowKey }) {
               const { info, skill } = rowOf(rowKey);
-              /** 有内容才列：列表按读者语言连起，空的与没有的不列 */
-              const listed = (label: TextRef, items: readonly string[] | undefined) =>
-                items?.length ? [{ label, value: t('list', { items }) }] : [];
+              /** 有内容才列：列表按读者语言连起，空的不列 */
+              const listed = (label: TextRef, items: readonly string[]) =>
+                items.length ? [{ label, value: t('list', { items }) }] : [];
               return [
                 { label: t('name'), value: info.name },
                 { label: t('alias'), value: info.alias, kind: 'code' as const },
@@ -591,8 +580,9 @@ async function run(caps: Caps): Promise<void> {
         canReset: written && scope === 'global',
       },
       ...listedAt(scope, ctx.sessionId).map(({ info }) => {
-        const byName = !all && !enabled.includes(info.alias) && enabled.includes(info.name);
-        const on = all || byName || enabled.includes(info.alias);
+        const byAlias = !all && enabled.includes(info.alias);
+        const byName = !all && !byAlias && enabled.includes(info.name);
+        const on = all || byName || byAlias;
         return {
           key: `${scope}:${info.alias}`,
           name: info.exposed,
@@ -751,6 +741,7 @@ async function run(caps: Caps): Promise<void> {
     const kept = new Set(fitting(loaded, contextWindow));
     const unloaded = loaded.filter(each => !kept.has(each));
     for (const each of unloaded) sessionLoaded.get(sessionId)?.delete(each.info.alias);
+    if (unloaded.length) releaseUnused();
     return unloaded;
   }
 
@@ -778,31 +769,27 @@ async function run(caps: Caps): Promise<void> {
   const DISCOVERY_SOURCE = 'skills-discovery';
   const ACTIVATION_SOURCE_PREFIX = 'skills-activation:';
 
-  // ── 激活正文：每个被激活过的技能一份贡献（knowledge 槽），局部 id 按 alias 取 ──
-  // spec 在技能首次激活时注册（同一 alias 幂等）；build 按 view.sessionId 判断该会话是否加载。回合中途 load_skill 新激活的技能，
-  // 其贡献键尚未物化，组装器在下一轮 LLM 调用前增量落位
-  const activationContributed = new Set<string>();
-  /** 归一后的局部 id → 首个占用它的 alias（检测 '/'→'_' 替换造成的同形碰撞） */
-  const activationIdOwner = new Map<string, string>();
-  function contributeActivation(alias: string): void {
-    // 技能的 prompt 注入（含激活正文）整体随 discoveryEnabled 开关
-    if (!config.discoveryEnabled || activationContributed.has(alias)) return;
-    // 内核全局键禁含 '/'，病态技能名（如 'a/b'）需归一。归一后可能与另一个真实存在的名字（'a_b'）撞成同一贡献键——注册表是
-    // 替换语义，撞了就有一方的正文永远注入不进去。保住先占者并点名告警，别让它静默消失。
-    const localId = ACTIVATION_SOURCE_PREFIX + alias.replaceAll('/', '_');
-    const owner = activationIdOwner.get(localId);
-    if (owner !== undefined && owner !== alias) {
-      logger.warn(
-        `技能 "${alias}" 与 "${owner}" 归一后共用同一贡献键 "${localId}"（'/' 被替换为 '_'）；` +
-          `保留先注册的 "${owner}"，"${alias}" 的正文将无法注入——请重命名其中一个（避免名字里用 '/'）。`,
-      );
-      return;
+  // 一项登记供所有加载它的会话共用，最后一个使用者卸下时撤回。
+  const activations = new Map<string, () => void>();
+  function releaseUnused() {
+    const used = new Set<string>();
+    for (const loaded of sessionLoaded.values()) {
+      for (const alias of loaded) used.add(alias);
     }
-    activationIdOwner.set(localId, alias);
-    activationContributed.add(alias);
-    contributions.use.contribute('agent:prompt', {
+    for (const [alias, release] of activations) {
+      if (used.has(alias)) continue;
+      release();
+      activations.delete(alias);
+    }
+  }
+  function contributeActivation(alias: string): void {
+    if (!config.discoveryEnabled || activations.has(alias)) return;
+    // 局部键不能带斜杠，先转义百分号以保持一一对应。
+    const localId = ACTIVATION_SOURCE_PREFIX + alias.replaceAll('%', '%25').replaceAll('/', '%2F');
+    const release = contributions.use.contribute('agent:prompt', {
       id: localId,
       anchor: 'knowledge',
+      rebuildEachCall: true,
       build(view) {
         // 只放这个会话能用的，按这次调用的窗口只放最近用过、放得下的几个
         if (!view.sessionId) return null;
@@ -812,6 +799,7 @@ async function run(caps: Caps): Promise<void> {
         return row ? activationText(row.skill) : null;
       },
     });
+    activations.set(alias, release);
   }
 
   // 收到之后就有的来源：等它们的目录第一遍读完才登记贡献、钩子、服务与工具，对外时技能表已读好。之后才出现的来源在下一次读时
@@ -839,6 +827,7 @@ async function run(caps: Caps): Promise<void> {
   if (config.discoveryEnabled) {
     contributions.use.contribute('agent:prompt', {
       id: DISCOVERY_SOURCE,
+      rebuildEachCall: true,
       anchor: 'knowledge',
       build(view) {
         const usable = view.sessionId ? usableSkills(view.sessionId, view.platform) : [];
@@ -871,6 +860,7 @@ async function run(caps: Caps): Promise<void> {
       }
       const row = find(String(name), session.sessionId);
       if (!row || !usable.includes(row)) return t('unknownSkill', { name: String(name), prefix: commands.use.prefix });
+      if (!config.discoveryEnabled) return t('activationOff');
       activate(row, session.sessionId, session.platform);
       return message === undefined ? t('skillLoaded', { name: row.info.exposed }) : { continueWith: String(message) };
     });
@@ -891,7 +881,11 @@ async function run(caps: Caps): Promise<void> {
       refreshDirs(source);
       for (const state of source.dirs.values()) {
         if (state.place !== undefined && state.place !== place) continue;
-        waits.push(state.follower.settle());
+        const revision = source.spec.revision;
+        if (state.revision !== revision) {
+          state.revision = revision;
+          waits.push(state.follower.reread());
+        } else waits.push(state.follower.settle());
       }
     }
     await Promise.all(waits);
@@ -903,6 +897,7 @@ async function run(caps: Caps): Promise<void> {
     if (!data.types || data.types.includes('context')) {
       if (data.scope === 'all') sessionLoaded.clear();
       else if (data.sessionId) sessionLoaded.delete(data.sessionId);
+      releaseUnused();
     }
     await next();
   });
@@ -925,7 +920,7 @@ async function run(caps: Caps): Promise<void> {
       function: {
         name: 'load_skill',
         description:
-          '加载指定 skill 的完整 SKILL.md 内容到当前会话上下文。加载后下一次模型调用会自动看到该 skill 的详细指令与附属资源清单（scripts/references/assets）。技能可先用 list_skills 检索；当某个技能的 description 匹配当前任务时调用本工具。已加载的技能合计有上限，超了卸下最久没用的，返回里写明卸了哪个。',
+          '加载指定 skill 的完整 SKILL.md 内容到当前会话上下文。开启技能注入时，加载后下一次模型调用会自动看到该 skill 的详细指令与附属资源清单（scripts/references/assets）。技能可先用 list_skills 检索；当某个技能的 description 匹配当前任务时调用本工具。已加载的技能合计有上限，超了卸下最久没用的，返回里写明卸了哪个。',
         parameters: {
           type: 'object',
           properties: {
@@ -959,7 +954,9 @@ async function run(caps: Caps): Promise<void> {
       return JSON.stringify({
         ok: true,
         message:
-          `skill "${name}" 已激活；详细指令将在下一次模型调用时注入上下文。` +
+          (config.discoveryEnabled
+            ? `skill "${name}" 已激活，详细指令将在下一次模型调用时注入上下文。`
+            : '技能正文注入已关闭。') +
           (unloadedNames.length > 0
             ? `已加载的技能合计超过上限，卸下了最久没用的：${unloadedNames.join('、')}；要用时再调用 load_skill。`
             : ''),
@@ -1019,6 +1016,11 @@ async function run(caps: Caps): Promise<void> {
     },
   });
 
+  function fileSkill(name: unknown, sessionId: string, platform?: string) {
+    const row = typeof name === 'string' ? find(name, sessionId) : undefined;
+    return row && allowed(sessionId, platform).includes(row) ? row : undefined;
+  }
+
   // 3. skill_list_files
   tools.use.register({
     policy: { level: 0, confirm: false },
@@ -1038,7 +1040,7 @@ async function run(caps: Caps): Promise<void> {
       },
     },
     handler: async (args, callCtx) => {
-      const row = find(String(args.skill ?? ''), callCtx.sessionId);
+      const row = fileSkill(args.skill, callCtx.sessionId, callCtx.platform);
       const files = row ? (await listFiles(row.info.dir)).filter(file => file !== 'SKILL.md') : [];
       return JSON.stringify({ skill: args.skill, count: files.length, files });
     },
@@ -1064,11 +1066,18 @@ async function run(caps: Caps): Promise<void> {
       },
     },
     handler: async (args, callCtx) => {
-      const row = find(String(args.skill ?? ''), callCtx.sessionId);
+      const row = fileSkill(args.skill, callCtx.sessionId, callCtx.platform);
       if (!row) return JSON.stringify({ error: 'skill 不存在或文件不存在' });
       let content: string;
       try {
-        content = await readWithin(row.info.dir, String(args.relPath ?? ''));
+        const rel = args.relPath;
+        if (
+          typeof rel !== 'string' ||
+          rel.toUpperCase() === 'SKILL.MD' ||
+          !(await listFiles(row.info.dir)).includes(rel)
+        )
+          return JSON.stringify({ error: '不是附属文件' });
+        content = await readWithin(row.info.dir, rel);
       } catch (err) {
         return JSON.stringify({ error: isNotFound(err) ? 'skill 不存在或文件不存在' : errorText(err) });
       }

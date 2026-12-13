@@ -17,12 +17,12 @@ import { fixedRef } from './service-ref.js';
 // 文件单元格的句柄一律签成 `signed:<地址>`。
 // ════════════════════════════════════════════════════════════
 
-export interface PageHostOptions {
+interface PageHostOptions {
   /** 会话面板要核的会话；缺省没有会话 */
   sessions?: (sessionId: string) => SessionInfo | undefined;
 }
 
-export interface InvalidateCall {
+interface InvalidateCall {
   instance: string;
   pageKey: string;
   componentId?: string;

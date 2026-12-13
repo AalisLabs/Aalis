@@ -20,6 +20,7 @@ const SOURCE = {
   trimThresholdRatioDescription:
     '裁剪预算占上下文窗口的比例，再扣去最大输出与安全余量。默认 1.0 用满窗口，调低可提前裁剪。压缩时机在会话设置的「自动压缩线」与「历史条数上限」里调。',
   systemNotice: '[系统] {why}',
+  contextFull: '本轮输入与工具调用裁剪后仍超出模型窗口（{limit} token），无法继续请求。',
   turnError: '[错误] {error}',
   turnInterrupted: '[被打断] {error}',
   agentStopped: '处理消息的插件停下了',

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { tools } from '../../packages/api-tools/src/index.js';
-import type { App, Logger } from '../../packages/core/src/index.js';
+import type { App } from '../../packages/core/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
@@ -22,6 +22,7 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { freePort, waitListening, webuiCookie } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 工作流运行的错误原因可以是文字对象：节点失败的那一句在子代理插件的字典里，接住的报错作参数、落盘前截到 200 字。
@@ -32,8 +33,6 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 const TOKEN = 'zz-workflow-i18n-token-placeholder-0';
 const INSTANCE = encodeURIComponent('@aalis/plugin-subagent');
-const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
-
 const t = defineTexts({
   ns: '@zz/workflow-i18n',
   language: 'zh-CN',
@@ -130,7 +129,7 @@ describe('工作流运行的错误原因', () => {
           throw new Error('x'.repeat(300));
         },
       } as never,
-      logger: silent,
+      logger: silentLogger(),
       runId: 'zz-run',
       vars: {},
       signal: new AbortController().signal,
@@ -146,7 +145,7 @@ describe('工作流运行的错误原因', () => {
     ]);
     setLanguage(['zh-CN']);
     expect(await runs()).toEqual([{ runId: 'zz-text', status: { text: '失败', state: 'error' }, error: '额度用完了' }]);
-    // 运行历史要 1 级：没装权限插件，经放行一切的执行守卫调
+    // 运行历史要 2 级：没装权限插件，经放行一切的执行守卫调
     const toolSvc = app.bind({ tools }).tools.use;
     toolSvc.setExecutionGuard(async () => ({ ok: true }));
     const forModel = await toolSvc.execute(

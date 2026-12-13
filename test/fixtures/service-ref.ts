@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { ASRService } from '../../packages/api-asr/src/index.js';
-import type { BoundDoctor, DoctorService } from '../../packages/api-doctor/src/index.js';
+
 import type { Events } from '../../packages/api-events/src/index.js';
 import type { ChatModelRequest, LLMModel, ModelRef } from '../../packages/api-llm/src/index.js';
 import {
@@ -50,7 +50,7 @@ export function ref<P>(
  * 会话附件服务的替身：只有 write，地址是 `attachments:/<会话目录>/<种类>.<内容哈希>.<扩展名>`（扩展名按文件头认，认不出是
  * bin），内容写进媒体运行时的存储（用例经 setMediaRuntime 换的那一份），写失败原样抛出
  */
-export function mediaRuntimeAttachments(): SessionAttachmentsService {
+function mediaRuntimeAttachments(): SessionAttachmentsService {
   return {
     async write(sessionId, file) {
       const hash = createHash('sha256').update(file.bytes).digest('hex').slice(0, 16);
@@ -119,12 +119,6 @@ export function visionMediaCaps(
 /** 只有一家（或缺席）的选择层 */
 export function fixedRef<P>(current: P | undefined): ServiceSelection<P> {
   return ref(current === undefined ? [] : [{ instance: current, contextId: 'fixed' }]);
-}
-
-/** doctor 选择层替身：没有 doctor，登记的检查项只收下（要验检查项得经真实 App 装上 plugin-doctor） */
-export function absentDoctor(): ServiceSelection<BoundDoctor> {
-  const bound = Object.assign(Object.create(absent<DoctorService>()) as BoundDoctor, { registerCheck: () => () => {} });
-  return { ...ref<BoundDoctor>(), use: bound };
 }
 
 /** 一张最小的 PNG（签名与 IHDR 块头）：按文件头认得出是 PNG */

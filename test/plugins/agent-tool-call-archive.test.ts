@@ -50,7 +50,7 @@ describe('工具调用写进存档的时机', () => {
     await use(app, sessionSettingsPlugin);
     await use(app, toolsPlugin, {});
     await use(app, messageArchivePlugin, { debugLogs: false });
-    await use(app, agentPlugin, { systemPrompt: 'test', preferredModel: '' });
+    await use(app, agentPlugin, { systemPrompt: 'test' });
     const host = app.bind({ agent, memory, messageArchive, tools });
     const sessionId = 'test:tool-call-archive';
     const shape = (m: Message) =>

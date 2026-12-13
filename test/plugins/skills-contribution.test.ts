@@ -28,8 +28,8 @@ import { silentLogger } from '../helpers/silent-logger.js';
 // plugin-skills 的 agent:prompt 贡献（discovery / activation 两类块）：
 //   - discovery（knowledge 槽）：技能清单，这个会话能用的技能每个一行「名称：描述」；只在会话看得见 load_skill（工具服务在、
 //     会话启用的工具分组里有它）时注入
-//   - activation（knowledge 槽）：每个被激活过的技能一份，按 view.sessionId
-//     判断本会话是否已 load_skill —— 未 load 的会话不应看到正文
+//   - activation（knowledge 槽）：加载同一技能的会话共用一份正文贡献，最后一个会话卸下时撤回。
+//     插件按 view.sessionId 只为已加载该技能的会话注入正文
 // 驱动面全部走公开面：技能由来源插件 zz-pack 交一个临时目录，真的工具注册表 + skills 服务 + 组装器直驱，加载经 load_skill。
 // /skills 指令列出的与清单同一份：这个会话能用的技能的名称与描述，不加载。
 // 已加载技能的总量上限：按会话、按这次调用的模型窗口的比例（loadedMaxRatio）限激活块合计的 token，load_skill 超了卸掉最久没用的
@@ -285,12 +285,13 @@ describe('plugin-skills: agent:prompt 贡献', () => {
     expect(String(messages.find(activationOf('beta'))?.content ?? '')).toContain('BETA-BODY');
   });
 
-  it("技能名同形碰撞（'a/b' 归一撞 'a_b'）：守卫保先占者，后者不注入且不抛错", async () => {
+  it('名字带斜杠、百分号或下划线的技能各自注入正文', async () => {
     const { skills, assembly, load } = await setup(
       {},
       {
         skills: [
           { folder: 'slash-skill', name: 'a/b', description: '名字带斜杠', body: 'SLASH-BODY' },
+          { folder: 'percent', name: 'a%2Fb', description: '名字带百分号', body: 'PERCENT-BODY' },
           { folder: 'underscore-skill', name: 'a_b', description: '名字带下划线', body: 'UNDERSCORE-BODY' },
         ],
       },
@@ -300,24 +301,22 @@ describe('plugin-skills: agent:prompt 贡献', () => {
         .list()
         .map(s => s.name)
         .sort(),
-    ).toEqual(['a/b', 'a_b']);
+    ).toEqual(['a%2Fb', 'a/b', 'a_b']);
 
-    // 依次激活：'a/b' 的 alias 归一后与 'a_b' 的 alias 撞同一贡献键，守卫不抛错
     expect((await load('a/b', 's-1')).ok).toBe(true);
+    expect((await load('a%2Fb', 's-1')).ok).toBe(true);
     expect((await load('a_b', 's-1')).ok).toBe(true);
 
     const messages = baseMessages();
     await assemblePromptContributions(assembly, { messages, sessionId: 's-1' }, []);
-    // 先占者（'a/b'）的正文注入；后者（'a_b'）的激活块不出现——撞键只物化一份
-    const blocks = messages.filter(activationOf('a_b'));
-    expect(blocks).toHaveLength(1);
-    expect(String(blocks[0]?.content ?? '')).toContain('SLASH-BODY');
-    expect(messages.map(m => String(m.content)).join('\n')).not.toContain('UNDERSCORE-BODY');
+    expect(messages.find(activationOf('a%2Fb'))?.content).toContain('SLASH-BODY');
+    expect(messages.find(activationOf('a%252Fb'))?.content).toContain('PERCENT-BODY');
+    expect(messages.find(activationOf('a_b'))?.content).toContain('UNDERSCORE-BODY');
   });
 
   it('discoveryEnabled=false：discovery 与激活块都不注入', async () => {
     const { assembly, load } = await setup({ discoveryEnabled: false }, { skills: [ALPHA] });
-    expect((await load('alpha', 's-1')).ok).toBe(true);
+    expect(await load('alpha', 's-1')).toMatchObject({ ok: true, message: expect.stringContaining('已关闭') });
 
     const messages = baseMessages();
     await assemblePromptContributions(assembly, { messages, sessionId: 's-1' }, []);
@@ -373,9 +372,11 @@ describe('plugin-skills: agent:prompt 贡献', () => {
   it('交技能的来源停用后：discovery 不再列出，已激活会话的正文也消失', async () => {
     const { app, assembly, load } = await setup({}, { skills: [ALPHA] });
     await load('alpha', 's-1');
+    const messages = baseMessages();
+    await assemblePromptContributions(assembly, { messages, sessionId: 's-1' }, []);
+    expect(messages.some(activationOf('alpha'))).toBe(true);
     await app.plugins.unload('zz-pack');
 
-    const messages = baseMessages();
     await assemblePromptContributions(assembly, { messages, sessionId: 's-1' }, []);
     expect(messages.some(isDiscovery)).toBe(false);
     expect(messages.some(activationOf('alpha'))).toBe(false);
@@ -415,9 +416,18 @@ describe('plugin-skills: 已加载技能的总量上限', () => {
     const s = await capSetup();
     expect((await s.load('a')).unloaded).toBeUndefined();
     expect((await s.load('b')).unloaded).toBeUndefined();
+    const data = { messages: baseMessages(), sessionId: 's-1', contextWindow: 10000 };
+    await assemblePromptContributions(s.assembly, data, []);
+    expect(data.messages.some(activationOf('a'))).toBe(true);
     const out = await s.load('c');
+    await assemblePromptContributions(s.assembly, data, []);
+    expect(data.messages.some(activationOf('a'))).toBe(false);
+    expect(data.messages.filter(activationOf('c'))).toHaveLength(1);
     expect(out.ok).toBe(true);
     expect(out.unloaded).toEqual(['a']);
+    expect(
+      s.assembly.contributions.use.collect('agent:prompt').filter(e => e.spec.id.startsWith('skills-activation:')),
+    ).toHaveLength(2);
     expect(out.message).toContain('a');
     expect(await s.loaded('s-1')).toEqual(['b', 'c']);
     expect(await s.shown('s-1', 10_000)).toEqual(['b', 'c']);
@@ -583,4 +593,22 @@ describe('plugin-skills: /skills 指令', () => {
     const absent = await withCommands({ noTools: true });
     expect(await absent.run('/skills')).toBe(none);
   });
+});
+
+it('最后一个会话清空时撤回正文贡献，来源撤下后也不留登记', async () => {
+  const s = await setup({}, { skills: [ALPHA] });
+  const entries = () =>
+    s.assembly.contributions.use.collect('agent:prompt').filter(e => e.spec.id.startsWith('skills-activation:'));
+  await s.load('alpha', 's-1');
+  const activation = entries()[0].spec;
+  expect((await s.load('alpha', 's-2')).ok).toBe(true);
+  expect(entries()[0].spec).toBe(activation);
+  await s.hooks.use.run('memory:clear', { scope: 'session', sessionId: 's-1', results: [] }, async () => {});
+  expect(entries()).toHaveLength(1);
+  await s.hooks.use.run('memory:clear', { scope: 'all', results: [] }, async () => {});
+  expect(entries()).toHaveLength(0);
+  await s.load('alpha', 's-2');
+  await s.app.plugins.unload('zz-pack');
+  expect(s.skills.list()).toEqual([]);
+  expect(entries()).toHaveLength(0);
 });

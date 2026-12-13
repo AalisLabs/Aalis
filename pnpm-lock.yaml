@@ -763,6 +763,12 @@ importers:
       '@aalis/api-contributions':
         specifier: workspace:>=0.2.1 <1.0.0
         version: link:../api-contributions
+      '@aalis/util-content-dirs':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../util-content-dirs
+      yaml:
+        specifier: ^2.7.0
+        version: 2.8.3
     devDependencies:
       '@aalis/core':
         specifier: workspace:*
@@ -3553,9 +3559,6 @@ importers:
       '@aalis/util-content-dirs':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-content-dirs
-      yaml:
-        specifier: ^2.7.0
-        version: 2.8.3
     devDependencies:
       '@aalis/api-agent':
         specifier: workspace:*
@@ -3660,6 +3663,9 @@ importers:
       '@aalis/schema-message':
         specifier: workspace:>=0.12.2 <1.0.0
         version: link:../schema-message
+      '@aalis/util-content-dirs':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../util-content-dirs
       '@aalis/util-cron':
         specifier: workspace:>=0.2.1 <1.0.0
         version: link:../util-cron

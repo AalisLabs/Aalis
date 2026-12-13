@@ -3,7 +3,7 @@ import type { App } from '../../packages/core/src/index.js';
 import { type SubagentHubOptions, startSubagentHub } from '../fixtures/subagent.js';
 
 // ════════════════════════════════════════════════════════════
-// 预算：一个 1 层子代理连同它下面各级是一个单位，单位里各会话的 token（会话管理按 llm:usage 累计的输入加输出）合计达到 maxTokens
+// 预算：一个 1 层子代理连同它下面各级是一个单位，单位里各会话的 token（子代理插件按 llm:usage 累计的输入加输出）合计达到 maxTokens
 // 时，停下单位里在跑的回合与排着的输入，在 1 层子代理的记录上标用完；之后发进这个单位的传话、在它下面派子代理回错误，结果通知
 // 写用完预算。别的单位不受影响；0 为不限。
 // ════════════════════════════════════════════════════════════
@@ -82,4 +82,27 @@ describe('token 预算', () => {
       '用完了 token 预算',
     );
   });
+});
+
+it('销毁子代理时释放预算耗尽集合里的会话 id', async () => {
+  const { hub, create, usage } = await setup({ config: { maxTokens: 1 } });
+  const id = await create();
+  await hub.deliveryTurn();
+  // 只观察记账期间收下该 id 的集合，排除删除时会话管理自己登记的退役记录。
+  const sets: Set<unknown>[] = [];
+  const add = Set.prototype.add;
+  const observe = vi.spyOn(Set.prototype, 'add').mockImplementation(function (this: Set<unknown>, value) {
+    if (value === id) sets.push(this);
+    return add.call(this, value);
+  });
+  try {
+    await usage(id, 1, 0);
+    await hub.tick();
+  } finally {
+    observe.mockRestore();
+  }
+  expect(hub.sm.getSession(id)?.metadata?.subagent).toMatchObject({ exhausted: true });
+  expect(sets.some(set => set.has(id))).toBe(true);
+  await hub.sm.deleteSession(id);
+  expect(sets.some(set => set.has(id))).toBe(false);
 });

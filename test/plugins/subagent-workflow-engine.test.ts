@@ -1,21 +1,12 @@
-import { describe, expect, it, vi } from 'vitest';
-import type { Logger } from '../../packages/core/src/index.js';
+import { describe, expect, it } from 'vitest';
 import { type NodeRunner, runDag, validateGraph } from '../../packages/plugin-subagent/src/workflow/engine.js';
 import type { WorkflowDef } from '../../packages/plugin-subagent/src/workflow/spec.js';
 import { resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
+import { silentLogger } from '../helpers/silent-logger.js';
 
 // ════════════════════════════════════════════════════════════
 // 编排的引擎：定义校验、插值与按 deps 分层调度。碰会话的节点交给调用方给的 NodeRunner，这里用替身记下它收到的参数
 // ════════════════════════════════════════════════════════════
-
-const noopLogger = (): Logger =>
-  ({
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-    child: () => noopLogger(),
-  }) as unknown as Logger;
 
 /** 执行节点的替身：tool 节点按 toolFn 回，agent 节点按 agentFn 回；收到的参数记在 calls 里 */
 function stubRunner(
@@ -28,7 +19,7 @@ function stubRunner(
       calls.push({ type: 'tool', name: node.tool, args });
       return await toolFn(node.tool, args);
     },
-    async send(_node, sessionId, content) {
+    async send(sessionId, content) {
       calls.push({ type: 'send-message', sessionId, content });
       return 'sent';
     },
@@ -42,7 +33,7 @@ function stubRunner(
 }
 
 const run = (def: WorkflowDef, runner: NodeRunner, vars: Record<string, unknown> = {}) =>
-  runDag({ def, runId: 'r', vars, runner, logger: noopLogger(), signal: new AbortController().signal });
+  runDag({ def, runId: 'r', vars, runner, logger: silentLogger(), signal: new AbortController().signal });
 
 describe('workflow validateGraph', () => {
   it('接受合法 DAG', () => {
@@ -105,6 +96,7 @@ describe('workflow validateGraph', () => {
       trigger: { type: 'manual' },
       nodes: [node as WorkflowDef['nodes'][number]],
     });
+    expect(validateGraph(wrap(null))).not.toBeNull();
     expect(toSource(validateGraph(wrap({ id: 'a', type: 'agent' })))).toMatch(/instruction/);
     expect(toSource(validateGraph(wrap({ id: 'a', type: 'tool' })))).toMatch(/tool/);
     const missingContent = validateGraph(wrap({ id: 'a', type: 'send-message', sessionId: 's' }));
@@ -147,7 +139,30 @@ describe('workflow runDag', () => {
       { type: 'tool', name: 't1', args: {} },
       { type: 'tool', name: 't2', args: { msg: 'hello' } },
     ]);
-    expect(res.outputs.a_out).toBe('hello');
+    expect(res.nodes[0].output).toBe('hello');
+  });
+
+  it('同层首个节点开始时取消，进度回调报告其余节点已跳过', async () => {
+    const { runner } = stubRunner();
+    const controller = new AbortController();
+    const progress: string[] = [];
+    await runDag({
+      def: {
+        id: 'w',
+        trigger: { type: 'manual' },
+        nodes: ['a', 'b'].map(id => ({ id, type: 'tool', tool: 'sample' })),
+      },
+      runId: 'r',
+      vars: {},
+      runner,
+      logger: silentLogger(),
+      signal: controller.signal,
+      onProgress: ({ id, status }) => {
+        progress.push(`${id}:${status}`);
+        controller.abort();
+      },
+    });
+    expect(progress).toContain('b:skipped');
   });
 
   it('节点失败后下游被 skipped', async () => {
@@ -223,8 +238,8 @@ describe('workflow agent 节点', () => {
     };
     const res = await run(def, runner);
     expect(res.status).toBe('success');
-    expect(res.outputs.aOut).toBe('子任务结果X');
-    expect(res.outputs.bOut).toBe('聚合完成');
+    expect(res.nodes[0].output).toBe('子任务结果X');
+    expect(res.nodes[1].output).toBe('聚合完成');
     expect(calls[1].instruction).toBe('基于上游：子任务结果X');
     expect(res.nodes.map(n => n.sessionId)).toEqual(['<节点子代理>', '<节点子代理>']);
   });

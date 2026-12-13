@@ -4,8 +4,8 @@
 // 用户技能分两级：全局是本插件的内容目录 self:/custom-skills/（数据目录的 self/custom-skills），项目是各项目工作区里的
 // .aalis/skills。两级都经 skills:source 交给技能注册表：声明让位（与插件带的技能同名时插件的露出原名），给删除与提升（设置页用）。
 // 「技能编写」组的六个工具写这两级：会话在项目工作区里时新建落这个项目，别的落全局；改、删、提升只认这两级里的技能。写之前
-// 经 localCall 按要写的每个文件交判定（删除与提升按整个文件夹），过了经本机文件视图写。写完不等注册表：它的监听或下一回合
-// 的比对接上。激活时建全局目录，项目里的 .aalis/ 只在写技能时随之建出。
+// 经 localCall 按要写的每个文件交判定（删除与提升按整个文件夹），过了经本机文件视图写。写完标记来源变动，下一回合重读。
+// 激活时建全局目录，项目里的 .aalis/ 只在写技能时随之建出。
 // ============================================================
 
 import { Buffer } from 'node:buffer';
@@ -13,21 +13,13 @@ import { basename, join } from 'node:path';
 import { contributions } from '@aalis/api-contributions';
 import { type ReachRequest, reach } from '@aalis/api-reach';
 import { sessionManager } from '@aalis/api-session-manager';
-import { type SkillInfo, type SkillSource, skills } from '@aalis/api-skills';
+import { parseSkillMd, type SkillInfo, type SkillSource, skills, validSkillFields } from '@aalis/api-skills';
 import { type LocalFiles, localCall, storage } from '@aalis/api-storage';
 import { type RegisteredTool, type ToolCallContext, tools } from '@aalis/api-tools';
 import type {} from '@aalis/api-webui'; // 加载插件定义的 subsystem 字段声明
 import { type BoundOf, definePlugin, optional } from '@aalis/core';
-import {
-  checkRelPath,
-  isNotFound,
-  moveWithin,
-  projectDirs,
-  readWithin,
-  removeWithin,
-  splitFrontmatter,
-} from '@aalis/util-content-dirs';
-import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+import { checkRelPath, isNotFound, moveWithin, projectDirs, readWithin, removeWithin } from '@aalis/util-content-dirs';
+import { stringify as stringifyYaml } from 'yaml';
 import { t } from './texts.js';
 
 const GROUP = 'skill-authoring';
@@ -41,18 +33,6 @@ function folderOf(name: string): string {
     .replace(/^_|_$/g, '')
     .slice(0, 100);
   return cleaned || 'skill';
-}
-
-/** 读 SKILL.md 的 frontmatter（YAML 对象）与正文；没有或解析不出 frontmatter 的 fm 为 null */
-function parseSkillMd(text: string): { fm: Record<string, unknown> | null; body: string } {
-  const split = splitFrontmatter(text);
-  if (!split) return { fm: null, body: text };
-  try {
-    const parsed = parseYaml(split.head) as unknown;
-    return { fm: parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null, body: split.body };
-  } catch {
-    return { fm: null, body: split.body };
-  }
 }
 
 /** 生成 SKILL.md：frontmatter 去掉空值（undefined、null、空数组）后接正文 */
@@ -99,7 +79,11 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
   const levelDir = (place: string | undefined) =>
     place === undefined ? globalDir : projects().find(project => project.place === place)?.dir;
 
+  let revision = 0;
   const source: SkillSource = {
+    get revision() {
+      return revision;
+    },
     id: 'custom-skills',
     dirs: () => [{ dir: globalDir }, ...projects()],
     yields: true,
@@ -162,15 +146,26 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
   function attached(files: unknown): Array<{ rel: string; content: string }> {
     if (files === undefined) return [];
     if (!Array.isArray(files)) throw new Error('files 要是 { relPath, content } 的数组');
-    return files.map(file => {
-      const rel = checkRelPath(String(file?.relPath ?? ''));
-      if (rel.toUpperCase() === 'SKILL.MD')
+    const paths = new Set<string>();
+    const attachedFiles = files.map(file => {
+      if (typeof file?.relPath !== 'string' || typeof file.content !== 'string')
+        throw new Error('附属文件的 relPath 与 content 必须是字符串');
+      const rel = checkRelPath(file.relPath);
+      if (rel.split('/')[0].toUpperCase() === 'SKILL.MD')
         throw new Error('SKILL.md 经 description、body、frontmatter 写，不当附属文件');
-      const content = String(file?.content ?? '');
+      if (paths.has(rel)) throw new Error(`重复的附属文件路径：${rel}`);
+      paths.add(rel);
+      const content = file.content;
       const big = tooLarge(`附属文件 ${rel}`, content);
       if (big) throw new Error(big);
       return { rel, content };
     });
+    for (const path of paths) {
+      for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) {
+        if (paths.has(path.slice(0, i))) throw new Error(`附属文件与目录冲突：${path}`);
+      }
+    }
+    return attachedFiles;
   }
 
   /** 要碰的目标一起交判定，过了经本机文件视图做 act；不许时抛错，消息是回给模型的话 */
@@ -181,6 +176,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
   ): Promise<void> {
     const local = await localCall({ reach: caps.reach.use, storage: caps.storage.use }, callCtx);
     await act(await local.open(targets));
+    revision++;
   }
 
   /** 写 SKILL.md 与附属文件：每个文件各交一项写；exclusive 为新建，SKILL.md 已在时报错 */
@@ -258,9 +254,9 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
     },
     handler: async (args, callCtx) => {
       try {
-        const name = String(args.name ?? '').trim();
-        const description = String(args.description ?? '').trim();
-        if (!name || !description) return json({ error: 'name 和 description 必填' });
+        if (!validSkillFields(args)) return json({ error: 'name 和 description 必填' });
+        const name = args.name.trim();
+        const description = args.description.trim();
         const target = targetOf(callCtx.sessionId);
         const clashing = clash(name, target.place);
         if (clashing) return json({ error: clashText(clashing) });
@@ -321,6 +317,7 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         };
         if (args.description !== undefined) fm.description = args.description;
         if (args.license !== undefined) fm.license = args.license;
+        if (!validSkillFields(fm)) return json({ error: 'name 和 description 必须是非空文字' });
         const md = buildSkillMd(fm, args.body !== undefined ? String(args.body) : old.body);
         const big = tooLarge('SKILL.md', md);
         if (big) return json({ error: big });
@@ -426,10 +423,13 @@ async function run(caps: BoundOf<typeof uses>): Promise<void> {
         const path = join(found.info.dir, rel);
         let absent = false;
         await write(callCtx, [{ effect: 'write', path, whole: true }], async view => {
-          await view.delete(path).catch((err: unknown) => {
+          try {
+            if ((await view.stat(path)).isDirectory) throw new Error('不能把目录当作附属文件删除');
+            await view.delete(path);
+          } catch (err) {
             if (!isNotFound(err)) throw new Error(`删除附属文件失败 ${rel}: ${errorText(err)}`);
             absent = true;
-          });
+          }
         });
         return json(absent ? { ok: false, message: missing } : { ok: true, message: `已删除，${NEXT_TURN}` });
       } catch (err) {

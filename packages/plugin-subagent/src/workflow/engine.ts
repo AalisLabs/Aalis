@@ -7,25 +7,17 @@ import type { Logger } from '@aalis/core';
 import { TextError, type TextRef, textOf, toSource, truncateParams } from '@aalis/schema-i18n';
 import { MAX_INTERVAL_SECONDS } from '@aalis/util-cron';
 import { t } from '../texts.js';
-import type {
-  AgentNodeSpec,
-  NodeRunInfo,
-  NodeSpec,
-  SendMessageNodeSpec,
-  ToolNodeSpec,
-  WaitNodeSpec,
-  WorkflowDef,
-} from './spec.js';
+import type { AgentNodeSpec, NodeRunInfo, NodeSpec, ToolNodeSpec, WaitNodeSpec, WorkflowDef } from './spec.js';
 
 const MAX_OUTPUT_PREVIEW = 1000;
 /** 原因最多多少字：文字对象的参数截到它（上游的整段报错可能在参数里），随运行历史落盘 */
 const ERROR_MAX = 200;
 const DEFAULT_AGENT_TIMEOUT_SEC = 120;
 
-/** 执行碰会话的节点：参数都已插值；signal 是这次运行的取消信号 */
+/** 执行碰会话的节点：参数都已插值 */
 export interface NodeRunner {
-  tool(node: ToolNodeSpec, args: Record<string, unknown>, signal: AbortSignal): Promise<string>;
-  send(node: SendMessageNodeSpec, sessionId: string, content: string): Promise<string>;
+  tool(node: ToolNodeSpec, args: Record<string, unknown>): Promise<string>;
+  send(sessionId: string, content: string): Promise<string>;
   /** 回那一轮的回复；送达时调 delivered 交出送进的会话 */
   agent(
     node: AgentNodeSpec,
@@ -33,7 +25,6 @@ export interface NodeRunner {
       instruction: string;
       sessionId?: string;
       timeoutMs: number;
-      signal: AbortSignal;
       delivered(sessionId: string): void;
     },
   ): Promise<string>;
@@ -41,7 +32,7 @@ export interface NodeRunner {
 
 // ─── 模板插值 ────────────────────────────────────────
 
-const TPL_RE = /\{\{\s*(vars|outputs)\.([\w.[\]]+)\s*\}\}/g;
+const TPL_RE = /\{\{\s*(vars|outputs)\.([^{}]+?)\s*\}\}/g;
 
 /** 解析 outputs.foo.bar / outputs.foo[0].x 这类访问路径 */
 function getByPath(obj: unknown, path: string): unknown {
@@ -51,7 +42,7 @@ function getByPath(obj: unknown, path: string): unknown {
     .filter(Boolean);
   let cur: unknown = obj;
   for (const t of tokens) {
-    if (cur == null) return undefined;
+    if (cur == null || !Object.hasOwn(cur, t)) return undefined;
     cur = (cur as Record<string, unknown>)[t];
   }
   return cur;
@@ -61,7 +52,7 @@ function getByPath(obj: unknown, path: string): unknown {
 function interpolateString(s: string, vars: Record<string, unknown>, outputs: Record<string, unknown>): string {
   return s.replace(TPL_RE, (_, scope, path) => {
     const root = scope === 'vars' ? vars : outputs;
-    const v = getByPath(root, path);
+    const v = Object.hasOwn(root, path) ? root[path] : getByPath(root, path);
     if (v == null) return '';
     if (typeof v === 'string') return v;
     if (typeof v === 'number' || typeof v === 'boolean') return String(v);
@@ -78,7 +69,7 @@ function interpolateValue(v: unknown, vars: Record<string, unknown>, outputs: Re
   if (typeof v === 'string') return interpolateString(v, vars, outputs);
   if (Array.isArray(v)) return v.map(x => interpolateValue(x, vars, outputs));
   if (v && typeof v === 'object') {
-    const out: Record<string, unknown> = {};
+    const out: Record<string, unknown> = Object.create(null);
     for (const [k, vv] of Object.entries(v as Record<string, unknown>)) {
       out[k] = interpolateValue(vv, vars, outputs);
     }
@@ -102,6 +93,9 @@ function nodeFieldError(node: NodeSpec): TextRef | null {
     typeof value === 'number' && value > MAX_INTERVAL_SECONDS
       ? t('secondsTooLong', { id, type: node.type, field, value: String(value), max: MAX_INTERVAL_SECONDS })
       : null;
+  if (!filled(node.id)) return missing('id');
+  if (node.deps !== undefined && !(Array.isArray(node.deps) && node.deps.every(filled))) return missing('deps');
+  if (node.out !== undefined && !filled(node.out)) return missing('out');
   switch (node.type) {
     case 'tool':
       return filled(r.tool) ? null : missing('tool');
@@ -119,12 +113,29 @@ function nodeFieldError(node: NodeSpec): TextRef | null {
   }
 }
 
+function graphOf(def: WorkflowDef) {
+  const indeg = new Map<string, number>();
+  const fan = new Map<string, string[]>();
+  for (const n of def.nodes) {
+    indeg.set(n.id, (n.deps ?? []).length);
+    fan.set(n.id, []);
+  }
+  for (const n of def.nodes) {
+    for (const d of n.deps ?? []) fan.get(d)!.push(n.id);
+  }
+  return { indeg, fan };
+}
+
 /**
  * 校验定义的节点字段与 deps 合法（必填字段齐全；不引用未知节点；不形成环）；返回原因或 null。原因给人看（工作流页），
  * 也经 workflow_define 交给模型（取原文）
  */
 export function validateGraph(def: WorkflowDef): TextRef | null {
-  const ids = new Set(def.nodes.map(n => n.id));
+  const ids = new Set<string>();
+  for (const node of def.nodes) {
+    if (!node || typeof node !== 'object') return t('badDefinition');
+    ids.add(node.id);
+  }
   if (ids.size !== def.nodes.length) return t('duplicateNodeId');
   for (const n of def.nodes) {
     const fieldErr = nodeFieldError(n);
@@ -135,21 +146,13 @@ export function validateGraph(def: WorkflowDef): TextRef | null {
     }
   }
   // Kahn 检测环
-  const indeg = new Map<string, number>();
-  const fan = new Map<string, string[]>();
-  for (const n of def.nodes) {
-    indeg.set(n.id, (n.deps ?? []).length);
-    fan.set(n.id, []);
-  }
-  for (const n of def.nodes) {
-    for (const d of n.deps ?? []) fan.get(d)!.push(n.id);
-  }
+  const { indeg, fan } = graphOf(def);
   const q = [...indeg.entries()].filter(([, v]) => v === 0).map(([k]) => k);
   let visited = 0;
   while (q.length) {
     const id = q.shift()!;
     visited++;
-    for (const c of fan.get(id) ?? []) {
+    for (const c of fan.get(id)!) {
       indeg.set(c, indeg.get(c)! - 1);
       if (indeg.get(c) === 0) q.push(c);
     }
@@ -175,24 +178,17 @@ function execWait(node: WaitNodeSpec, signal: AbortSignal): Promise<string> {
   });
 }
 
-interface ExecCtx {
-  runner: NodeRunner;
-  vars: Record<string, unknown>;
+type ExecCtx = Required<Pick<RunOptions, 'runner' | 'vars' | 'signal' | 'onProgress'>> & {
   outputs: Record<string, unknown>;
-  signal: AbortSignal;
-}
+};
 
 function executeNode(node: NodeSpec, info: NodeRunInfo, ec: ExecCtx): Promise<string> {
   const text = (value: string) => interpolateString(value, ec.vars, ec.outputs);
   switch (node.type) {
     case 'tool':
-      return ec.runner.tool(
-        node,
-        (interpolateValue(node.args ?? {}, ec.vars, ec.outputs) ?? {}) as Record<string, unknown>,
-        ec.signal,
-      );
+      return ec.runner.tool(node, interpolateValue(node.args ?? {}, ec.vars, ec.outputs) as Record<string, unknown>);
     case 'send-message':
-      return ec.runner.send(node, text(node.sessionId), text(node.content));
+      return ec.runner.send(text(node.sessionId), text(node.content));
     case 'wait':
       return execWait(node, ec.signal);
     case 'agent': {
@@ -202,9 +198,9 @@ function executeNode(node: NodeSpec, info: NodeRunInfo, ec: ExecCtx): Promise<st
         instruction: text(node.instruction),
         ...(node.sessionId ? { sessionId: text(node.sessionId) } : {}),
         timeoutMs: Math.floor(timeoutSec * 1000),
-        signal: ec.signal,
         delivered: sessionId => {
           info.sessionId = sessionId;
+          ec.onProgress(info);
         },
       });
     }
@@ -227,8 +223,8 @@ interface RunOptions {
   logger: Logger;
   /** 取消信号：中止后不再调度新节点，阻塞中的 wait、agent 节点立即失败；tool 节点收到它，是否提前返回由工具决定 */
   signal: AbortSignal;
-  /** 节点完成回调（持久化进度） */
-  onNodeDone?: (info: NodeRunInfo) => void;
+  /** 节点开始、送达、跳过与完成回调（持久化进度） */
+  onProgress?: (info: NodeRunInfo) => void;
 }
 
 /**
@@ -238,23 +234,14 @@ interface RunOptions {
 export async function runDag(opts: RunOptions): Promise<{
   status: 'success' | 'failed' | 'cancelled';
   nodes: NodeRunInfo[];
-  outputs: Record<string, unknown>;
   error?: string | TextRef;
 }> {
-  const { def, vars, runner, logger, runId, signal, onNodeDone } = opts;
-  const outputs: Record<string, unknown> = {};
-  const ec: ExecCtx = { runner, vars, outputs, signal };
+  const { def, vars, runner, logger, runId, signal, onProgress = () => {} } = opts;
+  const outputs: Record<string, unknown> = Object.create(null);
+  const ec: ExecCtx = { runner, vars, outputs, signal, onProgress };
 
   const nodeMap = new Map(def.nodes.map(n => [n.id, n]));
-  const indeg = new Map<string, number>();
-  const fan = new Map<string, string[]>();
-  for (const n of def.nodes) {
-    indeg.set(n.id, (n.deps ?? []).length);
-    fan.set(n.id, []);
-  }
-  for (const n of def.nodes) {
-    for (const d of n.deps ?? []) fan.get(d)!.push(n.id);
-  }
+  const { indeg, fan } = graphOf(def);
 
   const nodeRuns = new Map<string, NodeRunInfo>();
   for (const n of def.nodes) nodeRuns.set(n.id, { id: n.id, type: n.type, status: 'pending' });
@@ -266,11 +253,12 @@ export async function runDag(opts: RunOptions): Promise<{
     const info = nodeRuns.get(id)!;
     if (signal.aborted) {
       info.status = 'skipped';
-      onNodeDone?.(info);
+      onProgress(info);
       return;
     }
     info.status = 'running';
     info.startedAt = Date.now();
+    onProgress(info);
     try {
       const result = await executeNode(node, info, ec);
       info.status = 'success';
@@ -285,7 +273,7 @@ export async function runDag(opts: RunOptions): Promise<{
       firstError ??= truncateParams(t('nodeFailed', { id, error: info.error }), ERROR_MAX);
       logger.warn(`run=${runId} node=${id} failed: ${toSource(info.error)}`);
     } finally {
-      onNodeDone?.(info);
+      onProgress(info);
     }
   }
 
@@ -298,10 +286,7 @@ export async function runDag(opts: RunOptions): Promise<{
     if (firstError || signal.aborted) break;
     // 把成功节点的下游 indeg 减一
     for (const [id] of ready) {
-      const st = nodeRuns.get(id)!.status;
-      if (st === 'success') {
-        for (const c of fan.get(id) ?? []) indeg.set(c, indeg.get(c)! - 1);
-      }
+      for (const c of fan.get(id)!) indeg.set(c, indeg.get(c)! - 1);
     }
   }
 
@@ -311,7 +296,7 @@ export async function runDag(opts: RunOptions): Promise<{
   }
 
   const allNodes = def.nodes.map(n => nodeRuns.get(n.id)!);
-  if (signal.aborted) return { status: 'cancelled', nodes: allNodes, outputs, error: firstError ?? undefined };
-  if (firstError) return { status: 'failed', nodes: allNodes, outputs, error: firstError };
-  return { status: 'success', nodes: allNodes, outputs };
+  if (signal.aborted) return { status: 'cancelled', nodes: allNodes, error: firstError ?? undefined };
+  if (firstError) return { status: 'failed', nodes: allNodes, error: firstError };
+  return { status: 'success', nodes: allNodes };
 }

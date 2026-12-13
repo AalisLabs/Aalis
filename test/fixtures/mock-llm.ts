@@ -97,24 +97,23 @@ export class MockLLMService implements LLMModel {
     return responses[idx];
   }
 
-  async chat(request: ChatModelRequest): Promise<ChatResponse> {
+  private record(request: ChatModelRequest) {
     this.opts.recorder?.push(request);
     if (this.opts.throwOnce) {
       const err = this.opts.throwOnce;
       this.opts.throwOnce = undefined;
       throw err;
     }
+  }
+
+  async chat(request: ChatModelRequest): Promise<ChatResponse> {
+    this.record(request);
     if (this.opts.latencyMs > 0) await new Promise(r => setTimeout(r, this.opts.latencyMs));
     return this.nextResponse(request);
   }
 
   async *chatStream(request: ChatModelRequest): AsyncIterable<ChatStreamChunk> {
-    this.opts.recorder?.push(request);
-    if (this.opts.throwOnce) {
-      const err = this.opts.throwOnce;
-      this.opts.throwOnce = undefined;
-      throw err;
-    }
+    this.record(request);
     const resp = this.nextResponse(request);
     if (resp.reasoningContent) yield { reasoningDelta: resp.reasoningContent };
     const text = resp.content ?? '';

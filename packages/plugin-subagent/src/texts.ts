@@ -93,6 +93,8 @@ const SOURCE = {
   noTools: "'tools' 服务不可用",
   agentCallerSession: 'agent 节点指向发起这次运行的会话，那一轮在等这次运行，节点无法开始一轮（会话={session}）',
   agentNotCompleted: 'agent 节点未正常完成（outcome={outcome}，会话={session}）',
+  duplicateWorkflow: '多个定义文件声明了同一编排：{id}',
+  queueTimeout: 'agent 节点 {id} 在等名额或建立会话时超时（{seconds}s）',
   agentTimeout: 'agent 节点超时（{seconds}s 内那一轮没有结束，已停下，会话={session}）',
   agentNoTurn: 'agent 节点的指令没开轮：在网关相位被挡下或被放掉（会话={session}）',
   nodeFailed: '节点 "{id}" 失败：{error}',

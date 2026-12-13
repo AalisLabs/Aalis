@@ -18,12 +18,13 @@ import { removeTemp, skillSource, tempDir, turn, writeSkill } from '../fixtures/
 // 用户技能：全局目录（数据目录的 self/custom-skills）与各项目里的 .aalis/skills 交给技能注册表（让位），写技能的六个工具在
 // 「技能编写」组：会话在项目工作区里时新建落这个项目，别的落全局；写之前按要写的每个文件交判定（都在只有写要批的路径里）；新建与提升的撞名
 // 报错；改、删只认自己目录里的，插件带的只读。起真的触及、本地存储与会话管理；工具表是记下登记的替身，处理函数直接调。监听
-// 一律挂不上，注册表每回合比对目录，写完跑一次回合开始的钩子就读到。
+// 默认挂不上，注册表每回合比对目录，写完跑一次回合开始的钩子就读到。
 // ════════════════════════════════════════════════════════════
 
 vi.mock('../../packages/util-content-dirs/src/files.ts', async importOriginal => ({
   ...(await importOriginal<typeof import('../../packages/util-content-dirs/src/files.ts')>()),
   watchDir() {
+    if (watching) return () => {};
     throw Object.assign(new Error('测试里不挂监听'), { code: 'ENOSYS' });
   },
 }));
@@ -37,12 +38,14 @@ const AUTHORING = [
   'skill_promote',
 ];
 
+let watching: boolean;
 let dirs: ReachDirs;
 let savedHome: string | undefined;
 const apps: App[] = [];
 const temps: string[] = [];
 
 beforeEach(() => {
+  watching = false;
   dirs = reachDirs();
   savedHome = process.env.HOME;
   process.env.HOME = dirs.user;
@@ -78,6 +81,8 @@ async function start(seed: (at: { global: string; p: string; q: string }) => voi
       return () => registered.delete(tool.definition.function.name);
     },
     registerGroup: () => () => {},
+    selectionOf: () => ({ groups: ['skills'], switches: {} }),
+    getDefinitions: () => Array.from(registered.values(), tool => tool.definition),
   } as never);
   const sm = host.sessionManager.use;
   const project = async (root: string) => {
@@ -411,5 +416,72 @@ describe('不建 .aalis', () => {
     skills.list();
     expect(existsSync(join(roots.p, '.aalis'))).toBe(false);
     expect(existsSync(join(roots.q, '.aalis'))).toBe(false);
+  });
+});
+
+describe('用户技能的正文与附属文件', () => {
+  async function existing() {
+    const { call, sessions, roots } = await start(({ global }) =>
+      writeSkill(global, 'alpha', {}, { 'references/one': '原文', 'references/two': '二' }),
+    );
+    return {
+      file: (rel: string) => readFileSync(join(roots.global, 'alpha', rel), 'utf8'),
+      call: (tool: string, args: Record<string, unknown>) => call(tool, args, sessions.plain),
+    };
+  }
+  it('删除附属文件拒绝目录，目录中的文件都保留', async () => {
+    const s = await existing();
+    expect((await s.call('skill_remove_file', { skill: 'alpha', relPath: 'references' })).error).toContain('目录');
+    expect(s.file('references/one')).toBe('原文');
+    expect(s.file('references/two')).toBe('二');
+  });
+  it('更新后缺少有效描述时保留原文', async () => {
+    const s = await existing();
+    const md = s.file('SKILL.md');
+    for (const description of [null, '   ', 7]) {
+      expect((await s.call('skill_update', { name: 'alpha', frontmatter: { description } })).error).toBeDefined();
+      expect(s.file('SKILL.md')).toBe(md);
+    }
+  });
+  it('监听尚未报变动时，新增附属文件后的下一回合立即使用完整清单', async () => {
+    watching = true;
+    const s = await existing();
+    const load = async () => (await s.call('load_skill', { name: 'alpha' })).references;
+    expect(await load()).toEqual(['one', 'two']);
+    expect((await s.call('skill_add_file', { skill: 'alpha', relPath: 'references/three', content: '三' })).ok).toBe(
+      true,
+    );
+    expect(await load()).toEqual(['one', 'three', 'two']);
+  });
+  it('重复路径与文件目录冲突在新建技能之前报错', async () => {
+    const { call, sessions, roots } = await start();
+    expect((await call('skill_create', { name: 'bravo', description: '  ' }, sessions.plain)).error).toContain('必填');
+    for (const file of [
+      { relPath: 1, content: 'x' },
+      { relPath: 'a', content: null },
+    ]) {
+      expect(
+        (await call('skill_create', { name: 'bravo', description: '新', files: [file] }, sessions.plain)).error,
+      ).toContain('字符串');
+      expect(existsSync(join(roots.global, 'bravo'))).toBe(false);
+    }
+    for (const paths of [['part', 'part/one'], ['part/one', 'part'], ['a', 'a'], ['SKILL.md/one']]) {
+      const files = paths.map(relPath => ({ relPath, content: '内容' }));
+      expect(
+        (await call('skill_create', { name: 'bravo', description: '新', files }, sessions.plain)).error,
+      ).toBeDefined();
+      expect(existsSync(join(roots.global, 'bravo'))).toBe(false);
+    }
+  });
+  it('附属文件的内容缺失或类型不符时保留已有文件，显式空串可写入', async () => {
+    const s = await existing();
+    const update = (content: unknown) =>
+      s.call('skill_update', { name: 'alpha', files: [{ relPath: 'references/one', content }] });
+    for (const content of [undefined, null, 42]) {
+      expect((await update(content)).error).toBeDefined();
+      expect(s.file('references/one')).toBe('原文');
+    }
+    expect((await update('')).ok).toBe(true);
+    expect(s.file('references/one')).toBe('');
   });
 });

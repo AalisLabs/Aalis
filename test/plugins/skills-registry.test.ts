@@ -8,7 +8,7 @@ import { gateway } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { type ReachService, reach } from '../../packages/api-reach/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { type SkillDir, type SkillInfo, skills } from '../../packages/api-skills/src/index.js';
+import { parseSkillMd, type SkillDir, type SkillInfo, skills } from '../../packages/api-skills/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, logger, provide, services } from '../../packages/core/src/index.js';
@@ -60,9 +60,9 @@ vi.mock('../../packages/util-content-dirs/src/files.ts', async importOriginal =>
       reads.opened.push(dir);
       return () => watched.delete(dir);
     },
-    async snapshot(dir: string, file: string) {
+    async snapshot(dir: string, file: string, includeFiles?: boolean) {
       await reads.holdSnapshot.get(dir);
-      return actual.snapshot(dir, file);
+      return actual.snapshot(dir, file, includeFiles);
     },
     async listFolders(dir: string) {
       reads.count.set(dir, (reads.count.get(dir) ?? 0) + 1);
@@ -171,6 +171,37 @@ async function boot(opts: BootOptions = {}) {
   const names = () => service.list().map(info => info.exposed);
   return { app, host, service, call, run, catalog, activated, names, hooks: host.hooks };
 }
+
+it('没有前置块时保留正文，数组不算前置对象', () => {
+  expect(parseSkillMd('正文')).toEqual({ fm: null, body: '正文' });
+  expect(parseSkillMd('---\n- 元素\n---\n正文').fm).toBeNull();
+});
+
+it('同场所的同名项只有第一项露出原名', async () => {
+  const sources: NonNullable<BootOptions['sources']> = [];
+  for (const id of ['zz-p31', 'zz-p38']) {
+    const dir = temp();
+    writeSkill(dir, 'alpha');
+    writeSkill(dir, 'same');
+    sources.push([id, { dirs: () => [{ dir, place: 'workspace:p1' }] }]);
+  }
+  const s = await boot({ sources });
+  const scope = 'zz-p38/skills\u0000workspace:p1';
+  expect(s.names()).toEqual(['alpha', 'same', hashedName('alpha', scope), hashedName('same', scope)]);
+});
+
+it('同名技能的短哈希碰撞时仅登记一项', async () => {
+  const dir = temp();
+  writeSkill(dir, 'same');
+  expect(hashedName('same', 'zz-p31/skills')).toBe(hashedName('same', 'zz-p37/skills'));
+  const s = await boot({
+    sources: [
+      ['zz-p31', { dirs: () => [{ dir }] }],
+      ['zz-p37', { dirs: () => [{ dir }] }],
+    ],
+  });
+  expect(s.service.list().map(r => r.source)).toEqual(['zz-p31/skills']);
+});
 
 describe('插件经 skills:source 交技能目录', () => {
   it('技能出现在清单里，来源是贡献的全局键；插件停用后当场不再出现', async () => {
@@ -282,7 +313,7 @@ describe('限场所的技能', () => {
 });
 
 describe('同名技能', () => {
-  it('让位的以 alias 露出（位次在前也让），load_skill 两种写法都能加载；排前的撤掉后回原名', async () => {
+  async function sameName() {
     const yielding = temp();
     const plain = temp();
     writeSkill(yielding, 'same', { body: '让位的正文' });
@@ -294,6 +325,11 @@ describe('同名技能', () => {
       ],
     });
     const alias = hashedName('same', 'zz-a/skills');
+    return { s, alias };
+  }
+
+  it('让位的以 alias 露出（位次在前也让），load_skill 两种写法都能加载；排前的撤掉后回原名', async () => {
+    const { s, alias } = await sameName();
     expect(s.service.list().map(({ source, exposed }) => [source, exposed])).toEqual([
       ['zz-b/skills', 'same'],
       ['zz-a/skills', alias],
@@ -310,17 +346,7 @@ describe('同名技能', () => {
   });
 
   it('/skills 名字_hash 加载被压住的那一个，原名加载露出原名的那一个，它的名字_hash 也认', async () => {
-    const yielding = temp();
-    const plain = temp();
-    writeSkill(yielding, 'same', { body: '让位的正文' });
-    writeSkill(plain, 'same', { body: '插件的正文' });
-    const s = await boot({
-      sources: [
-        ['zz-a', { dirs: () => [{ dir: yielding }], yields: true }],
-        ['zz-b', { dirs: () => [{ dir: plain }] }],
-      ],
-    });
-    const alias = hashedName('same', 'zz-a/skills');
+    const { s, alias } = await sameName();
     expect(await s.run(`/skills ${alias}`)).toContain(alias);
     expect((await s.activated()).join('\n')).toContain('让位的正文');
     expect((await s.activated()).join('\n')).not.toContain('插件的正文');
@@ -421,6 +447,37 @@ describe('目录变动', () => {
     writeSkill(pack, 'zz-one', { description: '改过的说明' });
     await turn(s.hooks, 's-1');
     expect(s.service.list()[0].description).toBe('改过的说明');
+  });
+
+  it('关闭正文注入时指令说明原因，不把附言交给模型', async () => {
+    const pack = temp();
+    writeSkill(pack, 'zz-one');
+    const s = await boot({
+      config: { discoveryEnabled: false },
+      sources: [['zz-pack', { dirs: () => [{ dir: pack }] }]],
+    });
+    expect(await s.run('/skills zz-one 继续')).toContain('已关闭');
+    expect(await s.activated()).toHaveLength(0);
+  });
+
+  it('挂不上监听时新增附属文件也更新激活清单', async () => {
+    const pack = temp();
+    refuse.add(pack);
+    const folder = writeSkill(pack, 'zz-one', {}, { 'references/one': '一' });
+    const s = await boot({ sources: [['zz-pack', { dirs: () => [{ dir: pack }] }]] });
+    writeFileSync(join(folder, 'references/two'), '二');
+    await turn(s.hooks, 's-1');
+    expect((await s.call('load_skill', { name: 'zz-one' })).references).toEqual(['one', 'two']);
+  });
+
+  it('已启用技能的正文不能经附属文件工具读取', async () => {
+    const pack = temp();
+    const folder = writeSkill(pack, 'zz-one');
+    symlinkSync(join(folder, 'SKILL.md'), join(folder, 'linked.md'));
+    const s = await boot({ sources: [['zz-pack', { dirs: () => [{ dir: pack }] }]] });
+    for (const relPath of ['SKILL.md', 'linked.md']) {
+      expect((await s.call('skill_read_file', { skill: 'zz-one', relPath })).content).toBeUndefined();
+    }
   });
 
   it('回合开始只比对这个会话看得见的目录', async () => {
@@ -603,4 +660,38 @@ describe('给命令只读的根', () => {
     s.service.list();
     expect(shared).toEqual([]);
   });
+});
+
+it('专用别名不启用也不选中原名与它重合的技能', async () => {
+  const pack = temp();
+  const alias = hashedName('alpha', 'zz-pack/skills');
+  writeSkill(pack, 'first', { name: alias });
+  writeSkill(pack, 'second', { name: 'alpha' });
+  const s = await boot({
+    sources: [['zz-pack', { dirs: () => [{ dir: pack }] }]],
+    values: { 's-1': { enabledSkills: [alias] } },
+  });
+  expect((await s.call('list_skills', {})).skills).toMatchObject([{ name: 'alpha' }]);
+  expect(s.service.find(alias, 's-1')?.name).toBe('alpha');
+});
+it('名称与描述要求非空文字，坏字段不影响同目录的有效技能', async () => {
+  const pack = temp();
+  writeSkill(pack, 'valid');
+  writeSkill(pack, 'wrong', { description: '42' });
+  writeSkill(pack, 'empty', { name: '""' });
+  writeSkill(pack, 'spaces', { description: '" "' });
+  const s = await boot({ sources: [['zz-pack', { dirs: () => [{ dir: pack }] }]] });
+  expect(s.names()).toEqual(['valid']);
+});
+it('会话未启用的技能既不列附属文件也不交出内容', async () => {
+  const pack = temp();
+  writeSkill(pack, 'alpha', {}, { 'references/one': '一' });
+  const s = await boot({
+    sources: [['zz-pack', { dirs: () => [{ dir: pack }] }]],
+    values: { 's-1': { enabledSkills: [] } },
+  });
+  expect((await s.call('skill_list_files', { skill: 'alpha' })).files).toEqual([]);
+  for (const relPath of ['references/one', 'SKILL.md']) {
+    expect((await s.call('skill_read_file', { skill: 'alpha', relPath })).content).toBeUndefined();
+  }
 });

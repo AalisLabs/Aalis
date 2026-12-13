@@ -192,8 +192,6 @@ describe('describeLLMFailure — 让 LLM 解析失败可诊断', () => {
   it('未配置 ref 时不谎称「配置指向」，也不谎称「都不可用」', () => {
     const s = explain(['@aalis/plugin-llm-ollama/gemma4:26b-mlx'], undefined);
     expect(s).not.toContain('配置指向');
-    // 这条分支在生产其实不可达（ref 不全时 resolveLLMModel 取 all[0]，有 entry 必命中），
-    // 所以它不该说「均不可用」——那与「有 1 个可用 entry」自相矛盾。
     expect(s).toContain('1 个可用 entry');
   });
 
@@ -204,7 +202,7 @@ describe('describeLLMFailure — 让 LLM 解析失败可诊断', () => {
     expect(s).toContain('model-4 等 40 个（用 /model 查看全部）');
   });
 
-  it('ref 只有一半（缺 model）时按未配置处理', () => {
+  it('只给提供者时不拼接完整模型引用', () => {
     const s = explain(['x/y'], { provider: '@aalis/plugin-llm-deepseek' });
     expect(s).not.toContain('配置指向');
   });

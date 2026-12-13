@@ -19,6 +19,7 @@ export default defineLocale<Source>()({
   trimThresholdRatioDescription:
     'Share of the context window used as the trim budget, minus the max output and a safety margin. The default 1.0 uses the whole window; lower it to trim earlier. When to compact is set in the session settings “Auto-compaction threshold” and “History limit”.',
   systemNotice: '[System] {why}',
+  contextFull: 'The input and tool calls still exceed the context window ({limit} tokens) after trimming.',
   turnError: '[Error] {error}',
   turnInterrupted: '[Interrupted] {error}',
   agentStopped: 'The plugin handling messages stopped',

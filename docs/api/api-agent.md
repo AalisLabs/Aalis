@@ -49,7 +49,7 @@ interface FollowUpReply {
 
 会话删除时实现者停掉这个会话在跑的一轮、放掉排着的输入并等它收尾：经贡献点 `session:holdings` 登记一份（见 [api-session-manager](./api-session-manager.md) 的「会话名下的事」），会话管理在发 `session:deleted`、清数据之前调它的 `stop`，不停的话删掉的会话里这一轮照样执行完毕、落库。还没交给通道的按代号分：`handleMessage` 入口记下这个会话的代号（[api-session-manager](./api-session-manager.md) 的 `generationOf`），交给通道之前（按住期间等着的放开之后）再取一次，变了的是删除开始之前已收录的旧一代，放掉、不归档。
 
-`abort` 停下这个会话在跑的一轮，实现者必须提供它（停止键、`/stop`、禁言、后台页的「全部停止」都经它）。`turnId` 给了而对不上（那一轮已经结束或换成了新一轮）时什么也不停；`queued` 为真时连同排队与待插入、还没进一轮的输入一起放掉：它们不开轮，在这个会话在跑的一轮收尾时归档（不带回合 id，归档完这一轮才落定），否则照常开下一轮；`reason` 只写进回合结束那一行日志，不进界面与回合结局；`by` 是停下这一轮的那一个人（平台与账号），不给即没有具体的人（停机、清历史、删会话、禁言，或发出的不是恰好一个人等）。返回值是有没有停下在跑的一轮，调用方据此分辨「turnId 对不上」。
+`abort` 停下这个会话在跑的一轮，实现者必须提供它（停止键、`/stop`、禁言、后台页的「全部停止」都经它）。`turnId` 给了而对不上（那一轮已经结束或换成了新一轮）时什么也不停；`queued` 为真时连同排队与待插入、还没进一轮的输入一起放掉：它们不开轮，在这个会话在跑的一轮收尾时归档（不带回合 id，归档完这一轮才落定），否则照常开下一轮；`reason` 只写进回合结束那一行日志，不进界面与回合结局；`by` 是停下这一轮的那一个人（平台与账号），不给即没有具体的人（停机、清历史、删会话、禁言，或发出的不是恰好一个人等）。返回值是有没有停下在跑的一轮，默认实现从终态开始提交时就返回 `false`。从发出流结束标记到写入和外发完成之间仍要等回合收尾。
 
 `clearing` 由清消息历史的一方调（第一方是 plugin-commands 的 `/clear` 与会话管理删会话），实现者必须提供它。`sessionIds` 不给即全部会话，`clear` 是整条清理：`memory:clear` 链连同默认动作，会话管理删会话时交来的先删各级子会话、叫停会话名下的事、发 `session:deleted`，再跑这条链。先停下这些会话在跑的一轮、放掉排着与待插入的输入（不归档），等它们落定、`arrive` 正在写的写完再跑 `clear`；从停下到 `clear` 结束按住这些会话，这期间到的输入等它结束再记、再处理（不开轮，不会回了话又被清掉）。停下与按住都在各家清理之外，不看它们的中间件在清理链上的位置。实现者自己登记的 `session:holdings` 的 `stop` 与 `session:deleted` 监听在这次按住之内被调用，不能等按住放开，否则删会话一直阻塞。`reason` 同 `abort` 的，只写进回合结束那一行日志。
 
@@ -122,6 +122,8 @@ interface TurnInput {
 
 提示词注入不在这条链上：摘要、语义记忆、档案、技能等走 `agent:prompt` 贡献点（`contributions.use.contribute('agent:prompt', spec)`，契约见 [api-contributions](./api-contributions.md)），由 plugin-agent 的组装器在 `agent:llm:before` **之前**统一物化。贡献的 `build(view)` 拿到的视图（`PromptContributionView`）有会话 id、平台、这一轮的输入 `inputs`（与 `agent:turn:before` 的同一份，已归档的带 `archived`；回应 `token:request` 的估算为空）、中止信号、干跑标记、这一次调用的模型的上下文窗口 `contextWindow`（token，模型服务登记的 `contextLength`，按窗口比例定量的贡献据它算；参考实现在真实回合与 `token:request` 的快照里都填）与消息列表的快照；按发言者取材的贡献（档案、关系图）看各条输入的发言者与 `triggerType`，按这一轮内容检索的（语义记忆）用各条的 `archived` 正文。
 
+`PromptContribution.rebuildEachCall` 可设为 `true`。组装器每次先移除这些贡献上次放入的块，再构建仍在登记的贡献。来源撤回或本次没有内容时，该块不进入请求。未指定时，已放入的块在同一轮内复用。
+
 ## 典型用法
 
 ```ts
@@ -151,6 +153,6 @@ export default definePlugin({
 ## 相关
 
 - `IncomingMessage` / `Message` 定义在 [schema-message](./schema-message.md)
-- `agent:turn:after` 的 `outcome` 字段是 `replied | silent | aborted | interrupted | error`（五条退出路径都会触发，供生命周期订阅方收口）；结局为 `replied` 时最终回复已写进会话历史，它在最后一次模型调用之后落库，不在那次用量的 `historyMessages` 里，其余结局不落库最终回复；结局为 `error` 时 `error` 是一句原因（默认实现填发到会话的 `[错误]` 那句，或解析不出模型时 `[系统]` 那句），结局为 `interrupted` 时同样带一句原因（默认实现填模型请求的瞬时失败的原因，或「处理消息的插件停下了」），会话管理记进 `SessionInfo.lastTurn`，其余结局不带。`aborted` 是有人或规则让它停（停止键、`/stop`、打断、禁言、清历史、删会话等），`interrupted` 是这一轮本身没出错、外部条件让它没做完：默认实现在 agent 停下（停机、重载、停用）时还在跑的一轮，与模型请求抛出 api-llm 的 `TransientError`（重试用尽，或流式交出一块之后断开）的一轮；`error` 是别的错误
+- `agent:turn:after` 的 `outcome` 字段是 `replied | silent | aborted | interrupted | error`（五条退出路径都会触发，供生命周期订阅方收口）；结局为 `replied` 时最终回复已写进会话历史，它在最后一次模型调用之后落库，不在那次用量的 `historyMessages` 里，其余结局不落库最终回复；结局为 `error` 时 `error` 是一句原因（默认实现只填原因，发到会话的消息另加 `[错误]`，解析不出模型时另加 `[系统]`），结局为 `interrupted` 时同样带一句原因（默认实现填模型请求的瞬时失败的原因，或「处理消息的插件停下了」），会话管理记进 `SessionInfo.lastTurn`，其余结局不带。`aborted` 是有人或规则让它停（停止键、`/stop`、打断、禁言、清历史、删会话等），`interrupted` 是这一轮本身没出错、外部条件让它没做完：默认实现在 agent 停下（停机、重载、停用）时还在跑的一轮，与模型请求抛出 api-llm 的 `TransientError`（重试用尽，或流式交出一块之后断开）的一轮；`error` 是别的错误
 - token 自检见 [plugin-prompt-budget](../plugins/plugin-prompt-budget.md)
 - 关闭时默认实现在 `lifecycle.use.onDispose` 里停下进行中的回合并等它落定，见 [services/agent](../services/agent.md)

@@ -28,7 +28,6 @@ const AGENT_CONFIG = {
   systemPrompt: 'test',
   toolResultMaxRatio: 0.15,
   trimThresholdRatio: 1.0,
-  preferredModel: '',
 };
 
 describe('plugin-agent 拆卸时中止在飞回合', () => {

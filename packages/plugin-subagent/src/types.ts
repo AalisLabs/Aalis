@@ -5,6 +5,7 @@
 import { type ModelRef, modelRefOf } from '@aalis/api-llm';
 import { isStorageNotFound } from '@aalis/api-storage';
 import type { Logger } from '@aalis/core';
+import { splitFrontmatter } from '@aalis/util-content-dirs';
 import { parse as parseYaml } from 'yaml';
 import type { Caps } from './index.js';
 
@@ -42,12 +43,11 @@ export function validName(name: string): boolean {
 
 /** 一份类型文件 → 类型；写坏的（没有前置块、YAML 解析不了、没有 description、字段类型不对）回原因 */
 function parseType(name: string, text: string): SubagentType | string {
-  const lines = text.split(/\r?\n/);
-  const end = lines[0]?.trim() === '---' ? lines.findIndex((line, i) => i > 0 && line.trim() === '---') : -1;
-  if (end < 0) return '没有 --- 包起来的前置块';
+  const split = splitFrontmatter(text);
+  if (!split) return '没有 --- 包起来的前置块';
   let head: unknown;
   try {
-    head = parseYaml(lines.slice(1, end).join('\n'));
+    head = parseYaml(split.head);
   } catch (err) {
     return `前置块不是 YAML：${err instanceof Error ? err.message : String(err)}`;
   }
@@ -57,17 +57,14 @@ function parseType(name: string, text: string): SubagentType | string {
   if (groups !== undefined && !(Array.isArray(groups) && groups.every(g => typeof g === 'string'))) {
     return 'groups 要是分组名的列表';
   }
-  const ref = model === undefined ? undefined : typeof model === 'string' ? modelRefOf(model.trim()) : undefined;
+  const ref = typeof model === 'string' ? modelRefOf(model.trim()) : undefined;
   if (model !== undefined && !ref) return 'model 要写成「<提供者实例 id>/<模型 id>」';
   return {
     name,
     description: description.trim(),
     ...(groups === undefined ? {} : { groups }),
     ...(ref === undefined ? {} : { model: ref }),
-    prompt: lines
-      .slice(end + 1)
-      .join('\n')
-      .trim(),
+    prompt: split.body.trim(),
   };
 }
 

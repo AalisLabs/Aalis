@@ -63,10 +63,10 @@ async function boot(files: MemoryFiles, slow = false) {
   const host = instance.bind({ provide, tools: toolsService });
   host.provide.use(storage, { ...memoryStorage(files), resolveLocalPath: async (uri: string) => `/zz/${uri}` });
   host.provide.use(reach, passingReach);
-  const subscribed = new Set<() => void>();
+  const subscribed = new Map<() => void, string>();
   host.provide.use(cronEngine, {
-    subscribe: (_expr: string, fn: () => void) => {
-      subscribed.add(fn);
+    subscribe: (expr: string, fn: () => void) => {
+      subscribed.set(fn, expr);
       return () => subscribed.delete(fn);
     },
     validate: () => ({ ok: true }),
@@ -111,9 +111,9 @@ async function boot(files: MemoryFiles, slow = false) {
     /** 运行历史文件里的 once 记录（还没落盘视为空） */
     onceFired: (): Record<string, number> => JSON.parse(String(files.get(RUNS) ?? '{}')).onceFired ?? {},
     files,
-    subscriptions: () => subscribed.size,
+    subscriptions: () => [...subscribed.values()].sort(),
     tick: () => {
-      for (const fn of [...subscribed]) fn();
+      for (const fn of [...subscribed.keys()]) fn();
     },
   };
 }
@@ -149,7 +149,7 @@ describe('工作流：定时与事件触发不等别的插件', () => {
     await booted.define({ ...back, enabled: false });
     await booted.define(back);
 
-    expect(booted.subscriptions()).toBe(1);
+    expect(booted.subscriptions()).toEqual(['@every 60s']);
     booted.tick();
     expect(await waitUntil(async () => (await booted.runs()).length >= 1)).toBe(true);
     await settle();
@@ -165,7 +165,7 @@ describe('工作流：定时与事件触发不等别的插件', () => {
     );
     await booted.define(def('zz-later', { type: 'cron', expr: '* * * * *' }));
     await booted.define(def('zz-cron', { type: 'interval', seconds: 60 }));
-    expect(booted.subscriptions()).toBe(2);
+    expect(booted.subscriptions()).toEqual(['* * * * *', '@every 60s']);
 
     booted.tick();
     expect(await waitUntil(async () => (await booted.runs()).length >= 2)).toBe(true);
@@ -178,12 +178,12 @@ describe('工作流：定时与事件触发不等别的插件', () => {
     const booted = await boot(
       dir(def('zz-cron', { type: 'cron', expr: '* * * * *' }), def('zz-every', { type: 'interval', seconds: 60 })),
     );
-    expect(booted.subscriptions()).toBe(2);
+    expect(booted.subscriptions()).toHaveLength(2);
     expect(await booted.app.plugins.disable(subagentPlugin.name)).toBe(true);
 
     booted.tick();
     await settle();
-    expect(booted.subscriptions()).toBe(0);
+    expect(booted.subscriptions()).toHaveLength(0);
     expect(JSON.parse(String(booted.files.get(RUNS) ?? '{"runs":[]}')).runs).toEqual([]);
   });
 });

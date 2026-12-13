@@ -140,6 +140,8 @@ function script(replies: Record<string, string>) {
     const text = typeof last?.content === 'string' ? last.content : '';
     if (last?.role === 'tool') {
       if (text.includes('"taskId"')) return { content: MOVED };
+      // 等待的结果里每个子代理也带 type，先认它
+      if (text.includes('"allCompleted"')) return { content: SUBAGENTS_DONE };
       if (text.includes('"type":"general"')) {
         const created = messages
           .slice(messages.findLastIndex(message => message.role === 'assistant') + 1)
@@ -148,7 +150,6 @@ function script(replies: Record<string, string>) {
         const waited = created.filter(each => each.name !== SUBAGENTS[2].name).map(each => each.id);
         return { content: null, toolCalls: [call('subagent_wait', { ids: waited })] };
       }
-      if (text.includes('"allCompleted"')) return { content: SUBAGENTS_DONE };
       return { content: text.includes(DEPLOYED) ? '部署好了。' : '好的，不部署了。' };
     }
     if (text.startsWith('[宿主通知]')) return { content: NOTICED };

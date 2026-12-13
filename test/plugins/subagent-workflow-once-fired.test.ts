@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reach } from '../../packages/api-reach/src/index.js';
 import { tools as toolsService } from '../../packages/api-tools/src/index.js';
-import type { Logger } from '../../packages/core/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
@@ -224,14 +223,13 @@ const DAY = 86_400_000;
 
 /** once 分支只排自己的定时器：cron-engine 与事件总线一旦被碰就当场报错，免得哪天走岔了路还静默通过 */
 function onceManager(fired: string[], ledger: Map<string, number>): TriggerManager {
-  const noopLogger = { info() {}, warn() {}, error() {}, debug() {} } as unknown as Logger;
   const unusable = (what: string) => (): never => {
     throw new Error(`once 触发器不应使用 ${what}`);
   };
   const caps: TriggerCaps = {
     cronEngine: ref(),
     events: { on: unusable('事件总线'), emit: unusable('事件总线') },
-    logger: noopLogger,
+    logger: silentLogger(),
     signal: new AbortController().signal,
     // 这里的 runAt 都写对了：触发器校验一律放行
     triggerError: () => null,

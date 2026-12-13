@@ -92,6 +92,8 @@ export default defineLocale<Source>()({
   agentCallerSession:
     'The agent node points to the session that started this run; that turn is waiting for this run, so the node cannot start a turn (session={session})',
   agentNotCompleted: 'The agent node did not complete normally (outcome={outcome}, session={session})',
+  duplicateWorkflow: 'Multiple files define workflow {id}',
+  queueTimeout: 'Agent node {id} timed out waiting for a slot or creating a session ({seconds}s)',
   agentTimeout: 'The agent node timed out (its turn did not end within {seconds}s and was stopped, session={session})',
   agentNoTurn:
     "The agent node's instruction did not start a turn: it was blocked or dropped in the gateway phase (session={session})",

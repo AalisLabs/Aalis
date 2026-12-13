@@ -43,9 +43,6 @@ export const ATTACHMENT_REF_KINDS: Readonly<Record<MessageAttachment['kind'], At
   file: AttachmentRefKind.File,
 };
 
-/** 所有 kind 显示名的联合，供正则构造时迭代。 */
-const ALL_KINDS: readonly AttachmentRefKind[] = Object.values(AttachmentRefKind);
-
 export interface AttachmentRef {
   kind: AttachmentRefKind;
   /** 可选语义描述（视觉概要 / 文件备注 / 音频转写片段等） */
@@ -82,9 +79,9 @@ function sanitizeDesc(desc: string | undefined): string {
 }
 
 // 内部：把所有 kind 拼成 alternation `图片|音频|视频|文件`
-function kindAlternation(): string {
-  return ALL_KINDS.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
-}
+const KIND_ALTERNATION = Object.values(AttachmentRefKind)
+  .map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  .join('|');
 
 /**
  * 在文本中扫描所有形如 `[<kind>(: <desc>)? | ref:<ref>]` 的占位符。
@@ -94,7 +91,7 @@ function kindAlternation(): string {
  * 匹配不到。buildAttachmentRefMatcher 本身把 ref 转义成字面量，不受影响。
  */
 export function parseAttachmentRefs(text: string): AttachmentRef[] {
-  const re = new RegExp(`\\[(${kindAlternation()})(?:: ([^\\]\\n|]+?))? \\| ref:([^\\]\\n]+?)\\]`, 'g');
+  const re = new RegExp(`\\[(${KIND_ALTERNATION})(?:: ([^\\]\\n|]+?))? \\| ref:([^\\]\\n]+?)\\]`, 'g');
   const out: AttachmentRef[] = [];
   for (const m of text.matchAll(re)) {
     const kind = m[1] as AttachmentRefKind;

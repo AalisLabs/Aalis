@@ -15,13 +15,14 @@ export interface DirFollower {
 
 /**
  * 跟着目录 dir：read 读一遍，读成的交给 apply；read 抛错时保留上一版、交给 onError。监听挂不上（目录不存在、系统不支持、
- * 句柄用完）或出错时留在比对状态：settle 比对各真实子目录名与其下 file 的修改时间、大小，变了就读。并发的读会让先开始、
+ * 句柄用完）或出错时留在比对状态：settle 比对各真实子目录名与其下 file 的修改时间、大小和按需计入的附属文件名，变了就读。并发的读会让先开始、
  * 后读完的那遍用读得早的结果盖掉新的，所以读串行
  */
 export function followDir<T>(
   dir: string,
   opts: {
     file: string;
+    includeFiles?: boolean;
     read: () => Promise<T>;
     apply: (value: T) => void;
     onError: (kind: 'read' | 'watch', err: unknown) => void;
@@ -76,7 +77,7 @@ export function followDir<T>(
   }
 
   async function compare(): Promise<void> {
-    const now = await snapshot(dir, opts.file).catch((err: unknown) => `error:${String(err)}`);
+    const now = await snapshot(dir, opts.file, opts.includeFiles).catch((err: unknown) => `error:${String(err)}`);
     tryWatch();
     if (now === seen) return queued ?? scanning;
     seen = now;

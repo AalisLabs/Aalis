@@ -124,28 +124,17 @@ export class TriggerManager {
     }
     const t = def.trigger;
     switch (t.type) {
-      case 'cron': {
-        try {
-          const dispose = this.cronEngine.use.subscribe(t.expr, () => {
-            this.fire(def.id, `cron:${t.expr}`);
-          });
-          this.cronDisposers.set(def.id, dispose);
-        } catch (err) {
-          this.logger.warn(`workflow ${def.id} cron 订阅失败: ${err instanceof Error ? err.message : err}`);
-        }
-        break;
-      }
+      case 'cron':
       case 'interval': {
-        // 改为委托 cron-engine 的 @every Ns 表达式，避免与 scheduler 维护两份 setInterval 实现。
-        const sec = Math.max(1, Math.floor(t.seconds));
-        const expr = `@every ${sec}s`;
+        const schedule = t.type === 'cron' ? t.expr : `${Math.max(1, Math.floor(t.seconds))}s`;
+        const expr = t.type === 'cron' ? schedule : `@every ${schedule}`;
         try {
           const dispose = this.cronEngine.use.subscribe(expr, () => {
-            this.fire(def.id, `interval:${sec}s`);
+            this.fire(def.id, `${t.type}:${schedule}`);
           });
           this.cronDisposers.set(def.id, dispose);
         } catch (err) {
-          this.logger.warn(`workflow ${def.id} interval 订阅失败: ${err instanceof Error ? err.message : err}`);
+          this.logger.warn(`workflow ${def.id} ${t.type} 订阅失败: ${err instanceof Error ? err.message : err}`);
         }
         break;
       }

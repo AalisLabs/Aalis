@@ -103,15 +103,16 @@ export function watchDir(
 }
 
 /**
- * 目录此刻的样子，给监听挂不上的调用方比对：各真实子目录名，与其下 file 的修改时间与大小。目录不存在时为空串，别的读错抛出
+ * 目录此刻的样子，给监听挂不上的调用方比对：各真实子目录名，与其下 file 的修改时间、大小。includeFiles 开启时还比对附属文件名。目录不存在时为空串，别的读错抛出
  */
-export async function snapshot(dir: string, file: string): Promise<string> {
+export async function snapshot(dir: string, file: string, includeFiles = false): Promise<string> {
   const parts: string[] = [];
   for (const folder of await listFolders(dir)) {
     const s = await stat(join(folder, file)).catch((err: unknown) => {
       if (isNotFound(err)) return undefined;
       throw err;
     });
+    if (s && includeFiles) parts.push(JSON.stringify(await listFiles(folder)));
     parts.push(s ? `${basename(folder)}\0${s.mtimeMs}\0${s.size}` : basename(folder));
   }
   return parts.join('\n');
