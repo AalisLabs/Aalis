@@ -935,10 +935,11 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
 
   tools.use.register({
     groups: ['subagent'],
-    // 追问子代理、给别的会话传话：对方那一轮的回复交回本会话，等于读对方会话，按读别的会话判。目标解析出来以后交判定：范围内
-    // 1 级、不确认，与读别的会话的记录相同；范围外只限 owner（范围外一律要确认）
+    // 追问子代理、给别的会话传话：往对方会话里送消息、在那边开一轮是操作，对方那一轮的回复交回本会话是读，目标解析出来以后交读与
+    // 操作两项判定。本会话树里的会话（父会话、子代理、兄弟）与同一个场所的会话两项都在范围内：1 级、不确认；别的场所的会话操作在
+    // 范围外，只限 owner（范围外一律要确认）
     policy: { level: 'owner', inScope: 1, confirm: false },
-    touches: ['session:read'],
+    touches: ['session:read', 'session:operate'],
     definition: {
       type: 'function',
       function: {
@@ -967,7 +968,10 @@ export function registerSubagents(caps: Caps, cfg: Limits, fields: ModelField, o
       if (!text.trim()) return failed('缺少要传的话');
       const target = resolve(sm, String(args.to ?? '').trim(), callCtx.sessionId, callCtx.people);
       if (typeof target === 'string') return target;
-      const verdict = await callCtx.approveFor([accessOf(sessionManager, callCtx.sessionId, target.id, 'read')]);
+      const verdict = await callCtx.approveFor([
+        accessOf(sessionManager, callCtx.sessionId, target.id, 'read'),
+        accessOf(sessionManager, callCtx.sessionId, target.id, 'operate'),
+      ]);
       if (!verdict.ok) return failed(toSource(verdict.reason));
       if (!gateway.present) return failed('消息网关不可用，发不出');
       if (hopsOf(callCtx) >= cfg.maxHops) return failed(`传话链已有 ${hopsOf(callCtx)} 层，停下等人来`);

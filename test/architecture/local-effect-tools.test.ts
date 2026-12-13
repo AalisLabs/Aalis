@@ -88,7 +88,7 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
   },
   'plugin-subagent/src/subagents.ts': {
     kinds: ['reach'],
-    why: 'session_send 与 session_notify_idle 对目标会话按读别的会话交判定，不碰本机',
+    why: 'session_send 对目标会话交读与操作两项判定，session_notify_idle 交读的判定，不碰本机',
   },
   'plugin-subagent/src/workflow/index.ts': {
     kinds: ['reach', 'fs'],

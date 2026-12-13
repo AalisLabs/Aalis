@@ -132,7 +132,7 @@ model: <提供者实例 id>/<模型 id>  # 可选
 
 `session_send` 能寻址的：调用所在会话树里除自己以外的会话（父会话、各级子代理、兄弟），与别的根会话；别的树里的子代理不能直接寻址。`to` 写会话 id，或名字（会话的 `name`，没有时 `title`，再没有时默认名的原文）：按名字只在 `session_list` 列得出的会话里找，恰好一个对上才是它；对上几个回错误（只说有几个，让她用 `session_list` 看了写 id）；一个都没有回错误；发给自己回错误。
 
-解析出目标后交一次读的判定（`approveFor([accessOf(sessionManager, 调用所在会话, 目标, 'read')])`，见 [api-session-manager](../api/api-session-manager.md#对别的会话做事)；对方那一轮的回复交回本会话，等于读对方，工具声明 `touches: ['session:read']`）：判不出来历的拒；同一棵会话树与同一个场所的在范围内；别的场所的按调用所在会话的「能读到的会话」给范围内外（只认群这类多方的，一对一窗口与 owner 的面在范围外）。范围内 1 级、不确认，与读别的会话的记录相同；范围外只限 owner、要确认。之后再看网关、传话链与目标是子代理时的预算与并发。
+解析出目标后交读与操作两项判定（`approveFor([accessOf(sessionManager, 调用所在会话, 目标, 'read'), accessOf(sessionManager, 调用所在会话, 目标, 'operate')])`，见 [api-session-manager](../api/api-session-manager.md#对别的会话做事)；往对方会话里送消息、在那边开一轮是操作，对方那一轮的回复交回本会话是读，工具声明 `touches: ['session:read', 'session:operate']`）：判不出来历的拒；同一棵会话树（父会话、子代理、兄弟）与同一个场所的在范围内；别的场所的会话操作在范围外，「能读到的会话」里的群也一样。范围内 1 级、不确认；范围外只限 owner、要确认。之后再看网关、传话链与目标是子代理时的预算与并发。
 
 `wait` 为 true 时等对方那一轮的结果作为工具结果回 `{ to, outcome, reply }`（出错与被打断另带 `reason`），等满 `maxWaitMs` 还没结束回 `{ to, timedOut: true, state }`，之后的结果按没人等以通知交回；不带 `wait` 时立即回 `{ sent: true, to }`。发进聊天窗口里的会话时，她在那里的回复照常发进那个窗口，同时交回发件方。
 
@@ -146,7 +146,7 @@ model: <提供者实例 id>/<模型 id>  # 可选
 
 ## 空闲通知（`session_notify_idle`）
 
-目标按 `session_send` 的写法寻址，过同样的读的判定（工具同样声明 `touches: ['session:read']`）。目标此刻没有回合在飞时回 `{ idle: true }`，不订阅；否则订阅、回 `{ subscribed: true }`，目标空闲时（agent 的 `idle` 落定）向订阅的会话注入一条宿主通知：`source` 为 `subagent:idle`，种类 `session-idle`，只写「<名字>（\<id>）现在空闲。」，不带内容，身份是订阅那次调用所在那一轮。一次性，发完即撤；订阅的会话或目标删了时撤；只在内存里，重启丢掉。编排的锚会话不跑回合，在里面调回错误。
+目标按 `session_send` 的写法寻址，过读的判定（工具声明 `touches: ['session:read']`）：判不出来历的拒，同一棵会话树与同一个场所的在范围内，别的场所的按调用所在会话的「能读到的会话」给范围内外（只认群这类多方的，一对一窗口与 owner 的面在范围外）。目标此刻没有回合在飞时回 `{ idle: true }`，不订阅；否则订阅、回 `{ subscribed: true }`，目标空闲时（agent 的 `idle` 落定）向订阅的会话注入一条宿主通知：`source` 为 `subagent:idle`，种类 `session-idle`，只写「<名字>（\<id>）现在空闲。」，不带内容，身份是订阅那次调用所在那一轮。一次性，发完即撤；订阅的会话或目标删了时撤；只在内存里，重启丢掉。编排的锚会话不跑回合，在里面调回错误。
 
 ## 子会话不带人设
 

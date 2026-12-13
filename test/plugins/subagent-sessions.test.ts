@@ -151,7 +151,7 @@ describe('session_notify_idle', () => {
 });
 
 describe('权限声明', () => {
-  it('七个工具都在 subagent 组；建、删、改设置只限 owner、要确认，只看的 2 级，空闲通知范围内 2 级、传话范围内 1 级，这两个按范围判', async () => {
+  it('七个工具都在 subagent 组；建、删、改设置只限 owner、要确认，只看的 2 级，空闲通知范围内 2 级（碰读）、传话范围内 1 级（碰读与操作），这两个按范围判', async () => {
     const { hub } = await setup();
     const declared = Object.fromEntries(
       [...hub.registered]
@@ -168,7 +168,7 @@ describe('权限声明', () => {
       session_send: {
         groups: ['subagent'],
         policy: { level: 'owner', inScope: 1, confirm: false },
-        touches: ['session:read'],
+        touches: ['session:read', 'session:operate'],
       },
       session_notify_idle: {
         groups: ['subagent'],
@@ -203,15 +203,21 @@ describe('经工具注册表与权限守卫', () => {
     host.authority.use.setUserLevel(L1, 1);
     host.authority.use.setUserLevel(L2, 2);
     const web = await started.sm.createSession({ name: '<网页会话>' }, { createdFrom: 'webui' });
-    const run = async (name: string, args: Record<string, unknown>, who: { platform: string; userId: string }) =>
+    /** 以 who 的身份在 from 会话里（缺省群 A）人亲手的一轮调工具 */
+    const run = async (
+      name: string,
+      args: Record<string, unknown>,
+      who: { platform: string; userId: string },
+      from = ROOM,
+    ) =>
       (
         await host.tools.use.execute(
           name,
           args,
-          toolRequest({ selection: { groups: ['subagent'], switches: {} }, sessionId: ROOM, ...who, inbound: {} }),
+          toolRequest({ selection: { groups: ['subagent'], switches: {} }, sessionId: from, ...who, inbound: {} }),
         )
       ).content;
-    return { web, run };
+    return { web, run, sm: started.sm };
   }
 
   it('列会话按这一轮的人：2 级的人列不出 owner 的会话与读范围外的群，owner 都列得出', async () => {
@@ -232,12 +238,32 @@ describe('经工具注册表与权限守卫', () => {
     }
   });
 
-  it('传话：读范围内的会话 1 级、不确认，0 级的不够；范围外只限 owner、一律要确认（没有审批服务时 owner 也拒，覆盖里关掉确认也一样）', async () => {
+  it('传话交读与操作两项判定：本会话树里的父会话、子代理与兄弟在范围内，1 级、不确认，0 级的不够', async () => {
+    const { run, sm } = await guarded();
+    const child = (await sm.createSession({ parentId: ROOM })).id;
+    const sibling = (await sm.createSession({ parentId: ROOM })).id;
+    for (const [from, to] of [
+      [ROOM, child],
+      [child, ROOM],
+      [child, sibling],
+    ]) {
+      expect(await run('session_send', { to, message: '<话>' }, L1, from), `${from} → ${to}`).toContain(
+        '消息网关不可用',
+      );
+      expect(await run('session_send', { to, message: '<话>' }, L0, from), `${from} → ${to}`).toContain('需等级 1');
+    }
+  });
+
+  it('给别的场所的会话传话在范围外：「能读到的会话」里的群也一样，只限 owner、一律要确认（没有审批服务时 owner 也拒，覆盖里关掉确认也一样）', async () => {
     const asked = await guarded();
-    expect(await asked.run('session_send', { to: ROOM_B, message: '<话>' }, L1)).toContain('消息网关不可用');
-    expect(await asked.run('session_send', { to: ROOM_B, message: '<话>' }, L0)).toContain('需等级 1');
-    expect(await asked.run('session_send', { to: asked.web.id, message: '<话>' }, OWNER)).toContain('审批服务不在');
-    const { web, run } = await guarded({ authorityOverrides: { 'tool:session_send': { confirm: false } } });
-    expect(await run('session_send', { to: web.id, message: '<话>' }, OWNER)).toContain('审批服务不在');
+    for (const [to, who] of [
+      [ROOM_B, L1],
+      [ROOM_B, OWNER],
+      [asked.web.id, OWNER],
+    ] as const) {
+      expect(await asked.run('session_send', { to, message: '<话>' }, who), to).toContain('要确认；审批服务不在');
+    }
+    const { run } = await guarded({ authorityOverrides: { 'tool:session_send': { confirm: false } } });
+    expect(await run('session_send', { to: ROOM_B, message: '<话>' }, OWNER)).toContain('审批服务不在');
   });
 });

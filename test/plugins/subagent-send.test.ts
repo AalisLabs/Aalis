@@ -167,7 +167,7 @@ describe('寻址', () => {
     expect((await send({ to: 'general-1' })).error).toContain('找不到会话');
   });
 
-  it('解析出来以后交取用判定：交的是会话管理的判定，拒了就不送', async () => {
+  it('解析出来以后交取用判定：交的是会话管理对目标的读与操作两项判定，拒了就不送', async () => {
     const { hub, send, sent } = await setup();
     const web = await hub.sm.createSession({ name: '<网页会话>' }, { createdFrom: 'webui' });
     const seen: Judgment[] = [];
@@ -182,7 +182,10 @@ describe('寻址', () => {
         },
       },
     );
-    expect(seen).toEqual([{ ok: true, inRange: false, passive: true }]);
+    expect(seen).toEqual([
+      { ok: true, inRange: false, passive: true },
+      { ok: true, inRange: false, passive: false },
+    ]);
     expect(JSON.parse(String(out))).toEqual({ error: '<拒>' });
 
     const blank = await hub.sm.createSession({ name: '<空记录>' });

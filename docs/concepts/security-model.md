@@ -452,17 +452,18 @@ owner 设的按会话字段（`plugin-session-manager`，可按平台档、平�
 `onebot_get_essence_msg_list`、`onebot_get_group_notice`、`onebot_get_group_files` 与 `onebot_download_group_file`（目标群的会话）、
 按群号或 QQ 号查资料的 onebot 工具（含 `onebot_resolve_session_id`，按聊天地址）、`recent_messages`、`memory_recall`（命中按所在的
 会话判）、跨会话历史（`plugin-memory-history`）的被动注入、向量记忆（`plugin-memory-vector`）的被动召回，关系图（`plugin-user-relation`）
-的注入、读图的工具与 `/relation show`、`/relation orphans`（事件、实体与关系按证据记的来源会话判）、`session_list`、`session_send`
-（对方那一轮的回复交回本会话，等于读对方）与 `session_notify_idle`，以及发媒体、看图、读收到的文件取别的会话的附件（`send_attachment`、
+的注入、读图的工具与 `/relation show`、`/relation orphans`（事件、实体与关系按证据记的来源会话判）、`session_list` 与
+`session_notify_idle`，以及发媒体、看图、读收到的文件取别的会话的附件（`send_attachment`、
 `analyze_image`、`read_uploaded_file` 与她回复里存储地址的媒体标记，按附件所在的会话目录反查会话，见 §5「会话附件的判据」）与取文件
 （`file_take`）。它管操作：按群号或 QQ 号对窗口做事的 onebot 工具（群管九个、发与删群公告、群打卡、戳一戳、发合并转发，按聊天地址）、
-`onebot_recall_self`（目标会话的读与操作两项：结果与报错带回她在那里发过的话的预览）与 `scheduler_create_job`（目标会话）。
+`onebot_recall_self`（目标会话的读与操作两项：结果与报错带回她在那里发过的话的预览）、`session_send`（目标会话的读与操作两项：往里送消息、
+在那边开一轮，对方那一轮的回复交回本会话）与 `scheduler_create_job`（目标会话）。
 判定怎么用分四种：
 
 - **工具**：碰别的会话的工具声明 `touches`（读的写 `session:read`，操作的写 `session:operate`），做之前把判定经 `approveFor` 交给
   权限守卫。判不出来历的拒、不出卡；要碰的全部在范围内（判定的 `inRange`）时按范围内门槛与 `confirm`，否则按普通门槛、一律要
   确认。读的工具范围内门槛是：`session_get_history`、
-  `onebot_get_session_history`、`session_send` 1 级，`session_notify_idle` 2 级，`onebot_get_msg`、`onebot_get_forward_msg`、
+  `onebot_get_session_history` 1 级，`session_notify_idle` 2 级，`onebot_get_msg`、`onebot_get_forward_msg`、
   `onebot_get_essence_msg_list`、`onebot_get_group_notice`、`onebot_get_group_files`、`onebot_download_group_file`、`send_attachment`、
   `analyze_image`、`read_uploaded_file` 0 级；普通门槛都只有 owner。按地址查资料与操作窗口的 onebot
   工具见上文「官方插件里刻意设成 0 级的那些」，定时任务与传话见下文「替 owner 在后台继续做的工具」。门槛不够的与要确认的照轴 B 的
@@ -518,8 +519,8 @@ owner 设的按会话字段（`plugin-session-manager`，可按平台档、平�
 - owner 的一轮：出审批卡给她批（只有她能批），派出的子代理、定义的编排、建的定时任务都按她。确认是一次调用批一次，批过不让
   这个会话以后都不问；owner 在权限页关掉某一项的确认，此后不论谁的一轮调用它都不再问（范围外一律要确认的不在此列）。
 - 落在范围内的不出卡：
-  - `session_send` 按读别的会话判（对方那一轮的回复交回本会话）：本会话树里的会话（父会话、子代理、兄弟）、同一个场所的会话与
-    「能读到的会话」里的群（缺省全部）在范围内，1 级；别的场所的一对一窗口与 owner 的面在范围外。对方那一轮按
+  - `session_send` 按读与操作目标会话两项判（往里送消息、在那边开一轮是操作，对方那一轮的回复交回本会话是读）：本会话树里的会话
+    （父会话、子代理、兄弟）与同一个场所的会话在范围内，1 级；别的场所的会话在范围外，「能读到的会话」里的群也一样。对方那一轮按
     发它那一轮的人判。
   - 建定时任务按操作目标会话判（不写目标是本会话）：目标在本会话所在的会话树或同一个场所里，0 级；别的场所的会话在范围外。删、停、恢复交任务的判定：建它的那一轮的人都是主人，这一轮的人都在主人里
     才在范围内；夹着主人以外的人的与没有人建的在范围外。经工具建的任务，这一轮的人不都是 owner 的账号时另有上限
@@ -529,9 +530,9 @@ owner 设的按会话字段（`plugin-session-manager`，可按平台档、平�
 定义一个编排等于让 LLM 获得持久执行面，派出的子代理与编排的节点能往别的会话发消息、开一轮，这些都越过了「只影响自己账号」的边界，
 所以只给 owner，每次要她批：群友借编排读 owner 的私聊、删 owner 派出的子代理、删 owner 的编排都随之关上。定时任务只在本会话与
 自己的东西上放低：群友能在群里建发往本群的定时任务、删停恢复自己建的任务；任务内容由模型写出，到点按建任务的人此刻的权限执行，
-内容里的指令也是（下文「注入的文字不执行指令」）；发往别的会话、动别人的任务仍只给 owner、每次要她批。传话按读别的会话判：1 级起
-的人能追问 owner 在这个群里派出的子代理，「能读到的会话」缺省全部时也能让她给别的群的会话传话，在那里开一轮、把那一轮的回复带回
-本会话；不想放开就收窄这个群的「能读到的会话」，或在权限页调高 `session_send` 的范围内那一行。
+内容里的指令也是（下文「注入的文字不执行指令」）；发往别的会话、动别人的任务仍只给 owner、每次要她批。传话按读与操作目标会话判：1 级起
+的人能追问 owner 在这个群里派出的子代理、给同一个场所的会话传话；给别的场所的会话传话（在那里开一轮、把那一轮的回复带回本会话）
+只给 owner、每次要她批。
 查看的定 2 级而不放开：任务清单、运行记录与子代理结果带会话 id、任务正文与结果，低于 2 级的看不到 owner 的这些东西。`session_notify_idle` 只交出「空闲了」，范围内 2 级、不确认，范围外只有 owner、要确认。
 
 编排与子代理运行以后，里面的步骤照常按身份判：编排按运行身份（plugin-subagent「定义者与运行身份」），子代理按派它的

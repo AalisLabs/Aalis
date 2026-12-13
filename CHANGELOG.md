@@ -2496,7 +2496,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
   | `create_subtask` | `subagent_create`：参数 `task`、`type`（子代理类型，不填为 `general`）、`name`；`model` 参数去掉 |
   | `check_subtask` | `subagent_wait`，`timeout_seconds` 为 0 |
   | `wait_subtasks` | `subagent_wait`：参数 `ids`，结果的列表键为 `subagents` |
-  | `send_to_subtask` | `session_send`：参数 `to`（会话 id 或名字）、`message`、`wait`；也给父会话、兄弟与别的根会话传话，按读别的会话判（对方那一轮的回复交回本会话）：范围内 1 级、不确认，范围外只限 owner、要确认 |
+  | `send_to_subtask` | `session_send`：参数 `to`（会话 id 或名字）、`message`、`wait`；也给父会话、兄弟与别的根会话传话，按读与操作目标会话两项判（往里送消息、在那边开一轮是操作，对方那一轮的回复交回本会话是读）：本会话树与同一个场所的会话在范围内，1 级、不确认；别的场所的会话在范围外，只限 owner、要确认 |
   | `set_subtask_setting` | `subagent_set_setting`：参数 `id`、`key`、`value` |
   | `delete_subtask` | `subagent_delete`：参数 `id` |
 

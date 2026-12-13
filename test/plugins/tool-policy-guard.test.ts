@@ -223,7 +223,7 @@ describe('放大开销或跨会话生效的：只有 owner、要确认', () => {
 });
 
 describe('取别的会话的工具：普通门槛只有 owner，范围内门槛照原先的门槛', () => {
-  it('会话之间传话：读范围内的 1 级、不确认，范围外只有 owner（对方那一轮的回复交回本会话，等于读）', async () => {
+  it('会话之间传话：范围内（本会话树与同一个场所）1 级、不确认，范围外只有 owner（往对方会话里送消息是操作，对方那一轮的回复交回本会话是读）', async () => {
     expect(pick(await policiesOf(subagent), ['session_send'])).toEqual({
       session_send: { level: 'owner', inScope: 1, confirm: false },
     });
@@ -502,7 +502,12 @@ describe('声明了 touches 的工具', () => {
         custom_tool_show: read,
         custom_tool_update: write,
       },
-      subagent: { session_notify_idle: session, session_send: session, workflow_define: write, workflow_remove: write },
+      subagent: {
+        session_notify_idle: session,
+        session_send: ['session:read', 'session:operate'],
+        workflow_define: write,
+        workflow_remove: write,
+      },
       mcpClient: { mcp_set_server_enabled: write },
       sessionTools: { session_get_history: session },
       toolOnebot: {
