@@ -31,7 +31,7 @@ interface PluginEntry {
 | `exclusive-conflict` | 服务为独占登记期间又登记同名提供者 | `service` |
 | `service-unavailable` | 业务句柄选不到提供者（`ServiceUnavailableError`） | `service`；钉住的那一家另给 `provider` |
 
-插件显示名 `displayName` 是展示值（字符串或文字对象，类型 `unknown`）：core 不读、不校验，展示方从登记上的定义读（`getPlugin(id).definition.displayName`）。
+插件显示名 `displayName` 是展示值（字符串或文字对象），类型由 `@aalis/core` 声明：内核与 core 都不读、不校验，展示方从登记上的定义读（`getPlugin(id).definition.displayName`）。
 
 实例 id 的写法是宿主的约定，core 不解析，见 `@aalis/schema-config` 的 `parseInstanceId`。
 
