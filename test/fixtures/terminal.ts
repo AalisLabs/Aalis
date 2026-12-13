@@ -4,7 +4,7 @@ import { type ApprovalSurface, approvals } from '../../packages/api-approval/src
 import { SESSION_PROTOCOL_VERSION, sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
 import { type Endpoint, runTerminal } from '../../packages/cli/src/client.js';
 import { type Language, SOURCE_LANGUAGE } from '../../packages/cli/src/language.js';
-import { RequestFailed } from '../../packages/cli/src/session-view.js';
+import { RequestFailed, type TimelineItem } from '../../packages/cli/src/session-view.js';
 import { type App, definePlugin, optional } from '../../packages/core/src/index.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { fakeTerminal } from '../helpers/tty.js';
@@ -26,7 +26,7 @@ export const settle = (): Promise<void> => new Promise(resolve => setImmediate((
 /**
  * 登记 webui 审批面（WebUI 服务在实例里登记的那一个）；没有审批服务时用不接审批的面。在会话服务之后装
  */
-export async function webuiSurface(app: App): Promise<ApprovalSurface> {
+async function webuiSurface(app: App): Promise<ApprovalSurface> {
   let surface = DETACHED_SURFACE;
   await app.plugins.register(
     definePlugin({
@@ -45,7 +45,7 @@ export async function webuiSurface(app: App): Promise<ApprovalSurface> {
  * 内存里的实例：每次 connect 接到 app 此刻的会话服务。language 给界面的语言（缺省原文，交回 undefined 是没取到）；
  * drop 从实例那边断开现有的连接
  */
-export function memoryInstance(
+function memoryInstance(
   app: App,
   surface: ApprovalSurface,
   language: () => Language | undefined = () => SOURCE_LANGUAGE,
@@ -165,7 +165,15 @@ export function scriptedInstance(
   };
 }
 
-/** terminalOn 起的终端客户端拿到的环境 */
+export const said = (itemId: string, text: string): TimelineItem => ({
+  kind: 'agent-message',
+  itemId,
+  turnId: 't1',
+  at: 0,
+  text,
+  attachments: [],
+});
+
 export const TERMINAL_ENV = { PATH: '/zz/bin', ZZ_KEY: '<占位>' };
 
 /**
@@ -225,11 +233,7 @@ export async function terminalOn(find: () => Promise<Endpoint>, { rows = 40, col
  */
 export async function openTerminal(
   app: App,
-  {
-    rows = 40,
-    columns = 100,
-    language,
-  }: { rows?: number; columns?: number; language?: () => Language | undefined } = {},
+  { rows, columns, language }: { rows?: number; columns?: number; language?: () => Language | undefined } = {},
 ) {
   const surface = await webuiSurface(app);
   const instance = memoryInstance(app, surface, language);

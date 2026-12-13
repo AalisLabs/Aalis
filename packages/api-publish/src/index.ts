@@ -137,7 +137,8 @@ export const STATIC_EXTENSIONS = Object.keys(STATIC_TYPES);
 export function contentTypeOf(path: string): string | undefined {
   const name = path.slice(path.lastIndexOf('/') + 1);
   const dot = name.lastIndexOf('.');
-  return dot > 0 ? STATIC_TYPES[name.slice(dot + 1).toLowerCase()] : undefined;
+  const extension = name.slice(dot + 1).toLowerCase();
+  return dot > 0 && Object.hasOwn(STATIC_TYPES, extension) ? STATIC_TYPES[extension] : undefined;
 }
 
 const SEGMENT = /^[A-Za-z0-9._-]+$/;

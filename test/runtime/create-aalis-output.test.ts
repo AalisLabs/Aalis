@@ -10,7 +10,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   defaultPicks,
   describeInstallFailure,
-  installFailureKind,
   ollamaSteps,
   pluginSettings,
   renderConfig,
@@ -20,10 +19,10 @@ import {
   renderReadme,
 } from '../../packages/create-aalis/src/cli.js';
 import embeddingOllama from '../../packages/plugin-embedding-ollama/src/index.js';
-import { npmFailureKind } from '../../packages/plugin-package-manager/src/index.js';
+import { describeNpmFailure } from '../../packages/plugin-package-manager/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { defaultsFrom } from '../../packages/schema-config/src/index.js';
-import { resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
+import { linesOf, resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
 
 // create-aalis 交给用户的文字：生成的 README、结尾的「下一步」与 npm install 失败时的修法，都要与实际一致。
 
@@ -274,9 +273,10 @@ describe('npm install 失败的修法', () => {
 
   it.each(cases)('%s：认出类别（与插件市场相同），给出这一类的修法、重试命令与日志位置', (kind, stderr, advice) => {
     const output = `npm warn deprecated x@1.0.0\n${stderr}\n${logLine}\n`;
-    expect(installFailureKind(output)).toBe(kind);
-    expect(npmFailureKind(output), '插件市场认的类别').toBe(kind);
-    const text = toSource(describeInstallFailure(output, 'my-bot'));
+    const report = describeInstallFailure(output, 'my-bot');
+    expect(linesOf(report)?.[0]).toMatchObject({ params: { reason: { key: `${kind}Reason` } } });
+    expect(describeNpmFailure(output).key).toBe(`npm${kind[0].toUpperCase()}${kind.slice(1)}`);
+    const text = toSource(report);
     expect(text).toContain(advice);
     expect(text).toContain('cd my-bot && npm install');
     expect(text).toContain(LOG);
@@ -284,9 +284,10 @@ describe('npm install 失败的修法', () => {
 
   it('认不出的：两边都认不出，照旧给重试命令、日志位置与安装排障页', () => {
     const output = `npm error code EUNKNOWNTHING\nnpm error something odd\n${logLine}\n`;
-    expect(installFailureKind(output)).toBeUndefined();
-    expect(npmFailureKind(output)).toBeUndefined();
-    const text = toSource(describeInstallFailure(output, 'my-bot'));
+    const report = describeInstallFailure(output, 'my-bot');
+    expect(linesOf(report)?.[0]).toMatchObject({ params: { reason: { key: 'unknownReason' } } });
+    expect(describeNpmFailure(output).key).toBe('npmOther');
+    const text = toSource(report);
     expect(text).toContain('cd my-bot && npm install');
     expect(text).toContain(LOG);
     expect(text).toContain('https://aalis.acenyan.com/guide/troubleshooting');

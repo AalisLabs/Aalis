@@ -22,9 +22,10 @@ type LogEntry = { lines: string[] } | { item: Entry } | { interrupted: string };
  */
 type Part = { lines: string[] } | { row: Row } | { interrupted: boolean };
 
-/** 未读按它计：有字的回复，与画出来的通知（指令的回复、宿主的提示等；会话里的一步不画） */
+/** 未读按它计：有字或附件的回复，与画出来的通知（指令的回复、宿主的提示等；会话里的一步不画） */
 const isNews = (item: Entry) =>
-  (item.kind === 'agent-message' && item.text.trim() !== '') || (item.kind === 'notice' && item.step === undefined);
+  (item.kind === 'agent-message' && (item.text.trim() !== '' || item.attachments.length > 0)) ||
+  (item.kind === 'notice' && item.step === undefined);
 
 /** 相邻、turnId 相同的条目成一段，逐段交出行；open 是还在跑的回合 */
 function rowsIn(items: readonly Entry[], open: ReadonlySet<string>, taskRunning: (taskId: string) => boolean): Row[] {

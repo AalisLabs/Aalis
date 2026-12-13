@@ -3,8 +3,8 @@ import type { BoundWebui, TableRow } from '@aalis/api-webui';
 import type { ProviderEntry } from '@aalis/core';
 import { t } from './texts.js';
 
-type Entries = () => readonly ProviderEntry<WorksSite>[];
-type Preferred = () => readonly (string | undefined)[];
+export type Entries = () => readonly ProviderEntry<WorksSite>[];
+export type Preferred = () => readonly (string | undefined)[];
 type WorkKey = { destination: string; identity: string; name: string; version: string };
 
 function workKey(destination: string, identity: string, work: PublishedWork): string {
@@ -30,12 +30,18 @@ function parseKey(value: string): WorkKey {
   return key as WorkKey;
 }
 
+export function managedSite(entries: Entries, id: string) {
+  const matches = entries().filter(entry => entry.id === id);
+  const site = matches.length === 1 ? matches[0].use : undefined;
+  return site?.management ? { site, management: site.management } : undefined;
+}
+
 function destinationOf(entries: Entries, key: WorkKey) {
-  const matches = entries().filter(entry => entry.id === key.destination);
-  if (matches.length !== 1 || !matches[0].use.management || matches[0].use.management.identity !== key.identity) {
+  const target = managedSite(entries, key.destination);
+  if (!target || target.management.identity !== key.identity) {
     throw new Error('目的地已改变，请刷新页面后重新选择');
   }
-  return matches[0].use.management;
+  return target.management;
 }
 
 /** 作品管理入口。传入实时的服务提供者列表，不缓存目的地或其业务句柄。 */

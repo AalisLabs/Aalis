@@ -134,15 +134,15 @@ describe('scheduler：到点执行不等别的插件', () => {
     expect(booted.app.plugins.getPlugin('zz-slow')?.state).toBe('activating');
   });
 
-  it('下次执行在任务排上时就估，固定间隔从这一刻起算；暂停再恢复的照样估', async () => {
+  it('固定间隔从排程时起算，暂停后恢复仍保留原定的下次执行时间', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
     const booted = await boot(memoryStorage(), [job('i', { interval: 5 })]);
     expect(booted.service.getJobs()[0]?.nextRun).toBe(Date.now() + 5_000);
 
-    vi.setSystemTime(Date.now() + 3_000);
+    vi.advanceTimersByTime(3_000);
     expect(booted.service.pauseJob('i')).toBe(true);
     expect(booted.service.resumeJob('i')).toBe(true);
-    expect(booted.service.getJobs()[0]?.nextRun).toBe(Date.now() + 5_000);
+    expect(booted.service.getJobs()[0]?.nextRun).toBe(Date.now() + 2_000);
   });
 
   it('暂停的周期任务到点不执行，恢复之后照常', async () => {

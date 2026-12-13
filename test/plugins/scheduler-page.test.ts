@@ -224,7 +224,7 @@ describe('新建', () => {
     });
   });
 
-  it('暂停 + delaySeconds → 报错（一次性任务被暂停会永久卡住，无可用语义）', async () => {
+  it('用 delaySeconds 建一次性任务时不能同时勾选暂停', async () => {
     await withScheduler(async ({ create, jobs }) => {
       expect(toSource(await create({ ...base, delaySeconds: 600, paused: true }))).toEqual(
         refused(500, /没有可用语义/),
@@ -539,12 +539,12 @@ describe('激活中的页面', () => {
 });
 
 describe('存量持久化任务', () => {
-  it('「一次性 + paused」启动时告警并按未暂停处理（否则永久卡在队列里）', async () => {
+  it('存档里的一次性任务带 paused 时告警并按未暂停处理', async () => {
     await withScheduler(
       async ({ jobs, warns }) => {
         const job = jobs().find(j => j.name === 'stale');
         expect(job, '存量任务应照常加载').toBeTruthy();
-        expect(job?.paused, '存量的暂停态一次性任务被原样收下，到点跳过且不重排 = 永久卡住').toBe(false);
+        expect(job?.paused, '载入的一次性任务应处于未暂停状态').toBe(false);
         expect(
           warns.filter(w => w.includes('一次性任务却带 paused')),
           '按未暂停处理必须出声',
@@ -726,7 +726,7 @@ describe('读不出来与没排上的提示', () => {
   });
 
   // 时区无效时估算下次执行（nextFireTime）同步抛错：曾从激活里冒出去，整个插件无法启动、提示也发不出
-  it('配置文件里的任务 timeZone 无效：插件照常激活、发提示，停用的同类任务可恢复，其余任务照常', async () => {
+  it('配置文件里的任务 timeZone 无效：插件照常激活、发提示，禁用的同类任务不能恢复，其余任务照常', async () => {
     const job = {
       cron: '0 9 * * *',
       timeZone: 'Mars/Olympus',
@@ -748,10 +748,11 @@ describe('读不出来与没排上的提示', () => {
           },
         ]);
         expect(jobs().map(j => j.name)).toEqual(['tz', 'tz-off', 'every']);
-        expect(toSource(await pages.act('scheduler', 'resumeJob', { rowKey: 'tz-off' }))).toEqual({
-          status: 200,
-          body: { message: '已恢复 tz-off' },
-        });
+        expect(toSource(await pages.act('scheduler', 'resumeJob', { rowKey: 'tz-off' }))).toEqual(
+          refused(500, '任务不存在或未启用，不能恢复'),
+        );
+        const rows = await pages.data<Array<Record<string, unknown>>>('scheduler', 'jobs');
+        expect(rows.find(row => row.name === 'tz-off')).toMatchObject({ resumable: false, enabled: false });
       },
       {
         jobs: [

@@ -72,7 +72,7 @@ export const MINIMAL_BASE = [
 // 触及按一次工具调用签发凭据（这次调用能碰本机的什么），与系统工具同在这一档；隔离执行的 OS 沙箱也在这一档。
 // 聊天审批让 IM 的群与私聊里能批的人在那个窗口里批准那里发起的事，没选 IM 平台时它不接入。
 // 数据目录里的插件把 self/custom-plugins 下的插件包交给宿主装载，与人设、技能同在这一档。
-export const STANDARD_EXTRA = [
+const STANDARD_EXTRA = [
   '@aalis/plugin-persona',
   '@aalis/plugin-memory-summary',
   '@aalis/plugin-user-profile',
@@ -223,7 +223,7 @@ export interface Picks {
 }
 
 /** 装哪些插件：full 档另带实时查到的官方插件（查不到为 null，回退离线表） */
-export type Plan =
+type Plan =
   | { tier: 'bare' }
   | { tier: 'full'; catalog: string[] | null }
   | { tier: 'minimal' | 'standard'; picks: Picks };
@@ -311,13 +311,13 @@ export function ollamaHost(raw: string | undefined): string | undefined {
   if (!value) return undefined;
   const withScheme = /^[a-z][a-z\d+.-]*:\/\//i.test(value);
   const href = withScheme ? value : `http://${value}`;
-  if (!URL.canParse(href)) throw new TextError(t('badOllamaHost', { value }));
+  if (!/^https?:\/\//i.test(href) || !URL.canParse(href)) throw new TextError(t('badOllamaHost', { value }));
   const url = new URL(href);
   if (!withScheme && !/:\d+$/.test(value.split('/')[0])) url.port = '11434';
   return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
 }
 
-export interface OllamaProbe {
+interface OllamaProbe {
   base: string;
   /** 已拉的模型名，如 qwen3:8b */
   models: string[];
@@ -375,12 +375,13 @@ export function ollamaSteps(picks: Picks, probe: OllamaProbe | null): TextRef[] 
   return steps;
 }
 
-// ── live 插件目录（full 档枚举 + 版本号复用） ────────────
+// ── live 插件目录（full 档枚举） ────────────
 //
 // 搜索走官方源（keyword:aalis-plugin，同市场页约定）；npm 镜像（淘宝等）多不支持
 // search API，故这里固定官方源、可 --registry 覆盖。生成项目的 npm install 仍用
 // 用户自己的 npm 配置（与此解耦）。离线/失败回退到静态 STATIC_OTHERS。
 const DEFAULT_REGISTRY = 'https://registry.npmjs.org';
+const registryBase = (registry: string) => registry.replace(/\/+$/, '') || DEFAULT_REGISTRY;
 const AALIS_KEYWORD = 'aalis-plugin';
 
 /**
@@ -454,15 +455,17 @@ export function toPluginCatalog(data: { objects?: Array<{ package: { name: strin
 
 // ── 输入校验（纯函数，便于单测；交互层在出错时重问而非静默吞）──────────
 
-export type IndexParse = { ok: true; indices: number[] } | { ok: false; error: TextRef };
-
 /**
  * 解析「序号选择」输入：兼容逗号或空格分隔（"1,2" / "1, 2" / "1 2" 等价）。
  * 严格校验——任何非纯数字 token、越界、重复、或 exclusive 多选都返回 ok:false + 可读错误，
  * 由调用方重问；不做 parseInt 宽容 + filter 静默丢弃坏输入。
  * 空串视为 ok:[]（「空=默认/不选」的语义由调用方决定）。
  */
-export function parseIndexSelection(raw: string, count: number, mode: 'multi' | 'exclusive'): IndexParse {
+export function parseIndexSelection(
+  raw: string,
+  count: number,
+  mode: 'multi' | 'exclusive',
+): { ok: true; indices: number[] } | { ok: false; error: TextRef } {
   const tokens = raw.split(/[\s,]+/).filter(Boolean);
   const indices: number[] = [];
   for (const token of tokens) {
@@ -485,7 +488,7 @@ export function parseYesNo(ans: string, def: boolean): boolean | null {
   return null;
 }
 
-export type ValidationResult = { ok: true } | { ok: false; error: TextRef };
+type ValidationResult = { ok: true } | { ok: false; error: TextRef };
 
 /**
  * 校验是否为合法 npm 包名（生成项目/插件的 package.json `name`）。覆盖 npm 核心规则的常见子集：
@@ -620,11 +623,24 @@ export function createPrompter(
 /** 按关键词检索源上的包；失败返回 null */
 async function search(registry: string, keyword: string): Promise<Found[] | null> {
   try {
-    const base = registry.replace(/\/+$/, '') || DEFAULT_REGISTRY;
+    const base = registryBase(registry);
     const url = `${base}/-/v1/search?text=${encodeURIComponent(`keywords:${keyword}`)}&size=100`;
     const r = await fetch(url, { signal: AbortSignal.timeout(8000) });
     if (!r.ok) return null;
-    return ((await r.json()) as { objects?: Found[] }).objects ?? [];
+    const objects = ((await r.json()) as { objects?: unknown } | null)?.objects;
+    if (
+      !Array.isArray(objects) ||
+      !objects.every(
+        entry =>
+          typeof entry?.package?.name === 'string' &&
+          validateNpmName(entry.package.name).ok &&
+          (entry.package.keywords === undefined ||
+            (Array.isArray(entry.package.keywords) &&
+              entry.package.keywords.every((word: unknown) => typeof word === 'string'))),
+      )
+    )
+      return null;
+    return objects;
   } catch {
     return null;
   }
@@ -655,7 +671,7 @@ async function findLanguagePacks(registry: string, tag: string): Promise<{ langu
 /** 没找到语言包时的提示：检索失败写连不上；源是官方源时只说没有，别的源另提示它可能不支持检索 */
 export function packSearchMiss(registry: string, failed: boolean, language: { name: string; tag: string }): TextRef {
   if (failed) return t('packSearchFailed', { registry, ...language });
-  const official = (registry.replace(/\/+$/, '') || DEFAULT_REGISTRY) === DEFAULT_REGISTRY;
+  const official = registryBase(registry) === DEFAULT_REGISTRY;
   return t(official ? 'packSearchEmpty' : 'packSearchEmptyMirror', { registry, ...language });
 }
 
@@ -668,7 +684,7 @@ const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/
 /** 查 {registry}/{pkg}/{tag}，即这个标签指向的版本；失败、没有这个标签或版本号认不出写法（见 VERSION）时返回 null */
 async function fetchTagVersion(registry: string, pkg: string, tag: string): Promise<string | null> {
   try {
-    const base = registry.replace(/\/+$/, '') || DEFAULT_REGISTRY;
+    const base = registryBase(registry);
     const r = await fetch(`${base}/${pkg}/${tag}`, { signal: AbortSignal.timeout(8000) });
     if (!r.ok) return null;
     const j = (await r.json()) as { version?: unknown };
@@ -962,30 +978,23 @@ export function renderNextSteps(o: {
 
 // ── npm install ───────────────────────────────────────────
 
-/** npm 失败的几类：与插件市场（plugin-package-manager 的 npmFailureKind）同一套，核对用例钉住 */
-type InstallFailureKind = 'disk' | 'permission' | 'platform' | 'peer' | 'browser' | 'native' | 'missing' | 'network';
-
 /**
  * npm install 失败的几类原因：按 npm 的报错认，第一行是原因，其余是修法。浏览器下载与原生编译先于网络认：它们的输出里也可能
  * 带网络错误码，但修法不同
  */
 const INSTALL_FAILURES: Array<{
-  kind: InstallFailureKind;
   match: RegExp;
   explain(stderr: string, found: RegExpExecArray): TextRef[];
 }> = [
   {
-    kind: 'disk',
     match: /\bENOSPC\b/,
     explain: () => [t('diskReason'), t('diskFix')],
   },
   {
-    kind: 'permission',
     match: /\bEACCES\b/,
     explain: () => [t('permissionReason'), t('permissionFix'), t('permissionExample')],
   },
   {
-    kind: 'platform',
     match: /\bEBADPLATFORM\b/,
     explain: stderr => {
       const pkg = /Unsupported platform for (\S+?)@\d/.exec(stderr)?.[1];
@@ -994,17 +1003,14 @@ const INSTALL_FAILURES: Array<{
     },
   },
   {
-    kind: 'peer',
     match: /\bERESOLVE\b/,
     explain: () => [t('peerReason'), t('peerFix')],
   },
   {
-    kind: 'browser',
     match: /Failed to set up (?:chrome|chrome-headless-shell|firefox)\b|node_modules[\\/]puppeteer\s*$/m,
     explain: () => [t('browserReason'), t('browserMirror'), t('browserSkip')],
   },
   {
-    kind: 'native',
     match: /gyp ERR!|node-gyp|prebuild-install/,
     explain: stderr => {
       const pkg = /^npm (?:error|ERR!) path \S*node_modules[\\/]((?:@[^\\/\s]+[\\/])?[^\\/\s]+)\s*$/m.exec(stderr)?.[1];
@@ -1013,35 +1019,25 @@ const INSTALL_FAILURES: Array<{
     },
   },
   {
-    kind: 'missing',
     match: /\b(E404|ETARGET)\b/,
     explain: (_stderr, [, code]) => [t('missingReason', { code }), t('missingFix')],
   },
   {
-    kind: 'network',
     match: /\b(ENOTFOUND|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN)\b/,
     explain: (_stderr, [, code]) => [t('networkReason', { code }), t('networkFix')],
   },
 ];
 
-/** 按先后认 npm 的报错：第一个对上的类别与匹配结果 */
-function recognize(stderr: string) {
-  for (const failure of INSTALL_FAILURES) {
-    const found = failure.match.exec(stderr);
-    if (found) return { failure, found };
-  }
-  return undefined;
-}
-
-/** npm 的报错认出是哪一类，认不出时为 undefined */
-export function installFailureKind(stderr: string): InstallFailureKind | undefined {
-  return recognize(stderr)?.failure.kind;
-}
-
 /** npm install 失败后给用户的说明：认得出的写明原因与修法，认不出的指向上面 npm 的报错；都带重试命令与日志位置 */
 export function describeInstallFailure(stderr: string, dir: string): TextRef {
-  const known = recognize(stderr);
-  const [reason, ...fixes] = known ? known.failure.explain(stderr, known.found) : [t('unknownReason')];
+  let explanation: TextRef[] | undefined;
+  for (const failure of INSTALL_FAILURES) {
+    const found = failure.match.exec(stderr);
+    if (!found) continue;
+    explanation = failure.explain(stderr, found);
+    break;
+  }
+  const [reason, ...fixes] = explanation ?? [t('unknownReason')];
   const log = /A complete log of this run can be found in:\s*(\S+)/.exec(stderr)?.[1];
   return textLines([
     t('installFailed', { reason }),
@@ -1120,7 +1116,7 @@ const NON_TTY_GUIDE = textLines(['', t('nonTty'), t('nonTtyYes'), t('nonTtyTier'
 const NO_PACK = '';
 
 /** 提问得到的答案 */
-export interface Answers {
+interface Answers {
   projectName: string;
   plan: Plan;
   /** 要装的插件：档与所选，加上一起装的语言包 */
@@ -1195,9 +1191,11 @@ export async function collect(
   if (!enabled.has(I18N)) return { projectName, plan, enabled, probe, ui };
 
   // 没给 --lang、系统语言又没有插件提供时：交互模式按关键词找语言包，问是否一起装；非交互不检索，只提示
+  if (o.languages) return { projectName, plan, enabled, probe, ui, languages: [...o.languages] };
   const provided = [...FIRST_PARTY_LANGUAGES];
+  let at = matchLanguage([o.system], provided);
   const language = { name: selfName(o.system), tag: o.system };
-  if (!o.languages && matchLanguage([o.system], provided) === undefined) {
+  if (at === undefined) {
     if (prompter) {
       const found = await findLanguagePacks(o.registry, o.system);
       if (!found || found.names.length === 0) {
@@ -1208,15 +1206,15 @@ export async function collect(
         if (pack !== NO_PACK) {
           enabled.add(pack);
           provided.push(found.language);
+          at = matchLanguage([o.system], provided);
         }
       }
     }
-    if (matchLanguage([o.system], provided) === undefined) console.warn(show(t('languageUnprovided', language)));
+    if (at === undefined) console.warn(show(t('languageUnprovided', language)));
   }
   // 默认的语言列表：系统语言有插件提供时排第一（写成提供它的那种，如 zh-TW 写 zh-CN），其后是安装界面的语言与其余
-  const at = matchLanguage([o.system], provided);
   const defaults = [...new Set([...(at === undefined ? [] : [provided[at]]), ui, ...provided])];
-  const languages = o.languages ? [...o.languages] : prompter ? await orderLanguages(prompter, defaults) : defaults;
+  const languages = prompter ? await orderLanguages(prompter, defaults) : defaults;
   return { projectName, plan, enabled, probe, ui, languages };
 }
 
@@ -1230,7 +1228,7 @@ async function orderLanguages(p: Prompter, defaults: readonly string[]): Promise
 }
 
 /**
- * 写出项目：package.json、入口（装了 WebUI 服务的另有终端客户端的入口）、数据目录（配置与空的密钥文件）、.gitignore 与 README。生成物的语言只取 answers.ui（第一问选的
+ * 写出项目：package.json、入口（含 WebUI 服务时用 npm 脚本调用 aalis 命令）、数据目录（配置与空的密钥文件）、.gitignore 与 README。生成物的语言只取 answers.ui（第一问选的
  * 安装界面语言），不看识别到的系统语言
  */
 export async function writeProject(

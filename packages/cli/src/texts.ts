@@ -8,6 +8,7 @@ const SOURCE = {
   viewChat: '聊天',
   viewHelp: '帮助',
   welcome: '欢迎使用 {app}。按 {key} 查看快捷键。',
+  smallTerminal: '请放大终端至 40 列 14 行',
   online: '已连接',
   offline: '连接断开，正在重连',
   settledApproved: '审批 {tool}：已批准{turn, select, yes {（这一轮都批）} other {}}',
@@ -106,7 +107,7 @@ const SOURCE = {
   tipRestore: '• 退出时自动恢复原终端内容（alternate screen）。',
   tipCommands:
     '• 以 / 开头的输入按指令处理：/new、/resume 与 /continue 由终端处理，别的由 {app} 处理（输入 /help 列出它的指令）；其余发给 agent。',
-  tipKeys: '• ↑/↓、PgUp/PgDn、Home/End 滚动帮助页；选择 / 复制文本直接用终端原生操作。',
+  tipKeys: '聊天和帮助都能用 PgUp/PgDn 翻页。帮助页还支持 ↑/↓、Home/End。选择和复制用终端原生操作。',
   viewLine: '{view}：{total, number} 行，scroll {scroll}  按 Ctrl+T 回到聊天',
   footerBack: '返回',
   footerExit: '退出',

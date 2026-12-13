@@ -131,7 +131,7 @@ export default definePlugin({
       services.use.preferred(worksSite),
     ];
     registerWorksPage(webui.use, () => site.list(), preferred);
-    createUploadPage(webui.use, () => site.list(), preferred);
+    lifecycle.use.onDispose(createUploadPage(webui.use, () => site.list(), preferred));
     // 更新与下线按作品的主人判：说明交给权限的实现列出
     if (contributions.present)
       contributions.use.contribute('authority:scope', {

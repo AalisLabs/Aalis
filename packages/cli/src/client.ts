@@ -47,7 +47,8 @@ const PRESENCE_REFRESH_MS = 60_000;
 
 /** 连上实例、接管终端，直到 Ctrl+C 或握手被拒；交回退出码。第一次没连上时写明原因，退出码 1 */
 export async function runTerminal(deps: TerminalDeps): Promise<number> {
-  let language = SOURCE_LANGUAGE;
+  let translate = localizer(SOURCE_LANGUAGE);
+  let languageRequest = 0;
   let endpoint: Endpoint | undefined;
   /** 当前的连接：连上之后、断开之前 */
   let link: SessionLink | undefined;
@@ -68,7 +69,7 @@ export async function runTerminal(deps: TerminalDeps): Promise<number> {
     load: items => tui.load(items),
     item: (item, insertBefore, replace) => tui.item(item, insertBefore, replace),
     delta: (itemId, text) => tui.delta(itemId, text),
-    tasks: () => tui.tasks(),
+    tasks: () => tui.refresh(),
     requested: approval => tui.requested(approval),
     settled: settlement => tui.settled(settlement),
     lost: (sessionId, error) => tui.lost(sessionId, error),
@@ -79,7 +80,7 @@ export async function runTerminal(deps: TerminalDeps): Promise<number> {
     output: deps.output,
     view,
     displayName: deps.displayName,
-    localize: value => localizer(language)(value),
+    localize: value => translate(value),
     connection: () => ({ address: endpoint?.address ?? '-', data: deps.data, protocol: SESSION_PROTOCOL_VERSION }),
     online: () => attached,
     active: () => {
@@ -96,9 +97,10 @@ export async function runTerminal(deps: TerminalDeps): Promise<number> {
   }
 
   async function refreshLanguage(): Promise<void> {
+    const request = ++languageRequest;
     const next = await endpoint?.language();
-    if (!next) return;
-    language = next;
+    if (!next || request !== languageRequest || !attached) return;
+    translate = localizer(next);
     tui.refresh();
   }
 
@@ -110,7 +112,6 @@ export async function runTerminal(deps: TerminalDeps): Promise<number> {
     tui.disconnected();
     if (!attached) return;
     attached = false;
-    tui.refresh();
     schedule();
   }
 
@@ -182,7 +183,7 @@ export async function runTerminal(deps: TerminalDeps): Promise<number> {
     deps.error(err instanceof Error ? err.message : String(err));
     return 1;
   }
-  tui.start();
+  if (!exiting) tui.start();
   return finished;
 }
 

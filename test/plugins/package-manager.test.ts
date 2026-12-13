@@ -98,7 +98,6 @@ function usePlugins(deps: PackageManagerDeps, plugins: Snap[], host: readonly st
 interface Harness {
   deps: PackageManagerDeps;
   execCalls: Array<{ cmd: string; args: string[]; env?: Record<string, string | undefined> }>;
-  deleted: string[]; // rm 删除的路径
 }
 
 /**
@@ -108,7 +107,6 @@ interface Harness {
  */
 function makeHarness(
   opts: {
-    exists?: Set<string>;
     /** `npm view <spec> keywords --json` 的原样输出（装前类型闸读它）；缺省为插件关键词。 */
     viewOut?: string;
     failOn?: string; // npm/cp/test
@@ -128,9 +126,6 @@ function makeHarness(
   } = {},
 ): Harness {
   const execCalls: Harness['execCalls'] = [];
-  const deleted: string[] = [];
-  const exists = new Set(opts.exists ?? []);
-
   const proc = {
     // 预检在副本目录里跑，避免 --dry-run 污染 live tree 的 hidden lockfile
     makeTempDir: vi.fn(async () => ({ path: '/tmp/fake-preflight', cleanup: async () => {} })),
@@ -138,15 +133,9 @@ function makeHarness(
       async (cmd: string, args: readonly string[], o?: { env?: Record<string, string> }): Promise<ExecResult> => {
         execCalls.push({ cmd, args: [...args], env: o?.env });
         if (cmd === 'test') {
-          // test -d|-f <path>：存在返回 0，否则 exit 1（抛错）
-          if (exists.has(args[1])) return { stdout: '', stderr: '', code: 0 } as ExecResult;
           const e = new Error('test: 不存在') as Error & { result?: ExecResult };
           e.result = { stdout: '', stderr: '', code: 1 } as ExecResult;
           throw e;
-        }
-        if (cmd === 'rm') {
-          deleted.push(args[args.length - 1]); // rm -rf/-f <path>
-          return { stdout: '', stderr: '', code: 0 } as ExecResult;
         }
         if (cmd === 'npm' && args[0] === 'view') {
           if (opts.failView !== undefined) {
@@ -166,6 +155,7 @@ function makeHarness(
     ),
   } as unknown as ProcessService;
 
+  const loaded = (name: string) => (opts.registered ?? ['@scope/foo', 'foo', '@scope/ui']).includes(name);
   const deps: PackageManagerDeps = {
     proc,
     log: {
@@ -185,8 +175,8 @@ function makeHarness(
     },
     rescanPlugins: async () => opts.rescan ?? ['@scope/foo'],
     // 默认认为目标已就位（多数用例走成功路径）；需要测失败态的用例显式传 registered: []
-    isPluginRegistered: name => (opts.registered ?? ['@scope/foo', 'foo', '@scope/ui']).includes(name),
-    loaded: name => (opts.registered ?? ['@scope/foo', 'foo', '@scope/ui']).includes(name),
+    isPluginRegistered: loaded,
+    loaded,
     loadFailure: () => undefined,
     pluginStatus: () => [],
     services: { names: () => [], inspect: () => [] },
@@ -199,7 +189,7 @@ function makeHarness(
       opts.restarts?.push(r);
     }),
   };
-  return { deps, execCalls, deleted };
+  return { deps, execCalls };
 }
 
 describe('纯函数判据', () => {
@@ -1383,7 +1373,10 @@ describe('uninstall', () => {
     expect(npm).toHaveLength(1);
     expect(npm[0].args[0]).toBe('uninstall');
     expect(npm[0].args).toContain('@scope/foo');
-    expect(h.deleted, '不再 rm -rf 任何目录——那条路径能删掉用户自己的源码').toHaveLength(0);
+    expect(
+      h.execCalls.filter(call => call.cmd === 'rm'),
+      '不再 rm -rf 任何目录——那条路径能删掉用户自己的源码',
+    ).toHaveLength(0);
     expect(h.deps.unloadPlugin).toHaveBeenCalledWith('@scope/foo');
     // 与在终端里 npm uninstall 一致：配置段与密钥留着，只清停用标记
     expect(h.deps.cleanupConfig).toHaveBeenCalledWith(['@scope/foo'], false);
@@ -1753,6 +1746,23 @@ describe('自锁闸：生产接线算出的撤销通道名单', () => {
 // 下列经 App 真装载 package-manager，钉就位判据与全部 instanceId。
 // ════════════════════════════════════════════════════════════
 
+async function singlePackage(app: App, root: string, name: string, meta: { keywords?: string[]; version?: string }) {
+  const host = app.bind({ provide, services });
+  host.provide.use(
+    defineService<object>('process'),
+    mockProcess({
+      [`${root}/package.json`]: JSON.stringify({ dependencies: { [name]: '^1.0.0' } }),
+      [`${root}/node_modules/${name}/package.json`]: JSON.stringify({ name, ...meta }),
+    }),
+  );
+  provideHostPaths(app, root);
+  await registerNetwork(app);
+  await app.plugins.register(packageManagerPlugin, {});
+  await pluginsSettled(app);
+  const svc = host.services.use.get(packageManager);
+  if (!svc) throw new Error('package-manager 未就绪');
+  return svc;
+}
 const productionApps: App[] = [];
 afterEach(async () => {
   for (const app of productionApps.splice(0)) await app.stop().catch(() => {});
@@ -1923,7 +1933,6 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     const dep = defineService<object>('audit-pm-dep');
     const { app } = hostedApp();
     productionApps.push(app);
-    const host = app.bind({ provide, services });
 
     await app.plugins.register(
       definePlugin({
@@ -1939,22 +1948,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     await pluginsSettled(app);
     provideLoadedSource(app);
 
-    host.provide.use(
-      defineService<object>('process'),
-      mockProcess({
-        [`${PAGE}/package.json`]: JSON.stringify({ dependencies: { [PROVIDER]: '^1.0.0' } }),
-        [`${PAGE}/node_modules/${PROVIDER}/package.json`]: JSON.stringify({
-          name: PROVIDER,
-          keywords: ['aalis', 'aalis-plugin'],
-        }),
-      }),
-    );
-    provideHostPaths(app, PAGE);
-    await registerNetwork(app);
-    await app.plugins.register(packageManagerPlugin, {});
-    await pluginsSettled(app);
-    const svc = host.services.use.get(packageManager);
-    if (!svc) throw new Error('package-manager 未就绪');
+    const svc = await singlePackage(app, PAGE, PROVIDER, { keywords: ['aalis', 'aalis-plugin'] });
 
     expect(svc.serviceDependents(PROVIDER)).toEqual([CONSUMER]);
     const r = await svc.uninstall(PROVIDER);
@@ -1974,7 +1968,6 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     const gate = deferred<void>();
     const { app } = hostedApp();
     productionApps.push(app);
-    const host = app.bind({ provide, services });
     await app.plugins.register(
       definePlugin({
         name: PROVIDER,
@@ -1987,22 +1980,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     );
     await app.plugins.register(definePlugin({ name: CONSUMER, uses: { dep }, apply() {} }), {});
     provideLoadedSource(app, { [PROVIDER]: [dep.name], [UPSTREAM]: [upstream.name] });
-    host.provide.use(
-      defineService<object>('process'),
-      mockProcess({
-        [`${PAGE}/package.json`]: JSON.stringify({ dependencies: { [PROVIDER]: '^1.0.0' } }),
-        [`${PAGE}/node_modules/${PROVIDER}/package.json`]: JSON.stringify({
-          name: PROVIDER,
-          keywords: ['aalis', 'aalis-plugin'],
-        }),
-      }),
-    );
-    provideHostPaths(app, PAGE);
-    await registerNetwork(app);
-    await app.plugins.register(packageManagerPlugin, {});
-    await pluginsSettled(app);
-    const svc = host.services.use.get(packageManager);
-    if (!svc) throw new Error('package-manager 未就绪');
+    const svc = await singlePackage(app, PAGE, PROVIDER, { keywords: ['aalis', 'aalis-plugin'] });
 
     // 上游的激活停在闸上，放行之后才提供服务
     const registering = app.plugins.register(
@@ -2245,20 +2223,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     const ROOT_DIR = '/abs-pm-norestart';
     const { app } = hostedApp();
     productionApps.push(app);
-    const host = app.bind({ provide, services });
-    host.provide.use(
-      defineService<object>('process'),
-      mockProcess({
-        [`${ROOT_DIR}/package.json`]: JSON.stringify({ dependencies: { foo: '^1.0.0' } }),
-        [`${ROOT_DIR}/node_modules/foo/package.json`]: JSON.stringify({ name: 'foo', version: '1.0.0' }),
-      }),
-    );
-    provideHostPaths(app, ROOT_DIR);
-    await registerNetwork(app);
-    await app.plugins.register(packageManagerPlugin, {});
-    await pluginsSettled(app);
-    const svc = host.services.use.get(packageManager);
-    if (!svc) throw new Error('package-manager 未就绪');
+    const svc = await singlePackage(app, ROOT_DIR, 'foo', { version: '1.0.0' });
     const r = await svc.update([{ name: 'foo', version: '1.0.1' }]);
     expect(toSource(r)).toEqual({
       ok: true,
@@ -2273,22 +2238,10 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     const ROOT_DIR = '/abs-pm-restart';
     const { app } = hostedApp();
     productionApps.push(app);
-    const host = app.bind({ provide, services });
+    const host = app.bind({ provide });
     const asked: Array<{ rollback?: RestartRollback } | undefined> = [];
     host.provide.use(hostRestart, { restart: opts => void asked.push(opts) }, { exclusive: true });
-    host.provide.use(
-      defineService<object>('process'),
-      mockProcess({
-        [`${ROOT_DIR}/package.json`]: JSON.stringify({ dependencies: { foo: '^1.0.0' } }),
-        [`${ROOT_DIR}/node_modules/foo/package.json`]: JSON.stringify({ name: 'foo', version: '1.0.0' }),
-      }),
-    );
-    provideHostPaths(app, ROOT_DIR);
-    await registerNetwork(app);
-    await app.plugins.register(packageManagerPlugin, {});
-    await pluginsSettled(app);
-    const svc = host.services.use.get(packageManager);
-    if (!svc) throw new Error('package-manager 未就绪');
+    const svc = await singlePackage(app, ROOT_DIR, 'foo', { version: '1.0.0' });
     const r = await svc.update([{ name: 'foo', version: '1.0.1' }]);
     expect(r.ok).toBe(true);
     expect(r.restarting).toBe(true);

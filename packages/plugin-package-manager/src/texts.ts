@@ -34,6 +34,8 @@ const SOURCE = {
     '已中止，没有生效：package.json 与锁文件已还原到操作前；node_modules 可能与它们不一致，在安装目录执行 npm install 即可对齐（之后任何一次市场的装、卸、更新也会顺带对齐）',
   interruptedRestoreFailed:
     '已中止，但这些文件没能还原到操作前，需要手动恢复：{items, list}；node_modules 可能与 package.json、锁文件不一致，恢复之后在安装目录执行 npm install 即可对齐',
+  installedNeedsRestart: '已安装 {target}，正在运行的仍是安装前的版本，请重启后使用新版本',
+  npmRestoreFailed: '{reason}。这些文件还原失败，请手动恢复：{items, list}',
   restoreFailedItem: '{path}（{error}）',
   snapshotUnreadable: '没有改动：{path} 在却读不出，取不到操作前的那份就不启动 npm',
   opUpdate: '更新 {names, list}',

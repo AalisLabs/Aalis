@@ -442,7 +442,7 @@ function run(caps: Caps): void {
     }
     let parsed: { logit?: unknown; threshold?: unknown; version?: unknown };
     try {
-      parsed = JSON.parse(text);
+      parsed = JSON.parse(text) ?? {};
     } catch {
       fail(t('notJson'));
       return fallback('侧车请求失败');

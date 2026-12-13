@@ -92,7 +92,8 @@ export function normalizeConfig(cfg: ParsedConfig): LayaConfig {
     triggerNames: splitNames(cfg.triggerNames),
     muteKeywords: splitNames(cfg.muteKeywords),
     muteTimeSeconds: cfg.muteTimeSeconds > 0 ? Math.floor(cfg.muteTimeSeconds) : configSchema.muteTimeSeconds.default,
-    timeoutMs: cfg.timeoutMs > 0 ? cfg.timeoutMs : configSchema.timeoutMs.default,
+    timeoutMs:
+      cfg.timeoutMs > 0 && cfg.timeoutMs <= 2 ** 31 - 1 ? Math.ceil(cfg.timeoutMs) : configSchema.timeoutMs.default,
     historyRows:
       Number.isInteger(cfg.historyRows) && cfg.historyRows > 0 ? cfg.historyRows : configSchema.historyRows.default,
   };

@@ -467,3 +467,32 @@ describe('create-aalis-plugin 的显示语言', () => {
     expect(existsSync(join(dir, 'zz-demo'))).toBe(false);
   });
 });
+
+it.each([
+  'not-a-version',
+  '1.0.0',
+  '0.1.0-a.01',
+  ['0.2.0'],
+  '0.2.1-rc.1+build.01',
+])('源返回 %j 时只按有效的 0.x 版本声明依赖', async version => {
+  const dir = await mkdtemp(join(tmpdir(), 'aalis-version-'));
+  dirs.push(dir);
+  const preload = join(dir, 'registry.mjs');
+  await writeFile(
+    preload,
+    `globalThis.fetch = async url => Response.json({ version: url.includes('/core/') ? ${JSON.stringify(version)} : '0.9.0' })`,
+  );
+  const result = run(process.execPath, ['--import', preload, '--import', tsx, cli, 'demo', '--yes'], {
+    cwd: dir,
+    env: envOf('zh_CN.UTF-8'),
+  });
+  if (version === '0.2.1-rc.1+build.01') {
+    await result;
+    expect(JSON.parse(await readFile(join(dir, 'demo', 'package.json'), 'utf8')).devDependencies['@aalis/core']).toBe(
+      `>=${version} <1.0.0`,
+    );
+    return;
+  }
+  await expect(result).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('@aalis/core') });
+  expect(existsSync(join(dir, 'demo'))).toBe(false);
+});

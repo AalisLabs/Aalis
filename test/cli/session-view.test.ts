@@ -7,6 +7,7 @@ import {
   SessionView,
   type TimelineItem,
 } from '../../packages/cli/src/session-view.js';
+import { said, TERMINAL_ENV } from '../fixtures/terminal.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
@@ -20,19 +21,8 @@ import { deferred } from '../helpers/deferred.js';
 
 const SESSION = 's1';
 const EPOCH = 'e1';
-/** 交给会话视图的环境 */
-const ENV = { PATH: '/zz/bin', ZZ_KEY: '<占位>' };
-
 type Reply = (params: Record<string, unknown>) => unknown;
 
-const said = (itemId: string, text: string): TimelineItem => ({
-  kind: 'agent-message',
-  itemId,
-  turnId: 't1',
-  at: 0,
-  text,
-  attachments: [],
-});
 const openTurn: TimelineItem = { kind: 'turn', itemId: 't1', turnId: 't1', at: 0 };
 
 /**
@@ -44,7 +34,7 @@ function fakeServer(view: SessionView, replies: Record<string, Reply> = {}) {
   const afterSubscribe: Array<{ method: string; params: unknown }> = [];
   const send = (frame: Record<string, unknown>) => view.receive(JSON.stringify({ jsonrpc: '2.0', ...frame }));
   const handlers: Record<string, Reply> = {
-    initialize: () => ({ protocolVersion: '0.4.0' }),
+    initialize: () => ({ protocolVersion: SESSION_PROTOCOL_VERSION }),
     'background/watch': () => ({}),
     'background/list': () => ({ tasks: [] }),
     'session/subscribe': () => ({ epoch: EPOCH, seq: 0, items: [openTurn], approvals: [] }),
@@ -86,7 +76,7 @@ function makeView() {
   const settled: Array<[string, string]> = [];
   const lost: Array<[string, string]> = [];
   let configChanges = 0;
-  const view = new SessionView(ENV, {
+  const view = new SessionView(TERMINAL_ENV, {
     load: snapshot => void loads.push(snapshot),
     item: (item, insertBefore, replace) => {
       items.push(item);
@@ -248,6 +238,8 @@ describe('终端客户端的会话视图：握手、后台任务与连接', () =
     gate.resolve();
     await attached;
     expect(v.view.taskRunning('task-1')).toBe(true);
+    fake.push('background/changed', { upserts: [{ ...running('task-1'), status: 'completed' }], removes: [] });
+    expect(v.view.taskRunning('task-1')).toBe(false);
 
     const bare = makeView();
     const unsupported = fakeServer(bare.view, {
@@ -255,7 +247,8 @@ describe('终端客户端的会话视图：握手、后台任务与连接', () =
         throw new RequestFailed('<没有登记>', 'unsupported');
       },
     });
-    await expect(bare.view.attach(unsupported.link)).resolves.toBeDefined();
+    await bare.view.attach(unsupported.link);
+    expect(bare.view.taskRunning('task-1')).toBe(false);
   });
 
   it('握手被拒（版本不合）：attach 以 RequestFailed 失败，带会话服务给的说明', async () => {
@@ -293,7 +286,7 @@ describe('终端客户端的会话视图：握手、后台任务与连接', () =
     await expect.poll(() => again.called('session/subscribe')).toBe(1);
     expect(again.requests.find(r => r.method === 'session/subscribe')?.params).toEqual({
       sessionId: SESSION,
-      env: ENV,
+      env: TERMINAL_ENV,
     });
     await expect.poll(() => v.loads.length).toBe(2);
   });
@@ -315,7 +308,7 @@ describe('终端客户端的会话视图：握手、后台任务与连接', () =
     await v.view.open('s2');
     expect(v.fake.requests.slice(-2)).toEqual([
       { method: 'session/unsubscribe', params: { sessionId: SESSION } },
-      { method: 'session/subscribe', params: { sessionId: 's2', env: ENV } },
+      { method: 'session/subscribe', params: { sessionId: 's2', env: TERMINAL_ENV } },
     ]);
     expect(v.view.current()).toBe('s2');
     expect(v.loads).toHaveLength(2);
@@ -332,22 +325,41 @@ describe('终端客户端的会话视图：握手、后台任务与连接', () =
     expect(v.loads).toHaveLength(2);
   });
 
-  it('重连时重新订阅还没回就另起会话：回来的快照不交', async () => {
+  async function switchBeforeResubscribe(next: string | undefined, reply: () => unknown) {
     const v = await following();
     v.view.drop();
     const gate = deferred<void>();
     const again = fakeServer(v.view, {
-      'session/subscribe': async () => {
+      'session/subscribe': async ({ sessionId }) => {
+        if (sessionId !== SESSION) return { epoch: EPOCH, seq: 0, items: [], approvals: [] };
         await gate.promise;
-        return { epoch: EPOCH, seq: 0, items: [said('a1', '<原来的>')], approvals: [] };
+        return reply();
       },
     });
     await v.view.attach(again.link);
     expect(again.called('session/subscribe')).toBe(1);
-    await v.view.open(undefined);
+    await v.view.open(next);
     gate.resolve();
     await new Promise(resolve => setImmediate(resolve));
+    return v;
+  }
+
+  it('重连时重新订阅还没回就另起会话：回来的快照不交', async () => {
+    const v = await switchBeforeResubscribe(undefined, () => ({
+      epoch: EPOCH,
+      seq: 0,
+      items: [said('a1', '<原来的>')],
+      approvals: [],
+    }));
     expect(v.loads).toHaveLength(1);
+  });
+
+  it('重连订阅的错误晚于切换会话时保留新订阅', async () => {
+    const v = await switchBeforeResubscribe('s2', () => {
+      throw new RequestFailed('已删除', 'not-found');
+    });
+    expect(v.view.current()).toBe('s2');
+    expect(v.lost).toEqual([]);
   });
 
   it('另起会话（不给会话）：退订原来的，没有当前会话，推送丢掉，接上新连接时也不再订', async () => {
@@ -380,6 +392,6 @@ describe('终端客户端的会话视图：握手、后台任务与连接', () =
     await v.view.attach(again.link);
     await expect
       .poll(() => again.requests.find(r => r.method === 'session/subscribe')?.params)
-      .toEqual({ sessionId: 's3', env: ENV });
+      .toEqual({ sessionId: 's3', env: TERMINAL_ENV });
   });
 });

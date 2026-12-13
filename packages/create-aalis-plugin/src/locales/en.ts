@@ -24,6 +24,7 @@ export default defineLocale<Source>()({
   scopeInvalid:
     'The scope “{scope}” is invalid (it must start with a lowercase letter or digit and contain only a-z 0-9 . _ -).',
   nameLeadingDot: 'The name cannot start with . or _.',
+  reservedName: 'The plugin name cannot be root, constructor, or prototype.',
   nameChars:
     'The name may contain only lowercase letters, digits, - . and _, and must start with a letter or digit (such as my-plugin).',
   badPackageName: 'Invalid package name “{name}”: {error}',
@@ -31,7 +32,7 @@ export default defineLocale<Source>()({
   versionUnreachable: 'Cannot find the latest version of {pkg}: cannot reach {url} ({error})',
   versionStatus: 'Cannot find the latest version of {pkg}: {url} answered {status}',
   versionNotJson: 'Cannot find the latest version of {pkg}: the response from {url} is not JSON ({error})',
-  versionMissing: 'Cannot find the latest version of {pkg}: the response from {url} has no version',
+  versionMissing: 'Cannot find the latest version of {pkg}: the response from {url} has no usable 0.x version',
   registryHint:
     'Check the network and proxy and retry, or use --registry <registry address> to pick an npm registry you can reach (npm config get registry shows the one this machine uses).',
   generated: 'Generated the plugin skeleton: {dir}',

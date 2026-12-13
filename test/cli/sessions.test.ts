@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Language } from '../../packages/cli/src/language.js';
-import type { TimelineItem } from '../../packages/cli/src/session-view.js';
 import { RequestFailed } from '../../packages/cli/src/session-view.js';
-import { scriptedInstance, settle, TERMINAL_ENV, terminalOn } from '../fixtures/terminal.js';
+import { said, scriptedInstance, settle, TERMINAL_ENV, terminalOn } from '../fixtures/terminal.js';
 
 // ════════════════════════════════════════════════════════════
 // 终端里换会话：/new 退订当前会话、清空聊天区，下一句话再新建；/resume 列出「我的」区的前 20 个会话（编号、标题、最后活动与
@@ -16,15 +15,6 @@ const cleanups: Array<() => unknown> = [];
 afterEach(async () => {
   vi.useRealTimers();
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-});
-
-const said = (itemId: string, text: string): TimelineItem => ({
-  kind: 'agent-message',
-  itemId,
-  turnId: 't1',
-  at: 0,
-  text,
-  attachments: [],
 });
 
 const summary = (id: string, title: string, flags: Record<string, boolean> = {}) => ({
@@ -44,7 +34,7 @@ const summary = (id: string, title: string, flags: Record<string, boolean> = {})
   ...flags,
 });
 
-/** 会话 s1 由第一句话建出；s2、s3 是早先的会话，快照里各有一句她的回复。language 给终端界面的语言（缺省原文） */
+/** 会话 new1 由第一句话建出；s2、s3 是早先的会话，快照里各有一句她的回复。language 给终端界面的语言（缺省原文） */
 async function setup(language?: Language) {
   let created = 0;
   const instance = scriptedInstance(
@@ -71,8 +61,10 @@ async function setup(language?: Language) {
           at: 0,
           outcome: 'interrupted' as const,
         });
-        if (sessionId === 's4') items.splice(0, 0, cut('t0'));
-        if (sessionId === 's4') items.push(cut('t1'));
+        if (sessionId === 's4') {
+          items.unshift(cut('t0'));
+          items.push(cut('t1'));
+        }
         return { epoch: 'e1', seq: 0, items, approvals: [] };
       },
       'turn/resume': ({ sessionId }) => {
@@ -120,7 +112,7 @@ describe('/resume', () => {
     expect(row('<刚建的>')).toMatch(/│ 1\. <刚建的>，.*\d.*，当前$/);
     expect(row('<早先的>')).toMatch(/│ 2\. <早先的>，.*\d.*，运行中，有新回复$/);
     expect(row('<出过错的>')).toMatch(/│ 3\. <出过错的>，.*\d.*，出错$/);
-    expect(row('<出过错的>'), '有未结审批的不写需要处理').not.toContain('需要处理');
+    expect(row('<出过错的>'), '出错的会话不写需要处理').not.toContain('需要处理');
     expect(row('<断了的>')).toMatch(/│ 4\. <断了的>，.*\d.*，被打断$/);
     expect(s.instance.called('turn/send')).toHaveLength(1);
   });

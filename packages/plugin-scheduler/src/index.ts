@@ -6,7 +6,7 @@ import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
 import { accessOf, rootSessionOf, sessionManager } from '@aalis/api-session-manager';
 import { isStorageNotFound, isStorageUri, storage } from '@aalis/api-storage';
-import { type ToolCallContext, tools } from '@aalis/api-tools';
+import { tools } from '@aalis/api-tools';
 import { type NoticeHandle, type PageContext, webuiServer } from '@aalis/api-webui';
 import { type BoundOf, config, definePlugin, defineService, lifecycle, logger, optional, provide } from '@aalis/core';
 import { type ConfigOf, configError, defineConfig, parseConfig } from '@aalis/schema-config';
@@ -115,6 +115,8 @@ interface JobRuntime {
   nextRun: number;
   /** 正在执行 */
   running: boolean;
+  /** 等待本轮结束的 cron 到点次数 */
+  pendingTicks: number;
   /** 累计执行次数 */
   runCount: number;
   /** 最近执行结果：还没执行过时为空串 */
@@ -149,13 +151,11 @@ export interface SchedulerService {
   }>;
   pauseJob(name: string): boolean;
   resumeJob(name: string): boolean;
+  /** 已在执行时返回 true，不重复投递。 */
   triggerJob(name: string): Promise<boolean>;
-  /** 名字是配置文件里写了的、cron 或固定间隔无效、目标会话删过、本实例已关闭时抛出原因，不收下 */
+  /** 新增拒绝重名。定时方式无效、目标会话已永久删除或实例已关闭时抛出原因。 */
   addJob(job: SchedulerJobConfig): void;
-  /**
-   * upsert：已存在则先 remove 再 add；计划任务页的新建与编辑都经它。名字是配置文件里写了的、cron 或固定间隔无效、目标会话删过、
-   * 本实例已关闭时抛出原因，原任务不变
-   */
+  /** 新建或替换动态任务。校验与新增相同，静态任务不可替换，校验失败时原任务不变。 */
   setJob(job: SchedulerJobConfig): void;
   removeJob(name: string): boolean;
 }
@@ -348,19 +348,27 @@ async function run(caps: Caps): Promise<void> {
   // 文件形状：{ jobs: [动态任务], onceFired: { <配置里一次性任务的名字>: <执行过的那次 runAt 原文> } }
 
   const persistUri = config.persistPath;
-  /**
-   * 整份写盘（storage.writeFile 自动建上级目录）：服务接口保持同步语义，增删改排上写链就返回，不等写盘。
-   * 激活时那次读失败了、又不是「文件不存在」（读错误、解析失败、结构不对）时拒写，否则下一次增删改就把原有动态任务与执行记录
-   * 冲掉；配置里的一次性任务执行过没有也无从判断，本次运行不安排。只在激活时读一次
-   */
+  // 一次性任务随本次快照提交。写入失败时，内存仍保留未执行的任务。
+  const pendingFires: JobConfig[] = [];
+  // 增删改排队后即返回。激活时读不懂存档则拒写，避免覆盖动态任务和一次性任务的执行记录。
   const writes = createWriteChain({
     write: async () => {
-      const jobs = [...dynamicJobs.values()];
+      const firing = pendingFires.splice(0);
+      const applyFires = (jobs: Map<string, JobConfig>, fired: Map<string, string>) => {
+        for (const job of firing) {
+          if (configJobNames.has(job.name)) fired.set(job.name, job.runAt!);
+          else if (jobs.get(job.name) === job) jobs.delete(job.name);
+        }
+      };
+      const jobs = new Map(dynamicJobs);
+      const fired = new Map(onceFired);
+      applyFires(jobs, fired);
       await storage.use.writeFile(
         persistUri,
-        JSON.stringify({ jobs, onceFired: Object.fromEntries(onceFired) }, null, 2),
+        JSON.stringify({ jobs: [...jobs.values()], onceFired: Object.fromEntries(fired) }, null, 2),
       );
-      logger.use.debug(`已持久化 ${jobs.length} 个动态任务`);
+      applyFires(dynamicJobs, onceFired);
+      logger.use.debug(`已持久化 ${jobs.size} 个动态任务`);
     },
     onError: err => logger.use.warn(`持久化任务失败: ${err}`),
   });
@@ -394,16 +402,14 @@ async function run(caps: Caps): Promise<void> {
     if (provided === 0) throw new TextError(t('scheduleMissing'));
     if (provided > 1) throw new TextError(t('scheduleConflict'));
     const runAt = delaySeconds !== undefined ? new Date(Date.now() + delaySeconds * 1000).toISOString() : rawRunAt;
-    // 一次性任务被暂停时到点的定时器直接跳过，之后既不重排也不自删，任务就永久卡死在那里
     if (input.paused && runAt) throw new TextError(t('pauseOneShot'));
     const sessionId = input.sessionId.trim();
     if (!sessionId) throw new TextError(t('sessionIdEmpty'));
     const content = input.content.trim();
     if (!content) throw new TextError(t('contentEmpty'));
     if (creating) {
-      const all = service.getJobs();
-      if (all.some(j => j.name === name)) throw new TextError(t('duplicateName', { name }));
-      if (all.filter(j => j.sessionId === sessionId).length >= MAX_JOBS_PER_SESSION) {
+      if (runtimes.has(name)) throw new TextError(t('duplicateName', { name }));
+      if (targeting([sessionId]).length >= MAX_JOBS_PER_SESSION) {
         throw new TextError(t('tooManyJobs', { max: MAX_JOBS_PER_SESSION }));
       }
     }
@@ -447,7 +453,7 @@ async function run(caps: Caps): Promise<void> {
         row: true,
         input: JOB_FIELDS,
         handler({ rowKey, input, ctx }) {
-          if (!service.getJobs().some(j => j.name === rowKey)) throw new TextError(t('jobMissing', { name: rowKey }));
+          if (!runtimes.has(rowKey)) throw new TextError(t('jobMissing', { name: rowKey }));
           return saveJob(rowKey, input, ctx.caller, false);
         },
       },
@@ -459,13 +465,14 @@ async function run(caps: Caps): Promise<void> {
           // 这一轮还没执行完时 triggerJob 直接跳过；与它的判定在同一个同步段里判，没有竞态。目标会话删过的这里就跳过（动态任务
           // 随之删掉），回原因
           const rt = runtimes.get(rowKey);
-          if (rt?.running) throw new TextError(t('jobRunning', { name: rowKey }));
-          if (rt && skipDeletedTarget(rt)) {
+          if (!rt) throw new TextError(t('jobMissing', { name: rowKey }));
+          if (rt.running) throw new TextError(t('jobRunning', { name: rowKey }));
+          if (skipDeletedTarget(rt)) {
             throw new TextError(
               t(configJobNames.has(rowKey) ? 'targetDeletedTrigger' : 'targetDeletedDropped', { name: rowKey }),
             );
           }
-          if (!(await service.triggerJob(rowKey))) throw new TextError(t('jobMissing', { name: rowKey }));
+          if (!(await service.triggerJob(rowKey))) throw new TextError(t('triggerFailed', { name: rowKey }));
           return t('triggered', { name: rowKey });
         },
       },
@@ -483,7 +490,7 @@ async function run(caps: Caps): Promise<void> {
         effect: 'write',
         row: true,
         handler({ rowKey }) {
-          if (!service.resumeJob(rowKey)) throw new TextError(t('jobMissing', { name: rowKey }));
+          if (!service.resumeJob(rowKey)) throw new TextError(t('cannotResume'));
           return t('resumed', { name: rowKey });
         },
       },
@@ -517,7 +524,7 @@ async function run(caps: Caps): Promise<void> {
         rowActions: [
           { action: 'triggerJob' },
           { action: 'pauseJob', visibleWhen: 'pausable' },
-          { action: 'resumeJob', visibleWhen: 'paused' },
+          { action: 'resumeJob', visibleWhen: 'resumable' },
           { action: 'editJob', visibleWhen: 'editable' },
           { action: 'removeJob' },
         ],
@@ -552,6 +559,7 @@ async function run(caps: Caps): Promise<void> {
               lastRun: j.lastRun || undefined,
               runCount: j.runCount,
               lastResult: j.lastResult,
+              resumable: j.enabled && j.paused,
               pausable: ready && !!(j.cron || j.interval),
               editable: !configJobNames.has(j.name),
             };
@@ -585,8 +593,21 @@ async function run(caps: Caps): Promise<void> {
         throw new TextError(t('badShape'));
       }
       const onceFired = new Map(Object.entries(data.onceFired as Record<string, string>));
-      // biome-ignore lint/suspicious/noExplicitAny: 从 JSON 文件反序列化的原始字段，手动校验转型
-      const jobs = data.jobs.map((j: any) => {
+      const jobs = data.jobs.map((j: unknown): JobConfig => {
+        if (
+          !isRecord(j) ||
+          typeof j.name !== 'string' ||
+          typeof j.sessionId !== 'string' ||
+          typeof j.platform !== 'string' ||
+          typeof j.content !== 'string' ||
+          (j.enabled !== undefined && typeof j.enabled !== 'boolean') ||
+          (j.paused !== undefined && typeof j.paused !== 'boolean') ||
+          (j.cron !== undefined && typeof j.cron !== 'string') ||
+          (j.interval !== undefined && typeof j.interval !== 'number') ||
+          (j.runAt !== undefined && typeof j.runAt !== 'string') ||
+          (j.timeZone !== undefined && typeof j.timeZone !== 'string')
+        )
+          throw new TextError(t('badShape'));
         const hasPeople = parsePeople(j.people) !== undefined;
         if (!hasPeople) {
           // 没有名单或写坏的一律降为**匿名**（空名单），绝不补 owner：此处补 owner 即等于给它开一条提权通道。
@@ -596,18 +617,21 @@ async function run(caps: Caps): Promise<void> {
           );
         }
         return {
-          name: String(j.name ?? 'unnamed'),
-          cron: j.cron as string | undefined,
-          interval: j.interval as number | undefined,
-          runAt: j.runAt as string | undefined,
-          sessionId: String(j.sessionId ?? 'internal'),
-          platform: String(j.platform ?? 'internal'),
+          name: j.name,
+          cron: j.cron,
+          interval: j.interval,
+          runAt: j.runAt,
+          timeZone: j.timeZone,
+          sessionId: j.sessionId,
+          platform: j.platform,
           people: hasPeople ? (j.people as string[]) : [],
-          content: String(j.content ?? ''),
-          enabled: j.enabled !== false,
-          paused: j.paused === true,
-          // 没有这一项的（它加上之前存的）按 0
-          targetGeneration: Number.isSafeInteger(j.targetGeneration) && j.targetGeneration > 0 ? j.targetGeneration : 0,
+          content: j.content,
+          enabled: j.enabled ?? true,
+          paused: j.paused,
+          targetGeneration:
+            typeof j.targetGeneration === 'number' && Number.isSafeInteger(j.targetGeneration) && j.targetGeneration > 0
+              ? j.targetGeneration
+              : 0,
         };
       });
       return { jobs, onceFired };
@@ -627,16 +651,43 @@ async function run(caps: Caps): Promise<void> {
 
   // ── 发送调度消息 ──
 
-  async function executeJob(rt: JobRuntime): Promise<void> {
-    if (rt.running || skipDeletedTarget(rt)) return;
+  function canDeliver(rt: JobRuntime): boolean {
+    return runtimes.get(rt.config.name) === rt && !skipDeletedTarget(rt);
+  }
+
+  async function executeJob(rt: JobRuntime): Promise<boolean> {
+    if (rt.running) return true;
+    if (!canDeliver(rt)) return false;
 
     rt.running = true;
     jobsPage.invalidate();
     const jobName = rt.config.name;
 
+    const fromConfig = configJobNames.has(jobName);
+    const once = !!rt.config.runAt && (!fromConfig || onceFired.get(jobName) !== rt.config.runAt);
     try {
+      if (once) {
+        if (writes.refused) {
+          if (fromConfig) return false;
+          dynamicJobs.delete(jobName);
+        } else {
+          pendingFires.push(rt.config);
+          writes.request();
+          await writes.flushed();
+          if (!canDeliver(rt)) return false;
+          if (fromConfig ? onceFired.get(jobName) !== rt.config.runAt : dynamicJobs.has(jobName)) {
+            rt.lastResult = t('recordFailed');
+            markUnscheduled(jobName, rt.lastResult);
+            return false;
+          }
+        }
+        if (rt.timer) clearTimeout(rt.timer);
+        rt.timer = null;
+        clearUnscheduled(jobName);
+      }
       logger.use.info(`执行任务: ${jobName}`);
       await events.use.emit('scheduler:job:start', jobName);
+      if (!canDeliver(rt)) return false;
 
       // 声明 ownerApproved：内容里的指令照常解析，按建任务的人此刻的权限判（见 SchedulerService）
       const message: IncomingMessage = {
@@ -656,22 +707,25 @@ async function run(caps: Caps): Promise<void> {
       rt.runCount++;
       rt.lastResult = t('jobSucceeded');
       await events.use.emit('scheduler:job:done', jobName);
+      if (once) disableOneShot(rt);
+      return true;
     } finally {
       rt.running = false;
       jobsPage.invalidate();
+      if (rt.pendingTicks > 0) {
+        rt.pendingTicks--;
+        void executeJob(rt);
+      }
     }
   }
 
   // ── 估算下次执行时间 ──
 
-  function estimateNextRun(job: SchedulerJobConfig, lastRun: number): number {
-    if (job.runAt) {
-      const ms = Date.parse(job.runAt);
-      return Number.isFinite(ms) ? ms : 0;
-    }
+  function estimateNextRun(job: SchedulerJobConfig): number {
+    if (job.runAt) return Date.parse(job.runAt);
     if (job.interval) {
       // 间隔无效的任务没有排上（见 initJob），不知道下次
-      return intervalProblem(job.interval) ? 0 : (lastRun || Date.now()) + job.interval * 1000;
+      return intervalProblem(job.interval) ? 0 : Date.now() + job.interval * 1000;
     }
     if (job.cron) {
       const tz = job.timeZone?.trim() || undefined;
@@ -773,8 +827,11 @@ async function run(caps: Caps): Promise<void> {
     if (runtimes.has(jobCfg.name)) return;
     clearUnscheduled(jobCfg.name);
 
+    const problem = scheduleProblem(jobCfg);
+    if (problem) markUnscheduled(jobCfg.name, problem);
+
     // 归一化 cron 快捷符；"@every Ns" 转成 interval 通道
-    if (jobCfg.cron) {
+    if (!problem && jobCfg.cron) {
       const everySec = parseEverySeconds(jobCfg.cron);
       if (everySec > 0) {
         jobCfg.interval = everySec;
@@ -783,10 +840,8 @@ async function run(caps: Caps): Promise<void> {
       // 5 字段 cron 与别名（如 @daily）都直接交给 cron-engine.subscribe 处理，不必预先 normalize
     }
 
-    // 一次性任务带 paused：暂停对它没有可用语义（到点定时器直接跳过且不重排 = 永久卡住），
-    // 创建口与 pauseJob 都已拒绝这种组合，但存量持久化文件里可能还留着；启动时告警并按未暂停处理
-    // （要停掉它请改 enabled 或直接删除）。
-    if (jobCfg.runAt && !jobCfg.cron && !jobCfg.interval && jobCfg.paused) {
+    // 一次性任务不支持暂停。存档里带 paused 时告警并按未暂停处理。
+    if (!problem && jobCfg.runAt && jobCfg.paused) {
       logger.use.warn(`任务 "${jobCfg.name}" 是一次性任务却带 paused，暂停对其无可用语义；已按未暂停处理`);
       jobCfg.paused = false;
     }
@@ -796,7 +851,8 @@ async function run(caps: Caps): Promise<void> {
       timer: null,
       cronDispose: null,
       lastRun: 0,
-      nextRun: estimateNextRun(jobCfg, 0),
+      nextRun: problem ? 0 : estimateNextRun(jobCfg),
+      pendingTicks: 0,
       running: false,
       runCount: 0,
       lastResult: '',
@@ -805,31 +861,30 @@ async function run(caps: Caps): Promise<void> {
     };
 
     // 固定间隔调度。间隔无效（见 intervalProblem）的不排、发提示：服务入口已当场拒收，这里只剩配置文件与存量文件里的任务
-    if (jobCfg.interval !== undefined && jobCfg.enabled) {
+    if (!problem && jobCfg.interval !== undefined && jobCfg.enabled) {
       const problem = intervalProblem(jobCfg.interval);
       if (problem) {
         logger.use.warn(`任务 ${jobCfg.name} 的固定间隔无效: ${toSource(problem)}`);
         markUnscheduled(jobCfg.name, problem);
       } else {
         rt.timer = setInterval(() => {
-          if (!rt.paused) {
-            executeJob(rt);
-            rt.nextRun = estimateNextRun(rt.config, Date.now());
-          }
+          rt.nextRun = estimateNextRun(rt.config);
+          if (!rt.paused) void executeJob(rt);
         }, jobCfg.interval * 1000);
       }
     }
 
     // cron 任务：订阅到共享 cron-engine
-    if (jobCfg.cron && jobCfg.enabled) {
+    if (!problem && jobCfg.cron && jobCfg.enabled) {
       try {
         const tz = jobCfg.timeZone?.trim() || undefined;
         rt.cronDispose = cronEngine.use.subscribe(
           jobCfg.cron,
           () => {
-            if (rt.paused || !rt.config.enabled) return;
-            executeJob(rt);
-            rt.nextRun = estimateNextRun(rt.config, rt.lastRun);
+            if (rt.paused) return;
+            rt.nextRun = estimateNextRun(rt.config);
+            if (rt.running) rt.pendingTicks++;
+            else void executeJob(rt);
           },
           tz ? { timeZone: tz } : undefined,
         );
@@ -840,27 +895,22 @@ async function run(caps: Caps): Promise<void> {
       }
     }
 
-    // 一次性任务：到点用 setTimeout 执行一次（见 fireOneShot）；配置里执行过的停用后载入，不到这里
-    if (jobCfg.runAt && jobCfg.enabled) {
-      const targetMs = Date.parse(jobCfg.runAt);
-      if (Number.isFinite(targetMs)) {
-        // 远期 runAt 分段重排：delay 超过 2^31-1ms 会溢出成立即触发。每段最多排到上限，段末未到点就续排下一段，到点才执行。
-        // 已过期的（含停机时错过的）排 0ms，下一轮定时器就执行：与未到点的同记在 rt.timer，清理段一并撤掉，激活后紧接着
-        // 重载时不会在拆卸之后的旧实例上再执行一次
-        const arm = (wait: number): void => {
-          rt.timer = setTimeout(() => {
-            const remain = targetMs - Date.now();
-            if (remain > 0) {
-              arm(Math.min(remain, MAX_TIMEOUT_MS));
-              return;
-            }
-            void fireOneShot(rt);
-          }, wait) as unknown as ReturnType<typeof setInterval>;
-        };
-        arm(Math.max(0, Math.min(targetMs - Date.now(), MAX_TIMEOUT_MS)));
-      } else {
-        logger.use.warn(`任务 ${jobCfg.name} 的 runAt 无法解析: ${jobCfg.runAt}`);
-      }
+    if (!problem && jobCfg.runAt && jobCfg.enabled) {
+      const targetMs = rt.nextRun;
+      // 远期 runAt 分段重排：delay 超过 2^31-1ms 会溢出成立即触发。每段最多排到上限，段末未到点就续排下一段，到点才执行。
+      // 已过期的（含停机时错过的）排 0ms，下一轮定时器就执行：与未到点的同记在 rt.timer，清理段一并撤掉，激活后紧接着
+      // 重载时不会在拆卸之后的旧实例上再执行一次
+      const arm = (wait: number): void => {
+        rt.timer = setTimeout(() => {
+          const remain = targetMs - Date.now();
+          if (remain > 0) {
+            arm(Math.min(remain, MAX_TIMEOUT_MS));
+            return;
+          }
+          void executeJob(rt);
+        }, wait) as unknown as ReturnType<typeof setInterval>;
+      };
+      arm(Math.max(0, Math.min(targetMs - Date.now(), MAX_TIMEOUT_MS)));
     }
 
     runtimes.set(jobCfg.name, rt);
@@ -876,39 +926,19 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 一次性任务到点或手动执行（过期分支、未到点分支与手动执行同一判据，暂停态、正在执行的不执行）：撤掉到点的定时器（手动执行时
-   * 它还排着），先记下、排进写盘，再执行——配置里的记下「任务名 + runAt」，动态的从持久化任务里删掉。执行要等投递、可能很久，
-   * 途中重载本插件或停机，拆卸等这次写盘落定，之后激活不再执行。目标会话删过的不执行也不记下，与停机时错过的一样，之后激活时
-   * 补一次（那时目标照样删过，照样不执行）
-   */
-  function fireOneShot(rt: JobRuntime): Promise<void> {
-    if (rt.paused || rt.running || skipDeletedTarget(rt)) return Promise.resolve();
-    if (rt.timer) clearTimeout(rt.timer as unknown as ReturnType<typeof setTimeout>);
-    const { name, runAt } = rt.config;
-    if (!configJobNames.has(name)) dynamicJobs.delete(name);
-    else if (runAt) onceFired.set(name, runAt);
-    writes.request();
-    return executeJob(rt).finally(() => disableOneShot(rt));
-  }
-
-  /**
    * 一次性任务执行完：动态任务执行前已删掉并落盘，这里只撤调度表里的这一条（执行途中同名重建的那条不动），不再写盘；
    * 静态 yaml 任务仅标记 enabled=false
    */
   function disableOneShot(rt: JobRuntime): void {
     const jobName = rt.config.name;
     if (!configJobNames.has(jobName)) {
-      if (rt.timer) clearTimeout(rt.timer as unknown as ReturnType<typeof setTimeout>);
-      if (rt.cronDispose) rt.cronDispose();
       if (runtimes.get(jobName) === rt) runtimes.delete(jobName);
-      jobsPage.invalidate();
       logger.use.info(`一次性任务已执行完毕并删除: ${jobName}`);
       return;
     }
     // 静态配置任务：不删，仅标记 enabled=false（yaml 才是权威源）
     rt.config.enabled = false;
     rt.paused = true;
-    jobsPage.invalidate();
     logger.use.info(`一次性任务已执行完毕并停用（静态）: ${jobName}`);
   }
 
@@ -958,19 +988,45 @@ async function run(caps: Caps): Promise<void> {
 
   // ── 注册 scheduler 服务 ──
 
-  /**
-   * 配置文件里写了的名字归配置文件（那一条没载入也一样）：页面、工具与别的插件经服务新建与修改时都不能用它，免得顶替它、
-   * 撤掉它的错误提示，又因名字在配置里不落盘、重启就没了
-   */
-  function rejectConfigName(name: string): void {
-    if (configJobNames.has(name)) throw new TextError(t('fromConfig', { name }));
+  function scheduleProblem(job: SchedulerJobConfig): TextRef | undefined {
+    const count = [job.cron, job.interval, job.runAt].filter(v => v !== undefined).length;
+    if (!count) return t('scheduleMissing');
+    if (count > 1) return t('scheduleConflict');
+    if (job.runAt !== undefined && !Number.isFinite(Date.parse(job.runAt))) return t('invalidTime');
+    if (job.cron !== undefined && !job.cron.trim()) return t('scheduleMissing');
   }
 
   /**
-   * 无效的 cron 与固定间隔（含 cron 的 `@every`，见 intervalProblem）当场拒收：收下了也订阅不上、永远不会运行，或者间隔太短、
-   * 超过定时器能排的上限溢出成每毫秒触发，还会落进持久化文件。页面、工具与别的插件都经服务新建与修改
+   * 清理段开始之后置位，新建与修改一律拒收：拿着旧服务对象的调用方此时再交来任务，会在本实例上挂清理不再撤的定时器与
+   * cron 订阅、照常触发，还按本实例的内存整表写盘，盖掉新实例的文件。删除、暂停与恢复不用拦：清理段清空了调度表，
+   * 它们找不到任务，不写盘
    */
-  function rejectInvalidSchedule(job: SchedulerJobConfig): void {
+  let disposed = false;
+
+  function setPaused(name: string, paused: boolean) {
+    const rt = runtimes.get(name);
+    if (!rt?.config.enabled || rt.config.runAt) return false;
+    rt.paused = paused;
+    rt.config.paused = paused;
+    if (paused) rt.pendingTicks = 0;
+    else if (rt.config.cron) rt.nextRun = estimateNextRun(rt.config);
+    if (dynamicJobs.has(name)) writes.request();
+    jobsPage.invalidate();
+    logger.use.info(`任务已${paused ? '暂停' : '恢复'}: ${name}`);
+    return true;
+  }
+
+  function accept(job: SchedulerJobConfig, replace: boolean) {
+    if (disposed) throw new TextError(t('disposed', { name: job.name }));
+    // 配置文件中的任务即使未能载入，也保留名称。
+    if (configJobNames.has(job.name)) throw new TextError(t('fromConfig', { name: job.name }));
+    const existing = runtimes.get(job.name);
+    if (existing && !replace) throw new TextError(t('duplicateName', { name: job.name }));
+
+    // 替换前先校验调度方式、cron 和固定间隔，校验失败时保留原任务及其定时器。
+    const problem = scheduleProblem(job);
+    if (problem) throw new TextError(problem);
+    if (job.runAt && job.paused) throw new TextError(t('pauseOneShot'));
     if (job.cron) {
       const checked = cronEngine.use.validate(job.cron);
       if (!checked.ok) throw typeof checked.text === 'string' ? new Error(checked.text) : new TextError(checked.text);
@@ -981,30 +1037,19 @@ async function run(caps: Caps): Promise<void> {
       const problem = intervalProblem(interval);
       if (problem) throw new TextError(problem);
     }
-  }
-
-  /**
-   * 目标会话删过、不会再回来的当场拒收（见 sessionRetired）：收下了也不会运行，到点时随即删掉。页面、工具与别的插件都经服务新建
-   * 与修改
-   */
-  function rejectRetiredTarget(job: SchedulerJobConfig): void {
     if (sessionRetired(job.sessionId)) {
       throw new TextError(t('targetRetired', { sessionId: job.sessionId }));
     }
+
+    const stored: JobConfig = {
+      ...job,
+      targetGeneration: sessionManager.present ? sessionManager.use.generationOf(job.sessionId) : 0,
+    };
+    if (existing) dropJob(existing);
+    initJob(stored);
+    dynamicJobs.set(job.name, stored);
+    writes.request();
   }
-
-  /** 收下的动态任务：另记目标会话此刻删过的次数（见 targetDeleted）；会话管理不在时问不了，记 0 */
-  const received = (job: SchedulerJobConfig): JobConfig => ({
-    ...job,
-    targetGeneration: sessionManager.present ? sessionManager.use.generationOf(job.sessionId) : 0,
-  });
-
-  /**
-   * 清理段开始之后置位，新建与修改一律拒收：拿着旧服务对象的调用方此时再交来任务，会在本实例上挂清理不再撤的定时器与
-   * cron 订阅、照常触发，还按本实例的内存整表写盘，盖掉新实例的文件。删除、暂停与恢复不用拦：清理段清空了调度表，
-   * 它们找不到任务，不写盘
-   */
-  let disposed = false;
 
   const service: SchedulerService = {
     getJobs() {
@@ -1025,68 +1070,14 @@ async function run(caps: Caps): Promise<void> {
         lastResult: rt.lastResult,
       }));
     },
-    pauseJob(jobName) {
-      const rt = runtimes.get(jobName);
-      if (!rt) return false;
-      // 一次性任务被暂停会永久卡住（到点的定时器直接跳过且不重排），与创建口同一判据：直接拒绝
-      if (rt.config.runAt && !rt.config.cron && !rt.config.interval) {
-        logger.use.warn(`一次性任务不能暂停: ${jobName}（只能删除重建）`);
-        return false;
-      }
-      rt.paused = true;
-      rt.config.paused = true;
-      if (dynamicJobs.has(jobName)) {
-        dynamicJobs.set(jobName, { ...rt.config });
-        writes.request();
-      }
-      jobsPage.invalidate();
-      logger.use.info(`任务已暂停: ${jobName}`);
-      return true;
+    pauseJob: name => setPaused(name, true),
+    resumeJob: name => setPaused(name, false),
+    async triggerJob(name) {
+      const rt = runtimes.get(name);
+      return rt ? executeJob(rt) : false;
     },
-    resumeJob(jobName) {
-      const rt = runtimes.get(jobName);
-      if (!rt) return false;
-      rt.paused = false;
-      rt.config.paused = false;
-      rt.nextRun = estimateNextRun(rt.config, rt.lastRun);
-      if (dynamicJobs.has(jobName)) {
-        dynamicJobs.set(jobName, { ...rt.config });
-        writes.request();
-      }
-      jobsPage.invalidate();
-      logger.use.info(`任务已恢复: ${jobName}`);
-      return true;
-    },
-    async triggerJob(jobName) {
-      const rt = runtimes.get(jobName);
-      if (!rt) return false;
-      // 没执行过的一次性任务手动执行算执行过，与到点同一条路走，到点不再执行
-      await (rt.config.runAt && rt.config.enabled ? fireOneShot(rt) : executeJob(rt));
-      return true;
-    },
-    addJob(job) {
-      if (disposed) throw new TextError(t('disposed', { name: job.name }));
-      rejectConfigName(job.name);
-      rejectInvalidSchedule(job);
-      rejectRetiredTarget(job);
-      const stored = received(job);
-      initJob(stored);
-      dynamicJobs.set(job.name, stored);
-      writes.request();
-    },
-    setJob(job) {
-      // upsert：先 remove 再 add
-      if (disposed) throw new TextError(t('disposed', { name: job.name }));
-      rejectConfigName(job.name);
-      rejectInvalidSchedule(job);
-      rejectRetiredTarget(job);
-      const existed = runtimes.get(job.name);
-      if (existed) dropJob(existed);
-      const stored = received(job);
-      initJob(stored);
-      dynamicJobs.set(job.name, stored);
-      writes.request();
-    },
+    addJob: job => accept(job, false),
+    setJob: job => accept(job, true),
     removeJob(jobName) {
       const rt = runtimes.get(jobName);
       if (!rt) return false;
@@ -1186,14 +1177,6 @@ async function run(caps: Caps): Promise<void> {
     const byOthers = holders.filter(keys => !isOwner(parsePeople(keys) ?? [])).length;
     if (byOthers >= total) return t('limitTotal', { count: byOthers, max: total });
     return undefined;
-  }
-
-  /** 删、停、恢复一个任务之前交任务的判定（见 jobJudgment）：不放行时交回给模型的报错；没有这个任务的不交，照常回不存在 */
-  async function refusedJobAccess(name: string, callCtx: ToolCallContext): Promise<string | undefined> {
-    const rt = runtimes.get(name);
-    if (!rt) return undefined;
-    const verdict = await callCtx.approveFor([jobJudgment(rt.config.people)]);
-    return verdict.ok ? undefined : JSON.stringify({ error: toSource(verdict.reason) });
   }
 
   // 删、停、恢复任务按任务的主人判：说明交给权限的实现列出
@@ -1316,9 +1299,7 @@ async function run(caps: Caps): Promise<void> {
         ? `cron="${job.cron}"`
         : job.interval
           ? `每 ${job.interval}s 重复`
-          : job.runAt
-            ? `一次性 @ ${job.runAt}`
-            : '?';
+          : `一次性 @ ${job.runAt}`;
       const note = persistNote();
       return JSON.stringify({
         ok: true,
@@ -1391,87 +1372,58 @@ async function run(caps: Caps): Promise<void> {
     },
   });
 
-  tools.use.register({
-    groups: ['scheduler'],
-    definition: {
-      type: 'function',
-      function: {
-        name: 'scheduler_remove_job',
-        description: '删除一个计划任务。',
-        parameters: {
-          type: 'object',
-          properties: {
-            name: { type: 'string', description: '要删除的任务名称' },
+  function registerOperation(
+    toolName: string,
+    verb: string,
+    description: string,
+    operate: (name: string) => boolean,
+    failure: string,
+  ) {
+    tools.use.register({
+      groups: ['scheduler'],
+      definition: {
+        type: 'function',
+        function: {
+          name: toolName,
+          description,
+          parameters: {
+            type: 'object',
+            properties: { name: { type: 'string', description: `要${verb}的任务名称` } },
+            required: ['name'],
           },
-          required: ['name'],
         },
       },
-    },
-    // 删类：删掉定时任务不可逆（无回收站）。删、停、恢复按任务的主人判：自己（一起）建的 0 级；别人建的只限 owner（范围外一律要确认）
-    policy: { level: 'owner', inScope: 0, confirm: false },
-    touches: ['job:operate'],
-    handler: async (args, callCtx) => {
-      const refused = await refusedJobAccess(String(args.name), callCtx);
-      if (refused) return refused;
-      const ok = service.removeJob(args.name as string);
-      return JSON.stringify({ ok, message: ok ? '已删除' : '任务不存在' });
-    },
-  });
+      policy: { level: 'owner', inScope: 0, confirm: false },
+      touches: ['job:operate'],
+      handler: async (args, callCtx) => {
+        const name = String(args.name);
+        const rt = runtimes.get(name);
+        if (rt) {
+          const verdict = await callCtx.approveFor([jobJudgment(rt.config.people)]);
+          if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
+          if (runtimes.get(name) !== rt) return JSON.stringify({ error: '任务已变化，请重新查看后操作' });
+        }
+        const ok = operate(name);
+        return JSON.stringify({ ok, message: ok ? `已${verb}` : failure });
+      },
+    });
+  }
 
-  tools.use.register({
-    groups: ['scheduler'],
-    definition: {
-      type: 'function',
-      function: {
-        name: 'scheduler_pause_job',
-        description:
-          '暂停一个正在运行的计划任务。暂停后任务不会被触发，但保留配置，可随时恢复。一次性任务（runAt / delaySeconds）不能暂停，只能删除重建。',
-        parameters: {
-          type: 'object',
-          properties: {
-            name: { type: 'string', description: '要暂停的任务名称' },
-          },
-          required: ['name'],
-        },
-      },
-    },
-    // 改状态类：暂停等于静默停掉一条自主行动，用户不会收到任何提示。
-    policy: { level: 'owner', inScope: 0, confirm: false },
-    touches: ['job:operate'],
-    handler: async (args, callCtx) => {
-      const refused = await refusedJobAccess(String(args.name), callCtx);
-      if (refused) return refused;
-      const ok = service.pauseJob(args.name as string);
-      return JSON.stringify({ ok, message: ok ? '已暂停' : '任务不存在，或是一次性任务（不能暂停，只能删除重建）' });
-    },
-  });
-
-  tools.use.register({
-    groups: ['scheduler'],
-    definition: {
-      type: 'function',
-      function: {
-        name: 'scheduler_resume_job',
-        description: '恢复一个已暂停的计划任务。',
-        parameters: {
-          type: 'object',
-          properties: {
-            name: { type: 'string', description: '要恢复的任务名称' },
-          },
-          required: ['name'],
-        },
-      },
-    },
-    // 改状态类：恢复会让一条被停掉的自主行动重新开始跑。
-    policy: { level: 'owner', inScope: 0, confirm: false },
-    touches: ['job:operate'],
-    handler: async (args, callCtx) => {
-      const refused = await refusedJobAccess(String(args.name), callCtx);
-      if (refused) return refused;
-      const ok = service.resumeJob(args.name as string);
-      return JSON.stringify({ ok, message: ok ? '已恢复' : '任务不存在' });
-    },
-  });
+  registerOperation('scheduler_remove_job', '删除', '删除一个计划任务。', service.removeJob, '任务不存在');
+  registerOperation(
+    'scheduler_pause_job',
+    '暂停',
+    '暂停一个正在运行的计划任务。暂停后任务不会被触发，但保留配置，可随时恢复。一次性任务（runAt / delaySeconds）不能暂停，只能删除重建。',
+    service.pauseJob,
+    toSource(t('cannotPause')),
+  );
+  registerOperation(
+    'scheduler_resume_job',
+    '恢复',
+    '恢复一个已暂停的计划任务。',
+    service.resumeJob,
+    toSource(t('cannotResume')),
+  );
 
   // ── 清理 ──
 
@@ -1540,11 +1492,10 @@ function parsePeople(value: unknown): Person[] | undefined {
 
 export function resolveConfig(cfg: ConfigOf<typeof configSchema>): SchedulerConfig {
   return {
-    jobs: cfg.jobs.map(j => ({
-      ...j,
-      name: j.name ?? 'unnamed',
-      sessionId: j.sessionId ?? `scheduler::${j.name ?? 'default'}`,
-    })),
+    jobs: cfg.jobs.map(j => {
+      const name = j.name ?? 'unnamed';
+      return { ...j, name, sessionId: j.sessionId ?? `scheduler::${name}` };
+    }),
     persistPath: resolvePersistPath(cfg.persistPath),
   };
 }

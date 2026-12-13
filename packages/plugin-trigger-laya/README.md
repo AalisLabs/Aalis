@@ -13,7 +13,7 @@ Laya 触发判定：一个自成一体的[触发插件](https://github.com/Aalis
 
 ## 依赖
 
-- 服务：`config`、`events`（监听 `inbound:message:archived` 做运行期自检）、`hooks`、`logger`、`provide`、`message-archive`（吞掉时归档）、`network`（连侧车按本实例的出口走）；optional：`trigger`（判断自己是否生效）、`memory`（历史窗口，缺席时判定不可用）、`flow-control`（禁言）、`persona`（名字检测与发给侧车的 `selfNames`，缺席时只用 `triggerNames`）、`session-manager`（消息不带机器人账号时取房间记下的，判从别的平台往房间里插话，判当前消息的发送者前缀）、`authority`（当前消息的发送者前缀判谁是 owner，缺席时没有人是 owner）、`session-settings` 与 `host-config`（按会话读生效范围与阈值，缺席时取插件配置）、`media`（附件识别，缺席时带附件的消息判定时没有描述）、`doctor`（诊断项）、`process`（托管侧车时由它启动侧车进程，缺席时无法启动，判定不可用）。`message-archive` 的提供者要离开时本插件先关完：这时在判的消息按后备判定吞掉后照样归档。
+- 服务：`lifecycle`、`config`、`events`（监听 `inbound:message:archived` 做运行期自检）、`hooks`、`logger`、`provide`、`message-archive`（吞掉时归档）、`network`（连侧车按本实例的出口走）；optional：`trigger`（判断自己是否生效）、`memory`（历史窗口，缺席时判定不可用）、`flow-control`（禁言）、`persona`（名字检测与发给侧车的 `selfNames`，缺席时只用 `triggerNames`）、`session-manager`（消息不带机器人账号时取房间记下的，判从别的平台往房间里插话，判当前消息的发送者前缀）、`authority`（当前消息的发送者前缀判谁是 owner，缺席时没有人是 owner）、`session-settings` 与 `host-config`（按会话读生效范围与阈值，缺席时取插件配置）、`media`（附件识别，缺席时带附件的消息判定时没有描述）、`doctor`（诊断项）、`process`（托管侧车时由它启动侧车进程，缺席时无法启动，判定不可用）。`message-archive` 的提供者要离开时本插件先关完：这时在判的消息按后备判定吞掉后照样归档。
 - 侧车 laya-listener：本机 HTTP 服务，只监听 127.0.0.1。默认由本插件启动并托管（见「托管侧车」），要填 `sidecarDir`；打开 `externalSidecar` 时侧车由外部启动，本插件只按 `endpoint` 连接。连接经 [network 服务](https://github.com/AalisLabs/Aalis/blob/main/docs/services/network.md)按本实例的出口走，`endpoint` 在本机回环上时直连。构建、换版本与回滚见侧车目录里的 README.md。
 
 ## 判定流程
@@ -164,7 +164,6 @@ Laya 触发判定：一个自成一体的[触发插件](https://github.com/Aalis
 - **切到规则判定（即时）**：在 WebUI 设置「系统」的服务偏好里把 `trigger` 切到「规则（计数/评分）」，下一条消息起由 trigger-policy 判定，本插件什么都不做，托管的侧车随之关掉。
 - **停用本插件**：WebUI 插件管理里停用，trigger-policy 在下一条消息接手。
 - **让某些会话不走模型**：在它们的层上（某个群的场所、某个平台类型档等）把生效范围设成不生效。这些消息随之直接放行、不经任何触发判定；要按规则判定，只能整体切到 trigger-policy。
-- 手改 `aalis.config.yaml` 的 `servicePreferences` 随配置热重载生效。
 - 禁言关键词与时长、点名的别名与开关、生效范围在两个插件里各配一份，只有生效者的起作用：切换后按新生效者的配置执行（本插件的 `muteKeywords` 默认为空）。要在切换后保持一致，两边须同样配置。
 
 ## 已知局限

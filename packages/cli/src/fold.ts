@@ -71,12 +71,14 @@ const KIND_COUNTS = {
   'file-change': 'callKindFileChange',
   generic: 'callKindOther',
 } as const;
-const kindOf = (call: ToolCallItem) => displayOf(call)?.kind ?? 'generic';
 
 /** 收起的一行：几个调用，各是什么种类 */
 export function groupSummary(calls: readonly ToolCallItem[]): TextRef {
   const counts = new Map<keyof typeof KIND_COUNTS, number>();
-  for (const call of calls) counts.set(kindOf(call), (counts.get(kindOf(call)) ?? 0) + 1);
+  for (const call of calls) {
+    const kind = displayOf(call)?.kind ?? 'generic';
+    counts.set(kind, (counts.get(kind) ?? 0) + 1);
+  }
   const count = calls.length;
   if (counts.size > 1) {
     return t('callsMixed', { count, kinds: [...counts].map(([kind, n]) => t(KIND_COUNTS[kind], { count: n })) });
@@ -113,6 +115,7 @@ const inline = (text: string) => text.replace(/[\n\t]/g, char => (char === '\n' 
 /** 工具调用的状态：等审批的与失败的要醒目；完成的写用时，转到后台、任务还在跑的写明（这一组因此不收） */
 function statusOf(
   call: ToolCallItem,
+  display: Display | undefined,
   taskRunning: (taskId: string) => boolean,
   language: string,
 ): { text: TextRef; tone?: 'attention' | 'danger' } | undefined {
@@ -123,7 +126,6 @@ function statusOf(
     case 'running':
       return { text: t('running') };
     case 'failed': {
-      const display = displayOf(call);
       const code = display?.kind === 'command' ? display.exitCode : undefined;
       return { text: code ? t('exitCode', { code }) : t('failed'), tone: 'danger' };
     }
@@ -160,5 +162,5 @@ export function toolLine(call: ToolCallItem, taskRunning: (taskId: string) => bo
     const edits = display.hunks.some(hunk => hunk.lines.some(line => line.op !== 'added'));
     summary = edits ? t('toolEdit', { path }) : t('toolWrite', { path });
   } else summary = t('toolCall', { tool: inline(sanitizeForCard(call.name)) });
-  return { summary, status: statusOf(call, taskRunning, language) };
+  return { summary, status: statusOf(call, display, taskRunning, language) };
 }

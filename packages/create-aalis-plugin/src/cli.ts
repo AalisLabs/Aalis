@@ -58,17 +58,13 @@ interface Answers {
 type Versions = Record<string, string>;
 
 // ── 输入校验（纯函数，便于单测）─────────────────────────────────
-// 注：validateNpmName、parseYesNo 与参数解析和 create-aalis 中实现刻意一致——两个脚手架各自独立发布，
-// 为不互相依赖而各留一份；改规则时需同步。
-
-export type ValidationResult = { ok: true } | { ok: false; error: TextRef };
-
-/** 校验合法 npm 包名（生成插件 package.json 的 name；旧实现只查非空，会生成无法发布的名字）。 */
-export function validateNpmName(name: string): ValidationResult {
+/** 插件名同时满足包名和加载器的要求。 */
+export function validateNpmName(name: string): { ok: true } | { ok: false; error: TextRef } {
   if (!name) return { ok: false, error: t('nameEmpty') };
   if (name.length > 214) return { ok: false, error: t('nameTooLong') };
   if (/\s/.test(name)) return { ok: false, error: t('nameSpace') };
   if (name !== name.toLowerCase()) return { ok: false, error: t('nameUppercase') };
+  if (['root', 'constructor', 'prototype'].includes(name)) return { ok: false, error: t('reservedName') };
   let pkg = name;
   if (name.startsWith('@')) {
     const m = name.match(/^@([^/]+)\/(.+)$/);
@@ -138,8 +134,15 @@ async function latestVersion(registry: string, pkg: string): Promise<string> {
     throw new TextError(t('versionNotJson', { pkg, url, error: (err as Error).message }));
   }
   const version = (body as { version?: unknown } | null)?.version;
-  if (typeof version !== 'string') throw new TextError(t('versionMissing', { pkg, url }));
-  return version;
+  // 依赖范围的上界是 1.0.0，下界须为可用的 0.x 版本。
+  const match =
+    typeof version === 'string' &&
+    /^0\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-([\da-z-]+(?:\.[\da-z-]+)*))?(?:\+[\da-z-]+(?:\.[\da-z-]+)*)?$/i.exec(
+      version,
+    );
+  if (!match || match[1]?.split('.').some(part => /^0\d+$/.test(part)))
+    throw new TextError(t('versionMissing', { pkg, url }));
+  return match[0];
 }
 
 function fail(message: string): never {
@@ -176,7 +179,7 @@ async function main(): Promise<void> {
       warn(r);
     }
   };
-  const askYesNo = async (q: TextRef, def = true): Promise<boolean> => {
+  const askYesNo = async (q: TextRef, def: boolean): Promise<boolean> => {
     if (skipPrompts) return def;
     while (true) {
       const ans = await rl.question(`${show(q)} (${def ? 'Y/n' : 'y/N'}): `);
@@ -247,8 +250,7 @@ async function main(): Promise<void> {
 }
 
 function defaultDisplayName(pkg: string): string {
-  return shortName(pkg)
-    .replace(/^plugin-/, '')
+  return pageKeyOf(pkg)
     .replace(/-/g, ' ')
     .replace(/\b\w/g, c => c.toUpperCase());
 }
@@ -258,9 +260,9 @@ function shortName(pkg: string): string {
   return slash >= 0 ? pkg.slice(slash + 1) : pkg;
 }
 
-/** 页面的 key：包名最后一段去掉 plugin- 前缀 */
+/** 页面键取包名最后一段。仅当 plugin- 后还有字符时才去掉这个前缀。 */
 function pageKeyOf(pkg: string): string {
-  return shortName(pkg).replace(/^plugin-/, '');
+  return shortName(pkg).replace(/^plugin-(?=.)/, '');
 }
 
 /** 另一种语言：生成它的译文 */
@@ -287,15 +289,16 @@ export async function generate(dir: string, a: Answers, versions: Versions): Pro
 
 /** 要向源查版本的 @aalis 包：开发依赖 core，加上运行时依赖 */
 function dependencyPackages(features: Answers['features']): string[] {
-  return ['@aalis/core', ...runtimePackages(features)];
+  return ['@aalis/core', ...runtimePackages(features, selectedCapabilityUses(features))];
 }
 
-/** 运行时依赖：所选能力的契约包（描述符在 core 里的不算，core 走 peerDependencies）；声明了可按会话设的配置项时另有定义 schema 的 schema-config；字典要 schema-i18n */
-function runtimePackages(features: Answers['features']): string[] {
+/**
+ * 运行时依赖：所选能力的契约包（描述符在 core 里的不算，core 走 peerDependencies）；声明了可按会话设的配置项时另有定义 schema 的
+ * schema-config；字典要 schema-i18n
+ */
+function runtimePackages(features: Answers['features'], caps: CapabilityUse[]): string[] {
   return [
-    ...selectedCapabilityUses(features)
-      .map(c => c.pkg)
-      .filter(pkg => pkg !== '@aalis/core'),
+    ...caps.map(c => c.pkg).filter(pkg => pkg !== '@aalis/core'),
     ...(features.sessionSetting ? ['@aalis/schema-config'] : []),
     '@aalis/schema-i18n',
   ];
@@ -310,10 +313,8 @@ export function renderPackageJson(a: Answers, versions: Versions): string {
   // 只收字符串；上限放到 1.0 之前，插件不必随 core 次版本升级而重发。注意 1.0 之前 core 的公开面可能在次版本被删——用了某版本
   // 才有的 API，就把下限抬到那个版本。稳定性承诺自 1.0 起生效。
   const caps = selectedCapabilityUses(a.features);
-  const deps = Object.fromEntries(runtimePackages(a.features).map(pkg => [pkg, rangeOf(versions[pkg])]));
+  const deps = Object.fromEntries(runtimePackages(a.features, caps).map(pkg => [pkg, rangeOf(versions[pkg])]));
 
-  // aalis.service：声明运行时服务依赖与提供，供市场装前披露与诊断：required / optional 须与 definePlugin 的 uses 一致，
-  // provides 须与插件实际发布的服务一致。
   const json: Record<string, unknown> = {
     name: a.packageName,
     version: '0.1.0',
@@ -438,9 +439,8 @@ function coreUses(features: Answers['features']): string[] {
   return features.sessionSetting ? ['logger', 'config'] : ['logger'];
 }
 
-function usesObjectLiteral(features: Answers['features']): string {
-  const caps = selectedCapabilityUses(features);
-  const parts = [...coreUses(features), ...caps.map(c => `${c.usesKey}: optional(${c.descriptor})`)];
+function usesObjectLiteral(core: string[], caps: CapabilityUse[]): string {
+  const parts = [...core, ...caps.map(c => `${c.usesKey}: optional(${c.descriptor})`)];
   return `{ ${parts.join(', ')} }`;
 }
 
@@ -697,7 +697,7 @@ export default definePlugin({
   name: '${a.packageName}',
   displayName: t('displayName'),
 ${a.features.sessionSetting ? '  configSchema,\n' : ''}${copy.uses}
-  uses: ${usesObjectLiteral(a.features)},
+  uses: ${usesObjectLiteral(core, caps)},
   apply({ ${params.join(', ')} }) {
     logger.use.info(${quote(copy.loaded)});
 ${body.length ? `\n${body.join('\n\n')}\n` : ''}  },
@@ -713,7 +713,7 @@ export function renderReadme(a: Answers): string {
     .join('\n');
   return copy.readme({
     a,
-    usesLine: `uses: ${usesObjectLiteral(a.features)}`,
+    usesLine: `uses: ${usesObjectLiteral(coreUses(a.features), caps)}`,
     bullets,
     other: otherOf(a.sourceLanguage),
   });

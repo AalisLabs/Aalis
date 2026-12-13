@@ -49,18 +49,8 @@ const INSTALL_TIMEOUT_MS = 600_000;
  */
 const STRICT_PEERS_ENV = { npm_config_legacy_peer_deps: 'false' };
 
+/** npm 的诊断写在 stderr。未指定环境时继承宿主。 */
 async function execProc(
-  proc: ProcessService,
-  cmd: string,
-  args: string[],
-  cwd: string,
-  signal: AbortSignal,
-): Promise<string> {
-  return (await execProcBoth(proc, cmd, args, cwd, QUICK_TIMEOUT_MS, undefined, signal)).stdout;
-}
-
-/** 同 {@link execProc}，但同时给出 stderr——npm 的诊断（含 peer 告警）都写在 stderr。env 是子进程的整份环境，不给时继承宿主的 */
-async function execProcBoth(
   proc: ProcessService,
   cmd: string,
   args: string[],
@@ -70,13 +60,12 @@ async function execProcBoth(
   signal: AbortSignal,
 ): Promise<{ stdout: string; stderr: string }> {
   try {
-    const result: ExecResult = await proc.execFile(cmd, args, {
+    return await proc.execFile(cmd, args, {
       cwd,
       timeout,
       signal,
       ...(env ? { env } : {}),
     });
-    return { stdout: result.stdout, stderr: result.stderr ?? '' };
   } catch (err) {
     const withResult = err as { result?: ExecResult } & Error;
     const stderr = withResult.result?.stderr ?? '';
@@ -299,10 +288,13 @@ function createService(caps: Caps): PackageManagerService {
     cleanupConfig: async (instanceIds, removeConfig) => {
       if (!caps.hostConfig.present) return;
       const doc = caps.hostConfig.use;
-      const plugins = doc.getAll().plugins;
-      const touched = instanceIds.filter(
-        id => doc.isPluginDisabled(id) || (removeConfig && Object.hasOwn(plugins, id)),
-      );
+      const { plugins, disabledPlugins = [] } = doc.getAll();
+      const name = instanceIds[0].split(':')[0];
+      const ids = new Set(instanceIds);
+      for (const id of [...Object.keys(plugins), ...disabledPlugins]) {
+        if (id === name || id.startsWith(`${name}:`)) ids.add(id);
+      }
+      const touched = [...ids].filter(id => doc.isPluginDisabled(id) || (removeConfig && Object.hasOwn(plugins, id)));
       if (touched.length === 0) return;
       for (const id of touched) {
         doc.setPluginEnabled(id, true);
@@ -484,22 +476,17 @@ export function extractPeerConflicts(output: string): string[] {
   return picked.map(l => l.replace(/^npm (ERR!|error|warn)\s*/i, '').trim()).filter(l => l.length > 0);
 }
 
-/** npm 失败的几类：与 create-aalis 装依赖失败认的同一套，核对用例钉住 */
-type NpmFailureKind = 'disk' | 'permission' | 'platform' | 'peer' | 'browser' | 'native' | 'missing' | 'network';
-
 /**
  * npm 失败的几类与给用户看的一句（原因与修法）。浏览器下载与原生编译先于网络认：它们的输出里也可能带网络错误码，但修法
  * 不同
  */
 const NPM_FAILURES: Array<{
-  kind: NpmFailureKind;
   match: RegExp;
   describe(output: string, found: RegExpExecArray): TextRef;
 }> = [
-  { kind: 'disk', match: /\bENOSPC\b/, describe: () => t('npmDisk') },
-  { kind: 'permission', match: /\bEACCES\b/, describe: () => t('npmPermission') },
+  { match: /\bENOSPC\b/, describe: () => t('npmDisk') },
+  { match: /\bEACCES\b/, describe: () => t('npmPermission') },
   {
-    kind: 'platform',
     match: /\bEBADPLATFORM\b/,
     describe: output => {
       const pkg = /Unsupported platform for (\S+?)@\d/.exec(output)?.[1];
@@ -507,17 +494,14 @@ const NPM_FAILURES: Array<{
     },
   },
   {
-    kind: 'peer',
     match: /\bERESOLVE\b/,
     describe: output => t('npmPeer', { conflicts: textClauses(extractPeerConflicts(output)) }),
   },
   {
-    kind: 'browser',
     match: /Failed to set up (?:chrome|chrome-headless-shell|firefox)\b|node_modules[\\/]puppeteer\s*$/m,
     describe: () => t('npmBrowser'),
   },
   {
-    kind: 'native',
     match: /gyp ERR!|node-gyp|prebuild-install/,
     describe: output => {
       const pkg = /^npm (?:error|ERR!) path \S*node_modules[\\/]((?:@[^\\/\s]+[\\/])?[^\\/\s]+)\s*$/m.exec(output)?.[1];
@@ -525,39 +509,25 @@ const NPM_FAILURES: Array<{
     },
   },
   {
-    kind: 'missing',
     match: /\b(E404|ETARGET)\b/,
     // 镜像源同步有延迟，刚发布的版本可能还没有
     describe: (_output, [, code]) => t('npmMissing', { code }),
   },
   {
-    kind: 'network',
     match: /\b(ENOTFOUND|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN)\b/,
     describe: (_output, [, code]) => t('npmNetwork', { code }),
   },
 ];
-
-/** 按先后认 npm 的失败输出：第一个对上的类别与匹配结果 */
-function recognizeNpmFailure(output: string) {
-  for (const failure of NPM_FAILURES) {
-    const found = failure.match.exec(output);
-    if (found) return { failure, found };
-  }
-  return undefined;
-}
-
-/** npm 的失败输出认出是哪一类，认不出时为 undefined。纯函数，便于单测 */
-export function npmFailureKind(output: string): NpmFailureKind | undefined {
-  return recognizeNpmFailure(output)?.failure.kind;
-}
 
 /**
  * 把 npm 的失败输出归成一句给用户看的话：认得出的写原因与修法，认不出的写 npm 的最后一条报错，并指向日志与排障页。
  * 整段输出由调用方记进日志，回执与提示里只放这一句。纯函数，便于单测。
  */
 export function describeNpmFailure(output: string): TextRef {
-  const known = recognizeNpmFailure(output);
-  if (known) return known.failure.describe(output, known.found);
+  for (const failure of NPM_FAILURES) {
+    const found = failure.match.exec(output);
+    if (found) return failure.describe(output, found);
+  }
   const errors = output
     .split('\n')
     .map(line => /^npm (?:error|ERR!)\s*(.*)$/.exec(line.trim())?.[1]?.trim())
@@ -677,7 +647,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     timeout?: number,
     extraEnv?: Record<string, string>,
   ): Promise<{ stdout: string; stderr: string }> {
-    return execProcBoth(proc, 'npm', args, cwd, timeout, { ...deps.npmEnv(), ...extraEnv }, signal);
+    return execProc(proc, 'npm', args, cwd, timeout, { ...deps.npmEnv(), ...extraEnv }, signal);
   }
 
   /** 跑一条 npm 命令：失败时整段输出记进日志，抛出的错误只带 {@link describeNpmFailure} 认出的原因与修法 */
@@ -718,11 +688,11 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
   }
 
   /**
-   * 路径存在性：`test -d|-f <abs>`（不存在 → exit 1 → 抛 → false）。绝对路径，cwd 无关。被本激活中止时照抛，不读成「没有」
+   * 路径存在性：`test -f <abs>`（不存在 → exit 1 → 抛 → false）。绝对路径，cwd 无关。被本激活中止时照抛，不读成「没有」
    */
-  async function pathExists(absPath: string, kind: 'd' | 'f'): Promise<boolean> {
+  async function fileExists(absPath: string): Promise<boolean> {
     try {
-      await proc.execFile('test', [`-${kind}`, absPath], { cwd: deps.projectRoot(), timeout: 10_000, signal });
+      await proc.execFile('test', ['-f', absPath], { cwd: deps.projectRoot(), timeout: 10_000, signal });
       return true;
     } catch (err) {
       if (signal.aborted) throw err;
@@ -741,6 +711,8 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     }
   }
 
+  const readInstalled = (root: string, name: string) => readJson(`${root}/node_modules/${name}/package.json`);
+
   /**
    * 操作前的 package.json 与锁文件（RestartRollback 的 restore 形状）：被打断时由本插件写回，更新成功时原样交给宿主作回滚。
    * 原本没有的记为「写回时删掉」：npm install 会新建锁文件，回滚只写回不删的话，留着它会让 postRestore 判定新版仍满足
@@ -756,8 +728,8 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
         files.push({ path, content });
         continue;
       }
-      // pathExists 只在被中止时抛
-      const exists = await pathExists(path, 'f').catch(() => null);
+      // fileExists 只在被中止时抛
+      const exists = await fileExists(path).catch(() => null);
       if (exists === null) return t('abortedNoChange');
       if (exists) return t('snapshotUnreadable', { path });
       files.push({ path, content: '', deleteIfEmpty: true });
@@ -769,13 +741,10 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
    * 把 snapshot 写回（npm 已退出，不会在写回之后再写一遍）。经 process 服务：先 tee 到临时文件再 mv 换上，写到一半出错时
    * 目标仍是 npm 留下的那份、不是半截。这几条命令不接中止信号：写回本身就是中止之后的收尾。返回没还原成的那几份与原因
    */
-  async function restoreProject(
-    snapshot: RestartRollback['restore'],
-    root: string,
-  ): Promise<Array<{ path: string; error: string }>> {
+  async function restoreProject(snapshot: RestartRollback['restore'], root: string): Promise<TextRef[]> {
     const run = (cmd: string, args: string[], input?: string) =>
       proc.execFile(cmd, args, { cwd: root, timeout: 10_000, ...(input === undefined ? {} : { input }) });
-    const failed: Array<{ path: string; error: string }> = [];
+    const failed: TextRef[] = [];
     for (const file of snapshot) {
       const tmp = `${file.path}.aalis-restore`;
       try {
@@ -785,7 +754,9 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
           await run('mv', ['-f', tmp, file.path]);
         }
       } catch (err) {
-        failed.push({ path: file.path, error: err instanceof Error ? err.message : String(err) });
+        failed.push(
+          t('restoreFailedItem', { path: file.path, error: err instanceof Error ? err.message : String(err) }),
+        );
         await run('rm', ['-f', tmp]).catch(() => {});
       }
     }
@@ -794,7 +765,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
 
   /**
    * 跑一条会改安装树的 npm（install、uninstall）。本激活关闭时随中止信号打断：等它退出后把 package.json 与锁文件写回
-   * snapshot，返回中止的回执（warn 日志同样写明）；执行完毕返回 undefined，npm 自己失败照常抛出。开始执行之前已中止的不跑
+   * snapshot，返回中止的回执。npm 自身失败也先还原文件，再把失败原因交给调用方
    */
   async function npmOnTree(
     args: string[],
@@ -807,15 +778,16 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
       await npm(args, root, INSTALL_TIMEOUT_MS, extraEnv);
       return undefined;
     } catch (err) {
-      if (!signal.aborted) throw err;
+      const aborted = signal.aborted;
+      const failed = await restoreProject(snapshot, root);
+      if (!aborted) {
+        if (!failed.length) throw err;
+        throw new TextError(t('npmRestoreFailed', { reason: textOf(err), items: failed }));
+      }
+      const message = failed.length === 0 ? t('interrupted') : t('interruptedRestoreFailed', { items: failed });
+      log.warn(`npm ${args.join(' ')} 随本插件停用被中止：${toSource(message)}（安装目录 ${root}）`);
+      return message;
     }
-    const failed = await restoreProject(snapshot, root);
-    const message =
-      failed.length === 0
-        ? t('interrupted')
-        : t('interruptedRestoreFailed', { items: failed.map(f => t('restoreFailedItem', f)) });
-    log.warn(`npm ${args.join(' ')} 随本插件停用被中止：${toSource(message)}（安装目录 ${root}）`);
-    return message;
   }
 
   /**
@@ -830,12 +802,12 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
    * 卸载 name 会打断的插件（{@link findServiceDependents}）；名字被宿主直接登记的插件占着时卸的只是包，断不了谁。
    * 卸载闸与市场的卸载前预警共用这一份
    */
-  function dependentsOf(name: string): string[] {
-    if (heldByHost(name)) return [];
+  function dependentsOf(name: string, held = heldByHost(name)): string[] {
+    if (held) return [];
     return findServiceDependents(name, deps.pluginStatus(), deps.services, plugin => deps.declaredProvides(plugin));
   }
 
-  /** 注册表里该定义的全部 instanceId；一个都没登记（包没加载上）时只整理定义 name 本身。 */
+  /** 返回该定义在注册表里的全部 instanceId。没有登记实例时只返回定义名。 */
   function instanceIdsFor(defName: string): string[] {
     const ids = deps
       .pluginStatus()
@@ -860,7 +832,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
   }
 
   /**
-   * 装完的统一判定：rescan 出新插件即成功；没出新插件时按目标是否**声明自己是插件**分流。
+   * 扫描后检查目标包本身的登记与激活状态。
    * 「声明了插件却没被发现」正是那条静默假成功——必须报失败，否则用户看到 ok 却什么也没装上。
    * 插件名即包名。就位查的是以包名登记的主实例是不是从目标包加载的，不只看名字已登记：名字被宿主直接登记的插件占着时
    * 发现驱动跳过目标包，同样报失败并写明。就位但主实例没有激活时仍回 ok：包确实装上、已进插件列表；
@@ -870,11 +842,14 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
    * 本激活开始关闭就不等 rescan（{@link untilClosing}），按那时的状态说明；那时目标还没登记、名字也没被宿主占着的，
    * 扫描可能还没走到登记这一步，加载不加载得上还说不准，回 ok 并写明没等到它加载。
    */
-  async function settleInstall(npmPkg: string, installedPkgJsonPath: string, where: string): Promise<InstallResult> {
-    const target = stripVersion(npmPkg);
+  async function settleInstall(target: string, root: string, before: unknown): Promise<InstallResult> {
     // rescan 只当副作用用（让加载器发现新包），**不看返回值**——判据是目标自身是否就位。
     const scanned = await untilClosing(deps.rescanPlugins());
+    const where = 'node_modules';
+    const meta = await readInstalled(root, target);
     if (deps.loaded(target)) {
+      if (before !== undefined && meta?.version !== before)
+        return { ok: false, message: t('installedNeedsRestart', { target }) };
       const main = deps.pluginStatus().find(p => p.instanceId === target);
       const settled = (message: TextRef): InstallResult => ({ ok: true, message, plugin: target });
       switch (main?.state) {
@@ -895,7 +870,6 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
       }
       return settled(t('installedLoaded', { target }));
     }
-    const meta = await readJson(installedPkgJsonPath);
     if (!declaresPlugin(meta)) return { ok: true, message: t('installedNonPlugin', { target }) };
     if (deps.isPluginRegistered(target)) return { ok: false, message: t('installedNameTakenByHost', { target }) };
     if (!scanned) return { ok: true, message: t('installedNotWaited', { target }) };
@@ -943,10 +917,11 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     // peer 冲突的项目，市场安装会整体失败，故失败文案要点明原因（见 describeNpmFailure）。
     const snapshot = await snapshotProject(root);
     if (!Array.isArray(snapshot)) return { ok: false, message: snapshot };
+    const target = stripVersion(npmPkg);
+    const before = deps.loaded(target) ? (await readInstalled(root, target))?.version : undefined;
     const stopped = await npmOnTree(['install', npmPkg, '--no-audit', '--no-fund'], root, snapshot, STRICT_PEERS_ENV);
     if (stopped) return { ok: false, message: stopped };
-    const bare = stripVersion(npmPkg);
-    return settleInstall(npmPkg, `${root}/node_modules/${bare}/package.json`, 'node_modules');
+    return settleInstall(target, root, before);
   }
 
   /**
@@ -978,11 +953,10 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     try {
       // 直接 cp 现有文件，不重新写内容——与本插件其余文件操作同一路子（走 process 服务的
       // POSIX 命令），也省掉一个只为此处存在的写原语。
-      await execProc(proc, 'cp', [`${root}/package.json`, `${tmp.path}/package.json`], tmp.path, signal);
-      const lock = `${root}/package-lock.json`;
-      if (await pathExists(lock, 'f')) {
-        await execProc(proc, 'cp', [lock, `${tmp.path}/package-lock.json`], tmp.path, signal);
-      }
+      const copy = (file: string) =>
+        execProc(proc, 'cp', [`${root}/${file}`, `${tmp.path}/${file}`], tmp.path, QUICK_TIMEOUT_MS, undefined, signal);
+      await copy('package.json');
+      if (await fileExists(`${root}/package-lock.json`)) await copy('package-lock.json');
       let output: { stdout: string; stderr: string };
       try {
         output = await runNpm(
@@ -1036,14 +1010,8 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     // 声明——那是**范围**，回滚时按范围重解析只会又解到刚崩掉的新版。
     const installedVersions = new Map<string, string>();
     for (const target of targets) {
-      const text = await deps.readText(`${root}/node_modules/${target.name}/package.json`);
-      if (text === undefined) continue;
-      try {
-        const v = (JSON.parse(text) as { version?: unknown }).version;
-        if (typeof v === 'string') installedVersions.set(target.name, v);
-      } catch {
-        /* 坏 JSON：当作读不到，由下面的守卫拒掉 */
-      }
+      const version = (await readInstalled(root, target.name))?.version;
+      if (typeof version === 'string') installedVersions.set(target.name, version);
     }
 
     // ── 降级守卫 ──
@@ -1118,17 +1086,9 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     // 刚崩掉的新版（1.1.0）本身就满足它——于是 npm 又把它装回来，node_modules 分毫未变，
     // 而宿主照样报告已回滚，并重新启动进程运行旧版本。实测：有锁时正常，无锁时静默失效。
     // `--no-save` 保证 package.json 维持 restore 写回的原样，不被 npm 改写成 `^旧版`。
-    // 降级守卫已保证每个 target 都有已装版本（读不到的在那里就被拒了），此处的 undefined
-    // 过滤只是让类型收窄，不承担逻辑。
-    const pinned = targets
-      .map(target => {
-        const v = installedVersions.get(target.name);
-        return v === undefined ? undefined : `${target.name}@${v}`;
-      })
-      .filter((s): s is string => s !== undefined);
     // 再把「被这次安装顺带改了版本」的包一并钉回旧版（理由见上面 treeBefore 处的注释）。
     // 只回退**本来就在**的包：新增的包钉不回去（它更新前不存在），留给 npm 的 extraneous。
-    pinned.push(...alsoChanged.map(([name, before]) => `${name}@${before}`));
+    const pinned = [...installedVersions, ...alsoChanged].map(([name, version]) => `${name}@${version}`);
     const rollback = {
       reason: `marketplace-update:${specs.join(',')}`,
       restore,
@@ -1146,7 +1106,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
       treeAfter.size > 0 &&
       alsoChanged.length === 0 &&
       targets.every(target => deps.loaded(target.name)) &&
-      !targets.some(target => deps.recoveryChannelProviders().includes(target.name))
+      !requiresRestart(named)
     ) {
       let swapped = 0;
       while (swapped < targets.length && (await deps.reloadPlugin(targets[swapped].name))) swapped++;
@@ -1179,6 +1139,26 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     return { ok: true, restarting: true, message: t('updated', { specs }) };
   }
 
+  /** 重载必需服务的提供者会连带关闭依赖它的插件。包管理和界面尚在等待这次更新，不能在这里等它们关闭。 */
+  function requiresRestart(named: Set<string>): boolean {
+    const keep = new Set(deps.recoveryChannelProviders());
+    const status = deps.pluginStatus();
+    for (const name of keep) {
+      if (named.has(name)) return true;
+      for (const plugin of status) {
+        if (plugin.name !== name) continue;
+        for (const use of plugin.uses) {
+          if (use.kind !== 'required') continue;
+          for (const provider of deps.services.inspect(use.service)) {
+            const owner = status.find(p => p.instanceId === provider.seat);
+            if (owner) keep.add(owner.name);
+          }
+        }
+      }
+    }
+    return false;
+  }
+
   /**
    * 原地换代码时 name 的新代码导入失败（插件来源记下的原因是 reason）：照回滚凭据就地装回更新前的版本，与宿主在新实例起不来
    * 时做的相同——还原 package.json 与锁文件，都还原了才跑钉回旧版的安装（部分还原的树上再装比不装更糟）。name 与排在它后面的
@@ -1199,7 +1179,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
       unfinished = t('importRestoreFailed', {
         name,
         reason,
-        items: failed.map(f => t('restoreFailedItem', f)),
+        items: failed,
         command,
       });
     } else {
@@ -1271,7 +1251,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     if (bad) return { ok: false, message: bad };
 
     const root = deps.projectRoot();
-    const meta = await readJson(`${root}/node_modules/${pluginName}/package.json`);
+    const meta = await readInstalled(root, pluginName);
     if (!meta) {
       // 不在安装集里却已加载上的，是插件来源从别处加载的（如数据目录 self/custom-plugins 里她写的）：没有包可卸
       if (deps.loaded(pluginName)) return { ok: false, message: t('uninstallNotInstalled', { name: pluginName }) };
@@ -1337,7 +1317,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     // ── 闸三：服务依赖者 ──
     // 某服务没有别的插件正在提供时，卸掉它的提供者会打断 required 该服务的插件（已禁用的不算）。
     // 与市场卸载前的预警同一份判定（serviceDependents）。
-    const dependents = dependentsOf(pluginName);
+    const dependents = dependentsOf(pluginName, held);
     if (dependents.length > 0) {
       return { ok: false, message: t('breaksDependents', { dependents }) };
     }

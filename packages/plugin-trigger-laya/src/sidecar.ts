@@ -23,7 +23,7 @@ const LINE_MAX = 64 * 1024;
 /** 侧车退出码的含义（laya_listener.py 模块说明「退出码」）；2 也是 Python 自己报参数错误、找不到脚本时的退出码 */
 const EXIT_CODES: Record<number, TextRef> = { 2: t('exit2'), 3: t('exit3'), 4: t('exit4'), 5: t('exit5') };
 
-export type SidecarState =
+type SidecarState =
   /** 启动中，等就绪行；restarts = 此前连续退出的次数，0 为首次启动 */
   | { kind: 'starting'; since: number; restarts: number }
   | { kind: 'ready' }
@@ -73,7 +73,8 @@ export function sidecarTarget(dir: string, endpoint: string): { dir: string; por
   } catch {
     // 下面按不合要求报
   }
-  const port = Number(url?.port);
+  // URL 会省略显式的 HTTP 默认端口，托管仍要求地址写出端口。
+  const port = Number(url?.port || (/:0*80\/?$/.test(endpoint) ? 80 : 0));
   if (url?.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !(port > 0) || url.pathname !== '/') {
     return { problem: t('badEndpoint', { endpoint }) };
   }

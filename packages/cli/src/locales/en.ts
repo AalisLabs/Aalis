@@ -6,6 +6,7 @@ export default defineLocale<Source>()({
   viewChat: 'Chat',
   viewHelp: 'Help',
   welcome: 'Welcome to {app}. Press {key} to see the shortcuts.',
+  smallTerminal: 'Resize to 40 columns and 14 rows',
   online: 'connected',
   offline: 'disconnected, reconnecting',
   settledApproved: 'Approval for {tool}: approved{turn, select, yes { for this turn} other {}}',
@@ -104,7 +105,7 @@ export default defineLocale<Source>()({
   tipRestore: '• The original terminal content is restored on exit (alternate screen).',
   tipCommands:
     '• Input starting with / is a command: /new, /resume and /continue are handled by the terminal, the others by {app} (type /help to list them); anything else goes to the agent.',
-  tipKeys: '• ↑/↓, PgUp/PgDn and Home/End scroll the help page; select and copy text with the terminal’s own controls.',
+  tipKeys: 'PgUp/PgDn page through chat or help. Help also supports ↑/↓ and Home/End. Select and copy in the terminal.',
   viewLine: '{view}: {total, plural, one {# line} other {# lines}}, scroll {scroll}  press Ctrl+T to return to chat',
   footerBack: 'Back',
   footerExit: 'Leave',

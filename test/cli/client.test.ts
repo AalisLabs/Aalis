@@ -3,6 +3,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SESSION_PROTOCOL_VERSION } from '../../packages/api-session-protocol/src/index.js';
 import { type Endpoint, runTerminal } from '../../packages/cli/src/client.js';
 import { runClient } from '../../packages/cli/src/index.js';
 import { type Language, SOURCE_LANGUAGE } from '../../packages/cli/src/language.js';
@@ -39,24 +40,28 @@ async function open(instance: ReturnType<typeof scriptedInstance>, find?: () => 
 const methods = (instance: ReturnType<typeof scriptedInstance>) =>
   instance.requests.map(r => r.method).filter(method => method !== 'presence/update');
 
+async function connectionFailure(find: () => Promise<Endpoint>) {
+  const tty = fakeTerminal(20, 100);
+  const errors: string[] = [];
+  const code = await runTerminal({
+    ...tty,
+    error: line => errors.push(line),
+    displayName: 'Aalis',
+    data: '/<数据目录>',
+    env: {},
+    find,
+  });
+  expect(code).toBe(1);
+  expect(tty.writes).toEqual([]);
+  return errors;
+}
+
 describe('连上与退出', () => {
   it('第一次没连上：写明原因，退出码 1，不接管终端', async () => {
-    const tty = fakeTerminal(20, 100);
-    const errors: string[] = [];
-    const code = await runTerminal({
-      input: tty.input,
-      output: tty.output,
-      error: line => errors.push(line),
-      displayName: 'Aalis',
-      data: '/<数据目录>',
-      env: {},
-      find: async () => {
-        throw new Error('<没在运行>');
-      },
+    const errors = await connectionFailure(async () => {
+      throw new Error('<没在运行>');
     });
-    expect(code).toBe(1);
     expect(errors).toEqual(['<没在运行>']);
-    expect(tty.writes).toEqual([]);
   });
 
   it('握手被拒：写明原因，退出码 1，连接关掉，不接管终端', async () => {
@@ -65,21 +70,9 @@ describe('连上与退出', () => {
         throw new RequestFailed('<协议版本不合>', 'unsupported');
       },
     });
-    const tty = fakeTerminal(20, 100);
-    const errors: string[] = [];
-    const code = await runTerminal({
-      input: tty.input,
-      output: tty.output,
-      error: line => errors.push(line),
-      displayName: 'Aalis',
-      data: '/<数据目录>',
-      env: {},
-      find: async () => instance.endpoint,
-    });
-    expect(code).toBe(1);
+    const errors = await connectionFailure(async () => instance.endpoint);
     expect(errors).toEqual(['<协议版本不合>']);
     expect(instance.live()).toBe(0);
-    expect(tty.writes).toEqual([]);
   });
 
   it('握完手：跟上后台任务；第一帧标题栏写已连接，帮助页写地址、数据目录与协议版本', async () => {
@@ -189,7 +182,7 @@ describe('断线重连', () => {
     const instance = scriptedInstance({
       initialize: () => {
         if (refuse) throw new RequestFailed('<协议版本不合>', 'unsupported');
-        return { protocolVersion: '0.4.0' };
+        return { protocolVersion: SESSION_PROTOCOL_VERSION };
       },
     });
     const tty = fakeTerminal(20, 100);

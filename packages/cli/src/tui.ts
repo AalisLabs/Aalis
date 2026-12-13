@@ -1,7 +1,7 @@
 // ════════════════════════════════════════════════════════════
 // 终端界面：接管终端（备用屏、原始模式），画头部、正文、输入框或审批卡、底栏。两个视图：聊天与帮助。
 // 聊天区画当前会话的时间线条目与本地行；说的话经会话协议发出：还没有会话时先建一个、订上，再发；/new、/resume 换会话（见
-// commands.ts）。审批按连接推来，卡片是模态的，用方向键加回车或专用快捷键应答，打字与回车不算应答；有按键才算在场。
+// commands.ts）。审批按连接推来，卡片是模态的，用方向键加回车或专用快捷键应答，打字和未选中时按回车不算应答；有按键才算在场。
 // 界面文字按实例全局层的语言渲染（由客户端取来），帧里的文字已由会话服务渲染
 // ════════════════════════════════════════════════════════════
 
@@ -26,11 +26,10 @@ import {
 import { t } from './texts.js';
 
 /** 终端的输入：标准输入，测试里是假 TTY */
-export type TerminalInput = NodeJS.ReadableStream & { isTTY?: boolean; setRawMode?(mode: boolean): unknown };
+export type TerminalInput = NodeJS.ReadableStream & { setRawMode?(mode: boolean): unknown };
 
 /** 终端的输出：标准输出，测试里是假 TTY */
 export interface TerminalOutput {
-  isTTY?: boolean;
   columns?: number;
   rows?: number;
   write(chunk: string): unknown;
@@ -73,7 +72,7 @@ const SETTLED_LINES = {
   cancelled: 'settledCancelled',
 } as const satisfies Record<SessionNotificationParams<'approval/settled'>['state'], string>;
 
-export class Tui implements Omit<SessionViewSink, 'configChanged'> {
+export class Tui implements Omit<SessionViewSink, 'configChanged' | 'tasks'> {
   private view: View = 'chat';
   private previousView: View = 'chat';
   /** 不在聊天页期间进入聊天区的条数；头部的 CHAT 页签带计数，切回即清 */
@@ -92,9 +91,12 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
   private listed: string[] = [];
   /** 连续的工具调用全部展开（Ctrl+O）；重启回到收起 */
   private expanded = false;
+  private chatScroll = 0;
+  private chatPage = 0;
   private helpScroll = 0;
   private renderQueued = false;
-  private readonly restoreOnExit = () => this.restoreTerminal();
+  private paste?: string;
+  private tooSmall = false;
   /** 推到这里、还没结的审批，按推到的先后；卡上显示第一张 */
   private readonly cards: Approval[] = [];
   /** 卡上选中的应答。推出时不选：正在打字时按下的回车不会落到卡上 */
@@ -107,14 +109,14 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
     this.running = true;
     // 1049h: 进入备用屏 / 25l: 隐藏光标 / 1007h: alternate scroll——支持它的终端会把滚轮翻译成方向键，落到键盘滚动路径上。
     // 不开启鼠标上报：终端保持原生的文本选择与复制
-    output.write('\x1b[?1049h\x1b[?25l\x1b[?1007h');
+    output.write('\x1b[?1049h\x1b[?25l\x1b[?1007h\x1b[?2004h');
     output.write('\x1b[2J\x1b[H');
     readline.emitKeypressEvents(input);
     input.setRawMode?.(true);
     input.resume();
-    process.once('exit', this.restoreOnExit);
+    process.once('exit', this.restoreTerminal);
     input.on('keypress', this.handleKeypress);
-    output.on('resize', this.queueRender);
+    output.on('resize', this.refresh);
     this.render();
   }
 
@@ -123,25 +125,23 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
     this.running = false;
     const { input, output } = this.deps;
     input.off('keypress', this.handleKeypress);
-    output.off('resize', this.queueRender);
-    process.off('exit', this.restoreOnExit);
+    output.off('resize', this.refresh);
+    process.off('exit', this.restoreTerminal);
     this.restoreTerminal();
     input.pause();
   }
-
-  /** 语言或连接变了：重画 */
-  readonly refresh = (): void => this.queueRender();
 
   /** 连接断开：推来的卡作废（连接上的审批随之撤走），重连之后还没结的会再推来 */
   disconnected(): void {
     this.cards.length = 0;
     this.choice = undefined;
-    this.queueRender();
+    this.refresh();
   }
 
   load(items: TimelineItem[]): void {
+    this.chatScroll = 0;
     this.log.load(items);
-    this.queueRender();
+    this.refresh();
   }
 
   item(item: TimelineItem, insertBefore?: string, replace?: boolean): void {
@@ -152,14 +152,12 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
     this.timelineChanged(this.log.delta(itemId, text));
   }
 
-  readonly tasks = (): void => this.queueRender();
-
   /** 推来一张审批：同一张再推来（重连之后补推）换掉旧的 */
   requested(approval: Approval): void {
     const at = this.cards.findIndex(card => card.id === approval.id);
     if (at < 0) this.cards.push(approval);
     else this.cards[at] = approval;
-    this.queueRender();
+    this.refresh();
   }
 
   settled({
@@ -177,7 +175,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
   /** 条目来了：要计未读的一项刚出现、又不在聊天页时计一条 */
   private timelineChanged(fresh: boolean): void {
     if (fresh && this.view !== 'chat') this.unreadChat++;
-    this.queueRender();
+    this.refresh();
   }
 
   /** 她的回复前的标签：应用的显示名 */
@@ -211,10 +209,23 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
     const carded = this.cards.length > 0;
     this.deps.active();
 
+    if (key.name === 'paste-start') {
+      this.paste = '';
+      return;
+    }
+    if (this.paste !== undefined) {
+      if (key.name === 'paste-end') {
+        const text = this.paste;
+        this.paste = undefined;
+        if (!carded && !this.tooSmall && this.view === 'chat') this.insert(text.replace(/\r\n?/g, '\n'));
+      } else if (chunk && (chunk >= ' ' || chunk === '\r' || chunk === '\n' || chunk === '\t')) this.paste += chunk;
+      return;
+    }
     if (key.ctrl && key.name === 'c') {
       this.deps.exit();
       return;
     }
+    if (this.tooSmall) return;
     if (key.ctrl && key.name === 't') {
       this.switchView('chat');
       return;
@@ -225,7 +236,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
     }
     if (key.ctrl && key.name === 'o') {
       this.expanded = !this.expanded;
-      this.queueRender();
+      this.refresh();
       return;
     }
     if (key.name === 'escape') {
@@ -233,7 +244,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
       return;
     }
 
-    // 审批卡是模态的：卡在时除了上面的切换视图与退出，按键只用来应答；打字与回车不算应答，也不进输入框
+    // 审批卡是模态的：卡在时除了上面的切换视图与退出，按键只用来应答；打字和未选中时按回车不算应答，也不进输入框
     if (carded) {
       this.handleCardKey(key);
       return;
@@ -243,16 +254,21 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
       return;
     }
 
+    if (key.name === 'pageup' || key.name === 'pagedown') {
+      this.chatScroll = Math.max(0, this.chatScroll + (key.name === 'pageup' ? this.chatPage : -this.chatPage));
+      this.refresh();
+      return;
+    }
+
     // 换行快捷：Ctrl+J / Shift+Enter / Alt+Enter / 原始 \n 输入
     const isNewline =
+      key.sequence === '\x1b[13;2u' ||
       (key.ctrl && key.name === 'j') ||
       (key.shift && key.name === 'return') ||
       (key.meta && (key.name === 'return' || key.name === 'enter')) ||
       (!key.ctrl && !key.meta && chunk === '\n' && key.name !== 'return');
     if (isNewline) {
-      this.inputLine = `${this.inputLine.slice(0, this.cursor)}\n${this.inputLine.slice(this.cursor)}`;
-      this.cursor++;
-      this.queueRender();
+      this.insert('\n');
       return;
     }
 
@@ -260,39 +276,30 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
       this.submitLine();
       return;
     }
-    if (key.name === 'backspace') {
-      if (this.cursor > 0) {
-        this.inputLine = this.inputLine.slice(0, this.cursor - 1) + this.inputLine.slice(this.cursor);
-        this.cursor--;
-        this.queueRender();
-      }
+    if (key.name === 'backspace' || key.name === 'left') {
+      if (!this.cursor) return;
+      const end = this.cursor;
+      this.cursor -= /[\uDC00-\uDFFF]/.test(this.inputLine[end - 1]) ? 2 : 1;
+      if (key.name === 'backspace') this.inputLine = this.inputLine.slice(0, this.cursor) + this.inputLine.slice(end);
+      this.refresh();
       return;
     }
-    if (key.name === 'delete') {
-      if (this.cursor < this.inputLine.length) {
-        this.inputLine = this.inputLine.slice(0, this.cursor) + this.inputLine.slice(this.cursor + 1);
-        this.queueRender();
-      }
-      return;
-    }
-    if (key.name === 'left') {
-      this.cursor = Math.max(0, this.cursor - 1);
-      this.queueRender();
-      return;
-    }
-    if (key.name === 'right') {
-      this.cursor = Math.min(this.inputLine.length, this.cursor + 1);
-      this.queueRender();
+    if (key.name === 'delete' || key.name === 'right') {
+      if (this.cursor === this.inputLine.length) return;
+      const next = this.cursor + (this.inputLine.codePointAt(this.cursor)! > 0xffff ? 2 : 1);
+      if (key.name === 'delete') this.inputLine = this.inputLine.slice(0, this.cursor) + this.inputLine.slice(next);
+      else this.cursor = next;
+      this.refresh();
       return;
     }
     if (key.name === 'home') {
       this.cursor = 0;
-      this.queueRender();
+      this.refresh();
       return;
     }
     if (key.name === 'end') {
       this.cursor = this.inputLine.length;
-      this.queueRender();
+      this.refresh();
       return;
     }
     if (key.name === 'up') {
@@ -308,12 +315,14 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
       return;
     }
 
-    if (!key.ctrl && !key.meta && chunk && chunk >= ' ') {
-      this.inputLine = this.inputLine.slice(0, this.cursor) + chunk + this.inputLine.slice(this.cursor);
-      this.cursor += chunk.length;
-      this.queueRender();
-    }
+    if (!key.ctrl && !key.meta && chunk && chunk >= ' ') this.insert(chunk);
   };
+
+  private insert(text: string): void {
+    this.inputLine = this.inputLine.slice(0, this.cursor) + text + this.inputLine.slice(this.cursor);
+    this.cursor += text.length;
+    this.refresh();
+  }
 
   /**
    * ←、→ 在卡上的几项（批准、这一轮都批、拒绝）之间移，到头不再动，没选时 ← 选第一项、→ 选最后一项；回车确定选中的一项；
@@ -330,7 +339,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
       const at = this.choice === undefined ? -1 : options.indexOf(this.choice);
       const next = at < 0 ? (left ? 0 : options.length - 1) : at + (left ? -1 : 1);
       this.choice = options[Math.min(options.length - 1, Math.max(0, next))];
-      this.queueRender();
+      this.refresh();
       return;
     }
     if (key.name === 'return' && this.choice) this.answer(this.choice);
@@ -361,8 +370,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
         texts.map(text => this.deps.localize(text)),
       ),
     );
-    if (this.view !== 'chat') this.unreadChat++;
-    this.queueRender();
+    this.timelineChanged(true);
   }
 
   private handleScrollKey(key: readline.Key): void {
@@ -373,16 +381,17 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
     else if (key.name === 'home') this.helpScroll = 0;
     // End = 到底部：给个越界大值，由 renderBody 的写回钳制落到最后一屏
     else if (key.name === 'end') this.helpScroll = Number.MAX_SAFE_INTEGER;
-    this.queueRender();
+    this.refresh();
   }
 
   private submitLine(): void {
+    this.chatScroll = 0;
     const text = this.inputLine.trim();
     this.inputLine = '';
     this.cursor = 0;
     this.historyIndex = null;
     this.candidates = undefined;
-    this.queueRender();
+    this.refresh();
     if (!text) return;
     this.history.push(text);
     if (this.history.length > 100) this.history.shift();
@@ -391,7 +400,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
     const command = parseLocal(text);
     this.delivering = this.delivering
       .then(() => (command ? this.local(command) : this.deliver(text)))
-      .catch(err => this.notSent(err));
+      .catch(err => this.systemLine(t('notSent', { reason: this.reasonOf(err) })));
   }
 
   /**
@@ -426,7 +435,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
         this.inputLine = common + line.slice(cursor);
         this.cursor = common.length;
       }
-      this.queueRender();
+      this.refresh();
     });
   }
 
@@ -500,11 +509,6 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
     await view.request('turn/send', { sessionId, content: text });
   }
 
-  /** 一行没发出去：聊天区留一行写明原因 */
-  private notSent(err: unknown): void {
-    this.systemLine(t('notSent', { reason: this.reasonOf(err) }));
-  }
-
   /** 请求没成的原因：没连上时写明，会话服务回的错误取它的说明 */
   private reasonOf(err: unknown): string | TextRef {
     return err instanceof ConnectionLost ? t('notConnected', { app: this.deps.displayName }) : textOf(err);
@@ -522,13 +526,13 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
         this.historyIndex = null;
         this.inputLine = '';
         this.cursor = 0;
-        this.queueRender();
+        this.refresh();
         return;
       }
     }
     this.inputLine = this.history[this.historyIndex];
     this.cursor = this.inputLine.length;
-    this.queueRender();
+    this.refresh();
   }
 
   private switchView(view: View): void {
@@ -537,10 +541,10 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
       this.previousView = this.view;
       this.view = view;
     }
-    this.queueRender();
+    this.refresh();
   }
 
-  private queueRender = (): void => {
+  readonly refresh = (): void => {
     if (this.renderQueued) return;
     this.renderQueued = true;
     setImmediate(() => {
@@ -552,37 +556,38 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
   private render(): void {
     if (!this.running) return;
     const { output } = this.deps;
-    const width = Math.max(40, output.columns || 100);
-    const height = Math.max(14, output.rows || 30);
+    const width = output.columns ?? 100;
+    const height = output.rows ?? 30;
+    this.tooSmall = width < 40 || height < 14;
+    if (this.tooSmall) {
+      output.write('\x1b[?25l\x1b[H\x1b[2J');
+      output.write(cliTruncate(this.deps.localize(t('smallTerminal')), width));
+      return;
+    }
+    const input = this.view === 'chat' && !this.cards.length ? this.inputWindow(width, height) : undefined;
     // 正文下面的框：有审批卡时是卡片；聊天页是输入框，可变高度（多行输入）：内容行数 + 上下边框，最多 8 行内容；
     // 帮助页是一行视图说明（框高 3 行），在正文之后算，滚动值取正文钳制过的
     const box =
       this.cards.length > 0
         ? this.renderCard(width, height)
-        : this.view === 'chat'
-          ? this.renderInputBox(width, this.computeInputDisplayLines(width, height))
+        : input
+          ? this.renderInputBox(width, input.lines)
           : undefined;
     // 布局：header(1) + sep(1) + body + box + footer(1)
     const bodyHeight = Math.max(3, height - 3 - (box?.length ?? 3));
-    const body = this.renderBody(width, bodyHeight);
+    const help = this.view === 'help' ? this.getHelpViewLines(width) : undefined;
+    const body = this.renderBody(width, bodyHeight, help);
 
     const out: string[] = [];
     out.push(this.renderHeader(width));
     out.push(chalk.gray(LINE_H.repeat(width)));
     out.push(...body);
-    out.push(...(box ?? this.renderInputBox(width, [this.viewLine(width)])));
+    out.push(...(box ?? this.renderInputBox(width, [this.viewLine(help!.length)])));
     out.push(this.renderFooter(width));
 
     output.write('\x1b[?25l\x1b[H');
     output.write(out.map(line => clearLine(line, width)).join('\n'));
-    if (this.view === 'chat' && this.cards.length === 0) {
-      // 光标在多行输入中的 (row, col)；行号（1 起）：1=header, 2=sep, 3..2+bodyHeight=body，之后是输入框（顶、内容、底），最后是 footer
-      const { row, col } = this.cursorPosInInput();
-      const screenRow = 2 + bodyHeight + 1 + 1 + row;
-      const promptLen = stringWidth(row === 0 ? this.makePrompt() : this.makeContPrompt());
-      const screenCol = 2 /* │ 之后 */ + promptLen + col;
-      output.write(`\x1b[${screenRow};${screenCol}H\x1b[?25h`);
-    }
+    if (input) output.write(`\x1b[${4 + bodyHeight + input.row};${2 + input.col}H\x1b[?25h`);
   }
 
   private renderHeader(width: number): string {
@@ -604,35 +609,44 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
     return left + ' '.repeat(pad) + right;
   }
 
-  private renderBody(width: number, height: number): string[] {
+  private renderBody(width: number, height: number, help?: string[]): string[] {
     let visible: string[];
-    if (this.view === 'chat') visible = this.getChatViewLines(width).slice(-height);
+    if (!help) visible = this.getChatViewLines(width, height);
     else {
       // 写回钳制：按 down 越过底部时不让存储值继续累加，否则视图说明里的 scroll 无限增大，回滚要先消化整段越界死区
-      const raw = this.getHelpViewLines(width);
-      this.helpScroll = Math.min(this.helpScroll, Math.max(0, raw.length - height));
-      visible = raw.slice(this.helpScroll, this.helpScroll + height);
+      this.helpScroll = Math.min(this.helpScroll, Math.max(0, help.length - height));
+      visible = help.slice(this.helpScroll, this.helpScroll + height);
     }
     while (visible.length < height) visible.push('');
-    return visible.slice(0, height).map(line => clipAnsi(line, width));
+    return visible;
   }
 
-  private getChatViewLines(width: number): string[] {
-    const inner = width - 2; // 缩进 2 列
-    const welcome = this.deps.localize(t('welcome', { app: this.deps.displayName, key: chalk.cyan('Ctrl+G') }));
-    // 欢迎行在最前，聊天区的各项接在后面。宽度感知截断为单行；超长内容直接尾部省略
-    const items = this.log
-      .layout(this.deps.view.taskRunning)
-      .flatMap(part =>
+  private getChatViewLines(width: number, height: number): string[] {
+    this.chatPage = height;
+    const parts = this.log.layout(this.deps.view.taskRunning);
+    const lines: string[] = [];
+    const limit = height + this.chatScroll;
+    for (let i = parts.length - 1; i >= 0 && lines.length < limit; i--) {
+      const part = parts[i];
+      const block =
         'lines' in part
           ? part.lines
           : 'row' in part
-            ? this.rowLines(part.row)
+            ? this.rowLines(part.row, width - 2)
             : this.block(chalk.yellow('◆ System'), [
                 this.deps.localize(t(part.interrupted ? 'turnInterruptedHint' : 'turnInterrupted')),
-              ]),
-      );
-    return [chalk.gray(this.formatCont()) + chalk.gray(welcome), ...items].map(raw => `  ${clipAnsi(raw, inner)}`);
+              ]);
+      for (let j = block.length - 1; j >= 0 && lines.length < limit; j--) lines.push(block[j]);
+    }
+    if (lines.length < limit) {
+      const welcome = this.deps.localize(t('welcome', { app: this.deps.displayName, key: chalk.cyan('Ctrl+G') }));
+      lines.push(chalk.gray(this.formatCont()) + chalk.gray(welcome));
+    }
+    this.chatScroll = Math.max(0, lines.length - height);
+    return lines
+      .slice(-height)
+      .reverse()
+      .map(line => `  ${line}`);
   }
 
   /**
@@ -640,7 +654,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
    * 收起的一组一行（展开时这一组的工具调用各一行），都用续行的空标签头。她还没定的话（带 pending，正文是结构化输出的信封原样）
    * 只写「正在生成」。思考与会话里的一步不画
    */
-  private rowLines(row: Row): string[] {
+  private rowLines(row: Row, width: number): string[] {
     if ('group' in row) {
       if (this.expanded) return row.group.map(call => this.callLine(call));
       return [this.formatCont() + chalk.gray(this.deps.localize(groupSummary(row.group)))];
@@ -650,12 +664,12 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
       case 'agent-message':
         return this.block(
           chalk.green(this.assistantLabel()),
-          item.pending ? [chalk.gray(this.deps.localize(t('generating')))] : this.contentLines(item),
+          item.pending ? [chalk.gray(this.deps.localize(t('generating')))] : this.contentLines(item, width),
         );
       case 'user-message':
-        return this.block(chalk.cyan(`❯ ${speakerName(item.speaker)}`), this.contentLines(item));
+        return this.block(chalk.cyan(`❯ ${speakerName(item.speaker)}`), this.contentLines(item, width));
       case 'notice':
-        return item.step === undefined ? this.block(chalk.yellow('◆ System'), this.contentLines(item)) : [];
+        return item.step === undefined ? this.block(chalk.yellow('◆ System'), this.contentLines(item, width)) : [];
       case 'tool-call':
         return [this.callLine(item)];
       default:
@@ -664,8 +678,9 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
   }
 
   /** 正文的各行（只有空白的不算），之后每个附件一行：类别与名字 */
-  private contentLines(item: Extract<Entry, { attachments: unknown }>): string[] {
-    const text = item.text.trim() ? item.text.split('\n') : [];
+  private contentLines(item: Extract<Entry, { attachments: unknown }>, width: number): string[] {
+    const bodyWidth = width - stringWidth(this.formatCont());
+    const text = item.text.trim() ? item.text.split('\n').flatMap(line => wrapByVisibleWidth(line, bodyWidth)) : [];
     const attachments = item.attachments.map(att =>
       `[${this.deps.localize(t('attachmentKind', { kind: att.kind }))}] ${att.name ?? ''}`.trimEnd(),
     );
@@ -708,31 +723,37 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
   }
 
   /** 帮助页在输入框位置的说明：视图名、总行数与滚动值（正文渲染之后取，是钳制过的） */
-  private viewLine(width: number): string {
-    const total = this.getHelpViewLines(width).length;
+  private viewLine(total: number): string {
     return chalk.gray(this.deps.localize(t('viewLine', { view: this.view, total, scroll: this.helpScroll })));
   }
 
   /** 输入框的多行内容（不含边框、不含 padding）：输入的各行，下面是 Tab 列出的候选 */
-  private computeInputDisplayLines(width: number, height: number): string[] {
-    const inner = width - 2;
-    const promptLen = stringWidth(this.makePrompt());
-    const contLen = stringWidth(this.makeContPrompt());
-    const maxBody = Math.max(1, inner - Math.max(promptLen, contLen));
-    // 宽度感知截断（CJK / emoji 占 2 列），不加省略号以免误导；最多 8 行
-    const display = this.inputLine
-      .split('\n')
-      .map((line, i) => (i === 0 ? this.makePrompt() : this.makeContPrompt()) + clipExact(line, maxBody));
-    const lines = display.length > 8 ? display.slice(-8) : display;
-    // 候选最多占到正文只剩 3 行：header、sep、footer、正文 3 行与输入框的上下边框共 8 行
-    return [...lines, ...this.candidateLines(maxBody, height - 8 - lines.length)];
+  private inputWindow(width: number, height: number) {
+    const all = this.inputLine.split('\n');
+    const before = this.inputLine.slice(0, this.cursor).split('\n');
+    const current = before.length - 1;
+    const count = Math.min(8, height - 8);
+    const start = Math.min(current, Math.max(0, all.length - count));
+    const prompt = `${chalk.cyan('❯')} ${chalk.bold(PROMPT)} `;
+    const cont = `${chalk.gray('…')} ${' '.repeat(PROMPT.length)} `;
+    const promptWidth = stringWidth(prompt);
+    const maxBody = width - 2 - promptWidth;
+    const prefix = before[current];
+    const shown = cliTruncate(prefix, maxBody - 1, { position: 'start', truncationCharacter: '' });
+    const lines = all.slice(start, start + count).map((line, i) => {
+      const index = start + i;
+      const text = index === current ? shown + line.slice(prefix.length) : line;
+      return (index === 0 ? prompt : cont) + cliTruncate(text, maxBody, { truncationCharacter: '' });
+    });
+    lines.push(...this.candidateLines(maxBody, height - 8 - lines.length, promptWidth));
+    return { lines, row: current - start, col: promptWidth + stringWidth(shown) };
   }
 
   /**
    * Tab 列出的候选：输入与光标还是列出时的样子才显示。缩进到输入的那一列，两个空格隔开，一个候选不拆到两行（分组指令的写法里有
    * 空格）；最多 rows 行，放不下时末行写明省略了多少行，一行的地方也没有时不列
    */
-  private candidateLines(width: number, rows: number): string[] {
+  private candidateLines(width: number, rows: number, promptWidth: number): string[] {
     const listed = this.candidates;
     if (rows < 1 || listed?.line !== this.inputLine || listed.cursor !== this.cursor) return [];
     const packed: string[] = [];
@@ -745,14 +766,8 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
       packed.length <= rows
         ? packed
         : [...packed.slice(0, rows - 1), this.deps.localize(t('linesOmitted', { count: packed.length - rows + 1 }))];
-    const indent = ' '.repeat(stringWidth(this.makePrompt()));
+    const indent = ' '.repeat(promptWidth);
     return shown.map(row => indent + chalk.gray(row));
-  }
-
-  /** cursor 在多行输入中的 (row, col)，col 为终端可见列宽 */
-  private cursorPosInInput(): { row: number; col: number } {
-    const lines = this.inputLine.slice(0, this.cursor).split('\n');
-    return { row: lines.length - 1, col: stringWidth(lines[lines.length - 1]) };
   }
 
   private renderInputBox(width: number, contentLines: string[]): string[] {
@@ -822,14 +837,6 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
     ];
   }
 
-  private makePrompt(): string {
-    return `${chalk.cyan('❯')} ${chalk.bold(PROMPT)} `;
-  }
-
-  private makeContPrompt(): string {
-    return `${chalk.gray('…')} ${' '.repeat(PROMPT.length)} `;
-  }
-
   /** 底栏：按键记号后面写它的作用；按显示宽度截到一行 */
   private renderFooter(width: number): string {
     const keys: Array<[string, TextRef]> = [
@@ -843,7 +850,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
   }
 
   /** 复原终端：退出原始模式与备用屏、显示光标。进程异常退出时同样调 */
-  private restoreTerminal(): void {
+  private readonly restoreTerminal = (): void => {
     const { input, output } = this.deps;
     try {
       input.setRawMode?.(false);
@@ -851,11 +858,11 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
       // 终端已经不在
     }
     try {
-      output.write('\x1b[?1007l\x1b[?25h\x1b[?1049l');
+      output.write('\x1b[?2004l\x1b[?1007l\x1b[?25h\x1b[?1049l');
     } catch {
       // 终端已经不在
     }
-  }
+  };
 }
 
 /** 说话人的署名：owner 写提示符，别人写昵称，没有昵称时写 id 或平台 */
@@ -983,20 +990,6 @@ const BOX_BL = '╰';
 const BOX_BR = '╯';
 const BOX_V = '│';
 
-/** 按终端列宽截断（保留 ANSI 颜色），尾部加省略号 */
-function clipAnsi(s: string, width: number): string {
-  if (width <= 0) return '';
-  if (stringWidth(s) <= width) return s;
-  return cliTruncate(s, width, { position: 'end', preferTruncationOnSpace: false });
-}
-
-/** 按终端列宽截断（保留 ANSI 颜色），不加省略号 — 用于输入框等所见即所得场景 */
-function clipExact(s: string, width: number): string {
-  if (width <= 0) return '';
-  if (stringWidth(s) <= width) return s;
-  return cliTruncate(s, width, { position: 'end', preferTruncationOnSpace: false, truncationCharacter: '' });
-}
-
 /** 按宽度折行，优先在空格处断开（断处的空白去掉）：一行放不下的词（含不带空格的中日韩长句）再按宽度切 */
 function wrapWords(s: string, width: number): string[] {
   if (width <= 0 || stringWidth(s) <= width) return [s];
@@ -1021,43 +1014,31 @@ function wrapWords(s: string, width: number): string[] {
   return lines;
 }
 
-/** 把单行字符串按可见宽度软折行（CJK 算 2 列，emoji/ANSI 不破坏），每段宽度 ≤ width；空字符串返回 [''] 以保留视觉空行 */
+/** 把单行字符串按可见宽度软折行，保留完整字素。空字符串返回 [''] 以保留视觉空行 */
 function wrapByVisibleWidth(s: string, width: number): string[] {
-  if (width <= 0) return [s];
-  if (stringWidth(s) <= width) return [s];
-  const segs: string[] = [];
-  let remaining = s;
-  // 防御：极端长字符串避免无限循环
-  while (remaining.length > 0 && segs.length < 1000) {
-    if (stringWidth(remaining) <= width) {
-      segs.push(remaining);
-      break;
+  if (width <= 0 || stringWidth(s) <= width) return [s];
+  const lines: string[] = [];
+  let line = '';
+  let used = 0;
+  for (const { segment } of graphemes.segment(s)) {
+    const columns = stringWidth(segment);
+    if (line && used + columns > width) {
+      lines.push(line);
+      line = '';
+      used = 0;
     }
-    // cli-truncate 在 width 处截断，得到第一段
-    const head = cliTruncate(remaining, width, {
-      position: 'end',
-      preferTruncationOnSpace: false,
-      truncationCharacter: '',
-    });
-    if (!head) break;
-    segs.push(head);
-    // 计算消耗的字符数：以可见宽度对齐，逐字符切到与 head 同等宽度
-    let consumed = 0;
-    let acc = 0;
-    for (const ch of remaining) {
-      acc += stringWidth(ch);
-      consumed += ch.length;
-      if (acc >= stringWidth(head)) break;
-    }
-    remaining = remaining.slice(consumed);
+    line += segment;
+    used += columns;
   }
-  return segs.length > 0 ? segs : [''];
+  lines.push(line);
+  return lines;
 }
+const graphemes = new Intl.Segmenter();
 
 /** 按终端列宽右侧补空格 */
 function padAnsi(s: string, width: number): string {
   const w = stringWidth(s);
-  if (w >= width) return clipAnsi(s, width);
+  if (w >= width) return cliTruncate(s, width);
   return s + ' '.repeat(width - w);
 }
 

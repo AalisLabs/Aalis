@@ -37,6 +37,9 @@ export default defineLocale<Source>()({
     'Stopped before it took effect: package.json and the lockfile were restored to how they were before; node_modules may not match them, so run npm install in the install directory to bring it in line (any later install, uninstall or update from the market does that too)',
   interruptedRestoreFailed:
     'Stopped, but these files could not be restored to how they were before and must be restored by hand: {items, list}; node_modules may not match package.json and the lockfile, so after restoring them run npm install in the install directory to bring it in line',
+  installedNeedsRestart:
+    'Installed {target}. Restart to load the installed version. The previous version is still running.',
+  npmRestoreFailed: '{reason}. Restore these files manually because rollback failed: {items, list}',
   restoreFailedItem: '{path} ({error})',
   snapshotUnreadable:
     'Nothing changed: {path} exists but could not be read; npm is not run without its pre-operation copy',

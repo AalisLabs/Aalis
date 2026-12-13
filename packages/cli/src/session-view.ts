@@ -8,7 +8,6 @@
 // ════════════════════════════════════════════════════════════
 
 import {
-  type BackgroundTask,
   type ErrorCode,
   SESSION_PROTOCOL_VERSION,
   type SessionItem,
@@ -99,8 +98,7 @@ export class SessionView {
   private position?: { epoch: string; seq: number };
   /** 每次订阅加一，只认最后一次订阅回来的快照 */
   private generation = 0;
-  /** 后台任务的状态，按任务 id */
-  private readonly tasks = new Map<string, BackgroundTask['status']>();
+  private readonly tasks = new Set<string>();
   /** 取后台任务列表期间到的增量，取完以后补上 */
   private listing?: BackgroundChange[];
 
@@ -111,7 +109,7 @@ export class SessionView {
   ) {}
 
   /** 转到后台的调用的任务还在跑 */
-  readonly taskRunning = (taskId: string): boolean => this.tasks.get(taskId) === 'running';
+  readonly taskRunning = (taskId: string): boolean => this.tasks.has(taskId);
 
   /** 当前的会话 */
   current(): string | undefined {
@@ -122,9 +120,9 @@ export class SessionView {
    * 接上一条连接：握手，跟上后台任务，订着会话的重新订阅。握手被拒时以 RequestFailed 失败，连接在这期间断开时以 ConnectionLost
    * 失败；重新订阅被拒不算握手失败，交给 sink.lost
    */
-  async attach(link: FrameSender): Promise<Localized<SessionMethodResult<'initialize'>>> {
+  async attach(link: FrameSender): Promise<void> {
     this.link = link;
-    const init = await this.request('initialize', { protocolVersion: SESSION_PROTOCOL_VERSION, client: CLIENT });
+    await this.request('initialize', { protocolVersion: SESSION_PROTOCOL_VERSION, client: CLIENT });
     await this.request('background/watch', {});
     this.listing = [];
     const listed = await this.request('background/list', {}).then(
@@ -136,12 +134,11 @@ export class SessionView {
       },
     );
     this.tasks.clear();
-    for (const task of listed) this.tasks.set(task.id, task.status);
+    this.apply({ upserts: listed, removes: [] });
     for (const change of this.listing) this.apply(change);
     this.listing = undefined;
     this.sink.tasks();
-    if (this.sessionId !== undefined) void this.subscribe().catch(this.resubscribeFailed);
-    return init;
+    if (this.sessionId !== undefined) void this.subscribe(true);
   }
 
   /** 连接断开：等着的请求以 ConnectionLost 失败，订阅作废；当前会话留着，接上新连接时重新订阅 */
@@ -171,12 +168,7 @@ export class SessionView {
       this.generation++;
       return;
     }
-    try {
-      await this.subscribe();
-    } catch (err) {
-      if (err instanceof RequestFailed && this.sessionId === sessionId) this.sessionId = undefined;
-      throw err;
-    }
+    await this.subscribe(false);
   }
 
   /** 发一个请求，回应之后的下一拍落定；没有连接时以 ConnectionLost 失败 */
@@ -209,7 +201,7 @@ export class SessionView {
   }
 
   /** 订阅当前会话：快照在回应到达的那一拍交给聊天区、写上位置。被后来的订阅取代的照常落定 */
-  private subscribe(): Promise<void> {
+  private subscribe(resuming: boolean): Promise<void> {
     const sessionId = this.sessionId as string;
     const generation = ++this.generation;
     this.position = undefined;
@@ -226,16 +218,19 @@ export class SessionView {
             }
             settled();
           },
-          reject: err => (generation === this.generation ? failed(err) : settled()),
+          reject: err => {
+            if (generation !== this.generation) return settled();
+            if (err instanceof RequestFailed) {
+              this.sessionId = undefined;
+              if (resuming) this.sink.lost(sessionId, err);
+            }
+            if (resuming) settled();
+            else failed(err);
+          },
         },
       ),
     );
   }
-
-  /** 重新订阅被拒时告诉界面；连接断了的不算，接上新连接时会再订 */
-  private readonly resubscribeFailed = (err: unknown): void => {
-    if (err instanceof RequestFailed) this.sink.lost(this.sessionId as string, err);
-  };
 
   /** 发一个请求，回应到达的那一拍交给 waiting；没有连接时以 ConnectionLost 失败 */
   private send<M extends SessionMethod>(method: M, params: SessionMethodParams<M>, waiting: Waiting): void {
@@ -263,7 +258,7 @@ export class SessionView {
         return;
       }
       case 'session/resync':
-        if (this.accept(params as Push)) void this.subscribe().catch(this.resubscribeFailed);
+        if (this.accept(params as Push)) void this.subscribe(true);
         return;
       case 'background/changed': {
         const change = params as BackgroundChange;
@@ -292,7 +287,7 @@ export class SessionView {
     const position = this.position;
     if (sessionId !== this.sessionId || !position) return false;
     if (epoch !== position.epoch) {
-      void this.subscribe().catch(this.resubscribeFailed);
+      void this.subscribe(true);
       return false;
     }
     if (seq <= position.seq) return false;
@@ -301,7 +296,10 @@ export class SessionView {
   }
 
   private apply(change: BackgroundChange): void {
-    for (const task of change.upserts) this.tasks.set(task.id, task.status);
+    for (const task of change.upserts) {
+      if (task.status === 'running') this.tasks.add(task.id);
+      else this.tasks.delete(task.id);
+    }
     for (const id of change.removes) this.tasks.delete(id);
   }
 }

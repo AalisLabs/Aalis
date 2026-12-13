@@ -485,6 +485,13 @@
 - @aalis/plugin-reach：聊天窗口里的命令取 owner 的登录环境时，login shell 在用户主目录下跑，原先在窗口的文件夹里跑；工作区照旧在场所的主目录下。
 - @aalis/api-sandbox、@aalis/plugin-tool-system：`prepareCommand` 在本机起的命令先交判定、准了再取宿主环境，原先先取环境再判；没有本地效果的调用里 `exec` 回判定的那句（写明为什么没有本地效果，如「这个会话关掉了本机的读写与执行」），不等取环境，也不再另报「这个会话没有本地效果，不能执行命令」。
 - @aalis/api-authority（破坏性）：`AuthorityService` 去掉 `originOf`：它只转发权限插件判发起类别的函数，除权限插件自己的守卫外没有调用方，守卫改为直接判；自己实现权限服务的不再提供它。加 `needsAuthority(policy)`：按声明，默认等级的人不经权限插件用不了的操作（门槛高于默认等级，或要确认）；工具执行器与指令表没有守卫时都按它拒，工具执行器另按它给参数表补申请参数（声明了 `touches` 的工具不看它也补）。
+- @aalis/cli：终端按完整码点移动和删除字符，识别带边界的多行粘贴及 CSI u 编码的 Shift+Enter。输入框跟随光标，窗口小于 40 列或 14 行时提示放大并暂停输入。长回复自动折行，聊天页支持 PgUp 和 PgDn 翻页。纯附件回复也计入未读。客户端只采用最后一次请求的语言，重连订阅被拒时放开该会话，握手被拒退出后不再接管终端。
+- create-aalis、create-aalis-plugin：full 档收到损坏的检索结果时使用静态目录，`OLLAMA_HOST` 只收 HTTP 和 HTTPS 地址。插件脚手架拒收加载器保留的包名和不可用的依赖版本，包名 `plugin-` 生成的页面键保留完整短名。
+- @aalis/plugin-package-manager：更新涉及包管理或管理界面所需的服务时由宿主重启接管。安装使已加载插件换版时，回执提示需要重启。npm 写入失败时，市场还原项目清单与锁文件。卸载时市场也处理尚未加载的具名实例。
+- @aalis/plugin-scheduler：任务只接受一种有效的定时方式，新增拒绝重名，修改校验失败时保留原任务。动态任务保留时区。恢复周期任务时显示下一次实际到点的时间，禁用任务不能直接恢复。调度器逐个处理同一拍补发的 cron 分钟，投递前复核目标，操作等待答复期间同名重建的任务不受该操作影响。
+- @aalis/plugin-trigger-laya：侧车返回 JSON `null` 计入连续失败。插件把有效范围内的正小数超时向上取整到毫秒，接受托管地址显式指定的 HTTP 端口 80。
+- @aalis/api-publish、@aalis/plugin-publish-review：发布只接受静态资源表列出的扩展名。并发上传最多暂存八批，发布前再次核对目的地和路径限制。上传进入发布阶段后不能取消，插件停用时清掉暂存批次和计时器。
+- @aalis/plugin-custom-tools：工具修改按文件中的最新定义合并，新建时先写附件再登记定义。`parameters.required` 只接受字符串数组。
 - @aalis/api-tools：导出申请参数名 `APPROVAL_PARAM`（`'_approval'`），执行器、权限插件教模型的写法与自定义工具的参数名检查都用它。
 - @aalis/plugin-authority：权限页「加 owner」「加用户」的平台一项不收带冒号的写法，说明写「不含冒号」，原先照收。表格里的身份写成「平台:用户 ID」、按第一个冒号拆回，平台带冒号的 owner 在 Owner 表上移除不掉，用户还会与别的身份撞成同一条记录。
 - @aalis/api-webui（破坏性）：安装请求指定版本时必须同时给出渠道。卸载请求只声明包名和可选的 `removeConfig`。依赖预检支持按版本查询。整批更新回执的 `restarting` 表明是否重启。
@@ -1180,7 +1187,7 @@
   - `onDispose` 交回的对象同样只读一次 `then`、照这一次读到的等。原先读两次，第二次读就抛错的被当成清理抛错，下一项不等它就开始。异步的清理落定之后，下一项因此晚两个微任务开始。
 - @aalis/kernel：两条告警的文字改了，不再带内核内部的类名。清理抛错由「DisposableChain: dispose 抛出，已忽略 [<哪一项>]」改成「清理 [<哪一项>] 抛错（已忽略）」；`watch` 回调抛错去掉开头的「Resources "<实例 id>":」（是哪个实例，看这条告警记在谁名下），句末的「，已忽略」改成「（已忽略）」。
 - @aalis/plugin-commands：指令的意图确认等 30 秒，原先 60 秒；问的那句写的秒数随之是 30。
-- @aalis/api-approval（破坏性）、@aalis/plugin-session-server、@aalis/api-session-protocol（破坏性）、@aalis/plugin-webui-client：审批卡等 30 秒，原先 60 秒。推出之后不再看在场，去掉 30 秒的重连宽限：覆盖它的客户端都离开也等满 30 秒、按超时结算，原先过了宽限按没人在场结算；排着的轮到时没人在场的按没人在场结算，原先在宽限里照常推出。卡在等时这个会话里来了真人发的、要她回的别的消息（过了指令、触发判定与流控），这个会话里推出的与排着的当场按拒绝结算，新的结算来源 `next-message`，回给模型的话写明先看那条消息说了什么；那条消息照常交给这一轮，原先卡照旧等。WebUI 与终端的输入框里发「同意」「这一轮都同意」时，这个会话里有卡在等就是对它的应答、不发出，原先当成普通消息发出。api-approval 加 `answerWordOf`，让人打字应答的审批面共用。WebUI 工具行的结算句加一种原因「卡在等时来了别的消息」。
+- @aalis/api-approval（破坏性）、@aalis/plugin-session-server、@aalis/api-session-protocol（破坏性）、@aalis/plugin-webui-client：审批卡等 30 秒，原先 60 秒。推出之后不再看在场，去掉 30 秒的重连宽限：覆盖它的客户端都离开也等满 30 秒、按超时结算，原先过了宽限按没人在场结算；排着的轮到时没人在场的按没人在场结算，原先在宽限里照常推出。卡在等时这个会话里来了真人发的、要她回的别的消息（过了指令、触发判定与流控），这个会话里推出的与排着的当场按拒绝结算，新的结算来源 `next-message`，回给模型的话写明先看那条消息说了什么；那条消息照常交给这一轮，原先卡照旧等。WebUI 的输入框里发「同意」「这一轮都同意」时，这个会话里有卡在等就是对它的应答、不发出，原先当成普通消息发出。api-approval 加 `answerWordOf`，让人打字应答的审批面共用。WebUI 工具行的结算句加一种原因「卡在等时来了别的消息」。
 - @aalis/plugin-chat-approval（破坏性）：回「同意」不必引用审批消息：私聊里直接回，群里 @ 她回，批的是这个窗口里在等的那张；引用审批消息的照旧批那一张，对她的 @ 在正文哪里都不算正文。去掉回「拒绝」这种应答，提请求的人也不再能回「拒绝」撤卡：卡在等时叫到她的别的话按拒绝结算（见上一条）。卡上的回法改成「30 秒后本审批卡过期。」加怎么回（群里写引用本卡或 @ 我回复「同意」、其他叫到我的内容都视为拒绝，私聊写回复「同意」、发其他内容视为拒绝），有「这一轮都批」的另起一行写它的回法；过期那一行改成「<工具> 的审批卡已过期，这次没有执行。」。平台不给消息 id 时不再补一句这里无法应答。
 - @aalis/api-approval（破坏性）、@aalis/plugin-session-server、@aalis/api-session-protocol（破坏性）、@aalis/plugin-chat-approval、@aalis/plugin-webui-client、@aalis/cli：子任务里不出审批卡：所在会话是子会话的审批请求当场按拒绝结算（新的结算来源 `subtask`），回给模型的话写明把需要批准的事交回主会话，由主会话申请；会话开了免确认的照样免。审批对象去掉 `chain`，聊天窗口与终端的卡不再有「子任务」一行；会话摘要去掉 `attention`，后台面板里子会话那一行不再写「等你批准」，审批推出与结算不再推 `sessions/changed`。原先子任务里的卡推到根会话所在的窗口与 WebUI，由能批的人批。
 - aalis（新包）：不带前缀的包名，装上就有 `aalis` 命令，与 @aalis/cli 带的是同一个（`npm i -g aalis`、`npx aalis`）。
@@ -1250,7 +1257,7 @@
 - @aalis/plugin-tool-system：`http_download` 下载之前除了存到哪，另按联网交触及的判定，会话的联网设置关着时要问；原先只判存到哪。
 - @aalis/plugin-reach（破坏性）：会话设置「命令联网」改名「联网」，键由 `commandNetwork` 改为 `network`，存着的旧键不再认；它同时管沙箱里的命令、往文档里插网址图片与按网址下载。凭据交联网判定要问时，原因写「联网」，原先写「执行要联网的命令」。
 - @aalis/api-reach（破坏性）：联网设置的类型 `CommandNetwork` 改名 `NetworkSetting`，`ReachInput` 与有本地效果的触及上的字段 `commandNetwork` 改名 `network`。
-- @aalis/plugin-scheduler（破坏性）：建、删、停、恢复定时任务的权限声明改成范围内 0 级、不确认，范围外只有 owner、要确认，原先一律只有 owner、要确认。`scheduler_create_job` 声明 `touches: ['session:operate']`，收下之前对目标会话（不写时是本会话）交操作别的会话的判定：目标与本会话在同一棵会话树或同一个场所时在范围内；不放行时回原因、不建。`scheduler_remove_job`、`scheduler_pause_job`、`scheduler_resume_job` 声明 `touches: ['job:operate']`，交任务的判定：建它的恰好是一个人时他是任务的主人，这一轮恰好是他本人才在范围内，别人建的、几个人一起建的与没有人建的在范围外；没有这个任务的不交判定，照常回不存在。经 `scheduler_create_job` 建任务、这一轮的人不都是 owner 的账号时，按新配置 `limits` 当场核三项，超了拒并写明是哪一条：重复的任务相邻两次触发至少隔 `minIntervalMinutes` 分钟（缺省 10；固定间隔与 `@every` 看间隔，cron 由分与时两栏算最短的一段，日与星期不看，一次性任务不看）；这一轮每个人名下的任务（执行身份里有他的，不论哪个来源建的）不到 `perPerson` 个（缺省 3）；不是 owner 建的任务（执行身份不都是 owner 的账号，含匿名的）合计不到 `total` 个（缺省 30）。认 owner 经新增的可选依赖 `authority`，它不在时谁都不算 owner。所以群友能在本会话建定时任务、删停恢复自己建的任务；任务内容由模型写出，到点按建任务的人此刻的权限执行，内容里的指令同样（owner 建的连要确认的指令也免确认）。
+- @aalis/plugin-scheduler（破坏性）：建、删、停、恢复定时任务的权限声明改成范围内 0 级、不确认，范围外只有 owner、要确认，原先一律只有 owner、要确认。`scheduler_create_job` 声明 `touches: ['session:operate']`，收下之前对目标会话（不写时是本会话）交操作别的会话的判定：目标在本会话所在的会话树或同一场所里时在范围内；不放行时回原因、不建。`scheduler_remove_job`、`scheduler_pause_job`、`scheduler_resume_job` 声明 `touches: ['job:operate']`，交任务的判定：建任务那一轮的人都是主人，操作这一轮的人都在主人里才算在范围内，没有主人时在范围外；没有这个任务的不交判定，照常回不存在。经 `scheduler_create_job` 建任务、这一轮的人不都是 owner 的账号时，按新配置 `limits` 当场核三项，超了拒并写明是哪一条：重复的任务相邻两次触发至少隔 `minIntervalMinutes` 分钟（缺省 10；固定间隔与 `@every` 看间隔，cron 由分与时两栏算最短的一段，日与星期不看，一次性任务不看）；这一轮每个人名下的任务（执行身份里有他的，不论哪个来源建的）不到 `perPerson` 个（缺省 3）；不是 owner 建的任务（执行身份不都是 owner 的账号，含匿名的）合计不到 `total` 个（缺省 30）。认 owner 经新增的可选依赖 `authority`，它不在时谁都不算 owner。所以群友能在本会话建定时任务、删停恢复自己建的任务；任务内容由模型写出，到点按建任务的人此刻的权限执行，内容里的指令同样（owner 建的连要确认的指令也免确认）。
 - @aalis/plugin-publish-review：`site_destinations`、`site_list`、`site_get` 的权限声明写成 0 级、不确认，`site_unpublish` 写成只有 owner、不确认（下线仍要 owner 在审批卡上批），生效的门槛不变；`site_publish` 声明 `touches: ['local:read']`。
 - @aalis/api-publish、@aalis/plugin-publish-cloudflare、@aalis/plugin-publish-review：下线删掉作品在目的地上的全部部署，网址随之打不开（Pages 回 404），原先换成「作品已下线」页再删旧部署；`unpublish` 不再交回结果，`PublishedWork` 去掉 `state`，「作品管理」页与「从浏览器发布」页随之去掉「待清理」。「作品管理」页目的地读取失败的那一行写出原因。
 - @aalis/plugin-session-manager（破坏性）：会话附件保留天数 `attachments.retentionDays` 的缺省从 `0`（不按天数清）改成 `90`：没写这一项的部署，激活时起删掉收到超过 90 天的附件。要全部留着的写 `0`。
@@ -1299,9 +1306,7 @@
 - @aalis/plugin-adapter-onebot、@aalis/plugin-cli、@aalis/plugin-webui-server：连接实现端、启动终端界面、开门（登记扫描到的前端、监听端口）改在 `plugins.watch` 通知到、读到没有 `activating` 的插件之后做，随即退订；停机开始之后不通知，也就不做。plugin-adapter-onebot 为此新增 required `plugins`，plugin-cli 把它由可选改成 required（core 恒提供，不影响能不能跑）。有插件的 `apply` 一直不返回时这几件事一直不做（管理页因此打不开），直到它被停用、卸载、重载或拿下；原先激活超过阈值（缺省 60 秒）的转入后台，之后照常做。
 - @aalis/runtime：插件发现把一批插件在同一个同步段里逐个登记，它们同时初始化。冷启动等到没有 `activating` 的插件才往下走（缺 required 服务的留在 `pending`、不等，正在关的不等；停机开始之后不再等，正等着的那一次至迟在宿主的根开始关时返回），之后只给缺依赖的插件各记一条 warn（写法见「底座不用别的插件的服务」一节），原先「在等依赖启动」的那条 info 不再有；向重启它的父进程报就绪、接上配置文件的热重载也在这之后：有插件的 `apply` 不返回时一直不做，原先激活超过阈值的转入后台、不挡这两件。
 - @aalis/runtime：找不到插件的配置段不再告警：冷启动时的「配置段 "<键>" 对应的插件未找到，已忽略；若已卸载可删除该段（其中可能含密钥）」，与冷启动、热扫描、配置热重载时的「多实例配置 "<键>" 对应的模块 "<模块>" 未找到，跳过」都不再有。插件可以晚到（如别的插件接上的目录里的），启动时找不到不等于没装，原先这类插件的配置段每次启动都被报成残留、引导去删。没有装载的插件留下的配置段在 WebUI「插件」区的「没有装载的插件留下的配置」里看与删。
-- @aalis/plugin-cli、@aalis/plugin-webui-server：启动终端界面、开门（登记扫描到的前端、监听端口）改在 `plugins.watch` 通知到、读到没有 `activating` 的插件之后做，随即退订；停机开始之后不通知，也就不做。plugin-cli 把它由可选改成 required（core 恒提供，不影响能不能跑）。有插件的 `apply` 一直不返回时这几件事一直不做（管理页因此打不开），直到它被停用、卸载、重载或拿下；原先激活超过阈值（缺省 60 秒）的转入后台，之后照常做。
-- @aalis/plugin-cli：不是交互终端时，「stdin/stdout 非 TTY，CLI 界面未启动」在激活时记，原先在就绪回调里记。
-- @aalis/plugin-scheduler、@aalis/plugin-workflow：到点执行在 `plugins.watch` 读到没有 `activating` 的插件之后才开始，两者为此新增 required `plugins`。plugin-scheduler：此前到点的固定间隔与 cron 不执行，过期的一次性任务这时才执行、才记为执行过；下次执行时间在挂上定时器时才估，此前计划任务页不显示倒计时，固定间隔从挂上的那一刻起算；手动的立即执行不等。plugin-workflow：cron、interval、once 触发器同样等到这时才挂上。有插件的 `apply` 一直不返回时两者一直不开始；原先挂定时器与触发器不看别的插件。
+- @aalis/plugin-webui-server：开门（登记扫描到的前端、监听端口）改在 `plugins.watch` 通知到、读到没有 `activating` 的插件之后做，随即退订；停机开始之后不通知，也就不做。有插件的 `apply` 一直不返回时一直不开门（管理页因此打不开），直到它被停用、卸载、重载或拿下；原先激活超过阈值（缺省 60 秒）的转入后台，之后照常做。
 - @aalis/plugin-persona：跟随 storage 扫完人设卡的第一遍才登记服务、贡献与钩子，storage 换人时等最新的那一遍。不声明 `lifecycle`。
 - @aalis/plugin-tool-onebot、@aalis/plugin-trigger-policy、@aalis/plugin-trigger-laya：原先放在就绪回调里的事改在激活时做：tool-onebot 激活时就按平台在不在登记工具（不再声明 `lifecycle`），平台比它晚发布时先记一条 info「未检测到 OneBot 平台，暂不注册 OneBot 工具（平台上线后自动补注册）」、平台上线后补登记，原先在就绪时判、适配器起得来时不记这一条；trigger-policy 的平台级空闲计时从激活起算；trigger-laya 从激活起跟随触发插件的选择，启动托管侧车不再要求「应用已就绪」。
 - @aalis/plugin-authority：等级表 users.json 第一次载入之后才发布权限服务；原先先发布，storage 还没有提供者时改等级的回执带「未写入 users.json（等级表尚未载入），载入后写入」，这句去掉。storage 换成另一家时前一次读取还没读完的，只有最后发起的那次读取算数；原先先发起的那次后读完时，会按换之前那一家的文件重建等级表。网络策略在激活开头注入。
@@ -1346,7 +1351,7 @@
 - @aalis/plugin-commands：等待中的意图确认在清理里按取消结算，「操作已取消：…」照样交给网关，停机时平台适配器与会话服务对出站消息的订阅不保证还在，这一句可能发不到用户；原先在撤回登记之前结算，发得到。
 - @aalis/plugin-session-manager：停机开始时还没删完的会话（如删除在等这个会话在跑的一轮停下），会话与它的消息历史照常删掉，别的插件挂在 `memory:clear` 上、清各自按会话存的数据的那一步这时不保证还在，没调到的那些数据留着。原先 agent 可选地用到的服务的提供者这时都还在，它们的照常清。
 - @aalis/plugin-webui-client：插件状态认识 `deactivating`，显示「正在关」与「在等 …」；首页的「开始使用」对正在关的模型插件不给处理按钮，与正在启动的一样等着。
-- @aalis/plugin-doctor：`plugins.errored` 按失败说明数（初始化失败之后还在关的也算），文字改为「N 个插件激活失败」，没有时写「没有激活失败的插件」。@aalis/plugin-commands 的 `/status` 的失败数、@aalis/plugin-cli 欢迎行下面指路的那个数同样按失败说明数，@aalis/plugin-agent 在一个模型都没有时点名的激活失败的模型插件同样按失败说明认。@aalis/plugin-package-manager：装完正在关的插件按有没有失败说明给回执。
+- @aalis/plugin-doctor：`plugins.errored` 按失败说明数（初始化失败之后还在关的也算），文字改为「N 个插件激活失败」，没有时写「没有激活失败的插件」。@aalis/plugin-commands 的 `/status` 的失败数同样按失败说明数，@aalis/plugin-agent 在一个模型都没有时点名的激活失败的模型插件同样按失败说明认。@aalis/plugin-package-manager：装完正在关的插件按有没有失败说明给回执。
 
 ### 重启、换配置、换定义并成 `reload`
 
@@ -1371,7 +1376,7 @@
 - @aalis/api-webui（破坏性）：`PluginListItem` 删 `provides`，加 `declaredProvides`（包清单声明的，读不到时没有）、`providing`（此刻实际在提供的服务 → 登记条数，只数 `active`、`activating` 的实例）与 `waitingFor`。依赖图里插件的 `provides` 改为包清单声明的服务。
 - @aalis/plugin-webui-server：插件列表按上面的字段给；依赖图的「由谁提供」只认 `active`、`activating` 的实例与宿主的登记，写登记方的实例 id（原先写登记条目的 id），宿主写「宿主」；包清单的 `provides` 加 `webui-client`。
 - @aalis/plugin-webui-client：插件详情分「声明提供的服务」与「正在提供的服务」两栏，声明了却没有提供、在提供却没声明的分别写明；找某个服务的提供者先看正在提供的，再看声明的，声明了的那几家没在提供时写「没在提供」（原先写「没在运行」）。判会话服务在不在改看此刻有没有插件在提供会话协议，还在初始化、已经发布的也算，原先只认 `active` 的。宿主不提供插件来源时只认得出此刻在提供的：「会话服务未启用」的提示把没在跑的会话协议插件当成没装（链到市场），首页的「开始使用」选对话模型只列此刻在提供 llm 的。
-- @aalis/plugin-cli、@aalis/plugin-doctor、@aalis/plugin-agent、@aalis/plugin-package-manager、@aalis/plugin-webui-server：判缺依赖（plugin-webui-server 是插件列表、「需要处理」与管理动作回执里的缺什么、在等谁）、卸载会断掉谁、找激活失败的模型插件，改按服务登记与包清单声明认提供者，前三个各自新增可选依赖 `plugin-source`；宿主不提供插件来源时，只认得出各插件此刻登记着的服务。@aalis/plugin-package-manager 判卸载会断掉谁时，正在关的实例按马上会提供它包清单声明的服务算。
+- @aalis/plugin-doctor、@aalis/plugin-agent、@aalis/plugin-package-manager、@aalis/plugin-webui-server：判缺依赖（plugin-webui-server 是插件列表、「需要处理」与管理动作回执里的缺什么、在等谁）、卸载会断掉谁、找激活失败的模型插件，改按服务登记与包清单声明认提供者，前两个各自新增可选依赖 `plugin-source`；宿主不提供插件来源时，只认得出各插件此刻登记着的服务。@aalis/plugin-package-manager 判卸载会断掉谁时，正在关的实例按马上会提供它包清单声明的服务算。
 - @aalis/plugin-package-manager（破坏性）：导出函数 `findServiceDependents(targetName, status, registry, declared)` 改签名：第三参由有提供者的服务名改为服务登记的查询面（内置能力 `services`），第四参按插件名给包清单声明的服务。`PackageManagerDeps` 删 `availableServices()` 与 `idle()`，加必填的 `services` 与 `declaredProvides(name)`。
 
 ### core 公开面的其余改动
@@ -1438,7 +1443,7 @@
 - @aalis/plugin-reach：沙箱里的命令去掉的本实例环境变量按应用名的前缀认（`envPrefix(name)`）：应用名不是 `aalis` 时去掉的是它自己的前缀，`AALIS_*` 照样带上；没给应用名时与原先相同。
 - @aalis/api-host-paths：新增 `DEFAULT_APP_NAMES`（`{ name: 'aalis', displayName: 'Aalis' }`），宿主不提供 `host-paths` 时，用这两个名字的插件按它。
 - @aalis/plugin-webui-server、@aalis/plugin-webui-client：登录页与换前端的恢复页的标题、访问凭据文件的第一行、前端入口页的 `<meta name="application-name">` 写应用的显示名（入口页的 `<title>` 不改），前端的标签页标题与房间里她的回复的说话人从这个 meta 读；恢复页的说明去掉了应用名。登录 cookie 名按应用名派生，见「登录 cookie 名带端口」一节。
-- @aalis/plugin-cli：头部与欢迎行写应用的显示名，回复前的署名在没有人设名时也写它。
+- @aalis/cli：头部与欢迎行写应用的显示名，回复前的署名在没有人设名时也写它。
 - @aalis/plugin-office：Word 文档没给作者时，作者写应用的显示名。
 - @aalis/plugin-persona：找不到主卡时，内置默认角色的名字是应用的显示名。
 - @aalis/plugin-mcp-client、@aalis/plugin-mcp-server：自报的名字按应用名派生（`<应用名>-mcp-client`、`<应用名>-mcp-server`），没给应用名时与原先相同。plugin-mcp-server（破坏性）：导出的 `buildMcpServer` 多一个必填的参数 `name`（应用名）。
@@ -1641,7 +1646,7 @@
 - @aalis/api-session-protocol：条目推送（`item/started`、`item/completed`）加可选的 `insertBefore`：第一次放入这个条目时排在那个 `itemId` 的条目之前，客户端没有那一条时接在最后，已有的同一 `itemId` 原地更新；加可选的 `replace`：只换掉客户端已有的同一 `itemId`，没有就不放。`turn/rewind` 的结果加可选的 `prompt`：删掉的输入里 owner 发的提问的文字，空行连起来。
 - @aalis/plugin-session-server：存档消息的条目 id 只取时间戳（成组的照旧加序号；存储里同一时间戳有几条的按存储里的先后加序号，不经存档直接写进记忆的会有），原先带正文摘要，补写之后翻页游标失效、同一条可能按两个 id 出现。落了库的消息被改写（`memory:messages-rewritten`）、入站记成最终的样子（`inbound:message:archived`：一到就记下的那一条补完，附件识别落定之后补上描述与落盘的地址）时按同一个 id 重推、标 `replace`；写下的一条早于已推出的（一到就记下的那一条随清消息历史删掉之后，在它到的位置另记的）时，订着的连接收到 `session/resync`、重新取快照。连对话回滚的结果带回删掉的输入里 owner 发的话（`prompt`），检查点交出的删掉的各条不上线。
 - @aalis/plugin-session-server：时间线的先后只按存档的时钟定。写进聊天记录的条目按存档的 `message-archive:written` 推出，经存档写下的每一条都推（原先只推入站与她发出的附件，平台通知、压缩分隔线这类刷新后才看得到）；她这一步的输出推出时还没写进聊天记录，排在最下面：这期间新出现的别的条目推送时带 `insertBefore` 排在这一步之前；存档写下她这一轮的产出（这一步的工具调用组、回复或回合记录）时这一步以那一条的时间戳落定，原先按 agent 的事件推定落库、取的是此刻，存储写得慢时实时与刷新之后的先后对不上；没有流式正文的回复（只报不答的宿主通知那一轮）在写下时出现，原先在发出时。回合条目排在这一轮的回合记录处，与历史从回合记录还原的位置相同：写下回合记录之前它在这一轮的最下面，她的输出与这期间新出现的别的条目推送时带 `insertBefore` 排在它之前，写下时落定；原先它排在这一轮开始时写下的最后一条之后，群里没开口就收尾的一轮，「已停止」「没有回复」在实时里排在这期间别人说的话之前、刷新之后排在它们之后，本机会话里回合条目实时在输入之前、刷新之后在这一轮最后。快照里各条按记下的时间戳并进历史，回合条目按写下回合记录的位置，在做的步骤按出现时已写下的位置；实时、这一轮在跑时取的快照与收尾之后的历史三处同序。原先快照里的在途条目不早于历史里带回合 id 的最后一条，上一轮的回复送达得慢、下一轮先收尾时，快照把上一轮的回复排到了下一轮之后。
-- @aalis/plugin-webui-client、@aalis/plugin-cli：新条目按 `insertBefore` 放（终端的聊天区原先只往后追加），标 `replace` 的只换已有的。WebUI 连对话回滚之后放回输入框的是结果带回的 `prompt`：原先按回合 id 从时间线上找，群里不带回合 id 的输入放不回。
+- @aalis/plugin-webui-client、@aalis/cli：新条目按 `insertBefore` 放，标 `replace` 的只换已有的。WebUI 连对话回滚之后放回输入框的是结果带回的 `prompt`：原先按回合 id 从时间线上找，群里不带回合 id 的输入放不回。
 - 行为变化（改动前就有的不一致一并改）：WebUI 时间线上会话里的一步（识别附件、压缩等）只在做的时候显示，做完就拿掉，原先换成结果那一句留着，刷新之后又没有；压缩时实时原先有压完的那一步与分隔线两行「对话已压缩」，刷新之后只有分隔线，现在三处都只有分隔线一行。
 - 行为变化：WebUI 时间线上群里的提问不带回合 id，按到的先后平铺，不并进回合；排着的话已出现在时间线上，同时列在输入框上方，进了一轮、补成最终的样子之后从列表移走。
 - 行为变化（改动前就有的先后问题一并改）：不是她回复的外发（群里指令的回复、宿主通知、她这一轮里的出错提示、插件发的附件）送达、记进存档时才出现在时间线上，排在记下的位置。原先派发时就推出、送达之后才记进存档，派发与送达之间别人说的话实时在它下面、刷新之后在它上面；平台没收下的现在不出现，原先只在实时里有、刷新之后就没了。
@@ -1670,7 +1675,7 @@ WebUI 时间线里提问与通知下面的那一行（「开了这一轮 · 被�
 - @aalis/plugin-memory-vector（破坏性）：session-settings 改成必需。原先它不在时按全局的范围检索与召回，某个会话设的只看本会话被绕过。
 - @aalis/plugin-subtask：网关不在时 `create_subtask` 回错误、不建子会话（原先照常建，派发的消息没人收，子任务一直报进行中），`send_to_subtask` 照旧回错误。gateway 与 message-archive 仍是可选：在飞的回合与没落定的追问只记在这一次激活里，网关或存档单独重载时子任务跟着重启的话这些就丢了，会按旧一轮的回复提前完成；存档不在时只是子会话历史里补不上报告给父会话的那一组（合成的调用与结果），子任务照样完成。
 - @aalis/plugin-scheduler（破坏性）：新声明 gateway 与 agent 为必需。原先网关不在时到点的消息没人收、直接丢掉；agent 不在时（如重启时她还没起来）网关只回一句 Agent 服务不可用；两种情形任务都照样记成执行过（一次性任务也记成执行过，动态的随之删掉）。
-- @aalis/plugin-cli、@aalis/plugin-adapter-onebot（破坏性）：新声明 gateway 为必需，没有网关的部署里两者不再起来。交出的消息只有网关收，原先网关不在时终端里敲的那行显示成发出、QQ 群里的话没人收，聊天记录里也没有；现在那段时间终端界面与适配器跟着停下（交还终端、断开连接），网关回来再起。
+- @aalis/plugin-adapter-onebot（破坏性）：适配器依赖 gateway。网关不可用时，适配器断开连接，网关恢复后适配器重新启动。
 - @aalis/plugin-session-server、@aalis/plugin-tools（新声明 gateway 为可选）、@aalis/plugin-workflow：网关不在时如实失败。原先网关不在时这几处照样把消息发进 `inbound:message`，没人收，却当成发出了；现在会话协议的 `turn/send`、`turn/continue` 回 `unsupported`、不发（WebUI 按发送失败显示），编排的 `send-message` 节点失败，后台任务的结束通知不发、日志写明没送到（原先写「已注入」）。
 - @aalis/plugin-workflow：新声明 agent 为可选，`send-message` 节点在 agent 不在时同样失败、不发。原先 agent 不在时网关只回一句 Agent 服务不可用，节点照样报发出。
 
@@ -1678,7 +1683,6 @@ WebUI 时间线里提问与通知下面的那一行（「开了这一轮 · 被�
 
 原先这几个插件等到没有插件在启动才开工：一个插件启动一直不结束时，它们就一直不开工。改成激活就开工；用到的服务或网关后面的处理链（触发判定、流控等）里还没起来的，那一项不起作用，真需要某个服务的声明成必需。
 
-- @aalis/plugin-cli：不再等到没有插件在启动才接管终端，自己起来就接管：一个插件启动一直不结束时，终端照样能输入。代价：之后才起来的插件随后崩溃时，退出原因写在全屏界面上，界面收起就看不到（崩溃日志文件里有）。接管失败时撤回接管到一半的各步（归还终端、退出全屏），记一条 error，之后与不是 TTY 时一样，发往终端会话的消息退化为一行日志，插件照常在线。欢迎行与它下面的「有 N 个插件无法启动」画的时候按当前的语言与插件状态现算，插件状态变了就重画：i18n 在终端界面之后才起来时，欢迎行照样按设置的语言；指令服务与诊断插件在终端界面之后才起来时，指路照样指向 /doctor；数目跟着变，都启动了就没有这一行。
 - @aalis/plugin-adapter-onebot：激活就连接。agent 还没起来的那段时间（启动时 agent 通常晚于适配器上线，会话管理或模型服务重启时 agent 跟着重启），要她回的话（如被点名的）收到网关回的一句「Agent 服务不可用」，这些话不进聊天记录。建立连接时当场出错的那一条（如凭据里有请求头放不下的字符）记一条 error、不连，在连接列表里是离线，别的连接与适配器照常。不再声明 plugins。
 - @aalis/plugin-scheduler：激活就开始到点执行，过了 `runAt` 的一次性任务激活时就执行、记为执行过；下次执行在任务排上时就估。不再声明 plugins。
 - @aalis/plugin-workflow：激活就开始 cron、interval、once 触发，过期的 once 激活时补触发；补触发时用到的服务（如 agent、网关、工具）还没起来的，这次运行失败、照样记成触发过，不再补。不再声明 plugins。
@@ -1704,7 +1708,6 @@ WebUI 时间线里提问与通知下面的那一行（「开了这一轮 · 被�
 - @aalis/plugin-scheduler：会话删掉时清掉指着它的定时任务（子会话随父会话删掉的一样）。工具、计划任务页与别的插件经服务建的任务停掉，从任务表与 `persistPath` 里删掉；删除那一刻本插件不在（停用、重载）的，激活时按会话管理记下的删过的会话（id 由会话管理给的群与私聊、网页新建的会话、子会话；只有这一版起建档的算，这一版之前建档的没有 `idGenerated`，删掉之后不记成删过）认出来，同样删掉；之后才删过的（换后端之后）到点与「立即执行」时问到同样删掉，一次性任务也不留着。目标会话删过的新建与修改当场拒收，`addJob`、`setJob`、`scheduler_create_job` 与计划任务页都报出原因，原先照收、报成功，之后永远不执行。配置文件里的任务不改配置文件：目标是删过的会话时到点与「立即执行」都不执行，另发一条提示写明目标会话已删除、去配置里改，重载本插件、重启之后照样。按固定 id 建档的本机会话删掉之后照常补建，配置文件里指着它的任务照常执行。原先任务只按会话 id 记目标、不理会删除，照常到点发出：发往群或私聊的按同一个 id 重新建档，发往网页会话的落空。
 - @aalis/plugin-trigger-policy：会话删掉时清掉它的计数与闲置状态：按会话排的闲置定时器停掉，平台档主动开聊不再挑中它。原先删掉的会话的闲置定时器照常到点、往它里面注入闲置提示，平台档也会挑中它。删除之前已收录、在入站相位里等到删除开始之后才走到判定的消息，不再给删掉的会话建状态与闲置定时器。
 - @aalis/plugin-session-settings：判不出来历的会话（空记录、会话表里没有的）写 `--at place` 的回执改成「这个会话判不出来历（不是聊天平台的群或私聊，也不是网页或终端建的），会话设置不给它场所层」，原来说它还没收录。
-- @aalis/plugin-cli：配置的会话是 id 由会话管理给的会话（如网页新建的会话）、它删掉之后，发出的一行不再把它建回会话表：这一行没有发出，聊天区留一行写明会话已删除、去改配置里的 `sessionId`。原先每发一行都建回一条收不到入站的记录，这一行被收录放掉，终端收不到回复也看不到原因。别的原因没发出的一行同样在聊天区写明原因，原先只记 warn。
 - @aalis/plugin-tool-session、@aalis/plugin-scheduler：会话工具的 `session_id` 与定时任务目标会话的说明不再举拼出来的 id，改说取上下文给过的 id、用平台的解析工具查或从会话列表取。
 - 行为变化：删掉一个群或私聊的会话之后，那里再来消息或通知时另建一个会话（新的 id），原先按同一个 id 重新建档；删除期间与删完之后（会话管理重新激活、宿主重启之后也一样）才走到会话管理收录、带着删掉的 id 的消息放掉（定时任务等带 `source` 的注入指着删掉的会话时也一样），原先删除期间的等删完、之后的照常按这个 id 处理；网页新建的会话与子会话删掉之后同样如此，原先删除期间到的等删完之后记在会话表里没有的 id 下。删掉之后放掉带着它的 id 的消息只对 id 由会话管理给的（这一版起建档的）会话成立：这一版之前建档的会话没有 `idGenerated`，删掉之后不记成删过。新建的群或私聊的第一条消息等它的记录写进后端才处理。会话表读不出来（读表重试用尽）时聊天平台新来的消息与通知放掉、记告警，到之后每 10 秒一次的再读读出来为止；原先按拼出的 id 照常收发、只是会话的改动不落盘。只记了出生平台、没有聊天窗口的旧房间记录不再被找到，之后的消息另建会话。平台的适配器停用、重载期间不建这个平台的会话：这期间往一个还没有会话的聊天窗口推的审批按没送达算。会话列表的搜索「平台:群号」照旧按记录命中；只写群号时不再经 id 命中新会话（新的 id 里没有群号）。
 
@@ -1960,7 +1963,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-chat-approval（破坏性）：只剩聊天窗口一种接入，群与私聊同一条规则：这个窗口发起的审批发在这个窗口，能批的人引用回复即结；owner 私聊按机器人账号收卡、卡上的来源一行去掉，别的窗口发起的不再转到 owner 的私聊。卡上写工具、谁要的、要什么人批、原因。不再依赖 @aalis/api-authority 与 @aalis/api-platform。
 - @aalis/api-reach：加 `confirmsIn(tier)`（命令在宿主上跑的档位不问确认）与 `ReachService.boundaryOf(sessionId, platform)`（会话此刻的档位与越界策略）；@aalis/plugin-reach 实现后者。
 - @aalis/plugin-webui-client：审批卡在标题下加两行：谁要的与要什么人批、调用写的原因；结算的那一句加「已撤销 · 会话的档位或越界策略变了」。
-- @aalis/cli：终端的审批卡在事实之前加三行：谁要的、要什么人批、调用写的原因。
+- @aalis/cli：终端审批卡在事实之前列出谁能批准、调用原因和申请项。按方向键选中应答再回车，也可直接按 `Ctrl+Y` 批准或 `Ctrl+N` 拒绝。卡片打开时，打字和未选中选项的回车都不会应答。
 
 ### 取别的会话的东西按在不在范围内选门槛，范围外的请人批
 
@@ -2103,7 +2106,6 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-embedding-openai：`baseUrl` 在本机回环上时，它的端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
 - @aalis/plugin-asr-openai：`baseUrl` 在本机回环上时，它的端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
 - @aalis/plugin-adapter-onebot：连接的 `url` 在本机回环上时，逐条把端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
-- @aalis/plugin-trigger-laya：`endpoint` 在本机回环上时，它的端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
 - @aalis/plugin-maimai：`baseUrl` 在本机回环上时，它的端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
 - @aalis/plugin-okx-trading：`baseUrl` 在本机回环上时，它的端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
 
@@ -2195,7 +2197,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - 终端要实例的 WebUI 服务开着：WebUI 服务没装、停用或还没开始监听时连不上，写明数据目录与先启动实例；原先不需要 WebUI。标准输入或输出不是终端时客户端报错退出（退出码 1），原先实例照常运行、发往终端会话的消息写成一行日志。
 - 终端界面：日志页没了，状态页没了，帮助页另写实例的地址、数据目录与协议版本；欢迎行下面不再写「有 N 个插件无法启动」，`/doctor` 照旧。她的回复署名写应用的显示名，原先写会话生效人设的名字。指令的回复与通知标「System」，原先与她的回复一样标人设名。说的话按条目画、标「You」或说话人的昵称，原先只回显本终端打的字。附件每件一行，只写类别与名字，原先另写大小与本机路径（或存储地址）。订上会话、重连之后画快照里的条目，原先已收尾的历史不画。界面的语言从实例的 WebUI 服务取全局层的语言，原先在实例进程里按全局层的语言渲染。
 - create-aalis：接入平台的选项去掉终端，默认只选 WebUI，原先默认选终端与 WebUI。
-- create-aalis：装了 WebUI 服务的项目另生成终端客户端的入口 `cli.mjs`，依赖加 `@aalis/cli`、脚本加 `aalis`，README 写明实例跑着时另开一个终端运行 `npm run aalis`；没装 WebUI 服务的不生成。
+- create-aalis：装了 WebUI 服务的项目依赖 `@aalis/cli`。生成的 README 说明如何在实例运行时另开一个终端启动客户端。
 - @aalis/cli：终端里 `/new` 另起会话；`/resume` 列出「我的」区的前 20 个会话（排法同 WebUI 的会话列表），`/resume <编号或会话 id>` 接回一个并画出快照里最近的条目。原先的终端固定在 `cli-default` 一个会话里，现在用 `/resume cli-default` 接回它。这两个词由终端自己处理，不发给实例。
 - @aalis/api-session-protocol：`session/subscribe` 的参数加可选的 `env`（客户端进程的环境变量，键与值都是字符串），新导出 `SessionSubscribeParamsSchema`；协议号 `0.4.0` 改为 `0.4.1`（只做加法），@aalis/plugin-webui-client 声明的协议号随之改为 `0.4.1`（它不带 `env`）。
 - @aalis/plugin-session-server：订阅带了 `env` 时，owner 的连接带的经触及服务的 `reportEnv` 按会话 id 交出；别人的连接带的、权限服务不在时、触及服务不在时都不交，订阅照常。`env` 不写进日志。
@@ -2422,7 +2424,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 一次性任务手动执行算执行过
 
-- @aalis/plugin-scheduler：没执行过的一次性任务手动执行（计划任务页「立即执行」、服务的 `triggerJob`）与到点同一条路走：撤掉到点的定时器，先记下再执行，执行完配置里的停用、动态的从任务表与持久化文件里删掉，到点不再执行。原先手动执行只是多执行一次，不记下，到点照样再执行一次。
+- @aalis/plugin-scheduler：首次手动执行一次性任务与到点执行遵循同一规则，禁用的任务也一样。调度器投递前先把静态任务的执行记录写入存档，或从存档移除动态任务。写入失败时不投递。激活时读不懂存档的情况下，新建的动态任务仅在内存中生效。
 - @aalis/plugin-workflow、@aalis/api-workflow：`runWorkflow`（工作流页「立即运行」、`workflow_run` 都经它）手动运行时，定义的 `once` 触发器还排着（启用、没触发过）的算它触发过：记下 `firedAt`、撤掉定时器，到点不再触发。原先手动运行不碰 `once`，到点照样再运行一次。
 
 ### 文件搜索不再被成环的链接与命名管道挂住
